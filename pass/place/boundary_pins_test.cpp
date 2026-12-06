@@ -11,27 +11,27 @@ namespace dp = DreamPlace::native;
 namespace {
 dp::Design fixture() {
   dp::Design d;
-  d.layout             = {0, 0, 100, 100, 1, 1};
-  d.num_movable        = 2;
-  d.node_x             = {10, 90, 0};
-  d.node_y             = {20, 20, 80};
-  d.node_size_x        = {1, 1, 0};
-  d.node_size_y        = {1, 1, 0};
-  d.pin2node           = {0, 1};
-  d.pin_offset_x       = {0, 0};
-  d.pin_offset_y       = {0, 0};
-  d.flat_net2pin       = {0, 1};
+  d.layout = {0, 0, 100, 100, 1, 1};
+  d.num_movable = 2;
+  d.node_x = {10, 90, 0};
+  d.node_y = {20, 20, 80};
+  d.node_size_x = {1, 1, 0};
+  d.node_size_y = {1, 1, 0};
+  d.pin2node = {0, 1};
+  d.pin_offset_x = {0, 0};
+  d.pin_offset_y = {0, 0};
+  d.flat_net2pin = {0, 1};
   d.flat_net2pin_start = {0, 2};
-  d.net_weights        = {3};
+  d.net_weights = {3};
   d.build_maps();
   return d;
 }
-const auto    boxes = Region_mesh::from_rects({
+const auto boxes = Region_mesh::from_rects({
     { 0, 0,  50, 100, 1},
     {50, 0, 100, 100, 1}
 });
 Busorder_tree rsmt(const std::vector<Busorder_point>& points) {
-  const auto    tree = steiner_tree(points);
+  const auto tree = steiner_tree(points);
   Busorder_tree edges;
   for (auto [a, b] : tree.edges) {
     edges.emplace_back(tree.points[a], tree.points[b]);
@@ -42,7 +42,7 @@ Busorder_tree rsmt(const std::vector<Busorder_point>& points) {
 
 TEST(BoundaryPins, SplitsAtTheOriginalCrossingWithOneSharedTransparentTerminal) {
   const auto original = fixture();
-  const auto model    = split_boundary_nets(original, boxes, rsmt);
+  const auto model = split_boundary_nets(original, boxes, rsmt);
   ASSERT_EQ(model.anchors.size(), 1u);
   EXPECT_EQ(model.split_nets, 1u);
   const auto pin = model.anchors.front();
@@ -61,9 +61,9 @@ TEST(BoundaryPins, SplitsAtTheOriginalCrossingWithOneSharedTransparentTerminal) 
   EXPECT_EQ(original.pin2node, (std::vector<int>{0, 1}));
 }
 TEST(BoundaryPins, PinlessDipThroughOneSideIsRemoved) {
-  auto d         = fixture();
-  d.node_x[1]    = 40;
-  d.node_y[1]    = 40;
+  auto d = fixture();
+  d.node_x[1] = 40;
+  d.node_y[1] = 40;
   const auto dip = [](const std::vector<Busorder_point>&) {
     return Busorder_tree{
         {{10, 20}, {60, 20}},
@@ -90,30 +90,30 @@ TEST(BoundaryPins, PinlessDipThroughOneSideIsRemoved) {
   EXPECT_EQ(split_boundary_nets(d, boxes, through, true).dips_removed, 0u);
 }
 TEST(BoundaryPins, CellWhoseNetsLeaveThroughOneSideMovesAcross) {
-  auto d      = fixture();
+  auto d = fixture();
   d.node_x[0] = 45;
-  auto moved  = d;
+  auto moved = d;
   EXPECT_EQ(move_dipping_cells(moved, boxes, 1), 0u);  // too far
   EXPECT_EQ(move_dipping_cells(moved, boxes, 10), 1u);
   EXPECT_EQ(moved.node_x[0], 50);
   EXPECT_EQ(moved.node_y[0], 20);
   EXPECT_EQ(moved.node_x[1], 90);
   // a cell with a neighbor inside its rectangle stays
-  auto both      = d;
+  auto both = d;
   both.node_x[1] = 20;
   EXPECT_EQ(move_dipping_cells(both, boxes, 10), 0u);
 }
 TEST(BoundaryPins, MaskedControlNetworksAreNeverSplit) {
-  auto d           = fixture();
-  d.net_mask[0]    = 0;
+  auto d = fixture();
+  d.net_mask[0] = 0;
   const auto model = split_boundary_nets(d, boxes, rsmt);
   EXPECT_TRUE(model.anchors.empty());
   EXPECT_EQ(model.design.pin2node, d.pin2node);
   EXPECT_EQ(model.design.net_mask, d.net_mask);
 }
 TEST(BoundaryPins, SeparateReentriesRemainSeparateLocalPieces) {
-  auto d          = fixture();
-  d.node_y[1]     = 80;
+  auto d = fixture();
+  d.node_y[1] = 80;
   const auto maze = [](const std::vector<Busorder_point>&) {
     return Busorder_tree{
         {{10, 20}, {80, 20}},
@@ -134,29 +134,29 @@ TEST(BoundaryPins, SeparateReentriesRemainSeparateLocalPieces) {
   }
 }
 TEST(BoundaryPins, HandlesExteriorIOAndExactBoundaryEndpoints) {
-  auto d           = fixture();
-  d.num_movable    = 1;
-  d.node_x[1]      = 110;
+  auto d = fixture();
+  d.num_movable = 1;
+  d.node_x[1] = 110;
   const auto model = split_boundary_nets(d, boxes, rsmt);
   ASSERT_EQ(model.anchors.size(), 2u);
   EXPECT_EQ(model.design.net_weights.size(), 3u);
-  auto on_edge          = fixture();
-  on_edge.node_x[0]     = 50;
+  auto on_edge = fixture();
+  on_edge.node_x[0] = 50;
   const auto edge_model = split_boundary_nets(on_edge, boxes, rsmt);
   EXPECT_TRUE(edge_model.anchors.empty());
   EXPECT_EQ(edge_model.design.pin2node, on_edge.pin2node);
 }
 TEST(BoundaryPins, OnlyRealCellCoordinatesLeaveTheTemporaryModel) {
-  auto                 d        = fixture();
-  const auto           original = d;
+  auto d = fixture();
+  const auto original = d;
   Boundary_pin_options policy;
-  policy.enabled             = true;
-  policy.iterations          = 20;
+  policy.enabled = true;
+  policy.iterations = 20;
   policy.max_displacement_um = 5;
   Boundary_pins phase(boxes, rsmt, 1, policy);
-  dp::Options   options;
+  dp::Options options;
   options.bins_x = options.bins_y = 4;
-  options.add_fillers             = false;
+  options.add_fillers = false;
   phase.refine(d, options);
   EXPECT_NE(d.node_x, original.node_x);
   EXPECT_EQ(d.node_x.size(), original.node_x.size());
@@ -179,23 +179,22 @@ TEST(BoundaryPins, OnlyRealCellCoordinatesLeaveTheTemporaryModel) {
 
 namespace livehd::placement {
 TEST(BoundaryPins, OrdersBusOnItsOriginalEdgeWithoutMovingRealCells) {
-  auto d        = fixture();
+  auto d = fixture();
   d.num_movable = 6;
-  d.node_x      = {10, 90, 10, 90, 10, 90};
-  d.node_y      = {20, 20, 80, 80, 50, 50};
+  d.node_x = {10, 90, 10, 90, 10, 90};
+  d.node_y = {20, 20, 80, 80, 50, 50};
   d.node_size_x.assign(6, 1);
   d.node_size_y.assign(6, 1);
   d.pin2node = {0, 1, 2, 3, 4, 5};
   d.pin_offset_x.assign(6, 0);
   d.pin_offset_y.assign(6, 0);
-  d.flat_net2pin       = {0, 1, 2, 3, 4, 5};
+  d.flat_net2pin = {0, 1, 2, 3, 4, 5};
   d.flat_net2pin_start = {0, 2, 4, 6};
-  d.net_weights        = {1, 2, 3};
+  d.net_weights = {1, 2, 3};
   d.net_mask.clear();
   d.build_maps();
-  auto       model = split_boundary_nets(d, boxes, rsmt);
-  const auto stats = order_boundary_pins(model,
-                                         boxes,
+  auto model = split_boundary_nets(d, boxes, rsmt);
+  const auto stats = order_boundary_pins(model, boxes,
                                          {
                                              {"data",  1},
                                              {"data",  2},
@@ -213,7 +212,7 @@ TEST(BoundaryPins, OrdersBusOnItsOriginalEdgeWithoutMovingRealCells) {
     EXPECT_GT(p.y, 0);
     EXPECT_LT(p.y, 100);
     if (i) {
-      up   &= model.anchors[i - 1].y < p.y;
+      up &= model.anchors[i - 1].y < p.y;
       down &= model.anchors[i - 1].y > p.y;
     }
   }
@@ -223,12 +222,11 @@ TEST(BoundaryPins, OrdersBusOnItsOriginalEdgeWithoutMovingRealCells) {
     EXPECT_EQ(model.design.node_x[i], d.node_x[i]);
     EXPECT_EQ(model.design.node_y[i], d.node_y[i]);
   }
-  auto crowded                     = split_boundary_nets(d, boxes, rsmt);
+  auto crowded = split_boundary_nets(d, boxes, rsmt);
   crowded.design.layout.site_width = 50;
-  const auto saved                 = crowded.design.node_y;
-  const auto failed                = order_boundary_pins(crowded,
-                                          boxes,
-                                                         {
+  const auto saved = crowded.design.node_y;
+  const auto failed = order_boundary_pins(crowded, boxes,
+                                          {
                                               {"data",  1},
                                               {"data",  2},
                                               {"data", 20}
@@ -238,18 +236,18 @@ TEST(BoundaryPins, OrdersBusOnItsOriginalEdgeWithoutMovingRealCells) {
   EXPECT_EQ(crowded.design.node_y, saved);
 }
 TEST(BoundaryPins, SpacesOrderedPinsAtThePitchAndNarrowsItOnACrowdedEdge) {
-  auto d        = fixture();
+  auto d = fixture();
   d.num_movable = 6;
-  d.node_x      = {10, 90, 10, 90, 10, 90};
-  d.node_y      = {20, 20, 80, 80, 50, 50};
+  d.node_x = {10, 90, 10, 90, 10, 90};
+  d.node_y = {20, 20, 80, 80, 50, 50};
   d.node_size_x.assign(6, 1);
   d.node_size_y.assign(6, 1);
   d.pin2node = {0, 1, 2, 3, 4, 5};
   d.pin_offset_x.assign(6, 0);
   d.pin_offset_y.assign(6, 0);
-  d.flat_net2pin       = {0, 1, 2, 3, 4, 5};
+  d.flat_net2pin = {0, 1, 2, 3, 4, 5};
   d.flat_net2pin_start = {0, 2, 4, 6};
-  d.net_weights        = {1, 1, 1};
+  d.net_weights = {1, 1, 1};
   d.net_mask.clear();
   d.build_maps();
   const std::vector<Bus_bit> bits = {
@@ -270,14 +268,14 @@ TEST(BoundaryPins, SpacesOrderedPinsAtThePitchAndNarrowsItOnACrowdedEdge) {
     return gap;
   };
   // room for the three pins 20 apart on the 0..100 edge: none narrowed, ordered
-  auto       roomy = split_boundary_nets(d, boxes, rsmt);
-  const auto wide  = order_boundary_pins(roomy, boxes, bits, {}, 20);
+  auto roomy = split_boundary_nets(d, boxes, rsmt);
+  const auto wide = order_boundary_pins(roomy, boxes, bits, {}, 20);
   EXPECT_EQ(wide.unordered_after, 0u);
   EXPECT_EQ(wide.narrowed_edges, 0u);
   EXPECT_EQ(wide.min_pitch, 20);
   EXPECT_GE(spacing(roomy), 20);
   // one slot at pitch 40: the edge retries at 20 and still keeps the order
-  auto       tight  = split_boundary_nets(d, boxes, rsmt);
+  auto tight = split_boundary_nets(d, boxes, rsmt);
   const auto narrow = order_boundary_pins(tight, boxes, bits, {}, 40);
   EXPECT_EQ(narrow.capacity_edges, 0u);
   EXPECT_EQ(narrow.narrowed_edges, 1u);
@@ -286,29 +284,28 @@ TEST(BoundaryPins, SpacesOrderedPinsAtThePitchAndNarrowsItOnACrowdedEdge) {
   EXPECT_GE(spacing(tight), 20);
 }
 TEST(BoundaryPins, OrdersPinsAlongSharedTJunctionEdges) {
-  auto d        = fixture();
+  auto d = fixture();
   d.num_movable = 6;
-  d.node_x      = {10, 90, 10, 90, 10, 90};
-  d.node_y      = {20, 20, 40, 40, 30, 30};
+  d.node_x = {10, 90, 10, 90, 10, 90};
+  d.node_y = {20, 20, 40, 40, 30, 30};
   d.node_size_x.assign(6, 1);
   d.node_size_y.assign(6, 1);
   d.pin2node = {0, 1, 2, 3, 4, 5};
   d.pin_offset_x.assign(6, 0);
   d.pin_offset_y.assign(6, 0);
-  d.flat_net2pin       = {0, 1, 2, 3, 4, 5};
+  d.flat_net2pin = {0, 1, 2, 3, 4, 5};
   d.flat_net2pin_start = {0, 2, 4, 6};
-  d.net_weights        = {1, 2, 3};
+  d.net_weights = {1, 2, 3};
   d.net_mask.clear();
   d.build_maps();
-  const auto mesh  = Region_mesh::from_rects({
+  const auto mesh = Region_mesh::from_rects({
       { 0,  0,  50, 100},
       {50,  0, 100,  50},
       {50, 50, 100, 100}
   });
   auto model = split_boundary_nets(d, mesh, rsmt);
   ASSERT_EQ(model.anchors.size(), 3u);
-  const auto stats = order_boundary_pins(model,
-                                         mesh,
+  const auto stats = order_boundary_pins(model, mesh,
                                          {
                                              {"data",  1},
                                              {"data",  2},
@@ -326,16 +323,15 @@ TEST(BoundaryPins, OrdersPinsAlongSharedTJunctionEdges) {
   }
 }
 TEST(BoundaryPins, AvoidsMacroInteriorsAlongTheOriginalEdge) {
-  auto d           = fixture();
+  auto d = fixture();
   // This edge crosses a macro because mesh pruning removed its horizontal cuts.
-  d.node_x[2]      = 40;
-  d.node_y[2]      = 10;
+  d.node_x[2] = 40;
+  d.node_y[2] = 10;
   d.node_size_x[2] = 20;
   d.node_size_y[2] = 30;
   d.build_maps();
-  auto       model = split_boundary_nets(d, boxes, rsmt);
-  const auto stats = order_boundary_pins(model,
-                                         boxes,
+  auto model = split_boundary_nets(d, boxes, rsmt);
+  const auto stats = order_boundary_pins(model, boxes,
                                          {
                                              {"data", 0}
   },
@@ -347,11 +343,10 @@ TEST(BoundaryPins, AvoidsMacroInteriorsAlongTheOriginalEdge) {
   EXPECT_EQ(model.anchors[0].x, 50);
   EXPECT_TRUE(model.anchors[0].y <= 10 || model.anchors[0].y >= 40);
   // A fully obstructed edge has no valid assignment; retain and report it.
-  d.node_y[2]        = 0;
-  d.node_size_y[2]   = 100;
-  model              = split_boundary_nets(d, boxes, rsmt);
-  const auto blocked = order_boundary_pins(model,
-                                           boxes,
+  d.node_y[2] = 0;
+  d.node_size_y[2] = 100;
+  model = split_boundary_nets(d, boxes, rsmt);
+  const auto blocked = order_boundary_pins(model, boxes,
                                            {
                                                {"data", 0}
   },
@@ -361,8 +356,8 @@ TEST(BoundaryPins, AvoidsMacroInteriorsAlongTheOriginalEdge) {
   EXPECT_EQ(model.anchors[0].y, 20);
 }
 TEST(BoundaryPins, RepeatedBitCrossingsRemainFixedAndAreReported) {
-  auto d          = fixture();
-  d.node_y[1]     = 80;
+  auto d = fixture();
+  d.node_y[1] = 80;
   const auto maze = [](const std::vector<Busorder_point>&) {
     return Busorder_tree{
         {{10, 20}, {80, 20}},
@@ -372,10 +367,9 @@ TEST(BoundaryPins, RepeatedBitCrossingsRemainFixedAndAreReported) {
         {{20, 80}, {90, 80}}
     };
   };
-  auto       model = split_boundary_nets(d, boxes, maze);
+  auto model = split_boundary_nets(d, boxes, maze);
   const auto saved = model.design.node_y;
-  const auto stats = order_boundary_pins(model,
-                                         boxes,
+  const auto stats = order_boundary_pins(model, boxes,
                                          {
                                              {"data", 3}
   });
@@ -384,39 +378,39 @@ TEST(BoundaryPins, RepeatedBitCrossingsRemainFixedAndAreReported) {
   EXPECT_EQ(model.design.node_y, saved);
 }
 TEST(BoundaryPins, LiveSessionPreservesFillersAcrossOrderingAndRelease) {
-  auto                           d        = fixture();
-  const auto                     topology = d.pin2node;
+  auto d = fixture();
+  const auto topology = d.pin2node;
   const std::vector<std::string> names{"cell:left", "cell:right", "io:out"};
-  dp::Options                    base;
+  dp::Options base;
   base.max_iterations = 20;
   base.min_iterations = 0;
   base.bins_x = base.bins_y = 8;
-  base.filler_max_count     = 32;
-  base.max_step             = 1e-5;  // keep the two cells on opposite sides of the cut
+  base.filler_max_count = 32;
+  base.max_step = 1e-5;  // keep the two cells on opposite sides of the cut
   base.legalize = base.detailed_place = false;
   Placement_session session;
   session.advance(d, base, names, "initial", 20);
-  const auto saved     = session.snapshot();
+  const auto saved = session.snapshot();
   const auto particles = saved.optimizer.x.size() - d.node_x.size();
   ASSERT_GT(particles, 0u);
-  unsigned timing_calls    = 0;
+  unsigned timing_calls = 0;
   base.checkpoint_interval = 5;
-  base.checkpoint          = [&](const dp::Design& physical, int) {
+  base.checkpoint = [&](const dp::Design& physical, int) {
     EXPECT_EQ(physical.pin2node, topology);
     EXPECT_EQ(physical.node_x.size(), 3u);
     ++timing_calls;
     dp::GpUpdate update;
     update.net_weights = {4};
     dp::PinTiming timing;
-    timing.driver     = {-1, 0};
-    timing.weight     = {0., 1.};
+    timing.driver = {-1, 0};
+    timing.weight = {0., 1.};
     update.pin_timing = std::move(timing);
     return update;
   };
   Boundary_pin_options options;
-  options.order             = true;
+  options.order = true;
   options.settle_iterations = 20;
-  options.iterations        = 50;
+  options.iterations = 50;
   options.max_displacement_um = 20;
   Boundary_pins boundary(boxes, rsmt, 1, options);
   boundary.refine(d, base, &session, names);
@@ -436,30 +430,30 @@ TEST(BoundaryPins, LiveSessionPreservesFillersAcrossOrderingAndRelease) {
 }
 // A guide that pulls nothing (every weight zero) still has one entry per physical pin; the split model has more pins.
 TEST(BoundaryPins, LiveSessionProjectsDisabledPinTiming) {
-  auto                           d = fixture();
+  auto d = fixture();
   const std::vector<std::string> names{"cell:left", "cell:right", "io:out"};
-  dp::Options                    base;
+  dp::Options base;
   base.max_iterations = 20;
   base.min_iterations = 0;
   base.bins_x = base.bins_y = 8;
-  base.filler_max_count     = 32;
-  base.max_step             = 1e-5;
+  base.filler_max_count = 32;
+  base.max_step = 1e-5;
   base.legalize = base.detailed_place = false;
   Placement_session session;
   session.advance(d, base, names, "initial", 20);
   base.checkpoint_interval = 5;
-  base.checkpoint          = [](const dp::Design&, int) {
-    dp::GpUpdate  update;
+  base.checkpoint = [](const dp::Design&, int) {
+    dp::GpUpdate update;
     dp::PinTiming timing;
-    timing.driver     = {-1, -1};
-    timing.weight     = {0., 0.};
+    timing.driver = {-1, -1};
+    timing.weight = {0., 0.};
     update.pin_timing = std::move(timing);
     return update;
   };
   Boundary_pin_options options;
-  options.order               = true;
-  options.settle_iterations   = 20;
-  options.iterations          = 50;
+  options.order = true;
+  options.settle_iterations = 20;
+  options.iterations = 50;
   options.max_displacement_um = 20;
   Boundary_pins boundary(boxes, rsmt, 1, options);
   ASSERT_NO_THROW(boundary.refine(d, base, &session, names));

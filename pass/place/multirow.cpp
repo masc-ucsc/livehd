@@ -33,19 +33,19 @@ std::map<std::string, int64_t> first_core_rows(const ph::Floorplan& fp) {
   std::map<std::string, int64_t> origins;
   for (const auto& row : fp.rows) {
     const auto [it, added] = origins.try_emplace(row.site, row.y);
-    it->second             = std::min(it->second, row.y);
+    it->second = std::min(it->second, row.y);
   }
   return origins;
 }
 
-std::optional<std::string> multirow_start_master(const ph::Technology& tech, const ph::Floorplan& fp, size_t start_row,
-                                                 const std::string& master, const Multirow_options& options) {
+std::optional<std::string> multirow_start_master(const ph::Technology& tech, const ph::Floorplan& fp, size_t start_row, const std::string& master,
+                                                 const Multirow_options& options) {
   const auto& row = fp.rows.at(start_row);
-  const auto& m   = tech.macros.at(master);
-  const auto  k   = multirow_rows(tech, m);
+  const auto& m = tech.macros.at(master);
+  const auto k = multirow_rows(tech, m);
   require(k != 0, "multirow start check needs a multi-row CORE master");
   const auto row_height = std::llround(tech.sites.at(m.site).height * tech.dbu);
-  const auto offset     = row.y - first_core_y(fp, options, m.site);
+  const auto offset = row.y - first_core_y(fp, options, m.site);
   if (row.site != m.site || offset % row_height != 0) {
     return std::nullopt;
   }
@@ -54,9 +54,8 @@ std::optional<std::string> multirow_start_master(const ph::Technology& tech, con
   // row availability is not checked).
   std::vector<ph::Orientation> orientations{row.orientation};
   for (size_t h = 1; h < k; ++h) {
-    const auto above = std::find_if(fp.rows.begin(), fp.rows.end(), [&](const ph::Row& r) {
-      return r.site == m.site && r.y == row.y + int64_t(h) * row_height;
-    });
+    const auto above
+        = std::find_if(fp.rows.begin(), fp.rows.end(), [&](const ph::Row& r) { return r.site == m.site && r.y == row.y + int64_t(h) * row_height; });
     if (above == fp.rows.end()) {
       orientations.clear();  // unknown span: rails are not judged
       break;
@@ -64,31 +63,20 @@ std::optional<std::string> multirow_start_master(const ph::Technology& tech, con
     orientations.push_back(above->orientation);
   }
   const Pg_rail_model rails(tech);
-  Refusal             refusal = Refusal::none;
+  Refusal refusal = Refusal::none;
   if (orientations.empty()) {
     for (const auto* candidate : {&master, &multirow_internal::rail_twin(options, master)}) {
-      if (!candidate->empty()
-          && start_refusal(tech.macros.at(*candidate), *candidate, k, offset / row_height, row.orientation, options)
-                 == Refusal::none) {
+      if (!candidate->empty() && start_refusal(tech.macros.at(*candidate), *candidate, k, offset / row_height, row.orientation, options) == Refusal::none) {
         return *candidate;
       }
     }
     return std::nullopt;
   }
-  const auto* chosen = multirow_internal::start_master(tech,
-                                                       rails,
-                                                       master,
-                                                       k,
-                                                       size_t(offset / row_height),
-                                                       row.orientation,
-                                                       orientations,
-                                                       options,
-                                                       refusal);
+  const auto* chosen = multirow_internal::start_master(tech, rails, master, k, size_t(offset / row_height), row.orientation, orientations, options, refusal);
   return chosen ? std::optional<std::string>{*chosen} : std::nullopt;
 }
 
-bool multirow_start_allowed(const ph::Technology& tech, const ph::Floorplan& fp, size_t start_row, const std::string& master,
-                            const Multirow_options& options) {
+bool multirow_start_allowed(const ph::Technology& tech, const ph::Floorplan& fp, size_t start_row, const std::string& master, const Multirow_options& options) {
   return multirow_start_master(tech, fp, start_row, master, options) == master;
 }
 
@@ -96,15 +84,14 @@ Multirow_report anchor_multirow_cells(const ph::Technology& tech, ph::Floorplan&
   multirow_internal::require_controls(tech, fp, options);
   std::vector<size_t> cells;
   for (size_t i = 0; i < fp.components.size(); ++i) {
-    const auto& c      = fp.components[i];
-    const auto  master = tech.macros.find(c.macro);
+    const auto& c = fp.components[i];
+    const auto master = tech.macros.find(c.macro);
     require(master != tech.macros.end() && c.place.is_valid(), "multirow packing requires known masters and seeded cells");
     const auto k = multirow_rows(tech, master->second);
     if (!k || (options.admits && !options.admits(c.macro)) || frame_role(tech, c) != Frame_role::movable) {
       continue;
     }
-    if (c.place.height != int64_t(k) * std::llround(tech.sites.at(master->second.site).height * tech.dbu)
-        || ph::swaps_axes(c.place.orientation)) {
+    if (c.place.height != int64_t(k) * std::llround(tech.sites.at(master->second.site).height * tech.dbu) || ph::swaps_axes(c.place.orientation)) {
       throw std::invalid_argument("multirow cell footprint differs from its LEF rows: " + c.name);
     }
     cells.push_back(i);
@@ -116,7 +103,7 @@ Multirow_report anchor_multirow_cells(const ph::Technology& tech, ph::Floorplan&
     const auto &ca = fp.components[a], &cb = fp.components[b];
     return std::tie(cb.place.width, ca.name, a) < std::tie(ca.place.width, cb.name, b);
   });
-  auto   proposal = fp;
+  auto proposal = fp;
   Packer packer(tech, proposal, options);
   for (size_t cell : cells) {
     packer.anchor(cell);

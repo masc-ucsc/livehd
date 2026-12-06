@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "lhd_tune.hpp"
 
@@ -33,13 +33,11 @@ namespace fs = std::filesystem;
 
 std::string hex16(uint64_t v) { return std::format("{:016x}", v); }
 
-int64_t unix_seconds_now() {
-  return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-}
+int64_t unix_seconds_now() { return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count(); }
 
 std::string iso8601_utc(int64_t unix_seconds) {
   const std::time_t t = static_cast<std::time_t>(unix_seconds);
-  std::tm           tm{};
+  std::tm tm{};
   ::gmtime_r(&t, &tm);
   char buf[32];
   std::strftime(buf, sizeof buf, "%Y-%m-%dT%H:%M:%SZ", &tm);
@@ -48,7 +46,7 @@ std::string iso8601_utc(int64_t unix_seconds) {
 
 bool write_file_atomic(const std::string& path, std::string_view bytes, std::string& why) {
   std::error_code ec;
-  const fs::path  p(path);
+  const fs::path p(path);
   if (p.has_parent_path()) {
     fs::create_directories(p.parent_path(), ec);
     if (ec) {
@@ -67,7 +65,7 @@ bool write_file_atomic(const std::string& path, std::string_view bytes, std::str
 
 Jsonl_load load_jsonl(const std::string& path, std::string_view schema, bool read_only) {
   Jsonl_load out;
-  auto       text = read_file(path);
+  auto text = read_file(path);
   if (!text) {
     return out;  // missing: an empty history
   }
@@ -75,7 +73,7 @@ Jsonl_load load_jsonl(const std::string& path, std::string_view schema, bool rea
 
   // Everything after the last newline is a partial record (a crash mid-append).
   size_t complete = text->rfind('\n');
-  complete        = complete == std::string::npos ? 0 : complete + 1;
+  complete = complete == std::string::npos ? 0 : complete + 1;
   if (complete < text->size()) {
     out.dropped_partial = true;
   }
@@ -83,7 +81,7 @@ Jsonl_load load_jsonl(const std::string& path, std::string_view schema, bool rea
   auto untrusted = [&](std::string reason) {
     out.lines.clear();
     out.status = Jsonl_load::Status::bad;
-    out.why    = std::move(reason);
+    out.why = std::move(reason);
     if (read_only) {
       return out;
     }
@@ -97,11 +95,11 @@ Jsonl_load load_jsonl(const std::string& path, std::string_view schema, bool rea
   };
 
   size_t pos = 0;
-  size_t n   = 0;
+  size_t n = 0;
   while (pos < complete) {
-    const size_t eol  = text->find('\n', pos);
-    const auto   line = std::string_view{*text}.substr(pos, eol - pos);
-    pos               = eol + 1;
+    const size_t eol = text->find('\n', pos);
+    const auto line = std::string_view{*text}.substr(pos, eol - pos);
+    pos = eol + 1;
     ++n;
     if (line.empty()) {
       continue;  // a blank line carries nothing; tolerated
@@ -112,8 +110,7 @@ Jsonl_load load_jsonl(const std::string& path, std::string_view schema, bool rea
       return untrusted(std::format("line {} is not a JSON object", n));
     }
     const auto it = doc.FindMember("schema");
-    if (it == doc.MemberEnd() || !it->value.IsString()
-        || std::string_view{it->value.GetString(), it->value.GetStringLength()} != schema) {
+    if (it == doc.MemberEnd() || !it->value.IsString() || std::string_view{it->value.GetString(), it->value.GetStringLength()} != schema) {
       return untrusted(std::format("line {} is not schema {}", n, schema));
     }
     out.lines.emplace_back(line);
@@ -133,7 +130,7 @@ bool append_jsonl(const std::string& path, const std::vector<std::string>& lines
     return true;
   }
   std::error_code ec;
-  const fs::path  p(path);
+  const fs::path p(path);
   if (p.has_parent_path()) {
     fs::create_directories(p.parent_path(), ec);
   }
@@ -190,7 +187,7 @@ bool clone_tree(const std::string& src, const std::string& dst, std::string& why
     return q + "'";
   };
   const auto cmd = std::format("/bin/cp --reflink=always -a {} {} 2>/dev/null", quote(src), quote(dst));
-  const int  st  = std::system(cmd.c_str());
+  const int st = std::system(cmd.c_str());
   if (st == 0) {
     return true;
   }

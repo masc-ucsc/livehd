@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstdint>
@@ -26,19 +26,19 @@ public:
   struct Scope {
     Scope(Scope_type _type, std::string_view _func_id, std::string_view _scope) : type(_type), func_id(_func_id), scope(_scope) {}
 
-    Scope_type                                                type;
-    std::string                                               func_id;
-    std::string                                               scope;  // 0.0.1 ...
-    std::vector<std::string>                                  declared;
+    Scope_type type;
+    std::string func_id;
+    std::string scope;  // 0.0.1 ...
+    std::vector<std::string> declared;
     absl::flat_hash_map<std::string, std::shared_ptr<Bundle>> varmap;  // field, value, path_scope (case-sensitive)
-    Scope*                                                    parent{nullptr};
-    int                                                       depth{-1};  // index in `stack` while active, else -1
+    Scope* parent{nullptr};
+    int depth{-1};  // index in `stack` while active, else -1
     // Set by the caller (constprop's process_stmts) when this scope is the
     // body of an if-arm whose condition is not a comptime-known true/false.
     // On leave_scope, every var listed in modified_under_uncertainty is
     // invalidated in its declaring scope so the unknown side-effects of the
     // arm don't leak out. See record_uncertain_modification().
-    bool                                                      uncertain_cond{false};
+    bool uncertain_cond{false};
     // Variable or field paths modified inside this uncertain arm, invalidated
     // on leave_scope. Field precision matters: a conditional write to `p.a`
     // must not erase a definite value already established for sibling `p.b`.
@@ -46,13 +46,13 @@ public:
     // inside the arm, and a linear vector scan there was O(writes^2) per arm
     // (string compares) on big always-blocks. Order does not matter (each entry
     // is invalidated independently on exit).
-    absl::flat_hash_set<std::string>                          modified_under_uncertainty;
+    absl::flat_hash_set<std::string> modified_under_uncertainty;
   };
 
   static inline Dlop invalid_lconst{};  // default Dlop is Type::Invalid
 
-  Symbol_table()                               = default;
-  Symbol_table(const Symbol_table&)            = delete;
+  Symbol_table() = default;
+  Symbol_table(const Symbol_table&) = delete;
   Symbol_table& operator=(const Symbol_table&) = delete;
 
   // Active scope chain: innermost at back(). Pointers refer into scope_storage.
@@ -60,12 +60,12 @@ public:
   // This unit will be retried after an import publishes its values.
   bool import_pending = false;
 
-  void                    function_scope(std::string_view func_id);
+  void function_scope(std::string_view func_id);
   // Push a block scope keyed by `key` (e.g. an LNAST nid hash). Re-entering
   // the same `key` on a subsequent iteration restores the same Scope object,
   // so per-iteration state (declarations, values) persists across the upass
   // fixed-point loop. Returns the Scope that was pushed.
-  Scope*                  block_scope(uint64_t key);
+  Scope* block_scope(uint64_t key);
   std::shared_ptr<Bundle> leave_scope();  // output bundle only when leaving function scope
 
   // Mark the current (innermost) scope as the body of an uncertain-cond
@@ -131,11 +131,11 @@ public:
   struct Pending_decl {
     upass::Kind kind{upass::Kind::unknown};
     upass::Mode mode{upass::Mode::unknown};
-    Dlop        decl_max;
-    Dlop        decl_min;
-    bool        comptime{false};
+    Dlop decl_max;
+    Dlop decl_min;
+    bool comptime{false};
   };
-  absl::flat_hash_map<std::string, Pending_decl>             pending_decl_facts;
+  absl::flat_hash_map<std::string, Pending_decl> pending_decl_facts;
   // Reverse index: root var name → the full pending_decl_facts keys (root.field)
   // stashed under it. leave_scope() uses it to drop a scope's still-unapplied
   // field facts in O(scope vars) when their root goes out of write-scope —
@@ -165,7 +165,7 @@ public:
   // Names whose CONDITIONAL writes (the arms of an `if`/`match` expression's
   // temp) did not all copy one origin: none of them may record it
   // (uPass_constprop::note_copy_origin). Transient; cleared with the stash.
-  absl::flat_hash_set<std::string>              origin_poisoned;
+  absl::flat_hash_set<std::string> origin_poisoned;
 
   // Value range {min, max} of each integer OUTPUT of a Sub instance, by
   // handle, then port (the runner's stash_sub_instance_port_facts; copied to a
@@ -183,49 +183,49 @@ public:
   // (06-functions: a single-output result auto-unwraps), so a cast of the bare
   // handle reads `handle.<port>`'s declared facts. Transient; cleared with the
   // stash.
-  absl::flat_hash_map<std::string, std::string>                                  single_output_port;
+  absl::flat_hash_map<std::string, std::string> single_output_port;
   // The integer outputs of a Sub instance whose port DECLARES no range (an
   // untyped `mod` output, `-> (o)`), by handle: nothing at the call site bounds
   // what they carry, so a read of one is an unknown-range value that may not
   // fit a narrower typed destination (user ruling 2026-09-28 (21)). The runner
   // marks such a read in wide_values. Copied to a user-visible alias of the
   // handle with the pending facts. Transient; cleared with the stash.
-  absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>>             opaque_sub_outputs;
+  absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>> opaque_sub_outputs;
   // Every output port name (flattened, `cmd.op`) of a Sub instance, by handle:
   // a read of any other field of the handle is absent (`unknown-field`), even
   // where nothing reads the value. Copied to a user-visible alias of the
   // handle with the pending facts. Transient; cleared with the stash.
-  absl::flat_hash_map<std::string, std::vector<std::string>>                     sub_output_names;
+  absl::flat_hash_map<std::string, std::vector<std::string>> sub_output_names;
   // The ELEMENT range of a SINGLE-output Sub instance whose output is an ARRAY
   // (`-> (rows:[2]U8)`), by handle: `h[k]` reads lane k of that output, never
   // the handle's own whole-port scalar slot (which `h[0]` used to alias).
   // Invalid bounds when the element is not a known integer. Copied to a
   // user-visible alias of the handle with the pending facts. Transient;
   // cleared with the stash.
-  absl::flat_hash_map<std::string, Port_range>                                   sub_array_output_elems;
+  absl::flat_hash_map<std::string, Port_range> sub_array_output_elems;
   // How a diagnostic names a Sub call-result handle that is a compiler temp
   // (`%y_0` for `a + cmp(a=a, b=b)`): `cmp(…).lt` (the runner's
   // stash_sub_instance_port_facts). Transient; cleared with the stash.
-  absl::flat_hash_map<std::string, std::string>                                  call_result_label;
+  absl::flat_hash_map<std::string, std::string> call_result_label;
   // The callee (as the call spelled it) whose INLINED result a compiler temp
   // holds (`%y_0` for `(y, x) = dox(a=3)`), so an absent-field read on it --
   // a destructure slot that matches no output -- names the call, not the
   // temp. Transient; cleared with the stash.
-  absl::flat_hash_map<std::string, std::string>                                  call_result_callee;
+  absl::flat_hash_map<std::string, std::string> call_result_callee;
   // Typed names written (upass.bitwidth) with a value whose range nothing
   // derived (a concat awaiting its lane widths, an opaque call result): the
   // overflow check could not judge that write, so the declared type is not a
   // sound read range for the name any more. Consumers that bound a read by its
   // declared type (bitwidth, the runner's wrap/sat, cast and argument checks)
   // skip these. Base names. Transient; cleared with the stash.
-  absl::flat_hash_set<std::string>                                               unchecked_typed;
+  absl::flat_hash_set<std::string> unchecked_typed;
   // Values (upass.bitwidth) whose range is unbounded because they are integers
   // too WIDE for an i64 range (`x << n`, a u40 product, a u64): unlike a value
   // nothing derived a range for, these may not fit any narrower typed
   // destination or parameter. The runner adds a read of an opaque Sub output
   // (opaque_sub_outputs), which is judged the same way. Transient; cleared
   // with the stash.
-  absl::flat_hash_set<std::string>                                               wide_values;
+  absl::flat_hash_set<std::string> wide_values;
   // Test-block INSTANCE HANDLES (`mut d = dut`, bare dotted access sugar for
   // an anonymous regref): handle name -> the unit it drives. A handle is not a
   // tuple: its fields are the unit's ports (and, through the sim, its state), so
@@ -233,7 +233,7 @@ public:
   // field, and a read `d.o` is a runtime value with the port's declared facts.
   // The runner binds them; constprop reads through them. Transient; cleared
   // with the stash.
-  absl::flat_hash_map<std::string, std::shared_ptr<Lnast>>                       instance_handles;
+  absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> instance_handles;
 
   // The range of instance output `path` ("handle.port"); nullptr when unknown.
   const Port_range* sub_output_range(std::string_view path) const {
@@ -279,7 +279,7 @@ public:
       return std::nullopt;
     }
     const auto [var, field] = get_var_field(name);
-    const auto* slot        = find_slot_read(var);
+    const auto* slot = find_slot_read(var);
     if (slot == nullptr) {
       return std::nullopt;
     }
@@ -312,7 +312,7 @@ public:
       return std::nullopt;
     }
     const auto [var, field] = get_var_field(name);  // one scope walk (was has_trivial + get_bundle + get_trivial)
-    const auto* slot        = find_slot_read(var);
+    const auto* slot = find_slot_read(var);
     if (slot == nullptr) {
       return std::nullopt;
     }
@@ -391,7 +391,7 @@ public:
   bool is_known_const(std::string_view name) const;
 
   // Dlop can be 0sb? or 123 or string or bool or nil or runtime (0sb? and runtime?)
-  const Dlop&             get_trivial(std::string_view key) const;
+  const Dlop& get_trivial(std::string_view key) const;
   std::shared_ptr<Bundle> get_bundle(std::string_view key) const;
   // COW variant for in-place mutation: un-shares the varmap slot before
   // returning it, so writes don't leak into whole-bundle-assignment aliases
@@ -424,22 +424,22 @@ private:
   // deep if nest); with this the innermost declaring scope is the back of the
   // name's list, checked against the innermost Function barrier.
   absl::flat_hash_map<std::string, absl::InlinedVector<Scope*, 2>> bindings_;
-  std::vector<int>                                                 func_depth_;
-  std::vector<int>                                                 uncertain_depth_;
-  void                                                             bind(Scope* s, std::string_view var);
-  void                                                             push_scope(Scope* s);
-  void                                                             pop_scope();
-  [[nodiscard]] Scope*                                             anchor(std::string_view var);
+  std::vector<int> func_depth_;
+  std::vector<int> uncertain_depth_;
+  void bind(Scope* s, std::string_view var);
+  void push_scope(Scope* s);
+  void pop_scope();
+  [[nodiscard]] Scope* anchor(std::string_view var);
 
   // Walks the active stack from innermost outward, stopping at and including
   // the nearest Function scope. This is the WRITE/anchor variant —
   // a callee body cannot mutate caller variables. Reads use
   // find_decl_scope_read, which crosses the Function barrier (closure
   // capture of outer comptime consts).
-  Scope*       find_decl_scope(std::string_view var);
+  Scope* find_decl_scope(std::string_view var);
   const Scope* find_decl_scope(std::string_view var) const;
   // An uncertain scope lies between the innermost scope and `decl` (exclusive).
-  bool         crosses_uncertain_scope(const Scope* decl) const;
+  bool crosses_uncertain_scope(const Scope* decl) const;
   const Scope* find_decl_scope_read(std::string_view var) const;
   // The same read-transparent walk, returning the varmap slot itself: the caller that needs the bundle
   // (has_trivial, get_trivial, get_bundle, ...) would otherwise hash `var` once to find the scope and a

@@ -17,27 +17,27 @@
 namespace livehd::placement {
 namespace {
 struct Fixture {
-  physical::Technology      tech;
-  physical::Floorplan       fp;
-  timing::Feedback          timing;
+  physical::Technology tech;
+  physical::Floorplan fp;
+  timing::Feedback timing;
   Terminal_legalize_options options;
   Fixture(int width = 100, int height = 10) {
-    tech.dbu = fp.dbu  = 100;
+    tech.dbu = fp.dbu = 100;
     tech.sites["site"] = {1, 1, true};
-    auto& m            = tech.macros["cell"];
+    auto& m = tech.macros["cell"];
     m.width = m.height = 1;
-    m.klass            = "CORE";
-    m.site             = "site";
-    m.symmetry_x       = true;
-    m.pins["Y"]        = {"OUTPUT", "SIGNAL", {{"M1", {.4, .4, .6, .6}}}};
-    m.pins["A"]        = {"INPUT", "SIGNAL", {{"M1", {.4, .4, .6, .6}}}};
-    auto& l            = tech.layers["M1"];
-    l.width            = .1;
+    m.klass = "CORE";
+    m.site = "site";
+    m.symmetry_x = true;
+    m.pins["Y"] = {"OUTPUT", "SIGNAL", {{"M1", {.4, .4, .6, .6}}}};
+    m.pins["A"] = {"INPUT", "SIGNAL", {{"M1", {.4, .4, .6, .6}}}};
+    auto& l = tech.layers["M1"];
+    l.width = .1;
     l.pitch_x = l.pitch_y = 1;
     l.offset_x = l.offset_y = .5;
-    l.has_offset            = true;
-    l.direction             = "HORIZONTAL";
-    fp.die                  = {0, 0, double(width * 100), double(height * 100)};
+    l.has_offset = true;
+    l.direction = "HORIZONTAL";
+    fp.die = {0, 0, double(width * 100), double(height * 100)};
     for (int y = 0; y < height; ++y) {
       fp.rows.push_back({"r" + std::to_string(y), "site", 0, y * 100, width, 100, physical::Orientation::N});
     }
@@ -46,14 +46,16 @@ struct Fixture {
   }
   size_t cell(int x, int y, std::string master = "cell") {
     const auto& m = tech.macros.at(master);
-    Ann_place   p(x * 100, y * 100, std::llround(m.width * 100), std::llround(m.height * 100));
-    p.status     = physical::Status::PLACED;
+    Ann_place p(x * 100, y * 100, std::llround(m.width * 100), std::llround(m.height * 100));
+    p.status = physical::Status::PLACED;
     const auto i = fp.components.size();
     fp.components.push_back({"c" + std::to_string(i), master, p});
     return i;
   }
   void net(size_t a, size_t b, double slack) {
-    fp.nets.push_back({"n" + std::to_string(fp.nets.size()), {{fp.components[a].name, "Y"}, {fp.components[b].name, "A"}}});
+    fp.nets.push_back({
+        "n" + std::to_string(fp.nets.size()), {{fp.components[a].name, "Y"}, {fp.components[b].name, "A"}}
+    });
     timing.pin(fp.components[b].name + ":A").slack = slack;
     timing.pin(fp.components[a].name + ":Y").slack = slack;
   }
@@ -72,8 +74,7 @@ struct Fixture {
       for (const auto& c : fp.components) {
         if (tech.macros.at(c.macro).klass.starts_with("CORE")) {
           area += std::max(0., std::min(b.bounds.xh, double(c.place.x + c.place.width)) - std::max(b.bounds.xl, double(c.place.x)))
-                  * std::max(0.,
-                             std::min(b.bounds.yh, double(c.place.y + c.place.height)) - std::max(b.bounds.yl, double(c.place.y)));
+                  * std::max(0., std::min(b.bounds.yh, double(c.place.y + c.place.height)) - std::max(b.bounds.yl, double(c.place.y)));
         }
       }
       EXPECT_NEAR(area, b.after, 1e-6);
@@ -86,8 +87,7 @@ struct Fixture {
         const auto& b = fp.components[j].place;
         if (a.y < b.y + b.height && b.y < a.y + a.height) {
           EXPECT_TRUE(a.x + a.width <= b.x || b.x + b.width <= a.x);
-          if (tech.macros.at(fp.components[i].macro).klass.starts_with("CORE")
-              && tech.macros.at(fp.components[j].macro).klass.starts_with("CORE")) {
+          if (tech.macros.at(fp.components[i].macro).klass.starts_with("CORE") && tech.macros.at(fp.components[j].macro).klass.starts_with("CORE")) {
             EXPECT_TRUE(a.x + a.width + 100 * (pads[i] + pads[j]) <= b.x || b.x + b.width + 100 * (pads[i] + pads[j]) <= a.x);
           }
         }
@@ -101,13 +101,13 @@ TEST(TerminalLegalize, KeepsTypedCellEdgesApartAndAccountsForMirroring) {
   Fixture f(10, 1);
   f.options.bins_x = f.options.bins_y = 1;
   f.options.padding_sites = f.options.critical_padding_sites = 0;
-  f.tech.library_rules["LEF58_CELLEDGESPACINGTABLE"]         = {"CELLEDGESPACINGTABLE EDGETYPE 1 2 0.5 ;"};
-  f.tech.macros["other"]                                     = f.tech.macros["cell"];
+  f.tech.library_rules["LEF58_CELLEDGESPACINGTABLE"] = {"CELLEDGESPACINGTABLE EDGETYPE 1 2 0.5 ;"};
+  f.tech.macros["other"] = f.tech.macros["cell"];
   f.tech.macros["cell"].properties.push_back({"LEF58_EDGETYPE", "EDGETYPE RIGHT 1 HALFROW 1 ;", 'S'});
   f.tech.macros["other"].properties.push_back({"LEF58_EDGETYPE", "EDGETYPE LEFT 2 CELLROW 1 ;", 'S'});
   const auto fixed = f.cell(0, 0), movable = f.cell(1, 0, "other");
-  auto&      a   = f.fp.components[fixed];
-  auto&      b   = f.fp.components[movable];
+  auto& a = f.fp.components[fixed];
+  auto& b = f.fp.components[movable];
   a.place.status = physical::Status::FIXED;
   const physical::Cell_edge_rules rules(f.tech, f.fp.dbu);
   EXPECT_THROW(rules.check(f.fp), std::runtime_error);
@@ -122,18 +122,18 @@ TEST(TerminalLegalize, MovesOffAnImplantSpacingViolation) {
   Fixture f(10, 1);
   f.options.bins_x = f.options.bins_y = 1;
   f.options.padding_sites = f.options.critical_padding_sites = 0;
-  f.tech.macros["other"]                                     = f.tech.macros["cell"];
-  f.tech.macros["cell"].obstructions                         = {
+  f.tech.macros["other"] = f.tech.macros["cell"];
+  f.tech.macros["cell"].obstructions = {
       {"A", {0, 0, 1, 1}}
   };
   f.tech.macros["other"].obstructions = {
       {"B", {0, 0, 1, 1}}
   };
   f.tech.implant_layers["A"].spacing["B"] = 1;
-  f.tech.implant_layers["B"]              = {};
-  const auto fixed                        = f.cell(0, 0);
-  f.fp.components[fixed].place.status     = physical::Status::FIXED;
-  const auto moved                        = f.cell(1, 0, "other");
+  f.tech.implant_layers["B"] = {};
+  const auto fixed = f.cell(0, 0);
+  f.fp.components[fixed].place.status = physical::Status::FIXED;
+  const auto moved = f.cell(1, 0, "other");
   EXPECT_THROW(physical::check_implant_rules(f.tech, f.fp), std::runtime_error);
   ASSERT_NO_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options));
   EXPECT_EQ(f.fp.components[moved].place.x, 200);
@@ -161,14 +161,14 @@ TEST(TerminalLegalize, PaddedCellsUseWholeRowWithoutFragmentingRemainingCapacity
 TEST(TerminalLegalize, PinDenseSpotsSpreadAndGiveUpPaddingThatDoesNotFit) {
   // Six two-pin cells on one spot: 12 pins in a bin of four rows (16 um2).
   struct Outcome {
-    int64_t                  min_gap = INT64_MAX;
+    int64_t min_gap = INT64_MAX;
     Terminal_legalize_report report;
   };
   const auto run = [](double pin_density, int width) {
     Fixture f(width, 4);
     f.options.bins_x = f.options.bins_y = 1;
-    f.options.pin_density               = pin_density;
-    f.options.pin_padding_rows          = 20;  // the fixture's sites are as wide as its rows are tall
+    f.options.pin_density = pin_density;
+    f.options.pin_padding_rows = 20;  // the fixture's sites are as wide as its rows are tall
     for (int i = 0; i < 6; ++i) {
       f.cell(width / 2, 1);
     }
@@ -209,12 +209,12 @@ TEST(TerminalLegalize, PinFootprintPadsEachCellByItsOwnPins) {
   }) {
     Fixture f(40, 1);
     f.options.bins_x = f.options.bins_y = 1;
-    f.options.pin_footprint             = limit;
-    f.options.pin_padding_rows          = 40;
+    f.options.pin_footprint = limit;
+    f.options.pin_padding_rows = 40;
     for (int i = 0; i < 3; ++i) {
       f.cell(20, 0);
     }
-    const auto        report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+    const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
     std::set<int64_t> xs;
     for (const auto& c : f.fp.components) {
       xs.insert(c.place.x);
@@ -229,12 +229,12 @@ TEST(TerminalLegalize, CriticalPinFootprintAccountsForItsOwnBasePadding) {
   for (const unsigned base : {0u, 2u}) {
     Fixture f(60, 1);
     f.options.bins_x = f.options.bins_y = 1;
-    f.options.critical_padding_sites    = base;
-    f.options.pin_footprint             = .4;  // two pins need five sites including the one-site cell
-    f.options.pin_padding_critical      = true;
-    f.options.pin_padding_rows          = 40;
-    const auto a                        = f.cell(10, 0);
-    const auto b                        = f.cell(30, 0);
+    f.options.critical_padding_sites = base;
+    f.options.pin_footprint = .4;  // two pins need five sites including the one-site cell
+    f.options.pin_padding_critical = true;
+    f.options.pin_padding_rows = 40;
+    const auto a = f.cell(10, 0);
+    const auto b = f.cell(30, 0);
     f.net(a, b, -10);
     const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
     ASSERT_EQ(report.critical_cells, 2u);
@@ -254,10 +254,10 @@ TEST(TerminalLegalize, NeighborhoodBoundsHoldOutsideCellsAndConstrainOriginNotFo
   f.net(b, outside, -1);
   const auto held = f.fp.components[outside];
   f.options.domains.resize(f.fp.components.size());
-  f.options.domains[a].origins    = physical::Rect{200, 0, 200, 0};
-  f.options.domains[b].origins    = physical::Rect{300, 0, 400, 0};
+  f.options.domains[a].origins = physical::Rect{200, 0, 200, 0};
+  f.options.domains[b].origins = physical::Rect{300, 0, 400, 0};
   f.options.domains[outside].hold = true;
-  const auto report               = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   EXPECT_EQ(f.fp.components[a].place.x, 200);
   EXPECT_EQ(f.fp.components[a].place.y, 0);
@@ -276,13 +276,13 @@ TEST(TerminalLegalize, ExhaustedNeighborhoodDoesNotEscapeOrCommitEvenWithFreeCor
   const auto a = f.cell(0, 0), b = f.cell(1, 0);
   f.options.domains.resize(f.fp.components.size());
   f.options.domains[a].origins = physical::Rect{100, 0, 100, 0};
-  f.options.domains[b].hold    = true;
-  const auto before            = f.fp.components;
+  f.options.domains[b].hold = true;
+  const auto before = f.fp.components;
   EXPECT_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options), Terminal_legalize_unfit);
   EXPECT_EQ(f.fp.components, before);
   // A farther row is legal and deliberately remains outside the failed domain.
   f.options.domains[a].origins = physical::Rect{100, 100, 100, 100};
-  const auto report            = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   EXPECT_EQ(f.fp.components[a].place.y, 100);
   EXPECT_EQ(f.fp.components[b], before[b]);
@@ -304,8 +304,7 @@ TEST(TerminalLegalize, InvalidNeighborhoodDomainsFailAtomically) {
     EXPECT_EQ(f.fp.components, before);
   }
   f.options.domains[0] = {
-      true,
-      physical::Rect{200, 0, 200, 0}
+      true, physical::Rect{200, 0, 200, 0}
   };
   EXPECT_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options), std::invalid_argument);
   EXPECT_EQ(f.fp.components, before);
@@ -314,8 +313,8 @@ TEST(TerminalLegalize, InvalidNeighborhoodDomainsFailAtomically) {
 TEST(TerminalLegalize, GapPackingPreservesPreviouslyLockedCriticalCells) {
   Fixture f(11, 1);
   f.options.bins_x = f.options.bins_y = 1;
-  f.options.critical_fraction         = 1;
-  f.options.critical_pair_limit       = 0;
+  f.options.critical_fraction = 1;
+  f.options.critical_pair_limit = 0;
   const auto a = f.cell(9, 0), b = f.cell(10, 0);
   f.net(a, b, -1);
   const auto locked_a = f.fp.components[a].place, locked_b = f.fp.components[b].place;
@@ -333,7 +332,7 @@ TEST(TerminalLegalize, GapPackingPreservesPreviouslyLockedCriticalCells) {
 TEST(TerminalLegalize, FineGridOnSmallCoreKeepsCellsIndivisibleAndHardCap) {
   Fixture f(10, 2);
   f.options.bins_x = f.options.bins_y = 64;
-  f.tech.macros["cell"].width         = 4;
+  f.tech.macros["cell"].width = 4;
   f.cell(0, 0);
   f.cell(0, 0);
   fit_terminal_legalize_grid(f.tech, f.fp, f.options);
@@ -346,26 +345,26 @@ TEST(TerminalLegalize, FineGridOnSmallCoreKeepsCellsIndivisibleAndHardCap) {
 TEST(TerminalLegalize, DenseRankingPreservesCriticalCellsAndFinalGeometry) {
   Fixture named(11, 1);
   named.options.bins_x = named.options.bins_y = 1;
-  named.options.critical_fraction             = 1;
-  named.options.critical_pair_limit           = 0;
+  named.options.critical_fraction = 1;
+  named.options.critical_pair_limit = 0;
   const auto a = named.cell(9, 0), b = named.cell(10, 0);
   named.net(a, b, -1);
   for (int i = 0; i < 3; ++i) {
     named.cell(3, 0);
   }
-  auto dense     = named;
-  auto layout    = std::make_shared<timing::Feedback::Ranking::Layout>();
+  auto dense = named;
+  auto layout = std::make_shared<timing::Feedback::Ranking::Layout>();
   layout->labels = {"c0:Y", "c1:A"};
   dense.timing.make_detailed();
   dense.timing.ranking_only = true;
-  auto& rank                = dense.timing.make_ranking();
-  rank.layout               = layout;
-  rank.values               = {
+  auto& rank = dense.timing.make_ranking();
+  rank.layout = layout;
+  rank.values = {
       {-1, false},
       {-1, false}
   };
   const auto expected = terminal_legalize(named.tech, named.fp, named.timing, named.options);
-  const auto actual   = terminal_legalize(dense.tech, dense.fp, dense.timing, dense.options);
+  const auto actual = terminal_legalize(dense.tech, dense.fp, dense.timing, dense.options);
   EXPECT_EQ(expected.critical_cells, 2U);
   EXPECT_EQ(actual.critical_cells, expected.critical_cells);
   EXPECT_EQ(dense.fp.components, named.fp.components);
@@ -374,20 +373,20 @@ TEST(TerminalLegalize, DenseRankingPreservesCriticalCellsAndFinalGeometry) {
 }
 
 TEST(TerminalLegalize, ControlEdgesCannotConsumeCriticalBudgetOrContaminateCellSlack) {
-  Fixture    f;
+  Fixture f;
   const auto a = f.cell(3, 0), b = f.cell(6, 0), reset_buffer = f.cell(10, 0), reset_leaf = f.cell(13, 0);
   f.net(a, b, -1);
   f.net(reset_buffer, reset_leaf, -1000);
   f.options.prects.controls["cell"].insert("R");
-  f.tech.macros["cell"].pins["R"]         = f.tech.macros["cell"].pins["A"];
+  f.tech.macros["cell"].pins["R"] = f.tech.macros["cell"].pins["A"];
   f.fp.nets.back().connections.back().pin = "R";
-  f.timing.pin("c3:R").slack              = -1000;
+  f.timing.pin("c3:R").slack = -1000;
   // Buffered reset also touches a data-critical cell, on a separate pin.
   f.fp.nets.back().connections.push_back({"c0", "R"});
-  f.timing.pin("c0:R").slack      = -1000;
-  f.options.critical_fraction     = 1;
+  f.timing.pin("c0:R").slack = -1000;
+  f.options.critical_fraction = 1;
   f.options.remainder_wire_weight = 4;
-  const auto report               = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   EXPECT_EQ(report.ignored_nets, 1);
   EXPECT_EQ(report.timed_nets, 1);
@@ -413,18 +412,18 @@ TEST(TerminalLegalize, ClusterSpillsBeyondFourBinsWithMandatoryDensityAndSpacing
 
 TEST(TerminalLegalize, OptionalPaddingBudgetPreservesLocksAndRetainsAffordableWhitespace) {
   Fixture f(50, 1);
-  f.options.bins_y              = 1;
-  f.options.critical_fraction   = 1;
+  f.options.bins_y = 1;
+  f.options.critical_fraction = 1;
   f.options.critical_pair_limit = f.options.local_pair_limit = 0;
   const auto a = f.cell(9, 0), b = f.cell(11, 0), crowded = f.cell(10, 0), sparse = f.cell(30, 0);
   f.net(a, b, -10);
-  auto       mandatory = f;
-  const auto strict    = terminal_legalize(mandatory.tech, mandatory.fp, mandatory.timing, mandatory.options);
+  auto mandatory = f;
+  const auto strict = terminal_legalize(mandatory.tech, mandatory.fp, mandatory.timing, mandatory.options);
   mandatory.check(strict);
   EXPECT_EQ(strict.relaxed_padding_cells, 0);
   EXPECT_NE(mandatory.fp.components[crowded].place.x, 1000);
   f.options.padding_max_extra_rows = 1;
-  const auto result                = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto result = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(result);
   EXPECT_EQ(result.relaxed_padding_cells, 1);
   EXPECT_EQ(f.fp.components[a].place.x, 900);
@@ -437,9 +436,9 @@ TEST(TerminalLegalize, OptionalPaddingBudgetPreservesLocksAndRetainsAffordableWh
 
 TEST(TerminalLegalize, OptionalPaddingBudgetStillEnforcesHardDensity) {
   Fixture f(100, 1);
-  f.options.padding_sites          = 2;
-  f.options.bins_x                 = 10;
-  f.options.bins_y                 = 1;
+  f.options.padding_sites = 2;
+  f.options.bins_x = 10;
+  f.options.bins_y = 1;
   f.options.padding_max_extra_rows = 1;
   for (int i = 0; i < 25; ++i) {
     f.cell(1, 0);
@@ -456,20 +455,20 @@ TEST(TerminalLegalize, TwoRowCellsAreFixedObstaclesNeverMovableCells) {
   // legalization packs only single-row cells. A FIXED two-row CORE cell is an
   // obstacle in both of its rows; a movable one has no candidate row.
   Fixture f(12, 2);
-  auto    tall                         = f.tech.macros.at("cell");
-  tall.width                           = 2;
-  tall.height                          = 2;
-  f.tech.macros["tall"]                = tall;
-  f.options.bins_x                     = 1;
-  f.options.bins_y                     = 1;
-  f.options.local_pair_limit           = 0;
-  auto       movable                   = f;
-  const auto anchor                    = f.cell(5, 0, "tall");
+  auto tall = f.tech.macros.at("cell");
+  tall.width = 2;
+  tall.height = 2;
+  f.tech.macros["tall"] = tall;
+  f.options.bins_x = 1;
+  f.options.bins_y = 1;
+  f.options.local_pair_limit = 0;
+  auto movable = f;
+  const auto anchor = f.cell(5, 0, "tall");
   f.fp.components[anchor].place.status = physical::Status::FIXED;
   for (int i = 0; i < 4; ++i) {
     f.cell(5, i % 2);  // seeded on top of the anchor, in both of its rows
   }
-  const auto               before = f.fp.components[anchor].place;
+  const auto before = f.fp.components[anchor].place;
   Terminal_legalize_report report;
   ASSERT_NO_THROW(report = terminal_legalize(f.tech, f.fp, f.timing, f.options));
   f.check(report);
@@ -481,21 +480,21 @@ TEST(TerminalLegalize, TwoRowCellsAreFixedObstaclesNeverMovableCells) {
 
 TEST(TerminalLegalize, WireCostChoosesConnectedSideAndDoesNotPullLegalCells) {
   Fixture f(60, 1);
-  f.options.bins_y            = 1;
-  f.options.padding_sites     = 0;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
   f.options.critical_fraction = 0;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   const auto block = f.cell(20, 0), anchor = f.cell(50, 0);
   f.fp.components[block].place.status = f.fp.components[anchor].place.status = physical::Status::FIXED;
   const auto moving = f.cell(20, 0), retained = f.cell(30, 0);
   f.net(moving, anchor, -10);
   f.net(retained, anchor, -5);
-  auto nearest                          = f;
+  auto nearest = f;
   nearest.options.remainder_wire_weight = 0;
   terminal_legalize(nearest.tech, nearest.fp, nearest.timing, nearest.options);
   EXPECT_EQ(nearest.fp.components[moving].place.x, 1900);
   f.options.remainder_wire_weight = .5;
-  const auto report               = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   EXPECT_EQ(f.fp.components[moving].place.x, 2100);
   EXPECT_EQ(f.fp.components[retained].place.x, 3000);
@@ -506,22 +505,22 @@ TEST(TerminalLegalize, WireCostChoosesConnectedSideAndDoesNotPullLegalCells) {
 TEST(TerminalLegalize, WireCostMatchesExhaustiveSitesWithMirroredMultiPinNets) {
   for (double weight : {.5, 2., 10.}) {
     Fixture f(40, 4);
-    f.options.bins_x                = 4;
-    f.options.bins_y                = 1;
-    f.options.padding_sites         = 0;
-    f.options.critical_fraction     = 0;
-    f.options.local_pair_limit      = 0;
+    f.options.bins_x = 4;
+    f.options.bins_y = 1;
+    f.options.padding_sites = 0;
+    f.options.critical_fraction = 0;
+    f.options.local_pair_limit = 0;
     f.options.remainder_wire_weight = weight;
     for (size_t y = 0; y < f.fp.rows.size(); ++y) {
       f.fp.rows[y].orientation = y % 2 ? physical::Orientation::FS : physical::Orientation::N;
     }
-    auto& m                    = f.tech.macros.at("cell");
+    auto& m = f.tech.macros.at("cell");
     m.pins["Y"].shapes[0].rect = {.7, .1, .9, .3};
     m.pins["A"].shapes[0].rect = {.1, .7, .3, .9};
     const auto block = f.cell(10, 1), right = f.cell(30, 0), upper = f.cell(35, 3);
     for (auto i : {block, right, upper}) {
-      auto& p       = f.fp.components[i].place;
-      p.status      = physical::Status::FIXED;
+      auto& p = f.fp.components[i].place;
+      p.status = physical::Status::FIXED;
       p.orientation = f.fp.rows[p.y / 100].orientation;
     }
     const auto moving = f.cell(10, 1);
@@ -532,8 +531,7 @@ TEST(TerminalLegalize, WireCostMatchesExhaustiveSitesWithMirroredMultiPinNets) {
       const double py = y * 100 + (y % 2 ? 80 : 20);
       const double ay = y * 100 + (y % 2 ? 20 : 80);
       const double px = x * 100 + 80, ax = x * 100 + 20;
-      const double first
-          = std::max({px, ax, 3020.}) - std::min({px, ax, 3020.}) + std::max({py, ay, 80.}) - std::min({py, ay, 80.});
+      const double first = std::max({px, ax, 3020.}) - std::min({px, ax, 3020.}) + std::max({py, ay, 80.}) - std::min({py, ay, 80.});
       const double second = std::abs(px - 3520) + std::abs(py - 320);
       return 100. * (std::abs(x - 10) + std::abs(y - 1)) + weight * (first + second);
     };
@@ -555,9 +553,9 @@ TEST(TerminalLegalize, WireCostMatchesExhaustiveSitesWithMirroredMultiPinNets) {
 
 TEST(TerminalLegalize, CriticalPairSpansBinsAndRemainsFixedAsCrowdSpills) {
   Fixture f(100, 2);
-  f.options.bins_y            = 1;
+  f.options.bins_y = 1;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   const auto a = f.cell(5, 0), b = f.cell(65, 0);
   f.net(a, b, -10);
   for (int i = 0; i < 45; ++i) {
@@ -580,9 +578,9 @@ TEST(TerminalLegalize, CriticalPairSpansBinsAndRemainsFixedAsCrowdSpills) {
 
 TEST(TerminalLegalize, CriticalSelectionIsByNetAndFallbackLocksUnalignedCells) {
   Fixture f;
-  f.options.critical_fraction   = .5;
+  f.options.critical_fraction = .5;
   f.options.critical_pair_limit = 0;
-  f.options.local_pair_limit    = 0;
+  f.options.local_pair_limit = 0;
   const auto a = f.cell(10, 0), b = f.cell(11, 0), c = f.cell(12, 0), d = f.cell(13, 0);
   f.net(a, b, -5);
   f.net(c, d, 2);
@@ -598,17 +596,17 @@ TEST(TerminalLegalize, CriticalSelectionIsByNetAndFallbackLocksUnalignedCells) {
 
 TEST(TerminalLegalize, MacroHaloAndFragmentedRowsReduceUsableCapacity) {
   Fixture f(40, 4);
-  f.options.bins_x           = 4;
-  f.options.bins_y           = 1;
-  auto& m                    = f.tech.macros["macro"];
-  m.width                    = 8;
-  m.height                   = 2;
-  m.klass                    = "BLOCK";
-  const auto macro           = f.cell(10, 1, "macro");
+  f.options.bins_x = 4;
+  f.options.bins_y = 1;
+  auto& m = f.tech.macros["macro"];
+  m.width = 8;
+  m.height = 2;
+  m.klass = "BLOCK";
+  const auto macro = f.cell(10, 1, "macro");
   f.options.macro_halo_x_dbu = 100;
   f.options.macro_halo_y_dbu = 100;
   // Remove a row segment at the opposite edge.
-  f.fp.rows[0].count         = 30;
+  f.fp.rows[0].count = 30;
   for (int i = 0; i < 20; ++i) {
     f.cell(11, 1);
   }
@@ -637,16 +635,16 @@ TEST(TerminalLegalize, FailureIsAtomicAndDoesNotRelaxPaddingOrDensity) {
   EXPECT_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options), Terminal_legalize_unfit);
   EXPECT_EQ(f.fp.components, before.components);
   f.options.padding_sites = 0;
-  const auto report       = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
 }
 
 TEST(TerminalLegalize, FixedCellsConsumeDensityAndArePreserved) {
   Fixture f(20, 1);
-  f.options.bins_x                    = 2;
-  f.options.bins_y                    = 1;
-  f.options.padding_sites             = 0;
-  const auto fixed                    = f.cell(0, 0);
+  f.options.bins_x = 2;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
+  const auto fixed = f.cell(0, 0);
   f.fp.components[fixed].place.status = physical::Status::FIXED;
   for (int i = 0; i < 12; ++i) {
     f.cell(0, 0);
@@ -662,21 +660,21 @@ TEST(TerminalLegalize, FixedPhysicalInfrastructureReducesCapacityWithoutConsumin
   for (const auto* klass : {"CORE WELLTAP", "CORE SPACER"}) {
     SCOPED_TRACE(klass);
     Fixture f(20, 1);
-    f.options.bins_x           = 2;
-    f.options.bins_y           = 1;
-    f.options.padding_sites    = 0;
-    f.options.max_density      = .3;
-    f.options.target_density   = .2;
+    f.options.bins_x = 2;
+    f.options.bins_y = 1;
+    f.options.padding_sites = 0;
+    f.options.max_density = .3;
+    f.options.target_density = .2;
     // Physical cells reserve their body, without inheriting a macro halo.
     f.options.macro_halo_x_dbu = f.options.macro_halo_y_dbu = 1000;
-    auto& tap                                               = f.tech.macros["tap"];
-    tap                                                     = f.tech.macros.at("cell");
-    tap.width                                               = 8;
-    tap.klass                                               = klass;
+    auto& tap = f.tech.macros["tap"];
+    tap = f.tech.macros.at("cell");
+    tap.width = 8;
+    tap.klass = klass;
     tap.pins.clear();
-    const auto i                    = f.cell(0, 0, "tap");
+    const auto i = f.cell(0, 0, "tap");
     f.fp.components[i].place.status = physical::Status::FIXED;
-    const auto original             = f.fp.components[i];
+    const auto original = f.fp.components[i];
     f.cell(0, 0);
     f.cell(0, 0);
     fit_terminal_legalize_grid(f.tech, f.fp, f.options);
@@ -699,15 +697,15 @@ TEST(TerminalLegalize, FixedPhysicalInfrastructureReducesCapacityWithoutConsumin
 
 TEST(TerminalLegalize, FixedLogicStillCannotExceedTheHardDensityCap) {
   Fixture f(40, 1);
-  f.options.bins_x                = 2;
-  f.options.bins_y                = 1;
-  f.options.padding_sites         = 0;
-  f.options.max_density           = .3;
-  f.options.target_density        = .2;
-  f.tech.macros["cell"].width     = 8;
-  const auto i                    = f.cell(0, 0);
+  f.options.bins_x = 2;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
+  f.options.max_density = .3;
+  f.options.target_density = .2;
+  f.tech.macros["cell"].width = 8;
+  const auto i = f.cell(0, 0);
   f.fp.components[i].place.status = physical::Status::FIXED;
-  const auto before               = f.fp.components;
+  const auto before = f.fp.components;
   EXPECT_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options), Terminal_legalize_unfit);
   EXPECT_EQ(f.fp.components, before);
 }
@@ -717,7 +715,7 @@ TEST(TerminalLegalize, RejectsInvalidControls) {
   f.cell(2, 0);
   f.options.target_density = f.options.max_density;
   EXPECT_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options), std::invalid_argument);
-  f.options.target_density    = .5;
+  f.options.target_density = .5;
   f.options.critical_fraction = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options), std::invalid_argument);
 }
@@ -725,15 +723,20 @@ TEST(TerminalLegalize, RejectsInvalidControls) {
 TEST(TerminalLegalize, FragmentationRetryPreservesCriticalLocks) {
   Fixture f(10, 1);
   f.options.bins_x = f.options.bins_y = 1;
-  f.options.padding_sites             = 0;
-  f.options.critical_fraction         = .5;
-  f.options.local_pair_limit          = 0;
-  f.tech.macros["wide"]               = f.tech.macros.at("cell");
-  f.tech.macros["wide"].width         = 6;
+  f.options.padding_sites = 0;
+  f.options.critical_fraction = .5;
+  f.options.local_pair_limit = 0;
+  f.tech.macros["wide"] = f.tech.macros.at("cell");
+  f.tech.macros["wide"].width = 6;
   const auto locked = f.cell(9, 0), small = f.cell(5, 0), wide = f.cell(0, 0, "wide");
-  for (const auto& [i, slack] : {std::pair{locked, -10.}, std::pair{small, 0.}}) {
+  for (const auto& [i, slack] : {
+           std::pair{locked, -10.},
+           std::pair{ small,   0.}
+  }) {
     const auto& name = f.fp.components[i].name;
-    f.fp.nets.push_back({"n" + name, {{"PIN", "in"}, {name, "A"}}});
+    f.fp.nets.push_back({
+        "n" + name, {{"PIN", "in"}, {name, "A"}}
+    });
     f.timing.pin(name + ":A").slack = slack;
   }
   const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
@@ -746,14 +749,14 @@ TEST(TerminalLegalize, FragmentationRetryPreservesCriticalLocks) {
 
 TEST(TerminalLegalize, NearbyDestinationAcrossBinBoundaryWins) {
   Fixture f(20, 1);
-  f.options.bins_x            = 2;
-  f.options.bins_y            = 1;
-  f.options.padding_sites     = 0;
+  f.options.bins_x = 2;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
   f.options.critical_fraction = 0;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   // The old first-nonempty-bin search chose x=2 instead of adjacent x=10.
   for (int x = 3; x <= 9; ++x) {
-    const auto i                    = f.cell(x, 0);
+    const auto i = f.cell(x, 0);
     f.fp.components[i].place.status = physical::Status::FIXED;
   }
   const auto moving = f.cell(9, 0);
@@ -764,16 +767,16 @@ TEST(TerminalLegalize, NearbyDestinationAcrossBinBoundaryWins) {
 
 TEST(TerminalLegalize, LaterObstructionCannotBlockAcceptedCriticalCorridor) {
   Fixture f(100, 2);
-  f.options.bins_y            = 1;
+  f.options.bins_y = 1;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   const auto a = f.cell(5, 0), b = f.cell(65, 0);
   f.net(a, b, -10);
   f.tech.macros["blocker"] = f.tech.macros.at("cell");
   f.tech.macros["blocker"].blocked_layers.insert("M1");
   f.tech.macros["blocker"].conservative_obstructions.insert("M1");
   const auto blocker = f.cell(35, 0, "blocker");
-  const auto report  = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   ASSERT_EQ(report.critical_pairs, 1);
   EXPECT_EQ(f.fp.components[a].place.x, 500);
@@ -783,9 +786,9 @@ TEST(TerminalLegalize, LaterObstructionCannotBlockAcceptedCriticalCorridor) {
 
 TEST(TerminalLegalize, CriticalSpacingCanBeTunedWithoutMovingAcceptedCellsLater) {
   Fixture f(20, 1);
-  f.options.bins_x              = 2;
-  f.options.bins_y              = 1;
-  f.options.critical_fraction   = 1;
+  f.options.bins_x = 2;
+  f.options.bins_y = 1;
+  f.options.critical_fraction = 1;
   f.options.critical_pair_limit = 0;
   const auto a = f.cell(5, 0), b = f.cell(6, 0);
   f.net(a, b, -10);
@@ -800,20 +803,24 @@ TEST(TerminalLegalize, CriticalSpacingCanBeTunedWithoutMovingAcceptedCellsLater)
 
 TEST(TerminalLegalize, OptionalUntimedSideInputsProtectAllNetEndpointsButNotClocks) {
   Fixture f(100, 2);
-  f.options.critical_fraction    = .5;
+  f.options.critical_fraction = .5;
   f.options.critical_fanin_depth = 1;
   f.options.critical_pair_limit = f.options.local_pair_limit = 0;
-  auto& master                                               = f.tech.macros["cell"];
-  master.pins["B"]                                           = master.pins["A"];
-  master.pins["CLK"]                                         = master.pins["A"];
-  master.pins["CLK"].use                                     = "CLOCK";
+  auto& master = f.tech.macros["cell"];
+  master.pins["B"] = master.pins["A"];
+  master.pins["CLK"] = master.pins["A"];
+  master.pins["CLK"].use = "CLOCK";
   const auto a = f.cell(5, 0), b = f.cell(6, 0), u = f.cell(10, 0), v = f.cell(11, 0);
   const auto c = f.cell(20, 0), d = f.cell(21, 0), clock = f.cell(25, 0);
   f.net(a, b, -10);
   f.net(u, v, 0);
   const auto connection = [&](size_t i, const std::string& pin) { return physical::Connection{f.fp.components[i].name, pin}; };
-  f.fp.nets.push_back({"side", {connection(c, "Y"), connection(a, "B"), connection(d, "A")}});
-  f.fp.nets.push_back({"clock", {connection(clock, "Y"), connection(a, "CLK")}});
+  f.fp.nets.push_back({
+      "side", {connection(c, "Y"), connection(a, "B"), connection(d, "A")}
+  });
+  f.fp.nets.push_back({
+      "clock", {connection(clock, "Y"), connection(a, "CLK")}
+  });
   const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   EXPECT_EQ(report.critical_nets, 1);
@@ -828,14 +835,14 @@ TEST(TerminalLegalize, OptionalUntimedSideInputsProtectAllNetEndpointsButNotCloc
 
 TEST(TerminalLegalize, InteriorSiteSplitsWideCellAcrossTwoCapacityLimitedBins) {
   Fixture f(10, 1);
-  f.options.bins_x            = 2;
-  f.options.bins_y            = 1;
-  f.options.padding_sites     = 0;
-  f.tech.macros["wide"]       = f.tech.macros.at("cell");
+  f.options.bins_x = 2;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
+  f.tech.macros["wide"] = f.tech.macros.at("cell");
   f.tech.macros["wide"].width = 6;
-  const auto wide             = f.cell(0, 0, "wide");
+  const auto wide = f.cell(0, 0, "wide");
   // Both gap boundaries overload one bin. An interior site splits area 4:2.
-  const auto report           = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   EXPECT_EQ(report.full_site_scans, 1);
   EXPECT_EQ(report.packing_retries, 0);
@@ -843,13 +850,13 @@ TEST(TerminalLegalize, InteriorSiteSplitsWideCellAcrossTwoCapacityLimitedBins) {
 }
 TEST(TerminalLegalize, JointSolveMovesEarlierPairToKeepConstrainedPair) {
   Fixture f(100, 2);
-  f.options.bins_y            = 1;
+  f.options.bins_y = 1;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
-  f.options.padding_sites     = 0;
-  f.options.pair_move_sites   = 0;
+  f.options.local_pair_limit = 0;
+  f.options.padding_sites = 0;
+  f.options.pair_move_sites = 0;
   const auto a = f.cell(5, 0), b = f.cell(65, 0), c = f.cell(5, 0), d = f.cell(75, 0);
-  const auto obstacle                    = f.cell(75, 1);
+  const auto obstacle = f.cell(75, 1);
   f.fp.components[obstacle].place.status = physical::Status::FIXED;
   f.net(a, b, -10);
   f.net(c, d, -5);
@@ -873,14 +880,14 @@ TEST(TerminalLegalize, JointSolveMovesEarlierPairToKeepConstrainedPair) {
 
 TEST(TerminalLegalize, SmallJointMenuRetainsAnAlternateRow) {
   Fixture f(100, 2);
-  f.options.bins_y            = 1;
+  f.options.bins_y = 1;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
-  f.options.padding_sites     = 0;
-  f.options.candidates        = 2;
-  f.options.pair_move_sites   = 2;
+  f.options.local_pair_limit = 0;
+  f.options.padding_sites = 0;
+  f.options.candidates = 2;
+  f.options.pair_move_sites = 2;
   const auto a = f.cell(5, 0), b = f.cell(65, 0), c = f.cell(5, 0), d = f.cell(75, 0);
-  const auto obstacle                    = f.cell(75, 1);
+  const auto obstacle = f.cell(75, 1);
   f.fp.components[obstacle].place.status = physical::Status::FIXED;
   f.net(a, b, -10);
   f.net(c, d, -5);
@@ -898,11 +905,11 @@ TEST(TerminalLegalize, SmallJointMenuRetainsAnAlternateRow) {
 
 TEST(TerminalLegalize, CrowdedBoxDropsOnlyItsLeastCriticalSelection) {
   Fixture f(20, 1);
-  f.options.bins_x            = 2;
-  f.options.bins_y            = 1;
-  f.options.padding_sites     = 0;
+  f.options.bins_x = 2;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   f.options.pair_move_sites = f.options.pair_move_rows = 0;
   for (int i = 0; i < 3; ++i) {
     const auto a = f.cell(2 * i, 0), b = f.cell(2 * i + 1, 0);
@@ -926,15 +933,15 @@ TEST(TerminalLegalize, CrowdedBoxDropsOnlyItsLeastCriticalSelection) {
 
 TEST(TerminalLegalize, InitialBudgetExhaustionRetainsAValidatedJointSubset) {
   Fixture f(100, 8);
-  f.options.bins_y               = 1;
-  f.options.padding_sites        = 0;
-  f.options.critical_fraction    = 1;
-  f.options.local_pair_limit     = 0;
-  f.options.pair_move_sites      = 0;
-  f.options.pair_move_rows       = 7;
-  f.options.candidates           = 8;
-  f.options.sat_conflicts        = 1;
-  f.options.sat_rounds           = kTerminalSatRounds;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
+  f.options.critical_fraction = 1;
+  f.options.local_pair_limit = 0;
+  f.options.pair_move_sites = 0;
+  f.options.pair_move_rows = 7;
+  f.options.candidates = 8;
+  f.options.sat_conflicts = 1;
+  f.options.sat_rounds = kTerminalSatRounds;
   f.options.joint_minimize_total = true;
   for (int i = 0; i < 10; ++i) {
     const auto a = f.cell(5, 0), b = f.cell(65, 0);
@@ -951,7 +958,7 @@ TEST(TerminalLegalize, InitialBudgetExhaustionRetainsAValidatedJointSubset) {
   EXPECT_LE(report.critical_pairs, 8);
   EXPECT_TRUE(report.joint_feasible);
   std::set<int64_t> tracks;
-  size_t            accepted = 0;
+  size_t accepted = 0;
   for (size_t a = 0; a < 20; a += 2) {
     const auto b = a + 1;
     EXPECT_EQ(report.cells[a].stage, report.cells[b].stage);
@@ -968,17 +975,17 @@ TEST(TerminalLegalize, InitialBudgetExhaustionRetainsAValidatedJointSubset) {
 
 TEST(TerminalLegalize, JointEndpointObstructionIsEncodedOnCommonTrackSegment) {
   Fixture f(100, 2);
-  f.options.bins_y            = 1;
-  f.options.padding_sites     = 0;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   f.options.pair_move_sites = f.options.pair_move_rows = 0;
-  f.tech.layers["M2"]                                  = f.tech.layers.at("M1");
-  f.tech.layers["M2"].direction                        = "VERTICAL";
-  auto& blocker                                        = f.tech.macros["blocker"];
-  blocker                                              = f.tech.macros.at("cell");
-  blocker.pins["A"].shapes.front().layer               = "M2";
-  blocker.pins["Y"].shapes.front().layer               = "M2";
+  f.tech.layers["M2"] = f.tech.layers.at("M1");
+  f.tech.layers["M2"].direction = "VERTICAL";
+  auto& blocker = f.tech.macros["blocker"];
+  blocker = f.tech.macros.at("cell");
+  blocker.pins["A"].shapes.front().layer = "M2";
+  blocker.pins["Y"].shapes.front().layer = "M2";
   blocker.blocked_layers.insert("M1");
   blocker.conservative_obstructions.insert("M1");
   const auto a = f.cell(5, 0), b = f.cell(65, 0);
@@ -1002,14 +1009,14 @@ TEST(TerminalLegalize, JointEndpointObstructionIsEncodedOnCommonTrackSegment) {
 
 TEST(TerminalLegalize, OverlappingAlignmentIsNotAUsableWitness) {
   Fixture f(100, 1);
-  f.options.bins_y            = 1;
-  f.options.padding_sites     = 0;
+  f.options.bins_y = 1;
+  f.options.padding_sites = 0;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   f.options.pair_move_sites = f.options.pair_move_rows = 0;
   const auto a = f.cell(5, 0), b = f.cell(5, 0);
   f.net(a, b, -10);
-  auto input  = f.fp;
+  auto input = f.fp;
   auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   EXPECT_EQ(report.joint_no_witness, 1);
@@ -1019,9 +1026,9 @@ TEST(TerminalLegalize, OverlappingAlignmentIsNotAUsableWitness) {
   EXPECT_EQ(report.cells[b].stage, 2);
   // The original box has ample room. Expanding the allowed menu must recover
   // the alignment without anchoring either endpoint or crossing a bin boundary.
-  f.fp                      = input;
+  f.fp = input;
   f.options.pair_move_sites = 2;
-  report                    = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);
   EXPECT_EQ(report.joint_no_witness, 0);
   EXPECT_EQ(report.joint_conflict_dropped, 0);
@@ -1036,12 +1043,12 @@ TEST(TerminalLegalize, JointMenusRetainAlignedPosesInsteadOfOnlyNearestRows) {
   for (unsigned radius : {1u, 4u}) {
     Fixture f(100, 10);
     f.options.bins_x = f.options.bins_y = 1;
-    f.options.padding_sites             = 0;
-    f.options.critical_fraction         = 1;
-    f.options.local_pair_limit          = 0;
-    f.options.candidates                = 2;
-    f.options.pair_move_sites           = radius * 4;
-    f.options.pair_move_rows            = radius;
+    f.options.padding_sites = 0;
+    f.options.critical_fraction = 1;
+    f.options.local_pair_limit = 0;
+    f.options.candidates = 2;
+    f.options.pair_move_sites = radius * 4;
+    f.options.pair_move_rows = radius;
     const auto a = f.cell(5, 4), b = f.cell(5, 4);
     f.net(a, b, -10);
     // Both endpoints have many legal rows, but putting both at the nearest X
@@ -1063,11 +1070,11 @@ TEST(TerminalLegalize, JointMenusRetainAlignedPosesInsteadOfOnlyNearestRows) {
 }
 TEST(TerminalLegalize, RecoveredMenuPropagatesThroughSharedCellWithoutPairwiseCommit) {
   Fixture f(100, 4);
-  f.options.bins_x = f.options.bins_y            = 1;
-  f.options.padding_sites                        = 0;
-  f.options.critical_fraction                    = 1;
-  f.options.local_pair_limit                     = 0;
-  f.options.candidates                           = 2;
+  f.options.bins_x = f.options.bins_y = 1;
+  f.options.padding_sites = 0;
+  f.options.critical_fraction = 1;
+  f.options.local_pair_limit = 0;
+  f.options.candidates = 2;
   f.tech.macros["cell"].pins["A"].shapes[0].rect = {.1, .4, .3, .6};
   f.tech.macros["cell"].pins["Y"].shapes[0].rect = {.7, .4, .9, .6};
   const auto a = f.cell(5, 1), b = f.cell(5, 1), c = f.cell(60, 1);
@@ -1088,11 +1095,11 @@ TEST(TerminalLegalize, RecoveredMenuPropagatesThroughSharedCellWithoutPairwiseCo
 TEST(TerminalLegalize, TwoChoiceMenuCanRecoverVerticalAlignmentAcrossSiteOffsets) {
   Fixture f(100, 6);
   f.options.bins_x = f.options.bins_y = 1;
-  f.options.padding_sites             = 0;
-  f.options.critical_fraction         = 1;
-  f.options.local_pair_limit          = 0;
-  f.options.candidates                = 2;
-  f.tech.layers["M1"].direction       = "VERTICAL";
+  f.options.padding_sites = 0;
+  f.options.critical_fraction = 1;
+  f.options.local_pair_limit = 0;
+  f.options.candidates = 2;
+  f.tech.layers["M1"].direction = "VERTICAL";
   const auto a = f.cell(5, 1), b = f.cell(7, 3);
   f.net(a, b, -10);
   // Two nearest X poses per row have disjoint access tracks. The allowed
@@ -1107,17 +1114,19 @@ TEST(TerminalLegalize, TwoChoiceMenuCanRecoverVerticalAlignmentAcrossSiteOffsets
 TEST(TerminalLegalize, RouteDrcSkipsUnselectedJointEndpoints) {
   Fixture f(100, 10);
   f.tech.manufacturing_grid = .01;
-  auto& layer               = f.tech.layers.at("M1");
-  layer.rules.loaded        = true;
-  layer.rules.spacing       = {{.1, {}, {}}};
-  f.tech.macros["driver"]   = f.tech.macros.at("cell");
+  auto& layer = f.tech.layers.at("M1");
+  layer.rules.loaded = true;
+  layer.rules.spacing = {
+      {.1, {}, {}}
+  };
+  f.tech.macros["driver"] = f.tech.macros.at("cell");
   f.tech.macros["driver"].pins.erase("A");
   f.tech.macros["sink"] = f.tech.macros.at("cell");
   f.tech.macros["sink"].pins.erase("Y");
-  f.options.route_drc         = true;
-  f.options.padding_sites     = 0;
+  f.options.route_drc = true;
+  f.options.padding_sites = 0;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   f.options.pair_move_sites = f.options.pair_move_rows = 0;
   const auto a = f.cell(5, 1, "driver"), b = f.cell(15, 1, "sink");
   const auto c = f.cell(45, 1, "driver"), d = f.cell(55, 3, "sink");
@@ -1133,10 +1142,10 @@ TEST(TerminalLegalize, RouteDrcSkipsUnselectedJointEndpoints) {
 }
 TEST(TerminalLegalize, JointCandidatesCannotLeaveTheirOriginalBox) {
   Fixture f(100, 10);
-  f.options.padding_sites     = 0;
+  f.options.padding_sites = 0;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
-  f.options.pair_move_sites   = 0;
+  f.options.local_pair_limit = 0;
+  f.options.pair_move_sites = 0;
   const auto a = f.cell(5, 4), b = f.cell(15, 5);
   f.net(a, b, -10);
   // Same vertical strip, but a horizontal M1 alignment would require crossing
@@ -1153,7 +1162,7 @@ TEST(TerminalLegalize, JointCandidatesCannotLeaveTheirOriginalBox) {
 TEST(TerminalLegalize, MultiTerminalNetDefersToCriticalCellLegalization) {
   Fixture f;
   f.options.critical_fraction = 1;
-  f.options.local_pair_limit  = 0;
+  f.options.local_pair_limit = 0;
   const auto a = f.cell(5, 0), b = f.cell(10, 0), c = f.cell(15, 0);
   f.net(a, b, -10);
   f.fp.nets.back().connections.push_back({f.fp.components[c].name, "A"});
@@ -1169,11 +1178,11 @@ TEST(TerminalLegalize, MultiTerminalNetDefersToCriticalCellLegalization) {
 
 TEST(TerminalLegalize, TotalObjectiveAvoidsGratuitousMovementOnIndependentNet) {
   Fixture f(100, 2);
-  f.options.bins_y               = 1;
-  f.options.critical_fraction    = 1;
-  f.options.local_pair_limit     = 0;
-  f.options.padding_sites        = 0;
-  f.options.pair_move_sites      = 0;
+  f.options.bins_y = 1;
+  f.options.critical_fraction = 1;
+  f.options.local_pair_limit = 0;
+  f.options.padding_sites = 0;
+  f.options.pair_move_sites = 0;
   f.options.joint_minimize_total = true;
   const auto a = f.cell(5, 0), b = f.cell(65, 0), c = f.cell(5, 0), d = f.cell(75, 0);
   const auto e = f.cell(85, 0), g = f.cell(95, 0), obstacle = f.cell(75, 1);
@@ -1198,24 +1207,23 @@ namespace {
 void check_parallel_maze(unsigned lanes, unsigned width = 4) {
   Fixture f(60, 60);
   f.options.bins_x = f.options.bins_y = 6;
-  f.options.critical_fraction         = 1;
-  f.options.padding_sites             = 0;
-  f.options.local_pair_limit          = 0;
-  f.options.candidates                = 128;
+  f.options.critical_fraction = 1;
+  f.options.padding_sites = 0;
+  f.options.local_pair_limit = 0;
+  f.options.candidates = 128;
   f.options.pair_move_sites = f.options.pair_move_rows = 8;
-  f.options.joint_minimize_total                       = false;  // This fixture proves track feasibility, not sum optimality.
-  f.options.sat_conflicts                              = 1000000;
-  f.options.sat_rounds                                 = kTerminalSatRounds;
-  auto& vertical                                       = f.tech.layers["M2"];
-  vertical                                             = f.tech.layers.at("M1");
-  vertical.direction                                   = "VERTICAL";
+  f.options.joint_minimize_total = false;  // This fixture proves track feasibility, not sum optimality.
+  f.options.sat_conflicts = 1000000;
+  f.options.sat_rounds = kTerminalSatRounds;
+  auto& vertical = f.tech.layers["M2"];
+  vertical = f.tech.layers.at("M1");
+  vertical.direction = "VERTICAL";
   // Every bottleneck has exactly width legal tracks, bounded by routing-blocked
   // walls. That cut gives an independent maximum number of parallel paths.
-  const int  start = 9 - int(width), turn = 29 - int(width), finish = 49 - int(width);
+  const int start = 9 - int(width), turn = 29 - int(width), finish = 49 - int(width);
   const auto channel = [=](int x, int y) {
-    return (x >= start && x < 29 && y >= start && y < 9) || (x >= turn && x < 29 && y >= start && y < 29)
-           || (x >= start && x < 29 && y >= turn && y < 29) || (x >= start && x < 9 && y >= turn && y < 49)
-           || (x >= start && x < 49 && y >= finish && y < 49);
+    return (x >= start && x < 29 && y >= start && y < 9) || (x >= turn && x < 29 && y >= start && y < 29) || (x >= start && x < 29 && y >= turn && y < 29)
+           || (x >= start && x < 9 && y >= turn && y < 49) || (x >= start && x < 49 && y >= finish && y < 49);
   };
   for (int y = 0; y < 60; ++y) {
     for (int x = 0; x < 60;) {
@@ -1227,33 +1235,32 @@ void check_parallel_maze(unsigned lanes, unsigned width = 4) {
       while (x < 60 && !channel(x, y)) {
         ++x;
       }
-      const std::string name           = "wall" + std::to_string(x - begin);
-      auto&             wall           = f.tech.macros[name];
-      wall.width                       = x - begin;
-      wall.height                      = 1;
-      wall.klass                       = "BLOCK";
-      wall.blocked_layers              = {"M1", "M2"};
-      wall.conservative_obstructions   = {"M1", "M2"};
-      const auto id                    = f.cell(begin, y, name);
+      const std::string name = "wall" + std::to_string(x - begin);
+      auto& wall = f.tech.macros[name];
+      wall.width = x - begin;
+      wall.height = 1;
+      wall.klass = "BLOCK";
+      wall.blocked_layers = {"M1", "M2"};
+      wall.conservative_obstructions = {"M1", "M2"};
+      const auto id = f.cell(begin, y, name);
       f.fp.components[id].place.status = physical::Status::FIXED;
     }
   }
-  const size_t                       wall_count = f.fp.components.size();
-  const int                          base_x[]   = {start, turn, turn, start, start, finish};
-  const int                          base_y[]   = {start, start, turn, turn, finish, finish};
-  std::vector<std::vector<size_t>>   paths(lanes);
+  const size_t wall_count = f.fp.components.size();
+  const int base_x[] = {start, turn, turn, start, start, finish};
+  const int base_y[] = {start, start, turn, turn, finish, finish};
+  std::vector<std::vector<size_t>> paths(lanes);
   std::vector<Satlegalize_alignment> edges;
   for (int corner = 0; corner < 6; ++corner) {
-    const std::string name              = "corner" + std::to_string(corner);
-    auto&             cell              = f.tech.macros[name];
-    cell                                = f.tech.macros.at("cell");
+    const std::string name = "corner" + std::to_string(corner);
+    auto& cell = f.tech.macros[name];
+    cell = f.tech.macros.at("cell");
     cell.pins["A"].shapes.front().layer = corner > 0 && corner % 2 == 0 ? "M2" : "M1";
     cell.pins["Y"].shapes.front().layer = corner % 2 == 1 && corner < 5 ? "M2" : "M1";
     for (unsigned lane = 0; lane < lanes; ++lane) {
       // Scramble each corner independently, retaining the original box.
       const int shuffled = (lane + corner) % width;
-      paths[lane].push_back(
-          f.cell(base_x[corner] + shuffled, base_y[corner] + ((2 * int(width) - 1 - int(lane) + corner) % int(width)), name));
+      paths[lane].push_back(f.cell(base_x[corner] + shuffled, base_y[corner] + ((2 * int(width) - 1 - int(lane) + corner) % int(width)), name));
     }
   }
   for (unsigned lane = 0; lane < lanes; ++lane) {
@@ -1286,13 +1293,7 @@ void check_parallel_maze(unsigned lanes, unsigned width = 4) {
   std::vector<physical::Shape> corridors;
   for (const auto& edge : edges) {
     physical::Shape corridor;
-    ASSERT_TRUE(satlegalize_aligned(f.tech,
-                                    f.fp,
-                                    edge,
-                                    f.fp.components[edge.first].place,
-                                    f.fp.components[edge.second].place,
-                                    obstacles,
-                                    &corridor));
+    ASSERT_TRUE(satlegalize_aligned(f.tech, f.fp, edge, f.fp.components[edge.first].place, f.fp.components[edge.second].place, obstacles, &corridor));
     corridors.push_back(corridor);
   }
   for (size_t i = 0; i < corridors.size(); ++i) {
@@ -1337,12 +1338,11 @@ void check_parallel_maze(unsigned lanes, unsigned width = 4) {
     for (int panel = 0; panel < 2; ++panel) {
       const auto& frame = panel ? f.fp : before;
       svg << "<g transform='translate(" << 20 + 620 * panel << ",45)'>"
-          << "<text y='-15'>" << (panel ? "Joint SAT: all connections aligned" : "Input: independently shuffled corner cells")
-          << "</text>";
+          << "<text y='-15'>" << (panel ? "Joint SAT: all connections aligned" : "Input: independently shuffled corner cells") << "</text>";
       for (size_t i = 0; i < wall_count; ++i) {
         const auto& p = frame.components[i].place;
-        svg << "<rect x='" << p.x / 10. << "' y='" << 600 - (p.y + p.height) / 10. << "' width='" << p.width / 10. << "' height='"
-            << p.height / 10. << "' fill='#253247'/>";
+        svg << "<rect x='" << p.x / 10. << "' y='" << 600 - (p.y + p.height) / 10. << "' width='" << p.width / 10. << "' height='" << p.height / 10.
+            << "' fill='#253247'/>";
       }
       for (int corner = 0; corner < 6; ++corner) {
         svg << "<rect x='" << (base_x[corner] / 10) * 100 << "' y='" << 600 - (base_y[corner] / 10 + 1) * 100
@@ -1357,8 +1357,7 @@ void check_parallel_maze(unsigned lanes, unsigned width = 4) {
         svg << "'/>";
         for (size_t cell : paths[lane]) {
           const auto& p = frame.components[cell].place;
-          svg << "<rect x='" << p.x / 10. + 1 << "' y='" << 600 - (p.y + 100) / 10. + 1 << "' width='8' height='8' fill='"
-              << colors[lane] << "'/>";
+          svg << "<rect x='" << p.x / 10. + 1 << "' y='" << 600 - (p.y + 100) / 10. + 1 << "' width='8' height='8' fill='" << colors[lane] << "'/>";
         }
       }
       svg << "</g>";
@@ -1374,40 +1373,39 @@ TEST(TerminalLegalize, EightParallelMazePathsSaturateEveryLeg) { check_parallel_
 TEST(TerminalLegalize, FifthParallelMazePathExceedsFourTrackCutCapacity) { check_parallel_maze(5); }
 }  // namespace livehd::placement
 
-namespace livehd::placement {
-}  // namespace livehd::placement
+namespace livehd::placement {}  // namespace livehd::placement
 
 namespace livehd::placement {
 TEST(TerminalLegalize, SoftChannelAllowsBufferButHardMasksAndSramRemainBlocked) {
   Fixture f(20, 4);
   f.options.bins_x = f.options.bins_y = 1;
-  f.options.padding_sites             = 0;
-  f.options.critical_fraction         = 0;
-  auto& mask                          = f.tech.macros["mask"];
-  mask.klass                          = "BLOCK";
-  mask.width                          = 8;
-  mask.height                         = 4;
-  auto& soft                          = f.tech.macros["soft"];
-  soft.klass                          = "BLOCK";
-  soft.width                          = 4;
-  soft.height                         = 4;
-  const auto buffer                   = f.cell(9, 1);
+  f.options.padding_sites = 0;
+  f.options.critical_fraction = 0;
+  auto& mask = f.tech.macros["mask"];
+  mask.klass = "BLOCK";
+  mask.width = 8;
+  mask.height = 4;
+  auto& soft = f.tech.macros["soft"];
+  soft.klass = "BLOCK";
+  soft.width = 4;
+  soft.height = 4;
+  const auto buffer = f.cell(9, 1);
   const auto left = f.cell(0, 0, "mask"), middle = f.cell(8, 0, "soft"), right = f.cell(12, 0, "mask");
   for (auto i : {left, middle, right}) {
     f.fp.components[i].place.status = physical::Status::FIXED;
   }
-  f.fp.components[left].name   = "__lhd_frame_mask_hard_0";
+  f.fp.components[left].name = "__lhd_frame_mask_hard_0";
   f.fp.components[middle].name = "__lhd_frame_mask_soft_0";
-  f.fp.components[right].name  = "sram";
-  const auto masks             = f.fp.components;
-  const auto report            = terminal_legalize(f.tech, f.fp, f.timing, f.options);
+  f.fp.components[right].name = "sram";
+  const auto masks = f.fp.components;
+  const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   EXPECT_GE(f.fp.components[buffer].place.x, 800);
   EXPECT_LE(f.fp.components[buffer].place.x + 100, 1200);
   EXPECT_DOUBLE_EQ(report.bins[0].capacity, 4 * 4 * 10000);
   for (auto i : {left, middle, right}) {
     EXPECT_EQ(f.fp.components[i], masks[i]);
   }
-  auto hard                    = f.fp;
+  auto hard = f.fp;
   hard.components[middle].name = "__lhd_frame_mask_hard_1";
   EXPECT_THROW(terminal_legalize(f.tech, hard, f.timing, f.options), std::runtime_error);
 }

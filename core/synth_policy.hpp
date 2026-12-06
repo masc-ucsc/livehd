@@ -1,5 +1,4 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for
-// details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <charconv>
@@ -33,39 +32,37 @@ using Policy = std::map<std::string, Hint>;
 // not listed here.
 struct Attr_spec {
   std::string_view key;
-  std::string_view sample; // JSON, accepted by validate()
-  std::string_view scope;  // which cells the key applies to
+  std::string_view sample;  // JSON, accepted by validate()
+  std::string_view scope;   // which cells the key applies to
 };
 inline constexpr Attr_spec kAttributes[] = {
-    {"preroute_exclude", "true",
+    {"preroute_exclude",             "true",
      "any cell or scope: exclude its mapped nets from LiveHD pre-routing; not "
-     "an optimization lock"},
-    {"color", "\"g\"", "any cell: group membership (a name or an integer)"},
-    {"grow", "false",
+     "an optimization lock"                                                                               },
+    {           "color",            "\"g\"",           "any cell: group membership (a name or an integer)"},
+    {            "grow",            "false",
      "any cell: false keeps an explicit group from absorbing neighbouring "
-     "cones"},
-    {"adder", "\"cla\"", "Sum, LT, GT, Mult, Div"},
-    {"multiplier", "\"tdm\"", "Mult"},
-    {"barrel", "\"reverse\"", "SHL, SRA"},
-    {"block_size", "8", "Sum, LT, GT, Mult, Div"},
-    {"delay", "1000", "a region: its timing budget in ps"},
-    {"ware", "true",
-     "a region: whether its arithmetic/shift modules are explored"},
-    {"abc", "\"strash;map\"", "a region: the ABC flow script"},
-    {"stop_mux", "false", "Mux, Hotmux: cut colors at muxes"},
-    {"stop_arith", "false", "Sum, Mult, Div: cut colors at wide arithmetic"},
-    {"stop_cmp", "false", "LT, GT: cut colors at wide comparisons"},
-    {"stop_shift", "false", "SHL, SRA: cut colors at runtime shifters"},
-    {"memory", "\"flops\"",
-     "Memory: auto|flops|macro realization of one memory"},
-    {"abc_pre", "\"dc2; &dch -f\"",
+     "cones"                                                                                              },
+    {           "adder",          "\"cla\"",                                      "Sum, LT, GT, Mult, Div"},
+    {      "multiplier",          "\"tdm\"",                                                        "Mult"},
+    {          "barrel",      "\"reverse\"",                                                    "SHL, SRA"},
+    {      "block_size",                "8",                                      "Sum, LT, GT, Mult, Div"},
+    {           "delay",             "1000",                           "a region: its timing budget in ps"},
+    {            "ware",             "true", "a region: whether its arithmetic/shift modules are explored"},
+    {             "abc",   "\"strash;map\"",                               "a region: the ABC flow script"},
+    {        "stop_mux",            "false",                            "Mux, Hotmux: cut colors at muxes"},
+    {      "stop_arith",            "false",               "Sum, Mult, Div: cut colors at wide arithmetic"},
+    {        "stop_cmp",            "false",                      "LT, GT: cut colors at wide comparisons"},
+    {      "stop_shift",            "false",                    "SHL, SRA: cut colors at runtime shifters"},
+    {          "memory",        "\"flops\"",          "Memory: auto|flops|macro realization of one memory"},
+    {         "abc_pre", "\"dc2; &dch -f\"",
      "a region: ABC optimization steps run before the mapper (abc mapper only; "
-     "usyn ignores it)"},
-    {"partition", "\"coarse\"",
+     "usyn ignores it)"                                                                                   },
+    {       "partition",       "\"coarse\"",
      "any cell: region granularity of its scope -- coarse drops every stop_* "
-     "cut and ware extraction, fine restores them"},
+     "cut and ware extraction, fine restores them"                                                        },
 };
-inline std::string json(const rapidjson::Value &v) {
+inline std::string json(const rapidjson::Value& v) {
   rapidjson::StringBuffer b;
   rapidjson::Writer<rapidjson::StringBuffer> w(b);
   v.Accept(w);
@@ -80,9 +77,7 @@ inline std::string quote(std::string_view s) {
 inline std::string text(std::string_view v) {
   rapidjson::Document d;
   d.Parse(v.data(), v.size());
-  return !d.HasParseError() && d.IsString()
-             ? std::string(d.GetString(), d.GetStringLength())
-             : std::string(v);
+  return !d.HasParseError() && d.IsString() ? std::string(d.GetString(), d.GetStringLength()) : std::string(v);
 }
 inline std::string literal(std::string_view s) {
   if (s.size() >= 2 && s.front() == '\'' && s.back() == '\'') {
@@ -95,14 +90,12 @@ inline std::string literal(std::string_view s) {
   }
   return json(d);
 }
-inline bool valid_abc_commands(std::string_view steps,
-                               std::span<const std::string_view> allowed) {
+inline bool valid_abc_commands(std::string_view steps, std::span<const std::string_view> allowed) {
   size_t i = 0;
   bool any = false;
   while (i <= steps.size()) {
     auto cut = steps.find(';', i);
-    auto cmd = steps.substr(
-        i, cut == std::string_view::npos ? std::string_view::npos : cut - i);
+    auto cmd = steps.substr(i, cut == std::string_view::npos ? std::string_view::npos : cut - i);
     while (!cmd.empty() && (cmd.front() == ' ' || cmd.front() == '\t')) {
       cmd.remove_prefix(1);
     }
@@ -134,35 +127,25 @@ inline bool valid_abc_commands(std::string_view steps,
 // `&get -n`; all AIG steps run before all GIA steps, whatever the spelled
 // order.
 inline bool valid_abc_pre(std::string_view steps) {
-  static constexpr std::string_view allowed[] = {
-      "balance", "b",       "rewrite",  "rw",        "rwz",         "refactor",
-      "rf",      "rfz",     "resub",    "rs",        "rsz",         "dc2",
-      "drw",     "drf",     "fraig",    "ifraig",    "resyn",       "resyn2",
-      "resyn2a", "resyn3",  "compress", "compress2", "compress2rs", "resyn2rs",
-      "choice",  "choice2", "src_rw",   "src_rs",    "src_rws",     "dch",
-      "&dch",    "&synch2", "&syn2",    "&syn3",     "&syn4",       "&fraig",
-      "&sweep",  "&b",      "&dc2",     "&dc3",      "&dc4",        "&jf",
-      "&fx",     "&if",     "&mfs",     "&st",       "sopb",        "&sopb",
-      "strash"};
+  static constexpr std::string_view allowed[]
+      = {"balance", "b",      "rewrite", "rw",    "rwz",    "refactor", "rf",     "rfz",      "resub",     "rs",          "rsz",      "dc2",    "drw",
+         "drf",     "fraig",  "ifraig",  "resyn", "resyn2", "resyn2a",  "resyn3", "compress", "compress2", "compress2rs", "resyn2rs", "choice", "choice2",
+         "src_rw",  "src_rs", "src_rws", "dch",   "&dch",   "&synch2",  "&syn2",  "&syn3",    "&syn4",     "&fraig",      "&sweep",   "&b",     "&dc2",
+         "&dc3",    "&dc4",   "&jf",     "&fx",   "&if",    "&mfs",     "&st",    "sopb",     "&sopb",     "strash"};
   return valid_abc_commands(steps, allowed);
 }
 inline void validate(std::string_view key, std::string_view value) {
   rapidjson::Document d;
   d.Parse(value.data(), value.size());
-  const auto bad = [&] {
-    throw std::invalid_argument("invalid synth." + std::string(key) + "=" +
-                                std::string(value));
-  };
+  const auto bad = [&] { throw std::invalid_argument("invalid synth." + std::string(key) + "=" + std::string(value)); };
   // The registry is the vocabulary: a key outside it has no `synth.<key>`
   // option either, so it is refused here before any value is looked at.
   bool known = false;
-  for (const auto &a : kAttributes) {
+  for (const auto& a : kAttributes) {
     known |= a.key == key;
   }
   if (!known) {
-    throw std::invalid_argument("unknown synthesis attribute synth." +
-                                std::string(key) +
-                                " (see `lhd list options 'synth\\..*'`)");
+    throw std::invalid_argument("unknown synthesis attribute synth." + std::string(key) + " (see `lhd list options 'synth\\..*'`)");
   }
   if (d.HasParseError()) {
     bad();
@@ -174,9 +157,7 @@ inline void validate(std::string_view key, std::string_view value) {
     }
     return;
   }
-  if (key == "grow" || key == "ware" || key == "preroute_exclude" ||
-      key == "stop_mux" || key == "stop_arith" || key == "stop_cmp" ||
-      key == "stop_shift") {
+  if (key == "grow" || key == "ware" || key == "preroute_exclude" || key == "stop_mux" || key == "stop_arith" || key == "stop_cmp" || key == "stop_shift") {
     if (!d.IsBool()) {
       bad();
     }
@@ -195,8 +176,7 @@ inline void validate(std::string_view key, std::string_view value) {
     return;
   }
   if (key == "abc_pre") {
-    if (!d.IsString() ||
-        !valid_abc_pre(std::string_view{d.GetString(), d.GetStringLength()})) {
+    if (!d.IsString() || !valid_abc_pre(std::string_view{d.GetString(), d.GetStringLength()})) {
       bad();
     }
     return;
@@ -207,13 +187,11 @@ inline void validate(std::string_view key, std::string_view value) {
   }
   const std::string_view s{d.GetString(), d.GetStringLength()};
   if (key == "adder") {
-    if (s != "auto" && s != "rca" && s != "cska" && s != "cla" &&
-        s != "prefix" && s != "brent") {
+    if (s != "auto" && s != "rca" && s != "cska" && s != "cla" && s != "prefix" && s != "brent") {
       bad();
     }
   } else if (key == "multiplier") {
-    if (s != "auto" && s != "array" && s != "tree" && s != "csa" &&
-        s != "tdm" && s != "sn") {
+    if (s != "auto" && s != "array" && s != "tree" && s != "csa" && s != "tdm" && s != "sn") {
       bad();
     }
   } else if (key == "barrel") {
@@ -231,8 +209,7 @@ inline void validate(std::string_view key, std::string_view value) {
       bad();
     }
   } else {
-    throw std::invalid_argument("unknown synthesis attribute synth." +
-                                std::string(key));
+    throw std::invalid_argument("unknown synthesis attribute synth." + std::string(key));
   }
 }
 inline Policy read(std::string_view s) {
@@ -245,13 +222,11 @@ inline Policy read(std::string_view s) {
   if (d.HasParseError() || !d.IsObject()) {
     throw std::invalid_argument("malformed synthesis policy");
   }
-  for (const auto &m : d.GetObject()) {
-    if (!m.value.IsObject() || !m.value.HasMember("value") ||
-        !m.value.HasMember("rank")) {
+  for (const auto& m : d.GetObject()) {
+    if (!m.value.IsObject() || !m.value.HasMember("value") || !m.value.HasMember("rank")) {
       throw std::invalid_argument("malformed synthesis hint");
     }
-    p.emplace(m.name.GetString(),
-              Hint{json(m.value["value"]), m.value["rank"].GetInt()});
+    p.emplace(m.name.GetString(), Hint{json(m.value["value"]), m.value["rank"].GetInt()});
   }
   return p;
 }
@@ -273,8 +248,7 @@ template <class Op>
     return key == "color" || key == "grow" || key == "preroute_exclude";
   }
   if (key == "adder" || key == "block_size") {
-    return op == Op::Sum || op == Op::LT || op == Op::GT || op == Op::Mult ||
-           op == Op::Div;
+    return op == Op::Sum || op == Op::LT || op == Op::GT || op == Op::Mult || op == Op::Div;
   }
   if (key == "multiplier") {
     return op == Op::Mult;
@@ -301,31 +275,29 @@ template <class Op>
   return true;
 }
 
-inline std::string write(const Policy &p) {
+inline std::string write(const Policy& p) {
   std::string s = "{";
-  for (const auto &[key, h] : p) {
+  for (const auto& [key, h] : p) {
     if (s.size() > 1) {
       s += ",";
     }
-    s += quote(key) + ":{\"value\":" + h.value +
-         ",\"rank\":" + std::to_string(h.rank) + "}";
+    s += quote(key) + ":{\"value\":" + h.value + ",\"rank\":" + std::to_string(h.rank) + "}";
   }
   return s + "}";
 }
-inline void overlay(Policy &dst, const Policy &src) {
-  for (const auto &[key, h] : src) {
+inline void overlay(Policy& dst, const Policy& src) {
+  for (const auto& [key, h] : src) {
     auto it = dst.find(key);
     if (it == dst.end() || h.rank >= it->second.rank) {
       dst[key] = h;
     }
   }
 }
-inline std::string get(const Policy &p, std::string_view key,
-                       std::string_view fallback = "") {
+inline std::string get(const Policy& p, std::string_view key, std::string_view fallback = "") {
   auto it = p.find(std::string(key));
   return it == p.end() ? std::string(fallback) : text(it->second.value);
 }
-inline std::string path(const Policy &p) {
+inline std::string path(const Policy& p) {
   if (auto it = p.find("_path"); it != p.end()) {
     return it->second.value;
   }
@@ -334,19 +306,16 @@ inline std::string path(const Policy &p) {
   }
   return {};
 }
-inline void rescope(Policy &body, const Policy &call) {
+inline void rescope(Policy& body, const Policy& call) {
   const auto outer = path(call), inner = path(body);
   overlay(body, call);
   if (!outer.empty()) {
-    body["_path"] = {inner.empty() ? outer
-                                   : outer.substr(0, outer.size() - 1) + "," +
-                                         inner.substr(1),
-                     3};
+    body["_path"] = {inner.empty() ? outer : outer.substr(0, outer.size() - 1) + "," + inner.substr(1), 3};
   }
 }
 // Hex strings survive LNAST constant folding without quote/interpolation
 // ambiguity.
-inline std::string encode(const Policy &p) {
+inline std::string encode(const Policy& p) {
   constexpr char digits[] = "0123456789abcdef";
   std::string out;
   for (unsigned char c : write(p)) {
@@ -377,4 +346,4 @@ inline Policy decode(std::string_view s) {
   }
   return read(out);
 }
-} // namespace livehd::synth_attr
+}  // namespace livehd::synth_attr

@@ -34,10 +34,10 @@
 namespace livehd::cprop {
 
 struct Loop_hoist_stats {
-  size_t bodies         = 0;  // compact-loop body definitions that changed
+  size_t bodies = 0;          // compact-loop body definitions that changed
   size_t hoisted_values = 0;  // new body inputs (one per hoisted frontier value)
-  size_t removed_nodes  = 0;  // body nodes that became dead and were deleted
-  size_t instances      = 0;  // loop instances that received cloned cones
+  size_t removed_nodes = 0;   // body nodes that became dead and were deleted
+  size_t instances = 0;       // loop instances that received cloned cones
 };
 
 // Hoist over every compact loop whose body AND parents are in `graphs`.

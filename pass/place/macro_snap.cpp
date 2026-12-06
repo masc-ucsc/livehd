@@ -18,9 +18,9 @@ std::string original_hierarchy_path(const std::string& name) {
   for (const auto& part : fp_rep_split(name)) {
     // A region wrapper flattened with physical names is `__flat___sub_<nid>`
     // (pass/partition/flatten.cpp); older netlists spell it `sub_<nid>`.
-    const bool generated = livehd::graph_util::is_transparent_instance_name(part)
-                           || (part.starts_with("sub_") && part.size() > 4
-                               && std::all_of(part.begin() + 4, part.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }));
+    const bool generated
+        = livehd::graph_util::is_transparent_instance_name(part)
+          || (part.starts_with("sub_") && part.size() > 4 && std::all_of(part.begin() + 4, part.end(), [](unsigned char c) { return c >= '0' && c <= '9'; }));
     if (!generated) {
       if (!path.empty()) {
         path += '.';
@@ -39,14 +39,13 @@ std::vector<int> hierarchy_macro_classes(const std::vector<std::string>& names, 
     auto end = path.rfind('.');
     return end == std::string::npos ? std::string{} : path.substr(0, end);
   };
-  std::vector<std::string>      scopes(names.size());
+  std::vector<std::string> scopes(names.size());
   std::map<std::string, size_t> counts;
   for (size_t i = 0; i < names.size(); ++i) {
     if (!macros[i]) {
       continue;
     }
-    if (names[i].empty() || !std::isfinite(sizes[i].first) || !std::isfinite(sizes[i].second) || sizes[i].first <= 0
-        || sizes[i].second <= 0) {
+    if (names[i].empty() || !std::isfinite(sizes[i].first) || !std::isfinite(sizes[i].second) || sizes[i].first <= 0 || sizes[i].second <= 0) {
       throw std::invalid_argument("macro hierarchy members need names and finite positive dimensions");
     }
     scopes[i] = parent(original_hierarchy_path(names[i]));
@@ -57,7 +56,7 @@ std::vector<int> hierarchy_macro_classes(const std::vector<std::string>& names, 
       }
     }
   }
-  std::vector<int>                                                 result(names.size(), -1);
+  std::vector<int> result(names.size(), -1);
   std::map<std::pair<std::string, std::pair<double, double>>, int> classes;
   for (int i = 0; i < movable; ++i) {
     if (!macros[i]) {

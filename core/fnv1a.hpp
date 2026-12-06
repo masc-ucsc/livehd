@@ -8,7 +8,7 @@ namespace livehd::hash_util {
 
 // Some callers persist digests in file names and artifact checksums.
 inline constexpr uint64_t kFnv1a64_offset = 0xcbf29ce484222325ULL;  // 14695981039346656037
-inline constexpr uint64_t kFnv1a64_prime  = 0x100000001b3ULL;       // 1099511628211
+inline constexpr uint64_t kFnv1a64_prime = 0x100000001b3ULL;        // 1099511628211
 
 // FNV-1a over `text`. Pass a previous return as `seed` to chain fragments:
 // fnv1a64("bc", fnv1a64("a")) == fnv1a64("abc").

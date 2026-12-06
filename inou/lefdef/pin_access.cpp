@@ -15,13 +15,11 @@ namespace livehd::physical {
 namespace {
 bool valid(const Rect& r) { return integral_dbu(r) && !r.empty(); }
 }  // namespace
-static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const Floorplan& fp, const Component& cell,
-                                                   const std::string& pin_name, std::span<const Shape> obstacles,
-                                                   const Signal_metal_rules& rules, size_t budget,
-                                                   const Routing_occupancy* occupancy, const std::string& own_net,
-                                                   const Pin_access_layers& layers) {
+static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const Floorplan& fp, const Component& cell, const std::string& pin_name,
+                                                   std::span<const Shape> obstacles, const Signal_metal_rules& rules, size_t budget,
+                                                   const Routing_occupancy* occupancy, const std::string& own_net, const Pin_access_layers& layers) {
   Pin_access_result out;
-  const auto        fail = [&](const std::string& reason) {
+  const auto fail = [&](const std::string& reason) {
     ++out.rejected[reason];
     return out;
   };
@@ -34,20 +32,19 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     return fail("pin access requires a placed physical standard cell");
   }
   const auto& master = master_it->second;
-  const auto  pin_it = master.pins.find(pin_name);
+  const auto pin_it = master.pins.find(pin_name);
   if (pin_it == master.pins.end()) {
     return fail("unknown physical pin");
   }
-  if (!tech.layers.contains(layers.escape) || tech.layers.at(layers.escape).direction != "HORIZONTAL"
-      || !tech.cut_layers.contains(layers.cut)) {
+  if (!tech.layers.contains(layers.escape) || tech.layers.at(layers.escape).direction != "HORIZONTAL" || !tech.cut_layers.contains(layers.cut)) {
     return fail("unsupported " + layers.pin + "/" + layers.escape + " access stack");
   }
   if (tech.routing_layers.size() < 2 || tech.routing_layers[0] != layers.pin || tech.routing_layers[1] != layers.escape) {
     return fail("unsupported access routing-layer order");
   }
   const auto& cut_rule = tech.cut_layers.at(layers.cut);
-  if (cut_rule.spacing.empty() && cut_rule.qualified_spacing.empty() && !cut_rule.properties.contains("LEF58_SPACINGTABLE")
-      && !cut_rule.array_spacing && cut_rule.orthogonal_spacing.empty()) {
+  if (cut_rule.spacing.empty() && cut_rule.qualified_spacing.empty() && !cut_rule.properties.contains("LEF58_SPACINGTABLE") && !cut_rule.array_spacing
+      && cut_rule.orthogonal_spacing.empty()) {
     return fail("unsupported " + layers.cut + " cut rules");
   }
   int64_t cut_spacing;
@@ -56,7 +53,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
   } catch (const std::exception&) {
     return fail("unsupported " + layers.cut + " cut rules");
   }
-  const auto cut_reach   = std::max(cut_spacing, rules.obstruction_clearance(layers.cut));
+  const auto cut_reach = std::max(cut_spacing, rules.obstruction_clearance(layers.cut));
   const auto clearance = rules.clearance(layers.escape);
   if (occupancy && !clearance) {
     return fail("unsupported " + layers.escape + " query clearance");
@@ -115,7 +112,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
   if (!grid_value) {
     return fail("unsupported manufacturing grid");
   }
-  const int64_t     grid = *grid_value;
+  const int64_t grid = *grid_value;
   // Candidate positions are track crossings and pin-rectangle centers, not
   // every manufacturing-grid coordinate across a wide pin. Besides bounding
   // work, this avoids inventing a dense set of redundant access points that
@@ -153,8 +150,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
   }
   // Width of the pin through the access point, perpendicular to the lower
   // layer direction. Keep both one-sided slices at a rectangle boundary.
-  const auto pin_width
-      = [&](double x, double y) { return pin_width_through(pin, tech.layers.at(layers.pin).direction == "HORIZONTAL", x, y); };
+  const auto pin_width = [&](double x, double y) { return pin_width_through(pin, tech.layers.at(layers.pin).direction == "HORIZONTAL", x, y); };
   const bool has_width_map = tech.width_via_rules.contains(layers.cut);
   Floorplan via_frame;
   via_frame.dbu = fp.dbu;
@@ -171,13 +167,12 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     }
     // Only this three-layer access stack can supply a candidate. Avoid decoding
     // and scaling every unrelated upper-layer template for every physical pin.
-    const auto has_layer = [&](const std::string& layer) {
-      return std::any_of(via.shapes.begin(), via.shapes.end(), [&](const auto& shape) { return shape.layer == layer; });
-    };
+    const auto has_layer
+        = [&](const std::string& layer) { return std::any_of(via.shapes.begin(), via.shapes.end(), [&](const auto& shape) { return shape.layer == layer; }); };
     if (!has_layer(layers.pin) || !has_layer(layers.escape) || !has_layer(layers.cut)) {
       continue;
     }
-    const auto   shapes = via_geometry(tech, via_frame, {name});
+    const auto shapes = via_geometry(tech, via_frame, {name});
     const Shape *lower = nullptr, *upper = nullptr, *cut = nullptr;
     for (const auto& shape : shapes) {
       if (shape.layer == layers.pin) {
@@ -190,8 +185,8 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
         cut = &shape;
       }
     }
-    if (!lower || !upper || !cut || !valid(lower->rect) || !valid(upper->rect) || !valid(cut->rect)
-        || !lower->rect.contains(cut->rect) || !upper->rect.contains(cut->rect)) {
+    if (!lower || !upper || !cut || !valid(lower->rect) || !valid(upper->rect) || !valid(cut->rect) || !lower->rect.contains(cut->rect)
+        || !upper->rect.contains(cut->rect)) {
       continue;
     }
     if (!std::isfinite(cut_rule.width) || cut_rule.width < 0
@@ -202,8 +197,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     if (upper->rect.yl != -upper->rect.yh) {
       continue;
     }
-    auto length
-        = std::max(upper->rect.xh - upper->rect.xl, std::ceil(tech.layers.at(layers.escape).rules.area * fp.dbu * fp.dbu / width));
+    auto length = std::max(upper->rect.xh - upper->rect.xl, std::ceil(tech.layers.at(layers.escape).rules.area * fp.dbu * fp.dbu / width));
     for (const auto& size : tech.layers.at(layers.escape).rules.min_size) {
       // Requiring every minimum-size alternative is conservative.
       length = std::max(length, std::max(size[0], size[1]) * fp.dbu);
@@ -211,18 +205,17 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
     if (!std::isfinite(length) || length <= 0 || length > INT32_MAX) {
       continue;
     }
-    const int64_t half  = std::ceil(length / (2 * grid)) * grid;
-    const Shape   escape_landing{
-        layers.escape,
-        {-double(half), upper->rect.yl, double(half), upper->rect.yh}
+    const int64_t half = std::ceil(length / (2 * grid)) * grid;
+    const Shape escape_landing{
+        layers.escape, {-double(half), upper->rect.yl, double(half), upper->rect.yh}
     };
     const auto via_check = check_signal_via_intrinsics(tech, fp.dbu, shapes, {*lower, escape_landing});
     if (!via_check.check.legal) {
       ++out.rejected[via_check.check.reason];
       continue;
     }
-    const auto    start = int64_t(std::ceil((bounds.xl - lower->rect.xl) / grid)) * grid;
-    const auto    end   = int64_t(std::floor((bounds.xh - lower->rect.xh) / grid)) * grid;
+    const auto start = int64_t(std::ceil((bounds.xl - lower->rect.xl) / grid)) * grid;
+    const auto end = int64_t(std::floor((bounds.xh - lower->rect.xh) / grid)) * grid;
     for (auto y : ys) {
       for (auto x : xs) {
         if (x < start || x > end) {
@@ -242,8 +235,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
           continue;
         }
         Shape escape{
-            layers.escape,
-            {double(x - half), upper->rect.yl + y, double(x + half), upper->rect.yh + y}
+            layers.escape, {double(x - half), upper->rect.yl + y, double(x + half), upper->rect.yh + y}
         };
         if (!escape.rect.contains(upper->rect.translated(x, y)) || !fp.die.contains(escape.rect)) {
           ++out.rejected["escape outside available geometry"];
@@ -255,8 +247,8 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
           continue;
         }
         const auto cut_rect = cut->rect.translated(x, y);
-        bool       clear    = true;
-        const auto blocked  = [&](const Shape& obstacle) {
+        bool clear = true;
+        const auto blocked = [&](const Shape& obstacle) {
           if (obstacle.layer == layers.escape) {
             return !rules.spacing(escape, obstacle).legal;
           }
@@ -303,13 +295,12 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
   return out;
 }
 Pin_access_result enumerate_pin_access(const Technology& tech, const Floorplan& fp, const Component& cell, const std::string& pin,
-                                       const Routing_occupancy& occupancy, const Signal_metal_rules& rules, size_t budget,
-                                       const std::string& own_net, const Pin_access_layers& layers) {
+                                       const Routing_occupancy& occupancy, const Signal_metal_rules& rules, size_t budget, const std::string& own_net,
+                                       const Pin_access_layers& layers) {
   return enumerate_pin_access_impl(tech, fp, cell, pin, {}, rules, budget, &occupancy, own_net, layers);
 }
 Pin_access_result enumerate_pin_access(const Technology& tech, const Floorplan& fp, const Component& cell, const std::string& pin,
-                                       std::span<const Shape> obstacles, const Signal_metal_rules& rules, size_t budget,
-                                       const Pin_access_layers& layers) {
+                                       std::span<const Shape> obstacles, const Signal_metal_rules& rules, size_t budget, const Pin_access_layers& layers) {
   return enumerate_pin_access_impl(tech, fp, cell, pin, obstacles, rules, budget, nullptr, {}, layers);
 }
 }  // namespace livehd::physical

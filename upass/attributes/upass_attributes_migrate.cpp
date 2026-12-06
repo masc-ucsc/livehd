@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Per-field attribute migration when tuples expand / arrays lower.
 //

@@ -13,8 +13,8 @@ namespace {
 // `c` with every unknown bit read as 0. An unknown sign extension reads as
 // positive, so the result is the two's-complement pattern of the known bits.
 Dlop clear_unknown(const Dlop& c) {
-  const int         width = std::max(c.get_signed_bits(), 1);
-  std::string       text(static_cast<size_t>(width), '0');  // MSB first
+  const int width = std::max(c.get_signed_bits(), 1);
+  std::string text(static_cast<size_t>(width), '0');  // MSB first
   for (int i = 0; i < width; ++i) {
     const bool bit = !c.unknown_bit_test(i) && c.bit_test(i);
     text[static_cast<size_t>(width - 1 - i)] = bit ? '1' : '0';
@@ -58,7 +58,7 @@ size_t refine_unknown(hhds::Graph& g) {
   }
   size_t n = 0;
   for (const auto& r : todo) {
-    const auto  refined = gu::create_const(g, clear_unknown(gu::const_of(r.driver)));
+    const auto refined = gu::create_const(g, clear_unknown(gu::const_of(r.driver)));
     r.sink.del_sink(r.driver);
     refined.connect_sink(r.sink);
     ++n;

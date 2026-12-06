@@ -12,11 +12,11 @@
 #include "inou/lefdef/mapped_graph.hpp"
 #include "rapidjson/document.h"
 
-namespace b    = livehd::placement::buffering;
-namespace dp   = DreamPlace::native;
-namespace tc   = livehd::placement::timeclosure;
+namespace b = livehd::placement::buffering;
+namespace dp = DreamPlace::native;
+namespace tc = livehd::placement::timeclosure;
 namespace late = livehd::placement::late;
-namespace m    = livehd::liberty::timing;
+namespace m = livehd::liberty::timing;
 namespace {
 using livehd::placement::buffering::test_fixture::Fixture;
 TEST(JointCheckpoint, InvalidSettings) {
@@ -26,16 +26,11 @@ TEST(JointCheckpoint, InvalidSettings) {
 #if DREAMPLACE_NATIVE_DENSITY_RESERVATION_API >= 1 && DREAMPLACE_NATIVE_PIN_TIMING_API >= 3
 TEST(JointCheckpoint, RefreshesSourceWindowAndLrThenPairsPayloads) {
   Fixture f;
-  auto    p = f.problem(f.locations);
-  auto    r = b::prepare_checkpoint(f.input(),
-                                 p,
-                                    {
+  auto p = f.problem(f.locations);
+  auto r = b::prepare_checkpoint(f.input(), p,
+                                 {
   },
-                                 *f.timing_settings.models,
-                                 f.base,
-                                    {{"u:Y", 2}},
-                                 f.timing_settings.driver,
-                                 f.settings);
+                                 *f.timing_settings.models, f.base, {{"u:Y", 2}}, f.timing_settings.driver, f.settings);
   ASSERT_TRUE(r.supported_api);
   ASSERT_TRUE(r.proposal);
   ASSERT_TRUE(r.negotiation->nets[0].candidate);
@@ -51,164 +46,115 @@ TEST(JointCheckpoint, RefreshesSourceWindowAndLrThenPairsPayloads) {
 }
 TEST(JointCheckpoint, UnmetOwnersKeepBothReservationAndPullUntilRetired) {
   Fixture f;
-  auto    p                       = f.problem(f.locations);
-  auto    r                       = b::prepare_checkpoint(f.input(),
-                                 p,
-                                                          {
+  auto p = f.problem(f.locations);
+  auto r = b::prepare_checkpoint(f.input(), p,
+                                 {
   },
-                                 *f.timing_settings.models,
-                                 f.base,
-                                                          {{"u:Y", 2}},
-                                 f.timing_settings.driver,
-                                 f.settings);
-  auto    state                   = r.proposal;
+                                 *f.timing_settings.models, f.base, {{"u:Y", 2}}, f.timing_settings.driver, f.settings);
+  auto state = r.proposal;
   f.physical.density_reservations = state->density.footprints;
   p.nets[0].context.reset();
-  auto kept = b::prepare_checkpoint(f.input(2),
-                                    p,
-                                    state,
-                                    *f.timing_settings.models,
-                                    f.base,
+  auto kept = b::prepare_checkpoint(f.input(2), p, state, *f.timing_settings.models, f.base,
                                     {
                                         {"u:Y", 2}
   },
-                                    f.timing_settings.driver,
-                                    f.settings);
+                                    f.timing_settings.driver, f.settings);
   EXPECT_EQ(kept.density.unmet, 1u);
   EXPECT_EQ(kept.density.virtual_buffers, 1u);
   EXPECT_EQ(kept.forces.applied, 1u);
   p.nets.clear();
-  p.retired    = {"u:Y"};
-  auto cleared = b::prepare_checkpoint(f.input(3),
-                                       p,
-                                       kept.proposal,
-                                       *f.timing_settings.models,
-                                       f.base,
+  p.retired = {"u:Y"};
+  auto cleared = b::prepare_checkpoint(f.input(3), p, kept.proposal, *f.timing_settings.models, f.base,
                                        {
                                            {"u:Y", 2}
   },
-                                       f.timing_settings.driver,
-                                       f.settings);
+                                       f.timing_settings.driver, f.settings);
   EXPECT_TRUE(cleared.proposal->density.footprints.empty());
   EXPECT_TRUE(cleared.proposal->pulls.empty());
   EXPECT_EQ(cleared.forces.applied, 0u);
 }
 TEST(JointCheckpoint, ProtectedGeometryFailureAndEpochChangeAreAtomic) {
-  Fixture    f;
-  auto       p                    = f.problem(f.locations);
-  auto       r                    = b::prepare_checkpoint(f.input(),
-                                 p,
-                                                          {
+  Fixture f;
+  auto p = f.problem(f.locations);
+  auto r = b::prepare_checkpoint(f.input(), p,
+                                 {
   },
-                                 *f.timing_settings.models,
-                                 f.base,
-                                                          {{"u:Y", 2}},
-                                 f.timing_settings.driver,
-                                 f.settings);
-  auto       state                = r.proposal;
-  const auto saved                = state->density;
+                                 *f.timing_settings.models, f.base, {{"u:Y", 2}}, f.timing_settings.driver, f.settings);
+  auto state = r.proposal;
+  const auto saved = state->density;
   f.physical.density_reservations = saved.footprints;
-  p.sites                         = b::build_legal_sites(
+  p.sites = b::build_legal_sites(
       {
           {"r", {0, 0, 10000, 1000}, 1000}
   },
       {{5000, 0, 6000, 1000}});
-  EXPECT_THROW(b::prepare_checkpoint(f.input(2),
-                                     p,
-                                     state,
-                                     *f.timing_settings.models,
-                                     f.base,
+  EXPECT_THROW(b::prepare_checkpoint(f.input(2), p, state, *f.timing_settings.models, f.base,
                                      {
                                          {"u:Y", 2}
   },
-                                     f.timing_settings.driver,
-                                     f.settings),
+                                     f.timing_settings.driver, f.settings),
                std::invalid_argument);
   EXPECT_EQ(state->density, saved);
   p = f.problem(f.locations);
   ++f.timing.topology_generation;
-  EXPECT_THROW(b::prepare_checkpoint(f.input(2),
-                                     p,
-                                     state,
-                                     *f.timing_settings.models,
-                                     f.base,
+  EXPECT_THROW(b::prepare_checkpoint(f.input(2), p, state, *f.timing_settings.models, f.base,
                                      {
                                          {"u:Y", 2}
   },
-                                     f.timing_settings.driver,
-                                     f.settings),
+                                     f.timing_settings.driver, f.settings),
                std::invalid_argument);
 }
 TEST(JointCheckpoint, RejectsOmittedSinkAndWrongMasterBeforeCommit) {
   Fixture f;
-  auto    p = f.problem(f.locations);
+  auto p = f.problem(f.locations);
   p.nets[0].context->sinks.clear();
-  EXPECT_THROW(b::prepare_checkpoint(f.input(),
-                                     p,
+  EXPECT_THROW(b::prepare_checkpoint(f.input(), p,
                                      {
   },
-                                     *f.timing_settings.models,
-                                     f.base,
-                                     {{"u:Y", 2}},
-                                     f.timing_settings.driver,
-                                     f.settings),
+                                     *f.timing_settings.models, f.base, {{"u:Y", 2}}, f.timing_settings.driver, f.settings),
                std::invalid_argument);
-  p                                    = f.problem(f.locations);
+  p = f.problem(f.locations);
   p.nets[0].context->driver.model.cell = "B";
-  EXPECT_THROW(b::prepare_checkpoint(f.input(),
-                                     p,
+  EXPECT_THROW(b::prepare_checkpoint(f.input(), p,
                                      {
   },
-                                     *f.timing_settings.models,
-                                     f.base,
-                                     {{"u:Y", 2}},
-                                     f.timing_settings.driver,
-                                     f.settings),
+                                     *f.timing_settings.models, f.base, {{"u:Y", 2}}, f.timing_settings.driver, f.settings),
                std::invalid_argument);
 }
 TEST(JointCheckpoint, ActualNativeGpRefreshesBothPayloadsThroughTimingSession) {
-  Fixture                            f;
-  tc::Gp_timing_session              session(*f.graph, f.timing_settings, f.policy());
+  Fixture f;
+  tc::Gp_timing_session session(*f.graph, f.timing_settings, f.policy());
   std::optional<b::Checkpoint_state> state;
-  size_t                             calls = 0;
-  dp::Options                        o;
+  size_t calls = 0;
+  dp::Options o;
   o.max_iterations = o.min_iterations = 12;
-  o.bins_x                            = 16;
-  o.bins_y                            = 4;
-  o.target_density                    = .5;
+  o.bins_x = 16;
+  o.bins_y = 4;
+  o.target_density = .5;
   o.legalize = o.detailed_place = false;
-  o.checkpoint_interval         = 4;
-  o.checkpoint_rollback         = true;
+  o.checkpoint_interval = 4;
+  o.checkpoint_rollback = true;
   o.wirelength_gamma_start = o.wirelength_gamma_end = 1;
-  o.checkpoint                                      = [&](const dp::Design& d, int iteration) {
+  o.checkpoint = [&](const dp::Design& d, int iteration) {
     f.refresh(d);
     std::optional<b::Checkpoint_result> prepared;
-    auto                                feedback = session.update(f.rc,
-                                   f.locations,
-                                   iteration,
-                                   dp::density_overflow(d, 16, 4, .5),
-                                                                                                       {},
-                                   [&](const late::Result& timing, const tc::Pin_weights& w) {
-                                     const b::Checkpoint_input input{d, timing, w, f.rc, f.locations, iteration};
-                                     prepared = b::prepare_checkpoint(input,
-                                                                      f.settings.generate(input),
-                                                                      state,
-                                                                      *f.timing_settings.models,
-                                                                      f.pin_weights(w),
-                                                                                                                                          {
-                                                                          {"u:Y", 2}
-                                     },
-                                                                      f.timing_settings.driver,
-                                                                      f.settings);
-                                   });
+    auto feedback
+        = session.update(f.rc, f.locations, iteration, dp::density_overflow(d, 16, 4, .5), {}, [&](const late::Result& timing, const tc::Pin_weights& w) {
+            const b::Checkpoint_input input{d, timing, w, f.rc, f.locations, iteration};
+            prepared = b::prepare_checkpoint(input, f.settings.generate(input), state, *f.timing_settings.models, f.pin_weights(w),
+                                             {
+                                                 {"u:Y", 2}
+            },
+                                             f.timing_settings.driver, f.settings);
+          });
     (void)feedback;
     EXPECT_TRUE(prepared->supported_api);
     ++calls;
     state = prepared->proposal;
     dp::GpUpdate u;
-    u.pin_timing           = prepared->forces.timing;
+    u.pin_timing = prepared->forces.timing;
     u.density_reservations = prepared->density.proposal.footprints;
-    u.action               = dp::GpCheckpointAction::retain;
+    u.action = dp::GpCheckpointAction::retain;
     return u;
   };
   auto result = dp::place(f.physical, o);
@@ -223,7 +169,7 @@ TEST(JointCheckpoint, ActualNativeGpRefreshesBothPayloadsThroughTimingSession) {
 TEST(JointCheckpoint, PublicLiveHdPlacementCommitsTheJointPayload) {
   Fixture f;
   f.timing_settings.startup_coefficient = .025;
-  const auto root                       = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "joint_public_place";
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "joint_public_place";
   std::filesystem::create_directories(root);
   const auto lef = root / "cells.lef", lib = root / "cells.lib", def = root / "original.def";
   {
@@ -250,9 +196,9 @@ END )" << name
   }
   livehd::physical::Floorplan frame;
   frame.design = "joint_checkpoint";
-  frame.dbu    = 1000;
-  frame.die    = {0, 0, 10000, 2000};
-  frame.rows   = {
+  frame.dbu = 1000;
+  frame.die = {0, 0, 10000, 2000};
+  frame.rows = {
       {"r0", "core", 0,    0, 10, 1000, livehd::physical::Orientation::N},
       {"r1", "core", 0, 1000, 10, 1000, livehd::physical::Orientation::N}
   };
@@ -261,10 +207,10 @@ END )" << name
            {"v", "S", 8000}
   }) {
     livehd::physical::Component c;
-    c.name              = name;
-    c.macro             = master;
-    c.place             = Ann_place(x, 0, 1000, 1000);
-    c.place.status      = livehd::physical::Status::PLACED;
+    c.name = name;
+    c.macro = master;
+    c.place = Ann_place(x, 0, 1000, 1000);
+    c.place.status = livehd::physical::Status::PLACED;
     c.place.orientation = livehd::physical::Orientation::N;
     frame.components.push_back(c);
   }
@@ -274,12 +220,12 @@ END )" << name
            {  "z", 10000, "OUTPUT"}
   }) {
     livehd::physical::Terminal p;
-    p.name      = name;
-    p.net       = name == "a" ? "n0" : name == "z" ? "n2" : "nc";
-    p.x         = x;
-    p.y         = 500;
+    p.name = name;
+    p.net = name == "a" ? "n0" : name == "z" ? "n2" : "nc";
+    p.x = x;
+    p.y = 500;
     p.direction = direction;
-    p.status    = livehd::physical::Status::FIXED;
+    p.status = livehd::physical::Status::FIXED;
     frame.terminals.push_back(p);
   }
   frame.nets = {
@@ -289,17 +235,17 @@ END )" << name
       {"nc",           {{"PIN", "clk"}}}
   };
   livehd::physical::write_def(frame, def.string());
-  auto               technology = livehd::physical::read_lef({lef.string()});
+  auto technology = livehd::physical::read_lef({lef.string()});
   hhds::GraphLibrary source, placed;
-  auto               graph = livehd::physical::mapped_graph(source, frame, technology);
+  auto graph = livehd::physical::mapped_graph(source, frame, technology);
   auto o = livehd::placement::buffering::test_fixture::public_placement_options(f, lef, lib, def, root / "run", frame);
   o.native_gp_buffering = std::make_shared<b::Checkpoint_settings>(f.settings);
-  const auto result     = livehd::placement::place(*graph, placed, o);
+  const auto result = livehd::placement::place(*graph, placed, o);
   EXPECT_EQ(result.floorplan.components.size(), 2u);
   {
     std::ifstream report(root / "run/native_gp_startup.json");
     ASSERT_TRUE(report);
-    const std::string   text((std::istreambuf_iterator<char>(report)), {});
+    const std::string text((std::istreambuf_iterator<char>(report)), {});
     rapidjson::Document record;
     record.Parse(text.c_str());
     ASSERT_FALSE(record.HasParseError());
@@ -339,14 +285,14 @@ END )" << name
   EXPECT_EQ(frozen.floorplan.components.size(), result.floorplan.components.size());
   EXPECT_TRUE(std::filesystem::is_regular_file(root / "frozen/native_gp_startup.json"));
   o.runtime_policy.reset();
-  auto bad      = std::make_shared<b::Checkpoint_settings>(f.settings);
+  auto bad = std::make_shared<b::Checkpoint_settings>(f.settings);
   bad->generate = [&](const b::Checkpoint_input& input) {
-    auto problem                    = f.problem(input.locations);
+    auto problem = f.problem(input.locations);
     problem.materialized["repair0"] = 0;
     return problem;
   };
   o.native_gp_buffering = bad;
-  o.output_dir          = (root / "bad_identity").string();
+  o.output_dir = (root / "bad_identity").string();
   hhds::GraphLibrary rejected;
   try {
     livehd::placement::place(*graph, rejected, o);
@@ -359,14 +305,7 @@ END )" << name
 #else
 TEST(JointCheckpoint, PublishedDependencyReportsUnsupported) {
   Fixture f;
-  auto    r = b::prepare_checkpoint(f.input(),
-                                 f.problem(f.locations),
-                                    {},
-                                 *f.timing_settings.models,
-                                 f.base,
-                                    {},
-                                 f.timing_settings.driver,
-                                 f.settings);
+  auto r = b::prepare_checkpoint(f.input(), f.problem(f.locations), {}, *f.timing_settings.models, f.base, {}, f.timing_settings.driver, f.settings);
   EXPECT_FALSE(r.supported_api);
   EXPECT_FALSE(r.proposal);
   EXPECT_TRUE(f.physical.pin2node.size() == 6);

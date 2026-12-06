@@ -182,7 +182,7 @@ char* defrData::ringCopy(const char* string) {
   }
   if (len > ringSizes[ringPlace]) {
     free(ring[ringPlace]);
-    ring[ringPlace]      = (char*)malloc(len);
+    ring[ringPlace] = (char*)malloc(len);
     ringSizes[ringPlace] = len;
   }
   strcpy(ring[ringPlace], string);
@@ -190,8 +190,8 @@ char* defrData::ringCopy(const char* string) {
 }
 
 int defrData::DefGetTokenFromStack(char* s) {
-  const char* ch;         /* utility variable */
-  char*       prS = NULL; /* pointing to the previous char or s */
+  const char* ch;   /* utility variable */
+  char* prS = NULL; /* pointing to the previous char or s */
 
   while (input_level >= 0) {
     for (ch = stack[input_level].c_str(); *ch != 0; ch++) { /* skip white space */
@@ -204,7 +204,7 @@ int defrData::DefGetTokenFromStack(char* s) {
       input_level--;
     } else if (*ch == '\n') {
       *s++ = *ch;
-      *s   = 0;
+      *s = 0;
       return TRUE;
     } else { /* we found something */
       for (;; ch++) {
@@ -224,7 +224,7 @@ int defrData::DefGetTokenFromStack(char* s) {
         /* 10/10/2000 - Wanda da Rosa, pcr 341032
         ** Save the location of the previous s
         */
-        prS  = s;
+        prS = s;
         *s++ = *ch;
       }
     }
@@ -276,7 +276,7 @@ void defrData::IncCurPos(char** curPos, char** buffer, int* bufferSize) {
 
 int defrData::DefGetToken(char** buf, int* bufferSize) {
   char* s = *buf;
-  int   ch;
+  int ch;
 
   ntokens++;
   defInvalidChar = 0;
@@ -406,8 +406,8 @@ void defrData::uc_array(char* source, char* dest) {
 }
 
 void defrData::StoreAlias() {
-  int   tokenSize = TOKEN_SIZE;
-  char* aname     = (char*)malloc(tokenSize);
+  int tokenSize = TOKEN_SIZE;
+  char* aname = (char*)malloc(tokenSize);
 
   DefGetToken(&aname, &tokenSize);
 
@@ -426,7 +426,7 @@ void defrData::StoreAlias() {
 
   /* now keep getting lines till we get one that contains &ENDALIAS */
   for (char* p = NULL; p == NULL;) {
-    int   i;
+    int i;
     char* s = line;
     for (i = 0; i < tokenSize - 1; i++) {
       int ch = GETC();
@@ -506,9 +506,9 @@ int defrData::defyylex(YYSTYPE* pYylval) {
 }
 
 int defrData::sublex(YYSTYPE* pYylval) {
-  char   fc;
+  char fc;
   double numVal;
-  char*  outMsg;
+  char* outMsg;
 
   pv_deftoken = (char*)realloc(pv_deftoken, deftokenLength);
   strcpy(pv_deftoken, deftoken);
@@ -523,7 +523,7 @@ int defrData::sublex(YYSTYPE* pYylval) {
     if (!DefGetToken(&deftoken, &deftokenLength)) { /* get a raw token */
       return 0;
     }
-    fc       = deftoken[0];
+    fc = deftoken[0];
     uc_token = (char*)realloc(uc_token, deftokenLength);
 
     /* first, check for # comments or &alias statements.  # comments
@@ -671,7 +671,7 @@ int defrData::sublex(YYSTYPE* pYylval) {
     if (deftoken[1] == '\0' && (fc == '(' || fc == ')' || fc == '+' || fc == ';' || fc == '*')) {
       if (fc == ';' || fc == '+') {
         dumb_mode = 0;
-        no_num    = 0;
+        no_num = 0;
       }
       return (int)fc;
     }
@@ -770,7 +770,7 @@ int defrData::sublex(YYSTYPE* pYylval) {
         int n;
         int c;
         int prev;
-        n    = 0;
+        n = 0;
         prev = ' ';
         while (1) {
           c = GETC();
@@ -793,10 +793,10 @@ int defrData::sublex(YYSTYPE* pYylval) {
       } else if (K_BEGINEXT == result) { /* extension, get up to end */
         int nn;
         int cc;
-        int foundTag  = 0;
+        int foundTag = 0;
         int notEmpTag = 0;
-        int begQuote  = 0;
-        nn            = 0;
+        int begQuote = 0;
+        nn = 0;
         /* First make sure there is a name after BEGINEXT within quote */
         /* BEGINEXT "name" */
         while (1) {
@@ -930,11 +930,11 @@ int defrData::amper_lookup(YYSTYPE* pYylval, char* tkn) {
 }
 
 void defrData::defError(int msgNum, const char* s) {
-  char*       str;
+  char* str;
   const char* curToken = isgraph(deftoken[0]) ? deftoken : "<unprintable>";
-  const char* pvToken  = isgraph(pv_deftoken[0]) ? pv_deftoken : "<unprintable>";
-  int         len      = strlen(curToken) - 1;
-  int         pvLen    = strlen(pvToken) - 1;
+  const char* pvToken = isgraph(pv_deftoken[0]) ? pv_deftoken : "<unprintable>";
+  int len = strlen(curToken) - 1;
+  int pvLen = strlen(pvToken) - 1;
 
   if (hasFatalError) {
     return;
@@ -953,73 +953,41 @@ void defrData::defError(int msgNum, const char* s) {
   if (strcmp(s, "parse error") == 0) {
     if ((len > 1) && (deftoken[len] == ';')) {
       str = (char*)malloc(len + strlen(s) + strlen(session->FileName) + 350);
-      sprintf(str,
-              "ERROR (DEFPARS-%d): %s, file %s at line %s\nLast token was <%s>, space is missing before <;>\n",
-              msgNum,
-              s,
-              session->FileName,
-              lines2str(nlines),
-              curToken);
+      sprintf(str, "ERROR (DEFPARS-%d): %s, file %s at line %s\nLast token was <%s>, space is missing before <;>\n", msgNum, s, session->FileName,
+              lines2str(nlines), curToken);
     } else if ((pvLen > 1) && (pv_deftoken[pvLen] == ';')) {
       str = (char*)malloc(pvLen + strlen(s) + strlen(session->FileName) + 350);
-      sprintf(str,
-              "ERROR (DEFPARS-%d): %s, file %s at line %s\nLast token was <%s>, space is missing before <;>\n",
-              msgNum,
-              s,
-              session->FileName,
-              lines2str(nlines - 1),
-              pvToken);
+      sprintf(str, "ERROR (DEFPARS-%d): %s, file %s at line %s\nLast token was <%s>, space is missing before <;>\n", msgNum, s, session->FileName,
+              lines2str(nlines - 1), pvToken);
     } else {
       str = (char*)malloc(len + strlen(session->FileName) + 350);
       sprintf(str,
               "ERROR (DEFPARS-%d): Def parser has encountered an error in file %s at line %s, on token %s.\nProblem can be syntax "
               "error on the def file or an invalid parameter name.\nDouble check the syntax on the def file with the LEFDEF "
               "Reference Manual.\n",
-              msgNum,
-              session->FileName,
-              lines2str(nlines),
-              curToken);
+              msgNum, session->FileName, lines2str(nlines), curToken);
     }
   } else if (strcmp(s, "syntax error") == 0) {
     if ((len > 1) && (deftoken[len] == ';')) {
       str = (char*)malloc(len + strlen(s) + strlen(session->FileName) + 350);
-      sprintf(str,
-              "ERROR (DEFPARS-%d): %s, file %s at line %s\nLast token was <%s>, space is missing before <;>\n",
-              msgNum,
-              s,
-              session->FileName,
-              lines2str(nlines),
-              curToken);
+      sprintf(str, "ERROR (DEFPARS-%d): %s, file %s at line %s\nLast token was <%s>, space is missing before <;>\n", msgNum, s, session->FileName,
+              lines2str(nlines), curToken);
     } else if ((pvLen > 1) && (pv_deftoken[pvLen] == ';')) {
       str = (char*)malloc(pvLen + strlen(s) + strlen(session->FileName) + 350);
-      sprintf(str,
-              "ERROR (DEFPARS-%d): %s, file %s at line %s\nLast token was <%s>, space is missing before <;>\n",
-              msgNum,
-              s,
-              session->FileName,
-              lines2str(nlines - 1),
-              pvToken);
+      sprintf(str, "ERROR (DEFPARS-%d): %s, file %s at line %s\nLast token was <%s>, space is missing before <;>\n", msgNum, s, session->FileName,
+              lines2str(nlines - 1), pvToken);
     } else {
       str = (char*)malloc(len + strlen(session->FileName) + 350);
       sprintf(str,
               "ERROR (DEFPARS-%d): Def parser has encountered an error in file %s at line %s, on token %s.\nProblem can be syntax "
               "error on the def file or an invalid parameter name.\nDouble check the syntax on the def file with the LEFDEF "
               "Reference Manual.\n",
-              msgNum,
-              session->FileName,
-              lines2str(nlines),
-              curToken);
+              msgNum, session->FileName, lines2str(nlines), curToken);
     }
   } else {
     str = (char*)malloc(len + strlen(s) + strlen(session->FileName) + 350);
-    sprintf(
-        str,
-        "ERROR (DEFPARS-%d): %s Error in file %s at line %s, on token %s.\nUpdate the def file before parsing the file again.\n",
-        msgNum,
-        s,
-        session->FileName,
-        lines2str(nlines),
-        curToken);
+    sprintf(str, "ERROR (DEFPARS-%d): %s Error in file %s at line %s, on token %s.\nUpdate the def file before parsing the file again.\n", msgNum, s,
+            session->FileName, lines2str(nlines), curToken);
   }
 
   fflush(stdout);
@@ -1126,211 +1094,211 @@ void defrData::defWarning(int msgNum, const char* s) {
 
 const char* defrData::defkywd(int num) {
   switch (num) {
-    case QSTRING: return "QSTRING";
-    case T_STRING: return "T_STRING";
-    case SITE_PATTERN: return "SITE_PATTERN";
-    case NUMBER: return "NUMBER";
-    case K_ALIGN: return "ALIGN";
-    case K_AND: return "AND";
-    case K_ARRAY: return "ARRAY";
-    case K_ASSERTIONS: return "ASSERTIONS";
-    case K_BEGINEXT: return "BEGINEXT";
-    case K_BOTTOMLEFT: return "BOTTOMLEFT";
-    case K_BUSBITCHARS: return "BUSBITCHARS";
-    case K_BY: return "BY";
-    case K_CANNOTOCCUPY: return "CANNOTOCCUPY";
-    case K_CANPLACE: return "CANPLACE";
-    case K_CAPACITANCE: return "CAPACITANCE";
-    case K_COMMONSCANPINS: return "COMMONSCANPINS";
-    case K_COMPONENT: return "COMPONENT";
-    case K_COMPONENTPIN: return "COMPONENTPIN";
-    case K_COMPS: return "COMPS";
-    case K_COMP_GEN: return "COMP_GEN";
-    case K_CONSTRAINTS: return "CONSTRAINTS";
-    case K_COVER: return "COVER";
-    case K_CUTSIZE: return "CUTSIZE";
-    case K_CUTSPACING: return "CUTSPACING";
-    case K_DEFAULTCAP: return "DEFAULTCAP";
-    case K_DEFINE: return "DEFINE";
-    case K_DEFINES: return "DEFINES";
-    case K_DEFINEB: return "DEFINEB";
-    case K_DESIGN: return "DESIGN";
-    case K_DESIGNRULEWIDTH: return "DESIGNRULEWIDTH";
-    case K_DIAGWIDTH: return "DIAGWIDTH";
-    case K_DIEAREA: return "DIEAREA";
-    case K_DIFF: return "DIFF";
-    case K_DIRECTION: return "DIRECTION";
-    case K_DIST: return "DIST";
-    case K_DISTANCE: return "DISTANCE";
-    case K_DIVIDERCHAR: return "DIVIDERCHAR";
-    case K_DO: return "DO";
-    case K_DRIVECELL: return "DRIVECELL";
-    case K_E: return "E";
-    case K_EEQMASTER: return "EEQMASTER";
-    case K_ELSE: return "ELSE";
-    case K_ENCLOSURE: return "ENCLOSURE";
-    case K_END: return "END";
-    case K_ENDEXT: return "ENDEXT";
-    case K_EQ: return "EQ";
-    case K_EQUAL: return "EQUAL";
-    case K_ESTCAP: return "ESTCAP";
-    case K_FE: return "FE";
-    case K_FALL: return "FALL";
-    case K_FALLMAX: return "FALLMAX";
-    case K_FALLMIN: return "FALLMIN";
-    case K_FALSE: return "FALSE";
-    case K_FIXED: return "FIXED";
-    case K_FLOATING: return "FLOATING";
-    case K_FLOORPLAN: return "FLOORPLAN";
-    case K_FN: return "FN";
-    case K_FOREIGN: return "FOREIGN";
-    case K_FPC: return "FPC";
-    case K_FROMCLOCKPIN: return "FROMCLOCKPIN";
-    case K_FROMCOMPPIN: return "FROMCOMPPIN";
-    case K_FROMPIN: return "FROMPIN";
-    case K_FROMIOPIN: return "FROMIOPIN";
-    case K_FS: return "FS";
-    case K_FW: return "FW";
-    case K_GCELLGRID: return "GCELLGRID";
-    case K_GE: return "GE";
-    case K_GT: return "GT";
-    case K_GROUND: return "GROUND";
-    case K_GROUNDSENSITIVITY: return "GROUNDSENSITIVITY";
-    case K_GROUP: return "GROUP";
-    case K_GROUPS: return "GROUPS";
-    case K_HALO: return "HALO";
-    case K_HARDSPACING: return "HARDSPACING";
-    case K_HISTORY: return "HISTORY";
-    case K_HOLDRISE: return "HOLDRISE";
-    case K_HOLDFALL: return "HOLDFALL";
-    case K_HORIZONTAL: return "HORIZONTAL";
-    case K_IF: return "IF";
-    case K_IN: return "IN";
-    case K_INTEGER: return "INTEGER";
-    case K_IOTIMINGS: return "IOTIMINGS";
-    case K_LAYER: return "LAYER";
-    case K_LAYERS: return "LAYERS";
-    case K_LE: return "LE";
-    case K_LT: return "LT";
-    case K_MACRO: return "MACRO";
-    case K_MASK: return "MASK";
-    case K_MAX: return "MAX";
-    case K_MAXDIST: return "MAXDIST";
-    case K_MAXHALFPERIMETER: return "MAXHALFPERIMETER";
-    case K_MAXX: return "MAXX";
-    case K_MAXY: return "MAXY";
-    case K_MICRONS: return "MICRONS";
-    case K_MIN: return "MIN";
-    case K_MINCUTS: return "MINCUTS";
-    case K_MINPINS: return "MINPINS";
-    case K_MUSTJOIN: return "MUSTJOIN";
-    case K_N: return "N";
-    case K_NAMESCASESENSITIVE: return "NAMESCASESENSITIVE";
-    case K_NAMEMAPSTRING: return "NAMEMAPSTRING";
-    case K_NE: return "NE";
-    case K_NET: return "NET";
-    case K_NETEXPR: return "NETEXPR";
-    case K_NETLIST: return "NETLIST";
-    case K_NETS: return "NETS";
-    case K_NEW: return "NEW";
-    case K_NONDEFAULTRULE: return "NONDEFAULTRULE";
-    case K_NOSHIELD: return "NOSHIELD";
-    case K_NOT: return "NOT";
-    case K_OFF: return "OFF";
-    case K_OFFSET: return "OFFSET";
-    case K_ON: return "ON";
-    case K_OR: return "OR";
-    case K_ORDERED: return "ORDERED";
-    case K_ORIGIN: return "ORIGIN";
-    case K_ORIGINAL: return "ORIGINAL";
-    case K_OUT: return "OUT";
-    case K_PARALLEL: return "PARALLEL";
-    case K_PARTITIONS: return "PARTITIONS";
-    case K_PATH: return "PATH";
-    case K_PATTERN: return "PATTERN";
-    case K_PATTERNNAME: return "PATTERNNAME";
-    case K_PINPROPERTIES: return "PINPROPERTIES";
-    case K_PINS: return "PINS";
-    case K_PLACED: return "PLACED";
-    case K_PIN: return "PIN";
-    case K_POLYGON: return "POLYGON";
-    case K_PROPERTY: return "PROPERTY";
+    case QSTRING              : return "QSTRING";
+    case T_STRING             : return "T_STRING";
+    case SITE_PATTERN         : return "SITE_PATTERN";
+    case NUMBER               : return "NUMBER";
+    case K_ALIGN              : return "ALIGN";
+    case K_AND                : return "AND";
+    case K_ARRAY              : return "ARRAY";
+    case K_ASSERTIONS         : return "ASSERTIONS";
+    case K_BEGINEXT           : return "BEGINEXT";
+    case K_BOTTOMLEFT         : return "BOTTOMLEFT";
+    case K_BUSBITCHARS        : return "BUSBITCHARS";
+    case K_BY                 : return "BY";
+    case K_CANNOTOCCUPY       : return "CANNOTOCCUPY";
+    case K_CANPLACE           : return "CANPLACE";
+    case K_CAPACITANCE        : return "CAPACITANCE";
+    case K_COMMONSCANPINS     : return "COMMONSCANPINS";
+    case K_COMPONENT          : return "COMPONENT";
+    case K_COMPONENTPIN       : return "COMPONENTPIN";
+    case K_COMPS              : return "COMPS";
+    case K_COMP_GEN           : return "COMP_GEN";
+    case K_CONSTRAINTS        : return "CONSTRAINTS";
+    case K_COVER              : return "COVER";
+    case K_CUTSIZE            : return "CUTSIZE";
+    case K_CUTSPACING         : return "CUTSPACING";
+    case K_DEFAULTCAP         : return "DEFAULTCAP";
+    case K_DEFINE             : return "DEFINE";
+    case K_DEFINES            : return "DEFINES";
+    case K_DEFINEB            : return "DEFINEB";
+    case K_DESIGN             : return "DESIGN";
+    case K_DESIGNRULEWIDTH    : return "DESIGNRULEWIDTH";
+    case K_DIAGWIDTH          : return "DIAGWIDTH";
+    case K_DIEAREA            : return "DIEAREA";
+    case K_DIFF               : return "DIFF";
+    case K_DIRECTION          : return "DIRECTION";
+    case K_DIST               : return "DIST";
+    case K_DISTANCE           : return "DISTANCE";
+    case K_DIVIDERCHAR        : return "DIVIDERCHAR";
+    case K_DO                 : return "DO";
+    case K_DRIVECELL          : return "DRIVECELL";
+    case K_E                  : return "E";
+    case K_EEQMASTER          : return "EEQMASTER";
+    case K_ELSE               : return "ELSE";
+    case K_ENCLOSURE          : return "ENCLOSURE";
+    case K_END                : return "END";
+    case K_ENDEXT             : return "ENDEXT";
+    case K_EQ                 : return "EQ";
+    case K_EQUAL              : return "EQUAL";
+    case K_ESTCAP             : return "ESTCAP";
+    case K_FE                 : return "FE";
+    case K_FALL               : return "FALL";
+    case K_FALLMAX            : return "FALLMAX";
+    case K_FALLMIN            : return "FALLMIN";
+    case K_FALSE              : return "FALSE";
+    case K_FIXED              : return "FIXED";
+    case K_FLOATING           : return "FLOATING";
+    case K_FLOORPLAN          : return "FLOORPLAN";
+    case K_FN                 : return "FN";
+    case K_FOREIGN            : return "FOREIGN";
+    case K_FPC                : return "FPC";
+    case K_FROMCLOCKPIN       : return "FROMCLOCKPIN";
+    case K_FROMCOMPPIN        : return "FROMCOMPPIN";
+    case K_FROMPIN            : return "FROMPIN";
+    case K_FROMIOPIN          : return "FROMIOPIN";
+    case K_FS                 : return "FS";
+    case K_FW                 : return "FW";
+    case K_GCELLGRID          : return "GCELLGRID";
+    case K_GE                 : return "GE";
+    case K_GT                 : return "GT";
+    case K_GROUND             : return "GROUND";
+    case K_GROUNDSENSITIVITY  : return "GROUNDSENSITIVITY";
+    case K_GROUP              : return "GROUP";
+    case K_GROUPS             : return "GROUPS";
+    case K_HALO               : return "HALO";
+    case K_HARDSPACING        : return "HARDSPACING";
+    case K_HISTORY            : return "HISTORY";
+    case K_HOLDRISE           : return "HOLDRISE";
+    case K_HOLDFALL           : return "HOLDFALL";
+    case K_HORIZONTAL         : return "HORIZONTAL";
+    case K_IF                 : return "IF";
+    case K_IN                 : return "IN";
+    case K_INTEGER            : return "INTEGER";
+    case K_IOTIMINGS          : return "IOTIMINGS";
+    case K_LAYER              : return "LAYER";
+    case K_LAYERS             : return "LAYERS";
+    case K_LE                 : return "LE";
+    case K_LT                 : return "LT";
+    case K_MACRO              : return "MACRO";
+    case K_MASK               : return "MASK";
+    case K_MAX                : return "MAX";
+    case K_MAXDIST            : return "MAXDIST";
+    case K_MAXHALFPERIMETER   : return "MAXHALFPERIMETER";
+    case K_MAXX               : return "MAXX";
+    case K_MAXY               : return "MAXY";
+    case K_MICRONS            : return "MICRONS";
+    case K_MIN                : return "MIN";
+    case K_MINCUTS            : return "MINCUTS";
+    case K_MINPINS            : return "MINPINS";
+    case K_MUSTJOIN           : return "MUSTJOIN";
+    case K_N                  : return "N";
+    case K_NAMESCASESENSITIVE : return "NAMESCASESENSITIVE";
+    case K_NAMEMAPSTRING      : return "NAMEMAPSTRING";
+    case K_NE                 : return "NE";
+    case K_NET                : return "NET";
+    case K_NETEXPR            : return "NETEXPR";
+    case K_NETLIST            : return "NETLIST";
+    case K_NETS               : return "NETS";
+    case K_NEW                : return "NEW";
+    case K_NONDEFAULTRULE     : return "NONDEFAULTRULE";
+    case K_NOSHIELD           : return "NOSHIELD";
+    case K_NOT                : return "NOT";
+    case K_OFF                : return "OFF";
+    case K_OFFSET             : return "OFFSET";
+    case K_ON                 : return "ON";
+    case K_OR                 : return "OR";
+    case K_ORDERED            : return "ORDERED";
+    case K_ORIGIN             : return "ORIGIN";
+    case K_ORIGINAL           : return "ORIGINAL";
+    case K_OUT                : return "OUT";
+    case K_PARALLEL           : return "PARALLEL";
+    case K_PARTITIONS         : return "PARTITIONS";
+    case K_PATH               : return "PATH";
+    case K_PATTERN            : return "PATTERN";
+    case K_PATTERNNAME        : return "PATTERNNAME";
+    case K_PINPROPERTIES      : return "PINPROPERTIES";
+    case K_PINS               : return "PINS";
+    case K_PLACED             : return "PLACED";
+    case K_PIN                : return "PIN";
+    case K_POLYGON            : return "POLYGON";
+    case K_PROPERTY           : return "PROPERTY";
     case K_PROPERTYDEFINITIONS: return "PROPERTYDEFINITIONS";
-    case K_RANGE: return "RANGE";
-    case K_REAL: return "REAL";
-    case K_RECT: return "RECT";
-    case K_REENTRANTPATHS: return "REREENTRANTPATHS";
-    case K_REGION: return "REGION";
-    case K_REGIONS: return "REGIONS";
-    case K_RISE: return "RISE";
-    case K_RISEMAX: return "RISEMAX";
-    case K_RISEMIN: return "RISEMIN";
-    case K_ROUTED: return "ROUTED";
-    case K_ROW: return "ROW";
-    case K_ROWCOL: return "ROWCOL";
-    case K_ROWS: return "ROWS";
-    case K_S: return "S";
-    case K_SCANCHAINS: return "SCANCHAINS";
-    case K_SETUPRISE: return "SETUPRISE";
-    case K_SETUPFALL: return "SETUPFALL";
-    case K_SHAPE: return "SHAPE";
-    case K_SITE: return "SITE";
-    case K_SLEWRATE: return "SLEWRATE";
-    case K_SNET: return "SNET";
-    case K_SNETS: return "SNETS";
-    case K_SOURCE: return "SOURCE";
-    case K_SOFT: return "SOFT";
-    case K_SPACING: return "SPACING";
-    case K_SPECIAL: return "SPECIAL";
-    case K_START: return "START";
-    case K_START_NET: return "START_NET";
-    case K_STEP: return "STEP";
-    case K_STRING: return "STRING";
-    case K_STOP: return "STOP";
-    case K_SUBNET: return "SUBNET";
-    case K_SUM: return "SUM";
-    case K_SUPPLYSENSITIVITY: return "SUPPLYSENSITIVITY";
-    case K_STYLE: return "STYLE";
-    case K_STYLES: return "STYLES";
-    case K_SYNTHESIZED: return "SYNTHESIZED";
-    case K_TAPER: return "TAPER";
-    case K_TAPERRULE: return "TAPERRULE";
-    case K_THEN: return "THEN";
-    case K_THRUPIN: return "THRUPIN";
-    case K_TIMING: return "TIMING";
-    case K_TIMINGDISABLES: return "TIMINGDISABLES";
-    case K_TOCLOCKPIN: return "TOCLOCKPIN";
-    case K_TOCOMPPIN: return "TOCOMPPIN";
-    case K_TOIOPIN: return "TOIOPIN";
-    case K_TOPIN: return "TOPIN";
-    case K_TOPRIGHT: return "TOPRIGHT";
-    case K_TRACKS: return "TRACKS";
-    case K_TRUE: return "TRUE";
-    case K_TURNOFF: return "TURNOFF";
-    case K_VARIABLE: return "VARIABLE";
-    case K_VIA: return "VIA";
-    case K_VIARULE: return "VIARULE";
-    case K_VIAS: return "VIAS";
-    case K_VOLTAGE: return "VOLTAGE";
-    case K_TECH: return "TECH";
-    case K_UNITS: return "UNITS";
-    case K_UNPLACED: return "UNPLACED";
-    case K_USE: return "USE";
-    case K_USER: return "USER";
-    case K_VERSION: return "VERSION";
-    case K_VIRTUAL: return "VIRTUAL";
-    case K_VERTICAL: return "VERTICAL";
-    case K_VPIN: return "VPIN";
-    case K_W: return "W";
-    case K_WIRECAP: return "WIRECAP";
-    case K_WEIGHT: return "WEIGHT";
-    case K_WIDTH: return "WIDTH";
-    case K_WIREDLOGIC: return "WIREDLOGIC";
-    case K_WIREEXT: return "WIREEXT";
-    case K_XTALK: return "XTALK";
-    case K_X: return "X";
-    case K_Y: return "Y";
-    default: return "bogus";
+    case K_RANGE              : return "RANGE";
+    case K_REAL               : return "REAL";
+    case K_RECT               : return "RECT";
+    case K_REENTRANTPATHS     : return "REREENTRANTPATHS";
+    case K_REGION             : return "REGION";
+    case K_REGIONS            : return "REGIONS";
+    case K_RISE               : return "RISE";
+    case K_RISEMAX            : return "RISEMAX";
+    case K_RISEMIN            : return "RISEMIN";
+    case K_ROUTED             : return "ROUTED";
+    case K_ROW                : return "ROW";
+    case K_ROWCOL             : return "ROWCOL";
+    case K_ROWS               : return "ROWS";
+    case K_S                  : return "S";
+    case K_SCANCHAINS         : return "SCANCHAINS";
+    case K_SETUPRISE          : return "SETUPRISE";
+    case K_SETUPFALL          : return "SETUPFALL";
+    case K_SHAPE              : return "SHAPE";
+    case K_SITE               : return "SITE";
+    case K_SLEWRATE           : return "SLEWRATE";
+    case K_SNET               : return "SNET";
+    case K_SNETS              : return "SNETS";
+    case K_SOURCE             : return "SOURCE";
+    case K_SOFT               : return "SOFT";
+    case K_SPACING            : return "SPACING";
+    case K_SPECIAL            : return "SPECIAL";
+    case K_START              : return "START";
+    case K_START_NET          : return "START_NET";
+    case K_STEP               : return "STEP";
+    case K_STRING             : return "STRING";
+    case K_STOP               : return "STOP";
+    case K_SUBNET             : return "SUBNET";
+    case K_SUM                : return "SUM";
+    case K_SUPPLYSENSITIVITY  : return "SUPPLYSENSITIVITY";
+    case K_STYLE              : return "STYLE";
+    case K_STYLES             : return "STYLES";
+    case K_SYNTHESIZED        : return "SYNTHESIZED";
+    case K_TAPER              : return "TAPER";
+    case K_TAPERRULE          : return "TAPERRULE";
+    case K_THEN               : return "THEN";
+    case K_THRUPIN            : return "THRUPIN";
+    case K_TIMING             : return "TIMING";
+    case K_TIMINGDISABLES     : return "TIMINGDISABLES";
+    case K_TOCLOCKPIN         : return "TOCLOCKPIN";
+    case K_TOCOMPPIN          : return "TOCOMPPIN";
+    case K_TOIOPIN            : return "TOIOPIN";
+    case K_TOPIN              : return "TOPIN";
+    case K_TOPRIGHT           : return "TOPRIGHT";
+    case K_TRACKS             : return "TRACKS";
+    case K_TRUE               : return "TRUE";
+    case K_TURNOFF            : return "TURNOFF";
+    case K_VARIABLE           : return "VARIABLE";
+    case K_VIA                : return "VIA";
+    case K_VIARULE            : return "VIARULE";
+    case K_VIAS               : return "VIAS";
+    case K_VOLTAGE            : return "VOLTAGE";
+    case K_TECH               : return "TECH";
+    case K_UNITS              : return "UNITS";
+    case K_UNPLACED           : return "UNPLACED";
+    case K_USE                : return "USE";
+    case K_USER               : return "USER";
+    case K_VERSION            : return "VERSION";
+    case K_VIRTUAL            : return "VIRTUAL";
+    case K_VERTICAL           : return "VERTICAL";
+    case K_VPIN               : return "VPIN";
+    case K_W                  : return "W";
+    case K_WIRECAP            : return "WIRECAP";
+    case K_WEIGHT             : return "WEIGHT";
+    case K_WIDTH              : return "WIDTH";
+    case K_WIREDLOGIC         : return "WIREDLOGIC";
+    case K_WIREEXT            : return "WIREEXT";
+    case K_XTALK              : return "XTALK";
+    case K_X                  : return "X";
+    case K_Y                  : return "Y";
+    default                   : return "bogus";
   }
 }
 

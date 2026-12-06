@@ -11,27 +11,27 @@ namespace livehd::placement {
 class Chunk_demand {
 public:
   using Pair = std::array<double, 2>;
-  using Box  = std::array<double, 4>;
+  using Box = std::array<double, 4>;
   Chunk_demand(Box frame, double tile_pitch, Pair tracks_per_dbu);
-  void             reserve(Box box, Pair fraction, bool internal_demand = false);
-  void             internal(Box bounds);
-  void             route(std::vector<Pair> terminals);
+  void reserve(Box box, Pair fraction, bool internal_demand = false);
+  void internal(Box bounds);
+  void route(std::vector<Pair> terminals);
   rapidjson::Value record(rapidjson::Document& doc, int tracks);
 
 private:
   struct Tile {
     Pair crossing{}, internal{}, blocked{};
   };
-  Box                frame;
-  double             pitch;
-  Pair               tracks;
-  int                nx, ny;
-  std::vector<Tile>  grid;
-  std::vector<int>   seen;
-  std::vector<Pair>  difference;
-  double             extent(int axis, int index) const;
-  void               integrate();
-  int                net = 0;
+  Box frame;
+  double pitch;
+  Pair tracks;
+  int nx, ny;
+  std::vector<Tile> grid;
+  std::vector<int> seen;
+  std::vector<Pair> difference;
+  double extent(int axis, int index) const;
+  void integrate();
+  int net = 0;
   std::array<int, 2> at(Pair p) const;
 };
 }  // namespace livehd::placement

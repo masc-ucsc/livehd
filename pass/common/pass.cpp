@@ -1,4 +1,6 @@
 
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "pass.hpp"
 
 #include <sys/stat.h>
@@ -65,16 +67,14 @@ std::string Pass::get_odir(const Eprp_var& var) const {
   return _odir;
 }
 
-Pass::Pass(std::string_view _pass_name, const Eprp_var& var)
-    : pass_name(_pass_name), files(get_files(var)), path(get_path(var)), odir(get_odir(var)) {}
+Pass::Pass(std::string_view _pass_name, const Eprp_var& var) : pass_name(_pass_name), files(get_files(var)), path(get_path(var)), odir(get_odir(var)) {}
 
 void Pass::register_pass(Eprp_method& method) {
   eprp.register_method(method);
 
   // All the passses should start with pass.*
-  assert(method.get_name().substr(0, 5) == "pass." || method.get_name().substr(0, 5) == "live."
-         || method.get_name().substr(0, 5) == "inou." || method.get_name().substr(0, 6) == "lnast."
-         || method.get_name().substr(0, 7) == "lgraph.");
+  assert(method.get_name().substr(0, 5) == "pass." || method.get_name().substr(0, 5) == "live." || method.get_name().substr(0, 5) == "inou."
+         || method.get_name().substr(0, 6) == "lnast." || method.get_name().substr(0, 7) == "lgraph.");
 }
 
 void Pass::register_inou(std::string_view pname, Eprp_method& method) {

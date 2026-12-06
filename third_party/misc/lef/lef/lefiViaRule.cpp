@@ -68,7 +68,7 @@ lefiViaRuleLayer::lefiViaRuleLayer()
 }
 
 void lefiViaRuleLayer::Init() {
-  name_      = 0;
+  name_ = 0;
   overhang1_ = -1;
   overhang2_ = -1;
 }
@@ -88,12 +88,12 @@ void lefiViaRuleLayer::setName(const char* name) {
   direction_ = '\0';
   // overhang1_ = -1;    already reset in clearLayerOverhang
   // overhang2_ = -1;
-  hasWidth_         = 0;
-  hasResistance_    = 0;
-  hasOverhang_      = 0;
+  hasWidth_ = 0;
+  hasResistance_ = 0;
+  hasOverhang_ = 0;
   hasMetalOverhang_ = 0;
-  hasSpacing_       = 0;
-  hasRect_          = 0;
+  hasSpacing_ = 0;
+  hasRect_ = 0;
 }
 
 void lefiViaRuleLayer::Destroy() {
@@ -125,7 +125,7 @@ void lefiViaRuleLayer::setWidth(double minW, double maxW) {
 
 void lefiViaRuleLayer::setOverhang(double d) {
   hasOverhang_ = 1;
-  overhang_    = d;
+  overhang_ = d;
 }
 
 // 5.6
@@ -144,26 +144,26 @@ void lefiViaRuleLayer::setOverhangToEnclosure(double d) {
 // 5.5
 void lefiViaRuleLayer::setMetalOverhang(double d) {
   hasMetalOverhang_ = 1;
-  metalOverhang_    = d;
+  metalOverhang_ = d;
 }
 
 void lefiViaRuleLayer::setResistance(double d) {
   hasResistance_ = 1;
-  resistance_    = d;
+  resistance_ = d;
 }
 
 void lefiViaRuleLayer::setSpacing(double x, double y) {
-  hasSpacing_   = 1;
+  hasSpacing_ = 1;
   spacingStepX_ = x;
   spacingStepY_ = y;
 }
 
 void lefiViaRuleLayer::setRect(double xl, double yl, double xh, double yh) {
   hasRect_ = 1;
-  xl_      = xl;
-  yl_      = yl;
-  xh_      = xh;
-  yh_      = yh;
+  xl_ = xl;
+  yl_ = yl;
+  xh_ = xh;
+  yh_ = yh;
 }
 
 int lefiViaRuleLayer::hasRect() const { return hasRect_; }
@@ -276,33 +276,33 @@ lefiViaRule::lefiViaRule()
 }
 
 void lefiViaRule::Init() {
-  nameSize_      = 16;
-  name_          = (char*)lefMalloc(16);
+  nameSize_ = 16;
+  name_ = (char*)lefMalloc(16);
   viasAllocated_ = 2;
-  vias_          = (char**)lefMalloc(sizeof(char*) * 2);
+  vias_ = (char**)lefMalloc(sizeof(char*) * 2);
   layers_[0].Init();
   layers_[1].Init();
   layers_[2].Init();
-  numLayers_      = 0;
-  numVias_        = 0;
-  numProps_       = 0;
+  numLayers_ = 0;
+  numVias_ = 0;
+  numProps_ = 0;
   propsAllocated_ = 1;
-  names_          = (char**)lefMalloc(sizeof(char*));
-  values_         = (char**)lefMalloc(sizeof(char*));
-  dvalues_        = (double*)lefMalloc(sizeof(double));
-  types_          = (char*)lefMalloc(sizeof(char));
+  names_ = (char**)lefMalloc(sizeof(char*));
+  values_ = (char**)lefMalloc(sizeof(char*));
+  dvalues_ = (double*)lefMalloc(sizeof(double));
+  types_ = (char*)lefMalloc(sizeof(char));
 }
 
 void lefiViaRule::clear() {
   int i;
   hasGenerate_ = 0;
-  hasDefault_  = 0;
+  hasDefault_ = 0;
   for (i = 0; i < numProps_; i++) {
     lefFree(names_[i]);
     lefFree(values_[i]);
     dvalues_[i] = 0;
   }
-  numProps_  = 0;
+  numProps_ = 0;
   numLayers_ = 0;
   for (i = 0; i < numVias_; i++) {
     lefFree(vias_[i]);
@@ -319,7 +319,7 @@ void lefiViaRule::setName(const char* name) {
   int len = strlen(name) + 1;
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
@@ -349,7 +349,7 @@ void lefiViaRule::addViaName(const char* name) {
   // Add one of possibly many via names
   int len = strlen(name) + 1;
   if (numVias_ == viasAllocated_) {
-    int    i;
+    int i;
     char** nn;
     if (viasAllocated_ == 0) {
       viasAllocated_ = 2;
@@ -453,23 +453,23 @@ int lefiViaRule::numProps() const { return numProps_; }
 void lefiViaRule::addProp(const char* name, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    int     max;
-    int     lim;
-    char**  nn;
-    char**  nv;
+    int i;
+    int max;
+    int lim;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     if (propsAllocated_ == 0) {
       propsAllocated_ = 1;  // initialize propsAllocated_
     }
     max = propsAllocated_ *= 2;
     lim = numProps_;
-    nn  = (char**)lefMalloc(sizeof(char*) * max);
-    nv  = (char**)lefMalloc(sizeof(char*) * max);
-    nd  = (double*)lefMalloc(sizeof(double) * max);
-    nt  = (char*)lefMalloc(sizeof(char) * max);
+    nn = (char**)lefMalloc(sizeof(char*) * max);
+    nv = (char**)lefMalloc(sizeof(char*) * max);
+    nd = (double*)lefMalloc(sizeof(double) * max);
+    nt = (char*)lefMalloc(sizeof(char) * max);
     for (i = 0; i < lim; i++) {
       nn[i] = names_[i];
       nv[i] = values_[i];
@@ -480,41 +480,41 @@ void lefiViaRule::addProp(const char* name, const char* value, const char type) 
     lefFree((char*)(values_));
     lefFree((char*)(dvalues_));
     lefFree((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nd;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(names_[numProps_], name);
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(values_[numProps_], value);
   dvalues_[numProps_] = 0;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
 void lefiViaRule::addNumProp(const char* name, const double d, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    int     max;
-    int     lim;
-    char**  nn;
-    char**  nv;
+    int i;
+    int max;
+    int lim;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     if (propsAllocated_ == 0) {
       propsAllocated_ = 1;  // initialize propsAllocated_
     }
     max = propsAllocated_ *= 2;
     lim = numProps_;
-    nn  = (char**)lefMalloc(sizeof(char*) * max);
-    nv  = (char**)lefMalloc(sizeof(char*) * max);
-    nd  = (double*)lefMalloc(sizeof(double) * max);
-    nt  = (char*)lefMalloc(sizeof(char) * max);
+    nn = (char**)lefMalloc(sizeof(char*) * max);
+    nv = (char**)lefMalloc(sizeof(char*) * max);
+    nd = (double*)lefMalloc(sizeof(double) * max);
+    nt = (char*)lefMalloc(sizeof(char) * max);
     for (i = 0; i < lim; i++) {
       nn[i] = names_[i];
       nv[i] = values_[i];
@@ -525,28 +525,25 @@ void lefiViaRule::addNumProp(const char* name, const double d, const char* value
     lefFree((char*)(values_));
     lefFree((char*)(dvalues_));
     lefFree((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nd;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(names_[numProps_], name);
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(values_[numProps_], value);
   dvalues_[numProps_] = d;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
 const char* lefiViaRule::propName(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1431, msg);
     return 0;
   }
@@ -556,10 +553,7 @@ const char* lefiViaRule::propName(int i) const {
 const char* lefiViaRule::propValue(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1431, msg);
     return 0;
   }
@@ -569,10 +563,7 @@ const char* lefiViaRule::propValue(int i) const {
 double lefiViaRule::propNumber(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1431, msg);
     return 0;
   }
@@ -582,10 +573,7 @@ double lefiViaRule::propNumber(int i) const {
 char lefiViaRule::propType(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1431, msg);
     return 0;
   }
@@ -595,10 +583,7 @@ char lefiViaRule::propType(int i) const {
 int lefiViaRule::propIsNumber(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1431, msg);
     return 0;
   }
@@ -608,10 +593,7 @@ int lefiViaRule::propIsNumber(int i) const {
 int lefiViaRule::propIsString(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1431): The index number %d given for the VIARULE PROPERTY is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1431, msg);
     return 0;
   }

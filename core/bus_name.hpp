@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // LiveHD bus-expansion naming standard.
@@ -43,13 +43,11 @@ namespace livehd::bus_name {
 // Aliases that document intent at the minting site.
 [[nodiscard]] inline std::string bit(std::string_view base, int64_t index) { return piece(base, index); }
 [[nodiscard]] inline std::string entry(std::string_view mem, int64_t index) { return piece(mem, index); }
-[[nodiscard]] inline std::string entry_bit(std::string_view mem, int64_t entry_index, int64_t bit_index) {
-  return piece(piece(mem, entry_index), bit_index);
-}
+[[nodiscard]] inline std::string entry_bit(std::string_view mem, int64_t entry_index, int64_t bit_index) { return piece(piece(mem, entry_index), bit_index); }
 
 struct Piece {
-  std::string_view base;    // everything before the LAST `[<digits>]` group (may itself end in `]`)
-  int64_t          index = 0;
+  std::string_view base;  // everything before the LAST `[<digits>]` group (may itself end in `]`)
+  int64_t index = 0;
   std::string_view suffix;  // the trailing cell-model state segment WITHOUT its '.', empty when none
 };
 
@@ -82,7 +80,7 @@ inline constexpr std::string_view memory_instance_marker = "__lhdmem_h";
 
 struct Memory_storage {
   std::string_view prefix;  // the hierarchy above the wrapper, ending in its separator (may be empty)
-  std::string      source;  // the decoded source Memory name
+  std::string source;       // the decoded source Memory name
 };
 
 // Decode a cgen memory STATE name (either storage spelling above) back to the

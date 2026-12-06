@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Public engine initialization, option discovery, and command dispatch.
 
 #include <algorithm>
@@ -84,12 +84,11 @@ std::string canonical_set_key(std::string_view key, std::string_view ctx) {
       // An abbreviation that lands on a mapper label shared through synth.<flag> (`--set adder=cla` after
       // `lhd pass abc`, `--set synth.delay=1` under `lhd synth`) means that one spelling; a fully qualified
       // pass.abc.<flag> keeps its retired-option error.
-      const auto dot  = candidate.rfind('.');
+      const auto dot = candidate.rfind('.');
       const auto pass = std::string_view{candidate}.substr(0, dot);
       const auto flag = std::string_view{candidate}.substr(dot + 1);
       if ((pass == "pass.abc" || pass == "pass.usyn")
-          && (flag == "delay" || std::find(std::begin(kSynthMapperLabels), std::end(kSynthMapperLabels), flag)
-                                     != std::end(kSynthMapperLabels))) {
+          && (flag == "delay" || std::find(std::begin(kSynthMapperLabels), std::end(kSynthMapperLabels), flag) != std::end(kSynthMapperLabels))) {
         return "synth." + std::string{flag};
       }
       return candidate;
@@ -139,9 +138,7 @@ void init_engine() {
 std::vector<Set_option> list_set_options() {
   init_engine();
   std::vector<Set_option> out;
-  out.push_back(Set_option{"pass.satopt",
-                           "pass.satopt",
-                           "false",
+  out.push_back(Set_option{"pass.satopt", "pass.satopt", "false",
                            "Enable proof-backed logic simplification in the compile step. Default false for every command, "
                            "including synthesis and LEC. Explicit true/false overrides the default. "
                            "pass.satopt.stages narrows the searches when enabled (default: all)."});
@@ -186,44 +183,28 @@ std::vector<Set_option> list_set_options() {
   // The `lhd.*` kernel namespace: shared, cross-pass settings the kernel folds
   // into Options (apply_lhd_settings), not labels of any single EPRP method.
   // Keep in sync with check_known_set_passes / apply_lhd_settings.
-  out.push_back(Set_option{"lhd.jobs",
-                           "lhd",
-                           "0",
+  out.push_back(Set_option{"lhd.jobs", "lhd", "0",
                            "maximum concurrent jobs across formal, LLVM compilation and USYN; 0 selects affinity-aware CPUs; load "
                            "and measured memory can lower admission"});
-  out.push_back(Set_option{"lhd.ram_max_mb",
-                           "lhd",
-                           "auto",
+  out.push_back(Set_option{"lhd.ram_max_mb", "lhd", "auto",
                            "hard RAM ceiling in MiB for this lhd process and its children, FIXED for the run (owner rule "
                            "2026-12-02: no result may depend on what else runs): checked against the MEASURED footprints "
                            "(never a prediction) and armed as the RLIMIT_AS backstop; work over it stops with a clean "
                            "TIMEOUT-memory. auto = min(80% of physical (or cgroup) RAM, 96 GiB: 2.5x the largest recorded "
                            "P&R peak, 38.2 GiB). lhd.ram_host_share=true makes it the old host-wide budget shared with other lhd processes"});
-  out.push_back(Set_option{"lhd.ram_host_share",
-                           "lhd",
-                           "false",
+  out.push_back(Set_option{"lhd.ram_host_share", "lhd", "false",
                            "true: lhd.ram_max_mb becomes HOST-WIDE again, shrinking as other live lhd processes of this user "
                            "grow (and re-arming the soft RLIMIT_AS), so concurrent runs stop cleanly instead of swapping -- "
                            "but what a run admits then depends on the other processes (load-dependent results). Default "
                            "false: a fixed per-process ceiling"});
-  out.push_back(Set_option{"lhd.ram_budget_mb",
-                           "lhd",
-                           "8192",
+  out.push_back(Set_option{"lhd.ram_budget_mb", "lhd", "8192",
                            "soft RAM target in MiB that sizes work units (placement chunks); never a refusal -- lhd.ram_max_mb is "
                            "the limit. 0 = no split by memory"});
-  out.push_back(Set_option{"lhd.seed",
-                           "lhd",
-                           "0",
-                           "shared RNG seed for every pass that wants determinism (e.g. pass.color mincut); one seed per run"});
-  out.push_back(
-      Set_option{"lhd.top",
-                 "lhd",
-                 "",
-                 "top module shared across passes; the canonical form of the --top flag (the flag wins if both are given). "
-                 "Full internal `file.entity` name, or the bare entity when unique (resolves with a top-entity-fallback warning)"});
-  out.push_back(Set_option{"lhd.stats",
-                           "lhd",
-                           "false",
+  out.push_back(Set_option{"lhd.seed", "lhd", "0", "shared RNG seed for every pass that wants determinism (e.g. pass.color mincut); one seed per run"});
+  out.push_back(Set_option{"lhd.top", "lhd", "",
+                           "top module shared across passes; the canonical form of the --top flag (the flag wins if both are given). "
+                           "Full internal `file.entity` name, or the bare entity when unique (resolves with a top-entity-fallback warning)"});
+  out.push_back(Set_option{"lhd.stats", "lhd", "false",
                            "print the pass's aggregate statistics report; the canonical form of the --stats flag (either "
                            "spelling works). Consumed by the passes that have one (pass.color, pass.abc, pass.opentimer, "
                            "pass.semdiff, pass.lec). ABC/OpenTimer add one structured row per mapped color, with "
@@ -232,87 +213,66 @@ std::vector<Set_option> list_set_options() {
                            "solve-insight report (problem size, conflicts, decisions, propagations, restarts, theory "
                            "lemmas, resource units, timings) and registers a cvc5 plugin that makes the solve ~8x "
                            "SLOWER -- a diagnosis tool, not something to leave on or to time a run with"});
-  out.push_back(Set_option{"lhd.steps",
-                           "lhd",
-                           "off",
+  out.push_back(Set_option{"lhd.steps", "lhd", "off",
                            "off|light|full: `lhd synth` flow-step records in the <workdir>/steps directory. "
                            "light: a manifest per step (status, the options it depends on, the binary, deterministic counters) "
                            "and the entry checkpoints of the steps that can restart (pass.pcrs.clock.final, pass.timing), so "
                            "`--from STEP`, `--only STEP`, `--until STEP` and `lhd step STEP --workdir W` work on the workdir; full: "
                            "the same (every built boundary is checkpointed in light today). off writes nothing. --from/--only/"
                            "--until imply light. Never changes a result"});
-  out.push_back(
-      Set_option{"lhd.incremental",
-                 "lhd",
-                 "true",
-                 "the ONE switch for every persistent reuse tier: the Pyrope compile cache (unchanged parse and lowered graph "
-                 "units), pass.abc's per-region cache (abc_cache/), pass.opentimer's STA result cache (sta_cache/), and the "
-                 "formal/lec verdict cache (formal_cache.json). Reuse "
-                 "needs a user-named --workdir to live under, so this only matters with one. false forces an honest cold run "
-                 "with byte-identical outputs (reuse is a speedup, never an oracle) while the --result-json telemetry keeps "
-                 "reporting enabled=false. There is no per-tier switch"});
-  out.push_back(Set_option{
-      "compile.unroll",
-      "compile",
-      "false",
-      "true|false: request per-iteration source expansion for benchmarking. Default "
-      "false: an eligible loop is KEPT as one replicated instance (its body lifted to a generated definition), which is "
-      "O(1) in the trip count for the front end and for hierarchical synthesis/LEC. Scalar and array carries use "
-      "the same policy, with no trip-count threshold. A loop the lifter declines (a "
-      "register written in the body, a carry without a declared type, a nested loop whose domain reads the index, …) "
-      "unrolls either way, with the reason in the pass.upass log. Backends that cannot consume the compact form expand it "
-      "themselves, so results are identical; only representation and speed differ"});
-  out.push_back(Set_option{
-      "compile.specialize_modules",
-      "compile",
-      "true",
-      "specialize constant instance inputs before cycle checking (up to 64 contexts per definition), including stateful modules; "
-      "retain the original roots and only their reachable specialized definitions. Useful for configurable "
-      "router modules whose generic feedback disappears under the top's constant configuration"});
-  out.push_back(Set_option{"compile.flatten",
-                           "compile",
-                           "false",
+  out.push_back(Set_option{"lhd.incremental", "lhd", "true",
+                           "the ONE switch for every persistent reuse tier: the Pyrope compile cache (unchanged parse and lowered graph "
+                           "units), pass.abc's per-region cache (abc_cache/), pass.opentimer's STA result cache (sta_cache/), and the "
+                           "formal/lec verdict cache (formal_cache.json). Reuse "
+                           "needs a user-named --workdir to live under, so this only matters with one. false forces an honest cold run "
+                           "with byte-identical outputs (reuse is a speedup, never an oracle) while the --result-json telemetry keeps "
+                           "reporting enabled=false. There is no per-tier switch"});
+  out.push_back(Set_option{"compile.unroll", "compile", "false",
+                           "true|false: request per-iteration source expansion for benchmarking. Default "
+                           "false: an eligible loop is KEPT as one replicated instance (its body lifted to a generated definition), which is "
+                           "O(1) in the trip count for the front end and for hierarchical synthesis/LEC. Scalar and array carries use "
+                           "the same policy, with no trip-count threshold. A loop the lifter declines (a "
+                           "register written in the body, a carry without a declared type, a nested loop whose domain reads the index, …) "
+                           "unrolls either way, with the reason in the pass.upass log. Backends that cannot consume the compact form expand it "
+                           "themselves, so results are identical; only representation and speed differ"});
+  out.push_back(Set_option{"compile.specialize_modules", "compile", "true",
+                           "specialize constant instance inputs before cycle checking (up to 64 contexts per definition), including stateful modules; "
+                           "retain the original roots and only their reachable specialized definitions. Useful for configurable "
+                           "router modules whose generic feedback disappears under the top's constant configuration"});
+  out.push_back(Set_option{"compile.flatten", "compile", "false",
                            "true|false: after the first cprop+bitwidth, splice every module instance that has a body into the "
                            "selected top (or each uninstantiated root) so constant propagation, dead-logic removal and "
                            "compile.sweep see across module ports, like a Yosys `flatten`. The original definitions are dropped "
                            "once nothing instantiates them. Black boxes (macros, Liberty cells) and rolled loops stay instances. "
                            "Hierarchy-based reuse (the per-module ABC cache) is lost, so use it on designs whose cost is the "
                            "hierarchy itself, not on well-factored ones"});
-  out.push_back(Set_option{"compile.unknown_zero",
-                           "compile",
-                           "false",
+  out.push_back(Set_option{"compile.unknown_zero", "compile", "false",
                            "true|false: read every constant bit that is unknown (x: an undriven output, an unconnected input, "
                            "an explicit 'x) as 0 right after the first cprop+bitwidth, like Yosys `setundef -zero` run before "
                            "optimization instead of after it, so constants fold across what were x-driven ports. A legal "
                            "refinement of a don't-care. `lhd sim` also zero-fills every remaining `?` literal bit (testbench "
                            "included) instead of drawing it from the seeded PRNG (false: drawn once per literal per run)"});
-  out.push_back(Set_option{"compile.sweep",
-                           "compile",
-                           "false",
+  out.push_back(Set_option{"compile.sweep", "compile", "false",
                            "true|false: after the last cprop+bitwidth round, iterate a state sweep (pass/sweep): flop bits "
                            "whose next state can only be their own value or their reset value are replaced by that constant, and "
                            "state bits no output can observe are removed, each round followed by cprop+bitwidth until nothing "
                            "changes. Treats a flop with no reset and no initial value as free to start at its constant. Best "
                            "with compile.flatten, since module ports otherwise hide both constants and unobserved bits"});
-  out.push_back(Set_option{
-      "compile.lnast_fmt",
-      "compile",
+  out.push_back(Set_option{"compile.lnast_fmt", "compile",
 #ifndef NDEBUG
-      "true",
+                           "true",
 #else
-      "false",
+                           "false",
 #endif
-      "run the pass.lnastfmt compiler self-check after parsing; defaults on in debug builds and off in optimized builds"});
-  out.push_back(
-      Set_option{"compile.verify_frozen",
-                 "compile",
+                           "run the pass.lnastfmt compiler self-check after parsing; defaults on in debug builds and off in optimized builds"});
+  out.push_back(Set_option{"compile.verify_frozen", "compile",
 #ifndef NDEBUG
-                 "true",
+                           "true",
 #else
-                 "false",
+                           "false",
 #endif
-                 "freeze every legalized graph's structure and re-check it after the emits (pass.legalize); a full digest per "
-                 "graph, twice, so it defaults on in debug builds and off in optimized builds"});
+                           "freeze every legalized graph's structure and re-check it after the emits (pass.legalize); a full digest per "
+                           "graph, twice, so it defaults on in debug builds and off in optimized builds"});
   // The `sim.*` command namespace (consumed by sim_command, not an EPRP method):
   // keep `lhd list options` / `lhd describe` complete. Single source of truth =
   // kSimSetOptions, which also drives check_known_set_passes / the sim --help block.
@@ -375,8 +335,7 @@ void warn_no_artifacts(const Options& opts) {
     return;
   }
   livehd::diag::warn("lhd", "no-artifacts", "io")
-      .msg("`lhd {}` was given neither --workdir nor an --emit/--emit-dir output: it runs, but nothing it builds is kept",
-           opts.command)
+      .msg("`lhd {}` was given neither --workdir nor an --emit/--emit-dir output: it runs, but nothing it builds is kept", opts.command)
       .hint(
           "--emit-dir lg:DIR (or verilog:DIR) keeps the result; --workdir DIR additionally keeps the intermediates and the "
           "per-pass logs")
@@ -387,8 +346,7 @@ void warn_no_artifacts(const Options& opts) {
 
 void run_engine_command(Options& opts, Result& res) {
   if (const char* env = std::getenv("LHD_MEMORY_BUDGET_MB"); env != nullptr && *env != '\0') {
-    throw Lhd_error{"usage",
-                    "the LHD_MEMORY_BUDGET_MB environment variable was removed",
+    throw Lhd_error{"usage", "the LHD_MEMORY_BUDGET_MB environment variable was removed",
                     std::format("use --set lhd.ram_max_mb={} (the measured RAM ceiling; auto = min(80% of the machine, 96 GiB))", env)};
   }
   validate_emits(opts);

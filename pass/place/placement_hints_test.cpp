@@ -11,15 +11,15 @@ using namespace livehd::placement;
 namespace {
 dp::Design design() {
   dp::Design d;
-  d.layout      = {0, 0, 200, 200, 1, 1};
+  d.layout = {0, 0, 200, 200, 1, 1};
   d.num_movable = 4;
-  d.node_x      = {10, 30, 100, 120, 70};
-  d.node_y      = {10, 40, 100, 130, 70};
+  d.node_x = {10, 30, 100, 120, 70};
+  d.node_y = {10, 40, 100, 130, 70};
   d.node_size_x = d.node_size_y = std::vector<double>(5, 10);
-  d.node_macro                  = std::vector<unsigned char>(5, 1);
+  d.node_macro = std::vector<unsigned char>(5, 1);
   d.node_halo_x = d.node_halo_y = std::vector<double>(5, 1);
-  d.flat_node2pin_start         = std::vector<int>(6, 0);
-  d.flat_net2pin_start          = {0};
+  d.flat_node2pin_start = std::vector<int>(6, 0);
+  d.flat_net2pin_start = {0};
   return d;
 }
 std::vector<Hint_object> objects() {
@@ -31,29 +31,29 @@ std::vector<Hint_object> objects() {
       {"fixed", "M", true, true}
   };
 }
-std::shared_ptr<const livehd::metadata::Bundle> bundle(std::string s) {
-  return std::make_shared<const livehd::metadata::Bundle>(s);
-}
+std::shared_ptr<const livehd::metadata::Bundle> bundle(std::string s) { return std::make_shared<const livehd::metadata::Bundle>(s); }
 std::string document(std::string hints) {
   return R"([{"class":"foreign","payload":7},{"class":"livehd.placement.hints","schema_version":1,"id":"test","design":"top","templates":[{"module":"bank","hints":)"
          + hints + "}]}]";
 }
 Placement_hints bank_hints(std::string hints) {
-  return Placement_hints(bundle(document(hints)), "top", {{"bank", {"g0"}}}, objects(), 1);
+  return Placement_hints(bundle(document(hints)), "top",
+                         {
+                             {"bank", {"g0"}}
+  },
+                         objects(), 1);
 }
 }  // namespace
 TEST(PlacementHints, RepeatedInstancesNeverCrossScopes) {
-  auto            d      = design();
-  auto            before = d;
-  Placement_hints h(bundle(document(R"([{"id":"align","kind":"align","members":["a","b"],"axis":"y"}])")),
-                    "top",
+  auto d = design();
+  auto before = d;
+  Placement_hints h(bundle(document(R"([{"id":"align","kind":"align","members":["a","b"],"axis":"y"}])")), "top",
                     {
                         { "top",     {}},
                         {"bank", {"g0"}},
                         {"bank", {"g1"}}
   },
-                    objects(),
-                    1);
+                    objects(), 1);
   h.seed(d);
   auto pulls = h.pulls(d);
   ASSERT_EQ(pulls.size(), 4);
@@ -120,7 +120,7 @@ TEST(PlacementHints, SplitMemoryResolvesAllBanksPerInstance) {
   EXPECT_EQ(ambiguous.pulls(d).size(), 2);
 }
 TEST(PlacementHints, CoordinateSeedsStayMovableAndRejectFixedOverlap) {
-  auto            d = design();
+  auto d = design();
   Placement_hints h(
       bundle(document(
           R"([{"id":"position","kind":"position","subject":"a","frame":"floorplan","anchor":"lower_left","x_um":70,"y_um":70},{"id":"good","kind":"position","subject":"b","frame":"floorplan","anchor":"lower_left","x_um":150,"y_um":150,"orientation":"FN"}])")),
@@ -128,8 +128,7 @@ TEST(PlacementHints, CoordinateSeedsStayMovableAndRejectFixedOverlap) {
       {
           {"bank", {"g0"}}
   },
-      objects(),
-      1);
+      objects(), 1);
   h.seed(d);
   EXPECT_DOUBLE_EQ(d.node_x[0], 10);
   EXPECT_DOUBLE_EQ(d.node_y[0], 10);
@@ -143,10 +142,9 @@ TEST(PlacementHints, CoordinateSeedsStayMovableAndRejectFixedOverlap) {
   auto report = out.select("livehd.placement.hint_results", "top");
   ASSERT_EQ(report.size(), 1);
   EXPECT_EQ(std::string((*report[0])["hints"][0]["status"].GetString()), "discarded");
-
 }
 TEST(PlacementHints, ContradictoryDirectionsRemainSoftAndBounded) {
-  auto            d = design();
+  auto d = design();
   Placement_hints h(
       bundle(document(
           R"([{"id":"e","kind":"direction","subject":"a","relative_to":"b","side":"east"},{"id":"w","kind":"direction","subject":"a","relative_to":"b","side":"west"}])")),
@@ -154,8 +152,7 @@ TEST(PlacementHints, ContradictoryDirectionsRemainSoftAndBounded) {
       {
           {"bank", {"g0"}}
   },
-      objects(),
-      1);
+      objects(), 1);
   h.seed(d);
   auto p = h.pulls(d);
   ASSERT_EQ(p.size(), 1);
@@ -173,7 +170,11 @@ TEST(PlacementHints, MeasuredClusterAndSeedDistancesFollowTheFrame) {
   auto input = bundle(R"([{"class":"livehd.placement.hints","schema_version":1,"id":"test","design":"top","templates":[
     {"module":"bank","groups":{"pair":["a","b"]},"hints":[{"id":"c","kind":"cluster","group":"pair"},
      {"id":"p","kind":"position","subject":"a","frame":"floorplan","anchor":"lower_left","x_um":5,"y_um":5}]}]}])");
-  Placement_hints h(input, "top", {{"bank", {"g0"}}}, objects(), 2);
+  Placement_hints h(input, "top",
+                    {
+                        {"bank", {"g0"}}
+  },
+                    objects(), 2);
   auto d = design();
   h.seed(d);
   d.node_x[0] += 6;
@@ -210,7 +211,13 @@ TEST(PlacementHints, EditingAndClearingHintsDoesNotRestartAnIdleSolver) {
   auto h = bank_hints("[]");
   dp::Options o;
   int rebinds = 0;
-  h.attach(o, [&] { ++rebinds; return objects(); }, true);
+  h.attach(
+      o,
+      [&] {
+        ++rebinds;
+        return objects();
+      },
+      true);
   ASSERT_EQ(o.macro_pull_interval, 25);
   EXPECT_FALSE(o.macro_pull_update(d, 25));
   EXPECT_EQ(rebinds, 0);
@@ -237,7 +244,9 @@ TEST(PlacementHints, ClearingAHintKeepsThePriorAnchorWithoutRepeatingItsJump) {
   o.macro_pull_update = [&](const dp::Design&, int iteration) -> std::optional<std::vector<dp::MacroPull>> {
     visits.push_back(iteration);
     if (iteration == 10) {
-      return std::vector<dp::MacroPull>{{3, 125, 135, .5, true}};
+      return std::vector<dp::MacroPull>{
+          {3, 125, 135, .5, true}
+      };
     }
     return std::nullopt;
   };
@@ -260,7 +269,7 @@ TEST(PlacementHints, ClearingAHintKeepsThePriorAnchorWithoutRepeatingItsJump) {
 }
 
 TEST(PlacementHints, MissingNamesAndMalformedHintsDoNotAbort) {
-  auto            d = design();
+  auto d = design();
   Placement_hints h(
       bundle(document(
           R"([{"id":"bad","kind":"snap","subject":"missing","relative_to":"a"},true,{"id":"badpos","kind":"position","subject":"a","frame":"floorplan","anchor":"lower_left","x_um":-1,"y_um":10}])")),
@@ -268,16 +277,15 @@ TEST(PlacementHints, MissingNamesAndMalformedHintsDoNotAbort) {
       {
           {"bank", {"g0"}}
   },
-      objects(),
-      1);
+      objects(), 1);
   EXPECT_NO_THROW(h.seed(d));
   EXPECT_TRUE(h.pulls(d).empty());
   EXPECT_EQ(d.node_x[0], 10);
 }
 
 TEST(PlacementHints, OverlappingCoordinateRequestsBothLose) {
-  auto            d   = design();
-  const auto      old = d.node_x;
+  auto d = design();
+  const auto old = d.node_x;
   Placement_hints h(
       bundle(document(
           R"([{"id":"first","kind":"position","subject":"a","frame":"floorplan","anchor":"lower_left","x_um":150,"y_um":150},{"id":"second","kind":"position","subject":"b","frame":"floorplan","anchor":"lower_left","x_um":155,"y_um":150}])")),
@@ -285,20 +293,17 @@ TEST(PlacementHints, OverlappingCoordinateRequestsBothLose) {
       {
           {"bank", {"g0"}}
   },
-      objects(),
-      1);
+      objects(), 1);
   h.seed(d);
   EXPECT_EQ(d.node_x, old);
 }
 TEST(PlacementHints, TopologyRebindingUsesNames) {
-  auto            d = design();
-  Placement_hints h(bundle(document(R"([{"id":"align","kind":"align","members":["a","b"],"axis":"y"}])")),
-                    "top",
+  auto d = design();
+  Placement_hints h(bundle(document(R"([{"id":"align","kind":"align","members":["a","b"],"axis":"y"}])")), "top",
                     {
                         {"bank", {"g0"}}
   },
-                    objects(),
-                    1);
+                    objects(), 1);
   h.seed(d);
   auto names = objects();
   std::swap(names[0], names[2]);
@@ -314,7 +319,7 @@ TEST(PlacementHints, TopologyRebindingUsesNames) {
 }
 
 TEST(PlacementHints, DuplicateHintIdsDoNotChooseFirst) {
-  auto            d = design();
+  auto d = design();
   Placement_hints h(
       bundle(document(
           R"([{"id":"same","kind":"direction","subject":"a","relative_to":"b","side":"east"},{"id":"same","kind":"direction","subject":"a","relative_to":"b","side":"west"}])")),
@@ -322,8 +327,7 @@ TEST(PlacementHints, DuplicateHintIdsDoNotChooseFirst) {
       {
           {"bank", {"g0"}}
   },
-      objects(),
-      1);
+      objects(), 1);
   h.seed(d);
   EXPECT_TRUE(h.pulls(d).empty());
 }
@@ -345,18 +349,16 @@ TEST(PlacementHints, ExternalDefNamesBindWithoutRenamingTimingNodes) {
 TEST(PlacementHints, OrderedMatrixTransfersWithoutCoordinateEdits) {
   auto record = bundle(
       R"([{"class":"livehd.placement.hints","id":"banks","schema_version":2,"design":"top","templates":[{"module":"top","hints":[{"id":"array","kind":"matrix","members":["g1.b","g0.a","g1.a","g0.b"],"columns":2,"gap_x_um":4,"gap_y_um":8}]}]}])");
-  Placement_hints hints(record,
-                        "top",
+  Placement_hints hints(record, "top",
                         {
                             {"top", {}}
   },
-                        objects(),
-                        1);
-  auto            d = design();
+                        objects(), 1);
+  auto d = design();
   hints.seed(d);
   for (double width : {200., 300.}) {
     d.layout.xh = width;
-    auto pulls  = hints.pulls(d);
+    auto pulls = hints.pulls(d);
     ASSERT_EQ(pulls.size(), 4);
     EXPECT_EQ(pulls[3].x, width / 2 - 8);
     EXPECT_EQ(pulls[0].x, width / 2 + 8);
@@ -399,19 +401,16 @@ TEST(PlacementHints, OrderedMatrixTransfersWithoutCoordinateEdits) {
 }
 
 TEST(PlacementHints, OverrideOnlyChangesTheNamedInstance) {
-  auto record
-      = bundle(R"([{"class":"livehd.placement.hints","id":"banks","schema_version":2,"design":"top","templates":[{"module":"bank",
+  auto record = bundle(R"([{"class":"livehd.placement.hints","id":"banks","schema_version":2,"design":"top","templates":[{"module":"bank",
     "hints":[{"id":"edge","kind":"align","axis":"y","members":["a","b"]}],
     "overrides":[{"instance":["g0"],"id":"edge","disabled":true},{"instance":["g1"],"id":"edge","set":{"axis":"x"}}]}]}])");
-  Placement_hints hints(record,
-                        "top",
+  Placement_hints hints(record, "top",
                         {
                             {"bank", {"g0"}},
                             {"bank", {"g1"}}
   },
-                        objects(),
-                        1);
-  auto            d = design();
+                        objects(), 1);
+  auto d = design();
   hints.seed(d);
   const auto pulls = hints.pulls(d);
   ASSERT_EQ(pulls.size(), 2);
@@ -422,19 +421,17 @@ TEST(PlacementHints, OverrideOnlyChangesTheNamedInstance) {
 }
 
 TEST(PlacementHints, PinFacingRespectsMasterSymmetryAndSeparatesTranslation) {
-  auto members                          = objects();
+  auto members = objects();
   members[0].signal_pin_centers["DATA"] = {1, 5};
-  auto            record = bundle(R"([{"class":"livehd.placement.hints","id":"banks","schema_version":2,"design":"top",
+  auto record = bundle(R"([{"class":"livehd.placement.hints","id":"banks","schema_version":2,"design":"top",
     "templates":[{"module":"bank","hints":[{"id":"face","kind":"pin_facing","subject":"a","pins":["DATA"],"side":"east"}]}]}])");
-  auto            d      = design();
-  const auto      x = d.node_x, y = d.node_y;
-  Placement_hints hints(record,
-                        "top",
+  auto d = design();
+  const auto x = d.node_x, y = d.node_y;
+  Placement_hints hints(record, "top",
                         {
                             {"bank", {"g0"}}
   },
-                        members,
-                        1);
+                        members, 1);
   hints.seed(d);
   ASSERT_FALSE(d.node_orientation.empty());
   EXPECT_EQ(d.node_orientation[0], dp::Orientation::FN);
@@ -452,14 +449,12 @@ TEST(PlacementHints, PinFacingRespectsMasterSymmetryAndSeparatesTranslation) {
   EXPECT_DOUBLE_EQ(edge[2].GetDouble(), edge[0].GetDouble());
   EXPECT_DOUBLE_EQ(edge[3].GetDouble(), d.node_y[0] + d.node_size_y[0]);
   members[0].symmetry_y = false;
-  d                     = design();
-  Placement_hints held(record,
-                       "top",
+  d = design();
+  Placement_hints held(record, "top",
                        {
                            {"bank", {"g0"}}
   },
-                       members,
-                       1);
+                       members, 1);
   held.seed(d);
   EXPECT_TRUE(d.node_orientation.empty() || d.node_orientation[0] == dp::Orientation::N);
 }
@@ -476,9 +471,8 @@ TEST(PlacementHints, CentroidRecordsAreScopedPerInstanceAndNeverPullMacros) {
                         {"bank", {"g0"}},
                         {"bank", {"g1"}}
   },
-                    objects(),
-                    1);
-  const auto&     set = h.centroids();
+                    objects(), 1);
+  const auto& set = h.centroids();
   EXPECT_EQ(set.find("test:g0:duplicate"), nullptr);
   ASSERT_EQ(set.size(), 4u);  // two per bank instance; malformed and duplicate IDs contribute no placement force
   const auto* first = set.find("test:g0:flops");

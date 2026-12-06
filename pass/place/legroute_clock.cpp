@@ -11,10 +11,10 @@ namespace livehd::placement::lr {
 namespace {
 // Prim's minimum spanning tree (Manhattan), as (parent, child) index pairs.
 std::vector<std::pair<int, int>> mst(const std::vector<std::pair<double, double>>& pts) {
-  const size_t                     n = pts.size();
-  std::vector<double>              best(n, INFINITY);
-  std::vector<int>                 par(n, -1);
-  std::vector<char>                in(n, 0);
+  const size_t n = pts.size();
+  std::vector<double> best(n, INFINITY);
+  std::vector<int> par(n, -1);
+  std::vector<char> in(n, 0);
   std::vector<std::pair<int, int>> out;
   best[0] = 0;
   for (size_t it = 0; it < n; ++it) {
@@ -32,7 +32,7 @@ std::vector<std::pair<int, int>> mst(const std::vector<std::pair<double, double>
       const double dd = std::abs(pts[u].first - pts[k].first) + std::abs(pts[u].second - pts[k].second);
       if (!in[k] && dd < best[k]) {
         best[k] = dd;
-        par[k]  = u;
+        par[k] = u;
       }
     }
   }
@@ -41,7 +41,7 @@ std::vector<std::pair<int, int>> mst(const std::vector<std::pair<double, double>
 }  // namespace
 
 Clock_domain plan_clock_domain(const Grid& g, const std::vector<int>& tiles, int pitch) {
-  Clock_domain     out;
+  Clock_domain out;
   std::vector<int> cols, rows;
   for (int t : tiles) {
     cols.push_back(g.col(t));
@@ -66,8 +66,8 @@ Clock_domain plan_clock_domain(const Grid& g, const std::vector<int>& tiles, int
         best = r;
       }
     }
-    auto& s  = out.span[best];
-    s.first  = std::min(s.first, g.col(t));
+    auto& s = out.span[best];
+    s.first = std::min(s.first, g.col(t));
     s.second = std::max(s.second, g.col(t));
     out.tap_rib.push_back(best);
   }
@@ -75,7 +75,7 @@ Clock_domain plan_clock_domain(const Grid& g, const std::vector<int>& tiles, int
 }
 
 Clock_charge clock_tree_charge(const Design& d, const Grid& g, unsigned rib_tiles) {
-  const int    pitch = int(std::max(1u, rib_tiles));
+  const int pitch = int(std::max(1u, rib_tiles));
   Clock_charge out{std::vector<int>(g.size(), 0), std::vector<int>(g.size(), 0)};
   for (const auto& net : d.nets) {
     if (!net.clock || net.power || net.pins.size() < 2) {
@@ -85,7 +85,7 @@ Clock_charge clock_tree_charge(const Design& d, const Grid& g, unsigned rib_tile
     std::vector<int> nodes;  // the tree's other nodes: the driver first, then the remaining pins' tiles
     for (size_t k = 0; k < net.pins.size(); ++k) {
       const auto& p = net.pins[k];
-      const int   t = physical_pin_access(d, g, p).tile;
+      const int t = physical_pin_access(d, g, p).tile;
       if (p.clock && p.comp >= 0 && d.cell[size_t(p.comp)] >= 0 && int(k) != net.driver) {
         sinks.push_back(t);
         continue;

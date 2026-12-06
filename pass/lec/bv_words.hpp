@@ -10,7 +10,7 @@ namespace livehd::lec::bv_words {
 using u64 = uint64_t;
 
 inline uint32_t nwords(uint32_t w) { return w == 0 ? 1 : 1 + (w - 1) / 64; }
-inline u64      top_mask(uint32_t w) {
+inline u64 top_mask(uint32_t w) {
   const uint32_t r = w & 63;
   return r == 0 ? ~u64{0} : ((u64{1} << r) - 1);
 }
@@ -38,27 +38,27 @@ inline bool ult(const u64* a, const u64* b, uint32_t nw) {
 inline void add(u64* d, const u64* a, const u64* b, uint32_t nw) {
   u64 carry = 0;
   for (uint32_t i = 0; i < nw; ++i) {
-    const u64 s  = a[i] + b[i];
+    const u64 s = a[i] + b[i];
     const u64 c1 = s < a[i] ? 1 : 0;
-    d[i]         = s + carry;
-    carry        = c1 | (d[i] < s ? 1 : 0);
+    d[i] = s + carry;
+    carry = c1 | (d[i] < s ? 1 : 0);
   }
 }
 inline void sub(u64* d, const u64* a, const u64* b, uint32_t nw) {
   u64 borrow = 0;
   for (uint32_t i = 0; i < nw; ++i) {
-    const u64 x  = a[i] - b[i];
+    const u64 x = a[i] - b[i];
     const u64 b1 = a[i] < b[i] ? 1 : 0;
-    d[i]         = x - borrow;
-    borrow       = b1 | (x < borrow ? 1 : 0);
+    d[i] = x - borrow;
+    borrow = b1 | (x < borrow ? 1 : 0);
   }
 }
 inline void neg(u64* d, const u64* a, uint32_t nw) {
   u64 carry = 1;
   for (uint32_t i = 0; i < nw; ++i) {
     const u64 x = ~a[i];
-    d[i]        = x + carry;
-    carry       = (carry != 0 && d[i] == 0) ? 1 : 0;
+    d[i] = x + carry;
+    carry = (carry != 0 && d[i] == 0) ? 1 : 0;
   }
 }
 // d = a * b mod 2^(64*nw); d must not alias a or b.
@@ -71,8 +71,8 @@ inline void mul(u64* d, const u64* a, const u64* b, uint32_t nw) {
     u64 carry = 0;
     for (uint32_t j = 0; i + j < nw; ++j) {
       const unsigned __int128 t = static_cast<unsigned __int128>(a[i]) * b[j] + d[i + j] + carry;
-      d[i + j]                  = static_cast<u64>(t);
-      carry                     = static_cast<u64>(t >> 64);
+      d[i + j] = static_cast<u64>(t);
+      carry = static_cast<u64>(t >> 64);
     }
   }
 }
@@ -105,13 +105,13 @@ inline void udivrem(u64* q, u64* r, const u64* a, const u64* b, uint32_t w) {
     const auto B = (static_cast<unsigned __int128>(b[1]) << 64) | b[0];
     if (q != nullptr) {
       const auto Q = A / B;
-      q[0]         = static_cast<u64>(Q);
-      q[1]         = static_cast<u64>(Q >> 64);
+      q[0] = static_cast<u64>(Q);
+      q[1] = static_cast<u64>(Q >> 64);
     }
     if (r != nullptr) {
       const auto R = A % B;
-      r[0]         = static_cast<u64>(R);
-      r[1]         = static_cast<u64>(R >> 64);
+      r[0] = static_cast<u64>(R);
+      r[1] = static_cast<u64>(R >> 64);
     }
     return;
   }

@@ -56,9 +56,9 @@ public:
   bool enabled() const { return library_ != nullptr; }
 
 private:
-  void* library_       = nullptr;
-  void* model_         = nullptr;
-  char* old_default_   = nullptr;
+  void* library_ = nullptr;
+  void* model_ = nullptr;
+  char* old_default_ = nullptr;
   char* old_selection_ = nullptr;
 };
 
@@ -69,23 +69,23 @@ class Boundary_table {
 public:
   Boundary_table(size_t n_pi, size_t n_po);
   ~Boundary_table();
-  Boundary_table(const Boundary_table&)            = delete;
+  Boundary_table(const Boundary_table&) = delete;
   Boundary_table& operator=(const Boundary_table&) = delete;
 
   // PO i: external load in fF (<0 keeps it unconstrained) and the virtual
   // delay after the port in ps (<=0 none).
-  void                set_po(size_t i, float load_ff, float delay_ps);
+  void set_po(size_t i, float load_ff, float delay_ps);
   // PI i: driving SC_Cell* (nullptr = ideal driver) and arrival in ps (<=0 none).
-  void                set_pi(size_t i, void* sc_cell, float arrival_ps, float slew_ps = -1);
+  void set_pi(size_t i, void* sc_cell, float arrival_ps, float slew_ps = -1);
   [[nodiscard]] float po_load(size_t i) const;
 
-  void               install();
-  void               uninstall();
+  void install();
+  void uninstall();
   [[nodiscard]] bool installed() const { return installed_; }
 
 private:
-  void* bnd_       = nullptr;  // SC_Bnd*
-  bool  installed_ = false;
+  void* bnd_ = nullptr;  // SC_Bnd*
+  bool installed_ = false;
 };
 
 }  // namespace livehd::abc

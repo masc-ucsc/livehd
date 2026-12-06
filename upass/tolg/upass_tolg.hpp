@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <functional>
@@ -60,7 +60,7 @@ struct uPass_tolg {
   // "Protocol checks": a fluid token held under `valid and retry` keeps its
   // payload). Off for every hardware compile, so the checks never add a flop
   // to synthesis, LEC or the emitted Verilog; the compile cache keys on it.
-  static void               set_sim_protocol_checks(bool on);
+  static void set_sim_protocol_checks(bool on);
   [[nodiscard]] static bool sim_protocol_checks();
 
   // register_io refuses (`stale-instance`) an interface change that would
@@ -85,8 +85,7 @@ struct uPass_tolg {
   // `working_lib` ("" when it is internal scratch). Optional -- without it the
   // hint names both kinds of dir. Call after detect_lg_collisions (which
   // clears it), like set_prior_units.
-  static void set_library_origins(std::string working_lib, std::vector<std::string> input_dirs,
-                                  std::vector<std::pair<std::string, std::string>> absorbed);
+  static void set_library_origins(std::string working_lib, std::vector<std::string> input_dirs, std::vector<std::pair<std::string, std::string>> absorbed);
 
   // `registry` reordered callee-first (a DFS post-order over the call graph;
   // units sharing a graph name stay together, in registry order). Lowering in
@@ -130,9 +129,9 @@ struct uPass_tolg {
   // (indexes) it may call besides the ones it called before.
   struct Valid_port_bound {
     std::shared_ptr<Lnast> ln;
-    bool                   havoc     = false;
-    bool                   havoc_nil = false;
-    std::vector<size_t>    may_call;
+    bool havoc = false;
+    bool havoc_nil = false;
+    std::vector<size_t> may_call;
   };
   // The units (indexes) that must re-lower because their hidden valid ports, or
   // where their outputs commit, may differ from the persisted ones once the

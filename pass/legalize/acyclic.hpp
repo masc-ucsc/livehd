@@ -37,12 +37,12 @@ namespace livehd::legalize {
 inline constexpr std::string_view kAcyclicPass = "pass.legalize";
 
 struct Acyclic_result {
-  int  instances_inlined = 0;
-  int  loops_split       = 0;
-  int  slices_rewired    = 0;
-  int  false_cycles      = 0;      // cycles proven never active and unrolled (see break_false_cycle)
-  int  loops             = 0;      // candidate loops left (errors unless deferred)
-  bool needs_loop_check  = false;  // rewritten candidate: check after the existing cprop + bitwidth
+  int instances_inlined = 0;
+  int loops_split = 0;
+  int slices_rewired = 0;
+  int false_cycles = 0;           // cycles proven never active and unrolled (see break_false_cycle)
+  int loops = 0;                  // candidate loops left (errors unless deferred)
+  bool needs_loop_check = false;  // rewritten candidate: check after the existing cprop + bitwidth
   // per graph: callee names of the instances inlined into it
   absl::flat_hash_map<const hhds::Graph*, std::vector<std::string>> inlined;
 };
@@ -57,15 +57,14 @@ struct Acyclic_result {
 // Definitions made unreachable by loop repair land in state.removed; the caller deletes
 // them and drops them from its view. Explicit roots are retained even when
 // instantiated elsewhere. No cprop/bitwidth runs inside this pass.
-Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Split_state& state,
-                            bool defer_inlined_loops = false, const std::vector<std::shared_ptr<hhds::Graph>>& roots = {});
+Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Split_state& state, bool defer_inlined_loops = false,
+                            const std::vector<std::shared_ptr<hhds::Graph>>& roots = {});
 
 // Final user-facing loop verdict, with fresh dependency summaries after cleanup.
 int check_comb_cycles(const std::vector<std::shared_ptr<hhds::Graph>>& graphs);
 
 // Read-only: the arc-level combinational cycles left in `graphs` (0 on a
 // legalized design). Each one is described in `where` when given.
-[[nodiscard]] int count_comb_cycles(const std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                    std::vector<std::string>*                        where = nullptr);
+[[nodiscard]] int count_comb_cycles(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::vector<std::string>* where = nullptr);
 
 }  // namespace livehd::legalize

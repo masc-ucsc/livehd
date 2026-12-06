@@ -26,7 +26,7 @@
 extern char** environ;
 namespace {
 volatile sig_atomic_t interrupted = 0;
-void                  on_signal(int signal) { interrupted = signal; }
+void on_signal(int signal) { interrupted = signal; }
 using Clock = std::chrono::steady_clock;
 struct Child {
   pid_t pid = -1;
@@ -62,7 +62,7 @@ int main(int argc, char** argv) {
   try {
     fs::path archive;
     uint64_t seconds = 120, memory_mb = 0;
-    int      command = 1;
+    int command = 1;
     for (; command < argc && std::string_view(argv[command]) != "--"; command += 2) {
       if (command + 1 == argc) {
         throw std::runtime_error("missing measurement option value");
@@ -80,11 +80,9 @@ int main(int argc, char** argv) {
     }
     ++command;
     if (archive.empty() || command >= argc || seconds == 0 || seconds > 86400 || memory_mb > 1048576) {
-      throw std::runtime_error(
-          "usage: measure_synth --archive NEW_DIR [--seconds 1..86400] [--memory-mb MB] -- EXECUTABLE ARGS...");
+      throw std::runtime_error("usage: measure_synth --archive NEW_DIR [--seconds 1..86400] [--memory-mb MB] -- EXECUTABLE ARGS...");
     }
-    const auto budget
-        = memory_mb ? livehd::cost::budget_bytes(static_cast<int>(memory_mb)) : livehd::cost::configured_budget_bytes();
+    const auto budget = memory_mb ? livehd::cost::budget_bytes(static_cast<int>(memory_mb)) : livehd::cost::configured_budget_bytes();
     if (!budget) {
       throw std::runtime_error("memory budget unavailable; provide --memory-mb");
     }
@@ -93,16 +91,16 @@ int main(int argc, char** argv) {
     if (!fs::create_directory(archive)) {
       throw std::runtime_error("measurement archive must be fresh");
     }
-    failure_archive                       = archive;
-    const auto                 executable = fs::absolute(argv[command]).string();
-    const auto                 log        = (archive / "command.log").string();
+    failure_archive = archive;
+    const auto executable = fs::absolute(argv[command]).string();
+    const auto log = (archive / "command.log").string();
     posix_spawn_file_actions_t actions;
     if (posix_spawn_file_actions_init(&actions)) {
       throw std::runtime_error("cannot initialize command redirection");
     }
-    const auto redir  = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+    const auto redir = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
     const auto errdup = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
-    const auto input  = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    const auto input = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
     posix_spawnattr_t attributes;
     if (posix_spawnattr_init(&attributes)) {
       posix_spawn_file_actions_destroy(&actions);
@@ -112,11 +110,10 @@ int main(int argc, char** argv) {
     const auto group = posix_spawnattr_setpgroup(&attributes, 0);
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
-    Child      child;
+    Child child;
     const auto started = Clock::now();
-    const auto error   = (redir || errdup || input || flags || group)
-                             ? EINVAL
-                             : posix_spawn(&child.pid, executable.c_str(), &actions, &attributes, argv + command, environ);
+    const auto error
+        = (redir || errdup || input || flags || group) ? EINVAL : posix_spawn(&child.pid, executable.c_str(), &actions, &attributes, argv + command, environ);
     posix_spawnattr_destroy(&attributes);
     posix_spawn_file_actions_destroy(&actions);
     if (error) {
@@ -127,32 +124,28 @@ int main(int argc, char** argv) {
     if (!samples) {
       throw std::runtime_error("cannot open measurement samples");
     }
-    uint64_t                                   scans = 0, missing = 0, omitted = 0, peak = 0, largest_tree = 0;
+    uint64_t scans = 0, missing = 0, omitted = 0, peak = 0, largest_tree = 0;
     std::vector<livehd::cost::Process_reading> peak_processes;
-    std::string                                reason           = "completed";
-    bool                                       cleanup_complete = true, cleanup_attempted = false;
+    std::string reason = "completed";
+    bool cleanup_complete = true, cleanup_attempted = false;
     while (true) {
       const auto reading = livehd::cost::read_process_tree(child.pid);
       ++scans;
-      missing      += reading.missing;
-      largest_tree  = std::max(largest_tree, uint64_t(reading.processes.size()));
+      missing += reading.missing;
+      largest_tree = std::max(largest_tree, uint64_t(reading.processes.size()));
       if (reading.bytes > peak) {
-        peak           = reading.bytes;
+        peak = reading.bytes;
         peak_processes = reading.processes;
       }
       const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
       if (scans <= 65536) {
-        samples << std::format("{{\"ms\":{},\"bytes\":{},\"processes\":{},\"missing\":{},\"truncated\":{}}}\n",
-                               elapsed,
-                               reading.bytes,
-                               reading.processes.size(),
-                               reading.missing,
-                               reading.truncated);
+        samples << std::format("{{\"ms\":{},\"bytes\":{},\"processes\":{},\"missing\":{},\"truncated\":{}}}\n", elapsed, reading.bytes,
+                               reading.processes.size(), reading.missing, reading.truncated);
       } else {
         ++omitted;
       }
       siginfo_t status{};
-      int       waited;
+      int waited;
       do {
         waited = waitid(P_PID, static_cast<id_t>(child.pid), &status, WEXITED | WNOHANG | WNOWAIT);
       } while (waited < 0 && errno == EINTR);
@@ -176,7 +169,7 @@ int main(int argc, char** argv) {
       }
       if (reason != "completed") {
         cleanup_attempted = true;
-        cleanup_complete  = livehd::cost::stop_process_tree(child.pid);
+        cleanup_complete = livehd::cost::stop_process_tree(child.pid);
         if (!cleanup_complete) {
           kill(child.pid, SIGKILL);
         }
@@ -184,7 +177,7 @@ int main(int argc, char** argv) {
       }
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
-    int   status;
+    int status;
     pid_t waited;
     do {
       waited = waitpid(child.pid, &status, 0);
@@ -195,9 +188,9 @@ int main(int argc, char** argv) {
       }
       throw std::runtime_error("cannot reap measured command");
     }
-    child.pid          = -1;
+    child.pid = -1;
     const auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - started).count();
-    const auto code    = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    const auto code = WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
     if (reason == "completed" && code != 0) {
       reason = "command_failed";
     }
@@ -205,7 +198,7 @@ int main(int argc, char** argv) {
     if (!samples) {
       throw std::runtime_error("cannot write measurement samples");
     }
-    rapidjson::StringBuffer                    buffer;
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> out(buffer);
     out.StartObject();
     out.Key("schema_version");
@@ -296,7 +289,7 @@ int main(int argc, char** argv) {
     return reason == "completed" && code == 0 ? 0 : 1;
   } catch (const std::exception& error) {
     if (!failure_archive.empty()) {
-      rapidjson::StringBuffer                    buffer;
+      rapidjson::StringBuffer buffer;
       rapidjson::Writer<rapidjson::StringBuffer> out(buffer);
       out.StartObject();
       out.Key("schema_version");

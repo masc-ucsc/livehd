@@ -17,6 +17,7 @@
 #include <set>
 #include <string>
 
+#include "liberty_dff.hpp"
 #include "slang/analysis/AnalysisManager.h"  // complete type for runAnalysis's unique_ptr
 #include "slang/ast/Compilation.h"
 #include "slang/diagnostics/ExpressionsDiags.h"  // CannotIndexScalar
@@ -24,7 +25,6 @@
 #include "slang/syntax/AllSyntax.h"
 #include "slang/syntax/SyntaxTree.h"
 #include "slang/syntax/SyntaxVisitor.h"
-#include "liberty_dff.hpp"
 #include "slang_context.hpp"
 #include "slang_diag.hpp"
 
@@ -35,7 +35,7 @@ namespace {
 // Module names the parsed sources instantiate and declare (post-preprocessing).
 struct Module_names : slang::syntax::SyntaxVisitor<Module_names> {
   std::set<std::string> instantiated, declared;
-  void                  handle(const slang::syntax::HierarchyInstantiationSyntax& node) {
+  void handle(const slang::syntax::HierarchyInstantiationSyntax& node) {
     instantiated.emplace(node.type.valueText());
     visitDefault(node);
   }
@@ -51,7 +51,7 @@ static int driverMain(int argc, TArgs argv, Slang_context& slang_tree) {
   SLANG_TRY {
     // Declared before the driver so it outlives every tree and definition that points at it.
     SourceLibrary macro_library("lhd-liberty-memories", std::numeric_limits<int>::min());
-    Driver        driver;
+    Driver driver;
     driver.addStandardArgs();
     // Vendor filelists (VCS/Xcelium `-f` files) carry flags slang has no option for. Ignore the ones with
     // no meaning for this reader, on the raw args and inside every command file (none takes a following
@@ -70,9 +70,7 @@ static int driverMain(int argc, TArgs argv, Slang_context& slang_tree) {
     // Keep it opt-in: a synthesis top may coexist with unfinished, unreferenced
     // modules in a vendor source bundle without weakening the selected hierarchy.
     auto& reachableOnly = driver.options.compilationFlags[slang::ast::CompilationFlags::IgnoreUninstantiatedModules];
-    driver.cmdLine.add("--ignore-uninstantiated-modules",
-                       reachableOnly,
-                       "Skip semantic elaboration of modules outside the selected hierarchy");
+    driver.cmdLine.add("--ignore-uninstantiated-modules", reachableOnly, "Skip semantic elaboration of modules outside the selected hierarchy");
     std::optional<std::string> literalTop;
     driver.cmdLine.add("--lhd-top", literalTop, "Select a literal LiveHD module name");
 
@@ -89,7 +87,7 @@ static int driverMain(int argc, TArgs argv, Slang_context& slang_tree) {
       auto name = *literalTop;
       if (name.find('.') != std::string::npos) {
         const auto& library = driver.options.defaultLibName;
-        name                = (library && !library->empty() ? *library : "work") + "." + name;
+        name = (library && !library->empty() ? *library : "work") + "." + name;
       }
       driver.options.topModules.push_back(std::move(name));
     }
@@ -151,12 +149,8 @@ static int driverMain(int argc, TArgs argv, Slang_context& slang_tree) {
       // slang then resolves every instantiation of that name to the macro and the source
       // module is never elaborated (Yosys `read_liberty -overwrite` semantics).
       const bool macro_first = slang_tree.get_options().liberty_macro_precedence;
-      auto       interfaces  = slang::syntax::SyntaxTree::fromText(liberty_declarations,
-                                                                   driver.sourceManager,
-                                                                   "<liberty-memory-interfaces>",
-                                                                   "",
-                                                                   {},
-                                                                   macro_first ? &macro_library : nullptr);
+      auto interfaces = slang::syntax::SyntaxTree::fromText(liberty_declarations, driver.sourceManager, "<liberty-memory-interfaces>", "", {},
+                                                            macro_first ? &macro_library : nullptr);
       interfaces->isLibraryUnit = true;
       driver.syntaxTrees.push_back(std::move(interfaces));
     }
@@ -182,10 +176,10 @@ static int driverMain(int argc, TArgs argv, Slang_context& slang_tree) {
   SLANG_CATCH(const std::exception& e) {
 #if __cpp_exceptions
     livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                       .code     = "slang-internal-error",
+                                                       .code = "slang-internal-error",
                                                        .category = "internal",
-                                                       .pass     = "inou.slang",
-                                                       .message  = std::string(e.what())});
+                                                       .pass = "inou.slang",
+                                                       .message = std::string(e.what())});
 #endif
     return 6;
   }

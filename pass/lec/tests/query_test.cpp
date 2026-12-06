@@ -22,7 +22,6 @@
 #include "bitwidth.hpp"
 #include "cell.hpp"
 #include "cprop.hpp"
-#include "pass_aegraph.hpp"
 #include "enableopt.hpp"
 #include "encode.hpp"
 #include "flatten.hpp"
@@ -33,6 +32,7 @@
 #include "latch_contract.hpp"
 #include "node_util.hpp"
 #include "occurrence_materialize.hpp"
+#include "pass_aegraph.hpp"
 #include "proof_prep.hpp"
 #include "semdiff.hpp"
 
@@ -44,8 +44,7 @@ namespace {
 // Build `out = a <op> b` over two `bits`-bit unsigned inputs. For reduce-style
 // ops (And/Or/Xor) and Sum-add, both operands land on the multi-driver sink
 // "as"; `swap` flips the edge order (to exercise commutativity in the equal case).
-std::shared_ptr<hhds::Graph> build_binop(hhds::GraphLibrary& lib, const std::string& mod, Ntype_op op, int bits,
-                                         bool swap = false) {
+std::shared_ptr<hhds::Graph> build_binop(hhds::GraphLibrary& lib, const std::string& mod, Ntype_op op, int bits, bool swap = false) {
   auto gio = lib.create_io(mod);
   gio->add_input("a", 0);
   gio->set_bits("a", bits);
@@ -54,17 +53,16 @@ std::shared_ptr<hhds::Graph> build_binop(hhds::GraphLibrary& lib, const std::str
   gio->set_bits("b", bits);
   gio->set_unsign("b", true);
   gio->add_output("out", 2);
-  const int out_bits
-      = op == Ntype_op::Sum ? bits + 1 : ((op == Ntype_op::EQ || op == Ntype_op::LT || op == Ntype_op::GT) ? 1 : bits);
+  const int out_bits = op == Ntype_op::Sum ? bits + 1 : ((op == Ntype_op::EQ || op == Ntype_op::LT || op == Ntype_op::GT) ? 1 : bits);
   gio->set_bits("out", out_bits);
   gio->set_unsign("out", true);
 
-  auto g    = gio->create_graph();
+  auto g = gio->create_graph();
   auto node = graph_util::create_typed_node(*g, op);
 
   auto sink_a = graph_util::setup_sink_by_name(node, "as");
-  auto a      = g->get_input_pin("a");
-  auto b      = g->get_input_pin("b");
+  auto a = g->get_input_pin("a");
+  auto b = g->get_input_pin("b");
   if (swap) {
     b.connect_sink(sink_a);
     a.connect_sink(sink_a);
@@ -89,7 +87,7 @@ std::shared_ptr<hhds::Graph> build_add_const(hhds::GraphLibrary& lib, const std:
   gio->set_bits("out", bits + 1);
   gio->set_unsign("out", true);
 
-  auto g    = gio->create_graph();
+  auto g = gio->create_graph();
   auto node = graph_util::create_typed_node(*g, Ntype_op::Sum);
 
   auto sink_a = graph_util::setup_sink_by_name(node, "as");
@@ -115,7 +113,7 @@ std::shared_ptr<hhds::Graph> build_overwide_concat(hhds::GraphLibrary& lib, cons
   gio->set_bits("out", 4);  // unsigned u4
   gio->set_unsign("out", true);
 
-  auto g    = gio->create_graph();
+  auto g = gio->create_graph();
   auto lane = g->get_input_pin("a");
   if (pretruncate) {
     auto mask = graph_util::create_typed_node(*g, Ntype_op::Get_mask, 4);
@@ -177,17 +175,16 @@ std::shared_ptr<hhds::Graph> build_active_loop(hhds::GraphLibrary& lib, uint64_t
   top_io->set_unsign("seed", true);
   top_io->set_unsign("enable", true);
   top_io->set_unsign("result", true);
-  auto top  = top_io->create_graph();
+  auto top = top_io->create_graph();
   auto call = graph_util::create_typed_node(*top, Ntype_op::Sub);
-  call.set_subnode(body_io,
-                   hhds::Subnode_loop{
-                       .first              = 0,
-                       .step               = 1,
-                       .count              = count,
-                       .index_input        = std::nullopt,
-                       .activation_input   = 1,
-                       .next_active_output = 3,
-                   });
+  call.set_subnode(body_io, hhds::Subnode_loop{
+                                .first = 0,
+                                .step = 1,
+                                .count = count,
+                                .index_input = std::nullopt,
+                                .activation_input = 1,
+                                .next_active_output = 3,
+                            });
   top->get_input_pin("seed").connect_sink(livehd::graph_util::setup_sink_pid(call, 0));
   top->get_input_pin("enable").connect_sink(livehd::graph_util::setup_sink_pid(call, 1));
   call.create_driver_pin(2).connect_sink(livehd::graph_util::setup_sink_pid(call, 0));
@@ -198,8 +195,8 @@ std::shared_ptr<hhds::Graph> build_active_loop(hhds::GraphLibrary& lib, uint64_t
 
 // `carry_bits` is the DECLARED carry-in port width (0 = width-less). The
 // carry-out stays 17 bits, so a narrower carry-in truncates at the port.
-std::shared_ptr<hhds::Graph> build_indexed_carry_loop(hhds::GraphLibrary& lib, int64_t first, uint64_t count,
-                                                      bool observe_plain_output = false, uint32_t carry_bits = 17) {
+std::shared_ptr<hhds::Graph> build_indexed_carry_loop(hhds::GraphLibrary& lib, int64_t first, uint64_t count, bool observe_plain_output = false,
+                                                      uint32_t carry_bits = 17) {
   auto body_io = lib.create_io("indexed_body");
   body_io->add_input("index", 0);
   body_io->add_input("x", 1);
@@ -216,7 +213,7 @@ std::shared_ptr<hhds::Graph> build_indexed_carry_loop(hhds::GraphLibrary& lib, i
     body_io->set_unsign("body_value", true);
   }
   auto body = body_io->create_graph();
-  auto sum  = graph_util::create_typed_node(*body, Ntype_op::Sum, 17);
+  auto sum = graph_util::create_typed_node(*body, Ntype_op::Sum, 17);
   body->get_input_pin("index").connect_sink(livehd::graph_util::setup_sink_pid(sum, 0));
   body->get_input_pin("x").connect_sink(livehd::graph_util::setup_sink_pid(sum, 0));
   body->get_input_pin("carry").connect_sink(livehd::graph_util::setup_sink_pid(sum, 0));
@@ -240,18 +237,17 @@ std::shared_ptr<hhds::Graph> build_indexed_carry_loop(hhds::GraphLibrary& lib, i
     top_io->set_bits("observed", 17);
     top_io->set_unsign("observed", true);
   }
-  auto top  = top_io->create_graph();
+  auto top = top_io->create_graph();
   auto loop = graph_util::create_typed_node(*top, Ntype_op::Sub);
   loop.set_name("loop_site");
-  loop.set_subnode(body_io,
-                   hhds::Subnode_loop{
-                       .first              = first,
-                       .step               = 1,
-                       .count              = count,
-                       .index_input        = 0,
-                       .activation_input   = std::nullopt,
-                       .next_active_output = std::nullopt,
-                   });
+  loop.set_subnode(body_io, hhds::Subnode_loop{
+                                .first = first,
+                                .step = 1,
+                                .count = count,
+                                .index_input = 0,
+                                .activation_input = std::nullopt,
+                                .next_active_output = std::nullopt,
+                            });
   top->get_input_pin("x").connect_sink(livehd::graph_util::setup_sink_pid(loop, 1));
   graph_util::create_const(*top, *Dlop::create_integer(0)).connect_sink(livehd::graph_util::setup_sink_pid(loop, 2));
   auto result = loop.create_driver_pin(3);
@@ -275,8 +271,7 @@ std::shared_ptr<hhds::Graph> build_indexed_carry_loop(hhds::GraphLibrary& lib, i
 // top feeds `a` from an 8-bit input `x` (`x_unsigned`) and drives `result` from
 // `y`. `in_bits < 0` builds the flat reference instead, with no instance:
 // `result = x#[0..<-in_bits]`.
-std::shared_ptr<hhds::Graph> build_port_fit_top(hhds::GraphLibrary& lib, int in_bits, bool in_unsigned = true,
-                                                bool x_unsigned = true) {
+std::shared_ptr<hhds::Graph> build_port_fit_top(hhds::GraphLibrary& lib, int in_bits, bool in_unsigned = true, bool x_unsigned = true) {
   auto top_io = lib.create_io("port_fit_top");
   top_io->add_input("x", 0);
   top_io->set_bits("x", 8);
@@ -285,7 +280,7 @@ std::shared_ptr<hhds::Graph> build_port_fit_top(hhds::GraphLibrary& lib, int in_
   top_io->set_bits("result", 17);
   top_io->set_unsign("result", true);
   if (in_bits < 0) {
-    auto top  = top_io->create_graph();
+    auto top = top_io->create_graph();
     auto mask = graph_util::create_get_mask(*top, top->get_input_pin("x"), 0, -in_bits);
     graph_util::set_ubits(mask.create_driver_pin(0), -in_bits);
     mask.create_driver_pin(0).connect_sink(top->get_output_pin("result"));
@@ -400,22 +395,22 @@ TEST(LecNames, RolledLoopFoldKeepsOuterTagsFirst) {
 // could merge them (a write through an unknown address, then a reset).
 TEST(LecState, MemoryKnowledgeRestartsWithoutConstantArrayChains) {
   cvc5::TermManager tm;
-  cvc5::Solver      solver(tm);
+  cvc5::Solver solver(tm);
   solver.setLogic("QF_ABV");
   solver.setOption("arrays-exp", "true");  // as configure_solver sets for a query with memories
   solver.setOption("arrays-prop", "1");
   solver.setOption("incremental", "true");
   const lec::Mem_sig sig{.size = 4, .bits = 8, .addr_w = 2, .n_rd = 1, .n_wr = 1};
-  const auto         bv2   = tm.mkBitVectorSort(2);
-  const auto         bv8   = tm.mkBitVectorSort(8);
-  const auto         a     = tm.mkConst(bv2, "a");
-  const auto         b     = tm.mkConst(bv2, "b");
-  const auto         x     = tm.mkConst(bv8, "x");
-  const auto         cloud = tm.mkConst(tm.getBooleanSort(), "cloud");
-  const auto         rst   = tm.mkConst(tm.getBooleanSort(), "rst");
-  const auto         ones  = tm.mkBitVector(8, 0xff);
-  const auto         zero  = tm.mkBitVector(8, 0);
-  const auto         init  = tm.mkConst(tm.mkBitVectorSort(32), "init");  // per-entry reset contents
+  const auto bv2 = tm.mkBitVectorSort(2);
+  const auto bv8 = tm.mkBitVectorSort(8);
+  const auto a = tm.mkConst(bv2, "a");
+  const auto b = tm.mkConst(bv2, "b");
+  const auto x = tm.mkConst(bv8, "x");
+  const auto cloud = tm.mkConst(tm.getBooleanSort(), "cloud");
+  const auto rst = tm.mkConst(tm.getBooleanSort(), "rst");
+  const auto ones = tm.mkBitVector(8, 0xff);
+  const auto zero = tm.mkBitVector(8, 0);
+  const auto init = tm.mkConst(tm.mkBitVectorSort(32), "init");  // per-entry reset contents
 
   // Two writes, a conditional cloud, a conditional reset to per-entry contents.
   auto s0 = lec::mem_x_fresh(tm, sig, /*unknown=*/false, "e0");
@@ -429,19 +424,17 @@ TEST(LecState, MemoryKnowledgeRestartsWithoutConstantArrayChains) {
   auto entry = [&](const cvc5::Term& bus, const cvc5::Term& at) {
     auto e = tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {7, 0}), {bus});
     for (uint32_t i = 1; i < 4; ++i) {
-      e = tm.mkTerm(cvc5::Kind::ITE,
-                    {tm.mkTerm(cvc5::Kind::EQUAL, {at, tm.mkBitVector(2, i)}),
-                     tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {8 * i + 7, 8 * i}), {bus}),
-                     e});
+      e = tm.mkTerm(cvc5::Kind::ITE, {tm.mkTerm(cvc5::Kind::EQUAL, {at, tm.mkBitVector(2, i)}),
+                                      tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {8 * i + 7, 8 * i}), {bus}), e});
     }
     return e;
   };
   auto ite = [&](const cvc5::Term& c, const cvc5::Term& t, const cvc5::Term& e) { return tm.mkTerm(cvc5::Kind::ITE, {c, t, e}); };
-  auto eq  = [&](const cvc5::Term& l, const cvc5::Term& r) { return tm.mkTerm(cvc5::Kind::EQUAL, {l, r}); };
+  auto eq = [&](const cvc5::Term& l, const cvc5::Term& r) { return tm.mkTerm(cvc5::Kind::EQUAL, {l, r}); };
   // Reference model of reading entry `b` (then `a`) after each step.
-  const auto              after_s1 = [&](const cvc5::Term& at) { return ite(eq(at, a), x, zero); };
-  const auto              after_s3 = [&](const cvc5::Term& at) { return ite(eq(at, b), zero, ite(cloud, ones, after_s1(at))); };
-  const auto              after_s4 = [&](const cvc5::Term& at) { return ite(rst, entry(init, at), after_s3(at)); };
+  const auto after_s1 = [&](const cvc5::Term& at) { return ite(eq(at, a), x, zero); };
+  const auto after_s3 = [&](const cvc5::Term& at) { return ite(eq(at, b), zero, ite(cloud, ones, after_s1(at))); };
+  const auto after_s4 = [&](const cvc5::Term& at) { return ite(rst, entry(init, at), after_s3(at)); };
   std::vector<cvc5::Term> wrong{
       tm.mkTerm(cvc5::Kind::DISTINCT, {lec::mem_x_read(tm, s1, b), after_s1(b)}),
       tm.mkTerm(cvc5::Kind::DISTINCT, {lec::mem_x_read(tm, s3, a), after_s3(a)}),
@@ -466,18 +459,18 @@ TEST(LecState, MemoryKnowledgeRestartsWithoutConstantArrayChains) {
 
 TEST(CombEquiv, LegalizedPackedFeedbackProves) {
   hhds::GraphLibrary lib;
-  auto               build = [&](const std::string& name, bool packed, int invert, bool real_cycle = false) {
+  auto build = [&](const std::string& name, bool packed, int invert, bool real_cycle = false) {
     namespace gu = graph_util;
-    auto io      = lib.create_io(name);
+    auto io = lib.create_io(name);
     io->add_input("a", 0);
     io->set_bits("a", 2);
     io->set_unsign("a", true);
     io->add_output("out", 1);
     io->set_bits("out", 4);
     io->set_unsign("out", true);
-    auto g      = io->create_graph();
+    auto g = io->create_graph();
     auto concat = gu::create_typed_node(*g, Ntype_op::Concat, 4);
-    auto word   = concat.create_driver_pin(0);
+    auto word = concat.create_driver_pin(0);
     gu::set_ubits(word, 4);
     auto lane = g->get_input_pin("a");
     if (packed) {
@@ -499,23 +492,23 @@ TEST(CombEquiv, LegalizedPackedFeedbackProves) {
     word.connect_sink(g->get_output_pin("out"));
     return g;
   };
-  auto ref    = build("ref", false, 3);
+  auto ref = build("ref", false, 3);
   auto packed = build("packed", true, 3);
-  auto wrong  = build("wrong", true, 1);
-  auto cycle  = build("cycle", true, 3, true);
+  auto wrong = build("wrong", true, 1);
+  auto cycle = build("cycle", true, 3, true);
   // Before legalize the packed word reads its own upper lane: a word-level
   // cycle the encoder refuses. LEC never repairs loops itself.
   {
     cvc5::TermManager tm;
-    lec::Encoder      encoder(tm);
-    auto              original = encoder.encode(packed.get());
+    lec::Encoder encoder(tm);
+    auto original = encoder.encode(packed.get());
     EXPECT_FALSE(original.ok);
     EXPECT_NE(original.error.find("WORD-LEVEL CYCLE"), std::string::npos) << original.error;
   }
   // pass.legalize, the one owner of combinational loops, removes the false
   // (bit-disjoint) packed cycles and reports the genuine one.
   livehd::legalize::Split_state state;
-  const auto                    legal = livehd::legalize::make_acyclic({packed, wrong}, state);
+  const auto legal = livehd::legalize::make_acyclic({packed, wrong}, state);
   EXPECT_EQ(legal.loops, 0);
   EXPECT_GT(legal.slices_rewired, 0);
   livehd::legalize::Split_state cycle_state;
@@ -523,7 +516,7 @@ TEST(CombEquiv, LegalizedPackedFeedbackProves) {
 
   lec::Lec_options opts;
   opts.engine = "ind";
-  auto good   = lec::prove_equal(ref.get(), packed.get(), opts);
+  auto good = lec::prove_equal(ref.get(), packed.get(), opts);
   EXPECT_EQ(good.verdict, Verdict::Proven) << good.detail;
   auto bad = lec::prove_equal(ref.get(), wrong.get(), opts);
   EXPECT_EQ(bad.verdict, Verdict::Refuted) << bad.detail;
@@ -536,18 +529,17 @@ TEST(CombEquiv, LegalizedPackedFeedbackProves) {
 
 TEST(LecState, PartialUnknownInitialPreservesKnownBits) {
   hhds::GraphLibrary lib;
-  auto               gio = lib.create_io("top");
+  auto gio = lib.create_io("top");
   gio->add_output("q", 0);
   gio->set_bits("q", 4);
   gio->set_unsign("q", true);
-  auto g    = gio->create_graph();
+  auto g = gio->create_graph();
   auto flop = graph_util::create_typed_node(*g, Ntype_op::Flop);
-  graph_util::create_const(*g, *Dlop::from_binary("10?1", /*unsigned_result=*/true))
-      .connect_sink(graph_util::setup_sink_by_name(flop, "initial"));
+  graph_util::create_const(*g, *Dlop::from_binary("10?1", /*unsigned_result=*/true)).connect_sink(graph_util::setup_sink_by_name(flop, "initial"));
 
   cvc5::TermManager tm;
-  cvc5::Solver      solver(tm);
-  auto              init = lec::flop_initial(tm, flop, 4, /*x_as_undefined=*/true);
+  cvc5::Solver solver(tm);
+  auto init = lec::flop_initial(tm, flop, 4, /*x_as_undefined=*/true);
   ASSERT_TRUE(init.has_value());
   EXPECT_EQ(init->width, 4);
   EXPECT_EQ(solver.simplify(init->term), tm.mkBitVector(4, "1001", 2));
@@ -561,8 +553,8 @@ TEST(LecState, PartialUnknownInitialPreservesKnownBits) {
 
 TEST(LecState, ResettablePlacedReplicaIsInductiveAndIncorrectReplicaIsRefuted) {
   hhds::GraphLibrary lib;
-  const auto         build = [&](const std::string& name, bool duplicate, bool wrong) {
-    auto     io = lib.create_io(name);
+  const auto build = [&](const std::string& name, bool duplicate, bool wrong) {
+    auto io = lib.create_io(name);
     unsigned id = 0;
     for (auto port : {"clock", "reset", "enable", "data", "other"}) {
       io->add_input(port, id++);
@@ -574,7 +566,7 @@ TEST(LecState, ResettablePlacedReplicaIsInductiveAndIncorrectReplicaIsRefuted) {
       io->set_bits(port, 1);
       io->set_unsign(port, true);
     }
-    auto       g     = io->create_graph();
+    auto g = io->create_graph();
     const auto state = [&](const std::string& label, bool mismatch) {
       auto f = graph_util::create_typed_node(*g, Ntype_op::Flop);
       f.set_name(label);
@@ -597,11 +589,11 @@ TEST(LecState, ResettablePlacedReplicaIsInductiveAndIncorrectReplicaIsRefuted) {
     (duplicate ? state("__wl_copy_original", wrong) : q).connect_sink(g->get_output_pin("b"));
     return g;
   };
-  auto             gold = build("gold", false, false), same = build("same", true, false), bad = build("wrong", true, true);
+  auto gold = build("gold", false, false), same = build("same", true, false), bad = build("wrong", true, true);
   lec::Lec_options options;
-  options.phase  = "after_reset";
+  options.phase = "after_reset";
   options.engine = "ind";
-  auto good      = lec::prove_equal(gold.get(), same.get(), options);
+  auto good = lec::prove_equal(gold.get(), same.get(), options);
   EXPECT_EQ(good.verdict, Verdict::Proven) << good.detail;
   EXPECT_FALSE(good.bounded) << good.detail;
   // An incorrect copy has no inductive correspondence. Check a reachable
@@ -613,7 +605,7 @@ TEST(LecState, ResettablePlacedReplicaIsInductiveAndIncorrectReplicaIsRefuted) {
 
 TEST(LecState, UnknownWriteEnableMergesWriteAndHoldKnowledge) {
   hhds::GraphLibrary lib;
-  auto               io = lib.create_io("enabled");
+  auto io = lib.create_io("enabled");
   for (const auto name : {"clock", "enable"}) {
     io->add_input(name, name == std::string("clock") ? 0 : 1);
     io->set_bits(name, 1);
@@ -622,7 +614,7 @@ TEST(LecState, UnknownWriteEnableMergesWriteAndHoldKnowledge) {
   io->add_output("out", 2);
   io->set_bits("out", 4);
   io->set_unsign("out", true);
-  auto g    = io->create_graph();
+  auto g = io->create_graph();
   auto flop = graph_util::create_typed_node(*g, Ntype_op::Flop);
   flop.set_name("state");
   auto q = flop.create_driver_pin(0);
@@ -632,10 +624,10 @@ TEST(LecState, UnknownWriteEnableMergesWriteAndHoldKnowledge) {
   g->get_input_pin("enable").connect_sink(graph_util::setup_sink_by_name(flop, "enable"));
   graph_util::create_const(*g, *Dlop::from_binary("1010", true)).connect_sink(graph_util::setup_sink_by_name(flop, "din"));
   cvc5::TermManager tm;
-  cvc5::Solver      solver(tm);
+  cvc5::Solver solver(tm);
   for (int enable : {0, 1}) {
     lec::Io_name_map<lec::Val> inputs;
-    inputs["state"]  = {tm.mkBitVector(4, 8), 4, false, tm.mkBitVector(4, 1)};
+    inputs["state"] = {tm.mkBitVector(4, 8), 4, false, tm.mkBitVector(4, 1)};
     inputs["enable"] = {tm.mkBitVector(1, enable), 1, false, tm.mkBitVector(1, 1)};
     lec::Encoder encoder(tm);
     encoder.set_x_dontcare(true);
@@ -651,13 +643,13 @@ TEST(LecState, ConstantResetIsAnAssertedOrDisabledPredicate) {
   for (bool reset : {false, true}) {
     for (bool negative : {false, true}) {
       hhds::GraphLibrary lib;
-      auto               io = lib.create_io("constant_reset");
+      auto io = lib.create_io("constant_reset");
       io->add_input("clock", 0);
       io->set_bits("clock", 1);
       io->add_output("out", 1);
       io->set_bits("out", 4);
       auto graph = io->create_graph();
-      auto flop  = graph_util::create_typed_node(*graph, Ntype_op::Flop);
+      auto flop = graph_util::create_typed_node(*graph, Ntype_op::Flop);
       flop.set_name("state");
       auto q = flop.create_driver_pin(0);
       graph_util::set_ubits(q, 4);
@@ -671,12 +663,12 @@ TEST(LecState, ConstantResetIsAnAssertedOrDisabledPredicate) {
       }) {
         graph_util::create_const(*graph, *Dlop::create_integer(value)).connect_sink(graph_util::setup_sink_by_name(flop, name));
       }
-      cvc5::TermManager          tm;
-      cvc5::Solver               solver(tm);
+      cvc5::TermManager tm;
+      cvc5::Solver solver(tm);
       lec::Io_name_map<lec::Val> inputs;
       inputs["state"] = {tm.mkBitVector(4, 7), 4, false};
       lec::Encoder encoder(tm);
-      auto         encoded = encoder.encode(graph.get(), &inputs);
+      auto encoded = encoder.encode(graph.get(), &inputs);
       ASSERT_TRUE(encoded.ok) << encoded.error;
       EXPECT_EQ(solver.simplify(encoded.outputs.at("\x01nxt:state").term), tm.mkBitVector(4, reset ? 10 : 3));
     }
@@ -686,7 +678,7 @@ TEST(LecState, ConstantResetIsAnAssertedOrDisabledPredicate) {
 TEST(LecState, PowerOnInitialIsPerDesignWithOrWithoutOtherReset) {
   for (bool other_reset : {false, true}) {
     hhds::GraphLibrary lib;
-    auto               build = [&](const std::string& name, const char* initial) {
+    auto build = [&](const std::string& name, const char* initial) {
       auto io = lib.create_io(name);
       io->add_input("clock", 0);
       io->set_bits("clock", 1);
@@ -707,17 +699,16 @@ TEST(LecState, PowerOnInitialIsPerDesignWithOrWithoutOtherReset) {
       q.connect_sink(graph_util::setup_sink_by_name(f, "din"));
       q.connect_sink(g->get_output_pin("out"));
       g->get_input_pin("clock").connect_sink(graph_util::setup_sink_by_name(f, "clock_pin"));
-      graph_util::create_const(*g, *Dlop::from_binary(initial, /*unsigned_result=*/true))
-          .connect_sink(graph_util::setup_sink_by_name(f, "initial"));
+      graph_util::create_const(*g, *Dlop::from_binary(initial, /*unsigned_result=*/true)).connect_sink(graph_util::setup_sink_by_name(f, "initial"));
       return g;
     };
-    auto             ref  = build("ref", "10?1");
-    auto             same = build("same", "1011");
-    auto             bad  = build("bad", "0011");
+    auto ref = build("ref", "10?1");
+    auto same = build("same", "1011");
+    auto bad = build("bad", "0011");
     lec::Lec_options opts;
-    opts.engine      = "bmc";
-    opts.phase       = "after_reset";
-    opts.gold_x      = "ignore";
+    opts.engine = "bmc";
+    opts.phase = "after_reset";
+    opts.gold_x = "ignore";
     auto good_result = lec::prove_equal(ref.get(), same.get(), opts);
     EXPECT_EQ(good_result.verdict, Verdict::Proven) << good_result.detail;
     auto bad_result = lec::prove_equal(ref.get(), bad.get(), opts);
@@ -727,8 +718,8 @@ TEST(LecState, PowerOnInitialIsPerDesignWithOrWithoutOtherReset) {
 
 TEST(CombEquiv, AndCommutativeProven) {
   hhds::GraphLibrary lib;
-  auto               ref  = build_binop(lib, "ref", Ntype_op::And, 4, false);
-  auto               impl = build_binop(lib, "impl", Ntype_op::And, 4, true);  // b & a
+  auto ref = build_binop(lib, "ref", Ntype_op::And, 4, false);
+  auto impl = build_binop(lib, "impl", Ntype_op::And, 4, true);  // b & a
 
   auto r = lec::prove_equal(ref.get(), impl.get());
   EXPECT_EQ(r.verdict, Verdict::Proven) << r.detail;
@@ -736,8 +727,8 @@ TEST(CombEquiv, AndCommutativeProven) {
 
 TEST(CombEquiv, AndVsOrRefuted) {
   hhds::GraphLibrary lib;
-  auto               ref  = build_binop(lib, "ref", Ntype_op::And, 4);
-  auto               impl = build_binop(lib, "impl", Ntype_op::Or, 4);
+  auto ref = build_binop(lib, "ref", Ntype_op::And, 4);
+  auto impl = build_binop(lib, "impl", Ntype_op::Or, 4);
 
   auto r = lec::prove_equal(ref.get(), impl.get());
   EXPECT_EQ(r.verdict, Verdict::Refuted) << r.detail;
@@ -745,8 +736,8 @@ TEST(CombEquiv, AndVsOrRefuted) {
 
 TEST(CombEquiv, SumCommutativeProven) {
   hhds::GraphLibrary lib;
-  auto               ref  = build_binop(lib, "ref", Ntype_op::Sum, 4, false);
-  auto               impl = build_binop(lib, "impl", Ntype_op::Sum, 4, true);  // b + a
+  auto ref = build_binop(lib, "ref", Ntype_op::Sum, 4, false);
+  auto impl = build_binop(lib, "impl", Ntype_op::Sum, 4, true);  // b + a
 
   auto r = lec::prove_equal(ref.get(), impl.get());
   EXPECT_EQ(r.verdict, Verdict::Proven) << r.detail;
@@ -754,8 +745,8 @@ TEST(CombEquiv, SumCommutativeProven) {
 
 TEST(CombEquiv, AddConstEqualProven) {
   hhds::GraphLibrary lib;
-  auto               ref  = build_add_const(lib, "ref", 1, 4);
-  auto               impl = build_add_const(lib, "impl", 1, 4);
+  auto ref = build_add_const(lib, "ref", 1, 4);
+  auto impl = build_add_const(lib, "impl", 1, 4);
 
   auto r = lec::prove_equal(ref.get(), impl.get());
   EXPECT_EQ(r.verdict, Verdict::Proven) << r.detail;
@@ -763,8 +754,8 @@ TEST(CombEquiv, AddConstEqualProven) {
 
 TEST(CombEquiv, AddConstOffByOneRefuted) {
   hhds::GraphLibrary lib;
-  auto               ref  = build_add_const(lib, "ref", 1, 4);
-  auto               impl = build_add_const(lib, "impl", 2, 4);  // off by one
+  auto ref = build_add_const(lib, "ref", 1, 4);
+  auto impl = build_add_const(lib, "impl", 2, 4);  // off by one
 
   auto r = lec::prove_equal(ref.get(), impl.get());
   EXPECT_EQ(r.verdict, Verdict::Refuted) << r.detail;
@@ -772,8 +763,8 @@ TEST(CombEquiv, AddConstOffByOneRefuted) {
 
 TEST(CombEquiv, ConcatTruncatesOverwideLaneToDeclaredWindow) {
   hhds::GraphLibrary lib;
-  auto               ref  = build_overwide_concat(lib, "ref", false);
-  auto               impl = build_overwide_concat(lib, "impl", true);
+  auto ref = build_overwide_concat(lib, "ref", false);
+  auto impl = build_overwide_concat(lib, "impl", true);
 
   auto r = lec::prove_equal(ref.get(), impl.get());
   EXPECT_EQ(r.verdict, Verdict::Proven) << r.detail;
@@ -781,18 +772,18 @@ TEST(CombEquiv, ConcatTruncatesOverwideLaneToDeclaredWindow) {
 
 TEST(CombEquiv, EngineBmcRefutes) {
   hhds::GraphLibrary lib;
-  auto               ref  = build_binop(lib, "ref", Ntype_op::And, 4);
-  auto               impl = build_binop(lib, "impl", Ntype_op::Or, 4);
+  auto ref = build_binop(lib, "ref", Ntype_op::And, 4);
+  auto impl = build_binop(lib, "impl", Ntype_op::Or, 4);
 
   lec::Lec_options o;
   o.engine = "bmc";
-  auto r   = lec::prove_equal(ref.get(), impl.get(), o);
+  auto r = lec::prove_equal(ref.get(), impl.get(), o);
   EXPECT_EQ(r.verdict, Verdict::Refuted) << r.detail;
 }
 
 TEST(CombEquiv, NativeActivationLoopMatchesPrivatePhysicalRealization) {
   hhds::GraphLibrary compact_lib;
-  auto               compact = build_active_loop(compact_lib);
+  auto compact = build_active_loop(compact_lib);
 
   hhds::GraphLibrary physical_lib;
   ASSERT_TRUE(physical_lib.copy_from(compact_lib, "active_body"));
@@ -802,7 +793,7 @@ TEST(CombEquiv, NativeActivationLoopMatchesPrivatePhysicalRealization) {
 
   lec::Lec_options options;
   options.engine = "ind";
-  auto result    = lec::prove_equal(compact.get(), physical.get(), options);
+  auto result = lec::prove_equal(compact.get(), physical.get(), options);
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
 }
 
@@ -810,20 +801,18 @@ TEST(CombEquiv, ProvenBodyAndMatchedDescriptorUseCompactLoopCertificate) {
   constexpr uint64_t kPastMaterializationCap = (1u << 20) + 1;
   hhds::GraphLibrary ref_lib;
   hhds::GraphLibrary impl_lib;
-  auto               ref  = build_active_loop(ref_lib, kPastMaterializationCap);
-  auto               impl = build_active_loop(impl_lib, kPastMaterializationCap);
+  auto ref = build_active_loop(ref_lib, kPastMaterializationCap);
+  auto impl = build_active_loop(impl_lib, kPastMaterializationCap);
 
   lec::Lec_options body_options;
   body_options.engine = "ind";
-  auto body_result    = lec::prove_equal(ref_lib.find_io("active_body")->get_graph().get(),
-                                      impl_lib.find_io("active_body")->get_graph().get(),
-                                      body_options);
+  auto body_result = lec::prove_equal(ref_lib.find_io("active_body")->get_graph().get(), impl_lib.find_io("active_body")->get_graph().get(), body_options);
   ASSERT_EQ(body_result.verdict, Verdict::Proven) << body_result.detail;
 
   lec::Lec_options top_options;
-  top_options.engine   = "ind";
+  top_options.engine = "ind";
   top_options.collapse = {"active_body"};  // the discharged body theorem
-  auto result          = lec::prove_equal(ref.get(), impl.get(), top_options);
+  auto result = lec::prove_equal(ref.get(), impl.get(), top_options);
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
   EXPECT_NE(result.detail.find("loop certificate: 1 matched compact recurrence"), std::string::npos) << result.detail;
   ASSERT_EQ(result.loop_certificates.size(), 1);
@@ -834,13 +823,13 @@ TEST(CombEquiv, ProvenBodyAndMatchedDescriptorUseCompactLoopCertificate) {
 TEST(CombEquiv, IndexedCarryLoopCertificateOmitsNoDescriptorObligation) {
   hhds::GraphLibrary ref_lib;
   hhds::GraphLibrary impl_lib;
-  auto               ref  = build_indexed_carry_loop(ref_lib, 0, 4);
-  auto               impl = build_indexed_carry_loop(impl_lib, 0, 4);
+  auto ref = build_indexed_carry_loop(ref_lib, 0, 4);
+  auto impl = build_indexed_carry_loop(impl_lib, 0, 4);
 
   lec::Lec_options options;
-  options.engine   = "ind";
+  options.engine = "ind";
   options.collapse = {"indexed_body"};
-  auto result      = lec::prove_equal(ref.get(), impl.get(), options);
+  auto result = lec::prove_equal(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
   EXPECT_NE(result.detail.find("loop certificate: 1 matched compact recurrence"), std::string::npos) << result.detail;
   ASSERT_EQ(result.loop_certificates.size(), 1);
@@ -852,10 +841,10 @@ TEST(CombEquiv, NestedLoopCertificatesSurviveUnresolvedParents) {
   for (bool outer_loop : {false, true}) {
     SCOPED_TRACE(outer_loop);
     hhds::GraphLibrary ref_lib, impl_lib;
-    auto               ref_child  = build_active_loop(ref_lib, count);
-    auto               impl_child = build_active_loop(impl_lib, count);
-    lec::Lec_options   options;
-    options.engine   = "ind";
+    auto ref_child = build_active_loop(ref_lib, count);
+    auto impl_child = build_active_loop(impl_lib, count);
+    lec::Lec_options options;
+    options.engine = "ind";
     options.collapse = {"active_body"};
     auto child_proof = lec::prove_equal(ref_child.get(), impl_child.get(), options);
     ASSERT_EQ(child_proof.verdict, Verdict::Proven) << child_proof.detail;
@@ -869,17 +858,16 @@ TEST(CombEquiv, NestedLoopCertificatesSurviveUnresolvedParents) {
         io->set_unsign(name, true);
       }
       auto graph = io->create_graph();
-      auto node  = graph_util::create_typed_node(*graph, Ntype_op::Sub);
+      auto node = graph_util::create_typed_node(*graph, Ntype_op::Sub);
       if (outer_loop) {
-        node.set_subnode(child->get_io(),
-                         hhds::Subnode_loop{
-                             .first              = 0,
-                             .step               = 1,
-                             .count              = count,
-                             .index_input        = std::nullopt,
-                             .activation_input   = std::nullopt,
-                             .next_active_output = std::nullopt,
-                         });
+        node.set_subnode(child->get_io(), hhds::Subnode_loop{
+                                              .first = 0,
+                                              .step = 1,
+                                              .count = count,
+                                              .index_input = std::nullopt,
+                                              .activation_input = std::nullopt,
+                                              .next_active_output = std::nullopt,
+                                          });
         node.create_driver_pin(2).connect_sink(livehd::graph_util::setup_sink_pid(node, 0));
       } else {
         node.set_subnode(child->get_io());
@@ -891,7 +879,7 @@ TEST(CombEquiv, NestedLoopCertificatesSurviveUnresolvedParents) {
       result.connect_sink(graph->get_output_pin("result"));
       return graph;
     };
-    auto ref  = wrap(ref_lib, ref_child);
+    auto ref = wrap(ref_lib, ref_child);
     auto impl = wrap(impl_lib, impl_child);
     if (outer_loop) {
       // The outer body theorem was just discharged; even the huge inner
@@ -907,13 +895,13 @@ TEST(CombEquiv, NestedLoopCertificatesSurviveUnresolvedParents) {
 TEST(CombEquiv, IndexedCarryDescriptorMismatchFallsBackAndRefutes) {
   hhds::GraphLibrary ref_lib;
   hhds::GraphLibrary impl_lib;
-  auto               ref  = build_indexed_carry_loop(ref_lib, 0, 4);
-  auto               impl = build_indexed_carry_loop(impl_lib, 1, 4);
+  auto ref = build_indexed_carry_loop(ref_lib, 0, 4);
+  auto impl = build_indexed_carry_loop(impl_lib, 1, 4);
 
   lec::Lec_options options;
-  options.engine   = "ind";
+  options.engine = "ind";
   options.collapse = {"indexed_body"};
-  auto result      = lec::prove_equal(ref.get(), impl.get(), options);
+  auto result = lec::prove_equal(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, Verdict::Refuted) << result.detail;
   EXPECT_EQ(result.detail.find("loop certificate:"), std::string::npos) << result.detail;
   EXPECT_TRUE(result.loop_certificates.empty());
@@ -928,13 +916,13 @@ TEST(CombEquiv, LoopCarryInIsTruncatedToItsDeclaredPortWidth) {
   hhds::GraphLibrary wide_lib;
   hhds::GraphLibrary widthless_lib;
   hhds::GraphLibrary scalar_lib;
-  auto               wide      = build_indexed_carry_loop(wide_lib, 0, 4);
-  auto               widthless = build_indexed_carry_loop(widthless_lib, 0, 4, false, 0);
-  auto               scalar    = build_indexed_carry_loop(scalar_lib, 0, 4, false, 1);
+  auto wide = build_indexed_carry_loop(wide_lib, 0, 4);
+  auto widthless = build_indexed_carry_loop(widthless_lib, 0, 4, false, 0);
+  auto scalar = build_indexed_carry_loop(scalar_lib, 0, 4, false, 1);
 
   lec::Lec_options options;
   options.engine = "ind";
-  auto refuted   = lec::prove_equal(wide.get(), widthless.get(), options);
+  auto refuted = lec::prove_equal(wide.get(), widthless.get(), options);
   EXPECT_EQ(refuted.verdict, Verdict::Refuted) << refuted.detail;
 
   auto proven = lec::prove_equal(scalar.get(), widthless.get(), options);
@@ -949,13 +937,13 @@ TEST(CombEquiv, PlainSubInputIsTruncatedToItsDeclaredPortWidth) {
   hhds::GraphLibrary wide_lib;
   hhds::GraphLibrary widthless_lib;
   hhds::GraphLibrary scalar_lib;
-  auto               wide      = build_port_fit_top(wide_lib, 8);
-  auto               widthless = build_port_fit_top(widthless_lib, 0);
-  auto               scalar    = build_port_fit_top(scalar_lib, 1);
+  auto wide = build_port_fit_top(wide_lib, 8);
+  auto widthless = build_port_fit_top(widthless_lib, 0);
+  auto scalar = build_port_fit_top(scalar_lib, 1);
 
   lec::Lec_options options;
   options.engine = "ind";
-  auto refuted   = lec::prove_equal(wide.get(), widthless.get(), options);
+  auto refuted = lec::prove_equal(wide.get(), widthless.get(), options);
   EXPECT_EQ(refuted.verdict, Verdict::Refuted) << refuted.detail;
 
   auto proven = lec::prove_equal(scalar.get(), widthless.get(), options);
@@ -969,13 +957,13 @@ TEST(CombEquiv, SubPortSignIsReinterpretedAtTheBoundary) {
   hhds::GraphLibrary masked_lib;
   hhds::GraphLibrary to_unsigned_lib;
   hhds::GraphLibrary to_signed_lib;
-  auto               masked      = build_port_fit_top(masked_lib, -8, true, false);
-  auto               to_unsigned = build_port_fit_top(to_unsigned_lib, 8, true, false);
-  auto               to_signed   = build_port_fit_top(to_signed_lib, 8, false, true);
+  auto masked = build_port_fit_top(masked_lib, -8, true, false);
+  auto to_unsigned = build_port_fit_top(to_unsigned_lib, 8, true, false);
+  auto to_signed = build_port_fit_top(to_signed_lib, 8, false, true);
 
   lec::Lec_options options;
   options.engine = "ind";
-  auto proven    = lec::prove_equal(masked.get(), to_unsigned.get(), options);
+  auto proven = lec::prove_equal(masked.get(), to_unsigned.get(), options);
   EXPECT_EQ(proven.verdict, Verdict::Proven) << proven.detail;
 
   auto refuted = lec::prove_equal(masked.get(), to_signed.get(), options);
@@ -987,14 +975,14 @@ TEST(CombEquiv, SubPortSignIsReinterpretedAtTheBoundary) {
 TEST(CombEquiv, SignedPortFitKeepsItsWholeWidth) {
   hhds::GraphLibrary ref_lib;
   hhds::GraphLibrary to_signed_lib;
-  auto               ref_io = ref_lib.create_io("port_fit_top");
+  auto ref_io = ref_lib.create_io("port_fit_top");
   ref_io->add_input("x", 0);
   ref_io->set_bits("x", 8);
   ref_io->set_unsign("x", true);
   ref_io->add_output("result", 1);
   ref_io->set_bits("result", 17);
   ref_io->set_unsign("result", true);
-  auto ref  = ref_io->create_graph();
+  auto ref = ref_io->create_graph();
   auto sext = graph_util::create_typed_node(*ref, Ntype_op::Sext);
   ref->get_input_pin("x").connect_sink(graph_util::setup_sink_pid(sext, 0));
   graph_util::create_const(*ref, *Dlop::create_integer(8)).connect_sink(graph_util::setup_sink_pid(sext, 1));
@@ -1004,7 +992,7 @@ TEST(CombEquiv, SignedPortFitKeepsItsWholeWidth) {
 
   lec::Lec_options options;
   options.engine = "ind";
-  auto proven    = lec::prove_equal(ref.get(), to_signed.get(), options);
+  auto proven = lec::prove_equal(ref.get(), to_signed.get(), options);
   EXPECT_EQ(proven.verdict, Verdict::Proven) << proven.detail;
 }
 
@@ -1021,12 +1009,12 @@ TEST(CombEquiv, AbsentHierarchyInlineKeepsTheSubPortFit) {
            std::pair{1,  Verdict::Proven}
   }) {
     SCOPED_TRACE(keep);
-    hhds::GraphLibrary                              ref_lib;
-    hhds::GraphLibrary                              impl_lib;
-    auto                                            ref  = build_port_fit_top(ref_lib, -keep);
-    auto                                            impl = build_port_fit_top(impl_lib, 0);
+    hhds::GraphLibrary ref_lib;
+    hhds::GraphLibrary impl_lib;
+    auto ref = build_port_fit_top(ref_lib, -keep);
+    auto impl = build_port_fit_top(impl_lib, 0);
     const std::vector<std::shared_ptr<hhds::Graph>> ref_graphs{ref};
-    std::vector<std::shared_ptr<hhds::Graph>>       impl_graphs;
+    std::vector<std::shared_ptr<hhds::Graph>> impl_graphs;
     for (const auto& g : impl->definitions().graphs()) {
       impl_graphs.push_back(g);
     }
@@ -1034,7 +1022,7 @@ TEST(CombEquiv, AbsentHierarchyInlineKeepsTheSubPortFit) {
 
     lec::Lec_options options;
     options.engine = "ind";
-    auto result    = lec::prove_equal(ref.get(), impl.get(), options);
+    auto result = lec::prove_equal(ref.get(), impl.get(), options);
     EXPECT_EQ(result.verdict, expect) << result.detail;
   }
 }
@@ -1047,10 +1035,9 @@ namespace {
 // such an instance, bit-level arcs being acyclic -- and the absent-def splice
 // turns it into a packed-slice loop INSIDE the host. With lo == 0 it is a real
 // loop (high = high ^ 1).
-std::pair<std::shared_ptr<hhds::Graph>, std::shared_ptr<hhds::Graph>> build_spliced_packed_loop(hhds::GraphLibrary& ref_lib,
-                                                                                                hhds::GraphLibrary& impl_lib,
-                                                                                                int                 lo) {
-  namespace gu  = graph_util;
+std::pair<std::shared_ptr<hhds::Graph>, std::shared_ptr<hhds::Graph>> build_spliced_packed_loop(hhds::GraphLibrary& ref_lib, hhds::GraphLibrary& impl_lib,
+                                                                                                int lo) {
+  namespace gu = graph_util;
   auto make_top = [](hhds::GraphLibrary& lib) {
     auto io = lib.create_io("spliced_top");
     io->add_input("b", 0);
@@ -1075,7 +1062,7 @@ std::pair<std::shared_ptr<hhds::Graph>, std::shared_ptr<hhds::Graph>> build_spli
     return cat;
   };
 
-  auto ref  = make_top(ref_lib);
+  auto ref = make_top(ref_lib);
   auto flip = gu::create_typed_node(*ref, Ntype_op::Xor, 2);
   ref->get_input_pin("b").connect_sink(gu::setup_sink_pid(flip, 0));
   gu::create_const(*ref, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(flip, 0));
@@ -1098,13 +1085,13 @@ std::pair<std::shared_ptr<hhds::Graph>, std::shared_ptr<hhds::Graph>> build_spli
   mix.create_driver_pin(0).connect_sink(mixer->get_output_pin("y"));
 
   auto impl = make_top(impl_lib);
-  auto sub  = gu::create_typed_node(*impl, Ntype_op::Sub);
+  auto sub = gu::create_typed_node(*impl, Ntype_op::Sub);
   sub.set_name("u");
   sub.set_subnode(mio);
   auto y = sub.create_driver_pin(1);
   gu::set_ubits(y, 4);
   auto slice = gu::create_get_mask(*impl, y, lo, lo + 2);
-  auto high  = slice.create_driver_pin(0);
+  auto high = slice.create_driver_pin(0);
   gu::set_ubits(high, 2);
   auto cat = concat_into(*impl, impl->get_input_pin("b"), high);
   cat.create_driver_pin(0).connect_sink(gu::setup_sink_pid(sub, 0));
@@ -1131,7 +1118,7 @@ TEST(CombEquiv, AbsentHierarchyInlineRepairsAPackedSliceLoop) {
 
     lec::Lec_options options;
     options.engine = "ind";
-    auto result    = lec::prove_equal(ref.get(), impl.get(), options);
+    auto result = lec::prove_equal(ref.get(), impl.get(), options);
     if (lo == 2) {
       EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
     } else {
@@ -1154,9 +1141,9 @@ TEST(CombEquiv, InstanceOutputNetStepIsKeptByBothBoundaryViews) {
       hhds::GraphLibrary ref_lib;
       hhds::GraphLibrary wrong_lib;
       hhds::GraphLibrary impl_lib;
-      auto               ref   = build_net_fit_ref(ref_lib, net_signed);
-      auto               wrong = build_net_fit_ref(wrong_lib, !net_signed);
-      auto               impl  = build_net_fit_top(impl_lib, net_signed);
+      auto ref = build_net_fit_ref(ref_lib, net_signed);
+      auto wrong = build_net_fit_ref(wrong_lib, !net_signed);
+      auto impl = build_net_fit_top(impl_lib, net_signed);
       if (inline_first) {
         std::vector<std::shared_ptr<hhds::Graph>> impl_graphs;
         for (const auto& g : impl->definitions().graphs()) {
@@ -1167,7 +1154,7 @@ TEST(CombEquiv, InstanceOutputNetStepIsKeptByBothBoundaryViews) {
 
       lec::Lec_options options;
       options.engine = "ind";
-      auto proven    = lec::prove_equal(ref.get(), impl.get(), options);
+      auto proven = lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(proven.verdict, Verdict::Proven) << proven.detail;
       auto refuted = lec::prove_equal(wrong.get(), impl.get(), options);
       EXPECT_EQ(refuted.verdict, Verdict::Refuted) << refuted.detail;
@@ -1201,7 +1188,7 @@ TEST(WorkerFrame, RoundTripsAnyPayload) {
 TEST(WorkerFrame, TruncationIsNotAResult) {
   const std::string payload(4096, '\x7f');  // > PIPE_BUF: a real short-write shape
   const std::string framed = livehd::lec::frame_blob(payload);
-  std::string_view  got;
+  std::string_view got;
   // Every proper prefix must be rejected: a header cut mid-length, a header with
   // no payload, and a payload cut at any point (including one byte short).
   for (size_t n = 0; n < framed.size(); ++n) {
@@ -1221,7 +1208,7 @@ TEST(LecState, CpropMuxSharingPreservesTransition) {
   for (bool decoded : {false, true}) {
     for (bool signed_data : {false, true}) {
       hhds::GraphLibrary ref_lib;
-      auto               io = ref_lib.create_io("mux_sharing");
+      auto io = ref_lib.create_io("mux_sharing");
       for (int i = 0; i < 6; ++i) {
         auto name = "c" + std::to_string(i);
         io->add_input(name, i);
@@ -1243,9 +1230,9 @@ TEST(LecState, CpropMuxSharingPreservesTransition) {
       io->add_output("out", 12);
       io->set_bits("out", 16);
       io->set_unsign("out", !signed_data);
-      auto ref      = io->create_graph();
+      auto ref = io->create_graph();
       auto constant = [&](int64_t k) { return gu::create_const(*ref, *Dlop::create_integer(k)); };
-      auto make     = [&](Ntype_op op) {
+      auto make = [&](Ntype_op op) {
         auto node = gu::create_typed_node(*ref, op, 16);
         if (signed_data) {
           gu::set_sbits(node.create_driver_pin(0), 16);
@@ -1303,11 +1290,11 @@ TEST(LecState, CpropMuxSharingPreservesTransition) {
       }
       EXPECT_EQ(muxes, 0);
       lec::Lec_options options;
-      options.engine  = "ind";
-      options.cones   = "false";
-      options.phase   = "free_toreset";
+      options.engine = "ind";
+      options.cones = "false";
+      options.phase = "free_toreset";
       options.work_budget = 20;
-      auto result     = lec::prove_equal(ref.get(), impl.get(), options);
+      auto result = lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail << " decoded=" << decoded << " signed=" << signed_data;
     }
   }
@@ -1318,7 +1305,7 @@ TEST(LecState, CpropMuxSharingPreservesTransition) {
 // unknown -- and a window that is not [0, W) is what makes that positional.
 TEST(CombEquiv, WindowInsertionPreservesAndClearsPositionalUnknowns) {
   hhds::GraphLibrary lib;
-  auto               io = lib.create_io("window_mask");
+  auto io = lib.create_io("window_mask");
   io->add_output("partial", 0);
   io->add_output("complete", 1);
   io->add_output("negative", 2);
@@ -1326,7 +1313,7 @@ TEST(CombEquiv, WindowInsertionPreservesAndClearsPositionalUnknowns) {
     io->set_bits(name, 8);
     io->set_unsign(name, true);
   }
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto insert = [&](hhds::Pin_class base, int lo, int hi, const char* value) {
     auto node = graph_util::create_typed_node(*g, Ntype_op::Set_mask);
     base.connect_sink(graph_util::setup_sink_by_name(node, "a"));
@@ -1338,17 +1325,17 @@ TEST(CombEquiv, WindowInsertionPreservesAndClearsPositionalUnknowns) {
   };
   const auto all_unknown = [&] { return graph_util::create_const(*g, *Dlop::from_binary("????????", true)); };
   // bits [2,6) <- 1,?,0,1 (LSB-first), so bits 0,1,6,7 and bit 3 stay unknown.
-  auto       partial     = insert(all_unknown(), 2, 6, "10?1");
+  auto partial = insert(all_unknown(), 2, 6, "10?1");
   // Three more windows cover every remaining unknown bit, bit 3 included.
-  auto       complete    = insert(insert(insert(partial, 0, 2, "01"), 6, 8, "10"), 3, 4, "1");
+  auto complete = insert(insert(insert(partial, 0, 2, "01"), 6, 8, "10"), 3, 4, "1");
   // The -1 spelling is "replace the whole value": nothing of the base survives.
-  auto       negative    = insert(all_unknown(), 0, 8, "1011011");
+  auto negative = insert(all_unknown(), 0, 8, "1011011");
   partial.connect_sink(g->get_output_pin("partial"));
   complete.connect_sink(g->get_output_pin("complete"));
   negative.connect_sink(g->get_output_pin("negative"));
   cvc5::TermManager tm;
-  cvc5::Solver      solver(tm);
-  lec::Encoder      encoder(tm);
+  cvc5::Solver solver(tm);
+  lec::Encoder encoder(tm);
   encoder.set_x_dontcare(true);
   auto encoded = encoder.encode(g.get());
   ASSERT_TRUE(encoded.ok) << encoded.error;
@@ -1369,7 +1356,7 @@ TEST(CombEquiv, WindowInsertionPreservesAndClearsPositionalUnknowns) {
 namespace {
 
 struct Transparent_design {
-  hhds::GraphLibrary                        lib;
+  hhds::GraphLibrary lib;
   std::vector<std::shared_ptr<hhds::Graph>> graphs;
 
   std::shared_ptr<hhds::Graph> empty() {
@@ -1387,7 +1374,7 @@ struct Transparent_design {
   }
 
   std::shared_ptr<hhds::Graph> state(const std::string& name, bool wrong = false) {
-    auto g    = empty();
+    auto g = empty();
     auto flop = graph_util::create_typed_node(*g, Ntype_op::Flop);
     flop.set_name(name);
     auto d = g->get_input_pin("d");
@@ -1475,8 +1462,8 @@ void inline_all(hhds::Graph* g) {
 
 TEST(LecNames, TransparentVirtualPhysicalAndInlineNamesAgree) {
   Transparent_design d;
-  auto               flat = d.state("foo.bar.q");
-  auto               hier = d.hierarchy();
+  auto flat = d.state("foo.bar.q");
+  auto hier = d.hierarchy();
   EXPECT_EQ(logical_state_names(hier.get()), logical_state_names(flat.get()));
   auto materialized = livehd::partition::flatten_hierarchy(hier.get(), &d.lib, "materialized");
   ASSERT_NE(materialized, nullptr);
@@ -1486,8 +1473,8 @@ TEST(LecNames, TransparentVirtualPhysicalAndInlineNamesAgree) {
   so.matching_names = true;
   EXPECT_TRUE(semdiff::structural_identical(flat.get(), materialized.get(), so));
   lec::Lec_options lo;
-  lo.engine          = "ind";
-  lo.work_budget     = 2;
+  lo.engine = "ind";
+  lo.work_budget = 2;
   auto virtual_proof = lec::prove_equal(flat.get(), hier.get(), lo);
   EXPECT_EQ(virtual_proof.verdict, Verdict::Proven) << virtual_proof.detail;
   // Inline the outer call first: a subsequently inlined wrapper carries the
@@ -1504,9 +1491,9 @@ TEST(LecNames, TransparentVirtualPhysicalAndInlineNamesAgree) {
 // flatten/inline must agree rather than spell a `sub_<nid>` level.
 TEST(LecNames, AnonymousInstanceIsTransparentWhenMaterialized) {
   Transparent_design d;
-  auto               mid = d.wrap(d.state("q"), "");
-  auto               top = d.wrap(mid, "foo");
-  auto               m   = livehd::partition::flatten_hierarchy(top.get(), &d.lib, "materialized");
+  auto mid = d.wrap(d.state("q"), "");
+  auto top = d.wrap(mid, "foo");
+  auto m = livehd::partition::flatten_hierarchy(top.get(), &d.lib, "materialized");
   ASSERT_NE(m, nullptr);
   EXPECT_EQ(raw_flop_names(m.get()), (std::set<std::string>{"foo.q"}));
   // Deep inline walks children first (graph/inline_sub.hpp): dissolving the
@@ -1518,11 +1505,11 @@ TEST(LecNames, AnonymousInstanceIsTransparentWhenMaterialized) {
 
 TEST(LecNames, TransparentChangedTransitionDoesNotMatch) {
   Transparent_design d;
-  auto               ref = d.state("foo.bar.q");
-  auto               bad = d.hierarchy(true);
-  lec::Lec_options   lo;
-  lo.engine  = "bmc";
-  lo.bound   = 2;
+  auto ref = d.state("foo.bar.q");
+  auto bad = d.hierarchy(true);
+  lec::Lec_options lo;
+  lo.engine = "bmc";
+  lo.bound = 2;
   lo.work_budget = 2;
   auto proof = lec::prove_equal(ref.get(), bad.get(), lo);
   EXPECT_EQ(proof.verdict, Verdict::Refuted) << proof.detail;
@@ -1537,9 +1524,9 @@ TEST(LecNames, TransparentChangedTransitionDoesNotMatch) {
 // `q`: the encoder must refuse the ambiguity, never merge the two registers.
 TEST(LecNames, TransparentRepeatedInstancesDoNotMergeState) {
   Transparent_design d;
-  auto               child = d.state("q");
-  auto               top   = d.wrap(child, "left");
-  auto               right = d.instance(top.get(), child, "right");
+  auto child = d.state("q");
+  auto top = d.wrap(child, "left");
+  auto right = d.instance(top.get(), child, "right");
   EXPECT_EQ(logical_state_names(top.get()), (std::set<std::string>{"left.q", "right.q"}));
   for (auto n : top->body().nodes()) {
     if (graph_util::type_op_of(n) == Ntype_op::Sub) {
@@ -1547,7 +1534,7 @@ TEST(LecNames, TransparentRepeatedInstancesDoNotMergeState) {
     }
   }
   lec::Lec_options lo;
-  lo.engine  = "ind";
+  lo.engine = "ind";
   auto proof = lec::prove_equal(top.get(), top.get(), lo);
   EXPECT_EQ(proof.verdict, Verdict::Undecided) << proof.detail;
   EXPECT_NE(proof.detail.find("ambiguous logical state name"), std::string::npos);
@@ -1594,17 +1581,17 @@ TEST(LecBudget, DelayedInductionRacerDoesNotChangeTheAnswer) {
         stall.emplace();
       }
       Transparent_design d;
-      auto               ref  = d.state("q");
-      auto               impl = d.state("q", wrong);
-      lec::Lec_options   options;
-      options.engine      = "auto";
+      auto ref = d.state("q");
+      auto impl = d.state("q", wrong);
+      lec::Lec_options options;
+      options.engine = "auto";
       options.work_budget = 2;
-      options.min_work    = 1;
-      options.bound       = 2;
+      options.min_work = 1;
+      options.bound = 2;
       options._preferred_engine = "ind";
       return lec::prove_equal_isolated(ref.get(), impl.get(), options);
     };
-    const auto plain   = run(false);
+    const auto plain = run(false);
     const auto delayed = run(true);
     EXPECT_EQ(plain.verdict, delayed.verdict) << plain.detail << " | " << delayed.detail;
     EXPECT_EQ(plain.engine, delayed.engine) << plain.detail << " | " << delayed.detail;
@@ -1617,13 +1604,13 @@ TEST(LecBudget, DelayedInductionRacerDoesNotChangeTheAnswer) {
 
 TEST(LecBudget, FastInductionStillProvesUnboundedWithReservedBudget) {
   Transparent_design d;
-  auto               ref  = d.state("q");
-  auto               impl = d.state("q");
-  lec::Lec_options   options;
-  options.engine      = "auto";
+  auto ref = d.state("q");
+  auto impl = d.state("q");
+  lec::Lec_options options;
+  options.engine = "auto";
   options.work_budget = 2;
-  options.min_work    = 1;
-  const auto result   = lec::prove_equal_isolated(ref.get(), impl.get(), options);
+  options.min_work = 1;
+  const auto result = lec::prove_equal_isolated(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
   EXPECT_FALSE(result.bounded) << result.detail;
   EXPECT_EQ(result.engine, "ind") << result.detail;
@@ -1631,8 +1618,8 @@ TEST(LecBudget, FastInductionStillProvesUnboundedWithReservedBudget) {
 
 TEST(LecBudget, UnreachableInductionCounterexampleStillRunsBmc) {
   Transparent_design d;
-  auto               ref  = d.state("q");
-  auto               impl = d.state("q");
+  auto ref = d.state("q");
+  auto impl = d.state("q");
   for (const auto& graph : {ref, impl}) {
     for (auto node : graph->body().nodes()) {
       if (graph_util::type_op_of(node) == Ntype_op::Flop) {
@@ -1648,16 +1635,16 @@ TEST(LecBudget, UnreachableInductionCounterexampleStillRunsBmc) {
   output.del_sink(output.get_driver_pin());
   graph_util::create_const(*impl, *Dlop::create_integer(0)).connect_sink(output);
   lec::Lec_options options;
-  options.engine      = "ind";
+  options.engine = "ind";
   options.work_budget = 2;
-  options.min_work    = 1;
-  options.bound       = 2;
-  const auto step     = lec::prove_equal_isolated(ref.get(), impl.get(), options);
+  options.min_work = 1;
+  options.bound = 2;
+  const auto step = lec::prove_equal_isolated(ref.get(), impl.get(), options);
   EXPECT_NE(step.verdict, Verdict::Proven) << step.detail;
   // A FORCED ind that cannot clear an (unreachable) step counterexample is the
   // options' doing: REFUTED-unchecked (exit 7), never REFUTED-cex.
   EXPECT_EQ(lec::query_outcome(step, /*engine_forced=*/true), lec::Outcome::Refuted_unchecked) << step.detail;
-  options.engine    = "auto";
+  options.engine = "auto";
   const auto result = lec::prove_equal_isolated(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
   EXPECT_TRUE(result.bounded) << result.detail;
@@ -1667,14 +1654,14 @@ TEST(LecBudget, UnreachableInductionCounterexampleStillRunsBmc) {
 TEST(LecBudget, ExhaustedCollapsedInductionShareGoesDirectlyToBmc) {
   Scoped_racer_stall stall;
   Transparent_design d;
-  auto               ref  = d.state("q");
-  auto               impl = d.state("q");
-  lec::Lec_options   options;
-  options.engine                = "auto";
-  options.work_budget           = 2;
-  options.min_work              = 1;
-  options._bmc_reserved_work    = 2;
-  const auto result             = lec::prove_equal_isolated(ref.get(), impl.get(), options);
+  auto ref = d.state("q");
+  auto impl = d.state("q");
+  lec::Lec_options options;
+  options.engine = "auto";
+  options.work_budget = 2;
+  options.min_work = 1;
+  options._bmc_reserved_work = 2;
+  const auto result = lec::prove_equal_isolated(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
   EXPECT_TRUE(result.bounded) << result.detail;
   EXPECT_EQ(result.engine, "bmc") << result.detail;
@@ -1687,24 +1674,16 @@ TEST(LecOutcome, ClassifierNamesMemoryBoundAndNoReason) {
   using lec::Outcome;
   EXPECT_EQ(lec::undecided_outcome(" (out of memory: cvc5 reported MEMOUT, a resource limit; the run is TIMEOUT-memory)", false, false),
             Outcome::Timeout_memory);
-  EXPECT_EQ(lec::undecided_outcome("out of memory in the bmc engine (std::bad_alloc): the memory backstop (RLIMIT_AS) denied", false,
-                                   false),
+  EXPECT_EQ(lec::undecided_outcome("out of memory in the bmc engine (std::bad_alloc): the memory backstop (RLIMIT_AS) denied", false, false),
             Outcome::Timeout_memory);
-  EXPECT_EQ(lec::undecided_outcome("isolated proof worker died: killed by signal 9 (Killed); out of memory: a SIGKILL", false, false),
-            Outcome::Timeout_memory);
-  EXPECT_EQ(lec::undecided_outcome(" (work_budget exhausted (formal.work_budget=5 units): cvc5 reported TIMEOUT, a resource limit)",
-                                   false,
-                                   false),
+  EXPECT_EQ(lec::undecided_outcome("isolated proof worker died: killed by signal 9 (Killed); out of memory: a SIGKILL", false, false), Outcome::Timeout_memory);
+  EXPECT_EQ(lec::undecided_outcome(" (work_budget exhausted (formal.work_budget=5 units): cvc5 reported TIMEOUT, a resource limit)", false, false),
             Outcome::Timeout_budget);
-  EXPECT_EQ(lec::undecided_outcome("never checked: its window/past() needs 29 cycle(s) of history, deeper than formal.bound=4", false,
-                                   false),
+  EXPECT_EQ(lec::undecided_outcome("never checked: its window/past() needs 29 cycle(s) of history, deeper than formal.bound=4", false, false),
             Outcome::Refuted_unchecked);
-  EXPECT_EQ(lec::undecided_outcome(" (cvc5 gave NO reason (UNKNOWN_REASON): this is a bug; please report it)", false, false),
-            Outcome::Refuted_unexplained);
-  EXPECT_EQ(lec::undecided_outcome(" (cvc5 cannot check this functionality: it reported INCOMPLETE)", false, false),
-            Outcome::Refuted_unsupported);
-  EXPECT_EQ(lec::undecided_outcome(" (cvc5 cannot check this functionality: it reported INCOMPLETE)", false, true),
-            Outcome::Refuted_unchecked);
+  EXPECT_EQ(lec::undecided_outcome(" (cvc5 gave NO reason (UNKNOWN_REASON): this is a bug; please report it)", false, false), Outcome::Refuted_unexplained);
+  EXPECT_EQ(lec::undecided_outcome(" (cvc5 cannot check this functionality: it reported INCOMPLETE)", false, false), Outcome::Refuted_unsupported);
+  EXPECT_EQ(lec::undecided_outcome(" (cvc5 cannot check this functionality: it reported INCOMPLETE)", false, true), Outcome::Refuted_unchecked);
 }
 
 // The auto portfolio folds its arms by the DECIDING arm's own cause: a wall
@@ -1713,7 +1692,7 @@ TEST(LecOutcome, ClassifierNamesMemoryBoundAndNoReason) {
 TEST(LecOutcome, PortfolioFoldClassifiesTheDecidingArm) {
   using lec::Outcome;
   lec::Query_result r;
-  r.verdict      = Verdict::Undecided;
+  r.verdict = Verdict::Undecided;
   r.detail
       = "auto: every engine/profile arm was undecided; bmc:internal=TIMEOUT: hit formal.work_budget (shared portfolio "
         "wall deadline); ind:internal=VACUOUS: ; active assumption set is CONTRADICTORY (vacuous proof rejected)";
@@ -1747,8 +1726,7 @@ TEST(LecOutcome, TimeLimitedArmDecidesOverCrashedArm) {
   EXPECT_EQ(lec::deciding_attempt({&timeout, &vacuous}), 1);
   lec::Query_result folded;
   folded.verdict = Verdict::Undecided;
-  folded.detail  = "auto: every engine/profile arm was undecided; bmc:internal=UNEXPLAINED: " + crash.detail
-                  + "; bmc:intblast=TIMEOUT: " + timeout.detail;
+  folded.detail = "auto: every engine/profile arm was undecided; bmc:internal=UNEXPLAINED: " + crash.detail + "; bmc:intblast=TIMEOUT: " + timeout.detail;
   folded.cause_detail = "auto: bmc:intblast: " + timeout.detail;
   EXPECT_EQ(lec::query_outcome(folded, false), Outcome::Timeout_budget);
 }
@@ -1756,8 +1734,8 @@ TEST(LecOutcome, TimeLimitedArmDecidesOverCrashedArm) {
 TEST(LecOutcome, InterfaceVacuousAndBoundedDepth) {
   using lec::Outcome;
   lec::Query_result r;
-  r.verdict        = Verdict::Undecided;
-  r.detail         = "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
+  r.verdict = Verdict::Undecided;
+  r.detail = "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
   r.unmatched_impl = {"extra"};
   EXPECT_EQ(lec::query_outcome(r, false), Outcome::Refuted_interface) << "a one-sided top output";
   r.unmatched_impl = {"nxt:reg"};
@@ -1768,10 +1746,10 @@ TEST(LecOutcome, InterfaceVacuousAndBoundedDepth) {
   EXPECT_EQ(lec::query_outcome(r, false), Outcome::Refuted_vacuous);
 
   lec::Query_result p;
-  p.verdict       = Verdict::Proven;
-  p.bounded       = true;
+  p.verdict = Verdict::Proven;
+  p.bounded = true;
   p.checked_steps = 6;
-  const auto o    = lec::query_outcome(p, false);
+  const auto o = lec::query_outcome(p, false);
   EXPECT_EQ(lec::outcome_word(o, lec::query_outcome_depth(p, o)), "PROVEN-bounded(6)");
   p.bounded = false;
   EXPECT_EQ(lec::query_outcome(p, false), Outcome::Proven_full);
@@ -1786,11 +1764,12 @@ TEST(LecOutcome, InterfaceVacuousAndBoundedDepth) {
 TEST(LecOutcome, OneSidedBoxDivergenceIsACounterexample) {
   using lec::Outcome;
   lec::Query_result r;
-  r.verdict        = Verdict::Undecided;
-  r.engine         = "auto";
-  r.detail         = "auto: every engine/profile arm was undecided; bmc:lazy=UNPAIRED: ...; matched portion DIFFERS (witness "
-                     "below; may be an artifact of the unmatched cut points)";
-  r.witness        = "first divergence at checked step 6/6: y(ref=1 impl=0)";
+  r.verdict = Verdict::Undecided;
+  r.engine = "auto";
+  r.detail
+      = "auto: every engine/profile arm was undecided; bmc:lazy=UNPAIRED: ...; matched portion DIFFERS (witness "
+        "below; may be an artifact of the unmatched cut points)";
+  r.witness = "first divergence at checked step 6/6: y(ref=1 impl=0)";
   r.unmatched_impl = {"bbin:INVx1#o0:A", "bbin:INVx1#o1:A"};
   EXPECT_EQ(lec::query_outcome(r, false), Outcome::Refuted_cex);
   EXPECT_EQ(lec::outcome_info(lec::query_outcome(r, false)).exit_code, lec::kExitCex);
@@ -1807,43 +1786,42 @@ TEST(LecOutcome, OneSidedBoxDivergenceIsACounterexample) {
   r.witness.clear();
   EXPECT_NE(lec::query_outcome(r, false), Outcome::Refuted_cex) << "no trace, no counterexample";
   r.witness = "first divergence at checked step 6/6: y(ref=1 impl=0)";
-  r.detail  = "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
+  r.detail = "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
   EXPECT_NE(lec::query_outcome(r, false), Outcome::Refuted_cex) << "the common outputs agree";
 }
 
 TEST(VerifyOutcome, RowsFoldBySeverity) {
   using lec::Outcome;
   lec::Verify_result v;
-  v.verdict          = Verdict::Proven;
+  v.verdict = Verdict::Proven;
   v.nothing_to_check = true;
   EXPECT_EQ(lec::verify_outcome(v, false), Outcome::Refuted_vacuous);
 
   v.nothing_to_check = false;
-  v.verdict          = Verdict::Undecided;
-  v.reset_hold       = 2;
+  v.verdict = Verdict::Undecided;
+  v.reset_hold = 2;
   lec::Prop_result proven;
-  proven.kind      = "assert";
-  proven.verdict   = Verdict::Proven;
+  proven.kind = "assert";
+  proven.verdict = Verdict::Proven;
   proven.proven_to = 7;
   lec::Prop_result never;
-  never.kind          = "assert";
+  never.kind = "assert";
   never.undecided_why = "never checked: its window/past() needs 29 cycle(s) of history, deeper than formal.bound=4";
   lec::Prop_result timed;
-  timed.kind          = "assert";
-  timed.undecided_at  = 4;
-  timed.undecided_why
-      = "solver gave up at cycle 4 (work_budget exhausted (formal.work_budget=1 units): cvc5 reported TIMEOUT, a resource limit)";
-  v.props             = {proven, timed};
+  timed.kind = "assert";
+  timed.undecided_at = 4;
+  timed.undecided_why = "solver gave up at cycle 4 (work_budget exhausted (formal.work_budget=1 units): cvc5 reported TIMEOUT, a resource limit)";
+  v.props = {proven, timed};
   EXPECT_EQ(lec::verify_outcome(v, false), Outcome::Timeout_budget);
   v.props = {proven, timed, never};
   EXPECT_EQ(lec::verify_outcome(v, false), Outcome::Refuted_unchecked) << "rows fold by severity: unchecked > timeout";
   lec::Prop_result silent;
   silent.kind = "assert";
-  v.props     = {proven, silent};
+  v.props = {proven, silent};
   EXPECT_EQ(lec::verify_outcome(v, false), Outcome::Refuted_unexplained) << "an undecided row with no reason is a bug";
 
   v.verdict = Verdict::Proven;
-  v.props   = {proven};
+  v.props = {proven};
   const auto o = lec::verify_outcome(v, false);
   EXPECT_EQ(lec::outcome_word(o, lec::verify_outcome_depth(v, o)), "PROVEN-bounded(6)");
 }
@@ -1853,11 +1831,11 @@ TEST(VerifyOutcome, RowsFoldBySeverity) {
 // never a silent full proof.
 TEST(VerifyEngine, NoObligationRunIsProvenNothingToCheck) {
   hhds::GraphLibrary lib;
-  auto               g = build_add_const(lib, "noprop", 1, 4);
-  lec::Lec_options   o;
+  auto g = build_add_const(lib, "noprop", 1, 4);
+  lec::Lec_options o;
   o.engine = "bmc";
-  o.bound  = 2;
-  auto r   = lec::prove_properties(g.get(), o);
+  o.bound = 2;
+  auto r = lec::prove_properties(g.get(), o);
   EXPECT_EQ(r.verdict, Verdict::Proven) << r.detail;
   EXPECT_TRUE(r.nothing_to_check) << r.detail;
   EXPECT_FALSE(r.cex_free_box);
@@ -1872,7 +1850,7 @@ TEST(ClockGatePrep, NestedInlineGateLeavesNoUnobservableClockDataCone) {
   for (const bool observable_clock : {false, true}) {
     SCOPED_TRACE(observable_clock);
     hhds::GraphLibrary lib;
-    auto               child_io = lib.create_io("child_gate");
+    auto child_io = lib.create_io("child_gate");
     child_io->add_input("clk", 1);
     child_io->add_input("en", 2);
     child_io->add_input("d", 3);
@@ -1887,7 +1865,7 @@ TEST(ClockGatePrep, NestedInlineGateLeavesNoUnobservableClockDataCone) {
       child_io->set_unsign("clock_data", true);
     }
     auto child = child_io->create_graph();
-    auto low   = gu::create_typed_node(*child, Ntype_op::EQ);
+    auto low = gu::create_typed_node(*child, Ntype_op::EQ);
     child->get_input_pin("clk").connect_sink(gu::setup_sink_pid(low, 0));
     gu::create_const(*child, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_pid(low, 1));
     gu::set_ubits(low.create_driver_pin(0), 1);
@@ -1914,7 +1892,7 @@ TEST(ClockGatePrep, NestedInlineGateLeavesNoUnobservableClockDataCone) {
       ASSERT_TRUE(plan.ok) << plan.error;
       EXPECT_TRUE(plan.multi) << "a clock read as data must keep the latch and its phase schedule";
       cvc5::TermManager tm;
-      lec::Encoder      encoder(tm);
+      lec::Encoder encoder(tm);
       encoder.set_phase_plan(&plan, static_cast<int>(lec::Phase::Rise));
       const auto encoded = encoder.encode(child.get());
       ASSERT_TRUE(encoded.ok) << encoded.error;
@@ -1936,7 +1914,7 @@ TEST(ClockGatePrep, NestedInlineGateLeavesNoUnobservableClockDataCone) {
     top_io->add_output("q", 5);
     top_io->set_bits("q", 1);
     top_io->set_unsign("q", true);
-    auto top   = top_io->create_graph();
+    auto top = top_io->create_graph();
     auto outer = gu::create_typed_node(*top, Ntype_op::Clock_cell);
     top->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(outer, "clk_ref"));
     top->get_input_pin("en0").connect_sink(gu::setup_sink_by_name(outer, "en"));
@@ -1953,7 +1931,7 @@ TEST(ClockGatePrep, NestedInlineGateLeavesNoUnobservableClockDataCone) {
     ASSERT_TRUE(plan.needs_plan());
     ASSERT_FALSE(plan.multi);
     cvc5::TermManager tm;
-    lec::Encoder      encoder(tm);
+    lec::Encoder encoder(tm);
     encoder.set_phase_plan(&plan, -1);
     const auto encoded = encoder.encode(top.get());
     ASSERT_TRUE(encoded.ok) << encoded.error;
@@ -1962,14 +1940,14 @@ TEST(ClockGatePrep, NestedInlineGateLeavesNoUnobservableClockDataCone) {
 
 TEST(LecOutcome, CrashBelowMemoryCapIsNotResourceTimeout) {
   using lec::Outcome;
-  const std::string detail = "isolated proof worker died: killed by signal 11 (Segmentation fault); engine crash "
-                            "(peak RSS 1052 MiB, far below the 580005 MiB memory backstop): a LiveHD bug to report";
+  const std::string detail
+      = "isolated proof worker died: killed by signal 11 (Segmentation fault); engine crash "
+        "(peak RSS 1052 MiB, far below the 580005 MiB memory backstop): a LiveHD bug to report";
   EXPECT_EQ(lec::undecided_outcome(detail, false, false), Outcome::Refuted_unexplained);
   EXPECT_EQ(lec::undecided_outcome("ENGINE CRASH below RLIMIT_AS", false, true), Outcome::Refuted_unexplained);
-  EXPECT_EQ(lec::undecided_outcome("engine crash: out of memory; allocation failed at RLIMIT_AS", false, false),
-            Outcome::Timeout_memory);
+  EXPECT_EQ(lec::undecided_outcome("engine crash: out of memory; allocation failed at RLIMIT_AS", false, false), Outcome::Timeout_memory);
   lec::Query_result result;
   result.verdict = Verdict::Undecided;
-  result.detail  = detail;
+  result.detail = detail;
   EXPECT_EQ(lec::query_outcome(result, false), Outcome::Refuted_unexplained);
 }

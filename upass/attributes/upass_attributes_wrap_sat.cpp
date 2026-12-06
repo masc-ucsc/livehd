@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Category-A LNAST/upass attribute consumption.
 //
@@ -89,16 +89,16 @@ void uPass_attributes::process_func_call() {
   // the fname (`wrap` → `inlN_wrap`), so `current_text()` would never match and
   // the narrowing would be silently skipped — exactly why `wrap`/`sat` in a
   // method/init body folded to the un-narrowed value. (See inliner_func_name_raw_read.)
-  const auto callee  = lm->current_raw_text();
+  const auto callee = lm->current_raw_text();
   const bool is_wrap = callee == "wrap";
-  const bool is_sat  = callee == "sat";
+  const bool is_sat = callee == "sat";
   if (!is_wrap && !is_sat) {
     move_to_parent();
     return;
   }
 
   std::optional<Dlop> value;
-  std::string          type_src;
+  std::string type_src;
   while (move_to_sibling()) {
     if (!is_type(Lnast_ntype::Lnast_ntype_store)) {
       continue;
@@ -174,9 +174,9 @@ void uPass_attributes::record_assign(std::string_view lhs, bool rhs_is_nil) {
   if (runner_st == nullptr) {
     return;
   }
-  const auto root  = Bundle::get_first_level(lhs);
+  const auto root = Bundle::get_first_level(lhs);
   const auto field = Bundle::get_all_but_first_level(lhs);
-  auto       b     = runner_st->get_bundle_for_write(root);
+  auto b = runner_st->get_bundle_for_write(root);
   if (!b) {
     return;
   }
@@ -199,10 +199,7 @@ void uPass_attributes::record_assign(std::string_view lhs, bool rhs_is_nil) {
   // window: the runner's synthesized constructor stores (defaults bind +
   // ref-self write-back) are one logical binding, not user re-binds.
   if (ti->decl == Decl_kind::const_kind && init_construction_depth_ == 0 && uncertain_arm_depth_ == 0 && was_bound) {
-    upass::error(lm->current_span(),
-                 "uPass_attributes: const `{}` rebind (assigned {} times)\n",
-                 lhs,
-                 2);
+    upass::error(lm->current_span(), "uPass_attributes: const `{}` rebind (assigned {} times)\n", lhs, 2);
   }
   if (!was_bound) {
     if (field.empty()) {

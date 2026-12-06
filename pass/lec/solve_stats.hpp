@@ -55,34 +55,34 @@ namespace livehd::lec {
 struct Cvc5_stats {
   // ---- provenance ---------------------------------------------------------
   int32_t solvers = 0;  // cvc5::Solver instances that ran (>1 under hier / portfolio)
-  int64_t checks  = 0;  // checkSat/checkSatAssuming calls; LiveHD counts these itself
+  int64_t checks = 0;   // checkSat/checkSatAssuming calls; LiveHD counts these itself
                         // (cvc5 exposes no such counter under bitblast-internal)
 
   // ---- problem size -------------------------------------------------------
-  int64_t atoms           = 0;  // prop::CnfStream::numAtoms
-  int64_t input_atoms     = 0;  // prop::PropEngine::numInputAtoms
+  int64_t atoms = 0;            // prop::CnfStream::numAtoms
+  int64_t input_atoms = 0;      // prop::PropEngine::numInputAtoms
   int64_t clause_literals = 0;  // sat::clauses_literals  (LITERALS, not clauses --
                                 // there is no clause count under bitblast-internal)
 
   // ---- search effort ------------------------------------------------------
-  int64_t conflicts    = 0;  // sat::conflicts  == number of learned clauses
-  int64_t decisions    = 0;  // sat::decisions
+  int64_t conflicts = 0;     // sat::conflicts  == number of learned clauses
+  int64_t decisions = 0;     // sat::decisions
   int64_t propagations = 0;  // sat::propagations
-  int64_t restarts     = 0;  // sat::starts
+  int64_t restarts = 0;      // sat::starts
 
   // ---- learned-clause bulk ------------------------------------------------
   int64_t learnt_literals = 0;  // sat::learnts_literals (retained after reduction)
-  int64_t tot_literals    = 0;  // sat::tot_literals  (kept after minimization)
-  int64_t max_literals    = 0;  // sat::max_literals  (before minimization)
+  int64_t tot_literals = 0;     // sat::tot_literals  (kept after minimization)
+  int64_t max_literals = 0;     // sat::max_literals  (before minimization)
 
   // ---- theory -------------------------------------------------------------
-  int64_t theory_lemmas    = 0;  // sum of theory::*::lemmas
+  int64_t theory_lemmas = 0;     // sum of theory::*::lemmas
   int64_t theory_conflicts = 0;  // sum of theory::*::conflicts
 
   // ---- cost ---------------------------------------------------------------
-  int64_t resource_units  = 0;  // resource::resourceUnitsUsed (machine-independent)
-  int64_t total_ms        = 0;  // global::totalTime           (cvc5 reports "2209ms")
-  int64_t cnf_ms          = 0;  // prop::CnfStream::cnfConversionTime
+  int64_t resource_units = 0;   // resource::resourceUnitsUsed (machine-independent)
+  int64_t total_ms = 0;         // global::totalTime           (cvc5 reports "2209ms")
+  int64_t cnf_ms = 0;           // prop::CnfStream::cnfConversionTime
   int64_t theory_check_ms = 0;  // sum of theory::*::checkTime
 
   // ---- histograms ---------------------------------------------------------
@@ -93,9 +93,9 @@ struct Cvc5_stats {
   // deep_active distinguishes "plugin registered but never notified" (which really
   // happens: under cvc5's default LAZY bitblast, used whenever the design has a
   // Memory or UF boxes, notifySatClause fires ZERO times) from "plugin off".
-  bool                            deep_active  = false;
-  int64_t                         deep_clauses = 0;  // notifySatClause callbacks
-  std::map<uint64_t, uint64_t>    clause_widths;     // clause arity -> frequency
+  bool deep_active = false;
+  int64_t deep_clauses = 0;                          // notifySatClause callbacks
+  std::map<uint64_t, uint64_t> clause_widths;        // clause arity -> frequency
   std::map<std::string, uint64_t> deep_lemma_kinds;  // notifyTheoryLemma Term kind
 
   [[nodiscard]] bool empty() const { return solvers == 0; }
@@ -130,7 +130,7 @@ class Solve_probe {
 public:
   Solve_probe(cvc5::TermManager& tm, Cvc5_stats* acc);
   ~Solve_probe();
-  Solve_probe(const Solve_probe&)            = delete;
+  Solve_probe(const Solve_probe&) = delete;
   Solve_probe& operator=(const Solve_probe&) = delete;
 
   // Registers the plugin. MUST run before the solver's first assertFormula() or
@@ -157,13 +157,13 @@ public:
   Stats_guard(const cvc5::Solver& solver, Solve_probe& probe, Cvc5_stats* acc)
       : solver_(solver), probe_(probe), acc_(acc), entry_checks_(acc != nullptr ? acc->checks : 0) {}
   ~Stats_guard();
-  Stats_guard(const Stats_guard&)            = delete;
+  Stats_guard(const Stats_guard&) = delete;
   Stats_guard& operator=(const Stats_guard&) = delete;
 
 private:
   const cvc5::Solver& solver_;
-  Solve_probe&        probe_;
-  Cvc5_stats*         acc_;
+  Solve_probe& probe_;
+  Cvc5_stats* acc_;
   // `acc->checks` when this guard was armed. The destructor counts the Solver in
   // `acc->solvers` only if the counter GREW -- a solver that returned before any
   // checkSat must keep `empty()` (solvers == 0) true, or the report claims cvc5

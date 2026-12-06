@@ -33,7 +33,10 @@ TEST(CgenVerilog, CollidingOutputFilesFailBeforeEmission) {
   std::filesystem::create_directories(directory);
   Inou_cgen::setup();
   try {
-    Pass::eprp.run_method_now("inou.cgen.verilog", design, {{"odir", directory}});
+    Pass::eprp.run_method_now("inou.cgen.verilog", design,
+                              {
+                                  {"odir", directory}
+    });
     ADD_FAILURE() << "expected a filename collision";
   } catch (const std::runtime_error& error) {
     EXPECT_NE(std::string_view(error.what()).find("both map to `nested_adder.v`"), std::string_view::npos) << error.what();
@@ -44,8 +47,8 @@ TEST(CgenVerilog, CollidingOutputFilesFailBeforeEmission) {
 
 TEST(CgenVerilog, StructuralWiringUsesPlainVerilogAndExplicitWidths) {
   const std::string name = "structural_wiring";
-  auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-  auto              io   = lib.create_io(name);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
   io->add_input("s", 1);
   io->add_input("u", 2);
   io->set_bits("s", 3);
@@ -85,7 +88,7 @@ TEST(CgenVerilog, StructuralWiringUsesPlainVerilogAndExplicitWidths) {
   std::filesystem::create_directories(name);
   Cgen_verilog{name}.do_from_graph(graph);
   livehd::Hhds_graph_library::save("lgdb_" + name);
-  std::ifstream     input(name + "/" + name + ".v");
+  std::ifstream input(name + "/" + name + ".v");
   const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
   for (const char* syntax : {"always", " reg ", "signed", "$signed", "$unsigned", "'sb", "'sh"}) {
     EXPECT_EQ(verilog.find(syntax), std::string::npos) << syntax << "\n" << verilog;
@@ -98,8 +101,8 @@ TEST(CgenVerilog, StructuralWiringUsesPlainVerilogAndExplicitWidths) {
 // which OpenSTA rejects -- and the bits land where the shift puts them.
 TEST(CgenVerilog, StructuralConstantShiftsAreWiring) {
   const std::string name = "structural_shift";
-  auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-  auto              io   = lib.create_io(name);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
   io->add_input("u", 1);
   io->set_bits("u", 4);
   io->set_unsign("u", true);
@@ -126,7 +129,7 @@ TEST(CgenVerilog, StructuralConstantShiftsAreWiring) {
   sra.create_driver_pin(0).connect_sink(graph->get_output_pin("right"));
   std::filesystem::create_directories(name);
   Cgen_verilog{name}.do_from_graph(graph);
-  std::ifstream     input(name + "/" + name + ".v");
+  std::ifstream input(name + "/" + name + ".v");
   const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
   for (const char* syntax : {"always", " reg ", "<<", ">>"}) {
     EXPECT_EQ(verilog.find(syntax), std::string::npos) << syntax << "\n" << verilog;
@@ -139,8 +142,8 @@ TEST(CgenVerilog, StructuralConstantShiftsAreWiring) {
 // STA does not apply Verilog's implicit extension at Liberty instance ports.
 TEST(CgenVerilog, StructuralInstanceInputsExtendToDeclaredWidth) {
   const std::string name = "structural_port_width";
-  auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-  auto              cell = lib.create_io("wide_cell");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto cell = lib.create_io("wide_cell");
   cell->add_input("A", 1);
   cell->set_bits("A", 8);
   cell->set_unsign("A", true);
@@ -163,7 +166,7 @@ TEST(CgenVerilog, StructuralInstanceInputsExtendToDeclaredWidth) {
   output.connect_sink(graph->get_output_pin("y"));
   std::filesystem::create_directories(name);
   Cgen_verilog{name}.do_from_graph(graph);
-  std::ifstream     file(name + "/" + name + ".v");
+  std::ifstream file(name + "/" + name + ".v");
   const std::string verilog{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
   EXPECT_NE(verilog.find(".A({5'b0,u})"), std::string::npos) << verilog;
   EXPECT_EQ(verilog.find(".A(u)"), std::string::npos) << verilog;
@@ -174,8 +177,8 @@ TEST(CgenVerilog, StructuralInstanceInputsExtendToDeclaredWidth) {
 // with its GraphIO width.
 TEST(CgenVerilog, StructuralWiringNamedDriverAndAttrlessIoWidth) {
   const std::string name = "structural_named";
-  auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-  auto              io   = lib.create_io(name);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
   io->add_input("a", 1);
   io->set_bits("a", 4);
   io->set_unsign("a", true);
@@ -183,7 +186,7 @@ TEST(CgenVerilog, StructuralWiringNamedDriverAndAttrlessIoWidth) {
   io->set_bits("o", 8);
   io->set_unsign("o", true);
   auto graph = io->create_graph();
-  auto mask  = gu::create_typed_node(*graph, Ntype_op::Get_mask, 3);
+  auto mask = gu::create_typed_node(*graph, Ntype_op::Get_mask, 3);
   graph->get_input_pin("a").connect_sink(gu::setup_sink_pid(mask, 0));
   gu::connect_bit_range(mask, 1, 4);
   gu::set_ubits(mask.create_driver_pin(0), 3);
@@ -192,9 +195,9 @@ TEST(CgenVerilog, StructuralWiringNamedDriverAndAttrlessIoWidth) {
   std::filesystem::create_directories(name);
   Cgen_verilog{name}.do_from_graph(graph);
   livehd::Hhds_graph_library::save("lgdb_" + name);
-  std::ifstream     input(name + "/" + name + ".v");
+  std::ifstream input(name + "/" + name + ".v");
   const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-  size_t            assigns = 0;
+  size_t assigns = 0;
   for (auto pos = verilog.find("assign o "); pos != std::string::npos; pos = verilog.find("assign o ", pos + 1)) {
     ++assigns;
   }
@@ -209,8 +212,8 @@ TEST(CgenVerilog, StructuralWiringNamedDriverAndAttrlessIoWidth) {
 // (a == b) == c is neither all-equal nor permutation invariant.
 TEST(CgenVerilog, VariadicEqualityIncludesEveryOperand) {
   const std::string name = "eq_variadic";
-  auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-  auto              io   = lib.create_io(name);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
   for (int i = 0; i < 3; ++i) {
     const auto input = std::string(1, 'a' + i);
     io->add_input(input, i + 1);
@@ -228,7 +231,7 @@ TEST(CgenVerilog, VariadicEqualityIncludesEveryOperand) {
   gu::set_ubits(graph->get_input_pin("b"), 128);
   gu::set_sbits(graph->get_input_pin("c"), 3);
   std::array<int, 3> order{0, 1, 2};
-  int                output = 0;
+  int output = 0;
   do {
     auto eq = gu::create_typed_node(*graph, Ntype_op::EQ);
     for (auto i : order) {
@@ -257,16 +260,16 @@ TEST(CgenVerilog, VariadicEqualityIncludesEveryOperand) {
 // The cycle must survive as nets rather than recursively expanding expressions.
 TEST(CgenVerilog, CyclicExpressionsRetainNets) {
   for (int variant : {0, 1, 2}) {
-    const bool        identity_mask = variant == 1;
-    const bool        shifts        = variant == 2;
-    const std::string name          = identity_mask ? "cycle_mask" : shifts ? "cycle_shift" : "cycle_named";
-    auto&             lib           = livehd::Hhds_graph_library::instance("lgdb_" + name);
-    auto              io            = lib.create_io(name);
+    const bool identity_mask = variant == 1;
+    const bool shifts = variant == 2;
+    const std::string name = identity_mask ? "cycle_mask" : shifts ? "cycle_shift" : "cycle_named";
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+    auto io = lib.create_io(name);
     io->add_output("out", 0);
     io->set_bits("out", 8);
     auto graph = io->create_graph();
-    auto a     = gu::create_typed_node(*graph, shifts ? Ntype_op::SRA : Ntype_op::Not);
-    auto b     = gu::create_typed_node(*graph, identity_mask ? Ntype_op::Get_mask : shifts ? Ntype_op::SRA : Ntype_op::Not);
+    auto a = gu::create_typed_node(*graph, shifts ? Ntype_op::SRA : Ntype_op::Not);
+    auto b = gu::create_typed_node(*graph, identity_mask ? Ntype_op::Get_mask : shifts ? Ntype_op::SRA : Ntype_op::Not);
     a.set_name("feedback_a");
     b.set_name("feedback_b");
     auto ap = a.create_driver_pin(0);
@@ -289,7 +292,7 @@ TEST(CgenVerilog, CyclicExpressionsRetainNets) {
     std::filesystem::create_directories(name);
     Cgen_verilog emitter(name);
     emitter.do_from_graph(graph);
-    std::ifstream     input(name + "/" + name + ".v");
+    std::ifstream input(name + "/" + name + ".v");
     const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
     EXPECT_NE(verilog.find("endmodule"), std::string::npos);
     EXPECT_EQ(verilog.find("cgen-miss"), std::string::npos);
@@ -307,8 +310,8 @@ TEST(CgenVerilog, CyclicExpressionsRetainNets) {
 TEST(CgenVerilog, DuplicatedInlineChainStaysLinear) {
   const auto emit = [](int k) {
     const std::string name = "dup_chain_" + std::to_string(k);
-    auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-    auto              io   = lib.create_io(name);
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+    auto io = lib.create_io(name);
     for (const char* input : {"x", "y"}) {
       io->add_input(input, input[0] == 'x' ? 1 : 2);
       io->set_bits(input, 8);
@@ -361,9 +364,9 @@ TEST(CgenVerilog, DuplicatedInlineChainStaysLinear) {
 // graph is built by hand. That is the only way the guard is ever executed.
 TEST(CgenVerilog, MixedReadTimingMemoryIsRefused) {
   const std::string name = "mixed_read_timing_mem";
-  auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-  auto              io   = lib.create_io(name);
-  int               port = 0;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
+  int port = 0;
   for (const char* n : {"clk", "we"}) {
     io->add_input(n, port++);
     io->set_bits(n, 1);
@@ -382,13 +385,11 @@ TEST(CgenVerilog, MixedReadTimingMemoryIsRefused) {
     io->set_bits(n, 8);
     io->set_unsign(n, true);
   }
-  auto      graph  = io->create_graph();
-  auto      mem    = gu::create_typed_node(*graph, Ntype_op::Memory);
+  auto graph = io->create_graph();
+  auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
   const int stride = static_cast<int>(Ntype::Memory_port_stride);
-  auto      konst  = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
-  auto      pin    = [&](const char* n, int idx) {
-    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + idx * stride);
-  };
+  auto konst = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
+  auto pin = [&](const char* n, int idx) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + idx * stride); };
   konst(8).connect_sink(pin("bits", 0));
   konst(4).connect_sink(pin("size", 0));
   konst(0).connect_sink(pin("fwd", 0));
@@ -413,8 +414,7 @@ TEST(CgenVerilog, MixedReadTimingMemoryIsRefused) {
     dout.connect_sink(graph->get_output_pin(r == 0 ? "dout0" : "dout1"));
   }
   std::filesystem::create_directories(name);
-  EXPECT_THROW(Cgen_verilog{name}.do_from_graph(graph), std::runtime_error)
-      << "a mixed-timing memory must be refused, not emitted as a combinational array";
+  EXPECT_THROW(Cgen_verilog{name}.do_from_graph(graph), std::runtime_error) << "a mixed-timing memory must be refused, not emitted as a combinational array";
 }
 
 TEST(CgenVerilog, AsyncReadClockDoesNotSplitWriteDomain) {
@@ -428,9 +428,9 @@ TEST(CgenVerilog, AsyncReadClockDoesNotSplitWriteDomain) {
     const std::string name = distinct_write_clock   ? "async_read_two_write_clocks"
                              : shared_clock_on_read ? "async_read_carries_array_clock"
                                                     : "async_read_shared_write_clock";
-    auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-    auto              io   = lib.create_io(name);
-    int               port = 0;
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+    auto io = lib.create_io(name);
+    int port = 0;
     for (const auto& [input, bits] : {
              std::tuple{ "clk", 1},
              std::tuple{"clk2", 1},
@@ -446,10 +446,10 @@ TEST(CgenVerilog, AsyncReadClockDoesNotSplitWriteDomain) {
     io->add_output("dout", port++);
     io->set_bits("dout", 8);
     io->set_unsign("dout", true);
-    auto      graph  = io->create_graph();
-    auto      mem    = gu::create_typed_node(*graph, Ntype_op::Memory);
+    auto graph = io->create_graph();
+    auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
     const int stride = static_cast<int>(Ntype::Memory_port_stride);
-    auto      konst  = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
+    auto konst = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
     auto pin = [&](const char* n, int idx) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + idx * stride); };
     for (const auto& [field, value] : {
              std::tuple{   "bits", 8},
@@ -485,7 +485,7 @@ TEST(CgenVerilog, AsyncReadClockDoesNotSplitWriteDomain) {
     }
     std::filesystem::create_directories(name);
     ASSERT_NO_THROW(Cgen_verilog{name}.do_from_graph(graph));
-    std::ifstream     input(name + "/" + name + ".v");
+    std::ifstream input(name + "/" + name + ".v");
     const std::string text{std::istreambuf_iterator<char>(input), {}};
     ASSERT_FALSE(text.empty());
     EXPECT_EQ(text.find("cgen_memory_multiclock_") != std::string::npos, distinct_write_clock);
@@ -497,8 +497,14 @@ TEST(CgenVerilog, InterleavedArrayForwarding) {
   auto& library = livehd::Hhds_graph_library::instance("lgdb_" + name);
   auto io = library.create_io(name);
   int port = 0;
-  for (const auto& [input, bits] : {std::tuple{"a", 2}, std::tuple{"b", 2}, std::tuple{"enable_low", 2},
-                                   std::tuple{"enable_high", 2}, std::tuple{"low", 8}, std::tuple{"high", 8}}) {
+  for (const auto& [input, bits] : {
+           std::tuple{          "a", 2},
+           std::tuple{          "b", 2},
+           std::tuple{ "enable_low", 2},
+           std::tuple{"enable_high", 2},
+           std::tuple{        "low", 8},
+           std::tuple{       "high", 8}
+  }) {
     io->add_input(input, port++);
     io->set_bits(input, bits);
     io->set_unsign(input, true);
@@ -511,9 +517,7 @@ TEST(CgenVerilog, InterleavedArrayForwarding) {
   auto graph = io->create_graph();
   const auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
   const auto constant = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
-  const auto pin = [&](const char* n, int block) {
-    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + block * Ntype::Memory_port_stride);
-  };
+  const auto pin = [&](const char* n, int block) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + block * Ntype::Memory_port_stride); };
   constant(8).connect_sink(pin("bits", 0));
   constant(4).connect_sink(pin("size", 0));
   constant(2).connect_sink(pin("wensize", 0));
@@ -552,8 +556,8 @@ TEST(CgenVerilog, InterleavedArrayForwarding) {
 // and a Sext that keeps fewer bits than the port selects them first.
 TEST(CgenVerilog, AttrlessIoWidthInProceduralEmission) {
   const std::string name = "procedural_attrless_io";
-  auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-  auto              io   = lib.create_io(name);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = lib.create_io(name);
   io->add_input("a", 1);
   io->set_bits("a", 2);
   io->set_unsign("a", true);
@@ -592,7 +596,7 @@ TEST(CgenVerilog, AttrlessIoWidthInProceduralEmission) {
   inv.create_driver_pin(0).connect_sink(graph->get_output_pin("nb"));
   std::filesystem::create_directories(name);
   Cgen_verilog{name}.do_from_graph(graph);
-  std::ifstream     input(name + "/" + name + ".v");
+  std::ifstream input(name + "/" + name + ".v");
   const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
   ASSERT_NE(verilog.find("output reg"), std::string::npos) << verilog;  // procedural, not structural
   EXPECT_NE(verilog.find("input [1:0] a"), std::string::npos) << verilog;

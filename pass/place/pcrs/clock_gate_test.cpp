@@ -29,7 +29,7 @@ liberty::Cell_library library() {
 }
 
 TEST(DiscreteClockGate, RecognizesWideInvertedGateWithMixedInputPolarity) {
-  auto                lib = library();
+  auto lib = library();
   physical::Floorplan fp;
   fp.components = {
       {"g",           "nand3", {}},
@@ -52,7 +52,7 @@ TEST(ClockGateMerge, RequiresIdenticalClockEnableAndTestNetsAndPrivateFlopLoads)
   auto lib = library();
   lib.icgs.push_back({"icg", "CK", "E", "T", "Q", 1});
   liberty::Dff_cell flop{};
-  flop.name    = "ff";
+  flop.name = "ff";
   flop.clk_pin = "CK";
   lib.dffs.push_back(flop);
   physical::Floorplan fp;
@@ -66,7 +66,7 @@ TEST(ClockGateMerge, RequiresIdenticalClockEnableAndTestNetsAndPrivateFlopLoads)
     cell.place.status = physical::Status::PLACED;
   }
   fp.components[1].place.x = 3000;
-  fp.nets                  = {
+  fp.nets = {
       {  "ck", {{"PIN", "clk"}, {"a", "CK"}, {"b", "CK"}}},
       {  "en",    {{"PIN", "en"}, {"a", "E"}, {"b", "E"}}},
       {"test",  {{"PIN", "test"}, {"a", "T"}, {"b", "T"}}},
@@ -74,18 +74,17 @@ TEST(ClockGateMerge, RequiresIdenticalClockEnableAndTestNetsAndPrivateFlopLoads)
       {  "qb",                 {{"b", "Q"}, {"rb", "CK"}}}
   };
   std::vector<bool> clocks{true, false, false, true, true};
-  const auto        pairs = gate_merges(fp, lib, clocks);
+  const auto pairs = gate_merges(fp, lib, clocks);
   ASSERT_EQ(pairs.size(), 2u);
   EXPECT_EQ(pairs[0].keep, "a");
   EXPECT_EQ(pairs[1].keep, "b");
   EXPECT_DOUBLE_EQ(pairs[0].distance_um, 3);
   for (const size_t net : {0u, 1u, 2u}) {
-    auto       different = fp;
-    const auto pin       = different.nets[net].connections.back();
+    auto different = fp;
+    const auto pin = different.nets[net].connections.back();
     different.nets[net].connections.pop_back();
     different.nets.push_back({
-        "other",
-        {{"PIN", "other"}, pin}
+        "other", {{"PIN", "other"}, pin}
     });
     auto flags = clocks;
     flags.push_back(net == 0);
@@ -101,7 +100,7 @@ TEST(ClockGateMerge, RequiresIdenticalClockEnableAndTestNetsAndPrivateFlopLoads)
   EXPECT_TRUE(gate_merges(fp, lib, clocks).empty());
 }
 TEST(DiscreteClockGate, IdentifiesAnEnableSampledOnTheOppositeClockEdge) {
-  auto                lib = library();
+  auto lib = library();
   physical::Floorplan fp;
   fp.components = {
       {"control", "enable_ff", {}},
@@ -116,7 +115,7 @@ TEST(DiscreteClockGate, IdentifiesAnEnableSampledOnTheOppositeClockEdge) {
       { "gated",             {{"gate", "Z"}, {"PIN", "gated"}}}
   };
   const std::vector<bool> clocks = {true, true, false, false, true};
-  auto                    paths  = discrete_gate_paths(fp, lib, clocks);
+  auto paths = discrete_gate_paths(fp, lib, clocks);
   ASSERT_EQ(paths.gates.size(), 1u);
   EXPECT_TRUE(paths.gates[0].edge_triggered_enable);
   EXPECT_EQ(paths.gates[0].upstream_net, 0u);
@@ -129,7 +128,7 @@ TEST(DiscreteClockGate, IdentifiesAnEnableSampledOnTheOppositeClockEdge) {
 }
 
 TEST(DiscreteClockGate, NestedGatesUseTheLastCommonForkAndKeepEnableDataSeparate) {
-  const auto          lib = library();
+  const auto lib = library();
   physical::Floorplan fp;
   fp.components = {
       {"en0",  "transparent_low", {}},
@@ -153,7 +152,7 @@ TEST(DiscreteClockGate, NestedGatesUseTheLastCommonForkAndKeepEnableDataSeparate
   };
   std::vector<bool> clocks(fp.nets.size());
   clocks[6] = clocks[8] = true;
-  auto paths            = discrete_gate_paths(fp, lib, clocks);
+  auto paths = discrete_gate_paths(fp, lib, clocks);
   ASSERT_EQ(paths.gates.size(), 3u);
   EXPECT_EQ(paths.gates[0].instance, "g0");
   EXPECT_EQ(paths.gates[1].upstream_net, 3u);
@@ -180,16 +179,14 @@ TEST(DiscreteClockGate, NestedGatesUseTheLastCommonForkAndKeepEnableDataSeparate
   shared.nets[3].connections.push_back({"g3", "A"});
   shared.nets[4].connections.push_back({"en3", "G"});
   shared.nets.push_back({
-      "held3",
-      {{"en3", "Q"}, {"g3", "B"}}
+      "held3", {{"en3", "Q"}, {"g3", "B"}}
   });
   shared.nets.push_back({
-      "out3",
-      {{"g3", "Z"}, {"PIN", "shared_clk"}}
+      "out3", {{"g3", "Z"}, {"PIN", "shared_clk"}}
   });
   auto seeded = clocks;
   seeded.resize(shared.nets.size());
-  seeded.back()           = true;
+  seeded.back() = true;
   const auto shared_paths = discrete_gate_paths(shared, lib, seeded);
   ASSERT_EQ(shared_paths.gates.size(), 4u);
   EXPECT_EQ(shared_paths.leaf_group.at("g3:A"), shared_paths.leaf_group.at("g1:A"));
@@ -217,8 +214,8 @@ TEST(DiscreteClockGate, PhaseForkStaysOnOneElectricalLeafEvenAcrossTheSpatialCut
   Clock_driver buf{"small", "i", "q", 1, 20, 1, 20, 0, 4};
   Clock_limits limits{4, 0.02, 1, 0};
   for (int order = 0; order < 2; ++order) {
-    const auto tree   = plan_clock_tree(sinks, {buf}, limits);
-    unsigned   leaves = 0;
+    const auto tree = plan_clock_tree(sinks, {buf}, limits);
+    unsigned leaves = 0;
     for (const auto& branch : tree.branches) {
       if (!branch.leaf) {
         continue;
@@ -244,7 +241,7 @@ TEST(DiscreteClockGate, RelocatingOnePhasePinPreservesUnrelatedLeafRegions) {
   }
   Clock_driver buffer{"buffer", "A", "Y", 1, 20, 1, 0, 0, 3};
   Clock_limits limits{3, 0, 0, 0};
-  const auto   members = [&](const Clock_tree& tree) {
+  const auto members = [&](const Clock_tree& tree) {
     std::set<std::set<std::string>> groups;
     for (const auto& branch : tree.branches) {
       if (branch.leaf) {
@@ -257,11 +254,11 @@ TEST(DiscreteClockGate, RelocatingOnePhasePinPreservesUnrelatedLeafRegions) {
     }
     return groups;
   };
-  const auto original        = members(plan_clock_tree(sinks, {buffer}, limits));
+  const auto original = members(plan_clock_tree(sinks, {buffer}, limits));
   sinks[0].previous_position = std::pair{0., 0.};
-  sinks[0].x_um              = 10.1;
+  sinks[0].x_um = 10.1;
   sinks[0].coupled_group = sinks[10].coupled_group = "gate";
-  const auto tree                                  = plan_clock_tree(sinks, {buffer}, limits);
+  const auto tree = plan_clock_tree(sinks, {buffer}, limits);
   EXPECT_TRUE(tree.used_previous_leaf_regions);
   const auto changed = members(tree);
   EXPECT_TRUE(std::ranges::any_of(changed, [](const auto& g) { return g.contains("clk0") && g.contains("clk10"); }));
@@ -280,17 +277,17 @@ TEST(DiscreteClockGate, RetainedSourcePinsConsumeWireCapacitanceFanoutAndSlewBud
   Clock_limits limits{8, 1, 1, 0};
   Clock_driver buf{"buf", "a", "y", 1, 20, 1, 20, 0, 8};
   Clock_source source{0, 0, buf};
-  auto         original = plan_clock_tree(sinks, {buf}, limits, source);
+  auto original = plan_clock_tree(sinks, {buf}, limits, source);
   source.direct.push_back({"latch", 0, 3, 2, false, 20});
   auto retained = plan_clock_tree(sinks, {buf}, limits, source);
   EXPECT_DOUBLE_EQ(retained.source_load_ff, original.source_load_ff + 5);
   EXPECT_DOUBLE_EQ(retained.source_wire_um, original.source_wire_um + 3);
   // A separate arm adds load at the source but no wire delay after its output pin.
   EXPECT_NEAR(retained.arrival_ps[0], original.arrival_ps[0], 1e-8);
-  auto shared           = source;
+  auto shared = source;
   shared.direct[0].x_um = 1;
   shared.direct[0].y_um = 0;
-  const auto tapped     = plan_clock_tree(sinks, {buf}, limits, shared);
+  const auto tapped = plan_clock_tree(sinks, {buf}, limits, shared);
   EXPECT_DOUBLE_EQ(tapped.source_wire_um, original.source_wire_um);
   EXPECT_NEAR(tapped.arrival_ps[0] - original.arrival_ps[0], 0.001 * 1 * 2, 1e-8);
   auto direct_only = plan_clock_tree({}, {}, limits, source);
@@ -300,7 +297,7 @@ TEST(DiscreteClockGate, RetainedSourcePinsConsumeWireCapacitanceFanoutAndSlewBud
   EXPECT_GT(direct_only.source_far_slew_ps, 0);
   source.driver.max_fanout = 1;
   EXPECT_THROW(plan_clock_tree(sinks, {buf}, limits, source), Clock_infeasible);
-  source.driver.max_fanout     = 8;
+  source.driver.max_fanout = 8;
   source.direct[0].max_slew_ps = 0.0001;
   EXPECT_THROW(plan_clock_tree({}, {}, limits, source), Clock_infeasible);
   EXPECT_THROW(plan_clock_tree(sinks, {buf}, limits, source), Clock_infeasible);

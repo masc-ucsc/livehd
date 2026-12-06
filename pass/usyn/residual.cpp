@@ -12,11 +12,10 @@
 
 namespace livehd::usyn {
 bool valid_residual_options(const Residual_options& o) {
-  return o.and_cost > 0 && o.xor_cost > 0 && o.max_nodes > 0 && o.windows > 0 && o.rewrite_cuts > 0 && o.rewrite_cuts <= 32
-         && o.window_nodes > 0 && o.resub_inputs > 0 && o.resub_inputs <= 8 && o.divisors > 0 && o.divisors <= 64 && o.inserted <= 2
-         && o.window_work > 0 && o.stage_work > 0 && o.balance_dup_limit <= 1024 && o.sweep_inputs >= 1 && o.sweep_inputs <= 16
-         && o.p1_sweep_inputs >= 1 && o.p1_sweep_inputs <= 16 && o.sweep_table_words >= 2 && o.mux_balance_min_arms >= 2
-         && o.mux_balance_min_arms <= 256 && o.mux_balance_area_pct <= 1000;
+  return o.and_cost > 0 && o.xor_cost > 0 && o.max_nodes > 0 && o.windows > 0 && o.rewrite_cuts > 0 && o.rewrite_cuts <= 32 && o.window_nodes > 0
+         && o.resub_inputs > 0 && o.resub_inputs <= 8 && o.divisors > 0 && o.divisors <= 64 && o.inserted <= 2 && o.window_work > 0 && o.stage_work > 0
+         && o.balance_dup_limit <= 1024 && o.sweep_inputs >= 1 && o.sweep_inputs <= 16 && o.p1_sweep_inputs >= 1 && o.p1_sweep_inputs <= 16
+         && o.sweep_table_words >= 2 && o.mux_balance_min_arms >= 2 && o.mux_balance_min_arms <= 256 && o.mux_balance_area_pct <= 1000;
 }
 
 namespace {
@@ -26,11 +25,11 @@ namespace {
 // not an optimal synthesis claim for all four-input Boolean functions.
 struct Step {
   uint8_t a, b;
-  bool    xor_gate = false;
-  bool    invert_a = false, invert_b = false;
+  bool xor_gate = false;
+  bool invert_a = false, invert_b = false;
 };
 struct Pattern {
-  uint8_t             inputs, count;
+  uint8_t inputs, count;
   std::array<Step, 5> gates{};  // inputs 0..3, gate results 4,5,...
 };
 constexpr std::array patterns{
@@ -60,9 +59,7 @@ constexpr std::array patterns{
     Pattern{4, 3,                                                       {{{0, 1, true}, {4, 2}, {5, 3, true}}}},
 };
 
-uint64_t weight(Xag::Kind kind, const Residual_options& o) {
-  return kind == Xag::Kind::and_gate ? o.and_cost : kind == Xag::Kind::xor_gate ? o.xor_cost : 0;
-}
+uint64_t weight(Xag::Kind kind, const Residual_options& o) { return kind == Xag::Kind::and_gate ? o.and_cost : kind == Xag::Kind::xor_gate ? o.xor_cost : 0; }
 
 void limited(Residual_report& r, std::string reason) {
   r.exhausted = true;
@@ -75,8 +72,8 @@ using Slice = Work_slice;
 
 struct Schedule {
   std::vector<uint64_t> references;
-  std::vector<Id>       order;
-  uint64_t              cost = 0;
+  std::vector<Id> order;
+  uint64_t cost = 0;
 };
 
 std::optional<Schedule> schedule(const Xag& g, std::span<const Residual_output> outputs, const Residual_options& o, Budget& work) {
@@ -101,8 +98,8 @@ std::optional<Schedule> schedule(const Xag& g, std::span<const Residual_output> 
         if (!work.spend()) {
           return std::nullopt;
         }
-        const auto  id = stack.back();
-        const auto& n  = g.node(id);
+        const auto id = stack.back();
+        const auto& n = g.node(id);
         if (seen[id] == 2 || weight(n.kind, o) == 0) {
           stack.pop_back();
           continue;
@@ -158,13 +155,13 @@ public:
       if ((before == 0) == (refs[id] == 0)) {
         continue;
       }
-      const auto& n         = g.node(id);
-      const auto  node_cost = weight(n.kind, o);
+      const auto& n = g.node(id);
+      const auto node_cost = weight(n.kind, o);
       if (node_cost == 0) {
         continue;
       }
       const int64_t step = refs[id] == 0 ? -1 : 1;
-      cost               = step < 0 ? cost - node_cost : cost + node_cost;
+      cost = step < 0 ? cost - node_cost : cost + node_cost;
       for (auto in : n.inputs) {
         todo.emplace_back(in.id, step);
       }
@@ -182,21 +179,21 @@ public:
   uint64_t cost = 0;
 
 private:
-  const Xag&                           g;
-  const Residual_options&              o;
-  Residual_report&                     r;
-  std::vector<uint64_t>                refs;
+  const Xag& g;
+  const Residual_options& o;
+  Residual_report& r;
+  std::vector<uint64_t> refs;
   std::vector<std::pair<Id, uint64_t>> undo;
-  uint64_t                             saved_cost = 0;
+  uint64_t saved_cost = 0;
 };
 
-std::optional<Residual_network> compact(const Xag& g, std::span<const Residual_output> outputs, const std::vector<bool>& affected,
-                                        const Residual_options& o, Budget& work) {
+std::optional<Residual_network> compact(const Xag& g, std::span<const Residual_output> outputs, const std::vector<bool>& affected, const Residual_options& o,
+                                        Budget& work) {
   auto live = schedule(g, outputs, o, work);
   if (!live || !work.spend(g.size())) {
     return std::nullopt;
   }
-  Residual_network     out;
+  Residual_network out;
   std::vector<Xsignal> map(g.size());
   for (Id id = 1; id < g.size(); ++id) {
     const auto& n = g.node(id);
@@ -210,9 +207,9 @@ std::optional<Residual_network> compact(const Xag& g, std::span<const Residual_o
       return std::nullopt;
     }
     const auto& n = g.node(id);
-    const auto  a = translated(n.inputs[0]), b = translated(n.inputs[1]);
-    const auto  size_before = out.graph.size();
-    map[id]                 = n.kind == Xag::Kind::and_gate ? out.graph.land(a, b) : out.graph.lxor(a, b);
+    const auto a = translated(n.inputs[0]), b = translated(n.inputs[1]);
+    const auto size_before = out.graph.size();
+    map[id] = n.kind == Xag::Kind::and_gate ? out.graph.land(a, b) : out.graph.lxor(a, b);
     if (out.graph.size() != size_before) {
       out.estimated_cost += weight(n.kind, o);
     }
@@ -227,13 +224,12 @@ std::optional<Residual_network> compact(const Xag& g, std::span<const Residual_o
 using Bits = std::array<uint64_t, 4>;
 struct Divisor {
   Xsignal signal;
-  Bits    bits{};
+  Bits bits{};
 };
 
 class Sweep {
 public:
-  Sweep(const Xag& graph, std::span<const Residual_output> roots, const Residual_options& options, Residual_report& report,
-        Budget& work, bool rewriting)
+  Sweep(const Xag& graph, std::span<const Residual_output> roots, const Residual_options& options, Residual_report& report, Budget& work, bool rewriting)
       : source(graph), outputs(roots), o(options), r(report), total(work), rewrite(rewriting), ledger(g, o, r) {}
 
   std::optional<Residual_network> run() {
@@ -242,7 +238,7 @@ public:
       return std::nullopt;
     }
     std::vector<Xsignal> map(source.size());
-    std::vector<bool>    changed(source.size(), false);
+    std::vector<bool> changed(source.size(), false);
     ledger.begin();
     if (!ledger.change(0, static_cast<int64_t>(plan->references[0]), total)) {
       return std::nullopt;
@@ -257,26 +253,25 @@ public:
         }
       }
     }
-    remaining_nodes        = plan->order.size();
-    uint64_t     attempted = 0, search_work = 0;
+    remaining_nodes = plan->order.size();
+    uint64_t attempted = 0, search_work = 0;
     Credit_share sweep_cap(total, o.stage_work, rewrite ? 3 : 1);
-    const auto   translated = [&](Xsignal s) { return s.inverted ? ~map[s.id] : map[s.id]; };
+    const auto translated = [&](Xsignal s) { return s.inverted ? ~map[s.id] : map[s.id]; };
     for (auto id : plan->order) {
       if (!total.spend() || g.size() >= o.max_nodes) {
         return std::nullopt;
       }
       const auto& node = source.node(id);
-      const auto  a = translated(node.inputs[0]), b = translated(node.inputs[1]);
-      auto        root = node.kind == Xag::Kind::and_gate ? g.land(a, b) : g.lxor(a, b);
+      const auto a = translated(node.inputs[0]), b = translated(node.inputs[1]);
+      auto root = node.kind == Xag::Kind::and_gate ? g.land(a, b) : g.lxor(a, b);
       --remaining_nodes;
       ledger.begin();
       anchors = plan->references[id];
-      if (!ledger.change(root.id, static_cast<int64_t>(anchors), total) || !ledger.change(a.id, -1, total)
-          || !ledger.change(b.id, -1, total)) {
+      if (!ledger.change(root.id, static_cast<int64_t>(anchors), total) || !ledger.change(a.id, -1, total) || !ledger.change(b.id, -1, total)) {
         return std::nullopt;
       }
-      chosen                    = root;
-      depth_limit               = uint64_t{node.level} + o.depth_slack;
+      chosen = root;
+      depth_limit = uint64_t{node.level} + o.depth_slack;
       // Reserve linear rebuild/compaction work, including a conservative
       // allowance for trial nodes appended by this window. Later windows can
       // be skipped without discarding a completed prefix's improvements.
@@ -303,11 +298,11 @@ public:
       } else {
         limited(r, "residual sweep search budget");
       }
-      map[id]     = chosen;
+      map[id] = chosen;
       changed[id] = chosen != root || changed[node.inputs[0].id] || changed[node.inputs[1].id];
     }
     std::vector<Residual_output> result_outputs;
-    std::vector<bool>            affected;
+    std::vector<bool> affected;
     for (const auto& output : outputs) {
       result_outputs.push_back({translated(output.signal), output.endpoint_input});
       affected.push_back(changed[output.signal.id]);
@@ -316,16 +311,16 @@ public:
   }
 
 private:
-  const Xag&                       source;
+  const Xag& source;
   std::span<const Residual_output> outputs;
-  const Residual_options&          o;
-  Residual_report&                 r;
-  Budget&                          total;
-  bool                             rewrite;
-  Xag                              g;
-  Ledger                           ledger;
-  Xsignal                          chosen;
-  uint64_t                         anchors = 0, remaining_nodes = 0, depth_limit = 0;
+  const Residual_options& o;
+  Residual_report& r;
+  Budget& total;
+  bool rewrite;
+  Xag g;
+  Ledger ledger;
+  Xsignal chosen;
+  uint64_t anchors = 0, remaining_nodes = 0, depth_limit = 0;
 
   bool room(uint32_t nodes) {
     if (g.size() + remaining_nodes + nodes > o.max_nodes) {
@@ -346,16 +341,14 @@ private:
     }
     ledger.begin();
     const auto before = ledger.cost;
-    if (!ledger.change(candidate.id, static_cast<int64_t>(anchors), work)
-        || !ledger.change(chosen.id, -static_cast<int64_t>(anchors), work)) {
+    if (!ledger.change(candidate.id, static_cast<int64_t>(anchors), work) || !ledger.change(chosen.id, -static_cast<int64_t>(anchors), work)) {
       ledger.rollback();
       return false;
     }
     // Equal-area rewrites can shorten a critical cone. Keep the live-reference
     // price (including outside consumers), and require strictly lower depth
     // when the area proxy ties so successive candidates cannot oscillate.
-    if (ledger.cost > before
-        || (ledger.cost == before && (!o.zero_gain || g.node(candidate.id).level >= g.node(chosen.id).level))) {
+    if (ledger.cost > before || (ledger.cost == before && (!o.zero_gain || g.node(candidate.id).level >= g.node(chosen.id).level))) {
       ++r.cost_rejections;
       ledger.rollback();
       return false;
@@ -388,9 +381,9 @@ private:
           limited(r, "NPN4 truth-table budget");
           return;
         }
-        const auto n      = static_cast<uint32_t>(window.leaves.size());
+        const auto n = static_cast<uint32_t>(window.leaves.size());
         const auto target = static_cast<uint32_t>(truth.table.words[0]);
-        uint16_t   full   = 0;
+        uint16_t full = 0;
         for (uint32_t x = 0; x < 16; ++x) {
           full |= ((target >> (x & ((1U << n) - 1))) & 1) << x;
         }
@@ -422,8 +415,8 @@ private:
       limited(r, "rewrite truth-table budget");
       return;
     }
-    const auto n      = static_cast<uint32_t>(window.leaves.size());
-    const auto mask   = (1U << (1U << n)) - 1U;
+    const auto n = static_cast<uint32_t>(window.leaves.size());
+    const auto mask = (1U << (1U << n)) - 1U;
     const auto target = static_cast<uint32_t>(truth.table.words[0]);
     if (target == 0 || target == mask) {
       consider(g.constant(target != 0), work);
@@ -452,7 +445,7 @@ private:
           }
           for (uint32_t j = 0; j < pattern.count; ++j) {
             const auto& step = pattern.gates[j];
-            const auto  a = bits[step.a] ^ (step.invert_a ? mask : 0), b = bits[step.b] ^ (step.invert_b ? mask : 0);
+            const auto a = bits[step.a] ^ (step.invert_a ? mask : 0), b = bits[step.b] ^ (step.invert_b ? mask : 0);
             bits[j + 4] = step.xor_gate ? a ^ b : a & b;
           }
           const auto value = bits[pattern.count + 3];
@@ -465,9 +458,9 @@ private:
           }
           for (uint32_t j = 0; j < pattern.count; ++j) {
             const auto& step = pattern.gates[j];
-            const auto  a    = step.invert_a ? ~signals[step.a] : signals[step.a];
-            const auto  b    = step.invert_b ? ~signals[step.b] : signals[step.b];
-            signals[j + 4]   = step.xor_gate ? g.lxor(a, b) : g.land(a, b);
+            const auto a = step.invert_a ? ~signals[step.a] : signals[step.a];
+            const auto b = step.invert_b ? ~signals[step.b] : signals[step.b];
+            signals[j + 4] = step.xor_gate ? g.lxor(a, b) : g.land(a, b);
           }
           const auto signal = signals[pattern.count + 3];
           consider(value == target ? signal : ~signal, work);
@@ -486,8 +479,8 @@ void Sweep::resub_root(Xsignal root, Budget& work) {
     return;
   }
   const uint32_t points = 1U << window.leaves.size();
-  const uint32_t words  = (points + 63) / 64;
-  Bits           mask{};
+  const uint32_t words = (points + 63) / 64;
+  Bits mask{};
   for (uint32_t i = 0; i < words; ++i) {
     mask[i] = points >= 64 ? ~uint64_t{0} : (uint64_t{1} << points) - 1;
   }
@@ -505,7 +498,7 @@ void Sweep::resub_root(Xsignal root, Budget& work) {
     return bits;
   };
   std::unordered_map<Id, Bits> tables;
-  std::unordered_set<Id>       unavailable;
+  std::unordered_set<Id> unavailable;
   tables.emplace(0, Bits{});
   for (uint32_t j = 0; j < window.leaves.size(); ++j) {
     if (!work.spend(points)) {
@@ -678,22 +671,21 @@ void Sweep::resub_root(Xsignal root, Budget& work) {
 
 }  // namespace
 
-Residual_result optimize_residual(const Xag& graph, std::span<const Residual_output> outputs, const Residual_options& options,
-                                  Budget& work) {
-  Residual_result                 result;
+Residual_result optimize_residual(const Xag& graph, std::span<const Residual_output> outputs, const Residual_options& options, Budget& work) {
+  Residual_result result;
   std::optional<Residual_network> current;
-  uint64_t                        committed_rewrites = 0, committed_resubs = 0;
+  uint64_t committed_rewrites = 0, committed_resubs = 0;
   if (!valid_residual_options(options)) {
     result.reason = "invalid residual optimization request";
     return result;
   }
   const auto refuse = [&] {
-    result.status              = current ? Status::feasible : Status::search_exhausted;
-    result.report.cost_after   = current ? current->estimated_cost : result.report.cost_before;
-    result.network             = std::move(current);
+    result.status = current ? Status::feasible : Status::search_exhausted;
+    result.report.cost_after = current ? current->estimated_cost : result.report.cost_before;
+    result.network = std::move(current);
     result.report.rewrite_wins = committed_rewrites;
-    result.report.resub_wins   = committed_resubs;
-    result.reason              = "residual rebuild budget; last complete network retained";
+    result.report.resub_wins = committed_resubs;
+    result.reason = "residual rebuild budget; last complete network retained";
     limited(result.report, "residual rebuild budget");
     return std::move(result);
   };
@@ -712,7 +704,7 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
     return refuse();
   }
   result.report.cost_before = before->cost;
-  current                   = compact(graph, outputs, std::vector<bool>(outputs.size(), false), options, work);
+  current = compact(graph, outputs, std::vector<bool>(outputs.size(), false), options, work);
   if (!current) {
     return refuse();
   }
@@ -740,13 +732,12 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
       }
       bool depth_ok = true, improved_depth = false;
       for (size_t i = 0; i < outputs.size(); ++i) {
-        const auto old_depth  = current->graph.node(current->outputs[i].signal.id).level;
-        const auto new_depth  = next->graph.node(next->outputs[i].signal.id).level;
-        depth_ok             &= new_depth <= old_depth;
-        improved_depth       |= new_depth < old_depth;
+        const auto old_depth = current->graph.node(current->outputs[i].signal.id).level;
+        const auto new_depth = next->graph.node(next->outputs[i].signal.id).level;
+        depth_ok &= new_depth <= old_depth;
+        improved_depth |= new_depth < old_depth;
       }
-      if (next->estimated_cost <= current->estimated_cost && depth_ok
-          && (next->estimated_cost < current->estimated_cost || improved_depth)) {
+      if (next->estimated_cost <= current->estimated_cost && depth_ok && (next->estimated_cost < current->estimated_cost || improved_depth)) {
         std::fill(next->affected.begin(), next->affected.end(), true);
         current = std::move(next);
         ++result.report.sweep_wins;
@@ -768,9 +759,9 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
     // even when the trial reaches its own bound. A complete trial is compacted
     // and priced using only selected-network references, never dead candidates.
     auto trial_work = work.slice(options.stage_work, 1, 16 * current->graph.size() + 32);
-    auto trial      = balance_xag(current->graph, roots, trial_work, options.max_nodes, 128, options.balance_dup_limit);
+    auto trial = balance_xag(current->graph, roots, trial_work, options.max_nodes, 128, options.balance_dup_limit);
     work.absorb(trial_work);
-    result.report.balance_groups     = trial.groups;
+    result.report.balance_groups = trial.groups;
     result.report.balance_duplicates = trial.duplications;
     if (trial.status == Status::feasible) {
       std::vector<Residual_output> trial_outputs;
@@ -783,13 +774,12 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
       }
       bool depth_ok = true, improved_depth = false;
       for (size_t i = 0; i < outputs.size(); ++i) {
-        const auto old_depth  = current->graph.node(current->outputs[i].signal.id).level;
-        const auto new_depth  = next->graph.node(next->outputs[i].signal.id).level;
-        depth_ok             &= new_depth <= old_depth;
-        improved_depth       |= new_depth < old_depth;
+        const auto old_depth = current->graph.node(current->outputs[i].signal.id).level;
+        const auto new_depth = next->graph.node(next->outputs[i].signal.id).level;
+        depth_ok &= new_depth <= old_depth;
+        improved_depth |= new_depth < old_depth;
       }
-      if (next->estimated_cost <= current->estimated_cost && depth_ok
-          && (next->estimated_cost < current->estimated_cost || improved_depth)) {
+      if (next->estimated_cost <= current->estimated_cost && depth_ok && (next->estimated_cost < current->estimated_cost || improved_depth)) {
         std::fill(next->affected.begin(), next->affected.end(), true);
         current = std::move(next);
         ++result.report.balance_wins;
@@ -808,10 +798,10 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
       roots.push_back(output.signal);
     }
     auto trial_work = work.slice(options.stage_work, 1, 16 * current->graph.size() + 32);
-    auto trial      = balance_mux_chains(current->graph, roots, trial_work, options.max_nodes, options.mux_balance_min_arms);
+    auto trial = balance_mux_chains(current->graph, roots, trial_work, options.max_nodes, options.mux_balance_min_arms);
     work.absorb(trial_work);
     result.report.mux_chains = trial.chains;
-    result.report.mux_arms   = trial.arms;
+    result.report.mux_arms = trial.arms;
     if (trial.status == Status::feasible && trial.chains) {
       std::vector<Residual_output> trial_outputs;
       for (size_t i = 0; i < roots.size(); ++i) {
@@ -824,14 +814,14 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
       // Unlike AND/XOR balance this trades area for depth (about one OR per
       // arm), so the guard is a depth gain on the critical output, no output
       // deeper, and a bounded relative cost increase.
-      bool     depth_ok = true;
+      bool depth_ok = true;
       uint32_t old_max = 0, new_max = 0;
       for (size_t i = 0; i < outputs.size(); ++i) {
-        const auto old_depth  = current->graph.node(current->outputs[i].signal.id).level;
-        const auto new_depth  = next->graph.node(next->outputs[i].signal.id).level;
-        depth_ok             &= new_depth <= old_depth;
-        old_max               = std::max(old_max, old_depth);
-        new_max               = std::max(new_max, new_depth);
+        const auto old_depth = current->graph.node(current->outputs[i].signal.id).level;
+        const auto new_depth = next->graph.node(next->outputs[i].signal.id).level;
+        depth_ok &= new_depth <= old_depth;
+        old_max = std::max(old_max, old_depth);
+        new_max = std::max(new_max, new_depth);
       }
       const auto cost_cap = current->estimated_cost + current->estimated_cost * options.mux_balance_area_pct / 100;
       if (depth_ok && new_max < old_max && next->estimated_cost <= cost_cap) {
@@ -852,7 +842,7 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
       continue;
     }
     Sweep sweep(current->graph, current->outputs, options, result.report, work, rewriting);
-    auto  next = sweep.run();
+    auto next = sweep.run();
     if (!next) {
       return refuse();
     }
@@ -862,26 +852,25 @@ Residual_result optimize_residual(const Xag& graph, std::span<const Residual_out
     }
     bool depth_ok = true;
     for (size_t i = 0; i < outputs.size(); ++i) {
-      depth_ok &= next->graph.node(next->outputs[i].signal.id).level
-                  <= uint64_t{graph.node(outputs[i].signal.id).level} + options.depth_slack;
+      depth_ok &= next->graph.node(next->outputs[i].signal.id).level <= uint64_t{graph.node(outputs[i].signal.id).level} + options.depth_slack;
     }
     if (!depth_ok) {
       ++result.report.depth_rejections;
       result.report.rewrite_wins = committed_rewrites;
-      result.report.resub_wins   = committed_resubs;
+      result.report.resub_wins = committed_resubs;
       continue;  // the depth allowance is global, not cumulative per sweep
     }
     for (size_t i = 0; i < next->affected.size(); ++i) {
       next->affected[i] = next->affected[i] || current->affected[i];
     }
-    current            = std::move(next);
+    current = std::move(next);
     committed_rewrites = result.report.rewrite_wins;
-    committed_resubs   = result.report.resub_wins;
+    committed_resubs = result.report.resub_wins;
   }
   result.report.cost_after = current->estimated_cost;
-  result.network           = std::move(current);
-  result.status            = Status::feasible;
-  result.reason            = "residual boundary functions preserved";
+  result.network = std::move(current);
+  result.status = Status::feasible;
+  result.reason = "residual boundary functions preserved";
   return result;
 }
 

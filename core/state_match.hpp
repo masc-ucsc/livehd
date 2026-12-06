@@ -38,21 +38,19 @@ std::optional<std::string> memory_storage_key(std::string_view name, char separa
 struct Register_name {
   std::string key;   // consumer identity (raw hierarchy or encoder key)
   std::string name;  // normalized spelling used for matching
-  int         width;
+  int width;
 };
 
 // A proposed packed-register/retained-bit relation. Empty entries denote
 // eliminated bits. Names and shape alone never prove this relation: a consumer
 // must establish its initial state and inductive transitions, and every output.
 struct Register_projection {
-  std::string              wide_key;
+  std::string wide_key;
   std::vector<std::string> bit_keys;
 };
 
-inline std::vector<Register_projection> renamed_register_projections(const std::vector<Register_name>& ref,
-                                                                     const std::vector<Register_name>& impl,
-                                                                     char                              hierarchy_separator = '.',
-                                                                     const std::set<std::string>&      excluded            = {}) {
+inline std::vector<Register_projection> renamed_register_projections(const std::vector<Register_name>& ref, const std::vector<Register_name>& impl,
+                                                                     char hierarchy_separator = '.', const std::set<std::string>& excluded = {}) {
   std::set<std::string> ref_names, impl_names;
   for (const auto& r : ref) {
     ref_names.insert(r.name);
@@ -62,7 +60,7 @@ inline std::vector<Register_projection> renamed_register_projections(const std::
   }
   struct Group {
     std::map<int, std::string> bits;
-    bool                       valid = true;
+    bool valid = true;
   };
   std::map<std::string, Group> groups;
   for (const auto& r : impl) {
@@ -83,7 +81,7 @@ inline std::vector<Register_projection> renamed_register_projections(const std::
     }
   }
   std::map<std::string, std::vector<const Register_name*>> candidates;
-  std::map<std::string, size_t>                            wide_claims;
+  std::map<std::string, size_t> wide_claims;
   for (const auto& [base, group] : groups) {
     if (!group.valid || group.bits.empty() || ref_names.contains(base) || impl_names.contains(base)) {
       continue;
@@ -101,7 +99,7 @@ inline std::vector<Register_projection> renamed_register_projections(const std::
     if (wides.size() != 1 || wide_claims.at(wides.front()->key) != 1) {
       continue;
     }
-    const auto&         wide = *wides.front();
+    const auto& wide = *wides.front();
     Register_projection projection{wide.key, std::vector<std::string>(wide.width)};
     for (const auto& [index, key] : groups.at(base).bits) {
       projection.bit_keys[index] = key;
@@ -114,18 +112,18 @@ inline std::vector<Register_projection> renamed_register_projections(const std::
 // Total storage correspondence for a finite memory. Whole entries and split
 // bits may coexist, but every represented entry must have its exact width.
 struct Memory_bank {
-  std::vector<std::string>              entry_keys;
+  std::vector<std::string> entry_keys;
   std::vector<std::vector<std::string>> bit_keys;
 };
 struct Memory_projection {
   std::string memory_key;
-  int         entries        = 0;
-  int         bits           = 0;
-  bool        memory_in_impl = false;
+  int entries = 0;
+  int bits = 0;
+  bool memory_in_impl = false;
   Memory_bank bank;
   // A partial bank (memory_bank_coverage): the storage bits the other side no longer has. Their keys in `bank` are
   // empty. Zero for a total bank, the only kind a proof consumes.
-  int         removed_bits = 0;
+  int removed_bits = 0;
 };
 
 // A read-back cell owns one state segment below its indexed bank entry/bit.
@@ -145,28 +143,28 @@ inline std::string memory_bank_name(std::string_view name, char separator = '.')
 // keys, empty strings where a bit was removed. Not a correspondence a proof can use as it stands: the removed bits
 // must first be shown unobservable.
 template <class Index, class Matched>
-std::optional<Memory_bank> memory_bank_coverage(const std::string& name, int entries, int width, const Index& candidates,
-                                                const Matched& matched, int& removed_bits, char separator = '.') {
+std::optional<Memory_bank> memory_bank_coverage(const std::string& name, int entries, int width, const Index& candidates, const Matched& matched,
+                                                int& removed_bits, char separator = '.') {
   removed_bits = 0;
   if (name.empty() || entries <= 0 || width <= 0) {
     return std::nullopt;
   }
   Memory_bank out{std::vector<std::string>(entries), std::vector<std::vector<std::string>>(entries)};
-  size_t      kept = 0;
+  size_t kept = 0;
   for (int i = 0; i < entries; ++i) {
     const auto entry = bus_name::entry(name + separator + "_mem", i);
     if (auto it = candidates.find(entry); it != candidates.end()) {
       if (it->second.second != width || matched.contains(entry)) {
         return std::nullopt;
       }
-      out.entry_keys[i]  = it->second.first;
-      kept              += static_cast<size_t>(width);
+      out.entry_keys[i] = it->second.first;
+      kept += static_cast<size_t>(width);
       continue;
     }
     out.bit_keys[i].assign(static_cast<size_t>(width), std::string());
     for (int b = 0; b < width; ++b) {
       const auto key = bus_name::bit(entry, b);
-      const auto it  = candidates.find(key);
+      const auto it = candidates.find(key);
       if (it == candidates.end()) {
         ++removed_bits;
         continue;
@@ -186,10 +184,9 @@ std::optional<Memory_bank> memory_bank_coverage(const std::string& name, int ent
 }
 
 template <class Index, class Matched>
-std::optional<Memory_bank> memory_bank(const std::string& name, int entries, int width, const Index& candidates,
-                                       const Matched& matched, char separator = '.') {
-  int  removed = 0;
-  auto bank    = memory_bank_coverage(name, entries, width, candidates, matched, removed, separator);
+std::optional<Memory_bank> memory_bank(const std::string& name, int entries, int width, const Index& candidates, const Matched& matched, char separator = '.') {
+  int removed = 0;
+  auto bank = memory_bank_coverage(name, entries, width, candidates, matched, removed, separator);
   return removed == 0 ? std::move(bank) : std::nullopt;
 }
 

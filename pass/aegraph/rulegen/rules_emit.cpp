@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // The emitters of rulegen: rule C++ (with #line back into the .rules file), the
 // per-group fuzz and prove tests, and RULES.md. Every output is a pure function
@@ -45,8 +45,7 @@ public:
     }
 
     line_dir(rule_.line);
-    out_ += "AEG_RULE(" + rule_.name + ", " + tag_name() + ", " + std::to_string(rule_.prio) + ", Ntype_op::"
-            + op_spelling(rule_.lhs.op) + ") {\n";
+    out_ += "AEG_RULE(" + rule_.name + ", " + tag_name() + ", " + std::to_string(rule_.prio) + ", Ntype_op::" + op_spelling(rule_.lhs.op) + ") {\n";
     ind_ = 1;
     emit("[[maybe_unused]] bool done = false;");
     for (const auto& [name, kind] : kinds_) {
@@ -58,7 +57,7 @@ public:
           break;
         case 'q': emit("[[maybe_unused]] Class_id q_" + name.substr(1) + " = kNoClass;"); break;
         case 'r': emit("[[maybe_unused]] std::vector<Operand> r_" + name + ";"); break;
-        default: break;
+        default : break;
       }
     }
     std::vector<Task> tasks;
@@ -79,26 +78,24 @@ public:
 private:
   struct Task {
     enum class Kind { pat, bank_elem, bank_rest };
-    Kind        kind = Kind::pat;
-    const Pat*  pat  = nullptr;
+    Kind kind = Kind::pat;
+    const Pat* pat = nullptr;
     std::string cls;
-    bool        root = false;
+    bool root = false;
     const Bank* bank = nullptr;
     std::string ops;
     std::string used;
 
     static Task of(const Pat* p, std::string cls, bool root = false) {
       Task t;
-      t.pat  = p;
-      t.cls  = std::move(cls);
+      t.pat = p;
+      t.cls = std::move(cls);
       t.root = root;
       return t;
     }
   };
 
-  [[nodiscard]] std::string tag_name() const {
-    return rule_.tag == Rule::Tag::simplify ? "simplify" : (rule_.tag == Rule::Tag::alt ? "alt" : "choice");
-  }
+  [[nodiscard]] std::string tag_name() const { return rule_.tag == Rule::Tag::simplify ? "simplify" : (rule_.tag == Rule::Tag::alt ? "alt" : "choice"); }
 
   void collect(const Pat& p) {
     switch (p.kind) {
@@ -140,9 +137,9 @@ private:
     Task t = std::move(tasks.front());
     tasks.erase(tasks.begin());
     switch (t.kind) {
-      case Task::Kind::pat: match_pat(t, std::move(tasks), fail); break;
+      case Task::Kind::pat      : match_pat(t, std::move(tasks), fail); break;
       case Task::Kind::bank_elem: bank_elem(t, std::move(tasks)); break;
-      default: bank_rest(t, std::move(tasks), fail); break;
+      default                   : bank_rest(t, std::move(tasks), fail); break;
     }
   }
 
@@ -150,7 +147,7 @@ private:
     const Pat& p = *t.pat;
     switch (p.kind) {
       case Pat::Kind::wild: tasks_(std::move(rest), fail); return;
-      case Pat::Kind::var: {
+      case Pat::Kind::var : {
         if (bound_.insert("c" + p.name).second) {
           emit("v_" + p.name + " = " + t.cls + ";");
         } else {
@@ -224,7 +221,7 @@ private:
       return;
     }
     const auto shape = shape_of(p.op);
-    const auto id    = next();
+    const auto id = next();
     emit("if (" + ops + ".size() > 64) " + fail);
     for (int b = 0; b < shape.bank_count; ++b) {
       const Bank* spec = nullptr;
@@ -249,9 +246,9 @@ private:
       for (const auto& e : bank.elems) {
         Task t;
         t.kind = Task::Kind::bank_elem;
-        t.pat  = &e;
+        t.pat = &e;
         t.bank = &bank;
-        t.ops  = ops;
+        t.ops = ops;
         t.used = "used" + id;
         tasks.push_back(std::move(t));
       }
@@ -259,7 +256,7 @@ private:
         Task t;
         t.kind = Task::Kind::bank_rest;
         t.bank = &bank;
-        t.ops  = ops;
+        t.ops = ops;
         t.used = "used" + id;
         tasks.push_back(std::move(t));
       }
@@ -270,11 +267,10 @@ private:
 
   void bank_elem(const Task& t, std::vector<Task> rest) {
     const auto id = next();
-    const auto j  = "j" + id;
+    const auto j = "j" + id;
     emit("for (size_t " + j + " = 0; " + j + " < " + t.ops + ".size() && !done; ++" + j + ") {");
     ++ind_;
-    emit("if (" + t.ops + "[" + j + "].bank != " + std::to_string(t.bank->id) + " || ((" + t.used + " >> " + j
-         + ") & 1U) != 0) continue;");
+    emit("if (" + t.ops + "[" + j + "].bank != " + std::to_string(t.bank->id) + " || ((" + t.used + " >> " + j + ") & 1U) != 0) continue;");
     emit(t.used + " |= uint64_t{1} << " + j + ";");
     emit("[&] {");
     ++ind_;
@@ -291,12 +287,12 @@ private:
 
   void bank_rest(const Task& t, std::vector<Task> rest, const std::string& fail) {
     const auto id = next();
-    const auto j  = "j" + id;
+    const auto j = "j" + id;
     emit("r_" + t.bank->rest + ".clear();");
     emit("for (size_t " + j + " = 0; " + j + " < " + t.ops + ".size(); ++" + j + ") {");
     ++ind_;
-    emit("if (" + t.ops + "[" + j + "].bank == " + std::to_string(t.bank->id) + " && ((" + t.used + " >> " + j + ") & 1U) == 0) r_"
-         + t.bank->rest + ".push_back(" + t.ops + "[" + j + "]);");
+    emit("if (" + t.ops + "[" + j + "].bank == " + std::to_string(t.bank->id) + " && ((" + t.used + " >> " + j + ") & 1U) == 0) r_" + t.bank->rest
+         + ".push_back(" + t.ops + "[" + j + "]);");
     --ind_;
     emit("}");
     tasks_(std::move(rest), fail);
@@ -312,7 +308,7 @@ private:
     switch (it->second) {
       case 'c': return "v_" + name;
       case 'k': return "kc_" + name;
-      default: return "ctx.konst(l_" + name + ".v)";
+      default : return "ctx.konst(l_" + name + ".v)";
     }
   }
 
@@ -353,7 +349,7 @@ private:
       return "ex::flag(false)";
     }
     std::string pre, classes, consts;
-    size_t      n_class = 0, n_const = 0;
+    size_t n_class = 0, n_const = 0;
     for (size_t i = 0; i < e.args.size(); ++i) {
       if (an->is_const[i]) {
         const auto id = "a" + std::to_string(i);
@@ -363,8 +359,8 @@ private:
         classes += (n_class++ != 0 ? ", " : "") + class_cxx(e.args[i].name);
       }
     }
-    return "ex::flag([&]() -> bool { " + pre + "return an::" + e.name + "(ctx, std::array<Class_id, " + std::to_string(n_class)
-           + ">{" + classes + "}, std::array<int64_t, " + std::to_string(n_const) + ">{" + consts + "}); }())";
+    return "ex::flag([&]() -> bool { " + pre + "return an::" + e.name + "(ctx, std::array<Class_id, " + std::to_string(n_class) + ">{" + classes
+           + "}, std::array<int64_t, " + std::to_string(n_const) + ">{" + consts + "}); }())";
   }
 
   // The (k EXPR) temporaries of a term, in evaluation order.
@@ -387,12 +383,12 @@ private:
 
   [[nodiscard]] std::string term_cxx(const Pat& p) {
     switch (p.kind) {
-      case Pat::Kind::var: return class_cxx(p.name);
-      case Pat::Kind::num: return "ctx.konst(int64_t{" + std::to_string(p.num) + "})";
+      case Pat::Kind::var  : return class_cxx(p.name);
+      case Pat::Kind::num  : return "ctx.konst(int64_t{" + std::to_string(p.num) + "})";
       case Pat::Kind::konst: return "ctx.konst(" + temps_.at(&p) + ".v)";
-      case Pat::Kind::lit: return "q_" + p.name.substr(1);
-      case Pat::Kind::op: break;
-      default: return "kNoClass";
+      case Pat::Kind::lit  : return "q_" + p.name.substr(1);
+      case Pat::Kind::op   : break;
+      default              : return "kNoClass";
     }
     const auto op = "Ntype_op::" + op_spelling(p.op);
     if (!p.banked) {
@@ -407,16 +403,14 @@ private:
     t += std::string(static_cast<size_t>(ind_ + 1) * 2, ' ') + "std::vector<Operand> o" + id + ";\n";
     for (const auto& b : p.banks) {
       for (const auto& e : b.elems) {
-        t += std::string(static_cast<size_t>(ind_ + 1) * 2, ' ') + "o" + id + ".push_back(Operand{" + std::to_string(b.id) + ", "
-             + term_cxx(e) + "});\n";
+        t += std::string(static_cast<size_t>(ind_ + 1) * 2, ' ') + "o" + id + ".push_back(Operand{" + std::to_string(b.id) + ", " + term_cxx(e) + "});\n";
       }
       if (b.has_rest) {
-        t += std::string(static_cast<size_t>(ind_ + 1) * 2, ' ') + "for (const auto& x" + id + " : r_" + b.rest + ") o" + id
-             + ".push_back(Operand{" + std::to_string(b.id) + ", x" + id + ".cls});\n";
+        t += std::string(static_cast<size_t>(ind_ + 1) * 2, ' ') + "for (const auto& x" + id + " : r_" + b.rest + ") o" + id + ".push_back(Operand{"
+             + std::to_string(b.id) + ", x" + id + ".cls});\n";
       }
     }
-    const bool bank_op = p.op == Ntype_op::Sum || p.op == Ntype_op::Mult || p.op == Ntype_op::And || p.op == Ntype_op::Or
-                         || p.op == Ntype_op::Xor;
+    const bool bank_op = p.op == Ntype_op::Sum || p.op == Ntype_op::Mult || p.op == Ntype_op::And || p.op == Ntype_op::Or || p.op == Ntype_op::Xor;
     t += std::string(static_cast<size_t>(ind_ + 1) * 2, ' ');
     t += bank_op ? "return ctx.make_bank(" + op + ", std::move(o" + id + "));\n"
                  : "return ctx.make(" + op + ", std::span<const Operand>(o" + id + ".data(), o" + id + ".size()));\n";
@@ -440,8 +434,8 @@ private:
       const auto& arm = rule_.arms[i];
       switch (rule_.tag) {
         case Rule::Tag::simplify: emit("out.subsume(" + term_cxx(arm.rhs) + ");"); break;
-        case Rule::Tag::alt: emit("out.add(" + term_cxx(arm.rhs) + ");"); break;
-        case Rule::Tag::choice: {
+        case Rule::Tag::alt     : emit("out.add(" + term_cxx(arm.rhs) + ");"); break;
+        case Rule::Tag::choice  : {
           // The implicit (admits ?q C) guard: an arm whose value the literal cannot take is skipped.
           const auto q = "q_" + arm.lit.substr(1);
           const auto v = arm.nonzero ? std::string{"1"} : std::to_string(arm.value.value_or(0));
@@ -458,14 +452,14 @@ private:
     emit("done = true;");
   }
 
-  const Rules_file&           file_;
-  const Rule&                 rule_;
-  const Analyses&             analyses_;
-  std::string                 out_;
-  int                         ind_ = 0;
-  int                         uid_ = 0;
+  const Rules_file& file_;
+  const Rule& rule_;
+  const Analyses& analyses_;
+  std::string out_;
+  int ind_ = 0;
+  int uid_ = 0;
   std::map<std::string, char> kinds_;  // ordered: the declarations come out sorted
-  std::set<std::string>       bound_;
+  std::set<std::string> bound_;
   std::map<const Pat*, std::string> temps_;
 };
 
@@ -531,11 +525,11 @@ std::string test_prelude(const Rules_file& f, const Analyses& a, const char* wha
 }  // namespace
 
 std::string emit_cost_cpp(const cost::Profile& profile, std::string_view text) {
-  std::string out = "//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.\n// GENERATED by rulegen from "
-                    + profile.path + " (cost profile). Do not edit.\n\n";
+  std::string out = "//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.\n// GENERATED by rulegen from " + profile.path
+                    + " (cost profile). Do not edit.\n\n";
   out += "#include \"runtime/cost.hpp\"\n\nnamespace {\n";
-  out += "const livehd::aegraph::rt::Cost_registrar kProfile_" + profile.name + "(\"" + profile.name + "\", \"" + profile.path
-         + "\", R\"AEGCOST(" + std::string{text} + ")AEGCOST\");\n";
+  out += "const livehd::aegraph::rt::Cost_registrar kProfile_" + profile.name + "(\"" + profile.name + "\", \"" + profile.path + "\", R\"AEGCOST("
+         + std::string{text} + ")AEGCOST\");\n";
   out += "}  // namespace\n";
   return out;
 }
@@ -546,8 +540,7 @@ std::string emit_fuzz_test(const Rules_file& f, const Analyses& a) {
   out += "TEST(AegFuzz, " + f.group + "_group_parses) { Rule_check::parses(kRulesPath, kRules, kAnalyses); }\n\n";
   for (const auto& r : f.rules) {
     out += "#line " + std::to_string(r.line) + " \"" + f.path + "\"\n";
-    out += "TEST(AegFuzz, " + f.group + "_" + r.name + "_equal) { Rule_check::fuzz_equal(kRulesPath, kRules, kAnalyses, \"" + r.name
-           + "\"); }\n";
+    out += "TEST(AegFuzz, " + f.group + "_" + r.name + "_equal) { Rule_check::fuzz_equal(kRulesPath, kRules, kAnalyses, \"" + r.name + "\"); }\n";
     out += "TEST(AegFuzz, " + f.group + "_" + r.name + "_example_fires) {\n";
     out += "  Rule_check::example_fires(kRulesPath, kRules, kAnalyses, \"" + r.name + "\");\n}\n";
     for (const auto& e : r.expects) {
@@ -568,8 +561,7 @@ std::string emit_prove_test(const Rules_file& f, const Analyses& a) {
       continue;
     }
     out += "#line " + std::to_string(r.line) + " \"" + f.path + "\"\n";
-    out += "TEST(AegProve, " + f.group + "_" + r.name + ") { Rule_check::prove_bv(kRulesPath, kRules, kAnalyses, \"" + r.name
-           + "\"); }\n";
+    out += "TEST(AegProve, " + f.group + "_" + r.name + ") { Rule_check::prove_bv(kRulesPath, kRules, kAnalyses, \"" + r.name + "\"); }\n";
   }
   out += "\nTEST(AegProve, " + f.group + "_zz_wall_time) { Rule_check::wall_time(\"prove_" + f.group + "\"); }\n";
   return out;
@@ -595,8 +587,8 @@ std::string base_name(const std::string& path) {
 
 struct Row {
   std::string name, tag, root, proof, source, what;
-  int         prio = 0;
-  bool        bits = false;  // reads width facts (they grow once pass.bitwidth stamped the state pins)
+  int prio = 0;
+  bool bits = false;  // reads width facts (they grow once pass.bitwidth stamped the state pins)
 };
 
 }  // namespace
@@ -638,15 +630,15 @@ std::string emit_rules_md(const std::vector<Rules_file>& files, const Analyses& 
       }
       for (const auto& r : f.rules) {
         Row row;
-        row.name   = r.name;
-        row.prio   = r.prio;
-        row.tag    = r.tag == Rule::Tag::simplify ? "simplify" : (r.tag == Rule::Tag::alt ? "alt" : "choice");
-        row.root   = op_spelling(r.lhs.op);
-        row.proof  = proof_tier(r);
-        row.bits   = rule_reads_widths(r, analyses);
+        row.name = r.name;
+        row.prio = r.prio;
+        row.tag = r.tag == Rule::Tag::simplify ? "simplify" : (r.tag == Rule::Tag::alt ? "alt" : "choice");
+        row.root = op_spelling(r.lhs.op);
+        row.proof = proof_tier(r);
+        row.bits = rule_reads_widths(r, analyses);
         row.source = base_name(f.path) + ":" + std::to_string(r.line);
         const auto rhs = r.arms.empty() ? std::string{} : pat_text(r.arms[0].rhs);
-        row.what       = r.doc.empty() ? "`" + pat_text(r.lhs) + " => " + rhs + "`" : r.doc;
+        row.what = r.doc.empty() ? "`" + pat_text(r.lhs) + " => " + rhs + "`" : r.doc;
         if (!r.expects.empty()) {
           row.what += " Extraction on the example:";
           for (const auto& e : r.expects) {
@@ -663,17 +655,17 @@ std::string emit_rules_md(const std::vector<Rules_file>& files, const Analyses& 
         continue;
       }
       Row row;
-      row.name   = n.name;
-      row.prio   = n.prio;
-      row.tag    = n.tag;
-      row.root   = "";
+      row.name = n.name;
+      row.prio = n.prio;
+      row.tag = n.tag;
+      row.root = "";
       for (size_t i = 0; i < n.roots.size(); ++i) {
         row.root += (i != 0 ? ", " : "") + n.roots[i];
       }
-      row.proof  = n.native ? "native-unverified" : "hand-written";
-      row.bits   = n.bits;
+      row.proof = n.native ? "native-unverified" : "hand-written";
+      row.bits = n.bits;
       row.source = n.file + ":" + std::to_string(n.line);
-      row.what   = n.doc;
+      row.what = n.doc;
       rows.push_back(std::move(row));
     }
     std::ranges::stable_sort(rows, [](const Row& a, const Row& b) {
@@ -683,10 +675,11 @@ std::string emit_rules_md(const std::vector<Rules_file>& files, const Analyses& 
       return a.name < b.name;
     });
     o << "## Group `" << g << "`\n\n";
-    o << "| rule | tag | prio | root | width | proof | source | what it does |\n| --- | --- | ---: | --- | --- | --- | --- | --- |\n";
+    o << "| rule | tag | prio | root | width | proof | source | what it does |\n| --- | --- | ---: | --- | --- | --- | --- | --- "
+         "|\n";
     for (const auto& r : rows) {
-      o << "| `" << r.name << "` | " << r.tag << " | " << r.prio << " | " << r.root << " | " << (r.bits ? "+bits" : "generic")
-        << " | " << r.proof << " | " << r.source << " | " << md_escape(r.what) << " |\n";
+      o << "| `" << r.name << "` | " << r.tag << " | " << r.prio << " | " << r.root << " | " << (r.bits ? "+bits" : "generic") << " | " << r.proof << " | "
+        << r.source << " | " << md_escape(r.what) << " |\n";
     }
     o << "\n";
     total += rows.size();

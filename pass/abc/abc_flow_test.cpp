@@ -21,36 +21,36 @@ namespace livehd::abc {
 namespace {
 class AbcFlow : public testing::Test {
 protected:
-  Abc_Frame_t* frame    = nullptr;
+  Abc_Frame_t* frame = nullptr;
   Abc_Frame_t* previous = nullptr;
-  Flow_plan    plan;
+  Flow_plan plan;
 
   void SetUp() override {
     frame = Abc_FrameCreate();
     ASSERT_NE(frame, nullptr);
     previous = Abc_FrameEnter(frame);
     ASSERT_EQ(Cmd_CommandExecute(frame, "read_lib -s inou/prp/tests/abc/timing.lib"), 0);
-    auto* network        = Abc_NtkAlloc(ABC_NTK_LOGIC, ABC_FUNC_SOP, 1);
-    char  network_name[] = "flow_test";
-    network->pName       = Abc_UtilStrsav(network_name);
-    auto* a              = Abc_NtkCreatePi(network);
-    auto* b              = Abc_NtkCreatePi(network);
-    auto* gate           = Abc_NtkCreateNode(network);
+    auto* network = Abc_NtkAlloc(ABC_NTK_LOGIC, ABC_FUNC_SOP, 1);
+    char network_name[] = "flow_test";
+    network->pName = Abc_UtilStrsav(network_name);
+    auto* a = Abc_NtkCreatePi(network);
+    auto* b = Abc_NtkCreatePi(network);
+    auto* gate = Abc_NtkCreateNode(network);
     Abc_ObjAssignName(a, const_cast<char*>("a"), nullptr);
     Abc_ObjAssignName(b, const_cast<char*>("b"), nullptr);
     Abc_ObjAddFanin(gate, a);
     Abc_ObjAddFanin(gate, b);
-    gate->pData  = Abc_SopRegister(static_cast<Mem_Flex_t*>(network->pManFunc), "11 1\n");
+    gate->pData = Abc_SopRegister(static_cast<Mem_Flex_t*>(network->pManFunc), "11 1\n");
     auto* output = Abc_NtkCreatePo(network);
     Abc_ObjAddFanin(output, gate);
     Abc_ObjAssignName(output, const_cast<char*>("y"), nullptr);
     Abc_FrameReplaceCurrentNetwork(frame, network);
-    plan.flow           = "strash; &get -n; &nf; &put -o";
-    plan.area_flow      = plan.flow;
+    plan.flow = "strash; &get -n; &nf; &put -o";
+    plan.area_flow = plan.flow;
     plan.size_to_budget = "upsize -D 10000; dnsize -D 10000";
-    plan.map_step       = "&nf";
-    plan.remap_post     = "; &put -o";
-    plan.budget         = 10000;
+    plan.map_step = "&nf";
+    plan.remap_post = "; &put -o";
+    plan.budget = 10000;
   }
 
   void TearDown() override {
@@ -85,9 +85,7 @@ TEST_F(AbcFlow, LargeFanoutBufferingPreservesEveryOutputAndDegreeLimit) {
     EXPECT_GT(Abc_NtkNodeNum(network), 16);
     Abc_Obj_t* node = nullptr;
     int index = 0;
-    Abc_NtkForEachNode(network, node, index) {
-      EXPECT_LE(Abc_ObjFanoutNum(node), degree);
-    }
+    Abc_NtkForEachNode(network, node, index) { EXPECT_LE(Abc_ObjFanoutNum(node), degree); }
     // ABC's inverter buffering records edge phases out of band. Materialize
     // those phases before invoking the ordinary AIG simulator.
     auto* concrete = Abc_SclBufferPhase(network, 0);
@@ -188,8 +186,8 @@ TEST(AbcFanin, IndexedReplacementMatchesOrdinaryPortAndPolarityUpdates) {
 }
 
 TEST_F(AbcFlow, EntryRefusalLeavesOriginalNetwork) {
-  auto*      original = Abc_FrameReadNtk(frame);
-  const auto result   = execute_flow(frame, plan, [](auto) { return false; });
+  auto* original = Abc_FrameReadNtk(frame);
+  const auto result = execute_flow(frame, plan, [](auto) { return false; });
   EXPECT_EQ(result.status, Flow_status::refused);
   EXPECT_EQ(result.stage, "entry");
   EXPECT_EQ(result.commands_completed, 0);
@@ -198,7 +196,7 @@ TEST_F(AbcFlow, EntryRefusalLeavesOriginalNetwork) {
 
 TEST_F(AbcFlow, PostMappingRefusalStopsBeforeTimingAndAreaCandidate) {
   plan.ladder = plan.area_candidate = true;
-  unsigned   mapping_checks         = 0;
+  unsigned mapping_checks = 0;
   const auto result = execute_flow(frame, plan, [&](auto stage) { return stage != "mapping" || ++mapping_checks < 2; });
   EXPECT_EQ(result.status, Flow_status::refused);
   EXPECT_EQ(result.stage, "mapping");
@@ -209,7 +207,7 @@ TEST_F(AbcFlow, PostMappingRefusalStopsBeforeTimingAndAreaCandidate) {
 }
 
 TEST_F(AbcFlow, CommandFailureIsDistinctFromResourceRefusal) {
-  plan.flow         = "livehd_deliberately_invalid_command";
+  plan.flow = "livehd_deliberately_invalid_command";
   const auto result = execute_flow(frame, plan);
   EXPECT_EQ(result.status, Flow_status::failed);
   EXPECT_EQ(result.stage, "mapping");
@@ -223,7 +221,7 @@ TEST_F(AbcFlow, MappedSizingNeverRunsBooleanMappingOrAreaCandidate) {
   plan.ladder = true;
   plan.budget = 0.001f;  // Deliberately unattainable: exercises both sizing rungs.
   std::vector<std::string> stages;
-  const auto               result = execute_flow(frame, plan, [&](auto stage) {
+  const auto result = execute_flow(frame, plan, [&](auto stage) {
     stages.emplace_back(stage);
     return true;
   });
@@ -245,7 +243,7 @@ TEST_F(AbcFlow, MappedSizingRefusesUnmappedInputAndResynthesisPlans) {
   plan.area_candidate = true;
   EXPECT_EQ(execute_flow(frame, plan).status, Flow_status::failed);
   plan.area_candidate = false;
-  plan.remappable     = true;
+  plan.remappable = true;
   EXPECT_EQ(execute_flow(frame, plan).status, Flow_status::failed);
 }
 
@@ -254,9 +252,9 @@ TEST_F(AbcFlow, MappedRemapRecoversAreaWithoutRunningABooleanFlow) {
   ASSERT_EQ(Cmd_CommandExecute(frame, "strash; &get -n; &st; &nf; &put -o"), 0);
   plan.flow.clear();
   plan.ladder = plan.remappable = plan.mapped_remap = true;
-  plan.area_relax_pct                               = 200;
+  plan.area_relax_pct = 200;
   std::vector<std::string> stages;
-  const auto               result = execute_flow(frame, plan, [&](auto stage) {
+  const auto result = execute_flow(frame, plan, [&](auto stage) {
     stages.emplace_back(stage);
     return true;
   });
@@ -270,7 +268,7 @@ TEST_F(AbcFlow, MappedRemapRecoversAreaWithoutRunningABooleanFlow) {
 
 TEST_F(AbcFlow, AreaCandidateTieKeepsDelayMapping) {
   plan.ladder = plan.area_candidate = true;
-  const auto result                 = execute_flow(frame, plan);
+  const auto result = execute_flow(frame, plan);
   ASSERT_EQ(result.status, Flow_status::completed);
   ASSERT_TRUE(result.delay_qor);
   ASSERT_TRUE(result.area_qor);
@@ -284,7 +282,7 @@ TEST_F(AbcFlow, AreaCandidateTieKeepsDelayMapping) {
 
 TEST_F(AbcFlow, AreaRefusalPreservesCompletedDelayMapping) {
   plan.ladder = plan.area_candidate = true;
-  const auto result                 = execute_flow(frame, plan, [](auto stage) { return stage != "area-candidate"; });
+  const auto result = execute_flow(frame, plan, [](auto stage) { return stage != "area-candidate"; });
   EXPECT_EQ(result.status, Flow_status::refused);
   EXPECT_EQ(result.stage, "area-candidate");
   EXPECT_EQ(result.commands_completed, 1);
@@ -296,10 +294,10 @@ TEST_F(AbcFlow, AreaRefusalPreservesCompletedDelayMapping) {
 TEST_F(AbcFlow, RecoveryRetainsLiveGiaUndoState) {
   // A tiny &nf can map in place; production's preceding &st establishes
   // the saved GIA that recovery must retain across command invocations.
-  plan.flow   = "strash; &get -n; &st; &nf; &put -o";
+  plan.flow = "strash; &get -n; &st; &nf; &put -o";
   plan.ladder = plan.remappable = true;
-  plan.area_relax_pct           = 200;
-  const auto result             = execute_flow(frame, plan);
+  plan.area_relax_pct = 200;
+  const auto result = execute_flow(frame, plan);
   ASSERT_EQ(result.status, Flow_status::completed);
   EXPECT_EQ(result.commands_completed, 2);
   ASSERT_TRUE(result.delay_qor);
@@ -314,23 +312,23 @@ TEST_F(AbcFlow, RecoveryRetainsLiveGiaUndoState) {
 // is discarded, and the mapping that met the budget is the result -- in the
 // frame and reported, so the area candidate still gets its turn.
 TEST_F(AbcFlow, AreaRecoveryThatMissesTheBudgetIsDiscarded) {
-  plan.flow       = "strash; &get -n; &st; &nf; &put -o";
-  plan.map_step   = "&if -K 2";
+  plan.flow = "strash; &get -n; &st; &nf; &put -o";
+  plan.map_step = "&if -K 2";
   plan.remap_post = "; &put";
   plan.ladder = plan.remappable = plan.area_candidate = true;
-  plan.area_relax_pct                               = 200;
+  plan.area_relax_pct = 200;
   auto* unmapped = Abc_NtkDup(Abc_FrameReadNtk(frame));
   ASSERT_EQ(Cmd_CommandExecute(frame, plan.flow.c_str()), 0);
   const auto met = physical_flow_qor(Abc_FrameReadNtk(frame));
   ASSERT_TRUE(met);
   Abc_FrameReplaceCurrentNetwork(frame, unmapped);  // the flow starts from the logic network again
   std::vector<std::string> stages;
-  const auto               result = execute_flow(frame, plan, [&](auto stage) {
+  const auto result = execute_flow(frame, plan, [&](auto stage) {
     stages.emplace_back(stage);
     return true;
   });
   ASSERT_EQ(result.status, Flow_status::completed);
-  EXPECT_EQ(std::count(stages.begin(), stages.end(), "area-recovery"), 2);  // the remap ran
+  EXPECT_EQ(std::count(stages.begin(), stages.end(), "area-recovery"), 2);   // the remap ran
   EXPECT_GT(std::count(stages.begin(), stages.end(), "area-candidate"), 0);  // and so did the candidate
   ASSERT_TRUE(result.delay_qor);
   EXPECT_EQ(result.delay_qor, met);

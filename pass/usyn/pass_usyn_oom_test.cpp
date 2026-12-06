@@ -22,8 +22,8 @@
 namespace {
 // Only allocations made on the arming (test) thread count, so the injected
 // failure lands at the same point of the run however workers are scheduled.
-thread_local bool     armed      = false;
-thread_local uint64_t seen       = 0;
+thread_local bool armed = false;
+thread_local uint64_t seen = 0;
 thread_local uint64_t fail_after = 0;  // throw on this allocation number, then disarm
 
 void* allocate(std::size_t size) {
@@ -40,10 +40,10 @@ void* allocate(std::size_t size) {
 
 void* operator new(std::size_t size) { return allocate(size); }
 void* operator new[](std::size_t size) { return allocate(size); }
-void  operator delete(void* p) noexcept { std::free(p); }
-void  operator delete[](void* p) noexcept { std::free(p); }
-void  operator delete(void* p, std::size_t) noexcept { std::free(p); }
-void  operator delete[](void* p, std::size_t) noexcept { std::free(p); }
+void operator delete(void* p) noexcept { std::free(p); }
+void operator delete[](void* p) noexcept { std::free(p); }
+void operator delete(void* p, std::size_t) noexcept { std::free(p); }
+void operator delete[](void* p, std::size_t) noexcept { std::free(p); }
 
 namespace {
 namespace fs = std::filesystem;
@@ -60,7 +60,7 @@ std::shared_ptr<hhds::Graph> design(hhds::GraphLibrary& library) {
     io->set_unsign(name, true);
   }
   auto graph = io->create_graph();
-  auto node  = gu::create_typed_node(*graph, Ntype_op::And);
+  auto node = gu::create_typed_node(*graph, Ntype_op::And);
   for (auto name : {"a", "b"}) {
     graph->get_input_pin(name).connect_sink(gu::setup_sink_pid(node, 0));
   }
@@ -95,16 +95,16 @@ TEST(PassUsynMemory, AllocationFailureAnywhereIsTimeoutMemory) {
   auto root = (fs::temp_directory_path() / "livehd-usyn-oom-XXXXXX").string();
   ASSERT_NE(mkdtemp(root.data()), nullptr);
 
-  hhds::GraphLibrary                          input;
-  const auto                                  source = design(input);
-  const auto                                  output = root + "/net";
+  hhds::GraphLibrary input;
+  const auto source = design(input);
+  const auto output = root + "/net";
   livehd::Hhds_graph_library::Scoped_instance scope(output);
-  Eprp_var                                    var;
+  Eprp_var var;
   var.graphs.push_back(source);
-  var.dict["top"]  = "top";
+  var.dict["top"] = "top";
   var.dict["tmap"] = "none";
-  var.dict["out"]  = output;
-  var.dict["qor"]  = root + "/qor.json";
+  var.dict["out"] = output;
+  var.dict["qor"] = root + "/qor.json";
   var.set_stage_labels(var.dict);
 
   // From the first allocation of the run to deep inside the native search:
@@ -113,9 +113,9 @@ TEST(PassUsynMemory, AllocationFailureAnywhereIsTimeoutMemory) {
   for (uint64_t at : {1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL, 100000ULL}) {
     SCOPED_TRACE(at);
     sink.clear();
-    seen       = 0;
+    seen = 0;
     fail_after = at;
-    armed      = true;
+    armed = true;
     bool failed = false;
     try {
       Pass_usyn::work(var);
@@ -126,7 +126,7 @@ TEST(PassUsynMemory, AllocationFailureAnywhereIsTimeoutMemory) {
       failed = true;  // a diag fatal
     }
     const bool injected = !armed;
-    armed               = false;
+    armed = false;
     if (!injected) {
       EXPECT_FALSE(failed) << "the run failed without an allocation failure";
       break;  // past the run's last allocation
@@ -139,8 +139,7 @@ TEST(PassUsynMemory, AllocationFailureAnywhereIsTimeoutMemory) {
       ASSERT_NE(rec, nullptr) << (sink.records().empty() ? std::string{} : sink.records().back().message);
       EXPECT_EQ(rec->category, "unsupported");
       EXPECT_TRUE(rec->message.starts_with("TIMEOUT-memory: pass.usyn ran out of memory")) << rec->message;
-      EXPECT_TRUE(rec->message.find("process RAM ceiling of") != std::string::npos
-                  || rec->message.find("the host's memory") != std::string::npos)
+      EXPECT_TRUE(rec->message.find("process RAM ceiling of") != std::string::npos || rec->message.find("the host's memory") != std::string::npos)
           << rec->message;
     }
     if (at == 1) {

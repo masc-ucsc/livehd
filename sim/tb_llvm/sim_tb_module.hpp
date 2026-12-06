@@ -9,9 +9,15 @@
 #include <string_view>
 
 #include "descriptor.hpp"
+
+// iassert.hpp defines a macro named I, which LLVM headers use as an identifier.
+// Hide it so the include order (clang-format regroups includes) does not matter.
+#pragma push_macro("I")
+#undef I
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/LLVMContext.h"
 #include "llvm/IR/Module.h"
+#pragma pop_macro("I")
 
 namespace livehd::sim::tb_llvm {
 
@@ -55,7 +61,6 @@ private:
 };
 
 std::string dut_symbol(std::string_view stem);
-bool emit_object(llvm::Module& mod, const std::string& path, std::string& error, bool dump_bitcode,
-                 std::optional<uint64_t> cache_salt);
+bool emit_object(llvm::Module& mod, const std::string& path, std::string& error, bool dump_bitcode, std::optional<uint64_t> cache_salt);
 
 }  // namespace livehd::sim::tb_llvm

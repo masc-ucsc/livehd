@@ -34,13 +34,13 @@ Rc_tree_state analyze_rc_tree(const physical::Rc_net& net, unsigned driver, cons
     neighbors[edge.to].emplace_back(edge.from, edge.resistance_ohm);
   }
   std::vector<unsigned> parent(count, std::numeric_limits<unsigned>::max()), order{driver};
-  std::vector<double>   resistance(count);
+  std::vector<double> resistance(count);
   parent[driver] = driver;
   for (size_t i = 0; i < order.size(); ++i) {
     const auto at = order[i];
     for (const auto& [child, r] : neighbors[at]) {
       if (child != parent[at]) {
-        parent[child]     = at;
+        parent[child] = at;
         resistance[child] = r;
         order.push_back(child);
       }
@@ -53,13 +53,13 @@ Rc_tree_state analyze_rc_tree(const physical::Rc_net& net, unsigned driver, cons
     if (at == driver) {
       continue;
     }
-    const auto   p = parent[at];
+    const auto p = parent[at];
     const double r = resistance[at];
     for (unsigned t = 0; t < 2; ++t) {
       const double c = cap[at][t], a = y2[at][t], b = y3[at][t];
       cap[p][t] += c;
-      y2[p][t]  += a - r * c * c;
-      y3[p][t]  += b - 2 * r * c * a + r * r * c * c * c;
+      y2[p][t] += a - r * c * c;
+      y3[p][t] += b - 2 * r * c * a + r * r * c * c * c;
     }
   }
   Rc_tree_state result;
@@ -78,7 +78,7 @@ Rc_tree_state analyze_rc_tree(const physical::Rc_net& net, unsigned driver, cons
     const double c = cap[driver][t], a = -y2[driver][t], b = y3[driver][t];
     nonnegative(a);
     nonnegative(b);
-    auto& pi       = result.pi[t];
+    auto& pi = result.pi[t];
     pi.near_cap_ff = c;
     if (a == 0 || b == 0) {
       continue;
@@ -88,8 +88,8 @@ Rc_tree_state analyze_rc_tree(const physical::Rc_net& net, unsigned driver, cons
     if (far > c * (1 + 1e-12)) {
       throw std::invalid_argument("nonpassive RC input-admittance moments");
     }
-    pi.far_cap_ff     = std::min(c, far);
-    pi.near_cap_ff    = c - pi.far_cap_ff;
+    pi.far_cap_ff = std::min(c, far);
+    pi.near_cap_ff = c - pi.far_cap_ff;
     pi.resistance_ohm = (b / a) / pi.far_cap_ff;
     nonnegative(pi.far_cap_ff);
     nonnegative(pi.near_cap_ff);

@@ -11,8 +11,8 @@
 #include "node_util.hpp"
 
 namespace livehd::cprop_value {
-using Pin    = hhds::Pin_class;
-using Node   = hhds::Node_class;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
 using Window = std::pair<int, int>;
 inline constexpr Window unknown_window{-1, -1};
 
@@ -20,21 +20,21 @@ inline constexpr Window unknown_window{-1, -1};
 // explicit cell contracts only. Bitwidth supplies its settled semantic ranges
 // while applying the range-dependent subset of the shared rewrite machinery.
 struct Facts {
-  absl::flat_hash_map<hhds::Class_index, size_t>                                   write_costs;
-  bool                                                                             track_wiring = true;
+  absl::flat_hash_map<hhds::Class_index, size_t> write_costs;
+  bool track_wiring = true;
   // pass.aegraph's post steps: And/Or/Xor widths follow their operands (remember() records them), so a 0/1 expression the
   // engine built reads as a bit to the region passes (vectorize_bit_reductions) without the forward sweep that records it.
-  bool                                                                             structural_logic = false;
-  Cprop_wiring                                                                     wiring;
+  bool structural_logic = false;
+  Cprop_wiring wiring;
   absl::flat_hash_map<hhds::Class_index, std::pair<Cprop_wiring::Reference, bool>> conditions;
-  absl::flat_hash_map<hhds::Class_index, uint64_t>                                 generations;
-  uint64_t                                                                         next_generation   = 0;
-  size_t                                                                           inspection_budget = 0;
-  std::function<int(const Pin&)>                                                   range;
-  std::function<void(const Pin&)>                                                  erase_range;
-  std::function<void(const Pin&, int)>                                             publish_range;
-  absl::flat_hash_map<hhds::Class_index, int>                                      capacities;
-  absl::flat_hash_map<hhds::Class_index, Window>                                   support;
+  absl::flat_hash_map<hhds::Class_index, uint64_t> generations;
+  uint64_t next_generation = 0;
+  size_t inspection_budget = 0;
+  std::function<int(const Pin&)> range;
+  std::function<void(const Pin&)> erase_range;
+  std::function<void(const Pin&, int)> publish_range;
+  absl::flat_hash_map<hhds::Class_index, int> capacities;
+  absl::flat_hash_map<hhds::Class_index, Window> support;
 };
 inline thread_local Facts* active = nullptr;
 class Scope {
@@ -134,8 +134,8 @@ inline int unsigned_width(const Pin& pin) {
   if (gu::is_graph_input_pin(pin) || gu::is_graph_output_pin(pin)) {
     return -1;
   }
-  auto       node = pin.get_master_node();
-  const auto op   = gu::type_op_of(node);
+  auto node = pin.get_master_node();
+  const auto op = gu::type_op_of(node);
   if (op == Ntype_op::EQ || op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::Ror || op == Ntype_op::Rxor) {
     return 1;
   }
@@ -184,8 +184,7 @@ inline Window footprint(const Pin& pin) {
       const auto k = graph_util::const_of(amount).to_just_i64();
       if (k >= 0 && k <= (1 << 28)) {
         const int width = unsigned_width(graph_util::get_driver_of_sink_name(pin.get_master_node(), "a"));
-        return {static_cast<int>(k),
-                width >= 0 && width < (1 << 29) ? static_cast<int>(k) + width : std::numeric_limits<int>::max()};
+        return {static_cast<int>(k), width >= 0 && width < (1 << 29) ? static_cast<int>(k) + width : std::numeric_limits<int>::max()};
       }
     }
   }
@@ -212,7 +211,7 @@ inline void remember(const Node& node) {
   if (active->track_wiring && op == Ntype_op::Or && !active->wiring.has_layout(output)) {
     std::vector<Cprop_wiring::Support> inputs;
     for (auto sink : node.inp_sorted_pins()) {
-      auto pin     = sink.get_driver_pin();
+      auto pin = sink.get_driver_pin();
       auto support = footprint(pin);
       inputs.push_back({pin, support.first, support.second});
     }
@@ -222,14 +221,14 @@ inline void remember(const Node& node) {
     active->capacities.insert_or_assign(output.get_class_index(), gu::concat_total_width(node));
   }
   if (op == Ntype_op::Set_mask) {
-    const auto base       = gu::get_driver_of_sink_name(node, "a");
-    const auto mask       = livehd::graph_util::bit_range(node);
-    const auto window     = mask.has_value() ? mask : std::nullopt;
-    const int  base_width = unsigned_width(base);
-    size_t     cost       = 1;
+    const auto base = gu::get_driver_of_sink_name(node, "a");
+    const auto mask = livehd::graph_util::bit_range(node);
+    const auto window = mask.has_value() ? mask : std::nullopt;
+    const int base_width = unsigned_width(base);
+    size_t cost = 1;
     if (auto prior = active->write_costs.find(base.get_class_index()); prior != active->write_costs.end()) {
       auto edges = base.out_edges();
-      auto it    = edges.begin();
+      auto it = edges.begin();
       if (it != edges.end() && ++it == edges.end()) {
         cost += prior->second;
       }
@@ -241,7 +240,7 @@ inline void remember(const Node& node) {
   }
   if (active->structural_logic && (op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor)) {
     // And: the narrowest known operand bounds it. Or/Xor: every operand must be known, the widest bounds it.
-    int  bound = op == Ntype_op::And ? std::numeric_limits<int>::max() : 0;
+    int bound = op == Ntype_op::And ? std::numeric_limits<int>::max() : 0;
     bool known = op != Ntype_op::And ? true : false;
     for (auto sink : node.inp_sorted_pins()) {
       const int w = unsigned_width(sink.get_driver_pin());
@@ -261,12 +260,12 @@ inline void remember(const Node& node) {
       active->capacities.insert_or_assign(output.get_class_index(), bound);
     }
   }
-  const int width   = unsigned_width(output);
-  Window    support = width < 0 ? unknown_window : Window{0, width};
+  const int width = unsigned_width(output);
+  Window support = width < 0 ? unknown_window : Window{0, width};
   if (op == Ntype_op::SHL || op == Ntype_op::SRA) {
     const auto amount = gu::get_driver_of_sink_name(node, "b");
     if (amount.is_const() && gu::const_of(amount).is_just_i64() && !gu::const_of(amount).has_unknowns()) {
-      const auto k      = gu::const_of(amount).to_just_i64();
+      const auto k = gu::const_of(amount).to_just_i64();
       const auto source = footprint(gu::get_driver_of_sink_name(node, "a"));
       if (k >= 0 && k <= (1 << 28) && source.first >= 0) {
         if (source.first == source.second) {
@@ -281,7 +280,7 @@ inline void remember(const Node& node) {
   } else if (op == Ntype_op::Get_mask) {
     const auto mask = livehd::graph_util::bit_range(node);
     if (mask.has_value()) {
-      auto       window = mask;
+      auto window = mask;
       const auto source = footprint(gu::get_driver_of_sink_name(node, "a"));
       if (window && source.first >= 0) {
         const int lo = std::max(source.first, window->first), hi = std::min(source.second, window->second);

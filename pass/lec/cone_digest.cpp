@@ -24,8 +24,7 @@ uint64_t hstr(uint64_t h, std::string_view s) { return mix64(livehd::hash_util::
 //
 // `name_seq`/`sym_ix` disambiguate symbols that SHARE a name -- see the
 // same-name case below; they must persist across one cone_digest walk.
-bool node_payload(const cvc5::Term& t, std::string& p, std::unordered_map<std::string, uint32_t>& name_seq,
-                  std::unordered_map<cvc5::Term, uint32_t>& sym_ix) {
+bool node_payload(const cvc5::Term& t, std::string& p, std::unordered_map<std::string, uint32_t>& name_seq, std::unordered_map<cvc5::Term, uint32_t>& sym_ix) {
   p = std::to_string(static_cast<int>(t.getKind())) + "|" + t.getSort().toString();
   switch (t.getKind()) {
     case cvc5::Kind::CONSTANT:
@@ -51,7 +50,7 @@ bool node_payload(const cvc5::Term& t, std::string& p, std::unordered_map<std::s
       // equal up to a BIJECTIVE renaming inside each group, which preserves
       // satisfiability, so a PROVEN still transfers.
       const std::string sym = t.getSymbol();
-      auto [it, fresh]      = sym_ix.try_emplace(t, 0U);
+      auto [it, fresh] = sym_ix.try_emplace(t, 0U);
       if (fresh) {
         it->second = name_seq[sym]++;
       }
@@ -81,9 +80,9 @@ std::string cone_digest(const cvc5::Term& t) {
   // PROVEN between two DIFFERENT obligations, so 64 bits (birthday-bound ~2^32
   // cones) is not enough margin to rely on.
   std::unordered_map<cvc5::Term, std::pair<uint64_t, uint64_t>> memo;
-  std::unordered_map<std::string, uint32_t>                     name_seq;  // name -> next free index
-  std::unordered_map<cvc5::Term, uint32_t>                      sym_ix;    // symbol -> its index in its name group
-  std::vector<std::pair<cvc5::Term, bool>>                      st;
+  std::unordered_map<std::string, uint32_t> name_seq;  // name -> next free index
+  std::unordered_map<cvc5::Term, uint32_t> sym_ix;     // symbol -> its index in its name group
+  std::vector<std::pair<cvc5::Term, bool>> st;
   st.emplace_back(t, false);
   while (!st.empty()) {
     auto entry = st.back();
@@ -120,11 +119,7 @@ std::string cone_digest(const cvc5::Term& t) {
     return {};
   }
   char buf[33];
-  std::snprintf(buf,
-                sizeof buf,
-                "%016llx%016llx",
-                static_cast<unsigned long long>(it->second.first),
-                static_cast<unsigned long long>(it->second.second));
+  std::snprintf(buf, sizeof buf, "%016llx%016llx", static_cast<unsigned long long>(it->second.first), static_cast<unsigned long long>(it->second.second));
   return std::string{buf, 32};
 }
 

@@ -20,8 +20,8 @@ bool is_not(const liberty::Comb_cell& cell) { return cell.inputs.size() == 1 && 
 std::optional<double> sampled(double value) { return value != 0 ? std::optional<double>{value} : std::nullopt; }
 }  // namespace
 
-std::optional<Domino_reference> resolve_domino_reference(const std::string& liberty_files, std::string_view inverter,
-                                                         std::string_view reg, uint32_t aux, uint32_t variants, std::string* why) {
+std::optional<Domino_reference> resolve_domino_reference(const std::string& liberty_files, std::string_view inverter, std::string_view reg, uint32_t aux,
+                                                         uint32_t variants, std::string* why) {
   const auto refuse = [&](std::string reason) -> std::optional<Domino_reference> {
     if (why) {
       *why = std::move(reason);
@@ -39,23 +39,21 @@ std::optional<Domino_reference> resolve_domino_reference(const std::string& libe
   reference.inverter_source = inverter.empty() ? "liberty-function" : "explicit";
   reference.register_source = reg.empty() ? "liberty-function" : "explicit";
 
-  const liberty::Comb_cell* pick  = nullptr;
-  const auto                cells = liberty::scan_comb_cells(liberty_files);
+  const liberty::Comb_cell* pick = nullptr;
+  const auto cells = liberty::scan_comb_cells(liberty_files);
   for (const auto& cell : cells) {
     if (!inverter.empty()) {
       if (cell.name == inverter) {
         pick = &cell;
       }
-    } else if (is_not(cell) && !cell.physical_barrier
-               && (!pick || std::tie(cell.area, cell.name) < std::tie(pick->area, pick->name))) {
+    } else if (is_not(cell) && !cell.physical_barrier && (!pick || std::tie(cell.area, cell.name) < std::tie(pick->area, pick->name))) {
       pick = &cell;
     }
   }
   // The inventory admits only cells with a positive area.
   if (!pick || !is_not(*pick)) {
-    return refuse(inverter.empty()
-                      ? std::string{"no single-input NOT cell with a Liberty area"}
-                      : std::format("domino_inverter '{}' is not a single-input NOT cell with a Liberty area", inverter));
+    return refuse(inverter.empty() ? std::string{"no single-input NOT cell with a Liberty area"}
+                                   : std::format("domino_inverter '{}' is not a single-input NOT cell with a Liberty area", inverter));
   }
   reference.inverter = *pick;
 
@@ -67,20 +65,19 @@ std::optional<Domino_reference> resolve_domino_reference(const std::string& libe
   const auto ladder = liberty::find_dff_ladder(liberty_files, *base);
   const auto drives = liberty::scan_output_drives(liberty_files);
   for (auto it = std::find_if(ladder.begin(), ladder.end(), [&](const auto& c) { return c.name == base->name; });
-       it != ladder.end() && reference.registers.size() < variants;
-       ++it) {
+       it != ladder.end() && reference.registers.size() < variants; ++it) {
     if (!(it->area > 0)) {
       return refuse(std::format("reference register {} has no Liberty area", it->name));
     }
     Domino_register r;
-    r.name        = it->name;
-    r.d_pin       = it->d_pin;
-    r.clk_pin     = it->clk_pin;
-    r.q_pin       = it->q_pin;
-    r.area        = it->area;
+    r.name = it->name;
+    r.d_pin = it->d_pin;
+    r.clk_pin = it->clk_pin;
+    r.q_pin = it->q_pin;
+    r.area = it->area;
     r.clk_to_q_ps = sampled(it->clk_to_q_ps);
-    r.setup_ps    = sampled(it->setup_ps);
-    r.q_inverted  = it->q_inverted;
+    r.setup_ps = sampled(it->setup_ps);
+    r.q_inverted = it->q_inverted;
     // Dff_cell carries no hold value; hold_ps stays absent until characterized.
     for (const auto& drive : drives) {
       if (drive.name == it->name && drive.output == it->q_pin) {
@@ -95,7 +92,7 @@ std::optional<Domino_reference> resolve_domino_reference(const std::string& libe
 
   // All references must come from one library group (one corner). The timing
   // parser rejects a cell name repeated across groups, so the lookup is exact.
-  std::string        text;
+  std::string text;
   std::istringstream list(liberty_files);
   for (std::string path; list >> path;) {
     const auto contents = file_utils::read_file(path);
@@ -140,21 +137,20 @@ std::optional<Domino_reference> resolve_domino_reference(const std::string& libe
   // The reset storage term: the smallest asynchronous-reset register of the
   // same library group, else one reference inverter (labeled).
   const liberty::Dff_cell* reset = nullptr;
-  const auto               sel   = liberty::resolve_dff_cells(liberty_files);
+  const auto sel = liberty::resolve_dff_cells(liberty_files);
   for (const auto& resets : sel.areset_ladder) {
     for (const auto& cell : resets) {
-      if (cell.area > 0 && group(cell.name) == reference.corner
-          && (!reset || std::tie(cell.area, cell.name) < std::tie(reset->area, reset->name))) {
+      if (cell.area > 0 && group(cell.name) == reference.corner && (!reset || std::tie(cell.area, cell.name) < std::tie(reset->area, reset->name))) {
         reset = &cell;
       }
     }
   }
   if (reset) {
     reference.reset_register = reset->name;
-    reference.reset_area     = std::max(0.0, reset->area - reference.registers.front().area);
-    reference.reset_source   = std::format("liberty: {} minus {}", reset->name, reference.registers.front().name);
+    reference.reset_area = std::max(0.0, reset->area - reference.registers.front().area);
+    reference.reset_source = std::format("liberty: {} minus {}", reset->name, reference.registers.front().name);
   } else {
-    reference.reset_area   = reference.inverter.area;
+    reference.reset_area = reference.inverter.area;
     reference.reset_source = "estimate: one reference inverter (the reset pull device pair); the Liberty has no reset register";
   }
   return reference;
@@ -162,12 +158,12 @@ std::optional<Domino_reference> resolve_domino_reference(const std::string& libe
 
 Domino_area domino_area(const usyn::Gate_formula::Metrics& metrics, const Domino_reference& reference, size_t variant, bool reset) {
   Domino_area area;
-  area.x          = static_cast<double>(domino_proxy_sixths(metrics, reference)) / 6;
-  area.a_not      = reference.inverter.area;
+  area.x = static_cast<double>(domino_proxy_sixths(metrics, reference)) / 6;
+  area.a_not = reference.inverter.area;
   area.a_register = reference.registers.at(variant).area;
-  area.a_reset    = reset ? reference.reset_area : 0;
+  area.a_reset = reset ? reference.reset_area : 0;
   // pct / 100.0 is exactly 1 at the default, so the default area is unchanged.
-  area.a_domino   = area.x * area.a_not * (reference.pair_area_pct / 100.0) + area.a_register + area.a_reset;
+  area.a_domino = area.x * area.a_not * (reference.pair_area_pct / 100.0) + area.a_register + area.a_reset;
   return area;
 }
 

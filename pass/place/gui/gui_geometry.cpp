@@ -13,7 +13,7 @@
 
 namespace livehd::placement::gui {
 namespace {
-using Point    = Scene::Point;
+using Point = Scene::Point;
 using Interval = std::pair<double, double>;
 
 // Sweep exact DBU x events. Merging y intervals in each slab handles touching,
@@ -28,14 +28,14 @@ double sweep_core(const Box& core, const std::vector<Box>& exclusions, Visit vis
   events[core.xh];
   for (const auto& b : exclusions) {
     const auto xl = std::max(core.xl, b.xl), xh = std::min(core.xh, b.xh);
-    Interval   span{std::max(core.yl, b.yl), std::min(core.yh, b.yh)};
+    Interval span{std::max(core.yl, b.yl), std::min(core.yh, b.yh)};
     if (xh <= xl || span.second <= span.first) {
       continue;
     }
     events[xl].emplace_back(span, 1);
     events[xh].emplace_back(span, -1);
   }
-  double                  area = 0;
+  double area = 0;
   std::map<Interval, int> active;
   for (auto it = events.begin(); std::next(it) != events.end(); ++it) {
     for (const auto& [span, delta] : it->second) {
@@ -44,8 +44,8 @@ double sweep_core(const Box& core, const std::vector<Box>& exclusions, Visit vis
       }
     }
     const double xl = it->first, xh = std::next(it)->first;
-    auto         y         = core.yl;
-    auto         free_span = [&](double top) {
+    auto y = core.yl;
+    auto free_span = [&](double top) {
       if (y < top) {
         area += (xh - xl) * (top - y);
         visit(xl, xh, y, top);
@@ -112,10 +112,10 @@ Boundary_gaps boundary_gaps(const Scene& scene, const Box& b) {
   return out;
 }
 std::optional<Box> facing_strip(const Box& a, const Box& b, bool vertical) {
-  const double lo   = vertical ? std::max(a.yl, b.yl) : std::max(a.xl, b.xl);
-  const double hi   = vertical ? std::min(a.yh, b.yh) : std::min(a.xh, b.xh);
+  const double lo = vertical ? std::max(a.yl, b.yl) : std::max(a.xl, b.xl);
+  const double hi = vertical ? std::min(a.yh, b.yh) : std::min(a.xh, b.xh);
   const double near = vertical ? std::min(a.xh, b.xh) : std::min(a.yh, b.yh);
-  const double far  = vertical ? std::max(a.xl, b.xl) : std::max(a.yl, b.yl);
+  const double far = vertical ? std::max(a.xl, b.xl) : std::max(a.yl, b.yl);
   if (far <= near || hi - lo <= far - near) {
     return {};
   }
@@ -124,7 +124,7 @@ std::optional<Box> facing_strip(const Box& a, const Box& b, bool vertical) {
 // Positive-length intersection with the interior, excluding tangencies.
 bool crosses_box(Point a, Point b, const Box& box) {
   double first = 0, last = 1;
-  auto   clip = [&](double from, double to, double lo, double hi) {
+  auto clip = [&](double from, double to, double lo, double hi) {
     if (from == to) {
       return from > lo && from < hi;
     }
@@ -133,7 +133,7 @@ bool crosses_box(Point a, Point b, const Box& box) {
       std::swap(x, y);
     }
     first = std::max(first, x);
-    last  = std::min(last, y);
+    last = std::min(last, y);
     return first < last;
   };
   return a != b && clip(a[0], b[0], box.xl, box.xh) && clip(a[1], b[1], box.yl, box.yh);
@@ -146,7 +146,7 @@ double usable_area(const Box& core, const std::vector<Box>& exclusions) {
 
 void build_floorplan_outline(Scene& scene) {
   scene.outline.clear();
-  std::map<Point, std::vector<Point>>     edges;
+  std::map<Point, std::vector<Point>> edges;
   // Adjacent slab boundaries cancel even if their interval endpoints differ.
   std::map<double, std::map<double, int>> vertical;
   scene.usable_area = sweep_core(scene.die, scene.exclusions, [&](double xl, double xh, double yl, double yh) {
@@ -158,8 +158,8 @@ void build_floorplan_outline(Scene& scene) {
     --vertical[xh][yh];
   });
   for (const auto& [x, events] : vertical) {
-    int    winding = 0;
-    double start   = 0;
+    int winding = 0;
+    double start = 0;
     for (const auto& [y, delta] : events) {
       if (!delta) {
         continue;
@@ -171,21 +171,21 @@ void build_floorplan_outline(Scene& scene) {
         edges[{x, y}].push_back({x, start});
       }
       winding += delta;
-      start    = y;
+      start = y;
     }
   }
   while (!edges.empty()) {
-    const Point start    = edges.begin()->first;
-    auto        here     = start;
-    int         previous = -1;
-    auto&       ring     = scene.outline.emplace_back();
+    const Point start = edges.begin()->first;
+    auto here = start;
+    int previous = -1;
+    auto& ring = scene.outline.emplace_back();
     do {
       auto it = edges.find(here);
       if (it == edges.end()) {
         throw std::logic_error("open floorplan boundary");
       }
       auto& choices = it->second;
-      auto  next    = choices.begin();
+      auto next = choices.begin();
       // At a shared vertex turn left to keep point-touching islands separate.
       if (choices.size() > 1 && previous >= 0) {
         auto rank = [&](const Point& p) {
@@ -204,7 +204,7 @@ void build_floorplan_outline(Scene& scene) {
         ring.push_back(here);
       }
       previous = heading;
-      here     = point;
+      here = point;
     } while (here != start);
     if (ring.size() > 2 && direction(ring.back(), start) == direction(start, ring[1])) {
       ring.erase(ring.begin());
@@ -214,9 +214,9 @@ void build_floorplan_outline(Scene& scene) {
 
 std::vector<Geometry_issue> macro_geometry(const Scene& scene, const Frame& frame) {
   std::vector<Geometry_issue> issues;
-  std::vector<size_t>         bodies;
-  const auto                  count = std::min({scene.nodes.size(), frame.x.size(), frame.y.size()});
-  const auto                  box   = [&](size_t i) -> Box {
+  std::vector<size_t> bodies;
+  const auto count = std::min({scene.nodes.size(), frame.x.size(), frame.y.size()});
+  const auto box = [&](size_t i) -> Box {
     const auto x = std::round(frame.x[i]), y = std::round(frame.y[i]);
     return {x, y, x + scene.nodes[i].w, y + scene.nodes[i].h};
   };
@@ -232,7 +232,7 @@ std::vector<Geometry_issue> macro_geometry(const Scene& scene, const Frame& fram
     if (node.exclusion) {
       continue;
     }
-    const auto   b  = box(i);
+    const auto b = box(i);
     const double hx = node.movable ? scene.halo_x : 0, hy = node.movable ? scene.halo_y : 0;
     for (const auto& blocked : scene.exclusions) {
       const double dx = std::max(b.xl - blocked.xh, blocked.xl - b.xh), dy = std::max(b.yl - blocked.yh, blocked.yl - b.yh);
@@ -267,7 +267,7 @@ std::vector<Geometry_issue> macro_geometry(const Scene& scene, const Frame& fram
         continue;
       }
       const double dx = std::max(b.xl - a.xh, a.xl - b.xh), dy = std::max(b.yl - a.yh, a.yl - b.yh);
-      std::string  cause;
+      std::string cause;
       if (dx < 0 && dy < 0) {
         cause = e1 || e2 ? "excluded_area" : "overlap";
       } else if (dx < (e1 || e2 ? 1 : 2) * scene.halo_x && dy < (e1 || e2 ? 1 : 2) * scene.halo_y) {
@@ -283,31 +283,23 @@ std::vector<Geometry_issue> macro_geometry(const Scene& scene, const Frame& fram
   return issues;
 }
 std::string floorplan_findings(const Scene& scene, const Frame& frame) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
-  const auto                                 name = [&](std::string_view s) { w.String(s.data(), s.size()); };
-  const auto                                 rect = [&](const Box& b) {
+  const auto name = [&](std::string_view s) { w.String(s.data(), s.size()); };
+  const auto rect = [&](const Box& b) {
     w.StartArray();
     for (auto v : {b.xl, b.yl, b.xh, b.yh}) {
       w.Double(v);
     }
     w.EndArray();
   };
-  const auto body
-      = [&](size_t i) { return Box{frame.x[i], frame.y[i], frame.x[i] + scene.nodes[i].w, frame.y[i] + scene.nodes[i].h}; };
-  auto                         limits = Dead_space_limits{std::llround(scene.die.xl),
-                                        std::llround(scene.die.yl),
-                                        std::llround(scene.die.xh),
-                                        std::llround(scene.die.yh),
-                                        std::llround(scene.dead_pitch),
-                                        std::llround(scene.channel_x),
-                                        std::llround(scene.channel_y),
-                                        std::llround(scene.dead_narrow_x),
-                                        std::llround(scene.dead_narrow_y),
-                                        scene.dead_pocket_fraction,
-                                        std::llround(scene.dead_min_area)};
+  const auto body = [&](size_t i) { return Box{frame.x[i], frame.y[i], frame.x[i] + scene.nodes[i].w, frame.y[i] + scene.nodes[i].h}; };
+  auto limits
+      = Dead_space_limits{std::llround(scene.die.xl),        std::llround(scene.die.yl),    std::llround(scene.die.xh),       std::llround(scene.die.yh),
+                          std::llround(scene.dead_pitch),    std::llround(scene.channel_x), std::llround(scene.channel_y),    std::llround(scene.dead_narrow_x),
+                          std::llround(scene.dead_narrow_y), scene.dead_pocket_fraction,    std::llround(scene.dead_min_area)};
   std::vector<Dead_space_rect> blocked;
-  auto                         obstacle = [&](Box b, double hx = 0, double hy = 0) {
+  auto obstacle = [&](Box b, double hx = 0, double hy = 0) {
     blocked.push_back({std::llround(b.xl - hx), std::llround(b.yl - hy), std::llround(b.xh + hx), std::llround(b.yh + hy)});
   };
   for (const auto& b : scene.exclusions) {
@@ -346,7 +338,7 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
   w.StartArray();
   for (size_t i = 0; i < scene.nodes.size() && i < frame.x.size(); ++i) {
     const auto& node = scene.nodes[i];
-    const auto  b    = body(i);
+    const auto b = body(i);
     if (node.kind != Kind::macro && node.kind != Kind::fixed) {
       if (!node.movable && node.kind == Kind::cell) {
         obstacle(b);
@@ -384,8 +376,8 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
     } else {
       name(halo_side);
     }
-    const bool   vertical = halo_side == "top" || halo_side == "bottom";
-    const double pitch    = vertical ? scene.row_height : scene.site_width;
+    const bool vertical = halo_side == "top" || halo_side == "bottom";
+    const double pitch = vertical ? scene.row_height : scene.site_width;
     w.Key("edge_halo_clearance_dbu");
     if (std::isfinite(gap)) {
       w.Double(gap);
@@ -402,20 +394,20 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
     name(node.orient);
     struct Face {
       unsigned pins = 0, connected = 0, peers = 0, away = 0;
-      double   distance = 0;
+      double distance = 0;
     };
     std::array<Face, 4> faces{};
     for (const auto& pin : node.signal_pins) {
       const std::array edge{pin.x, node.w - pin.x, pin.y, node.h - pin.y};
-      const int        face = std::ranges::min_element(edge) - edge.begin();
-      auto&            f    = faces[face];
+      const int face = std::ranges::min_element(edge) - edge.begin();
+      auto& f = faces[face];
       ++f.pins;
       if (!pin.logic.empty()) {
         ++f.connected;
       }
       for (int peer : pin.logic) {
         const auto& other = scene.nodes.at(peer);
-        const auto  dx = frame.x.at(peer) + other.w / 2 - b.xl - pin.x, dy = frame.y.at(peer) + other.h / 2 - b.yl - pin.y;
+        const auto dx = frame.x.at(peer) + other.w / 2 - b.xl - pin.x, dy = frame.y.at(peer) + other.h / 2 - b.yl - pin.y;
         f.away += (face == 0 && dx > 0) || (face == 1 && dx < 0) || (face == 2 && dy > 0) || (face == 3 && dy < 0);
         ++f.peers;
         f.distance += std::abs(dx) + std::abs(dy);
@@ -495,9 +487,7 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
   // The scene's pitch is the flow's; one far finer than the core (an unset pitch is 1 DBU) would ask for a raster of
   // billions of cells. Coarsen to at most about four million, and report the pitch used.
   {
-    const auto cells = [&](int64_t p) {
-      return double((limits.core_xh - limits.core_xl + p - 1) / p) * double((limits.core_yh - limits.core_yl + p - 1) / p);
-    };
+    const auto cells = [&](int64_t p) { return double((limits.core_xh - limits.core_xl + p - 1) / p) * double((limits.core_yh - limits.core_yl + p - 1) / p); };
     limits.pitch = std::max<int64_t>(1, limits.pitch);
     while (limits.pitch < (int64_t{1} << 40) && cells(limits.pitch) > 4.0e6) {
       limits.pitch *= 2;
@@ -561,13 +551,13 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
         if (!facing) {
           continue;
         }
-        const Box strip{std::max(facing->xl, scene.die.xl), std::max(facing->yl, scene.die.yl),
-                        std::min(facing->xh, scene.die.xh), std::min(facing->yh, scene.die.yh)};
+        const Box strip{std::max(facing->xl, scene.die.xl), std::max(facing->yl, scene.die.yl), std::min(facing->xh, scene.die.xh),
+                        std::min(facing->yh, scene.die.yh)};
         if (strip.xl >= strip.xh || strip.yl >= strip.yh) {
           continue;
         }
-        const auto       lo = vertical ? strip.yl : strip.xl, hi = vertical ? strip.yh : strip.xh;
-        const auto       near = vertical ? strip.xl : strip.yl, far = vertical ? strip.xh : strip.yh;
+        const auto lo = vertical ? strip.yl : strip.xl, hi = vertical ? strip.yh : strip.xh;
+        const auto near = vertical ? strip.xl : strip.yl, far = vertical ? strip.xh : strip.yh;
         std::vector<Box> obstacles = scene.exclusions;
         for (auto k : macros) {
           if (k != macros[i] && k != macros[j]) {
@@ -575,9 +565,7 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
           }
         }
         // Keep edge contact for the entrance check; unrelated obstacles cannot affect the cells in this strip.
-        std::erase_if(obstacles, [&](const Box& b) {
-          return b.xh < strip.xl || b.xl > strip.xh || b.yh < strip.yl || b.yl > strip.yh;
-        });
+        std::erase_if(obstacles, [&](const Box& b) { return b.xh < strip.xl || b.xl > strip.xh || b.yh < strip.yl || b.yl > strip.yh; });
         const auto area = usable_area(strip, obstacles);
         if (area == 0) {
           continue;
@@ -590,8 +578,7 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
         size_t cell_count = 0;
         for (auto it = first; it != indices.end() && positions[*it] < far; ++it) {
           const auto b = body(*it);
-          const Box part{std::max(strip.xl, b.xl), std::max(strip.yl, b.yl),
-                         std::min(strip.xh, b.xh), std::min(strip.yh, b.yh)};
+          const Box part{std::max(strip.xl, b.xl), std::max(strip.yl, b.yl), std::min(strip.xh, b.xh), std::min(strip.yh, b.yh)};
           if (part.xl >= part.xh || part.yl >= part.yh) {
             continue;
           }
@@ -630,7 +617,7 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
             }
           }
           std::ranges::sort(intervals);
-          auto next     = near;
+          auto next = near;
           auto entrance = [&](double stop) {
             if (next < stop) {
               rect(vertical ? Box{next, edge, stop, edge} : Box{edge, next, edge, stop});
@@ -653,8 +640,8 @@ std::string floorplan_findings(const Scene& scene, const Frame& frame) {
 }
 
 Grid occupancy_grid(const Scene& scene, const Frame& frame, int bins) {
-  Grid         grid;
-  const auto&  core = scene.die;
+  Grid grid;
+  const auto& core = scene.die;
   const double w = (core.xh - core.xl) / bins, h = (core.yh - core.yl) / bins;
   if (w <= 0 || h <= 0) {
     grid.note = "empty core";
@@ -663,43 +650,39 @@ Grid occupancy_grid(const Scene& scene, const Frame& frame, int bins) {
   grid.bx = grid.by = bins;
   grid.v.resize(size_t(bins) * bins);
   std::vector<double> occupied(grid.v.size());
-  const auto          tile
-      = [&](int x, int y) { return Box{core.xl + x * w, core.yl + y * h, core.xl + (x + 1) * w, core.yl + (y + 1) * h}; };
+  const auto tile = [&](int x, int y) { return Box{core.xl + x * w, core.yl + y * h, core.xl + (x + 1) * w, core.yl + (y + 1) * h}; };
   for (size_t i = 0; i < scene.nodes.size(); ++i) {
     const auto& node = scene.nodes[i];
     if (node.kind == Kind::io || node.kind == Kind::blockage || node.exclusion) {
       continue;
     }
     const double xl = frame.x[i], yl = frame.y[i], xh = xl + node.w, yh = yl + node.h;
-    const auto   bin = [&](double xy, double origin, double pitch) {
-      return int(std::clamp(std::floor((xy - origin) / pitch), 0., double(bins - 1)));
-    };
+    const auto bin = [&](double xy, double origin, double pitch) { return int(std::clamp(std::floor((xy - origin) / pitch), 0., double(bins - 1))); };
     for (int x = bin(xl, core.xl, w); x <= bin(xh, core.xl, w); ++x) {
       for (int y = bin(yl, core.yl, h); y <= bin(yh, core.yl, h); ++y) {
         const auto b = tile(x, y);
-        const Box  intersection{std::max(b.xl, xl), std::max(b.yl, yl), std::min(b.xh, xh), std::min(b.yh, yh)};
+        const Box intersection{std::max(b.xl, xl), std::max(b.yl, yl), std::min(b.xh, xh), std::min(b.yh, yh)};
         if (intersection.xh > intersection.xl && intersection.yh > intersection.yl) {
-          occupied[size_t(x) * bins + y] += scene.exclusions.empty()
-                                                ? (intersection.xh - intersection.xl) * (intersection.yh - intersection.yl)
-                                                : usable_area(intersection, scene.exclusions);
+          occupied[size_t(x) * bins + y] += scene.exclusions.empty() ? (intersection.xh - intersection.xl) * (intersection.yh - intersection.yl)
+                                                                     : usable_area(intersection, scene.exclusions);
         }
       }
     }
   }
   for (int x = 0; x < bins; ++x) {
     for (int y = 0; y < bins; ++y) {
-      const auto   k     = size_t(x) * bins + y;
-      const double area  = scene.exclusions.empty() ? w * h : usable_area(tile(x, y), scene.exclusions);
-      grid.v[k]          = area > 0 ? occupied[k] / area : 0;
-      grid.peak          = std::max(grid.peak, double(grid.v[k]));
-      grid.overflow     += std::max(0., occupied[k] - area);
+      const auto k = size_t(x) * bins + y;
+      const double area = scene.exclusions.empty() ? w * h : usable_area(tile(x, y), scene.exclusions);
+      grid.v[k] = area > 0 ? occupied[k] / area : 0;
+      grid.peak = std::max(grid.peak, double(grid.v[k]));
+      grid.overflow += std::max(0., occupied[k] - area);
     }
   }
   grid.note = "Occupied cell and macro area divided by usable bin area; overflow in square DBU";
   return grid;
 }
 std::string grid_findings(const Scene& scene, const Frame& frame, const std::string& kind, const Grid& grid) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> out(buffer);
   out.StartObject();
   out.Key("kind");
@@ -720,9 +703,8 @@ std::string grid_findings(const Scene& scene, const Frame& frame, const std::str
     std::vector<size_t> ranking(grid.v.size());
     std::iota(ranking.begin(), ranking.end(), 0);
     size_t n = std::min(size_t{8}, ranking.size());
-    std::partial_sort(ranking.begin(), ranking.begin() + n, ranking.end(), [&](auto a, auto b) {
-      return grid.v[a] == grid.v[b] ? a < b : grid.v[a] > grid.v[b];
-    });
+    std::partial_sort(ranking.begin(), ranking.begin() + n, ranking.end(),
+                      [&](auto a, auto b) { return grid.v[a] == grid.v[b] ? a < b : grid.v[a] > grid.v[b]; });
     const double dx = (scene.die.xh - scene.die.xl) / grid.bx, dy = (scene.die.yh - scene.die.yl) / grid.by;
     out.Key("hotspots");
     out.StartArray();
@@ -742,8 +724,8 @@ std::string grid_findings(const Scene& scene, const Frame& frame, const std::str
       out.StartArray();
       for (size_t i = 0; i < scene.nodes.size(); ++i) {
         const auto& m = scene.nodes[i];
-        if ((m.kind == Kind::fixed || m.kind == Kind::macro) && !m.exclusion && frame.x[i] < x + dx && frame.y[i] < y + dy
-            && frame.x[i] + m.w > x && frame.y[i] + m.h > y) {
+        if ((m.kind == Kind::fixed || m.kind == Kind::macro) && !m.exclusion && frame.x[i] < x + dx && frame.y[i] < y + dy && frame.x[i] + m.w > x
+            && frame.y[i] + m.h > y) {
           out.String(m.name.c_str());
         }
       }
@@ -758,40 +740,32 @@ std::string grid_findings(const Scene& scene, const Frame& frame, const std::str
 std::string macro_signature(const Scene& scene, const Frame& frame) {
   struct Entry {
     std::string name, group, side, orient;
-    int         x, y, order = 0;
-    double      along;
+    int x, y, order = 0;
+    double along;
   };
   std::vector<Entry> entries;
-  constexpr int      bins = 16;
-  const auto         quantize
-      = [](double center, double lo, double hi) { return int(std::floor((center - lo) * bins / std::max(1., hi - lo))); };
+  constexpr int bins = 16;
+  const auto quantize = [](double center, double lo, double hi) { return int(std::floor((center - lo) * bins / std::max(1., hi - lo))); };
   for (size_t i = 0; i < scene.nodes.size(); ++i) {
     const auto& n = scene.nodes[i];
     if (n.kind != Kind::macro && n.kind != Kind::fixed) {
       continue;
     }
-    Box        body{frame.x.at(i), frame.y.at(i), frame.x.at(i) + n.w, frame.y.at(i) + n.h};
+    Box body{frame.x.at(i), frame.y.at(i), frame.x.at(i) + n.w, frame.y.at(i) + n.h};
     const auto side = boundary_gaps(scene, body).nearest().first;
     const auto x = (body.xl + body.xh) / 2, y = (body.yl + body.yh) / 2;
-    entries.push_back({n.name,
-                       n.group,
-                       std::string(side),
-                       n.orient,
-                       quantize(x, scene.die.xl, scene.die.xh),
-                       quantize(y, scene.die.yl, scene.die.yh),
-                       0,
+    entries.push_back({n.name, n.group, std::string(side), n.orient, quantize(x, scene.die.xl, scene.die.xh), quantize(y, scene.die.yl, scene.die.yh), 0,
                        side == "left" || side == "right" ? y : x});
   }
-  std::ranges::sort(entries, [](const auto& a, const auto& b) {
-    return std::tie(a.group, a.side, a.along, a.name) < std::tie(b.group, b.side, b.along, b.name);
-  });
+  std::ranges::sort(entries,
+                    [](const auto& a, const auto& b) { return std::tie(a.group, a.side, a.along, a.name) < std::tie(b.group, b.side, b.along, b.name); });
   for (size_t i = 1; i < entries.size(); ++i) {
     if (entries[i].group == entries[i - 1].group && entries[i].side == entries[i - 1].side) {
       entries[i].order = entries[i - 1].order + 1;
     }
   }
   std::ranges::sort(entries, {}, &Entry::name);
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartObject();
   w.Key("bins_per_axis");
@@ -825,8 +799,8 @@ std::string endpoint_evidence(const Scene& scene, const Frame& frame, timing::Wh
   struct Group {
     hash_util::Field_combiner population, clock_population;
     unsigned endpoints = 0, failing = 0, resolved = 0, macro = 0, channel = 0, either = 0;
-    double   wns = std::numeric_limits<double>::infinity(), tns = 0, macro_tns = 0, channel_tns = 0, either_tns = 0;
-    void     add(uint64_t endpoint, uint64_t clock_endpoint, double slack, bool path, bool touches, bool crosses) {
+    double wns = std::numeric_limits<double>::infinity(), tns = 0, macro_tns = 0, channel_tns = 0, either_tns = 0;
+    void add(uint64_t endpoint, uint64_t clock_endpoint, double slack, bool path, bool touches, bool crosses) {
       population.add(endpoint);
       clock_population.add(clock_endpoint);
       ++endpoints;
@@ -853,11 +827,11 @@ std::string endpoint_evidence(const Scene& scene, const Frame& frame, timing::Wh
       }
     }
   };
-  std::vector<Box>   bodies, strips;
+  std::vector<Box> bodies, strips;
   std::vector<Point> centers;
   for (size_t i = 0; i < scene.nodes.size(); ++i) {
     const auto& node = scene.nodes[i];
-    const Box   body{frame.x.at(i), frame.y.at(i), frame.x.at(i) + node.w, frame.y.at(i) + node.h};
+    const Box body{frame.x.at(i), frame.y.at(i), frame.x.at(i) + node.w, frame.y.at(i) + node.h};
     centers.push_back({(body.xl + body.xh) / 2, (body.yl + body.yh) / 2});
     if (node.kind == Kind::macro || node.kind == Kind::fixed) {
       bodies.push_back(body);
@@ -879,9 +853,9 @@ std::string endpoint_evidence(const Scene& scene, const Frame& frame, timing::Wh
       }
     }
   }
-  std::map<std::pair<int, int>, bool>  segments;
+  std::map<std::pair<int, int>, bool> segments;
   std::unordered_map<std::string, int> owners;
-  auto                                 index = [&](const std::string& pin) {
+  auto index = [&](const std::string& pin) {
     auto [it, added] = owners.try_emplace(pin, -1);
     if (added) {
       auto node = scene.index.find(pin.substr(0, pin.rfind(':')));
@@ -904,54 +878,50 @@ std::string endpoint_evidence(const Scene& scene, const Frame& frame, timing::Wh
     }
     return n.seq ? "register" : "logic";
   };
-  Group                        total;
+  Group total;
   std::map<std::string, Group> clocks, families;
-  std::string                  worst_endpoint;
-  std::vector<std::string>     worst_path;
-  double                       worst_slack = std::numeric_limits<double>::infinity();
-  bool                         available   = timer.visit_setup_paths(
-      [&](const std::string& end, double slack, const std::string& clock, const std::vector<std::string>& pins) {
-        if (slack < worst_slack) {
-          worst_endpoint = end;
-          worst_slack    = slack;
-          worst_path     = pins;
+  std::string worst_endpoint;
+  std::vector<std::string> worst_path;
+  double worst_slack = std::numeric_limits<double>::infinity();
+  bool available = timer.visit_setup_paths([&](const std::string& end, double slack, const std::string& clock, const std::vector<std::string>& pins) {
+    if (slack < worst_slack) {
+      worst_endpoint = end;
+      worst_slack = slack;
+      worst_path = pins;
+    }
+    int previous = -1;
+    bool macro = false, channel = false, complete = !pins.empty();
+    for (const auto& pin : pins) {
+      int i = index(pin);
+      if (i < 0) {
+        complete = false;
+        previous = -1;
+        continue;
+      }
+      macro |= scene.nodes[i].kind == Kind::macro || scene.nodes[i].kind == Kind::fixed;
+      if (!channel && i != previous && previous >= 0) {
+        auto [it, added] = segments.try_emplace(std::minmax(previous, i), false);
+        if (added) {
+          it->second = std::ranges::any_of(strips, [&](const Box& box) { return crosses_box(centers[previous], centers[i], box); });
         }
-        int  previous = -1;
-        bool macro = false, channel = false, complete = !pins.empty();
-        for (const auto& pin : pins) {
-          int i = index(pin);
-          if (i < 0) {
-            complete = false;
-            previous = -1;
-            continue;
-          }
-          macro |= scene.nodes[i].kind == Kind::macro || scene.nodes[i].kind == Kind::fixed;
-          if (!channel && i != previous && previous >= 0) {
-            auto [it, added] = segments.try_emplace(std::minmax(previous, i), false);
-            if (added) {
-              it->second
-                  = std::ranges::any_of(strips, [&](const Box& box) { return crosses_box(centers[previous], centers[i], box); });
-            }
-            channel = it->second;
-          }
-          previous = i;
-        }
-        const auto launch = pins.empty() ? "unresolved" : type(index(pins.front())), capture = type(index(end));
-        const auto family = launch == "unresolved" || capture == "unresolved" ? "unresolved"
-                                                    : launch == "io" || capture == "io"               ? "io"
-                                                                                                      : launch + "_to_" + capture;
-        const auto endpoint = hash_util::fnv1a64(end);
-        const auto clock_endpoint = hash_util::combine64(endpoint, hash_util::fnv1a64(clock));
-        for (auto* group : {&total, &clocks[clock.empty() ? "unresolved" : clock], &families[family]}) {
-          group->add(endpoint, clock_endpoint, slack, complete, macro, channel);
-        }
-      });
+        channel = it->second;
+      }
+      previous = i;
+    }
+    const auto launch = pins.empty() ? "unresolved" : type(index(pins.front())), capture = type(index(end));
+    const auto family = launch == "unresolved" || capture == "unresolved" ? "unresolved" : launch == "io" || capture == "io" ? "io" : launch + "_to_" + capture;
+    const auto endpoint = hash_util::fnv1a64(end);
+    const auto clock_endpoint = hash_util::combine64(endpoint, hash_util::fnv1a64(clock));
+    for (auto* group : {&total, &clocks[clock.empty() ? "unresolved" : clock], &families[family]}) {
+      group->add(endpoint, clock_endpoint, slack, complete, macro, channel);
+    }
+  });
   if (!available) {
     return "null";
   }
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-  auto                                       group = [&](const Group& g) {
+  auto group = [&](const Group& g) {
     writer.StartObject();
     auto count = [&](const char* key, unsigned value) {
       writer.Key(key);
@@ -1051,8 +1021,7 @@ std::string endpoint_evidence(const Scene& scene, const Frame& frame, timing::Wh
   writer.EndArray();
   writer.Key("constraint_issues_hash");
   writer.String(std::format("{:016x}", issue_hash.value()).c_str());
-  const bool single_clock = analysis.periods_ps.size() == 1 && clocks.size() == 1
-                            && analysis.periods_ps.contains(clocks.begin()->first);
+  const bool single_clock = analysis.periods_ps.size() == 1 && clocks.size() == 1 && analysis.periods_ps.contains(clocks.begin()->first);
   const double period = single_clock ? analysis.periods_ps.begin()->second : 0;
   writer.Key("frequency_mhz");
   if (single_clock && analysis.full_cycle && period > 0 && total.endpoints && period > total.wns) {
@@ -1061,11 +1030,12 @@ std::string endpoint_evidence(const Scene& scene, const Frame& frame, timing::Wh
     writer.Null();
   }
   writer.Key("frequency_status");
-  writer.String(!total.endpoints ? "no_constrained_endpoints"
-                : analysis.periods_ps.size() > 1 ? "multiple_clocks"
-                : !single_clock ? "unresolved_clock"
-                : !analysis.full_cycle ? "unverified_period_dependence"
-                : period <= 0 || period <= total.wns ? "nonpositive_period" : "available");
+  writer.String(!total.endpoints                     ? "no_constrained_endpoints"
+                : analysis.periods_ps.size() > 1     ? "multiple_clocks"
+                : !single_clock                      ? "unresolved_clock"
+                : !analysis.full_cycle               ? "unverified_period_dependence"
+                : period <= 0 || period <= total.wns ? "nonpositive_period"
+                                                     : "available");
   writer.Key("channel_model");
   writer.String("straight segments between cell centers crossing free macro strips");
   writer.Key("total");

@@ -41,8 +41,7 @@ struct Known {
 // the driver's; each cleared bit reads 0, so the mapper's bit-level dead-logic
 // drop removes whatever only fed it.
 // `color` (>= 0) puts the cell in that synthesis region, so it is mapped together with the logic it feeds.
-[[nodiscard]] hhds::Pin_class mask_pin(hhds::Graph& g, const hhds::Pin_class& driver, const std::vector<bool>& keep,
-                                       int color = -1);
+[[nodiscard]] hhds::Pin_class mask_pin(hhds::Graph& g, const hhds::Pin_class& driver, const std::vector<bool>& keep, int color = -1);
 
 // The text of `keep` as a hex string, for a module descriptor.
 [[nodiscard]] std::string mask_text(const std::vector<bool>& keep);

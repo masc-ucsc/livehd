@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #pragma once
 
 #include <assert.h>
@@ -14,9 +16,9 @@ namespace is {
 // This is the official STL implementation as is in e.g. GCC 6.2. There is no std::align in GCC 4.8 for some reason.
 // The code is presented here to provide support for older compilers.
 inline void* align(size_t __align, size_t __size, void*& __ptr, size_t& __space) noexcept {
-  const auto __intptr  = reinterpret_cast<uintptr_t>(__ptr);
+  const auto __intptr = reinterpret_cast<uintptr_t>(__ptr);
   const auto __aligned = (__intptr - 1u + __align) & -__align;
-  const auto __diff    = __aligned - __intptr;
+  const auto __diff = __aligned - __intptr;
   if ((__size + __diff) > __space) {
     return nullptr;
   } else {
@@ -113,7 +115,7 @@ public:
 
   void reserve(size_t capacity) {
     // Allocate the aligned memory and perform sanity checks.
-    T* new_raw_data     = NULL;
+    T* new_raw_data = NULL;
     T* new_aligned_data = alloc_aligned_(&new_raw_data, capacity, A);
     assert(new_raw_data);
     assert(new_aligned_data);
@@ -127,22 +129,22 @@ public:
       delete[] raw_data_;
     }
     raw_data_ = new_raw_data;
-    data_     = new_aligned_data;
+    data_ = new_aligned_data;
     capacity_ = capacity;
-    size_     = min_size;
+    size_ = min_size;
   }
 
 #ifdef DEBUG_VERBOSE_
   std::string verbose() {
     std::stringstream ss;
-    char              x[100];
+    char x[100];
     sprintf(x, "%lX", (size_t)this->data());
 
     char raw_x[100];
     sprintf(raw_x, "%lX", (size_t)(this->raw_data_));
 
-    ss << "size() = " << this->size() << " capacity() = " << this->capacity() << " aligned address = " << raw_x << " (% " << A
-       << " = " << (((size_t)this->raw_data_)) % ((size_t)A) << ") ";
+    ss << "size() = " << this->size() << " capacity() = " << this->capacity() << " aligned address = " << raw_x << " (% " << A << " = "
+       << (((size_t)this->raw_data_)) % ((size_t)A) << ") ";
     ss << " hex address = " << x << " (% " << A << " = " << (((size_t)this->data())) % ((size_t)A) << ")";
     if (this->data() == this->raw_data_) {
       ss << "\tSAME address (no alignment was performed)";
@@ -160,8 +162,8 @@ public:
   // insert
 
 private:
-  T*     data_;
-  T*     raw_data_;
+  T* data_;
+  T* raw_data_;
   size_t size_;
   size_t capacity_;
 
@@ -169,15 +171,15 @@ private:
     if (raw_data_) {
       delete[] raw_data_;
       raw_data_ = NULL;
-      data_     = NULL;
-      size_     = 0;
+      data_ = NULL;
+      size_ = 0;
       capacity_ = 0;
     }
   }
 
   T* alloc_aligned_(T** pt, size_t size, size_t alignment_size) {
-    *pt                 = new T[size + alignment_size - 1];
-    void*  ptr          = (void*)*pt;
+    *pt = new T[size + alignment_size - 1];
+    void* ptr = (void*)*pt;
     size_t storage_size = (size + alignment_size - 1) * sizeof(T);
     return (T*)is::align(alignment_size, size * sizeof(T), ptr, storage_size);
   }

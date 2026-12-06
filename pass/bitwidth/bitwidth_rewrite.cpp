@@ -21,7 +21,7 @@ using livehd::cprop_value::make_node;
 // private arithmetic producer solely to make a Verilog concat self-sized.
 bool Bitwidth_rewrite::scalar_concat_range(hhds::Node_class& node) {
   hhds::Pin_class value;
-  int             offset = 0, width = 0;
+  int offset = 0, width = 0;
   for (const auto& lane : concat_lanes(node)) {
     if (lane.value.is_const() && const_of(lane.value).is_known_zero()) {
       continue;
@@ -29,9 +29,9 @@ bool Bitwidth_rewrite::scalar_concat_range(hhds::Node_class& node) {
     if (!value.is_invalid()) {
       return false;
     }
-    value  = lane.value;
+    value = lane.value;
     offset = lane.offset;
-    width  = lane.width;
+    width = lane.width;
   }
   const int value_width = value.is_invalid() ? -1 : livehd::cprop_value::unsigned_width(value);
   if (value_width < 0 || value_width > width) {
@@ -55,13 +55,12 @@ bool Bitwidth_rewrite::scalar_concat_range(hhds::Node_class& node) {
 
 bool Bitwidth_rewrite::scalar_get_mask_range(hhds::Node_class& node) {
   const auto source = drv_at(node, 0);
-  const auto mask   = bit_range(node);
+  const auto mask = bit_range(node);
   if (source.is_invalid() || !mask) {
     return false;
   }
   const int width = mask->first == 0 ? mask->second : -1;
-  if (width <= 0 || source.is_const() || is_graph_input_pin(source) || !has_single_consumer(source)
-      || fits_unsigned_window(source, width)) {
+  if (width <= 0 || source.is_const() || is_graph_input_pin(source) || !has_single_consumer(source) || fits_unsigned_window(source, width)) {
     return false;
   }
 
@@ -70,7 +69,7 @@ bool Bitwidth_rewrite::scalar_get_mask_range(hhds::Node_class& node) {
   // operands; no surviving cone is searched and no growing list is copied.
   // Newly created windows are normalized immediately, including a 65-bit
   // rotate/XOR chain that must become one machine word in this invocation.
-  bool                                                 consumed = false;
+  bool consumed = false;
   std::function<hhds::Pin_class(hhds::Pin_class, int)> window;
   window = [&](hhds::Pin_class pin, int bits) -> hhds::Pin_class {
     if (pin.is_const()) {
@@ -88,12 +87,12 @@ bool Bitwidth_rewrite::scalar_get_mask_range(hhds::Node_class& node) {
     if (fits_unsigned_window(pin, bits)) {
       return pin;
     }
-    auto       inner = pin.get_master_node();
-    const auto op    = type_op_of(inner);
+    auto inner = pin.get_master_node();
+    const auto op = type_op_of(inner);
     if (!is_graph_input_pin(pin) && !inner.is_invalid() && has_single_consumer(pin)) {
       if (op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor) {
         std::vector<hhds::Pin_class> operands;
-        int                          new_windows = 0;
+        int new_windows = 0;
         for (auto sink : inner.inp_sorted_pins()) {
           auto operand = sink.get_driver_pin();
           operands.push_back(operand);
@@ -142,7 +141,7 @@ bool Bitwidth_rewrite::scalar_get_mask_range(hhds::Node_class& node) {
           if (k > 0) {
             auto keep = livehd::cprop_value::make_get_mask(*current_graph, input, 0, bits - static_cast<int>(k));
             livehd::cprop_value::retire(inner);
-            consumed            = true;
+            consumed = true;
             const auto narrowed = window(input, bits - static_cast<int>(k));
             livehd::cprop_value::retire(keep);
             auto result = make_node(*current_graph, Ntype_op::SHL);
@@ -156,7 +155,7 @@ bool Bitwidth_rewrite::scalar_get_mask_range(hhds::Node_class& node) {
         }
       }
     }
-    auto get    = livehd::cprop_value::make_get_mask(*current_graph, pin, 0, bits);
+    auto get = livehd::cprop_value::make_get_mask(*current_graph, pin, 0, bits);
     auto output = get.create_driver_pin(0);
     livehd::graph_util::set_ubits(output, bits);
     return output;
@@ -173,15 +172,14 @@ bool Bitwidth_rewrite::scalar_get_mask_range(hhds::Node_class& node) {
 // set, not a general cprop invocation: no constant-propagation schedule, state
 // analysis, repeated pack discovery, or fresh-node fixed point runs here.
 void Bitwidth_rewrite::run(hhds::Graph& graph, const std::function<int(const hhds::Pin_class&)>& query,
-                           const std::function<void(const hhds::Pin_class&)>&      erase,
-                           const std::function<void(const hhds::Pin_class&, int)>& publish) {
+                           const std::function<void(const hhds::Pin_class&)>& erase, const std::function<void(const hhds::Pin_class&, int)>& publish) {
   current_graph = &graph;
   livehd::cprop_value::Facts facts;
-  facts.track_wiring  = false;
-  facts.range         = query;
-  facts.erase_range   = erase;
+  facts.track_wiring = false;
+  facts.range = query;
+  facts.erase_range = erase;
   facts.publish_range = publish;
-  livehd::cprop_value::Scope    scope(facts);
+  livehd::cprop_value::Scope scope(facts);
   std::vector<hhds::Node_class> order;
   for (auto node : graph.body().nodes(hhds::Node_order::forward)) {
     order.push_back(node);
@@ -252,10 +250,7 @@ void Bitwidth_rewrite::run(hhds::Graph& graph, const std::function<int(const hhd
     for (const auto driver : node.out_sorted_pins()) {
       if (!driver.is_const() && bits_of(driver) <= 0) {
         livehd::diag::err("pass.bitwidth", "graph-width-unresolved", "internal")
-            .msg("post-bitwidth rewrite left {} driver pin {} in definition '{}' without width/sign",
-                 debug_name(node),
-                 driver.get_port_id(),
-                 graph.get_name())
+            .msg("post-bitwidth rewrite left {} driver pin {} in definition '{}' without width/sign", debug_name(node), driver.get_port_id(), graph.get_name())
             .hint("the rewrite must install width/sign before returning")
             .fatal();
       }

@@ -10,41 +10,40 @@ namespace livehd::usyn {
 // design owner; this records the complete logical region boundary.
 struct Frozen_region {
   static constexpr uint32_t version = 4;
-  std::string               module_name;
-  synth::State_target       target = synth::State_target::cmos;
-  Endpoint_netlist          netlist;
+  std::string module_name;
+  synth::State_target target = synth::State_target::cmos;
+  Endpoint_netlist netlist;
   synth::Source_state_table source;
-  std::vector<uint32_t>     state_bits;
+  std::vector<uint32_t> state_bits;
 };
 
 struct Artifact_limits {
-  uint64_t bytes         = 256ULL * 1024 * 1024;
+  uint64_t bytes = 256ULL * 1024 * 1024;
   uint64_t decoded_bytes = 512ULL * 1024 * 1024;  // conservative storage admission, separate from encoded size
-  uint64_t objects       = 16000000;              // aggregate decoded vector elements, before allocation
-  uint32_t nodes         = 2000000;
-  uint32_t string_bytes  = 1048576;
+  uint64_t objects = 16000000;                    // aggregate decoded vector elements, before allocation
+  uint32_t nodes = 2000000;
+  uint32_t string_bytes = 1048576;
   uint32_t formula_nodes = 16384;
 };
 
 struct Artifact_bytes {
-  Status      status = Status::invalid;
+  Status status = Status::invalid;
   std::string bytes, reason;
 };
 struct Artifact_result {
-  Status                       status = Status::invalid;
+  Status status = Status::invalid;
   std::optional<Frozen_region> region;
-  std::string                  reason;
+  std::string reason;
 };
 
 // Format version 2. Exact-length little-endian fields, explicit enum/boolean
 // validation and bounded allocation; no raw C++ object representation. Failed
 // reads/writes publish no partial artifact. The source/control wrapper is
 // checked against the validated behavioral expansion on both paths.
-Artifact_bytes  serialize_artifact(std::string_view module, synth::State_target target, const Stateful_region& region, Budget& work,
-                                   const Artifact_limits& limits = {});
-Artifact_bytes  serialize_artifact(const Frozen_region& region, Budget& work, const Artifact_limits& limits = {});
-Artifact_result deserialize_artifact(std::string_view bytes, synth::State_target requested_target, Budget& work,
-                                     const Artifact_limits& limits = {});
+Artifact_bytes serialize_artifact(std::string_view module, synth::State_target target, const Stateful_region& region, Budget& work,
+                                  const Artifact_limits& limits = {});
+Artifact_bytes serialize_artifact(const Frozen_region& region, Budget& work, const Artifact_limits& limits = {});
+Artifact_result deserialize_artifact(std::string_view bytes, synth::State_target requested_target, Budget& work, const Artifact_limits& limits = {});
 
 // Cache envelope: the independently reloadable artifact plus the selected
 // endpoint decisions and complete search evidence. `credit` is the search's
@@ -56,22 +55,21 @@ Artifact_result deserialize_artifact(std::string_view bytes, synth::State_target
 // ones. A loaded record is checked for consistency (work <= floor, a bound
 // record's credits cover both, structural covers report.work.admission).
 struct Selection_record {
-  std::string     module_name;
+  std::string module_name;
   Stateful_region selected;
-  Logical_report  report;
-  Credit_floor    credit{};
-  uint64_t        structural = 0;
+  Logical_report report;
+  Credit_floor credit{};
+  uint64_t structural = 0;
 };
 struct Selection_record_result {
-  Status                          status = Status::invalid;
+  Status status = Status::invalid;
   std::optional<Selection_record> record;
-  std::string                     reason;
+  std::string reason;
 };
-Artifact_bytes          serialize_selection_record(std::string_view key, std::string_view module, const Stateful_region& selected,
-                                                   const Logical_report& report, const Credit_floor& credit, uint64_t structural,
-                                                   Budget& work, const Artifact_limits& limits = {});
-Selection_record_result deserialize_selection_record(std::string_view bytes, std::string_view key, synth::State_target target,
-                                                     Budget& work, const Artifact_limits& limits = {});
+Artifact_bytes serialize_selection_record(std::string_view key, std::string_view module, const Stateful_region& selected, const Logical_report& report,
+                                          const Credit_floor& credit, uint64_t structural, Budget& work, const Artifact_limits& limits = {});
+Selection_record_result deserialize_selection_record(std::string_view bytes, std::string_view key, synth::State_target target, Budget& work,
+                                                     const Artifact_limits& limits = {});
 // User-visible names a region binds, supplied by the design owner. Top-level
 // design IO and state names are what equivalence checking matches, so they
 // enter the logical identity; other names do not. Empty vectors mean "none";
@@ -91,9 +89,9 @@ struct Identity_names {
 // names, source spans, the source graph name, local node numbers (only their
 // equalities are kept) and every other region boundary-net name are excluded:
 // a hit rebinds them to the fresh translation.
-Artifact_bytes serialize_logical_identity(const synth::Lnet& raw, const synth::Source_state_table& source,
-                                          const Identity_names& names, const Logical_options& options, uint64_t producer,
-                                          std::string_view context, Budget& work, const Artifact_limits& limits = {});
+Artifact_bytes serialize_logical_identity(const synth::Lnet& raw, const synth::Source_state_table& source, const Identity_names& names,
+                                          const Logical_options& options, uint64_t producer, std::string_view context, Budget& work,
+                                          const Artifact_limits& limits = {});
 
 // Rebind a loaded record to the fresh translation of the same identity:
 // `module`, the RAW port spellings in its frozen netlist and expansion, and the
@@ -103,7 +101,7 @@ Artifact_bytes serialize_logical_identity(const synth::Lnet& raw, const synth::S
 // imported state names/domains differ from the record, is refused as invalid
 // (never guessed); resource refusal is search_exhausted. `record` is unchanged
 // on refusal.
-Status rebind_selection(Selection_record& record, std::string_view module, const synth::Lnet& raw,
-                        const synth::Source_state_table& source, Budget& work, const Artifact_limits& limits = {});
+Status rebind_selection(Selection_record& record, std::string_view module, const synth::Lnet& raw, const synth::Source_state_table& source, Budget& work,
+                        const Artifact_limits& limits = {});
 
 }  // namespace livehd::usyn

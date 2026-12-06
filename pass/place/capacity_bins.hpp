@@ -18,26 +18,24 @@ namespace livehd::placement {
 // reservation); SAT legalization still keeps its own Density_model.
 struct Capacity_bin {
   physical::Rect bounds;
-  double         capacity = 0, before = 0, after = 0;  // usable area; logic-cell area before/after
-  double         density(bool after_moves) const { return capacity > 0 ? (after_moves ? after : before) / capacity : 0; }
+  double capacity = 0, before = 0, after = 0;  // usable area; logic-cell area before/after
+  double density(bool after_moves) const { return capacity > 0 ? (after_moves ? after : before) / capacity : 0; }
 };
 struct Capacity_bins {
   static constexpr double epsilon = 1e-6;
-  static double           overlap(const physical::Rect& a, const physical::Rect& b) {
+  static double overlap(const physical::Rect& a, const physical::Rect& b) {
     return std::max(0., std::min(a.xh, b.xh) - std::max(a.xl, b.xl)) * std::max(0., std::min(a.yh, b.yh) - std::max(a.yl, b.yl));
   }
-  static physical::Rect footprint(const Ann_place& p) {
-    return {double(p.x), double(p.y), double(p.x + p.width), double(p.y + p.height)};
-  }
+  static physical::Rect footprint(const Ann_place& p) { return {double(p.x), double(p.y), double(p.x + p.width), double(p.y + p.height)}; }
 
-  unsigned                  nx = 0, ny = 0;
-  physical::Rect            bounds;
-  double                    dx = 0, dy = 0;
+  unsigned nx = 0, ny = 0;
+  physical::Rect bounds;
+  double dx = 0, dy = 0;
   std::vector<Capacity_bin> bins;
 
   Capacity_bins() = default;
   Capacity_bins(const physical::Rect& area, unsigned bins_x, unsigned bins_y);
-  size_t              index(unsigned x, unsigned y) const { return size_t(x) * ny + y; }
+  size_t index(unsigned x, unsigned y) const { return size_t(x) * ny + y; }
   // (x, y) bin coordinates of the cell center, clamped to the grid.
   std::pair<int, int> bin_xy(const Ann_place& p) const {
     return {std::clamp(int(std::floor((p.x + .5 * p.width - bounds.xl) / dx)), 0, int(nx) - 1),
@@ -69,11 +67,11 @@ struct Capacity_bins {
   double total_capacity() const;
   // Would placing `a` (and optionally `b`, jointly) keep every touched bin's
   // `after` occupancy within limit * capacity?
-  bool   fits(const Ann_place& a, const Ann_place* b, double limit) const;
+  bool fits(const Ann_place& a, const Ann_place* b, double limit) const;
   // Every bin's `after` occupancy is within limit * capacity.
-  bool   within_cap(double limit) const;
+  bool within_cap(double limit) const;
   // Strictly below limit * capacity: the bin can still receive area.
-  bool   has_room(size_t i, double limit) const {
+  bool has_room(size_t i, double limit) const {
     const auto& b = bins[i];
     return b.capacity > 0 && b.after < limit * b.capacity - epsilon;
   }

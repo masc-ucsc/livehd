@@ -24,17 +24,15 @@ inline std::string cell(const std::string& name, double area, const std::vector<
 inline std::string rich_library() {
   return "library(rich) {\n" + cell("INV", 1, {"A"}, "!A") + cell("BUF", 1.5, {"A"}, "A") + cell("NAND2", 2, {"A", "B"}, "!(A&B)")
          + cell("NAND2_BIG", 4, {"A", "B"}, "!(A&B)") + cell("NOR2", 2, {"A", "B"}, "!(A|B)") + cell("AND2", 3, {"A", "B"}, "A&B")
-         + cell("XOR2", 4, {"A", "B"}, "A^B") + cell("AOI21", 3, {"A1", "A2", "B"}, "!((A1&A2)|B)")
-         + cell("MUX2", 5, {"A", "B", "S"}, "(S&B)|(!S&A)") + cell("NAND4", 4, {"A", "B", "C", "D"}, "!(A&B&C&D)") + "}\n";
+         + cell("XOR2", 4, {"A", "B"}, "A^B") + cell("AOI21", 3, {"A1", "A2", "B"}, "!((A1&A2)|B)") + cell("MUX2", 5, {"A", "B", "S"}, "(S&B)|(!S&A)")
+         + cell("NAND4", 4, {"A", "B", "C", "D"}, "!(A&B&C&D)") + "}\n";
 }
-inline std::string nand_library() {
-  return "library(nand) {\n" + cell("INV", 1, {"A"}, "!A") + cell("NAND2", 2, {"A", "B"}, "!(A&B)") + "}\n";
-}
+inline std::string nand_library() { return "library(nand) {\n" + cell("INV", 1, {"A"}, "!A") + cell("NAND2", 2, {"A", "B"}, "!(A&B)") + "}\n"; }
 
 inline Match_library library_of(const std::string& text) {
-  const auto  cells = liberty::scan_comb_cells_text(text);
+  const auto cells = liberty::scan_comb_cells_text(text);
   std::string why;
-  auto        library = Match_library::build(cells, nullptr, why);
+  auto library = Match_library::build(cells, nullptr, why);
   if (!library) {
     throw std::runtime_error("test library: " + why);
   }
@@ -42,16 +40,16 @@ inline Match_library library_of(const std::string& text) {
 }
 
 // A timed cell: the delay from pin i is base[i] + slope * load (ps, fF) at any input slew, the output slew 5 ps.
-inline std::string timed_cell(const std::string& name, double area, double cap, const std::vector<std::string>& pins,
-                              const std::vector<double>& base, double slope, const std::string& function) {
+inline std::string timed_cell(const std::string& name, double area, double cap, const std::vector<std::string>& pins, const std::vector<double>& base,
+                              double slope, const std::string& function) {
   std::string text = "  cell(" + name + ") {\n    area : " + std::to_string(area) + ";\n";
   for (const auto& pin : pins) {
     text += "    pin(" + pin + ") { direction : input; capacitance : " + std::to_string(cap) + "; }\n";
   }
   text += "    pin(Y) { direction : output; function : \"" + function + "\";\n";
   for (size_t i = 0; i < pins.size(); ++i) {
-    const auto row  = std::to_string(base[i]) + ", " + std::to_string(base[i] + 100 * slope);
-    text           += "      timing() { related_pin : \"" + pins[i] + "\";\n";
+    const auto row = std::to_string(base[i]) + ", " + std::to_string(base[i] + 100 * slope);
+    text += "      timing() { related_pin : \"" + pins[i] + "\";\n";
     for (const char* edge : {"cell_rise", "cell_fall"}) {
       text += std::string("        ") + edge + "(t) { values(\"" + row + "\", \"" + row + "\"); }\n";
     }
@@ -69,17 +67,16 @@ inline std::string sized_library() {
       = "library(sized) {\n  delay_model : table_lookup;\n  time_unit : \"1ps\";\n  capacitive_load_unit (1,ff);\n"
         "  lu_table_template(t) {\n    variable_1 : input_net_transition;\n"
         "    variable_2 : total_output_net_capacitance;\n    index_1 (\"1, 100\");\n    index_2 (\"0, 100\");\n  }\n";
-  text += timed_cell("INVx1", 1, 1, {"A"}, {10}, 4, "!A") + timed_cell("INVx2", 2, 2, {"A"}, {10}, 2, "!A")
-          + timed_cell("INVx4", 4, 4, {"A"}, {10}, 1, "!A") + timed_cell("BUFx1", 2, 1, {"A"}, {20}, 4, "A")
-          + timed_cell("NAND2x1", 2, 1, {"A", "B"}, {10, 30}, 4, "!(A&B)")
+  text += timed_cell("INVx1", 1, 1, {"A"}, {10}, 4, "!A") + timed_cell("INVx2", 2, 2, {"A"}, {10}, 2, "!A") + timed_cell("INVx4", 4, 4, {"A"}, {10}, 1, "!A")
+          + timed_cell("BUFx1", 2, 1, {"A"}, {20}, 4, "A") + timed_cell("NAND2x1", 2, 1, {"A", "B"}, {10, 30}, 4, "!(A&B)")
           + timed_cell("NAND2x2", 4, 2, {"A", "B"}, {10, 30}, 2, "!(A&B)");
   return text + "}\n";
 }
 inline Match_library timed_library_of(const std::string& text) {
-  const auto  cells  = liberty::scan_comb_cells_text(text);
-  const auto  timing = liberty::timing::parse(text);
+  const auto cells = liberty::scan_comb_cells_text(text);
+  const auto timing = liberty::timing::parse(text);
   std::string why;
-  auto        library = Match_library::build(cells, &timing, why);
+  auto library = Match_library::build(cells, &timing, why);
   if (!library) {
     throw std::runtime_error("test library: " + why);
   }
@@ -88,11 +85,10 @@ inline Match_library timed_library_of(const std::string& text) {
 
 // 64 assignments at a time: `sources[i]` holds the 64 values of source i (the inputs, then the latch outputs).
 // Returns the outputs, then the latch inputs. An undriven one reads 0.
-inline std::vector<uint64_t> simulate(const synth::Cell_netlist& net, const synth::Cell_library& lib,
-                                      const std::vector<uint64_t>& sources) {
+inline std::vector<uint64_t> simulate(const synth::Cell_netlist& net, const synth::Cell_library& lib, const std::vector<uint64_t>& sources) {
   using Cells = synth::Cell_netlist;
   std::vector<uint64_t> value(net.signals.size(), 0);
-  std::vector<uint8_t>  known(net.signals.size(), 0);
+  std::vector<uint8_t> known(net.signals.size(), 0);
   for (size_t i = 0; i < net.sources.size(); ++i) {
     value[net.sources[i]] = sources[i];
     known[net.sources[i]] = 1;
@@ -108,8 +104,8 @@ inline std::vector<uint64_t> simulate(const synth::Cell_netlist& net, const synt
     if (known[signal]) {
       return value[signal];
     }
-    const auto&           cell  = net.cells[net.signals[signal].index];
-    const auto            truth = lib.type(cell.type).truth;
+    const auto& cell = net.cells[net.signals[signal].index];
+    const auto truth = lib.type(cell.type).truth;
     std::vector<uint64_t> in;
     for (const auto f : cell.fanins) {
       in.push_back(self(self, f));

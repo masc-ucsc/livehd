@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <format>
+#include <initializer_list>
 #include <map>
+#include <optional>
 #include <print>
 #include <string>
 
@@ -16,6 +18,7 @@
 #include "cell.hpp"
 #include "hhds/attrs/srcid.hpp"
 #include "host_mem.hpp"
+#include "inline_sub.hpp"
 #include "latch_contract.hpp"
 #include "lnet_ops.hpp"
 #include "node_util.hpp"
@@ -54,7 +57,7 @@ hhds::Pin_class inverted_bit_operand(const hhds::Node_class& m) {
     return {};
   }
   hhds::Pin_class var;
-  size_t          operands = 0, zeros = 0;
+  size_t operands = 0, zeros = 0;
   for (auto sink : m.inp_sorted_pins()) {
     const auto d = sink.get_driver_pin();
     ++operands;
@@ -85,7 +88,7 @@ std::string nearest_named_signal(const hhds::Node_class& n, std::string_view& re
   // would still let a single node enqueue the whole fan-out.
   constexpr size_t kMaxNodes = 256;
   constexpr size_t kMaxEdges = 4096;
-  relation                   = {};
+  relation = {};
   if (n.is_invalid()) {
     return {};
   }
@@ -107,9 +110,9 @@ std::string nearest_named_signal(const hhds::Node_class& n, std::string_view& re
   }
   const auto walk = [&](bool downstream) -> std::string {
     absl::flat_hash_set<hhds::Node_class> seen{n};
-    std::vector<hhds::Node_class>         frontier{n};
-    size_t                                nodes = 0;
-    size_t                                edges = 0;
+    std::vector<hhds::Node_class> frontier{n};
+    size_t nodes = 0;
+    size_t edges = 0;
     while (!frontier.empty() && nodes < kMaxNodes && edges < kMaxEdges) {
       std::vector<hhds::Node_class> next;
       for (const auto& cur : frontier) {
@@ -188,7 +191,7 @@ std::string nearest_named_signal(const hhds::Node_class& n, std::string_view& re
 // An all-unknown 4096-bit literal would otherwise take the whole message
 // hostage, so a long spelling is elided in the middle.
 [[nodiscard]] std::string const_brief(const Dlop& v) {
-  auto       s   = std::format("{}", v);  // Dlop's formatter renders to_pyrope()
+  auto s = std::format("{}", v);  // Dlop's formatter renders to_pyrope()
   const auto bin = v.to_binary();
   const auto unk = static_cast<size_t>(std::count(bin.begin(), bin.end(), '?'));
   if (s.size() > 44) {
@@ -200,7 +203,7 @@ std::string nearest_named_signal(const hhds::Node_class& n, std::string_view& re
 // "<cell>_<nid>" plus the nearest named signal: `shl_10620 (feeds 'mshr_d')`.
 [[nodiscard]] std::string node_identity(const hhds::Node_class& n) {
   std::string_view rel;
-  const auto       nm = nearest_named_signal(n, rel);
+  const auto nm = nearest_named_signal(n, rel);
   if (nm.empty()) {
     return gu::debug_name(n);
   }
@@ -248,16 +251,16 @@ void rewrite_trivial_rems(hhds::Graph* g) {
     to_fix.push_back(n);
   }
   for (auto n : to_fix) {
-    auto          a  = gu::get_driver_of_sink_name(n, "a");
-    auto          b  = gu::get_driver_of_sink_name(n, "b");  // named: gcc -Wdangling-reference on const_of(temporary)
-    const auto&   bc = gu::const_of(b);
+    auto a = gu::get_driver_of_sink_name(n, "a");
+    auto b = gu::get_driver_of_sink_name(n, "b");  // named: gcc -Wdangling-reference on const_of(temporary)
+    const auto& bc = gu::const_of(b);
     const int64_t bv = bc.to_just_i64();
     const uint64_t ba = bv < 0 ? uint64_t{0} - static_cast<uint64_t>(bv) : static_cast<uint64_t>(bv);
 
     auto andn = gu::create_typed_node(*g, Ntype_op::And, gu::bits_of(n.get_driver_pin(0)));
     gu::setup_sink_by_name(andn, "as").connect_driver(a);
     gu::setup_sink_by_name(andn, "as").connect_driver(gu::create_const(*g, *Dlop::create_integer(ba - 1)));
-    auto                         newd = andn.create_driver_pin(0);
+    auto newd = andn.create_driver_pin(0);
     // SNAPSHOT the fan-out: connect_driver() below adds an edge, which
     // invalidates the lazy out_edges() view this used to rewire from.
     std::vector<hhds::Pin_class> readers;
@@ -271,66 +274,282 @@ void rewrite_trivial_rems(hhds::Graph* g) {
   }
 }
 
-// A latch whose enable is absent or constant has no latch cell and no place on a die. Always
-  // transparent (enable absent / non-zero) it is a buffer; never open (enable 0) it holds its
-// power-on value for ever, i.e. a constant (`initial`, else any value: 0 refines the undefined one,
-// the policy the ASIC flows already apply). Left native either shape reaches the placer as an
-// unmapped `latch` (LiteX `always @(*)` blocks that read a reg they also assign produce it).
-void rewrite_unplaceable_latches(hhds::Graph* g) {
-  struct Latch_fold {
-    hhds::Node_class n;
-    bool             never_open;
-  };
-  std::vector<Latch_fold> folds;
-  for (auto n : g->body().nodes()) {
-    if (gu::type_op_of(n) != Ntype_op::Latch) {
-      continue;
-    }
-    const auto en  = gu::get_driver_of_sink_name(n, "enable");
-    const auto din = gu::get_driver_of_sink_name(n, "din");
-    const auto ini = gu::get_driver_of_sink_name(n, "initial");
-    const auto q   = n.get_driver_pin(0);
-    if (din.is_invalid() || (!en.is_invalid() && !en.is_const())) {
-      continue;  // a variable enable is a real latch
-    }
-    if (!gu::get_driver_of_sink_name(n, "reset_pin").is_invalid() || !gu::get_driver_of_sink_name(n, "clock_pin").is_invalid()) {
-      continue;
-    }
-    bool never_open = false;
-    if (!en.is_invalid()) {
-      const auto& ec = gu::const_of(en);
-      if (ec.has_unknowns()) {
-        continue;
-      }
-      never_open = ec.is_known_false();
-    }
-    if (never_open) {
-      if (!ini.is_invalid() && (!ini.is_const() || gu::const_of(ini).has_unknowns())) {
-        continue;
-      }
-    } else if (!ini.is_invalid() || gu::bits_of(din) != gu::bits_of(q) || gu::is_unsign(din) != gu::is_unsign(q)) {
-      continue;  // a power-on value makes the transparent form observable only before the first eval; keep it native
-    }
-    folds.push_back({n, never_open});
+namespace {
+
+// A Latch's controls once constants are read: the enable as its polarity sees it, and the
+// reset as `negreset` sees it.
+enum class Latch_enable : uint8_t { variable, open, shut };
+enum class Latch_reset : uint8_t { none, variable, asserted, released, opaque };
+
+[[nodiscard]] Latch_enable latch_enable_level(const hhds::Node_class& n) {
+  const auto en = gu::get_driver_of_sink_name(n, "enable");
+  const auto pc = gu::get_driver_of_sink_name(n, "posclk");
+  if (!pc.is_invalid() && (!pc.is_const() || gu::const_of(pc).has_unknowns())) {
+    return Latch_enable::variable;  // no known polarity: no known level either
   }
-  for (const auto& f : folds) {
-    const auto                   n   = f.n;
-    const auto                   ini = gu::get_driver_of_sink_name(n, "initial");
-    hhds::Pin_class              repl;
-    if (f.never_open) {
-      repl = gu::create_const(*g, ini.is_invalid() ? *Dlop::create_integer(0) : gu::const_of(ini));
-    } else {
-      repl = gu::get_driver_of_sink_name(n, "din");
+  if (en.is_invalid()) {
+    return Latch_enable::open;
+  }
+  if (!en.is_const() || gu::const_of(en).has_unknowns()) {
+    // `q = en ? q : q`: a latch that only ever loads its own value holds, like a shut one.
+    const auto din = gu::get_driver_of_sink_name(n, "din");
+    return !din.is_invalid() && din == n.get_driver_pin(0) ? Latch_enable::shut : Latch_enable::variable;
+  }
+  const bool active_low = !pc.is_invalid() && gu::const_of(pc).is_known_false();
+  const bool nonzero = !gu::const_of(en).is_known_zero();
+  return nonzero != active_low ? Latch_enable::open : Latch_enable::shut;
+}
+
+[[nodiscard]] Latch_reset latch_reset_level(const hhds::Node_class& n, bool& neg_reset) {
+  neg_reset = false;
+  const auto rst = gu::get_driver_of_sink_name(n, "reset_pin");
+  if (rst.is_invalid()) {
+    return Latch_reset::none;
+  }
+  if (const auto nr = gu::get_driver_of_sink_name(n, "negreset"); !nr.is_invalid()) {
+    if (!nr.is_const() || gu::const_of(nr).has_unknowns()) {
+      return Latch_reset::opaque;
     }
-    std::vector<hhds::Pin_class> readers;
-    for (const auto& e : n.get_driver_pin(0).out_edges()) {
+    neg_reset = !gu::const_of(nr).is_known_false();
+  }
+  if (!rst.is_const()) {
+    return Latch_reset::variable;
+  }
+  if (gu::const_of(rst).has_unknowns()) {
+    return Latch_reset::opaque;  // a `?` reset is not a constant control; leave it to the latch-cell planner
+  }
+  // A multi-bit reset is asserted when non-zero (cgen's `if (rst)`).
+  return !gu::const_of(rst).is_known_zero() != neg_reset ? Latch_reset::asserted : Latch_reset::released;
+}
+
+// The constant every value in `vals` refines to at `bits` bits, MSB first for Dlop::from_binary:
+// a bit known in some value takes that value, a bit unknown everywhere (or a null value, an
+// undefined state) takes 0. nullopt when two values know a bit differently.
+[[nodiscard]] std::optional<std::string> refined_latch_bits(std::initializer_list<const Dlop*> vals, int bits) {
+  std::string txt(static_cast<size_t>(bits), '0');
+  for (int b = 0; b < bits; ++b) {
+    int known = -1;
+    for (const auto* v : vals) {
+      if (v == nullptr || v->unknown_bit_test(b)) {
+        continue;
+      }
+      const int bit = v->bit_test(b) ? 1 : 0;
+      if (known >= 0 && known != bit) {
+        return std::nullopt;
+      }
+      known = bit;
+    }
+    if (known == 1) {
+      txt[static_cast<size_t>(bits - 1 - b)] = '1';
+    }
+  }
+  return txt;
+}
+
+void drop_latch_sink(const hhds::Node_class& n, std::string_view pin) {
+  const auto pid = Ntype::get_sink_pid(Ntype_op::Latch, pin);
+  std::vector<hhds::Pin_class> doomed;  // snapshot, then delete
+  for (auto sink : n.inp_sorted_pins()) {
+    if (sink.get_port_id() == pid) {
+      doomed.push_back(sink);
+    }
+  }
+  for (const auto& sink : doomed) {
+    sink.del_sink();
+  }
+}
+
+// One Latch with constant controls rewritten in `g` (see rewrite_unplaceable_latches). True when
+// it changed: removed (its readers moved to the value it always shows) or rewired in place.
+bool simplify_constant_latch(hhds::Graph& g, const hhds::Node_class& n) {
+  if (!gu::get_driver_of_sink_name(n, "clock_pin").is_invalid()) {
+    return false;  // reserved on a latch, never given a meaning
+  }
+  const auto q = n.get_driver_pin(0);
+  const auto din = gu::get_driver_of_sink_name(n, "din");
+  auto ini = gu::get_driver_of_sink_name(n, "initial");
+  const int bits = gu::bits_of(q);
+  if (din.is_invalid() || bits <= 0 || (!ini.is_invalid() && ini == q)) {
+    return false;
+  }
+  const bool is_signed = !gu::is_unsign(q);
+  bool neg_reset = false;
+  auto rst_level = latch_reset_level(n, neg_reset);
+  const auto en_level = latch_enable_level(n);
+  if (rst_level == Latch_reset::opaque) {
+    return false;
+  }
+  // New cells join the latch's color: pass.color already ran, the partition is cut from it later.
+  const auto adopt = [&](const hhds::Pin_class& p) {
+    if (gu::has_color(n) && !p.is_const()) {
+      gu::set_color(p.get_master_node(), gu::color_of(n));
+    }
+    return p;
+  };
+  const auto const_pin = [&](const std::string& txt) { return gu::create_const(g, *Dlop::from_binary(txt, !is_signed)); };
+  const auto zeros = std::string(static_cast<size_t>(bits), '0');
+  // `p` as Q reads it: `bits` wide with Q's sign (a constant's unknown bits refined to 0).
+  const auto fit = [&](const hhds::Pin_class& p) -> hhds::Pin_class {
+    if (p.is_const()) {
+      return const_pin(*refined_latch_bits({&gu::const_of(p)}, bits));
+    }
+    if (gu::bits_of(p) == bits && gu::is_unsign(p) == !is_signed) {
+      return p;
+    }
+    return adopt(gu::fit_to_port(g, p, bits, is_signed));
+  };
+  const auto replace = [&](const hhds::Pin_class& repl) {
+    std::vector<hhds::Pin_class> readers;  // snapshot: connect_driver below invalidates the lazy view
+    for (const auto& e : q.out_edges()) {
       readers.push_back(e.sink);
     }
     for (const auto& reader : readers) {
       reader.connect_driver(repl);
     }
     n.del_node();
+    return true;
+  };
+  // With a reset, an absent `initial` resets to 0 (cgen's default); without one the power-on
+  // value is undefined.
+  const auto zero = Dlop::create_integer(0);
+  const Dlop* reset_value = nullptr;
+
+  bool changed = false;
+  if (rst_level == Latch_reset::asserted) {
+    // Permanently asserted: the level reset has priority, so Q shows the reset value at all times.
+    return replace(ini.is_invalid() ? const_pin(zeros) : fit(ini));
   }
+  if (rst_level == Latch_reset::released) {
+    // Never asserted: a plain latch. `initial` was the RESET value, not a power-on one, so it goes too.
+    for (const auto* pin : {"reset_pin", "negreset", "async", "initial"}) {
+      drop_latch_sink(n, pin);
+    }
+    ini = {};
+    rst_level = Latch_reset::none;
+    changed = true;
+  }
+
+  if (rst_level == Latch_reset::none) {
+    if (en_level == Latch_enable::open) {
+      // Always transparent: a buffer. A power-on value is overwritten before any evaluation reads Q.
+      return din == q ? changed : replace(fit(din));
+    }
+    if (!ini.is_invalid() && !ini.is_const()) {
+      return changed;
+    }
+    const Dlop* power_on = ini.is_invalid() ? nullptr : &gu::const_of(ini);
+    if (en_level == Latch_enable::shut) {
+      // Never opens: the power-on value for ever (0 refines an undefined one).
+      return replace(const_pin(*refined_latch_bits({power_on}, bits)));
+    }
+    // Opens on a variable enable but only ever loads one constant: Q is the power-on value until
+    // the first open and that constant after it, one constant when the two agree.
+    if (din.is_const()) {
+      if (auto k = refined_latch_bits({&gu::const_of(din), power_on}, bits)) {
+        return replace(const_pin(*k));
+      }
+    }
+    return changed;
+  }
+
+  // A live reset.
+  if (ini.is_invalid()) {
+    reset_value = zero.get();
+  } else if (ini.is_const()) {
+    reset_value = &gu::const_of(ini);
+  }
+  const auto rst = gu::get_driver_of_sink_name(n, "reset_pin");
+  if (en_level == Latch_enable::open) {
+    // Always transparent behind a level reset with priority: `rst ? initial : din`, a mux.
+    if (din == q) {
+      return changed;
+    }
+    hhds::Pin_class sel = rst;
+    if (gu::bits_of(rst) != 1 || !gu::is_unsign(rst)) {
+      auto ror = gu::create_typed_node(g, Ntype_op::Ror);  // asserted when non-zero
+      rst.connect_sink(gu::setup_sink_by_name(ror, "as"));
+      sel = adopt(ror.create_driver_pin(0));
+      gu::set_ubits(sel, 1);
+    }
+    const auto rval = ini.is_invalid() ? const_pin(zeros) : fit(ini);
+    const auto data = fit(din);
+    auto mux = gu::create_typed_node(g, Ntype_op::Mux);
+    sel.connect_sink(gu::setup_sink_pid(mux, 0));
+    (neg_reset ? rval : data).connect_sink(gu::setup_sink_pid(mux, 1));  // the arm a 0 select picks
+    (neg_reset ? data : rval).connect_sink(gu::setup_sink_pid(mux, 2));
+    const auto out = adopt(mux.create_driver_pin(0));
+    if (is_signed) {
+      gu::set_sbits(out, bits);
+    } else {
+      gu::set_ubits(out, bits);
+    }
+    return replace(out);
+  }
+  if (en_level == Latch_enable::shut) {
+    if (reset_value != nullptr) {
+      // Undefined until the first reset, the reset value from then on: that constant.
+      return replace(const_pin(*refined_latch_bits({reset_value}, bits)));
+    }
+    // A variable reset value: the reset IS the enable. Q loads `initial` while the reset is
+    // asserted and holds it after, a plain latch on the reset.
+    if (gu::bits_of(rst) != 1 || !gu::is_unsign(rst)) {
+      return changed;
+    }
+    const auto rval = fit(ini);
+    for (const auto* pin : {"din", "enable", "posclk", "reset_pin", "negreset", "async", "initial"}) {
+      drop_latch_sink(n, pin);
+    }
+    rval.connect_sink(gu::setup_sink_by_name(n, "din"));
+    rst.connect_sink(gu::setup_sink_by_name(n, "enable"));
+    if (neg_reset) {
+      gu::create_const(g, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_by_name(n, "posclk"));  // open while 0
+    }
+    return true;
+  }
+  // A variable enable and a live reset that load constants only: Q is undefined, the reset value
+  // or the constant data, one constant when the two agree.
+  if (din.is_const() && reset_value != nullptr) {
+    if (auto k = refined_latch_bits({&gu::const_of(din), reset_value}, bits)) {
+      return replace(const_pin(*k));
+    }
+  }
+  return changed;
+}
+
+}  // namespace
+
+// Latches whose controls are constant, simplified before mapping (region_blast.hpp). No shape
+// below has a latch cell, or it wastes one; left native it reaches the placer as an unmapped
+// `latch` (LiteX `always @(*)` blocks that read a reg they also assign, a reset port tied off at
+// the instance):
+//   reset always asserted   -> the reset value (`initial`, else 0): a constant or a wire
+//   reset never asserted    -> the reset and its `initial` removed; the plain latch goes on below
+//   enable always open      -> a buffer of `din`, or `rst ? initial : din` with a live reset
+//   enable never open       -> the power-on value (0 refines an undefined one); with a live reset
+//                              its constant reset value, or a latch ON the reset that loads a
+//                              variable reset value
+//   constant data           -> one constant when the data agrees with the power-on / reset value
+//                              (a bit undefined in one takes the other's value)
+// A `?` control is left alone: it is not a constant the latch-cell planner can trust either.
+int rewrite_unplaceable_latches(hhds::Graph* g) {
+  int changed = 0;
+  // To a fixed point: a folded latch can make another latch's control constant.
+  for (bool progress = true; progress;) {
+    progress = false;
+    std::vector<hhds::Node_class> latches;
+    for (auto n : g->body().nodes()) {
+      if (gu::type_op_of(n) == Ntype_op::Latch) {
+        latches.push_back(n);
+      }
+    }
+    for (const auto& n : latches) {
+      if (simplify_constant_latch(*g, n)) {
+        ++changed;
+        progress = true;
+      }
+    }
+  }
+  return changed;
 }
 
 // A region consisting solely of a constant shift is pure bus wiring (plus
@@ -347,9 +566,9 @@ bool rewrite_single_shift(const livehd::partition::Region_body& rb) {
   const auto single_shift_op = rb.nodes.size() == 1 ? gu::type_op_of(rb.nodes.front()) : Ntype_op::Invalid;
   if (single_shift_op == Ntype_op::SHL || single_shift_op == Ntype_op::SRA) {
     const auto src_node = rb.nodes.front();
-    const auto a        = gu::get_driver_of_sink_name(src_node, "a");
-    const auto b        = gu::get_driver_of_sink_name(src_node, "b");
-    auto       ait      = region_in_name.find(a);
+    const auto a = gu::get_driver_of_sink_name(src_node, "a");
+    const auto b = gu::get_driver_of_sink_name(src_node, "b");
+    auto ait = region_in_name.find(a);
     if (!a.is_invalid() && b.is_const() && (a.is_const() || ait != region_in_name.end())) {
       auto node = gu::create_typed_node(*rb.body, single_shift_op);
       if (a.is_const()) {
@@ -358,8 +577,8 @@ bool rewrite_single_shift(const livehd::partition::Region_body& rb) {
         rb.body->get_input_pin(ait->second).connect_sink(gu::setup_sink_by_name(node, "a"));
       }
       gu::create_const(*rb.body, gu::const_of(b)).connect_sink(gu::setup_sink_by_name(node, "b"));
-      auto out  = node.create_driver_pin(0);
-      int  bits = 1;
+      auto out = node.create_driver_pin(0);
+      int bits = 1;
       for (const auto& port : rb.outputs) {
         bits = std::max(bits, port.bits);
       }
@@ -380,12 +599,12 @@ bool rewrite_single_shift(const livehd::partition::Region_body& rb) {
 }
 
 Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_options& options, const Blast_hooks& hooks) {
-  Region_blast           result;
-  const std::string_view from_pass  = options.logical_state ? "pass.usyn" : "pass.abc";
-  result.logical_state              = options.logical_state;
+  Region_blast result;
+  const std::string_view from_pass = options.logical_state ? "pass.usyn" : "pass.abc";
+  result.logical_state = options.logical_state;
   const uint64_t logical_rss_before = options.logical_state && hooks.over_budget ? cost::process_footprint_bytes() : 0;
-  size_t         logical_checkpoint = 0;
-  const auto     admit_logical      = [&](size_t projected_nodes) {
+  size_t logical_checkpoint = 0;
+  const auto admit_logical = [&](size_t projected_nodes) {
     if (projected_nodes > options.logical_max_nodes) {
       return false;
     }
@@ -397,20 +616,20 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
     return true;
   };
-  auto&      lnet                 = result.lnet;
-  auto&      flops                = result.flops;
-  auto&      bboxes               = result.bboxes;
-  auto&      region               = result.region;
-  auto&      native_comb_logic    = result.native_comb_logic;
-  auto&      region_in_name       = result.region_in_name;
-  auto&      pi_order             = result.pi_order;
-  auto&      all_pi_order         = result.all_pi_order;
-  auto&      bbox_pi              = result.bbox_pi;
-  auto&      po_order             = result.po_order;
-  auto&      bbox_po              = result.bbox_po;
-  auto&      direct_native_output = result.direct_native_output;
-  auto&      has_dummy_po         = result.has_dummy_po;
-  const auto trace_stage          = [&](std::string_view name) {
+  auto& lnet = result.lnet;
+  auto& flops = result.flops;
+  auto& bboxes = result.bboxes;
+  auto& region = result.region;
+  auto& native_comb_logic = result.native_comb_logic;
+  auto& region_in_name = result.region_in_name;
+  auto& pi_order = result.pi_order;
+  auto& all_pi_order = result.all_pi_order;
+  auto& bbox_pi = result.bbox_pi;
+  auto& po_order = result.po_order;
+  auto& bbox_po = result.bbox_po;
+  auto& direct_native_output = result.direct_native_output;
+  auto& has_dummy_po = result.has_dummy_po;
+  const auto trace_stage = [&](std::string_view name) {
     if (hooks.stage) {
       hooks.stage(name);
     }
@@ -450,14 +669,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // also means a systematically broken region would print one line per node:
   // report the first kMaxRefusals in full and summarize the rest.
   constexpr size_t kMaxRefusals = 10;
-  size_t           refusals     = 0;
-  const auto       refuse       = [&](const hhds::Node_class& bad,
-                                      std::string_view        code,
-                                      std::string_view        category,
-                                      std::string_view        what,
-                                      std::string_view        hint     = {},
-                                      const hhds::Pin_class&  note_pin = {},
-                                      std::string_view        note_msg = {}) {
+  size_t refusals = 0;
+  const auto refuse = [&](const hhds::Node_class& bad, std::string_view code, std::string_view category, std::string_view what, std::string_view hint = {},
+                          const hhds::Pin_class& note_pin = {}, std::string_view note_msg = {}) {
     unsupported = true;
     if (refusals++ >= kMaxRefusals) {
       return;  // counted; the post-loop summary reports the total
@@ -477,38 +691,29 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   };
 
   // SHL / SRA share this: the amount is a constant the mapper cannot use.
-  const auto refuse_shift_amount
-      = [&](const hhds::Node_class& bad, std::string_view op_name, const Dlop& amt, const hhds::Pin_class& amt_pin) {
-          // UNKNOWN is tested FIRST, and that order is load-bearing: Dlop::unknown()
-          // fills the base plane with -1 (hlop init_unknown) and Dlop::is_negative()
-          // reads only that plane, so EVERY x-carrying value answers "negative".
-          // `!has_unknowns() && is_negative()` is the idiom upass/tolg already uses
-          // (pin_can_be_negative); with the tests the other way round every unknown
-          // amount is misreported as a livehd internal bug.
-          if (!amt.has_unknowns() && amt.is_negative()) {
-            refuse(
-                bad,
-                "negative-shift-amount",
-                "internal",
-                std::format("{} shift amount is the NEGATIVE constant {} -- a shift count must be >= 0", op_name, const_brief(amt)),
-                "no pass should have produced this: upass.bitwidth rejects a negative shift count, so a negative "
-                "constant reaching synthesis is a folding/lowering bug in livehd, not a design error",
-                amt_pin,
-                "shift amount defined here");
-            return;
-          }
-          refuse(bad,
-                 "unknown-shift-amount",
-                 "unsupported",
-                 std::format("{} shift amount is the constant {}, which carries unknown (?) bits -- ABC has no X value, so "
-                             "the shift cannot be technology-mapped",
-                             op_name,
-                             const_brief(amt)),
-                 "a RUNTIME (non-constant) shift amount is supported and becomes a barrel shifter; only an UNKNOWN constant "
-                 "is not. Trace the amount back to the value that was never given a definite assignment",
-                 amt_pin,
-                 "shift amount defined here");
-        };
+  const auto refuse_shift_amount = [&](const hhds::Node_class& bad, std::string_view op_name, const Dlop& amt, const hhds::Pin_class& amt_pin) {
+    // UNKNOWN is tested FIRST, and that order is load-bearing: Dlop::unknown()
+    // fills the base plane with -1 (hlop init_unknown) and Dlop::is_negative()
+    // reads only that plane, so EVERY x-carrying value answers "negative".
+    // `!has_unknowns() && is_negative()` is the idiom upass/tolg already uses
+    // (pin_can_be_negative); with the tests the other way round every unknown
+    // amount is misreported as a livehd internal bug.
+    if (!amt.has_unknowns() && amt.is_negative()) {
+      refuse(bad, "negative-shift-amount", "internal",
+             std::format("{} shift amount is the NEGATIVE constant {} -- a shift count must be >= 0", op_name, const_brief(amt)),
+             "no pass should have produced this: upass.bitwidth rejects a negative shift count, so a negative "
+             "constant reaching synthesis is a folding/lowering bug in livehd, not a design error",
+             amt_pin, "shift amount defined here");
+      return;
+    }
+    refuse(bad, "unknown-shift-amount", "unsupported",
+           std::format("{} shift amount is the constant {}, which carries unknown (?) bits -- ABC has no X value, so "
+                       "the shift cannot be technology-mapped",
+                       op_name, const_brief(amt)),
+           "a RUNTIME (non-constant) shift amount is supported and becomes a barrel shifter; only an UNKNOWN constant "
+           "is not. Trace the amount back to the value that was never given a definite assignment",
+           amt_pin, "shift amount defined here");
+  };
 
   Wiring_blaster<Lid> wiring_blaster;
 
@@ -534,9 +739,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // the latch/AND nodes they absorb, gate output -> Region_blast::icgs index
   // (the gated clock is a PI of the mapped logic, read back from the cell),
   // and gate output -> why it stays native.
-  absl::flat_hash_set<hhds::Node_class>                    icg_absorbed;
-  absl::flat_hash_map<hhds::Pin_class, int32_t>            icg_of_gclk;
-  absl::flat_hash_map<hhds::Pin_class, std::string>        icg_rejected;
+  absl::flat_hash_set<hhds::Node_class> icg_absorbed;
+  absl::flat_hash_map<hhds::Pin_class, int32_t> icg_of_gclk;
+  absl::flat_hash_map<hhds::Pin_class, std::string> icg_rejected;
   for (size_t pi = 0; pi < rb.inputs.size(); ++pi) {
     region_input_index.emplace(rb.inputs[pi].src_driver, pi);
   }
@@ -546,9 +751,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     if (drv.is_invalid()) {
       return ops.konst(false);
     }
-    int  w    = gu::bits_of(drv);
+    int w = gu::bits_of(drv);
     bool sign = !gu::is_unsign(drv);
-    int  eff  = i;
+    int eff = i;
     if (w != 0 && i >= w) {
       eff = sign ? w - 1 : -1;  // -1 => constant 0 above an unsigned width
     }
@@ -561,21 +766,21 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
     if (drv.is_const()) {
       const auto& val = gu::const_of(drv);
-      const auto  net = ops.konst(val.bit_test(eff));
-      slots[eff]      = net;
+      const auto net = ops.konst(val.bit_test(eff));
+      slots[eff] = net;
       return net;
     }
     if (auto it = region_input_index.find(drv); it != region_input_index.end()) {
-      const size_t pi  = it->second;
-      const auto   net = lnet.add_input(std::format("{}_b{}", rb.inputs[pi].name, eff));
-      slots[eff]       = net;
+      const size_t pi = it->second;
+      const auto net = lnet.add_input(std::format("{}_b{}", rb.inputs[pi].name, eff));
+      slots[eff] = net;
       all_pi_order.push_back({Pi_kind::region_input, pi_order.size()});
       pi_order.emplace_back(pi, eff);
       return net;
     }
     if (auto it = bbox_output_index.find(drv); it != bbox_output_index.end()) {
       const auto net = lnet.add_input({});  // unnamed
-      slots[eff]     = net;
+      slots[eff] = net;
       all_pi_order.push_back({Pi_kind::bbox_output, bbox_pi.size()});
       bbox_pi.emplace_back(it->second.first, it->second.second, eff);
       return net;
@@ -584,17 +789,14 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       // A recognized clock gate's output: the ICG cell drives it on read-back.
       I(eff == 0);  // a gate output is one bit (wider reads sign/zero-extend above)
       const auto net = lnet.add_input(std::format("__icg{}_gclk", it->second));
-      slots[eff]     = net;
+      slots[eff] = net;
       all_pi_order.push_back({Pi_kind::icg_output, static_cast<size_t>(it->second)});
       return net;
     }
     auto master = drv.get_master_node();
     if (gu::type_op_of(master) == Ntype_op::Set_mask || gu::type_op_of(master) == Ntype_op::Concat) {
       const auto net = wiring_blaster.bit(
-          drv,
-          eff,
-          abc_bit,
-          [&] { return ops.zero(); },
+          drv, eff, abc_bit, [&] { return ops.zero(); },
           [&](std::string_view why) {
             if (!unsupported) {
               refuse(master, "unsupported-cell", "unsupported", why);
@@ -610,14 +812,11 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // downstream cone. Suppress follow-on diagnostics once the first missing
     // producer has identified the region-level failure.
     if (!unsupported) {
-      refuse(drv.get_master_node(),
-             "unmaterialized-driver",
-             "internal",
-             std::format("bit {} of this driver could not be materialized", eff),
+      refuse(drv.get_master_node(), "unmaterialized-driver", "internal", std::format("bit {} of this driver could not be materialized", eff),
              "the colored region contains a combinational cycle or an invalid boundary; refusing to emit a wrong netlist");
     }
     const auto net = ops.konst(false);
-    slots[eff]     = net;
+    slots[eff] = net;
     return net;
   };
 
@@ -646,23 +845,22 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // that yosys's normalize then mapped to DFFHQNx1 + 64 INVx1 + 24 extra HB1
   // (18.196 vs 17.729 um^2, 114.5 vs 102.8 ps on ASAP7), and left every
   // reset-cone node native with fanout 77-113 (br_amba_axi_demux 2045 ps).
-  absl::flat_hash_set<hhds::Node_class>                        clk_demoted;
+  absl::flat_hash_set<hhds::Node_class> clk_demoted;
   // Derived-clock registers kept native, keyed by the precise reason.
   std::map<std::string, absl::flat_hash_set<hhds::Node_class>> clk_demoted_by;
-  const std::string_view                                       icg_unavailable
-      = options.icg ? "register(s) clocked by region-internal logic (a gated/derived clock) kept as native flops — a DFF "
-                      "cell cannot take its clock from mapped logic; the clock cone is still mapped and reconnected"
-        : options.icg_flow_ok
-            ? "register(s) clocked by region-internal logic (a gated/derived clock) kept as native flops — the Liberty "
-              "has no usable integrated clock-gate cell (latch_posedge, not dont_use) for a latch-based clock gate; the "
-              "clock cone is still mapped and reconnected"
-            : "register(s) clocked by region-internal logic (a gated/derived clock) kept as native flops — the synthesis "
-              "flow is a user command list that may reshape latches, so a clock-gate cell could not be attributed to "
-              "its registers; the clock cone is still mapped and reconnected";
+  const std::string_view icg_unavailable = options.icg ? "register(s) clocked by region-internal logic (a gated/derived clock) kept as native flops — a DFF "
+                                                         "cell cannot take its clock from mapped logic; the clock cone is still mapped and reconnected"
+                                           : options.icg_flow_ok
+                                               ? "register(s) clocked by region-internal logic (a gated/derived clock) kept as native flops — the Liberty "
+                                                 "has no usable integrated clock-gate cell (latch_posedge, not dont_use) for a latch-based clock gate; the "
+                                                 "clock cone is still mapped and reconnected"
+                                               : "register(s) clocked by region-internal logic (a gated/derived clock) kept as native flops — the synthesis "
+                                                 "flow is a user command list that may reshape latches, so a clock-gate cell could not be attributed to "
+                                                 "its registers; the clock cone is still mapped and reconnected";
   // Async-reset registers kept native, keyed by the precise reason (std::map:
   // a stable report order).
   std::map<std::string, absl::flat_hash_set<hhds::Node_class>> reset_demoted_by;
-  absl::flat_hash_set<hhds::Node_class>                        reset_demoted;
+  absl::flat_hash_set<hhds::Node_class> reset_demoted;
   // Why an asynchronous-reset register cannot map to a clear/preset flop cell
   // (empty: it can, and `f` is filled in). The cell's reset pin is wired
   // straight from a region input (like the clock pin), so the reset must trace
@@ -726,7 +924,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         return "asynchronous-reset register(s) kept as native flops — the reset is a constant; their surrounding data "
                "cones are still mapped";
       }
-      auto       m  = src.get_master_node();
+      auto m = src.get_master_node();
       const auto op = gu::type_op_of(m);
       if (op == Ntype_op::Not || op == Ntype_op::Sext) {
         auto a = gu::get_driver_of_sink_name(m, "a");
@@ -734,16 +932,16 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
           break;
         }
         low ^= op == Ntype_op::Not;
-        src  = a;
+        src = a;
         continue;
       }
       if (const auto inverted = inverted_bit_operand(m); !inverted.is_invalid()) {
         low ^= true;
-        src  = inverted;
+        src = inverted;
         continue;
       }
       if (op == Ntype_op::Get_mask) {
-        auto       a    = gu::get_driver_of_sink_name(m, "a");
+        auto a = gu::get_driver_of_sink_name(m, "a");
         const auto mask = livehd::graph_util::bit_range(m);
         if (a.is_invalid() || !mask.has_value() || mask->first != 0) {
           break;
@@ -824,7 +1022,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   if (options.capture_state || options.logical_state) {
     result.source_state = inspect_source_state(rb, clocks, options.state_scope);
     if (options.logical_state) {
-      auto& table            = *result.source_state;
+      auto& table = *result.source_state;
       table.logical_boundary = true;
       if (!validate_state_target(table, options.state_target)) {
         result.status = Region_blast::Status::refused;
@@ -843,9 +1041,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   }
   if (options.map_register && !options.logical_state) {  // logical mode keeps ICG structures native
     icg_absorbed = std::move(clocks.absorbed);
-    icg_of_gclk  = std::move(clocks.by_output);
+    icg_of_gclk = std::move(clocks.by_output);
     icg_rejected = std::move(clocks.rejected);
-    result.icgs  = std::move(clocks.gates);
+    result.icgs = std::move(clocks.gates);
     if (!options.icg && !result.icgs.empty()) {
       // Recognition only, to say what stays native and why: without a cell
       // (or under a latch-reshaping flow) the gates keep their native latch and
@@ -853,9 +1051,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       const auto& first = result.icgs.front();
       livehd::diag::warn("pass.abc", "icg-native", "unsupported")
           .at(node_span(rb, first.gclk.get_master_node()))
-          .msg("pass.abc region '{}': {} latch-based clock gate(s) kept as a native latch + mapped gate — {}",
-               rb.module_name,
-               result.icgs.size(),
+          .msg("pass.abc region '{}': {} latch-based clock gate(s) kept as a native latch + mapped gate — {}", rb.module_name, result.icgs.size(),
                options.icg_flow_ok ? "the Liberty has no usable integrated clock-gate cell (latch_posedge, a `CLK & state` "
                                      "output, not dont_use)"
                                    : "the synthesis flow is a user command list that may reshape latches")
@@ -879,9 +1075,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         continue;  // memory/opaque scopes are native barriers, not ordinary registers
       }
       Seq_flop f;
-      f.node  = n;
+      f.node = n;
       f.q_pin = n.create_driver_pin(0);
-      f.bits  = gu::bits_of(f.q_pin);
+      f.bits = gu::bits_of(f.q_pin);
       if (f.bits == 0) {
         f.bits = 1;
       }
@@ -889,22 +1085,22 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       if (f.root.empty()) {
         f.root = std::format("{}__flop{}", rb.module_name, n.get_debug_nid());
       }
-      f.din_drv  = gu::get_driver_of_sink_name(n, "din");
-      f.en_drv   = gu::get_driver_of_sink_name(n, "enable");
-      f.rst_drv  = gu::get_driver_of_sink_name(n, "reset_pin");
+      f.din_drv = gu::get_driver_of_sink_name(n, "din");
+      f.en_drv = gu::get_driver_of_sink_name(n, "enable");
+      f.rst_drv = gu::get_driver_of_sink_name(n, "reset_pin");
       f.rval_drv = gu::get_driver_of_sink_name(n, "initial");
-      f.clk_drv  = gu::get_driver_of_sink_name(n, "clock_pin");
+      f.clk_drv = gu::get_driver_of_sink_name(n, "clock_pin");
       // A reset tied INACTIVE never fires (a specialized module whose reset input is
       // tied off: BUFG_GT's `clr_active` with CLR/CLRMASK open). The register then has
       // no reset at all, and its `initial` was only the reset value, so it powers on X
       // like the source. Without this an asynchronous one stays a native flop
       // ("the reset is a constant"), which the placer cannot place.
       if (!f.rst_drv.is_invalid() && f.rst_drv.is_const() && !gu::const_of(f.rst_drv).has_unknowns()) {
-        const auto neg      = gu::get_driver_of_sink_name(n, "negreset");
-        const bool low      = neg.is_const() && gu::const_of(neg).bit_test(0);
-        const bool nonzero  = !gu::const_of(f.rst_drv).is_known_false();
+        const auto neg = gu::get_driver_of_sink_name(n, "negreset");
+        const bool low = neg.is_const() && gu::const_of(neg).bit_test(0);
+        const bool nonzero = !gu::const_of(f.rst_drv).is_known_false();
         if (low ? nonzero : !nonzero) {  // active-low reset held high, or active-high held low
-          f.rst_drv  = {};
+          f.rst_drv = {};
           f.rval_drv = {};
         }
       }
@@ -958,8 +1154,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       if (!options.logical_state && !f.clk_drv.is_invalid() && !f.clk_drv.is_const() && !region_in_name.contains(f.clk_drv)) {
         if (auto it = icg_of_gclk.find(f.clk_drv); it != icg_of_gclk.end()) {
           f.icg = it->second;
-        } else if (options.derived_clock && options.icg_flow_ok && real_width(f.clk_drv) == 1
-                   && gu::type_op_of(f.clk_drv.get_master_node()) == Ntype_op::Sub) {
+        } else if (options.derived_clock && options.icg_flow_ok && real_width(f.clk_drv) == 1 && gu::type_op_of(f.clk_drv.get_master_node()) == Ntype_op::Sub) {
           // synth.derived_clock: keep the register mapped; clk_drv resolves to the instance's output pin.
         } else if (options.derived_clock && options.icg_flow_ok && real_width(f.clk_drv) == 1) {
           // synth.derived_clock: keep the register mapped; its clock crosses as an ABC PO below. A falling-edge
@@ -976,16 +1171,16 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       if (auto nr = gu::get_driver_of_sink_name(n, "negreset"); nr.is_const()) {
         f.neg_reset = gu::const_of(nr).bit_test(0);
       }
-      bool has_rval            = f.rval_drv.is_const();
-      auto rval                = has_rval ? gu::const_of(f.rval_drv) : Dlop{};
-      f.has_init               = has_rval;
-      f.init_val               = rval;  // read-back cannot re-resolve the source pin (see Seq_flop::has_init)
+      bool has_rval = f.rval_drv.is_const();
+      auto rval = has_rval ? gu::const_of(f.rval_drv) : Dlop{};
+      f.has_init = has_rval;
+      f.init_val = rval;  // read-back cannot re-resolve the source pin (see Seq_flop::has_init)
       // A resetless init is a TRUE power-on value: that bit is rebuilt native
       // on read-back and must keep the honest encoding (its latch init would
       // be complemented too). With a reset the init is the reset value, folded
       // into D below, and the bit maps to a cell like an init-less one.
       const bool power_on_init = has_rval && !f.has_reset;
-      f.d_inverted             = !options.logical_state && options.qn_encode && !power_on_init;
+      f.d_inverted = !options.logical_state && options.qn_encode && !power_on_init;
       if (f.async_reset && !options.logical_state) {
         // The AIG-side QN encoding holds for an async register only when every
         // bit's clear/preset cell is itself a QN cell; otherwise the read-back
@@ -1010,10 +1205,10 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         result.status = Region_blast::Status::over_budget;
         return result;
       }
-      const auto       prototype = f;
+      const auto prototype = f;
       std::vector<Lid> previous;
       for (int stage = 0; stage < depth; ++stage) {
-        f       = prototype;
+        f = prototype;
         f.stage = static_cast<uint32_t>(stage);
         if (stage + 1 < depth) {
           // Match Cgen_verilog's stage spelling (get_append_to_name(name,
@@ -1070,13 +1265,11 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       w.emit();
     };
     for (const auto& [why, set] : clk_demoted_by) {
-      report_demoted(set,
-                     "derived-clock-native",
-                     why.starts_with("register(s)")
-                         ? why
-                         : std::format("register(s) on a gated/derived clock kept as native flops — {}; the clock cone is "
-                                       "still mapped and reconnected",
-                                       why));
+      report_demoted(set, "derived-clock-native",
+                     why.starts_with("register(s)") ? why
+                                                    : std::format("register(s) on a gated/derived clock kept as native flops — {}; the clock cone is "
+                                                                  "still mapped and reconnected",
+                                                                  why));
     }
     for (const auto& [why, set] : reset_demoted_by) {
       report_demoted(set, "reset-native", why);
@@ -1103,7 +1296,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // a structurally cyclic combinational remainder is added after the wiring
   // scan because ABC itself only accepts acyclic Boolean networks.
   absl::flat_hash_set<hhds::Node_class> native_wiring;
-  auto                                  node_output_width = [](const hhds::Node_class& n) {
+  auto node_output_width = [](const hhds::Node_class& n) {
     int width = 0;
     for (const auto& out_pin : n.out_sorted_pins()) {  // widest driver pin; consumers do not matter
       width = std::max(width, gu::bits_of(out_pin));
@@ -1131,10 +1324,10 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     return !lanes.empty() && !gu::concat_lane_violation(lanes).empty();
   };
   for (const auto& n : rb.nodes) {
-    const auto op     = gu::type_op_of(n);
-    const int  width  = node_output_width(n);
+    const auto op = gu::type_op_of(n);
+    const int width = node_output_width(n);
     // Below kNativeWiringBits a wiring cell stays inside the bit-level cone.
-    bool       wiring = op == Ntype_op::Concat && (width >= kNativeWiringBits || concat_has_overwide_lane(n));
+    bool wiring = op == Ntype_op::Concat && (width >= kNativeWiringBits || concat_has_overwide_lane(n));
     // The control operand must be CONSTANT for the cell to be a bit rename.
     // A non-constant mask/position is real logic -- and, crucially, one the
     // bit-blast loop below REFUSES with a precise per-node diagnostic. Marking
@@ -1158,11 +1351,11 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       int lo;
       int hi;
     };
-    std::vector<Span>             spans;
+    std::vector<Span> spans;
     std::vector<hhds::Node_class> shifts;
-    bool                          packing         = true;
-    int                           unshifted_lanes = 0;
-    std::string                   reject;
+    bool packing = true;
+    int unshifted_lanes = 0;
+    std::string reject;
     for (const auto& in_pin : n.inp_sorted_pins()) {
       const auto in_drv = in_pin.get_driver_pin();
       if (in_drv.is_const()) {
@@ -1179,7 +1372,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         const int width = gu::bits_of(in_drv);
         if (++unshifted_lanes > 1 || width <= 0) {
           packing = false;
-          reject  = "multiple or widthless unshifted inputs";
+          reject = "multiple or widthless unshifted inputs";
           break;
         }
         spans.push_back({0, width});
@@ -1189,14 +1382,14 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       const auto b = gu::get_driver_of_sink_name(shl, "b");
       if (a.is_invalid() || !b.is_const()) {
         packing = false;
-        reject  = "shift lacks data or constant amount";
+        reject = "shift lacks data or constant amount";
         break;
       }
-      const int width     = gu::bits_of(a);
+      const int width = gu::bits_of(a);
       const int shl_width = node_output_width(shl);
       if (width <= 0 || shl_width < width) {
         packing = false;
-        reject  = "invalid shift width stamps";
+        reject = "invalid shift width stamps";
         break;
       }
       const int out_width = node_output_width(n);
@@ -1204,8 +1397,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       // input-width+amount on the result. Recover the occupied interval from
       // those stamps, avoiding a lossy int64 conversion of an arbitrary-size
       // Dlop constant.
-      const int lo        = std::min(shl_width - width, out_width);
-      const int hi        = std::min(shl_width, out_width);
+      const int lo = std::min(shl_width - width, out_width);
+      const int hi = std::min(shl_width, out_width);
       if (lo < hi) {
         spans.push_back({lo, hi});
       }
@@ -1213,10 +1406,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
     if (!packing || shifts.empty()) {
       if (options.verbose) {
-        std::print("[pass.abc] region '{}': rejected {}-bit shift/OR pack after {} shift(s): {}\n",
-                   rb.module_name,
-                   node_output_width(n),
-                   shifts.size(),
+        std::print("[pass.abc] region '{}': rejected {}-bit shift/OR pack after {} shift(s): {}\n", rb.module_name, node_output_width(n), shifts.size(),
                    reject.empty() ? "no shifted lane" : reject);
       }
       continue;
@@ -1225,16 +1415,13 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     for (size_t i = 1; i < spans.size(); ++i) {
       if (spans[i].lo < spans[i - 1].hi) {
         packing = false;
-        reject  = std::format("overlap {}..{} with {}..{}", spans[i - 1].lo, spans[i - 1].hi, spans[i].lo, spans[i].hi);
+        reject = std::format("overlap {}..{} with {}..{}", spans[i - 1].lo, spans[i - 1].hi, spans[i].lo, spans[i].hi);
         break;
       }
     }
     if (!packing) {
       if (options.verbose) {
-        std::print("[pass.abc] region '{}': rejected {}-bit shift/OR pack after {} shift(s): {}\n",
-                   rb.module_name,
-                   node_output_width(n),
-                   shifts.size(),
+        std::print("[pass.abc] region '{}': rejected {}-bit shift/OR pack after {} shift(s): {}\n", rb.module_name, node_output_width(n), shifts.size(),
                    reject);
       }
       continue;
@@ -1246,9 +1433,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
     }
     if (options.verbose) {
-      std::print("[pass.abc] region '{}': keeping {}-bit disjoint shift/OR pack as native wiring ({} shifts)\n",
-                 rb.module_name,
-                 node_output_width(n),
+      std::print("[pass.abc] region '{}': keeping {}-bit disjoint shift/OR pack as native wiring ({} shifts)\n", rb.module_name, node_output_width(n),
                  shifts.size());
     }
   }
@@ -1259,12 +1444,12 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // POs, while wide base/region-input lanes reconnect natively below.
   std::vector<hhds::Node_class> exported_wiring;
   for (const auto& port : rb.outputs) {
-    const auto n            = port.src_driver.get_master_node();
-    const auto op           = gu::type_op_of(n);
+    const auto n = port.src_driver.get_master_node();
+    const auto op = gu::type_op_of(n);
     const bool constant_shl = op == Ntype_op::SHL && gu::get_driver_of_sink_name(n, "b").is_const();
     // Constant outputs have no ordinary port-0 driver to materialize. Only
     // query node width after identifying a packed-wiring operation.
-    const bool wide_pack    = (op == Ntype_op::Concat || op == Ntype_op::Set_mask) && node_output_width(n) >= kNativeWiringBits;
+    const bool wide_pack = (op == Ntype_op::Concat || op == Ntype_op::Set_mask) && node_output_width(n) >= kNativeWiringBits;
     if (!region.contains(n) || (!constant_shl && !wide_pack)) {
       continue;
     }
@@ -1279,9 +1464,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         continue;
       }
       const auto parent = in_drv.get_master_node();
-      const auto op     = gu::type_op_of(parent);
-      if (!region.contains(parent) || node_output_width(parent) < kNativeWiringBits
-          || (op != Ntype_op::Concat && op != Ntype_op::Set_mask)) {
+      const auto op = gu::type_op_of(parent);
+      if (!region.contains(parent) || node_output_width(parent) < kNativeWiringBits || (op != Ntype_op::Concat && op != Ntype_op::Set_mask)) {
         continue;
       }
       if (native_wiring.insert(parent).second) {
@@ -1290,9 +1474,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     }
   }
   if (options.verbose && !exported_wiring.empty()) {
-    std::print("[pass.abc] region '{}': kept {} exported packed-wiring node(s) native including ancestors\n",
-               rb.module_name,
-               exported_wiring.size());
+    std::print("[pass.abc] region '{}': kept {} exported packed-wiring node(s) native including ancestors\n", rb.module_name, exported_wiring.size());
   }
 
   // ABC cannot ingest a combinational SCC. Preserve such logic exactly as
@@ -1304,7 +1486,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // is conservative and prevents an arbitrary edge choice from changing with
   // traversal order.
   {
-    std::vector<hhds::Node_class>         comb;
+    std::vector<hhds::Node_class> comb;
     absl::flat_hash_set<hhds::Node_class> comb_set;
     for (const auto& n : rb.nodes) {
       const auto op = gu::type_op_of(n);
@@ -1314,16 +1496,16 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       comb.push_back(n);
       comb_set.insert(n);
     }
-    absl::flat_hash_map<hhds::Node_class, size_t>                        indegree;
+    absl::flat_hash_map<hhds::Node_class, size_t> indegree;
     absl::flat_hash_map<hhds::Node_class, std::vector<hhds::Node_class>> consumers;
-    std::vector<hhds::Node_class>                                        queue;
+    std::vector<hhds::Node_class> queue;
     indegree.reserve(comb.size());
     consumers.reserve(comb.size());
     queue.reserve(comb.size());
     for (const auto& n : comb) {
       size_t degree = 0;
       for (const auto& in_pin : n.inp_sorted_pins()) {
-        const auto in_drv   = in_pin.get_driver_pin();
+        const auto in_drv = in_pin.get_driver_pin();
         const auto producer = in_drv.get_master_node();
         if (!producer.is_invalid() && comb_set.contains(producer)) {
           ++degree;
@@ -1363,10 +1545,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
           .msg(
               "{} region '{}': preserved {} node(s) in a combinational-cycle remainder as native logic; acyclic cones "
               "around it are still {}",
-              from_pass,
-              rb.module_name,
-              cyclic_remainder.size(),
-              options.logical_state ? "synthesized" : "technology-mapped")
+              from_pass, rb.module_name, cyclic_remainder.size(), options.logical_state ? "synthesized" : "technology-mapped")
           .hint("remove the combinational feedback to obtain an all-standard-cell region and a complete timing score");
       constexpr size_t kMaxNamed = 5;
       for (size_t k = 0; k < std::min(kMaxNamed, cyclic_remainder.size()); ++k) {
@@ -1419,12 +1598,12 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // clock gate's output; `inv` accumulates the complement parity. Only bit 0
   // of the start matters (the caller checks it is one bit wide), and every
   // step keeps bit 0: slang spells `!clk` as `clk == 0`.
-  auto                                                         peel_control = [&](hhds::Pin_class p, bool& inv) -> hhds::Pin_class {
+  auto peel_control = [&](hhds::Pin_class p, bool& inv) -> hhds::Pin_class {
     for (int guard = 0; guard < 64 && !p.is_invalid(); ++guard) {  // guard: a wiring cycle, > any sane chain
       if (p.is_const() || region_in_name.contains(p) || icg_of_gclk.contains(p)) {
         break;
       }
-      const auto m  = p.get_master_node();
+      const auto m = p.get_master_node();
       const auto op = gu::type_op_of(m);
       if (op == Ntype_op::Not || op == Ntype_op::Sext) {
         auto a = gu::get_driver_of_sink_name(m, "a");
@@ -1432,11 +1611,11 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
           break;
         }
         inv ^= op == Ntype_op::Not;
-        p    = a;
+        p = a;
         continue;
       }
       if (op == Ntype_op::Get_mask) {
-        auto       a    = gu::get_driver_of_sink_name(m, "a");
+        auto a = gu::get_driver_of_sink_name(m, "a");
         const auto mask = livehd::graph_util::bit_range(m);
         if (a.is_invalid() || !mask.has_value() || mask->first != 0) {
           break;
@@ -1464,7 +1643,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
           break;
         }
         inv ^= c.to_just_i64() == 0;
-        p    = x;
+        p = x;
         continue;
       }
       break;
@@ -1474,21 +1653,22 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // Why a latch cannot map onto a cell (empty: it can, and `lm` is filled).
   auto plan_latch = [&](const hhds::Node_class& n, Latch_map& lm) -> std::string {
     const auto q = n.get_driver_pin(0);
-    lm.bits      = std::max(1, gu::bits_of(q));
-    lm.name      = gu::wire_name(q);
+    lm.bits = std::max(1, gu::bits_of(q));
+    lm.name = gu::wire_name(q);
     if (lm.name.empty()) {
       lm.name = std::format("{}__latch{}", rb.module_name, n.get_debug_nid());
     }
     const auto din = gu::get_driver_of_sink_name(n, "din");
-    lm.en_drv      = gu::get_driver_of_sink_name(n, "enable");
-    lm.rst_drv     = gu::get_driver_of_sink_name(n, "reset_pin");
+    lm.en_drv = gu::get_driver_of_sink_name(n, "enable");
+    lm.rst_drv = gu::get_driver_of_sink_name(n, "reset_pin");
     const auto ini = gu::get_driver_of_sink_name(n, "initial");
     if (din.is_invalid()) {
       return "latch(es) kept native — the latch has no data input";
     }
     if (lm.en_drv.is_invalid() || lm.en_drv.is_const()) {
-      return "latch(es) kept native — the enable is absent or constant (an always-transparent latch is a buffer, a "
-             "never-open one a constant; neither is a latch cell)";
+      // rewrite_unplaceable_latches folded every known constant enable before partitioning.
+      return "latch(es) kept native — the enable is a constant with undefined (`?`) bits or an unknown polarity, "
+             "which the constant-control simplification leaves alone (no latch cell has a constant enable)";
     }
     if (auto pc = gu::get_driver_of_sink_name(n, "posclk"); pc.is_const()) {
       lm.en_neg = gu::const_of(pc).is_known_false();
@@ -1510,7 +1690,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
     } else {
       if (lm.rst_drv.is_const()) {
-        return "latch(es) kept native — the reset is a constant";
+        // rewrite_unplaceable_latches folded every known constant reset before partitioning.
+        return "latch(es) kept native — the reset is a constant with undefined (`?`) bits, which the constant-control "
+               "simplification leaves alone (no latch cell has a constant reset)";
       }
       if (real_width(lm.rst_drv) != 1) {
         return "latch(es) kept native — the reset is a multi-bit value (asserted when non-zero), not one wire a cell's "
@@ -1529,11 +1711,11 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // The enable's natural cell polarity: the level of the traced source that
     // opens the latch (no inverter), or the latch's own spelling for a
     // computed enable (ABC absorbs either level for free).
-    bool             en_inv_parity = false;
-    auto             en_root       = real_width(lm.en_drv) == 1 ? peel_control(lm.en_drv, en_inv_parity) : hhds::Pin_class{};
-    const bool       native_en     = !en_root.is_invalid() && (region_in_name.contains(en_root) || icg_of_gclk.contains(en_root));
-    const bool       root_low      = lm.en_neg != en_inv_parity;  // en_root opens the latch at 0
-    const bool       natural       = native_en ? root_low : lm.en_neg;
+    bool en_inv_parity = false;
+    auto en_root = real_width(lm.en_drv) == 1 ? peel_control(lm.en_drv, en_inv_parity) : hhds::Pin_class{};
+    const bool native_en = !en_root.is_invalid() && (region_in_name.contains(en_root) || icg_of_gclk.contains(en_root));
+    const bool root_low = lm.en_neg != en_inv_parity;  // en_root opens the latch at 0
+    const bool natural = native_en ? root_low : lm.en_neg;
     // Which ladders the bits need: plain (no reset), else per bit reset value.
     std::vector<int> kinds;
     if (!lm.rst_drv.is_invalid()) {
@@ -1560,17 +1742,15 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       lm.cell_low = natural;
     } else if (covers(!natural)) {
       lm.cell_low = !natural;
-    } else if (!lm.rst_drv.is_invalid()
-               && (options.latch_cell[natural ? 1 : 0][0] >= 0 || options.latch_cell[natural ? 0 : 1][0] >= 0)) {
+    } else if (!lm.rst_drv.is_invalid() && (options.latch_cell[natural ? 1 : 0][0] >= 0 || options.latch_cell[natural ? 0 : 1][0] >= 0)) {
       // No reset cell for some bit: fold the reset into D and the enable (a
       // plain latch cell), exact for a level-sensitive latch.
-      lm.fold     = true;
+      lm.fold = true;
       lm.cell_low = options.latch_cell[natural ? 1 : 0][0] >= 0 ? natural : !natural;
     } else {
-      return lm.rst_drv.is_invalid()
-                 ? "latch(es) kept native — the Liberty has no usable transparent latch cell (a `latch` group with a bare "
-                   "data_in/enable, not dont_use, isolation or clock-gate)"
-                 : "latch(es) kept native — the Liberty has no usable transparent latch cell for a latch with a reset";
+      return lm.rst_drv.is_invalid() ? "latch(es) kept native — the Liberty has no usable transparent latch cell (a `latch` group with a bare "
+                                       "data_in/enable, not dont_use, isolation or clock-gate)"
+                                     : "latch(es) kept native — the Liberty has no usable transparent latch cell for a latch with a reset";
     }
     if (!lm.rst_drv.is_invalid() && !lm.fold) {
       lm.reset_cells = true;
@@ -1578,10 +1758,10 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         bool v = lm.init.unknown_bit_test(b) ? options.latch_cell[lm.cell_low ? 1 : 0][1] < 0 : lm.init.bit_test(b);
         lm.rst_val[static_cast<size_t>(b)] = v;
       }
-      bool rinv  = false;
+      bool rinv = false;
       auto rroot = peel_control(lm.rst_drv, rinv);
       if (!rroot.is_invalid() && region_in_name.contains(rroot) && real_width(rroot) == 1) {
-        lm.rst_src     = rroot;
+        lm.rst_src = rroot;
         lm.rst_src_low = lm.rst_neg != rinv;
       }
     }
@@ -1600,8 +1780,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   };
   // The Latch sink pins a mapped latch owns (everything but `din`, which
   // crosses like any black-box input unless the reset folds into it).
-  auto latch_owned_pin
-      = [](const Latch_map& lm, hhds::Port_id pid) { return pid != Ntype::get_sink_pid(Ntype_op::Latch, "din") || lm.fold; };
+  auto latch_owned_pin = [](const Latch_map& lm, hhds::Port_id pid) { return pid != Ntype::get_sink_pid(Ntype_op::Latch, "din") || lm.fold; };
 
   for (const auto& n : rb.nodes) {
     auto op = gu::type_op_of(n);
@@ -1644,13 +1823,12 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     // POs, exactly like a Sub/Memory. Before this, a Latch matched none of the
     // cases below and fell into the bit-blast loop, aborting the whole region.
     const bool latch_boundary = op == Ntype_op::Latch;
-    if (op != Ntype_op::Sub && op != Ntype_op::Memory && op != Ntype_op::Clock_cell && !flop_boundary
-        && !latch_boundary && !native_wiring.contains(n)) {
+    if (op != Ntype_op::Sub && op != Ntype_op::Memory && op != Ntype_op::Clock_cell && !flop_boundary && !latch_boundary && !native_wiring.contains(n)) {
       continue;
     }
     Bbox bb;
     bb.node = n;
-    bb.op   = op;
+    bb.op = op;
     if (latch_boundary && options.map_register && !options.logical_state) {
       if (!latch_mapping) {
         latch_native_by
@@ -1662,7 +1840,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         latch_native_by[why].insert(n);
       }
     }
-    int                           bb_idx = static_cast<int>(bboxes.size());
+    int bb_idx = static_cast<int>(bboxes.size());
     absl::flat_hash_map<int, int> concat_lane_width;
     if (op == Ntype_op::Concat) {
       const auto lanes = gu::concat_lanes(n);
@@ -1736,8 +1914,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         if (in_drv.is_const()) {
           bb.const_ins.emplace_back(pid, in_drv);
         } else {
-          const auto lane_fit      = concat_lane_width.find(pid);
-          const bool needs_fit     = lane_fit != concat_lane_width.end() && gu::bits_of(in_drv) > lane_fit->second;
+          const auto lane_fit = concat_lane_width.find(pid);
+          const bool needs_fit = lane_fit != concat_lane_width.end() && gu::bits_of(in_drv) > lane_fit->second;
           const bool native_driver = region_in_name.contains(in_drv) || native_wiring.contains(in_drv.get_master_node());
           if (native_driver) {
             if (needs_fit) {
@@ -1799,8 +1977,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     std::vector<hhds::Node_class> pending;
     for (const auto& n : rb.nodes) {
       auto op = gu::type_op_of(n);
-      if (op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Clock_cell
-          || native_wiring.contains(n)) {
+      if (op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Clock_cell || native_wiring.contains(n)) {
         continue;  // native boundary -- never eagerly bit-blasted
       }
       if (gu::is_type_flop(n)) {
@@ -1829,17 +2006,17 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     for (const auto& kv : icg_of_gclk) {
       ready.insert(kv.first);  // a clock gate's output: a demand-created PI too
     }
-    absl::flat_hash_map<hhds::Node_class, size_t>                       unresolved;
+    absl::flat_hash_map<hhds::Node_class, size_t> unresolved;
     absl::flat_hash_map<hhds::Pin_class, std::vector<hhds::Node_class>> waiters;
-    std::vector<hhds::Node_class>                                       queue;
+    std::vector<hhds::Node_class> queue;
     unresolved.reserve(pending.size());
     waiters.reserve(pending.size());
     queue.reserve(pending.size());
     for (const auto& n : pending) {
       size_t count = 0;
       for (const auto& in_pin : n.inp_sorted_pins()) {
-        const auto  in_drv = in_pin.get_driver_pin();
-        const auto& d      = in_drv;
+        const auto in_drv = in_pin.get_driver_pin();
+        const auto& d = in_drv;
         if (d.is_invalid() || d.is_const() || ready.contains(d) || region_input_index.contains(d)) {
           continue;
         }
@@ -1892,26 +2069,18 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         }
       }
       if (options.verbose) {
-        std::print("[pass.abc] region '{}': scheduler stuck with {} node(s); unresolved dependencies:\n",
-                   rb.module_name,
-                   stuck.size());
+        std::print("[pass.abc] region '{}': scheduler stuck with {} node(s); unresolved dependencies:\n", rb.module_name, stuck.size());
         size_t shown = 0;
         for (const auto& n : stuck) {
           for (const auto& in_pin : n.inp_sorted_pins()) {
-            const auto  in_drv = in_pin.get_driver_pin();
-            const auto& d      = in_drv;
+            const auto in_drv = in_pin.get_driver_pin();
+            const auto& d = in_drv;
             if (d.is_invalid() || d.is_const() || ready.contains(d) || region_input_index.contains(d)) {
               continue;
             }
             const auto dn = d.get_master_node();
-            std::print("  {} ({}) <- {} ({}) p{} region={} seeded={}\n",
-                       gu::debug_name(n),
-                       Ntype::get_name(gu::type_op_of(n)),
-                       gu::debug_name(dn),
-                       Ntype::get_name(gu::type_op_of(dn)),
-                       d.get_port_id(),
-                       region.contains(dn),
-                       bitnet.contains(d));
+            std::print("  {} ({}) <- {} ({}) p{} region={} seeded={}\n", gu::debug_name(n), Ntype::get_name(gu::type_op_of(n)), gu::debug_name(dn),
+                       Ntype::get_name(gu::type_op_of(dn)), d.get_port_id(), region.contains(dn), bitnet.contains(d));
             if (++shown == 32) {
               break;
             }
@@ -1936,19 +2105,15 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // 2% so a region that grows non-linearly is still caught. RSS is a syscall, so
   // it is sampled -- never read per node.
   const uint64_t rss_before = options.logical_state ? logical_rss_before : !hooks.over_budget ? 0 : cost::process_footprint_bytes();
-  const size_t   blast_total = blast_order.size();
-  result.rss_before          = rss_before;
-  result.blast_total         = blast_total;
-  const size_t sample_step   = std::max<size_t>(1, blast_total / 50);
-  size_t       blasted       = 0;
+  const size_t blast_total = blast_order.size();
+  result.rss_before = rss_before;
+  result.blast_total = blast_total;
+  const size_t sample_step = std::max<size_t>(1, blast_total / 50);
+  size_t blasted = 0;
 
   for (const auto& n : blast_order) {
     if (options.verbose && blasted != 0 && blasted % 1000 == 0) {
-      std::print("[pass.abc] region '{}': blast {}/{} before {} at {:.0f} ms\n",
-                 rb.module_name,
-                 blasted,
-                 blast_total,
-                 Ntype::get_name(gu::type_op_of(n)),
+      std::print("[pass.abc] region '{}': blast {}/{} before {} at {:.0f} ms\n", rb.module_name, blasted, blast_total, Ntype::get_name(gu::type_op_of(n)),
                  since());
       std::fflush(stdout);
     }
@@ -1958,9 +2123,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         return result;  // no partial result; the caller reports the refusal
       }
     }
-    auto op       = gu::type_op_of(n);
-    auto out_pin  = n.create_driver_pin(0);
-    int  out_bits = gu::bits_of(out_pin);
+    auto op = gu::type_op_of(n);
+    auto out_pin = n.create_driver_pin(0);
+    int out_bits = gu::bits_of(out_pin);
     if (out_bits == 0) {
       out_bits = 1;
     }
@@ -2003,10 +2168,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     result.status = Region_blast::Status::refused;
     if (refusals > kMaxRefusals) {
       livehd::diag::err(from_pass, "unsupported-cell", "unsupported")
-          .msg("{}: region '{}': {} further node(s) were refused; only the first {} are reported above",
-               from_pass,
-               rb.module_name,
-               refusals - kMaxRefusals,
+          .msg("{}: region '{}': {} further node(s) were refused; only the first {} are reported above", from_pass, rb.module_name, refusals - kMaxRefusals,
                kMaxRefusals)
           .emit();
     }
@@ -2060,7 +2222,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
       if (rst_active) {
         const Lid rval = f.rval_drv.is_invalid() ? ops.konst(false) : abc_bit(f.rval_drv, b);
-        d              = ops.mux(*rst_active, rval, d);  // reset? rval : (en? din : Q)
+        d = ops.mux(*rst_active, rval, d);  // reset? rval : (en? din : Q)
       }
       // QN cell under the built-in flow: the latch stores ~next_state (abc_not
       // folds constants; strash turns it into a complemented edge), so `&nf`
@@ -2120,8 +2282,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   for (size_t bi = 0; bi < bboxes.size(); ++bi) {
     auto& bb = bboxes[bi];
     for (size_t ii = 0; ii < bb.ins.size(); ++ii) {
-      const auto& in    = bb.ins[ii];
-      auto&       index = bbox_po_index[in.drv];
+      const auto& in = bb.ins[ii];
+      auto& index = bbox_po_index[in.drv];
       if (static_cast<int>(index.size()) < in.bits) {
         index.resize(in.bits, -1);
       }
@@ -2145,19 +2307,19 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // register's own polarity (negreset). ABC maps the inversion with the rest.
   {
     absl::flat_hash_map<std::pair<hhds::Pin_class, bool>, int32_t> arst_index;
-    const size_t                                                   first = lnet.outputs().size();
+    const size_t first = lnet.outputs().size();
     for (auto& f : flops) {
       if (options.logical_state || !f.async_reset || !f.arst_src.is_invalid()) {
         continue;
       }
       for (int b = 0; b < f.bits; ++b) {
         const bool pin_low = options.areset_low[f.arst_val[static_cast<size_t>(b)] ? 1 : 0];
-        auto&      slot    = f.arst_po[pin_low ? 1 : 0];
+        auto& slot = f.arst_po[pin_low ? 1 : 0];
         if (slot >= 0) {
           continue;
         }
         const bool invert = pin_low != f.arst_low;
-        auto [it, fresh]  = arst_index.try_emplace({f.rst_drv, invert}, static_cast<int32_t>(lnet.outputs().size()));
+        auto [it, fresh] = arst_index.try_emplace({f.rst_drv, invert}, static_cast<int32_t>(lnet.outputs().size()));
         if (fresh) {
           const Lid raw = abc_bit(f.rst_drv, 0);
           lnet.add_output(invert ? ops.inv(raw) : raw, std::format("__arst{}_{}", it->second, pin_low ? "n" : "p"));
@@ -2226,9 +2388,9 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
       if (lm.reset_cells && lm.rst_src.is_invalid()) {
         for (int b = 0; b < lm.bits; ++b) {
-          const int  kind    = lm.rst_val[static_cast<size_t>(b)] ? 2 : 1;
+          const int kind = lm.rst_val[static_cast<size_t>(b)] ? 2 : 1;
           const bool pin_low = options.latch_reset_low[lm.cell_low ? 1 : 0][kind];
-          auto&      slot    = lm.rst_po[pin_low ? 1 : 0];
+          auto& slot = lm.rst_po[pin_low ? 1 : 0];
           if (slot < 0) {
             slot = static_cast<int32_t>(lnet.outputs().size());
             lnet.add_output(pin_low ? ops.inv(*rst) : *rst, std::format("__lat{}_rst{}", bi, pin_low ? "n" : "p"));
@@ -2236,12 +2398,12 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
         }
       }
       if (lm.fold) {
-        const auto din   = gu::get_driver_of_sink_name(bboxes[bi].node, "din");
+        const auto din = gu::get_driver_of_sink_name(bboxes[bi].node, "din");
         const bool q_inv = options.latch_cell[lm.cell_low ? 1 : 0][0] == 1;
         lm.d_po.assign(static_cast<size_t>(lm.bits), -1);
         for (int b = 0; b < lm.bits; ++b) {
-          const Lid init                  = lm.init.unknown_bit_test(b) ? ops.konst(false) : ops.konst(lm.init.bit_test(b));
-          const Lid d                     = ops.mux(*rst, init, abc_bit(din, b));  // rst ? init : din
+          const Lid init = lm.init.unknown_bit_test(b) ? ops.konst(false) : ops.konst(lm.init.bit_test(b));
+          const Lid d = ops.mux(*rst, init, abc_bit(din, b));  // rst ? init : din
           lm.d_po[static_cast<size_t>(b)] = static_cast<int32_t>(lnet.outputs().size());
           lnet.add_output(q_inv ? ops.inv(d) : d, std::format("__lat{}_d{}", bi, b));
         }
@@ -2257,7 +2419,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // internally computed async reset.
   {
     absl::flat_hash_map<hhds::Pin_class, int32_t> dclk_index;
-    const size_t                                  first = lnet.outputs().size();
+    const size_t first = lnet.outputs().size();
     for (auto& f : flops) {
       if (!f.clk_derived) {
         continue;
@@ -2278,8 +2440,8 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // stay in source metadata so unknown reset bits are not forced to 0/1 here.
   if (options.logical_state) {
     absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint32_t> control_outputs;
-    uint64_t                                                       control_bits = 0;
-    auto&                                                          table        = *result.source_state;
+    uint64_t control_bits = 0;
+    auto& table = *result.source_state;
     const auto expose = [&](uint32_t source, State_control_kind kind, hhds::Pin_class pin, int bits) {
       if (pin.is_invalid() || pin.is_const()) {
         return true;
@@ -2290,7 +2452,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       control_bits += bits;
       State_control control;
       control.source = source;
-      control.kind   = kind;
+      control.kind = kind;
       control.outputs.reserve(bits);
       for (int bit = 0; bit < bits; ++bit) {
         if (!admit_logical(lnet.size() + lnet.outputs().size() + 1)) {
@@ -2312,7 +2474,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
       }
       const auto source = logical_sources.at(f.node.get_debug_nid());
       // Use the original clock, not the mapper's peeled clock pin.
-      const auto clock  = gu::get_driver_of_sink_name(f.node, "clock_pin");
+      const auto clock = gu::get_driver_of_sink_name(f.node, "clock_pin");
       if (!expose(source, State_control_kind::clock, clock, real_width(clock))
           || (f.async_reset && !expose(source, State_control_kind::async_reset, f.rst_drv, real_width(f.rst_drv)))
           || ((f.async_reset || !f.has_reset) && !expose(source, State_control_kind::initial_value, f.rval_drv, f.bits))) {
@@ -2346,7 +2508,7 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
     if (!roles && !excluded) {
       return;
     }
-    auto& entry   = role_roots[{pin.get_master_node().get_debug_nid(), pin.get_port_id()}];
+    auto& entry = role_roots[{pin.get_master_node().get_debug_nid(), pin.get_port_id()}];
     entry.pin = pin;
     entry.roles |= roles;
     entry.preroute_excluded |= excluded;
@@ -2413,13 +2575,12 @@ Region_blast blast_region(const livehd::partition::Region_body& rb, const Blast_
   // single unobserved constant PO as a mapper sentinel. Readback intentionally
   // ignores it because it is absent from both po_order and bbox_po.
   if (lnet.outputs().empty() && !options.logical_state) {
-    has_dummy_po     = true;
+    has_dummy_po = true;
     const auto value = ops.konst(false);
     lnet.add_output(value, "__livehd_dummy_po");
   }
 
-  if (result.source_state
-      && (!bind_source_state(*result.source_state, result) || !validate_state_controls(*result.source_state, lnet))) {
+  if (result.source_state && (!bind_source_state(*result.source_state, result) || !validate_state_controls(*result.source_state, lnet))) {
     result.status = Region_blast::Status::refused;
     diag::err("pass.synth", "state-correspondence", "internal")
         .msg("region '{}' has inconsistent source-state and logical latch correspondence", rb.module_name)

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <deque>
@@ -9,8 +9,8 @@
 
 class Pass_bitwidth : public Pass {
 protected:
-  int         max_iterations;
-  bool        must_perform_backward;
+  int max_iterations;
+  bool must_perform_backward;
   static void trans(Eprp_var& var);
 
 public:

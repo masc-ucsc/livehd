@@ -12,33 +12,43 @@ namespace livehd::placement {
 namespace {
 namespace ph = physical;
 struct Fixture {
-  ph::Technology         tech;
-  ph::Floorplan          fp;
-  ph::Routing_occupancy  obstacles{40};
-  Route_capacity_grid    grid{{0, 0, 200, 200}, 1, 1, {"M2", "M3"}, .30};
+  ph::Technology tech;
+  ph::Floorplan fp;
+  ph::Routing_occupancy obstacles{40};
+  Route_capacity_grid grid{
+      {0, 0, 200, 200},
+      1, 1, {"M2", "M3"},
+      .30
+  };
   Remaining_route_demand demand{{0}, {0}, .05, .05};
   Fixture() {
-    fp.die              = {0, 0, 200, 200};
+    fp.die = {0, 0, 200, 200};
     tech.routing_layers = {"M2", "M3"};
     for (const auto& name : tech.routing_layers) {
-      auto& l         = tech.layers[name];
-      l.direction     = name == "M2" ? "HORIZONTAL" : "VERTICAL";
-      l.width         = .010;
-      l.rules.loaded  = true;
-      l.rules.spacing = {{.010, {}, {}}};
+      auto& l = tech.layers[name];
+      l.direction = name == "M2" ? "HORIZONTAL" : "VERTICAL";
+      l.width = .010;
+      l.rules.loaded = true;
+      l.rules.spacing = {
+          {.010, {}, {}}
+      };
     }
-    fp.tracks = {{"Y", "M2", 10, 10, 20}, {"X", "M3", 10, 10, 20}};
+    fp.tracks = {
+        {"Y", "M2", 10, 10, 20},
+        {"X", "M3", 10, 10, 20}
+    };
   }
-  std::vector<ph::Shape> wire(double y) const { return {{"M2", {0, y - 5, 200, y + 5}}}; }
+  std::vector<ph::Shape> wire(double y) const {
+    return {
+        {"M2", {0, y - 5, 200, y + 5}}
+    };
+  }
 };
 }  // namespace
 TEST(RouteCapacity, ConstructionCheckpointCancelsBetweenBins) {
   Fixture f;
-  int     calls = 0;
-  EXPECT_THROW(Route_capacity(f.tech,
-                              f.fp,
-                              f.obstacles,
-                              f.grid,
+  int calls = 0;
+  EXPECT_THROW(Route_capacity(f.tech, f.fp, f.obstacles, f.grid,
                               [&] {
                                 if (++calls == 2) {
                                   throw std::runtime_error("cancel capacity");
@@ -51,7 +61,7 @@ TEST(RouteCapacity, ConstructionCheckpointCancelsBetweenBins) {
   EXPECT_EQ(complete.report()[0].usable_tracks, 10);
 }
 TEST(RouteCapacity, TrackUnionAndAtomicHeadroom) {
-  Fixture        f;
+  Fixture f;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
   ASSERT_EQ(c.report()[0].usable_tracks, 10);
   auto shapes = f.wire(10);
@@ -78,36 +88,38 @@ TEST(RouteCapacity, OnlyMetalBelowTheModeledLayersIsIgnored) {
   f.tech.routing_layers = {"M1", "M2", "M3", "M4"};
   f.tech.layers["M1"] = f.tech.layers["M4"] = f.tech.layers.at("M3");
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
-  auto           shapes = f.wire(10);
+  auto shapes = f.wire(10);
   shapes.push_back({
-      "M1",
-      {0, 0, 10, 20}
+      "M1", {0, 0, 10, 20}
   });
   EXPECT_TRUE(c.check(shapes, f.demand).legal);
   shapes.back().layer = "M4";
   EXPECT_EQ(c.check(shapes, f.demand).reason, "route uses layer outside capacity model");
 }
 TEST(RouteCapacity, PrecheckCannotCommitOrBypassRemainingDemand) {
-  Fixture        f;
+  Fixture f;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
-  const auto     preliminary = c.precheck(f.wire(10));
+  const auto preliminary = c.precheck(f.wire(10));
   ASSERT_TRUE(preliminary.legal);
   EXPECT_THROW(c.commit(preliminary), std::invalid_argument);
   EXPECT_EQ(c.report()[0].reserved_tracks, 0);
   f.demand.horizontal[0] = 1.1;
   EXPECT_FALSE(c.check(f.wire(10), f.demand).legal);
-  f.obstacles.insert({{"M2", {80, 25, 90, 35}}, "VDD"});
+  f.obstacles.insert({
+      {"M2", {80, 25, 90, 35}},
+      "VDD"
+  });
   Route_capacity blocked(f.tech, f.fp, f.obstacles, f.grid);
-  const auto     rejected = blocked.precheck(f.wire(30));
+  const auto rejected = blocked.precheck(f.wire(30));
   EXPECT_FALSE(rejected.legal);
   EXPECT_EQ(rejected.reason, "route consumes obstructed track capacity");
   EXPECT_EQ(rejected.reason, blocked.check(f.wire(30), f.demand).reason);
   EXPECT_THROW(blocked.commit(rejected), std::invalid_argument);
 }
 TEST(RouteCapacity, DemandPrecheckCannotAuthorizeWiresOrReservations) {
-  Fixture        f;
+  Fixture f;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
-  const auto     necessary = c.precheck_demand(f.demand);
+  const auto necessary = c.precheck_demand(f.demand);
   ASSERT_TRUE(necessary.legal);
   EXPECT_THROW(c.commit(necessary), std::invalid_argument);
   EXPECT_THROW(c.check_remaining(necessary, f.demand), std::invalid_argument);
@@ -117,28 +129,28 @@ TEST(RouteCapacity, DemandPrecheckCannotAuthorizeWiresOrReservations) {
   EXPECT_TRUE(c.precheck_demand(f.demand).legal);
   EXPECT_FALSE(c.check(f.wire(10), f.demand).legal);
   f.demand.pin_utilization = {1.25};
-  const auto early         = c.precheck_demand(f.demand);
-  const auto full          = c.check(f.wire(10), f.demand);
+  const auto early = c.precheck_demand(f.demand);
+  const auto full = c.check(f.wire(10), f.demand);
   EXPECT_FALSE(early.legal);
   EXPECT_EQ(early.reason, full.reason);
   EXPECT_EQ(early.detail, full.detail);
   EXPECT_EQ(c.report()[0].reserved_tracks, 0);
 }
 TEST(RouteCapacity, ReusedPrecheckMatchesFullCheckAndRejectsStaleOrForgedProofs) {
-  Fixture        f;
+  Fixture f;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
-  const auto     shapes      = f.wire(10);
-  const auto     preliminary = c.precheck(shapes);
+  const auto shapes = f.wire(10);
+  const auto preliminary = c.precheck(shapes);
   ASSERT_TRUE(preliminary.legal);
   for (double utilization : {0., .2, .9, 1., 1.1}) {
     f.demand.horizontal[0] = utilization;
-    const auto full        = c.check(shapes, f.demand);
-    const auto reused      = c.check_remaining(preliminary, f.demand);
+    const auto full = c.check(shapes, f.demand);
+    const auto reused = c.check_remaining(preliminary, f.demand);
     EXPECT_EQ(reused.legal, full.legal);
     EXPECT_EQ(reused.reason, full.reason);
     EXPECT_EQ(reused.detail, full.detail);
   }
-  f.demand.horizontal[0]   = 0;
+  f.demand.horizontal[0] = 0;
   f.demand.pin_utilization = {1.1};
   EXPECT_EQ(c.check_remaining(preliminary, f.demand).reason, c.check(shapes, f.demand).reason);
   EXPECT_EQ(c.check_remaining(preliminary, f.demand).detail, c.check(shapes, f.demand).detail);
@@ -148,7 +160,9 @@ TEST(RouteCapacity, ReusedPrecheckMatchesFullCheckAndRejectsStaleOrForgedProofs)
   Route_capacity_trial forged;
   forged.legal = true;
   EXPECT_THROW(c.check_remaining(forged, f.demand), std::invalid_argument);
-  auto failed  = c.precheck({{"M4", {0, 0, 10, 10}}});
+  auto failed = c.precheck({
+      {"M4", {0, 0, 10, 10}}
+  });
   failed.legal = true;
   EXPECT_THROW(c.check_remaining(failed, f.demand), std::invalid_argument);
   const auto completed = c.check_remaining(preliminary, f.demand);
@@ -159,12 +173,12 @@ TEST(RouteCapacity, ReusedPrecheckMatchesFullCheckAndRejectsStaleOrForgedProofs)
   EXPECT_THROW(c.commit(completed), std::invalid_argument);
 }
 TEST(RouteCapacity, RestoringExistingWiresPreservesUnionAndHeadroom) {
-  Fixture                f;
-  Route_capacity         continuous(f.tech, f.fp, f.obstacles, f.grid);
+  Fixture f;
+  Route_capacity continuous(f.tech, f.fp, f.obstacles, f.grid);
   std::vector<ph::Shape> existing;
   for (double y : {10, 30, 50}) {
     const auto shapes = f.wire(y);
-    const auto trial  = continuous.check(shapes, f.demand);
+    const auto trial = continuous.check(shapes, f.demand);
     ASSERT_TRUE(trial.legal);
     continuous.commit(trial);
     existing.insert(existing.end(), shapes.begin(), shapes.end());
@@ -179,7 +193,9 @@ TEST(RouteCapacity, RestoringExistingWiresPreservesUnionAndHeadroom) {
   restored.reserve_existing(existing);
   EXPECT_EQ(restored.report()[0].reserved_tracks, 3);  // idempotent geometry union
   auto invalid = f.wire(70);
-  invalid.push_back({"unknown", {0, 0, 10, 10}});
+  invalid.push_back({
+      "unknown", {0, 0, 10, 10}
+  });
   EXPECT_THROW(restored.reserve_existing(invalid), std::invalid_argument);
   EXPECT_EQ(restored.report()[0].reserved_tracks, 3);
   // Imported wiring may already exceed the policy limit; preserve its actual
@@ -189,27 +205,33 @@ TEST(RouteCapacity, RestoringExistingWiresPreservesUnionAndHeadroom) {
   EXPECT_FALSE(restored.check(f.wire(90), f.demand).legal);
 }
 TEST(RouteCapacity, RemainingDemandReservesSpaceEvenBelowFractionLimit) {
-  Fixture        f;
+  Fixture f;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
   f.demand.horizontal[0] = .95;
-  auto trial             = c.check(f.wire(10), f.demand);
+  auto trial = c.check(f.wire(10), f.demand);
   EXPECT_FALSE(trial.legal);
   EXPECT_EQ(trial.reason, "remaining RUDY plus pre-route exceeds layer capacity");
   EXPECT_EQ(trial.detail, "layer=M2 bin=(0,0) remaining_demand_tracks=9.5 occupied_tracks=1 usable_tracks=10");
   f.demand.horizontal[0] = .9;
-  trial                  = c.check(f.wire(10), f.demand);
+  trial = c.check(f.wire(10), f.demand);
   ASSERT_TRUE(trial.legal) << trial.reason;
   c.commit(trial);
   f.demand.horizontal[0] = 1.1;
-  trial                  = c.check(f.wire(30), f.demand);
+  trial = c.check(f.wire(30), f.demand);
   EXPECT_FALSE(trial.legal);
   EXPECT_EQ(trial.reason, "remaining RUDY exceeds usable capacity");
   EXPECT_NE(trial.detail.find("bin=(0,0) horizontal_demand_tracks=11"), std::string::npos);
 }
 TEST(RouteCapacity, MacroOrPowerObstructionRemovesWholeTrackOnce) {
   Fixture f;
-  f.obstacles.insert({{"M2", {80, 25, 90, 35}}, "VDD"});
-  f.obstacles.insert({{"M2", {80, 25, 90, 35}}, "VDD"});
+  f.obstacles.insert({
+      {"M2", {80, 25, 90, 35}},
+      "VDD"
+  });
+  f.obstacles.insert({
+      {"M2", {80, 25, 90, 35}},
+      "VDD"
+  });
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
   EXPECT_EQ(c.report()[0].usable_tracks, 9);
   EXPECT_EQ(c.report()[1].usable_tracks, 10);
@@ -220,7 +242,7 @@ TEST(RouteCapacity, MacroOrPowerObstructionRemovesWholeTrackOnce) {
   EXPECT_TRUE(c.check(f.wire(10), f.demand).legal);
 }
 TEST(RouteCapacity, LefObstructionSpacingControlsOnlyTheNamedTracks) {
-  Fixture    f;
+  Fixture f;
   const auto path = std::filesystem::path(testing::TempDir()) / "m0-obstructions.lef";
   std::ofstream(path) << R"(VERSION 5.8 ;
 UNITS DATABASE MICRONS 1000 ; END UNITS
@@ -249,11 +271,11 @@ END LIBRARY
 )";
   f.tech = ph::read_lef({path.string()});
   EXPECT_EQ(ph::pg_obstruction_layers(f.tech.macros.at("buffer")), (std::set<std::string>{"M0"}));
-  f.grid.layers             = {"M0", "M3"};
+  f.grid.layers = {"M0", "M3"};
   f.fp.tracks.front().layer = "M0";
   f.fp.components.push_back({"i", "buffer", Ann_place(0, 0, 100, 200)});
   f.fp.components.back().place.status = ph::Status::PLACED;
-  const auto     obstacles            = ph::routing_occupancy(f.tech, f.fp, 40);
+  const auto obstacles = ph::routing_occupancy(f.tech, f.fp, 40);
   Route_capacity capacity(f.tech, f.fp, obstacles, f.grid);
   // The zero-spacing strip fits between tracks 10 and 30. The second strip
   // removes tracks 90, 110 and 130, including tracks beyond default spacing.
@@ -262,9 +284,12 @@ END LIBRARY
 }
 TEST(RouteCapacity, DirectPinAccountingDoesNotCreditBlockedTracks) {
   Fixture f;
-  f.grid.bins_x       = 2;
+  f.grid.bins_x = 2;
   f.demand.horizontal = f.demand.vertical = {0, 0};
-  f.obstacles.insert({{"M2", {80, 25, 90, 35}}, "pin_net"});
+  f.obstacles.insert({
+      {"M2", {80, 25, 90, 35}},
+      "pin_net"
+  });
   f.grid.count_only_usable_tracks = true;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
   EXPECT_EQ(c.report()[0].usable_tracks, 9);
@@ -283,14 +308,17 @@ TEST(RouteCapacity, ObstacleBeyondBinBoundaryStillRemovesNearbyTrack) {
   f.grid.bins_y = 2;
   // This rectangle lies wholly in the second bin, but its keepout reaches
   // the 90-DBU track in the first bin as well as the 110-DBU track.
-  f.obstacles.insert({{"M2", {80, 101, 90, 102}}, "VDD"});
+  f.obstacles.insert({
+      {"M2", {80, 101, 90, 102}},
+      "VDD"
+  });
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
   EXPECT_EQ(c.report()[0].usable_tracks, 4);
   EXPECT_EQ(c.report()[1].usable_tracks, 4);
 }
 TEST(RouteCapacity, FractionalRudyBinsAndDuplicateTracks) {
   Fixture f;
-  f.grid.bins_x       = 3;
+  f.grid.bins_x = 3;
   f.demand.horizontal = f.demand.vertical = std::vector<double>(3, 0);
   f.fp.tracks.push_back(f.fp.tracks.front());
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
@@ -303,29 +331,34 @@ TEST(RouteCapacity, FractionalRudyBinsAndDuplicateTracks) {
   }
 }
 TEST(RouteCapacity, RejectsMissingDemandForeignTrialsAndUnknownLayers) {
-  Fixture        f;
+  Fixture f;
   Route_capacity a(f.tech, f.fp, f.obstacles, f.grid), b(f.tech, f.fp, f.obstacles, f.grid);
-  const auto     trial = a.check(f.wire(10), f.demand);
+  const auto trial = a.check(f.wire(10), f.demand);
   ASSERT_TRUE(trial.legal);
   EXPECT_THROW(b.commit(trial), std::invalid_argument);
-  auto invalid  = trial;
+  auto invalid = trial;
   invalid.legal = false;
   // Approval is internal, not granted by editing the public report flag.
   Route_capacity_trial forged;
   forged.legal = true;
   EXPECT_THROW(a.commit(forged), std::invalid_argument);
-  EXPECT_FALSE(a.check({{"M4", {0, 0, 10, 10}}}, f.demand).legal);
+  EXPECT_FALSE(a.check(
+                    {
+                        {"M4", {0, 0, 10, 10}}
+  },
+                    f.demand)
+                   .legal);
   f.demand.horizontal.clear();
   EXPECT_FALSE(a.check(f.wire(10), f.demand).legal);
 }
 TEST(RouteCapacity, SpacingKeepoutReservesAdjacentBinTracks) {
   Fixture f;
-  f.grid.bins_y                = 2;
+  f.grid.bins_y = 2;
   f.grid.max_preroute_fraction = 1;
-  f.demand.horizontal = f.demand.vertical       = std::vector<double>(2, 0);
+  f.demand.horizontal = f.demand.vertical = std::vector<double>(2, 0);
   f.tech.layers["M2"].rules.spacing[0].distance = .025;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
-  auto           trial = c.check(f.wire(90), f.demand);
+  auto trial = c.check(f.wire(90), f.demand);
   ASSERT_TRUE(trial.legal) << trial.reason;
   c.commit(trial);
   EXPECT_EQ(c.report()[0].reserved_tracks, 2);
@@ -340,18 +373,18 @@ TEST(RouteCapacity, ReportsRemainingPinHotspotWithXMajorCoordinates) {
   f.demand.pin_utilization.assign(6, 0);
   f.demand.pin_utilization[4] = 1.25;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
-  const auto     rejected = c.check(f.wire(10), f.demand);
+  const auto rejected = c.check(f.wire(10), f.demand);
   EXPECT_FALSE(rejected.legal);
   EXPECT_EQ(rejected.reason, "remaining pin access exceeds capacity");
   EXPECT_EQ(rejected.detail, "bin=(1,1) pin_utilization=1.25 maximum_utilization=1");
   EXPECT_THROW(c.commit(rejected), std::invalid_argument);
 }
 TEST(RouteCapacity, RejectsRemainingAccessFailures) {
-  Fixture        f;
+  Fixture f;
   Route_capacity c(f.tech, f.fp, f.obstacles, f.grid);
   f.demand.blocked_pins = 1;
   EXPECT_FALSE(c.check(f.wire(10), f.demand).legal);
-  f.demand.blocked_pins    = 0;
+  f.demand.blocked_pins = 0;
   f.demand.unroutable_nets = 1;
   EXPECT_FALSE(c.check(f.wire(10), f.demand).legal);
   f.demand.unroutable_nets = 0;
@@ -372,7 +405,9 @@ TEST(RouteCapacity, ObstacleTrackSweepMatchesExhaustiveSpacing) {
     for (int i = 0; i < 24; ++i) {
       const double x = int(random() % 260) - 30;
       const double y = int(random() % 260) - 30;
-      ph::Shape shape{i % 2 ? "M2" : "M3", {x, y, x + 1 + random() % 20, y + 1 + random() % 20}};
+      ph::Shape shape{
+          i % 2 ? "M2" : "M3", {x, y, x + 1 + random() % 20, y + 1 + random() % 20}
+      };
       f.obstacles.insert({shape, "VDD"});
       shapes.push_back(shape);
     }
@@ -390,8 +425,10 @@ TEST(RouteCapacity, ObstacleTrackSweepMatchesExhaustiveSpacing) {
           continue;
         }
         const double c = coordinate;
-        const ph::Shape footprint{cell.layer, horizontal ? ph::Rect{std::floor(xl), c - 5, std::ceil(xh), c + 5}
-                                                        : ph::Rect{c - 5, std::floor(yl), c + 5, std::ceil(yh)}};
+        const ph::Shape footprint{
+            cell.layer, horizontal ? ph::Rect{std::floor(xl),          c - 5, std::ceil(xh),         c + 5}
+               : ph::Rect{         c - 5, std::floor(yl),         c + 5, std::ceil(yh)}
+        };
         bool usable = true;
         for (const auto& shape : shapes) {
           if (shape.layer == cell.layer && !rules.spacing(footprint, shape).legal) {
@@ -409,8 +446,12 @@ TEST(RouteCapacity, AdditiveSeedMatchesFullGeometryAndRemainingDemand) {
   Fixture f;
   auto& macro = f.tech.macros["buffer"];
   macro.width = macro.height = .020;
-  macro.obstructions = {{"M2", {0, 0, .020, .010}}};
-  macro.pins["A"].shapes = {{"M3", {.005, 0, .015, .020}}};
+  macro.obstructions = {
+      {"M2", {0, 0, .020, .010}}
+  };
+  macro.pins["A"].shapes = {
+      {"M3", {.005, 0, .015, .020}}
+  };
   f.grid.bins_x = 3;
   f.grid.bins_y = 4;
   f.grid.max_preroute_fraction = 1;
@@ -511,7 +552,9 @@ TEST(RouteCapacity, SeedRestoresExistingWiresAfterAddedPinObstructions) {
     f.grid.count_only_usable_tracks = count_only_usable;
     auto& macro = f.tech.macros["buffer"];
     macro.width = macro.height = .020;
-    macro.pins["A"].shapes = {{"M2", {0, 0, .020, .010}}};
+    macro.pins["A"].shapes = {
+        {"M2", {0, 0, .020, .010}}
+    };
     Route_capacity_seed seed(f.tech, f.fp, f.grid);
     auto frame = f.fp;
     frame.components.push_back({"added", "buffer", Ann_place(40, 10, 20, 20)});
@@ -547,9 +590,10 @@ TEST(RouteCapacity, WireReservationDistanceFilterMatchesExhaustiveSpacing) {
     if (iteration == 20) {
       for (auto& [name, layer] : f.tech.layers) {
         layer.rules.properties = {
-            {"LEF58_SPACING", {"SPACING .018 ENDOFLINE .025 WITHIN .02 ENDTOEND .031 PARALLELEDGE .025 WITHIN .02 ;"}},
-            {"LEF58_EOLKEEPOUT", {"EOLKEEPOUT .025 EXTENSION 0 .0125 .031 CORNERONLY ;"}},
-            {"LEF58_CORNERSPACING", {"CORNERSPACING CONVEXCORNER WIDTH 0 SPACING .02 ;"}}};
+            {      "LEF58_SPACING", {"SPACING .018 ENDOFLINE .025 WITHIN .02 ENDTOEND .031 PARALLELEDGE .025 WITHIN .02 ;"}},
+            {   "LEF58_EOLKEEPOUT",                                 {"EOLKEEPOUT .025 EXTENSION 0 .0125 .031 CORNERONLY ;"}},
+            {"LEF58_CORNERSPACING",                                    {"CORNERSPACING CONVEXCORNER WIDTH 0 SPACING .02 ;"}}
+        };
       }
     }
     const ph::Signal_metal_rules rules(f.tech, f.fp);
@@ -557,15 +601,19 @@ TEST(RouteCapacity, WireReservationDistanceFilterMatchesExhaustiveSpacing) {
     std::vector<ph::Shape> shapes;
     for (int i = 0; i < 6; ++i) {
       const double x = random() % 190, y = random() % 190;
-      shapes.push_back({i % 2 ? "M2" : "M3", {x, y, x + 1 + random() % 10, y + 1 + random() % 10}});
+      shapes.push_back({
+          i % 2 ? "M2" : "M3", {x, y, x + 1 + random() % 10, y + 1 + random() % 10}
+      });
     }
     capacity.reserve_existing(shapes);
     for (const auto& cell : capacity.report()) {
       size_t expected = 0;
       for (int coordinate = 10; coordinate < 200; coordinate += 20) {
         const double c = coordinate;
-        const ph::Shape track{cell.layer, cell.layer == "M2" ? ph::Rect{0, c - 5, 200, c + 5}
-                                                            : ph::Rect{c - 5, 0, c + 5, 200}};
+        const ph::Shape track{
+            cell.layer, cell.layer == "M2" ? ph::Rect{    0, c - 5,   200, c + 5}
+                 : ph::Rect{c - 5,     0, c + 5,   200}
+        };
         bool reserved = false;
         for (const auto& shape : shapes) {
           reserved |= shape.layer == cell.layer && !rules.spacing(track, shape).legal;
@@ -576,6 +624,5 @@ TEST(RouteCapacity, WireReservationDistanceFilterMatchesExhaustiveSpacing) {
     }
   }
 }
-
 
 }  // namespace livehd::placement

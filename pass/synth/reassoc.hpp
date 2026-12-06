@@ -44,8 +44,8 @@ namespace livehd::synth {
 // (its single consumer edge names a unique root). Returns the number of cells
 // absorbed; false-y budgets refuse like any other preparation step.
 struct Reassoc_stats {
-  size_t guarded  = 0;  // `c ? a OP x : a` links rewritten to `a OP (c ? x : id)`
-  size_t roots    = 0;  // n-ary cells that absorbed at least one link
+  size_t guarded = 0;   // `c ? a OP x : a` links rewritten to `a OP (c ? x : id)`
+  size_t roots = 0;     // n-ary cells that absorbed at least one link
   size_t absorbed = 0;  // two-or-more-input links folded into a root
 };
 
@@ -72,7 +72,7 @@ using Reassoc_scope = std::function<bool(const hhds::Node_class&)>;
 // br_arb_lru +8% delay merged). guard_terms runs in both modes.
 enum class Reassoc_trees { all, guarded };
 
-[[nodiscard]] bool reassociate_chains(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget = nullptr,
-                                      const Reassoc_scope& scope = {}, Reassoc_trees trees = Reassoc_trees::all);
+[[nodiscard]] bool reassociate_chains(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget = nullptr, const Reassoc_scope& scope = {},
+                                      Reassoc_trees trees = Reassoc_trees::all);
 
 }  // namespace livehd::synth

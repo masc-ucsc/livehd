@@ -11,36 +11,35 @@ namespace {
 using Slice = Work_slice;
 
 struct Prepared {
-  Status                                    status = Status::invalid;
-  Joint_decomposition                       decomposition;
+  Status status = Status::invalid;
+  Joint_decomposition decomposition;
   std::vector<std::optional<Endpoint_cell>> cells;
-  std::vector<Id>                           inputs;
-  std::vector<int32_t>                      producers;
-  uint64_t                                  bytes     = 0;
-  bool                                      exhausted = false;
-  bool                                      recoded   = false;
+  std::vector<Id> inputs;
+  std::vector<int32_t> producers;
+  uint64_t bytes = 0;
+  bool exhausted = false;
+  bool recoded = false;
 };
 
-std::optional<Endpoint_cell> make_cell(const Truth_table& table, std::span<const Id> inputs, std::span<const int32_t> producers,
-                                       std::optional<Xsignal> root, const Endpoint_options& options, Budget& work, bool& exhausted,
-                                       uint64_t& bytes) {
-  auto gate  = synthesize_gate(table, options.gates, work, options.functions);
+std::optional<Endpoint_cell> make_cell(const Truth_table& table, std::span<const Id> inputs, std::span<const int32_t> producers, std::optional<Xsignal> root,
+                                       const Endpoint_options& options, Budget& work, bool& exhausted, uint64_t& bytes) {
+  auto gate = synthesize_gate(table, options.gates, work, options.functions);
   exhausted |= gate.search_exhausted;
   if (!gate.formula) {
     return {};
   }
-  const uint64_t size = 2 * sizeof(Endpoint_function) + gate.formula->nodes.capacity() * sizeof(Gate_formula::Node)
-                        + table.words.capacity() * sizeof(uint64_t) + inputs.size() * (sizeof(Id) + sizeof(int32_t));
+  const uint64_t size = 2 * sizeof(Endpoint_function) + gate.formula->nodes.capacity() * sizeof(Gate_formula::Node) + table.words.capacity() * sizeof(uint64_t)
+                        + inputs.size() * (sizeof(Id) + sizeof(int32_t));
   if (size > options.boundary_bytes - bytes || !work.spend(inputs.size() + gate.formula->nodes.size())) {
     exhausted = true;
     return {};
   }
-  bytes             += size;
-  auto function      = std::make_shared<Endpoint_function>();
-  function->root     = root;
-  function->formula  = std::move(*gate.formula);
-  Endpoint_cell                            cell{function, {}, root ? 2U : 1U, root.has_value()};
-  std::vector<uint32_t>                    positions;
+  bytes += size;
+  auto function = std::make_shared<Endpoint_function>();
+  function->root = root;
+  function->formula = std::move(*gate.formula);
+  Endpoint_cell cell{function, {}, root ? 2U : 1U, root.has_value()};
+  std::vector<uint32_t> positions;
   std::array<uint32_t, max_logical_inputs> rank{};
   for (uint32_t i = 0; i < inputs.size(); ++i) {
     if (gate.cost.support & (1U << i)) {
@@ -56,7 +55,7 @@ std::optional<Endpoint_cell> make_cell(const Truth_table& table, std::span<const
     }
   }
   function->metrics = *function->formula.metrics();
-  function->table   = Truth_table(positions.size());
+  function->table = Truth_table(positions.size());
   for (uint32_t x = 0; x < (1U << positions.size()); ++x) {
     if (!work.spend(positions.size() + 1)) {
       exhausted = true;
@@ -72,11 +71,10 @@ std::optional<Endpoint_cell> make_cell(const Truth_table& table, std::span<const
 }
 Prepared prepare(const Xag& graph, const Pair_windows& windows, const std::array<Truth_table, 2>& functions, uint32_t bound_mask,
                  const Endpoint_options& options, Budget& work, bool care, std::optional<Joint_code_change> change = {}) {
-  Prepared   result;
+  Prepared result;
   const auto n = windows.basis.size();
-  if (!valid_endpoint_options(options) || options.clock_phases != 2 || windows.status != Status::feasible || n < 2
-      || n > max_logical_inputs || !bound_mask || bound_mask >= (1U << n) - 1
-      || static_cast<uint32_t>(std::popcount(bound_mask)) > options.gates.logical_inputs) {
+  if (!valid_endpoint_options(options) || options.clock_phases != 2 || windows.status != Status::feasible || n < 2 || n > max_logical_inputs || !bound_mask
+      || bound_mask >= (1U << n) - 1 || static_cast<uint32_t>(std::popcount(bound_mask)) > options.gates.logical_inputs) {
     return result;
   }
   for (auto id : windows.basis) {
@@ -91,31 +89,29 @@ Prepared prepare(const Xag& graph, const Pair_windows& windows, const std::array
     }
     for (uint32_t j = 0; j < n; ++j) {
       if ((bound_mask & (1U << j))
-          && std::find(windows.windows[i].leaves.begin(), windows.windows[i].leaves.end(), windows.basis[j])
-                 == windows.windows[i].leaves.end()) {
+          && std::find(windows.windows[i].leaves.begin(), windows.windows[i].leaves.end(), windows.basis[j]) == windows.windows[i].leaves.end()) {
         return result;
       }
     }
   }
   const auto refused = [&] {
-    result.status    = Status::search_exhausted;
+    result.status = Status::search_exhausted;
     result.exhausted = true;
     return std::move(result);
   };
   const uint64_t nb = uint64_t{1} << std::popcount(bound_mask), nr = (uint64_t{1} << n) / nb;
   // Bound the transient cofactor-class map and tables before constructing it.
-  const uint64_t table_words
-      = static_cast<uint64_t>(std::popcount(bound_mask)) * ((nb + 63) / 64) + 3 * (((uint64_t{1} << n) + 63) / 64);
-  const uint64_t workspace = 512 + nb * (128 + 2 * ((nr + 63) / 64) * sizeof(uint64_t)) + (3 * nb + nr) * sizeof(uint32_t)
-                             + (change ? 2 : 1) * table_words * sizeof(uint64_t);
+  const uint64_t table_words = static_cast<uint64_t>(std::popcount(bound_mask)) * ((nb + 63) / 64) + 3 * (((uint64_t{1} << n) + 63) / 64);
+  const uint64_t workspace
+      = 512 + nb * (128 + 2 * ((nr + 63) / 64) * sizeof(uint64_t)) + (3 * nb + nr) * sizeof(uint32_t) + (change ? 2 : 1) * table_words * sizeof(uint64_t);
   if (workspace > options.boundary_bytes || !work.spend(n * n + 1)) {
     return refused();
   }
   result.bytes = workspace;
 
   result.decomposition = decompose_pair(functions, bound_mask, max_logical_inputs, work);
-  auto& decomposition  = result.decomposition;
-  result.status        = decomposition.status;
+  auto& decomposition = result.decomposition;
+  result.status = decomposition.status;
   if (decomposition.status != Status::feasible) {
     result.exhausted = work.exhausted || decomposition.status == Status::search_exhausted;
     return result;
@@ -127,11 +123,11 @@ Prepared prepare(const Xag& graph, const Pair_windows& windows, const std::array
     }
     auto alternate = recode_pair(decomposition, *change, work);
     if (alternate.status != Status::feasible) {
-      result.status    = alternate.status;
+      result.status = alternate.status;
       result.exhausted = work.exhausted || alternate.status == Status::search_exhausted;
       return result;
     }
-    decomposition  = std::move(alternate);
+    decomposition = std::move(alternate);
     result.recoded = true;
   }
   if (care) {
@@ -181,9 +177,9 @@ Prepared prepare(const Xag& graph, const Pair_windows& windows, const std::array
   return result;
 }
 
-std::optional<Endpoint_solution> realize_top(const Xag& graph, const Pair_windows& windows, const Prepared& prepared, size_t root,
-                                             const Truth_table& table, const std::string& name, const Endpoint_options& options,
-                                             Budget& work, bool& exhausted, uint64_t& bytes, uint32_t& used) {
+std::optional<Endpoint_solution> realize_top(const Xag& graph, const Pair_windows& windows, const Prepared& prepared, size_t root, const Truth_table& table,
+                                             const std::string& name, const Endpoint_options& options, Budget& work, bool& exhausted, uint64_t& bytes,
+                                             uint32_t& used) {
   auto top = make_cell(table, prepared.inputs, prepared.producers, windows.windows[root].root, options, work, exhausted, bytes);
   if (!top) {
     return {};
@@ -196,15 +192,15 @@ std::optional<Endpoint_solution> realize_top(const Xag& graph, const Pair_window
   }
   bytes += payload;
   Endpoint_solution endpoint;
-  endpoint.name   = name;
-  endpoint.root   = windows.windows[root].root;
+  endpoint.name = name;
+  endpoint.root = windows.windows[root].root;
   endpoint.origin = table == prepared.decomposition.tops[root] ? "joint-functional" : "joint-care";
   if (prepared.recoded) {
     endpoint.origin = table == prepared.decomposition.tops[root] ? "joint-recode" : "joint-recode-care";
   }
-  endpoint.whole_cone       = windows.windows[root].whole_cone;
+  endpoint.whole_cone = windows.windows[root].whole_cone;
   endpoint.functional_basis = windows.windows[root].leaves;
-  used                      = 0;
+  used = 0;
   for (uint32_t j = 0; j < prepared.cells.size(); ++j) {
     if (!work.spend(top->producers.size() + 1)) {
       exhausted = true;
@@ -233,35 +229,24 @@ std::optional<Endpoint_solution> realize_top(const Xag& graph, const Pair_window
 }
 }  // namespace
 
-Joint_endpoint_result synthesize_joint_endpoints(const Xag& graph, const Pair_windows& windows,
-                                                 const std::array<Truth_table, 2>& functions,
-                                                 const std::array<std::string, 2>& names, uint32_t bound_mask,
-                                                 const Endpoint_options& options, Budget& work) {
+Joint_endpoint_result synthesize_joint_endpoints(const Xag& graph, const Pair_windows& windows, const std::array<Truth_table, 2>& functions,
+                                                 const std::array<std::string, 2>& names, uint32_t bound_mask, const Endpoint_options& options, Budget& work) {
   Joint_endpoint_result result;
-  auto                  prepared = prepare(graph, windows, functions, bound_mask, options, work, false);
-  result.status                  = prepared.status;
-  result.exhausted               = prepared.exhausted;
+  auto prepared = prepare(graph, windows, functions, bound_mask, options, work, false);
+  result.status = prepared.status;
+  result.exhausted = prepared.exhausted;
   if (prepared.status != Status::feasible) {
     return result;
   }
   result.status = Status::unsupported;
   std::array<Endpoint_solution, 2> endpoints;
-  std::array<uint32_t, 2>          used{};
+  std::array<uint32_t, 2> used{};
   for (size_t i = 0; i < endpoints.size(); ++i) {
-    auto endpoint = realize_top(graph,
-                                windows,
-                                prepared,
-                                i,
-                                prepared.decomposition.tops[i],
-                                names[i],
-                                options,
-                                work,
-                                result.exhausted,
-                                prepared.bytes,
-                                used[i]);
+    auto endpoint
+        = realize_top(graph, windows, prepared, i, prepared.decomposition.tops[i], names[i], options, work, result.exhausted, prepared.bytes, used[i]);
     if (!endpoint) {
       if (result.exhausted || work.exhausted) {
-        result.status    = Status::search_exhausted;
+        result.status = Status::search_exhausted;
         result.exhausted = true;
       }
       return result;
@@ -270,7 +255,7 @@ Joint_endpoint_result synthesize_joint_endpoints(const Xag& graph, const Pair_wi
   }
   result.shared_divisors = std::popcount(used[0] & used[1]);
   if (result.shared_divisors) {
-    result.status    = Status::feasible;
+    result.status = Status::feasible;
     result.endpoints = std::move(endpoints);
   }
   return result;
@@ -278,9 +263,8 @@ Joint_endpoint_result synthesize_joint_endpoints(const Xag& graph, const Pair_wi
 
 namespace {
 Joint_endpoint_choices endpoint_choices(const Xag& graph, const Pair_windows& windows, const std::array<Truth_table, 2>& functions,
-                                        const std::array<std::string, 2>& names, uint32_t bound_mask,
-                                        const Endpoint_options& options, uint32_t choice_limit, Budget& work,
-                                        std::optional<Joint_code_change> change) {
+                                        const std::array<std::string, 2>& names, uint32_t bound_mask, const Endpoint_options& options, uint32_t choice_limit,
+                                        Budget& work, std::optional<Joint_code_change> change) {
   Joint_endpoint_choices result;
   if (!choice_limit || choice_limit > 8 || (!options.care_phases && !change)) {
     return result;
@@ -290,9 +274,9 @@ Joint_endpoint_choices endpoint_choices(const Xag& graph, const Pair_windows& wi
     Slice preparation(work, unlimited_work, 3);
     prepared = prepare(graph, windows, functions, bound_mask, options, preparation.work, true, change);
   }
-  result.status    = prepared.status;
+  result.status = prepared.status;
   result.exhausted = prepared.exhausted || work.exhausted;
-  result.bytes     = prepared.bytes;
+  result.bytes = prepared.bytes;
   result.code_bits = prepared.decomposition.divisors.size();
   if (prepared.status != Status::feasible || work.exhausted) {
     // A refusal during preparation retains nothing: report the exhaustion
@@ -303,17 +287,15 @@ Joint_endpoint_choices endpoint_choices(const Xag& graph, const Pair_windows& wi
     return result;
   }
   result.status = Status::unsupported;
-  const bool try_care
-      = !change
-        || (options.care_phases && prepared.decomposition.top_care != Truth_table(prepared.decomposition.top_care.inputs, true));
+  const bool try_care = !change || (options.care_phases && prepared.decomposition.top_care != Truth_table(prepared.decomposition.top_care.inputs, true));
   uint64_t retained_bytes = prepared.bytes;
-  result.bytes            = retained_bytes;
-  const auto retain       = [&](size_t root, const Truth_table& table, Budget& trial) {
+  result.bytes = retained_bytes;
+  const auto retain = [&](size_t root, const Truth_table& table, Budget& trial) {
     ++result.attempts;
-    uint32_t used  = 0;
-    auto     bytes = retained_bytes;
-    auto endpoint  = realize_top(graph, windows, prepared, root, table, names[root], options, trial, result.exhausted, bytes, used);
-    result.bytes   = std::max(result.bytes, bytes);
+    uint32_t used = 0;
+    auto bytes = retained_bytes;
+    auto endpoint = realize_top(graph, windows, prepared, root, table, names[root], options, trial, result.exhausted, bytes, used);
+    result.bytes = std::max(result.bytes, bytes);
     if (endpoint) {
       retained_bytes = bytes;
       result.endpoints[root].push_back(std::move(*endpoint));
@@ -330,13 +312,13 @@ Joint_endpoint_choices endpoint_choices(const Xag& graph, const Pair_windows& wi
     if (!try_care) {
       continue;
     }
-    const auto&    table   = prepared.decomposition.tops[root];
+    const auto& table = prepared.decomposition.tops[root];
     // The completion helper retains at most 2+2*phase_limit tables. Reserve
     // their payload, vector growth, phase list and simultaneous closure tables
     // while keeping already retained endpoint/formula payloads charged.
-    const uint64_t count   = 2 + 2 * uint64_t{options.care_phases};
-    const uint64_t scratch = 512 + (count + 6) * table.words.size() * sizeof(uint64_t) + 2 * count * sizeof(Truth_table)
-                             + options.care_phases * sizeof(uint32_t);
+    const uint64_t count = 2 + 2 * uint64_t{options.care_phases};
+    const uint64_t scratch
+        = 512 + (count + 6) * table.words.size() * sizeof(uint64_t) + 2 * count * sizeof(Truth_table) + options.care_phases * sizeof(uint32_t);
     if (scratch > options.boundary_bytes - retained_bytes) {
       result.exhausted = true;
       continue;
@@ -346,11 +328,11 @@ Joint_endpoint_choices endpoint_choices(const Xag& graph, const Pair_windows& wi
       Slice generation(root_work.work, unlimited_work, 3);
       completions = function_completions(table, prepared.decomposition.top_care, options.care_phases, generation.work);
     }
-    result.phases         += completions.phases;
-    result.exhausted      |= completions.search_exhausted;
-    retained_bytes        += scratch;
-    result.bytes           = std::max(result.bytes, retained_bytes);
-    uint32_t alternatives  = 0;
+    result.phases += completions.phases;
+    result.exhausted |= completions.search_exhausted;
+    retained_bytes += scratch;
+    result.bytes = std::max(result.bytes, retained_bytes);
+    uint32_t alternatives = 0;
     for (size_t i = 0; i < completions.tables.size() && !root_work.work.exhausted; ++i) {
       if (completions.tables[i] == table) {
         continue;
@@ -360,7 +342,7 @@ Joint_endpoint_choices endpoint_choices(const Xag& graph, const Pair_windows& wi
         break;
       }
       const auto before = result.retained;
-      Slice      trial(root_work.work, unlimited_work, completions.tables.size() - i);
+      Slice trial(root_work.work, unlimited_work, completions.tables.size() - i);
       retain(root, completions.tables[i], trial.work);
       alternatives += result.retained != before;
     }
@@ -374,17 +356,15 @@ Joint_endpoint_choices endpoint_choices(const Xag& graph, const Pair_windows& wi
 }
 }  // namespace
 
-Joint_endpoint_choices complete_joint_endpoints(const Xag& graph, const Pair_windows& windows,
-                                                const std::array<Truth_table, 2>& functions,
-                                                const std::array<std::string, 2>& names, uint32_t bound_mask,
-                                                const Endpoint_options& options, uint32_t choice_limit, Budget& work) {
+Joint_endpoint_choices complete_joint_endpoints(const Xag& graph, const Pair_windows& windows, const std::array<Truth_table, 2>& functions,
+                                                const std::array<std::string, 2>& names, uint32_t bound_mask, const Endpoint_options& options,
+                                                uint32_t choice_limit, Budget& work) {
   return endpoint_choices(graph, windows, functions, names, bound_mask, options, choice_limit, work, {});
 }
 
-Joint_endpoint_choices recode_joint_endpoints(const Xag& graph, const Pair_windows& windows,
-                                              const std::array<Truth_table, 2>& functions, const std::array<std::string, 2>& names,
-                                              uint32_t bound_mask, Joint_code_change change, const Endpoint_options& options,
-                                              uint32_t choice_limit, Budget& work) {
+Joint_endpoint_choices recode_joint_endpoints(const Xag& graph, const Pair_windows& windows, const std::array<Truth_table, 2>& functions,
+                                              const std::array<std::string, 2>& names, uint32_t bound_mask, Joint_code_change change,
+                                              const Endpoint_options& options, uint32_t choice_limit, Budget& work) {
   return endpoint_choices(graph, windows, functions, names, bound_mask, options, choice_limit, work, change);
 }
 }  // namespace livehd::usyn

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "livehd_lsp.hpp"
 
@@ -60,7 +60,7 @@ std::unordered_map<std::string, std::string> g_docs;
 
 void send_message(const std::string& body) {
   std::string header = "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n";
-  auto        error  = file_utils::write_all(g_out_fd, header);
+  auto error = file_utils::write_all(g_out_fd, header);
   if (!error) {
     error = file_utils::write_all(g_out_fd, body);
   }
@@ -85,7 +85,7 @@ bool read_byte(char& out) {
 // Read one Content-Length-framed message body. Returns false on EOF/error.
 bool read_message(std::string& body) {
   size_t content_length = 0;
-  bool   have_len       = false;
+  bool have_len = false;
 
   for (;;) {  // headers, one CRLF-terminated line at a time
     std::string line;
@@ -109,7 +109,7 @@ bool read_message(std::string& body) {
       std::string key = line.substr(0, pos);
       std::string val = line.substr(pos + 1);
       // trim leading spaces in the value
-      size_t      s   = val.find_first_not_of(" \t");
+      size_t s = val.find_first_not_of(" \t");
       if (s != std::string::npos) {
         val = val.substr(s);
       }
@@ -119,12 +119,12 @@ bool read_message(std::string& body) {
         // (abort), and an implausibly large length would block the read loop
         // forever (hang). Reject negative / non-numeric / out-of-range and treat
         // it as a missing length rather than crashing.
-        errno          = 0;
-        char*      end = nullptr;
+        errno = 0;
+        char* end = nullptr;
         const auto raw = std::strtoull(val.c_str(), &end, 10);
         if (end != val.c_str() && errno == 0 && !val.empty() && val.front() != '-') {
           content_length = static_cast<size_t>(raw);
-          have_len       = true;
+          have_len = true;
         }
       }
     }
@@ -193,9 +193,7 @@ const rapidjson::Value* member(const rapidjson::Value& v, const char* k) {
 
 //============================ uri / source ============================
 
-bool ends_with(std::string_view s, std::string_view suf) {
-  return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0;
-}
+bool ends_with(std::string_view s, std::string_view suf) { return s.size() >= suf.size() && s.compare(s.size() - suf.size(), suf.size(), suf) == 0; }
 
 // Decode a file:// URI to a filesystem-ish path (used only for diagnostic spans).
 std::string uri_to_path(std::string_view uri) {
@@ -240,10 +238,9 @@ std::string module_name_of(std::string_view path) {
 // Percent-encode an absolute filesystem path into a file:// URI.
 std::string path_to_uri(std::string_view abs_path) {
   static constexpr char hex[] = "0123456789ABCDEF";
-  std::string           out   = "file://";
+  std::string out = "file://";
   for (const char c : abs_path) {
-    const bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_'
-                      || c == '~' || c == '/';
+    const bool keep = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~' || c == '/';
     if (keep) {
       out.push_back(c);
     } else {
@@ -261,18 +258,18 @@ std::string path_to_uri(std::string_view abs_path) {
 // livehd::lsp_index def entries the upass runner records. Everything here is
 // copied OUT of the front-end objects before analyze() returns — no Lnast,
 // Prp2lnast, or pass-internal symbol table is retained.
-struct Pub_def {            // one `pub` export (name-identifier-anchored span)
-  std::string        unit;  // exporting file unit ("lib_add")
-  std::string        name;  // exported member ("my_add")
-  std::string        kind;  // "value" | "comb" | "mod" | "pipe" | "fluid"
+struct Pub_def {     // one `pub` export (name-identifier-anchored span)
+  std::string unit;  // exporting file unit ("lib_add")
+  std::string name;  // exported member ("my_add")
+  std::string kind;  // "value" | "comb" | "mod" | "pipe" | "fluid"
   livehd::diag::Span span;
 };
-struct Unit_info {                          // one walked Lnast unit (file-level or extracted lambda)
-  std::string                 unit;         // top module name ("lib_add", "lib_add.my_add")
-  std::string                 lambda_kind;  // "" for a file-level tree
-  std::string                 file;         // workspace-relative source path
-  livehd::diag::Span          span;         // whole-definition span (null for file-level trees)
-  std::vector<Lnast_io_entry> inputs;       // io_meta copy (params hover/definition)
+struct Unit_info {                     // one walked Lnast unit (file-level or extracted lambda)
+  std::string unit;                    // top module name ("lib_add", "lib_add.my_add")
+  std::string lambda_kind;             // "" for a file-level tree
+  std::string file;                    // workspace-relative source path
+  livehd::diag::Span span;             // whole-definition span (null for file-level trees)
+  std::vector<Lnast_io_entry> inputs;  // io_meta copy (params hover/definition)
   std::vector<Lnast_io_entry> outputs;
 };
 struct Import_bind {   // `X = import("unit")` / `import("unit.entity")` in the buffer
@@ -280,11 +277,11 @@ struct Import_bind {   // `X = import("unit")` / `import("unit.entity")` in the 
   std::string target;  // import string, quotes stripped ("lib_add", "lib_add.my_add")
 };
 struct Semantic_state {
-  std::vector<Pub_def>                          pubs;
-  std::vector<Unit_info>                        units;
-  std::vector<Import_bind>                      imports;
-  absl::flat_hash_map<std::string, std::string> rel2abs;     // Span.file -> absolute path
-  std::string                                   buffer_rel;  // workspace-relative path of the analyzed buffer
+  std::vector<Pub_def> pubs;
+  std::vector<Unit_info> units;
+  std::vector<Import_bind> imports;
+  absl::flat_hash_map<std::string, std::string> rel2abs;  // Span.file -> absolute path
+  std::string buffer_rel;                                 // workspace-relative path of the analyzed buffer
 };
 Semantic_state g_sem;
 
@@ -294,7 +291,7 @@ Semantic_state g_sem;
 // store; a direct user-name fcall target is accepted too.
 void collect_import_bindings(const std::shared_ptr<Lnast>& ln, std::vector<Import_bind>& out) {
   absl::flat_hash_map<std::string, std::string> tmp_target;  // %tmp -> import string
-  const auto                                    unquote = [](std::string s) {
+  const auto unquote = [](std::string s) {
     if (s.size() >= 2 && (s.front() == '\'' || s.front() == '"') && s.back() == s.front()) {
       s = s.substr(1, s.size() - 2);
     }
@@ -304,7 +301,7 @@ void collect_import_bindings(const std::shared_ptr<Lnast>& ln, std::vector<Impor
     const auto t = ln->get_type(nid);
     if (Lnast_ntype::is_func_call(t)) {
       const auto target = ln->get_first_child(nid);
-      const auto fname  = target.is_invalid() ? target : ln->get_sibling_next(target);
+      const auto fname = target.is_invalid() ? target : ln->get_sibling_next(target);
       if (fname.is_invalid() || ln->get_name(fname) != "import") {
         continue;
       }
@@ -350,15 +347,15 @@ void collect_import_bindings(const std::shared_ptr<Lnast>& ln, std::vector<Impor
 void collect_semantic_state(const std::vector<std::shared_ptr<Lnast>>& lnasts, Semantic_state& sem) {
   for (const auto& ln : lnasts) {
     Unit_info ui;
-    ui.unit        = std::string(ln->get_top_module_name());
+    ui.unit = std::string(ln->get_top_module_name());
     ui.lambda_kind = std::string(ln->get_lambda_kind());
-    ui.span        = ln->span_of(ln->get_root());
+    ui.span = ln->span_of(ln->get_root());
     if (!ui.span.file.empty()) {
       ui.file = ui.span.file;
     } else if (ln->source_locator().file_count() > 0) {
       ui.file = std::string(ln->source_locator().file_path(0));  // file-level tree: root has no srcid
     }
-    ui.inputs  = ln->io_meta().inputs;
+    ui.inputs = ln->io_meta().inputs;
     ui.outputs = ln->io_meta().outputs;
     for (const auto& p : ln->get_pub_list()) {
       sem.pubs.push_back({ui.unit, p.name, p.kind, ln->source_locator().resolve_span(p.srcid)});
@@ -380,7 +377,7 @@ std::vector<std::string> import_strings(const std::shared_ptr<Lnast>& ln) {
     if (target.is_invalid()) {
       continue;
     }
-    auto fname  = ln->get_sibling_next(target);
+    auto fname = ln->get_sibling_next(target);
     if (fname.is_invalid() || ln->get_name(fname) != "import") {
       continue;
     }
@@ -405,12 +402,11 @@ std::vector<std::string> import_strings(const std::shared_ptr<Lnast>& ln) {
 // files from disk so imports resolve. Transitive to a fixpoint; reads siblings
 // from disk (the open buffer is only this file). Best-effort: a sibling that
 // fails to parse is skipped (the import simply stays unresolved for this file).
-void discover_sibling_imports(Eprp_var& var, std::string_view importer_path,
-                              absl::flat_hash_map<std::string, std::string>& rel2abs) {
+void discover_sibling_imports(Eprp_var& var, std::string_view importer_path, absl::flat_hash_map<std::string, std::string>& rel2abs) {
   prp_import::Resolver resolver;
 
-  absl::flat_hash_map<std::string, std::string> unit_dir;      // unit -> source dir (case-sensitive)
-  std::unordered_set<std::string>               parsed_paths;  // abs paths already loaded (exact filesystem paths)
+  absl::flat_hash_map<std::string, std::string> unit_dir;  // unit -> source dir (case-sensitive)
+  std::unordered_set<std::string> parsed_paths;            // abs paths already loaded (exact filesystem paths)
   for (const auto& ln : var.lnasts) {
     unit_dir[std::string(ln->get_top_module_name())] = prp_import::dir_of(importer_path);
   }
@@ -432,7 +428,7 @@ void discover_sibling_imports(Eprp_var& var, std::string_view importer_path,
         if (raw.starts_with("lg:") || raw.starts_with("ln:")) {
           continue;  // artifact imports resolve elsewhere, not on-disk source
         }
-        const auto names   = prp_import::candidates(raw);
+        const auto names = prp_import::candidates(raw);
         bool already = false;
         for (const auto& c : names) {
           if (loaded.count(c)) {
@@ -461,7 +457,7 @@ void discover_sibling_imports(Eprp_var& var, std::string_view importer_path,
       try {
         Prp2lnast converter(path, name);
         var.add(converter.get_lnast());
-        unit_dir[name]                                    = prp_import::dir_of(path);
+        unit_dir[name] = prp_import::dir_of(path);
         // Span.file of everything minted from this sibling is
         // workspace_relative(path) — remember how to get back to the disk file
         // so definition Locations can carry a real file:// URI.
@@ -489,11 +485,11 @@ std::vector<livehd::diag::Diagnostic> analyze(std::string_view virtual_path, std
 
   // 2n Phase C: navigation state rebuilt per run (pubs, units, import
   // bindings, path mapping) — hover/definition read it after the front-end.
-  g_sem            = {};
+  g_sem = {};
   g_sem.buffer_rel = livehd::srcloc::workspace_relative(virtual_path);
   {
     std::error_code ec;
-    const auto      abs             = std::filesystem::absolute(std::filesystem::path(virtual_path), ec);
+    const auto abs = std::filesystem::absolute(std::filesystem::path(virtual_path), ec);
     g_sem.rel2abs[g_sem.buffer_rel] = ec ? std::string(virtual_path) : abs.lexically_normal().string();
   }
 
@@ -558,7 +554,7 @@ int severity_to_lsp(livehd::diag::Severity s) {
     case livehd::diag::Severity::error  : return 1;
     case livehd::diag::Severity::warning: return 2;
     case livehd::diag::Severity::note   : return 3;  // information
-    case livehd::diag::Severity::info   : return 3;     // information (progress)
+    case livehd::diag::Severity::info   : return 3;  // information (progress)
   }
   return 1;
 }
@@ -615,7 +611,7 @@ void publish_diagnostics(const std::string& uri, const std::vector<livehd::diag:
     return;  // client uses pull diagnostics; pushing too would double-report
   }
   rapidjson::StringBuffer sb;
-  Writer                  w(sb);
+  Writer w(sb);
   w.StartObject();
   w.Key("jsonrpc");
   w.String("2.0");
@@ -646,7 +642,7 @@ std::vector<livehd::diag::Diagnostic> diagnostics_for(const std::string& uri, st
 }
 
 void analyze_and_publish(const std::string& uri) {
-  auto             it   = g_docs.find(uri);
+  auto it = g_docs.find(uri);
   std::string_view text = (it == g_docs.end()) ? std::string_view{} : std::string_view(it->second);
   publish_diagnostics(uri, diagnostics_for(uri, text));
 }
@@ -656,7 +652,7 @@ void analyze_and_publish(const std::string& uri) {
 void handle_initialize(const rapidjson::Document& req) {
   // positionEncoding negotiation: pick utf-8 only if the client lists it.
   // Also detect pull-diagnostics support so we don't double-report (§push/pull).
-  g_utf8        = false;
+  g_utf8 = false;
   g_client_pull = false;
   if (const auto* params = member(req, "params")) {
     if (const auto* caps = member(*params, "capabilities")) {
@@ -678,7 +674,7 @@ void handle_initialize(const rapidjson::Document& req) {
   }
 
   rapidjson::StringBuffer sb;
-  Writer                  w(sb);
+  Writer w(sb);
   w.StartObject();
   w.Key("jsonrpc");
   w.String("2.0");
@@ -729,7 +725,7 @@ void handle_initialize(const rapidjson::Document& req) {
 
 void respond_null(const rapidjson::Document& req) {
   rapidjson::StringBuffer sb;
-  Writer                  w(sb);
+  Writer w(sb);
   w.StartObject();
   w.Key("jsonrpc");
   w.String("2.0");
@@ -742,7 +738,7 @@ void respond_null(const rapidjson::Document& req) {
 
 void respond_method_not_found(const rapidjson::Document& req) {
   rapidjson::StringBuffer sb;
-  Writer                  w(sb);
+  Writer w(sb);
   w.StartObject();
   w.Key("jsonrpc");
   w.String("2.0");
@@ -828,15 +824,15 @@ void handle_did_close(const rapidjson::Document& req) {
 
 // Pull diagnostics (LSP 3.17 textDocument/diagnostic): full report for one doc.
 void handle_pull_diagnostic(const rapidjson::Document& req) {
-  std::string                           uri = uri_of(req);
+  std::string uri = uri_of(req);
   std::vector<livehd::diag::Diagnostic> recs;
   if (!uri.empty()) {
-    auto             it   = g_docs.find(uri);
+    auto it = g_docs.find(uri);
     std::string_view text = (it == g_docs.end()) ? std::string_view{} : std::string_view(it->second);
-    recs                  = diagnostics_for(uri, text);
+    recs = diagnostics_for(uri, text);
   }
   rapidjson::StringBuffer sb;
-  Writer                  w(sb);
+  Writer w(sb);
   w.StartObject();
   w.Key("jsonrpc");
   w.String("2.0");
@@ -877,12 +873,12 @@ void position_of(const rapidjson::Document& req, uint32_t& line0, uint32_t& char
 // (srcid_carries excludes them — statement-granularity provenance), so the
 // name under the cursor is recovered lexically from the buffer text.
 struct Cursor_tok {
-  std::string name;       // identifier under the cursor ("" when not on one)
-  std::string root;       // first segment of a dotted chain ("" when unqualified)
-  std::string chain;      // full chain up to and including the token (== name when unqualified)
-  uint32_t    line0 = 0;  // token coordinates: 0-based, ecol0 exclusive
-  uint32_t    scol0 = 0;
-  uint32_t    ecol0 = 0;
+  std::string name;    // identifier under the cursor ("" when not on one)
+  std::string root;    // first segment of a dotted chain ("" when unqualified)
+  std::string chain;   // full chain up to and including the token (== name when unqualified)
+  uint32_t line0 = 0;  // token coordinates: 0-based, ecol0 exclusive
+  uint32_t scol0 = 0;
+  uint32_t ecol0 = 0;
   std::string str;  // enclosing quoted-string content ("" when none)
 };
 
@@ -899,19 +895,19 @@ Cursor_tok token_at(std::string_view text, uint32_t line0, uint32_t char0) {
     }
     ls = nl + 1;
   }
-  const auto             le   = text.find('\n', ls);
+  const auto le = text.find('\n', ls);
   const std::string_view line = text.substr(ls, (le == std::string_view::npos ? text.size() : le) - ls);
-  size_t                 pos  = std::min<size_t>(char0, line.size());
+  size_t pos = std::min<size_t>(char0, line.size());
 
   // Enclosing quoted string (single line, no escape handling — Pyrope import
   // strings carry neither newlines nor escapes).
   {
-    char   q  = 0;
+    char q = 0;
     size_t qs = 0;
     for (size_t i = 0; i < line.size(); ++i) {
       const char c = line[i];
       if (q == 0 && (c == '"' || c == '\'')) {
-        q  = c;
+        q = c;
         qs = i;
       } else if (q != 0 && c == q) {
         if (pos > qs && pos <= i) {
@@ -942,14 +938,14 @@ Cursor_tok token_at(std::string_view text, uint32_t line0, uint32_t char0) {
   if (line[s] >= '0' && line[s] <= '9') {
     return tok;  // a number literal, not a name
   }
-  tok.name  = std::string(line.substr(s, e - s));
+  tok.name = std::string(line.substr(s, e - s));
   tok.scol0 = static_cast<uint32_t>(s);
   tok.ecol0 = static_cast<uint32_t>(e);
 
   // Dotted qualifier chain to the left (`lib.my_add` with the cursor on
   // `my_add` -> root "lib", chain "lib.my_add").
   std::vector<std::string_view> segs;
-  size_t                        q2 = s;
+  size_t q2 = s;
   while (q2 > 0 && line[q2 - 1] == '.') {
     size_t e2 = q2 - 1;
     size_t s2 = e2;
@@ -969,8 +965,8 @@ Cursor_tok token_at(std::string_view text, uint32_t line0, uint32_t char0) {
       chain += *it;
       chain += '.';
     }
-    chain     += tok.name;
-    tok.chain  = std::move(chain);
+    chain += tok.name;
+    tok.chain = std::move(chain);
   } else {
     tok.chain = tok.name;
   }
@@ -980,7 +976,7 @@ Cursor_tok token_at(std::string_view text, uint32_t line0, uint32_t char0) {
 //============================ definition resolution ============================
 
 struct Def_loc {
-  std::string        file;  // workspace-relative Span.file
+  std::string file;  // workspace-relative Span.file
   livehd::diag::Span span;
 };
 
@@ -1013,11 +1009,11 @@ std::string binding_target(std::string_view local) {
 
 livehd::diag::Span point_span(std::string file, uint32_t line1, uint32_t col1) {
   livehd::diag::Span sp;
-  sp.file       = std::move(file);
+  sp.file = std::move(file);
   sp.start_line = line1;
-  sp.start_col  = col1;
-  sp.end_line   = line1;
-  sp.end_col    = col1;
+  sp.start_col = col1;
+  sp.end_line = line1;
+  sp.end_col = col1;
   return sp;
 }
 
@@ -1025,10 +1021,10 @@ livehd::diag::Span point_span(std::string file, uint32_t line1, uint32_t col1) {
 // target: the pub entity's name identifier when the dotted form names one,
 // else the start of the imported file.
 void push_import_target(const std::string& target, std::vector<Def_loc>& out) {
-  const auto slash  = target.rfind('/');
-  const auto dot    = target.rfind('.');
+  const auto slash = target.rfind('/');
+  const auto dot = target.rfind('.');
   const bool dotted = dot != std::string::npos && (slash == std::string::npos || dot > slash);
-  const auto unit   = dotted ? target.substr(0, dot) : target;
+  const auto unit = dotted ? target.substr(0, dot) : target;
   if (dotted) {
     if (const auto* p = find_pub(unit, target.substr(dot + 1)); p != nullptr && p->span.start_line) {
       out.push_back({p->span.file, p->span});
@@ -1059,11 +1055,11 @@ bool push_entry_decl(std::string_view name, std::vector<Def_loc>& out) {
     return false;
   }
   livehd::diag::Span sp;
-  sp.file       = best->file;
+  sp.file = best->file;
   sp.start_line = best->start_line;
-  sp.start_col  = best->start_col;
-  sp.end_line   = best->end_line;
-  sp.end_col    = best->end_col;
+  sp.start_col = best->start_col;
+  sp.end_line = best->end_line;
+  sp.end_col = best->end_col;
   out.push_back({best->file, sp});
   return true;
 }
@@ -1169,9 +1165,9 @@ std::string uri_for_rel(const std::string& rel, const std::string& buffer_uri) {
 // the declaration site(s) of the symbol under the cursor; an imported binding
 // answers the original (cross-file) definition first, then the local binding.
 void handle_definition(const rapidjson::Document& req) {
-  std::string uri   = uri_of(req);
-  uint32_t    line0 = 0;
-  uint32_t    char0 = 0;
+  std::string uri = uri_of(req);
+  uint32_t line0 = 0;
+  uint32_t char0 = 0;
   position_of(req, line0, char0);
 
   // A non-.prp doc never runs analyze(), so lsp_index/g_sem would still
@@ -1186,7 +1182,7 @@ void handle_definition(const rapidjson::Document& req) {
   const auto locs = resolve_definition(token_at(doc_it->second, line0, char0));
 
   rapidjson::StringBuffer sb;
-  Writer                  w(sb);
+  Writer w(sb);
   w.StartObject();
   w.Key("jsonrpc");
   w.String("2.0");
@@ -1219,9 +1215,9 @@ void handle_definition(const rapidjson::Document& req) {
 // definition of the identifier under the cursor; the def entry whose statement
 // span covers the cursor; a pub/lambda (function) name; an IO param.
 void handle_hover(const rapidjson::Document& req) {
-  std::string uri   = uri_of(req);
-  uint32_t    line0 = 0;
-  uint32_t    char0 = 0;
+  std::string uri = uri_of(req);
+  uint32_t line0 = 0;
+  uint32_t char0 = 0;
   position_of(req, line0, char0);
 
   // Drive the front-end on the current buffer; populates lsp_index as a side
@@ -1238,10 +1234,10 @@ void handle_hover(const rapidjson::Document& req) {
   const auto tok = token_at(doc_it->second, line0, char0);
 
   std::string render;
-  uint32_t    rsl = 0;  // reported range, 0-based, rec exclusive
-  uint32_t    rsc = 0;
-  uint32_t    rel = 0;
-  uint32_t    rec = 0;
+  uint32_t rsl = 0;  // reported range, 0-based, rec exclusive
+  uint32_t rsc = 0;
+  uint32_t rel = 0;
+  uint32_t rec = 0;
 
   const auto& entries = livehd::lsp_index::index().entries();
 
@@ -1267,17 +1263,16 @@ void handle_hover(const rapidjson::Document& req) {
       if (sl > line0 || (sl == line0 && sc > char0)) {
         continue;  // starts past the cursor
       }
-      if (reach == nullptr || e.start_line > reach->start_line
-          || (e.start_line == reach->start_line && e.start_col >= reach->start_col)) {
+      if (reach == nullptr || e.start_line > reach->start_line || (e.start_line == reach->start_line && e.start_col >= reach->start_col)) {
         reach = &e;  // >= : same statement recorded twice (declare+store) — later facts win
       }
     }
     if (const auto* hit = (reach != nullptr) ? reach : first; hit != nullptr) {
       render = hit->render;
-      rsl    = tok.line0;
-      rsc    = tok.scol0;
-      rel    = tok.line0;
-      rec    = tok.ecol0;
+      rsl = tok.line0;
+      rsc = tok.scol0;
+      rel = tok.line0;
+      rec = tok.ecol0;
     }
   }
 
@@ -1343,7 +1338,7 @@ void handle_hover(const rapidjson::Document& req) {
   // (c) an IO param of the innermost lambda covering the cursor: `a : u8`.
   if (render.empty() && !tok.name.empty() && tok.root.empty()) {
     const Lnast_io_entry* io_hit = nullptr;
-    uint32_t              io_ln  = 0;
+    uint32_t io_ln = 0;
     for (const auto& u : g_sem.units) {
       if (u.file != g_sem.buffer_rel || !u.span.start_line) {
         continue;
@@ -1356,7 +1351,7 @@ void handle_hover(const rapidjson::Document& req) {
         for (const auto& e : *v) {
           if (e.name == tok.name && (io_hit == nullptr || *u.span.start_line > io_ln)) {
             io_hit = &e;
-            io_ln  = *u.span.start_line;
+            io_ln = *u.span.start_line;
           }
         }
       }
@@ -1364,10 +1359,7 @@ void handle_hover(const rapidjson::Document& req) {
     if (io_hit != nullptr) {
       render = tok.name + " : ";
       if (io_hit->kind == Io_kind::boolean) {
-        render += io_hit->sig == Io_sig::clock   ? "Clock"
-                  : io_hit->sig == Io_sig::reset ? "Reset"
-                  : io_hit->sig == Io_sig::clear ? "Clear"
-                                                 : "Bool";
+        render += io_hit->sig == Io_sig::clock ? "Clock" : io_hit->sig == Io_sig::reset ? "Reset" : io_hit->sig == Io_sig::clear ? "Clear" : "Bool";
       } else if (io_hit->kind == Io_kind::string) {
         render += "String";
       } else if (io_hit->bits > 0) {
@@ -1399,25 +1391,25 @@ void handle_hover(const rapidjson::Document& req) {
       if (e.file != g_sem.buffer_rel) {
         continue;
       }
-      const uint32_t sl          = e.start_line ? e.start_line - 1 : 0;
-      const uint32_t sc          = e.start_col ? e.start_col - 1 : 0;
-      const uint32_t el          = e.end_line ? e.end_line - 1 : sl;
-      const uint32_t ec          = e.end_col ? e.end_col - 1 : sc;
-      const bool     after_start = (line0 > sl) || (line0 == sl && char0 >= sc);
-      const bool     before_end  = (line0 < el) || (line0 == el && char0 <= ec);
+      const uint32_t sl = e.start_line ? e.start_line - 1 : 0;
+      const uint32_t sc = e.start_col ? e.start_col - 1 : 0;
+      const uint32_t el = e.end_line ? e.end_line - 1 : sl;
+      const uint32_t ec = e.end_col ? e.end_col - 1 : sc;
+      const bool after_start = (line0 > sl) || (line0 == sl && char0 >= sc);
+      const bool before_end = (line0 < el) || (line0 == el && char0 <= ec);
       if (after_start && before_end) {
         render = e.render;
-        rsl    = sl;
-        rsc    = sc;
-        rel    = el;
-        rec    = ec;
+        rsl = sl;
+        rsc = sc;
+        rel = el;
+        rec = ec;
         break;
       }
     }
   }
 
   rapidjson::StringBuffer sb;
-  Writer                  w(sb);
+  Writer w(sb);
   w.StartObject();
   w.Key("jsonrpc");
   w.String("2.0");
@@ -1460,7 +1452,7 @@ int run_stdio() {
     ::dup2(STDERR_FILENO, STDOUT_FILENO);
   }
 
-  bool        shutdown_requested = false;
+  bool shutdown_requested = false;
   std::string body;
   while (read_message(body)) {
     if (body.empty()) {
@@ -1473,7 +1465,7 @@ int run_stdio() {
     }
 
     const std::string method = method_of(doc);
-    const bool        has_id = doc.HasMember("id");
+    const bool has_id = doc.HasMember("id");
 
     if (method == "initialize") {
       handle_initialize(doc);

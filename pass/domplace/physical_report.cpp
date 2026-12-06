@@ -23,9 +23,9 @@ std::string physical_report(const usyn::Logical_design& design, const Physical_r
   if (!inputs.reference || !inputs.options) {
     throw std::invalid_argument("physical report needs the reference cells and the selection options");
   }
-  const auto&             reference = *inputs.reference;
+  const auto& reference = *inputs.reference;
   rapidjson::StringBuffer buffer;
-  Writer                  w(buffer);
+  Writer w(buffer);
   w.StartObject();
   number(w, "schema", 1);
   text(w, "profile", "domino_provisional");
@@ -84,12 +84,12 @@ std::string physical_report(const usyn::Logical_design& design, const Physical_r
     w.EndObject();
   }
 
-  uint64_t                        states = 0, eligible = 0, converted = 0;
+  uint64_t states = 0, eligible = 0, converted = 0;
   std::map<std::string, uint64_t> reasons, barriers;
-  std::set<std::string>           masters;
-  double                          estimate = 0, rails = 0, footprint = 0;
-  bool                            rounded      = true;  // every converted cell has a bundle footprint
-  const auto                      footprint_of = [&](const std::string& cell) -> std::optional<double> {
+  std::set<std::string> masters;
+  double estimate = 0, rails = 0, footprint = 0;
+  bool rounded = true;  // every converted cell has a bundle footprint
+  const auto footprint_of = [&](const std::string& cell) -> std::optional<double> {
     const auto it = inputs.footprints.find(cell);
     return it == inputs.footprints.end() ? std::nullopt : std::optional<double>{it->second};
   };
@@ -110,11 +110,11 @@ std::string physical_report(const usyn::Logical_design& design, const Physical_r
         ++converted;
         const auto& cell = region.physical->cells.at(s.cell).name;
         masters.insert(cell);
-        estimate        += s.a_domino;
-        rails           += s.a_rail_not;
-        const auto area  = footprint_of(cell);
-        rounded         &= area.has_value();
-        footprint       += area.value_or(0);
+        estimate += s.a_domino;
+        rails += s.a_rail_not;
+        const auto area = footprint_of(cell);
+        rounded &= area.has_value();
+        footprint += area.value_or(0);
       }
     }
   }

@@ -41,18 +41,18 @@ char defaultName[64];
 char defaultOut[64];
 
 // Global variables
-FILE*         fout;
-void*         userData;
-int           numObjs;
-int           isSumSet;    // to keep track if within SUM
-int           isProp = 0;  // for PROPERTYDEFINITIONS
-int           begOperand;  // to keep track for constraint, to print - as the 1st char
-static double curVer         = 0;
-static int    setSNetWireCbk = 0;
-static int    isSessionless  = 0;
-static int    ignoreRowNames = 0;
-static int    ignoreViaNames = 0;
-static int    testDebugPrint = 0;  // test for ccr1488696
+FILE* fout;
+void* userData;
+int numObjs;
+int isSumSet;    // to keep track if within SUM
+int isProp = 0;  // for PROPERTYDEFINITIONS
+int begOperand;  // to keep track for constraint, to print - as the 1st char
+static double curVer = 0;
+static int setSNetWireCbk = 0;
+static int isSessionless = 0;
+static int ignoreRowNames = 0;
+static int ignoreViaNames = 0;
+static int testDebugPrint = 0;  // test for ccr1488696
 
 // TX_DIR:TRANSLATION ON
 
@@ -142,10 +142,7 @@ int compf(defrCallbackType_e c, defiComponent* co, defiUserData ud) {
       }
     }
     if (co->isFixed()) {
-      fprintf(fout,
-              "+ FIXED %d %d %s ",
-              co->placementX(),
-              co->placementY(),
+      fprintf(fout, "+ FIXED %d %d %s ", co->placementX(), co->placementY(),
               // orientStr(co->placementOrient()));
               co->placementOrientStr());
     }
@@ -181,7 +178,7 @@ int compf(defrCallbackType_e c, defiComponent* co, defiUserData ud) {
     }
     if (co->hasRegionBounds()) {
       int *xl, *yl, *xh, *yh;
-      int  size;
+      int size;
       co->regionBounds(&size, &xl, &yl, &xh, &yh);
       for (i = 0; i < size; i++) {
         fprintf(fout, "+ REGION %d %d %d %d \n", xl[i], yl[i], xh[i], yh[i]);
@@ -208,13 +205,7 @@ int compf(defrCallbackType_e c, defiComponent* co, defiUserData ud) {
       fprintf(fout, "+ ROUTEHALO %d %s %s\n", co->haloDist(), co->minLayer(), co->maxLayer());
     }
     if (co->hasForeignName()) {
-      fprintf(fout,
-              "+ FOREIGN %s %d %d %s %d ",
-              co->foreignName(),
-              co->foreignX(),
-              co->foreignY(),
-              co->foreignOri(),
-              co->foreignOrient());
+      fprintf(fout, "+ FOREIGN %s %d %d %s %d ", co->foreignName(), co->foreignX(), co->foreignY(), co->foreignOri(), co->foreignOrient());
     }
     if (co->numProps()) {
       for (i = 0; i < co->numProps(); i++) {
@@ -279,11 +270,11 @@ int nondefRulef(defrCallbackType_e c, const char* ruleName, defiUserData ud) {
 
 int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
   // For net and special net.
-  int         i, j, k, w, x, y, z, count, newLayer;
-  defiPath*   p;
+  int i, j, k, w, x, y, z, count, newLayer;
+  defiPath* p;
   defiSubnet* s;
-  int         path;
-  defiVpin*   vpin;
+  int path;
+  defiVpin* vpin;
   // defiShield *noShield;
   defiWire* wire;
 
@@ -347,7 +338,7 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
   if (net->numWires()) {
     for (i = 0; i < net->numWires(); i++) {
       newLayer = 0;
-      wire     = net->wire(i);
+      wire = net->wire(i);
       fprintf(fout, "\n  + %s ", wire->wireType());
       count = 0;
       for (j = 0; j < wire->numPaths(); j++) {
@@ -369,11 +360,9 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                 fprintf(fout, "NEW %s ", p->getLayer());
               }
               break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
-            case DEFIPATH_VIA: fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
+            case DEFIPATH_MASK       : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK    : fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
+            case DEFIPATH_VIA        : fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
             case DEFIPATH_VIAROTATION: fprintf(fout, "%s ", orientStr(p->getViaRotation())); break;
             case DEFIPATH_RECT:
               p->getViaRect(&w, &x, &y, &z);
@@ -392,9 +381,9 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
               p->getFlushPoint(&x, &y, &z);
               fprintf(fout, "( %d %d %d ) ", x, y, z);
               break;
-            case DEFIPATH_TAPER: fprintf(fout, "TAPER "); break;
+            case DEFIPATH_TAPER    : fprintf(fout, "TAPER "); break;
             case DEFIPATH_TAPERRULE: fprintf(fout, "TAPERRULE %s ", p->getTaperRule()); break;
-            case DEFIPATH_STYLE: fprintf(fout, "STYLE %d ", p->getStyle()); break;
+            case DEFIPATH_STYLE    : fprintf(fout, "STYLE %d ", p->getStyle()); break;
           }
         }
       }
@@ -484,7 +473,7 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
         if (s->numWires()) {
           for (k = 0; k < s->numWires(); k++) {
             newLayer = 0;
-            wire     = s->wire(k);
+            wire = s->wire(k);
             fprintf(fout, "  %s ", wire->wireType());
             count = 0;
             for (j = 0; j < wire->numPaths(); j++) {
@@ -506,9 +495,9 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                       fprintf(fout, "NEW %s ", p->getLayer());
                     }
                     break;
-                  case DEFIPATH_VIA: fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
+                  case DEFIPATH_VIA        : fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
                   case DEFIPATH_VIAROTATION: fprintf(fout, "%s ", p->getViaRotationStr()); break;
-                  case DEFIPATH_WIDTH: fprintf(fout, "%d ", p->getWidth()); break;
+                  case DEFIPATH_WIDTH      : fprintf(fout, "%d ", p->getWidth()); break;
                   case DEFIPATH_POINT:
                     p->getPoint(&x, &y);
                     fprintf(fout, "( %d %d ) ", x, y);
@@ -517,9 +506,9 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                     p->getFlushPoint(&x, &y, &z);
                     fprintf(fout, "( %d %d %d ) ", x, y, z);
                     break;
-                  case DEFIPATH_TAPER: fprintf(fout, "TAPER "); break;
+                  case DEFIPATH_TAPER    : fprintf(fout, "TAPER "); break;
                   case DEFIPATH_TAPERRULE: fprintf(fout, "TAPERRULE  %s ", p->getTaperRule()); break;
-                  case DEFIPATH_STYLE: fprintf(fout, "STYLE  %d ", p->getStyle()); break;
+                  case DEFIPATH_STYLE    : fprintf(fout, "STYLE  %d ", p->getStyle()); break;
                 }
               }
             }
@@ -577,15 +566,15 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
 }
 
 int snetpath(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
-  int         i, j, x, y, z, count, newLayer;
-  char*       layerName;
-  double      dist, left, right;
-  defiPath*   p;
+  int i, j, x, y, z, count, newLayer;
+  char* layerName;
+  double dist, left, right;
+  defiPath* p;
   defiSubnet* s;
-  int         path;
+  int path;
   defiShield* shield;
-  defiWire*   wire;
-  int         numX, numY, stepX, stepY;
+  defiWire* wire;
+  int numX, numY, stepX, stepY;
 
   if (c != defrSNetPartialPathCbkType) {
     return 1;
@@ -637,7 +626,7 @@ int snetpath(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
     newLayer = 0;
     for (i = 0; i < ppath->numWires(); i++) {
       newLayer = 0;
-      wire     = ppath->wire(i);
+      wire = ppath->wire(i);
       fprintf(fout, "\n  + %s ", wire->wireType());
       if (strcmp(wire->wireType(), "SHIELD") == 0) {
         fprintf(fout, "%s ", wire->wireShieldNetName());
@@ -661,17 +650,15 @@ int snetpath(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
                 fprintf(fout, "NEW %s ", p->getLayer());
               }
               break;
-            case DEFIPATH_VIA: fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
+            case DEFIPATH_VIA        : fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
             case DEFIPATH_VIAROTATION: fprintf(fout, "%s ", orientStr(p->getViaRotation())); break;
             case DEFIPATH_VIADATA:
               p->getViaData(&numX, &numY, &stepX, &stepY);
               fprintf(fout, "DO %d BY %d STEP %d %d ", numX, numY, stepX, stepY);
               break;
-            case DEFIPATH_WIDTH: fprintf(fout, "%d ", p->getWidth()); break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_WIDTH  : fprintf(fout, "%d ", p->getWidth()); break;
+            case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_POINT:
               p->getPoint(&x, &y);
               fprintf(fout, "( %d %d ) ", x, y);
@@ -773,11 +760,9 @@ int snetpath(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
                 fprintf(fout, "Str %s ", p->getViaRotationStr());
               }
               break;
-            case DEFIPATH_WIDTH: fprintf(fout, "%d ", p->getWidth()); break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_WIDTH  : fprintf(fout, "%d ", p->getWidth()); break;
+            case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_POINT:
               p->getPoint(&x, &y);
               fprintf(fout, "( %d %d ) ", x, y);
@@ -849,12 +834,12 @@ int snetpath(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
 }
 
 int snetwire(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
-  int         i, j, x, y, z, count = 0, newLayer;
-  defiPath*   p;
-  int         path;
-  defiWire*   wire;
+  int i, j, x, y, z, count = 0, newLayer;
+  defiPath* p;
+  int path;
+  defiWire* wire;
   defiShield* shield;
-  int         numX, numY, stepX, stepY;
+  int numX, numY, stepX, stepY;
 
   if (c != defrSNetWireCbkType) {
     return 1;
@@ -904,7 +889,7 @@ int snetwire(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
     newLayer = 0;
     for (i = 0; i < ppath->numWires(); i++) {
       newLayer = 0;
-      wire     = ppath->wire(i);
+      wire = ppath->wire(i);
       fprintf(fout, "\n  + %s ", wire->wireType());
       if (strcmp(wire->wireType(), "SHIELD") == 0) {
         fprintf(fout, "%s ", wire->wireShieldNetName());
@@ -928,17 +913,15 @@ int snetwire(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
                 fprintf(fout, "NEW %s ", p->getLayer());
               }
               break;
-            case DEFIPATH_VIA: fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
+            case DEFIPATH_VIA        : fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
             case DEFIPATH_VIAROTATION: fprintf(fout, "%s ", orientStr(p->getViaRotation())); break;
             case DEFIPATH_VIADATA:
               p->getViaData(&numX, &numY, &stepX, &stepY);
               fprintf(fout, "DO %d BY %d STEP %d %d ", numX, numY, stepX, stepY);
               break;
-            case DEFIPATH_WIDTH: fprintf(fout, "%d ", p->getWidth()); break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_WIDTH  : fprintf(fout, "%d ", p->getWidth()); break;
+            case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_POINT:
               p->getPoint(&x, &y);
               fprintf(fout, "( %d %d ) ", x, y);
@@ -980,13 +963,11 @@ int snetwire(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
                 fprintf(fout, "NEW %s ", p->getLayer());
               }
               break;
-            case DEFIPATH_VIA: fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
+            case DEFIPATH_VIA        : fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
             case DEFIPATH_VIAROTATION: fprintf(fout, "%s ", orientStr(p->getViaRotation())); break;
-            case DEFIPATH_WIDTH: fprintf(fout, "%d ", p->getWidth()); break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_WIDTH      : fprintf(fout, "%d ", p->getWidth()); break;
+            case DEFIPATH_MASK       : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK    : fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_POINT:
               p->getPoint(&x, &y);
               fprintf(fout, "( %d %d ) ", x, y);
@@ -1011,15 +992,15 @@ int snetwire(defrCallbackType_e c, defiNet* ppath, defiUserData ud) {
 
 int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
   // For net and special net.
-  int         i, j, x, y, z, count, newLayer;
-  char*       layerName;
-  double      dist, left, right;
-  defiPath*   p;
+  int i, j, x, y, z, count, newLayer;
+  char* layerName;
+  double dist, left, right;
+  defiPath* p;
   defiSubnet* s;
-  int         path;
+  int path;
   defiShield* shield;
-  defiWire*   wire;
-  int         numX, numY, stepX, stepY;
+  defiWire* wire;
+  int numX, numY, stepX, stepY;
 
   checkType(c);
   if (ud != userData) {
@@ -1052,7 +1033,7 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
     newLayer = 0;
     for (i = 0; i < net->numWires(); i++) {
       newLayer = 0;
-      wire     = net->wire(i);
+      wire = net->wire(i);
       fprintf(fout, "\n  + %s ", wire->wireType());
       if (strcmp(wire->wireType(), "SHIELD") == 0) {
         fprintf(fout, "%s ", wire->wireShieldNetName());
@@ -1079,17 +1060,15 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                   fprintf(fout, "NEW %s ", p->getLayer());
                 }
                 break;
-              case DEFIPATH_VIA: fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
+              case DEFIPATH_VIA        : fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
               case DEFIPATH_VIAROTATION: fprintf(fout, "%s ", orientStr(p->getViaRotation())); break;
               case DEFIPATH_VIADATA:
                 p->getViaData(&numX, &numY, &stepX, &stepY);
                 fprintf(fout, "DO %d BY %d STEP %d %d ", numX, numY, stepX, stepY);
                 break;
-              case DEFIPATH_WIDTH: fprintf(fout, "%d ", p->getWidth()); break;
-              case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-              case DEFIPATH_VIAMASK:
-                fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-                break;
+              case DEFIPATH_WIDTH  : fprintf(fout, "%d ", p->getWidth()); break;
+              case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+              case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
               case DEFIPATH_POINT:
                 p->getPoint(&x, &y);
                 fprintf(fout, "( %d %d ) ", x, y);
@@ -1152,14 +1131,7 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
         }
       }
       if (net->rectMask(i)) {
-        fprintf(fout,
-                "\n  + MASK %d + RECT %s %d %d %d %d",
-                net->rectMask(i),
-                net->rectName(i),
-                net->xl(i),
-                net->yl(i),
-                net->xh(i),
-                net->yh(i));
+        fprintf(fout, "\n  + MASK %d + RECT %s %d %d %d %d", net->rectMask(i), net->rectName(i), net->xl(i), net->yl(i), net->xh(i), net->yh(i));
       } else {
         fprintf(fout, "\n  + RECT %s %d %d %d %d", net->rectName(i), net->xl(i), net->yl(i), net->xh(i), net->yh(i));
       }
@@ -1178,12 +1150,7 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
         fprintf(fout, "\n  + SHAPE %s ", net->viaShapeType(i));
       }
       if (net->topMaskNum(i) || net->cutMaskNum(i) || net->bottomMaskNum(i)) {
-        fprintf(fout,
-                "\n  + MASK %d%d%d + VIA %s ",
-                net->topMaskNum(i),
-                net->cutMaskNum(i),
-                net->bottomMaskNum(i),
-                net->viaName(i));
+        fprintf(fout, "\n  + MASK %d%d%d + VIA %s ", net->topMaskNum(i), net->cutMaskNum(i), net->bottomMaskNum(i), net->viaName(i));
       } else {
         fprintf(fout, "\n  + VIA %s ", net->viaName(i));
       }
@@ -1272,13 +1239,11 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                 fprintf(fout, "NEW %s ", p->getLayer());
               }
               break;
-            case DEFIPATH_VIA: fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
+            case DEFIPATH_VIA        : fprintf(fout, "%s ", ignoreViaNames ? "XXX" : p->getVia()); break;
             case DEFIPATH_VIAROTATION: fprintf(fout, "%s ", orientStr(p->getViaRotation())); break;
-            case DEFIPATH_WIDTH: fprintf(fout, "%d ", p->getWidth()); break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_WIDTH      : fprintf(fout, "%d ", p->getWidth()); break;
+            case DEFIPATH_MASK       : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK    : fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_POINT:
               p->getPoint(&x, &y);
               fprintf(fout, "( %d %d ) ", x, y);
@@ -1438,25 +1403,25 @@ int cs(defrCallbackType_e c, int num, defiUserData ud) {
   }
 
   switch (c) {
-    case defrComponentStartCbkType: name = address("COMPONENTS"); break;
-    case defrNetStartCbkType: name = address("NETS"); break;
-    case defrStartPinsCbkType: name = address("PINS"); break;
-    case defrViaStartCbkType: name = address("VIAS"); break;
-    case defrRegionStartCbkType: name = address("REGIONS"); break;
-    case defrSNetStartCbkType: name = address("SPECIALNETS"); break;
-    case defrGroupsStartCbkType: name = address("GROUPS"); break;
-    case defrScanchainsStartCbkType: name = address("SCANCHAINS"); break;
-    case defrIOTimingsStartCbkType: name = address("IOTIMINGS"); break;
-    case defrFPCStartCbkType: name = address("FLOORPLANCONSTRAINTS"); break;
+    case defrComponentStartCbkType     : name = address("COMPONENTS"); break;
+    case defrNetStartCbkType           : name = address("NETS"); break;
+    case defrStartPinsCbkType          : name = address("PINS"); break;
+    case defrViaStartCbkType           : name = address("VIAS"); break;
+    case defrRegionStartCbkType        : name = address("REGIONS"); break;
+    case defrSNetStartCbkType          : name = address("SPECIALNETS"); break;
+    case defrGroupsStartCbkType        : name = address("GROUPS"); break;
+    case defrScanchainsStartCbkType    : name = address("SCANCHAINS"); break;
+    case defrIOTimingsStartCbkType     : name = address("IOTIMINGS"); break;
+    case defrFPCStartCbkType           : name = address("FLOORPLANCONSTRAINTS"); break;
     case defrTimingDisablesStartCbkType: name = address("TIMING DISABLES"); break;
-    case defrPartitionsStartCbkType: name = address("PARTITIONS"); break;
-    case defrPinPropStartCbkType: name = address("PINPROPERTIES"); break;
-    case defrBlockageStartCbkType: name = address("BLOCKAGES"); break;
-    case defrSlotStartCbkType: name = address("SLOTS"); break;
-    case defrFillStartCbkType: name = address("FILLS"); break;
-    case defrNonDefaultStartCbkType: name = address("NONDEFAULTRULES"); break;
-    case defrStylesStartCbkType: name = address("STYLES"); break;
-    default: name = address("BOGUS"); return 1;
+    case defrPartitionsStartCbkType    : name = address("PARTITIONS"); break;
+    case defrPinPropStartCbkType       : name = address("PINPROPERTIES"); break;
+    case defrBlockageStartCbkType      : name = address("BLOCKAGES"); break;
+    case defrSlotStartCbkType          : name = address("SLOTS"); break;
+    case defrFillStartCbkType          : name = address("FILLS"); break;
+    case defrNonDefaultStartCbkType    : name = address("NONDEFAULTRULES"); break;
+    case defrStylesStartCbkType        : name = address("STYLES"); break;
+    default                            : name = address("BOGUS"); return 1;
   }
   fprintf(fout, "\n%s %d ;\n", name, num);
   numObjs = num;
@@ -1479,7 +1444,7 @@ int constraintst(defrCallbackType_e c, int num, defiUserData ud) {
 }
 
 void operand(defrCallbackType_e c, defiAssertion* a, int ind) {
-  int   i, first = 1;
+  int i, first = 1;
   char* netName;
   char *fromInst, *fromPin, *toInst, *toPin;
 
@@ -1487,7 +1452,7 @@ void operand(defrCallbackType_e c, defiAssertion* a, int ind) {
     // Sum in operand, recursively call operand
     fprintf(fout, "- SUM ( ");
     a->unsetSum();
-    isSumSet   = 1;
+    isSumSet = 1;
     begOperand = 0;
     operand(c, a, ind);
     fprintf(fout, ") ");
@@ -1533,15 +1498,13 @@ int constraint(defrCallbackType_e c, defiAssertion* a, defiUserData ud) {
   }
   if (a->isWiredlogic()) {
     // Wirelogic
-    fprintf(fout,
-            "- WIREDLOGIC %s + MAXDIST %g ;\n",
+    fprintf(fout, "- WIREDLOGIC %s + MAXDIST %g ;\n",
             // Wiredlogic dist is also store in fallMax
             //              a->netName(), a->distance());
-            a->netName(),
-            a->fallMax());
+            a->netName(), a->fallMax());
   } else {
     // Call the operand function
-    isSumSet   = 0;  // reset the global variable
+    isSumSet = 0;  // reset the global variable
     begOperand = 1;
     operand(c, a, 0);
     // Get the Rise and Fall
@@ -1722,38 +1685,38 @@ int casesens(defrCallbackType_e c, int d, defiUserData ud) {
 }
 
 int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
-  defiSite*                    site;  // Site and Canplace and CannotOccupy
-  defiBox*                     box;   // DieArea and
-  defiPinCap*                  pc;
-  defiPin*                     pin;
-  int                          i, j, k;
-  defiRow*                     row;
-  defiTrack*                   track;
-  defiGcellGrid*               gcg;
-  defiVia*                     via;
-  defiRegion*                  re;
-  defiGroup*                   group;
+  defiSite* site;  // Site and Canplace and CannotOccupy
+  defiBox* box;    // DieArea and
+  defiPinCap* pc;
+  defiPin* pin;
+  int i, j, k;
+  defiRow* row;
+  defiTrack* track;
+  defiGcellGrid* gcg;
+  defiVia* via;
+  defiRegion* re;
+  defiGroup* group;
   defiComponentMaskShiftLayer* maskShiftLayer = NULL;
-  defiScanchain*               sc;
-  defiIOTiming*                iot;
-  defiFPC*                     fpc;
-  defiTimingDisable*           td;
-  defiPartition*               part;
-  defiPinProp*                 pprop;
-  defiBlockage*                block;
-  defiSlot*                    slots;
-  defiFill*                    fills;
-  defiStyles*                  styles;
-  int                          xl, yl, xh, yh;
-  char *                       name, *a1, *b1;
-  char **                      inst, **inPin, **outPin;
-  int*                         bits;
-  int                          size;
-  int                          corner, typ;
-  const char*                  itemT;
-  char                         dir;
-  defiPinAntennaModel*         aModel;
-  struct defiPoints            points;
+  defiScanchain* sc;
+  defiIOTiming* iot;
+  defiFPC* fpc;
+  defiTimingDisable* td;
+  defiPartition* part;
+  defiPinProp* pprop;
+  defiBlockage* block;
+  defiSlot* slots;
+  defiFill* fills;
+  defiStyles* styles;
+  int xl, yl, xh, yh;
+  char *name, *a1, *b1;
+  char **inst, **inPin, **outPin;
+  int* bits;
+  int size;
+  int corner, typ;
+  const char* itemT;
+  char dir;
+  defiPinAntennaModel* aModel;
+  struct defiPoints points;
 
   checkType(c);
   if (ud != userData) {
@@ -1854,13 +1817,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
           }
           for (i = 0; i < pin->numVias(); i++) {
             if (pin->viaTopMask(i) || pin->viaCutMask(i) || pin->viaBottomMask(i)) {
-              fprintf(fout,
-                      "\n  + VIA %s MASK %d%d%d %d %d ",
-                      pin->viaName(i),
-                      pin->viaTopMask(i),
-                      pin->viaCutMask(i),
-                      pin->viaBottomMask(i),
-                      pin->viaPtX(i),
+              fprintf(fout, "\n  + VIA %s MASK %d%d%d %d %d ", pin->viaName(i), pin->viaTopMask(i), pin->viaCutMask(i), pin->viaBottomMask(i), pin->viaPtX(i),
                       pin->viaPtY(i));
             } else {
               fprintf(fout, "\n  + VIA %s %d %d ", pin->viaName(i), pin->viaPtX(i), pin->viaPtY(i));
@@ -1869,7 +1826,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
         }
         if (pin->hasPort()) {
           struct defiPoints points;
-          defiPinPort*      port;
+          defiPinPort* port;
           for (j = 0; j < pin->numPorts(); j++) {
             port = pin->pinPort(j);
             fprintf(fout, "\n  + PORT");
@@ -1905,14 +1862,8 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
             }
             for (i = 0; i < port->numVias(); i++) {
               if (port->viaTopMask(i) || port->viaCutMask(i) || port->viaBottomMask(i)) {
-                fprintf(fout,
-                        "\n     + VIA %s MASK %d%d%d ( %d %d ) ",
-                        port->viaName(i),
-                        port->viaTopMask(i),
-                        port->viaCutMask(i),
-                        port->viaBottomMask(i),
-                        port->viaPtX(i),
-                        port->viaPtY(i));
+                fprintf(fout, "\n     + VIA %s MASK %d%d%d ( %d %d ) ", port->viaName(i), port->viaTopMask(i), port->viaCutMask(i), port->viaBottomMask(i),
+                        port->viaPtX(i), port->viaPtY(i));
               } else {
                 fprintf(fout, "\n     + VIA %s ( %d %d ) ", port->viaName(i), port->viaPtX(i), port->viaPtY(i));
               }
@@ -2046,13 +1997,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
       break;
     case defrRowCbkType:
       row = (defiRow*)cl;
-      fprintf(fout,
-              "ROW %s %s %g %g %s ",
-              ignoreRowNames ? "XXX" : row->name(),
-              row->macro(),
-              row->x(),
-              row->y(),
-              orientStr(row->orient()));
+      fprintf(fout, "ROW %s %s %g %g %s ", ignoreRowNames ? "XXX" : row->name(), row->macro(), row->x(), row->y(), orientStr(row->orient()));
       if (row->hasDo()) {
         fprintf(fout, "DO %g BY %g ", row->xNum(), row->yNum());
         if (row->hasDoStep()) {
@@ -2081,21 +2026,10 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
       track = (defiTrack*)cl;
       if (track->firstTrackMask()) {
         if (track->sameMask()) {
-          fprintf(fout,
-                  "TRACKS %s %g DO %g STEP %g MASK %d SAMEMASK LAYER ",
-                  track->macro(),
-                  track->x(),
-                  track->xNum(),
-                  track->xStep(),
+          fprintf(fout, "TRACKS %s %g DO %g STEP %g MASK %d SAMEMASK LAYER ", track->macro(), track->x(), track->xNum(), track->xStep(),
                   track->firstTrackMask());
         } else {
-          fprintf(fout,
-                  "TRACKS %s %g DO %g STEP %g MASK %d LAYER ",
-                  track->macro(),
-                  track->x(),
-                  track->xNum(),
-                  track->xStep(),
-                  track->firstTrackMask());
+          fprintf(fout, "TRACKS %s %g DO %g STEP %g MASK %d LAYER ", track->macro(), track->x(), track->xNum(), track->xStep(), track->firstTrackMask());
         }
       } else {
         fprintf(fout, "TRACKS %s %g DO %g STEP %g LAYER ", track->macro(), track->x(), track->xNum(), track->xStep());
@@ -2148,8 +2082,8 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
         fprintf(fout, " ;\n");
         if (via->hasViaRule()) {
           char *vrn, *bl, *cl, *tl;
-          int   xs, ys, xcs, ycs, xbe, ybe, xte, yte;
-          int   cr, cc, xo, yo, xbo, ybo, xto, yto;
+          int xs, ys, xcs, ycs, xbe, ybe, xte, yte;
+          int cr, cc, xo, yo, xbo, ybo, xto, yto;
           (void)via->viaRule(&vrn, &xs, &ys, &bl, &cl, &tl, &xcs, &ycs, &xbe, &ybe, &xte, &yte);
           fprintf(fout, "+ VIARULE '%s'\n", ignoreViaNames ? "XXX" : vrn);
           fprintf(fout, "  + CUTSIZE %d %d\n", xs, ys);
@@ -2242,7 +2176,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
       }
       if (group->hasRegionBox()) {
         int *gxl, *gyl, *gxh, *gyh;
-        int  size;
+        int size;
         group->regionRects(&size, &gxl, &gyl, &gxh, &gyh);
         for (i = 0; i < size; i++) {
           fprintf(fout, "REGION %d %d %d %d ", gxl[i], gyl[i], gxh[i], gyh[i]);
@@ -2454,7 +2388,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
         }
       }
       itemT = part->itemType();
-      dir   = part->direction();
+      dir = part->direction();
       if (strcmp(itemT, "CLOCK") == 0) {
         if (dir == 'T') {  // toclockpin
           fprintf(fout, "+ TOCLOCKPIN %s %s ", part->instName(), part->pinName());
@@ -2700,16 +2634,16 @@ int ext(defrCallbackType_e t, const char* c, defiUserData ud) {
   }
 
   switch (t) {
-    case defrNetExtCbkType: name = address("net"); break;
-    case defrComponentExtCbkType: name = address("component"); break;
-    case defrPinExtCbkType: name = address("pin"); break;
-    case defrViaExtCbkType: name = address("via"); break;
+    case defrNetExtCbkType          : name = address("net"); break;
+    case defrComponentExtCbkType    : name = address("component"); break;
+    case defrPinExtCbkType          : name = address("pin"); break;
+    case defrViaExtCbkType          : name = address("via"); break;
     case defrNetConnectionExtCbkType: name = address("net connection"); break;
-    case defrGroupExtCbkType: name = address("group"); break;
-    case defrScanChainExtCbkType: name = address("scanchain"); break;
-    case defrIoTimingsExtCbkType: name = address("io timing"); break;
-    case defrPartitionsExtCbkType: name = address("partition"); break;
-    default: name = address("BOGUS"); return 1;
+    case defrGroupExtCbkType        : name = address("group"); break;
+    case defrScanChainExtCbkType    : name = address("scanchain"); break;
+    case defrIoTimingsExtCbkType    : name = address("io timing"); break;
+    case defrPartitionsExtCbkType   : name = address("partition"); break;
+    default                         : name = address("BOGUS"); return 1;
   }
   fprintf(fout, "  %s extension %s\n", name, c);
   return 0;
@@ -2764,20 +2698,20 @@ int unUsedCB(defrCallbackType_e, void*, defiUserData) {
 void printWarning(const char* str) { fprintf(stderr, "%s\n", str); }
 
 int main(int argc, char** argv) {
-  int   num = 99;
+  int num = 99;
   char* inFile[6];
   char* outFile;
   FILE* f;
-  int   res;
-  int   noCalls = 0;
+  int res;
+  int noCalls = 0;
   //  long start_mem;
-  int retStr                  = 0;
-  int numInFile               = 0;
-  int fileCt                  = 0;
-  int test1                   = 0;
-  int test2                   = 0;
-  int noNetCb                 = 0;
-  int ccr749853               = 0;
+  int retStr = 0;
+  int numInFile = 0;
+  int fileCt = 0;
+  int test1 = 0;
+  int test2 = 0;
+  int noNetCb = 0;
+  int ccr749853 = 0;
   int line_num_print_interval = 50;
 
 #ifdef WIN32
@@ -2790,9 +2724,9 @@ int main(int argc, char** argv) {
   strcpy(defaultName, "def.in");
   strcpy(defaultOut, "list");
   inFile[0] = defaultName;
-  outFile   = defaultOut;
-  fout      = stdout;
-  userData  = (void*)0x01020304;
+  outFile = defaultOut;
+  fout = stdout;
+  userData = (void*)0x01020304;
   argc--;
   argv++;
 
@@ -3134,7 +3068,7 @@ int main(int argc, char** argv) {
       defrAddAlias("alias1", "aliasValue1", 1);
 
       defiAlias_itr aliasStore;
-      const char*   alias1Value = NULL;
+      const char* alias1Value = NULL;
 
       while (aliasStore.Next()) {
         if (strcmp(aliasStore.Key(), "alias1") == 0) {

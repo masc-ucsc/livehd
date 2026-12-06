@@ -10,12 +10,8 @@
 namespace livehd::tmap {
 
 std::string Tmap_backend::recipe(const Backend_options& options) {
-  auto recipe = std::format("tmap.native-v3|cuts={}|flow={}|exact={}|max_fanout={}|size={}",
-                            options.cut_limit,
-                            options.flow_rounds,
-                            options.exact_rounds,
-                            options.max_fanout,
-                            options.sizing ? 1 : 0);
+  auto recipe = std::format("tmap.native-v3|cuts={}|flow={}|exact={}|max_fanout={}|size={}", options.cut_limit, options.flow_rounds, options.exact_rounds,
+                            options.max_fanout, options.sizing ? 1 : 0);
   if (options.timing_window_percent) {
     recipe += std::format("|cover_window={}", *options.timing_window_percent);
   }
@@ -50,13 +46,13 @@ std::shared_ptr<void> Tmap_backend::region_scope() {
 
 synth::Region_plan Tmap_backend::plan(const synth::Region_ctx& ctx) {
   synth::Region_plan plan;
-  plan.resolved_flow      = "tmap.native";
-  plan.custom_flow        = false;
-  plan.preserves_latches  = true;  // the cover is combinational: every latch stays as crossed
-  plan.recipe             = recipe(base_);
-  plan.recipe            += ctx.budget > 0.0F ? std::format("|budget={}", ctx.budget) : std::string{"|budget=none"};
-  plan.recipe            += ctx.rb.ctrl ? "|ctrl=1" : "|ctrl=0";
-  plan.recipe            += ctx.options.map_register ? "|register=cell" : "|register=native";
+  plan.resolved_flow = "tmap.native";
+  plan.custom_flow = false;
+  plan.preserves_latches = true;  // the cover is combinational: every latch stays as crossed
+  plan.recipe = recipe(base_);
+  plan.recipe += ctx.budget > 0.0F ? std::format("|budget={}", ctx.budget) : std::string{"|budget=none"};
+  plan.recipe += ctx.rb.ctrl ? "|ctrl=1" : "|ctrl=0";
+  plan.recipe += ctx.options.map_register ? "|register=cell" : "|register=native";
   return plan;
 }
 
@@ -67,23 +63,22 @@ uint64_t Tmap_backend::projected_memory(uint64_t aig_nodes) const {
   return (uint64_t{32} << 20U) + aig_nodes * 1024;
 }
 
-std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast,
-                                                     const synth::Region_rewrite& rewrite, synth::Region_qor& q) {
+std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const synth::Region_rewrite& rewrite,
+                                                     synth::Region_qor& q) {
   using Rewrite = synth::Region_rewrite::Map;
   if (rewrite.map == Rewrite::refused || !library_) {
     return std::nullopt;  // the hook recorded the refusal; publish nothing
   }
   const auto& region = blast.lnet;
-  const auto& net    = rewrite.map == Rewrite::region ? region : rewrite.logic;
-  if (net.inputs().size() != region.inputs().size() || net.latches().size() != region.latches().size()
-      || net.outputs().size() != region.outputs().size()) {
+  const auto& net = rewrite.map == Rewrite::region ? region : rewrite.logic;
+  if (net.inputs().size() != region.inputs().size() || net.latches().size() != region.latches().size() || net.outputs().size() != region.outputs().size()) {
     livehd::diag::err("pass.tmap", "invalid-rewrite", "internal")
         .msg("the region hook's logic for region '{}' does not match the region boundary", ctx.rb.module_name)
         .fatal();
     return std::nullopt;
   }
   const auto admitted = [&](std::string_view stage) { return !ctx.admission || ctx.admission(stage); };
-  const auto trace    = [&](std::string_view stage) {
+  const auto trace = [&](std::string_view stage) {
     if (ctx.trace_stage) {
       ctx.trace_stage(stage);
     }
@@ -103,12 +98,12 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   const auto subject = subject_from_lnet(net, library_->maps_xor());
   trace("translated");
   Map_options options;
-  options.cut_limit    = base_.cut_limit;
-  options.flow_rounds  = base_.flow_rounds;
+  options.cut_limit = base_.cut_limit;
+  options.flow_rounds = base_.flow_rounds;
   options.exact_rounds = base_.exact_rounds;
-  options.max_fanout   = base_.max_fanout;
-  options.size         = base_.sizing;
-  options.admit        = [&] { return admitted("native-map"); };
+  options.max_fanout = base_.max_fanout;
+  options.size = base_.sizing;
+  options.admit = [&] { return admitted("native-map"); };
   // A delay target means picoseconds: an untimed library maps for depth and then for area.
   if (library_->timed()) {
     if (const auto* boundary = ctx.physical_boundary;
@@ -117,7 +112,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       options.input_slew_ps.assign(subject.sources.size(), library_->reference_slew_ps());
       options.required.assign(subject.outputs.size(), boundary->budget_ps);
       for (size_t i = 0; i < boundary->inputs.size(); ++i) {
-        options.arrival[i]       = boundary->inputs[i].arrival_ps;
+        options.arrival[i] = boundary->inputs[i].arrival_ps;
         options.input_slew_ps[i] = boundary->inputs[i].slew_ps;
       }
       for (size_t i = 0; i < boundary->outputs.size(); ++i) {
@@ -135,17 +130,15 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   if (base_.physical && library_->timed()) {
     if (const auto measured = base_.physical->regions.find(ctx.rb.module_name); measured != base_.physical->regions.end()) {
       size_t timed_inputs = 0, timed_outputs = 0;
-      options.cover_wires     = base_.timing_window_percent.has_value();
+      options.cover_wires = base_.timing_window_percent.has_value();
       options.wire_default_ff = measured->second.wire_ff;
       // Port times are relative to a launch edge. Only combine comparable single-period evidence.
       if (options.cover_wires && !ctx.physical_boundary && base_.physical->relations.size() == 1 && ctx.budget > 0) {
         const float period = base_.physical->relations.front().period_ps;
-        const auto  port   = [&](const auto& decl, int bit) -> const synth::Physical_record::Port* {
-          const auto name  = decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit);
+        const auto port = [&](const auto& decl, int bit) -> const synth::Physical_record::Port* {
+          const auto name = decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit);
           const auto found = measured->second.ports.find(name);
-          return found != measured->second.ports.end() && found->second.period_ps == period && std::isfinite(found->second.slack_ps)
-                     ? &found->second
-                     : nullptr;
+          return found != measured->second.ports.end() && found->second.period_ps == period && std::isfinite(found->second.slack_ps) ? &found->second : nullptr;
         };
         for (size_t i = 0; i < blast.all_pi_order.size(); ++i) {
           const auto [kind, index] = blast.all_pi_order[i];
@@ -169,8 +162,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
             }
             // Recover the measured arrival. Each region may spend or recover only its share of path slack.
             ++timed_outputs;
-            options.required.at(i) = measured_port->time_ps - measured_port->slack_ps
-                                     + measured_port->slack_ps / std::max<uint64_t>(1, measured_occurrences_);
+            options.required.at(i) = measured_port->time_ps - measured_port->slack_ps + measured_port->slack_ps / std::max<uint64_t>(1, measured_occurrences_);
           }
         }
       }
@@ -185,8 +177,7 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
             if (options.cover_wires) {
               options.wire_delay_ps[root.literal] = root.wire_delay_ps;
             }
-            if (base_.timing_window_percent && root.slack_ps < 0
-                && base_.physical->score(root, *base_.timing_window_percent) >= 0) {
+            if (base_.timing_window_percent && root.slack_ps < 0 && base_.physical->score(root, *base_.timing_window_percent) >= 0) {
               options.critical_roots.push_back(root.literal);
             }
           }
@@ -194,12 +185,8 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
       }
       if (options.cover_wires) {
         livehd::diag::info("pass.tmap", "cover-feedback", "timing")
-            .msg("region {} used {} critical roots, {} input arrivals, {} output budgets and {} measured occurrences",
-                 ctx.rb.module_name,
-                 options.critical_roots.size(),
-                 timed_inputs,
-                 timed_outputs,
-                 measured_occurrences_)
+            .msg("region {} used {} critical roots, {} input arrivals, {} output budgets and {} measured occurrences", ctx.rb.module_name,
+                 options.critical_roots.size(), timed_inputs, timed_outputs, measured_occurrences_)
             .emit();
       }
     }
@@ -223,22 +210,21 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
     return std::nullopt;  // emit no partial result; the refusal is recorded
   }
   for (size_t k = 0; k < result.netlist.latches.size(); ++k) {
-    const auto init                = net.latch(static_cast<uint32_t>(k)).init;
+    const auto init = net.latch(static_cast<uint32_t>(k)).init;
     result.netlist.latches[k].init = init == '0'   ? synth::Cell_netlist::Init::zero
                                      : init == '1' ? synth::Cell_netlist::Init::one
                                                    : synth::Cell_netlist::Init::dont_care;
   }
-  q.budget      = ctx.budget;
-  q.delay       = static_cast<float>(result.stats.delay);
-  q.delay_ps    = library_->timed();
-  q.area        = result.stats.area;
-  q.gates       = static_cast<int>(result.stats.gates);
+  q.budget = ctx.budget;
+  q.delay = static_cast<float>(result.stats.delay);
+  q.delay_ps = library_->timed();
+  q.area = result.stats.area;
+  q.gates = static_cast<int>(result.stats.gates);
   q.logic_depth = static_cast<int>(result.stats.depth);
-  q.structure   = structure;
-  q.cover       = std::move(result.roots);
-  q.wired       = static_cast<int>(result.stats.wired);
-  if (const auto worst = result.stats.worst_output;
-      worst >= 0 && static_cast<size_t>(worst) < blast.po_order.size() && ctx.critical_output) {
+  q.structure = structure;
+  q.cover = std::move(result.roots);
+  q.wired = static_cast<int>(result.stats.wired);
+  if (const auto worst = result.stats.worst_output; worst >= 0 && static_cast<size_t>(worst) < blast.po_order.size() && ctx.critical_output) {
     ctx.critical_output(blast.po_order[static_cast<size_t>(worst)].first, q);
   }
   trace("netlist-ready");

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstdint>
@@ -24,10 +24,10 @@ namespace livehd::lsp_index {
 // One recorded definition site. Coordinates are 1-based line/col with byte
 // columns (the diag::Span convention); the LSP converts to 0-based at the wire.
 struct Entry {
-  uint32_t    start_line{0};
-  uint32_t    start_col{0};
-  uint32_t    end_line{0};
-  uint32_t    end_col{0};
+  uint32_t start_line{0};
+  uint32_t start_col{0};
+  uint32_t end_line{0};
+  uint32_t end_col{0};
   std::string file;    // workspace-relative source path (Span.file); the run
                        // walks the buffer AND its imported siblings, so every
                        // entry must say which file its span lives in
@@ -37,10 +37,10 @@ struct Entry {
 
 class Index {
 public:
-  void                      clear() { entries_.clear(); }
-  void                      set_enabled(bool e) { enabled_ = e; }
-  bool                      enabled() const { return enabled_; }
-  void                      record(Entry e) {
+  void clear() { entries_.clear(); }
+  void set_enabled(bool e) { enabled_ = e; }
+  bool enabled() const { return enabled_; }
+  void record(Entry e) {
     if (enabled_) {
       entries_.push_back(std::move(e));
     }
@@ -48,7 +48,7 @@ public:
   const std::vector<Entry>& entries() const { return entries_; }
 
 private:
-  bool               enabled_{false};
+  bool enabled_{false};
   std::vector<Entry> entries_;
 };
 

@@ -16,8 +16,8 @@ TEST(GrowthBudget, SharedNestedColorsUseTheWholeDesignBudget) {
   tech.macros["INV"].klass = "CORE";
   tech.macros["INV"].width = tech.macros["INV"].height = 1;
   hhds::GraphLibrary source, candidate;
-  const auto         inv   = source.create_io("INV");
-  const auto         color = source.create_io("color")->create_graph();
+  const auto inv = source.create_io("INV");
+  const auto color = source.create_io("color")->create_graph();
   for (int i = 0; i < 2; ++i) {
     instance(*color, inv);
   }
@@ -35,7 +35,7 @@ TEST(GrowthBudget, SharedNestedColorsUseTheWholeDesignBudget) {
   Growth_budget budget{physical_size(*top, tech)};
   ASSERT_EQ(budget.baseline.cells, 300U);
   ASSERT_DOUBLE_EQ(budget.baseline.area_um2, 300);
-  const auto replacement     = candidate.create_io("color")->create_graph();
+  const auto replacement = candidate.create_io("color")->create_graph();
   const auto replacement_inv = candidate.create_io("INV");
   for (int i = 0; i < 4; ++i) {
     instance(*replacement, replacement_inv);
@@ -53,14 +53,14 @@ TEST(GrowthBudget, SharedNestedColorsUseTheWholeDesignBudget) {
 }
 TEST(GrowthBudget, SizingIsAdmittedAgainstItsShareSoBufferTreesKeepHeadroom) {
   Growth_budget budget;
-  budget.baseline.cells    = 1000;
+  budget.baseline.cells = 1000;
   budget.baseline.area_um2 = 1000;
-  budget.fraction          = .10;
+  budget.fraction = .10;
   Physical_size at_five;  // 5% growth in cells and area
-  at_five.cells    = 1050;
+  at_five.cells = 1050;
   at_five.area_um2 = 1050;
   Physical_size at_seven = at_five;  // 7%: above the sizing share (6%), below the whole allowance
-  at_seven.cells    = 1070;
+  at_seven.cells = 1070;
   at_seven.area_um2 = 1070;
   EXPECT_TRUE(budget.allows(at_five));
   EXPECT_TRUE(budget.allows(at_five, sizing_growth_share));
@@ -70,16 +70,16 @@ TEST(GrowthBudget, SizingIsAdmittedAgainstItsShareSoBufferTreesKeepHeadroom) {
 TEST(GrowthBudget, MasterSwapsRespectAreaAndMacrosCannotSubsidizeGrowth) {
   physical::Technology tech;
   for (const auto* name : {"INV", "BIG"}) {
-    tech.macros[name].klass  = "CORE";
-    tech.macros[name].width  = std::string_view(name) == "BIG" ? 2 : 1;
+    tech.macros[name].klass = "CORE";
+    tech.macros[name].width = std::string_view(name) == "BIG" ? 2 : 1;
     tech.macros[name].height = 1;
   }
   tech.macros["RAM"].klass = "BLOCK";
   tech.macros["RAM"].width = tech.macros["RAM"].height = 1000;
   hhds::GraphLibrary library;
-  const auto         inv     = library.create_io("INV");
-  const auto         top     = library.create_io("top")->create_graph();
-  const auto         changed = instance(*top, inv);
+  const auto inv = library.create_io("INV");
+  const auto top = library.create_io("top")->create_graph();
+  const auto changed = instance(*top, inv);
   for (int i = 1; i < 10; ++i) {
     instance(*top, inv);
   }
@@ -87,9 +87,7 @@ TEST(GrowthBudget, MasterSwapsRespectAreaAndMacrosCannotSubsidizeGrowth) {
   Growth_budget budget{physical_size(*top, tech)};
   EXPECT_EQ(budget.baseline.cells, 10U);
   EXPECT_DOUBLE_EQ(budget.baseline.area_um2, 10);
-  const auto candidate = physical_size(*top,
-                                       tech,
-                                       top.get(),
+  const auto candidate = physical_size(*top, tech, top.get(),
                                        {
                                            {changed.get_debug_nid(), "BIG"}
   });
@@ -103,8 +101,8 @@ TEST(GrowthBudget, ResetAndRailTreeBuffersAreNotGrowth) {
   tech.macros["BUF"].klass = "CORE";
   tech.macros["BUF"].width = tech.macros["BUF"].height = 1;
   hhds::GraphLibrary library;
-  const auto         buf = library.create_io("BUF");
-  const auto         top = library.create_io("top")->create_graph();
+  const auto buf = library.create_io("BUF");
+  const auto top = library.create_io("top")->create_graph();
   for (int i = 0; i < 10; ++i) {
     instance(*top, buf);
   }
@@ -127,15 +125,15 @@ TEST(GrowthBudget, TieCellsAreCountedThroughSharedHierarchyAndNeverCharged) {
     tech.macros[name].width = tech.macros[name].height = 1;
   }
   hhds::GraphLibrary library;
-  const auto         buf = library.create_io("BUF"), tie = library.create_io("TIE");
-  const auto         color = library.create_io("color")->create_graph();
+  const auto buf = library.create_io("BUF"), tie = library.create_io("TIE");
+  const auto color = library.create_io("color")->create_graph();
   instance(*color, buf).set_name("__place_tiehi_not_a_constant");
   instance(*color, tie).set_name("arbitrary_constant_name");
   const auto top = library.create_io("top")->create_graph();
   instance(*top, color->get_io());
   instance(*top, color->get_io());
   const std::set<std::string> constants{"TIE"};
-  const auto                  baseline = physical_size(*top, tech, nullptr, {}, &constants);
+  const auto baseline = physical_size(*top, tech, nullptr, {}, &constants);
   EXPECT_EQ(baseline.cells, 4U);
   EXPECT_EQ(baseline.constant_cells, 2U);
   EXPECT_DOUBLE_EQ(baseline.area_um2, 4);
@@ -156,13 +154,13 @@ TEST(GrowthBudget, TieCellsAreCountedThroughSharedHierarchyAndNeverCharged) {
 TEST(GrowthBudget, OnlyTheLeafNamesATreeBufferAndUpsizingIsGrowth) {
   physical::Technology tech;
   for (const auto* name : {"BUF", "BUF4"}) {
-    tech.macros[name].klass  = "CORE";
-    tech.macros[name].width  = std::string_view(name) == "BUF4" ? 4 : 1;
+    tech.macros[name].klass = "CORE";
+    tech.macros[name].width = std::string_view(name) == "BUF4" ? 4 : 1;
     tech.macros[name].height = 1;
   }
   hhds::GraphLibrary library;
-  const auto         buf = library.create_io("BUF");
-  const auto         top = library.create_io("top")->create_graph();
+  const auto buf = library.create_io("BUF");
+  const auto top = library.create_io("top")->create_graph();
   for (int i = 0; i < 100; ++i) {
     instance(*top, buf);
   }
@@ -171,8 +169,8 @@ TEST(GrowthBudget, OnlyTheLeafNamesATreeBufferAndUpsizingIsGrowth) {
   // A repair buffer named after a tree buffer, and a tree prefix inside a
   // hierarchy segment, are ordinary cells.
   for (const auto* name : {"__place_rebuffer___place_railtree0_1_0", "__place_rsttree0.u_mem.q", "a.b___place_rsttree"}) {
-    auto       candidate = physical_size(*top, tech);
-    const auto cell      = instance(*top, buf);
+    auto candidate = physical_size(*top, tech);
+    const auto cell = instance(*top, buf);
     cell.set_name(name);
     EXPECT_EQ(physical_size(*top, tech).cells, candidate.cells + 1) << name;
     cell.del_node();
@@ -185,9 +183,7 @@ TEST(GrowthBudget, OnlyTheLeafNamesATreeBufferAndUpsizingIsGrowth) {
   EXPECT_DOUBLE_EQ(budget.charged_area(size), 100);
   // Upsizing it (a repair proposal) charges the area above the minted BUF:
   // 3 um2 fits the 3% budget, a second one does not.
-  size = physical_size(*top,
-                       tech,
-                       top.get(),
+  size = physical_size(*top, tech, top.get(),
                        {
                            {tree.get_debug_nid(), "BUF4"}
   });
@@ -195,9 +191,7 @@ TEST(GrowthBudget, OnlyTheLeafNamesATreeBufferAndUpsizingIsGrowth) {
   EXPECT_TRUE(budget.allows(size));
   const auto second = instance(*top, buf);
   second.set_name("__place_rsttree1_0");
-  size = physical_size(*top,
-                       tech,
-                       top.get(),
+  size = physical_size(*top, tech, top.get(),
                        {
                            {  tree.get_debug_nid(), "BUF4"},
                            {second.get_debug_nid(), "BUF4"}

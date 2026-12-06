@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 // Verilator twin of inou/prp/tests/sim/hier_gate_port.prp.
 //
 // THE POINT OF THIS FILE. `lhd sim` REFUSES the fixture with
@@ -54,23 +56,23 @@ int main(int argc, char** argv) {
   // Power-on: hold reset through one period with BOTH gates open, so the gated
   // flops actually see the edge that resets them. A gated flop held in reset
   // with its gate closed keeps whatever it powered up with.
-  dut.clk   = 0;
+  dut.clk = 0;
   dut.reset = 1;
-  dut.en    = 1;
-  dut.d     = 0;
+  dut.en = 1;
+  dut.d = 0;
   dut.eval();
   advance_clock(&dut);
   dut.reset = 0;
 
   // The fixture's schedule, cycle for cycle:
   //   c0,c1 gate OPEN  -> load;  c2,c3 CLOSED -> hold;  c4 reopens -> load.
-  const uint32_t dv[6]     = {5, 6, 99, 77, 88, 0};
-  const bool     env[6]    = {true, true, false, false, true, false};
+  const uint32_t dv[6] = {5, 6, 99, 77, 88, 0};
+  const bool env[6] = {true, true, false, false, true, false};
   const uint32_t golden[6] = {5, 6, 6, 6, 88, 88};
 
   for (int c = 0; c < 5; ++c) {
     dut.en = env[c];
-    dut.d  = dv[c];
+    dut.d = dv[c];
     dut.eval();  // settle the combinational cone while the clock is still low
     advance_clock(&dut);
 
@@ -85,7 +87,8 @@ int main(int argc, char** argv) {
     std::printf("FAIL hier_gate_port: %d mismatch(es) under verilator\n", failures);
     return 1;
   }
-  std::printf("PASS hier_gate_port: a gate crossing a module boundary in BOTH "
-              "directions gates its state correctly (verilator)\n");
+  std::printf(
+      "PASS hier_gate_port: a gate crossing a module boundary in BOTH "
+      "directions gates its state correctly (verilator)\n");
   return 0;
 }

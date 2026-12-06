@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 // vcd_power.cpp
 #include "vcd_power.hpp"
 
@@ -60,8 +62,8 @@ void Vcd_power::compute(const std::string& out_dir) {
     }
 
     // open output file
-    auto  fname = absl::StrCat(out_dir, "/", filename_, "_", name, ".power.trace");
-    FILE* f     = std::fopen(fname.c_str(), "w");
+    auto fname = absl::StrCat(out_dir, "/", filename_, "_", name, ".power.trace");
+    FILE* f = std::fopen(fname.c_str(), "w");
     if (!f) {
       // Through the sink, not std::cerr: the CLI renders it per --diag-fmt and
       // counts it, so a power trace the user asked for and did not get fails
@@ -73,8 +75,8 @@ void Vcd_power::compute(const std::string& out_dir) {
       continue;
     }
 
-    double dt  = timescale_ * static_cast<double>(max_timestamp_) / n_buckets_;
-    double t   = 0.0;
+    double dt = timescale_ * static_cast<double>(max_timestamp_) / n_buckets_;
+    double t = 0.0;
     double sum = 0.0;
     for (double p : power_trace) {
       t += dt;

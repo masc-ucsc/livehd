@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Regression test for stable / deterministic SSA & tmp ids (TODO 2p).
 //
@@ -128,7 +128,10 @@ int main() {
   {
     Lnast_builder b;
     b.new_lnast("t");
-    { Lnast_builder::Tmp_scope_guard g(b, "z"); b.create_lnast_tmp(); }
+    {
+      Lnast_builder::Tmp_scope_guard g(b, "z");
+      b.create_lnast_tmp();
+    }
     b.create_lnast_tmp();  // fallback bumps global counter
     b.new_lnast("t2");
     check_eq(b.create_lnast_tmp(), "%1", "new_lnast resets the global counter");
@@ -154,12 +157,12 @@ int main() {
         b.add_child(idx, Lnast_node::create_ref("s"));
         b.add_child(idx, Lnast_node::create_const("0"));
       }
-      auto t0  = b.create_lnast_tmp();  // %1 or %2
+      auto t0 = b.create_lnast_tmp();  // %1 or %2
       auto idx = b.add_child(Lnast_ntype::create_plus());
       b.add_child(idx, Lnast_node::create_ref(t0));
       b.add_child(idx, Lnast_node::create_ref("p"));
       b.add_child(idx, Lnast_node::create_ref("q"));
-      auto t1   = b.create_lnast_tmp();
+      auto t1 = b.create_lnast_tmp();
       auto idx2 = b.add_child(Lnast_ntype::create_minus());
       b.add_child(idx2, Lnast_node::create_ref(t1));
       b.add_child(idx2, Lnast_node::create_ref(t0));  // chained: hash must use t0's NEW name
@@ -215,8 +218,8 @@ int main() {
     b.new_lnast("b");
     auto a_stmt = a.add_child(Lnast_ntype::create_plus());
     auto b_stmt = b.add_child(Lnast_ntype::create_plus());
-    auto a_ref  = a.add_child(a_stmt, Lnast_node::create_ref("from_a"));
-    auto b_ref  = b.add_child(b_stmt, Lnast_node::create_ref("from_b"));
+    auto a_ref = a.add_child(a_stmt, Lnast_node::create_ref("from_a"));
+    auto b_ref = b.add_child(b_stmt, Lnast_node::create_ref("from_b"));
     check_eq(a.lnast->get_name(a_ref), "from_a", "same-tree indexed name lookup");
     check_eq(a.lnast->get_name(b_ref), "from_b", "cross-tree dense name lookup uses the owning tree");
   }

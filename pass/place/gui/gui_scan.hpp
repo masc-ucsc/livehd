@@ -11,7 +11,8 @@ namespace livehd::placement::gui {
 // The agent's `macro_scan`: rank candidate positions (and mirrored orientations) of one macro by the wirelength of its
 // connected pins to the logic around it, keeping only positions the floorplan checks accept. A pure function of an
 // immutable scene and frame: it holds no session lock and moves nothing.
-//   {node, positions?:[[x,y],...] | grid?:{nx,ny}, orientations?:[N|FN|FS|S,...], top?, refine?, frame?:"die"|"chunk", chunk?}  (DBU, lower-left corner)
+//   {node, positions?:[[x,y],...] | grid?:{nx,ny}, orientations?:[N|FN|FS|S,...], top?, refine?, frame?:"die"|"chunk", chunk?}
+//   (DBU, lower-left corner)
 // With "frame":"chunk" positions are relative to the lower-left corner of the macro's home chunk (or the chunk named), the
 // grid spans that chunk, a candidate must keep its body inside it, and every pose is reported in both frames.
 // The current pose is always a candidate, so `best` is never worse than staying. `refine` (default true) walks the best
@@ -23,6 +24,5 @@ struct Macro_screen_delta {
   size_t covered_pins = 0;
   double hpwl_um = 0, rudy_peak = 0;
 };
-Macro_screen_delta macro_screen_delta(const Scene&, const Frame& accepted, const Frame& candidate,
-                                      const std::set<std::string>& edited);
+Macro_screen_delta macro_screen_delta(const Scene&, const Frame& accepted, const Frame& candidate, const std::set<std::string>& edited);
 }  // namespace livehd::placement::gui

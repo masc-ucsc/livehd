@@ -12,27 +12,27 @@ namespace livehd::placement {
 // A private reservation belongs only to boxes in which this net has physical
 // endpoint obligations. Transit-only nets receive carriers, never those boxes.
 struct Signal_route_region {
-  physical::Rect                              bounds;
+  physical::Rect bounds;
   std::map<std::string, std::vector<int64_t>> tracks;
 };
 struct Signal_route_carrier {
-  std::string     owner, component;
+  std::string owner, component;
   // Trusted typed input: caller derives this only from independently admitted
   // immutable Local metal or original same-net IO metal, never pending detail.
   // component is provenance only, not an electrical equivalence relation.
   physical::Shape seed;
-  physical::Rect  extension;  // finite collinear extent, clipped to the allowed box/join region
+  physical::Rect extension;  // finite collinear extent, clipped to the allowed box/join region
 };
 struct Signal_route_domain {
-  std::string                       owner;
-  std::string                       pin_layer;
-  std::vector<std::string>          local_layers;
-  std::vector<Signal_route_region>  regions;
+  std::string owner;
+  std::string pin_layer;
+  std::vector<std::string> local_layers;
+  std::vector<Signal_route_region> regions;
   std::vector<Signal_route_carrier> carriers;
   // Bounded native staggered handoffs only. Intermediate wire must be the
   // minimal envelope of actual adjacent-layer via landings, with at most this
   // separation of via centers on each intermediate layer. Zero disables them.
-  int64_t                           max_stack_bridge_dbu = 0;
+  int64_t max_stack_bridge_dbu = 0;
 };
 
 // Conservative center window for a tap in a validated endpoint-owned domain.
@@ -55,8 +55,6 @@ bool signal_domain_wire(const Signal_route_domain&, const physical::Technology&,
 // result means accepted; malformed/unsupported domains fail closed with a reason.
 std::string validate_signal_route_domain(const physical::Technology&, const physical::Floorplan&, const physical::Net&,
                                          std::span<const physical::Route_path> proposed, const Signal_route_domain&,
-                                         const physical::Route_width_rules*    trial_rules    = nullptr,
-                                         const physical::Route_components*     components     = nullptr,
-                                         std::span<const physical::Route_path> retained       = {},
-                                         std::span<const physical::Route_path> extra_retained = {});
+                                         const physical::Route_width_rules* trial_rules = nullptr, const physical::Route_components* components = nullptr,
+                                         std::span<const physical::Route_path> retained = {}, std::span<const physical::Route_path> extra_retained = {});
 }  // namespace livehd::placement

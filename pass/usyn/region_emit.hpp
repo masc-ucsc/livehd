@@ -7,11 +7,11 @@
 namespace livehd::usyn {
 
 struct Region_emission {
-  Status          status = Status::invalid;
-  std::string     reason;
+  Status status = Status::invalid;
+  std::string reason;
   Residual_report cmos_cleanup{};
-  Choice_report   choices{};
-  uint32_t        dropped_gates = 0;  // Physical_emission::gate_boundaries dropped with no reader
+  Choice_report choices{};
+  uint32_t dropped_gates = 0;  // Physical_emission::gate_boundaries dropped with no reader
 };
 
 // Fill a fresh partition body with the independent CMOS expansion and its
@@ -24,9 +24,8 @@ struct Region_emission {
 // A non-null `physical` emits write_physical_module instead: each converted
 // state is a body-less provisional cell instance whose declaration is cloned
 // into the destination library by name.
-Region_emission emit_logical_region(const partition::Region_body& region, const synth::Region_blast& blast,
-                                    const Stateful_region& selected, Budget& work, uint32_t max_nodes = 2000000,
-                                    const Cmos_cleanup* cleanup = nullptr, std::span<const Literal_rewrite> literal = {},
+Region_emission emit_logical_region(const partition::Region_body& region, const synth::Region_blast& blast, const Stateful_region& selected, Budget& work,
+                                    uint32_t max_nodes = 2000000, const Cmos_cleanup* cleanup = nullptr, std::span<const Literal_rewrite> literal = {},
                                     const Physical_emission* physical = nullptr);
 
 }  // namespace livehd::usyn

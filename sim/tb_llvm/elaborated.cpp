@@ -1,7 +1,4 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "sim_tb_module.hpp"
-#include "tb_integer.hpp"
-
 #include "elaborated.hpp"
 
 #include <algorithm>
@@ -23,7 +20,9 @@
 #include "lnast_ranges.hpp"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#include "sim_tb_module.hpp"
 #include "tb_abi.hpp"
+#include "tb_integer.hpp"
 #include "test_ranges.hpp"
 
 namespace livehd::sim::tb_llvm {
@@ -35,9 +34,7 @@ using llvm::BasicBlock;
 using llvm::Function;
 using llvm::Value;
 
-void text(Writer& w, std::string_view value) {
-  w.String(value.empty() ? "" : value.data(), static_cast<rapidjson::SizeType>(value.size()));
-}
+void text(Writer& w, std::string_view value) { w.String(value.empty() ? "" : value.data(), static_cast<rapidjson::SizeType>(value.size())); }
 
 void text(Writer& w, const char* key, std::string_view value) {
   w.Key(key);
@@ -46,34 +43,34 @@ void text(Writer& w, const char* key, std::string_view value) {
 
 struct Type {
   unsigned bits;
-  bool     sign;
-  bool     string = false;
+  bool sign;
+  bool string = false;
 };
 
 struct Scalar {
   Value* ir;
-  Type   type;
+  Type type;
 };
 
 struct Local {
   Value* slot;
-  Type   type;
+  Type type;
   std::optional<size_t> array_size = std::nullopt;
 };
 
 struct Array {
   Value* slot;
-  Type   element;
+  Type element;
   size_t size;
 };
 
 struct Instance {
   enum class Clock { automatic, tied_low, tied_high, waveform };
-  const Dut&       dut;
-  size_t           base;
-  Clock            clock = Clock::automatic;
-  Value*           level = nullptr;
-  Value*           previous = nullptr;
+  const Dut& dut;
+  size_t base;
+  Clock clock = Clock::automatic;
+  Value* level = nullptr;
+  Value* previous = nullptr;
 };
 
 struct Cell_ref {
@@ -97,22 +94,22 @@ struct Assert_site {
 
 struct Format_segment {
   std::string literal;
-  char        base = 'd';
-  unsigned    bits = 0;
-  unsigned    digits = 0;
-  bool        separators = false;
+  char base = 'd';
+  unsigned bits = 0;
+  unsigned digits = 0;
+  bool separators = false;
 };
 
 struct Format_site {
-  std::string                 prefix;
-  bool                        newline = false;
+  std::string prefix;
+  bool newline = false;
   std::vector<Format_segment> segments;
 };
 
 struct Unknown_site {
-  unsigned    bits;
-  bool        is_signed;
-  uint64_t    key;
+  unsigned bits;
+  bool is_signed;
+  uint64_t key;
   std::string known;
   std::string mask;
 };
@@ -253,7 +250,7 @@ public:
         statement(stmt);
         continue;
       }
-      auto* run  = BasicBlock::Create(module_.ctx(), "top.run", fn);
+      auto* run = BasicBlock::Create(module_.ctx(), "top.run", fn);
       auto* next = BasicBlock::Create(module_.ctx(), "top.next", fn);
       const auto saved = b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtResumeStmt));
       b_.CreateCondBr(b_.CreateICmpSGT(saved, i64(index)), next, run);
@@ -292,8 +289,7 @@ public:
       out.StartObject();
       out.Key("line");
       out.Uint(site.span.start_line.value_or(0));
-      text(out, "loc", std::format("{}:{}", std::filesystem::path(site.span.file).filename().string(),
-                                   site.span.start_line.value_or(0)));
+      text(out, "loc", std::format("{}:{}", std::filesystem::path(site.span.file).filename().string(), site.span.start_line.value_or(0)));
       text(out, "cond", site.condition);
       text(out, "msg", site.message);
       text(out, "lhs", site.left.spelling);
@@ -339,17 +335,13 @@ private:
     std::vector<Tuple_entry> members;
   };
 
-  [[noreturn]] void fail(Lnast_nid n, std::string message) const {
-    throw Elaboration_error{ln_.span_of_nearest(n), std::move(message)};
-  }
+  [[noreturn]] void fail(Lnast_nid n, std::string message) const { throw Elaboration_error{ln_.span_of_nearest(n), std::move(message)}; }
 
   Value* i64(uint64_t v) { return llvm::ConstantInt::get(module_.i64_, v); }
 
   Value* word(Value* base, size_t n) { return b_.CreateGEP(module_.i64_, base, {i64(n)}); }
 
-  Value* resize(Scalar value, unsigned width) {
-    return b_.CreateIntCast(value.ir, module_.ity(width), value.type.sign);
-  }
+  Value* resize(Scalar value, unsigned width) { return b_.CreateIntCast(value.ir, module_.ity(width), value.type.sign); }
 
   std::string read_string(Lnast_nid n) {
     if (auto value = string_literal(ln_, n)) {
@@ -365,7 +357,9 @@ private:
     const auto name = ln_.get_name(n);
     if (N::is_ref(ln_.get_type(n))) {
       if (const auto known = static_booleans_.find(name); known != static_booleans_.end()) {
-        return {llvm::ConstantInt::get(module_.i1_, known->second), {1, false}};
+        return {
+            llvm::ConstantInt::get(module_.i1_, known->second), {1, false}
+        };
       }
       if (const auto ref = references_.find(name); ref != references_.end()) {
         return read_field(*ref->second.instance, *ref->second.field);
@@ -377,10 +371,14 @@ private:
       fail(n, std::format("test value '{}' has no runtime binding", name));
     }
     if (name == "true" || name == "false") {
-      return {llvm::ConstantInt::get(module_.i1_, name == "true"), {1, false}};
+      return {
+          llvm::ConstantInt::get(module_.i1_, name == "true"), {1, false}
+      };
     }
     if (name == "nil") {
-      return {llvm::ConstantInt::get(module_.i1_, 0), {1, false}};
+      return {
+          llvm::ConstantInt::get(module_.i1_, 0), {1, false}
+      };
     }
     if (auto literal = string_literal(ln_, n)) {
       Format_site site;
@@ -397,7 +395,9 @@ private:
     }
     const bool sign = literal->isNegative();
     const unsigned bits = sign ? literal->getSignificantBits() : std::max(1U, literal->getActiveBits());
-    return {llvm::ConstantInt::get(module_.ctx(), literal->sextOrTrunc(bits)), {bits, sign}};
+    return {
+        llvm::ConstantInt::get(module_.ctx(), literal->sextOrTrunc(bits)), {bits, sign}
+    };
   }
 
   Scalar unknown(Lnast_nid node, const livehd::Pyrope_integer_spelling& spelling) {
@@ -416,8 +416,8 @@ private:
       }
     }
     const auto id = unknowns_.size();
-    unknowns_.push_back({bits, spelling.signed_pattern, std::hash<std::string_view>{}(ln_.get_name(node)),
-                         hex_words(llvm::APInt(bits, digits, radix)), hex_words(llvm::APInt(bits, mask, radix))});
+    unknowns_.push_back({bits, spelling.signed_pattern, std::hash<std::string_view>{}(ln_.get_name(node)), hex_words(llvm::APInt(bits, digits, radix)),
+                         hex_words(llvm::APInt(bits, mask, radix))});
     const auto storage = module_.ity(((bits + 63) / 64) * 64);
     llvm::IRBuilder<> entry_builder(entry_, entry_->begin());
     auto* slot = entry_builder.CreateAlloca(storage);
@@ -427,7 +427,9 @@ private:
     auto* callback = entry_builder.CreateLoad(module_.ptr_, pointer);
     entry_builder.CreateCall(type, callback, {rt_, llvm::ConstantInt::get(i32, id), slot});
     const auto value = b_.CreateAlignedLoad(storage, slot, llvm::Align(8));
-    return {b_.CreateIntCast(value, module_.ity(bits), false), {bits, spelling.signed_pattern}};
+    return {
+        b_.CreateIntCast(value, module_.ity(bits), false), {bits, spelling.signed_pattern}
+    };
   }
 
   std::optional<Type> range_type(std::string_view name) const {
@@ -481,7 +483,11 @@ private:
     const auto pred = count.type.sign ? llvm::CmpInst::ICMP_SLT : llvm::CmpInst::ICMP_ULT;
     b_.CreateCondBr(b_.CreateICmp(pred, index, count.ir), body, exit);
     b_.SetInsertPoint(body);
-    iterate(Scalar{index, {count.type.bits, false}}, latch, exit);
+    iterate(
+        Scalar{
+            index, {count.type.bits, false}
+    },
+        latch, exit);
     if (!terminated()) {
       b_.CreateBr(latch);
     }
@@ -508,13 +514,9 @@ private:
     b_.CreateStore(resize(value, it->second.type.bits), it->second.slot);
   }
 
-  llvm::ArrayType* array_type(const Array& array) {
-    return llvm::ArrayType::get(module_.ity(array.element.bits), std::max<size_t>(1, array.size));
-  }
+  llvm::ArrayType* array_type(const Array& array) { return llvm::ArrayType::get(module_.ity(array.element.bits), std::max<size_t>(1, array.size)); }
 
-  Value* array_lane(const Array& array, Value* index) {
-    return b_.CreateInBoundsGEP(array_type(array), array.slot, {i64(0), index});
-  }
+  Value* array_lane(const Array& array, Value* index) { return b_.CreateInBoundsGEP(array_type(array), array.slot, {i64(0), index}); }
 
   const Array& declare_array(std::string_view name, Type element, size_t size) {
     if (const auto found = arrays_.find(name); found != arrays_.end()) {
@@ -712,7 +714,8 @@ private:
           const auto fits = b_.CreateICmpEQ(resize(value, common), resize({narrowed, *type}, common));
           const auto declared = type->sign ? 'S' : 'U';
           check_assertion({ln_.span_of_nearest(dynamic->store), std::format("default for {} fits {}{}", pname, declared, type->bits),
-                           std::format("test parameter '{}' is outside {}{} range", pname, declared, type->bits)}, fits);
+                           std::format("test parameter '{}' is outside {}{} range", pname, declared, type->bits)},
+                          fits);
         }
         assign(pname, {narrowed, *type});
         const auto resolved = b_.CreateLoad(module_.ptr_, word(rt_, prp_tb::kRtResolvedParams));
@@ -841,13 +844,12 @@ private:
         for (const auto& clock : instance.dut.clocks) {
           names += std::format("{}{}.{}", names.empty() ? "" : ", ", found->first, clock);
         }
-        fail(node, std::format("independent clock waveforms are unsupported for {} (explicit drive of {}.{})", names,
-                               found->first, path));
+        fail(node, std::format("independent clock waveforms are unsupported for {} (explicit drive of {}.{})", names, found->first, path));
       }
       const auto spelling = N::is_const(ln_.get_type(value)) ? ln_.get_name(value) : std::string_view{};
-      const auto next = spelling == "true" || spelling == "1"  ? Instance::Clock::tied_high
-                         : spelling == "false" || spelling == "0" ? Instance::Clock::tied_low
-                                                                    : Instance::Clock::waveform;
+      const auto next = spelling == "true" || spelling == "1"    ? Instance::Clock::tied_high
+                        : spelling == "false" || spelling == "0" ? Instance::Clock::tied_low
+                                                                 : Instance::Clock::waveform;
       instance.clock = instance.clock == Instance::Clock::automatic || instance.clock == next ? next : Instance::Clock::waveform;
     }
 
@@ -932,14 +934,20 @@ private:
 
   Scalar read_field(const Instance& instance, const Dut_field& field) {
     const auto value = b_.CreateAlignedLoad(module_.ity(field.bits), word(state_, instance.base + field.word), llvm::Align(8));
-    return {value, {field.bits, field.sign}};
+    return {
+        value, {field.bits, field.sign}
+    };
   }
 
   void write_field(const Instance& instance, const Dut_field& field, Scalar incoming) {
     const auto target = word(state_, instance.base + field.word);
     const auto field_value = resize(incoming, field.bits);
     const auto storage_bits = ((field.bits + 63) / 64) * 64;
-    const auto value = resize({field_value, {field.bits, field.sign}}, storage_bits);
+    const auto value = resize(
+        {
+            field_value, {field.bits, field.sign}
+    },
+        storage_bits);
     if (field.kind != Dut_field::input) {
       b_.CreateAlignedStore(value, target, llvm::Align(8));
       const auto type = llvm::FunctionType::get(module_.void_, {module_.ptr_}, false);
@@ -947,8 +955,7 @@ private:
       b_.CreateCall(dirty, {word(state_, instance.base)});
       return;
     }
-    const auto changed = field.marks.empty() ? nullptr
-        : b_.CreateICmpNE(b_.CreateAlignedLoad(module_.ity(storage_bits), target, llvm::Align(8)), value);
+    const auto changed = field.marks.empty() ? nullptr : b_.CreateICmpNE(b_.CreateAlignedLoad(module_.ity(storage_bits), target, llvm::Align(8)), value);
     b_.CreateAlignedStore(value, target, llvm::Align(8));
     for (const auto mark : field.marks) {
       const auto slot = word(state_, instance.base + instance.dut.gate_word + mark / 64);
@@ -1099,8 +1106,7 @@ private:
     const auto index_name = ln_.get_first_child(start);
     const auto clock = ln_.get_name(index_name);
     if (locals_.contains(clock) || instances_.contains(clock)) {
-      fail(start, std::format("tick clock variable '{}' collides with a test parameter/local/instance of the same name -- rename one",
-                              clock));
+      fail(start, std::format("tick clock variable '{}' collides with a test parameter/local/instance of the same name -- rename one", clock));
     }
     const auto max = upass::integer_bound(ln_, ln_.get_sibling_next(index_name));
     if (max.kind != upass::Integer_bound::Kind::constant || max.value.is_negative()) {
@@ -1114,7 +1120,9 @@ private:
       for (const auto& [name, array] : arrays_) {
         frame.push_back({array.slot, array.element, array.size});
       }
-      frame.push_back({failures_, {64, false}});
+      frame.push_back({
+          failures_, {64, false}
+      });
     }
     auto count = read(count_node);
     Value* start_index = nullptr;
@@ -1150,21 +1158,24 @@ private:
     declare(clock, {bits, false});
     in_tick_ = true;
     const auto callback = top_index && !trace_ ? b_.CreateLoad(module_.ptr_, word(rt_, prp_tb::kRtCheckpoint)) : nullptr;
-    counted_loop(count, "tick", [&](Scalar index, BasicBlock* next, BasicBlock* exit) {
-      continue_target_ = next;
-      break_target_ = exit;
-      assign(clock, index);
-      advance_cycle();
-      if (callback) {
-        checkpoint(callback, frame, *top_index, index);
-      }
-      for (auto n = ln_.get_sibling_next(start); n.is_valid(); n = ln_.get_sibling_next(n)) {
-        statement(n);
-        if (terminated()) {
-          break;
-        }
-      }
-    }, start_index);
+    counted_loop(
+        count, "tick",
+        [&](Scalar index, BasicBlock* next, BasicBlock* exit) {
+          continue_target_ = next;
+          break_target_ = exit;
+          assign(clock, index);
+          advance_cycle();
+          if (callback) {
+            checkpoint(callback, frame, *top_index, index);
+          }
+          for (auto n = ln_.get_sibling_next(start); n.is_valid(); n = ln_.get_sibling_next(n)) {
+            statement(n);
+            if (terminated()) {
+              break;
+            }
+          }
+        },
+        start_index);
     continue_target_ = nullptr;
     break_target_ = nullptr;
     in_tick_ = false;
@@ -1332,7 +1343,9 @@ private:
     const auto type = llvm::FunctionType::get(module_.i64_, {module_.ptr_, i32, module_.ptr_}, false);
     const auto callback = b_.CreateLoad(module_.ptr_, word(rt_, prp_tb::kRtStr));
     const auto value = b_.CreateCall(type, callback, {rt_, llvm::ConstantInt::get(i32, id), format_values(values)});
-    return {value, {64, false, true}};
+    return {
+        value, {64, false, true}
+    };
   }
 
   void print(Lnast_nid stmt, std::string_view kind, Lnast_nid first) {
@@ -1389,15 +1402,21 @@ private:
     if (const auto cast = upass::classify_typecast(function); cast && cast->kind != upass::Typecast_kind::to_string) {
       const auto input = read(first);
       if (cast->kind == upass::Typecast_kind::to_bool) {
-        assign(destination, {b_.CreateIsNotNull(input.ir), {1, false}});
+        assign(destination, {
+                                b_.CreateIsNotNull(input.ir), {1, false}
+        });
       } else if (cast->kind == upass::Typecast_kind::to_sized) {
         const auto bits = static_cast<unsigned>(cast->sized_bits);
         if (bits == 0 || bits > livehd::kMaxIntTypeWidth) {
           fail(stmt, "elaborated integer cast has an invalid width");
         }
-        assign(destination, {resize(input, bits), {bits, cast->sized_signed}});
+        assign(destination, {
+                                resize(input, bits), {bits, cast->sized_signed}
+        });
       } else {
-        assign(destination, {input.ir, {input.type.bits, cast->kind == upass::Typecast_kind::to_signed}});
+        assign(destination, {
+                                input.ir, {input.type.bits, cast->kind == upass::Typecast_kind::to_signed}
+        });
       }
       return;
     }
@@ -1426,7 +1445,10 @@ private:
       fallback = ln_.get_sibling_next(ln_.get_first_child(fallback));
     }
     const bool has_default = fallback.is_valid();
-    const auto initial = has_default ? read(fallback) : Scalar{i64(0), {64, false}};
+    const auto initial = has_default ? read(fallback)
+                                     : Scalar{
+                                           i64(0), {64, false}
+    };
     auto expected = range_type(name);
     if (!expected && expected_default_) {
       expected = expected_default_;
@@ -1440,15 +1462,14 @@ private:
         const auto variable = ln_.get_first_child(decl);
         const auto destination = ln_.get_first_child(store);
         const auto value = destination.is_valid() ? ln_.get_sibling_next(destination) : destination;
-        if (variable.is_valid() && value.is_valid() && ln_.get_name(variable) == ln_.get_name(destination)
-            && N::is_ref(ln_.get_type(value)) && ln_.get_name(value) == name) {
+        if (variable.is_valid() && value.is_valid() && ln_.get_name(variable) == ln_.get_name(destination) && N::is_ref(ln_.get_type(value))
+            && ln_.get_name(value) == name) {
           expected = scalar_type(ln_, ln_.get_sibling_next(variable));
         }
       }
     }
     if (presence || initial.type.string || (expected && expected->string)) {
-      const auto type = llvm::FunctionType::get(module_.i64_, {module_.ptr_, module_.i64_, module_.i64_, module_.i64_, module_.i64_},
-                                                false);
+      const auto type = llvm::FunctionType::get(module_.i64_, {module_.ptr_, module_.i64_, module_.i64_, module_.i64_, module_.i64_}, false);
       const auto callback = b_.CreateLoad(module_.ptr_, word(rt_, prp_tb::kRtPlusarg));
       const auto value = b_.CreateCall(type, callback, {rt_, i64(presence ? 0 : 2), key.ir, initial.ir, i64(has_default)});
       return presence ? Scalar{b_.CreateIsNotNull(value), {1, false}} : Scalar{value, {64, false, true}};
@@ -1456,7 +1477,9 @@ private:
     if (!expected) {
       fail(stmt, "cannot bound the integer simulation argument; give its value a type");
     }
-    const auto buffer = format_values({{resize(initial, expected->bits), *expected}});
+    const auto buffer = format_values({
+        {resize(initial, expected->bits), *expected}
+    });
     const auto i32 = module_.ity(32);
     const auto type = llvm::FunctionType::get(module_.void_, {module_.ptr_, module_.i64_, i32, i32, module_.ptr_}, false);
     const auto callback = b_.CreateLoad(module_.ptr_, word(rt_, prp_tb::kRtIntegerPlusarg));
@@ -1534,7 +1557,11 @@ private:
               std::vector<Tuple_entry> entries;
               for (size_t i = 0; i < shape.size; ++i) {
                 const auto slot = array_lane(shape, i64(i));
-                entries.push_back({{}, {b_.CreateLoad(module_.ity(shape.element.bits), slot), shape.element}, {}});
+                entries.push_back({
+                    {},
+                    {b_.CreateLoad(module_.ity(shape.element.bits), slot), shape.element},
+                    {}
+                });
               }
               write_tuple(stmt, d, path, entries);
               return;
@@ -1555,7 +1582,7 @@ private:
         }
         fail(stmt, "unbound testbench instance");
       }
-      case N::Lnast_ntype_sim_instance: return;
+      case N::Lnast_ntype_sim_instance  : return;
       case N::Lnast_ntype_sim_cell_write: {
         const auto ref = references_.find(name);
         if (ref == references_.end()) {
@@ -1572,15 +1599,16 @@ private:
             const auto path = field_path(third, {});
             if (clock_port(d, path)) {
               const auto cycle = b_.CreateLoad(module_.i64_, word(rt_, prp_tb::kRtCycle));
-              assign(name, {b_.CreateSelect(b_.CreateICmpSLT(cycle, i64(0)), i64(0), cycle), {64, false}});
+              assign(name, {
+                               b_.CreateSelect(b_.CreateICmpSLT(cycle, i64(0)), i64(0), cycle), {64, false}
+              });
               return;
             }
             const auto& f = port(stmt, d, path);
             assign(name, read_field(d, f));
             return;
           }
-          if (const auto hit = arrays_.find(ln_.get_name(second));
-              hit != arrays_.end() && third.is_valid() && ln_.get_sibling_next(third).is_invalid()) {
+          if (const auto hit = arrays_.find(ln_.get_name(second)); hit != arrays_.end() && third.is_valid() && ln_.get_sibling_next(third).is_invalid()) {
             const auto& array = hit->second;
             const auto [valid, slot] = array_index(array, read(third));
             const auto type = module_.ity(array.element.bits);
@@ -1594,8 +1622,8 @@ private:
       case N::Lnast_ntype_type_spec:
         // The type facts were already collected by uPass.
         return;
-      case N::Lnast_ntype_tick: tick(stmt, first, second, top_index); return;
-      case N::Lnast_ntype_func_break:
+      case N::Lnast_ntype_tick         : tick(stmt, first, second, top_index); return;
+      case N::Lnast_ntype_func_break   :
       case N::Lnast_ntype_func_continue: {
         auto* target = N::is_func_break(op) ? break_target_ : continue_target_;
         if (!target) {
@@ -1611,13 +1639,13 @@ private:
           counted_loop(read(first), "step", [&](Scalar, BasicBlock*, BasicBlock*) { advance(); });
         }
         return;
-      case N::Lnast_ntype_if:
-      case N::Lnast_ntype_unique_if: branch(first); return;
+      case N::Lnast_ntype_if        :
+      case N::Lnast_ntype_unique_if : branch(first); return;
       case N::Lnast_ntype_sim_assert: assertion(stmt, first); return;
-      case N::Lnast_ntype_cassert: return;  // Checked by uPass.
-      case N::Lnast_ntype_sim_print: print(stmt, name, second); return;
-      case N::Lnast_ntype_func_call: function_call(stmt, name, second, third); return;
-      case N::Lnast_ntype_func_has: {
+      case N::Lnast_ntype_cassert   : return;  // Checked by uPass.
+      case N::Lnast_ntype_sim_print : print(stmt, name, second); return;
+      case N::Lnast_ntype_func_call : function_call(stmt, name, second, third); return;
+      case N::Lnast_ntype_func_has  : {
         const auto found = instances_.find(ln_.get_name(second));
         if (found == instances_.end()) {
           fail(stmt, "'has' needs an elaborated DUT instance");
@@ -1633,18 +1661,20 @@ private:
         if (const auto* known = llvm::dyn_cast<llvm::ConstantInt>(value); known && Lnast::is_tmp(name)) {
           static_booleans_.insert_or_assign(std::string(name), !known->isZero());
         } else {
-          assign(name, {value, {1, false}});
+          assign(name, {
+                           value, {1, false}
+          });
         }
         return;
       }
       case N::Lnast_ntype_bit_not:
-      case N::Lnast_ntype_sext: {
+      case N::Lnast_ntype_sext   : {
         const auto value = read(second);
         unsigned bits = value.type.bits + !value.type.sign;
         if (third.is_valid()) {
           const auto bound = upass::integer_bound(ln_, third);
-          if (bound.kind != upass::Integer_bound::Kind::constant || !bound.value.is_just_i64()
-              || bound.value.is_negative() || bound.value.to_just_i64() >= livehd::kMaxIntTypeWidth + !N::is_sext(op)) {
+          if (bound.kind != upass::Integer_bound::Kind::constant || !bound.value.is_just_i64() || bound.value.is_negative()
+              || bound.value.to_just_i64() >= livehd::kMaxIntTypeWidth + !N::is_sext(op)) {
             fail(stmt, "invalid bit width in elaborated test expression");
           }
           bits = static_cast<unsigned>(bound.value.to_just_i64()) + N::is_sext(op);
@@ -1653,7 +1683,9 @@ private:
           fail(stmt, "elaborated complement has zero width");
         }
         const auto resized = resize(value, bits);
-        assign(name, {N::is_sext(op) ? resized : b_.CreateNot(resized), {bits, !third.is_valid() || N::is_sext(op)}});
+        assign(name, {
+                         N::is_sext(op) ? resized : b_.CreateNot(resized), {bits, !third.is_valid() || N::is_sext(op)}
+        });
         return;
       }
       case N::Lnast_ntype_get_mask: {
@@ -1686,34 +1718,31 @@ private:
         assign(name, {b_.CreateOr(keep, insert), type});
         return;
       }
-      case N::Lnast_ntype_plus:
-      case N::Lnast_ntype_minus:
-      case N::Lnast_ntype_mult:
-      case N::Lnast_ntype_div:
-      case N::Lnast_ntype_mod:
-      case N::Lnast_ntype_shl:
-      case N::Lnast_ntype_sra:
+      case N::Lnast_ntype_plus   :
+      case N::Lnast_ntype_minus  :
+      case N::Lnast_ntype_mult   :
+      case N::Lnast_ntype_div    :
+      case N::Lnast_ntype_mod    :
+      case N::Lnast_ntype_shl    :
+      case N::Lnast_ntype_sra    :
       case N::Lnast_ntype_log_and:
-      case N::Lnast_ntype_log_or:
+      case N::Lnast_ntype_log_or :
       case N::Lnast_ntype_bit_and:
-      case N::Lnast_ntype_bit_or:
+      case N::Lnast_ntype_bit_or :
       case N::Lnast_ntype_bit_xor:
-      case N::Lnast_ntype_eq:
-      case N::Lnast_ntype_ne:
-      case N::Lnast_ntype_lt:
-      case N::Lnast_ntype_le:
-      case N::Lnast_ntype_gt:
-      case N::Lnast_ntype_ge:
-        binary(stmt, op, name, second, third);
-        return;
-      default:
-        fail(stmt, std::format("unsupported elaborated test node '{}'", N::debug_name(op)));
+      case N::Lnast_ntype_eq     :
+      case N::Lnast_ntype_ne     :
+      case N::Lnast_ntype_lt     :
+      case N::Lnast_ntype_le     :
+      case N::Lnast_ntype_gt     :
+      case N::Lnast_ntype_ge     : binary(stmt, op, name, second, third); return;
+      default                    : fail(stmt, std::format("unsupported elaborated test node '{}'", N::debug_name(op)));
     }
   }
 
   void binary(Lnast_nid stmt, N::Lnast_ntype_int op, std::string_view name, Lnast_nid lhs, Lnast_nid rhs) {
-    const bool variadic = N::is_plus(op) || N::is_mult(op) || N::is_bit_and(op) || N::is_bit_or(op) || N::is_bit_xor(op)
-                          || N::is_log_and(op) || N::is_log_or(op);
+    const bool variadic
+        = N::is_plus(op) || N::is_mult(op) || N::is_bit_and(op) || N::is_bit_or(op) || N::is_bit_xor(op) || N::is_log_and(op) || N::is_log_or(op);
     if (rhs.is_invalid() || (!variadic && ln_.get_sibling_next(rhs).is_valid())) {
       fail(stmt, "expected exactly two test operands");
     }
@@ -1729,10 +1758,12 @@ private:
       case N::Lnast_ntype_le: predicate = signed_operands ? llvm::CmpInst::ICMP_SLE : llvm::CmpInst::ICMP_ULE; break;
       case N::Lnast_ntype_gt: predicate = signed_operands ? llvm::CmpInst::ICMP_SGT : llvm::CmpInst::ICMP_UGT; break;
       case N::Lnast_ntype_ge: predicate = signed_operands ? llvm::CmpInst::ICMP_SGE : llvm::CmpInst::ICMP_UGE; break;
-      default: break;
+      default               : break;
     }
     if (predicate != llvm::CmpInst::BAD_ICMP_PREDICATE) {
-      assign(name, {b_.CreateICmp(predicate, resize(left, common), resize(right, common)), {1, false}});
+      assign(name, {
+                       b_.CreateICmp(predicate, resize(left, common), resize(right, common)), {1, false}
+      });
       return;
     }
     if (N::is_log_and(op) || N::is_log_or(op)) {
@@ -1744,7 +1775,9 @@ private:
       if (const auto* known = llvm::dyn_cast<llvm::ConstantInt>(result); known && Lnast::is_tmp(name)) {
         static_booleans_.insert_or_assign(std::string(name), !known->isZero());
       } else {
-        assign(name, {result, {1, false}});
+        assign(name, {
+                         result, {1, false}
+        });
       }
       return;
     }
@@ -1766,19 +1799,19 @@ private:
     Value* result = nullptr;
     const auto combine = [&](Value* x, Value* y) -> Value* {
       switch (op) {
-        case N::Lnast_ntype_plus: return b_.CreateAdd(x, y);
-        case N::Lnast_ntype_mult: return b_.CreateMul(x, y);
+        case N::Lnast_ntype_plus   : return b_.CreateAdd(x, y);
+        case N::Lnast_ntype_mult   : return b_.CreateMul(x, y);
         case N::Lnast_ntype_bit_and: return b_.CreateAnd(x, y);
-        case N::Lnast_ntype_bit_or: return b_.CreateOr(x, y);
+        case N::Lnast_ntype_bit_or : return b_.CreateOr(x, y);
         case N::Lnast_ntype_bit_xor: return b_.CreateXor(x, y);
-        default: fail(stmt, "unsupported variadic test operator");
+        default                    : fail(stmt, "unsupported variadic test operator");
       }
     };
     switch (op) {
-      case N::Lnast_ntype_plus:
-      case N::Lnast_ntype_mult:
+      case N::Lnast_ntype_plus   :
+      case N::Lnast_ntype_mult   :
       case N::Lnast_ntype_bit_and:
-      case N::Lnast_ntype_bit_or:
+      case N::Lnast_ntype_bit_or :
       case N::Lnast_ntype_bit_xor:
         result = combine(a, b);
         for (const auto& operand : more) {
@@ -1786,8 +1819,8 @@ private:
         }
         break;
       case N::Lnast_ntype_minus: result = b_.CreateSub(a, b); break;
-      case N::Lnast_ntype_div:
-      case N::Lnast_ntype_mod: {
+      case N::Lnast_ntype_div  :
+      case N::Lnast_ntype_mod  : {
         const auto width = std::max(type->bits, common + signed_operands);
         const auto x = resize(left, width);
         const auto y = resize(right, width);
@@ -1895,9 +1928,9 @@ std::expected<std::vector<Test_dut_binding>, Elaboration_error> test_dut_binding
       const auto callee = ln.get_sibling_next(ln.get_first_child(stmt));
       if (callee.is_valid() && ln.get_name(callee) == "__sim_unsupported_statement") {
         const auto kind = ln.get_name(ln.get_sibling_next(callee));
-        return std::unexpected(Elaboration_error{
-            ln.span_of_nearest(stmt), std::format("unsupported statement in test {}: `{}`; use `tick` for a cycle loop", ln.test_name(), kind),
-            "test-unsupported-statement", "unsupported"});
+        return std::unexpected(Elaboration_error{ln.span_of_nearest(stmt),
+                                                 std::format("unsupported statement in test {}: `{}`; use `tick` for a cycle loop", ln.test_name(), kind),
+                                                 "test-unsupported-statement", "unsupported"});
       }
       if (callee.is_valid() && ln.get_name(callee) == "__sim_regref") {
         const auto target = ln.get_sibling_next(callee);
@@ -1965,8 +1998,7 @@ std::expected<void, Elaboration_error> emit_elaborated(const Elaborated_request&
       out.Uint(prp_tb::kNullableCheckpointSchema);
       text(out, "kind", "sim_tb");
       const auto& first = *request.roots.front();
-      const auto source = request.source_file.empty() ? first.span_of_nearest(first.get_root()).file
-                                                      : std::string(request.source_file);
+      const auto source = request.source_file.empty() ? first.span_of_nearest(first.get_root()).file : std::string(request.source_file);
       text(out, "file", source);
       out.Key("tests");
       out.StartArray();

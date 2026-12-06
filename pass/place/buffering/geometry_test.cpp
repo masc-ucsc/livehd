@@ -25,16 +25,15 @@ b::Geometry_request request() {
 }
 // Independent unit-lattice BFS: no visibility graph/corner logic is reused.
 std::vector<int> lattice(const b::Geometry_request& r) {
-  const int        width = int(r.core.xh - r.core.xl + 1), height = int(r.core.yh - r.core.yl + 1);
+  const int width = int(r.core.xh - r.core.xl + 1), height = int(r.core.yh - r.core.yl + 1);
   std::vector<int> d(width * height, -1);
-  auto             index = [&](b::Route_point p) { return int(p.y - r.core.yl) * width + int(p.x - r.core.xl); };
-  auto             free  = [&](b::Route_point p) {
+  auto index = [&](b::Route_point p) { return int(p.y - r.core.yl) * width + int(p.x - r.core.xl); };
+  auto free = [&](b::Route_point p) {
     if (p.x < r.core.xl || p.x > r.core.xh || p.y < r.core.yl || p.y > r.core.yh) {
       return false;
     }
     for (auto box : r.routing_exclusions) {
-      if (p.x >= box.xl - r.clearance_dbu && p.x <= box.xh + r.clearance_dbu && p.y >= box.yl - r.clearance_dbu
-          && p.y <= box.yh + r.clearance_dbu) {
+      if (p.x >= box.xl - r.clearance_dbu && p.x <= box.xh + r.clearance_dbu && p.y >= box.yl - r.clearance_dbu && p.y <= box.yh + r.clearance_dbu) {
         return false;
       }
     }
@@ -82,22 +81,18 @@ std::vector<double> tree_distances(const b::Routing_tree& tree, size_t sinks) {
 }
 m::Table table(double base, double cap) {
   return {
-      m::Variable::input_slew,
-      m::Variable::output_load,
-      {0, 100},
-      {0, 100},
-      {base, base + 100 * cap, base, base + 100 * cap}
+      m::Variable::input_slew, m::Variable::output_load, {0, 100},
+        {0, 100},
+        {base, base + 100 * cap, base, base + 100 * cap}
   };
 }
 void cell(m::Library& lib, std::string name, double cin, double cap_limit) {
-  lib.cells.emplace(
-      name,
-      b::test_fixture::buffer_cell(name, {cin, cin}, cap_limit, {table(1, .1), table(1, .1)}, {table(1, .2), table(1, .2)}));
+  lib.cells.emplace(name, b::test_fixture::buffer_cell(name, {cin, cin}, cap_limit, {table(1, .1), table(1, .1)}, {table(1, .2), table(1, .2)}));
 }
 }  // namespace
 
 TEST(BufferGeometry, ObstacleDetourAndDirectionalWireConservation) {
-  auto r     = request();
+  auto r = request();
   auto built = b::build_visibility_graph(r);
   ASSERT_EQ(built.status, b::Geometry_status::complete);
   ASSERT_TRUE(built.graph);
@@ -108,19 +103,15 @@ TEST(BufferGeometry, ObstacleDetourAndDirectionalWireConservation) {
   EXPECT_EQ(tree_distances(*routed.tree, 1)[0], lattice(r)[1]);
   b::Context c;
   c.driver = {
-      "d",
-      {"D", "A", "Y"},
-      {1, 5},
-      {0, 0},
-      {1, 1}
+      "d", {"D", "A", "Y"},
+       {1, 5},
+       {0, 0},
+       {1, 1}
   };
   c.sinks.push_back({
-      "s",
-      "S",
-      "A",
-      {19, 5},
-      {1000, 1000},
-      {}
+      "s", "S", "A", {19, 5},
+         {1000, 1000},
+         {}
   });
   auto expanded = b::expand_tree(c, *routed.tree, std::vector<size_t>(routed.tree->vertices.size()));
   ASSERT_EQ(expanded.trees.size(), 1);
@@ -144,7 +135,7 @@ TEST(BufferGeometry, FanoutOneThroughFourAgainstIndependentLattice) {
       r.terminals.push_back({19, int64_t(1 + 2 * s)});
     }
     const auto expected = lattice(r);
-    auto       built    = b::build_visibility_graph(r);
+    auto built = b::build_visibility_graph(r);
     ASSERT_TRUE(built.graph);
     auto routed = b::shortest_path_tree(*built.graph, 1, {0, 0, 0, 0});
     ASSERT_TRUE(routed.tree);
@@ -179,9 +170,9 @@ TEST(BufferGeometry, RandomObstacleUnionsAgainstIndependentUnitGrid) {
       r.routing_exclusions.push_back({x, y, x + 1 + int64_t(gen() % 3), y + 1 + int64_t(gen() % 3)});
     }
     auto expected = lattice(r);
-    auto built    = b::build_visibility_graph(r);
+    auto built = b::build_visibility_graph(r);
     ASSERT_TRUE(built.graph);
-    auto       routed    = b::shortest_path_tree(*built.graph, 1, {0, 0, 0, 0});
+    auto routed = b::shortest_path_tree(*built.graph, 1, {0, 0, 0, 0});
     const bool connected = std::all_of(expected.begin(), expected.end(), [](auto d) { return d >= 0; });
     ASSERT_EQ(routed.status, connected ? b::Route_status::connected : b::Route_status::disconnected) << trial;
     if (connected) {
@@ -209,7 +200,7 @@ TEST(BufferGeometry, TouchingUnionSeamsCannotManufacturePassage) {
   // Placement masks are deliberately not part of the routing API. No routing
   // obstacle means a wire can geometrically span a placement-only exclusion.
   r.routing_exclusions.clear();
-  auto       open  = b::build_visibility_graph(r).graph;
+  auto open = b::build_visibility_graph(r).graph;
   const auto route = b::shortest_path_tree(*open, 1, {0, 0, 0, 0});
   ASSERT_TRUE(route.tree);
   EXPECT_EQ(route.length_dbu, 8);
@@ -226,11 +217,11 @@ TEST(BufferGeometry, ClearanceBlockedTerminalsAndNarrowGap) {
   ASSERT_TRUE(graph);
   EXPECT_EQ(b::shortest_path_tree(*graph, 1, {0, 0, 0, 0}).status, b::Route_status::connected);
   r.clearance_dbu = 1;
-  graph           = b::build_visibility_graph(r).graph;
+  graph = b::build_visibility_graph(r).graph;
   ASSERT_TRUE(graph);
   EXPECT_EQ(b::shortest_path_tree(*graph, 1, {0, 0, 0, 0}).status, b::Route_status::disconnected);
   r.terminals[0] = {4, 4};
-  graph          = b::build_visibility_graph(r).graph;
+  graph = b::build_visibility_graph(r).graph;
   ASSERT_TRUE(graph);
   EXPECT_EQ(graph->terminals[0], std::numeric_limits<size_t>::max());
 }
@@ -252,8 +243,8 @@ TEST(BufferGeometry, DuplicateCoordinatesRetainEverySinkIdentity) {
 }
 TEST(BufferGeometry, CacheNormalizationInvalidationLimitsAndEviction) {
   b::Geometry_cache cache(2, 10000);
-  auto              r     = request();
-  auto              first = cache.get(r);
+  auto r = request();
+  auto first = cache.get(r);
   ASSERT_TRUE(first.graph);
   EXPECT_FALSE(first.cache_hit);
   r.routing_exclusions.push_back(r.routing_exclusions[0]);
@@ -270,7 +261,7 @@ TEST(BufferGeometry, CacheNormalizationInvalidationLimitsAndEviction) {
   EXPECT_EQ(distinct.graph, normalized.graph);
   b::Geometry_limits tiny;
   tiny.max_grid_points = 1;
-  auto capped          = cache.get(r, tiny);
+  auto capped = cache.get(r, tiny);
   EXPECT_TRUE(capped.cache_hit);
   EXPECT_FALSE(capped.graph);
   EXPECT_EQ(capped.status, b::Geometry_status::budget_exhausted);
@@ -288,19 +279,19 @@ TEST(BufferGeometry, CacheNormalizationInvalidationLimitsAndEviction) {
   EXPECT_EQ(disabled.weight(), 0);
 }
 TEST(BufferGeometry, ExplicitBudgetsNeverClaimDisconnectionOrCompletePartialGraph) {
-  auto               r = request();
+  auto r = request();
   b::Geometry_limits limits;
   limits.max_input_items = 1;
   EXPECT_EQ(b::build_visibility_graph(r, limits).status, b::Geometry_status::budget_exhausted);
-  limits                 = {};
+  limits = {};
   limits.max_grid_points = 1;
   EXPECT_EQ(b::build_visibility_graph(r, limits).status, b::Geometry_status::budget_exhausted);
-  limits           = {};
+  limits = {};
   limits.max_edges = 0;
-  auto edges       = b::build_visibility_graph(r, limits);
+  auto edges = b::build_visibility_graph(r, limits);
   EXPECT_EQ(edges.status, b::Geometry_status::budget_exhausted);
   EXPECT_FALSE(edges.graph);
-  limits                     = {};
+  limits = {};
   limits.max_obstacle_checks = 0;
   EXPECT_EQ(b::build_visibility_graph(r, limits).status, b::Geometry_status::budget_exhausted);
   auto graph = b::build_visibility_graph(r).graph;
@@ -322,16 +313,16 @@ TEST(BufferGeometry, ExplicitBudgetsNeverClaimDisconnectionOrCompletePartialGrap
   }
 }
 TEST(BufferGeometry, InvalidInputUnitsAndCoordinateOverflowStayExplicit) {
-  auto r    = request();
+  auto r = request();
   r.core.xh = 0;
   EXPECT_THROW(b::build_visibility_graph(r), std::invalid_argument);
-  r              = request();
+  r = request();
   r.terminals[0] = {-1, 5};
   EXPECT_THROW(b::build_visibility_graph(r), std::invalid_argument);
-  r               = request();
+  r = request();
   r.clearance_dbu = -1;
   EXPECT_THROW(b::build_visibility_graph(r), std::invalid_argument);
-  r                    = request();
+  r = request();
   r.routing_exclusions = {
       {std::numeric_limits<int64_t>::min(), 0, 1, 1}
   };
@@ -344,7 +335,7 @@ TEST(BufferGeometry, InvalidInputUnitsAndCoordinateOverflowStayExplicit) {
   auto broken = *graph;
   broken.edges[0].length_dbu++;
   EXPECT_THROW(b::shortest_path_tree(broken, 1, {1, 1, 1, 1}), std::invalid_argument);
-  broken               = *graph;
+  broken = *graph;
   broken.vertices[0].x = std::numeric_limits<int64_t>::max();
   EXPECT_THROW(b::shortest_path_tree(broken, 1, {1, 1, 1, 1}), std::invalid_argument);
 }
@@ -381,13 +372,12 @@ TEST(BufferGeometry, RoutedTopologyFeedsNativeLibraryAndSharedSiteSelection) {
   cell(lib, "B2", 2, 100);
   cell(lib, "S", 4, 100);
   b::Context c;
-  c.core   = {0, 0, 20, 10};
+  c.core = {0, 0, 20, 10};
   c.driver = {
-      "d",
-      {"D", "A", "Y"},
-      {1, 5},
-      {0, 0},
-      {1, 1}
+      "d", {"D", "A", "Y"},
+       {1, 5},
+       {0, 0},
+       {1, 1}
   };
   c.sinks = {
       {"s", "S", "A", {19, 5}, {100, 100}, {.5, .5}}
@@ -395,29 +385,26 @@ TEST(BufferGeometry, RoutedTopologyFeedsNativeLibraryAndSharedSiteSelection) {
   c.capacity["gap"] = 1;
   for (auto name : std::vector<std::string>{"B1", "B2"}) {
     b::Buffer buffer{
-        "b",
-        {name, "A", "Y"},
-        {1, 5},
-        {1, 5},
-        {1, 4, 2, 6},
-        true,
-        {{"gap", 1}}
+        "b", {name, "A", "Y"},
+         {1, 5},
+         {1, 5},
+         {1, 4, 2, 6},
+         true, {{"gap", 1}}
     };
     route.tree->vertices[0].options.push_back({
-        buffer,
-        {"r", 1, 1},
-        true
+        buffer, {"r", 1, 1},
+         true
     });
   }
-  b::Site_reservations    sites(b::build_legal_sites(
+  b::Site_reservations sites(b::build_legal_sites(
       {
           {"r", {0, 4, 20, 6}, 1}
   },
       {}));
   b::Tree_search_settings settings;
-  settings.dbu_per_um  = 1;
+  settings.dbu_per_um = 1;
   settings.max_seconds = 10;
-  auto found           = b::search_tree(lib, c, *route.tree, sites, "net", settings);
+  auto found = b::search_tree(lib, c, *route.tree, sites, "net", settings);
   EXPECT_EQ(found.status, b::Tree_search_status::complete);
   EXPECT_EQ(found.evaluated, 3);
   ASSERT_TRUE(found.best);
@@ -450,7 +437,7 @@ TEST(BufferGeometry, CoincidentTerminalsNeedNoRelaxationsAndStillValidatePhysica
   ASSERT_TRUE(graph);
   b::Route_limits limits;
   limits.max_relaxations = 0;
-  auto route             = b::shortest_path_tree(*graph, 1, {0, 0, 0, 0}, limits);
+  auto route = b::shortest_path_tree(*graph, 1, {0, 0, 0, 0}, limits);
   ASSERT_TRUE(route.tree);
   EXPECT_EQ(route.tree->vertices.size(), 1);
   EXPECT_EQ(route.relaxations, 0);
@@ -458,8 +445,8 @@ TEST(BufferGeometry, CoincidentTerminalsNeedNoRelaxationsAndStillValidatePhysica
   // This lattice fits in exact integer doubles, but the physical conversion
   // merges two distinct adjacent points at this scale; do not accept it.
   b::Visibility_graph close;
-  const int64_t       x = (int64_t{1} << 53) - 1;
-  close.vertices        = {
+  const int64_t x = (int64_t{1} << 53) - 1;
+  close.vertices = {
       {    x, 0},
       {x + 1, 0}
   };

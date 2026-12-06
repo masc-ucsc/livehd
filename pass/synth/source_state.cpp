@@ -5,8 +5,8 @@
 #include <array>
 #include <format>
 
-#include "attrs.hpp"
 #include "absl/container/flat_hash_set.h"
+#include "attrs.hpp"
 #include "node_util.hpp"
 #include "region_blast.hpp"
 
@@ -18,11 +18,11 @@ Source_signal snapshot(hhds::Pin_class pin) {
   if (pin.is_invalid()) {
     return out;
   }
-  out.present  = true;
-  out.node     = pin.get_master_node().get_debug_nid();
-  out.port     = pin.get_port_id();
+  out.present = true;
+  out.node = pin.get_master_node().get_debug_nid();
+  out.port = pin.get_port_id();
   out.constant = pin.is_const();
-  out.bits     = static_cast<uint32_t>(std::max(1, gu::bits_of(pin)));
+  out.bits = static_cast<uint32_t>(std::max(1, gu::bits_of(pin)));
   if (out.constant) {
     out.value = gu::const_of(pin);
   }
@@ -30,8 +30,7 @@ Source_signal snapshot(hhds::Pin_class pin) {
 }
 }  // namespace
 
-bool mark_preroute_cones(std::span<const hhds::Pin_class> roots, std::span<const hhds::Pin_class> cuts,
-                        const std::function<bool()>& admit) {
+bool mark_preroute_cones(std::span<const hhds::Pin_class> roots, std::span<const hhds::Pin_class> cuts, const std::function<bool()>& admit) {
   absl::flat_hash_set<hhds::Pin_class> boundaries(cuts.begin(), cuts.end());
   absl::flat_hash_set<hhds::Pin_class> seen;
   std::vector<hhds::Pin_class> pending(roots.begin(), roots.end());
@@ -63,8 +62,8 @@ Source_state_table inspect_source_state(const partition::Region_body& rb, const 
   }
   Source_state_table table;
   table.source_graph = rb.src ? std::string{rb.src->get_name()} : rb.module_name;
-  table.scope        = scope;
-  absl::flat_hash_set<hhds::Pin_class>           boundaries;
+  table.scope = scope;
+  absl::flat_hash_set<hhds::Pin_class> boundaries;
   absl::flat_hash_map<hhds::Node_class, int32_t> gate_latches;
   for (const auto& p : rb.inputs) {
     boundaries.insert(p.src_driver);
@@ -72,18 +71,12 @@ Source_state_table inspect_source_state(const partition::Region_body& rb, const 
   for (size_t i = 0; i < clocks.gates.size(); ++i) {
     gate_latches.emplace(clocks.gates[i].latch, static_cast<int32_t>(i));
     const auto& gate = clocks.gates[i];
-    table.clocks.push_back({snapshot(gate.gclk),
-                            snapshot(gate.clk_src),
-                            snapshot(gate.en_drv),
-                            gate.latch.get_debug_nid(),
-                            gate.parent,
-                            gate.name,
-                            node_span(rb, gate.latch)});
+    table.clocks.push_back(
+        {snapshot(gate.gclk), snapshot(gate.clk_src), snapshot(gate.en_drv), gate.latch.get_debug_nid(), gate.parent, gate.name, node_span(rb, gate.latch)});
   }
   for (const auto& n : rb.nodes) {
     const auto op = gu::type_op_of(n);
-    if (op != Ntype_op::Flop && op != Ntype_op::Latch && op != Ntype_op::Memory && op != Ntype_op::Clock_cell
-        && op != Ntype_op::Sub) {
+    if (op != Ntype_op::Flop && op != Ntype_op::Latch && op != Ntype_op::Memory && op != Ntype_op::Clock_cell && op != Ntype_op::Sub) {
       continue;
     }
     Source_state s;
@@ -97,40 +90,40 @@ Source_state_table inspect_source_state(const partition::Region_body& rb, const 
       s.role = n.get_subnode_graph() ? State_role::hierarchy : State_role::opaque;
     } else {
       const auto q = n.get_driver_pin(0);
-      s.q          = snapshot(q);
-      s.name       = q.is_invalid() ? std::string{} : gu::wire_name(q);
+      s.q = snapshot(q);
+      s.name = q.is_invalid() ? std::string{} : gu::wire_name(q);
       if (s.name.empty()) {
         s.name = std::format("{}__state{}", rb.module_name, s.node);
       }
-      s.bits          = q.is_invalid() ? 0 : static_cast<uint32_t>(std::max(1, gu::bits_of(q)));
-      s.width_known   = !q.is_invalid() && gu::bits_of(q) > 0;
-      s.stages        = op == Ntype_op::Flop ? static_cast<uint32_t>(pipeline_depth(n)) : 1;
-      s.data          = snapshot(gu::get_driver_of_sink_name(n, "din"));
-      s.enable        = snapshot(gu::get_driver_of_sink_name(n, "enable"));
-      s.reset         = snapshot(gu::get_driver_of_sink_name(n, "reset_pin"));
-      s.initial       = snapshot(gu::get_driver_of_sink_name(n, "initial"));
-      auto clock      = gu::get_driver_of_sink_name(n, op == Ntype_op::Flop ? "clock_pin" : "enable");
-      s.clock         = snapshot(clock);
+      s.bits = q.is_invalid() ? 0 : static_cast<uint32_t>(std::max(1, gu::bits_of(q)));
+      s.width_known = !q.is_invalid() && gu::bits_of(q) > 0;
+      s.stages = op == Ntype_op::Flop ? static_cast<uint32_t>(pipeline_depth(n)) : 1;
+      s.data = snapshot(gu::get_driver_of_sink_name(n, "din"));
+      s.enable = snapshot(gu::get_driver_of_sink_name(n, "enable"));
+      s.reset = snapshot(gu::get_driver_of_sink_name(n, "reset_pin"));
+      s.initial = snapshot(gu::get_driver_of_sink_name(n, "initial"));
+      auto clock = gu::get_driver_of_sink_name(n, op == Ntype_op::Flop ? "clock_pin" : "enable");
+      s.clock = snapshot(clock);
       const auto root = clock_root(clock, boundaries);
-      s.clock_root    = snapshot(root);
+      s.clock_root = snapshot(root);
       if (auto gate = clocks.by_output.find(root); gate != clocks.by_output.end()) {
         s.icg = gate->second;
       }
-      auto edge           = gu::get_driver_of_sink_name(n, "posclk");
-      s.clock_edge_known  = edge.is_invalid() || (edge.is_const() && !gu::const_of(edge).has_unknowns());
-      s.neg_clock         = edge.is_const() && gu::const_of(edge).is_known_false();
+      auto edge = gu::get_driver_of_sink_name(n, "posclk");
+      s.clock_edge_known = edge.is_invalid() || (edge.is_const() && !gu::const_of(edge).has_unknowns());
+      s.neg_clock = edge.is_const() && gu::const_of(edge).is_known_false();
       auto negative_reset = gu::get_driver_of_sink_name(n, "negreset");
-      s.neg_reset         = negative_reset.is_const() && gu::const_of(negative_reset).bit_test(0);
-      auto async          = gu::get_driver_of_sink_name(n, "async");
-      s.async_reset       = s.reset.present && async.is_const() && !gu::const_of(async).is_known_false();
-      s.power_on          = s.initial.present && !s.reset.present;
+      s.neg_reset = negative_reset.is_const() && gu::const_of(negative_reset).bit_test(0);
+      auto async = gu::get_driver_of_sink_name(n, "async");
+      s.async_reset = s.reset.present && async.is_const() && !gu::const_of(async).is_known_false();
+      s.power_on = s.initial.present && !s.reset.present;
       if (scope == State_scope::memory) {
         s.role = State_role::memory;
       } else if (scope == State_scope::opaque) {
         s.role = State_role::opaque;
       } else if (auto gate = gate_latches.find(n); gate != gate_latches.end()) {
         s.role = State_role::icg;
-        s.icg  = gate->second;
+        s.icg = gate->second;
       } else {
         s.role = op == Ntype_op::Flop ? State_role::register_candidate : State_role::transparent_latch;
       }
@@ -152,9 +145,7 @@ bool validate_state_target(const Source_state_table& table, State_target target,
     if (s.role == State_role::transparent_latch) {
       diag::err(pass, "domino-source-latch", "unsupported")
           .at(s.span)
-          .msg("DOMINO target cannot convert source latch '{}' in '{}'; only recognized ICG latches are supported",
-               s.name,
-               table.source_graph)
+          .msg("DOMINO target cannot convert source latch '{}' in '{}'; only recognized ICG latches are supported", s.name, table.source_graph)
           .emit();
       valid = false;
     } else if (s.role == State_role::register_candidate && (!s.clock_edge_known || s.neg_clock)) {
@@ -173,8 +164,8 @@ bool validate_source_design(std::span<const std::shared_ptr<hhds::Graph>> roots,
     return true;
   }
   std::vector<std::shared_ptr<hhds::Graph>> pending(roots.begin(), roots.end());
-  absl::flat_hash_set<const hhds::Graph*>   visited;
-  bool                                      valid = true;
+  absl::flat_hash_set<const hhds::Graph*> visited;
+  bool valid = true;
   while (!pending.empty()) {
     auto graph = std::move(pending.back());
     pending.pop_back();
@@ -191,14 +182,14 @@ bool validate_source_design(std::span<const std::shared_ptr<hhds::Graph>> roots,
       }
     }
     partition::Region_body rb;
-    rb.src         = graph.get();
+    rb.src = graph.get();
     rb.module_name = graph->get_name();
-    rb.nodes       = nodes;
+    rb.nodes = nodes;
     for (auto pin : graph->get_input_node().out_pins()) {
       rb.inputs.push_back({{}, pin, gu::bits_of(pin), !gu::is_unsign(pin)});
     }
     const auto table = inspect_source_state(rb, analyze_clock_gates(rb));
-    valid            = validate_state_target(table, target, pass) && valid;
+    valid = validate_state_target(table, target, pass) && valid;
   }
   return valid;
 }
@@ -210,19 +201,18 @@ bool bind_source_state(Source_state_table& table, const Region_blast& blast) {
       return false;
     }
   }
-  std::vector<State_bit>                           bits;
-  std::vector<uint64_t>                            counts(table.sources.size());
+  std::vector<State_bit> bits;
+  std::vector<uint64_t> counts(table.sources.size());
   absl::flat_hash_set<std::pair<size_t, uint32_t>> stages;
-  std::vector<bool>                                seen(blast.lnet.latches().size());
+  std::vector<bool> seen(blast.lnet.latches().size());
   for (const auto& f : blast.flops) {
     auto found = source_index.find(f.node.get_debug_nid());
-    if (found == source_index.end() || f.bits <= 0 || f.latch.size() != static_cast<size_t>(f.bits)
-        || f.qbits.size() != f.latch.size()) {
+    if (found == source_index.end() || f.bits <= 0 || f.latch.size() != static_cast<size_t>(f.bits) || f.qbits.size() != f.latch.size()) {
       return false;
     }
-    const auto  i      = found->second;
+    const auto i = found->second;
     const auto& source = table.sources[i];
-    const auto  stage  = f.stage;
+    const auto stage = f.stage;
     if (source.bits != static_cast<uint32_t>(f.bits) || stage >= source.stages || !stages.emplace(i, stage).second) {
       return false;
     }
@@ -235,19 +225,14 @@ bool bind_source_state(Source_state_table& table, const Region_blast& blast) {
       if (latch.q != f.qbits[bit] || latch.d >= blast.lnet.size()) {
         return false;
       }
-      seen[k]   = true;
+      seen[k] = true;
       auto name = stage + 1 < source.stages ? std::format("___pipe{}_{}", stage, source.name) : source.name;
       if (source.bits > 1) {
         name += std::format("[{}]", bit);
       }
       bits.push_back({
-          static_cast<uint32_t>(i),
-          stage,
-          bit,
-          k,
-          std::move(name),
-          {latch.q,        false},
-          {latch.d, f.d_inverted}
+          static_cast<uint32_t>(i), stage, bit, k, std::move(name), {latch.q,        false},
+               {latch.d, f.d_inverted}
       });
       ++counts[i];
     }
@@ -269,8 +254,7 @@ bool bind_source_state(Source_state_table& table, const Region_blast& blast) {
 
 bool validate_state_controls(const Source_state_table& table, const Lnet& net) {
   for (const auto& signal : table.control_signals) {
-    if (signal.output >= net.outputs().size() || (!signal.roles && !signal.preroute_excluded)
-        || (signal.roles & ~(attrs::signal_clock | attrs::signal_reset))
+    if (signal.output >= net.outputs().size() || (!signal.roles && !signal.preroute_excluded) || (signal.roles & ~(attrs::signal_clock | attrs::signal_reset))
         || ((signal.preroute_root || signal.preroute_cut) && !signal.preroute_excluded)) {
       return false;
     }
@@ -285,19 +269,17 @@ bool validate_state_controls(const Source_state_table& table, const Lnet& net) {
       return false;
     }
     seen[control.source][kind] = true;
-    const auto& source         = table.sources[control.source];
-    const auto& signal         = control.kind == State_control_kind::clock         ? source.clock
-                                 : control.kind == State_control_kind::async_reset ? source.reset
-                                                                                   : source.initial;
+    const auto& source = table.sources[control.source];
+    const auto& signal = control.kind == State_control_kind::clock         ? source.clock
+                         : control.kind == State_control_kind::async_reset ? source.reset
+                                                                           : source.initial;
     if (source.role != State_role::register_candidate || !signal.present || signal.constant
         || (control.kind == State_control_kind::async_reset && !source.async_reset)
         || (control.kind == State_control_kind::initial_value && !source.async_reset && !source.power_on)
         || control.outputs.size() != (control.kind == State_control_kind::initial_value ? source.bits : signal.bits)) {
       return false;
     }
-    if (control.outputs.empty() || std::any_of(control.outputs.begin(), control.outputs.end(), [&](uint32_t index) {
-          return index >= net.outputs().size();
-        })) {
+    if (control.outputs.empty() || std::any_of(control.outputs.begin(), control.outputs.end(), [&](uint32_t index) { return index >= net.outputs().size(); })) {
       return false;
     }
   }

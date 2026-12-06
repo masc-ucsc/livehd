@@ -100,48 +100,48 @@ lefiNonDefault::lefiNonDefault()
 
 void lefiNonDefault::Init() {
   nameSize_ = 16;
-  name_     = (char*)lefMalloc(16);
+  name_ = (char*)lefMalloc(16);
 
-  layersAllocated_  = 2;
-  numLayers_        = 0;
-  layerName_        = (char**)lefMalloc(sizeof(char*) * 2);
-  width_            = (double*)lefMalloc(sizeof(double) * 2);
-  diagWidth_        = (double*)lefMalloc(sizeof(double) * 2);
-  spacing_          = (double*)lefMalloc(sizeof(double) * 2);
-  wireExtension_    = (double*)lefMalloc(sizeof(double) * 2);
-  resistance_       = (double*)lefMalloc(sizeof(double) * 2);
-  capacitance_      = (double*)lefMalloc(sizeof(double) * 2);
-  edgeCap_          = (double*)lefMalloc(sizeof(double) * 2);
-  hasWidth_         = (char*)lefMalloc(sizeof(char) * 2);
-  hasDiagWidth_     = (char*)lefMalloc(sizeof(char) * 2);
-  hasSpacing_       = (char*)lefMalloc(sizeof(char) * 2);
+  layersAllocated_ = 2;
+  numLayers_ = 0;
+  layerName_ = (char**)lefMalloc(sizeof(char*) * 2);
+  width_ = (double*)lefMalloc(sizeof(double) * 2);
+  diagWidth_ = (double*)lefMalloc(sizeof(double) * 2);
+  spacing_ = (double*)lefMalloc(sizeof(double) * 2);
+  wireExtension_ = (double*)lefMalloc(sizeof(double) * 2);
+  resistance_ = (double*)lefMalloc(sizeof(double) * 2);
+  capacitance_ = (double*)lefMalloc(sizeof(double) * 2);
+  edgeCap_ = (double*)lefMalloc(sizeof(double) * 2);
+  hasWidth_ = (char*)lefMalloc(sizeof(char) * 2);
+  hasDiagWidth_ = (char*)lefMalloc(sizeof(char) * 2);
+  hasSpacing_ = (char*)lefMalloc(sizeof(char) * 2);
   hasWireExtension_ = (char*)lefMalloc(sizeof(char) * 2);
-  hasResistance_    = (char*)lefMalloc(sizeof(char) * 2);
-  hasCapacitance_   = (char*)lefMalloc(sizeof(char) * 2);
-  hasEdgeCap_       = (char*)lefMalloc(sizeof(char) * 2);
+  hasResistance_ = (char*)lefMalloc(sizeof(char) * 2);
+  hasCapacitance_ = (char*)lefMalloc(sizeof(char) * 2);
+  hasEdgeCap_ = (char*)lefMalloc(sizeof(char) * 2);
 
   allocatedVias_ = 2;
-  numVias_       = 0;
-  viaRules_      = (lefiVia**)lefMalloc(sizeof(lefiVia*) * 2);
+  numVias_ = 0;
+  viaRules_ = (lefiVia**)lefMalloc(sizeof(lefiVia*) * 2);
 
   allocatedSpacing_ = 2;
-  numSpacing_       = 0;
-  spacingRules_     = (lefiSpacing**)lefMalloc(sizeof(lefiSpacing*) * 2);
+  numSpacing_ = 0;
+  spacingRules_ = (lefiSpacing**)lefMalloc(sizeof(lefiSpacing*) * 2);
 
-  numProps_       = 0;
+  numProps_ = 0;
   propsAllocated_ = 1;
-  names_          = (char**)lefMalloc(sizeof(char*));
-  values_         = (char**)lefMalloc(sizeof(char*));
-  dvalues_        = (double*)lefMalloc(sizeof(double));
-  types_          = (char*)lefMalloc(sizeof(char));
+  names_ = (char**)lefMalloc(sizeof(char*));
+  values_ = (char**)lefMalloc(sizeof(char*));
+  dvalues_ = (double*)lefMalloc(sizeof(double));
+  types_ = (char*)lefMalloc(sizeof(char));
 
-  hardSpacing_          = 0;
-  numUseVias_           = 0;  // Won't be allocated until they are used
-  allocatedUseVias_     = 0;
-  numUseViaRules_       = 0;
+  hardSpacing_ = 0;
+  numUseVias_ = 0;  // Won't be allocated until they are used
+  allocatedUseVias_ = 0;
+  numUseViaRules_ = 0;
   allocatedUseViaRules_ = 0;
-  numMinCuts_           = 0;
-  allocatedMinCuts_     = 0;
+  numMinCuts_ = 0;
+  allocatedMinCuts_ = 0;
 }
 
 void lefiNonDefault::Destroy() {
@@ -182,17 +182,17 @@ void lefiNonDefault::Destroy() {
     lefFree((char*)(cutLayerName_));
     lefFree((char*)(numCuts_));
   }
-  allocatedUseVias_     = 0;
+  allocatedUseVias_ = 0;
   allocatedUseViaRules_ = 0;
-  allocatedMinCuts_     = 0;
+  allocatedMinCuts_ = 0;
 }
 
 lefiNonDefault::~lefiNonDefault() { Destroy(); }
 
 void lefiNonDefault::clear() {
-  int          i;
+  int i;
   lefiSpacing* sr;
-  lefiVia*     vr;
+  lefiVia* vr;
 
   for (i = 0; i < numProps_; i++) {
     lefFree(names_[i]);
@@ -237,7 +237,7 @@ void lefiNonDefault::clear() {
 
 void lefiNonDefault::addViaRule(lefiVia* v) {
   if (numVias_ == allocatedVias_) {
-    int       i;
+    int i;
     lefiVia** nv;
 
     if (allocatedVias_ == 0) {
@@ -257,7 +257,7 @@ void lefiNonDefault::addViaRule(lefiVia* v) {
 
 void lefiNonDefault::addSpacingRule(lefiSpacing* s) {
   if (numSpacing_ == allocatedSpacing_) {
-    int           i;
+    int i;
     lefiSpacing** ns;
 
     if (allocatedSpacing_ == 0) {
@@ -302,7 +302,7 @@ void lefiNonDefault::setName(const char* name) {
 
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
@@ -311,8 +311,8 @@ void lefiNonDefault::setName(const char* name) {
 void lefiNonDefault::addLayer(const char* name) {
   int len = strlen(name) + 1;
   if (numLayers_ == layersAllocated_) {
-    int     i;
-    char**  newl;
+    int i;
+    char** newl;
     double* neww;
     double* newd;
     double* news;
@@ -320,49 +320,49 @@ void lefiNonDefault::addLayer(const char* name) {
     double* newc;
     double* newr;
     double* newec;
-    char*   newhw;
-    char*   newhd;
-    char*   newhs;
-    char*   newhe;
-    char*   newhc;
-    char*   newhr;
-    char*   newhec;
+    char* newhw;
+    char* newhd;
+    char* newhs;
+    char* newhe;
+    char* newhc;
+    char* newhr;
+    char* newhec;
 
     if (layersAllocated_ == 0) {
       layersAllocated_ = 2;
     } else {
       layersAllocated_ *= 2;
     }
-    newl   = (char**)lefMalloc(sizeof(char*) * layersAllocated_);
-    newe   = (double*)lefMalloc(sizeof(double) * layersAllocated_);
-    neww   = (double*)lefMalloc(sizeof(double) * layersAllocated_);
-    newd   = (double*)lefMalloc(sizeof(double) * layersAllocated_);
-    news   = (double*)lefMalloc(sizeof(double) * layersAllocated_);
-    newc   = (double*)lefMalloc(sizeof(double) * layersAllocated_);
-    newr   = (double*)lefMalloc(sizeof(double) * layersAllocated_);
-    newec  = (double*)lefMalloc(sizeof(double) * layersAllocated_);
-    newhe  = (char*)lefMalloc(sizeof(char) * layersAllocated_);
-    newhw  = (char*)lefMalloc(sizeof(char) * layersAllocated_);
-    newhd  = (char*)lefMalloc(sizeof(char) * layersAllocated_);
-    newhs  = (char*)lefMalloc(sizeof(char) * layersAllocated_);
-    newhc  = (char*)lefMalloc(sizeof(char) * layersAllocated_);
-    newhr  = (char*)lefMalloc(sizeof(char) * layersAllocated_);
+    newl = (char**)lefMalloc(sizeof(char*) * layersAllocated_);
+    newe = (double*)lefMalloc(sizeof(double) * layersAllocated_);
+    neww = (double*)lefMalloc(sizeof(double) * layersAllocated_);
+    newd = (double*)lefMalloc(sizeof(double) * layersAllocated_);
+    news = (double*)lefMalloc(sizeof(double) * layersAllocated_);
+    newc = (double*)lefMalloc(sizeof(double) * layersAllocated_);
+    newr = (double*)lefMalloc(sizeof(double) * layersAllocated_);
+    newec = (double*)lefMalloc(sizeof(double) * layersAllocated_);
+    newhe = (char*)lefMalloc(sizeof(char) * layersAllocated_);
+    newhw = (char*)lefMalloc(sizeof(char) * layersAllocated_);
+    newhd = (char*)lefMalloc(sizeof(char) * layersAllocated_);
+    newhs = (char*)lefMalloc(sizeof(char) * layersAllocated_);
+    newhc = (char*)lefMalloc(sizeof(char) * layersAllocated_);
+    newhr = (char*)lefMalloc(sizeof(char) * layersAllocated_);
     newhec = (char*)lefMalloc(sizeof(char) * layersAllocated_);
     for (i = 0; i < numLayers_; i++) {
-      newl[i]   = layerName_[i];
-      neww[i]   = width_[i];
-      newd[i]   = diagWidth_[i];
-      news[i]   = spacing_[i];
-      newe[i]   = wireExtension_[i];
-      newc[i]   = capacitance_[i];
-      newr[i]   = resistance_[i];
-      newec[i]  = edgeCap_[i];
-      newhe[i]  = hasWireExtension_[i];
-      newhw[i]  = hasWidth_[i];
-      newhd[i]  = hasDiagWidth_[i];
-      newhs[i]  = hasSpacing_[i];
-      newhc[i]  = hasCapacitance_[i];
-      newhr[i]  = hasResistance_[i];
+      newl[i] = layerName_[i];
+      neww[i] = width_[i];
+      newd[i] = diagWidth_[i];
+      news[i] = spacing_[i];
+      newe[i] = wireExtension_[i];
+      newc[i] = capacitance_[i];
+      newr[i] = resistance_[i];
+      newec[i] = edgeCap_[i];
+      newhe[i] = hasWireExtension_[i];
+      newhw[i] = hasWidth_[i];
+      newhd[i] = hasDiagWidth_[i];
+      newhs[i] = hasSpacing_[i];
+      newhc[i] = hasCapacitance_[i];
+      newhr[i] = hasResistance_[i];
       newhec[i] = hasEdgeCap_[i];
     }
     lefFree((char*)(layerName_));
@@ -380,73 +380,73 @@ void lefiNonDefault::addLayer(const char* name) {
     lefFree((char*)(hasCapacitance_));
     lefFree((char*)(hasResistance_));
     lefFree((char*)(hasEdgeCap_));
-    layerName_        = newl;
-    width_            = neww;
-    diagWidth_        = newd;
-    spacing_          = news;
-    wireExtension_    = newe;
-    capacitance_      = newc;
-    resistance_       = newr;
-    edgeCap_          = newec;
-    hasWidth_         = newhw;
-    hasDiagWidth_     = newhd;
-    hasSpacing_       = newhs;
+    layerName_ = newl;
+    width_ = neww;
+    diagWidth_ = newd;
+    spacing_ = news;
+    wireExtension_ = newe;
+    capacitance_ = newc;
+    resistance_ = newr;
+    edgeCap_ = newec;
+    hasWidth_ = newhw;
+    hasDiagWidth_ = newhd;
+    hasSpacing_ = newhs;
     hasWireExtension_ = newhe;
-    hasCapacitance_   = newhc;
-    hasResistance_    = newhr;
-    hasEdgeCap_       = newhec;
+    hasCapacitance_ = newhc;
+    hasResistance_ = newhr;
+    hasEdgeCap_ = newhec;
   }
   layerName_[numLayers_] = (char*)lefMalloc(len);
   strcpy(layerName_[numLayers_], CASE(name));
-  width_[numLayers_]            = 0.0;
-  diagWidth_[numLayers_]        = 0.0;
-  spacing_[numLayers_]          = 0.0;
-  wireExtension_[numLayers_]    = 0.0;
-  capacitance_[numLayers_]      = 0.0;
-  resistance_[numLayers_]       = 0.0;
-  edgeCap_[numLayers_]          = 0.0;
-  hasWidth_[numLayers_]         = '\0';
-  hasDiagWidth_[numLayers_]     = '\0';
-  hasSpacing_[numLayers_]       = '\0';
+  width_[numLayers_] = 0.0;
+  diagWidth_[numLayers_] = 0.0;
+  spacing_[numLayers_] = 0.0;
+  wireExtension_[numLayers_] = 0.0;
+  capacitance_[numLayers_] = 0.0;
+  resistance_[numLayers_] = 0.0;
+  edgeCap_[numLayers_] = 0.0;
+  hasWidth_[numLayers_] = '\0';
+  hasDiagWidth_[numLayers_] = '\0';
+  hasSpacing_[numLayers_] = '\0';
   hasWireExtension_[numLayers_] = '\0';
-  hasCapacitance_[numLayers_]   = '\0';
-  hasResistance_[numLayers_]    = '\0';
-  hasEdgeCap_[numLayers_]       = '\0';
+  hasCapacitance_[numLayers_] = '\0';
+  hasResistance_[numLayers_] = '\0';
+  hasEdgeCap_[numLayers_] = '\0';
   numLayers_ += 1;
 }
 
 void lefiNonDefault::addWidth(double num) {
-  width_[numLayers_ - 1]    = num;
+  width_[numLayers_ - 1] = num;
   hasWidth_[numLayers_ - 1] = 1;
 }
 
 void lefiNonDefault::addDiagWidth(double num) {
-  diagWidth_[numLayers_ - 1]    = num;
+  diagWidth_[numLayers_ - 1] = num;
   hasDiagWidth_[numLayers_ - 1] = 1;
 }
 
 void lefiNonDefault::addSpacing(double num) {
-  spacing_[numLayers_ - 1]    = num;
+  spacing_[numLayers_ - 1] = num;
   hasSpacing_[numLayers_ - 1] = 1;
 }
 
 void lefiNonDefault::addWireExtension(double num) {
-  wireExtension_[numLayers_ - 1]    = num;
+  wireExtension_[numLayers_ - 1] = num;
   hasWireExtension_[numLayers_ - 1] = 1;
 }
 
 void lefiNonDefault::addCapacitance(double num) {
-  capacitance_[numLayers_ - 1]    = num;
+  capacitance_[numLayers_ - 1] = num;
   hasCapacitance_[numLayers_ - 1] = 1;
 }
 
 void lefiNonDefault::addResistance(double num) {
-  resistance_[numLayers_ - 1]    = num;
+  resistance_[numLayers_ - 1] = num;
   hasResistance_[numLayers_ - 1] = 1;
 }
 
 void lefiNonDefault::addEdgeCap(double num) {
-  edgeCap_[numLayers_ - 1]    = num;
+  edgeCap_[numLayers_ - 1] = num;
   hasEdgeCap_[numLayers_ - 1] = 1;
 }
 
@@ -454,7 +454,7 @@ void lefiNonDefault::setHardspacing() { hardSpacing_ = 1; }
 
 void lefiNonDefault::addUseVia(const char* name) {
   if (numUseVias_ == allocatedUseVias_) {
-    int    i;
+    int i;
     char** vn;
 
     if (allocatedUseVias_ == 0) {
@@ -478,7 +478,7 @@ void lefiNonDefault::addUseVia(const char* name) {
 
 void lefiNonDefault::addUseViaRule(const char* name) {
   if (numUseViaRules_ == allocatedUseViaRules_) {
-    int    i;
+    int i;
     char** vn;
 
     if (allocatedUseViaRules_ == 0) {
@@ -502,9 +502,9 @@ void lefiNonDefault::addUseViaRule(const char* name) {
 
 void lefiNonDefault::addMinCuts(const char* name, int numCuts) {
   if (numMinCuts_ == allocatedMinCuts_) {
-    int    i;
+    int i;
     char** cn;
-    int*   nc;
+    int* nc;
 
     if (allocatedMinCuts_ == 0) {
       allocatedMinCuts_ = 2;
@@ -522,7 +522,7 @@ void lefiNonDefault::addMinCuts(const char* name, int numCuts) {
       lefFree((char*)(numCuts_));
     }
     cutLayerName_ = cn;
-    numCuts_      = nc;
+    numCuts_ = nc;
   }
   cutLayerName_[numMinCuts_] = (char*)lefMalloc(strlen(name) + 1);
   strcpy(cutLayerName_[numMinCuts_], CASE(name));
@@ -550,10 +550,7 @@ int lefiNonDefault::numLayers() const { return numLayers_; }
 const char* lefiNonDefault::layerName(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0;
   }
@@ -563,10 +560,7 @@ const char* lefiNonDefault::layerName(int index) const {
 int lefiNonDefault::hasLayerWidth(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0;
   }
@@ -576,10 +570,7 @@ int lefiNonDefault::hasLayerWidth(int index) const {
 double lefiNonDefault::layerWidth(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0.0;
   }
@@ -589,10 +580,7 @@ double lefiNonDefault::layerWidth(int index) const {
 int lefiNonDefault::hasLayerDiagWidth(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0;
   }
@@ -602,10 +590,7 @@ int lefiNonDefault::hasLayerDiagWidth(int index) const {
 double lefiNonDefault::layerDiagWidth(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0.0;
   }
@@ -615,10 +600,7 @@ double lefiNonDefault::layerDiagWidth(int index) const {
 int lefiNonDefault::hasLayerWireExtension(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0;
   }
@@ -628,10 +610,7 @@ int lefiNonDefault::hasLayerWireExtension(int index) const {
 int lefiNonDefault::hasLayerSpacing(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0;
   }
@@ -641,10 +620,7 @@ int lefiNonDefault::hasLayerSpacing(int index) const {
 double lefiNonDefault::layerWireExtension(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0.0;
   }
@@ -654,10 +630,7 @@ double lefiNonDefault::layerWireExtension(int index) const {
 double lefiNonDefault::layerSpacing(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0.0;
   }
@@ -667,10 +640,7 @@ double lefiNonDefault::layerSpacing(int index) const {
 int lefiNonDefault::hasLayerResistance(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0;
   }
@@ -680,10 +650,7 @@ int lefiNonDefault::hasLayerResistance(int index) const {
 double lefiNonDefault::layerResistance(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0.0;
   }
@@ -693,10 +660,7 @@ double lefiNonDefault::layerResistance(int index) const {
 int lefiNonDefault::hasLayerCapacitance(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0;
   }
@@ -706,10 +670,7 @@ int lefiNonDefault::hasLayerCapacitance(int index) const {
 double lefiNonDefault::layerCapacitance(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0.0;
   }
@@ -719,10 +680,7 @@ double lefiNonDefault::layerCapacitance(int index) const {
 int lefiNonDefault::hasLayerEdgeCap(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0;
   }
@@ -732,10 +690,7 @@ int lefiNonDefault::hasLayerEdgeCap(int index) const {
 double lefiNonDefault::layerEdgeCap(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1402): The index number %d given for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1402, msg);
     return 0.0;
   }
@@ -747,10 +702,7 @@ int lefiNonDefault::numVias() const { return numVias_; }
 lefiVia* lefiNonDefault::viaRule(int index) const {
   char msg[160];
   if (index < 0 || index >= numVias_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1403): The index number %d given for the NONDEFAULT VIA is invalid.\nValid index is from 0 to %d",
-            index,
-            numVias_);
+    sprintf(msg, "ERROR (LEFPARS-1403): The index number %d given for the NONDEFAULT VIA is invalid.\nValid index is from 0 to %d", index, numVias_);
     lefiError(0, 1403, msg);
     return 0;
   }
@@ -762,10 +714,7 @@ int lefiNonDefault::numSpacingRules() const { return numSpacing_; }
 lefiSpacing* lefiNonDefault::spacingRule(int index) const {
   char msg[160];
   if (index < 0 || index >= numSpacing_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1404): The index number %d given for the NONDEFAULT SPACING is invalid.\nValid index is from 0 to %d",
-            index,
-            numSpacing_);
+    sprintf(msg, "ERROR (LEFPARS-1404): The index number %d given for the NONDEFAULT SPACING is invalid.\nValid index is from 0 to %d", index, numSpacing_);
     lefiError(0, 1404, msg);
     return 0;
   }
@@ -781,10 +730,7 @@ int lefiNonDefault::numUseVia() const { return numUseVias_; }
 const char* lefiNonDefault::viaName(int index) const {
   char msg[160];
   if (index < 0 || index >= numUseVias_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1405): The index number %d given for the NONDEFAULT USE VIA is invalid.\nValid index is from 0 to %d",
-            index,
-            numUseVias_);
+    sprintf(msg, "ERROR (LEFPARS-1405): The index number %d given for the NONDEFAULT USE VIA is invalid.\nValid index is from 0 to %d", index, numUseVias_);
     lefiError(0, 1405, msg);
     return 0;
   }
@@ -796,11 +742,8 @@ int lefiNonDefault::numUseViaRule() const { return numUseViaRules_; }
 const char* lefiNonDefault::viaRuleName(int index) const {
   char msg[160];
   if (index < 0 || index >= numUseViaRules_) {
-    sprintf(
-        msg,
-        "ERROR (LEFPARS-1406): The index number %d given for the NONDEFAULT USE VIARULE is invalid.\nValid index is from 0 to %d",
-        index,
-        numUseViaRules_);
+    sprintf(msg, "ERROR (LEFPARS-1406): The index number %d given for the NONDEFAULT USE VIARULE is invalid.\nValid index is from 0 to %d", index,
+            numUseViaRules_);
     lefiError(0, 1406, msg);
     return 0;
   }
@@ -812,10 +755,7 @@ int lefiNonDefault::numMinCuts() const { return numMinCuts_; }
 const char* lefiNonDefault::cutLayerName(int index) const {
   char msg[160];
   if (index < 0 || index >= numMinCuts_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1407): The index number %d given for the NONDEFAULT CUT is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinCuts_);
+    sprintf(msg, "ERROR (LEFPARS-1407): The index number %d given for the NONDEFAULT CUT is invalid.\nValid index is from 0 to %d", index, numMinCuts_);
     lefiError(0, 1407, msg);
     return 0;
   }
@@ -825,10 +765,7 @@ const char* lefiNonDefault::cutLayerName(int index) const {
 int lefiNonDefault::numCuts(int index) const {
   char msg[160];
   if (index < 0 || index >= numMinCuts_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1407): The index number %d given for the NONDEFAULT CUT is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinCuts_);
+    sprintf(msg, "ERROR (LEFPARS-1407): The index number %d given for the NONDEFAULT CUT is invalid.\nValid index is from 0 to %d", index, numMinCuts_);
     lefiError(0, 1407, msg);
     return 0;
   }
@@ -836,9 +773,9 @@ int lefiNonDefault::numCuts(int index) const {
 }
 
 void lefiNonDefault::print(FILE* f) {
-  int          i;
+  int i;
   lefiSpacing* s;
-  lefiVia*     v;
+  lefiVia* v;
 
   fprintf(f, "Nondefault rule %s\n", name());
   fprintf(f, "%d layers   %d vias   %d spacing rules\n", numLayers(), numVias(), numSpacingRules());
@@ -884,13 +821,13 @@ int lefiNonDefault::numProps() const { return numProps_; }
 void lefiNonDefault::addProp(const char* name, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numProps_;
-    char**  nn;
-    char**  nv;
+    int i;
+    int max;
+    int lim = numProps_;
+    char** nn;
+    char** nv;
     double* nD;
-    char*   nt;
+    char* nt;
 
     if (propsAllocated_ == 0) {
       max = propsAllocated_ = 2;
@@ -911,31 +848,31 @@ void lefiNonDefault::addProp(const char* name, const char* value, const char typ
     lefFree((char*)(values_));
     lefFree((char*)(dvalues_));
     lefFree((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nD;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(names_[numProps_], name);
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(values_[numProps_], value);
   dvalues_[numProps_] = 0;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
 void lefiNonDefault::addNumProp(const char* name, const double d, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numProps_;
-    char**  nn;
-    char**  nv;
+    int i;
+    int max;
+    int lim = numProps_;
+    char** nn;
+    char** nv;
     double* nD;
-    char*   nt;
+    char* nt;
 
     if (propsAllocated_ == 0) {
       max = propsAllocated_ = 2;
@@ -956,28 +893,25 @@ void lefiNonDefault::addNumProp(const char* name, const double d, const char* va
     lefFree((char*)(values_));
     lefFree((char*)(dvalues_));
     lefFree((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nD;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(names_[numProps_], name);
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(values_[numProps_], value);
   dvalues_[numProps_] = d;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
 const char* lefiNonDefault::propName(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     lefiError(0, 1408, msg);
     return 0;
   }
@@ -987,10 +921,7 @@ const char* lefiNonDefault::propName(int index) const {
 const char* lefiNonDefault::propValue(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     lefiError(0, 1408, msg);
     return 0;
   }
@@ -1000,10 +931,7 @@ const char* lefiNonDefault::propValue(int index) const {
 double lefiNonDefault::propNumber(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     lefiError(0, 1408, msg);
     return 0;
   }
@@ -1013,10 +941,7 @@ double lefiNonDefault::propNumber(int index) const {
 char lefiNonDefault::propType(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     lefiError(0, 1408, msg);
     return 0;
   }
@@ -1026,10 +951,7 @@ char lefiNonDefault::propType(int index) const {
 int lefiNonDefault::propIsNumber(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     lefiError(0, 1408, msg);
     return 0;
   }
@@ -1039,10 +961,7 @@ int lefiNonDefault::propIsNumber(int index) const {
 int lefiNonDefault::propIsString(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1408): The index number %d given for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     lefiError(0, 1408, msg);
     return 0;
   }

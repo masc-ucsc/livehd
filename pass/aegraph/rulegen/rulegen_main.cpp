@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // rulegen: the host tool behind tools/aegraph.bzl's aeg_rules().
 //
@@ -13,7 +13,8 @@
 //   aeg_fuzz_G_smoke.gen.cpp   LHS/RHS equality fuzz + "example fires"
 //   aeg_prove_G_smoke.gen.cpp  the bv proof tier
 // and RULES.generated.md for the whole set. Per --cost NAME=FILE it also writes cost_NAME.gen.cpp (the profile's
-// registration, parsed by the runtime on first use) and lints each `simplify` against every profile. The group order is the --group order.
+// registration, parsed by the runtime on first use) and lints each `simplify` against every profile. The group order is the --group
+// order.
 
 #include <cstdio>
 #include <cstdlib>
@@ -48,34 +49,37 @@ bool write_file(const std::filesystem::path& path, const std::string& text) {
 }
 
 int usage() {
-  std::fputs("usage: rulegen --out-dir DIR [--analyses FILE] --group NAME=FILE... [--cost NAME=FILE...] [--native FILE...] [--lint-only]\n", stderr);
+  std::fputs(
+      "usage: rulegen --out-dir DIR [--analyses FILE] --group NAME=FILE... [--cost NAME=FILE...] [--native FILE...] "
+      "[--lint-only]\n",
+      stderr);
   return 2;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string                                       out_dir, analyses_path;
+  std::string out_dir, analyses_path;
   std::vector<std::pair<std::string, std::string>> groups;
-  std::vector<std::string>                          natives;
+  std::vector<std::string> natives;
   std::vector<std::pair<std::string, std::string>> costs;
-  bool                                              lint_only = false;
+  bool lint_only = false;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
-    const auto        value = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string{}; };
+    const auto value = [&]() -> std::string { return i + 1 < argc ? argv[++i] : std::string{}; };
     if (a == "--out-dir") {
       out_dir = value();
     } else if (a == "--analyses") {
       analyses_path = value();
     } else if (a == "--group") {
-      const auto v  = value();
+      const auto v = value();
       const auto eq = v.find('=');
       if (eq == std::string::npos) {
         return usage();
       }
       groups.emplace_back(v.substr(0, eq), v.substr(eq + 1));
     } else if (a == "--cost") {
-      const auto v  = value();
+      const auto v = value();
       const auto eq = v.find('=');
       if (eq == std::string::npos) {
         return usage();
@@ -105,7 +109,7 @@ int main(int argc, char** argv) {
     analyses = rg::parse_analyses(text, analyses_path, diags);
   }
   std::vector<livehd::aegraph::cost::Profile> profiles;
-  std::vector<std::string>                    cost_texts;
+  std::vector<std::string> cost_texts;
   for (const auto& [name, path] : costs) {
     if (!read_file(path, text)) {
       std::fprintf(stderr, "rulegen: cannot read %s\n", path.c_str());

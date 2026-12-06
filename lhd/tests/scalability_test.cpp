@@ -42,7 +42,7 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace gu = livehd::graph_util;
-using N      = Lnast_ntype;
+using N = Lnast_ntype;
 
 constexpr double kLimit = 8.0;    // per 4x step: twice linear, half quadratic
 constexpr double kMinMs = 150.0;  // a phase below this at 16x is noise, not scaling
@@ -60,9 +60,9 @@ int base_n(int dflt) {
 }
 
 std::string fresh_dir(std::string_view tag) {
-  static int  serial = 0;
-  const char* tmp    = std::getenv("TEST_TMPDIR");
-  auto        path   = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / std::format("scale_{}_{}", tag, serial++);
+  static int serial = 0;
+  const char* tmp = std::getenv("TEST_TMPDIR");
+  auto path = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / std::format("scale_{}_{}", tag, serial++);
   fs::remove_all(path);
   fs::create_directories(path);
   return path.string();
@@ -87,8 +87,8 @@ public:
   ~Clock() { t_[phase_] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0_).count(); }
 
 private:
-  Times&                                t_;
-  std::string                           phase_;
+  Times& t_;
+  std::string phase_;
   std::chrono::steady_clock::time_point t0_;
 };
 
@@ -103,26 +103,16 @@ void check_linear(std::string_view what, const std::vector<int>& sizes, const st
   const bool verbose = std::getenv("LHD_SCALE_VERBOSE") != nullptr;
   for (const auto& [phase, t] : by_phase) {
     ASSERT_EQ(t.size(), runs.size()) << phase;
-    const double r1       = t[1] / std::max(t[0], 1.0);
-    const double r2       = t[2] / std::max(t[1], 1.0);
-    const bool   enforced = t[2] >= kMinMs;
+    const double r1 = t[1] / std::max(t[0], 1.0);
+    const double r2 = t[2] / std::max(t[1], 1.0);
+    const bool enforced = t[2] >= kMinMs;
     if (verbose || (enforced && std::max(r1, r2) > kLimit)) {
-      std::println("{} {:22s} N={}/{}/{}: {:8.0f} {:8.0f} {:8.0f} ms  x{:.2f} x{:.2f}{}",
-                   what,
-                   phase,
-                   sizes[0],
-                   sizes[1],
-                   sizes[2],
-                   t[0],
-                   t[1],
-                   t[2],
-                   r1,
-                   r2,
+      std::println("{} {:22s} N={}/{}/{}: {:8.0f} {:8.0f} {:8.0f} ms  x{:.2f} x{:.2f}{}", what, phase, sizes[0], sizes[1], sizes[2], t[0], t[1], t[2], r1, r2,
                    enforced ? "" : "  (too small to enforce)");
     }
     if (enforced) {
-      EXPECT_LE(std::max(r1, r2), kLimit) << what << " " << phase << " grows faster than linear: " << t[0] << " / " << t[1] << " / "
-                                          << t[2] << " ms at N=" << sizes[0] << "/" << sizes[1] << "/" << sizes[2];
+      EXPECT_LE(std::max(r1, r2), kLimit) << what << " " << phase << " grows faster than linear: " << t[0] << " / " << t[1] << " / " << t[2]
+                                          << " ms at N=" << sizes[0] << "/" << sizes[1] << "/" << sizes[2];
     }
   }
 }
@@ -131,22 +121,18 @@ void check_linear(std::string_view what, const std::vector<int>& sizes, const st
 
 struct Lnast_gen {
   std::shared_ptr<Lnast> ln;
-  Lnast_nid              body;
-  int                    serial = 0;
+  Lnast_nid body;
+  int serial = 0;
 
   explicit Lnast_gen(std::string_view name) : ln(std::make_shared<Lnast>(name)) {
     auto root = ln->set_root(N::create_top());
-    body      = ln->add_child(root, N::create_stmts());
+    body = ln->add_child(root, N::create_stmts());
     ln->set_lambda_kind("mod");
     ln->set_skip_timecheck(true);
   }
   std::string tmp() { return std::format("%g{}", serial++); }
-  void        in(std::string_view n, int bits) {
-    ln->io_meta().inputs.push_back(Lnast_io_entry{.name = std::string(n), .bits = bits, .is_signed = false});
-  }
-  void out(std::string_view n, int bits) {
-    ln->io_meta().outputs.push_back(Lnast_io_entry{.name = std::string(n), .bits = bits, .is_signed = false});
-  }
+  void in(std::string_view n, int bits) { ln->io_meta().inputs.push_back(Lnast_io_entry{.name = std::string(n), .bits = bits, .is_signed = false}); }
+  void out(std::string_view n, int bits) { ln->io_meta().outputs.push_back(Lnast_io_entry{.name = std::string(n), .bits = bits, .is_signed = false}); }
   void leaf(const Lnast_nid& p, std::string_view s) {
     const bool is_const = !s.empty() && (std::isdigit(static_cast<unsigned char>(s[0])) != 0);
     (void)ln->add_child(p, is_const ? Lnast_node::create_const(s) : Lnast_node::create_ref(s));
@@ -228,9 +214,9 @@ std::shared_ptr<Lnast> synth_lnast(int n) {
   for (int i = 0; i < n / 4; ++i) {
     const auto t = std::format("t{}", i);
     g.declare(t, "mut", g.op(B, N::create_bit_xor(), "a", std::to_string(i)));
-    const auto c1    = g.op(B, N::create_ne(), g.op(B, N::create_bit_and(), "c", std::to_string(1 << (i % 16))), "0");
-    const auto c2    = g.op(B, N::create_ne(), g.op(B, N::create_bit_and(), "c", std::to_string(1 << ((i + 7) % 16))), "0");
-    auto       outer = g.ln->add_child(B, N::create_if());
+    const auto c1 = g.op(B, N::create_ne(), g.op(B, N::create_bit_and(), "c", std::to_string(1 << (i % 16))), "0");
+    const auto c2 = g.op(B, N::create_ne(), g.op(B, N::create_bit_and(), "c", std::to_string(1 << ((i + 7) % 16))), "0");
+    auto outer = g.ln->add_child(B, N::create_if());
     g.leaf(outer, c1);
     auto arm = g.ln->add_child(outer, N::create_stmts());
     g.store(arm, t, g.op(arm, N::create_bit_or(), t, std::to_string(i & 0xFF)));
@@ -246,7 +232,7 @@ std::shared_ptr<Lnast> synth_lnast(int n) {
   // 4. a wide expression chain (tree aegraph flatten/CSE, LGraph aegraph).
   g.declare("e", "mut", "a");
   for (int i = 0; i < n / 2; ++i) {
-    const auto k  = g.op(B, N::create_bit_xor(), "b", std::to_string(i));
+    const auto k = g.op(B, N::create_bit_xor(), "b", std::to_string(i));
     const auto op = i % 3 == 0 ? N::create_bit_xor() : (i % 3 == 1 ? N::create_bit_or() : N::create_bit_and());
     g.store(B, "e", g.op(B, op, "e", k));
   }
@@ -263,15 +249,14 @@ std::shared_ptr<Lnast> synth_lnast(int n) {
 
 Times run_lnast_pipeline(int n) {
   setup_passes();
-  Times                                       t;
-  const auto                                  lib = fresh_dir("lnast");
+  Times t;
+  const auto lib = fresh_dir("lnast");
   livehd::Hhds_graph_library::Scoped_instance instance(lib);
-  Eprp_var                                    var;
+  Eprp_var var;
   var.add(synth_lnast(n));
   {
     Clock c(t, "pass.upass");
-    Pass::eprp.run_method_now("pass.upass",
-                              var,
+    Pass::eprp.run_method_now("pass.upass", var,
                               {
                                   {"constprop",    "1"},
                                   { "verifier", "true"},
@@ -301,8 +286,7 @@ Times run_lnast_pipeline(int n) {
   }
   {
     Clock c(t, "pass.aegraph");  // the after-bitwidth slot
-    Pass::eprp.run_method_now("pass.aegraph",
-                              var,
+    Pass::eprp.run_method_now("pass.aegraph", var,
                               {
                                   {"after_bitwidth", "true"}
     });
@@ -313,8 +297,7 @@ Times run_lnast_pipeline(int n) {
   }
   {
     Clock c(t, "inou.cgen.verilog");
-    Pass::eprp.run_method_now("inou.cgen.verilog",
-                              var,
+    Pass::eprp.run_method_now("inou.cgen.verilog", var,
                               {
                                   {"odir", fresh_dir("lnast_v")}
     });
@@ -328,7 +311,7 @@ Times run_lnast_pipeline(int n) {
 // chained arithmetic, and a flop chain, all over sized inputs.
 std::shared_ptr<hhds::Graph> synth_lgraph(hhds::GraphLibrary& lib, int n) {
   static int serial = 0;
-  auto       io     = lib.create_io(std::format("scale_lg_{}", serial++));
+  auto io = lib.create_io(std::format("scale_lg_{}", serial++));
   io->add_input("s", 0);
   io->add_input("a", 1);
   io->add_input("b", 2);
@@ -341,13 +324,13 @@ std::shared_ptr<hhds::Graph> synth_lgraph(hhds::GraphLibrary& lib, int n) {
     io->set_unsign(p, true);
   }
   io->set_bits("clock", 1);
-  auto       g     = io->create_graph();
-  const auto s     = g->get_input_pin("s");
-  const auto a     = g->get_input_pin("a");
-  const auto b     = g->get_input_pin("b");
+  auto g = io->create_graph();
+  const auto s = g->get_input_pin("s");
+  const auto a = g->get_input_pin("a");
+  const auto b = g->get_input_pin("b");
   const auto konst = [&](int v) { return gu::create_const(*g, *Dlop::create_integer(v)); };
   // EQ/And/Or/Xor: both operands go in the one "as" bank.
-  const auto bin   = [&](Ntype_op op, const hhds::Pin_class& x, const hhds::Pin_class& y, int bits) {
+  const auto bin = [&](Ntype_op op, const hhds::Pin_class& x, const hhds::Pin_class& y, int bits) {
     auto node = gu::create_typed_node(*g, op);
     gu::setup_sink_by_name(node, "as").connect_driver(x);
     gu::setup_sink_by_name(node, "as").connect_driver(y);
@@ -369,7 +352,7 @@ std::shared_ptr<hhds::Graph> synth_lgraph(hhds::GraphLibrary& lib, int n) {
   hhds::Pin_class e = a;
   for (int i = 0; i < n; ++i) {
     const auto k = bin(Ntype_op::Xor, b, konst(i & 0xFFFF), 16);
-    e            = bin(i % 3 == 0 ? Ntype_op::Xor : (i % 3 == 1 ? Ntype_op::Or : Ntype_op::And), e, k, 16);
+    e = bin(i % 3 == 0 ? Ntype_op::Xor : (i % 3 == 1 ? Ntype_op::Or : Ntype_op::And), e, k, 16);
   }
   e.connect_sink(g->get_output_pin("o1"));
   // 3. a flop chain.
@@ -387,9 +370,9 @@ std::shared_ptr<hhds::Graph> synth_lgraph(hhds::GraphLibrary& lib, int n) {
 
 Times run_lgraph_pipeline(int n) {
   setup_passes();
-  Times              t;
+  Times t;
   hhds::GraphLibrary lib;
-  Eprp_var           var;
+  Eprp_var var;
   var.add(synth_lgraph(lib, n));
   {
     Clock c(t, "pass.aegraph");
@@ -401,16 +384,14 @@ Times run_lgraph_pipeline(int n) {
   }
   {
     Clock c(t, "pass.aegraph");
-    Pass::eprp.run_method_now("pass.aegraph",
-                              var,
+    Pass::eprp.run_method_now("pass.aegraph", var,
                               {
                                   {"after_bitwidth", "true"}
     });
   }
   {
     Clock c(t, "inou.cgen.verilog");
-    Pass::eprp.run_method_now("inou.cgen.verilog",
-                              var,
+    Pass::eprp.run_method_now("inou.cgen.verilog", var,
                               {
                                   {"odir", fresh_dir("lg_v")}
     });
@@ -421,7 +402,7 @@ Times run_lgraph_pipeline(int n) {
 // Best of two at the two smaller sizes (cheap), one run at 16x.
 void measure(std::string_view what, int base, const std::function<Times(int)>& run) {
   const std::vector<int> sizes{base, 4 * base, 16 * base};
-  std::vector<Times>     runs;
+  std::vector<Times> runs;
   for (const int n : sizes) {
     Times best = run(n);
     if (n < sizes.back()) {

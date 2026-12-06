@@ -16,7 +16,7 @@ using J = rapidjson::Value;
 using A = rapidjson::Document::AllocatorType;
 
 std::string text(const J& v) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   v.Accept(writer);
   return buffer.GetString();
@@ -65,7 +65,7 @@ void put(J& object, const char* key, J&& value, A& a) {
 void overlay(J& record, const J& request, A& a, double fallback_strength) {
   if (request.HasMember("position")) {
     const auto& p = request["position"];
-    J           position(rapidjson::kObjectType);
+    J position(rapidjson::kObjectType);
     if (p.IsString()) {
       position.AddMember("mode", J(p.GetString(), p.GetStringLength(), a), a);
     } else if (p.IsArray() && p.Size() == 2 && p[0].IsNumber() && p[1].IsNumber()) {
@@ -79,7 +79,7 @@ void overlay(J& record, const J& request, A& a, double fallback_strength) {
   }
   if (request.HasMember("layout")) {
     const auto& l = request["layout"];
-    J           layout(rapidjson::kObjectType);
+    J layout(rapidjson::kObjectType);
     if (l.IsString()) {
       layout.AddMember("kind", J(l.GetString(), l.GetStringLength(), a), a);
     } else if (l.IsObject()) {
@@ -99,8 +99,7 @@ void overlay(J& record, const J& request, A& a, double fallback_strength) {
     if (!request["strength_scale"].IsNumber() || request["strength_scale"].GetDouble() <= 0) {
       throw std::invalid_argument("strength_scale must be a positive number");
     }
-    const double base
-        = record.HasMember("strength") && record["strength"].IsNumber() ? record["strength"].GetDouble() : fallback_strength;
+    const double base = record.HasMember("strength") && record["strength"].IsNumber() ? record["strength"].GetDouble() : fallback_strength;
     put(record, "strength", J(base * request["strength_scale"].GetDouble()), a);
   }
   if (request.HasMember("clock")) {
@@ -127,10 +126,10 @@ Centroid_edit edit_centroids(const std::string& intent, const std::string& desig
   if (op.empty()) {
     throw std::invalid_argument("centroid_edit needs op: create|delete|add|remove|move|set|adopt");
   }
-  metadata::Bundle    bundle(intent.empty() ? std::string("[]") : intent);
+  metadata::Bundle bundle(intent.empty() ? std::string("[]") : intent);
   rapidjson::Document record(rapidjson::kObjectType);
-  auto&               a     = record.GetAllocator();
-  bool                found = false;
+  auto& a = record.GetAllocator();
+  bool found = false;
   for (const auto* r : bundle.select("livehd.placement.hints", design)) {
     if (str(*r, "id") == kCentroidRecord) {
       record.CopyFrom(*r, a);
@@ -163,7 +162,7 @@ Centroid_edit edit_centroids(const std::string& intent, const std::string& desig
     throw std::invalid_argument("template hints must be an array");
   }
   Centroid_set set;
-  J            others(rapidjson::kArrayType);
+  J others(rapidjson::kArrayType);
   for (const auto& h : (*tmpl)["hints"].GetArray()) {
     if (str(h, "kind") == "centroid") {
       std::string why;
@@ -174,7 +173,7 @@ Centroid_edit edit_centroids(const std::string& intent, const std::string& desig
       others.PushBack(J(h, a), a);
     }
   }
-  const auto id            = str(request, "id");
+  const auto id = str(request, "id");
   const auto require_known = [&](const std::string& which) {
     if (!set.find(which)) {
       throw std::invalid_argument("no centroid '" + which + "' in the GUI's centroid record (centroids from other records or the "
@@ -189,8 +188,8 @@ Centroid_edit edit_centroids(const std::string& intent, const std::string& desig
   std::string touched = id;
   if (op == "create" || op == "adopt") {
     std::vector<Centroid_member> members;
-    std::string                  made = id;
-    J                            fields(rapidjson::kObjectType);
+    std::string made = id;
+    J fields(rapidjson::kObjectType);
     if (op == "adopt") {
       if (id.empty()) {
         throw std::invalid_argument("adopt needs the id of a generated centroid");
@@ -238,7 +237,7 @@ Centroid_edit edit_centroids(const std::string& intent, const std::string& desig
     }
     rec.AddMember("members", list, a);
     overlay(rec, request, a, fallback_strength);
-    auto c   = parse_centroid(rec);
+    auto c = parse_centroid(rec);
     c.origin = "gui";
     for (const auto& m : c.members) {
       // A member lives in one centroid: it leaves the previous one.
@@ -284,11 +283,11 @@ Centroid_edit edit_centroids(const std::string& intent, const std::string& desig
   } else if (op == "set") {
     require_known(id);
     const auto* existing = set.find(id);
-    J           rec(rapidjson::kObjectType);
+    J rec(rapidjson::kObjectType);
     write_centroid(*existing, rec, a);
     if (request.HasMember("members")) {
       const auto members = members_of(request, "members", selection);
-      J          list(rapidjson::kArrayType);
+      J list(rapidjson::kArrayType);
       for (const auto& m : members) {
         if (m.centroid) {
           J nested(rapidjson::kObjectType);
@@ -301,7 +300,7 @@ Centroid_edit edit_centroids(const std::string& intent, const std::string& desig
       put(rec, "members", std::move(list), a);
     }
     overlay(rec, request, a, fallback_strength);
-    auto c   = parse_centroid(rec);
+    auto c = parse_centroid(rec);
     c.origin = "gui";
     std::string why;
     if (!set.put(std::move(c), &why)) {
@@ -329,19 +328,16 @@ Centroid_edit edit_centroids(const std::string& intent, const std::string& desig
   tmpl->AddMember("hints", hints, a);
   bundle.replace(record);
   rapidjson::Document reply(rapidjson::kObjectType);
-  auto&               b = reply.GetAllocator();
-  reply.AddMember("ok", true, b)
-      .AddMember("op", J(op.c_str(), b), b)
-      .AddMember("id", J(touched.c_str(), b), b)
-      .AddMember("centroids", J(written, b), b);
+  auto& b = reply.GetAllocator();
+  reply.AddMember("ok", true, b).AddMember("op", J(op.c_str(), b), b).AddMember("id", J(touched.c_str(), b), b).AddMember("centroids", J(written, b), b);
   return {bundle.json(), text(reply)};
 }
 
 std::string list_centroid_records(const std::string& intent, const std::string& design) {
-  metadata::Bundle    bundle(intent.empty() ? std::string("[]") : intent);
+  metadata::Bundle bundle(intent.empty() ? std::string("[]") : intent);
   rapidjson::Document out(rapidjson::kObjectType);
-  auto&               a = out.GetAllocator();
-  J                   list(rapidjson::kArrayType);
+  auto& a = out.GetAllocator();
+  J list(rapidjson::kArrayType);
   for (const auto* r : bundle.select("livehd.placement.hints", design)) {
     if (!r->HasMember("templates") || !(*r)["templates"].IsArray()) {
       continue;

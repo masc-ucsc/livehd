@@ -11,15 +11,15 @@ namespace lp = livehd::placement;
 namespace {
 lp::Legroute_plan_report clean() {
   lp::Legroute_plan_report r;
-  r.signals             = 100;
+  r.signals = 100;
   // comfort limits over (the 95th percentile steering terms): never a stop reason
-  r.density_gcells      = 12;
+  r.density_gcells = 12;
   r.internal_pin_gcells = 30;
   r.external_pin_gcells = 40;
-  r.hard_pin_gcells     = 5;
-  r.hard_pin_excess     = 9;
-  r.density_peak        = 0.97;
-  r.route_peak          = 0.8;
+  r.hard_pin_gcells = 5;
+  r.hard_pin_excess = 9;
+  r.density_peak = 0.97;
+  r.route_peak = 0.8;
   return r;
 }
 rapidjson::Document parse(const std::string& text) {
@@ -71,9 +71,9 @@ TEST(LegrouteFailure, EachRealTermIsAReason) {
 }
 
 TEST(LegrouteFailure, PendingGrowthIsNotAFailureYet) {
-  auto r            = clean();
+  auto r = clean();
   r.overflow_tracks = 50;
-  const auto f      = lp::legroute_failure(r, true);
+  const auto f = lp::legroute_failure(r, true);
   EXPECT_FALSE(f.failed);
   EXPECT_TRUE(f.growth_pending);
   EXPECT_EQ(f.reasons.size(), 1u);  // what would fail, kept for the report
@@ -81,7 +81,7 @@ TEST(LegrouteFailure, PendingGrowthIsNotAFailureYet) {
 }
 
 TEST(LegrouteFailure, WorstGcellsAreNamedWorstFirst) {
-  auto r            = clean();
+  auto r = clean();
   r.overflow_tracks = 7;
   for (int i = 0; i < 12; ++i) {
     r.full_gcells.push_back({i % 2 ? "route_h" : "density", i, 2 * i, 1.5 * i, 3.0 * i, 1.0 + 0.1 * i});
@@ -100,12 +100,12 @@ TEST(LegrouteFailure, WorstGcellsAreNamedWorstFirst) {
 }
 
 TEST(LegrouteFailure, EveryTermOverIsNamedAndTheModelReported) {
-  auto r                = clean();
-  r.overflow_tracks     = 4;
-  r.route_full_gcells   = 9;
-  r.route_peak          = 1.8;
+  auto r = clean();
+  r.overflow_tracks = 4;
+  r.route_full_gcells = 9;
+  r.route_peak = 1.8;
   r.density_full_gcells = 1;
-  r.density_peak        = 1.02;
+  r.density_peak = 1.02;
   for (int i = 0; i < 10; ++i) {  // ten route gcells worse than the one density gcell
     r.full_gcells.push_back({"route_h", i, i, 1.0 * i, 1.0 * i, 1.1 + 0.07 * i});
   }

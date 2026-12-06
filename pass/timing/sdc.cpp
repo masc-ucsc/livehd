@@ -102,14 +102,12 @@ std::string unescaped(std::string_view pattern) {
   return out;
 }
 bool name_match(std::string_view pattern, std::string_view text, bool nocase = false) {
-  const auto eq = [&](char a, char b) {
-    return nocase ? std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)) : a == b;
-  };
+  const auto eq = [&](char a, char b) { return nocase ? std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)) : a == b; };
   size_t p = 0, t = 0, star = std::string_view::npos, at = 0;
   while (t < text.size()) {
     if (p < pattern.size() && pattern[p] == '*') {
       star = p++;
-      at   = t;
+      at = t;
     } else if (p + 1 < pattern.size() && pattern[p] == '\\' && eq(pattern[p + 1], text[t])) {
       p += 2;
       ++t;
@@ -142,9 +140,9 @@ std::string base_of(std::string_view name) {
 // escapes are removed (the usual case: a generated, escaped instance path), `literal` is that name.
 struct Name_regex {
   std::optional<std::string> literal;
-  std::string                prefix;  // the leading literal part, to skip most names without running the expression
-  std::regex                 re;
-  bool                       nocase = false;
+  std::string prefix;  // the leading literal part, to skip most names without running the expression
+  std::regex re;
+  bool nocase = false;
   explicit Name_regex(std::string pattern, bool ignore_case) : nocase(ignore_case) {
     if (pattern.starts_with("^")) {
       pattern.erase(0, 1);
@@ -153,7 +151,7 @@ struct Name_regex {
       pattern.pop_back();
     }
     std::string text;
-    bool        plain = true;
+    bool plain = true;
     for (size_t i = 0; i < pattern.size() && plain; ++i) {
       const char c = pattern[i];
       if (c == '\\' && i + 1 < pattern.size() && !std::isalnum(static_cast<unsigned char>(pattern[i + 1]))) {
@@ -186,11 +184,11 @@ struct Name_regex {
 // Options of an SDC command: flags, options with a value, and what is left. A unique prefix of an option
 // name is accepted, as the tools do; a negative number is not an option.
 struct Options {
-  std::set<std::string>                            flags;
+  std::set<std::string> flags;
   std::vector<std::pair<std::string, std::string>> values;  // in order, an option may repeat
-  std::vector<std::string>                         rest;
-  [[nodiscard]] bool                               flag(const std::string& name) const { return flags.contains(name); }
-  [[nodiscard]] const std::string*                 value(const std::string& name) const {
+  std::vector<std::string> rest;
+  [[nodiscard]] bool flag(const std::string& name) const { return flags.contains(name); }
+  [[nodiscard]] const std::string* value(const std::string& name) const {
     const std::string* found = nullptr;
     for (const auto& [key, v] : values) {
       if (key == name) {
@@ -209,20 +207,20 @@ Options parse(const Words& w, std::initializer_list<const char*> flags, std::ini
       out.rest.push_back(word);
       continue;
     }
-    const char* found   = nullptr;
-    bool        is_flag = false, ambiguous = false;
+    const char* found = nullptr;
+    bool is_flag = false, ambiguous = false;
     for (const auto* set : {&flags, &keys}) {
       for (const char* name : *set) {
         if (word == name) {
-          found     = name;
-          is_flag   = set == &flags;
+          found = name;
+          is_flag = set == &flags;
           ambiguous = false;
           goto done;
         }
         if (std::string_view(name).starts_with(word)) {
           ambiguous = found != nullptr;
-          found     = name;
-          is_flag   = set == &flags;
+          found = name;
+          is_flag = set == &flags;
         }
       }
     }
@@ -261,8 +259,7 @@ public:
       , units_(units)
       , design_(design)
       , check_(std::move(check))
-      , interp_([this](Words& w, std::string& result) { return command(w, result); },
-                [](std::string_view text) { return plain_of(text); }) {
+      , interp_([this](Words& w, std::string& result) { return command(w, result); }, [](std::string_view text) { return plain_of(text); }) {
     design_.ports([&](std::string_view name, bool input) {
       port_index_.emplace(std::string(name), ports_.size());
       bus_[base_of(name)].push_back(ports_.size());
@@ -281,7 +278,7 @@ public:
 private:
   struct Port {
     std::string name;
-    bool        input = true;
+    bool input = true;
   };
 
   // A query that matches nothing is reported once the command that takes its result is known: a command accepted
@@ -320,7 +317,7 @@ private:
 
   std::vector<std::string> match_ports(const std::string& pattern, bool regexp, bool nocase, int direction = 0) const {
     std::vector<std::string> out;
-    const auto               take = [&](size_t i) {
+    const auto take = [&](size_t i) {
       if (direction == 0 || (direction > 0) == ports_[i].input) {
         out.push_back(ports_[i].name);
       }
@@ -440,14 +437,11 @@ private:
       case Kind::port : return match_ports(pattern, regexp, nocase);
       case Kind::pin  : return match_pins(pattern, regexp, nocase);
       case Kind::clock: return match_clocks(pattern, regexp, nocase);
-      case Kind::net  :
+      case Kind::net:
+        return match_names(pattern, regexp, nocase, [&](const std::string& n) { return design_.has_net(n); }, [&](const auto& visit) { design_.nets(visit); });
+      case Kind::cell:
         return match_names(
-            pattern, regexp, nocase, [&](const std::string& n) { return design_.has_net(n); },
-            [&](const auto& visit) { design_.nets(visit); });
-      case Kind::cell :
-        return match_names(
-            pattern, regexp, nocase, [&](const std::string& n) { return design_.has_cell(n); },
-            [&](const auto& visit) { design_.cells(visit); });
+            pattern, regexp, nocase, [&](const std::string& n) { return design_.has_cell(n); }, [&](const auto& visit) { design_.cells(visit); });
     }
     return {};
   }
@@ -462,7 +456,7 @@ private:
       throw Error(w[0] + " -hsc " + *separator + " is not supported");
     }
     std::vector<std::string> out;
-    std::set<std::string>    seen;
+    std::set<std::string> seen;
     for (const auto& argument : o.rest) {
       // The patterns are a list, and a backslash in a pattern (an escaped bracket, a regular expression) is
       // kept through the split, as the tools keep it.
@@ -589,7 +583,8 @@ private:
     // A clock made on a source takes it over, unless -add; a clock of the same name is replaced.
     for (auto& other : sdc_.clocks) {
       if (!add && other.name != clock_data.name) {
-        std::erase_if(other.sources, [&](const Sdc_object& s) { return std::find(clock_data.sources.begin(), clock_data.sources.end(), s) != clock_data.sources.end(); });
+        std::erase_if(other.sources,
+                      [&](const Sdc_object& s) { return std::find(clock_data.sources.begin(), clock_data.sources.end(), s) != clock_data.sources.end(); });
       }
     }
     if (auto* existing = clock(clock_data.name)) {
@@ -646,11 +641,11 @@ private:
     if (source == nullptr) {
       throw Error("create_generated_clock needs -source");
     }
-    const auto        from   = objects(*source, {Kind::port, Kind::pin}, "create_generated_clock -source");
+    const auto from = objects(*source, {Kind::port, Kind::pin}, "create_generated_clock -source");
     const Sdc::Clock* master = nullptr;
     if (const auto* name = o.value("-master_clock")) {
       const auto names = clocks_of(*name, "create_generated_clock -master_clock");
-      master           = names.empty() ? nullptr : clock(names.front());
+      master = names.empty() ? nullptr : clock(names.front());
     } else {
       for (const auto& candidate : sdc_.clocks) {
         for (const auto& s : from) {
@@ -661,8 +656,8 @@ private:
       }
       if (master == nullptr) {
         // The source is somewhere inside the network of its master: with one clock so far there is no doubt.
-        const Sdc::Clock* only  = nullptr;
-        size_t            count = 0;
+        const Sdc::Clock* only = nullptr;
+        size_t count = 0;
         for (const auto& candidate : sdc_.clocks) {
           if (!candidate.generated) {
             only = &candidate;
@@ -677,12 +672,12 @@ private:
     }
     Sdc::Clock c;
     c.generated = true;
-    c.master    = master->name;
-    c.slew_ps   = master->slew_ps;
+    c.master = master->name;
+    c.slew_ps = master->slew_ps;
     const double T = master->period_ps, rise = master->rise_ps, fall = master->fall_ps;
-    const auto   count = [&](const char* option) -> double {
+    const auto count = [&](const char* option) -> double {
       const auto* text = o.value(option);
-      double      v    = 1;
+      double v = 1;
       if (text != nullptr && (!tcl::to_number(*text, v) || v < 1)) {
         throw Error(std::string("create_generated_clock ") + option + " expects a positive number");
       }
@@ -701,19 +696,19 @@ private:
           throw Error("create_generated_clock -edges expects edge numbers from 1");
         }
         const auto n = static_cast<long long>(k);
-        at[i]        = n % 2 == 1 ? rise + static_cast<double>((n - 1) / 2) * T : fall + static_cast<double>((n - 2) / 2) * T;
+        at[i] = n % 2 == 1 ? rise + static_cast<double>((n - 1) / 2) * T : fall + static_cast<double>((n - 2) / 2) * T;
       }
       if (!(at[2] > at[0])) {
         throw Error("create_generated_clock -edges must increase");
       }
       c.period_ps = at[2] - at[0];
-      c.rise_ps   = at[0];
-      c.fall_ps   = at[1];
+      c.rise_ps = at[0];
+      c.fall_ps = at[1];
     } else {
       const double divide = count("-divide_by"), multiply = count("-multiply_by");
       c.period_ps = T * divide / multiply;
-      c.rise_ps   = rise;
-      c.fall_ps   = divide == 1 && multiply == 1 ? fall : rise + c.period_ps / 2;
+      c.rise_ps = rise;
+      c.fall_ps = divide == 1 && multiply == 1 ? fall : rise + c.period_ps / 2;
       if (o.flag("-invert")) {
         if (divide != 1 || multiply != 1) {
           throw Error("create_generated_clock -invert with a division or multiplication is not supported");
@@ -789,15 +784,19 @@ private:
   }
 
   std::string set_clock_latency(Words& w) {
-    const auto o = parse(w, {"-min","-max","-rise","-fall"}, {});
-    if (o.rest.size()!=2) throw Error("set_clock_latency expects a delay and clock sink pins");
-    const auto value=static_cast<float>(time(o.rest[0],w[0]));
-    std::array<bool,4> selected{};
-    for (unsigned i=0;i<4;++i) {
-      selected[i]=(o.flag(i<2?"-min":"-max") || !o.flag(i<2?"-max":"-min"))
-                  && (o.flag(i%2?"-fall":"-rise") || !o.flag(i%2?"-rise":"-fall"));
+    const auto o = parse(w, {"-min", "-max", "-rise", "-fall"}, {});
+    if (o.rest.size() != 2) {
+      throw Error("set_clock_latency expects a delay and clock sink pins");
     }
-    for (const auto& pin : objects(o.rest[1],{Kind::pin},w[0])) sdc_.sink_latencies.push_back({pin,value,selected});
+    const auto value = static_cast<float>(time(o.rest[0], w[0]));
+    std::array<bool, 4> selected{};
+    for (unsigned i = 0; i < 4; ++i) {
+      selected[i]
+          = (o.flag(i < 2 ? "-min" : "-max") || !o.flag(i < 2 ? "-max" : "-min")) && (o.flag(i % 2 ? "-fall" : "-rise") || !o.flag(i % 2 ? "-rise" : "-fall"));
+    }
+    for (const auto& pin : objects(o.rest[1], {Kind::pin}, w[0])) {
+      sdc_.sink_latencies.push_back({pin, value, selected});
+    }
     return {};
   }
 
@@ -806,8 +805,8 @@ private:
     if (o.rest.size() != 2) {
       throw Error("set_clock_transition expects a value and clocks");
     }
-    const double value     = time(o.rest[0], "set_clock_transition");
-    const bool   only_min  = o.flag("-min") && !o.flag("-max");
+    const double value = time(o.rest[0], "set_clock_transition");
+    const bool only_min = o.flag("-min") && !o.flag("-max");
     for (const auto& name : clocks_of(o.rest[1], "set_clock_transition")) {
       auto* c = clock(name);
       if (c == nullptr) {
@@ -830,9 +829,8 @@ private:
 
   std::string io_delay(Words& w) {
     const bool input = w[0] == "set_input_delay";
-    const auto o     = parse(w,
-                             {"-clock_fall", "-rise", "-fall", "-max", "-min", "-add_delay", "-network_latency_included", "-source_latency_included"},
-                             {"-clock", "-reference_pin"});
+    const auto o = parse(w, {"-clock_fall", "-rise", "-fall", "-max", "-min", "-add_delay", "-network_latency_included", "-source_latency_included"},
+                         {"-clock", "-reference_pin"});
     for (const char* option : {"-rise", "-fall"}) {
       if (o.flag(option)) {
         throw Error(w[0] + " " + option + " is not supported");
@@ -845,11 +843,11 @@ private:
       throw Error(w[0] + " expects a delay and ports");
     }
     Sdc::Delay d;
-    d.input    = input;
+    d.input = input;
     d.falling_clock = o.flag("-clock_fall");
-    d.delay_ps      = time(o.rest[0], w[0]);
-    d.max      = o.flag("-max") || !o.flag("-min");
-    d.min      = o.flag("-min") || !o.flag("-max");
+    d.delay_ps = time(o.rest[0], w[0]);
+    d.max = o.flag("-max") || !o.flag("-min");
+    d.min = o.flag("-min") || !o.flag("-max");
     if (const auto* name = o.value("-clock")) {
       const auto names = clocks_of(*name, w[0] + " -clock");
       if (names.size() != 1) {
@@ -928,7 +926,7 @@ private:
       const auto option = t == 0 ? "-input_transition_rise" : "-input_transition_fall";
       if (const auto* text = o.value(option)) {
         drive.edge_slew_ps[t] = time(*text, std::string("set_driving_cell ") + option);
-        drive.input_slew_ps   = std::max(drive.input_slew_ps, static_cast<float>(drive.edge_slew_ps[t]));
+        drive.input_slew_ps = std::max(drive.input_slew_ps, static_cast<float>(drive.edge_slew_ps[t]));
       }
     }
     for (auto& object : objects(o.rest[0], {Kind::port}, "set_driving_cell")) {
@@ -940,7 +938,7 @@ private:
 
   std::string set_drive(Words& w) {
     const auto o = parse(w, {"-rise", "-fall", "-min", "-max"}, {});
-    double     value = 0;
+    double value = 0;
     if (o.rest.empty() || !tcl::to_number(o.rest[0], value)) {
       throw Error("set_drive expects a resistance");
     }
@@ -952,7 +950,7 @@ private:
 
   std::string set_max_fanout(Words& w) {
     const auto o = parse(w, {}, {});
-    double     value = 0;
+    double value = 0;
     if (o.rest.size() != 2 || !tcl::to_number(o.rest[0], value) || value <= 0) {
       throw Error("set_max_fanout expects a positive limit and the design or ports");
     }
@@ -980,10 +978,10 @@ private:
       throw Error("set_false_path: unexpected \"" + plain_of(o.rest.front()) + "\"");
     }
     Sdc::Exception e;
-    e.setup            = o.flag("-setup") || !o.flag("-hold");
-    e.hold             = o.flag("-hold") || !o.flag("-setup");
-    size_t throughs    = 0;
-    bool   given[3]    = {false, false, false};
+    e.setup = o.flag("-setup") || !o.flag("-hold");
+    e.hold = o.flag("-hold") || !o.flag("-setup");
+    size_t throughs = 0;
+    bool given[3] = {false, false, false};
     for (const auto& [key, value] : o.values) {
       if (key == "-from") {
         given[0] = true;
@@ -1020,24 +1018,23 @@ private:
   }
 
   std::string clock_exception(Words& w) {
-    using Rule         = Sdc::Clock_exception;
+    using Rule = Sdc::Clock_exception;
     const bool minimum = w[0] == "set_min_delay";
-    const auto o       = minimum ? parse(w, {}, {"-from", "-to", "-comment"})
-                                 : parse(w, {"-start", "-end", "-setup", "-hold"}, {"-from", "-to", "-comment"});
+    const auto o = minimum ? parse(w, {}, {"-from", "-to", "-comment"}) : parse(w, {"-start", "-end", "-setup", "-hold"}, {"-from", "-to", "-comment"});
     if (o.rest.size() != 1 || (o.flag("-setup") && o.flag("-hold")) || (o.flag("-start") && o.flag("-end"))) {
       throw Error(w[0] + " expects one value and one check and edge selection");
     }
     Rule rule{};
     if (minimum) {
-      rule.kind  = Rule::Kind::minimum_delay;
+      rule.kind = Rule::Kind::minimum_delay;
       rule.value = time(o.rest.front(), w[0]);
     } else {
-      double cycles  = 0;
-      bool   integer = false;
+      double cycles = 0;
+      bool integer = false;
       if (!tcl::to_number(o.rest.front(), cycles, &integer) || !integer || cycles < 0 || cycles > std::numeric_limits<int>::max()) {
         throw Error(w[0] + " expects a non-negative cycle count");
       }
-      rule.kind  = o.flag("-hold") ? Rule::Kind::hold_cycles : Rule::Kind::setup_cycles;
+      rule.kind = o.flag("-hold") ? Rule::Kind::hold_cycles : Rule::Kind::setup_cycles;
       rule.value = cycles;
       rule.start = o.flag("-start") || (o.flag("-hold") && !o.flag("-end"));
     }
@@ -1046,7 +1043,7 @@ private:
         continue;
       }
       auto& selection = key == "-from" ? rule.from : rule.to;
-      selection       = objects(value, {Kind::clock, Kind::port, Kind::pin, Kind::cell}, w[0]);
+      selection = objects(value, {Kind::clock, Kind::port, Kind::pin, Kind::cell}, w[0]);
       if (selection.empty()) {
         return {};
       }
@@ -1173,7 +1170,7 @@ private:
           break;
         }
         out += any ? " " : "";
-        any  = true;
+        any = true;
         for (const char c : object->name) {
           if (c == ' ' || c == '\t' || c == '{' || c == '}' || c == '\\') {
             out += '\\';
@@ -1186,8 +1183,8 @@ private:
     return out;
   }
   void record(const Words& w) {
-    const bool  clock = w[0] == "create_clock" || w[0] == "create_generated_clock";
-    std::string text  = w[0];
+    const bool clock = w[0] == "create_clock" || w[0] == "create_generated_clock";
+    std::string text = w[0];
     for (size_t i = 1; i < w.size(); ++i) {
       if (w[i].empty()) {
         if (clock) {
@@ -1210,38 +1207,39 @@ private:
     const std::string name = w[0];
     // No effect on what the engine computes: the design is already selected, the clocks are ideal, wire load
     // models are not used, and the `ideal` commands are accepted without effect, as OpenSTA does.
-    static const std::set<std::string_view> ignored{
-        "set_units", "set_cmd_units", "set_ideal_network", "set_ideal_latency", "set_ideal_transition", "set_ideal_net",
-        "set_wire_load_mode", "set_wire_load_model", "set_wire_load_selection_group", "set_wire_load_min_block_size", "set_operating_conditions",
-        "group_path", "set_dont_touch", "set_dont_use", "set_hierarchy_separator", "set_max_area", "set_voltage", "set_max_dynamic_power",
-        "set_max_leakage_power"};
+    static const std::set<std::string_view> ignored{"set_units",
+                                                    "set_cmd_units",
+                                                    "set_ideal_network",
+                                                    "set_ideal_latency",
+                                                    "set_ideal_transition",
+                                                    "set_ideal_net",
+                                                    "set_wire_load_mode",
+                                                    "set_wire_load_model",
+                                                    "set_wire_load_selection_group",
+                                                    "set_wire_load_min_block_size",
+                                                    "set_operating_conditions",
+                                                    "group_path",
+                                                    "set_dont_touch",
+                                                    "set_dont_use",
+                                                    "set_hierarchy_separator",
+                                                    "set_max_area",
+                                                    "set_voltage",
+                                                    "set_max_dynamic_power",
+                                                    "set_max_leakage_power"};
     // Constraints that change timing and are not modelled: listed, once each.
-    static const std::set<std::string_view> unmodelled{"set_data_check",
-                                                       "set_logic_zero",
-                                                       "set_logic_one",
-                                                       "set_logic_dc",
-                                                       "set_clock_sense",
-                                                       "set_sense",
-                                                       "set_clock_gating_check",
-                                                       "set_min_pulse_width",
-                                                       "set_max_transition",
-                                                       "set_max_capacitance",
-                                                       "set_min_capacitance",
-                                                       "set_max_time_borrow",
-                                                       "set_resistance",
-                                                       "set_fanout_load",
-                                                       "set_port_fanout_number",
-                                                       "set_input_noise"};
-    static const std::set<std::string_view> queries{"get_ports", "get_port", "get_pins", "get_pin", "get_nets", "get_net", "get_clocks", "get_clock",
-                                                    "get_cells", "get_cell", "get_lib_cells", "get_lib_cell", "get_libs", "get_lib_pins", "all_inputs",
-                                                    "all_outputs", "all_clocks", "current_design"};
-    static const std::set<std::string_view> modelled{
-        "set_clock_latency",      "set_timing_derate",   "set_propagated_clock",  "create_clock",
-        "create_generated_clock", "set_clock_groups",    "set_clock_uncertainty", "set_clock_transition",
-        "set_input_delay",        "set_output_delay",    "set_input_transition",  "set_load",
-        "set_driving_cell",       "set_drive",           "set_max_fanout",        "set_false_path",
-        "set_max_delay",          "set_multicycle_path", "set_min_delay",         "set_case_analysis",
-        "set_disable_timing"};
+    static const std::set<std::string_view> unmodelled{"set_data_check",     "set_logic_zero",      "set_logic_one",          "set_logic_dc",
+                                                       "set_clock_sense",    "set_sense",           "set_clock_gating_check", "set_min_pulse_width",
+                                                       "set_max_transition", "set_max_capacitance", "set_min_capacitance",    "set_max_time_borrow",
+                                                       "set_resistance",     "set_fanout_load",     "set_port_fanout_number", "set_input_noise"};
+    static const std::set<std::string_view> queries{"get_ports",  "get_port",     "get_pins",   "get_pin",     "get_nets",      "get_net",
+                                                    "get_clocks", "get_clock",    "get_cells",  "get_cell",    "get_lib_cells", "get_lib_cell",
+                                                    "get_libs",   "get_lib_pins", "all_inputs", "all_outputs", "all_clocks",    "current_design"};
+    static const std::set<std::string_view> modelled{"set_clock_latency",      "set_timing_derate",   "set_propagated_clock",  "create_clock",
+                                                     "create_generated_clock", "set_clock_groups",    "set_clock_uncertainty", "set_clock_transition",
+                                                     "set_input_delay",        "set_output_delay",    "set_input_transition",  "set_load",
+                                                     "set_driving_cell",       "set_drive",           "set_max_fanout",        "set_false_path",
+                                                     "set_max_delay",          "set_multicycle_path", "set_min_delay",         "set_case_analysis",
+                                                     "set_disable_timing"};
     const bool query_command = queries.contains(name);
     if (!query_command && !modelled.contains(name) && !ignored.contains(name) && !unmodelled.contains(name)) {
       return false;
@@ -1287,10 +1285,10 @@ private:
       } else if (name == "set_clock_uncertainty") {
         result = set_clock_uncertainty(w);
       } else if (name == "set_timing_derate") {
-        const auto o      = parse(w, {"-clock", "-early", "-late", "-cell_delay", "-net_delay"}, {});
-        double     factor = 0;
-        if (!o.flag("-clock") || o.flag("-early") == o.flag("-late") || o.rest.size() != 1 || !tcl::to_number(o.rest[0], factor)
-            || factor <= 0 || !std::isfinite(static_cast<float>(factor))) {
+        const auto o = parse(w, {"-clock", "-early", "-late", "-cell_delay", "-net_delay"}, {});
+        double factor = 0;
+        if (!o.flag("-clock") || o.flag("-early") == o.flag("-late") || o.rest.size() != 1 || !tcl::to_number(o.rest[0], factor) || factor <= 0
+            || !std::isfinite(static_cast<float>(factor))) {
           throw Error("set_timing_derate requires -clock, one of -early or -late, and a positive global factor");
         }
         const auto mode = o.flag("-late") ? 1 : 0;
@@ -1311,7 +1309,7 @@ private:
           }
         }
       } else if (name == "set_clock_latency") {
-        result=set_clock_latency(w);
+        result = set_clock_latency(w);
       } else if (name == "set_clock_transition") {
         result = set_clock_transition(w);
       } else if (name == "set_input_delay" || name == "set_output_delay") {
@@ -1355,16 +1353,16 @@ private:
     return true;
   }
 
-  Sdc&                                                 sdc_;
-  Sdc_units                                            units_;
-  const Sdc_design&                                    design_;
-  Sdc_command_check                                    check_;
-  tcl::Interp                                          interp_;
-  std::vector<Port>                                    ports_;
-  std::unordered_map<std::string, size_t>              port_index_;
+  Sdc& sdc_;
+  Sdc_units units_;
+  const Sdc_design& design_;
+  Sdc_command_check check_;
+  tcl::Interp interp_;
+  std::vector<Port> ports_;
+  std::unordered_map<std::string, size_t> port_index_;
   std::unordered_map<std::string, std::vector<size_t>> bus_;
-  std::set<std::string>                                reported_, min_only_slew_;
-  std::vector<std::string>                             unmatched_;  // queries that matched nothing, until their command
+  std::set<std::string> reported_, min_only_slew_;
+  std::vector<std::string> unmatched_;  // queries that matched nothing, until their command
 };
 
 }  // namespace
@@ -1376,7 +1374,7 @@ Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_design& design) {
 }
 
 Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_command_check& check) {
-  Sdc            sdc;
+  Sdc sdc;
   Unknown_design design;
   Reader(sdc, units, design, check).run(text);
   return sdc;

@@ -34,24 +34,24 @@ struct Multirow_eco_bounds {
 };
 struct Multirow_eco_options {
   // The anchor prepass controls (multirow.hpp); `admits` is not consulted.
-  Multirow_options    anchor;
+  Multirow_options anchor;
   Multirow_eco_bounds bounds;
 };
 struct Multirow_eco_cell {
   enum class Outcome : uint8_t { in_place, shifted, displaced, re_anchored };
   std::string name;
-  Outcome     outcome        = Outcome::in_place;
+  Outcome outcome = Outcome::in_place;
   // Rounded sites summed over every row the cell spans.
-  int64_t     released_sites = 0, grown_sites = 0;
-  size_t      displaced_cells = 0;
-  double      displacement_um = 0;      // Manhattan
-  bool        rail_twin       = false;  // took the rail twin of its edited master
+  int64_t released_sites = 0, grown_sites = 0;
+  size_t displaced_cells = 0;
+  double displacement_um = 0;  // Manhattan
+  bool rail_twin = false;      // took the rail twin of its edited master
 };
 struct Multirow_eco_report {
-  std::vector<Multirow_eco_cell> cells;      // in processing order
-  std::vector<std::string>       displaced;  // single-row cells to re-place, sorted, unique
+  std::vector<Multirow_eco_cell> cells;  // in processing order
+  std::vector<std::string> displaced;    // single-row cells to re-place, sorted, unique
 };
-std::string_view    multirow_eco_outcome_name(Multirow_eco_cell::Outcome);
+std::string_view multirow_eco_outcome_name(Multirow_eco_cell::Outcome);
 // `edited` name movable multi-row CORE cells of fp, each carrying its new
 // master and width at the pose `reference` (the frame before the edit) gives
 // it; every other cell keeps its own. On success the edited cells take their

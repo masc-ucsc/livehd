@@ -21,9 +21,9 @@
 namespace livehd::pcrs {
 namespace {
 namespace gu = graph_util;
-using Node   = hhds::Node_class;
-using Pin    = hhds::Pin_class;
-using Key    = std::pair<uint64_t, uint64_t>;
+using Node = hhds::Node_class;
+using Pin = hhds::Pin_class;
+using Key = std::pair<uint64_t, uint64_t>;
 
 constexpr std::string_view kPrefix = "__pcrs_rst";
 
@@ -32,7 +32,7 @@ Key key_of(const Node& node) { return {node.get_debug_nid(), 0}; }
 
 // The cells the pass reads and mints. Everything is resolved by master (Liberty cell) name.
 struct Lib {
-  const physical::Technology&                     tech;
+  const physical::Technology& tech;
   std::map<std::string, const liberty::Comb_cell*> buffers, inverters;
   // Identity buffers and inverters of the Liberty that the pass does not take as transit (a physical barrier, or no placeable
   // LEF cell with those pins): a netlist that uses one keeps it as an opaque sink, and the report says why.
@@ -40,14 +40,14 @@ struct Lib {
     std::string input, output, reason;
   };
   std::map<std::string, Excluded> excluded;
-  std::map<std::string, const liberty::Dff_cell*>  flops, async_flops;
-  std::map<std::string, const liberty::Icg_cell*>  icgs;
-  const liberty::Comb_cell*                        buffer   = nullptr;  // smallest identity buffer
-  const liberty::Comb_cell*                        inverter = nullptr;  // smallest inverter
-  const liberty::Dff_cell*                         flop     = nullptr;  // smallest plain posedge flop
+  std::map<std::string, const liberty::Dff_cell*> flops, async_flops;
+  std::map<std::string, const liberty::Icg_cell*> icgs;
+  const liberty::Comb_cell* buffer = nullptr;    // smallest identity buffer
+  const liberty::Comb_cell* inverter = nullptr;  // smallest inverter
+  const liberty::Dff_cell* flop = nullptr;       // smallest plain posedge flop
   // The cells with the pins of each of those three, by rising output capacitance limit: [0] is the cell above, the
   // rest are what a heavier load gets. One entry when the Liberty states no limit.
-  std::vector<const liberty::Comb_cell*>                    buffer_sizes, inverter_sizes;
+  std::vector<const liberty::Comb_cell*> buffer_sizes, inverter_sizes;
   std::vector<std::pair<const liberty::Dff_cell*, double>> flop_sizes;  // with the Q pin's limit in fF (0: unstated)
   // The Q pin's drive estimate of every flop size: resistance (ohm) and max_transition (ps, 0: unstated).
   std::map<std::string, std::pair<double, double>, std::less<>> flop_drive;
@@ -61,9 +61,8 @@ struct Lib {
   }
 
   Lib(const physical::Technology& t, const liberty::Cell_library& cells) : tech(t) {
-    const auto smaller = [](const liberty::Comb_cell* a, const liberty::Comb_cell* b) {
-      return !b || a->area < b->area || (a->area == b->area && a->name < b->name);
-    };
+    const auto smaller
+        = [](const liberty::Comb_cell* a, const liberty::Comb_cell* b) { return !b || a->area < b->area || (a->area == b->area && a->name < b->name); };
     for (const auto& cell : cells.combinational) {
       if (cell.inputs.size() != 1) {
         continue;
@@ -71,18 +70,17 @@ struct Lib {
       if (cell.physical_barrier || !placeable(cell.name, {&cell.inputs.front(), &cell.output})) {
         const auto truth = liberty::cell_truth(cell);
         if (truth == uint64_t{0xaaaaaaaaaaaaaaaa} || truth == uint64_t{0x5555555555555555}) {
-          excluded[cell.name] = {cell.inputs.front(), cell.output,
-                                 cell.physical_barrier ? "a physical barrier cell" : "no placeable LEF cell with its pins"};
+          excluded[cell.name] = {cell.inputs.front(), cell.output, cell.physical_barrier ? "a physical barrier cell" : "no placeable LEF cell with its pins"};
         }
         continue;
       }
       const auto truth = liberty::cell_truth(cell);
       if (truth == uint64_t{0xaaaaaaaaaaaaaaaa}) {
         buffers[cell.name] = &cell;
-        buffer             = smaller(&cell, buffer) ? &cell : buffer;
+        buffer = smaller(&cell, buffer) ? &cell : buffer;
       } else if (truth == uint64_t{0x5555555555555555}) {
         inverters[cell.name] = &cell;
-        inverter             = smaller(&cell, inverter) ? &cell : inverter;
+        inverter = smaller(&cell, inverter) ? &cell : inverter;
       }
     }
     for (const auto& cell : cells.dffs) {
@@ -133,7 +131,7 @@ struct Lib {
       }
       return sizes;
     };
-    buffer_sizes   = family(buffers, buffer);
+    buffer_sizes = family(buffers, buffer);
     inverter_sizes = family(inverters, inverter);
     if (flop) {
       const auto limit = [&](const liberty::Dff_cell& cell) {
@@ -147,9 +145,8 @@ struct Lib {
       flop_sizes.emplace_back(flop, limit(*flop));
       std::vector<std::pair<const liberty::Dff_cell*, double>> stronger;
       for (const auto& [name, cell] : flops) {
-        if (cell != flop && cell->d_pin == flop->d_pin && cell->clk_pin == flop->clk_pin && cell->q_pin == flop->q_pin
-            && cell->q_inverted == flop->q_inverted && cell->n_out == flop->n_out && flop_sizes.front().second > 0
-            && limit(*cell) > flop_sizes.front().second) {
+        if (cell != flop && cell->d_pin == flop->d_pin && cell->clk_pin == flop->clk_pin && cell->q_pin == flop->q_pin && cell->q_inverted == flop->q_inverted
+            && cell->n_out == flop->n_out && flop_sizes.front().second > 0 && limit(*cell) > flop_sizes.front().second) {
           stronger.emplace_back(cell, limit(*cell));
         }
       }
@@ -195,8 +192,8 @@ bool minted(const Node& node) {
 // A cell that only moves a reset through: identity buffer, inverter, or a flop of this pass.
 struct Transit {
   std::string input, output;
-  bool        inverting = false;
-  bool        wire      = false;  // an adapter node with no cell: its one driver pin is port 0
+  bool inverting = false;
+  bool wire = false;  // an adapter node with no cell: its one driver pin is port 0
 };
 // The signed-port adapter the flattener leaves on a one-bit signal (`sext(a, 1)`): no cell, no delay, and for the one-bit
 // pins of the mapped cells behind it the same signal. A reset that crosses a hierarchy port carries one, and it used to
@@ -207,8 +204,8 @@ bool unit_sext(const Node& node) {
   }
   const auto pos = gu::get_driver_of_sink_name(node, "b");
   const auto src = gu::get_driver_of_sink_name(node, "a");
-  return !pos.is_invalid() && pos.is_const() && gu::const_of(pos).is_just_i64() && gu::const_of(pos).to_just_i64() == 1
-         && !src.is_invalid() && gu::bits_of(src) == 1 && gu::bits_of(node.get_driver_pin(hhds::Port_id(0))) == 1;
+  return !pos.is_invalid() && pos.is_const() && gu::const_of(pos).is_just_i64() && gu::const_of(pos).to_just_i64() == 1 && !src.is_invalid()
+         && gu::bits_of(src) == 1 && gu::bits_of(node.get_driver_pin(hhds::Port_id(0))) == 1;
 }
 Pin transit_sink(const Node& node, const Transit& t) { return t.wire ? gu::setup_sink_by_name(node, "a") : node.get_sink_pin(t.input); }
 Pin transit_driver(const Node& node, const Transit& t) { return t.wire ? node.get_driver_pin(hhds::Port_id(0)) : node.get_driver_pin(t.output); }
@@ -242,17 +239,17 @@ Pin driver_of(const Node& node, const std::string& pin) {
 }
 
 struct Leaf {
-  Pin  sink;
+  Pin sink;
   bool negative = false;
 };
 struct Opaque_leaf {
   std::string name, reason;
-  unsigned    loads = 0;  // sink pins behind it, through buffers and inverters
+  unsigned loads = 0;  // sink pins behind it, through buffers and inverters
 };
 struct Network {
-  Pin                      head;
+  Pin head;
   std::vector<Opaque_leaf> opaque;
-  std::vector<Leaf>        leaves;
+  std::vector<Leaf> leaves;
   std::vector<Node> dead;
   // Graph outputs found behind a transit cell: they go back on the head, behind one inverter when the chain inverted them.
   std::vector<Leaf> ports;
@@ -272,16 +269,15 @@ public:
     }
     ok_[key] = false;  // a loop is never transit
     const auto t = transit_of(lib_, node);
-    bool       ok = t.has_value();
+    bool ok = t.has_value();
     if (ok) {
-      const auto out      = transit_driver(node, *t);
+      const auto out = transit_driver(node, *t);
       const bool inverted = negative != t->inverting;
       for (const auto& edge : out.out_edges()) {
         const auto sink = edge.sink;
         const auto next = sink.get_master_node();
-        const auto nt   = transit_of(lib_, next);
-        const bool through
-            = nt && sink.get_port_id() == transit_sink(next, *nt).get_port_id() && transit_ok(next, inverted);
+        const auto nt = transit_of(lib_, next);
+        const bool through = nt && sink.get_port_id() == transit_sink(next, *nt).get_port_id() && transit_ok(next, inverted);
         const bool leaf = is_core_cell(lib_, next) && sink.get_driver_pins().size() == 1;
         const bool port = next.is_output_node() && (!inverted || lib_.inverter) && sink.get_driver_pins().size() == 1;
         if (!through && !leaf && !port) {
@@ -292,9 +288,10 @@ public:
           } else if (next.is_output_node()) {
             refused_[key] = "a graph output sees the inverted reset and the library has no inverter";
           } else if (!is_core_cell(lib_, next)) {
-            refused_[key] = "load " + (master_name(next).empty() ? "'" + std::string(next.get_name()) + "' (" + std::string(Ntype::get_name(gu::type_op_of(next)))
-                                                                         + ", no cell master)"
-                                                                   : master_name(next))
+            refused_[key] = "load "
+                            + (master_name(next).empty()
+                                   ? "'" + std::string(next.get_name()) + "' (" + std::string(Ntype::get_name(gu::type_op_of(next))) + ", no cell master)"
+                                   : master_name(next))
                             + " is not a core cell";
           } else if (sink.get_driver_pins().size() != 1) {
             refused_[key] = "a load pin has several drivers";
@@ -315,7 +312,7 @@ public:
     for (const auto& edge : driver.out_edges()) {
       const auto sink = edge.sink;
       const auto node = sink.get_master_node();
-      const auto t    = transit_of(lib_, node);
+      const auto t = transit_of(lib_, node);
       if (t && sink.get_port_id() == transit_sink(node, *t).get_port_id() && transit_ok(node, negative)) {
         net.dead.push_back(node);
         walk(transit_driver(node, *t), negative != t->inverting, net, true);
@@ -323,17 +320,16 @@ public:
         net.leaves.push_back({sink, negative});
         if (!t) {
           if (const auto skip = lib_.excluded.find(master_name(node)); skip != lib_.excluded.end()) {
-            net.opaque.push_back({std::string(node.get_name()),
-                                  "master " + skip->first + " is " + skip->second.reason,
-                                  loads_behind(node.get_driver_pin(skip->second.output))});
+            net.opaque.push_back(
+                {std::string(node.get_name()), "master " + skip->first + " is " + skip->second.reason, loads_behind(node.get_driver_pin(skip->second.output))});
           }
         }
         if (t && sink.get_port_id() == transit_sink(node, *t).get_port_id()) {
           // A buffer or inverter that stays a plain sink: whatever it drives is not regrouped, and the fanout behind it
           // is not bounded by the tree. Say what stopped the walk.
           const auto why = refused_.find(key_of(node));
-          net.opaque.push_back({std::string(node.get_name()), why == refused_.end() ? std::string("refused") : why->second,
-                                loads_behind(transit_driver(node, *t))});
+          net.opaque.push_back(
+              {std::string(node.get_name()), why == refused_.end() ? std::string("refused") : why->second, loads_behind(transit_driver(node, *t))});
         }
       } else if (below && node.is_output_node()) {
         net.ports.push_back({sink, negative});
@@ -345,13 +341,13 @@ public:
   Pin head_of(Pin driver) {
     for (int guard = 0; guard < 4096 && !driver.is_invalid(); ++guard) {
       const auto node = driver.get_master_node();
-      const auto t    = transit_of(lib_, node);
+      const auto t = transit_of(lib_, node);
       if (!t || transit_driver(node, *t).get_port_id() != driver.get_port_id()) {
         break;
       }
       const auto sink_pin = transit_sink(node, *t);
-      const auto drivers  = sink_pin.get_driver_pins();
-      const auto up       = drivers.size() == 1 ? drivers.front() : Pin{};
+      const auto drivers = sink_pin.get_driver_pins();
+      const auto up = drivers.size() == 1 ? drivers.front() : Pin{};
       if (up.is_invalid() || up.is_const()) {
         break;
       }
@@ -365,7 +361,7 @@ public:
     unsigned count = 0;
     for (const auto& edge : driver.out_edges()) {
       const auto node = edge.sink.get_master_node();
-      const auto t    = transit_of(lib_, node);
+      const auto t = transit_of(lib_, node);
       if (t && depth < 8 && edge.sink.get_port_id() == transit_sink(node, *t).get_port_id()) {
         count += loads_behind(transit_driver(node, *t), depth + 1);
       } else {
@@ -376,8 +372,8 @@ public:
   }
 
 private:
-  const Lib&                 lib_;
-  std::map<Key, bool>        ok_;
+  const Lib& lib_;
+  std::map<Key, bool> ok_;
   std::map<Key, std::string> refused_;
 };
 
@@ -386,7 +382,7 @@ Pin root_clock(const Lib& lib, Pin driver) {
   for (int guard = 0; guard < 64 && !driver.is_invalid(); ++guard) {
     const auto node = driver.get_master_node();
     const auto name = master_name(node);
-    Pin        up;
+    Pin up;
     if (const auto it = lib.icgs.find(name); it != lib.icgs.end()) {
       up = driver_of(node, it->second->clk_pin);
     } else if (const auto b = lib.buffers.find(name); b != lib.buffers.end()) {
@@ -423,8 +419,10 @@ std::optional<Pin> leaf_clock(const Lib& lib, const Pin& sink) {
     return root_clock(lib, clk);
   }
   std::map<Key, std::pair<Pin, unsigned>> votes;
-  std::set<Key>                            seen{key_of(node)};
-  std::vector<std::pair<Node, int>>        work{{node, 0}};
+  std::set<Key> seen{key_of(node)};
+  std::vector<std::pair<Node, int>> work{
+      {node, 0}
+  };
   for (size_t i = 0; i < work.size(); ++i) {
     const auto [cell, depth] = work[i];
     for (const auto& out : cell.out_sorted_pins()) {
@@ -435,8 +433,8 @@ std::optional<Pin> leaf_clock(const Lib& lib, const Pin& sink) {
             const auto clk = driver_of(next, flop->clk_pin);
             if (!clk.is_invalid() && !clk.is_const()) {
               const auto root = root_clock(lib, clk);
-              auto&      vote = votes[key_of(root)];
-              vote.first      = root;
+              auto& vote = votes[key_of(root)];
+              vote.first = root;
               ++vote.second;
             }
           }
@@ -446,9 +444,8 @@ std::optional<Pin> leaf_clock(const Lib& lib, const Pin& sink) {
       }
     }
   }
-  const auto best = std::max_element(votes.begin(), votes.end(), [](const auto& a, const auto& b) {
-    return std::tie(a.second.second, b.first) < std::tie(b.second.second, a.first);
-  });
+  const auto best = std::max_element(votes.begin(), votes.end(),
+                                     [](const auto& a, const auto& b) { return std::tie(a.second.second, b.first) < std::tie(b.second.second, a.first); });
   if (best == votes.end()) {
     return std::nullopt;
   }
@@ -470,8 +467,7 @@ std::string pin_label(const hhds::Graph& graph, const Pin& pin) {
 
 // Bisect into groups of at most `fanout` neighbours: split sizes are multiples of fanout, so only the last
 // group of a run is short.
-void cluster(std::vector<std::pair<Leaf, std::pair<double, double>>>& items, size_t lo, size_t hi, unsigned fanout,
-             std::vector<std::vector<Leaf>>& groups) {
+void cluster(std::vector<std::pair<Leaf, std::pair<double, double>>>& items, size_t lo, size_t hi, unsigned fanout, std::vector<std::vector<Leaf>>& groups) {
   const size_t n = hi - lo;
   if (n <= fanout) {
     std::vector<Leaf> group;
@@ -488,14 +484,14 @@ void cluster(std::vector<std::pair<Leaf, std::pair<double, double>>>& items, siz
     min_y = std::min(min_y, items[i].second.second);
     max_y = std::max(max_y, items[i].second.second);
   }
-  const bool   by_x = (max_x - min_x) >= (max_y - min_y);
-  const auto   cmp  = [by_x](const auto& a, const auto& b) {
+  const bool by_x = (max_x - min_x) >= (max_y - min_y);
+  const auto cmp = [by_x](const auto& a, const auto& b) {
     return by_x ? std::tie(a.second.first, a.second.second) < std::tie(b.second.first, b.second.second)
                 : std::tie(a.second.second, a.second.first) < std::tie(b.second.second, b.second.first);
   };
   std::sort(items.begin() + lo, items.begin() + hi, cmp);
   const size_t groups_n = (n + fanout - 1) / fanout;
-  const size_t left     = std::max<size_t>(1, groups_n / 2) * fanout;
+  const size_t left = std::max<size_t>(1, groups_n / 2) * fanout;
   cluster(items, lo, lo + left, fanout, groups);
   cluster(items, lo + left, hi, fanout, groups);
 }
@@ -530,8 +526,7 @@ std::vector<std::vector<Leaf>> group_leaves(std::vector<Leaf> leaves, unsigned f
 
 class Builder {
 public:
-  Builder(hhds::Graph& graph, const Lib& lib, const Options& options, Stats& stats)
-      : graph_(graph), lib_(lib), options_(options), stats_(stats) {
+  Builder(hhds::Graph& graph, const Lib& lib, const Options& options, Stats& stats) : graph_(graph), lib_(lib), options_(options), stats_(stats) {
     library_ = graph.get_io()->get_library();
     if (!lib.buffer->input_capacitance_ff.empty() && lib.buffer->input_capacitance_ff.front() > 0) {
       pin_ff_ = lib.buffer->input_capacitance_ff.front();
@@ -561,8 +556,8 @@ public:
       return;
     }
     const auto& master = lib_.inverter_sizes.empty() ? *lib_.inverter : *lib_.inverter_sizes.front();
-    auto        inv    = mint(identity_io(library_, master), head.get_master_node(), "p", 0, identity_of(ports));
-    auto        out    = inv.create_driver_pin(master.output);
+    auto inv = mint(identity_io(library_, master), head.get_master_node(), "p", 0, identity_of(ports));
+    auto out = inv.create_driver_pin(master.output);
     gu::set_bits(out, 1);
     inv.create_sink_pin(master.inputs.front()).connect_driver(head);
     for (auto port : ports) {
@@ -572,7 +567,7 @@ public:
   void cap_head(const Pin& head, const Position_of& position_of, Domain_stats& domain) {
     position_of_ = &position_of;
     std::vector<Leaf> loads;
-    std::vector<Pin>  pins;
+    std::vector<Pin> pins;
     for (const auto& edge : head.out_edges()) {
       const auto sink = edge.sink;
       if (is_core_cell(lib_, sink.get_master_node()) && sink.get_driver_pins().size() == 1) {
@@ -582,7 +577,7 @@ public:
     }
     // The head is a design cell this pass does not size: what the smallest buffer would carry is all it is given.
     const double comfortable = comfort(lib_.buffer_sizes.front()->max_capacitance_ff);
-    Box          spread;
+    Box spread;
     if (loads.size() <= options_.fanout && load_of(pins, spread) <= comfortable) {
       return;
     }
@@ -595,7 +590,7 @@ public:
       const auto owner = minted_owner_.find(instance);
       return position_of ? position_of(owner == minted_owner_.end() ? instance : std::string_view{owner->second}) : std::nullopt;
     };
-    const auto        first = mark();
+    const auto first = mark();
     std::vector<Node> owners;
     pins.clear();
     for (const auto& group : group_leaves(std::move(loads), options_.fanout, position_of ? where : Position_of{})) {
@@ -619,8 +614,7 @@ public:
   }
 
   // One (reset root, clock domain) tree at `depth` flop levels. Both polarities share the depth.
-  void build(const Pin& head, const Pin& clock, std::vector<Leaf> leaves, unsigned depth, const Position_of& position_of,
-             Domain_stats& domain) {
+  void build(const Pin& head, const Pin& clock, std::vector<Leaf> leaves, unsigned depth, const Position_of& position_of, Domain_stats& domain) {
     position_of_ = &position_of;
     for (const bool negative : {false, true}) {
       std::vector<Leaf> mine;
@@ -673,10 +667,10 @@ private:
   // derives the trees again and finds a cell's place, from the call before, by its name: the same loads give the
   // same name and so the same place, and a cell that drives something else is a new name with no place to inherit.
   Node mint(const std::shared_ptr<hhds::GraphIO>& io, const Node& owner, std::string_view tag, unsigned level, uint64_t identity) {
-    auto        cell      = gu::create_typed_node(graph_, Ntype_op::Sub);
+    auto cell = gu::create_typed_node(graph_, Ntype_op::Sub);
     cell.set_subnode(io);
-    const auto  load_name = std::string(owner.get_name());
-    const auto  dot       = load_name.rfind('.');
+    const auto load_name = std::string(owner.get_name());
+    const auto dot = load_name.rfind('.');
     // Physical flattening drops anonymous region wrappers on unique cells.
     // Mint the published name in its lasting scope. The load hash still
     // distinguishes otherwise identical sink names from different regions.
@@ -706,7 +700,7 @@ private:
   // Where the loads of a driver are, and what they and their wire weigh.
   struct Box {
     double xl = 1e300, yl = 1e300, xh = -1e300, yh = -1e300;
-    void   add(const std::pair<double, double>& at) {
+    void add(const std::pair<double, double>& at) {
       xl = std::min(xl, at.first);
       xh = std::max(xh, at.first);
       yl = std::min(yl, at.second);
@@ -718,8 +712,8 @@ private:
         add(std::pair{other.xh, other.yh});
       }
     }
-    [[nodiscard]] bool                      any() const { return xl <= xh; }
-    [[nodiscard]] double                    hpwl() const { return any() ? (xh - xl) + (yh - yl) : 0; }
+    [[nodiscard]] bool any() const { return xl <= xh; }
+    [[nodiscard]] double hpwl() const { return any() ? (xh - xl) + (yh - yl) : 0; }
     [[nodiscard]] std::pair<double, double> center() const { return {(xl + xh) / 2, (yl + yh) / 2}; }
   };
   // A cell minted in this call sits at the middle of what it drives; any other cell where the placement has it.
@@ -733,8 +727,7 @@ private:
   double pin_ff(const Pin& sink) const {
     const auto name = master_name(sink.get_master_node());
     for (const auto* cells : {&lib_.buffers, &lib_.inverters}) {
-      if (const auto it = cells->find(name);
-          it != cells->end() && !it->second->input_capacitance_ff.empty() && it->second->input_capacitance_ff.front() > 0) {
+      if (const auto it = cells->find(name); it != cells->end() && !it->second->input_capacitance_ff.empty() && it->second->input_capacitance_ff.front() > 0) {
         return it->second->input_capacitance_ff.front();
       }
     }
@@ -755,9 +748,7 @@ private:
     return pins + wire_ff(box, sinks.size());
   }
   // A cell carries a load comfortably up to half its capacitance limit (no limit stated: any load).
-  static double comfort(const std::optional<double>& limit) {
-    return limit && *limit > 0 ? *limit / 2 : std::numeric_limits<double>::infinity();
-  }
+  static double comfort(const std::optional<double>& limit) { return limit && *limit > 0 ? *limit / 2 : std::numeric_limits<double>::infinity(); }
   // The driver's output slew on a lumped load (10-90% of an RC step, 2.2 R C) stays within a share of the Liberty
   // max_transition, so the sinks it reaches through the wire still meet the limit. Unstated data: no limit.
   static bool slew_ok(double resistance_ohm, double max_transition_ps, double load_ff) {
@@ -799,7 +790,7 @@ private:
     if (strongest_fits || sinks.size() <= 1 || guard > 8 || lib_.buffer_sizes.empty()) {
       return {std::move(sinks)};
     }
-    Box        box;
+    Box box;
     const auto load = load_of(sinks, box);
     if (guard > 0 && fits(*lib_.buffer_sizes.back(), load)) {
       return {std::move(sinks)};
@@ -830,9 +821,9 @@ private:
 
   // One buffer for `loads`, sized for them: its input pin.
   Pin buffer_for(const std::vector<Pin>& loads, const Node& owner, std::string_view tag, unsigned level, Domain_stats& domain) {
-    Box         box;
+    Box box;
     const auto& master = sized(lib_.buffer_sizes, load_of(loads, box));
-    auto        cell   = mint(identity_io(library_, master), owner, tag, level, identity_of(loads));
+    auto cell = mint(identity_io(library_, master), owner, tag, level, identity_of(loads));
     sit(cell, box);
     ++stats_.buffers;
     ++domain.buffers;
@@ -851,7 +842,7 @@ private:
       gu::drop_drivers(load);
     }
     while (loads.size() > options_.fanout) {
-      std::vector<Pin>  next;
+      std::vector<Pin> next;
       std::vector<Node> next_owner;
       for (size_t lo = 0; lo < loads.size(); lo += options_.fanout) {
         const size_t hi = std::min(loads.size(), lo + options_.fanout);
@@ -859,7 +850,7 @@ private:
         next_owner.push_back(own[lo]);
       }
       loads = std::move(next);
-      own   = std::move(next_owner);
+      own = std::move(next_owner);
       ++level;
     }
     return loads;
@@ -873,8 +864,7 @@ private:
     }
   }
 
-  void build_polarity(const Pin& head, const Pin& clock, bool negative, std::vector<std::vector<Leaf>> groups, unsigned depth,
-                      Domain_stats& domain) {
+  void build_polarity(const Pin& head, const Pin& clock, bool negative, std::vector<std::vector<Leaf>> groups, unsigned depth, Domain_stats& domain) {
     const auto f = options_.fanout;
     // Flops of an inverting-Q family flip the reset once per level: where the parity is wrong one inverter fixes it.
     const bool flips = depth % 2 == 1 && lib_.flop->q_inverted;
@@ -885,7 +875,7 @@ private:
     }
     if (depth == 0) {
       // Flat: one inverter at the root where the polarity asks for it, then buffers where the cap asks for them.
-      std::vector<Pin>  leaf_sinks;
+      std::vector<Pin> leaf_sinks;
       std::vector<Node> leaf_owner;
       for (size_t g = 0; g < groups.size(); ++g) {
         for (const auto& leaf : groups[g]) {
@@ -893,12 +883,12 @@ private:
           leaf_owner.push_back(group_owner[g]);
         }
       }
-      auto top    = reduce(std::move(leaf_sinks), leaf_owner, domain);
-      Pin  source = head;
+      auto top = reduce(std::move(leaf_sinks), leaf_owner, domain);
+      Pin source = head;
       if (invert) {
-        Box         box;
+        Box box;
         const auto& master = sized(lib_.inverter_sizes, load_of(top, box));
-        auto        inv    = mint(identity_io(library_, master), group_owner.front(), "i", 0, identity_of(top));
+        auto inv = mint(identity_io(library_, master), group_owner.front(), "i", 0, identity_of(top));
         sit(inv, box);
         auto out = inv.create_driver_pin(master.output);
         gu::set_bits(out, 1);
@@ -913,8 +903,8 @@ private:
     // G leaf groups, one leaf flop each. The tree branches by r per level, r = G^(1/depth) (capped by the fanout):
     // a deeper tree has narrower fan-out at every hop, so every hop is shorter, not just one more stage.
     const size_t G = groups.size();
-    size_t       r = static_cast<size_t>(std::ceil(std::pow(double(G), 1.0 / double(depth))));
-    r              = std::clamp<size_t>(r, 2, f);
+    size_t r = static_cast<size_t>(std::ceil(std::pow(double(G), 1.0 / double(depth))));
+    r = std::clamp<size_t>(r, 2, f);
     std::vector<size_t> counts(depth);  // counts[k] flops at level k+1
     counts[depth - 1] = G;
     for (int k = int(depth) - 2; k >= 0; --k) {
@@ -929,11 +919,11 @@ private:
     }
     // What every flop drives, bottom up: a leaf flop its group (or the one inverter in front of it), a flop above
     // the r flops below it, each in the middle of its own loads.
-    std::vector<std::vector<Box>>    boxes(depth);
+    std::vector<std::vector<Box>> boxes(depth);
     std::vector<std::vector<double>> loads(depth);
     std::vector<const liberty::Comb_cell*> leaf_inverter(G, nullptr);
     std::vector<std::vector<std::vector<Pin>>> leaf_parts(G);  // the buffered parts of a group (one: driven directly)
-    std::vector<std::vector<uint64_t>>     ids(depth);  // the sinks beneath every flop
+    std::vector<std::vector<uint64_t>> ids(depth);             // the sinks beneath every flop
     boxes[depth - 1].resize(G);
     loads[depth - 1].resize(G);
     ids[depth - 1].resize(G);
@@ -942,12 +932,12 @@ private:
       for (const auto& leaf : groups[g]) {
         sinks.push_back(leaf.sink);
       }
-      ids[depth - 1][g]       = identity_of(sinks);
-      double group_load       = load_of(sinks, boxes[depth - 1][g]);
+      ids[depth - 1][g] = identity_of(sinks);
+      double group_load = load_of(sinks, boxes[depth - 1][g]);
       {
-        const bool strongest = invert ? fits(*lib_.inverter_sizes.back(), group_load)
-                                      : flop_fits(*lib_.flop_sizes.back().first, lib_.flop_sizes.back().second, group_load);
-        leaf_parts[g]        = drive_split(sinks, strongest);
+        const bool strongest
+            = invert ? fits(*lib_.inverter_sizes.back(), group_load) : flop_fits(*lib_.flop_sizes.back().first, lib_.flop_sizes.back().second, group_load);
+        leaf_parts[g] = drive_split(sinks, strongest);
         if (leaf_parts[g].size() > 1) {
           // The driver now carries one buffer per part, each in the middle of its sinks.
           Box centers;
@@ -963,7 +953,7 @@ private:
       }
       if (invert) {
         leaf_inverter[g] = &sized(lib_.inverter_sizes, group_load);
-        const auto& in   = leaf_inverter[g]->input_capacitance_ff;
+        const auto& in = leaf_inverter[g]->input_capacitance_ff;
         loads[depth - 1][g] = in.empty() || in.front() <= 0 ? pin_ff_ : in.front();
       } else {
         loads[depth - 1][g] = group_load;
@@ -974,7 +964,7 @@ private:
       loads[k].resize(counts[k]);
       ids[k].assign(counts[k], hash_util::kFnv1a64_offset);
       for (size_t j = 0; j < counts[k]; ++j) {
-        Box    children;
+        Box children;
         size_t n = 0;
         for (size_t c = j * r; c < std::min(counts[k + 1], (j + 1) * r); ++c, ++n) {
           ids[k][j] = hash_util::fnv1a64(std::format("{:x}|", ids[k + 1][c]), ids[k][j]);
@@ -1018,7 +1008,7 @@ private:
       Pin driver = previous[g];
       if (invert) {
         const auto& master = *leaf_inverter[g];
-        auto        inv    = mint(identity_io(library_, master), group_owner[g], "i", depth, ids[depth - 1][g]);
+        auto inv = mint(identity_io(library_, master), group_owner[g], "i", depth, ids[depth - 1][g]);
         sit(inv, boxes[depth - 1][g]);
         auto out = inv.create_driver_pin(master.output);
         gu::set_bits(out, 1);
@@ -1037,17 +1027,17 @@ private:
     }
   }
 
-  hhds::Graph&                   graph_;
-  const Lib&                     lib_;
-  const Options&                 options_;
-  Stats&                         stats_;
-  hhds::GraphLibrary*            library_ = nullptr;
+  hhds::Graph& graph_;
+  const Lib& lib_;
+  const Options& options_;
+  Stats& stats_;
+  hhds::GraphLibrary* library_ = nullptr;
   std::map<std::string, std::shared_ptr<hhds::GraphIO>> flop_ios_;
-  const Position_of*             position_of_ = nullptr;
-  double                         pin_ff_      = 1;  // a pin the Liberty summary has no capacitance for
+  const Position_of* position_of_ = nullptr;
+  double pin_ff_ = 1;  // a pin the Liberty summary has no capacitance for
   std::map<std::string, std::pair<double, double>, std::less<>> minted_center_;
-  std::set<std::string>          names_;
-  std::vector<std::string>       minted_names_, minted_pins_;
+  std::set<std::string> names_;
+  std::vector<std::string> minted_names_, minted_pins_;
   std::map<std::string, std::string, std::less<>> minted_owner_;  // minted cell -> the load it was named after
 };
 
@@ -1146,13 +1136,13 @@ std::string retarget_for_wns(const Stats& stats, const std::vector<std::string>&
       continue;
     }
     const auto& domain = *it->second;
-    const auto  now    = state.get(domain.name).value_or(domain.depth);
+    const auto now = state.get(domain.name).value_or(domain.depth);
     if (now >= state.max_depth) {
       return {};  // as deep as allowed: nothing a deeper tree can still buy
     }
     // Leaf groups of `fanout` sinks, then log_branching of them: the depth at which every hop branches by <= `branching`.
     const double groups = stats.fanout ? std::ceil(double(domain.sinks) / stats.fanout) : 1.0;
-    const auto   narrow = branching >= 2 && groups > 1 ? static_cast<unsigned>(std::ceil(std::log(groups) / std::log(double(branching)))) : 1u;
+    const auto narrow = branching >= 2 && groups > 1 ? static_cast<unsigned>(std::ceil(std::log(groups) / std::log(double(branching)))) : 1u;
     state.set(domain.name, std::max(now + 1, narrow));
     return domain.name;
   }
@@ -1167,7 +1157,7 @@ std::vector<std::string> retarget_shrink(const Stats& stats, const Timing_of& ti
       continue;
     }
     double worst_slack = 1e300, longest_hop = 0;
-    bool   known       = true;
+    bool known = true;
     for (const auto& label : domain.flop_pins) {
       const auto t = timing(label);
       if (!t.slack) {
@@ -1205,9 +1195,9 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
   Scanner scanner{lib};
 
   // Heads: the top of every reset distribution (a graph input, a design flop, any non-transit driver).
-  std::vector<Pin>          heads;
-  std::set<Key>             seen;
-  const auto                add = [&](const Pin& driver) {
+  std::vector<Pin> heads;
+  std::set<Key> seen;
+  const auto add = [&](const Pin& driver) {
     if (driver.is_invalid() || driver.is_const()) {
       return;
     }
@@ -1255,19 +1245,19 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
 
   // Read-only: the network, its domains and their sinks.
   struct Domain {
-    Pin                       clock;
-    std::vector<Leaf>         leaves;
-    std::optional<unsigned>   current;  // flop levels of the tree in the graph now
-    std::vector<std::string>  cells;    // minted cells already serving it
-    std::vector<std::string>  pins;     // their flop D/Q pin labels
-    unsigned                  flops = 0, buffers = 0;
-    unsigned                  depth = 0;
-    std::string               name;
+    Pin clock;
+    std::vector<Leaf> leaves;
+    std::optional<unsigned> current;  // flop levels of the tree in the graph now
+    std::vector<std::string> cells;   // minted cells already serving it
+    std::vector<std::string> pins;    // their flop D/Q pin labels
+    unsigned flops = 0, buffers = 0;
+    unsigned depth = 0;
+    std::string name;
   };
   struct Planned {
-    Network                  net;
-    std::map<Key, Domain>    domains;
-    bool                     keep = false;
+    Network net;
+    std::map<Key, Domain> domains;
+    bool keep = false;
   };
   std::vector<Planned> plan;
   for (const auto& head : heads) {
@@ -1343,11 +1333,11 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
     // Depth per domain now, so a network that keeps every depth is not touched.
     bool all_keep = any_minted;
     for (auto& [clock_key, domain] : p.domains) {
-      domain.name        = std::format("{}@{}", pin_label(graph, p.net.head), pin_label(graph, domain.clock));
-      const auto sinks   = domain.leaves.size();
+      domain.name = std::format("{}@{}", pin_label(graph, p.net.head), pin_label(graph, domain.clock));
+      const auto sinks = domain.leaves.size();
       const auto fallback = domain.current ? *domain.current : (sinks <= options.fanout ? 0u : 1u);
-      domain.depth       = depth_of ? depth_of(domain.name, sinks, domain.current) : fallback;
-      all_keep           = all_keep && domain.current && *domain.current == domain.depth;
+      domain.depth = depth_of ? depth_of(domain.name, sinks, domain.current) : fallback;
+      all_keep = all_keep && domain.current && *domain.current == domain.depth;
     }
     p.keep = all_keep && !options.regroup;
     plan.push_back(std::move(p));
@@ -1389,20 +1379,20 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
     const size_t first_domain = stats.domains.size();
     for (auto& [clock_key, domain] : p.domains) {
       Domain_stats ds;
-      ds.name  = domain.name;
+      ds.name = domain.name;
       ds.depth = domain.depth;
       ds.sinks = static_cast<unsigned>(domain.leaves.size());
       stats.sinks += ds.sinks;
       if (p.keep) {
-        ds.kept    = true;
-        ds.flops   = domain.flops;
+        ds.kept = true;
+        ds.flops = domain.flops;
         ds.buffers = domain.buffers;
-        ds.cells     = std::move(domain.cells);
+        ds.cells = std::move(domain.cells);
         ds.flop_pins = std::move(domain.pins);
       } else {
         const auto first_cell = builder.mark();
         builder.build(p.net.head, domain.clock, std::move(domain.leaves), domain.depth, position_of, ds);
-        ds.cells     = builder.cells_since(first_cell);
+        ds.cells = builder.cells_since(first_cell);
         ds.flop_pins = builder.pins_since(first_cell);
       }
       stats.domains.push_back(std::move(ds));
@@ -1423,8 +1413,7 @@ Stats build_reset(hhds::Graph& graph, const physical::Technology& tech, const li
   return stats;
 }
 
-Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,
-                        const Place_call& call) {
+Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, const Place_call& call) {
   std::unordered_map<std::string_view, std::pair<double, double>> placed_at;
   if (call.seed) {
     placed_at.reserve(call.seed->components.size());
@@ -1438,19 +1427,15 @@ Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, co
     const auto found = placed_at.find(instance);
     return found == placed_at.end() ? std::nullopt : std::optional{found->second};
   };
-  const bool   frozen   = !placed_at.empty() && call.no_gp;
-  const bool   regroup  = !frozen && !placed_at.empty() && call.depth && !call.depth->clustered;
+  const bool frozen = !placed_at.empty() && call.no_gp;
+  const bool regroup = !frozen && !placed_at.empty() && call.depth && !call.depth->clustered;
   Depth_policy depth_of = call.depth ? call.depth->policy(call.fanout) : Depth_policy{};
   if (frozen && depth_of) {
     depth_of = [wanted = std::move(depth_of)](std::string_view domain, size_t sinks, std::optional<unsigned> current) {
       return current ? *current : wanted(domain, sinks, current);
     };
   }
-  auto stats = build_reset(graph,
-                           tech,
-                           cells,
-                           {.fanout = call.fanout, .regroup = regroup, .wire_ff_per_unit = call.wire_ff_per_unit},
-                           depth_of,
+  auto stats = build_reset(graph, tech, cells, {.fanout = call.fanout, .regroup = regroup, .wire_ff_per_unit = call.wire_ff_per_unit}, depth_of,
                            placed_at.empty() ? Position_of{} : position_of);
   if (regroup) {
     call.depth->clustered = true;

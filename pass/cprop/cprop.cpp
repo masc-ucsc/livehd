@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "cprop.hpp"
 
@@ -46,9 +46,7 @@ namespace {
 // A constant a fold may absorb into a new merged constant: fully known. A
 // '?'-bearing constant is a literal (one const node, Q5); folding it into a
 // new constant would split it (P7), so the folds treat it like a signal.
-[[nodiscard]] bool is_known_const(const hhds::Pin_class& pin) {
-  return pin.is_const() && !livehd::graph_util::const_of(pin).has_unknowns();
-}
+[[nodiscard]] bool is_known_const(const hhds::Pin_class& pin) { return pin.is_const() && !livehd::graph_util::const_of(pin).has_unknowns(); }
 
 // This node's operands, in ascending sink-port order, as a SNAPSHOT.
 //
@@ -79,7 +77,7 @@ bool is_two_arm_mux(const Cprop::Inp_pins& edges) {
 // before cprop could inspect a single node. TolG is responsible for producing
 // a valid graph, so cprop does not run a second cycle-management algorithm.
 std::vector<hhds::Node_class> stable_nodes(hhds::Graph* g) {
-  livehd::cprop_profile::Timer  timer(livehd::cprop_profile::order);
+  livehd::cprop_profile::Timer timer(livehd::cprop_profile::order);
   std::vector<hhds::Node_class> nodes;
   for (auto node : g->body().nodes(hhds::Node_order::forward)) {
     nodes.push_back(node);
@@ -124,10 +122,9 @@ bool fits_unsigned_window(const hhds::Pin_class& pin, int width) {
     return {};
   }
   auto master = spin.get_master_node();
-  auto op     = type_op_of(master);
+  auto op = type_op_of(master);
   return Ntype::get_sink_name(op, spin.get_port_id());
 }
-
 
 using livehd::muxctx::Bool_condition;
 
@@ -172,10 +169,9 @@ using livehd::muxctx::Bool_condition;
   }
   auto condition = compute_bool_condition(p);
   if (condition) {
-    facts.conditions.emplace(p.get_class_index(),
-                             std::pair{condition->base == p && condition->true_when_base ? livehd::Cprop_wiring::Reference{}
-                                                                                         : facts.wiring.reference(condition->base),
-                                       condition->true_when_base});
+    facts.conditions.emplace(p.get_class_index(), std::pair{condition->base == p && condition->true_when_base ? livehd::Cprop_wiring::Reference{}
+                                                                                                              : facts.wiring.reference(condition->base),
+                                                            condition->true_when_base});
   }
   return condition;
 }
@@ -189,13 +185,12 @@ using livehd::muxctx::Bool_condition;
 // any cycle). See graph/split_selfref.cpp for the cycle-gated, node-CREATING
 // rules (Mux/EQ/distribute) this deliberately does NOT duplicate.
 
-
 constexpr std::pair<int, int> kFpBail{-1, -1};
 // Canonicalizing one flat, disjoint Or/SHL pack scans immediate operands. Chisel-generated state bundles can
 // legitimately carry hundreds of lanes (Rob: 520); refusing them leaves pure
 // wiring for ABC to bit-blast independently. Keep a generous hard ceiling for
 // malformed/adversarial graphs while covering normal generated aggregates.
-constexpr int                 kConcatPackFanInLimit = 4096;
+constexpr int kConcatPackFanInLimit = 4096;
 
 // The CONSTANT shift amount of a SHL, or <0 when not a bounded constant.
 [[nodiscard]] int const_shl_amount(const hhds::Node_class& m) {
@@ -235,8 +230,8 @@ using livehd::cprop_value::is_bool01;
     return {};
   }
   hhds::Pin_class value;
-  int             matches = 0;
-  int             total   = 0;
+  int matches = 0;
+  int total = 0;
   for (auto isnk : n.inp_sorted_pins()) {
     auto idrv = isnk.get_driver_pin();
     ++total;
@@ -277,8 +272,8 @@ using livehd::cprop_value::is_bool01;
 
 struct Pack_lane {
   hhds::Pin_class value;
-  int             lo{0};
-  int             hi{0};  // half-open
+  int lo{0};
+  int hi{0};  // half-open
 };
 
 // The measured worst case is a full-word pack of 47-64 single-bit writes;
@@ -291,7 +286,7 @@ constexpr int kPackMaxWidth = 1 << 20;
 // below are free functions and the class members are not reachable from this
 // namespace.
 void sweep_dead_node(const hhds::Node_class& n) {
-  std::deque<hhds::Node_class>           work;
+  std::deque<hhds::Node_class> work;
   // ENQUEUED-ONCE, like Cprop::bwd_del_node's `potential_set`. Without it a node
   // that drives the swept one through TWO edges (`x*x`, a value written into two
   // lanes) is queued twice: the first pop deletes it and the second pops a stale
@@ -302,8 +297,8 @@ void sweep_dead_node(const hhds::Node_class& n) {
   while (!work.empty()) {
     auto cur = work.front();
     work.pop_front();
-    if (cur.is_invalid() || Ntype::is_loop_last(type_op_of(cur)) || livehd::graph_util::is_builtin_node(cur)
-        || type_op_of(cur) == Ntype_op::Hotmux || cur.has_out_edges()) {
+    if (cur.is_invalid() || Ntype::is_loop_last(type_op_of(cur)) || livehd::graph_util::is_builtin_node(cur) || type_op_of(cur) == Ntype_op::Hotmux
+        || cur.has_out_edges()) {
       continue;
     }
     for (const auto& in_pin : cur.inp_sorted_pins()) {
@@ -400,18 +395,17 @@ void emit_concat(hhds::Graph& g, hhds::Node_class& node, const std::vector<Pack_
   // that leading padding is zero, so its settled range remains valid even
   // when the explicit lane windows occupy more bits. A structural capacity
   // alone is not such a proof; use only the active range analysis here.
-  const int  proven_width
-      = livehd::cprop_value::active && livehd::cprop_value::active->range ? livehd::cprop_value::active->range(output) : -1;
+  const int proven_width = livehd::cprop_value::active && livehd::cprop_value::active->range ? livehd::cprop_value::active->range(output) : -1;
   clear_all_sinks(node);
   livehd::graph_util::set_type_op(node, Ntype_op::Concat);
 
   int32_t total = 0;
   for (size_t i = 0; i < tiled.size(); ++i) {
-    const auto&   l     = tiled[tiled.size() - 1 - i];
-    const int32_t w     = l.hi - l.lo;
-    auto          value = l.value;
+    const auto& l = tiled[tiled.size() - 1 - i];
+    const int32_t w = l.hi - l.lo;
+    auto value = l.value;
     if (!fits_unsigned_window(value, w)) {
-      auto       mask   = Dlop::get_mask_value(w);
+      auto mask = Dlop::get_mask_value(w);
       // P7: a constant lane is re-minted only when its window is fully known;
       // a window holding '?' bits stays a Get_mask over that literal.
       const auto masked = value.is_const() ? std::optional<Dlop>(*const_of(value).and_op(*mask)) : std::nullopt;
@@ -419,17 +413,13 @@ void emit_concat(hhds::Graph& g, hhds::Node_class& node, const std::vector<Pack_
         value = livehd::cprop_value::create_folded_const(g, *masked);
       } else {
         auto get = make_node(g, Ntype_op::Get_mask);
-        livehd::graph_util::connect_mask_operands(get,
-                                                  value,
-                                                  livehd::graph_util::mask_window(*mask).first,
-                                                  livehd::graph_util::mask_window(*mask).second);
+        livehd::graph_util::connect_mask_operands(get, value, livehd::graph_util::mask_window(*mask).first, livehd::graph_util::mask_window(*mask).second);
         value = get.create_driver_pin(0);
         livehd::graph_util::set_ubits(value, w);
       }
     }
     livehd::graph_util::setup_sink_pid(node, static_cast<hhds::Port_id>(2 * i)).connect_driver(value);
-    livehd::graph_util::setup_sink_pid(node, static_cast<hhds::Port_id>(2 * i + 1))
-        .connect_driver(create_const(g, *Dlop::create_integer(w)));
+    livehd::graph_util::setup_sink_pid(node, static_cast<hhds::Port_id>(2 * i + 1)).connect_driver(create_const(g, *Dlop::create_integer(w)));
     total += w;
   }
 
@@ -477,27 +467,25 @@ bool canonicalize_set_mask_pack(hhds::Graph& g, hhds::Node_class& node) {
     }
   }
   const size_t new_slices = slices.size();
-  const auto&  costs      = livehd::cprop_value::active->write_costs;
-  const auto   cost       = costs.find(output.get_class_index());
+  const auto& costs = livehd::cprop_value::active->write_costs;
+  const auto cost = costs.find(output.get_class_index());
   if (new_slices >= (cost == costs.end() ? 1 : cost->second)) {
     return false;
   }
-  const auto                    old_inputs = node.inp_pins_snapshot();
+  const auto old_inputs = node.inp_pins_snapshot();
   std::vector<hhds::Node_class> old_producers;
   for (auto input : old_inputs) {
     old_producers.push_back(input.get_driver_pin().get_master_node());
   }
-  std::vector<Pack_lane>                          lanes;
+  std::vector<Pack_lane> lanes;
   absl::flat_hash_map<Slice_key, hhds::Pin_class> emitted;
   for (const auto& piece : *pieces) {
-    auto       value       = piece.source;
-    const int  bits        = piece.hi - piece.lo;
+    auto value = piece.source;
+    const int bits = piece.hi - piece.lo;
     // P7: a constant piece is re-minted only when fully known. A '?' piece is
     // the literal itself when the window covers it, and otherwise a Get_mask
     // over the literal (a new constant for it would split the literal).
-    const auto const_piece = value.is_const()
-                                 ? std::optional<Dlop>(*const_of(value).get_mask_op_opt(piece.source_lo, piece.source_lo + bits))
-                                 : std::nullopt;
+    const auto const_piece = value.is_const() ? std::optional<Dlop>(*const_of(value).get_mask_op_opt(piece.source_lo, piece.source_lo + bits)) : std::nullopt;
     if (const_piece && !const_piece->has_unknowns()) {
       value = livehd::cprop_value::create_folded_const(g, *const_piece);
     } else if (const_piece && const_piece->same_repr(const_of(value))) {
@@ -508,7 +496,7 @@ bool canonicalize_set_mask_pack(hhds::Graph& g, hhds::Node_class& node) {
         value = it->second;
       } else {
         auto get = livehd::cprop_value::make_get_mask(g, value, piece.source_lo, piece.source_lo + bits);
-        value    = get.create_driver_pin(0);
+        value = get.create_driver_pin(0);
         livehd::graph_util::set_ubits(value, bits);
         emitted.emplace(key, value);
       }
@@ -562,9 +550,9 @@ bool canonicalize_or_pack(hhds::Graph& g, hhds::Node_class& node) {
     return false;
   }
 
-  std::vector<Pack_lane>        lanes;
+  std::vector<Pack_lane> lanes;
   std::vector<hhds::Node_class> shifts;
-  int                           fan_in = 0;
+  int fan_in = 0;
   for (auto isnk : node.inp_sorted_pins()) {
     if (++fan_in > kConcatPackFanInLimit) {
       return false;
@@ -573,11 +561,11 @@ bool canonicalize_or_pack(hhds::Graph& g, hhds::Node_class& node) {
       return false;  // Or has ONE operand bank; anything else is not this shape
     }
     auto value = isnk.get_driver_pin();
-    int  shift = 0;
-    auto m     = value.get_master_node();
+    int shift = 0;
+    auto m = value.get_master_node();
     if (!m.is_invalid() && type_op_of(m) == Ntype_op::SHL) {
       const int k = const_shl_amount(m);
-      auto      x = drv_at(m, 0);
+      auto x = drv_at(m, 0);
       if (k < 0 || x.is_invalid()) {
         return false;  // runtime shift amount: no constant window
       }
@@ -660,14 +648,14 @@ void Cprop::collapse_forward_same_op(hhds::Node_class& node, Inp_pins& inp_edges
   }
   struct Operand {
     hhds::Pin_class pin;
-    unsigned        bank;
+    unsigned bank;
   };
   std::vector<Operand> pending;
   for (const auto& sink : inp_edges_ordered) {
     pending.push_back({sink.get_driver_pin(), Ntype::sink_bank(op, sink.get_port_id())});
   }
-  std::vector<hhds::Node_class>          absorbed;
-  std::vector<Operand>                   leaves;
+  std::vector<hhds::Node_class> absorbed;
+  std::vector<Operand> leaves;
   absl::flat_hash_set<hhds::Class_index> owned{node.get_class_index()};
   while (!pending.empty()) {
     auto value = pending.back();
@@ -680,8 +668,7 @@ void Cprop::collapse_forward_same_op(hhds::Node_class& node, Inp_pins& inp_edges
       }
       absorbed.push_back(child);
       for (const auto& sink : child.inp_sorted_pins()) {
-        pending.push_back(
-            {sink.get_driver_pin(), op == Ntype_op::Sum ? value.bank ^ Ntype::sink_bank(op, sink.get_port_id()) : 0u});
+        pending.push_back({sink.get_driver_pin(), op == Ntype_op::Sum ? value.bank ^ Ntype::sink_bank(op, sink.get_port_id()) : 0u});
       }
     } else {
       leaves.push_back(value);
@@ -704,10 +691,10 @@ void Cprop::collapse_forward_same_op(hhds::Node_class& node, Inp_pins& inp_edges
       if (type_op_of(child) != Ntype_op::Sum || livehd::graph_util::has_color(child) || owned.contains(child.get_class_index())) {
         continue;
       }
-      Operand              variable{};
-      int                  nvariables = 0;
-      int                  ninputs    = 0;
-      bool                 foldable   = true;
+      Operand variable{};
+      int nvariables = 0;
+      int ninputs = 0;
+      bool foldable = true;
       std::vector<Operand> literals;
       for (const auto& sink : child.inp_sorted_pins()) {
         if (++ninputs > 3) {
@@ -741,10 +728,10 @@ void Cprop::collapse_forward_same_op(hhds::Node_class& node, Inp_pins& inp_edges
   // parity through a hash lookup instead of scanning the consumer's bank.
   struct Term {
     hhds::Pin_class pin;
-    int64_t         count = 0;
+    int64_t count = 0;
   };
   absl::flat_hash_map<hhds::Class_index, size_t> index;
-  std::vector<Term>                              terms;
+  std::vector<Term> terms;
   for (const auto& value : leaves) {
     auto [it, fresh] = index.try_emplace(value.pin.get_class_index(), terms.size());
     if (fresh) {
@@ -820,9 +807,8 @@ namespace {
 //
 // Inner ops: any op whose value Cone_eval can compute three-valued.
 [[nodiscard]] bool is_cone_op(Ntype_op op) {
-  return op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Not || op == Ntype_op::Get_mask
-         || op == Ntype_op::Concat || op == Ntype_op::Set_mask || op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::Sext
-         || op == Ntype_op::Mux;
+  return op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Not || op == Ntype_op::Get_mask || op == Ntype_op::Concat
+         || op == Ntype_op::Set_mask || op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::Sext || op == Ntype_op::Mux;
 }
 
 // Roots: the ops that can DROP '?' bits (an And with 0, an Or with 1, a
@@ -832,8 +818,8 @@ namespace {
 // EQ/LT/GT stay out: the passes that read a multi-operand compare bank
 // disagree on what it means (see the LT/GT all-constant fold).
 [[nodiscard]] bool is_cone_root_op(Ntype_op op) {
-  return op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Get_mask || op == Ntype_op::Set_mask || op == Ntype_op::SRA
-         || op == Ntype_op::Sext || op == Ntype_op::Mux || op == Ntype_op::Ror || op == Ntype_op::Rxor || op == Ntype_op::Popcount;
+  return op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Get_mask || op == Ntype_op::Set_mask || op == Ntype_op::SRA || op == Ntype_op::Sext
+         || op == Ntype_op::Mux || op == Ntype_op::Ror || op == Ntype_op::Rxor || op == Ntype_op::Popcount;
 }
 
 // A constant, fully known, in-range integer operand (shift amount, Sext keep,
@@ -874,9 +860,9 @@ public:
   }
 
   [[nodiscard]] std::optional<Dlop> node_value(const hhds::Node_class& node) {
-    namespace gu  = livehd::graph_util;
+    namespace gu = livehd::graph_util;
     const auto op = gu::type_op_of(node);
-    Dlop       result;
+    Dlop result;
     if (op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor) {
       result = Dlop::create_integer(op == Ntype_op::And ? -1 : 0);
       for (const auto& e : node.inp_pins_snapshot()) {
@@ -932,7 +918,7 @@ public:
       if (!a) {
         return std::nullopt;
       }
-      const auto range     = gu::bit_range(node);
+      const auto range = gu::bit_range(node);
       const auto value_pin = gu::get_driver_of_sink_name(node, "value");
       if (!range.has_value() || value_pin.is_invalid()) {
         result = *a;
@@ -953,7 +939,7 @@ public:
         return std::nullopt;
       }
       const auto amt = Dlop::create_integer(*amount);
-      result         = op == Ntype_op::SHL ? *a->shl_op(*amt) : *a->sra_op(*amt);
+      result = op == Ntype_op::SHL ? *a->shl_op(*amt) : *a->sra_op(*amt);
     } else if (op == Ntype_op::Sext) {
       // b is the kept bit COUNT (sign bit at b-1), as in the all-constant fold.
       const auto keep = small_const_operand(gu::get_driver_of_sink_name(node, "b"), 1, int64_t{1} << 30);
@@ -977,8 +963,8 @@ public:
       if (!sel || sel->has_unknowns() || !sel->is_just_i64()) {
         return std::nullopt;
       }
-      const bool    binary = inputs.size() == 3 && inputs[1].get_port_id() == 1 && inputs[2].get_port_id() == 2;
-      const int64_t sel_v  = binary ? (sel->is_known_zero() ? 0 : 1) : sel->to_just_i64();
+      const bool binary = inputs.size() == 3 && inputs[1].get_port_id() == 1 && inputs[2].get_port_id() == 2;
+      const int64_t sel_v = binary ? (sel->is_known_zero() ? 0 : 1) : sel->to_just_i64();
       if (sel_v < 0) {
         return std::nullopt;
       }
@@ -1000,7 +986,7 @@ public:
     } else if (op == Ntype_op::Ror) {
       // Unary three-valued OR-reduce per operand, as in the all-constant fold.
       bool any_true = false;
-      bool any_unk  = false;
+      bool any_unk = false;
       for (const auto& e : node.inp_pins_snapshot()) {
         const auto v = value(e.get_driver_pin());
         if (!v) {
@@ -1011,7 +997,7 @@ public:
           return std::nullopt;
         }
         any_true = any_true || r->is_known_true();
-        any_unk  = any_unk || r->has_unknowns();
+        any_unk = any_unk || r->has_unknowns();
       }
       if (!any_true && any_unk) {
         return std::nullopt;
@@ -1027,7 +1013,7 @@ public:
         return std::nullopt;
       }
       const auto selected = a->get_mask_op_opt(0, static_cast<int>(*count));
-      const auto r        = op == Ntype_op::Rxor ? selected->rxor_op() : selected->popcount_op();
+      const auto r = op == Ntype_op::Rxor ? selected->rxor_op() : selected->popcount_op();
       if (r->is_invalid() || r->is_nil() || r->has_unknowns()) {
         return std::nullopt;
       }
@@ -1043,9 +1029,9 @@ public:
   }
 
 private:
-  int                                           budget_    = 64;
-  bool                                          exhausted_ = false;
-  Dead_set*                                     dead_      = nullptr;
+  int budget_ = 64;
+  bool exhausted_ = false;
+  Dead_set* dead_ = nullptr;
   std::vector<std::pair<hhds::Pin_class, Dlop>> memo_;
 
   [[nodiscard]] std::optional<Dlop> value(const hhds::Pin_class& dpin) {
@@ -1084,7 +1070,7 @@ private:
     return v;
   }
 
-  int                          shape_budget_ = 64;
+  int shape_budget_ = 64;
   std::vector<hhds::Pin_class> shape_ok_;
 
   [[nodiscard]] bool const_leaved(const hhds::Pin_class& dpin) {
@@ -1178,7 +1164,7 @@ bool Cprop::collapse_forward_for_pin(hhds::Node_class& node, hhds::Pin_class new
   // OverflowSet pointer and the borrowed set iterators the in-flight
   // OutEdgeIterator is walking. hhds's debug mutation guard aborts on it.
   // Snapshotting also stops this function walking the fanout twice.
-  const auto                   out_view = node.out_edges();
+  const auto out_view = node.out_edges();
   livehd::graph_util::Edge_vec outs(out_view.begin(), out_view.end());
 
   for (const auto& out : outs) {
@@ -1226,7 +1212,7 @@ bool Cprop::collapse_forward_for_pin(hhds::Node_class& node, hhds::Pin_class new
 
 bool Cprop::try_constant_prop(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
   int n_inputs_constant = 0;
-  int n_inputs          = 0;
+  int n_inputs = 0;
   for (auto& e : inp_edges_ordered) {
     n_inputs++;
     if (!e.get_driver_pin().is_const()) {
@@ -1274,7 +1260,7 @@ void Cprop::try_collapse_forward(hhds::Node_class& node, Inp_pins& inp_edges_ord
   auto op = type_op_of(node);
 
   if (inp_edges_ordered.size() == 1) {
-    auto       prev_op      = type_op_of(inp_edges_ordered[0].get_driver_pin().get_master_node());
+    auto prev_op = type_op_of(inp_edges_ordered[0].get_driver_pin().get_master_node());
     // A single-input Sum whose lone driver is on the SUBTRACT (b) pin is a
     // negation (0 - x = -x). collapse_forward_always_pin0 forwards the driver
     // UNCHANGED, which would drop the sign (turning -x into +x). Leave the Sum
@@ -1285,8 +1271,7 @@ void Cprop::try_collapse_forward(hhds::Node_class& node, Inp_pins& inp_edges_ord
     if (collapse_single_input_divrem(node, inp_edges_ordered)) {
       return;
     }
-    if ((op == Ntype_op::Sum || op == Ntype_op::Mult || op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor)
-        && !sum_subtract) {
+    if ((op == Ntype_op::Sum || op == Ntype_op::Mult || op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor) && !sum_subtract) {
       collapse_forward_always_pin0(node, inp_edges_ordered);
       return;
     }
@@ -1388,7 +1373,7 @@ void Cprop::replace_part_inputs_const(hhds::Node_class& node, Inp_pins& inp_edge
 
     collapse_forward_for_pin(node, a_pin);
   } else if (op == Ntype_op::Hotmux) {
-    const auto      inputs = livehd::graph_util::hotmux_inputs(node);
+    const auto inputs = livehd::graph_util::hotmux_inputs(node);
     hhds::Pin_class selected;
     for (const auto& [control, value] : inputs.arms) {
       if (!control.is_const() || const_of(control).has_unknowns()) {
@@ -1409,8 +1394,8 @@ void Cprop::replace_part_inputs_const(hhds::Node_class& node, Inp_pins& inp_edge
     // FIXME: 1- eq(X,0) = not(ror(x))
   } else if (op == Ntype_op::Sum || op == Ntype_op::Or || op == Ntype_op::And || op == Ntype_op::Xor) {
     hhds::Pin_class first_const_edge;
-    int             nconstants = 0;
-    int             npending   = 0;
+    int nconstants = 0;
+    int npending = 0;
 
     // Seed the accumulator with the op's identity (0 for Sum/Or, -1 for And).
     // A default Dlop is Invalid, which used to act as the additive identity but
@@ -1525,8 +1510,8 @@ void Cprop::replace_part_inputs_const(hhds::Node_class& node, Inp_pins& inp_edge
     }
   } else if (op == Ntype_op::Mult) {
     hhds::Pin_class first_const_edge;
-    int             nconstants = 0;
-    int             npending   = 0;
+    int nconstants = 0;
+    int npending = 0;
 
     Dlop result;
     result = Dlop::create_integer(1);  // multiplicative identity
@@ -1573,8 +1558,7 @@ void Cprop::replace_part_inputs_const(hhds::Node_class& node, Inp_pins& inp_edge
       if (npending == 1) {
         collapse_forward_always_pin0(node, edge_it2);
       }
-    } else if (npending == 1 && result.is_just_i64() && result.to_just_i64() > 1
-               && (result.to_just_i64() & (result.to_just_i64() - 1)) == 0) {
+    } else if (npending == 1 && result.is_just_i64() && result.to_just_i64() > 1 && (result.to_just_i64() & (result.to_just_i64() - 1)) == 0) {
       // Strength reduction: Mult(x, 2^k) -> SHL(x, k). Exact for any sign of x
       // at unlimited precision.
       //
@@ -1584,7 +1568,7 @@ void Cprop::replace_part_inputs_const(hhds::Node_class& node, Inp_pins& inp_edge
       // there and wiring the amount produced `x << x`. Rebuild both sinks from
       // scratch instead of assuming any pid survives the retype.
       const int64_t v = result.to_just_i64();
-      int           k = 0;
+      int k = 0;
       while ((v >> k) != 1) {
         ++k;
       }
@@ -1652,14 +1636,14 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     // binary ror_op(other) reads a '?' operand as 0, so `Ror(0ub????)` folded
     // to a definite 0: a resolution of that literal at this one use only (P7).
     bool any_true = false;
-    bool any_unk  = false;
+    bool any_unk = false;
     for (auto& i : inp_edges_ordered) {
       const auto r = const_of(i.get_driver_pin()).ror_op();
       if (r->is_invalid() || r->is_nil()) {
         return;  // a non-numeric operand: not a value
       }
       any_true = any_true || r->is_known_true();
-      any_unk  = any_unk || r->has_unknowns();
+      any_unk = any_unk || r->has_unknowns();
     }
     if (!any_true && any_unk) {
       return;  // undecided on '?' bits: keep the node
@@ -1667,13 +1651,13 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
 
     replace_node(node, *Dlop::create_integer(any_true ? 1 : 0));
   } else if (op == Ntype_op::Rxor || op == Ntype_op::Popcount) {
-    const auto input    = livehd::graph_util::get_driver_of_sink_name(node, "a");
+    const auto input = livehd::graph_util::get_driver_of_sink_name(node, "a");
     const auto selected = const_of(input).get_mask_op_opt(0, livehd::graph_util::reduction_count(node));
     replace_node(node, op == Ntype_op::Rxor ? selected->rxor_op() : selected->popcount_op());
   } else if (op == Ntype_op::Set_mask) {
-    auto       a_pin     = livehd::graph_util::get_driver_of_sink_name(node, "a");
-    const auto mask_pin  = livehd::graph_util::bit_range(node);
-    auto       value_pin = livehd::graph_util::get_driver_of_sink_name(node, "value");
+    auto a_pin = livehd::graph_util::get_driver_of_sink_name(node, "a");
+    const auto mask_pin = livehd::graph_util::bit_range(node);
+    auto value_pin = livehd::graph_util::get_driver_of_sink_name(node, "value");
 
     if (a_pin.is_invalid()) {
       return;
@@ -1710,7 +1694,7 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     result = Dlop::create_integer(0);  // or identity (Invalid no longer folds as 0)
     for (auto& e : inp_edges_ordered) {
       const auto& c = const_of(e.get_driver_pin());
-      result        = result.or_op(c);
+      result = result.or_op(c);
     }
 
     if (result.has_unknowns()) {
@@ -1725,7 +1709,7 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     result = Dlop::create_integer(-1);
     for (auto& i : inp_edges_ordered) {
       const auto& c = const_of(i.get_driver_pin());
-      result        = result.and_op(c);
+      result = result.and_op(c);
     }
 
     if (result.has_unknowns()) {
@@ -1753,12 +1737,12 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     // Leave the cell alone instead — the same three-valued discipline the
     // LT/GT fold below already follows. A DEFINITE mismatch still folds: it
     // decides the all-equal regardless of unknown bits elsewhere.
-    const auto& first   = const_of(inp_edges_ordered[0].get_driver_pin());
-    bool        eq      = true;
-    bool        any_unk = false;
+    const auto& first = const_of(inp_edges_ordered[0].get_driver_pin());
+    bool eq = true;
+    bool any_unk = false;
     for (auto i = 1u; i < inp_edges_ordered.size(); ++i) {
       const auto& c = const_of(inp_edges_ordered[i].get_driver_pin());
-      auto        r = first.eq_op(c);
+      auto r = first.eq_op(c);
       if (r->is_known_false()) {
         eq = false;
         break;
@@ -1775,7 +1759,7 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     replace_node(node, result);
   } else if (op == Ntype_op::Mux) {
     const auto& sel_const = const_of(inp_edges_ordered[0].get_driver_pin());
-    const bool  binary    = is_two_arm_mux(inp_edges_ordered);
+    const bool binary = is_two_arm_mux(inp_edges_ordered);
     if (!sel_const.is_numeric() || sel_const.has_unknowns() || (!binary && !sel_const.is_just_i64())) {
       return;  // unknown-bit selector (0sb? poison cond): keep the mux as-is
     }
@@ -1815,7 +1799,7 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     result = Dlop::create_integer(1);
     for (auto& i : inp_edges_ordered) {
       const auto& c = const_of(i.get_driver_pin());
-      result        = result.mult_op(c);
+      result = result.mult_op(c);
     }
 
     if (result.has_unknowns()) {
@@ -1863,8 +1847,7 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
       return;
     }
     const auto& keep = const_of(b_pin);
-    if (!keep.is_numeric() || keep.has_unknowns() || !keep.is_just_i64() || keep.to_just_i64() < 1
-        || keep.to_just_i64() > (int64_t{1} << 30)) {
+    if (!keep.is_numeric() || keep.has_unknowns() || !keep.is_just_i64() || keep.to_just_i64() < 1 || keep.to_just_i64() > (int64_t{1} << 30)) {
       return;
     }
     auto result = const_of(a_pin).sext_op(*Dlop::create_integer(keep.to_just_i64() - 1));
@@ -1877,7 +1860,7 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     // {1,-3} and a may also be 5 or -7. With a known sign bit every '?' sits
     // below keep-1 and passes through unchanged.
     if (result->has_unknowns()) {
-      const auto  k = keep.to_just_i64();
+      const auto k = keep.to_just_i64();
       const auto& a = const_of(a_pin);
       if (result->same_repr(a) && !a.get_mask_op_opt(static_cast<int>(k - 1), static_cast<int>(k))->has_unknowns()) {
         forward_to_const_pin(node, a_pin);
@@ -1934,19 +1917,19 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     // the pairwise cross-product), so an all-constant one must never reach
     // them. A bank with a NON-constant operand cannot get here at all.
     Dlop a_sum, b_sum;
-    a_sum      = Dlop::create_integer(0);
-    b_sum      = Dlop::create_integer(0);
+    a_sum = Dlop::create_integer(0);
+    b_sum = Dlop::create_integer(0);
     bool has_a = false, has_b = false;
     for (auto& e : inp_edges_ordered) {
-      const bool is_b        = Ntype::sink_bank(type_op_of(node), e.get_port_id()) != 0;
+      const bool is_b = Ntype::sink_bank(type_op_of(node), e.get_port_id()) != 0;
       (is_b ? b_sum : a_sum) = (is_b ? b_sum : a_sum).add_op(const_of(e.get_driver_pin()));
       (is_b ? has_b : has_a) = true;
     }
     if (!has_a || !has_b || a_sum.is_invalid() || b_sum.is_invalid() || a_sum.is_nil() || b_sum.is_nil()) {
       return;
     }
-    Dlop a   = a_sum;
-    Dlop b   = b_sum;
+    Dlop a = a_sum;
+    Dlop b = b_sum;
     auto cmp = op == Ntype_op::LT ? a.lt_op(b) : a.gt_op(b);
     if (cmp->has_unknowns()) {
       return;  // three-valued compare on ?-bits: keep the node
@@ -1955,13 +1938,13 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
     result = Dlop::create_integer(cmp->is_known_true() ? 1 : 0);
     replace_node(node, result);
   } else if (op == Ntype_op::Get_mask) {
-    auto       a_pin    = livehd::graph_util::get_driver_of_sink_name(node, "a");
+    auto a_pin = livehd::graph_util::get_driver_of_sink_name(node, "a");
     const auto mask_pin = livehd::graph_util::bit_range(node);
     if (a_pin.is_invalid() || !mask_pin.has_value()) {
       return;
     }
-    const Dlop& a      = const_of(a_pin);
-    const Dlop  result = livehd::eval_get_mask(a, mask_pin->first, mask_pin->second);
+    const Dlop& a = const_of(a_pin);
+    const Dlop result = livehd::eval_get_mask(a, mask_pin->first, mask_pin->second);
     // A window that covers the whole '?' literal is exactly that literal:
     // forward its pin. Any narrower window keeps the Get_mask (P7).
     if (result.has_unknowns() && result.same_repr(a)) {
@@ -1991,7 +1974,7 @@ void Cprop::replace_all_inputs_const(hhds::Node_class& node, Inp_pins& inp_edges
         return;  // a width operand is always const, so "all inputs constant"
                  // does NOT imply every lane VALUE is one
       }
-      values[i]   = const_of(lanes[i].value);
+      values[i] = const_of(lanes[i].value);
       const int w = lanes[i].width;
       // Dlop::concat_op DEBUG-asserts that a lane fits its window -- an
       // over-wide lane is a caller bug there, even though
@@ -2084,22 +2067,20 @@ bool Cprop::scalar_mux(hhds::Node_class& node, Inp_pins& inp_edges_ordered, bool
   // `if (reset) bit=R; else if (enable) bit=D;` update.
   auto factor_set_mask_pair = [&]() {
     const auto sel = inp_edges_ordered[0].get_driver_pin();
-    auto       sm0 = inp_edges_ordered[1].get_driver_pin().get_master_node();
-    auto       sm1 = inp_edges_ordered[2].get_driver_pin().get_master_node();
-    if (sel.is_invalid() || sm0.is_invalid() || sm1.is_invalid() || type_op_of(sm0) != Ntype_op::Set_mask
-        || type_op_of(sm1) != Ntype_op::Set_mask) {
+    auto sm0 = inp_edges_ordered[1].get_driver_pin().get_master_node();
+    auto sm1 = inp_edges_ordered[2].get_driver_pin().get_master_node();
+    if (sel.is_invalid() || sm0.is_invalid() || sm1.is_invalid() || type_op_of(sm0) != Ntype_op::Set_mask || type_op_of(sm1) != Ntype_op::Set_mask) {
       return false;
     }
-    const auto base0  = livehd::graph_util::get_driver_of_sink_name(sm0, "a");
-    const auto base1  = livehd::graph_util::get_driver_of_sink_name(sm1, "a");
-    const auto mask0  = livehd::graph_util::bit_range(sm0);
+    const auto base0 = livehd::graph_util::get_driver_of_sink_name(sm0, "a");
+    const auto base1 = livehd::graph_util::get_driver_of_sink_name(sm1, "a");
+    const auto mask0 = livehd::graph_util::bit_range(sm0);
     const auto value0 = livehd::graph_util::get_driver_of_sink_name(sm0, "value");
     const auto value1 = livehd::graph_util::get_driver_of_sink_name(sm1, "value");
     const auto range0 = const_mask_range(sm0);
     const auto range1 = const_mask_range(sm1);
-    const int  width  = range0.second - range0.first;
-    if (!same_pin(base0, base1) || !mask0.has_value() || value0.is_invalid() || value1.is_invalid() || range0.first < 0
-        || range0 != range1 || width <= 0) {
+    const int width = range0.second - range0.first;
+    if (!same_pin(base0, base1) || !mask0.has_value() || value0.is_invalid() || value1.is_invalid() || range0.first < 0 || range0 != range1 || width <= 0) {
       return false;
     }
     auto lane_mux = livehd::cprop_value::make_node(*current_graph, Ntype_op::Mux);
@@ -2136,9 +2117,9 @@ bool Cprop::scalar_mux(hhds::Node_class& node, Inp_pins& inp_edges_ordered, bool
   // Set_mask and Get_mask are constant-mask wiring in pass.abc; after this
   // rewrite only the selected lane crosses Boolean mapping.
   auto factor_set_mask_arm = [&](size_t updated_idx, size_t base_idx) {
-    const auto sel     = inp_edges_ordered[0].get_driver_pin();
+    const auto sel = inp_edges_ordered[0].get_driver_pin();
     const auto updated = inp_edges_ordered[updated_idx].get_driver_pin();
-    const auto base    = inp_edges_ordered[base_idx].get_driver_pin();
+    const auto base = inp_edges_ordered[base_idx].get_driver_pin();
     if (sel.is_invalid() || updated.is_invalid() || base.is_invalid()) {
       return false;
     }
@@ -2147,10 +2128,10 @@ bool Cprop::scalar_mux(hhds::Node_class& node, Inp_pins& inp_edges_ordered, bool
       return false;
     }
     const auto sm_base = livehd::graph_util::get_driver_of_sink_name(sm, "a");
-    const auto mask    = livehd::graph_util::bit_range(sm);
-    const auto value   = livehd::graph_util::get_driver_of_sink_name(sm, "value");
-    const auto range   = const_mask_range(sm);
-    const int  width   = range.second - range.first;
+    const auto mask = livehd::graph_util::bit_range(sm);
+    const auto value = livehd::graph_util::get_driver_of_sink_name(sm, "value");
+    const auto range = const_mask_range(sm);
+    const int width = range.second - range.first;
     if (!same_pin(sm_base, base) || !mask.has_value() || value.is_invalid() || range.first < 0 || width <= 0) {
       return false;
     }
@@ -2185,7 +2166,7 @@ bool Cprop::scalar_mux(hhds::Node_class& node, Inp_pins& inp_edges_ordered, bool
   }
 
   if (is_two_arm_mux(inp_edges_ordered)) {
-    const auto selector  = inp_edges_ordered[0].get_driver_pin();
+    const auto selector = inp_edges_ordered[0].get_driver_pin();
     const auto condition = decode_bool_condition(selector);
     if (condition && condition->base != selector && !condition->base.is_const() && is_bool01(condition->base)) {
       const auto arm0 = inp_edges_ordered[1].get_driver_pin(), arm1 = inp_edges_ordered[2].get_driver_pin();
@@ -2234,25 +2215,24 @@ bool Cprop::scalar_mux(hhds::Node_class& node, Inp_pins& inp_edges_ordered, bool
   // MUX chain: the loop lowering must not change what loop-free code compiles
   // to, and that form is the one the mappers were tuned on.
   auto guard_accumulation = [&](size_t updated_idx, size_t hold_idx) {
-    const auto sel     = inp_edges_ordered[0].get_driver_pin();
+    const auto sel = inp_edges_ordered[0].get_driver_pin();
     const auto updated = inp_edges_ordered[updated_idx].get_driver_pin();
-    const auto hold    = inp_edges_ordered[hold_idx].get_driver_pin();
-    if (sel.is_invalid() || sel.is_const() || updated.is_invalid() || updated.is_const() || is_graph_input_pin(updated)
-        || hold.is_invalid() || livehd::graph_util::has_color(node)) {
+    const auto hold = inp_edges_ordered[hold_idx].get_driver_pin();
+    if (sel.is_invalid() || sel.is_const() || updated.is_invalid() || updated.is_const() || is_graph_input_pin(updated) || hold.is_invalid()
+        || livehd::graph_util::has_color(node)) {
       return false;
     }
-    if (hold.is_const() ? const_of(hold).has_unknowns()
-                        : (!is_graph_input_pin(hold) && Ntype::is_loop_last(type_op_of(hold.get_master_node())))) {
+    if (hold.is_const() ? const_of(hold).has_unknowns() : (!is_graph_input_pin(hold) && Ntype::is_loop_last(type_op_of(hold.get_master_node())))) {
       return false;
     }
-    auto       cell = updated.get_master_node();
-    const auto op   = type_op_of(cell);
+    auto cell = updated.get_master_node();
+    const auto op = type_op_of(cell);
     if ((op != Ntype_op::Or && op != Ntype_op::Xor && op != Ntype_op::And) || cell == node || livehd::graph_util::has_color(cell)
-        || livehd::graph_util::has_runtime_check(cell) || livehd::graph_util::has_name(cell)
-        || !livehd::graph_util::pin_name_of(updated).empty() || !has_single_consumer(cell) || !guard_scope_(cell)) {
+        || livehd::graph_util::has_runtime_check(cell) || livehd::graph_util::has_name(cell) || !livehd::graph_util::pin_name_of(updated).empty()
+        || !has_single_consumer(cell) || !guard_scope_(cell)) {
       return false;
     }
-    hhds::Pin_class              held_sink;
+    hhds::Pin_class held_sink;
     std::vector<hhds::Pin_class> rest;
     for (const auto& sink : cell.inp_sorted_pins()) {
       const auto drv = sink.get_driver_pin();
@@ -2305,9 +2285,9 @@ bool Cprop::scalar_mux(hhds::Node_class& node, Inp_pins& inp_edges_ordered, bool
     const auto& c0 = const_of(inp_edges_ordered[1].get_driver_pin());
     const auto& c1 = const_of(inp_edges_ordered[2].get_driver_pin());
     if (!c0.has_unknowns() && !c1.has_unknowns()) {
-      const bool  zero0 = c0.is_known_zero();
-      const bool  one1  = c1.is_just_i64() && c1.to_just_i64() == 1;
-      const auto& sel   = inp_edges_ordered[0].get_driver_pin();
+      const bool zero0 = c0.is_known_zero();
+      const bool one1 = c1.is_just_i64() && c1.to_just_i64() == 1;
+      const auto& sel = inp_edges_ordered[0].get_driver_pin();
       // Mux(s, 0, 1) == s -- only when s is already a 0/1 VALUE (the cell
       // treats any nonzero s as true, so a wide s must keep the mux).
       // The inverted-arm sibling Mux(s,1,0) -> EQ(s,0) was measured at only
@@ -2333,28 +2313,27 @@ bool Cprop::scalar_mux(hhds::Node_class& node, Inp_pins& inp_edges_ordered, bool
   // contract exempts Q only as a DIRECT Mux data arm. `s ? 1 : q` as `s | q`
   // is a Q -> D path through logic, rejected as a transparent self-update.
   if (is_two_arm_mux(inp_edges_ordered)) {
-    const auto sel       = inp_edges_ordered[0].get_driver_pin();
-    const auto f         = inp_edges_ordered[1].get_driver_pin();
-    const auto t         = inp_edges_ordered[2].get_driver_pin();
-    const auto k         = t.is_const() ? t : f;
-    const auto other     = t.is_const() ? f : t;
-    const bool one_arm   = f.is_const() != t.is_const();
+    const auto sel = inp_edges_ordered[0].get_driver_pin();
+    const auto f = inp_edges_ordered[1].get_driver_pin();
+    const auto t = inp_edges_ordered[2].get_driver_pin();
+    const auto k = t.is_const() ? t : f;
+    const auto other = t.is_const() ? f : t;
+    const bool one_arm = f.is_const() != t.is_const();
     const bool latch_arm = one_arm && !is_graph_input_pin(other) && type_op_of(other.get_master_node()) == Ntype_op::Latch;
-    if (one_arm && !latch_arm && !sel.is_const() && is_bool01(sel) && is_bool01(other) && !const_of(k).has_unknowns()
-        && const_of(k).is_just_i64() && (const_of(k).to_just_i64() == 0 || const_of(k).to_just_i64() == 1)) {
-      const bool k_one   = const_of(k).to_just_i64() == 1;
+    if (one_arm && !latch_arm && !sel.is_const() && is_bool01(sel) && is_bool01(other) && !const_of(k).has_unknowns() && const_of(k).is_just_i64()
+        && (const_of(k).to_just_i64() == 0 || const_of(k).to_just_i64() == 1)) {
+      const bool k_one = const_of(k).to_just_i64() == 1;
       const bool negated = t.is_const() ? !k_one : k_one;
-      auto       literal = sel;
+      auto literal = sel;
       if (negated) {
         auto sel_master = sel.get_master_node();
-        auto inner      = sel_master.is_invalid() ? hhds::Pin_class{} : eq_against_const(sel_master, 0);
+        auto inner = sel_master.is_invalid() ? hhds::Pin_class{} : eq_against_const(sel_master, 0);
         if (!inner.is_invalid() && !inner.is_const() && is_bool01(inner)) {
           literal = inner;  // !(y == 0) is y for y in {0,1}
         } else {
           auto eq = make_node(*current_graph, Ntype_op::EQ);
           livehd::graph_util::append_sink_operand(eq, Ntype_op::EQ, 0).connect_driver(sel);
-          livehd::graph_util::append_sink_operand(eq, Ntype_op::EQ, 0)
-              .connect_driver(create_const(*current_graph, *Dlop::create_integer(0)));
+          livehd::graph_util::append_sink_operand(eq, Ntype_op::EQ, 0).connect_driver(create_const(*current_graph, *Dlop::create_integer(0)));
           literal = eq.create_driver_pin(0);
           livehd::graph_util::set_ubits(literal, 1);
         }
@@ -2371,7 +2350,7 @@ bool Cprop::scalar_mux(hhds::Node_class& node, Inp_pins& inp_edges_ordered, bool
 
   bool false_path_zero = false;
   if (inp_edges_ordered[1].get_driver_pin().is_const()) {
-    const auto& v   = const_of(inp_edges_ordered[1].get_driver_pin());
+    const auto& v = const_of(inp_edges_ordered[1].get_driver_pin());
     // Dlop semantics only (LGraph has no types): a string arm is a constant
     // like any other, NOT zero, so Mux(s, "str", s) must keep its mux.
     false_path_zero = v.is_known_zero();
@@ -2431,16 +2410,15 @@ void Cprop::scalar_sext(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
     auto mask_node = wire_dpin.get_master_node();
     if (type_op_of(mask_node) == Ntype_op::Get_mask && mask_node.get_class_index() != node.get_class_index()) {
       const auto window = livehd::graph_util::bit_range(mask_node);
-      const auto y      = drv_at(mask_node, 0);
-      if (window && window->first == 0 && self_pos <= window->second && !y.is_invalid()
-          && y.get_master_node().get_class_index() != node.get_class_index()) {
+      const auto y = drv_at(mask_node, 0);
+      if (window && window->first == 0 && self_pos <= window->second && !y.is_invalid() && y.get_master_node().get_class_index() != node.get_class_index()) {
         inp_edges_ordered[0].del_sink();
         setup_sink_by_name(node, "a").connect_driver(y);
         if (!mask_node.has_out_edges()) {
           bwd_del_node(mask_node);
         }
         inp_edges_ordered = ordered_inp_edges(node);
-        wire_dpin         = y;
+        wire_dpin = y;
       }
     }
   }
@@ -2536,8 +2514,7 @@ bool Cprop::scalar_same_operand_compare(hhds::Node_class& node, Inp_pins& inp_ed
       }
     }
   } else if (op == Ntype_op::LT || op == Ntype_op::GT) {
-    if (inp_edges_ordered.size() != 2
-        || Ntype::sink_bank(op, inp_edges_ordered[0].get_port_id()) == Ntype::sink_bank(op, inp_edges_ordered[1].get_port_id())
+    if (inp_edges_ordered.size() != 2 || Ntype::sink_bank(op, inp_edges_ordered[0].get_port_id()) == Ntype::sink_bank(op, inp_edges_ordered[1].get_port_id())
         || !same_pin(inp_edges_ordered[1].get_driver_pin(), x)) {
       return false;
     }
@@ -2589,12 +2566,12 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
       return false;
     }
     hhds::Pin_class value;
-    bool            has_one = false;
+    bool has_one = false;
     for (const auto& sink : inp_edges_ordered) {
       const auto driver = sink.get_driver_pin();
       if (driver.is_const()) {
         const auto& c = const_of(driver);
-        has_one       = !c.has_unknowns() && c.is_just_i64() && c.to_just_i64() == 1;
+        has_one = !c.has_unknowns() && c.is_just_i64() && c.to_just_i64() == 1;
       } else {
         value = driver;
       }
@@ -2605,8 +2582,7 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
     clear_all_sinks(node);
     livehd::graph_util::set_type_op(node, Ntype_op::EQ);
     livehd::graph_util::append_sink_operand(node, Ntype_op::EQ, 0).connect_driver(value);
-    livehd::graph_util::append_sink_operand(node, Ntype_op::EQ, 0)
-        .connect_driver(create_const(*current_graph, *Dlop::create_integer(0)));
+    livehd::graph_util::append_sink_operand(node, Ntype_op::EQ, 0).connect_driver(create_const(*current_graph, *Dlop::create_integer(0)));
     livehd::graph_util::set_ubits(node.create_driver_pin(0), 1);
     return true;
   }
@@ -2633,12 +2609,12 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
 
   struct Literal {
     hhds::Pin_class sink;
-    Bool_condition  condition;
-    bool            boolean;
+    Bool_condition condition;
+    bool boolean;
   };
   absl::flat_hash_map<hhds::Class_index, Literal> literals;
-  absl::flat_hash_set<hhds::Class_index>          operands;
-  bool                                            all_boolean = true;
+  absl::flat_hash_set<hhds::Class_index> operands;
+  bool all_boolean = true;
   for (auto sink : inp_edges_ordered) {
     auto pin = sink.get_driver_pin();
     operands.insert(pin.get_class_index());
@@ -2653,7 +2629,7 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
     if (!condition) {
       continue;
     }
-    const bool boolean  = is_bool01(pin);
+    const bool boolean = is_bool01(pin);
     auto [it, inserted] = literals.try_emplace(condition->base.get_class_index(), Literal{sink, *condition, boolean});
     if (inserted) {
       continue;
@@ -2673,7 +2649,7 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
     inp_edges_ordered = ordered_inp_edges(node);
   }
   if (op == Ntype_op::And) {
-    size_t          nonboolean = 0;
+    size_t nonboolean = 0;
     hhds::Pin_class constant;
     for (auto sink : inp_edges_ordered) {
       const auto pin = sink.get_driver_pin();
@@ -2685,7 +2661,7 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
       }
     }
     if (!constant.is_invalid() && inp_edges_ordered.size() > 1) {
-      const auto  pin   = constant.get_driver_pin();
+      const auto pin = constant.get_driver_pin();
       const auto& value = const_of(pin);
       if (nonboolean == (is_bool01(pin) ? 0u : 1u) && !value.has_unknowns() && value.is_just_i64()) {
         if (!(value.to_just_i64() & 1)) {
@@ -2708,9 +2684,9 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
       if (type_op_of(child) != Ntype_op::And) {
         continue;
       }
-      const bool                   owned    = has_single_consumer(pin);
-      bool                         absorbed = false, complete = true;
-      size_t                       boolean_count = 0;
+      const bool owned = has_single_consumer(pin);
+      bool absorbed = false, complete = true;
+      size_t boolean_count = 0;
       std::vector<hhds::Pin_class> complements;
       for (auto input : child.inp_sorted_pins()) {
         auto& budget = livehd::cprop_value::active->inspection_budget;
@@ -2726,8 +2702,8 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
           absorbed = true;
           break;
         }
-        const bool boolean  = is_bool01(value);
-        boolean_count      += boolean;
+        const bool boolean = is_bool01(value);
+        boolean_count += boolean;
         if (!owned || !boolean || value.is_const()) {
           continue;
         }
@@ -2736,8 +2712,7 @@ bool Cprop::scalar_bool(hhds::Node_class& node, Inp_pins& inp_edges_ordered) {
           continue;
         }
         const auto literal = literals.find(condition->base.get_class_index());
-        if (literal != literals.end() && literal->second.boolean
-            && literal->second.condition.true_when_base != condition->true_when_base) {
+        if (literal != literals.end() && literal->second.boolean && literal->second.condition.true_when_base != condition->true_when_base) {
           complements.push_back(input);
         }
       }
@@ -2902,7 +2877,7 @@ bool Cprop::try_broadcast_or(hhds::Node_class& node, Inp_pins& inp_edges_ordered
     if (!is_bool01(x)) {
       continue;
     }
-    auto C  = Dlop::create_integer(0);
+    auto C = Dlop::create_integer(0);
     bool ok = true;
     for (auto& e : inp_edges_ordered) {
       if (Ntype::sink_bank(Ntype_op::Or, e.get_port_id()) != 0) {
@@ -2910,7 +2885,7 @@ bool Cprop::try_broadcast_or(hhds::Node_class& node, Inp_pins& inp_edges_ordered
         break;
       }
       const auto& d = e.get_driver_pin();
-      int         k = -1;
+      int k = -1;
       if (same_pin(d, x)) {
         k = 0;
       } else if (!d.is_invalid() && !d.is_const()) {
@@ -2924,7 +2899,7 @@ bool Cprop::try_broadcast_or(hhds::Node_class& node, Inp_pins& inp_edges_ordered
           // A partial broadcast this rule already folded on an inner Or of the
           // same chain (forward order visits the inner node first) arrives
           // here as Mux(x, 0, C'): absorb its constant instead of giving up.
-          auto sel  = drv_at(m, 0);
+          auto sel = drv_at(m, 0);
           auto arm0 = drv_at(m, 1);
           auto arm1 = drv_at(m, 2);
           if (same_pin(sel, x) && !arm0.is_invalid() && !arm1.is_invalid() && arm0.is_const() && arm1.is_const()) {
@@ -2999,11 +2974,11 @@ bool Cprop::scalar_get_mask_packed(hhds::Node_class& node) {
 // their now-dead arm reads) removed, and no rewritten cell qualifies again.
 bool Cprop::vectorize_bit_muxes() {
   livehd::cprop_profile::Timer timer(livehd::cprop_profile::vectorize);
-  constexpr int                kMinLanes = 4;
+  constexpr int kMinLanes = 4;
 
   struct Bit_read {
     hhds::Pin_class src;
-    int             pos{0};
+    int pos{0};
   };
   const auto bit_read = [](const hhds::Pin_class& p) -> std::optional<Bit_read> {
     if (p.is_invalid() || p.is_const() || is_graph_input_pin(p)) {
@@ -3014,7 +2989,7 @@ bool Cprop::vectorize_bit_muxes() {
       return std::nullopt;
     }
     const auto r = const_mask_range(m);
-    auto       x = drv_at(m, 0);
+    auto x = drv_at(m, 0);
     if (r.first < 0 || r.second != r.first + 1 || x.is_invalid()) {
       return std::nullopt;
     }
@@ -3023,13 +2998,13 @@ bool Cprop::vectorize_bit_muxes() {
 
   struct Lane {
     hhds::Node_class mux;
-    int              pos_a{0};
+    int pos_a{0};
   };
   struct Group {
-    hhds::Pin_class   sel;
-    hhds::Pin_class   src_a;
-    hhds::Pin_class   src_b;
-    int               delta{0};  // pos_b - pos_a
+    hhds::Pin_class sel;
+    hhds::Pin_class src_a;
+    hhds::Pin_class src_b;
+    int delta{0};  // pos_b - pos_a
     std::vector<Lane> lanes;
   };
   // A full-width low slice of an operand that provably fits IS the operand.
@@ -3047,13 +3022,13 @@ bool Cprop::vectorize_bit_muxes() {
   // producer first; a wide mux emitted at one level supplies the bit reads for
   // the next. No graph-wide retry per mux-tree depth.
   absl::flat_hash_map<hhds::Class_index, size_t> levels;
-  std::vector<std::vector<hhds::Node_class>>     candidates;
+  std::vector<std::vector<hhds::Node_class>> candidates;
   for (auto node : stable_nodes(current_graph)) {
     if (node.is_invalid()) {
       continue;
     }
-    const auto op    = type_op_of(node);
-    size_t     level = 0;
+    const auto op = type_op_of(node);
+    size_t level = 0;
     if (Ntype::is_comb(op)) {
       for (auto input : node.inp_sorted_pins()) {
         const auto producer = input.get_driver_pin().get_master_node();
@@ -3077,7 +3052,7 @@ bool Cprop::vectorize_bit_muxes() {
   for (const auto& level_nodes : candidates) {
     using Key = std::tuple<hhds::Class_index, hhds::Class_index, hhds::Class_index, int>;
     absl::flat_hash_map<Key, size_t> group_index;
-    std::vector<Group>               groups;  // first-seen order keeps the rewrite deterministic
+    std::vector<Group> groups;  // first-seen order keeps the rewrite deterministic
 
     for (auto node : level_nodes) {
       if (node.is_invalid() || type_op_of(node) != Ntype_op::Mux || !node.has_out_edges()) {
@@ -3087,8 +3062,8 @@ bool Cprop::vectorize_bit_muxes() {
         continue;
       }
       auto sel = drv_at(node, 0);
-      auto a   = bit_read(drv_at(node, 1));
-      auto b   = bit_read(drv_at(node, 2));
+      auto a = bit_read(drv_at(node, 1));
+      auto b = bit_read(drv_at(node, 2));
       if (sel.is_invalid() || !a || !b) {
         continue;
       }
@@ -3116,19 +3091,16 @@ bool Cprop::vectorize_bit_muxes() {
         const int n = static_cast<int>(end - start);
         if (n >= kMinLanes && group.lanes[start].pos_a >= 0 && group.lanes[start].pos_a + group.delta >= 0) {
           const int pos_a = group.lanes[start].pos_a;
-          auto      arm_a = slice(group.src_a, pos_a, n);
-          auto      arm_b = slice(group.src_b, pos_a + group.delta, n);
-          auto      wide  = make_node(*current_graph, Ntype_op::Mux);
+          auto arm_a = slice(group.src_a, pos_a, n);
+          auto arm_b = slice(group.src_b, pos_a + group.delta, n);
+          auto wide = make_node(*current_graph, Ntype_op::Mux);
           livehd::graph_util::setup_sink_pid(wide, 0).connect_driver(group.sel);
           livehd::graph_util::setup_sink_pid(wide, 1).connect_driver(arm_a);
           livehd::graph_util::setup_sink_pid(wide, 2).connect_driver(arm_b);
           auto wide_out = wide.create_driver_pin(0);
           livehd::graph_util::set_ubits(wide_out, n);
           for (size_t i = start; i < end; ++i) {
-            auto bit     = livehd::cprop_value::make_get_mask(*current_graph,
-                                                              wide_out,
-                                                              static_cast<int>(i - start),
-                                                              static_cast<int>(i - start) + 1);
+            auto bit = livehd::cprop_value::make_get_mask(*current_graph, wide_out, static_cast<int>(i - start), static_cast<int>(i - start) + 1);
             auto bit_out = bit.create_driver_pin(0);
             livehd::graph_util::set_ubits(bit_out, 1);
             auto lane = group.lanes[i].mux;
@@ -3167,15 +3139,15 @@ bool Cprop::vectorize_bit_muxes() {
 // of f(Y) is exactly operand a. Every intermediate is an n-bit unsigned word.
 bool Cprop::vectorize_bit_reductions() {
   livehd::cprop_profile::Timer timer(livehd::cprop_profile::vectorize);
-  constexpr int                kMinTerms  = 4;
-  constexpr size_t             kMaxLeaves = 8;
+  constexpr int kMinTerms = 4;
+  constexpr size_t kMaxLeaves = 8;
 
   struct Leaf {
     hhds::Pin_class src;
-    int             pos{0};
+    int pos{0};
   };
   struct Term {
-    std::string       shape;   // canonical, includes each leaf's source identity
+    std::string shape;         // canonical, includes each leaf's source identity
     std::vector<Leaf> leaves;  // in shape order
   };
   const auto bit_read = [](const hhds::Pin_class& p) -> std::optional<Leaf> {
@@ -3187,7 +3159,7 @@ bool Cprop::vectorize_bit_reductions() {
       return std::nullopt;
     }
     const auto r = const_mask_range(m);
-    auto       x = drv_at(m, 0);
+    auto x = drv_at(m, 0);
     if (r.first < 0 || r.second != r.first + 1 || x.is_invalid()) {
       return std::nullopt;
     }
@@ -3221,7 +3193,7 @@ bool Cprop::vectorize_bit_reductions() {
   };
 
   absl::flat_hash_map<hhds::Class_index, Term> descriptions;
-  const auto                                   describe = [&](const hhds::Pin_class& p, Term& term) {
+  const auto describe = [&](const hhds::Pin_class& p, Term& term) {
     if (const auto c = const_bit(p)) {
       term.shape = *c ? "1" : "0";
       return true;
@@ -3312,10 +3284,10 @@ bool Cprop::vectorize_bit_reductions() {
     }
     struct Member {
       hhds::Pin_class sink;
-      Term            term;
+      Term term;
     };
     absl::flat_hash_map<std::string, std::vector<Member>> families;
-    std::vector<std::string>                              order;  // first-seen: deterministic
+    std::vector<std::string> order;  // first-seen: deterministic
     for (const auto& sink : edges) {
       Term term;
       if (!describe(sink.get_driver_pin(), term) || term.leaves.empty()) {
@@ -3337,14 +3309,14 @@ bool Cprop::vectorize_bit_reductions() {
         continue;
       }
       absl::flat_hash_set<int> seen;
-      int                      lo = std::numeric_limits<int>::max();
-      int                      hi = std::numeric_limits<int>::min();
-      bool                     ok = true;
+      int lo = std::numeric_limits<int>::max();
+      int hi = std::numeric_limits<int>::min();
+      bool ok = true;
       for (const auto& m : members) {
         const int a = m.term.leaves.front().pos;
-        ok          = ok && seen.insert(a).second;
-        lo          = std::min(lo, a);
-        hi          = std::max(hi, a);
+        ok = ok && seen.insert(a).second;
+        lo = std::min(lo, a);
+        hi = std::max(hi, a);
       }
       const int n = hi - lo + 1;
       if (!ok || n > 4096) {
@@ -3367,7 +3339,7 @@ bool Cprop::vectorize_bit_reductions() {
       // index is its first CANONICAL leaf; each raw leaf keeps its own offset
       // from it. Operands are commutative, so another family member is this
       // same expression with every position shifted by (a_m - a_rep).
-      const int                                              a_rep = rep.leaves.front().pos;
+      const int a_rep = rep.leaves.front().pos;
       std::function<hhds::Pin_class(const hhds::Pin_class&)> build;
       const auto word = [&](Ntype_op word_op, const std::vector<hhds::Pin_class>& operands) {
         auto w = make_node(*current_graph, word_op);
@@ -3384,8 +3356,8 @@ bool Cprop::vectorize_bit_reductions() {
         }
         if (auto leaf = bit_read(p); leaf.has_value()) {
           const int base = lo + (leaf->pos - a_rep);
-          auto      get  = livehd::cprop_value::make_get_mask(*current_graph, leaf->src, base, base + n);
-          auto      out  = get.create_driver_pin(0);
+          auto get = livehd::cprop_value::make_get_mask(*current_graph, leaf->src, base, base + n);
+          auto out = get.create_driver_pin(0);
           livehd::graph_util::set_ubits(out, n);
           return out;
         }
@@ -3405,8 +3377,8 @@ bool Cprop::vectorize_bit_reductions() {
         }
         return word(type_op_of(m), operands);
       };
-      const auto      f      = build(members.front().sink.get_driver_pin());
-      const auto      masked = word(Ntype_op::And, {f, create_const(*current_graph, mask)});
+      const auto f = build(members.front().sink.get_driver_pin());
+      const auto masked = word(Ntype_op::And, {f, create_const(*current_graph, mask)});
       hhds::Pin_class result;
       if (op == Ntype_op::And) {
         auto eq = make_node(*current_graph, Ntype_op::EQ);
@@ -3471,19 +3443,19 @@ bool Cprop::vectorize_bit_reductions() {
 // n boundary slots; for hardware it is the same gates.
 bool Cprop::vectorize_bit_lanes() {
   livehd::cprop_profile::Timer timer(livehd::cprop_profile::vectorize);
-  constexpr int                kMinLanes  = 4;
-  constexpr size_t             kMaxLeaves = 16;
-  constexpr size_t             kMaxShape  = 1024;
-  constexpr int                kMaxDepth  = 16;
-  const bool                   trace      = livehd::debug::env<"LHD_DBG_BITLANES">();
+  constexpr int kMinLanes = 4;
+  constexpr size_t kMaxLeaves = 16;
+  constexpr size_t kMaxShape = 1024;
+  constexpr int kMaxDepth = 16;
+  const bool trace = livehd::debug::env<"LHD_DBG_BITLANES">();
 
   struct Leaf {
     hhds::Pin_class pin;  // the lane's 1-bit operand
     hhds::Pin_class src;  // a single-bit read src[pos]; invalid for an opaque operand
-    int             pos{0};
+    int pos{0};
   };
   struct Term {
-    std::string       shape;   // names read sources, never positions or opaque pins
+    std::string shape;         // names read sources, never positions or opaque pins
     std::vector<Leaf> leaves;  // depth-first, in the order build() visits them
   };
   const auto bit_read = [](const hhds::Pin_class& p) -> std::optional<std::pair<hhds::Pin_class, int>> {
@@ -3495,7 +3467,7 @@ bool Cprop::vectorize_bit_lanes() {
       return std::nullopt;
     }
     const auto r = const_mask_range(m);
-    auto       x = drv_at(m, 0);
+    auto x = drv_at(m, 0);
     if (r.first < 0 || r.second != r.first + 1 || x.is_invalid()) {
       return std::nullopt;
     }
@@ -3512,7 +3484,7 @@ bool Cprop::vectorize_bit_lanes() {
     return static_cast<int>(c.to_just_i64());
   };
   // Provably 0/1, structurally (bitwidth has not run yet).
-  absl::flat_hash_map<hhds::Class_index, bool>     one_bit_memo;
+  absl::flat_hash_map<hhds::Class_index, bool> one_bit_memo;
   std::function<bool(const hhds::Pin_class&, int)> one_bit = [&](const hhds::Pin_class& p, int depth) -> bool {
     if (p.is_invalid()) {
       return false;
@@ -3529,9 +3501,9 @@ bool Cprop::vectorize_bit_lanes() {
     if (auto it = one_bit_memo.find(p.get_class_index()); it != one_bit_memo.end()) {
       return it->second;
     }
-    bool       r    = false;
-    auto       node = p.get_master_node();
-    const auto op   = type_op_of(node);
+    bool r = false;
+    auto node = p.get_master_node();
+    const auto op = type_op_of(node);
     if (depth <= kMaxDepth) {
       if (op == Ntype_op::And) {  // one 0/1 operand bounds the result to {0, 1}
         for (auto sink : node.inp_sorted_pins()) {
@@ -3560,16 +3532,15 @@ bool Cprop::vectorize_bit_lanes() {
     return type_op_of(node) == Ntype_op::Mux && is_two_arm_mux(ordered_inp_edges(node)) && one_bit(drv_at(node, 0), 0);
   };
 
-  absl::flat_hash_map<hhds::Class_index, Term>                    memo;
+  absl::flat_hash_map<hhds::Class_index, Term> memo;
   std::function<std::optional<Term>(const hhds::Pin_class&, int)> describe;
   // The operands of a composite in describe/build order: commutative ops sort
   // by shape (stable, so equal shapes keep pin order in every lane alike).
-  const auto                                                      operands
-      = [&](const hhds::Node_class& node, int depth) -> std::optional<std::vector<std::pair<hhds::Pin_class, Term>>> {
+  const auto operands = [&](const hhds::Node_class& node, int depth) -> std::optional<std::vector<std::pair<hhds::Pin_class, Term>>> {
     std::vector<std::pair<hhds::Pin_class, Term>> kids;
     for (auto sink : node.inp_sorted_pins()) {
       auto driver = sink.get_driver_pin();
-      auto t      = describe(driver, depth + 1);
+      auto t = describe(driver, depth + 1);
       if (!t) {
         return std::nullopt;
       }
@@ -3596,9 +3567,9 @@ bool Cprop::vectorize_bit_lanes() {
       return t;
     }
     const Term opaque{"S", {Leaf{p, {}, 0}}};
-    Term       t    = opaque;
-    auto       node = p.get_master_node();
-    const auto op   = is_graph_input_pin(p) ? Ntype_op::Invalid : type_op_of(node);
+    Term t = opaque;
+    auto node = p.get_master_node();
+    const auto op = is_graph_input_pin(p) ? Ntype_op::Invalid : type_op_of(node);
     if (depth > kMaxDepth || op == Ntype_op::Invalid) {
       // memoized: build() re-reads the memo, so the cut is the same there
     } else if (auto x = negated_operand(node); !x.is_invalid()) {
@@ -3626,45 +3597,43 @@ bool Cprop::vectorize_bit_lanes() {
   enum class Kind : uint8_t { stride, broadcast, gather };
   struct Link {
     hhds::Node_class node;
-    int              lo{0};
-    int              hi{0};
+    int lo{0};
+    int hi{0};
   };
   struct Lane {
     size_t link;
-    Term   term;
+    Term term;
   };
   struct Run {
-    size_t            first{0};  // index into the position-sorted lanes
-    int               n{0};
+    size_t first{0};  // index into the position-sorted lanes
+    int n{0};
     std::vector<Kind> kind;  // per leaf
   };
   // A gathered lane pin -> (its gather word, bit, word width): later runs read windows.
   struct Gathered {
     hhds::Pin_class word;
-    int             bit{0};
-    int             width{0};
+    int bit{0};
+    int width{0};
   };
   absl::flat_hash_map<hhds::Class_index, Gathered> gathered;
 
-  bool                                   changed = false;
+  bool changed = false;
   absl::flat_hash_set<hhds::Class_index> seen;
-  const auto                             nodes = stable_nodes(current_graph);
+  const auto nodes = stable_nodes(current_graph);
   for (auto it = nodes.rbegin(); it != nodes.rend(); ++it) {
     auto head = *it;
-    if (head.is_invalid() || type_op_of(head) != Ntype_op::Set_mask || !head.has_out_edges()
-        || seen.contains(head.get_class_index())) {
+    if (head.is_invalid() || type_op_of(head) != Ntype_op::Set_mask || !head.has_out_edges() || seen.contains(head.get_class_index())) {
       continue;
     }
     if (has_single_consumer(head)) {  // an inner link: its chain is walked from the real head
       auto consumer = (*head.out_edges().begin()).sink.get_master_node();
-      if (type_op_of(consumer) == Ntype_op::Set_mask
-          && same_pin(livehd::graph_util::get_driver_of_sink_name(consumer, "a"), head.get_driver_pin(0))) {
+      if (type_op_of(consumer) == Ntype_op::Set_mask && same_pin(livehd::graph_util::get_driver_of_sink_name(consumer, "a"), head.get_driver_pin(0))) {
         continue;
       }
     }
     // Walk to the base: every inner link feeds only the next link's base.
     std::vector<Link> links;
-    hhds::Pin_class   base;
+    hhds::Pin_class base;
     for (auto cur = head;;) {
       seen.insert(cur.get_class_index());
       const auto range = livehd::graph_util::bit_range(cur);
@@ -3673,10 +3642,9 @@ bool Cprop::vectorize_bit_lanes() {
         break;
       }
       links.push_back(Link{cur, range->first, range->second});
-      base      = livehd::graph_util::get_driver_of_sink_name(cur, "a");
+      base = livehd::graph_util::get_driver_of_sink_name(cur, "a");
       auto prev = base.is_invalid() || base.is_const() ? hhds::Node_class{} : base.get_master_node();
-      if (prev.is_invalid() || type_op_of(prev) != Ntype_op::Set_mask || !has_single_consumer(prev)
-          || seen.contains(prev.get_class_index())) {
+      if (prev.is_invalid() || type_op_of(prev) != Ntype_op::Set_mask || !has_single_consumer(prev) || seen.contains(prev.get_class_index())) {
         break;
       }
       cur = prev;
@@ -3711,21 +3679,20 @@ bool Cprop::vectorize_bit_lanes() {
     std::vector<Run> runs;
     for (size_t s = 0; s < lanes.size();) {
       size_t e = s + 1;
-      while (e < lanes.size() && links[lanes[e].link].lo == links[lanes[e - 1].link].lo + 1
-             && lanes[e].term.shape == lanes[s].term.shape) {
+      while (e < lanes.size() && links[lanes[e].link].lo == links[lanes[e - 1].link].lo + 1 && lanes[e].term.shape == lanes[s].term.shape) {
         ++e;
       }
       const int n = static_cast<int>(e - s);
       if (n >= kMinLanes) {
         Run run{s, n, {}};
         for (size_t l = 0; l < lanes[s].term.leaves.size(); ++l) {
-          const auto& l0     = lanes[s].term.leaves[l];
-          bool        same   = true;
-          bool        stride = !l0.src.is_invalid();
+          const auto& l0 = lanes[s].term.leaves[l];
+          bool same = true;
+          bool stride = !l0.src.is_invalid();
           for (int t = 1; t < n; ++t) {
             const auto& lt = lanes[s + t].term.leaves[l];
-            same           = same && same_pin(lt.pin, l0.pin);
-            stride         = stride && !lt.src.is_invalid() && same_pin(lt.src, l0.src) && lt.pos == l0.pos + t;
+            same = same && same_pin(lt.pin, l0.pin);
+            stride = stride && !lt.src.is_invalid() && same_pin(lt.src, l0.src) && lt.pos == l0.pos + t;
           }
           run.kind.push_back(same ? Kind::broadcast : stride ? Kind::stride : Kind::gather);
         }
@@ -3736,18 +3703,9 @@ bool Cprop::vectorize_bit_lanes() {
       s = e;
     }
     if (trace) {
-      std::fprintf(stderr,
-                   "bitlanes: chain %s links=%zu lanes=%zu runs=%zu\n",
-                   debug_name(head).c_str(),
-                   links.size(),
-                   lanes.size(),
-                   runs.size());
+      std::fprintf(stderr, "bitlanes: chain %s links=%zu lanes=%zu runs=%zu\n", debug_name(head).c_str(), links.size(), lanes.size(), runs.size());
       for (const auto& run : runs) {
-        std::fprintf(stderr,
-                     "  run @%d n=%d %s kinds=",
-                     links[lanes[run.first].link].lo,
-                     run.n,
-                     lanes[run.first].term.shape.c_str());
+        std::fprintf(stderr, "  run @%d n=%d %s kinds=", links[lanes[run.first].link].lo, run.n, lanes[run.first].term.shape.c_str());
         for (auto k : run.kind) {
           std::fprintf(stderr, "%c", k == Kind::stride ? 's' : k == Kind::broadcast ? 'b' : 'g');
         }
@@ -3759,16 +3717,16 @@ bool Cprop::vectorize_bit_lanes() {
     }
 
     struct Built {
-      bool            scalar{false};
+      bool scalar{false};
       hhds::Pin_class pin;
     };
     absl::flat_hash_map<size_t, std::pair<size_t, hhds::Pin_class>> rewrite;  // kept link -> (run, word)
-    absl::flat_hash_set<size_t>                                     bypass;
+    absl::flat_hash_set<size_t> bypass;
     for (size_t r = 0; r < runs.size(); ++r) {
-      const auto& run  = runs[r];
-      const int   n    = run.n;
-      const Dlop  ones = *Dlop::create_integer(1)->shl_op(*Dlop::create_integer(n))->sub_op(*Dlop::create_integer(1));
-      const auto  word = [&](Ntype_op op, const std::vector<hhds::Pin_class>& in) {
+      const auto& run = runs[r];
+      const int n = run.n;
+      const Dlop ones = *Dlop::create_integer(1)->shl_op(*Dlop::create_integer(n))->sub_op(*Dlop::create_integer(1));
+      const auto word = [&](Ntype_op op, const std::vector<hhds::Pin_class>& in) {
         auto w = make_node(*current_graph, op);
         if (op == Ntype_op::Mux) {
           for (size_t k = 0; k < in.size(); ++k) {
@@ -3785,7 +3743,7 @@ bool Cprop::vectorize_bit_lanes() {
       };
       const auto ones_pin = [&] { return create_const(*current_graph, ones); };
       const auto zero_pin = [&] { return create_const(*current_graph, *Dlop::create_integer(0)); };
-      const auto window   = [&](const hhds::Pin_class& x, int lo, int width) {
+      const auto window = [&](const hhds::Pin_class& x, int lo, int width) {
         auto get = livehd::cprop_value::make_get_mask(*current_graph, x, lo, lo + width);
         auto out = get.create_driver_pin(0);
         livehd::graph_util::set_ubits(out, width);
@@ -3793,19 +3751,18 @@ bool Cprop::vectorize_bit_lanes() {
       };
       // A scalar in a lane is its bit 0; a select was proven 0/1.
       const auto bit0 = [&](const hhds::Pin_class& x) { return one_bit(x, 0) ? x : window(x, 0, 1); };
-      const auto spread
-          = [&](const Built& b) { return b.scalar ? word(Ntype_op::Mux, {bit0(b.pin), zero_pin(), ones_pin()}) : b.pin; };
+      const auto spread = [&](const Built& b) { return b.scalar ? word(Ntype_op::Mux, {bit0(b.pin), zero_pin(), ones_pin()}) : b.pin; };
       const auto gather = [&](size_t leaf) {
         std::vector<hhds::Pin_class> pins;
         for (int t = 0; t < n; ++t) {
           pins.push_back(lanes[run.first + t].term.leaves[leaf].pin);
         }
         if (auto g = gathered.find(pins[0].get_class_index()); g != gathered.end() && g->second.bit + n <= g->second.width) {
-          const auto from  = g->second;
-          bool       reuse = true;
+          const auto from = g->second;
+          bool reuse = true;
           for (int t = 1; t < n && reuse; ++t) {
             auto gt = gathered.find(pins[t].get_class_index());
-            reuse   = gt != gathered.end() && same_pin(gt->second.word, from.word) && gt->second.bit == from.bit + t;
+            reuse = gt != gathered.end() && same_pin(gt->second.word, from.word) && gt->second.bit == from.bit + t;
           }
           if (reuse) {
             return from.bit == 0 && from.width == n ? from.word : window(from.word, from.bit, n);
@@ -3824,13 +3781,13 @@ bool Cprop::vectorize_bit_lanes() {
         }
         return out;
       };
-      size_t                                       next  = 0;  // leaf cursor, depth-first like describe()
+      size_t next = 0;  // leaf cursor, depth-first like describe()
       std::function<Built(const hhds::Pin_class&)> build = [&](const hhds::Pin_class& p) -> Built {
-        const auto t       = describe(p, 0);
+        const auto t = describe(p, 0);
         I(t.has_value());  // lanes and operands() only hold pins describe() accepted
-        const auto first   = next;
-        const auto count   = t ? t->leaves.size() : 0;
-        bool       uniform = true;
+        const auto first = next;
+        const auto count = t ? t->leaves.size() : 0;
+        bool uniform = true;
         for (size_t l = first; l < first + count; ++l) {
           uniform = uniform && run.kind[l] == Kind::broadcast;
         }
@@ -3840,27 +3797,27 @@ bool Cprop::vectorize_bit_lanes() {
         }
         if (t->shape == "S" || bit_read(p)) {  // a leaf
           const auto& leaf = lanes[run.first].term.leaves[next];
-          const auto  kind = run.kind[next++];
+          const auto kind = run.kind[next++];
           return Built{false, kind == Kind::stride ? window(leaf.src, leaf.pos, n) : gather(next - 1)};
         }
         auto node = p.get_master_node();
         if (auto x = negated_operand(node); !x.is_invalid()) {
           return Built{false, word(Ntype_op::Xor, {spread(build(x)), ones_pin()})};
         }
-        const auto op   = type_op_of(node);
-        auto       kids = operands(node, 0);
+        const auto op = type_op_of(node);
+        auto kids = operands(node, 0);
         I(kids.has_value());
         std::vector<Built> in;
         for (const auto& [driver, _] : *kids) {
           in.push_back(build(driver));
         }
         if (op == Ntype_op::Mux) {
-          const auto f  = spread(in[1]);
+          const auto f = spread(in[1]);
           const auto tt = spread(in[2]);
           if (in[0].scalar) {
             return Built{false, word(Ntype_op::Mux, {in[0].pin, f, tt})};
           }
-          const auto sel  = in[0].pin;  // per-lane select: (S & T) | (~S & F)
+          const auto sel = in[0].pin;  // per-lane select: (S & T) | (~S & F)
           const auto nsel = word(Ntype_op::Xor, {sel, ones_pin()});
           return Built{false, word(Ntype_op::Or, {word(Ntype_op::And, {sel, tt}), word(Ntype_op::And, {nsel, f})})};
         }
@@ -3920,7 +3877,7 @@ bool Cprop::vectorize_bit_lanes() {
       auto& link = links[i].node;
       if (auto rw = rewrite.find(i); rw != rewrite.end()) {
         const auto& run = runs[rw->second.first];
-        const int   lo  = links[lanes[run.first].link].lo;
+        const int lo = links[lanes[run.first].link].lo;
         clear_all_sinks(link);
         livehd::graph_util::connect_mask_operands(link, prev, lo, lo + run.n, rw->second.second);
       } else if (!same_pin(livehd::graph_util::get_driver_of_sink_name(link, "a"), prev)) {
@@ -3945,17 +3902,16 @@ bool Cprop::merge_concat_slices(hhds::Node_class& node) {
   // every prefix would copy an ever-growing lane table. Lane widths must
   // exactly match before an inner concat can be consumed.
   if (has_single_consumer(node)) {
-    const auto edge   = *node.out_edges().begin();
-    auto       parent = edge.sink.get_master_node();
+    const auto edge = *node.out_edges().begin();
+    auto parent = edge.sink.get_master_node();
     if (type_op_of(parent) == Ntype_op::Concat && edge.sink.get_port_id() % 2 == 0) {
       const auto width = drv_at(parent, edge.sink.get_port_id() + 1);
-      if (width.is_const() && const_of(width).is_just_i64()
-          && const_of(width).to_just_i64() == livehd::graph_util::concat_total_width(node)) {
+      if (width.is_const() && const_of(width).is_just_i64() && const_of(width).to_just_i64() == livehd::graph_util::concat_total_width(node)) {
         return false;
       }
     }
   }
-  std::vector<Pack_lane>        pending, flat;
+  std::vector<Pack_lane> pending, flat;
   std::vector<hhds::Node_class> consumed;
   for (const auto& lane : livehd::graph_util::concat_lanes(node)) {
     pending.push_back({lane.value, lane.offset, lane.offset + lane.width});
@@ -3964,8 +3920,8 @@ bool Cprop::merge_concat_slices(hhds::Node_class& node) {
     const auto lane = pending.back();
     pending.pop_back();
     auto child = lane.value.get_master_node();
-    if (!lane.value.is_const() && child != node && type_op_of(child) == Ntype_op::Concat && has_single_consumer(child)
-        && !livehd::graph_util::has_color(child) && livehd::graph_util::concat_total_width(child) == lane.hi - lane.lo) {
+    if (!lane.value.is_const() && child != node && type_op_of(child) == Ntype_op::Concat && has_single_consumer(child) && !livehd::graph_util::has_color(child)
+        && livehd::graph_util::concat_total_width(child) == lane.hi - lane.lo) {
       consumed.push_back(child);
       for (const auto& part : livehd::graph_util::concat_lanes(child)) {
         pending.push_back({part.value, lane.lo + part.offset, lane.lo + part.offset + part.width});
@@ -3989,23 +3945,23 @@ bool Cprop::merge_concat_slices(hhds::Node_class& node) {
   struct Run {
     hhds::Pin_class value;  // the original lane value when the run is one lane
     hhds::Pin_class src;    // invalid unless the run is a slice
-    int             src_lo{0};
-    int             lo{0};  // window inside the Concat result
-    int             hi{0};
-    int             merged{1};
+    int src_lo{0};
+    int lo{0};  // window inside the Concat result
+    int hi{0};
+    int merged{1};
   };
   std::vector<Run> runs;  // LSB-first
   for (auto it = lanes.rbegin(); it != lanes.rend(); ++it) {
-    const auto&     lane = *it;
+    const auto& lane = *it;
     hhds::Pin_class src;
-    int             src_lo = 0;
+    int src_lo = 0;
     if (!lane.value.is_invalid() && !lane.value.is_const() && !is_graph_input_pin(lane.value)) {
       auto m = lane.value.get_master_node();
       if (!m.is_invalid() && type_op_of(m) == Ntype_op::Get_mask) {
         const auto r = const_mask_range(m);
-        auto       x = drv_at(m, 0);
+        auto x = drv_at(m, 0);
         if (r.first >= 0 && r.second - r.first == lane.width && !x.is_invalid()) {
-          src    = x;
+          src = x;
           src_lo = r.first;
         }
       }
@@ -4069,8 +4025,7 @@ bool Cprop::indexed_get_mask(hhds::Node_class& node, hhds::Pin_class source, int
       hi = lo + stamped;
     }
   }
-  if (!source.is_const() && type_op_of(source.get_master_node()) == Ntype_op::Or
-      && !livehd::cprop_value::active->wiring.has_layout(source)) {
+  if (!source.is_const() && type_op_of(source.get_master_node()) == Ntype_op::Or && !livehd::cprop_value::active->wiring.has_layout(source)) {
     livehd::cprop_value::remember(source.get_master_node());
   }
   auto pieces = livehd::cprop_value::active->wiring.read(source, lo, hi);
@@ -4085,10 +4040,9 @@ bool Cprop::indexed_get_mask(hhds::Node_class& node, hhds::Pin_class source, int
     std::sort(pieces->begin(), pieces->end(), [](const auto& a, const auto& b) { return a.lo < b.lo; });
     size_t out = 0;
     for (size_t i = 1; i < pieces->size(); ++i) {
-      auto&       keep = (*pieces)[out];
+      auto& keep = (*pieces)[out];
       const auto& next = (*pieces)[i];
-      if (!keep.source.is_const() && next.source == keep.source && keep.hi == next.lo
-          && keep.source_lo + (keep.hi - keep.lo) == next.source_lo) {
+      if (!keep.source.is_const() && next.source == keep.source && keep.hi == next.lo && keep.source_lo + (keep.hi - keep.lo) == next.source_lo) {
         keep.hi = next.hi;
       } else {
         (*pieces)[++out] = next;
@@ -4122,14 +4076,13 @@ bool Cprop::indexed_get_mask(hhds::Node_class& node, hhds::Pin_class source, int
   // any other pack spelling keeps the old behaviour.
   if (pieces->size() > 1 && !has_single_consumer(source)) {
     constexpr size_t kKeepPackMaxLanes = 64;
-    const auto       words             = [](int64_t bits) { return (bits + 63) / 64; };
-    int64_t          repack            = 0;
+    const auto words = [](int64_t bits) { return (bits + 63) / 64; };
+    int64_t repack = 0;
     for (const auto& piece : *pieces) {
       repack += 1 + words(piece.hi - piece.lo);
     }
-    const auto   pack = source.get_master_node();
-    const size_t lanes
-        = type_op_of(pack) == Ntype_op::Concat ? livehd::graph_util::concat_lanes(pack).size() : kKeepPackMaxLanes + 1;
+    const auto pack = source.get_master_node();
+    const size_t lanes = type_op_of(pack) == Ntype_op::Concat ? livehd::graph_util::concat_lanes(pack).size() : kKeepPackMaxLanes + 1;
     if (repack > 2 * words(hi - lo) && lanes <= kKeepPackMaxLanes) {
       return false;
     }
@@ -4141,7 +4094,7 @@ bool Cprop::indexed_get_mask(hhds::Node_class& node, hhds::Pin_class source, int
       const auto inner = pin.get_master_node();
       const auto range = const_mask_range(inner);
       if (range.first >= 0 && begin + width <= range.second - range.first) {
-        pin    = drv_at(inner, 0);
+        pin = drv_at(inner, 0);
         begin += range.first;
       }
     }
@@ -4159,21 +4112,19 @@ bool Cprop::indexed_get_mask(hhds::Node_class& node, hhds::Pin_class source, int
     if (begin == 0 && fits_unsigned_window(pin, width)) {
       return pin;
     }
-    auto get    = livehd::cprop_value::make_get_mask(*current_graph, pin, begin, begin + width);
+    auto get = livehd::cprop_value::make_get_mask(*current_graph, pin, begin, begin + width);
     auto output = get.create_driver_pin(0);
     livehd::graph_util::set_ubits(output, width);
     return output;
   };
   if (pieces->size() == 1) {
     const auto& piece = pieces->front();
-    const auto  value = slice(piece.source, piece.source_lo, hi - lo);
+    const auto value = slice(piece.source, piece.source_lo, hi - lo);
     return collapse_forward_for_pin(node, value);
   }
   std::vector<Pack_lane> lanes;
   for (const auto& piece : *pieces) {
-    lanes.push_back({slice(piece.source, piece.source_lo, piece.hi - piece.lo),
-                     static_cast<int>(piece.lo - lo),
-                     static_cast<int>(piece.hi - lo)});
+    lanes.push_back({slice(piece.source, piece.source_lo, piece.hi - piece.lo), static_cast<int>(piece.lo - lo), static_cast<int>(piece.hi - lo)});
   }
   auto old = source.get_master_node();
   emit_concat(*current_graph, node, lanes);
@@ -4184,7 +4135,7 @@ bool Cprop::indexed_get_mask(hhds::Node_class& node, hhds::Pin_class source, int
 }
 
 bool Cprop::scalar_get_mask(hhds::Node_class& node) {
-  auto       a_pin    = drv_at(node, 0);
+  auto a_pin = drv_at(node, 0);
   const auto mask_pin = livehd::graph_util::bit_range(node);
   if (a_pin.is_invalid() || !node.has_out_edges()) {
     livehd::cprop_value::retire(node);
@@ -4200,10 +4151,9 @@ bool Cprop::scalar_get_mask(hhds::Node_class& node) {
     auto sext_node = a_pin.get_master_node();
     if (type_op_of(sext_node) == Ntype_op::Sext && sext_node.get_class_index() != node.get_class_index()) {
       const auto pos = livehd::graph_util::get_driver_of_sink_name(sext_node, "b");
-      const auto x   = drv_at(sext_node, 0);
-      if (pos.is_const() && const_of(pos).is_just_i64() && const_of(pos).to_just_i64() >= 1
-          && mask_pin->second <= const_of(pos).to_just_i64() && !x.is_invalid()
-          && x.get_master_node().get_class_index() != node.get_class_index()) {
+      const auto x = drv_at(sext_node, 0);
+      if (pos.is_const() && const_of(pos).is_just_i64() && const_of(pos).to_just_i64() >= 1 && mask_pin->second <= const_of(pos).to_just_i64()
+          && !x.is_invalid() && x.get_master_node().get_class_index() != node.get_class_index()) {
         auto a_sink = find_sink_pin(node, "a");
         if (!a_sink.is_invalid()) {
           a_sink.del_sink();
@@ -4221,24 +4171,23 @@ bool Cprop::scalar_get_mask(hhds::Node_class& node) {
 
   // A private modular Sum region is absorbed only at its terminal mask.
   // Interior masks defer, avoiding growing operand lists at every prefix.
-  const int modulus  = low_mask_width(mask_const);
-  bool      interior = false;
+  const int modulus = low_mask_width(mask_const);
+  bool interior = false;
   if (modulus > 0 && has_single_consumer(node)) {
     const auto next = (*node.out_edges().begin()).sink.get_master_node();
     if (type_op_of(next) == Ntype_op::Sum && has_single_consumer(next)) {
-      const auto mask    = (*next.out_edges().begin()).sink.get_master_node();
+      const auto mask = (*next.out_edges().begin()).sink.get_master_node();
       const auto literal = type_op_of(mask) == Ntype_op::Get_mask ? livehd::graph_util::bit_range(mask) : std::nullopt;
-      interior           = literal && literal->first == 0 && literal->second == modulus;
+      interior = literal && literal->first == 0 && literal->second == modulus;
     }
   }
-  if (!interior && modulus > 0 && !a_pin.is_const() && has_single_consumer(a_pin)
-      && type_op_of(a_pin.get_master_node()) == Ntype_op::Sum) {
+  if (!interior && modulus > 0 && !a_pin.is_const() && has_single_consumer(a_pin) && type_op_of(a_pin.get_master_node()) == Ntype_op::Sum) {
     auto sum = a_pin.get_master_node();
     struct Operand {
       hhds::Pin_class pin;
-      bool            subtract;
+      bool subtract;
     };
-    std::vector<Operand>          pending, leaves;
+    std::vector<Operand> pending, leaves;
     std::vector<hhds::Node_class> consumed;
     for (auto input : sum.inp_sorted_pins()) {
       pending.push_back({input.get_driver_pin(), Ntype::sink_bank(Ntype_op::Sum, input.get_port_id()) != 0});
@@ -4247,14 +4196,13 @@ bool Cprop::scalar_get_mask(hhds::Node_class& node) {
       auto operand = pending.back();
       pending.pop_back();
       auto mask = operand.pin.get_master_node();
-      if (operand.subtract || operand.pin.is_const() || type_op_of(mask) != Ntype_op::Get_mask
-          || !has_single_consumer(operand.pin)) {
+      if (operand.subtract || operand.pin.is_const() || type_op_of(mask) != Ntype_op::Get_mask || !has_single_consumer(operand.pin)) {
         leaves.push_back(operand);
         continue;
       }
       const auto literal = livehd::graph_util::bit_range(mask);
-      const auto source  = drv_at(mask, 0);
-      auto       child   = source.get_master_node();
+      const auto source = drv_at(mask, 0);
+      auto child = source.get_master_node();
       if (!literal || literal->first != 0 || literal->second != modulus || source.is_invalid() || type_op_of(child) != Ntype_op::Sum
           || !has_single_consumer(source)) {
         leaves.push_back(operand);
@@ -4336,7 +4284,7 @@ bool Cprop::scalar_get_mask(hhds::Node_class& node) {
     }
   }
 
-  const auto window    = livehd::graph_util::mask_window_of(mask_const);
+  const auto window = livehd::graph_util::mask_window_of(mask_const);
   const auto source_op = type_op_of(a_pin.get_master_node());
   if (window && (source_op == Ntype_op::Set_mask || source_op == Ntype_op::Concat)) {
     return indexed_get_mask(node, a_pin, window->first, window->second);
@@ -4345,15 +4293,15 @@ bool Cprop::scalar_get_mask(hhds::Node_class& node) {
 }
 
 bool Cprop::scalar_set_mask(hhds::Node_class& node) {
-  auto       base_pin  = livehd::graph_util::get_driver_of_sink_name(node, "a");
-  const auto mask_pin  = livehd::graph_util::bit_range(node);
-  auto       value_pin = livehd::graph_util::get_driver_of_sink_name(node, "value");
+  auto base_pin = livehd::graph_util::get_driver_of_sink_name(node, "a");
+  const auto mask_pin = livehd::graph_util::bit_range(node);
+  auto value_pin = livehd::graph_util::get_driver_of_sink_name(node, "value");
   if (base_pin.is_invalid() || !mask_pin.has_value() || value_pin.is_invalid() || !base_pin.is_const()) {
     return false;
   }
 
-  const auto& base   = const_of(base_pin);
-  auto        window = mask_pin;
+  const auto& base = const_of(base_pin);
+  auto window = mask_pin;
   if (!base.is_known_zero() || !window || window->first != 0) {
     return false;
   }
@@ -4366,8 +4314,8 @@ bool Cprop::scalar_set_mask(hhds::Node_class& node) {
   // fit below bit n by its cell contract. A preliminary arithmetic width hint
   // does not prove this. Boundary/state pins remain excluded because this
   // rewrite is limited to computed expressions.
-  auto       vm       = value_pin.get_master_node();
-  const auto vmo      = type_op_of(vm);
+  auto vm = value_pin.get_master_node();
+  const auto vmo = type_op_of(vm);
   const bool computed = !vm.is_invalid() && vmo != Ntype_op::Invalid && is_computed_comb_op(vmo);
   if (!computed || !fits_unsigned_window(value_pin, me)) {
     return false;
@@ -4406,8 +4354,8 @@ void Cprop::canonicalize_and_mask(hhds::Node_class& node) {
   if (const_idx < 0) {
     return;
   }
-  auto      mask_pin = edges[const_idx].get_driver_pin();
-  const int n        = low_mask_width(const_of(mask_pin));
+  auto mask_pin = edges[const_idx].get_driver_pin();
+  const int n = low_mask_width(const_of(mask_pin));
   if (n <= 0) {
     return;
   }
@@ -4420,12 +4368,9 @@ void Cprop::canonicalize_and_mask(hhds::Node_class& node) {
   edges[0].del_sink();  // one driver per sink pin
   edges[1].del_sink();
   livehd::graph_util::set_type_op(node, Ntype_op::Get_mask);
-  livehd::graph_util::connect_mask_operands(node,
-                                            x_pin,
-                                            livehd::graph_util::mask_window(livehd::graph_util::const_of(mask_pin)).first,
+  livehd::graph_util::connect_mask_operands(node, x_pin, livehd::graph_util::mask_window(livehd::graph_util::const_of(mask_pin)).first,
                                             livehd::graph_util::mask_window(livehd::graph_util::const_of(mask_pin)).second);
 }
-
 
 void Cprop::remember_node(const hhds::Node_class& node) {
   livehd::cprop_value::remember(node);
@@ -4438,8 +4383,8 @@ void Cprop::normalize_emitted(hhds::Node_class& node) {
   if (node.is_invalid()) {
     return;
   }
-  auto       inputs = ordered_inp_edges(node);
-  const auto op     = type_op_of(node);
+  auto inputs = ordered_inp_edges(node);
+  const auto op = type_op_of(node);
   if (op == Ntype_op::Get_mask) {
     // Wiring constructors do one indexed read; no modular-cone discovery.
     auto mask = livehd::graph_util::bit_range(node);
@@ -4615,7 +4560,7 @@ static void fold_constant_flop_enables(hhds::Graph* graph) {
     }
     bool depth_one = true;
     for (auto name : {"pipe_min", "pipe_max"}) {
-      auto p    = livehd::graph_util::get_driver_of_sink_name(flop, name);
+      auto p = livehd::graph_util::get_driver_of_sink_name(flop, name);
       depth_one = depth_one && (p.is_invalid() || (p.is_const() && const_of(p).is_just_i64() && const_of(p).to_just_i64() == 1));
     }
     if (!depth_one) {
@@ -4695,9 +4640,9 @@ static void fold_constant_clock_state(hhds::Graph* graph) {
   for (auto& flop : flops) {
     hhds::Pin_class value;  // invalid: unknown
     if (type_op_of(flop) == Ntype_op::Flop) {
-      const auto rst      = gu::get_driver_of_sink_name(flop, "reset_pin");
-      const auto initial  = gu::get_driver_of_sink_name(flop, "initial");
-      const auto async    = gu::get_driver_of_sink_name(flop, "async");
+      const auto rst = gu::get_driver_of_sink_name(flop, "reset_pin");
+      const auto initial = gu::get_driver_of_sink_name(flop, "initial");
+      const auto async = gu::get_driver_of_sink_name(flop, "async");
       const bool is_async = !rst.is_invalid() && !async.is_invalid() && async.is_const() && const_of(async).is_known_true();
       if (!initial.is_invalid() && (rst.is_invalid() || is_async)) {
         if (!initial.is_const()) {
@@ -4729,8 +4674,8 @@ static void fold_constant_clock_state(hhds::Graph* graph) {
   // A clock gate that never opens is the constant it idles at: a callee clocked
   // through it then sees a constant clock and is specialized like any other.
   for (auto it = gates.rbegin(); it != gates.rend(); ++it) {  // a chain: the last gate first
-    auto&                        gate = *it;
-    const auto                   out  = gate.create_driver_pin(0);
+    auto& gate = *it;
+    const auto out = gate.create_driver_pin(0);
     std::vector<hhds::Pin_class> sinks;
     for (const auto& e : out.out_edges()) {
       sinks.push_back(e.sink);
@@ -4744,14 +4689,14 @@ static void fold_constant_clock_state(hhds::Graph* graph) {
     }
     livehd::cprop_value::retire(gate);
   }
-  constexpr int stride  = static_cast<int>(Ntype::Memory_port_stride);
-  const auto    mem_pid = [](std::string_view name) { return static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, name)); };
+  constexpr int stride = static_cast<int>(Ntype::Memory_port_stride);
+  const auto mem_pid = [](std::string_view name) { return static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, name)); };
   for (auto& mem : memories) {
     absl::flat_hash_map<int, hhds::Pin_class> clock;   // port -> its clock driver
     absl::flat_hash_map<int, hhds::Pin_class> enable;  // port -> its enable driver
-    absl::flat_hash_map<int, int64_t>         rdport;  // port -> 0 write, 1 async read, 2 sync read
-    std::vector<int>                          ports;   // every port has an address
-    bool                                      sync_rd = false;
+    absl::flat_hash_map<int, int64_t> rdport;          // port -> 0 write, 1 async read, 2 sync read
+    std::vector<int> ports;                            // every port has an address
+    bool sync_rd = false;
     for (auto sink : mem.inp_sorted_pins()) {  // read-only walk
       const auto pid = static_cast<int>(sink.get_port_id());
       const auto drv = sink.get_driver_pin();
@@ -4778,13 +4723,12 @@ static void fold_constant_clock_state(hhds::Graph* graph) {
       if (cit == clock.end() || !clock_never_ticks(cit->second)) {
         continue;
       }
-      const auto rit  = rdport.find(port);
+      const auto rit = rdport.find(port);
       const auto kind = rit == rdport.end() ? int64_t{0} : rit->second;
       if (kind < 0 || (kind == 1 && !sync_rd)) {
         continue;  // an asynchronous read (or an unknown port kind): no clock to wait for
       }
-      if (const auto eit = enable.find(port);
-          eit != enable.end() && eit->second.is_const() && const_of(eit->second).is_known_false()) {
+      if (const auto eit = enable.find(port); eit != enable.end() && eit->second.is_const() && const_of(eit->second).is_known_false()) {
         continue;  // already idle
       }
       auto en = gu::setup_sink_pid(mem, static_cast<hhds::Port_id>(port * stride + mem_pid("enable")));
@@ -4828,7 +4772,6 @@ void Cprop::region_passes() {
   cleanup_dead_nodes(current_graph, post_nodes_);
 }
 
-
 // pass.aegraph's post steps: the classic region passes over a graph the
 // e-graph engine already elaborated. The forward sweep (scalar rules + CSE) is
 // NOT run -- that is the engine's job -- so the per-node facts the region
@@ -4840,9 +4783,9 @@ void Cprop::do_post(const std::shared_ptr<hhds::Graph>& g) {
   livehd::cprop_value::Facts facts;
   livehd::cprop_value::Scope fact_scope(facts);
   facts.structural_logic = true;
-  current_graph          = g.get();
-  const auto order       = stable_nodes(current_graph);
-  size_t     edge_budget = 0;
+  current_graph = g.get();
+  const auto order = stable_nodes(current_graph);
+  size_t edge_budget = 0;
   for (auto node : order) {
     for ([[maybe_unused]] auto input : node.inp_sorted_pins()) {
       ++edge_budget;
@@ -4868,7 +4811,7 @@ void Cprop::do_post(const std::shared_ptr<hhds::Graph>& g) {
   }
   post_nodes_ = &order;
   region_passes();
-  post_nodes_   = nullptr;
+  post_nodes_ = nullptr;
   current_graph = nullptr;
 }
 
@@ -4878,9 +4821,9 @@ void Cprop::do_scalar(const std::shared_ptr<hhds::Graph>& g, const std::vector<h
   }
   livehd::cprop_value::Facts facts;
   livehd::cprop_value::Scope fact_scope(facts);
-  current_graph          = g.get();
-  const auto order       = stable_nodes(current_graph);
-  size_t     edge_budget = 0;
+  current_graph = g.get();
+  const auto order = stable_nodes(current_graph);
+  size_t edge_budget = 0;
   for (auto node : order) {
     for ([[maybe_unused]] auto input : node.inp_sorted_pins()) {
       ++edge_budget;
@@ -4922,7 +4865,7 @@ void Cprop::bwd_del_node(hhds::Node_class& node) {
   I(!Ntype::is_loop_last(type_op_of(node)));
 
   absl::flat_hash_set<hhds::Class_index> potential_set;
-  std::deque<hhds::Node_class>           potential;
+  std::deque<hhds::Node_class> potential;
 
   for (const auto& in_pin : node.inp_sorted_pins()) {
     const auto in_drv = in_pin.get_driver_pin();

@@ -1,5 +1,4 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for
-// details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // `pass.color --stats`: what did the coloring actually produce?
@@ -46,28 +45,28 @@ public:
 private:
   struct Partition {
     std::string def;
-    int         color         = 0;
-    uint64_t    nodes         = 0;
-    uint64_t    ge            = 0;
-    uint64_t    max_node_ge   = 0;
-    uint64_t    max_node_bits = 0;
-    uint64_t    max_node_id   = 0;
-    uint64_t    pred          = 0;  // predicted generic-AIG size (cones only; 0 elsewhere)
+    int color = 0;
+    uint64_t nodes = 0;
+    uint64_t ge = 0;
+    uint64_t max_node_ge = 0;
+    uint64_t max_node_bits = 0;
+    uint64_t max_node_id = 0;
+    uint64_t pred = 0;  // predicted generic-AIG size (cones only; 0 elsewhere)
     std::string max_node_op;
-    bool        max_node_const_shift = false;
+    bool max_node_const_shift = false;
   };
   struct Def_row {
     std::string def;
-    uint64_t    nodes = 0, uncolored = 0, instances = 1, ge = 0;
-    size_t      colors = 0;
+    uint64_t nodes = 0, uncolored = 0, instances = 1, ge = 0;
+    size_t colors = 0;
   };
 
   std::vector<Partition> partitions_;
-  std::vector<Def_row>   defs_;
-  uint64_t               total_nodes_     = 0;
-  uint64_t               total_uncolored_ = 0;
-  uint64_t               flat_nodes_      = 0;  // sum of nodes * instances
-  uint64_t               total_ge_        = 0;
+  std::vector<Def_row> defs_;
+  uint64_t total_nodes_ = 0;
+  uint64_t total_uncolored_ = 0;
+  uint64_t flat_nodes_ = 0;  // sum of nodes * instances
+  uint64_t total_ge_ = 0;
 
   // Partition sizes, largest first. Sorted by (size, def, color) so the report
   // does not inherit hash-iteration order. `by_ge` sorts on gate equivalents

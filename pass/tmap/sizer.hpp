@@ -24,21 +24,21 @@
 namespace livehd::tmap {
 
 struct Size_options {
-  uint32_t              delay_sweeps = 3, area_sweeps = 2;
+  uint32_t delay_sweeps = 3, area_sweeps = 2;
   // Required time of the outputs. 0: the worst arrival before sizing (the netlist is then only kept as fast).
-  double                target = 0;
-  std::vector<double>   arrival;         // per source, then per latch output; empty: 0
-  std::vector<double>   input_slew_ps;   // per source, then per latch output; empty: library reference slew
-  std::vector<double>   required;        // per output, then per latch input; empty: target
-  std::vector<double>   output_load_ff;  // per output, then per latch input; empty: the library reference load
-  std::vector<double>   wire_ff;         // per cell: the capacitance of the wire its output drives; empty: none
-  std::function<bool()> admit;           // polled between cells; false stops the sizing where it is
+  double target = 0;
+  std::vector<double> arrival;         // per source, then per latch output; empty: 0
+  std::vector<double> input_slew_ps;   // per source, then per latch output; empty: library reference slew
+  std::vector<double> required;        // per output, then per latch input; empty: target
+  std::vector<double> output_load_ff;  // per output, then per latch input; empty: the library reference load
+  std::vector<double> wire_ff;         // per cell: the capacitance of the wire its output drives; empty: none
+  std::function<bool()> admit;         // polled between cells; false stops the sizing where it is
 };
 
 struct Size_stats {
   uint32_t upsized = 0, downsized = 0, swapped = 0;  // moves, not cells: a cell may move in several sweeps
-  double   area_delta = 0;
-  bool     refused    = false;
+  double area_delta = 0;
+  bool refused = false;
 };
 
 // Nothing changes with an untimed library.

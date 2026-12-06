@@ -7,6 +7,5 @@
 namespace livehd::physical {
 // Import extracted signal-net RC trees relative to the same DEF. Coupling is
 // grounded at each local plate with the OpenSTA default reduction factor of 1.
-Parasitics clock_report_spef(const std::string& path, const Floorplan& fp, const Technology& tech,
-                             const std::set<std::string>* selected_nets = nullptr);
+Parasitics clock_report_spef(const std::string& path, const Floorplan& fp, const Technology& tech, const std::set<std::string>* selected_nets = nullptr);
 }  // namespace livehd::physical

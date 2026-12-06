@@ -24,6 +24,6 @@ struct Memory_satopt {
 // the memory's identity or leaves an ordering simulation cannot model.
 // `meter` bounds the solver queries (null = unlimited): an unaffordable one is
 // answered `not proven`, so its rewrite is skipped.
-Memory_satopt optimize_memories(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view cache_dir = {},
-                                Profile profile = Profile::synthesis, Meter* meter = nullptr);
+Memory_satopt optimize_memories(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view cache_dir = {}, Profile profile = Profile::synthesis,
+                                Meter* meter = nullptr);
 }  // namespace livehd::satopt

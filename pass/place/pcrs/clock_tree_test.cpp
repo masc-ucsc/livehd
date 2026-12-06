@@ -19,7 +19,9 @@ TEST(PcrsClock, PlacementAnchorsUseElectricallyFittedLeavesWithoutATrunk) {
     pins.push_back({std::to_string(i), double(i), double(i % 3), 1.0});
     pins.back().chunk = i % 2 ? "west" : "east";
   }
-  const std::vector<Clock_driver> drivers{{"buf", "A", "Y", 1, 20, 1, 90}};
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Y", 1, 20, 1, 90}
+  };
   const Clock_limits limits{4, .02, 5};
   const auto leaves = plan_clock_leaves(pins, drivers, limits);
   const auto full = plan_clock_tree(pins, drivers, limits);
@@ -40,7 +42,12 @@ TEST(PcrsClock, PlacementAnchorsUseElectricallyFittedLeavesWithoutATrunk) {
   EXPECT_LT(leaves.size(), full.branches.size());
 
   // Each local pair is legal. The remote pairs have no legal connection at the available sites.
-  std::vector<Clock_sink> separated{{"a", 0, 0, 1}, {"b", 1, 0, 1}, {"c", 1000, 0, 1}, {"d", 1001, 0, 1}};
+  std::vector<Clock_sink> separated{
+      {"a",    0, 0, 1},
+      {"b",    1, 0, 1},
+      {"c", 1000, 0, 1},
+      {"d", 1001, 0, 1}
+  };
   Clock_limits bounded{2, 1, 5};
   bounded.repeater_sites = 0;
   EXPECT_THROW(plan_clock_tree(separated, drivers, bounded), Clock_infeasible);
@@ -57,12 +64,12 @@ TEST(PcrsClock, RefitReusesFixedGroupsAndUnchangedTrunksAndMatchesFreshPlanning)
   std::vector<Clock_driver> drivers{
       {"buf", "A", "Y", 1, 50, 1, 0, 0, 0, 15}
   };
-  Clock_limits     limits{4, .001, 1.};
+  Clock_limits limits{4, .001, 1.};
   Clock_plan_cache cache;
-  auto             nominal    = plan_clock_tree(sinks, drivers, limits, {}, &cache);
+  auto nominal = plan_clock_tree(sinks, drivers, limits, {}, &cache);
   sinks.front().leaf_delay_ps = 44.;
-  auto trial                  = plan_clock_tree(sinks, drivers, limits, {}, &cache);
-  auto fresh                  = plan_clock_tree(sinks, drivers, limits);
+  auto trial = plan_clock_tree(sinks, drivers, limits, {}, &cache);
+  auto fresh = plan_clock_tree(sinks, drivers, limits);
   EXPECT_EQ(trial.arrival_ps, fresh.arrival_ps);
   EXPECT_EQ(trial.roots, fresh.roots);
   EXPECT_EQ(trial.branches.size(), fresh.branches.size());
@@ -70,7 +77,7 @@ TEST(PcrsClock, RefitReusesFixedGroupsAndUnchangedTrunksAndMatchesFreshPlanning)
   EXPECT_EQ(cache.grouping_hits, 1u);
   EXPECT_GT(cache.reused_stages, 0u);
   sinks.front().x_um += 70;
-  trial               = plan_clock_tree(sinks, drivers, limits, {}, &cache);
+  trial = plan_clock_tree(sinks, drivers, limits, {}, &cache);
   EXPECT_EQ(cache.grouping_hits, 1u);
   EXPECT_EQ(trial.arrival_ps, plan_clock_tree(sinks, drivers, limits).arrival_ps);
 }
@@ -84,9 +91,9 @@ TEST(PcrsClock, PhysicalLeafDelayAtAMacroUsesTheCharacterizedStageAndAvailableSi
       {"buf", "A", "Y", 1, 50, 1, 0, 0, 0, 15}
   };
   Clock_limits limits{8, 0, 0};
-  auto         baseline = plan_clock_tree(pins, cells, limits);
+  auto baseline = plan_clock_tree(pins, cells, limits);
   pins[0].leaf_delay_ps = 44;
-  auto delayed          = plan_clock_tree(pins, cells, limits);
+  auto delayed = plan_clock_tree(pins, cells, limits);
   EXPECT_EQ(delayed.schedule_buffers, 3u);
   EXPECT_NEAR(delayed.arrival_ps.at(0) - baseline.arrival_ps.at(0), 45., 1e-5);
   EXPECT_NEAR(delayed.arrival_ps.at(1), baseline.arrival_ps.at(1), 1e-5);
@@ -105,11 +112,11 @@ TEST(PcrsClock, InterleavedChunkSinksHaveIndependentSubtreesAndTimedEntries) {
   };
   const Clock_limits limits{4, .02, 5};
   const Clock_source source{-5, 0, drivers.front()};
-  auto               describe = [&](const std::vector<Clock_sink>& input) {
+  auto describe = [&](const std::vector<Clock_sink>& input) {
     const auto tree = plan_clock_tree(input, drivers, limits, source);
     EXPECT_EQ(tree.chunk_entries.size(), 2u);
     std::map<std::string, std::vector<std::tuple<std::string, double, double>>> leaves;
-    std::set<std::string>                                                       seen;
+    std::set<std::string> seen;
     for (auto [home, entry] : tree.chunk_entries) {
       EXPECT_GT(tree.branches[entry].input_arrival_ps, 0);
       std::vector<size_t> todo{entry};
@@ -131,7 +138,7 @@ TEST(PcrsClock, InterleavedChunkSinksHaveIndependentSubtreesAndTimedEntries) {
     EXPECT_EQ(seen.size(), input.size());
     return leaves;
   };
-  const auto before  = describe(sinks);
+  const auto before = describe(sinks);
   sinks.back().x_um += 50;  // A west-only edit leaves east's groups and drivers in place.
   std::ranges::reverse(sinks);
   EXPECT_EQ(describe(sinks).at("east"), before.at("east"));
@@ -150,10 +157,10 @@ TEST(PcrsClock, SourceForkPaysForItsExtraLoadAndKeepsEverySink) {
   buffer.intrinsic_ps = 50;
   Clock_source source{0, 0, buffer};
   Clock_limits limits{2, .01, 1};
-  const auto   buffered = plan_clock_tree(sinks, {buffer}, limits, source);
+  const auto buffered = plan_clock_tree(sinks, {buffer}, limits, source);
   ASSERT_EQ(buffered.roots.size(), 1u);
   limits.allow_source_fork = true;
-  const auto fork          = plan_clock_tree(sinks, {buffer}, limits, source);
+  const auto fork = plan_clock_tree(sinks, {buffer}, limits, source);
   ASSERT_EQ(fork.roots.size(), 2u);
   ASSERT_EQ(fork.branches.size(), 2u);
   EXPECT_EQ(fork.arrival_ps.size(), sinks.size());
@@ -166,7 +173,7 @@ TEST(PcrsClock, SourceForkPaysForItsExtraLoadAndKeepsEverySink) {
   for (auto& sink : sinks) {
     sink.chunk = "home";
   }
-  source.chunk     = "home";
+  source.chunk = "home";
   const auto local = plan_clock_tree(sinks, {buffer}, limits, source);
   EXPECT_EQ(local.roots, fork.roots);
   EXPECT_TRUE(local.chunk_entries.empty());
@@ -183,7 +190,7 @@ TEST(PcrsClock, SourceForkPaysForItsExtraLoadAndKeepsEverySink) {
   limits.source_fork_cap_ff.reset();
   source.driver.max_fanout = 1;
   EXPECT_EQ(plan_clock_tree(sinks, {buffer}, limits, source).roots.size(), 1u);
-  source.driver.max_fanout     = 0;
+  source.driver.max_fanout = 0;
   source.driver.resistance_ohm = 100000;
   EXPECT_EQ(plan_clock_tree(sinks, {buffer}, limits, source).roots.size(), 1u);
 }
@@ -202,20 +209,20 @@ TEST(PcrsClock, SourceForkComparesAgainstTheBestBufferedRootOutsideChunks) {
   Clock_source source{0, 0, drivers.front()};
   source.driver.resistance_ohm = 1500.;
   Clock_limits limits{2, 0, 0};
-  const auto   nominal = plan_clock_tree(sinks, drivers, limits, source);
+  const auto nominal = plan_clock_tree(sinks, drivers, limits, source);
   ASSERT_EQ(nominal.roots.size(), 1u);
   EXPECT_EQ(nominal.branches[nominal.roots.front()].driver, 0u);
 
   // Direct costs 3 ps and the small shared root costs 3.5 ps. A stronger
   // shared root costs 1.75 ps including its input load on the source.
   limits.allow_source_fork = true;
-  const auto fitted        = plan_clock_tree(sinks, drivers, limits, source);
+  const auto fitted = plan_clock_tree(sinks, drivers, limits, source);
   ASSERT_EQ(fitted.roots.size(), 1u);
   EXPECT_TRUE(fitted.chunk_entries.empty());
   EXPECT_EQ(fitted.branches[fitted.roots.front()].driver, 1u);
   EXPECT_NEAR(fitted.source_cell_delay_ps + fitted.arrival_ps[0], 3.75, 1e-6);
   limits.source_fork_cap_ff = 1.05;
-  const auto bounded        = plan_clock_tree(sinks, drivers, limits, source);
+  const auto bounded = plan_clock_tree(sinks, drivers, limits, source);
   ASSERT_EQ(bounded.roots.size(), 1u);
   EXPECT_EQ(bounded.branches[bounded.roots.front()].driver, 0u);
 }
@@ -231,11 +238,11 @@ TEST(PcrsClock, GroupsByLocationAndElectricalLoadAndKeepsMacroSeparate) {
       {"large", "I", "Y", 2, 30, 2, 100, 50, 0}
   };
   const Clock_limits limits{16, 0.02, 0.5, 12};
-  auto               describe = [&](const auto& input) {
-    const auto                    tree = plan_clock_tree(input, drivers, limits);
-    std::vector<std::string>      signature;
+  auto describe = [&](const auto& input) {
+    const auto tree = plan_clock_tree(input, drivers, limits);
+    std::vector<std::string> signature;
     std::map<std::string, size_t> seen;
-    std::vector<size_t>           parents(tree.branches.size());
+    std::vector<size_t> parents(tree.branches.size());
     for (size_t i = 0; i < tree.branches.size(); ++i) {
       const auto& b = tree.branches[i];
       EXPECT_LE(b.children.size(), limits.fanout);
@@ -274,8 +281,7 @@ TEST(PcrsClock, ImpossiblePinLoadFailsWithoutPublishingAPartialTree) {
                    {
                        {"ram/CK", 0, 0, 30, true}
   },
-                   {{"buf", "I", "Z", 1, 10, 1, 10, 10, 10}},
-                   {}),
+                   {{"buf", "I", "Z", 1, 10, 1, 10, 10, 10}}, {}),
                std::runtime_error);
 }
 
@@ -288,7 +294,7 @@ TEST(PcrsClock, RepeatsLongWiresWithinElectricalLimitsOnBothArms) {
       {"buf", "A", "Z", 1, 11, 1, 80, 10, 2, 1, 8}
   };
   Clock_limits limits{8, 1, 20, 0};
-  const auto   tree = plan_clock_tree(sinks, drivers, limits);
+  const auto tree = plan_clock_tree(sinks, drivers, limits);
   ASSERT_GT(tree.wire_repeaters, 2u);
   ASSERT_EQ(tree.branches.size(), tree.wire_repeaters + 3);
   const auto& root = tree.branches.back();
@@ -299,8 +305,8 @@ TEST(PcrsClock, RepeatsLongWiresWithinElectricalLimitsOnBothArms) {
     double px = root.x_um, py = root.y_um;
     double root_distance = 0;
     for (;;) {
-      const auto&  branch = tree.branches.at(child);
-      const double len    = std::abs(branch.x_um - px) + std::abs(branch.y_um - py);
+      const auto& branch = tree.branches.at(child);
+      const double len = std::abs(branch.x_um - px) + std::abs(branch.y_um - py);
       if (depth[side]++ == 0) {
         root_distance = len;
       }
@@ -309,14 +315,13 @@ TEST(PcrsClock, RepeatsLongWiresWithinElectricalLimitsOnBothArms) {
         EXPECT_EQ(branch.children.front(), side);
         break;
       }
-      px                = branch.x_um;
-      py                = branch.y_um;
-      child             = branch.children.front();
-      const auto&  load = tree.branches.at(child);
-      const auto   dbu  = limits.dbu_per_um;
-      const double span = (std::abs(std::llround(px * dbu) - std::llround(load.x_um * dbu))
-                           + std::abs(std::llround(py * dbu) - std::llround(load.y_um * dbu)))
-                          / dbu;
+      px = branch.x_um;
+      py = branch.y_um;
+      child = branch.children.front();
+      const auto& load = tree.branches.at(child);
+      const auto dbu = limits.dbu_per_um;
+      const double span
+          = (std::abs(std::llround(px * dbu) - std::llround(load.x_um * dbu)) + std::abs(std::llround(py * dbu) - std::llround(load.y_um * dbu))) / dbu;
       EXPECT_FLOAT_EQ(branch.load_ff, drivers[0].input_ff + limits.wire_ff_um * span);
       EXPECT_LE(branch.load_ff, drivers[0].max_load_ff);
       EXPECT_LE(branch.far_slew_ps, drivers[0].input_max_slew_ps);
@@ -355,12 +360,12 @@ TEST(PcrsClock, ConnectsAnOffsetSourceWithinItsOwnLoadAndSiteLimits) {
   Clock_limits limits{8, 1, 1, 0, 4};
   Clock_source source{0, 0, {}};
   source.driver.max_load_ff = 5;
-  const auto tree           = plan_clock_tree(sinks, drivers, limits, source);
+  const auto tree = plan_clock_tree(sinks, drivers, limits, source);
   ASSERT_EQ(tree.source_repeaters, 4u);
   ASSERT_EQ(tree.wire_repeaters, 4u);
   ASSERT_EQ(tree.branches.size(), 5u);
   const auto& first = tree.branches.back();
-  const auto  dbu   = limits.dbu_per_um;
+  const auto dbu = limits.dbu_per_um;
   EXPECT_DOUBLE_EQ(tree.source_wire_um, (std::llround(first.x_um * dbu) + std::llround(first.y_um * dbu)) / dbu);
   EXPECT_FLOAT_EQ(tree.source_load_ff, 1 + tree.source_wire_um);
   EXPECT_LE(tree.source_load_ff, source.driver.max_load_ff);
@@ -375,8 +380,8 @@ TEST(PcrsClock, ConnectsAnOffsetSourceWithinItsOwnLoadAndSiteLimits) {
   EXPECT_NEAR(length, 43, 1e-10);
   limits.repeater_sites = 3;
   EXPECT_THROW(plan_clock_tree(sinks, drivers, limits, source), std::runtime_error);
-  source.x_um       = 24;
-  source.y_um       = 17;
+  source.x_um = 24;
+  source.y_um = 17;
   const auto direct = plan_clock_tree(sinks, drivers, limits, source);
   ASSERT_EQ(direct.branches.size(), 1u);
   EXPECT_EQ(direct.source_repeaters, 0u);
@@ -394,7 +399,7 @@ TEST(PcrsClock, SourceTransitionCanRequireARepeaterOrMakeTheConnectionImpossible
   Clock_limits limits{8, 1, 100, 0, 4};
   Clock_source source{0, 0, {}};
   source.driver.reference_slew_ps = 8;
-  const auto tree                 = plan_clock_tree(sinks, drivers, limits, source);
+  const auto tree = plan_clock_tree(sinks, drivers, limits, source);
   EXPECT_GT(tree.source_repeaters, 0u);
   EXPECT_GE(tree.source_far_slew_ps, 8);
   EXPECT_LE(tree.source_far_slew_ps, 10);
@@ -412,9 +417,9 @@ TEST(PcrsClock, CommonGatedSourceRepeatersUseDelayAtPlacedLoad) {
       {"small", "A", "Y", 1, 10, 1, 900, 0, 8, 1},
       { "fast", "A", "Y", 1, 10, 2, 100, 0, 8, 2},
   };
-  const auto area                = plan_clock_tree(sinks, buffers, limits, source);
+  const auto area = plan_clock_tree(sinks, buffers, limits, source);
   limits.minimize_source_latency = true;
-  const auto latency             = plan_clock_tree(sinks, buffers, limits, source);
+  const auto latency = plan_clock_tree(sinks, buffers, limits, source);
   ASSERT_GT(latency.source_repeaters, 1u);
   ASSERT_EQ(latency.source_repeaters, area.source_repeaters);
   ASSERT_EQ(latency.branches.size(), area.branches.size());
@@ -425,22 +430,25 @@ TEST(PcrsClock, CommonGatedSourceRepeatersUseDelayAtPlacedLoad) {
   }
 }
 TEST(PcrsClock, BalancedSourcePairPricesTheRepeaterAndForkTogether) {
-  const std::vector<Clock_sink> sinks{{"r0:CK", 28, 0, 1, true}, {"r1:CK", 32, 0, 1, true}};
-  std::vector<Clock_driver>     drivers{
+  const std::vector<Clock_sink> sinks{
+      {"r0:CK", 28, 0, 1, true},
+      {"r1:CK", 32, 0, 1, true}
+  };
+  std::vector<Clock_driver> drivers{
       {"small", "A", "Y", 1, 20, 1, 900},
       { "fast", "A", "Y", 1, 20, 2, 100}
   };
   Clock_source source{};
   source.driver.max_load_ff = 17;
   Clock_limits limits{2, 1, 0};
-  const auto   nominal = plan_clock_tree(sinks, drivers, limits, source);
+  const auto nominal = plan_clock_tree(sinks, drivers, limits, source);
   ASSERT_EQ(nominal.source_repeaters, 1u);
   ASSERT_EQ(nominal.roots.size(), 1u);
   const auto head = nominal.roots.front();
   ASSERT_EQ(nominal.branches[head].children.size(), 1u);
   const auto fork = nominal.branches[head].children.front();
   ASSERT_EQ(nominal.branches[fork].children.size(), 2u);
-  limits.balance   = true;
+  limits.balance = true;
   const auto sized = plan_clock_tree(sinks, drivers, limits, source);
   ASSERT_EQ(nominal.roots, sized.roots);
   ASSERT_EQ(nominal.branches.size(), sized.branches.size());
@@ -451,16 +459,16 @@ TEST(PcrsClock, BalancedSourcePairPricesTheRepeaterAndForkTogether) {
   EXPECT_LT(sized.arrival_ps[0], nominal.arrival_ps[0]);
   EXPECT_LT(sized.arrival_ps[1], nominal.arrival_ps[1]);
   EXPECT_TRUE(nominal.source_pair_available);
-  limits.balance             = false;
+  limits.balance = false;
   limits.source_drive_stages = 1;
-  const auto first           = plan_clock_tree(sinks, drivers, limits, source);
+  const auto first = plan_clock_tree(sinks, drivers, limits, source);
   EXPECT_EQ(first.branches[head].driver, 1u);
   EXPECT_EQ(first.branches[fork].driver, 0u);
   EXPECT_LT(first.arrival_ps[0], nominal.arrival_ps[0]);
   limits.source_drive_stages = 2;
   EXPECT_EQ(plan_clock_tree(sinks, drivers, limits, source).arrival_ps, sized.arrival_ps);
   drivers[1].input_ff = 10;
-  const auto bounded  = plan_clock_tree(sinks, drivers, limits, source);
+  const auto bounded = plan_clock_tree(sinks, drivers, limits, source);
   EXPECT_EQ(bounded.branches[bounded.roots.front()].driver, 0u);
   EXPECT_LE(bounded.source_load_ff, source.driver.max_load_ff);
 }
@@ -480,7 +488,7 @@ TEST(PcrsClock, FasterSiblingLeavesChangeParentLoadAndRespectFixedSource) {
   };
   Clock_limits limits{2, 0, 0, 0, 0};
   limits.leaf_drive_steps = 2;
-  const auto check        = [&](bool sized, const std::optional<Clock_source>& source) {
+  const auto check = [&](bool sized, const std::optional<Clock_source>& source) {
     const auto tree = plan_clock_tree(sinks, drivers, limits, source);
     ASSERT_EQ(tree.branches.size(), 3u);
     for (const auto& b : tree.branches) {
@@ -509,8 +517,8 @@ TEST(PcrsClock, SchedulesFinalLeavesIndividuallyAndRechecksTrunkLoad) {
   };
   Clock_limits limits{2, 0, 0, 0, 0};
   limits.leaf_drive_steps = 1;
-  sinks[2].drive_steps    = 0;
-  const auto tree         = plan_clock_tree(sinks, drivers, limits, {});
+  sinks[2].drive_steps = 0;
+  const auto tree = plan_clock_tree(sinks, drivers, limits, {});
   ASSERT_EQ(tree.branches.size(), 3u);
   EXPECT_EQ(tree.branches[0].drive_steps, 1u);
   EXPECT_EQ(tree.branches[1].drive_steps, 0u);
@@ -532,7 +540,7 @@ TEST(PcrsClock, ArrivalUsesEachArmAndIncludesSourceAndParentStages) {
       {"buf", "A", "Y", 1, 50, 1, 0, 0, 0, 2}
   };
   const Clock_limits limits{4, 0, 1000};
-  const auto         tree = plan_clock_tree(sinks, drivers, limits, Clock_source{2, 0, {}});
+  const auto tree = plan_clock_tree(sinks, drivers, limits, Clock_source{2, 0, {}});
   ASSERT_EQ(tree.branches.size(), 3u);
   // Source wire 4 ps. The root adds 2 ps and each arm charges one
   // 1 fF leaf input over 4 um. At the flop leaf both left pins share 1 um.
@@ -544,7 +552,7 @@ TEST(PcrsClock, ArrivalUsesEachArmAndIncludesSourceAndParentStages) {
     EXPECT_NEAR(t.max_leaf_skew_ps, 1, 1e-8);
   };
   check(tree, {14, 14, 13, 12});
-  auto asymmetric    = sinks;
+  auto asymmetric = sinks;
   asymmetric[1].x_um = 2;
   check(plan_clock_tree(asymmetric, drivers, limits, Clock_source{2, 0, {}}), {13, 12, 13, 12});
 }
@@ -559,7 +567,7 @@ TEST(PcrsClock, DirectionalRCDrivesSourceAndLeafArrival) {
   };
   Clock_limits limits;
   limits.directional_rc = std::array{1000., 1., 2000., 3.};
-  const auto tree       = plan_clock_tree(sinks, drivers, limits, Clock_source{2, 2, {}});
+  const auto tree = plan_clock_tree(sinks, drivers, limits, Clock_source{2, 2, {}});
   ASSERT_EQ(tree.branches.size(), 1u);
   EXPECT_FLOAT_EQ(tree.source_load_ff, 7);
   EXPECT_FLOAT_EQ(tree.branches[0].load_ff, 6);
@@ -580,9 +588,9 @@ TEST(PcrsClock, BalancesEffectiveMacroArrivalUnderPhysicalSiteBudget) {
       {"buf", "A", "Y", 1, 10, 1, 0, 0, 0, 20}
   };
   Clock_limits limits;
-  const auto   before = plan_clock_tree(sinks, buffers, limits);
+  const auto before = plan_clock_tree(sinks, buffers, limits);
   EXPECT_DOUBLE_EQ(before.target_skew_ps, 20);
-  limits.balance      = true;
+  limits.balance = true;
   const auto balanced = plan_clock_tree(sinks, buffers, limits);
   EXPECT_EQ(balanced.balance_buffers, 1u);
   EXPECT_DOUBLE_EQ(balanced.target_skew_ps, 0);
@@ -603,13 +611,13 @@ TEST(PcrsClock, BalancePaddingStopsAtThePerArmLimit) {
       {"buf", "A", "Y", 1, 10, 1, 0, 0, 0, 20}
   };
   Clock_limits limits;
-  limits.balance      = true;
+  limits.balance = true;
   limits.pad_limit_ps = 10;  // one 20 ps stage is more than the arm may take
-  const auto bounded  = plan_clock_tree(sinks, buffers, limits);
+  const auto bounded = plan_clock_tree(sinks, buffers, limits);
   EXPECT_EQ(bounded.balance_buffers, 0u);
   EXPECT_DOUBLE_EQ(bounded.target_skew_ps, 20);
   limits.pad_limit_ps = 20;
-  const auto padded   = plan_clock_tree(sinks, buffers, limits);
+  const auto padded = plan_clock_tree(sinks, buffers, limits);
   EXPECT_EQ(padded.balance_buffers, 1u);
   EXPECT_DOUBLE_EQ(padded.target_skew_ps, 0);
 }
@@ -628,11 +636,11 @@ TEST(PcrsClock, WeakSourceGetsABufferBesideItOnlyWhenTheRootIsReachedSooner) {
   // A gate of 20 kOhm charging a 100 um wire is the slowest stage: a buffer beside it drives the wire instead.
   Clock_source weak{0, 0, {}};
   weak.driver.resistance_ohm = 20000;
-  const auto buffered        = plan_clock_tree(sinks, buffers, limits, weak);
+  const auto buffered = plan_clock_tree(sinks, buffers, limits, weak);
   EXPECT_EQ(buffered.source_repeaters, 1u);
   EXPECT_LT(buffered.source_wire_um, 1);
   limits.source_buffer = false;
-  const auto direct    = plan_clock_tree(sinks, buffers, limits, weak);
+  const auto direct = plan_clock_tree(sinks, buffers, limits, weak);
   EXPECT_EQ(direct.source_repeaters, 0u);
   EXPECT_NEAR(direct.source_wire_um, 100, 5);
   EXPECT_LT(latest(buffered), latest(direct) - 100);
@@ -641,7 +649,7 @@ TEST(PcrsClock, WeakSourceGetsABufferBesideItOnlyWhenTheRootIsReachedSooner) {
   for (const double ohm : {10., 0.}) {
     Clock_source strong{0, 0, {}};
     strong.driver.resistance_ohm = ohm;
-    const auto tree              = plan_clock_tree(sinks, buffers, limits, strong);
+    const auto tree = plan_clock_tree(sinks, buffers, limits, strong);
     EXPECT_EQ(tree.source_repeaters, 0u) << ohm;
     EXPECT_NEAR(tree.source_wire_um, 100, 5) << ohm;
   }
@@ -657,15 +665,15 @@ TEST(PcrsClock, FarSourceDrivesARootBufferBesideIt) {
   };
   Clock_limits limits{4, 0.1, 0.5};
   Clock_source port{0, 0, {}};  // an ideal port about 100 um from its root
-  const auto   off = plan_clock_tree(sinks, buffers, limits, port);
+  const auto off = plan_clock_tree(sinks, buffers, limits, port);
   EXPECT_FALSE(off.source_root);
   EXPECT_NEAR(off.source_wire_um, 100, 5);
   limits.source_root_um = 200;  // farther than the root: unchanged
-  const auto near       = plan_clock_tree(sinks, buffers, limits, port);
+  const auto near = plan_clock_tree(sinks, buffers, limits, port);
   EXPECT_FALSE(near.source_root);
   EXPECT_EQ(near.branches.size(), off.branches.size());
   limits.source_root_um = 50;
-  const auto on         = plan_clock_tree(sinks, buffers, limits, port);
+  const auto on = plan_clock_tree(sinks, buffers, limits, port);
   ASSERT_TRUE(on.source_root);
   ASSERT_EQ(on.roots, std::vector<size_t>{*on.source_root});
   const auto& root = on.branches.at(*on.source_root);
@@ -687,10 +695,10 @@ TEST(PcrsClock, TrunkFanoutBoundsTheStagesAboveTheLeaves) {
       {"buf", "A", "Y", 1, 1000, 1, 100, 0, 0, 10}
   };
   Clock_limits limits{4, 0.01, 0.05};
-  const auto   flat   = plan_clock_tree(sinks, buffers, limits);
+  const auto flat = plan_clock_tree(sinks, buffers, limits);
   limits.trunk_fanout = 2;
-  const auto narrow   = plan_clock_tree(sinks, buffers, limits);
-  size_t     widest = 0, leaves = 0, flat_leaves = 0;
+  const auto narrow = plan_clock_tree(sinks, buffers, limits);
+  size_t widest = 0, leaves = 0, flat_leaves = 0;
   for (const auto& b : narrow.branches) {
     if (b.leaf) {
       ++leaves;
@@ -714,11 +722,11 @@ TEST(PcrsClock, NearbyArrivalTargetsShareElectricallyLegalLeavesWithinEachChunk)
       {"buf", "A", "Y", 1, 100, 1, 0, 0, 0, 20}
   };
   const std::vector<double> tails{0, 5, 10, 10.1, 15, 20, 20.2, 26};
-  std::vector<Clock_sink>   sinks;
+  std::vector<Clock_sink> sinks;
   for (const auto chunk : {"left", "right"}) {
     for (const double tail : tails) {
-      auto& pin     = sinks.emplace_back(Clock_sink{std::to_string(sinks.size()), 0, 0, 1});
-      pin.chunk     = chunk;
+      auto& pin = sinks.emplace_back(Clock_sink{std::to_string(sinks.size()), 0, 0, 1});
+      pin.chunk = chunk;
       pin.wanted_ps = -tail;
     }
   }
@@ -754,8 +762,8 @@ TEST(PcrsClock, BalancedLeafSplitsWireSkewOnlyInTheChunkWithCompetingTargets) {
       {"buf", "A", "Y", 1, 0, 1, 0, 0, 0, 20}
   };
   Clock_limits limits;
-  limits.balance     = true;
-  limits.wire_ff_um  = 0.1;
+  limits.balance = true;
+  limits.wire_ff_um = 0.1;
   limits.wire_ohm_um = 1000;
   std::vector<Clock_sink> sinks;
   for (const auto* home : {"targeted", "uniform", "locked"}) {
@@ -768,15 +776,14 @@ TEST(PcrsClock, BalancedLeafSplitsWireSkewOnlyInTheChunkWithCompetingTargets) {
     }
   }
   for (const auto* home : {"targeted", "locked"}) {
-    auto& sink     = sinks.emplace_back(std::string(home) + "_late", 51, 0, 1);
-    sink.chunk     = home;
+    auto& sink = sinks.emplace_back(std::string(home) + "_late", 51, 0, 1);
+    sink.chunk = home;
     sink.wanted_ps = -60;
   }
-  const auto leaves      = plan_clock_leaves(sinks, drivers, limits);
+  const auto leaves = plan_clock_leaves(sinks, drivers, limits);
   const auto shares_leaf = [&](size_t first, size_t second) {
     return std::ranges::any_of(leaves, [&](const auto& leaf) {
-      return std::ranges::find(leaf.children, first) != leaf.children.end()
-             && std::ranges::find(leaf.children, second) != leaf.children.end();
+      return std::ranges::find(leaf.children, first) != leaf.children.end() && std::ranges::find(leaf.children, second) != leaf.children.end();
     });
   };
   EXPECT_FALSE(shares_leaf(0, 2));  // The middle and outer pins see different wire delay.
@@ -798,15 +805,14 @@ TEST(PcrsClock, ExplicitDrivesRemainAvailableOnPreviouslySeparateLatePins) {
   Clock_limits limits;
   limits.balance = true;
   Clock_plan_cache cache;
-  const auto       initial = plan_clock_tree(sinks, drivers, limits, {}, &cache);
+  const auto initial = plan_clock_tree(sinks, drivers, limits, {}, &cache);
   ASSERT_EQ(std::ranges::count_if(initial.branches, [](const auto& b) { return b.leaf; }), 2);
   sinks[1].drive_steps = 0;
   sinks[2].drive_steps = 1;
   const auto scheduled = plan_clock_tree(sinks, drivers, limits, {}, &cache);
   EXPECT_GT(cache.grouping_hits, 0u);
   for (size_t pin : {1u, 2u}) {
-    const auto leaf
-        = std::ranges::find_if(scheduled.branches, [&](const auto& b) { return b.leaf && b.children == std::vector<size_t>{pin}; });
+    const auto leaf = std::ranges::find_if(scheduled.branches, [&](const auto& b) { return b.leaf && b.children == std::vector<size_t>{pin}; });
     ASSERT_NE(leaf, scheduled.branches.end());
     EXPECT_EQ(leaf->drive_steps, *sinks[pin].drive_steps);
   }
@@ -818,13 +824,13 @@ TEST(PcrsClock, ConflictingArrivalBandDrivesOnlySplitTheirOwnLeaf) {
       {"fast", "A", "Y", 2, 16, 2,  50, 0, 0, 20}
   };
   Clock_limits limits;
-  limits.fanout  = 8;
+  limits.fanout = 8;
   limits.balance = true;
   for (unsigned conflict_band : {0u, 1u}) {
     std::vector<Clock_sink> sinks;
     for (unsigned band = 0; band < 3; ++band) {
       for (unsigned pin = 0; pin < 4; ++pin) {
-        auto& s     = sinks.emplace_back(std::to_string(band) + "_" + std::to_string(pin), double(10 * band + pin), 0, 1);
+        auto& s = sinks.emplace_back(std::to_string(band) + "_" + std::to_string(pin), double(10 * band + pin), 0, 1);
         s.wanted_ps = -40. * band - pin;
       }
     }
@@ -833,11 +839,11 @@ TEST(PcrsClock, ConflictingArrivalBandDrivesOnlySplitTheirOwnLeaf) {
       sinks[first + 1].coupled_group = sinks[first + 2].coupled_group = "phase";
     }
     Clock_plan_cache cache;
-    auto             initial = plan_clock_tree(sinks, drivers, limits, {}, &cache);
+    auto initial = plan_clock_tree(sinks, drivers, limits, {}, &cache);
     ASSERT_EQ(std::ranges::count_if(initial.branches, [](const auto& b) { return b.leaf; }), 3);
-    sinks[first].drive_steps     = conflict_band;
+    sinks[first].drive_steps = conflict_band;
     sinks[first + 1].drive_steps = 1 - conflict_band;
-    auto test                    = [&](Clock_plan_cache* session) {
+    auto test = [&](Clock_plan_cache* session) {
       const auto planned = plan_clock_tree(sinks, drivers, limits, {}, session);
       EXPECT_EQ(std::ranges::count_if(planned.branches, [](const auto& b) { return b.leaf; }), 4);
       for (const auto& leaf : planned.branches) {
@@ -861,10 +867,10 @@ TEST(PcrsClock, ConflictingArrivalBandDrivesOnlySplitTheirOwnLeaf) {
     test(nullptr);
     test(&cache);
     EXPECT_GT(cache.grouping_hits, 0u);
-    auto reference                   = limits;
-    reference.balance                = false;
+    auto reference = limits;
+    reference.balance = false;
     reference.split_scheduled_leaves = true;
-    const auto nominal               = plan_clock_tree(sinks, drivers, reference);
+    const auto nominal = plan_clock_tree(sinks, drivers, reference);
     for (const auto& leaf : nominal.branches) {
       if (leaf.leaf) {
         for (auto id : leaf.children) {
@@ -886,16 +892,20 @@ TEST(PcrsClock, RetainedPinsContributeToEffectiveSkew) {
       {"buf", "A", "Y", 1, 10, 1, 0, 0, 0, 20}
   };
   Clock_source source{
-      0,
-      0,
-      {},
-      {{"gate:CLK", 0, 0, 1}, {"phase:A", 0, 0, 1}}
+      0, 0, {},
+        {{"gate:CLK", 0, 0, 1}, {"phase:A", 0, 0, 1}}
   };
   source.direct[0].downstream_ps = 90;
-  source.direct[0].wanted_ps     = 10;
-  source.direct[1].insertion_ps  = 35;
+  source.direct[0].wanted_ps = 10;
+  source.direct[1].insertion_ps = 35;
   EXPECT_DOUBLE_EQ(plan_clock_tree({}, buffers, {}, source).target_skew_ps, 45);
-  EXPECT_DOUBLE_EQ(plan_clock_tree({{"flop:CLK", 0, 0, 1}}, buffers, {}, source).target_skew_ps, 60);
+  EXPECT_DOUBLE_EQ(plan_clock_tree(
+                       {
+                           {"flop:CLK", 0, 0, 1}
+  },
+                       buffers, {}, source)
+                       .target_skew_ps,
+                   60);
 }
 
 TEST(PcrsClock, MovesBorderSinkWithinFanoutAndElectricalLimits) {
@@ -930,12 +940,11 @@ TEST(PcrsClock, RadiusFailurePeelsOffDistantPinsAndReportsBothLengths) {
       {"buf", "A", "Y", 1, 80, 1, 5}
   };
   const Clock_limits limits{12, .1, 5, 6};
-  const auto         tree    = plan_clock_tree(sinks, drivers, limits);
-  const auto&        metrics = tree.refined_leaves;
-  EXPECT_EQ(metrics.size_histogram,
-            (std::map<size_t, size_t>{
-                {1, 1},
-                {9, 1}
+  const auto tree = plan_clock_tree(sinks, drivers, limits);
+  const auto& metrics = tree.refined_leaves;
+  EXPECT_EQ(metrics.size_histogram, (std::map<size_t, size_t>{
+                                        {1, 1},
+                                        {9, 1}
   }));
   EXPECT_EQ(metrics.driver_histogram.at("buf"), 2u);
   EXPECT_DOUBLE_EQ(metrics.wire_um, 8);
@@ -943,7 +952,7 @@ TEST(PcrsClock, RadiusFailurePeelsOffDistantPinsAndReportsBothLengths) {
 }
 
 TEST(PcrsClock, ChecksTheLibertyTransitionAtTheSink) {
-  const auto   timing = liberty::timing::parse(R"(library(test) {
+  const auto timing = liberty::timing::parse(R"(library(test) {
     time_unit : "1ps"; capacitive_load_unit(1,ff);
     cell(buffer) {
       pin(A) { direction : input; }
@@ -963,37 +972,41 @@ TEST(PcrsClock, ChecksTheLibertyTransitionAtTheSink) {
                    {
                        {"flop:CK", 0, 0, 1, false, 18}
   },
-                   {driver},
-                   {}),
+                   {driver}, {}),
                std::runtime_error);
   const auto tree = plan_clock_tree(
       {
           {"flop:CK", 0, 0, 1, false, 20}
   },
-      {driver},
-      {});
+      {driver}, {});
   EXPECT_DOUBLE_EQ(tree.branches.at(0).far_slew_ps, 19);
   EXPECT_DOUBLE_EQ(tree.branches.at(0).delay_ps, 6);
 }
 
 TEST(PcrsClock, TransitionTargetSelectsAStrongerPlannedStageAndExemptsTheSource) {
   // Two pins of 5 fF at one point, no wire: the weak cell delivers 2.2 * 10 kOhm * 10 fF = 220 ps, the strong one 22 ps.
-  const std::vector<Clock_sink>   sinks{{"a", 0, 0, 5}, {"b", 0, 0, 5}};
-  const std::vector<Clock_driver> drivers{{"weak", "A", "Y", 1, 0, 1, 10000}, {"strong", "A", "Y", 1, 0, 4, 1000}};
-  Clock_limits                    limits{2, 0, 0, 0};
-  const auto                      smallest = plan_clock_tree(sinks, drivers, limits);
+  const std::vector<Clock_sink> sinks{
+      {"a", 0, 0, 5},
+      {"b", 0, 0, 5}
+  };
+  const std::vector<Clock_driver> drivers{
+      {  "weak", "A", "Y", 1, 0, 1, 10000},
+      {"strong", "A", "Y", 1, 0, 4,  1000}
+  };
+  Clock_limits limits{2, 0, 0, 0};
+  const auto smallest = plan_clock_tree(sinks, drivers, limits);
   ASSERT_EQ(smallest.branches.size(), 1u);
   EXPECT_EQ(drivers[smallest.branches[0].driver].master, "weak");  // the library has no limit: area decides
   EXPECT_NEAR(smallest.branches[0].far_slew_ps, 220, 1e-9);
   limits.target_slew_ps = 50;
-  const auto bounded    = plan_clock_tree(sinks, drivers, limits);
+  const auto bounded = plan_clock_tree(sinks, drivers, limits);
   ASSERT_EQ(bounded.branches.size(), 1u);
   EXPECT_EQ(drivers[bounded.branches[0].driver].master, "strong");
   EXPECT_LE(bounded.branches[0].far_slew_ps, 50);
   // The existing source is not sized by the planner. A target it cannot meet on its own net is not a failure.
   Clock_source source{};
   source.driver.resistance_ohm = 100000;
-  const auto driven            = plan_clock_tree(sinks, drivers, limits, source);
+  const auto driven = plan_clock_tree(sinks, drivers, limits, source);
   EXPECT_EQ(drivers[driven.branches[driven.roots.front()].driver].master, "strong");
   // A target below what any cell delivers into one pin is infeasible, and says which pin.
   limits.target_slew_ps = 5;
@@ -1002,10 +1015,15 @@ TEST(PcrsClock, TransitionTargetSelectsAStrongerPlannedStageAndExemptsTheSource)
 
 TEST(PcrsClock, RetainedSourcePinsDoNotCountAgainstTheLeafFanout) {
   // A source that keeps more phase pins than the leaf knob (discrete gate forks) still gets its buffered tree.
-  const std::vector<Clock_sink>   sinks{{"a", 0, 0, 1}, {"b", 1, 0, 1}};
-  const std::vector<Clock_driver> drivers{{"base", "A", "Y", 1, 0, 1, 100}};
-  Clock_limits                    limits{2, 0, 0, 0};
-  Clock_source                    source{};
+  const std::vector<Clock_sink> sinks{
+      {"a", 0, 0, 1},
+      {"b", 1, 0, 1}
+  };
+  const std::vector<Clock_driver> drivers{
+      {"base", "A", "Y", 1, 0, 1, 100}
+  };
+  Clock_limits limits{2, 0, 0, 0};
+  Clock_source source{};
   for (const char* name : {"g0:CLK", "l0:CLK", "g1:CLK", "l1:CLK", "g2:CLK"}) {
     source.direct.push_back({name, 0, 0, 1});
   }
@@ -1031,12 +1049,12 @@ TEST(PcrsClock, LeavesFillToTheFanoutLimitInsteadOfHalvingByCount) {
       {"buf", "A", "Y", 1, 100, 1, 0, 0, 0, 20}
   };
   const Clock_limits limits{24, 0, 0, 0};
-  const auto         tree   = plan_clock_tree(sinks, buffers, limits);
-  size_t             leaves = 0, largest = 0, smallest = 100;
+  const auto tree = plan_clock_tree(sinks, buffers, limits);
+  size_t leaves = 0, largest = 0, smallest = 100;
   for (const auto& b : tree.branches) {
     if (b.leaf) {
       ++leaves;
-      largest  = std::max(largest, b.children.size());
+      largest = std::max(largest, b.children.size());
       smallest = std::min(smallest, b.children.size());
     }
   }
@@ -1064,7 +1082,7 @@ TEST(PcrsClock, TrunkStagesTakeTheFasterDriverWhenAsked) {
       {"faster", "A", "Y", 1, 100, 3, 0, 0, 0,  50}
   };
   Clock_limits limits{4, 0, 0, 0};
-  const auto   trunk_driver = [&](const Clock_tree& tree) {
+  const auto trunk_driver = [&](const Clock_tree& tree) {
     std::string master;
     for (const auto& b : tree.branches) {
       if (!b.leaf) {
@@ -1076,7 +1094,7 @@ TEST(PcrsClock, TrunkStagesTakeTheFasterDriverWhenAsked) {
   const auto small = plan_clock_tree(sinks, buffers, limits);
   EXPECT_EQ(trunk_driver(small), "base");
   limits.trunk_drive_steps = 1;
-  const auto fast          = plan_clock_tree(sinks, buffers, limits);
+  const auto fast = plan_clock_tree(sinks, buffers, limits);
   EXPECT_EQ(trunk_driver(fast), "faster");
   for (const auto& b : fast.branches) {
     EXPECT_EQ(buffers[b.driver].master, b.leaf ? "base" : "faster");  // leaves keep their own policy
@@ -1097,14 +1115,14 @@ TEST(PcrsClock, BalancingPadsTheEarlyBandOnceAtTheTopInsteadOfEveryArm) {
       {"buf", "A", "Y", 1, 100, 1, 0, 0, 0, 30}
   };
   Clock_limits limits{3, 0, 0, 0};
-  limits.balance      = true;
+  limits.balance = true;
   const auto balanced = plan_clock_tree(sinks, buffers, limits);
   EXPECT_GE(balanced.balance_buffers, 8u);
   EXPECT_LE(balanced.balance_buffers, 12u);
   EXPECT_LE(balanced.target_skew_ps, 30);
   // A gap the clock period tolerates is left alone.
   limits.skew_bound_ps = 1000;
-  const auto relaxed   = plan_clock_tree(sinks, buffers, limits);
+  const auto relaxed = plan_clock_tree(sinks, buffers, limits);
   EXPECT_EQ(relaxed.balance_buffers, 0u);
 }
 
@@ -1143,7 +1161,7 @@ TEST(PcrsClock, ADiscreteGateForkTriesOtherSitesBeforeItIsInfeasible) {
       {"buf", "A", "Y", 1, 95, 1, 0, 0, 0, 20}
   };
   Clock_limits limits{8, 0.4, 0.001, 0};
-  const auto   tree = plan_clock_tree(sinks, buffers, limits);
+  const auto tree = plan_clock_tree(sinks, buffers, limits);
   ASSERT_EQ(tree.branches.size(), 1u);
   EXPECT_EQ(tree.branches[0].children.size(), 3u);
   EXPECT_LE(tree.branches[0].load_ff, 95);
@@ -1173,14 +1191,14 @@ TEST(PcrsClock, PlannersRunAtTheSameTimeAndGiveTheirSequentialResults) {
     return out;
   };
   Clock_limits limits{12, 0.1, 0.5, 0};
-  limits.balance                = true;
-  limits.trunk_drive_steps      = 4;
-  constexpr int           count = 8;
+  limits.balance = true;
+  limits.trunk_drive_steps = 4;
+  constexpr int count = 8;
   std::vector<Clock_tree> expected;
   for (int seed = 0; seed < count; ++seed) {
     expected.push_back(plan_clock_tree(sinks(seed), buffers, limits));
   }
-  std::vector<Clock_tree>  parallel(count);
+  std::vector<Clock_tree> parallel(count);
   std::vector<std::thread> workers;
   for (int seed = 0; seed < count; ++seed) {
     workers.emplace_back([&, seed] { parallel[seed] = plan_clock_tree(sinks(seed), buffers, limits); });
@@ -1212,8 +1230,8 @@ TEST(PcrsClock, LeafClassesNeverShareALeaf) {
       {"buf", "A", "Y", 1, 40, 1, 90}
   };
   const Clock_limits limits{8, .02, 5};
-  const auto         tree = plan_clock_tree(pins, drivers, limits);
-  size_t             seen = 0;
+  const auto tree = plan_clock_tree(pins, drivers, limits);
+  size_t seen = 0;
   for (const auto& branch : tree.branches) {
     if (!branch.leaf) {
       continue;
@@ -1242,8 +1260,8 @@ TEST(PcrsClock, LeafRadiusKeepsAWideGateForkTogether) {
       {"buf", "A", "Y", 1, 40, 1, 90}
   };
   Clock_limits limits{8, .002, .5, 50};
-  const auto   tree     = plan_clock_tree(pins, drivers, limits);
-  bool         together = false;
+  const auto tree = plan_clock_tree(pins, drivers, limits);
+  bool together = false;
   for (const auto& branch : tree.branches) {
     if (branch.leaf) {
       const bool a = std::ranges::find(branch.children, 0u) != branch.children.end();
@@ -1266,7 +1284,7 @@ TEST(PcrsClock, AForkLargerThanALeafIsCutByPositionNotRefused) {
   }
   pins.push_back({"small_a", 50., 50., 1.});
   pins.push_back({"small_b", 52., 50., 1.});
-  pins.back().coupled_group           = "pair";
+  pins.back().coupled_group = "pair";
   pins[pins.size() - 2].coupled_group = "pair";
   for (int i = 0; i < 6; ++i) {
     pins.push_back({std::format("flop_{}", i), 10. + 15. * i, 70., 1.});
@@ -1275,10 +1293,10 @@ TEST(PcrsClock, AForkLargerThanALeafIsCutByPositionNotRefused) {
       {"buf", "A", "Y", 1, 40, 1, 90}
   };
   const Clock_limits limits{4, .002, .5};
-  Clock_tree         tree;
+  Clock_tree tree;
   ASSERT_NO_THROW(tree = plan_clock_tree(pins, drivers, limits));
   std::vector<int> seen(pins.size(), 0);
-  size_t           fork_leaves = 0;
+  size_t fork_leaves = 0;
   for (const auto& branch : tree.branches) {
     if (!branch.leaf) {
       continue;
@@ -1290,9 +1308,9 @@ TEST(PcrsClock, AForkLargerThanALeafIsCutByPositionNotRefused) {
       forks.insert(pins[child].coupled_group.str());
     }
     EXPECT_EQ(forks.size(), 1u) << "a leaf mixes a fork with other pins";
-    fork_leaves  += forks.contains("gate");
-    const bool a  = std::ranges::find(branch.children, 18u) != branch.children.end();
-    const bool b  = std::ranges::find(branch.children, 19u) != branch.children.end();
+    fork_leaves += forks.contains("gate");
+    const bool a = std::ranges::find(branch.children, 18u) != branch.children.end();
+    const bool b = std::ranges::find(branch.children, 19u) != branch.children.end();
     EXPECT_EQ(a, b) << "a fork within the fanout still shares one leaf";
   }
   EXPECT_TRUE(std::ranges::all_of(seen, [](int count) { return count == 1; }));

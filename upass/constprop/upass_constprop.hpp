@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <format>
@@ -37,7 +37,7 @@ public:
   // Store routes both arities; the cursor-walking assign/tuple_set
   // bodies stay as private helpers (subtree payloads don't ride the span).
   upass::Vote process_store(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
-  void        process_assign() override;
+  void process_assign() override;
   upass::Vote process_plus(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_minus(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_mult(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
@@ -58,7 +58,7 @@ public:
   upass::Vote process_le(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_gt(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_ge(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
-  void        process_if() override;
+  void process_if() override;
 
   // Bitwidth Insensitive Reduce
   upass::Vote process_red_or(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
@@ -75,23 +75,23 @@ public:
   // src[1], src[3], …. Never walk the span as a flat lane list.
   upass::Vote process_concat(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
 
-  void        process_stmts_post() override;
+  void process_stmts_post() override;
   // At file-scope completion, fold every `pub` value export into
   // the Lnast's pub-values side channel (errors when not comptime-foldable).
-  void        harvest_pub_values();
-  void        process_declare() override;
-  void        process_tuple_set() override;
-  void        process_tuple_get() override;
+  void harvest_pub_values();
+  void process_declare() override;
+  void process_tuple_set() override;
+  void process_tuple_get() override;
   upass::Vote process_tuple_add(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_tuple_concat(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
-  void        process_attr_set() override;
-  void        process_func_call() override;
+  void process_attr_set() override;
+  void process_func_call() override;
   upass::Vote process_func_does(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_func_equals(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_func_has(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_func_case(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
-  void        process_range() override;
-  void        end_run() override;
+  void process_range() override;
+  void end_run() override;
 
   // Bundle-access check (optable.md): a comptime-known tuple access whose key
   // is out of bounds (positional) or names a non-existent field is a compile
@@ -115,9 +115,7 @@ public:
   // the base virtual (overrides_classify_statement() stays false, so the
   // runner must never see this through the base interface).
   upass::Emit_decision classify_statement_impl();
-  upass::Vote          classify_vote() {
-    return classify_statement_impl().kind == upass::Emit_kind::drop_subtree ? upass::Vote::drop : upass::Vote::keep;
-  }
+  upass::Vote classify_vote() { return classify_statement_impl().kind == upass::Emit_kind::drop_subtree ? upass::Vote::drop : upass::Vote::keep; }
 
   // 2f-nil_diag: an arithmetic op that folded to a nil (Type::Nil) result —
   // an illegal/unsupported/degenerate op on comptime operands (a nil operand,
@@ -141,11 +139,11 @@ public:
   // / tuple / array; push_reduction looks the tmp up and errors. Cleared per run
   // in begin_iteration (tmp names are unique within a lambda walk).
   absl::flat_hash_set<std::string> non_int_bitsel_;
-  bool                             report_reduction_nonint(upass::Src_span src);
+  bool report_reduction_nonint(upass::Src_span src);
   // True when `o` may be reduced as an integer/boolean scalar (or is a range /
   // unresolved runtime value). Typed arrays return false even though their
   // ordinary get/set-mask bit view is legal: array reductions are not.
-  bool                             is_bitselectable_operand(const upass::Operand& o);
+  bool is_bitselectable_operand(const upass::Operand& o);
 
   // Typed positional arrays have a language-level packed bit view. Element 0
   // occupies the least-significant lane; each lane uses the declared element
@@ -174,7 +172,7 @@ public:
     std::string unit;
     std::string text;
   };
-  static void                               reset_pending_imports() { pending_imports_.clear(); }
+  static void reset_pending_imports() { pending_imports_.clear(); }
   static const std::vector<Pending_import>& pending_imports() { return pending_imports_; }
 
   // Unit/tree names that appear in MORE THAN ONE loaded input
@@ -185,7 +183,7 @@ public:
   static void set_ambiguous_units(absl::flat_hash_set<std::string> s) { ambiguous_units_ = std::move(s); }
 
 protected:
-  static inline std::vector<Pending_import>      pending_imports_;
+  static inline std::vector<Pending_import> pending_imports_;
   static inline absl::flat_hash_set<std::string> ambiguous_units_;
 
   // Resolve a live `import` call (the LiveHD docs):
@@ -197,7 +195,7 @@ protected:
   // The symbol table is the RUNNER's: one shared scope-aware table,
   // with every push/pop (function/block scopes, uncertain-arm marking) owned
   // by the runner. These accessors keep the many `st().` call sites short.
-  Symbol_table&       st() { return *runner_st; }
+  Symbol_table& st() { return *runner_st; }
   const Symbol_table& st() const { return *runner_st; }
 
   // Range bookkeeping outside the symbol table: a `range` LNAST node binds
@@ -252,7 +250,7 @@ protected:
   // NAMED dst IS a statement (`const z = 64 % N`), and "Statements are
   // evaluated one after another in program order" — a statement is never
   // skipped, so it still reports immediately.
-  std::vector<std::optional<livehd::diag::Diagnostic>>          pending_illegal_;
+  std::vector<std::optional<livehd::diag::Diagnostic>> pending_illegal_;
   absl::flat_hash_map<std::string, absl::flat_hash_set<size_t>> poison_of_;
 
   // Park `d` against tmp `dst`; emit it right away when `dst` is a real name.
@@ -411,7 +409,7 @@ protected:
   // warning can look up the field path first and fall back to its enclosing var.
   absl::flat_hash_map<std::string, livehd::diag::Span> var_spans_;
   // Remember `var`'s span the first time it is seen with a resolvable location.
-  void                                                 note_var_span(std::string_view var);
+  void note_var_span(std::string_view var);
 
   // Local replacement for the deleted runner_type_query_fn seam:
   // inferred scalar KIND off the binding + declared integer ENVELOPE from
@@ -569,8 +567,7 @@ protected:
   // which is the verifier's cassert/attribute-discharge path (`cassert(x.[debug]
   // and …)` over an unset/deferred attr). Hard data ops (mod) keep it true.
   template <typename F>
-  upass::Vote push_binary_passthrough(std::string_view dst, upass::Src_span src, F op, bool report_nil = false,
-                                      bool nil_operand_error = true) {
+  upass::Vote push_binary_passthrough(std::string_view dst, upass::Src_span src, F op, bool report_nil = false, bool nil_operand_error = true) {
     if (dst.empty() || src.size() < 2) {
       return upass::Vote::keep;
     }
@@ -663,7 +660,7 @@ protected:
     if (dst.empty() || src.empty()) {
       return upass::Vote::keep;
     }
-    propagate_poison(dst, src);  // 2c-shortcircuit
+    propagate_poison(dst, src);          // 2c-shortcircuit
     if (report_reduction_nonint(src)) {  // foo must be an integer/boolean
       return classify_vote();
     }
@@ -814,24 +811,24 @@ protected:
     // `clock`/`reset`: the `Clock`/`Reset` types (distinct basic types, docs
     // 07-typesystem: `Clock does Bool` is false).
     enum class Kind : uint8_t { integer, boolean, string, tuple, nil, unknown, clock, reset, clear };
-    Kind                          kind    = Kind::unknown;
-    bool                          max_inf = false;  // envelope max is +∞
-    bool                          min_inf = false;  // envelope min is −∞
-    Dlop                          max;
-    Dlop                          min;
-    bool                          has_value = false;
-    Dlop                          value;   // valid when has_value
+    Kind kind = Kind::unknown;
+    bool max_inf = false;  // envelope max is +∞
+    bool min_inf = false;  // envelope min is −∞
+    Dlop max;
+    Dlop min;
+    bool has_value = false;
+    Dlop value;                            // valid when has_value
     std::shared_ptr<Bundle const> bundle;  // set when kind==tuple
     // The TABLE name the bundle was resolved under (Bundle::name is
     // gone); resolve_field_operand's dotted declared-type query keys on it.
-    std::string                   name;
+    std::string name;
   };
   // Resolve the `does`/`equals`/`case` operand at the current cursor (a ref or
   // const). nullopt when undecidable this walk (defer the fold).
-  std::optional<Does_operand>        resolve_does_operand();
+  std::optional<Does_operand> resolve_does_operand();
   // Build a scalar Does_operand from a declared type query plus an optional
   // folded value (shared by the ref-operand and per-field paths).
-  static Does_operand                build_scalar_operand(const upass::uPass::Scalar_type_query& q, const Dlop& folded);
+  static Does_operand build_scalar_operand(const upass::uPass::Scalar_type_query& q, const Dlop& folded);
   // Resolve one named/positional field of a bundle to a Does_operand for the
   // per-field type check: declared type via the dotted query
   // (`bundle.field`), value via the bundle entry, sub-bundle for nested tuples.
@@ -839,22 +836,21 @@ protected:
   // scalar field with NO explicit declared type — an untyped field imposes no
   // type constraint (`m1 does (a:u32)` passes; `s case (a=0)` stays a value
   // pattern), so the check runs only when BOTH sides are declared-typed.
-  std::optional<Does_operand>        resolve_field_operand(std::string_view base, const Bundle& b, std::string_view field,
-                                                           bool declared_only);
+  std::optional<Does_operand> resolve_field_operand(std::string_view base, const Bundle& b, std::string_view field, bool declared_only);
   // Decode a primitive type token (`u32`/`s8`/`int`/`bool`/`string`/…) in
   // operand position to its kind+envelope. Returns nullopt if `name` is not a
   // type token.
   static std::optional<Does_operand> decode_prim_type_token(std::string_view name);
   // Build a one-entry positional bundle {0: value} so a scalar operand can take
   // the structural path against a real tuple (`(100,30) does 30`).
-  static std::shared_ptr<Bundle>     single_positional_bundle(const Dlop& v);
+  static std::shared_ptr<Bundle> single_positional_bundle(const Dlop& v);
   // Tri-state kind+envelope `a does b` for two NON-tuple operands. nullopt =
   // undecidable.
-  static std::optional<bool>         scalar_does(const Does_operand& a, const Does_operand& b);
+  static std::optional<bool> scalar_does(const Does_operand& a, const Does_operand& b);
   // Tri-state `a does b` for any two resolved operands: structural (tuple)
   // path when a side is a real tuple (plus per-field type checks), else
   // scalar_does. nullopt = undecidable. `equals` is this both ways.
-  std::optional<bool>                compute_does(const Does_operand& a, const Does_operand& b);
+  std::optional<bool> compute_does(const Does_operand& a, const Does_operand& b);
 
   // The actual-collection moved to the runner-owned resolver
   // (upass/core/call_resolver.hpp); the alias keeps every consumer
@@ -863,7 +859,7 @@ protected:
 
   static inline absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> function_registry;
 
-  std::optional<Dlop>                     resolve_current_scalar() const;
+  std::optional<Dlop> resolve_current_scalar() const;
   std::optional<std::vector<Call_actual>> collect_call_actuals();
   // `std.clog2(x)`: fold Verilog `$clog2` of a positive comptime integer into
   // `dst`; x <= 0 or a runtime x is a compile error.

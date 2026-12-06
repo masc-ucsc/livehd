@@ -13,10 +13,7 @@ int main(int argc, char* argv[]) {
   ot::Timer timer;
 
   // Read design
-  timer.read_celllib("osu018_stdcells.lib", ot::MIN)
-      .read_celllib("osu018_stdcells.lib", ot::MAX)
-      .read_verilog("simple.v")
-      .read_sdc("simple.sdc");
+  timer.read_celllib("osu018_stdcells.lib", ot::MIN).read_celllib("osu018_stdcells.lib", ot::MAX).read_verilog("simple.v").read_sdc("simple.sdc");
 
   // get the top-5 worst critical paths
   auto paths = timer.report_timing(5);

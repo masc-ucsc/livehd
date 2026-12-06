@@ -202,7 +202,7 @@ void lefReloadBuffer() {
 int lefGetc() {
   if (lefData->input_level >= 0) {  // Token has been getting from
     const char *ch, *s;
-    s = ch                                       = lefData->current_stack[lefData->input_level];
+    s = ch = lefData->current_stack[lefData->input_level];
     lefData->current_stack[lefData->input_level] = ++s;
     return *ch;
   }
@@ -244,7 +244,7 @@ static char* ringCopy(const char* string) {
     lefData->ringPlace = 0;
   }
   if (len > lefData->ringSizes[lefData->ringPlace]) {
-    lefData->ring[lefData->ringPlace]      = (char*)lefRealloc(lefData->ring[lefData->ringPlace], len);
+    lefData->ring[lefData->ringPlace] = (char*)lefRealloc(lefData->ring[lefData->ringPlace], len);
     lefData->ringSizes[lefData->ringPlace] = len;
   }
   strcpy(lefData->ring[lefData->ringPlace], string);
@@ -252,7 +252,7 @@ static char* ringCopy(const char* string) {
 }
 
 char* qStrCopy(char* string) {
-  int   len = strlen(string) + 3;
+  int len = strlen(string) + 3;
   char* retStr;
 
   retStr = (char*)lefMalloc(len);
@@ -270,8 +270,8 @@ void lefAddStringDefine(const char* token, const char* str) {
   tmpStr += str;
 
   lefData->defines_set[strip_case(token)] = tmpStr;
-  lefData->lefDefIf                       = FALSE;
-  lefData->inDefine                       = 0;
+  lefData->lefDefIf = FALSE;
+  lefData->inDefine = 0;
 }
 
 void lefAddBooleanDefine(const char* token, int val) { lefData->defineb_set[strip_case(token)] = val; }
@@ -279,9 +279,9 @@ void lefAddBooleanDefine(const char* token, int val) { lefData->defineb_set[stri
 void lefAddNumDefine(const char* token, double val) { lefData->define_set[strip_case(token)] = val; }
 
 static int GetTokenFromStack(char* s) {
-  const char* ch;           // utility variable
-  char*       prS  = NULL;  // pointing to the previous char or s
-  char*       save = s;     // for debug printing
+  const char* ch;    // utility variable
+  char* prS = NULL;  // pointing to the previous char or s
+  char* save = s;    // for debug printing
 
   while (lefData->input_level >= 0) {
     for (ch = lefData->current_stack[lefData->input_level]; *ch != 0; ch++) {  // skip white space
@@ -294,7 +294,7 @@ static int GetTokenFromStack(char* s) {
       lefData->input_level--;
     } else if (*ch == '\n') {
       *s++ = *ch;
-      *s   = 0;
+      *s = 0;
       if (lefData->lefDebug[11]) {
         printf("Stack[%d] Newline token\n", lefData->input_level);
       }
@@ -319,7 +319,7 @@ static int GetTokenFromStack(char* s) {
         /* 10/10/2000 - Wanda da Rosa, pcr 341032
         ** Save the location of the previous s
         */
-        prS  = s;
+        prS = s;
         *s++ = *ch;
       }
     }
@@ -351,7 +351,7 @@ inline static void print_nlines(int lineNum) {
 
 static int GetToken(char** buffer, int* bufferSize) {
   char* s = *buffer;
-  int   ch;
+  int ch;
 
   lefData->lef_ntokens++;
   lefData->lefInvalidChar = 0;
@@ -537,8 +537,8 @@ void lefError(int msgNum, const char* s);
 void lefStoreAlias() {
   string so_far;  // contains alias contents as we build it
 
-  int   tokenSize = 10240;
-  char* aname     = (char*)malloc(tokenSize);
+  int tokenSize = 10240;
+  char* aname = (char*)malloc(tokenSize);
 
   GetToken(&aname, &tokenSize);
 
@@ -554,7 +554,7 @@ void lefStoreAlias() {
 
   /* now keep getting lines till we get one that contains &ENDALIAS */
   for (char* p = NULL; p == NULL;) {
-    int   i;
+    int i;
     char* s = line;
     for (i = 0; i < tokenSize - 1; i++) {
       int ch = lefGetc();
@@ -644,9 +644,9 @@ int yylex() {
 }
 
 int lefsublex() {
-  char   fc;
+  char fc;
   double numVal;
-  char*  outStr;
+  char* outStr;
 
   strcpy(lefData->pv_token, lefData->current_token);  // save the previous token
 
@@ -705,9 +705,7 @@ int lefsublex() {
 
   if (lefData->lefInvalidChar) {
     outStr = (char*)lefMalloc(500 + strlen(lefData->current_token));
-    sprintf(outStr,
-            "Invalid characters found in \'%s\'.\nThese characters might have created by character types other than English.",
-            lefData->current_token);
+    sprintf(outStr, "Invalid characters found in \'%s\'.\nThese characters might have created by character types other than English.", lefData->current_token);
     lefError(1008, outStr);
     lefFree(outStr);
     return 0;
@@ -788,7 +786,7 @@ int lefsublex() {
 
   // if we get here we are in smart mode.  Parse token
   if (isalpha(fc) || fc == '&' || fc == '_') {
-    int   result;
+    int result;
     char *ch, *uch;
 
     for (ch = lefData->current_token, uch = lefData->uc_token; *ch != '\0'; ch++) {
@@ -825,9 +823,9 @@ int lefsublex() {
         lefData->Hist_text.push_back('\0');
       } else if (K_BEGINEXT == result) {  // extension, get up to end
         int cc;
-        int foundTag  = 0;
+        int foundTag = 0;
         int notEmpTag = 0;
-        int begQuote  = 0;
+        int begQuote = 0;
         // First make sure there is a name after BEGINEXT within quote
         // BEGINEXT "name"
         for (cc = lefGetc();; cc = lefGetc()) {
@@ -941,8 +939,8 @@ int lefsublex() {
 /* We have found a token beginning with '&'.  If it has been previously
    defined, substitute the definition.  Otherwise return it. */
 int lefamper_lookup(char* tkn) {
-  double      dptr;
-  int         result;
+  double dptr;
+  int result;
   const char* cptr;
 
   // printf("Amper_lookup: %s\n", tkn);
@@ -970,11 +968,11 @@ int lefamper_lookup(char* tkn) {
 }
 
 void lefError(int msgNum, const char* s) {
-  char*       str;
+  char* str;
   const char* curToken = isgraph(lefData->current_token[0]) ? lefData->current_token : "<unprintable>";
-  const char* pvToken  = isgraph(lefData->pv_token[0]) ? lefData->pv_token : "<unprintable>";
-  int         len      = strlen(curToken) - 1;
-  int         pvLen    = strlen(pvToken) - 1;
+  const char* pvToken = isgraph(lefData->pv_token[0]) ? lefData->pv_token : "<unprintable>";
+  int len = strlen(curToken) - 1;
+  int pvLen = strlen(pvToken) - 1;
 
   if (lefData->hasFatalError) {
     return;
@@ -993,33 +991,19 @@ void lefError(int msgNum, const char* s) {
   if (strcmp(s, "parse error") == 0) {
     if ((len > 1) && (lefData->current_token[len] == ';')) {
       str = (char*)lefMalloc(len + strlen(s) + strlen(lefData->lefrFileName) + 350);
-      sprintf(str,
-              "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s>, space is missing before <;>\n",
-              msgNum,
-              s,
-              lefData->lefrFileName,
-              lefData->lef_nlines,
-              curToken);
+      sprintf(str, "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s>, space is missing before <;>\n", msgNum, s, lefData->lefrFileName,
+              lefData->lef_nlines, curToken);
     } else if ((pvLen > 1) && (lefData->pv_token[pvLen] == ';')) {
       str = (char*)lefMalloc(pvLen + strlen(s) + strlen(lefData->lefrFileName) + 350);
-      sprintf(str,
-              "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s>, space is missing before <;>\n",
-              msgNum,
-              s,
-              lefData->lefrFileName,
-              lefData->lef_nlines - 1,
-              pvToken);
+      sprintf(str, "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s>, space is missing before <;>\n", msgNum, s, lefData->lefrFileName,
+              lefData->lef_nlines - 1, pvToken);
     } else if ((lefData->current_token[0] == '"') && (lefData->spaceMissing)) {
       // most likely space is missing after the end "
       str = (char*)lefMalloc(len + strlen(s) + strlen(lefData->lefrFileName) + 350);
       sprintf(str,
               "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s\">, space is missing between the closing \" of "
               "the string and ;.\n",
-              1010,
-              s,
-              lefData->lefrFileName,
-              lefData->lef_nlines,
-              curToken);
+              1010, s, lefData->lefrFileName, lefData->lef_nlines, curToken);
       lefData->spaceMissing = 0;
     } else {
       str = (char*)lefMalloc(len + strlen(lefData->lefrFileName) + 350);
@@ -1027,41 +1011,24 @@ void lefError(int msgNum, const char* s) {
               "ERROR (LEFPARS-%d): Lef parser has encountered an error in file %s at line %d, on token %s.\nProblem can be syntax "
               "error on the lef file or an invalid parameter name.\nDouble check the syntax on the lef file with the LEFDEF "
               "Reference Manual.\n",
-              msgNum,
-              lefData->lefrFileName,
-              lefData->lef_nlines,
-              curToken);
+              msgNum, lefData->lefrFileName, lefData->lef_nlines, curToken);
     }
   } else if (strcmp(s, "syntax error") == 0) {  // linux machines
     if ((len > 1) && (lefData->current_token[len] == ';')) {
       str = (char*)lefMalloc(len + strlen(s) + strlen(lefData->lefrFileName) + 350);
-      sprintf(str,
-              "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s>, space is missing before <;>\n",
-              msgNum,
-              s,
-              lefData->lefrFileName,
-              lefData->lef_nlines,
-              curToken);
+      sprintf(str, "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s>, space is missing before <;>\n", msgNum, s, lefData->lefrFileName,
+              lefData->lef_nlines, curToken);
     } else if ((pvLen > 1) && (lefData->pv_token[pvLen] == ';')) {
       str = (char*)lefMalloc(pvLen + strlen(s) + strlen(lefData->lefrFileName) + 350);
-      sprintf(str,
-              "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s>, space is missing before <;>\n",
-              msgNum,
-              s,
-              lefData->lefrFileName,
-              lefData->lef_nlines - 1,
-              pvToken);
+      sprintf(str, "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s>, space is missing before <;>\n", msgNum, s, lefData->lefrFileName,
+              lefData->lef_nlines - 1, pvToken);
     } else if ((lefData->current_token[0] == '"') && (lefData->spaceMissing)) {
       // most likely space is missing after the end "
       str = (char*)lefMalloc(len + strlen(s) + strlen(lefData->lefrFileName) + 350);
       sprintf(str,
               "ERROR (LEFPARS-%d): %s, see file %s at line %d\nLast token was <%s\">, space is missing between the closing \" of "
               "the string and ;.\n",
-              1011,
-              s,
-              lefData->lefrFileName,
-              lefData->lef_nlines,
-              curToken);
+              1011, s, lefData->lefrFileName, lefData->lef_nlines, curToken);
       lefData->spaceMissing = 0;
     } else {
       str = (char*)lefMalloc(len + strlen(lefData->lefrFileName) + 350);
@@ -1069,20 +1036,11 @@ void lefError(int msgNum, const char* s) {
               "ERROR (LEFPARS-%d): Lef parser has encountered an error in file %s at line %d, on token %s.\nProblem can be syntax "
               "error on the lef file or an invalid parameter name.\nDouble check the syntax on the lef file with the LEFDEF "
               "Reference Manual.\n",
-              msgNum,
-              lefData->lefrFileName,
-              lefData->lef_nlines,
-              curToken);
+              msgNum, lefData->lefrFileName, lefData->lef_nlines, curToken);
     }
   } else {
     str = (char*)lefMalloc(len + strlen(s) + strlen(lefData->lefrFileName) + 350);
-    sprintf(str,
-            "ERROR (LEFPARS-%d): %s Error in file %s at line %d, on token %s.\n",
-            msgNum,
-            s,
-            lefData->lefrFileName,
-            lefData->lef_nlines,
-            curToken);
+    sprintf(str, "ERROR (LEFPARS-%d): %s Error in file %s at line %d, on token %s.\n", msgNum, s, lefData->lefrFileName, lefData->lef_nlines, curToken);
   }
   fflush(stdout);
   lefiError(1, msgNum, str);
@@ -1136,12 +1094,7 @@ void lefInfo(int msgNum, const char* s) {
     (*lefSettings->WarningLogFunction)(str);
     free(str);
   } else if (lefData->lefrLog) {
-    fprintf(lefData->lefrLog,
-            "INFO (LEFPARS-%d): %s See file %s at line %d\n",
-            msgNum,
-            s,
-            lefData->lefrFileName,
-            lefData->lef_nlines);
+    fprintf(lefData->lefrLog, "INFO (LEFPARS-%d): %s See file %s at line %d\n", msgNum, s, lefData->lefrFileName, lefData->lef_nlines);
   } else {
     if (!lefData->hasOpenedLogFile) {
       if ((lefData->lefrLog = fopen("lefRWarning.log", "w")) == 0) {
@@ -1150,12 +1103,7 @@ void lefInfo(int msgNum, const char* s) {
       } else {
         lefData->hasOpenedLogFile = 1;
         fprintf(lefData->lefrLog, "Info from file: %s\n\n", lefData->lefrFileName);
-        fprintf(lefData->lefrLog,
-                "INFO (LEFPARS-%d): %s See file %s at line %d\n",
-                msgNum,
-                s,
-                lefData->lefrFileName,
-                lefData->lef_nlines);
+        fprintf(lefData->lefrLog, "INFO (LEFPARS-%d): %s See file %s at line %d\n", msgNum, s, lefData->lefrFileName, lefData->lef_nlines);
       }
     } else {
       if ((lefData->lefrLog = fopen("lefRWarning.log", "a")) == 0) {
@@ -1163,12 +1111,7 @@ void lefInfo(int msgNum, const char* s) {
         printf("Info messages will not be printed.\n");
       } else {
         fprintf(lefData->lefrLog, "\nInfo from file: %s\n\n", lefData->lefrFileName);
-        fprintf(lefData->lefrLog,
-                "INFO (LEFPARS-%d): %s See file %s at line %d\n",
-                msgNum,
-                s,
-                lefData->lefrFileName,
-                lefData->lef_nlines);
+        fprintf(lefData->lefrLog, "INFO (LEFPARS-%d): %s See file %s at line %d\n", msgNum, s, lefData->lefrFileName, lefData->lef_nlines);
       }
     }
   }
@@ -1218,12 +1161,7 @@ void lefWarning(int msgNum, const char* s) {
     (*lefSettings->WarningLogFunction)(str);
     free(str);
   } else if (lefData->lefrLog) {
-    fprintf(lefData->lefrLog,
-            "WARNING (LEFPARS-%d): %s See file %s at line %d\n",
-            msgNum,
-            s,
-            lefData->lefrFileName,
-            lefData->lef_nlines);
+    fprintf(lefData->lefrLog, "WARNING (LEFPARS-%d): %s See file %s at line %d\n", msgNum, s, lefData->lefrFileName, lefData->lef_nlines);
   } else {
     if (!lefData->hasOpenedLogFile) {
       if ((lefData->lefrLog = fopen("lefRWarning.log", "w")) == 0) {
@@ -1232,12 +1170,7 @@ void lefWarning(int msgNum, const char* s) {
       } else {
         lefData->hasOpenedLogFile = 1;
         fprintf(lefData->lefrLog, "Warnings from file: %s\n\n", lefData->lefrFileName);
-        fprintf(lefData->lefrLog,
-                "WARNING (LEFPARS-%d): %s See file %s at line %d\n",
-                msgNum,
-                s,
-                lefData->lefrFileName,
-                lefData->lef_nlines);
+        fprintf(lefData->lefrLog, "WARNING (LEFPARS-%d): %s See file %s at line %d\n", msgNum, s, lefData->lefrFileName, lefData->lef_nlines);
       }
     } else {
       if ((lefData->lefrLog = fopen("lefRWarning.log", "a")) == 0) {
@@ -1245,12 +1178,7 @@ void lefWarning(int msgNum, const char* s) {
         printf("Warning messages will not be printed.\n");
       } else {
         fprintf(lefData->lefrLog, "\nWarnings from file: %s\n\n", lefData->lefrFileName);
-        fprintf(lefData->lefrLog,
-                "WARNING (LEFPARS-%d): %s See file %s at line %d\n",
-                msgNum,
-                s,
-                lefData->lefrFileName,
-                lefData->lef_nlines);
+        fprintf(lefData->lefrLog, "WARNING (LEFPARS-%d): %s See file %s at line %d\n", msgNum, s, lefData->lefrFileName, lefData->lef_nlines);
       }
     }
   }
@@ -1303,274 +1231,274 @@ void lefUnsetNonDefault() {
 char* lef_kywd(int num) {
   char* a;
   switch (num) {
-    case K_HISTORY: a = lefaddr("HISTORY"); break;
-    case K_ABUT: a = lefaddr("ABUT"); break;
-    case K_ABUTMENT: a = lefaddr("ABUTMENT"); break;
-    case K_ACTIVE: a = lefaddr("ACTIVE"); break;
-    case K_ANALOG: a = lefaddr("ANALOG"); break;
-    case K_ANTENNAAREAFACTOR: a = lefaddr("ANTENNAAREAFACTOR"); break;
-    case K_ANTENNALENGTHFACTOR: a = lefaddr("ANTENNALENGTHFACTOR"); break;
-    case K_ARRAY: a = lefaddr("ARRAY"); break;
-    case K_BLOCK: a = lefaddr("BLOCK"); break;
-    case K_BOTTOMLEFT: a = lefaddr("BOTTOMLEFT"); break;
-    case K_BOTTOMRIGHT: a = lefaddr("BOTTOMRIGHT"); break;
-    case K_BUFFER: a = lefaddr("BUFFER"); break;
-    case K_BY: a = lefaddr("BY"); break;
-    case K_CAPACITANCE: a = lefaddr("CAPACITANCE"); break;
-    case K_CAPMULTIPLIER: a = lefaddr("CAPMULTIPLIER"); break;
-    case K_CLASS: a = lefaddr("CLASS"); break;
-    case K_CLOCK: a = lefaddr("CLOCK"); break;
-    case K_COLUMNMAJOR: a = lefaddr("COLUMNMAJOR"); break;
-    case K_CORE: a = lefaddr("CORE"); break;
-    case K_CORNER: a = lefaddr("CORNER"); break;
-    case K_COVER: a = lefaddr("COVER"); break;
-    case K_CPERSQDIST: a = lefaddr("CPERSQDIST"); break;
-    case K_CURRENT: a = lefaddr("CURRENT"); break;
-    case K_CURRENTDEN: a = lefaddr("CURRENTDEN"); break;
-    case K_CURRENTSOURCE: a = lefaddr("CURRENTSOURCE"); break;
-    case K_CUT: a = lefaddr("CUT"); break;
-    case K_DEFAULT: a = lefaddr("DEFAULT"); break;
-    case K_DATABASE: a = lefaddr("DATABASE"); break;
-    case K_DIELECTRIC: a = lefaddr("DIELECTRIC"); break;
-    case K_DIRECTION: a = lefaddr("DIRECTION"); break;
-    case K_DO: a = lefaddr("DO"); break;
-    case K_EDGECAPACITANCE: a = lefaddr("EDGECAPACITANCE"); break;
-    case K_EEQ: a = lefaddr("EEQ"); break;
-    case K_END: a = lefaddr("END"); break;
-    case K_ENDCAP: a = lefaddr("ENDCAP"); break;
-    case K_FALL: a = lefaddr("FALL"); break;
-    case K_FALLCS: a = lefaddr("FALLCS"); break;
-    case K_FALLT0: a = lefaddr("FALLT0"); break;
-    case K_FALLSATT1: a = lefaddr("FALLSATT1"); break;
-    case K_FALLRS: a = lefaddr("FALLRS"); break;
-    case K_FALLSATCUR: a = lefaddr("FALLSATCUR"); break;
-    case K_FALLTHRESH: a = lefaddr("FALLTHRESH"); break;
-    case K_FEEDTHRU: a = lefaddr("FEEDTHRU"); break;
-    case K_FIXED: a = lefaddr("FIXED"); break;
-    case K_FOREIGN: a = lefaddr("FOREIGN"); break;
-    case K_FROMPIN: a = lefaddr("FROMPIN"); break;
-    case K_FUNCTION: a = lefaddr("FUNCTION"); break;
-    case K_GENERATE: a = lefaddr("GENERATE"); break;
-    case K_GENERATOR: a = lefaddr("GENERATOR"); break;
-    case K_GROUND: a = lefaddr("GROUND"); break;
-    case K_HEIGHT: a = lefaddr("HEIGHT"); break;
-    case K_HORIZONTAL: a = lefaddr("HORIZONTAL"); break;
-    case K_INOUT: a = lefaddr("INOUT"); break;
-    case K_INPUT: a = lefaddr("INPUT"); break;
-    case K_INPUTNOISEMARGIN: a = lefaddr("INPUTNOISEMARGIN"); break;
-    case K_COMPONENTPIN: a = lefaddr("COMPONENTPIN"); break;
-    case K_INTRINSIC: a = lefaddr("INTRINSIC"); break;
-    case K_INVERT: a = lefaddr("INVERT"); break;
-    case K_INVERTER: a = lefaddr("INVERTER"); break;
-    case K_IRDROP: a = lefaddr("IRDROP"); break;
-    case K_ITERATE: a = lefaddr("ITERATE"); break;
-    case K_IV_TABLES: a = lefaddr("IV_TABLES"); break;
-    case K_LAYER: a = lefaddr("LAYER"); break;
-    case K_LEAKAGE: a = lefaddr("LEAKAGE"); break;
-    case K_LEQ: a = lefaddr("LEQ"); break;
-    case K_LIBRARY: a = lefaddr("LIBRARY"); break;
-    case K_MACRO: a = lefaddr("MACRO"); break;
-    case K_MATCH: a = lefaddr("MATCH"); break;
-    case K_MAXDELAY: a = lefaddr("MAXDELAY"); break;
-    case K_MAXLOAD: a = lefaddr("MAXLOAD"); break;
-    case K_METALOVERHANG: a = lefaddr("METALOVERHANG"); break;
-    case K_MILLIAMPS: a = lefaddr("MILLIAMPS"); break;
-    case K_MILLIWATTS: a = lefaddr("MILLIWATTS"); break;
-    case K_MINFEATURE: a = lefaddr("MINFEATURE"); break;
-    case K_MUSTJOIN: a = lefaddr("MUSTJOIN"); break;
-    case K_NAMEMAPSTRING: a = lefaddr("NAMEMAPSTRING"); break;
-    case K_NAMESCASESENSITIVE: a = lefaddr("NAMESCASESENSITIVE"); break;
-    case K_NANOSECONDS: a = lefaddr("NANOSECONDS"); break;
-    case K_NETS: a = lefaddr("NETS"); break;
-    case K_NEW: a = lefaddr("NEW"); break;
-    case K_NONDEFAULTRULE: a = lefaddr("NONDEFAULTRULE"); break;
-    case K_NONINVERT: a = lefaddr("NONINVERT"); break;
-    case K_NONUNATE: a = lefaddr("NONUNATE"); break;
+    case K_HISTORY             : a = lefaddr("HISTORY"); break;
+    case K_ABUT                : a = lefaddr("ABUT"); break;
+    case K_ABUTMENT            : a = lefaddr("ABUTMENT"); break;
+    case K_ACTIVE              : a = lefaddr("ACTIVE"); break;
+    case K_ANALOG              : a = lefaddr("ANALOG"); break;
+    case K_ANTENNAAREAFACTOR   : a = lefaddr("ANTENNAAREAFACTOR"); break;
+    case K_ANTENNALENGTHFACTOR : a = lefaddr("ANTENNALENGTHFACTOR"); break;
+    case K_ARRAY               : a = lefaddr("ARRAY"); break;
+    case K_BLOCK               : a = lefaddr("BLOCK"); break;
+    case K_BOTTOMLEFT          : a = lefaddr("BOTTOMLEFT"); break;
+    case K_BOTTOMRIGHT         : a = lefaddr("BOTTOMRIGHT"); break;
+    case K_BUFFER              : a = lefaddr("BUFFER"); break;
+    case K_BY                  : a = lefaddr("BY"); break;
+    case K_CAPACITANCE         : a = lefaddr("CAPACITANCE"); break;
+    case K_CAPMULTIPLIER       : a = lefaddr("CAPMULTIPLIER"); break;
+    case K_CLASS               : a = lefaddr("CLASS"); break;
+    case K_CLOCK               : a = lefaddr("CLOCK"); break;
+    case K_COLUMNMAJOR         : a = lefaddr("COLUMNMAJOR"); break;
+    case K_CORE                : a = lefaddr("CORE"); break;
+    case K_CORNER              : a = lefaddr("CORNER"); break;
+    case K_COVER               : a = lefaddr("COVER"); break;
+    case K_CPERSQDIST          : a = lefaddr("CPERSQDIST"); break;
+    case K_CURRENT             : a = lefaddr("CURRENT"); break;
+    case K_CURRENTDEN          : a = lefaddr("CURRENTDEN"); break;
+    case K_CURRENTSOURCE       : a = lefaddr("CURRENTSOURCE"); break;
+    case K_CUT                 : a = lefaddr("CUT"); break;
+    case K_DEFAULT             : a = lefaddr("DEFAULT"); break;
+    case K_DATABASE            : a = lefaddr("DATABASE"); break;
+    case K_DIELECTRIC          : a = lefaddr("DIELECTRIC"); break;
+    case K_DIRECTION           : a = lefaddr("DIRECTION"); break;
+    case K_DO                  : a = lefaddr("DO"); break;
+    case K_EDGECAPACITANCE     : a = lefaddr("EDGECAPACITANCE"); break;
+    case K_EEQ                 : a = lefaddr("EEQ"); break;
+    case K_END                 : a = lefaddr("END"); break;
+    case K_ENDCAP              : a = lefaddr("ENDCAP"); break;
+    case K_FALL                : a = lefaddr("FALL"); break;
+    case K_FALLCS              : a = lefaddr("FALLCS"); break;
+    case K_FALLT0              : a = lefaddr("FALLT0"); break;
+    case K_FALLSATT1           : a = lefaddr("FALLSATT1"); break;
+    case K_FALLRS              : a = lefaddr("FALLRS"); break;
+    case K_FALLSATCUR          : a = lefaddr("FALLSATCUR"); break;
+    case K_FALLTHRESH          : a = lefaddr("FALLTHRESH"); break;
+    case K_FEEDTHRU            : a = lefaddr("FEEDTHRU"); break;
+    case K_FIXED               : a = lefaddr("FIXED"); break;
+    case K_FOREIGN             : a = lefaddr("FOREIGN"); break;
+    case K_FROMPIN             : a = lefaddr("FROMPIN"); break;
+    case K_FUNCTION            : a = lefaddr("FUNCTION"); break;
+    case K_GENERATE            : a = lefaddr("GENERATE"); break;
+    case K_GENERATOR           : a = lefaddr("GENERATOR"); break;
+    case K_GROUND              : a = lefaddr("GROUND"); break;
+    case K_HEIGHT              : a = lefaddr("HEIGHT"); break;
+    case K_HORIZONTAL          : a = lefaddr("HORIZONTAL"); break;
+    case K_INOUT               : a = lefaddr("INOUT"); break;
+    case K_INPUT               : a = lefaddr("INPUT"); break;
+    case K_INPUTNOISEMARGIN    : a = lefaddr("INPUTNOISEMARGIN"); break;
+    case K_COMPONENTPIN        : a = lefaddr("COMPONENTPIN"); break;
+    case K_INTRINSIC           : a = lefaddr("INTRINSIC"); break;
+    case K_INVERT              : a = lefaddr("INVERT"); break;
+    case K_INVERTER            : a = lefaddr("INVERTER"); break;
+    case K_IRDROP              : a = lefaddr("IRDROP"); break;
+    case K_ITERATE             : a = lefaddr("ITERATE"); break;
+    case K_IV_TABLES           : a = lefaddr("IV_TABLES"); break;
+    case K_LAYER               : a = lefaddr("LAYER"); break;
+    case K_LEAKAGE             : a = lefaddr("LEAKAGE"); break;
+    case K_LEQ                 : a = lefaddr("LEQ"); break;
+    case K_LIBRARY             : a = lefaddr("LIBRARY"); break;
+    case K_MACRO               : a = lefaddr("MACRO"); break;
+    case K_MATCH               : a = lefaddr("MATCH"); break;
+    case K_MAXDELAY            : a = lefaddr("MAXDELAY"); break;
+    case K_MAXLOAD             : a = lefaddr("MAXLOAD"); break;
+    case K_METALOVERHANG       : a = lefaddr("METALOVERHANG"); break;
+    case K_MILLIAMPS           : a = lefaddr("MILLIAMPS"); break;
+    case K_MILLIWATTS          : a = lefaddr("MILLIWATTS"); break;
+    case K_MINFEATURE          : a = lefaddr("MINFEATURE"); break;
+    case K_MUSTJOIN            : a = lefaddr("MUSTJOIN"); break;
+    case K_NAMEMAPSTRING       : a = lefaddr("NAMEMAPSTRING"); break;
+    case K_NAMESCASESENSITIVE  : a = lefaddr("NAMESCASESENSITIVE"); break;
+    case K_NANOSECONDS         : a = lefaddr("NANOSECONDS"); break;
+    case K_NETS                : a = lefaddr("NETS"); break;
+    case K_NEW                 : a = lefaddr("NEW"); break;
+    case K_NONDEFAULTRULE      : a = lefaddr("NONDEFAULTRULE"); break;
+    case K_NONINVERT           : a = lefaddr("NONINVERT"); break;
+    case K_NONUNATE            : a = lefaddr("NONUNATE"); break;
     case K_NOWIREEXTENSIONATPIN: a = lefaddr("NOWIREEXTENSIONATPIN"); break;
-    case K_OBS: a = lefaddr("OBS"); break;
-    case K_OHMS: a = lefaddr("OHMS"); break;
-    case K_OFFSET: a = lefaddr("OFFSET"); break;
-    case K_ORIENTATION: a = lefaddr("ORIENTATION"); break;
-    case K_ORIGIN: a = lefaddr("ORIGIN"); break;
-    case K_OUTPUT: a = lefaddr("OUTPUT"); break;
-    case K_OUTPUTNOISEMARGIN: a = lefaddr("OUTPUTNOISEMARGIN"); break;
-    case K_OUTPUTRESISTANCE: a = lefaddr("OUTPUTRESISTANCE"); break;
-    case K_OVERHANG: a = lefaddr("OVERHANG"); break;
-    case K_OVERLAP: a = lefaddr("OVERLAP"); break;
-    case K_OFF: a = lefaddr("OFF"); break;
-    case K_ON: a = lefaddr("ON"); break;
-    case K_OVERLAPS: a = lefaddr("OVERLAPS"); break;
-    case K_PAD: a = lefaddr("PAD"); break;
-    case K_PATH: a = lefaddr("PATH"); break;
-    case K_PATTERN: a = lefaddr("PATTERN"); break;
-    case K_PICOFARADS: a = lefaddr("PICOFARADS"); break;
-    case K_PIN: a = lefaddr("PIN"); break;
-    case K_PITCH: a = lefaddr("PITCH"); break;
-    case K_PLACED: a = lefaddr("PLACED"); break;
-    case K_POLYGON: a = lefaddr("POLYGON"); break;
-    case K_PORT: a = lefaddr("PORT"); break;
-    case K_POST: a = lefaddr("POST"); break;
-    case K_POWER: a = lefaddr("POWER"); break;
-    case K_PRE: a = lefaddr("PRE"); break;
-    case K_PULLDOWNRES: a = lefaddr("PULLDOWNRES"); break;
-    case K_PWL: a = lefaddr("PWL"); break;
-    case K_RECT: a = lefaddr("RECT"); break;
-    case K_RESISTANCE: a = lefaddr("RESISTANCE"); break;
-    case K_RESISTIVE: a = lefaddr("RESISTIVE"); break;
-    case K_RING: a = lefaddr("RING"); break;
-    case K_RISE: a = lefaddr("RISE"); break;
-    case K_RISECS: a = lefaddr("RISECS"); break;
-    case K_RISERS: a = lefaddr("RISERS"); break;
-    case K_RISESATCUR: a = lefaddr("RISESATCUR"); break;
-    case K_RISETHRESH: a = lefaddr("RISETHRESH"); break;
-    case K_RISESATT1: a = lefaddr("RISESATT1"); break;
-    case K_RISET0: a = lefaddr("RISET0"); break;
+    case K_OBS                 : a = lefaddr("OBS"); break;
+    case K_OHMS                : a = lefaddr("OHMS"); break;
+    case K_OFFSET              : a = lefaddr("OFFSET"); break;
+    case K_ORIENTATION         : a = lefaddr("ORIENTATION"); break;
+    case K_ORIGIN              : a = lefaddr("ORIGIN"); break;
+    case K_OUTPUT              : a = lefaddr("OUTPUT"); break;
+    case K_OUTPUTNOISEMARGIN   : a = lefaddr("OUTPUTNOISEMARGIN"); break;
+    case K_OUTPUTRESISTANCE    : a = lefaddr("OUTPUTRESISTANCE"); break;
+    case K_OVERHANG            : a = lefaddr("OVERHANG"); break;
+    case K_OVERLAP             : a = lefaddr("OVERLAP"); break;
+    case K_OFF                 : a = lefaddr("OFF"); break;
+    case K_ON                  : a = lefaddr("ON"); break;
+    case K_OVERLAPS            : a = lefaddr("OVERLAPS"); break;
+    case K_PAD                 : a = lefaddr("PAD"); break;
+    case K_PATH                : a = lefaddr("PATH"); break;
+    case K_PATTERN             : a = lefaddr("PATTERN"); break;
+    case K_PICOFARADS          : a = lefaddr("PICOFARADS"); break;
+    case K_PIN                 : a = lefaddr("PIN"); break;
+    case K_PITCH               : a = lefaddr("PITCH"); break;
+    case K_PLACED              : a = lefaddr("PLACED"); break;
+    case K_POLYGON             : a = lefaddr("POLYGON"); break;
+    case K_PORT                : a = lefaddr("PORT"); break;
+    case K_POST                : a = lefaddr("POST"); break;
+    case K_POWER               : a = lefaddr("POWER"); break;
+    case K_PRE                 : a = lefaddr("PRE"); break;
+    case K_PULLDOWNRES         : a = lefaddr("PULLDOWNRES"); break;
+    case K_PWL                 : a = lefaddr("PWL"); break;
+    case K_RECT                : a = lefaddr("RECT"); break;
+    case K_RESISTANCE          : a = lefaddr("RESISTANCE"); break;
+    case K_RESISTIVE           : a = lefaddr("RESISTIVE"); break;
+    case K_RING                : a = lefaddr("RING"); break;
+    case K_RISE                : a = lefaddr("RISE"); break;
+    case K_RISECS              : a = lefaddr("RISECS"); break;
+    case K_RISERS              : a = lefaddr("RISERS"); break;
+    case K_RISESATCUR          : a = lefaddr("RISESATCUR"); break;
+    case K_RISETHRESH          : a = lefaddr("RISETHRESH"); break;
+    case K_RISESATT1           : a = lefaddr("RISESATT1"); break;
+    case K_RISET0              : a = lefaddr("RISET0"); break;
     case K_RISEVOLTAGETHRESHOLD: a = lefaddr("RISEVOLTAGETHRESHOLD"); break;
     case K_FALLVOLTAGETHRESHOLD: a = lefaddr("FALLVOLTAGETHRESHOLD"); break;
-    case K_ROUTING: a = lefaddr("ROUTING"); break;
-    case K_ROWMAJOR: a = lefaddr("ROWMAJOR"); break;
-    case K_RPERSQ: a = lefaddr("RPERSQ"); break;
-    case K_SAMENET: a = lefaddr("SAMENET"); break;
-    case K_SCANUSE: a = lefaddr("SCANUSE"); break;
-    case K_SHAPE: a = lefaddr("SHAPE"); break;
-    case K_SHRINKAGE: a = lefaddr("SHRINKAGE"); break;
-    case K_SIGNAL: a = lefaddr("SIGNAL"); break;
-    case K_SITE: a = lefaddr("SITE"); break;
-    case K_SIZE: a = lefaddr("SIZE"); break;
-    case K_SOURCE: a = lefaddr("SOURCE"); break;
-    case K_SPACER: a = lefaddr("SPACER"); break;
-    case K_SPACING: a = lefaddr("SPACING"); break;
-    case K_SPECIALNETS: a = lefaddr("SPECIALNETS"); break;
-    case K_STACK: a = lefaddr("STACK"); break;
-    case K_START: a = lefaddr("START"); break;
-    case K_STEP: a = lefaddr("STEP"); break;
-    case K_STOP: a = lefaddr("STOP"); break;
-    case K_STRUCTURE: a = lefaddr("STRUCTURE"); break;
-    case K_SYMMETRY: a = lefaddr("SYMMETRY"); break;
-    case K_TABLE: a = lefaddr("TABLE"); break;
-    case K_THICKNESS: a = lefaddr("THICKNESS"); break;
-    case K_TIEHIGH: a = lefaddr("TIEHIGH"); break;
-    case K_TIELOW: a = lefaddr("TIELOW"); break;
-    case K_TIEOFFR: a = lefaddr("TIEOFFR"); break;
-    case K_TIME: a = lefaddr("TIME"); break;
-    case K_TIMING: a = lefaddr("TIMING"); break;
-    case K_TO: a = lefaddr("TO"); break;
-    case K_TOPIN: a = lefaddr("TOPIN"); break;
-    case K_TOPLEFT: a = lefaddr("TOPLEFT"); break;
-    case K_TOPRIGHT: a = lefaddr("TOPRIGHT"); break;
-    case K_TOPOFSTACKONLY: a = lefaddr("TOPOFSTACKONLY"); break;
-    case K_TRISTATE: a = lefaddr("TRISTATE"); break;
-    case K_TYPE: a = lefaddr("TYPE"); break;
-    case K_UNATENESS: a = lefaddr("UNATENESS"); break;
-    case K_UNITS: a = lefaddr("UNITS"); break;
-    case K_USE: a = lefaddr("USE"); break;
-    case K_VARIABLE: a = lefaddr("VARIABLE"); break;
-    case K_VERTICAL: a = lefaddr("VERTICAL"); break;
-    case K_VHI: a = lefaddr("VHI"); break;
-    case K_VIA: a = lefaddr("VIA"); break;
-    case K_VIARULE: a = lefaddr("VIARULE"); break;
-    case K_VLO: a = lefaddr("VLO"); break;
-    case K_VOLTAGE: a = lefaddr("VOLTAGE"); break;
-    case K_VOLTS: a = lefaddr("VOLTS"); break;
-    case K_WIDTH: a = lefaddr("WIDTH"); break;
-    case K_WIREEXTENSION: a = lefaddr("WIREEXTENSION"); break;
-    case K_X: a = lefaddr("X"); break;
-    case K_Y: a = lefaddr("Y"); break;
-    case K_R90: a = lefaddr("R90"); break;
-    case T_STRING: a = lefaddr("T_STRING"); break;
-    case QSTRING: a = lefaddr("QSTRING"); break;
-    case NUMBER: a = lefaddr("NUMBER"); break;
-    case K_N: a = lefaddr("N"); break;
-    case K_S: a = lefaddr("S"); break;
-    case K_E: a = lefaddr("E"); break;
-    case K_W: a = lefaddr("W"); break;
-    case K_FN: a = lefaddr("FN"); break;
-    case K_FS: a = lefaddr("FS"); break;
-    case K_FE: a = lefaddr("FE"); break;
-    case K_FW: a = lefaddr("FW"); break;
-    case K_USER: a = lefaddr("USER"); break;
-    case K_MASTERSLICE: a = lefaddr("MASTERSLICE"); break;
-    case K_ENDMACRO: a = lefaddr("ENDMACRO"); break;
-    case K_ENDMACROPIN: a = lefaddr("ENDMACROPIN"); break;
-    case K_ENDVIARULE: a = lefaddr("ENDVIARULE"); break;
-    case K_ENDVIA: a = lefaddr("ENDVIA"); break;
-    case K_ENDLAYER: a = lefaddr("ENDLAYER"); break;
-    case K_ENDSITE: a = lefaddr("ENDSITE"); break;
-    case K_CANPLACE: a = lefaddr("CANPLACE"); break;
-    case K_CANNOTOCCUPY: a = lefaddr("CANNOTOCCUPY"); break;
-    case K_TRACKS: a = lefaddr("TRACKS"); break;
-    case K_FLOORPLAN: a = lefaddr("FLOORPLAN"); break;
-    case K_GCELLGRID: a = lefaddr("GCELLGRID"); break;
-    case K_DEFAULTCAP: a = lefaddr("DEFAULTCAP"); break;
-    case K_MINPINS: a = lefaddr("MINPINS"); break;
-    case K_WIRECAP: a = lefaddr("WIRECAP"); break;
-    case K_STABLE: a = lefaddr("STABLE"); break;
-    case K_SETUP: a = lefaddr("SETUP"); break;
-    case K_HOLD: a = lefaddr("HOLD"); break;
-    case K_DEFINE: a = lefaddr("DEFINE"); break;
-    case K_DEFINES: a = lefaddr("DEFINES"); break;
-    case K_DEFINEB: a = lefaddr("DEFINEB"); break;
-    case K_IF: a = lefaddr("IF"); break;
-    case K_THEN: a = lefaddr("THEN"); break;
-    case K_ELSE: a = lefaddr("ELSE"); break;
-    case K_FALSE: a = lefaddr("FALSE"); break;
-    case K_TRUE: a = lefaddr("TRUE"); break;
-    case K_EQ: a = lefaddr("EQ"); break;
-    case K_NE: a = lefaddr("NE"); break;
-    case K_LE: a = lefaddr("LE"); break;
-    case K_LT: a = lefaddr("LT"); break;
-    case K_GE: a = lefaddr("GE"); break;
-    case K_GT: a = lefaddr("GT"); break;
-    case K_OR: a = lefaddr("OR"); break;
-    case K_AND: a = lefaddr("AND"); break;
-    case K_NOT: a = lefaddr("NOT"); break;
-    case K_DELAY: a = lefaddr("DELAY"); break;
-    case K_TABLEDIMENSION: a = lefaddr("TABLEDIMENSION"); break;
-    case K_TABLEAXIS: a = lefaddr("TABLEAXIS"); break;
-    case K_TABLEENTRIES: a = lefaddr("TABLEENTRIES"); break;
-    case K_TRANSITIONTIME: a = lefaddr("TRANSITIONTIME"); break;
-    case K_EXTENSION: a = lefaddr("EXTENSION"); break;
-    case K_PROPDEF: a = lefaddr("PROPDEF"); break;
-    case K_STRING: a = lefaddr("STRING"); break;
-    case K_INTEGER: a = lefaddr("INTEGER"); break;
-    case K_REAL: a = lefaddr("REAL"); break;
-    case K_RANGE: a = lefaddr("RANGE"); break;
-    case K_PROPERTY: a = lefaddr("PROPERTY"); break;
-    case K_VIRTUAL: a = lefaddr("VIRTUAL"); break;
-    case K_BUSBITCHARS: a = lefaddr("BUSBITCHARS"); break;
-    case K_VERSION: a = lefaddr("VERSION"); break;
-    case K_BEGINEXT: a = lefaddr("BEGINEXT"); break;
-    case K_ENDEXT: a = lefaddr("ENDEXT"); break;
+    case K_ROUTING             : a = lefaddr("ROUTING"); break;
+    case K_ROWMAJOR            : a = lefaddr("ROWMAJOR"); break;
+    case K_RPERSQ              : a = lefaddr("RPERSQ"); break;
+    case K_SAMENET             : a = lefaddr("SAMENET"); break;
+    case K_SCANUSE             : a = lefaddr("SCANUSE"); break;
+    case K_SHAPE               : a = lefaddr("SHAPE"); break;
+    case K_SHRINKAGE           : a = lefaddr("SHRINKAGE"); break;
+    case K_SIGNAL              : a = lefaddr("SIGNAL"); break;
+    case K_SITE                : a = lefaddr("SITE"); break;
+    case K_SIZE                : a = lefaddr("SIZE"); break;
+    case K_SOURCE              : a = lefaddr("SOURCE"); break;
+    case K_SPACER              : a = lefaddr("SPACER"); break;
+    case K_SPACING             : a = lefaddr("SPACING"); break;
+    case K_SPECIALNETS         : a = lefaddr("SPECIALNETS"); break;
+    case K_STACK               : a = lefaddr("STACK"); break;
+    case K_START               : a = lefaddr("START"); break;
+    case K_STEP                : a = lefaddr("STEP"); break;
+    case K_STOP                : a = lefaddr("STOP"); break;
+    case K_STRUCTURE           : a = lefaddr("STRUCTURE"); break;
+    case K_SYMMETRY            : a = lefaddr("SYMMETRY"); break;
+    case K_TABLE               : a = lefaddr("TABLE"); break;
+    case K_THICKNESS           : a = lefaddr("THICKNESS"); break;
+    case K_TIEHIGH             : a = lefaddr("TIEHIGH"); break;
+    case K_TIELOW              : a = lefaddr("TIELOW"); break;
+    case K_TIEOFFR             : a = lefaddr("TIEOFFR"); break;
+    case K_TIME                : a = lefaddr("TIME"); break;
+    case K_TIMING              : a = lefaddr("TIMING"); break;
+    case K_TO                  : a = lefaddr("TO"); break;
+    case K_TOPIN               : a = lefaddr("TOPIN"); break;
+    case K_TOPLEFT             : a = lefaddr("TOPLEFT"); break;
+    case K_TOPRIGHT            : a = lefaddr("TOPRIGHT"); break;
+    case K_TOPOFSTACKONLY      : a = lefaddr("TOPOFSTACKONLY"); break;
+    case K_TRISTATE            : a = lefaddr("TRISTATE"); break;
+    case K_TYPE                : a = lefaddr("TYPE"); break;
+    case K_UNATENESS           : a = lefaddr("UNATENESS"); break;
+    case K_UNITS               : a = lefaddr("UNITS"); break;
+    case K_USE                 : a = lefaddr("USE"); break;
+    case K_VARIABLE            : a = lefaddr("VARIABLE"); break;
+    case K_VERTICAL            : a = lefaddr("VERTICAL"); break;
+    case K_VHI                 : a = lefaddr("VHI"); break;
+    case K_VIA                 : a = lefaddr("VIA"); break;
+    case K_VIARULE             : a = lefaddr("VIARULE"); break;
+    case K_VLO                 : a = lefaddr("VLO"); break;
+    case K_VOLTAGE             : a = lefaddr("VOLTAGE"); break;
+    case K_VOLTS               : a = lefaddr("VOLTS"); break;
+    case K_WIDTH               : a = lefaddr("WIDTH"); break;
+    case K_WIREEXTENSION       : a = lefaddr("WIREEXTENSION"); break;
+    case K_X                   : a = lefaddr("X"); break;
+    case K_Y                   : a = lefaddr("Y"); break;
+    case K_R90                 : a = lefaddr("R90"); break;
+    case T_STRING              : a = lefaddr("T_STRING"); break;
+    case QSTRING               : a = lefaddr("QSTRING"); break;
+    case NUMBER                : a = lefaddr("NUMBER"); break;
+    case K_N                   : a = lefaddr("N"); break;
+    case K_S                   : a = lefaddr("S"); break;
+    case K_E                   : a = lefaddr("E"); break;
+    case K_W                   : a = lefaddr("W"); break;
+    case K_FN                  : a = lefaddr("FN"); break;
+    case K_FS                  : a = lefaddr("FS"); break;
+    case K_FE                  : a = lefaddr("FE"); break;
+    case K_FW                  : a = lefaddr("FW"); break;
+    case K_USER                : a = lefaddr("USER"); break;
+    case K_MASTERSLICE         : a = lefaddr("MASTERSLICE"); break;
+    case K_ENDMACRO            : a = lefaddr("ENDMACRO"); break;
+    case K_ENDMACROPIN         : a = lefaddr("ENDMACROPIN"); break;
+    case K_ENDVIARULE          : a = lefaddr("ENDVIARULE"); break;
+    case K_ENDVIA              : a = lefaddr("ENDVIA"); break;
+    case K_ENDLAYER            : a = lefaddr("ENDLAYER"); break;
+    case K_ENDSITE             : a = lefaddr("ENDSITE"); break;
+    case K_CANPLACE            : a = lefaddr("CANPLACE"); break;
+    case K_CANNOTOCCUPY        : a = lefaddr("CANNOTOCCUPY"); break;
+    case K_TRACKS              : a = lefaddr("TRACKS"); break;
+    case K_FLOORPLAN           : a = lefaddr("FLOORPLAN"); break;
+    case K_GCELLGRID           : a = lefaddr("GCELLGRID"); break;
+    case K_DEFAULTCAP          : a = lefaddr("DEFAULTCAP"); break;
+    case K_MINPINS             : a = lefaddr("MINPINS"); break;
+    case K_WIRECAP             : a = lefaddr("WIRECAP"); break;
+    case K_STABLE              : a = lefaddr("STABLE"); break;
+    case K_SETUP               : a = lefaddr("SETUP"); break;
+    case K_HOLD                : a = lefaddr("HOLD"); break;
+    case K_DEFINE              : a = lefaddr("DEFINE"); break;
+    case K_DEFINES             : a = lefaddr("DEFINES"); break;
+    case K_DEFINEB             : a = lefaddr("DEFINEB"); break;
+    case K_IF                  : a = lefaddr("IF"); break;
+    case K_THEN                : a = lefaddr("THEN"); break;
+    case K_ELSE                : a = lefaddr("ELSE"); break;
+    case K_FALSE               : a = lefaddr("FALSE"); break;
+    case K_TRUE                : a = lefaddr("TRUE"); break;
+    case K_EQ                  : a = lefaddr("EQ"); break;
+    case K_NE                  : a = lefaddr("NE"); break;
+    case K_LE                  : a = lefaddr("LE"); break;
+    case K_LT                  : a = lefaddr("LT"); break;
+    case K_GE                  : a = lefaddr("GE"); break;
+    case K_GT                  : a = lefaddr("GT"); break;
+    case K_OR                  : a = lefaddr("OR"); break;
+    case K_AND                 : a = lefaddr("AND"); break;
+    case K_NOT                 : a = lefaddr("NOT"); break;
+    case K_DELAY               : a = lefaddr("DELAY"); break;
+    case K_TABLEDIMENSION      : a = lefaddr("TABLEDIMENSION"); break;
+    case K_TABLEAXIS           : a = lefaddr("TABLEAXIS"); break;
+    case K_TABLEENTRIES        : a = lefaddr("TABLEENTRIES"); break;
+    case K_TRANSITIONTIME      : a = lefaddr("TRANSITIONTIME"); break;
+    case K_EXTENSION           : a = lefaddr("EXTENSION"); break;
+    case K_PROPDEF             : a = lefaddr("PROPDEF"); break;
+    case K_STRING              : a = lefaddr("STRING"); break;
+    case K_INTEGER             : a = lefaddr("INTEGER"); break;
+    case K_REAL                : a = lefaddr("REAL"); break;
+    case K_RANGE               : a = lefaddr("RANGE"); break;
+    case K_PROPERTY            : a = lefaddr("PROPERTY"); break;
+    case K_VIRTUAL             : a = lefaddr("VIRTUAL"); break;
+    case K_BUSBITCHARS         : a = lefaddr("BUSBITCHARS"); break;
+    case K_VERSION             : a = lefaddr("VERSION"); break;
+    case K_BEGINEXT            : a = lefaddr("BEGINEXT"); break;
+    case K_ENDEXT              : a = lefaddr("ENDEXT"); break;
     case K_UNIVERSALNOISEMARGIN: a = lefaddr("UNIVERSALNOISEMARGIN"); break;
-    case K_EDGERATETHRESHOLD1: a = lefaddr("EDGERATETHRESHOLD1"); break;
-    case K_CORRECTIONTABLE: a = lefaddr("CORRECTIONTABLE"); break;
-    case K_EDGERATESCALEFACTOR: a = lefaddr("EDGERATESCALEFACTOR"); break;
-    case K_EDGERATETHRESHOLD2: a = lefaddr("EDGERATETHRESHOLD2"); break;
-    case K_VICTIMNOISE: a = lefaddr("VICTIMNOISE"); break;
-    case K_NOISETABLE: a = lefaddr("NOISETABLE"); break;
-    case K_EDGERATE: a = lefaddr("EDGERATE"); break;
-    case K_VICTIMLENGTH: a = lefaddr("VICTIMLENGTH"); break;
-    case K_CORRECTIONFACTOR: a = lefaddr("CORRECTIONFACTOR"); break;
+    case K_EDGERATETHRESHOLD1  : a = lefaddr("EDGERATETHRESHOLD1"); break;
+    case K_CORRECTIONTABLE     : a = lefaddr("CORRECTIONTABLE"); break;
+    case K_EDGERATESCALEFACTOR : a = lefaddr("EDGERATESCALEFACTOR"); break;
+    case K_EDGERATETHRESHOLD2  : a = lefaddr("EDGERATETHRESHOLD2"); break;
+    case K_VICTIMNOISE         : a = lefaddr("VICTIMNOISE"); break;
+    case K_NOISETABLE          : a = lefaddr("NOISETABLE"); break;
+    case K_EDGERATE            : a = lefaddr("EDGERATE"); break;
+    case K_VICTIMLENGTH        : a = lefaddr("VICTIMLENGTH"); break;
+    case K_CORRECTIONFACTOR    : a = lefaddr("CORRECTIONFACTOR"); break;
     case K_OUTPUTPINANTENNASIZE: a = lefaddr("OUTPUTPINANTENNASIZE"); break;
-    case K_INPUTPINANTENNASIZE: a = lefaddr("INPUTPINANTENNASIZE"); break;
-    case K_INOUTPINANTENNASIZE: a = lefaddr("INOUTPINANTENNASIZE"); break;
-    case K_TAPERRULE: a = lefaddr("TAPERRULE"); break;
-    case K_DIVIDERCHAR: a = lefaddr("DIVIDERCHAR"); break;
-    case K_ANTENNASIZE: a = lefaddr("ANTENNASIZE"); break;
-    case K_ANTENNAMETALAREA: a = lefaddr("ANTENNAMETALAREA"); break;
-    case K_ANTENNAMETALLENGTH: a = lefaddr("ANTENNAMETALLENGTH"); break;
-    case K_RISESLEWLIMIT: a = lefaddr("RISESLEWLIMIT"); break;
-    case K_FALLSLEWLIMIT: a = lefaddr("FALLSLEWLIMIT"); break;
-    case K_MESSAGE: a = lefaddr("MESSAGE"); break;
-    case K_CREATEFILE: a = lefaddr("CREATEFILE"); break;
-    case K_OPENFILE: a = lefaddr("OPENFILE"); break;
-    case K_CLOSEFILE: a = lefaddr("CLOSEFILE"); break;
-    case K_WARNING: a = lefaddr("WARNING"); break;
-    case K_ERROR: a = lefaddr("ERROR"); break;
-    case K_FATALERROR: a = lefaddr("FATALERROR"); break;
-    case IF: a = lefaddr("IF"); break;
-    case LNOT: a = lefaddr("LNOT"); break;
-    case UMINUS: a = lefaddr("UMINUS"); break;
+    case K_INPUTPINANTENNASIZE : a = lefaddr("INPUTPINANTENNASIZE"); break;
+    case K_INOUTPINANTENNASIZE : a = lefaddr("INOUTPINANTENNASIZE"); break;
+    case K_TAPERRULE           : a = lefaddr("TAPERRULE"); break;
+    case K_DIVIDERCHAR         : a = lefaddr("DIVIDERCHAR"); break;
+    case K_ANTENNASIZE         : a = lefaddr("ANTENNASIZE"); break;
+    case K_ANTENNAMETALAREA    : a = lefaddr("ANTENNAMETALAREA"); break;
+    case K_ANTENNAMETALLENGTH  : a = lefaddr("ANTENNAMETALLENGTH"); break;
+    case K_RISESLEWLIMIT       : a = lefaddr("RISESLEWLIMIT"); break;
+    case K_FALLSLEWLIMIT       : a = lefaddr("FALLSLEWLIMIT"); break;
+    case K_MESSAGE             : a = lefaddr("MESSAGE"); break;
+    case K_CREATEFILE          : a = lefaddr("CREATEFILE"); break;
+    case K_OPENFILE            : a = lefaddr("OPENFILE"); break;
+    case K_CLOSEFILE           : a = lefaddr("CLOSEFILE"); break;
+    case K_WARNING             : a = lefaddr("WARNING"); break;
+    case K_ERROR               : a = lefaddr("ERROR"); break;
+    case K_FATALERROR          : a = lefaddr("FATALERROR"); break;
+    case IF                    : a = lefaddr("IF"); break;
+    case LNOT                  : a = lefaddr("LNOT"); break;
+    case UMINUS                : a = lefaddr("UMINUS"); break;
 
     default: a = lefaddr("bogus");
   }

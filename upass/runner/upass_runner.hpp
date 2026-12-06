@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstddef>
@@ -38,21 +38,21 @@ struct uPass_function_registry {
   // Module/function name -> its already-extracted body lnast.
   absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> function_registry;
   // Keys whose bodies can reach themselves (direct/mutual recursion).
-  absl::flat_hash_set<std::string>                         recursive_callees;
+  absl::flat_hash_set<std::string> recursive_callees;
   // Keys the runner can fully splice (single output written by name, etc.).
-  absl::flat_hash_set<std::string>                         inlinable_callees;
+  absl::flat_hash_set<std::string> inlinable_callees;
   // Inlinable pure-dataflow combs convertible to a Sub module instance.
-  absl::flat_hash_set<std::string>                         sub_convertible_combs;
+  absl::flat_hash_set<std::string> sub_convertible_combs;
 
   // Per-lnast facts, all PURELY LOCAL to one body (so they can be cached and a
   // body never re-walked). The recursion-dependent part is recomputed globally.
   struct Lnast_facts {
-    std::vector<std::string> callee_names;           // raw func_call callee refs
-    bool                     inlinable     = false;  // all declared outputs written
-    bool                     sub_candidate = false;  // sub-convertible modulo recursion
+    std::vector<std::string> callee_names;  // raw func_call callee refs
+    bool inlinable = false;                 // all declared outputs written
+    bool sub_candidate = false;             // sub-convertible modulo recursion
   };
-  absl::flat_hash_map<std::string, Lnast_facts> facts;            // keyed by registry name
-  std::size_t                                   built_count = 0;  // #lnasts already folded in
+  absl::flat_hash_map<std::string, Lnast_facts> facts;  // keyed by registry name
+  std::size_t built_count = 0;                          // #lnasts already folded in
 
   // Idempotent. Folds any lnasts past built_count into the registry (one tree
   // walk each), then recomputes the global recursion closure + derived sets.
@@ -69,9 +69,9 @@ struct uPass_function_registry {
 // without rescanning or copying any tree.
 struct uPass_detuple_registry {
   struct Scalar_type {
-    upass::Kind              kind{upass::Kind::unknown};
-    Dlop                     max;
-    Dlop                     min;
+    upass::Kind kind{upass::Kind::unknown};
+    Dlop max;
+    Dlop min;
     std::vector<std::string> dimensions{};
 
     void emit(Lnast& ln, Lnast_nid parent) const;
@@ -83,8 +83,8 @@ struct uPass_detuple_registry {
   };
   using Layout = std::vector<Field>;
 
-  absl::flat_hash_map<std::string, Layout>                                        named_types;
-  absl::flat_hash_map<std::string, std::string>                                   aliases;  // `type Q = P`: key(Q) -> key(P)
+  absl::flat_hash_map<std::string, Layout> named_types;
+  absl::flat_hash_map<std::string, std::string> aliases;  // `type Q = P`: key(Q) -> key(P)
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, std::string>> file_imports;
 };
 
@@ -96,12 +96,12 @@ struct uPass_detuple_registry {
 // loop's region (an enclosing scope, a nested lambda) is "before" or "after"
 // it.
 struct Loop_tree_order {
-  std::shared_ptr<Lnast>                   tree;  // pins the address while cached
-  absl::flat_hash_map<Lnast_nid, uint32_t> pre;   // node -> preorder index
-  std::vector<Lnast_nid>                   node;  // preorder index -> node
-  std::vector<uint32_t>                    parent;
-  std::vector<uint32_t>                    last;    // the last preorder index in the subtree
-  std::vector<uint32_t>                    region;  // the region root
+  std::shared_ptr<Lnast> tree;                   // pins the address while cached
+  absl::flat_hash_map<Lnast_nid, uint32_t> pre;  // node -> preorder index
+  std::vector<Lnast_nid> node;                   // preorder index -> node
+  std::vector<uint32_t> parent;
+  std::vector<uint32_t> last;    // the last preorder index in the subtree
+  std::vector<uint32_t> region;  // the region root
   // name -> preorder indices, ascending: its whole-name `store`s (a key store
   // under a call/tuple is no write), and the loop domains that read it (a
   // `range` statement, or a `for` header: its index and iterable).
@@ -111,15 +111,14 @@ struct Loop_tree_order {
 
 struct uPass_runner : public upass::uPass_struct {
 public:
-  uPass_runner(std::shared_ptr<upass::Lnast_manager>& _lm, const std::vector<std::string>& upass_names,
-               upass::Options_map options = {});
+  uPass_runner(std::shared_ptr<upass::Lnast_manager>& _lm, const std::vector<std::string>& upass_names, upass::Options_map options = {});
 
-  void                   run();
+  void run();
   // Elaborate a hardware entry point without call-site actuals. The caller
   // keeps the template in the call registry for explicit instantiations.
   std::shared_ptr<Lnast> specialize_top_defaults();
-  bool                   has_configuration_error() const { return configuration_error; }
-  const std::string&     get_configuration_error() const { return configuration_error_msg; }
+  bool has_configuration_error() const { return configuration_error; }
+  const std::string& get_configuration_error() const { return configuration_error_msg; }
 
   // Mark this runner as processing a function-body LNAST spawned by
   // func_extract. The dead-code-elimination pass uses this to skip
@@ -142,7 +141,7 @@ public:
 
   // Hands the freshly-built staging LNAST to the caller; after this the
   // runner no longer owns it. Call once per run(), after run() returns.
-  std::shared_ptr<Lnast>              take_staging() { return std::move(staging); }
+  std::shared_ptr<Lnast> take_staging() { return std::move(staging); }
   std::vector<std::shared_ptr<Lnast>> take_new_lnasts() override { return std::move(new_lnasts); }
 
   // What the walk left on one of this unit's output ports / default-value
@@ -178,7 +177,7 @@ public:
   [[nodiscard]] const upass::Staging_rewrite_stats& staging_rewrite_stats() const { return staging_rewrite_stats_; }
   // A comb's private lowering body (Lnast::set_lowering_body), built at the
   // end of run(); null for every other unit.
-  [[nodiscard]] std::shared_ptr<Lnast>              take_lowering_staging() { return std::move(lowering_staging_); }
+  [[nodiscard]] std::shared_ptr<Lnast> take_lowering_staging() { return std::move(lowering_staging_); }
 
   // Named-constant provenance (the Pyrope counterpart of inou.slang's
   // `preserve_param_provenance`): materialize a folded `pkg.PARAM` read as the
@@ -198,13 +197,13 @@ public:
 
 protected:
   struct Pass_entry {
-    std::string                   name;
+    std::string name;
     std::shared_ptr<upass::uPass> pass;
     // Per-pass dispatch wall-clock + call count, accumulated only when the
     // LHD_UPASS_STATS env var is set (dispatch_to_passes / dispatch_push);
     // run() prints the per-unit breakdown to stderr at walk end.
-    uint64_t                      stat_ns{0};
-    uint64_t                      stat_calls{0};
+    uint64_t stat_ns{0};
+    uint64_t stat_calls{0};
   };
 
   std::vector<Pass_entry> upasses;
@@ -228,22 +227,22 @@ protected:
   // dispatched). Fresh per runner == fresh per tree (pass_upass constructs a
   // runner per tree).
   Symbol_table symbol_table_;
-  bool         next_block_uncertain_{false};
-  bool         elaborate_test_ticks_{false};
-  std::string  tick_cycle_name_;
+  bool next_block_uncertain_{false};
+  bool elaborate_test_ticks_{false};
+  std::string tick_cycle_name_;
 
   // Cache of parsed const-operand literals (resolve_node_operands). Dlop::from_pyrope
   // is a pure function of the literal text but is shln-heavy for wide values, and
   // the SAME literals ("0", "1", wide masks, …) are re-parsed on every dispatched
   // node. Key = literal text → its parsed value/kind/pattern. Cleared per run().
   struct Parsed_const {
-    Dlop        value;
+    Dlop value;
     upass::Kind kind{upass::Kind::unknown};
-    bool        pattern{false};
+    bool pattern{false};
   };
   absl::flat_hash_map<std::string, Parsed_const> const_parse_cache_;
   // has_in_place_type_folds per inlined callee tree. Cleared per run().
-  absl::flat_hash_map<const Lnast*, bool>        in_place_fold_cache_;
+  absl::flat_hash_map<const Lnast*, bool> in_place_fold_cache_;
 
   // Perf: pre-cached subsets of `upasses`.
   //   fold_capable_passes — passes that override fold_ref(). try_fold_ref
@@ -260,13 +259,13 @@ protected:
   // Shared comb-call-inliner registry, built once and owned by pass_upass (see
   // uPass_function_registry above). nullptr for runners that never inline
   // (e.g. the bitwidth-only runner); reg() returns an empty registry then.
-  const uPass_function_registry* registry_         = nullptr;
-  uPass_detuple_registry*        detuple_registry_ = nullptr;
+  const uPass_function_registry* registry_ = nullptr;
+  uPass_detuple_registry* detuple_registry_ = nullptr;
   const uPass_function_registry& reg() const;
 
-  bool        configuration_error{false};
+  bool configuration_error{false};
   std::string configuration_error_msg;
-  bool        is_function_body_{false};
+  bool is_function_body_{false};
 
   // Step H — runner-owned dest forest. Allocated lazily on first run();
   // the staging tree below is created inside this forest. Conceptually
@@ -275,20 +274,20 @@ protected:
   std::shared_ptr<hhds::Forest> dest_forest_;
 
   // Staging tree being built during traversal. See upass.md §2.1.
-  std::shared_ptr<Lnast>              staging;
-  std::stack<Lnast_nid>               staging_parent_stack;
-  Lnast_nid                           staging_parent;
+  std::shared_ptr<Lnast> staging;
+  std::stack<Lnast_nid> staging_parent_stack;
+  Lnast_nid staging_parent;
   std::vector<std::shared_ptr<Lnast>> new_lnasts;
-  bool                                materialize_{true};                 // see set_materialize()
-  bool                                preserve_param_provenance_{false};  // see set_preserve_param_provenance()
-  upass::Staging_rewrite_fn           staging_rewrite_{nullptr};          // see set_staging_rewrite()
-  upass::Staging_rewrite_stats        staging_rewrite_stats_;
-  std::shared_ptr<Lnast>              lowering_staging_;
+  bool materialize_{true};                              // see set_materialize()
+  bool preserve_param_provenance_{false};               // see set_preserve_param_provenance()
+  upass::Staging_rewrite_fn staging_rewrite_{nullptr};  // see set_staging_rewrite()
+  upass::Staging_rewrite_stats staging_rewrite_stats_;
+  std::shared_ptr<Lnast> lowering_staging_;
   // constprop is in the resolved order: the post-walk DCE and the staging
   // rewrite rely on its folds (pruned arms, expanded tuple_gets).
-  [[nodiscard]] bool                  has_constprop() const;
-  absl::flat_hash_set<std::string>    preserved_param_names_;
-  bool                                track_param_provenance();
+  [[nodiscard]] bool has_constprop() const;
+  absl::flat_hash_set<std::string> preserved_param_names_;
+  bool track_param_provenance();
 
   // The `pkg.PARAM` a folded ref came from, or "" when the value has no
   // imported-package origin. Reads uPass_constprop's tget_origin plus the
@@ -328,9 +327,9 @@ protected:
   // dispatch_push), src = the remaining children in order (const →
   // make_const throwaway; ref → live bundle, empty throwaway when unbound).
   struct Resolved_node {
-    std::string                 dst_name;
-    std::shared_ptr<Bundle>     dst;
-    bool                        dst_was_bound{false};
+    std::string dst_name;
+    std::shared_ptr<Bundle> dst;
+    bool dst_was_bound{false};
     std::vector<upass::Operand> src;
   };
 
@@ -412,75 +411,74 @@ protected:
   // try_typename returns a var's declared typename (for method dispatch /
   // setter-init). First pass that provides wins.
   std::optional<std::vector<std::pair<std::string, Dlop>>> try_bundle_fields(std::string_view name);
-  std::string                                              try_typename(std::string_view name);
+  std::string try_typename(std::string_view name);
   // Declared integer (max,min) range of a variable (for re-typing an untyped
   // inlined param from the actual at the call site). First pass that provides
   // wins. See uPass::provide_decl_type.
-  std::optional<upass::uPass::Decl_scalar_type>            try_decl_type(std::string_view name);
+  std::optional<upass::uPass::Decl_scalar_type> try_decl_type(std::string_view name);
   // Folded (start, end_inclusive, step) bounds of a `range` tmp (comptime
   // for-loop iterable). The step is per-range (defaults to 1; `a..=b step n`
   // sets it), so the unroll always does `v += step`. See uPass::provide_range.
-  std::optional<std::tuple<Dlop, Dlop, Dlop>>              try_range(std::string_view name);
+  std::optional<std::tuple<Dlop, Dlop, Dlop>> try_range(std::string_view name);
   // Declared kind + range of a dotted field path (`t1.a`). First pass that
   // provides wins. See uPass::provide_field_type.
-  std::optional<upass::uPass::Field_decl_type>             try_field_type(std::string_view name);
+  std::optional<upass::uPass::Field_decl_type> try_field_type(std::string_view name);
   // Inferred scalar kind of a variable (bool vs int even when
   // un-annotated). First pass returning a non-none kind wins (typecheck).
   // See uPass::provide_scalar_kind.
-  Io_kind                                                  try_scalar_kind(std::string_view name);
+  Io_kind try_scalar_kind(std::string_view name);
   // Comptime scalar kind of a call actual (const literal or ref): bool/string/
   // integer, falling back to integer for a range-carrying typed var; `none`
   // otherwise. The single source of truth shared by try_inline_func_call's real
   // bind and signature_matches's overload probe — they MUST agree on kind or a
   // probed-accepted candidate gets rejected at commit.
-  Io_kind                                                  actual_node_kind(const Lnast_node& node);
+  Io_kind actual_node_kind(const Lnast_node& node);
   // Declared storage class (mut/const/reg/type) of a variable. First pass
   // that provides a non-unknown answer wins. See uPass::provide_decl_storage
   // (ref-actual mutability).
-  upass::uPass::Decl_storage                               try_decl_storage(std::string_view name);
+  upass::uPass::Decl_storage try_decl_storage(std::string_view name);
 
   // Typed-self `does`-check: the receiver bound to `self:T` must
   // structurally satisfy T (per declared field: same-name receiver field
   // present, scalar kinds match, integer range receiver ⊆ declared). Extra
   // receiver fields are fine. Emits a fatal `fcall-self-does` diagnostic on
   // the first failing field.
-  void check_self_does(const livehd::diag::Span& span, std::string_view callee_name, std::string_view decl_tn,
-                       const Lnast_node& receiver);
+  void check_self_does(const livehd::diag::Span& span, std::string_view callee_name, std::string_view decl_tn, const Lnast_node& receiver);
 
   // Emits either the folded value of `name` (when any pass returns a valid
   // Dlop) or the original ref node otherwise. Used by both emit_op_with_fold
   // and the statement-scope ref leaf case.
-  void                                       emit_ref_or_folded(std::string_view name);
+  void emit_ref_or_folded(std::string_view name);
   // ── concat width binding ────────────────────────────────────────────────
   // A `concat`'s width operands arrive as the `nil` sentinel from a frontend
   // with no types. They are bound HERE, at emission, because the same emission
   // loop folds a comptime lane ref to a literal -- and a literal's magnitude is
   // not its window, so a width derived after that fold would be wrong.
-  [[nodiscard]] static std::string_view      concat_logical_name(std::string_view name);
-  void                                       check_concat_lanes();
-  void                                       check_bitsel_named_bundle();
+  [[nodiscard]] static std::string_view concat_logical_name(std::string_view name);
+  void check_concat_lanes();
+  void check_bitsel_named_bundle();
   // Shared by both spellings of the packing rule (a concat lane and `x#[..]`):
   // true when `name` resolves to a NAMED bundle with more than one field, which
   // has field identity but deliberately no field ORDER.
-  [[nodiscard]] bool                         named_bundle_without_bit_order(std::string_view name) const;
-  void                                       check_concat_dest(std::string_view dest_name, std::string_view value_name);
+  [[nodiscard]] bool named_bundle_without_bit_order(std::string_view name) const;
+  void check_concat_dest(std::string_view dest_name, std::string_view value_name);
   [[nodiscard]] uint32_t concat_lane_declared_bits(std::string_view lane_name, std::string_view raw_name = {}) const;
-  [[nodiscard]] std::vector<std::string>     resolve_concat_widths(std::string& dst_name);
+  [[nodiscard]] std::vector<std::string> resolve_concat_widths(std::string& dst_name);
   // `x:u48 = 0sb?` -> the `0ub` + 48 `?` literal the wildcard stands for at this
   // destination, or "" to leave the store as written. See the definition.
-  [[nodiscard]] std::string                  resolve_x_fill();
+  [[nodiscard]] std::string resolve_x_fill();
   // Result temp -> its lane sum, for the lanes of a NESTING concat: an inner
   // concat's temp is never declared by the user, but its width is the sum by
   // construction, which is what makes `concat(concat(a,b), c)` legal.
   absl::flat_hash_map<std::string, uint32_t> concat_result_bits_;
-  absl::flat_hash_set<Lnast_nid>             concat_checked_;  // report each concat once, not per runner iteration
+  absl::flat_hash_set<Lnast_nid> concat_checked_;  // report each concat once, not per runner iteration
   // `stage[N]` counts folded in place inside an unrolled loop body: the
   // original name, so the next iteration's re-walk folds its own value (the
   // loop index of `for s in 2..=4 { stage[s] … }`) instead of reading the
   // first iteration's constant.
   absl::flat_hash_map<Lnast_nid, std::string> stage_count_refs_;
-  absl::flat_hash_set<Lnast_nid>             bitsel_checked_;  // report each `#[..]` once, not per runner iteration
-  absl::flat_hash_set<Lnast_nid>             concat_dest_checked_;
+  absl::flat_hash_set<Lnast_nid> bitsel_checked_;  // report each `#[..]` once, not per runner iteration
+  absl::flat_hash_set<Lnast_nid> concat_dest_checked_;
 
   // A declare/type_spec type slot that is a `ref` to a SCALAR named-type alias
   // (`x:PType` where `type PType = u10`; local OR imported `pkg.PType`) is
@@ -577,8 +575,8 @@ protected:
   // 2026-12-04). A `Bool` input never takes a Clock (`value_is_clock`); the
   // minted `reset` is Bool-like, so an integer needs a Bool. The other
   // violations are fatal.
-  void check_instance_clock_poke(const std::shared_ptr<Lnast>& unit, std::string_view port, upass::Kind got,
-                                 const Lnast_node& value, bool value_is_clock, const livehd::diag::Span& span) const;
+  void check_instance_clock_poke(const std::shared_ptr<Lnast>& unit, std::string_view port, upass::Kind got, const Lnast_node& value, bool value_is_clock,
+                                 const livehd::diag::Span& span) const;
 
   // After a tuple_get or a Sub call: a read of an opaque Sub output
   // (Symbol_table::opaque_sub_outputs) -- `c.o`, or the call result itself
@@ -606,11 +604,11 @@ protected:
       if (r_.next_loop_ordinal_bases_.size() <= depth_ + 1) {
         r_.next_loop_ordinal_bases_.resize(depth_ + 2, 0);
       }
-      base_                                   = r_.next_loop_ordinal_bases_[depth_];
+      base_ = r_.next_loop_ordinal_bases_[depth_];
       r_.next_loop_ordinal_bases_[depth_ + 1] = 0;
       r_.loop_iter_ordinals_.push_back(base_);
     }
-    Unroll_scope(const Unroll_scope&)            = delete;
+    Unroll_scope(const Unroll_scope&) = delete;
     Unroll_scope& operator=(const Unroll_scope&) = delete;
     ~Unroll_scope() {
       r_.next_loop_ordinal_bases_[depth_]
@@ -626,9 +624,9 @@ protected:
 
   private:
     uPass_runner& r_;
-    uint64_t      base_       = 0;
-    uint64_t      iterations_ = 0;
-    size_t        depth_      = 0;
+    uint64_t base_ = 0;
+    uint64_t iterations_ = 0;
+    size_t depth_ = 0;
   };
   // `__li<ordinal>` per enclosing unroll, "" outside one. Stamped on the calls
   // an unrolled body emits so their instances stay distinguishable.
@@ -636,11 +634,11 @@ protected:
   // Append the reserved `__inst_suffix` actual to the func_call just emitted
   // into staging (cursor-free: it works on `staging_parent`). No-op unless the
   // callee is one tolg lowers to a Sub instance.
-  void                      stamp_loop_inst_suffix(std::string_view callee);
+  void stamp_loop_inst_suffix(std::string_view callee);
   // Emit a per-iteration tuple pick `dst = src[index_text]` as a scratch
   // tuple_get run through the walk (so try_resolve_tuple_get / constprop
   // resolve it). index_text is the pyrope field literal ("0","1",… or "'name'").
-  void                      emit_inline_tuple_pick(const std::string& dst, const std::string& src, const std::string& index_text);
+  void emit_inline_tuple_pick(const std::string& dst, const std::string& src, const std::string& index_text);
   // Emit a per-iteration tuple write-back `dst[index_text] = value` (3-child
   // store) as a scratch tree run through the walk — the `for i in ref d` form.
   void emit_inline_tuple_store(const std::string& dst, const std::string& index_text, const std::string& value);
@@ -731,17 +729,17 @@ protected:
   // the runner then consumes field reads/writes directly while it builds the
   // sole output tree, instead of requiring SSA to first materialize a second
   // whole body just to rename `p['f']` to `p.f`.
-  absl::flat_hash_set<std::string>                                                  stream_port_in_leaf_;
-  absl::flat_hash_set<std::string>                                                  stream_port_out_leaf_;
-  absl::flat_hash_set<std::string>                                                  io_output_names_;
+  absl::flat_hash_set<std::string> stream_port_in_leaf_;
+  absl::flat_hash_set<std::string> stream_port_out_leaf_;
+  absl::flat_hash_set<std::string> io_output_names_;
   // The TOP unit's Lnast_io_entry::default_value_name() locals (one per
   // defaulted input): hardware-less, but kept like an output so a later
   // inliner of the materialized body still finds each default.
-  absl::flat_hash_set<std::string>                                                  default_value_names_;
+  absl::flat_hash_set<std::string> default_value_names_;
   // The calls (func_call class indices of the source tree) in a TOP `comb`
   // unit's default-only prologue (`b:u8 = g(a=a)`): kept as calls in its own
   // walk (user ruling 2026-09-28 (39)), see try_inline_func_call.
-  absl::flat_hash_set<int64_t>                                                      default_prologue_calls_;
+  absl::flat_hash_set<int64_t> default_prologue_calls_;
   // 1i-inline — the `inl<N>_<port>` locals an inlined `comb` frame mints for
   // the CALLEE's output ports. io_output_names_ holds only the TOP unit's own
   // ports (initialize_stream_port_abi), and an inlined output is declared with
@@ -751,78 +749,78 @@ protected:
   // monotonic inline_seq_, so entries never collide and the set is never
   // popped: a stale hit could only KEEP a store (a missed fold), never drop
   // one, which is the safe direction.
-  absl::flat_hash_set<std::string>                                                  inline_output_names_;
+  absl::flat_hash_set<std::string> inline_output_names_;
   // THE predicate both drop paths (process_drop_candidate and
   // process_drop_candidate_push) ask, so they can never disagree.
-  bool                                          is_inline_output_driver(std::string_view name) const;
-  absl::flat_hash_set<std::string>              stream_port_prefix_;
+  bool is_inline_output_driver(std::string_view name) const;
+  absl::flat_hash_set<std::string> stream_port_prefix_;
   absl::flat_hash_map<std::string, std::string> stream_port_alias_;
 
   // value_kind / comptime_value: filled as the unit's own body block closes.
   struct Body_value {
-    upass::Kind         kind{upass::Kind::unknown};
+    upass::Kind kind{upass::Kind::unknown};
     std::optional<Dlop> value;
   };
   absl::flat_hash_map<std::string, Body_value> unit_body_values_;
-  void                                         snapshot_unit_body();
-  bool                                         quiet_{false};
+  void snapshot_unit_body();
+  bool quiet_{false};
 
   struct Stream_ssa_def {
     std::string source;
     std::string output;
     std::string previous;
   };
-  bool                                          stream_ssa_enabled_{false};
-  absl::flat_hash_set<std::string>              stream_ssa_state_names_;
+  bool stream_ssa_enabled_{false};
+  absl::flat_hash_set<std::string> stream_ssa_state_names_;
   absl::flat_hash_map<std::string, std::string> stream_ssa_current_;
-  absl::flat_hash_map<std::string, int>         stream_ssa_count_;
+  absl::flat_hash_map<std::string, int> stream_ssa_count_;
   absl::flat_hash_map<uint64_t, Stream_ssa_def> stream_ssa_defs_;
-  std::optional<Stream_ssa_def>                 stream_ssa_active_def_;
+  std::optional<Stream_ssa_def> stream_ssa_active_def_;
 
   // Streaming detuple state. The detupler is the first consumer of the
   // runner-owned Symbol_table: tuple shape/type nodes update this semantic
   // state and are consumed before the remaining passes see scalar operations.
   // Nothing here owns or materializes an LNAST.
   struct Detuple_tuple_value {
-    bool                                            named{false};
+    bool named{false};
     std::vector<std::pair<std::string, Lnast_node>> fields;
-    std::vector<Lnast_node>                         positional;
+    std::vector<Lnast_node> positional;
     // Parallel to `positional`: the SOURCE spelling of a bare-variable entry
     // (`(b, a)` -> "b", "a"), empty for a constant. A typed-tuple construction
     // binds such an entry to the field it spells (call naming exception 2).
-    std::vector<std::string>                        positional_src;
+    std::vector<std::string> positional_src;
   };
   struct Detuple_pending_decl {
-    Lnast_nid                      nid;
-    std::vector<Lnast_nid>         field_attributes;
-    std::string                    name;
-    std::string                    mode;
-    std::optional<std::string>     init_ref;
-    std::optional<std::string>     shape_tmp;
+    Lnast_nid nid;
+    std::vector<Lnast_nid> field_attributes;
+    std::string name;
+    std::string mode;
+    std::optional<std::string> init_ref;
+    std::optional<std::string> shape_tmp;
     uPass_detuple_registry::Layout fields;
-    bool                           init_nil{false};  // `reg t:T = nil`: an empty tuple register (3f-fluid A)
-    bool                           mut_nil{false};   // `mut t:T = nil`: every field starts invalid (3f-fluid A)
+    bool init_nil{false};                                       // `reg t:T = nil`: an empty tuple register (3f-fluid A)
+    bool mut_nil{false};                                        // `mut t:T = nil`: every field starts invalid (3f-fluid A)
     std::optional<std::pair<std::string, std::string>> stages;  // `stage[N] t:T = …`: (min, max) for every leaf
   };
   struct Detuple_split {
     uPass_detuple_registry::Layout fields;
-    std::string                    mode;
-    bool                           memory{false};
-    Lnast_node                     dimension{Lnast_node::create_invalid()};
+    std::string mode;
+    bool memory{false};
+    Lnast_node dimension{Lnast_node::create_invalid()};
     // The first whole-tuple store is the CONSTRUCTION (its unnamed values bind
     // like call arguments); later whole-tuple stores are plain assignments.
-    bool                           whole_bound{false};
+    bool whole_bound{false};
     // `reg t:T = nil` (3f-fluid A): its leaves are empty registers sharing one
     // valid, so a whole-tuple write also writes `t.[valid]`.
-    bool                           init_nil{false};
+    bool init_nil{false};
   };
   struct Detuple_index_alias {
     std::string memory;
-    Lnast_node  index{Lnast_node::create_invalid()};
+    Lnast_node index{Lnast_node::create_invalid()};
   };
 
-  std::optional<Detuple_pending_decl>                              detuple_pending_decl_;
-  absl::flat_hash_map<std::string, Detuple_tuple_value>            detuple_tuple_values_;
+  std::optional<Detuple_pending_decl> detuple_pending_decl_;
+  absl::flat_hash_map<std::string, Detuple_tuple_value> detuple_tuple_values_;
   absl::flat_hash_map<std::string, uPass_detuple_registry::Layout> detuple_shape_fields_;
   // Slang emits aggregate field type_specs before the bare aggregate declare
   // (`type_spec(io.a,T)...; declare(io,none,wire)`). Cache that already-seen
@@ -851,39 +849,38 @@ protected:
     std::string field;
   };
   absl::flat_hash_map<std::string, Detuple_field_alias> detuple_field_alias_;
-  absl::flat_hash_map<std::string, Detuple_split>       detuple_splits_;
+  absl::flat_hash_map<std::string, Detuple_split> detuple_splits_;
   absl::flat_hash_map<std::string, Detuple_index_alias> detuple_index_aliases_;
-  bool                                                  detuple_replay_{false};
-  bool                                                  detuple_synthetic_{false};
+  bool detuple_replay_{false};
+  bool detuple_synthetic_{false};
 
-  bool        try_detuple_declare();
-  bool        try_detuple_store();
-  bool        try_detuple_store_impl();
+  bool try_detuple_declare();
+  bool try_detuple_store();
+  bool try_detuple_store_impl();
   // 3f-fluid A: does the unit being lowered read a `.[valid]` anywhere? The
   // detupler's valid markers (empty tuple registers, `mut t:T = nil`) are
   // emitted only then, so a design that never reads a valid is unchanged.
-  bool        unit_reads_valid();
-  void        detuple_emit_mut_nil_valid(std::string_view var, const uPass_detuple_registry::Layout& fields);
+  bool unit_reads_valid();
+  void detuple_emit_mut_nil_valid(std::string_view var, const uPass_detuple_registry::Layout& fields);
   absl::flat_hash_map<const Lnast*, bool> reads_valid_cache_;
-  bool        try_detuple_tuple_add();
-  bool        try_detuple_tuple_get();
-  bool        try_detuple_typespec();
+  bool try_detuple_tuple_add();
+  bool try_detuple_tuple_get();
+  bool try_detuple_typespec();
   std::string detuple_text(const Lnast_nid& nid) const;
   std::string detuple_split_name(std::string_view var) const;
   std::string detuple_registry_key(std::string_view type_name) const;
-  std::string                             detuple_resolve_alias(std::string key) const;
-  void        detuple_emit_field_attributes(const Detuple_pending_decl& pending);
-  void        detuple_commit_pending_split(const Detuple_pending_decl& pending);
-  bool        detuple_finalize_pending_decl();
-  void        detuple_flush_pending_decl();
-  void        detuple_flush_pending_before_current();
-  void        detuple_publish_named_type(std::string_view name, std::string_view rhs);
+  std::string detuple_resolve_alias(std::string key) const;
+  void detuple_emit_field_attributes(const Detuple_pending_decl& pending);
+  void detuple_commit_pending_split(const Detuple_pending_decl& pending);
+  bool detuple_finalize_pending_decl();
+  void detuple_flush_pending_decl();
+  void detuple_flush_pending_before_current();
+  void detuple_publish_named_type(std::string_view name, std::string_view rhs);
   // 2f-nested_type — flatten a (possibly NESTED) tuple VALUE into dotted leaf
   // paths, so a whole-tuple assignment can bind it against a split destination
   // whose field names are themselves dotted leaf paths. Flat input yields the
   // same list it went in as.
-  void        detuple_flatten_tuple_value(const std::string& rhs, const std::string& prefix,
-                                          std::vector<std::pair<std::string, Lnast_node>>& out, int depth = 0);
+  void detuple_flatten_tuple_value(const std::string& rhs, const std::string& prefix, std::vector<std::pair<std::string, Lnast_node>>& out, int depth = 0);
   // A declaration's tuple INITIALIZER projected onto its split leaves: out[i]
   // is the value of fields[i] (nullopt: none). A NESTED field takes its leaves
   // from a nested tuple literal, named (`n=(x=5, y=2)`) or positional, from a
@@ -904,47 +901,45 @@ protected:
   // `stages` (min, max): the declaration is a `stage[N]` register; every
   // leaf keeps the stage count (a typed tuple stage splits into one stage
   // register per field, each timed like a scalar `stage[N]`).
-  void detuple_emit_declare(std::string_view name, const uPass_detuple_registry::Scalar_type& type, std::string_view mode,
-                            const Lnast_node* init = nullptr, const Lnast_node* dimension = nullptr,
-                            const std::pair<std::string, std::string>* stages = nullptr);
+  void detuple_emit_declare(std::string_view name, const uPass_detuple_registry::Scalar_type& type, std::string_view mode, const Lnast_node* init = nullptr,
+                            const Lnast_node* dimension = nullptr, const std::pair<std::string, std::string>* stages = nullptr);
   void detuple_emit_store(std::string_view name, const std::vector<Lnast_node>& operands);
-  bool detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type,
-                                     const Lnast_node& value);
+  bool detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type, const Lnast_node& value);
   void detuple_error(std::string code, std::string message, std::string hint = {});
 
-  void                                    initialize_stream_port_abi();
-  std::optional<std::string>              resolve_stream_port_path(std::string_view name) const;
+  void initialize_stream_port_abi();
+  std::optional<std::string> resolve_stream_port_path(std::string_view name) const;
   // Cursor on store(tmp, tuple-port-prefix). The parser emits this carrier
   // before a dotted access chain. Record only the structural alias and delay
   // materialization until a scalar leaf is selected.
-  bool                                    try_stream_tuple_port_alias_store();
-  bool                                    try_stream_tuple_port_copy_store();
+  bool try_stream_tuple_port_alias_store();
+  bool try_stream_tuple_port_copy_store();
   // Cursor on a just-dispatched 2-child store. A runtime tuple VALUE bound to
   // a variable that can be rewritten under control flow gets one scalar leaf
   // per runtime field, so its field reads merge per leaf (see definition).
   std::optional<std::vector<std::string>> runtime_tuple_prior_fields() const;
-  void                                    split_runtime_tuple_store(const std::optional<std::vector<std::string>>& prior);
+  void split_runtime_tuple_store(const std::optional<std::vector<std::string>>& prior);
   // Cursor on a >=3-child store. Rewrites a static tuple-output field write
   // into a scalar dotted-leaf binding and dispatches that synthesized binding
   // through every enabled pass. False means the ordinary tuple-set path owns
   // the statement (non-port, dynamic path, input write, or malformed node).
-  bool                                    try_stream_tuple_port_store();
-  bool                                    try_split_leaf_field_store();
+  bool try_stream_tuple_port_store();
+  bool try_split_leaf_field_store();
   // Tuple values (by SSA base name) split_runtime_tuple_store gave scalar
   // leaves, and the fields that have one.
   absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>> split_tuple_leaves_;
   // Assign the current value-producing statement's output version before
   // dispatch. Passes continue to see source names; only the emitted LNAST uses
   // these scalar SSA names.
-  void                                                               note_stream_ssa_definition();
-  std::string                                                        stream_ssa_ref_name(std::string_view name) const;
+  void note_stream_ssa_definition();
+  std::string stream_ssa_ref_name(std::string_view name) const;
   // Called from process_lnast's tuple_get case. Returns true (and emits a copy
   // `dst = <picked ref>`) iff the cursor's tuple_get is a single-segment pick
   // with a comptime-known index/name resolving to a known runtime ref — from a
   // gathered var-arg (vararg_bindings_) OR constprop's slot→ref map
   // (try_tuple_slot_ref). False leaves the node to the normal fold/emit path
   // (nested access, dynamic index, comptime slot, or unknown ref).
-  bool                                                               try_resolve_tuple_get();
+  bool try_resolve_tuple_get();
   // `dst = src[idx]` with a RUNTIME index into a comptime fixed-size tuple of
   // scalar wires (`const choices=[a,b,c,d]`) lowers to a balanced Hotmux —
   // `match idx { ==0 {dst=e0} … else {dst=e_{n-1}} }` — instead of erroring in
@@ -954,7 +949,7 @@ protected:
   bool try_lower_dynamic_tuple_index(const std::string& dst, const std::string& src, const std::string& idx_ref);
   // Source ref held at `slot` of tuple `name` (runtime-scalar slot). First pass
   // that provides wins. See uPass::provide_tuple_slot_ref.
-  std::optional<std::string>                               try_tuple_slot_ref(std::string_view name, std::string_view slot);
+  std::optional<std::string> try_tuple_slot_ref(std::string_view name, std::string_view slot);
   // Ordered (slot-key, is_positional) shape of tuple `name` for the runner's
   // tuple-for unroll. First pass that provides wins. See provide_tuple_shape.
   std::optional<std::vector<std::pair<std::string, bool>>> try_tuple_shape(std::string_view name);
@@ -969,7 +964,7 @@ protected:
   // dotted read then cannot resolve the leaf. Comptime scalars are skipped
   // (the bundle trivial stays the authority) and genuine tuples are skipped
   // (their runtime leaves were re-homed by constprop's propagate_sub_slot_refs).
-  void                                                     record_runtime_tuple_slot_refs();
+  void record_runtime_tuple_slot_refs();
 
   // ── pipe/mod/fluid template specialization ────────────────────
   // Called from try_inline_func_call at the pipe/mod decline point when the
@@ -981,26 +976,26 @@ protected:
   // mangled name so tolg instantiates the Sub. Returns true (call emitted);
   // a method (`ref self`) or var-arg boundary is left to the caller.
   struct Spec_port {
-    bool                inject     = false;  // false = keep the template's own (already-typed) port
-    std::optional<Dlop> max        = {};
-    std::optional<Dlop> min        = {};
-    std::string         type_name  = {};  // named type (takes precedence over max/min)
+    bool inject = false;  // false = keep the template's own (already-typed) port
+    std::optional<Dlop> max = {};
+    std::optional<Dlop> min = {};
+    std::string type_name = {};  // named type (takes precedence over max/min)
     // Var-arg expansion: a synthesized concrete port replacing one
     // leftover of a `...args` boundary. `port_name` is the new io port name;
     // `is_named`/`field` drive the in-body reconstruction tuple. (max/min/
     // type_name carry the actual's type, same as a fixed port.)
-    std::string         port_name  = {};
-    bool                is_named   = false;
-    std::string         field      = {};
+    std::string port_name = {};
+    bool is_named = false;
+    std::string field = {};
     // Scalar bool needs its native LNAST type node. Encoding it as the integer
     // range [0,1] loses Pyrope's bool-vs-int distinction and, for a rolled
     // carry, used to let `true` widen inconsistently across the lifted boundary.
-    Io_kind             kind       = Io_kind::none;
+    Io_kind kind = Io_kind::none;
     // An ARRAY carry (`mut v:[N]T`): the boundary port is declared `[N]T` too
     // (comp_type_array over the element range in max/min); lnast.tolg lowers
     // such a port as the packed bus plus the lane view. Also supplies an
     // inferred [] input extent when specializing a hardware call. 0 = scalar.
-    int64_t             array_size = 0;
+    int64_t array_size = 0;
   };
   // An injected scalar `bool` port; the [0,1] envelope stays for range readers.
   static Spec_port bool_spec_port() {
@@ -1015,8 +1010,7 @@ protected:
   // Array-valued fields keep their declared port shape when passed to another instance.
   absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> array_result_types_;
   const Lnast_io_entry* array_actual_port(std::string_view name) const;
-  void stash_sub_instance_port_facts(std::string_view handle, const std::shared_ptr<Lnast>& callee,
-                                     const std::vector<Spec_port>* out_inject = nullptr);
+  void stash_sub_instance_port_facts(std::string_view handle, const std::shared_ptr<Lnast>& callee, const std::vector<Spec_port>* out_inject = nullptr);
 
   // ── generic `<T,…>` per-call-site binding (2f-generics) ──────────────────
   // One resolved binding per generic name: pure type-macro expansion — the
@@ -1024,34 +1018,34 @@ protected:
   // `:T` slots; normal typing rules apply afterwards (no special coercion).
   struct Generic_bind {
     uPass_detuple_registry::Layout tuple_fields;
-    Io_kind                        kind         = Io_kind::none;  // integer/boolean/string; none = named type
-    std::optional<Dlop>            max          = {};             // integer envelope when known
-    std::optional<Dlop>            min          = {};
-    std::string                    type_name    = {};  // named type (kind == none)
-    std::string                    from         = {};  // binding source, for the mismatch diagnostic
+    Io_kind kind = Io_kind::none;  // integer/boolean/string; none = named type
+    std::optional<Dlop> max = {};  // integer envelope when known
+    std::optional<Dlop> min = {};
+    std::string type_name = {};  // named type (kind == none)
+    std::string from = {};       // binding source, for the mismatch diagnostic
     // A CONSTANT-valued generic (`f<3>`): the literal substituted for body reads
     // of the generic name (`r = a + N` → `a + 3`). Non-empty ⇒ constant bind;
     // `kind`/`max`/`min` still carry its envelope (so a constant bound into a
     // type slot has a width — todo 3g D). Never inferred (explicit/default only).
-    std::string                    const_text   = {};
-    std::shared_ptr<Bundle>        const_record;
-    bool                           is_value() const { return const_record || !const_text.empty(); }
+    std::string const_text = {};
+    std::shared_ptr<Bundle> const_record;
+    bool is_value() const { return const_record || !const_text.empty(); }
     // A constant bound FROM a typed comptime constant (`f<N=W>` with `comptime
     // const W:u8 = 13`): W's declared envelope. An attribute query on a generic
     // reads the substituted ENTITY (docs 06-functions), so `N.[bits]` is 8 as
     // `W.[bits]` is, not the value width of the literal 13 (user ruling 6).
-    bool                           decl_typed   = false;
-    std::optional<Dlop>            decl_max     = {};
-    std::optional<Dlop>            decl_min     = {};
+    bool decl_typed = false;
+    std::optional<Dlop> decl_max = {};
+    std::optional<Dlop> decl_min = {};
     // A LAMBDA-valued generic (`f<inc>`): the bound callee name, registered in
     // func_param_bindings_ (frame-tagged) so a body call `F(v)` dispatches to
     // it (todo 3g A).
-    std::string                    func_name    = {};
+    std::string func_name = {};
     // This bind came from the DECLARATION DEFAULT (`<N=8>`), not from an
     // explicit `<…>` argument and not from inference. A call that defaults
     // EVERY declared generic and injects no port type is an IDENTITY
     // specialization (see maybe_specialize_template_call).
-    bool                           from_default = false;
+    bool from_default = false;
   };
   // One explicit `<…>` argument at a call site. `value` is the bound entity's
   // text (a type ref / tmp, a constant, or a lambda name); `name` is set for a
@@ -1059,8 +1053,8 @@ protected:
   // `src_name`/`src_base` are a bare identifier's SOURCE spelling (see
   // Actual::src_name).
   struct Generic_actual {
-    std::string value    = {};
-    std::string name     = {};
+    std::string value = {};
+    std::string name = {};
     std::string src_name = {};
     std::string src_base = {};
   };
@@ -1069,11 +1063,11 @@ protected:
   // positions (literals contribute their kind only), then falls to its
   // declaration default. Conflicts and arity mismatches are fatal call-site
   // errors. A generic that nothing types stays absent (`triadd(a=1,b=2,c=3)`).
-  [[nodiscard]] static std::string               generic_cast_token(const Generic_bind& gb);
-  absl::flat_hash_map<std::string, Generic_bind> resolve_generic_binds(
-      const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Lnast_node>& param_val,
-      const std::vector<bool>& param_set, std::size_t nbind, const std::vector<Generic_actual>& explicit_generics,
-      const std::string& callee_name, const livehd::diag::Span& call_span);
+  [[nodiscard]] static std::string generic_cast_token(const Generic_bind& gb);
+  absl::flat_hash_map<std::string, Generic_bind> resolve_generic_binds(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io,
+                                                                       const std::vector<Lnast_node>& param_val, const std::vector<bool>& param_set,
+                                                                       std::size_t nbind, const std::vector<Generic_actual>& explicit_generics,
+                                                                       const std::string& callee_name, const livehd::diag::Span& call_span);
 
   // User ruling 2026-09-27 (lhdtrack suggestions 1.1-d): an argument never
   // narrows implicitly. Every provided actual must fit its parameter's
@@ -1084,15 +1078,13 @@ protected:
   // is an actual too wide for any derived range (`x << n`). An untyped
   // parameter takes the actual's type (no check). Fatal `fcall-arg-overflow`.
   void check_call_args_fit(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Lnast_node>& param_val,
-                           const std::vector<bool>& param_set, std::size_t nbind,
-                           const absl::flat_hash_map<std::string, Generic_bind>& gbinds, std::string_view callee_name,
-                           const livehd::diag::Span& call_span);
+                           const std::vector<bool>& param_set, std::size_t nbind, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
+                           std::string_view callee_name, const livehd::diag::Span& call_span);
   // An omitted `mod`/`pipe` input's declared default drives the port from the
   // call site, so it must fit the input like an actual would. Fatal
   // `fcall-arg-overflow` (or `fcall-arg-kind` for an integer into a `bool`).
-  void check_omitted_default_fit(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e,
-                                 const absl::flat_hash_map<std::string, Generic_bind>& gbinds, std::string_view bare,
-                                 const livehd::diag::Span& call_span) const;
+  void check_omitted_default_fit(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
+                                 std::string_view bare, const livehd::diag::Span& call_span) const;
   // An omitted child `Clock`/`Reset` input auto-wires to the caller's single
   // Clock/Reset -- MINTED when the caller declares none. Warn
   // (`clock-auto-wire-minted` / `reset-auto-wire-minted`) when the caller
@@ -1106,9 +1098,8 @@ protected:
   // integer range, a folded generic-width bound, a `:T` bound to an integer
   // type, or [0, 1] for a bool. nullopt = untyped (it takes the actual's type)
   // or a bound that does not fold here.
-  [[nodiscard]] std::optional<std::pair<Dlop, Dlop>> declared_param_range(
-      const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e,
-      const absl::flat_hash_map<std::string, Generic_bind>& gbinds) const;
+  [[nodiscard]] std::optional<std::pair<Dlop, Dlop>> declared_param_range(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e,
+                                                                          const absl::flat_hash_map<std::string, Generic_bind>& gbinds) const;
   // The declared shape of a one-dimensional ARRAY port once `gbinds` are
   // bound: its lane count and element envelope, from a `[4]u8` io entry or
   // from the template's declared `[N]unsigned(bits=N)` type folded under the
@@ -1116,15 +1107,14 @@ protected:
   // its lane count from `actual` when supplied. nullopt for a scalar port or
   // a shape whose declared element bounds do not fold here.
   struct Array_port_shape {
-    int64_t              lanes{0};
-    bool                 infer_lanes{false};  // [] input: each call supplies the extent
-    Dlop                 elem_min;            // the LEAF element's range (`[2][4]u8`: a u8)
-    Dlop                 elem_max;
-    bool                 elem_bool{false};
+    int64_t lanes{0};
+    bool infer_lanes{false};  // [] input: each call supplies the extent
+    Dlop elem_min;            // the LEAF element's range (`[2][4]u8`: a u8)
+    Dlop elem_max;
+    bool elem_bool{false};
     std::vector<int64_t> inner_dims;  // below `lanes`, outermost first (Lnast_io_entry::inner_dims)
   };
-  [[nodiscard]] std::optional<Array_port_shape> array_port_shape(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e,
-                                                                 bool                                                  output,
+  [[nodiscard]] std::optional<Array_port_shape> array_port_shape(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e, bool output,
                                                                  const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
                                                                  const Lnast_node* actual = nullptr);
   // What the overflow checks know about a value: whether it is an integer and,
@@ -1134,14 +1124,14 @@ protected:
   // bool, string, tuple, a bit-pattern literal (force semantics) or a value
   // nothing derived a range for is not judged here (the kind checks own it).
   struct Value_range {
-    bool                integer{false};
+    bool integer{false};
     std::optional<Dlop> min;
     std::optional<Dlop> max;
-    [[nodiscard]] bool  bounded() const { return min.has_value() && max.has_value(); }
+    [[nodiscard]] bool bounded() const { return min.has_value() && max.has_value(); }
     // True when some value of this integer may fall outside [dmin, dmax]. A
     // value too wide for a derived range may not fit any range an i64 holds;
     // against a wider one it cannot be judged.
-    [[nodiscard]] bool  may_exceed(const Dlop& dmin, const Dlop& dmax) const {
+    [[nodiscard]] bool may_exceed(const Dlop& dmin, const Dlop& dmax) const {
       if (!integer) {
         return false;
       }
@@ -1159,28 +1149,26 @@ protected:
   // boundary. A bit, a bit-select or a literal bound to a `bool` input needs
   // `boolean(x)`; a bool bound to an integer input needs `u1(x)`. Fatal
   // `fcall-arg-kind`; runs for every callee kind (inline, Sub, specialize).
-  void        check_call_arg_kind(const Lnast_io_entry& e, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
-                                  const Lnast_node& actual, std::string_view callee, const livehd::diag::Span& call_span) const;
+  void check_call_arg_kind(const Lnast_io_entry& e, const absl::flat_hash_map<std::string, Generic_bind>& gbinds, const Lnast_node& actual,
+                           std::string_view callee, const livehd::diag::Span& call_span) const;
   // The kind rule itself: `got` bound to an input declared `want`.
   [[nodiscard]] bool actual_is_signal(const Lnast_node& actual) const;
-  void               warn_reset_clear_int(Io_sig sig, std::string_view port, const Lnast_node& actual, std::string_view callee,
-                                          const livehd::diag::Span& call_span) const;
-  static void check_bind_kind(const Lnast_io_entry& e, Io_kind want, upass::Kind got, std::string_view callee,
-                              const livehd::diag::Span& call_span);
+  void warn_reset_clear_int(Io_sig sig, std::string_view port, const Lnast_node& actual, std::string_view callee, const livehd::diag::Span& call_span) const;
+  static void check_bind_kind(const Lnast_io_entry& e, Io_kind want, upass::Kind got, std::string_view callee, const livehd::diag::Span& call_span);
   // Whether a Sub-instance call may omit input `e`: lnast.tolg drives it from
   // its declared default or auto-wires the caller's clock/reset (ruling 12).
-  bool        sub_input_may_be_omitted(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e) const;
+  bool sub_input_may_be_omitted(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e) const;
   // `mut m:[N]T = v` whose extent the front end could not fold (a generic or
   // named `[N]`): it pre-filled nothing, so the store of `v` would leave a bare
   // scalar where N lanes belong. At that store (the cursor), the lanes to
   // pre-fill with `v` once the store is processed; nullopt otherwise.
   struct Array_prefill {
-    std::string          var;
-    std::string          value;
+    std::string var;
+    std::string value;
     std::vector<int64_t> dims;  // outermost first
   };
   [[nodiscard]] std::optional<Array_prefill> array_init_prefill() const;
-  void                                       emit_array_prefill(const Array_prefill& fill);
+  void emit_array_prefill(const Array_prefill& fill);
 
   // An array dimension that is not a plain extent (08-memories.md "Array
   // index"): an index range (`[100..<132]` is 32 entries whose first index is
@@ -1190,8 +1178,8 @@ protected:
   // (Index_dims_scope) and every index is checked and rebased at its access
   // (try_lower_array_index), so nothing downstream sees the index map.
   struct Array_index_dim {
-    int64_t     lanes = 0;
-    int64_t     lo    = 0;  // index (enum value) of the first entry
+    int64_t lanes = 0;
+    int64_t lo = 0;         // index (enum value) of the first entry
     std::string enum_type;  // non-empty: indexed only by the entries of this enum
   };
   // The index map of dimension text `dim_txt` (`[…]`), nullopt for a plain
@@ -1210,21 +1198,21 @@ protected:
   public:
     explicit Index_dims_scope(uPass_runner& r);
     ~Index_dims_scope();
-    Index_dims_scope(const Index_dims_scope&)            = delete;
+    Index_dims_scope(const Index_dims_scope&) = delete;
     Index_dims_scope& operator=(const Index_dims_scope&) = delete;
 
   private:
     struct Level {
-      Lnast_nid       dim;
-      std::string     text;  // the dim as written
+      Lnast_nid dim;
+      std::string text;  // the dim as written
       Array_index_dim map;
-      bool            is_ref = false;  // a `range` value ref, not const text
+      bool is_ref = false;  // a `range` value ref, not const text
     };
-    uPass_runner&          r_;
+    uPass_runner& r_;
     std::shared_ptr<Lnast> ln_;  // the tree holding the declare (the renamed dims)
-    std::string            var_;
-    std::vector<Level>     levels_;  // outermost first; one per comp_type_array level
-    bool                   mapped_ = false;
+    std::string var_;
+    std::vector<Level> levels_;  // outermost first; one per comp_type_array level
+    bool mapped_ = false;
   };
   // Cursor at a store (`store(a, i…, v)`) or tuple_get (`tuple_get(d, a, i…)`)
   // of an array with an index map: check every index (an enum dimension takes
@@ -1250,11 +1238,11 @@ protected:
   absl::flat_hash_map<std::string, std::string> open_fill_arrays_;
   // Cursor at a whole store `store(a, v)`: drop `a`'s fill, and record it anew
   // when the store is the initializer of such an array.
-  void                                          track_open_fill_array();
+  void track_open_fill_array();
   // Cursor at a store (`store(a, i…, v)`) or tuple_get (`tuple_get(d, a, i…)`)
   // of such an array: a runtime-index write ends the fill; a constant read of
   // an entry no write reached becomes `d = fill`. True when it emitted that.
-  bool                                          try_open_fill_access();
+  bool try_open_fill_access();
 
   // Does `tmpl` hold a type bound or an array dimension that
   // bake_decl_pre_step folds IN PLACE (`unsigned(bits=x.[bits])`, `[N]T`)? An
@@ -1263,28 +1251,24 @@ protected:
   // Every dimension of an array port of template `callee` must fold under
   // `gbinds` (`v:[N+1]u4`), or the specialization would harvest a width-less
   // port. Fatal `array-port-dim-not-comptime` at the call.
-  void check_array_port_dims(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io,
-                             const absl::flat_hash_map<std::string, Generic_bind>& gbinds, std::string_view callee_name,
-                             const livehd::diag::Span& call_span) const;
+  void check_array_port_dims(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
+                             std::string_view callee_name, const livehd::diag::Span& call_span) const;
   // Ruling 1 for an ARRAY input (`v:[4]u4`, `v:[N]unsigned(bits=N)`): the
   // actual must be an array of the declared length whose element type fits the
   // declared element (`fcall-arg-shape` / `fcall-arg-overflow`). An actual of
   // unknown fixed shape is not judged. Open inputs validate each captured
   // element. Probe mode returns false instead of emitting a diagnostic.
-  bool check_call_array_arg(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e,
-                            const absl::flat_hash_map<std::string, Generic_bind>& gbinds, const Lnast_node& actual,
-                            std::string_view callee_name, const livehd::diag::Span& call_span, bool probe = false);
+  bool check_call_array_arg(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
+                            const Lnast_node& actual, std::string_view callee_name, const livehd::diag::Span& call_span, bool probe = false);
   // The declared facts of `name`, or, for a tuple_get temp (`child.o`, `t.f`,
   // which has no type of its own), of the field it was read from.
   std::optional<upass::decl_facts::Facts> operand_decl_facts(std::string_view name) const;
 
-  bool maybe_specialize_template_call(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io,
-                                      const std::vector<Lnast_node>& param_val, const std::vector<bool>& param_set,
-                                      std::size_t nbind, bool has_vararg, const std::vector<Lnast_node>& vararg_pos,
-                                      const std::vector<std::pair<std::string, Lnast_node>>& vararg_named,
-                                      const std::string& dst_name, const std::string& callee_name,
-                                      const livehd::diag::Span&                              call_span,
-                                      const absl::flat_hash_map<std::string, Generic_bind>&  gbinds,
+  bool maybe_specialize_template_call(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Lnast_node>& param_val,
+                                      const std::vector<bool>& param_set, std::size_t nbind, bool has_vararg, const std::vector<Lnast_node>& vararg_pos,
+                                      const std::vector<std::pair<std::string, Lnast_node>>& vararg_named, const std::string& dst_name,
+                                      const std::string& callee_name, const livehd::diag::Span& call_span,
+                                      const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
                                       const std::vector<std::pair<std::string, Lnast_node>>& minted_actuals = {});
   // Deep-copy `tmpl` verbatim into a fresh (TreeIO-backed) Lnast named
   // `mangled`, then inject a concrete prim_type_int / named-type child into
@@ -1299,9 +1283,8 @@ protected:
   // `type_subst` rewrites body `ref <generic>` type slots to the
   // bound concrete type during the copy (declare/type_spec `:T` uses — SSA
   // strips io type refs, so only body slots need it).
-  std::shared_ptr<Lnast> clone_template_specialized(const std::shared_ptr<Lnast>& tmpl, const std::string& mangled,
-                                                    const std::vector<Spec_port>& inject, const std::vector<Spec_port>& vports,
-                                                    const std::string& vname, const std::vector<Spec_port>& out_inject,
+  std::shared_ptr<Lnast> clone_template_specialized(const std::shared_ptr<Lnast>& tmpl, const std::string& mangled, const std::vector<Spec_port>& inject,
+                                                    const std::vector<Spec_port>& vports, const std::string& vname, const std::vector<Spec_port>& out_inject,
                                                     const absl::flat_hash_map<std::string, Generic_bind>& type_subst);
   // 2f-generic_port_width — fold a deferred port bound of `tmpl` (a `%tmp`
   // defined by its straight-line body prologue, a generic name, or a literal)
@@ -1317,15 +1300,13 @@ protected:
   // diagnostics are muted and retracted. Sets `unbound` when the slice reads a
   // generic `binds` lacks. Costs a full nested run per call: not cached.
   [[nodiscard]] std::optional<Dlop> eval_template_bound_comptime(const std::shared_ptr<Lnast>& tmpl, std::string_view text,
-                                                                 const absl::flat_hash_map<std::string, Generic_bind>& binds,
-                                                                 std::string* unbound) const;
+                                                                 const absl::flat_hash_map<std::string, Generic_bind>& binds, std::string* unbound) const;
   // Concrete port type of an io entry with has_deferred_bound(); a side that
   // does not fold is a fatal `type-bound-not-comptime`.
-  [[nodiscard]] Spec_port                  deferred_port_type(const std::shared_ptr<Lnast>& tmpl, const Lnast_io_entry& e,
-                                                              const absl::flat_hash_map<std::string, Generic_bind>& binds,
-                                                              const std::string& callee_name, const livehd::diag::Span& span);
-  void copy_subtree_into(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst,
-                         const Lnast_nid&                                      dst_parent,
+  [[nodiscard]] Spec_port deferred_port_type(const std::shared_ptr<Lnast>& tmpl, const Lnast_io_entry& e,
+                                             const absl::flat_hash_map<std::string, Generic_bind>& binds, const std::string& callee_name,
+                                             const livehd::diag::Span& span);
+  void copy_subtree_into(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst, const Lnast_nid& dst_parent,
                          const absl::flat_hash_map<std::string, Generic_bind>* type_subst = nullptr) const;
   // Emit a `func_call(dst, callee, [name=], port=val…)` with NAMED actuals into a
   // scratch tree and re-walk it, so tolg wires the Sub instance by port name.
@@ -1349,14 +1330,14 @@ protected:
   // nothing until the queue folds the clone in. The re-walked tree is a single
   // func_call with named-actual stores, so suppressing the whole subtree is
   // exactly the one call.
-  bool                             in_identity_respecialize_ = false;
+  bool in_identity_respecialize_ = false;
 
   // ── init constructor hook ───────────────────────────────────────────────
   // One named argument of a synthesized constructor call (positional when
   // `key` is empty).
   struct Ctor_arg {
     std::string key;
-    Lnast_node  node{Lnast_node::create_invalid()};
+    Lnast_node node{Lnast_node::create_invalid()};
     // An explicit `T(x)` call's positional bare variable: its source spelling
     // (Actual::src_name/src_base), so the init call binds it by name.
     std::string src_name = {};
@@ -1373,21 +1354,20 @@ protected:
   // (args exploded from V), consumes the store, and returns true. Returns
   // false (caller proceeds structurally) when there is no init, the value
   // isn't comptime-resolvable, or no overload matches the argument count.
-  bool                     try_init_construction();
+  bool try_init_construction();
   // Same recognition for the explicit call form `x = T(args…)`: called from
   // the func_call case when try_inline_func_call declined. The callee name
   // is not a registry function but a type bundle with `init`.
-  bool                     try_construct_call();
+  bool try_construct_call();
   // Shared splice: emit `receiver = <defaults of tn>` (when tn non-empty),
   // then synthesize and walk `init_fn(__ufcs_arg=receiver, args…)` inside an
   // init-construction window (attributes tally paused, ref-self-on-const
   // admitted, construction args bind positionally in tuple order).
-  void                     splice_init_call(const std::string& receiver, const std::string& tn, const std::string& init_fn,
-                                            const std::vector<Ctor_arg>& args);
+  void splice_init_call(const std::string& receiver, const std::string& tn, const std::string& init_fn, const std::vector<Ctor_arg>& args);
   // Selects the first init overload (tuple order) whose non-self formals
   // match the args (by count; named keys must all exist). Empty when none.
-  std::string              select_init_overload(const std::vector<std::string>& candidates, const std::vector<Ctor_arg>& args,
-                                                const livehd::diag::Span* span = nullptr, std::string_view label = {});
+  std::string select_init_overload(const std::vector<std::string>& candidates, const std::vector<Ctor_arg>& args, const livehd::diag::Span* span = nullptr,
+                                   std::string_view label = {});
   // Collects the init candidates recorded on type bundle `tn`: the single
   // `init` function-name string or the `init.N` overload list, tuple order.
   std::vector<std::string> init_candidates_of(std::string_view tn);
@@ -1397,10 +1377,10 @@ protected:
   // try_inline_func_call so the overload pre-resolution and the normal bind
   // path gather identically (gather_actuals).
   struct Actual {
-    bool        is_named{false};
-    bool        is_ref_pass{false};  // `f(ref x)` — positional, exempt from naming rules
+    bool is_named{false};
+    bool is_ref_pass{false};  // `f(ref x)` — positional, exempt from naming rules
     std::string key;
-    Lnast_node  node{Lnast_node::create_invalid()};
+    Lnast_node node{Lnast_node::create_invalid()};
     std::string func_name;  // non-empty: this actual is a function value (closure)
     // A positional bare-variable actual's SOURCE name (never the inline frame's
     // `inl<N>_x`), and the variable it versions when that name is a
@@ -1451,7 +1431,7 @@ protected:
   // set. try_inline_func_call rewrites the callee to the FIRST candidate whose
   // signature accepts the call (signature_matches), then proceeds as a normal
   // single-callee inline; no candidate → a fatal `fcall-no-overload` diag.
-  std::vector<std::string>                        overload_candidates_of(std::string_view name);
+  std::vector<std::string> overload_candidates_of(std::string_view name);
   // True iff callee signature `io` accepts `actuals` — naming + arity + scalar
   // kind/range fit. The synchronous overload-dispatch predicate: a non-fatal
   // mirror of try_inline_func_call's bind loop plus a per-arg kind/range
@@ -1459,8 +1439,7 @@ protected:
   // it must be re-derived here to choose among candidates). Used ONLY to pick
   // among gathered candidates; the winner still runs the full bind path, which
   // remains the authority for diagnostics.
-  bool                                            signature_matches(const Lnast_tree_io& io, const std::vector<Actual>& actuals,
-                                                                    const std::shared_ptr<Lnast>& callee = nullptr);
+  bool signature_matches(const Lnast_tree_io& io, const std::vector<Actual>& actuals, const std::shared_ptr<Lnast>& callee = nullptr);
   // The RETURN half of the overload-dispatch callability test (so "can handle"
   // means the WHOLE `c = f(b)` would be valid, not just the call side): true iff
   // candidate `io`'s OUTPUTS can bind to how the call's result is consumed at the
@@ -1472,17 +1451,16 @@ protected:
   // name leaves `tuple_get(scalar,'p1')` to fold to garbage. Permissive (returns
   // true) when the result is dropped or the output shape is one it cannot model,
   // so a too-strict skip surfaces as a clean no-overload, never a wrong dispatch.
-  bool return_matches(const Lnast_tree_io& io, const absl::flat_hash_set<std::string>& req_fields, bool whole_used,
-                      bool scalar_destination);
+  bool return_matches(const Lnast_tree_io& io, const absl::flat_hash_set<std::string>& req_fields, bool whole_used, bool scalar_destination);
   // Scan the func_call's following statements (cursor restored to `fcall_cursor`)
   // to learn how its result `dst_name` is consumed: each `tuple_get(dst_name,
   // 'field')` adds to `req_fields`; any OTHER reference to `dst_name` sets
   // `whole_used`. Cursor-neutral (saves/restores). Feeds return_matches.
   bool collect_return_consumption(const upass::Lnast_manager::Cursor_state& fcall_cursor, std::string_view dst_name,
-                                  absl::flat_hash_set<std::string>& req_fields, bool& whole_used,
-                                  bool* scalar_destination = nullptr, std::string_view stop_field = {});
+                                  absl::flat_hash_set<std::string>& req_fields, bool& whole_used, bool* scalar_destination = nullptr,
+                                  std::string_view stop_field = {});
   // >0 while a synthesized constructor call is being spliced.
-  int  init_construction_depth_ = 0;
+  int init_construction_depth_ = 0;
   // Vars whose `declare` has been walked but whose declaration store hasn't
   // arrived yet — the only store where construction may run.
   absl::flat_hash_set<std::string> pending_ctor_store_;
@@ -1495,11 +1473,11 @@ protected:
   // relaxes the arg-naming rules (construction args bind in tuple order) and
   // admits a const receiver on `ref self` (the constructor is the one legal
   // writer of a const).
-  bool                             ctor_call_pending_ = false;
+  bool ctor_call_pending_ = false;
   // Armed with ctor_call_pending_: the constructor args' source spellings, in
   // order. The synthesized call's refs carry the caller's renamed text, so the
   // ctor bind takes Ctor_arg::src_name/src_base from here instead.
-  std::vector<Ctor_arg>            ctor_call_args_;
+  std::vector<Ctor_arg> ctor_call_args_;
 
   // Resolves a (possibly unqualified) callee name to a registry body. Tries
   // the bare name, then the unique "<module>.<name>" suffix match.
@@ -1561,8 +1539,7 @@ protected:
   // non-pow2 / partial ranges exactly, where bits alone would round up the
   // envelope). An unset bound emits the `nil` (unbounded) child. No-op when
   // both bounds are unset.
-  void emit_inline_typespec_range(const std::string& name, const std::optional<Dlop>& range_max,
-                                  const std::optional<Dlop>& range_min);
+  void emit_inline_typespec_range(const std::string& name, const std::optional<Dlop>& range_max, const std::optional<Dlop>& range_min);
 
   // A `bool`-bound generic param/output: emit a childless prim_type_bool
   // typespec. A bool bind also carries max=1/min=0, so callers must test the
@@ -1590,38 +1567,38 @@ protected:
   // The declared integer type of a value (user rulings 26, 38, 44): its sign,
   // its width and, when the declaration pins them, its exact bounds.
   struct Int_type {
-    bool     is_signed{false};
+    bool is_signed{false};
     uint32_t bits{0};
-    Dlop     max;  // invalid: only the width is known
-    Dlop     min;
+    Dlop max;  // invalid: only the width is known
+    Dlop min;
   };
   // The integer type `name` has by its OWN declaration or producer, or nullopt
   // for an untyped value (see the definition).
-  [[nodiscard]] std::optional<Int_type>                         typed_int_of(std::string_view name) const;
+  [[nodiscard]] std::optional<Int_type> typed_int_of(std::string_view name) const;
   // {dst, type} when the func_call under the cursor is a typecast whose result
   // has a declared integer type (`uN(x)`/`sN(x)`, `unsigned(x)`/`signed(x)` of a
   // typed x), else nullopt.
   [[nodiscard]] std::optional<std::pair<std::string, Int_type>> typed_cast_result() const;
   // User ruling 2026-09-28 (38): an untyped `const` alias of a typed value
   // (`const x = a`) takes the value's declared type.
-  void                                                          inherit_alias_type(const std::string& dst, const std::string& src);
+  void inherit_alias_type(const std::string& dst, const std::string& src);
   // {dst, W} for the tuple_get under the cursor: W is the element width when
   // it reads ONE element of a declared one-dimensional unsigned array
   // (`arr[i]` of `[N]uW`, a reg/memory array, an array port), else 0.
-  [[nodiscard]] std::pair<std::string, uint32_t>                array_elem_read_bits() const;
+  [[nodiscard]] std::pair<std::string, uint32_t> array_elem_read_bits() const;
   // Result temp -> its integer type: a `~` of a typed operand, a bitwise
   // and/or/xor over typed operands (unsigned when all are), a sized or
   // sign cast (none of them has a declared type of its own when it folds at
   // comptime), a one-bit select at a runtime or named position, an element
   // read of an unsigned array.
-  absl::flat_hash_map<std::string, Int_type>                    typed_expr_types_;
+  absl::flat_hash_map<std::string, Int_type> typed_expr_types_;
   // Names typed by their OWN declaration or type_spec (bake_decl_pre_step, a
   // bit-select's envelope stamp), or an untyped `const` alias of a typed value
   // (ruling 38, inherit_alias_type) -- not other names whose envelope rode in
   // on a value (`mut t = x#[..]` leaves `t` untyped). An untyped declaration of
   // the name drops it again: a sibling scope may reuse a name (no shadowing, so
   // two live bindings never share one).
-  absl::flat_hash_set<std::string>                              declared_typed_;
+  absl::flat_hash_set<std::string> declared_typed_;
 
   bool try_lower_tuple_spread();
   void emit_inline_get_mask(const std::string& dst, const Lnast_node& value, int lo, int hi);
@@ -1672,8 +1649,7 @@ protected:
 
   // Recursively emit the nested tuple_add literals for a row-major flat value
   // vector shaped by `dims`. Returns the name of the outermost tuple temp.
-  std::string materialize_array_literal(const std::vector<int64_t>& dims, size_t level, const std::vector<Dlop>& flat,
-                                        size_t start);
+  std::string materialize_array_literal(const std::vector<int64_t>& dims, size_t level, const std::vector<Dlop>& flat, size_t start);
 
   // 2f-nil_diag — an if/match/while condition that folds to a nil (Type::Nil)
   // value is an illegal use of nil in a conditional: emit a compile error.
@@ -1686,31 +1662,31 @@ protected:
   // salt. Cross-pass idempotence is a documented follow-up. Also used per
   // comptime loop iteration (unroll_for/unroll_while) so each iteration's
   // re-walk gets a fresh tmp-rename namespace + block-scope id.
-  uint32_t                      inline_seq_{0};
+  uint32_t inline_seq_{0};
   // Numbers the `inl<N>_` rename TAG of each inline call site, apart from the
   // salts: the tag names hardware (an inlined array local becomes memory
   // `inl<N>_m`), so it must not depend on how many loop iterations an earlier
   // callee's body took to unroll -- a callee still unconverged (a cold compile)
   // unrolls its loops inside the splice, a converged one (restored warm) no
   // longer has any.
-  uint32_t                      inline_tag_seq_{0};
+  uint32_t inline_tag_seq_{0};
   // `<N>`s of the `inl<N>_` prefixes the walked unit's own source already
   // spells (a rolled loop retained in an inlined caller's namespace lifts
   // ports like `inl1_a`; re-read writer output names them too). A splice
   // tagged `inl1_` would mint `inl1_a` for its callee's `a` and collide, so
   // such tags are skipped. Scanned lazily once per unit (inline_tags_unit_).
   absl::flat_hash_set<uint32_t> inline_tags_taken_;
-  const Lnast*                  inline_tags_unit_{nullptr};
+  const Lnast* inline_tags_unit_{nullptr};
   // How every variable of one SOURCE tree is used, for the per-call
   // inline=false splice decision (comb_call_needs_splice). Keyed by the SSA
   // base name (a `___ssa_N` version is the same variable). Built once per
   // source tree and cached for the whole walk of this unit (O(tree) total).
   struct Result_use_info {
-    uint32_t                 writes{0};         // statements that define the name (a dst child)
-    bool                     whole_use{false};  // read as a whole value, not through a const field path
-    bool                     bound{false};      // typed declaration, `reg`/`wire`/`stage` storage, or an io port
-    std::vector<std::string> fields;            // const field paths read with tuple_get (`ex.aa`)
-    std::vector<std::string> aliases;           // destinations of a plain `store(alias, name)` copy
+    uint32_t writes{0};                // statements that define the name (a dst child)
+    bool whole_use{false};             // read as a whole value, not through a const field path
+    bool bound{false};                 // typed declaration, `reg`/`wire`/`stage` storage, or an io port
+    std::vector<std::string> fields;   // const field paths read with tuple_get (`ex.aa`)
+    std::vector<std::string> aliases;  // destinations of a plain `store(alias, name)` copy
   };
   using Result_use_index = absl::flat_hash_map<std::string, Result_use_info>;
   const Result_use_index& result_use_index(const Lnast& ln);
@@ -1724,13 +1700,13 @@ protected:
   // checks it after each iteration and stops. loop_depth_ counts active
   // (nested) unrolls so the fuel/depth guard bounds non-terminating loops the
   // same way recursion is bounded.
-  bool                          loop_break_hit_{false};
+  bool loop_break_hit_{false};
   // Set by a `func_continue` reached on a comptime-taken path: like break it
   // stops the rest of the CURRENT iteration's body walk, but (unlike break) the
   // unroller does NOT stop — it proceeds to the next iteration. Reset at the
   // start of each iteration (walk_loop_iteration).
-  bool                          loop_continue_hit_{false};
-  int                           loop_depth_{0};
+  bool loop_continue_hit_{false};
+  int loop_depth_{0};
   // A deferred type bound the bake folded IN PLACE on its source node while a
   // loop body is walked, with the ref it held. The unroller re-walks the SAME
   // body nodes every iteration, so walk_loop_iteration restores its own
@@ -1739,10 +1715,10 @@ protected:
   // of `wrap a#[0..+i] = ..`).
   struct Loop_baked_ref {
     std::shared_ptr<Lnast> ln;
-    Lnast_nid              nid;
-    std::string            ref;
+    Lnast_nid nid;
+    std::string ref;
   };
-  std::vector<Loop_baked_ref>                   loop_baked_refs_;
+  std::vector<Loop_baked_ref> loop_baked_refs_;
   // 0-based iteration ordinal of every unroll currently in flight (outermost
   // first), maintained alongside loop_depth_. `loop_inst_suffix()` renders it as
   // the `__li<ordinal>` tag stamped on the instances a body copy creates: one
@@ -1751,24 +1727,24 @@ protected:
   // then de-collide them itself as `x`, `x_cgen1`, … — a spelling that neither
   // starts at 0 nor says which iteration an instance came from, and that
   // renumbers as soon as an unrelated instance is added.
-  std::vector<uint64_t>                         loop_iter_ordinals_;
+  std::vector<uint64_t> loop_iter_ordinals_;
   // Per-parent-depth bases for successive source loops. This mirrors HHDS
   // format_occurrence_path(): a second loop in one parent continues after the
   // first site's count, while a newly entered nested parent restarts at zero.
-  std::vector<uint64_t>                         next_loop_ordinal_bases_{0};
-  std::shared_ptr<hhds::Forest>                 scratch_forest_;
+  std::vector<uint64_t> next_loop_ordinal_bases_{0};
+  std::shared_ptr<hhds::Forest> scratch_forest_;
   // Callee bodies currently being spliced (innermost last). Re-entering one
   // means recursion — bailed to the evaluator until Phase D adds fuel.
-  std::vector<const Lnast*>                     active_inline_callees_;
+  std::vector<const Lnast*> active_inline_callees_;
   // Hierarchical instance-name prefix stack (innermost last), pushed per
   // inlined comb. The level is the call-site `name=` (if any) else the dst
   // variable name — mirroring tolg's Sub-instance naming so a reg's
   // hierarchical name is the same whether its comb is inlined or kept as a Sub.
   // join('.') of this stack is stamped as the `__hier` attr on inlined regs/mems.
-  std::vector<std::string>                      hier_prefix_stack_;
+  std::vector<std::string> hier_prefix_stack_;
   // Set by gather_actuals when a call carries the reserved `__inst_name` actual
   // (`alu::[name=X](…)`); consumed by try_inline as the hier-prefix level.
-  std::string                                   gathered_inst_name_;
+  std::string gathered_inst_name_;
   std::string gathered_synth_call_;
   // compile.upass.inline (default true). When false, a DIRECT by-name call to a
   // fully-typed pure-dataflow `comb` is NOT spliced — it is left as a func_call
@@ -1777,7 +1753,7 @@ protected:
   // inlines. Read from options["inline"] in the constructor.
   // (The recursion / inlinable / placeholder / sub-convertible sets these used
   // to sit beside now live in the shared uPass_function_registry — see reg().)
-  bool                                          inlining_enabled_ = true;
+  bool inlining_enabled_ = true;
   // Higher-order / closure support: maps a function-valued param's (or lambda
   // generic's) FRAME-TAGGED name (`inl<N>_f`, what the callee body's `f` reads
   // as inside its inline frame) to the registry function it is bound to at
@@ -1796,10 +1772,10 @@ protected:
   absl::flat_hash_map<std::string, std::string> generic_cast_binds_;
   // 3f-fluid G cleanup: the results of handshake reads (`x.[valid]`,
   // `.[retry]`, `.[fire]`): Bools, so a scalar cast converts them.
-  absl::flat_hash_set<std::string>              handshake_bool_;
+  absl::flat_hash_set<std::string> handshake_bool_;
   // Tuple registers declared `reset_pin=false` (raw): never empty, so a whole
   // write marks no valid (try_detuple_store).
-  absl::flat_hash_set<std::string>              detuple_raw_regs_;
+  absl::flat_hash_set<std::string> detuple_raw_regs_;
   // Phase D recursion fuel. Per-callee depth is capped at kInlineMaxDepth
   // (active frames of the same callee); inline_budget_ is a per-run total
   // splice cap so a non-terminating / exponential unroll bails instead of
@@ -1809,12 +1785,12 @@ protected:
   // depth since each runner inline level consumes several KB of stack. Legit
   // comptime recursion (fib/fact) is far shallower. inline_budget_ is a
   // per-run total-splice cap for exponential fan-out.
-  static constexpr std::size_t                  kInlineMaxDepth = 256;
-  std::size_t                                   inline_budget_{200000};
+  static constexpr std::size_t kInlineMaxDepth = 256;
+  std::size_t inline_budget_{200000};
 
   // The sole loop representation switch. False preserves compact loops;
   // true requests per-iteration source expansion for benchmarking.
-  bool     unroll_requested_{false};
+  bool unroll_requested_{false};
   // Per-unit counter making each lifted definition's name unique (the dedup in
   // specialized_emitted_ / pass_upass is BY NAME and silently DROPS a second
   // definition that collides).
@@ -1839,25 +1815,25 @@ protected:
   //   final      — must-write, whole-value result with no incoming value: one
   //                output read from the last occurrence
   struct Loop_roll_plan {
-    int64_t     first = 0;
-    int64_t     step  = 1;
-    uint64_t    count = 0;
-    std::string ivar;                      // index port name == the iteration variable
-    std::string mangled;                   // lifted definition name
-    std::string inst;                      // instance name for the replicated Sub
-    bool        has_loop_control = false;  // body owns break/continue and needs activation roles
+    int64_t first = 0;
+    int64_t step = 1;
+    uint64_t count = 0;
+    std::string ivar;               // index port name == the iteration variable
+    std::string mangled;            // lifted definition name
+    std::string inst;               // instance name for the replicated Sub
+    bool has_loop_control = false;  // body owns break/continue and needs activation roles
 
-    absl::flat_hash_map<std::string, std::string>                 actual_names;  // body-local name -> enclosing binding
+    absl::flat_hash_map<std::string, std::string> actual_names;  // body-local name -> enclosing binding
     // Boundary names the lifted definition spells differently (filled by
     // lift_loop_body; see emit_rolled_loop_call's port_of): a body-local
     // private SSA version.
-    absl::flat_hash_map<std::string, std::string>                 port_names;
-    std::vector<std::pair<std::string, Dlop>>                     constants;  // copied values, never boundary ports
-    std::vector<std::string>                                      invariants;
-    std::vector<std::string>                                      carries;
-    absl::flat_hash_set<std::string>                              registers;  // separate invariant Q and carried D
-    std::vector<std::string>                                      finals;     // must-written, no incoming ordinal-0 value
-    absl::flat_hash_map<std::string, Spec_port>                   types;      // boundary name -> declared type
+    absl::flat_hash_map<std::string, std::string> port_names;
+    std::vector<std::pair<std::string, Dlop>> constants;  // copied values, never boundary ports
+    std::vector<std::string> invariants;
+    std::vector<std::string> carries;
+    absl::flat_hash_set<std::string> registers;         // separate invariant Q and carried D
+    std::vector<std::string> finals;                    // must-written, no incoming ordinal-0 value
+    absl::flat_hash_map<std::string, Spec_port> types;  // boundary name -> declared type
     // Carry -> {min, max} of the values that enter an iteration (seeds the
     // lifted body's carry-in range; see plan_loop_roll).
     absl::flat_hash_map<std::string, std::pair<int64_t, int64_t>> carry_in_ranges;
@@ -1872,11 +1848,11 @@ protected:
     // enclosing UNROLLED loop's index promoted from a constant so the
     // occurrences share one definition (promote_unrolled_indices). Marked as
     // loop-index ports of the lifted body (upass::mark_loop_index_port).
-    absl::flat_hash_set<std::string>                              index_ports;
+    absl::flat_hash_set<std::string> index_ports;
     // The promoted unrolled indices (a subset of invariants and index_ports)
     // with THIS occurrence's value: the call passes it as a constant actual,
     // and the retained source body keeps it captured like `constants`.
-    std::vector<std::pair<std::string, Dlop>>                     promoted;
+    std::vector<std::pair<std::string, Dlop>> promoted;
     // A TUPLE-valued name the body reads only through constant fields (`s.sel`
     // of a child instance `const s = sub(..)`, `t.a` of a runtime tuple local)
     // is no boundary port itself: each field it reads is one (an invariant
@@ -1885,10 +1861,10 @@ protected:
     // s.sel`, and the lifted body's copy reads that port wherever the source
     // body read the field (lift_loop_body). Sorted by base, then field.
     struct Tuple_field {
-      std::string         field;
-      std::string         port;    // invariant port; empty when `value` is set
-      std::optional<Dlop> value;   // a field known constant where the loop starts
-      bool                dotted = false;  // the body reads `base.field` (else tuple_get)
+      std::string field;
+      std::string port;           // invariant port; empty when `value` is set
+      std::optional<Dlop> value;  // a field known constant where the loop starts
+      bool dotted = false;        // the body reads `base.field` (else tuple_get)
     };
     std::vector<std::pair<std::string, std::vector<Tuple_field>>> tuple_invariants;
   };
@@ -1898,18 +1874,18 @@ protected:
   // an unrolled `for i` rolls N times with different bounds, and the bound is
   // per-instance descriptor data, not part of the body.
   struct Rolled_loop_def {
-    Loop_roll_plan         plan;    // of the occurrence that lifted it (index type = its domain)
-    std::shared_ptr<Lnast> body;    // the lifted tree (queued in new_lnasts, not walked yet)
-    int64_t                lo = 0;  // index domain the lifted body admits
-    int64_t                hi = 0;
+    Loop_roll_plan plan;          // of the occurrence that lifted it (index type = its domain)
+    std::shared_ptr<Lnast> body;  // the lifted tree (queued in new_lnasts, not walked yet)
+    int64_t lo = 0;               // index domain the lifted body admits
+    int64_t hi = 0;
   };
   absl::flat_hash_map<std::string, Rolled_loop_def> rolled_loop_defs_;
   // Indices of the enclosing loops being unrolled right now (outermost first):
   // the runner-frame name each iteration binds and its domain.
   struct Unroll_index {
     std::string name;
-    int64_t     lo = 0;
-    int64_t     hi = 0;
+    int64_t lo = 0;
+    int64_t hi = 0;
   };
   std::vector<Unroll_index> unroll_indices_;
   // Pushes one unroll_indices_ entry for the lifetime of an unroll (also when
@@ -1920,29 +1896,28 @@ protected:
       r.unroll_indices_.push_back(Unroll_index{std::move(name), lo, hi});
     }
     ~Unroll_index_scope() { r.unroll_indices_.pop_back(); }
-    Unroll_index_scope(const Unroll_index_scope&)            = delete;
+    Unroll_index_scope(const Unroll_index_scope&) = delete;
     Unroll_index_scope& operator=(const Unroll_index_scope&) = delete;
   };
 
   // Suffixes for the two compiler-owned ports a carry needs. The body is copied
   // VERBATIM, so a carry keeps its own name inside the body as an ordinary
   // `mut` local seeded from the input port and written back to the output port.
-  static constexpr std::string_view kCarryInSuffix   = "__carry_in";
-  static constexpr std::string_view kCarryOutSuffix  = "__carry_out";
+  static constexpr std::string_view kCarryInSuffix = "__carry_in";
+  static constexpr std::string_view kCarryOutSuffix = "__carry_out";
   static constexpr std::string_view kCarryNextSuffix = "__carry_next";
-  static constexpr std::string_view kLoopValid       = "__valid";
-  static constexpr std::string_view kLoopExec        = "__loop_exec";
-  static constexpr std::string_view kLoopNextActive  = "__next_active";
+  static constexpr std::string_view kLoopValid = "__valid";
+  static constexpr std::string_view kLoopExec = "__loop_exec";
+  static constexpr std::string_view kLoopNextActive = "__next_active";
 
   // Analysis only: decides whether this range loop can roll and fills `out`.
   // Returns false (with a debug-log reason) to fall back to unrolling.
-  bool plan_loop_roll(const Lnast_nid& body_stmts, const std::string& ivar, int64_t lo, int64_t hi, int64_t step,
-                      Loop_roll_plan& out);
+  bool plan_loop_roll(const Lnast_nid& body_stmts, const std::string& ivar, int64_t lo, int64_t hi, int64_t step, Loop_roll_plan& out);
   // A rolled loop's out-of-range accesses, judged per iteration as the
   // unrolled loop would (plan_loop_roll): reported once per access and message,
   // and not for a widened hull's re-plan (whose extra indices no copy runs).
   absl::flat_hash_set<std::string> loop_oob_reported_;
-  bool                             loop_oob_probe_off_ = false;
+  bool loop_oob_probe_off_ = false;
   // A call under `nid` writes a variable back through `ref`: a `ref x` actual,
   // or the receiver of a `ref self` method (or of a callee that does not
   // resolve here). The roll plan's carry analysis sees only stores.
@@ -1974,17 +1949,17 @@ protected:
   // declared with, which keeps the planner conservative.
   using Name_deps = absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>>;
   struct Loop_scope_facts {
-    absl::flat_hash_set<std::string>          wires;      // declared `wire`
-    absl::flat_hash_set<std::string>          regs;       // declared `reg`
-    absl::flat_hash_set<std::string>          arrays;     // declared with an array type (also via a `type` alias)
-    absl::flat_hash_set<std::string>          comptimes;  // declared `comptime` (never a carry of a rolled body)
+    absl::flat_hash_set<std::string> wires;      // declared `wire`
+    absl::flat_hash_set<std::string> regs;       // declared `reg`
+    absl::flat_hash_set<std::string> arrays;     // declared with an array type (also via a `type` alias)
+    absl::flat_hash_set<std::string> comptimes;  // declared `comptime` (never a carry of a rolled body)
     // 3f-fluid C: the names whose valid may be false -- a `= nil` store or an
     // explicit `x.[valid] = …` write, closed forward through every statement
     // that reads one (flow-insensitive, so conservative). A valid does not cross
     // a lifted loop body's ports, so such a name never becomes one (the loop
     // stays unrolled and the valid, its `.[valid]` reads and the invalid-read
     // check stay exact).
-    absl::flat_hash_set<std::string>          maybe_invalid;
+    absl::flat_hash_set<std::string> maybe_invalid;
     // Straight-line def-use (name -> every name its writes read), per scope:
     // the definition's own statements, and the body of each enclosing loop.
     absl::flat_hash_map<Lnast_nid, Name_deps> deps;
@@ -1998,7 +1973,7 @@ protected:
   struct Decl_sites {
     using Map = absl::flat_hash_map<std::string, std::vector<Lnast_nid>>;
     std::shared_ptr<Lnast> tree;
-    Map                    by_name;
+    Map by_name;
   };
   const Decl_sites::Map& decl_sites_of(const std::shared_ptr<Lnast>& tree);
   // The Loop_tree_order of `tree`, built once (rebuilt if `node` is missing).
@@ -2020,11 +1995,11 @@ private:
   // loop_scope_facts' cache: source tree -> definition -> facts. `tree` pins
   // the tree so its address cannot be reused by another while cached.
   struct Loop_tree_facts {
-    std::shared_ptr<Lnast>                           tree;
+    std::shared_ptr<Lnast> tree;
     absl::flat_hash_map<Lnast_nid, Loop_scope_facts> definitions;
   };
   absl::flat_hash_map<const Lnast*, Loop_tree_facts> loop_tree_facts_;
-  absl::flat_hash_map<const Lnast*, std::unique_ptr<Decl_sites>> decl_sites_;  // decl_sites_of (stable references)
+  absl::flat_hash_map<const Lnast*, std::unique_ptr<Decl_sites>> decl_sites_;             // decl_sites_of (stable references)
   absl::flat_hash_map<const Lnast*, std::unique_ptr<Loop_tree_order>> loop_tree_orders_;  // loop_tree_order
 
   // Dispatches `fn` across every registered pass so they can update their

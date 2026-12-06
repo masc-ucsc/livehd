@@ -41,9 +41,9 @@
 
 namespace livehd::domino {
 
-inline constexpr int kMaxVars   = 8;
+inline constexpr int kMaxVars = 8;
 inline constexpr int kMaxPoints = 1 << kMaxVars;  // 256 truth-table entries
-inline constexpr int kInfCost   = 1 << 20;        // "no network within the bound"
+inline constexpr int kInfCost = 1 << 20;          // "no network within the bound"
 
 // Truth table of a function over n <= kMaxVars variables. Bit x (0 <= x < 2^n)
 // holds f(x) where bit j of x is variable j. Bits at or above 2^n stay zero.
@@ -51,10 +51,10 @@ struct Truth {
   std::array<uint64_t, 4> w{};
 
   [[nodiscard]] bool get(int x) const { return ((w[static_cast<size_t>(x >> 6)] >> (x & 63)) & 1u) != 0; }
-  void               set(int x, bool v) {
-    auto&          word = w[static_cast<size_t>(x >> 6)];
-    const uint64_t bit  = uint64_t{1} << (x & 63);
-    word                = v ? (word | bit) : (word & ~bit);
+  void set(int x, bool v) {
+    auto& word = w[static_cast<size_t>(x >> 6)];
+    const uint64_t bit = uint64_t{1} << (x & 63);
+    word = v ? (word | bit) : (word & ~bit);
   }
   friend bool operator==(const Truth&, const Truth&) = default;
   template <typename H>
@@ -63,28 +63,28 @@ struct Truth {
   }
 };
 
-[[nodiscard]] Truth       truth_const(bool v, int n);
-[[nodiscard]] Truth       truth_var(int j, int n);
-[[nodiscard]] Truth       truth_not(const Truth& f, int n);
-[[nodiscard]] Truth       truth_and(const Truth& a, const Truth& b);
-[[nodiscard]] Truth       truth_or(const Truth& a, const Truth& b);
-[[nodiscard]] Truth       truth_xor(const Truth& a, const Truth& b);
+[[nodiscard]] Truth truth_const(bool v, int n);
+[[nodiscard]] Truth truth_var(int j, int n);
+[[nodiscard]] Truth truth_not(const Truth& f, int n);
+[[nodiscard]] Truth truth_and(const Truth& a, const Truth& b);
+[[nodiscard]] Truth truth_or(const Truth& a, const Truth& b);
+[[nodiscard]] Truth truth_xor(const Truth& a, const Truth& b);
 // f with variable j fixed to `val`; the result no longer depends on j.
-[[nodiscard]] Truth       cofactor(const Truth& f, int n, int j, bool val);
+[[nodiscard]] Truth cofactor(const Truth& f, int n, int j, bool val);
 // g(x) = f(x with bit j toggled): reads variable j in the opposite polarity.
-[[nodiscard]] Truth       flip_var(const Truth& f, int n, int j);
+[[nodiscard]] Truth flip_var(const Truth& f, int n, int j);
 // The dual f^d(x) = !f(!x). For a monotone f, the twin gate computes f^d over
 // the opposite rails, and the primes of f^d are the prime implicates of f.
-[[nodiscard]] Truth       dual(const Truth& f, int n);
-[[nodiscard]] bool        is_const(const Truth& f, int n);
-[[nodiscard]] bool        depends_on(const Truth& f, int n, int j);
-[[nodiscard]] uint32_t    support_mask(const Truth& f, int n);
-[[nodiscard]] Truth       truth_from_bits(std::string_view bits, int n);  // "0111" = MSB x=2^n-1 first
+[[nodiscard]] Truth dual(const Truth& f, int n);
+[[nodiscard]] bool is_const(const Truth& f, int n);
+[[nodiscard]] bool depends_on(const Truth& f, int n, int j);
+[[nodiscard]] uint32_t support_mask(const Truth& f, int n);
+[[nodiscard]] Truth truth_from_bits(std::string_view bits, int n);  // "0111" = MSB x=2^n-1 first
 [[nodiscard]] std::string to_bits(const Truth& f, int n);
 
 enum class Unate : uint8_t { independent, positive, negative, binate };
 [[nodiscard]] std::array<Unate, kMaxVars> unateness(const Truth& f, int n);
-[[nodiscard]] std::string_view            to_string(Unate u);
+[[nodiscard]] std::string_view to_string(Unate u);
 
 // Prime implicants of a POSITIVE unate f, as variable masks (bit j = variable
 // j), i.e. the minimal true points. Every SP network for f has a series path
@@ -97,24 +97,24 @@ enum class Unate : uint8_t { independent, positive, negative, binate };
 struct Sp_formula {
   enum class Kind : uint8_t { lit, series, parallel };
   struct Node {
-    Kind             kind = Kind::lit;
-    int              var  = -1;  // Kind::lit only
-    std::vector<int> kids;       // series / parallel children (node indices)
+    Kind kind = Kind::lit;
+    int var = -1;           // Kind::lit only
+    std::vector<int> kids;  // series / parallel children (node indices)
   };
   std::vector<Node> nodes;
-  int               root        = -1;
-  int               transistors = 0;  // number of leaves
-  int               stack       = 0;  // longest series path (NMOS stack depth)
-  int               width       = 0;  // longest parallel path (the twin's stack lower bound)
+  int root = -1;
+  int transistors = 0;  // number of leaves
+  int stack = 0;        // longest series path (NMOS stack depth)
+  int width = 0;        // longest parallel path (the twin's stack lower bound)
 
-  [[nodiscard]] bool        evaluate(uint32_t x) const;
+  [[nodiscard]] bool evaluate(uint32_t x) const;
   [[nodiscard]] std::string to_string(std::span<const std::string> names = {}) const;  // a(b+c)+bc
-  void                      finalize();  // recompute transistors/stack/width from the tree
+  void finalize();                                                                     // recompute transistors/stack/width from the tree
 };
 
 struct Gate_limits {
-  int k      = 8;   // logical variables per gate
-  int stack  = 4;   // series NMOS per path
+  int k = 8;        // logical variables per gate
+  int stack = 4;    // series NMOS per path
   int budget = 16;  // transistors in the network
 };
 
@@ -123,12 +123,12 @@ enum class Fit_reason : uint8_t { ok, constant, binate, fanin, stack, budget };
 [[nodiscard]] std::string_view to_string(Fit_reason r);
 
 struct Gate_fit {
-  Fit_reason                 reason = Fit_reason::constant;
-  std::array<Rail, kMaxVars> leaf_rail{};      // rail each support variable is read in
-  uint32_t                   support     = 0;  // variables the gate reads
-  uint32_t                   binate_mask = 0;  // variables that block a single-gate form
-  int                        max_prime   = 0;  // stack lower bound (largest prime implicant)
-  std::optional<Sp_formula>  formula;          // set when reason is ok
+  Fit_reason reason = Fit_reason::constant;
+  std::array<Rail, kMaxVars> leaf_rail{};  // rail each support variable is read in
+  uint32_t support = 0;                    // variables the gate reads
+  uint32_t binate_mask = 0;                // variables that block a single-gate form
+  int max_prime = 0;                       // stack lower bound (largest prime implicant)
+  std::optional<Sp_formula> formula;       // set when reason is ok
 
   [[nodiscard]] bool ok() const { return reason == Fit_reason::ok; }
 };
@@ -154,7 +154,7 @@ public:
   // one. Unbounded queries on wide symmetric functions can take minutes.
   [[nodiscard]] std::optional<Sp_formula> factor(const Truth& f, int n, int max_stack, int max_transistors = kInfCost);
   // Minimum transistors for the same question, kInfCost when none within the budget.
-  [[nodiscard]] int                       cost(const Truth& f, int n, int max_stack, int max_transistors = kInfCost);
+  [[nodiscard]] int cost(const Truth& f, int n, int max_stack, int max_transistors = kInfCost);
 
   // Can f (or !f for Rail::neg) be ONE domino gate under `lim`? Chooses the
   // rail of every variable, factors, and reports the first limit that fails
@@ -163,15 +163,15 @@ public:
 
   // Testing knob: false runs the heuristic search on <= 4 variables too, so a
   // brute force can measure the heuristic against the exact table.
-  void                 set_exact_small(bool v) { exact_small_ = v; }
+  void set_exact_small(bool v) { exact_small_ = v; }
   [[nodiscard]] size_t memo_size() const { return memo_.size(); }
-  void                 clear() { memo_.clear(); }
+  void clear() { memo_.clear(); }
 
 private:
   struct Key {
-    Truth       f;
-    int8_t      m                                  = 0;
-    int8_t      d                                  = 0;
+    Truth f;
+    int8_t m = 0;
+    int8_t d = 0;
     friend bool operator==(const Key&, const Key&) = default;
     template <typename H>
     friend H AbslHashValue(H h, const Key& k) {
@@ -187,28 +187,28 @@ private:
   // f over n variables compacted to its m support variables; var[i] is the
   // original index of compact variable i.
   struct Compact {
-    Truth                     g;
-    int                       m = 0;
+    Truth g;
+    int m = 0;
     std::array<int, kMaxVars> var{};
   };
 
   // cost <= bound: exact minimum. Otherwise no tree with <= bound leaves
   // exists; a later query with a larger bound recomputes.
   struct Memo {
-    int cost  = kInfCost;
+    int cost = kInfCost;
     int bound = -1;
   };
   absl::flat_hash_map<Key, Memo> memo_;
-  bool                           exact_small_ = true;
+  bool exact_small_ = true;
 
-  [[nodiscard]] static Compact           compact(const Truth& f, int n);
+  [[nodiscard]] static Compact compact(const Truth& f, int n);
   [[nodiscard]] static std::vector<Cand> candidates(const Truth& g, int m);
   // Cheapest cost of a candidate under stack d and leaf budget `bound`
   // (kInfCost when over); fills the per-series-part stack allocation when
   // `alloc` is non-null.
-  int                                    cand_cost(const Cand& c, int m, int d, int bound, std::vector<int>* alloc);
-  int                                    best_c(const Truth& g, int m, int d, int bound);
-  int                                    tighten(const Truth& g, int m, int d, int bound);
+  int cand_cost(const Cand& c, int m, int d, int bound, std::vector<int>* alloc);
+  int best_c(const Truth& g, int m, int d, int bound);
+  int tighten(const Truth& g, int m, int d, int bound);
   int build_c(const Truth& g, int m, int d, int bound, Sp_formula& out, const std::array<int, kMaxVars>& relabel);
 };
 

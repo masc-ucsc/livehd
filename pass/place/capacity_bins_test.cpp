@@ -9,9 +9,9 @@ namespace livehd::placement {
 namespace {
 Ann_place cell(int64_t x, int64_t y, int64_t w, int64_t h) {
   Ann_place p;
-  p.x      = x;
-  p.y      = y;
-  p.width  = w;
+  p.x = x;
+  p.y = y;
+  p.width = w;
   p.height = h;
   return p;
 }
@@ -40,7 +40,7 @@ TEST(Capacity_bins, ApportionsAreaAndChecksTheCap) {
 }
 
 TEST(Capacity_bins, RingsAndTheirExteriorCoverTheGrid) {
-  Capacity_bins    grid({0, 0, 50, 50}, 5, 5);
+  Capacity_bins grid({0, 0, 50, 50}, 5, 5);
   std::set<size_t> seen;
   for (int ring = 0; ring < 5; ++ring) {
     grid.each_ring(1, 1, ring, [&](size_t b) { EXPECT_TRUE(seen.insert(b).second); });

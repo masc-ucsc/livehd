@@ -15,14 +15,10 @@ using livehd::synth::Lnet;
 // function of its first n variables is stored REPLICATED, so it ignores
 // variables n..7.
 using Table = std::array<uint64_t, 4>;
-constexpr std::array<uint64_t, 6> kVar{0xAAAAAAAAAAAAAAAAULL,
-                                       0xCCCCCCCCCCCCCCCCULL,
-                                       0xF0F0F0F0F0F0F0F0ULL,
-                                       0xFF00FF00FF00FF00ULL,
-                                       0xFFFF0000FFFF0000ULL,
-                                       0xFFFFFFFF00000000ULL};
-constexpr Table                   kOnes{~uint64_t{0}, ~uint64_t{0}, ~uint64_t{0}, ~uint64_t{0}};
-constexpr uint8_t                 kDeep = std::numeric_limits<uint8_t>::max();  // not a pure domino chain
+constexpr std::array<uint64_t, 6> kVar{0xAAAAAAAAAAAAAAAAULL, 0xCCCCCCCCCCCCCCCCULL, 0xF0F0F0F0F0F0F0F0ULL,
+                                       0xFF00FF00FF00FF00ULL, 0xFFFF0000FFFF0000ULL, 0xFFFFFFFF00000000ULL};
+constexpr Table kOnes{~uint64_t{0}, ~uint64_t{0}, ~uint64_t{0}, ~uint64_t{0}};
+constexpr uint8_t kDeep = std::numeric_limits<uint8_t>::max();  // not a pure domino chain
 
 Table var_table(uint32_t j) {
   Table t{};
@@ -33,7 +29,7 @@ Table var_table(uint32_t j) {
 }
 uint64_t swap64(uint64_t t, uint32_t i, uint32_t j) {  // i < j < 6
   const uint32_t shift = (1U << j) - (1U << i);
-  const uint64_t m     = kVar[i] & ~kVar[j];  // var i = 1, var j = 0
+  const uint64_t m = kVar[i] & ~kVar[j];  // var i = 1, var j = 0
   return (t & ~(m | (m << shift))) | ((t & m) << shift) | ((t >> shift) & m);
 }
 Table swap_vars(Table t, uint32_t i, uint32_t j) {
@@ -55,8 +51,8 @@ Table swap_vars(Table t, uint32_t i, uint32_t j) {
         continue;
       }
       const uint64_t lo = t[w], hi = t[w | (1U << b)];
-      t[w]              = (lo & ~kVar[i]) | ((hi & ~kVar[i]) << s);
-      t[w | (1U << b)]  = (hi & kVar[i]) | ((lo & kVar[i]) >> s);
+      t[w] = (lo & ~kVar[i]) | ((hi & ~kVar[i]) << s);
+      t[w | (1U << b)] = (hi & kVar[i]) | ((lo & kVar[i]) >> s);
     }
   } else {
     std::swap(t[1], t[2]);  // vars 6 and 7
@@ -91,18 +87,16 @@ Truth_table to_truth(const Table& t, uint32_t n) {
 
 struct Cut {
   std::array<Id, 8> leaves{};
-  uint8_t           size  = 0;
-  uint8_t           depth = 0;  // over the minimum leaf depths (enumeration ranking only)
-  uint32_t          fn    = 0;
-  Table             table{};  // replicated, over `leaves` in order
-  float             flow = 0;
-  bool              trivial  = false;  // the node itself as a leaf (a fan-in choice only)
-  bool              tree     = true;   // every absorbed node has one reader (no reconvergence to check)
-  bool              dup_free = true;   // every absorbed node's readers are inside the gate
+  uint8_t size = 0;
+  uint8_t depth = 0;  // over the minimum leaf depths (enumeration ranking only)
+  uint32_t fn = 0;
+  Table table{};  // replicated, over `leaves` in order
+  float flow = 0;
+  bool trivial = false;  // the node itself as a leaf (a fan-in choice only)
+  bool tree = true;      // every absorbed node has one reader (no reconvergence to check)
+  bool dup_free = true;  // every absorbed node's readers are inside the gate
 };
-bool same_leaves(const Cut& a, const Cut& b) {
-  return a.size == b.size && std::equal(a.leaves.begin(), a.leaves.begin() + a.size, b.leaves.begin());
-}
+bool same_leaves(const Cut& a, const Cut& b) { return a.size == b.size && std::equal(a.leaves.begin(), a.leaves.begin() + a.size, b.leaves.begin()); }
 bool subset(const Cut& a, const Cut& b) {
   return a.size <= b.size && std::includes(b.leaves.begin(), b.leaves.begin() + b.size, a.leaves.begin(), a.leaves.begin() + a.size);
 }
@@ -121,7 +115,7 @@ void reduce(Cut& c) {
       continue;
     }
     for (uint32_t q = j; q + 1 < c.size; ++q) {
-      c.table     = swap_vars(c.table, q, q + 1);
+      c.table = swap_vars(c.table, q, q + 1);
       c.leaves[q] = c.leaves[q + 1];
     }
     --c.size;
@@ -156,12 +150,12 @@ struct Table_hash {
 class Store {
 public:
   Store(const Recipe& recipe_arg, const Cover_cost& cost_arg) : recipe(recipe_arg), cost(cost_arg) {}
-  const Recipe&                                  recipe;
-  const Cover_cost&                              cost;
-  Budget                                         budget{std::numeric_limits<uint64_t>::max() / 4};
+  const Recipe& recipe;
+  const Cover_cost& cost;
+  Budget budget{std::numeric_limits<uint64_t>::max() / 4};
   std::unordered_map<Table, uint32_t, Table_hash> index;
-  std::vector<Function_cost>                     fns;
-  uint32_t                                       get(const Table& table, uint32_t inputs) {
+  std::vector<Function_cost> fns;
+  uint32_t get(const Table& table, uint32_t inputs) {
     auto [it, fresh] = index.try_emplace(table, static_cast<uint32_t>(fns.size()));
     if (fresh) {
       fns.push_back(function_cost(to_truth(table, inputs), recipe, cost, budget));
@@ -172,10 +166,10 @@ public:
 }  // namespace
 
 Function_cost function_cost(const Truth_table& t, const Recipe& recipe, const Cover_cost& cost, Budget& budget) {
-  Function_cost  result;
+  Function_cost result;
   const uint32_t inputs = t.inputs;
-  result.constant       = inputs == 0;
-  result.alias          = inputs == 1;
+  result.constant = inputs == 0;
+  result.alias = inputs == 1;
   if (inputs <= 1) {
     result.form = exact_form(t, recipe.literals, recipe.series, false, budget);
     return result;
@@ -189,10 +183,10 @@ Function_cost function_cost(const Truth_table& t, const Recipe& recipe, const Co
       }
       const auto c = cost.domino_overhead + form.factored;
       if (!result.domino || c < result.cost) {
-        result.domino       = true;
+        result.domino = true;
         result.complemented = sign != 0;
-        result.cost         = c;
-        result.form         = std::move(form);
+        result.cost = c;
+        result.form = std::move(form);
       }
     }
   }
@@ -207,10 +201,10 @@ Function_cost function_cost(const Truth_table& t, const Recipe& recipe, const Co
     }
     const auto c = cost.nonunate_penalty * (cost.cmos_factor * form.factored + cost.static_overhead);
     if (!found || c < result.cost) {
-      found               = true;
+      found = true;
       result.complemented = sign != 0;
-      result.cost         = c;
-      result.form         = std::move(form);
+      result.cost = c;
+      result.form = std::move(form);
     }
   }
   return result;
@@ -218,15 +212,15 @@ Function_cost function_cost(const Truth_table& t, const Recipe& recipe, const Co
 
 Cover_result lut_cover(const Lnet& source, const Search_options& options) {
   Cover_result result;
-  const auto   outputs = livehd::synth::combinational_outputs(source);
+  const auto outputs = livehd::synth::combinational_outputs(source);
   if (std::ranges::find(outputs, Lnet::kNone) != outputs.end()) {
     result.status = Status::invalid;
     result.reason = "invalid source network (a latch input is unset)";
     return result;
   }
-  const auto&    recipe = options.recipe;
-  const uint32_t k      = recipe.support;
-  const auto     n      = static_cast<Id>(source.size());
+  const auto& recipe = options.recipe;
+  const uint32_t k = recipe.support;
+  const auto n = static_cast<Id>(source.size());
   if (k < 2 || k > 8 || options.cover_cuts == 0 || options.cover_cuts > 64 || n > options.max_nodes) {
     result.status = Status::unsupported;
     result.reason = "unsupported cover options (support 2..8, cover_cuts 1..64)";
@@ -234,7 +228,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
   }
   enum : uint8_t { kSource, kConstant, kInternal };
   std::vector<uint8_t> kind(n);
-  std::vector<float>   est(n, 0);  // fanout estimate for area flow
+  std::vector<float> est(n, 0);  // fanout estimate for area flow
   std::vector<uint32_t> fanout(n, 0);
   for (Id v = 0; v < n; ++v) {
     kind[v] = source.kind(v) == Lnet::Kind::source ? kSource : source.fanin_count(v) == 0 ? kConstant : kInternal;
@@ -256,9 +250,9 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
   const auto internal = [&](Id v) { return kind[v] == kInternal; };
   // No duplication: readers of every node (CSR) and the network outputs, for
   // the check that a gate absorbs a multi-reader node only with all its readers.
-  std::vector<uint8_t>  is_output(n, 0);
+  std::vector<uint8_t> is_output(n, 0);
   std::vector<uint32_t> reader_begin(n + 1, 0);
-  std::vector<Id>       readers;
+  std::vector<Id> readers;
   if (!options.duplicate) {
     for (auto o : outputs) {
       is_output[o] = 1;
@@ -280,8 +274,8 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
     }
   }
   std::vector<uint32_t> cone_stamp(n, 0);
-  uint32_t              cone_epoch = 0;
-  std::vector<Id>       cone, cone_stack;
+  uint32_t cone_epoch = 0;
+  std::vector<Id> cone, cone_stack;
   // The gate rooted at v over the structural cut `u` computes each absorbed
   // node only for itself: every absorbed node's readers are inside the gate.
   const auto duplication_free = [&](Id v, const Id* u, uint32_t us) {
@@ -316,7 +310,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
   };
   const auto selectable = [&](const Cut& c) { return options.duplicate || c.dup_free; };
 
-  Store      store(recipe, options.cover_cost);
+  Store store(recipe, options.cover_cost);
   const auto fcost = [&](const Cut& c) { return store.fns[c.fn].cost; };
   // Chained domino gates a cut adds: 0 for a wire or a constant, -1 for a
   // static LUT (it ends every pure domino chain).
@@ -339,9 +333,9 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
   // Priority cuts: every combination of the fan-ins' cuts (and their trivial
   // cuts) within the support, tables composed from the fan-ins' tables.
   std::vector<std::vector<Cut>> cuts(n);
-  std::vector<float>            flow(n, 0);
-  std::vector<uint8_t>          mind(n, 0);  // fewest chained domino gates over the kept cuts
-  std::vector<Cut>              cand;
+  std::vector<float> flow(n, 0);
+  std::vector<uint8_t> mind(n, 0);  // fewest chained domino gates over the kept cuts
+  std::vector<Cut> cand;
   std::array<std::vector<Cut>, 8> sets;
   for (Id v = 0; v < n; ++v) {
     if (v % 256 == 0 && options.admission && !options.admission()) {
@@ -355,7 +349,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
     if (kind[v] == kConstant) {
       Cut c;
       c.table = source.eval(v, 0) ? kOnes : Table{};
-      c.fn    = store.get(c.table, 0);
+      c.fn = store.get(c.table, 0);
       cuts[v] = {c};
       continue;
     }
@@ -370,9 +364,9 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
       if (kind[in] != kConstant) {
         Cut t;
         t.leaves[0] = in;
-        t.size      = 1;
-        t.table     = var_table(0);
-        t.trivial   = true;
+        t.size = 1;
+        t.table = var_table(0);
+        t.trivial = true;
         sets[j].push_back(t);
       }
     }
@@ -380,7 +374,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
     std::array<size_t, 8> pick{};
     while (true) {
       std::array<Id, 64> u;
-      uint32_t           us = 0;
+      uint32_t us = 0;
       for (uint32_t j = 0; j < m; ++j) {
         const auto& c = sets[j][pick[j]];
         for (uint32_t q = 0; q < c.size; ++q) {
@@ -409,12 +403,12 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
         }
         Cut c;
         std::copy(u.begin(), u.begin() + us, c.leaves.begin());
-        c.size  = static_cast<uint8_t>(us);
+        c.size = static_cast<uint8_t>(us);
         c.table = t;
         if (!options.duplicate) {
           for (uint32_t q = 0; q < m; ++q) {
-            const auto& f  = sets[q][pick[q]];
-            const auto  in = source.fanin(v, q);
+            const auto& f = sets[q][pick[q]];
+            const auto in = source.fanin(v, q);
             if (!f.trivial && kind[in] == kInternal) {
               c.tree = c.tree && f.tree && fanout[in] == 1 && !is_output[in];
             }
@@ -435,7 +429,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
       }
     }
     for (auto& c : cand) {
-      c.fn   = store.get(c.table, c.size);
+      c.fn = store.get(c.table, c.size);
       c.flow = static_cast<float>(fcost(c));
       for (uint32_t j = 0; j < c.size; ++j) {
         c.flow += flow[c.leaves[j]] / est[c.leaves[j]];
@@ -443,9 +437,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
       c.depth = depth_over(c, mind);
     }
     // A cut whose leaves include another cut's leaves is dominated.
-    std::stable_sort(cand.begin(), cand.end(), [](const Cut& a, const Cut& b) {
-      return a.size != b.size ? a.size < b.size : a.flow < b.flow;
-    });
+    std::stable_sort(cand.begin(), cand.end(), [](const Cut& a, const Cut& b) { return a.size != b.size ? a.size < b.size : a.flow < b.flow; });
     std::vector<Cut> kept;
     for (const auto& c : cand) {
       // A cut that duplicates logic never removes one that does not.
@@ -462,8 +454,8 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
       }
       return a.flow != b.flow ? a.flow < b.flow : a.size < b.size;
     });
-    const auto valid   = static_cast<size_t>(std::count_if(kept.begin(), kept.end(), selectable));
-    size_t     shallow = 0;
+    const auto valid = static_cast<size_t>(std::count_if(kept.begin(), kept.end(), selectable));
+    size_t shallow = 0;
     for (size_t i = 1; i < valid; ++i) {
       if (kept[i].depth < kept[shallow].depth) {
         shallow = i;
@@ -472,7 +464,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
     if (valid > options.cover_cuts && shallow >= options.cover_cuts) {
       std::swap(kept[options.cover_cuts - 1], kept[shallow]);
     }
-    const size_t keep_valid   = std::min<size_t>(valid, options.cover_cuts);
+    const size_t keep_valid = std::min<size_t>(valid, options.cover_cuts);
     const size_t keep_invalid = std::min<size_t>(kept.size() - valid, options.duplicate ? 0 : options.cover_cuts / 2);
     if (keep_valid < valid) {
       kept.erase(kept.begin() + static_cast<std::ptrdiff_t>(keep_valid), kept.begin() + static_cast<std::ptrdiff_t>(valid));
@@ -490,15 +482,15 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
       mind[v] = std::min(mind[v], kept[i].depth);
     }
     result.cuts += kept.size();
-    cuts[v]      = std::move(kept);
+    cuts[v] = std::move(kept);
   }
   result.functions = store.fns.size();
 
   std::vector<uint32_t> best(n, 0), refs(n, 0);
-  std::vector<uint8_t>  arr(n, 0), req(n, kDeep);
-  std::vector<Id>       stack;
-  const auto            chosen = [&](Id v) -> const Cut& { return cuts[v][best[v]]; };
-  const auto            levels = static_cast<uint8_t>(std::min<uint32_t>(options.domino_levels, kDeep - 1));
+  std::vector<uint8_t> arr(n, 0), req(n, kDeep);
+  std::vector<Id> stack;
+  const auto chosen = [&](Id v) -> const Cut& { return cuts[v][best[v]]; };
+  const auto levels = static_cast<uint8_t>(std::min<uint32_t>(options.domino_levels, kDeep - 1));
   // Reference counts of the current cover.
   const auto mark = [&] {
     std::fill(refs.begin(), refs.end(), 0);
@@ -536,10 +528,10 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
         continue;
       }
       const auto& c = chosen(v);
-      const int   s = step(c);
+      const int s = step(c);
       for (uint32_t j = 0; s >= 0 && j < c.size; ++j) {
         auto& r = req[c.leaves[j]];
-        r       = std::min<uint8_t>(r, static_cast<uint8_t>(req[v] - s));
+        r = std::min<uint8_t>(r, static_cast<uint8_t>(req[v] - s));
       }
     }
   };
@@ -580,12 +572,12 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
     if (!internal(v)) {
       continue;
     }
-    float   bf   = std::numeric_limits<float>::max();
-    uint8_t bd   = kDeep;
-    auto    pick = best[v];
+    float bf = std::numeric_limits<float>::max();
+    uint8_t bd = kDeep;
+    auto pick = best[v];
     for (uint32_t c = 0; c < cuts[v].size(); ++c) {
       const auto& cut = cuts[v][c];
-      const auto  d   = depth_over(cut, arr);
+      const auto d = depth_over(cut, arr);
       if (d > req[v] || !selectable(cut)) {
         continue;
       }
@@ -599,7 +591,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
     }
     best[v] = pick;
     flow[v] = bf == std::numeric_limits<float>::max() ? cuts[v][pick].flow : bf;
-    arr[v]  = depth_over(chosen(v), arr);
+    arr[v] = depth_over(chosen(v), arr);
   }
   mark();
   require();
@@ -613,8 +605,8 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
     while (!stack.empty()) {
       const auto u = stack.back();
       stack.pop_back();
-      const auto& c  = chosen(u);
-      area          += fcost(c);
+      const auto& c = chosen(u);
+      area += fcost(c);
       for (uint32_t j = 0; j < c.size; ++j) {
         const auto l = c.leaves[j];
         if (!internal(l)) {
@@ -639,15 +631,15 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
         ref_cut(v, -1);
       }
       const auto keep = best[v];
-      uint64_t   ba   = std::numeric_limits<uint64_t>::max();
-      uint8_t    bd   = kDeep;
-      auto       pick = keep;
+      uint64_t ba = std::numeric_limits<uint64_t>::max();
+      uint8_t bd = kDeep;
+      auto pick = keep;
       for (uint32_t c = 0; c < cuts[v].size(); ++c) {
         const auto d = depth_over(cuts[v][c], arr);
         if (d > req[v] || !selectable(cuts[v][c])) {
           continue;
         }
-        best[v]      = c;
+        best[v] = c;
         const auto a = ref_cut(v, +1);
         ref_cut(v, -1);
         if (a < ba || (a == ba && d < bd)) {
@@ -655,7 +647,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
         }
       }
       best[v] = pick;
-      arr[v]  = depth_over(chosen(v), arr);
+      arr[v] = depth_over(chosen(v), arr);
       if (refs[v]) {
         ref_cut(v, +1);
       }
@@ -682,7 +674,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
       continue;
     }
     const auto& c = cuts[v].front().size == 0 && kind[v] == kConstant ? cuts[v].front() : chosen(v);
-    Cover_lut   lut{v, std::vector<Id>(c.leaves.begin(), c.leaves.begin() + c.size), to_truth(c.table, c.size), store.fns[c.fn], arr[v]};
+    Cover_lut lut{v, std::vector<Id>(c.leaves.begin(), c.leaves.begin() + c.size), to_truth(c.table, c.size), store.fns[c.fn], arr[v]};
     const auto& f = lut.fn;
     if (!f.constant && !f.alias) {
       for (uint32_t j = 0; j < c.size; ++j) {
@@ -692,14 +684,14 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
         }
       }
     }
-    result.cost  += f.cost;
+    result.cost += f.cost;
     if (f.constant) {
       ++result.constants;
     } else if (f.alias) {
       ++result.aliases;
     } else if (f.domino) {
       ++result.domino;
-      result.domino_cost     += f.cost;
+      result.domino_cost += f.cost;
       result.domino_literals += f.form.factored;
       ++result.domino_inputs[c.size];
       ++result.domino_series[std::min<uint32_t>(f.form.series, 6)];
@@ -712,7 +704,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
   // Replication: source nodes between a LUT's leaves and its root, counted
   // once per LUT that computes them.
   std::vector<uint32_t> covered(n, 0), stamp(n, 0);
-  uint32_t              epoch = 0;
+  uint32_t epoch = 0;
   for (const auto& lut : result.luts) {
     ++epoch;
     stack.assign(1, lut.root);
@@ -730,7 +722,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
     }
   }
   for (auto c : covered) {
-    result.covered_nodes    += c != 0;
+    result.covered_nodes += c != 0;
     result.replicated_nodes += c > 1 ? c - 1 : 0;
   }
   // Gates in each output's cone, counted up to 4 (wires and constants are free).
@@ -751,7 +743,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
       if (stamp[u] == epoch || lut_of[u] < 0) {
         continue;
       }
-      stamp[u]        = epoch;
+      stamp[u] = epoch;
       const auto& lut = result.luts[static_cast<size_t>(lut_of[u])];
       gates += !lut.fn.constant && !lut.fn.alias;
       for (auto leaf : lut.leaves) {
@@ -770,15 +762,15 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
   }
 
   // The cover against the source network on fixed pseudo-random patterns.
-  uint64_t   state = 0x9e3779b97f4a7c15ULL;
-  const auto next  = [&] {
-    state  += 0x9e3779b97f4a7c15ULL;
-    auto z  = state;
-    z       = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    z       = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  uint64_t state = 0x9e3779b97f4a7c15ULL;
+  const auto next = [&] {
+    state += 0x9e3779b97f4a7c15ULL;
+    auto z = state;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
     return z ^ (z >> 31);
   };
-  std::vector<uint64_t>   sv(n), cv(n);
+  std::vector<uint64_t> sv(n), cv(n);
   std::array<uint64_t, 8> in;
   for (uint32_t w = 0; w < 4; ++w) {
     for (Id v = 0; v < n; ++v) {
@@ -809,7 +801,7 @@ Cover_result lut_cover(const Lnet& source, const Search_options& options) {
 
 std::optional<Lnet> cover_network(const Lnet& source, const Cover_result& cover) {
   using livehd::synth::Lid;
-  Lnet             net;
+  Lnet net;
   std::vector<Lid> ids(source.size(), Lnet::kNone);
   for (const auto& in : source.inputs()) {
     ids[in.node] = net.add_input(in.name);
@@ -833,11 +825,11 @@ std::optional<Lnet> cover_network(const Lnet& source, const Cover_result& cover)
     }
     if (f.alias) {
       const bool inverted = (f.form.cubes.size() == 1 && f.form.cubes.front().ones == 0) != f.complemented;
-      ids[lut.root]       = inverted ? net.add_lut({fanins.front()}, Lnet::kNot) : fanins.front();
+      ids[lut.root] = inverted ? net.add_lut({fanins.front()}, Lnet::kNot) : fanins.front();
       continue;
     }
     const auto node = net.add_lut(fanins, std::span<const uint64_t>(lut.table.words));
-    Lnet::Sop  sop;
+    Lnet::Sop sop;
     sop.complemented = f.complemented;
     for (const auto& cube : f.form.cubes) {
       sop.cubes.push_back({cube.care, cube.ones});

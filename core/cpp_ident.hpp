@@ -1,12 +1,12 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <algorithm>
 #include <array>
-#include <type_traits>
 #include <cctype>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 // THE one place that turns an RTL/Pyrope name into a legal C++ identifier.
 //
@@ -40,22 +40,17 @@ namespace livehd {
   // rather than an obvious one. A static_assert below pins the sort order,
   // which is what binary_search actually depends on.
   static constexpr auto kSorted = std::to_array<std::string_view>({
-      "alignas", "alignof", "and", "and_eq", "asm", "auto",
-      "bitand", "bitor", "bool", "break", "case", "catch",
-      "char", "char16_t", "char32_t", "char8_t", "class", "co_await",
-      "co_return", "co_yield", "compl", "concept", "const", "const_cast",
-      "consteval", "constexpr", "constinit", "continue", "decltype", "default",
-      "delete", "do", "double", "dynamic_cast", "else", "enum",
-      "explicit", "export", "extern", "false", "float", "for",
-      "friend", "goto", "if", "inline", "int", "long",
-      "mutable", "namespace", "new", "noexcept", "not", "not_eq",
-      "nullptr", "operator", "or", "or_eq", "private", "protected",
-      "public", "register", "reinterpret_cast", "requires", "return", "short",
-      "signed", "sizeof", "static", "static_assert", "static_cast", "struct",
-      "switch", "template", "this", "thread_local", "throw", "true",
-      "try", "typedef", "typeid", "typename", "union", "unsigned",
-      "using", "virtual", "void", "volatile", "wchar_t", "while",
-      "xor", "xor_eq",
+      "alignas",   "alignof",  "and",      "and_eq",       "asm",       "auto",       "bitand",        "bitor",       "bool",
+      "break",     "case",     "catch",    "char",         "char16_t",  "char32_t",   "char8_t",       "class",       "co_await",
+      "co_return", "co_yield", "compl",    "concept",      "const",     "const_cast", "consteval",     "constexpr",   "constinit",
+      "continue",  "decltype", "default",  "delete",       "do",        "double",     "dynamic_cast",  "else",        "enum",
+      "explicit",  "export",   "extern",   "false",        "float",     "for",        "friend",        "goto",        "if",
+      "inline",    "int",      "long",     "mutable",      "namespace", "new",        "noexcept",      "not",         "not_eq",
+      "nullptr",   "operator", "or",       "or_eq",        "private",   "protected",  "public",        "register",    "reinterpret_cast",
+      "requires",  "return",   "short",    "signed",       "sizeof",    "static",     "static_assert", "static_cast", "struct",
+      "switch",    "template", "this",     "thread_local", "throw",     "true",       "try",           "typedef",     "typeid",
+      "typename",  "union",    "unsigned", "using",        "virtual",   "void",       "volatile",      "wchar_t",     "while",
+      "xor",       "xor_eq",
   });
   static_assert(std::is_sorted(kSorted.begin(), kSorted.end()), "kSorted must stay sorted for binary_search");
   return std::binary_search(kSorted.begin(), kSorted.end(), s);

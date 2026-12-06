@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // The analysis soundness fuzz (milestone G): the analyses of rules/analyses.decl, as implemented in
 // runtime/analyses.cpp, against their own :spec on random e-graphs with concrete leaf values.
@@ -41,10 +41,10 @@ TEST(AegAnalyses, DeclarationMatchesRuntimeAndIsSound) {
   ASSERT_TRUE(diags.empty()) << (diags.empty() ? "" : diags.front());
   ASSERT_GE(analyses.list.size(), 10u);
 
-  size_t     checked = 0;
-  const auto seed    = env_or("LHD_AEG_FUZZ_SEED", 20260601);
-  const auto graphs  = env_or("LHD_AEG_ANALYSES_GRAPHS", 60);
-  const auto why     = livehd::aegraph::rulegen::testing::analyses_sound(analyses, seed, graphs, 6, &checked);
+  size_t checked = 0;
+  const auto seed = env_or("LHD_AEG_FUZZ_SEED", 20260601);
+  const auto graphs = env_or("LHD_AEG_ANALYSES_GRAPHS", 60);
+  const auto why = livehd::aegraph::rulegen::testing::analyses_sound(analyses, seed, graphs, 6, &checked);
   EXPECT_TRUE(why.empty()) << why;
   // The fuzz has to bite: it verified many positive claims, not just agreed to disagree.
   EXPECT_GT(checked, 5000u) << "too few positive analysis claims were exercised";
@@ -54,20 +54,20 @@ TEST(AegAnalyses, DeclarationMatchesRuntimeAndIsSound) {
 
 TEST(AegAnalyses, StorageWidthRetainsPaddingAcrossEquivalentShapes) {
   using namespace livehd::aegraph;
-  Egraph     eg;
+  Egraph eg;
   const auto leaf = eg.add_leaf();
   rt::seed_leaf(eg, leaf, 1, true);
-  const auto    zero    = eg.add_const(*Dlop::create_integer(0));
-  const auto    one     = eg.add_const(*Dlop::create_integer(1));
-  const auto    four    = eg.add_const(*Dlop::create_integer(4));
+  const auto zero = eg.add_const(*Dlop::create_integer(0));
+  const auto one = eg.add_const(*Dlop::create_integer(1));
+  const auto four = eg.add_const(*Dlop::create_integer(4));
   const Operand lanes[] = {
       {0, zero},
       {1, four},
       {2, leaf},
       {3,  one}
   };
-  bool       created = false;
-  const auto padded  = eg.intern(Ntype_op::Concat, {}, lanes, created);
+  bool created = false;
+  const auto padded = eg.intern(Ntype_op::Concat, {}, lanes, created);
   EXPECT_EQ(rt::unsigned_bits(eg, padded), 1);
   EXPECT_EQ(rt::storage_unsigned_bits(eg, padded), 5);
 

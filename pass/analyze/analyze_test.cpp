@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Unit tests for pass.analyze's three checks. Each builds the SMALLEST graph
 // that exhibits the shape, because the value of this pass is that its verdict is
@@ -6,6 +6,7 @@
 // repairs does this loop need" is.
 
 #include "analyze.hpp"
+
 #include "cell.hpp"
 #include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
@@ -23,7 +24,7 @@ namespace {
 
 Opts only(bool loops, bool clocks, bool colors) {
   Opts o;
-  o.loops  = loops;
+  o.loops = loops;
   o.clocks = clocks;
   o.colors = colors;
   return o;
@@ -35,7 +36,7 @@ Opts only(bool loops, bool clocks, bool colors) {
 // healthy design or its output is noise.
 TEST(Analyze, CleanCombCone) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_analyze_test");
-  auto  gio = lib.create_io("an_clean");
+  auto gio = lib.create_io("an_clean");
   gio->add_input("a", 1);
   gio->add_input("b", 2);
   gio->add_output("y", 3);
@@ -59,7 +60,7 @@ TEST(Analyze, CleanCombCone) {
 // repairs apply and the only honest answer is "this is a real loop".
 TEST(Analyze, GenuineCombLoopIsOther) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_analyze_test");
-  auto  gio = lib.create_io("an_loop");
+  auto gio = lib.create_io("an_loop");
   gio->add_input("a", 1);
   gio->add_output("y", 2);
   auto g = gio->create_graph();
@@ -84,7 +85,7 @@ TEST(Analyze, GenuineCombLoopIsOther) {
 // the right tool.
 TEST(Analyze, PackedSliceLoopIsClassified) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_analyze_test");
-  auto  gio = lib.create_io("an_packed");
+  auto gio = lib.create_io("an_packed");
   gio->add_input("a", 1);
   gio->add_output("y", 2);
   auto g = gio->create_graph();
@@ -97,8 +98,7 @@ TEST(Analyze, PackedSliceLoopIsClassified) {
   auto gm_o = gm.create_driver_pin(0);
   // the read feeds the chain's own value input -> a word-level ring
   gm_o.connect_sink(sm.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Set_mask, "value"))));
-  g->get_input_pin("a").connect_sink(
-      sm.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Set_mask, "a"))));
+  g->get_input_pin("a").connect_sink(sm.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Set_mask, "a"))));
   sm_o.connect_sink(g->get_output_pin("y"));
 
   Report rep;
@@ -113,17 +113,15 @@ TEST(Analyze, PackedSliceLoopIsClassified) {
 // must say yes, and with verbose off the pass must not even mention it.
 TEST(Analyze, PlainClockIsNotAFinding) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_analyze_test");
-  auto  gio = lib.create_io("an_clk");
+  auto gio = lib.create_io("an_clk");
   gio->add_input("clk", 1);
   gio->add_input("d", 2);
   gio->add_output("q", 3);
   auto g = gio->create_graph();
 
   auto ff = create_typed_node(*g, Ntype_op::Flop);
-  g->get_input_pin("clk").connect_sink(
-      ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
-  g->get_input_pin("d").connect_sink(
-      ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
+  g->get_input_pin("clk").connect_sink(ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
+  g->get_input_pin("d").connect_sink(ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
   ff.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
 
   Report rep;
@@ -145,8 +143,8 @@ TEST(Analyze, PlainClockIsNotAFinding) {
 // accounts for every one of minion's `gated-clock-unsupported` sites, and the
 // pass must name it as such rather than as a generic "derived clock".
 TEST(Analyze, ClockFromSubIsReported) {
-  auto& lib  = livehd::Hhds_graph_library::instance("lgdb_analyze_test");
-  auto  cgio = lib.create_io("an_gate_cell");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_analyze_test");
+  auto cgio = lib.create_io("an_gate_cell");
   cgio->add_input("clk_i", 1);
   cgio->add_output("clk_o", 2);
   auto cg = cgio->create_graph();
@@ -164,10 +162,8 @@ TEST(Analyze, ClockFromSubIsReported) {
   g->get_input_pin("clk").connect_sink(livehd::graph_util::setup_sink_pid(inst, 1));
 
   auto ff = create_typed_node(*g, Ntype_op::Flop);
-  inst.create_driver_pin(2).connect_sink(
-      ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
-  g->get_input_pin("d").connect_sink(
-      ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
+  inst.create_driver_pin(2).connect_sink(ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
+  g->get_input_pin("d").connect_sink(ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
   ff.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
 
   Report rep;
@@ -186,18 +182,16 @@ TEST(Analyze, ClockFromSubIsReported) {
 // child commits every tick and the gate is dead code. This is the finding that
 // justifies surveying a whole library.
 TEST(Analyze, GateIntoChildClockPortIsReported) {
-  auto& lib  = livehd::Hhds_graph_library::instance("lgdb_analyze_test");
-  auto  cgio = lib.create_io("an_child_clocked");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_analyze_test");
+  auto cgio = lib.create_io("an_child_clocked");
   cgio->add_input("gclk", 1);
   cgio->add_input("d", 2);
   cgio->add_output("q", 3);
   auto cg = cgio->create_graph();
   {
     auto cff = create_typed_node(*cg, Ntype_op::Flop);
-    cg->get_input_pin("gclk").connect_sink(
-        cff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
-    cg->get_input_pin("d").connect_sink(
-        cff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
+    cg->get_input_pin("gclk").connect_sink(cff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
+    cg->get_input_pin("d").connect_sink(cff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
     cff.create_driver_pin(0).connect_sink(cg->get_output_pin("q"));
   }
 
@@ -210,10 +204,8 @@ TEST(Analyze, GateIntoChildClockPortIsReported) {
 
   // A flop on the plain clock, so `clk` is a recognized clock ROOT here.
   auto ff = create_typed_node(*g, Ntype_op::Flop);
-  g->get_input_pin("clk").connect_sink(
-      ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
-  g->get_input_pin("d").connect_sink(
-      ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
+  g->get_input_pin("clk").connect_sink(ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
+  g->get_input_pin("d").connect_sink(ff.create_sink_pin(static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
 
   // ...and the GATE, feeding the child's clock port.
   auto gate = create_typed_node(*g, Ntype_op::And);

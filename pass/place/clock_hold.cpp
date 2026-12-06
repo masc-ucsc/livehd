@@ -13,9 +13,7 @@
 
 namespace livehd::placement {
 namespace {
-bool editable(const physical::Net& net) {
-  return net.wires.empty() && net.use != "CLOCK" && net.use != "POWER" && net.use != "GROUND";
-}
+bool editable(const physical::Net& net) { return net.wires.empty() && net.use != "CLOCK" && net.use != "POWER" && net.use != "GROUND"; }
 
 bool better(const Hold_candidate& a, const Hold_candidate& b) {
   return std::tuple{-a.gain_per_area, a.worst_hold, a.area, a.net, std::string_view(a.driver->master)}
@@ -24,8 +22,8 @@ bool better(const Hold_candidate& a, const Hold_candidate& b) {
 }  // namespace
 
 void reserve_hold_pin_access(std::vector<Row_gaps>& rows, const Satlegalize_route_grid& grid) {
-  if (!grid.bins_x || !grid.bins_y || size_t(grid.bins_x) * grid.bins_y != grid.pin_utilization.size()
-      || !(grid.bounds.xh > grid.bounds.xl) || !(grid.bounds.yh > grid.bounds.yl)) {
+  if (!grid.bins_x || !grid.bins_y || size_t(grid.bins_x) * grid.bins_y != grid.pin_utilization.size() || !(grid.bounds.xh > grid.bounds.xl)
+      || !(grid.bounds.yh > grid.bounds.yl)) {
     throw std::invalid_argument("invalid pin access grid for hold repair");
   }
   const double dx = (grid.bounds.xh - grid.bounds.xl) / grid.bins_x;
@@ -39,16 +37,14 @@ void reserve_hold_pin_access(std::vector<Row_gaps>& rows, const Satlegalize_rout
       if (utilization < 1) {
         continue;
       }
-      reserve_gaps(
-          rows,
-          {grid.bounds.xl + dx * x, grid.bounds.yl + dy * y, grid.bounds.xl + dx * (x + 1), grid.bounds.yl + dy * (y + 1)});
+      reserve_gaps(rows, {grid.bounds.xl + dx * x, grid.bounds.yl + dy * y, grid.bounds.xl + dx * (x + 1), grid.bounds.yl + dy * (y + 1)});
     }
   }
 }
 
-std::vector<Hold_candidate> rank_hold_delays(const physical::Floorplan& fp, const physical::Technology& tech,
-                                             const Hold_repair_options& options, const Endpoint_hold& hold, double remaining_area,
-                                             const Endpoint_hold* setup, const std::set<std::pair<size_t, std::string>>& rejected) {
+std::vector<Hold_candidate> rank_hold_delays(const physical::Floorplan& fp, const physical::Technology& tech, const Hold_repair_options& options,
+                                             const Endpoint_hold& hold, double remaining_area, const Endpoint_hold* setup,
+                                             const std::set<std::pair<size_t, std::string>>& rejected) {
   std::map<Name, Name> masters;
   for (const auto& c : fp.components) {
     masters.emplace(c.name, c.macro);
@@ -65,9 +61,9 @@ std::vector<Hold_candidate> rank_hold_delays(const physical::Floorplan& fp, cons
     if (!editable(net)) {
       continue;
     }
-    double              cap = 0;
+    double cap = 0;
     std::vector<double> deficits;
-    double              worst = 0;
+    double worst = 0;
     for (const auto& pin : net.connections) {
       const auto it = hold.find(Pin_label(pin.instance, pin.pin));
       if (it == hold.end() || it->second >= 0) {
@@ -90,9 +86,8 @@ std::vector<Hold_candidate> rank_hold_delays(const physical::Floorplan& fp, cons
           }
         }
       }
-      const auto   headroom = setup ? setup->find(it->first) : hold.end();
-      const double credit
-          = setup && headroom != setup->end() ? std::min<double>(-it->second, std::max(0.f, headroom->second)) : -it->second;
+      const auto headroom = setup ? setup->find(it->first) : hold.end();
+      const double credit = setup && headroom != setup->end() ? std::min<double>(-it->second, std::max(0.f, headroom->second)) : -it->second;
       worst = std::min<double>(worst, it->second);
       deficits.push_back(credit);
     }
@@ -104,8 +99,8 @@ std::vector<Hold_candidate> rank_hold_delays(const physical::Floorplan& fp, cons
       if (rejected.contains({i, driver->master})) {
         continue;
       }
-      const auto&  macro = tech.macros.at(driver->master);
-      const double area  = macro.width * macro.height;
+      const auto& macro = tech.macros.at(driver->master);
+      const double area = macro.width * macro.height;
       if (area <= 0 || area > remaining_area + 1e-12 || (driver->max_load_ff > 0 && cap > driver->max_load_ff)
           || (driver->max_fanout && deficits.size() > driver->max_fanout)) {
         continue;
@@ -160,9 +155,8 @@ Hold_fp_index::Hold_fp_index(const physical::Floorplan& fp) {
     taken.insert(t.name);
   }
 }
-std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const physical::Technology& tech,
-                                          const pcrs::Clock_driver& buffer, const Endpoint_hold& hold, size_t index,
-                                          const std::vector<Row_gaps>* rows, unsigned padding_sites,
+std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const physical::Technology& tech, const pcrs::Clock_driver& buffer,
+                                          const Endpoint_hold& hold, size_t index, const std::vector<Row_gaps>* rows, unsigned padding_sites,
                                           const Hold_fp_index* fp_index) {
   if (fp.rows.empty() || index >= fp.nets.size()) {
     return {};
@@ -172,18 +166,14 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
     return {};
   }
   const auto& master = tech.macros.at(buffer.master);
-  const auto  width = std::llround(master.width * fp.dbu), height = std::llround(master.height * fp.dbu);
+  const auto width = std::llround(master.width * fp.dbu), height = std::llround(master.height * fp.dbu);
   if (width <= 0 || height <= 0) {
     return {};
   }
   Hold_delay edit{
       {{}, buffer.master, {}},
-      buffer.input,
-      buffer.output,
-      net.name.str(),
-      {},
-      index,
-      {},
+      buffer.input, buffer.output, net.name.str(), {},
+      index, {},
       master.width * master.height
   };
   std::map<std::string_view, const physical::Component*> cells;
@@ -192,11 +182,9 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
       cells.emplace(c.name.view(), &c);
     }
   }
-  const auto cell_of = [&](std::string_view name) -> const physical::Component& {
-    return fp_index ? fp.components.at(fp_index->component.at(name)) : *cells.at(name);
-  };
-  const auto cell_named
-      = [&](std::string_view name) { return fp_index ? fp_index->component.contains(name) : cells.contains(name); };
+  const auto cell_of
+      = [&](std::string_view name) -> const physical::Component& { return fp_index ? fp.components.at(fp_index->component.at(name)) : *cells.at(name); };
+  const auto cell_named = [&](std::string_view name) { return fp_index ? fp_index->component.contains(name) : cells.contains(name); };
   double cx = 0, cy = 0;
   for (const auto& pin : net.connections) {
     const auto it = hold.find(Pin_label(pin.instance, pin.pin));
@@ -216,9 +204,9 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
       if (m.pins.at(pin.pin).direction != "INPUT") {
         continue;
       }
-      const auto off  = placement_pin_offset(m, pin.pin, c.place.orientation, fp.dbu);
-      cx             += c.place.x + off.first;
-      cy             += c.place.y + off.second;
+      const auto off = placement_pin_offset(m, pin.pin, c.place.orientation, fp.dbu);
+      cx += c.place.x + off.first;
+      cy += c.place.y + off.second;
     }
     edit.sinks.push_back(pin);
   }
@@ -230,7 +218,7 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
   std::vector<Row_gaps> local;
   if (!rows) {
     local = unoccupied_rows(tech, fp, padding_sites);
-    rows  = &local;
+    rows = &local;
   }
   auto site = closest_free_site(fp, *rows, master, cx, cy, padding_sites);
   if (!site) {
@@ -239,7 +227,7 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
   edit.cell.place = *site;
   struct Box {
     double xl = std::numeric_limits<double>::infinity(), yl = xl, xh = -xl, yh = -xl;
-    void   add(double x, double y) {
+    void add(double x, double y) {
       xl = std::min(xl, x);
       yl = std::min(yl, y);
       xh = std::max(xh, x);
@@ -247,16 +235,14 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
     }
     double hpwl() const { return xh - xl + yh - yl; }
   };
-  const auto hpwl_offset
-      = [&](const physical::Macro& m, const Name& pin, physical::Orientation orient) -> std::pair<double, double> {
+  const auto hpwl_offset = [&](const physical::Macro& m, const Name& pin, physical::Orientation orient) -> std::pair<double, double> {
     if (!m.pins.at(pin).shapes.empty()) {
       return placement_pin_offset(m, pin, orient, fp.dbu);
     }
     // Abstract LEF pins can omit shapes. In that case HPWL uses the cell centre.
     Ann_place origin(0, 0, 0, 0);
     origin.orientation = orient;
-    const auto rect
-        = physical::placed_rect(m, origin, fp.dbu, {-m.origin_x, -m.origin_y, m.width - m.origin_x, m.height - m.origin_y});
+    const auto rect = physical::placed_rect(m, origin, fp.dbu, {-m.origin_x, -m.origin_y, m.width - m.origin_x, m.height - m.origin_y});
     return {(rect.xl + rect.xh) * .5, (rect.yl + rect.yh) * .5};
   };
   Box before, source, output;
@@ -270,10 +256,10 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
       x = port->x;
       y = port->y;
     } else {
-      const auto& c       = cell_of(pin.instance.view());
+      const auto& c = cell_of(pin.instance.view());
       const auto [dx, dy] = hpwl_offset(tech.macros.at(c.macro), pin.pin, c.place.orientation);
-      x                   = c.place.x + dx;
-      y                   = c.place.y + dy;
+      x = c.place.x + dx;
+      y = c.place.y + dy;
     }
     before.add(x, y);
     (std::ranges::find(edit.sinks, pin) == edit.sinks.end() ? source : output).add(x, y);
@@ -285,16 +271,16 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
   add_delay_pin(source, buffer.input);
   add_delay_pin(output, buffer.output);
   edit.hpwl_delta_um = (source.hpwl() + output.hpwl() - before.hpwl()) / fp.dbu;
-  const auto base    = std::format("__pcrs_hold_{:016x}", hash_util::fnv1a64(net.name.view()));
+  const auto base = std::format("__pcrs_hold_{:016x}", hash_util::fnv1a64(net.name.view()));
   for (unsigned i = 0;; ++i) {
-    const auto name    = i ? base + "_" + std::to_string(i) : base;
-    auto       new_net = name + "_" + edit.output;
-    const auto named   = [&](const auto& item) { return item.name == new_net; };
+    const auto name = i ? base + "_" + std::to_string(i) : base;
+    auto new_net = name + "_" + edit.output;
+    const auto named = [&](const auto& item) { return item.name == new_net; };
     if (fp_index ? !cell_named(name) && !fp_index->taken.contains(new_net)
                  : !cell_named(name) && std::ranges::none_of(fp.nets, named) && std::ranges::none_of(fp.special_nets, named)
                        && std::ranges::none_of(fp.terminals, named)) {
       edit.cell.name = name;
-      edit.new_net   = std::move(new_net);
+      edit.new_net = std::move(new_net);
       return edit;
     }
   }
@@ -318,16 +304,15 @@ double hold_driver_delay_ps(const pcrs::Clock_driver& driver, double load_ff) {
   return delay;
 }
 
-std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, const physical::Technology& tech,
-                                               const Hold_repair_options& options, const Endpoint_hold& hold,
-                                               const Endpoint_hold& setup, double remaining_area,
-                                               const std::set<Pin_label>& blocked, const Endpoint_hold* pin_setup) {
+std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, const physical::Technology& tech, const Hold_repair_options& options,
+                                               const Endpoint_hold& hold, const Endpoint_hold& setup, double remaining_area, const std::set<Pin_label>& blocked,
+                                               const Endpoint_hold* pin_setup) {
   constexpr unsigned max_depth = 3, max_cone = 64, max_chain = 4, max_net_sinks = 16;
   struct Want {
     double need, budget, hold;
   };
   std::map<Pin_label, Want> want;
-  const double              floor = hold_setup_floor(setup, options.target_ps);
+  const double floor = hold_setup_floor(setup, options.target_ps);
   for (const auto& [pin, h] : hold) {
     if (h >= options.target_ps || blocked.contains(pin)) {
       continue;
@@ -436,7 +421,7 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
   };
   // Every endpoint behind `net` within max_depth cell levels, or nothing when the cone reaches anything else.
   const auto cone = [&](size_t net) {
-    std::vector<Pin_label>                   found;
+    std::vector<Pin_label> found;
     std::vector<std::pair<size_t, unsigned>> stack{
         {net, 0}
     };
@@ -493,11 +478,11 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
   // Cells in series, source side first: each stage drives the next one's input, the last drives `load_ff`.
   const auto chain_for = [&](double need, double budget, double load_ff, size_t fanout) {
     std::vector<const pcrs::Clock_driver*> chain;
-    double                                 total = 0;
+    double total = 0;
     while (chain.size() < max_chain && total < need) {
-      const double              left       = need - total;
-      const pcrs::Clock_driver* best       = nullptr;
-      double                    best_delay = 0;
+      const double left = need - total;
+      const pcrs::Clock_driver* best = nullptr;
+      double best_delay = 0;
       for (const auto* d : drivers) {
         // The stage being chosen ends up driving the sinks (insert_hold_chain puts later cells next to them).
         if ((d->max_load_ff > 0 && load_ff > d->max_load_ff) || (d->max_fanout && fanout > d->max_fanout)) {
@@ -509,11 +494,10 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
         }
         // The most delay per area within what is left (small cells: little area and input load on the source net);
         // else the fastest one when it overshoots by less than half its delay.
-        const bool fits      = delay <= left;
+        const bool fits = delay <= left;
         const bool best_fits = best && best_delay <= left;
-        if (!best || (fits && (!best_fits || delay / area_of(d) > best_delay / area_of(best)))
-            || (!fits && !best_fits && delay < best_delay)) {
-          best       = d;
+        if (!best || (fits && (!best_fits || delay / area_of(d) > best_delay / area_of(best))) || (!fits && !best_fits && delay < best_delay)) {
+          best = d;
           best_delay = delay;
         }
       }
@@ -527,7 +511,7 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
   };
   struct Candidate {
     Hold_batch_target target;
-    size_t            covered;
+    size_t covered;
   };
   std::vector<Candidate> candidates;
   for (size_t i = 0; i < fp.nets.size(); ++i) {
@@ -537,24 +521,24 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
     }
     // (a) the failing endpoints on this net, moved behind one chain.
     Hold_batch_target direct{i, {}, {}, {}, 0, 0, 0};
-    double            need = std::numeric_limits<double>::infinity(), budget = need, cap = 0;
+    double need = std::numeric_limits<double>::infinity(), budget = need, cap = 0;
     for (const auto& c : net.connections) {
       const Pin_label label(c.instance, c.pin);
-      const auto      it = want.find(label);
+      const auto it = want.find(label);
       if (it == want.end() || it->second.budget <= 1 || direction(c) != "INPUT") {
         continue;
       }
       direct.sinks.push_back(c);
       direct.endpoints.push_back(label);
-      need               = std::min(need, std::min(it->second.need, it->second.budget));
-      budget             = std::min(budget, it->second.budget);
-      direct.worst_hold  = std::min(direct.worst_hold, it->second.hold);
-      cap               += input_cap(c);
+      need = std::min(need, std::min(it->second.need, it->second.budget));
+      budget = std::min(budget, it->second.budget);
+      direct.worst_hold = std::min(direct.worst_hold, it->second.hold);
+      cap += input_cap(c);
     }
     if (!direct.sinks.empty()) {
       auto [chain, delay] = chain_for(need, budget, cap, direct.sinks.size());
       if (!chain.empty()) {
-        direct.chain    = std::move(chain);
+        direct.chain = std::move(chain);
         direct.delay_ps = delay;
         candidates.push_back({std::move(direct), 0});
         candidates.back().covered = candidates.back().target.endpoints.size();
@@ -563,9 +547,9 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
     // (b) a net whose whole fanout ends at failing endpoints: one chain at its driver serves all of them.
     bool has_driver = false, all_endpoints = true;
     for (const auto& c : net.connections) {
-      const auto dir  = direction(c);
-      has_driver     |= dir == "OUTPUT";
-      all_endpoints  &= dir != "INPUT" || hold.contains(Pin_label(c.instance, c.pin));
+      const auto dir = direction(c);
+      has_driver |= dir == "OUTPUT";
+      all_endpoints &= dir != "INPUT" || hold.contains(Pin_label(c.instance, c.pin));
     }
     if (!has_driver || all_endpoints) {
       continue;  // (a) already covers a net of endpoints
@@ -576,20 +560,20 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
     }
     Hold_batch_target shared{i, {}, {}, {}, 0, 0, 0};
     need = budget = std::numeric_limits<double>::infinity();
-    cap           = 0;
+    cap = 0;
     for (const auto& label : behind) {
-      const auto& w     = want.at(label);
-      need              = std::min(need, w.need);
+      const auto& w = want.at(label);
+      need = std::min(need, w.need);
       shared.worst_hold = std::min(shared.worst_hold, w.hold);
     }
     bool timed = true;
     for (const auto& c : net.connections) {
       if (direction(c) == "INPUT") {
         shared.sinks.push_back(c);
-        cap              += input_cap(c);
-        const auto slack  = through(Pin_label(c.instance, c.pin));
-        timed            &= slack.has_value();
-        budget            = std::min(budget, slack.value_or(0.) - floor);
+        cap += input_cap(c);
+        const auto slack = through(Pin_label(c.instance, c.pin));
+        timed &= slack.has_value();
+        budget = std::min(budget, slack.value_or(0.) - floor);
       }
     }
     need = std::min(need, budget);
@@ -600,10 +584,10 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
     if (chain.empty()) {
       continue;
     }
-    shared.chain     = std::move(chain);
-    shared.delay_ps  = delay;
+    shared.chain = std::move(chain);
+    shared.delay_ps = delay;
     shared.endpoints = std::move(behind);
-    const auto n     = shared.endpoints.size();
+    const auto n = shared.endpoints.size();
     candidates.push_back({std::move(shared), n});
   }
   // Shared targets first (most endpoints per chain), then worst hold; each endpoint is served once per round.
@@ -611,8 +595,8 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
     return std::tuple{-double(a.covered) / a.target.chain.size(), a.target.worst_hold, a.target.net}
            < std::tuple{-double(b.covered) / b.target.chain.size(), b.target.worst_hold, b.target.net};
   });
-  std::set<Pin_label>            served;
-  std::set<size_t>               nets;
+  std::set<Pin_label> served;
+  std::set<size_t> nets;
   std::vector<Hold_batch_target> out;
   for (auto& c : candidates) {
     auto& t = c.target;
@@ -635,16 +619,15 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
   return out;
 }
 
-std::vector<Hold_delay> insert_hold_chain(physical::Floorplan& fp, const physical::Technology& tech,
-                                          const Hold_batch_target& target, std::vector<Row_gaps>& rows, unsigned padding_sites,
-                                          Hold_fp_index* index) {
+std::vector<Hold_delay> insert_hold_chain(physical::Floorplan& fp, const physical::Technology& tech, const Hold_batch_target& target,
+                                          std::vector<Row_gaps>& rows, unsigned padding_sites, Hold_fp_index* index) {
   // plan_hold_delay moves the pins it finds failing in this map: mark exactly the target's sinks.
   Endpoint_hold moved;
   for (const auto& c : target.sinks) {
     moved.emplace(Pin_label(c.instance, c.pin), -1.f);
   }
   std::vector<Hold_delay> edits;
-  size_t                  net = target.net;
+  size_t net = target.net;
   for (const auto* driver : target.chain) {
     auto edit = plan_hold_delay(fp, tech, *driver, moved, net, &rows, padding_sites, index);
     if (!edit) {
@@ -666,7 +649,7 @@ void insert_hold_delay(physical::Floorplan& fp, const Hold_delay& edit) {
   if (source.name != edit.source_net) {
     throw std::logic_error("hold repair source net changed");
   }
-  physical::Net         output{edit.new_net, {{edit.cell.name, edit.output}}, {}, source.use};
+  physical::Net output{edit.new_net, {{edit.cell.name, edit.output}}, {}, source.use};
   std::set<std::string> selected;
   for (const auto& sink : edit.sinks) {
     selected.insert(physical::connection_label(sink));
@@ -679,8 +662,7 @@ void insert_hold_delay(physical::Floorplan& fp, const Hold_delay& edit) {
       port->net = edit.new_net;
     }
   }
-  if (std::erase_if(source.connections, [&](const auto& pin) { return selected.contains(physical::connection_label(pin)); })
-      != selected.size()) {
+  if (std::erase_if(source.connections, [&](const auto& pin) { return selected.contains(physical::connection_label(pin)); }) != selected.size()) {
     throw std::logic_error("hold repair sink set changed");
   }
   source.connections.push_back({edit.cell.name, edit.input});

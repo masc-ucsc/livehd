@@ -8,17 +8,17 @@ class Ann_place {
 public:
   enum class Status : uint8_t { UNPLACED, PLACED, FIXED, LOCKED };
   enum class Orientation : uint8_t { N, W, S, E, FN, FW, FS, FE };
-  int64_t     x = 0, y = 0, width = 0, height = 0;
+  int64_t x = 0, y = 0, width = 0, height = 0;
   Orientation orientation = Orientation::N;
-  Status      status      = Status::UNPLACED;
-  constexpr Ann_place()   = default;
+  Status status = Status::UNPLACED;
+  constexpr Ann_place() = default;
   Ann_place(double px, double py, double w, double h) { replace(px, py, w, h); }
   void replace(double px, double py, double w, double h) {
-    x      = std::llround(px);
-    y      = std::llround(py);
-    width  = std::llround(w);
+    x = std::llround(px);
+    y = std::llround(py);
+    width = std::llround(w);
     height = std::llround(h);
   }
   friend bool operator==(const Ann_place&, const Ann_place&) = default;
-  bool        is_valid() const { return width > 0 && height > 0; }
+  bool is_valid() const { return width > 0 && height > 0; }
 };

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstddef>
@@ -23,14 +23,14 @@ public:
   //   known-false → upass::error, increments fail_count
   //   unknown     → emit, increments unknown_count
   upass::Emit_decision classify_statement() override;
-  bool                 overrides_classify_statement() const override { return true; }
+  bool overrides_classify_statement() const override { return true; }
 
   // Reset counts for the single walk; these counts are compared in end_run.
   void begin_iteration() override {
-    pass_count    = 0;
-    fail_count    = 0;
+    pass_count = 0;
+    fail_count = 0;
     unknown_count = 0;
-    cputs_count   = 0;
+    cputs_count = 0;
     unknown_operands.clear();
   }
 
@@ -51,7 +51,7 @@ public:
   static void finalize_aggregate();
 
   // Assignment
-  void        process_assign() override { check_unary(); }
+  void process_assign() override { check_unary(); }
   upass::Vote process_store(std::string_view dst_name, Bundle& dst, upass::Src_span src) override {
     (void)dst_name;
     (void)dst;
@@ -212,22 +212,22 @@ public:
   }
 
 private:
-  std::size_t              pass_count{0};
-  std::size_t              fail_count{0};
-  std::size_t              unknown_count{0};
-  std::size_t              cputs_count{0};
+  std::size_t pass_count{0};
+  std::size_t fail_count{0};
+  std::size_t unknown_count{0};
+  std::size_t cputs_count{0};
   std::vector<std::string> unknown_operands;
 
   // Aggregate state shared across every verifier instance in a single
   // pass.upass invocation. -1 sentinels in expected_* mean "not set,
   // don't check".
-  static std::size_t                     aggregate_pass_count;
-  static std::size_t                     aggregate_fail_count;
-  static std::size_t                     aggregate_unknown_count;
-  static std::size_t                     aggregate_cputs_count;
-  static std::vector<std::string>        aggregate_unknown_operands;
-  static int                             aggregate_expected_pass;
-  static int                             aggregate_expected_fail;
+  static std::size_t aggregate_pass_count;
+  static std::size_t aggregate_fail_count;
+  static std::size_t aggregate_unknown_count;
+  static std::size_t aggregate_cputs_count;
+  static std::vector<std::string> aggregate_unknown_operands;
+  static int aggregate_expected_pass;
+  static int aggregate_expected_fail;
 
   // True when the caller asked for cassert count-checking via verifier_pass /
   // verifier_fail. When false (the default elaborate flow) the verifier runs in
@@ -245,15 +245,13 @@ private:
   // abort still happens once in finalize_aggregate). `msg` is the optional
   // user-supplied message (cassert's 2nd argument); when empty the diag hints
   // at adding one. See upass_verifier.cpp.
-  void emit_false_cassert_diag(const Lnast_nid& cassert_nid, const std::string& operand_text, const std::string& value,
-                               const std::string& msg);
+  void emit_false_cassert_diag(const Lnast_nid& cassert_nid, const std::string& operand_text, const std::string& value, const std::string& msg);
 
   // Report a malformed cputs (operand not comptime-known, not a string, or wrong
   // argument count) as a located, non-fatal diagnostic instead of throwing via
   // upass::error — a cputs mistake is a Pyrope-source error, not an internal
   // invariant violation that should unwind the pipeline. See upass_verifier.cpp.
-  void emit_cputs_diag(const Lnast_nid& fcall_nid, const std::string& code, const std::string& message,
-                       const std::string& hint);
+  void emit_cputs_diag(const Lnast_nid& fcall_nid, const std::string& code, const std::string& message, const std::string& hint);
 
   void check_binary() {
     move_to_child();
@@ -312,14 +310,13 @@ private:
       upass::error("invalid\n");
       return;
     }
-    auto       actual  = get_raw_ntype();
+    auto actual = get_raw_ntype();
     const bool type_ok = ((actual == ty) || ...);
     if (type_ok) {
       return;  // OK
     }
     upass::error("failed\n");
   }
-
 };
 
 // Plugin registration lives in upass_verifier.cpp to avoid duplicate

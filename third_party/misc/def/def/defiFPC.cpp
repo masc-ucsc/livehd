@@ -48,12 +48,12 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiFPC::defiFPC(defrData* data) : defData(data) { Init(); }
 
 void defiFPC::Init() {
-  name_           = 0;
-  nameLength_     = 0;
+  name_ = 0;
+  nameLength_ = 0;
   namesAllocated_ = 0;
-  namesUsed_      = 0;
-  names_          = 0;
-  rowOrComp_      = 0;
+  namesUsed_ = 0;
+  names_ = 0;
+  rowOrComp_ = 0;
   clear();
 }
 
@@ -65,7 +65,7 @@ void defiFPC::Destroy() {
   if (name_) {
     free(name_);
   }
-  name_       = 0;
+  name_ = 0;
   nameLength_ = 0;
 
   free((char*)(names_));
@@ -77,11 +77,11 @@ void defiFPC::clear() {
   int i;
 
   direction_ = 0;
-  hasAlign_  = 0;
-  hasMin_    = 0;
-  hasMax_    = 0;
-  hasEqual_  = 0;
-  corner_    = 0;
+  hasAlign_ = 0;
+  hasMin_ = 0;
+  hasMax_ = 0;
+  hasEqual_ = 0;
+  corner_ = 0;
 
   for (i = 0; i < namesUsed_; i++) {
     if (names_[i]) {
@@ -101,7 +101,7 @@ void defiFPC::setName(const char* name, const char* direction) {
       free(name_);
     }
     nameLength_ = len;
-    name_       = (char*)malloc(len);
+    name_ = (char*)malloc(len);
   }
   strcpy(name_, defData->DEFCASE(name));
 
@@ -110,8 +110,7 @@ void defiFPC::setName(const char* name, const char* direction) {
   } else if (*direction == 'V') {
     direction_ = 'V';
   } else {
-    defiError(0,
-              6030,
+    defiError(0, 6030,
               "ERROR (DEFPARS-6030): Invalid direction specified with FPC name. The valid direction is either 'H' or 'V'. Specify "
               "a valid value and then try again.",
               defData);
@@ -178,12 +177,12 @@ void defiFPC::addItem(char item, const char* name) {
   int len = strlen(name) + 1;
 
   if (namesUsed_ >= namesAllocated_) {
-    char*  newR;
+    char* newR;
     char** newN;
-    int    i;
+    int i;
     namesAllocated_ = namesAllocated_ ? namesAllocated_ * 2 : 8;
-    newN            = (char**)malloc(sizeof(char*) * namesAllocated_);
-    newR            = (char*)malloc(sizeof(char) * namesAllocated_);
+    newN = (char**)malloc(sizeof(char*) * namesAllocated_);
+    newR = (char*)malloc(sizeof(char) * namesAllocated_);
     for (i = 0; i < namesUsed_; i++) {
       newN[i] = names_[i];
       newR[i] = rowOrComp_[i];
@@ -194,7 +193,7 @@ void defiFPC::addItem(char item, const char* name) {
     if (rowOrComp_) {
       free(rowOrComp_);
     }
-    names_     = newN;
+    names_ = newN;
     rowOrComp_ = newR;
   }
 

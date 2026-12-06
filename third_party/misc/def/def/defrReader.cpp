@@ -58,17 +58,17 @@ void def_init(const char* func) {
   }
 
   if (defContext.settings == NULL) {
-    defContext.settings       = new defrSettings();
+    defContext.settings = new defrSettings();
     defContext.init_call_func = func;
   }
 
   if (defContext.callbacks == NULL) {
-    defContext.callbacks      = new defrCallbacks();
+    defContext.callbacks = new defrCallbacks();
     defContext.init_call_func = func;
   }
 
   if (defContext.session == NULL) {
-    defContext.session        = new defrSession();
+    defContext.session = new defrSession();
     defContext.init_call_func = func;
   }
 }
@@ -91,106 +91,106 @@ int defrCountUnused(defrCallbackType_e e, void* v, defiUserData d) {
 
 const char* typeToString(defrCallbackType_e num) {
   switch ((int)num) {
-    case defrUnspecifiedCbkType: return "Unspecified";
-    case defrDesignStartCbkType: return "Design Start";
-    case defrTechNameCbkType: return "Tech Name";
-    case defrPropCbkType: return "Property";
-    case defrPropDefEndCbkType: return "Property Definitions Section End";
-    case defrPropDefStartCbkType: return "Property Definitions Section Start";
-    case defrFloorPlanNameCbkType: return "FloorPlanName";
-    case defrArrayNameCbkType: return "Array Name";
-    case defrUnitsCbkType: return "Units";
-    case defrDividerCbkType: return "Divider";
-    case defrBusBitCbkType: return "BusBit Character";
-    case defrSiteCbkType: return "Site";
+    case defrUnspecifiedCbkType            : return "Unspecified";
+    case defrDesignStartCbkType            : return "Design Start";
+    case defrTechNameCbkType               : return "Tech Name";
+    case defrPropCbkType                   : return "Property";
+    case defrPropDefEndCbkType             : return "Property Definitions Section End";
+    case defrPropDefStartCbkType           : return "Property Definitions Section Start";
+    case defrFloorPlanNameCbkType          : return "FloorPlanName";
+    case defrArrayNameCbkType              : return "Array Name";
+    case defrUnitsCbkType                  : return "Units";
+    case defrDividerCbkType                : return "Divider";
+    case defrBusBitCbkType                 : return "BusBit Character";
+    case defrSiteCbkType                   : return "Site";
     case defrComponentMaskShiftLayerCbkType: return "ComponentMaskShiftLayer";
-    case defrComponentStartCbkType: return "Components Section Start";
-    case defrComponentCbkType: return "Component";
-    case defrComponentEndCbkType: return "Components Section End";
-    case defrNetStartCbkType: return "Nets Section Start";
-    case defrNetCbkType: return "Net";
-    case defrNetNameCbkType: return "Net Name";
-    case defrNetNonDefaultRuleCbkType: return "Net Nondefaultrule";
-    case defrNetSubnetNameCbkType: return "Net Subnet Name";
-    case defrNetEndCbkType: return "Nets Section End";
-    case defrPathCbkType: return "Path";
-    case defrVersionCbkType: return "Version";
-    case defrVersionStrCbkType: return "Version";
-    case defrComponentExtCbkType: return "Component User Extention";
-    case defrPinExtCbkType: return "Pin User Extension";
-    case defrViaExtCbkType: return "Via User Extension";
-    case defrNetConnectionExtCbkType: return "NetConnection User Extention";
-    case defrNetExtCbkType: return "Net User Extension";
-    case defrGroupExtCbkType: return "Group User Extension";
-    case defrScanChainExtCbkType: return "ScanChain User Extension";
-    case defrIoTimingsExtCbkType: return "IoTimings User Extension";
-    case defrPartitionsExtCbkType: return "Partitions User Extension";
-    case defrHistoryCbkType: return "History";
-    case defrDieAreaCbkType: return "DieArea";
-    case defrCanplaceCbkType: return "Canplace";
-    case defrCannotOccupyCbkType: return "CannotOccupy";
-    case defrPinCapCbkType: return "PinCap";
-    case defrDefaultCapCbkType: return "DefaultCap";
-    case defrStartPinsCbkType: return "Start Pins Section";
-    case defrPinCbkType: return "Pin";
-    case defrPinEndCbkType: return "End Pins Section";
-    case defrRowCbkType: return "Row";
-    case defrTrackCbkType: return "Track";
-    case defrGcellGridCbkType: return "GcellGrid";
-    case defrViaStartCbkType: return "Start Vias Section";
-    case defrViaCbkType: return "Via";
-    case defrViaEndCbkType: return "End Vias Section";
-    case defrRegionStartCbkType: return "Region Section Start";
-    case defrRegionCbkType: return "Region";
-    case defrRegionEndCbkType: return "Region Section End";
-    case defrSNetStartCbkType: return "Special Net Section Start";
-    case defrSNetCbkType: return "Special Net";
-    case defrSNetEndCbkType: return "Special Net Section End";
-    case defrGroupsStartCbkType: return "Groups Section Start";
-    case defrGroupNameCbkType: return "Group Name";
-    case defrGroupMemberCbkType: return "Group Member";
-    case defrGroupCbkType: return "Group";
-    case defrGroupsEndCbkType: return "Groups Section End";
-    case defrAssertionsStartCbkType: return "Assertions Section Start";
-    case defrAssertionCbkType: return "Assertion";
-    case defrAssertionsEndCbkType: return "Assertions Section End";
-    case defrConstraintsStartCbkType: return "Constraints Section Start";
-    case defrConstraintCbkType: return "Constraint";
-    case defrConstraintsEndCbkType: return "Constraints Section End";
-    case defrScanchainsStartCbkType: return "Scanchains Section Start";
-    case defrScanchainCbkType: return "Scanchain";
-    case defrScanchainsEndCbkType: return "Scanchains Section End";
-    case defrIOTimingsStartCbkType: return "IOTimings Section Start";
-    case defrIOTimingCbkType: return "IOTiming";
-    case defrIOTimingsEndCbkType: return "IOTimings Section End";
-    case defrFPCStartCbkType: return "Floor Plan Constraints Section Start";
-    case defrFPCCbkType: return "Floor Plan Constraint";
-    case defrFPCEndCbkType: return "Floor Plan Constraints Section End";
-    case defrTimingDisablesStartCbkType: return "TimingDisables Section Start";
-    case defrTimingDisableCbkType: return "TimingDisable";
-    case defrTimingDisablesEndCbkType: return "TimingDisables Section End";
-    case defrPartitionsStartCbkType: return "Partitions Section Start";
-    case defrPartitionCbkType: return "Partition";
-    case defrPartitionsEndCbkType: return "Partitions Section End";
-    case defrPinPropStartCbkType: return "PinProp Section Start";
-    case defrPinPropCbkType: return "PinProp";
-    case defrPinPropEndCbkType: return "PinProp Section End";
-    case defrCaseSensitiveCbkType: return "CaseSensitive";
-    case defrBlockageStartCbkType: return "Blockage Section Start";
-    case defrBlockageCbkType: return "Blockage";
-    case defrBlockageEndCbkType: return "Blockage Section End";
-    case defrSlotStartCbkType: return "Slots Section Start";
-    case defrSlotCbkType: return "Slots";
-    case defrSlotEndCbkType: return "Slots Section End";
-    case defrFillStartCbkType: return "Fills Section Start";
-    case defrFillCbkType: return "Fills";
-    case defrFillEndCbkType: return "Fills Section End";
-    case defrNonDefaultStartCbkType: return "NonDefaultRule Section Start";
-    case defrNonDefaultCbkType: return "NonDefault";
-    case defrNonDefaultEndCbkType: return "NonDefaultRule Section End";
-    case defrStylesStartCbkType: return "Styles Section Start";
-    case defrStylesCbkType: return "Styles";
-    case defrStylesEndCbkType: return "Styles Section End";
+    case defrComponentStartCbkType         : return "Components Section Start";
+    case defrComponentCbkType              : return "Component";
+    case defrComponentEndCbkType           : return "Components Section End";
+    case defrNetStartCbkType               : return "Nets Section Start";
+    case defrNetCbkType                    : return "Net";
+    case defrNetNameCbkType                : return "Net Name";
+    case defrNetNonDefaultRuleCbkType      : return "Net Nondefaultrule";
+    case defrNetSubnetNameCbkType          : return "Net Subnet Name";
+    case defrNetEndCbkType                 : return "Nets Section End";
+    case defrPathCbkType                   : return "Path";
+    case defrVersionCbkType                : return "Version";
+    case defrVersionStrCbkType             : return "Version";
+    case defrComponentExtCbkType           : return "Component User Extention";
+    case defrPinExtCbkType                 : return "Pin User Extension";
+    case defrViaExtCbkType                 : return "Via User Extension";
+    case defrNetConnectionExtCbkType       : return "NetConnection User Extention";
+    case defrNetExtCbkType                 : return "Net User Extension";
+    case defrGroupExtCbkType               : return "Group User Extension";
+    case defrScanChainExtCbkType           : return "ScanChain User Extension";
+    case defrIoTimingsExtCbkType           : return "IoTimings User Extension";
+    case defrPartitionsExtCbkType          : return "Partitions User Extension";
+    case defrHistoryCbkType                : return "History";
+    case defrDieAreaCbkType                : return "DieArea";
+    case defrCanplaceCbkType               : return "Canplace";
+    case defrCannotOccupyCbkType           : return "CannotOccupy";
+    case defrPinCapCbkType                 : return "PinCap";
+    case defrDefaultCapCbkType             : return "DefaultCap";
+    case defrStartPinsCbkType              : return "Start Pins Section";
+    case defrPinCbkType                    : return "Pin";
+    case defrPinEndCbkType                 : return "End Pins Section";
+    case defrRowCbkType                    : return "Row";
+    case defrTrackCbkType                  : return "Track";
+    case defrGcellGridCbkType              : return "GcellGrid";
+    case defrViaStartCbkType               : return "Start Vias Section";
+    case defrViaCbkType                    : return "Via";
+    case defrViaEndCbkType                 : return "End Vias Section";
+    case defrRegionStartCbkType            : return "Region Section Start";
+    case defrRegionCbkType                 : return "Region";
+    case defrRegionEndCbkType              : return "Region Section End";
+    case defrSNetStartCbkType              : return "Special Net Section Start";
+    case defrSNetCbkType                   : return "Special Net";
+    case defrSNetEndCbkType                : return "Special Net Section End";
+    case defrGroupsStartCbkType            : return "Groups Section Start";
+    case defrGroupNameCbkType              : return "Group Name";
+    case defrGroupMemberCbkType            : return "Group Member";
+    case defrGroupCbkType                  : return "Group";
+    case defrGroupsEndCbkType              : return "Groups Section End";
+    case defrAssertionsStartCbkType        : return "Assertions Section Start";
+    case defrAssertionCbkType              : return "Assertion";
+    case defrAssertionsEndCbkType          : return "Assertions Section End";
+    case defrConstraintsStartCbkType       : return "Constraints Section Start";
+    case defrConstraintCbkType             : return "Constraint";
+    case defrConstraintsEndCbkType         : return "Constraints Section End";
+    case defrScanchainsStartCbkType        : return "Scanchains Section Start";
+    case defrScanchainCbkType              : return "Scanchain";
+    case defrScanchainsEndCbkType          : return "Scanchains Section End";
+    case defrIOTimingsStartCbkType         : return "IOTimings Section Start";
+    case defrIOTimingCbkType               : return "IOTiming";
+    case defrIOTimingsEndCbkType           : return "IOTimings Section End";
+    case defrFPCStartCbkType               : return "Floor Plan Constraints Section Start";
+    case defrFPCCbkType                    : return "Floor Plan Constraint";
+    case defrFPCEndCbkType                 : return "Floor Plan Constraints Section End";
+    case defrTimingDisablesStartCbkType    : return "TimingDisables Section Start";
+    case defrTimingDisableCbkType          : return "TimingDisable";
+    case defrTimingDisablesEndCbkType      : return "TimingDisables Section End";
+    case defrPartitionsStartCbkType        : return "Partitions Section Start";
+    case defrPartitionCbkType              : return "Partition";
+    case defrPartitionsEndCbkType          : return "Partitions Section End";
+    case defrPinPropStartCbkType           : return "PinProp Section Start";
+    case defrPinPropCbkType                : return "PinProp";
+    case defrPinPropEndCbkType             : return "PinProp Section End";
+    case defrCaseSensitiveCbkType          : return "CaseSensitive";
+    case defrBlockageStartCbkType          : return "Blockage Section Start";
+    case defrBlockageCbkType               : return "Blockage";
+    case defrBlockageEndCbkType            : return "Blockage Section End";
+    case defrSlotStartCbkType              : return "Slots Section Start";
+    case defrSlotCbkType                   : return "Slots";
+    case defrSlotEndCbkType                : return "Slots Section End";
+    case defrFillStartCbkType              : return "Fills Section Start";
+    case defrFillCbkType                   : return "Fills";
+    case defrFillEndCbkType                : return "Fills Section End";
+    case defrNonDefaultStartCbkType        : return "NonDefaultRule Section Start";
+    case defrNonDefaultCbkType             : return "NonDefault";
+    case defrNonDefaultEndCbkType          : return "NonDefaultRule Section End";
+    case defrStylesStartCbkType            : return "Styles Section Start";
+    case defrStylesCbkType                 : return "Styles";
+    case defrStylesEndCbkType              : return "Styles Section End";
     case defrExtensionCbkType:
       return "Extension";
 
@@ -198,7 +198,7 @@ const char* typeToString(defrCallbackType_e num) {
       // type enums that you created here for debug printing.
 
     case defrDesignEndCbkType: return "DesignEnd";
-    default: break;
+    default                  : break;
   }
   return "BOGUS";
 }
@@ -228,8 +228,7 @@ int defrInit() { return defrInitSession(0); }
 int defrInitSession(int startSession) {
   if (startSession) {
     if (defContext.init_call_func != NULL) {
-      fprintf(stderr,
-              "ERROR: Attempt to call configuration function '%s' in DEF parser before defrInit() call in session-based mode.\n",
+      fprintf(stderr, "ERROR: Attempt to call configuration function '%s' in DEF parser before defrInit() call in session-based mode.\n",
               defContext.init_call_func);
       return 1;
     }
@@ -258,7 +257,7 @@ int defrInitSession(int startSession) {
     }
   }
 
-  defContext.ownConfig      = 0;
+  defContext.ownConfig = 0;
   defContext.init_call_func = 0;
 
   return 0;
@@ -281,7 +280,7 @@ int defrClear() {
   defContext.data = NULL;
 
   defContext.init_call_func = NULL;
-  defContext.ownConfig      = 0;
+  defContext.ownConfig = 0;
 
   return 0;
 }
@@ -885,18 +884,16 @@ int defrRead(FILE* f, const char* fName, defiUserData uData, int case_sensitive)
     defData->names_case_sensitive = true;
   }
 
-  defData->session->FileName              = (char*)fName;
-  defData->File                           = f;
-  defData->session->UserData              = uData;
+  defData->session->FileName = (char*)fName;
+  defData->File = f;
+  defData->session->UserData = uData;
   defData->session->reader_case_sensitive = case_sensitive;
 
   // Create a path pointer that is all ready to go just in case
   // we need it later.
 
-  defData->NeedPathData = (((defData->callbacks->NetCbk || defData->callbacks->SNetCbk) && defData->settings->AddPathToNet)
-                           || defData->callbacks->PathCbk)
-                              ? 1
-                              : 0;
+  defData->NeedPathData
+      = (((defData->callbacks->NetCbk || defData->callbacks->SNetCbk) && defData->settings->AddPathToNet) || defData->callbacks->PathCbk) ? 1 : 0;
   if (defData->NeedPathData) {
     defData->PathObj.Init();
   }
@@ -1557,11 +1554,11 @@ void defrSetViaWarnings(int warn) {
 
 void defrDisableParserMsgs(int nMsg, int* msgs) {
   DEF_INIT;
-  int  i, j;
+  int i, j;
   int* tmp;
 
   if (defContext.settings->nDDMsgs == 0) {
-    defContext.settings->nDDMsgs      = nMsg;
+    defContext.settings->nDDMsgs = nMsg;
     defContext.settings->disableDMsgs = (int*)malloc(sizeof(int) * nMsg);
     for (i = 0; i < nMsg; i++) {
       defContext.settings->disableDMsgs[i] = msgs[i];
@@ -1725,7 +1722,7 @@ void defrSetCaseSensitivity(int caseSense) {
   DEF_INIT;
 
   defContext.settings->reader_case_sensitive_set = 1;
-  defContext.session->reader_case_sensitive      = caseSense;
+  defContext.session->reader_case_sensitive = caseSense;
   if (defContext.data) {
     defContext.data->names_case_sensitive = caseSense;
   }
@@ -1740,11 +1737,11 @@ void defrAddAlias(const char* key, const char* value, int marked) {
 
   char* k1;
   char* v1;
-  int   len = strlen(key) + 1;
-  k1        = (char*)malloc(len);
+  int len = strlen(key) + 1;
+  k1 = (char*)malloc(len);
   strcpy(k1, key);
   len = strlen(value) + 1 + 1;  // 1 for the marked
-  v1  = (char*)malloc(len);
+  v1 = (char*)malloc(len);
   // strcpy(v1, value);
   if (marked != 0) {
     marked = 1;  // make sure only 1 digit

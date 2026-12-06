@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Tests the `cgen` coloring: nodes are colored by WHICH primary output(s) they
 // feed, so the color count tracks outputs (a few), not internal fan-out. This is
@@ -45,7 +45,7 @@ int distinct_colors(hhds::Graph* g) {
 // Two independent outputs (x=a+b, y=c+d) get two distinct colors, one per cone.
 TEST(ColorCgen, IndependentOutputsTwoColors) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_cgen_test");
-  auto  gio = lib.create_io("cgen_two_out");
+  auto gio = lib.create_io("cgen_two_out");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_input("c", 8);
@@ -75,7 +75,7 @@ TEST(ColorCgen, IndependentOutputsTwoColors) {
 // t = a+b (fan-out 2) -> p = t+a, q = t+b -> o = p+q.
 TEST(ColorCgen, FanoutDoesNotFragmentSingleOutput) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_cgen_test");
-  auto  gio = lib.create_io("cgen_fanout");
+  auto gio = lib.create_io("cgen_fanout");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_output("o", 12);
@@ -107,7 +107,7 @@ TEST(ColorCgen, FanoutDoesNotFragmentSingleOutput) {
 // (computed once); x-only and y-only logic get theirs -> 3 colors.
 TEST(ColorCgen, SharedSubconeGetsOwnColor) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_cgen_test");
-  auto  gio = lib.create_io("cgen_shared");
+  auto gio = lib.create_io("cgen_shared");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_input("c", 8);

@@ -17,7 +17,7 @@ Node_pin resolve_resize_chain(const Node_pin& start) {
     if (cur.is_invalid() || pin_is_input(cur) || pin_is_const(cur)) {
       return cur;
     }
-    auto n  = pin_node(cur);
+    auto n = pin_node(cur);
     auto op = node_op(n);
     auto es = inp_edges_ordered(n);
     if (op == Ntype_op::Or && es.size() == 1) {
@@ -49,12 +49,11 @@ Node_pin resolve_resize_chain(const Node_pin& start) {
       return cur;
     }
     if (op == Ntype_op::Get_mask) {
-      const auto range  = livehd::graph_util::bit_range(n);
+      const auto range = livehd::graph_util::bit_range(n);
       const auto source = livehd::graph_util::get_driver_of_sink_name(n, "a");
       // A zero-based window covering the source is the new representation
       // of the old all-ones-mask resize. A narrower window is not transparent.
-      if (range && !source.is_invalid() && range->first == 0 && raw_pin_width(source) > 0
-          && static_cast<uint32_t>(range->second) >= raw_pin_width(source)) {
+      if (range && !source.is_invalid() && range->first == 0 && raw_pin_width(source) > 0 && static_cast<uint32_t>(range->second) >= raw_pin_width(source)) {
         cur = source;
         continue;
       }
@@ -71,21 +70,18 @@ uint32_t raw_pin_width(const Node_pin& pin) { return static_cast<uint32_t>(liveh
 uint32_t raw_node_width(const Node& node) { return raw_pin_width(node.create_driver_pin(0)); }
 
 bool node_output_is_signed(const Node& node) {
-  auto n    = node;
+  auto n = node;
   auto dpin = n.create_driver_pin(0);
   return !dpin.is_invalid() && !livehd::graph_util::is_unsign(dpin);
 }
 
 void check_width(const LeanCtx& ctx, const Node& node, uint32_t w, std::string_view what) {
   if (w == 0) {
-    fatal(ctx,
-          "node n_" + std::to_string(node_id(node)) + " (" + std::string(what)
-              + ") has zero width; Lean BitVec generation requires positive widths.");
+    fatal(ctx, "node n_" + std::to_string(node_id(node)) + " (" + std::string(what) + ") has zero width; Lean BitVec generation requires positive widths.");
   }
   if (w > ctx.max_width) {
-    fatal(ctx,
-          "node n_" + std::to_string(node_id(node)) + " (" + std::string(what) + ") has width " + std::to_string(w)
-              + " > max_width=" + std::to_string(ctx.max_width));
+    fatal(ctx, "node n_" + std::to_string(node_id(node)) + " (" + std::string(what) + ") has width " + std::to_string(w)
+                   + " > max_width=" + std::to_string(ctx.max_width));
   }
 }
 
@@ -103,18 +99,15 @@ uint32_t pin_width(const LeanCtx& ctx, const Node_pin& pin, const Node& owner) {
       // that silently disagreed with the RTL and passed both gates.
       const auto iw = intrinsic_const_width(v);
       if (static_cast<size_t>(iw) > ctx.max_width) {
-        fatal(ctx,
-              "node n_" + std::to_string(node_id(owner)) + ": unsized constant needs " + std::to_string(iw)
-                  + " bits > max_width=" + std::to_string(ctx.max_width));
+        fatal(ctx, "node n_" + std::to_string(node_id(owner)) + ": unsized constant needs " + std::to_string(iw)
+                       + " bits > max_width=" + std::to_string(ctx.max_width));
       }
       return iw;
     }
     if (static_cast<size_t>(w) > ctx.max_width) {
       // Do NOT fall back to 1: silently remodeling a too-wide constant as one bit
       // is the same failure in a different disguise.
-      fatal(ctx,
-            "node n_" + std::to_string(node_id(owner)) + ": constant pin width " + std::to_string(w)
-                + " > max_width=" + std::to_string(ctx.max_width));
+      fatal(ctx, "node n_" + std::to_string(node_id(owner)) + ": constant pin width " + std::to_string(w) + " > max_width=" + std::to_string(ctx.max_width));
     }
     // DECLARED width: honour it, but only if it can hold the value.  A value
     // above its declared unsigned width makes the attribute "a lie" and
@@ -224,16 +217,16 @@ std::string fwd_rows_text(const Memory_info& mi) {
 
 std::string memory_policy_summary(const Memory_info& mi) {
   std::ostringstream oss;
-  oss << "memory node n_" << mi.nid << " bits=" << mi.bits << " size=" << mi.size << " addr_width=" << mi.addr_width
-      << " type=" << mi.type << " fwd=" << fwd_rows_text(mi) << " undef=" << (mi.undef ? 1 : 0) << " posclk=" << mi.posclk
-      << " wensize=" << mi.wensize << " rdports=" << mi.read_ports.size() << " wrports=" << mi.write_ports.size();
+  oss << "memory node n_" << mi.nid << " bits=" << mi.bits << " size=" << mi.size << " addr_width=" << mi.addr_width << " type=" << mi.type
+      << " fwd=" << fwd_rows_text(mi) << " undef=" << (mi.undef ? 1 : 0) << " posclk=" << mi.posclk << " wensize=" << mi.wensize
+      << " rdports=" << mi.read_ports.size() << " wrports=" << mi.write_ports.size();
   return oss.str();
 }
 
 Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
   Memory_info mi;
   mi.node = node;
-  mi.nid  = node_id(node);
+  mi.nid = node_id(node);
 
   // The `fwd` constant, kept WHOLE across the walk and shaped into rows after
   // it.  `Dlop` is move-only and an Invalid one cannot be bit-tested, so the
@@ -247,7 +240,7 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
   const auto stride = static_cast<size_t>(Ntype::Memory_port_stride);
   for (const auto& e : inp_edges_ordered(node)) {
     const auto raw_pid = static_cast<size_t>(e.sink.get_port_id());
-    const auto pname   = std::string(Ntype::get_sink_name(Ntype_op::Memory, raw_pid % stride));
+    const auto pname = std::string(Ntype::get_sink_name(Ntype_op::Memory, raw_pid % stride));
     const auto port_id = raw_pid / stride;
     if (mi.ports.size() <= port_id) {
       mi.ports.resize(port_id + 1);
@@ -286,7 +279,7 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
       // of any width survives to be read bit by bit below.
       if (pin_is_const(e.driver)) {
         fwd_const = pin_const_value(e.driver);
-        fwd_seen  = true;
+        fwd_seen = true;
       } else {
         mi.fwd_known = false;
       }
@@ -298,15 +291,15 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
       mi.undef = true;
       if (pin_is_const(e.driver)) {
         undef_const = pin_const_value(e.driver);
-        undef_seen  = true;
-        mi.undef    = !undef_const.is_known_false();
+        undef_seen = true;
+        mi.undef = !undef_const.is_known_false();
       }
     } else if (pname == "posclk") {
       mi.posclk = const_pin_int_or(e.driver, 1);  // unused in async emission; tolerate non-const
     } else if (pname == "rdport") {
       // {0 = write, 1 = async read, 2 = sync read}. Widened from a boolean, so
       // the truthiness test still answers "is this a read port".
-      const auto rd            = const_pin_int(ctx, e.driver, node, pname);
+      const auto rd = const_pin_int(ctx, e.driver, node, pname);
       mi.ports[port_id].rdport = rd != 0;
       // Only a 2 states SYNC by itself. A 1 means "this is a read port" and
       // leaves the timing to the cell-global `type` -- the encoding every
@@ -334,9 +327,7 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
       // No silent drop: graph/cell.cpp gives the Memory cell pids 0..15 and the
       // arms above now cover all of them, so reaching here means the cell grew a
       // pin this pass has never seen.
-      fatal(ctx,
-            "Memory node n_" + std::to_string(mi.nid) + ": unknown Memory pin `" + pname + "` (raw pid " + std::to_string(raw_pid)
-                + ") is driven.");
+      fatal(ctx, "Memory node n_" + std::to_string(mi.nid) + ": unknown Memory pin `" + pname + "` (raw pid " + std::to_string(raw_pid) + ") is driven.");
     }
   }
 
@@ -350,10 +341,9 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
   // so no certificate is written. `--set sim.debug=true` lets a debug simulator
   // run unproven memories with a run-time check; it cannot make a certificate.
   if (!node.attr(livehd::attrs::mem_address_proven).has()) {
-    fatal(ctx,
-          "Memory node n_" + std::to_string(mi.nid) + " (size " + std::to_string(mi.size)
-              + "): pass.bitwidth did not prove every port address inside [0, size), so no certificate is written"
-              + " (was the design compiled with --set sim.debug=true?)");
+    fatal(ctx, "Memory node n_" + std::to_string(mi.nid) + " (size " + std::to_string(mi.size)
+                   + "): pass.bitwidth did not prove every port address inside [0, size), so no certificate is written"
+                   + " (was the design compiled with --set sim.debug=true?)");
   }
   check_width(ctx, node, mi.bits, "memory data");
   mi.addr_width = ceil_log2_u64(mi.size);
@@ -364,9 +354,8 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
     mi.wensize = 1;
   }
   if (mi.bits % mi.wensize != 0) {
-    fatal(ctx,
-          "Memory node n_" + std::to_string(mi.nid) + " has bits not divisible by wensize: bits=" + std::to_string(mi.bits)
-              + " wensize=" + std::to_string(mi.wensize));
+    fatal(ctx, "Memory node n_" + std::to_string(mi.nid) + " has bits not divisible by wensize: bits=" + std::to_string(mi.bits)
+                   + " wensize=" + std::to_string(mi.wensize));
   }
 
   // A WHOLE-ARRAY cell (`update`/`update_enable`/`reset` driven; refused by
@@ -375,7 +364,7 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
   // be refused here before the whole-array refusal can name the shape.
   const bool whole_array = !mi.update_pin.is_invalid() || !mi.update_enable_pin.is_invalid() || !mi.bulk_reset_pin.is_invalid();
   for (size_t idx = 0; idx < mi.ports.size(); ++idx) {
-    auto& p   = mi.ports[idx];
+    auto& p = mi.ports[idx];
     p.port_id = idx;
     // A resize gap (a port_id that never appeared on any sink) is not a real
     // port; skip it so a sparse port map is not mistaken for a malformed write.
@@ -490,21 +479,19 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
       try {
         words = hlop::read_memory_image(image->path, image->radix, static_cast<int>(mi.bits), static_cast<size_t>(mi.size));
       } catch (const std::exception& ex) {
-        fatal(ctx,
-              memory_policy_summary(mi) + ". `init` is a FILE PRELOAD that cannot be read (" + ex.what()
-                  + "; a relative path is opened from the directory `lhd` runs in).");
+        fatal(ctx, memory_policy_summary(mi) + ". `init` is a FILE PRELOAD that cannot be read (" + ex.what()
+                       + "; a relative path is opened from the directory `lhd` runs in).");
       }
       auto packed = Dlop::create_integer(0);
       for (const auto& w : words) {
         const auto entry = Dlop::from_pyrope("0ub" + w.binary);
         if (entry->has_unknowns()) {
-          fatal(ctx,
-                memory_policy_summary(mi) + ". the file preload `" + image->path + "` has X/Z digits at entry "
-                    + std::to_string(w.address) + "; the strict certificate rejects four-valued contents.");
+          fatal(ctx, memory_policy_summary(mi) + ". the file preload `" + image->path + "` has X/Z digits at entry " + std::to_string(w.address)
+                         + "; the strict certificate rejects four-valued contents.");
         }
-        const auto at   = Dlop::create_integer(static_cast<int64_t>(w.address) * static_cast<int64_t>(mi.bits));
+        const auto at = Dlop::create_integer(static_cast<int64_t>(w.address) * static_cast<int64_t>(mi.bits));
         const auto keep = Dlop::get_mask_value(static_cast<int>(mi.bits))->shl_op(*at)->not_op();
-        packed          = packed->and_op(*keep)->or_op(*entry->shl_op(*at));  // a later word for one address wins
+        packed = packed->and_op(*keep)->or_op(*entry->shl_op(*at));  // a later word for one address wins
       }
       return *packed;
     }();
@@ -541,7 +528,7 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
         repacked = repacked->or_op(*entry->shl_op(*Dlop::create_integer(static_cast<int64_t>(i) * static_cast<int64_t>(mi.bits))));
       }
       const auto total = Dlop::get_mask_value(static_cast<int>(mi.size * mi.bits));
-      const auto want  = iv.and_op(*total);
+      const auto want = iv.and_op(*total);
       if (!repacked->and_op(*total)->same_repr(*want)) {
         fatal(ctx, memory_policy_summary(mi)
                        + ". INTERNAL: ROM contents failed the repack self-check -- the unpacked entries do not "
@@ -653,9 +640,8 @@ Memory_info parse_memory_info(LeanCtx& ctx, const Node& node) {
       // port counts from overflowing it.  Refusing beats wrapping.
       const auto cells = static_cast<uint64_t>(n_rd) * static_cast<uint64_t>(n_wr);
       if (cells > static_cast<uint64_t>(std::numeric_limits<int>::max())) {
-        fatal(ctx,
-              memory_policy_summary(mi) + ". the `fwd` matrix needs " + std::to_string(cells)
-                  + " bits (reads x writes), which overflows the bit position `Dlop::bit_test` accepts.");
+        fatal(ctx, memory_policy_summary(mi) + ". the `fwd` matrix needs " + std::to_string(cells)
+                       + " bits (reads x writes), which overflows the bit position `Dlop::bit_test` accepts.");
       }
       for (size_t r = 0; r < n_rd; ++r) {
         for (size_t w = 0; w < n_wr; ++w) {

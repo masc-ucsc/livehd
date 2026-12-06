@@ -81,7 +81,7 @@ TEST(Flow_steps, ManifestsSkippedAndIndex) {
 }
 
 TEST(Flow_steps, EntryRoundTripAndValidation) {
-  const auto w   = fresh_dir("entry");
+  const auto w = fresh_dir("entry");
   const auto net = w / "synth/net/body.bin";
   write(net, "graph-v1");
   {
@@ -99,7 +99,7 @@ TEST(Flow_steps, EntryRoundTripAndValidation) {
   }
   Run_plan plan;
   plan.from = plan.until = "pass.timing";
-  plan.only              = true;
+  plan.only = true;
   // same options: loads, with the state verbatim
   {
     Workdir_steps s(w, Mode::light, plan, opts(), "salts");
@@ -126,7 +126,7 @@ TEST(Flow_steps, EntryRoundTripAndValidation) {
   }
   // a nonsemantic option may change
   {
-    auto o          = opts();
+    auto o = opts();
     o.back().second = "false";
     Workdir_steps s(w, Mode::light, plan, o, "salts");
     EXPECT_NO_THROW((void)s.load_entry("pass.timing"));
@@ -157,7 +157,7 @@ TEST(Flow_steps, EntryRoundTripAndValidation) {
 }
 
 TEST(Flow_steps, MissingEntryAndUnknownStep) {
-  const auto    w = fresh_dir("missing");
+  const auto w = fresh_dir("missing");
   Workdir_steps s(w, Mode::light, {}, opts(), "salts");
   try {
     (void)s.load_entry("pass.pcrs.clock.final");
@@ -240,7 +240,7 @@ TEST(Flow_steps, FailedStepsAndSummary) {
   {
     Run_plan plan;
     plan.from = plan.until = "pass.timing";
-    plan.only              = true;
+    plan.only = true;
     Workdir_steps s(w, Mode::light, plan, opts(), "salts");
     s.note_phase_failed("pass.abc");
     EXPECT_NE(s.summary_json({}).find(R"("step":"pass.abc","status":"done")"), std::string::npos);
@@ -255,7 +255,7 @@ TEST(Flow_steps, FailedStepsAndSummary) {
 
 // A failure the flow caught and recovered from: the phase's later normal end records the step done.
 TEST(Flow_steps, RecoveredFailureEndsDone) {
-  const auto    w = fresh_dir("recovered");
+  const auto w = fresh_dir("recovered");
   Workdir_steps s(w, Mode::light, {}, opts(), "salts");
   s.note_phase_failed("pass.route");
   EXPECT_NE(s.summary_json({}).find(R"("step":"pass.route","status":"failed")"), std::string::npos);

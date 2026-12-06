@@ -14,14 +14,14 @@
 #include "test_library.hpp"
 
 namespace fast = livehd::timing::fast;
-namespace gu   = livehd::graph_util;
-namespace lt   = livehd::liberty::timing;
-namespace ph   = livehd::physical;
+namespace gu = livehd::graph_util;
+namespace lt = livehd::liberty::timing;
+namespace ph = livehd::physical;
 
 namespace {
 // d -> ua(FF) -> inv -> ub(FF) -> q, both flops on clk.
 struct Design {
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> graph;
   Design() {
     auto ff = library.create_io("FF");
@@ -35,8 +35,8 @@ struct Design {
     top->add_input("clk", 1);
     top->add_input("d", 2);
     top->add_output("q", 3);
-    graph      = top->create_graph();
-    auto& g    = *graph;
+    graph = top->create_graph();
+    auto& g = *graph;
     const auto make = [&](const std::shared_ptr<hhds::GraphIO>& io, std::string_view name) {
       auto node = gu::create_typed_node(g, Ntype_op::Sub);
       node.set_subnode(io);
@@ -59,13 +59,23 @@ std::shared_ptr<const ph::Parasitics> rc(double cap_ff, double res_ohm, std::str
   const auto name = [&](std::string_view pin) { return std::format("{}{}", prefix, pin); };
   ph::Rc_net n1;
   n1.driver = name("ua:Q");
-  n1.nodes  = {{name("ua:Q"), 0}, {name("inv:A"), cap_ff}};
-  n1.edges  = {{0, 1, res_ohm}};
+  n1.nodes = {
+      { name("ua:Q"),      0},
+      {name("inv:A"), cap_ff}
+  };
+  n1.edges = {
+      {0, 1, res_ohm}
+  };
   ph::Rc_net n2;
   n2.driver = name("inv:Y");
-  n2.nodes  = {{name("inv:Y"), 0}, {name("ub:D"), 0}};
-  n2.edges  = {{0, 1, 0}};
-  p->nets   = {n1, n2};
+  n2.nodes = {
+      {name("inv:Y"), 0},
+      { name("ub:D"), 0}
+  };
+  n2.edges = {
+      {0, 1, 0}
+  };
+  p->nets = {n1, n2};
   return p;
 }
 
@@ -73,17 +83,17 @@ fast::Physical_ranker::Options options() {
   fast::Physical_ranker::Options o;
   o.liberty_texts.push_back(fast::test::library_text(1.0));
   const auto unit = lt::parse(o.liberty_texts[0]).time_unit_ps;
-  o.sdc_text      = std::format("create_clock -name clk -period {} [get_ports clk]\n", 1000.0 / unit);
+  o.sdc_text = std::format("create_clock -name clk -period {} [get_ports clk]\n", 1000.0 / unit);
   return o;
 }
 }  // namespace
 
 TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
-  Design                  design;
-  fast::Physical_ranker   ranker(options());
+  Design design;
+  fast::Physical_ranker ranker(options());
   const std::set<std::string> no_cuts;
-  const auto              bare = ranker.rank(design.graph, rc(0, 0), no_cuts);
-  const auto              wire = ranker.rank(design.graph, rc(5, 2000), no_cuts);  // 2 kΩ into 5 fF + the 2 fF pin
+  const auto bare = ranker.rank(design.graph, rc(0, 0), no_cuts);
+  const auto wire = ranker.rank(design.graph, rc(5, 2000), no_cuts);  // 2 kΩ into 5 fF + the 2 fF pin
   ASSERT_TRUE(bare.ranking() && wire.ranking());
   for (const auto& u : ranker.unsupported()) {
     ADD_FAILURE() << u;
@@ -111,11 +121,11 @@ TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
 
 TEST(PhysicalRank, SharedTargetsUseOccurrenceIdentityAndOwnTheirValues) {
   Design design;
-  auto   policy                  = options();
+  auto policy = options();
   policy.engine.critical_targets = fast::Critical_target_policy{10, 100};
   fast::Physical_ranker ranker(std::move(policy));
-  const auto            bare = ranker.evaluate(design.graph, rc(0, 0), {});
-  const auto            slow = ranker.evaluate(design.graph, rc(5, 250000), {});
+  const auto bare = ranker.evaluate(design.graph, rc(0, 0), {});
+  const auto slow = ranker.evaluate(design.graph, rc(5, 250000), {});
   ASSERT_TRUE(bare.critical_targets && slow.critical_targets);
   EXPECT_EQ(bare.critical_targets->population(), 1u);
   EXPECT_TRUE(bare.critical_targets->cells().empty());
@@ -140,13 +150,13 @@ TEST(PhysicalRank, SharedTargetsUseOccurrenceIdentityAndOwnTheirValues) {
 }
 
 TEST(PhysicalRank, HierarchicalWireLabelsAndChildEdits) {
-  Design     design;
+  Design design;
   const auto wrapper = design.library.create_io("wrapper");
   wrapper->add_input("clk", 1);
   wrapper->add_input("d", 2);
   wrapper->add_output("q", 3);
   const auto graph = wrapper->create_graph();
-  auto       stage = gu::create_typed_node(*graph, Ntype_op::Sub);
+  auto stage = gu::create_typed_node(*graph, Ntype_op::Sub);
   stage.set_subnode(design.graph->get_io());
   stage.set_name("stage");
   graph->get_input_pin("clk").connect_sink(stage.create_sink_pin("clk"));
@@ -176,7 +186,7 @@ TEST(PhysicalRank, HierarchicalWireLabelsAndChildEdits) {
 }
 
 TEST(PhysicalRank, SharedTargetsDistinguishSiblingOccurrences) {
-  Design     design;
+  Design design;
   const auto top = design.library.create_io("parent");
   top->add_input("clk", 1);
   top->add_input("d", 2);
@@ -191,19 +201,19 @@ TEST(PhysicalRank, SharedTargetsDistinguishSiblingOccurrences) {
     graph->get_input_pin("d").connect_sink(stage.create_sink_pin("d"));
     stage.create_driver_pin("q").connect_sink(graph->get_output_pin(std::string(name) + "_q"));
   }
-  auto       wires      = std::make_shared<ph::Parasitics>(*rc(5, 250000, "first."));
+  auto wires = std::make_shared<ph::Parasitics>(*rc(5, 250000, "first."));
   const auto fast_wires = rc(0, 0, "second.");
   wires->nets.insert(wires->nets.end(), fast_wires->nets.begin(), fast_wires->nets.end());
-  auto policy                    = options();
+  auto policy = options();
   policy.engine.critical_targets = fast::Critical_target_policy{10, 50};
   fast::Physical_ranker ranker(std::move(policy));
-  const auto            feedback = ranker.evaluate(graph, wires, {});
+  const auto feedback = ranker.evaluate(graph, wires, {});
   ASSERT_TRUE(feedback.critical_targets);
   const auto& targets = *feedback.critical_targets;
   EXPECT_EQ(targets.population(), 2u);
   ASSERT_EQ(targets.cells().size(), 1u);
   EXPECT_EQ(targets.instance_name(targets.cells().front()), "first.inv");
-  unsigned   seen = 0;
+  unsigned seen = 0;
   const auto view = graph->occurrences();
   for (const auto& node : view.nodes()) {
     if (node.get_name() != "inv") {
@@ -218,7 +228,7 @@ TEST(PhysicalRank, SharedTargetsDistinguishSiblingOccurrences) {
 }
 
 TEST(PhysicalRank, ExpiredTrialBindingCannotMatchAReusedGraphAddress) {
-  Design                design;
+  Design design;
   fast::Physical_ranker ranker(options());
   // Give two handles the same address and epoch with distinct lifetimes, as
   // when an allocator reuses a rejected trial's storage for the next graph.
@@ -233,14 +243,14 @@ TEST(PhysicalRank, ExpiredTrialBindingCannotMatchAReusedGraphAddress) {
 }
 
 TEST(PhysicalRank, StructuralChangeRebindsAndCutsRemoveTheStart) {
-  Design                design;
+  Design design;
   fast::Physical_ranker ranker(options());
-  const auto            before = ranker.rank(design.graph, rc(5, 2000), {});
-  const auto*           d0     = before.ranking()->find("ub:D");
+  const auto before = ranker.rank(design.graph, rc(5, 2000), {});
+  const auto* d0 = before.ranking()->find("ub:D");
   ASSERT_TRUE(d0 && std::isfinite(d0->slack));
   // Cutting the driver of the first net removes the path through it: ub:D has no arrival any more.
   const auto cut = ranker.rank(design.graph, rc(5, 2000), {"ua:Q"});
-  const auto* d1  = cut.ranking()->find("ub:D");
+  const auto* d1 = cut.ranking()->find("ub:D");
   ASSERT_TRUE(d1);
   EXPECT_FALSE(std::isfinite(d1->slack));
   EXPECT_EQ(ranker.statistics().binds, 1u);
@@ -265,9 +275,9 @@ TEST(PhysicalRank, StructuralChangeRebindsAndCutsRemoveTheStart) {
 }
 
 TEST(PhysicalRank, DetailedEvaluationFillsTheFeedback) {
-  Design                design;
+  Design design;
   fast::Physical_ranker ranker(options());
-  const auto            fb = ranker.evaluate(design.graph, rc(5, 2000), {});
+  const auto fb = ranker.evaluate(design.graph, rc(5, 2000), {});
   ASSERT_TRUE(fb.wns.has_value());
   ASSERT_TRUE(fb.hold_wns.has_value());
   EXPECT_GT(*fb.wns, 0);  // a 1 ns clock against a flop, an inverter and a flop
@@ -279,7 +289,7 @@ TEST(PhysicalRank, DetailedEvaluationFillsTheFeedback) {
   ASSERT_TRUE(d);
   ASSERT_TRUE(d->slack && d->required && d->arrival && d->slew);
   EXPECT_GE(*d->slack, *d->required - *d->arrival - 1e-3);  // the extremes are taken per field, over both transitions
-  EXPECT_NEAR(*d->slack, *fb.wns, 1e-3);  // the only endpoint on the worst path
+  EXPECT_NEAR(*d->slack, *fb.wns, 1e-3);                    // the only endpoint on the worst path
   EXPECT_TRUE(d->hold_slack.has_value());
   const auto* q = fb.find_label("ua:Q");
   ASSERT_TRUE(q && q->load_ff);
@@ -291,11 +301,11 @@ TEST(PhysicalRank, DetailedEvaluationFillsTheFeedback) {
 
 TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
   const std::set<std::string> no_cuts;
-  Design                      design;
-  fast::Physical_ranker       ranker(options());
-  const auto                  base = ranker.evaluate(design.graph, rc(5, 2000), no_cuts);
-  auto&                       w    = ranker.whatif();
-  const double                wns0 = w.wns();
+  Design design;
+  fast::Physical_ranker ranker(options());
+  const auto base = ranker.evaluate(design.graph, rc(5, 2000), no_cuts);
+  auto& w = ranker.whatif();
+  const double wns0 = w.wns();
   EXPECT_NEAR(wns0, *base.wns, 1e-3);
   EXPECT_NEAR(*w.pin("ub:D").slack, *base.find_label("ub:D")->slack, 1e-3);
   EXPECT_NEAR(*w.load("ua:Q"), 7.0, 1e-3);
@@ -315,7 +325,7 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
   EXPECT_NE(resized, wns0);
   {
     Design other;
-    auto   inv2 = other.library.create_io("INV2");
+    auto inv2 = other.library.create_io("INV2");
     inv2->add_input("A", 1);
     inv2->add_output("Y", 2);
     for (auto node : other.graph->body().nodes()) {
@@ -324,7 +334,7 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
       }
     }
     fast::Physical_ranker fresh(options());
-    const auto            fb = fresh.evaluate(other.graph, rc(5, 2000), no_cuts);
+    const auto fb = fresh.evaluate(other.graph, rc(5, 2000), no_cuts);
     EXPECT_NEAR(resized, *fb.wns, 1e-3);
     EXPECT_NEAR(*w.pin("ub:D").slack, *fb.find_label("ub:D")->slack, 1e-3);
   }
@@ -333,14 +343,24 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
 
   // A buffer in front of the inverter: it slows the path, and rolling back removes the cell and its name.
   w.add_cell("buf1", "BUF");
-  auto net1   = rc(5, 2000);
+  auto net1 = rc(5, 2000);
   auto edited = std::make_shared<ph::Parasitics>(*net1);
-  edited->nets[0].nodes = {{"ua:Q", 0}, {"buf1:A", 1}};
-  edited->nets[0].edges = {{0, 1, 500}};
+  edited->nets[0].nodes = {
+      {  "ua:Q", 0},
+      {"buf1:A", 1}
+  };
+  edited->nets[0].edges = {
+      {0, 1, 500}
+  };
   ph::Rc_net out;
   out.driver = "buf1:Y";
-  out.nodes  = {{"buf1:Y", 0}, {"inv:A", 2}};
-  out.edges  = {{0, 1, 500}};
+  out.nodes = {
+      {"buf1:Y", 0},
+      { "inv:A", 2}
+  };
+  out.edges = {
+      {0, 1, 500}
+  };
   w.set_net(edited->nets[0]);
   w.set_net(out);
   const double buffered = w.wns();
@@ -362,13 +382,12 @@ TEST(PhysicalRank, WhatifEditsAgreeWithAFullEvaluationOfTheEditedDesign) {
 // synth.io_load is the load of a primary output of the top. A bit a native memory samples is an endpoint inside the
 // design (the binder's internal port): it is checked like an output and sees no external load.
 TEST(PhysicalRank, AnEndpointInsideTheDesignSeesNoIoLoad) {
-  const auto         library    = lt::parse(fast::test::library_text(1.0));
+  const auto library = lt::parse(fast::test::library_text(1.0));
   const lt::Library* pointers[] = {&library};
-  const std::string  names[]    = {"typ"};
-  const auto         types      = fast::Cell_types::build(pointers, names);
-  fast::Netlist      netlist(types);
-  const auto         in = netlist.add_input_port("in"), out = netlist.add_output_port("out"),
-                     bit = netlist.add_output_port("mem:in_3[0]", true);
+  const std::string names[] = {"typ"};
+  const auto types = fast::Cell_types::build(pointers, names);
+  fast::Netlist netlist(types);
+  const auto in = netlist.add_input_port("in"), out = netlist.add_output_port("out"), bit = netlist.add_output_port("mem:in_3[0]", true);
   netlist.connect(netlist.pin(in, 0u), netlist.pin(out, 0u));
   netlist.connect(netlist.pin(in, 0u), netlist.pin(bit, 0u));
   netlist.finalize();
@@ -383,10 +402,10 @@ TEST(PhysicalRank, AnEndpointInsideTheDesignSeesNoIoLoad) {
     }
     fast::complete_constraints(constraints, netlist, !with_sdc, true, 1000, 12);
     std::map<std::string, float> load;
-    std::map<std::string, bool>  checked;
+    std::map<std::string, bool> checked;
     for (const auto& output : constraints.outputs) {
-      load[output.port]    += output.load_ff;
-      checked[output.port]  = checked[output.port] || output.check;
+      load[output.port] += output.load_ff;
+      checked[output.port] = checked[output.port] || output.check;
     }
     EXPECT_EQ(load["out"], 12) << with_sdc;
     EXPECT_EQ(load["mem:in_3[0]"], 0) << with_sdc;
@@ -470,14 +489,17 @@ TEST(PhysicalRank, CrossingNetJournalMatchesFullTimingWithReconvergenceAndAClock
   combined.connect_sink(other.create_sink_pin("D"));
 
   auto constraints = options();
-  constraints.sdc_text = "create_clock -name A -period 100 [get_ports clkA]\n"
-                         "create_clock -name B -period 80 [get_ports clkB]\n"
-                         "set_input_delay 0 -clock A [get_ports data]\n";
+  constraints.sdc_text
+      = "create_clock -name A -period 100 [get_ports clkA]\n"
+        "create_clock -name B -period 80 [get_ports clkB]\n"
+        "set_input_delay 0 -clock A [get_ports data]\n";
   auto baseline = std::make_shared<ph::Parasitics>();
-  baseline->nets = {{"launch:Q", {{"launch:Q", 0}, {"local:A", 1}, {"outside:A", 1}}, {{0, 1, 100}, {0, 2, 100}}},
-                    {"local:Y", {{"local:Y", 0}, {"join:A", 1}}, {{0, 1, 100}}},
-                    {"outside:Y", {{"outside:Y", 0}, {"join:B", 1}}, {{0, 1, 100}}},
-                    {"join:Y", {{"join:Y", 0}, {"capture:D", 1}, {"other:D", 1}}, {{0, 1, 100}, {0, 2, 100}}}};
+  baseline->nets = {
+      { "launch:Q", {{"launch:Q", 0}, {"local:A", 1}, {"outside:A", 1}}, {{0, 1, 100}, {0, 2, 100}}},
+      {  "local:Y",                     {{"local:Y", 0}, {"join:A", 1}},              {{0, 1, 100}}},
+      {"outside:Y",                   {{"outside:Y", 0}, {"join:B", 1}},              {{0, 1, 100}}},
+      {   "join:Y",   {{"join:Y", 0}, {"capture:D", 1}, {"other:D", 1}}, {{0, 1, 100}, {0, 2, 100}}}
+  };
   // Moving local changes an incident tree with an exterior branch, and the load seen at local:Y.
   auto moved = std::make_shared<ph::Parasitics>(*baseline);
   moved->nets[0].nodes[1].capacitance_ff = 16;
@@ -488,9 +510,8 @@ TEST(PhysicalRank, CrossingNetJournalMatchesFullTimingWithReconvergenceAndAClock
   using Endpoints = std::map<std::string, std::pair<double, std::string>>;
   auto endpoints = [](livehd::timing::Whatif& timer) {
     Endpoints measured;
-    EXPECT_TRUE(timer.visit_setup_paths([&](const auto& pin, double slack, const auto& clock, const auto&) {
-      EXPECT_TRUE(measured.emplace(pin, std::pair{slack, clock}).second);
-    }));
+    EXPECT_TRUE(timer.visit_setup_paths(
+        [&](const auto& pin, double slack, const auto& clock, const auto&) { EXPECT_TRUE(measured.emplace(pin, std::pair{slack, clock}).second); }));
     return measured;
   };
   for (bool except_crossing : {false, true}) {
@@ -534,26 +555,29 @@ TEST(PhysicalRank, CrossingNetJournalMatchesFullTimingWithReconvergenceAndAClock
 
 TEST(PhysicalRank, RankingFromNumericTreesEqualsRankingFromParasitics) {
   const std::set<std::string> no_cuts;
-  Design                      design;
-  fast::Physical_ranker       ranker(options());
-  const auto                  from_rc = ranker.rank(design.graph, rc(5, 2000), no_cuts);
+  Design design;
+  fast::Physical_ranker ranker(options());
+  const auto from_rc = ranker.rank(design.graph, rc(5, 2000), no_cuts);
 
-  auto topology           = std::make_shared<fast::Tree_topology>();
+  auto topology = std::make_shared<fast::Tree_topology>();
   topology->net_pin_start = {0, 2, 4};
-  topology->pin_label     = {livehd::Pin_label("ua:Q"), livehd::Pin_label("inv:A"), livehd::Pin_label("inv:Y"), livehd::Pin_label("ub:D")};
-  topology->driver_index  = {0, 0};
+  topology->pin_label = {livehd::Pin_label("ua:Q"), livehd::Pin_label("inv:A"), livehd::Pin_label("inv:Y"), livehd::Pin_label("ub:D")};
+  topology->driver_index = {0, 0};
   fast::Wire_trees trees;
-  trees.topology    = topology;
-  trees.node_start  = {0, 2, 4};
-  trees.edge_start  = {0, 1, 2};
+  trees.topology = topology;
+  trees.node_start = {0, 2, 4};
+  trees.edge_start = {0, 1, 2};
   trees.node_cap_ff = {0, 5, 0, 0};
-  trees.edges       = {{0, 1, 2000}, {0, 1, 0}};
-  auto skeleton     = std::make_shared<ph::Parasitics>();
+  trees.edges = {
+      {0, 1, 2000},
+      {0, 1,    0}
+  };
+  auto skeleton = std::make_shared<ph::Parasitics>();
   skeleton->nets.resize(2);
   skeleton->nets[0].driver = "ua:Q";
   skeleton->nets[1].driver = "inv:Y";
   fast::Physical_ranker numeric(options());
-  const auto            from_trees = numeric.rank_trees(design.graph, trees, skeleton, no_cuts);
+  const auto from_trees = numeric.rank_trees(design.graph, trees, skeleton, no_cuts);
   ASSERT_TRUE(from_trees.ranking());
   EXPECT_EQ(from_trees.ranking()->parasitics, skeleton);
   const auto& a = *from_rc.ranking();

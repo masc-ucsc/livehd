@@ -11,21 +11,21 @@
 namespace livehd::placement::timeclosure {
 struct Pin_weight_settings {
   Objective_settings objective;
-  double             graph_fraction = .5, blend_base = .4, rising_base = 5, rising_exponent = 2;
-  void               validate() const;
+  double graph_fraction = .5, blend_base = .4, rising_base = 5, rising_exponent = 2;
+  void validate() const;
 };
 struct Pin_weight {
   std::string driver;
-  double      graph = 0, path = 0, raw = 0, blend = 0, weight = 0;
+  double graph = 0, path = 0, raw = 0, blend = 0, weight = 0;
 };
 struct Pin_weights {
-  Objective_settings                objective;  // exact window/temperature used by this shared LR state
+  Objective_settings objective;  // exact window/temperature used by this shared LR state
   std::map<std::string, Pin_weight> pins;
-  size_t                            critical_endpoints = 0, removed = 0;
-  bool                              epoch_reset              = false;
+  size_t critical_endpoints = 0, removed = 0;
+  bool epoch_reset = false;
   // Positive related-output arc contributions on ranked endpoint paths.
   // A shared arc visited by two ranked paths counts twice.
-  size_t                            related_output_path_arcs = 0;
+  size_t related_output_path_arcs = 0;
 };
 // Shared LR/path state, independent of the placer. Graph mass is on the
 // physical driver-to-sink arc. Ranked endpoint paths add max(delay,0)/k^2
@@ -40,15 +40,15 @@ struct Pin_weights {
 // Missing/inconsistent worst predecessors and unsupported timing are errors.
 // Copy the bank with a retained placement to snapshot/rollback multiplier state.
 class Pin_weight_bank {
-  Pin_weight_settings               settings;
-  std::optional<Objective_epoch>    epoch;
+  Pin_weight_settings settings;
+  std::optional<Objective_epoch> epoch;
   std::map<std::string, Pin_weight> previous;
 
 public:
   explicit Pin_weight_bank(Pin_weight_settings settings = {});
   Pin_weights update(const late::Result& timing);
-  void        clear();
+  void clear();
   // Change only the dimensionless LR smoothing temperature; retain pin history.
-  void        set_temperature_fraction(double value);
+  void set_temperature_fraction(double value);
 };
 }  // namespace livehd::placement::timeclosure

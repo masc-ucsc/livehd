@@ -33,10 +33,10 @@ LeanOptions::LeanOptions(const Eprp_var& var) {
   auto s = var.get("strict");
   strict = (s == "false") ? false : true;
 
-  auto ec   = var.get("emit_cert");
+  auto ec = var.get("emit_cert");
   emit_cert = (ec == "false") ? false : true;
 
-  auto efb         = var.get("emit_fast_bridge");
+  auto efb = var.get("emit_fast_bridge");
   emit_fast_bridge = (efb == "true") ? true : false;
 
   // `mode=verified_compiler` (B1+B2 branch): emit ONLY `<Top>_designCert`, and
@@ -44,12 +44,12 @@ LeanOptions::LeanOptions(const Eprp_var& var) {
   // No `<Top>_comb`/`_next`/`_step`, no per-node proof scripts.
   verified_compiler = (var.get("mode") == "verified_compiler");
   if (verified_compiler) {
-    emit_cert        = true;   // the DesignCert IS the certificate
+    emit_cert = true;          // the DesignCert IS the certificate
     emit_fast_bridge = false;  // there is no fast model to bridge to
   }
 
-  top              = std::string(var.get("top"));
-  cert_wf          = parse_cert_wf_mode(var.get("cert_wf"));
+  top = std::string(var.get("top"));
+  cert_wf = parse_cert_wf_mode(var.get("cert_wf"));
   cert_wf_fallback = parse_cert_wf_fallback(var.get("cert_wf_fallback"));
 
   auto ccs = var.get("cert_chunk_size");

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // `lhd_simrt SIMDIR [driver args]` loads the native DUT kernels and testbench object into one JIT dylib.
 // It allocates each test's flat state, applies the power-on policy and runs the test function.
@@ -110,9 +110,9 @@ void put(uint64_t* st, const Field& f, uint64_t e, const uint64_t* in) {
     return;
   }
   const Native_array_layout layout(f.bits, f.entries);
-  const auto                offset = layout.bit_offset(e);
+  const auto offset = layout.bit_offset(e);
   if (layout.packed) {
-    const size_t      bytes = layout.words() * sizeof(uint64_t);
+    const size_t bytes = layout.words() * sizeof(uint64_t);
     unsigned __int128 whole = 0;
     std::memcpy(&whole, &st[f.word], bytes);
     unsigned __int128 value = in[0];
@@ -120,7 +120,7 @@ void put(uint64_t* st, const Field& f, uint64_t e, const uint64_t* in) {
       value |= static_cast<unsigned __int128>(in[1]) << 64;
     }
     const unsigned __int128 mask = ((static_cast<unsigned __int128>(1) << f.bits) - 1) << offset;
-    whole                        = (whole & ~mask) | ((value << offset) & mask);
+    whole = (whole & ~mask) | ((value << offset) & mask);
     std::memcpy(&st[f.word], &whole, bytes);
   } else {
     std::memcpy(reinterpret_cast<char*>(&st[f.word]) + offset / 8, in, layout.storage_bits / 8);
@@ -171,13 +171,13 @@ void power_on(uint64_t* st, const Dut& d, bool zero_uninitialized, bool unknown_
     const uint64_t named = fnv1a64(f.name, seed ^ 0x6c6e6173745f7369ULL);
     for (uint64_t e = 0; e < (f.kind == 3 ? f.entries : 1); ++e) {
       std::vector<uint64_t> words((f.bits + 63) / 64 + 1, 0);
-      uint64_t              s = named ^ (e * 0xD6E8FEB86659FD93ULL);
+      uint64_t s = named ^ (e * 0xD6E8FEB86659FD93ULL);
       for (size_t w = 0; w < (f.bits + 63) / 64; ++w) {
         s += 0x9E3779B97F4A7C15ULL;
         uint64_t r = s;
-        r          = (r ^ (r >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        r          = (r ^ (r >> 27)) * 0x94D049BB133111EBULL;
-        words[w]   = r ^ (r >> 31);
+        r = (r ^ (r >> 30)) * 0xBF58476D1CE4E5B9ULL;
+        r = (r ^ (r >> 27)) * 0x94D049BB133111EBULL;
+        words[w] = r ^ (r >> 31);
       }
       if (f.bits % 64 != 0) {
         words[(f.bits - 1) / 64] &= (uint64_t{1} << (f.bits % 64)) - 1;
@@ -189,30 +189,30 @@ void power_on(uint64_t* st, const Dut& d, bool zero_uninitialized, bool unknown_
 
 struct Site {
   std::string loc, cond, lhs, op, rhs, msg;
-  int         line = 0;
-  bool        cmp = false, lhs_lit = false, rhs_lit = false;
-  unsigned    lhs_bits = 0, rhs_bits = 0;
+  int line = 0;
+  bool cmp = false, lhs_lit = false, rhs_lit = false;
+  unsigned lhs_bits = 0, rhs_bits = 0;
 };
 
 struct Print_seg {
-  bool        hole = false;
+  bool hole = false;
   std::string text;
-  char        base  = 'd';
-  size_t      width = 0;
-  bool        sep   = false;
-  unsigned    bits  = 0;  // the hole value's width (signed two's complement)
+  char base = 'd';
+  size_t width = 0;
+  bool sep = false;
+  unsigned bits = 0;  // the hole value's width (signed two's complement)
 };
 
 // A literal with `?` bits: known bits + the mask of the unknown ones (little-endian words), drawn once per run.
 struct Unknown_site {
-  unsigned              bits = 0;
-  bool                  sign = false;
+  unsigned bits = 0;
+  bool sign = false;
   std::vector<uint64_t> known, mask;
-  uint64_t              key = 0;
+  uint64_t key = 0;
 };
 struct Print_site {
-  std::string            prefix;
-  bool                   newline = true;
+  std::string prefix;
+  bool newline = true;
   std::vector<Print_seg> segs;
 };
 
@@ -222,73 +222,73 @@ std::vector<Print_seg> read_segments(const rapidjson::Value& site) {
     Print_seg sg;
     sg.hole = g["hole"].GetBool();
     sg.text.assign(g["text"].GetString(), g["text"].GetStringLength());
-    sg.base  = g["base"].GetString()[0];
+    sg.base = g["base"].GetString()[0];
     sg.width = g["width"].GetUint64();
-    sg.sep   = g["sep"].GetBool();
-    sg.bits  = g["bits"].GetUint();
+    sg.sep = g["sep"].GetBool();
+    sg.bits = g["bits"].GetUint();
     segments.push_back(std::move(sg));
   }
   return segments;
 }
 
 struct Fail_info {
-  bool        has   = false;
-  int64_t     cycle = 0;
+  bool has = false;
+  int64_t cycle = 0;
   std::string cond, file, msg, loc;
-  int         line = 0;
+  int line = 0;
 };
 
 struct Ckpt_cfg {
-  bool        enabled = false;
+  bool enabled = false;
   std::string dir;  // <workdir>/ckpt
-  double      min_secs = 10.0, max_overhead = 0.10;
-  long        max = 10, every = 0;
+  double min_secs = 10.0, max_overhead = 0.10;
+  long max = 10, every = 0;
 };
 
 // ---- VCD output from replayed native state ----------
 struct Vcd_var {
-  size_t      field = 0;  // index in the DUT's fields
+  size_t field = 0;  // index in the DUT's fields
   std::string id;
 };
 struct Vcd_out {
-  std::ofstream            out;
-  std::vector<Vcd_var>     vars;
+  std::ofstream out;
+  std::vector<Vcd_var> vars;
   std::vector<std::string> last;
   std::vector<std::string> clock_ids;
-  bool                     started = false;
+  bool started = false;
 };
 
 std::string vcd_id(size_t n) {
   std::string id;
   do {
     id += static_cast<char>('!' + n % 90);
-    n  /= 90;
+    n /= 90;
   } while (n != 0);
   return id;
 }
 
-using Settle  = void (*)(uint64_t*);
+using Settle = void (*)(uint64_t*);
 using Test_fn = int64_t (*)(prp_tb::Rt*, uint64_t*, const int64_t*);
 
 struct Observed_field {
   const Field* field;
-  size_t       instance;
+  size_t instance;
 };
 
 struct Replay_capture {
-  const obs::Observer*               observer = nullptr;
-  const std::vector<Observed_field>* fields   = nullptr;
-  const std::vector<Settle>*         settle   = nullptr;
-  const std::vector<std::string>*    scopes   = nullptr;
-  std::ostream*                      samples  = nullptr;
-  obs::Observer*                     reducer  = nullptr;
-  std::vector<Vcd_out>               vcds;
-  std::vector<std::string>           row;
-  std::vector<uint64_t>              scratch;
-  std::vector<std::vector<size_t>>   outputs;
-  int64_t                            from = 0, to = -1;
-  int64_t                            vcd_from = 0, vcd_to = -1;
-  int64_t                            sample_cycle = -1;
+  const obs::Observer* observer = nullptr;
+  const std::vector<Observed_field>* fields = nullptr;
+  const std::vector<Settle>* settle = nullptr;
+  const std::vector<std::string>* scopes = nullptr;
+  std::ostream* samples = nullptr;
+  obs::Observer* reducer = nullptr;
+  std::vector<Vcd_out> vcds;
+  std::vector<std::string> row;
+  std::vector<uint64_t> scratch;
+  std::vector<std::vector<size_t>> outputs;
+  int64_t from = 0, to = -1;
+  int64_t vcd_from = 0, vcd_to = -1;
+  int64_t sample_cycle = -1;
 
   void flush_row() {
     if (sample_cycle < 0) {
@@ -308,12 +308,12 @@ struct Replay_capture {
 
 // The testbench ABI encodes a string as its one-based position in the checkpoint's string list.
 class String_pool {
-  std::vector<std::string>       values_;
+  std::vector<std::string> values_;
   std::map<std::string, int64_t> handles_;
 
 public:
   const std::vector<std::string>& values() const { return values_; }
-  int64_t                         intern(const std::string& text) {
+  int64_t intern(const std::string& text) {
     const auto [it, fresh] = handles_.try_emplace(text, static_cast<int64_t>(values_.size() + 1));
     if (fresh) {
       values_.push_back(text);
@@ -330,66 +330,65 @@ public:
 };
 
 struct Rt_ctx : prp_tb::Rt {
-  const std::vector<Site>*         sites    = nullptr;
-  const std::vector<Print_site>*   prints   = nullptr;
+  const std::vector<Site>* sites = nullptr;
+  const std::vector<Print_site>* prints = nullptr;
   const std::vector<Unknown_site>* unknowns = nullptr;
-  const std::vector<Print_site>*   strings  = nullptr;
-  String_pool                      pool;
-  uint64_t                         seed         = 1;
-  bool                             unknown_zero = false;
-  Fail_info*                       first        = nullptr;
-  std::string                      file;
+  const std::vector<Print_site>* strings = nullptr;
+  String_pool pool;
+  uint64_t seed = 1;
+  bool unknown_zero = false;
+  Fail_info* first = nullptr;
+  std::string file;
   // checkpoints
-  Ckpt_cfg                         ckpt;
-  std::string                      test_dir;  // <ckpt dir>/<test>
-  size_t                           state_words = 0;
-  size_t                           frame_slots = 0;
-  std::string                      design_id;
+  Ckpt_cfg ckpt;
+  std::string test_dir;  // <ckpt dir>/<test>
+  size_t state_words = 0;
+  size_t frame_slots = 0;
+  std::string design_id;
   std::string args_id;  // the supplied arguments and the resolved parameters: a checkpoint is only reusable under the same
   // std.testplusarg / std.valueplusarg
-  const std::map<std::string, std::string>*     plus     = nullptr;
-  const std::set<std::string>*                  flags    = nullptr;
-  std::set<std::string>*                        consumed = nullptr;
-  std::string                                   plusarg_err;
-  std::chrono::steady_clock::time_point         last_ckpt        = std::chrono::steady_clock::now();
-  double                                        interval         = 10.0;
-  pid_t                                         child            = -1;
-  bool                                          wrote_checkpoint = false;
+  const std::map<std::string, std::string>* plus = nullptr;
+  const std::set<std::string>* flags = nullptr;
+  std::set<std::string>* consumed = nullptr;
+  std::string plusarg_err;
+  std::chrono::steady_clock::time_point last_ckpt = std::chrono::steady_clock::now();
+  double interval = 10.0;
+  pid_t child = -1;
+  bool wrote_checkpoint = false;
   // trace replay
-  Replay_capture*                               capture          = nullptr;
-  bool                                          replaying        = false;
-  bool                                          legacy           = false;
+  Replay_capture* capture = nullptr;
+  bool replaying = false;
+  bool legacy = false;
   // sim.warn_undefined
-  bool                                          warn_undefined   = true;
-  std::vector<const Dut*>                       inst_duts;  // per instance of the running test
-  std::vector<size_t>                           inst_bases;
+  bool warn_undefined = true;
+  std::vector<const Dut*> inst_duts;  // per instance of the running test
+  std::vector<size_t> inst_bases;
   std::set<std::pair<std::string, std::string>> reported;
   // Per instance, per Dut::undefined site: 1 once the site's (what, where) is in `reported`, so a site that keeps
   // firing costs one byte test instead of building and looking up a string pair every flagged cycle. Only grows with
   // `reported`; restore_checkpoint replaces `reported` and clears it.
-  std::vector<std::vector<uint8_t>>             inst_seen;
-  size_t                                        undefined_errors = 0;  // fatal sites hit (3f-fluid C): each fails the test
+  std::vector<std::vector<uint8_t>> inst_seen;
+  size_t undefined_errors = 0;  // fatal sites hit (3f-fluid C): each fails the test
 };
 
 long poll_period(const Ckpt_cfg& c) { return c.every > 0 ? c.every : 256; }
 
 struct Checkpoint {
-  int64_t                  cycle      = -1;
-  int64_t                  stmt       = -1;
-  int64_t                  tick_index = -1;
-  int64_t                  period     = 0;
-  std::filesystem::path    path;
+  int64_t cycle = -1;
+  int64_t stmt = -1;
+  int64_t tick_index = -1;
+  int64_t period = 0;
+  std::filesystem::path path;
   std::vector<std::string> pool;
-  Fail_info                first;
+  Fail_info first;
   // Invalid-read (fatal undefined) state: a hit before the checkpoint must survive a resume.
-  size_t                                          undefined_errors = 0;
+  size_t undefined_errors = 0;
   std::vector<std::pair<std::string, std::string>> reported;
 };
 
-bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint64_t* state, int64_t cycle, int64_t stmt,
-                            int64_t tick_index) {
+bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint64_t* state, int64_t cycle, int64_t stmt, int64_t tick_index) {
   namespace fs = std::filesystem;
-  std::error_code   ec;
+  std::error_code ec;
   const std::string tmp = dir + ".tmp-" + std::to_string(::getpid());
   fs::create_directories(tmp, ec);
   const auto write_words = [&](const char* file, const void* data, size_t words) {
@@ -403,7 +402,7 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
     return false;
   }
   {
-    rapidjson::StringBuffer                    buf;
+    rapidjson::StringBuffer buf;
     rapidjson::Writer<rapidjson::StringBuffer> w(buf);
     w.StartObject();
     w.Key("cycle");
@@ -480,7 +479,7 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
 
 std::vector<std::pair<long, std::string>> list_checkpoints(const std::string& test_dir) {
   std::vector<std::pair<long, std::string>> out;
-  std::error_code                           ec;
+  std::error_code ec;
   for (const auto& e : std::filesystem::directory_iterator(test_dir, ec)) {
     const auto name = e.path().filename().string();
     if (name.size() > 1 && name.front() == 'c' && name.find_first_not_of("0123456789", 1) == std::string::npos
@@ -492,8 +491,7 @@ std::vector<std::pair<long, std::string>> list_checkpoints(const std::string& te
   return out;
 }
 
-std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle, bool legacy, bool strict_args,
-                                               std::string& error) {
+std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle, bool legacy, bool strict_args, std::string& error) {
   std::vector<Checkpoint> all;
   if (rt.ckpt.dir.empty()) {
     return all;
@@ -507,14 +505,12 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
     rapidjson::Document md;
     md.Parse(slurp(path + "/meta.json").c_str());
     const auto has = [&](const char* key) { return md.IsObject() && md.HasMember(key); };
-    if (!has("design") || !md["design"].IsString() || md["design"].GetString() != rt.design_id || !has("words")
-        || !md["words"].IsUint64() || md["words"].GetUint64() != rt.state_words || !has("slots") || !md["slots"].IsUint64()
-        || md["slots"].GetUint64() != rt.frame_slots || !has("cycle") || !md["cycle"].IsInt64() || md["cycle"].GetInt64() != cycle
-        || !has("stmt") || !md["stmt"].IsInt64() || md["stmt"].GetInt64() < 0) {
+    if (!has("design") || !md["design"].IsString() || md["design"].GetString() != rt.design_id || !has("words") || !md["words"].IsUint64()
+        || md["words"].GetUint64() != rt.state_words || !has("slots") || !md["slots"].IsUint64() || md["slots"].GetUint64() != rt.frame_slots || !has("cycle")
+        || !md["cycle"].IsInt64() || md["cycle"].GetInt64() != cycle || !has("stmt") || !md["stmt"].IsInt64() || md["stmt"].GetInt64() < 0) {
       continue;
     }
-    if (!has("args") || !md["args"].IsString()
-        || std::string_view(md["args"].GetString(), md["args"].GetStringLength()) != rt.args_id) {
+    if (!has("args") || !md["args"].IsString() || std::string_view(md["args"].GetString(), md["args"].GetStringLength()) != rt.args_id) {
       if (strict_args) {
         error = "checkpoint simulation arguments differ from this run's (" + path + "): rerun without --restart-cycle";
         return {};
@@ -522,10 +518,9 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
       continue;
     }
     Checkpoint ck{cycle, md["stmt"].GetInt64(), cycle, cycle, path, rt.pool.values(), {}, 0, {}};
-    if (has("tick_index") && md["tick_index"].IsInt64() && has("period") && md["period"].IsInt64() && has("strings")
-        && md["strings"].IsArray()) {
+    if (has("tick_index") && md["tick_index"].IsInt64() && has("period") && md["period"].IsInt64() && has("strings") && md["strings"].IsArray()) {
       ck.tick_index = md["tick_index"].GetInt64();
-      ck.period     = md["period"].GetInt64();
+      ck.period = md["period"].GetInt64();
       if (ck.tick_index < 0 || ck.period < 0) {
         continue;
       }
@@ -547,9 +542,9 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
       if (!f.IsObject() || !f.HasMember("cycle") || !f["cycle"].IsInt64() || !f.HasMember("line") || !f["line"].IsInt()) {
         continue;
       }
-      ck.first.has   = true;
+      ck.first.has = true;
       ck.first.cycle = f["cycle"].GetInt64();
-      ck.first.line  = f["line"].GetInt();
+      ck.first.line = f["line"].GetInt();
       for (const auto& [key, value] : {
                std::pair{"cond", &ck.first.cond},
                std::pair{"file", &ck.first.file},
@@ -570,8 +565,7 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
     if (has("undefined_reported") && md["undefined_reported"].IsArray()) {
       for (const auto& pr : md["undefined_reported"].GetArray()) {
         if (pr.IsArray() && pr.Size() == 2 && pr[0].IsString() && pr[1].IsString()) {
-          ck.reported.emplace_back(std::string(pr[0].GetString(), pr[0].GetStringLength()),
-                                   std::string(pr[1].GetString(), pr[1].GetStringLength()));
+          ck.reported.emplace_back(std::string(pr[0].GetString(), pr[0].GetStringLength()), std::string(pr[1].GetString(), pr[1].GetStringLength()));
         }
       }
     }
@@ -592,12 +586,12 @@ bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>&
   if (!read_words("state.bin", state.data(), rt.state_words) || !read_words("frame.bin", frame.data(), rt.frame_slots)) {
     return false;
   }
-  rt.resume      = ck.cycle;
+  rt.resume = ck.cycle;
   rt.resume_stmt = ck.stmt;
-  rt.tick_index  = ck.tick_index;
-  rt.period      = ck.period;
+  rt.tick_index = ck.tick_index;
+  rt.period = ck.period;
   if (!rt.replaying) {
-    *rt.first          = ck.first;
+    *rt.first = ck.first;
     rt.undefined_errors = ck.undefined_errors;
     rt.reported.clear();
     rt.reported.insert(ck.reported.begin(), ck.reported.end());
@@ -611,7 +605,7 @@ bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>&
 
 void reap_checkpoint(Rt_ctx& rt) {
   if (rt.child > 0) {
-    int   status = 0;
+    int status = 0;
     pid_t reaped;
     do {
       reaped = ::waitpid(rt.child, &status, 0);
@@ -622,7 +616,7 @@ void reap_checkpoint(Rt_ctx& rt) {
     rt.child = -1;
   }
   if (rt.ckpt.enabled && rt.wrote_checkpoint && rt.ckpt.max > 0) {
-    const auto      all = list_checkpoints(rt.test_dir);
+    const auto all = list_checkpoints(rt.test_dir);
     std::error_code ec;
     for (size_t i = 0; i + static_cast<size_t>(rt.ckpt.max) < all.size(); ++i) {
       std::filesystem::remove_all(all[i].second, ec);
@@ -631,8 +625,8 @@ void reap_checkpoint(Rt_ctx& rt) {
 }
 
 void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stmt) {
-  auto* rt              = static_cast<Rt_ctx*>(base);
-  rt->ckpt_left         = poll_period(rt->ckpt);
+  auto* rt = static_cast<Rt_ctx*>(base);
+  rt->ckpt_left = poll_period(rt->ckpt);
   const auto tick_index = rt->legacy ? cycle : rt->tick_index;
   if (!rt->ckpt.enabled) {
     return;
@@ -647,10 +641,10 @@ void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stm
   }
   reap_checkpoint(*rt);
   const std::string dir = rt->test_dir + "/c" + std::to_string(cycle);
-  std::error_code   ec;
+  std::error_code ec;
   std::filesystem::create_directories(rt->test_dir, ec);
   rt->wrote_checkpoint = true;
-  const pid_t pid      = ::fork();
+  const pid_t pid = ::fork();
   if (pid == 0) {  // the child owns a copy-on-write snapshot: the parent keeps simulating
     ::_exit(write_checkpoint_files(*rt, dir, state, cycle, stmt, tick_index) ? 0 : 1);
   }
@@ -662,8 +656,8 @@ void checkpoint_cb(prp_tb::Rt* base, uint64_t* state, int64_t cycle, int64_t stm
     rt->child = pid;
   }
   const double cost = std::chrono::duration<double>(std::chrono::steady_clock::now() - now).count();
-  rt->last_ckpt     = std::chrono::steady_clock::now();
-  rt->interval      = std::max(rt->ckpt.min_secs, rt->ckpt.max_overhead > 0.0 ? cost / rt->ckpt.max_overhead : rt->ckpt.min_secs);
+  rt->last_ckpt = std::chrono::steady_clock::now();
+  rt->interval = std::max(rt->ckpt.min_secs, rt->ckpt.max_overhead > 0.0 ? cost / rt->ckpt.max_overhead : rt->ckpt.min_secs);
 }
 
 // ---- VCD sampling: one scope per instance, dotted field names as nested scopes, edge-aligned ----------
@@ -702,7 +696,7 @@ void vcd_begin(Vcd_out& v, const std::string& scope, const Dut& d) {
   }
   std::vector<std::string> open;
   for (const size_t i : order) {
-    const auto&              f = d.fields[i];
+    const auto& f = d.fields[i];
     std::vector<std::string> parts;
     for (size_t pos = 0;;) {
       const auto dot = f.name.find('.', pos);
@@ -758,8 +752,8 @@ void vcd_sample(Vcd_out& v, const std::string& scope, const Dut& d, const uint64
     v.out << "1" << id << "\n";
   }
   for (size_t k = 0; k < v.vars.size(); ++k) {
-    const auto& f   = d.fields[v.vars[k].field];
-    auto        val = vcd_value(f, st);
+    const auto& f = d.fields[v.vars[k].field];
+    auto val = vcd_value(f, st);
     if (val != v.last[k]) {
       v.out << val << (f.bits > 1 ? " " : "") << v.vars[k].id << "\n";
       v.last[k] = std::move(val);
@@ -781,19 +775,19 @@ std::string sample_hex(const Field& f, const uint64_t* state, int64_t index) {
   }
   std::string hex((f.bits + 3) / 4, '0');
   for (size_t i = 0; i < hex.size(); ++i) {
-    const uint64_t at    = offset + i * 4;
-    uint64_t       digit = state[at / 64] >> (at % 64);
+    const uint64_t at = offset + i * 4;
+    uint64_t digit = state[at / 64] >> (at % 64);
     if (at % 64 > 60 && i * 4 + 64 - at % 64 < f.bits) {
       digit |= state[at / 64 + 1] << (64 - at % 64);
     }
-    const unsigned bits     = std::min<unsigned>(4, f.bits - static_cast<unsigned>(i * 4));
+    const unsigned bits = std::min<unsigned>(4, f.bits - static_cast<unsigned>(i * 4));
     hex[hex.size() - i - 1] = "0123456789abcdef"[digit & ((1u << bits) - 1)];
   }
   return hex;
 }
 
 void trace_cb(prp_tb::Rt* base, uint64_t* state, uint32_t before) {
-  auto& rt      = *static_cast<Rt_ctx*>(base);
+  auto& rt = *static_cast<Rt_ctx*>(base);
   auto& capture = *rt.capture;
   if (rt.cycle > capture.to) {
     rt.stop = 1;
@@ -820,7 +814,7 @@ void trace_cb(prp_tb::Rt* base, uint64_t* state, uint32_t before) {
         (*capture.settle)[inst](capture.scratch.data());
         for (const size_t col : capture.outputs[inst]) {
           const auto signal = capture.observer->columns()[col].signal;
-          capture.row[col]  = sample_hex(*(*capture.fields)[signal].field, capture.scratch.data(), -1);
+          capture.row[col] = sample_hex(*(*capture.fields)[signal].field, capture.scratch.data(), -1);
         }
       }
     }
@@ -829,7 +823,7 @@ void trace_cb(prp_tb::Rt* base, uint64_t* state, uint32_t before) {
   if (collect) {
     for (size_t i = 0; i < capture.row.size(); ++i) {
       const auto column = capture.observer->columns()[i];
-      const auto f      = (*capture.fields)[column.signal];
+      const auto f = (*capture.fields)[column.signal];
       if (f.field->kind != 1) {
         capture.row[i] = sample_hex(*f.field, state + rt.inst_bases[f.instance], column.index);
       }
@@ -837,11 +831,7 @@ void trace_cb(prp_tb::Rt* base, uint64_t* state, uint32_t before) {
   }
   if (rt.cycle >= capture.vcd_from && rt.cycle <= capture.vcd_to) {
     for (size_t i = 0; i < capture.vcds.size(); ++i) {
-      vcd_sample(capture.vcds[i],
-                 (*capture.scopes)[i],
-                 *rt.inst_duts[i],
-                 state + rt.inst_bases[i],
-                 static_cast<uint64_t>(rt.period) * 10);
+      vcd_sample(capture.vcds[i], (*capture.scopes)[i], *rt.inst_duts[i], state + rt.inst_bases[i], static_cast<uint64_t>(rt.period) * 10);
     }
   }
 }
@@ -855,9 +845,9 @@ using livehd::wide_decimal;
 std::string render_hole(const Print_seg& g, const uint64_t* w) {
   std::string digits;
   if (g.base == 'd') {
-    std::string d   = wide_decimal(w, g.bits);
-    const bool  neg = !d.empty() && d[0] == '-';
-    digits          = neg ? d.substr(1) : d;
+    std::string d = wide_decimal(w, g.bits);
+    const bool neg = !d.empty() && d[0] == '-';
+    digits = neg ? d.substr(1) : d;
     while (digits.size() < g.width) {
       digits.insert(digits.begin(), '0');
     }
@@ -874,10 +864,10 @@ std::string render_hole(const Print_seg& g, const uint64_t* w) {
     return neg ? "-" + digits : digits;
   }
   // hex / binary: the two's-complement bits of the value
-  const unsigned per  = g.base == 'b' ? 1 : g.base == 'o' ? 3 : 4;
-  const char*    set  = g.base == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
-  const unsigned nd   = (g.bits + per - 1) / per;
-  std::string    all;
+  const unsigned per = g.base == 'b' ? 1 : g.base == 'o' ? 3 : 4;
+  const char* set = g.base == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
+  const unsigned nd = (g.bits + per - 1) / per;
+  std::string all;
   for (unsigned d = nd; d-- > 0;) {
     unsigned val = 0;
     for (unsigned b = 0; b < per; ++b) {
@@ -889,7 +879,7 @@ std::string render_hole(const Print_seg& g, const uint64_t* w) {
     all.push_back(set[val]);
   }
   const auto nz = all.find_first_not_of('0');
-  digits        = nz == std::string::npos ? "0" : all.substr(nz);
+  digits = nz == std::string::npos ? "0" : all.substr(nz);
   while (digits.size() < g.width) {
     digits.insert(digits.begin(), '0');
   }
@@ -909,7 +899,7 @@ std::string render_hole(const Print_seg& g, const uint64_t* w) {
 // A site's text: its literal segments and its holes rendered from the value words (`s`: an interned string).
 std::string format_site(const Rt_ctx& rt, const Print_site& s, const uint64_t* words) {
   std::string line;
-  size_t      off = 0;
+  size_t off = 0;
   for (const auto& g : s.segs) {
     if (!g.hole) {
       line += g.text;
@@ -917,8 +907,7 @@ std::string format_site(const Rt_ctx& rt, const Print_site& s, const uint64_t* w
     }
     if (g.base == 's') {
       const auto id = static_cast<int64_t>(words[off]);
-      line          += id >= 1 && static_cast<size_t>(id) <= rt.pool.values().size() ? rt.pool.values()[static_cast<size_t>(id) - 1]
-                                                                                     : std::string{};
+      line += id >= 1 && static_cast<size_t>(id) <= rt.pool.values().size() ? rt.pool.values()[static_cast<size_t>(id) - 1] : std::string{};
     } else {
       line += render_hole(g, words + off);
     }
@@ -928,11 +917,11 @@ std::string format_site(const Rt_ctx& rt, const Print_site& s, const uint64_t* w
 }
 
 void print_cb(prp_tb::Rt* base, uint32_t site, const uint64_t* words) {
-  auto*       rt   = static_cast<Rt_ctx*>(base);
+  auto* rt = static_cast<Rt_ctx*>(base);
   if (rt->replaying) {
     return;
   }
-  const auto& s    = (*rt->prints)[site];
+  const auto& s = (*rt->prints)[site];
   std::string line = s.prefix + format_site(*rt, s, words);
   if (s.newline) {
     line += '\n';
@@ -942,14 +931,14 @@ void print_cb(prp_tb::Rt* base, uint32_t site, const uint64_t* words) {
 
 // A string value: formatted now, interned so equal text has an equal handle (a comparison is an integer compare).
 int64_t str_cb(prp_tb::Rt* base, uint32_t site, const uint64_t* words) {
-  auto*       rt   = static_cast<Rt_ctx*>(base);
+  auto* rt = static_cast<Rt_ctx*>(base);
   return rt->pool.intern(format_site(*rt, (*rt->strings)[site], words));
 }
 
 // `std.testplusarg` / `std.valueplusarg` (mode 0 presence, 1 integer, 2 string, 3 Bool): first occurrence of a `+key` wins,
 // a bare `+key` carries no value, and the first problem is the test's error.
 int64_t plusarg_cb(prp_tb::Rt* base, int64_t mode, int64_t key_handle, int64_t fallback, int64_t has_default) {
-  auto*       rt  = static_cast<Rt_ctx*>(base);
+  auto* rt = static_cast<Rt_ctx*>(base);
   const auto& key = rt->pool.values()[static_cast<size_t>(key_handle - 1)];
   rt->consumed->insert(key);
   const auto it = rt->plus->find(key);
@@ -1015,7 +1004,7 @@ void integer_plusarg_cb(prp_tb::Rt* base, int64_t key_handle, uint32_t bits, uin
     fail("+" + key + " requires a value");
     return;
   }
-  const auto number    = prp_tb::parse_integer(it->second);
+  const auto number = prp_tb::parse_integer(it->second);
   const bool is_signed = (flags & prp_tb::kPlusargSigned) != 0;
   if (!number || (is_signed ? !number->isSignedIntN(bits) : number->isNegative() || !number->isIntN(bits))) {
     fail(std::format("+{} expects an integer within {}{} range, got '{}'", key, is_signed ? 'S' : 'U', bits, it->second));
@@ -1028,14 +1017,13 @@ void integer_plusarg_cb(prp_tb::Rt* base, int64_t key_handle, uint32_t bits, uin
 // An edge kernel flagged an undefined access in instance `inst`: report each site ONCE (what and where), then clear its
 // word. The power-on settle runs no edge kernel, so the evaluation before the testbench drives anything never warns.
 void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
-  auto*       rt  = static_cast<Rt_ctx*>(base);
-  const auto& d   = *rt->inst_duts[inst];
-  uint64_t*   st  = state + rt->inst_bases[inst];
+  auto* rt = static_cast<Rt_ctx*>(base);
+  const auto& d = *rt->inst_duts[inst];
+  uint64_t* st = state + rt->inst_bases[inst];
   if (d.undefined_any_word >= 0) {
     st[d.undefined_any_word] = 0;
   }
-  auto*       seen
-      = inst < rt->inst_seen.size() && rt->inst_seen[inst].size() == d.undefined.size() ? rt->inst_seen[inst].data() : nullptr;
+  auto* seen = inst < rt->inst_seen.size() && rt->inst_seen[inst].size() == d.undefined.size() ? rt->inst_seen[inst].data() : nullptr;
   for (size_t k = 0; k < d.undefined.size(); ++k) {
     const auto& u = d.undefined[k];
     if (st[u.word] == 0) {
@@ -1064,23 +1052,20 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
       std::fprintf(stderr,
                    "lhd sim: error: %s at %s%s: the committed value is invalid (nil); later occurrences at this site are not "
                    "reported (--set sim.warn_undefined=false silences)\n",
-                   u.what.c_str(),
-                   u.where.c_str(),
-                   when);
+                   u.what.c_str(), u.where.c_str(), when);
       ++rt->undefined_errors;
       if (!rt->first->has) {
-        rt->first->has   = true;
+        rt->first->has = true;
         rt->first->cycle = rt->cycle;
-        rt->first->cond  = u.what;
-        rt->first->loc   = u.where;
+        rt->first->cond = u.what;
+        rt->first->loc = u.where;
         // `where` is "file:line" (else module.value): the result JSON's
         // prp_file/line point at the site like an assert's.
         rt->first->file = u.where;
         rt->first->line = 0;
-        if (const auto colon = u.where.rfind(':'); colon != std::string::npos && colon + 1 < u.where.size()
-                                                     && std::all_of(u.where.begin() + static_cast<std::ptrdiff_t>(colon) + 1,
-                                                                    u.where.end(),
-                                                                    [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+        if (const auto colon = u.where.rfind(':');
+            colon != std::string::npos && colon + 1 < u.where.size()
+            && std::all_of(u.where.begin() + static_cast<std::ptrdiff_t>(colon) + 1, u.where.end(), [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
           rt->first->file = u.where.substr(0, colon);
           rt->first->line = std::atoi(u.where.c_str() + colon + 1);
         }
@@ -1095,11 +1080,11 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
 }
 
 void assert_fail(prp_tb::Rt* base, uint32_t site, int64_t cycle, const uint64_t* lhs, const uint64_t* rhs) {
-  auto*       rt = static_cast<Rt_ctx*>(base);
+  auto* rt = static_cast<Rt_ctx*>(base);
   if (rt->replaying) {
     return;
   }
-  const auto& s  = (*rt->sites)[site];
+  const auto& s = (*rt->sites)[site];
   if (s.cmp) {
     std::printf("%s:assert fail: clock=%ld: %s%s%s %s %s%s%s", s.loc.c_str(), static_cast<long>(cycle), s.lhs.c_str(), s.lhs_lit ? "" : "=",
                 s.lhs_lit ? "" : wide_decimal(lhs, s.lhs_bits).c_str(), s.op.c_str(), s.rhs.c_str(), s.rhs_lit ? "" : "=",
@@ -1112,13 +1097,13 @@ void assert_fail(prp_tb::Rt* base, uint32_t site, int64_t cycle, const uint64_t*
   }
   std::printf("\n");
   if (!rt->first->has) {
-    rt->first->has   = true;
+    rt->first->has = true;
     rt->first->cycle = cycle;
-    rt->first->cond  = s.cond;
-    rt->first->file  = rt->file;
-    rt->first->line  = s.line;
-    rt->first->msg   = s.msg;
-    rt->first->loc   = s.loc;
+    rt->first->cond = s.cond;
+    rt->first->file = rt->file;
+    rt->first->line = s.line;
+    rt->first->msg = s.msg;
+    rt->first->loc = s.loc;
   }
 }
 
@@ -1126,8 +1111,8 @@ void assert_fail(prp_tb::Rt* base, uint32_t site, int64_t cycle, const uint64_t*
 // never from a shared stream, so which literal is touched first cannot change another's value -- or 0 under
 // sim.unknown_zero. Called once per site per test start.
 void unknown_cb(prp_tb::Rt* base, uint32_t site, uint64_t* out) {
-  auto*       rt = static_cast<Rt_ctx*>(base);
-  const auto& u  = (*rt->unknowns)[site];
+  auto* rt = static_cast<Rt_ctx*>(base);
+  const auto& u = (*rt->unknowns)[site];
   const size_t n = (u.bits + 63) / 64;
   for (size_t w = 0; w < n; ++w) {
     out[w] = u.known[w];
@@ -1140,8 +1125,8 @@ void unknown_cb(prp_tb::Rt* base, uint32_t site, uint64_t* out) {
       }
       s += 0x9E3779B97F4A7C15ULL;
       uint64_t r = s;
-      r          = (r ^ (r >> 30)) * 0xBF58476D1CE4E5B9ULL;
-      r          = (r ^ (r >> 27)) * 0x94D049BB133111EBULL;
+      r = (r ^ (r >> 30)) * 0xBF58476D1CE4E5B9ULL;
+      r = (r ^ (r >> 27)) * 0x94D049BB133111EBULL;
       r ^= r >> 31;
       if ((r & 1) != 0) {
         out[bit / 64] |= uint64_t{1} << (bit % 64);
@@ -1156,29 +1141,26 @@ void unknown_cb(prp_tb::Rt* base, uint32_t site, uint64_t* out) {
 
 struct Replay_config {
   obs::Request request;
-  std::string  vcd_out, results, debug_json, query_json;
-  int64_t      vcd_from = 0, vcd_to = -1;
-  unsigned     jobs = 1;
-  bool         requested() const {
-    return request.list_signals || !request.probe.empty() || !request.break_when.empty() || !request.query.empty()
-           || !vcd_out.empty();
-  }
+  std::string vcd_out, results, debug_json, query_json;
+  int64_t vcd_from = 0, vcd_to = -1;
+  unsigned jobs = 1;
+  bool requested() const { return request.list_signals || !request.probe.empty() || !request.break_when.empty() || !request.query.empty() || !vcd_out.empty(); }
 };
 
 struct Signal_catalog {
-  obs::Catalog                catalog;
+  obs::Catalog catalog;
   std::vector<Observed_field> fields;
-  std::vector<std::string>    scopes;
+  std::vector<std::string> scopes;
 };
 
 Signal_catalog make_catalog(const std::string& name, const rapidjson::Value& test, const std::map<std::string, Dut>& duts) {
   Signal_catalog out;
-  out.catalog.test  = name;
+  out.catalog.test = name;
   out.catalog.clock = "clock";
   std::set<std::string> names;
-  size_t                inst = 0;
+  size_t inst = 0;
   for (const auto& in : test["instances"].GetArray()) {
-    const auto&       dut   = duts.at(in["stem"].GetString());
+    const auto& dut = duts.at(in["stem"].GetString());
     const std::string scope = in["var"].GetString();
     out.scopes.push_back(scope);
     // Keep register names when an output and a register have the same name.
@@ -1191,10 +1173,9 @@ Signal_catalog make_catalog(const std::string& name, const rapidjson::Value& tes
         if (!names.insert(full).second) {
           continue;
         }
-        const auto  alias = kind == 0 ? scope + ".__in." + f.name : std::string{};
-        std::string type  = kind == 0 ? "input" : kind == 1 ? "output" : kind == 2 ? "flop" : "memory";
-        out.catalog.sigs.push_back(
-            {full, alias, std::move(type), f.bits, f.bits, kind == 3 ? static_cast<long>(f.entries) : -1, f.sign});
+        const auto alias = kind == 0 ? scope + ".__in." + f.name : std::string{};
+        std::string type = kind == 0 ? "input" : kind == 1 ? "output" : kind == 2 ? "flop" : "memory";
+        out.catalog.sigs.push_back({full, alias, std::move(type), f.bits, f.bits, kind == 3 ? static_cast<long>(f.entries) : -1, f.sign});
         out.fields.push_back({&f, inst});
       }
     }
@@ -1223,7 +1204,7 @@ void publish_observation(const Replay_config& config, const obs::Observer& obser
 }
 
 struct Replay_run {
-  int64_t last    = std::numeric_limits<int64_t>::max();
+  int64_t last = std::numeric_limits<int64_t>::max();
   int64_t failure = -1;
 };
 
@@ -1245,20 +1226,19 @@ Replay_run replay_run(const std::string& results, const std::string& test) {
 
 struct Replay_interval {
   const Checkpoint* checkpoint = nullptr;
-  int64_t           from, to;
+  int64_t from, to;
 };
 
-std::vector<Replay_interval> replay_intervals(const std::vector<Checkpoint>& checkpoints, const std::vector<obs::Range>& wants,
-                                              int64_t last) {
+std::vector<Replay_interval> replay_intervals(const std::vector<Checkpoint>& checkpoints, const std::vector<obs::Range>& wants, int64_t last) {
   std::vector<Replay_interval> intervals;
-  const auto                   add = [&](const Checkpoint* checkpoint, int64_t lo, int64_t hi) {
+  const auto add = [&](const Checkpoint* checkpoint, int64_t lo, int64_t hi) {
     int64_t from = -1, to = -1;
     for (const auto& range : wants) {
       const int64_t start = std::max(lo, range.from);
-      const int64_t end   = std::min(hi, range.to);
+      const int64_t end = std::min(hi, range.to);
       if (start <= end) {
         from = from < 0 ? start : std::min(from, start);
-        to   = std::max(to, end);
+        to = std::max(to, end);
       }
     }
     if (from >= 0) {
@@ -1280,7 +1260,7 @@ std::vector<Replay_interval> replay_intervals(const std::vector<Checkpoint>& che
 struct Replay_directory {
   fs::path path;
   Replay_directory() {
-    const auto        spec = (fs::temp_directory_path() / "lhd_replay_XXXXXX").string();
+    const auto spec = (fs::temp_directory_path() / "lhd_replay_XXXXXX").string();
     std::vector<char> buf(spec.c_str(), spec.c_str() + spec.size() + 1);
     if (::mkdtemp(buf.data()) == nullptr) {
       throw std::runtime_error("could not create a temporary replay directory");
@@ -1296,13 +1276,12 @@ struct Replay_directory {
 // Every segment starts with a full sample. Keep the first header and dumpvars,
 // then omit re-stating values that already hold at the next checkpoint boundary.
 struct Vcd_merge {
-  fs::path                           path;
-  fs::path                           temporary;
-  std::ofstream                      out;
+  fs::path path;
+  fs::path temporary;
+  std::ofstream out;
   std::map<std::string, std::string> values;
-  bool                               header = false;
-  Vcd_merge(const fs::path& target, std::string_view suffix)
-      : path(target), temporary(target.string() + "." + std::string(suffix)), out(temporary) {
+  bool header = false;
+  Vcd_merge(const fs::path& target, std::string_view suffix) : path(target), temporary(target.string() + "." + std::string(suffix)), out(temporary) {
     if (!out) {
       throw std::runtime_error("could not open " + temporary.string());
     }
@@ -1317,8 +1296,8 @@ struct Vcd_merge {
     if (!in) {
       throw std::runtime_error("could not read " + part.string());
     }
-    bool       definitions = true;
-    const bool first       = !header;
+    bool definitions = true;
+    const bool first = !header;
     for (std::string line; std::getline(in, line);) {
       if (definitions) {
         if (first) {
@@ -1326,7 +1305,7 @@ struct Vcd_merge {
         }
         if (line == "$enddefinitions $end") {
           definitions = false;
-          header      = true;
+          header = true;
         }
       } else if (line.starts_with('#') || line.starts_with('$')) {
         if (first || !line.starts_with('$')) {
@@ -1334,7 +1313,7 @@ struct Vcd_merge {
         }
       } else {
         const auto split = line.starts_with('b') ? line.find(' ') + 1 : 1;
-        auto&      value = values[line.substr(split)];
+        auto& value = values[line.substr(split)];
         if (value != line) {
           out << line << '\n';
           value = std::move(line);
@@ -1355,12 +1334,11 @@ struct Vcd_merge {
   }
 };
 
-void run_replay(const Replay_config& config, const Signal_catalog& catalog, const Rt_ctx& original,
-                const std::vector<uint64_t>& initial_state, const std::vector<int64_t>& args, const std::vector<Settle>& settle,
-                Test_fn run) {
-  const auto    recorded = replay_run(config.results, catalog.catalog.test);
+void run_replay(const Replay_config& config, const Signal_catalog& catalog, const Rt_ctx& original, const std::vector<uint64_t>& initial_state,
+                const std::vector<int64_t>& args, const std::vector<Settle>& settle, Test_fn run) {
+  const auto recorded = replay_run(config.results, catalog.catalog.test);
   obs::Observer observer(catalog.catalog, config.request, recorded.failure, original.seed);
-  auto          wants = observer.ranges();
+  auto wants = observer.ranges();
   if (!config.vcd_out.empty()) {
     wants.push_back({config.vcd_from, config.vcd_to < 0 ? std::numeric_limits<int64_t>::max() : config.vcd_to});
   }
@@ -1368,41 +1346,39 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
     publish_observation(config, observer);
     return;
   }
-  std::string   error;
+  std::string error;
   const int64_t last_wanted = std::min(recorded.last, std::ranges::max(wants, {}, &obs::Range::to).to);
-  const auto    checkpoints
-      = last_wanted < 0 ? std::vector<Checkpoint>{} : compatible_checkpoints(original, last_wanted, false, false, error);
-  const auto                              intervals = replay_intervals(checkpoints, wants, last_wanted);
-  const Replay_directory                  scratch;
+  const auto checkpoints = last_wanted < 0 ? std::vector<Checkpoint>{} : compatible_checkpoints(original, last_wanted, false, false, error);
+  const auto intervals = replay_intervals(checkpoints, wants, last_wanted);
+  const Replay_directory scratch;
   std::vector<std::unique_ptr<Vcd_merge>> vcd;
   if (!config.vcd_out.empty()) {
     const fs::path output(config.vcd_out);
     for (const auto& scope : catalog.scopes) {
-      const auto path
-          = catalog.scopes.size() == 1 ? output : output.parent_path() / (output.stem().string() + "." + scope + ".vcd");
+      const auto path = catalog.scopes.size() == 1 ? output : output.parent_path() / (output.stem().string() + "." + scope + ".vcd");
       vcd.push_back(std::make_unique<Vcd_merge>(path, scratch.path.filename().string()));
     }
   }
   const auto prefix = [&](size_t i) { return (scratch.path / std::to_string(i)).string(); };
   struct Replayed {
-    int64_t            start  = -1;
-    int64_t            cycles = 0;
+    int64_t start = -1;
+    int64_t cycles = 0;
     std::exception_ptr error;
   };
   const auto replay_interval = [&](size_t index, Replayed& result, obs::Observer* reducer) {
     try {
       const auto& interval = intervals[index];
-      auto        rt       = original;
+      auto rt = original;
       std::vector<uint64_t> resolved(args.size());
-      rt.resolved_params   = resolved.data();
-      rt.replaying         = true;
-      rt.warn_undefined    = false;
-      rt.ckpt.enabled      = false;
-      rt.ckpt_left         = int64_t{1} << 60;
+      rt.resolved_params = resolved.data();
+      rt.replaying = true;
+      rt.warn_undefined = false;
+      rt.ckpt.enabled = false;
+      rt.ckpt_left = int64_t{1} << 60;
       std::set<std::string> consumed;
       rt.consumed = &consumed;
       std::vector<uint64_t> state;
-      std::vector<int64_t>  frame(rt.frame_slots + 1, 0);
+      std::vector<int64_t> frame(rt.frame_slots + 1, 0);
       rt.frame = frame.data();
       if (interval.checkpoint != nullptr) {
         state.resize(rt.state_words);
@@ -1416,13 +1392,13 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
 
       Replay_capture capture;
       capture.observer = &observer;
-      capture.fields   = &catalog.fields;
-      capture.settle   = &settle;
-      capture.scopes   = &catalog.scopes;
-      capture.from     = interval.from;
-      capture.to       = interval.to;
+      capture.fields = &catalog.fields;
+      capture.settle = &settle;
+      capture.scopes = &catalog.scopes;
+      capture.from = interval.from;
+      capture.to = interval.to;
       capture.vcd_from = config.vcd_from;
-      capture.vcd_to   = config.vcd_to < 0 ? interval.to : config.vcd_to;
+      capture.vcd_to = config.vcd_to < 0 ? interval.to : config.vcd_to;
       capture.row.resize(observer.columns().size());
       capture.outputs.resize(catalog.scopes.size());
       for (size_t c = 0; c < observer.columns().size(); ++c) {
@@ -1431,7 +1407,7 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
           capture.outputs[field.instance].push_back(c);
         }
       }
-      const auto    stem = prefix(index);
+      const auto stem = prefix(index);
       std::ofstream samples;
       if (!observer.columns().empty() && reducer != nullptr) {
         capture.reducer = reducer;
@@ -1450,7 +1426,7 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
           throw std::runtime_error("could not write a VCD segment");
         }
       }
-      rt.capture                = &capture;
+      rt.capture = &capture;
       const auto initial_period = rt.period;
       run(&rt, state.data(), args.data());
       result.cycles = std::max<int64_t>(0, std::min(rt.cycle, interval.to) - std::max<int64_t>(0, result.start) + 1);
@@ -1482,7 +1458,7 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
   // each boundary, and retire segment files as each batch is merged.
   const size_t jobs = std::max<size_t>(1, config.jobs);
   for (size_t start = 0; start < intervals.size(); start += jobs) {
-    const size_t          count = std::min(jobs, intervals.size() - start);
+    const size_t count = std::min(jobs, intervals.size() - start);
     std::vector<Replayed> results(count);
     {
       std::vector<std::jthread> workers;
@@ -1499,7 +1475,7 @@ void run_replay(const Replay_config& config, const Signal_catalog& catalog, cons
       const auto stem = prefix(start + i);
       if (i != 0 && !observer.columns().empty()) {
         const fs::path file = stem + ".samples";
-        std::ifstream  in(file);
+        std::ifstream in(file);
         observer.read_samples(in);
         fs::remove(file);
       }
@@ -1525,19 +1501,19 @@ int main(int argc, char** argv) {
   }
   const std::string simdir = argv[1];
   std::vector<std::string> only;
-  std::string              result_json;
-  bool                     list_tests = false, init_zero = false, unknown_zero = false, warn_undefined = true, use_profile = false;
-  uint64_t                 seed = 1;
-  Ckpt_cfg                 ckpt;
-  long                     restart_cycle = -1;
+  std::string result_json;
+  bool list_tests = false, init_zero = false, unknown_zero = false, warn_undefined = true, use_profile = false;
+  uint64_t seed = 1;
+  Ckpt_cfg ckpt;
+  long restart_cycle = -1;
   Replay_config replay;
   bool check_observation = false;
   std::map<std::string, std::string> plus;
-  std::set<std::string>              plus_flags;  // keys whose first occurrence was bare (`+verbose`)
-  std::vector<std::string>           arg_tokens;  // every `+...` as given: order, duplicates, bare flags, empty values
+  std::set<std::string> plus_flags;     // keys whose first occurrence was bare (`+verbose`)
+  std::vector<std::string> arg_tokens;  // every `+...` as given: order, duplicates, bare flags, empty values
   for (int i = 2; i < argc; ++i) {
-    std::string       a = argv[i];
-    const auto        next = [&]() -> std::string { return i + 1 < argc ? std::string(argv[++i]) : std::string{}; };
+    std::string a = argv[i];
+    const auto next = [&]() -> std::string { return i + 1 < argc ? std::string(argv[++i]) : std::string{}; };
     if (a == "--list-tests") {
       list_tests = true;
     } else if (a == "--test") {
@@ -1563,7 +1539,7 @@ int main(int argc, char** argv) {
       ckpt.enabled = false;
       ckpt.dir.clear();
     } else if (a == "--ckpt-dir") {
-      ckpt.dir     = next();
+      ckpt.dir = next();
       ckpt.enabled = !ckpt.dir.empty();
     } else if (a == "--checkpoint-min-secs") {
       ckpt.min_secs = std::strtod(next().c_str(), nullptr);
@@ -1626,11 +1602,10 @@ int main(int argc, char** argv) {
     }
   }
 
-  const auto          manifest_text = slurp(simdir + "/" + prp_tb::kManifest);
+  const auto manifest_text = slurp(simdir + "/" + prp_tb::kManifest);
   rapidjson::Document man;
   man.Parse(manifest_text.c_str());
-  if (man.HasParseError() || !man.IsObject() || !man.HasMember("duts") || !man["duts"].IsArray()
-      || !man.HasMember("tests") || !man["tests"].IsArray()) {
+  if (man.HasParseError() || !man.IsObject() || !man.HasMember("duts") || !man["duts"].IsArray() || !man.HasMember("tests") || !man["tests"].IsArray()) {
     std::fprintf(stderr, "lhd sim: %s/%s is missing or unreadable (run the setup first)\n", simdir.c_str(), prp_tb::kManifest);
     return 2;
   }
@@ -1641,15 +1616,14 @@ int main(int argc, char** argv) {
   }
   const unsigned schema = version == man.MemberEnd() ? 0 : version->value.GetUint();
   if (list_tests) {
-    std::string j     = "{\"file\":\"" + escape(man["file"].GetString()) + "\",\"tests\":[";
-    bool        first = true;
+    std::string j = "{\"file\":\"" + escape(man["file"].GetString()) + "\",\"tests\":[";
+    bool first = true;
     for (const auto& t : man["tests"].GetArray()) {
-      j       += std::string(first ? "" : ",") + "{\"name\":\"" + escape(t["name"].GetString()) + "\",\"params\":[";
+      j += std::string(first ? "" : ",") + "{\"name\":\"" + escape(t["name"].GetString()) + "\",\"params\":[";
       first = false;
       bool pf = true;
       for (const auto& p : t["params"].GetArray()) {
-        j += std::string(pf ? "" : ",") + "{\"name\":\"" + escape(p["name"].GetString())
-             + "\",\"required\":" + (p["required"].GetBool() ? "true" : "false");
+        j += std::string(pf ? "" : ",") + "{\"name\":\"" + escape(p["name"].GetString()) + "\",\"required\":" + (p["required"].GetBool() ? "true" : "false");
         if (!p["required"].GetBool()) {
           j += ",\"default\":\"" + escape(p["default"].GetString()) + "\"";
         }
@@ -1662,9 +1636,9 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  const bool legacy              = schema < 2;
+  const bool legacy = schema < 2;
   const bool nullable_checkpoint = schema >= prp_tb::kNullableCheckpointSchema;
-  uint64_t   design_hash = fnv1a64(manifest_text);
+  uint64_t design_hash = fnv1a64(manifest_text);
 
   // DUT descriptors and the one JIT dylib.
   std::map<std::string, Dut> duts;
@@ -1700,7 +1674,7 @@ int main(int argc, char** argv) {
     }
     observation = make_catalog((*test)["name"].GetString(), *test, duts);
     try {
-      const auto          recorded = replay_run(replay.results, observation->catalog.test);
+      const auto recorded = replay_run(replay.results, observation->catalog.test);
       const obs::Observer observer(observation->catalog, replay.request, recorded.failure, seed);
       if (check_observation) {
         return 0;
@@ -1719,8 +1693,8 @@ int main(int argc, char** argv) {
     }
   }
   livehd::sim::Native_objects objects;
-  std::string                 error;
-  const bool                  hash_design = !legacy && !ckpt.dir.empty();
+  std::string error;
+  const bool hash_design = !legacy && !ckpt.dir.empty();
   if (hash_design) {
     design_hash = fnv1a64(slurp(simdir + "/" + prp_tb::kObject), design_hash);
   }
@@ -1748,11 +1722,11 @@ int main(int argc, char** argv) {
     // Only with --set sim.tune.profile=on (lhd passes it when a --workdir holds the profile).
     if (const auto prof = use_profile ? livehd::file_utils::read_file(simdir + "/eval_kernels.txt") : std::nullopt; prof && !prof->empty()) {
       std::istringstream pin(*prof);
-      std::string        pline;
+      std::string pline;
       while (std::getline(pin, pline)) {
         std::istringstream ls(pline);
-        std::string        tname, iname, kname;
-        uint64_t           calls = 0;
+        std::string tname, iname, kname;
+        uint64_t calls = 0;
         if (ls >> tname >> iname >> kname >> calls) {
           profile_calls[kname] += calls;
         }
@@ -1764,7 +1738,7 @@ int main(int argc, char** argv) {
     }
     const auto lookup_kernel = [&](const std::string& fname) {
       std::string e2;
-      auto        fn = objects.lookup(fname, e2);
+      auto fn = objects.lookup(fname, e2);
       if (kernel_map.is_open()) {
         kernel_map << std::hex << reinterpret_cast<uintptr_t>(fn) << std::dec << "\t" << fname << "\n";
       }
@@ -1781,9 +1755,9 @@ int main(int argc, char** argv) {
           if (fname.starts_with('<')) {
             continue;
           }
-          const auto     it = profile_calls.find(fname);
-          const uint64_t c  = it == profile_calls.end() ? 0 : it->second;
-          const int      kt = c >= 1000 ? 0 : (c > 0 ? 1 : 2);
+          const auto it = profile_calls.find(fname);
+          const uint64_t c = it == profile_calls.end() ? 0 : it->second;
+          const int kt = c >= 1000 ? 0 : (c > 0 ? 1 : 2);
           if (kt == tier) {
             lookup_kernel(fname);
           }
@@ -1796,20 +1770,20 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  std::string rj         = "[";
-  bool        rj_first   = true;
+  std::string rj = "[";
+  bool rj_first = true;
   std::string kernel_profile;
-  long        fail_tests = 0;
+  long fail_tests = 0;
   std::set<std::string> consumed;
   for (const auto& t : man["tests"].GetArray()) {
     const std::string name = t["name"].GetString();
     if (!only.empty() && std::find(only.begin(), only.end(), name) == only.end()) {
       continue;
     }
-    String_pool          parameter_strings;
+    String_pool parameter_strings;
     std::string err;
     // parameters
-    std::string          args_id;  // supplied tokens (length framed) + resolved parameters
+    std::string args_id;  // supplied tokens (length framed) + resolved parameters
     for (const auto& token : arg_tokens) {
       args_id += std::to_string(token.size()) + ":" + token;
     }
@@ -1817,24 +1791,23 @@ int main(int argc, char** argv) {
     std::vector<int64_t> args;
     std::vector<std::string> displayed;
     for (const auto& p : t["params"].GetArray()) {
-      const std::string pname  = p["name"].GetString();
-      const std::string type   = p["type"].GetString();
-      const bool        is_str = p.HasMember("string") && p["string"].GetBool();
-      const bool        is_bool = type == "Bool";
-      const bool        dyn     = p.HasMember("dynamic") && p["dynamic"].GetBool() && !p["required"].GetBool();
-      const bool        typed_int
-          = type.size() > 1 && (type[0] == 'U' || type[0] == 'S') && type.find_first_not_of("0123456789", 1) == std::string::npos;
-      const bool  is_unsigned = typed_int && type[0] == 'U';
+      const std::string pname = p["name"].GetString();
+      const std::string type = p["type"].GetString();
+      const bool is_str = p.HasMember("string") && p["string"].GetBool();
+      const bool is_bool = type == "Bool";
+      const bool dyn = p.HasMember("dynamic") && p["dynamic"].GetBool() && !p["required"].GetBool();
+      const bool typed_int = type.size() > 1 && (type[0] == 'U' || type[0] == 'S') && type.find_first_not_of("0123456789", 1) == std::string::npos;
+      const bool is_unsigned = typed_int && type[0] == 'U';
       // Version 2 objects take one value word even for wider declarations.
-      const unsigned width       = p.HasMember("bits") ? p["bits"].GetUint() : 64;
+      const unsigned width = p.HasMember("bits") ? p["bits"].GetUint() : 64;
       if (width == 0 || width > prp_tb::kMaxTbWidth) {
         err = "invalid test parameter width for " + pname;
         break;
       }
-      const auto  it       = plus.find(pname);
-      const bool  supplied = it != plus.end();
-      const bool  bare     = supplied && plus_flags.contains(pname);
-      std::string shown    = supplied ? it->second : p["default"].GetString();
+      const auto it = plus.find(pname);
+      const bool supplied = it != plus.end();
+      const bool bare = supplied && plus_flags.contains(pname);
+      std::string shown = supplied ? it->second : p["default"].GetString();
       llvm::APInt value(64, 0);
       if (supplied) {
         consumed.insert(pname);
@@ -1886,27 +1859,27 @@ int main(int argc, char** argv) {
         value = std::move(*integer);
       }
       const auto words = (width + 63) / 64;
-      value            = value.sextOrTrunc(words * 64);
+      value = value.sextOrTrunc(words * 64);
       args.insert(args.end(), value.getRawData(), value.getRawData() + words);
       args.push_back(supplied);
-      args_id     += std::to_string(pname.size()) + ":" + pname + std::to_string(shown.size()) + ":" + shown;
+      args_id += std::to_string(pname.size()) + ":" + pname + std::to_string(shown.size()) + ":" + shown;
       displayed.push_back(std::move(shown));
     }
 
-    long      fails = -1;
-    long      invalid_reads = 0;  // 3f-fluid C: invalid-read checks hit (part of `fails`)
+    long fails = -1;
+    long invalid_reads = 0;  // 3f-fluid C: invalid-read checks hit (part of `fails`)
     Fail_info first;
     std::string eval_json;
-    uint64_t  sim_cycles = 0;
-    const auto t0       = std::chrono::steady_clock::now();
+    uint64_t sim_cycles = 0;
+    const auto t0 = std::chrono::steady_clock::now();
     if (err.empty()) {
       // state: each instance's words end to end, powered on and settled
       std::vector<uint64_t> state(t["state_words"].GetUint64() + 1, 0);
-      std::vector<int64_t>  frame(t["frame_words"].GetUint64() + 1, 0);
+      std::vector<int64_t> frame(t["frame_words"].GetUint64() + 1, 0);
       std::vector<Settle> settle_functions;
       for (const auto& in : t["instances"].GetArray()) {
-        const auto& d    = duts.at(in["stem"].GetString());
-        auto*       base = state.data() + in["base"].GetUint64();
+        const auto& d = duts.at(in["stem"].GetString());
+        auto* base = state.data() + in["base"].GetUint64();
         try {
           power_on(base, d, init_zero, unknown_zero, seed);
           livehd::sim::run_sv_initial(d.sim_init, arg_tokens, consumed, observation.has_value());
@@ -1919,7 +1892,7 @@ int main(int argc, char** argv) {
         for (const char c : d.stem) {
           sym += std::isalnum(static_cast<unsigned char>(c)) != 0 ? c : '_';
         }
-        auto dirty  = objects.lookup("sim_dirty_" + sym, e1);
+        auto dirty = objects.lookup("sim_dirty_" + sym, e1);
         auto settle = objects.lookup("sim_settle_" + sym, e1);
         if (dirty == nullptr || settle == nullptr) {
           err = e1;
@@ -1933,14 +1906,14 @@ int main(int argc, char** argv) {
         std::vector<Site> sites;
         for (const auto& a : t["asserts"].GetArray()) {
           Site s;
-          s.line    = a["line"].GetInt();
-          s.loc     = a["loc"].GetString();
-          s.cond    = a["cond"].GetString();
-          s.lhs     = a["lhs"].GetString();
-          s.op      = a["op"].GetString();
-          s.rhs     = a["rhs"].GetString();
-          s.msg     = a["msg"].GetString();
-          s.cmp     = a["cmp"].GetBool();
+          s.line = a["line"].GetInt();
+          s.loc = a["loc"].GetString();
+          s.cond = a["cond"].GetString();
+          s.lhs = a["lhs"].GetString();
+          s.op = a["op"].GetString();
+          s.rhs = a["rhs"].GetString();
+          s.msg = a["msg"].GetString();
+          s.cmp = a["cmp"].GetBool();
           s.lhs_lit = a["lhs_lit"].GetBool();
           s.rhs_lit = a["rhs_lit"].GetBool();
           s.lhs_bits = a["lhs_bits"].GetUint();
@@ -1950,9 +1923,9 @@ int main(int argc, char** argv) {
         std::vector<Print_site> prints;
         for (const auto& a : t["prints"].GetArray()) {
           Print_site ps;
-          ps.prefix  = a["prefix"].GetString();
+          ps.prefix = a["prefix"].GetString();
           ps.newline = a["newline"].GetBool();
-          ps.segs    = read_segments(a);
+          ps.segs = read_segments(a);
           prints.push_back(std::move(ps));
         }
         std::vector<Print_site> strings;
@@ -1966,7 +1939,7 @@ int main(int argc, char** argv) {
           Unknown_site u;
           u.bits = a["bits"].GetUint();
           u.sign = a["sign"].GetBool();
-          u.key  = a["key"].GetUint64();
+          u.key = a["key"].GetUint64();
           const auto words = [](const std::string& csv) {
             std::vector<uint64_t> out;
             for (size_t pos = 0; pos <= csv.size();) {
@@ -1980,57 +1953,57 @@ int main(int argc, char** argv) {
             return out;
           };
           u.known = words(a["known"].GetString());
-          u.mask  = words(a["mask"].GetString());
+          u.mask = words(a["mask"].GetString());
           u.known.resize((u.bits + 63) / 64 + 1, 0);
           u.mask.resize((u.bits + 63) / 64 + 1, 0);
           unknowns.push_back(std::move(u));
         }
         std::string e2;
-        auto        fn = objects.lookup(t["symbol"].GetString(), e2);
+        auto fn = objects.lookup(t["symbol"].GetString(), e2);
         if (fn == nullptr) {
           err = e2;
         } else {
           Rt_ctx rt{};
-          rt.first       = &first;
-          rt.legacy      = legacy;
+          rt.first = &first;
+          rt.legacy = legacy;
           rt.assert_fail = assert_fail;
-          rt.print       = print_cb;
-          rt.unknown     = unknown_cb;
-          rt.str         = str_cb;
-          rt.undefined   = undefined_cb;
-          rt.plusarg     = plusarg_cb;
+          rt.print = print_cb;
+          rt.unknown = unknown_cb;
+          rt.str = str_cb;
+          rt.undefined = undefined_cb;
+          rt.plusarg = plusarg_cb;
           rt.integer_plusarg = integer_plusarg_cb;
-          rt.pool            = std::move(parameter_strings);
-          rt.plus           = &plus;
-          rt.flags          = &plus_flags;
-          rt.consumed       = &consumed;
-          rt.args_id        = args_id;
+          rt.pool = std::move(parameter_strings);
+          rt.plus = &plus;
+          rt.flags = &plus_flags;
+          rt.consumed = &consumed;
+          rt.args_id = args_id;
           rt.warn_undefined = warn_undefined;
-          rt.strings        = &strings;
-          rt.unknowns       = &unknowns;
-          rt.seed           = seed;
-          rt.unknown_zero   = unknown_zero;
-          rt.trace          = trace_cb;
-          rt.prints         = &prints;
-          rt.user           = nullptr;
-          rt.cycle          = -1;
-          rt.resume         = -1;
-          rt.resume_stmt    = -1;
-          rt.stop           = 0;
-          rt.frame          = frame.data();
+          rt.strings = &strings;
+          rt.unknowns = &unknowns;
+          rt.seed = seed;
+          rt.unknown_zero = unknown_zero;
+          rt.trace = trace_cb;
+          rt.prints = &prints;
+          rt.user = nullptr;
+          rt.cycle = -1;
+          rt.resume = -1;
+          rt.resume_stmt = -1;
+          rt.stop = 0;
+          rt.frame = frame.data();
           // checkpoints: <dir>/<test>/c<cycle>/{state.bin,frame.bin,meta.json,complete}
-          rt.ckpt           = ckpt;
-          rt.ckpt.enabled   = ckpt.enabled && !observation;
+          rt.ckpt = ckpt;
+          rt.ckpt.enabled = ckpt.enabled && !observation;
           // Older objects assume a callable poll even when checkpointing is disabled.
           rt.checkpoint = rt.ckpt.enabled || !nullable_checkpoint ? checkpoint_cb : nullptr;
           std::string safe;
           for (const char c : name) {
             safe += std::isalnum(static_cast<unsigned char>(c)) != 0 ? c : '_';
           }
-          rt.test_dir       = ckpt.dir + "/" + safe;
-          rt.state_words    = state.size();
-          rt.frame_slots    = t["frame_words"].GetUint64();
-          rt.interval       = ckpt.min_secs;
+          rt.test_dir = ckpt.dir + "/" + safe;
+          rt.state_words = state.size();
+          rt.frame_slots = t["frame_words"].GetUint64();
+          rt.interval = ckpt.min_secs;
           uint64_t run_hash = design_hash;
           if (hash_design) {
             run_hash = fnv1a64(name, run_hash);
@@ -2044,10 +2017,7 @@ int main(int argc, char** argv) {
             if (!checkpoints.empty()) {
               const auto& best = checkpoints.back();
               if (restore_checkpoint(rt, best, state, frame)) {
-                std::fprintf(stderr,
-                             "lhd sim: restarted from checkpoint cycle %lld (target %ld)\n",
-                             static_cast<long long>(best.cycle),
-                             restart_cycle);
+                std::fprintf(stderr, "lhd sim: restarted from checkpoint cycle %lld (target %ld)\n", static_cast<long long>(best.cycle), restart_cycle);
               } else {
                 err = "could not restore checkpoint " + best.path.string();
               }
@@ -2061,7 +2031,7 @@ int main(int argc, char** argv) {
             rt.inst_seen.emplace_back(rt.inst_duts.back()->undefined.size(), uint8_t{0});
           }
           rt.sites = &sites;
-          rt.file  = man["file"].GetString();
+          rt.file = man["file"].GetString();
           auto run = reinterpret_cast<Test_fn>(reinterpret_cast<void*>(fn));
           if (observation) {
             try {
@@ -2084,55 +2054,51 @@ int main(int argc, char** argv) {
               if (!inst.HasMember("eval_word")) {
                 continue;
               }
-              const auto       word      = inst["eval_word"].GetUint64();
-              std::string_view instance  = inst["var"].GetString();
+              const auto word = inst["eval_word"].GetUint64();
+              std::string_view instance = inst["var"].GetString();
               if (word > state.size() || state.size() - word < 2) {
                 fails = -1;
-                err   = "invalid aggregate profiling layout on instance '" + std::string(instance) + "'";
+                err = "invalid aggregate profiling layout on instance '" + std::string(instance) + "'";
                 break;
               }
               const auto attempted = state[word];
-              const auto executed  = state[word + 1];
+              const auto executed = state[word + 1];
               if (inst.HasMember("eval_kernel_count")) {
                 const auto& dut = duts.at(inst["stem"].GetString());
                 const auto count = inst["eval_kernel_count"].GetUint64();
                 const auto kernel_names = dut.kernel_names();
                 if (count != kernel_names.size() || count > (state.size() - word - 2) / 2) {
                   fails = -1;
-                  err   = "invalid per-kernel profiling layout on instance '" + std::string(instance) + "'";
+                  err = "invalid per-kernel profiling layout on instance '" + std::string(instance) + "'";
                   break;
                 }
                 std::set<std::string_view> seen;
                 size_t slot = 0;
                 for (const auto& kernel : kernel_names) {
                   if (seen.insert(kernel).second) {
-                    kernel_profile += std::format("{}\t{}\t{}\t{}\t{}\n", name, instance, kernel,
-                                                  state[word + 2 + 2 * slot], state[word + 3 + 2 * slot]);
+                    kernel_profile += std::format("{}\t{}\t{}\t{}\t{}\n", name, instance, kernel, state[word + 2 + 2 * slot], state[word + 3 + 2 * slot]);
                     ++slot;
                   }
                 }
               }
-              const auto       skipped   = attempted - executed;
+              const auto skipped = attempted - executed;
               std::print("sim eval {}.{} attempted={} executed={} skipped={}\n", name, instance, attempted, executed, skipped);
               if (!eval_json.empty()) {
                 eval_json += ",";
               }
-              eval_json += std::format("{{\"instance\":\"{}\",\"attempted\":{},\"executed\":{},\"skipped\":{}}}",
-                                       escape(std::string(instance)),
-                                       attempted,
-                                       executed,
-                                       skipped);
+              eval_json += std::format("{{\"instance\":\"{}\",\"attempted\":{},\"executed\":{},\"skipped\":{}}}", escape(std::string(instance)), attempted,
+                                       executed, skipped);
             }
-            size_t offset      = 0;
+            size_t offset = 0;
             for (const auto& p : t["params"].GetArray()) {
               if (!p.HasMember("bits")) {
                 break;
               }  // older object
-              const auto   width = p["bits"].GetUint();
+              const auto width = p["bits"].GetUint();
               const size_t words = (width + 63) / 64;
               if (p["dynamic"].GetBool() && !args[offset + words]) {
-                auto&       shown = displayed[&p - t["params"].Begin()];
-                const auto* data  = resolved.data() + offset;
+                auto& shown = displayed[&p - t["params"].Begin()];
+                const auto* data = resolved.data() + offset;
                 if (p["string"].GetBool()) {
                   if (*data > 0 && *data <= rt.pool.values().size()) {
                     shown = rt.pool.values()[*data - 1];
@@ -2147,20 +2113,20 @@ int main(int argc, char** argv) {
             }
             if (!rt.plusarg_err.empty()) {
               fails = -1;
-              err   = rt.plusarg_err;
+              err = rt.plusarg_err;
             }
           }
-          sim_cycles     = rt.cycle < 0 ? 0 : static_cast<uint64_t>(rt.cycle) + 1;
+          sim_cycles = rt.cycle < 0 ? 0 : static_cast<uint64_t>(rt.cycle) + 1;
           reap_checkpoint(rt);
         }
       }
     }
     std::string params_json = "{";
     for (size_t i = 0; i < displayed.size(); ++i) {
-      const auto& p  = t["params"][static_cast<rapidjson::SizeType>(i)];
-      params_json   += std::string(i ? "," : "") + "\"" + escape(p["name"].GetString()) + "\":\"" + escape(displayed[i]) + "\"";
+      const auto& p = t["params"][static_cast<rapidjson::SizeType>(i)];
+      params_json += std::string(i ? "," : "") + "\"" + escape(p["name"].GetString()) + "\":\"" + escape(displayed[i]) + "\"";
     }
-    params_json           += "}";
+    params_json += "}";
     std::string args_json = "[";
     for (size_t k = 0; k < arg_tokens.size(); ++k) {
       args_json += std::string(k ? "," : "") + "\"" + escape(arg_tokens[k]) + "\"";
@@ -2175,8 +2141,7 @@ int main(int argc, char** argv) {
       // An invalid read (3f-fluid C) is counted apart from the failed asserts.
       std::string what = std::format("{} assert(s) failed", fails - invalid_reads);
       if (invalid_reads > 0) {
-        what = fails == invalid_reads ? std::format("{} invalid read(s)", invalid_reads)
-                                      : std::format("{}, {} invalid read(s)", what, invalid_reads);
+        what = fails == invalid_reads ? std::format("{} invalid read(s)", invalid_reads) : std::format("{}, {} invalid read(s)", what, invalid_reads);
       }
       if (first.has) {
         std::printf("FAIL %s (%s; first at %s clock=%ld)\n", name.c_str(), what.c_str(), first.loc.c_str(), static_cast<long>(first.cycle));
@@ -2190,13 +2155,12 @@ int main(int argc, char** argv) {
     if (!result_json.empty()) {
       rj += rj_first ? "" : ",";
       rj_first = false;
-      rj       += "{\"test\":\"" + escape(name) + "\",\"status\":\"" + status + "\",\"arguments\":" + args_json
-                  + ",\"parameters\":" + params_json;
+      rj += "{\"test\":\"" + escape(name) + "\",\"status\":\"" + status + "\",\"arguments\":" + args_json + ",\"parameters\":" + params_json;
       if (fails < 0) {
         rj += ",\"error\":\"" + escape(err) + "\"";
       } else if (fails > 0 && first.has) {
-        rj += ",\"cycle\":" + std::to_string(first.cycle) + ",\"failing_assert\":\"" + escape(first.cond) + "\",\"prp_file\":\""
-              + escape(first.file) + "\",\"line\":" + std::to_string(first.line);
+        rj += ",\"cycle\":" + std::to_string(first.cycle) + ",\"failing_assert\":\"" + escape(first.cond) + "\",\"prp_file\":\"" + escape(first.file)
+              + "\",\"line\":" + std::to_string(first.line);
         if (invalid_reads > 0) {
           rj += ",\"invalid_reads\":" + std::to_string(invalid_reads);
         }

@@ -14,11 +14,10 @@ rapidjson::Document request(const char* text) {
 }
 const std::string kOther = R"([{"class":"foreign","payload":7},
   {"class":"livehd.placement.hints","schema_version":2,"id":"mine","design":"top","templates":[{"module":"top","hints":[{"id":"x","kind":"cluster","group":"g"}]}]}])";
-Centroid_edit     edit(const std::string& intent, const char* text, std::vector<std::string> selection = {}) {
+Centroid_edit edit(const std::string& intent, const char* text, std::vector<std::string> selection = {}) {
   const auto doc = request(text);
-  return edit_centroids(intent, "top", "top", doc, selection, 0.1, [](const std::string& id) {
-    return id == "pcrs:7" ? std::vector<std::string>{"u.f1", "u.f2"} : std::vector<std::string>{};
-  });
+  return edit_centroids(intent, "top", "top", doc, selection, 0.1,
+                        [](const std::string& id) { return id == "pcrs:7" ? std::vector<std::string>{"u.f1", "u.f2"} : std::vector<std::string>{}; });
 }
 std::vector<std::string> ids(const std::string& intent) {
   rapidjson::Document d;
@@ -32,8 +31,7 @@ std::vector<std::string> ids(const std::string& intent) {
 }  // namespace
 
 TEST(GuiCentroid, CreateWritesOneRecordAndKeepsEveryOtherRecord) {
-  const auto out
-      = edit(kOther, R"({"op":"create","id":"flops","members":["u.f0","u.f1"],"layout":"row","position":[10,20],"strength":0.3})");
+  const auto out = edit(kOther, R"({"op":"create","id":"flops","members":["u.f0","u.f1"],"layout":"row","position":[10,20],"strength":0.3})");
   livehd::metadata::Bundle bundle(out.intent);
   EXPECT_EQ(bundle.select("livehd.placement.hints", "top").size(), 2u);
   EXPECT_NE(out.intent.find("\"foreign\""), std::string::npos);
@@ -55,9 +53,9 @@ TEST(GuiCentroid, CreateFromTheSelectionAndAMadeId) {
 }
 TEST(GuiCentroid, AddRemoveMoveAndDeleteKeepOneOwnerPerMember) {
   auto text = edit("", R"({"op":"create","id":"a","members":["f0","f1"]})").intent;
-  text      = edit(text, R"({"op":"create","id":"b","members":["f2"]})").intent;
-  text      = edit(text, R"({"op":"add","id":"b","members":["f1"]})").intent;  // f1 leaves a
-  auto out  = edit(text, R"({"op":"move","to":"a","members":["f2","f1"]})");   // b is emptied and goes away
+  text = edit(text, R"({"op":"create","id":"b","members":["f2"]})").intent;
+  text = edit(text, R"({"op":"add","id":"b","members":["f1"]})").intent;     // f1 leaves a
+  auto out = edit(text, R"({"op":"move","to":"a","members":["f2","f1"]})");  // b is emptied and goes away
   EXPECT_EQ(ids(out.intent), (std::vector<std::string>{"a"}));
   rapidjson::Document reply;
   reply.Parse(out.reply.c_str());
@@ -70,7 +68,7 @@ TEST(GuiCentroid, AddRemoveMoveAndDeleteKeepOneOwnerPerMember) {
 }
 TEST(GuiCentroid, SetChangesOnlyTheGivenFieldsAndScalesTheStrength) {
   auto text = edit("", R"({"op":"create","id":"a","members":["f0","f1","f2","f3"],"strength":0.2})").intent;
-  auto out  = edit(text, R"({"op":"set","id":"a","layout":{"kind":"array","columns":2,"gap_x_um":1},"clock":{"arrival_ps":120}})");
+  auto out = edit(text, R"({"op":"set","id":"a","layout":{"kind":"array","columns":2,"gap_x_um":1},"clock":{"arrival_ps":120}})");
   rapidjson::Document reply;
   reply.Parse(out.reply.c_str());
   auto& c = reply["centroids"][0];
@@ -85,13 +83,13 @@ TEST(GuiCentroid, SetChangesOnlyTheGivenFieldsAndScalesTheStrength) {
   EXPECT_STREQ(reply["centroids"][0]["clock"]["drive"].GetString(), "BUFx4");
   // A scale on a centroid with no strength starts from the stage default the caller gives.
   text = edit("", R"({"op":"create","id":"b","members":["g0","g1"]})").intent;
-  out  = edit(text, R"({"op":"set","id":"b","strength_scale":0.5})");
+  out = edit(text, R"({"op":"set","id":"b","strength_scale":0.5})");
   reply.Parse(out.reply.c_str());
   EXPECT_DOUBLE_EQ(reply["centroids"][0]["strength"].GetDouble(), .05);
 }
 TEST(GuiCentroid, NestingAndRelativePositionsAreValidatedAsASet) {
   auto text = edit("", R"({"op":"create","id":"inner","members":["f0","f1"]})").intent;
-  text      = edit(text, R"({"op":"create","id":"outer","members":["f2",{"centroid":"inner"}],"layout":"row"})").intent;
+  text = edit(text, R"({"op":"create","id":"outer","members":["f2",{"centroid":"inner"}],"layout":"row"})").intent;
   text = edit(text, R"({"op":"create","id":"side","members":["f3"],"position":{"mode":"relative","to":"outer","dx_um":5}})").intent;
   EXPECT_EQ(ids(text).size(), 3u);
   // A position on a nested centroid, a cycle and an unknown target are refused, and the bundle is not changed.
@@ -100,7 +98,7 @@ TEST(GuiCentroid, NestingAndRelativePositionsAreValidatedAsASet) {
   EXPECT_THROW(edit(text, R"({"op":"set","id":"side","position":{"mode":"relative","to":"nowhere"}})"), std::invalid_argument);
   EXPECT_THROW(edit(text, R"({"op":"create","id":"c","members":["f9"],"layout":"array"})"), std::invalid_argument);
   // Deleting the target of a relative position frees the centroid placed relative to it.
-  const auto          out = edit(text, R"({"op":"delete","id":"outer"})");
+  const auto out = edit(text, R"({"op":"delete","id":"outer"})");
   rapidjson::Document reply;
   reply.Parse(out.reply.c_str());
   for (const auto& c : reply["centroids"].GetArray()) {

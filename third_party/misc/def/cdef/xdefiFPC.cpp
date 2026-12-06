@@ -59,8 +59,6 @@ double defiFPC_equal(const ::defiFPC* obj) { return ((LefDefParser::defiFPC*)obj
 
 int defiFPC_numParts(const ::defiFPC* obj) { return ((LefDefParser::defiFPC*)obj)->numParts(); }
 
-void defiFPC_getPart(const ::defiFPC* obj, int index, int* corner, int* typ, char** name) {
-  ((LefDefParser::defiFPC*)obj)->getPart(index, corner, typ, name);
-}
+void defiFPC_getPart(const ::defiFPC* obj, int index, int* corner, int* typ, char** name) { ((LefDefParser::defiFPC*)obj)->getPart(index, corner, typ, name); }
 
 void defiFPC_print(const ::defiFPC* obj, FILE* f) { ((LefDefParser::defiFPC*)obj)->print(f); }

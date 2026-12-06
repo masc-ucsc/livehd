@@ -3,8 +3,8 @@
 #include <filesystem>
 #include <fstream>
 
-#include "gtest/gtest.h"
 #include "critical_identity.hpp"
+#include "gtest/gtest.h"
 #include "node_util.hpp"
 #include "pass_opentimer.hpp"
 
@@ -25,17 +25,17 @@ public:
 };
 class Critical : public ::testing::Test {
 protected:
-  std::string                  directory;
-  hhds::GraphLibrary           library;
+  std::string directory;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> graph;
-  hhds::Node_class             slow, near, fast, merge;
-  void                         SetUp() override {
+  hhds::Node_class slow, near, fast, merge;
+  void SetUp() override {
     directory = (std::filesystem::temp_directory_path() / "livehd-critical-XXXXXX").string();
     ASSERT_NE(mkdtemp(directory.data()), nullptr);
     graph = library.create_io("test")->create_graph();
-    slow  = livehd::graph_util::create_typed_node(*graph, Ntype_op::And);
-    near  = livehd::graph_util::create_typed_node(*graph, Ntype_op::And);
-    fast  = livehd::graph_util::create_typed_node(*graph, Ntype_op::And);
+    slow = livehd::graph_util::create_typed_node(*graph, Ntype_op::And);
+    near = livehd::graph_util::create_typed_node(*graph, Ntype_op::And);
+    fast = livehd::graph_util::create_typed_node(*graph, Ntype_op::And);
     merge = livehd::graph_util::create_typed_node(*graph, Ntype_op::And);
     slow.attr(livehd::attrs::color).set(17);
     std::ofstream lib(directory + "/cells.lib");
@@ -64,12 +64,12 @@ protected:
       }
     })lib";
   }
-  void     TearDown() override { std::filesystem::remove_all(directory); }
+  void TearDown() override { std::filesystem::remove_all(directory); }
   Eprp_var options(std::string targets = "clk:1ns") {
     Eprp_var var;
-    var.dict["files"]    = directory + "/cells.lib";
+    var.dict["files"] = directory + "/cells.lib";
     var.dict["critical"] = "true";
-    var.dict["targets"]  = targets;
+    var.dict["targets"] = targets;
     var.set_stage_labels(var.dict);
     return var;
   }
@@ -91,9 +91,9 @@ protected:
     timer.insert_net("merged").connect_pin("merge:Y", "merged");
     timer.insert_primary_output("y").disconnect_pin("y").connect_pin("y", "merged");
     timer.insert_primary_output("z").disconnect_pin("z").connect_pin("z", "cout");
-    pass.timing_pin_nodes_["abuf:Y"]  = slow;
-    pass.timing_pin_nodes_["bbuf:Y"]  = near;
-    pass.timing_pin_nodes_["cbuf:Y"]  = fast;
+    pass.timing_pin_nodes_["abuf:Y"] = slow;
+    pass.timing_pin_nodes_["bbuf:Y"] = near;
+    pass.timing_pin_nodes_["cbuf:Y"] = fast;
     pass.timing_pin_nodes_["merge:Y"] = merge;
     timer.update_timing();
   }
@@ -156,12 +156,12 @@ TEST_F(Critical, SharedDefinitionUnionsEvidenceAcrossOccurrences) {
 }
 TEST_F(Critical, ScratchGraphsMayReuseOriginalNodeIndices) {
   hhds::GraphLibrary scratch;
-  auto               copy  = scratch.create_io("test")->create_graph();
-  auto               clone = livehd::graph_util::create_typed_node(*copy, Ntype_op::And);
+  auto copy = scratch.create_io("test")->create_graph();
+  auto clone = livehd::graph_util::create_typed_node(*copy, Ntype_op::And);
   ASSERT_EQ(clone.get_debug_nid(), slow.get_debug_nid());
   Critical_probe pass(options());
   network(pass);
-  pass.timing_pin_nodes_["abuf:Y"]                             = clone;
+  pass.timing_pin_nodes_["abuf:Y"] = clone;
   pass.timing_origins_[Critical_probe::timing_node_key(clone)] = slow;
   pass.analyze(graph);
   EXPECT_TRUE(slow.attr(livehd::attrs::critical).has());
@@ -178,7 +178,7 @@ TEST_F(Critical, HoldOnlyOutputDelayDoesNotReplaceSetupTarget) {
   EXPECT_NEAR(*pass.timer.report_rat("y", ot::MIN, ot::RISE), .2, 1e-6);
 }
 TEST_F(Critical, ConfigurableMarginIncludesTheBoundaryAndViolations) {
-  auto var                     = options();
+  auto var = options();
   var.dict["critical_percent"] = "2";
   var.set_stage_labels(var.dict);
   Critical_probe pass(var);
@@ -187,7 +187,7 @@ TEST_F(Critical, ConfigurableMarginIncludesTheBoundaryAndViolations) {
   EXPECT_TRUE(slow.attr(livehd::attrs::critical).has());
   EXPECT_FALSE(near.attr(livehd::attrs::critical).has());
   var.dict["critical_percent"] = "0";
-  var.dict["targets"]          = "clk:.9ns";
+  var.dict["targets"] = "clk:.9ns";
   var.set_stage_labels(var.dict);
   Critical_probe violated(var);
   network(violated);
@@ -201,7 +201,7 @@ TEST_F(Critical, SummaryCarriesTheIdentityAnEditInvalidates) {
   network(pass);
   pass.analyze(graph);
   const std::string summary{graph->get_input_node().attr(livehd::attrs::sta).get()};
-  const auto        stamped = livehd::opentimer::critical_identity(graph);
+  const auto stamped = livehd::opentimer::critical_identity(graph);
   EXPECT_NE(summary.find("\"identity\":\"" + stamped + "\""), std::string::npos) << summary;
   (void)livehd::graph_util::create_typed_node(*graph, Ntype_op::And);  // the graph changes after annotation
   EXPECT_NE(livehd::opentimer::critical_identity(graph), stamped);

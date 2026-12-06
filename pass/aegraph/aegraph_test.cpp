@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "aegraph.hpp"
 
@@ -71,13 +71,11 @@ size_t count_op(const std::shared_ptr<hhds::Graph>& g, Ntype_op op) {
   return n;
 }
 
-hhds::Pin_class out_driver(const std::shared_ptr<hhds::Graph>& g, const char* name) {
-  return g->get_output_pin(name).get_driver_pin();
-}
+hhds::Pin_class out_driver(const std::shared_ptr<hhds::Graph>& g, const char* name) { return g->get_output_pin(name).get_driver_pin(); }
 
 std::shared_ptr<hhds::Graph> io_graph(hhds::GraphLibrary& lib, std::string_view name, int inputs, int outputs) {
   auto io = lib.create_io(std::string{name});
-  int  pid = 0;
+  int pid = 0;
   for (int i = 0; i < inputs; ++i) {
     io->add_input("i" + std::to_string(i), pid++);
     io->set_bits("i" + std::to_string(i), 8);
@@ -131,11 +129,11 @@ TEST(Aegraph, ForwardingPreservesRoutingExclusionAndSignalRoles) {
 // its nid, name and operands.
 TEST(Aegraph, NoRuleRoundTripIsStructurallyIdentical) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "identity", 3, 2);
-  auto               s = binop(g, Ntype_op::Sum, g->get_input_pin("i0"), g->get_input_pin("i1"));
-  auto               m = binop(g, Ntype_op::Mult, s, g->get_input_pin("i2"));
-  auto               x = binop(g, Ntype_op::Xor, m, g->get_input_pin("i0"));
-  auto               mux = gu::create_typed_node(*g, Ntype_op::Mux);
+  auto g = io_graph(lib, "identity", 3, 2);
+  auto s = binop(g, Ntype_op::Sum, g->get_input_pin("i0"), g->get_input_pin("i1"));
+  auto m = binop(g, Ntype_op::Mult, s, g->get_input_pin("i2"));
+  auto x = binop(g, Ntype_op::Xor, m, g->get_input_pin("i0"));
+  auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
   g->get_input_pin("i2").connect_sink(mux.create_sink_pin(0));
   x.connect_sink(mux.create_sink_pin(1));
   s.connect_sink(mux.create_sink_pin(2));
@@ -147,7 +145,7 @@ TEST(Aegraph, NoRuleRoundTripIsStructurallyIdentical) {
   flop.create_driver_pin(0).connect_sink(g->get_output_pin("o1"));
 
   const auto before = signature(g);
-  const auto stats  = livehd::aegraph::optimize(g, {}, checked());
+  const auto stats = livehd::aegraph::optimize(g, {}, checked());
   EXPECT_EQ(signature(g), before);
   EXPECT_EQ(stats.cse_merged, 0u);
   EXPECT_EQ(stats.const_folded, 0u);
@@ -172,7 +170,7 @@ TEST(Aegraph, SubnodeLoopBodyRoundTrip) {
   }
   body_io->set_bits("i", 4);
   auto body = body_io->create_graph();
-  auto t    = gu::create_typed_node(*body, Ntype_op::Not);
+  auto t = gu::create_typed_node(*body, Ntype_op::Not);
   body->get_input_pin("inv").connect_sink(t.create_sink_pin(0));
   gu::set_ubits(t.create_driver_pin(0), 8);
   auto m = binop(body, Ntype_op::And, t.create_driver_pin(0), body->get_input_pin("i"));
@@ -189,10 +187,10 @@ TEST(Aegraph, SubnodeLoopBodyRoundTrip) {
   parent_io->set_bits("x", 8);
   parent_io->set_bits("result", 8);
   auto parent = parent_io->create_graph();
-  auto loop   = gu::create_typed_node(*parent, Ntype_op::Sub);
+  auto loop = gu::create_typed_node(*parent, Ntype_op::Sub);
   loop.set_name("u_loop");
   hhds::Subnode_loop desc;
-  desc.count       = 4;
+  desc.count = 4;
   desc.index_input = hhds::Port_id{1};
   loop.set_subnode(body_io, desc);
   // A pure producer in front of the loop: it is the operand of a skeleton.
@@ -222,8 +220,8 @@ TEST(Aegraph, SubnodeLoopBodyRoundTrip) {
 
 // ---- Hotmux obligations -----------------------------------------------------
 
-hhds::Node_class two_arm_hotmux(const std::shared_ptr<hhds::Graph>& g, const hhds::Pin_class& c0, const hhds::Pin_class& c1,
-                                const hhds::Pin_class& v0, const hhds::Pin_class& v1) {
+hhds::Node_class two_arm_hotmux(const std::shared_ptr<hhds::Graph>& g, const hhds::Pin_class& c0, const hhds::Pin_class& c1, const hhds::Pin_class& v0,
+                                const hhds::Pin_class& v1) {
   auto hot = gu::create_typed_node(*g, Ntype_op::Hotmux, 8);
   gu::set_ubits(hot.create_driver_pin(0), 8);
   c0.connect_sink(hot.create_sink_pin(0));
@@ -237,7 +235,7 @@ hhds::Node_class two_arm_hotmux(const std::shared_ptr<hhds::Graph>& g, const hhd
 // is never merged with an identical twin and never deleted, even unread.
 TEST(Aegraph, NonExclusiveHotmuxIsASkeletonLeaf) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "hot_overlap", 2, 2);
+  auto g = io_graph(lib, "hot_overlap", 2, 2);
   // Both controls are the constant 1: overlapping, never established exclusive.
   auto a = two_arm_hotmux(g, konst(g, 1), konst(g, 1), g->get_input_pin("i0"), g->get_input_pin("i1"));
   auto b = two_arm_hotmux(g, konst(g, 1), konst(g, 1), g->get_input_pin("i0"), g->get_input_pin("i1"));
@@ -248,7 +246,7 @@ TEST(Aegraph, NonExclusiveHotmuxIsASkeletonLeaf) {
   (void)unread;
 
   const auto before = signature(g);
-  const auto stats  = livehd::aegraph::optimize(g, {}, checked());
+  const auto stats = livehd::aegraph::optimize(g, {}, checked());
   EXPECT_EQ(signature(g), before);
   EXPECT_EQ(count_op(g, Ntype_op::Hotmux), 3u);
   EXPECT_EQ(stats.cse_merged, 0u);
@@ -261,10 +259,10 @@ TEST(Aegraph, NonExclusiveHotmuxIsASkeletonLeaf) {
 TEST(Aegraph, HotmuxProvenCodeIsPartOfTheKey) {
   for (const bool both_proven : {false, true}) {
     hhds::GraphLibrary lib;
-    auto               g = io_graph(lib, "hot_proven", 4, 2);
-    const auto         pin   = [&](const char* name) { return g->get_input_pin(name); };
-    auto               hot_a = two_arm_hotmux(g, pin("i0"), pin("i1"), pin("i2"), pin("i3"));
-    auto               hot_b = two_arm_hotmux(g, pin("i0"), pin("i1"), pin("i2"), pin("i3"));
+    auto g = io_graph(lib, "hot_proven", 4, 2);
+    const auto pin = [&](const char* name) { return g->get_input_pin(name); };
+    auto hot_a = two_arm_hotmux(g, pin("i0"), pin("i1"), pin("i2"), pin("i3"));
+    auto hot_b = two_arm_hotmux(g, pin("i0"), pin("i1"), pin("i2"), pin("i3"));
     gu::set_proven(hot_a, gu::kFormalOnehot);
     if (both_proven) {
       gu::set_proven(hot_b, gu::kFormalOnehot);
@@ -286,12 +284,12 @@ TEST(Aegraph, HotmuxProvenCodeIsPartOfTheKey) {
 
 TEST(Aegraph, CommutativeBanksAreSortedAndMultiplicityIsKept) {
   hhds::GraphLibrary lib;
-  auto               g  = io_graph(lib, "cse_banks", 2, 3);
-  auto               a  = g->get_input_pin("i0");
-  auto               b  = g->get_input_pin("i1");
-  auto               s1 = binop(g, Ntype_op::Sum, a, b);
-  auto               s2 = binop(g, Ntype_op::Sum, b, a);  // same multiset, other order
-  auto               d  = binop(g, Ntype_op::Sum, a, a);  // 2a: multiplicity matters (and sum_double writes it a << 1)
+  auto g = io_graph(lib, "cse_banks", 2, 3);
+  auto a = g->get_input_pin("i0");
+  auto b = g->get_input_pin("i1");
+  auto s1 = binop(g, Ntype_op::Sum, a, b);
+  auto s2 = binop(g, Ntype_op::Sum, b, a);  // same multiset, other order
+  auto d = binop(g, Ntype_op::Sum, a, a);   // 2a: multiplicity matters (and sum_double writes it a << 1)
   s1.connect_sink(g->get_output_pin("o0"));
   s2.connect_sink(g->get_output_pin("o1"));
   d.connect_sink(g->get_output_pin("o2"));
@@ -307,8 +305,8 @@ TEST(Aegraph, CommutativeBanksAreSortedAndMultiplicityIsKept) {
 // cells read keeps its sum: one adder for v + inc, one per subtraction.
 TEST(Aegraph, ASharedWindowedSumIsNotAddedAgainInEachConsumer) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "shared_window_sum", 4, 3);
-  const auto         window = [&](const hhds::Pin_class& x) {
+  auto g = io_graph(lib, "shared_window_sum", 4, 3);
+  const auto window = [&](const hhds::Pin_class& x) {
     auto m = gu::create_typed_node(*g, Ntype_op::Get_mask);
     gu::connect_mask_operands(m, x, 0, 5);
     gu::set_ubits(m.create_driver_pin(0), 5);
@@ -324,7 +322,7 @@ TEST(Aegraph, ASharedWindowedSumIsNotAddedAgainInEachConsumer) {
   // 5-bit operands, so the merged sums would be no wider than the window (the condition of getmask_sum_chain)
   const auto v = window(g->get_input_pin("i0")), inc = window(g->get_input_pin("i1")), w = window(g->get_input_pin("i2"));
   const auto x = window(g->get_input_pin("i3"));
-  auto       t = window(binop(g, Ntype_op::Sum, v, inc));
+  auto t = window(binop(g, Ntype_op::Sum, v, inc));
   window(diff(t, w)).connect_sink(g->get_output_pin("o0"));
   window(diff(t, x)).connect_sink(g->get_output_pin("o1"));
   binop(g, Ntype_op::GT, t, w).connect_sink(g->get_output_pin("o2"));
@@ -348,8 +346,8 @@ TEST(Aegraph, SignedModularSumChainFlattensOnlyAcrossWideEnoughBoundaries) {
   for (const bool subtract : {false, true}) {
     for (const int keep : {7, 8}) {
       hhds::GraphLibrary lib;
-      auto               g    = io_graph(lib, "signed_sum_chain", 8, 1);
-      const auto         sext = [&](const hhds::Pin_class& value, int bits) {
+      auto g = io_graph(lib, "signed_sum_chain", 8, 1);
+      const auto sext = [&](const hhds::Pin_class& value, int bits) {
         auto n = gu::create_typed_node(*g, Ntype_op::Sext);
         value.connect_sink(gu::setup_sink_by_name(n, "a"));
         konst(g, bits).connect_sink(gu::setup_sink_by_name(n, "b"));
@@ -357,10 +355,7 @@ TEST(Aegraph, SignedModularSumChainFlattensOnlyAcrossWideEnoughBoundaries) {
         return n.create_driver_pin(0);
       };
       const auto term = [&](int i) {
-        return binop(g,
-                     Ntype_op::And,
-                     sext(g->get_input_pin("i" + std::to_string(i)), 8),
-                     sext(g->get_input_pin("i" + std::to_string(i + 4)), 8));
+        return binop(g, Ntype_op::And, sext(g->get_input_pin("i" + std::to_string(i)), 8), sext(g->get_input_pin("i" + std::to_string(i + 4)), 8));
       };
       auto value = term(0);
       for (int i = 1; i < 4; ++i) {
@@ -388,8 +383,8 @@ TEST(Aegraph, SignedModularSumChainFlattensOnlyAcrossWideEnoughBoundaries) {
 TEST(Aegraph, TheSimProfileKeepsTheMuxChainTheSynthProfileFlattens) {
   for (const bool sim : {false, true}) {
     hhds::GraphLibrary lib;
-    auto               g    = io_graph(lib, sim ? "eq_chain_sim" : "eq_chain_synth", 3, 1);
-    auto               root = konst(g, 77);
+    auto g = io_graph(lib, sim ? "eq_chain_sim" : "eq_chain_synth", 3, 1);
+    auto root = konst(g, 77);
     for (int k = 3; k >= 0; --k) {
       auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
       binop(g, Ntype_op::EQ, g->get_input_pin("i0"), konst(g, k)).connect_sink(mux.create_sink_pin(0));
@@ -399,7 +394,7 @@ TEST(Aegraph, TheSimProfileKeepsTheMuxChainTheSynthProfileFlattens) {
       root = mux.create_driver_pin(0);
     }
     root.connect_sink(g->get_output_pin("o0"));
-    Cprop                    cp{true};
+    Cprop cp{true};
     livehd::aegraph::Options options;
     options.cost = sim ? livehd::aegraph::Options::Cost::sim : livehd::aegraph::Options::Cost::synth;
     livehd::aegraph::optimize_body(cp, g, options);
@@ -411,10 +406,10 @@ TEST(Aegraph, TheSimProfileKeepsTheMuxChainTheSynthProfileFlattens) {
 // The subtract bank is a different bank: a-b is not b-a, and neither is a+b.
 TEST(Aegraph, SumBanksStayDistinct) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "cse_sub", 2, 3);
-  auto               a = g->get_input_pin("i0");
-  auto               b = g->get_input_pin("i1");
-  const auto         diff = [&](const hhds::Pin_class& x, const hhds::Pin_class& y) {
+  auto g = io_graph(lib, "cse_sub", 2, 3);
+  auto a = g->get_input_pin("i0");
+  auto b = g->get_input_pin("i1");
+  const auto diff = [&](const hhds::Pin_class& x, const hhds::Pin_class& y) {
     auto n = gu::create_typed_node(*g, Ntype_op::Sum);
     x.connect_sink(gu::setup_sink_by_name(n, "as"));
     y.connect_sink(gu::setup_sink_by_name(n, "bs"));
@@ -433,10 +428,10 @@ TEST(Aegraph, SumBanksStayDistinct) {
 // users are CSE twins; a String of the same spelling stays apart.
 TEST(Aegraph, ConstantsOfEqualValueAndDifferentTagShareAClass) {
   hhds::GraphLibrary lib;
-  auto               g  = io_graph(lib, "cse_const_tag", 1, 2);
-  auto               a  = g->get_input_pin("i0");
-  auto               s1 = binop(g, Ntype_op::Sum, a, gu::create_const(*g, *Dlop::create_bool(true)));
-  auto               s2 = binop(g, Ntype_op::Sum, a, gu::create_const(*g, *Dlop::create_integer(1)));
+  auto g = io_graph(lib, "cse_const_tag", 1, 2);
+  auto a = g->get_input_pin("i0");
+  auto s1 = binop(g, Ntype_op::Sum, a, gu::create_const(*g, *Dlop::create_bool(true)));
+  auto s2 = binop(g, Ntype_op::Sum, a, gu::create_const(*g, *Dlop::create_integer(1)));
   s1.connect_sink(g->get_output_pin("o0"));
   s2.connect_sink(g->get_output_pin("o1"));
   const auto stats = livehd::aegraph::optimize(g, {}, checked());
@@ -447,13 +442,13 @@ TEST(Aegraph, ConstantsOfEqualValueAndDifferentTagShareAClass) {
 
 TEST(Aegraph, ColorAndSynthPolicyAreBarriers) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "cse_color", 2, 4);
-  auto               a = g->get_input_pin("i0");
-  auto               b = g->get_input_pin("i1");
-  auto               x = binop(g, Ntype_op::Xor, a, b);
-  auto               y = binop(g, Ntype_op::Xor, a, b);
-  auto               z = binop(g, Ntype_op::Xor, a, b);
-  auto               w = binop(g, Ntype_op::Xor, a, b);
+  auto g = io_graph(lib, "cse_color", 2, 4);
+  auto a = g->get_input_pin("i0");
+  auto b = g->get_input_pin("i1");
+  auto x = binop(g, Ntype_op::Xor, a, b);
+  auto y = binop(g, Ntype_op::Xor, a, b);
+  auto z = binop(g, Ntype_op::Xor, a, b);
+  auto w = binop(g, Ntype_op::Xor, a, b);
   gu::set_color(y.get_master_node(), 7);
   z.get_master_node().attr(livehd::attrs::synth_policy).set(std::string{"keep"});
   x.connect_sink(g->get_output_pin("o0"));
@@ -468,12 +463,12 @@ TEST(Aegraph, ColorAndSynthPolicyAreBarriers) {
 // Two named twins are both kept; a named twin absorbs an unnamed one.
 TEST(Aegraph, NamedTwinPolicy) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "cse_names", 2, 3);
-  auto               a = g->get_input_pin("i0");
-  auto               b = g->get_input_pin("i1");
-  auto               first  = binop(g, Ntype_op::And, a, b);
-  auto               second = binop(g, Ntype_op::And, a, b);
-  auto               third  = binop(g, Ntype_op::And, a, b);
+  auto g = io_graph(lib, "cse_names", 2, 3);
+  auto a = g->get_input_pin("i0");
+  auto b = g->get_input_pin("i1");
+  auto first = binop(g, Ntype_op::And, a, b);
+  auto second = binop(g, Ntype_op::And, a, b);
+  auto third = binop(g, Ntype_op::And, a, b);
   first.get_master_node().set_name("keep_first");
   second.get_master_node().set_name("keep_second");
   first.connect_sink(g->get_output_pin("o0"));
@@ -483,15 +478,14 @@ TEST(Aegraph, NamedTwinPolicy) {
   EXPECT_EQ(count_op(g, Ntype_op::And), 2u);
   EXPECT_EQ(stats.kept_twin, 1u);
   EXPECT_FALSE(out_driver(g, "o0") == out_driver(g, "o1")) << "two named twins both stay";
-  EXPECT_TRUE(out_driver(g, "o2") == out_driver(g, "o0") || out_driver(g, "o2") == out_driver(g, "o1"))
-      << "the unnamed twin is absorbed by a named one";
+  EXPECT_TRUE(out_driver(g, "o2") == out_driver(g, "o0") || out_driver(g, "o2") == out_driver(g, "o1")) << "the unnamed twin is absorbed by a named one";
 }
 
 TEST(Aegraph, FullyKnownConesFoldToConstants) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "fold", 1, 4);
+  auto g = io_graph(lib, "fold", 1, 4);
   // (3 + 4) * 2 -> 14, through two nodes.
-  auto sum  = binop(g, Ntype_op::Sum, konst(g, 3), konst(g, 4));
+  auto sum = binop(g, Ntype_op::Sum, konst(g, 3), konst(g, 4));
   auto mult = binop(g, Ntype_op::Mult, sum, konst(g, 2));
   mult.connect_sink(g->get_output_pin("o0"));
   // An op with a runtime operand and a 0 mask: the constant analysis alone does
@@ -530,8 +524,8 @@ TEST(Aegraph, FullyKnownConesFoldToConstants) {
 // through a '?' operand (And(?, 0) is 0 under every resolution).
 TEST(Aegraph, UnknownLiteralsAreNeverSplit) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "p7", 1, 3);
-  auto               q = gu::create_const(*g, *Dlop::from_pyrope("0ub????"));
+  auto g = io_graph(lib, "p7", 1, 3);
+  auto q = gu::create_const(*g, *Dlop::from_pyrope("0ub????"));
   ASSERT_TRUE(gu::const_of(q).has_unknowns());
 
   // Get_mask(q, [0,2)) keeps 2 unknown bits: it must stay a Get_mask over q.
@@ -572,9 +566,9 @@ TEST(Aegraph, UnknownLiteralsAreNeverSplit) {
 // member is hash-consed or folded.
 TEST(Aegraph, CombinationalCycleMembersAreOpaque) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "cycle", 1, 1);
-  auto               p = gu::create_typed_node(*g, Ntype_op::Or);
-  auto               q = gu::create_typed_node(*g, Ntype_op::Or);
+  auto g = io_graph(lib, "cycle", 1, 1);
+  auto p = gu::create_typed_node(*g, Ntype_op::Or);
+  auto q = gu::create_typed_node(*g, Ntype_op::Or);
   g->get_input_pin("i0").connect_sink(gu::setup_sink_by_name(p, "as"));
   q.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(p, "as"));
   g->get_input_pin("i0").connect_sink(gu::setup_sink_by_name(q, "as"));
@@ -596,9 +590,9 @@ TEST(Aegraph, CombinationalCycleMembersAreOpaque) {
 // leaves after inlining a constant-configured router).
 TEST(Aegraph, ConstantSelectorMuxRingIsNotACycle) {
   hhds::GraphLibrary lib;
-  auto               g  = io_graph(lib, "mux_ring", 2, 1);
-  auto               m1 = gu::create_typed_node(*g, Ntype_op::Mux);
-  auto               m2 = gu::create_typed_node(*g, Ntype_op::Mux);
+  auto g = io_graph(lib, "mux_ring", 2, 1);
+  auto m1 = gu::create_typed_node(*g, Ntype_op::Mux);
+  auto m2 = gu::create_typed_node(*g, Ntype_op::Mux);
   konst(g, 0).connect_sink(m1.create_sink_pin(0));
   g->get_input_pin("i0").connect_sink(m1.create_sink_pin(1));
   m2.create_driver_pin(0).connect_sink(m1.create_sink_pin(2));  // feedback: the dead arm
@@ -615,8 +609,8 @@ TEST(Aegraph, ConstantSelectorMuxRingIsNotACycle) {
 
 TEST(Aegraph, MuxWithEqualConnectedArmsCollapses) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "mux_same", 2, 3);
-  const auto         mux = [&](const std::vector<std::pair<int, hhds::Pin_class>>& arms) {
+  auto g = io_graph(lib, "mux_same", 2, 3);
+  const auto mux = [&](const std::vector<std::pair<int, hhds::Pin_class>>& arms) {
     auto m = gu::create_typed_node(*g, Ntype_op::Mux);
     g->get_input_pin("i0").connect_sink(m.create_sink_pin(0));
     for (const auto& [port, driver] : arms) {
@@ -625,10 +619,23 @@ TEST(Aegraph, MuxWithEqualConnectedArmsCollapses) {
     return m.create_driver_pin(0);
   };
   auto x = g->get_input_pin("i1");
-  mux({{1, x}, {2, x}}).connect_sink(g->get_output_pin("o0"));
-  mux({{1, x}, {2, x}, {3, x}}).connect_sink(g->get_output_pin("o1"));
+  mux({
+          {1, x},
+          {2, x}
+  })
+      .connect_sink(g->get_output_pin("o0"));
+  mux({
+          {1, x},
+          {2, x},
+          {3, x}
+  })
+      .connect_sink(g->get_output_pin("o1"));
   // A disconnected arm 2: the connected arms agree.
-  mux({{1, x}, {3, x}}).connect_sink(g->get_output_pin("o2"));
+  mux({
+          {1, x},
+          {3, x}
+  })
+      .connect_sink(g->get_output_pin("o2"));
   livehd::aegraph::optimize(g, {}, checked());
   EXPECT_EQ(count_op(g, Ntype_op::Mux), 0u);
   for (const char* name : {"o0", "o1", "o2"}) {
@@ -638,12 +645,12 @@ TEST(Aegraph, MuxWithEqualConnectedArmsCollapses) {
 
 TEST(Aegraph, HotmuxCollapsesOnlyWhenSoundAndExclusive) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "hot_fold", 3, 4);
-  auto               c0 = g->get_input_pin("i0");
-  auto               c1 = g->get_input_pin("i1");
-  auto               v  = g->get_input_pin("i2");
+  auto g = io_graph(lib, "hot_fold", 3, 4);
+  auto c0 = g->get_input_pin("i0");
+  auto c1 = g->get_input_pin("i1");
+  auto v = g->get_input_pin("i2");
   using Pin = hhds::Pin_class;
-  const auto         hot = [&](const Pin& a, const Pin& b, const Pin& va, const Pin& vb, const Pin& fallback) {
+  const auto hot = [&](const Pin& a, const Pin& b, const Pin& va, const Pin& vb, const Pin& fallback) {
     auto h = two_arm_hotmux(g, a, b, va, vb);
     if (!fallback.is_invalid()) {
       fallback.connect_sink(h.create_sink_pin(4));
@@ -672,7 +679,7 @@ TEST(Aegraph, HotmuxCollapsesOnlyWhenSoundAndExclusive) {
 
 // Layers of Sum(Xor(a,b), Xor(b,a)): every layer's commuted twin is a CSE hit.
 std::shared_ptr<hhds::Graph> busy_graph(hhds::GraphLibrary& lib) {
-  auto                         g = io_graph(lib, "busy", 4, 3);
+  auto g = io_graph(lib, "busy", 4, 3);
   std::vector<hhds::Pin_class> level;
   for (const char* name : {"i0", "i1", "i2", "i3"}) {
     level.push_back(g->get_input_pin(name));
@@ -694,8 +701,8 @@ std::shared_ptr<hhds::Graph> busy_graph(hhds::GraphLibrary& lib) {
 
 TEST(Aegraph, DeterministicAndIdempotent) {
   hhds::GraphLibrary lib_a, lib_b;
-  auto               a = busy_graph(lib_a);
-  auto               b = busy_graph(lib_b);
+  auto a = busy_graph(lib_a);
+  auto b = busy_graph(lib_b);
   ASSERT_EQ(signature(a), signature(b));
   const auto stats_a = livehd::aegraph::optimize(a, {}, checked());
   const auto stats_b = livehd::aegraph::optimize(b, {}, checked());
@@ -704,7 +711,7 @@ TEST(Aegraph, DeterministicAndIdempotent) {
   EXPECT_GT(stats_a.cse_merged, 0u);
 
   const auto settled = signature(a);
-  const auto again   = livehd::aegraph::optimize(a, {}, checked());
+  const auto again = livehd::aegraph::optimize(a, {}, checked());
   EXPECT_EQ(signature(a), settled) << "a second run finds nothing more";
   EXPECT_EQ(again.cse_merged + again.const_folded + again.forwarded + again.dead_removed, 0u);
 }
@@ -714,13 +721,13 @@ TEST(Aegraph, DeterministicAndIdempotent) {
 // Whatever the engine did, the result is LEC-equal to the input.
 TEST(Aegraph, ElaboratedGraphIsEquivalentToTheInput) {
   hhds::GraphLibrary lib_ref, lib_impl;
-  auto               ref  = busy_graph(lib_ref);
-  auto               impl = busy_graph(lib_impl);
+  auto ref = busy_graph(lib_ref);
+  auto impl = busy_graph(lib_impl);
   livehd::aegraph::optimize(impl, {}, checked());
   const auto arith = [](const std::shared_ptr<hhds::Graph>& g) { return count_op(g, Ntype_op::Xor) + count_op(g, Ntype_op::Sum); };
   ASSERT_LT(arith(impl), arith(ref));
   livehd::lec::Lec_options options;
-  options.cones   = "false";
+  options.cones = "false";
   options.work_budget = 10;
   const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
@@ -731,7 +738,7 @@ TEST(Aegraph, ElaboratedGraphIsEquivalentToTheInput) {
 // chain absorbs every link below it in one firing and the links leave the work to
 // it, so no quadratic pile of dead intermediate banks is built.
 std::shared_ptr<hhds::Graph> wide_chain(hhds::GraphLibrary& lib, int inputs, Ntype_op op) {
-  auto g   = io_graph(lib, "wide_chain", inputs, 1);
+  auto g = io_graph(lib, "wide_chain", inputs, 1);
   auto acc = g->get_input_pin("i0");
   for (int i = 1; i < inputs; ++i) {
     acc = binop(g, op, acc, g->get_input_pin("i" + std::to_string(i)));
@@ -752,8 +759,8 @@ TEST(Aegraph, WideChainFlattensIntoOneBank) {
   constexpr int kInputs = 150;
   for (const auto op : {Ntype_op::Or, Ntype_op::And, Ntype_op::Xor, Ntype_op::Sum, Ntype_op::Mult}) {
     hhds::GraphLibrary lib_ref, lib_impl;
-    auto               ref  = wide_chain(lib_ref, kInputs, op);
-    auto               impl = wide_chain(lib_impl, kInputs, op);
+    auto ref = wide_chain(lib_ref, kInputs, op);
+    auto impl = wide_chain(lib_impl, kInputs, op);
     livehd::aegraph::optimize(impl, {}, checked());
     ASSERT_EQ(count_op(impl, op), 1u) << Ntype::get_name(op) << ": classic leaves one banked cell, so must the e-graph";
     for (auto node : impl->body().nodes()) {
@@ -765,7 +772,7 @@ TEST(Aegraph, WideChainFlattensIntoOneBank) {
       continue;  // the 8-bit product of 150 inputs is not worth a proof
     }
     livehd::lec::Lec_options options;
-    options.cones   = "false";
+    options.cones = "false";
     options.work_budget = 10;
     const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
     EXPECT_NE(result.verdict, livehd::lec::Verdict::Refuted) << result.detail;
@@ -776,12 +783,12 @@ TEST(Aegraph, WideChainFlattensIntoOneBank) {
 // per-operand rescan in rewire) leaves O(k^2) = 12M pool entries (~100 MB) behind;
 // the linear flatten stays within a few hundred KB of e-graph tables.
 TEST(Aegraph, VeryWideChainDoesWorkLinearInTheWidth) {
-  constexpr int      kInputs = 5000;
+  constexpr int kInputs = 5000;
   hhds::GraphLibrary lib;
-  auto               g     = wide_chain(lib, kInputs, Ntype_op::Or);
-  const auto         start = std::chrono::steady_clock::now();
-  const auto         stats = livehd::aegraph::optimize(g, {});
-  const auto         secs  = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  auto g = wide_chain(lib, kInputs, Ntype_op::Or);
+  const auto start = std::chrono::steady_clock::now();
+  const auto stats = livehd::aegraph::optimize(g, {});
+  const auto secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   EXPECT_EQ(count_op(g, Ntype_op::Or), 1u);
   EXPECT_LT(stats.aeg_bytes, size_t{2} << 20) << "pool entries must stay linear in the chain width";
   EXPECT_LT(secs, 20.0);
@@ -791,8 +798,8 @@ TEST(Aegraph, VeryWideChainDoesWorkLinearInTheWidth) {
 // links above it still merge into one cell.
 TEST(Aegraph, SharedChainLinkStopsTheFlatten) {
   hhds::GraphLibrary lib_ref, lib_impl;
-  const auto         build = [](hhds::GraphLibrary& lib) {
-    auto g   = io_graph(lib, "shared_link", 6, 2);
+  const auto build = [](hhds::GraphLibrary& lib) {
+    auto g = io_graph(lib, "shared_link", 6, 2);
     auto acc = binop(g, Ntype_op::Or, g->get_input_pin("i0"), g->get_input_pin("i1"));
     acc.connect_sink(g->get_output_pin("o1"));  // the shared link has a second reader
     for (int i = 2; i < 6; ++i) {
@@ -801,12 +808,12 @@ TEST(Aegraph, SharedChainLinkStopsTheFlatten) {
     acc.connect_sink(g->get_output_pin("o0"));
     return g;
   };
-  auto ref  = build(lib_ref);
+  auto ref = build(lib_ref);
   auto impl = build(lib_impl);
   livehd::aegraph::optimize(impl, {}, checked());
   EXPECT_EQ(count_op(impl, Ntype_op::Or), 2u) << "the shared Or(i0,i1) and one bank over it plus i2..i5";
   livehd::lec::Lec_options options;
-  options.cones   = "false";
+  options.cones = "false";
   options.work_budget = 10;
   const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
@@ -830,8 +837,8 @@ size_t driven_edges(const std::shared_ptr<hhds::Graph>& g) {
 TEST(Aegraph, ProbeReportsTheLargestFootprintAndInUseBytes) {
   using livehd::cprop_summary::Probe;
   hhds::GraphLibrary lib;
-  auto               g        = busy_graph(lib);
-  const auto         nodes_in = [&] {
+  auto g = busy_graph(lib);
+  const auto nodes_in = [&] {
     size_t n = 0;
     for ([[maybe_unused]] auto node : g->body().nodes()) {
       ++n;
@@ -839,8 +846,8 @@ TEST(Aegraph, ProbeReportsTheLargestFootprintAndInUseBytes) {
     return n;
   }();
   const auto edges_in = driven_edges(g);
-  Probe      probe(*g, true);
-  const auto stats  = livehd::aegraph::optimize(g, {});
+  Probe probe(*g, true);
+  const auto stats = livehd::aegraph::optimize(g, {});
   const auto record = probe.finish(*g, "busy", stats.rules_fired, stats.aeg_bytes, stats.aeg_cap_bytes);
   ASSERT_LT(record.nodes_out, nodes_in) << "the fixture must shrink";
   EXPECT_EQ(record.nodes_in, nodes_in);
@@ -857,10 +864,10 @@ TEST(Aegraph, ProbeReportsTheLargestFootprintAndInUseBytes) {
 std::string run_pass_aegraph(const Eprp_var::Eprp_dict& labels) {
   static std::once_flag once;
   std::call_once(once, [] { Pass_aegraph::setup(); });
-  static int         serial = 0;
+  static int serial = 0;
   hhds::GraphLibrary lib;
-  auto               g   = io_graph(lib, "lanes" + std::to_string(serial++), 2, 1);
-  auto               shl = gu::create_typed_node(*g, Ntype_op::SHL);
+  auto g = io_graph(lib, "lanes" + std::to_string(serial++), 2, 1);
+  auto shl = gu::create_typed_node(*g, Ntype_op::SHL);
   gu::setup_sink_by_name(shl, "a").connect_driver(g->get_input_pin("i0"));
   gu::setup_sink_by_name(shl, "b").connect_driver(konst(g, 4));
   gu::set_ubits(shl.create_driver_pin(0), 8);
@@ -868,13 +875,16 @@ std::string run_pass_aegraph(const Eprp_var::Eprp_dict& labels) {
   Eprp_var var;
   var.graphs.push_back(g);
   Pass::eprp.run_method_now("pass.aegraph", var, labels);
-  return std::to_string(count_op(g, Ntype_op::Get_mask)) + "/" + std::to_string(count_op(g, Ntype_op::Or)) + "/"
-         + std::to_string(count_op(g, Ntype_op::Sum));
+  return std::to_string(count_op(g, Ntype_op::Get_mask)) + "/" + std::to_string(count_op(g, Ntype_op::Or)) + "/" + std::to_string(count_op(g, Ntype_op::Sum));
 }
 
 TEST(PassAegraph, LowLaneNarrowingRunsBeforeAndAfterBitwidth) {
-  const auto before = run_pass_aegraph({{"after_bitwidth", "false"}});
-  const auto after  = run_pass_aegraph({{"after_bitwidth", "true"}});
+  const auto before = run_pass_aegraph({
+      {"after_bitwidth", "false"}
+  });
+  const auto after = run_pass_aegraph({
+      {"after_bitwidth", "true"}
+  });
   EXPECT_EQ(before, "1/1/1") << "the fixture narrows: one Get_mask, one Or, one (narrower) Sum";
   EXPECT_EQ(after, before) << "the slot after pass.bitwidth runs the same steps";
 }
@@ -896,8 +906,8 @@ TEST(Aegraph, PostStepsKeepTheGraphEquivalent) {
     return g;
   };
   hhds::GraphLibrary lib_ref, lib_impl;
-  auto               ref  = build(lib_ref);
-  auto               impl = build(lib_impl);
+  auto ref = build(lib_ref);
+  auto impl = build(lib_impl);
   livehd::aegraph::optimize(impl, {}, checked());
   Cprop{true}.do_post(impl);
   // The constant-true enable is folded away by the post step.
@@ -907,12 +917,11 @@ TEST(Aegraph, PostStepsKeepTheGraphEquivalent) {
     }
   }
   livehd::lec::Lec_options options;
-  options.cones   = "false";
+  options.cones = "false";
   options.work_budget = 10;
   const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
   EXPECT_NE(result.verdict, livehd::lec::Verdict::Refuted) << result.detail;
 }
-
 
 // ---- milestone G: the packed ready/valid shape of br_amba_axi_demux ---------------
 
@@ -925,8 +934,15 @@ AEG_NATIVE_RULE(test_rxor_via_mult, simplify, 50, Ntype_op::Rxor) {
     return;
   }
   using livehd::aegraph::Operand;
-  const auto twice = ctx.make(Ntype_op::Mult, {Operand{0, root.ops[0].cls}, Operand{0, ctx.konst(2)}});
-  out.subsume(ctx.make(Ntype_op::Get_mask, {Operand{0, twice}, Operand{2, ctx.konst(1)}, Operand{3, ctx.konst(2)}}));
+  const auto twice = ctx.make(Ntype_op::Mult, {
+                                                  Operand{0, root.ops[0].cls},
+                                                  Operand{0,    ctx.konst(2)}
+  });
+  out.subsume(ctx.make(Ntype_op::Get_mask, {
+                                               Operand{0,        twice},
+                                               Operand{2, ctx.konst(1)},
+                                               Operand{3, ctx.konst(2)}
+  }));
 }
 
 hhds::Pin_class bit_of(const std::shared_ptr<hhds::Graph>& g, const hhds::Pin_class& word, int bit) {
@@ -948,7 +964,7 @@ std::shared_ptr<hhds::Graph> packed_ring(hhds::GraphLibrary& lib, const char* na
   std::vector<hhds::Pin_class> v(3), r(3);
   for (int i = 0; i < 3; ++i) {
     const auto req = bit_of(g, g->get_input_pin("i" + std::to_string(i)), 0);
-    auto       a   = gu::create_typed_node(*g, Ntype_op::And);
+    auto a = gu::create_typed_node(*g, Ntype_op::And);
     req.connect_sink(gu::setup_sink_by_name(a, "as"));
     bit_of(g, rpack.create_driver_pin(0), i).connect_sink(gu::setup_sink_by_name(a, "as"));
     gu::set_ubits(a.create_driver_pin(0), 1);
@@ -980,8 +996,8 @@ std::shared_ptr<hhds::Graph> packed_ring(hhds::GraphLibrary& lib, const char* na
 // The reference for the two ring tests: the same ring with the rule engine off (the pre-pass that cuts the
 // false cycle, CSE and constant folds only). The raw ring is a word-level cycle the LEC encoder refuses.
 std::shared_ptr<hhds::Graph> rules_off_ring(hhds::GraphLibrary& lib, const char* name) {
-  auto                     g = packed_ring(lib, name);
-  Cprop                    cp;
+  auto g = packed_ring(lib, name);
+  Cprop cp;
   livehd::aegraph::Options off;
   off.rules_off = true;
   (void)livehd::aegraph::optimize_body(cp, g, off);
@@ -992,8 +1008,8 @@ std::shared_ptr<hhds::Graph> rules_off_ring(hhds::GraphLibrary& lib, const char*
 // result proves equal to the rules-off reference, and the engine's own packed-slice rules finish the job.
 TEST(Aegraph, PackedFalseCycleIsResolvedInThePrePass) {
   hhds::GraphLibrary lib_orig, lib_aeg;
-  auto               orig = rules_off_ring(lib_orig, "ring_orig");
-  auto               aeg  = packed_ring(lib_aeg, "ring_aeg");
+  auto orig = rules_off_ring(lib_orig, "ring_orig");
+  auto aeg = packed_ring(lib_aeg, "ring_aeg");
   Cprop cp;
   const auto stats = livehd::aegraph::optimize_body(cp, aeg, checked());
   EXPECT_EQ(stats.opaque, 0u) << "the false cycle is cut before the build";
@@ -1009,7 +1025,7 @@ TEST(Aegraph, PackedFalseCycleIsResolvedInThePrePass) {
     }
   }
   livehd::lec::Lec_options options;
-  options.cones   = "false";
+  options.cones = "false";
   options.work_budget = 20;
   const auto result = livehd::lec::prove_equal(orig.get(), aeg.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
@@ -1019,12 +1035,12 @@ TEST(Aegraph, PackedFalseCycleIsResolvedInThePrePass) {
 // equal to the rules-off reference and leaves no unstamped cell behind.
 TEST(Aegraph, PreflightEngineOnTheDemuxShapeIsStampedAndEquivalent) {
   hhds::GraphLibrary lib_orig, lib_aeg;
-  auto               orig = rules_off_ring(lib_orig, "pf_orig");
-  auto               aeg  = packed_ring(lib_aeg, "pf_aeg");
-  Cprop                   cp;
+  auto orig = rules_off_ring(lib_orig, "pf_orig");
+  auto aeg = packed_ring(lib_aeg, "pf_aeg");
+  Cprop cp;
   livehd::aegraph::Options options = checked();
-  options.preflight                 = true;
-  const auto stats                  = livehd::aegraph::optimize_body(cp, aeg, options);
+  options.preflight = true;
+  const auto stats = livehd::aegraph::optimize_body(cp, aeg, options);
   EXPECT_EQ(stats.refused, 0u);
   for (auto node : aeg->body().nodes()) {
     const auto op = gu::type_op_of(node);
@@ -1034,7 +1050,7 @@ TEST(Aegraph, PreflightEngineOnTheDemuxShapeIsStampedAndEquivalent) {
     EXPECT_NE(gu::bits_of(node.create_driver_pin(0)), 0) << "an unstamped " << Ntype::get_name(op) << " cell reaches the LEC encoder";
   }
   livehd::lec::Lec_options lec;
-  lec.cones   = "false";
+  lec.cones = "false";
   lec.work_budget = 20;
   const auto result = livehd::lec::prove_equal(orig.get(), aeg.get(), lec);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
@@ -1062,12 +1078,12 @@ TEST(Aegraph, PreflightStampsBoundedNewCellsAndRefusesUnboundedOnes) {
     return g;
   };
   livehd::aegraph::Options options = checked();
-  options.rules_only               = "test_rxor_via_mult";
+  options.rules_only = "test_rxor_via_mult";
 
   // Without preflight a new cell is left to bitwidth.
   hhds::GraphLibrary lib_off;
-  auto               plain = build(lib_off, "pf_plain", false);
-  const auto         off   = livehd::aegraph::optimize(plain, {}, options);
+  auto plain = build(lib_off, "pf_plain", false);
+  const auto off = livehd::aegraph::optimize(plain, {}, options);
   EXPECT_EQ(off.refused, 0u);
   EXPECT_EQ(count_op(plain, Ntype_op::Rxor), 0u);
   ASSERT_EQ(count_op(plain, Ntype_op::Mult), 1u);
@@ -1080,9 +1096,9 @@ TEST(Aegraph, PreflightStampsBoundedNewCellsAndRefusesUnboundedOnes) {
   options.preflight = true;
   // A declared 8-bit input bounds Mult(i0, 2) to [0, 510]: stamped unsigned 9 bits.
   hhds::GraphLibrary lib_declared;
-  auto               declared = build(lib_declared, "pf_declared", true);
-  Cprop              cp;
-  const auto         ok = livehd::aegraph::optimize_body(cp, declared, options);
+  auto declared = build(lib_declared, "pf_declared", true);
+  Cprop cp;
+  const auto ok = livehd::aegraph::optimize_body(cp, declared, options);
   EXPECT_EQ(ok.refused, 0u);
   EXPECT_GE(ok.stamped, 1u);
   for (auto node : declared->body().nodes()) {
@@ -1094,8 +1110,8 @@ TEST(Aegraph, PreflightStampsBoundedNewCellsAndRefusesUnboundedOnes) {
 
   // An undeclared input has no bound: the engine REFUSES the rewrite and keeps only what needs no new cell.
   hhds::GraphLibrary lib_refuse;
-  auto               stamped = build(lib_refuse, "pf_refuse", false);
-  const auto         on      = livehd::aegraph::optimize_body(cp, stamped, options);
+  auto stamped = build(lib_refuse, "pf_refuse", false);
+  const auto on = livehd::aegraph::optimize_body(cp, stamped, options);
   EXPECT_EQ(on.refused, 1u) << "Mult(i0, 2) over an undeclared input is unbounded: nothing can stamp it";
   EXPECT_EQ(count_op(stamped, Ntype_op::Mult), 0u) << "the refused rewrite is not elaborated";
   EXPECT_EQ(count_op(stamped, Ntype_op::Rxor), 1u) << "the original cell stays";
@@ -1103,11 +1119,11 @@ TEST(Aegraph, PreflightStampsBoundedNewCellsAndRefusesUnboundedOnes) {
   // Options::stamp_new (the run after pass.bitwidth): the same stamps, but an unstampable rewrite only keeps THAT
   // member's original node; the body is never refused and the rest of the run still elaborates.
   livehd::aegraph::Options after = checked();
-  after.rules_only               = "test_rxor_via_mult";
-  after.stamp_new                = true;
+  after.rules_only = "test_rxor_via_mult";
+  after.stamp_new = true;
   hhds::GraphLibrary lib_new_ok;
-  auto               new_ok = build(lib_new_ok, "sn_declared", true);
-  const auto         sn_ok  = livehd::aegraph::optimize_body(cp, new_ok, after);
+  auto new_ok = build(lib_new_ok, "sn_declared", true);
+  const auto sn_ok = livehd::aegraph::optimize_body(cp, new_ok, after);
   EXPECT_EQ(sn_ok.refused, 0u);
   EXPECT_EQ(sn_ok.stamp_kept, 0u);
   EXPECT_GE(sn_ok.stamped, 1u);
@@ -1117,8 +1133,8 @@ TEST(Aegraph, PreflightStampsBoundedNewCellsAndRefusesUnboundedOnes) {
     }
   }
   hhds::GraphLibrary lib_new_keep;
-  auto               new_keep = build(lib_new_keep, "sn_keep", false);
-  const auto         sn_keep  = livehd::aegraph::optimize_body(cp, new_keep, after);
+  auto new_keep = build(lib_new_keep, "sn_keep", false);
+  const auto sn_keep = livehd::aegraph::optimize_body(cp, new_keep, after);
   EXPECT_EQ(sn_keep.refused, 0u) << "stamp_new decides per member, never for the whole body";
   EXPECT_EQ(sn_keep.stamp_kept, 1u);
   EXPECT_EQ(count_op(new_keep, Ntype_op::Mult), 0u) << "no unstamped cell is created";
@@ -1127,8 +1143,8 @@ TEST(Aegraph, PreflightStampsBoundedNewCellsAndRefusesUnboundedOnes) {
 
 // The width tag of the rule table (RULES.md `width`): a rule that reads a width fact is a bit rule.
 TEST(Aegraph, RuleTableTagsTheRulesThatReadWidthFacts) {
-  auto&      reg = livehd::aegraph::rt::Registry::instance();
-  const auto id  = reg.find("ident_drop");
+  auto& reg = livehd::aegraph::rt::Registry::instance();
+  const auto id = reg.find("ident_drop");
   ASSERT_TRUE(id.has_value());
   EXPECT_FALSE(reg.rule(*id).bits) << "ident_drop needs no width fact";
   const auto bit = reg.find("getmask_fits");
@@ -1146,17 +1162,17 @@ TEST(Aegraph, RuleTableTagsTheRulesThatReadWidthFacts) {
 // into C (flatten) would leave A' as a second i0 + i1; the twin group has two readers, so the sum stays shared.
 TEST(Aegraph, TwinReadersBlockFlattenOfASharedSum) {
   hhds::GraphLibrary lib;
-  auto               g  = io_graph(lib, "twin_readers", 3, 2);
-  auto               a  = binop(g, Ntype_op::Sum, g->get_input_pin("i0"), g->get_input_pin("i1"));
-  auto               c  = binop(g, Ntype_op::Sum, a, g->get_input_pin("i2"));
-  auto               a2 = binop(g, Ntype_op::Sum, g->get_input_pin("i0"), g->get_input_pin("i1"));
+  auto g = io_graph(lib, "twin_readers", 3, 2);
+  auto a = binop(g, Ntype_op::Sum, g->get_input_pin("i0"), g->get_input_pin("i1"));
+  auto c = binop(g, Ntype_op::Sum, a, g->get_input_pin("i2"));
+  auto a2 = binop(g, Ntype_op::Sum, g->get_input_pin("i0"), g->get_input_pin("i1"));
   c.connect_sink(g->get_output_pin("o0"));
   a2.connect_sink(g->get_output_pin("o1"));
 
   livehd::aegraph::optimize(g, {}, checked());
   EXPECT_EQ(count_op(g, Ntype_op::Sum), 2u) << "i0 + i1 is built once and read by the output and by the outer sum";
   const auto outer = out_driver(g, "o0").get_master_node();
-  size_t     n     = 0;
+  size_t n = 0;
   for ([[maybe_unused]] auto sink : outer.inp_sorted_pins()) {
     ++n;
   }
@@ -1168,11 +1184,11 @@ TEST(Aegraph, TwinReadersBlockFlattenOfASharedSum) {
 // so the same shape over a latch's Q is left alone, while a flop's din is rewritten.
 TEST(Aegraph, LatchHoldMuxIsARootAndAFlopHoldIsLaneFactored) {
   const auto build = [](hhds::GraphLibrary& lib, std::string_view name, Ntype_op state) {
-    auto g    = io_graph(lib, name, 3, 1);
-    auto reg  = gu::create_typed_node(*g, state);
-    auto q    = reg.create_driver_pin(0);
-    auto sm   = gu::create_set_mask(*g, q, g->get_input_pin("i1"), 2, 3);
-    auto mux  = gu::create_typed_node(*g, Ntype_op::Mux);
+    auto g = io_graph(lib, name, 3, 1);
+    auto reg = gu::create_typed_node(*g, state);
+    auto q = reg.create_driver_pin(0);
+    auto sm = gu::create_set_mask(*g, q, g->get_input_pin("i1"), 2, 3);
+    auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
     g->get_input_pin("i0").connect_sink(mux.create_sink_pin(0));
     q.connect_sink(mux.create_sink_pin(1));
     sm.create_driver_pin(0).connect_sink(mux.create_sink_pin(2));
@@ -1182,11 +1198,11 @@ TEST(Aegraph, LatchHoldMuxIsARootAndAFlopHoldIsLaneFactored) {
   };
   hhds::GraphLibrary lib_latch, lib_flop;
   auto [latch_g, latch] = build(lib_latch, "latch_hold", Ntype_op::Latch);
-  auto [flop_g, flop]   = build(lib_flop, "flop_hold", Ntype_op::Flop);
+  auto [flop_g, flop] = build(lib_flop, "flop_hold", Ntype_op::Flop);
   livehd::aegraph::optimize(latch_g, {}, checked());
   livehd::aegraph::optimize(flop_g, {}, checked());
   const auto latch_din = gu::get_driver_of_sink_name(latch, "din").get_master_node();
-  const auto flop_din  = gu::get_driver_of_sink_name(flop, "din").get_master_node();
+  const auto flop_din = gu::get_driver_of_sink_name(flop, "din").get_master_node();
   EXPECT_EQ(gu::type_op_of(latch_din), Ntype_op::Mux) << "the latch hold mux is a root: no rule rewrites it";
   EXPECT_EQ(gu::type_op_of(flop_din), Ntype_op::Set_mask) << "a flop's din is lane-factored";
 }
@@ -1195,16 +1211,16 @@ TEST(Aegraph, LatchHoldMuxIsARootAndAFlopHoldIsLaneFactored) {
 // that spans lanes) resolves it without the word.
 TEST(Aegraph, PackedLaneReadsResolveThroughTheLayout) {
   hhds::GraphLibrary lib;
-  auto               g   = io_graph(lib, "lane_reads", 2, 3);
-  auto               low = gu::create_set_mask(*g, konst(g, 0), g->get_input_pin("i0"), 0, 8);
-  auto               top = gu::create_set_mask(*g, low.create_driver_pin(0), g->get_input_pin("i1"), 8, 16);
-  auto               sra = gu::create_typed_node(*g, Ntype_op::SRA);
+  auto g = io_graph(lib, "lane_reads", 2, 3);
+  auto low = gu::create_set_mask(*g, konst(g, 0), g->get_input_pin("i0"), 0, 8);
+  auto top = gu::create_set_mask(*g, low.create_driver_pin(0), g->get_input_pin("i1"), 8, 16);
+  auto sra = gu::create_typed_node(*g, Ntype_op::SRA);
   gu::setup_sink_by_name(sra, "a").connect_driver(top.create_driver_pin(0));
   gu::setup_sink_by_name(sra, "b").connect_driver(konst(g, 8));
   sra.create_driver_pin(0).connect_sink(g->get_output_pin("o0"));
   // A window across both lanes of a pack nobody else reads.
-  auto low2     = gu::create_set_mask(*g, konst(g, 0), g->get_input_pin("i1"), 0, 8);
-  auto top2     = gu::create_set_mask(*g, low2.create_driver_pin(0), g->get_input_pin("i0"), 8, 16);
+  auto low2 = gu::create_set_mask(*g, konst(g, 0), g->get_input_pin("i1"), 0, 8);
+  auto top2 = gu::create_set_mask(*g, low2.create_driver_pin(0), g->get_input_pin("i0"), 8, 16);
   auto straddle = gu::create_get_mask(*g, top2.create_driver_pin(0), 4, 12);
   straddle.create_driver_pin(0).connect_sink(g->get_output_pin("o1"));
   // A write that covers the top lane of a pack and extends past it: [4, 12) over a pack of two 4-bit lanes.
@@ -1218,8 +1234,7 @@ TEST(Aegraph, PackedLaneReadsResolveThroughTheLayout) {
   const auto o0 = out_driver(g, "o0");
   EXPECT_NE(gu::type_op_of(o0.get_master_node()), Ntype_op::Set_mask);
   EXPECT_EQ(count_op(g, Ntype_op::Set_mask), 0u) << "the chain is a pack (setmask_to_concat) and then dead";
-  EXPECT_EQ(gu::type_op_of(out_driver(g, "o1").get_master_node()), Ntype_op::Concat)
-      << "a window across two lanes of a private pack is the narrower pack";
+  EXPECT_EQ(gu::type_op_of(out_driver(g, "o1").get_master_node()), Ntype_op::Concat) << "a window across two lanes of a private pack is the narrower pack";
 }
 
 // A structured gate array packs more than 64 single-bit results, but only a small window of the pack is read.
@@ -1227,9 +1242,9 @@ TEST(Aegraph, PackedLaneReadsResolveThroughTheLayout) {
 TEST(Aegraph, NarrowReadOfALargeConcatDropsUnusedLanes) {
   for (bool shared : {false, true}) {
     hhds::GraphLibrary lib;
-    constexpr int      kLanes = 80;
-    auto               g      = io_graph(lib, "large_pack", kLanes, shared ? 2 : 1);
-    auto               pack   = gu::create_typed_node(*g, Ntype_op::Concat);
+    constexpr int kLanes = 80;
+    auto g = io_graph(lib, "large_pack", kLanes, shared ? 2 : 1);
+    auto pack = gu::create_typed_node(*g, Ntype_op::Concat);
     for (int lane = 0; lane < kLanes; ++lane) {
       g->get_input_pin("i" + std::to_string(lane)).connect_sink(pack.create_sink_pin(2 * lane));
       konst(g, 1).connect_sink(pack.create_sink_pin(2 * lane + 1));
@@ -1264,10 +1279,10 @@ TEST(Aegraph, NarrowReadOfALargeConcatDropsUnusedLanes) {
 TEST(Aegraph, MaskIdentityRetainsANarrowPhysicalWindow) {
   for (bool through_or : {false, true}) {
     hhds::GraphLibrary lib;
-    auto               g    = io_graph(lib, "physical_mask_window", 2, 1);
-    const auto         high = gu::create_get_mask(*g, g->get_input_pin("i0"), 0, 1).create_driver_pin(0);
-    const auto         low  = gu::create_get_mask(*g, g->get_input_pin("i1"), 0, 1).create_driver_pin(0);
-    auto               pack = gu::create_typed_node(*g, Ntype_op::Concat);
+    auto g = io_graph(lib, "physical_mask_window", 2, 1);
+    const auto high = gu::create_get_mask(*g, g->get_input_pin("i0"), 0, 1).create_driver_pin(0);
+    const auto low = gu::create_get_mask(*g, g->get_input_pin("i1"), 0, 1).create_driver_pin(0);
+    auto pack = gu::create_typed_node(*g, Ntype_op::Concat);
     high.connect_sink(pack.create_sink_pin(0));
     konst(g, 1).connect_sink(pack.create_sink_pin(1));
     konst(g, 0).connect_sink(pack.create_sink_pin(2));
@@ -1280,7 +1295,7 @@ TEST(Aegraph, MaskIdentityRetainsANarrowPhysicalWindow) {
     }
     gu::create_get_mask(*g, wide, 0, 1).create_driver_pin(0).connect_sink(g->get_output_pin("o0"));
 
-    auto options       = checked();
+    auto options = checked();
     options.rules_only = "getmask_fits";
     livehd::aegraph::optimize(g, {}, options);
     const auto result = out_driver(g, "o0").get_master_node();
@@ -1294,13 +1309,13 @@ TEST(Aegraph, MaskIdentityRetainsANarrowPhysicalWindow) {
 
 TEST(Aegraph, OrPackNarrowsPaddedSliceCarriers) {
   hhds::GraphLibrary lib;
-  auto               g      = io_graph(lib, "or_pack_slice_carriers", 3, 1);
-  auto               packed = gu::create_typed_node(*g, Ntype_op::Or);
+  auto g = io_graph(lib, "or_pack_slice_carriers", 3, 1);
+  auto packed = gu::create_typed_node(*g, Ntype_op::Or);
   g->get_io()->set_bits("o0", 68);
   gu::set_ubits(packed.create_driver_pin(0), 68);
   for (int field = 0; field < 3; ++field) {
-    const auto low    = gu::create_get_mask(*g, g->get_input_pin("i" + std::to_string(field)), 0, 2).create_driver_pin(0);
-    auto       padded = gu::create_typed_node(*g, Ntype_op::Concat);
+    const auto low = gu::create_get_mask(*g, g->get_input_pin("i" + std::to_string(field)), 0, 2).create_driver_pin(0);
+    auto padded = gu::create_typed_node(*g, Ntype_op::Concat);
     konst(g, 0).connect_sink(padded.create_sink_pin(0));
     konst(g, 2).connect_sink(padded.create_sink_pin(1));
     low.connect_sink(padded.create_sink_pin(2));
@@ -1316,7 +1331,7 @@ TEST(Aegraph, OrPackNarrowsPaddedSliceCarriers) {
   }
   packed.create_driver_pin(0).connect_sink(g->get_output_pin("o0"));
 
-  auto options       = checked();
+  auto options = checked();
   options.rules_only = "getmask_fits+or_pack_to_concat";
   livehd::aegraph::optimize(g, {}, options);
   const auto result = out_driver(g, "o0").get_master_node();
@@ -1328,7 +1343,7 @@ TEST(Aegraph, OrPackNarrowsPaddedSliceCarriers) {
       continue;
     }
     ASSERT_EQ(lane.width, 2);
-    const auto window  = gu::bit_range(lane.value.get_master_node());
+    const auto window = gu::bit_range(lane.value.get_master_node());
     const auto carrier = window ? window->second - window->first : gu::concat_total_width(lane.value.get_master_node());
     ASSERT_GT(carrier, 0);
     EXPECT_LE(carrier, lane.width) << "a value range cannot narrow its structural carrier";
@@ -1337,26 +1352,26 @@ TEST(Aegraph, OrPackNarrowsPaddedSliceCarriers) {
 
 TEST(Aegraph, ConcatKeepsAPaddedLeadingCarrierWindow) {
   hhds::GraphLibrary lib;
-  auto               g      = io_graph(lib, "padded_leading_carrier", 2, 1);
-  const auto         high   = gu::create_get_mask(*g, g->get_input_pin("i0"), 0, 1).create_driver_pin(0);
-  const auto         low    = gu::create_get_mask(*g, g->get_input_pin("i1"), 0, 1).create_driver_pin(0);
-  auto               source = gu::create_typed_node(*g, Ntype_op::Concat);
+  auto g = io_graph(lib, "padded_leading_carrier", 2, 1);
+  const auto high = gu::create_get_mask(*g, g->get_input_pin("i0"), 0, 1).create_driver_pin(0);
+  const auto low = gu::create_get_mask(*g, g->get_input_pin("i1"), 0, 1).create_driver_pin(0);
+  auto source = gu::create_typed_node(*g, Ntype_op::Concat);
   high.connect_sink(source.create_sink_pin(0));
   konst(g, 1).connect_sink(source.create_sink_pin(1));
   konst(g, 0).connect_sink(source.create_sink_pin(2));
   konst(g, 4).connect_sink(source.create_sink_pin(3));
   low.connect_sink(source.create_sink_pin(4));
   konst(g, 1).connect_sink(source.create_sink_pin(5));
-  auto wide   = gu::create_get_mask(*g, source.create_driver_pin(0), 0, 5).create_driver_pin(0);
+  auto wide = gu::create_get_mask(*g, source.create_driver_pin(0), 0, 5).create_driver_pin(0);
   auto narrow = gu::create_get_mask(*g, wide, 0, 1).create_driver_pin(0);
-  auto pack   = gu::create_typed_node(*g, Ntype_op::Concat);
+  auto pack = gu::create_typed_node(*g, Ntype_op::Concat);
   wide.connect_sink(pack.create_sink_pin(0));
   konst(g, 5).connect_sink(pack.create_sink_pin(1));
   narrow.connect_sink(pack.create_sink_pin(2));
   konst(g, 1).connect_sink(pack.create_sink_pin(3));
   pack.create_driver_pin(0).connect_sink(g->get_output_pin("o0"));
 
-  auto options       = checked();
+  auto options = checked();
   options.rules_only = "concat_lanes+getmask_fits";
   livehd::aegraph::optimize(g, {}, options);
   const auto result = out_driver(g, "o0").get_master_node();
@@ -1371,10 +1386,10 @@ TEST(Aegraph, ConcatKeepsAPaddedLeadingCarrierWindow) {
 TEST(Aegraph, ConcatTrimsOnlyUnsignedLeadingLanePadding) {
   for (bool negative : {false, true}) {
     hhds::GraphLibrary lib;
-    auto               g    = io_graph(lib, "leading_lane_padding", 2, 1);
-    auto               high = negative ? konst(g, -1) : gu::create_get_mask(*g, g->get_input_pin("i0"), 0, 2).create_driver_pin(0);
-    auto               low  = gu::create_get_mask(*g, g->get_input_pin("i1"), 0, 2).create_driver_pin(0);
-    auto               pack = gu::create_typed_node(*g, Ntype_op::Concat);
+    auto g = io_graph(lib, "leading_lane_padding", 2, 1);
+    auto high = negative ? konst(g, -1) : gu::create_get_mask(*g, g->get_input_pin("i0"), 0, 2).create_driver_pin(0);
+    auto low = gu::create_get_mask(*g, g->get_input_pin("i1"), 0, 2).create_driver_pin(0);
+    auto pack = gu::create_typed_node(*g, Ntype_op::Concat);
     high.connect_sink(pack.create_sink_pin(0));
     konst(g, 4).connect_sink(pack.create_sink_pin(1));
     low.connect_sink(pack.create_sink_pin(2));
@@ -1396,15 +1411,15 @@ TEST(Aegraph, ConcatTrimsOnlyUnsignedLeadingLanePadding) {
 // "concat-lane-width"), so the lane keeps a mask: no Concat leaves the engine with a lane wider than its window.
 TEST(Aegraph, AConcatLaneIsNeverDrivenWiderThanItsWindow) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "lane_window", 2, 1);
+  auto g = io_graph(lib, "lane_window", 2, 1);
   // y fits three bits; binop declares it eight.
   auto lo0 = gu::create_get_mask(*g, g->get_input_pin("i0"), 0, 3).create_driver_pin(0);
   auto lo1 = gu::create_get_mask(*g, g->get_input_pin("i1"), 0, 3).create_driver_pin(0);
   gu::set_ubits(lo0, 3);
   gu::set_ubits(lo1, 3);
-  const auto y   = binop(g, Ntype_op::Xor, lo0, lo1);
-  auto       low = gu::create_get_mask(*g, y, 0, 4).create_driver_pin(0);
-  auto       top = gu::create_get_mask(*g, g->get_input_pin("i1"), 4, 8).create_driver_pin(0);
+  const auto y = binop(g, Ntype_op::Xor, lo0, lo1);
+  auto low = gu::create_get_mask(*g, y, 0, 4).create_driver_pin(0);
+  auto top = gu::create_get_mask(*g, g->get_input_pin("i1"), 4, 8).create_driver_pin(0);
   gu::set_ubits(low, 4);
   gu::set_ubits(top, 4);
   // {top, low}: lane 0 (port 0) is the high lane, each four bits wide.
@@ -1430,8 +1445,8 @@ TEST(Aegraph, AConcatLaneIsNeverDrivenWiderThanItsWindow) {
 // that names a connected arm is that arm.
 TEST(Aegraph, NaryMuxOutOfRangeSelectionIsAnAltOfZero) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "mux_oob", 3, 3);
-  const auto         nary = [&](int64_t sel, std::initializer_list<hhds::Port_id> ports) {
+  auto g = io_graph(lib, "mux_oob", 3, 3);
+  const auto nary = [&](int64_t sel, std::initializer_list<hhds::Port_id> ports) {
     auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
     konst(g, sel).connect_sink(mux.create_sink_pin(0));
     int n = 0;
@@ -1440,7 +1455,7 @@ TEST(Aegraph, NaryMuxOutOfRangeSelectionIsAnAltOfZero) {
     }
     return mux.create_driver_pin(0);
   };
-  nary(1, {1, 3}).connect_sink(g->get_output_pin("o0"));  // arm 2 is disconnected: '?'
+  nary(1, {1, 3}).connect_sink(g->get_output_pin("o0"));     // arm 2 is disconnected: '?'
   nary(7, {1, 2, 3}).connect_sink(g->get_output_pin("o1"));  // out of range: '?'
   nary(2, {1, 2, 3}).connect_sink(g->get_output_pin("o2"));  // arm 3 = i2: connected
   livehd::aegraph::optimize(g, {}, checked());
@@ -1455,25 +1470,25 @@ TEST(Aegraph, NaryMuxOutOfRangeSelectionIsAnAltOfZero) {
 // acc | Mux(s, 0, x). Outside a loop body (or with a held STATE output) it stays a Mux.
 TEST(Aegraph, GuardedAccumulationMovesTheMuxOffTheAccumulatorInALoopBody) {
   const auto build = [](hhds::GraphLibrary& lib, std::string_view name, bool state_hold) {
-    auto g    = io_graph(lib, name, 3, 1);
+    auto g = io_graph(lib, name, 3, 1);
     auto hold = g->get_input_pin("i1");
     if (state_hold) {
       auto flop = gu::create_typed_node(*g, Ntype_op::Flop);
-      hold      = flop.create_driver_pin(0);
+      hold = flop.create_driver_pin(0);
     }
     auto update = binop(g, Ntype_op::Or, hold, g->get_input_pin("i2"));
-    auto mux    = gu::create_typed_node(*g, Ntype_op::Mux);
+    auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
     g->get_input_pin("i0").connect_sink(mux.create_sink_pin(0));
     hold.connect_sink(mux.create_sink_pin(1));
     update.connect_sink(mux.create_sink_pin(2));
     mux.create_driver_pin(0).connect_sink(g->get_output_pin("o0"));
     return g;
   };
-  auto options         = checked();
-  options.guard_scope  = true;
+  auto options = checked();
+  options.guard_scope = true;
   options.unstamped_ok = true;
   hhds::GraphLibrary lib_on, lib_off, lib_state;
-  auto               on = build(lib_on, "guard_on", false);
+  auto on = build(lib_on, "guard_on", false);
   livehd::aegraph::optimize(on, {}, options);
   EXPECT_EQ(gu::type_op_of(out_driver(on, "o0").get_master_node()), Ntype_op::Or) << "the accumulator is the Or's operand";
   EXPECT_EQ(count_op(on, Ntype_op::Mux), 1u);
@@ -1493,7 +1508,7 @@ TEST(Aegraph, GuardedAccumulationMovesTheMuxOffTheAccumulatorInALoopBody) {
 // the same as the window compare, a tie, so the original stays.
 namespace {
 std::shared_ptr<hhds::Graph> bit_run_graph(hhds::GraphLibrary& lib, const char* name) {
-  auto       g    = io_graph(lib, name, 2, 2);
+  auto g = io_graph(lib, name, 2, 2);
   const auto bits = [&](Ntype_op op) {
     auto n = gu::create_typed_node(*g, op);
     for (int k : {2, 5, 3, 4}) {  // any order
@@ -1512,9 +1527,9 @@ std::shared_ptr<hhds::Graph> bit_run_graph(hhds::GraphLibrary& lib, const char* 
 
 TEST(Aegraph, AdjacentBitRunsOfAReductionBecomeAWindowTestUnderTheSimProfile) {
   hhds::GraphLibrary lib;
-  auto               g = bit_run_graph(lib, "bit_runs_sim");
-  auto               options = checked();
-  options.cost               = livehd::aegraph::Options::Cost::sim;
+  auto g = bit_run_graph(lib, "bit_runs_sim");
+  auto options = checked();
+  options.cost = livehd::aegraph::Options::Cost::sim;
   livehd::aegraph::optimize(g, {}, options);
   EXPECT_EQ(count_op(g, Ntype_op::EQ), 1u) << "And of bits 2..5 = (window == 15)";
   EXPECT_EQ(count_op(g, Ntype_op::Ror), 1u) << "Or of bits 2..5 = Ror(window)";
@@ -1523,7 +1538,7 @@ TEST(Aegraph, AdjacentBitRunsOfAReductionBecomeAWindowTestUnderTheSimProfile) {
 
 TEST(Aegraph, AdjacentBitRunsOfAReductionTieUnderTheSynthProfileAndStayAsTheyAre) {
   hhds::GraphLibrary lib;
-  auto               g = bit_run_graph(lib, "bit_runs_synth");
+  auto g = bit_run_graph(lib, "bit_runs_synth");
   livehd::aegraph::optimize(g, {}, checked());
   EXPECT_EQ(count_op(g, Ntype_op::EQ), 0u);
   EXPECT_EQ(count_op(g, Ntype_op::Ror), 0u);
@@ -1535,8 +1550,8 @@ TEST(Aegraph, AdjacentBitRunsOfAReductionTieUnderTheSynthProfileAndStayAsTheyAre
 // it is NOT `s` (classic once read a string arm as zero). The same Mux with a literal 0 arm is `s`.
 TEST(Aegraph, MuxWithAStringArmIsNotCollapsedToTheSelector) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "string_arm", 1, 2);
-  const auto         mux = [&](const hhds::Pin_class& false_arm) {
+  auto g = io_graph(lib, "string_arm", 1, 2);
+  const auto mux = [&](const hhds::Pin_class& false_arm) {
     auto m = gu::create_typed_node(*g, Ntype_op::Mux);
     g->get_input_pin("i0").connect_sink(m.create_sink_pin(0));
     false_arm.connect_sink(m.create_sink_pin(1));

@@ -17,13 +17,13 @@
 namespace livehd::tmap {
 
 struct Backend_options : synth::Driver_options {
-  uint32_t max_fanout  = 16;  // 0: no buffer trees
-  uint32_t cut_limit   = 12;
+  uint32_t max_fanout = 16;  // 0: no buffer trees
+  uint32_t cut_limit = 12;
   uint32_t flow_rounds = 2, exact_rounds = 2;  // 0 and 0: map for delay alone
-  bool     sizing = true;                      // size the gates of every region against its budget (sizer.hpp)
+  bool sizing = true;                          // size the gates of every region against its budget (sizer.hpp)
   // The workdir physical record: a region with the measured logic is timed and sized with the measured wires.
   std::shared_ptr<const synth::Physical_record> physical;
-  std::optional<double>                         timing_window_percent;  // recorded timing in cold cover rounds, when selected
+  std::optional<double> timing_window_percent;  // recorded timing in cold cover rounds, when selected
 };
 
 class Tmap_backend final : public synth::Region_backend {
@@ -31,18 +31,18 @@ public:
   explicit Tmap_backend(const Backend_options& options) : base_(options) {}
 
   [[nodiscard]] std::unique_ptr<synth::Region_backend> lane() const override { return std::make_unique<Tmap_backend>(base_); }
-  Start                                                start(const synth::Region_ctx& ctx) override;
-  void                                                 stop() override {}
-  [[nodiscard]] bool                                   started() const override { return library_ != nullptr; }
-  [[nodiscard]] std::shared_ptr<void>                  region_scope() override;
-  [[nodiscard]] synth::Region_plan                     plan(const synth::Region_ctx& ctx) override;
-  [[nodiscard]] std::optional<synth::Cell_netlist>     map(const synth::Region_ctx& ctx, const synth::Region_blast& blast,
-                                                           const synth::Region_rewrite& rewrite, synth::Region_qor& q) override;
-  [[nodiscard]] const synth::Cell_library&             cells() const override;
-  void                                                 end_region() override {}
-  [[nodiscard]] uint64_t                               projected_memory(uint64_t aig_nodes) const override;
+  Start start(const synth::Region_ctx& ctx) override;
+  void stop() override {}
+  [[nodiscard]] bool started() const override { return library_ != nullptr; }
+  [[nodiscard]] std::shared_ptr<void> region_scope() override;
+  [[nodiscard]] synth::Region_plan plan(const synth::Region_ctx& ctx) override;
+  [[nodiscard]] std::optional<synth::Cell_netlist> map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const synth::Region_rewrite& rewrite,
+                                                       synth::Region_qor& q) override;
+  [[nodiscard]] const synth::Cell_library& cells() const override;
+  void end_region() override {}
+  [[nodiscard]] uint64_t projected_memory(uint64_t aig_nodes) const override;
   // Whole-design sizing against the exact boundary is the sizing engine's (step 6): nothing changes here.
-  uint64_t          refine(hhds::GraphLibrary&, std::string_view, const synth::Design_ctx&) override { return 0; }
+  uint64_t refine(hhds::GraphLibrary&, std::string_view, const synth::Design_ctx&) override { return 0; }
   synth::Ware_score score(hhds::GraphLibrary&, std::string_view, const synth::Design_ctx&) override { return {}; }
 
   // The recipe fragment of these options: what a cached region body depends on besides its logic.
@@ -50,9 +50,9 @@ public:
 
 private:
   // Cell_library caches graph declarations on first use. Keep those with the backend that owns the output.
-  synth::Cell_library                  cells_;
-  Backend_options                      base_;
-  uint64_t                             measured_occurrences_ = 0;
+  synth::Cell_library cells_;
+  Backend_options base_;
+  uint64_t measured_occurrences_ = 0;
   std::shared_ptr<const Match_library> library_;
 };
 

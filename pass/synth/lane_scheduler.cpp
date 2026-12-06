@@ -6,12 +6,8 @@
 
 namespace livehd::synth {
 namespace {
-uint64_t add(uint64_t a, uint64_t b) {
-  return b > std::numeric_limits<uint64_t>::max() - a ? std::numeric_limits<uint64_t>::max() : a + b;
-}
-uint64_t mul(uint64_t a, uint64_t b) {
-  return a && b > std::numeric_limits<uint64_t>::max() / a ? std::numeric_limits<uint64_t>::max() : a * b;
-}
+uint64_t add(uint64_t a, uint64_t b) { return b > std::numeric_limits<uint64_t>::max() - a ? std::numeric_limits<uint64_t>::max() : a + b; }
+uint64_t mul(uint64_t a, uint64_t b) { return a && b > std::numeric_limits<uint64_t>::max() / a ? std::numeric_limits<uint64_t>::max() : a * b; }
 }  // namespace
 
 unsigned synthesis_thread_limit(unsigned requested, unsigned available) {

@@ -12,7 +12,7 @@ namespace {
 std::vector<Endpoint_rail> rails(const Frozen_cell& cell) {
   std::vector<Endpoint_rail> result;
   for (const auto rail : gate_rails(cell.metrics, static_cast<uint32_t>(cell.inputs.size()))) {
-    auto producer      = cell.inputs[rail.input];
+    auto producer = cell.inputs[rail.input];
     producer.inverted ^= rail.negative;
     result.push_back({rail.input, producer});
   }
@@ -28,28 +28,26 @@ Xag_region expand_endpoint_netlist(const Endpoint_netlist& n, Budget& work, uint
     return refused;
   };
   const auto exhausted = [&] {
-    auto refused   = invalid("endpoint netlist expansion budget");
+    auto refused = invalid("endpoint netlist expansion budget");
     refused.status = Status::search_exhausted;
     return refused;
   };
-  if (n.policy_version != Endpoint_netlist::version || n.residual_kind != Endpoint_kind::Static || !max_nodes || !max_formula_nodes
-      || n.clock_phases < 1 || n.clock_phases > 2 || !n.gates.logical_inputs || n.gates.logical_inputs > max_logical_inputs
-      || !n.gates.stack || !n.gates.branches || !n.costs.static_and || !n.costs.static_xor || !n.costs.static_not || !n.costs.domino
-      || !n.costs.domino_latch) {
+  if (n.policy_version != Endpoint_netlist::version || n.residual_kind != Endpoint_kind::Static || !max_nodes || !max_formula_nodes || n.clock_phases < 1
+      || n.clock_phases > 2 || !n.gates.logical_inputs || n.gates.logical_inputs > max_logical_inputs || !n.gates.stack || !n.gates.branches
+      || !n.costs.static_and || !n.costs.static_xor || !n.costs.static_not || !n.costs.domino || !n.costs.domino_latch) {
     return invalid("invalid endpoint netlist policy");
   }
-  if (n.native.size() > max_nodes || n.inputs.size() > max_nodes || n.outputs.size() > max_nodes || n.state.size() > max_nodes
-      || n.cells.size() > max_nodes
+  if (n.native.size() > max_nodes || n.inputs.size() > max_nodes || n.outputs.size() > max_nodes || n.state.size() > max_nodes || n.cells.size() > max_nodes
       || !work.spend(n.native.size() + n.inputs.size() + n.outputs.size() + n.state.size() + n.cells.size())) {
     return exhausted();
   }
   if (n.inputs.size() + n.state.size() != n.native.input_names().size()) {
     return invalid("incomplete endpoint source inventory");
   }
-  std::vector<bool>      sources(n.native.input_names().size()), used(n.cells.size());
+  std::vector<bool> sources(n.native.input_names().size()), used(n.cells.size());
   std::unordered_set<Id> free_rails;
-  std::set<std::string>  names;
-  const auto             source = [&](Xsignal signal) {
+  std::set<std::string> names;
+  const auto source = [&](Xsignal signal) {
     if (signal.id >= n.native.size() || signal.inverted || n.native.node(signal.id).kind != Xag::Kind::source) {
       return false;
     }
@@ -79,8 +77,7 @@ Xag_region expand_endpoint_netlist(const Endpoint_netlist& n, Budget& work, uint
       return invalid("invalid endpoint state identity");
     }
     if (s.domino_latch) {
-      if (*s.domino_latch >= n.cells.size() || n.cells[*s.domino_latch].kind != Endpoint_kind::DominoLatch
-          || n.cells[*s.domino_latch].state != i) {
+      if (*s.domino_latch >= n.cells.size() || n.cells[*s.domino_latch].kind != Endpoint_kind::DominoLatch || n.cells[*s.domino_latch].state != i) {
         return invalid("invalid endpoint storage owner");
       }
       used[*s.domino_latch] = true;
@@ -91,11 +88,10 @@ Xag_region expand_endpoint_netlist(const Endpoint_netlist& n, Budget& work, uint
   }
   Logical_cost cost;
   for (uint32_t i = 0; i < n.cells.size(); ++i) {
-    const auto& cell  = n.cells[i];
-    const bool  latch = cell.kind == Endpoint_kind::DominoLatch;
-    if ((cell.kind != Endpoint_kind::Domino && !latch) || cell.state >= n.state.size()
-        || cell.outputs != std::array<std::string, 2>{"Q", "!Q"} || cell.inputs.size() > n.gates.logical_inputs
-        || cell.phase != (latch ? n.clock_phases : 1) || (!latch && n.clock_phases == 1)
+    const auto& cell = n.cells[i];
+    const bool latch = cell.kind == Endpoint_kind::DominoLatch;
+    if ((cell.kind != Endpoint_kind::Domino && !latch) || cell.state >= n.state.size() || cell.outputs != std::array<std::string, 2>{"Q", "!Q"}
+        || cell.inputs.size() > n.gates.logical_inputs || cell.phase != (latch ? n.clock_phases : 1) || (!latch && n.clock_phases == 1)
         || (latch && (n.state[cell.state].domino_latch != i || cell.name != n.state[cell.state].name))) {
       return invalid("invalid endpoint cell kind, ports, phase or storage correspondence");
     }
@@ -125,8 +121,7 @@ Xag_region expand_endpoint_netlist(const Endpoint_netlist& n, Budget& work, uint
         }
         const auto producer_state = n.cells[input.index].state;
         if (producer_state != cell.state
-            && (n.state[cell.state].domain == unknown_clock_domain
-                || n.state[cell.state].domain != n.state[producer_state].domain)) {
+            && (n.state[cell.state].domain == unknown_clock_domain || n.state[cell.state].domain != n.state[producer_state].domain)) {
           return invalid("cell dependency crosses clock domains");
         }
         used[input.index] = true;
@@ -167,12 +162,11 @@ Xag_region expand_endpoint_netlist(const Endpoint_netlist& n, Budget& work, uint
     }
   }
   cost.inverters = inverted.size() * uint64_t{n.costs.static_not};
-  if (cost.static_logic != n.estimated_cost.static_logic || cost.inverters != n.estimated_cost.inverters
-      || cost.domino != n.estimated_cost.domino) {
+  if (cost.static_logic != n.estimated_cost.static_logic || cost.inverters != n.estimated_cost.inverters || cost.domino != n.estimated_cost.domino) {
     return invalid("endpoint mixed-network cost mismatch");
   }
-  result.graph   = n.native;
-  result.inputs  = n.inputs;
+  result.graph = n.native;
+  result.inputs = n.inputs;
   result.outputs = n.outputs;
   for (const auto& s : n.state) {
     result.state.push_back({s.name, s.init, s.q, s.reference_d});
@@ -218,10 +212,9 @@ Xag_region expand_endpoint_netlist(const Endpoint_netlist& n, Budget& work, uint
   return result;
 }
 
-Endpoint_netlist_result freeze_endpoint_netlist(const Logical_region& region, const Logical_options& options, Budget& work,
-                                                std::span<const uint32_t> domains) {
+Endpoint_netlist_result freeze_endpoint_netlist(const Logical_region& region, const Logical_options& options, Budget& work, std::span<const uint32_t> domains) {
   Endpoint_netlist_result result;
-  const auto&             logic = region.logic;
+  const auto& logic = region.logic;
   if (logic.status != Status::feasible || !valid_endpoint_options(options.endpoint) || !options.max_nodes
       || (!domains.empty() && domains.size() != logic.state.size())) {
     result.reason = "invalid endpoint freezing request";
@@ -234,17 +227,16 @@ Endpoint_netlist_result freeze_endpoint_netlist(const Logical_region& region, co
   };
   if (logic.graph.size() > options.max_nodes || logic.inputs.size() > options.max_nodes || logic.outputs.size() > options.max_nodes
       || logic.state.size() > options.max_nodes || region.endpoints.size() > logic.state.size()
-      || !work.spend(logic.graph.size() + logic.inputs.size() + logic.outputs.size() + logic.state.size()
-                     + region.endpoints.size())) {
+      || !work.spend(logic.graph.size() + logic.inputs.size() + logic.outputs.size() + logic.state.size() + region.endpoints.size())) {
     return exhausted();
   }
   Endpoint_netlist frozen;
-  frozen.native         = logic.graph;
-  frozen.inputs         = logic.inputs;
-  frozen.outputs        = logic.outputs;
-  frozen.clock_phases   = options.endpoint.clock_phases;
-  frozen.gates          = options.endpoint.gates;
-  frozen.costs          = options.endpoint.cost;
+  frozen.native = logic.graph;
+  frozen.inputs = logic.inputs;
+  frozen.outputs = logic.outputs;
+  frozen.clock_phases = options.endpoint.clock_phases;
+  frozen.gates = options.endpoint.gates;
+  frozen.costs = options.endpoint.cost;
   frozen.estimated_cost = region.cost;
   for (uint32_t i = 0; i < logic.state.size(); ++i) {
     const auto& s = logic.state[i];
@@ -254,8 +246,7 @@ Endpoint_netlist_result freeze_endpoint_netlist(const Logical_region& region, co
   // aliases select Q or !Q relative to that first representative.
   std::map<std::vector<uint64_t>, Endpoint_ref> phase_cells;
   for (const auto& e : region.endpoints) {
-    if (e.state_index >= frozen.state.size() || frozen.state[e.state_index].domino_latch || e.cells.empty()
-        || e.name != frozen.state[e.state_index].name) {
+    if (e.state_index >= frozen.state.size() || frozen.state[e.state_index].domino_latch || e.cells.empty() || e.name != frozen.state[e.state_index].name) {
       result.reason = "invalid or duplicate endpoint storage owner";
       return result;
     }
@@ -266,18 +257,17 @@ Endpoint_netlist_result freeze_endpoint_netlist(const Logical_region& region, co
           || !work.spend(c.formula.nodes.size() + 3 * c.inputs.size() + 1)) {
         return exhausted();
       }
-      if (c.latch != (i + 1 == e.cells.size()) || c.producers.size() != c.inputs.size()
-          || c.inputs.size() > options.endpoint.gates.logical_inputs) {
+      if (c.latch != (i + 1 == e.cells.size()) || c.producers.size() != c.inputs.size() || c.inputs.size() > options.endpoint.gates.logical_inputs) {
         result.reason = "invalid logical endpoint cells";
         return result;
       }
       Frozen_cell cell;
-      cell.kind          = c.latch ? Endpoint_kind::DominoLatch : Endpoint_kind::Domino;
-      cell.phase         = c.phase;
-      cell.state         = e.state_index;
-      cell.name          = c.latch ? e.name : "";
-      cell.formula       = c.formula;
-      cell.metrics       = c.metrics;
+      cell.kind = c.latch ? Endpoint_kind::DominoLatch : Endpoint_kind::Domino;
+      cell.phase = c.phase;
+      cell.state = e.state_index;
+      cell.name = c.latch ? e.name : "";
+      cell.formula = c.formula;
+      cell.metrics = c.metrics;
       const auto metrics = cell.formula.metrics();
       if (!metrics || *metrics != cell.metrics || metrics->support != (1U << c.inputs.size()) - 1) {
         result.reason = "invalid logical endpoint formula";
@@ -307,13 +297,13 @@ Endpoint_netlist_result freeze_endpoint_netlist(const Logical_region& region, co
           return exhausted();
         }
         if (const auto prior = phase_cells.find(*key); prior != phase_cells.end()) {
-          auto ref      = prior->second;
+          auto ref = prior->second;
           ref.inverted ^= c.formula.output_inverted;
           mapped.push_back(ref);
           continue;
         }
       }
-      cell.rails    = rails(cell);
+      cell.rails = rails(cell);
       auto table = cell.formula.evaluate_table(cell.inputs.size(), work);
       if (!table) {
         if (work.exhausted) {
@@ -341,7 +331,7 @@ Endpoint_netlist_result freeze_endpoint_netlist(const Logical_region& region, co
     result.reason = std::move(expanded.reason);
     return result;
   }
-  result.status  = Status::feasible;
+  result.status = Status::feasible;
   result.netlist = std::move(frozen);
   return result;
 }

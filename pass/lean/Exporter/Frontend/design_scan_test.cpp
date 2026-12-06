@@ -40,7 +40,7 @@ TEST(DesignScan, OwnsPinsAndPreservesPortDeclarationRoots) {
   DesignScan design;
   {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_owned");
-    auto  io  = lib.create_io("owned");
+    auto io = lib.create_io("owned");
     io->add_input("b", 1);
     io->set_bits("b", 8);
     io->add_input("a", 2);
@@ -49,8 +49,8 @@ TEST(DesignScan, OwnsPinsAndPreservesPortDeclarationRoots) {
     io->set_bits("z", 8);
     io->add_output("y", 2);
     io->set_bits("y", 8);
-    auto g      = io->create_graph();
-    auto first  = create_typed_node(*g, Ntype_op::And);
+    auto g = io->create_graph();
+    auto first = create_typed_node(*g, Ntype_op::And);
     auto second = create_typed_node(*g, Ntype_op::Or);
     set_bits(first.create_driver_pin(0), 8);
     set_bits(second.create_driver_pin(0), 8);
@@ -77,10 +77,10 @@ TEST(DesignScan, OwnsPinsAndPreservesPortDeclarationRoots) {
 }
 TEST(DesignScan, BankedSumPreservesEveryOperandIncludingDuplicates) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_banked_sum");
-  auto  io  = lib.create_io("banked_sum");
+  auto io = lib.create_io("banked_sum");
   io->add_output("y", 1);
   io->set_bits("y", 8);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto sum = create_typed_node(*g, Ntype_op::Sum);
   set_bits(sum.create_driver_pin(0), 8);
   // Non-dense, deliberately interleaved slots: 10 + 10 + 30 - 7 - 2 = 41.
@@ -96,7 +96,7 @@ TEST(DesignScan, BankedSumPreservesEveryOperandIncludingDuplicates) {
   }
   sum.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(cert.nodes.size(), 1);
   const auto& n = cert.nodes[0];
   EXPECT_EQ(n.op.kind, Operation::Sum);
@@ -104,8 +104,7 @@ TEST(DesignScan, BankedSumPreservesEveryOperandIncludingDuplicates) {
   ASSERT_EQ(n.deps.size(), 5);
   int result = 0;
   for (size_t i = 0; i < n.deps.size(); ++i) {
-    const auto it
-        = std::find_if(cert.sources.begin(), cert.sources.end(), [&](const Source& source) { return source.id == n.deps[i]; });
+    const auto it = std::find_if(cert.sources.begin(), cert.sources.end(), [&](const Source& source) { return source.id == n.deps[i]; });
     ASSERT_NE(it, cert.sources.end());
     result += (i < n.op.parameter ? 1 : -1) * std::stoi(it->const_int);
   }
@@ -134,10 +133,10 @@ TEST(DesignScan, MalformedBinaryArityIsRefused) {
   for (const auto op : {Ntype_op::Div, Ntype_op::LT, Ntype_op::GT, Ntype_op::SHL, Ntype_op::SRA}) {
     for (const int operands : {2, 3}) {
       auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_arity_" + std::to_string(fixture++));
-      auto  io  = lib.create_io("arity");
+      auto io = lib.create_io("arity");
       io->add_output("y", 1);
       io->set_bits("y", 8);
-      auto g    = io->create_graph();
+      auto g = io->create_graph();
       auto node = create_typed_node(*g, op);
       set_bits(node.create_driver_pin(0), 8);
       for (int slot = 0; slot < operands; ++slot) {
@@ -160,12 +159,12 @@ TEST(DesignScan, MalformedBinaryArityIsRefused) {
 // never counted.
 TEST(DesignScan, UnsupportedOperatorRefusalNamesTheWholeCensus) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_census");
-  auto  io  = lib.create_io("census");
+  auto io = lib.create_io("census");
   io->add_input("d", 1);
   io->set_bits("d", 8);
   io->add_output("y", 1);
   io->set_bits("y", 8);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto rem = create_typed_node(*g, Ntype_op::Rem);
   auto pop = create_typed_node(*g, Ntype_op::Popcount);
   set_bits(rem.create_driver_pin(0), 8);
@@ -200,12 +199,12 @@ TEST(DesignScan, RemByConstantLowersToDivMultSum) {
   for (const int divisor : {5, 0}) {
     SCOPED_TRACE(divisor);
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_rem_" + std::to_string(divisor));
-    auto  io  = lib.create_io("remk");
+    auto io = lib.create_io("remk");
     io->add_input("a", 1);
     io->set_bits("a", 8);
     io->add_output("y", 1);
     io->set_bits("y", 8);
-    auto g   = io->create_graph();
+    auto g = io->create_graph();
     auto rem = create_typed_node(*g, Ntype_op::Rem);
     set_bits(rem.create_driver_pin(0), 8);
     g->get_input_pin("a").connect_sink(rem.create_sink_pin(0));
@@ -221,9 +220,7 @@ TEST(DesignScan, RemByConstantLowersToDivMultSum) {
       continue;
     }
     const auto design = scan_design(*g, {});
-    const auto find   = [&](ScanOp op) {
-      return std::find_if(design.nodes.begin(), design.nodes.end(), [&](const DesignNode& n) { return n.op == op; });
-    };
+    const auto find = [&](ScanOp op) { return std::find_if(design.nodes.begin(), design.nodes.end(), [&](const DesignNode& n) { return n.op == op; }); };
     const auto div = find(ScanOp::Div), mul = find(ScanOp::Mult), sum = find(ScanOp::Sum);
     ASSERT_NE(div, design.nodes.end());
     ASSERT_NE(mul, design.nodes.end());
@@ -245,24 +242,27 @@ TEST(DesignScan, RemByConstantLowersToDivMultSum) {
 // `addr % (c ? 1 : 2)`). A Mux with a zero arm, or a signed one, stays refused.
 TEST(DesignScan, RemByMuxOfPositiveConstantsLowers) {
   struct Case {
-    int  k1, k2;
+    int k1, k2;
     bool is_signed;
     bool lowers;
   };
-  for (const auto& c : {Case{1, 2, false, true}, Case{0, 2, false, false}, Case{1, 2, true, false}}) {
+  for (const auto& c : {
+           Case{1, 2, false,  true},
+           Case{0, 2, false, false},
+           Case{1, 2,  true, false}
+  }) {
     SCOPED_TRACE(std::to_string(c.k1) + "," + std::to_string(c.k2) + (c.is_signed ? ",signed" : ""));
-    auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_remmux_" + std::to_string(c.k1) + std::to_string(c.k2)
-                                                      + (c.is_signed ? "s" : "u"));
-    auto  io  = lib.create_io("remmux");
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_remmux_" + std::to_string(c.k1) + std::to_string(c.k2) + (c.is_signed ? "s" : "u"));
+    auto io = lib.create_io("remmux");
     io->add_input("a", 1);
     io->set_bits("a", 8);
     io->add_input("s", 2);
     io->set_bits("s", 1);
     io->add_output("y", 3);
     io->set_bits("y", 8);
-    auto g   = io->create_graph();
+    auto g = io->create_graph();
     auto mux = create_typed_node(*g, Ntype_op::Mux);
-    auto md  = mux.create_driver_pin(0);
+    auto md = mux.create_driver_pin(0);
     set_bits(md, 3);
     if (c.is_signed) {
       livehd::graph_util::set_sign(md);
@@ -285,8 +285,8 @@ TEST(DesignScan, RemByMuxOfPositiveConstantsLowers) {
       continue;
     }
     const auto design = scan_design(*g, {});
-    const auto div    = std::find_if(design.nodes.begin(), design.nodes.end(), [](const DesignNode& n) { return n.op == ScanOp::Div; });
-    const auto sum    = std::find_if(design.nodes.begin(), design.nodes.end(), [](const DesignNode& n) { return n.op == ScanOp::Sum; });
+    const auto div = std::find_if(design.nodes.begin(), design.nodes.end(), [](const DesignNode& n) { return n.op == ScanOp::Div; });
+    const auto sum = std::find_if(design.nodes.begin(), design.nodes.end(), [](const DesignNode& n) { return n.op == ScanOp::Sum; });
     ASSERT_NE(div, design.nodes.end());
     ASSERT_NE(sum, design.nodes.end());
     EXPECT_EQ(sum->id, static_cast<uint32_t>(rem.get_debug_nid()));
@@ -299,8 +299,7 @@ namespace {
 // Build `arms` (control, value) pairs at dense ascending pids, plus an optional
 // trailing default. `hotmux_inputs` asserts that density, so the fixture must
 // drive every pid from 0.
-hhds::Node_class build_hotmux(hhds::Graph& g, const std::vector<std::pair<int, int>>& arms, std::optional<int> fallback,
-                              uint32_t width) {
+hhds::Node_class build_hotmux(hhds::Graph& g, const std::vector<std::pair<int, int>>& arms, std::optional<int> fallback, uint32_t width) {
   auto node = create_typed_node(g, Ntype_op::Hotmux);
   set_bits(node.create_driver_pin(0), width);
   int pid = 0;
@@ -325,18 +324,17 @@ hhds::Node_class build_hotmux(hhds::Graph& g, const std::vector<std::pair<int, i
 TEST(DesignScan, HotmuxLowersToPriorityMuxChain) {
   for (const bool explicit_default : {false, true}) {
     auto& lib = livehd::Hhds_graph_library::instance(std::string("lgdb_scan_hotmux_") + (explicit_default ? "def" : "zero"));
-    auto  io  = lib.create_io("hotmux");
+    auto io = lib.create_io("hotmux");
     io->add_output("y", 1);
     io->set_bits("y", 8);
-    auto       g    = io->create_graph();
+    auto g = io->create_graph();
     const auto node = build_hotmux(*g,
                                    {
                                        {0, 11},
                                        {2, 22},
                                        {0, 33}
     },
-                                   explicit_default ? std::optional<int>(44) : std::nullopt,
-                                   8);
+                                   explicit_default ? std::optional<int>(44) : std::nullopt, 8);
     node.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
     const auto design = scan_design(*g, {});
 
@@ -348,18 +346,14 @@ TEST(DesignScan, HotmuxLowersToPriorityMuxChain) {
     EXPECT_EQ(rors, 3u) << "one nonzero predicate per arm";
     EXPECT_EQ(muxes, 3u) << "one alternative per arm";
 
-    const auto outermost
-        = std::find_if(design.nodes.begin(), design.nodes.end(), [&](const DesignNode& n) { return n.id == node.get_debug_nid(); });
+    const auto outermost = std::find_if(design.nodes.begin(), design.nodes.end(), [&](const DesignNode& n) { return n.id == node.get_debug_nid(); });
     ASSERT_NE(outermost, design.nodes.end()) << "the lowered chain must keep the Hotmux's own id";
     EXPECT_EQ(outermost->op, ScanOp::Mux);
     ASSERT_EQ(outermost->operands.size(), 3u) << "{selector, false value, true value}";
     // Dependency-ordered: every operand of the outermost node is already built.
     for (const auto& operand : outermost->operands) {
       if (operand.driver.kind == PinKind::Node) {
-        EXPECT_NE(std::find_if(design.nodes.begin(),
-                               outermost,
-                               [&](const DesignNode& n) { return n.id == operand.driver.id; }),
-                  outermost)
+        EXPECT_NE(std::find_if(design.nodes.begin(), outermost, [&](const DesignNode& n) { return n.id == operand.driver.id; }), outermost)
             << "operand " << operand.driver.id << " must precede the node that uses it";
       }
     }
@@ -369,8 +363,8 @@ TEST(DesignScan, HotmuxLowersToPriorityMuxChain) {
     // truncate it to one bit -- control 2 would read as 0 and that arm could
     // never fire. A structural check alone would not notice, which is why this
     // asserts the recorded SOURCE WIDTH rather than the shape.
-    const auto cert     = build_certificate(design, {});
-    size_t     ror_seen = 0;
+    const auto cert = build_certificate(design, {});
+    size_t ror_seen = 0;
     for (const auto& n : cert.nodes) {
       ror_seen += n.op.kind == Operation::Ror;
     }
@@ -381,9 +375,8 @@ TEST(DesignScan, HotmuxLowersToPriorityMuxChain) {
     // requests, so feeding it straight into the reduce-OR would store it at one
     // bit: 2 would read as 0 and that arm could never fire. Assert on the
     // recorded source width, because the lowered SHAPE is identical either way.
-    const auto control = std::find_if(cert.sources.begin(), cert.sources.end(), [](const Source& s) {
-      return s.kind == SourceKind::Const && s.const_int == "2";
-    });
+    const auto control
+        = std::find_if(cert.sources.begin(), cert.sources.end(), [](const Source& s) { return s.kind == SourceKind::Const && s.const_int == "2"; });
     ASSERT_NE(control, cert.sources.end()) << "the multi-bit control constant must survive into the certificate";
     EXPECT_GE(control->width, 2u) << "control 2 was stored at " << control->width << " bit(s), so its reduce-OR reads 0";
   }
@@ -404,7 +397,7 @@ TEST(DesignScan, HotmuxLowersToPriorityMuxChain) {
 // Set LHD_LEAN_HOTMUX_FIXTURE to a path; pass/lean/Exporter/Frontend/scripts/hotmux_oracle.sh runs it.
 TEST(DesignScan, HotmuxValueOracle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_hotmux_oracle");
-  auto  io  = lib.create_io("hotmux_oracle");
+  auto io = lib.create_io("hotmux_oracle");
   for (int k = 0; k < 3; ++k) {
     const auto name = "c" + std::to_string(k);
     io->add_input(name, k + 1);
@@ -412,7 +405,7 @@ TEST(DesignScan, HotmuxValueOracle) {
   }
   io->add_output("y", 1);
   io->set_bits("y", 8);
-  auto g    = io->create_graph();
+  auto g = io->create_graph();
   auto node = create_typed_node(*g, Ntype_op::Hotmux);
   set_bits(node.create_driver_pin(0), 8);
   const std::vector<int> arm_value{11, 22, 33};
@@ -424,7 +417,7 @@ TEST(DesignScan, HotmuxValueOracle) {
   node.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
 
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(design.inputs.size(), 3u);
 
   const char* path = std::getenv("LHD_LEAN_HOTMUX_FIXTURE");
@@ -437,11 +430,11 @@ TEST(DesignScan, HotmuxValueOracle) {
   // design.inputs (certificate_ir.cpp:14), so the vector is built from the
   // scanned order rather than from the declaration order.
   const std::vector<std::pair<std::vector<int>, int>> cases{
-      {{0, 0, 0}, 44},  // nothing active -> the trailing default
-      {{0, 2, 0}, 22},  // multi-bit control, bit 0 CLEAR -> arm 1 still fires
-      {{1, 1, 0}, 11},  // one-hot VIOLATED -> first active arm wins
-      {{0, 0, 3}, 33},  // last arm, multi-bit control
-      {{2, 0, 0}, 11},  // multi-bit control on the first arm
+      {{0, 0, 0}, 44}, // nothing active -> the trailing default
+      {{0, 2, 0}, 22}, // multi-bit control, bit 0 CLEAR -> arm 1 still fires
+      {{1, 1, 0}, 11}, // one-hot VIOLATED -> first active arm wins
+      {{0, 0, 3}, 33}, // last arm, multi-bit control
+      {{2, 0, 0}, 11}, // multi-bit control on the first arm
   };
   for (const auto& [by_index, expect] : cases) {
     std::ostringstream args;
@@ -449,8 +442,7 @@ TEST(DesignScan, HotmuxValueOracle) {
       const auto which = design.inputs[ordinal].name.back() - '0';
       args << (ordinal ? ", " : "") << "mk_bv 2 " << by_index[static_cast<size_t>(which)];
     }
-    out << "\nexample : bv_uint ((hotmux_oracle_step #[" << args.str() << "] ⟨#[], #[]⟩).outputs[0]!) = " << expect
-        << " := by native_decide\n";
+    out << "\nexample : bv_uint ((hotmux_oracle_step #[" << args.str() << "] ⟨#[], #[]⟩).outputs[0]!) = " << expect << " := by native_decide\n";
   }
   ASSERT_TRUE(out.good());
 }
@@ -459,8 +451,8 @@ TEST(DesignScan, HotmuxValueOracle) {
 // priority selection. The second output has no explicit default.
 TEST(DesignScan, HotmuxSignedValueOracle) {
   using namespace livehd::graph_util;
-  auto&                                               lib = livehd::Hhds_graph_library::instance("lgdb_scan_hotmux_signed_oracle");
-  auto                                                io  = lib.create_io("hotmux_signed_oracle");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_hotmux_signed_oracle");
+  auto io = lib.create_io("hotmux_signed_oracle");
   const std::vector<std::pair<std::string, uint32_t>> inputs{
       {      "c0", 2},
       {      "c1", 2},
@@ -502,7 +494,7 @@ TEST(DesignScan, HotmuxSignedValueOracle) {
     node.create_driver_pin(0).connect_sink(g->get_output_pin(fallback ? "explicit_default" : "implicit_zero"));
   }
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(design.inputs.size(), inputs.size());
   ASSERT_EQ(design.outputs.size(), 2u);
   const char* path = std::getenv("LHD_LEAN_HOTMUX_SIGNED_FIXTURE");
@@ -513,8 +505,8 @@ TEST(DesignScan, HotmuxSignedValueOracle) {
   emit_design_cert(design, cert, out);
   struct Case {
     std::vector<int> values;  // c0,c1,c2,a,b,v,fallback; bit patterns, not signed integers
-    int              explicit_value;
-    int              implicit_value;
+    int explicit_value;
+    int implicit_value;
   };
   const std::vector<Case> cases{
       {{0, 0, 0, 12, 12, 16, 6}, 254,   0}, // signed trailing default -2, or implicit zero
@@ -530,7 +522,7 @@ TEST(DesignScan, HotmuxSignedValueOracle) {
     std::ostringstream args;
     for (size_t i = 0; i < design.inputs.size(); ++i) {
       const auto& input = design.inputs[i];
-      const auto  found = std::find_if(inputs.begin(), inputs.end(), [&](const auto& p) { return p.first == input.name; });
+      const auto found = std::find_if(inputs.begin(), inputs.end(), [&](const auto& p) { return p.first == input.name; });
       ASSERT_NE(found, inputs.end());
       args << (i ? ", " : "") << "mk_bv " << input.width << " " << c.values[std::distance(inputs.begin(), found)];
     }
@@ -546,10 +538,10 @@ TEST(DesignScan, HotmuxSignedValueOracle) {
 
 TEST(DesignScan, HotmuxWithoutArmsIsRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_hotmux_empty");
-  auto  io  = lib.create_io("hotmux_empty");
+  auto io = lib.create_io("hotmux_empty");
   io->add_output("y", 1);
   io->set_bits("y", 8);
-  auto g    = io->create_graph();
+  auto g = io->create_graph();
   auto node = create_typed_node(*g, Ntype_op::Hotmux);
   set_bits(node.create_driver_pin(0), 8);
   // A lone pid 0 is a trailing default with no arm, which is not a multiplexor.
@@ -566,14 +558,14 @@ TEST(DesignScan, HotmuxWithoutArmsIsRefused) {
 // for, which read as "the emitter cannot do this design" when it could.
 TEST(DesignScan, WideNodesScanByDefaultAndOnlyAnExplicitCapRefusesThem) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_wide_node");
-  auto  io  = lib.create_io("wide_node");
+  auto io = lib.create_io("wide_node");
   io->add_input("a", 1);
   io->set_bits("a", 3536);
   io->add_input("b", 2);
   io->set_bits("b", 3536);
   io->add_output("y", 1);
   io->set_bits("y", 3536);
-  auto g    = io->create_graph();
+  auto g = io->create_graph();
   auto node = create_typed_node(*g, Ntype_op::And);
   set_bits(node.create_driver_pin(0), 3536);
   g->get_input_pin("a").connect_sink(node.create_sink_pin(0));
@@ -581,8 +573,7 @@ TEST(DesignScan, WideNodesScanByDefaultAndOnlyAnExplicitCapRefusesThem) {
   node.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
 
   EXPECT_NO_THROW(scan_design(*g, {})) << "the default must impose no width cap";
-  EXPECT_THROW(scan_design(*g, ScanOptions{.max_width = 1024}), std::runtime_error)
-      << "an explicitly requested cap must still refuse a node above it";
+  EXPECT_THROW(scan_design(*g, ScanOptions{.max_width = 1024}), std::runtime_error) << "an explicitly requested cap must still refuse a node above it";
 }
 
 // Same property through the Get_mask path, which infers a width rather than
@@ -592,14 +583,12 @@ TEST(DesignScan, WideNodesScanByDefaultAndOnlyAnExplicitCapRefusesThem) {
 TEST(DesignScan, WideMaskEndpointsScanByDefaultAndOnlyAnExplicitCapRefusesThem) {
   using namespace livehd::graph_util;
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_wide_mask");
-  auto  io  = lib.create_io("wide_mask");
+  auto io = lib.create_io("wide_mask");
   io->add_output("y", 1);
   io->set_bits("y", 8);
-  auto       g     = io->create_graph();
-  auto       node  = create_typed_node(*g, Ntype_op::Get_mask);
-  const auto drive = [&](std::string_view name, int value) {
-    create_const(*g, *Dlop::create_integer(value)).connect_sink(setup_sink_by_name(node, name));
-  };
+  auto g = io->create_graph();
+  auto node = create_typed_node(*g, Ntype_op::Get_mask);
+  const auto drive = [&](std::string_view name, int value) { create_const(*g, *Dlop::create_integer(value)).connect_sink(setup_sink_by_name(node, name)); };
   drive("a", 171);
   drive("lo", 0);
   drive("hi", 1025);
@@ -607,13 +596,12 @@ TEST(DesignScan, WideMaskEndpointsScanByDefaultAndOnlyAnExplicitCapRefusesThem) 
   node.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
 
   EXPECT_NO_THROW(scan_design(*g, {})) << "a 1026-bit mask is well formed; the default imposes no cap";
-  EXPECT_THROW(scan_design(*g, ScanOptions{.max_width = 1024}), std::runtime_error)
-      << "an explicitly requested cap must still refuse it";
+  EXPECT_THROW(scan_design(*g, ScanOptions{.max_width = 1024}), std::runtime_error) << "an explicitly requested cap must still refuse it";
 }
 
 TEST(DesignScan, ConstantPoolPreservesUnsizedValuesAndSignedWidths) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_const_pool");
-  auto  io  = lib.create_io("constant_pool");
+  auto io = lib.create_io("constant_pool");
   io->add_output("positive", 1);
   io->set_bits("positive", 32);
   io->add_output("negative", 2);
@@ -647,10 +635,10 @@ TEST(DesignScan, EndpointMasksPreserveExtractionAndReplacement) {
            {63, 67, 80}
   }) {
     for (const auto op : {Ntype_op::Get_mask, Ntype_op::Set_mask}) {
-      const bool get  = op == Ntype_op::Get_mask;
+      const bool get = op == Ntype_op::Get_mask;
       const auto name = std::string(get ? "get_window_" : "set_window_") + std::to_string(lo) + "_" + std::to_string(hi);
-      auto&      lib  = livehd::Hhds_graph_library::instance("lgdb_scan_" + name);
-      auto       io   = lib.create_io(name);
+      auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_" + name);
+      auto io = lib.create_io(name);
       io->add_input("a", 1);
       io->set_bits("a", width);
       io->add_input("v", 2);
@@ -674,7 +662,7 @@ TEST(DesignScan, EndpointMasksPreserveExtractionAndReplacement) {
       EXPECT_EQ(operands[1].driver.value, mask_window_const(lo, hi).to_decimal_string());
       const auto cert = build_certificate(design, {});
       if (const char* dir = std::getenv("LHD_LEAN_MASK_ORACLES")) {
-        std::ofstream      out(std::string(dir) + "/" + name + ".lean");
+        std::ofstream out(std::string(dir) + "/" + name + ".lean");
         std::ostringstream emitted;
         emit_design_cert(design, cert, emitted);
         // SetMask remains an intentional verified-compiler refusal. Exercise
@@ -689,8 +677,7 @@ TEST(DesignScan, EndpointMasksPreserveExtractionAndReplacement) {
         if (get) {
           out << "((a % 2^" << width << ") / 2^" << lo << ") % 2^" << hi - lo;
         } else {
-          out << "((a % 2^" << lo << ") + ((v % 2^" << hi - lo << ") * 2^" << lo << ") + ((a / 2^" << hi << ") * 2^" << hi
-              << ")) % 2^" << width;
+          out << "((a % 2^" << lo << ") + ((v % 2^" << hi - lo << ") * 2^" << lo << ") + ((a / 2^" << hi << ") * 2^" << hi << ")) % 2^" << width;
         }
         out << "\nexample : ([0, 1, 15, 127, 128, 171, 255, 2^64 + 2^63 + 3] : List Nat).all (fun a => "
                "([0, 1, 3, 15, 255] : List Nat).all (fun v => "
@@ -714,14 +701,12 @@ TEST(DesignScan, InvalidMaskEndpointsAreRefused) {
            { 4, 3}
   }) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_bad_range_" + std::to_string(lo) + "_" + std::to_string(hi));
-    auto  io  = lib.create_io("bad_range");
+    auto io = lib.create_io("bad_range");
     io->add_output("y", 1);
     io->set_bits("y", 8);
-    auto       g     = io->create_graph();
-    auto       node  = create_typed_node(*g, Ntype_op::Get_mask);
-    const auto drive = [&](std::string_view name, int value) {
-      create_const(*g, *Dlop::create_integer(value)).connect_sink(setup_sink_by_name(node, name));
-    };
+    auto g = io->create_graph();
+    auto node = create_typed_node(*g, Ntype_op::Get_mask);
+    const auto drive = [&](std::string_view name, int value) { create_const(*g, *Dlop::create_integer(value)).connect_sink(setup_sink_by_name(node, name)); };
     drive("a", 171);
     drive("lo", lo);
     drive("hi", hi);
@@ -734,26 +719,26 @@ TEST(DesignScan, ConcatLowersDeclaredWindowsWithoutMutatingGraph) {
   using namespace livehd::graph_util;
   struct Case {
     const char* name;
-    int         a_bits, a_window;
-    bool        signed_a;
-    int         constant, constant_window, b_bits, b_window;
-    int         result_bits = 0;
+    int a_bits, a_window;
+    bool signed_a;
+    int constant, constant_window, b_bits, b_window;
+    int result_bits = 0;
   };
   for (const auto& c : std::vector<Case>{
-           {          "padding", 3,  8, false,   4, 8, 4, 4},
-           {           "signed", 3,  8,  true,  -1, 3, 4, 4},
-           {      "wide_signed", 8, 72,  true, -64, 7, 1, 1},
-           {    "wide_unsigned", 8, 72, false,   4, 4, 4, 4},
-           {"negative_constant", 1,  1, false,  -1, 8, 3, 3},
-           {       "narrow_top", 3,  8, false,   4, 8, 4, 4, 15},
-           {  "narrow_wide_top", 8, 72, false,   4, 4, 4, 4, 16},
-           {      "wide_result", 3,  8, false,   4, 8, 4, 4, 24}
+           {"padding", 3, 8, false, 4, 8, 4, 4},
+           {"signed", 3, 8, true, -1, 3, 4, 4},
+           {"wide_signed", 8, 72, true, -64, 7, 1, 1},
+           {"wide_unsigned", 8, 72, false, 4, 4, 4, 4},
+           {"negative_constant", 1, 1, false, -1, 8, 3, 3},
+           {"narrow_top", 3, 8, false, 4, 8, 4, 4, 15},
+           {"narrow_wide_top", 8, 72, false, 4, 4, 4, 4, 16},
+           {"wide_result", 3, 8, false, 4, 8, 4, 4, 24}
   }) {
     SCOPED_TRACE(c.name);
-    const auto name         = std::string("concat_") + c.name;
+    const auto name = std::string("concat_") + c.name;
     const auto library_name = "lgdb_scan_" + name;
-    auto&      lib          = livehd::Hhds_graph_library::instance(library_name);
-    auto       io           = lib.create_io(name);
+    auto& lib = livehd::Hhds_graph_library::instance(library_name);
+    auto io = lib.create_io(name);
     io->add_input("a", 1);
     io->set_bits("a", c.a_bits);
     io->add_input("b", 2);
@@ -761,7 +746,7 @@ TEST(DesignScan, ConcatLowersDeclaredWindowsWithoutMutatingGraph) {
     const auto width = c.result_bits > 0 ? c.result_bits : c.a_window + c.constant_window + c.b_window;
     io->add_output("y", 1);
     io->set_bits("y", width);
-    auto       g = io->create_graph();
+    auto g = io->create_graph();
     const auto a = g->get_input_pin("a");
     const auto b = g->get_input_pin("b");
     set_bits(a, c.a_bits);
@@ -772,9 +757,8 @@ TEST(DesignScan, ConcatLowersDeclaredWindowsWithoutMutatingGraph) {
       set_unsign(a);
     }
     set_unsign(b);
-    auto       concat = create_typed_node(*g, Ntype_op::Concat);
-    const auto drive_const
-        = [&](int port, int value) { create_const(*g, *Dlop::create_integer(value)).connect_sink(concat.create_sink_pin(port)); };
+    auto concat = create_typed_node(*g, Ntype_op::Concat);
+    const auto drive_const = [&](int port, int value) { create_const(*g, *Dlop::create_integer(value)).connect_sink(concat.create_sink_pin(port)); };
     a.connect_sink(concat.create_sink_pin(0));
     drive_const(1, c.a_window);
     drive_const(2, c.constant);
@@ -788,7 +772,7 @@ TEST(DesignScan, ConcatLowersDeclaredWindowsWithoutMutatingGraph) {
       ++before;
     }
     const auto design = scan_design(*g, {});
-    const auto cert   = build_certificate(design, {});
+    const auto cert = build_certificate(design, {});
     ASSERT_FALSE(design.nodes.empty());
     EXPECT_EQ(design.nodes.back().id, concat.get_debug_nid());
     EXPECT_EQ(design.nodes.back().op, ScanOp::Or);
@@ -824,14 +808,12 @@ TEST(DesignScan, ConcatLowersDeclaredWindowsWithoutMutatingGraph) {
         out << "v";
       }
       out << ") % 2^" << c.a_window << "\n";
-      out << "def expected (a b : Nat) : Int := (laneA a * 2^" << c.constant_window + c.b_window << " + ((" << c.constant
-          << " : Int) % 2^" << c.constant_window << ") * 2^" << c.b_window << " + Int.ofNat (b % 2^" << c.b_bits << ")) % 2^"
-          << width << "\n";
+      out << "def expected (a b : Nat) : Int := (laneA a * 2^" << c.constant_window + c.b_window << " + ((" << c.constant << " : Int) % 2^" << c.constant_window
+          << ") * 2^" << c.b_window << " + Int.ofNat (b % 2^" << c.b_bits << ")) % 2^" << width << "\n";
       // Exhaust every input bit pattern, including negative signed lanes.
       // Wide outputs test sign extension and offsets across bit 64.
-      out << "example : (List.range (2^" << c.a_bits << ")).all (fun a => (List.range (2^" << c.b_bits
-          << ")).all (fun b => bv_uint ((interpretDesign " << name << "_designCert (allEdges " << name << "_designCert) #[mk_bv "
-          << c.a_bits << " (Int.ofNat a), mk_bv " << c.b_bits
+      out << "example : (List.range (2^" << c.a_bits << ")).all (fun a => (List.range (2^" << c.b_bits << ")).all (fun b => bv_uint ((interpretDesign " << name
+          << "_designCert (allEdges " << name << "_designCert) #[mk_bv " << c.a_bits << " (Int.ofNat a), mk_bv " << c.b_bits
           << " (Int.ofNat b)] ⟨#[], #[]⟩).outputs[0]!) == expected a b)) = true := by native_decide\n";
       ASSERT_TRUE(out.good());
       std::filesystem::create_directories(library_name);
@@ -843,7 +825,7 @@ TEST(DesignScan, MalformedConcatIsRefused) {
   using namespace livehd::graph_util;
   for (int kind = 0; kind != 6; ++kind) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_bad_concat_" + std::to_string(kind));
-    auto  io  = lib.create_io("bad_concat");
+    auto io = lib.create_io("bad_concat");
     io->add_input("a", 1);
     io->set_bits("a", 8);
     io->add_output("y", 1);
@@ -866,14 +848,14 @@ TEST(DesignScan, MalformedConcatIsRefused) {
 
 TEST(DesignScan, SynchronousRomRetainsContentsAndEnable) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_rom");
-  auto  io  = lib.create_io("sync_rom");
+  auto io = lib.create_io("sync_rom");
   io->add_input("address", 1);
   io->set_bits("address", 2);
   io->add_input("enable", 2);
   io->set_bits("enable", 1);
   io->add_output("data", 1);
   io->set_bits("data", 8);
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto memory = create_proven_memory(*g);
   set_bits(memory.create_driver_pin(0), 8);
   auto policy = [&](std::string_view name, int64_t value) {
@@ -889,7 +871,7 @@ TEST(DesignScan, SynchronousRomRetainsContentsAndEnable) {
   g->get_input_pin("enable").connect_sink(memory.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, "enable")));
   memory.create_driver_pin(0).connect_sink(g->get_output_pin("data"));
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(cert.flops.size(), 1);
   EXPECT_TRUE(cert.memories.empty());
   EXPECT_EQ(cert.sources[0].rom_contents, (std::vector<std::string>{"1", "2", "3"}));
@@ -900,14 +882,14 @@ TEST(DesignScan, SynchronousRomRetainsContentsAndEnable) {
 // sim.debug=true` leaves): no certificate is written, and the refusal says why.
 TEST(DesignScan, UnprovenMemoryIsRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_unproven");
-  auto  io  = lib.create_io("unproven_rom");
+  auto io = lib.create_io("unproven_rom");
   io->add_input("address", 1);
   io->set_bits("address", 2);
   io->add_input("enable", 2);
   io->set_bits("enable", 1);
   io->add_output("data", 1);
   io->set_bits("data", 8);
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto memory = create_typed_node(*g, Ntype_op::Memory);
   set_bits(memory.create_driver_pin(0), 8);
   auto policy = [&](std::string_view name, int64_t value) {
@@ -927,9 +909,7 @@ TEST(DesignScan, UnprovenMemoryIsRefused) {
     (void)build_certificate(design, {});
     FAIL() << "a memory pass.bitwidth did not prove was exported";
   } catch (const std::exception& e) {
-    EXPECT_NE(std::string(e.what()).find("pass.bitwidth did not prove every port address inside [0, size)"),
-              std::string::npos)
-        << e.what();
+    EXPECT_NE(std::string(e.what()).find("pass.bitwidth did not prove every port address inside [0, size)"), std::string::npos) << e.what();
   }
 }
 
@@ -942,8 +922,8 @@ TEST(DesignScan, UnprovenMemoryIsRefused) {
 // only the self-tests that need a built lhd checked it. A RAM of `size` words, one write port and
 // one synchronous read port on one clock, 4-bit addresses.
 std::shared_ptr<hhds::Graph> build_depth_fixture(std::string_view lgdb, int64_t size) {
-  auto&    lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
-  auto     io  = lib.create_io("depthfix");
+  auto& lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
+  auto io = lib.create_io("depthfix");
   uint32_t pid = 1;
   for (const char* n : {"clk", "we", "re"}) {
     io->add_input(n, pid++);
@@ -957,17 +937,14 @@ std::shared_ptr<hhds::Graph> build_depth_fixture(std::string_view lgdb, int64_t 
   io->set_bits("wdata", 8);
   io->add_output("rdata", 1);
   io->set_bits("rdata", 8);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto ram = create_proven_memory(*g);
   // the read port's data: pin (#write ports + read ordinal) = 1
   set_bits(ram.create_driver_pin(1), 8);
   const auto mstride = static_cast<uint32_t>(Ntype::Memory_port_stride);
-  auto       sink    = [&](std::string_view n, uint32_t port) {
-    return ram.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride);
-  };
-  auto cst = [&](std::string_view n, int64_t v, uint32_t port = 0) {
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port));
-  };
+  auto sink = [&](std::string_view n, uint32_t port) { return ram.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride); };
+  auto cst
+      = [&](std::string_view n, int64_t v, uint32_t port = 0) { livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port)); };
   cst("bits", 8);
   cst("size", size);
   cst("type", 1);  // synchronous read
@@ -991,8 +968,8 @@ std::shared_ptr<hhds::Graph> build_depth_fixture(std::string_view lgdb, int64_t 
 // 4 memories, 5 clocks): each section is its count, then one record a line (no clock name here
 // holds a newline).
 std::vector<std::string> dcert_section(const std::string& text, size_t k) {
-  std::istringstream       in(text);
-  std::string              line;
+  std::istringstream in(text);
+  std::string line;
   std::vector<std::string> recs;
   std::getline(in, line);  // the magic
   for (size_t s = 0; s <= k; ++s) {
@@ -1010,9 +987,9 @@ std::vector<std::string> dcert_section(const std::string& text, size_t k) {
 }
 
 TEST(DesignScanMemoryDepth, PartialTableCarriesItsDepth) {
-  auto       g      = build_depth_fixture("lgdb_depth_12", 12);
+  auto g = build_depth_fixture("lgdb_depth_12", 12);
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(cert.memories.size(), 1u);
   EXPECT_EQ(cert.memories[0].addr_w, 4u) << "12 words need a 4-bit address";
   EXPECT_EQ(cert.memories[0].depth, 12u) << "the cell's size is the memory's depth";
@@ -1028,9 +1005,9 @@ TEST(DesignScanMemoryDepth, PartialTableCarriesItsDepth) {
 }
 
 TEST(DesignScanMemoryDepth, WholeTableCarriesItsDepth) {
-  auto       g      = build_depth_fixture("lgdb_depth_16", 16);
+  auto g = build_depth_fixture("lgdb_depth_16", 16);
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(cert.memories.size(), 1u);
   EXPECT_EQ(cert.memories[0].addr_w, 4u);
   EXPECT_EQ(cert.memories[0].depth, 16u);
@@ -1046,11 +1023,11 @@ TEST(DesignScanMemoryDepth, WholeTableCarriesItsDepth) {
 // Unset (0) is the whole 2^aw table, which a 64-bit address cannot name: the DCERT4 writer
 // refuses such a memory rather than writing a depth it would have to guess.
 TEST(DesignScanMemoryDepth, AnUnsetDepthIsTheWholeTableOrRefused) {
-  auto g    = build_depth_fixture("lgdb_depth_unset", 12);
+  auto g = build_depth_fixture("lgdb_depth_unset", 12);
   auto cert = build_certificate(scan_design(*g, {}), {});
   ASSERT_EQ(cert.memories.size(), 1u);
   cert.memories[0].depth = 0;
-  const auto mems        = dcert_section(render_dcert(cert), 4);
+  const auto mems = dcert_section(render_dcert(cert), 4);
   ASSERT_EQ(mems.size(), 1u);
   EXPECT_TRUE(mems[0].ends_with(" 16")) << "an unset depth is the whole table: " << mems[0];
   cert.memories[0].addr_w = 64;
@@ -1066,9 +1043,9 @@ TEST(DesignScan, ActiveLowAsyncResetSurvivesResizingAndControlsNextState) {
   enum Wrapper { kOr, kEndpoint, kSext };
   for (const int wrapper : {kOr, kEndpoint, kSext}) {
     const bool endpoint_resize = wrapper == kEndpoint;
-    auto&      lib             = livehd::Hhds_graph_library::instance(
-        wrapper == kOr ? "lgdb_scan_reset" : (endpoint_resize ? "lgdb_scan_reset_endpoint" : "lgdb_scan_reset_sext"));
-    auto  io  = lib.create_io("reset_fixture");
+    auto& lib
+        = livehd::Hhds_graph_library::instance(wrapper == kOr ? "lgdb_scan_reset" : (endpoint_resize ? "lgdb_scan_reset_endpoint" : "lgdb_scan_reset_sext"));
+    auto io = lib.create_io("reset_fixture");
     io->add_input("clk", 1);
     io->set_bits("clk", 1);
     io->add_input("enable", 2);
@@ -1077,11 +1054,10 @@ TEST(DesignScan, ActiveLowAsyncResetSurvivesResizingAndControlsNextState) {
     io->set_bits("rst", 1);
     io->add_output("q", 1);
     io->set_bits("q", 8);
-    auto g    = io->create_graph();
+    auto g = io->create_graph();
     auto flop = create_typed_node(*g, Ntype_op::Flop);
     set_bits(flop.create_driver_pin(0), 8);
-    auto resize = create_typed_node(
-        *g, endpoint_resize ? Ntype_op::Get_mask : (wrapper == kSext ? Ntype_op::Sext : Ntype_op::Or));
+    auto resize = create_typed_node(*g, endpoint_resize ? Ntype_op::Get_mask : (wrapper == kSext ? Ntype_op::Sext : Ntype_op::Or));
     set_bits(resize.create_driver_pin(0), 1);
     if (endpoint_resize) {
       set_bits(g->get_input_pin("rst"), 1);
@@ -1093,8 +1069,7 @@ TEST(DesignScan, ActiveLowAsyncResetSurvivesResizingAndControlsNextState) {
       // endpoint branch above needs the same call for the same reason.
       set_bits(g->get_input_pin("rst"), 1);
       g->get_input_pin("rst").connect_sink(livehd::graph_util::setup_sink_by_name(resize, "a"));
-      livehd::graph_util::create_const(*g, *Dlop::create_integer(1))
-          .connect_sink(livehd::graph_util::setup_sink_by_name(resize, "b"));
+      livehd::graph_util::create_const(*g, *Dlop::create_integer(1)).connect_sink(livehd::graph_util::setup_sink_by_name(resize, "b"));
     } else {
       g->get_input_pin("rst").connect_sink(resize.create_sink_pin(0));
     }
@@ -1102,8 +1077,7 @@ TEST(DesignScan, ActiveLowAsyncResetSurvivesResizingAndControlsNextState) {
     g->get_input_pin("enable").connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "enable")));
     g->get_input_pin("clk").connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")));
     auto drive = [&](std::string_view name, int64_t value) {
-      livehd::graph_util::create_const(*g, *Dlop::create_integer(value))
-          .connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, name)));
+      livehd::graph_util::create_const(*g, *Dlop::create_integer(value)).connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, name)));
     };
     drive("din", 12);
     drive("initial", 7);
@@ -1160,15 +1134,17 @@ example : bv_uint ((reset_fixture_step #[mk_bv 1 0, mk_bv 1 1, mk_bv 1 1]
 TEST(DesignScan, NonTransparentSextResetWrapperIsStillRefused) {
   struct Shape {
     const char* name;
-    uint32_t    source_bits;
-    int64_t     amount;
-    bool        constant_amount;
+    uint32_t source_bits;
+    int64_t amount;
+    bool constant_amount;
   };
-  for (const auto& shape : {Shape{"wide_source", 4, 1, true},
-                            Shape{"zero_amount", 1, 0, true},
-                            Shape{"dynamic_amount", 1, 1, false}}) {
+  for (const auto& shape : {
+           Shape{   "wide_source", 4, 1,  true},
+           Shape{   "zero_amount", 1, 0,  true},
+           Shape{"dynamic_amount", 1, 1, false}
+  }) {
     auto& lib = livehd::Hhds_graph_library::instance(std::string("lgdb_scan_reset_bad_") + shape.name);
-    auto  io  = lib.create_io("reset_bad");
+    auto io = lib.create_io("reset_bad");
     io->add_input("clk", 1);
     io->set_bits("clk", 1);
     io->add_input("rst", 2);
@@ -1179,7 +1155,7 @@ TEST(DesignScan, NonTransparentSextResetWrapperIsStillRefused) {
     io->set_bits("amt", 4);
     io->add_output("q", 1);
     io->set_bits("q", 8);
-    auto g    = io->create_graph();
+    auto g = io->create_graph();
     auto flop = create_typed_node(*g, Ntype_op::Flop);
     set_bits(flop.create_driver_pin(0), 8);
     auto sext = create_typed_node(*g, Ntype_op::Sext);
@@ -1187,16 +1163,14 @@ TEST(DesignScan, NonTransparentSextResetWrapperIsStillRefused) {
     set_bits(g->get_input_pin("rst"), shape.source_bits);
     g->get_input_pin("rst").connect_sink(livehd::graph_util::setup_sink_by_name(sext, "a"));
     if (shape.constant_amount) {
-      livehd::graph_util::create_const(*g, *Dlop::create_integer(shape.amount))
-          .connect_sink(livehd::graph_util::setup_sink_by_name(sext, "b"));
+      livehd::graph_util::create_const(*g, *Dlop::create_integer(shape.amount)).connect_sink(livehd::graph_util::setup_sink_by_name(sext, "b"));
     } else {
       g->get_input_pin("amt").connect_sink(livehd::graph_util::setup_sink_by_name(sext, "b"));
     }
     sext.create_driver_pin(0).connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "reset_pin")));
     g->get_input_pin("clk").connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")));
     auto drive = [&](std::string_view name, int64_t value) {
-      livehd::graph_util::create_const(*g, *Dlop::create_integer(value))
-          .connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, name)));
+      livehd::graph_util::create_const(*g, *Dlop::create_integer(value)).connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, name)));
     };
     drive("din", 12);
     drive("async", 1);
@@ -1204,8 +1178,7 @@ TEST(DesignScan, NonTransparentSextResetWrapperIsStillRefused) {
 
     const auto design = scan_design(*g, {});
     ASSERT_EQ(design.flops.size(), 1u) << shape.name;
-    EXPECT_FALSE(design.flops[0].reset_input.has_value())
-        << shape.name << ": a non-transparent Sext must not resolve to a primary input";
+    EXPECT_FALSE(design.flops[0].reset_input.has_value()) << shape.name << ": a non-transparent Sext must not resolve to a primary input";
     const auto c = build_certificate(design, {});
     for (const auto& src : c.sources) {
       EXPECT_FALSE(src.async_reset) << shape.name << ": no source may read the raw input as the reset";
@@ -1224,7 +1197,7 @@ TEST(DesignScan, NonTransparentSextResetWrapperIsStillRefused) {
 
 TEST(DesignScan, RejectsCombinationalCycleAndZeroWidth) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_cycle");
-  auto  io  = lib.create_io("cycle");
+  auto io = lib.create_io("cycle");
   io->add_output("y", 1);
   io->set_bits("y", 1);
   auto g = io->create_graph();
@@ -1257,11 +1230,10 @@ struct ClockFixture {
   std::shared_ptr<hhds::Graph> g;
 };
 
-ClockFixture build_flops(std::string_view lgdb, const std::vector<std::string>& clock_of,
-                         const std::vector<uint32_t>& clock_bits = {}) {
-  auto&                 lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
-  auto                  io  = lib.create_io("clockfix");
-  uint32_t              pid = 1;
+ClockFixture build_flops(std::string_view lgdb, const std::vector<std::string>& clock_of, const std::vector<uint32_t>& clock_bits = {}) {
+  auto& lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
+  auto io = lib.create_io("clockfix");
+  uint32_t pid = 1;
   std::set<std::string> added;
   for (size_t i = 0; i < clock_of.size(); ++i) {
     if (clock_of[i].empty() || added.count(clock_of[i])) {
@@ -1298,8 +1270,7 @@ void expect_refusal(hhds::Graph& g, std::string_view needle) {
     scan_design(g, {});
     ADD_FAILURE() << "expected a refusal mentioning: " << needle;
   } catch (const std::exception& e) {
-    EXPECT_NE(std::string(e.what()).find(std::string(needle)), std::string::npos)
-        << "refused, but not for the expected reason: " << e.what();
+    EXPECT_NE(std::string(e.what()).find(std::string(needle)), std::string::npos) << "refused, but not for the expected reason: " << e.what();
   }
 }
 
@@ -1307,7 +1278,7 @@ void expect_refusal(hhds::Graph& g, std::string_view needle) {
 // cannot be seen downstream: both flops would commit on every edge of one net
 // and the certificate would prove exactly that.
 TEST(DesignScanClocks, IndependentClocksGetDistinctOrdinals) {
-  auto       f      = build_flops("lgdb_clk_independent", {"clk_a", "clk_b"});
+  auto f = build_flops("lgdb_clk_independent", {"clk_a", "clk_b"});
   const auto design = scan_design(*f.g, {});
   ASSERT_EQ(design.flops.size(), 2u);
   EXPECT_EQ(design.clocks.size(), 2u);
@@ -1323,7 +1294,7 @@ TEST(DesignScanClocks, IndependentClocksGetDistinctOrdinals) {
 // that gave every flop its own domain would quietly stop any two flops from
 // ever committing in the same step.
 TEST(DesignScanClocks, SameClockSharesOneOrdinal) {
-  auto       f      = build_flops("lgdb_clk_shared", {"clk", "clk"});
+  auto f = build_flops("lgdb_clk_shared", {"clk", "clk"});
   const auto design = scan_design(*f.g, {});
   ASSERT_EQ(design.flops.size(), 2u);
   EXPECT_EQ(design.clocks.size(), 1u);
@@ -1333,10 +1304,10 @@ TEST(DesignScanClocks, SameClockSharesOneOrdinal) {
 // Ordinals are a function of the DESIGN, not of traversal order: two scans must
 // number the domains identically or a certificate diff means nothing.
 TEST(DesignScanClocks, OrdinalAssignmentIsDeterministicAndSorted) {
-  auto       f1 = build_flops("lgdb_clk_det1", {"clk_z", "clk_a", "clk_m"});
-  auto       f2 = build_flops("lgdb_clk_det2", {"clk_z", "clk_a", "clk_m"});
-  const auto a  = scan_design(*f1.g, {});
-  const auto b  = scan_design(*f2.g, {});
+  auto f1 = build_flops("lgdb_clk_det1", {"clk_z", "clk_a", "clk_m"});
+  auto f2 = build_flops("lgdb_clk_det2", {"clk_z", "clk_a", "clk_m"});
+  const auto a = scan_design(*f1.g, {});
+  const auto b = scan_design(*f2.g, {});
   ASSERT_EQ(a.clocks.size(), 3u);
   ASSERT_EQ(a.clocks.size(), b.clocks.size());
   for (size_t i = 0; i < a.clocks.size(); ++i) {
@@ -1350,7 +1321,7 @@ TEST(DesignScanClocks, OrdinalAssignmentIsDeterministicAndSorted) {
 // An IMPLICITLY clocked flop is a real domain, not an unresolvable cone -- it is
 // the single most common state element in the tree.
 TEST(DesignScanClocks, ImplicitClockIsADomain) {
-  auto       f      = build_flops("lgdb_clk_implicit", {""});
+  auto f = build_flops("lgdb_clk_implicit", {""});
   const auto design = scan_design(*f.g, {});
   ASSERT_EQ(design.flops.size(), 1u);
   ASSERT_EQ(design.clocks.size(), 1u);
@@ -1372,17 +1343,16 @@ TEST(DesignScanClocks, MultiBitClockRootIsRefused) {
 // class and would be accepted as an ordinary domain.
 TEST(DesignScanClocks, ConstantClockIsRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_clk_const");
-  auto  io  = lib.create_io("constclk");
+  auto io = lib.create_io("constclk");
   io->add_input("d", 1);
   io->set_bits("d", 8);
   io->add_output("q", 1);
   io->set_bits("q", 8);
-  auto g    = io->create_graph();
+  auto g = io->create_graph();
   auto flop = create_typed_node(*g, Ntype_op::Flop);
   set_bits(flop.create_driver_pin(0), 8);
   g->get_input_pin("d").connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "din")));
-  livehd::graph_util::create_const(*g, *Dlop::create_integer(1))
-      .connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")));
+  livehd::graph_util::create_const(*g, *Dlop::create_integer(1)).connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")));
   flop.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
   expect_refusal(*g, "CONSTANT");
 }
@@ -1392,14 +1362,14 @@ TEST(DesignScanClocks, ConstantClockIsRefused) {
 // explicit refusal it was exported as a plain Flop with its handshake dropped.
 TEST(DesignScanClocks, FflopIsRefusedByName) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_clk_fflop");
-  auto  io  = lib.create_io("fflop");
+  auto io = lib.create_io("fflop");
   io->add_input("clk", 1);
   io->set_bits("clk", 1);
   io->add_input("d", 2);
   io->set_bits("d", 8);
   io->add_output("q", 1);
   io->set_bits("q", 8);
-  auto g  = io->create_graph();
+  auto g = io->create_graph();
   auto ff = create_typed_node(*g, Ntype_op::Fflop);
   set_bits(ff.create_driver_pin(0), 8);
   g->get_input_pin("d").connect_sink(ff.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Fflop, "din")));
@@ -1413,7 +1383,7 @@ namespace {
 // the cell a Pyrope `Clock(clock_pin=, enable=)` lowers to.
 std::shared_ptr<hhds::Graph> build_clock_cell_flop(std::string_view lgdb, bool with_enable) {
   auto& lib = livehd::Hhds_graph_library::instance(lgdb);
-  auto  io  = lib.create_io("ccflop");
+  auto io = lib.create_io("ccflop");
   io->add_input("clk", 1);
   io->set_bits("clk", 1);
   io->add_input("en", 2);
@@ -1422,7 +1392,7 @@ std::shared_ptr<hhds::Graph> build_clock_cell_flop(std::string_view lgdb, bool w
   io->set_bits("d", 8);
   io->add_output("q", 1);
   io->set_bits("q", 8);
-  auto g    = io->create_graph();
+  auto g = io->create_graph();
   auto cell = create_typed_node(*g, Ntype_op::Clock_cell);
   set_bits(cell.create_driver_pin(0), 1);
   g->get_input_pin("clk").connect_sink(cell.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Clock_cell, "clk_ref")));
@@ -1450,7 +1420,7 @@ TEST(DesignScanClocks, ClockCellGateIsRefused) {
 // The same cell with no enable (and div 1) is a plain buffer of its reference
 // clock: nothing is dropped, so it must still be accepted.
 TEST(DesignScanClocks, ClockCellWithoutEnableIsAPlainClock) {
-  auto       g = build_clock_cell_flop("lgdb_clk_ccbuf", /*with_enable=*/false);
+  auto g = build_clock_cell_flop("lgdb_clk_ccbuf", /*with_enable=*/false);
   DesignScan design;
   try {
     design = scan_design(*g, {});
@@ -1465,7 +1435,7 @@ TEST(DesignScanClocks, ClockCellWithoutEnableIsAPlainClock) {
 // flop takes an edge from it. The name fallback in Design_clocks is for designs
 // that wire no flop straight to an input; it must not become a requirement.
 TEST(DesignScanClocks, UnconventionallyNamedClockStillResolves) {
-  auto       f      = build_flops("lgdb_clk_oddname", {"tick_strobe"});
+  auto f = build_flops("lgdb_clk_oddname", {"tick_strobe"});
   const auto design = scan_design(*f.g, {});
   ASSERT_EQ(design.flops.size(), 1u);
   ASSERT_EQ(design.clocks.size(), 1u);
@@ -1478,12 +1448,12 @@ TEST(DesignScanClocks, UnconventionallyNamedClockStillResolves) {
 // field default.
 TEST(DesignScanClocks, CombinationalDesignStillHasAClockTable) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_clk_comb");
-  auto  io  = lib.create_io("comb");
+  auto io = lib.create_io("comb");
   io->add_input("a", 1);
   io->set_bits("a", 8);
   io->add_output("z", 1);
   io->set_bits("z", 8);
-  auto g  = io->create_graph();
+  auto g = io->create_graph();
   auto op = create_typed_node(*g, Ntype_op::Or);
   set_bits(op.create_driver_pin(0), 8);
   g->get_input_pin("a").connect_sink(op.create_sink_pin(0));
@@ -1496,9 +1466,9 @@ TEST(DesignScanClocks, CombinationalDesignStillHasAClockTable) {
 // The resolved domain reaches the CERTIFICATE. Resolving correctly and then
 // dropping the result on the floor is indistinguishable from not resolving.
 TEST(DesignScanClocks, OrdinalsAndClockTableReachTheCertificate) {
-  auto       f      = build_flops("lgdb_clk_cert", {"clk_a", "clk_b"});
+  auto f = build_flops("lgdb_clk_cert", {"clk_a", "clk_b"});
   const auto design = scan_design(*f.g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(cert.clocks.size(), design.clocks.size());
   for (size_t i = 0; i < cert.clocks.size(); ++i) {
     EXPECT_EQ(cert.clocks[i].name, design.clocks[i].name);
@@ -1522,7 +1492,7 @@ TEST(DesignScanClocks, OrdinalsAndClockTableReachTheCertificate) {
 // on that clock, and before the join was made design-wide nothing ever joined
 // them, because no memory was involved to trigger the per-memory pass.
 TEST(DesignScanClocks, OneExplicitDomainJoinsAnImplicitFlop) {
-  auto       f      = build_flops("lgdb_clk_join_pos", {"clk", ""});
+  auto f = build_flops("lgdb_clk_join_pos", {"clk", ""});
   const auto design = scan_design(*f.g, {});
   ASSERT_EQ(design.flops.size(), 2u);
   EXPECT_EQ(design.clocks.size(), 1u) << "the implicit flop kept a domain of its own";
@@ -1535,7 +1505,7 @@ TEST(DesignScanClocks, OneExplicitDomainJoinsAnImplicitFlop) {
 // own domain. The per-memory version would have seen one explicit domain among
 // a memory's own ports and joined to it, while the design had two.
 TEST(DesignScanClocks, TwoExplicitDomainsDoNotJoinAnImplicitFlop) {
-  auto       f      = build_flops("lgdb_clk_join_neg", {"clk_a", "clk_b", ""});
+  auto f = build_flops("lgdb_clk_join_neg", {"clk_a", "clk_b", ""});
   const auto design = scan_design(*f.g, {});
   ASSERT_EQ(design.flops.size(), 3u);
   EXPECT_EQ(design.clocks.size(), 3u) << "an implicit element was guessed onto one of two explicit domains";
@@ -1554,11 +1524,9 @@ void set_pipe_depth(hhds::Graph& g, int64_t pipe_min, std::optional<int64_t> pip
     if (livehd::graph_util::type_op_of(node) != Ntype_op::Flop) {
       continue;
     }
-    livehd::graph_util::create_const(g, *Dlop::create_integer(pipe_min))
-        .connect_sink(node.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "pipe_min")));
+    livehd::graph_util::create_const(g, *Dlop::create_integer(pipe_min)).connect_sink(node.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "pipe_min")));
     if (pipe_max) {
-      livehd::graph_util::create_const(g, *Dlop::create_integer(*pipe_max))
-          .connect_sink(node.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "pipe_max")));
+      livehd::graph_util::create_const(g, *Dlop::create_integer(*pipe_max)).connect_sink(node.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "pipe_max")));
     }
   }
 }
@@ -1575,7 +1543,7 @@ TEST(DesignScanFlops, APipelineDepthIsAChainOfItsMinimumStages) {
   ASSERT_EQ(design.flops.size(), 3u);
   const auto& s0 = design.flops[0];
   const auto& s1 = design.flops[1];
-  const auto& q  = design.flops[2];
+  const auto& q = design.flops[2];
   EXPECT_EQ(s0.raw_name, q.raw_name + "___pipe0_");
   EXPECT_EQ(s1.raw_name, q.raw_name + "___pipe1_");
   ASSERT_TRUE(s0.din && s1.din && q.din);
@@ -1605,8 +1573,8 @@ TEST(DesignScanFlops, ADepthOfOneIsOneFlopAndADepthOfZeroIsRefused) {
 // The join must not be ORDER-dependent: the implicit flop declared first must
 // reach the same answer as the implicit flop declared last.
 TEST(DesignScanClocks, JoinIsIndependentOfDeclarationOrder) {
-  auto       a = build_flops("lgdb_clk_join_o1", {"clk", ""});
-  auto       b = build_flops("lgdb_clk_join_o2", {"", "clk"});
+  auto a = build_flops("lgdb_clk_join_o1", {"clk", ""});
+  auto b = build_flops("lgdb_clk_join_o2", {"", "clk"});
   const auto da = scan_design(*a.g, {});
   const auto db = scan_design(*b.g, {});
   EXPECT_EQ(da.clocks.size(), 1u);
@@ -1623,7 +1591,7 @@ TEST(DesignScanClocks, JoinIsIndependentOfDeclarationOrder) {
 // would have sailed through it.
 TEST(DesignScanClocks, OpaqueComputedClockIsRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_clk_opaque");
-  auto  io  = lib.create_io("opaqueclk");
+  auto io = lib.create_io("opaqueclk");
   io->add_input("a", 1);
   io->set_bits("a", 1);
   io->add_input("b", 2);
@@ -1684,7 +1652,7 @@ void write_scanner_dcert(const char* var, const CertificateIR& cert) {
 
 TEST(DesignScanClocks, TwoDomainValueOracle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_clk_value_oracle");
-  auto  io  = lib.create_io("clk_value_oracle");
+  auto io = lib.create_io("clk_value_oracle");
   io->add_input("clk_a", 1);
   io->set_bits("clk_a", 1);
   io->add_input("clk_b", 2);
@@ -1709,7 +1677,7 @@ TEST(DesignScanClocks, TwoDomainValueOracle) {
   mk("clk_b", "db", "qb");
 
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(design.clocks.size(), 2u) << "fixture is not two-domain; the rest of this test is meaningless";
   ASSERT_EQ(design.flops.size(), 2u);
   ASSERT_NE(design.flops[0].clock_ordinal, design.flops[1].clock_ordinal);
@@ -1761,47 +1729,50 @@ TEST(DesignScanClocks, TwoDomainValueOracle) {
     return o.str();
   };
   out << "\n-- VALUE GATES: a quiet domain must HOLD, a firing domain must COMMIT.\n";
-  struct Case { bool a, b; int qa, qb; const char* why; };
+  struct Case {
+    bool a, b;
+    int qa, qb;
+    const char* why;
+  };
   const Case cases[] = {
-      {false, false, 7, 9, "both quiet: both hold their pre-state"},
-      {true,  false, 3, 9, "only clk_a fires: A commits, B HOLDS"},
-      {false, true,  7, 5, "only clk_b fires: B commits, A HOLDS"},
-      {true,  true,  3, 5, "both fire: simultaneous commit, same as allEdges"},
+      {false, false, 7, 9,            "both quiet: both hold their pre-state"},
+      { true, false, 3, 9,             "only clk_a fires: A commits, B HOLDS"},
+      {false,  true, 7, 5,             "only clk_b fires: B commits, A HOLDS"},
+      { true,  true, 3, 5, "both fire: simultaneous commit, same as allEdges"},
   };
   for (const auto& c : cases) {
     out << "\n-- " << c.why << "\n"
-        << "example : (compileAndRun clk_value_oracle_designCert " << edges(c.a, c.b) << " #[" << inputs(3, 5) << "] "
-        << st0 << ").nextState.flops[" << fa << "]! = mk_bv 8 " << c.qa << " := by native_decide\n"
-        << "example : (compileAndRun clk_value_oracle_designCert " << edges(c.a, c.b) << " #[" << inputs(3, 5) << "] "
-        << st0 << ").nextState.flops[" << fb << "]! = mk_bv 8 " << c.qb << " := by native_decide\n";
+        << "example : (compileAndRun clk_value_oracle_designCert " << edges(c.a, c.b) << " #[" << inputs(3, 5) << "] " << st0 << ").nextState.flops[" << fa
+        << "]! = mk_bv 8 " << c.qa << " := by native_decide\n"
+        << "example : (compileAndRun clk_value_oracle_designCert " << edges(c.a, c.b) << " #[" << inputs(3, 5) << "] " << st0 << ").nextState.flops[" << fb
+        << "]! = mk_bv 8 " << c.qb << " := by native_decide\n";
   }
   // allEdges must agree with the all-true vector -- the compatibility claim.
   out << "\n-- allEdges IS the all-fire vector: the preserved schedule.\n"
       << "example : allEdges clk_value_oracle_designCert = " << edges(true, true) << " := by native_decide\n";
   // An OUT-OF-RANGE ordinal never fires: `fires` reads e[c]? and defaults false.
   out << "\n-- A SHORT edge vector leaves the missing domain quiet (fail-safe), it does not fire it.\n"
-      << "example : (compileAndRun clk_value_oracle_designCert #[] #[" << inputs(3, 5) << "] " << st0
-      << ").nextState.flops[" << fa << "]! = mk_bv 8 7 := by native_decide\n"
-      << "example : (compileAndRun clk_value_oracle_designCert #[] #[" << inputs(3, 5) << "] " << st0
-      << ").nextState.flops[" << fb << "]! = mk_bv 8 9 := by native_decide\n";
+      << "example : (compileAndRun clk_value_oracle_designCert #[] #[" << inputs(3, 5) << "] " << st0 << ").nextState.flops[" << fa
+      << "]! = mk_bv 8 7 := by native_decide\n"
+      << "example : (compileAndRun clk_value_oracle_designCert #[] #[" << inputs(3, 5) << "] " << st0 << ").nextState.flops[" << fb
+      << "]! = mk_bv 8 9 := by native_decide\n";
   ASSERT_TRUE(out.good());
 }
 
 // A flop with a chosen reset flavour, on a chosen clock, driven from `d`.
 struct ResetFlopSpec {
-  const char* clk;        // clock input name
-  bool        async;      // asynchronous reset
-  bool        active_low; // `negreset`
-  int64_t     init;       // reset VALUE -- deliberately non-zero in the fixture
-  bool        enable;     // wire an enable, to exercise reset/enable priority
+  const char* clk;  // clock input name
+  bool async;       // asynchronous reset
+  bool active_low;  // `negreset`
+  int64_t init;     // reset VALUE -- deliberately non-zero in the fixture
+  bool enable;      // wire an enable, to exercise reset/enable priority
 };
 
 // Build a design of reset flops, each with its own output, all reading `d`.
-std::shared_ptr<hhds::Graph> build_reset_flops(std::string_view lgdb,
-                                               const std::vector<ResetFlopSpec>& specs) {
-  auto&                 lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
-  auto                  io  = lib.create_io("resetfix");
-  uint32_t              pid = 1;
+std::shared_ptr<hhds::Graph> build_reset_flops(std::string_view lgdb, const std::vector<ResetFlopSpec>& specs) {
+  auto& lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
+  auto io = lib.create_io("resetfix");
+  uint32_t pid = 1;
   std::set<std::string> added;
   for (const auto& sp : specs) {
     if (added.insert(sp.clk).second) {
@@ -1821,21 +1792,17 @@ std::shared_ptr<hhds::Graph> build_reset_flops(std::string_view lgdb,
   }
   auto g = io->create_graph();
   for (size_t i = 0; i < specs.size(); ++i) {
-    const auto& sp   = specs[i];
-    auto        flop = create_typed_node(*g, Ntype_op::Flop);
+    const auto& sp = specs[i];
+    auto flop = create_typed_node(*g, Ntype_op::Flop);
     set_bits(flop.create_driver_pin(0), 8);
-    auto sink = [&](std::string_view n) {
-      return flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, n));
-    };
+    auto sink = [&](std::string_view n) { return flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, n)); };
     g->get_input_pin("d").connect_sink(sink("din"));
     g->get_input_pin("rst").connect_sink(sink("reset_pin"));
     g->get_input_pin(sp.clk).connect_sink(sink("clock_pin"));
     if (sp.enable) {
       g->get_input_pin("en").connect_sink(sink("enable"));
     }
-    auto konst = [&](std::string_view n, int64_t v) {
-      livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n));
-    };
+    auto konst = [&](std::string_view n, int64_t v) { livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n)); };
     konst("initial", sp.init);
     konst("async", sp.async ? 1 : 0);
     konst("negreset", sp.active_low ? 1 : 0);
@@ -1863,14 +1830,14 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   //   2: ASYNC reset, active LOW,  reset value 42, on clk_b
   //   3: SYNC  reset with an ENABLE, value 7,      on clk_b  (priority)
   const std::vector<ResetFlopSpec> specs{
-      {"clk_a", false, false, 7, false},
-      {"clk_a", true, false, 7, false},
-      {"clk_b", true, true, 42, false},
-      {"clk_b", false, false, 7, true},
+      {"clk_a", false, false,  7, false},
+      {"clk_a",  true, false,  7, false},
+      {"clk_b",  true,  true, 42, false},
+      {"clk_b", false, false,  7,  true},
   };
-  auto       g      = build_reset_flops("lgdb_clk_reset_oracle", specs);
+  auto g = build_reset_flops("lgdb_clk_reset_oracle", specs);
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
+  const auto cert = build_certificate(design, {});
   ASSERT_EQ(design.clocks.size(), 2u) << "fixture is not two-domain";
   ASSERT_EQ(design.flops.size(), 4u);
 
@@ -1899,9 +1866,9 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
     return 0;
   };
   const auto i_rst = ordinal_of("rst");
-  const auto i_en  = ordinal_of("en");
-  const auto i_d   = ordinal_of("d");
-  auto       inputs = [&](int rst, int en, int d) {
+  const auto i_en = ordinal_of("en");
+  const auto i_d = ordinal_of("d");
+  auto inputs = [&](int rst, int en, int d) {
     std::ostringstream o;
     for (size_t k = 0; k < design.inputs.size(); ++k) {
       const int v = k == i_rst ? rst : (k == i_en ? en : (k == i_d ? d : 0));
@@ -1911,7 +1878,7 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   };
   // Which ordinal is clk_a? flop 0 is on it by construction.
   const auto ord_a = design.flops[0].clock_ordinal;
-  auto       edges = [&](bool a, bool b) {
+  auto edges = [&](bool a, bool b) {
     std::ostringstream o;
     o << "#[";
     for (size_t c = 0; c < design.clocks.size(); ++c) {
@@ -1923,52 +1890,62 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   // Pre-state: every flop holds 99, so a hold and a reset are distinguishable.
   const char* st = "(⟨#[mk_bv 8 99, mk_bv 8 99, mk_bv 8 99, mk_bv 8 99], #[]⟩ : RuntimeState)";
 
-  auto emit_case = [&](const char* why, const std::string& e, const std::string& in,
-                       std::initializer_list<std::pair<int, int>> state_expect,
+  auto emit_case = [&](const char* why, const std::string& e, const std::string& in, std::initializer_list<std::pair<int, int>> state_expect,
                        std::initializer_list<std::pair<int, int>> out_expect) {
     out << "\n-- " << why << "\n";
     for (auto [idx, want] : state_expect) {
-      out << "example : ((compileAndRun resetfix_designCert " << e << " #[" << in << "] " << st
-          << ").nextState.flops[" << idx << "]!) = mk_bv 8 " << want << " := by native_decide\n";
+      out << "example : ((compileAndRun resetfix_designCert " << e << " #[" << in << "] " << st << ").nextState.flops[" << idx << "]!) = mk_bv 8 " << want
+          << " := by native_decide\n";
     }
     for (auto [idx, want] : out_expect) {
-      out << "example : ((compileAndRun resetfix_designCert " << e << " #[" << in << "] " << st
-          << ").outputs[" << idx << "]!) = mk_bv 8 " << want << " := by native_decide\n";
+      out << "example : ((compileAndRun resetfix_designCert " << e << " #[" << in << "] " << st << ").outputs[" << idx << "]!) = mk_bv 8 " << want
+          << " := by native_decide\n";
     }
   };
 
   // -- the headline: reset asserted, BOTH clocks quiet ----------------------
   // sync flops HOLD 99 (the reset is sampled at an edge that never came);
   // async flops reset, on the committed state AND on the visible Q.
-  emit_case("reset asserted, both clocks QUIET: sync holds, async resets",
-            edges(false, false), inputs(1, 1, 5),
-            {{0, 99}, {1, 7}, {2, 99}, {3, 99}},   // flop2 is active-LOW: rst=1 is INACTIVE
+  emit_case("reset asserted, both clocks QUIET: sync holds, async resets", edges(false, false), inputs(1, 1, 5),
+            {
+                {0, 99},
+                {1,  7},
+                {2, 99},
+                {3, 99}
+  },  // flop2 is active-LOW: rst=1 is INACTIVE
             {{0, 99}, {1, 7}, {2, 99}, {3, 99}});
 
   // active-LOW async with rst=0: now it is the one that resets, to 42.
-  emit_case("active-LOW async reset asserted (rst=0), clocks quiet",
-            edges(false, false), inputs(0, 1, 5),
-            {{1, 99}, {2, 42}},
+  emit_case("active-LOW async reset asserted (rst=0), clocks quiet", edges(false, false), inputs(0, 1, 5),
+            {
+                {1, 99},
+                {2, 42}
+  },
             {{1, 99}, {2, 42}});
 
   // -- clk_a fires, reset asserted -----------------------------------------
   // the sync flop on clk_a now sees its reset at an edge.
-  emit_case("clk_a fires with reset asserted: sync flop 0 resets at the edge",
-            edges(true, false), inputs(1, 1, 5),
-            {{0, 7}, {1, 7}, {3, 99}},
+  emit_case("clk_a fires with reset asserted: sync flop 0 resets at the edge", edges(true, false), inputs(1, 1, 5),
+            {
+                {0,  7},
+                {1,  7},
+                {3, 99}
+  },
             {});
 
   // -- reset vs enable priority --------------------------------------------
   // flop 3 is sync with an enable. Its clock fires, reset asserted, enable OFF:
   // reset must win over a disabled enable.
-  emit_case("clk_b fires, reset asserted, enable OFF: reset outranks enable",
-            edges(false, true), inputs(1, 0, 5),
-            {{3, 7}},
+  emit_case("clk_b fires, reset asserted, enable OFF: reset outranks enable", edges(false, true), inputs(1, 0, 5),
+            {
+                {3, 7}
+  },
             {});
   // ...and with reset deasserted and the enable off, it holds rather than loading d.
-  emit_case("clk_b fires, reset deasserted, enable OFF: holds, does not load d",
-            edges(false, true), inputs(0, 0, 5),
-            {{3, 99}},
+  emit_case("clk_b fires, reset deasserted, enable OFF: holds, does not load d", edges(false, true), inputs(0, 0, 5),
+            {
+                {3, 99}
+  },
             {});
   // Note rst=0 asserts flop 2's active-low async reset, which is why it is not
   // asserted on here.
@@ -1979,11 +1956,15 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   // reset, so this row says nothing about flop 2 -- and flop 1's async reset is
   // active-high, so it is quiet here too. What is checked is the two flops whose
   // reset is deasserted at rst=0: the synchronous ones, 0 and 3.
-  emit_case("no edge, active-high resets deasserted: the SYNC flops 0 and 3 hold "
-            "(flop 2's active-low async reset is ASSERTED at rst=0 and is covered above)",
-            edges(false, false), inputs(0, 1, 5),
-            {{0, 99}, {3, 99}},
-            {{0, 99}, {3, 99}});
+  emit_case(
+      "no edge, active-high resets deasserted: the SYNC flops 0 and 3 hold "
+      "(flop 2's active-low async reset is ASSERTED at rst=0 and is covered above)",
+      edges(false, false), inputs(0, 1, 5),
+      {
+          {0, 99},
+          {3, 99}
+  },
+      {{0, 99}, {3, 99}});
 
   // -- the CHECKED runtime API, on this same artifact -----------------------
   //
@@ -1996,20 +1977,16 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   out << "\n-- checkDesign accepts the scanner's own certificate.\n"
       << "example : (checkDesign resetfix_designCert).isOk := by native_decide\n";
   out << "\n-- checkRuntime accepts a well-formed call...\n"
-      << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[" << good_in << "] " << st
-      << ").isOk := by native_decide\n";
+      << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[" << good_in << "] " << st << ").isOk := by native_decide\n";
   out << "\n-- ...and REJECTS a SHORT edge vector, rather than running it quiet.\n"
-      << "example : (checkRuntime resetfix_designCert #[true] #[" << good_in << "] " << st
-      << ").isOk = false := by native_decide\n";
+      << "example : (checkRuntime resetfix_designCert #[true] #[" << good_in << "] " << st << ").isOk = false := by native_decide\n";
   out << "\n-- ...and an EXTRA entry, which no declared clock could consume.\n"
-      << "example : (checkRuntime resetfix_designCert #[true, true, true] #[" << good_in << "] " << st
-      << ").isOk = false := by native_decide\n";
+      << "example : (checkRuntime resetfix_designCert #[true, true, true] #[" << good_in << "] " << st << ").isOk = false := by native_decide\n";
   out << "\n-- ...and a state whose flop count disagrees with the design.\n"
       << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[" << good_in
       << "] (⟨#[mk_bv 8 99], #[]⟩ : RuntimeState)).isOk = false := by native_decide\n";
   out << "\n-- ...and an input array shorter than the declared arity.\n"
-      << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[] " << st
-      << ").isOk = false := by native_decide\n";
+      << "example : (checkRuntime resetfix_designCert " << edges(true, true) << " #[] " << st << ").isOk = false := by native_decide\n";
 
   // An out-of-range clock ORDINAL is a property of the certificate, so it is
   // checkDesign's to refuse. Built by hand from the scanner's own cert.
@@ -2029,8 +2006,7 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   out << "\n-- allEdges IS every domain firing.\n"
       << "example : allEdges resetfix_designCert = " << edges(true, true) << " := by native_decide\n";
   out << "\n-- and the emitted step agrees with the preserved interpreter here.\n"
-      << "example : resetfix_step #[" << good_in << "] " << st
-      << " = interpretDesignLegacy resetfix_designCert #[" << good_in << "] " << st
+      << "example : resetfix_step #[" << good_in << "] " << st << " = interpretDesignLegacy resetfix_designCert #[" << good_in << "] " << st
       << " := resetfix_step_legacy_correct _ _\n";
   // -- DIRECT versus COMPILED, on the reset artifact ------------------------
   //
@@ -2042,8 +2018,8 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   for (int ea = 0; ea < 2; ++ea) {
     for (int eb = 0; eb < 2; ++eb) {
       for (int r = 0; r < 2; ++r) {
-        out << "example : diffStep resetfix_designCert resetfix_residual " << edges(ea != 0, eb != 0) << " #["
-            << inputs(r, 1, 5) << "] " << st << " [] = none := by native_decide\n";
+        out << "example : diffStep resetfix_designCert resetfix_residual " << edges(ea != 0, eb != 0) << " #[" << inputs(r, 1, 5) << "] " << st
+            << " [] = none := by native_decide\n";
       }
     }
   }
@@ -2058,22 +2034,18 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
   out << "\n-- and the trace's expected values: reset to 7, then load 5, then HOLD 5\n"
       << "-- while the clock is quiet.\n"
       << "def resetfix_afterReset : RuntimeState :=\n"
-      << "  (compileAndRun resetfix_designCert " << edges(true, true) << " #[" << inputs(1, 1, 5) << "] " << st
-      << ").nextState\n"
+      << "  (compileAndRun resetfix_designCert " << edges(true, true) << " #[" << inputs(1, 1, 5) << "] " << st << ").nextState\n"
       << "example : (resetfix_afterReset.flops[0]!) = mk_bv 8 7 := by native_decide\n"
       << "def resetfix_afterLoad : RuntimeState :=\n"
-      << "  (compileAndRun resetfix_designCert " << edges(true, true) << " #[" << inputs(0, 1, 5)
-      << "] resetfix_afterReset).nextState\n"
+      << "  (compileAndRun resetfix_designCert " << edges(true, true) << " #[" << inputs(0, 1, 5) << "] resetfix_afterReset).nextState\n"
       << "example : (resetfix_afterLoad.flops[0]!) = mk_bv 8 5 := by native_decide\n"
       << "example : ((compileAndRun resetfix_designCert " << edges(false, false) << " #[" << inputs(0, 1, 5)
       << "] resetfix_afterLoad).nextState.flops[0]!) = mk_bv 8 5 := by native_decide\n";
 
   out << "\n-- A QUIET domain is NOT the legacy schedule -- the two differ, which is\n"
       << "-- the whole content of resolving domains.\n"
-      << "example : (compileAndRun resetfix_designCert " << edges(true, false) << " #[" << inputs(1, 1, 5) << "] " << st
-      << ").nextState.flops[3]!\n"
-      << "        ≠ (interpretDesignLegacy resetfix_designCert #[" << inputs(1, 1, 5) << "] " << st
-      << ").nextState.flops[3]! := by native_decide\n";
+      << "example : (compileAndRun resetfix_designCert " << edges(true, false) << " #[" << inputs(1, 1, 5) << "] " << st << ").nextState.flops[3]!\n"
+      << "        ≠ (interpretDesignLegacy resetfix_designCert #[" << inputs(1, 1, 5) << "] " << st << ").nextState.flops[3]! := by native_decide\n";
   ASSERT_TRUE(out.good());
 }
 
@@ -2087,23 +2059,22 @@ TEST(DesignScanClocks, QuietClockResetValueOracle) {
 // The fixture is a 4-entry RAM on `clk_a` with one write port and one
 // synchronous read port, plus a synchronous ROM on `clk_b`, all from the real
 // scanner.
-std::shared_ptr<hhds::Graph> build_mem_fixture(std::string_view lgdb, bool read_port_clocked,
-                                              int64_t wensize = 1, int64_t fwd = 0,
-                                              // Which input drives the RAM. The default keeps every
-                                              // existing caller on `clk_a`; `swap_mem_clock` puts the
-                                              // RAM on `clk_b` and the ROM on `clk_a`, which is the
-                                              // only way to get a MemoryDesc off ordinal 0.
-                                              bool swap_mem_clock = false,
-                                              // Number the read port 0 and the write port 1, so a
-                                              // memory clock taken from the first port with a domain
-                                              // (not the first WRITE port) is caught.
-                                              bool read_port_first = false,
-                                              // Clock the read port on THIS input instead (it
-                                              // overrides `read_port_clocked`): a memory whose two
-                                              // ports carry two different clocks of their own.
-                                              const char* read_port_clock = nullptr) {
+std::shared_ptr<hhds::Graph> build_mem_fixture(std::string_view lgdb, bool read_port_clocked, int64_t wensize = 1, int64_t fwd = 0,
+                                               // Which input drives the RAM. The default keeps every
+                                               // existing caller on `clk_a`; `swap_mem_clock` puts the
+                                               // RAM on `clk_b` and the ROM on `clk_a`, which is the
+                                               // only way to get a MemoryDesc off ordinal 0.
+                                               bool swap_mem_clock = false,
+                                               // Number the read port 0 and the write port 1, so a
+                                               // memory clock taken from the first port with a domain
+                                               // (not the first WRITE port) is caught.
+                                               bool read_port_first = false,
+                                               // Clock the read port on THIS input instead (it
+                                               // overrides `read_port_clocked`): a memory whose two
+                                               // ports carry two different clocks of their own.
+                                               const char* read_port_clock = nullptr) {
   auto& lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
-  auto  io  = lib.create_io("memfix");
+  auto io = lib.create_io("memfix");
   uint32_t pid = 1;
   for (const char* n : {"clk_a", "clk_b", "we", "re"}) {
     io->add_input(n, pid++);
@@ -2135,17 +2106,14 @@ std::shared_ptr<hhds::Graph> build_mem_fixture(std::string_view lgdb, bool read_
   // Memory pins are PER PORT: pid = base + port * Memory_port_stride, which is
   // how parse_memory_info recovers the port id (raw_pid / stride).
   const auto mstride = static_cast<uint32_t>(Ntype::Memory_port_stride);
-  auto rsink = [&](std::string_view n, uint32_t port) {
-    return ram.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride);
-  };
-  auto rconst = [&](std::string_view n, int64_t v, uint32_t port = 0) {
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(rsink(n, port));
-  };
+  auto rsink = [&](std::string_view n, uint32_t port) { return ram.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride); };
+  auto rconst
+      = [&](std::string_view n, int64_t v, uint32_t port = 0) { livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(rsink(n, port)); };
   rconst("bits", 8);
   rconst("size", 4);
-  rconst("type", 1);       // synchronous read
+  rconst("type", 1);  // synchronous read
   rconst("wensize", wensize);
-  rconst("fwd", fwd);      // 0 = no forwarding: a read sees committed contents
+  rconst("fwd", fwd);  // 0 = no forwarding: a read sees committed contents
   rconst("posclk", 1);
   // port 0 = WRITE, port 1 = synchronous READ (swapped by read_port_first).
   rconst("rdport", 0, wport);
@@ -2169,12 +2137,10 @@ std::shared_ptr<hhds::Graph> build_mem_fixture(std::string_view lgdb, bool read_
   auto rom = create_proven_memory(*g);
   set_bits(rom.create_driver_pin(0), 8);
   auto osink = [&](std::string_view n) { return rom.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n)); };
-  auto oconst = [&](std::string_view n, int64_t v) {
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(osink(n));
-  };
+  auto oconst = [&](std::string_view n, int64_t v) { livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(osink(n)); };
   oconst("bits", 8);
   oconst("size", 3);
-  oconst("type", 1);      // synchronous ROM: a registered read
+  oconst("type", 1);  // synchronous ROM: a registered read
   oconst("rdport", 1);
   oconst("initial", 0x030201);
   g->get_input_pin("romaddr").connect_sink(osink("addr"));
@@ -2198,8 +2164,11 @@ TEST(DesignScanClocks, MixedDomainMemoryKeepsEachPortsDomain) {
   for (const bool read_first : {false, true}) {
     SCOPED_TRACE(read_first ? "read port 0, write port 1" : "write port 0, read port 1");
     auto g = build_mem_fixture(read_first ? "lgdb_clk_mem_mixed_rw" : "lgdb_clk_mem_mixed",
-                               /*read_port_clocked=*/false, /*wensize=*/1, /*fwd=*/0,
-                               /*swap_mem_clock=*/false, read_first, /*read_port_clock=*/"clk_b");
+                               /*read_port_clocked=*/false,
+                               /*wensize=*/1,
+                               /*fwd=*/0,
+                               /*swap_mem_clock=*/false, read_first,
+                               /*read_port_clock=*/"clk_b");
     DesignScan design;
     try {
       design = scan_design(*g, {});
@@ -2254,7 +2223,9 @@ TEST(DesignScanClocks, UnclockedMemoryPortTakesTheMemorysClock) {
   for (const bool read_first : {false, true}) {
     SCOPED_TRACE(read_first ? "read port 0, write port 1" : "write port 0, read port 1");
     auto g = build_mem_fixture(read_first ? "lgdb_clk_mem_base_rw" : "lgdb_clk_mem_base",
-                               /*read_port_clocked=*/false, /*wensize=*/1, /*fwd=*/0,
+                               /*read_port_clocked=*/false,
+                               /*wensize=*/1,
+                               /*fwd=*/0,
                                /*swap_mem_clock=*/false, read_first);
     DesignScan design;
     try {
@@ -2300,12 +2271,11 @@ TEST(DesignScanClocks, UnclockedMemoryPortTakesTheMemorysClock) {
 // whole array); without it, port 0 is the first write and port 2 an
 // asynchronous read. `second_clock` gives the second write port a clock pin
 // of its own on that input: a memory really written on two domains.
-std::shared_ptr<hhds::Graph> build_two_write_fixture(std::string_view lgdb, bool whole_array,
-                                                     const char* second_clock = nullptr) {
-  auto&    lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
-  auto     io  = lib.create_io("twowrite");
+std::shared_ptr<hhds::Graph> build_two_write_fixture(std::string_view lgdb, bool whole_array, const char* second_clock = nullptr) {
+  auto& lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
+  auto io = lib.create_io("twowrite");
   uint32_t pid = 1;
-  auto     in  = [&](const char* n, uint32_t bits) {
+  auto in = [&](const char* n, uint32_t bits) {
     io->add_input(n, pid++);
     io->set_bits(n, bits);
   };
@@ -2332,14 +2302,11 @@ std::shared_ptr<hhds::Graph> build_two_write_fixture(std::string_view lgdb, bool
   g->get_input_pin("clk_a").connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")));
   flop.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
 
-  auto       mem     = create_proven_memory(*g);
+  auto mem = create_proven_memory(*g);
   const auto mstride = static_cast<uint32_t>(Ntype::Memory_port_stride);
-  auto       msink   = [&](std::string_view n, uint32_t port = 0) {
-    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride);
-  };
-  auto mconst = [&](std::string_view n, int64_t v, uint32_t port = 0) {
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(msink(n, port));
-  };
+  auto msink = [&](std::string_view n, uint32_t port = 0) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride); };
+  auto mconst
+      = [&](std::string_view n, int64_t v, uint32_t port = 0) { livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(msink(n, port)); };
   mconst("bits", 8);
   mconst("size", 4);
   mconst("type", 0);
@@ -2387,7 +2354,7 @@ std::shared_ptr<hhds::Graph> build_two_write_fixture(std::string_view lgdb, bool
 TEST(DesignScanClocks, SharedClockTwoWriteMemoryOnTwoClockDesign) {
   for (const bool whole : {false, true}) {
     SCOPED_TRACE(whole ? "whole-array cell" : "per-entry memory");
-    auto       g = build_two_write_fixture(whole ? "lgdb_clk_two_write_wa" : "lgdb_clk_two_write", whole);
+    auto g = build_two_write_fixture(whole ? "lgdb_clk_two_write_wa" : "lgdb_clk_two_write", whole);
     DesignScan design;
     try {
       design = scan_design(*g, {});
@@ -2429,7 +2396,7 @@ TEST(DesignScanClocks, SharedClockTwoWriteMemoryOnTwoClockDesign) {
 // alone.
 TEST(DesignScanClocks, TwoDomainTwoWriteMemoryStillRefusedOrTabled) {
   {
-    auto       g      = build_two_write_fixture("lgdb_clk_two_write_wa_2d", /*whole_array=*/true, "clk_a");
+    auto g = build_two_write_fixture("lgdb_clk_two_write_wa_2d", /*whole_array=*/true, "clk_a");
     const auto design = scan_design(*g, {});
     try {
       (void)build_certificate(design, {});
@@ -2439,7 +2406,7 @@ TEST(DesignScanClocks, TwoDomainTwoWriteMemoryStillRefusedOrTabled) {
     }
   }
   {
-    auto       g      = build_two_write_fixture("lgdb_clk_two_write_2d", /*whole_array=*/false, "clk_a");
+    auto g = build_two_write_fixture("lgdb_clk_two_write_2d", /*whole_array=*/false, "clk_a");
     const auto design = scan_design(*g, {});
     ASSERT_EQ(design.clocks.size(), 2u);
     const auto cert = build_certificate(design, {});
@@ -2458,8 +2425,11 @@ TEST(DesignScanClocks, TwoDomainTwoWriteMemoryStillRefusedOrTabled) {
 // with the RAM on the other clock and REQUIRES the ordinal to be non-zero, so
 // the coverage cannot be satisfied by a defaulted field.
 TEST(DesignScanClocks, MemoryNonDefaultDomainCertificate) {
-  auto g = build_mem_fixture("lgdb_clk_mem_nondefault", /*read_port_clocked=*/true,
-                             /*wensize=*/1, /*fwd=*/0, /*swap_mem_clock=*/true);
+  auto g = build_mem_fixture("lgdb_clk_mem_nondefault",
+                             /*read_port_clocked=*/true,
+                             /*wensize=*/1,
+                             /*fwd=*/0,
+                             /*swap_mem_clock=*/true);
   DesignScan design;
   try {
     design = scan_design(*g, {});
@@ -2469,9 +2439,8 @@ TEST(DesignScanClocks, MemoryNonDefaultDomainCertificate) {
   const auto cert = build_certificate(design, {});
   ASSERT_EQ(design.clocks.size(), 2u) << "the fixture must resolve two domains";
   ASSERT_EQ(cert.memories.size(), 1u) << "the ROM carries no MemoryDesc";
-  EXPECT_NE(cert.memories[0].clock, 0u)
-      << "the memory landed on ordinal 0; this case exists to cover a NON-default "
-         "commit domain, and a defaulted field would satisfy it silently";
+  EXPECT_NE(cert.memories[0].clock, 0u) << "the memory landed on ordinal 0; this case exists to cover a NON-default "
+                                           "commit domain, and a defaulted field would satisfy it silently";
   // The clock table the ordinal indexes into, so the row can be read.
   ASSERT_LT(cert.memories[0].clock, cert.clocks.size());
   write_scanner_dcert("LHD_D4_MEM_B_DCERT", cert);
@@ -2504,11 +2473,10 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   write_scanner_dcert("LHD_D4_MEM_DCERT", cert);
   // Record what the scan actually resolved, so the oracle's assertions can be
   // read against it rather than against what the fixture intended.
-  out << "\n-- scan: " << design.clocks.size() << " clock(s), " << design.memories.size()
-      << " memory/memories, " << cert.flops.size() << " certificate flop(s)\n";
+  out << "\n-- scan: " << design.clocks.size() << " clock(s), " << design.memories.size() << " memory/memories, " << cert.flops.size()
+      << " certificate flop(s)\n";
   for (size_t i = 0; i < design.clocks.size(); ++i) {
-    out << "--   clock " << i << " = " << design.clocks[i].name
-        << (design.clocks[i].implicit ? " (implicit)" : "") << "\n";
+    out << "--   clock " << i << " = " << design.clocks[i].name << (design.clocks[i].implicit ? " (implicit)" : "") << "\n";
   }
   ASSERT_EQ(design.clocks.size(), 2u);
   ASSERT_EQ(cert.memories.size(), 1u) << "the ROM should carry no MemoryDesc";
@@ -2516,10 +2484,8 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   // R15: a synthetic read register inherits its PORT's domain. Assert it before
   // any value case, or the cases below would pass against a model that put both
   // registers on one clock.
-  ASSERT_NE(cert.flops[0].clock, cert.flops[1].clock)
-      << "the RAM and ROM read registers collapsed onto one domain";
-  ASSERT_EQ(cert.memories[0].clock, cert.flops[0].clock)
-      << "the RAM's image and its read register disagree on the domain";
+  ASSERT_NE(cert.flops[0].clock, cert.flops[1].clock) << "the RAM and ROM read registers collapsed onto one domain";
+  ASSERT_EQ(cert.memories[0].clock, cert.flops[0].clock) << "the RAM's image and its read register disagree on the domain";
 
   auto ordinal_of = [&](std::string_view name) -> size_t {
     for (size_t i = 0; i < design.inputs.size(); ++i) {
@@ -2530,7 +2496,11 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
     ADD_FAILURE() << "no input " << name;
     return 0;
   };
-  struct In { const char* name; int value; int width; };
+  struct In {
+    const char* name;
+    int value;
+    int width;
+  };
   auto inputs = [&](std::initializer_list<In> set) {
     std::map<size_t, std::pair<int, int>> by;
     for (const auto& v : set) {
@@ -2539,14 +2509,14 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
     std::ostringstream o;
     for (size_t k = 0; k < design.inputs.size(); ++k) {
       const auto it = by.find(k);
-      const int  w  = it != by.end() ? it->second.second : static_cast<int>(design.inputs[k].width);
-      const int  v  = it != by.end() ? it->second.first : 0;
+      const int w = it != by.end() ? it->second.second : static_cast<int>(design.inputs[k].width);
+      const int v = it != by.end() ? it->second.first : 0;
       o << (k ? ", " : "") << "mk_bv " << w << " " << v;
     }
     return o.str();
   };
   const auto ord_a = cert.memories[0].clock;  // clk_a
-  auto       edges = [&](bool a, bool b) {
+  auto edges = [&](bool a, bool b) {
     std::ostringstream o;
     o << "#[";
     for (size_t c = 0; c < design.clocks.size(); ++c) {
@@ -2557,8 +2527,14 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   };
   // Pre-state: both read registers hold 99; the RAM image is all 7s.
   const char* st = "(⟨#[mk_bv 8 99, mk_bv 8 99], #[fun _ => mk_bv 8 7]⟩ : RuntimeState)";
-  const auto  wr = inputs({{"we", 1, 1}, {"re", 1, 1}, {"waddr", 2, 2}, {"wdata", 55, 8},
-                           {"raddr", 2, 2}, {"romaddr", 1, 2}});
+  const auto wr = inputs({
+      {     "we",  1, 1},
+      {     "re",  1, 1},
+      {  "waddr",  2, 2},
+      {  "wdata", 55, 8},
+      {  "raddr",  2, 2},
+      {"romaddr",  1, 2}
+  });
 
   out << "\n-- MEMORY VALUE GATES.\n";
   out << "-- A write commits on the MEMORY's clock; a synchronous read is a\n"
@@ -2568,15 +2544,14 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   // 1. clk_a QUIET: the write must NOT commit, at ANY address.
   out << "\n-- clk_a quiet: the write does not commit. Checked at EVERY address.\n";
   for (int a = 0; a < 4; ++a) {
-    out << "example : ((compileAndRun memfix_designCert " << edges(false, true) << " #[" << wr << "] " << st
-        << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 7 := by native_decide\n";
+    out << "example : ((compileAndRun memfix_designCert " << edges(false, true) << " #[" << wr << "] " << st << ").nextState.mems[0]! (" << a
+        << " : Int)) = mk_bv 8 7 := by native_decide\n";
   }
   // 2. clk_a FIRES: the write lands at waddr=2 and nowhere else.
   out << "\n-- clk_a fires: the write lands at address 2, and ONLY there.\n";
   for (int a = 0; a < 4; ++a) {
-    out << "example : ((compileAndRun memfix_designCert " << edges(true, false) << " #[" << wr << "] " << st
-        << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 " << (a == 2 ? 55 : 7)
-        << " := by native_decide\n";
+    out << "example : ((compileAndRun memfix_designCert " << edges(true, false) << " #[" << wr << "] " << st << ").nextState.mems[0]! (" << a
+        << " : Int)) = mk_bv 8 " << (a == 2 ? 55 : 7) << " := by native_decide\n";
   }
   // 3. the read REGISTERS, independently per domain.
   out << "\n-- Read registers: each commits on its own port's clock.\n"
@@ -2592,8 +2567,14 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
       << "example : ((compileAndRun memfix_designCert " << edges(false, false) << " #[" << wr << "] " << st
       << ").nextState.flops[1]!) = mk_bv 8 99 := by native_decide\n";
   // 4. a disabled write does not commit even when its clock fires.
-  const auto nowr = inputs({{"we", 0, 1}, {"re", 1, 1}, {"waddr", 2, 2}, {"wdata", 55, 8},
-                            {"raddr", 2, 2}, {"romaddr", 1, 2}});
+  const auto nowr = inputs({
+      {     "we",  0, 1},
+      {     "re",  1, 1},
+      {  "waddr",  2, 2},
+      {  "wdata", 55, 8},
+      {  "raddr",  2, 2},
+      {"romaddr",  1, 2}
+  });
   out << "\n-- enable off with the clock FIRING: still no commit.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << nowr << "] " << st
       << ").nextState.mems[0]! (2 : Int)) = mk_bv 8 7 := by native_decide\n";
@@ -2613,8 +2594,7 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   out << "\n-- allEdges is every domain firing, and the emitted step matches the\n"
       << "-- preserved interpreter on a design with memory.\n"
       << "example : allEdges memfix_designCert = " << edges(true, true) << " := by native_decide\n"
-      << "example : memfix_step #[" << wr << "] " << st
-      << " = interpretDesignLegacy memfix_designCert #[" << wr << "] " << st
+      << "example : memfix_step #[" << wr << "] " << st << " = interpretDesignLegacy memfix_designCert #[" << wr << "] " << st
       << " := memfix_step_legacy_correct _ _\n";
 
   // -- DIRECT versus COMPILED ----------------------------------------------
@@ -2628,32 +2608,45 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   // DISTINGUISHABLE CELLS. The RAM starts at [11,22,33,44] rather than a
   // uniform fill, so a read wired to the wrong address is observable; a uniform
   // image would agree on both sides while being read from the wrong place.
-  const char* dst = "(⟨#[mk_bv 8 99, mk_bv 8 99], "
-                    "#[fun a => if a = 0 then mk_bv 8 11 else if a = 1 then mk_bv 8 22 "
-                    "else if a = 2 then mk_bv 8 33 else mk_bv 8 44]⟩ : RuntimeState)";
+  const char* dst
+      = "(⟨#[mk_bv 8 99, mk_bv 8 99], "
+        "#[fun a => if a = 0 then mk_bv 8 11 else if a = 1 then mk_bv 8 22 "
+        "else if a = 2 then mk_bv 8 33 else mk_bv 8 44]⟩ : RuntimeState)";
   out << "\n-- direct vs compiled, every edge vector, sampling EVERY tiny address.\n";
   for (int ea = 0; ea < 2; ++ea) {
     for (int eb = 0; eb < 2; ++eb) {
-      out << "example : diffStep memfix_designCert memfix_residual " << edges(ea != 0, eb != 0) << " #[" << wr
-          << "] " << dst << " [0,1,2,3] = none := by native_decide\n";
+      out << "example : diffStep memfix_designCert memfix_residual " << edges(ea != 0, eb != 0) << " #[" << wr << "] " << dst
+          << " [0,1,2,3] = none := by native_decide\n";
     }
   }
   // ...and with the write disabled, so a spurious commit on either side shows.
-  out << "example : diffStep memfix_designCert memfix_residual " << edges(true, true) << " #[" << nowr << "] "
-      << dst << " [0,1,2,3] = none := by native_decide\n";
+  out << "example : diffStep memfix_designCert memfix_residual " << edges(true, true) << " #[" << nowr << "] " << dst
+      << " [0,1,2,3] = none := by native_decide\n";
 
   // EXPECTED LOADED VALUES, not just agreement. Two implementations can agree
   // and both be wrong; these pin what the registers must actually hold.
-  const auto rd3 = inputs({{"we", 0, 1}, {"re", 1, 1}, {"waddr", 0, 2}, {"wdata", 0, 8},
-                           {"raddr", 3, 2}, {"romaddr", 2, 2}});
+  const auto rd3 = inputs({
+      {     "we", 0, 1},
+      {     "re", 1, 1},
+      {  "waddr", 0, 2},
+      {  "wdata", 0, 8},
+      {  "raddr", 3, 2},
+      {"romaddr", 2, 2}
+  });
   out << "\n-- The RAM read register LOADS the addressed cell (raddr=3 -> 44),\n"
       << "-- and the ROM register loads its entry (romaddr=2 -> 3).\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd3 << "] " << dst
       << ").nextState.flops[0]!) = mk_bv 8 44 := by native_decide\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd3 << "] " << dst
       << ").nextState.flops[1]!) = mk_bv 8 3 := by native_decide\n";
-  const auto rd1 = inputs({{"we", 0, 1}, {"re", 1, 1}, {"waddr", 0, 2}, {"wdata", 0, 8},
-                           {"raddr", 1, 2}, {"romaddr", 0, 2}});
+  const auto rd1 = inputs({
+      {     "we", 0, 1},
+      {     "re", 1, 1},
+      {  "waddr", 0, 2},
+      {  "wdata", 0, 8},
+      {  "raddr", 1, 2},
+      {"romaddr", 0, 2}
+  });
   out << "-- a DIFFERENT address loads a different cell -- the read is really wired.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd1 << "] " << dst
       << ").nextState.flops[0]!) = mk_bv 8 22 := by native_decide\n"
@@ -2663,15 +2656,20 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
   // MULTI-STEP TRACE. `fwd` is 0, so a read on the SAME step as a write to the
   // same address sees the OLD contents, and the new value only appears on the
   // following step. One step cannot distinguish that from a broken write.
-  const auto w2 = inputs({{"we", 1, 1}, {"re", 1, 1}, {"waddr", 1, 2}, {"wdata", 77, 8},
-                          {"raddr", 1, 2}, {"romaddr", 0, 2}});
+  const auto w2 = inputs({
+      {     "we",  1, 1},
+      {     "re",  1, 1},
+      {  "waddr",  1, 2},
+      {  "wdata", 77, 8},
+      {  "raddr",  1, 2},
+      {"romaddr",  0, 2}
+  });
   out << "\n-- No forwarding: the committing step reads the OLD cell (22), and the\n"
       << "-- new value (77) appears only on the NEXT read.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << w2 << "] " << dst
       << ").nextState.flops[0]!) = mk_bv 8 22 := by native_decide\n"
       << "def memfix_afterWrite : RuntimeState :=\n"
-      << "  (compileAndRun memfix_designCert " << edges(true, true) << " #[" << w2 << "] " << dst
-      << ").nextState\n"
+      << "  (compileAndRun memfix_designCert " << edges(true, true) << " #[" << w2 << "] " << dst << ").nextState\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << rd1
       << "] memfix_afterWrite).nextState.flops[0]!) = mk_bv 8 77 := by native_decide\n";
   out << "\n-- ...and direct and compiled agree across that whole two-step trace.\n"
@@ -2688,8 +2686,10 @@ TEST(DesignScanClocks, MemoryQuietDomainValueOracle) {
 TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
   // 8-bit cells, FOUR 2-bit lanes, and forwarding ON so a same-step read of the
   // written address sees the new data.
-  auto g = build_mem_fixture("lgdb_clk_mem_be", /*read_port_clocked=*/true,
-                             /*wensize=*/4, /*fwd=*/1);
+  auto g = build_mem_fixture("lgdb_clk_mem_be",
+                             /*read_port_clocked=*/true,
+                             /*wensize=*/4,
+                             /*fwd=*/1);
   DesignScan design;
   try {
     design = scan_design(*g, {});
@@ -2721,7 +2721,11 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
     ADD_FAILURE() << "no input " << name;
     return 0;
   };
-  struct In { const char* name; int value; int width; };
+  struct In {
+    const char* name;
+    int value;
+    int width;
+  };
   auto inputs = [&](std::initializer_list<In> set) {
     std::map<size_t, std::pair<int, int>> by;
     for (const auto& v : set) {
@@ -2730,14 +2734,14 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
     std::ostringstream o;
     for (size_t k = 0; k < design.inputs.size(); ++k) {
       const auto it = by.find(k);
-      const int  w  = it != by.end() ? it->second.second : static_cast<int>(design.inputs[k].width);
-      const int  v  = it != by.end() ? it->second.first : 0;
+      const int w = it != by.end() ? it->second.second : static_cast<int>(design.inputs[k].width);
+      const int v = it != by.end() ? it->second.first : 0;
       o << (k ? ", " : "") << "mk_bv " << w << " " << v;
     }
     return o.str();
   };
   const auto ord_a = cert.memories.empty() ? 0u : cert.memories[0].clock;
-  auto       edges = [&](bool a, bool b) {
+  auto edges = [&](bool a, bool b) {
     std::ostringstream o;
     o << "#[";
     for (size_t c = 0; c < design.clocks.size(); ++c) {
@@ -2750,38 +2754,50 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
   // lanes. With four 2-bit lanes, enable 0b0011 touches the LOW four bits.
   const char* st = "(⟨#[mk_bv 8 99, mk_bv 8 99], #[fun _ => mk_bv 8 255]⟩ : RuntimeState)";
   auto wr = [&](int en, int data) {
-    return inputs({{"we", en, 4}, {"re", 1, 1}, {"waddr", 1, 2}, {"wdata", data, 8},
-                   {"raddr", 1, 2}, {"romaddr", 0, 2}});
+    return inputs({
+        {     "we",   en, 4},
+        {     "re",    1, 1},
+        {  "waddr",    1, 2},
+        {  "wdata", data, 8},
+        {  "raddr",    1, 2},
+        {"romaddr",    0, 2}
+    });
   };
   out << "\n-- BYTE ENABLES: four 2-bit lanes over an 8-bit cell holding 0xFF.\n";
   out << "-- all lanes enabled: the whole cell is written.\n"
-      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0)
-      << "] " << st << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 0 := by native_decide\n";
+      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0) << "] " << st
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 0 := by native_decide\n";
   out << "-- NO lane enabled: nothing is written, even with the clock firing.\n"
-      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0x0, 0)
-      << "] " << st << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 255 := by native_decide\n";
+      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0x0, 0) << "] " << st
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 255 := by native_decide\n";
   out << "-- the LOW two lanes only (0b0011): the high nibble must survive.\n"
-      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0x3, 0)
-      << "] " << st << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 240 := by native_decide\n";
+      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0x3, 0) << "] " << st
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 240 := by native_decide\n";
   out << "-- the HIGH two lanes only (0b1100): the low nibble must survive.\n"
-      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xC, 0)
-      << "] " << st << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 15 := by native_decide\n";
+      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xC, 0) << "] " << st
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 15 := by native_decide\n";
   out << "-- a selective write leaves OTHER addresses alone.\n"
-      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0)
-      << "] " << st << ").nextState.mems[0]! (2 : Int)) = mk_bv 8 255 := by native_decide\n";
+      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0) << "] " << st
+      << ").nextState.mems[0]! (2 : Int)) = mk_bv 8 255 := by native_decide\n";
   out << "\n-- ...and a QUIET clock still writes nothing, whatever the lanes say.\n"
-      << "example : ((compileAndRun memfix_designCert " << edges(false, true) << " #[" << wr(0xF, 0)
-      << "] " << st << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 255 := by native_decide\n";
+      << "example : ((compileAndRun memfix_designCert " << edges(false, true) << " #[" << wr(0xF, 0) << "] " << st
+      << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 255 := by native_decide\n";
 
   // FORWARDING: fwd=1 means read port 0 sees write port 0's new data on a
   // same-address collision. Contrast with the fwd=0 fixture, where the same
   // step reads the OLD cell.
   out << "\n-- FORWARDING (fwd=1): a same-address read on the WRITING step sees the\n"
       << "-- NEW data. The fwd=0 fixture reads the old cell on that step.\n"
-      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0)
-      << "] " << st << ").nextState.flops[0]!) = mk_bv 8 0 := by native_decide\n";
-  const auto other = inputs({{"we", 0xF, 4}, {"re", 1, 1}, {"waddr", 1, 2}, {"wdata", 0, 8},
-                             {"raddr", 2, 2}, {"romaddr", 0, 2}});
+      << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wr(0xF, 0) << "] " << st
+      << ").nextState.flops[0]!) = mk_bv 8 0 := by native_decide\n";
+  const auto other = inputs({
+      {     "we", 0xF, 4},
+      {     "re",   1, 1},
+      {  "waddr",   1, 2},
+      {  "wdata",   0, 8},
+      {  "raddr",   2, 2},
+      {"romaddr",   0, 2}
+  });
   out << "-- a DIFFERENT address is not forwarded: it reads the committed cell.\n"
       << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << other << "] " << st
       << ").nextState.flops[0]!) = mk_bv 8 255 := by native_decide\n";
@@ -2797,8 +2813,14 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
   // Lane k (k=0 lowest) enabled => bits [2k+1:2k] come from `new`.
   const char* st6c = "(⟨#[mk_bv 8 99, mk_bv 8 99], #[fun _ => mk_bv 8 108]⟩ : RuntimeState)";
   auto wrb2 = [&](int en) {
-    return inputs({{"we", en, 4}, {"re", 1, 1}, {"waddr", 1, 2}, {"wdata", 0xB2, 8},
-                   {"raddr", 1, 2}, {"romaddr", 0, 2}});
+    return inputs({
+        {     "we",   en, 4},
+        {     "re",    1, 1},
+        {  "waddr",    1, 2},
+        {  "wdata", 0xB2, 8},
+        {  "raddr",    1, 2},
+        {"romaddr",    0, 2}
+    });
   };
   out << "\n-- PER-LANE table: 0x6C overwritten by 0xB2, one lane at a time.\n"
       << "-- Every 2-bit lane differs, so a lane swap inside a nibble shows here\n"
@@ -2810,14 +2832,14 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
       const int mask = 0x3 << (2 * lane);
       expect |= ((en >> lane) & 1 ? new_v : old_v) & mask;
     }
-    out << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wrb2(en) << "] "
-        << st6c << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 " << expect << " := by native_decide\n";
+    out << "example : ((compileAndRun memfix_designCert " << edges(true, true) << " #[" << wrb2(en) << "] " << st6c
+        << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 " << expect << " := by native_decide\n";
   }
 
   out << "\n-- direct vs compiled over the byte-enable cases, every tiny address.\n";
   for (int en : {0x0, 0x3, 0xC, 0xF}) {
-    out << "example : diffStep memfix_designCert memfix_residual " << edges(true, true) << " #[" << wr(en, 0)
-        << "] " << st << " [0,1,2,3] = none := by native_decide\n";
+    out << "example : diffStep memfix_designCert memfix_residual " << edges(true, true) << " #[" << wr(en, 0) << "] " << st
+        << " [0,1,2,3] = none := by native_decide\n";
   }
   ASSERT_TRUE(out.good());
 }
@@ -2833,7 +2855,7 @@ TEST(DesignScanClocks, ByteEnableAndForwardingValueOracle) {
 // Ordinals and GAPS survive, and a port the model never reads is still listed.
 TEST(DesignIoMeta, PreservesOrdinalsGapsAndIgnoredPorts) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_io_meta_gaps");
-  auto  io  = lib.create_io("gapfix");
+  auto io = lib.create_io("gapfix");
   // `mid` and `tail` are declared and never read: one INTERIOR, one TRAILING.
   // Compacting the list would renumber `c` and misalign every later argument.
   io->add_input("a", 1);
@@ -2846,7 +2868,7 @@ TEST(DesignIoMeta, PreservesOrdinalsGapsAndIgnoredPorts) {
   io->set_bits("tail", 2);
   io->add_output("z", 1);
   io->set_bits("z", 8);
-  auto g  = io->create_graph();
+  auto g = io->create_graph();
   auto op = create_typed_node(*g, Ntype_op::Or);
   set_bits(op.create_driver_pin(0), 8);
   g->get_input_pin("a").connect_sink(op.create_sink_pin(0));
@@ -2854,8 +2876,8 @@ TEST(DesignIoMeta, PreservesOrdinalsGapsAndIgnoredPorts) {
   op.create_driver_pin(0).connect_sink(g->get_output_pin("z"));
 
   const auto design = scan_design(*g, {});
-  const auto cert   = build_certificate(design, {});
-  const auto meta   = build_io_meta(design, cert);
+  const auto cert = build_certificate(design, {});
+  const auto meta = build_io_meta(design, cert);
 
   ASSERT_EQ(meta.inputs.size(), 4u) << "an unread port was dropped from the sidecar";
   std::map<std::string, IoPortMeta> by;
@@ -2887,11 +2909,14 @@ TEST(DesignIoMeta, PreservesOrdinalsGapsAndIgnoredPorts) {
 // CERTIFICATE flop, in the runtime state order, with the scan's register name.
 // An entry out of order would attach a fact about one register to another.
 TEST(DesignIoMeta, FlopsAreNamedInRuntimeOrder) {
-  const std::vector<ResetFlopSpec> specs{{"clk", false, false, 3, false}, {"clk", true, false, 5, true}};
-  auto                             g      = build_reset_flops("lgdb_io_meta_flops", specs);
-  const auto                       design = scan_design(*g, {});
-  const auto                       cert   = build_certificate(design, {});
-  const auto                       meta   = build_io_meta(design, cert);
+  const std::vector<ResetFlopSpec> specs{
+      {"clk", false, false, 3, false},
+      {"clk",  true, false, 5,  true}
+  };
+  auto g = build_reset_flops("lgdb_io_meta_flops", specs);
+  const auto design = scan_design(*g, {});
+  const auto cert = build_certificate(design, {});
+  const auto meta = build_io_meta(design, cert);
 
   ASSERT_EQ(meta.flops.size(), cert.flops.size());
   ASSERT_EQ(meta.flops.size(), 2u);
@@ -2917,11 +2942,13 @@ TEST(DesignIoMeta, FlopsAreNamedInRuntimeOrder) {
 // source. Computing arity from inputs alone makes it too small, and
 // `checkRuntime` then rejects an array the caller built correctly.
 TEST(DesignIoMeta, ArityCountsResetOnlyInputs) {
-  const std::vector<ResetFlopSpec> specs{{"clk", true, false, 7, false}};
-  auto                             g      = build_reset_flops("lgdb_io_meta_reset", specs);
-  const auto                       design = scan_design(*g, {});
-  const auto                       cert   = build_certificate(design, {});
-  const auto                       meta   = build_io_meta(design, cert);
+  const std::vector<ResetFlopSpec> specs{
+      {"clk", true, false, 7, false}
+  };
+  auto g = build_reset_flops("lgdb_io_meta_reset", specs);
+  const auto design = scan_design(*g, {});
+  const auto cert = build_certificate(design, {});
+  const auto meta = build_io_meta(design, cert);
 
   // `rst` drives only the flop's reset pin; no node reads it.
   const IoPortMeta* rst = nullptr;
@@ -2932,16 +2959,15 @@ TEST(DesignIoMeta, ArityCountsResetOnlyInputs) {
   }
   ASSERT_NE(rst, nullptr);
   EXPECT_TRUE(rst->used_by_model) << "a reset-only port was reported as ignored";
-  EXPECT_GE(meta.runtime_input_arity, rst->ordinal + 1)
-      << "arity excludes the reset input; checkRuntime would reject a correct array";
+  EXPECT_GE(meta.runtime_input_arity, rst->ordinal + 1) << "arity excludes the reset input; checkRuntime would reject a correct array";
 }
 
 // An implicitly clocked design still names its domain.
 TEST(DesignIoMeta, ImplicitOnlyDesignNamesItsClock) {
-  auto       f      = build_flops("lgdb_io_meta_implicit", {""});
+  auto f = build_flops("lgdb_io_meta_implicit", {""});
   const auto design = scan_design(*f.g, {});
-  const auto cert   = build_certificate(design, {});
-  const auto meta   = build_io_meta(design, cert);
+  const auto cert = build_certificate(design, {});
+  const auto meta = build_io_meta(design, cert);
   ASSERT_EQ(meta.clocks.size(), 1u);
   EXPECT_TRUE(meta.clocks[0].implicit);
   EXPECT_EQ(meta.clocks[0].ordinal, 0u);
@@ -2959,7 +2985,7 @@ TEST(DesignIoMeta, ImplicitOnlyDesignNamesItsClock) {
 // with a real JSON parser.
 std::optional<std::string> json_string_field(std::string_view json, std::string_view key) {
   const std::string pat = "\"" + std::string(key) + "\": \"";
-  const auto        at  = json.find(pat);
+  const auto at = json.find(pat);
   if (at == std::string_view::npos) {
     return std::nullopt;
   }
@@ -2977,12 +3003,12 @@ std::optional<std::string> json_string_field(std::string_view json, std::string_
       return std::nullopt;  // truncated escape
     }
     switch (json[i]) {
-      case '"': out.push_back('"'); break;
+      case '"' : out.push_back('"'); break;
       case '\\': out.push_back('\\'); break;
-      case 'n': out.push_back('\n'); break;
-      case 'r': out.push_back('\r'); break;
-      case 't': out.push_back('\t'); break;
-      case 'u': {
+      case 'n' : out.push_back('\n'); break;
+      case 'r' : out.push_back('\r'); break;
+      case 't' : out.push_back('\t'); break;
+      case 'u' : {
         if (i + 4 >= json.size()) {
           return std::nullopt;
         }
@@ -3004,7 +3030,9 @@ TEST(DesignIoMeta, JsonEscapesRoundTripThroughAParser) {
   DesignIoMeta meta;
   meta.top = "a\"b\\c\nd";
   meta.inputs.push_back({std::string("x\x01y"), 0, 1, true});
-  meta.clocks.push_back({std::string("\x02""111"), 0, false});
+  meta.clocks.push_back({std::string("\x02"
+                                     "111"),
+                         0, false});
   const auto json = io_meta_json(meta);
 
   // No raw control byte survives into the file.
@@ -3025,7 +3053,9 @@ TEST(DesignIoMeta, JsonEscapesRoundTripThroughAParser) {
   ASSERT_NE(clocks_at, std::string::npos);
   const auto cname = json_string_field(std::string_view(json).substr(clocks_at), "name");
   ASSERT_TRUE(cname.has_value());
-  EXPECT_EQ(*cname, std::string("\x02""111")) << "the net_key sentinel did not round trip";
+  EXPECT_EQ(*cname, std::string("\x02"
+                                "111"))
+      << "the net_key sentinel did not round trip";
 }
 
 // PUBLICATION FAULTS.
@@ -3059,7 +3089,7 @@ std::string slurp_or(const std::filesystem::path& p, const char* missing) {
   if (!std::filesystem::is_regular_file(p, ec)) {
     return "<NOT-A-FILE>";
   }
-  std::ifstream      in(p);
+  std::ifstream in(p);
   std::ostringstream o;
   o << in.rdbuf();
   return o.str();
@@ -3071,10 +3101,9 @@ struct PubPaths {
 PubPaths pub_with_existing_pair(std::string_view name) {
   PubPaths p;
   p.dir = pub_case_dir(name);
-  p.a   = p.dir / "cert.lean";
-  p.b   = p.dir / "io.json";
-  publish_pair(p.a.string(), [](std::ostream& o) { o << "OLD-CERT"; },
-               p.b.string(), [](std::ostream& o) { o << "OLD-JSON"; });
+  p.a = p.dir / "cert.lean";
+  p.b = p.dir / "io.json";
+  publish_pair(p.a.string(), [](std::ostream& o) { o << "OLD-CERT"; }, p.b.string(), [](std::ostream& o) { o << "OLD-JSON"; });
   return p;
 }
 void expect_old_pair_intact(const PubPaths& p, const char* why) {
@@ -3093,9 +3122,7 @@ void expect_no_litter(const PubPaths& p) {
 TEST(DesignIoMeta, BlockedBackupAIsRefusedWithoutTouchingTheOriginals) {
   auto p = pub_with_existing_pair("blocked_backup_a");
   std::filesystem::create_directories(p.a.string() + ".bak");
-  EXPECT_THROW(publish_pair(p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; },
-                            p.b.string(), [](std::ostream& o) { o << "NEW-JSON"; }),
-               std::exception);
+  EXPECT_THROW(publish_pair(p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; }, p.b.string(), [](std::ostream& o) { o << "NEW-JSON"; }), std::exception);
   expect_old_pair_intact(p, "blocked backup A");
   // The collision itself is left alone: it may hold the only copy of something.
   EXPECT_TRUE(std::filesystem::exists(p.a.string() + ".bak"));
@@ -3104,9 +3131,7 @@ TEST(DesignIoMeta, BlockedBackupAIsRefusedWithoutTouchingTheOriginals) {
 TEST(DesignIoMeta, BlockedBackupBIsRefusedWithoutTouchingTheOriginals) {
   auto p = pub_with_existing_pair("blocked_backup_b");
   std::filesystem::create_directories(p.b.string() + ".bak");
-  EXPECT_THROW(publish_pair(p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; },
-                            p.b.string(), [](std::ostream& o) { o << "NEW-JSON"; }),
-               std::exception);
+  EXPECT_THROW(publish_pair(p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; }, p.b.string(), [](std::ostream& o) { o << "NEW-JSON"; }), std::exception);
   expect_old_pair_intact(p, "blocked backup B");
   EXPECT_TRUE(std::filesystem::exists(p.b.string() + ".bak"));
 }
@@ -3116,15 +3141,15 @@ TEST(DesignIoMeta, BlockedBackupBIsRefusedWithoutTouchingTheOriginals) {
 // exercises the restore path.
 TEST(DesignIoMeta, SecondFinalRenameFailureRestoresThePair) {
   auto p = pub_with_existing_pair("final_rename_b");
-  EXPECT_THROW(publish_pair(p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; },
-                            p.b.string(),
-                            [&](std::ostream& o) {
-                              o << "NEW-JSON";
-                              // Remove the staged file after writing it, so the
-                              // rename that publishes it fails.
-                              std::error_code ec;
-                              std::filesystem::remove(p.b.string() + ".tmp", ec);
-                            }),
+  EXPECT_THROW(publish_pair(
+                   p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; }, p.b.string(),
+                   [&](std::ostream& o) {
+                     o << "NEW-JSON";
+                     // Remove the staged file after writing it, so the
+                     // rename that publishes it fails.
+                     std::error_code ec;
+                     std::filesystem::remove(p.b.string() + ".tmp", ec);
+                   }),
                std::exception);
   expect_old_pair_intact(p, "second final rename");
   expect_no_litter(p);
@@ -3132,13 +3157,14 @@ TEST(DesignIoMeta, SecondFinalRenameFailureRestoresThePair) {
 
 TEST(DesignIoMeta, FirstFinalRenameFailureRestoresThePair) {
   auto p = pub_with_existing_pair("final_rename_a");
-  EXPECT_THROW(publish_pair(p.a.string(),
-                            [&](std::ostream& o) {
-                              o << "NEW-CERT";
-                              std::error_code ec;
-                              std::filesystem::remove(p.a.string() + ".tmp", ec);
-                            },
-                            p.b.string(), [](std::ostream& o) { o << "NEW-JSON"; }),
+  EXPECT_THROW(publish_pair(
+                   p.a.string(),
+                   [&](std::ostream& o) {
+                     o << "NEW-CERT";
+                     std::error_code ec;
+                     std::filesystem::remove(p.a.string() + ".tmp", ec);
+                   },
+                   p.b.string(), [](std::ostream& o) { o << "NEW-JSON"; }),
                std::exception);
   expect_old_pair_intact(p, "first final rename");
   expect_no_litter(p);
@@ -3147,8 +3173,8 @@ TEST(DesignIoMeta, FirstFinalRenameFailureRestoresThePair) {
 // Staging failures, fresh targets, and the success path.
 TEST(DesignIoMeta, StagingFailureAndFreshTargetsAndSuccess) {
   auto p = pub_with_existing_pair("staging_and_success");
-  EXPECT_THROW(publish_pair(p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; },
-                            p.b.string(), [](std::ostream&) { throw std::runtime_error("sidecar failed"); }),
+  EXPECT_THROW(publish_pair(
+                   p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; }, p.b.string(), [](std::ostream&) { throw std::runtime_error("sidecar failed"); }),
                std::exception);
   expect_old_pair_intact(p, "staging failure");
   expect_no_litter(p);
@@ -3156,15 +3182,12 @@ TEST(DesignIoMeta, StagingFailureAndFreshTargetsAndSuccess) {
   // The same failure against FRESH targets must leave neither file behind.
   const auto c = (p.dir / "fresh.lean").string();
   const auto d = (p.dir / "fresh.json").string();
-  EXPECT_THROW(publish_pair(c, [](std::ostream& o) { o << "C"; },
-                            d, [](std::ostream&) { throw std::runtime_error("boom"); }),
-               std::exception);
+  EXPECT_THROW(publish_pair(c, [](std::ostream& o) { o << "C"; }, d, [](std::ostream&) { throw std::runtime_error("boom"); }), std::exception);
   EXPECT_FALSE(std::filesystem::exists(c)) << "a half-published pair was left on a fresh target";
   EXPECT_FALSE(std::filesystem::exists(d));
 
   // ...and a successful publish replaces both and cleans up.
-  publish_pair(p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; },
-               p.b.string(), [](std::ostream& o) { o << "NEW-JSON"; });
+  publish_pair(p.a.string(), [](std::ostream& o) { o << "NEW-CERT"; }, p.b.string(), [](std::ostream& o) { o << "NEW-JSON"; });
   EXPECT_EQ(slurp_or(p.a, "<MISSING>"), "NEW-CERT");
   EXPECT_EQ(slurp_or(p.b, "<MISSING>"), "NEW-JSON");
   expect_no_litter(p);
@@ -3187,7 +3210,7 @@ TEST(DesignIoMeta, StagingFailureAndFreshTargetsAndSuccess) {
 // failure, and success.
 // ---------------------------------------------------------------------------
 struct TriplePaths {
-  std::filesystem::path              dir;
+  std::filesystem::path dir;
   std::vector<std::filesystem::path> files;
 };
 const char* const kOld3[] = {"OLD-CERT", "OLD-DCERT", "OLD-JSON"};
@@ -3204,7 +3227,7 @@ std::vector<PublishItem> triple_items(const TriplePaths& p, const char* const* t
 
 TriplePaths pub_with_existing_triple(std::string_view name) {
   TriplePaths p;
-  p.dir   = pub_case_dir(name);
+  p.dir = pub_case_dir(name);
   p.files = {p.dir / "cert.lean", p.dir / "design.dcert", p.dir / "io.json"};
   publish_group(triple_items(p, kOld3));
   return p;
@@ -3235,10 +3258,10 @@ TEST(DesignIoMeta, TripleBlockedBackupInAnySlotIsRefusedUntouched) {
 
 TEST(DesignIoMeta, TripleFinalRenameFailureInAnySlotRestoresTheTriple) {
   for (size_t slot = 0; slot < 3; ++slot) {
-    auto p     = pub_with_existing_triple("triple_rename_" + std::to_string(slot));
+    auto p = pub_with_existing_triple("triple_rename_" + std::to_string(slot));
     auto items = triple_items(p, kNew3);
     const std::string staged = p.files[slot].string() + ".tmp";
-    const char*       text   = kNew3[slot];
+    const char* text = kNew3[slot];
     // Remove the staged file after writing it, so ITS publishing rename fails.
     items[slot].emit = [staged, text](std::ostream& o) {
       o << text;
@@ -3253,7 +3276,7 @@ TEST(DesignIoMeta, TripleFinalRenameFailureInAnySlotRestoresTheTriple) {
 
 TEST(DesignIoMeta, TripleStagingFailureInAnySlotLeavesThePreviousTriple) {
   for (size_t slot = 0; slot < 3; ++slot) {
-    auto p     = pub_with_existing_triple("triple_staging_" + std::to_string(slot));
+    auto p = pub_with_existing_triple("triple_staging_" + std::to_string(slot));
     auto items = triple_items(p, kNew3);
     items[slot].emit = [](std::ostream&) { throw std::runtime_error("emit failed"); };
     EXPECT_THROW(publish_group(items), std::exception) << "slot " << slot;
@@ -3262,10 +3285,10 @@ TEST(DesignIoMeta, TripleStagingFailureInAnySlotLeavesThePreviousTriple) {
 
     // The same failure against FRESH targets must leave nothing behind.
     TriplePaths fresh;
-    fresh.dir   = p.dir;
-    fresh.files = {p.dir / ("f" + std::to_string(slot) + ".lean"), p.dir / ("f" + std::to_string(slot) + ".dcert"),
-                   p.dir / ("f" + std::to_string(slot) + ".json")};
-    auto fitems      = triple_items(fresh, kNew3);
+    fresh.dir = p.dir;
+    fresh.files
+        = {p.dir / ("f" + std::to_string(slot) + ".lean"), p.dir / ("f" + std::to_string(slot) + ".dcert"), p.dir / ("f" + std::to_string(slot) + ".json")};
+    auto fitems = triple_items(fresh, kNew3);
     fitems[slot].emit = [](std::ostream&) { throw std::runtime_error("emit failed"); };
     EXPECT_THROW(publish_group(fitems), std::exception);
     for (const auto& f : fresh.files) {
@@ -3278,7 +3301,7 @@ TEST(DesignIoMeta, TripleStagingFailureInAnySlotLeavesThePreviousTriple) {
 // Two artifacts published to the SAME path would back up over each other and
 // leave whichever ran second, silently. It is a caller defect and is refused.
 TEST(DesignIoMeta, TripleWithADuplicatePathIsRefused) {
-  auto p  = pub_with_existing_triple("triple_duplicate");
+  auto p = pub_with_existing_triple("triple_duplicate");
   auto it = triple_items(p, kNew3);
   it[1].path = it[0].path;
   EXPECT_THROW(publish_group(it), std::exception);
@@ -3300,10 +3323,10 @@ TEST(DesignIoMeta, TripleSuccessReplacesAllThreeAndCleansUp) {
 // production shape of the destructor defect -- `render_dcert` writing to an
 // exception-enabled staged stream.
 TEST(DesignIoMeta, TripleSurvivesASerialiserThatThrowsMidStream) {
-  auto p     = pub_with_existing_triple("triple_mid_stream");
+  auto p = pub_with_existing_triple("triple_mid_stream");
   auto items = triple_items(p, kNew3);
   items[1].emit = [](std::ostream& o) {
-    o << "DCERT4\n0\n0\n";          // a plausible prefix, then a failure
+    o << "DCERT4\n0\n0\n";  // a plausible prefix, then a failure
     throw std::ios_base::failure("write failed");
   };
   EXPECT_THROW(publish_group(items), std::exception);
@@ -3315,22 +3338,22 @@ TEST(DesignIoMeta, TripleSurvivesASerialiserThatThrowsMidStream) {
 // the graph by construction, which is what lets emission happen after the
 // graph's lifetime ends.
 TEST(DesignIoMeta, EmissionAndMetadataOutliveTheGraph) {
-  DesignScan    design;
+  DesignScan design;
   CertificateIR cert;
   {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_io_meta_lifetime");
-    auto  io  = lib.create_io("lifefix");
+    auto io = lib.create_io("lifefix");
     io->add_input("a", 1);
     io->set_bits("a", 8);
     io->add_output("z", 1);
     io->set_bits("z", 8);
-    auto g  = io->create_graph();
+    auto g = io->create_graph();
     auto op = create_typed_node(*g, Ntype_op::Or);
     set_bits(op.create_driver_pin(0), 8);
     g->get_input_pin("a").connect_sink(op.create_sink_pin(0));
     op.create_driver_pin(0).connect_sink(g->get_output_pin("z"));
     design = scan_design(*g, {});
-    cert   = build_certificate(design, {});
+    cert = build_certificate(design, {});
     // `g` goes out of scope here.
   }
   const auto meta = build_io_meta(design, cert);
@@ -3350,8 +3373,8 @@ TEST(DesignIoMeta, EmissionAndMetadataOutliveTheGraph) {
 // it. The decision logic is therefore a function, and this drives it directly.
 TEST(DesignIoMeta, FailedRestorationKeepsAndReportsTheBackup) {
   const auto dir = pub_case_dir("restore_failure");
-  const auto a   = (dir / "cert.lean").string();
-  const auto b   = (dir / "io.json").string();
+  const auto a = (dir / "cert.lean").string();
+  const auto b = (dir / "io.json").string();
   // The state after a failed publish that HAD moved both originals aside and
   // published neither.
   {
@@ -3361,16 +3384,19 @@ TEST(DesignIoMeta, FailedRestorationKeepsAndReportsTheBackup) {
   // Block A's restore with a NON-EMPTY directory: `rename` onto it fails, and
   // `remove` cannot clear it either.
   std::filesystem::create_directories(a);
-  { std::ofstream(std::filesystem::path(a) / "blocker") << "x"; }
-
-  const auto stranded = detail::rollback_pair(a, b, /*moved_a=*/true, /*moved_b=*/true,
-                                              /*put_a=*/false, /*put_b=*/false);
-  EXPECT_NE(stranded.find(a + ".bak"), std::string::npos)
-      << "a backup that could not be restored was not reported";
-  EXPECT_TRUE(std::filesystem::exists(a + ".bak"))
-      << "the ONLY remaining copy of the previous artifact was deleted";
   {
-    std::ifstream      in(a + ".bak");
+    std::ofstream(std::filesystem::path(a) / "blocker") << "x";
+  }
+
+  const auto stranded = detail::rollback_pair(a, b,
+                                              /*moved_a=*/true,
+                                              /*moved_b=*/true,
+                                              /*put_a=*/false,
+                                              /*put_b=*/false);
+  EXPECT_NE(stranded.find(a + ".bak"), std::string::npos) << "a backup that could not be restored was not reported";
+  EXPECT_TRUE(std::filesystem::exists(a + ".bak")) << "the ONLY remaining copy of the previous artifact was deleted";
+  {
+    std::ifstream in(a + ".bak");
     std::ostringstream o;
     o << in.rdbuf();
     EXPECT_EQ(o.str(), "OLD-CERT") << "the retained backup is not the original content";
@@ -3389,7 +3415,7 @@ TEST(DesignIoMeta, FailedRestorationKeepsAndReportsTheBackup) {
 // a certificate with only the `flopQAsync` reference is well formed, and an
 // arity computed from `.input` sources alone is too small for it.
 TEST(DesignIoMeta, ArityFromAResetOrdinalWithNoInputSource) {
-  DesignScan    design;
+  DesignScan design;
   CertificateIR cert;
   design.name = "resetonly";
   design.inputs.push_back({"d", 0, 8, std::nullopt});
@@ -3398,22 +3424,19 @@ TEST(DesignIoMeta, ArityFromAResetOrdinalWithNoInputSource) {
   // The ONLY source: a flop Q whose async reset names ordinal 1. No `.input`
   // source mentions ordinal 1 at all.
   Source q;
-  q.id          = 0;
-  q.kind        = SourceKind::Flop;
-  q.width       = 8;
-  q.ordinal     = 0;
+  q.id = 0;
+  q.kind = SourceKind::Flop;
+  q.width = 8;
+  q.ordinal = 0;
   q.async_reset = true;
   q.reset_input = 1;
   cert.sources.push_back(q);
 
   const auto meta = build_io_meta(design, cert);
-  EXPECT_EQ(meta.runtime_input_arity, 2u)
-      << "arity ignored a reset ordinal reachable only through flopQAsync";
+  EXPECT_EQ(meta.runtime_input_arity, 2u) << "arity ignored a reset ordinal reachable only through flopQAsync";
   ASSERT_EQ(meta.inputs.size(), 2u);
   EXPECT_TRUE(meta.inputs[1].used_by_model) << "the reset-only ordinal was reported as ignored";
 }
-
-
 
 // WRITE-PORT COLLISION ORDERING, from the real scanner.
 //
@@ -3440,8 +3463,8 @@ TEST(DesignIoMeta, ArityFromAResetOrdinalWithNoInputSource) {
 // that -- both ports lower to a `MemRead` either way -- so it is decided here,
 // on values.
 TEST(DesignScanClocks, PerReadRowForwardingValueOracle) {
-  auto&    lib = livehd::Hhds_graph_library::instance("lgdb_clk_mem_rowfwd");
-  auto     io  = lib.create_io("rowfix");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_clk_mem_rowfwd");
+  auto io = lib.create_io("rowfix");
   uint32_t pid = 1;
   for (const char* n : {"clk", "we", "re0", "re1"}) {
     io->add_input(n, pid++);
@@ -3457,15 +3480,12 @@ TEST(DesignScanClocks, PerReadRowForwardingValueOracle) {
   io->set_bits("rd0", 8);
   io->add_output("rd1", 2);
   io->set_bits("rd1", 8);
-  auto       g       = io->create_graph();
-  auto       mem     = create_proven_memory(*g);
+  auto g = io->create_graph();
+  auto mem = create_proven_memory(*g);
   const auto mstride = static_cast<uint32_t>(Ntype::Memory_port_stride);
-  auto       sink    = [&](std::string_view n, uint32_t port) {
-    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride);
-  };
-  auto konst = [&](std::string_view n, int64_t v, uint32_t port = 0) {
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port));
-  };
+  auto sink = [&](std::string_view n, uint32_t port) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride); };
+  auto konst
+      = [&](std::string_view n, int64_t v, uint32_t port = 0) { livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port)); };
   konst("bits", 8);
   konst("size", 4);
   konst("type", 0);  // ASYNCHRONOUS reads (type 0; type 2 is a combinational array)
@@ -3482,7 +3502,7 @@ TEST(DesignScanClocks, PerReadRowForwardingValueOracle) {
   g->get_input_pin("we").connect_sink(sink("enable", 0));
   g->get_input_pin("clk").connect_sink(sink("clock_pin", 0));
   const char* raddr[] = {"ra0", "ra1"};
-  const char* ren[]   = {"re0", "re1"};
+  const char* ren[] = {"re0", "re1"};
   for (uint32_t r = 0; r < 2; ++r) {
     g->get_input_pin(raddr[r]).connect_sink(sink("addr", 1 + r));
     g->get_input_pin(ren[r]).connect_sink(sink("enable", 1 + r));
@@ -3538,7 +3558,7 @@ TEST(DesignScanClocks, PerReadRowForwardingValueOracle) {
   };
   struct In {
     const char* name;
-    int         value;
+    int value;
   };
   auto inputs = [&](std::initializer_list<In> set) {
     std::map<size_t, int> by;
@@ -3556,16 +3576,40 @@ TEST(DesignScanClocks, PerReadRowForwardingValueOracle) {
   ASSERT_EQ(design.outputs.size(), 2u);
   ASSERT_EQ(design.outputs[0].name, "rd0");
   ASSERT_EQ(design.outputs[1].name, "rd1");
-  const std::string fire  = "#[true]";
+  const std::string fire = "#[true]";
   const std::string quiet = "#[false]";
   // Distinguishable cells, so a read from the wrong address shows.
-  const char* st = "(⟨#[], #[fun a => if a = 0 then mk_bv 8 11 else if a = 1 then mk_bv 8 22 "
-                   "else if a = 2 then mk_bv 8 33 else mk_bv 8 44]⟩ : RuntimeState)";
+  const char* st
+      = "(⟨#[], #[fun a => if a = 0 then mk_bv 8 11 else if a = 1 then mk_bv 8 22 "
+        "else if a = 2 then mk_bv 8 33 else mk_bv 8 44]⟩ : RuntimeState)";
   // Write 77 to address 1; BOTH ports read address 1 on that same step.
-  const auto writing = inputs({{"we", 1}, {"wa", 1}, {"wd", 77}, {"re0", 1}, {"re1", 1}, {"ra0", 1}, {"ra1", 1}});
-  const auto quietw  = inputs({{"we", 0}, {"wa", 1}, {"wd", 77}, {"re0", 1}, {"re1", 1}, {"ra0", 1}, {"ra1", 1}});
-  const auto elsewhere
-      = inputs({{"we", 1}, {"wa", 1}, {"wd", 77}, {"re0", 1}, {"re1", 1}, {"ra0", 2}, {"ra1", 2}});
+  const auto writing = inputs({
+      { "we",  1},
+      { "wa",  1},
+      { "wd", 77},
+      {"re0",  1},
+      {"re1",  1},
+      {"ra0",  1},
+      {"ra1",  1}
+  });
+  const auto quietw = inputs({
+      { "we",  0},
+      { "wa",  1},
+      { "wd", 77},
+      {"re0",  1},
+      {"re1",  1},
+      {"ra0",  1},
+      {"ra1",  1}
+  });
+  const auto elsewhere = inputs({
+      { "we",  1},
+      { "wa",  1},
+      { "wd", 77},
+      {"re0",  1},
+      {"re1",  1},
+      {"ra0",  2},
+      {"ra1",  2}
+  });
   auto run = [&](const std::string& edges, const std::string& in) {
     return "(compileAndRun rowfix_designCert " + edges + " #[" + in + "] " + std::string(st) + ")";
   };
@@ -3591,8 +3635,8 @@ TEST(DesignScanClocks, PerReadRowForwardingValueOracle) {
 }
 
 TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
-  auto&    lib = livehd::Hhds_graph_library::instance("lgdb_clk_mem_collide");
-  auto     io  = lib.create_io("colfix");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_clk_mem_collide");
+  auto io = lib.create_io("colfix");
   uint32_t pid = 1;
   for (const char* n : {"clk", "we0", "we1", "re0", "re1"}) {
     io->add_input(n, pid++);
@@ -3610,18 +3654,15 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
   io->set_bits("rd0", 8);
   io->add_output("rd1", 2);
   io->set_bits("rd1", 8);
-  auto       g       = io->create_graph();
-  auto       mem     = create_proven_memory(*g);
+  auto g = io->create_graph();
+  auto mem = create_proven_memory(*g);
   const auto mstride = static_cast<uint32_t>(Ntype::Memory_port_stride);
-  auto       sink    = [&](std::string_view n, uint32_t port) {
-    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride);
-  };
-  auto konst = [&](std::string_view n, int64_t v, uint32_t port = 0) {
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port));
-  };
+  auto sink = [&](std::string_view n, uint32_t port) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride); };
+  auto konst
+      = [&](std::string_view n, int64_t v, uint32_t port = 0) { livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port)); };
   konst("bits", 8);
   konst("size", 4);
-  konst("type", 1);     // synchronous reads
+  konst("type", 1);  // synchronous reads
   konst("wensize", 1);
   konst("posclk", 1);
   // fwd bit (r * n_writes + w): read 0 <- write 1, read 1 <- write 0.
@@ -3633,7 +3674,7 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
   konst("rdport", 1, 3);
   const char* waddr[] = {"wa0", "wa1"};
   const char* wdata[] = {"wd0", "wd1"};
-  const char* wen[]   = {"we0", "we1"};
+  const char* wen[] = {"we0", "we1"};
   for (uint32_t w = 0; w < 2; ++w) {
     g->get_input_pin(waddr[w]).connect_sink(sink("addr", w));
     g->get_input_pin(wdata[w]).connect_sink(sink("din", w));
@@ -3641,7 +3682,7 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
     g->get_input_pin("clk").connect_sink(sink("clock_pin", w));
   }
   const char* raddr[] = {"ra0", "ra1"};
-  const char* ren[]   = {"re0", "re1"};
+  const char* ren[] = {"re0", "re1"};
   for (uint32_t r = 0; r < 2; ++r) {
     g->get_input_pin(raddr[r]).connect_sink(sink("addr", 2 + r));
     g->get_input_pin(ren[r]).connect_sink(sink("enable", 2 + r));
@@ -3678,7 +3719,10 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
     ADD_FAILURE() << "no input " << name;
     return 0;
   };
-  struct In { const char* name; int value; };
+  struct In {
+    const char* name;
+    int value;
+  };
   auto inputs = [&](std::initializer_list<In> set) {
     std::map<size_t, int> by;
     for (const auto& v : set) {
@@ -3691,58 +3735,83 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
     }
     return o.str();
   };
-  const std::string fire  = "#[true]";
+  const std::string fire = "#[true]";
   const std::string quiet = "#[false]";
   // Distinguishable cells, so a read from the wrong address shows.
-  const char* st = "(⟨#[mk_bv 8 99, mk_bv 8 99], "
-                   "#[fun a => if a = 0 then mk_bv 8 11 else if a = 1 then mk_bv 8 22 "
-                   "else if a = 2 then mk_bv 8 33 else mk_bv 8 44]⟩ : RuntimeState)";
+  const char* st
+      = "(⟨#[mk_bv 8 99, mk_bv 8 99], "
+        "#[fun a => if a = 0 then mk_bv 8 11 else if a = 1 then mk_bv 8 22 "
+        "else if a = 2 then mk_bv 8 33 else mk_bv 8 44]⟩ : RuntimeState)";
 
   out << "\n-- COLLISION: both writes target address 1 in one step.\n"
       << "-- The chain applies writes in ORDINAL order, so write 1 (the later\n"
       << "-- port) wins. If ordering were reversed the cell would read 55.\n";
-  const auto both = inputs({{"we0", 1}, {"we1", 1}, {"wa0", 1}, {"wa1", 1},
-                            {"wd0", 55}, {"wd1", 77}, {"re0", 1}, {"re1", 1},
-                            {"ra0", 1}, {"ra1", 1}});
+  const auto both = inputs({
+      {"we0",  1},
+      {"we1",  1},
+      {"wa0",  1},
+      {"wa1",  1},
+      {"wd0", 55},
+      {"wd1", 77},
+      {"re0",  1},
+      {"re1",  1},
+      {"ra0",  1},
+      {"ra1",  1}
+  });
   out << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st
       << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 77 := by native_decide\n";
   out << "-- only the LOWER-priority write enabled: its value stands.\n";
-  const auto only0 = inputs({{"we0", 1}, {"we1", 0}, {"wa0", 1}, {"wa1", 1},
-                             {"wd0", 55}, {"wd1", 77}, {"re0", 1}, {"re1", 1},
-                             {"ra0", 1}, {"ra1", 1}});
+  const auto only0 = inputs({
+      {"we0",  1},
+      {"we1",  0},
+      {"wa0",  1},
+      {"wa1",  1},
+      {"wd0", 55},
+      {"wd1", 77},
+      {"re0",  1},
+      {"re1",  1},
+      {"ra0",  1},
+      {"ra1",  1}
+  });
   out << "example : ((compileAndRun colfix_designCert " << fire << " #[" << only0 << "] " << st
       << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 55 := by native_decide\n";
   out << "-- DIFFERENT addresses: both land, neither overwrites the other.\n";
-  const auto split = inputs({{"we0", 1}, {"we1", 1}, {"wa0", 0}, {"wa1", 2},
-                             {"wd0", 55}, {"wd1", 77}, {"re0", 1}, {"re1", 1},
-                             {"ra0", 0}, {"ra1", 2}});
+  const auto split = inputs({
+      {"we0",  1},
+      {"we1",  1},
+      {"wa0",  0},
+      {"wa1",  2},
+      {"wd0", 55},
+      {"wd1", 77},
+      {"re0",  1},
+      {"re1",  1},
+      {"ra0",  0},
+      {"ra1",  2}
+  });
   for (int a = 0; a < 4; ++a) {
     const int want = a == 0 ? 55 : (a == 2 ? 77 : (a == 1 ? 22 : 44));
-    out << "example : ((compileAndRun colfix_designCert " << fire << " #[" << split << "] " << st
-        << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 " << want << " := by native_decide\n";
+    out << "example : ((compileAndRun colfix_designCert " << fire << " #[" << split << "] " << st << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 "
+        << want << " := by native_decide\n";
   }
 
   out << "\n-- PER-READ FORWARDING ROWS. fwd = 0b0110: read 0 sees write 1 only,\n"
       << "-- read 1 sees write 0 only. Both read address 1, where both writes\n"
       << "-- land -- so the two reads must DISAGREE, and a single shared row\n"
       << "-- would make them equal.\n"
-      << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st
-      << ").nextState.flops[0]!) = mk_bv 8 77 := by native_decide\n"
-      << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st
-      << ").nextState.flops[1]!) = mk_bv 8 55 := by native_decide\n";
+      << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[0]!) = mk_bv 8 77 := by native_decide\n"
+      << "example : ((compileAndRun colfix_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[1]!) = mk_bv 8 55 := by native_decide\n";
 
   out << "\n-- A QUIET clock commits nothing, whichever writes are enabled.\n";
   for (int a = 0; a < 4; ++a) {
     const int want = a == 0 ? 11 : (a == 1 ? 22 : (a == 2 ? 33 : 44));
-    out << "example : ((compileAndRun colfix_designCert " << quiet << " #[" << both << "] " << st
-        << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 " << want << " := by native_decide\n";
+    out << "example : ((compileAndRun colfix_designCert " << quiet << " #[" << both << "] " << st << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 "
+        << want << " := by native_decide\n";
   }
 
   out << "\n-- direct vs compiled over the collision cases, every tiny address.\n";
   for (const auto& in : {both, only0, split}) {
     for (const auto& e : {fire, quiet}) {
-      out << "example : diffStep colfix_designCert colfix_residual " << e << " #[" << in << "] " << st
-          << " [0,1,2,3] = none := by native_decide\n";
+      out << "example : diffStep colfix_designCert colfix_residual " << e << " #[" << in << "] " << st << " [0,1,2,3] = none := by native_decide\n";
     }
   }
   ASSERT_TRUE(out.good());
@@ -3762,9 +3831,9 @@ TEST(DesignScanClocks, TwoWriteTwoReadCollisionValueOracle) {
 // one row between reads would make the two registers agree.
 TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
   constexpr uint32_t kWrites = 32;  // 2 reads x 32 writes = 64 cells
-  auto&              lib     = livehd::Hhds_graph_library::instance("lgdb_clk_mem_wide");
-  auto               io      = lib.create_io("widefwd");
-  uint32_t           pid     = 1;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_clk_mem_wide");
+  auto io = lib.create_io("widefwd");
+  uint32_t pid = 1;
   for (const char* n : {"clk", "we0", "weN", "re0", "re1"}) {
     io->add_input(n, pid++);
     io->set_bits(n, 1);
@@ -3781,15 +3850,12 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
   io->set_bits("rd0", 8);
   io->add_output("rd1", 2);
   io->set_bits("rd1", 8);
-  auto       g       = io->create_graph();
-  auto       mem     = create_proven_memory(*g);
+  auto g = io->create_graph();
+  auto mem = create_proven_memory(*g);
   const auto mstride = static_cast<uint32_t>(Ntype::Memory_port_stride);
-  auto       sink    = [&](std::string_view n, uint32_t port) {
-    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride);
-  };
-  auto konst = [&](std::string_view n, int64_t v, uint32_t port = 0) {
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port));
-  };
+  auto sink = [&](std::string_view n, uint32_t port) { return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride); };
+  auto konst
+      = [&](std::string_view n, int64_t v, uint32_t port = 0) { livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port)); };
   konst("bits", 8);
   konst("size", 4);
   konst("type", 1);  // synchronous reads
@@ -3800,8 +3866,8 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
   // write 0).  `from_binary` because the value is 2^63 + 1, which is not an
   // int64 at all -- the representation this test exists for.
   std::string bits(kWrites * 2, '0');
-  bits[0]                    = '1';  // bit 63, the HIGHEST cell
-  bits[kWrites * 2 - 1]      = '1';  // bit 0
+  bits[0] = '1';                // bit 63, the HIGHEST cell
+  bits[kWrites * 2 - 1] = '1';  // bit 0
   livehd::graph_util::create_const(*g, *Dlop::from_binary(bits, true)).connect_sink(sink("fwd", 0));
 
   // ports 0..kWrites-1 = writes; the last two = synchronous reads.
@@ -3824,7 +3890,7 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
     }
   }
   const char* raddr[] = {"ra0", "ra1"};
-  const char* ren[]   = {"re0", "re1"};
+  const char* ren[] = {"re0", "re1"};
   for (uint32_t r = 0; r < 2; ++r) {
     const uint32_t port = kWrites + r;
     konst("rdport", 1, port);
@@ -3872,7 +3938,10 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
     ADD_FAILURE() << "no input " << name;
     return 0;
   };
-  struct In { const char* name; int value; };
+  struct In {
+    const char* name;
+    int value;
+  };
   auto inputs = [&](std::initializer_list<In> set) {
     std::map<size_t, int> by;
     for (const auto& v : set) {
@@ -3885,15 +3954,25 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
     }
     return o.str();
   };
-  const std::string fire  = "#[true]";
+  const std::string fire = "#[true]";
   const std::string quiet = "#[false]";
-  const char*       st    = "(⟨#[mk_bv 8 99, mk_bv 8 99], "
-                            "#[fun a => if a = 0 then mk_bv 8 11 else if a = 1 then mk_bv 8 22 "
-                            "else if a = 2 then mk_bv 8 33 else mk_bv 8 44]⟩ : RuntimeState)";
+  const char* st
+      = "(⟨#[mk_bv 8 99, mk_bv 8 99], "
+        "#[fun a => if a = 0 then mk_bv 8 11 else if a = 1 then mk_bv 8 22 "
+        "else if a = 2 then mk_bv 8 33 else mk_bv 8 44]⟩ : RuntimeState)";
   // Both writes hit address 1; both reads read address 1.
-  const auto both = inputs({{"we0", 1}, {"weN", 1}, {"wa0", 1}, {"waN", 1},
-                            {"wd0", 55}, {"wdN", 77}, {"re0", 1}, {"re1", 1},
-                            {"ra0", 1}, {"ra1", 1}});
+  const auto both = inputs({
+      {"we0",  1},
+      {"weN",  1},
+      {"wa0",  1},
+      {"waN",  1},
+      {"wd0", 55},
+      {"wdN", 77},
+      {"re0",  1},
+      {"re1",  1},
+      {"ra0",  1},
+      {"ra1",  1}
+  });
 
   out << "\n-- WIDE MATRIX, HIGH CELL SET. 2 reads x 32 writes = 64 cells, two\n"
       << "-- past the 62 the i64 window allowed. fwd = 2^63 + 1: read 1 <- write\n"
@@ -3901,10 +3980,8 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
       << "-- The rows DIFFER, so the two read registers must disagree: 55 is\n"
       << "-- write 0's datum and 77 is write 31's. A reader that truncated the\n"
       << "-- matrix, or shared one row between reads, cannot produce this pair.\n";
-  out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st
-      << ").nextState.flops[0]!) = mk_bv 8 55 := by native_decide\n";
-  out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st
-      << ").nextState.flops[1]!) = mk_bv 8 77 := by native_decide\n";
+  out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[0]!) = mk_bv 8 55 := by native_decide\n";
+  out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st << ").nextState.flops[1]!) = mk_bv 8 77 := by native_decide\n";
   out << "-- the LATER write still wins the committed image.\n";
   out << "example : ((compileAndRun widefwd_designCert " << fire << " #[" << both << "] " << st
       << ").nextState.mems[0]! (1 : Int)) = mk_bv 8 77 := by native_decide\n";
@@ -3914,13 +3991,12 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
   out << "-- a QUIET clock commits nothing.\n";
   for (int a = 0; a < 4; ++a) {
     const int want = a == 0 ? 11 : (a == 1 ? 22 : (a == 2 ? 33 : 44));
-    out << "example : ((compileAndRun widefwd_designCert " << quiet << " #[" << both << "] " << st
-        << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 " << want << " := by native_decide\n";
+    out << "example : ((compileAndRun widefwd_designCert " << quiet << " #[" << both << "] " << st << ").nextState.mems[0]! (" << a << " : Int)) = mk_bv 8 "
+        << want << " := by native_decide\n";
   }
   out << "\n-- direct vs compiled, every tiny address.\n";
   for (const auto& e : {fire, quiet}) {
-    out << "example : diffStep widefwd_designCert widefwd_residual " << e << " #[" << both << "] " << st
-        << " [0,1,2,3] = none := by native_decide\n";
+    out << "example : diffStep widefwd_designCert widefwd_residual " << e << " #[" << both << "] " << st << " [0,1,2,3] = none := by native_decide\n";
   }
   ASSERT_TRUE(out.good());
 }
@@ -3940,14 +4016,14 @@ TEST(DesignScanClocks, WideMatrixHighBitForwardingValueOracle) {
 namespace {
 struct MemFix {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             mem;
+  hhds::Node_class mem;
 };
 
 // One write port (0) and `reads` async-or-sync read ports (1..reads) over a
 // 4-entry x 8-bit array. `fwd` is the forwarding matrix the certificate reads.
 MemFix build_mem(hhds::GraphLibrary& lib, const std::string& mod, bool sync_read, int fwd, int reads = 1) {
   auto io = lib.create_io(mod);
-  int  p  = 0;
+  int p = 0;
   for (const char* n : {"clk", "we"}) {
     io->add_input(n, p++);
     io->set_bits(n, 1);
@@ -3973,14 +4049,12 @@ MemFix build_mem(hhds::GraphLibrary& lib, const std::string& mod, bool sync_read
   }
 
   MemFix f;
-  f.g       = io->create_graph();
-  auto* g   = f.g.get();
-  f.mem     = create_proven_memory(*g);
+  f.g = io->create_graph();
+  auto* g = f.g.get();
+  f.mem = create_proven_memory(*g);
   const int stride = static_cast<int>(Ntype::Memory_port_stride);
-  auto      konst  = [&](int64_t v) { return livehd::graph_util::create_const(*g, *Dlop::create_integer(v)); };
-  auto      global = [&](const char* name, int64_t v) {
-    konst(v).connect_sink(f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name)));
-  };
+  auto konst = [&](int64_t v) { return livehd::graph_util::create_const(*g, *Dlop::create_integer(v)); };
+  auto global = [&](const char* name, int64_t v) { konst(v).connect_sink(f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name))); };
   global("bits", 8);
   global("size", 4);
   global("fwd", fwd);
@@ -4014,16 +4088,16 @@ MemFix build_mem(hhds::GraphLibrary& lib, const std::string& mod, bool sync_read
 // Route the read output back into a chosen memory sink through pure
 // combinational logic (an Or with a constant, so nothing folds it away).
 void feed_back(MemFix& f, const char* sink_name, int port_idx, int from_read = 0) {
-  auto* g      = f.g.get();
-  auto  dout   = f.mem.create_driver_pin(1 + from_read);
-  auto  orn    = create_typed_node(*g, Ntype_op::Or);
+  auto* g = f.g.get();
+  auto dout = f.mem.create_driver_pin(1 + from_read);
+  auto orn = create_typed_node(*g, Ntype_op::Or);
   dout.connect_sink(orn.create_sink_pin(0));
   livehd::graph_util::create_const(*g, *Dlop::create_integer(0)).connect_sink(orn.create_sink_pin(1));
   auto oq = orn.create_driver_pin(0);
   set_bits(oq, 2);
   livehd::graph_util::set_unsign(oq);
   const int stride = static_cast<int>(Ntype::Memory_port_stride);
-  auto      sink   = f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, sink_name) + port_idx * stride);
+  auto sink = f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, sink_name) + port_idx * stride);
   sink.del_sink();
   oq.connect_sink(sink);
 }
@@ -4036,9 +4110,9 @@ void feed_back(MemFix& f, const char* sink_name, int port_idx, int from_read = 0
 // only way to reach the per-port code at all, and leaving it unreached is how a
 // fail-closed path rots into one that fails open.
 void make_mixed_read(MemFix& f, const std::vector<int64_t>& rdport_by_read) {
-  auto*     g      = f.g.get();
+  auto* g = f.g.get();
   const int stride = static_cast<int>(Ntype::Memory_port_stride);
-  auto      repin  = [&](const char* name, int port_idx, int64_t v) {
+  auto repin = [&](const char* name, int port_idx, int64_t v) {
     auto sink = f.mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name) + port_idx * stride);
     sink.del_sink();
     livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink);
@@ -4062,30 +4136,27 @@ CertificateIR scan_and_build(hhds::Graph& g) {
 // A write ADDRESS fed from the read output is sampled at the edge: not a loop.
 TEST(DesignScan, ClockedWriteAddressFeedbackIsNotACombinationalCycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_waddr_fb");
-  auto  f   = build_mem(lib, "waddr_fb", /*sync_read=*/false, /*fwd=*/0);
+  auto f = build_mem(lib, "waddr_fb", /*sync_read=*/false, /*fwd=*/0);
   feed_back(f, "addr", /*port_idx=*/0);
-  EXPECT_NO_THROW(scan_and_build(*f.g))
-      << "a write port samples its address AT THE EDGE, so read -> write-address is feedback through the array";
+  EXPECT_NO_THROW(scan_and_build(*f.g)) << "a write port samples its address AT THE EDGE, so read -> write-address is feedback through the array";
 }
 
 // The read's OWN address fed from its own output closes with no edge between:
 // a real zero-delay loop, and it must still be refused.
 TEST(DesignScan, AsyncReadAddressFeedbackIsStillACycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_raddr_fb");
-  auto  f   = build_mem(lib, "raddr_fb", /*sync_read=*/false, /*fwd=*/0);
+  auto f = build_mem(lib, "raddr_fb", /*sync_read=*/false, /*fwd=*/0);
   feed_back(f, "addr", /*port_idx=*/1);
-  EXPECT_THROW(scan_design(*f.g, {}), std::runtime_error)
-      << "an ASYNC read output driving its own read address is a genuine combinational loop";
+  EXPECT_THROW(scan_design(*f.g, {}), std::runtime_error) << "an ASYNC read output driving its own read address is a genuine combinational loop";
 }
 
 // A SYNCHRONOUS read is a register: its output cuts the dependency, so even a
 // direct feedback to its own address is not combinational.
 TEST(DesignScan, SyncReadOutputCutsTheDependency) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_sync_cut");
-  auto  f   = build_mem(lib, "sync_cut", /*sync_read=*/true, /*fwd=*/0);
+  auto f = build_mem(lib, "sync_cut", /*sync_read=*/true, /*fwd=*/0);
   feed_back(f, "addr", /*port_idx=*/1);
-  EXPECT_NO_THROW(scan_and_build(*f.g))
-      << "a synchronous read output is state; it cannot be a combinational dependency";
+  EXPECT_NO_THROW(scan_and_build(*f.g)) << "a synchronous read output is state; it cannot be a combinational dependency";
 }
 
 // FORWARDING makes a write cone part of the read's VALUE -- `memory_lowering`
@@ -4095,10 +4166,9 @@ TEST(DesignScan, SyncReadOutputCutsTheDependency) {
 // legalize's loop-check policy (`writes = false`) would hide it.
 TEST(DesignScan, ForwardedWriteCycleStaysVisible) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_fwd_fb");
-  auto  f   = build_mem(lib, "fwd_fb", /*sync_read=*/false, /*fwd=*/1);
+  auto f = build_mem(lib, "fwd_fb", /*sync_read=*/false, /*fwd=*/1);
   feed_back(f, "addr", /*port_idx=*/0);
-  EXPECT_THROW(scan_design(*f.g, {}), std::runtime_error)
-      << "with forwarding the write cone IS part of the read value, so this path closes combinationally";
+  EXPECT_THROW(scan_design(*f.g, {}), std::runtime_error) << "with forwarding the write cone IS part of the read value, so this path closes combinationally";
 }
 
 // TWO read ports with independent addresses must still scan. The walk expands
@@ -4107,10 +4177,9 @@ TEST(DesignScan, ForwardedWriteCycleStaysVisible) {
 // 8-read-port memories, and over-reporting here would refuse the whole design.
 TEST(DesignScan, TwoIndependentReadPortsAreNotACycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_two_rd");
-  auto  f   = build_mem(lib, "two_rd", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
+  auto f = build_mem(lib, "two_rd", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
   feed_back(f, "addr", /*port_idx=*/0, /*from_read=*/1);
-  EXPECT_NO_THROW(scan_and_build(*f.g))
-      << "two read ports whose addresses do not depend on each other are independent cones";
+  EXPECT_NO_THROW(scan_and_build(*f.g)) << "two read ports whose addresses do not depend on each other are independent cones";
 }
 
 // MIXED read timing: the cell says 3 and the ports disagree.
@@ -4122,7 +4191,7 @@ TEST(DesignScan, TwoIndependentReadPortsAreNotACycle) {
 // split, because that is what sizes the per-port lowering work.
 TEST(DesignScan, MixedReadTimingIsRefusedAndNamesTheSplit) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_mixed_rd");
-  auto  f   = build_mem(lib, "mixed_rd", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
+  auto f = build_mem(lib, "mixed_rd", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
   make_mixed_read(f, {Ntype::Memory_rdport_sync, Ntype::Memory_rdport_async});
   try {
     scan_design(*f.g, {});
@@ -4141,7 +4210,7 @@ TEST(DesignScan, MixedReadTimingIsRefusedAndNamesTheSplit) {
 // a sizing input.
 TEST(DesignScan, MixedReadTimingSplitFollowsThePins) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_mixed_rd_swap");
-  auto  f   = build_mem(lib, "mixed_rd_swap", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
+  auto f = build_mem(lib, "mixed_rd_swap", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
   make_mixed_read(f, {Ntype::Memory_rdport_async, Ntype::Memory_rdport_sync});
   try {
     scan_design(*f.g, {});
@@ -4170,7 +4239,7 @@ void repin_global(MemFix& f, const char* name, int64_t v) {
 // memory, so the exporter is the last place to stop it.
 TEST(DesignScan, MixedEdgeMemoryIsRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_mixed_edge");
-  auto  f   = build_mem(lib, "mixed_edge", /*sync_read=*/false, /*fwd=*/0);
+  auto f = build_mem(lib, "mixed_edge", /*sync_read=*/false, /*fwd=*/0);
   repin_global(f, "posclk", Ntype::Memory_posclk_mixed);
   expect_refusal(*f.g, "DIFFERENT clock edges");
 }
@@ -4181,7 +4250,7 @@ TEST(DesignScan, MixedEdgeMemoryIsRefused) {
 // two-read Pyrope `mut` array: 8 of 8 periods wrong, while `lhd sim` was right).
 TEST(DesignScan, CombinationalArrayMemoryIsRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_comb_array");
-  auto  f   = build_mem(lib, "comb_array", /*sync_read=*/false, /*fwd=*/1, /*reads=*/2);
+  auto f = build_mem(lib, "comb_array", /*sync_read=*/false, /*fwd=*/1, /*reads=*/2);
   repin_global(f, "type", Ntype::Memory_type_array);
   expect_refusal(*f.g, "COMBINATIONAL array");
 }
@@ -4193,7 +4262,7 @@ TEST(DesignScan, CombinationalArrayMemoryIsRefused) {
 // inou/prp/tests/equiv/reduce_{xor,popcount}.prp.
 TEST(DesignScan, CountedReductionsAreRefusedRawAndAcceptedLowered) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_reduce");
-  auto  io  = lib.create_io("reduce");
+  auto io = lib.create_io("reduce");
   io->add_input("a", 1);
   io->set_bits("a", 8);
   io->set_unsign("a", true);
@@ -4217,7 +4286,7 @@ TEST(DesignScan, CountedReductionsAreRefusedRawAndAcceptedLowered) {
   expect_refusal(*g, "unsupported certificate op(s): popcount");
 
   hhds::GraphLibrary scratch;
-  const auto         lowered = livehd::graph_util::lower_counted_reductions_copy(g, scratch);
+  const auto lowered = livehd::graph_util::lower_counted_reductions_copy(g, scratch);
   ASSERT_NE(lowered.get(), g.get()) << "a graph with reductions must be copied and expanded";
   DesignScan design;
   try {
@@ -4241,7 +4310,7 @@ TEST(DesignScan, CountedReductionsAreRefusedRawAndAcceptedLowered) {
 // now passes a signed lane through an UNSIGNED Or at its lane width first.
 TEST(DesignScan, ConcatSignedMiddleLaneIsConfinedToItsWindow) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_concat_signed_mid");
-  auto  io  = lib.create_io("concat_mid");
+  auto io = lib.create_io("concat_mid");
   io->add_input("hi", 1);
   io->set_bits("hi", 4);
   io->add_input("lo", 2);
@@ -4250,20 +4319,19 @@ TEST(DesignScan, ConcatSignedMiddleLaneIsConfinedToItsWindow) {
   io->set_bits("c", 2);
   io->add_output("y", 1);
   io->set_bits("y", 9);
-  auto       g  = io->create_graph();
+  auto g = io->create_graph();
   const auto hi = g->get_input_pin("hi");
   const auto lo = g->get_input_pin("lo");
-  const auto c  = g->get_input_pin("c");
+  const auto c = g->get_input_pin("c");
   set_bits(hi, 4);
   livehd::graph_util::set_unsign(hi);
   set_bits(lo, 3);
   livehd::graph_util::set_sign(lo);
   set_bits(c, 2);
   livehd::graph_util::set_unsign(c);
-  auto       concat    = create_typed_node(*g, Ntype_op::Concat);
-  const auto width_pin = [&](int port, int value) {
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(value)).connect_sink(concat.create_sink_pin(port));
-  };
+  auto concat = create_typed_node(*g, Ntype_op::Concat);
+  const auto width_pin
+      = [&](int port, int value) { livehd::graph_util::create_const(*g, *Dlop::create_integer(value)).connect_sink(concat.create_sink_pin(port)); };
   hi.connect_sink(concat.create_sink_pin(0));  // MSB lane first
   width_pin(1, 4);
   lo.connect_sink(concat.create_sink_pin(2));
@@ -4273,13 +4341,12 @@ TEST(DesignScan, ConcatSignedMiddleLaneIsConfinedToItsWindow) {
   set_bits(concat.create_driver_pin(0), 9);
   concat.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
   const auto design = scan_design(*g, {});
-  const auto lo_it  = std::find_if(design.inputs.begin(), design.inputs.end(), [](const Port& p) { return p.name == "lo"; });
+  const auto lo_it = std::find_if(design.inputs.begin(), design.inputs.end(), [](const Port& p) { return p.name == "lo"; });
   ASSERT_NE(lo_it, design.inputs.end());
-  const auto lo_id    = lo_it->id;
-  bool       confined = false;
+  const auto lo_id = lo_it->id;
+  bool confined = false;
   for (const auto& n : design.nodes) {
-    if (n.op == ScanOp::Or && n.width == 3 && n.operands.size() == 1 && n.operands[0].driver.kind == PinKind::Input
-        && n.operands[0].driver.id == lo_id) {
+    if (n.op == ScanOp::Or && n.width == 3 && n.operands.size() == 1 && n.operands[0].driver.kind == PinKind::Input && n.operands[0].driver.id == lo_id) {
       confined = true;
     }
   }
@@ -4293,11 +4360,10 @@ TEST(DesignScan, ConcatSignedMiddleLaneIsConfinedToItsWindow) {
 // scheduled, and lowered, as its own unit.
 TEST(DesignScan, OneWayCrossReadPortDependencyIsNotACycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_cross_rd");
-  auto  f   = build_mem(lib, "cross_rd", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
+  auto f = build_mem(lib, "cross_rd", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
   feed_back(f, "addr", /*port_idx=*/2, /*from_read=*/0);
   CertificateIR cert;
-  ASSERT_NO_THROW(cert = scan_and_build(*f.g))
-      << "read 0 -> read 1's address has a valid order: read 0, the logic, then read 1";
+  ASSERT_NO_THROW(cert = scan_and_build(*f.g)) << "read 0 -> read 1's address has a valid order: read 0, the logic, then read 1";
   // Both reads are present, over ONE image: the array keeps a single state
   // identity however many ports read it.
   size_t reads = 0, images = 0;
@@ -4317,11 +4383,10 @@ TEST(DesignScan, OneWayCrossReadPortDependencyIsNotACycle) {
 // edge anywhere between.
 TEST(DesignScan, TwoWayCrossReadPortDependencyIsACycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_cross_rd2");
-  auto  f   = build_mem(lib, "cross_rd2", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
+  auto f = build_mem(lib, "cross_rd2", /*sync_read=*/false, /*fwd=*/0, /*reads=*/2);
   feed_back(f, "addr", /*port_idx=*/2, /*from_read=*/0);
   feed_back(f, "addr", /*port_idx=*/1, /*from_read=*/1);
-  EXPECT_THROW(scan_design(*f.g, {}), std::runtime_error)
-      << "read 0 -> read 1's address and read 1 -> read 0's address closes with no edge between";
+  EXPECT_THROW(scan_design(*f.g, {}), std::runtime_error) << "read 0 -> read 1's address and read 1 -> read 0's address closes with no edge between";
 }
 
 // WHICH WRITE CONE a read depends on comes from that read's OWN row of the
@@ -4334,18 +4399,16 @@ TEST(DesignScan, TwoWayCrossReadPortDependencyIsACycle) {
 // refuse a design that is perfectly ordinary.
 TEST(DesignScan, ReadFirstPortSharingAnArrayWithAForwardingPortIsNotACycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_row_readfirst");
-  auto  f   = build_mem(lib, "row_readfirst", /*sync_read=*/false, /*fwd=*/0b10, /*reads=*/2);
+  auto f = build_mem(lib, "row_readfirst", /*sync_read=*/false, /*fwd=*/0b10, /*reads=*/2);
   feed_back(f, "addr", /*port_idx=*/0, /*from_read=*/0);
-  EXPECT_NO_THROW(scan_and_build(*f.g))
-      << "read 0's row does not forward write 0, so write 0's address is not part of read 0's value";
+  EXPECT_NO_THROW(scan_and_build(*f.g)) << "read 0's row does not forward write 0, so write 0's address is not part of read 0's value";
 }
 
 TEST(DesignScan, ForwardingPortReachingItsOwnForwardedWriteIsACycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_scan_mem_row_fwd");
-  auto  f   = build_mem(lib, "row_fwd", /*sync_read=*/false, /*fwd=*/0b10, /*reads=*/2);
+  auto f = build_mem(lib, "row_fwd", /*sync_read=*/false, /*fwd=*/0b10, /*reads=*/2);
   feed_back(f, "addr", /*port_idx=*/0, /*from_read=*/1);
-  EXPECT_THROW(scan_design(*f.g, {}), std::runtime_error)
-      << "read 1's row DOES forward write 0, so write 0's address is part of read 1's value";
+  EXPECT_THROW(scan_design(*f.g, {}), std::runtime_error) << "read 1's row DOES forward write 0, so write 0's address is part of read 1's value";
 }
 
 namespace {
@@ -4354,7 +4417,7 @@ namespace {
 // dout drives n_107868's write din).
 std::shared_ptr<hhds::Graph> build_chained_memories(hhds::GraphLibrary& lib, const std::string& mod, bool consumer_first) {
   auto io = lib.create_io(mod);
-  int  p  = 0;
+  int p = 0;
   for (const char* n : {"clk", "we"}) {
     io->add_input(n, p++);
     io->set_bits(n, 1);
@@ -4372,18 +4435,16 @@ std::shared_ptr<hhds::Graph> build_chained_memories(hhds::GraphLibrary& lib, con
   io->set_bits("dout", 8);
   io->set_unsign("dout", true);
 
-  auto      gp     = io->create_graph();
-  auto*     g      = gp.get();
+  auto gp = io->create_graph();
+  auto* g = gp.get();
   const int stride = static_cast<int>(Ntype::Memory_port_stride);
-  auto      konst  = [&](int64_t v) { return livehd::graph_util::create_const(*g, *Dlop::create_integer(v)); };
-  auto      build  = [&](const hhds::Pin_class& wr_data, hhds::Node_class* out_mem) {
-    auto mem    = create_proven_memory(*g);
+  auto konst = [&](int64_t v) { return livehd::graph_util::create_const(*g, *Dlop::create_integer(v)); };
+  auto build = [&](const hhds::Pin_class& wr_data, hhds::Node_class* out_mem) {
+    auto mem = create_proven_memory(*g);
     if (out_mem != nullptr) {
       *out_mem = mem;
     }
-    auto global = [&](const char* name, int64_t v) {
-      konst(v).connect_sink(mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name)));
-    };
+    auto global = [&](const char* name, int64_t v) { konst(v).connect_sink(mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name))); };
     global("bits", 8);
     global("size", 4);
     global("fwd", 0);
@@ -4413,13 +4474,13 @@ std::shared_ptr<hhds::Graph> build_chained_memories(hhds::GraphLibrary& lib, con
     // The CONSUMER memory exists before the producer it will read: its write
     // `din` sink is connected only once the producer has been built.
     hhds::Node_class consumer;
-    const auto       consumer_dout = build(hhds::Pin_class(), &consumer);
-    const auto       producer_dout = build(g->get_input_pin("din"), nullptr);
+    const auto consumer_dout = build(hhds::Pin_class(), &consumer);
+    const auto producer_dout = build(g->get_input_pin("din"), nullptr);
     producer_dout.connect_sink(consumer.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, "din")));
     consumer_dout.connect_sink(g->get_output_pin("dout"));
     return gp;
   }
-  const auto first  = build(g->get_input_pin("din"), nullptr);
+  const auto first = build(g->get_input_pin("din"), nullptr);
   const auto second = build(first, nullptr);
   second.connect_sink(g->get_output_pin("dout"));
   return gp;
@@ -4438,13 +4499,13 @@ std::shared_ptr<hhds::Graph> build_chained_memories(hhds::GraphLibrary& lib, con
 // the producing memory was built first would pass a one-sided test.
 TEST(CertificateIr, MemoryWriteDataFromAnotherMemorysRead) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cert_mem_chain");
-  auto  g   = build_chained_memories(lib, "mem_chain", /*consumer_first=*/false);
+  auto g = build_chained_memories(lib, "mem_chain", /*consumer_first=*/false);
   EXPECT_NO_THROW(scan_and_build(*g)) << "a memory's next-state cone may name another memory's read output";
 }
 
 TEST(CertificateIr, MemoryWriteDataFromAnotherMemorysReadConsumerBuiltFirst) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cert_mem_chain_rev");
-  auto  g   = build_chained_memories(lib, "mem_chain_rev", /*consumer_first=*/true);
+  auto g = build_chained_memories(lib, "mem_chain_rev", /*consumer_first=*/true);
   EXPECT_NO_THROW(scan_and_build(*g)) << "the schedule must not depend on which memory node was created first";
 }
 
@@ -4457,11 +4518,11 @@ TEST(CertificateIr, MemoryWriteDataFromAnotherMemorysReadConsumerBuiltFirst) {
 // The body takes the index `i`, the activation `__valid`, the invariant `stop`
 // and the carry `acc_in`; it returns `__next_active` (no break in this
 // iteration) and the next carry.
-constexpr hhds::Port_id kLoopI      = 1;
-constexpr hhds::Port_id kLoopValid  = 2;
-constexpr hhds::Port_id kLoopStop   = 3;
-constexpr hhds::Port_id kLoopAccIn  = 4;
-constexpr hhds::Port_id kLoopNext   = 5;
+constexpr hhds::Port_id kLoopI = 1;
+constexpr hhds::Port_id kLoopValid = 2;
+constexpr hhds::Port_id kLoopStop = 3;
+constexpr hhds::Port_id kLoopAccIn = 4;
+constexpr hhds::Port_id kLoopNext = 5;
 constexpr hhds::Port_id kLoopAccOut = 6;
 
 std::shared_ptr<hhds::GraphIO> build_break_body(hhds::GraphLibrary& lib, const std::string& name) {
@@ -4484,9 +4545,9 @@ std::shared_ptr<hhds::GraphIO> build_break_body(hhds::GraphLibrary& lib, const s
     io->set_bits(port, bits);
     io->set_unsign(port, true);
   }
-  auto body   = io->create_graph();
-  auto stop   = body->get_input_pin("stop");
-  auto i      = body->get_input_pin("i");
+  auto body = io->create_graph();
+  auto stop = body->get_input_pin("stop");
+  auto i = body->get_input_pin("i");
   auto acc_in = body->get_input_pin("acc_in");
   set_ubits(stop, 8);
   set_ubits(i, 4);
@@ -4525,8 +4586,8 @@ std::shared_ptr<hhds::GraphIO> build_break_body(hhds::GraphLibrary& lib, const s
 // from `stop` / `seed`, the carried result goes to `result`. The activation of
 // the first iteration is the constant 1 (the loop is always entered); HHDS
 // wants exactly one external driver on it.
-hhds::Node_class add_break_loop(hhds::Graph& parent, const std::shared_ptr<hhds::GraphIO>& body, uint64_t count,
-                                const hhds::Pin_class& stop, const hhds::Pin_class& seed, const hhds::Pin_class& result) {
+hhds::Node_class add_break_loop(hhds::Graph& parent, const std::shared_ptr<hhds::GraphIO>& body, uint64_t count, const hhds::Pin_class& stop,
+                                const hhds::Pin_class& seed, const hhds::Pin_class& result) {
   auto loop = create_typed_node(parent, Ntype_op::Sub);
   loop.set_subnode(body);
   loop.set_name("u_loop_0");
@@ -4535,11 +4596,11 @@ hhds::Node_class add_break_loop(hhds::Graph& parent, const std::shared_ptr<hhds:
   livehd::graph_util::create_const(parent, *Dlop::create_integer(1)).connect_sink(loop.create_sink_pin(kLoopValid));
   loop.create_driver_pin(kLoopAccOut).connect_sink(result);
   hhds::Subnode_loop d;
-  d.first              = 0;
-  d.step               = 1;
-  d.count              = count;
-  d.index_input        = kLoopI;
-  d.activation_input   = kLoopValid;
+  d.first = 0;
+  d.step = 1;
+  d.count = count;
+  d.index_input = kLoopI;
+  d.activation_input = kLoopValid;
   d.next_active_output = kLoopNext;
   loop.set_subnode(body, d);
   loop.create_driver_pin(kLoopAccOut).connect_sink(loop.create_sink_pin(kLoopAccIn));  // the carry
@@ -4571,7 +4632,7 @@ size_t count_ops(const DesignScan& design, ScanOp op) {
   return static_cast<size_t>(std::ranges::count_if(design.nodes, [op](const auto& n) { return n.op == op; }));
 }
 
-const auto is_sub      = [](const hhds::Node_class& n) { return livehd::graph_util::type_op_of(n) == Ntype_op::Sub; };
+const auto is_sub = [](const hhds::Node_class& n) { return livehd::graph_util::type_op_of(n) == Ntype_op::Sub; };
 const auto is_loop_sub = [](const hhds::Node_class& n) { return n.is_loop_subnode(); };
 
 // The negative control and the fix, on one graph. Unrealized, the scan refuses
@@ -4579,14 +4640,10 @@ const auto is_loop_sub = [](const hhds::Node_class& n) { return n.is_loop_subnod
 // realized, every iteration is its own logic in a private copy, the copy
 // exports, and the source graph still holds its one compact loop.
 TEST(LoopRealize, RolledLoopWithRuntimeBreakExportsOnlyAfterRealization) {
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_loop_realize_break");
-  auto  body   = build_break_body(lib, "lrb.__loop0");
-  auto  parent = make_loop_parent(lib, "lrb");
-  (void)add_break_loop(*parent,
-                       body,
-                       4,
-                       parent->get_input_pin("stop"),
-                       livehd::graph_util::create_const(*parent, *Dlop::create_integer(0)),
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loop_realize_break");
+  auto body = build_break_body(lib, "lrb.__loop0");
+  auto parent = make_loop_parent(lib, "lrb");
+  (void)add_break_loop(*parent, body, 4, parent->get_input_pin("stop"), livehd::graph_util::create_const(*parent, *Dlop::create_integer(0)),
                        parent->get_output_pin("total"));
   const auto body_nodes = count_nodes(*body->get_graph(), [](const auto&) { return true; });
 
@@ -4598,7 +4655,7 @@ TEST(LoopRealize, RolledLoopWithRuntimeBreakExportsOnlyAfterRealization) {
   }
 
   hhds::GraphLibrary scratch;
-  const auto         flat = realize_rolled_loops_copy(parent, scratch);
+  const auto flat = realize_rolled_loops_copy(parent, scratch);
   ASSERT_TRUE(flat);
   ASSERT_NE(flat.get(), parent.get()) << "the loop is realized in a private copy";
   EXPECT_EQ(count_nodes(*flat, is_sub), 0u) << "every iteration is spliced into the top";
@@ -4628,8 +4685,8 @@ TEST(LoopRealize, RolledLoopWithRuntimeBreakExportsOnlyAfterRealization) {
 // A rolled loop inside a rolled loop's body: splicing an outer iteration brings
 // the inner loop into the top, and the next round realizes it.
 TEST(LoopRealize, NestedRolledLoopsAreRealizedLevelByLevel) {
-  auto& lib   = livehd::Hhds_graph_library::instance("lgdb_loop_realize_nested");
-  auto  inner = build_break_body(lib, "nest.__loop0.__loop0");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loop_realize_nested");
+  auto inner = build_break_body(lib, "nest.__loop0.__loop0");
 
   // The outer body: index `o` (unused), invariant `stop`, carry `acc_in` ->
   // `acc_out` through the inner loop.
@@ -4650,22 +4707,17 @@ TEST(LoopRealize, NestedRolledLoopsAreRealizedLevelByLevel) {
   auto outer_body = oio->create_graph();
   livehd::graph_util::set_ubits(outer_body->get_input_pin("stop"), 8);
   livehd::graph_util::set_ubits(outer_body->get_input_pin("acc_in"), 12);
-  (void)add_break_loop(*outer_body,
-                       inner,
-                       4,
-                       outer_body->get_input_pin("stop"),
-                       outer_body->get_input_pin("acc_in"),
-                       outer_body->get_output_pin("acc_out"));
+  (void)add_break_loop(*outer_body, inner, 4, outer_body->get_input_pin("stop"), outer_body->get_input_pin("acc_in"), outer_body->get_output_pin("acc_out"));
 
   auto parent = make_loop_parent(lib, "nest");
-  auto outer  = create_typed_node(*parent, Ntype_op::Sub);
+  auto outer = create_typed_node(*parent, Ntype_op::Sub);
   outer.set_subnode(oio);
   outer.set_name("u_loop_0");
   parent->get_input_pin("stop").connect_sink(outer.create_sink_pin(2));
   livehd::graph_util::create_const(*parent, *Dlop::create_integer(0)).connect_sink(outer.create_sink_pin(3));
   outer.create_driver_pin(4).connect_sink(parent->get_output_pin("total"));
   hhds::Subnode_loop d;
-  d.count       = 2;
+  d.count = 2;
   d.index_input = static_cast<hhds::Port_id>(1);
   outer.set_subnode(oio, d);
   outer.create_driver_pin(4).connect_sink(outer.create_sink_pin(3));
@@ -4673,7 +4725,7 @@ TEST(LoopRealize, NestedRolledLoopsAreRealizedLevelByLevel) {
   EXPECT_THROW((void)scan_design(*parent, {}), std::runtime_error);
 
   hhds::GraphLibrary scratch;
-  const auto         flat = realize_rolled_loops_copy(parent, scratch);
+  const auto flat = realize_rolled_loops_copy(parent, scratch);
   ASSERT_TRUE(flat);
   EXPECT_EQ(count_nodes(*flat, is_sub), 0u) << "both levels are spliced into the top";
   EXPECT_EQ(count_nodes(*parent, is_loop_sub), 1u);

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstddef>
@@ -23,7 +23,7 @@ struct Explicit_type {
   using type = T;
 
   [[nodiscard]] bool is_invalid() const { return value == inv_val; }
-  void               invalidate() { value = inv_val; }
+  void invalidate() { value = inv_val; }
 
   [[nodiscard]] constexpr size_t hash() const { return value; }
 

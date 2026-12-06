@@ -51,40 +51,40 @@ defiBlockage::defiBlockage(defrData* data) : defData(data) { Init(); }
 void defiBlockage::Init() {
   numPolys_ = 0;
   clear();
-  layerName_           = 0;
-  componentName_       = 0;
-  layerNameLength_     = 0;
+  layerName_ = 0;
+  componentName_ = 0;
+  layerNameLength_ = 0;
   componentNameLength_ = 0;
-  xl_                  = 0;
-  yl_                  = 0;
-  xh_                  = 0;
-  yh_                  = 0;
-  rectsAllocated_      = 0;
-  polysAllocated_      = 0;
-  polygons_            = 0;
+  xl_ = 0;
+  yl_ = 0;
+  xh_ = 0;
+  yh_ = 0;
+  rectsAllocated_ = 0;
+  polysAllocated_ = 0;
+  polygons_ = 0;
 }
 
 defiBlockage::~defiBlockage() { Destroy(); }
 
 void defiBlockage::clear() {
-  hasLayer_       = 0;
-  hasPlacement_   = 0;
-  hasComponent_   = 0;
-  hasSlots_       = 0;
-  hasFills_       = 0;
-  hasPushdown_    = 0;
+  hasLayer_ = 0;
+  hasPlacement_ = 0;
+  hasComponent_ = 0;
+  hasSlots_ = 0;
+  hasFills_ = 0;
+  hasPushdown_ = 0;
   hasExceptpgnet_ = 0;
-  hasSoft_        = 0;
-  maxDensity_     = -1;
-  minSpacing_     = -1;
-  width_          = -1;
-  numRectangles_  = 0;
-  mask_           = 0;
+  hasSoft_ = 0;
+  maxDensity_ = -1;
+  minSpacing_ = -1;
+  width_ = -1;
+  numRectangles_ = 0;
+  mask_ = 0;
 }
 
 void defiBlockage::clearPoly() {
   struct defiPoints* p;
-  int                i;
+  int i;
 
   for (i = 0; i < numPolys_; i++) {
     p = polygons_[i];
@@ -102,7 +102,7 @@ void defiBlockage::Destroy() {
   if (componentName_) {
     free(componentName_);
   }
-  layerName_     = 0;
+  layerName_ = 0;
   componentName_ = 0;
   if (rectsAllocated_) {
     free((char*)(xl_));
@@ -110,10 +110,10 @@ void defiBlockage::Destroy() {
     free((char*)(xh_));
     free((char*)(yh_));
     rectsAllocated_ = 0;
-    xl_             = 0;
-    yl_             = 0;
-    xh_             = 0;
-    yh_             = 0;
+    xl_ = 0;
+    yl_ = 0;
+    xh_ = 0;
+    yh_ = 0;
   }
   clearPoly();
   free((char*)(polygons_));
@@ -127,7 +127,7 @@ void defiBlockage::setLayer(const char* name) {
     if (layerName_) {
       free(layerName_);
     }
-    layerName_       = (char*)malloc(len);
+    layerName_ = (char*)malloc(len);
     layerNameLength_ = len;
   }
   strcpy(layerName_, defData->DEFCASE(name));
@@ -149,7 +149,7 @@ void defiBlockage::setComponent(const char* name) {
     if (componentName_) {
       free(componentName_);
     }
-    componentName_       = (char*)malloc(len);
+    componentName_ = (char*)malloc(len);
     componentNameLength_ = len;
   }
   strcpy(componentName_, defData->DEFCASE(name));
@@ -179,12 +179,12 @@ void defiBlockage::setMask(int colorMask) { mask_ = colorMask; }
 
 void defiBlockage::addRect(int xl, int yl, int xh, int yh) {
   if (numRectangles_ == rectsAllocated_) {
-    int  i;
-    int  max = rectsAllocated_ = (rectsAllocated_ == 0) ? 2 : rectsAllocated_ * 2;
-    int* newxl                 = (int*)malloc(sizeof(int) * max);
-    int* newyl                 = (int*)malloc(sizeof(int) * max);
-    int* newxh                 = (int*)malloc(sizeof(int) * max);
-    int* newyh                 = (int*)malloc(sizeof(int) * max);
+    int i;
+    int max = rectsAllocated_ = (rectsAllocated_ == 0) ? 2 : rectsAllocated_ * 2;
+    int* newxl = (int*)malloc(sizeof(int) * max);
+    int* newyl = (int*)malloc(sizeof(int) * max);
+    int* newxh = (int*)malloc(sizeof(int) * max);
+    int* newyh = (int*)malloc(sizeof(int) * max);
     for (i = 0; i < numRectangles_; i++) {
       newxl[i] = xl_[i];
       newyl[i] = yl_[i];
@@ -210,13 +210,13 @@ void defiBlockage::addRect(int xl, int yl, int xh, int yh) {
 // 5.6
 void defiBlockage::addPolygon(defiGeometries* geom) {
   struct defiPoints* p;
-  int                x, y;
-  int                i;
+  int x, y;
+  int i;
 
   if (numPolys_ == polysAllocated_) {
     struct defiPoints** poly;
     polysAllocated_ = (polysAllocated_ == 0) ? 2 : polysAllocated_ * 2;
-    poly            = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
+    poly = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
     for (i = 0; i < numPolys_; i++) {
       poly[i] = polygons_[i];
     }
@@ -225,10 +225,10 @@ void defiBlockage::addPolygon(defiGeometries* geom) {
     }
     polygons_ = poly;
   }
-  p            = (struct defiPoints*)malloc(sizeof(struct defiPoints));
+  p = (struct defiPoints*)malloc(sizeof(struct defiPoints));
   p->numPoints = geom->numPoints();
-  p->x         = (int*)malloc(sizeof(int) * p->numPoints);
-  p->y         = (int*)malloc(sizeof(int) * p->numPoints);
+  p->x = (int*)malloc(sizeof(int) * p->numPoints);
+  p->y = (int*)malloc(sizeof(int) * p->numPoints);
   for (i = 0; i < p->numPoints; i++) {
     geom->points(i, &x, &y);
     p->x[i] = x;
@@ -336,7 +336,7 @@ int defiBlockage::numPolygons() const { return numPolys_; }
 struct defiPoints defiBlockage::getPolygon(int index) const { return *(polygons_[index]); }
 
 void defiBlockage::print(FILE* f) const {
-  int               i, j;
+  int i, j;
   struct defiPoints points;
 
   if (hasLayer()) {

@@ -29,62 +29,28 @@ namespace livehd::placement {
 namespace fs = std::filesystem;
 namespace dp = DreamPlace::native;
 namespace {
-using Doc                                   = rapidjson::Document;
-using Value                                 = rapidjson::Value;
-using Clock                                 = std::chrono::steady_clock;
-constexpr char             jobs_class[]     = "livehd.placement.chunk_jobs";
-constexpr char             feedback_class[] = "livehd.placement.chunk_feedback";
-constexpr std::string_view magic            = "LHD-home-1\n";
+using Doc = rapidjson::Document;
+using Value = rapidjson::Value;
+using Clock = std::chrono::steady_clock;
+constexpr char jobs_class[] = "livehd.placement.chunk_jobs";
+constexpr char feedback_class[] = "livehd.placement.chunk_feedback";
+constexpr std::string_view magic = "LHD-home-1\n";
 constexpr std::string_view stepped_magic = "LHD-home-2\n";
-Value                      str(const std::string& v, Doc& d) { return Value(v.data(), v.size(), d.GetAllocator()); }
-Doc                        rec(const char* type, const std::string& design, const std::string& id) {
-  Doc   d(rapidjson::kObjectType);
+Value str(const std::string& v, Doc& d) { return Value(v.data(), v.size(), d.GetAllocator()); }
+Doc rec(const char* type, const std::string& design, const std::string& id) {
+  Doc d(rapidjson::kObjectType);
   auto& a = d.GetAllocator();
-  d.AddMember("class", Value(type, a), a)
-      .AddMember("design", str(design, d), a)
-      .AddMember("id", str(id, d), a)
-      .AddMember("schema_version", 1, a);
+  d.AddMember("class", Value(type, a), a).AddMember("design", str(design, d), a).AddMember("id", str(id, d), a).AddMember("schema_version", 1, a);
   return d;
 }
 template <class A>
 void packet(A& a, Chunk_job& j) {
   auto& d = j.physical;
   auto& l = d.layout;
-  binary_message::fields(a,
-                         j.design,
-                         j.id,
-                         j.plan_key,
-                         j.budget,
-                         j.dbu,
-                         j.iterations,
-                         j.threads,
-                         j.detailed,
-                         j.multirow,
-                         j.density,
-                         j.box,
-                         j.names,
-                         j.boundary_nets,
-                         j.original_nets,
-                         l.xl,
-                         l.yl,
-                         l.xh,
-                         l.yh,
-                         l.site_width,
-                         l.row_height,
-                         d.num_movable,
-                         d.node_x,
-                         d.node_y,
-                         d.node_size_x,
-                         d.node_size_y,
-                         d.node_macro,
-                         d.node_halo_x,
-                         d.node_halo_y,
-                         d.pin2node,
-                         d.pin_offset_x,
-                         d.pin_offset_y,
-                         d.flat_net2pin,
-                         d.flat_net2pin_start,
-                         d.net_weights);
+  binary_message::fields(a, j.design, j.id, j.plan_key, j.budget, j.dbu, j.iterations, j.threads, j.detailed, j.multirow, j.density, j.box, j.names,
+                         j.boundary_nets, j.original_nets, l.xl, l.yl, l.xh, l.yh, l.site_width, l.row_height, d.num_movable, d.node_x, d.node_y, d.node_size_x,
+                         d.node_size_y, d.node_macro, d.node_halo_x, d.node_halo_y, d.pin2node, d.pin_offset_x, d.pin_offset_y, d.flat_net2pin,
+                         d.flat_net2pin_start, d.net_weights);
 }
 void need(bool ok, const std::string& msg) {
   if (!ok) {
@@ -102,7 +68,7 @@ Chunk_job read_job(const fs::path& path, const std::string& expected) {
   need(bool(f) && (bytes.starts_with(magic) || bytes.starts_with(stepped_magic)), "invalid or incompatible chunk job");
   need(std::format("{:016x}", hash_util::fnv1a64(bytes)) == expected, "chunk packet does not match the exported job");
   binary_message::Decoder decoder{std::string_view(bytes).substr(magic.size())};
-  Chunk_job               j;
+  Chunk_job j;
   packet(decoder, j);
   if (bytes.starts_with(stepped_magic)) {
     binary_message::fields(decoder, j.perimeter, j.exclusions);
@@ -112,12 +78,11 @@ Chunk_job read_job(const fs::path& path, const std::string& expected) {
   }
   if (!decoder.bytes.empty()) {
     binary_message::fields(decoder, j.orientations, j.pin_dictionary, j.pin_labels);
-    need(j.orientations.size() == j.names.size() && j.pin_labels.size() == j.physical.pin2node.size(),
-         "invalid chunk physical identity fields");
+    need(j.orientations.size() == j.names.size() && j.pin_labels.size() == j.physical.pin2node.size(), "invalid chunk physical identity fields");
   }
   need(decoder.bytes.empty() && j.physical.num_movable >= 0 && j.names.size() == size_t(j.physical.num_movable)
-           && j.physical.node_macro.size() >= j.names.size() && j.boundary_nets.size() == j.original_nets.size() && j.dbu > 0
-           && j.iterations >= 0 && j.threads > 0,
+           && j.physical.node_macro.size() >= j.names.size() && j.boundary_nets.size() == j.original_nets.size() && j.dbu > 0 && j.iterations >= 0
+           && j.threads > 0,
        "invalid chunk job fields");
   return j;
 }
@@ -130,8 +95,8 @@ uint64_t peak_bytes(const rusage& u) {
 }
 void put_positions(const fs::path& path, const Chunk_job& j) {
   // Stream names and poses: no second coordinate DOM for a large home.
-  std::ofstream                                file(path);
-  rapidjson::OStreamWrapper                    os(file);
+  std::ofstream file(path);
+  rapidjson::OStreamWrapper os(file);
   rapidjson::Writer<rapidjson::OStreamWrapper> w(os);
   w.StartArray();
   w.StartObject();
@@ -197,11 +162,11 @@ void put_positions(const fs::path& path, const Chunk_job& j) {
 // Distributed-wire Elmore estimate (ohm * fF -> 0.001 ps). Calibration carries
 // the STA cell, load and exterior delays at export; only local wire spans vary.
 std::array<double, 2> pin_span(const Chunk_job& j, int net, const double* xs, const double* ys) {
-  const auto& d  = j.physical;
-  double      xl = INFINITY, yl = INFINITY, xh = -INFINITY, yh = -INFINITY;
+  const auto& d = j.physical;
+  double xl = INFINITY, yl = INFINITY, xh = -INFINITY, yh = -INFINITY;
   for (int k = d.flat_net2pin_start.at(net); k < d.flat_net2pin_start.at(net + 1); ++k) {
     const auto p = d.flat_net2pin.at(k), i = d.pin2node.at(p);
-    double     x = xs[i] + d.pin_offset_x.at(p), y = ys[i] + d.pin_offset_y.at(p);
+    double x = xs[i] + d.pin_offset_x.at(p), y = ys[i] + d.pin_offset_y.at(p);
     xl = std::min(xl, x);
     xh = std::max(xh, x);
     yl = std::min(yl, y);
@@ -210,7 +175,7 @@ std::array<double, 2> pin_span(const Chunk_job& j, int net, const double* xs, co
   return {xh - xl, yh - yl};
 }
 double wire_delay_ps(const Chunk_job& j, int net, const double* xs, const double* ys) {
-  const auto   span = pin_span(j, net, xs, ys);
+  const auto span = pin_span(j, net, xs, ys);
   const double h = span[0] / j.dbu, v = span[1] / j.dbu;
   const auto [rh, ch, rv, cv] = j.wire_rc;
   return .0005 * (rh * h + rv * v) * (ch * h + cv * v);
@@ -231,14 +196,14 @@ void report_timing(Doc& report, const Chunk_job& job, const double* xs, const do
 // The worker never scores the artificial terminal added to its local solve.
 struct Pin_bounds {
   double xl = INFINITY, yl = INFINITY, xh = -INFINITY, yh = -INFINITY;
-  void   add(double x, double y) {
+  void add(double x, double y) {
     xl = std::min(xl, x);
     yl = std::min(yl, y);
     xh = std::max(xh, x);
     yh = std::max(yh, y);
   }
   double span() const { return xl <= xh ? xh - xl + yh - yl : 0; }
-  Value  json(Doc& doc) const {
+  Value json(Doc& doc) const {
     Value box(rapidjson::kArrayType);
     if (xl <= xh) {
       for (double v : {xl, yl, xh, yh}) {
@@ -249,12 +214,11 @@ struct Pin_bounds {
   }
 };
 
-Value chunk_score(const Chunk_job& job, const std::map<int, uint64_t>& shared, Doc& doc, const double* xs = nullptr,
-                  const double* ys = nullptr) {
+Value chunk_score(const Chunk_job& job, const std::map<int, uint64_t>& shared, Doc& doc, const double* xs = nullptr, const double* ys = nullptr) {
   const auto& d = job.physical;
-  auto&       a = doc.GetAllocator();
-  Value       score(rapidjson::kObjectType), bounds(rapidjson::kArrayType);
-  double      internal = 0, worst = INFINITY;
+  auto& a = doc.GetAllocator();
+  Value score(rapidjson::kObjectType), bounds(rapidjson::kArrayType);
+  double internal = 0, worst = INFINITY;
   if (!xs) {
     xs = d.node_x.data();
   }
@@ -293,20 +257,20 @@ Value chunk_score(const Chunk_job& job, const std::map<int, uint64_t>& shared, D
 // A bounded view for the browser. The full position list stays on disk even for a very large home.
 void write_chunk_preview(const fs::path& path, const Chunk_job& job, int macros, const dp::InteractView* frame = nullptr,
                          const std::map<int, uint64_t>* shared = nullptr) {
-  auto        view  = rec("livehd.placement.chunk_preview", job.design, job.id);
-  auto&       a     = view.GetAllocator();
-  const auto& d     = job.physical;
-  const int   owned = job.names.size();
-  const auto* xs    = frame ? frame->x : d.node_x.data();
-  const auto* ys    = frame ? frame->y : d.node_y.data();
+  auto view = rec("livehd.placement.chunk_preview", job.design, job.id);
+  auto& a = view.GetAllocator();
+  const auto& d = job.physical;
+  const int owned = job.names.size();
+  const auto* xs = frame ? frame->x : d.node_x.data();
+  const auto* ys = frame ? frame->y : d.node_y.data();
   if (frame) {
     double wl = 0;
     for (size_t n = 0; n < d.net_weights.size(); ++n) {
       if (!d.net_mask.empty() && !d.net_mask[n]) {
         continue;
       }
-      const auto [dx, dy]  = pin_span(job, n, xs, ys);
-      wl                  += d.net_weights[n] * (dx + dy);
+      const auto [dx, dy] = pin_span(job, n, xs, ys);
+      wl += d.net_weights[n] * (dx + dy);
     }
     view.AddMember("iterations", frame->iteration, a).AddMember("hpwl_dbu", wl, a);
     report_timing(view, job, xs, ys);
@@ -314,26 +278,22 @@ void write_chunk_preview(const fs::path& path, const Chunk_job& job, int macros,
       view.AddMember("score", chunk_score(job, *shared, view, xs, ys), a);
     }
   }
-  const std::array   count{owned - macros, macros};
+  const std::array count{owned - macros, macros};
   std::array<int, 2> seen{};
-  Value              boxes(rapidjson::kArrayType), names(rapidjson::kArrayType);
+  Value boxes(rapidjson::kArrayType), names(rapidjson::kArrayType);
   for (int i = 0; i < owned; ++i) {
-    const int kind   = d.node_macro[i] != 0;
+    const int kind = d.node_macro[i] != 0;
     const int stride = 1 + (count[kind] - 1) / 1024;
     if (seen[kind]++ % stride == 0) {
       Value box(rapidjson::kArrayType);
-      box.PushBack(xs[i] + job.box[0], a)
-          .PushBack(ys[i] + job.box[1], a)
-          .PushBack(d.node_size_x[i], a)
-          .PushBack(d.node_size_y[i], a)
-          .PushBack(kind, a);
+      box.PushBack(xs[i] + job.box[0], a).PushBack(ys[i] + job.box[1], a).PushBack(d.node_size_x[i], a).PushBack(d.node_size_y[i], a).PushBack(kind, a);
       boxes.PushBack(box, a);
       names.PushBack(str(job.names.at(i), view), a);
     }
   }
-  constexpr int                                   bins = 16;
-  const double                                    bw = (job.box[2] - job.box[0]) / bins, bh = (job.box[3] - job.box[1]) / bins;
-  std::array<double, bins * bins>                 occupied{}, cell_area{};
+  constexpr int bins = 16;
+  const double bw = (job.box[2] - job.box[0]) / bins, bh = (job.box[3] - job.box[1]) / bins;
+  std::array<double, bins * bins> occupied{}, cell_area{};
   std::array<std::vector<Chunk_box>, bins * bins> obstacles;
   for (size_t i = 0; i < d.node_size_x.size(); ++i) {
     if (d.node_size_x[i] <= 0 || d.node_size_y[i] <= 0) {
@@ -342,9 +302,9 @@ void write_chunk_preview(const fs::path& path, const Chunk_job& job, int macros,
     double xl = xs[i], yl = ys[i], xh = xl + d.node_size_x[i], yh = yl + d.node_size_y[i];
     for (int y = std::max(0, int(yl / bh)); y < bins && y * bh < yh; ++y) {
       for (int x = std::max(0, int(xl / bw)); x < bins && x * bw < xh; ++x) {
-        Chunk_box    r{std::max(xl, x * bw), std::max(yl, y * bh), std::min(xh, (x + 1) * bw), std::min(yh, (y + 1) * bh)};
-        const int    index = y * bins + x;
-        const double area  = (r[2] - r[0]) * (r[3] - r[1]);
+        Chunk_box r{std::max(xl, x * bw), std::max(yl, y * bh), std::min(xh, (x + 1) * bw), std::min(yh, (y + 1) * bh)};
+        const int index = y * bins + x;
+        const double area = (r[2] - r[0]) * (r[3] - r[1]);
         if (i < size_t(owned)) {
           occupied[index] += area / (bw * bh);
         }
@@ -356,7 +316,7 @@ void write_chunk_preview(const fs::path& path, const Chunk_job& job, int macros,
       }
     }
   }
-  Value  utilization(rapidjson::kArrayType);
+  Value utilization(rapidjson::kArrayType);
   double peak = 0, overflow = 0, total = 0;
   for (size_t i = 0; i < cell_area.size(); ++i) {
     // Union overlapping blockages (including projected exterior rectangles).
@@ -381,7 +341,7 @@ void write_chunk_preview(const fs::path& path, const Chunk_job& job, int macros,
       double end = -INFINITY, length = 0;
       for (auto [lo, hi] : intervals) {
         length += std::max(0., hi - std::max(lo, end));
-        end     = std::max(end, hi);
+        end = std::max(end, hi);
       }
       blocked += (cuts[j] - cuts[j - 1]) * length;
     }
@@ -394,7 +354,7 @@ void write_chunk_preview(const fs::path& path, const Chunk_job& job, int macros,
       utilization.PushBack(Value(), a);
     }
     overflow += std::max(0., cell_area[i] - job.density * available);
-    total    += cell_area[i];
+    total += cell_area[i];
   }
   view.AddMember("cell_density", utilization, a)
       .AddMember("peak_density", peak, a)
@@ -429,7 +389,7 @@ void boundary_feedback(Doc& f, const Chunk_job& j) {
     need(n >= 0 && size_t(n + 1) < d.flat_net2pin_start.size(), "invalid local boundary net");
     auto first = d.flat_net2pin_start[n], last = d.flat_net2pin_start[n + 1] - 1;
     need(last > first, "missing local boundary pins");
-    int    t = d.pin2node[d.flat_net2pin[last]];
+    int t = d.pin2node[d.flat_net2pin[last]];
     double x = d.node_x[t], y = d.node_y[t], sumx = 0, sumy = 0;
     for (int at = first; at < last; ++at) {
       int pin = d.flat_net2pin[at], i = d.pin2node[pin];
@@ -467,13 +427,11 @@ static std::string write_chunk_job(const fs::path& path, Chunk_job& j) {
   need(bool(f), "cannot write chunk job " + path.string());
   return std::format("{:016x}", hash_util::fnv1a64(en.bytes));
 }
-std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& base, const Chunk_model& model,
-                             const Chunk_plan& plan, dp::Design& physical, std::span<const int> owners,
-                             std::span<const std::string> names, const std::string& design, int dbu, int iterations, int threads,
-                             bool detailed, bool strict, bool adjust_contacts, const std::string& selected,
-                             const Chunk_predictor* predictor, std::span<const double> slack_ps, std::array<double, 4> wire_rc,
-                             std::span<const std::array<double, 2>> windows, const std::function<std::string(int)>& orientation,
-                             const std::function<std::string_view(int)>& pin_name) {
+std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& base, const Chunk_model& model, const Chunk_plan& plan, dp::Design& physical,
+                             std::span<const int> owners, std::span<const std::string> names, const std::string& design, int dbu, int iterations, int threads,
+                             bool detailed, bool strict, bool adjust_contacts, const std::string& selected, const Chunk_predictor* predictor,
+                             std::span<const double> slack_ps, std::array<double, 4> wire_rc, std::span<const std::array<double, 2>> windows,
+                             const std::function<std::string(int)>& orientation, const std::function<std::string_view(int)>& pin_name) {
   std::optional<size_t> only;
   if (!selected.empty()) {
     auto it = std::find_if(plan.chunks.begin(), plan.chunks.end(), [&](const auto& c) { return c.id == selected; });
@@ -483,9 +441,9 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
   fs::create_directories(manifest.parent_path());
   auto tmp = (manifest.parent_path() / "homes-XXXXXX").string();
   need(mkdtemp(tmp.data()) != nullptr, "cannot create chunk input directory");
-  auto        d = rec(jobs_class, design, "fp_plan");
-  auto&       a = d.GetAllocator();
-  Value       rows(rapidjson::kArrayType);
+  auto d = rec(jobs_class, design, "fp_plan");
+  auto& a = d.GetAllocator();
+  Value rows(rapidjson::kArrayType);
   const auto& current = *base.select(chunk_plan_class, design).at(0);
   d.AddMember("plan_revision", str(std::format("{:016x}", hash_util::fnv1a64(metadata::canonical(current))), d), a)
       .AddMember("memory_context", str(predictor ? predictor->context : plan.predictor.context, d), a)
@@ -502,32 +460,32 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
     fs::create_directories(packet_dir);
   }
   std::set<size_t> shared_nets;
-  Value  assembly(rapidjson::kObjectType), fixed(rapidjson::kArrayType), timing(rapidjson::kArrayType), rc(rapidjson::kArrayType);
+  Value assembly(rapidjson::kObjectType), fixed(rapidjson::kArrayType), timing(rapidjson::kArrayType), rc(rapidjson::kArrayType);
   double fixed_hpwl = 0, fixed_slack = INFINITY, seed_hpwl = 0;
   for (size_t n = 0; n + 1 < physical.flat_net2pin_start.size(); ++n) {
     if (!physical.net_mask.empty() && !physical.net_mask[n]) {
       continue;
     }
-    int        first_home = -1;
-    bool       crossing   = false;
+    int first_home = -1;
+    bool crossing = false;
     Pin_bounds anchors, all;
     for (int k = physical.flat_net2pin_start[n]; k < physical.flat_net2pin_start[n + 1]; ++k) {
-      int    p = physical.flat_net2pin[k], i = physical.pin2node[p];
+      int p = physical.flat_net2pin[k], i = physical.pin2node[p];
       double x = physical.node_x[i] + physical.pin_offset_x[p], y = physical.node_y[i] + physical.pin_offset_y[p];
       all.add(x, y);
       if (size_t(i) >= owners.size() || owners[i] < 0 || (i >= physical.num_movable && !model.objects[owners[i]].worker_memory)) {
         anchors.add(x, y);
       } else {
-        int h       = plan.home[owners[i]];
-        crossing   |= first_home >= 0 && first_home != h;
-        first_home  = h;
+        int h = plan.home[owners[i]];
+        crossing |= first_home >= 0 && first_home != h;
+        first_home = h;
       }
     }
-    seed_hpwl          += all.span();
-    const double slack  = n < slack_ps.size() ? slack_ps[n] : INFINITY;
+    seed_hpwl += all.span();
+    const double slack = n < slack_ps.size() ? slack_ps[n] : INFINITY;
     if (first_home < 0) {
-      fixed_hpwl  += anchors.span();
-      fixed_slack  = std::min(slack, fixed_slack);
+      fixed_hpwl += anchors.span();
+      fixed_slack = std::min(slack, fixed_slack);
     } else if (crossing || anchors.xl <= anchors.xh) {
       shared_nets.insert(n);
       Value item(rapidjson::kArrayType);
@@ -547,41 +505,31 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
   for (double v : wire_rc) {
     rc.PushBack(v, a);
   }
-  assembly.AddMember("fixed_dbu", fixed_hpwl, a)
-      .AddMember("anchors", fixed, a)
-      .AddMember("timing", timing, a)
-      .AddMember("wire_rc", rc, a);
+  assembly.AddMember("fixed_dbu", fixed_hpwl, a).AddMember("anchors", fixed, a).AddMember("timing", timing, a).AddMember("wire_rc", rc, a);
   if (std::isfinite(fixed_slack)) {
     assembly.AddMember("fixed_slack_ps", fixed_slack, a);
   }
   assembly.AddMember("seed_hpwl_dbu", seed_hpwl, a);
   d.AddMember("assembly", assembly, a);
   refine_chunk_seeds(
-      physical,
-      model,
-      plan,
-      owners,
-      names,
-      iterations,
-      threads,
-      detailed,
+      physical, model, plan, owners, names, iterations, threads, detailed,
       [&](size_t index, Chunk_job& j) {
-        auto& c      = plan.chunks[index];
-        j.id         = c.id;
-        j.design     = design;
+        auto& c = plan.chunks[index];
+        j.id = c.id;
+        j.design = design;
         // The managed scheduler checks the complete packet digest. A plan-wide key in every
         // packet would force all sibling handoffs to expire after any source edit.
-        j.plan_key   = model.pack_scopes ? 0 : plan.input_key;
-        j.budget     = plan.budget;
-        j.dbu        = dbu;
-        j.box        = c.worker_box();
-        j.perimeter  = c.perimeter;
+        j.plan_key = model.pack_scopes ? 0 : plan.input_key;
+        j.budget = plan.budget;
+        j.dbu = dbu;
+        j.box = c.worker_box();
+        j.perimeter = c.perimeter;
         j.exclusions = c.exclusions;
-        j.density    = c.density;
+        j.density = c.density;
         j.iterations = iterations;
-        j.threads    = std::max(1, threads);
-        j.detailed   = detailed;
-        j.wire_rc    = wire_rc;
+        j.threads = std::max(1, threads);
+        j.detailed = detailed;
+        j.wire_rc = wire_rc;
         for (size_t i = 0; i < j.parent_nets.size() && !slack_ps.empty(); ++i) {
           const auto n = j.parent_nets[i];
           if (n < slack_ps.size() && std::isfinite(slack_ps[n])) {
@@ -605,9 +553,9 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
             j.pin_labels.push_back(it->second);
           }
         }
-        auto     name   = std::to_string(index) + ".bin";
-        auto     digest = write_chunk_job(fs::path(tmp) / name, j);
-        fs::path input  = fs::path(tmp).filename() / name;
+        auto name = std::to_string(index) + ".bin";
+        auto digest = write_chunk_job(fs::path(tmp) / name, j);
+        fs::path input = fs::path(tmp).filename() / name;
         if (model.pack_scopes) {
           const fs::path target = packet_dir / (digest + ".bin");
           fs::rename(fs::path(tmp) / name, target);
@@ -615,7 +563,7 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
         }
         Memory_counts counts{};
         for (int obj : c.objects) {
-          const auto& o            = model.objects[obj];
+          const auto& o = model.objects[obj];
           counts[o.macro ? 1 : 0] += o.cells;
           counts[o.macro ? 3 : 2] += o.pins + o.nets;
         }
@@ -628,7 +576,7 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
           box.PushBack(v, a);
         }
         std::map<int, uint64_t> shared;
-        Value                   score_nets(rapidjson::kArrayType);
+        Value score_nets(rapidjson::kArrayType);
         for (size_t n = 0; n < j.parent_nets.size(); ++n) {
           if (shared_nets.contains(j.parent_nets[n])) {
             shared.emplace(n, j.parent_nets[n]);
@@ -664,7 +612,7 @@ std::string write_chunk_jobs(const fs::path& manifest, const metadata::Bundle& b
 // while moving hard macros behind the cells for the final solve. Names retain the
 // same permutation so the result includes every owned instance, including fixed macros.
 static void freeze_chunk_macros(Chunk_job& job) {
-  auto&            d = job.physical;
+  auto& d = job.physical;
   std::vector<int> mapped(d.node_x.size());
   std::iota(mapped.begin(), mapped.end(), 0);
   int cells = 0;
@@ -700,7 +648,7 @@ static void freeze_chunk_macros(Chunk_job& job) {
 
 // Each low-fanout incident net supplies an interval of equally good macro origins on each axis.
 static Value macro_suggestions(const Chunk_job& job, Doc& doc) {
-  const auto&                           d = job.physical;
+  const auto& d = job.physical;
   std::map<int, std::vector<Chunk_box>> intervals;
   for (size_t n = 0; n < d.net_weights.size(); ++n) {
     int begin = d.flat_net2pin_start[n], end = d.flat_net2pin_start[n + 1];
@@ -718,9 +666,8 @@ static Value macro_suggestions(const Chunk_job& job, Doc& doc) {
         if (peer == node) {
           continue;
         }
-        double x = d.node_x[peer] + d.pin_offset_x[other] - d.pin_offset_x[pin],
-               y = d.node_y[peer] + d.pin_offset_y[other] - d.pin_offset_y[pin];
-        b        = {std::min(b[0], x), std::min(b[1], y), std::max(b[2], x), std::max(b[3], y)};
+        double x = d.node_x[peer] + d.pin_offset_x[other] - d.pin_offset_x[pin], y = d.node_y[peer] + d.pin_offset_y[other] - d.pin_offset_y[pin];
+        b = {std::min(b[0], x), std::min(b[1], y), std::max(b[2], x), std::max(b[3], y)};
       }
       if (std::isfinite(b[0])) {
         intervals[node].push_back(b);
@@ -730,7 +677,7 @@ static Value macro_suggestions(const Chunk_job& job, Doc& doc) {
   std::vector<std::tuple<double, std::string, double, double>> ranked;
   for (const auto& [node, boxes] : intervals) {
     std::array<double, 2> current = {d.node_x[node], d.node_y[node]}, target{};
-    double                gain    = 0;
+    double gain = 0;
     for (int axis = 0; axis < 2; ++axis) {
       std::vector<double> ends;
       for (const auto& b : boxes) {
@@ -739,14 +686,14 @@ static Value macro_suggestions(const Chunk_job& job, Doc& doc) {
       }
       auto mid = ends.begin() + ends.size() / 2;
       std::nth_element(ends.begin(), mid, ends.end());
-      double      median = (*mid + *std::max_element(ends.begin(), mid)) * .5;
-      const auto& halos  = axis ? d.node_halo_y : d.node_halo_x;
-      double      halo = halos.empty() ? 0 : halos[node], extent = axis ? d.node_size_y[node] : d.node_size_x[node];
-      double      hi = job.box[axis + 2] - job.box[axis] - extent - halo;
-      target[axis]   = hi < halo ? current[axis] : std::clamp((current[axis] + median) * .5, halo, hi);
+      double median = (*mid + *std::max_element(ends.begin(), mid)) * .5;
+      const auto& halos = axis ? d.node_halo_y : d.node_halo_x;
+      double halo = halos.empty() ? 0 : halos[node], extent = axis ? d.node_size_y[node] : d.node_size_x[node];
+      double hi = job.box[axis + 2] - job.box[axis] - extent - halo;
+      target[axis] = hi < halo ? current[axis] : std::clamp((current[axis] + median) * .5, halo, hi);
       for (const auto& b : boxes) {
-        auto distance  = [&](double x) { return std::max({0., b[axis] - x, x - b[axis + 2]}); };
-        gain          += distance(current[axis]) - distance(target[axis]);
+        auto distance = [&](double x) { return std::max({0., b[axis] - x, x - b[axis + 2]}); };
+        gain += distance(current[axis]) - distance(target[axis]);
       }
     }
     if (gain > 0) {
@@ -758,7 +705,7 @@ static Value macro_suggestions(const Chunk_job& job, Doc& doc) {
   Value result(rapidjson::kArrayType);
   for (size_t i = 0; i < count; ++i) {
     const auto& [cost, name, x, y] = ranked[i];
-    auto& a                        = doc.GetAllocator();
+    auto& a = doc.GetAllocator();
     Value item(rapidjson::kObjectType);
     item.AddMember("name", str(name, doc), a).AddMember("x", x, a).AddMember("y", y, a).AddMember("gain_dbu", -cost, a);
     result.PushBack(item, a);
@@ -766,9 +713,8 @@ static Value macro_suggestions(const Chunk_job& job, Doc& doc) {
   return result;
 }
 
-static void report_demand(Doc& report, const Chunk_job& job, double pitch, Chunk_demand::Pair rates,
-                          const std::map<std::string, Chunk_demand::Pair>& blocked) {
-  const auto&  d = job.physical;
+static void report_demand(Doc& report, const Chunk_job& job, double pitch, Chunk_demand::Pair rates, const std::map<std::string, Chunk_demand::Pair>& blocked) {
+  const auto& d = job.physical;
   Chunk_demand map(job.box, 32 * pitch, rates);
   for (int i = 0; i < d.num_movable; ++i) {
     auto it = blocked.find(job.names[i]);
@@ -788,7 +734,7 @@ static void report_demand(Doc& report, const Chunk_job& job, double pitch, Chunk
     }
     Chunk_box b = {INFINITY, INFINITY, -INFINITY, -INFINITY};
     for (int j = begin; j < end; ++j) {
-      auto   pin = d.flat_net2pin[j], i = d.pin2node[pin];
+      auto pin = d.flat_net2pin[j], i = d.pin2node[pin];
       double x = job.box[0] + d.node_x[i] + d.pin_offset_x[pin], y = job.box[1] + d.node_y[i] + d.pin_offset_y[pin];
       b = {std::min(b[0], x), std::min(b[1], y), std::max(b[2], x), std::max(b[3], y)};
     }
@@ -806,14 +752,14 @@ static void report_demand(Doc& report, const Chunk_job& job, double pitch, Chunk
 }
 
 int place_chunk_worker(const fs::path& input, const fs::path& output, const std::string& checksum) {
-  auto        start    = Clock::now();
-  auto        baseline = process_rss(getpid());
-  auto        job      = read_job(input, checksum);
-  auto&       d        = job.physical;
-  auto        report   = rec(feedback_class, job.design, job.id);
-  auto&       a        = report.GetAllocator();
-  std::string status   = "failed", reason;
-  const auto  macros   = std::count(d.node_macro.begin(), d.node_macro.begin() + d.num_movable, 1);
+  auto start = Clock::now();
+  auto baseline = process_rss(getpid());
+  auto job = read_job(input, checksum);
+  auto& d = job.physical;
+  auto report = rec(feedback_class, job.design, job.id);
+  auto& a = report.GetAllocator();
+  std::string status = "failed", reason;
+  const auto macros = std::count(d.node_macro.begin(), d.node_macro.begin() + d.num_movable, 1);
   report.AddMember("start_bytes", baseline, a)
       .AddMember("movable_macros", uint64_t(macros), a)
       .AddMember("detailed_place", job.detailed, a)
@@ -824,18 +770,18 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       .AddMember("boundary_contacts", uint64_t(job.boundary_nets.size()), a)
       .AddMember("dbu_per_um", job.dbu, a);
   try {
-    std::optional<std::map<int, uint64_t>>              score_nets;
-    std::string                                         stage;
-    bool                                                live_frames = false;
-    int                                                 trial_steps = -1;
+    std::optional<std::map<int, uint64_t>> score_nets;
+    std::string stage;
+    bool live_frames = false;
+    int trial_steps = -1;
     std::map<int, std::array<std::optional<double>, 2>> holds;
-    bool                                                freeze_macros = true;  // Old final requests always carry a macro handoff.
+    bool freeze_macros = true;  // Old final requests always carry a macro handoff.
     struct Slide {
-      int    axis;
+      int axis;
       double lo, hi;
     };
-    double                                    pitch = 0;
-    Chunk_demand::Pair                        rates{};
+    double pitch = 0;
+    Chunk_demand::Pair rates{};
     std::map<std::string, Chunk_demand::Pair> blocked;
     std::map<uint64_t, Slide> slides;
     Centroid_set centroids;
@@ -844,9 +790,8 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       auto records = request.select("livehd.placement.chunk_request", job.design);
       need(records.size() == 1, "missing chunk stage request");
       const auto& r = *records.front();
-      need(
-          r.HasMember("id") && r["id"].IsString() && job.id == r["id"].GetString() && r.HasMember("stage") && r["stage"].IsString(),
-          "invalid chunk stage request");
+      need(r.HasMember("id") && r["id"].IsString() && job.id == r["id"].GetString() && r.HasMember("stage") && r["stage"].IsString(),
+           "invalid chunk stage request");
       stage = r["stage"].GetString();
       need(stage == "macro" || stage == "final", "unknown chunk stage");
       report.AddMember("stage", str(stage, report), a);
@@ -870,9 +815,8 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       }
       if (r.HasMember("routing")) {
         const auto& spec = r["routing"];
-        need(spec.IsObject() && spec.HasMember("pitch") && spec["pitch"].IsNumber() && spec.HasMember("rates")
-                 && spec["rates"].IsArray() && spec["rates"].Size() == 2 && spec.HasMember("blockage")
-                 && spec["blockage"].IsObject(),
+        need(spec.IsObject() && spec.HasMember("pitch") && spec["pitch"].IsNumber() && spec.HasMember("rates") && spec["rates"].IsArray()
+                 && spec["rates"].Size() == 2 && spec.HasMember("blockage") && spec["blockage"].IsObject(),
              "invalid routing grid specification");
         pitch = spec["pitch"].GetDouble();
         for (int k = 0; k < 2; ++k) {
@@ -890,9 +834,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
         need(r["score_nets"].IsArray(), "invalid score net mapping");
         score_nets.emplace();
         for (const auto& pair : r["score_nets"].GetArray()) {
-          need(pair.IsArray() && pair.Size() == 2 && pair[0].IsUint() && pair[0].GetUint() < d.net_weights.size()
-                   && pair[1].IsUint64(),
-               "invalid score net");
+          need(pair.IsArray() && pair.Size() == 2 && pair[0].IsUint() && pair[0].GetUint() < d.net_weights.size() && pair[1].IsUint64(), "invalid score net");
           score_nets->emplace(pair[0].GetInt(), pair[1].GetUint64());
         }
       }
@@ -926,7 +868,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
               continue;
             }
             need(pose[k + 1].IsNumber() && pose[k + 3].IsBool(), "invalid axis coordinate or hold");
-            double x      = pose[k + 1].GetDouble() - job.box[k];
+            double x = pose[k + 1].GetDouble() - job.box[k];
             double extent = k ? d.node_size_y[i] : d.node_size_x[i];
             need(x >= 0 && x + extent <= job.box[k + 2] - job.box[k], "requested pose exceeds home");
             (k ? d.node_y : d.node_x)[i] = x;
@@ -939,10 +881,10 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       if (r.HasMember("shared_edges")) {
         need(r["shared_edges"].IsArray(), "invalid shared edges");
         for (const auto& edge : r["shared_edges"].GetArray()) {
-          need(edge.IsArray() && edge.Size() == 4 && edge[0].IsUint64() && edge[1].IsUint() && edge[1].GetUint() < 2
-                   && edge[2].IsNumber() && edge[3].IsNumber(),
-               "invalid shared edge");
-          int    axis = edge[1].GetInt();
+          need(
+              edge.IsArray() && edge.Size() == 4 && edge[0].IsUint64() && edge[1].IsUint() && edge[1].GetUint() < 2 && edge[2].IsNumber() && edge[3].IsNumber(),
+              "invalid shared edge");
+          int axis = edge[1].GetInt();
           double lo = edge[2].GetDouble(), hi = edge[3].GetDouble();
           need(job.box[axis] <= lo && lo <= hi && hi <= job.box[axis + 2], "shared edge exceeds chunk");
           slides.emplace(edge[0].GetUint64(), Slide{axis, lo - job.box[axis], hi - job.box[axis]});
@@ -952,24 +894,22 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
         need(r["contacts"].IsArray(), "invalid chunk contacts");
         std::map<uint64_t, std::array<double, 2>> edits;
         for (const auto& contact : r["contacts"].GetArray()) {
-          need(contact.IsArray() && contact.Size() == 3 && contact[0].IsUint64() && contact[1].IsNumber() && contact[2].IsNumber(),
-               "invalid contact edit");
-          auto       x = contact[1].GetDouble(), y = contact[2].GetDouble();
+          need(contact.IsArray() && contact.Size() == 3 && contact[0].IsUint64() && contact[1].IsNumber() && contact[2].IsNumber(), "invalid contact edit");
+          auto x = contact[1].GetDouble(), y = contact[2].GetDouble();
           std::array xy{x, y};
-          bool       on_edge = job.perimeter.empty() ? (x == job.box[0] || x == job.box[2] || y == job.box[1] || y == job.box[3])
-                                                     : std::ranges::any_of(job.perimeter, [&](const auto& e) {
+          bool on_edge = job.perimeter.empty() ? (x == job.box[0] || x == job.box[2] || y == job.box[1] || y == job.box[3])
+                                               : std::ranges::any_of(job.perimeter, [&](const auto& e) {
                                                    int k = int(e[0]);
                                                    return xy[1 - k] == e[1] && xy[k] >= e[2] && xy[k] <= e[3];
-                                                       });
-          need(on_edge && x >= job.box[0] && x <= job.box[2] && y >= job.box[1] && y <= job.box[3],
-               "contact outside chunk boundary");
+                                                 });
+          need(on_edge && x >= job.box[0] && x <= job.box[2] && y >= job.box[1] && y <= job.box[3], "contact outside chunk boundary");
           need(edits.emplace(contact[0].GetUint64(), std::array{x - job.box[0], y - job.box[1]}).second, "duplicate cut net");
         }
         for (size_t i = 0; !edits.empty() && i < job.original_nets.size(); ++i) {
           auto edit = edits.find(job.original_nets[i]);
           if (edit != edits.end()) {
-            auto end          = d.flat_net2pin_start.at(job.boundary_nets[i] + 1);
-            auto node         = d.pin2node.at(d.flat_net2pin.at(end - 1));
+            auto end = d.flat_net2pin_start.at(job.boundary_nets[i] + 1);
+            auto node = d.pin2node.at(d.flat_net2pin.at(end - 1));
             d.node_x.at(node) = edit->second[0];
             d.node_y.at(node) = edit->second[1];
             edits.erase(edit);
@@ -1041,7 +981,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       if (!d.cohesion_groups.empty()) {
         o.cohesion_weight = 1.0 / job.dbu;
       }
-      o.num_threads    = job.threads;
+      o.num_threads = job.threads;
       o.max_iterations = job.iterations;
       o.min_iterations = std::min(o.min_iterations, o.max_iterations);
       if (trial_steps >= 0) {
@@ -1055,9 +995,9 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
               need(step > 0 && std::ceil(low / step) <= std::floor(high / step), "no legal site inside held object's home");
               return std::clamp(std::round(x / step), std::ceil(low / step), std::floor(high / step)) * step;
             };
-            const auto& l      = physical.layout;
-            double      hx     = physical.node_halo_x.empty() ? 0 : physical.node_halo_x[i];
-            double      hy     = physical.node_halo_y.empty() ? 0 : physical.node_halo_y[i];
+            const auto& l = physical.layout;
+            double hx = physical.node_halo_x.empty() ? 0 : physical.node_halo_x[i];
+            double hy = physical.node_halo_y.empty() ? 0 : physical.node_halo_y[i];
             physical.node_x[i] = axes[0].value_or(snap(physical.node_x[i], l.site_width, hx, l.xh - physical.node_size_x[i] - hx));
             physical.node_y[i] = axes[1].value_or(snap(physical.node_y[i], l.row_height, hy, l.yh - physical.node_size_y[i] - hy));
             physical.node_legalize_fixed[i] = 1;
@@ -1075,7 +1015,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       }
       if (trial_steps > 0 || live_frames) {
         o.interact_interval = 10;
-        o.interact          = [&, last = Clock::time_point{}](const dp::InteractView& view) mutable {
+        o.interact = [&, last = Clock::time_point{}](const dp::InteractView& view) mutable {
           const auto now = Clock::now();
           if (view.count >= int(job.physical.node_x.size()) && (view.finishing || now - last >= std::chrono::milliseconds(250))) {
             write_chunk_preview(output / "progress.tmp", job, macros, &view, score_nets ? &*score_nets : nullptr);
@@ -1087,7 +1027,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       }
       std::vector<double> gp_x, gp_y;
       if (live_frames || trial_steps >= 0) {
-        auto apply_holds  = o.before_legalize;
+        auto apply_holds = o.before_legalize;
         o.before_legalize = [&, apply_holds](dp::Design& physical) {
           gp_x.assign(physical.node_x.begin(), physical.node_x.begin() + owned);
           gp_y.assign(physical.node_y.begin(), physical.node_y.begin() + owned);
@@ -1101,27 +1041,25 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
         };
       }
       o.target_density = job.density;
-      o.legalize       = true;
+      o.legalize = true;
       o.detailed_place = stage != "macro" && job.detailed;
       o.macro_only_legalize = false;  // a chunk is legalized locally, whatever the final handoff does
       // Fixed cut terminals and projected obstacles stay outside the movable prefix.
-      auto result      = dp::place(d, o);
+      auto result = dp::place(d, o);
       report.AddMember("iterations", result.iterations, a).AddMember("overflow", result.overflow, a);
       if (!dp::is_legal(d, &reason) || !result.legal) {
         throw std::runtime_error(reason.empty() ? "local legalization failed" : reason);
       }
       if (!gp_x.empty()) {
-        double   maximum = 0, sum = 0;
+        double maximum = 0, sum = 0;
         unsigned moved = 0;
         for (int i = 0; i < owned; ++i) {
-          double delta  = std::abs(gp_x[i] - d.node_x[i]) + std::abs(gp_y[i] - d.node_y[i]);
-          sum          += delta;
-          maximum       = std::max(maximum, delta);
-          moved        += delta > .01;
+          double delta = std::abs(gp_x[i] - d.node_x[i]) + std::abs(gp_y[i] - d.node_y[i]);
+          sum += delta;
+          maximum = std::max(maximum, delta);
+          moved += delta > .01;
         }
-        report.AddMember("gp_moved", moved, a)
-            .AddMember("gp_max_displacement_dbu", maximum, a)
-            .AddMember("gp_mean_displacement_dbu", sum / owned, a);
+        report.AddMember("gp_moved", moved, a).AddMember("gp_max_displacement_dbu", maximum, a).AddMember("gp_mean_displacement_dbu", sum / owned, a);
       }
       if (!holds.empty()) {
         for (const auto& [i, axes] : holds) {
@@ -1138,24 +1076,24 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
           continue;
         }
         auto [axis, lo, hi] = it->second;
-        auto&       coord   = axis ? d.node_y : d.node_x;
-        const auto& offset  = axis ? d.pin_offset_y : d.pin_offset_x;
-        auto        net     = job.boundary_nets[k];
-        int         first = d.flat_net2pin_start[net], last = d.flat_net2pin_start[net + 1] - 1;
+        auto& coord = axis ? d.node_y : d.node_x;
+        const auto& offset = axis ? d.pin_offset_y : d.pin_offset_x;
+        auto net = job.boundary_nets[k];
+        int first = d.flat_net2pin_start[net], last = d.flat_net2pin_start[net + 1] - 1;
         if (first >= last) {
           continue;
         }
         double low = hi, high = lo;
         for (int j = first; j < last; ++j) {
-          auto   pin = d.flat_net2pin[j];
-          double x   = std::clamp(coord[d.pin2node[pin]] + offset[pin], lo, hi);
-          low        = std::min(low, x);
-          high       = std::max(high, x);
+          auto pin = d.flat_net2pin[j];
+          double x = std::clamp(coord[d.pin2node[pin]] + offset[pin], lo, hi);
+          low = std::min(low, x);
+          high = std::max(high, x);
         }
-        auto& xy    = coord[d.pin2node[d.flat_net2pin[last]]];
-        auto  next  = std::clamp(xy, low, high);
-        moved       += next != xy;
-        xy           = next;
+        auto& xy = coord[d.pin2node[d.flat_net2pin[last]]];
+        auto next = std::clamp(xy, low, high);
+        moved += next != xy;
+        xy = next;
       }
       report.AddMember("adjusted_contacts", moved, a);
       report.AddMember("hpwl_dbu", dp::hpwl(d), a);
@@ -1164,8 +1102,8 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       for (int i = 0; i < owned; ++i) {
         const double x = job.box[0] + d.node_x[i], y = job.box[1] + d.node_y[i];
         const double hx = d.node_halo_x.empty() ? 0 : d.node_halo_x[i], hy = d.node_halo_y.empty() ? 0 : d.node_halo_y[i];
-        need(x + d.node_size_x[i] + hx <= blocked_box[0] + .01 || y + d.node_size_y[i] + hy <= blocked_box[1] + .01
-                 || x - hx >= blocked_box[2] - .01 || y - hy >= blocked_box[3] - .01,
+        need(x + d.node_size_x[i] + hx <= blocked_box[0] + .01 || y + d.node_size_y[i] + hy <= blocked_box[1] + .01 || x - hx >= blocked_box[2] - .01
+                 || y - hy >= blocked_box[3] - .01,
              "owned footprint crosses the stepped perimeter");
       }
     }
@@ -1205,9 +1143,8 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
   b.write((output / "feedback.json").string());
   return status == "failed" ? 1 : 0;
 }
-int place_chunk_batch(const std::string& exe, const fs::path& manifest, const fs::path& output,
-                      const std::optional<std::string>& selected) {
-  auto                      input = metadata::Bundle::read(manifest.string());
+int place_chunk_batch(const std::string& exe, const fs::path& manifest, const fs::path& output, const std::optional<std::string>& selected) {
+  auto input = metadata::Bundle::read(manifest.string());
   std::vector<const Value*> records;
   for (const auto& record : input.records().GetArray()) {
     if (record.HasMember("class") && record["class"].IsString() && std::string_view(record["class"].GetString()) == jobs_class) {
@@ -1215,19 +1152,19 @@ int place_chunk_batch(const std::string& exe, const fs::path& manifest, const fs
     }
   }
   need(records.size() == 1, "expected one chunk jobs record in manifest");
-  const auto& d            = *records.front();
-  auto        string_field = [](const Value& v, const char* k) {
+  const auto& d = *records.front();
+  auto string_field = [](const Value& v, const char* k) {
     need(v.IsObject() && v.HasMember(k) && v[k].IsString(), std::string("invalid manifest: ") + k);
     return std::string(v[k].GetString());
   };
   auto design = string_field(d, "design");
-  need(d.HasMember("jobs") && d["jobs"].IsArray() && d.HasMember("budget_bytes") && d["budget_bytes"].IsUint64()
-           && d.HasMember("require_fit") && d["require_fit"].IsBool() && d.HasMember("plan_key") && d["plan_key"].IsUint64(),
+  need(d.HasMember("jobs") && d["jobs"].IsArray() && d.HasMember("budget_bytes") && d["budget_bytes"].IsUint64() && d.HasMember("require_fit")
+           && d["require_fit"].IsBool() && d.HasMember("plan_key") && d["plan_key"].IsUint64(),
        "invalid chunk manifest");
   auto budget = d["budget_bytes"].GetUint64();
   bool strict = d["require_fit"].GetBool();
-  auto base   = fs::canonical(manifest).parent_path();
-  bool found  = false;
+  auto base = fs::canonical(manifest).parent_path();
+  bool found = false;
   for (const auto& j : d["jobs"].GetArray()) {
     if (!selected || *selected == string_field(j, "id")) {
       found = true;
@@ -1283,26 +1220,24 @@ int place_chunk_batch(const std::string& exe, const fs::path& manifest, const fs
       request.replace(j["request"]);
       request.write((folder / "request.json").string());
     }
-    int         status = 0;
-    uint64_t    rss    = 0;
+    int status = 0;
+    uint64_t rss = 0;
     std::string why;
-    if (strict
-        && (!j.HasMember("estimated_bytes") || !j["estimated_bytes"].IsUint64() || j["estimated_bytes"].GetUint64() > budget)) {
+    if (strict && (!j.HasMember("estimated_bytes") || !j["estimated_bytes"].IsUint64() || j["estimated_bytes"].GetUint64() > budget)) {
       why = "predicted peak exceeds chunk budget";
     } else if (!fs::is_regular_file(src)) {
       why = "missing chunk input: " + src;
     } else {
-      auto  sum = string_field(j, "checksum");
-      char* argv[]
-          = {const_cast<char*>(exe.c_str()), const_cast<char*>("--place-one-chunk"), src.data(), dst.data(), sum.data(), nullptr};
+      auto sum = string_field(j, "checksum");
+      char* argv[] = {const_cast<char*>(exe.c_str()), const_cast<char*>("--place-one-chunk"), src.data(), dst.data(), sum.data(), nullptr};
       pid_t pid;
-      int   rc = posix_spawnp(&pid, argv[0], nullptr, nullptr, argv, environ);
+      int rc = posix_spawnp(&pid, argv[0], nullptr, nullptr, argv, environ);
       if (rc) {
         why = std::strerror(rc);
       } else {
         rusage use{};
-        pid_t  done;
-        bool   killed = false;
+        pid_t done;
+        bool killed = false;
         do {
           done = wait4(pid, &status, strict ? WNOHANG : 0, &use);
           if (done == 0) {
@@ -1323,16 +1258,15 @@ int place_chunk_batch(const std::string& exe, const fs::path& manifest, const fs
         }
       }
     }
-    Doc  r     = rec(feedback_class, design, id);
+    Doc r = rec(feedback_class, design, id);
     bool valid = false;
     if (why.empty() && fs::exists(folder / "feedback.json")) {
-      auto        b       = metadata::Bundle::read((folder / "feedback.json").string());
-      auto        reports = b.select(feedback_class, design);
-      const auto* fb      = reports.size() == 1 ? reports.front() : nullptr;
+      auto b = metadata::Bundle::read((folder / "feedback.json").string());
+      auto reports = b.select(feedback_class, design);
+      const auto* fb = reports.size() == 1 ? reports.front() : nullptr;
       if (fb && id == string_field(*fb, "id") && fb->HasMember("plan_key") && (*fb)["plan_key"].IsUint64()
           && (*fb)["plan_key"].GetUint64()
-                 == (j.HasMember("packet_plan_key") && j["packet_plan_key"].IsUint64() ? j["packet_plan_key"] : d["plan_key"])
-                        .GetUint64()) {
+                 == (j.HasMember("packet_plan_key") && j["packet_plan_key"].IsUint64() ? j["packet_plan_key"] : d["plan_key"]).GetUint64()) {
         r.CopyFrom(*reports.front(), r.GetAllocator());
         valid = true;
       }
@@ -1391,8 +1325,7 @@ int place_chunk_batch(const std::string& exe, const fs::path& manifest, const fs
           counts[k] = j["counts"][k].GetUint64();
         }
         auto stamp = std::chrono::system_clock::now().time_since_epoch().count();
-        evidence.evidence.push_back(
-            {std::format("{}:{}:{}:{}", evidence.context, stamp, getpid(), index), counts, r["start_bytes"].GetUint64(), rss});
+        evidence.evidence.push_back({std::format("{}:{}:{}:{}", evidence.context, stamp, getpid(), index), counts, r["start_bytes"].GetUint64(), rss});
         evidence.append_evidence(combined);
       }
     }

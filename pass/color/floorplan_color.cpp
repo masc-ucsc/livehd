@@ -15,15 +15,14 @@ namespace {
 // area-weighted overlap evidence, then one bounded best merge per memory group
 // per round. Ordinary register/output cones supply growth opportunities, but
 // only regions containing a macro survive as placement colors.
-Floorplan_coloring memory_first_colors(const std::vector<Floorplan_node>&                  nodes,
-                                       const std::array<std::vector<std::vector<int>>, 2>& edges, const std::vector<int>& macros,
-                                       double limit) {
+Floorplan_coloring memory_first_colors(const std::vector<Floorplan_node>& nodes, const std::array<std::vector<std::vector<int>>, 2>& edges,
+                                       const std::vector<int>& macros, double limit) {
   Floorplan_coloring out;
   out.owner.assign(nodes.size(), -1);
-  std::vector<int>                   parent, memory_roots, visited(nodes.size(), -1);
-  std::vector<double>                area;
+  std::vector<int> parent, memory_roots, visited(nodes.size(), -1);
+  std::vector<double> area;
   std::vector<std::map<int, double>> adjacent;
-  const auto                         region = [&]() {
+  const auto region = [&]() {
     const int id = parent.size();
     parent.push_back(id);
     area.push_back(0);
@@ -33,13 +32,13 @@ Floorplan_coloring memory_first_colors(const std::vector<Floorplan_node>&       
   const auto root = [&](int a) {
     while (parent[a] != a) {
       parent[a] = parent[parent[a]];
-      a         = parent[a];
+      a = parent[a];
     }
     return a;
   };
   const auto walk = [&](int id, std::vector<int> pending) {
     double reached_area = 0;
-    bool   truncated    = false;
+    bool truncated = false;
     while (!pending.empty()) {
       const int n = pending.back();
       pending.pop_back();
@@ -53,8 +52,8 @@ Floorplan_coloring memory_first_colors(const std::vector<Floorplan_node>&       
       }
       reached_area += nodes[n].area;
       if (out.owner[n] < 0) {
-        out.owner[n]  = id;
-        area[id]     += nodes[n].area;
+        out.owner[n] = id;
+        area[id] += nodes[n].area;
       } else if (out.owner[n] != id) {
         // A node is visited once per cone even when reconvergent paths reach it.
         adjacent[id][out.owner[n]] += nodes[n].area;
@@ -108,8 +107,8 @@ Floorplan_coloring memory_first_colors(const std::vector<Floorplan_node>&       
       if (served[a] == round) {
         continue;
       }
-      served[a]      = round;
-      int    best    = -1;
+      served[a] = round;
+      int best = -1;
       double overlap = 0, best_size = 0;
       for (const auto& [b, shared] : adjacent[a]) {
         const double size = area[a] + area[b];
@@ -117,8 +116,8 @@ Floorplan_coloring memory_first_colors(const std::vector<Floorplan_node>&       
           continue;
         }
         if (best < 0 || shared > overlap || (shared == overlap && std::pair(size, b) < std::pair(best_size, best))) {
-          best      = b;
-          overlap   = shared;
+          best = b;
+          overlap = shared;
           best_size = size;
         }
       }
@@ -131,8 +130,8 @@ Floorplan_coloring memory_first_colors(const std::vector<Floorplan_node>&       
       if (a > b) {
         std::swap(a, b);
       }
-      parent[b]  = a;
-      area[a]   += area[b];
+      parent[b] = a;
+      area[a] += area[b];
       adjacent[a].erase(b);
       for (const auto& [other, shared] : adjacent[b]) {
         adjacent[other].erase(b);
@@ -210,7 +209,7 @@ Floorplan_coloring floorplan_color(const std::vector<Floorplan_node>& nodes, con
   const auto root = [&](int a) {
     while (parent[a] != a) {
       parent[a] = parent[parent[a]];
-      a         = parent[a];
+      a = parent[a];
     }
     return a;
   };
@@ -223,7 +222,7 @@ Floorplan_coloring floorplan_color(const std::vector<Floorplan_node>& nodes, con
   }
   std::vector<std::tuple<int, int, int>> boundaries;  // state, seed, direction
   for (int seed = 0; !options.memory_first && !preserved && seed < static_cast<int>(macros.size()); ++seed) {
-    const int macro  = macros[seed];
+    const int macro = macros[seed];
     out.owner[macro] = seed;
     for (int dir = 0; dir < 2; ++dir) {
       auto pending = edges[dir][macro];
@@ -262,21 +261,21 @@ Floorplan_coloring floorplan_color(const std::vector<Floorplan_node>& nodes, con
   for (int n = 0; n < count; ++n) {
     if (out.owner[n] >= 0) {
       out.owner[n] = compact[root(out.owner[n])];
-      auto& color  = out.colors[out.owner[n]];
+      auto& color = out.colors[out.owner[n]];
       color.members.push_back(n);
-      color.area   += nodes[n].area;
+      color.area += nodes[n].area;
       color.macros += nodes[n].kind == Floorplan_kind::macro;
     }
   }
   Floorplan_coloring memory;
   if (options.memory_first && !preserved) {
-    memory    = memory_first_colors(nodes, edges, macros, options.max_logic_area);
+    memory = memory_first_colors(nodes, edges, macros, options.max_logic_area);
     preserved = &memory;
   }
   if (preserved) {
     out.initial_memory_groups = preserved->initial_memory_groups;
-    out.merges_per_round      = preserved->merges_per_round;
-    out.truncated_cones       = preserved->truncated_cones;
+    out.merges_per_round = preserved->merges_per_round;
+    out.truncated_cones = preserved->truncated_cones;
     if (preserved->owner.size() != nodes.size()) {
       throw std::invalid_argument("preserved floorplan color size mismatch");
     }
@@ -288,8 +287,7 @@ Floorplan_coloring floorplan_color(const std::vector<Floorplan_node>& nodes, con
     boundaries.clear();
     for (int n = 0; n < count; ++n) {
       const int c = out.owner[n];
-      if (c < -1 || c >= int(out.colors.size())
-          || (c >= 0 && nodes[n].kind != Floorplan_kind::logic && nodes[n].kind != Floorplan_kind::macro)) {
+      if (c < -1 || c >= int(out.colors.size()) || (c >= 0 && nodes[n].kind != Floorplan_kind::logic && nodes[n].kind != Floorplan_kind::macro)) {
         throw std::invalid_argument("preserved floorplan color has invalid member");
       }
       if (c < 0) {
@@ -297,7 +295,7 @@ Floorplan_coloring floorplan_color(const std::vector<Floorplan_node>& nodes, con
       }
       auto& color = out.colors[c];
       color.members.push_back(n);
-      color.area   += nodes[n].area;
+      color.area += nodes[n].area;
       color.macros += nodes[n].kind == Floorplan_kind::macro;
       for (int dir = 0; dir < 2; ++dir) {
         for (int next : edges[dir][n]) {
@@ -319,7 +317,7 @@ Floorplan_coloring floorplan_color(const std::vector<Floorplan_node>& nodes, con
       for (int n : color.members) {
         auto& part = portions[options.hierarchy_scope[n]];
         part.members.push_back(n);
-        part.area   += nodes[n].area;
+        part.area += nodes[n].area;
         part.macros += nodes[n].kind == Floorplan_kind::macro;
       }
       for (auto& [scope, part] : portions) {

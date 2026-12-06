@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "bitfuzz.hpp"
 
@@ -9,13 +9,13 @@
 #include "bitwidth.hpp"
 #include "cell.hpp"
 #include "cprop.hpp"
-#include "pass_aegraph.hpp"
 #include "diag.hpp"
 #include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
 #include "hhds/graph.hpp"
 #include "hlop/dlop.hpp"
 #include "node_util.hpp"
+#include "pass_aegraph.hpp"
 
 namespace gu = livehd::graph_util;
 
@@ -36,14 +36,14 @@ livehd::bitfuzz::Options wires_opts() {
 
 TEST(Bitfuzz, PipelineLeavesRecoveryToNormalPasses) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  io  = lib.create_io("bf_pipeline");
+  auto io = lib.create_io("bf_pipeline");
   io->add_input("a", 1);
   io->set_bits("a", 8);
   io->add_input("b", 2);
   io->set_bits("b", 8);
   io->add_output("out", 3);
   io->set_bits("out", 8);
-  auto g  = io->create_graph();
+  auto g = io->create_graph();
   auto op = gu::create_typed_node(*g, Ntype_op::And, 8);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
@@ -65,10 +65,10 @@ TEST(Bitfuzz, PipelineLeavesRecoveryToNormalPasses) {
 
 TEST(Bitfuzz, PipelinePreservesStateMemoryAndInstanceBoundaries) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  io  = lib.create_io("bf_pipeline_boundaries");
+  auto io = lib.create_io("bf_pipeline_boundaries");
   io->add_input("in", 1);
   io->set_bits("in", 8);
-  auto                         g = io->create_graph();
+  auto g = io->create_graph();
   std::vector<hhds::Pin_class> boundaries{g->get_input_pin("in")};
   for (auto op : {Ntype_op::Flop, Ntype_op::Fflop, Ntype_op::Latch, Ntype_op::Memory, Ntype_op::Sub}) {
     auto node = gu::create_typed_node(*g, op);
@@ -90,10 +90,10 @@ TEST(Bitfuzz, PipelinePreservesStateMemoryAndInstanceBoundaries) {
 // one would hand an unsized pin to the next consumer (pass.formal rejects it).
 TEST(Bitfuzz, PipelineKeepsContractWidths) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  io  = lib.create_io("bf_pipeline_contract_widths");
+  auto io = lib.create_io("bf_pipeline_contract_widths");
   io->add_input("in", 1);
   io->set_bits("in", 8);
-  auto                         g = io->create_graph();
+  auto g = io->create_graph();
   std::vector<hhds::Pin_class> kept;
   for (auto op : {Ntype_op::Rem, Ntype_op::LUT, Ntype_op::Clock_cell}) {
     auto node = gu::create_typed_node(*g, op);
@@ -125,7 +125,7 @@ std::string describe(const livehd::bitfuzz::Stats& st) {
 // the annotation must give it back unchanged and flag nothing.
 TEST(Bitfuzz, RecoversHonestCombinational) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  gio = lib.create_io("bf_honest");
+  auto gio = lib.create_io("bf_honest");
   gio->add_input("a", 1);
   gio->set_bits("a", 8);
   gio->add_input("b", 2);
@@ -153,7 +153,7 @@ TEST(Bitfuzz, RecoversHonestCombinational) {
 // a LEC comparison is only well defined while both sides keep them.
 TEST(Bitfuzz, KeepsGraphIoWidths) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  gio = lib.create_io("bf_io");
+  auto gio = lib.create_io("bf_io");
   gio->add_input("a", 1);
   gio->set_bits("a", 8);
   gio->add_output("o", 2);
@@ -182,7 +182,7 @@ TEST(Bitfuzz, KeepsGraphIoWidths) {
 // Inference sees no Get_mask, so it recovers 9 and bitfuzz reports `wider`.
 TEST(Bitfuzz, FlagsImplicitTruncationAsWider) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  gio = lib.create_io("bf_trunc");
+  auto gio = lib.create_io("bf_trunc");
   gio->add_input("a", 1);
   gio->set_bits("a", 8);
   gio->add_input("b", 2);
@@ -213,7 +213,7 @@ TEST(Bitfuzz, FlagsImplicitTruncationAsWider) {
 // the semantics, so the annotation is genuinely redundant.
 TEST(Bitfuzz, ExplicitGetMaskIsClean) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  gio = lib.create_io("bf_masked");
+  auto gio = lib.create_io("bf_masked");
   gio->add_input("a", 1);
   gio->set_bits("a", 8);
   gio->add_input("b", 2);
@@ -245,7 +245,7 @@ TEST(Bitfuzz, ExplicitGetMaskIsClean) {
 // mode=wires must not touch register q pins.
 TEST(Bitfuzz, WiresModeKeepsRegisterWidths) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  gio = lib.create_io("bf_reg_wires");
+  auto gio = lib.create_io("bf_reg_wires");
   gio->add_input("clk", 1);
   gio->set_bits("clk", 1);
   gio->add_input("d", 2);
@@ -272,7 +272,7 @@ TEST(Bitfuzz, WiresModeKeepsRegisterWidths) {
 // comes straight from its `din` driver, which is a sized graph input.
 TEST(Bitfuzz, AllModeRecoversRegisterFromDin) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  gio = lib.create_io("bf_reg_all");
+  auto gio = lib.create_io("bf_reg_all");
   gio->add_input("clk", 1);
   gio->set_bits("clk", 1);
   gio->add_input("d", 2);
@@ -303,7 +303,7 @@ TEST(Bitfuzz, AllModeRecoversRegisterFromDin) {
 // annotation back, so no pin is ever left width-less for cgen to trip over.
 TEST(Bitfuzz, RepairLeavesNoUnsizedPin) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  gio = lib.create_io("bf_repair");
+  auto gio = lib.create_io("bf_repair");
   gio->add_input("a", 1);
   gio->set_bits("a", 8);
   gio->add_input("b", 2);
@@ -332,7 +332,7 @@ TEST(Bitfuzz, RepairLeavesNoUnsizedPin) {
 // mode=off is a strict no-op.
 TEST(Bitfuzz, OffModeIsNoOp) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-  auto  gio = lib.create_io("bf_off");
+  auto gio = lib.create_io("bf_off");
   gio->add_input("a", 1);
   gio->set_bits("a", 8);
   gio->add_output("o", 2);
@@ -345,7 +345,7 @@ TEST(Bitfuzz, OffModeIsNoOp) {
 
   quiet_diag();
   livehd::bitfuzz::Options o;  // Mode::Off by default
-  auto                     st = livehd::bitfuzz::fuzz(g, o);
+  auto st = livehd::bitfuzz::fuzz(g, o);
 
   EXPECT_EQ(st.cleared, 0);
   EXPECT_EQ(gu::bits_of(op.create_driver_pin(0)), 8);
@@ -357,7 +357,7 @@ TEST(Bitfuzz, OffModeIsNoOp) {
 TEST(Bitfuzz, SeededSelectionIsReproducible) {
   auto build = [](const char* name) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitfuzz_test");
-    auto  gio = lib.create_io(name);
+    auto gio = lib.create_io(name);
     gio->add_input("clk", 1);
     gio->set_bits("clk", 1);
     gio->add_input("d", 2);
@@ -378,8 +378,8 @@ TEST(Bitfuzz, SeededSelectionIsReproducible) {
   };
 
   livehd::bitfuzz::Options o;
-  o.mode    = livehd::bitfuzz::Mode::All;
-  o.seed    = 42;
+  o.mode = livehd::bitfuzz::Mode::All;
+  o.seed = 42;
   o.reg_pct = 50;
 
   quiet_diag();

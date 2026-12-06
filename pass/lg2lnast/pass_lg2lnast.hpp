@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <memory>
@@ -22,10 +22,8 @@ public:
   // MEMORY, so hand this a private copy of a library that must stay as it is. Returns false when
   // `passes` names an unknown stream pass. `sim_markers` (the `lhd sim` flow): keep each `lgundef`
   // marker as a call pass/lnast_llvm reports (sim.warn_undefined); tolg does not read that call.
-  static bool lower(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view passes,
-                    std::vector<std::shared_ptr<Lnast>>&              lnasts,
-                    std::vector<std::pair<std::string, std::string>>* skipped = nullptr, bool warn = true,
-                    bool sim_markers = false);
+  static bool lower(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view passes, std::vector<std::shared_ptr<Lnast>>& lnasts,
+                    std::vector<std::pair<std::string, std::string>>* skipped = nullptr, bool warn = true, bool sim_markers = false);
   explicit Pass_lg2lnast(const Eprp_var& var);
   static void setup();
 };

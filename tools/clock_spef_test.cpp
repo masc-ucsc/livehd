@@ -9,7 +9,7 @@
 
 namespace livehd::physical {
 TEST(ClockSpef, BindsExtractedTreesToTheDefBeforeTiming) {
-  const auto        path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "pin-clock.spef";
+  const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "pin-clock.spef";
   const std::string text = R"spef(*SPEF "IEEE 1481-1998"
 *DESIGN "top"
 *DATE "test"
@@ -56,12 +56,12 @@ clk I
   std::ofstream(path) << text;
   Technology tech;
   tech.macros["DFF"].pins["CK"].direction = "INPUT";
-  tech.macros["DFF"].pins["D"].direction  = "INPUT";
+  tech.macros["DFF"].pins["D"].direction = "INPUT";
   Floorplan fp;
   fp.components.push_back({"ff[0]", "DFF", {}});
   for (const auto* name : {"clk", "other"}) {
     Terminal port;
-    port.name      = name;
+    port.name = name;
     port.direction = "INPUT";
     fp.terminals.push_back(port);
   }
@@ -87,7 +87,7 @@ clk I
   tech.macros["DFF"].pins["CK"].direction = "OUTPUT";
   EXPECT_THROW(clock_report_spef(path.string(), fp, tech), std::invalid_argument);
   tech.macros["DFF"].pins["CK"].direction = "INPUT";
-  fp.nets[0].connections[1].pin           = "missing";
+  fp.nets[0].connections[1].pin = "missing";
   EXPECT_THROW(clock_report_spef(path.string(), fp, tech), std::invalid_argument);
 }
 }  // namespace livehd::physical

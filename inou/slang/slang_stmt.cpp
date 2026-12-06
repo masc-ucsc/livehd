@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Statement lowering (todo/ 2s subtask B). Structured statements stay
 // structured: if/case become LNAST if/unique_if tree nodes and the upass SSA
@@ -71,10 +71,9 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
       // pushed the "no flag of my own" sentinel (while/repeat/foreach). Guard
       // on neither: `own_brk_flag()` returns the flag only when it is ours.
       const auto& list = stmt.as<slang::ast::StatementList>().list;
-      size_t      arms = 0;
+      size_t arms = 0;
       for (size_t i = 0; i < list.size(); ++i) {
-        if (!(i > 0 && list[i]->kind == StatementKind::WhileLoop
-              && lower_bounded_while(list[i]->as<slang::ast::WhileLoopStatement>(), *list[i - 1]))) {
+        if (!(i > 0 && list[i]->kind == StatementKind::WhileLoop && lower_bounded_while(list[i]->as<slang::ast::WhileLoopStatement>(), *list[i - 1]))) {
           lower_statement(*list[i]);
         }
         const auto* flag = own_brk_flag();
@@ -138,19 +137,16 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
           auto name = call.getSubroutineName();
           // File I/O is simulation-only. Synthesis can drop it, but make the
           // missing side effects visible until simulation lowering supports it.
-          if (name == "$fwrite" || name == "$fwriteb" || name == "$fwriteh" || name == "$fwriteo" || name == "$fdisplay"
-              || name == "$fdisplayb" || name == "$fdisplayh" || name == "$fdisplayo" || name == "$fflush" || name == "$fclose") {
-            emit_warning(stmt.sourceRange,
-                         "file-io-ignored",
-                         "unsupported",
-                         std::string("simulation-only task '") + std::string(name)
-                             + "' is ignored (synthesis semantics); simulation side effects are not implemented");
+          if (name == "$fwrite" || name == "$fwriteb" || name == "$fwriteh" || name == "$fwriteo" || name == "$fdisplay" || name == "$fdisplayb"
+              || name == "$fdisplayh" || name == "$fdisplayo" || name == "$fflush" || name == "$fclose") {
+            emit_warning(
+                stmt.sourceRange, "file-io-ignored", "unsupported",
+                std::string("simulation-only task '") + std::string(name) + "' is ignored (synthesis semantics); simulation side effects are not implemented");
             return;
           }
           // Keep the existing quiet synthesis behavior for common printers.
-          if (name == "$display" || name == "$write" || name == "$monitor" || name == "$strobe" || name == "$time"
-              || name == "$displayb" || name == "$displayh" || name == "$displayo" || name == "$dumpfile" || name == "$dumpvars"
-              || name == "$finish" || name == "$stop") {
+          if (name == "$display" || name == "$write" || name == "$monitor" || name == "$strobe" || name == "$time" || name == "$displayb" || name == "$displayh"
+              || name == "$displayo" || name == "$dumpfile" || name == "$dumpvars" || name == "$finish" || name == "$stop") {
             return;
           }
           // Run-time severity tasks (IEEE 1800 20.10) only report to the simulator log
@@ -158,22 +154,17 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
           // does with them. The elaboration-time forms (module/generate scope) are handled by
           // slang itself. Say so instead of failing the whole design.
           if (name == "$info" || name == "$warning" || name == "$error" || name == "$fatal") {
-            emit_warning(stmt.sourceRange,
-                         "severity-task-ignored",
-                         "unsupported",
-                         std::string("run-time severity task '") + std::string(name)
-                             + "' is ignored (synthesis semantics); it reports to the simulator only");
+            emit_warning(stmt.sourceRange, "severity-task-ignored", "unsupported",
+                         std::string("run-time severity task '") + std::string(name) + "' is ignored (synthesis semantics); it reports to the simulator only");
             return;
           }
-          emit_unsupported(stmt.sourceRange,
-                           "unsupported-system-task",
+          emit_unsupported(stmt.sourceRange, "unsupported-system-task",
                            std::string("system task '") + std::string(name) + "' is not supported by --reader slang");
           return;
         }
         const auto* sub = std::get<const slang::ast::SubroutineSymbol*>(call.subroutine);
-        if (sub && sub->subroutineKind == slang::ast::SubroutineKind::Task && call.arguments().empty()
-            && sub->getArguments().empty() && !sub->flags.has(slang::ast::MethodFlags::DPIImport)
-            && empty_task_body(sub->getBody())) {
+        if (sub && sub->subroutineKind == slang::ast::SubroutineKind::Task && call.arguments().empty() && sub->getArguments().empty()
+            && !sub->flags.has(slang::ast::MethodFlags::DPIImport) && empty_task_body(sub->getBody())) {
           return;
         }
       }
@@ -224,9 +215,7 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
         lower_statement(timed.stmt);
         return;
       }
-      emit_unsupported(stmt.sourceRange,
-                       "unsupported-timing",
-                       "event controls inside a process body are not supported by --reader slang");
+      emit_unsupported(stmt.sourceRange, "unsupported-timing", "event controls inside a process body are not supported by --reader slang");
       return;
     }
     case StatementKind::ImmediateAssertion:
@@ -243,8 +232,7 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
       // a dropped assume/restrict invents a counterexample, a dropped assert
       // proves nothing at exit 0.
       if (!lower_concurrent_assertion(stmt.as<slang::ast::ConcurrentAssertionStatement>())) {
-        emit_unsupported(stmt.sourceRange,
-                         "unsupported-property",
+        emit_unsupported(stmt.sourceRange, "unsupported-property",
                          "a temporal SVA property (|->, |=>, ##N, [*n], sequences) is not supported by "
                          "--reader slang yet");
       }
@@ -259,13 +247,13 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
           // a distinct bool: coerce a boolean result (e.g. `return a == b;`) to
           // an integer so the result var is integer-kind. Otherwise a caller's
           // `f(x) != 0` later trips the bool-vs-int comparison type check.
-          auto       v                = to_int_value(lower_rvalue(*re));
+          auto v = to_int_value(lower_rvalue(*re));
           // A struct-typed return var is declared as a per-field bundle
           // (inline_call -> declare_value_symbol), so a flat whole store would
           // be dead: every read of the result routes through the leaves. Split
           // the value onto the leaves (same as assign_to's NamedValue path);
           // only a non-bundle result var takes the flat assign.
-          const bool saved_nb         = current_assign_nonblocking_;
+          const bool saved_nb = current_assign_nonblocking_;
           current_assign_nonblocking_ = false;  // a function-body return is a blocking write
           if (!assign_struct_whole_value(*func_ret_sym_, v, stmt.sourceRange.start())) {
             note_write(*func_ret_sym_, /*nonblocking=*/false, stmt.sourceRange.start());
@@ -279,8 +267,7 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
         }
         return;
       }
-      emit_unsupported(stmt.sourceRange,
-                       "unsupported-jump",
+      emit_unsupported(stmt.sourceRange, "unsupported-jump",
                        std::string(slang::ast::toString(stmt.kind)) + " is not supported in this context by --reader slang");
       return;
     }
@@ -306,8 +293,7 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
         builder_.create_assign_stmts(*flag, "1");
         return;
       }
-      emit_unsupported(stmt.sourceRange,
-                       "unsupported-jump",
+      emit_unsupported(stmt.sourceRange, "unsupported-jump",
                        std::string(slang::ast::toString(stmt.kind)) + " is not supported in this context by --reader slang");
       return;
     case StatementKind::Continue:
@@ -322,15 +308,12 @@ void Slang_context::lower_statement(const slang::ast::Statement& stmt) {
       // per-iteration flag rather than the loop-wide one break uses. Not
       // implemented — refuse rather than lower it as a break, which would
       // silently drop every later iteration.
-      emit_unsupported(stmt.sourceRange,
-                       "unsupported-jump",
+      emit_unsupported(stmt.sourceRange, "unsupported-jump",
                        std::string(slang::ast::toString(stmt.kind)) + " is not supported in this context by --reader slang");
       return;
     default:
-      emit_unsupported(stmt.sourceRange,
-                       "unsupported-statement",
-                       std::string("statement kind '") + std::string(slang::ast::toString(stmt.kind))
-                           + "' is not supported by --reader slang yet");
+      emit_unsupported(stmt.sourceRange, "unsupported-statement",
+                       std::string("statement kind '") + std::string(slang::ast::toString(stmt.kind)) + "' is not supported by --reader slang yet");
   }
 }
 
@@ -362,10 +345,7 @@ void Slang_context::lower_immediate_assertion(const slang::ast::ImmediateAsserti
   // semantics this static obligation cannot reproduce, so refuse it rather than
   // prove something subtly different.
   if (stmt.isDeferred) {
-    emit_warning(stmt.sourceRange,
-                 "deferred-assertion-ignored",
-                 "unsupported",
-                 "deferred assertion (#0 / final) has simulation-region semantics — ignored");
+    emit_warning(stmt.sourceRange, "deferred-assertion-ignored", "unsupported", "deferred assertion (#0 / final) has simulation-region semantics — ignored");
     return;
   }
 
@@ -379,7 +359,7 @@ void Slang_context::lower_immediate_assertion(const slang::ast::ImmediateAsserti
     clear_pending_loc();
     return;
   }
-  auto idx  = builder_.add_child(Lnast_ntype::create_cassert());
+  auto idx = builder_.add_child(Lnast_ntype::create_cassert());
   builder_.add_value_child_pub(idx, cond);
   if (stmt.assertionKind == AssertionKind::Assume) {
     // UNQUOTED sentinel, matching prp2lnast: a user message is always a string
@@ -429,17 +409,17 @@ bool Slang_context::lower_concurrent_assertion(const slang::ast::ConcurrentAsser
 
   // Unwrap the clocking event and any `disable iff`, collecting the disable
   // conditions on the way down.
-  const slang::ast::AssertionExpr*           spec = &stmt.propertySpec;
+  const slang::ast::AssertionExpr* spec = &stmt.propertySpec;
   std::vector<const slang::ast::Expression*> disables;
   for (bool peeled = true; peeled;) {
     peeled = false;
     if (spec->kind == AssertionExprKind::Clocking) {
-      spec   = &spec->as<slang::ast::ClockingAssertionExpr>().expr;
+      spec = &spec->as<slang::ast::ClockingAssertionExpr>().expr;
       peeled = true;
     } else if (spec->kind == AssertionExprKind::DisableIff) {
       const auto& d = spec->as<slang::ast::DisableIffAssertionExpr>();
       disables.push_back(&d.condition);
-      spec   = &d.expr;
+      spec = &d.expr;
       peeled = true;
     }
   }
@@ -469,7 +449,7 @@ bool Slang_context::lower_concurrent_assertion(const slang::ast::ConcurrentAsser
   auto cond = booleanize(lower_rvalue(*body));
   if (ante != nullptr) {
     auto not_a = mark_bool(builder_.create_log_not_stmts(booleanize(lower_rvalue(*ante))));
-    cond       = mark_bool(builder_.create_log_or_stmts(not_a, cond));
+    cond = mark_bool(builder_.create_log_or_stmts(not_a, cond));
   }
   // `disable iff (d)` : the obligation is `!d implies cond`, spelled as the
   // disjunction so it reuses the ordinary boolean path. `!d implies cond` is
@@ -487,7 +467,7 @@ bool Slang_context::lower_concurrent_assertion(const slang::ast::ConcurrentAsser
     // The result is a BOOL and must be registered as such: pyrope keeps bool
     // and int apart, and an unmarked temp would be re-booleanized as an integer.
     auto dis = booleanize(lower_rvalue(*d));
-    cond     = mark_bool(builder_.create_log_or_stmts(dis, cond));
+    cond = mark_bool(builder_.create_log_or_stmts(dis, cond));
   }
   auto idx = builder_.add_child(Lnast_ntype::create_cassert());
   builder_.add_value_child_pub(idx, cond);
@@ -560,7 +540,7 @@ void Slang_context::lower_conditional(const slang::ast::ConditionalStatement& st
   std::string cond;
   for (const auto& c : stmt.conditions) {
     auto v = booleanize(lower_rvalue(*c.expr));
-    cond   = cond.empty() ? v : builder_.create_log_and_stmts(cond, v);
+    cond = cond.empty() ? v : builder_.create_log_and_stmts(cond, v);
   }
 
   set_pending_loc(stmt.sourceRange);
@@ -605,18 +585,18 @@ namespace {
 // Does a case item contain a literal with wildcard bits (z for casez, x or z
 // for casex)?
 struct Wildcard_literal_scan : public slang::ast::ASTVisitor<Wildcard_literal_scan, slang::ast::VisitFlags::AllGood> {
-  bool xz    = false;  // casex: x bits are wildcards too
+  bool xz = false;  // casex: x bits are wildcards too
   bool found = false;
   void check(const slang::SVInt& v) {
     for (int32_t i = 0; i < static_cast<int32_t>(v.getBitWidth()) && !found; ++i) {
       auto b = v[i];
-      found  = b.isUnknown() && (xz || b.value == slang::logic_t::Z_VALUE);
+      found = b.isUnknown() && (xz || b.value == slang::logic_t::Z_VALUE);
     }
   }
   void handle(const slang::ast::IntegerLiteral& e) { check(e.getValue()); }
   void handle(const slang::ast::UnbasedUnsizedIntegerLiteral& e) {
     const auto v = e.getLiteralValue();
-    found        = found || (v.isUnknown() && (xz || v.value == slang::logic_t::Z_VALUE));
+    found = found || (v.isUnknown() && (xz || v.value == slang::logic_t::Z_VALUE));
   }
 };
 }  // namespace
@@ -632,11 +612,11 @@ bool Slang_context::has_wildcard_literal(const slang::ast::Expression& item, sla
 // the narrow path in case_item_match, with the mask and value built as hex
 // literals of the compare width (the item width, or the selector's when wider;
 // bits above the item literal are zero-extended and so must be clear).
-std::string Slang_context::case_item_match_wide(const std::string& sel, const Tinfo& si, const slang::SVInt& sv,
-                                                slang::ast::CaseStatementCondition cond_kind, const slang::ast::Expression& item) {
+std::string Slang_context::case_item_match_wide(const std::string& sel, const Tinfo& si, const slang::SVInt& sv, slang::ast::CaseStatementCondition cond_kind,
+                                                const slang::ast::Expression& item) {
   using slang::ast::CaseStatementCondition;
-  const int         nbits = static_cast<int>(sv.getBitWidth());
-  const int         width = std::max(nbits, static_cast<int>(si.bits));
+  const int nbits = static_cast<int>(sv.getBitWidth());
+  const int width = std::max(nbits, static_cast<int>(si.bits));
   std::vector<bool> mask(width, true), val(width, false);
   for (int i = 0; i < nbits; ++i) {
     auto b = sv[i];
@@ -657,13 +637,13 @@ std::string Slang_context::case_item_match_wide(const std::string& sel, const Ti
       int d = 0;
       for (int k = 3; k >= 0; --k) {
         const int i = nib * 4 + k;
-        d           = (d << 1) | ((i < width && v[i]) ? 1 : 0);
+        d = (d << 1) | ((i < width && v[i]) ? 1 : 0);
       }
       out.push_back("0123456789abcdef"[d]);
     }
     return absl::StrCat("0x", out);
   };
-  auto sp     = to_pattern(sel, si.bits, si.is_signed);
+  auto sp = to_pattern(sel, si.bits, si.is_signed);
   auto masked = builder_.create_bit_and_stmts(sp, hex(mask));
   return builder_.create_eq_stmts(masked, hex(val));
 }
@@ -680,9 +660,7 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
   if (item.kind == slang::ast::ExpressionKind::ValueRange) {
     const auto& vr = item.as<slang::ast::ValueRangeExpression>();
     if (vr.rangeKind != slang::ast::ValueRangeKind::Simple) {
-      emit_unsupported(item.sourceRange,
-                       "unsupported-case-inside",
-                       "tolerance ranges ([a +/- b]) in case-inside are not supported by --reader slang");
+      emit_unsupported(item.sourceRange, "unsupported-case-inside", "tolerance ranges ([a +/- b]) in case-inside are not supported by --reader slang");
       return "0";
     }
     auto sp = to_pattern(sel, si.bits, si.is_signed);
@@ -702,7 +680,7 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
           return case_item_match_wide(sel, si, sv, cond_kind, item);
         }
         uint64_t mask = 0, val = 0;
-        bool     has_x_nonwild = false;
+        bool has_x_nonwild = false;
         for (int i = 0; i < nbits; ++i) {
           auto b = sv[i];
           if (b.isUnknown()) {
@@ -730,7 +708,7 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
           // selector's high bits and the two lowerings disagree).
           mask |= ~((1ULL << nbits) - 1);
         }
-        auto sp     = to_pattern(sel, si.bits, si.is_signed);
+        auto sp = to_pattern(sel, si.bits, si.is_signed);
         auto masked = builder_.create_bit_and_stmts(sp, std::to_string(mask));
         return builder_.create_eq_stmts(masked, std::to_string(val));
       }
@@ -738,9 +716,7 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
       // A wildcard item that does not fold (`{1'b?, sig}`): its wildcard bits
       // are only known per value, and the plain `==` below would compare them
       // as `?` (an unknown, not a don't-care).
-      emit_unsupported(item.sourceRange,
-                       "casez-nonconst-wildcard",
-                       "a casez/casex item with wildcard bits must be a constant expression for --reader slang",
+      emit_unsupported(item.sourceRange, "casez-nonconst-wildcard", "a casez/casex item with wildcard bits must be a constant expression for --reader slang",
                        "split the item: compare the runtime part with `==` and drop the wildcard bits");
       return case_never_match();
     }
@@ -813,8 +789,7 @@ bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
   // plain-case item with x/z bits keeps the whole case non-exhaustive (its
   // lowered compare is not a 2-state point). `case inside` is not analyzed.
   const auto cond = stmt.condition;
-  if (cond != CaseStatementCondition::Normal && cond != CaseStatementCondition::WildcardJustZ
-      && cond != CaseStatementCondition::WildcardXOrZ) {
+  if (cond != CaseStatementCondition::Normal && cond != CaseStatementCondition::WildcardJustZ && cond != CaseStatementCondition::WildcardXOrZ) {
     return false;
   }
   // Unsized case items can widen a small unsigned selector to 32 bits.
@@ -831,7 +806,7 @@ bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
   if (!selector->type->isIntegral() || !stmt.expr.type->isIntegral()) {
     return false;
   }
-  const size_t bits  = selector->type->getBitWidth();
+  const size_t bits = selector->type->getBitWidth();
   const size_t wbits = stmt.expr.type->getBitWidth();  // compare width (items and the widened selector)
   if (bits == 0 || wbits < bits || (selector->type->isSigned() && wbits != bits)) {
     return false;
@@ -846,13 +821,13 @@ bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
       if (!cv || !cv->isInteger()) {
         return false;
       }
-      const auto& sv    = cv->integer();
-      const auto  nbits = static_cast<size_t>(sv.getBitWidth());
+      const auto& sv = cv->integer();
+      const auto nbits = static_cast<size_t>(sv.getBitWidth());
       if (cond == CaseStatementCondition::Normal && sv.hasUnknown()) {
         return false;
       }
       Case_cube cube(wbits, 0);  // bits above a narrower item literal are zero
-      bool      never = false;
+      bool never = false;
       for (size_t i = 0; i < nbits && i < wbits; ++i) {
         auto b = sv[static_cast<int32_t>(i)];
         if (b.isUnknown()) {
@@ -893,7 +868,7 @@ void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
   using slang::ast::CaseStatementCondition;
   using slang::ast::UniquePriorityCheck;
 
-  auto si  = tinfo(*stmt.expr.type);
+  auto si = tinfo(*stmt.expr.type);
   // to_int_value for the mirror shape `case (a || b) 1'b1:` — a boolean selector
   // against integer items. No-op when the selector is already an integer.
   auto sel = to_int_value(lower_rvalue(stmt.expr));
@@ -909,12 +884,12 @@ void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
   // else assigning don't-care is behavior-preserving and stops an `always @*`
   // from inferring a latch.
   const bool unique_declared = stmt.check == UniquePriorityCheck::Unique || stmt.check == UniquePriorityCheck::Unique0;
-  bool       unique          = unique_declared;
-  const bool exhaustive      = case_is_exhaustive(stmt);
+  bool unique = unique_declared;
+  const bool exhaustive = case_is_exhaustive(stmt);
   {
     std::vector<std::pair<uint64_t, uint64_t>> seen;  // (mask, value-under-mask)
-    bool                                       all_const = true;
-    bool                                       disjoint  = true;
+    bool all_const = true;
+    bool disjoint = true;
     for (const auto& group : stmt.items) {
       for (const auto* item : group.expressions) {
         auto cv = try_eval(*item);
@@ -922,9 +897,9 @@ void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
           all_const = false;
           break;
         }
-        const auto& sv    = cv->integer();
-        auto        nbits = static_cast<int>(sv.getBitWidth());
-        uint64_t    mask = 0, val = 0;
+        const auto& sv = cv->integer();
+        auto nbits = static_cast<int>(sv.getBitWidth());
+        uint64_t mask = 0, val = 0;
         for (int i = 0; i < nbits && i < 64; ++i) {
           auto b = sv[i];
           if (b.isUnknown()) {
@@ -970,7 +945,7 @@ void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {
   for (const auto& group : stmt.items) {
     std::string arm_cond;
     for (const auto* item : group.expressions) {
-      auto m   = case_item_match(sel, si, *item, stmt.condition);
+      auto m = case_item_match(sel, si, *item, stmt.condition);
       arm_cond = arm_cond.empty() ? m : builder_.create_log_or_stmts(arm_cond, m);
     }
     arm_conds.emplace_back(std::move(arm_cond));
@@ -1030,12 +1005,12 @@ namespace {
 struct Fullcase_write_collector : public slang::ast::ASTVisitor<Fullcase_write_collector, slang::ast::VisitFlags::AllGood> {
   struct Struct_write {
     const slang::ast::ValueSymbol* symbol;
-    const slang::ast::Expression*  lhs;
-    bool                           nonblocking;
+    const slang::ast::Expression* lhs;
+    bool nonblocking;
   };
-  std::vector<const slang::ast::ValueSymbol*>         order;
+  std::vector<const slang::ast::ValueSymbol*> order;
   absl::flat_hash_set<const slang::ast::ValueSymbol*> seen;
-  std::vector<Struct_write>                           struct_writes;
+  std::vector<Struct_write> struct_writes;
 
   void note(const slang::ast::Expression& lhs, bool nonblocking = false) {
     if (lhs.kind == slang::ast::ExpressionKind::Concatenation) {
@@ -1118,10 +1093,7 @@ bool Slang_context::unroll_tick(const slang::ast::Statement& stmt) {
   if (--unroll_budget_ > 0) {
     return true;
   }
-  emit_error(stmt.sourceRange,
-             "unroll-limit",
-             "comptime",
-             std::format("loop unroll limit of {} exhausted", options_.unroll_limit),
+  emit_error(stmt.sourceRange, "unroll-limit", "comptime", std::format("loop unroll limit of {} exhausted", options_.unroll_limit),
              "make the loop bounds compile-time constants, or raise --set compile.slang.unroll_limit");
   return false;
 }
@@ -1131,14 +1103,13 @@ namespace {
 // nested loop's body is skipped: a break in there belongs to the inner loop.
 bool subtree_has_break(const slang::ast::Statement& stmt) {
   bool found = false;
-  auto v     = slang::ast::makeVisitor(
+  auto v = slang::ast::makeVisitor(
       [&](auto& visitor, const slang::ast::BreakStatement&) {
         found = true;
         (void)visitor;
       },
       [&](auto&, const slang::ast::ForLoopStatement&) {},  // inner loop owns its breaks
-      [&](auto&, const slang::ast::WhileLoopStatement&) {},
-      [&](auto&, const slang::ast::RepeatLoopStatement&) {},
+      [&](auto&, const slang::ast::WhileLoopStatement&) {}, [&](auto&, const slang::ast::RepeatLoopStatement&) {},
       [&](auto&, const slang::ast::ForeachLoopStatement&) {});
   stmt.visit(v);
   return found;
@@ -1146,7 +1117,7 @@ bool subtree_has_break(const slang::ast::Statement& stmt) {
 
 bool subtree_has_return(const slang::ast::Statement& stmt) {
   bool found = false;
-  auto v     = slang::ast::makeVisitor([&](auto& visitor, const slang::ast::ReturnStatement&) {
+  auto v = slang::ast::makeVisitor([&](auto& visitor, const slang::ast::ReturnStatement&) {
     found = true;
     (void)visitor;
   });
@@ -1166,8 +1137,8 @@ const slang::ast::Expression* peel_loop_expr(const slang::ast::Expression& raw) 
 // A bare loop-control marker (`break` / `continue`), in the shape prp2lnast
 // emits: the node plus one fresh tmp ref, no argument.
 void Slang_context::emit_loop_marker(Lnast_ntype::Lnast_ntype_int head) {
-  auto  idx = builder_.add_child(head);
-  auto& ln  = *builder_.lnast;
+  auto idx = builder_.add_child(head);
+  auto& ln = *builder_.lnast;
   ln.add_child(idx, builder_.mint_tmp_ref());
 }
 
@@ -1215,14 +1186,14 @@ bool Slang_context::lower_deferred_for(const slang::ast::ForLoopStatement& stmt)
   }
 
   auto start = to_int_value(lower_rvalue(*init));
-  auto end   = to_int_value(lower_rvalue(cmp.right()));
+  auto end = to_int_value(lower_rvalue(cmp.right()));
   if (cmp.op == BinaryOperator::LessThan) {
     end = builder_.create_minus_stmts(end, "1");  // LNAST ranges are inclusive
   }
 
-  auto& ln       = *builder_.lnast;
-  auto  range    = builder_.add_child(Lnast_ntype::create_range());
-  auto  range_id = builder_.create_lnast_tmp();
+  auto& ln = *builder_.lnast;
+  auto range = builder_.add_child(Lnast_ntype::create_range());
+  auto range_id = builder_.create_lnast_tmp();
   ln.add_child(range, Lnast_node::create_ref(range_id));
   builder_.add_value_child_pub(range, start);
   builder_.add_value_child_pub(range, end);
@@ -1239,11 +1210,11 @@ bool Slang_context::lower_deferred_for(const slang::ast::ForLoopStatement& stmt)
   // initialization (`o = 8'd7; for (…) o = o + d[i];` lost the 7). Bind a FRESH
   // name the process cannot have declared, and point every body read of the
   // symbol at it for as long as we are inside the body.
-  auto        loop_name = fresh_local("idx");
-  const auto  prev_it   = sym_lname_.find(ivar);
-  const bool  had_prev  = prev_it != sym_lname_.end();
+  auto loop_name = fresh_local("idx");
+  const auto prev_it = sym_lname_.find(ivar);
+  const bool had_prev = prev_it != sym_lname_.end();
   std::string prev_name = had_prev ? prev_it->second : std::string{};
-  sym_lname_[ivar]      = loop_name;
+  sym_lname_[ivar] = loop_name;
 
   auto loop = builder_.add_child(Lnast_ntype::create_for());
   ln.add_child(loop, Lnast_node::create_ref(loop_name));
@@ -1284,7 +1255,7 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
 
   // Bind the loop variables as EvalContext locals so the stop/step
   // expressions and body reads of them constant-fold (tier 1).
-  std::vector<const slang::ast::ValueSymbol*>                                           locals;
+  std::vector<const slang::ast::ValueSymbol*> locals;
   // A counter declared OUTSIDE the for-header OUTLIVES the loop: SystemVerilog
   // leaves it at the value that failed the stop test (or, with a `break`, at
   // the breaking iteration's value), and real code READS it afterwards --
@@ -1351,10 +1322,7 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
     if (lower_deferred_for(stmt)) {
       return;
     }
-    emit_error(stmt.stopExpr->sourceRange,
-               "non-const-loop-bound",
-               "comptime",
-               "for-loop condition must be compile-time constant to unroll",
+    emit_error(stmt.stopExpr->sourceRange, "non-const-loop-bound", "comptime", "for-loop condition must be compile-time constant to unroll",
                "only canonical increasing loops can defer their bound to uPass");
     return;
   }
@@ -1376,7 +1344,7 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
   // `<counter> = <its comptime value right now>`, emitted into whatever stmts
   // block is on top. Must run while the EvalContext local is still alive.
   const auto emit_counter_writeback = [&] {
-    const bool saved_nb         = current_assign_nonblocking_;
+    const bool saved_nb = current_assign_nonblocking_;
     current_assign_nonblocking_ = false;  // a loop counter is a BLOCKING write
     for (const auto& [sym, lhs] : outlives) {
       const auto* cv = eval_ctx_->findLocal(sym);
@@ -1400,10 +1368,7 @@ void Slang_context::lower_for_loop(const slang::ast::ForLoopStatement& stmt) {
     if (stmt.stopExpr != nullptr) {
       auto cv = try_eval(*stmt.stopExpr);
       if (!cv) {
-        emit_error(stmt.stopExpr->sourceRange,
-                   "non-const-loop-bound",
-                   "comptime",
-                   "for-loop condition must be compile-time constant to unroll",
+        emit_error(stmt.stopExpr->sourceRange, "non-const-loop-bound", "comptime", "for-loop condition must be compile-time constant to unroll",
                    "only constant-bounded loops are synthesizable by --reader slang");
         unroll_ok = false;
         break;
@@ -1490,7 +1455,7 @@ bool Slang_context::lower_bounded_while(const slang::ast::WhileLoopStatement& st
   using slang::ast::ExpressionKind;
   using slang::ast::UnaryOperator;
   const slang::ast::ValueSymbol* counter = nullptr;
-  const slang::ast::Expression*  initial = nullptr;
+  const slang::ast::Expression* initial = nullptr;
   if (initializer.kind == StatementKind::ExpressionStatement) {
     const auto& expr = initializer.as<slang::ast::ExpressionStatement>().expr;
     if (expr.kind != ExpressionKind::Assignment) {
@@ -1530,15 +1495,14 @@ bool Slang_context::lower_bounded_while(const slang::ast::WhileLoopStatement& st
 
   // Only conjunctions imply that every executed iteration satisfies the bound.
   // Bitwise AND qualifies when both operands are single-bit predicates (Wally).
-  std::optional<int64_t>                             bound;
+  std::optional<int64_t> bound;
   std::function<void(const slang::ast::Expression&)> find_bound = [&](const auto& raw) {
     const auto* e = peel_loop_expr(raw);
     if (e->kind != ExpressionKind::BinaryOp) {
       return;
     }
     const auto& b = e->template as<slang::ast::BinaryExpression>();
-    if (b.op == BinaryOperator::LogicalAnd
-        || (b.op == BinaryOperator::BinaryAnd && b.left().type->getBitWidth() == 1 && b.right().type->getBitWidth() == 1)) {
+    if (b.op == BinaryOperator::LogicalAnd || (b.op == BinaryOperator::BinaryAnd && b.left().type->getBitWidth() == 1 && b.right().type->getBitWidth() == 1)) {
       find_bound(b.left());
       find_bound(b.right());
     } else if (b.op == BinaryOperator::LessThan && is_counter(b.left())) {
@@ -1565,26 +1529,26 @@ bool Slang_context::lower_bounded_while(const slang::ast::WhileLoopStatement& st
   if (tail->kind != StatementKind::ExpressionStatement) {
     return false;
   }
-  const auto& step      = tail->as<slang::ast::ExpressionStatement>().expr;
-  bool        unit_step = false;
+  const auto& step = tail->as<slang::ast::ExpressionStatement>().expr;
+  bool unit_step = false;
   if (step.kind == ExpressionKind::Assignment) {
-    const auto& a   = step.as<slang::ast::AssignmentExpression>();
+    const auto& a = step.as<slang::ast::AssignmentExpression>();
     const auto* rhs = preserving_expr(a.right());
     if (!a.isNonBlocking() && !a.isCompound() && is_counter(a.left()) && rhs->kind == ExpressionKind::BinaryOp) {
       const auto& sum = rhs->as<slang::ast::BinaryExpression>();
-      unit_step       = sum.op == BinaryOperator::Add && is_counter(sum.left()) && try_eval_int(sum.right()) == 1;
+      unit_step = sum.op == BinaryOperator::Add && is_counter(sum.left()) && try_eval_int(sum.right()) == 1;
     }
   } else if (step.kind == ExpressionKind::UnaryOp) {
     const auto& u = step.as<slang::ast::UnaryExpression>();
-    unit_step     = (u.op == UnaryOperator::Preincrement || u.op == UnaryOperator::Postincrement) && is_counter(u.operand());
+    unit_step = (u.op == UnaryOperator::Preincrement || u.op == UnaryOperator::Postincrement) && is_counter(u.operand());
   }
   if (!unit_step) {
     return false;
   }
 
-  int  writes = 0;
+  int writes = 0;
   bool unsafe = false;
-  auto scan   = slang::ast::makeVisitor(
+  auto scan = slang::ast::makeVisitor(
       [&](auto& visitor, const slang::ast::AssignmentExpression& a) {
         if (is_counter(a.left())) {
           ++writes;
@@ -1608,10 +1572,8 @@ bool Slang_context::lower_bounded_while(const slang::ast::WhileLoopStatement& st
         }
         visitor.visitDefault(u);
       },
-      [&](auto&, const slang::ast::CallExpression&) { unsafe = true; },
-      [&](auto&, const slang::ast::BreakStatement&) { unsafe = true; },
-      [&](auto&, const slang::ast::ContinueStatement&) { unsafe = true; },
-      [&](auto&, const slang::ast::ReturnStatement&) { unsafe = true; });
+      [&](auto&, const slang::ast::CallExpression&) { unsafe = true; }, [&](auto&, const slang::ast::BreakStatement&) { unsafe = true; },
+      [&](auto&, const slang::ast::ContinueStatement&) { unsafe = true; }, [&](auto&, const slang::ast::ReturnStatement&) { unsafe = true; });
   stmt.cond.visit(scan);
   if (writes != 0 || unsafe) {
     return false;
@@ -1620,8 +1582,8 @@ bool Slang_context::lower_bounded_while(const slang::ast::WhileLoopStatement& st
   if (writes != 1 || unsafe) {
     return false;
   }
-  const auto ti        = tinfo(counter->getType());
-  const int  magnitude = ti.bits - (ti.is_signed ? 1 : 0);
+  const auto ti = tinfo(counter->getType());
+  const int magnitude = ti.bits - (ti.is_signed ? 1 : 0);
   if (magnitude <= 0 || (magnitude < 63 && *bound >= (int64_t{1} << magnitude))) {
     return false;
   }
@@ -1635,13 +1597,13 @@ bool Slang_context::lower_bounded_while(const slang::ast::WhileLoopStatement& st
   // Nest each successor in the preceding iteration's taken arm. A false
   // condition exits the entire scan, and the intermediate counter values stay
   // constant within those arms (avoiding a dynamic selector / phi per trip).
-  int64_t              arms = 0;
+  int64_t arms = 0;
   for (int64_t k = 0; k < trips; ++k) {
     if (!unroll_tick(stmt)) {
       break;
     }
     auto condition = booleanize(lower_rvalue(stmt.cond));
-    auto arm       = builder_.create_if_stmt(false);
+    auto arm = builder_.create_if_stmt(false);
     builder_.add_if_cond(arm, condition);
     builder_.push_stmts(builder_.add_if_stmts(arm));
     ++arms;
@@ -1654,29 +1616,29 @@ bool Slang_context::lower_bounded_while(const slang::ast::WhileLoopStatement& st
 }
 
 void Slang_context::lower_while_loop(const slang::ast::Statement& stmt) {
-  const slang::ast::Expression* cond     = nullptr;
-  const slang::ast::Statement*  body     = nullptr;
-  bool                          at_least = false;
-  int64_t                       count    = -1;
+  const slang::ast::Expression* cond = nullptr;
+  const slang::ast::Statement* body = nullptr;
+  bool at_least = false;
+  int64_t count = -1;
 
   if (stmt.kind == StatementKind::WhileLoop) {
     const auto& w = stmt.as<slang::ast::WhileLoopStatement>();
-    cond          = &w.cond;
-    body          = &w.body;
+    cond = &w.cond;
+    body = &w.body;
   } else if (stmt.kind == StatementKind::DoWhileLoop) {
     const auto& w = stmt.as<slang::ast::DoWhileLoopStatement>();
-    cond          = &w.cond;
-    body          = &w.body;
-    at_least      = true;
+    cond = &w.cond;
+    body = &w.body;
+    at_least = true;
   } else {
     const auto& r = stmt.as<slang::ast::RepeatLoopStatement>();
-    auto        c = try_eval_int(r.count);
+    auto c = try_eval_int(r.count);
     if (!c) {
       emit_error(stmt.sourceRange, "non-const-repeat", "comptime", "repeat count must be compile-time constant");
       return;
     }
     count = *c;
-    body  = &r.body;
+    body = &r.body;
   }
 
   // while/do-while/repeat unroll here WITHOUT a `broken` flag, so a `break` in
@@ -1703,9 +1665,7 @@ void Slang_context::lower_while_loop(const slang::ast::Statement& stmt) {
     if (!first || !at_least) {
       auto cv = try_eval(*cond);
       if (!cv) {
-        emit_unsupported(cond->sourceRange,
-                         "non-const-while",
-                         "while loops with non-constant conditions are not supported by --reader slang");
+        emit_unsupported(cond->sourceRange, "non-const-while", "while loops with non-constant conditions are not supported by --reader slang");
         return;
       }
       if (!cv->isTrue()) {

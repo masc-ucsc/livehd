@@ -19,7 +19,7 @@ namespace {
 // `.back()` is that design period (0 without clocks).
 std::vector<float> group_periods(const Constraints& constraints, size_t groups) {
   std::vector<float> out(groups + 1, 0.f);
-  float              shortest = 0;
+  float shortest = 0;
   for (const auto& clock : constraints.clocks) {
     if (!(clock.period_ps > 0) || !std::isfinite(clock.period_ps)) {
       continue;
@@ -27,12 +27,12 @@ std::vector<float> group_periods(const Constraints& constraints, size_t groups) 
     shortest = shortest == 0 ? clock.period_ps : std::min(shortest, clock.period_ps);
     if (clock.group < groups) {
       auto& slot = out[clock.group];
-      slot       = slot == 0 ? clock.period_ps : std::min(slot, clock.period_ps);
+      slot = slot == 0 ? clock.period_ps : std::min(slot, clock.period_ps);
     }
   }
   for (const auto& [pin, by_clock] : constraints.register_groups) {
     for (size_t i = 0; i < std::min(by_clock.size(), constraints.clocks.size()); ++i) {
-      const auto group  = by_clock[i];
+      const auto group = by_clock[i];
       const auto period = constraints.clocks[i].period_ps;
       if (group < groups && period > 0 && std::isfinite(period)) {
         out[group] = out[group] == 0 ? period : std::min(out[group], period);
@@ -56,18 +56,7 @@ void field(A& a, Clock& v) {
 }
 template <class A>
 void field(A& a, Input_delay& v) {
-  binary_message::fields(a,
-                         v.port,
-                         v.clock,
-                         v.delay_ps,
-                         v.slew_ps,
-                         v.group,
-                         v.late,
-                         v.early,
-                         v.early_delay_ps,
-                         v.early_set,
-                         v.drive_type,
-                         v.drive_pin);
+  binary_message::fields(a, v.port, v.clock, v.delay_ps, v.slew_ps, v.group, v.late, v.early, v.early_delay_ps, v.early_set, v.drive_type, v.drive_pin);
 }
 template <class A>
 void field(A& a, Output_delay& v) {
@@ -79,21 +68,8 @@ void field(A& a, Endpoint_relation& v) {
 }
 template <class A>
 void field(A& a, Constraints& v) {
-  binary_message::fields(a,
-                         v.clocks,
-                         v.inputs,
-                         v.outputs,
-                         v.default_input_slew_ps,
-                         v.cut_pins,
-                         v.excluded_endpoints,
-                         v.groups,
-                         v.default_input_group,
-                         v.setup_relation_ps,
-                         v.hold_relation_ps,
-                         v.endpoint_relations,
-                         v.max_fanout,
-                         v.unsupported,
-                         v.has_absolute_setup);
+  binary_message::fields(a, v.clocks, v.inputs, v.outputs, v.default_input_slew_ps, v.cut_pins, v.excluded_endpoints, v.groups, v.default_input_group,
+                         v.setup_relation_ps, v.hold_relation_ps, v.endpoint_relations, v.max_fanout, v.unsupported, v.has_absolute_setup);
 }
 template <class A>
 void field(A& a, Critical_target_policy& v) {
@@ -110,8 +86,8 @@ void field(A& a, Wire_model& v) {
   binary_message::fields(a, v.net_cap_ff, v.sink_delay_ps, v.sink_slew_ps);
 }
 
-void complete_constraints(Constraints& constraints, const Netlist& netlist, bool sdc_empty, bool default_constraints,
-                          float default_period_ps, float output_load_ff) {
+void complete_constraints(Constraints& constraints, const Netlist& netlist, bool sdc_empty, bool default_constraints, float default_period_ps,
+                          float output_load_ff) {
   absl::flat_hash_map<std::string, uint32_t> port_pin;
   for (const auto& port : netlist.ports()) {
     port_pin.emplace(port.name, netlist.pin(port.cell, 0u));
@@ -140,14 +116,14 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
             break;
           }
           const auto driver = netlist.driver_of(net);
-          const auto owner  = netlist.cell_of(driver);
+          const auto owner = netlist.cell_of(driver);
           if (const auto it = port_of_cell.find(owner); it != port_of_cell.end()) {
             clock_ports.insert(it->second);
             break;
           }
           // Continue through a cell with exactly one input pin.
-          const auto& otype  = netlist.types().type(netlist.type_of(owner));
-          uint32_t    inputs = 0, input = no_index;
+          const auto& otype = netlist.types().type(netlist.type_of(owner));
+          uint32_t inputs = 0, input = no_index;
           for (uint32_t l = 0; l < otype.pin_count; ++l) {
             if (netlist.pin_type(netlist.pin(owner, l)).direction == Direction::input) {
               ++inputs;
@@ -163,8 +139,8 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
     }
     for (const auto& port : clock_ports) {
       Clock clock;
-      clock.name      = port;
-      clock.port      = port;
+      clock.name = port;
+      clock.port = port;
       clock.period_ps = default_period_ps;
       clock.source_pins.push_back(port_pin.at(port));
       constraints.clocks.push_back(std::move(clock));
@@ -173,7 +149,7 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
       // A purely combinational design: its outputs are checked against one virtual clock, so the report still
       // carries the worst input-to-output arrival.
       Clock clock;
-      clock.name      = "virtual_clock";
+      clock.name = "virtual_clock";
       clock.period_ps = default_period_ps;
       constraints.clocks.push_back(std::move(clock));
     }
@@ -190,9 +166,9 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
     }
     for (auto& out : constraints.outputs) {
       if (!out.check && !constrained.contains(out.port)) {  // a set_load alone: keep its load, add the check
-        out.check   = true;
+        out.check = true;
         out.clocked = true;
-        out.clock   = constraints.clocks.front().name;
+        out.clock = constraints.clocks.front().name;
         constrained.insert(out.port);
       }
     }
@@ -220,9 +196,9 @@ void complete_constraints(Constraints& constraints, const Netlist& netlist, bool
     for (const auto& port : netlist.ports()) {
       if (!port.input && !port.internal && !seen.contains(port.name)) {
         Output_delay load_only;
-        load_only.port    = port.name;
+        load_only.port = port.name;
         load_only.load_ff = output_load_ff;
-        load_only.check   = false;
+        load_only.check = false;
         constraints.outputs.push_back(std::move(load_only));
       }
     }
@@ -242,8 +218,8 @@ std::vector<std::vector<std::string>> Physical_ranker::hold_starts(std::span<con
   if (!bound_ || !engine_) {
     return out;
   }
-  const auto&                                netlist = *bound_->netlist;
-  const auto&                                types   = netlist.types();
+  const auto& netlist = *bound_->netlist;
+  const auto& types = netlist.types();
   absl::flat_hash_map<uint32_t, const Port*> port_of;  // cell -> input port
   for (const auto& port : netlist.ports()) {
     if (port.input) {
@@ -262,7 +238,7 @@ std::vector<std::vector<std::string>> Physical_ranker::hold_starts(std::span<con
     if (pin == no_index || pin >= netlist.pins()) {
       continue;
     }
-    const auto launch      = engine_->worst_hold_path(pin).launch;
+    const auto launch = engine_->worst_hold_path(pin).launch;
     const auto launch_cell = launch == no_index ? no_index : netlist.cell_of(launch);
     if (launch == no_index) {  // a port launch: the port the earliest arrival starts at, when the trace knows it
       if (const auto port = engine_->hold_port_origin(pin); port != no_index && port < netlist.pins()) {
@@ -271,9 +247,9 @@ std::vector<std::vector<std::string>> Physical_ranker::hold_starts(std::span<con
       }
     }
     // Breadth-first over drivers, `depth` cells back; a cell other than the launch one that holds state ends a branch.
-    std::vector<uint32_t>         frontier{pin};
+    std::vector<uint32_t> frontier{pin};
     absl::flat_hash_set<uint32_t> seen{pin};
-    std::set<std::string>         found;
+    std::set<std::string> found;
     for (unsigned level = 0; level <= depth && !frontier.empty() && seen.size() < 4096; ++level) {
       std::vector<uint32_t> next;
       for (const auto sink : frontier) {
@@ -311,14 +287,14 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
   const auto start = Steady::now();
   engine_.reset();
   mapping_bound_ = false;
-  const auto nodes        = graph->body().nodes();
+  const auto nodes = graph->body().nodes();
   const bool hierarchical = std::ranges::any_of(nodes, [](const auto& node) {
     const auto io = node.get_subnode_io();
     return io && io->has_graph();
   });
-  bound_         = std::make_unique<Bound_graph>(hierarchical ? bind_hier(*graph, types_) : bind_graph(*graph, types_));
-  bound_graph_   = graph;
-  bound_epoch_   = binding_epoch(*graph);
+  bound_ = std::make_unique<Bound_graph>(hierarchical ? bind_hier(*graph, types_) : bind_graph(*graph, types_));
+  bound_graph_ = graph;
+  bound_epoch_ = binding_epoch(*graph);
   names_.reset();
   port_index_.clear();
   const auto& netlist = *bound_->netlist;
@@ -328,8 +304,7 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
   }
   // The constraint file is run against this netlist: its object queries and its own checks see these names.
   constraints_ = read_constraints(options_.sdc_text, sdc_units_, netlist, names_.get());
-  complete_constraints(constraints_, netlist, options_.sdc_text.empty(), options_.default_constraints, options_.default_period_ps,
-                       options_.output_load_ff);
+  complete_constraints(constraints_, netlist, options_.sdc_text.empty(), options_.default_constraints, options_.default_period_ps, options_.output_load_ff);
   if (options_.propagate_clocks) {
     for (auto& clock : constraints_.clocks) {
       clock.propagated = true;
@@ -341,7 +316,7 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
 
 uint64_t Physical_ranker::binding_epoch(const hhds::Graph& graph) const {
   // A child body or a previously opaque declaration can change independently of the top body.
-  const auto  io      = graph.get_io();
+  const auto io = graph.get_io();
   const auto* library = io ? io->get_library() : nullptr;
   return library ? library->mutation_epoch() : graph.body_epoch();
 }
@@ -360,7 +335,7 @@ uint32_t Physical_ranker::resolve_label(const Pin_label& label) const {
   uint32_t cell = no_index;
   if (!names_) {
     const auto frozen = frozen_cells_.find(label.instance().str());
-    cell              = frozen == frozen_cells_.end() ? no_index : frozen->second;
+    cell = frozen == frozen_cells_.end() ? no_index : frozen->second;
   } else {
     cell = names_->cell(label.instance().view());
   }
@@ -406,9 +381,9 @@ bool Physical_ranker::mapping_valid(const physical::Parasitics& rc) const {
 
 void Physical_ranker::remap(const physical::Parasitics& rc) {
   const auto start = Steady::now();
-  auto&      m     = mapping_;
-  m                = Mapping{};
-  size_t nodes     = 0;
+  auto& m = mapping_;
+  m = Mapping{};
+  size_t nodes = 0;
   for (const auto& net : rc.nets) {
     nodes += net.nodes.size();
   }
@@ -451,8 +426,7 @@ void Physical_ranker::remap(const physical::Parasitics& rc) {
   stats_.map_seconds += since(start);
 }
 
-void Physical_ranker::build_layout(Mapping& m, std::vector<std::pair<Pin_label, uint32_t>>& named, std::span<const Pin_label> labels,
-                                   size_t nets) {
+void Physical_ranker::build_layout(Mapping& m, std::vector<std::pair<Pin_label, uint32_t>>& named, std::span<const Pin_label> labels, size_t nets) {
   // The ranking layout: sorted unique labels, and per net the layout index of each of its labelled nodes.
   std::ranges::sort(named, [](const auto& a, const auto& b) { return a.first < b.first; });
   named.erase(std::unique(named.begin(), named.end(), [](const auto& a, const auto& b) { return a.first == b.first; }), named.end());
@@ -473,14 +447,13 @@ void Physical_ranker::build_layout(Mapping& m, std::vector<std::pair<Pin_label, 
     }
   }
   layout->net_offsets.push_back(layout->net_pins.size());
-  m.layout      = std::move(layout);
+  m.layout = std::move(layout);
 }
 
 // The Elmore solution of one RC net at every corner: the wire capacitance (the tree's total without the pin
 // capacitances the engine adds itself), and the delay and slew at every node ([node][corner]). `node_pins` are the
 // engine pins of the nodes (no_index for a junction). False: the tree is not a tree.
-bool Physical_ranker::solve_net(const physical::Rc_net& net, std::span<const uint32_t> node_pins, uint32_t root, uint32_t driver,
-                                Solved& out) {
+bool Physical_ranker::solve_net(const physical::Rc_net& net, std::span<const uint32_t> node_pins, uint32_t root, uint32_t driver, Solved& out) {
   edges_.clear();
   for (const auto& e : net.edges) {
     edges_.push_back({e.from, e.to, static_cast<float>(e.resistance_ohm)});
@@ -495,12 +468,12 @@ bool Physical_ranker::solve_net(const physical::Rc_net& net, std::span<const uin
 // The Elmore solution of one RC tree at every corner: the wire capacitance (the tree's total without the pin
 // capacitances the engine adds itself), and the delay and slew at every node ([node][corner]). `node_pins` are the engine
 // pins of the first nodes (no_index for a junction; nodes past its end are junctions). False: it is not a tree.
-bool Physical_ranker::solve_arrays(std::span<const float> wire_cap, std::span<const Wire_edge> edges,
-                                   std::span<const uint32_t> node_pins, uint32_t root, uint32_t driver, Solved& out) {
-  const auto&  netlist = *bound_->netlist;
-  const auto&  types   = netlist.types();
-  const size_t C       = types.corners();
-  const size_t count   = wire_cap.size();
+bool Physical_ranker::solve_arrays(std::span<const float> wire_cap, std::span<const Wire_edge> edges, std::span<const uint32_t> node_pins, uint32_t root,
+                                   uint32_t driver, Solved& out) {
+  const auto& netlist = *bound_->netlist;
+  const auto& types = netlist.types();
+  const size_t C = types.corners();
+  const size_t count = wire_cap.size();
   out.cap.assign(C, 0.f);
   out.delay.assign(count * C, 0.f);
   out.slew.assign(count * C, 0.f);
@@ -511,13 +484,12 @@ bool Physical_ranker::solve_arrays(std::span<const float> wire_cap, std::span<co
     for (size_t i = 0; i < count; ++i) {
       float c = wire_cap[i];
       if (i < node_pins.size() && node_pins[i] != no_index) {
-        const auto pin   = node_pins[i];
-        const auto cell  = netlist.cell_of(pin);
-        const float input = netlist.is_driver(pin) || pin == driver
-                                ? 0.f
-                                : std::max(types.pin_cap(netlist.type_of(cell), netlist.local_of(pin), k, 0),
-                                           types.pin_cap(netlist.type_of(cell), netlist.local_of(pin), k, 1));
-        c         += input;
+        const auto pin = node_pins[i];
+        const auto cell = netlist.cell_of(pin);
+        const float input = netlist.is_driver(pin) || pin == driver ? 0.f
+                                                                    : std::max(types.pin_cap(netlist.type_of(cell), netlist.local_of(pin), k, 0),
+                                                                               types.pin_cap(netlist.type_of(cell), netlist.local_of(pin), k, 1));
+        c += input;
         sink_pins += input;
       }
       cap[i] = c;
@@ -528,16 +500,16 @@ bool Physical_ranker::solve_arrays(std::span<const float> wire_cap, std::span<co
     out.cap[k] = std::max(0.f, solver_.total_cap_ff() - sink_pins);
     for (size_t i = 0; i < count; ++i) {
       out.delay[i * C + k] = solver_.delay_ps(static_cast<uint32_t>(i));
-      out.slew[i * C + k]  = std::sqrt(solver_.impulse_ps2(static_cast<uint32_t>(i)));
+      out.slew[i * C + k] = std::sqrt(solver_.impulse_ps2(static_cast<uint32_t>(i)));
     }
   }
   return true;
 }
 
-void Physical_ranker::install_net(Wire_model& wire, const physical::Rc_net& net, std::span<const uint32_t> pins, uint32_t root,
-                                  uint32_t driver, Solved& solved) {
+void Physical_ranker::install_net(Wire_model& wire, const physical::Rc_net& net, std::span<const uint32_t> pins, uint32_t root, uint32_t driver,
+                                  Solved& solved) {
   const auto& netlist = *bound_->netlist;
-  const auto  C       = types_.corners();
+  const auto C = types_.corners();
   if (!solve_net(net, pins, root, driver, solved)) {
     ++stats_.bad_trees;
     return;
@@ -553,7 +525,7 @@ void Physical_ranker::install_net(Wire_model& wire, const physical::Rc_net& net,
     }
     for (size_t k = 0; k < C; ++k) {
       wire.sink_delay_ps[static_cast<size_t>(pin) * C + k] = solved.delay[i * C + k];
-      wire.sink_slew_ps[static_cast<size_t>(pin) * C + k]  = solved.slew[i * C + k];
+      wire.sink_slew_ps[static_cast<size_t>(pin) * C + k] = solved.slew[i * C + k];
     }
   }
 }
@@ -583,18 +555,18 @@ void Physical_ranker::fill_virtual(Wire_model& wire) const {
 }
 
 Wire_model Physical_ranker::wire_model(const physical::Parasitics& rc) {
-  const auto  start   = Steady::now();
+  const auto start = Steady::now();
   const auto& netlist = *bound_->netlist;
-  const size_t C      = netlist.types().corners();
+  const size_t C = netlist.types().corners();
   Wire_model wire;
   wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
   const auto& m = mapping_;
-  Solved      solved;
+  Solved solved;
   for (size_t n = 0; n < rc.nets.size(); ++n) {
-    const auto  driver = m.net_driver[n];
-    const auto& net    = rc.nets[n];
+    const auto driver = m.net_driver[n];
+    const auto& net = rc.nets[n];
     if (driver == no_index || netlist.net_of(driver) == no_index || net.nodes.empty()) {
       continue;
     }
@@ -608,11 +580,11 @@ Wire_model Physical_ranker::wire_model(const physical::Parasitics& rc) {
 
 void Physical_ranker::remap_trees(const std::shared_ptr<const Tree_topology>& topology) {
   const auto start = Steady::now();
-  auto&      m     = mapping_;
-  m                = Mapping{};
-  m.source         = topology.get();
-  const auto& t    = *topology;
-  m.net_start      = t.net_pin_start;
+  auto& m = mapping_;
+  m = Mapping{};
+  m.source = topology.get();
+  const auto& t = *topology;
+  m.net_start = t.net_pin_start;
   m.pin.reserve(t.pin_label.size());
   std::vector<std::pair<Pin_label, uint32_t>> named;
   named.reserve(t.pin_label.size());
@@ -631,33 +603,33 @@ void Physical_ranker::remap_trees(const std::shared_ptr<const Tree_topology>& to
   }
   build_layout(m, named, t.pin_label, t.trees());
   mapping_topology_ = topology;
-  mapping_bound_    = true;
+  mapping_bound_ = true;
   ++mapping_generation_;
   ++stats_.remaps;
   stats_.map_seconds += since(start);
 }
 
 Wire_model Physical_ranker::wire_model_trees(const Wire_trees& trees) {
-  const auto  start   = Steady::now();
+  const auto start = Steady::now();
   const auto& netlist = *bound_->netlist;
-  const size_t C      = netlist.types().corners();
+  const size_t C = netlist.types().corners();
   Wire_model wire;
   wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
   const auto& m = mapping_;
-  Solved      solved;
+  Solved solved;
   for (size_t n = 0; n < trees.node_start.size() - 1; ++n) {
     const auto driver = m.net_driver[n];
     if (driver == no_index || netlist.net_of(driver) == no_index) {
       continue;
     }
     const auto pin_first = m.net_start[n], pins = m.net_start[n + 1] - pin_first;
-    const auto nodes     = trees.node_start[n + 1] - trees.node_start[n];
-    const auto edges_n   = trees.edge_start[n + 1] - trees.edge_start[n];
+    const auto nodes = trees.node_start[n + 1] - trees.node_start[n];
+    const auto edges_n = trees.edge_start[n + 1] - trees.edge_start[n];
     if (!solve_arrays(std::span<const float>(trees.node_cap_ff.data() + trees.node_start[n], nodes),
-                      std::span<const Wire_edge>(trees.edges.data() + trees.edge_start[n], edges_n),
-                      std::span<const uint32_t>(m.pin.data() + pin_first, pins), m.net_root[n], driver, solved)) {
+                      std::span<const Wire_edge>(trees.edges.data() + trees.edge_start[n], edges_n), std::span<const uint32_t>(m.pin.data() + pin_first, pins),
+                      m.net_root[n], driver, solved)) {
       ++stats_.bad_trees;
       continue;
     }
@@ -672,7 +644,7 @@ Wire_model Physical_ranker::wire_model_trees(const Wire_trees& trees) {
       }
       for (size_t k = 0; k < C; ++k) {
         wire.sink_delay_ps[static_cast<size_t>(pin) * C + k] = solved.delay[i * C + k];
-        wire.sink_slew_ps[static_cast<size_t>(pin) * C + k]  = solved.slew[i * C + k];
+        wire.sink_slew_ps[static_cast<size_t>(pin) * C + k] = solved.slew[i * C + k];
       }
     }
   }
@@ -682,8 +654,7 @@ Wire_model Physical_ranker::wire_model_trees(const Wire_trees& trees) {
 }
 
 livehd::timing::Feedback Physical_ranker::rank_trees(const std::shared_ptr<hhds::Graph>& graph, const Wire_trees& trees,
-                                                     const std::shared_ptr<const physical::Parasitics>& skeleton,
-                                                     const std::set<std::string>&                       cuts) {
+                                                     const std::shared_ptr<const physical::Parasitics>& skeleton, const std::set<std::string>& cuts) {
   if (!graph || !skeleton || !trees.topology) {
     throw std::invalid_argument("fast ranking from trees requires a graph, trees and their skeleton");
   }
@@ -738,9 +709,8 @@ void Physical_ranker::prepare(const std::shared_ptr<hhds::Graph>& graph, const s
   engine_->set_wire(wire_model(*rc));
 }
 
-livehd::timing::Feedback Physical_ranker::rank(const std::shared_ptr<hhds::Graph>&                  graph,
-                                               const std::shared_ptr<const physical::Parasitics>& rc,
-                                               const std::set<std::string>&                       cuts) {
+livehd::timing::Feedback Physical_ranker::rank(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
+                                               const std::set<std::string>& cuts) {
   prepare(graph, rc, cuts);
   const auto engine_start = Steady::now();
   engine_->rank();
@@ -752,31 +722,30 @@ livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr
   const auto feedback_start = Steady::now();
   livehd::timing::Feedback result;
   if (options_.engine.critical_targets) {
-    result.critical_targets
-        = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
+    result.critical_targets = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
   }
   result.ranking_only = true;
   result.time_unit_ps = 1;
-  auto& ranking       = result.make_ranking();
-  ranking.layout      = mapping_.layout;
-  ranking.parasitics  = rc;
+  auto& ranking = result.make_ranking();
+  ranking.layout = mapping_.layout;
+  ranking.parasitics = rc;
   ranking.values.resize(mapping_.layout_pin.size());
   const auto& netlist = *bound_->netlist;
-  const auto  periods = group_periods(engine_->constraints(), engine_->groups());
+  const auto periods = group_periods(engine_->constraints(), engine_->groups());
   result.clock_period = periods.back();
   for (size_t i = 0; i < ranking.values.size(); ++i) {
     const auto pin = mapping_.layout_pin[i];
     if (pin == no_index) {
       continue;
     }
-    uint32_t    group = 0;
+    uint32_t group = 0;
     const float slack = engine_->slack(pin, group);
-    const auto  type = netlist.type_of(netlist.cell_of(pin)), local = netlist.local_of(pin);
+    const auto type = netlist.type_of(netlist.cell_of(pin)), local = netlist.local_of(pin);
     ranking.values[i].capacitance_ff = std::max(types_.pin_cap(type, local, 0, 0), types_.pin_cap(type, local, 0, 1));
-    ranking.values[i].slack       = std::isfinite(slack) ? slack : std::numeric_limits<double>::infinity();
-    ranking.values[i].period      = periods[group];
+    ranking.values[i].slack = std::isfinite(slack) ? slack : std::numeric_limits<double>::infinity();
+    ranking.values[i].period = periods[group];
     ranking.values[i].criticality = engine_->criticality(pin);
-    ranking.values[i].clock       = engine_->clock_network(pin) || netlist.pin_type(pin).clock;
+    ranking.values[i].clock = engine_->clock_network(pin) || netlist.pin_type(pin).clock;
   }
   ++stats_.ranks;
   stats_.feedback_seconds += since(feedback_start);
@@ -787,9 +756,8 @@ livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr
 
 namespace livehd::timing::fast {
 
-livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::Graph>&                  graph,
-                                                   const std::shared_ptr<const physical::Parasitics>& rc,
-                                                   const std::set<std::string>&                       cuts) {
+livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
+                                                   const std::set<std::string>& cuts) {
   prepare(graph, rc, cuts);
   const auto engine_start = Steady::now();
   engine_->evaluate();
@@ -800,17 +768,16 @@ livehd::timing::Feedback Physical_ranker::evaluate(const std::shared_ptr<hhds::G
 
 livehd::timing::Feedback Physical_ranker::detailed_feedback() {
   const auto feedback_start = Steady::now();
-  const auto& netlist       = *bound_->netlist;
-  const auto& types         = netlist.types();
-  const size_t C            = types.corners();
-  const auto&  report       = engine_->report();
+  const auto& netlist = *bound_->netlist;
+  const auto& types = netlist.types();
+  const size_t C = types.corners();
+  const auto& report = engine_->report();
   livehd::timing::Feedback result;
   if (options_.engine.critical_targets) {
-    result.critical_targets
-        = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
+    result.critical_targets = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
   }
   result.time_unit_ps = 1;
-  const auto periods  = group_periods(engine_->constraints(), engine_->groups());
+  const auto periods = group_periods(engine_->constraints(), engine_->groups());
   result.clock_period = periods.back();
   const auto finite = [](float v) { return std::isfinite(v); };
   if (report.endpoints != 0 && finite(report.wns_ps)) {
@@ -818,7 +785,7 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     result.tns = report.tns_ps;
   }
   float hold_wns = std::numeric_limits<float>::infinity();
-  float delay    = 0;
+  float delay = 0;
   for (const auto pin : engine_->endpoint_pins()) {
     hold_wns = std::min(hold_wns, engine_->hold_slack(pin));
     for (size_t k = 0; k < C; ++k) {
@@ -837,14 +804,14 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     result.area += types.type(netlist.type_of(cell)).area;
   }
   result.violations = static_cast<unsigned>(report.slew_violations + report.capacitance_violations + report.fanout_violations);
-  result.electrical_excess       = report.electrical_excess;
+  result.electrical_excess = report.electrical_excess;
   result.electrical_pin_feedback = true;
 
   absl::flat_hash_map<uint32_t, std::pair<unsigned, double>> electrical;
   for (const auto& e : engine_->electrical_pins()) {
     electrical.emplace(e.pin, std::pair{unsigned(e.count), double(e.excess)});
   }
-  auto& dense  = result.make_detailed();
+  auto& dense = result.make_detailed();
   dense.layout = mapping_.layout;
   dense.values.resize(mapping_.layout_pin.size());
   for (size_t i = 0; i < dense.values.size(); ++i) {
@@ -854,7 +821,7 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     }
     auto& value = dense.values[i];
     if (const auto it = electrical.find(pin); it != electrical.end()) {
-      value.violations        = it->second.first;
+      value.violations = it->second.first;
       value.electrical_excess = it->second.second;
     }
     float arrival = -std::numeric_limits<float>::infinity(), slew = arrival;
@@ -868,7 +835,7 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     }
     if (finite(arrival)) {
       value.arrival = arrival;
-      value.slew    = slew;
+      value.slew = slew;
     }
     float required = std::numeric_limits<float>::infinity();
     for (size_t k = 0; k < C; ++k) {
@@ -883,14 +850,14 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     }
     uint32_t group = 0;
     if (const auto slack = engine_->slack(pin, group); finite(slack)) {
-      value.slack  = slack;
+      value.slack = slack;
       value.period = periods[group];
     }
     if (const auto hold = engine_->hold_slack(pin); finite(hold)) {
       value.hold_slack = hold;
     }
-    const auto cell  = netlist.cell_of(pin);
-    const auto type  = netlist.type_of(cell);
+    const auto cell = netlist.cell_of(pin);
+    const auto type = netlist.type_of(cell);
     const auto local = netlist.local_of(pin);
     if (const auto net = netlist.net_of(pin); net != no_index && (netlist.is_driver(pin))) {
       float load = 0;
@@ -934,7 +901,7 @@ public:
   explicit Whatif_impl(Physical_ranker& owner) : o_(owner) {}
 
   [[nodiscard]] size_t mark() const override { return engine().mark(); }
-  void                 rollback(size_t to) override {
+  void rollback(size_t to) override {
     engine().rollback(to);
     while (!rc_log_.empty() && rc_log_.back().mark >= to) {
       auto& entry = rc_log_.back();
@@ -955,9 +922,9 @@ public:
     if (!o_.bound_ || !o_.names_ || !added_log_.empty() || !rc_log_.empty()) {
       return {};
     }
-    const auto&              net = *o_.bound_->netlist;
+    const auto& net = *o_.bound_->netlist;
     std::vector<std::string> names(net.cells());
-    std::vector<uint32_t>    types;
+    std::vector<uint32_t> types;
     for (uint32_t c = 0; c < net.cells(); ++c) {
       const auto t = net.type_of(c);
       types.push_back(t);
@@ -975,27 +942,18 @@ public:
       }
     }
     binary_message::Encoder a;
-    binary_message::put(a,
-                        o_.options_.liberty_texts,
-                        o_.options_.corner_names,
-                        o_.options_.engine,
-                        names,
-                        types,
-                        links,
-                        engine().constraints(),
-                        engine().wire(),
-                        o_.mapping_.layout->labels,
-                        o_.mapping_.layout_pin);
+    binary_message::put(a, o_.options_.liberty_texts, o_.options_.corner_names, o_.options_.engine, names, types, links, engine().constraints(),
+                        engine().wire(), o_.mapping_.layout->labels, o_.mapping_.layout_pin);
     // Existing checkpoints end at layout_pin and contain ideal clocks only.
     std::vector<uint32_t> propagated;
-    const auto&           clocks = engine().constraints().clocks;
+    const auto& clocks = engine().constraints().clocks;
     for (uint32_t i = 0; i < clocks.size(); ++i) {
       if (clocks[i].propagated) {
         propagated.push_back(i);
       }
     }
     std::vector<std::pair<uint32_t, std::pair<std::string, float>>> output_holds;
-    const auto&                                                     outputs = engine().constraints().outputs;
+    const auto& outputs = engine().constraints().outputs;
     for (uint32_t i = 0; i < outputs.size(); ++i) {
       if (outputs[i].min_delay_ps) {
         output_holds.emplace_back(i, std::pair{outputs[i].min_clock, *outputs[i].min_delay_ps});
@@ -1007,15 +965,15 @@ public:
         masters.emplace_back(i, clocks[i].master);
       }
     }
-    const auto& derates     = engine().constraints().clock_derates;
-    const bool  has_derates = derates != Clock_derates{};
-    const auto& latencies   = engine().constraints().sink_latencies;
-    const auto& targets     = o_.options_.engine.critical_targets;
-    const auto& cases        = engine().constraints().cases;
-    const auto& falling_clocks  = engine().constraints().falling_clocks;
+    const auto& derates = engine().constraints().clock_derates;
+    const bool has_derates = derates != Clock_derates{};
+    const auto& latencies = engine().constraints().sink_latencies;
+    const auto& targets = o_.options_.engine.critical_targets;
+    const auto& cases = engine().constraints().cases;
+    const auto& falling_clocks = engine().constraints().falling_clocks;
     const auto& register_groups = engine().constraints().register_groups;
-    const bool  write_phases    = !falling_clocks.empty() || !register_groups.empty();
-    const bool  write_policy    = write_phases || targets.has_value() || !cases.empty() || !net.constants().empty();
+    const bool write_phases = !falling_clocks.empty() || !register_groups.empty();
+    const bool write_policy = write_phases || targets.has_value() || !cases.empty() || !net.constants().empty();
     if (write_policy || !propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, propagated);
     }
@@ -1056,13 +1014,13 @@ public:
     return std::move(a.bytes);
   }
   void resize(const std::string& instance, const std::string& master) override {
-    auto&      e    = engine();
+    auto& e = engine();
     const auto cell = cell_of(instance);
     e.resize_cell(cell, type_of(master));
     // The wire delay of a net depends on the capacitance of the pins it ends on: solve the nets of the new cell's
     // input pins again.
     const auto& netlist = *o_.bound_->netlist;
-    const auto  first   = netlist.first_pin(cell);
+    const auto first = netlist.first_pin(cell);
     for (uint32_t local = 0; local < o_.types_.type(netlist.type_of(cell)).pin_count; ++local) {
       const auto pin = first + local;
       if (netlist.pin_type(pin).direction == Direction::input && netlist.net_of(pin) != no_index) {
@@ -1072,22 +1030,22 @@ public:
   }
   void add_cell(const std::string& instance, const std::string& master) override {
     const auto type = type_of(master);
-    const auto at   = engine().mark();
+    const auto at = engine().mark();
     const auto cell = engine().add_cell(type);
     o_.added_cells_[instance] = cell;
-    o_.added_names_[cell]     = instance;
+    o_.added_names_[cell] = instance;
     added_log_.emplace_back(at, instance);
   }
   void set_net(const physical::Rc_net& net) override {
-    auto&        e       = engine();
-    const auto&  netlist = *o_.bound_->netlist;
-    const size_t C       = netlist.types().corners();
-    const auto   driver  = o_.resolve_label(net.driver);
+    auto& e = engine();
+    const auto& netlist = *o_.bound_->netlist;
+    const size_t C = netlist.types().corners();
+    const auto driver = o_.resolve_label(net.driver);
     if (driver == no_index) {
       throw std::invalid_argument("what-if net driver is not in the timing netlist: " + net.driver.str());
     }
     std::vector<uint32_t> pins(net.nodes.size(), no_index), sinks;
-    uint32_t              root = 0;
+    uint32_t root = 0;
     for (uint32_t i = 0; i < net.nodes.size(); ++i) {
       if (net.nodes[i].pin.empty()) {
         continue;
@@ -1129,7 +1087,7 @@ public:
     if (p == no_index) {
       return out;
     }
-    auto&        e = engine();
+    auto& e = engine();
     const size_t C = o_.bound_->netlist->types().corners();
     if (const auto slack = e.settled_slack(p); std::isfinite(slack)) {
       out.slack = slack;
@@ -1141,15 +1099,15 @@ public:
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
         if (std::isfinite(e.arrival(p, k, t))) {
-          arrival  = std::max(arrival, e.arrival(p, k, t));
-          slew     = std::max(slew, e.slew(p, k, t));
+          arrival = std::max(arrival, e.arrival(p, k, t));
+          slew = std::max(slew, e.slew(p, k, t));
           required = std::min(required, e.required(p, k, t));
         }
       }
     }
     if (std::isfinite(arrival)) {
       out.arrival = arrival;
-      out.slew    = slew;
+      out.slew = slew;
     }
     if (std::isfinite(required)) {
       out.required = required;
@@ -1161,7 +1119,7 @@ public:
     if (p == no_index) {
       return std::nullopt;
     }
-    auto&      e   = engine();
+    auto& e = engine();
     const auto net = o_.bound_->netlist->net_of(p);
     if (net == no_index) {
       return std::nullopt;
@@ -1197,9 +1155,9 @@ public:
     return out;
   }
   bool visit_setup_paths(const Setup_visitor& visit) override {
-    auto&                                     e = engine();
+    auto& e = engine();
     std::unordered_map<uint32_t, std::string> labels;
-    auto                                      label = [&](uint32_t pin) -> const std::string& {
+    auto label = [&](uint32_t pin) -> const std::string& {
       auto [it, added] = labels.try_emplace(pin);
       if (added) {
         it->second = label_of(pin);
@@ -1219,12 +1177,12 @@ public:
   }
   std::pair<unsigned, double> electrical(const std::vector<std::string>& labels) override {
     unsigned violations = 0;
-    double   excess     = 0;
+    double excess = 0;
     for (const auto& label : labels) {
       if (const auto p = o_.resolve_label(Pin_label(label)); p != no_index) {
         const auto e = engine().pin_electrical(p);
-        violations  += e.count;
-        excess      += e.excess;
+        violations += e.count;
+        excess += e.excess;
       }
     }
     return {violations, excess};
@@ -1232,7 +1190,7 @@ public:
   std::optional<std::pair<double, double>> arc(const std::string& master, const std::string& from, const std::string& to, double slew_ps,
                                                double load_ff) override {
     const auto& types = o_.types_;
-    const auto  type  = types.find(master);
+    const auto type = types.find(master);
     if (type == no_index) {
       return std::nullopt;
     }
@@ -1252,7 +1210,7 @@ public:
         }
         const Query query{static_cast<float>(slew_ps), static_cast<float>(load_ff), 0.f, 0.f};
         const double delay = types.lookup(delay_table, query);
-        const double slew  = slew_table == no_index ? 0.0 : std::max(0.f, types.lookup(slew_table, query));
+        const double slew = slew_table == no_index ? 0.0 : std::max(0.f, types.lookup(slew_table, query));
         if (!worst) {
           worst = {delay, slew};
         } else {
@@ -1264,7 +1222,7 @@ public:
   }
   std::optional<double> pin_capacitance(const std::string& master, const std::string& pin) override {
     const auto& types = o_.types_;
-    const auto  type  = types.find(master);
+    const auto type = types.find(master);
     if (type == no_index) {
       return std::nullopt;
     }
@@ -1284,7 +1242,7 @@ public:
 
 private:
   static double finite_or(float v, double fallback) { return std::isfinite(v) ? v : fallback; }
-  Engine&       engine() const {
+  Engine& engine() const {
     if (!o_.engine_) {
       throw std::logic_error("what-if edits need an evaluation first");
     }
@@ -1309,8 +1267,8 @@ private:
   }
   std::string label_of(uint32_t pin) const {
     const auto& netlist = *o_.bound_->netlist;
-    const auto  cell    = netlist.cell_of(pin);
-    const auto  type    = netlist.type_of(cell);
+    const auto cell = netlist.cell_of(pin);
+    const auto type = netlist.type_of(cell);
     if (type == Cell_types::input_port_type || type == Cell_types::output_port_type) {
       if (!o_.frozen_names_.empty()) {
         return o_.frozen_names_.at(cell);
@@ -1335,11 +1293,11 @@ private:
   // Solve the wire of a net again with the pin capacitances it has now, from the RC it was last given.
   void refresh_wire(uint32_t net) {
     const auto& netlist = *o_.bound_->netlist;
-    const size_t C      = netlist.types().corners();
-    const auto  driver  = netlist.driver_of(net);
+    const size_t C = netlist.types().corners();
+    const auto driver = netlist.driver_of(net);
     const physical::Rc_net* rc = nullptr;
-    std::vector<uint32_t>   pins;
-    uint32_t                root = 0;
+    std::vector<uint32_t> pins;
+    uint32_t root = 0;
     if (const auto it = edited_rc_.find(driver); it != edited_rc_.end()) {
       rc = &it->second;
       for (const auto& node : rc->nodes) {
@@ -1373,7 +1331,7 @@ private:
       return;
     }
     std::vector<uint32_t> sinks;
-    std::vector<float>    delay, slew;
+    std::vector<float> delay, slew;
     for (uint32_t i = 0; i < pins.size(); ++i) {
       if (pins[i] == no_index || pins[i] == driver || netlist.net_of(pins[i]) != net) {
         continue;
@@ -1386,17 +1344,17 @@ private:
   }
 
   struct Rc_log {
-    size_t             mark;
-    uint32_t           driver;
-    bool               had;
-    physical::Rc_net   net;
+    size_t mark;
+    uint32_t driver;
+    bool had;
+    physical::Rc_net net;
   };
-  Physical_ranker&                                 o_;
-  std::vector<std::pair<size_t, std::string>>      added_log_;
-  std::unordered_map<uint32_t, physical::Rc_net>   edited_rc_;  // by driver pin, the RC a what-if set
-  std::vector<Rc_log>                              rc_log_;
-  std::unordered_map<uint32_t, uint32_t>           by_driver_;  // driver pin -> net of the evaluated RC snapshot
-  size_t                                           by_driver_generation_ = ~size_t{0};
+  Physical_ranker& o_;
+  std::vector<std::pair<size_t, std::string>> added_log_;
+  std::unordered_map<uint32_t, physical::Rc_net> edited_rc_;  // by driver pin, the RC a what-if set
+  std::vector<Rc_log> rc_log_;
+  std::unordered_map<uint32_t, uint32_t> by_driver_;  // driver pin -> net of the evaluated RC snapshot
+  size_t by_driver_generation_ = ~size_t{0};
 };
 
 // Defined after Whatif_impl: the constructor's unwind path destroys whatif_, which needs the complete type.
@@ -1423,21 +1381,14 @@ Physical_ranker::Physical_ranker(Options options) : options_(std::move(options))
 
 std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::string_view bytes) {
   binary_message::Decoder reader{bytes};
-  Options                 options;
+  Options options;
   binary_message::fields(reader, options.liberty_texts, options.corner_names, options.engine);
-  auto                                       owner = std::make_unique<Physical_ranker>(std::move(options));
-  std::vector<uint32_t>                      types;
+  auto owner = std::make_unique<Physical_ranker>(std::move(options));
+  std::vector<uint32_t> types;
   std::vector<std::pair<uint32_t, uint32_t>> links;
-  Wire_model                                 wire;
-  auto                                       layout = std::make_shared<Feedback::Ranking::Layout>();
-  binary_message::fields(reader,
-                         owner->frozen_names_,
-                         types,
-                         links,
-                         owner->constraints_,
-                         wire,
-                         layout->labels,
-                         owner->mapping_.layout_pin);
+  Wire_model wire;
+  auto layout = std::make_shared<Feedback::Ranking::Layout>();
+  binary_message::fields(reader, owner->frozen_names_, types, links, owner->constraints_, wire, layout->labels, owner->mapping_.layout_pin);
   if (!reader.bytes.empty()) {
     std::vector<uint32_t> propagated;
     binary_message::fields(reader, propagated);
@@ -1449,8 +1400,8 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
     std::vector<std::pair<uint32_t, std::pair<std::string, float>>> output_holds;
     binary_message::fields(reader, output_holds);
     for (auto& [index, constraint] : output_holds) {
-      auto& out        = owner->constraints_.outputs.at(index);
-      out.min_clock    = std::move(constraint.first);
+      auto& out = owner->constraints_.outputs.at(index);
+      out.min_clock = std::move(constraint.first);
       out.min_delay_ps = constraint.second;
     }
   }
@@ -1495,11 +1446,11 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   if (!reader.bytes.empty() || types.size() != owner->frozen_names_.size()) {
     throw std::runtime_error("invalid frozen timer checkpoint");
   }
-  owner->bound_          = std::make_unique<Bound_graph>();
+  owner->bound_ = std::make_unique<Bound_graph>();
   owner->bound_->netlist = std::make_unique<Netlist>(owner->types_);
-  owner->bound_->cell_name       = owner->frozen_names_;
+  owner->bound_->cell_name = owner->frozen_names_;
   owner->bound_->frozen_editable = std::move(editable);
-  auto& net              = *owner->bound_->netlist;
+  auto& net = *owner->bound_->netlist;
   for (uint32_t c = 0; c < types.size(); ++c) {
     const auto& name = owner->frozen_names_[c];
     if (types[c] == Cell_types::input_port_type || types[c] == Cell_types::output_port_type) {
@@ -1528,16 +1479,16 @@ livehd::timing::Feedback Physical_ranker::evaluate_frozen(const std::vector<phys
     throw std::logic_error("missing frozen timing netlist");
   }
   if (!changed.empty()) {
-    auto        wire    = engine_->wire();
+    auto wire = engine_->wire();
     const auto& netlist = *bound_->netlist;
-    Solved      solved;
+    Solved solved;
     for (const auto& net : changed) {
       const auto driver = resolve_label(net.driver);
       if (driver == no_index || netlist.net_of(driver) == no_index) {
         continue;
       }
       std::vector<uint32_t> pins;
-      uint32_t              root = 0;
+      uint32_t root = 0;
       for (const auto& node : net.nodes) {
         if (node.pin == net.driver) {
           root = pins.size();

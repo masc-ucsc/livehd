@@ -40,8 +40,8 @@ TEST(JobManager, PlacementThreadSharesLeaveCapacityForMainAndCompetingJobs) {
   EXPECT_TRUE(manager.try_acquire(Job_class::place_explore, 1, 0, true, 1, 3));
 }
 TEST(JobManager, AlwaysOneAndMeasuredMemoryAdmission) {
-  auto host      = roomy();
-  host.ram       = 16ull << 20;
+  auto host = roomy();
+  host.ram = 16ull << 20;
   host.available = 8ull << 20;
   Job_manager manager([&] { return host; });
   manager.configure(8);
@@ -58,13 +58,13 @@ TEST(JobManager, OwnLoadDoesNotDrainCapacityTwice) {
   Job_manager manager([&] { return host; });
   manager.configure(2);
   auto first = manager.acquire(Job_class::formal_arm);
-  host.load  = 1;
+  host.load = 1;
   EXPECT_TRUE(manager.try_acquire(Job_class::sim_compile));
 }
 TEST(JobManager, MemoryPredictionLearnsAndQueues) {
   Job_manager manager(roomy);
   manager.configure(1);
-  auto first  = manager.acquire(Job_class::formal_arm, 64);
+  auto first = manager.acquire(Job_class::formal_arm, 64);
   auto before = manager.stats()[0].bytes_per_unit;
   // acquire() has no wall deadline any more (owner rule 2026-12-02): a full
   // manager refuses a non-blocking try instead.
@@ -78,7 +78,7 @@ TEST(JobManager, YieldPreventsNestedJobDeadlock) {
   auto outer = manager.acquire(Job_class::formal_arm);
   {
     Job_manager::Yield yield(manager);
-    auto               inner = manager.try_acquire(Job_class::formal_arm);
+    auto inner = manager.try_acquire(Job_class::formal_arm);
     EXPECT_TRUE(inner);
   }
   EXPECT_EQ(manager.stats()[0].active, 1u);
@@ -86,7 +86,7 @@ TEST(JobManager, YieldPreventsNestedJobDeadlock) {
 TEST(JobManager, KilledChildSlotIsRecoveredByParent) {
   Job_manager manager(roomy);
   manager.configure(1);
-  auto       slot  = manager.acquire(Job_class::formal_arm);
+  auto slot = manager.acquire(Job_class::formal_arm);
   const auto child = fork();
   ASSERT_GE(child, 0);
   if (!child) {
@@ -129,7 +129,7 @@ TEST(JobManager, KilledModifierCannotWedgeSharedAdmission) {
 TEST(JobManager, YieldDoesNotPausePeerProcessLeases) {
   Job_manager manager(roomy);
   manager.configure(2);
-  auto       peer  = manager.acquire(Job_class::formal_arm);
+  auto peer = manager.acquire(Job_class::formal_arm);
   const auto child = fork();
   ASSERT_GE(child, 0);
   if (!child) {

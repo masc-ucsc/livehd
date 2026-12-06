@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <map>
@@ -17,8 +18,6 @@
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
-
-#include <cstdlib>
 
 #include "fast_route_pattern.hpp"
 #include "legroute_internal.hpp"
@@ -34,10 +33,10 @@ namespace {
 constexpr double kPathShare = 0.3;
 struct Search {  // the per-tile state of one search, valid for the stamp of that search only
   std::vector<unsigned> stamp, tree_stamp;
-  std::vector<double>   dist;
-  std::vector<int>      parent;
-  unsigned              gen = 0;
-  std::vector<double>   reach;  // per tree tile of the net in hand: the length of its way from the driver
+  std::vector<double> dist;
+  std::vector<int> parent;
+  unsigned gen = 0;
+  std::vector<double> reach;  // per tree tile of the net in hand: the length of its way from the driver
   explicit Search(size_t n) : stamp(n, 0), tree_stamp(n, 0), dist(n, 0), parent(n, -1), reach(n, 0) {}
 };
 
@@ -45,15 +44,14 @@ struct Search {  // the per-tile state of one search, valid for the stamp of tha
 // The path is a DAG in distance from the source, so each tile needs only its two incoming labels.
 struct Monotone_search {
   struct Label {
-    int    excess = std::numeric_limits<int>::max();
+    int excess = std::numeric_limits<int>::max();
     double cost = 0.;
-    int    parent = -1;
+    int parent = -1;
   };
   std::vector<Label> labels;
-  size_t             cells = 0;
+  size_t cells = 0;
 
-  bool improve(const Grid& g, int source, int sink, int original_excess, size_t budget, const auto& price,
-               std::vector<std::pair<int, int>>& edges) {
+  bool improve(const Grid& g, int source, int sink, int original_excess, size_t budget, const auto& price, std::vector<std::pair<int, int>>& edges) {
     const int dx = g.col(sink) - g.col(source), dy = g.row(sink) - g.row(source);
     const int width = std::abs(dx) + 1, height = std::abs(dy) + 1;
     const size_t area = size_t(width) * size_t(height);
@@ -75,8 +73,7 @@ struct Monotone_search {
           const auto [over, cost] = price(std::min(tile, tile - step), horizontal);
           const int excess = prev.excess + over;
           const double total = prev.cost + cost;
-          if (excess < original_excess && std::isfinite(total)
-              && std::tie(excess, total) < std::tie(labels[i].excess, labels[i].cost)) {
+          if (excess < original_excess && std::isfinite(total) && std::tie(excess, total) < std::tie(labels[i].excess, labels[i].cost)) {
             labels[i] = {excess, total, parent};
           }
         };
@@ -107,7 +104,7 @@ struct Monotone_search {
 Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::function<double(int, int)>& cost, size_t budget,
                            Steiner_topology* on_pins = nullptr) {
   Pattern_route result;
-  const auto    tick = [&] {
+  const auto tick = [&] {
     if (result.work == budget) {
       result.status = Pattern_route_status::work_limit;
       return false;
@@ -135,7 +132,7 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
       if (!tick()) {
         return result;
       }
-      topology.locations[v].first  += g.x0;
+      topology.locations[v].first += g.x0;
       topology.locations[v].second += g.y0;
       if (vertices[v] < 0) {
         vertices[v] = g.tile(g.col_of(double(topology.locations[v].first)), g.row_of(double(topology.locations[v].second)));
@@ -144,9 +141,9 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
   } else {
     // Relative physical coordinates preserve rectangular-tile geometry without
     // depending on the die origin or wasting the topology's integer range.
-    const int64_t     width = std::max<int64_t>(1, g.tile_w), height = std::max<int64_t>(1, g.tile_h);
-    const auto        divisor = std::gcd(width, height);
-    const int64_t     sx = width / divisor, sy = height / divisor;
+    const int64_t width = std::max<int64_t>(1, g.tile_w), height = std::max<int64_t>(1, g.tile_h);
+    const auto divisor = std::gcd(width, height);
+    const int64_t sx = width / divisor, sy = height / divisor;
     constexpr int64_t limit = std::numeric_limits<int>::max() / 4;
     if (g.cols - 1 > limit / sx || g.rows - 1 > limit / sy) {
       return result;
@@ -169,8 +166,7 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
       vertices.push_back(g.tile(int(x / sx), int(y / sy)));
     }
   }
-  auto pattern
-      = fast_route_pattern(g.cols, g.rows, vertices, topology.edges, cost, budget - result.work, Pattern_route_mode::l_first);
+  auto pattern = fast_route_pattern(g.cols, g.rows, vertices, topology.edges, cost, budget - result.work, Pattern_route_mode::l_first);
   result.work += pattern.work;
   if (pattern.status != Pattern_route_status::complete) {
     result.status = pattern.status;
@@ -204,7 +200,7 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
       }
     }
   }
-  std::unordered_set<int>          kept{net.endpoints.front()};
+  std::unordered_set<int> kept{net.endpoints.front()};
   std::vector<std::pair<int, int>> edges;
   for (int endpoint : net.endpoints) {
     if (!tick()) {
@@ -223,7 +219,7 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
     }
   }
   std::ranges::sort(edges);
-  result.edges  = std::move(edges);
+  result.edges = std::move(edges);
   result.status = Pattern_route_status::complete;
   if (on_pins && !net.pin_xy.empty()) {
     *on_pins = std::move(topology);
@@ -232,30 +228,30 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
 }
 }  // namespace
 
-Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const std::vector<int>& cap_v, double share,
-                           const std::vector<Global_net>& nets, unsigned margin_tiles, unsigned rounds, size_t net_pops,
-                           double astar_weight, bool pattern_seed, unsigned rip_window, size_t rescue_pops) {
+Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const std::vector<int>& cap_v, double share, const std::vector<Global_net>& nets,
+                           unsigned margin_tiles, unsigned rounds, size_t net_pops, double astar_weight, bool pattern_seed, unsigned rip_window,
+                           size_t rescue_pops) {
   if (!std::isfinite(astar_weight) || astar_weight < 1) {
     throw std::invalid_argument("legroute: global_astar_weight must be finite and at least 1");
   }
 
-  const auto    start = Clock::now();
+  const auto start = Clock::now();
   Global_routes out;
   out.trees.resize(nets.size());
-  const size_t     N = g.size();
+  const size_t N = g.size();
   // the room of each edge (keyed by its left / lower tile): the share of the narrower tile's tracks
   std::vector<int> lim_h(N, 0), lim_v(N, 0), use_h(N, 0), use_v(N, 0);
   // negotiated congestion: an edge over its room costs its overuse times a present factor that doubles every round,
   // plus the history of its overuse in the rounds before, so the nets that can detour do and the ones that cannot keep
   // the edge (PathFinder / FastRoute). With rounds == 0 a full edge is closed and a net without a path keeps the chain
   std::vector<double> hist_h(N, 0), hist_v(N, 0);
-  double              pres = 1;
+  double pres = 1;
   // A step costs its length (the shorter tile side is 1), as in the pattern routes. With every step at 1 a tile five
   // times wider than tall made a horizontal step look as short as a vertical one: the trees ran along x (ASAP7 NVDLA
   // a, routes bound to them: 22% more horizontal wire, 11% less vertical).
-  const double        step_unit = double(std::max<int64_t>(1, std::min(g.tile_w, g.tile_h)));
-  const double        step_h    = double(std::max<int64_t>(1, g.tile_w)) / step_unit;
-  const double        step_v    = double(std::max<int64_t>(1, g.tile_h)) / step_unit;
+  const double step_unit = double(std::max<int64_t>(1, std::min(g.tile_w, g.tile_h)));
+  const double step_h = double(std::max<int64_t>(1, g.tile_w)) / step_unit;
+  const double step_v = double(std::max<int64_t>(1, g.tile_h)) / step_unit;
   for (size_t t = 0; t < N; ++t) {
     const int c = g.col(int(t)), r = g.row(int(t));
     if (c + 1 < g.cols) {
@@ -272,7 +268,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     // not change connectivity.
     component.assign(N, -1);
     std::vector<int> queue;
-    int              label = 0;
+    int label = 0;
     for (size_t seed = 0; seed < N; ++seed) {
       if (component[seed] >= 0) {
         continue;
@@ -280,7 +276,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       component[seed] = label;
       queue.assign(1, int(seed));
       for (size_t at = 0; at < queue.size(); ++at) {
-        const int  t     = queue[at];
+        const int t = queue[at];
         const auto visit = [&](int q, int limit) {
           if (limit > 0 && component[size_t(q)] < 0) {
             component[size_t(q)] = label;
@@ -330,11 +326,11 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // A* for small endpoint sets. Large broadcasts retain the incremental Dijkstra
   // frontier; scanning every remaining sink per expansion would be quadratic.
   using Item = std::tuple<double, double, int, size_t>;  // f, -g, tile, goal epoch
-  std::vector<int>      tree_tiles;
+  std::vector<int> tree_tiles;
   std::vector<unsigned> pend(N, 0);  // pending endpoint: pend[t] == this net's mark
-  unsigned              mark = 0;
-  double                next_progress = 30;
-  const auto            charge_tree   = [&](const Global_tree& tree, int delta) {
+  unsigned mark = 0;
+  double next_progress = 30;
+  const auto charge_tree = [&](const Global_tree& tree, int delta) {
     for (const auto& [a, b] : tree.edges) {
       (g.row(a) == g.row(b) ? use_h : use_v)[size_t(a)] += delta;
     }
@@ -342,7 +338,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // The pattern and maze repeatedly price the same edge while its occupancy is fixed.
   // Cache only the length and fill penalty. Negotiation history and present cost change between rounds.
   struct Fill_cost {
-    int    use = -1;
+    int use = -1;
     double cost = 0;
   };
   std::vector<Fill_cost> fill_h(N), fill_v(N);
@@ -358,7 +354,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     if (cached.use != use) {
       const double fill = double(use + 1) / double(lim);
       cached.cost = (h ? step_h : step_v) + 8.0 / (1.0 + std::exp(-10.0 * (fill - 1.0)));
-      cached.use  = use;
+      cached.use = use;
     }
     double cost = cached.cost;
     if (const int over = use + 1 - lim; over > 0) {
@@ -371,16 +367,16 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // margin, plus a quarter then all of the net's span) before the net is given up: a whole-die search per
   // unroutable net cost a large design its minutes
   const size_t pattern_budget = net_pops ? std::min<size_t>(net_pops, 100000) : 100000;
-  size_t       pop_limit      = net_pops;  // the maze's pops per net: net_pops, rescue_pops in the final rescue
+  size_t pop_limit = net_pops;  // the maze's pops per net: net_pops, rescue_pops in the final rescue
   const auto route_one = [&](size_t k, bool allow_over, double first_share = kPathShare, int first_grow = 0) {
-    const auto& net  = nets[k];
+    const auto& net = nets[k];
     // only a wide net has the path share: a net of up to 32 endpoints gets its tree from the pattern topology, and
     // comes to the maze when that did not fit, which is a congestion case
     const double path_share = pattern_seed && net.endpoints.size() <= 32 ? 0.0 : first_share;
-    auto&       tree = out.trees[k];
+    auto& tree = out.trees[k];
     tree.edges.clear();
     tree.steiner = {};
-    tree.maze    = false;
+    tree.maze = false;
     tree.no_pattern = false;
     tree.routed = false;
     tree.last_attempt_pops = 0;
@@ -390,8 +386,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       tree.routed = true;
       return true;
     }
-    if (std::ranges::any_of(net.endpoints,
-                            [&](int t) { return component[size_t(t)] != component[size_t(net.endpoints.front())]; })) {
+    if (std::ranges::any_of(net.endpoints, [&](int t) { return component[size_t(t)] != component[size_t(net.endpoints.front())]; })) {
       tree.topology_disconnected = true;
       return false;  // zero queue pops, no partial reservation, not a search-budget failure
     }
@@ -413,12 +408,12 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
         return edge_cost(a, g.row(a) == g.row(b), false);
       };
       Steiner_topology on_pins;
-      auto             seed = pattern_tree(g, net, cost, pattern_budget, &on_pins);
-      out.pattern_work  += seed.work;
+      auto seed = pattern_tree(g, net, cost, pattern_budget, &on_pins);
+      out.pattern_work += seed.work;
       if (seed.status == Pattern_route_status::complete) {
         ++out.pattern_completed;
-        tree.routed  = true;
-        tree.edges   = std::move(seed.edges);
+        tree.routed = true;
+        tree.edges = std::move(seed.edges);
         tree.steiner = std::move(on_pins);
         charge_tree(tree, 1);
         return true;
@@ -440,12 +435,12 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     S.reach[size_t(net.endpoints.front())] = 0;
     pend[size_t(net.endpoints.front())] = 0;
     std::vector<std::pair<int, int>> edges;
-    std::vector<int>                 attach;
-    size_t                           left         = net.endpoints.size() - 1;
-    const size_t                     initial_pops = out.search_pops;
-    bool                             limited      = false;
-    const bool                       guided       = net.endpoints.size() <= 32 || (pattern_seed && sparse_broadcast);
-    const auto                       heuristic    = [&](int t) {
+    std::vector<int> attach;
+    size_t left = net.endpoints.size() - 1;
+    const size_t initial_pops = out.search_pops;
+    bool limited = false;
+    const bool guided = net.endpoints.size() <= 32 || (pattern_seed && sparse_broadcast);
+    const auto heuristic = [&](int t) {
       double nearest = step_h * g.cols + step_v * g.rows;
       if (!guided || !left) {
         return 0.0;
@@ -465,7 +460,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     // incremental multi-source Dijkstra update; rebuilding from the whole tree per sink was quadratic in fanout.
     // Only a larger search window needs a restart, because previously clipped neighbors were not relaxed.
     for (int grow = std::clamp(first_grow, 0, 2); grow < 3 && left && !limited; ++grow) {
-      const int len    = (sp[2] - sp[0]) + (sp[3] - sp[1]);
+      const int len = (sp[2] - sp[0]) + (sp[3] - sp[1]);
       const int margin = int(margin_tiles) * (1 << (2 * grow)) + (grow == 0 ? len / 8 : grow == 1 ? len / 4 : len);
       const int c0 = std::max(0, sp[0] - margin), c1 = std::min(g.cols - 1, sp[2] + margin);
       const int r0 = std::max(0, sp[1] - margin), r1 = std::min(g.rows - 1, sp[3] + margin);
@@ -473,10 +468,10 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       ++out.search_restarts;
       std::priority_queue<Item, std::vector<Item>, std::greater<>> heap;
       for (int t : tree_tiles) {
-        S.stamp[size_t(t)]      = S.gen;
+        S.stamp[size_t(t)] = S.gen;
         S.tree_stamp[size_t(t)] = S.gen;
-        S.dist[size_t(t)]       = path_share * S.reach[size_t(t)];
-        S.parent[size_t(t)]     = -1;
+        S.dist[size_t(t)] = path_share * S.reach[size_t(t)];
+        S.parent[size_t(t)] = -1;
         heap.emplace(S.dist[size_t(t)] + heuristic(t), -S.dist[size_t(t)], t, left);
         ++out.search_pushes;
       }
@@ -487,25 +482,19 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
           break;
         }
         const auto [priority, negative_distance, t, epoch] = heap.top();
-        const double dd                                    = -negative_distance;
+        const double dd = -negative_distance;
         heap.pop();
         ++out.search_pops;
         if (out.search_pops % 65536 == 0) {
           // the placement watchdog (synth.place.watchdog_s): fails the run on a livelock, never shortens the search
           if (place_watchdog_expired()) {
-            place_watchdog_fire(
-                "legroute global route",
-                std::format("net {} ({} pins), {} pending, {} queue pops", k, net.endpoints.size(), left, out.search_pops));
+            place_watchdog_fire("legroute global route",
+                                std::format("net {} ({} pins), {} pending, {} queue pops", k, net.endpoints.size(), left, out.search_pops));
           }
         }
         if (out.search_pops % 65536 == 0 && seconds_since(start) >= next_progress) {
-          std::fprintf(stderr,
-                       "legroute global search: net %zu (%zu pins), %zu pending, %zu queue pops, %.1f s\n",
-                       k,
-                       net.endpoints.size(),
-                       left,
-                       out.search_pops,
-                       seconds_since(start));
+          std::fprintf(stderr, "legroute global search: net %zu (%zu pins), %zu pending, %zu queue pops, %.1f s\n", k, net.endpoints.size(), left,
+                       out.search_pops, seconds_since(start));
           next_progress = seconds_since(start) + 30;
         }
         if (dd > S.dist[size_t(t)]) {
@@ -531,10 +520,10 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
           // a far sink joins near the driver's side of the tree and not at the end of a long chain
           for (int prev = joint; !attach.empty(); attach.pop_back()) {
             const int q = attach.back();
-            S.reach[size_t(q)]      = S.reach[size_t(prev)] + (g.row(prev) == g.row(q) ? step_h : step_v);
+            S.reach[size_t(q)] = S.reach[size_t(prev)] + (g.row(prev) == g.row(q) ? step_h : step_v);
             S.tree_stamp[size_t(q)] = S.gen;
             tree_tiles.push_back(q);
-            S.dist[size_t(q)]   = path_share * S.reach[size_t(q)];
+            S.dist[size_t(q)] = path_share * S.reach[size_t(q)];
             S.parent[size_t(q)] = -1;
             heap.emplace(S.dist[size_t(q)] + heuristic(q), -S.dist[size_t(q)], q, left);
             ++out.search_pushes;
@@ -542,7 +531,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
           }
           continue;
         }
-        const int                               c = g.col(t), r = g.row(t);
+        const int c = g.col(t), r = g.row(t);
         // the four neighbors: (tile, edge key tile, h)
         const std::array<std::array<int, 3>, 4> nb{
             {{c + 1 <= c1 ? t + 1 : -1, t, 1},
@@ -560,8 +549,8 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
           }
           const double nd = dd + cost;
           if (S.stamp[size_t(q)] != S.gen || nd < S.dist[size_t(q)]) {
-            S.stamp[size_t(q)]  = S.gen;
-            S.dist[size_t(q)]   = nd;
+            S.stamp[size_t(q)] = S.gen;
+            S.dist[size_t(q)] = nd;
             S.parent[size_t(q)] = t;
             heap.emplace(nd + heuristic(q), -nd, q, left);
             ++out.search_pushes;
@@ -572,8 +561,8 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     for (int t : net.endpoints) {  // a net given up leaves no pending marks behind
       pend[size_t(t)] = 0;
     }
-    tree.last_attempt_pops  = out.search_pops - initial_pops;
-    tree.search_pops       += tree.last_attempt_pops;
+    tree.last_attempt_pops = out.search_pops - initial_pops;
+    tree.search_pops += tree.last_attempt_pops;
     if (left) {
       // Even a tree whose bounding box fits the maze budget can exhaust it on detours or
       // repeated frontier updates. No partial path has been charged to the capacity grid.
@@ -584,8 +573,8 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       return false;
     }
     tree.routed = true;
-    tree.maze   = true;
-    tree.edges  = std::move(edges);
+    tree.maze = true;
+    tree.edges = std::move(edges);
     charge_tree(tree, 1);
     return true;
   };
@@ -603,8 +592,8 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // Three rounds in a row that leave the overflow (in tracks) within 2% of the best round so far have stalled: the
   // history costs had their chance to open detours, the rest is structural (macro channels, pin edges) and more
   // rounds only burn the per-net search budgets again.
-  size_t   best_over_tracks = std::numeric_limits<size_t>::max();
-  unsigned flat_rounds      = 0;
+  size_t best_over_tracks = std::numeric_limits<size_t>::max();
+  unsigned flat_rounds = 0;
   std::vector<char> rip(nets.size());
   // Negotiated costs can move more demand onto other edges. Remember the trees changed
   // since the best complete assignment, including when a per-net retry exhausts its budget.
@@ -658,13 +647,13 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     }
     if (double(over_tracks) <= .98 * double(best_over_tracks)) {
       best_over_tracks = over_tracks;
-      flat_rounds      = 0;
+      flat_rounds = 0;
     } else if (++flat_rounds >= 3) {
       out.stalled = true;
       break;
     }
     out.rounds = round;
-    pres       = std::min(pres * 2, 4096.0);
+    pres = std::min(pres * 2, 4096.0);
     for (size_t k = 0; k < nets.size(); ++k) {
       rip[k] = overused(out.trees[k]);
     }
@@ -711,9 +700,8 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       }
       charge_tree(tree, -1);
       const auto at_capacity = [&](int a, bool h) { return (h ? use_h : use_v)[a] >= (h ? lim_h : lim_v)[a]; };
-      const int excess = int(std::ranges::count_if(tree.edges, [&](const auto& edge) {
-        return at_capacity(edge.first, g.row(edge.first) == g.row(edge.second));
-      }));
+      const int excess
+          = int(std::ranges::count_if(tree.edges, [&](const auto& edge) { return at_capacity(edge.first, g.row(edge.first) == g.row(edge.second)); }));
       const auto price = [&](int a, bool h) { return std::pair{int(at_capacity(a, h)), edge_cost(a, h, true)}; };
       if (search.improve(g, pins[0], pins[1], excess, pattern_budget, price, tree.edges)) {
         tree.steiner = {};
@@ -751,7 +739,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       if (over > 0) {
         ++out.overflow_edges;
         ++(h ? out.overflow_edges_h : out.overflow_edges_v);
-        out.overflow_tracks                                 += size_t(over);
+        out.overflow_tracks += size_t(over);
         (h ? out.overflow_tracks_h : out.overflow_tracks_v) += size_t(over);
       }
     }

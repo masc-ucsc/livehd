@@ -36,18 +36,18 @@ inline Word_sim::Options sim_options(const Budget& budget, bool descend = false,
 // query bit-blasts every bit of them: the floor lets a small arithmetic cone
 // (a few adders) finish. Easy queries stop long before it.
 inline formal::Prove_options prove_options(const Budget& budget, bool descend, bool reject_unstamped) {
-  return {.budget_k                 = budget.budget_k,
-          .min_rlimit               = static_cast<long long>(budget.budget_k) * 4096,
-          .cone_max                 = budget.cone_max,
-          .memory_as_symbols        = true,
+  return {.budget_k = budget.budget_k,
+          .min_rlimit = static_cast<long long>(budget.budget_k) * 4096,
+          .cone_max = budget.cone_max,
+          .memory_as_symbols = true,
           .reject_unknown_constants = true,
-          .descend_subs             = descend,
-          .reject_unstamped         = reject_unstamped,
-          .produce_model            = true};
+          .descend_subs = descend,
+          .reject_unstamped = reject_unstamped,
+          .produce_model = true};
 }
 namespace gu = livehd::graph_util;
-using Pin    = hhds::Pin_class;
-using Node   = hhds::Node_class;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
 struct Unsupported {};
 
 inline bool cut(const Pin& p) {
@@ -57,14 +57,11 @@ inline bool cut(const Pin& p) {
   auto op = gu::type_op_of(p.get_master_node());
   return op == Ntype_op::Flop || op == Ntype_op::Memory || op == Ntype_op::Sub || op == Ntype_op::Fflop || op == Ntype_op::Latch;
 }
-inline int width(const Pin& p) {
-  return p.is_const() ? std::max(1, static_cast<int>(gu::const_of(p).get_signed_bits())) : std::max(1, gu::bits_of(p));
-}
-
+inline int width(const Pin& p) { return p.is_const() ? std::max(1, static_cast<int>(gu::const_of(p).get_signed_bits())) : std::max(1, gu::bits_of(p)); }
 
 struct Arms {
   std::vector<Pin> controls, values;
-  bool             hot = false;
+  bool hot = false;
 };
 inline Arms arms_of(const Node& n) {
   Arms a;
@@ -82,13 +79,13 @@ inline Arms arms_of(const Node& n) {
   } else {
     std::map<int, Pin> inputs;
     for (const auto& in_pin : n.inp_sorted_pins()) {
-      const auto in_drv            = in_pin.get_driver_pin();
+      const auto in_drv = in_pin.get_driver_pin();
       inputs[in_pin.get_port_id()] = in_drv;
     }
     // Two-arm Mux uses a nonzero condition; larger indexed muxes are left to ABC.
     if (inputs.size() == 3 && inputs.contains(0) && inputs.contains(1) && inputs.contains(2)) {
       a.controls = {inputs.at(0), inputs.at(0)};
-      a.values   = {inputs.at(1), inputs.at(2)};
+      a.values = {inputs.at(1), inputs.at(2)};
     }
   }
   return a;
@@ -102,15 +99,15 @@ std::string source_key(hhds::Graph* graph, bool colors, uint64_t salt);
 // `<dir>/<hash of name><suffix>.json`, or empty without a directory.
 std::string cache_path(std::string_view dir, std::string_view name, std::string_view suffix = {});
 // Write through a private temporary file and rename it into place.
-void        write_atomic(const std::string& path, const std::string& text);
+void write_atomic(const std::string& path, const std::string& text);
 
 // Builds a replacement value next to `mux` (any cell: its color and source
 // location carry over) from slices, constant lanes, complements, a Concat of
 // lanes and a signed read-back.
 struct Arm_builder {
   hhds::Graph& g;
-  Node         mux;
-  Node         node(Ntype_op op) {
+  Node mux;
+  Node node(Ntype_op op) {
     auto n = gu::create_typed_node(g, op);
     if (gu::has_color(mux)) {
       gu::set_color(n, gu::color_of(mux));
@@ -163,15 +160,15 @@ struct Arm_builder {
 // carries is exact; zeroing an arm is exact because no input selects it.
 // Every replaced driver is recorded so its cone can be swept afterwards.
 struct Select_rewrite {
-  hhds::Graph&     g;
+  hhds::Graph& g;
   std::vector<Pin> released;
   // Shared profile: a Hotmux that loses its consumer is kept -- its controls
   // are the `unique if` exclusivity obligation, observable without its data.
-  bool              keep_obligations = false;
-  uint64_t          removed          = 0;  // nodes the sweeps deleted
-  std::vector<Node> deleted_nodes = {};    // ... and which (a caller invalidating its caches reads them)
-  std::vector<Pin>  deleted_pins  = {};    // their driver pins, read before the delete
-  void             tie(const Node& n, hhds::Port_id pid, int64_t value) {
+  bool keep_obligations = false;
+  uint64_t removed = 0;                  // nodes the sweeps deleted
+  std::vector<Node> deleted_nodes = {};  // ... and which (a caller invalidating its caches reads them)
+  std::vector<Pin> deleted_pins = {};    // their driver pins, read before the delete
+  void tie(const Node& n, hhds::Port_id pid, int64_t value) {
     const auto sink = n.create_sink_pin(pid);
     for (const auto& d : sink.get_driver_pins()) {
       if (d.is_const() && gu::const_of(d).is_known_eq(*Dlop::create_integer(value))) {
@@ -214,8 +211,7 @@ struct Select_rewrite {
       }
       pins_of[n].push_back(p);
       const auto op = gu::type_op_of(n);
-      if (!Ntype::is_comb(op) || op == Ntype_op::Clock_cell || n.has_out_edges()
-          || (keep_obligations && op == Ntype_op::Hotmux)) {
+      if (!Ntype::is_comb(op) || op == Ntype_op::Clock_cell || n.has_out_edges() || (keep_obligations && op == Ntype_op::Hotmux)) {
         continue;
       }
       for (const auto& in_pin : n.inp_sorted_pins()) {

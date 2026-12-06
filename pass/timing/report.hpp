@@ -34,13 +34,13 @@ struct Report_inputs {
   std::string corner_name;
   std::string sdc_text;  // empty: no constraint file
   std::optional<Critical_target_policy> critical_targets;
-  bool        physical_clock_tree = false;
-  float       io_load_ff   = 0;
-  double      time_unit_ps = 1000;  // the Liberty time unit the report is written in (ns: 1000)
+  bool physical_clock_tree = false;
+  float io_load_ff = 0;
+  double time_unit_ps = 1000;  // the Liberty time unit the report is written in (ns: 1000)
   // The synthesis wire estimate (no placement): an average wire R and C per um and a fanout -> length predictor
   // (um, extended past its last entry by `wire_slope_um`). Every net gets that much wire as a star (driver, the wire
   // resistance, its capacitance at one junction, every sink). Empty lengths: zero wire.
-  double                     wire_cap_ff_um = 0, wire_res_ohm_um = 0, wire_slope_um = 0;
+  double wire_cap_ff_um = 0, wire_res_ohm_um = 0, wire_slope_um = 0;
   std::map<unsigned, double> wire_length_um;
   std::string parasitic_model = "placement_flute";
   std::string hold_liberty_text;  // empty: use the setup corner for hold too
@@ -59,12 +59,12 @@ class Synth_timing {
 public:
   Synth_timing(hhds::Graph& top, const Report_inputs& inputs);
   ~Synth_timing();
-  Synth_timing(const Synth_timing&)            = delete;
+  Synth_timing(const Synth_timing&) = delete;
   Synth_timing& operator=(const Synth_timing&) = delete;
 
-  void                                          evaluate();
-  [[nodiscard]] Engine&                         engine();
-  [[nodiscard]] const Bound_graph&              bound() const;
+  void evaluate();
+  [[nodiscard]] Engine& engine();
+  [[nodiscard]] const Bound_graph& bound() const;
   // What the constraint reader and the binding could not honor.
   [[nodiscard]] const std::vector<std::string>& unsupported() const;
 

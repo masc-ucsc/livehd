@@ -19,13 +19,13 @@
 #include "tmap.hpp"
 
 namespace {
-namespace fs   = std::filesystem;
-namespace gu   = livehd::graph_util;
+namespace fs = std::filesystem;
+namespace gu = livehd::graph_util;
 using Registry = livehd::Hhds_graph_library;
 class PassSynth : public ::testing::Test {
 protected:
   std::string root;
-  void        SetUp() override {
+  void SetUp() override {
     livehd::diag::sink().clear();
     livehd::diag::sink().set_human_stderr(false);
     livehd::diag::sink().set_jsonl_path("off");
@@ -48,7 +48,7 @@ std::shared_ptr<hhds::Graph> design(hhds::GraphLibrary& library) {
     io->set_unsign(name, true);
   }
   auto graph = io->create_graph();
-  auto node  = gu::create_typed_node(*graph, Ntype_op::And);
+  auto node = gu::create_typed_node(*graph, Ntype_op::And);
   for (auto name : {"a", "b"}) {
     graph->get_input_pin(name).connect_sink(gu::setup_sink_pid(node, 0));
   }
@@ -64,8 +64,8 @@ std::shared_ptr<hhds::Graph> design(hhds::GraphLibrary& library) {
   return graph;
 }
 rapidjson::Document read(const std::string& path) {
-  std::ifstream       input(path);
-  std::string         text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+  std::ifstream input(path);
+  std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
   rapidjson::Document result;
   result.Parse(text.c_str());
   return result;
@@ -77,24 +77,24 @@ void run(Eprp_var& var) {
 
 TEST_F(PassSynth, PublicLogicalEntryEmitsStateWithoutAbcOrLibertyAndReleasesScratch) {
   EXPECT_FALSE(livehd::synth::has_tmap_provider("abc"));
-  hhds::GraphLibrary        input;
-  const auto                source = design(input);
-  const auto                output = root + "/published";
+  hhds::GraphLibrary input;
+  const auto source = design(input);
+  const auto output = root + "/published";
   Registry::Scoped_instance scope(output);
-  Eprp_var                  var;
+  Eprp_var var;
   var.graphs.push_back(source);
-  var.dict["top"]       = "top";
-  var.dict["tmap"]      = "none";
-  var.dict["out"]       = output;
-  var.dict["qor"]       = root + "/qor.json";
+  var.dict["top"] = "top";
+  var.dict["tmap"] = "none";
+  var.dict["out"] = output;
+  var.dict["qor"] = root + "/qor.json";
   var.dict["cache_dir"] = root + "/cache";
   // Insertion can rehash the option dictionary and invalidate the reference
   // returned by a preceding assignment. Keep each insertion independent.
   for (const auto flag : {"npn4", "sweep", "balance", "cmos_cleanup", "sop_tree", "p1", "multi_rep"}) {
     var.dict[flag] = "true";
   }
-  size_t                instances = 0;
-  std::string           first_artifact;
+  size_t instances = 0;
+  std::string first_artifact;
   std::vector<uint64_t> first_work;
   std::vector<uint64_t> first_residual;
   for (unsigned i = 0; i < 3; ++i) {
@@ -128,8 +128,7 @@ TEST_F(PassSynth, PublicLogicalEntryEmitsStateWithoutAbcOrLibertyAndReleasesScra
       EXPECT_EQ(region["search_credits"].GetUint64(), 4000000000U);
       const auto& floor = region["credit_floor"];
       EXPECT_EQ(floor["work"].GetUint64(),
-                region["work"]["total"].GetUint64() - region["work"]["admission"].GetUint64()
-                    - region["work"]["cmos_cleanup"].GetUint64());
+                region["work"]["total"].GetUint64() - region["work"]["admission"].GetUint64() - region["work"]["cmos_cleanup"].GetUint64());
       EXPECT_GE(floor["floor"].GetUint64(), floor["work"].GetUint64());
       EXPECT_FALSE(floor["bound"].GetBool());
       EXPECT_EQ(floor["credits"].GetUint64(), 0U);
@@ -149,9 +148,9 @@ TEST_F(PassSynth, PublicLogicalEntryEmitsStateWithoutAbcOrLibertyAndReleasesScra
     EXPECT_EQ(report["regions"][0]["cmos_cleanup"]["work"].GetUint64(), report["regions"][0]["work"]["cmos_cleanup"].GetUint64());
     EXPECT_EQ(report["endpoint_search"]["pair_choices"].GetUint(), 4U);
     EXPECT_TRUE(report["regions"][0]["pairs"].HasMember("choice_combinations"));
-    const auto&           charges = report["regions"][0]["work"];
+    const auto& charges = report["regions"][0]["work"];
     std::vector<uint64_t> stages;
-    uint64_t              total = 0;
+    uint64_t total = 0;
     for (auto key : {"admission", "p1", "selection", "pairs", "residual", "feedback", "cleanup", "cmos_cleanup"}) {
       stages.push_back(charges[key].GetUint64());
       total += stages.back();
@@ -162,18 +161,10 @@ TEST_F(PassSynth, PublicLogicalEntryEmitsStateWithoutAbcOrLibertyAndReleasesScra
       first_work = stages;
     }
     EXPECT_EQ(stages, first_work);  // Warm evidence describes the original search.
-    const auto&           residual = report["regions"][0]["residual"];
+    const auto& residual = report["regions"][0]["residual"];
     std::vector<uint64_t> residual_counts;
-    for (auto key : {"cost_before",
-                     "cost_after",
-                     "rewrite_windows",
-                     "rewrite_wins",
-                     "resub_windows",
-                     "resub_wins",
-                     "candidates",
-                     "depth_rejections",
-                     "cost_rejections",
-                     "reference_visits"}) {
+    for (auto key : {"cost_before", "cost_after", "rewrite_windows", "rewrite_wins", "resub_windows", "resub_wins", "candidates", "depth_rejections",
+                     "cost_rejections", "reference_visits"}) {
       ASSERT_TRUE(residual.HasMember(key)) << key;
       ASSERT_TRUE(residual[key].IsUint64()) << key;
       residual_counts.push_back(residual[key].GetUint64());
@@ -197,9 +188,9 @@ TEST_F(PassSynth, PublicLogicalEntryEmitsStateWithoutAbcOrLibertyAndReleasesScra
     EXPECT_EQ(first_artifact, artifact["path"].GetString());
     std::ifstream file(fs::path(root) / artifact["path"].GetString(), std::ios::binary);
     ASSERT_TRUE(file);
-    const std::string    bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     livehd::usyn::Budget work{10000000};
-    const auto           loaded = livehd::usyn::deserialize_artifact(bytes, livehd::synth::State_target::cmos, work);
+    const auto loaded = livehd::usyn::deserialize_artifact(bytes, livehd::synth::State_target::cmos, work);
     ASSERT_TRUE(loaded.region) << loaded.reason;
     ASSERT_EQ(loaded.region->netlist.state.size(), 1U);
     EXPECT_EQ(loaded.region->netlist.state[0].name, "state");
@@ -211,14 +202,14 @@ TEST_F(PassSynth, PublicLogicalEntryEmitsStateWithoutAbcOrLibertyAndReleasesScra
 
 TEST_F(PassSynth, NativeCellCostModeUsesLibertyContentsAndInvalidatesWarmSelection) {
   hhds::GraphLibrary input;
-  Eprp_var           var;
+  Eprp_var var;
   var.graphs.push_back(design(input));
-  var.dict["tmap"]         = "none";
-  var.dict["out"]          = root + "/cost-net";
-  var.dict["qor"]          = root + "/cost.json";
-  var.dict["cache_dir"]    = root + "/cost-cache";
-  var.dict["cost_mode"]    = "cells";
-  var.dict["library"]      = root + "/cost.lib";
+  var.dict["tmap"] = "none";
+  var.dict["out"] = root + "/cost-net";
+  var.dict["qor"] = root + "/cost.json";
+  var.dict["cache_dir"] = root + "/cost-cache";
+  var.dict["cost_mode"] = "cells";
+  var.dict["library"] = root + "/cost.lib";
   const auto write_library = [&](double area) {
     std::ofstream out(var.dict["library"]);
     out << R"LIB(library(t) {
@@ -249,11 +240,11 @@ TEST_F(PassSynth, NativeCellCostModeUsesLibertyContentsAndInvalidatesWarmSelecti
 
 TEST_F(PassSynth, PublicSearchControlsReachNativeSelectionAndRejectInvalidSettings) {
   hhds::GraphLibrary input;
-  Eprp_var           var;
+  Eprp_var var;
   var.graphs.push_back(design(input));
   var.dict["tmap"] = "none";
-  var.dict["out"]  = root + "/net";
-  var.dict["qor"]  = root + "/qor.json";
+  var.dict["out"] = root + "/net";
+  var.dict["qor"] = root + "/qor.json";
   for (const auto value : {"true", "false"}) {
     var.dict["fast_accept"] = value;
     run(var);
@@ -312,7 +303,7 @@ TEST_F(PassSynth, PublicSearchControlsReachNativeSelectionAndRejectInvalidSettin
            std::pair{        "pair_trials",         "0"}
   }) {
     var.dict.erase("fast_accept");
-    var.dict[key]   = value;
+    var.dict[key] = value;
     var.dict["out"] = root + "/invalid";
     run(var);
     EXPECT_TRUE(livehd::diag::sink().has_halting_errors()) << key;
@@ -324,7 +315,7 @@ TEST_F(PassSynth, PublicSearchControlsReachNativeSelectionAndRejectInvalidSettin
 
 TEST_F(PassSynth, UnavailableMappingAndObsoleteOptionsFailWithoutPublishing) {
   hhds::GraphLibrary input;
-  Eprp_var           var;
+  Eprp_var var;
   var.graphs.push_back(design(input));
   var.dict["out"] = root + "/net";
   run(var);
@@ -332,7 +323,7 @@ TEST_F(PassSynth, UnavailableMappingAndObsoleteOptionsFailWithoutPublishing) {
   EXPECT_EQ(livehd::diag::sink().records().back().code, "tmap-unavailable");
   EXPECT_FALSE(fs::exists(root + "/net"));
   livehd::diag::sink().clear();
-  var.dict["tmap"]     = "none";
+  var.dict["tmap"] = "none";
   var.dict["literals"] = "16";
   run(var);
   EXPECT_TRUE(livehd::diag::sink().has_halting_errors());
@@ -342,14 +333,14 @@ TEST_F(PassSynth, UnavailableMappingAndObsoleteOptionsFailWithoutPublishing) {
 
 TEST_F(PassSynth, ExhaustionRetainsSourceAndCannotFallBackToAbc) {
   hhds::GraphLibrary input;
-  const auto         source     = design(input);
-  const auto         old_output = source->get_output_pin("y").get_driver_pin();
-  Eprp_var           var;
+  const auto source = design(input);
+  const auto old_output = source->get_output_pin("y").get_driver_pin();
+  Eprp_var var;
   var.graphs.push_back(source);
   var.dict["tmap"] = "none";
   var.dict["work"] = "1";
-  var.dict["out"]  = root + "/net";
-  var.dict["qor"]  = root + "/qor.json";
+  var.dict["out"] = root + "/net";
+  var.dict["qor"] = root + "/qor.json";
   run(var);
   EXPECT_TRUE(livehd::diag::sink().has_halting_errors());
   EXPECT_EQ(source->get_output_pin("y").get_driver_pin(), old_output);
@@ -392,47 +383,41 @@ END VIA12
            {"NAND", "0.8",                    {"A", "B", "Y"}},
            { "DFF",   "4",                  {"CLK", "D", "Q"}}
   }) {
-    lef += std::format("MACRO {0}\n  CLASS CORE ;\n  ORIGIN 0 0 ;\n  SIZE {1} BY 1 ;\n  SYMMETRY X Y ;\n  SITE core ;\n",
-                       cell,
-                       width);
+    lef += std::format("MACRO {0}\n  CLASS CORE ;\n  ORIGIN 0 0 ;\n  SIZE {1} BY 1 ;\n  SYMMETRY X Y ;\n  SITE core ;\n", cell, width);
     for (size_t i = 0; i < pins.size(); ++i) {
-      lef += std::format("  PIN {0} DIRECTION {1} ; USE SIGNAL ; PORT LAYER M1 ; RECT {2:.2f} 0.2 {3:.2f} 0.8 ; END END {0}\n",
-                         pins[i],
-                         i + 1 == pins.size() ? "OUTPUT" : "INPUT",
-                         0.07 + 0.2 * double(i % 2),
-                         0.13 + 0.2 * double(i % 2));
+      lef += std::format("  PIN {0} DIRECTION {1} ; USE SIGNAL ; PORT LAYER M1 ; RECT {2:.2f} 0.2 {3:.2f} 0.8 ; END END {0}\n", pins[i],
+                         i + 1 == pins.size() ? "OUTPUT" : "INPUT", 0.07 + 0.2 * double(i % 2), 0.13 + 0.2 * double(i % 2));
     }
     lef += std::format(
         "  PIN VDD DIRECTION INOUT ; USE POWER ; PORT LAYER M1 ; RECT 0 0.97 {1} 1.03 ; END END VDD\n"
         "  PIN VSS DIRECTION INOUT ; USE GROUND ; PORT LAYER M1 ; RECT 0 -0.03 {1} 0.03 ; END END VSS\nEND {0}\n",
-        cell,
-        width);
+        cell, width);
   }
   std::ofstream(root + "/cells.lef") << lef << "END LIBRARY\n";
-  var.dict["tmap"]         = "none";
-  var.dict["library"]      = library;
-  var.dict["lef"]          = root + "/cells.lef";
-  var.dict["physical"]     = "domino_provisional";
+  var.dict["tmap"] = "none";
+  var.dict["library"] = library;
+  var.dict["lef"] = root + "/cells.lef";
+  var.dict["physical"] = "domino_provisional";
   var.dict["clock_phases"] = "1";
   var.dict["domino_clock"] = "clk";
 }
 
 TEST_F(PassSynth, DominoProfileEmitsCellInstancesAndPublishesTheBundle) {
   hhds::GraphLibrary input;
-  Eprp_var           var;
+  Eprp_var var;
   var.graphs.push_back(design(input));
   var.dict["tmap"] = "none";
-  var.dict["qor"]  = root + "/qor.json";
+  var.dict["qor"] = root + "/qor.json";
   run(var);
   ASSERT_FALSE(livehd::diag::sink().has_halting_errors());
   auto plain = read(root + "/qor.json.usyn.json");
   EXPECT_STREQ(plain["physical_profile"].GetString(), "none");
   EXPECT_FALSE(plain.HasMember("physical"));
 
-  const auto                output = root + "/domino-net";
+  const auto output = root + "/domino-net";
   Registry::Scoped_instance scope(output);
   domino_profile(var, root);
-  var.dict["out"]       = output;
+  var.dict["out"] = output;
   var.dict["cache_dir"] = root + "/domino-cache";
   // The domino options are not logical identity: the second run is a logical
   // cache hit, and the physical choice is recomputed on it.
@@ -497,7 +482,7 @@ TEST_F(PassSynth, DominoProfileEmitsCellInstancesAndPublishesTheBundle) {
     EXPECT_EQ(endpoint["a_footprint_um2"].GetDouble(), physical["totals"]["a_footprint_um2"].GetDouble());
     const auto io = Registry::instance(output).find_io("top");
     ASSERT_TRUE(io && io->get_graph());
-    uint32_t                      flops = 0;
+    uint32_t flops = 0;
     std::vector<hhds::Node_class> cells;
     for (auto node : io->get_graph()->body().nodes()) {
       flops += gu::type_op_of(node) == Ntype_op::Flop;
@@ -564,7 +549,7 @@ std::shared_ptr<hhds::Graph> derived_clock_children(hhds::GraphLibrary& library)
     io->set_unsign(name, true);
   }
   auto graph = io->create_graph();
-  auto conj  = gu::create_typed_node(*graph, Ntype_op::And);
+  auto conj = gu::create_typed_node(*graph, Ntype_op::And);
   for (auto name : {"a", "b"}) {
     graph->get_input_pin(name).connect_sink(gu::setup_sink_pid(conj, 0));
   }
@@ -604,14 +589,14 @@ TEST_F(PassSynth, DominoProfileRetainsRegistersClockedThroughADefinitionPort) {
   // clocked by an inverter and a divider: the shared definition is never
   // converted, while top's own register on the design clock is.
   hhds::GraphLibrary input;
-  Eprp_var           var;
+  Eprp_var var;
   var.graphs.push_back(derived_clock_children(input));
   var.dict["qor"] = root + "/qor.json";
   domino_profile(var, root);
-  const auto                output = root + "/hier-net";
+  const auto output = root + "/hier-net";
   Registry::Scoped_instance scope(output);
-  var.dict["out"]           = output;
-  var.dict["flatten"]       = "false";
+  var.dict["out"] = output;
+  var.dict["flatten"] = "false";
   var.dict["domino_select"] = "all";
   run(var);
   const auto& diagnostics = livehd::diag::sink().records();
@@ -622,9 +607,8 @@ TEST_F(PassSynth, DominoProfileRetainsRegistersClockedThroughADefinitionPort) {
   std::map<std::string, std::tuple<bool, std::string, std::string>> decisions;
   for (const auto& region : report["physical"]["regions"].GetArray()) {
     for (const auto& endpoint : region["endpoints"].GetArray()) {
-      decisions[endpoint["name"].GetString()] = {std::string_view{region["module"].GetString()} == "leaf",
-                                                 endpoint["decision"].GetString(),
-                                                 endpoint["reason"].GetString()};
+      decisions[endpoint["name"].GetString()]
+          = {std::string_view{region["module"].GetString()} == "leaf", endpoint["decision"].GetString(), endpoint["reason"].GetString()};
     }
   }
   ASSERT_EQ(decisions.size(), 3U);
@@ -644,7 +628,7 @@ TEST_F(PassSynth, DominoProfileRetainsRegistersClockedThroughADefinitionPort) {
 
 TEST_F(PassSynth, DominoProfileRequirementsAreExplicitUsageErrors) {
   hhds::GraphLibrary input;
-  Eprp_var           var;
+  Eprp_var var;
   var.graphs.push_back(design(input));
   var.dict["qor"] = root + "/qor.json";
   domino_profile(var, root);
@@ -682,7 +666,7 @@ TEST_F(PassSynth, DominoProfileRequirementsAreExplicitUsageErrors) {
   }) {
     var.dict = base;
     if (std::string_view{key} == "domino_selection") {
-      var.dict["physical"]      = "none";  // a domino option without the profile
+      var.dict["physical"] = "none";  // a domino option without the profile
       var.dict["domino_select"] = "all";
     } else {
       var.dict[key] = value;
@@ -700,9 +684,9 @@ TEST_F(PassSynth, DominoProfileRequirementsAreExplicitUsageErrors) {
     livehd::diag::sink().clear();
   }
   // A clock bus names one of its bits: the bare port is refused.
-  var.dict                 = base;
+  var.dict = base;
   var.dict["domino_clock"] = "b";
-  var.dict["out"]          = root + "/invalid";
+  var.dict["out"] = root + "/invalid";
   var.graphs[0]->get_io()->set_bits("b", 2);
   run(var);
   var.graphs[0]->get_io()->set_bits("b", 1);
@@ -714,7 +698,7 @@ TEST_F(PassSynth, DominoProfileRequirementsAreExplicitUsageErrors) {
   livehd::diag::sink().clear();
   // Without the profile, a domino option spelled at its listed default is
   // the implicit default, not an error.
-  var.dict             = base;
+  var.dict = base;
   var.dict["physical"] = "none";
   for (const auto& [key, value] : {
            std::pair{  "domino_select",  "area"},
@@ -726,13 +710,12 @@ TEST_F(PassSynth, DominoProfileRequirementsAreExplicitUsageErrors) {
   }
   var.dict.erase("domino_clock");
   run(var);
-  EXPECT_FALSE(livehd::diag::sink().has_halting_errors())
-      << (livehd::diag::sink().records().empty() ? "" : livehd::diag::sink().records().back().message);
+  EXPECT_FALSE(livehd::diag::sink().has_halting_errors()) << (livehd::diag::sink().records().empty() ? "" : livehd::diag::sink().records().back().message);
 }
 
 TEST_F(PassSynth, DominoStageAndExperimentOptionsNeedTheProfileAndReachTheBundle) {
   hhds::GraphLibrary input;
-  Eprp_var           var;
+  Eprp_var var;
   var.graphs.push_back(design(input));
   var.dict["qor"] = root + "/qor.json";
   domino_profile(var, root);
@@ -750,8 +733,7 @@ TEST_F(PassSynth, DominoStageAndExperimentOptionsNeedTheProfileAndReachTheBundle
     var.dict[key] = value;
   }
   run(var);
-  ASSERT_FALSE(livehd::diag::sink().has_halting_errors())
-      << (livehd::diag::sink().records().empty() ? "" : livehd::diag::sink().records().back().message);
+  ASSERT_FALSE(livehd::diag::sink().has_halting_errors()) << (livehd::diag::sink().records().empty() ? "" : livehd::diag::sink().records().back().message);
   const auto sidecar = read(root + "/qor.json.domino/domino_models.json");
   ASSERT_FALSE(sidecar.HasParseError());
   const auto& coefficients = sidecar["coefficients"];
@@ -770,9 +752,8 @@ TEST_F(PassSynth, DominoStageAndExperimentOptionsNeedTheProfileAndReachTheBundle
   EXPECT_TRUE(sidecar["delay_model"]["fo4"].IsNull());
   // No NLDM for the inverter: a named warning, never a silent zero.
   const auto& records = livehd::diag::sink().records();
-  EXPECT_TRUE(std::any_of(records.begin(), records.end(), [](const auto& r) {
-    return r.code == "domino-delay" && r.message.find("fo4_ps is null") != std::string::npos;
-  }));
+  EXPECT_TRUE(std::any_of(records.begin(), records.end(),
+                          [](const auto& r) { return r.code == "domino-delay" && r.message.find("fo4_ps is null") != std::string::npos; }));
   const auto report = read(root + "/qor.json.usyn.json");
   EXPECT_EQ(report["physical"]["area_margin_pct"].GetUint(), 25U);
   EXPECT_EQ(report["physical"]["reference"]["pair_area_pct"].GetUint(), 75U);
@@ -787,7 +768,7 @@ TEST_F(PassSynth, DominoStageAndExperimentOptionsNeedTheProfileAndReachTheBundle
            {        "domino_pair_area_pct",  "401"},
            {      "domino_area_margin_pct", "1001"}
   }) {
-    var.dict      = base;
+    var.dict = base;
     var.dict[key] = value;
     run(var);
     EXPECT_TRUE(livehd::diag::sink().has_halting_errors()) << key << "=" << value;
@@ -798,7 +779,7 @@ TEST_F(PassSynth, DominoStageAndExperimentOptionsNeedTheProfileAndReachTheBundle
   // Without the profile each one is refused by name, and a listed default is
   // the implicit default.
   for (const auto& [key, value] : knobs) {
-    var.dict             = base;
+    var.dict = base;
     var.dict["physical"] = "none";
     var.dict.erase("domino_clock");
     var.dict[key] = value;
@@ -809,7 +790,7 @@ TEST_F(PassSynth, DominoStageAndExperimentOptionsNeedTheProfileAndReachTheBundle
     EXPECT_NE(livehd::diag::sink().records().back().message.find(key), std::string::npos) << key;
     livehd::diag::sink().clear();
   }
-  var.dict             = base;
+  var.dict = base;
   var.dict["physical"] = "none";
   var.dict.erase("domino_clock");
   for (const auto& [key, value] : {
@@ -820,16 +801,15 @@ TEST_F(PassSynth, DominoStageAndExperimentOptionsNeedTheProfileAndReachTheBundle
     var.dict[key] = value;
   }
   run(var);
-  EXPECT_FALSE(livehd::diag::sink().has_halting_errors())
-      << (livehd::diag::sink().records().empty() ? "" : livehd::diag::sink().records().back().message);
+  EXPECT_FALSE(livehd::diag::sink().has_halting_errors()) << (livehd::diag::sink().records().empty() ? "" : livehd::diag::sink().records().back().message);
 }
 
 TEST_F(PassSynth, FailedRunKeepsPreviousReportProvenance) {
   hhds::GraphLibrary input;
-  Eprp_var           var;
+  Eprp_var var;
   var.graphs.push_back(design(input));
-  var.dict["tmap"]               = "none";
-  var.dict["qor"]                = root + "/qor.json";
+  var.dict["tmap"] = "none";
+  var.dict["qor"] = root + "/qor.json";
   var.dict["invocation_context"] = R"({"inputs":[],"argv":["first-run"]})";
   run(var);
   ASSERT_FALSE(livehd::diag::sink().has_halting_errors());
@@ -839,7 +819,7 @@ TEST_F(PassSynth, FailedRunKeepsPreviousReportProvenance) {
   };
   const auto published = manifest();
   ASSERT_NE(published.find("first-run"), std::string::npos);
-  var.dict["work"]               = "1";
+  var.dict["work"] = "1";
   var.dict["invocation_context"] = R"({"inputs":[],"argv":["failed-run"]})";
   run(var);
   EXPECT_TRUE(livehd::diag::sink().has_halting_errors());

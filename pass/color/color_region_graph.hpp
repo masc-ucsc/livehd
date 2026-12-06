@@ -44,23 +44,22 @@ public:
   // no per-region node list to carry -- members() is then empty for every
   // region and region_of() returns NO_REGION, which is sound because such a
   // caller resolves nodes through its own owner array instead.
-  Region_graph(std::vector<uint64_t> weights, std::vector<std::vector<hhds::Node_class>> members,
-               std::vector<absl::flat_hash_map<int, uint64_t>> adjacency);
+  Region_graph(std::vector<uint64_t> weights, std::vector<std::vector<hhds::Node_class>> members, std::vector<absl::flat_hash_map<int, uint64_t>> adjacency);
 
-  [[nodiscard]] size_t   size() const { return weight_.size(); }
-  [[nodiscard]] bool     alive(int r) const { return alive_[r]; }
+  [[nodiscard]] size_t size() const { return weight_.size(); }
+  [[nodiscard]] bool alive(int r) const { return alive_[r]; }
   [[nodiscard]] uint64_t weight(int r) const { return weight_[r]; }
 
   [[nodiscard]] int find(int r) {
     while (rep_[r] != r) {
       rep_[r] = rep_[rep_[r]];  // path halving; iterative by mandate (color_common.hpp)
-      r       = rep_[r];
+      r = rep_[r];
     }
     return r;
   }
 
   [[nodiscard]] const absl::flat_hash_map<int, uint64_t>& neighbours(int r) const { return adj_[r]; }
-  [[nodiscard]] const std::vector<hhds::Node_class>&      members(int r) const { return members_[r]; }
+  [[nodiscard]] const std::vector<hhds::Node_class>& members(int r) const { return members_[r]; }
 
   // Fold one region into the other; the LARGER-degree side survives (tie:
   // smaller id) so the fold iterates the smaller neighbour map -- see the
@@ -80,12 +79,12 @@ public:
   }
 
 private:
-  std::vector<uint64_t>                           weight_;
-  std::vector<bool>                               alive_;
-  std::vector<int>                                rep_;
-  std::vector<absl::flat_hash_map<int, uint64_t>> adj_;      // region -> neighbour -> crossing weight
-  std::vector<std::vector<hhds::Node_class>>      members_;  // forward_class order
-  absl::flat_hash_map<hhds::Node_class, int>      node2region_;
+  std::vector<uint64_t> weight_;
+  std::vector<bool> alive_;
+  std::vector<int> rep_;
+  std::vector<absl::flat_hash_map<int, uint64_t>> adj_;  // region -> neighbour -> crossing weight
+  std::vector<std::vector<hhds::Node_class>> members_;   // forward_class order
+  absl::flat_hash_map<hhds::Node_class, int> node2region_;
 };
 
 }  // namespace livehd::color

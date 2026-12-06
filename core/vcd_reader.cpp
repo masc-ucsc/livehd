@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 // vcd_reader.cpp
 #include "vcd_reader.hpp"
 
@@ -34,14 +36,14 @@ Vcd_reader::~Vcd_reader() {
 
 bool Vcd_reader::open(const std::string& filename) {
   filename_ = filename;
-  map_fd_   = ::open(filename.c_str(), O_RDONLY);
+  map_fd_ = ::open(filename.c_str(), O_RDONLY);
   if (map_fd_ < 0) {
     return false;
   }
 
   struct stat st;
   fstat(map_fd_, &st);
-  map_size_   = st.st_size;
+  map_size_ = st.st_size;
   map_buffer_ = (const char*)mmap(nullptr, map_size_, PROT_READ, MAP_PRIVATE, map_fd_, 0);
   if (map_buffer_ == MAP_FAILED) {
     close(map_fd_);
@@ -127,8 +129,8 @@ std::pair<const char*, std::string_view> Vcd_reader::parse_word(const char* ptr)
   ptr += head;
 
   // length of next token
-  size_t len   = strcspn(ptr, " \n");
-  auto   start = ptr;
+  size_t len = strcspn(ptr, " \n");
+  auto start = ptr;
   ptr += len;
   return {ptr, std::string_view(start, len)};
 }
@@ -136,9 +138,9 @@ std::pair<const char*, std::string_view> Vcd_reader::parse_word(const char* ptr)
 const char* Vcd_reader::parse_instruction(const char* ptr) {
   if (std::strncmp(ptr, "scope", 5) == 0) {
     ptr += 5;
-    ptr             = skip_word(ptr);
+    ptr = skip_word(ptr);
     auto [p2, name] = parse_word(ptr);
-    ptr             = p2;
+    ptr = p2;
     scope_stack_.emplace_back(name);
   } else if (std::strncmp(ptr, "upscope", 7) == 0) {
     if (!scope_stack_.empty()) {
@@ -147,12 +149,12 @@ const char* Vcd_reader::parse_instruction(const char* ptr) {
     ptr += 7;
   } else if (std::strncmp(ptr, "var", 3) == 0) {
     ptr += 3;
-    ptr            = skip_word(ptr);  // type
-    ptr            = skip_word(ptr);  // size
-    auto [p2, id]  = parse_word(ptr);
-    ptr            = p2;
+    ptr = skip_word(ptr);  // type
+    ptr = skip_word(ptr);  // size
+    auto [p2, id] = parse_word(ptr);
+    ptr = p2;
     auto [p3, sig] = parse_word(ptr);
-    ptr            = p3;
+    ptr = p3;
     // build full hierarchical name:
     std::string fullname;
     for (auto& s : scope_stack_) {
@@ -169,7 +171,7 @@ const char* Vcd_reader::parse_instruction(const char* ptr) {
   } else if (std::strncmp(ptr, "timescale", 9) == 0) {
     ptr += 9;
     auto [p2, ts] = parse_word(ptr);
-    ptr           = p2;
+    ptr = p2;
     // simple parse, e.g. “ns”
     if (ts.find("fs") != std::string::npos) {
       timescale_ = 1e-15;
@@ -198,19 +200,19 @@ const char* Vcd_reader::parse_sample(const char* ptr) {
   assert(std::strchr(VALUES, *ptr));
   // get the “word” (either “b0101 id” or “0id”)
   auto [p2, w] = parse_word(ptr);
-  ptr          = p2;
+  ptr = p2;
   std::string_view value;
   std::string_view id;
   if (w.front() == 'b') {
     // bus: b<value> <id>
     auto [p3, idv] = parse_word(ptr);
-    ptr            = p3;
-    value          = w.substr(1);
-    id             = idv;
+    ptr = p3;
+    value = w.substr(1);
+    id = idv;
   } else {
     // scalar: <v><id>
     value = w.substr(0, 1);
-    id    = w.substr(1);
+    id = w.substr(1);
   }
   auto it = id2hier_.find(id);
   if (it != id2hier_.end()) {

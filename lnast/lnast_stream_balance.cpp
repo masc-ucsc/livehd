@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <format>
 #include <vector>
 
@@ -35,14 +35,14 @@ public:
     }
     if (!scratch_) {
       scratch_ = std::make_shared<Lnast>("lnast_stream_balance");
-      root_    = scratch_->set_root(Lnast_ntype::create_stmts());
+      root_ = scratch_->set_root(Lnast_ntype::create_stmts());
     }
 
     // Operands as (tree, nid) leaves from the source, then temporaries by name.
     struct Leaf {
-      bool       is_tmp = false;
+      bool is_tmp = false;
       std::string name;
-      Lnast_nid  nid;
+      Lnast_nid nid;
     };
     std::vector<Leaf> level;
     for (size_t i = 1; i < kids.size(); ++i) {
@@ -83,8 +83,8 @@ public:
 
 private:
   std::shared_ptr<Lnast> scratch_;
-  Lnast_nid              root_;
-  size_t                 count_ = 0;
+  Lnast_nid root_;
+  size_t count_ = 0;
 };
 
 }  // namespace

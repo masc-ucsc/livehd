@@ -41,7 +41,7 @@ void transfer(int fd, void* buffer, size_t length, bool sending) {
     if (n == 0) {
       throw std::runtime_error("GUI controller channel closed");
     }
-    p      += n;
+    p += n;
     length -= size_t(n);
   }
 }
@@ -65,8 +65,8 @@ std::pair<std::string, std::string> receive_message(int fd) {
 }
 namespace {
 struct Controller {
-  int         fd;
-  Session*    session = nullptr;
+  int fd;
+  Session* session = nullptr;
   std::string callback(const std::string& op, const std::string& data) const {
     send_message(fd, op, data);
     auto [reply, body] = receive_message(fd);
@@ -78,22 +78,21 @@ struct Controller {
   std::string dispatch(const std::string& op, const std::string& data) {
     auto& s = *session;
     if (op == "scene") {
-      auto                scene = std::make_shared<Scene>();
+      auto scene = std::make_shared<Scene>();
       std::vector<double> x, y;
-      bool                mark;
+      bool mark;
       unpack(data, *scene, x, y, mark);
       s.begin_phase(scene, x.data(), y.data(), x.size(), mark);
     } else if (op == "gate" || op == "poll" || op == "gp_end" || op == "edit") {
       std::vector<double> x, y;
-      Stats               stats;
-      std::string         stage;
-      bool                has_map, has_timing, has_fork, has_legalizer, has_intent, has_orientation;
+      Stats stats;
+      std::string stage;
+      bool has_map, has_timing, has_fork, has_legalizer, has_intent, has_orientation;
       unpack(data, stage, x, y, stats, has_map, has_timing, has_fork, has_legalizer, has_intent, has_orientation);
-      const Map_provider maps
-          = [&](const std::string& kind, const Frame& frame) { return read<Grid>(callback("map", pack(kind, frame.x, frame.y))); };
+      const Map_provider maps = [&](const std::string& kind, const Frame& frame) { return read<Grid>(callback("map", pack(kind, frame.x, frame.y))); };
       const Timing_provider timing = [&](Timing_query& q) {
         const auto* frame = q.frame;
-        bool        ok;
+        bool ok;
         unpack(callback("timing", pack(q, frame->x, frame->y, frame->stats.optimizer_identity)), ok, q);
         return ok;
       };
@@ -101,13 +100,10 @@ struct Controller {
         return read<Fork_files>(callback("build_fork", pack(r.dir, r.box, r.cells, r.frame->x, r.frame->y)));
       })
                                   : Session::Fork_builder{});
-      s.set_legalizer(has_legalizer ? Legalizer([&](const Legalize_request& req) {
-        return read<Legalize_result>(callback("legalize", pack(req)));
-      })
+      s.set_legalizer(has_legalizer ? Legalizer([&](const Legalize_request& req) { return read<Legalize_result>(callback("legalize", pack(req))); })
                                     : Legalizer{});
-      s.set_orientation_provider(
-          has_orientation ? Orientation_provider([&](const Orientation_edits& flips) { callback("orient", pack(flips)); })
-                          : Orientation_provider{});
+      s.set_orientation_provider(has_orientation ? Orientation_provider([&](const Orientation_edits& flips) { callback("orient", pack(flips)); })
+                                                 : Orientation_provider{});
       s.set_intent_provider(has_intent ? Intent_provider([&](const std::string& records, const Frame& frame, bool apply) {
         return callback("intent", pack(records, frame.x, frame.y, apply));
       })
@@ -152,11 +148,11 @@ struct Controller {
       s.set_clock_period_ps(read<double>(data));
     } else if (op == "set_timing") {
       double wns, tns;
-      int    iter;
+      int iter;
       unpack(data, wns, tns, iter);
       s.set_timing(wns, tns, iter);
     } else if (op == "final_timing") {
-      double      wns, tns;
+      double wns, tns;
       std::string endpoints, model;
       unpack(data, wns, tns, endpoints, model);
       s.set_final_timing(wns, tns, std::move(endpoints), std::move(model));
@@ -187,13 +183,12 @@ struct Controller {
       s.set_result(read<std::vector<std::tuple<std::string, double, double>>>(data));
     } else if (op == "finish") {
       std::string scopes;
-      bool        enabled;
+      bool enabled;
       unpack(data, scopes, enabled);
-      s.wait_finish(std::move(scopes),
-                    enabled ? Adder_provider([&](std::string_view action, const std::string& scope, const std::string& adder) {
+      s.wait_finish(std::move(scopes), enabled ? Adder_provider([&](std::string_view action, const std::string& scope, const std::string& adder) {
                       return read<Adder_trial>(callback("adder_trial", pack(std::string(action), scope, adder)));
                     })
-                            : Adder_provider{});
+                                               : Adder_provider{});
     } else if (op == "fail") {
       std::string title, detail;
       unpack(data, title, detail);
@@ -228,18 +223,15 @@ Controller_link::Controller_link(const Config& cfg) : config_(cfg) {
     ::close(pair[1]);
     throw std::runtime_error("placement controller requires a shared session admission table");
   }
-  const int child_fd    = std::max({table, pair[0], pair[1]}) + 1;
+  const int child_fd = std::max({table, pair[0], pair[1]}) + 1;
   const int child_table = child_fd + 1;
   posix_spawn_file_actions_adddup2(&actions, table, child_table);
   std::string admission = std::to_string(child_table);
   posix_spawn_file_actions_adddup2(&actions, pair[1], child_fd);
   std::string descriptor = std::to_string(child_fd);
-  char*       argv[]     = {const_cast<char*>(cfg.controller_executable.c_str()),
-                            const_cast<char*>("--placement-controller"),
-                            descriptor.data(),
-                            admission.data(),
-                            nullptr};
-  const int   rc         = posix_spawnp(&pid_, argv[0], &actions, nullptr, argv, environ);
+  char* argv[]
+      = {const_cast<char*>(cfg.controller_executable.c_str()), const_cast<char*>("--placement-controller"), descriptor.data(), admission.data(), nullptr};
+  const int rc = posix_spawnp(&pid_, argv[0], &actions, nullptr, argv, environ);
   posix_spawn_file_actions_destroy(&actions);
   ::close(pair[1]);
   if (rc) {
@@ -256,12 +248,11 @@ Controller_link::Controller_link(const Config& cfg) : config_(cfg) {
           constexpr char message[] = "LiveHD placement stopped because the GUI controller exited.\n";
           // The process dies without unwinding, so write the result record the tools read (status, exit_code and error,
           // the shape lhd's own failure line has) first. It goes to stderr: stdout is redirected while a pass runs.
-          constexpr char record[]
-              = R"({"schema_version":1,"tool":"lhd","command":"synth","status":"fail","exit_code":1,"error":{"class":"internal",)"
-                R"("message":"LiveHD placement stopped because the GUI controller exited.","hint":"restart lhd synth --gui"}})"
-                "\n";
+          constexpr char record[] = R"({"schema_version":1,"tool":"lhd","command":"synth","status":"fail","exit_code":1,"error":{"class":"internal",)"
+                                    R"("message":"LiveHD placement stopped because the GUI controller exited.","hint":"restart lhd synth --gui"}})"
+                                    "\n";
           const auto wrote_message = ::write(STDERR_FILENO, message, sizeof(message) - 1);
-          const auto wrote_record  = ::write(STDERR_FILENO, record, sizeof(record) - 1);
+          const auto wrote_record = ::write(STDERR_FILENO, record, sizeof(record) - 1);
           if (wrote_message < 0 || wrote_record < 0) {
             // the controller is gone and so is the output: there is nothing else to report
           }
@@ -284,10 +275,9 @@ Controller_link::~Controller_link() {
   }
 }
 
-std::string Controller_link::call(const std::string& operation, std::string payload, const Map_provider* maps,
-                                  const Timing_provider* timing, const Session::Fork_builder* builder, const Legalizer* legalizer,
-                                  const Intent_provider* intent, const Orientation_provider* orientation,
-                                  const Adder_provider* adder_provider) const {
+std::string Controller_link::call(const std::string& operation, std::string payload, const Map_provider* maps, const Timing_provider* timing,
+                                  const Session::Fork_builder* builder, const Legalizer* legalizer, const Intent_provider* intent,
+                                  const Orientation_provider* orientation, const Adder_provider* adder_provider) const {
   send_message(socket_, operation, payload);
   for (;;) {
     auto [op, data] = receive_message(socket_);
@@ -310,7 +300,7 @@ std::string Controller_link::call(const std::string& operation, std::string payl
           unpack(data, q, frame.x, frame.y, frame.stats.optimizer_identity);
           q.frame = &frame;
           bool ok = (*timing)(q);
-          result  = pack(ok, q);
+          result = pack(ok, q);
         } else {
           throw std::runtime_error("missing evaluator provider");
         }
@@ -318,8 +308,8 @@ std::string Controller_link::call(const std::string& operation, std::string payl
         (*orientation)(read<Orientation_edits>(data));
       } else if (op == "intent" && intent && *intent) {
         std::string records;
-        Frame       frame;
-        bool        apply;
+        Frame frame;
+        bool apply;
         unpack(data, records, frame.x, frame.y, apply);
         result = (*intent)(records, frame, apply);
       } else if (op == "legalize" && legalizer && *legalizer) {
@@ -332,11 +322,11 @@ std::string Controller_link::call(const std::string& operation, std::string payl
         result = pack((*adder_provider)(action, scope, adder));
       } else if (op == "build_fork" && builder) {
         Fork_request req;
-        auto         frame = std::make_shared<Frame>();
+        auto frame = std::make_shared<Frame>();
         unpack(data, req.dir, req.box, req.cells, frame->x, frame->y);
         req.frame = frame;
         req.scene = scene;
-        result    = pack((*builder)(req));
+        result = pack((*builder)(req));
       } else {
         throw std::runtime_error("unknown controller callback " + op);
       }
@@ -368,11 +358,11 @@ int serve_controller(int fd, int admission_fd, Job_manager::Probe probe) {
     }
     Controller controller{fd};
     cfg.restart = [&](const Restart_request& r) {
-      auto restart        = r;
+      auto restart = r;
       restart.listen_port = controller.session->port();
-      restart.token       = controller.session->token();
+      restart.token = controller.session->token();
       controller.session->suspend_listeners();
-      const auto  why = controller.callback("restart", pack(restart));  // successful exec closes this channel
+      const auto why = controller.callback("restart", pack(restart));  // successful exec closes this channel
       std::string bind_error;
       if (!controller.session->start(&bind_error)) {
         throw std::runtime_error(why + ": " + bind_error);

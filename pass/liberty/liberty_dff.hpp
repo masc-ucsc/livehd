@@ -25,18 +25,18 @@ namespace livehd::liberty {
 // forwarding semantics, so this inventory never substitutes a native Memory.
 struct Memory_pin {
   std::string name, direction;
-  int         msb = 0, lsb = 0;
-  bool        bus                                 = false;
-  bool        clocked                             = false;  // output arcs are exclusively clock-edge triggered
-  bool        clock_input                         = false;
-  bool        address_data_input                  = false;  // memory_{read,write} interface metadata
-  bool        operator==(const Memory_pin&) const = default;
+  int msb = 0, lsb = 0;
+  bool bus = false;
+  bool clocked = false;  // output arcs are exclusively clock-edge triggered
+  bool clock_input = false;
+  bool address_data_input = false;  // memory_{read,write} interface metadata
+  bool operator==(const Memory_pin&) const = default;
 };
 struct Memory_cell {
-  std::string             name;
+  std::string name;
   std::vector<Memory_pin> pins;
-  int                     address_bits = 0, word_bits = 0;
-  double                  area = 0;
+  int address_bits = 0, word_bits = 0;
+  double area = 0;
 };
 // A memory cell the inventory cannot represent (non-RAM `memory()` type, an
 // inout pin, an unresolved bus type, ...) is left out, with its reason in
@@ -48,7 +48,7 @@ struct Memory_skip {
 };
 std::vector<Memory_cell> scan_memory_cells(const std::string& lib_files, std::vector<Memory_skip>* skipped = nullptr);
 std::vector<Memory_cell> scan_memory_cells_text(const std::string& contents, std::vector<Memory_skip>* skipped = nullptr);
-std::string              memory_cell_declarations(const std::vector<Memory_cell>& cells);
+std::string memory_cell_declarations(const std::vector<Memory_cell>& cells);
 // The pin/bus/bundle interface of exactly the NAMED non-RAM cells (standard
 // cells a design instantiates by name), in the same typed form so they reuse
 // memory_cell_declarations/declare_memory_cells. A `bundle` is one scalar pin
@@ -57,41 +57,40 @@ std::string              memory_cell_declarations(const std::vector<Memory_cell>
 // name is not a port, and neither is a pin nested in a `test_cell`. Names that are absent, are RAMs
 // (the memory inventory owns those) or cannot be represented are left out, the
 // latter two reported in `skipped`. Nothing about the cell's behavior is read.
-std::vector<Memory_cell> scan_logic_cells(const std::string& lib_files, const std::set<std::string>& names,
-                                          std::vector<Memory_skip>* skipped = nullptr);
+std::vector<Memory_cell> scan_logic_cells(const std::string& lib_files, const std::set<std::string>& names, std::vector<Memory_skip>* skipped = nullptr);
 // Declare each RAM as a body-less GraphIO. A body-less declaration already in
 // `library` (a reused lg: dir) is kept when it matches and replaced when the
 // Liberty changed; a same-named module WITH a body is refused.
-void                     declare_memory_cells(hhds::GraphLibrary& library, const std::vector<Memory_cell>& cells);
+void declare_memory_cells(hhds::GraphLibrary& library, const std::vector<Memory_cell>& cells);
 
 // ABC-free scalar combinational inventory for native cost estimates. Keep the
 // pin order explicit; function syntax is validated by the consumer. Excludes
 // dont_use, state, tri-state, bus and multi-output cells, matching the mapper's
-// supported-cell policy. The members of an input bundle are inputs like any pin. Areas are from the same cell as the function; no delay
-// or timing guarantee is inferred from this inventory.
+// supported-cell policy. The members of an input bundle are inputs like any pin. Areas are from the same cell as the function; no
+// delay or timing guarantee is inferred from this inventory.
 struct Comb_cell {
-  std::string              name;
+  std::string name;
   std::vector<std::string> inputs;
-  std::string              output;
-  std::string              function;
-  double                   area = 0;
-  std::string              footprint;
-  bool                     physical_barrier = false;
+  std::string output;
+  std::string function;
+  double area = 0;
+  std::string footprint;
+  bool physical_barrier = false;
   // Electrical repair estimates; absent limits are not invented. Timing
   // entries are conservative first-slew NLDM samples, not a replacement for STA.
-  std::vector<double>      input_capacitance_ff;
-  std::optional<double>    max_capacitance_ff, max_transition_ps, max_fanout;
-  double                   intrinsic_ps = 0, resistance_ohm = 0;
+  std::vector<double> input_capacitance_ff;
+  std::optional<double> max_capacitance_ff, max_transition_ps, max_fanout;
+  double intrinsic_ps = 0, resistance_ohm = 0;
 };
 // Read-only drive estimates for instantiated outputs, including RAM bus bits, FFs,
 // multi-output cells and the members of an output bundle (its own limits and tables
 // first, then the bundle's). This does not make state cells combinational or
 // eligible for gate resizing. Limits remain absent when not characterized.
 struct Output_drive {
-  bool                  sequential = false;
-  std::string           name, output;
+  bool sequential = false;
+  std::string name, output;
   std::optional<double> max_capacitance_ff, max_transition_ps, max_fanout;
-  double                intrinsic_ps = 0, resistance_ohm = 0;
+  double intrinsic_ps = 0, resistance_ohm = 0;
 };
 std::vector<Output_drive> scan_output_drives_text(const std::string& contents);
 std::vector<Output_drive> scan_output_drives(const std::string& lib_files);
@@ -100,17 +99,17 @@ std::vector<Output_drive> scan_output_drives(const std::string& lib_files);
 // Reject unsupported syntax, absent pins and cells with more than six inputs.
 std::optional<uint64_t> cell_truth(const Comb_cell& cell);
 std::optional<Clock_gate_form> clock_gate_form(const Comb_cell& cell);
-std::vector<Comb_cell>  scan_comb_cells(const std::string& lib_files);
+std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files);
 // Parse an owned content snapshot so a cost table and its cache digest cannot
 // observe different bytes if a library file is replaced during an invocation.
-std::vector<Comb_cell>  scan_comb_cells_text(const std::string& contents);
+std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents);
 
 // Every combinational cell a behavioral model can be written for: any number of scalar inputs and one or more
 // scalar outputs, each with a function (a full or half adder has two). Excludes dont_use, state, clock-gate,
 // tri-state and bus cells, and input-free cells (scan_constant_cells). Function syntax is validated by the consumer.
 struct Function_cell {
-  std::string                                      name;
-  std::vector<std::string>                         inputs;
+  std::string name;
+  std::vector<std::string> inputs;
   std::vector<std::pair<std::string, std::string>> outputs;  // pin, function
 };
 std::vector<Function_cell> scan_function_cells_text(const std::string& contents);
@@ -122,24 +121,24 @@ std::optional<std::vector<Function_cell>> scan_function_cells(const std::string&
 // supplies are not signal inputs. Ties can have multiple outputs (e.g. conb).
 // ABC's single-output Mio inventory does not describe those cells faithfully.
 struct Constant_cell {
-  std::string                               name;
+  std::string name;
   std::vector<std::pair<std::string, bool>> outputs;
 };
 std::vector<Constant_cell> scan_constant_cells(const std::string& lib_files);
 
 struct Dff_cell {
-  std::string                      name;     // Liberty cell name (e.g. sky130_fd_sc_hd__dfxtp_1)
-  std::string                      d_pin;    // data input pin  (Liberty ff `next_state`, sign stripped)
-  std::string                      clk_pin;  // clock input pin (Liberty ff `clocked_on`, posedge)
-  std::string                      q_pin;    // output pin used as Q (see q_inverted)
+  std::string name;     // Liberty cell name (e.g. sky130_fd_sc_hd__dfxtp_1)
+  std::string d_pin;    // data input pin  (Liberty ff `next_state`, sign stripped)
+  std::string clk_pin;  // clock input pin (Liberty ff `clocked_on`, posedge)
+  std::string q_pin;    // output pin used as Q (see q_inverted)
   // Cell semantics: q_pin(t+1) = q_inverted ? !d_pin(t) : d_pin(t). ASAP7's only
   // plain posedge flops below the x4 drive are the QN family (`ff (IQN,IQNN)
   // {next_state : "!D"}` + `pin (QN) {function : "IQN"}`): DFFHQNx1 is 0.2916
   // um^2 against DFFHQx4's 0.3645, -20% per flop suite-wide, so the inverted
   // output has to be a first-class pick and the read-back owns the inversion.
-  bool                             q_inverted  = false;
-  double                           area        = 0;  // Liberty `area` (0 when the cell body has none)
-  int                              n_out       = 0;  // output-pin count (1 for a Q-only dfxtp, 2 for a Q/Q_N dfxbp)
+  bool q_inverted = false;
+  double area = 0;  // Liberty `area` (0 when the cell body has none)
+  int n_out = 0;    // output-pin count (1 for a Q-only dfxtp, 2 for a Q/Q_N dfxbp)
   // The register overhead a mapped region's combinational delay has to leave
   // room for, in PICOSECONDS (scaled from the library's `time_unit`), read off
   // the cell's own `timing()` groups: `clk_to_q_ps` = the larger of the Q pin's
@@ -152,8 +151,8 @@ struct Dff_cell {
   // 250-440. Zero when the cell has no such tables (the hermetic test
   // Liberties): no margin is then subtracted. pass.abc's `reg_margin=auto` =
   // clk_to_q_ps + setup_ps.
-  double                           clk_to_q_ps = 0;
-  double                           setup_ps    = 0;
+  double clk_to_q_ps = 0;
+  double setup_ps = 0;
   // Asynchronous clear/preset, stated in terms of the OUTPUT pin the netlist
   // uses as Q (q_pin), never in the Liberty's clear/preset vocabulary: when
   // asserted, `reset0_pin` forces q_pin to 0 and `reset1_pin` forces it to 1.
@@ -162,14 +161,14 @@ struct Dff_cell {
   // therefore reset0=SETN, reset1=RESETN, both active low; sky130 dfrtp_1
   // (`clear:"!RESET_B"`, Q=IQ) is reset0=RESET_B. `*_low` = asserted at 0.
   // Empty on a plain flop (scan_dff_cells / resolve_dff_cells base+ladder).
-  std::string                      reset0_pin;
-  bool                             reset0_low = false;
-  std::string                      reset1_pin;
-  bool                             reset1_low = false;
+  std::string reset0_pin;
+  bool reset0_low = false;
+  std::string reset1_pin;
+  bool reset1_low = false;
   // q_pin while BOTH pins are asserted (clear_preset_var1/2 of the var q_pin
   // shows: L=0, H=1), -1 when the library leaves it unstated or N/T/X.
   // pass.abc never asserts both; the model (emit_dff_model) needs a value.
-  int                              both_value = -1;
+  int both_value = -1;
   // A transparent LATCH cell (a Liberty `latch(IQ,IQN) {data_in; enable}`
   // group) rather than a flop: `clk_pin` is then its ENABLE pin, `d_pin` its
   // data_in, and the cell is transparent while clk_pin is 1 (`en_low` false:
@@ -178,11 +177,11 @@ struct Dff_cell {
   // flop meaning (q_pin shows !D while transparent; a reset pin forces q_pin
   // to 0 / 1 with priority over the enable). The same IO port convention
   // (create_dff_io: d=1, enable=2, q=3, reset0=4, reset1=5) applies.
-  bool                             latch      = false;
-  bool                             en_low     = false;
-  [[nodiscard]] bool               is_async() const { return !reset0_pin.empty() || !reset1_pin.empty(); }
+  bool latch = false;
+  bool en_low = false;
+  [[nodiscard]] bool is_async() const { return !reset0_pin.empty() || !reset1_pin.empty(); }
   [[nodiscard]] const std::string& reset_pin(bool value) const { return value ? reset1_pin : reset0_pin; }
-  [[nodiscard]] bool               reset_low(bool value) const { return value ? reset1_low : reset0_low; }
+  [[nodiscard]] bool reset_low(bool value) const { return value ? reset1_low : reset0_low; }
 };
 
 // An INTEGRATED CLOCK GATE cell: `clock_gating_integrated_cell :
@@ -200,7 +199,7 @@ struct Icg_cell {
   std::string en_pin;    // clock_gate_enable_pin
   std::string test_pin;  // clock_gate_test_pin (active high; tied 0), empty when the cell has none
   std::string out_pin;   // clock_gate_out_pin
-  double      area = 0;
+  double area = 0;
   // Complete state group and output functions used to qualify a different physical gate master.
   std::vector<std::string> state_model{};
 };
@@ -227,13 +226,13 @@ std::set<std::string> sequential_cell_names_text(const std::string& contents);
 // `next_state` a bare pin or its complement (`!D`, `D'`, `(!D)`; no scan/enable
 // logic), no async clear/preset, exactly one data + one clock input, and a Q
 // (preferred) or QN output. File order; unranked.
-std::vector<Dff_cell>    scan_dff_cells(const std::string& lib_files);
+std::vector<Dff_cell> scan_dff_cells(const std::string& lib_files);
 // Every posedge D-flop that is plain except for an asynchronous clear and/or
 // preset -- each a bare input pin or its complement (`!RESET_B`, `RN'`),
 // distinct from D and CLK -- with a Q/QN output whose function names a state
 // var (so which pin forces which output value is known). File order; unranked;
 // dont_use cells excluded.
-std::vector<Dff_cell>    scan_async_dff_cells(const std::string& lib_files);
+std::vector<Dff_cell> scan_async_dff_cells(const std::string& lib_files);
 // The names of every cell marked `dont_use : true` (a separate full read;
 // resolve_dff_cells fills Dff_selection::dont_use from the same pass).
 std::vector<std::string> scan_dont_use_cells(const std::string& lib_files);
@@ -264,13 +263,13 @@ std::vector<Dff_cell> find_dff_ladder(const std::string& lib_files, const Dff_ce
 // Liberty does not characterize stays zero / nullopt; callers refuse or fall
 // back explicitly, never to another PDK's constant.
 struct Tech_proxy {
-  std::string           not_cell;
-  double                not_area   = 0;  // Liberty area units (um2 in every PDK the flows use)
-  double                not_cin_ff = 0;  // the largest input capacitance entry
-  double                not_fo4_ps = 0;  // 0 when the NOT has no delay tables or input capacitance
-  std::string           flop_cell;       // empty when the Liberty has no plain posedge flop
-  double                flop_area = 0, flop_clk_to_q_ps = 0, flop_setup_ps = 0;
-  std::optional<double> voltage;         // library nom_voltage
+  std::string not_cell;
+  double not_area = 0;    // Liberty area units (um2 in every PDK the flows use)
+  double not_cin_ff = 0;  // the largest input capacitance entry
+  double not_fo4_ps = 0;  // 0 when the NOT has no delay tables or input capacitance
+  std::string flop_cell;  // empty when the Liberty has no plain posedge flop
+  double flop_area = 0, flop_clk_to_q_ps = 0, flop_setup_ps = 0;
+  std::optional<double> voltage;  // library nom_voltage
 };
 // nullopt (with the reason in `why`) only when the Liberty has no NOT cell with an area.
 std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* why = nullptr);
@@ -279,7 +278,7 @@ std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* 
 // library's capacitive_load_unit and pulling_resistance_unit, 1 kohm when absent) and the fanout -> length table
 // (um), extended past its last entry by `slope`. nullopt when the Liberty names no default model.
 struct Wire_load_model {
-  double                     cap_ff_um = 0, res_ohm_um = 0, slope_um = 0;
+  double cap_ff_um = 0, res_ohm_um = 0, slope_um = 0;
   std::map<unsigned, double> length_um;
 };
 std::optional<Wire_load_model> default_wire_load(const std::string& lib_files);
@@ -288,8 +287,8 @@ std::optional<Wire_load_model> default_wire_load(const std::string& lib_files);
 // ladders. When no plain flop exists, an async flop implements the register
 // with its controls held inactive. An explicit pick has a single-cell ladder.
 struct Dff_selection {
-  std::optional<Dff_cell>  base;
-  std::vector<Dff_cell>    ladder;
+  std::optional<Dff_cell> base;
+  std::vector<Dff_cell> ladder;
   // Every cell marked `dont_use : true`, in file order: the set ABC's reader
   // skips (so no rung above names one); pass.abc reports it once per run.
   std::vector<std::string> dont_use;
@@ -299,14 +298,14 @@ struct Dff_selection {
   // QN, name); front() is the pick, the rest its same-shaped drive ladder.
   // Empty = the library has no such cell, and those register bits stay native
   // flops. Independent of `prefer` (which names the plain register cell).
-  std::vector<Dff_cell>    areset_ladder[2];
+  std::vector<Dff_cell> areset_ladder[2];
   // The integrated clock-gate cells a latch+AND clock gate maps onto: the
   // smallest-area cell (a test-pin-less one on an area tie), then its
   // same-pinned drive ladder by strictly increasing area (at most five rungs;
   // the read-back picks one per doubling of the clocked bits past 8). Empty =
   // the library has none, and gated
   // registers stay native flops. Independent of `prefer`.
-  std::vector<Icg_cell>    icg_ladder;
+  std::vector<Icg_cell> icg_ladder;
   // The transparent data-latch cells (Dff_cell::latch) a level-sensitive LATCH
   // maps onto: latch_ladder[en_low][kind], kind 0 = a plain latch, 1 = one
   // whose reset forces q_pin to 0 (reset0_pin), 2 = to 1 (reset1_pin). Each is
@@ -315,8 +314,8 @@ struct Dff_selection {
   // area. dont_use, isolation / level-shifter / clock-gate cells, and any cell
   // with an input beyond data, enable and bare clear/preset pins never
   // qualify. Empty = that latch shape stays native. Independent of `prefer`.
-  std::vector<Dff_cell>    latch_ladder[2][3];
-  [[nodiscard]] bool       has_latch_cells() const {
+  std::vector<Dff_cell> latch_ladder[2][3];
+  [[nodiscard]] bool has_latch_cells() const {
     for (const auto& pol : latch_ladder) {
       for (const auto& l : pol) {
         if (!l.empty()) {
@@ -386,14 +385,14 @@ void emit_icg_model(hhds::GraphLibrary& outlib, const Icg_cell& icg);
 // Immutable, invocation-owned characterization. Read the files once, then share
 // this snapshot across physical stages; no process-global or path-only cache.
 struct Cell_library {
-  size_t                     file_reads = 0;
-  std::string                contents;
-  std::vector<Dff_cell>      dffs, async_dffs, latches;
-  std::vector<Icg_cell>      icgs;
-  std::vector<Comb_cell>     combinational;
+  size_t file_reads = 0;
+  std::string contents;
+  std::vector<Dff_cell> dffs, async_dffs, latches;
+  std::vector<Icg_cell> icgs;
+  std::vector<Comb_cell> combinational;
   std::vector<Constant_cell> constants;
-  std::vector<Memory_cell>   memories;
-  std::vector<Output_drive>  drives;
+  std::vector<Memory_cell> memories;
+  std::vector<Output_drive> drives;
   explicit Cell_library(const std::string& lib_files, const std::set<std::string>& physical_ties = {});
 };
 

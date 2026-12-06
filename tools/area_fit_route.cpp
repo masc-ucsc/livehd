@@ -14,7 +14,7 @@
 int main(int argc, char** argv) {
   try {
     livehd::placement::Area_fit_options options;
-    std::vector<std::string>            files;
+    std::vector<std::string> files;
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
       if (arg == "--oracle" && i + 1 < argc) {
@@ -32,16 +32,14 @@ int main(int argc, char** argv) {
       return 2;
     }
     livehd::placement::validate_area_fit_options(options);
-    const auto   tech  = livehd::physical::read_lef({files.begin() + 1, files.end()});
-    auto         fp    = livehd::physical::read_def(files.front());
-    const auto   core  = livehd::placement::area_fit_core(tech, fp);
-    const auto   areas = livehd::placement::area_fit_areas(tech, fp);
-    const auto   route = livehd::placement::area_fit_route(tech, std::move(fp), options);
-    const double dbu   = double(livehd::physical::read_def(files.front()).dbu);
+    const auto tech = livehd::physical::read_lef({files.begin() + 1, files.end()});
+    auto fp = livehd::physical::read_def(files.front());
+    const auto core = livehd::placement::area_fit_core(tech, fp);
+    const auto areas = livehd::placement::area_fit_areas(tech, fp);
+    const auto route = livehd::placement::area_fit_route(tech, std::move(fp), options);
+    const double dbu = double(livehd::physical::read_def(files.front()).dbu);
     std::printf("{\"core_area_um2\":%.3f,\"cell_area_um2\":%.3f,\"macro_area_um2\":%.3f,\"route\":%s}\n",
-                (core.rect.xh - core.rect.xl) * (core.rect.yh - core.rect.yl) / dbu / dbu,
-                areas.cells / dbu / dbu,
-                areas.macros / dbu / dbu,
+                (core.rect.xh - core.rect.xl) * (core.rect.yh - core.rect.yl) / dbu / dbu, areas.cells / dbu / dbu, areas.macros / dbu / dbu,
                 livehd::placement::area_fit_route_json(route).c_str());
     return 0;
   } catch (const std::exception& e) {

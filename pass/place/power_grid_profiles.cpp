@@ -24,8 +24,8 @@ std::vector<Pg_channel> parse_pg_channels(std::string_view text) {
   }
   std::vector<Pg_channel> result;
   while (true) {
-    const auto                      end   = text.find(';');
-    auto                            entry = text.substr(0, end);
+    const auto end = text.find(';');
+    auto entry = text.substr(0, end);
     std::array<std::string_view, 6> fields;
     for (size_t i = 0; i < fields.size(); ++i) {
       const auto comma = entry.find(',');
@@ -48,7 +48,7 @@ std::vector<Pg_channel> parse_pg_channels(std::string_view text) {
     }
     std::array<double*, 4> coordinates{&channel.region.xl, &channel.region.yl, &channel.region.xh, &channel.region.yh};
     for (size_t i = 0; i < coordinates.size(); ++i) {
-      const auto value  = fields[i + 2];
+      const auto value = fields[i + 2];
       const auto parsed = std::from_chars(value.data(), value.data() + value.size(), *coordinates[i]);
       if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || !std::isfinite(*coordinates[i])) {
         throw std::invalid_argument("PG channel coordinates must be finite numbers in microns");
@@ -78,9 +78,8 @@ Pg_profile power_grid_profile(std::string_view name, const physical::Technology&
 }
 Pg_profile tuned_power_grid(const physical::Tech_profile& tech, const rapidjson::Value& record) {
   auto result = power_grid_profile(tech);
-  if (!record.IsObject() || !record.HasMember("schema_version") || !record["schema_version"].IsUint()
-      || record["schema_version"].GetUint() != 1 || !record.HasMember("stripes") || !record["stripes"].IsObject()
-      || record["stripes"].ObjectEmpty()) {
+  if (!record.IsObject() || !record.HasMember("schema_version") || !record["schema_version"].IsUint() || record["schema_version"].GetUint() != 1
+      || !record.HasMember("stripes") || !record["stripes"].IsObject() || record["stripes"].ObjectEmpty()) {
     throw std::invalid_argument("power-grid metadata requires schema_version 1 and a nonempty stripes object");
   }
   for (const auto& [name, dimensions] : record["stripes"].GetObject()) {

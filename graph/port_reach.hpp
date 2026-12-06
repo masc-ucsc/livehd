@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // Per-definition COMBINATIONAL port reachability: for each OUTPUT port of a
@@ -46,7 +46,6 @@ namespace livehd::port_reach {
 // without a body. Per output: mixed combinational/registered cells retain arcs.
 bool state_output(const hhds::Node_class& node, const hhds::Pin_class& output);
 
-
 // One SLICE of a packed output: the bit range a single concat leaf drives,
 // with ITS OWN input support. Slices exist only when the output's driver is
 // the disjoint `Or`-of-`SHL` concat idiom (or a pass-through of a sliced
@@ -56,14 +55,14 @@ bool state_output(const hhds::Node_class& node, const hhds::Pin_class& output);
 // supports merge back to the port grain downstream).
 struct In_atom {
   uint32_t pid = 0;
-  uint32_t lo  = 0;
+  uint32_t lo = 0;
   uint32_t len = 0;  // len == 0: the WHOLE input port
 };
 struct Out_slice {
-  uint32_t             lo  = 0;
-  uint32_t             len = 0;
-  hhds::Pin_class      leaf;  // driver of this range: a concat leaf, or a sliced callee's output pin
-  std::vector<In_atom> ins;   // sorted by (pid, lo, len), deduped
+  uint32_t lo = 0;
+  uint32_t len = 0;
+  hhds::Pin_class leaf;      // driver of this range: a concat leaf, or a sliced callee's output pin
+  std::vector<In_atom> ins;  // sorted by (pid, lo, len), deduped
   // How `leaf` carries this range. false (a concat leaf): the value is
   // LSB-aligned, read it as-is. true (a pass-through of a sliced callee
   // output): `leaf` is the WHOLE bundle pin and the range must be shifted out
@@ -81,7 +80,7 @@ struct Def_reach {
   absl::flat_hash_map<uint32_t, absl::flat_hash_set<uint32_t>> out2ins;
   // output port_id -> its slice decomposition; absent = not decomposable
   // (consumers then use the port-level out2ins row).
-  absl::flat_hash_map<uint32_t, std::vector<Out_slice>>        out_slices;
+  absl::flat_hash_map<uint32_t, std::vector<Out_slice>> out_slices;
 
   [[nodiscard]] bool input_independent(uint32_t out_pid) const {
     auto it = out2ins.find(out_pid);
@@ -125,16 +124,16 @@ public:
 private:
   struct Port {
     hhds::Pin_class addr, en, din;
-    bool            rd        = false;
-    bool            sync_read = false;
+    bool rd = false;
+    bool sync_read = false;
   };
-  std::vector<Port>            pv;
+  std::vector<Port> pv;
   std::vector<hhds::Pin_class> wr_cones;
-  hhds::Pin_class              update;
-  bool                         has_clock   = false;
-  bool                         fwd_nonzero = false;
-  int                          mtype       = 2;
-  int                          n_wr        = 0;
+  hhds::Pin_class update;
+  bool has_clock = false;
+  bool fwd_nonzero = false;
+  int mtype = 2;
+  int n_wr = 0;
 };
 
 // Memoized per-definition summaries. One Cache per analysis run; summaries are
@@ -160,18 +159,18 @@ public:
 
 private:
   Callee_reach callee_;
-  bool         slices_ = true;
+  bool slices_ = true;
 
   // node_hash_map: summaries are handed out by reference and must stay put
   // while later queries insert (a flat map moves values on rehash).
   absl::node_hash_map<const hhds::Graph*, Def_reach> memo_;
   absl::node_hash_map<const hhds::Graph*, Def_reach> supplied_;  // Callee_reach answers
-  absl::flat_hash_set<const hhds::Graph*>            busy_;      // recursion guard
+  absl::flat_hash_set<const hhds::Graph*> busy_;                 // recursion guard
 };
 
 // The out2ins rows of `r`, recorded on g's input node (attrs::comb_reach), and
 // read back: nullopt when `g` carries none. Slices are not recorded.
-void                     stamp(const hhds::Graph& g, const Def_reach& r);
+void stamp(const hhds::Graph& g, const Def_reach& r);
 std::optional<Def_reach> stamped(const hhds::Graph& g);
 
 // Every output of `g` depending on every input: the summary of a body that

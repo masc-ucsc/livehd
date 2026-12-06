@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "lhd_pyrope.hpp"
 
@@ -63,9 +63,7 @@ int run_fmt(const lhd::Options& opts) {
         .emit();
   }
   if (opts.fmt_inplace && !opts.fmt_output.empty()) {
-    livehd::diag::err("lhd.pyrope.fmt", "conflicting-options", "io")
-        .msg("-i/--inplace and -o/--output are mutually exclusive")
-        .emit();
+    livehd::diag::err("lhd.pyrope.fmt", "conflicting-options", "io").msg("-i/--inplace and -o/--output are mutually exclusive").emit();
     return 1;
   }
   if (!opts.fmt_output.empty() && inputs.size() > 1) {
@@ -85,16 +83,10 @@ int run_fmt(const lhd::Options& opts) {
       continue;
     }
 
-    char*     out     = nullptr;
-    size_t    out_len = 0;
-    const int rc      = prpfmt_format_string_mode(src.data(),
-                                                  src.size(),
-                                                  opts.fmt_indent,
-                                                  opts.fmt_width,
-                                                  opts.fmt_human ? PRPFMT_HUMAN : PRPFMT_AI,
-                                                  opts.fmt_verify ? 1 : 0,
-                                                  &out,
-                                                  &out_len);
+    char* out = nullptr;
+    size_t out_len = 0;
+    const int rc = prpfmt_format_string_mode(src.data(), src.size(), opts.fmt_indent, opts.fmt_width, opts.fmt_human ? PRPFMT_HUMAN : PRPFMT_AI,
+                                             opts.fmt_verify ? 1 : 0, &out, &out_len);
     if (rc == 2) {
       livehd::diag::err("lhd.pyrope.fmt", "parse-failed", "syntax")
           .msg("'{}' did not parse", path)
@@ -110,9 +102,7 @@ int run_fmt(const lhd::Options& opts) {
       continue;
     }
     if (rc == 3) {
-      livehd::diag::warn("lhd.pyrope.fmt", "verify-failed", "syntax")
-          .msg("'{}' formatted output failed to re-parse (--verify); emitting anyway", path)
-          .emit();
+      livehd::diag::warn("lhd.pyrope.fmt", "verify-failed", "syntax").msg("'{}' formatted output failed to re-parse (--verify); emitting anyway", path).emit();
       exit_code = 1;
     }
 
@@ -139,13 +129,13 @@ int run_fmt(const lhd::Options& opts) {
 
 livehd::diag::Span style_span(const std::string& path, const style::Range& r) {
   livehd::diag::Span span;
-  span.file       = path;
+  span.file = path;
   span.start_byte = r.start_byte;
-  span.end_byte   = r.end_byte;
+  span.end_byte = r.end_byte;
   span.start_line = r.start_line;
-  span.start_col  = r.start_column;
-  span.end_line   = r.end_line;
-  span.end_col    = r.end_column;
+  span.start_col = r.start_column;
+  span.end_line = r.end_line;
+  span.end_col = r.end_column;
   return span;
 }
 
@@ -161,8 +151,8 @@ int run_style(const lhd::Options& opts) {
   // they reach stderr without an explicit `-d` (info is otherwise -d only).
   livehd::diag::add_debug("lhd.pyrope.style");
   const style::Options config{opts.style_min_repeats, opts.style_max_block_statements, opts.style_max_findings};
-  int                  status      = 0;
-  bool                 suggestions = false;
+  int status = 0;
+  bool suggestions = false;
   for (size_t i = 1; i < opts.files.size(); ++i) {
     const auto& path = opts.files[i];
     std::string src;
@@ -182,9 +172,7 @@ int run_style(const lhd::Options& opts) {
         b.emit();
       }
       for (const auto& f : report.findings) {
-        auto b = livehd::diag::Builder(f.warning ? livehd::diag::Severity::warning : livehd::diag::Severity::info,
-                                       "lhd.pyrope.style",
-                                       style::rule_name(f.rule),
+        auto b = livehd::diag::Builder(f.warning ? livehd::diag::Severity::warning : livehd::diag::Severity::info, "lhd.pyrope.style", style::rule_name(f.rule),
                                        "syntax");
         // Every hint ends with the exact tag that silences the finding.
         const auto silence = std::format("silence with '// prp-style-allow {}'", style::rule_name(f.rule));
@@ -200,16 +188,11 @@ int run_style(const lhd::Options& opts) {
           continue;
         }
         b.at(style_span(path, f.range))
-            .msg("{}: {} statements per copy, repeated {} times across lines {}-{}",
-                 f.progressing ? "likely unrolled loop" : "repeated code",
-                 f.statements,
-                 f.repetitions,
-                 f.range.start_line,
-                 f.range.end_line)
-            .hint(std::format("{}; {}",
-                              f.progressing ? "consider a loop; numbered scalar names may first need an indexed collection"
-                                            : "consider a loop or a shared helper",
-                              silence))
+            .msg("{}: {} statements per copy, repeated {} times across lines {}-{}", f.progressing ? "likely unrolled loop" : "repeated code", f.statements,
+                 f.repetitions, f.range.start_line, f.range.end_line)
+            .hint(std::format(
+                "{}; {}", f.progressing ? "consider a loop; numbered scalar names may first need an indexed collection" : "consider a loop or a shared helper",
+                silence))
             .attr("statements_per_copy", std::to_string(f.statements))
             .attr("repetitions", std::to_string(f.repetitions))
             .attr("score", std::to_string(f.score))
@@ -225,11 +208,7 @@ int run_style(const lhd::Options& opts) {
       // A clean file stays silent so scripts can treat any output as a finding.
       if (report.total_findings > 0) {
         livehd::diag::Builder(livehd::diag::Severity::info, "lhd.pyrope.style", "style-summary", "syntax")
-            .msg("'{}': {} suggestions, {} shown{}",
-                 path,
-                 report.total_findings,
-                 report.findings.size(),
-                 report.partial ? " (partial parse)" : "")
+            .msg("'{}': {} suggestions, {} shown{}", path, report.total_findings, report.findings.size(), report.partial ? " (partial parse)" : "")
             .attr("file", path)
             .attr("partial", report.partial ? "true" : "false")
             .attr("total_findings", std::to_string(report.total_findings))
@@ -266,10 +245,7 @@ int run(const lhd::Options& opts) {
   if (sub.empty()) {
     livehd::diag::err("lhd.pyrope", "missing-subcommand", "io").msg("a sub-command is required").hint("lsp | fmt | style").emit();
   } else {
-    livehd::diag::err("lhd.pyrope", "unknown-subcommand", "io")
-        .msg("unknown sub-command '{}'", sub)
-        .hint("lsp | fmt | style")
-        .emit();
+    livehd::diag::err("lhd.pyrope", "unknown-subcommand", "io").msg("unknown sub-command '{}'", sub).hint("lsp | fmt | style").emit();
   }
   return 1;
 }

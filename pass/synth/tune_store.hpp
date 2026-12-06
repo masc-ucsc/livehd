@@ -10,16 +10,16 @@
 #include "synth_policy.hpp"
 namespace livehd::synth {
 class Tune_store {
-  std::string                        directory_, export_;
-  metadata::Bundle                   metadata_;
-  std::string                        design_;
-  bool                               persist_;
-  bool                               imported_ = false;
-  std::string                        required_;
+  std::string directory_, export_;
+  metadata::Bundle metadata_;
+  std::string design_;
+  bool persist_;
+  bool imported_ = false;
+  std::string required_;
   using Rows = std::map<std::string, std::string>;
-  Rows                               decisions_, applied_, pending_, updates_;
-  std::mutex                         mutex_;
-  static void                        atomic(const std::filesystem::path& path, const std::string& data) {
+  Rows decisions_, applied_, pending_, updates_;
+  std::mutex mutex_;
+  static void atomic(const std::filesystem::path& path, const std::string& data) {
     if (!path.parent_path().empty()) {
       std::filesystem::create_directories(path.parent_path());
     }
@@ -57,8 +57,7 @@ class Tune_store {
   }
   static Rows load_record(const rapidjson::Value& d, const std::string& file) {
     Rows rows;
-    if (!d.IsObject() || !d.HasMember("schema_version") || d["schema_version"] != 1 || !d.HasMember("decisions")
-        || !d["decisions"].IsObject()) {
+    if (!d.IsObject() || !d.HasMember("schema_version") || d["schema_version"] != 1 || !d.HasMember("decisions") || !d["decisions"].IsObject()) {
       throw std::invalid_argument("unsupported synth tune file: " + file);
     }
     for (const auto& m : d["decisions"].GetObject()) {
@@ -126,10 +125,10 @@ public:
       overlay(decisions_, load_file(file));
     }
   }
-  bool        imported() const { return imported_; }
+  bool imported() const { return imported_; }
   std::string find(const std::string& key) {
     std::lock_guard lock(mutex_);
-    auto            it = decisions_.find(key);
+    auto it = decisions_.find(key);
     if (it == decisions_.end()) {
       return {};
     }
@@ -145,14 +144,14 @@ public:
     std::lock_guard lock(mutex_);
     if (required_ == "structural") {
       decisions_[key] = row;
-      updates_[key]   = std::move(row);
+      updates_[key] = std::move(row);
     } else {
       pending_[key] = std::move(row);
     }
   }
   void authorize(const std::string& key, bool proven) {
     std::lock_guard lock(mutex_);
-    auto            it = pending_.find(key);
+    auto it = pending_.find(key);
     if (it == pending_.end()) {
       return;
     }
@@ -162,10 +161,10 @@ public:
     const auto row = synth_attr::json(d);
     if (proven) {
       decisions_[key] = row;
-      updates_[key]   = row;
+      updates_[key] = row;
     }
     if (d.HasMember("region")) {
-      auto&               applied = applied_[d["region"].GetString()];
+      auto& applied = applied_[d["region"].GetString()];
       rapidjson::Document current;
       current.Parse(applied.c_str());
       if (current.IsObject()) {
@@ -204,14 +203,13 @@ public:
     }
     file_utils::File_lock disk_lock;
     lock_store(disk_lock);
-    if (const auto error = file_utils::append_file(directory_ + "/history.jsonl", row + '\n', /*repair_partial_line=*/true);
-        error) {
+    if (const auto error = file_utils::append_file(directory_ + "/history.jsonl", row + '\n', /*repair_partial_line=*/true); error) {
       throw std::system_error(error, "appending synthesis tuning history");
     }
   }
   void export_selection(const std::string& file) {
     std::lock_guard lock(mutex_);
-    auto            rows = decisions_;
+    auto rows = decisions_;
     for (const auto& [key, value] : pending_) {
       rows[key] = value;
     }
@@ -219,14 +217,14 @@ public:
   }
   void save() {
     std::lock_guard lock(mutex_);
-    const auto      state = "{\"schema_version\":1,\"decisions\":" + object(decisions_) + "}";
+    const auto state = "{\"schema_version\":1,\"decisions\":" + object(decisions_) + "}";
     if (!directory_.empty()) {
       file_utils::File_lock disk_lock;
       lock_store(disk_lock);
       atomic(directory_ + "/applied.json", "{\"schema_version\":1,\"regions\":" + object(applied_) + "}");
       if (persist_ && !updates_.empty()) {
-        const auto path   = directory_ + "/state.json";
-        auto       shared = load_file(path, /*recover=*/true);
+        const auto path = directory_ + "/state.json";
+        auto shared = load_file(path, /*recover=*/true);
         overlay(shared, updates_);
         atomic(path, "{\"schema_version\":1,\"decisions\":" + object(shared) + "}");
         updates_.clear();

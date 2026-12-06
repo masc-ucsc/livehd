@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The per-node source attributes that used to live here — `lnast.loc`
@@ -27,14 +27,14 @@ namespace lnast_attrs {
 
 struct simulation_init_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr simulation_init_t simulation_init{};
 
 struct lnast_name_t {
   using value_type = int32_t;
-  using storage    = hhds::flat_storage;
-  using layout     = hhds::dense_layout;
+  using storage = hhds::flat_storage;
+  using layout = hhds::dense_layout;
 };
 
 inline constexpr lnast_name_t lnast_name{};

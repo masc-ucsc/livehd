@@ -13,7 +13,7 @@ namespace {
 // Symbolic evaluation of a wide product of literals, optionally complemented.
 // Unrepresentable intermediate expressions stay unknown, never approximated.
 struct Literal_product {
-  bool                   valid = true, inverted = false;
+  bool valid = true, inverted = false;
   std::map<size_t, bool> literals;
   explicit Literal_product(int value) : inverted(!value) {}
   static Literal_product pin(size_t i) {
@@ -55,9 +55,9 @@ struct Literal_product {
     return *this;
   }
   Literal_product& operator|=(const Literal_product& other) {
-    auto p        = ~*this;
-    p            &= ~other;
-    return *this  = ~p;
+    auto p = ~*this;
+    p &= ~other;
+    return *this = ~p;
   }
   Literal_product& operator^=(const Literal_product& other) {
     if (other.valid && other.literals.empty()) {
@@ -73,7 +73,7 @@ struct Literal_product {
 // A value that records the expression instead of computing it: every operation is a node of the tree being built.
 struct Tree_value {
   inline static thread_local std::vector<Function_node>* arena = nullptr;
-  uint32_t                                               id    = 0;
+  uint32_t id = 0;
   explicit Tree_value(int value) : id(add({value ? Function_node::Op::one : Function_node::Op::zero, 0, 0})) {}
   static uint32_t add(Function_node node) {
     arena->push_back(node);
@@ -120,11 +120,11 @@ public:
   }
 
 private:
-  std::string_view             text;
-  size_t                       position = 0;
-  bool                         valid    = true;
+  std::string_view text;
+  size_t position = 0;
+  bool valid = true;
   std::map<std::string, Value> variables;
-  void                         space() {
+  void space() {
     while (position < text.size() && std::isspace(static_cast<unsigned char>(text[position]))) {
       ++position;
     }
@@ -157,8 +157,8 @@ private:
       }
       space();
       if (position < text.size()
-          && (text[position] == '(' || text[position] == '!' || text[position] == '~'
-              || std::isalnum(static_cast<unsigned char>(text[position])) || text[position] == '_')) {
+          && (text[position] == '(' || text[position] == '!' || text[position] == '~' || std::isalnum(static_cast<unsigned char>(text[position]))
+              || text[position] == '_')) {
         value &= exclusive();
         continue;
       }
@@ -190,7 +190,7 @@ private:
       while (position < text.size() && (std::isalnum(static_cast<unsigned char>(text[position])) || text[position] == '_')) {
         ++position;
       }
-      const auto name  = std::string(text.substr(begin, position - begin));
+      const auto name = std::string(text.substr(begin, position - begin));
       const auto found = variables.find(name);
       if (name == "0") {
         value = Value{0};
@@ -215,8 +215,7 @@ std::optional<uint64_t> function_truth(std::string_view function, const std::vec
   if (inputs.size() > 6) {
     return {};
   }
-  return Expression<uint64_t>(function,
-                              inputs,
+  return Expression<uint64_t>(function, inputs,
                               [](size_t i) {
                                 uint64_t bits = 0;
                                 for (uint32_t p = 0; p < 64; ++p) {
@@ -230,7 +229,7 @@ std::optional<uint64_t> function_truth(std::string_view function, const std::vec
 std::optional<Function_tree> function_tree(std::string_view function, const std::vector<std::string>& inputs) {
   Function_tree tree;
   Tree_value::arena = &tree.nodes;
-  const auto root   = Expression<Tree_value>(function, inputs, Tree_value::pin).parse();
+  const auto root = Expression<Tree_value>(function, inputs, Tree_value::pin).parse();
   Tree_value::arena = nullptr;
   if (!root) {
     return {};
@@ -249,9 +248,9 @@ std::optional<Clock_gate_form> clock_gate_form(std::string_view function, const 
     if (!truth) {
       return {};
     }
-    const auto mask        = ~uint64_t{0} >> (64 - (1u << inputs.size()));
-    auto       exceptional = *truth & mask;
-    gate.active_output     = std::has_single_bit(exceptional);
+    const auto mask = ~uint64_t{0} >> (64 - (1u << inputs.size()));
+    auto exceptional = *truth & mask;
+    gate.active_output = std::has_single_bit(exceptional);
     if (!gate.active_output) {
       exceptional = (~exceptional) & mask;
     }

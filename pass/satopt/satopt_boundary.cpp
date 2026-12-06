@@ -18,8 +18,8 @@ constexpr int kAttempts = 3;     // masked queries per value: a counterexample d
 // Per-query caps, below the budget's own: a boundary constant worth having is shallow (a mask, a tie-off, a decoded
 // enable), and through instances a cone is otherwise the whole design under it. An XiangShan CtrlBlock instance input
 // spent 15 minutes in one query at the budget defaults (cone_max 50000, budget_k 256).
-constexpr int kConeMax  = 4096;
-constexpr int kBudgetK  = 32;
+constexpr int kConeMax = 4096;
+constexpr int kBudgetK = 32;
 
 int color_of(const Node& n) { return gu::has_color(n) ? gu::color_of(n) : 0; }
 
@@ -38,7 +38,7 @@ bool producer(const Node& n) {
 bool reader(const Node& n) { return producer(n); }
 
 struct Target {
-  Pin                             pin;
+  Pin pin;
   std::map<int, std::vector<Pin>> sinks;  // reader color -> its sink pins
 };
 
@@ -51,7 +51,7 @@ std::vector<Target> targets_of(hhds::Graph& g, Meter& meter) {
     if (!producer(n)) {
       continue;
     }
-    const int                        mine = color_of(n);
+    const int mine = color_of(n);
     absl::flat_hash_map<Pin, size_t> index;
     for (const auto& e : n.out_edges()) {
       if (e.driver.is_const() || gu::is_graph_output_pin(e.sink)) {
@@ -81,20 +81,20 @@ std::vector<Target> targets_of(hhds::Graph& g, Meter& meter) {
 
 struct Fact {
   size_t target = 0;
-  Dlop   mask, value;  // the proven bits and what they carry
-  int    bits = 0;
+  Dlop mask, value;  // the proven bits and what they carry
+  int bits = 0;
 };
 
 // One graph's simulator and prover, created on first use and dropped when the graph is rewritten.
 struct Session {
-  hhds::Graph&                  g;
-  bool                          shared;
-  Meter&                        meter;
-  Stage_report&                 rep;
-  std::optional<Word_sim>       sim;
+  hhds::Graph& g;
+  bool shared;
+  Meter& meter;
+  Stage_report& rep;
+  std::optional<Word_sim> sim;
   std::optional<formal::Prover> prover;
-  uint64_t                      sim_charged = 0, solver_charged = 0;
-  bool                          stop = false;  // out of budget
+  uint64_t sim_charged = 0, solver_charged = 0;
+  bool stop = false;  // out of budget
 
   Session(hhds::Graph& graph, bool sh, Meter& m, Stage_report& r) : g(graph), shared(sh), meter(m), rep(r) {}
   void fresh_sim() {
@@ -119,7 +119,7 @@ struct Session {
         v = sim->values(p);
       }
       const bool afford = meter.work(sim->work() - sim_charged);
-      sim_charged       = sim->work();
+      sim_charged = sim->work();
       if (!afford) {
         ++rep.budget_skips;
         stop = true;
@@ -136,7 +136,7 @@ struct Session {
         all = *all.and_op(x);
       }
       Fact f;
-      f.mask  = *Dlop::create_integer(0);
+      f.mask = *Dlop::create_integer(0);
       f.value = *Dlop::create_integer(0);
       for (int b = 0; b < w;) {
         const bool one = all.bit_test(b);
@@ -149,12 +149,12 @@ struct Session {
           ++hi;
         }
         const auto run = *Dlop::get_mask_value(hi, b);
-        f.mask         = *f.mask.or_op(run);
+        f.mask = *f.mask.or_op(run);
         if (one) {
           f.value = *f.value.or_op(run);
         }
         f.bits += hi - b + 1;
-        b       = hi + 1;
+        b = hi + 1;
       }
       if (f.bits == 0 || (whole_only && f.bits != w)) {
         ++rep.sim_rejects;
@@ -171,10 +171,10 @@ struct Session {
       ++rep.queries;
       if (!prover) {
         // Through instances (virtual flat); a callee it cannot enter is a free word, not an unprovable cone.
-        auto capped             = meter.budget();
-        capped.cone_max         = std::min(capped.cone_max, kConeMax);
-        capped.budget_k         = std::min(capped.budget_k, kBudgetK);
-        auto options            = prove_options(capped, /*descend=*/true, shared);
+        auto capped = meter.budget();
+        capped.cone_max = std::min(capped.cone_max, kConeMax);
+        capped.budget_k = std::min(capped.budget_k, kBudgetK);
+        auto options = prove_options(capped, /*descend=*/true, shared);
         options.subs_as_symbols = true;
         prover.emplace(&g, options);
       }
@@ -199,7 +199,7 @@ struct Session {
 };
 
 Pin rebuild(hhds::Graph& g, const Pin& t, const Fact& f, int color, const Node& like, int width = 0) {
-  const int  w    = width > 0 ? width : gu::bits_of(t);
+  const int w = width > 0 ? width : gu::bits_of(t);
   const auto node = [&](Ntype_op op) {
     auto n = gu::create_typed_node(g, op);
     if (color != 0) {
@@ -217,8 +217,8 @@ Pin rebuild(hhds::Graph& g, const Pin& t, const Fact& f, int color, const Node& 
     return gu::create_const(g, v);
   }
   // Or(And(t, keep), value): unsigned values only (the caller filtered).
-  const auto keep   = *Dlop::get_mask_value(w)->and_op(*f.mask.not_op());
-  auto       masked = node(Ntype_op::And);
+  const auto keep = *Dlop::get_mask_value(w)->and_op(*f.mask.not_op());
+  auto masked = node(Ntype_op::And);
   t.connect_sink(gu::setup_sink_pid(masked, 0));
   gu::create_const(g, keep).connect_sink(gu::setup_sink_pid(masked, 0));
   auto out = masked.create_driver_pin(0);
@@ -248,10 +248,9 @@ bool has_colors(const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
   return false;
 }
 
-void prove_boundary_bits(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Profile profile, Stage_report& rep,
-                         Meter& meter) {
+void prove_boundary_bits(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Profile profile, Stage_report& rep, Meter& meter) {
   const bool shared = profile == Profile::shared;
-  uint64_t   values = 0, rebuilt = 0;
+  uint64_t values = 0, rebuilt = 0;
   for (const auto& graph : graphs) {
     if (!graph) {
       continue;
@@ -260,13 +259,13 @@ void prove_boundary_bits(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
       ++rep.budget_skips;
       break;
     }
-    auto&      g        = *graph;
-    const auto targets  = targets_of(g, meter);
-    values             += targets.size();
+    auto& g = *graph;
+    const auto targets = targets_of(g, meter);
+    values += targets.size();
     if (targets.empty()) {
       continue;
     }
-    Session           session(g, shared, meter, rep);
+    Session session(g, shared, meter, rep);
     std::vector<Fact> facts;
     for (size_t ti = 0; ti < targets.size() && !session.stop; ++ti) {
       const auto& p = targets[ti].pin;
@@ -291,23 +290,19 @@ void prove_boundary_bits(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
       rep.bits += static_cast<uint64_t>(f.bits);
     }
   }
-  std::print("[pass.satopt] boundary: {} crossing value(s), {} candidate(s), {} proven ({} bit(s)), {} reader color(s) rewired\n",
-             values,
-             rep.candidates,
-             rep.proven,
-             rep.bits,
-             rebuilt);
+  std::print("[pass.satopt] boundary: {} crossing value(s), {} candidate(s), {} proven ({} bit(s)), {} reader color(s) rewired\n", values, rep.candidates,
+             rep.proven, rep.bits, rebuilt);
 }
 
 namespace {
 // The known bits of one port: `mask` the constant ones, `value` what they carry.
 struct Port_bits {
-  Dlop               mask  = *Dlop::create_integer(0);
-  Dlop               value = *Dlop::create_integer(0);
+  Dlop mask = *Dlop::create_integer(0);
+  Dlop value = *Dlop::create_integer(0);
   [[nodiscard]] bool empty() const { return mask.is_known_zero(); }
   // Bits both agree on.
-  void               meet(const Port_bits& o) {
-    mask  = *mask.and_op(o.mask)->and_op(*value.xor_op(o.value)->not_op());
+  void meet(const Port_bits& o) {
+    mask = *mask.and_op(o.mask)->and_op(*value.xor_op(o.value)->not_op());
     value = *value.and_op(mask);
   }
   // Bits of `o` this does not have yet; merges them in.
@@ -316,7 +311,7 @@ struct Port_bits {
     if (fresh.is_known_zero()) {
       return false;
     }
-    mask  = *mask.or_op(o.mask);
+    mask = *mask.or_op(o.mask);
     value = *value.or_op(*o.value.and_op(o.mask));
     return true;
   }
@@ -345,11 +340,11 @@ bool read_with(hhds::Graph& g, const Pin& pin, const Port_bits& bits, int w) {
     return false;
   }
   Fact f;
-  f.mask                 = bits.mask;
-  f.value                = bits.value;
-  f.bits                 = count_bits(bits.mask, w);
+  f.mask = bits.mask;
+  f.value = bits.value;
+  f.bits = count_bits(bits.mask, w);
   // The reader's color comes from specialize::inherit_colors afterwards.
-  const auto like        = gu::is_graph_input_pin(pin) ? sinks.front().get_master_node() : pin.get_master_node();
+  const auto like = gu::is_graph_input_pin(pin) ? sinks.front().get_master_node() : pin.get_master_node();
   const auto replacement = rebuild(g, pin, f, 0, like, w);
   for (const auto& sink : sinks) {  // collected before the rebuild: its own And is not among them
     sink.del_sink(pin);
@@ -359,10 +354,9 @@ bool read_with(hhds::Graph& g, const Pin& pin, const Port_bits& bits, int w) {
 }
 }  // namespace
 
-void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top, Profile profile,
-                         Stage_report& rep, Meter& meter) {
-  constexpr int                                                         kRounds = 6;
-  const bool                                                            shared  = profile == Profile::shared;
+void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top, Profile profile, Stage_report& rep, Meter& meter) {
+  constexpr int kRounds = 6;
+  const bool shared = profile == Profile::shared;
   absl::flat_hash_map<const hhds::Graph*, std::shared_ptr<hhds::Graph>> ours;
   for (const auto& g : definitions) {
     if (g && g->get_io()) {
@@ -377,9 +371,9 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
     return callee && ours.contains(callee.get()) ? callee.get() : nullptr;
   };
   // Children before parents.
-  std::vector<hhds::Graph*>               post;
+  std::vector<hhds::Graph*> post;
   absl::flat_hash_set<const hhds::Graph*> seen;
-  std::function<void(hhds::Graph*)>       visit = [&](hhds::Graph* g) {
+  std::function<void(hhds::Graph*)> visit = [&](hhds::Graph* g) {
     if (!seen.insert(g).second) {
       return;
     }
@@ -400,7 +394,7 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
   // A graph about to be rewritten: its session goes, and the ids of the nodes it has now are returned for the
   // color inheritance of what the rewrite adds.
   absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_set<uint64_t>> existed;
-  const auto                                                             touch = [&](hhds::Graph* g) {
+  const auto touch = [&](hhds::Graph* g) {
     sessions.erase(g);
     auto [it, added] = existed.try_emplace(g);
     if (added) {
@@ -409,7 +403,7 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
       }
     }
   };
-  bool       stop  = false;
+  bool stop = false;
   // The proven bits of a w-bit unsigned boundary value read from `drv` in `g`.
   const auto known = [&](hhds::Graph* g, const Pin& drv, int w) -> Port_bits {
     Port_bits out;
@@ -421,7 +415,7 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
       if (c.has_unknowns() || c.is_negative()) {
         return out;
       }
-      out.mask  = *Dlop::get_mask_value(w);
+      out.mask = *Dlop::get_mask_value(w);
       out.value = *c.and_op(out.mask);
       return out;
     }
@@ -435,7 +429,7 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
     }
     auto& s = session_of(g);
     if (auto f = s.constant_bits(drv, dw, false)) {
-      out.mask  = f->mask;
+      out.mask = f->mask;
       out.value = f->value;
     }
     stop |= s.stop;
@@ -445,12 +439,12 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
     return out;
   };
 
-  absl::flat_hash_map<std::pair<const hhds::Graph*, hhds::Port_id>, Port_bits>             in_applied;
+  absl::flat_hash_map<std::pair<const hhds::Graph*, hhds::Port_id>, Port_bits> in_applied;
   absl::flat_hash_map<std::tuple<const hhds::Graph*, hhds::Nid, hhds::Port_id>, Port_bits> out_applied;
-  uint64_t                                                                                 in_bits = 0, out_bits = 0;
-  int                                                                                      rounds = 0;
+  uint64_t in_bits = 0, out_bits = 0;
+  int rounds = 0;
   for (int round = 0; round < kRounds && !stop && !meter.exhausted(); ++round) {
-    bool                                                                                   any = false;
+    bool any = false;
     // ---- outputs, children first: what a definition's output always carries, every instance's readers read
     absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_map<hhds::Port_id, Port_bits>> out_facts;
     const auto outputs_of = [&](hhds::Graph* callee) -> const absl::flat_hash_map<hhds::Port_id, Port_bits>& {
@@ -477,9 +471,9 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
         }
       }
       for (const auto& node : subs) {
-        auto*      callee = callee_of(node);
+        auto* callee = callee_of(node);
         // copy: the rewrite below may drop sessions, never this table's rows, but keep the loop simple
-        const auto facts  = outputs_of(callee);
+        const auto facts = outputs_of(callee);
         for (const auto& decl : callee->get_io()->get_output_pin_decls()) {
           auto f = facts.find(decl.port_id);
           if (f == facts.end()) {
@@ -490,24 +484,23 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
             continue;
           }
           auto& applied = out_applied[{g, node.get_debug_nid(), decl.port_id}];
-          auto  merged  = applied;
+          auto merged = applied;
           if (!merged.gain(f->second)) {
             continue;
           }
           touch(g);
           if (read_with(*g, out, merged, static_cast<int>(decl.bits))) {
-            out_bits += static_cast<uint64_t>(count_bits(merged.mask, static_cast<int>(decl.bits))
-                                              - count_bits(applied.mask, static_cast<int>(decl.bits)));
-            applied   = merged;
-            any       = true;
+            out_bits += static_cast<uint64_t>(count_bits(merged.mask, static_cast<int>(decl.bits)) - count_bits(applied.mask, static_cast<int>(decl.bits)));
+            applied = merged;
+            any = true;
           }
         }
       }
     }
     // ---- inputs, parents first: the bits EVERY instance of a definition drives with one constant, the definition reads
     struct In_facts {
-      bool                                          unknown = false;  // an instance the analysis cannot see
-      uint64_t                                      count   = 0;
+      bool unknown = false;  // an instance the analysis cannot see
+      uint64_t count = 0;
       absl::flat_hash_map<hhds::Port_id, Port_bits> bits;
     };
     absl::flat_hash_map<const hhds::Graph*, In_facts> in_facts;
@@ -533,16 +526,15 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
             continue;
           }
           auto& applied = in_applied[{g, decl.port_id}];
-          auto  merged  = applied;
+          auto merged = applied;
           if (!merged.gain(f->second)) {
             continue;
           }
           touch(g);
           if (read_with(*g, g->get_input_pin(decl.name), merged, static_cast<int>(decl.bits))) {
-            in_bits += static_cast<uint64_t>(count_bits(merged.mask, static_cast<int>(decl.bits))
-                                             - count_bits(applied.mask, static_cast<int>(decl.bits)));
-            applied  = merged;
-            any      = true;
+            in_bits += static_cast<uint64_t>(count_bits(merged.mask, static_cast<int>(decl.bits)) - count_bits(applied.mask, static_cast<int>(decl.bits)));
+            applied = merged;
+            any = true;
           }
         }
       }
@@ -551,7 +543,7 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
         if (callee == nullptr) {
           continue;
         }
-        auto&                                   f = in_facts[callee];
+        auto& f = in_facts[callee];
         absl::flat_hash_map<hhds::Port_id, Pin> driver_of;
         for (const auto& sink : node.inp_sorted_pins()) {
           driver_of.emplace(sink.get_port_id(), sink.get_driver_pin());
@@ -565,7 +557,7 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
           if (!first && !f.bits.contains(decl.port_id)) {
             continue;  // an earlier instance already knows nothing about it
           }
-          auto      d    = driver_of.find(decl.port_id);
+          auto d = driver_of.find(decl.port_id);
           Port_bits bits = d == driver_of.end() ? Port_bits{} : known(g, d->second, w);
           if (first) {
             if (!bits.empty()) {
@@ -590,16 +582,12 @@ void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& defini
     }
     existed.clear();
   }
-  rep.bits    += in_bits + out_bits;
+  rep.bits += in_bits + out_bits;
   rep.applied += rounds;
   std::print(
       "[pass.satopt] boundary instances: {} definition input bit(s) and {} instance output bit(s) read as constants "
       "({} round(s), {} queries, {} proven)\n",
-      in_bits,
-      out_bits,
-      rounds,
-      rep.queries,
-      rep.proven);
+      in_bits, out_bits, rounds, rep.queries, rep.proven);
 }
 
 }  // namespace livehd::satopt

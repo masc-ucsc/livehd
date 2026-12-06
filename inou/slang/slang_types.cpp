@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Type mapping + the single materialize-conversion seam (todo/ 2s subtask A).
 // LNAST is infinite-precision integer semantics: a lowered value always sits
@@ -52,7 +52,7 @@ int64_t Slang_context::field_bit_offset(const slang::ast::Type& t, const slang::
 
 Slang_context::Tinfo Slang_context::tinfo(const slang::ast::Type& t) {
   Tinfo ti;
-  ti.bits      = static_cast<int>(bit_layout_type(t) ? t.getBitstreamWidth() : t.getBitWidth());
+  ti.bits = static_cast<int>(bit_layout_type(t) ? t.getBitstreamWidth() : t.getBitWidth());
   ti.is_signed = t.isSigned();
   if (ti.bits <= 0) {
     ti.bits = 1;  // non-numeric types reach here only on already-diagnosed paths
@@ -86,7 +86,7 @@ std::string Slang_context::int_min_str(int bits, bool is_signed) const {
 
 void Slang_context::emit_prim_type_int(const Lnast_nid& parent, int bits, bool is_signed) {
   auto& ln = *builder_.lnast;
-  auto  ty = ln.add_child(parent, Lnast_ntype::create_prim_type_int());
+  auto ty = ln.add_child(parent, Lnast_ntype::create_prim_type_int());
   ln.add_child(ty, Lnast_node::create_const(int_max_str(bits, is_signed)));
   ln.add_child(ty, Lnast_node::create_const(int_min_str(bits, is_signed)));
 }
@@ -115,8 +115,8 @@ std::string Slang_context::extract_field(const std::string& v, int64_t lo, int b
   return builder_.create_get_mask_stmts(v, std::to_string(lo), std::to_string(lo + bits));
 }
 
-std::string Slang_context::materialize_conversion(const std::string& v, int from_bits, bool from_signed, int to_bits,
-                                                  bool to_signed, std::optional<int> effective_bits) {
+std::string Slang_context::materialize_conversion(const std::string& v, int from_bits, bool from_signed, int to_bits, bool to_signed,
+                                                  std::optional<int> effective_bits) {
   I(!v.empty());
   if (to_bits <= 0) {
     return v;
@@ -130,7 +130,7 @@ std::string Slang_context::materialize_conversion(const std::string& v, int from
     // two's-complement pattern materialized, even when the signed value's
     // effective width is small.
     if (effective_bits) {
-      const bool fits_same_sign          = from_signed == to_signed && *effective_bits <= to_bits;
+      const bool fits_same_sign = from_signed == to_signed && *effective_bits <= to_bits;
       // An N-bit unsigned value needs fewer than N effective bits to fit the
       // positive half of an N-bit signed destination. Equality can set the new
       // sign bit and therefore needs the normal truncate+reinterpret path.

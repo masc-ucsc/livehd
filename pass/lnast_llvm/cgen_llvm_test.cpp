@@ -32,14 +32,14 @@
 
 TEST(CgenLlvm, EmptyPackedKernelCanBeSealed) {
   for (bool track_changed : {false, true}) {
-    Cgen_llvm   kernel("empty_packed", std::vector<std::pair<uint32_t, bool>>{});
+    Cgen_llvm kernel("empty_packed", std::vector<std::pair<uint32_t, bool>>{});
     std::string error;
-    const auto  path = std::filesystem::temp_directory_path() / "livehd-empty-packed.bc";
+    const auto path = std::filesystem::temp_directory_path() / "livehd-empty-packed.bc";
     ASSERT_TRUE(kernel.write_bitcode(path.string(), error, track_changed)) << error;
     auto buffer = llvm::MemoryBuffer::getFile(path.string());
     ASSERT_TRUE(buffer);
     llvm::LLVMContext context;
-    auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+    auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
     ASSERT_TRUE(module);
     EXPECT_FALSE(llvm::verifyModule(**module));
     for (const auto& function : **module) {
@@ -55,7 +55,7 @@ TEST(CgenLlvm, EmptyPackedKernelCanBeSealed) {
 }
 
 TEST(CgenLlvm, ConcatCoalescesRepeatedContiguousSlices) {
-  Cgen_llvm                     kernel("concat_slices", Cgen_llvm::State_layout{9, {{0, 64, true}}});
+  Cgen_llvm kernel("concat_slices", Cgen_llvm::State_layout{9, {{0, 64, true}}});
   std::vector<Cgen_llvm::Value> lanes;
   for (unsigned repeat = 0; repeat < 16; ++repeat) {
     for (unsigned bit = 49; bit-- > 17;) {
@@ -63,16 +63,16 @@ TEST(CgenLlvm, ConcatCoalescesRepeatedContiguousSlices) {
     }
   }
   std::string error;
-  const auto  result = kernel.concat(lanes);
+  const auto result = kernel.concat(lanes);
   ASSERT_EQ(result.width, 512u);
   ASSERT_TRUE(kernel.add_state_output(1, 1, result, {}, error)) << error;
-  const auto dir     = std::filesystem::temp_directory_path();
+  const auto dir = std::filesystem::temp_directory_path();
   const auto bitcode = dir / "livehd-concat-slices.bc";
   ASSERT_TRUE(kernel.write_bitcode(bitcode.string(), error, false)) << error;
   auto buffer = llvm::MemoryBuffer::getFile(bitcode.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   size_t shifts = 0;
   for (const auto& function : **module) {
@@ -103,14 +103,14 @@ TEST(CgenLlvm, ConcatCoalescesRepeatedContiguousSlices) {
 }
 
 TEST(CgenLlvm, ConcatPreservesExtensionsGapsAndLaneOrder) {
-  Cgen_llvm   kernel("concat_mixed", Cgen_llvm::State_layout{4, {{0, 8, false}}});
-  const auto  input    = kernel.input(0);
-  const auto  low      = kernel.resize(input, 4, true);
-  const auto  high     = kernel.binary(Cgen_llvm::Binary_op::lshr, input, kernel.constant(8, 4), 4, true);
-  const auto  extended = kernel.resize(input, 16, false);
-  const auto  sign     = kernel.binary(Cgen_llvm::Binary_op::lshr, extended, kernel.constant(16, 8), 8, true);
-  const auto  swapped  = kernel.concat({low, high});
-  const auto  mixed    = kernel.concat({sign, kernel.constant(3, 5), high, kernel.constant(1, 0), low});
+  Cgen_llvm kernel("concat_mixed", Cgen_llvm::State_layout{4, {{0, 8, false}}});
+  const auto input = kernel.input(0);
+  const auto low = kernel.resize(input, 4, true);
+  const auto high = kernel.binary(Cgen_llvm::Binary_op::lshr, input, kernel.constant(8, 4), 4, true);
+  const auto extended = kernel.resize(input, 16, false);
+  const auto sign = kernel.binary(Cgen_llvm::Binary_op::lshr, extended, kernel.constant(16, 8), 8, true);
+  const auto swapped = kernel.concat({low, high});
+  const auto mixed = kernel.concat({sign, kernel.constant(3, 5), high, kernel.constant(1, 0), low});
   std::string error;
   ASSERT_TRUE(kernel.add_state_output(1, 1, swapped, {}, error)) << error;
   ASSERT_TRUE(kernel.add_state_output(2, 2, mixed, {}, error)) << error;
@@ -133,10 +133,9 @@ TEST(CgenLlvm, ConcatPreservesExtensionsGapsAndLaneOrder) {
 
 TEST(CgenLlvm, StructuredBitMuxesShareWordSelects) {
   Cgen_llvm::State_layout layout{
-      11,
-      {{0, 512, true}, {8, 4, true}}
+      11, {{0, 512, true}, {8, 4, true}}
   };
-  Cgen_llvm                     kernel("structured_mux_words", layout);
+  Cgen_llvm kernel("structured_mux_words", layout);
   std::vector<Cgen_llvm::Value> selectors;
   for (unsigned bit = 0; bit < 4; ++bit) {
     selectors.push_back(kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(1), kernel.constant(4, bit), 1, true));
@@ -161,14 +160,14 @@ TEST(CgenLlvm, StructuredBitMuxesShareWordSelects) {
   std::string error;
   ASSERT_TRUE(kernel.add_state_output(9, 9, kernel.concat(lanes), {}, error)) << error;
   ASSERT_TRUE(kernel.add_state_output(10, 10, kernel.concat(mixed), {}, error)) << error;
-  const auto dir     = std::filesystem::temp_directory_path();
+  const auto dir = std::filesystem::temp_directory_path();
   const auto bitcode = dir / "livehd-structured-mux-words.bc";
-  const auto object  = dir / "livehd-structured-mux-words.o";
+  const auto object = dir / "livehd-structured-mux-words.o";
   ASSERT_TRUE(kernel.write_bitcode(bitcode.string(), error, false)) << error;
   auto buffer = llvm::MemoryBuffer::getFile(bitcode.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   size_t word_selects = 0, bit_selects = 0, instructions = 0;
   for (const auto& function : **module) {
@@ -180,7 +179,7 @@ TEST(CgenLlvm, StructuredBitMuxesShareWordSelects) {
           // (or offsets) feeding one load (select_load_addresses): any
           // non-bit select is word-level routing.
           word_selects += !instruction.getType()->isIntegerTy(1);
-          bit_selects  += instruction.getType()->isIntegerTy(1);
+          bit_selects += instruction.getType()->isIntegerTy(1);
         }
       }
     }
@@ -202,10 +201,10 @@ TEST(CgenLlvm, StructuredBitMuxesShareWordSelects) {
     std::array<uint64_t, 11> state{};
     std::array<uint32_t, 16> inputs{};
     for (unsigned input = 0; input < 16; ++input) {
-      random           ^= random << 13;
-      random           ^= random >> 7;
-      random           ^= random << 17;
-      inputs[input]     = static_cast<uint32_t>(random);
+      random ^= random << 13;
+      random ^= random >> 7;
+      random ^= random << 17;
+      inputs[input] = static_cast<uint32_t>(random);
       state[input / 2] |= uint64_t{inputs[input]} << (32 * (input % 2));
     }
     for (unsigned select = 0; select < 16; ++select) {
@@ -220,7 +219,7 @@ TEST(CgenLlvm, StructuredBitMuxesShareWordSelects) {
     }
   }
   if (HasFailure()) {
-    std::string              text;
+    std::string text;
     llvm::raw_string_ostream ir(text);
     (*module)->print(ir, nullptr);
     std::ofstream(dir / "livehd-structured-mux-words.ll") << text;
@@ -234,41 +233,39 @@ TEST(CgenLlvm, StructuredBitMuxesShareWordSelects) {
 // the same `if c1 ... elif c2 ... else` share one branch per level, each arm
 // computes only its own work, and every combination still evaluates right.
 TEST(CgenLlvm, SelectsOnOneConditionShareOneBranch) {
-  Cgen_llvm  kernel("fused_regions",
-                    Cgen_llvm::State_layout{
-                        5,
-                        {{0, 64, true}, {1, 64, true}, {2, 2, true}}
+  Cgen_llvm kernel("fused_regions", Cgen_llvm::State_layout{
+                                        5, {{0, 64, true}, {1, 64, true}, {2, 2, true}}
   });
-  const auto a   = kernel.input(0);
-  const auto b   = kernel.input(1);
-  const auto c1  = kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(2), kernel.constant(2, 0), 1, true);
-  const auto c2  = kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(2), kernel.constant(2, 1), 1, true);
-  using Op       = Cgen_llvm::Binary_op;
+  const auto a = kernel.input(0);
+  const auto b = kernel.input(1);
+  const auto c1 = kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(2), kernel.constant(2, 0), 1, true);
+  const auto c2 = kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(2), kernel.constant(2, 1), 1, true);
+  using Op = Cgen_llvm::Binary_op;
   const auto mix = [&](Cgen_llvm::Value x, Cgen_llvm::Value y, uint64_t k) {  // a few dependent operations
     auto v = kernel.binary(Op::mul, x, kernel.constant(64, k), 64, true);
-    v      = kernel.binary(Op::bit_xor, v, y, 64, true);
-    v      = kernel.binary(Op::add, v, kernel.binary(Op::lshr, v, kernel.constant(64, 7), 64, true), 64, true);
+    v = kernel.binary(Op::bit_xor, v, y, 64, true);
+    v = kernel.binary(Op::add, v, kernel.binary(Op::lshr, v, kernel.constant(64, 7), 64, true), 64, true);
     return kernel.binary(Op::mul, v, kernel.constant(64, k + 2), 64, true);
   };
   // x = c1 ? A1 : (c2 ? B1 : C1);  y = c1 ? A2 : (c2 ? B2 : C2)
-  const auto  x = kernel.mux(c1, kernel.mux(c2, mix(a, b, 3), mix(b, a, 5), 64, true), mix(a, a, 7), 64, true);
-  const auto  y = kernel.mux(c1, kernel.mux(c2, mix(b, b, 11), mix(a, b, 13), 64, true), mix(b, a, 17), 64, true);
+  const auto x = kernel.mux(c1, kernel.mux(c2, mix(a, b, 3), mix(b, a, 5), 64, true), mix(a, a, 7), 64, true);
+  const auto y = kernel.mux(c1, kernel.mux(c2, mix(b, b, 11), mix(a, b, 13), 64, true), mix(b, a, 17), 64, true);
   std::string error;
   ASSERT_TRUE(kernel.add_state_output(3, 3, x, {}, error)) << error;
   ASSERT_TRUE(kernel.add_state_output(4, 4, y, {}, error)) << error;
-  const auto dir     = std::filesystem::temp_directory_path();
+  const auto dir = std::filesystem::temp_directory_path();
   const auto bitcode = dir / "livehd-fused-regions.bc";
   ASSERT_TRUE(kernel.write_bitcode(bitcode.string(), error, false)) << error;
   auto buffer = llvm::MemoryBuffer::getFile(bitcode.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   size_t branches = 0, selects = 0;
   for (const auto& block : *(*module)->getFunction("fused_regions")) {
     for (const auto& instruction : block) {
       branches += llvm::isa<llvm::CondBrInst>(instruction);
-      selects  += llvm::isa<llvm::SelectInst>(instruction) && instruction.getType()->isIntegerTy(64);
+      selects += llvm::isa<llvm::SelectInst>(instruction) && instruction.getType()->isIntegerTy(64);
     }
   }
   EXPECT_EQ(branches, 2u);  // one per condition level, shared by both outputs
@@ -281,12 +278,12 @@ TEST(CgenLlvm, SelectsOnOneConditionShareOneBranch) {
   ASSERT_NE(fn, nullptr) << error;
   const auto ref = [](uint64_t lhs, uint64_t rhs, uint64_t k) {
     uint64_t v = lhs * k ^ rhs;
-    v          = v + (v >> 7);
+    v = v + (v >> 7);
     return v * (k + 2);
   };
   for (uint64_t cond = 0; cond < 4; ++cond) {
     const uint64_t va = 0x123456789abcdef0ULL + cond, vb = 0x0fedcba987654321ULL * (cond + 1);
-    uint64_t       state[] = {va, vb, cond, 0, 0};
+    uint64_t state[] = {va, vb, cond, 0, 0};
     fn(state, nullptr);
     const bool k1 = (cond & 1) != 0, k2 = (cond & 2) != 0;
     EXPECT_EQ(state[3], k1 ? ref(va, va, 7) : (k2 ? ref(vb, va, 5) : ref(va, vb, 3))) << cond;
@@ -297,10 +294,8 @@ TEST(CgenLlvm, SelectsOnOneConditionShareOneBranch) {
 }
 
 TEST(CgenLlvm, MuxWordLoadsPreserveTheOriginalAliasedSnapshot) {
-  Cgen_llvm                     kernel("mux_snapshot",
-                                       Cgen_llvm::State_layout{
-                                           5,
-                                           {{0, 128, true, 5}, {3, 1, true}}
+  Cgen_llvm kernel("mux_snapshot", Cgen_llvm::State_layout{
+                                       5, {{0, 128, true, 5}, {3, 1, true}}
   });
   std::vector<Cgen_llvm::Value> left, right, lanes;
   for (unsigned bit = 32; bit-- > 0;) {
@@ -308,9 +303,9 @@ TEST(CgenLlvm, MuxWordLoadsPreserveTheOriginalAliasedSnapshot) {
     right.push_back(kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(0), kernel.constant(128, bit + 32), 1, true));
   }
   Cgen_llvm::Memory memory;
-  memory.data         = 0;
-  memory.bits         = 192;
-  memory.size         = 1;
+  memory.data = 0;
+  memory.bits = 192;
+  memory.size = 1;
   memory.packed_value = true;
   kernel.bind_memory("alias", memory);
   // This resource aliases the packed state input. Its write must not move the
@@ -330,8 +325,8 @@ TEST(CgenLlvm, MuxWordLoadsPreserveTheOriginalAliasedSnapshot) {
   for (const uint32_t a : {0u, 1u, 0xdeadbeefu, 0xffffffffu}) {
     for (const uint32_t b : {0u, 1u, 0x12345678u, 0xffffffffu}) {
       for (unsigned select = 0; select < 2; ++select) {
-        uint64_t state[]     = {uint64_t{a} << 5 | uint64_t{b} << 37, uint64_t{b} >> 27, 0, select, 0};
-        void*    resources[] = {state};
+        uint64_t state[] = {uint64_t{a} << 5 | uint64_t{b} << 37, uint64_t{b} >> 27, 0, select, 0};
+        void* resources[] = {state};
         fn(state, resources);
         EXPECT_EQ(state[0], 0u);
         EXPECT_EQ(state[1], 0u);
@@ -344,20 +339,20 @@ TEST(CgenLlvm, MuxWordLoadsPreserveTheOriginalAliasedSnapshot) {
 }
 
 TEST(CgenLlvm, StructuredRotatedMuxesShareWordSelects) {
-  Cgen_llvm                     kernel("rotated_mux_words",
-                                       {
-                                           {64, true},
-                                           { 1, true},
-                                           { 1, true},
-                                           { 1, true},
-                                           { 1, true}
+  Cgen_llvm kernel("rotated_mux_words",
+                   {
+                       {64, true},
+                       { 1, true},
+                       { 1, true},
+                       { 1, true},
+                       { 1, true}
   },
-                                       true);
+                   true);
   std::vector<Cgen_llvm::Value> lanes;
   for (unsigned bit = 32; bit-- > 0;) {
     std::vector<Cgen_llvm::Value> level;
     for (unsigned input = 0; input < 16; ++input) {
-      const unsigned packed     = 4 + input * 32 + bit;
+      const unsigned packed = 4 + input * 32 + bit;
       const unsigned source_bit = (packed % 64 + 64 - 17 * (packed / 64) % 64) % 64;
       level.push_back(kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(0), kernel.constant(64, source_bit), 1, true));
     }
@@ -371,14 +366,14 @@ TEST(CgenLlvm, StructuredRotatedMuxesShareWordSelects) {
   }
   std::string error;
   ASSERT_TRUE(kernel.add_output(0, kernel.concat(lanes), error)) << error;
-  const auto dir     = std::filesystem::temp_directory_path();
+  const auto dir = std::filesystem::temp_directory_path();
   const auto bitcode = dir / "livehd-rotated-mux-words.bc";
-  const auto object  = dir / "livehd-rotated-mux-words.o";
+  const auto object = dir / "livehd-rotated-mux-words.o";
   ASSERT_TRUE(kernel.write_bitcode(bitcode.string(), error, false)) << error;
   auto buffer = llvm::MemoryBuffer::getFile(bitcode.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   size_t instructions = 0, bit_selects = 0;
   for (const auto& function : **module) {
@@ -396,7 +391,7 @@ TEST(CgenLlvm, StructuredRotatedMuxesShareWordSelects) {
   ASSERT_TRUE(kernel.write_object(object.string(), error, false)) << error;
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(object.string(), error)) << error;
-  using Fn      = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, void*);
+  using Fn = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, void*);
   const auto fn = std::bit_cast<Fn>(objects.lookup("rotated_mux_words", error));
   ASSERT_NE(fn, nullptr) << error;
   uint64_t random = 0x243f6a8885a308d3;
@@ -405,10 +400,10 @@ TEST(CgenLlvm, StructuredRotatedMuxesShareWordSelects) {
     random ^= random >> 7;
     random ^= random << 17;
     for (unsigned select = 0; select < 16; ++select) {
-      const auto     actual  = fn(random, select & 1, (select >> 1) & 1, (select >> 2) & 1, select >> 3, nullptr);
-      const unsigned start   = 4 + select * 32;
-      const uint64_t low     = std::rotl(random, static_cast<int>(17 * (start / 64)));
-      const uint64_t high    = std::rotl(random, static_cast<int>(17 * (start / 64 + 1)));
+      const auto actual = fn(random, select & 1, (select >> 1) & 1, (select >> 2) & 1, select >> 3, nullptr);
+      const unsigned start = 4 + select * 32;
+      const uint64_t low = std::rotl(random, static_cast<int>(17 * (start / 64)));
+      const uint64_t high = std::rotl(random, static_cast<int>(17 * (start / 64 + 1)));
       const uint64_t shifted = (low >> (start % 64)) | (high << (64 - start % 64));
       EXPECT_EQ(actual, static_cast<uint32_t>(shifted));
     }
@@ -418,15 +413,15 @@ TEST(CgenLlvm, StructuredRotatedMuxesShareWordSelects) {
 }
 
 TEST(CgenLlvm, MuxWordAlignmentPreservesExtensionsAndNonBooleanSelectors) {
-  Cgen_llvm                     kernel("mux_alignment",
-                                       {
-                                           {3, false},
-                                           {3,  true},
-                                           {3,  true}
+  Cgen_llvm kernel("mux_alignment",
+                   {
+                       {3, false},
+                       {3,  true},
+                       {3,  true}
   },
-                                       true);
-  const auto                    left  = kernel.resize(kernel.input(0), 7, true);
-  const auto                    right = kernel.resize(kernel.input(1), 7, true);
+                   true);
+  const auto left = kernel.resize(kernel.input(0), 7, true);
+  const auto right = kernel.resize(kernel.input(1), 7, true);
   std::vector<Cgen_llvm::Value> lanes;
   for (unsigned bit = 49; bit-- > 0;) {
     const auto a = kernel.binary(Cgen_llvm::Binary_op::lshr, left, kernel.constant(7, bit / 7), 1, true);
@@ -439,18 +434,18 @@ TEST(CgenLlvm, MuxWordAlignmentPreservesExtensionsAndNonBooleanSelectors) {
   ASSERT_TRUE(kernel.write_object(object.string(), error, false)) << error;
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(object.string(), error)) << error;
-  using Fn      = uint64_t (*)(uint64_t, uint64_t, uint64_t, void*);
+  using Fn = uint64_t (*)(uint64_t, uint64_t, uint64_t, void*);
   const auto fn = std::bit_cast<Fn>(objects.lookup("mux_alignment", error));
   ASSERT_NE(fn, nullptr) << error;
   for (unsigned a = 0; a < 8; ++a) {
     for (unsigned b = 0; b < 8; ++b) {
       for (unsigned select = 0; select < 8; ++select) {
         const unsigned extended_a = a & 4 ? a | 0x78 : a;
-        uint64_t       expected   = 0;
+        uint64_t expected = 0;
         for (unsigned bit = 0; bit < 49; ++bit) {
-          const unsigned value       = select ? b : extended_a;
-          const unsigned source_bit  = select ? bit % 7 : bit / 7;
-          expected                  |= uint64_t{(value >> source_bit) & 1} << bit;
+          const unsigned value = select ? b : extended_a;
+          const unsigned source_bit = select ? bit % 7 : bit / 7;
+          expected |= uint64_t{(value >> source_bit) & 1} << bit;
         }
         EXPECT_EQ(fn(a, b, select, nullptr), expected);
       }
@@ -461,18 +456,18 @@ TEST(CgenLlvm, MuxWordAlignmentPreservesExtensionsAndNonBooleanSelectors) {
 
 TEST(CgenLlvm, SharedCodePreservesBindingsAndIndependentState) {
   const auto make = [](std::string_view name, uint64_t increment, size_t input_word) {
-    Cgen_llvm   kernel(name, Cgen_llvm::State_layout{3, {{input_word, 64, true}}});
+    Cgen_llvm kernel(name, Cgen_llvm::State_layout{3, {{input_word, 64, true}}});
     std::string error;
-    const auto  sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, increment), 64, true);
+    const auto sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, increment), 64, true);
     EXPECT_TRUE(kernel.add_state_output(2, 2, sum, {}, error)) << error;
     return kernel;
   };
-  auto        first               = make("shared_first", 1, 0);
-  auto        second              = make("shared_second", 1, 0);
-  auto        different_operation = make("shared_first", 2, 0);
-  auto        different_binding   = make("shared_first", 1, 1);
+  auto first = make("shared_first", 1, 0);
+  auto second = make("shared_second", 1, 0);
+  auto different_operation = make("shared_first", 2, 0);
+  auto different_binding = make("shared_first", 1, 1);
   std::string error;
-  const auto  key = first.sharing_key(error);
+  const auto key = first.sharing_key(error);
   ASSERT_FALSE(key.empty()) << error;
   EXPECT_EQ(second.sharing_key(error), key);
   EXPECT_NE(different_operation.sharing_key(error), key);
@@ -499,11 +494,11 @@ TEST(CgenLlvm, CachedObjectsValidateInputsAndObjectBytes) {
   const auto dir = std::filesystem::temp_directory_path() / "livehd-native-object-cache";
   std::filesystem::create_directories(dir);
   const auto object = (dir / "color.o").string();
-  const auto cache  = (dir / "color.key").string();
-  const auto emit   = [&](uint64_t increment, bool reuse, bool expected_hit) {
+  const auto cache = (dir / "color.key").string();
+  const auto emit = [&](uint64_t increment, bool reuse, bool expected_hit) {
     Cgen_llvm::State_layout layout{2, {{0, 64, true}}};
-    Cgen_llvm               kernel("cached_add", layout);
-    std::string             error;
+    Cgen_llvm kernel("cached_add", layout);
+    std::string error;
     const auto sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, increment), 64, true);
     ASSERT_TRUE(kernel.add_state_output(1, 1, sum, {}, error)) << error;
     bool hit = false;
@@ -541,20 +536,18 @@ TEST(CgenLlvm, CachedObjectsValidateInputsAndObjectBytes) {
 }
 
 TEST(CgenLlvm, DynamicSingleBitExtractionUsesOneSourceWord) {
-  Cgen_llvm   kernel("extract_bit",
-                     Cgen_llvm::State_layout{
-                         7,
-                         {{0, 256, true}, {4, 64, true}}
+  Cgen_llvm kernel("extract_bit", Cgen_llvm::State_layout{
+                                      7, {{0, 256, true}, {4, 64, true}}
   });
   std::string error;
-  const auto  bit = kernel.dynamic_extract(kernel.input(0), kernel.input(1), 1, 64, true);
+  const auto bit = kernel.dynamic_extract(kernel.input(0), kernel.input(1), 1, 64, true);
   ASSERT_TRUE(kernel.add_state_output(5, 5, bit, {}, error)) << error;
   const auto path = std::filesystem::temp_directory_path() / "livehd-dynamic-bit.bc";
   ASSERT_TRUE(kernel.write_bitcode(path.string(), error, false)) << error;
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   // Exactly one source-word load plus the index load; no adjacent-word load.
   size_t loads = 0;
@@ -571,7 +564,7 @@ TEST(CgenLlvm, DynamicSingleBitExtractionUsesOneSourceWord) {
   const auto fn = objects.lookup("extract_bit", error);
   ASSERT_NE(fn, nullptr) << error;
   for (uint64_t index = 0; index < 320; ++index) {
-    uint64_t   state[]  = {0x8000000000000001, 0xaaaaaaaaaaaaaaaa, 0x5555555555555555, 0xfedcba9876543210, index, 0, 0};
+    uint64_t state[] = {0x8000000000000001, 0xaaaaaaaaaaaaaaaa, 0x5555555555555555, 0xfedcba9876543210, index, 0, 0};
     const auto expected = index < 256 ? ((state[index / 64] >> (index % 64)) & 1) : 0;
     fn(state, nullptr);
     EXPECT_EQ(state[5], expected) << index;
@@ -583,13 +576,11 @@ TEST(CgenLlvm, DynamicSingleBitExtractionUsesOneSourceWord) {
 TEST(CgenLlvm, AlignedDynamicLanesUseOneLoadAndPreserveBounds) {
   const auto dir = std::filesystem::temp_directory_path();
   for (uint32_t width : {8u, 16u, 32u, 64u}) {
-    Cgen_llvm   kernel("aligned_lane",
-                       Cgen_llvm::State_layout{
-                           6,
-                           {{0, 256, true}, {4, 64, true}}
+    Cgen_llvm kernel("aligned_lane", Cgen_llvm::State_layout{
+                                         6, {{0, 256, true}, {4, 64, true}}
     });
-    const auto  offset = kernel.binary(Cgen_llvm::Binary_op::mul, kernel.input(1), kernel.constant(64, width), 64, true);
-    const auto  lane   = kernel.dynamic_extract(kernel.input(0), offset, width, 64, true);
+    const auto offset = kernel.binary(Cgen_llvm::Binary_op::mul, kernel.input(1), kernel.constant(64, width), 64, true);
+    const auto lane = kernel.dynamic_extract(kernel.input(0), offset, width, 64, true);
     std::string error;
     ASSERT_TRUE(kernel.add_state_output(5, 5, lane, {}, error)) << error;
     const auto path = dir / ("livehd-aligned-lane-" + std::to_string(width) + ".bc");
@@ -597,7 +588,7 @@ TEST(CgenLlvm, AlignedDynamicLanesUseOneLoadAndPreserveBounds) {
     auto buffer = llvm::MemoryBuffer::getFile(path.string());
     ASSERT_TRUE(buffer);
     llvm::LLVMContext context;
-    auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+    auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
     ASSERT_TRUE(module);
     size_t loads = 0;
     for (const auto& block : *(*module)->getFunction("aligned_lane")) {
@@ -613,7 +604,7 @@ TEST(CgenLlvm, AlignedDynamicLanesUseOneLoadAndPreserveBounds) {
     const auto fn = objects.lookup("aligned_lane", error);
     ASSERT_NE(fn, nullptr) << error;
     for (uint64_t index = 0; index < 320 / width; ++index) {
-      uint64_t state[]  = {0x8000000000000001, 0xaaaaaaaaaaaaaaaa, 0x5555555555555555, 0xfedcba9876543210, index, 0};
+      uint64_t state[] = {0x8000000000000001, 0xaaaaaaaaaaaaaaaa, 0x5555555555555555, 0xfedcba9876543210, index, 0};
       uint64_t expected = index * width < 256 ? state[index * width / 64] >> (index * width % 64) : 0;
       if (width < 64) {
         expected &= (uint64_t{1} << width) - 1;
@@ -628,21 +619,17 @@ TEST(CgenLlvm, AlignedDynamicLanesUseOneLoadAndPreserveBounds) {
 
 TEST(CgenLlvm, OutputPublicationPreservesIndexedLayoutAndChangeBits) {
   for (const bool scalar : {false, true}) {
-    Cgen_llvm   kernel("publish_outputs",
-                       {
-                           {32, true}
+    Cgen_llvm kernel("publish_outputs",
+                     {
+                         {32, true}
     },
-                       scalar);
+                     scalar);
     std::string error;
     // Deliberately publish in a different order from the external ABI.
-    ASSERT_TRUE(
-        kernel.add_output(2, kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(32, 7), 32, true), error));
+    ASSERT_TRUE(kernel.add_output(2, kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(32, 7), 32, true), error));
     ASSERT_TRUE(kernel.add_output(0, kernel.resize(kernel.input(0), 8, true), error));
-    const auto quotient = kernel.binary(Cgen_llvm::Binary_op::div,
-                                        kernel.constant(32, 65535),
-                                        kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(32, 1), 32, true),
-                                        16,
-                                        true);
+    const auto quotient = kernel.binary(Cgen_llvm::Binary_op::div, kernel.constant(32, 65535),
+                                        kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(32, 1), 32, true), 16, true);
     ASSERT_TRUE(kernel.add_output(1, quotient, error));
     const auto path = std::filesystem::temp_directory_path() / (scalar ? "livehd-publish-scalar.o" : "livehd-publish-packed.o");
     ASSERT_TRUE(kernel.write_object(path.string(), error)) << error;
@@ -654,9 +641,9 @@ TEST(CgenLlvm, OutputPublicationPreservesIndexedLayoutAndChangeBits) {
     using Packed = void (*)(const uint64_t*, uint64_t*, uint64_t*, void*);
     // The packed ABI shares words among narrow values: 8 + 16 + 32 bits fit one word.
     const std::vector<uint32_t> widths{8, 16, 32};
-    size_t                      words      = 0;
-    const auto                  fields     = Cgen_llvm::packed_layout(widths, &words);
-    uint64_t                    outputs[3] = {0, 0, 0};
+    size_t words = 0;
+    const auto fields = Cgen_llvm::packed_layout(widths, &words);
+    uint64_t outputs[3] = {0, 0, 0};
     const auto field = [&](size_t i) { return (outputs[fields[i].word] >> fields[i].bit) & ((uint64_t{1} << widths[i]) - 1); };
     for (uint64_t input = 0; input < 512; ++input) {
       const uint64_t expected[] = {input & 255, 65535 / (input + 1), input + 7};
@@ -679,18 +666,17 @@ TEST(CgenLlvm, OutputPublicationPreservesIndexedLayoutAndChangeBits) {
 }
 
 TEST(CgenLlvm, ComputedExtractionScratchIsLocalToTheLoopFrame) {
-  Cgen_llvm   kernel("extract_after_shift",
-                     {
-                         {4097, true},
-                         {  32, true},
-                         {  32, true}
+  Cgen_llvm kernel("extract_after_shift", {
+                                              {4097, true},
+                                              {  32, true},
+                                              {  32, true}
   });
   std::string error;
   // The packed shift leaves the insertion point in a non-entry block.
   // Extracting from that computed value must not allocate each iteration.
-  const auto  shifted = kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(0), kernel.input(1), 130, true);
-  const auto  lane    = kernel.dynamic_extract(shifted, kernel.constant(32, 65), 8, 32, true);
-  const auto  sum     = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(2), lane, 32, true);
+  const auto shifted = kernel.binary(Cgen_llvm::Binary_op::lshr, kernel.input(0), kernel.input(1), 130, true);
+  const auto lane = kernel.dynamic_extract(shifted, kernel.constant(32, 65), 8, 32, true);
+  const auto sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(2), lane, 32, true);
   ASSERT_TRUE(kernel.add_output(0, sum, error)) << error;
   Cgen_llvm::Loop_layout layout;
   layout.inputs = {
@@ -703,7 +689,7 @@ TEST(CgenLlvm, ComputedExtractionScratchIsLocalToTheLoopFrame) {
       {1, 0},
       {2, 0}
   };
-  layout.index   = 1;
+  layout.index = 1;
   layout.carries = {
       {2, 0}
   };
@@ -713,7 +699,7 @@ TEST(CgenLlvm, ComputedExtractionScratchIsLocalToTheLoopFrame) {
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   ASSERT_FALSE(llvm::verifyModule(**module, &llvm::errs()));
   const auto* loop_ir = (*module)->getFunction("extract_loop");
@@ -736,7 +722,7 @@ TEST(CgenLlvm, ComputedExtractionScratchIsLocalToTheLoopFrame) {
   ASSERT_TRUE(kernel.write_object(object, error)) << error;
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(object, error)) << error;
-  using Loop      = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
+  using Loop = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
   const auto loop = std::bit_cast<Loop>(objects.lookup("extract_loop", error));
   ASSERT_NE(loop, nullptr) << error;
   std::vector<uint64_t> inputs(67);
@@ -765,16 +751,15 @@ TEST(CgenLlvm, ComputedExtractionScratchIsLocalToTheLoopFrame) {
 
 TEST(CgenLlvm, WideVariableShiftsCompileAsPackedLoops) {
   for (const uint32_t width : {4096u, 4097u, 131064u}) {
-    Cgen_llvm   kernel("variable_shift",
-                       {
-                           {width, false},
-                           {   17,  true}
+    Cgen_llvm kernel("variable_shift", {
+                                           {width, false},
+                                           {   17,  true}
     });
     std::string error;
-    size_t      output = 0;
+    size_t output = 0;
     for (const auto op : {Cgen_llvm::Binary_op::shl, Cgen_llvm::Binary_op::lshr, Cgen_llvm::Binary_op::ashr}) {
       const auto result_width = op == Cgen_llvm::Binary_op::shl ? width : 64u;
-      const auto shifted      = kernel.binary(op, kernel.input(0), kernel.input(1), result_width, false);
+      const auto shifted = kernel.binary(op, kernel.input(0), kernel.input(1), result_width, false);
       EXPECT_EQ(shifted.width, result_width);
       ASSERT_TRUE(kernel.add_output(output++, shifted, error)) << error;
       const auto constant = kernel.binary(op, kernel.input(0), kernel.constant(17, 4, true), result_width, false);
@@ -788,14 +773,14 @@ TEST(CgenLlvm, WideVariableShiftsCompileAsPackedLoops) {
       ASSERT_TRUE(Cgen_llvm::link_bitcode_object(path.string(), {}, native, error)) << error;
       livehd::sim::Native_objects objects;
       ASSERT_TRUE(objects.load(native, error)) << error;
-      using Packed     = void (*)(const uint64_t*, uint64_t*, uint64_t*, void*);
+      using Packed = void (*)(const uint64_t*, uint64_t*, uint64_t*, void*);
       const auto shift = std::bit_cast<Packed>(objects.lookup("variable_shift", error));
       ASSERT_NE(shift, nullptr) << error;
-      const size_t          words = (width + 63) / 64;
+      const size_t words = (width + 63) / 64;
       std::vector<uint64_t> inputs(words + 1, 0x123456789abcdef0ULL), outputs(words + 2);
       // Set the unused input padding opposite to the sign. Both right shifts
       // must recover the declared top bit even when a lane straddles the end.
-      const auto            sign = uint64_t{1} << ((width - 1) % 64);
+      const auto sign = uint64_t{1} << ((width - 1) % 64);
       for (const uint64_t top : {sign, ~(sign | (sign - 1))}) {
         inputs[words - 1] = top;
         const llvm::APInt source(width, llvm::ArrayRef<uint64_t>(inputs.data(), words));
@@ -816,15 +801,15 @@ TEST(CgenLlvm, WideVariableShiftsCompileAsPackedLoops) {
 
 TEST(CgenLlvm, WideShiftKnownBits) {
   constexpr unsigned bits = 131064;
-  llvm::KnownBits    lhs(bits);
-  llvm::KnownBits    rhs(bits);
-  lhs.Zero          = llvm::APInt::getHighBitsSet(bits, bits - 64);
-  rhs.Zero          = llvm::APInt::getHighBitsSet(bits, bits - 16);
+  llvm::KnownBits lhs(bits);
+  llvm::KnownBits rhs(bits);
+  lhs.Zero = llvm::APInt::getHighBitsSet(bits, bits - 64);
+  rhs.Zero = llvm::APInt::getHighBitsSet(bits, bits - 16);
   const auto result = llvm::KnownBits::shl(lhs, rhs, true, true);
   EXPECT_EQ(result.Zero, llvm::APInt::getHighBitsSet(bits, bits - 64 - 65535));
   EXPECT_TRUE(result.One.isZero());
 
-  lhs.One  = llvm::APInt(bits, 1);
+  lhs.One = llvm::APInt(bits, 1);
   lhs.Zero = ~lhs.One;
   rhs.Zero.setAllBits();
   rhs.Zero.clearBit(0);
@@ -840,10 +825,10 @@ TEST(CgenLlvm, WideShiftKnownBits) {
 
 TEST(CgenLlvm, WideShiftKnownBitsWithPoisonConstraints) {
   constexpr unsigned bits = 131064;
-  llvm::KnownBits    lhs(bits);
-  llvm::KnownBits    rhs(bits);
+  llvm::KnownBits lhs(bits);
+  llvm::KnownBits rhs(bits);
   lhs.Zero.setBit(0);
-  rhs.Zero                  = llvm::APInt::getHighBitsSet(bits, bits - 16);
+  rhs.Zero = llvm::APInt::getHighBitsSet(bits, bits - 16);
   const auto signed_unknown = llvm::KnownBits::shl(lhs, rhs, false, true);
   EXPECT_EQ(signed_unknown.Zero, llvm::APInt(bits, 1));
   EXPECT_TRUE(signed_unknown.One.isZero());
@@ -853,27 +838,27 @@ TEST(CgenLlvm, WideShiftKnownBitsWithPoisonConstraints) {
   EXPECT_EQ(negative.Zero, llvm::APInt::getLowBitsSet(bits, 2));
   EXPECT_EQ(negative.One, llvm::APInt::getSignMask(bits));
 
-  lhs.One            = llvm::APInt(bits, 1);
-  lhs.Zero           = ~lhs.One;
-  rhs.Zero           = llvm::APInt::getHighBitsSet(bits, bits - 17);
+  lhs.One = llvm::APInt(bits, 1);
+  lhs.Zero = ~lhs.One;
+  rhs.Zero = llvm::APInt::getHighBitsSet(bits, bits - 17);
   const auto bounded = llvm::KnownBits::shl(lhs, rhs, false, false);
   EXPECT_TRUE(bounded.isUnknown());
 }
 
 TEST(CgenLlvm, ShiftKnownBitsMatchConcreteValues) {
   struct Case {
-    llvm::KnownBits       known;
+    llvm::KnownBits known;
     std::vector<unsigned> values;
   };
   for (unsigned bits = 1; bits <= 5; ++bits) {
-    const unsigned limit    = 1u << bits;
-    unsigned       patterns = 1;
+    const unsigned limit = 1u << bits;
+    unsigned patterns = 1;
     for (unsigned i = 0; i < bits; ++i) {
       patterns *= 3;
     }
     std::vector<Case> cases;
     for (unsigned code = 0; code < patterns; ++code) {
-      Case     sample{llvm::KnownBits(bits), {}};
+      Case sample{llvm::KnownBits(bits), {}};
       unsigned digits = code;
       for (unsigned bit = 0; bit < bits; ++bit, digits /= 3) {
         if (digits % 3 == 1) {
@@ -883,8 +868,7 @@ TEST(CgenLlvm, ShiftKnownBitsMatchConcreteValues) {
         }
       }
       for (unsigned value = 0; value < limit; ++value) {
-        if ((value & sample.known.Zero.getZExtValue()) == 0
-            && (value & sample.known.One.getZExtValue()) == sample.known.One.getZExtValue()) {
+        if ((value & sample.known.Zero.getZExtValue()) == 0 && (value & sample.known.One.getZExtValue()) == sample.known.One.getZExtValue()) {
           sample.values.push_back(value);
         }
       }
@@ -893,26 +877,24 @@ TEST(CgenLlvm, ShiftKnownBitsMatchConcreteValues) {
     for (const auto& lhs : cases) {
       for (const auto& rhs : cases) {
         for (unsigned flags = 0; flags < 8; ++flags) {
-          const bool nuw        = (flags & 1) != 0;
-          const bool nsw        = (flags & 2) != 0;
-          const bool nonzero    = (flags & 4) != 0;
-          unsigned   may_be_one = 0;
-          unsigned   always_one = limit - 1;
-          bool       defined    = false;
+          const bool nuw = (flags & 1) != 0;
+          const bool nsw = (flags & 2) != 0;
+          const bool nonzero = (flags & 4) != 0;
+          unsigned may_be_one = 0;
+          unsigned always_one = limit - 1;
+          bool defined = false;
           for (unsigned value : lhs.values) {
             for (unsigned amount : rhs.values) {
               if (amount >= bits || (nonzero && amount == 0)) {
                 continue;
               }
               const unsigned shifted = value << amount;
-              const int      signed_value
-                  = value >= limit / 2 ? static_cast<int>(value) - static_cast<int>(limit) : static_cast<int>(value);
+              const int signed_value = value >= limit / 2 ? static_cast<int>(value) - static_cast<int>(limit) : static_cast<int>(value);
               const int signed_shifted = signed_value * static_cast<int>(1u << amount);
-              if ((nuw && shifted >= limit)
-                  || (nsw && (signed_shifted < -static_cast<int>(limit / 2) || signed_shifted >= static_cast<int>(limit / 2)))) {
+              if ((nuw && shifted >= limit) || (nsw && (signed_shifted < -static_cast<int>(limit / 2) || signed_shifted >= static_cast<int>(limit / 2)))) {
                 continue;
               }
-              defined     = true;
+              defined = true;
               may_be_one |= shifted & (limit - 1);
               always_one &= shifted & (limit - 1);
             }
@@ -935,27 +917,25 @@ TEST(CgenLlvm, ShiftKnownBitsMatchConcreteValues) {
 
 TEST(CgenLlvm, LinksWideBitTestCounts) {
   llvm::LLVMContext context;
-  llvm::Module      host("wide_bit_test_counts", context);
+  llvm::Module host("wide_bit_test_counts", context);
   llvm::IRBuilder<> builder(context);
-  auto*             word     = builder.getInt64Ty();
-  auto*             function = llvm::Function::Create(llvm::FunctionType::get(word, {word, builder.getPtrTy()}, false),
-                                                      llvm::GlobalValue::ExternalLinkage,
-                                                      "narrow_bt_count",
-                                                      host);
+  auto* word = builder.getInt64Ty();
+  auto* function
+      = llvm::Function::Create(llvm::FunctionType::get(word, {word, builder.getPtrTy()}, false), llvm::GlobalValue::ExternalLinkage, "narrow_bt_count", host);
   builder.SetInsertPoint(llvm::BasicBlock::Create(context, "entry", function));
   auto* value = function->getArg(0);
   auto* count = builder.CreateAnd(value, builder.getInt64(3));
   // Keep the masked count shared. X86 can narrow the bit-test source to i32
   // while its count remains i64, including after inlining a color kernel.
   builder.CreateStore(count, function->getArg(1));
-  auto* fshr    = llvm::Intrinsic::getOrInsertDeclaration(&host, llvm::Intrinsic::fshr, {word});
+  auto* fshr = llvm::Intrinsic::getOrInsertDeclaration(&host, llvm::Intrinsic::fshr, {word});
   auto* shifted = builder.CreateCall(fshr, {builder.getInt64(0), value, count});
-  auto* bit     = builder.CreateTrunc(shifted, builder.getInt1Ty());
+  auto* bit = builder.CreateTrunc(shifted, builder.getInt1Ty());
   builder.CreateRet(builder.CreateSelect(bit, value, builder.getInt64(0)));
 
-  const auto      base    = std::filesystem::temp_directory_path() / "livehd-cgen-wide-bit-test";
-  const auto      bitcode = base.string() + ".bc";
-  const auto      object  = base.string() + ".o";
+  const auto base = std::filesystem::temp_directory_path() / "livehd-cgen-wide-bit-test";
+  const auto bitcode = base.string() + ".bc";
+  const auto object = base.string() + ".o";
   std::error_code io_error;
   {
     llvm::raw_fd_ostream output(bitcode, io_error);
@@ -972,12 +952,11 @@ TEST(CgenLlvm, LinksWideBitTestCounts) {
 }
 
 TEST(CgenLlvm, EmitsBitcode) {
-  Cgen_llvm   llvm("lhd_llvm_add",
-                   {
-                       {8, true},
-                       {8, true}
+  Cgen_llvm llvm("lhd_llvm_add", {
+                                     {8, true},
+                                     {8, true}
   });
-  auto        sum = llvm.binary(Cgen_llvm::Binary_op::add, llvm.input(0), llvm.input(1), 9, true);
+  auto sum = llvm.binary(Cgen_llvm::Binary_op::add, llvm.input(0), llvm.input(1), 9, true);
   std::string error;
   ASSERT_TRUE(llvm.add_output(0, sum, error)) << error;
 
@@ -988,7 +967,7 @@ TEST(CgenLlvm, EmitsBitcode) {
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   const auto* function = (*module)->getFunction("lhd_llvm_add");
   ASSERT_NE(function, nullptr);
@@ -998,22 +977,21 @@ TEST(CgenLlvm, EmitsBitcode) {
 }
 
 TEST(CgenLlvm, VerifiesArbitraryWidthOperations) {
-  Cgen_llvm llvm("lhd_llvm_wide",
-                 {
-                     {130,  true},
-                     { 97, false},
-                     {  9,  true}
+  Cgen_llvm llvm("lhd_llvm_wide", {
+                                      {130,  true},
+                                      { 97, false},
+                                      {  9,  true}
   });
-  auto      wide         = llvm.binary(Cgen_llvm::Binary_op::add, llvm.input(0), llvm.input(1), 131, true);
-  auto      shift_amount = llvm.resize(llvm.input(2), 131, true);
-  wide                   = llvm.binary(Cgen_llvm::Binary_op::shl, wide, shift_amount, 131, true);
-  wide                   = llvm.bitfield_insert(wide, llvm.input(1), 65, 113, 131, true);
-  auto signed_wide       = llvm.sign_extend_from(wide, 96, 131, false);
-  auto any               = llvm.reduce_or(signed_wide, 1, true);
-  auto selected          = llvm.indexed_mux(llvm.input(2), {wide, signed_wide, llvm.input(0)}, 131, true);
-  auto table             = llvm.constant(8, 0b10110100, true);
-  auto address           = llvm.resize(llvm.input(2), 3, true);
-  auto lut               = llvm.lut(table, address, 1, true);
+  auto wide = llvm.binary(Cgen_llvm::Binary_op::add, llvm.input(0), llvm.input(1), 131, true);
+  auto shift_amount = llvm.resize(llvm.input(2), 131, true);
+  wide = llvm.binary(Cgen_llvm::Binary_op::shl, wide, shift_amount, 131, true);
+  wide = llvm.bitfield_insert(wide, llvm.input(1), 65, 113, 131, true);
+  auto signed_wide = llvm.sign_extend_from(wide, 96, 131, false);
+  auto any = llvm.reduce_or(signed_wide, 1, true);
+  auto selected = llvm.indexed_mux(llvm.input(2), {wide, signed_wide, llvm.input(0)}, 131, true);
+  auto table = llvm.constant(8, 0b10110100, true);
+  auto address = llvm.resize(llvm.input(2), 3, true);
+  auto lut = llvm.lut(table, address, 1, true);
 
   std::string error;
   ASSERT_TRUE(llvm.add_output(0, selected, error)) << error;
@@ -1031,11 +1009,10 @@ TEST(CgenLlvm, WidePackedInputsUseConstantSizeLoads) {
   if constexpr (std::endian::native != std::endian::little) {
     GTEST_SKIP() << "wide native loads use the little-endian packed layout";
   }
-  Cgen_llvm   kernel("packed_wide",
-                     {
-                         {     7, true},
-                         {131048, true},
-                         {    65, true}
+  Cgen_llvm kernel("packed_wide", {
+                                      {     7, true},
+                                      {131048, true},
+                                      {    65, true}
   });
   std::string error;
   ASSERT_TRUE(kernel.add_output(0, kernel.input(1), error)) << error;
@@ -1045,7 +1022,7 @@ TEST(CgenLlvm, WidePackedInputsUseConstantSizeLoads) {
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   const auto* function = (*module)->getFunction("packed_wide");
   ASSERT_NE(function, nullptr);
@@ -1079,19 +1056,18 @@ TEST(CgenLlvm, WidePackedInputsUseConstantSizeLoads) {
 }
 
 TEST(CgenLlvm, DefersInputLoadsAndCastsAndMarksDisjointBuffers) {
-  Cgen_llvm         kernel("late_inputs",
-                           {
-                               {64, true},
-                               {64, true},
-                               {64, true}
+  Cgen_llvm kernel("late_inputs", {
+                                      {64, true},
+                                      {64, true},
+                                      {64, true}
   });
-  const auto        later = kernel.resize(kernel.input(1), 65, true);
-  const auto        first = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, 1), 64, true);
+  const auto later = kernel.resize(kernel.input(1), 65, true);
+  const auto first = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, 1), 64, true);
   Cgen_llvm::Memory memory;
   memory.packed_value = true;
   kernel.bind_memory("record_first", memory);
   ASSERT_TRUE(kernel.memory_apply("record_first", first));
-  const auto  last = kernel.binary(Cgen_llvm::Binary_op::add, later, first, 65, true);
+  const auto last = kernel.binary(Cgen_llvm::Binary_op::add, later, first, 65, true);
   std::string error;
   ASSERT_TRUE(kernel.add_output(0, last, error)) << error;
   const auto path = std::filesystem::temp_directory_path() / "livehd-cgen-late-inputs.bc";
@@ -1099,7 +1075,7 @@ TEST(CgenLlvm, DefersInputLoadsAndCastsAndMarksDisjointBuffers) {
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   const auto* function = (*module)->getFunction("late_inputs");
   ASSERT_NE(function, nullptr);
@@ -1108,11 +1084,11 @@ TEST(CgenLlvm, DefersInputLoadsAndCastsAndMarksDisjointBuffers) {
   }
   EXPECT_TRUE(function->hasParamAttribute(0, llvm::Attribute::ReadOnly));
   bool recorded_first = false;
-  bool loaded_later   = false;
+  bool loaded_later = false;
   for (const auto& block : *function) {
     for (const auto& instruction : block) {
-      recorded_first   |= llvm::isa<llvm::StoreInst>(instruction);
-      const auto* load  = llvm::dyn_cast<llvm::LoadInst>(&instruction);
+      recorded_first |= llvm::isa<llvm::StoreInst>(instruction);
+      const auto* load = llvm::dyn_cast<llvm::LoadInst>(&instruction);
       if (!load) {
         continue;
       }
@@ -1136,22 +1112,21 @@ TEST(CgenLlvm, DefersInputLoadsAndCastsAndMarksDisjointBuffers) {
 }
 
 TEST(CgenLlvm, EmitsIndependentNativeObjects) {
-  Cgen_llvm         kernel("native_memory",
-                           {
-                               {32, true},
-                               { 8, true},
-                               { 1, true}
+  Cgen_llvm kernel("native_memory", {
+                                        {32, true},
+                                        { 8, true},
+                                        { 1, true}
   });
   Cgen_llvm::Memory memory;
-  memory.data    = 0;
+  memory.data = 0;
   memory.pending = 1;
-  memory.bits    = 32;
-  memory.size    = 16;
-  memory.writes  = 1;
+  memory.bits = 32;
+  memory.size = 16;
+  memory.writes = 1;
   memory.forward = 1;
   kernel.bind_memory("memory", memory);
   ASSERT_TRUE(kernel.memory_stage_write("memory", kernel.input(2), kernel.input(1), kernel.input(0)));
-  const auto  value = kernel.memory_read("memory", kernel.input(1), 32, true);
+  const auto value = kernel.memory_read("memory", kernel.input(1), 32, true);
   std::string error;
   ASSERT_TRUE(kernel.add_output(0, value, error)) << error;
   const auto path = std::filesystem::temp_directory_path() / "livehd-cgen-native-memory.o";
@@ -1162,14 +1137,12 @@ TEST(CgenLlvm, EmitsIndependentNativeObjects) {
 
 TEST(CgenLlvm, NativeWideCopiesAndDivisionHaveNoRuntimeDependencies) {
   for (const uint32_t width : {65u, 128u, 256u, 4097u, 131064u}) {
-    Cgen_llvm   kernel("native_wide",
-                       {
-                           {width, true},
-                           {width, true}
+    Cgen_llvm kernel("native_wide", {
+                                        {width, true},
+                                        {width, true}
     });
     std::string error;
-    auto        result
-        = width <= 256 ? kernel.binary(Cgen_llvm::Binary_op::div, kernel.input(0), kernel.input(1), width, true) : kernel.input(0);
+    auto result = width <= 256 ? kernel.binary(Cgen_llvm::Binary_op::div, kernel.input(0), kernel.input(1), width, true) : kernel.input(0);
     ASSERT_TRUE(kernel.add_output(0, result, error)) << error;
     const auto path = std::filesystem::temp_directory_path() / "livehd-cgen-native-wide.o";
     ASSERT_TRUE(kernel.write_object(path.string(), error, false)) << width << ": " << error;
@@ -1178,7 +1151,7 @@ TEST(CgenLlvm, NativeWideCopiesAndDivisionHaveNoRuntimeDependencies) {
 }
 
 TEST(CgenLlvm, PackedLayoutSharesWordsAmongNarrowValues) {
-  size_t     words  = 0;
+  size_t words = 0;
   const auto fields = Cgen_llvm::packed_layout({1, 1, 62, 3, 70, 1, 64, 64}, &words);
   ASSERT_EQ(fields.size(), 8u);
   const std::vector<std::tuple<size_t, uint32_t, bool>> expected{
@@ -1206,15 +1179,14 @@ TEST(CgenLlvm, PackedLayoutSharesWordsAmongNarrowValues) {
 // to a reset-free copy while reset holds its inactive value, and to the
 // kernel as built otherwise. Both must compute the same function.
 TEST(CgenLlvm, SpeculatedResetKeepsBothPaths) {
-  Cgen_llvm  kernel("reset_free",
-                    {
-                        { 1, true},
-                        {32, true},
-                        {32, true}
+  Cgen_llvm kernel("reset_free", {
+                                     { 1, true},
+                                     {32, true},
+                                     {32, true}
   });
   const auto reset = kernel.input(0);
-  const auto sum   = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(1), kernel.input(2), 32, true);
-  const auto next  = kernel.mux(reset, sum, kernel.constant(32, 5), 32, true);  // reset ? 5 : a + b
+  const auto sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(1), kernel.input(2), 32, true);
+  const auto next = kernel.mux(reset, sum, kernel.constant(32, 5), 32, true);  // reset ? 5 : a + b
   EXPECT_TRUE(kernel.speculate_input(reset, 0));
   EXPECT_FALSE(kernel.speculate_input(kernel.input(1), uint64_t{1} << 40));  // does not fit 32 bits
   std::string error;
@@ -1227,13 +1199,13 @@ TEST(CgenLlvm, SpeculatedResetKeepsBothPaths) {
   ASSERT_NE(address, nullptr) << error;
   using Packed = void (*)(const uint64_t*, uint64_t*, uint64_t*, void*);
   for (uint64_t r = 0; r < 2; ++r) {
-    const uint64_t        a = 0x12345678 + r, b = 0x0fedcba9;
-    uint64_t              out[1]{0};
-    uint64_t              changed[1]{0};
+    const uint64_t a = 0x12345678 + r, b = 0x0fedcba9;
+    uint64_t out[1]{0};
+    uint64_t changed[1]{0};
     // Inputs pack as fields: reset (1 bit) and the two 32-bit values.
     std::vector<uint64_t> packed(4, 0);
-    const auto            layout = Cgen_llvm::packed_layout({1, 32, 32});
-    const uint64_t        values[3]{r, a, b};
+    const auto layout = Cgen_llvm::packed_layout({1, 32, 32});
+    const uint64_t values[3]{r, a, b};
     for (size_t i = 0; i < 3; ++i) {
       packed[layout[i].word] |= values[i] << layout[i].bit;
     }
@@ -1246,39 +1218,33 @@ TEST(CgenLlvm, SpeculatedResetKeepsBothPaths) {
 TEST(CgenLlvm, PackedOneBitValuesShareWords) {
   std::vector<std::pair<uint32_t, bool>> inputs(65, {1, true});
   inputs.back() = {7, true};  // a narrow value that starts the second word
-  Cgen_llvm   kernel("bits_share_words", inputs);
+  Cgen_llvm kernel("bits_share_words", inputs);
   std::string error;
   for (size_t i = 0; i < 64; ++i) {
     // out[i] = in[i] ^ in[(i + 1) % 64], published in reverse.
     const size_t o = 63 - i;
-    ASSERT_TRUE(
-        kernel.add_output(o,
-                          kernel.binary(Cgen_llvm::Binary_op::bit_xor, kernel.input(o), kernel.input((o + 1) % 64), 1, true),
-                          error))
-        << error;
+    ASSERT_TRUE(kernel.add_output(o, kernel.binary(Cgen_llvm::Binary_op::bit_xor, kernel.input(o), kernel.input((o + 1) % 64), 1, true), error)) << error;
   }
-  ASSERT_TRUE(
-      kernel.add_output(64, kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(64), kernel.constant(7, 1), 7, true), error))
-      << error;
+  ASSERT_TRUE(kernel.add_output(64, kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(64), kernel.constant(7, 1), 7, true), error)) << error;
   const auto path = std::filesystem::temp_directory_path() / "livehd-packed-bits.o";
   ASSERT_TRUE(kernel.write_object(path.string(), error)) << error;
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(path.string(), error)) << error;
   const auto address = objects.lookup("bits_share_words", error);
   ASSERT_NE(address, nullptr) << error;
-  using Packed        = void (*)(const uint64_t*, uint64_t*, uint64_t*, void*);
+  using Packed = void (*)(const uint64_t*, uint64_t*, uint64_t*, void*);
   uint64_t outputs[2] = {0, 0};
-  uint64_t state      = 0x9e3779b97f4a7c15ull;
+  uint64_t state = 0x9e3779b97f4a7c15ull;
   for (int trial = 0; trial < 200; ++trial) {
-    state                   ^= state << 13;
-    state                   ^= state >> 7;
-    state                   ^= state << 17;
-    const uint64_t in[2]     = {state, (state >> 3) & 127};
-    const uint64_t expected  = in[0] ^ ((in[0] >> 1) | (in[0] << 63));
-    const uint64_t next7     = (in[1] + 1) & 127;
-    uint64_t       changed[2]{~uint64_t{0}, ~uint64_t{0}};
-    const uint64_t moved  = outputs[0] ^ expected;
-    const bool     moved7 = outputs[1] != next7;
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    const uint64_t in[2] = {state, (state >> 3) & 127};
+    const uint64_t expected = in[0] ^ ((in[0] >> 1) | (in[0] << 63));
+    const uint64_t next7 = (in[1] + 1) & 127;
+    uint64_t changed[2]{~uint64_t{0}, ~uint64_t{0}};
+    const uint64_t moved = outputs[0] ^ expected;
+    const bool moved7 = outputs[1] != next7;
     std::bit_cast<Packed>(address)(in, outputs, changed, nullptr);
     EXPECT_EQ(outputs[0], expected);
     EXPECT_EQ(outputs[1], next7);
@@ -1295,15 +1261,14 @@ TEST(CgenLlvm, PackedOneBitValuesShareWords) {
 // output reports whether its words moved in its changed bit.
 TEST(CgenLlvm, StorageInputsAndOutputsUseSlopObjectsDirectly) {
   struct Obj {
-    int64_t  tag;
+    int64_t tag;
     uint64_t words[2];
   };
-  Cgen_llvm                kernel("storage_direct",
-                                  {
-                                      { 8, true},
-                                      {32, true}
+  Cgen_llvm kernel("storage_direct", {
+                                         { 8, true},
+                                         {32, true}
   });
-  std::string              error;
+  std::string error;
   const Cgen_llvm::Storage reg{0, 8, true};    // Slop_u<8>: read, then rewritten in place
   const Cgen_llvm::Storage slot{1, 8, true};   // Slop_u<8> color slot
   const Cgen_llvm::Storage sreg{2, 8, false};  // Slop<8>: sign-extended words
@@ -1314,20 +1279,10 @@ TEST(CgenLlvm, StorageInputsAndOutputsUseSlopObjectsDirectly) {
   EXPECT_FALSE(kernel.is_storage_input(1));
   const auto in0 = kernel.input(0);
   const auto in1 = kernel.input(1);
-  ASSERT_TRUE(kernel.add_storage_output(0,
-                                        kernel.binary(Cgen_llvm::Binary_op::add, in0, kernel.constant(8, 1), 8, true),
-                                        slot,
-                                        std::nullopt,
-                                        error))
+  ASSERT_TRUE(kernel.add_storage_output(0, kernel.binary(Cgen_llvm::Binary_op::add, in0, kernel.constant(8, 1), 8, true), slot, std::nullopt, error)) << error;
+  ASSERT_TRUE(kernel.add_storage_output(1, kernel.binary(Cgen_llvm::Binary_op::bit_xor, in0, kernel.constant(8, 0xFF), 8, true), reg, std::nullopt, error))
       << error;
-  ASSERT_TRUE(kernel.add_storage_output(1,
-                                        kernel.binary(Cgen_llvm::Binary_op::bit_xor, in0, kernel.constant(8, 0xFF), 8, true),
-                                        reg,
-                                        std::nullopt,
-                                        error))
-      << error;
-  ASSERT_TRUE(kernel.add_output(2, kernel.binary(Cgen_llvm::Binary_op::add, in1, kernel.resize(in0, 32, true), 32, true), error))
-      << error;
+  ASSERT_TRUE(kernel.add_output(2, kernel.binary(Cgen_llvm::Binary_op::add, in1, kernel.resize(in0, 32, true), 32, true), error)) << error;
   ASSERT_TRUE(kernel.add_storage_output(3, kernel.constant(8, 0x80), sreg, std::nullopt, error)) << error;
   ASSERT_TRUE(kernel.add_storage_output(4, in0, din, q, error)) << error;
   const auto path = std::filesystem::temp_directory_path() / "livehd-storage-direct.o";
@@ -1338,12 +1293,11 @@ TEST(CgenLlvm, StorageInputsAndOutputsUseSlopObjectsDirectly) {
   ASSERT_NE(address, nullptr) << error;
   using Packed = void (*)(const uint64_t*, uint64_t*, uint64_t*, void*);
   Obj r{
-      0,
-      {0x05, 0}
+      0, {0x05, 0}
   },
       sl{0, {0x06, 0}}, sr{4 /* Nil: never identical */, {0, 0}}, d{0, {0x09, 0}}, qq{0, {0x05, 0}};
-  void*    table[]    = {&r, &sl, &sr, &d, &qq};
-  uint64_t inputs[1]  = {1000};
+  void* table[] = {&r, &sl, &sr, &d, &qq};
+  uint64_t inputs[1] = {1000};
   uint64_t outputs[1] = {0};
   uint64_t changed[1] = {~uint64_t{0}};
   std::bit_cast<Packed>(address)(inputs, outputs, changed, table);
@@ -1362,32 +1316,24 @@ TEST(CgenLlvm, StorageInputsAndOutputsUseSlopObjectsDirectly) {
 }
 
 TEST(CgenLlvm, StateObjectsRunWithoutHostCompilationAndPreserveAliasing) {
-  const auto  path = std::filesystem::temp_directory_path() / "livehd-native-state-swap.o";
-  Cgen_llvm   kernel("state_swap",
-                     Cgen_llvm::State_layout{
-                         6,
-                         {{0, 64, true}, {1, 64, true}, {2, 9, true, 60}}
+  const auto path = std::filesystem::temp_directory_path() / "livehd-native-state-swap.o";
+  Cgen_llvm kernel("state_swap", Cgen_llvm::State_layout{
+                                     6, {{0, 64, true}, {1, 64, true}, {2, 9, true, 60}}
   });
   std::string error;
-  ASSERT_TRUE(kernel.add_state_output(0,
-                                      0,
-                                      kernel.input(1),
+  ASSERT_TRUE(kernel.add_state_output(0, 0, kernel.input(1),
                                       {
                                           {4, 1}
   },
                                       error))
       << error;
-  ASSERT_TRUE(kernel.add_state_output(1,
-                                      1,
-                                      kernel.input(0),
+  ASSERT_TRUE(kernel.add_state_output(1, 1, kernel.input(0),
                                       {
                                           {4, 2}
   },
                                       error))
       << error;
-  ASSERT_TRUE(kernel.add_state_output(5,
-                                      5,
-                                      kernel.input(2),
+  ASSERT_TRUE(kernel.add_state_output(5, 5, kernel.input(2),
                                       {
                                           {4, 4}
   },
@@ -1412,19 +1358,17 @@ TEST(CgenLlvm, StateObjectsRunWithoutHostCompilationAndPreserveAliasing) {
 }
 
 TEST(CgenLlvm, NativeStateObjectsAndCommitsUseParallelWorkers) {
-  livehd::sim::Compile_workers          workers(2);
+  livehd::sim::Compile_workers workers(2);
   std::vector<std::future<std::string>> jobs;
-  std::vector<std::filesystem::path>    paths;
+  std::vector<std::filesystem::path> paths;
   for (unsigned i = 0; i < 8; ++i) {
     const auto name = "native_state_" + std::to_string(i);
     paths.push_back(std::filesystem::temp_directory_path() / (name + ".o"));
     jobs.push_back(workers.submit([name, path = paths.back()] {
-      Cgen_llvm   kernel(name, Cgen_llvm::State_layout{3, {{0, 64, true}}});
-      auto        next = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, 1), 64, true);
+      Cgen_llvm kernel(name, Cgen_llvm::State_layout{3, {{0, 64, true}}});
+      auto next = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, 1), 64, true);
       std::string error;
-      if (!kernel.add_state_output(1,
-                                   0,
-                                   next,
+      if (!kernel.add_state_output(1, 0, next,
                                    {
                                        {2, 1}
       },
@@ -1435,7 +1379,7 @@ TEST(CgenLlvm, NativeStateObjectsAndCommitsUseParallelWorkers) {
       return std::string{};
     }));
   }
-  Cgen_llvm   commit("native_commit", Cgen_llvm::State_layout{3, {}});
+  Cgen_llvm commit("native_commit", Cgen_llvm::State_layout{3, {}});
   std::string error;
   ASSERT_TRUE(commit.copy_state(0, 1, 1, error)) << error;
   const auto commit_path = std::filesystem::temp_directory_path() / "livehd-native-commit.o";
@@ -1469,8 +1413,8 @@ TEST(CgenLlvm, NativeStateObjectsAndCommitsUseParallelWorkers) {
 
 TEST(CgenLlvm, NativeWideStateCommitHasNoExternalMemcpy) {
   constexpr size_t words = 2048;
-  Cgen_llvm        kernel("state_commit_wide", Cgen_llvm::State_layout{2 * words, {}});
-  std::string      error;
+  Cgen_llvm kernel("state_commit_wide", Cgen_llvm::State_layout{2 * words, {}});
+  std::string error;
   ASSERT_TRUE(kernel.copy_state(0, words, words, error)) << error;
   const auto path = std::filesystem::temp_directory_path() / "livehd-native-wide-commit.o";
   ASSERT_TRUE(kernel.write_object(path.string(), error)) << error;
@@ -1493,47 +1437,33 @@ TEST(CgenLlvm, NarrowSpillsUseDisjointBytesAndTrackChanges) {
   if constexpr (std::endian::native != std::endian::little) {
     return;
   }
-  Cgen_llvm   kernel("spill_bytes",
-                     Cgen_llvm::State_layout{
-                         2,
-                         {{0, 7, true, 0}, {0, 7, true, 8}}
+  Cgen_llvm kernel("spill_bytes", Cgen_llvm::State_layout{
+                                      2, {{0, 7, true, 0}, {0, 7, true, 8}}
   });
   std::string error;
-  ASSERT_TRUE(kernel.add_state_output(0,
-                                      0,
-                                      kernel.input(0),
+  ASSERT_TRUE(kernel.add_state_output(0, 0, kernel.input(0),
                                       {
                                           {1, 1}
   },
-                                      error,
-                                      1))
+                                      error, 1))
       << error;
-  ASSERT_TRUE(kernel.add_state_output(0,
-                                      0,
-                                      kernel.input(1),
+  ASSERT_TRUE(kernel.add_state_output(0, 0, kernel.input(1),
                                       {
                                           {1, 2}
   },
-                                      error,
-                                      0))
+                                      error, 0))
       << error;
-  ASSERT_TRUE(kernel.add_state_output(0,
-                                      0,
-                                      kernel.constant(13, 0x1337),
+  ASSERT_TRUE(kernel.add_state_output(0, 0, kernel.constant(13, 0x1337),
                                       {
                                           {1, 4}
   },
-                                      error,
-                                      2))
+                                      error, 2))
       << error;
-  ASSERT_TRUE(kernel.add_state_output(0,
-                                      0,
-                                      kernel.constant(23, 0x456789),
+  ASSERT_TRUE(kernel.add_state_output(0, 0, kernel.constant(23, 0x456789),
                                       {
                                           {1, 8}
   },
-                                      error,
-                                      4))
+                                      error, 4))
       << error;
   EXPECT_FALSE(kernel.add_state_output(0, 0, kernel.constant(13, 0), {}, error, 1));
   auto path = std::filesystem::temp_directory_path() / "livehd-spill-bytes.o";
@@ -1555,12 +1485,10 @@ TEST(CgenLlvm, NarrowSpillsUseDisjointBytesAndTrackChanges) {
 
 TEST(CgenLlvm, NativeStateRejectsInvalidSpans) {
   std::string error;
-  Cgen_llvm   kernel("bad_state", Cgen_llvm::State_layout{4, {{0, 64, true}}});
+  Cgen_llvm kernel("bad_state", Cgen_llvm::State_layout{4, {{0, 64, true}}});
   EXPECT_FALSE(kernel.add_state_output(4, 0, kernel.input(0), {}, error));
   EXPECT_FALSE(kernel.add_state_output(0, 4, kernel.input(0), {}, error));
-  EXPECT_FALSE(kernel.add_state_output(0,
-                                       0,
-                                       kernel.input(0),
+  EXPECT_FALSE(kernel.add_state_output(0, 0, kernel.input(0),
                                        {
                                            {4, 1}
   },
@@ -1571,15 +1499,13 @@ TEST(CgenLlvm, NativeStateRejectsInvalidSpans) {
 
 TEST(CgenLlvm, NativeMemoryCommitsAtThePhaseBarrierWithoutCppWrappers) {
   Cgen_llvm::Memory memory;
-  memory.data    = 0;
+  memory.data = 0;
   memory.pending = 1;
-  memory.bits    = 13;
-  memory.size    = 8;
-  memory.writes  = 1;
-  Cgen_llvm evaluate("native_memory_evaluate",
-                     Cgen_llvm::State_layout{
-                         3,
-                         {{0, 1, true}, {1, 16, true}, {2, 13, true}}
+  memory.bits = 13;
+  memory.size = 8;
+  memory.writes = 1;
+  Cgen_llvm evaluate("native_memory_evaluate", Cgen_llvm::State_layout{
+                                                   3, {{0, 1, true}, {1, 16, true}, {2, 13, true}}
   });
   evaluate.bind_memory("mem", memory);
   ASSERT_TRUE(evaluate.memory_stage_write("mem", evaluate.input(0), evaluate.input(1), evaluate.input(2)));
@@ -1587,8 +1513,8 @@ TEST(CgenLlvm, NativeMemoryCommitsAtThePhaseBarrierWithoutCppWrappers) {
   commit.bind_memory("mem", memory);
   ASSERT_TRUE(commit.memory_commit("mem"));
   std::string error;
-  const auto  eval_path   = std::filesystem::temp_directory_path() / "livehd-native-memory-evaluate.o";
-  const auto  commit_path = std::filesystem::temp_directory_path() / "livehd-native-memory-commit.o";
+  const auto eval_path = std::filesystem::temp_directory_path() / "livehd-native-memory-evaluate.o";
+  const auto commit_path = std::filesystem::temp_directory_path() / "livehd-native-memory-commit.o";
   ASSERT_TRUE(evaluate.write_object(eval_path.string(), error)) << error;
   ASSERT_TRUE(commit.write_object(commit_path.string(), error)) << error;
   livehd::sim::Native_objects objects;
@@ -1598,10 +1524,10 @@ TEST(CgenLlvm, NativeMemoryCommitsAtThePhaseBarrierWithoutCppWrappers) {
   ASSERT_NE(eval_fn, nullptr) << error;
   auto commit_fn = objects.lookup("native_memory_commit", error);
   ASSERT_NE(commit_fn, nullptr) << error;
-  uint64_t data[8]     = {};
-  uint64_t pending[5]  = {};
-  void*    resources[] = {data, pending};
-  uint64_t state[]     = {1, 3, 55};
+  uint64_t data[8] = {};
+  uint64_t pending[5] = {};
+  void* resources[] = {data, pending};
+  uint64_t state[] = {1, 3, 55};
   eval_fn(state, resources);
   EXPECT_EQ(data[3], 0u);  // capture must not publish before the commit barrier
   commit_fn(state, resources);
@@ -1624,15 +1550,13 @@ TEST(CgenLlvm, NativeMemoryCommitsAtThePhaseBarrierWithoutCppWrappers) {
 
 TEST(CgenLlvm, OrderedMemoryWritesNeedNoPendingStorage) {
   Cgen_llvm::Memory memory;
-  memory.data         = 0;
+  memory.data = 0;
   memory.direct_write = true;
-  memory.bits         = 16;
-  memory.size         = 4;
-  memory.lanes        = 2;
-  Cgen_llvm kernel("ordered_memory",
-                   Cgen_llvm::State_layout{
-                       5,
-                       {{0, 2, true}, {1, 8, true}, {2, 16, true}}
+  memory.bits = 16;
+  memory.size = 4;
+  memory.lanes = 2;
+  Cgen_llvm kernel("ordered_memory", Cgen_llvm::State_layout{
+                                         5, {{0, 2, true}, {1, 8, true}, {2, 16, true}}
   });
   kernel.bind_memory("mem", memory);
   // Read, masked write, read is one ordered color. No pending resource exists.
@@ -1651,9 +1575,9 @@ TEST(CgenLlvm, OrderedMemoryWritesNeedNoPendingStorage) {
   ASSERT_TRUE(objects.load(path.string(), error)) << error;
   const auto fn = objects.lookup("ordered_memory", error);
   ASSERT_NE(fn, nullptr) << error;
-  uint64_t data[]      = {0, 0xabcd, 0, 0};
-  void*    resources[] = {data};
-  uint64_t state[]     = {1, 1, 0x1234, 0, 0};
+  uint64_t data[] = {0, 0xabcd, 0, 0};
+  void* resources[] = {data};
+  uint64_t state[] = {1, 1, 0x1234, 0, 0};
   fn(state, resources);
   EXPECT_EQ(state[3], 0xabcdu);
   EXPECT_EQ(state[4], 0xab34u);
@@ -1678,14 +1602,14 @@ TEST(CgenLlvm, OrderedMemoryWritesNeedNoPendingStorage) {
 // Exercise a single shifted base, several register arguments, and the
 // descriptor-backed ABI with enough independently moving regions to spill.
 TEST(CgenLlvm, SharedKernelUsesEachInstancesStateAndCacheBindings) {
-  const auto path     = std::filesystem::temp_directory_path() / "livehd-shared-kernel.o";
-  const auto cache    = path.string() + ".k";
-  size_t     revision = 0;
+  const auto path = std::filesystem::temp_directory_path() / "livehd-shared-kernel.o";
+  const auto cache = path.string() + ".k";
+  size_t revision = 0;
   for (size_t stride : {1, 2, 3, 3}) {
     ++revision;
-    const size_t                           slots = stride == 2 ? 3 : 10;
+    const size_t slots = stride == 2 ? 3 : 10;
     std::vector<Cgen_llvm::Kernel_binding> instances(2);
-    std::string                            shape, error;
+    std::string shape, error;
     for (size_t n = 0; n < instances.size(); ++n) {
       std::vector<Cgen_llvm::State_input> inputs;
       for (size_t i = 0; i < slots; ++i) {
@@ -1694,9 +1618,7 @@ TEST(CgenLlvm, SharedKernelUsesEachInstancesStateAndCacheBindings) {
       Cgen_llvm kernel("instance" + std::to_string(n), Cgen_llvm::State_layout{128, inputs});
       for (size_t i = 0; i < slots; ++i) {
         const size_t out = inputs[i].word + 64;
-        ASSERT_TRUE(kernel.add_state_output(out,
-                                            out,
-                                            kernel.input(i),
+        ASSERT_TRUE(kernel.add_state_output(out, out, kernel.input(i),
                                             {
                                                 {127, uint64_t{1} << (revision + n)}
         },
@@ -1727,7 +1649,7 @@ TEST(CgenLlvm, SharedKernelUsesEachInstancesStateAndCacheBindings) {
       ASSERT_NE(fn, nullptr) << error;
       fn(state.data(), nullptr);
       for (size_t i = 0; i < slots; ++i) {
-        const size_t offset   = n == 0 ? i : 32 + stride * i;
+        const size_t offset = n == 0 ? i : 32 + stride * i;
         expected[offset + 64] = expected[offset];
       }
       expected[127] |= uint64_t{1} << (revision + n);
@@ -1746,11 +1668,11 @@ TEST(CgenLlvm, SharedKernelBindsPackedSpillsAtDifferentBytes) {
   if constexpr (std::endian::native != std::endian::little) {
     GTEST_SKIP() << "Private simulator spills are byte-packed on little-endian hosts";
   }
-  const auto                             path = std::filesystem::temp_directory_path() / "livehd-shared-byte-lanes.o";
-  const std::array<uint32_t, 2>          input_bits{56, 16};
-  const std::array<int, 2>               output_bytes{2, 7};
+  const auto path = std::filesystem::temp_directory_path() / "livehd-shared-byte-lanes.o";
+  const std::array<uint32_t, 2> input_bits{56, 16};
+  const std::array<int, 2> output_bytes{2, 7};
   std::vector<Cgen_llvm::Kernel_binding> instances(2);
-  std::string                            shape, error;
+  std::string shape, error;
   for (unsigned n = 0; n < 2; ++n) {
     Cgen_llvm kernel("copy_lane" + std::to_string(n), Cgen_llvm::State_layout{4, {{n, 7, false, input_bits[n]}}});
     const std::vector<Cgen_llvm::Dirty_mask> dirty{
@@ -1770,14 +1692,14 @@ TEST(CgenLlvm, SharedKernelBindsPackedSpillsAtDifferentBytes) {
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(path.string(), error)) << error;
   std::array<uint64_t, 4> state{0xca00000000000000ull, 0xf70000, ~0ull, 0};
-  auto                    expected = state;
+  auto expected = state;
   for (unsigned n = 0; n < 2; ++n) {
     const auto fn = objects.lookup(instances[n].name, error);
     ASSERT_NE(fn, nullptr) << error;
     fn(state.data(), nullptr);
     const unsigned dst = output_bytes[n] * 8;
-    expected[2]        = (expected[2] & ~(uint64_t{255} << dst)) | (((expected[n] >> input_bits[n]) & 127) << dst);
-    expected[3]        = 1ull << n;
+    expected[2] = (expected[2] & ~(uint64_t{255} << dst)) | (((expected[n] >> input_bits[n]) & 127) << dst);
+    expected[3] = 1ull << n;
     EXPECT_EQ(state, expected);
     state[3] = expected[3] = 0;
     fn(state.data(), nullptr);
@@ -1787,12 +1709,10 @@ TEST(CgenLlvm, SharedKernelBindsPackedSpillsAtDifferentBytes) {
 }
 
 TEST(CgenLlvm, ReadingTwoPackedLanesBeforeOverwritingTheirWord) {
-  const auto  path = std::filesystem::temp_directory_path() / "livehd-coalesced-lanes.o";
-  Cgen_llvm   kernel("read_two_lanes",
-                     Cgen_llvm::State_layout{
-                         2,
-                         {{0, 7, true, 1}, {0, 17, true, 40}},
-                         true
+  const auto path = std::filesystem::temp_directory_path() / "livehd-coalesced-lanes.o";
+  Cgen_llvm kernel("read_two_lanes", Cgen_llvm::State_layout{
+                                         2, {{0, 7, true, 1}, {0, 17, true, 40}},
+                                          true
   });
   std::string error;
   ASSERT_TRUE(kernel.add_state_output(0, 0, kernel.input(0), {}, error)) << error;
@@ -1802,7 +1722,7 @@ TEST(CgenLlvm, ReadingTwoPackedLanesBeforeOverwritingTheirWord) {
   ASSERT_TRUE(objects.load(path.string(), error)) << error;
   auto fn = objects.lookup("read_two_lanes", error);
   ASSERT_NE(fn, nullptr) << error;
-  const uint64_t          input = 0x01ac3400000000feull;
+  const uint64_t input = 0x01ac3400000000feull;
   std::array<uint64_t, 2> state{input, 0};
   fn(state.data(), nullptr);
   EXPECT_EQ(state[0], (input >> 1) & 127);
@@ -1811,14 +1731,14 @@ TEST(CgenLlvm, ReadingTwoPackedLanesBeforeOverwritingTheirWord) {
 }
 
 TEST(CgenLlvm, CommitCopiesOnlyPendingWordsInInstanceFrames) {
-  Cgen_llvm                          kernel("scatter_commit", Cgen_llvm::State_layout{128, {}});
+  Cgen_llvm kernel("scatter_commit", Cgen_llvm::State_layout{128, {}});
   std::vector<Cgen_llvm::State_span> spans;
-  std::vector<uint64_t>              state(128);
+  std::vector<uint64_t> state(128);
   for (size_t i = 0; i < state.size(); ++i) {
     state[i] = 1 + i;
   }
-  auto   expected = state;
-  size_t source   = 64;
+  auto expected = state;
+  size_t source = 64;
   for (size_t i = 0; i < 12; ++i) {
     spans.push_back({i * 4, i % 3 + 1});
     for (size_t j = 0; j < spans.back().words; ++j) {
@@ -1841,10 +1761,10 @@ TEST(CgenLlvm, CommitCopiesOnlyPendingWordsInInstanceFrames) {
 TEST(CgenLlvm, OrderedMemoryAccessesArePlainLoadsAndStores) {
   for (const bool write : {false, true}) {
     Cgen_llvm::Memory memory;
-    memory.data         = 0;
+    memory.data = 0;
     memory.direct_write = true;
-    memory.bits         = 64;
-    memory.size         = 4;
+    memory.bits = 64;
+    memory.size = 4;
     Cgen_llvm kernel("plain_memory", Cgen_llvm::State_layout{2, {{0, 2, true}}});
     kernel.bind_memory("mem", memory);
     std::string error;
@@ -1859,7 +1779,7 @@ TEST(CgenLlvm, OrderedMemoryAccessesArePlainLoadsAndStores) {
     auto buffer = llvm::MemoryBuffer::getFile(path.string());
     ASSERT_TRUE(buffer);
     llvm::LLVMContext context;
-    auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+    auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
     ASSERT_TRUE(module);
     size_t loads = 0, stores = 0;
     for (const auto& function : **module) {
@@ -1868,7 +1788,7 @@ TEST(CgenLlvm, OrderedMemoryAccessesArePlainLoadsAndStores) {
           EXPECT_FALSE(llvm::isa<llvm::CallBase>(instruction));
           EXPECT_FALSE(llvm::isa<llvm::SelectInst>(instruction));
           EXPECT_FALSE(llvm::isa<llvm::CondBrInst>(instruction));
-          loads  += llvm::isa<llvm::LoadInst>(instruction);
+          loads += llvm::isa<llvm::LoadInst>(instruction);
           stores += llvm::isa<llvm::StoreInst>(instruction);
         }
       }
@@ -1882,20 +1802,18 @@ TEST(CgenLlvm, OrderedMemoryAccessesArePlainLoadsAndStores) {
 }
 
 TEST(CgenLlvm, ObjectOwnedStateIsPrivateAndIndependentAcrossInstances) {
-  livehd::sim::Compile_workers          workers(2);
+  livehd::sim::Compile_workers workers(2);
   std::vector<std::future<std::string>> jobs;
-  std::vector<std::filesystem::path>    paths;
+  std::vector<std::filesystem::path> paths;
   for (unsigned i = 0; i < 2; ++i) {
     paths.push_back(std::filesystem::temp_directory_path() / ("livehd-native-private-" + std::to_string(i) + ".o"));
     jobs.push_back(workers.submit([i, path = paths.back()] {
       // Deliberately identical local names in different objects. The public
       // port is word 0; the counter at word 1 is private to this color instance.
-      Cgen_llvm   kernel("private_counter", Cgen_llvm::State_layout{2, {{1, 64, true}}});
-      const auto  next = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, 1), 64, true);
+      Cgen_llvm kernel("private_counter", Cgen_llvm::State_layout{2, {{1, 64, true}}});
+      const auto next = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.constant(64, 1), 64, true);
       std::string error;
-      if (!kernel.add_state_output(0,
-                                   0,
-                                   next,
+      if (!kernel.add_state_output(0, 0, next,
                                    {
       },
                                    error)
@@ -1912,7 +1830,7 @@ TEST(CgenLlvm, ObjectOwnedStateIsPrivateAndIndependentAcrossInstances) {
     for (unsigned i = 0; i < paths.size(); ++i) {
       ASSERT_TRUE(jobs[i].get().empty());
       std::string error;
-      auto        object = llvm::object::ObjectFile::createObjectFile(paths[i].string());
+      auto object = llvm::object::ObjectFile::createObjectFile(paths[i].string());
       ASSERT_TRUE(object) << llvm::toString(object.takeError());
       size_t exports = 0;
       for (const auto& symbol : object->getBinary()->symbols()) {
@@ -1929,7 +1847,7 @@ TEST(CgenLlvm, ObjectOwnedStateIsPrivateAndIndependentAcrossInstances) {
       }
       EXPECT_EQ(exports, 1u);
       ASSERT_TRUE(objects.load(paths[i].string(), error)) << error;
-      auto first  = objects.instantiate("counter_image_" + std::to_string(i), error);
+      auto first = objects.instantiate("counter_image_" + std::to_string(i), error);
       auto second = objects.instantiate("counter_image_" + std::to_string(i), error);
       ASSERT_NE(first, nullptr) << error;
       ASSERT_NE(second, nullptr) << error;
@@ -1957,31 +1875,25 @@ TEST(CgenLlvm, ObjectOwnedStateIsPrivateAndIndependentAcrossInstances) {
 }
 
 TEST(CgenLlvm, NativeStateDescriptorRejectsInvalidInitialization) {
-  const auto  path = std::filesystem::temp_directory_path() / "livehd-native-bad-state.o";
-  Cgen_llvm   kernel("private_counter", Cgen_llvm::State_layout{2, {}});
+  const auto path = std::filesystem::temp_directory_path() / "livehd-native-bad-state.o";
+  Cgen_llvm kernel("private_counter", Cgen_llvm::State_layout{2, {}});
   std::string error;
   EXPECT_FALSE(kernel.write_state_object(path.string(), "", 1, {}, error));
   EXPECT_FALSE(kernel.write_state_object(path.string(), "private_counter", 1, {}, error));
   EXPECT_FALSE(kernel.write_state_object(path.string(), "image", 3, {}, error));
-  EXPECT_FALSE(kernel.write_state_object(path.string(),
-                                         "image",
-                                         1,
+  EXPECT_FALSE(kernel.write_state_object(path.string(), "image", 1,
                                          {
                                              {2, 42}
   },
                                          error));
-  EXPECT_FALSE(kernel.write_state_object(path.string(),
-                                         "image",
-                                         1,
+  EXPECT_FALSE(kernel.write_state_object(path.string(), "image", 1,
                                          {
                                              {1, 42},
                                              {1, 43}
   },
                                          error));
   // Zero-only defaults need no table. An object with no public words is valid.
-  ASSERT_TRUE(kernel.write_state_object(path.string(),
-                                        "image",
-                                        0,
+  ASSERT_TRUE(kernel.write_state_object(path.string(), "image", 0,
                                         {
                                             {1, 0}
   },
@@ -1997,14 +1909,14 @@ TEST(CgenLlvm, NativeStateDescriptorRejectsInvalidInitialization) {
 }
 
 TEST(CgenLlvm, ScalarResultsPackMultipleWidthsIntoOneRegister) {
-  Cgen_llvm   kernel("packed_results",
-                     {
-                         { 8, false},
-                         {56,  true}
+  Cgen_llvm kernel("packed_results",
+                   {
+                       { 8, false},
+                       {56,  true}
   },
-                     true);
+                   true);
   std::string error;
-  auto        negative = kernel.binary(Cgen_llvm::Binary_op::lt, kernel.input(0), kernel.constant(8, 0, false), 1, true);
+  auto negative = kernel.binary(Cgen_llvm::Binary_op::lt, kernel.input(0), kernel.constant(8, 0, false), 1, true);
   ASSERT_TRUE(kernel.add_output(0, negative, error)) << error;
   ASSERT_TRUE(kernel.add_output(1, kernel.resize(kernel.input(0), 7, false), error)) << error;
   ASSERT_TRUE(kernel.add_output(2, kernel.input(1), error)) << error;
@@ -2013,7 +1925,7 @@ TEST(CgenLlvm, ScalarResultsPackMultipleWidthsIntoOneRegister) {
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(path.string(), error)) << error;
   using Kernel_function = uint64_t (*)(uint64_t, uint64_t, void*);
-  const auto run        = std::bit_cast<Kernel_function>(objects.lookup("packed_results", error));
+  const auto run = std::bit_cast<Kernel_function>(objects.lookup("packed_results", error));
   ASSERT_NE(run, nullptr) << error;
   for (uint64_t a : {0, 1, 63, 127, 128, 255}) {
     for (uint64_t b : {uint64_t{0}, uint64_t{0x00abcdef87654321}, uint64_t{0xffffffffffffffff}}) {
@@ -2024,11 +1936,11 @@ TEST(CgenLlvm, ScalarResultsPackMultipleWidthsIntoOneRegister) {
 }
 
 TEST(CgenLlvm, ScalarResultsRejectMoreThanOneRegister) {
-  Cgen_llvm   kernel("too_wide",
-                     {
-                         {64, true}
+  Cgen_llvm kernel("too_wide",
+                   {
+                       {64, true}
   },
-                     true);
+                   true);
   std::string error;
   ASSERT_TRUE(kernel.add_output(0, kernel.input(0), error)) << error;
   ASSERT_TRUE(kernel.add_output(1, kernel.constant(1, 1), error)) << error;
@@ -2039,14 +1951,14 @@ TEST(CgenLlvm, ScalarResultsRejectMoreThanOneRegister) {
 }
 
 TEST(CgenLlvm, NativeScalarLoopUnpacksAllResults) {
-  Cgen_llvm   kernel("packed_loop_body",
-                     {
-                         {8, true},
-                         {8, true}
+  Cgen_llvm kernel("packed_loop_body",
+                   {
+                       {8, true},
+                       {8, true}
   },
-                     true);
+                   true);
   std::string error;
-  auto        sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.input(1), 8, true);
+  auto sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.input(1), 8, true);
   ASSERT_TRUE(kernel.add_output(0, sum, error)) << error;
   ASSERT_TRUE(kernel.add_output(1, kernel.input(0), error)) << error;
   ASSERT_TRUE(kernel.add_output(2, kernel.resize(kernel.input(0), 1, true), error)) << error;
@@ -2059,7 +1971,7 @@ TEST(CgenLlvm, NativeScalarLoopUnpacksAllResults) {
       {0, 0},
       {1, 0}
   };
-  layout.index   = 0;
+  layout.index = 0;
   layout.carries = {
       {1, 0}
   };
@@ -2069,7 +1981,7 @@ TEST(CgenLlvm, NativeScalarLoopUnpacksAllResults) {
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   ASSERT_FALSE(llvm::verifyModule(**module, &llvm::errs()));
   const auto* fn = (*module)->getFunction("packed_loop");
@@ -2086,7 +1998,7 @@ TEST(CgenLlvm, NativeScalarLoopUnpacksAllResults) {
   ASSERT_TRUE(kernel.write_object(object, error)) << error;
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(object, error)) << error;
-  using Loop      = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
+  using Loop = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
   const auto loop = std::bit_cast<Loop>(objects.lookup("packed_loop", error));
   ASSERT_NE(loop, nullptr) << error;
   uint64_t inputs[] = {99, 200};
@@ -2096,7 +2008,7 @@ TEST(CgenLlvm, NativeScalarLoopUnpacksAllResults) {
       loop(inputs, output, count, 252, step);
       uint64_t expected = 200, last = 0;
       for (uint64_t i = 0; i < count; ++i) {
-        last     = (252 + i * static_cast<uint64_t>(step)) & 255;
+        last = (252 + i * static_cast<uint64_t>(step)) & 255;
         expected = (expected + last) & 255;
       }
       EXPECT_EQ(output[0], expected);
@@ -2111,7 +2023,7 @@ TEST(CgenLlvm, NativeScalarLoopUnpacksAllResults) {
 TEST(CgenLlvm, MultipleColorBodiesInlineIntoOneRolledLoop) {
   // Two independently emitted colors, one scalar and one packed, chained
   // through a temporary. This used to require a scheduler visit per trip.
-  std::string                                  error;
+  std::string error;
   const std::vector<std::pair<uint32_t, bool>> ports{
       {64, true},
       {64, true}
@@ -2119,11 +2031,11 @@ TEST(CgenLlvm, MultipleColorBodiesInlineIntoOneRolledLoop) {
   Cgen_llvm first("first", ports, true);
   ASSERT_TRUE(first.add_output(0, first.binary(Cgen_llvm::Binary_op::add, first.input(0), first.input(1), 64, true), error));
   Cgen_llvm::Inline_body scalar{first.sharing_key(error), ports, {{64, true}}, true};
-  Cgen_llvm              second("second", ports);
-  const auto             sum = second.binary(Cgen_llvm::Binary_op::add, second.input(0), second.input(1), 64, true);
+  Cgen_llvm second("second", ports);
+  const auto sum = second.binary(Cgen_llvm::Binary_op::add, second.input(0), second.input(1), 64, true);
   ASSERT_TRUE(second.add_output(0, second.mux(second.input(1), second.input(0), sum, 64, true), error));
-  Cgen_llvm::Inline_body        packed{second.sharing_key(error), ports, {{64, true}}, false};
-  Cgen_llvm                     body("composed", ports);
+  Cgen_llvm::Inline_body packed{second.sharing_key(error), ports, {{64, true}}, false};
+  Cgen_llvm body("composed", ports);
   std::vector<Cgen_llvm::Value> a, b;
   ASSERT_TRUE(body.inline_body(scalar, {body.input(0), body.input(1)}, a, error)) << error;
   ASSERT_TRUE(body.inline_body(packed, {a[0], body.input(0)}, b, error)) << error;
@@ -2131,12 +2043,12 @@ TEST(CgenLlvm, MultipleColorBodiesInlineIntoOneRolledLoop) {
   ASSERT_TRUE(body.inline_body(scalar, {b[0], body.constant(64, 1)}, a, error)) << error;
   ASSERT_TRUE(body.add_output(0, a[0], error)) << error;
   Cgen_llvm::Loop_layout layout;
-  layout.inputs   = ports;
+  layout.inputs = ports;
   layout.bindings = {
       {0, 0},
       {1, 0}
   };
-  layout.index   = 0;
+  layout.index = 0;
   layout.carries = {
       {1, 0}
   };
@@ -2146,7 +2058,7 @@ TEST(CgenLlvm, MultipleColorBodiesInlineIntoOneRolledLoop) {
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   auto* fn = (*module)->getFunction("composed_loop");
   ASSERT_NE(fn, nullptr);
@@ -2164,8 +2076,8 @@ TEST(CgenLlvm, MultipleColorBodiesInlineIntoOneRolledLoop) {
         for (unsigned i = 1; i < md->getNumOperands(); ++i) {
           const auto* property = llvm::dyn_cast<llvm::MDNode>(md->getOperand(i));
           if (property && property->getNumOperands() == 1) {
-            const auto* name  = llvm::dyn_cast<llvm::MDString>(property->getOperand(0));
-            rolled           += name && name->getString() == "llvm.loop.unroll.disable";
+            const auto* name = llvm::dyn_cast<llvm::MDString>(property->getOperand(0));
+            rolled += name && name->getString() == "llvm.loop.unroll.disable";
           }
         }
       }
@@ -2178,7 +2090,7 @@ TEST(CgenLlvm, MultipleColorBodiesInlineIntoOneRolledLoop) {
   ASSERT_TRUE(body.write_object(object, error, false)) << error;
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(object, error)) << error;
-  using Loop      = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
+  using Loop = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
   const auto loop = std::bit_cast<Loop>(objects.lookup("composed_loop", error));
   ASSERT_NE(loop, nullptr) << error;
   for (uint64_t count : {0, 1, 4, 257, 5000}) {
@@ -2192,16 +2104,16 @@ TEST(CgenLlvm, MultipleColorBodiesInlineIntoOneRolledLoop) {
 
 TEST(CgenLlvm, NativeReductionStaysRolledWithNoBodyCall) {
   for (unsigned variant = 0; variant < 4; ++variant) {
-    const bool  scalar  = (variant & 1) != 0;
-    const bool  bounded = (variant & 2) != 0;
-    Cgen_llvm   kernel("body",
-                       {
-                           { 8, false},
-                           {64,  true}
+    const bool scalar = (variant & 1) != 0;
+    const bool bounded = (variant & 2) != 0;
+    Cgen_llvm kernel("body",
+                     {
+                         { 8, false},
+                         {64,  true}
     },
-                       scalar);
+                     scalar);
     std::string error;
-    const auto  sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.input(1), 64, true);
+    const auto sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.input(1), 64, true);
     ASSERT_TRUE(kernel.add_output(0, sum, error)) << error;
     Cgen_llvm::Loop_layout layout;
     layout.inputs = {
@@ -2213,7 +2125,7 @@ TEST(CgenLlvm, NativeReductionStaysRolledWithNoBodyCall) {
         {1, 0},
         {2, 0}
     };
-    layout.index   = 1;
+    layout.index = 1;
     layout.carries = {
         {2, 0}
     };
@@ -2224,7 +2136,7 @@ TEST(CgenLlvm, NativeReductionStaysRolledWithNoBodyCall) {
     auto buffer = llvm::MemoryBuffer::getFile(path.string());
     ASSERT_TRUE(buffer);
     llvm::LLVMContext context;
-    auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+    auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
     ASSERT_TRUE(module);
     const auto* fn = (*module)->getFunction("reduction");
     ASSERT_NE(fn, nullptr);
@@ -2258,11 +2170,11 @@ TEST(CgenLlvm, NativeReductionStaysRolledWithNoBodyCall) {
     ASSERT_TRUE(kernel.write_object(object, error)) << error;
     livehd::sim::Native_objects objects;
     ASSERT_TRUE(objects.load(object, error)) << error;
-    using Loop      = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
+    using Loop = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
     const auto loop = std::bit_cast<Loop>(objects.lookup("reduction", error));
     ASSERT_NE(loop, nullptr) << error;
-    const uint64_t inputs[]  = {0x12345678, 99, 100};
-    uint64_t       outputs[] = {0};
+    const uint64_t inputs[] = {0x12345678, 99, 100};
+    uint64_t outputs[] = {0};
     loop(inputs, outputs, 0, 5, -1);
     EXPECT_EQ(outputs[0], 100u);
     loop(inputs, outputs, 4, 1, 1);
@@ -2286,23 +2198,18 @@ TEST(CgenLlvm, NativeReductionStaysRolledWithNoBodyCall) {
 
 TEST(CgenLlvm, AbsorbingBooleanCarrySkipsReadsButRetainsOtherOutputs) {
   for (bool conjunction : {false, true}) {
-    Cgen_llvm   kernel("carry_body",
-                       {
-                           { 64, false},
-                           {256,  true},
-                           {  1,  true}
+    Cgen_llvm kernel("carry_body", {
+                                       { 64, false},
+                                       {256,  true},
+                                       {  1,  true}
     });
     std::string error;
-    auto        index      = kernel.input(0);
-    auto        next_index = kernel.binary(Cgen_llvm::Binary_op::add, index, kernel.constant(64, 17), 64, true);
-    auto        a          = kernel.dynamic_extract(kernel.input(1), index, 1, 1, true);
-    auto        b          = kernel.dynamic_extract(kernel.input(1), next_index, 1, 1, true);
-    auto        expensive  = kernel.binary(Cgen_llvm::Binary_op::bit_xor, a, b, 1, true);
-    auto        value      = kernel.binary(conjunction ? Cgen_llvm::Binary_op::bit_and : Cgen_llvm::Binary_op::bit_or,
-                                           kernel.input(2),
-                                           expensive,
-                                           1,
-                                           true);
+    auto index = kernel.input(0);
+    auto next_index = kernel.binary(Cgen_llvm::Binary_op::add, index, kernel.constant(64, 17), 64, true);
+    auto a = kernel.dynamic_extract(kernel.input(1), index, 1, 1, true);
+    auto b = kernel.dynamic_extract(kernel.input(1), next_index, 1, 1, true);
+    auto expensive = kernel.binary(Cgen_llvm::Binary_op::bit_xor, a, b, 1, true);
+    auto value = kernel.binary(conjunction ? Cgen_llvm::Binary_op::bit_and : Cgen_llvm::Binary_op::bit_or, kernel.input(2), expensive, 1, true);
     ASSERT_TRUE(kernel.add_output(0, value, error)) << error;
     ASSERT_TRUE(kernel.add_output(1, index, error)) << error;
     Cgen_llvm::Loop_layout layout;
@@ -2316,7 +2223,7 @@ TEST(CgenLlvm, AbsorbingBooleanCarrySkipsReadsButRetainsOtherOutputs) {
         {1, 0},
         {2, 0}
     };
-    layout.index   = 0;
+    layout.index = 0;
     layout.carries = {
         {2, 0}
     };
@@ -2326,7 +2233,7 @@ TEST(CgenLlvm, AbsorbingBooleanCarrySkipsReadsButRetainsOtherOutputs) {
     auto buffer = llvm::MemoryBuffer::getFile(path.string());
     ASSERT_TRUE(buffer);
     llvm::LLVMContext context;
-    auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+    auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
     ASSERT_TRUE(module);
     ASSERT_FALSE(llvm::verifyModule(**module, &llvm::errs()));
     const auto* fn = (*module)->getFunction("carry_loop");
@@ -2344,7 +2251,7 @@ TEST(CgenLlvm, AbsorbingBooleanCarrySkipsReadsButRetainsOtherOutputs) {
     ASSERT_TRUE(kernel.write_object(object, error)) << error;
     livehd::sim::Native_objects objects;
     ASSERT_TRUE(objects.load(object, error)) << error;
-    using Loop      = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
+    using Loop = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
     const auto loop = std::bit_cast<Loop>(objects.lookup("carry_loop", error));
     ASSERT_NE(loop, nullptr) << error;
     uint64_t inputs[] = {0, 0x123456789abcdef0ULL, 0xfedcba9876543210ULL, 0xaaaaaaaa55555555ULL, 0xf0f00f0f96966969ULL, 0};
@@ -2355,14 +2262,13 @@ TEST(CgenLlvm, AbsorbingBooleanCarrySkipsReadsButRetainsOtherOutputs) {
           for (uint64_t count : {0, 1, 40, 320}) {
             uint64_t outputs[] = {42, 42};
             loop(inputs, outputs, count, first, step);
-            bool       expected = initial != 0;
-            uint64_t   last     = 0;
-            const auto bit
-                = [&](uint64_t position) { return position < 256 && ((inputs[1 + position / 64] >> (position % 64)) & 1) != 0; };
+            bool expected = initial != 0;
+            uint64_t last = 0;
+            const auto bit = [&](uint64_t position) { return position < 256 && ((inputs[1 + position / 64] >> (position % 64)) & 1) != 0; };
             for (uint64_t i = 0; i < count; ++i) {
-              last               = static_cast<uint64_t>(first) + i * static_cast<uint64_t>(step);
+              last = static_cast<uint64_t>(first) + i * static_cast<uint64_t>(step);
               const bool operand = bit(last) != bit(last + 17);
-              expected           = conjunction ? expected && operand : expected || operand;
+              expected = conjunction ? expected && operand : expected || operand;
             }
             EXPECT_EQ(outputs[0], static_cast<uint64_t>(expected));
             EXPECT_EQ(outputs[1], last);
@@ -2376,17 +2282,16 @@ TEST(CgenLlvm, AbsorbingBooleanCarrySkipsReadsButRetainsOtherOutputs) {
 }
 
 TEST(CgenLlvm, NativeLoopRetainsWideCarriesWhenInactive) {
-  Cgen_llvm   kernel("active_body",
-                     {
-                         {  8, true},
-                         {128, true},
-                         {  1, true},
-                         {  8, true}
+  Cgen_llvm kernel("active_body", {
+                                      {  8, true},
+                                      {128, true},
+                                      {  1, true},
+                                      {  8, true}
   });
   std::string error;
-  auto        sum    = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(1), kernel.input(0), 128, true);
-  auto        active = kernel.binary(Cgen_llvm::Binary_op::lt, kernel.input(0), kernel.constant(8, 2), 1, true);
-  auto        narrow = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(3), kernel.constant(8, 3), 8, true);
+  auto sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(1), kernel.input(0), 128, true);
+  auto active = kernel.binary(Cgen_llvm::Binary_op::lt, kernel.input(0), kernel.constant(8, 2), 1, true);
+  auto narrow = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(3), kernel.constant(8, 3), 8, true);
   ASSERT_TRUE(kernel.add_output(0, sum, error));
   ASSERT_TRUE(kernel.add_output(1, active, error));
   ASSERT_TRUE(kernel.add_output(2, narrow, error));
@@ -2403,21 +2308,21 @@ TEST(CgenLlvm, NativeLoopRetainsWideCarriesWhenInactive) {
       {2, 0},
       {3, 0}
   };
-  layout.index       = 0;
-  layout.activation  = 2;
+  layout.index = 0;
+  layout.activation = 2;
   layout.next_active = 1;
-  layout.carries     = {
+  layout.carries = {
       {1, 0},
       {3, 2}
   };
   ASSERT_TRUE(kernel.add_loop("active_loop", layout, error)) << error;
-  const auto path    = std::filesystem::temp_directory_path() / "livehd-active-loop.o";
+  const auto path = std::filesystem::temp_directory_path() / "livehd-active-loop.o";
   const auto bitcode = path.string() + ".bc";
   ASSERT_TRUE(kernel.write_bitcode(bitcode, error)) << error;
   auto buffer = llvm::MemoryBuffer::getFile(bitcode);
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   const auto* fn = (*module)->getFunction("active_loop");
   ASSERT_NE(fn, nullptr);
@@ -2430,10 +2335,10 @@ TEST(CgenLlvm, NativeLoopRetainsWideCarriesWhenInactive) {
   ASSERT_TRUE(kernel.write_object(path.string(), error)) << error;
   livehd::sim::Native_objects objects;
   ASSERT_TRUE(objects.load(path.string(), error)) << error;
-  using Loop      = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
+  using Loop = void (*)(const uint64_t*, uint64_t*, uint64_t, int64_t, int64_t);
   const auto loop = std::bit_cast<Loop>(objects.lookup("active_loop", error));
   ASSERT_NE(loop, nullptr) << error;
-  uint64_t inputs[]   = {0, UINT64_MAX, 7, 1, 250};
+  uint64_t inputs[] = {0, UINT64_MAX, 7, 1, 250};
   uint64_t outputs[4] = {};
   loop(inputs, outputs, 0, 0, 1);
   EXPECT_EQ(outputs[0], UINT64_MAX);
@@ -2456,13 +2361,12 @@ TEST(CgenLlvm, NativeLoopRetainsWideCarriesWhenInactive) {
 
 TEST(CgenLlvm, NativeLoopSharingIgnoresEntryAndInlineScopeNames) {
   const auto make = [](std::string_view name, size_t carry_input) {
-    Cgen_llvm   kernel(name,
-                       {
-                           {8, true},
-                           {8, true}
+    Cgen_llvm kernel(name, {
+                               {8, true},
+                               {8, true}
     });
     std::string error;
-    const auto  sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.input(1), 8, true);
+    const auto sum = kernel.binary(Cgen_llvm::Binary_op::add, kernel.input(0), kernel.input(1), 8, true);
     EXPECT_TRUE(kernel.add_output(0, sum, error)) << error;
     Cgen_llvm::Loop_layout layout;
     layout.inputs = {
@@ -2494,19 +2398,12 @@ Cgen_llvm::Inline_body bit_reverse_trip(std::string& error) {
       {16, true}, // x
       {16, true}, // acc (carry)
   };
-  Cgen_llvm  body("reverse_trip", ports);
+  Cgen_llvm body("reverse_trip", ports);
   const auto index = body.resize(body.input(0), 16, true);
-  const auto bit   = body.binary(Cgen_llvm::Binary_op::bit_and,
-                                 body.binary(Cgen_llvm::Binary_op::lshr, body.input(1), index, 16, true),
-                                 body.constant(16, 1),
-                                 16,
-                                 true);
-  const auto pos   = body.binary(Cgen_llvm::Binary_op::sub, body.constant(16, 15), index, 16, true);
-  const auto out   = body.binary(Cgen_llvm::Binary_op::bit_or,
-                                 body.input(2),
-                                 body.binary(Cgen_llvm::Binary_op::shl, bit, pos, 16, true),
-                                 16,
-                                 true);
+  const auto bit
+      = body.binary(Cgen_llvm::Binary_op::bit_and, body.binary(Cgen_llvm::Binary_op::lshr, body.input(1), index, 16, true), body.constant(16, 1), 16, true);
+  const auto pos = body.binary(Cgen_llvm::Binary_op::sub, body.constant(16, 15), index, 16, true);
+  const auto out = body.binary(Cgen_llvm::Binary_op::bit_or, body.input(2), body.binary(Cgen_llvm::Binary_op::shl, bit, pos, 16, true), 16, true);
   EXPECT_TRUE(body.add_output(0, out, error)) << error;
   return {body.sharing_key(error), ports, {{16, true}}, false};
 }
@@ -2523,7 +2420,7 @@ Cgen_llvm::Loop_layout carry_loop_layout() {
       {1, 0},
       {2, 0},
   };
-  layout.index   = 0;
+  layout.index = 0;
   layout.carries = {
       {2, 0}
   };
@@ -2539,34 +2436,33 @@ uint16_t reverse16(uint16_t x) {
 }
 
 struct Loop_shape {
-  unsigned full     = 0;  // loops still marked llvm.loop.unroll.full
+  unsigned full = 0;      // loops still marked llvm.loop.unroll.full
   unsigned disabled = 0;  // loops kept rolled (llvm.loop.unroll.disable)
-  unsigned phis     = 0;
+  unsigned phis = 0;
 };
 
 // Optimize `kernel` (state ABI: word 0 = x, word 1 = result), report the loops
 // left in its native code, and check it against `expected` for many x.
 Loop_shape run_reverse_kernel(Cgen_llvm& kernel, std::string_view name, const std::function<uint16_t(uint16_t)>& expected) {
-  Loop_shape  shape;
+  Loop_shape shape;
   std::string error;
-  const auto  path = std::filesystem::temp_directory_path() / (std::string("livehd-unroll-") + std::string(name) + ".bc");
+  const auto path = std::filesystem::temp_directory_path() / (std::string("livehd-unroll-") + std::string(name) + ".bc");
   EXPECT_TRUE(kernel.write_bitcode(path.string(), error, false)) << error;
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   EXPECT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   EXPECT_TRUE(static_cast<bool>(module));
   const auto* fn = (*module)->getFunction(name);
   EXPECT_NE(fn, nullptr);
   for (const auto& block : *fn) {
     for (const auto& instruction : block) {
-      shape.phis     += llvm::isa<llvm::PHINode>(instruction);
-      const auto* md  = instruction.getMetadata(llvm::LLVMContext::MD_loop);
+      shape.phis += llvm::isa<llvm::PHINode>(instruction);
+      const auto* md = instruction.getMetadata(llvm::LLVMContext::MD_loop);
       for (unsigned i = 1; md && i < md->getNumOperands(); ++i) {
         const auto* property = llvm::dyn_cast<llvm::MDNode>(md->getOperand(i));
-        const auto* key
-            = property && property->getNumOperands() == 1 ? llvm::dyn_cast<llvm::MDString>(property->getOperand(0)) : nullptr;
-        shape.full     += key && key->getString() == "llvm.loop.unroll.full";
+        const auto* key = property && property->getNumOperands() == 1 ? llvm::dyn_cast<llvm::MDString>(property->getOperand(0)) : nullptr;
+        shape.full += key && key->getString() == "llvm.loop.unroll.full";
         shape.disabled += key && key->getString() == "llvm.loop.unroll.disable";
       }
     }
@@ -2592,18 +2488,11 @@ TEST(CgenLlvm, EmbeddedLoopFullyUnrollsSmallConstantTripBodies) {
   // A small per-bit loop embedded in its caller (sim br_flow_arb_rr shape)
   // leaves no loop in the native kernel: every lane index is a constant.
   std::string error;
-  const auto  trip = bit_reverse_trip(error);
+  const auto trip = bit_reverse_trip(error);
   ASSERT_FALSE(trip.bitcode.empty()) << error;
-  Cgen_llvm                     kernel("unrolled_reverse", Cgen_llvm::State_layout{2, {{0, 16, true}}});
+  Cgen_llvm kernel("unrolled_reverse", Cgen_llvm::State_layout{2, {{0, 16, true}}});
   std::vector<Cgen_llvm::Value> results;
-  ASSERT_TRUE(kernel.inline_loop(trip,
-                                 carry_loop_layout(),
-                                 16,
-                                 0,
-                                 1,
-                                 {kernel.constant(8, 0), kernel.input(0), kernel.constant(16, 0)},
-                                 results,
-                                 error))
+  ASSERT_TRUE(kernel.inline_loop(trip, carry_loop_layout(), 16, 0, 1, {kernel.constant(8, 0), kernel.input(0), kernel.constant(16, 0)}, results, error))
       << error;
   ASSERT_TRUE(kernel.add_state_output(1, 1, results[0], {}, error)) << error;
   const auto shape = run_reverse_kernel(kernel, "unrolled_reverse", reverse16);
@@ -2619,20 +2508,13 @@ Cgen_llvm::Inline_body rotate_trip(std::string& error) {
       {16, true},
       {16, true},
   };
-  Cgen_llvm  body("rotate_trip", ports);
+  Cgen_llvm body("rotate_trip", ports);
   const auto acc = body.input(2);
-  const auto rot = body.binary(Cgen_llvm::Binary_op::bit_or,
-                               body.binary(Cgen_llvm::Binary_op::shl, acc, body.constant(16, 1), 16, true),
-                               body.binary(Cgen_llvm::Binary_op::lshr, acc, body.constant(16, 15), 16, true),
-                               16,
-                               true);
-  const auto index
-      = body.binary(Cgen_llvm::Binary_op::bit_and, body.resize(body.input(0), 16, true), body.constant(16, 15), 16, true);
-  const auto bit = body.binary(Cgen_llvm::Binary_op::bit_and,
-                               body.binary(Cgen_llvm::Binary_op::lshr, body.input(1), index, 16, true),
-                               body.constant(16, 1),
-                               16,
-                               true);
+  const auto rot = body.binary(Cgen_llvm::Binary_op::bit_or, body.binary(Cgen_llvm::Binary_op::shl, acc, body.constant(16, 1), 16, true),
+                               body.binary(Cgen_llvm::Binary_op::lshr, acc, body.constant(16, 15), 16, true), 16, true);
+  const auto index = body.binary(Cgen_llvm::Binary_op::bit_and, body.resize(body.input(0), 16, true), body.constant(16, 15), 16, true);
+  const auto bit
+      = body.binary(Cgen_llvm::Binary_op::bit_and, body.binary(Cgen_llvm::Binary_op::lshr, body.input(1), index, 16, true), body.constant(16, 1), 16, true);
   EXPECT_TRUE(body.add_output(0, body.binary(Cgen_llvm::Binary_op::bit_xor, rot, bit, 16, true), error)) << error;
   return {body.sharing_key(error), ports, {{16, true}}, false};
 }
@@ -2641,19 +2523,12 @@ uint16_t rotl16(uint16_t x) { return static_cast<uint16_t>((x << 1) | (x >> 15))
 
 TEST(CgenLlvm, EmbeddedLoopStaysRolledPastTheTripLimit) {
   std::string error;
-  const auto  trip = rotate_trip(error);
+  const auto trip = rotate_trip(error);
   ASSERT_FALSE(trip.bitcode.empty()) << error;
-  Cgen_llvm                     kernel("rolled_rotate", Cgen_llvm::State_layout{2, {{0, 16, true}}});
+  Cgen_llvm kernel("rolled_rotate", Cgen_llvm::State_layout{2, {{0, 16, true}}});
   std::vector<Cgen_llvm::Value> results;
   // 300 trips: far more than any unroll replicates (the 8-bit index wraps).
-  ASSERT_TRUE(kernel.inline_loop(trip,
-                                 carry_loop_layout(),
-                                 300,
-                                 0,
-                                 1,
-                                 {kernel.constant(8, 0), kernel.input(0), kernel.constant(16, 0)},
-                                 results,
-                                 error))
+  ASSERT_TRUE(kernel.inline_loop(trip, carry_loop_layout(), 300, 0, 1, {kernel.constant(8, 0), kernel.input(0), kernel.constant(16, 0)}, results, error))
       << error;
   ASSERT_TRUE(kernel.add_state_output(1, 1, results[0], {}, error)) << error;
   const auto shape = run_reverse_kernel(kernel, "rolled_rotate", [](uint16_t x) {
@@ -2674,58 +2549,39 @@ TEST(CgenLlvm, NestedEmbeddedLoopsUnrollOnlyTheInner) {
   // trip count, even 2 (user ruling 2026-11-07: code footprint saturates the
   // instruction cache and predictors on large tests).
   std::string error;
-  const auto  trip = bit_reverse_trip(error);
+  const auto trip = bit_reverse_trip(error);
   ASSERT_FALSE(trip.bitcode.empty()) << error;
   const std::vector<std::pair<uint32_t, bool>> ports{
       { 8, true},
       {16, true},
       {16, true},
   };
-  Cgen_llvm  middle("middle", ports);
-  const auto j     = middle.resize(middle.input(0), 16, true);
-  const auto keys  = std::array{middle.binary(Cgen_llvm::Binary_op::bit_xor, middle.input(1), j, 16, true),
-                                middle.binary(Cgen_llvm::Binary_op::add, middle.input(1), j, 16, true)};
-  const auto acc   = middle.input(2);
-  auto       mixed = middle.binary(Cgen_llvm::Binary_op::bit_or,
-                                   middle.binary(Cgen_llvm::Binary_op::shl, acc, middle.constant(16, 1), 16, true),
-                                   middle.binary(Cgen_llvm::Binary_op::lshr, acc, middle.constant(16, 15), 16, true),
-                                   16,
-                                   true);
+  Cgen_llvm middle("middle", ports);
+  const auto j = middle.resize(middle.input(0), 16, true);
+  const auto keys = std::array{middle.binary(Cgen_llvm::Binary_op::bit_xor, middle.input(1), j, 16, true),
+                               middle.binary(Cgen_llvm::Binary_op::add, middle.input(1), j, 16, true)};
+  const auto acc = middle.input(2);
+  auto mixed = middle.binary(Cgen_llvm::Binary_op::bit_or, middle.binary(Cgen_llvm::Binary_op::shl, acc, middle.constant(16, 1), 16, true),
+                             middle.binary(Cgen_llvm::Binary_op::lshr, acc, middle.constant(16, 15), 16, true), 16, true);
   for (const auto& key : keys) {
     std::vector<Cgen_llvm::Value> reversed;
-    ASSERT_TRUE(middle.inline_loop(trip,
-                                   carry_loop_layout(),
-                                   16,
-                                   0,
-                                   1,
-                                   {middle.constant(8, 0), key, middle.constant(16, 0)},
-                                   reversed,
-                                   error))
-        << error;
+    ASSERT_TRUE(middle.inline_loop(trip, carry_loop_layout(), 16, 0, 1, {middle.constant(8, 0), key, middle.constant(16, 0)}, reversed, error)) << error;
     mixed = middle.binary(Cgen_llvm::Binary_op::bit_xor, mixed, reversed[0], 16, true);
   }
   ASSERT_TRUE(middle.add_output(0, mixed, error)) << error;
   const Cgen_llvm::Inline_body body{middle.sharing_key(error), ports, {{16, true}}, false};
   ASSERT_FALSE(body.bitcode.empty()) << error;
   for (const uint64_t outer : {2u, 64u}) {
-    const std::string             name = "nested_reverse_" + std::to_string(outer);
-    Cgen_llvm                     kernel(name, Cgen_llvm::State_layout{2, {{0, 16, true}}});
+    const std::string name = "nested_reverse_" + std::to_string(outer);
+    Cgen_llvm kernel(name, Cgen_llvm::State_layout{2, {{0, 16, true}}});
     std::vector<Cgen_llvm::Value> results;
-    ASSERT_TRUE(kernel.inline_loop(body,
-                                   carry_loop_layout(),
-                                   outer,
-                                   0,
-                                   1,
-                                   {kernel.constant(8, 0), kernel.input(0), kernel.constant(16, 0)},
-                                   results,
-                                   error))
+    ASSERT_TRUE(kernel.inline_loop(body, carry_loop_layout(), outer, 0, 1, {kernel.constant(8, 0), kernel.input(0), kernel.constant(16, 0)}, results, error))
         << error;
     ASSERT_TRUE(kernel.add_state_output(1, 1, results[0], {}, error)) << error;
     const auto shape = run_reverse_kernel(kernel, name, [outer](uint16_t x) {
       uint16_t expected = 0;
       for (uint16_t index = 0; index < outer; ++index) {
-        expected = static_cast<uint16_t>(rotl16(expected) ^ reverse16(static_cast<uint16_t>(x ^ index))
-                                         ^ reverse16(static_cast<uint16_t>(x + index)));
+        expected = static_cast<uint16_t>(rotl16(expected) ^ reverse16(static_cast<uint16_t>(x ^ index)) ^ reverse16(static_cast<uint16_t>(x + index)));
       }
       return expected;
     });
@@ -2737,14 +2593,12 @@ TEST(CgenLlvm, NestedEmbeddedLoopsUnrollOnlyTheInner) {
 TEST(CgenLlvm, HotmuxOverlapAndMuxSelectorPastTheArmsNeverTrap) {
   // Run-time contract violations simulate (first active arm; X read as 0)
   // instead of reaching a trap that kills the driver with SIGILL.
-  Cgen_llvm   kernel("no_traps",
-                     Cgen_llvm::State_layout{
-                         5,
-                         {{0, 1, true}, {0, 1, true, 1}, {0, 2, true, 2}, {1, 8, true}, {2, 8, true}}
+  Cgen_llvm kernel("no_traps", Cgen_llvm::State_layout{
+                                   5, {{0, 1, true}, {0, 1, true, 1}, {0, 2, true, 2}, {1, 8, true}, {2, 8, true}}
   });
   std::string error;
-  const auto  p = kernel.input(0), q = kernel.input(1), sel = kernel.input(2), a = kernel.input(3), b = kernel.input(4);
-  const auto  c = kernel.constant(8, 7);
+  const auto p = kernel.input(0), q = kernel.input(1), sel = kernel.input(2), a = kernel.input(3), b = kernel.input(4);
+  const auto c = kernel.constant(8, 7);
   ASSERT_TRUE(kernel.add_state_output(3, 3, kernel.hotmux({p, a, q, b, c}, 8, true), {}, error)) << error;
   ASSERT_TRUE(kernel.add_state_output(4, 4, kernel.indexed_mux(sel, {a, b, c}, 8, true), {}, error)) << error;
   const auto path = std::filesystem::temp_directory_path() / "livehd-no-traps.bc";
@@ -2752,7 +2606,7 @@ TEST(CgenLlvm, HotmuxOverlapAndMuxSelectorPastTheArmsNeverTrap) {
   auto buffer = llvm::MemoryBuffer::getFile(path.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   for (const auto& block : *(*module)->getFunction("no_traps")) {
     for (const auto& instruction : block) {
@@ -2769,7 +2623,7 @@ TEST(CgenLlvm, HotmuxOverlapAndMuxSelectorPastTheArmsNeverTrap) {
   const auto run = objects.lookup("no_traps", error);
   ASSERT_NE(run, nullptr) << error;
   for (uint64_t control = 0; control < 32; ++control) {  // p, q, sel in bits 0..3
-    uint64_t       state[5] = {control, 0x11, 0x22, 0xdead, 0xdead};
+    uint64_t state[5] = {control, 0x11, 0x22, 0xdead, 0xdead};
     const uint64_t pv = control & 1, qv = (control >> 1) & 1, sv = (control >> 2) & 3;
     run(state, nullptr);
     EXPECT_EQ(state[3], pv ? 0x11u : qv ? 0x22u : 7u) << control;  // both set: the FIRST arm
@@ -2780,35 +2634,33 @@ TEST(CgenLlvm, HotmuxOverlapAndMuxSelectorPastTheArmsNeverTrap) {
 }
 
 TEST(CgenLlvm, SharedKernelBindsDifferingConstantsAndFoldsInvariantOnes) {
-  const auto                             path = std::filesystem::temp_directory_path() / "livehd-shared-bound-consts.o";
+  const auto path = std::filesystem::temp_directory_path() / "livehd-shared-bound-consts.o";
   std::vector<Cgen_llvm::Kernel_binding> instances(4);
-  std::string                            shape, error;
+  std::string shape, error;
   for (size_t n = 0; n < instances.size(); ++n) {
     const size_t base = 16 * n;
-    Cgen_llvm    kernel("tile_const" + std::to_string(n),
-                        Cgen_llvm::State_layout{
-                            128,
-                            {{base, 32, true}, {base + 1, 96, true}}
+    Cgen_llvm kernel("tile_const" + std::to_string(n), Cgen_llvm::State_layout{
+                                                           128, {{base, 32, true}, {base + 1, 96, true}}
     });
     // n == 0 uses 0 on purpose: an ordinary ConstantInt(0) would fold `x + 0` away
     // in instance 0 while keeping `add` in instances 1..3.
-    const auto   x         = kernel.input(0);
-    const auto   tile_id   = kernel.bind_constant(32, n == 0 ? 0 : 0x100u * n, true);
-    const auto   invariant = kernel.bind_constant(32, 0x5a5a5a5au, true);
-    const auto   sum       = kernel.binary(Cgen_llvm::Binary_op::add, x, tile_id, 32, true);
-    const auto   mixed     = kernel.binary(Cgen_llvm::Binary_op::bit_xor, sum, invariant, 32, true);
+    const auto x = kernel.input(0);
+    const auto tile_id = kernel.bind_constant(32, n == 0 ? 0 : 0x100u * n, true);
+    const auto invariant = kernel.bind_constant(32, 0x5a5a5a5au, true);
+    const auto sum = kernel.binary(Cgen_llvm::Binary_op::add, x, tile_id, 32, true);
+    const auto mixed = kernel.binary(Cgen_llvm::Binary_op::bit_xor, sum, invariant, 32, true);
 
     // Also bind a multi-word (>64-bit) constant after a loop splits the entry block.
-    Cgen_llvm::Value              idx;
+    Cgen_llvm::Value idx;
     std::vector<Cgen_llvm::Value> phis, finals;
     ASSERT_TRUE(kernel.loop_begin(2, 0, 4, {mixed}, idx, phis));
     const auto loop_bias = kernel.bind_constant(32, 7 + n, true);
-    const auto step      = kernel.binary(Cgen_llvm::Binary_op::add, phis[0], loop_bias, 32, true);
+    const auto step = kernel.binary(Cgen_llvm::Binary_op::add, phis[0], loop_bias, 32, true);
     ASSERT_TRUE(kernel.loop_end({step}, finals));
 
-    const auto wide_in   = kernel.input(1);
+    const auto wide_in = kernel.input(1);
     const auto wide_mask = kernel.bind_constant_words(96, {0x1111111111111111ull + n, 0x22222222ull + 3 * n}, true);
-    const auto wide_out  = kernel.binary(Cgen_llvm::Binary_op::bit_xor, wide_in, wide_mask, 96, true);
+    const auto wide_out = kernel.binary(Cgen_llvm::Binary_op::bit_xor, wide_in, wide_mask, 96, true);
 
     const std::vector<Cgen_llvm::Dirty_mask> dirty{
         {127, uint64_t{1} << n}
@@ -2834,18 +2686,18 @@ TEST(CgenLlvm, SharedKernelBindsDifferingConstantsAndFoldsInvariantOnes) {
   std::vector<uint64_t> state(128, 0);
   for (size_t n = 0; n < instances.size(); ++n) {
     const size_t base = 16 * n;
-    state[base]       = 0x12345600ull + n;
-    state[base + 1]   = 0xabcdef0123456789ull;
-    state[base + 2]   = 0x0000fedcba98ull;
+    state[base] = 0x12345600ull + n;
+    state[base + 1] = 0xabcdef0123456789ull;
+    state[base + 2] = 0x0000fedcba98ull;
   }
   for (size_t n = 0; n < instances.size(); ++n) {
     const auto fn = objects.lookup(instances[n].name, error);
     ASSERT_NE(fn, nullptr) << error;
     fn(state.data(), nullptr);
-    const size_t   base     = 16 * n;
-    const uint32_t id_c     = n == 0 ? 0u : static_cast<uint32_t>(0x100u * n);
+    const size_t base = 16 * n;
+    const uint32_t id_c = n == 0 ? 0u : static_cast<uint32_t>(0x100u * n);
     const uint32_t init_val = (static_cast<uint32_t>(state[base]) + id_c) ^ 0x5a5a5a5au;
-    const uint32_t exp32    = init_val + 2u * static_cast<uint32_t>(7 + n);
+    const uint32_t exp32 = init_val + 2u * static_cast<uint32_t>(7 + n);
     EXPECT_EQ(state[base + 4], exp32) << n;
     EXPECT_EQ(state[base + 6], state[base + 1] ^ (0x1111111111111111ull + n)) << n;
     EXPECT_EQ(state[base + 7], (state[base + 2] ^ (0x22222222ull + 3 * n)) & 0xffffffffull) << n;
@@ -2863,8 +2715,8 @@ TEST(CgenLlvm, StateChangeAccumulatorIsABalancedOrTree) {
     return;
   }
   constexpr size_t n = 300;  // stores sharing one dirty group (the old chain: 299 deep; the tree: 9)
-  Cgen_llvm        kernel("change_tree", Cgen_llvm::State_layout{n + 1, {}});
-  std::string      error;
+  Cgen_llvm kernel("change_tree", Cgen_llvm::State_layout{n + 1, {}});
+  std::string error;
 
   const auto dirty = std::vector<Cgen_llvm::Dirty_mask>(1, Cgen_llvm::Dirty_mask{.word = n, .mask = 1});
   for (size_t i = 0; i < n; ++i) {
@@ -2875,13 +2727,13 @@ TEST(CgenLlvm, StateChangeAccumulatorIsABalancedOrTree) {
   auto buffer = llvm::MemoryBuffer::getFile(bc.string());
   ASSERT_TRUE(buffer);
   llvm::LLVMContext context;
-  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  auto module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
   ASSERT_TRUE(module);
   const auto* function = (*module)->getFunction("change_tree");
   ASSERT_NE(function, nullptr);
   // Longest path of Or instructions (operand to user) anywhere in the function.
   std::unordered_map<const llvm::Value*, size_t> depth;
-  size_t                                         deepest = 0;
+  size_t deepest = 0;
   for (const auto& block : *function) {
     for (const auto& inst : block) {
       if (inst.getOpcode() != llvm::Instruction::Or) {
@@ -2894,7 +2746,7 @@ TEST(CgenLlvm, StateChangeAccumulatorIsABalancedOrTree) {
         }
       }
       depth[&inst] = d;
-      deepest      = std::max(deepest, d);
+      deepest = std::max(deepest, d);
     }
   }
   EXPECT_LE(deepest, 2 * static_cast<size_t>(std::bit_width(n)) + 4);

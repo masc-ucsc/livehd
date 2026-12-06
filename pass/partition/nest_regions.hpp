@@ -32,17 +32,16 @@ size_t nest_regions(hhds::GraphLibrary& lib, hhds::Graph& top);
 // its color and synthesis-group path (empty for an automatic color), its parent region module (empty at top level),
 // and the source files its logic came from.
 struct Region_entry {
-  std::string              module;
-  int                      color = 0;
+  std::string module;
+  int color = 0;
   std::vector<std::string> path;
-  std::string              parent;
+  std::string parent;
   std::vector<std::string> files;
 };
 
 // Record on the wrapper what nest_regions applies (the child/parent pairs, deepest child first) and the def's region
 // entries (attrs::region_nesting, JSON {"nesting":[[child,parent],...],"regions":[...]}).
-void record_region_index(hhds::Graph& top, const std::vector<std::pair<std::string, std::string>>& child_parent,
-                         const std::vector<Region_entry>& regions);
+void record_region_index(hhds::Graph& top, const std::vector<std::pair<std::string, std::string>>& child_parent, const std::vector<Region_entry>& regions);
 // The region entries recorded on `top` (empty when none). Read them before nest_regions clears the attribute.
 std::vector<Region_entry> region_entries(hhds::Graph& top);
 

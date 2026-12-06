@@ -16,64 +16,64 @@ namespace livehd::synth {
 struct Physical_record;  // physical_record.hpp
 
 struct Tmap_options {
-  std::string                           library;
-  uint32_t                              sharing_fanout  = 0;  // experimental; zero keeps unrestricted mapping
-  double                                delay_ps        = 0;  // zero: no timing target
+  std::string library;
+  uint32_t sharing_fanout = 0;  // experimental; zero keeps unrestricted mapping
+  double delay_ps = 0;          // zero: no timing target
   // Physical-only mapping knobs, with pass.abc's meanings and defaults. They
   // buffer and size mapped cells against the delay budget and the partition
   // environment; none restructures the Boolean network the caller hands over.
-  uint32_t                              max_fanout      = 16;       // `buffer -N` cap; 0 disables buffering
-  bool                                  boundary        = true;     // static + exact boundary re-size
-  bool                                  boundary_buffer = true;     // tree region inputs past max_fanout
-  bool                                  port_bypass     = false;    // a region output reads the root of its buffer chain
+  uint32_t max_fanout = 16;     // `buffer -N` cap; 0 disables buffering
+  bool boundary = true;         // static + exact boundary re-size
+  bool boundary_buffer = true;  // tree region inputs past max_fanout
+  bool port_bypass = false;     // a region output reads the root of its buffer chain
   // A resetless register with a power-on `initial` value maps to a plain DFF cell and drops the value
   // (synth.drop_init); otherwise it stays a native flop, which physical synthesis cannot place.
-  bool                                  drop_init       = false;
+  bool drop_init = false;
   // A register clocked by logic that is not a recognized clock gate maps to a plain DFF cell whose clock pin
   // the mapped logic drives (synth.derived_clock); otherwise it stays a native flop.
-  bool                                  derived_clock   = false;
+  bool derived_clock = false;
   // How a native Memory is realized by the mapping step: `false` keeps it a native block (the default),
   // `true` lowers it to registers and decode and maps those, `auto` lowers what no macro could be
   // (memory_module.hpp). The logical synthesis before it always sees a memory as a barrier.
-  std::string                           memory          = "false";
-  uint64_t                              memory_max_bits = 1024;     // the `auto` storage threshold; 0: no limit
-  std::string                           boundary_drive;             // empty: smallest buffer; `none`: ideal driver
-  float                                 io_load          = -1.0f;   // fF on primary outputs; <0: typical input pin
-  int                                   boundary_rounds  = 1;       // exact re-size rounds, 1..64
-  std::string                           reg_margin       = "auto";  // `auto` or non-negative ps
-  uint32_t                              area_relax_pct   = 200;     // slack-to-area `&nf -R` remap cap; 0 disables
+  std::string memory = "false";
+  uint64_t memory_max_bits = 1024;  // the `auto` storage threshold; 0: no limit
+  std::string boundary_drive;       // empty: smallest buffer; `none`: ideal driver
+  float io_load = -1.0f;            // fF on primary outputs; <0: typical input pin
+  int boundary_rounds = 1;          // exact re-size rounds, 1..64
+  std::string reg_margin = "auto";  // `auto` or non-negative ps
+  uint32_t area_relax_pct = 200;    // slack-to-area `&nf -R` remap cap; 0 disables
   // GIA commands run on the handed-over network just before the mapper, `;`
   // separated (default: structural choices, so `&nf` can pick among equivalent
   // structures). Empty maps the network as is. The Boolean function and the
   // region cut are untouched; only the allow-listed commands of pass.usyn are
   // accepted.
-  std::string                           pre              = "&dch -f -C 500";
-  std::string                           cache_directory;  // internal; empty disables mapped reuse
+  std::string pre = "&dch -f -C 500";
+  std::string cache_directory;  // internal; empty disables mapped reuse
   // What a placement of this design measured at the roots of an earlier mapping (todo 2t-tmap, step 5). A provider
   // that keeps a cover applies it to a region it maps whose logic is the one that was measured. Null: none.
   std::shared_ptr<const Physical_record> physical;
-  std::optional<double>                  timing_window_percent;  // recorded timing in cold cover rounds, when selected
+  std::optional<double> timing_window_percent;  // recorded timing in cold cover rounds, when selected
 
-  std::function<bool(std::string_view)> admission;        // optional cancellation/resource admission
+  std::function<bool(std::string_view)> admission;  // optional cancellation/resource admission
 };
 
 struct Mapped_design {
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> top;
-  std::vector<Region_qor>      regions;
-  bool                         cache_enabled = false;
-  uint64_t                     cache_invalid = 0, cache_store_failed = 0;
+  std::vector<Region_qor> regions;
+  bool cache_enabled = false;
+  uint64_t cache_invalid = 0, cache_store_failed = 0;
   // Region `delay` rows are picoseconds only under a delay target (the SCL
   // timer of an NLDM Liberty; a scalar Liberty is reported by the provider).
   // Untimed mapping reports unit-delay logic levels, which are not ps.
-  bool                         delay_ps = false;
+  bool delay_ps = false;
 };
 
 enum class Tmap_status { mapped, unavailable, invalid, refused };
 struct Tmap_result {
-  Tmap_status                    status = Tmap_status::invalid;
+  Tmap_status status = Tmap_status::invalid;
   std::unique_ptr<Mapped_design> design;
-  std::string                    reason;
+  std::string reason;
 };
 
 // The graph is the complete behavioral expansion, with original state and
@@ -89,8 +89,8 @@ struct Tmap_result {
 // this target. Graph access and synthesis calls must be serialized by callers.
 using Tmap_provider = std::function<Tmap_result(const std::shared_ptr<hhds::Graph>&, const Tmap_options&)>;
 // Registration is once per provider name; duplicates are rejected, not replaced.
-bool        register_tmap_provider(std::string name, Tmap_provider provider);
-bool        has_tmap_provider(std::string_view name);
+bool register_tmap_provider(std::string name, Tmap_provider provider);
+bool has_tmap_provider(std::string_view name);
 Tmap_result technology_map(std::string_view provider, const std::shared_ptr<hhds::Graph>& top, const Tmap_options& options);
 
 }  // namespace livehd::synth

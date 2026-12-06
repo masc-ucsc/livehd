@@ -25,13 +25,13 @@ std::vector<Signal_route_via> route_vias(const Signal_route_geometry& geometry) 
   return result;
 }
 struct Maze_fixture {
-  ph::Technology       tech;
-  ph::Floorplan        frame;
+  ph::Technology tech;
+  ph::Floorplan frame;
   Signal_route_profile profile{
       {"pin", "horizontal", "contact"},
       "vertical", "cut", {"horizontal", "vertical"}
   };
-  ph::Net                net{"signal", {}, {}, "SIGNAL"};
+  ph::Net net{"signal", {}, {}, "SIGNAL"};
   std::vector<ph::Shape> sources{
       {"horizontal", {980, 990, 1020, 1010}}
   };
@@ -41,25 +41,25 @@ struct Maze_fixture {
 
   Maze_fixture() {
     tech.manufacturing_grid = .001;
-    tech.routing_layers     = {"horizontal", "vertical"};
+    tech.routing_layers = {"horizontal", "vertical"};
     for (const auto& name : tech.routing_layers) {
-      auto& layer         = tech.layers[name];
-      layer.width         = .020;
-      layer.direction     = name == "horizontal" ? "HORIZONTAL" : "VERTICAL";
-      layer.rules.loaded  = true;
-      layer.rules.area    = .0004;
+      auto& layer = tech.layers[name];
+      layer.width = .020;
+      layer.direction = name == "horizontal" ? "HORIZONTAL" : "VERTICAL";
+      layer.rules.loaded = true;
+      layer.rules.area = .0004;
       layer.rules.spacing = {
           {.020, {}, {}}
       };
     }
-    tech.cut_layers["cut"].width   = .010;
+    tech.cut_layers["cut"].width = .010;
     tech.cut_layers["cut"].spacing = {.010};
-    tech.vias["via"].shapes        = {
+    tech.vias["via"].shapes = {
         {"horizontal", {-.010, -.010, .010, .010}},
         {  "vertical", {-.010, -.010, .010, .010}},
         {       "cut", {-.005, -.005, .005, .005}}
     };
-    frame.die    = {0, 0, 10000, 10000};
+    frame.die = {0, 0, 10000, 10000};
     frame.tracks = {
         {"Y", "horizontal", 0, 251, 40},
         {"X",   "vertical", 0, 251, 40}
@@ -70,14 +70,14 @@ struct Maze_fixture {
     auto paths = geometry.paths;
     for (const auto& p : prior) {
       const auto shapes = ph::via_geometry(tech, frame, p.via);
-      const auto layer  = std::find_if(tech.routing_layers.begin(), tech.routing_layers.end(), [&](const auto& name) {
+      const auto layer = std::find_if(tech.routing_layers.begin(), tech.routing_layers.end(), [&](const auto& name) {
         return std::any_of(shapes.begin(), shapes.end(), [&](const auto& shape) { return shape.layer == name; });
       });
       if (layer == tech.routing_layers.end()) {
         ADD_FAILURE() << "prior via missing routing layer";
         return {};
       }
-      auto path                                  = ph::via_path(*layer, p.x, p.y, p.via.name);
+      auto path = ph::via_path(*layer, p.x, p.y, p.via.name);
       std::get<ph::Route_via>(path.steps.back()) = p.via;
       paths.push_back(std::move(path));
     }
@@ -92,8 +92,8 @@ struct Maze_fixture {
              std::pair{"target", targets.front()}
     }) {
       ph::Terminal terminal;
-      terminal.name   = name;
-      terminal.net    = net.name;
+      terminal.name = name;
+      terminal.net = net.name;
       terminal.status = ph::Status::FIXED;
       terminal.shapes = {shape};
       fp.terminals.push_back(terminal);
@@ -102,9 +102,9 @@ struct Maze_fixture {
     EXPECT_TRUE(ph::check_route_connectivity(tech, fp, routed, nullptr, &geometry.nondefault_rules).connected);
   }
   void check_cut_union(const Signal_route_geometry& geometry, std::span<const Signal_route_via> prior) {
-    ph::Signal_cut_set                                                   cuts(tech, frame);
+    ph::Signal_cut_set cuts(tech, frame);
     std::set<std::tuple<std::string, ph::Orientation, int64_t, int64_t>> seen;
-    auto       all   = std::vector<Signal_route_via>(prior.begin(), prior.end());
+    auto all = std::vector<Signal_route_via>(prior.begin(), prior.end());
     const auto added = route_vias(geometry);
     all.insert(all.end(), added.begin(), added.end());
     for (const auto& p : all) {
@@ -115,7 +115,7 @@ struct Maze_fixture {
   }
   void pin_cells(const std::vector<std::pair<int64_t, int64_t>>& points) {
     tech.routing_layers.insert(tech.routing_layers.begin(), "pin");
-    tech.layers["pin"]         = tech.layers.at("vertical");
+    tech.layers["pin"] = tech.layers.at("vertical");
     tech.cut_layers["contact"] = tech.cut_layers.at("cut");
     tech.vias["access"].shapes = {
         {       "pin", {-.010, -.010, .010, .010}},
@@ -125,10 +125,10 @@ struct Maze_fixture {
     auto& cell = tech.macros["cell"];
     cell.klass = "CORE";
     cell.width = cell.height = .100;
-    cell.pins["A"]           = {"INPUT", "SIGNAL", {{"pin", {.040, .040, .060, .060}}}};
+    cell.pins["A"] = {"INPUT", "SIGNAL", {{"pin", {.040, .040, .060, .060}}}};
     for (const auto& [x, y] : points) {
       const auto name = "u" + std::to_string(frame.components.size());
-      Ann_place  pose(x - 50, y - 50, 100, 100);
+      Ann_place pose(x - 50, y - 50, 100, 100);
       pose.status = ph::Status::PLACED;
       frame.components.push_back({name, "cell", pose});
       net.connections.push_back({name, "A"});
@@ -148,10 +148,10 @@ TEST(SignalMaze, DistantJoinDoesNotFillTheEndpointRectangle) {
           {"vertical", {4990, 4980, 5010, 5020}}
       };
     }
-    ph::Routing_occupancy     occupancy(1000);
-    Signal_router             router(f.tech, f.frame, occupancy, f.profile);
+    ph::Routing_occupancy occupancy(1000);
+    Signal_router router(f.tech, f.frame, occupancy, f.profile);
     const Signal_route_limits limits{0, 1000, Work_budget("test", 100000000)};
-    const auto                result = router.propose_join(f.net, limits, f.sources, f.targets, {});
+    const auto result = router.propose_join(f.net, limits, f.sources, f.targets, {});
     ASSERT_TRUE(result.geometry) << result.reason << " expansions=" << result.patterns_examined;
     EXPECT_LE(result.patterns_examined, limits.patterns);
     EXPECT_EQ(result.geometry->vias, 2u);
@@ -164,21 +164,21 @@ TEST(SignalMaze, DistantJoinDoesNotFillTheEndpointRectangle) {
 TEST(SignalMaze, SameTrackJoinDoesNotRequireLayerChanges) {
   Maze_fixture f;
   f.targets.front().rect = {4980, 990, 5020, 1010};
-  ph::Routing_occupancy     occupancy(1000);
-  Signal_router             router(f.tech, f.frame, occupancy, f.profile);
+  ph::Routing_occupancy occupancy(1000);
+  Signal_router router(f.tech, f.frame, occupancy, f.profile);
   const Signal_route_limits limits{0, 1000, Work_budget("test", 100000000)};
-  const auto                result = router.propose_join(f.net, limits, f.sources, f.targets, {});
+  const auto result = router.propose_join(f.net, limits, f.sources, f.targets, {});
   ASSERT_TRUE(result.geometry) << result.reason;
   EXPECT_EQ(result.geometry->vias, 0u);
   f.check_connected(*result.geometry);
 }
 
 TEST(SignalMaze, SaturatedNodeStorageIsReportedAsABudgetLimit) {
-  Maze_fixture              f;
-  ph::Routing_occupancy     occupancy(1000);
-  Signal_router             router(f.tech, f.frame, occupancy, f.profile);
+  Maze_fixture f;
+  ph::Routing_occupancy occupancy(1000);
+  Signal_router router(f.tech, f.frame, occupancy, f.profile);
   const Signal_route_limits limits{0, 256, Work_budget("test", 100000000)};
-  const auto                result = router.propose_join(f.net, limits, f.sources, f.targets, {});
+  const auto result = router.propose_join(f.net, limits, f.sources, f.targets, {});
   EXPECT_FALSE(result.geometry);
   EXPECT_EQ(result.reason, "maze node budget");
   EXPECT_LE(result.patterns_examined, limits.patterns);
@@ -196,8 +196,7 @@ TEST(SignalMaze, ForeignOverlapCannotBeRepairedByTryingWiderLandings) {
   // remains legal, but no width of via landing can enter the vertical layer.
   occupancy.insert({
       {"vertical", f.frame.die},
-      "foreign",
-      true
+      "foreign", true
   });
   const Signal_route_limits limits{0, 768, Work_budget("test", 100000000)};
   const auto result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
@@ -212,30 +211,27 @@ TEST(SignalMaze, ForeignOverlapCannotBeRepairedByTryingWiderLandings) {
 TEST(SignalMaze, NonOverlappingEolFailureStillTriesWiderLandings) {
   Maze_fixture f;
   f.net.name = "nonoverlap_eol";
-  f.targets  = {
+  f.targets = {
       {"vertical", {990, 980, 1010, 1020}}
   };
-  auto& rules                          = f.tech.layers["vertical"].rules;
+  auto& rules = f.tech.layers["vertical"].rules;
   rules.properties["LEF58_WIDTHTABLE"] = {"WIDTHTABLE .020 .032 .040 ;"};
-  rules.properties["LEF58_SPACING"]    = {"SPACING .100 ENDOFLINE .025 WITHIN .080 ENDTOEND .100 PARALLELEDGE .100 WITHIN .080 ;"};
+  rules.properties["LEF58_SPACING"] = {"SPACING .100 ENDOFLINE .025 WITHIN .080 ENDTOEND .100 PARALLELEDGE .100 WITHIN .080 ;"};
   const ph::Signal_metal_rules compiled(f.tech, f.frame);
-  const ph::Shape              obstacle{
-      "vertical",
-      {1060, 1080, 1100, 1120}
+  const ph::Shape obstacle{
+      "vertical", {1060, 1080, 1100, 1120}
   };
   EXPECT_FALSE(compiled
                    .spacing(
                        {
-                           "vertical",
-                           {990, 990, 1010, 1010}
+                           "vertical", {990, 990, 1010, 1010}
   },
                        obstacle)
                    .legal);
   EXPECT_TRUE(compiled
                   .spacing(
                       {
-                          "vertical",
-                          {984, 984, 1016, 1016}
+                          "vertical", {984, 984, 1016, 1016}
   },
                       obstacle)
                   .legal);
@@ -256,9 +252,9 @@ TEST(SignalMaze, IntrinsicWidthFailuresAreCachedOnlyWithinOneRequest) {
   for (const auto& layer : f.tech.routing_layers) {
     f.tech.layers[layer].rules.properties["LEF58_WIDTHTABLE"] = {"WIDTHTABLE .020 .024 .028 .032 .040 ;"};
   }
-  f.tech.cut_layers["cut"].properties["LEF58_CUTCLASS"]  = {"CUTCLASS square WIDTH .010 ;"};
+  f.tech.cut_layers["cut"].properties["LEF58_CUTCLASS"] = {"CUTCLASS square WIDTH .010 ;"};
   f.tech.cut_layers["cut"].properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS square EOL .03225 .012 .001 ;"};
-  ph::Routing_occupancy     occupancy(1000);
+  ph::Routing_occupancy occupancy(1000);
   const Signal_route_limits limits{0, 700, Work_budget("test", 100000000)};
   const auto wide = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
   ASSERT_TRUE(wide.geometry) << wide.reason << " charged=" << wide.patterns_examined;
@@ -289,8 +285,8 @@ TEST(SignalMaze, ProposedCutsForceALegalUpperLayerDetour) {
   ASSERT_TRUE(direct.add({"via"}, 1000, 1000));
   ASSERT_FALSE(direct.add({"via"}, 1000, 1040));
   f.tech.routing_layers.push_back("upper");
-  f.tech.layers["upper"]          = f.tech.layers.at("horizontal");
-  f.tech.cut_layers["upper_cut"]  = f.tech.cut_layers.at("cut");
+  f.tech.layers["upper"] = f.tech.layers.at("horizontal");
+  f.tech.cut_layers["upper_cut"] = f.tech.cut_layers.at("cut");
   f.tech.vias["upper_via"].shapes = {
       { "vertical", {-.010, -.010, .010, .010}},
       {    "upper", {-.010, -.010, .010, .010}},
@@ -326,16 +322,15 @@ TEST(SignalMaze, ProposedCutsForceALegalUpperLayerDetour) {
 TEST(SignalMaze, AnchorsOutsideTheWindowDoNotShapeTheSearch) {
   // A join with one anchor inside the die and a remote piece outside it gives exactly the result without the remote
   // piece; with only the remote piece there is no target in the window.
-  Maze_fixture    f;
+  Maze_fixture f;
   const ph::Shape remote{
-      "horizontal",
-      {12000, 990, 12100, 1010}
+      "horizontal", {12000, 990, 12100, 1010}
   };  // die is [0,10000]^2
-  ph::Routing_occupancy     occupancy(1000);
-  Signal_router             router(f.tech, f.frame, occupancy, f.profile);
+  ph::Routing_occupancy occupancy(1000);
+  Signal_router router(f.tech, f.frame, occupancy, f.profile);
   const Signal_route_limits limits{0, 8192, Work_budget("test", 100000000)};
-  const auto                plain         = router.propose_join(f.net, limits, f.sources, f.targets, {});
-  auto                      mixed_targets = f.targets;
+  const auto plain = router.propose_join(f.net, limits, f.sources, f.targets, {});
+  auto mixed_targets = f.targets;
   mixed_targets.push_back(remote);
   auto mixed_sources = f.sources;
   mixed_sources.push_back(remote);  // also on the source side: a discarded pair must not move the window
@@ -352,10 +347,10 @@ TEST(SignalMaze, AnchorsOutsideTheWindowDoNotShapeTheSearch) {
 TEST(SignalMaze, PartlyOutsidePiecesSearchLikeTheirInWindowPart) {
   // Pieces that reach past the die behave exactly like their clipped part: the window reference, extent and goals all
   // come from the trimmed view.
-  Maze_fixture                 f;
-  ph::Routing_occupancy        occupancy(1000);
-  Signal_router                router(f.tech, f.frame, occupancy, f.profile);
-  const Signal_route_limits    limits{0, 8192, Work_budget("test", 100000000)};
+  Maze_fixture f;
+  ph::Routing_occupancy occupancy(1000);
+  Signal_router router(f.tech, f.frame, occupancy, f.profile);
+  const Signal_route_limits limits{0, 8192, Work_budget("test", 100000000)};
   const std::vector<ph::Shape> clipped_s{
       {"horizontal", {980, 990, 10000, 1010}}
   },
@@ -378,7 +373,7 @@ TEST(SignalMaze, KeptCutHistoriesRecoverAPathTheSingleBestLabelLoses) {
   // coordinate the cheaper A-prefix wins (1000,1000) and the search exhausts with work left; four labels keep it.
   Maze_fixture f;
   f.tech.cut_layers["cut"].spacing = {.050};
-  f.frame.tracks                   = {
+  f.frame.tracks = {
       {"Y", "horizontal",  880, 2, 120},
       {"X",   "vertical",  880, 2, 120},
       {"X",   "vertical", 1040, 1,   1}
@@ -427,9 +422,9 @@ TEST(SignalMaze, ConflictingSourceAndTargetAccessCutsAreNotAccepted) {
       {1040, 1000}
   });
   f.tech.cut_layers["contact"].spacing = {.050};
-  ph::Routing_occupancy     occupancy(1000);
+  ph::Routing_occupancy occupancy(1000);
   const Signal_route_limits limits{100, 1000, Work_budget("test", 100000000)};
-  const auto                result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_maze(f.net, limits);
+  const auto result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_maze(f.net, limits);
   EXPECT_FALSE(result.geometry);
   EXPECT_FALSE(result.work_exhausted);
   EXPECT_TRUE(result.reason == "maze exhausted" || result.reason == "maze node budget") << result.reason;
@@ -443,9 +438,9 @@ TEST(SignalMaze, EarlierBranchesReuseExactlyTheSameVia) {
       {1000, 3000},
       {1000, 5000}
   });
-  ph::Routing_occupancy     occupancy(1000);
+  ph::Routing_occupancy occupancy(1000);
   const Signal_route_limits limits{100, 8192, Work_budget("test", 100000000)};
-  const auto                result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_maze(f.net, limits);
+  const auto result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_maze(f.net, limits);
   ASSERT_TRUE(result.geometry) << result.reason;
   // Three pin contacts and three shared lower/upper transitions. The middle
   // transition belongs to both topology branches and must be emitted once.
@@ -469,11 +464,11 @@ TEST(SignalMaze, EarlierBranchesReuseExactlyTheSameVia) {
 TEST(SignalMaze, PriorPieceCutsForceADetourWithoutChangingEmptyContextSearch) {
   Maze_fixture f;
   f.tech.cut_layers["cut"].spacing = {.050};
-  ph::Routing_occupancy     occupancy(1000);
-  Signal_router             router(f.tech, f.frame, occupancy, f.profile);
+  ph::Routing_occupancy occupancy(1000);
+  Signal_router router(f.tech, f.frame, occupancy, f.profile);
   const Signal_route_limits limits{0, 8192, Work_budget("test", 100000000)};
-  const auto                baseline = router.propose_join(f.net, limits, f.sources, f.targets, {});
-  const auto                empty    = router.propose_join(f.net, limits, f.sources, f.targets, {}, {});
+  const auto baseline = router.propose_join(f.net, limits, f.sources, f.targets, {});
+  const auto empty = router.propose_join(f.net, limits, f.sources, f.targets, {}, {});
   ASSERT_TRUE(baseline.geometry) << baseline.reason;
   ASSERT_TRUE(empty.geometry) << empty.reason;
   EXPECT_EQ(empty.geometry->paths, baseline.geometry->paths);
@@ -481,8 +476,8 @@ TEST(SignalMaze, PriorPieceCutsForceADetourWithoutChangingEmptyContextSearch) {
   auto prior = route_vias(*baseline.geometry);
   ASSERT_FALSE(prior.empty());
   prior.resize(1);
-  prior[0].x               += 40;  // 30 DBU edge gap is smaller than the unchanged 50 DBU rule.
-  const auto         saved  = prior;
+  prior[0].x += 40;  // 30 DBU edge gap is smaller than the unchanged 50 DBU rule.
+  const auto saved = prior;
   ph::Signal_cut_set old_union(f.tech, f.frame);
   ASSERT_TRUE(old_union.add(prior[0].via, prior[0].x, prior[0].y));
   const auto first = route_vias(*baseline.geometry).front();
@@ -503,10 +498,10 @@ TEST(SignalMaze, ExactPriorViaReuseIsNotReemittedAndAccessIdentityRemainsExact) 
       {1000, 1000},
       {3000, 3000}
   });
-  ph::Routing_occupancy     occupancy(1000);
-  Signal_router             router(f.tech, f.frame, occupancy, f.profile);
+  ph::Routing_occupancy occupancy(1000);
+  Signal_router router(f.tech, f.frame, occupancy, f.profile);
   const Signal_route_limits limits{100, 8192, Work_budget("test", 100000000)};
-  const auto                baseline = router.propose_maze(f.net, limits);
+  const auto baseline = router.propose_maze(f.net, limits);
   ASSERT_TRUE(baseline.geometry) << baseline.reason;
   const auto prior = route_vias(*baseline.geometry);
   ASSERT_FALSE(prior.empty());
@@ -549,10 +544,10 @@ TEST(SignalMaze, PriorCutRejectsPatternThenUsesOnlyRemainingMazeBudget) {
       {3000, 3000}
   });
   f.tech.cut_layers["cut"].spacing = {.050};
-  ph::Routing_occupancy     occupancy(1000);
-  Signal_router             router(f.tech, f.frame, occupancy, f.profile);
+  ph::Routing_occupancy occupancy(1000);
+  Signal_router router(f.tech, f.frame, occupancy, f.profile);
   const Signal_route_limits limits{300, 8192, Work_budget("test", 100000000)};
-  const auto                pattern = router.propose_pattern(f.net, limits);
+  const auto pattern = router.propose_pattern(f.net, limits);
   ASSERT_TRUE(pattern.geometry) << pattern.reason;
   const auto pattern_vias = route_vias(*pattern.geometry);
   const auto turn = std::find_if(pattern_vias.begin(), pattern_vias.end(), [](const auto& p) { return p.via.name == "via"; });
@@ -561,10 +556,10 @@ TEST(SignalMaze, PriorCutRejectsPatternThenUsesOnlyRemainingMazeBudget) {
       {turn->via, turn->x + 40, turn->y}
   };
   Signal_route_request request;
-  request.limits         = limits;
+  request.limits = limits;
   request.search_detours = true;
-  request.prior_vias     = prior;
-  const auto result      = router.try_route(f.net, request);
+  request.prior_vias = prior;
+  const auto result = router.try_route(f.net, request);
   ASSERT_FALSE(result.candidates.empty()) << result.reason;
   EXPECT_GT(result.prior_cut_rejections, 0u);
   EXPECT_LE(result.patterns_examined, limits.patterns);
@@ -574,11 +569,11 @@ TEST(SignalMaze, PriorCutRejectsPatternThenUsesOnlyRemainingMazeBudget) {
   routed.wires.push_back({"ROUTED", f.with_prior(result.candidates.front(), prior)});
   EXPECT_TRUE(ph::check_route_connectivity(f.tech, f.frame, routed).connected);
   request.limits.patterns = 1;
-  const auto limited      = router.try_route(f.net, request);
+  const auto limited = router.try_route(f.net, request);
   EXPECT_TRUE(limited.candidates.empty());
   EXPECT_LE(limited.patterns_examined, 1u);
   request.limits.work = Work_budget("test", 0);
-  const auto expired      = router.try_route(f.net, request);
+  const auto expired = router.try_route(f.net, request);
   EXPECT_TRUE(expired.candidates.empty());
   EXPECT_TRUE(expired.work_exhausted);
   EXPECT_EQ(expired.patterns_examined, 0u);

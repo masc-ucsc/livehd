@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Get this a bit cleaner/faster
 // Benchmark against this:
@@ -25,14 +25,14 @@
 class sfc64 {
 public:
   constexpr static uint64_t default_seed = 0x853c49e6748fea9b;
-  using result_type                      = uint64_t;
+  using result_type = uint64_t;
 
 #if 0
   sfc64()
     : sfc64(UINT64_C(0x853c49e6748fea9b)) {}
 #else
   static inline bool initialized = false;
-  size_t             lrand_get_seed() {
+  size_t lrand_get_seed() {
     static sfc64 seed{sfc64::default_seed};
 
     if (__builtin_expect(initialized, 1)) {
@@ -62,10 +62,10 @@ public:
   }
 
   // no copy ctors so we don't accidentally get the same random again
-  sfc64(sfc64 const&)            = delete;
+  sfc64(sfc64 const&) = delete;
   sfc64& operator=(sfc64 const&) = delete;
 
-  sfc64(sfc64&&)            = default;
+  sfc64(sfc64&&) = default;
   sfc64& operator=(sfc64&&) = default;
 
   ~sfc64() = default;
@@ -83,9 +83,9 @@ public:
 
   uint64_t operator()() noexcept {
     auto const tmp = m_a + m_b + m_counter++;
-    m_a            = m_b ^ (m_b >> right_shift);
-    m_b            = m_c + (m_c << left_shift);
-    m_c            = rotl(m_c, rotation) + tmp;
+    m_a = m_b ^ (m_b >> right_shift);
+    m_b = m_c + (m_c << left_shift);
+    m_c = rotl(m_c, rotation) + tmp;
     return tmp;
   }
 
@@ -107,14 +107,13 @@ public:
     uint64_t b_lo = static_cast<uint32_t>(b);
     uint64_t b_hi = b >> 32u;
 
-    uint64_t a_x_b_hi  = a_hi * b_hi;
+    uint64_t a_x_b_hi = a_hi * b_hi;
     uint64_t a_x_b_mid = a_hi * b_lo;
     uint64_t b_x_a_mid = b_hi * a_lo;
-    uint64_t a_x_b_lo  = a_lo * b_lo;
+    uint64_t a_x_b_lo = a_lo * b_lo;
 
-    uint64_t carry_bit = (static_cast<uint64_t>(static_cast<uint32_t>(a_x_b_mid))
-                          + static_cast<uint64_t>(static_cast<uint32_t>(b_x_a_mid)) + (a_x_b_lo >> 32u))
-                         >> 32u;
+    uint64_t carry_bit
+        = (static_cast<uint64_t>(static_cast<uint32_t>(a_x_b_mid)) + static_cast<uint64_t>(static_cast<uint32_t>(b_x_a_mid)) + (a_x_b_lo >> 32u)) >> 32u;
 
     uint64_t multhi = a_x_b_hi + (a_x_b_mid >> 32u) + (b_x_a_mid >> 32u) + carry_bit;
 
@@ -126,25 +125,28 @@ public:
   // 64 bit.
   uint64_t operator()(uint64_t boundExcluded) noexcept {
 #ifdef __SIZEOF_INT128__
-    return static_cast<uint64_t>((static_cast<unsigned __int128>(operator()()) * static_cast<unsigned __int128>(boundExcluded))
-                                 >> 64u);
+    return static_cast<uint64_t>((static_cast<unsigned __int128>(operator()()) * static_cast<unsigned __int128>(boundExcluded)) >> 64u);
 #else
     return multhi64(operator()(), boundExcluded);
 #endif
   }
 
-  std::array<uint64_t, 4> state() const { return {{m_a, m_b, m_c, m_counter}}; }
+  std::array<uint64_t, 4> state() const {
+    return {
+        {m_a, m_b, m_c, m_counter}
+    };
+  }
 
   void state(std::array<uint64_t, 4> const& s) {
-    m_a       = s[0];
-    m_b       = s[1];
-    m_c       = s[2];
+    m_a = s[0];
+    m_b = s[1];
+    m_c = s[2];
     m_counter = s[3];
   }
 
   std::ostream& print(std::ostream& os) const {
-    os << "0x" << std::setfill('0') << std::setw(16) << std::hex << m_a << ", 0x" << std::setfill('0') << std::setw(16) << std::hex
-       << m_b << ", 0x" << std::setfill('0') << std::setw(16) << std::hex << m_c << ", " << std::dec << m_counter;
+    os << "0x" << std::setfill('0') << std::setw(16) << std::hex << m_a << ", 0x" << std::setfill('0') << std::setw(16) << std::hex << m_b << ", 0x"
+       << std::setfill('0') << std::setw(16) << std::hex << m_c << ", " << std::dec << m_counter;
     return os;
   }
 
@@ -154,13 +156,13 @@ private:
     return (x << k) | (x >> (8 * sizeof(T) - k));
   }
 
-  static constexpr size_t rotation    = 24;
+  static constexpr size_t rotation = 24;
   static constexpr size_t right_shift = 11;
-  static constexpr size_t left_shift  = 3;
-  uint64_t                m_a;
-  uint64_t                m_b;
-  uint64_t                m_c;
-  uint64_t                m_counter;
+  static constexpr size_t left_shift = 3;
+  uint64_t m_a;
+  uint64_t m_b;
+  uint64_t m_c;
+  uint64_t m_counter;
 };
 
 inline std::ostream& operator<<(std::ostream& os, sfc64 const& rng) { return rng.print(os); };
@@ -187,8 +189,7 @@ protected:
   const T base;
   const T delta;
 
-  static_assert(std::numeric_limits<T>::max() <= std::numeric_limits<uint64_t>::max(),
-                "Lrand_rage only works for base types of less than 64bits");
+  static_assert(std::numeric_limits<T>::max() <= std::numeric_limits<uint64_t>::max(), "Lrand_rage only works for base types of less than 64bits");
 
 public:
   Lrand_range(T min, T max) : base(min), delta(max - min) { assert(max > min); }
@@ -213,7 +214,7 @@ template <>
 class Lrand<bool> {
 protected:
   static constexpr const size_t s_mask_left1 = size_t(1) << (sizeof(size_t) * 8 - 1);
-  uint64_t                      m_rand       = 1;
+  uint64_t m_rand = 1;
 
   sfc64 rint;
 

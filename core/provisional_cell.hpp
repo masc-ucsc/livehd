@@ -11,8 +11,6 @@ namespace livehd {
 // this reserved name prefix without depending on the generator.
 inline constexpr std::string_view kProvisionalDominoPrefix = "__lhd_domino_";
 
-[[nodiscard]] constexpr bool is_provisional_domino_cell(std::string_view name) {
-  return name.starts_with(kProvisionalDominoPrefix);
-}
+[[nodiscard]] constexpr bool is_provisional_domino_cell(std::string_view name) { return name.starts_with(kProvisionalDominoPrefix); }
 
 }  // namespace livehd

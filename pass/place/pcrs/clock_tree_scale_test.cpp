@@ -20,8 +20,8 @@ TEST(PcrsClockScale, PlacedDomainsAtTenAndHundredThousandSinks) {
     for (size_t i = 0; i < n; ++i) {
       sinks.push_back({std::to_string(i), double(i % columns), double(i / columns), .4 + .1 * (i % 4)});
     }
-    const auto   start   = std::chrono::steady_clock::now();
-    const auto   tree    = plan_clock_tree(sinks, buffers, limits, Clock_source{});
+    const auto start = std::chrono::steady_clock::now();
+    const auto tree = plan_clock_tree(sinks, buffers, limits, Clock_source{});
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     RecordProperty("seconds_" + std::to_string(n), std::to_string(seconds));
     EXPECT_LT(seconds, n == 10000 ? 60 : 300);

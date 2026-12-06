@@ -48,26 +48,26 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiRegion::defiRegion(defrData* data) : defData(data) { Init(); }
 
 void defiRegion::Init() {
-  name_           = 0;
-  nameLength_     = 0;
-  type_           = 0;
-  xl_             = 0;
-  yl_             = 0;
-  xh_             = 0;
-  yh_             = 0;
-  numProps_       = 0;
+  name_ = 0;
+  nameLength_ = 0;
+  type_ = 0;
+  xl_ = 0;
+  yl_ = 0;
+  xh_ = 0;
+  yh_ = 0;
+  numProps_ = 0;
   propsAllocated_ = 2;
-  propNames_      = (char**)malloc(sizeof(char*) * 2);
-  propValues_     = (char**)malloc(sizeof(char*) * 2);
-  propDValues_    = (double*)malloc(sizeof(double) * 2);
-  propTypes_      = (char*)malloc(sizeof(char) * 2);
+  propNames_ = (char**)malloc(sizeof(char*) * 2);
+  propValues_ = (char**)malloc(sizeof(char*) * 2);
+  propDValues_ = (double*)malloc(sizeof(double) * 2);
+  propTypes_ = (char*)malloc(sizeof(char) * 2);
   clear();
-  numRectangles_       = 0;
+  numRectangles_ = 0;
   rectanglesAllocated_ = 1;
-  xl_                  = (int*)malloc(sizeof(int) * 1);
-  yl_                  = (int*)malloc(sizeof(int) * 1);
-  xh_                  = (int*)malloc(sizeof(int) * 1);
-  yh_                  = (int*)malloc(sizeof(int) * 1);
+  xl_ = (int*)malloc(sizeof(int) * 1);
+  yl_ = (int*)malloc(sizeof(int) * 1);
+  xh_ = (int*)malloc(sizeof(int) * 1);
+  yh_ = (int*)malloc(sizeof(int) * 1);
 }
 
 defiRegion::~defiRegion() { Destroy(); }
@@ -79,7 +79,7 @@ void defiRegion::clear() {
     free(propValues_[i]);
     propDValues_[i] = 0;
   }
-  numProps_      = 0;
+  numProps_ = 0;
   numRectangles_ = 0;
   if (type_) {
     free(type_);
@@ -92,7 +92,7 @@ void defiRegion::Destroy() {
     free(name_);
   }
   clear();
-  name_       = 0;
+  name_ = 0;
   nameLength_ = 0;
   free((char*)(xl_));
   free((char*)(yl_));
@@ -106,12 +106,12 @@ void defiRegion::Destroy() {
 
 void defiRegion::addRect(int xl, int yl, int xh, int yh) {
   if (numRectangles_ == rectanglesAllocated_) {
-    int  i;
-    int  max = rectanglesAllocated_ = rectanglesAllocated_ * 2;
-    int* newxl                      = (int*)malloc(sizeof(int) * max);
-    int* newyl                      = (int*)malloc(sizeof(int) * max);
-    int* newxh                      = (int*)malloc(sizeof(int) * max);
-    int* newyh                      = (int*)malloc(sizeof(int) * max);
+    int i;
+    int max = rectanglesAllocated_ = rectanglesAllocated_ * 2;
+    int* newxl = (int*)malloc(sizeof(int) * max);
+    int* newyl = (int*)malloc(sizeof(int) * max);
+    int* newxh = (int*)malloc(sizeof(int) * max);
+    int* newyh = (int*)malloc(sizeof(int) * max);
     for (i = 0; i < numRectangles_; i++) {
       newxl[i] = xl_[i];
       newyl[i] = yl_[i];
@@ -144,7 +144,7 @@ void defiRegion::setup(const char* name) {
       free(name_);
     }
     nameLength_ = len;
-    name_       = (char*)malloc(len);
+    name_ = (char*)malloc(len);
   }
 
   strcpy(name_, defData->DEFCASE(name));
@@ -153,11 +153,11 @@ void defiRegion::setup(const char* name) {
 void defiRegion::addProperty(const char* name, const char* value, const char type) {
   int len;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -174,30 +174,30 @@ void defiRegion::addProperty(const char* name, const char* value, const char typ
     free((char*)(propValues_));
     free((char*)(propDValues_));
     free((char*)(propTypes_));
-    propNames_   = nn;
-    propValues_  = nv;
+    propNames_ = nn;
+    propValues_ = nv;
     propDValues_ = nd;
-    propTypes_   = nt;
+    propTypes_ = nt;
   }
-  len                   = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProps_] = (char*)malloc(len);
   strcpy(propNames_[numProps_], defData->DEFCASE(name));
-  len                    = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProps_] = (char*)malloc(len);
   strcpy(propValues_[numProps_], defData->DEFCASE(value));
   propDValues_[numProps_] = 0;
-  propTypes_[numProps_]   = type;
+  propTypes_[numProps_] = type;
   numProps_ += 1;
 }
 
 void defiRegion::addNumProperty(const char* name, const double d, const char* value, const char type) {
   int len;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -214,19 +214,19 @@ void defiRegion::addNumProperty(const char* name, const double d, const char* va
     free((char*)(propValues_));
     free((char*)(propDValues_));
     free((char*)(propTypes_));
-    propNames_   = nn;
-    propValues_  = nv;
+    propNames_ = nn;
+    propValues_ = nv;
     propDValues_ = nd;
-    propTypes_   = nt;
+    propTypes_ = nt;
   }
-  len                   = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProps_] = (char*)malloc(len);
   strcpy(propNames_[numProps_], defData->DEFCASE(name));
-  len                    = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProps_] = (char*)malloc(len);
   strcpy(propValues_[numProps_], defData->DEFCASE(value));
   propDValues_[numProps_] = d;
-  propTypes_[numProps_]   = type;
+  propTypes_[numProps_] = type;
   numProps_ += 1;
 }
 
@@ -235,7 +235,7 @@ void defiRegion::setType(const char* type) {
   if (type_) {
     free(type_);
   }
-  len   = strlen(type) + 1;
+  len = strlen(type) + 1;
   type_ = (char*)malloc(len);
   strcpy(type_, defData->DEFCASE(type));
 }
@@ -254,8 +254,7 @@ const char* defiRegion::propName(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6130): The index number %d specified for the REGION PROPERTY is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6130, msg, defData);
     return 0;
   }
@@ -268,8 +267,7 @@ const char* defiRegion::propValue(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6130): The index number %d specified for the REGION PROPERTY is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6130, msg, defData);
     return 0;
   }
@@ -282,8 +280,7 @@ double defiRegion::propNumber(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6130): The index number %d specified for the REGION PROPERTY is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6130, msg, defData);
     return 0;
   }
@@ -296,8 +293,7 @@ char defiRegion::propType(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6130): The index number %d specified for the REGION PROPERTY is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6130, msg, defData);
     return 0;
   }
@@ -310,8 +306,7 @@ int defiRegion::propIsNumber(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6130): The index number %d specified for the REGION PROPERTY is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6130, msg, defData);
     return 0;
   }
@@ -324,8 +319,7 @@ int defiRegion::propIsString(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6130): The index number %d specified for the REGION PROPERTY is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6130, msg, defData);
     return 0;
   }
@@ -340,8 +334,7 @@ int defiRegion::xl(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6131): The index number %d specified for the REGION RECTANGLE is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numRectangles_);
+            index, numRectangles_);
     defiError(0, 6131, msg, defData);
     return 0;
   }
@@ -354,8 +347,7 @@ int defiRegion::yl(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6131): The index number %d specified for the REGION RECTANGLE is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numRectangles_);
+            index, numRectangles_);
     defiError(0, 6131, msg, defData);
     return 0;
   }
@@ -368,8 +360,7 @@ int defiRegion::xh(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6131): The index number %d specified for the REGION RECTANGLE is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numRectangles_);
+            index, numRectangles_);
     defiError(0, 6131, msg, defData);
     return 0;
   }
@@ -382,8 +373,7 @@ int defiRegion::yh(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6131): The index number %d specified for the REGION RECTANGLE is invalide.\nValid index number is from "
             "0 to %d. Specify a valid index number and then try again.",
-            index,
-            numRectangles_);
+            index, numRectangles_);
     defiError(0, 6131, msg, defData);
     return 0;
   }

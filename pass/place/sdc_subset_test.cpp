@@ -44,8 +44,7 @@ TEST(SdcSubset, LiteralListsNegativeIoDelaysAndIdealOffsetsRemainDistinct) {
     set_input_delay -10 -clock [get_clocks {main}] [get_ports {a[0] a[1]}]
     set_output_delay -5 -clock [get_clocks {main}] [get_ports {z}]
   )",
-                                           "top",
-                                           {1, 1});
+                                           "top", {1, 1});
   EXPECT_EQ(result.clocks.at("main").roots.size(), 2);
   EXPECT_EQ(result.clocks.at("main").phase_ps, 25);
   EXPECT_EQ(result.clocks.at("main").falling_ps, 75);
@@ -53,16 +52,13 @@ TEST(SdcSubset, LiteralListsNegativeIoDelaysAndIdealOffsetsRemainDistinct) {
   EXPECT_EQ(result.outputs.at("z").required_ps[0], 105);
 }
 TEST(SdcSubset, UnsupportedCommandsQueriesAndClockTransformsNeverAffirmCoverage) {
-  for (const std::string extra :
-       {"set_false_path -from [get_ports {data[0]}]",
-        "set_input_delay 1 -clock [get_clocks {sys}] [get_ports {*}]",
-        "set_input_delay 1 -clock [get_clocks {missing}] [get_ports {a}]",
-        "create_generated_clock -name div -source [get_pins {phy/user_clk}] -divide_by 2 [get_ports {divclk}]",
-        "set_input_delay 1 -clock [get_clocks {sys}] -rise [get_ports {a}]"}) {
+  for (const std::string extra : {"set_false_path -from [get_ports {data[0]}]", "set_input_delay 1 -clock [get_clocks {sys}] [get_ports {*}]",
+                                  "set_input_delay 1 -clock [get_clocks {missing}] [get_ports {a}]",
+                                  "create_generated_clock -name div -source [get_pins {phy/user_clk}] -divide_by 2 [get_ports {divclk}]",
+                                  "set_input_delay 1 -clock [get_clocks {sys}] -rise [get_ports {a}]"}) {
     EXPECT_THROW(late::read_saved_sdc(constraints + extra, "top", {1, 1}), std::invalid_argument) << extra;
   }
   EXPECT_THROW(late::read_saved_sdc(constraints, "other", {1, 1}), std::invalid_argument);
   EXPECT_THROW(late::read_saved_sdc(constraints, "top", {0, 1}), std::invalid_argument);
-  EXPECT_THROW(late::read_saved_sdc(constraints + "set_load -pin_load 1 [get_ports {unconstrained}]", "top", {1, 1}),
-               std::invalid_argument);
+  EXPECT_THROW(late::read_saved_sdc(constraints + "set_load -pin_load 1 [get_ports {unconstrained}]", "top", {1, 1}), std::invalid_argument);
 }

@@ -26,24 +26,24 @@ private:
   using IntSet = absl::flat_hash_set<int>;
 
   Color_opts opts;
-  int        cutoff;
-  bool       merge_en;
-  int        part_id = 1;
+  int cutoff;
+  bool merge_en;
+  int part_id = 1;
 
   std::vector<hhds::Node_class> node_preds;  // worklist of predecessors
-  NodeSet                       roots;       // potential partition roots
+  NodeSet roots;                             // potential partition roots
 
-  absl::flat_hash_map<hhds::Node_class, int> node2id;      // node -> partition id
-  absl::flat_hash_map<int, NodeSet>          id2nodes;     // partition id -> nodes
-  absl::flat_hash_map<int, NodeSet>          id2inc;       // partition id -> incoming neighbor nodes
-  absl::flat_hash_map<int, NodeSet>          id2out;       // partition id -> outgoing neighbor nodes
-  absl::flat_hash_map<int, IntSet>           id2incparts;  // partition id -> incoming partition ids
-  absl::flat_hash_map<int, IntSet>           id2outparts;  // partition id -> outgoing partition ids
+  absl::flat_hash_map<hhds::Node_class, int> node2id;  // node -> partition id
+  absl::flat_hash_map<int, NodeSet> id2nodes;          // partition id -> nodes
+  absl::flat_hash_map<int, NodeSet> id2inc;            // partition id -> incoming neighbor nodes
+  absl::flat_hash_map<int, NodeSet> id2out;            // partition id -> outgoing neighbor nodes
+  absl::flat_hash_map<int, IntSet> id2incparts;        // partition id -> incoming partition ids
+  absl::flat_hash_map<int, IntSet> id2outparts;        // partition id -> outgoing partition ids
 
   [[nodiscard]] static bool node_set_cmp(const NodeSet& a, const NodeSet& b);
   [[nodiscard]] static bool int_set_cmp(const IntSet& a, const IntSet& b);
-  static void               node_set_write(NodeSet& tgt, const NodeSet& ref);
-  static void               int_set_write(IntSet& tgt, const IntSet& ref);
+  static void node_set_write(NodeSet& tgt, const NodeSet& ref);
+  static void int_set_write(IntSet& tgt, const IntSet& ref);
 
   void gather_roots(hhds::Graph* g);
   void grow_partitions(hhds::Graph* g);

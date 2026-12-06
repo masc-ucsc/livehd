@@ -20,9 +20,9 @@
 #include "rapidjson/writer.h"
 #include "zlib.h"
 
-namespace late     = livehd::placement::late;
+namespace late = livehd::placement::late;
 namespace physical = livehd::physical;
-namespace tc       = livehd::placement::timeclosure;
+namespace tc = livehd::placement::timeclosure;
 namespace {
 std::string read(const std::string& path) {
   if (path.ends_with(".gz")) {
@@ -31,8 +31,8 @@ std::string read(const std::string& path) {
       throw std::runtime_error("cannot read " + path);
     }
     std::string result;
-    char        bytes[65536];
-    int         count = 0;
+    char bytes[65536];
+    int count = 0;
     while ((count = gzread(input, bytes, sizeof(bytes))) > 0) {
       result.append(bytes, count);
     }
@@ -93,11 +93,7 @@ late::Ideal_clock ideal_clock(const rapidjson::Value& value) {
   if (!value.IsObject()) {
     throw std::invalid_argument("clock must be an object");
   }
-  return {number(value, "period_ps"),
-          number(value, "uncertainty_ps"),
-          pair(value, "slew_ps"),
-          strings(value, "roots"),
-          number(value, "phase_ps")};
+  return {number(value, "period_ps"), number(value, "uncertainty_ps"), pair(value, "slew_ps"), strings(value, "roots"), number(value, "phase_ps")};
 }
 }  // namespace
 
@@ -106,8 +102,8 @@ int main(int argc, char** argv) {
     if (argc != 2) {
       throw std::invalid_argument("usage: late_timing_probe config.json");
     }
-    const auto          started = std::chrono::steady_clock::now();
-    const auto          elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); };
+    const auto started = std::chrono::steady_clock::now();
+    const auto elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); };
     rapidjson::Document config;
     config.Parse(read(argv[1]).c_str());
     if (config.HasParseError() || !config.IsObject()) {
@@ -131,7 +127,7 @@ int main(int argc, char** argv) {
     auto library = std::make_shared<livehd::liberty::timing::Library>(livehd::liberty::timing::parse(contents));
     contents.clear();
     contents.shrink_to_fit();
-    const double             library_seconds = elapsed();
+    const double library_seconds = elapsed();
     std::vector<std::string> lefs;
     if (!config.HasMember("lefs") || !config["lefs"].IsArray()) {
       throw std::invalid_argument("lefs must be an array");
@@ -142,12 +138,12 @@ int main(int argc, char** argv) {
       }
       lefs.emplace_back(path.GetString());
     }
-    const auto         technology = physical::read_lef(lefs);
-    const auto         floorplan  = physical::read_def(string(config, "def"));
+    const auto technology = physical::read_lef(lefs);
+    const auto floorplan = physical::read_def(string(config, "def"));
     hhds::GraphLibrary owner;
-    const auto         graph          = physical::mapped_graph(owner, floorplan, technology);
-    const double       import_seconds = elapsed() - library_seconds;
-    late::Constraints  constraints;
+    const auto graph = physical::mapped_graph(owner, floorplan, technology);
+    const double import_seconds = elapsed() - library_seconds;
+    late::Constraints constraints;
     if (config.HasMember("constraints_complete")) {
       if (!config["constraints_complete"].IsBool()) {
         throw std::invalid_argument("constraints_complete must be boolean");
@@ -185,11 +181,8 @@ int main(int argc, char** argv) {
           if (!drive.IsObject()) {
             throw std::invalid_argument("driving_cell must be an object");
           }
-          constraints.inputs[entry.name.GetString()].driving_cell
-              = late::Driving_cell{string(drive, "cell"),
-                                   string(drive, "output"),
-                                   drive.HasMember("related_pin") ? string(drive, "related_pin") : "",
-                                   pair(drive, "input_slew_ps")};
+          constraints.inputs[entry.name.GetString()].driving_cell = late::Driving_cell{
+              string(drive, "cell"), string(drive, "output"), drive.HasMember("related_pin") ? string(drive, "related_pin") : "", pair(drive, "input_slew_ps")};
         }
       }
     }
@@ -241,16 +234,8 @@ int main(int argc, char** argv) {
       }
     }
     if (config.HasMember("sdc")) {
-      for (const auto* key : {"clock",
-                              "clocks",
-                              "clock_aliases",
-                              "asynchronous",
-                              "inputs",
-                              "outputs",
-                              "constants",
-                              "cuts",
-                              "constraints_complete",
-                              "unsupported_constraints"}) {
+      for (const auto* key :
+           {"clock", "clocks", "clock_aliases", "asynchronous", "inputs", "outputs", "constants", "cuts", "constraints_complete", "unsupported_constraints"}) {
         if (config.HasMember(key)) {
           throw std::invalid_argument(std::string("saved SDC and explicit constraints conflict: ") + key);
         }
@@ -259,8 +244,7 @@ int main(int argc, char** argv) {
           || !config["sdc_units"].HasMember("capacitance_ff")) {
         throw std::invalid_argument("saved SDC requires explicit sdc_units.time_ps and sdc_units.capacitance_ff");
       }
-      constraints = late::read_saved_sdc(read(string(config, "sdc")),
-                                         floorplan.design,
+      constraints = late::read_saved_sdc(read(string(config, "sdc")), floorplan.design,
                                          {number(config["sdc_units"], "time_ps"), number(config["sdc_units"], "capacitance_ff")});
     }
     bool include_domains = false;
@@ -288,7 +272,7 @@ int main(int argc, char** argv) {
     if (config.HasMember("parasitics")) {
       rc = physical::deserialize_parasitics(read(string(config, "parasitics")));
     }
-    const double         bind_started = elapsed();
+    const double bind_started = elapsed();
     late::Driver_options driver;
     if (config.HasMember("characterized_driver_boundary")) {
       if (!config["characterized_driver_boundary"].IsBool()) {
@@ -303,18 +287,17 @@ int main(int argc, char** argv) {
       driver.bounded_boundary = config["bounded_driver_boundary"].GetBool();
     }
     late::Waveform_session proxy(*graph, library, std::move(constraints));
-    const double binding_seconds    = elapsed() - bind_started;
+    const double binding_seconds = elapsed() - bind_started;
     const double evaluation_started = elapsed();
-    const auto   result
-        = proxy.evaluate(rc ? &*rc : nullptr, nullptr, {.capture_feasible_graph = observe_objective, .driver = driver});
-    const double                        evaluation_seconds = elapsed() - evaluation_started;
+    const auto result = proxy.evaluate(rc ? &*rc : nullptr, nullptr, {.capture_feasible_graph = observe_objective, .driver = driver});
+    const double evaluation_seconds = elapsed() - evaluation_started;
     std::optional<tc::Period_objective> objective;
-    const double                        objective_started = elapsed();
+    const double objective_started = elapsed();
     if (observe_objective && result.certified && result.achievable_period_ps) {
       objective = tc::proxy_objective(result);
     }
     const double objective_seconds = elapsed() - objective_started;
-    auto         selected          = strings(config, "pins");
+    auto selected = strings(config, "pins");
     if (include_predecessors && !selected.empty()) {
       std::vector<size_t> pending;
       for (size_t i = 0; i < result.pins.size(); ++i) {
@@ -334,7 +317,7 @@ int main(int argc, char** argv) {
     if (!output) {
       throw std::runtime_error("cannot create native timing output");
     }
-    rapidjson::OStreamWrapper                    stream(output);
+    rapidjson::OStreamWrapper stream(output);
     rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
     writer.StartObject();
     writer.Key("model");
@@ -381,7 +364,7 @@ int main(int argc, char** argv) {
         writer.Uint64(std::count(objective->in_window.begin(), objective->in_window.end(), true));
         std::vector<late::Pair> mass(result.pins.size());
         for (size_t i = 0; i < result.feasible_graph->vertices.size(); ++i) {
-          const auto& vertex                   = result.feasible_graph->vertices[i];
+          const auto& vertex = result.feasible_graph->vertices[i];
           mass[vertex.pin][vertex.transition] += objective->vertex_mass[i];
         }
         writer.Key("pins");
@@ -535,8 +518,8 @@ int main(int argc, char** argv) {
     if (!output) {
       throw std::runtime_error("cannot write native timing output");
     }
-    std::cout << "native timing: " << result.pins.size() << " pins, " << result.unsupported.size()
-              << " coverage issues, evaluation " << evaluation_seconds << " s\n";
+    std::cout << "native timing: " << result.pins.size() << " pins, " << result.unsupported.size() << " coverage issues, evaluation " << evaluation_seconds
+              << " s\n";
     return 0;
   } catch (const std::exception& error) {
     std::cerr << "late_timing_probe: " << error.what() << '\n';

@@ -17,10 +17,7 @@ namespace {
 namespace fs = std::filesystem;
 
 [[noreturn]] void copy_error(const fs::path& source, const fs::path& destination, int error) {
-  throw fs::filesystem_error("cannot export file",
-                             source,
-                             destination,
-                             std::error_code(error ? error : EIO, std::generic_category()));
+  throw fs::filesystem_error("cannot export file", source, destination, std::error_code(error ? error : EIO, std::generic_category()));
 }
 }  // namespace
 
@@ -30,14 +27,14 @@ void copy_export_file(const fs::path& source, const fs::path& destination) {
     copy_error(source, destination, EINVAL);
   }
   std::error_code ec;
-  const auto      target_status = fs::status(destination, ec);
+  const auto target_status = fs::status(destination, ec);
   if (ec && ec != std::errc::no_such_file_or_directory) {
     throw fs::filesystem_error("cannot inspect export destination", source, destination, ec);
   }
   if (fs::exists(target_status) && fs::equivalent(source, destination)) {
     return;
   }
-  const auto    permissions = fs::exists(target_status) ? target_status.permissions() : source_status.permissions();
+  const auto permissions = fs::exists(target_status) ? target_status.permissions() : source_status.permissions();
   std::ifstream input(source, std::ios::binary);
   if (!input) {
     copy_error(source, destination, errno);
@@ -63,7 +60,7 @@ void copy_export_file(const fs::path& source, const fs::path& destination) {
   }
 }
 void export_lef_views(const fs::path& directory, const std::vector<Lef_view>& views, std::vector<std::string>& outputs) {
-  rapidjson::StringBuffer                    json;
+  rapidjson::StringBuffer json;
   rapidjson::Writer<rapidjson::StringBuffer> writer(json);
   writer.StartArray();
   for (const auto& view : views) {

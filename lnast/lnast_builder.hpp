@@ -1,4 +1,6 @@
 
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #pragma once
 
 #include <optional>
@@ -15,9 +17,9 @@ class Lnast_builder {
 public:
   Lnast_builder();
 
-  int                    tmp_var_cnt{0};
+  int tmp_var_cnt{0};
   std::shared_ptr<Lnast> lnast;
-  Lnast_nid              idx_stmts;
+  Lnast_nid idx_stmts;
 
   // ── cursor primitives ────────────────────────────────────────────────────
   // add_child(node):           append `node` under the current idx_stmts.
@@ -32,7 +34,7 @@ public:
   Lnast_nid add_child(const Lnast_node& n) { return lnast->add_child(idx_stmts, n); }
   Lnast_nid add_child(const Lnast_nid& parent, Lnast_ntype::Lnast_ntype_int type) { return lnast->add_child(parent, type); }
   Lnast_nid add_child(const Lnast_nid& parent, const Lnast_node& n) { return lnast->add_child(parent, n); }
-  void      push_stmts(const Lnast_nid& new_stmts) {
+  void push_stmts(const Lnast_nid& new_stmts) {
     stmts_stack_.push(idx_stmts);
     idx_stmts = new_stmts;
   }
@@ -47,7 +49,7 @@ public:
 
   // ── naming ───────────────────────────────────────────────────────────────
   std::string create_lnast_tmp();
-  Lnast_node  mint_tmp_ref() { return Lnast_node::create_ref(create_lnast_tmp()); }
+  Lnast_node mint_tmp_ref() { return Lnast_node::create_ref(create_lnast_tmp()); }
 
   // ── tmp-id scoping (stable SSA/tmp ids) ──────────────────────────────────
   // create_lnast_tmp() mints intermediate/SSA temps in the parser-impossible
@@ -67,7 +69,7 @@ public:
   // The label is the leading identifier run of `dest`; surrounding syntax (a
   // type annotation, field path, or brackets) is dropped so it does not churn
   // the id. An empty/non-identifier `dest` clears the scope (global fallback).
-  void             set_tmp_scope(std::string_view dest);
+  void set_tmp_scope(std::string_view dest);
   std::string_view tmp_scope() const { return tmp_scope_; }
 
   // End-of-build rewrite of the remaining global-counter fallbacks: every
@@ -90,16 +92,14 @@ public:
   // fresh, unique ids.
   class [[nodiscard]] Tmp_scope_guard {
   public:
-    Tmp_scope_guard(Lnast_builder& builder, std::string_view dest) : builder_(builder), prev_(builder.tmp_scope_) {
-      builder.set_tmp_scope(dest);
-    }
+    Tmp_scope_guard(Lnast_builder& builder, std::string_view dest) : builder_(builder), prev_(builder.tmp_scope_) { builder.set_tmp_scope(dest); }
     ~Tmp_scope_guard() { builder_.tmp_scope_ = std::move(prev_); }
-    Tmp_scope_guard(const Tmp_scope_guard&)            = delete;
+    Tmp_scope_guard(const Tmp_scope_guard&) = delete;
     Tmp_scope_guard& operator=(const Tmp_scope_guard&) = delete;
 
   private:
     Lnast_builder& builder_;
-    std::string    prev_;
+    std::string prev_;
   };
 
   void new_lnast(std::string_view name);
@@ -121,7 +121,7 @@ public:
   std::string create_bit_xor_stmts(std::string_view a_var, std::string_view b_var);
   std::string create_red_xor_stmts(std::string_view var_name);
   std::string create_shl_stmts(std::string_view a_var, std::string_view b_var);
-  void        create_assign_stmts(std::string_view a_var, std::string_view b_var);
+  void create_assign_stmts(std::string_view a_var, std::string_view b_var);
   std::string create_tuple_get(std::string_view fields);
 
   std::string create_minus_stmts(std::string_view a_var, std::string_view b_var);
@@ -130,14 +130,14 @@ public:
   std::string create_div_stmts(std::string_view a_var, std::string_view b_var);
   std::string create_mod_stmts(std::string_view a_var, std::string_view b_var);
   std::string create_get_mask_stmts(std::string_view sel_var, std::string_view lo, std::string_view hi);
-  void        create_set_mask_stmts(std::string_view sel_var, std::string_view value, std::string_view lo, std::string_view hi);
+  void create_set_mask_stmts(std::string_view sel_var, std::string_view value, std::string_view lo, std::string_view hi);
 
   // One `concat` lane: a value and the width of the window it occupies.
   // `bits <= 0` means UNDECIDED — the builder emits a `nil` width operand and
   // an upass pass binds it from the value's declared type.
   struct Concat_lane {
     std::string value;
-    int         bits = 0;
+    int bits = 0;
   };
 
   // concat( tmp, v_msb, w_msb, …, v_lsb, w_lsb ) — n-ary bit concatenation,
@@ -178,17 +178,14 @@ public:
   // declare( ref(var), type, const(mode), [init] ). Empty max/min = the
   // prim_type_none sentinel; empty init = no init child (a reg without a
   // reset value passes "nil" explicitly).
-  void create_declare_stmts(std::string_view var, std::string_view mode, std::string_view max_txt, std::string_view min_txt,
-                            std::string_view init = {});
+  void create_declare_stmts(std::string_view var, std::string_view mode, std::string_view max_txt, std::string_view min_txt, std::string_view init = {});
 
   // if/unique_if assembly: create the if node (under the current stmts),
   // then per arm add_if_cond + add_if_stmts; the final add_if_stmts without a
   // preceding cond is the else arm. Pair each add_if_stmts with
   // push_stmts/pop_stmts to fill the branch body.
-  Lnast_nid create_if_stmt(bool unique) {
-    return lnast->add_child(idx_stmts, unique ? Lnast_ntype::create_unique_if() : Lnast_ntype::create_if());
-  }
-  void      add_if_cond(const Lnast_nid& if_nid, std::string_view cond) { add_value_child_pub(if_nid, cond); }
+  Lnast_nid create_if_stmt(bool unique) { return lnast->add_child(idx_stmts, unique ? Lnast_ntype::create_unique_if() : Lnast_ntype::create_if()); }
+  void add_if_cond(const Lnast_nid& if_nid, std::string_view cond) { add_value_child_pub(if_nid, cond); }
   Lnast_nid add_if_stmts(const Lnast_nid& if_nid) { return lnast->add_child(if_nid, Lnast_ntype::create_stmts()); }
 
   // Public leaf insertion for callers assembling structural nodes (if/io/...):
@@ -207,21 +204,21 @@ public:
   // Only an EXACT claim may be recorded: a wrong width here silently deletes a
   // truncation the value actually needed. Nothing is recorded for a value that
   // can be negative or that carries unknown bits past `bits`.
-  void               note_unsigned_bits(std::string_view name, int bits);
+  void note_unsigned_bits(std::string_view name, int bits);
   // The recorded width of a temp, or the literal's own width when `name` is a
   // non-negative integer constant (a literal needs no truncation either). Empty
   // when nothing is known.
   std::optional<int> unsigned_bits(std::string_view name) const;
   // True when `name`'s value provably fits unsigned in `bits` bits.
-  bool               fits_unsigned(std::string_view name, int bits) const {
+  bool fits_unsigned(std::string_view name, int bits) const {
     auto w = unsigned_bits(name);
     return w && *w <= bits;
   }
 
 private:
-  Lnast_nid   add_ref_child(const Lnast_nid& parent, std::string_view name);
-  Lnast_nid   add_const_child(const Lnast_nid& parent, std::string_view value);
-  Lnast_nid   add_value_child(const Lnast_nid& parent, std::string_view value);
+  Lnast_nid add_ref_child(const Lnast_nid& parent, std::string_view name);
+  Lnast_nid add_const_child(const Lnast_nid& parent, std::string_view value);
+  Lnast_nid add_value_child(const Lnast_nid& parent, std::string_view value);
   std::string emit_unary_result(Lnast_ntype::Lnast_ntype_int op_type, std::string_view operand);
   std::string emit_binary_result(Lnast_ntype::Lnast_ntype_int op_type, std::string_view lhs, std::string_view rhs);
 
@@ -230,7 +227,7 @@ private:
   // tmp-id scoping state (see set_tmp_scope). tmp_scope_ empty => global %N
   // fallback via tmp_var_cnt; otherwise temps are `%<tmp_scope_>_<counter>`
   // where the counter is per-label and monotonic for the whole lnast.
-  std::string                           tmp_scope_;
+  std::string tmp_scope_;
   absl::flat_hash_map<std::string, int> tmp_label_cnt_;
   // note_unsigned_bits() bookkeeping, per lnast (cleared by new_lnast).
   absl::flat_hash_map<std::string, int> tmp_ubits_;

@@ -32,7 +32,7 @@ bool ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 
 // The index just past the bracket that closes the '(' or '{' at `open`.
 size_t close_of(std::string_view text, size_t open, const std::string& path) {
   const char opener = text[open], closer = opener == '(' ? ')' : '}';
-  size_t     depth = 0;
+  size_t depth = 0;
   for (size_t at = open; at < text.size(); ++at) {
     const char c = text[at];
     if (c == '"') {
@@ -78,18 +78,18 @@ std::string_view rstrip(std::string_view s) {
 
 // Whitespace-insensitive identity of a group body (FNV-1a over the text with every blank run as one space).
 uint64_t body_hash(std::string_view text) {
-  uint64_t h     = 1469598103934665603ull;
-  bool     blank = false, any = false;
+  uint64_t h = 1469598103934665603ull;
+  bool blank = false, any = false;
   for (const char c : text) {
     if (is_space(c)) {
       blank = any;
       continue;
     }
     if (blank) {
-      h     = (h ^ static_cast<uint64_t>(' ')) * 1099511628211ull;
+      h = (h ^ static_cast<uint64_t>(' ')) * 1099511628211ull;
       blank = false;
     }
-    h   = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+    h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
     any = true;
   }
   return h;
@@ -97,27 +97,26 @@ uint64_t body_hash(std::string_view text) {
 
 struct Group {
   std::string_view kind;
-  std::string      name;
+  std::string name;
   std::string_view text;  // `kind (name) { ... }`, verbatim
-  uint64_t         hash = 0;
+  uint64_t hash = 0;
 };
 
 // One library group of a source.
 struct Parsed {
-  std::string        path, name, header, units, condition;
+  std::string path, name, header, units, condition;
   std::vector<Group> groups;
-  bool               rewritten  = false;
-  bool               whole_file = false;  // the only library group of its source
-  size_t             cells      = 0;
+  bool rewritten = false;
+  bool whole_file = false;  // the only library group of its source
+  size_t cells = 0;
 };
 
-constexpr std::array<std::string_view, 6> kUnitKeys{
-    "time_unit", "capacitive_load_unit", "voltage_unit", "current_unit", "leakage_power_unit", "pulling_resistance_unit"};
+constexpr std::array<std::string_view, 6> kUnitKeys{"time_unit",    "capacitive_load_unit", "voltage_unit",
+                                                    "current_unit", "leakage_power_unit",   "pulling_resistance_unit"};
 constexpr std::array<std::string_view, 3> kConditionKeys{"nom_process", "nom_voltage", "nom_temperature"};
 
 bool is_template(std::string_view kind) {
-  return kind == "lu_table_template" || kind == "power_lut_template" || kind == "output_current_template"
-         || kind == "pg_current_template";
+  return kind == "lu_table_template" || kind == "power_lut_template" || kind == "output_current_template" || kind == "pg_current_template";
 }
 
 std::string normalized_unit(std::string_view value) {
@@ -158,22 +157,22 @@ void parse_body(std::string_view text, size_t at, size_t end, Parsed& lib) {
     while (at < end && ident_char(text[at])) {
       ++at;
     }
-    const auto key  = text.substr(start, at - start);
+    const auto key = text.substr(start, at - start);
     const auto next = skip_blank(text, at);
     if (next < end && text[next] == '(') {
       const auto close = close_of(text, next, lib.path);
-      const auto args  = text.substr(next + 1, close - next - 2);
+      const auto args = text.substr(next + 1, close - next - 2);
       const auto after = skip_blank(text, close);
       if (after < end && text[after] == '{') {
         const auto group_end = close_of(text, after, lib.path);
-        Group      group{.kind = key, .name = unquote(args), .text = text.substr(start, group_end - start)};
-        group.hash  = body_hash(group.text);
-        lib.cells  += key == "cell";
+        Group group{.kind = key, .name = unquote(args), .text = text.substr(start, group_end - start)};
+        group.hash = body_hash(group.text);
+        lib.cells += key == "cell";
         lib.groups.push_back(std::move(group));
         at = group_end;
         continue;
       }
-      at         = after < end && text[after] == ';' ? after + 1 : close;  // a complex attribute
+      at = after < end && text[after] == ';' ? after + 1 : close;  // a complex attribute
       attrs[key] = std::string(args);
       lib.header.append(text.substr(start, at - start));
       continue;
@@ -194,30 +193,29 @@ void parse_body(std::string_view text, size_t at, size_t end, Parsed& lib) {
         ++stop;
       }
       attrs[key] = unquote(text.substr(begin, stop - begin));
-      at         = stop < end && text[stop] == ';' ? stop + 1 : stop;
+      at = stop < end && text[stop] == ';' ? stop + 1 : stop;
       lib.header.append(text.substr(start, at - start));
       continue;
     }
     lib.header.append(key);
   }
   for (const auto key : kUnitKeys) {
-    const auto it  = attrs.find(key);
-    lib.units     += std::string(key) + "=" + (it == attrs.end() ? std::string{} : normalized_unit(it->second)) + ";";
+    const auto it = attrs.find(key);
+    lib.units += std::string(key) + "=" + (it == attrs.end() ? std::string{} : normalized_unit(it->second)) + ";";
   }
   bool any = false;
   for (const auto key : kConditionKeys) {
-    const auto  it = attrs.find(key);
+    const auto it = attrs.find(key);
     std::string value{"?"};
     if (it != attrs.end()) {
-      char*        tail   = nullptr;
+      char* tail = nullptr;
       const double number = std::strtod(it->second.c_str(), &tail);
       if (tail != it->second.c_str() && skip_blank(it->second, tail - it->second.c_str()) == it->second.size()) {
         value = std::format("{}", number);
-        any   = true;
+        any = true;
       }
     }
-    lib.condition += std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(key[4])))) + value
-                     + (key == kConditionKeys.back() ? "" : "_");
+    lib.condition += std::string(1, static_cast<char>(std::toupper(static_cast<unsigned char>(key[4])))) + value + (key == kConditionKeys.back() ? "" : "_");
   }
   if (!any) {
     lib.condition.clear();
@@ -242,10 +240,10 @@ void parse_source(const Liberty_source& source, std::string_view text, bool rewr
       throw std::invalid_argument(source.path + ": expected a Liberty library group");
     }
     const auto end = close_of(text, brace, source.path);
-    Parsed     lib;
+    Parsed lib;
     lib.rewritten = rewritten;
-    lib.path      = source.path;
-    lib.name      = unquote(text.substr(open + 1, close - open - 2));
+    lib.path = source.path;
+    lib.name = unquote(text.substr(open + 1, close - open - 2));
     parse_body(text, brace + 1, end - 1, lib);
     out.push_back(std::move(lib));
     at = end;
@@ -260,7 +258,7 @@ void parse_source(const Liberty_source& source, std::string_view text, bool rewr
 bool units_differ(std::string_view a, std::string_view b) {
   for (size_t i = 0; i < kUnitKeys.size(); ++i) {
     const auto value = [&](std::string_view units) {
-      const auto key  = std::string(kUnitKeys[i]) + "=";
+      const auto key = std::string(kUnitKeys[i]) + "=";
       const auto from = units.find(key) + key.size();
       return units.substr(from, units.find(';', from) - from);
     };
@@ -324,8 +322,8 @@ std::string rewrite_references(std::string_view text, const std::map<std::string
     at = close_of(text, open, path);
     if (const auto it = renames.find(unquote(text.substr(open + 1, at - open - 2))); it != renames.end()) {
       out.append(text.substr(copied, open - copied));
-      out    += "(" + it->second + ")";
-      copied  = at;
+      out += "(" + it->second + ")";
+      copied = at;
     }
   }
   out.append(text.substr(copied));
@@ -340,8 +338,8 @@ std::string examples(const std::vector<std::string>& names) {
   return names.size() > 3 ? out + ", ..." : out;
 }
 
-Liberty_corner build_corner(std::string name, const std::vector<const Parsed*>& members, const std::string* condition,
-                            std::vector<std::string>& warnings, std::set<std::string>& cells) {
+Liberty_corner build_corner(std::string name, const std::vector<const Parsed*>& members, const std::string* condition, std::vector<std::string>& warnings,
+                            std::set<std::string>& cells) {
   Liberty_corner corner;
   corner.name = std::move(name);
   for (const auto* lib : members) {
@@ -351,7 +349,7 @@ Liberty_corner build_corner(std::string name, const std::vector<const Parsed*>& 
   }
   if (members.size() == 1 && members.front()->whole_file && !members.front()->rewritten) {
     corner.verbatim = true;
-    corner.cells    = members.front()->cells;
+    corner.cells = members.front()->cells;
     for (const auto& group : members.front()->groups) {
       if (group.kind == "cell") {
         cells.insert(group.name);
@@ -360,15 +358,13 @@ Liberty_corner build_corner(std::string name, const std::vector<const Parsed*>& 
     return corner;
   }
   // A shared library can be first in the input list. Use a corner-specific header for PVT and timing defaults.
-  const auto  header = condition == nullptr
-                           ? members.begin()
-                           : std::ranges::find_if(members, [&](const Parsed* lib) { return lib->condition == *condition; });
-  const auto& base   = **header;
-  corner.text        = "library (" + base.name + "_merged) {\n";
+  const auto header = condition == nullptr ? members.begin() : std::ranges::find_if(members, [&](const Parsed* lib) { return lib->condition == *condition; });
+  const auto& base = **header;
+  corner.text = "library (" + base.name + "_merged) {\n";
   corner.text.append(rstrip(base.header));
   corner.text.push_back('\n');
   std::map<std::pair<std::string_view, std::string>, std::vector<uint64_t>> seen;
-  std::set<std::string>                                                     template_names;
+  std::set<std::string> template_names;
   for (const auto* lib : members) {
     for (const auto& group : lib->groups) {
       if (is_template(group.kind)) {
@@ -377,7 +373,7 @@ Liberty_corner build_corner(std::string name, const std::vector<const Parsed*>& 
     }
   }
   for (size_t index = 0; index < members.size(); ++index) {
-    const auto&                        lib = *members[index];
+    const auto& lib = *members[index];
     std::map<std::string, std::string> renames;
     for (const auto& group : lib.groups) {
       if (!is_template(group.kind)) {
@@ -394,14 +390,14 @@ Liberty_corner build_corner(std::string name, const std::vector<const Parsed*>& 
     }
     std::vector<std::string> differing;
     for (const auto& group : lib.groups) {
-      std::string      rewritten;
+      std::string rewritten;
       std::string_view body = group.text;
-      std::string      id   = group.name;
-      uint64_t         hash = group.hash;
+      std::string id = group.name;
+      uint64_t hash = group.hash;
       if (!renames.empty()) {
         rewritten = rewrite_references(group.text, renames, lib.path);
-        body      = rewritten;
-        hash      = body_hash(body);
+        body = rewritten;
+        hash = body_hash(body);
         if (const auto it = renames.find(id); is_template(group.kind) && it != renames.end()) {
           id = it->second;
         }
@@ -426,10 +422,7 @@ Liberty_corner build_corner(std::string name, const std::vector<const Parsed*>& 
       warnings.push_back(
           std::format("{}: {} cell{} defined earlier in the list with a different model at the same operating "
                       "condition{}; the first definition is kept ({})",
-                      lib.path,
-                      differing.size(),
-                      differing.size() == 1 ? " is" : "s are",
-                      lib.condition.empty() ? std::string{} : " (" + lib.condition + ")",
+                      lib.path, differing.size(), differing.size() == 1 ? " is" : "s are", lib.condition.empty() ? std::string{} : " (" + lib.condition + ")",
                       examples(differing)));
     }
   }
@@ -443,7 +436,7 @@ Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources) {
   if (sources.empty()) {
     throw std::invalid_argument("no Liberty file");
   }
-  std::vector<Parsed>     libs;
+  std::vector<Parsed> libs;
   std::deque<std::string> rewritten;  // group string_views live until the corners are assembled
   for (const auto& source : sources) {
     std::optional<std::string> resolved;
@@ -452,7 +445,7 @@ Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources) {
     } catch (const std::invalid_argument& error) {
       throw std::invalid_argument(source.path + ": " + error.what());
     }
-    std::string_view text     = resolved ? rewritten.emplace_back(std::move(*resolved)) : source.text;
+    std::string_view text = resolved ? rewritten.emplace_back(std::move(*resolved)) : source.text;
     parse_source(source, text, resolved.has_value(), libs);
   }
   // A cell two libraries model differently at different operating conditions makes both corner-specific.
@@ -477,7 +470,7 @@ Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources) {
     }
   }
   // The units of the list are those of most of its cells; a library of other units is not merged.
-  Liberty_plan      plan;
+  Liberty_plan plan;
   std::vector<char> separate(libs.size(), 0);
   {
     std::map<std::string_view, size_t> cells_of;
@@ -485,7 +478,7 @@ Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources) {
       cells_of[lib.units] += lib.cells + 1;
     }
     std::string_view base;
-    size_t           most = 0;
+    size_t most = 0;
     for (const auto& lib : libs) {  // list order breaks a tie
       if (cells_of[lib.units] > most) {
         most = cells_of[lib.units];
@@ -497,14 +490,10 @@ Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources) {
         continue;
       }
       if (cornered[i] || !libs[i].whole_file) {
-        throw std::invalid_argument(
-            std::format("{}: library '{}' uses other units than the rest of the list ({} against {}) and {}",
-                        libs[i].path,
-                        libs[i].name,
-                        libs[i].units,
-                        base,
-                        cornered[i] ? "models cells another corner also defines; it cannot be merged or kept apart"
-                                    : "shares its file with another library group; give it a file of its own"));
+        throw std::invalid_argument(std::format("{}: library '{}' uses other units than the rest of the list ({} against {}) and {}", libs[i].path,
+                                                libs[i].name, libs[i].units, base,
+                                                cornered[i] ? "models cells another corner also defines; it cannot be merged or kept apart"
+                                                            : "shares its file with another library group; give it a file of its own"));
       }
       separate[i] = 1;
       plan.separate.push_back(libs[i].path);
@@ -521,7 +510,7 @@ Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources) {
     }
   }
   std::vector<std::set<std::string>> cells;
-  const auto                         add_corner = [&](std::string name, const std::string* condition) {
+  const auto add_corner = [&](std::string name, const std::string* condition) {
     std::vector<const Parsed*> members;
     for (size_t i = 0; i < libs.size(); ++i) {
       if (!separate[i] && (!cornered[i] || condition == nullptr || libs[i].condition == *condition)) {
@@ -553,12 +542,8 @@ Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources) {
         std::vector<std::string> missing;
         std::ranges::set_difference(cells[b], cells[a], std::back_inserter(missing));
         if (a != b && !missing.empty()) {
-          plan.warnings.push_back(std::format("corner {} lacks {} cell{} that corner {} defines ({})",
-                                              plan.corners[a].name,
-                                              missing.size(),
-                                              missing.size() == 1 ? "" : "s",
-                                              plan.corners[b].name,
-                                              examples(missing)));
+          plan.warnings.push_back(std::format("corner {} lacks {} cell{} that corner {} defines ({})", plan.corners[a].name, missing.size(),
+                                              missing.size() == 1 ? "" : "s", plan.corners[b].name, examples(missing)));
         }
       }
     }

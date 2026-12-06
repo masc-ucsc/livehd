@@ -27,7 +27,7 @@ namespace livehd::sweep {
 
 struct Flatten_stats {
   size_t inlined = 0;  // instances spliced into a root
-  size_t kept    = 0;  // instances left alone (no body, a rolled loop, refused)
+  size_t kept = 0;     // instances left alone (no body, a rolled loop, refused)
 };
 
 // Where each flop of a flattened root came from: the instance context tree
@@ -37,11 +37,11 @@ struct Flatten_stats {
 // flop in that context's definition. Filled by flatten() for a single root.
 struct Flat_origin {
   struct Context {
-    int32_t   parent = -1;
-    hhds::Nid sub    = 0;
-    hhds::Gid def    = 0;
+    int32_t parent = -1;
+    hhds::Nid sub = 0;
+    hhds::Gid def = 0;
   };
-  std::vector<Context>                                                  contexts;
+  std::vector<Context> contexts;
   absl::flat_hash_map<hhds::Class_index, std::pair<int32_t, hhds::Nid>> flops;
   absl::flat_hash_map<hhds::Class_index, std::pair<int32_t, hhds::Nid>> memories;  // the same, per Memory node
 };
@@ -60,27 +60,27 @@ std::vector<std::shared_ptr<hhds::Graph>> reachable_closure(const std::vector<st
 size_t refine_unknown(hhds::Graph& g);
 
 struct State_options {
-  bool                                                      unobserved      = true;  // also remove state bits nothing can observe
+  bool unobserved = true;  // also remove state bits nothing can observe
   // A property marker instance (fproperty / lgassert / lgundef) observes the signals it
   // reads: dropping their cone would change an assertion that cgen emits or the
   // simulator evaluates. In a synthesis flow the markers have no hardware, so
   // `lhd synth` clears this and the logic only they read is dead.
-  bool                                                      observe_markers = true;
+  bool observe_markers = true;
   // Provenance hooks, called while a flop is rebuilt: `on_fold(old, bit, value)` for every bit cut out of
   // `old` (value 0/1: a constant bit that reads it; 2: an unobserved bit, which reads 0), and `on_run(old, lo, hi, run)` for
   // every narrower flop `run` that keeps bits [lo, hi) of `old` (its bit 0 is old bit lo).
   std::function<void(const hhds::Node_class&, int, int8_t)> on_fold;
   std::function<void(const hhds::Node_class&, int, int, const hhds::Node_class&)> on_run;
   // Called with each memory removed because none of its read data is observed (its readers read 0).
-  std::function<void(const hhds::Node_class&)>                                    on_memory_dropped;
+  std::function<void(const hhds::Node_class&)> on_memory_dropped;
 };
 
 struct State_stats {
-  size_t const_bits     = 0;  // flop bits replaced by a constant
-  size_t dead_bits      = 0;  // unobserved flop bits removed
-  size_t dead_memories  = 0;  // memories none of whose read data is observed, removed
-  size_t flops_rebuilt  = 0;  // flop nodes replaced by narrower ones (or constants)
-  size_t fix_rounds     = 0;  // evaluation rounds of the constant-state fixpoint
+  size_t const_bits = 0;     // flop bits replaced by a constant
+  size_t dead_bits = 0;      // unobserved flop bits removed
+  size_t dead_memories = 0;  // memories none of whose read data is observed, removed
+  size_t flops_rebuilt = 0;  // flop nodes replaced by narrower ones (or constants)
+  size_t fix_rounds = 0;     // evaluation rounds of the constant-state fixpoint
   [[nodiscard]] bool changed() const { return const_bits != 0 || dead_bits != 0 || dead_memories != 0; }
 };
 

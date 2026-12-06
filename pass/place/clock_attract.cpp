@@ -29,8 +29,8 @@ double distance(std::pair<double, double> c, std::span<const double> x, std::spa
 }
 }  // namespace
 
-Leaf_group_refine_stats refine_leaf_groups(std::vector<Clock_leaf_group>& groups, std::span<const double> x,
-                                           std::span<const double> y, const Leaf_group_refine& rule) {
+Leaf_group_refine_stats refine_leaf_groups(std::vector<Clock_leaf_group>& groups, std::span<const double> x, std::span<const double> y,
+                                           const Leaf_group_refine& rule) {
   Leaf_group_refine_stats stats;
   if (!rule.active()) {
     return stats;
@@ -56,7 +56,7 @@ Leaf_group_refine_stats refine_leaf_groups(std::vector<Clock_leaf_group>& groups
         }
         const double dist = std::abs(centre[h].first - centre[g].first) + std::abs(centre[h].second - centre[g].second);
         if ((rule.reach <= 0 || dist <= rule.reach) && dist < best_distance) {
-          best          = h;
+          best = h;
           best_distance = dist;
         }
       }
@@ -76,7 +76,7 @@ Leaf_group_refine_stats refine_leaf_groups(std::vector<Clock_leaf_group>& groups
       continue;
     }
     if (rule.reach > 0) {
-      const auto c      = centre[g];
+      const auto c = centre[g];
       const auto before = members.size();
       std::erase_if(members, [&](int m) { return distance(c, x, y, m) > rule.reach; });
       stats.reach_dropped += before - members.size();

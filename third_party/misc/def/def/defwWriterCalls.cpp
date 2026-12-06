@@ -94,11 +94,11 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 
 /* NEW CALLBACK - then place it here. */
 
-int        defWRetVal;
+int defWRetVal;
 extern int defwHasInit;
 extern int defwHasInitCbk;
 
-DEFI_LOG_FUNCTION         defwErrorLogFunction;
+DEFI_LOG_FUNCTION defwErrorLogFunction;
 DEFI_WARNING_LOG_FUNCTION defwWarningLogFunction;
 
 #define WRITER_CALLBACK(func, type)                      \
@@ -119,9 +119,9 @@ DEFI_WARNING_LOG_FUNCTION defwWarningLogFunction;
 //
 /////////////////////////////////////
 
-defiUserData defwUserData       = 0;
-static char* defwFileName       = 0;
-static int   defwRegisterUnused = 0;
+defiUserData defwUserData = 0;
+static char* defwFileName = 0;
+static int defwRegisterUnused = 0;
 
 extern FILE* defwFile;
 
@@ -173,39 +173,39 @@ defwVoidCbkFnType defwCallbacksSeq[MAXCBS] = {
 // the optional and required callbacks and
 // if default routines are available
 int defwCallbacksReq[MAXCBS][2] = {
-    {0, 0},  // Version
-    {0, 0},  // CaseSensitive
-    {0, 0},  // Divider
-    {0, 0},  // BusBit
-    {1, 0},  // Design
-    {0, 0},  // Tech
-    {0, 0},  // Array
-    {0, 0},  // FloorPlan
-    {0, 0},  // Units
-    {0, 0},  // History
-    {0, 0},  // PropDef
-    {0, 0},  // DieArea
-    {0, 0},  // Row
-    {0, 0},  // Track
-    {0, 0},  // GcellGrid
-    {0, 0},  // DefaultCap
-    {0, 0},  // Canplace
-    {0, 0},  // CannotOccupy
-    {0, 0},  // Via
-    {0, 0},  // Region
-    {0, 0},  // Component
-    {0, 0},  // Pin
-    {0, 0},  // PinProp
-    {0, 0},  // SNet
-    {0, 0},  // Net
-    {0, 0},  // IOTiming
-    {0, 0},  // Scanchain
-    {0, 0},  // Constraint
-    {0, 0},  // Assertion pre 5.2
-    {0, 0},  // Group
-    {0, 0},  // Blockage
-    {0, 0},  // Ext
-    {1, 0},  // DesignEnd
+    {0, 0}, // Version
+    {0, 0}, // CaseSensitive
+    {0, 0}, // Divider
+    {0, 0}, // BusBit
+    {1, 0}, // Design
+    {0, 0}, // Tech
+    {0, 0}, // Array
+    {0, 0}, // FloorPlan
+    {0, 0}, // Units
+    {0, 0}, // History
+    {0, 0}, // PropDef
+    {0, 0}, // DieArea
+    {0, 0}, // Row
+    {0, 0}, // Track
+    {0, 0}, // GcellGrid
+    {0, 0}, // DefaultCap
+    {0, 0}, // Canplace
+    {0, 0}, // CannotOccupy
+    {0, 0}, // Via
+    {0, 0}, // Region
+    {0, 0}, // Component
+    {0, 0}, // Pin
+    {0, 0}, // PinProp
+    {0, 0}, // SNet
+    {0, 0}, // Net
+    {0, 0}, // IOTiming
+    {0, 0}, // Scanchain
+    {0, 0}, // Constraint
+    {0, 0}, // Assertion pre 5.2
+    {0, 0}, // Group
+    {0, 0}, // Blockage
+    {0, 0}, // Ext
+    {1, 0}, // DesignEnd
              // Add NEW CALLBACK here
 };
 
@@ -249,16 +249,15 @@ char defwSectionNames[MAXCBS][80] = {
 
 // the call back types from the defwCallbackType_e
 defwCallbackType_e defwCallbacksType[MAXCBS] = {
-    defwVersionCbkType,    defwCaseSensitiveCbkType, defwDividerCbkType,      defwBusBitCbkType, defwDesignCbkType,
-    defwTechCbkType,       defwArrayCbkType,         defwFloorPlanCbkType,    defwUnitsCbkType,  defwHistoryCbkType,
-    defwPropDefCbkType,    defwDieAreaCbkType,       defwRowCbkType,          defwTrackCbkType,  defwGcellGridCbkType,
-    defwDefaultCapCbkType, defwCanplaceCbkType,      defwCannotOccupyCbkType, defwViaCbkType,    defwRegionCbkType,
-    defwComponentCbkType,  defwPinCbkType,           defwPinPropCbkType,      defwSNetCbkType,   defwNetCbkType,
-    defwIOTimingCbkType,   defwScanchainCbkType,     defwConstraintCbkType,
+    defwVersionCbkType,   defwCaseSensitiveCbkType, defwDividerCbkType,   defwBusBitCbkType,     defwDesignCbkType,   defwTechCbkType,
+    defwArrayCbkType,     defwFloorPlanCbkType,     defwUnitsCbkType,     defwHistoryCbkType,    defwPropDefCbkType,  defwDieAreaCbkType,
+    defwRowCbkType,       defwTrackCbkType,         defwGcellGridCbkType, defwDefaultCapCbkType, defwCanplaceCbkType, defwCannotOccupyCbkType,
+    defwViaCbkType,       defwRegionCbkType,        defwComponentCbkType, defwPinCbkType,        defwPinPropCbkType,  defwSNetCbkType,
+    defwNetCbkType,       defwIOTimingCbkType,      defwScanchainCbkType, defwConstraintCbkType,
     defwAssertionCbkType,  // pre 5.2
     defwGroupCbkType,
     defwBlockageCbkType,  // 5.4
-    defwExtCbkType,        defwDesignEndCbkType
+    defwExtCbkType,       defwDesignEndCbkType
     // Add NEW TYPES here
 };
 
@@ -286,7 +285,7 @@ int defwWrite(FILE* f, const char* fName, defiUserData uData) {
   }
 
   defwFileName = (char*)fName;
-  defwFile     = f;
+  defwFile = f;
   defwUserData = uData;
 
   // Loop through the list of callbacks and call the user define
@@ -359,41 +358,41 @@ void defwPrintUnusedCallbacks(FILE* f) {
       }
       first = 0;
       switch ((defwCallbackType_e)i) {
-        case defwVersionCbkType: fprintf(f, "Version"); break;
+        case defwVersionCbkType      : fprintf(f, "Version"); break;
         case defwCaseSensitiveCbkType: fprintf(f, "CaseSensitive"); break;
-        case defwDividerCbkType: fprintf(f, "Divider"); break;
-        case defwBusBitCbkType: fprintf(f, "BusBit"); break;
-        case defwDesignCbkType: fprintf(f, "Design"); break;
-        case defwTechCbkType: fprintf(f, "Technology"); break;
-        case defwArrayCbkType: fprintf(f, "Array"); break;
-        case defwFloorPlanCbkType: fprintf(f, "FloorPlan"); break;
-        case defwUnitsCbkType: fprintf(f, "Units"); break;
-        case defwHistoryCbkType: fprintf(f, "History"); break;
-        case defwPropDefCbkType: fprintf(f, "PropertyDefinition"); break;
-        case defwDieAreaCbkType: fprintf(f, "DieArea"); break;
-        case defwRowCbkType: fprintf(f, "Row"); break;
-        case defwTrackCbkType: fprintf(f, "Track"); break;
-        case defwGcellGridCbkType: fprintf(f, "GcellGrid"); break;
-        case defwDefaultCapCbkType: fprintf(f, "DefaultCap"); break;
-        case defwCanplaceCbkType: fprintf(f, "Canplace"); break;
-        case defwCannotOccupyCbkType: fprintf(f, "CannotOccupy"); break;
-        case defwViaCbkType: fprintf(f, "Via"); break;
-        case defwRegionCbkType: fprintf(f, "Region"); break;
-        case defwComponentCbkType: fprintf(f, "Component"); break;
-        case defwPinCbkType: fprintf(f, "Pin"); break;
-        case defwPinPropCbkType: fprintf(f, "PinProperty"); break;
-        case defwSNetCbkType: fprintf(f, "SpecialNet"); break;
-        case defwNetCbkType: fprintf(f, "Net"); break;
-        case defwIOTimingCbkType: fprintf(f, "IOTiming"); break;
-        case defwScanchainCbkType: fprintf(f, "Scanchain"); break;
-        case defwConstraintCbkType: fprintf(f, "Constraint"); break;
-        case defwAssertionCbkType: fprintf(f, "Assertion"); break;
-        case defwGroupCbkType: fprintf(f, "Group"); break;
-        case defwBlockageCbkType: fprintf(f, "Blockages"); break;
-        case defwExtCbkType: fprintf(f, "Extension"); break;
-        case defwDesignEndCbkType: fprintf(f, "DesignEnd"); break;
+        case defwDividerCbkType      : fprintf(f, "Divider"); break;
+        case defwBusBitCbkType       : fprintf(f, "BusBit"); break;
+        case defwDesignCbkType       : fprintf(f, "Design"); break;
+        case defwTechCbkType         : fprintf(f, "Technology"); break;
+        case defwArrayCbkType        : fprintf(f, "Array"); break;
+        case defwFloorPlanCbkType    : fprintf(f, "FloorPlan"); break;
+        case defwUnitsCbkType        : fprintf(f, "Units"); break;
+        case defwHistoryCbkType      : fprintf(f, "History"); break;
+        case defwPropDefCbkType      : fprintf(f, "PropertyDefinition"); break;
+        case defwDieAreaCbkType      : fprintf(f, "DieArea"); break;
+        case defwRowCbkType          : fprintf(f, "Row"); break;
+        case defwTrackCbkType        : fprintf(f, "Track"); break;
+        case defwGcellGridCbkType    : fprintf(f, "GcellGrid"); break;
+        case defwDefaultCapCbkType   : fprintf(f, "DefaultCap"); break;
+        case defwCanplaceCbkType     : fprintf(f, "Canplace"); break;
+        case defwCannotOccupyCbkType : fprintf(f, "CannotOccupy"); break;
+        case defwViaCbkType          : fprintf(f, "Via"); break;
+        case defwRegionCbkType       : fprintf(f, "Region"); break;
+        case defwComponentCbkType    : fprintf(f, "Component"); break;
+        case defwPinCbkType          : fprintf(f, "Pin"); break;
+        case defwPinPropCbkType      : fprintf(f, "PinProperty"); break;
+        case defwSNetCbkType         : fprintf(f, "SpecialNet"); break;
+        case defwNetCbkType          : fprintf(f, "Net"); break;
+        case defwIOTimingCbkType     : fprintf(f, "IOTiming"); break;
+        case defwScanchainCbkType    : fprintf(f, "Scanchain"); break;
+        case defwConstraintCbkType   : fprintf(f, "Constraint"); break;
+        case defwAssertionCbkType    : fprintf(f, "Assertion"); break;
+        case defwGroupCbkType        : fprintf(f, "Group"); break;
+        case defwBlockageCbkType     : fprintf(f, "Blockages"); break;
+        case defwExtCbkType          : fprintf(f, "Extension"); break;
+        case defwDesignEndCbkType    : fprintf(f, "DesignEnd"); break;
         /* NEW CALLBACK  add the print here */
-        default: fprintf(f, "BOGUS ENTRY"); break;
+        default                      : fprintf(f, "BOGUS ENTRY"); break;
       }
       fprintf(f, " %d\n", defwUnusedCount[i]);
     }

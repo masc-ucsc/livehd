@@ -49,13 +49,13 @@ defiAssertion::defiAssertion(defrData* data) : defData(data) { Init(); }
 defiAssertion::~defiAssertion() { Destroy(); }
 
 void defiAssertion::Init() {
-  netName_       = (char*)malloc(32);
+  netName_ = (char*)malloc(32);
   netNameLength_ = 32;
-  numItems_      = 0;
+  numItems_ = 0;
   clear();
   numItemsAllocated_ = 16;
-  items_             = (int**)malloc(sizeof(char*) * 16);
-  itemTypes_         = (char*)malloc(16);
+  items_ = (int**)malloc(sizeof(char*) * 16);
+  itemTypes_ = (char*)malloc(16);
 }
 
 void defiAssertion::Destroy() {
@@ -65,20 +65,20 @@ void defiAssertion::Destroy() {
 }
 
 void defiAssertion::clear() {
-  int                    i;
+  int i;
   struct defiAssertPath* s;
 
   if (netName_) {
     *(netName_) = '\0';
   }
-  isSum_        = 0;
-  isDiff_       = 0;
-  isAssertion_  = 0;
-  hasRiseMin_   = 0;
-  hasRiseMax_   = 0;
-  hasFallMin_   = 0;
-  hasFallMax_   = 0;
-  isDelay_      = 0;
+  isSum_ = 0;
+  isDiff_ = 0;
+  isAssertion_ = 0;
+  hasRiseMin_ = 0;
+  hasRiseMax_ = 0;
+  hasFallMin_ = 0;
+  hasFallMax_ = 0;
+  isDelay_ = 0;
   isWiredlogic_ = 0;
 
   for (i = 0; i < numItems_; i++) {
@@ -95,7 +95,7 @@ void defiAssertion::clear() {
       defiError(0, 6009, "ERROR (DEFPARSE-6009): An invalid attribute type has encounter while cleanning the memory.", defData);
     }
     itemTypes_[i] = 'B';  // bogus
-    items_[i]     = 0;
+    items_[i] = 0;
   }
 
   numItems_ = 0;
@@ -110,8 +110,7 @@ void defiAssertion::setWiredlogicMode() { isWiredlogic_ = 1; }
 void defiAssertion::setWiredlogic(const char* name, double dist) {
   int len = strlen(name) + 1;
   if (isDelay_) {
-    defiError(0,
-              6201,
+    defiError(0, 6201,
               "ERROR (DEFPARS-6201): Unable to process the DEF file. Both WIREDLOGIC and DELAY statements are defined in "
               "constraint/assertion.\nUpdate the DEF file to define either a WIREDLOGIC or DELAY statement only.",
               defData);
@@ -119,7 +118,7 @@ void defiAssertion::setWiredlogic(const char* name, double dist) {
   isWiredlogic_ = 1;
   if (netNameLength_ < len) {
     free(netName_);
-    netName_       = (char*)malloc(len);
+    netName_ = (char*)malloc(len);
     netNameLength_ = len;
   }
   strcpy(netName_, defData->DEFCASE(name));
@@ -128,8 +127,7 @@ void defiAssertion::setWiredlogic(const char* name, double dist) {
 
 void defiAssertion::setDelay() {
   if (isWiredlogic_) {
-    defiError(0,
-              6201,
+    defiError(0, 6201,
               "ERROR (DEFPARS-6201): Unable to process the DEF file. Both WIREDLOGIC and DELAY statements are defined in "
               "constraint/assertion.\nUpdate the DEF file to define either a WIREDLOGIC or DELAY statement only.",
               defData);
@@ -139,8 +137,7 @@ void defiAssertion::setDelay() {
 
 void defiAssertion::setSum() {
   if (isDiff_) {
-    defiError(0,
-              6202,
+    defiError(0, 6202,
               "ERROR (DEPPARS-6202): Unable to process the DEF file. Both SUM and DIFF statements are defined in "
               "constraint/assertion.\nUpdate the DEF file to define either a SUM or DIFF statement only.",
               defData);
@@ -152,8 +149,7 @@ void defiAssertion::unsetSum() { isSum_ = 0; }
 
 void defiAssertion::setDiff() {
   if (isSum_) {
-    defiError(0,
-              6202,
+    defiError(0, 6202,
               "ERROR (DEPPARS-6202): Unable to process the DEF file. Both SUM and DIFF statements are defined in "
               "constraint/assertion.\nUpdate the DEF file to define either a SUM or DIFF statement only.",
               defData);
@@ -168,7 +164,7 @@ void defiAssertion::setNetName(const char* name) {
   clear();
   if (len > netNameLength_) {
     free(netName_);
-    netName_       = (char*)malloc(len);
+    netName_ = (char*)malloc(len);
     netNameLength_ = len;
   }
   strcpy(netName_, defData->DEFCASE(name));
@@ -207,22 +203,22 @@ double defiAssertion::fallMin() const { return fallMin_; }
 double defiAssertion::fallMax() const { return fallMax_; }
 
 void defiAssertion::setRiseMin(double d) {
-  riseMin_    = d;
+  riseMin_ = d;
   hasRiseMin_ = 1;
 }
 
 void defiAssertion::setRiseMax(double d) {
-  riseMax_    = d;
+  riseMax_ = d;
   hasRiseMax_ = 1;
 }
 
 void defiAssertion::setFallMin(double d) {
-  fallMin_    = d;
+  fallMin_ = d;
   hasFallMin_ = 1;
 }
 
 void defiAssertion::setFallMax(double d) {
-  fallMax_    = d;
+  fallMax_ = d;
   hasFallMax_ = 1;
 }
 
@@ -271,7 +267,7 @@ void defiAssertion::net(int index, char** netName) const {
 }
 
 void defiAssertion::bumpItems() {
-  int   i;
+  int i;
   char* newTypes;
   int** newItems;
   (numItemsAllocated_) *= 2;
@@ -283,12 +279,12 @@ void defiAssertion::bumpItems() {
   }
   free((char*)items_);
   free((char*)itemTypes_);
-  items_     = newItems;
+  items_ = newItems;
   itemTypes_ = newTypes;
 }
 
 void defiAssertion::addNet(const char* name) {
-  int   i;
+  int i;
   char *s, *s1;
 
   // set wiredlogic to false
@@ -297,7 +293,7 @@ void defiAssertion::addNet(const char* name) {
   // make our own copy
   i = strlen(name) + 1;
   if (name[i - 2] == ',') {
-    s  = (char*)malloc(i - 1);
+    s = (char*)malloc(i - 1);
     s1 = (char*)malloc(i - 1);
     strncpy(s1, name, i - 2);
     s1[i - 2] = '\0';
@@ -314,32 +310,32 @@ void defiAssertion::addNet(const char* name) {
   }
 
   // place it
-  i             = numItems_;
-  items_[i]     = (int*)s;
+  i = numItems_;
+  items_[i] = (int*)s;
   itemTypes_[i] = 'n';
-  numItems_     = i + 1;
+  numItems_ = i + 1;
   // strcpy(itemTypes_, "n");
 }
 
 void defiAssertion::addPath(const char* fromInst, const char* fromPin, const char* toInst, const char* toPin) {
-  int                    i;
+  int i;
   struct defiAssertPath* s;
 
   // set wiredlogic to false
   isWiredlogic_ = 0;
 
   // make our own copy
-  s            = (struct defiAssertPath*)malloc(sizeof(struct defiAssertPath));
-  i            = strlen(fromInst) + 1;
+  s = (struct defiAssertPath*)malloc(sizeof(struct defiAssertPath));
+  i = strlen(fromInst) + 1;
   s->fromInst_ = (char*)malloc(i);
   strcpy(s->fromInst_, defData->DEFCASE(fromInst));
-  i          = strlen(toInst) + 1;
+  i = strlen(toInst) + 1;
   s->toInst_ = (char*)malloc(i);
   strcpy(s->toInst_, defData->DEFCASE(toInst));
-  i           = strlen(fromPin) + 1;
+  i = strlen(fromPin) + 1;
   s->fromPin_ = (char*)malloc(i);
   strcpy(s->fromPin_, defData->DEFCASE(fromPin));
-  i         = strlen(toPin) + 1;
+  i = strlen(toPin) + 1;
   s->toPin_ = (char*)malloc(i);
   strcpy(s->toPin_, defData->DEFCASE(toPin));
 
@@ -349,10 +345,10 @@ void defiAssertion::addPath(const char* fromInst, const char* fromPin, const cha
   }
 
   // place it
-  i             = numItems_;
-  items_[i]     = (int*)s;
+  i = numItems_;
+  items_[i] = (int*)s;
   itemTypes_[i] = 'p';
-  numItems_     = i + 1;
+  numItems_ = i + 1;
   // strcpy(itemTypes_, "p");
 }
 

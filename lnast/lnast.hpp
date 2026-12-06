@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <algorithm>
@@ -51,7 +51,7 @@ enum Child : std::size_t {
 // (pass/locator) carry depth along their pre-order walk instead.
 inline int32_t level_of(const hhds::Tree::Node_class& nid) {
   int32_t d = 0;
-  auto    p = nid.parent();
+  auto p = nid.parent();
   while (p.is_valid()) {
     ++d;
     p = p.parent();
@@ -91,12 +91,12 @@ public:
   }
 
   std::string_view get_name() const { return text; }
-  void             dump() const;
+  void dump() const;
 
 private:
   Lnast_node(Kind k, std::string value) : kind(k), text(std::move(value)) {}
 
-  Kind        kind{Kind::invalid};
+  Kind kind{Kind::invalid};
   std::string text;
 };
 
@@ -139,8 +139,8 @@ public:
   }
 
 private:
-  std::deque<std::string>                        strings_;  // index 0 = ""; element addresses stable (deque)
-  absl::flat_hash_map<std::string_view, int32_t> map_;      // keys view into strings_ (one copy per unique name)
+  std::deque<std::string> strings_;                     // index 0 = ""; element addresses stable (deque)
+  absl::flat_hash_map<std::string_view, int32_t> map_;  // keys view into strings_ (one copy per unique name)
 };
 
 // ── Bitwidth metadata side-channel (populated by upass/bitwidth) ─────────────
@@ -150,7 +150,7 @@ private:
 struct BitwidthEntry {
   int64_t min{0};
   int64_t max{0};
-  bool    unbounded{true};  // no derivable [min,max] (no +inf/-inf)
+  bool unbounded{true};  // no derivable [min,max] (no +inf/-inf)
 
   bool is_unbounded() const noexcept { return unbounded; }
   bool is_constant() const noexcept { return !unbounded && min == max; }
@@ -158,7 +158,7 @@ struct BitwidthEntry {
 
 struct Lnast_bitwidth_meta {
   absl::flat_hash_map<std::string, BitwidthEntry> ranges;  // keyed by signal name (case-sensitive)
-  bool                                            empty() const noexcept { return ranges.empty(); }
+  bool empty() const noexcept { return ranges.empty(); }
 };
 
 // ── I/O metadata side-channel (populated by upass/ssa when ssa:1 is set) ────
@@ -179,43 +179,43 @@ enum class Io_kind : uint8_t { none, integer, boolean, string };
 enum class Io_sig : uint8_t { none, clock, reset, clear };
 
 struct Lnast_io_entry {
-  std::string                           name           = {};  // field name, no $ / % prefix
-  int32_t                               bits           = 0;   // 0 = unknown / infer from context
-  bool                                  is_signed      = true;
-  bool                                  is_ref         = false;  // input declared with `ref` → write-back on inline
+  std::string name = {};  // field name, no $ / % prefix
+  int32_t bits = 0;       // 0 = unknown / infer from context
+  bool is_signed = true;
+  bool is_ref = false;  // input declared with `ref` → write-back on inline
   // Input declared with `...` (var-args, `comb foo(...rest)`). The
   // marker rides the io store's default-value slot as `const "..."` (mirroring
   // the `ref` sentinel) and is harvested here by the SSA upass. A var-arg
   // param gathers every actual not consumed by a fixed leading param into one
   // synthesized tuple at the call site (the comb inliner) and flags the lambda
   // as a not-fully-typed template (func_extract).
-  bool                                  is_varargs     = false;
-  Io_kind                               kind           = Io_kind::none;  // scalar kind from the param's prim_type
+  bool is_varargs = false;
+  Io_kind kind = Io_kind::none;  // scalar kind from the param's prim_type
   // Pipe stages annotation (outputs of a `pipe` func_def only).
   // From the trailing `stages(min,max)` io node: min 0 = absent (comb/mod),
   // max 0 with min>0 = unconstrained (bare `pipe`). The LN pipe upass keys
   // its output-flop insertion off these; the declared range rides verbatim
   // (LG pass1 narrows by sigma later, never here).
-  int32_t                               stages_min     = 0;
-  int32_t                               stages_max     = 0;
+  int32_t stages_min = 0;
+  int32_t stages_max = 0;
   // Declared NAMED type of the param (`self:t1` → "t1"); empty when
   // untyped or annotated with a primitive type. The inliner's typed-self
   // `does`-check keys off inputs[0].type_name.
-  std::string                           type_name      = {};
+  std::string type_name = {};
   // Declared `int(min,max)` range when the param's type pins explicit bounds
   // (`a:int(min=0,max=99)`). Drives overload dispatch: the candidate whose range
   // CONTAINS the argument is selected (a `does`-style range containment), which a
   // power-of-two `bits` window cannot express. has_range=false → use `bits`.
-  bool                                  has_range      = false;
-  int64_t                               range_min      = 0;
-  int64_t                               range_max      = 0;
+  bool has_range = false;
+  int64_t range_min = 0;
+  int64_t range_max = 0;
   // The same exact bounds when they do NOT fit an i64 (a 62+-bit unsigned or
   // 63+-bit signed port), where has_range stays false and `bits` alone is only
   // the power-of-two window: `unsigned(max=10**20)` must not read back as its
   // 67-bit window's max. Both set or neither. Recomputed by every upass_ssa run;
   // the compile cache and the ln: manifest persist it for a restored unit.
-  std::optional<Dlop>                   wide_range_min = {};
-  std::optional<Dlop>                   wide_range_max = {};
+  std::optional<Dlop> wide_range_min = {};
+  std::optional<Dlop> wide_range_max = {};
   // Input declared with a DEFAULT value (`comb f(in1:u4, in2=3)`, todo 3g E).
   // The default expression is lowered as a body-prologue store into the
   // default_value_name() local, never into the port itself (self-contained, so
@@ -225,8 +225,8 @@ struct Lnast_io_entry {
   // that local. This flag (from the io store's `__default` sentinel slot) lets
   // the inliner (a) not error when the arg is omitted and (b) skip the
   // prologue store when the arg IS provided. Comb-only.
-  bool                                  has_default    = false;
-  [[nodiscard]] static std::string      default_value_name(std::string_view param) { return std::format("__default_{}", param); }
+  bool has_default = false;
+  [[nodiscard]] static std::string default_value_name(std::string_view param) { return std::format("__default_{}", param); }
   // The input whose default_value_name() `local` is (empty when it is not one).
   [[nodiscard]] static std::string_view default_value_param(std::string_view local) {
     constexpr std::string_view prefix = "__default_";
@@ -235,29 +235,29 @@ struct Lnast_io_entry {
   // Array-typed port (`a:[N]T`): the port is the PACKED bus of N lanes
   // (`bits` = N*elem_bits, unsigned); lnast.tolg registers an element view for
   // it so `a[i]` reads/writes lower like a body `mut` array. 0 = not an array.
-  int64_t              array_size     = 0;
-  int32_t              elem_bits      = 0;
-  bool                 elem_signed    = false;
-  bool                 elem_bool      = false;  // retain Bool versus U1 across packed array ports
+  int64_t array_size = 0;
+  int32_t elem_bits = 0;
+  bool elem_signed = false;
+  bool elem_bool = false;  // retain Bool versus U1 across packed array ports
   // The dimensions below the outer one of a MULTI-dimensional array port
   // (`r:[2][4]u8`: array_size 2, inner_dims {4}, elem_bits 32 = one packed
   // row), outermost first; empty for a one-dimensional port. The leaf element
   // is elem_bits / product(inner_dims) bits wide and elem_signed.
-  std::vector<int64_t> inner_dims     = {};
+  std::vector<int64_t> inner_dims = {};
   // 2f-generic_port_width — an integer port bound prp2lnast could not fold
   // (`a:unsigned(bits=N * 4)` on a GENERIC lambda): the RAW TEXT of each
   // prim_type_int bound leaf (a `%tmp` ref defined by the body prologue, a
   // generic name, or a literal such as `0`/`nil`), set only when at least one
   // side is a ref. `bits`/`has_range` stay 0/false (never a silent 1-bit port);
   // the specializer folds these once the generics are bound.
-  std::string          bound_max_text = {};
-  std::string          bound_min_text = {};
-  [[nodiscard]] bool   has_deferred_bound() const noexcept { return !bound_max_text.empty() || !bound_min_text.empty(); }
+  std::string bound_max_text = {};
+  std::string bound_min_text = {};
+  [[nodiscard]] bool has_deferred_bound() const noexcept { return !bound_max_text.empty() || !bound_min_text.empty(); }
   // `Clock`/`Reset`-typed port (kind stays boolean, see Io_sig).
-  Io_sig               sig = Io_sig::none;
-  [[nodiscard]] bool   is_clock() const noexcept { return sig == Io_sig::clock; }
-  [[nodiscard]] bool   is_reset() const noexcept { return sig == Io_sig::reset; }
-  [[nodiscard]] bool   is_clear() const noexcept { return sig == Io_sig::clear; }
+  Io_sig sig = Io_sig::none;
+  [[nodiscard]] bool is_clock() const noexcept { return sig == Io_sig::clock; }
+  [[nodiscard]] bool is_reset() const noexcept { return sig == Io_sig::reset; }
+  [[nodiscard]] bool is_clear() const noexcept { return sig == Io_sig::clear; }
 };
 struct Lnast_tree_io {
   std::vector<Lnast_io_entry> inputs;
@@ -268,7 +268,7 @@ struct Lnast_tree_io {
   // ports for each lookup. Encoded indices avoid pointers invalidated by vector
   // growth; callers that mutate either vector invalidate the cache explicitly.
   mutable absl::flat_hash_map<std::string, size_t> name_index_;
-  mutable bool                                     name_index_valid_ = false;
+  mutable bool name_index_valid_ = false;
 
   [[nodiscard]] const Lnast_io_entry* find(std::string_view name) const {
     if (!name_index_valid_) {
@@ -317,8 +317,8 @@ struct Lnast_tree_io {
 // the kernel-synthesized `<unit>.__pub` wrapper anchors its nodes here.
 // 0 when unknown (e.g. a manifest-restored pub list).
 struct Lnast_pub_entry {
-  std::string    name;
-  std::string    kind;
+  std::string name;
+  std::string kind;
   hhds::SourceId srcid = 0;
   // Explicit lgraph/module-name override (`pub comb f::[lg="name"]`). Empty
   // when unset (the artifact keeps the mangled `<file>.<entity>` name). The
@@ -326,24 +326,24 @@ struct Lnast_pub_entry {
   // it onto the extracted Lnast's lg_name_ (see todo/pyrope/2f-lg). Default
   // member initializer so existing `{name, kind}` / `{name, kind, srcid}`
   // aggregate initializers stay valid (no -Wmissing-field-initializers).
-  std::string    lg    = {};
+  std::string lg = {};
 };
 
 class Lnast {
 private:
   // Memo for upass.tolg's pure per-tree scans (see tolg_scan_cache()).
   struct Tolg_scan_cache {
-    std::optional<bool>                     declares_reg;
-    std::optional<bool>                     declares_reset_reg;
-    std::optional<bool>                     needs_clock;
-    std::optional<bool>                     needs_reset;
-    std::optional<bool>                     activation_capable;
+    std::optional<bool> declares_reg;
+    std::optional<bool> declares_reset_reg;
+    std::optional<bool> needs_clock;
+    std::optional<bool> needs_reset;
+    std::optional<bool> activation_capable;
     // 3f-fluid D (Clear): the leaf scan (state a clear restores), the
     // transitive need (this unit or a mod/pipe it reaches holds such state),
     // and the registry result (a `clear` input is minted here).
-    std::optional<bool>                     declares_clearable;
-    std::optional<bool>                     clear_down;
-    std::optional<bool>                     needs_clear;
+    std::optional<bool> declares_clearable;
+    std::optional<bool> clear_down;
+    std::optional<bool> needs_clear;
     std::optional<std::vector<std::string>> callee_names;
     // The callee names of the calls that bind `clear=` by name, and of those
     // that do not (one entry per call), filled with callee_names.
@@ -352,39 +352,39 @@ private:
     // 3f-fluid VP: the unit's local valid-port facts (upass_tolg
     // valid_port_facts, text form), set by the registry pass and persisted by
     // the compile cache: a restored metadata-only tree cannot rescan its body.
-    std::optional<std::string>              valid_summary;
+    std::optional<std::string> valid_summary;
     // 3f-fluid VP: the unit's solved hidden valid ports (valid_ports_text), set
     // by the registry pass and persisted with the lowered metadata: a restored
     // body was built with them, and the compile cache compares them.
-    std::optional<std::string>              valid_ports;
+    std::optional<std::string> valid_ports;
   };
   mutable Tolg_scan_cache tolg_scan_cache_;
 
   // Forest must outlive the tree — HHDS Tree::forest_ptr is a raw pointer
   // and TreeIO::forest_owner_ is weak, so dropping our shared_ptr would
   // leave forest_ptr dangling.
-  std::shared_ptr<hhds::Forest>                    forest_;
-  std::shared_ptr<hhds::TreeIO>                    treeio_;
-  std::shared_ptr<hhds::Tree>                      tree_;
-  std::string                                      top_module_name;
-  Lnast_nid                                        undefined_var_nid;
+  std::shared_ptr<hhds::Forest> forest_;
+  std::shared_ptr<hhds::TreeIO> treeio_;
+  std::shared_ptr<hhds::Tree> tree_;
+  std::string top_module_name;
+  Lnast_nid undefined_var_nid;
   // Durable lambda kind ("comb" / "pipe" / "mod" / ...; empty =
   // file-level / unknown). Stamped by func_extract when a lambda is
   // extracted into its own tree. Consumers gate on THIS, never on
   // stages_min>0 — a mod output legitimately stamps stages(0,0) or
   // stages(nil,nil) and a mod tree must not be mistaken for a pipe.
-  std::string                                      lambda_kind_;
-  std::optional<std::string>                       test_name_;
-  bool                                             verilog_origin_ = false;  // read by inou.slang (see is_verilog_origin)
+  std::string lambda_kind_;
+  std::optional<std::string> test_name_;
+  bool verilog_origin_ = false;  // read by inou.slang (see is_verilog_origin)
   // Transient handoff from uPass_ssa to the shared runner. The source body is
   // structurally reusable, but it contains straight-line scalar redefinitions
   // whose output names must be versioned while streaming. This is deliberately
   // not serialized: restored compile-cache LNASTs are already post-upass.
-  bool                                             stream_ssa_     = false;
+  bool stream_ssa_ = false;
   // Names selected by uPass_ssa's conservative straight-line scan. This is
   // transient runner state (like stream_ssa_): serialized LNASTs already
   // contain the emitted SSA names and must not stream-version again.
-  absl::flat_hash_set<std::string>                 stream_ssa_names_;
+  absl::flat_hash_set<std::string> stream_ssa_names_;
   // `<base>__w<N>` names upass::demote_stale_ssa minted in THIS tree for a
   // private SSA version of `<base>`, mapped to `<base>`. A source-authored
   // `x__w2` is never in it, so the runner can recover a demoted version's
@@ -392,14 +392,14 @@ private:
   // identifier for one, and upass.tolg can see that `w__w1` is a version of
   // array `w`. It names nodes of the post-upass body, so the compile cache and
   // the ln: manifest persist it with that body.
-  absl::flat_hash_map<std::string, std::string>    ssa_demoted_;
+  absl::flat_hash_map<std::string, std::string> ssa_demoted_;
   // Explicit lgraph/module name (`pub comb f::[lg="name"]`). Empty ⇒ the
   // artifact keeps the mangled `<file>.<entity>` (top_module_name). Stamped by
   // func_extract from the file-level pub entry's `lg`. tolg uses this as the
   // GraphIO/graph name (so cgen emits `module <lg>` and `import("lg:<lg>")`
   // resolves) WITHOUT changing top_module_name — the `import("file.entity")`
   // key is unchanged. In-memory only (sibling to lambda_kind_). See 2f-lg.
-  std::string                                      lg_name_;
+  std::string lg_name_;
   // Durable "deferred template" flag. A not-fully-typed lambda — an
   // untyped non-`self` input, a `...args` var-arg param, or an unbound generic
   // `<T>` — is kept as LNAST but emits NO LGraph at definition time; the
@@ -407,15 +407,15 @@ private:
   // `fluid` specialize into a Sub). Stamped by func_extract when the extracted
   // signature is not fully typed; cleared on a specialized clone. tolg + the
   // no-LGraph gate read it. In-memory only (sibling to lambda_kind_).
-  bool                                             template_        = false;
-  bool                                             blackbox_        = false;
+  bool template_ = false;
+  bool blackbox_ = false;
   // Pre-elaborated import: a unit LOADED from an `ln:` directory as an import
   // (its io_meta/bw_meta were restored from the manifest, its body is already
   // the post-upass form). pass.upass SKIPS re-elaborating it (no SSA / runner /
   // bitwidth re-walk — that would both waste time and re-version its private
   // `___ssa_` names) but still registers it for call resolution and lowers it
   // via tolg. In-memory only; set by the kernel ln: import loader.
-  bool                                             pre_elaborated_  = false;
+  bool pre_elaborated_ = false;
   // Converged in an earlier round of the kernel's import_defer iterate loop:
   // this unit's walk completed with every import resolved, so its body is
   // already the final post-upass form. A later round (run because some OTHER
@@ -425,82 +425,82 @@ private:
   // Unlike pre_elaborated_ the body stays visible to the inliner/registry (a
   // unit blocked this round may still need to inline a converged `comb`).
   // In-memory only; set by the kernel iterate loop, never serialized.
-  bool                                             upass_converged_ = false;
+  bool upass_converged_ = false;
   // Compile-cache restore marker. This is deliberately distinct from
   // upass_converged_: import-defer also marks successfully elaborated units
   // converged, but those units still need their first tolg lowering. Cached
   // units already have their final graph in the library and skip tolg.
-  bool                                             graph_restored_  = false;
+  bool graph_restored_ = false;
   // The trees whose call sites minted this runner-spawned specialization
   // (pass.upass records every minter, a deduplicated re-mint included); empty
   // for every other tree. The compile cache keeps a restored specialization
   // only while a restored minter still calls it. In-memory only.
-  std::vector<std::string>                         minters_;
+  std::vector<std::string> minters_;
   // `::[timecheck=false]` on this lambda (func_extract / a streamed lambda),
   // or a tree inou.slang produced: the TIMING checks are off (see
   // is_timecheck_off). Persisted by the compile cache and the ln: manifest.
-  bool                                             skip_timecheck_ = false;
+  bool skip_timecheck_ = false;
   // `::[validcheck=false]` on this lambda (3f-fluid C, decision Q4): no
   // invalid-read check (compile time or simulation) at its commit points. A
   // Verilog-origin unit never gets the check either (see is_validcheck_off).
   // Persisted by the compile cache and the ln: manifest.
-  bool                                             skip_validcheck_ = false;
+  bool skip_validcheck_ = false;
   // 3f-fluid E: this unit is a `fluid` lambda. prp2lnast desugars its body into
   // ordinary statements plus the handshake attributes (`x.[valid]`,
   // `x.[retry]`); it lowers like a `mod` (lambda kind "mod") whose GraphIO
   // tolg extends with one `<port>_valid`/`<port>_retry` pair per top-level data
   // port (never in io_meta, so call arity and result shape are unchanged).
   // Persisted by the compile cache and the ln: manifest.
-  bool                                             fluid_           = false;
+  bool fluid_ = false;
   // 3f-fluid L (decision Q11): `::[fluidcheck=false]` on a fluid lambda, a raw
   // fluid block. Its ports stay fluid (tolg mints the handshake as for any
   // fluid unit) but its body follows the `mod` rules: prp2lnast infers
   // nothing, tolg lets it instantiate a `mod` or a `pipe`, and the
   // invalid-read check applies as in a `mod`. Persisted by the compile cache
   // and the ln: manifest.
-  bool                                             skip_fluidcheck_ = false;
+  bool skip_fluidcheck_ = false;
   // DCE mark-only mode: dead statement class-indices for the CURRENT body
   // (see is_dce_dead above). In-memory only — lg-only flows drop the LNAST
   // after tolg, and any body swap invalidates the ids.
-  absl::flat_hash_set<int64_t>                     dce_dead_stmts_;
+  absl::flat_hash_set<int64_t> dce_dead_stmts_;
   // See set_lowering_body / Lowering_scope.
-  std::shared_ptr<hhds::Tree>                      lowering_tree_;
-  absl::flat_hash_set<int64_t>                     lowering_dead_stmts_;
+  std::shared_ptr<hhds::Tree> lowering_tree_;
+  absl::flat_hash_set<int64_t> lowering_dead_stmts_;
   // Blackbox (unknown-definition) modules this unit instantiates — stamped by
   // inou.slang when slang elaborates with --ignore-unknown-modules. The pyrope
   // re-emission imports these exactly like emitted submodules (the definition
   // is supplied externally at recompile time). In-memory only (sibling to
   // lambda_kind_).
-  std::vector<std::string>                         external_modules_;
-  std::vector<std::string>                         imported_packages_;        // `pkg.PARAM` provenance imports
-  bool                                             is_package_unit_ = false;  // pub-comptime-const namespace unit
-  absl::flat_hash_map<std::string, std::string>    package_const_exprs_;      // const name → defining-expr pyrope text
-  absl::flat_hash_map<std::string, std::string>    package_const_types_;      // const name → type text (U5/S10)
-  absl::flat_hash_map<std::string, std::string>    io_type_names_;            // port name → imported alias text
+  std::vector<std::string> external_modules_;
+  std::vector<std::string> imported_packages_;                         // `pkg.PARAM` provenance imports
+  bool is_package_unit_ = false;                                       // pub-comptime-const namespace unit
+  absl::flat_hash_map<std::string, std::string> package_const_exprs_;  // const name → defining-expr pyrope text
+  absl::flat_hash_map<std::string, std::string> package_const_types_;  // const name → type text (U5/S10)
+  absl::flat_hash_map<std::string, std::string> io_type_names_;        // port name → imported alias text
   // Generic type parameters (`<T, U>`) recorded by func_extract from
   // the func_def generics child (a seam: the per-`T` body substitution lands
   // in a follow-up goal; this only preserves the names so a template carrying
   // generics is detected and its mangling reserved).
-  std::vector<std::string>                         generics_;
+  std::vector<std::string> generics_;
   // Declaration DEFAULT for each generic (`<T, N=1>`, todo 3g B), aligned with
   // generics_ (empty string = no default). The stored text is the default's
   // source form (a type `u8`, a constant `1`, or a lambda name `inc`) — the
   // runner re-classifies it exactly like an explicit `<…>` argument when the
   // generic is left unbound at a call site.
-  std::vector<std::string>                         generic_defaults_;
+  std::vector<std::string> generic_defaults_;
   // The file's `pub` export list, recorded by prp2lnast on the
   // file-level (top) Lnast. kind is "value" for `pub const`/`pub comptime`
   // declarations or the lambda kind ("comb"/"mod"/"pipe"/"fluid") for
   // exported definitions. In-memory only (like lambda_kind_): the durable
   // forms are the `<unit>.__pub` wrapper tree and the manifest pub index.
-  std::vector<Lnast_pub_entry>                     pub_list_;
+  std::vector<Lnast_pub_entry> pub_list_;
   // Pyrope's parser emits named comb/pipe/mod bodies directly as sibling
   // `top -> [io, stmts]` trees. They travel with their source-unit wrapper
   // until pass.upass takes ownership. The raw compile cache serializes this
   // sidecar forest recursively because a mixed restored+fresh rebuild still
   // needs every clean function body; post-upass artifacts remain ordinary
   // independent units.
-  std::vector<std::shared_ptr<Lnast>>              streamed_lambda_lnasts_;
+  std::vector<std::shared_ptr<Lnast>> streamed_lambda_lnasts_;
   // Folded comptime leaves of the pub VALUE exports, stamped by
   // uPass_constprop when the file-scope walk completes: (flat dotted path,
   // pyrope const text) pairs — a scalar contributes ("name", "12"), a bundle
@@ -510,20 +510,20 @@ private:
   std::vector<std::pair<std::string, std::string>> pub_values_;
   // I/O metadata populated by the SSA upass (ssa:1).  Empty unless the SSA
   // pass has run on this LNAST.
-  Lnast_tree_io                                    io_meta_;
+  Lnast_tree_io io_meta_;
   // Bitwidth metadata populated by uPass_bitwidth::end_run().  Empty unless
   // the bitwidth pass has run on this LNAST.
-  Lnast_bitwidth_meta                              bw_meta_;
+  Lnast_bitwidth_meta bw_meta_;
   // Source-provenance table: nodes carry one uint64 SourceId
   // (hhds::attrs::srcid) resolved through this locator. One locator per Lnast
   // (the single-writer unit — no locks); it survives replace_body (the locator
   // belongs to the Lnast, not the tree body). adopt() chains it to the loaded
   // Forest's source_map as a read-only base; export_into unions it back.
-  hhds::Source_locator                             srcloc_;
+  hhds::Source_locator srcloc_;
   // While nonzero, set_data stamps every def-bearing node with this id (the
   // enclosing statement's span). Only producers (prp2lnast) drive it; copies
   // and staging rebuilds leave it 0 and carry srcid explicitly.
-  hhds::SourceId                                   pending_srcid_{0};
+  hhds::SourceId pending_srcid_{0};
   // Name interner. Node names ride as an int32 id (attrs::lnast_name) resolved
   // through here. The id is POOL-RELATIVE, and trees/nodes move freely between
   // Lnasts within a compile (staging swaps, cross-unit import resolution,
@@ -535,7 +535,7 @@ private:
   // separate parallel module-compile thread gets its own. Each Lnast still HOLDS
   // its pool by shared_ptr, so a unit built on another thread resolves via its
   // own. In memory only — export_into materializes strings, adopt re-interns.
-  std::shared_ptr<Lnast_name_pool>                 name_pool_{active_name_pool()};
+  std::shared_ptr<Lnast_name_pool> name_pool_{active_name_pool()};
 
 public:
   static constexpr char version[] = "0.1.0";
@@ -554,18 +554,17 @@ public:
   // by top_module_name, so N units can ride one Forest::save directory.
   // An explicit storage name permits a template and its default specialization
   // to share a public module name without overwriting either forest body.
-  void                          export_into(hhds::Forest& forest, std::string_view storage_name = {}) const;
+  void export_into(hhds::Forest& forest, std::string_view storage_name = {}) const;
   // Wrap one tree of an externally loaded Forest (hhds::Forest::load). The
   // returned Lnast shares ownership of `forest`; replace_body() works (the
   // TreeIO is present). io_meta/bw_meta start empty — re-run the upasses.
   // Returns nullptr when `module_name` is not in the forest.
-  static std::shared_ptr<Lnast> adopt(std::shared_ptr<hhds::Forest> forest, std::string_view module_name,
-                                      std::string_view storage_name = {});
+  static std::shared_ptr<Lnast> adopt(std::shared_ptr<hhds::Forest> forest, std::string_view module_name, std::string_view storage_name = {});
 
   // ── tree access ─────────────────────────────────────────────────────────
-  hhds::Tree&                          tree() noexcept { return *tree_; }
-  const hhds::Tree&                    tree() const noexcept { return *tree_; }
-  std::shared_ptr<hhds::Tree>          tree_ptr() const noexcept { return tree_; }
+  hhds::Tree& tree() noexcept { return *tree_; }
+  const hhds::Tree& tree() const noexcept { return *tree_; }
+  std::shared_ptr<hhds::Tree> tree_ptr() const noexcept { return tree_; }
   const std::shared_ptr<hhds::Forest>& forest() const noexcept { return forest_; }
 
   // Atomically swap the tree body backing this Lnast. `new_body` must be an
@@ -589,19 +588,19 @@ public:
   // and what ln:/lnast-dump emit. Only tolg's build of this unit's own graph
   // reads the private one, inside a Lowering_scope. In memory only; every
   // replace_body drops it.
-  void               share_name_pool_with(const Lnast& other) noexcept { name_pool_ = other.name_pool_; }
-  void               set_lowering_body(Lnast& lowering);
+  void share_name_pool_with(const Lnast& other) noexcept { name_pool_ = other.name_pool_; }
+  void set_lowering_body(Lnast& lowering);
   [[nodiscard]] bool has_lowering_body() const noexcept { return lowering_tree_ != nullptr; }
   class Lowering_scope {
   public:
     explicit Lowering_scope(Lnast& ln);
     ~Lowering_scope();
-    Lowering_scope(const Lowering_scope&)            = delete;
+    Lowering_scope(const Lowering_scope&) = delete;
     Lowering_scope& operator=(const Lowering_scope&) = delete;
 
   private:
-    Lnast*                         ln_;
-    bool                           active_ = false;
+    Lnast* ln_;
+    bool active_ = false;
     std::optional<Tolg_scan_cache> saved_scan_;
   };
 
@@ -613,13 +612,13 @@ public:
     const auto value = root.attr(lnast_attrs::simulation_init);
     return value.has() ? value.get() : std::string{};
   }
-  void      set_simulation_init(const std::string& program) { get_root().attr(lnast_attrs::simulation_init).set(program); }
+  void set_simulation_init(const std::string& program) { get_root().attr(lnast_attrs::simulation_init).set(program); }
   Lnast_nid get_root() const { return tree_->get_root_node(); }
 
   // ── navigation forwarders (operate on Node_class internally) ────────────
-  bool      is_root(const Lnast_nid& nid) const { return nid == get_root(); }
-  bool      is_first_child(const Lnast_nid& nid) const { return nid.is_first_child(); }
-  bool      is_last_child(const Lnast_nid& nid) const { return nid.is_last_child(); }
+  bool is_root(const Lnast_nid& nid) const { return nid == get_root(); }
+  bool is_first_child(const Lnast_nid& nid) const { return nid.is_first_child(); }
+  bool is_last_child(const Lnast_nid& nid) const { return nid.is_last_child(); }
   Lnast_nid get_parent(const Lnast_nid& nid) const { return nid.parent(); }
   Lnast_nid get_first_child(const Lnast_nid& nid) const { return nid.first_child(); }
   Lnast_nid get_last_child(const Lnast_nid& nid) const { return nid.last_child(); }
@@ -645,24 +644,24 @@ public:
 
   // ── payload accessors ───────────────────────────────────────────────────
   Lnast_ntype::Lnast_ntype_int get_type(const Lnast_nid& nid) const;
-  void                         set_type(const Lnast_nid& nid, Lnast_ntype::Lnast_ntype_int t);
-  std::string_view             get_name(const Lnast_nid& nid) const;
-  void                         set_name(const Lnast_nid& nid, std::string_view name);
+  void set_type(const Lnast_nid& nid, Lnast_ntype::Lnast_ntype_int t);
+  std::string_view get_name(const Lnast_nid& nid) const;
+  void set_name(const Lnast_nid& nid, std::string_view name);
   // Copy an already-interned name between Lnasts in the same compile. All
   // Lnasts on the active thread share active_name_pool(), so this avoids a
   // resolve + hash/intern round trip in staging-tree rebuilds.
-  void                         set_name_id(const Lnast_nid& nid, int32_t id);
+  void set_name_id(const Lnast_nid& nid, int32_t id);
 
   // Interned int32 name id of a node (0 when unnamed). This is the value passes
   // should compare / use as a map key instead of the resolved string: negative
   // ⇒ SSA temp, positive ⇒ ordinary name, and equality of ids ⇔ equality of
   // names (intern dedups). get_name(nid) resolves the same id back to a string.
-  int32_t                                        get_name_id(const Lnast_nid& nid) const;
+  int32_t get_name_id(const Lnast_nid& nid) const;
   // Intern a bare string to its id (for building int-keyed lookups off names
   // that are not yet on a node). Same dedup/sign rules as set_name.
-  int32_t                                        intern_name(std::string_view name) const { return name_pool_->intern(name); }
+  int32_t intern_name(std::string_view name) const { return name_pool_->intern(name); }
   // Resolve an id back to its string (edge use: tolg lowering, diagnostics).
-  std::string_view                               resolve_name(int32_t id) const { return name_pool_->resolve(id); }
+  std::string_view resolve_name(int32_t id) const { return name_pool_->resolve(id); }
   // The interner shared by every Lnast on the current thread (= one per
   // single-threaded compile). New Lnasts default their name pool to this so
   // node-name ids stay valid as trees move between Lnasts within a compile.
@@ -689,28 +688,27 @@ public:
   // locator below replaces both.
   // Copy a node or subtree from this LNAST, rehoming source spans in the destination.
   Lnast_nid copy_node(const Lnast_nid& src, Lnast& dst, const Lnast_nid& parent) const;
-  void      copy_subtree(const Lnast_nid& src, Lnast& dst, const Lnast_nid& parent) const;
+  void copy_subtree(const Lnast_nid& src, Lnast& dst, const Lnast_nid& parent) const;
 
-  hhds::Source_locator&       source_locator() noexcept { return srcloc_; }
+  hhds::Source_locator& source_locator() noexcept { return srcloc_; }
   const hhds::Source_locator& source_locator() const noexcept { return srcloc_; }
 
   hhds::SourceId get_srcid(const Lnast_nid& nid) const;
-  void           set_srcid(const Lnast_nid& nid, hhds::SourceId id);
+  void set_srcid(const Lnast_nid& nid, hhds::SourceId id);
 
   hhds::SourceId pending_srcid() const noexcept { return pending_srcid_; }
-  void           set_pending_srcid(hhds::SourceId id) noexcept { pending_srcid_ = id; }
+  void set_pending_srcid(hhds::SourceId id) noexcept { pending_srcid_ = id; }
 
   // Def-bearing node kinds carry a SourceId; operand refs/consts and pure
   // structure (stmts, type subtrees) carry nothing — the provenance of an
   // operand is the provenance of its defining node.
   static bool srcid_carries(Lnast_ntype::Lnast_ntype_int t) {
-    return !(Lnast_ntype::is_ref(t) || Lnast_ntype::is_const(t) || Lnast_ntype::is_invalid(t) || Lnast_ntype::is_stmts(t)
-             || Lnast_ntype::is_type(t));
+    return !(Lnast_ntype::is_ref(t) || Lnast_ntype::is_const(t) || Lnast_ntype::is_invalid(t) || Lnast_ntype::is_stmts(t) || Lnast_ntype::is_type(t));
   }
 
   // Resolved diagnostic span / secondary anchors for a node, at emit time.
   // Null span / empty notes when the node carries no (resolvable) srcid.
-  livehd::diag::Span              span_of(const Lnast_nid& nid) const;
+  livehd::diag::Span span_of(const Lnast_nid& nid) const;
   std::vector<livehd::diag::Note> notes_of(const Lnast_nid& nid, std::string_view message = "related source") const;
 
   // Like span_of, but when `nid` carries no resolvable SourceId (a ref/const
@@ -736,7 +734,7 @@ public:
   [[nodiscard]] std::string_view test_name() const { return test_name_ ? std::string_view(*test_name_) : std::string_view{}; }
   void set_test_name(std::string_view name) { test_name_.emplace(name); }
 
-  void             set_lambda_kind(std::string_view kind) { lambda_kind_ = kind; }
+  void set_lambda_kind(std::string_view kind) { lambda_kind_ = kind; }
 
   // ── Origin and timing flags (user ruling 2026-09-28 (22)). Two flags with
   // two meanings; every consumer must pick the right one:
@@ -763,16 +761,14 @@ public:
   // is_timecheck_off() too, as long as the result is the same either way.
   // In-memory; propagated on clone and persisted by the compile cache and the
   // ln: manifest.
-  bool                                    is_verilog_origin() const noexcept { return verilog_origin_; }
-  void                                    set_verilog_origin(bool v) { verilog_origin_ = v; }
-  bool                                    is_timecheck_off() const noexcept { return verilog_origin_ || skip_timecheck_; }
-  bool                                    needs_stream_ssa() const noexcept { return stream_ssa_; }
-  void                                    set_stream_ssa(bool v) noexcept { stream_ssa_ = v; }
+  bool is_verilog_origin() const noexcept { return verilog_origin_; }
+  void set_verilog_origin(bool v) { verilog_origin_ = v; }
+  bool is_timecheck_off() const noexcept { return verilog_origin_ || skip_timecheck_; }
+  bool needs_stream_ssa() const noexcept { return stream_ssa_; }
+  void set_stream_ssa(bool v) noexcept { stream_ssa_ = v; }
   const absl::flat_hash_set<std::string>& stream_ssa_names() const noexcept { return stream_ssa_names_; }
   void set_stream_ssa_names(absl::flat_hash_set<std::string> names) { stream_ssa_names_ = std::move(names); }
-  void note_ssa_demoted(std::string demoted, std::string base) {
-    ssa_demoted_.insert_or_assign(std::move(demoted), std::move(base));
-  }
+  void note_ssa_demoted(std::string demoted, std::string base) { ssa_demoted_.insert_or_assign(std::move(demoted), std::move(base)); }
   // The base a demoted SSA version was minted for, or "" (see ssa_demoted_).
   std::string_view ssa_demoted_base(std::string_view name) const {
     const auto it = ssa_demoted_.find(name);
@@ -782,7 +778,7 @@ public:
 
   // ── explicit lgraph/module name override (`::[lg="name"]`; see 2f-lg) ──────
   std::string_view get_lg_name() const noexcept { return lg_name_; }
-  void             set_lg_name(std::string_view name) { lg_name_ = name; }
+  void set_lg_name(std::string_view name) { lg_name_ = name; }
   // Effective artifact name = the mangled, always-unique top_module_name
   // (`file.entity`). This is the GraphIO/library key AND the `import("file.entity")`
   // key, so two files may define the same simple module name without colliding
@@ -805,23 +801,23 @@ public:
   // declaration facts and the registry-derived transitive ABI facts because a
   // graph-restored mod/pipe intentionally has a metadata-only body. Re-scanning
   // that stub cannot rediscover state/activation in its restored descendants.
-  Tolg_scan_cache&    tolg_scan_cache() const noexcept { return tolg_scan_cache_; }
+  Tolg_scan_cache& tolg_scan_cache() const noexcept { return tolg_scan_cache_; }
   std::optional<bool> tolg_declares_reg() const noexcept { return tolg_scan_cache_.declares_reg; }
   std::optional<bool> tolg_declares_reset_reg() const noexcept { return tolg_scan_cache_.declares_reset_reg; }
-  void                set_tolg_declares_reg(bool value) const noexcept { tolg_scan_cache_.declares_reg = value; }
-  void                set_tolg_declares_reset_reg(bool value) const noexcept { tolg_scan_cache_.declares_reset_reg = value; }
+  void set_tolg_declares_reg(bool value) const noexcept { tolg_scan_cache_.declares_reg = value; }
+  void set_tolg_declares_reset_reg(bool value) const noexcept { tolg_scan_cache_.declares_reset_reg = value; }
   std::optional<bool> tolg_needs_clock() const noexcept { return tolg_scan_cache_.needs_clock; }
   std::optional<bool> tolg_needs_reset() const noexcept { return tolg_scan_cache_.needs_reset; }
   std::optional<bool> tolg_activation_capable() const noexcept { return tolg_scan_cache_.activation_capable; }
-  void                set_tolg_needs_clock(bool value) const noexcept { tolg_scan_cache_.needs_clock = value; }
-  void                set_tolg_needs_reset(bool value) const noexcept { tolg_scan_cache_.needs_reset = value; }
-  void                set_tolg_activation_capable(bool value) const noexcept { tolg_scan_cache_.activation_capable = value; }
+  void set_tolg_needs_clock(bool value) const noexcept { tolg_scan_cache_.needs_clock = value; }
+  void set_tolg_needs_reset(bool value) const noexcept { tolg_scan_cache_.needs_reset = value; }
+  void set_tolg_activation_capable(bool value) const noexcept { tolg_scan_cache_.activation_capable = value; }
   std::optional<bool> tolg_declares_clearable() const noexcept { return tolg_scan_cache_.declares_clearable; }
   std::optional<bool> tolg_clear_down() const noexcept { return tolg_scan_cache_.clear_down; }
   std::optional<bool> tolg_needs_clear() const noexcept { return tolg_scan_cache_.needs_clear; }
-  void                set_tolg_declares_clearable(bool value) const noexcept { tolg_scan_cache_.declares_clearable = value; }
-  void                set_tolg_clear_down(bool value) const noexcept { tolg_scan_cache_.clear_down = value; }
-  void                set_tolg_needs_clear(bool value) const noexcept { tolg_scan_cache_.needs_clear = value; }
+  void set_tolg_declares_clearable(bool value) const noexcept { tolg_scan_cache_.declares_clearable = value; }
+  void set_tolg_clear_down(bool value) const noexcept { tolg_scan_cache_.clear_down = value; }
+  void set_tolg_needs_clear(bool value) const noexcept { tolg_scan_cache_.needs_clear = value; }
   const std::optional<std::string>& tolg_valid_summary() const noexcept { return tolg_scan_cache_.valid_summary; }
   void set_tolg_valid_summary(std::string value) const { tolg_scan_cache_.valid_summary = std::move(value); }
   const std::optional<std::string>& tolg_valid_ports() const noexcept { return tolg_scan_cache_.valid_ports; }
@@ -850,7 +846,7 @@ public:
   void set_graph_restored(bool v) noexcept { graph_restored_ = v; }
 
   const std::vector<std::string>& get_minters() const noexcept { return minters_; }
-  void                            add_minter(std::string_view name) {
+  void add_minter(std::string_view name) {
     if (std::find(minters_.begin(), minters_.end(), name) == minters_.end()) {
       minters_.emplace_back(name);
     }
@@ -924,9 +920,7 @@ public:
   // pyrope re-emission prints instead of the concretized `u7` (in-memory only;
   // the LNAST type slot keeps prim_type_int so every other consumer is
   // unchanged).
-  void add_io_type_name(std::string_view port, std::string_view alias) {
-    io_type_names_.emplace(std::string(port), std::string(alias));
-  }
+  void add_io_type_name(std::string_view port, std::string_view alias) { io_type_names_.emplace(std::string(port), std::string(alias)); }
   const absl::flat_hash_map<std::string, std::string>& get_io_type_names() const noexcept { return io_type_names_; }
 
   // Declared range of a scalar `pub type` alias of THIS unit, read from its
@@ -985,15 +979,13 @@ public:
   // class_index into the CURRENT body; any body swap invalidates the ids
   // (replace_body clears / transfers from staging accordingly).
   void set_dce_dead_stmts(absl::flat_hash_set<int64_t>&& s) noexcept { dce_dead_stmts_ = std::move(s); }
-  bool is_dce_dead(const Lnast_nid& nid) const {
-    return !dce_dead_stmts_.empty() && dce_dead_stmts_.contains(nid.get_class_index().value);
-  }
+  bool is_dce_dead(const Lnast_nid& nid) const { return !dce_dead_stmts_.empty() && dce_dead_stmts_.contains(nid.get_class_index().value); }
   // Generic type-parameter names (`<T, U>`), bound per call site (comb
   // splice re-types `a:T` params; mod/pipe specialization injects them).
-  void                            set_generics(std::vector<std::string> g) { generics_ = std::move(g); }
-  bool                            has_generics() const noexcept { return !generics_.empty(); }
+  void set_generics(std::vector<std::string> g) { generics_ = std::move(g); }
+  bool has_generics() const noexcept { return !generics_.empty(); }
   const std::vector<std::string>& get_generics() const noexcept { return generics_; }
-  void                            set_generic_defaults(std::vector<std::string> g) { generic_defaults_ = std::move(g); }
+  void set_generic_defaults(std::vector<std::string> g) { generic_defaults_ = std::move(g); }
   const std::vector<std::string>& get_generic_defaults() const noexcept { return generic_defaults_; }
 
   // ── pub export list (recorded by prp2lnast on file-level trees) ─
@@ -1002,19 +994,19 @@ public:
     pub_list_.push_back({std::string(name), std::string(kind), srcid, std::string(lg)});
   }
   void add_streamed_lambda(std::shared_ptr<Lnast> ln) { streamed_lambda_lnasts_.emplace_back(std::move(ln)); }
-  const std::vector<std::shared_ptr<Lnast>>&              streamed_lambdas() const noexcept { return streamed_lambda_lnasts_; }
-  std::vector<std::shared_ptr<Lnast>>                     take_streamed_lambdas() { return std::move(streamed_lambda_lnasts_); }
+  const std::vector<std::shared_ptr<Lnast>>& streamed_lambdas() const noexcept { return streamed_lambda_lnasts_; }
+  std::vector<std::shared_ptr<Lnast>> take_streamed_lambdas() { return std::move(streamed_lambda_lnasts_); }
   // Folded pub-value leaves (set by uPass_constprop at file-walk completion).
   const std::vector<std::pair<std::string, std::string>>& get_pub_values() const noexcept { return pub_values_; }
   void set_pub_values(std::vector<std::pair<std::string, std::string>> v) { pub_values_ = std::move(v); }
 
   // ── I/O metadata side-channel (set by the SSA upass when ssa:1) ─────────
   const Lnast_tree_io& io_meta() const noexcept { return io_meta_; }
-  Lnast_tree_io&       io_meta() noexcept { return io_meta_; }
+  Lnast_tree_io& io_meta() noexcept { return io_meta_; }
 
   // ── Bitwidth metadata side-channel (set by uPass_bitwidth::end_run) ──────
   const Lnast_bitwidth_meta& bw_meta() const noexcept { return bw_meta_; }
-  Lnast_bitwidth_meta&       bw_meta() noexcept { return bw_meta_; }
+  Lnast_bitwidth_meta& bw_meta() noexcept { return bw_meta_; }
 
   // ── name predicates (work off the textual name only) ────────────────────
   // Compiler SSA temporaries are `%`-prefixed (`%<hash>_<n>`) — `%` is
@@ -1035,7 +1027,7 @@ public:
   // `declare(__enum_NAME, prim_type_int(max, min), 'type')`, so a port, `reg`
   // or local typed `:NAME` finds a width the way `type Byte = u8` gives one.
   static std::string enum_encoding_type(std::string_view enum_name) { return std::format("__enum_{}", enum_name); }
-  static bool        is_enum_encoding_type(std::string_view name) { return name.starts_with("__enum_"); }
+  static bool is_enum_encoding_type(std::string_view name) { return name.starts_with("__enum_"); }
 
   // Stable id of the statement "shape" around a tmp ref: FNV-1a over the
   // parent's node type name plus every *other* child's leaf kind+text.
@@ -1074,8 +1066,7 @@ public:
   class error : public std::runtime_error {
   public:
     template <typename... Args>
-    error(std::format_string<Args...> format, Args&&... args)
-        : std::runtime_error(std::format(format, std::forward<Args>(args)...)) {
+    error(std::format_string<Args...> format, Args&&... args) : std::runtime_error(std::format(format, std::forward<Args>(args)...)) {
       std::print("error:lnast {}\n", what());
       throw std::runtime_error(std::string(what()));
     }

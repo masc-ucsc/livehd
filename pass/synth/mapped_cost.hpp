@@ -9,10 +9,10 @@
 
 namespace livehd::synth {
 struct Mapped_cost {
-  uint64_t gates                = 0;
-  double   area                 = 0;
-  double   maximum_region_delay = 0;      // ranking diagnostic, not whole-design STA
-  bool     delay_ps             = false;  // false: unit-delay logic levels (untimed map), not ps
+  uint64_t gates = 0;
+  double area = 0;
+  double maximum_region_delay = 0;  // ranking diagnostic, not whole-design STA
+  bool delay_ps = false;            // false: unit-delay logic levels (untimed map), not ps
 };
 // Weight definition-region rows by actual emitted Sub instantiation counts.
 // Absorbed/unreachable definitions contribute zero; shared definitions are

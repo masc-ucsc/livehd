@@ -76,7 +76,7 @@ int layer_index(const Router& r, const std::string& name) {
 // The Minimax pocket: mux4_1 at x 132020 (a multiple of the met2 pitch, as here) in an FS row. A2's li1 bar spans
 // x 5.25..5.58 um of the cell; OpenROAD lands it at the bar's centre (cell x + 5415) and goes up to met2 at the met2
 // track 0.125 um to the left (cell x + 5290) with a short met1 jog.
-constexpr int     kCellX = 4600, kCellY = 2720;
+constexpr int kCellX = 4600, kCellY = 2720;
 const std::string kMux
     = "COMPONENTS 2 ;\n- u0 sky130_fd_sc_hd__mux4_1 + PLACED ( 4600 2720 ) FS ;\n"
       "- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n";
@@ -93,7 +93,7 @@ TEST(RouteCost, ClockTrunkDiscountFollowsNetSpanAndLayerStack) {
   r.fp.dbu = 2000;
   r.L.resize(6);
   Net net;
-  net.clock   = true;
+  net.clock = true;
   net.bbox_hp = 200000;
   r.opt = livehd::routing::parse_settings({"--hi-cost", "0.8"});
   EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
@@ -149,9 +149,10 @@ TEST(RouteRules, StalledAtomicPassHandsOffOnlyWhenTheRemainingNetFits) {
 }
 
 TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
-  const std::string comps = "COMPONENTS 3 ;\n- drv sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
-                            "- a sky130_fd_sc_hd__inv_1 + PLACED ( 11040 2720 ) FS ;\n"
-                            "- b sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n";
+  const std::string comps
+      = "COMPONENTS 3 ;\n- drv sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
+        "- a sky130_fd_sc_hd__inv_1 + PLACED ( 11040 2720 ) FS ;\n"
+        "- b sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n";
   const auto def = write("blocked_landings.def", frame(comps, "NETS 1 ;\n- n ( drv Y ) ( a A ) ( b A ) ;\nEND NETS\n"));
   for (int blocked_pin : {0, 2}) {
     Router r;
@@ -185,7 +186,7 @@ TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
 }
 
 TEST(RouteRules, CrossingProbeAndRejectedRepairPreserveFailedNetsPocket) {
-  auto      r = mux_router();
+  auto r = mux_router();
   r.touched.resize(r.nets.size());
   r.probe_skip.assign(r.nets.size(), 0);
   r.keep_tracks.resize(r.nets.size());
@@ -212,10 +213,10 @@ TEST(RouteRules, CrossingProbeAndRejectedRepairPreserveFailedNetsPocket) {
 }
 
 TEST(RouteRules, MinimaxA2JogToTheNearMet2TrackPassesEnclosureAndCutRules) {
-  auto      r  = mux_router();
+  auto r = mux_router();
   const int ni = net_index(r, "a2");
   ASSERT_GE(ni, 0);
-  const int  y = kCellY + 1190, x_pin = kCellX + 5415, x_via = kCellX + 5290;  // met1 track 420070 of Minimax
+  const int y = kCellY + 1190, x_pin = kCellX + 5415, x_via = kCellX + 5290;  // met1 track 420070 of Minimax
   // the landing at the bar's centre is a candidate of the pin
   const auto a2pin = std::find_if(r.nets[ni].pins.begin(), r.nets[ni].pins.end(), [](const Pin& p) { return p.lef == "A2"; });
   ASSERT_NE(a2pin, r.nets[ni].pins.end());
@@ -227,7 +228,7 @@ TEST(RouteRules, MinimaxA2JogToTheNearMet2TrackPassesEnclosureAndCutRules) {
   EXPECT_FALSE(r.pads_notch(0, x_pin, y, 1, x_via, y));
   // the met1 piece between them fits, longer than the pads together (the minimum area holds with the pads)
   const auto& m1 = r.L[0];
-  const int   t  = Router::find(m1.tc, y);
+  const int t = Router::find(m1.tc, y);
   ASSERT_GE(t, 0);
   Router::Undo undo;
   EXPECT_TRUE(r.place(0, t, x_via - m1.ext, x_pin + r.jog_pad_half(), ni, undo, r.esc_min0));
@@ -248,13 +249,13 @@ TEST(RouteRules, WideMet4PadKeepsTheSpacingFromWiresBesideIt) {
   ASSERT_TRUE(r.L[m4].wide_pad);
   r.nets.resize(2);  // two nets, by index only
   const auto& ly = r.L[m4];
-  const int   k  = 4;                                // via4 joins met4 and met5
-  const int   t = 5, x = ly.tc[t], y = 1700 + 3400;  // a met4 track and a met5 track crossing
-  const auto  pad = r.pad_rect(k, m4, x, y, 0);
+  const int k = 4;                                 // via4 joins met4 and met5
+  const int t = 5, x = ly.tc[t], y = 1700 + 3400;  // a met4 track and a met5 track crossing
+  const auto pad = r.pad_rect(k, m4, x, y, 0);
   EXPECT_EQ(pad.xh - pad.xl, 1180);
   // net 1's wire on the next met4 track, its end 0.18 um below the pad's bottom edge, as the 127 Minimax findings
   Router::Undo undo;
-  const int    end = pad.yl - 180;
+  const int end = pad.yl - 180;
   ASSERT_TRUE(r.place(m4, t + 1, end - 2000, end, 1, undo));
   EXPECT_FALSE(r.cut_ok(k, x, y, 0)) << "pad of net 0 against net 1's wire end";
   EXPECT_FALSE(r.cut_ok(k, x, y, 1)) << "pad of net 1 against its own wire end: a notch";
@@ -293,10 +294,9 @@ MACRO split
 END split
 END LIBRARY
 )"));
-  const auto def = write("split.def",
-                         frame("COMPONENTS 1 ;\n- a split + PLACED ( 4600 2720 ) FS ;\nEND COMPONENTS\n",
-                               "NETS 1 ;\n- loop ( a A ) + USE SIGNAL ;\nEND NETS\n"));
-  Router     r;
+  const auto def = write(
+      "split.def", frame("COMPONENTS 1 ;\n- a split + PLACED ( 4600 2720 ) FS ;\nEND COMPONENTS\n", "NETS 1 ;\n- loop ( a A ) + USE SIGNAL ;\nEND NETS\n"));
+  Router r;
   r.setup(libraries, def);
   const int net = net_index(r, "loop");
   ASSERT_GE(net, 0);
@@ -315,21 +315,19 @@ TEST(RouteRules, WidthViaMapDropsPinLandingsThatNeedAnotherVia) {
   // A2 is a 0.33 um wide li1 bar. The stack has one pin via, chosen for default-width metal.
   const auto landings = [](const std::string& name, const std::string& map) {
     auto libraries = lefs();
-    libraries.push_back(write(name,
-                              "VERSION 5.8 ;\nPROPERTYDEFINITIONS\n LIBRARY LEF58_METALWIDTHVIAMAP STRING \"" + map
-                                  + "\" ;\nEND PROPERTYDEFINITIONS\nEND LIBRARY\n"));
+    libraries.push_back(
+        write(name, "VERSION 5.8 ;\nPROPERTYDEFINITIONS\n LIBRARY LEF58_METALWIDTHVIAMAP STRING \"" + map + "\" ;\nEND PROPERTYDEFINITIONS\nEND LIBRARY\n"));
     Router r;
     r.setup(libraries, write("mux.def", frame(kMux, kNets)));
     EXPECT_EQ(r.CL[0].via, "L1M1_PR");
     const auto& pins = r.nets[net_index(r, "a2")].pins;
-    const auto  a2   = std::find_if(pins.begin(), pins.end(), [](const Pin& p) { return p.lef == "A2"; });
+    const auto a2 = std::find_if(pins.begin(), pins.end(), [](const Pin& p) { return p.lef == "A2"; });
     return std::pair{a2->cands.size(), r.stat["pin_landings_width_via_map"]};
   };
   const auto plain = landings("via_map_plain.lef", "METALWIDTHVIAMAP VIA mcon 0.17 0.14 L1M1_PR ;");
   EXPECT_GT(plain.first, 0u);
   EXPECT_EQ(plain.second, 0);
-  const auto wide
-      = landings("via_map_wide.lef", "METALWIDTHVIAMAP VIA mcon 0.17 0.14 L1M1_PR VIA mcon 0.3 0.4 0.14 0.14 L1M1_PR_C ;");
+  const auto wide = landings("via_map_wide.lef", "METALWIDTHVIAMAP VIA mcon 0.17 0.14 L1M1_PR VIA mcon 0.3 0.4 0.14 0.14 L1M1_PR_C ;");
   EXPECT_EQ(wide.first, 0u);
   EXPECT_GT(wide.second, 0);
 }
@@ -372,7 +370,7 @@ TEST(RouteRules, DetourBoundIsWaivedForANetThatKeepsEndingOnIt) {
   for (const int waive_after : {0, 2}) {
     SCOPED_TRACE(waive_after);
     Router r;
-    r.opt.detour_max         = 0.2;
+    r.opt.detour_max = 0.2;
     r.opt.detour_waive_after = waive_after;
     r.setup(lefs(), write("detour_waive.def", frame(comps, nets)));
     r.touched.resize(r.nets.size());
@@ -386,7 +384,7 @@ TEST(RouteRules, DetourBoundIsWaivedForANetThatKeepsEndingOnIt) {
     }
     EXPECT_EQ(r.nets[a].detour_fails, 3);
     EXPECT_EQ(r.stat["detour_waived"], 0);
-    r.route_phase     = rb_ripup;  // a repair pass after the retry
+    r.route_phase = rb_ripup;  // a repair pass after the retry
     const bool routed = r.route_net(a);
     EXPECT_EQ(routed, waive_after > 0) << r.nets[a].fail_why;
     EXPECT_EQ(r.stat["detour_waived"] > 0, waive_after > 0);
@@ -398,18 +396,18 @@ namespace {
 // Two bars on adjacent tracks need a detour: two cuts at the same column would
 // violate the cut spacing. A slightly dearer arrival can finish the connection.
 TEST(RouteRules, NearbyTerminalsRetryDistinctViaApproachesInTheLocalWindow) {
-  const std::string pins =
-      "COMPONENTS 0 ;\nEND COMPONENTS\nPINS 2 ;\n"
-      "- a + NET n + DIRECTION INPUT + USE SIGNAL + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 5780 ) N ;\n"
-      "- b + NET n + DIRECTION OUTPUT + USE SIGNAL + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 6460 ) N ;\nEND PINS\n";
+  const std::string pins
+      = "COMPONENTS 0 ;\nEND COMPONENTS\nPINS 2 ;\n"
+        "- a + NET n + DIRECTION INPUT + USE SIGNAL + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 5780 ) N ;\n"
+        "- b + NET n + DIRECTION OUTPUT + USE SIGNAL + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 6460 ) N ;\nEND PINS\n";
   const auto def = write("terminal_pair.def", frame(pins, "NETS 1 ;\n- n ( PIN a ) ( PIN b ) ;\nEND NETS\n"));
   for (bool retry : {false, true}) {
     SCOPED_TRACE(retry);
     Router r;
     r.opt.port_access_retry = retry;
-    r.opt.ladder            = 2;
+    r.opt.ladder = 2;
     r.opt.budget_retry_mult = 10;
-    r.opt.max_expand        = 1;
+    r.opt.max_expand = 1;
     r.setup(lefs(), def);
     const int metal = layer_index(r, "met3");
     ASSERT_GE(metal, 1);
@@ -459,7 +457,7 @@ TEST(RouteRules, PortJogIsNotMadeOnARectOnlyLayer) {
       tlef.insert(end, "  PROPERTY LEF58_RECTONLY \"RECTONLY ;\" ;\n");
     }
     const auto tlef_path = write(rect_only ? "rect_only.tlef" : "plain.tlef", tlef);
-    Router     r;
+    Router r;
     r.setup({tlef_path, lefs()[1]}, write("port.def", frame(comps, nets)));
     const int m3 = layer_index(r, "met3");
     ASSERT_GE(m3, 0);
@@ -468,7 +466,7 @@ TEST(RouteRules, PortJogIsNotMadeOnARectOnlyLayer) {
     ASSERT_GE(ni, 0);
     const auto port = std::find_if(r.nets[ni].pins.begin(), r.nets[ni].pins.end(), [](const Pin& p) { return p.comp < 0; });
     ASSERT_NE(port, r.nets[ni].pins.end());
-    const int  pi    = int(port - r.nets[ni].pins.begin());
+    const int pi = int(port - r.nets[ni].pins.begin());
     const auto cands = port->cands.size();
     EXPECT_EQ(r.port_jog(ni, pi), !rect_only);
     EXPECT_EQ(r.jogs.size(), rect_only ? 0u : 1u);
@@ -496,7 +494,7 @@ TEST(RouteRules, OffTrackCellShapeKeepsTheSpacingFromAViaPadOnTheNextTrack) {
   ASSERT_EQ(m1, 0);
   const auto& ly = r.L[m1];
   ASSERT_GT(ly.bump, 0);
-  const int      t = 10, x = 4830, below = ly.tc[t], above = ly.tc[t + 1];
+  const int t = 10, x = 4830, below = ly.tc[t], above = ly.tc[t + 1];
   // the lower piece of the tab of a bar on the track above, as the LEF splits it: y above-115 .. above-70
   const ph::Rect tab{double(x - 145), double(above - 115), double(x + 145), double(above - 70)};
   EXPECT_TRUE(r.obstacle_fits("met1", tab, -10)) << "nothing routed yet";
@@ -523,7 +521,11 @@ TEST(RouteVerify, ReturnsTheWrittenLayoutForPostRouteTiming) {
   request.lefs = lefs();
   request.input_def = write("return_frame.def", frame(kMux, "NETS 1 ;\n- n ( u0 A2 ) ( u1 Y ) ;\nEND NETS\n"));
   request.output_def = (tmp_dir() / "return_frame_out.def").string();
-  const std::vector<std::vector<std::string>> configurations{{}, {"--verify"}, {"--verify", "--verify-repair", "1"}};
+  const std::vector<std::vector<std::string>> configurations{
+      {},
+      {"--verify"},
+      {"--verify", "--verify-repair", "1"}
+  };
   for (const auto& args : configurations) {
     ph::Floorplan parsed;
     auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings(args), &parsed);
@@ -536,13 +538,11 @@ TEST(RouteVerify, ReturnsTheWrittenLayoutForPostRouteTiming) {
 TEST(RouteVerify, PadBesideAnotherNetsPadOnTheNextTrack) {
   const std::string none = "COMPONENTS 0 ;\nEND COMPONENTS\n";
   // The two adjacent met1 tracks straddle the 2720 DBU verification bin boundary.
-  const std::string bad
-      = "NETS 2 ;\n- a + ROUTED met1 ( 6210 2550 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 2890 ) L1M1_PR ;\nEND NETS\n";
-  const std::string good
-      = "NETS 2 ;\n- a + ROUTED met1 ( 6210 2550 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 3230 ) L1M1_PR ;\nEND NETS\n";
+  const std::string bad = "NETS 2 ;\n- a + ROUTED met1 ( 6210 2550 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 2890 ) L1M1_PR ;\nEND NETS\n";
+  const std::string good = "NETS 2 ;\n- a + ROUTED met1 ( 6210 2550 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 3230 ) L1M1_PR ;\nEND NETS\n";
   const std::string same = "NETS 1 ;\n- a + ROUTED met1 ( 6210 2550 ) M1M2_PR\n  NEW met1 ( 6210 2890 ) L1M1_PR ;\nEND NETS\n";
   {
-    Router     r;
+    Router r;
     const auto def = write("pads_bad.def", frame(none, bad));
     r.setup(lefs(), def);
     EXPECT_EQ(verify_count(r, def, "verify_metal_spacing"), 1);
@@ -554,7 +554,7 @@ TEST(RouteVerify, PadBesideAnotherNetsPadOnTheNextTrack) {
     EXPECT_EQ(f.xh - f.xl, 290) << "their common run";
   }
   for (const auto* nets : {&good, &same}) {
-    Router     r;
+    Router r;
     const auto def = write("pads_good.def", frame(none, *nets));
     r.setup(lefs(), def);
     EXPECT_EQ(verify_count(r, def, "verify_metal_spacing"), 0);
@@ -564,11 +564,10 @@ TEST(RouteVerify, PadBesideAnotherNetsPadOnTheNextTrack) {
 TEST(RouteVerify, PadBesideCellMetal) {
   // mux4_1 in row 0 (N): its met1 obstruction strip lies on the track at 850 with tabs to 965; VPWR's rail starts at 2480
   const std::string comps = "COMPONENTS 1 ;\n- u0 sky130_fd_sc_hd__mux4_1 + PLACED ( 4600 0 ) N ;\nEND COMPONENTS\n";
-  const auto        run   = [&](const char* name, int y_pad, int y_rail_pad) {
+  const auto run = [&](const char* name, int y_pad, int y_rail_pad) {
     std::ostringstream n;
-    n << "NETS 2 ;\n- a + ROUTED met1 ( 6215 " << y_pad << " ) M1M2_PR ;\n- b + ROUTED met1 ( 13000 " << y_rail_pad
-      << " ) M1M2_PR ;\nEND NETS\n";
-    Router     r;
+    n << "NETS 2 ;\n- a + ROUTED met1 ( 6215 " << y_pad << " ) M1M2_PR ;\n- b + ROUTED met1 ( 13000 " << y_rail_pad << " ) M1M2_PR ;\nEND NETS\n";
+    Router r;
     const auto def = write(name, frame(comps, n.str()));
     r.setup(lefs(), def);
     return verify_count(r, def, "verify_metal_spacing");
@@ -584,12 +583,12 @@ TEST(RouteVerify, JogAcrossTheTracksOfARectOnlyLayer) {
       tlef.insert(tlef.find("END PROPERTYDEFINITIONS"), "  LAYER LEF58_RECTONLY STRING ;\n");
       tlef.insert(tlef.find("END met3", tlef.find("LAYER met3")), "  PROPERTY LEF58_RECTONLY \"RECTONLY ;\" ;\n");
     }
-    const auto        tlef_path = write(rect_only ? "v_rect_only.tlef" : "v_plain.tlef", tlef);
+    const auto tlef_path = write(rect_only ? "v_rect_only.tlef" : "v_plain.tlef", tlef);
     // met3 runs along x on tracks at 340 + 680 k; the jog leaves the wire's end for the next track
     const std::string nets
         = "NETS 2 ;\n- a + ROUTED met3 ( 3000 4420 ) ( 9000 4420 )\n  NEW met3 ( 9000 4420 ) ( 9000 5100 ) ;\n"
           "- b + ROUTED met3 ( 3000 7140 ) ( 9000 7140 ) ;\nEND NETS\n";
-    Router     r;
+    Router r;
     const auto def = write("jog.def", frame("COMPONENTS 0 ;\nEND COMPONENTS\n", nets));
     r.setup({tlef_path, lefs()[1]}, def);
     EXPECT_EQ(verify_count(r, def, "verify_rect_only"), rect_only ? 1 : 0);
@@ -606,14 +605,14 @@ TEST(RouteLegalize, LegalizeFrameSeatsEveryCellWithoutWires) {
       = "COMPONENTS 3 ;\n- u0 sky130_fd_sc_hd__inv_1 + PLACED ( 4613 2900 ) N ;\n"
         "- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 4700 3000 ) N ;\n"
         "- u2 sky130_fd_sc_hd__inv_1 + PLACED ( 20111 5500 ) N ;\nEND COMPONENTS\n";
-  const std::string      nets = "NETS 2 ;\n- a ( u0 Y ) ( u1 A ) + USE SIGNAL ;\n- b ( u1 Y ) ( u2 A ) + USE SIGNAL ;\nEND NETS\n";
+  const std::string nets = "NETS 2 ;\n- a ( u0 Y ) ( u1 A ) + USE SIGNAL ;\n- b ( u1 Y ) ( u2 A ) + USE SIGNAL ;\nEND NETS\n";
   livehd::routing::Frame request;
-  request.input_def      = write("legalize.def", frame(comps, nets));
-  request.lefs           = lefs();
-  const auto    input    = ph::read_def(request.input_def);
-  auto          settings = livehd::routing::parse_settings({"--prelegal"});
+  request.input_def = write("legalize.def", frame(comps, nets));
+  request.lefs = lefs();
+  const auto input = ph::read_def(request.input_def);
+  auto settings = livehd::routing::parse_settings({"--prelegal"});
   ph::Floorplan legal;
-  auto          stats = livehd::routing::legalize_frame(request, settings, legal);
+  auto stats = livehd::routing::legalize_frame(request, settings, legal);
   EXPECT_EQ(stats["legalize_only_settled"], 3);
   EXPECT_EQ(stats["legalize_only_unsettled"], 0);
   ASSERT_EQ(legal.components.size(), 3u);  // no pseudo cell of the router (closed row stretches) is handed back
@@ -639,7 +638,13 @@ namespace {
 TEST(RouteSites, RowGapWalkMatchesEveryFittingOrigin) {
   Router r;
   r.site = 3;
-  const std::vector<std::pair<int, int>> cells{{-8, 4}, {1, 9}, {13, 4}, {17, 2}, {33, 3}};
+  const std::vector<std::pair<int, int>> cells{
+      {-8, 4},
+      { 1, 9},
+      {13, 4},
+      {17, 2},
+      {33, 3}
+  };
   r.cinfo.resize(cells.size());
   r.fp.components.resize(cells.size());
   for (size_t i = 0; i < cells.size(); ++i) {
@@ -654,9 +659,8 @@ TEST(RouteSites, RowGapWalkMatchesEveryFittingOrigin) {
           std::vector<int> got, want;
           r.visit_free_sites(y, lo, lo + 24, width, origin, [&](int x) { got.push_back(x); });
           for (int x = lo; x <= lo + 24; ++x) {
-            if ((x - origin) % r.site == 0 && (y != 0 || std::ranges::none_of(cells, [&](const auto& placed) {
-                  return x < placed.first + placed.second && placed.first < x + width;
-                }))) {
+            if ((x - origin) % r.site == 0
+                && (y != 0 || std::ranges::none_of(cells, [&](const auto& placed) { return x < placed.first + placed.second && placed.first < x + width; }))) {
               want.push_back(x);
             }
           }
@@ -673,11 +677,11 @@ TEST(RouteSites, RowGapWalkMatchesEveryFittingOrigin) {
 TEST(RouteWork, CutoffIsCountedNotTimed) {
   livehd::routing::Frame request;
   request.input_def = write("work.def", frame(kMux, kNets));
-  request.lefs      = lefs();
+  request.lefs = lefs();
   std::string first_def;
   for (int run = 0; run < 2; ++run) {
     request.output_def = (tmp_dir() / ("work_out" + std::to_string(run) + ".def")).string();
-    const auto out     = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--work-limit", "1"}));
+    const auto out = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--work-limit", "1"}));
     EXPECT_NE(out.stats.find("\"nets_stopped_by_work_limit\": 1"), std::string::npos) << out.stats;
     EXPECT_EQ(out.stats.find("time_limit"), std::string::npos);
     const auto def = text(request.output_def);
@@ -693,12 +697,12 @@ TEST(RouteWork, CutoffIsCountedNotTimed) {
 }
 
 TEST(RouteWork, WatchdogFailsLoudlyWithTheCounters) {
-  auto r           = mux_router();
+  auto r = mux_router();
   r.opt.watchdog_s = 0;
-  r.watch_t0       = now_s() - 1e6;
+  r.watch_t0 = now_s() - 1e6;
   EXPECT_NO_THROW(r.watchdog("route-first"));  // off
   r.opt.watchdog_s = 5;
-  r.watch_t0       = now_s();
+  r.watch_t0 = now_s();
   EXPECT_NO_THROW(r.watchdog("route-first"));  // within the guard
   r.watch_t0 = now_s() - 10;
   try {
@@ -728,8 +732,7 @@ std::vector<std::string> n45_lefs() {
         << " WIDTH " << width << " ;\n SPACING " << (width < .1 ? .07 : .14) << " ;\nEND " << name << "\n";
     };
     const auto cut = [&](const char* name, double width, double spacing) {
-      f << "LAYER " << name << "\n TYPE CUT ;\n SPACING " << spacing << " ;\n WIDTH " << width << " ;\n RESISTANCE 5 ;\nEND "
-        << name << "\n";
+      f << "LAYER " << name << "\n TYPE CUT ;\n SPACING " << spacing << " ;\n WIDTH " << width << " ;\n RESISTANCE 5 ;\nEND " << name << "\n";
     };
     metal("metal1", "HORIZONTAL", .07, .14);
     cut("via1", .07, .08);
@@ -738,12 +741,10 @@ std::vector<std::string> n45_lefs() {
     metal("metal3", "HORIZONTAL", .07, .14);
     cut("via3", .07, .09);
     metal("metal4", "VERTICAL", .14, .28);
-    const auto via
-        = [&](const char* name, const char* lo, const char* c, const char* hi, double lx, double ly, double ux, double uy) {
-            f << "VIA " << name << " DEFAULT\n LAYER " << c << " ;\n  RECT -0.035 -0.035 0.035 0.035 ;\n LAYER " << lo
-              << " ;\n  RECT " << -lx << ' ' << -ly << ' ' << lx << ' ' << ly << " ;\n LAYER " << hi << " ;\n  RECT " << -ux << ' '
-              << -uy << ' ' << ux << ' ' << uy << " ;\nEND " << name << "\n";
-          };
+    const auto via = [&](const char* name, const char* lo, const char* c, const char* hi, double lx, double ly, double ux, double uy) {
+      f << "VIA " << name << " DEFAULT\n LAYER " << c << " ;\n  RECT -0.035 -0.035 0.035 0.035 ;\n LAYER " << lo << " ;\n  RECT " << -lx << ' ' << -ly << ' '
+        << lx << ' ' << ly << " ;\n LAYER " << hi << " ;\n  RECT " << -ux << ' ' << -uy << ' ' << ux << ' ' << uy << " ;\nEND " << name << "\n";
+    };
     via("via1_7", "metal1", "via1", "metal2", .07, .035, .035, .07);  // metal1 landing across the pin bars: too wide
     via("via1_4", "metal1", "via1", "metal2", .035, .07, .035, .07);
     via("via2_5", "metal2", "via2", "metal3", .035, .07, .07, .035);
@@ -826,11 +827,11 @@ TEST(RouteRules, FirstLayerAcrossTheRowsLandsAlongThePinBars) {
   EXPECT_EQ(a1.cands[0].x, 9880 + 190) << "the metal2 track over the bar (x 0.06..0.165 um of the cell)";
   EXPECT_EQ(a1.cands[0].y, 6860);
   livehd::routing::Frame request;
-  request.lefs       = n45_lefs();
-  request.input_def  = write("n45_route.def", n45_frame(kN45Cells, kN45Nets));
+  request.lefs = n45_lefs();
+  request.input_def = write("n45_route.def", n45_frame(kN45Cells, kN45Nets));
   request.output_def = (tmp_dir() / "n45_route_out.def").string();
   ph::Floorplan parsed;
-  const auto    result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), &parsed);
+  const auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), &parsed);
   ASSERT_EQ(parsed.nets.size(), 2U);
   for (const auto& n : parsed.nets) {
     EXPECT_FALSE(n.wires.empty()) << n.name.str() << ' ' << result.stats;
@@ -875,7 +876,7 @@ TEST(RouteSites, CellsSlideApartForACellWiderThanEveryGap) {
 std::vector<std::string> n45_macro_lefs() {
   const auto out = tmp_dir() / "n45_macro.lef";
   if (!fs::exists(out)) {
-    auto       lef   = text(n45_lefs().front());
+    auto lef = text(n45_lefs().front());
     const auto table = [](const char* name, bool thick) {
       std::ostringstream t;
       if (thick) {
@@ -898,16 +899,15 @@ std::vector<std::string> n45_macro_lefs() {
              {"metal4",  true}
     }) {
       const std::string from = std::string(" SPACING ") + (thick ? "0.14" : "0.07") + " ;\nEND " + name;
-      const auto        at   = lef.find(from);
+      const auto at = lef.find(from);
       EXPECT_NE(at, std::string::npos) << name;
       lef.replace(at, from.size(), table(name.c_str(), thick));
     }
-    lef.insert(
-        lef.rfind("END LIBRARY"),
-        "MACRO SRAM\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 3.04 BY 5.6 ;\n SYMMETRY X Y ;\n"
-        " PIN rd\n  DIRECTION OUTPUT ;\n  USE SIGNAL ;\n  PORT\n   LAYER metal3 ;\n    RECT 0 2.695 0.21 2.765 ;\n  END\n END rd\n"
-        " OBS\n  LAYER metal1 ;\n   RECT 0 0 3.04 5.6 ;\n  LAYER metal2 ;\n   RECT 0 0 3.04 5.6 ;\n"
-        "  LAYER metal3 ;\n   RECT 0 0 3.04 5.6 ;\n  LAYER metal4 ;\n   RECT 0 0 3.04 5.6 ;\n END\nEND SRAM\n");
+    lef.insert(lef.rfind("END LIBRARY"),
+               "MACRO SRAM\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 3.04 BY 5.6 ;\n SYMMETRY X Y ;\n"
+               " PIN rd\n  DIRECTION OUTPUT ;\n  USE SIGNAL ;\n  PORT\n   LAYER metal3 ;\n    RECT 0 2.695 0.21 2.765 ;\n  END\n END rd\n"
+               " OBS\n  LAYER metal1 ;\n   RECT 0 0 3.04 5.6 ;\n  LAYER metal2 ;\n   RECT 0 0 3.04 5.6 ;\n"
+               "  LAYER metal3 ;\n   RECT 0 0 3.04 5.6 ;\n  LAYER metal4 ;\n   RECT 0 0 3.04 5.6 ;\n END\nEND SRAM\n");
     std::ofstream(out) << lef;
   }
   return {out.string()};
@@ -917,10 +917,9 @@ std::vector<std::string> n45_macro_lefs() {
 // crossing tracks next to the macro edge (metal2 0.25 um away, metal4 0.195 um away) are closed along the macro for
 // long runs but open at the landing, and the route keeps every spacing (the verify reads the same table).
 TEST(RouteRules, MacroEdgePinLandsBesideAWideObstructionByParallelRunLength) {
-  const std::string comps
-      = "COMPONENTS 2 ;\n- m0 SRAM + FIXED ( 9120 0 ) N ;\n- u0 INV_X1 + PLACED ( 1520 2800 ) FS ;\nEND COMPONENTS\n";
+  const std::string comps = "COMPONENTS 2 ;\n- m0 SRAM + FIXED ( 9120 0 ) N ;\n- u0 INV_X1 + PLACED ( 1520 2800 ) FS ;\nEND COMPONENTS\n";
   const std::string nets = "NETS 1 ;\n- q ( m0 rd ) ( u0 A ) ;\nEND NETS\n";
-  Router            r;
+  Router r;
   r.setup(n45_macro_lefs(), write("n45_macro.def", n45_frame(comps, nets)));
   const int m2 = layer_index(r, "metal2"), m4 = layer_index(r, "metal4");
   ASSERT_GE(m2, 0);
@@ -948,11 +947,11 @@ TEST(RouteRules, MacroEdgePinLandsBesideAWideObstructionByParallelRunLength) {
   EXPECT_GT(usable, 0) << "a landing of the macro pin beside the obstruction";
   (void)m4;
   livehd::routing::Frame request;
-  request.lefs       = n45_macro_lefs();
-  request.input_def  = write("n45_macro_route.def", n45_frame(comps, nets));
+  request.lefs = n45_macro_lefs();
+  request.input_def = write("n45_macro_route.def", n45_frame(comps, nets));
   request.output_def = (tmp_dir() / "n45_macro_out.def").string();
   ph::Floorplan parsed;
-  const auto    result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), &parsed);
+  const auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), &parsed);
   ASSERT_EQ(parsed.nets.size(), 1U);
   EXPECT_FALSE(parsed.nets[0].wires.empty()) << result.stats;
   for (const auto& f : result.verify_findings) {

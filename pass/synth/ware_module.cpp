@@ -43,13 +43,13 @@ Ware_policy ware_policy(const hhds::Graph& graph, Ware_policy policy) {
 }
 
 namespace {
-std::mutex                                           g_sites_mutex;
+std::mutex g_sites_mutex;
 std::map<std::string, std::vector<hhds::Source_span>> g_sites;
-constexpr size_t                                     kMaxSitesPerModule = 8;
+constexpr size_t kMaxSitesPerModule = 8;
 
 void note_site(const std::string& module, const hhds::Source_span& span) {
   std::lock_guard lock(g_sites_mutex);
-  auto&           rows = g_sites[module];
+  auto& rows = g_sites[module];
   if (rows.size() >= kMaxSitesPerModule) {
     return;
   }
@@ -64,7 +64,7 @@ void note_site(const std::string& module, const hhds::Source_span& span) {
 
 std::vector<hhds::Source_span> ware_sites(std::string_view module) {
   std::lock_guard lock(g_sites_mutex);
-  const auto      it = g_sites.find(std::string(module));
+  const auto it = g_sites.find(std::string(module));
   return it == g_sites.end() ? std::vector<hhds::Source_span>{} : it->second;
 }
 
@@ -84,12 +84,12 @@ void shape(const hhds::Pin_class& from, const hhds::Pin_class& to) {
 // `index*stride + bias` in front of the shift.
 struct Affine_amount {
   hhds::Port_id sink_pid = 0;  // the shift's amount sink
-  Affine_chain  chain;         // index -> amount (affine_amount.hpp)
+  Affine_chain chain;          // index -> amount (affine_amount.hpp)
 };
 
 std::optional<Affine_amount> affine_amount(const hhds::Node_class& shift) {
   const auto amount = gu::get_driver_of_sink_name(shift, "b");
-  auto       chain  = affine_chain(amount);
+  auto chain = affine_chain(amount);
   if (!chain) {
     return std::nullopt;
   }
@@ -109,16 +109,16 @@ std::string describe_affine(const Affine_amount& a) {
   for (const auto& [node, out] : a.chain.links) {
     d += std::format("|op{}:{}:{}", static_cast<int>(gu::type_op_of(node)), gu::bits_of(out), gu::is_unsign(out));
     for (const auto& in : node.inp_sorted_pins()) {
-      const auto drv  = in.get_driver_pin();
-      d              += std::format(",p{}={}", in.get_port_id(), drv.is_const() ? gu::const_of(drv).to_pyrope() : std::string{"v"});
+      const auto drv = in.get_driver_pin();
+      d += std::format(",p{}={}", in.get_port_id(), drv.is_const() ? gu::const_of(drv).to_pyrope() : std::string{"v"});
     }
   }
   return d;
 }
 
 std::string family(const hhds::Node_class& node, const Ware_policy& policy) {
-  const auto op    = gu::type_op_of(node);
-  int        width = 0;
+  const auto op = gu::type_op_of(node);
+  int width = 0;
   for (auto out_pin : node.out_sorted_pins()) {  // widest driver pin; consumers do not matter
     width = std::max(width, gu::bits_of(out_pin));
   }
@@ -142,7 +142,7 @@ std::string family(const hhds::Node_class& node, const Ware_policy& policy) {
   }
   if (policy.shift && width > 8 && (op == Ntype_op::SHL || op == Ntype_op::SRA)) {
     auto amount = gu::get_driver_of_sink_name(node, "b");
-    auto value  = gu::get_driver_of_sink_name(node, "a");
+    auto value = gu::get_driver_of_sink_name(node, "a");
     if (!amount.is_invalid() && !amount.is_const() && !value.is_const()) {
       return op == Ntype_op::SHL ? "shl" : "sra";
     }
@@ -155,7 +155,7 @@ std::string family(const hhds::Node_class& node, const Ware_policy& policy) {
 std::string section_info(hhds::Graph& graph, int color, Ware_policy policy) {
   rapidjson::Document info;
   info.SetObject();
-  auto&            alloc = info.GetAllocator();
+  auto& alloc = info.GetAllocator();
   rapidjson::Value params(rapidjson::kObjectType);
   params.AddMember("ware_arith", policy.arith, alloc);
   params.AddMember("ware_cmp", policy.cmp, alloc);
@@ -170,7 +170,7 @@ std::string section_info(hhds::Graph& graph, int color, Ware_policy policy) {
       info.AddMember("region_opts", options, alloc);
     }
   }
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   info.Accept(writer);
   return {buffer.GetString(), buffer.GetSize()};
@@ -183,14 +183,14 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   // is GONE: it imposed a deterministic order on the SEVERAL DRIVERS OF ONE SINK
   // PIN, and under ONE DRIVER PER SINK PIN (graph/cell.hpp) every run it sorted
   // has length one. Nothing is left to order.
-  auto       edges          = node.inp_pins_snapshot();
-  const auto affine         = (kind == "shl" || kind == "sra") ? affine_amount(node) : std::nullopt;
+  auto edges = node.inp_pins_snapshot();
+  const auto affine = (kind == "shl" || kind == "sra") ? affine_amount(node) : std::nullopt;
   const auto is_affine_edge = [&](const hhds::Pin_class& e) { return affine && e.get_port_id() == affine->sink_pid; };
   std::map<hhds::Port_id, hhds::Pin_class> outputs;
   for (auto out_pin : node.out_sorted_pins()) {  // the node's driver pins, once each
     outputs.emplace(out_pin.get_port_id(), out_pin);
   }
-  const bool     narrowable   = kind == "sum" || kind == "shl" || kind == "sra" || kind == "mult";
+  const bool narrowable = kind == "sum" || kind == "shl" || kind == "sra" || kind == "mult";
   // `masked_output_width` measures DRIVER PIN 0 ONLY (node_util.hpp out_width),
   // so it may only bound pin 0.  Pin 0 is NOT guaranteed to be the widest
   // realization -- abc_map.cpp:3254 and pass/lec/encode.cpp:2226 both max over
@@ -198,8 +198,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   // silently truncated the others.  It also returns 0 for an unsized pin 0
   // (an expected shape, cf. abc_map.cpp:3249), which collapsed EVERY port to
   // 1 bit; hence the `demand > 0` guard, matching abc_map.cpp:3261.
-  const uint64_t demand       = narrowable ? gu::masked_output_width(node) : 0;
-  const auto     output_width = [&](const auto& pin) {
+  const uint64_t demand = narrowable ? gu::masked_output_width(node) : 0;
+  const auto output_width = [&](const auto& pin) {
     const int cap = (demand > 0 && pin.get_port_id() == 0) ? static_cast<int>(demand) : INT_MAX;
     return std::max(1, std::min(gu::bits_of(pin), cap));
   };
@@ -212,13 +212,13 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   if (zero_bits && (kind == "shl" || kind == "sra")) {
     for (size_t i = 0; i < edges.size(); ++i) {
       const auto drv = edges[i].get_driver_pin();
-      const bool data   = edges[i].get_port_id() == Ntype::get_sink_pid(gu::type_op_of(node), "a");
+      const bool data = edges[i].get_port_id() == Ntype::get_sink_pid(gu::type_op_of(node), "a");
       const bool amount = edges[i].get_port_id() == Ntype::get_sink_pid(gu::type_op_of(node), "b");
       if ((!data && !amount) || drv.is_const() || is_affine_edge(edges[i])) {
         continue;
       }
-      const int  width = std::max(gu::bits_of(drv), 1);
-      const auto zero  = bit_facts::known_zero_bits(drv, width);
+      const int width = std::max(gu::bits_of(drv), 1);
+      const auto zero = bit_facts::known_zero_bits(drv, width);
       // Data operand: only a vector with a real share of constant bits (a few zero bits among
       // live ones do not simplify the barrel and only perturb the mapping). Amount operand:
       // every provably-zero bit removes a whole barrel stage (the `idx * 32` of a word select
@@ -256,16 +256,16 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   // NUMBER (unstable across edits); the body keeps the first color, which by
   // construction has no override either.
   const auto color = gu::node_color_of(node);
-  const auto info  = section_info(parent, color, policy);
+  const auto info = section_info(parent, color, policy);
   if (info.find("\"region_opts\"") != std::string::npos || option_colors.contains(color)) {
     descriptor += std::format("/color:{}", color);
   }
-  descriptor    += info;
-  const auto hash  = livehd::hash_util::fnv1a64(descriptor);
-  auto*      lib  = parent.get_io()->get_library();
+  descriptor += info;
+  const auto hash = livehd::hash_util::fnv1a64(descriptor);
+  auto* lib = parent.get_io()->get_library();
   const auto base = std::format("__ware_{}_{:016x}", kind, hash);
-  auto       name = base;
-  auto       io   = lib->find_io(name);
+  auto name = base;
+  auto io = lib->find_io(name);
   for (unsigned suffix = 1; io; ++suffix) {
     if (auto g = io->get_graph(); g) {
       auto a = g->get_input_node().attr(attrs::ware_module);
@@ -274,10 +274,10 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       }
     }
     name = base + "_" + std::to_string(suffix);
-    io   = lib->find_io(name);
+    io = lib->find_io(name);
   }
   if (!io) {
-    io        = lib->create_io(name);
+    io = lib->create_io(name);
     auto body = io->create_graph();
     body->get_input_node().attr(attrs::ware_module).set(descriptor);
     body->get_input_node().attr(attrs::coloring_info).set(info);
@@ -286,7 +286,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     gu::set_color(inner, color);
     hhds::Port_id next = 1;
     for (size_t i = 0; i < edges.size(); ++i) {
-      const auto&     e = edges[i];
+      const auto& e = edges[i];
       hhds::Pin_class driver;
       if (is_affine_edge(e)) {
         auto pname = std::format("i{}", i);
@@ -302,7 +302,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
           gu::carry_node_attrs(src, dst);
           gu::set_color(dst, color);
           for (const auto& in : src.inp_pins_snapshot()) {
-            const auto      drv = in.get_driver_pin();
+            const auto drv = in.get_driver_pin();
             hhds::Pin_class from;
             if (drv.is_const()) {
               from = gu::create_const(*body, gu::const_of(drv));
@@ -408,9 +408,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
 }
 }  // namespace
 
-std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                                             Ware_policy fallback, const std::set<int>& option_colors,
-                                                             bool zero_bits) {
+std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Ware_policy fallback,
+                                                             const std::set<int>& option_colors, bool zero_bits) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
   for (const auto& graph : graphs) {
     if (!graph || graph->get_input_node().attr(attrs::ware_module).has()) {
@@ -439,7 +438,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<s
           if (synth_attr::get(hints, "partition") == "coarse") {
             continue;  // coarse scope: the operation stays in its region
           }
-          const auto has   = [&](std::string_view key) {
+          const auto has = [&](std::string_view key) {
             const auto it = hints.find(std::string(key));
             return it != hints.end() && !it->second.value.empty() && it->second.value != "auto";
           };

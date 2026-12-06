@@ -21,8 +21,8 @@ Truth_table table(uint32_t n, uint64_t bits) {
 TEST(Unate, EveryFourInputFunctionHasVerifiedTotalCover) {
   for (uint32_t bits = 0; bits < 65536; ++bits) {
     const auto t = table(4, bits);
-    Budget     work{100000};
-    auto       f = make_form(t, 64, 4, work);
+    Budget work{100000};
+    auto f = make_form(t, 64, 4, work);
     ASSERT_EQ(f.status, Status::feasible) << bits;
     // Deliberately evaluate without using check_form/covers.
     for (uint32_t x = 0; x < 16; ++x) {
@@ -44,14 +44,14 @@ TEST(Unate, EveryFourInputFunctionHasVerifiedTotalCover) {
 TEST(Unate, EveryThreeInputPartialFunctionHasAValidTotalCompletion) {
   for (uint32_t code = 0; code < 6561; ++code) {
     Truth_table onset(3), care(3);
-    auto        digits = code;
+    auto digits = code;
     for (uint32_t x = 0; x < 8; ++x) {
-      const auto digit  = digits % 3;
-      digits           /= 3;
+      const auto digit = digits % 3;
+      digits /= 3;
       care.set(x, digit != 2);
       onset.set(x, digit == 1);
     }
-    Budget     budget{100000};
+    Budget budget{100000};
     const auto form = make_form(onset, care, 24, 3, budget);
     ASSERT_EQ(form.status, Status::feasible) << code;
     for (uint32_t x = 0; x < 8; ++x) {
@@ -64,7 +64,7 @@ TEST(Unate, EveryThreeInputPartialFunctionHasAValidTotalCompletion) {
       }
     }
   }
-  Budget     budget{10000};
+  Budget budget{10000};
   const auto partial = make_form(table(2, 6), table(2, 7), 2, 1, budget);
   ASSERT_EQ(partial.status, Status::feasible);
   EXPECT_EQ(partial.positive, 3);
@@ -78,7 +78,7 @@ TEST(Unate, ConsensusPrimeDoesNotForceSeriesDepth) {
     mux.set(x, (x & 1) ? (x & 6) == 6 : (x & 24) == 24);
   }
   Budget work{100000};
-  auto   f = make_form(mux, 6, 3, work);
+  auto f = make_form(mux, 6, 3, work);
   ASSERT_EQ(f.status, Status::feasible);
   EXPECT_EQ(f.series, 3);
   EXPECT_EQ(f.literals, 6);
@@ -90,7 +90,7 @@ TEST(Unate, DynamicTablesAndExplicitExhaustion) {
     parity.set(x, (__builtin_popcount(x) & 1) != 0);
   }
   Budget enough{10000000};
-  auto   f = make_form(parity, 2304, 9, enough);
+  auto f = make_form(parity, 2304, 9, enough);
   ASSERT_EQ(f.status, Status::feasible);
   EXPECT_EQ(f.cubes.size(), 256);
   Budget none{1};
@@ -107,7 +107,7 @@ TEST(UnateSplit, ExactFormIsMinimalAndFactoringAdmitsProductsOfSums) {
   for (uint32_t x = 0; x < 64; ++x) {
     t.set(x, ((x & 3) != 0) && ((x & 12) != 0) && ((x & 48) != 0));
   }
-  Budget     b{100000000};
+  Budget b{100000000};
   const auto sop = exact_form(t, 16, 4, false, b);
   const auto fac = exact_form(t, 16, 4, true, b);
   EXPECT_EQ(sop.status, Status::search_exhausted);
@@ -170,7 +170,7 @@ TEST(BudgetFloor, SpendHasAndAvailableRecordTheirRequirements) {
 TEST(BudgetFloor, AdmissionRefusalIsNotAReproductionFact) {
   Budget b{100};
   b.admission_interval = 1;
-  b.admission          = [] { return false; };
+  b.admission = [] { return false; };
   EXPECT_FALSE(b.spend(1));
   EXPECT_TRUE(b.resource_exhausted);
   EXPECT_TRUE(b.exhausted);
@@ -297,7 +297,7 @@ TEST(BudgetFloor, NestedSlicesPropagateOnlyThroughRemainingLimitedSizes) {
 
 TEST(BudgetFloor, CreditShareAnswersRecordOnlyWhatTheyNeed) {
   {
-    Budget       b{600};
+    Budget b{600};
     Credit_share share(b, 100, 3);  // cap-limited: min(100, 200)
     EXPECT_TRUE(share.exceeds(50));
     EXPECT_EQ(b.floor, 3U * 51);
@@ -310,7 +310,7 @@ TEST(BudgetFloor, CreditShareAnswersRecordOnlyWhatTheyNeed) {
     EXPECT_FALSE(b.bound);
   }
   {
-    Budget       b{150};
+    Budget b{150};
     Credit_share share(b, 100, 3);  // remaining-limited: 50
     EXPECT_TRUE(share.exceeds(10));
     EXPECT_EQ(b.floor, 33U);
@@ -319,7 +319,7 @@ TEST(BudgetFloor, CreditShareAnswersRecordOnlyWhatTheyNeed) {
     EXPECT_TRUE(b.bound);
   }
   {
-    Budget       b{150};
+    Budget b{150};
     Credit_share share(b, 100, 3);
     EXPECT_EQ(share.clamp(40), 40U);
     EXPECT_FALSE(b.bound);
@@ -334,9 +334,9 @@ namespace {
 // run must observe the identical trace and consume identical work.
 struct Budget_program {
   uint32_t seed;
-  void     run(Budget& b, std::vector<uint64_t>& trace) const {
-    uint32_t   state = seed;
-    const auto next  = [&](uint32_t bound) {
+  void run(Budget& b, std::vector<uint64_t>& trace) const {
+    uint32_t state = seed;
+    const auto next = [&](uint32_t bound) {
       state = state * 1664525U + 1013904223U;
       return (state >> 8) % bound;
     };
@@ -358,7 +358,7 @@ struct Budget_program {
         }
         default: {
           const uint64_t cap = next(3) ? next(250) : unlimited_work;
-          Work_slice     slice(b, cap, 1 + next(4), next(3) ? 0 : next(200));
+          Work_slice slice(b, cap, 1 + next(4), next(3) ? 0 : next(200));
           body(slice.work, trace, next, depth + 1);
           trace.push_back(slice.work.consumed);
         }
@@ -373,7 +373,7 @@ TEST(BudgetFloor, RandomProgramsReplayIdenticallyAtTheirFloorAndAbove) {
   for (uint32_t seed = 1; seed <= 3000; ++seed) {
     const Budget_program program{seed};
     for (const uint64_t credits : {60U, 250U, 1000U, 5000U}) {
-      Budget                b{credits};
+      Budget b{credits};
       std::vector<uint64_t> trace;
       program.run(b, trace);
       const auto recorded = b.credit_floor();
@@ -382,7 +382,7 @@ TEST(BudgetFloor, RandomProgramsReplayIdenticallyAtTheirFloorAndAbove) {
       ASSERT_EQ(initial(b), credits);
       if (recorded.bound) {
         ++bound;
-        Budget                again{credits};
+        Budget again{credits};
         std::vector<uint64_t> replay;
         program.run(again, replay);
         ASSERT_EQ(replay, trace) << seed;
@@ -392,14 +392,14 @@ TEST(BudgetFloor, RandomProgramsReplayIdenticallyAtTheirFloorAndAbove) {
       ++unbound;
       for (const uint64_t other : {recorded.floor, recorded.floor + 1, credits, 3 * credits + 7}) {
         ASSERT_TRUE(recorded.reproduces(other));
-        Budget                again{other};
+        Budget again{other};
         std::vector<uint64_t> replay;
         program.run(again, replay);
         ASSERT_EQ(replay, trace) << "seed " << seed << " credits " << credits << " -> " << other;
         ASSERT_EQ(again.credit_floor(), recorded) << "seed " << seed << " credits " << credits << " -> " << other;
       }
       if (recorded.floor) {
-        Budget                below{recorded.floor - 1};
+        Budget below{recorded.floor - 1};
         std::vector<uint64_t> replay;
         program.run(below, replay);
         tight += replay != trace;

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // Test support for the rule DSL (testonly). The generated aeg_fuzz_<group>_smoke and
@@ -27,27 +27,27 @@
 namespace livehd::aegraph::rulegen::testing {
 
 struct Fuzz_report {
-  size_t      samples = 0;  // samples compared
-  size_t      skipped = 0;  // samples with no legal assignment (a guard never held, an op had no value)
-  std::string failure;      // empty = ok
+  size_t samples = 0;   // samples compared
+  size_t skipped = 0;   // samples with no legal assignment (a guard never held, an op had no value)
+  std::string failure;  // empty = ok
 };
 
 struct Prove_report {
-  size_t      instances   = 0;
-  size_t      proven      = 0;
-  size_t      undecided   = 0;  // timeout / unknown: a pass
-  size_t      unsupported = 0;
-  size_t      skipped     = 0;  // beyond the group budget, or no legal instance
-  std::string refuted;          // empty = ok; else the instance and the counterexample
-  std::string note;             // why the first instance was undecided or unsupported (for the log)
+  size_t instances = 0;
+  size_t proven = 0;
+  size_t undecided = 0;  // timeout / unknown: a pass
+  size_t unsupported = 0;
+  size_t skipped = 0;   // beyond the group budget, or no legal instance
+  std::string refuted;  // empty = ok; else the instance and the counterexample
+  std::string note;     // why the first instance was undecided or unsupported (for the log)
 };
 
-[[nodiscard]] Fuzz_report  fuzz_equal(const Rule& rule, const Analyses& analyses, uint64_t seed, size_t samples);
+[[nodiscard]] Fuzz_report fuzz_equal(const Rule& rule, const Analyses& analyses, uint64_t seed, size_t samples);
 // Empty when the example makes the rule fire; else why not.
-[[nodiscard]] std::string  example_fires(const Rules_file& file, const Rule& rule);
+[[nodiscard]] std::string example_fires(const Rules_file& file, const Rule& rule);
 // Empty when, under cost profile `profile`, the engine run on the rule's :example (only that rule enabled) keeps
 // the `side` ("lhs" or "rhs") of the rule; else why not. The `:expect (PROFILE SIDE)` test.
-[[nodiscard]] std::string  expect_side(const Rules_file& file, const Rule& rule, const std::string& profile, const std::string& side);
+[[nodiscard]] std::string expect_side(const Rules_file& file, const Rule& rule, const std::string& profile, const std::string& side);
 // `limit_seconds` bounds the whole call (instances beyond it are skipped).
 [[nodiscard]] Prove_report prove_bv(const Rule& rule, const Analyses& analyses, bool full, double limit_seconds);
 
@@ -60,8 +60,8 @@ struct Prove_report {
 
 struct Parsed {
   Rules_file file;
-  Analyses   analyses;
-  Diags      diags;
+  Analyses analyses;
+  Diags diags;
 };
 [[nodiscard]] Parsed parse_all(const char* path, const char* rules, const char* analyses);
 

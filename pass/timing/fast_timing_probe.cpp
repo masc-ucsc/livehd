@@ -33,18 +33,18 @@
 #include "rapidjson/document.h"
 
 namespace fast = livehd::timing::fast;
-namespace lt   = livehd::liberty::timing;
+namespace lt = livehd::liberty::timing;
 
 namespace {
 std::string read_file(const std::string& path) {
-  const bool  gz   = path.size() > 3 && path.substr(path.size() - 3) == ".gz";
-  FILE*       file = gz ? popen(("zcat '" + path + "'").c_str(), "r") : fopen(path.c_str(), "rb");
+  const bool gz = path.size() > 3 && path.substr(path.size() - 3) == ".gz";
+  FILE* file = gz ? popen(("zcat '" + path + "'").c_str(), "r") : fopen(path.c_str(), "rb");
   std::string text;
   if (file == nullptr) {
     std::fprintf(stderr, "cannot read %s\n", path.c_str());
     std::exit(2);
   }
-  char   buffer[1 << 16];
+  char buffer[1 << 16];
   size_t got;
   while ((got = fread(buffer, 1, sizeof(buffer), file)) > 0) {
     text.append(buffer, got);
@@ -55,7 +55,7 @@ std::string read_file(const std::string& path) {
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 double rss_mb() {
   std::ifstream status("/proc/self/status");
-  std::string   line;
+  std::string line;
   while (std::getline(status, line)) {
     if (line.rfind("VmRSS:", 0) == 0) {
       return std::stod(line.substr(6)) / 1024.0;
@@ -66,13 +66,13 @@ double rss_mb() {
 }  // namespace
 
 int main(int argc, char** argv) {
-  std::string              lg, top, clock_port, opentimer_json, sdc_file;
-  double                   period = 0, uncertainty = 0, input_slew = 0, output_delay = 0, output_load = 0;
-  bool                     input_launch = true, outputs = false;
+  std::string lg, top, clock_port, opentimer_json, sdc_file;
+  double period = 0, uncertainty = 0, input_slew = 0, output_delay = 0, output_load = 0;
+  bool input_launch = true, outputs = false;
   std::vector<std::string> corner_specs;
   for (int i = 1; i < argc; ++i) {
-    const std::string arg  = argv[i];
-    const auto        next = [&]() -> std::string {
+    const std::string arg = argv[i];
+    const auto next = [&]() -> std::string {
       if (i + 1 >= argc) {
         std::fprintf(stderr, "missing value for %s\n", arg.c_str());
         std::exit(2);
@@ -95,10 +95,10 @@ int main(int argc, char** argv) {
       input_slew = std::stod(next());
     } else if (arg == "--output-delay-ps") {
       output_delay = std::stod(next());
-      outputs      = true;
+      outputs = true;
     } else if (arg == "--output-load-ff") {
       output_load = std::stod(next());
-      outputs     = true;
+      outputs = true;
     } else if (arg == "--no-input-launch") {
       input_launch = false;
     } else if (arg == "--opentimer-json") {
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
   std::vector<lt::Library> libraries;
   std::vector<std::string> names;
   for (const auto& spec : corner_specs) {
-    const auto  eq = spec.find('=');
+    const auto eq = spec.find('=');
     std::string text;
     for (size_t at = eq + 1; at <= spec.size();) {
       auto comma = spec.find(',', at);
@@ -128,7 +128,7 @@ int main(int argc, char** argv) {
         comma = spec.size();
       }
       text += read_file(spec.substr(at, comma - at)) + "\n";
-      at    = comma + 1;
+      at = comma + 1;
     }
     names.push_back(spec.substr(0, eq));
     libraries.push_back(lt::parse(text));
@@ -137,45 +137,37 @@ int main(int argc, char** argv) {
   for (const auto& library : libraries) {
     pointers.push_back(&library);
   }
-  const auto   types = fast::Cell_types::build(pointers, names);
+  const auto types = fast::Cell_types::build(pointers, names);
   const double t_lib = now();
 
   // The design.
-  auto&      library = livehd::Hhds_graph_library::instance(lg);
-  const auto io      = library.find_io(top);
+  auto& library = livehd::Hhds_graph_library::instance(lg);
+  const auto io = library.find_io(top);
   if (!io || !io->get_graph()) {
     std::fprintf(stderr, "no module %s in %s\n", top.c_str(), lg.c_str());
     return 2;
   }
-  const double t_load    = now();
-  const auto   bound     = fast::bind_hier(*io->get_graph(), types);
-  const double t_bind    = now();
+  const double t_load = now();
+  const auto bound = fast::bind_hier(*io->get_graph(), types);
+  const double t_bind = now();
   const double rss_bound = rss_mb();
 
   fast::Constraints constraints;
   if (!sdc_file.empty()) {
     // The constraint file, run against this netlist, in the units of the first corner.
     const fast::Bound_names design_names(bound);
-    constraints = fast::read_constraints(read_file(sdc_file), {libraries.front().time_unit_ps, libraries.front().capacitance_unit_ff},
-                                         *bound.netlist, &design_names);
+    constraints
+        = fast::read_constraints(read_file(sdc_file), {libraries.front().time_unit_ps, libraries.front().capacitance_unit_ff}, *bound.netlist, &design_names);
     period = constraints.clocks.empty() ? 0 : constraints.clocks.front().period_ps;
-    std::printf("sdc: %zu clocks, %zu input and %zu output constraints, %zu cut pins, %zu excluded endpoints, %u launch groups, "
-                "%zu endpoint relations (false paths to pins, set_max_delay), max fanout %.0f\n",
-                constraints.clocks.size(),
-                constraints.inputs.size(),
-                constraints.outputs.size(),
-                constraints.cut_pins.size(),
-                constraints.excluded_endpoints.size(),
-                constraints.groups,
-                constraints.endpoint_relations.size(),
-                constraints.max_fanout);
+    std::printf(
+        "sdc: %zu clocks, %zu input and %zu output constraints, %zu cut pins, %zu excluded endpoints, %u launch groups, "
+        "%zu endpoint relations (false paths to pins, set_max_delay), max fanout %.0f\n",
+        constraints.clocks.size(), constraints.inputs.size(), constraints.outputs.size(), constraints.cut_pins.size(), constraints.excluded_endpoints.size(),
+        constraints.groups, constraints.endpoint_relations.size(), constraints.max_fanout);
     for (size_t c = 0; c < constraints.clocks.size(); ++c) {
       const auto& clock = constraints.clocks[c];
-      std::printf("  clock %s: period %.1f ps, %zu source pins, launch group %u; setup relation from each group:",
-                  clock.name.c_str(),
-                  clock.period_ps,
-                  clock.source_pins.size(),
-                  clock.group);
+      std::printf("  clock %s: period %.1f ps, %zu source pins, launch group %u; setup relation from each group:", clock.name.c_str(), clock.period_ps,
+                  clock.source_pins.size(), clock.group);
       for (uint32_t g = 0; g < constraints.groups; ++g) {
         std::printf(" %.1f", constraints.setup_relation_ps.empty() ? clock.period_ps : constraints.setup_relation_ps[g * constraints.clocks.size() + c]);
       }
@@ -205,71 +197,39 @@ int main(int argc, char** argv) {
   const double t_rank = now();
   engine.evaluate();
   const double t_eval = now();
-  double       again  = now();
+  double again = now();
   for (int i = 0; i < 3; ++i) {
     engine.evaluate();
   }
-  again                = (now() - again) / 3;
+  again = (now() - again) / 3;
   const double rss_end = rss_mb();
 
-  const auto&  report = engine.report();
+  const auto& report = engine.report();
   const size_t cells = bound.netlist->cells(), pins = bound.netlist->pins();
-  std::printf("design: %zu cells (%zu mapped, %zu opaque), %zu pins, %zu nets; endpoints %zu\n",
-              cells,
-              bound.mapped_cells,
-              bound.opaque_cells,
-              pins,
-              bound.netlist->nets(),
-              report.endpoints);
-  std::printf("unbound: constants %zu, undriven %zu, multi-driver %zu, unresolved %zu, unmapped nodes %zu\n",
-              bound.constant_sinks,
-              bound.undriven_sinks,
-              bound.multiple_driver_sinks,
-              bound.unresolved_sinks,
-              bound.unmapped_nodes);
+  std::printf("design: %zu cells (%zu mapped, %zu opaque), %zu pins, %zu nets; endpoints %zu\n", cells, bound.mapped_cells, bound.opaque_cells, pins,
+              bound.netlist->nets(), report.endpoints);
+  std::printf("unbound: constants %zu, undriven %zu, multi-driver %zu, unresolved %zu, unmapped nodes %zu\n", bound.constant_sinks, bound.undriven_sinks,
+              bound.multiple_driver_sinks, bound.unresolved_sinks, bound.unmapped_nodes);
   std::printf(
-      "time: liberty %.2f s, load top %.2f s, bind hierarchy %.2f s, engine build %.2f s, rank %.3f s, evaluate %.3f s (repeat %.3f s)\n",
-      t_lib - t_start,
-      t_load - t_lib,
-      t_bind - t_load,
-      t_engine - t_bind,
-      t_rank - t_engine,
-      t_eval - t_rank,
-      again);
+      "time: liberty %.2f s, load top %.2f s, bind hierarchy %.2f s, engine build %.2f s, rank %.3f s, evaluate %.3f s (repeat "
+      "%.3f s)\n",
+      t_lib - t_start, t_load - t_lib, t_bind - t_load, t_engine - t_bind, t_rank - t_engine, t_eval - t_rank, again);
   std::printf(
       "memory: cell tables %.1f MB, netlist %.1f MB (%.0f B/pin), engine %.1f MB (%.0f B/pin, %.0f B/cell); rss %.0f MB after "
       "bind, %.0f MB end\n",
-      types.bytes() / 1e6,
-      bound.netlist->bytes() / 1e6,
-      double(bound.netlist->bytes()) / pins,
-      engine.bytes() / 1e6,
-      double(engine.bytes()) / pins,
-      double(engine.bytes()) / cells,
-      rss_bound,
-      rss_end);
-  std::printf("setup: wns %.2f ps, tns %.2f ps; achievable period %.2f ps (period %.0f)\n",
-              report.wns_ps,
-              report.tns_ps,
-              report.clocks.empty() ? 0.0 : report.clocks[0].achievable_period_ps,
-              period);
+      types.bytes() / 1e6, bound.netlist->bytes() / 1e6, double(bound.netlist->bytes()) / pins, engine.bytes() / 1e6, double(engine.bytes()) / pins,
+      double(engine.bytes()) / cells, rss_bound, rss_end);
+  std::printf("setup: wns %.2f ps, tns %.2f ps; achievable period %.2f ps (period %.0f)\n", report.wns_ps, report.tns_ps,
+              report.clocks.empty() ? 0.0 : report.clocks[0].achievable_period_ps, period);
   for (const auto& corner : report.corners) {
     std::printf("  corner %s: wns %.2f ps, tns %.2f ps\n", corner.name.c_str(), corner.wns_ps, corner.tns_ps);
   }
   for (const auto& clock : report.clocks) {
-    std::printf("  clock %s: %zu endpoints, wns %.2f ps, tns %.2f ps, achievable period %.2f ps; hold wns %.2f ps, tns %.2f ps\n",
-                clock.name.c_str(),
-                clock.endpoints,
-                clock.wns_ps,
-                clock.tns_ps,
-                clock.achievable_period_ps,
-                clock.hold_wns_ps,
-                clock.hold_tns_ps);
+    std::printf("  clock %s: %zu endpoints, wns %.2f ps, tns %.2f ps, achievable period %.2f ps; hold wns %.2f ps, tns %.2f ps\n", clock.name.c_str(),
+                clock.endpoints, clock.wns_ps, clock.tns_ps, clock.achievable_period_ps, clock.hold_wns_ps, clock.hold_tns_ps);
   }
-  std::printf("electrical: %zu slew, %zu capacitance, %zu fanout violations; unclocked flip-flops %zu\n",
-              report.slew_violations,
-              report.capacitance_violations,
-              report.fanout_violations,
-              report.unclocked_flops);
+  std::printf("electrical: %zu slew, %zu capacitance, %zu fanout violations; unclocked flip-flops %zu\n", report.slew_violations, report.capacitance_violations,
+              report.fanout_violations, report.unclocked_flops);
   std::printf("unsupported (%zu):\n", report.unsupported.size());
   for (size_t i = 0; i < report.unsupported.size() && i < 8; ++i) {
     std::printf("  %s\n", report.unsupported[i].c_str());
@@ -277,11 +237,9 @@ int main(int argc, char** argv) {
   // The longest arrival at an endpoint, and the worst path.
   const auto path = engine.worst_path();
   if (!path.empty()) {
-    std::printf("worst path: %zu points, arrival %.2f ps, ends at %s\n",
-                path.size(),
-                path.back().arrival_ps,
+    std::printf("worst path: %zu points, arrival %.2f ps, ends at %s\n", path.size(), path.back().arrival_ps,
                 [&] {
-                  const auto pin  = path.back().pin;
+                  const auto pin = path.back().pin;
                   const auto cell = bound.netlist->cell_of(pin);
                   if (bound.cell_node[cell].is_invalid()) {
                     return bound.netlist->ports().empty() ? std::string("?") : std::string("a port");
@@ -307,10 +265,10 @@ int main(int argc, char** argv) {
   std::printf("longest arrival at an endpoint: %.2f ps\n", longest);
   if (!opentimer_json.empty()) {
     rapidjson::Document doc;
-    const auto          text = read_file(opentimer_json);
+    const auto text = read_file(opentimer_json);
     doc.Parse(text.c_str());
     if (!doc.HasParseError() && doc.HasMember("designs") && doc["designs"].IsArray() && !doc["designs"].Empty()) {
-      const auto&  d    = doc["designs"][0];
+      const auto& d = doc["designs"][0];
       const double unit = d.HasMember("time_unit_ps") ? d["time_unit_ps"].GetDouble() : 1000.0;
       std::printf("opentimer: max_delay %.2f ps", d.HasMember("max_delay") ? d["max_delay"].GetDouble() * unit : 0.0);
       if (d.HasMember("wns")) {
@@ -327,14 +285,14 @@ int main(int argc, char** argv) {
       if (d.HasMember("endpoints") && d["endpoints"].IsArray()) {
         std::printf("  %-52s %10s %10s %8s\n", "endpoint", "opentimer", "fast", "diff");
         double sum_diff = 0;
-        size_t counted  = 0;
+        size_t counted = 0;
         for (const auto& e : d["endpoints"].GetArray()) {
           const std::string label = e["pin"].GetString();
-          const auto        colon = label.rfind(':');
+          const auto colon = label.rfind(':');
           // OpenTimer appends a unique node id (`__n23652`) to the instance name.
-          auto              owner = label.substr(0, colon);
-          if (const auto mark = owner.rfind("__n"); mark != std::string::npos && mark + 3 < owner.size()
-                                                    && owner.find_first_not_of("0123456789", mark + 3) == std::string::npos) {
+          auto owner = label.substr(0, colon);
+          if (const auto mark = owner.rfind("__n");
+              mark != std::string::npos && mark + 3 < owner.size() && owner.find_first_not_of("0123456789", mark + 3) == std::string::npos) {
             owner.erase(mark);
           }
           const auto cell = cell_by_name.find(owner);
@@ -346,7 +304,7 @@ int main(int argc, char** argv) {
             continue;
           }
           const double ot = e["delay"].GetDouble() * unit, mine = arrival_at(pin);
-          const auto   shown = label.substr(label.size() > 52 ? label.size() - 52 : 0);
+          const auto shown = label.substr(label.size() > 52 ? label.size() - 52 : 0);
           if (!std::isfinite(mine)) {
             const bool loop = std::binary_search(bound.netlist->loop_pins().begin(), bound.netlist->loop_pins().end(), pin);
             std::printf("  %-52s %10.2f %10s %8s\n", shown.c_str(), ot, "-", loop ? "(loop)" : "(none)");

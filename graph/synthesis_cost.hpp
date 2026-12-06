@@ -19,10 +19,10 @@ namespace livehd::graph_util {
 // this proof to consumers in its region; coloring estimates the intact cone.
 template <typename Allows>
 [[nodiscard]] inline uint64_t masked_output_width(const hhds::Node_class& node, Allows allows) {
-  const uint64_t full  = ge_detail::out_width(node);
-  uint64_t       high  = 0;
-  bool           used  = false;
-  auto           slice = [&](const auto& edge) -> bool {
+  const uint64_t full = ge_detail::out_width(node);
+  uint64_t high = 0;
+  bool used = false;
+  auto slice = [&](const auto& edge) -> bool {
     const auto consumer = edge.sink.get_master_node();
     if (!allows(consumer) || type_op_of(consumer) != Ntype_op::Get_mask || edge.sink.get_port_id() != 0) {
       return false;
@@ -84,7 +84,7 @@ namespace shift_detail {
   // result)` and then truncated (abc_map), NOT at the result width: a 1024-bit
   // operand read as 20 bits still costs a 1024-bit-deep network per stage. This
   // is the SRA path only -- build_shl takes out_w = the result width.
-  const auto     a_pin   = get_driver_of_sink_name(node, "a");
+  const auto a_pin = get_driver_of_sink_name(node, "a");
   const uint64_t shift_w = std::max<uint64_t>(full, a_pin.is_invalid() ? 0 : static_cast<uint64_t>(std::max(0, real_width(a_pin))));
 
   const uint64_t demand = std::min(shift_w, masked_output_width(node));
@@ -102,14 +102,14 @@ namespace shift_detail {
   // (demand == full) it collapses to the old stages*full product, so nothing
   // else recalibrates.
   const uint64_t stages = static_cast<uint64_t>(std::max(1, real_width(amount)));
-  uint64_t       muxes  = 0;
+  uint64_t muxes = 0;
   if (op == Ntype_op::SRA) {
     uint64_t need = demand;  // need[nb] == the demanded low prefix
     for (uint64_t k = stages; k-- > 0;) {
-      muxes             += need;  // stage k emits need[k+1] muxes
+      muxes += need;  // stage k emits need[k+1] muxes
       // sh = 2^k capped to the shift width; a shift at/past the top adds nothing.
-      const uint64_t sh  = k >= 63 || (uint64_t{1} << k) >= shift_w ? shift_w : uint64_t{1} << k;
-      need               = sh >= shift_w ? need : std::min(shift_w, need + sh);
+      const uint64_t sh = k >= 63 || (uint64_t{1} << k) >= shift_w ? shift_w : uint64_t{1} << k;
+      need = sh >= shift_w ? need : std::min(shift_w, need + sh);
     }
   } else {
     // build_shl (abc_arith.hpp) makes its data vector out_w wide and ZERO-EXTENDS
@@ -155,7 +155,7 @@ namespace shift_detail {
   if (value.has_unknowns() || !value.is_just_i64()) {
     return false;
   }
-  const auto integer   = value.to_just_i64();
+  const auto integer = value.to_just_i64();
   const auto magnitude = integer < 0 ? uint64_t{0} - static_cast<uint64_t>(integer) : static_cast<uint64_t>(integer);
   return magnitude >= 2 && (magnitude & (magnitude - 1)) == 0;
 }
@@ -163,8 +163,8 @@ namespace shift_detail {
 // Restoring division has W subtract/select rows of W+1 bits, plus sign
 // conversion. Charge operand width even when the quotient is only one bit.
 [[nodiscard]] inline uint64_t division_aig_count(const hhds::Node_class& node) {
-  uint64_t width       = std::max<uint64_t>(1, ge_detail::out_width(node));
-  width                = std::max(width, ge_detail::widest_operand(node));
+  uint64_t width = std::max<uint64_t>(1, ge_detail::out_width(node));
+  width = std::max(width, ge_detail::widest_operand(node));
   constexpr auto limit = std::numeric_limits<uint64_t>::max();
   if (width > limit / 16 / (width + 1)) {
     return limit;
@@ -179,7 +179,7 @@ namespace shift_detail {
 // because pass.abc builds only that prefix when both nodes share a region.
 [[nodiscard]] inline uint64_t synthesis_ge_weight(const hhds::Node_class& node) {
   const uint64_t full = mappable_ge_weight(node);
-  const auto     op   = type_op_of(node);
+  const auto op = type_op_of(node);
   if (op == Ntype_op::Not) {
     return std::min(full, masked_output_width(node));
   }
@@ -204,7 +204,7 @@ namespace shift_detail {
   // factor captures that super-linear optimization cost while leaving non-shift
   // logic at the higher shared QoR ceiling. This factor is a TIME correction, so
   // it lives here and not in shift_mux_count's structural replay.
-  const uint64_t     muxes           = shift_detail::mux_count(node, op, amount, full);
+  const uint64_t muxes = shift_detail::mux_count(node, op, amount, full);
   constexpr uint64_t mux_gate_factor = 6;
   if (muxes > std::numeric_limits<uint64_t>::max() / mux_gate_factor) {
     return std::numeric_limits<uint64_t>::max();

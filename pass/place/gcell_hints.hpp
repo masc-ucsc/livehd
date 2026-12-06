@@ -16,8 +16,8 @@
 namespace livehd::gcell {
 struct Hints {
   // DEF DBU; gcell index = row * cols + col
-  int64_t            x0 = 0, y0 = 0, tile_w = 0, tile_h = 0;
-  int                cols = 0, rows = 0;
+  int64_t x0 = 0, y0 = 0, tile_w = 0, tile_h = 0;
+  int cols = 0, rows = 0;
   std::vector<float> util_h, util_v;  // per gcell: the busiest edge touching it, demand over the admitted capacity
   // Per gcell: of the global-route edges at it, the share that belong to trees the maze had to make. The global
   // router tries a net's Steiner tree as straight, L and then Z routes and goes to the maze only when none fits (a
@@ -25,9 +25,9 @@ struct Hints {
   // already had to go round, whatever its use says.
   std::vector<float> maze_share;
   enum Kind : uint8_t {
-    routed     = 0,  // the global route crosses `gcells`
-    single     = 1,  // every pin in one gcell: no edge was needed
-    unresolved = 2   // the global router found no tree: not binding
+    routed = 0,     // the global route crosses `gcells`
+    single = 1,     // every pin in one gcell: no edge was needed
+    unresolved = 2  // the global router found no tree: not binding
   };
   struct Net {
     std::vector<int> gcells;  // sorted, unique
@@ -35,22 +35,22 @@ struct Hints {
     // The Steiner tree the global route followed, made on the net's pins: the one tree both routers use. Empty when
     // the route is a maze tree (a net of many gcells, or one that did not fit its tree): then the gcells are the guide.
     struct Pin {
-      int         comp = -1;  // floorplan component index; -1: a terminal
-      std::string name;       // the pin's name on the component's master, or the terminal's name
-      int         vertex = -1;
+      int comp = -1;     // floorplan component index; -1: a terminal
+      std::string name;  // the pin's name on the component's master, or the terminal's name
+      int vertex = -1;
     };
-    std::vector<int64_t> tree_xy;     // per vertex: x, y (DEF DBU)
-    std::vector<int>     tree_edges;  // 2 vertex indices per edge
-    std::vector<Pin>     tree_pins;
-    uint8_t          kind     = routed;
-    bool             no_pattern = false;  // no straight, L or Z route of its tree fit: the maze made the tree
-    float            pressure = 1;  // above 1: the tree crosses an edge over its limit
-    uint32_t         pins     = 0;
+    std::vector<int64_t> tree_xy;  // per vertex: x, y (DEF DBU)
+    std::vector<int> tree_edges;   // 2 vertex indices per edge
+    std::vector<Pin> tree_pins;
+    uint8_t kind = routed;
+    bool no_pattern = false;  // no straight, L or Z route of its tree fit: the maze made the tree
+    float pressure = 1;       // above 1: the tree crosses an edge over its limit
+    uint32_t pins = 0;
   };
   std::unordered_map<std::string, Net> nets;   // by net name
   std::unordered_map<std::string, int> cells;  // component name -> gcell of its centre
   bool empty() const { return cols <= 0 || rows <= 0 || tile_w <= 0 || tile_h <= 0; }
-  int  gcell_of(int64_t x, int64_t y) const {
+  int gcell_of(int64_t x, int64_t y) const {
     const int c = std::clamp(int((x - x0) / tile_w), 0, cols - 1), r = std::clamp(int((y - y0) / tile_h), 0, rows - 1);
     return r * cols + c;
   }
@@ -94,7 +94,7 @@ inline void write_hints(const Hints& h, std::ostream& out) {
 }
 
 inline Hints read_hints(std::istream& in) {
-  Hints       h;
+  Hints h;
   std::string line, key;
   while (std::getline(in, line)) {
     std::istringstream ls(line);
@@ -110,11 +110,11 @@ inline Hints read_hints(std::istream& in) {
       }
     } else if (key == "net") {
       std::string name;
-      int         kind = 0;
-      size_t      count = 0;
-      Hints::Net  n;
+      int kind = 0;
+      size_t count = 0;
+      Hints::Net n;
       ls >> name >> kind >> n.pressure >> n.pins >> count;
-      n.kind       = uint8_t(kind & 3);
+      n.kind = uint8_t(kind & 3);
       n.no_pattern = (kind & 4) != 0;
       n.gcells.resize(count);
       for (auto& g : n.gcells) {
@@ -150,7 +150,7 @@ inline Hints read_hints(std::istream& in) {
       h.nets.emplace(std::move(name), std::move(n));
     } else if (key == "cell") {
       std::string name;
-      int         g = 0;
+      int g = 0;
       ls >> name >> g;
       h.cells.emplace(std::move(name), g);
     }

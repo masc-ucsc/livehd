@@ -47,7 +47,7 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 static const char* init_call_func = NULL;
 
 extern double convert_name2num(const char* versionName);
-extern bool   validateMaskNumber(int num);
+extern bool validateMaskNumber(int num);
 
 void lef_init(const char* func) {
   if (lefSettings == NULL) {
@@ -74,21 +74,21 @@ void lefiNwarn(int i) {
 }
 
 double convert_name2num(const char* versionName) {
-  char  majorNm[80];
-  char  minorNm[80];
+  char majorNm[80];
+  char minorNm[80];
   char* subMinorNm = NULL;
 
   char* versionNm = strdup(versionName);
 
   double major = 0, minor = 0, subMinor = 0;
   double version, versionNumber;
-  char   finalVersion[80];
+  char finalVersion[80];
 
   sscanf(versionNm, "%[^.].%s", majorNm, minorNm);
   char* p1 = strchr(minorNm, '.');
   if (p1) {
     subMinorNm = p1 + 1;
-    *p1        = '\0';
+    *p1 = '\0';
   }
   major = atof(majorNm);
   minor = atof(minorNm);
@@ -211,9 +211,7 @@ int lefrInit() { return lefrInitSession(0); }
 int lefrInitSession(int startSession) {
   if (startSession) {
     if (init_call_func != NULL) {
-      fprintf(stderr,
-              "ERROR: Attempt to call configuration function '%s' in LEF parser before lefrInit() call in session-based mode.\n",
-              init_call_func);
+      fprintf(stderr, "ERROR: Attempt to call configuration function '%s' in LEF parser before lefrInit() call in session-based mode.\n", init_call_func);
       return 1;
     }
 
@@ -269,7 +267,7 @@ int lefrRead(FILE* f, const char* fName, lefiUserData uData) {
   }
 
   lefData->lefrFileName = (char*)fName;
-  lefData->lefrFile     = f;
+  lefData->lefrFile = f;
   lefSettings->UserData = uData;
 
   status = lefyyparse();
@@ -404,7 +402,7 @@ void lefrSetUnusedCallbacks(lefrVoidCbkFnType func) {
   }
   if ((lefCallbacks->VersionCbk == 0) && (lefCallbacks->VersionStrCbk == 0)) {
     // both version callbacks weren't set, if either one is set, it is ok
-    lefCallbacks->VersionCbk    = (lefrDoubleCbkFnType)func;
+    lefCallbacks->VersionCbk = (lefrDoubleCbkFnType)func;
     lefCallbacks->VersionStrCbk = (lefrStringCbkFnType)func;
   }
   if (lefCallbacks->ViaCbk == 0) {
@@ -507,7 +505,7 @@ void lefrPrintUnusedCallbacks(FILE* f) {
   LEF_INIT;
   int i;
   int firstCB = 1;
-  int trueCB  = 1;
+  int trueCB = 1;
 
   if (lefSettings->RegisterUnused == 0) {
     fprintf(f, "ERROR (LEFPARS-101): lefrSetRegisterUnusedCallbacks was not called to setup this data.\n");
@@ -523,61 +521,60 @@ void lefrPrintUnusedCallbacks(FILE* f) {
       //  lefrMacroEndCbkType
       // it will be taken care later
       if (firstCB && (lefrCallbackType_e)i != lefrMacroClassTypeCbkType && (lefrCallbackType_e)i != lefrMacroOriginCbkType
-          && (lefrCallbackType_e)i != lefrMacroSiteCbkType && (lefrCallbackType_e)i != lefrMacroForeignCbkType
-          && (lefrCallbackType_e)i != lefrMacroSizeCbkType && (lefrCallbackType_e)i != lefrMacroFixedMaskCbkType
-          && (lefrCallbackType_e)i != lefrMacroEndCbkType) {
+          && (lefrCallbackType_e)i != lefrMacroSiteCbkType && (lefrCallbackType_e)i != lefrMacroForeignCbkType && (lefrCallbackType_e)i != lefrMacroSizeCbkType
+          && (lefrCallbackType_e)i != lefrMacroFixedMaskCbkType && (lefrCallbackType_e)i != lefrMacroEndCbkType) {
         fprintf(f, "WARNING (LEFPARS-201): LEF items that were present but ignored because of no callback:\n");
         firstCB = 0;
       }
       switch ((lefrCallbackType_e)i) {
-        case lefrArrayBeginCbkType: fprintf(f, "ArrayBegin"); break;
-        case lefrArrayCbkType: fprintf(f, "Array"); break;
-        case lefrArrayEndCbkType: fprintf(f, "ArrayEnd"); break;
-        case lefrDividerCharCbkType: fprintf(f, "DividerChar"); break;
-        case lefrBusBitCharsCbkType: fprintf(f, "BusBitChars"); break;
-        case lefrNoWireExtensionCbkType: fprintf(f, "NoWireExtensionAtPins"); break;
-        case lefrCaseSensitiveCbkType: fprintf(f, "CaseSensitive"); break;
-        case lefrCorrectionTableCbkType: fprintf(f, "CorrectionTable"); break;
-        case lefrDielectricCbkType: fprintf(f, "Dielectric"); break;
+        case lefrArrayBeginCbkType         : fprintf(f, "ArrayBegin"); break;
+        case lefrArrayCbkType              : fprintf(f, "Array"); break;
+        case lefrArrayEndCbkType           : fprintf(f, "ArrayEnd"); break;
+        case lefrDividerCharCbkType        : fprintf(f, "DividerChar"); break;
+        case lefrBusBitCharsCbkType        : fprintf(f, "BusBitChars"); break;
+        case lefrNoWireExtensionCbkType    : fprintf(f, "NoWireExtensionAtPins"); break;
+        case lefrCaseSensitiveCbkType      : fprintf(f, "CaseSensitive"); break;
+        case lefrCorrectionTableCbkType    : fprintf(f, "CorrectionTable"); break;
+        case lefrDielectricCbkType         : fprintf(f, "Dielectric"); break;
         case lefrEdgeRateScaleFactorCbkType: fprintf(f, "EdgeRateScaleFactor"); break;
-        case lefrEdgeRateThreshold1CbkType: fprintf(f, "EdgeRateThreshold1"); break;
-        case lefrEdgeRateThreshold2CbkType: fprintf(f, "EdgeRateThreshold2"); break;
-        case lefrIRDropBeginCbkType: fprintf(f, "IRDropBegin"); break;
-        case lefrIRDropCbkType: fprintf(f, "IRDrop"); break;
-        case lefrIRDropEndCbkType: fprintf(f, "IRDropEnd"); break;
-        case lefrLayerCbkType: fprintf(f, "Layer"); break;
-        case lefrLibraryEndCbkType: fprintf(f, "LibraryEnd"); break;
-        case lefrMacroBeginCbkType: fprintf(f, "MacroBegin"); break;
-        case lefrMacroCbkType: fprintf(f, "Macro"); break;
-        case lefrMinFeatureCbkType: fprintf(f, "MinFeature"); break;
-        case lefrNoiseMarginCbkType: fprintf(f, "NoiseMargin"); break;
-        case lefrNoiseTableCbkType: fprintf(f, "NoiseTable"); break;
-        case lefrNonDefaultCbkType: fprintf(f, "NonDefault"); break;
-        case lefrObstructionCbkType: fprintf(f, "Obstruction"); break;
-        case lefrPinCbkType: fprintf(f, "Pin"); break;
-        case lefrPropBeginCbkType: fprintf(f, "PropBegin"); break;
-        case lefrPropCbkType: fprintf(f, "Prop"); break;
-        case lefrPropEndCbkType: fprintf(f, "PropEnd"); break;
-        case lefrSiteCbkType: fprintf(f, "Site"); break;
-        case lefrSpacingBeginCbkType: fprintf(f, "SpacingBegin"); break;
-        case lefrSpacingCbkType: fprintf(f, "Spacing"); break;
-        case lefrSpacingEndCbkType: fprintf(f, "SpacingEnd"); break;
-        case lefrUnitsCbkType: fprintf(f, "Units"); break;
-        case lefrVersionCbkType: fprintf(f, "Version"); break;
-        case lefrVersionStrCbkType: fprintf(f, "Version"); break;
-        case lefrViaCbkType: fprintf(f, "Via"); break;
-        case lefrViaRuleCbkType: fprintf(f, "ViaRule"); break;
-        case lefrInputAntennaCbkType: fprintf(f, "InputAntenna"); break;
-        case lefrOutputAntennaCbkType: fprintf(f, "OutputAntenna"); break;
-        case lefrInoutAntennaCbkType: fprintf(f, "InoutAntenna"); break;
-        case lefrAntennaInputCbkType: fprintf(f, "AntennaInput"); break;
-        case lefrAntennaInoutCbkType: fprintf(f, "AntennaInout"); break;
-        case lefrAntennaOutputCbkType: fprintf(f, "AntennaOutput"); break;
-        case lefrManufacturingCbkType: fprintf(f, "Manufacturing"); break;
-        case lefrUseMinSpacingCbkType: fprintf(f, "UseMinSpacing"); break;
-        case lefrClearanceMeasureCbkType: fprintf(f, "ClearanceMeasure"); break;
-        case lefrTimingCbkType: fprintf(f, "Timing"); break;
-        case lefrMaxStackViaCbkType: fprintf(f, "MaxStackVia"); break;
+        case lefrEdgeRateThreshold1CbkType : fprintf(f, "EdgeRateThreshold1"); break;
+        case lefrEdgeRateThreshold2CbkType : fprintf(f, "EdgeRateThreshold2"); break;
+        case lefrIRDropBeginCbkType        : fprintf(f, "IRDropBegin"); break;
+        case lefrIRDropCbkType             : fprintf(f, "IRDrop"); break;
+        case lefrIRDropEndCbkType          : fprintf(f, "IRDropEnd"); break;
+        case lefrLayerCbkType              : fprintf(f, "Layer"); break;
+        case lefrLibraryEndCbkType         : fprintf(f, "LibraryEnd"); break;
+        case lefrMacroBeginCbkType         : fprintf(f, "MacroBegin"); break;
+        case lefrMacroCbkType              : fprintf(f, "Macro"); break;
+        case lefrMinFeatureCbkType         : fprintf(f, "MinFeature"); break;
+        case lefrNoiseMarginCbkType        : fprintf(f, "NoiseMargin"); break;
+        case lefrNoiseTableCbkType         : fprintf(f, "NoiseTable"); break;
+        case lefrNonDefaultCbkType         : fprintf(f, "NonDefault"); break;
+        case lefrObstructionCbkType        : fprintf(f, "Obstruction"); break;
+        case lefrPinCbkType                : fprintf(f, "Pin"); break;
+        case lefrPropBeginCbkType          : fprintf(f, "PropBegin"); break;
+        case lefrPropCbkType               : fprintf(f, "Prop"); break;
+        case lefrPropEndCbkType            : fprintf(f, "PropEnd"); break;
+        case lefrSiteCbkType               : fprintf(f, "Site"); break;
+        case lefrSpacingBeginCbkType       : fprintf(f, "SpacingBegin"); break;
+        case lefrSpacingCbkType            : fprintf(f, "Spacing"); break;
+        case lefrSpacingEndCbkType         : fprintf(f, "SpacingEnd"); break;
+        case lefrUnitsCbkType              : fprintf(f, "Units"); break;
+        case lefrVersionCbkType            : fprintf(f, "Version"); break;
+        case lefrVersionStrCbkType         : fprintf(f, "Version"); break;
+        case lefrViaCbkType                : fprintf(f, "Via"); break;
+        case lefrViaRuleCbkType            : fprintf(f, "ViaRule"); break;
+        case lefrInputAntennaCbkType       : fprintf(f, "InputAntenna"); break;
+        case lefrOutputAntennaCbkType      : fprintf(f, "OutputAntenna"); break;
+        case lefrInoutAntennaCbkType       : fprintf(f, "InoutAntenna"); break;
+        case lefrAntennaInputCbkType       : fprintf(f, "AntennaInput"); break;
+        case lefrAntennaInoutCbkType       : fprintf(f, "AntennaInout"); break;
+        case lefrAntennaOutputCbkType      : fprintf(f, "AntennaOutput"); break;
+        case lefrManufacturingCbkType      : fprintf(f, "Manufacturing"); break;
+        case lefrUseMinSpacingCbkType      : fprintf(f, "UseMinSpacing"); break;
+        case lefrClearanceMeasureCbkType   : fprintf(f, "ClearanceMeasure"); break;
+        case lefrTimingCbkType             : fprintf(f, "Timing"); break;
+        case lefrMaxStackViaCbkType        : fprintf(f, "MaxStackVia"); break;
         case lefrExtensionCbkType:
           fprintf(f, "Extension");
           break;
@@ -587,18 +584,18 @@ void lefrPrintUnusedCallbacks(FILE* f) {
           // Other users should not have to deal with it.
           // case lefrMacroClassTypeCbkType: fprintf(f, "MacroClassType"); break;
         case lefrMacroClassTypeCbkType:
-        case lefrMacroOriginCbkType:
-        case lefrMacroSiteCbkType:
-        case lefrMacroForeignCbkType:
-        case lefrMacroSizeCbkType:
+        case lefrMacroOriginCbkType   :
+        case lefrMacroSiteCbkType     :
+        case lefrMacroForeignCbkType  :
+        case lefrMacroSizeCbkType     :
         case lefrMacroFixedMaskCbkType:
         case lefrMacroEndCbkType:
           trueCB = 0;
           break;
           // NEW CALLBACK  add the print here
-        case lefrDensityCbkType: fprintf(f, "Density"); break;
+        case lefrDensityCbkType  : fprintf(f, "Density"); break;
         case lefrFixedMaskCbkType: fprintf(f, "FixedMask"); break;
-        default: fprintf(f, "BOGUS ENTRY"); break;
+        default                  : fprintf(f, "BOGUS ENTRY"); break;
       }
       if (trueCB) {
         fprintf(f, " %d\n", lefrUnusedCount[i]);
@@ -1259,7 +1256,7 @@ void lefrSetCommentChar(char c) {
 
 void lefrSetCaseSensitivity(int caseSense) {
   LEF_INIT;
-  lefSettings->CaseSensitive    = caseSense;
+  lefSettings->CaseSensitive = caseSense;
   lefSettings->CaseSensitiveSet = TRUE;
   if (lefData) {
     lefData->namesCaseSensitive = caseSense;

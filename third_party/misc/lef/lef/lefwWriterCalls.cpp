@@ -80,7 +80,7 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 
 // NEW CALLBACK - then place it here.
 
-int        lefWRetVal;
+int lefWRetVal;
 extern int lefwHasInit;
 extern int lefwHasInitCbk;
 
@@ -97,9 +97,9 @@ extern int lefwHasInitCbk;
 //   Global variables
 // *****************************************************************************
 
-lefiUserData lefwUserData       = 0;
-static char* lefwFileName       = 0;
-static int   lefwRegisterUnused = 0;
+lefiUserData lefwUserData = 0;
+static char* lefwFileName = 0;
+static int lefwRegisterUnused = 0;
 
 extern FILE* lefwFile;
 
@@ -262,7 +262,7 @@ int lefwWrite(FILE* f, const char* fName, lefiUserData uData) {
   }
 
   lefwFileName = (char*)fName;
-  lefwFile     = f;
+  lefwFile = f;
   lefwUserData = uData;
 
   // Loop through the list of callbacks and call the user define
@@ -331,35 +331,35 @@ void lefwPrintUnusedCallbacks(FILE* f) {
       }
       first = 0;
       switch ((lefwCallbackType_e)i) {
-        case lefwVersionCbkType: fprintf(f, "Version"); break;
-        case lefwCaseSensitiveCbkType: fprintf(f, "CaseSensitive"); break;
-        case lefwNoWireExtensionCbkType: fprintf(f, "NoWireExtensionAtPins"); break;
-        case lefwBusBitCharsCbkType: fprintf(f, "BusBitChars"); break;
-        case lefwDividerCharCbkType: fprintf(f, "DividerChar"); break;
-        case lefwManufacturingGridCbkType: fprintf(f, "ManufacturingGrid"); break;
-        case lefwUseMinSpacingCbkType: fprintf(f, "UseMinSpacing"); break;
-        case lefwClearanceMeasureCbkType: fprintf(f, "ClearanceMeasure"); break;
-        case lefwUnitsCbkType: fprintf(f, "Units"); break;
-        case lefwAntennaInputGateAreaCbkType: fprintf(f, "AntennaInputGateArea"); break;
-        case lefwAntennaInOutDiffAreaCbkType: fprintf(f, "AntennaInOutDiffArea"); break;
+        case lefwVersionCbkType              : fprintf(f, "Version"); break;
+        case lefwCaseSensitiveCbkType        : fprintf(f, "CaseSensitive"); break;
+        case lefwNoWireExtensionCbkType      : fprintf(f, "NoWireExtensionAtPins"); break;
+        case lefwBusBitCharsCbkType          : fprintf(f, "BusBitChars"); break;
+        case lefwDividerCharCbkType          : fprintf(f, "DividerChar"); break;
+        case lefwManufacturingGridCbkType    : fprintf(f, "ManufacturingGrid"); break;
+        case lefwUseMinSpacingCbkType        : fprintf(f, "UseMinSpacing"); break;
+        case lefwClearanceMeasureCbkType     : fprintf(f, "ClearanceMeasure"); break;
+        case lefwUnitsCbkType                : fprintf(f, "Units"); break;
+        case lefwAntennaInputGateAreaCbkType : fprintf(f, "AntennaInputGateArea"); break;
+        case lefwAntennaInOutDiffAreaCbkType : fprintf(f, "AntennaInOutDiffArea"); break;
         case lefwAntennaOutputDiffAreaCbkType: fprintf(f, "AntennaOutputDiffArea"); break;
-        case lefwPropDefCbkType: fprintf(f, "PropertyDefintion"); break;
-        case lefwLayerCbkType: fprintf(f, "Layer"); break;
-        case lefwViaCbkType: fprintf(f, "Via"); break;
-        case lefwViaRuleCbkType: fprintf(f, "ViaRule"); break;
-        case lefwNonDefaultCbkType: fprintf(f, "NonDefault"); break;
-        case lefwCrossTalkCbkType: fprintf(f, "CrossTalk"); break;
-        case lefwNoiseTableCbkType: fprintf(f, "NoiseTable"); break;
-        case lefwCorrectionTableCbkType: fprintf(f, "CorrectionTable"); break;
-        case lefwSpacingCbkType: fprintf(f, "Spacing"); break;
-        case lefwMinFeatureCbkType: fprintf(f, "MinFeature"); break;
-        case lefwDielectricCbkType: fprintf(f, "Dielectric"); break;
-        case lefwIRDropCbkType: fprintf(f, "IRDrop"); break;
-        case lefwSiteCbkType: fprintf(f, "Site"); break;
-        case lefwArrayCbkType: fprintf(f, "Array"); break;
-        case lefwMacroCbkType: fprintf(f, "Macro"); break;
-        case lefwAntennaCbkType: fprintf(f, "OutputAntenna"); break;
-        case lefwExtCbkType: fprintf(f, "Extension"); break;
+        case lefwPropDefCbkType              : fprintf(f, "PropertyDefintion"); break;
+        case lefwLayerCbkType                : fprintf(f, "Layer"); break;
+        case lefwViaCbkType                  : fprintf(f, "Via"); break;
+        case lefwViaRuleCbkType              : fprintf(f, "ViaRule"); break;
+        case lefwNonDefaultCbkType           : fprintf(f, "NonDefault"); break;
+        case lefwCrossTalkCbkType            : fprintf(f, "CrossTalk"); break;
+        case lefwNoiseTableCbkType           : fprintf(f, "NoiseTable"); break;
+        case lefwCorrectionTableCbkType      : fprintf(f, "CorrectionTable"); break;
+        case lefwSpacingCbkType              : fprintf(f, "Spacing"); break;
+        case lefwMinFeatureCbkType           : fprintf(f, "MinFeature"); break;
+        case lefwDielectricCbkType           : fprintf(f, "Dielectric"); break;
+        case lefwIRDropCbkType               : fprintf(f, "IRDrop"); break;
+        case lefwSiteCbkType                 : fprintf(f, "Site"); break;
+        case lefwArrayCbkType                : fprintf(f, "Array"); break;
+        case lefwMacroCbkType                : fprintf(f, "Macro"); break;
+        case lefwAntennaCbkType              : fprintf(f, "OutputAntenna"); break;
+        case lefwExtCbkType                  : fprintf(f, "Extension"); break;
         case lefwEndLibCbkType:
           fprintf(f, "End Library");
           break;
@@ -440,7 +440,7 @@ void lefwSetAntennaOutputDiffAreaCbk(lefwVoidCbkFnType f) { lefwCallbacksSeq[lef
 
 extern LEFI_LOG_FUNCTION lefwErrorLogFunction;
 
-void                             lefwSetLogFunction(LEFI_LOG_FUNCTION f) { lefwErrorLogFunction = f; }
+void lefwSetLogFunction(LEFI_LOG_FUNCTION f) { lefwErrorLogFunction = f; }
 extern LEFI_WARNING_LOG_FUNCTION lefwWarningLogFunction;
 
 void lefwSetWarningLogFunction(LEFI_WARNING_LOG_FUNCTION f) { lefwWarningLogFunction = f; }

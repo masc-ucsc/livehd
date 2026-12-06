@@ -20,7 +20,7 @@ std::shared_ptr<hhds::Graph> lower_counted_reductions_copy(const std::shared_ptr
   if (!scratch.copy_from(*graph->get_io()->get_library(), graph->get_name())) {
     throw std::runtime_error("could not copy graph for reduction expansion");
   }
-  auto                          result = scratch.find_graph_rw(graph->get_name());
+  auto result = scratch.find_graph_rw(graph->get_name());
   std::vector<hhds::Node_class> reductions;
   for (auto node : result->body().nodes()) {
     if (type_op_of(node) == Ntype_op::Rxor || type_op_of(node) == Ntype_op::Popcount) {
@@ -28,9 +28,9 @@ std::shared_ptr<hhds::Graph> lower_counted_reductions_copy(const std::shared_ptr
     }
   }
   for (auto node : reductions) {
-    const int                                    count  = reduction_count(node);
-    const bool                                   parity = type_op_of(node) == Ntype_op::Rxor;
-    const auto                                   input  = get_driver_of_sink_name(node, "a");
+    const int count = reduction_count(node);
+    const bool parity = type_op_of(node) == Ntype_op::Rxor;
+    const auto input = get_driver_of_sink_name(node, "a");
     std::vector<std::pair<hhds::Pin_class, int>> level;
     for (int bit = 0; bit < count; ++bit) {
       auto slice = create_get_mask(*result, input, bit, bit + 1);
@@ -48,8 +48,8 @@ std::shared_ptr<hhds::Graph> lower_counted_reductions_copy(const std::shared_ptr
         auto combine = create_typed_node(*result, parity ? Ntype_op::Xor : Ntype_op::Sum);
         level[i].first.connect_sink(livehd::graph_util::setup_sink_pid(combine, 0));
         level[i + 1].first.connect_sink(livehd::graph_util::setup_sink_pid(combine, 0));
-        const int width  = parity ? 1 : std::max(level[i].second, level[i + 1].second) + 1;
-        auto      output = combine.create_driver_pin(0);
+        const int width = parity ? 1 : std::max(level[i].second, level[i + 1].second) + 1;
+        auto output = combine.create_driver_pin(0);
         set_ubits(output, width);
         next.emplace_back(output, width);
       }

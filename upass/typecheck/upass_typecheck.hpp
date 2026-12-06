@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstdint>
@@ -119,7 +119,7 @@ public:
   static Kind seed_kind_from_const(std::string_view literal_text);
 
 private:
-  std::string_view                              ssa_base_name(std::string_view name) const;
+  std::string_view ssa_base_name(std::string_view name) const;
   int init_construction_depth_{0};
   // Packed-bit-view round trip: a `arr#[hi..=lo] = v` write lowers to
   // `set_mask(%t, arr, mask, v)` followed by `store(arr, %t)` — the ONE store
@@ -186,9 +186,9 @@ private:
   // in debug contexts (`assert`, `puts`). True for a compiler temp whose every
   // consumer is an assert, a puts/print argument, or another debug-only temp.
   bool debug_only(std::string_view name);
-  const Lnast*                                                  debug_uses_of_ = nullptr;
-  absl::flat_hash_map<std::string, std::vector<Lnast_nid>>      debug_uses_;
-  absl::flat_hash_map<std::string, bool>                        debug_memo_;
+  const Lnast* debug_uses_of_ = nullptr;
+  absl::flat_hash_map<std::string, std::vector<Lnast_nid>> debug_uses_;
+  absl::flat_hash_map<std::string, bool> debug_memo_;
 
   // Write `k` into dst's "0" Entry (scalar slot only; tuple kinds are
   // shape-derived and never written).
@@ -196,8 +196,7 @@ private:
 
   // `sym` is the source operator (for the message). `allow_nil` permits a nil
   // operand (the open-range `..` sentinel).
-  void require_all(Kind required, Kind result, std::string_view sym, std::string_view code, Bundle& dst, upass::Src_span src,
-                   bool allow_nil = false);
+  void require_all(Kind required, Kind result, std::string_view sym, std::string_view code, Bundle& dst, upass::Src_span src, bool allow_nil = false);
   // Operator `op`'s shared rule (upass::op_kind::rule_of): require_all, or
   // require_same for `==`/`!=`.
   void require_rule(Lnast_ntype::Lnast_ntype_int op, Bundle& dst, upass::Src_span src, std::string_view dst_name = {});
@@ -210,12 +209,11 @@ private:
   // the rule is not uniform over the operands, so it cannot reuse require_all.
   void require_concat(Bundle& dst, upass::Src_span src);
   // How an operand reads in a message: `<const>`, or the field a temp read.
-  std::string      operand_label(const upass::Operand& o) const;
+  std::string operand_label(const upass::Operand& o) const;
   // Format "name:kind, …" for an op's operands (spanless ops localize by name).
-  std::string      name_operands(upass::Src_span src) const;
+  std::string name_operands(upass::Src_span src) const;
 
-  void emit_type_error(std::string_view code, const std::string& msg, std::string_view hint = {},
-                       livehd::diag::Span span = {});
+  void emit_type_error(std::string_view code, const std::string& msg, std::string_view hint = {}, livehd::diag::Span span = {});
 
   // Source span for an nid that carries a loc (cassert/func_call). Null otherwise.
   livehd::diag::Span span_from_nid(const Lnast_nid& nid) const;

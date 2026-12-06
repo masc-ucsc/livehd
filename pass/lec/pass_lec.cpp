@@ -1,7 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "pass_lec.hpp"
-#include "width_validation.hpp"
 
 #include <print>
 #include <string>
@@ -11,6 +10,7 @@
 #include "job_manager.hpp"
 #include "option_labels.hpp"
 #include "str_tools.hpp"
+#include "width_validation.hpp"
 
 using namespace livehd;
 
@@ -23,9 +23,7 @@ bool parse_bool(std::string_view v) { return v != "false" && v != "0" && !v.empt
 }  // namespace
 
 void Pass_lec::setup() {
-  Eprp_method m("pass.lec",
-                "Relational equivalence: prove_equal(ref=graph0, impl=graph1) under assume_equal(inputs)",
-                &Pass_lec::lec);
+  Eprp_method m("pass.lec", "Relational equivalence: prove_equal(ref=graph0, impl=graph1) under assume_equal(inputs)", &Pass_lec::lec);
   m.add_label_optional("engine",
                        "discharge engine: auto (default; parallel portfolio: race ind+bmc as forked "
                        "workers, take the first trustworthy verdict — ind-Proven=PROVEN-full, bmc-Refuted=REFUTED-cex, "
@@ -192,9 +190,7 @@ void Pass_lec::setup() {
                        "variable barrel shift / mux selector) fold — turning one intractable miter into many trivial "
                        "cubes. A decisive case-split verdict is used; otherwise it falls back to the monolithic solve",
                        "4");
-  m.add_label_optional("profile",
-                       "solver profile for a single engine: internal|lazy|eager-kissat|eager-cms|intblast|witness",
-                       "internal");
+  m.add_label_optional("profile", "solver profile for a single engine: internal|lazy|eager-kissat|eager-cms|intblast|witness", "internal");
   m.add_label_optional("portfolio", "proof engine:profile list; auto chooses the measured eligible arms", "auto");
   m.add_label_optional("effort",
                        "LEC effort preset: quick-check (256 input vectors), test "
@@ -204,15 +200,14 @@ void Pass_lec::setup() {
                        "check random input vectors against the miter, bounded by work_budget, and report TESTED <level>, "
                        "never PROVEN",
                        "");
-  m.add_label_optional(
-      "confirm_work",
-      "hierarchical top-down driver: work allowance (work units, 0 = uncapped) for ONE in-context confirmation of a "
-      "refuted block (its parent re-proved with the block inlined). When it stays undecided and every other "
-      "def proved with the block boxed, the top reports the BLOCK counterexample as REFUTED-cex instead of "
-      "climbing to ever larger parents and ending TIMEOUT. The effective cap is max(this, 2 x the parent's own "
-      "boxed proof work), never above a third of formal.work_budget. Raise it (or 0) when a real top-level trace "
-      "is wanted, or when an equivalent design's block differs only at inputs its caller never supplies",
-      "30");
+  m.add_label_optional("confirm_work",
+                       "hierarchical top-down driver: work allowance (work units, 0 = uncapped) for ONE in-context confirmation of a "
+                       "refuted block (its parent re-proved with the block inlined). When it stays undecided and every other "
+                       "def proved with the block boxed, the top reports the BLOCK counterexample as REFUTED-cex instead of "
+                       "climbing to ever larger parents and ending TIMEOUT. The effective cap is max(this, 2 x the parent's own "
+                       "boxed proof work), never above a third of formal.work_budget. Raise it (or 0) when a real top-level trace "
+                       "is wanted, or when an equivalent design's block differs only at inputs its caller never supplies",
+                       "30");
   m.add_label_optional("spec_mining_work",
                        "independent work allowance (work units like formal.work_budget, 0 = off) for the SPECULATIVE "
                        "post-run phase, never drawn from `work_budget`: the unproven-def straggler list, the cvc5 budget-CORE "
@@ -239,8 +234,7 @@ void Pass_lec::setup() {
                        "cex (replay the old counterexample) | inv (old PDR invariant, Houdini-filtered) | all | none",
                        "hash");
   m.add_label_optional("abc", "`lhd formal verify`: ABC bmc3 pre-pass before cvc5 (true|false)", "false");
-  m.add_label_optional("pdr", "`lhd formal verify`: also try an all-cycles PDR (IC3) proof in the ABC pre-pass (true|false)",
-                       "false");
+  m.add_label_optional("pdr", "`lhd formal verify`: also try an all-cycles PDR (IC3) proof in the ABC pre-pass (true|false)", "false");
   m.add_label_optional("pdr_conflicts", "`lhd formal verify`: PDR total SAT conflicts per property (deterministic)", "1000000");
   m.add_label_optional("sec_conflicts",
                        "`lhd formal verify`: reuse=equiv sequential-equivalence (dsec) global conflicts per property "
@@ -250,9 +244,7 @@ void Pass_lec::setup() {
                        "`lhd formal verify`: let a design with memories into the ABC pre-pass, memory reads "
                        "abstracted (proofs only; refutes stay with cvc5) (true|false)",
                        "false");
-  m.add_label_optional("abc_conflicts",
-                       "`lhd formal verify`: ABC bmc3 pre-pass SAT conflicts per call (deterministic; 0 = ABC's default)",
-                       "1000000");
+  m.add_label_optional("abc_conflicts", "`lhd formal verify`: ABC bmc3 pre-pass SAT conflicts per call (deterministic; 0 = ABC's default)", "1000000");
   m.add_label_optional("split",
                        "case-split control input: auto (default; pick the small-width input feeding the widest "
                        "variable shift-amount / mux-selector pins) | <input-name> (force) | none (disable)",
@@ -317,19 +309,17 @@ void Pass_lec::lec(Eprp_var& var) {
     }
   }
   if (var.graphs.size() < 2) {
-    livehd::diag::err("pass.lec", "lec-needs-pair", "internal")
-        .msg("pass.lec needs two designs (ref, impl); got {} graph(s)", var.graphs.size())
-        .fatal();
+    livehd::diag::err("pass.lec", "lec-needs-pair", "internal").msg("pass.lec needs two designs (ref, impl); got {} graph(s)", var.graphs.size()).fatal();
     return;
   }
 
   const auto label = [&](std::string_view key, std::string_view fallback) { return var.get(key, fallback); };
-  auto       o     = lec::parse_formal_options(label, str_tools::to_i, parse_bool);
+  auto o = lec::parse_formal_options(label, str_tools::to_i, parse_bool);
   lec::parse_comparison_options(o, label, str_tools::to_i, parse_bool);
-  o.match                                = lec::parse_match_pairs(var.get("match", ""));  // @FILE is a CLI feature
-  o.stats                                = parse_bool(var.get("stats", "false"));
-  const std::string_view effort_label    = var.get("effort", "");
-  const bool             effort_explicit = !effort_label.empty();
+  o.match = lec::parse_match_pairs(var.get("match", ""));  // @FILE is a CLI feature
+  o.stats = parse_bool(var.get("stats", "false"));
+  const std::string_view effort_label = var.get("effort", "");
+  const bool effort_explicit = !effort_label.empty();
   try {
     o.effort = lec::parse_effort(effort_explicit ? effort_label : lec::kDefaultLecEffort);
   } catch (const std::invalid_argument& error) {
@@ -355,12 +345,12 @@ void Pass_lec::lec(Eprp_var& var) {
     return;
   }
 
-  auto ref  = var.graphs[0];
+  auto ref = var.graphs[0];
   auto impl = var.graphs[1];
-  auto mod  = std::string{impl->get_name()};
+  auto mod = std::string{impl->get_name()};
 
   if (!o.trust.empty()) {
-    const auto ref_entity  = str_tools::canonical_entity_name(ref->get_name());
+    const auto ref_entity = str_tools::canonical_entity_name(ref->get_name());
     const auto impl_entity = str_tools::canonical_entity_name(impl->get_name());
     for (const auto& name : o.trust) {
       if (name == ref->get_name() || name == impl->get_name() || name == ref_entity || name == impl_entity) {
@@ -382,11 +372,11 @@ void Pass_lec::lec(Eprp_var& var) {
   }
   lec::Query_result r;
   if (lec::is_sampled(o.effort)) {
-    auto co       = o;
-    co.engine     = "bmc";
+    auto co = o;
+    co.engine = "bmc";
     co.partitions = 1;
-    co.split      = "none";
-    r             = lec::prove_equal_isolated(ref.get(), impl.get(), co);
+    co.split = "none";
+    r = lec::prove_equal_isolated(ref.get(), impl.get(), co);
   } else {
     r = lec::prove_equal_isolated(ref.get(), impl.get(), o);
     r = lec::int_blast_retry(ref.get(), impl.get(), o, std::move(r));
@@ -409,26 +399,21 @@ void Pass_lec::lec(Eprp_var& var) {
   //   REFUTED-<other>             error, class unsupported (exit 7); this
   //                               includes REFUTED-vacuous (nothing compared,
   //                               or a contradictory assume set)
-  const bool        engine_forced = lec::engine_is_forced(o);
-  const auto        outcome       = lec::query_outcome(r, engine_forced);
-  const auto        info          = lec::outcome_info(outcome);
-  const std::string word          = lec::outcome_word(outcome, lec::query_outcome_depth(r, outcome));
-  const std::string code          = "lec-" + std::string{info.json};
+  const bool engine_forced = lec::engine_is_forced(o);
+  const auto outcome = lec::query_outcome(r, engine_forced);
+  const auto info = lec::outcome_info(outcome);
+  const std::string word = lec::outcome_word(outcome, lec::query_outcome_depth(r, outcome));
+  const std::string code = "lec-" + std::string{info.json};
   if (lec::is_proven(outcome) || outcome == lec::Outcome::Tested_sampled || lec::is_timeout(outcome)) {
     if (outcome == lec::Outcome::Tested_sampled) {
-      std::print("lec: '{}' {} {} ({} input vectors, no mismatch; equivalence not proven)\n",
-                 mod,
-                 word,
-                 lec::effort_name(r.sampling.reached),
+      std::print("lec: '{}' {} {} ({} input vectors, no mismatch; equivalence not proven)\n", mod, word, lec::effort_name(r.sampling.reached),
                  r.sampling.vectors);
     } else {
       std::print("lec: '{}' {} ({})\n", mod, word, r.detail);
     }
     if (info.warn) {
       livehd::diag::warn("pass.lec", code, "unsupported")
-          .msg("{}: '{}' {}",
-               word,
-               mod,
+          .msg("{}: '{}' {}", word, mod,
                outcome == lec::Outcome::Timeout_memory ? "ran out of memory before a verdict (no proof, no counterexample)"
                                                        : "hit a time limit before a verdict (no proof, no counterexample)")
           .hint(outcome == lec::Outcome::Timeout_memory ? "run on a host with more memory, or decompose the check"
@@ -442,20 +427,15 @@ void Pass_lec::lec(Eprp_var& var) {
     // (map_diag_category); the code `lec-refuted-cex` is what names it a design
     // counterexample.
     std::string w = r.witness.empty() ? std::string{"(no witness)"} : r.witness;
-    livehd::diag::err("pass.lec", code, "internal")
-        .msg("{}: '{}' is NOT equivalent; counterexample: {}", word, mod, w)
-        .fatal();
+    livehd::diag::err("pass.lec", code, "internal").msg("{}: '{}' is NOT equivalent; counterexample: {}", word, mod, w).fatal();
     return;
   }
   if (outcome == lec::Outcome::Refuted_vacuous) {
     const std::string_view why = r.cause_detail.empty() ? std::string_view{r.detail} : std::string_view{r.cause_detail};
-    const bool contradictory   = why.find("CONTRADICTORY") != std::string_view::npos || why.find("contradictory") != std::string_view::npos;
+    const bool contradictory = why.find("CONTRADICTORY") != std::string_view::npos || why.find("contradictory") != std::string_view::npos;
     livehd::diag::err("pass.lec", code, "unsupported")
-        .msg("{}: '{}' {}, so the check proved nothing ({})",
-             word,
-             mod,
-             contradictory ? "was compared under a CONTRADICTORY assume set" : "had nothing to compare",
-             r.detail)
+        .msg("{}: '{}' {}, so the check proved nothing ({})", word, mod,
+             contradictory ? "was compared under a CONTRADICTORY assume set" : "had nothing to compare", r.detail)
         .hint(contradictory ? "fix the conflicting assume statements so at least one input satisfies them all"
                             : "select a top that drives at least one output or state cell on both sides")
         .fatal();

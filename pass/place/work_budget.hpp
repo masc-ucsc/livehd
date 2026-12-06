@@ -32,9 +32,7 @@ inline void set_place_watchdog_s(double seconds) {
   (void)place_watchdog_start();
   place_watchdog_limit_s() = seconds > 0 ? seconds : 0;
 }
-inline double place_watchdog_elapsed_s() {
-  return std::chrono::duration<double>(std::chrono::steady_clock::now() - place_watchdog_start()).count();
-}
+inline double place_watchdog_elapsed_s() { return std::chrono::duration<double>(std::chrono::steady_clock::now() - place_watchdog_start()).count(); }
 inline bool place_watchdog_expired() {
   const double limit = place_watchdog_limit_s();
   return limit > 0 && place_watchdog_elapsed_s() > limit;
@@ -54,11 +52,7 @@ inline unsigned place_watchdog_remaining_ms() {
                "lhd: error: placement watchdog fired (synth.place.watchdog_s %.0f s of wall, %.0f s elapsed) in %.*s: %.*s; "
                "a livelock guard, not a result: the run FAILS (raise synth.place.watchdog_s only if the stage is "
                "legitimately this slow)\n",
-               place_watchdog_limit_s().load(),
-               place_watchdog_elapsed_s(),
-               static_cast<int>(stage.size()),
-               stage.data(),
-               static_cast<int>(counters.size()),
+               place_watchdog_limit_s().load(), place_watchdog_elapsed_s(), static_cast<int>(stage.size()), stage.data(), static_cast<int>(counters.size()),
                counters.data());
   std::fflush(nullptr);
   std::_Exit(124);
@@ -106,9 +100,9 @@ public:
     }
     return false;
   }
-  bool        limited() const { return state_ != nullptr; }
-  uint64_t    used() const { return state_ ? std::min(state_->used, state_->limit) : 0; }
-  uint64_t    limit() const { return state_ ? state_->limit : std::numeric_limits<uint64_t>::max(); }
+  bool limited() const { return state_ != nullptr; }
+  uint64_t used() const { return state_ ? std::min(state_->used, state_->limit) : 0; }
+  uint64_t limit() const { return state_ ? state_->limit : std::numeric_limits<uint64_t>::max(); }
   std::string describe() const {
     std::string out;
     for (auto* s = state_.get(); s; s = s->parent.get()) {
@@ -119,8 +113,8 @@ public:
 
 private:
   struct State {
-    std::string            stage;
-    uint64_t               limit = 0, used = 0;
+    std::string stage;
+    uint64_t limit = 0, used = 0;
     std::shared_ptr<State> parent;
   };
   std::shared_ptr<State> state_;

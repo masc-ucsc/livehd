@@ -19,7 +19,7 @@
 namespace livehd::pcrs {
 namespace {
 namespace gu = graph_util;
-using Pin    = hhds::Pin_class;
+using Pin = hhds::Pin_class;
 
 constexpr const char* kLib = R"(library(pcrs) {
   time_unit : "1ns";
@@ -98,8 +98,8 @@ constexpr const char* kLibQn = R"(library(pcrs_qn) {
 
 physical::Macro core_macro(std::initializer_list<const char*> pins) {
   physical::Macro m;
-  m.klass  = "CORE";
-  m.width  = 1;
+  m.klass = "CORE";
+  m.width = 1;
   m.height = 1;
   for (const auto* pin : pins) {
     m.pins[pin] = {};
@@ -109,37 +109,37 @@ physical::Macro core_macro(std::initializer_list<const char*> pins) {
 
 // What a sink sees looking up its reset: the root, the flop levels and the inversions in between.
 struct Path {
-  Pin  root;
-  int  latency    = 0;
-  int  inversions = 0;
-  bool clocks_ok  = true;  // every minted flop is clocked like the sink's own flop
+  Pin root;
+  int latency = 0;
+  int inversions = 0;
+  bool clocks_ok = true;  // every minted flop is clocked like the sink's own flop
 };
 
 class Pcrs : public ::testing::Test {
 protected:
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> graph;
-  physical::Technology         tech;
-  std::string                  lib_text = kLib;
-  Pin                          reset, clock, clock2;
+  physical::Technology tech;
+  std::string lib_text = kLib;
+  Pin reset, clock, clock2;
 
   void SetUp() override {
-    tech.macros["BUFx1"]     = core_macro({"A", "Y"});
-    tech.macros["ICGx1"]     = core_macro({"CLK", "GATE", "GCLK"});
-    tech.macros["INVx1"]     = core_macro({"A", "Y"});
-    tech.macros["AND2x1"]    = core_macro({"A", "B", "Y"});
-    tech.macros["DFFx1"]     = core_macro({"CLK", "D", "Q"});
-    tech.macros["DFFQNx1"]   = core_macro({"CLK", "D", "QN"});
+    tech.macros["BUFx1"] = core_macro({"A", "Y"});
+    tech.macros["ICGx1"] = core_macro({"CLK", "GATE", "GCLK"});
+    tech.macros["INVx1"] = core_macro({"A", "Y"});
+    tech.macros["AND2x1"] = core_macro({"A", "B", "Y"});
+    tech.macros["DFFx1"] = core_macro({"CLK", "D", "Q"});
+    tech.macros["DFFQNx1"] = core_macro({"CLK", "D", "QN"});
     tech.macros["DFFASRNx1"] = core_macro({"CLK", "D", "RESETN", "SETN", "QN"});
-    const auto io            = library.create_io("top");
+    const auto io = library.create_io("top");
     for (const auto* name : {"clk", "clk2", "rst"}) {
       io->add_input(name, io->get_input_pin_decls().size());
       io->set_bits(name, 1);
     }
-    graph  = io->create_graph();
-    clock  = graph->get_input_pin("clk");
+    graph = io->create_graph();
+    clock = graph->get_input_pin("clk");
     clock2 = graph->get_input_pin("clk2");
-    reset  = graph->get_input_pin("rst");
+    reset = graph->get_input_pin("rst");
     for (auto p : {clock, clock2, reset}) {
       gu::set_bits(p, 1);
     }
@@ -147,8 +147,8 @@ protected:
 
   liberty::Cell_library cells() {
     const char* tmp = std::getenv("TEST_TMPDIR");
-    const auto  dir = (tmp ? std::filesystem::path(tmp) : std::filesystem::temp_directory_path())
-                     / ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    const auto dir
+        = (tmp ? std::filesystem::path(tmp) : std::filesystem::temp_directory_path()) / ::testing::UnitTest::GetInstance()->current_test_info()->name();
     std::filesystem::create_directories(dir);
     const auto path = (dir / "pcrs.lib").string();
     std::ofstream(path) << lib_text;
@@ -158,7 +158,7 @@ protected:
   std::shared_ptr<hhds::GraphIO> io_of(const std::string& master, std::initializer_list<const char*> inputs, const char* output) {
     auto io = library.find_io(master);
     if (!io) {
-      io               = library.create_io(master);
+      io = library.create_io(master);
       hhds::Port_id id = 0;
       for (const auto* name : inputs) {
         io->add_input(name, id++);
@@ -208,7 +208,7 @@ protected:
     auto driver = sink.get_driver_pins().front();
     while (!driver.get_master_node().is_input_node()) {
       const auto node = driver.get_master_node();
-      const auto io   = node.get_subnode_io();
+      const auto io = node.get_subnode_io();
       const auto name = io ? std::string(io->get_name()) : std::string{};
       if (name.starts_with("BUFx")) {
         driver = driver_named(node, "A");
@@ -219,7 +219,7 @@ protected:
         ++path.latency;
         path.inversions += name == "DFFQNx1";
         path.clocks_ok = path.clocks_ok && driver_named(node, "CLK") == sink_clock;
-        driver         = driver_named(node, "D");
+        driver = driver_named(node, "D");
       } else {
         break;
       }
@@ -248,7 +248,7 @@ protected:
         continue;
       }
       const auto name = std::string(node.get_name());
-      const auto clk  = driver_named(node, "CLK");
+      const auto clk = driver_named(node, "CLK");
       for (const char* pin : {"RESETN", "SETN"}) {
         const auto path = look(node.get_sink_pin(pin), clk);
         EXPECT_EQ(path.root, reset) << name << "." << pin;
@@ -275,7 +275,7 @@ protected:
 
 TEST_F(Pcrs, OneFlopLevelServesFortySinksWithEightPerDriver) {
   add_flops(20, clock);  // 40 reset pins
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
   EXPECT_EQ(stats.networks, 1u);
   EXPECT_EQ(stats.sinks, 40u);
@@ -295,7 +295,7 @@ TEST_F(Pcrs, OneFlopLevelServesFortySinksWithEightPerDriver) {
 
 TEST_F(Pcrs, TwoLevelsAreBalancedAndKeepEveryLoad) {
   add_flops(40, clock);  // 80 reset pins
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(2));
   EXPECT_EQ(stats.sinks, 80u);
   EXPECT_EQ(stats.flops, 13u);  // 10 leaf flops + 3 above them: the branching is 10^(1/2) -> 4 per level, not the cap
@@ -334,7 +334,7 @@ TEST_F(Pcrs, PublishedResetFlopClockPinsSurvivePhysicalFlattening) {
 
 TEST_F(Pcrs, DepthZeroIsAPlainBufferTree) {
   add_flops(40, clock);
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(0));
   EXPECT_EQ(stats.flops, 0u);
   EXPECT_GT(stats.buffers, 0u);
@@ -344,7 +344,7 @@ TEST_F(Pcrs, DepthZeroIsAPlainBufferTree) {
 
 TEST_F(Pcrs, SmallNetsStayFlatByDefault) {
   add_flops(3, clock);
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 32});
   EXPECT_EQ(stats.flops, 0u);
   EXPECT_EQ(stats.buffers, 0u);
@@ -354,7 +354,7 @@ TEST_F(Pcrs, SmallNetsStayFlatByDefault) {
 
 TEST_F(Pcrs, DefaultDepthIsOneFlopLevelWhenFanoutForcesATree) {
   add_flops(40, clock);
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 32});
   EXPECT_EQ(stats.domains.at(0).depth, 1u);
   expect_uniform(1, 0);
@@ -374,7 +374,7 @@ TEST_F(Pcrs, RebuildingChangesDepthWithoutLeavingTheOldTree) {
   EXPECT_EQ(minted("DFFx1"), again.flops);
   expect_uniform(2, 0);
   // Same depth twice: same shape.
-  const auto first  = build_reset(*graph, tech, lib, {.fanout = 8}, depth(2));
+  const auto first = build_reset(*graph, tech, lib, {.fanout = 8}, depth(2));
   const auto second = build_reset(*graph, tech, lib, {.fanout = 8}, depth(2));
   EXPECT_EQ(first.flops, second.flops);
   EXPECT_EQ(first.buffers, second.buffers);
@@ -383,7 +383,7 @@ TEST_F(Pcrs, RebuildingChangesDepthWithoutLeavingTheOldTree) {
 
 TEST_F(Pcrs, AnUnchangedNetworkIsLeftAloneAndTheDefaultKeepsTheCurrentDepth) {
   add_flops(40, clock);
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto first = build_reset(*graph, tech, lib, {.fanout = 8}, depth(2));
   ASSERT_EQ(first.domains.size(), 1u);
   EXPECT_FALSE(first.domains[0].kept);
@@ -427,7 +427,7 @@ TEST_F(Pcrs, ADomainGrowsOnlyWhenItsCellsAreOnTheWorstPath) {
   add_flops(40, clock);
   const auto lib = cells();
   Depth_state state;
-  auto        built = build_reset(*graph, tech, lib, {.fanout = 8}, state.policy(8));
+  auto built = build_reset(*graph, tech, lib, {.fanout = 8}, state.policy(8));
   ASSERT_EQ(built.domains.size(), 1u);
   EXPECT_EQ(built.domains[0].depth, 1u);
   ASSERT_FALSE(built.domains[0].cells.empty());
@@ -469,7 +469,7 @@ TEST_F(Pcrs, AReasonToDeepenJumpsToTheDepthWhereHopsBranchByAtMostEight) {
   // A small domain still gains one level.
   Depth_state small;
   small.set("rst@clk", 1);
-  Stats tiny   = built;
+  Stats tiny = built;
   tiny.domains[0].sinks = 8;
   EXPECT_FALSE(retarget_for_wns(tiny, {built.domains[0].cells.front() + ":Q"}, small).empty());
   EXPECT_EQ(small.get("rst@clk"), std::optional<unsigned>{2u});
@@ -497,13 +497,11 @@ TEST_F(Pcrs, ADomainShrinksOnlyWithSlackBeyondItsLongestHop) {
   const auto built = build_reset(*graph, tech, lib, {.fanout = 8}, state.policy(8));
   ASSERT_EQ(built.domains[0].depth, 2u);
   const auto roomy = [](std::string_view) { return Pin_timing{.slack = 900.0, .arrival = 80.0}; };
-  const auto tight = [](std::string_view label) {
-    return Pin_timing{.slack = label.ends_with(":Q") ? 30.0 : 900.0, .arrival = 80.0};
-  };
+  const auto tight = [](std::string_view label) { return Pin_timing{.slack = label.ends_with(":Q") ? 30.0 : 900.0, .arrival = 80.0}; };
   const auto blind = [](std::string_view) { return Pin_timing{}; };
   Depth_state other = state;
-  EXPECT_TRUE(retarget_shrink(built, tight, 0, other).empty());  // a Q with 30 ps left: a merged hop would not fit
-  EXPECT_TRUE(retarget_shrink(built, blind, 0, other).empty());  // no evidence: keep
+  EXPECT_TRUE(retarget_shrink(built, tight, 0, other).empty());    // a Q with 30 ps left: a merged hop would not fit
+  EXPECT_TRUE(retarget_shrink(built, blind, 0, other).empty());    // no evidence: keep
   EXPECT_TRUE(retarget_shrink(built, roomy, 900, other).empty());  // the margin counts
   EXPECT_EQ(other.get("rst@clk"), std::optional<unsigned>{2u});
   const auto shrunk = retarget_shrink(built, roomy, 0, state);
@@ -539,9 +537,9 @@ TEST_F(Pcrs, ASynchronousResetKeepsItsRootAcrossRebuildsAndIsFoundByItsOwnCells)
     ff.create_sink_pin("D").connect_driver(y);
     gu::set_bits(ff.create_driver_pin("Q"), 1);
   }
-  const auto lib   = cells();
+  const auto lib = cells();
   Depth_state state;
-  auto        first = build_reset(*graph, tech, lib, {.fanout = 8}, state.policy(8));
+  auto first = build_reset(*graph, tech, lib, {.fanout = 8}, state.policy(8));
   ASSERT_EQ(first.domains.size(), 1u);
   EXPECT_EQ(first.domains[0].depth, 1u);
   EXPECT_EQ(first.domains[0].sinks, 40u);
@@ -568,9 +566,9 @@ TEST_F(Pcrs, ASynchronousResetKeepsItsRootAcrossRebuildsAndIsFoundByItsOwnCells)
 TEST_F(Pcrs, ADeeperTreeBranchesLessAtEveryLevel) {
   add_flops(100, clock);  // 200 reset pins, 25 leaf groups at fanout 8
   const auto lib = cells();
-  const auto d1  = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
-  const auto d2  = build_reset(*graph, tech, lib, {.fanout = 8}, depth(2));
-  const auto d3  = build_reset(*graph, tech, lib, {.fanout = 8}, depth(3));
+  const auto d1 = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
+  const auto d2 = build_reset(*graph, tech, lib, {.fanout = 8}, depth(2));
+  const auto d3 = build_reset(*graph, tech, lib, {.fanout = 8}, depth(3));
   // Level sizes: depth 1: 25 | depth 2: r=5 -> 5, 25 | depth 3: r=3 -> 3, 9, 25.
   EXPECT_EQ(d1.flops, 25u);
   EXPECT_EQ(d2.flops, 30u);
@@ -579,8 +577,7 @@ TEST_F(Pcrs, ADeeperTreeBranchesLessAtEveryLevel) {
   // No flop of any level drives more than the cap, and the widest branching is below it.
   size_t widest = 0;
   for (auto node : graph->body().nodes()) {
-    if (is_pcrs_cell(std::string(node.get_name())) && node.get_subnode_io()->get_name() == "DFFx1" &&
-        node.attr(attrs::pcrs_stage).get() < 3u) {
+    if (is_pcrs_cell(std::string(node.get_name())) && node.get_subnode_io()->get_name() == "DFFx1" && node.attr(attrs::pcrs_stage).get() < 3u) {
       widest = std::max(widest, fanout(node.get_driver_pin("Q")));
     }
   }
@@ -590,7 +587,7 @@ TEST_F(Pcrs, ADeeperTreeBranchesLessAtEveryLevel) {
 TEST_F(Pcrs, EveryClockDomainGetsItsOwnTreeOnItsOwnClock) {
   add_flops(20, clock);
   add_flops(20, clock2, "other.u");
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
   EXPECT_EQ(stats.networks, 1u);
   ASSERT_EQ(stats.domains.size(), 2u);
@@ -601,7 +598,7 @@ TEST_F(Pcrs, EveryClockDomainGetsItsOwnTreeOnItsOwnClock) {
 TEST_F(Pcrs, InvertingQFlopsGetOneInverterSoTheResetKeepsItsPolarity) {
   lib_text = kLibQn;
   add_flops(20, clock);
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
   EXPECT_EQ(stats.flops, 5u);
   EXPECT_EQ(minted("DFFQNx1"), 5u);
@@ -653,7 +650,7 @@ TEST_F(Pcrs, FlopsOfAGatedDomainRideTheUngatedClock) {
   for (int i = 0; i < 20; ++i) {
     flop("core.u" + std::to_string(i / 10) + ".g" + std::to_string(i), reset, gclk);
   }
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
   EXPECT_EQ(stats.domains.size(), 1u);
   EXPECT_EQ(stats.flops, 5u);
@@ -672,7 +669,7 @@ TEST_F(Pcrs, NeighboursShareADriver) {
     flop(name, reset, clock);
     at[name] = {(i % 2) ? 1000.0 + i : 10.0 + i, 5.0};
   }
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1), [&](std::string_view instance) -> std::optional<std::pair<double, double>> {
     const auto it = at.find(std::string(instance));
     return it == at.end() ? std::nullopt : std::optional{it->second};
@@ -739,7 +736,7 @@ TEST_F(Pcrs, AnOutputPortBehindABufferGoesBackOnTheRootAndTheFlopsGetTheirTree) 
     flop("core.r" + std::to_string(i), buffered, clock);
   }
   buffered.connect_sink(graph->get_output_pin("rst_out"));
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
   EXPECT_EQ(stats.sinks, 80u);
   EXPECT_EQ(graph->get_output_pin("rst_out").get_driver_pin(), reset);
@@ -754,7 +751,8 @@ TEST_F(Pcrs, AnOutputPortBehindABufferGoesBackOnTheRootAndTheFlopsGetTheirTree) 
 
 TEST_F(Pcrs, AnOutputPortBehindAnInverterIsServedByOneInverterAndTheFlopsGetTheirTree) {
   // rst -> INV -> {40 flops, output port}: the port sees the inverted reset, and it used to keep the inverter (and every flop
-  // behind it) as one sink that no flop level could reach. The port now gets its own inverter from the root, and the flops the tree.
+  // behind it) as one sink that no flop level could reach. The port now gets its own inverter from the root, and the flops the
+  // tree.
   graph->get_io()->add_output("rst_n_out", 0);
   graph->get_io()->set_bits("rst_n_out", 1);
   auto inverter = gu::create_typed_node(*graph, Ntype_op::Sub);
@@ -767,7 +765,7 @@ TEST_F(Pcrs, AnOutputPortBehindAnInverterIsServedByOneInverterAndTheFlopsGetThei
     flop("core.r" + std::to_string(i), inverted, clock);
   }
   inverted.connect_sink(graph->get_output_pin("rst_n_out"));
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
   EXPECT_EQ(stats.sinks, 80u);  // as for the buffer case: the flops' reset and data pins
   EXPECT_TRUE(stats.opaque.empty());
@@ -807,7 +805,7 @@ TEST_F(Pcrs, AUnitSignExtendAdapterOnTheResetIsAWireNotAnOpaqueSink) {
   for (int i = 0; i < 40; ++i) {
     flop("core.r" + std::to_string(i), widened, clock);
   }
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
   EXPECT_EQ(stats.sinks, 80u);
   EXPECT_TRUE(stats.opaque.empty());
@@ -839,8 +837,8 @@ TEST_F(Pcrs, TheHeadIsCappedAcrossDomainsAndARegroupRebuildsAnUnchangedTree) {
     flop("b.r" + std::to_string(i), reset, clock2);
     flop("c.r" + std::to_string(i), reset, gated);
   }
-  const auto lib   = cells();
-  auto       stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(0));
+  const auto lib = cells();
+  auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(0));
   EXPECT_EQ(stats.domains.size(), 3u);
   EXPECT_LE(fanout(reset), 8u);
   expect_uniform(0, 0);
@@ -866,10 +864,9 @@ TEST_F(Pcrs, CellsAreSizedForThePinsAndTheWireTheyDrive) {
   tech.macros["BUFx9"] = core_macro({"A", "Y"});
   std::string sized = kLib;
   const std::string plain = "pin(Y) { direction : output; function : \"A\"; }\n  }\n  cell(INVx1)";
-  const auto        at    = sized.find(plain);
+  const auto at = sized.find(plain);
   ASSERT_NE(at, std::string::npos);
-  sized.replace(at,
-                plain.size(),
+  sized.replace(at, plain.size(),
                 R"(pin(Y) { direction : output; function : "A"; max_capacitance : 20; }
   }
   cell(BUFx4) {
@@ -897,7 +894,10 @@ TEST_F(Pcrs, CellsAreSizedForThePinsAndTheWireTheyDrive) {
   // the next size), and the head, with eight such buffers spread over the line, gets one root buffer of the largest.
   const Position_of line = [](std::string_view name) -> std::optional<std::pair<double, double>> {
     const auto digits = name.substr(name.find_last_not_of("0123456789") + 1);
-    return digits.empty() ? std::nullopt : std::optional{std::pair{100.0 * std::stoi(std::string(digits)), 0.0}};
+    return digits.empty() ? std::nullopt
+                          : std::optional{
+                                std::pair{100.0 * std::stoi(std::string(digits)), 0.0}
+    };
   };
   const auto names = [&] {
     std::set<std::string> found;
@@ -914,7 +914,7 @@ TEST_F(Pcrs, CellsAreSizedForThePinsAndTheWireTheyDrive) {
   // group that position and name order agree on (r12..r15) keeps its name; the others are new names; and the same
   // tree built again is the same names.
   const auto by_place = names();
-  size_t     shared   = 0;
+  size_t shared = 0;
   for (const auto& name : by_place) {
     shared += by_name.contains(name);
   }
@@ -939,17 +939,17 @@ TEST_F(Pcrs, AWeakLeafFlopSplitsItsGroupBehindBuffersToMeetSlew) {
   bool found = false;
   for (auto& drive : lib.drives) {
     if (drive.name == "DFFx1" && drive.output == "Q") {
-      drive.resistance_ohm    = 10000;
+      drive.resistance_ohm = 10000;
       drive.max_transition_ps = 10;
-      found                   = true;
+      found = true;
     }
   }
   if (!found) {
     liberty::Output_drive drive;
-    drive.sequential        = true;
-    drive.name              = "DFFx1";
-    drive.output            = "Q";
-    drive.resistance_ohm    = 10000;
+    drive.sequential = true;
+    drive.name = "DFFx1";
+    drive.output = "Q";
+    drive.resistance_ohm = 10000;
     drive.max_transition_ps = 10;
     lib.drives.push_back(drive);
   }
@@ -967,7 +967,7 @@ TEST_F(Pcrs, AWeakLeafFlopSplitsItsGroupBehindBuffersToMeetSlew) {
 TEST_F(Pcrs, DeadLibraryDoesNothing) {
   add_flops(20, clock);
   lib_text = R"(library(empty) { time_unit : "1ns"; })";
-  const auto lib   = cells();
+  const auto lib = cells();
   const auto stats = build_reset(*graph, tech, lib, {.fanout = 8}, depth(1));
   EXPECT_EQ(stats.flops, 0u);
   EXPECT_EQ(fanout(reset), 40u);

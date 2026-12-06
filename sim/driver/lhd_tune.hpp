@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // Command-agnostic plumbing of the profile-guided tuner (sim_profile.md §5):
@@ -25,7 +25,7 @@ using livehd::file_utils::read_file;
 using livehd::hash_util::fnv1a64;
 [[nodiscard]] std::string hex16(uint64_t v);
 
-[[nodiscard]] int64_t     unix_seconds_now();
+[[nodiscard]] int64_t unix_seconds_now();
 [[nodiscard]] std::string iso8601_utc(int64_t unix_seconds);
 
 // tmp + rename in the same directory: a reader sees the old bytes or the new
@@ -42,11 +42,11 @@ bool write_file_atomic(const std::string& path, std::string_view bytes, std::str
 //    WHOLE file untrusted: it is renamed `<path>.bad` and the store starts empty.
 struct Jsonl_load {
   enum class Status { missing, ok, bad };
-  Status                   status = Status::missing;
-  std::vector<std::string> lines;                    // complete, validated records, in file order
-  bool                     dropped_partial = false;  // a trailing partial line was ignored
-  std::string              bad_path;                 // where an untrusted file was moved
-  std::string              why;                      // the first reason it was untrusted
+  Status status = Status::missing;
+  std::vector<std::string> lines;  // complete, validated records, in file order
+  bool dropped_partial = false;    // a trailing partial line was ignored
+  std::string bad_path;            // where an untrusted file was moved
+  std::string why;                 // the first reason it was untrusted
 };
 // `read_only`: a reader that holds no lock (an observation run resolving the
 // workdir's decision) changes nothing on disk -- an untrusted file is ignored,

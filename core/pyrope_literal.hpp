@@ -12,16 +12,15 @@ namespace livehd {
 // are two's-complement bit patterns.
 struct Pyrope_integer_spelling {
   std::string digits;
-  unsigned    radix          = 10;
-  unsigned    scale_bits     = 0;  // K/M/G/T on decimal magnitudes
-  bool        negate         = false;
-  bool        signed_pattern = false;
+  unsigned radix = 10;
+  unsigned scale_bits = 0;  // K/M/G/T on decimal magnitudes
+  bool negate = false;
+  bool signed_pattern = false;
 
   [[nodiscard]] unsigned bits_per_digit() const { return radix == 2 ? 1 : radix == 8 ? 3 : 4; }
-  [[nodiscard]] bool     unknown() const { return digits.find('?') != std::string::npos; }
-  [[nodiscard]] bool     negative_pattern() const {
-    return signed_pattern
-           && (radix == 2 ? digits.front() == '1' : digits.front() >= (radix == 8 ? '4' : '8') && digits.front() != '?');
+  [[nodiscard]] bool unknown() const { return digits.find('?') != std::string::npos; }
+  [[nodiscard]] bool negative_pattern() const {
+    return signed_pattern && (radix == 2 ? digits.front() == '1' : digits.front() >= (radix == 8 ? '4' : '8') && digits.front() != '?');
   }
 };
 
@@ -32,9 +31,9 @@ struct Pyrope_integer_spelling {
     text.remove_prefix(1);
   }
   if (text.size() > 1 && text[0] == '0') {
-    const bool   sign = text[1] == 's' || text[1] == 'u';
-    const size_t pos  = sign ? 2 : 1;
-    const char   base = pos < text.size() ? text[pos] : '\0';
+    const bool sign = text[1] == 's' || text[1] == 'u';
+    const size_t pos = sign ? 2 : 1;
+    const char base = pos < text.size() ? text[pos] : '\0';
     switch (base) {
       case 'b':
       case 'B':

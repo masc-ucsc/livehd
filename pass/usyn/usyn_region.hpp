@@ -14,6 +14,6 @@ namespace livehd::usyn {
 // optimize-and-map flow (opt). `only`, an exhausted budget and a refused cover
 // leave the region to the backend's own flow. `report` receives the region's
 // JSON row (the region-cache evidence).
-livehd::synth::Region_rewrite rewrite_region(const livehd::synth::Lnet& net, const livehd::synth::Region_ctx& ctx,
-                                             const Search_options& search, std::string& report);
+livehd::synth::Region_rewrite rewrite_region(const livehd::synth::Lnet& net, const livehd::synth::Region_ctx& ctx, const Search_options& search,
+                                             std::string& report);
 }  // namespace livehd::usyn

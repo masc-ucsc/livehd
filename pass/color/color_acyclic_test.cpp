@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Ported from the old pass/label acyclic test (2c-color). Asserts the acyclic coloring
 // invariants on the current hhds::Graph API rather than exact legacy ids.
@@ -30,7 +30,7 @@ Color_opts flat_opts() {
 // A small combinational cone: every partitionable node must get a nonzero color.
 TEST(ColorAcyclic, AllNodesColored) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_acyclic_test");
-  auto  gio = lib.create_io("acyc_simple");
+  auto gio = lib.create_io("acyc_simple");
   gio->add_input("a", 1);
   gio->add_input("b", 2);
   gio->add_input("c", 3);
@@ -69,7 +69,7 @@ TEST(ColorAcyclic, AllNodesColored) {
 // predecessors it pulls into its partition share an id.
 TEST(ColorAcyclic, IndependentConesDifferentSharedWithinCone) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_acyclic_test");
-  auto  gio = lib.create_io("acyc_two_cones");
+  auto gio = lib.create_io("acyc_two_cones");
   gio->add_input("a", 1);
   gio->add_input("b", 2);
   gio->add_output("y0", 3);

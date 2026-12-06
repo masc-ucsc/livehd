@@ -82,9 +82,9 @@ namespace livehd::graph_util {
 // the design's own copy of the cell but names its one state element the way
 // the `--lib` model names it, so a correspondence key does not depend on which
 // copy of the cell carried the body (pass/single_edge/proof_prep.cpp).
-[[nodiscard]] bool inline_sub_instance(hhds::Graph* parent, const hhds::Node_class& inst, std::string_view from_pass,
-                                       hhds::Graph* def = nullptr, bool name_state = false, bool prefix_instance = true,
-                                       bool inherit_color = false, const std::optional<std::string>& state_name = std::nullopt);
+[[nodiscard]] bool inline_sub_instance(hhds::Graph* parent, const hhds::Node_class& inst, std::string_view from_pass, hhds::Graph* def = nullptr,
+                                       bool name_state = false, bool prefix_instance = true, bool inherit_color = false,
+                                       const std::optional<std::string>& state_name = std::nullopt);
 
 namespace detail {
 struct Host_state;  // inline_sub.cpp
@@ -125,10 +125,9 @@ struct Host_state;  // inline_sub.cpp
 // unset deadline (the default) never stops a splice.
 class Host_inliner {
 public:
-  Host_inliner(hhds::Graph* host, std::string_view from_pass,
-               livehd::work_clock::time_point deadline = livehd::work_clock::time_point{});
+  Host_inliner(hhds::Graph* host, std::string_view from_pass, livehd::work_clock::time_point deadline = livehd::work_clock::time_point{});
   ~Host_inliner();
-  Host_inliner(const Host_inliner&)            = delete;
+  Host_inliner(const Host_inliner&) = delete;
   Host_inliner& operator=(const Host_inliner&) = delete;
 
   // Splice `inst` (a Sub in the host). `new_subs`, when non-null, receives
@@ -146,8 +145,8 @@ public:
   void flush();
 
 private:
-  hhds::Graph*                        host_;
-  std::string_view                    from_pass_;
+  hhds::Graph* host_;
+  std::string_view from_pass_;
   std::unique_ptr<detail::Host_state> state_;
 };
 

@@ -13,7 +13,7 @@ TEST(SatSolver, IncrementalAssumptionsModelsAndPrivateState) {
   for (auto backend : {Sat_backend::cadical, Sat_backend::cms_cnf, Sat_backend::cms_xor}) {
     for (unsigned repetition = 0; repetition < 3; ++repetition) {
       Sat_solver solver(backend);
-      int        a = solver.new_variable(), b = solver.new_variable(), activation = solver.new_variable();
+      int a = solver.new_variable(), b = solver.new_variable(), activation = solver.new_variable();
       solver.parity(std::array{a, b}, false);  // coordinate-bit equality (XNOR)
       solver.clause({-activation, a});
       EXPECT_EQ(solver.solve(std::array{activation}), Sat_status::satisfiable);
@@ -31,7 +31,7 @@ TEST(SatSolver, IncrementalAssumptionsModelsAndPrivateState) {
       EXPECT_THROW(solver.value(a), std::logic_error);
       EXPECT_EQ(solver.solve(std::array{activation}), Sat_status::satisfiable);
       cvc5::TermManager tm;
-      cvc5::Solver      formal(tm);
+      cvc5::Solver formal(tm);
       formal.setLogic("QF_BV");
       auto x = tm.mkConst(tm.mkBitVectorSort(8), "x");
       formal.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {x, tm.mkBitVector(8, 7)}));
@@ -47,7 +47,7 @@ TEST(SatSolver, IncrementalAssumptionsModelsAndPrivateState) {
 TEST(SatSolver, DecisionPreferencesDoNotRestrictSolutionsOrInvalidateModels) {
   for (auto backend : {Sat_backend::cadical, Sat_backend::cms_cnf, Sat_backend::cms_xor}) {
     Sat_solver solver(backend);
-    const int  a = solver.new_variable(), b = solver.new_variable();
+    const int a = solver.new_variable(), b = solver.new_variable();
     solver.clause({-a, b});
     solver.clause({a, -b});
     solver.prefer(a);
@@ -72,7 +72,7 @@ TEST(SatSolver, DecisionPreferencesDoNotRestrictSolutionsOrInvalidateModels) {
 TEST(SatSolver, ParityIsNotCoordinateEquality) {
   for (auto backend : {Sat_backend::cadical, Sat_backend::cms_cnf, Sat_backend::cms_xor}) {
     Sat_solver solver(backend);
-    const int  a = solver.new_variable(), b = solver.new_variable(), c = solver.new_variable();
+    const int a = solver.new_variable(), b = solver.new_variable(), c = solver.new_variable();
     solver.parity(std::array{a, b, c}, true);
     EXPECT_EQ(solver.solve(std::array{a, b, c}), Sat_status::satisfiable);
     EXPECT_EQ(solver.solve(std::array{a, -b, -c}), Sat_status::satisfiable);
@@ -82,20 +82,19 @@ TEST(SatSolver, ParityIsNotCoordinateEquality) {
 TEST(SatSolver, ChoiceCostBoundsAreExactAndIncremental) {
   for (auto backend : {Sat_backend::cadical, Sat_backend::cms_cnf, Sat_backend::cms_xor}) {
     Sat_solver solver(backend);
-    const int  a = solver.new_variable(), b = solver.new_variable(), c = solver.new_variable(), d = solver.new_variable();
+    const int a = solver.new_variable(), b = solver.new_variable(), c = solver.new_variable(), d = solver.new_variable();
     solver.clause({-a, -b});
     solver.clause({-c, -d});
-    Sat_choice_cost costs(solver,
-                          {
-                              {{a, 3},  {b, 8}},
-                              {{c, 5}, {d, 17}}
+    Sat_choice_cost costs(solver, {
+                                      {{a, 3},  {b, 8}},
+                                      {{c, 5}, {d, 17}}
     });
     // Exhaustively check both one-hot groups, including disabled endpoints.
     for (int first = 0; first < 3; ++first) {
       for (int second = 0; second < 3; ++second) {
         const unsigned value = (first == 1 ? 3 : first == 2 ? 8 : 0) + (second == 1 ? 5 : second == 2 ? 17 : 0);
         for (unsigned bound = 0; bound <= 26; ++bound) {
-          const int guard         = costs.at_most(bound);
+          const int guard = costs.at_most(bound);
           const int assumptions[] = {first == 1 ? a : -a, first == 2 ? b : -b, second == 1 ? c : -c, second == 2 ? d : -d, guard};
           EXPECT_EQ(solver.solve(assumptions), value <= bound ? Sat_status::satisfiable : Sat_status::unsatisfiable)
               << first << ',' << second << " bound=" << bound;
@@ -105,9 +104,9 @@ TEST(SatSolver, ChoiceCostBoundsAreExactAndIncremental) {
   }
 }
 TEST(SatSolver, ChoiceCostHandlesHighBitsAndRejectsOverflow) {
-  Sat_solver      solver(Sat_backend::cadical);
-  const int       a = solver.new_variable(), b = solver.new_variable();
-  const uint64_t  high = uint64_t(1) << 63;
+  Sat_solver solver(Sat_backend::cadical);
+  const int a = solver.new_variable(), b = solver.new_variable();
+  const uint64_t high = uint64_t(1) << 63;
   Sat_choice_cost costs(solver, {{{a, high}}, {{b, 7}}});
   EXPECT_EQ(solver.solve(std::array{a, b, costs.at_most(high + 6)}), Sat_status::unsatisfiable);
   EXPECT_EQ(solver.solve(std::array{a, b, costs.at_most(high + 7)}), Sat_status::satisfiable);

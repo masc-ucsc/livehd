@@ -14,7 +14,7 @@ namespace livehd::usyn {
 std::string hex_digest(llvm::SHA256& hash);
 
 struct Provenance_limits {
-  uint64_t bytes   = 64 * 1024 * 1024;
+  uint64_t bytes = 64 * 1024 * 1024;
   uint32_t entries = 4096;
 };
 // Capture kernel-observed inputs immediately before mapping. Does not claim a

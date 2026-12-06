@@ -25,23 +25,23 @@ int64_t routing_tile_width(const ph::Technology& tech, const ph::Floorplan& fp) 
   if (site_it == tech.sites.end() || site_it->second.width <= 0) {
     return 0;
   }
-  const auto  index = std::min<size_t>(3, tech.routing_layers.size() - 1);
-  const auto  layer = tech.layers.find(tech.routing_layers[index]);
+  const auto index = std::min<size_t>(3, tech.routing_layers.size() - 1);
+  const auto layer = tech.layers.find(tech.routing_layers[index]);
   if (layer == tech.layers.end()) {
     return 0;
   }
-  const auto& l     = layer->second;
-  const auto  pitch = l.direction == "HORIZONTAL" ? l.pitch_y : l.direction == "VERTICAL" ? l.pitch_x : std::max(l.pitch_x, l.pitch_y);
+  const auto& l = layer->second;
+  const auto pitch = l.direction == "HORIZONTAL" ? l.pitch_y : l.direction == "VERTICAL" ? l.pitch_x : std::max(l.pitch_x, l.pitch_y);
   if (pitch <= 0) {
     return 0;
   }
   const auto site = std::llround(site_it->second.width * fp.dbu);
-  const auto raw  = std::llround(15 * pitch * fp.dbu);
+  const auto raw = std::llround(15 * pitch * fp.dbu);
   return site > 0 ? std::max<int64_t>(site, (raw + site / 2) / site * site) : 0;
 }
 
-Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorplan& fp, int64_t tile_w,
-                                         const std::vector<Spread_rect>& obstacles, const std::vector<char>& frozen) {
+Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorplan& fp, int64_t tile_w, const std::vector<Spread_rect>& obstacles,
+                                         const std::vector<char>& frozen) {
   Tile_spread_report report;
   if (tile_w <= 0) {
     tile_w = routing_tile_width(tech, fp);
@@ -55,7 +55,7 @@ Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorpl
     int64_t lo, hi, origin, step;
   };
   std::map<int64_t, std::vector<Segment>> rows;
-  int64_t                                 row_h = 0;
+  int64_t row_h = 0;
   for (const auto& r : fp.rows) {
     if (r.count <= 0 || r.step <= 0) {
       continue;
@@ -119,12 +119,9 @@ Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorpl
     }
     double xl = std::numeric_limits<double>::max(), xh = std::numeric_limits<double>::lowest();
     for (const auto& shape : p->second.shapes) {
-      const auto r = ph::orient_rect(shape.rect.translated(m->second.origin_x, m->second.origin_y),
-                                     m->second.width,
-                                     m->second.height,
-                                     c.place.orientation);
-      xl           = std::min(xl, r.xl);
-      xh           = std::max(xh, r.xh);
+      const auto r = ph::orient_rect(shape.rect.translated(m->second.origin_x, m->second.origin_y), m->second.width, m->second.height, c.place.orientation);
+      xl = std::min(xl, r.xl);
+      xh = std::max(xh, r.xh);
     }
     it->second = std::llround((xl + xh) / 2 * fp.dbu);
     return it->second;
@@ -161,8 +158,8 @@ Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorpl
         }
         // Free stretches of [lo, hi): split at every obstacle (non-movable, or crossing the stretch's edges).
         std::vector<size_t> group;
-        int64_t             a = lo;
-        const auto          flush = [&](int64_t b) {
+        int64_t a = lo;
+        const auto flush = [&](int64_t b) {
           if (!group.empty() && b > a) {
             int64_t width = 0;
             for (const auto i : group) {
@@ -172,19 +169,19 @@ Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorpl
             if (free > 0) {
               // even share: inner gaps weigh one, the two edge gaps half each
               const double unit = double(free) / double(group.size());
-              int64_t      cursor = a, rest = width;
-              double       even   = a + unit / 2;
+              int64_t cursor = a, rest = width;
+              double even = a + unit / 2;
               for (const auto i : group) {
-                auto&         p      = fp.components[i].place;
+                auto& p = fp.components[i].place;
                 const int64_t window_lo = ceil_div(cursor - seg.origin, seg.step) * seg.step + seg.origin;
                 const int64_t window_hi = floor_div(b - rest - seg.origin, seg.step) * seg.step + seg.origin;
-                int64_t       target    = std::llround((even - seg.origin) / double(seg.step)) * seg.step + seg.origin;
-                bool          aligned   = false;
+                int64_t target = std::llround((even - seg.origin) / double(seg.step)) * seg.step + seg.origin;
+                bool aligned = false;
                 // a pin of this cell on a net with a pin already final in the row below, within the window
                 int64_t best_cost = std::numeric_limits<int64_t>::max();
                 for (const auto& [net, pin] : pins_of[i]) {
                   const auto below = placed_pins.find(net);
-                  const auto dx    = below == placed_pins.end() ? std::nullopt : pin_dx(fp.components[i], std::string(pin));
+                  const auto dx = below == placed_pins.end() ? std::nullopt : pin_dx(fp.components[i], std::string(pin));
                   if (!dx) {
                     continue;
                   }
@@ -199,8 +196,8 @@ Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorpl
                     const int64_t cost = std::abs(x - target);
                     if (cost < best_cost && double(cost) <= unit) {
                       best_cost = cost;
-                      target    = x;
-                      aligned   = true;
+                      target = x;
+                      aligned = true;
                     }
                   }
                 }
@@ -211,9 +208,9 @@ Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorpl
                   p.x = x;
                 }
                 report.aligned += aligned;
-                cursor  = p.x + p.width;
-                rest   -= p.width;
-                even   += p.width + unit;
+                cursor = p.x + p.width;
+                rest -= p.width;
+                even += p.width + unit;
               }
             }
           }
@@ -236,8 +233,7 @@ Tile_spread_report spread_cells_in_tiles(const ph::Technology& tech, ph::Floorpl
         }
         std::sort(items.begin(), items.end());
         for (const auto& [xl, xh, i] : items) {
-          const bool inside = i != std::numeric_limits<size_t>::max() && fp.components[i].place.y == y && xl >= lo
-                              && xh <= hi && movable(fp.components[i]);
+          const bool inside = i != std::numeric_limits<size_t>::max() && fp.components[i].place.y == y && xl >= lo && xh <= hi && movable(fp.components[i]);
           if (inside) {
             group.push_back(i);
           } else {

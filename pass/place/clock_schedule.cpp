@@ -12,35 +12,35 @@
 namespace livehd::placement {
 namespace {
 struct Clock_path_target {
-  std::string                  launch_pin, endpoint_pin;
+  std::string launch_pin, endpoint_pin;
   std::optional<Schedule_leaf> launch, capture;
-  double                       delay_needed_ps = 0, delay_period_ps = 0;
+  double delay_needed_ps = 0, delay_period_ps = 0;
 };
 struct Measurement {
-  std::vector<uint64_t>                            leaf_pins{0};
-  std::vector<double>                              leaf_periods{0};
-  bool                                             ranked_paths = false, port_source_pair = false;
-  std::vector<Leaf_slack_edge>                     slack_edges;
-  std::vector<std::string>                         internal_sdc;
-  Clock_score                                      score;
-  Clock_path_target                                setup_path, hold_path;
-  std::vector<std::pair<Clock_path_target, bool>>  alternative_paths;
-  std::map<Pin_label, Schedule_leaf>               hold_captures;
-  Endpoint_hold                                    hold_pins;
-  Endpoint_hold                                    setup_pins;
-  Sink_arrivals                                    arrivals;
+  std::vector<uint64_t> leaf_pins{0};
+  std::vector<double> leaf_periods{0};
+  bool ranked_paths = false, port_source_pair = false;
+  std::vector<Leaf_slack_edge> slack_edges;
+  std::vector<std::string> internal_sdc;
+  Clock_score score;
+  Clock_path_target setup_path, hold_path;
+  std::vector<std::pair<Clock_path_target, bool>> alternative_paths;
+  std::map<Pin_label, Schedule_leaf> hold_captures;
+  Endpoint_hold hold_pins;
+  Endpoint_hold setup_pins;
+  Sink_arrivals arrivals;
   std::map<Pin_label, std::pair<unsigned, double>> electrical;
-  Endpoint_hold                                    pin_setup;  // every timed pin's setup slack (hold_batch only)
-  std::vector<std::string>                         unsupported_checks;
-  size_t                                           half_cycle_endpoints = 0, timed_inverted_captures = 0;
+  Endpoint_hold pin_setup;  // every timed pin's setup slack (hold_batch only)
+  std::vector<std::string> unsupported_checks;
+  size_t half_cycle_endpoints = 0, timed_inverted_captures = 0;
   bool constraints_supported() const { return unsupported_checks.empty(); }
-  size_t                                           slew, cap, fanout;
+  size_t slew, cap, fanout;
 };
 // A timing pin is numeric within a bound graph. Only the pins compared across physical
 // trial graphs need a stable instance/port identity. Keep this binding through journal edits.
 class Clock_pin_binding {
   std::unordered_map<uint32_t, Pin_label> labels;
-  std::unordered_map<uint32_t, Name>      ports;
+  std::unordered_map<uint32_t, Name> ports;
 
 public:
   void bind(const timing::fast::Netlist& netlist) {
@@ -54,11 +54,10 @@ public:
     if (const auto it = labels.find(pin); it != labels.end()) {
       return it->second;
     }
-    const auto&     netlist = *graph.netlist;
-    const auto      cell    = netlist.cell_of(pin);
-    const Pin_label value   = graph.cell_node[cell].is_invalid()
-                                  ? Pin_label(ports.at(cell))
-                                  : Pin_label(Name(graph.name(cell)), Name(netlist.pin_type(pin).name));
+    const auto& netlist = *graph.netlist;
+    const auto cell = netlist.cell_of(pin);
+    const Pin_label value
+        = graph.cell_node[cell].is_invalid() ? Pin_label(ports.at(cell)) : Pin_label(Name(graph.name(cell)), Name(netlist.pin_type(pin).name));
     labels.emplace(pin, value);
     return value;
   }
@@ -67,17 +66,14 @@ public:
 // and the captures that can use the primary clock's falling edge for both setup and hold.
 enum class Clock_phase : uint8_t { nominal, inverted_capture, uncertain };
 
-std::vector<Clock_phase> half_cycle_endpoints(const timing::fast::Engine& engine, const timing::fast::Netlist& netlist,
-                                              bool time_captures) {
+std::vector<Clock_phase> half_cycle_endpoints(const timing::fast::Engine& engine, const timing::fast::Netlist& netlist, bool time_captures) {
   using Kind = timing::fast::Arc_kind;
   const auto& constraints = engine.constraints();
   // Only the ordinary period setup and zero hold relations move with the capture edge.
   // False paths stay disabled. Absolute delays and multi-clock relations require separate launch groups.
   if (time_captures) {
     time_captures = constraints.clocks.size() == 1 && constraints.clocks.front().propagated && !constraints.has_absolute_setup
-                    && std::ranges::all_of(constraints.setup_relation_ps, [&](float r) {
-                         return std::isinf(r) || r == constraints.clocks.front().period_ps;
-                       })
+                    && std::ranges::all_of(constraints.setup_relation_ps, [&](float r) { return std::isinf(r) || r == constraints.clocks.front().period_ps; })
                     && std::ranges::all_of(constraints.hold_relation_ps, [](float r) { return std::isinf(r) || r == 0; })
                     && std::ranges::none_of(constraints.endpoint_relations, [](const auto& r) { return std::isfinite(r.setup_ps); });
   }
@@ -110,14 +106,13 @@ std::vector<Clock_phase> half_cycle_endpoints(const timing::fast::Engine& engine
       if (arc.from != netlist.local_of(pin)) {
         continue;
       }
-      const bool check        = arc.kind == Kind::setup || arc.kind == Kind::hold;
+      const bool check = arc.kind == Kind::setup || arc.kind == Kind::hold;
       const auto to = netlist.pin(cell, arc.to);
       // A data pin can have checks against multiple related clock pins. The correction is exact
       // only if every timed check uses this same inverted clock pin.
-      const bool same_capture = time_captures && all && check
-                                && std::ranges::none_of(types.arcs_into(netlist.type_of(cell), arc.to), [&](const auto& a) {
-                                     return (a.kind == Kind::setup || a.kind == Kind::hold) && a.from != arc.from;
-                                   });
+      const bool same_capture = time_captures && all && check && std::ranges::none_of(types.arcs_into(netlist.type_of(cell), arc.to), [&](const auto& a) {
+                                  return (a.kind == Kind::setup || a.kind == Kind::hold) && a.from != arc.from;
+                                });
       mark(to, same_capture ? Clock_phase::inverted_capture : Clock_phase::uncertain);
     }
   }
@@ -140,23 +135,22 @@ std::vector<Clock_phase> half_cycle_endpoints(const timing::fast::Engine& engine
   return marked;
 }
 
-Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layout& layout, Clock_pin_binding& binding,
-                    bool electrical_detail, bool schedule_paths, double hold_margin, bool pin_slacks = false) {
-  const auto& engine  = *timer.engine();
-  const auto& bound   = *timer.bound();
+Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layout& layout, Clock_pin_binding& binding, bool electrical_detail,
+                    bool schedule_paths, double hold_margin, bool pin_slacks = false) {
+  const auto& engine = *timer.engine();
+  const auto& bound = *timer.bound();
   const auto& netlist = *bound.netlist;
   Measurement result{};
   result.port_source_pair = layout.port_source_pair;
-  const auto  label = [&](uint32_t pin) { return binding.get(bound, pin); };
-  uint32_t    worst = timing::fast::no_index, worst_hold = timing::fast::no_index;
+  const auto label = [&](uint32_t pin) { return binding.get(bound, pin); };
+  uint32_t worst = timing::fast::no_index, worst_hold = timing::fast::no_index;
 
   const auto half_cycle = engine.report().unsupported_clock_phase && layout.score_half_cycle
                               ? half_cycle_endpoints(engine, netlist, layout.falling_to_rising_ps.has_value())
                               : std::vector<Clock_phase>{};
   const auto excluded = [&](uint32_t pin) { return !half_cycle.empty() && half_cycle[pin] == Clock_phase::uncertain; };
-  const auto correction = [&](uint32_t pin) {
-    return !half_cycle.empty() && half_cycle[pin] == Clock_phase::inverted_capture ? *layout.falling_to_rising_ps : 0.;
-  };
+  const auto correction
+      = [&](uint32_t pin) { return !half_cycle.empty() && half_cycle[pin] == Clock_phase::inverted_capture ? *layout.falling_to_rising_ps : 0.; };
   const auto setup_slack = [&](uint32_t pin) { return engine.endpoint_setup_slack(pin) - correction(pin); };
   const auto hold_slack = [&](uint32_t pin) { return engine.hold_slack(pin) + correction(pin); };
   for (const auto pin : engine.endpoint_pins()) {
@@ -171,16 +165,16 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       result.setup_pins.emplace(name, setup);
       result.score.setup_tns += std::min(0., setup);
       if (setup < result.score.setup || (setup == result.score.setup && name < result.setup_path.endpoint_pin)) {
-        result.score.setup             = setup;
-        worst                          = pin;
+        result.score.setup = setup;
+        worst = pin;
         result.setup_path.endpoint_pin = name;
       }
     }
     if (std::isfinite(hold)) {
       result.hold_pins.emplace(name, hold);
       if (hold < result.score.hold || (hold == result.score.hold && name < result.hold_path.endpoint_pin)) {
-        result.score.hold             = hold;
-        worst_hold                    = pin;
+        result.score.hold = hold;
+        worst_hold = pin;
         result.hold_path.endpoint_pin = name;
       }
       result.score.hold_tns += std::min(0., hold);
@@ -203,8 +197,8 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     if (!engine.propagated_clock_sink(pin)) {
       continue;
     }
-    const auto& clock    = engine.clock_at(pin);
-    auto&       waveform = result.arrivals.emplace(label(pin), Sink_waveform{clock.name, clock.period_ps, {}}).first->second;
+    const auto& clock = engine.clock_at(pin);
+    auto& waveform = result.arrivals.emplace(label(pin), Sink_waveform{clock.name, clock.period_ps, {}}).first->second;
     waveform.arrivals.reserve(4 * engine.corners());
     for (size_t corner = 0; corner < engine.corners(); ++corner) {
       for (bool early : {true, false}) {
@@ -214,9 +208,9 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       }
     }
   }
-  result.slew                  = engine.report().slew_violations;
-  result.cap                   = engine.report().capacitance_violations;
-  result.fanout                = engine.report().fanout_violations;
+  result.slew = engine.report().slew_violations;
+  result.cap = engine.report().capacitance_violations;
+  result.fanout = engine.report().fanout_violations;
   result.unsupported_checks = engine.constraints().unsupported;
   if (!layout.sdc_supported) {
     result.unsupported_checks.emplace_back("unresolved_trial_sdc");
@@ -239,7 +233,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     if (it == layout.sinks.end() || it->second.fixed) {
       return {};
     }
-    auto group      = it->second;
+    auto group = it->second;
     group.period_ps = engine.clock_at(pin).period_ps;
     return group;
   };
@@ -251,13 +245,13 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       if (path.launch != timing::fast::no_index) {
         t.launch_pin = label(path.launch);
       }
-      t.launch  = leaf(path.launch);
+      t.launch = leaf(path.launch);
       t.capture = leaf(path.capture);
     } else if (engine.endpoint_path_covers_worst(pin)) {
       const auto path = engine.worst_path(pin);
       if (!path.empty()) {
         t.launch_pin = label(path.front().pin);
-        t.launch     = leaf(path.front().pin);
+        t.launch = leaf(path.front().pin);
       }
       const auto cell = netlist.cell_of(pin);
       for (const auto& arc : netlist.types().arcs_into(netlist.type_of(cell), netlist.local_of(pin))) {
@@ -274,9 +268,9 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     }
     const auto& delayed = hold ? t.launch : t.capture;
     if (delayed) {
-      t.delay_period_ps  = delayed->period_ps;
+      t.delay_period_ps = delayed->period_ps;
       const double slack = hold ? hold_slack(pin) - hold_margin : setup_slack(pin);
-      t.delay_needed_ps  = std::max(0., -slack);
+      t.delay_needed_ps = std::max(0., -slack);
     }
     return t;
   };
@@ -289,9 +283,9 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
   if (schedule_paths && (result.score.hold < 0 || result.score.setup < 0)) {
     result.ranked_paths = true;
     std::vector<std::tuple<double, std::string, bool, uint32_t>> failing;
-    std::map<uint64_t, size_t>                                   leaves;
-    std::map<std::tuple<size_t, size_t, bool>, double>           slacks;
-    auto                                                         vertex = [&](const std::optional<Schedule_leaf>& group) -> size_t {
+    std::map<uint64_t, size_t> leaves;
+    std::map<std::tuple<size_t, size_t, bool>, double> slacks;
+    auto vertex = [&](const std::optional<Schedule_leaf>& group) -> size_t {
       if (!group) {
         return 0;
       }
@@ -311,13 +305,13 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
         if (!std::isfinite(slack)) {
           continue;
         }
-        auto         path   = target(pin, hold);
+        auto path = target(pin, hold);
         const size_t launch = vertex(path.launch), capture = vertex(path.capture);
         if (hold && path.capture && !path.capture->parent.empty()) {
           result.hold_captures.emplace(label(pin), *path.capture);
         }
         if (launch != capture) {
-          auto key         = std::tuple{hold ? capture : launch, hold ? launch : capture, hold};
+          auto key = std::tuple{hold ? capture : launch, hold ? launch : capture, hold};
           auto [it, added] = slacks.try_emplace(key, slack);
           if (!added) {
             it->second = std::min(slack, it->second);
@@ -334,9 +328,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     }
     std::ranges::sort(failing);
     std::set<std::tuple<bool, uint64_t, uint64_t>> pairs;
-    const auto                                     key = [](bool hold, const Clock_path_target& t) {
-      return std::tuple{hold, t.launch ? t.launch->anchor : 0, t.capture ? t.capture->anchor : 0};
-    };
+    const auto key = [](bool hold, const Clock_path_target& t) { return std::tuple{hold, t.launch ? t.launch->anchor : 0, t.capture ? t.capture->anchor : 0}; };
     pairs.insert(key(false, result.setup_path));
     pairs.insert(key(true, result.hold_path));
     for (const auto& [slack, name, hold, pin] : failing) {
@@ -368,9 +360,8 @@ void restore_gate_checks(Measurement& trial, const std::vector<pcrs::Gate_merge>
     }
   }
 }
-std::string gate_edit_decision(const Measurement& before, const Measurement& after, const Sink_arrivals& original_arrivals,
-                               const Clock_gate_trial& proposal, double period_fraction, double hold_margin,
-                               std::optional<Clock_bound_violation>* violation = nullptr) {
+std::string gate_edit_decision(const Measurement& before, const Measurement& after, const Sink_arrivals& original_arrivals, const Clock_gate_trial& proposal,
+                               double period_fraction, double hold_margin, std::optional<Clock_bound_violation>* violation = nullptr) {
   if (!before.constraints_supported() || !after.constraints_supported()) {
     return "unsupported_constraints";
   }
@@ -383,14 +374,12 @@ std::string gate_edit_decision(const Measurement& before, const Measurement& aft
     }
   }
   for (const auto& pin : proposal.controls) {
-    if (!before.hold_pins.contains(pin) || !before.setup_pins.contains(pin) || !after.hold_pins.contains(pin)
-        || !after.setup_pins.contains(pin)) {
+    if (!before.hold_pins.contains(pin) || !before.setup_pins.contains(pin) || !after.hold_pins.contains(pin) || !after.setup_pins.contains(pin)) {
       return "missing_gate_checks";
     }
   }
   const auto& setup = after.setup_pins;
-  const auto  bounds
-      = check_clock_bounds(before.hold_pins, after.hold_pins, original_arrivals, after.arrivals, period_fraction, hold_margin);
+  const auto bounds = check_clock_bounds(before.hold_pins, after.hold_pins, original_arrivals, after.arrivals, period_fraction, hold_margin);
   if (!bounds.same_coverage || before.setup_pins.size() != setup.size()) {
     return "changed_timing_coverage";
   }
@@ -429,14 +418,13 @@ std::string gate_edit_decision(const Measurement& before, const Measurement& aft
   return "lower_ranked";
 }
 struct Proposal {
-  Clock_schedule           schedule;
+  Clock_schedule schedule;
   const Clock_path_target* path;
-  bool                     hold;
-  bool                     compensating_setup = false;
-  bool                     joint              = false;
+  bool hold;
+  bool compensating_setup = false;
+  bool joint = false;
 };
-void propose(std::vector<Proposal>& proposals, const Clock_schedule& initial, const Clock_path_target& path, bool hold,
-             double period_fraction) {
+void propose(std::vector<Proposal>& proposals, const Clock_schedule& initial, const Clock_path_target& path, bool hold, double period_fraction) {
   // Setup wants earlier launch and later capture; hold wants later launch and earlier capture.
   if (path.capture && path.launch && path.capture->anchor == path.launch->anchor) {
     const auto& delayed = hold ? *path.launch : *path.capture;
@@ -445,23 +433,23 @@ void propose(std::vector<Proposal>& proposals, const Clock_schedule& initial, co
       proposals.back().schedule.separate.insert(delayed.member);
       const double delay = std::min(path.delay_needed_ps, period_fraction * path.delay_period_ps);
       if (delay > slack_epsilon_ps) {
-        auto split_and_delay                               = proposals.back();
+        auto split_and_delay = proposals.back();
         split_and_delay.schedule.delay_ps[delayed.member] += delay;
         proposals.push_back(std::move(split_and_delay));
       }
     }
     return;
   }
-  auto       both  = initial;
+  auto both = initial;
   const auto start = proposals.size();
-  const auto step  = [&](const std::optional<Schedule_leaf>& leaf, bool faster) {
+  const auto step = [&](const std::optional<Schedule_leaf>& leaf, bool faster) {
     if (!leaf || (faster ? leaf->steps == std::numeric_limits<unsigned>::max() : leaf->steps == 0)) {
       return;
     }
     const auto value = faster ? leaf->steps + 1 : leaf->steps - 1;
     proposals.push_back({initial, &path, hold});
     proposals.back().schedule.drive_steps[leaf->anchor] = value;
-    both.drive_steps[leaf->anchor]                      = value;
+    both.drive_steps[leaf->anchor] = value;
   };
   step(path.launch, !hold);
   step(path.capture, hold);
@@ -472,8 +460,7 @@ void propose(std::vector<Proposal>& proposals, const Clock_schedule& initial, co
 // A faster leaf can slow a sibling through its higher input load. If a hold
 // repair failed only setup, retime its combination with either adjacent drive
 // size on the limiting setup path before giving up.
-void compensate_setup(std::vector<Proposal>& candidates, const Proposal& hold_proposal, const Clock_schedule& held_edits,
-                      const Clock_path_target& setup_path) {
+void compensate_setup(std::vector<Proposal>& candidates, const Proposal& hold_proposal, const Clock_schedule& held_edits, const Clock_path_target& setup_path) {
   const auto hold = hold_proposal;
   for (const auto& leaf : {setup_path.launch, setup_path.capture}) {
     if (!leaf) {
@@ -486,7 +473,7 @@ void compensate_setup(std::vector<Proposal>& candidates, const Proposal& hold_pr
       if (faster ? leaf->steps == std::numeric_limits<unsigned>::max() : leaf->steps == 0) {
         continue;
       }
-      auto schedule                      = hold.schedule;
+      auto schedule = hold.schedule;
       schedule.drive_steps[leaf->anchor] = faster ? leaf->steps + 1 : leaf->steps - 1;
       if (std::ranges::none_of(candidates, [&](const auto& other) { return other.schedule == schedule; })) {
         candidates.push_back({std::move(schedule), hold.path, true, true});
@@ -496,30 +483,24 @@ void compensate_setup(std::vector<Proposal>& candidates, const Proposal& hold_pr
 }
 }  // namespace
 
-Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsigned rounds, double period_fraction,
-                                            double hold_margin_ps, const Hold_repair_options& hold_repair,
-                                            const physical::Technology& tech, const Net_wire_rc& wires,
-                                            std::unique_ptr<timing::fast::Physical_ranker>                  ranker,
+Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsigned rounds, double period_fraction, double hold_margin_ps,
+                                            const Hold_repair_options& hold_repair, const physical::Technology& tech, const Net_wire_rc& wires,
+                                            std::unique_ptr<timing::fast::Physical_ranker> ranker,
                                             const std::function<Clock_trial_layout(const Clock_schedule&)>& build,
-                                            const std::function<void(Clock_trial_layout&)>& resolve_sdc, Clock_gate_search* gates,
-                                            bool incremental, const Reset_follow* reset_follow) {
+                                            const std::function<void(Clock_trial_layout&)>& resolve_sdc, Clock_gate_search* gates, bool incremental,
+                                            const Reset_follow* reset_follow) {
   // Keep the previous graph alive through the next bind. The ranker caches the
   // graph address and epoch, and a fresh library can reuse both.
   std::unique_ptr<hhds::GraphLibrary> library;
-  std::shared_ptr<hhds::Graph>        graph;
-  auto                                timer = std::move(ranker);
+  std::shared_ptr<hhds::Graph> graph;
+  auto timer = std::move(ranker);
   timer->propagate_clocks();
-  Clock_schedule_result              out{initial};
+  Clock_schedule_result out{initial};
   std::optional<physical::Floorplan> bound_floorplan;
-  std::map<std::string, Wire_rc>     bound_branch_rc;
-  Clock_pin_binding                  pin_binding;
-  const auto                         read_measurement = [&](const Clock_trial_layout& layout, bool rank_paths) {
-    auto result = measure(*timer,
-                          layout,
-                          pin_binding,
-                          hold_repair.area_um2 > 0 || (gates && gates->clone_candidates),
-                          rank_paths,
-                          hold_margin_ps,
+  std::map<std::string, Wire_rc> bound_branch_rc;
+  Clock_pin_binding pin_binding;
+  const auto read_measurement = [&](const Clock_trial_layout& layout, bool rank_paths) {
+    auto result = measure(*timer, layout, pin_binding, hold_repair.area_um2 > 0 || (gates && gates->clone_candidates), rank_paths, hold_margin_ps,
                           hold_repair.batch && hold_repair.area_um2 > 0);
     if (gates) {
       restore_gate_checks(result, gates->active);
@@ -531,11 +512,11 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     const auto& fp = layout.floorplan;
     // Same physical instances and connectivity permit exact journal edits.
     // Branch or gate insertion and deletion bind a fresh graph and establish a new baseline.
-    if (incremental && bound_floorplan && fp.components.size() == bound_floorplan->components.size()
-        && fp.terminals == bound_floorplan->terminals && fp.nets == bound_floorplan->nets && layout.branch_rc == bound_branch_rc) {
-      std::set<Name>      changed;
+    if (incremental && bound_floorplan && fp.components.size() == bound_floorplan->components.size() && fp.terminals == bound_floorplan->terminals
+        && fp.nets == bound_floorplan->nets && layout.branch_rc == bound_branch_rc) {
+      std::set<Name> changed;
       std::vector<size_t> resize;
-      bool                same = true;
+      bool same = true;
       for (size_t i = 0; i < fp.components.size(); ++i) {
         const auto& a = bound_floorplan->components[i];
         const auto& b = fp.components[i];
@@ -551,8 +532,8 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         }
       }
       if (same) {
-        auto&      edits = timer->whatif();
-        const auto mark  = edits.mark();
+        auto& edits = timer->whatif();
+        const auto mark = edits.mark();
         try {
           for (auto i : resize) {
             edits.resize(fp.components[i].name.str(), fp.components[i].macro.str());
@@ -583,12 +564,12 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       }
     }
     auto lib = std::make_unique<hhds::GraphLibrary>();
-    auto g   = physical::mapped_graph(*lib, fp, tech, nullptr, true);
-    auto rc  = std::make_shared<physical::Parasitics>(estimate_floorplan_rc(fp, tech, wires, layout.branch_rc));
+    auto g = physical::mapped_graph(*lib, fp, tech, nullptr, true);
+    auto rc = std::make_shared<physical::Parasitics>(estimate_floorplan_rc(fp, tech, wires, layout.branch_rc));
     (void)timer->evaluate(g, rc, {});
     pin_binding.bind(*timer->bound()->netlist);
-    graph           = std::move(g);
-    library         = std::move(lib);
+    graph = std::move(g);
+    library = std::move(lib);
     bound_floorplan = fp;
     bound_branch_rc = layout.branch_rc;
     ++out.full_evaluations;
@@ -599,10 +580,10 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     ++out.timed;
     return time_layout(layout, rank_paths);
   };
-  auto nominal           = initial;
-  nominal.balance        = false;
-  auto current           = evaluate(nominal, rounds > 0);
-  out.schedule           = nominal;
+  auto nominal = initial;
+  nominal.balance = false;
+  auto current = evaluate(nominal, rounds > 0);
+  out.schedule = nominal;
   out.unsupported_checks = current.unsupported_checks;
   out.half_cycle_endpoints = current.half_cycle_endpoints;
   out.timed_inverted_captures = current.timed_inverted_captures;
@@ -610,17 +591,17 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   // synth.place.pcrs.reset_follow_sinks: each reset-pipeline flop's leaf is delayed to the earliest clock arrival of the
   // flops its Q reaches. Kept when hold improves without a setup regression; its pins then take the delayed arrival as
   // their reference, so the period-fraction bound of later trials does not undo it.
-  auto balance_request     = initial;
+  auto balance_request = initial;
   if (reset_follow && !reset_follow->empty() && current.constraints_supported()) {
     out.reset_follow_pins = reset_follow->size();
-    const auto late       = [](const Sink_waveform& w) {
+    const auto late = [](const Sink_waveform& w) {
       double a = -std::numeric_limits<double>::infinity();
       for (const float v : w.arrivals) {
         a = std::max<double>(a, v);
       }
       return a;
     };
-    auto followed        = nominal;
+    auto followed = nominal;
     followed.split_reset = true;
     for (const auto& pin : *reset_follow) {
       const auto own = original_arrivals.find(pin.clock);
@@ -644,14 +625,13 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       out.reset_follow_decision = "no_delay_needed";
     } else {
       try {
-        auto        trial      = evaluate(followed, rounds > 0);
-        const auto& before     = current.score;
-        const auto& after      = trial.score;
+        auto trial = evaluate(followed, rounds > 0);
+        const auto& before = current.score;
+        const auto& after = trial.score;
         out.reset_follow_score = after;
         if (!trial.constraints_supported()) {
           out.reset_follow_decision = "unsupported_constraints";
-        } else if (after.setup + slack_epsilon_ps < std::min(0., before.setup)
-                   || after.setup_tns + slack_epsilon_ps < before.setup_tns) {
+        } else if (after.setup + slack_epsilon_ps < std::min(0., before.setup) || after.setup_tns + slack_epsilon_ps < before.setup_tns) {
           out.reset_follow_decision = "setup_regression";
         } else if (after.hold <= before.hold + slack_epsilon_ps && after.hold_tns <= before.hold_tns + slack_epsilon_ps) {
           out.reset_follow_decision = "no_hold_gain";
@@ -666,9 +646,9 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
             balance_request.delay_ps[member] = delay;
           }
           balance_request.split_reset = true;
-          nominal      = followed;
+          nominal = followed;
           out.schedule = followed;
-          current      = std::move(trial);
+          current = std::move(trial);
         }
       } catch (const pcrs::Clock_infeasible&) {
         out.reset_follow_decision = "infeasible_clock_tree";
@@ -682,7 +662,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       if (initial.balance_unverified) {
         try {
           (void)build(balance_request);
-          out.schedule         = balance_request;
+          out.schedule = balance_request;
           out.balance_decision = "accepted_unverified";
         } catch (const pcrs::Clock_infeasible&) {
           (void)build(nominal);
@@ -690,60 +670,50 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         }
       }
     } else {
-      const auto try_balance = [&](const Clock_schedule&                 schedule,
-                                   std::optional<Clock_score>&           score,
-                                   std::string&                          decision,
-                                   std::optional<Clock_bound_violation>& bound) {
-        try {
-          auto trial             = evaluate(schedule, rounds > 0);
-          out.unsupported_checks = trial.unsupported_checks;
-          score                  = trial.score;
-          // synth.place.pcrs.balance_bounds: balancing exists to move arrivals, so 1 and 2 drop the offset bound (meant
-          // for useful skew); 2 also leaves hold to the hold repair (no per-pin margin, no hold TNS test).
-          const bool   free_offset = schedule.balance_bounds >= 1;
-          const bool   free_hold   = schedule.balance_bounds >= 2;
-          const double fraction    = free_offset ? std::numeric_limits<double>::infinity() : period_fraction;
-          const double margin      = free_hold ? -std::numeric_limits<double>::infinity() : hold_margin_ps;
-          decision = gate_edit_decision(current, trial, original_arrivals, Clock_gate_trial{}, fraction, margin, &bound);
-          if (decision != "lower_ranked") {
-            return;
-          }
-          const auto& before = current.score;
-          const auto& after  = trial.score;
-          const auto  gain   = std::max({std::min(0., after.setup) - std::min(0., before.setup),
-                                         std::min(0., after.hold) - std::min(0., before.hold),
-                                         after.setup_tns - before.setup_tns,
-                                         after.hold_tns - before.hold_tns});
-          if (!std::isfinite(before.setup) || !std::isfinite(before.hold)) {
-            decision = "missing_setup_or_hold_checks";
-          } else if (after.setup + slack_epsilon_ps < std::min(0., before.setup)
-                     || after.setup_tns + slack_epsilon_ps < before.setup_tns
-                     || (!free_hold && after.hold_tns + slack_epsilon_ps < before.hold_tns)) {
-            decision = "timing_regression";
-          } else if (schedule.port_source_stages && gain <= slack_epsilon_ps) {
-            decision = "no_timing_gain";
-          } else {
-            decision                  = "accepted";
-            out.selected_max_shift_ps = check_clock_bounds(current.hold_pins,
-                                                           trial.hold_pins,
-                                                           original_arrivals,
-                                                           trial.arrivals,
-                                                           period_fraction,
-                                                           hold_margin_ps)
-                                            .max_shift_ps;
-            current                   = std::move(trial);
-            out.schedule              = schedule;
-          }
-        } catch (const pcrs::Clock_infeasible&) {
-          decision = "infeasible_clock_tree";
-        }
-      };
+      const auto try_balance
+          = [&](const Clock_schedule& schedule, std::optional<Clock_score>& score, std::string& decision, std::optional<Clock_bound_violation>& bound) {
+              try {
+                auto trial = evaluate(schedule, rounds > 0);
+                out.unsupported_checks = trial.unsupported_checks;
+                score = trial.score;
+                // synth.place.pcrs.balance_bounds: balancing exists to move arrivals, so 1 and 2 drop the offset bound (meant
+                // for useful skew); 2 also leaves hold to the hold repair (no per-pin margin, no hold TNS test).
+                const bool free_offset = schedule.balance_bounds >= 1;
+                const bool free_hold = schedule.balance_bounds >= 2;
+                const double fraction = free_offset ? std::numeric_limits<double>::infinity() : period_fraction;
+                const double margin = free_hold ? -std::numeric_limits<double>::infinity() : hold_margin_ps;
+                decision = gate_edit_decision(current, trial, original_arrivals, Clock_gate_trial{}, fraction, margin, &bound);
+                if (decision != "lower_ranked") {
+                  return;
+                }
+                const auto& before = current.score;
+                const auto& after = trial.score;
+                const auto gain = std::max({std::min(0., after.setup) - std::min(0., before.setup), std::min(0., after.hold) - std::min(0., before.hold),
+                                            after.setup_tns - before.setup_tns, after.hold_tns - before.hold_tns});
+                if (!std::isfinite(before.setup) || !std::isfinite(before.hold)) {
+                  decision = "missing_setup_or_hold_checks";
+                } else if (after.setup + slack_epsilon_ps < std::min(0., before.setup) || after.setup_tns + slack_epsilon_ps < before.setup_tns
+                           || (!free_hold && after.hold_tns + slack_epsilon_ps < before.hold_tns)) {
+                  decision = "timing_regression";
+                } else if (schedule.port_source_stages && gain <= slack_epsilon_ps) {
+                  decision = "no_timing_gain";
+                } else {
+                  decision = "accepted";
+                  out.selected_max_shift_ps
+                      = check_clock_bounds(current.hold_pins, trial.hold_pins, original_arrivals, trial.arrivals, period_fraction, hold_margin_ps).max_shift_ps;
+                  current = std::move(trial);
+                  out.schedule = schedule;
+                }
+              } catch (const pcrs::Clock_infeasible&) {
+                decision = "infeasible_clock_tree";
+              }
+            };
       try_balance(balance_request, out.balanced_score, out.balance_decision, out.balance_bound);
       if (!out.schedule.balance && current.port_source_pair && (current.score.setup < 0 || current.score.hold < 0)) {
         for (unsigned stages : {2u, 1u}) {
-          auto source_only               = nominal;
+          auto source_only = nominal;
           source_only.port_source_stages = stages;
-          auto& trial                    = out.source_drive_trials.emplace_back(Clock_source_drive_trial{stages, {}, {}, {}});
+          auto& trial = out.source_drive_trials.emplace_back(Clock_source_drive_trial{stages, {}, {}, {}});
           try_balance(source_only, trial.score, trial.decision, trial.bound);
           if (out.schedule.port_source_stages) {
             break;
@@ -760,7 +730,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       if (initial.windows && !out.schedule.balance && (current.score.hold < 0 || current.score.setup < 0)) {
         if (!current.ranked_paths) {
           auto selected = build(out.schedule);
-          current       = time_layout(selected, true);
+          current = time_layout(selected, true);
         }
         double lo = std::numeric_limits<double>::infinity(), hi = -lo;
         for (const auto& [pin, waveform] : original_arrivals) {
@@ -771,10 +741,10 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         }
         const double spread = hi > lo ? hi - lo : 0.;
         std::vector<double> budgets(current.leaf_pins.size(), spread);
-        budgets[0]        = 0;
+        budgets[0] = 0;
         const auto wanted = window_leaf_delays(budgets, current.slack_edges);
         out.window_leaves = 0;
-        out.window_edges  = current.slack_edges.size();
+        out.window_edges = current.slack_edges.size();
         for (size_t i = 1; i < wanted.size(); ++i) {
           out.window_requested += wanted[i] > slack_epsilon_ps;
           out.window_max_ps = std::max(out.window_max_ps, wanted[i]);
@@ -791,10 +761,10 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
             break;
           }
           try {
-            auto        trial  = evaluate(windowed, false);
+            auto trial = evaluate(windowed, false);
             const auto& before = current.score;
-            const auto& after  = trial.score;
-            out.window_score   = after;
+            const auto& after = trial.score;
+            out.window_score = after;
             if (!trial.constraints_supported()) {
               out.window_decision = "unsupported_constraints";
               break;
@@ -808,7 +778,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
             for (size_t i = 1; i < wanted.size(); ++i) {
               out.window_leaves += wanted[i] * scale > slack_epsilon_ps;
             }
-            current      = std::move(trial);
+            current = std::move(trial);
             out.schedule = std::move(windowed);
             break;
           } catch (const pcrs::Clock_infeasible&) {
@@ -820,11 +790,11 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     }
   }
   double area = gates && (!gates->candidates.empty() || !gates->leaves.empty() || gates->leaf_candidates) ? gates->clock_area() : 0;
-  double switched      = area > 0 ? gates->switched_cap() : 0;
+  double switched = area > 0 ? gates->switched_cap() : 0;
   const auto gate_cost = [&](Clock_gate_trial& event, const Measurement& trial) {
-    event.saved_area_um2    = area - gates->clock_area();
+    event.saved_area_um2 = area - gates->clock_area();
     event.saved_switched_ff = switched - gates->switched_cap();
-    auto control_slack      = [&](const Measurement& m) {
+    auto control_slack = [&](const Measurement& m) {
       double worst = std::numeric_limits<double>::infinity();
       for (const auto& pin : event.controls) {
         for (const auto* pins : {&m.setup_pins, &m.hold_pins}) {
@@ -836,7 +806,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       return std::isfinite(worst) ? worst : 0.;
     };
     event.gating_slack_ps = control_slack(trial);
-    double period         = 0;
+    double period = 0;
     for (const auto& pin : event.clock_sinks) {
       if (auto it = original_arrivals.find(pin); it != original_arrivals.end()) {
         period = it->second.period_ps;
@@ -851,7 +821,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     // Compare both survivor choices for the closest pair against the same
     // accepted tree, then carry its selected topology into the next pair.
     for (size_t pair = 0; pair < gates->candidates.size() && gates->trials.size() < gates->budget; pair += 2) {
-      std::optional<size_t>      best;
+      std::optional<size_t> best;
       std::optional<Measurement> selected;
       for (size_t i = pair; i < pair + 2 && gates->trials.size() < gates->budget; ++i) {
         Clock_merge_trial candidate;
@@ -864,21 +834,17 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         try {
           auto trial = evaluate(out.schedule);
           gate_cost(event, trial);
-          event.score    = trial.score;
-          event.decision = event.cost_gain > 1e-9
-                               ? gate_edit_decision(current, trial, original_arrivals, event, period_fraction, hold_margin_ps)
-                               : "no_gate_cost_gain";
+          event.score = trial.score;
+          event.decision
+              = event.cost_gain > 1e-9 ? gate_edit_decision(current, trial, original_arrivals, event, period_fraction, hold_margin_ps) : "no_gate_cost_gain";
           if (event.decision == "lower_ranked") {
             // Without observed activity, use the estimate for admission and keep the
             // characterized timing and area ordering for equivalent legal directions.
             const auto merit = [&](const Clock_merge_trial& e) {
-              return std::tuple{gates->measured_activity ? e.cost_gain : e.saved_area_um2,
-                                e.score->setup,
-                                e.score->hold,
-                                e.gating_slack_ps};
+              return std::tuple{gates->measured_activity ? e.cost_gain : e.saved_area_um2, e.score->setup, e.score->hold, e.gating_slack_ps};
             };
             if (!best || merit(event) > merit(gates->trials[*best])) {
-              best     = gates->trials.size() - 1;
+              best = gates->trials.size() - 1;
               selected = std::move(trial);
             }
           }
@@ -890,10 +856,10 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       if (best) {
         auto& event = gates->trials[*best];
         gates->apply(event.gate);
-        event.decision  = "accepted";
-        area           -= event.saved_area_um2;
-        switched       -= event.saved_switched_ff;
-        current         = std::move(*selected);
+        event.decision = "accepted";
+        area -= event.saved_area_um2;
+        switched -= event.saved_switched_ff;
+        current = std::move(*selected);
       }
     }
   }
@@ -907,15 +873,14 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       try {
         auto trial = evaluate(out.schedule);
         gate_cost(leaf, trial);
-        leaf.score    = trial.score;
-        leaf.decision = leaf.cost_gain > 1e-9
-                            ? gate_edit_decision(current, trial, original_arrivals, leaf, period_fraction, hold_margin_ps)
-                            : "no_gate_cost_gain";
+        leaf.score = trial.score;
+        leaf.decision
+            = leaf.cost_gain > 1e-9 ? gate_edit_decision(current, trial, original_arrivals, leaf, period_fraction, hold_margin_ps) : "no_gate_cost_gain";
         if (leaf.decision == "lower_ranked") {
-          leaf.decision  = "accepted";
-          current        = std::move(trial);
-          area          -= leaf.saved_area_um2;
-          switched      -= leaf.saved_switched_ff;
+          leaf.decision = "accepted";
+          current = std::move(trial);
+          area -= leaf.saved_area_um2;
+          switched -= leaf.saved_switched_ff;
           continue;
         }
       } catch (const pcrs::Clock_infeasible&) {
@@ -939,14 +904,14 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     return out;
   }
   out.baseline = out.selected = current.score;
-  out.skew_stop               = !rounds ? "no_rounds_requested" : "slack_met";
-  constexpr double eps        = slack_epsilon_ps;
+  out.skew_stop = !rounds ? "no_rounds_requested" : "slack_met";
+  constexpr double eps = slack_epsilon_ps;
   for (unsigned round = 0; round < rounds && (current.score.setup < 0 || current.score.hold < 0); ++round) {
     // Only a selected layout supplies the path graph for the next search round.
     // Rejected trials need slacks and bounds, never every launch/capture trace.
     if (!current.ranked_paths) {
       auto selected = build(out.schedule);
-      current       = time_layout(selected, true);
+      current = time_layout(selected, true);
     }
     std::vector<Proposal> candidates;
     if (current.score.hold < 0) {
@@ -958,10 +923,10 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     std::vector<double> budgets = current.leaf_periods;
     for (size_t i = 1; i < budgets.size(); ++i) {
       const auto prior = out.schedule.delay_ps.find(current.leaf_pins[i]);
-      budgets[i]       = std::max(0., budgets[i] * period_fraction - (prior == out.schedule.delay_ps.end() ? 0 : prior->second));
+      budgets[i] = std::max(0., budgets[i] * period_fraction - (prior == out.schedule.delay_ps.end() ? 0 : prior->second));
     }
     const auto wanted = solve_leaf_arrivals(budgets, current.slack_edges);
-    auto       joint  = out.schedule;
+    auto joint = out.schedule;
     for (size_t i = 1; i < wanted.size(); ++i) {
       if (wanted[i] > slack_epsilon_ps) {
         joint.delay_ps[current.leaf_pins[i]] += wanted[i];
@@ -972,13 +937,13 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       candidates.push_back({std::move(joint), hold ? &current.hold_path : &current.setup_path, hold, false, true});
     }
     std::optional<Measurement> best;
-    size_t                     best_index = 0, best_event = 0;
-    const auto                 first_trial = out.trials.size();
-    std::optional<size_t>      blocked_hold;
-    Clock_path_target          blocked_setup;
-    const auto                 direct_trials = candidates.size();
-    size_t                     alternative   = 0;
-    std::set<Clock_schedule>   attempted;
+    size_t best_index = 0, best_event = 0;
+    const auto first_trial = out.trials.size();
+    std::optional<size_t> blocked_hold;
+    Clock_path_target blocked_setup;
+    const auto direct_trials = candidates.size();
+    size_t alternative = 0;
+    std::set<Clock_schedule> attempted;
     for (size_t index = 0;; ++index) {
       if (index == direct_trials && !best && blocked_hold) {
         compensate_setup(candidates, candidates[*blocked_hold], out.trials[first_trial + *blocked_hold].changes, blocked_setup);
@@ -992,15 +957,14 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       if (index >= candidates.size()) {
         break;
       }
-      const auto& proposal  = candidates[index];
+      const auto& proposal = candidates[index];
       const auto& candidate = proposal.schedule;
       // Keep direct-trial indices aligned with their events for compensating edits.
-      const bool  fresh     = attempted.insert(candidate).second;
+      const bool fresh = attempted.insert(candidate).second;
       if (!fresh && index >= direct_trials) {
         continue;
       }
-      auto& event = out.trials.emplace_back(
-          Clock_schedule_trial{round + 1, proposal.path->launch_pin, proposal.path->endpoint_pin, proposal.hold});
+      auto& event = out.trials.emplace_back(Clock_schedule_trial{round + 1, proposal.path->launch_pin, proposal.path->endpoint_pin, proposal.hold});
       if (proposal.compensating_setup) {
         event.compensated_endpoint = blocked_setup.endpoint_pin;
       }
@@ -1034,13 +998,8 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         ++out.infeasible;
         continue;
       }
-      const auto bounds = check_clock_bounds(current.hold_pins,
-                                             trial.hold_pins,
-                                             original_arrivals,
-                                             trial.arrivals,
-                                             period_fraction,
-                                             hold_margin_ps);
-      const auto count  = [](const auto& violation, unsigned& rejected, auto& worst) {
+      const auto bounds = check_clock_bounds(current.hold_pins, trial.hold_pins, original_arrivals, trial.arrivals, period_fraction, hold_margin_ps);
+      const auto count = [](const auto& violation, unsigned& rejected, auto& worst) {
         if (violation) {
           ++rejected;
           if (!worst || violation->excess_ps > worst->excess_ps) {
@@ -1060,39 +1019,35 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       event.score = trial.score;
       if (bounds.hold) {
         event.decision = "endpoint_hold_margin";
-        event.bound    = bounds.hold;
+        event.bound = bounds.hold;
       } else if (bounds.offset) {
         event.decision = "arrival_shift";
-        event.bound    = bounds.offset;
+        event.bound = bounds.offset;
       } else if (trial.slew > current.slew || trial.cap > current.cap || trial.fanout > current.fanout) {
         event.decision = "electrical_violations";
-      } else if (trial.score.hold < std::min(current.score.hold, hold_margin_ps) - eps
-                 || trial.score.hold_tns < current.score.hold_tns - eps) {
+      } else if (trial.score.hold < std::min(current.score.hold, hold_margin_ps) - eps || trial.score.hold_tns < current.score.hold_tns - eps) {
         event.decision = "hold_regression";
       } else if (trial.score.setup_tns < current.score.setup_tns - eps) {
         event.decision = "setup_tns_regression";
-      } else if (std::ranges::any_of(current.setup_pins, [&](const auto& endpoint) {
-                   return trial.setup_pins.at(endpoint.first) < std::min(endpoint.second, 0.f) - eps;
-                 })) {
+      } else if (std::ranges::any_of(current.setup_pins,
+                                     [&](const auto& endpoint) { return trial.setup_pins.at(endpoint.first) < std::min(endpoint.second, 0.f) - eps; })) {
         event.decision = "endpoint_setup_regression";
       } else if (proposal.hold
                  && (event.changes.delay_ps.empty() || !proposal.joint
                      || (trial.score.setup <= current.score.setup + eps && trial.score.setup_tns <= current.score.setup_tns + eps))
                  && trial.score.hold <= current.score.hold + eps && trial.score.hold_tns <= current.score.hold_tns + eps) {
         event.decision = "no_hold_gain";
-      } else if (!proposal.hold && trial.score.setup <= current.score.setup + eps
-                 && trial.score.setup_tns <= current.score.setup_tns + eps) {
+      } else if (!proposal.hold && trial.score.setup <= current.score.setup + eps && trial.score.setup_tns <= current.score.setup_tns + eps) {
         event.decision = "no_setup_gain";
       } else {
         event.decision = "lower_ranked";
       }
       // A stronger capture leaf can slow its siblings by loading their common driver.
       // Retry the affected capture leaves together, using the same bounds as a single edit.
-      if (index < direct_trials && proposal.hold && bounds.hold && proposal.path->capture
-          && event.changes.drive_steps.size() == 1 && event.changes.drive_steps.contains(proposal.path->capture->anchor)
+      if (index < direct_trials && proposal.hold && bounds.hold && proposal.path->capture && event.changes.drive_steps.size() == 1
+          && event.changes.drive_steps.contains(proposal.path->capture->anchor)
           && (trial.score.hold > current.score.hold + eps || trial.score.hold_tns > current.score.hold_tns + eps)) {
-        const auto extra = sibling_hold_drives(*proposal.path->capture, current.hold_captures, current.hold_pins,
-                                               trial.hold_pins, hold_margin_ps);
+        const auto extra = sibling_hold_drives(*proposal.path->capture, current.hold_captures, current.hold_pins, trial.hold_pins, hold_margin_ps);
         if (!extra.empty()) {
           auto retry = candidate;
           for (const auto& [anchor, steps] : extra) {
@@ -1102,12 +1057,11 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           continue;
         }
       }
-      if (index < direct_trials && proposal.hold
-          && (event.decision == "setup_tns_regression" || event.decision == "endpoint_setup_regression")
+      if (index < direct_trials && proposal.hold && (event.decision == "setup_tns_regression" || event.decision == "endpoint_setup_regression")
           && (trial.score.hold > current.score.hold + eps || trial.score.hold_tns > current.score.hold_tns + eps)) {
         const auto& previous = blocked_hold ? *out.trials[first_trial + *blocked_hold].score : current.score;
         if (!blocked_hold || std::tie(trial.score.hold, trial.score.hold_tns) > std::tie(previous.hold, previous.hold_tns)) {
-          blocked_hold  = index;
+          blocked_hold = index;
           blocked_setup = trial.setup_path;
         }
       }
@@ -1118,8 +1072,8 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           auto reduced = out.schedule;
           for (const auto& [pin, delay] : event.changes.delay_ps) {
             const auto prior = out.schedule.delay_ps.find(pin);
-            const auto base  = prior == out.schedule.delay_ps.end() ? 0. : prior->second;
-            const auto step  = (delay - base) / 2;
+            const auto base = prior == out.schedule.delay_ps.end() ? 0. : prior->second;
+            const auto step = (delay - base) / 2;
             if (step > eps) {
               reduced.delay_ps[pin] = base + step;
             }
@@ -1131,40 +1085,38 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         continue;
       }
       if (best) {
-        const auto merit = [&](const Clock_score& score) {
-          return std::tuple{std::min(0., score.hold), score.hold_tns, score.setup, score.setup_tns};
-        };
+        const auto merit = [&](const Clock_score& score) { return std::tuple{std::min(0., score.hold), score.hold_tns, score.setup, score.setup_tns}; };
         if (merit(trial.score) <= merit(best->score)) {
           continue;
         }
       }
       out.selected_max_shift_ps = bounds.max_shift_ps;
-      best                      = std::move(trial);
-      best_index                = index;
-      best_event                = out.trials.size() - 1;
+      best = std::move(trial);
+      best_index = index;
+      best_event = out.trials.size() - 1;
     }
     if (!best) {
       out.skew_stop = candidates.empty() ? "no_movable_leaf_pair" : "no_legal_improving_edit";
       break;
     }
-    out.skew_stop                   = best->score.setup < 0 || best->score.hold < 0 ? "round_limit" : "slack_met";
-    out.schedule                    = std::move(candidates[best_index].schedule);
+    out.skew_stop = best->score.setup < 0 || best->score.hold < 0 ? "round_limit" : "slack_met";
+    out.schedule = std::move(candidates[best_index].schedule);
     out.trials[best_event].decision = "accepted";
-    current                         = std::move(*best);
-    out.selected                    = current.score;
+    current = std::move(*best);
+    out.selected = current.score;
     ++out.accepted;
   }
   if (gates && gates->clone_candidates && current.constraints_supported()) {
     // Restore the selected topology after skew trials, which may have ended
     // with a rejected alternative. Each copy edits just one buffered leaf.
-    auto       layout = build(out.schedule);
+    auto layout = build(out.schedule);
     const auto leaves = gates->clone_candidates(current.setup_pins, current.hold_pins);
     if (!leaves.empty()) {
       gates->before_clones = current.score;
     }
     struct Clone_choice {
-      size_t                    leaf;
-      bool                      upstream;
+      size_t leaf;
+      bool upstream;
       const pcrs::Clock_driver* drive;
     };
     std::vector<Clone_choice> choices;
@@ -1172,7 +1124,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       choices.push_back({i, false, nullptr});
     }
     std::vector<bool> accepted(leaves.size());
-    unsigned          timed_copies = 0;
+    unsigned timed_copies = 0;
     for (size_t i = 0; i < choices.size(); ++i) {
       if (timed_copies == gates->clone_budget) {
         break;
@@ -1181,29 +1133,21 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       if (accepted[index]) {
         continue;
       }
-      const auto& leaf  = leaves[index];
-      auto&       event = gates->clone_trials.emplace_back();
-      event.gate        = leaf.gate;
-      event.leaf        = leaf.path.front().instance;
-      event.loads       = leaf.sinks.size();
+      const auto& leaf = leaves[index];
+      auto& event = gates->clone_trials.emplace_back();
+      event.gate = leaf.gate;
+      event.leaf = leaf.path.front().instance;
+      event.loads = leaf.sinks.size();
       if (upstream) {
         event.upstream_tap = leaf.upstream_tap;
       }
-      auto edit = plan_clock_clone(layout.floorplan,
-                                   tech,
-                                   leaf,
-                                   gates->clone_limits,
-                                   gates->input_limits,
-                                   event.decision,
-                                   upstream,
-                                   drive);
+      auto edit = plan_clock_clone(layout.floorplan, tech, leaf, gates->clone_limits, gates->input_limits, event.decision, upstream, drive);
       if (!edit) {
         continue;
       }
       event.area_delta_um2 = edit->area_delta_um2;
-      event.cell           = edit->cell;
-      if (edit->clock_driver.instance == "PIN" && gates->external_clock_legal
-          && !gates->external_clock_legal(layout.floorplan, *edit)) {
+      event.cell = edit->cell;
+      if (edit->clock_driver.instance == "PIN" && gates->external_clock_legal && !gates->external_clock_legal(layout.floorplan, *edit)) {
         event.decision = "clone_source_drive_limit";
         if (!upstream && !drive && leaf.upstream_tap) {
           choices.push_back({index, true, nullptr});
@@ -1215,7 +1159,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         event.decision = "missing_gate_clock";
         continue;
       }
-      Clock_gate_trial         checks;
+      Clock_gate_trial checks;
       std::vector<std::string> added_controls;
       for (const auto& control : {leaf.enable, leaf.test}) {
         if (control.empty()) {
@@ -1246,7 +1190,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       }
       gates->copies.push_back(std::move(*edit));
       auto candidate = build(out.schedule);
-      auto trial     = time_layout(candidate);
+      auto trial = time_layout(candidate);
       ++out.timed;
       event.score = trial.score;
       ++timed_copies;
@@ -1263,13 +1207,12 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       if (event.decision == "lower_ranked") {
         const auto& a = current.score;
         const auto& b = trial.score;
-        const bool  gain
-            = b.setup > a.setup + eps || b.hold > a.hold + eps || b.setup_tns > a.setup_tns + eps || b.hold_tns > a.hold_tns + eps;
+        const bool gain = b.setup > a.setup + eps || b.hold > a.hold + eps || b.setup_tns > a.setup_tns + eps || b.hold_tns > a.hold_tns + eps;
         if (event.area_delta_um2 < 0 || (gain && b.setup + eps >= a.setup && b.hold + eps >= a.hold)) {
-          event.decision  = "accepted";
-          out.selected    = trial.score;
-          current         = std::move(trial);
-          layout          = std::move(candidate);
+          event.decision = "accepted";
+          out.selected = trial.score;
+          current = std::move(trial);
+          layout = std::move(candidate);
           accepted[index] = true;
           continue;
         }
@@ -1310,8 +1253,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     return out;
   }
   auto layout = build(out.schedule);
-  auto free_rows
-      = unoccupied_rows(tech, layout.floorplan, hold_repair.padding_sites, hold_repair.halo_x_dbu, hold_repair.halo_y_dbu);
+  auto free_rows = unoccupied_rows(tech, layout.floorplan, hold_repair.padding_sites, hold_repair.halo_x_dbu, hold_repair.halo_y_dbu);
   if (hold_repair.pin_access) {
     reserve_hold_pin_access(free_rows, *hold_repair.pin_access);
   }
@@ -1321,21 +1263,15 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     std::set<Pin_label> blocked;
     out.delay_stop = "rounds";
     for (unsigned round = 0; round < 4 && current.score.hold < hold_repair.target_ps; ++round) {
-      auto targets  = plan_hold_batch(layout.floorplan,
-                                     tech,
-                                     hold_repair,
-                                     current.hold_pins,
-                                     current.setup_pins,
-                                     hold_repair.area_um2 - out.added_area_um2,
-                                     blocked,
-                                     &current.pin_setup);
+      auto targets = plan_hold_batch(layout.floorplan, tech, hold_repair, current.hold_pins, current.setup_pins, hold_repair.area_um2 - out.added_area_um2,
+                                     blocked, &current.pin_setup);
       bool accepted = false;
       for (unsigned attempt = 0; attempt < 3 && !targets.empty(); ++attempt) {
-        auto                                   candidate      = layout;
-        auto                                   candidate_rows = free_rows;
-        std::vector<Hold_delay>                edits;
+        auto candidate = layout;
+        auto candidate_rows = free_rows;
+        std::vector<Hold_delay> edits;
         std::vector<std::pair<size_t, size_t>> spans;  // edits of each target
-        double                                 added = 0;
+        double added = 0;
         for (const auto& target : targets) {
           const auto first = edits.size();
           if (hold_repair.max_cells && out.delays.size() + edits.size() + target.chain.size() > hold_repair.max_cells) {
@@ -1368,14 +1304,13 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           }
         }
         std::vector<size_t> bad;
-        const double        floor = hold_setup_floor(current.setup_pins, hold_repair.target_ps);
+        const double floor = hold_setup_floor(current.setup_pins, hold_repair.target_ps);
         for (size_t i = 0; i < targets.size(); ++i) {
           const auto& target = targets[i];
-          bool        lost   = std::ranges::any_of(target.endpoints, [&](const auto& e) {
+          bool lost = std::ranges::any_of(target.endpoints, [&](const auto& e) {
             const auto before = current.setup_pins.find(e);
-            const auto after  = trial.setup_pins.find(e);
-            return before == current.setup_pins.end() || after == trial.setup_pins.end()
-                   || after->second < std::min<double>(before->second, floor) - eps;
+            const auto after = trial.setup_pins.find(e);
+            return before == current.setup_pins.end() || after == trial.setup_pins.end() || after->second < std::min<double>(before->second, floor) - eps;
           });
           for (size_t k = spans[i].first; k < spans[i].second && !lost; ++k) {
             lost = worse_instances.contains(edits[k].cell.name);
@@ -1399,16 +1334,16 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           out.delay_stop = "no_hold_gain";
           break;
         }
-        free_rows           = std::move(candidate_rows);
+        free_rows = std::move(candidate_rows);
         out.added_area_um2 += added;
         ++out.delay_batches;
         for (auto& edit : edits) {
           out.delays.push_back(std::move(edit));
         }
-        current          = std::move(trial);
-        layout           = std::move(candidate);
+        current = std::move(trial);
+        layout = std::move(candidate);
         out.after_delays = current.score;
-        accepted         = true;
+        accepted = true;
         break;
       }
       if (!accepted) {
@@ -1424,11 +1359,11 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     return out;
   }
   const auto try_delays = [&](std::span<const Hold_candidate> choices, bool batch) {
-    auto                    candidate      = layout;
-    auto                    candidate_rows = free_rows;
+    auto candidate = layout;
+    auto candidate_rows = free_rows;
     std::vector<Hold_delay> edits;
-    std::set<size_t>        nets;
-    double                  added_area = 0;
+    std::set<size_t> nets;
+    double added_area = 0;
     for (const auto& choice : choices) {
       if (nets.contains(choice.net) || out.added_area_um2 + added_area + choice.area > hold_repair.area_um2 + 1e-12) {
         continue;
@@ -1436,13 +1371,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       if (hold_repair.max_cells && out.delays.size() + edits.size() >= hold_repair.max_cells) {
         break;  // synth.place.pcrs.hold_max_cells
       }
-      auto edit = plan_hold_delay(candidate.floorplan,
-                                  tech,
-                                  *choice.driver,
-                                  current.hold_pins,
-                                  choice.net,
-                                  &candidate_rows,
-                                  hold_repair.padding_sites);
+      auto edit = plan_hold_delay(candidate.floorplan, tech, *choice.driver, current.hold_pins, choice.net, &candidate_rows, hold_repair.padding_sites);
       if (!edit) {
         continue;
       }
@@ -1464,29 +1393,21 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     if (batch) {
       ++out.delay_batch_trials;
     }
-    const auto bounds = check_clock_bounds(current.hold_pins,
-                                           trial.hold_pins,
-                                           original_arrivals,
-                                           trial.arrivals,
-                                           period_fraction,
-                                           hold_margin_ps);
+    const auto bounds = check_clock_bounds(current.hold_pins, trial.hold_pins, original_arrivals, trial.arrivals, period_fraction, hold_margin_ps);
     if (!trial.constraints_supported() || trial.internal_sdc != current.internal_sdc || !bounds.allowed()
         || !std::ranges::equal(current.setup_pins | std::views::keys, trial.setup_pins | std::views::keys)) {
       out.delay_stop = "timing_bounds";
       return false;
     }
-    if (trial.slew > current.slew || trial.cap > current.cap || trial.fanout > current.fanout
-        || std::ranges::any_of(trial.electrical, [&](const auto& pin) {
-             const auto it = current.electrical.find(pin.first);
-             return it == current.electrical.end() || pin.second.first > it->second.first
-                    || pin.second.second > it->second.second + 1e-5;
-           })) {
+    if (trial.slew > current.slew || trial.cap > current.cap || trial.fanout > current.fanout || std::ranges::any_of(trial.electrical, [&](const auto& pin) {
+          const auto it = current.electrical.find(pin.first);
+          return it == current.electrical.end() || pin.second.first > it->second.first || pin.second.second > it->second.second + 1e-5;
+        })) {
       out.delay_stop = "electrical_violations";
       return false;
     }
-    if (std::ranges::any_of(current.setup_pins, [&](const auto& endpoint) {
-          return trial.setup_pins.at(endpoint.first) < std::min(endpoint.second, 0.f) - eps;
-        })) {
+    if (std::ranges::any_of(current.setup_pins,
+                            [&](const auto& endpoint) { return trial.setup_pins.at(endpoint.first) < std::min(endpoint.second, 0.f) - eps; })) {
       out.delay_stop = "setup_regression";
       return false;
     }
@@ -1497,15 +1418,15 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     for (const auto& edit : edits) {
       double recovered = 0;
       for (const auto& sink : edit.sinks) {
-        const auto pin  = physical::connection_label(sink);
-        recovered      += std::min(0.f, trial.hold_pins.at(pin)) - std::min(0.f, current.hold_pins.at(pin));
+        const auto pin = physical::connection_label(sink);
+        recovered += std::min(0.f, trial.hold_pins.at(pin)) - std::min(0.f, current.hold_pins.at(pin));
       }
       if (recovered <= eps) {
         out.delay_stop = "no_endpoint_hold_gain";
         return false;
       }
     }
-    free_rows           = std::move(candidate_rows);
+    free_rows = std::move(candidate_rows);
     out.added_area_um2 += added_area;
     if (batch) {
       ++out.delay_batches;
@@ -1513,17 +1434,16 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     for (auto& edit : edits) {
       out.delays.push_back(std::move(edit));
     }
-    current          = std::move(trial);
-    layout           = std::move(candidate);
+    current = std::move(trial);
+    layout = std::move(candidate);
     out.after_delays = current.score;
     return true;
   };
   std::set<std::pair<size_t, std::string>> rejected_delays;
-  unsigned                                 batch_backoff = 1, single_steps_left = 0;
+  unsigned batch_backoff = 1, single_steps_left = 0;
   while (current.score.hold < 0) {
     const double remaining = hold_repair.area_um2 - out.added_area_um2;
-    const auto   choices
-        = rank_hold_delays(layout.floorplan, tech, hold_repair, current.hold_pins, remaining, &current.setup_pins, rejected_delays);
+    const auto choices = rank_hold_delays(layout.floorplan, tech, hold_repair, current.hold_pins, remaining, &current.setup_pins, rejected_delays);
     if (choices.empty()) {
       const bool affordable = std::ranges::any_of(hold_repair.drivers, [&](const auto* driver) {
         const auto& m = tech.macros.at(driver->master);
@@ -1549,7 +1469,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       // while serial repair works elsewhere. Space out subsequent group trials.
       if (out.delay_batch_trials != attempted) {
         single_steps_left = batch_backoff;
-        batch_backoff     = std::min(32u, batch_backoff * 2);
+        batch_backoff = std::min(32u, batch_backoff * 2);
       }
     }
     for (const auto& choice : choices) {

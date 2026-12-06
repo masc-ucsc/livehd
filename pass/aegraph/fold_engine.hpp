@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The folding configuration every place that folds a graph body outside the compile schedule shares
@@ -19,11 +19,11 @@ enum class Fold_cost : uint8_t { synth, sim };
 [[nodiscard]] const char* fold_cost_name(Fold_cost cost);
 
 // The cost profile of the sites that do not pin one (the kernel's resolved compile.aegraph.cost).
-void                    set_fold_default_cost(Fold_cost cost);
+void set_fold_default_cost(Fold_cost cost);
 [[nodiscard]] Fold_cost fold_default_cost();
 // The rules every fold site turns off (compile.aegraph.rules_disable: names or group:NAME joined with '+'),
 // so the knob reaches the fold sites as it reaches the two compile slots. Empty = every rule on.
-void                      set_fold_rules_disable(std::string list);
+void set_fold_rules_disable(std::string list);
 [[nodiscard]] std::string fold_rules_disable();
 
 // Identity of the folding configuration for persistent caches: "engine=aegraph;cost=<name>", plus
@@ -35,8 +35,8 @@ void                      set_fold_rules_disable(std::string list);
 
 // Observability: every fold_body call counts under its site; with LHD_FOLD_BODY_LOG set in the environment
 // each call also prints `fold_body engine=aegraph site=<site>` to stderr.
-void                   fold_note(std::string_view site);
+void fold_note(std::string_view site);
 [[nodiscard]] uint64_t fold_count(std::string_view site);
-void                   fold_counters_reset();
+void fold_counters_reset();
 
 }  // namespace livehd

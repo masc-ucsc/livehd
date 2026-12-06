@@ -20,7 +20,7 @@
 #include "pass/domplace/timing/stage_timing.hpp"
 #include "rapidjson/document.h"
 
-namespace stage    = livehd::domplace::timing;
+namespace stage = livehd::domplace::timing;
 namespace physical = livehd::physical;
 namespace {
 std::string read(const std::string& path) {
@@ -125,9 +125,9 @@ int main(int argc, char** argv) {
           overrides.stage_ps[entry.name.GetString()] = entry.value.GetDouble();
         }
       }
-      overrides.eval_fo4             = number(value, "eval_fo4");
-      overrides.precharge_fo4        = number(value, "precharge_fo4");
-      overrides.setup_eval_fo4       = number(value, "setup_eval_fo4");
+      overrides.eval_fo4 = number(value, "eval_fo4");
+      overrides.precharge_fo4 = number(value, "precharge_fo4");
+      overrides.setup_eval_fo4 = number(value, "setup_eval_fo4");
       overrides.precharge_margin_fo4 = number(value, "precharge_margin_fo4");
     }
     if (const auto path = text(config, "sdc")) {
@@ -135,24 +135,23 @@ int main(int argc, char** argv) {
       if (!config.HasMember("sdc_units") || !config["sdc_units"].IsObject()) {
         throw std::invalid_argument("sdc requires sdc_units.time_ps and sdc_units.capacitance_ff");
       }
-      inputs.units
-          = {number(config["sdc_units"], "time_ps").value_or(0), number(config["sdc_units"], "capacitance_ff").value_or(0)};
+      inputs.units = {number(config["sdc_units"], "time_ps").value_or(0), number(config["sdc_units"], "capacitance_ff").value_or(0)};
     }
     if (const auto port = text(config, "clock_port")) {
       if (config.HasMember("clock")) {
         throw std::invalid_argument("give clock_port and period_ps, or clock, not both");
       }
       inputs.clock.emplace();
-      inputs.clock->port      = *port;
+      inputs.clock->port = *port;
       inputs.clock->period_ps = number(config, "period_ps").value_or(0);
     } else if (config.HasMember("clock")) {
       const auto& value = config["clock"];
       if (!value.IsObject()) {
         throw std::invalid_argument("clock must be an object");
       }
-      auto& clock     = inputs.clock.emplace();
-      clock.name      = text(value, "name").value_or("");
-      clock.port      = text(value, "port").value_or("");
+      auto& clock = inputs.clock.emplace();
+      clock.name = text(value, "name").value_or("");
+      clock.port = text(value, "port").value_or("");
       clock.period_ps = number(value, "period_ps").value_or(0);
       if (value.HasMember("waveform_ps")) {
         const auto& edges = value["waveform_ps"];
@@ -163,15 +162,15 @@ int main(int argc, char** argv) {
       }
     }
     inputs.clock_uncertainty_ps = number(config, "clock_uncertainty_ps").value_or(0);
-    inputs.output_load_ff       = number(config, "output_load_ff").value_or(0);  // lhd's synth.io_load (model.output_load_ff)
+    inputs.output_load_ff = number(config, "output_load_ff").value_or(0);  // lhd's synth.io_load (model.output_load_ff)
 
     // The netlist: the placed lg (its placement_rc attribute is the RC), and/or
     // the bit-level DEF import, which a netlist with word-valued ports needs.
-    hhds::GraphLibrary                          owner, bits;
-    std::shared_ptr<hhds::Graph>                graph;
+    hhds::GraphLibrary owner, bits;
+    std::shared_ptr<hhds::Graph> graph;
     std::shared_ptr<const physical::Parasitics> rc;
-    std::optional<physical::Floorplan>          floorplan;
-    stage::Stage_timing_options                 options;
+    std::optional<physical::Floorplan> floorplan;
+    stage::Stage_timing_options options;
     if (const auto lg = text(config, "lg_dir")) {
       const auto top = text(config, "top");
       if (!top) {
@@ -182,7 +181,7 @@ int main(int argc, char** argv) {
       if (!io || !io->get_graph()) {
         throw std::invalid_argument("lg_dir has no graph " + *top);
       }
-      graph         = io->get_graph();
+      graph = io->get_graph();
       inputs.design = *top;
       if (auto stored = graph->get_input_node().attr(livehd::attrs::placement_rc); stored.has()) {
         rc = std::make_shared<const physical::Parasitics>(physical::deserialize_parasitics_exact(stored.get()));
@@ -191,17 +190,16 @@ int main(int argc, char** argv) {
     if (const auto parasitics = text(config, "parasitics")) {
       rc = std::make_shared<const physical::Parasitics>(physical::deserialize_parasitics_exact(read(*parasitics)));
     }
-    const auto def   = text(config, "def");
+    const auto def = text(config, "def");
     const bool words = graph && stage::word_valued_ports(*graph);
     if (def || words) {
       if (!def || !inputs.technology) {
-        throw std::invalid_argument(words ? "the netlist keeps word-valued ports: give def and lefs for its bit-level import"
-                                          : "def needs lefs");
+        throw std::invalid_argument(words ? "the netlist keeps word-valued ports: give def and lefs for its bit-level import" : "def needs lefs");
       }
-      floorplan     = physical::read_def(*def);
+      floorplan = physical::read_def(*def);
       inputs.design = floorplan->design;
       if (!words) {  // a word-port netlist is imported by the timer itself
-        graph           = physical::mapped_graph(bits, *floorplan, *inputs.technology);
+        graph = physical::mapped_graph(bits, *floorplan, *inputs.technology);
         options.netlist = "DEF import";
       }
     }
@@ -209,17 +207,16 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("give lg_dir and top, or def and lefs");
     }
     const stage::Stage_timer timer(std::move(inputs));
-    options.classes      = flag(config, "classes", true);
-    const auto    timing = timer.evaluate(*graph, rc.get(), floorplan ? &*floorplan : nullptr, options);
+    options.classes = flag(config, "classes", true);
+    const auto timing = timer.evaluate(*graph, rc.get(), floorplan ? &*floorplan : nullptr, options);
     std::ofstream output(*out);
     output << timing.json;
     output.close();
     if (!output) {
       throw std::runtime_error("cannot write " + *out);
     }
-    std::cout << "stage timing: " << timing.status << ", period "
-              << (timing.period_ps ? std::to_string(*timing.period_ps) + " ps" : std::string("unmeasured")) << ", "
-              << timing.excluded << " excluded, rc " << (rc ? "placement" : "none") << "\n";
+    std::cout << "stage timing: " << timing.status << ", period " << (timing.period_ps ? std::to_string(*timing.period_ps) + " ps" : std::string("unmeasured"))
+              << ", " << timing.excluded << " excluded, rc " << (rc ? "placement" : "none") << "\n";
     if (flag(config, "require_complete", false)) {
       stage::require_complete(timing);
     }

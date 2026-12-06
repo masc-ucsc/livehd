@@ -29,7 +29,7 @@ TEST(ResourceBudget, SharesBaselineAndStopsPermanently) {
 }
 TEST(ResourceBudget, OnlyTheMeasuredProcessCeilingRefuses) {
   Resource_budget b;
-  b.entry_bytes         = 1000;
+  b.entry_bytes = 1000;
   b.process_limit_bytes = 2000;
   EXPECT_TRUE(b.admit(1, 1999));  // large growth over entry is not a refusal
   EXPECT_FALSE(b.admit(2, 2001));

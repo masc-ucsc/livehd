@@ -10,9 +10,9 @@ inline constexpr uint64_t kAbcImportNodeBytes = 1024;
 inline constexpr unsigned kAutomaticThreadLimit = 8;
 
 struct Parallel_stats {
-  unsigned limit        = 1;
+  unsigned limit = 1;
   unsigned peak_workers = 0;
-  unsigned peak_abc     = 0;
+  unsigned peak_abc = 0;
   uint64_t memory_limit = 0;
   uint64_t memory_waits = 0;
 };

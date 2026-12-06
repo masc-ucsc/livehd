@@ -14,6 +14,7 @@
 #include "node_util.hpp"
 #include "pass_partition.hpp"
 #include "reassoc.hpp"
+#include "region_blast.hpp"
 #include "specialize.hpp"
 #include "sweep.hpp"  // //pass/sweep
 #include "synth_policy.hpp"
@@ -48,7 +49,7 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
       return {};
     }
     const auto clk = gu::get_driver_of_sink_name(n, "clk_ref");
-    const auto en  = gu::get_driver_of_sink_name(n, "en");
+    const auto en = gu::get_driver_of_sink_name(n, "en");
     const auto div = gu::get_driver_of_sink_name(n, "div");
     const auto inv = gu::get_driver_of_sink_name(n, "invert");
     if (clk.is_invalid() || clk.is_const()) {
@@ -102,9 +103,8 @@ std::optional<uint64_t> expand_plain_clock_cells(hhds::Graph* g, Preparation_bud
 
 }  // namespace
 
-std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry,
-                                                std::string_view from_pass, Preparation_budget* budget, bool specialize,
-                                                Loop_reassoc reassociate_loops, const State_options& state) {
+std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, std::string_view from_pass,
+                                                Preparation_budget* budget, bool specialize, Loop_reassoc reassociate_loops, const State_options& state) {
   if (!admit_preparation(budget, "begin", 0)) {
     return {};
   }
@@ -113,12 +113,10 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
     if (!source) {
       continue;
     }
-    auto  io      = source->get_io();
+    auto io = source->get_io();
     auto* library = io ? io->get_library() : nullptr;
     if (!library) {
-      diag::err(from_pass, "scratch-copy", "internal")
-          .msg("could not copy '{}' into the private synthesis library", source->get_name())
-          .emit();
+      diag::err(from_pass, "scratch-copy", "internal").msg("could not copy '{}' into the private synthesis library", source->get_name()).emit();
       return {};
     }
     if (!admit_preparation(budget, "definitions", 0)) {
@@ -182,9 +180,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
         return {};
       }
       if (!result->library.copy_from(*library, graph->get_name())) {
-        diag::err(from_pass, "scratch-copy", "internal")
-            .msg("could not copy '{}' into the private synthesis library", graph->get_name())
-            .emit();
+        diag::err(from_pass, "scratch-copy", "internal").msg("could not copy '{}' into the private synthesis library", graph->get_name()).emit();
         return {};
       }
       if (!admit_preparation(budget, "copied", 0)) {
@@ -244,12 +240,9 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   // The nodes it creates (only those) inherit a neighbor's color, so no stray
   // color-0 region appears; nothing else is refolded or recolored, so a region
   // no specialization touched maps exactly as before.
-  if (const int specialized
-      = specialize ? specialize::specialize_constants(result->definitions, {.inherit_colors = true, .state_free_only = true}) : 0;
+  if (const int specialized = specialize ? specialize::specialize_constants(result->definitions, {.inherit_colors = true, .state_free_only = true}) : 0;
       specialized > 0) {
-    livehd::diag::stat(from_pass, "constant-specialized", "progress")
-        .msg("{}: {} constant-specialized instance definition(s)", from_pass, specialized)
-        .emit();
+    livehd::diag::stat(from_pass, "constant-specialized", "progress").msg("{}: {} constant-specialized instance definition(s)", from_pass, specialized).emit();
   }
   // synth.flat_sweep: the constant registers whose proof needs the whole flat design (router rings: each is constant only
   // if its neighbors are). Flattens the PRIVATE copy only, so the compile cache and its incremental reuse are untouched.
@@ -282,6 +275,20 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   // instance of a body-less cell or memory can ever observe, and the unread
   // upper bits of the rest. Before the loops are prepared: a compact loop and its
   // body are left alone, so the sweep never sees an expansion half done.
+  // Latches with constant controls (a tied-off reset or enable, constant data) have no latch cell or waste one: fold
+  // them before any analysis counts them as state. Once more below, after the steps that expose more constants.
+  const auto simplify_latches = [&](std::string_view when) {
+    int simplified = 0;
+    for (const auto& graph : result->definitions) {
+      simplified += rewrite_unplaceable_latches(graph.get());
+    }
+    if (simplified > 0) {
+      livehd::diag::stat(from_pass, "latch-simplified", "progress")
+          .msg("{}: {}: simplified {} latch(es) with constant reset, enable or data", from_pass, when, simplified)
+          .emit();
+    }
+  };
+  simplify_latches("before the state passes");
   if (state.merge_registers) {
     const auto merged = merge_equal_registers(result->definitions, budget);
     if (!merged) {
@@ -290,8 +297,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
     result->merged = *merged;
     if (merged->registers > 0) {
       livehd::diag::stat(from_pass, "registers-merged", "progress")
-          .msg("{}: merged {} duplicate register(s) ({} bit(s)) in {} round(s)", from_pass, merged->registers, merged->bits,
-               merged->rounds)
+          .msg("{}: merged {} duplicate register(s) ({} bit(s)) in {} round(s)", from_pass, merged->registers, merged->bits, merged->rounds)
           .emit();
     }
   }
@@ -305,9 +311,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
     if (budget != nullptr && !budget->check("const-bits")) {
       return false;
     }
-    const int refined
-        = specialize::specialize_constants(result->definitions,
-                                           {.inherit_colors = true, .state_free_only = true, .stateful_in_place = true});
+    const int refined = specialize::specialize_constants(result->definitions, {.inherit_colors = true, .state_free_only = true, .stateful_in_place = true});
     if (refined > 0) {
       livehd::diag::stat(from_pass, "const-bits", "progress")
           .msg("{}: {}: {} more definition copy(ies) from constants across instance boundaries", from_pass, when, refined)
@@ -318,12 +322,12 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   if (state.state_sweep && !state.flat_sweep) {
     // The constant and unobserved state only the whole design proves (router rings), found on a flat analysis copy
     // and folded into per-instance-signature copies, so the hierarchy is kept (synth.flat_sweep does it by flattening).
-    if (const auto flat = fold_flat_state(result->definitions, state.top, budget);
-        flat && flat->folded_bits + flat->memories_dropped > 0) {
+    if (const auto flat = fold_flat_state(result->definitions, state.top, budget); flat && flat->folded_bits + flat->memories_dropped > 0) {
       livehd::diag::stat(from_pass, "flat-state", "progress")
-          .msg("{}: whole-design state proof folded {} state bit(s) and {} memory(ies) in {} definition(s) ({} instance "
-               "copy(ies))",
-               from_pass, flat->folded_bits, flat->memories_dropped, flat->graphs_folded, flat->copies)
+          .msg(
+              "{}: whole-design state proof folded {} state bit(s) and {} memory(ies) in {} definition(s) ({} instance "
+              "copy(ies))",
+              from_pass, flat->folded_bits, flat->memories_dropped, flat->graphs_folded, flat->copies)
           .emit();
     }
     if (budget != nullptr && budget->refused) {
@@ -355,17 +359,11 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
     result->sweep = *swept;
     if (swept->registers_constant + swept->registers_removed + swept->registers_trimmed + swept->registers_split + swept->cells_removed > 0) {
       livehd::diag::stat(from_pass, "state-swept", "progress")
-          .msg("{}: state sweep folded {} constant register(s) ({} bit(s)), removed {} unobserved register(s) ({} bit(s)) and {} "
-               "cell(s), narrowed {} and split {} register(s), dropping {} unobserved register bit(s)",
-               from_pass,
-               swept->registers_constant,
-               swept->constant_bits,
-               swept->registers_removed,
-               swept->register_bits,
-               swept->cells_removed,
-               swept->registers_trimmed,
-               swept->registers_split,
-               swept->trimmed_bits)
+          .msg(
+              "{}: state sweep folded {} constant register(s) ({} bit(s)), removed {} unobserved register(s) ({} bit(s)) and {} "
+              "cell(s), narrowed {} and split {} register(s), dropping {} unobserved register bit(s)",
+              from_pass, swept->registers_constant, swept->constant_bits, swept->registers_removed, swept->register_bits, swept->cells_removed,
+              swept->registers_trimmed, swept->registers_split, swept->trimmed_bits)
           .emit();
     }
     // Once more across the instance boundaries: the demand split above gave the instances that read a definition
@@ -383,7 +381,7 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   if (unroll_carry && reassociate_loops != Loop_reassoc::none) {
     for (const auto& graph : result->definitions) {
       absl::flat_hash_set<hhds::Class_index> cells;
-      bool                                   loops = false;
+      bool loops = false;
       for (const auto node : graph->body().nodes()) {
         if (!admit_preparation(budget, "loop-snapshot")) {
           return {};
@@ -425,11 +423,8 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
       }
       const auto* existed = it == before_loops.end() ? nullptr : &it->second;
       if (!reassociate_chains(
-              graph.get(),
-              result->reassoc,
-              budget,
-              [existed](const hhds::Node_class& node) { return existed == nullptr || !existed->contains(node.get_class_index()); },
-              trees)) {
+              graph.get(), result->reassoc, budget,
+              [existed](const hhds::Node_class& node) { return existed == nullptr || !existed->contains(node.get_class_index()); }, trees)) {
         return {};
       }
     }
@@ -438,29 +433,23 @@ std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<
   // synth.clock_gate: tidy the existing gates and factor the enables registers share into new ones, before the Clock_cells are
   // spelled structurally below. After the carried loops are prepared: registers a loop expansion mints share enables too.
   if (state.clock_gate) {
-    const auto gated = clock_gate::infer_clock_gates(
-        result->definitions,
-        {.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth},
-        [budget](std::string_view stage, uint64_t work) { return admit_preparation(budget, stage, work); });
+    const auto gated = clock_gate::infer_clock_gates(result->definitions, {.min_bits = state.clock_gate_min_bits, .depth = state.clock_gate_depth},
+                                                     [budget](std::string_view stage, uint64_t work) { return admit_preparation(budget, stage, work); });
     if (!gated) {
       return {};
     }
     result->gating = *gated;
     if (gated->gates + gated->collapsed + gated->duplicates + gated->redundant > 0) {
       livehd::diag::stat(from_pass, "clock-gated", "progress")
-          .msg("{}: clock gating inferred {} gate(s) over {} register(s) ({} bit(s); {} enable(s) absorbed), collapsed {} gate(s), merged "
-               "{} duplicate gate(s), dropped {} implied enable conjunct(s)",
-               from_pass,
-               gated->gates,
-               gated->registers,
-               gated->bits,
-               gated->enables,
-               gated->collapsed,
-               gated->duplicates,
-               gated->redundant)
+          .msg(
+              "{}: clock gating inferred {} gate(s) over {} register(s) ({} bit(s); {} enable(s) absorbed), collapsed {} gate(s), "
+              "merged "
+              "{} duplicate gate(s), dropped {} implied enable conjunct(s)",
+              from_pass, gated->gates, gated->registers, gated->bits, gated->enables, gated->collapsed, gated->duplicates, gated->redundant)
           .emit();
     }
   }
+  simplify_latches("before the clock-cell spelling");
   for (const auto& graph : result->definitions) {
     const auto expanded = expand_plain_clock_cells(graph.get(), budget);
     if (!expanded) {

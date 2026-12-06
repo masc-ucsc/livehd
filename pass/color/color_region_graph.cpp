@@ -42,7 +42,7 @@ Region_graph::Region_graph(hhds::Graph* g, const Node2Id& node2id, int name_weig
     for (const auto& dpin : n.out_sorted_pins()) {
       for (const auto& e : dpin.out_edges()) {
         auto snode = e.sink.get_master_node();
-        auto sit   = node2id.find(snode);
+        auto sit = node2id.find(snode);
         if (sit != node2id.end() && sit->second == it->second) {
           uf.merge(n, snode);
         }
@@ -57,7 +57,7 @@ Region_graph::Region_graph(hhds::Graph* g, const Node2Id& node2id, int name_weig
       continue;
     }
     auto root = uf.find(n);
-    auto it   = root2region.find(root);
+    auto it = root2region.find(root);
     if (it == root2region.end()) {
       it = root2region.emplace(root, static_cast<int>(weight_.size())).first;
       weight_.emplace_back(0);
@@ -66,9 +66,9 @@ Region_graph::Region_graph(hhds::Graph* g, const Node2Id& node2id, int name_weig
       adj_.emplace_back();
       members_.emplace_back();
     }
-    const int r      = it->second;
-    node2region_[n]  = r;
-    weight_[r]      += synthesis_ge_weight(n);
+    const int r = it->second;
+    node2region_[n] = r;
+    weight_[r] += synthesis_ge_weight(n);
     members_[r].emplace_back(n);
   }
 
@@ -171,7 +171,7 @@ int Region_graph::merge(int a, int b) {
   }
   adj_[b].clear();
   alive_[b] = false;
-  rep_[b]   = a;
+  rep_[b] = a;
   return a;
 }
 

@@ -1,14 +1,12 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "fnv1a.hpp"
-#include "debug_env.hpp"
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "rulegen/rule_test_support.hpp"
 
 #include <algorithm>
 #include <bit>
 #include <chrono>
 #include <cstdio>
-#include <exception>
 #include <cstdlib>
+#include <exception>
 #include <functional>
 #include <map>
 #include <memory>
@@ -18,12 +16,14 @@
 #include <vector>
 
 #include "aegraph.hpp"
+#include "debug_env.hpp"
+#include "fnv1a.hpp"
 #include "gtest/gtest.h"
 #include "hhds/graph.hpp"
+#include "mask_eval.hpp"
 #include "node_util.hpp"
 #include "query.hpp"
 #include "rulegen/rule_expr.hpp"
-#include "mask_eval.hpp"
 #include "runtime/analyses.hpp"
 #include "runtime/match.hpp"
 
@@ -43,8 +43,8 @@ public:
   explicit Rng(uint64_t seed) : s_(seed) {}
   uint64_t next() {  // splitmix64
     uint64_t z = (s_ += 0x9e3779b97f4a7c15ULL);
-    z          = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
-    z          = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
     return z ^ (z >> 31);
   }
   uint64_t below(uint64_t n) { return n == 0 ? 0 : next() % n; }
@@ -129,10 +129,10 @@ std::optional<Num> to_num(const Dlop& v) {
 // ---------------------------------------------------------------------------
 
 struct Env {
-  std::map<std::string, Dlop>                                      cls;   // class variables and (k c) values
-  std::map<std::string, Num>                                       num;   // (k c) constants and :let values
-  std::map<std::string, Dlop>                                      lit;   // ?q values
-  std::map<std::string, std::vector<std::pair<uint32_t, Dlop>>>    rest;  // ..r operands, with their banks
+  std::map<std::string, Dlop> cls;                                     // class variables and (k c) values
+  std::map<std::string, Num> num;                                      // (k c) constants and :let values
+  std::map<std::string, Dlop> lit;                                     // ?q values
+  std::map<std::string, std::vector<std::pair<uint32_t, Dlop>>> rest;  // ..r operands, with their banks
 };
 
 Num eval_expr(const Expr& e, const Env& env, const Analyses& analyses) {
@@ -168,7 +168,7 @@ Num eval_expr(const Expr& e, const Env& env, const Analyses& analyses) {
       continue;
     }
     const auto it = env.cls.find(e.args[i].name);
-    const auto n  = it == env.cls.end() ? std::nullopt : to_num(it->second);
+    const auto n = it == env.cls.end() ? std::nullopt : to_num(it->second);
     if (!n) {
       return rt::ex::flag(false);
     }
@@ -206,7 +206,7 @@ public:
   std::optional<Dlop> lhs(const Pat& p) {
     switch (p.kind) {
       case Pat::Kind::wild: return sample_value(rng_);
-      case Pat::Kind::var: {
+      case Pat::Kind::var : {
         if (const auto it = env_.cls.find(p.name); it != env_.cls.end()) {
           return it->second;
         }
@@ -214,7 +214,7 @@ public:
         env_.cls.emplace(p.name, v);
         return v;
       }
-      case Pat::Kind::num: return D(p.num);
+      case Pat::Kind::num  : return D(p.num);
       case Pat::Kind::konst: {
         if (p.name.empty() || p.name == "_") {
           return D(sample_k(rng_));
@@ -282,7 +282,7 @@ public:
         }
         return std::nullopt;
       }
-      case Pat::Kind::num: return D(p.num);
+      case Pat::Kind::num  : return D(p.num);
       case Pat::Kind::konst: {
         if (!p.expr) {
           return std::nullopt;
@@ -295,7 +295,7 @@ public:
         return it == env_.lit.end() ? std::nullopt : std::optional<Dlop>{it->second};
       }
       case Pat::Kind::op: break;
-      default: return std::nullopt;
+      default           : return std::nullopt;
     }
     std::vector<Eval_arg> args;
     if (!p.banked) {
@@ -337,7 +337,7 @@ public:
         continue;
       }
       const auto k = sample_k(rng_);
-      env_.num[n]  = rt::ex::num(k);
+      env_.num[n] = rt::ex::num(k);
       env_.cls.emplace(n, D(k));
     }
     std::function<void(const Expr&)> solve = [&](const Expr& e) {
@@ -377,7 +377,7 @@ public:
   Dlop unknown_value() {
     const auto base = D(sample_k(rng_));
     const auto mask = static_cast<int64_t>(1 + rng_.below(255));
-    Dlop       r;
+    Dlop r;
     r = base.make_unknown_bits(D(mask));
     return r;
   }
@@ -430,10 +430,10 @@ private:
     return D(0);
   }
 
-  Rng&                                                    rng_;
-  const Analyses&                                         analyses_;
-  Env&                                                    env_;
-  std::map<std::string, std::vector<const Analysis*>>    constraints_;
+  Rng& rng_;
+  const Analyses& analyses_;
+  Env& env_;
+  std::map<std::string, std::vector<const Analysis*>> constraints_;
 };
 
 void collect_k_names(const Pat& p, std::vector<std::string>& out) {
@@ -472,8 +472,7 @@ bool has_lit(const Pat& p) {
   if (p.kind == Pat::Kind::lit) {
     return true;
   }
-  return std::ranges::any_of(p.args, has_lit)
-         || std::ranges::any_of(p.banks, [](const Bank& b) { return std::ranges::any_of(b.elems, has_lit); });
+  return std::ranges::any_of(p.args, has_lit) || std::ranges::any_of(p.banks, [](const Bank& b) { return std::ranges::any_of(b.elems, has_lit); });
 }
 
 std::string env_text(const Env& env) {
@@ -515,7 +514,7 @@ bool known_bit_differs(const Dlop& l, const Dlop& r, int pos) {
 
 Fuzz_report fuzz_equal(const Rule& rule, const Analyses& analyses, uint64_t seed, size_t samples) {
   Fuzz_report report;
-  Rng                                                 rng(seed ^ livehd::hash_util::fnv1a64(rule.name));
+  Rng rng(seed ^ livehd::hash_util::fnv1a64(rule.name));
   std::map<std::string, std::vector<const Analysis*>> constraints;
   for (const auto& w : rule.whens) {
     collect_constraints(w, analyses, constraints);
@@ -525,7 +524,7 @@ Fuzz_report fuzz_equal(const Rule& rule, const Analyses& analyses, uint64_t seed
   for (size_t sample = 0; sample < samples && report.failure.empty(); ++sample) {
     for (size_t a = 0; a < rule.arms.size(); ++a) {
       const auto& arm = rule.arms[a];
-      bool        done = false;
+      bool done = false;
       for (int attempt = 0; attempt < 200 && !done; ++attempt) {
         Env env;
         if (rule.tag == Rule::Tag::choice) {
@@ -534,15 +533,15 @@ Fuzz_report fuzz_equal(const Rule& rule, const Analyses& analyses, uint64_t seed
         }
         Instantiator inst(rng, analyses, env, constraints);
         inst.presample_ks(rule);
-        const auto   lhs = inst.lhs(rule.lhs);
+        const auto lhs = inst.lhs(rule.lhs);
         if (!lhs) {
           continue;
         }
         bool ok = true;
         for (const auto& [n, e] : rule.lets) {
           const auto v = eval_expr(e, env, analyses);
-          ok           = ok && v.ok;
-          env.num[n]   = v;
+          ok = ok && v.ok;
+          env.num[n] = v;
         }
         for (const auto& w : rule.whens) {
           ok = ok && rt::ex::holds(eval_expr(w, env, analyses));
@@ -556,9 +555,8 @@ Fuzz_report fuzz_equal(const Rule& rule, const Analyses& analyses, uint64_t seed
         }
         done = true;
         const auto describe = [&](const char* why) {
-          return std::string{why} + " in rule `" + rule.name + "` (arm " + std::to_string(a) + ", sample " + std::to_string(sample)
-                 + ")\n  rule: " + rule_text(rule) + "\n  lhs value: " + lhs->to_pyrope() + "\n  rhs value: " + rhs->to_pyrope()
-                 + "\n  bindings:\n" + env_text(env);
+          return std::string{why} + " in rule `" + rule.name + "` (arm " + std::to_string(a) + ", sample " + std::to_string(sample) + ")\n  rule: "
+                 + rule_text(rule) + "\n  lhs value: " + lhs->to_pyrope() + "\n  rhs value: " + rhs->to_pyrope() + "\n  bindings:\n" + env_text(env);
         };
         if (refine || lhs->has_unknowns()) {
           // A left-hand side that is the all-unknown value (x / 0) or carries a `?` literal: the right-hand
@@ -600,7 +598,7 @@ namespace {
 
 struct Built {
   hhds::Pin_class pin;
-  int             bits = 0;  // signed bits that hold every value; -1 = unsupported / too wide
+  int bits = 0;  // signed bits that hold every value; -1 = unsupported / too wide
 };
 
 constexpr int kMaxBits = 600;
@@ -617,18 +615,17 @@ public:
 
   // `fixed_bits`: stamp every node unsigned with that width (the engine example); else stamp each node
   // with its own computed signed width.
-  Term_builder(hhds::Graph& g, Leaf leaf, Rest rest, const Env& env, const Analyses& analyses,
-               std::optional<int> fixed_bits = std::nullopt)
+  Term_builder(hhds::Graph& g, Leaf leaf, Rest rest, const Env& env, const Analyses& analyses, std::optional<int> fixed_bits = std::nullopt)
       : g_(g), leaf_(std::move(leaf)), rest_(std::move(rest)), env_(env), analyses_(analyses), fixed_(fixed_bits) {}
 
   Built constant(int64_t v) const { return Built{gu::create_const(g_, D(v)), const_bits(v)}; }
 
   Built build(const Pat& p) {
     switch (p.kind) {
-      case Pat::Kind::wild:
-      case Pat::Kind::var:
-      case Pat::Kind::lit: return leaf_(p);
-      case Pat::Kind::num: return constant(p.num);
+      case Pat::Kind::wild :
+      case Pat::Kind::var  :
+      case Pat::Kind::lit  : return leaf_(p);
+      case Pat::Kind::num  : return constant(p.num);
       case Pat::Kind::konst: {
         if (!p.expr || (p.expr->kind == Expr::Kind::var && p.expr->name == "_")) {
           return leaf_(p);  // an unnamed (k _)
@@ -670,7 +667,7 @@ public:
       kid.pin.connect_sink(gu::setup_sink_pid(node, id));
     }
     Built out;
-    out.pin  = node.create_driver_pin(0);
+    out.pin = node.create_driver_pin(0);
     out.bits = fixed_ ? *fixed_ : bits;
     if (fixed_) {
       gu::set_ubits(out.pin, out.bits);
@@ -707,13 +704,13 @@ private:
     }
     const auto n = static_cast<int>(kids.size());
     switch (p.op) {
-      case Ntype_op::Sum: return mx + (n <= 1 ? 1 : 32 - std::countl_zero(static_cast<uint32_t>(n - 1))) + 1;
+      case Ntype_op::Sum : return mx + (n <= 1 ? 1 : 32 - std::countl_zero(static_cast<uint32_t>(n - 1))) + 1;
       case Ntype_op::Mult: return sum;
-      case Ntype_op::And:
-      case Ntype_op::Or:
-      case Ntype_op::Xor: return mx;
-      case Ntype_op::Not:
-      case Ntype_op::SRA: return kids.empty() ? -1 : kids[0].second.bits;
+      case Ntype_op::And :
+      case Ntype_op::Or  :
+      case Ntype_op::Xor : return mx;
+      case Ntype_op::Not :
+      case Ntype_op::SRA : return kids.empty() ? -1 : kids[0].second.bits;
       case Ntype_op::Sext: {
         // The encoder evaluates the cell at its own stamped width, so the stamp has to reach the sign bit (b-1).
         if (kids.size() != 2 || p.args.size() != 2) {
@@ -723,9 +720,9 @@ private:
         return (b && *b >= 1 && *b <= kMaxBits) ? std::max(kids[0].second.bits, static_cast<int>(*b)) : -1;
       }
       case Ntype_op::Ror:
-      case Ntype_op::EQ:
-      case Ntype_op::LT:
-      case Ntype_op::GT: return 2;
+      case Ntype_op::EQ :
+      case Ntype_op::LT :
+      case Ntype_op::GT : return 2;
       case Ntype_op::Mux: {
         int arms = 0;
         for (size_t i = 1; i < kids.size(); ++i) {
@@ -778,11 +775,11 @@ private:
     }
   }
 
-  hhds::Graph&       g_;
-  Leaf               leaf_;
-  Rest               rest_;
-  const Env&         env_;
-  const Analyses&    analyses_;
+  hhds::Graph& g_;
+  Leaf leaf_;
+  Rest rest_;
+  const Env& env_;
+  const Analyses& analyses_;
   std::optional<int> fixed_;
 };
 
@@ -806,7 +803,7 @@ std::string run_example(const Rule& rule, Options opts, Stats& stats, rt::Rule_i
   if (!rule.example) {
     return "no :example";
   }
-  auto&      reg = rt::Registry::instance();
+  auto& reg = rt::Registry::instance();
   const auto found = reg.find(rule.name);
   if (!found) {
     return "rule `" + rule.name + "` is not in the registry (is the generated file linked into pass_aegraph?)";
@@ -816,8 +813,8 @@ std::string run_example(const Rule& rule, Options opts, Stats& stats, rt::Rule_i
   collect_inputs(*rule.example, inputs);
 
   hhds::GraphLibrary lib;
-  auto               io  = lib.create_io("example_" + rule.name);
-  int                pid = 0;
+  auto io = lib.create_io("example_" + rule.name);
+  int pid = 0;
   for (const auto& in : inputs) {
     io->add_input(in.substr(1), pid++);
     io->set_bits(in.substr(1), 8);
@@ -828,15 +825,10 @@ std::string run_example(const Rule& rule, Options opts, Stats& stats, rt::Rule_i
   io->set_unsign("o", true);
   auto g = io->create_graph();
 
-  const Env      env;
+  const Env env;
   const Analyses none;
-  Term_builder   builder(
-      *g,
-      [&](const Pat& p) { return Built{g->get_input_pin(p.name.substr(1)), 8}; },
-      [](const std::string&) { return std::vector<Built>{}; },
-      env,
-      none,
-      8);
+  Term_builder builder(
+      *g, [&](const Pat& p) { return Built{g->get_input_pin(p.name.substr(1)), 8}; }, [](const std::string&) { return std::vector<Built>{}; }, env, none, 8);
   const auto root = builder.build(*rule.example);
   if (root.bits < 0) {
     return "the example cannot be built as a micro-LGraph";
@@ -844,8 +836,8 @@ std::string run_example(const Rule& rule, Options opts, Stats& stats, rt::Rule_i
   root.pin.connect_sink(g->get_output_pin("o"));
 
   opts.rules_only = rule.name;
-  opts.choices    = rule.tag == Rule::Tag::choice;
-  stats           = optimize(g, {}, opts);
+  opts.choices = rule.tag == Rule::Tag::choice;
+  stats = optimize(g, {}, opts);
   if (id >= stats.rule_counts.size()) {
     return "the engine reported no counters for the rule";
   }
@@ -856,18 +848,18 @@ std::string run_example(const Rule& rule, Options opts, Stats& stats, rt::Rule_i
 
 std::string example_fires(const Rules_file& file, const Rule& rule) {
   (void)file;
-  Options     opts;
+  Options opts;
   opts.check = Options::Check::full;
-  Stats       stats;
+  Stats stats;
   rt::Rule_id id = 0;
   if (auto why = run_example(rule, opts, stats, id); !why.empty()) {
     return why;
   }
-  const auto& c     = stats.rule_counts[id];
-  const auto  fired = rule.tag == Rule::Tag::choice ? c.matched : c.applied;
+  const auto& c = stats.rule_counts[id];
+  const auto fired = rule.tag == Rule::Tag::choice ? c.matched : c.applied;
   if (fired == 0) {
-    return "the :example never made `" + rule.name + "` fire (tried " + std::to_string(c.tried) + ", matched "
-           + std::to_string(c.matched) + "): " + pat_text(*rule.example);
+    return "the :example never made `" + rule.name + "` fire (tried " + std::to_string(c.tried) + ", matched " + std::to_string(c.matched)
+           + "): " + pat_text(*rule.example);
   }
   return {};
 }
@@ -881,7 +873,7 @@ std::string expect_side(const Rules_file& file, const Rule& rule, const std::str
   } else if (profile != "synth") {
     return "unknown cost profile `" + profile + "`";
   }
-  Stats       stats;
+  Stats stats;
   rt::Rule_id id = 0;
   if (auto why = run_example(rule, opts, stats, id); !why.empty()) {
     return why;
@@ -908,11 +900,11 @@ std::string expect_side(const Rules_file& file, const Rule& rule, const std::str
 namespace {
 
 struct Skeleton {
-  std::vector<std::string>                      vars;   // class variables, first appearance
-  int                                           wilds = 0;
+  std::vector<std::string> vars;  // class variables, first appearance
+  int wilds = 0;
   std::vector<std::pair<std::string, uint32_t>> rests;  // ..r with its bank
-  std::vector<std::string>                      ks;     // (k c) names
-  bool                                          unsupported = false;
+  std::vector<std::string> ks;                          // (k c) names
+  bool unsupported = false;
 };
 
 void walk_skeleton(const Pat& p, Skeleton& sk) {
@@ -949,10 +941,10 @@ void walk_skeleton(const Pat& p, Skeleton& sk) {
 constexpr int64_t kProveK[] = {0, 1, 2, 3, 4, 5, 7, 8, -1, -2, 15, 16, 31, 32};
 
 struct Instance {
-  uint32_t                       width     = 1;
-  uint32_t                       sign_mode = 0;  // 0 signed, 1 unsigned, 2 alternating
+  uint32_t width = 1;
+  uint32_t sign_mode = 0;  // 0 signed, 1 unsigned, 2 alternating
   std::map<std::string, int64_t> ks;
-  std::map<std::string, int>     rest;
+  std::map<std::string, int> rest;
 
   [[nodiscard]] std::string text() const {
     std::string t = "w=" + std::to_string(width) + (sign_mode == 0 ? " signed" : (sign_mode == 1 ? " unsigned" : " mixed-sign"));
@@ -997,14 +989,14 @@ bool bind_instance(const Rule& rule, const Analyses& analyses, const Instance& i
 
 struct In {
   std::string name;
-  uint32_t    width;
-  bool        unsign;
+  uint32_t width;
+  bool unsign;
 };
 
 struct Side {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  int                          bits = -1;
+  int bits = -1;
 };
 
 struct Proof_result {
@@ -1012,12 +1004,11 @@ struct Proof_result {
   std::string detail;
 };
 
-std::unique_ptr<Side> build_side(const std::vector<In>& ins, const Pat& root, const Analyses& analyses, const Instance& inst,
-                                 const Env& env, const std::vector<std::pair<std::string, std::vector<std::string>>>& rest_inputs,
-                                 int out_bits) {
+std::unique_ptr<Side> build_side(const std::vector<In>& ins, const Pat& root, const Analyses& analyses, const Instance& inst, const Env& env,
+                                 const std::vector<std::pair<std::string, std::vector<std::string>>>& rest_inputs, int out_bits) {
   auto side = std::make_unique<Side>();
-  auto io   = side->lib.create_io("m");
-  int  pid  = 0;
+  auto io = side->lib.create_io("m");
+  int pid = 0;
   for (const auto& i : ins) {
     io->add_input(i.name, pid++);
     io->set_bits(i.name, i.width);
@@ -1045,7 +1036,7 @@ std::unique_ptr<Side> build_side(const std::vector<In>& ins, const Pat& root, co
     }
     return Built{{}, -1};
   };
-  int  wild_seen = 0;
+  int wild_seen = 0;
   Term_builder builder(
       g,
       [&](const Pat& p) -> Built {
@@ -1079,7 +1070,7 @@ std::unique_ptr<Side> build_side(const std::vector<In>& ins, const Pat& root, co
       },
       env, analyses);
   const auto root_built = builder.build(root);
-  side->bits            = root_built.bits;
+  side->bits = root_built.bits;
   if (root_built.bits >= 0) {
     root_built.pin.connect_sink(g.get_output_pin("o"));
   }
@@ -1090,8 +1081,8 @@ std::unique_ptr<Side> build_side(const std::vector<In>& ins, const Pat& root, co
 std::string dump_graph(const std::shared_ptr<hhds::Graph>& g) {
   std::string t;
   for (auto node : g->body().nodes()) {
-    t += "    n" + std::to_string(node.get_debug_nid()) + " " + std::string{Ntype::get_name(gu::type_op_of(node))} + " bits=" +
-         std::to_string(gu::bits_of(node.create_driver_pin(0))) + " <-";
+    t += "    n" + std::to_string(node.get_debug_nid()) + " " + std::string{Ntype::get_name(gu::type_op_of(node))}
+         + " bits=" + std::to_string(gu::bits_of(node.create_driver_pin(0))) + " <-";
     for (auto sink : node.inp_sorted_pins()) {
       t += " " + std::to_string(sink.get_port_id()) + "=";
       for (const auto& d : sink.get_driver_pins()) {
@@ -1111,8 +1102,8 @@ std::string dump_graph(const std::shared_ptr<hhds::Graph>& g) {
 // The width of an UNSIGNED input that satisfies every analysis the :when asks of it for all its values, or 0
 // when there is none (an analysis over several classes, or a spec no width meets). bool01 gives 1; fits(x, n)
 // gives min(n, width); nonneg any width.
-uint32_t narrow_width(const std::string& var, const std::vector<const Analysis*>& list, const Rule& rule, const Analyses& analyses,
-                      const Env& env, uint32_t max_width) {
+uint32_t narrow_width(const std::string& var, const std::vector<const Analysis*>& list, const Rule& rule, const Analyses& analyses, const Env& env,
+                      uint32_t max_width) {
   // The guards of the rule that call an analysis on `var`, with their constant arguments.
   std::vector<const Expr*> calls;
   std::function<void(const Expr&)> find = [&](const Expr& e) {
@@ -1147,7 +1138,7 @@ uint32_t narrow_width(const std::string& var, const std::vector<const Analysis*>
       for (const int64_t probe : {int64_t{0}, int64_t{1}, (int64_t{1} << (w - 1)), (int64_t{1} << w) - 1}) {
         Env local = env;
         local.cls[var] = D(probe);
-        ok             = ok && rt::ex::holds(eval_expr(*call, local, analyses));
+        ok = ok && rt::ex::holds(eval_expr(*call, local, analyses));
       }
     }
     if (ok) {
@@ -1164,11 +1155,11 @@ Proof_result prove_instance(const Rule& rule, const Analyses& analyses, const Sk
     return {Proof_result::Kind::illegal, "guard"};
   }
   std::vector<In> ins;
-  size_t          idx     = 0;
-  const auto      unsign = [&](size_t i) { return inst.sign_mode == 1 || (inst.sign_mode == 2 && i % 2 == 1); };
+  size_t idx = 0;
+  const auto unsign = [&](size_t i) { return inst.sign_mode == 1 || (inst.sign_mode == 2 && i % 2 == 1); };
   for (const auto& v : sk.vars) {
     const auto it = narrow.find(v);
-    uint32_t   nw = 0;
+    uint32_t nw = 0;
     if (it != narrow.end()) {
       nw = narrow_width(v, it->second, rule, analyses, env, inst.width);
       if (nw == 0) {
@@ -1195,22 +1186,21 @@ Proof_result prove_instance(const Rule& rule, const Analyses& analyses, const Sk
   // Pass 1 sizes the output, pass 2 builds with it: both sides compare at a width past every
   // intermediate, so no truncation can hide (or fake) a difference.
   const auto& rhs = rule.arms.front().rhs;
-  const auto  l1  = build_side(ins, rule.lhs, analyses, inst, env, rest_inputs, 2);
-  const auto  r1  = build_side(ins, rhs, analyses, inst, env, rest_inputs, 2);
+  const auto l1 = build_side(ins, rule.lhs, analyses, inst, env, rest_inputs, 2);
+  const auto r1 = build_side(ins, rhs, analyses, inst, env, rest_inputs, 2);
   if (l1->bits < 0 || r1->bits < 0) {
     return {Proof_result::Kind::illegal, "unsupported width bound"};
   }
-  const int  wide = std::max(l1->bits, r1->bits) + 2;
-  const auto lg   = build_side(ins, rule.lhs, analyses, inst, env, rest_inputs, wide);
-  const auto rg   = build_side(ins, rhs, analyses, inst, env, rest_inputs, wide);
+  const int wide = std::max(l1->bits, r1->bits) + 2;
+  const auto lg = build_side(ins, rule.lhs, analyses, inst, env, rest_inputs, wide);
+  const auto rg = build_side(ins, rhs, analyses, inst, env, rest_inputs, wide);
 
   if (livehd::debug::env<"LHD_AEG_PROVE_DEBUG">() != nullptr) {
-    std::printf("  [debug] instance %s\n  lhs:\n%s  rhs:\n%s", inst.text().c_str(), dump_graph(lg->g).c_str(),
-                dump_graph(rg->g).c_str());
+    std::printf("  [debug] instance %s\n  lhs:\n%s  rhs:\n%s", inst.text().c_str(), dump_graph(lg->g).c_str(), dump_graph(rg->g).c_str());
   }
   livehd::lec::Lec_options options;
-  options.cones       = "false";
-  options.work_budget     = timeout_s;
+  options.cones = "false";
+  options.work_budget = timeout_s;
   options.min_work = 1;
   livehd::lec::Query_result result;
   try {
@@ -1219,10 +1209,9 @@ Proof_result prove_instance(const Rule& rule, const Analyses& analyses, const Sk
     return {Proof_result::Kind::unsupported, std::string{"the encoder refused the instance: "} + e.what()};
   }
   switch (result.verdict) {
-    case livehd::lec::Verdict::Proven: return {Proof_result::Kind::proven, {}};
-    case livehd::lec::Verdict::Refuted:
-      return {Proof_result::Kind::refuted, "counterexample: " + result.witness + "\n  " + result.detail};
-    default: return {result.unsupported ? Proof_result::Kind::unsupported : Proof_result::Kind::undecided, result.detail};
+    case livehd::lec::Verdict::Proven : return {Proof_result::Kind::proven, {}};
+    case livehd::lec::Verdict::Refuted: return {Proof_result::Kind::refuted, "counterexample: " + result.witness + "\n  " + result.detail};
+    default                           : return {result.unsupported ? Proof_result::Kind::unsupported : Proof_result::Kind::undecided, result.detail};
   }
 }
 
@@ -1251,14 +1240,14 @@ Prove_report prove_bv(const Rule& rule, const Analyses& analyses, bool full, dou
 
   // Every legal instance, in a fixed order.
   std::vector<Instance> all;
-  const uint32_t        widths[] = {1, 2, 3, 8, 16, 65};
+  const uint32_t widths[] = {1, 2, 3, 8, 16, 65};
   std::vector<std::map<std::string, int64_t>> k_assign(1);
   for (const auto& k : sk.ks) {
     std::vector<std::map<std::string, int64_t>> next;
     for (const auto& base : k_assign) {
       for (const auto v : kProveK) {
         auto m = base;
-        m[k]   = v;
+        m[k] = v;
         next.push_back(std::move(m));
       }
     }
@@ -1288,9 +1277,9 @@ Prove_report prove_bv(const Rule& rule, const Analyses& analyses, bool full, dou
       for (const auto w : widths) {
         for (uint32_t sign = 0; sign < 3; ++sign) {
           Instance inst = probe;
-          inst.width     = w;
+          inst.width = w;
           inst.sign_mode = sign;
-          inst.rest      = rest;
+          inst.rest = rest;
           all.push_back(std::move(inst));
         }
       }
@@ -1304,8 +1293,7 @@ Prove_report prove_bv(const Rule& rule, const Analyses& analyses, bool full, dou
     order[i] = i;
   }
   std::ranges::stable_sort(order, [&](size_t a, size_t b) {
-    return livehd::hash_util::fnv1a64(rule.name + "#" + std::to_string(a))
-           < livehd::hash_util::fnv1a64(rule.name + "#" + std::to_string(b));
+    return livehd::hash_util::fnv1a64(rule.name + "#" + std::to_string(a)) < livehd::hash_util::fnv1a64(rule.name + "#" + std::to_string(b));
   });
   if (!full && order.size() > 8) {
     order.resize(8);
@@ -1331,8 +1319,7 @@ Prove_report prove_bv(const Rule& rule, const Analyses& analyses, bool full, dou
         break;
       case Proof_result::Kind::illegal: ++report.skipped; break;
       case Proof_result::Kind::refuted:
-        report.refuted = "rule `" + rule.name + "` is REFUTED at instance [" + all[i].text() + "]\n  " + rule_text(rule)
-                         + "\n  " + r.detail;
+        report.refuted = "rule `" + rule.name + "` is REFUTED at instance [" + all[i].text() + "]\n  " + rule_text(rule) + "\n  " + r.detail;
         return report;
     }
   }
@@ -1347,9 +1334,9 @@ Parsed parse_all(const char* path, const char* rules, const char* analyses) {
   Parsed p;
   p.analyses = parse_analyses(analyses, "analyses.decl", p.diags);
   const std::string name = path;
-  const auto        slash = name.find_last_of('/');
-  const auto        stem  = name.substr(slash == std::string::npos ? 0 : slash + 1);
-  p.file                  = parse_rules(rules, path, stem.substr(0, stem.find('.')), p.diags);
+  const auto slash = name.find_last_of('/');
+  const auto stem = name.substr(slash == std::string::npos ? 0 : slash + 1);
+  p.file = parse_rules(rules, path, stem.substr(0, stem.find('.')), p.diags);
   return p;
 }
 
@@ -1404,14 +1391,13 @@ void Rule_check::fuzz_equal(const char* path, const char* rules, const char* ana
   if (r == nullptr) {
     return;
   }
-  const auto seed    = env_u64("LHD_AEG_FUZZ_SEED", 0x5eed0e01ULL);
+  const auto seed = env_u64("LHD_AEG_FUZZ_SEED", 0x5eed0e01ULL);
   const auto samples = env_u64("LHD_AEG_FUZZ_SAMPLES", 1000);
-  const auto report  = livehd::aegraph::rulegen::testing::fuzz_equal(*r, p.analyses, seed, samples);
+  const auto report = livehd::aegraph::rulegen::testing::fuzz_equal(*r, p.analyses, seed, samples);
   EXPECT_TRUE(report.failure.empty()) << report.failure << "\n  reproduce with LHD_AEG_FUZZ_SEED=" << seed;
   EXPECT_GE(report.samples + report.skipped, samples) << "every sample is compared or accounted for";
-  EXPECT_GE(report.samples * 10, samples * r->arms.size() * 9)
-      << "the sampler found a legal assignment for fewer than 90% of the samples (" << report.skipped
-      << " skipped): a guard it cannot satisfy makes the check vacuous";
+  EXPECT_GE(report.samples * 10, samples * r->arms.size() * 9) << "the sampler found a legal assignment for fewer than 90% of the samples (" << report.skipped
+                                                               << " skipped): a guard it cannot satisfy makes the check vacuous";
 }
 
 void Rule_check::example_fires(const char* path, const char* rules, const char* analyses, const char* rule) {
@@ -1425,8 +1411,7 @@ void Rule_check::example_fires(const char* path, const char* rules, const char* 
   EXPECT_TRUE(why.empty()) << why;
 }
 
-void Rule_check::expect(const char* path, const char* rules, const char* analyses, const char* rule, const char* profile,
-                        const char* side) {
+void Rule_check::expect(const char* path, const char* rules, const char* analyses, const char* rule, const char* profile, const char* side) {
   (void)group_start();
   const auto p = parse_all(path, rules, analyses);
   const auto* r = find_rule(p, rule);
@@ -1444,14 +1429,13 @@ void Rule_check::prove_bv(const char* path, const char* rules, const char* analy
   if (r == nullptr) {
     return;
   }
-  const bool full  = env_u64("LHD_AEG_PROVE_FULL", 0) != 0;
+  const bool full = env_u64("LHD_AEG_PROVE_FULL", 0) != 0;
   const double used = std::chrono::duration<double>(std::chrono::steady_clock::now() - group_start()).count();
   const double left = std::max(1.0, (full ? 3600.0 : kWallBudget * 0.8) - used);
   const auto report = livehd::aegraph::rulegen::testing::prove_bv(*r, p.analyses, full, left);
   EXPECT_TRUE(report.refuted.empty()) << report.refuted;
-  std::printf("[ prove ] %s: %zu instances, %zu proven, %zu undecided, %zu unsupported, %zu skipped%s%s\n", rule, report.instances,
-              report.proven, report.undecided, report.unsupported, report.skipped,
-              report.note.empty() ? "" : "\n           first: ", report.note.c_str());
+  std::printf("[ prove ] %s: %zu instances, %zu proven, %zu undecided, %zu unsupported, %zu skipped%s%s\n", rule, report.instances, report.proven,
+              report.undecided, report.unsupported, report.skipped, report.note.empty() ? "" : "\n           first: ", report.note.c_str());
 }
 
 void Rule_check::wall_time(const char* what) {
@@ -1475,18 +1459,18 @@ struct Stub_builder final : rt::Builder {
 
 // A random DAG of raw e-nodes (no engine, no rules): analyses see exactly the shapes it builds.
 struct Random_graph {
-  Egraph                eg;
+  Egraph eg;
   std::vector<Class_id> classes;
   struct Spec {
-    Ntype_op             op = Ntype_op::Invalid;  // Invalid: a leaf or a constant
+    Ntype_op op = Ntype_op::Invalid;  // Invalid: a leaf or a constant
     std::vector<Operand> ops;
-    Class_id             alt_a = kNoClass, alt_b = kNoClass;  // a union class (op Invalid): its two equal sides
+    Class_id alt_a = kNoClass, alt_b = kNoClass;  // a union class (op Invalid): its two equal sides
   };
   std::vector<Spec> specs;  // indexed by class id
   struct Declared {
     Class_id cls;
-    int      bits;
-    bool     is_unsigned;
+    int bits;
+    bool is_unsigned;
   };
   std::vector<Declared> declared;  // leaves seeded with rt::seed_leaf
 
@@ -1546,12 +1530,12 @@ struct Random_graph {
 };
 
 void random_graph(Rng& rng, Random_graph& g) {
-  const int    leaves = 2 + static_cast<int>(rng.below(3));
+  const int leaves = 2 + static_cast<int>(rng.below(3));
   for (int i = 0; i < leaves; ++i) {
     const auto l = g.leaf();
     if (rng.below(2) != 0) {  // a declared width: the leaf's value domain is a fact about the class
-      const int  bits = 1 + static_cast<int>(rng.below(40));
-      const bool uns  = rng.below(2) != 0;
+      const int bits = 1 + static_cast<int>(rng.below(40));
+      const bool uns = rng.below(2) != 0;
       rt::seed_leaf(g.eg, l, bits, uns);
       g.declared.push_back({l, bits, uns});
     }
@@ -1561,50 +1545,91 @@ void random_graph(Rng& rng, Random_graph& g) {
   }
   const auto pick = [&]() { return g.classes[rng.below(g.classes.size())]; };
   const auto small_k = [&](uint64_t n) { return g.konst(static_cast<int64_t>(rng.below(n))); };
-  const int  nodes = 14 + static_cast<int>(rng.below(18));
+  const int nodes = 14 + static_cast<int>(rng.below(18));
   for (int i = 0; i < nodes; ++i) {
     switch (rng.below(23)) {
       case 0: {
-        std::vector<Operand> ops{{0, pick()}};
+        std::vector<Operand> ops{
+            {0, pick()}
+        };
         for (uint64_t j = rng.below(3); j > 0; --j) {
           ops.push_back({static_cast<uint32_t>(rng.below(2)), pick()});
         }
         g.node(Ntype_op::Sum, ops);
         break;
       }
-      case 1: g.node(Ntype_op::Mult, {{0, pick()}, {0, pick()}}); break;
+      case 1:
+        g.node(Ntype_op::Mult, {
+                                   {0, pick()},
+                                   {0, pick()}
+        });
+        break;
       case 2:
       case 3:
       case 4: {
-        std::vector<Operand> ops{{0, pick()}, {0, pick()}};
+        std::vector<Operand> ops{
+            {0, pick()},
+            {0, pick()}
+        };
         if (rng.below(3) == 0) {
           ops.push_back({0, pick()});
         }
         g.node(rng.below(3) == 0 ? Ntype_op::And : (rng.below(2) != 0 ? Ntype_op::Or : Ntype_op::Xor), ops);
         break;
       }
-      case 5: g.node(Ntype_op::Not, {{0, pick()}}); break;
-      case 6: g.node(Ntype_op::SHL, {{0, pick()}, {1, small_k(70)}}); break;
-      case 7: g.node(Ntype_op::SRA, {{0, pick()}, {1, small_k(70)}}); break;
-      case 8: g.node(Ntype_op::Sext, {{0, pick()}, {1, g.konst(1 + static_cast<int64_t>(rng.below(70)))}}); break;
-      case 9:
+      case 5:
+        g.node(Ntype_op::Not, {
+                                  {0, pick()}
+        });
+        break;
+      case 6:
+        g.node(Ntype_op::SHL, {
+                                  {0,      pick()},
+                                  {1, small_k(70)}
+        });
+        break;
+      case 7:
+        g.node(Ntype_op::SRA, {
+                                  {0,      pick()},
+                                  {1, small_k(70)}
+        });
+        break;
+      case 8:
+        g.node(Ntype_op::Sext, {
+                                   {0,                                           pick()},
+                                   {1, g.konst(1 + static_cast<int64_t>(rng.below(70)))}
+        });
+        break;
+      case 9 :
       case 10: {
         const auto lo = static_cast<int64_t>(rng.below(40));
-        g.node(Ntype_op::Get_mask, {{0, pick()}, {2, g.konst(lo)}, {3, g.konst(lo + 1 + static_cast<int64_t>(rng.below(40)))}});
+        g.node(Ntype_op::Get_mask, {
+                                       {0,                                                pick()},
+                                       {2,                                           g.konst(lo)},
+                                       {3, g.konst(lo + 1 + static_cast<int64_t>(rng.below(40)))}
+        });
         break;
       }
       case 11: {
         const auto lo = static_cast<int64_t>(rng.below(40));
-        g.node(Ntype_op::Set_mask,
-               {{0, pick()}, {2, g.konst(lo)}, {3, g.konst(lo + 1 + static_cast<int64_t>(rng.below(24)))}, {4, pick()}});
+        g.node(Ntype_op::Set_mask, {
+                                       {0,                                                pick()},
+                                       {2,                                           g.konst(lo)},
+                                       {3, g.konst(lo + 1 + static_cast<int64_t>(rng.below(24)))},
+                                       {4,                                                pick()}
+        });
         break;
       }
       case 12: {
         std::vector<Operand> ops;
-        const auto           lanes = 1 + rng.below(3);
+        const auto lanes = 1 + rng.below(3);
         for (uint64_t j = 0; j < lanes; ++j) {
-          const auto w    = 1 + static_cast<int64_t>(rng.below(24));
-          const auto lane = g.node(Ntype_op::Get_mask, {{0, pick()}, {2, g.konst(0)}, {3, g.konst(w)}});
+          const auto w = 1 + static_cast<int64_t>(rng.below(24));
+          const auto lane = g.node(Ntype_op::Get_mask, {
+                                                           {0,     pick()},
+                                                           {2, g.konst(0)},
+                                                           {3, g.konst(w)}
+          });
           ops.push_back({static_cast<uint32_t>(2 * j), lane});
           ops.push_back({static_cast<uint32_t>(2 * j + 1), g.konst(w)});
         }
@@ -1613,42 +1638,116 @@ void random_graph(Rng& rng, Random_graph& g) {
       }
       case 13: {
         // 1 to 4 arms; the selector is any class, so it is often outside the arm range (value '?', skipped)
-        const auto           arms = 1 + rng.below(4);
-        std::vector<Operand> ops{{0, rng.below(2) != 0 ? g.node(Ntype_op::Get_mask, {{0, pick()}, {2, g.konst(0)}, {3, g.konst(2)}}) : pick()}};
+        const auto arms = 1 + rng.below(4);
+        std::vector<Operand> ops{
+            {0, rng.below(2) != 0 ? g.node(Ntype_op::Get_mask, {{0, pick()}, {2, g.konst(0)}, {3, g.konst(2)}}) : pick()}
+        };
         for (uint64_t j = 1; j <= arms; ++j) {
           ops.push_back({static_cast<uint32_t>(j), pick()});
         }
         g.node(Ntype_op::Mux, ops);
         break;
       }
-      case 14: g.node(Ntype_op::EQ, {{0, pick()}, {0, rng.below(2) != 0 ? g.konst(static_cast<int64_t>(rng.below(2))) : pick()}}); break;
-      case 15: g.node(rng.below(2) != 0 ? Ntype_op::LT : Ntype_op::GT, {{0, pick()}, {1, pick()}}); break;
-      case 16: g.node(Ntype_op::Ror, {{0, pick()}}); break;
-      case 17: g.node(rng.below(2) != 0 ? Ntype_op::Div : Ntype_op::Rem, {{0, pick()}, {1, g.konst(static_cast<int64_t>(rng.below(20)) - 2)}}); break;
-      case 19: g.node(Ntype_op::Popcount, {{0, pick()}, {1, g.konst(1 + static_cast<int64_t>(rng.below(40)))}}); break;
+      case 14:
+        g.node(Ntype_op::EQ, {
+                                 {0,                                                                   pick()},
+                                 {0, rng.below(2) != 0 ? g.konst(static_cast<int64_t>(rng.below(2))) : pick()}
+        });
+        break;
+      case 15:
+        g.node(rng.below(2) != 0 ? Ntype_op::LT : Ntype_op::GT, {
+                                                                    {0, pick()},
+                                                                    {1, pick()}
+        });
+        break;
+      case 16:
+        g.node(Ntype_op::Ror, {
+                                  {0, pick()}
+        });
+        break;
+      case 17:
+        g.node(rng.below(2) != 0 ? Ntype_op::Div : Ntype_op::Rem, {
+                                                                      {0,                                           pick()},
+                                                                      {1, g.konst(static_cast<int64_t>(rng.below(20)) - 2)}
+        });
+        break;
+      case 19:
+        g.node(Ntype_op::Popcount, {
+                                       {0,                                           pick()},
+                                       {1, g.konst(1 + static_cast<int64_t>(rng.below(40)))}
+        });
+        break;
       case 20:
       case 21: {  // a variable, non-negative shift amount
-        const auto amount = g.node(Ntype_op::Get_mask, {{0, pick()}, {2, g.konst(0)}, {3, g.konst(1 + static_cast<int64_t>(rng.below(6)))}});
-        g.node(rng.below(2) != 0 ? Ntype_op::SHL : Ntype_op::SRA, {{0, pick()}, {1, amount}});
+        const auto amount = g.node(Ntype_op::Get_mask, {
+                                                           {0,                                          pick()},
+                                                           {2,                                      g.konst(0)},
+                                                           {3, g.konst(1 + static_cast<int64_t>(rng.below(6)))}
+        });
+        g.node(rng.below(2) != 0 ? Ntype_op::SHL : Ntype_op::SRA, {
+                                                                      {0, pick()},
+                                                                      {1, amount}
+        });
         break;
       }
       case 22: {  // a union class: two forms of the same value, so the facts of both sides are met
         const auto x = pick();
         switch (rng.below(5)) {
-          case 0: g.alt(x, g.node(Ntype_op::Sum, {{0, x}, {0, g.konst(0)}})); break;
-          case 1: g.alt(x, g.node(Ntype_op::Not, {{0, g.node(Ntype_op::Not, {{0, x}})}})); break;
-          case 2: g.alt(g.node(Ntype_op::Get_mask, {{0, x}, {2, g.konst(0)}, {3, g.konst(8)}}), g.node(Ntype_op::And, {{0, x}, {0, g.konst(255)}})); break;
-          case 3: g.alt(g.node(Ntype_op::SHL, {{0, x}, {1, g.konst(1)}}), g.node(Ntype_op::Mult, {{0, x}, {0, g.konst(2)}})); break;
-          default: g.alt(g.node(Ntype_op::And, {{0, x}, {0, x}}), g.node(Ntype_op::Or, {{0, x}, {0, x}})); break;
+          case 0:
+            g.alt(x, g.node(Ntype_op::Sum, {
+                                               {0,          x},
+                                               {0, g.konst(0)}
+            }));
+            break;
+          case 1:
+            g.alt(x, g.node(Ntype_op::Not, {
+                                               {0, g.node(Ntype_op::Not, {{0, x}})}
+            }));
+            break;
+          case 2:
+            g.alt(g.node(Ntype_op::Get_mask,
+                         {
+                             {0,          x},
+                             {2, g.konst(0)},
+                             {3, g.konst(8)}
+            }),
+                  g.node(Ntype_op::And, {{0, x}, {0, g.konst(255)}}));
+            break;
+          case 3:
+            g.alt(g.node(Ntype_op::SHL,
+                         {
+                             {0,          x},
+                             {1, g.konst(1)}
+            }),
+                  g.node(Ntype_op::Mult, {{0, x}, {0, g.konst(2)}}));
+            break;
+          default:
+            g.alt(g.node(Ntype_op::And,
+                         {
+                             {0, x},
+                             {0, x}
+            }),
+                  g.node(Ntype_op::Or, {{0, x}, {0, x}}));
+            break;
         }
         break;
       }
       default: {
         // The packed-word shapes the lane layout reads: Or / Sum of a low field and a shifted high one.
-        const auto k   = 1 + static_cast<int64_t>(rng.below(20));
-        const auto low = g.node(Ntype_op::Get_mask, {{0, pick()}, {2, g.konst(0)}, {3, g.konst(k)}});
-        const auto high = g.node(Ntype_op::SHL, {{0, pick()}, {1, g.konst(k)}});
-        g.node(rng.below(2) != 0 ? Ntype_op::Or : Ntype_op::Sum, {{0, low}, {0, high}});
+        const auto k = 1 + static_cast<int64_t>(rng.below(20));
+        const auto low = g.node(Ntype_op::Get_mask, {
+                                                        {0,     pick()},
+                                                        {2, g.konst(0)},
+                                                        {3, g.konst(k)}
+        });
+        const auto high = g.node(Ntype_op::SHL, {
+                                                    {0,     pick()},
+                                                    {1, g.konst(k)}
+        });
+        g.node(rng.below(2) != 0 ? Ntype_op::Or : Ntype_op::Sum, {
+                                                                     {0,  low},
+                                                                     {0, high}
+        });
         break;
       }
     }
@@ -1670,7 +1769,7 @@ std::vector<std::optional<Dlop>> evaluate(const Random_graph& g, Rng& rng) {
       } else if (const auto d = std::ranges::find(g.declared, c, &Random_graph::Declared::cls); d != g.declared.end()) {
         // inside the declared range, biased to its edges
         const auto m = (int64_t{1} << d->bits) - 1;
-        auto       v = static_cast<int64_t>(rng.next()) & m;
+        auto v = static_cast<int64_t>(rng.next()) & m;
         if (rng.below(4) == 0) {
           v = rng.below(2) != 0 ? m : 0;
         }
@@ -1681,8 +1780,8 @@ std::vector<std::optional<Dlop>> evaluate(const Random_graph& g, Rng& rng) {
       continue;
     }
     std::vector<Eval_arg> args;
-    bool                  ok     = true;
-    const bool            banked = Ntype::is_banked_sink_op(spec.op);
+    bool ok = true;
+    const bool banked = Ntype::is_banked_sink_op(spec.op);
     for (size_t i = 0; i < spec.ops.size(); ++i) {
       const auto& v = value[spec.ops[i].cls];
       if (!v) {
@@ -1706,8 +1805,8 @@ std::vector<std::optional<Dlop>> evaluate(const Random_graph& g, Rng& rng) {
 }  // namespace
 
 std::string analyses_sound(const Analyses& analyses, uint64_t seed, size_t graphs, size_t trials, size_t* checked) {
-  auto&  registry = rt::Analysis_registry::instance();
-  size_t count    = 0;
+  auto& registry = rt::Analysis_registry::instance();
+  size_t count = 0;
   std::map<std::string, size_t> per;
   // The declaration and the runtime agree: every declared analysis is implemented with the same arity.
   for (const auto& an : analyses.list) {
@@ -1721,8 +1820,7 @@ std::string analyses_sound(const Analyses& analyses, uint64_t seed, size_t graph
     }
     if (info->n_const != n_const || info->n_class != an.params.size() - n_const) {
       return "analysis `" + an.name + "` takes " + std::to_string(an.params.size() - n_const) + " classes and " + std::to_string(n_const)
-             + " constants in analyses.decl but " + std::to_string(info->n_class) + " + " + std::to_string(info->n_const)
-             + " in AEG_ANALYSIS";
+             + " constants in analyses.decl but " + std::to_string(info->n_class) + " + " + std::to_string(info->n_const) + " in AEG_ANALYSIS";
     }
   }
   for (const auto& info : registry.all()) {
@@ -1749,8 +1847,7 @@ std::string analyses_sound(const Analyses& analyses, uint64_t seed, size_t graph
         continue;
       }
       const auto fail = [&](const std::string& what) {
-        return what + "\n  seed " + std::to_string(seed) + " graph " + std::to_string(gi) + " trial " + std::to_string(trial) + "\n"
-               + g.dump();
+        return what + "\n  seed " + std::to_string(seed) + " graph " + std::to_string(gi) + " trial " + std::to_string(trial) + "\n" + g.dump();
       };
       // ---- the predicates ----
       for (const auto& info : registry.all()) {
@@ -1762,13 +1859,13 @@ std::string analyses_sound(const Analyses& analyses, uint64_t seed, size_t graph
               cls.push_back(with_value[rng.below(with_value.size())]);
             }
             std::vector<int64_t> consts;
-            const auto           v = to_num(*value[c]);
+            const auto v = to_num(*value[c]);
             for (size_t i = 0; i < info.n_const; ++i) {
               switch (rng.below(5)) {
-                case 0: consts.push_back(static_cast<int64_t>(rng.below(70))); break;
-                case 1: consts.push_back(v ? v->v + static_cast<int64_t>(rng.below(5)) - 2 : 0); break;
-                case 2: consts.push_back(static_cast<int64_t>(rng.below(1 << 16))); break;
-                case 3: consts.push_back((int64_t{1} << rng.below(40)) - 1); break;
+                case 0 : consts.push_back(static_cast<int64_t>(rng.below(70))); break;
+                case 1 : consts.push_back(v ? v->v + static_cast<int64_t>(rng.below(5)) - 2 : 0); break;
+                case 2 : consts.push_back(static_cast<int64_t>(rng.below(1 << 16))); break;
+                case 3 : consts.push_back((int64_t{1} << rng.below(40)) - 1); break;
                 default: consts.push_back(static_cast<int64_t>(rng.below(16)) - 3); break;
               }
             }
@@ -1808,8 +1905,8 @@ std::string analyses_sound(const Analyses& analyses, uint64_t seed, size_t graph
               for (const auto k : consts) {
                 args += " k=" + std::to_string(k);
               }
-              return fail("UNSOUND analysis `" + std::string{info.name} + "`: the runtime says it holds but the spec " + expr_text(*an->spec)
-                          + " is false for" + args);
+              return fail("UNSOUND analysis `" + std::string{info.name} + "`: the runtime says it holds but the spec " + expr_text(*an->spec) + " is false for"
+                          + args);
             }
           }
         }
@@ -1820,7 +1917,7 @@ std::string analyses_sound(const Analyses& analyses, uint64_t seed, size_t graph
         for (int w = 0; w < 6; ++w) {
           const int64_t lo = static_cast<int64_t>(rng.below(60));
           const int64_t hi = lo + 1 + static_cast<int64_t>(rng.below(24));
-          const auto*   lane = rt::find_lane(*layout, lo, hi);
+          const auto* lane = rt::find_lane(*layout, lo, hi);
           if (lane == nullptr) {
             continue;
           }
@@ -1833,14 +1930,14 @@ std::string analyses_sound(const Analyses& analyses, uint64_t seed, size_t graph
               continue;
             }
             const auto s = lane->off + (lo - lane->lo);
-            got          = livehd::eval_get_mask(*value[lane->src], static_cast<int>(s), static_cast<int>(s + (hi - lo)));
+            got = livehd::eval_get_mask(*value[lane->src], static_cast<int>(s), static_cast<int>(s + (hi - lo)));
           }
           ++count;
           ++per["(lane layout)"];
           if (!want.eq_op(got)->is_known_true()) {
-            return fail("UNSOUND lane layout of c" + std::to_string(c) + " window [" + std::to_string(lo) + "," + std::to_string(hi)
-                        + "): the class reads " + want.to_pyrope() + " but its lane (src c" + std::to_string(lane->src) + " off "
-                        + std::to_string(lane->off) + (lane->zero ? " zero" : "") + ") reads " + got.to_pyrope());
+            return fail("UNSOUND lane layout of c" + std::to_string(c) + " window [" + std::to_string(lo) + "," + std::to_string(hi) + "): the class reads "
+                        + want.to_pyrope() + " but its lane (src c" + std::to_string(lane->src) + " off " + std::to_string(lane->off)
+                        + (lane->zero ? " zero" : "") + ") reads " + got.to_pyrope());
           }
         }
       }
@@ -1851,7 +1948,7 @@ std::string analyses_sound(const Analyses& analyses, uint64_t seed, size_t graph
           continue;
         }
         const auto want = pol.inverted ? D(1) : D(0);
-        Dlop       expect;
+        Dlop expect;
         if (pol.inverted) {
           expect = D(1).sub_op(*value[pol.base]);
         } else {

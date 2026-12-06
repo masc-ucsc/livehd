@@ -55,16 +55,16 @@ bool posclk_is_false(const hhds::Occurrence_node& n) {
 // cell's enable here, so this walker steps one cell at a time
 // (`control_root(..., stop_at_clock_cell=true)`).
 struct Clock_chain {
-  hhds::Occurrence_pin              root;                       // invalid => unresolved / implicit
-  bool                              inverted          = false;  // edge parity accumulated from cone inversions
+  hhds::Occurrence_pin root;  // invalid => unresolved / implicit
+  bool inverted = false;      // edge parity accumulated from cone inversions
   // The ACTIVE-LOW gate flavour (`clk | ~en_latch`) latches its enable while the
   // reference clock is HIGH, so the guard must be sampled before the FALL. It
   // does NOT change any consumer's edge (see Icg_cone::invert).
-  bool                              guard_before_fall = false;
-  bool                              gated             = false;  // at least one enable was collected
-  bool                              refused           = false;  // a div != 1 (or a cycle) was hit
-  std::string                       why;                        // refusal text
-  std::vector<hhds::Occurrence_pin> guards;                     // enables to AND into the commit condition
+  bool guard_before_fall = false;
+  bool gated = false;                        // at least one enable was collected
+  bool refused = false;                      // a div != 1 (or a cycle) was hit
+  std::string why;                           // refusal text
+  std::vector<hhds::Occurrence_pin> guards;  // enables to AND into the commit condition
   // Original inline-gate enables before ICG-specific transparent-arm peeling.
   // A latch whose own window is `clk & held_en` consumes held_en LIVE; replacing
   // it with the ICG latch's transparent input samples the wrong half-period.
@@ -79,7 +79,7 @@ struct Clock_chain {
   std::string root_bit;
   // The same bit as a number when it is DECIDED (-1 = a 1-bit input, or a bit
   // the walk could not tell -- `root_bit` then holds the "[?id]" key).
-  int         root_bit_index = -1;
+  int root_bit_index = -1;
 };
 
 // A sampled guard belongs to an exact enable pin occurrence. A bounded
@@ -120,7 +120,7 @@ bool reaches_clock(const hhds::Occurrence_pin& p, const lc::Design_clocks& clock
   if (gu::is_graph_input_pin(cr.net) || cr.net.is_const()) {
     return false;
   }
-  auto       n  = cr.net.get_master_node();
+  auto n = cr.net.get_master_node();
   const auto op = gu::type_op_of(n);
   if (op == Ntype_op::Clock_cell) {
     return true;  // a gate's output is a clock by construction
@@ -148,10 +148,10 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
   constexpr int max_hops = 16;
   if (depth >= max_hops) {
     ch.refused = true;
-    ch.why     = "is clocked through a nested clock chain beyond the phase scheduler's hop limit";
+    ch.why = "is clocked through a nested clock chain beyond the phase scheduler's hop limit";
     return ch;
   }
-  auto cur              = clk;
+  auto cur = clk;
   // WHEN a gate's enable is sampled: in the half-period just before the gate's
   // OWN active edge. An And gate (`c & en`) passes the rise of its clock operand
   // c, so its enable is sampled while c is low; the Or flavour (`c | ~en`) passes
@@ -165,14 +165,15 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
     const auto operand = resolve_chain(clock_operand, clocks, depth + 1);
     if (operand.refused) {
       ch.refused = true;
-      ch.why     = operand.why;
+      ch.why = operand.why;
       return false;
     }
     const bool before_fall = or_flavour != operand.inverted;
     if (ch.gated && ch.guard_before_fall != before_fall) {
       ch.refused = true;
-      ch.why     = "is clocked through chained clock gates whose enables are sampled in different half-periods; the phase "
-                   "schedule models one guard sample point per state element";
+      ch.why
+          = "is clocked through chained clock gates whose enables are sampled in different half-periods; the phase "
+            "schedule models one guard sample point per state element";
       return false;
     }
     ch.guard_before_fall = before_fall;
@@ -180,7 +181,7 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
   };
   for (int hops = 0; hops < max_hops && !cur.is_invalid(); ++hops) {
     const auto cr = lc::control_root(cur, /*stop_at_clock_cell=*/true);
-    ch.inverted   = ch.inverted != cr.inverted;
+    ch.inverted = ch.inverted != cr.inverted;
     if (cr.net.is_invalid()) {
       return ch;
     }
@@ -192,7 +193,7 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
         // pin -- that is where the bit select sits.
         const auto cb = clock_input_bit(cur);
         if (cb && cb->first == gu::pin_name_of(cr.net)) {
-          ch.root_bit       = cb->second == 0 ? std::string{} : "[" + std::to_string(cb->second) + "]";
+          ch.root_bit = cb->second == 0 ? std::string{} : "[" + std::to_string(cb->second) + "]";
           ch.root_bit_index = cb->second;
         } else {
           ch.root_bit = "[?" + std::to_string(static_cast<uint64_t>(cur.get_class_index().value)) + "]";
@@ -200,13 +201,13 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
       }
       return ch;
     }
-    auto       n  = cr.net.get_master_node();
+    auto n = cr.net.get_master_node();
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Clock_cell) {
       if (const auto d = lc::sink_driver_hier(n, "div"); !d.is_invalid()) {
         if (!d.is_const() || !gu::const_of(d).is_just_i64()) {
           ch.refused = true;
-          ch.why     = "is clocked by a Clock_cell without a known constant divisor";
+          ch.why = "is clocked by a Clock_cell without a known constant divisor";
           return ch;
         }
         const auto div = gu::const_of(d).to_just_i64();
@@ -219,10 +220,10 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
       const auto inv = lc::sink_driver_hier(n, "invert");
       if (!inv.is_invalid() && (!inv.is_const() || gu::const_of(inv).has_unknowns())) {
         ch.refused = true;
-        ch.why     = "is clocked by a Clock_cell without a known constant invert pin";
+        ch.why = "is clocked by a Clock_cell without a known constant invert pin";
         return ch;
       }
-      const bool invert  = !inv.is_invalid() && !inv.is_known_false();
+      const bool invert = !inv.is_invalid() && !inv.is_known_false();
       const auto clk_ref = lc::sink_driver_hier(n, "clk_ref");
       if (auto en = lc::sink_driver_hier(n, "en"); !en.is_invalid() && !en.is_const()) {
         if (!set_sample_point(invert, clk_ref)) {
@@ -248,9 +249,9 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
       // Exactly one operand may reach a clock; a constant operand is a WIDTH
       // MASK, not an enable (`x & 1` is how the slang reader spells a 1-bit
       // boolean control).
-      hhds::Occurrence_pin              clk_op;
+      hhds::Occurrence_pin clk_op;
       std::vector<hhds::Occurrence_pin> ens;
-      int                               n_clock = 0;
+      int n_clock = 0;
       // Every DRIVER of every sink pin is one operand: a sink may carry more than
       // one (only a compact loop's carry-in does), and each of them counts toward
       // `n_clock` exactly as its edge used to -- so get_driver_pinS, plural; the
@@ -291,15 +292,14 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
       // qualifier such as `!clk & __valid` keeps the old treatment).
       const bool inverted_latch_enable = std::any_of(ens.begin(), ens.end(), [&](const hhds::Occurrence_pin& en) {
         const auto er = lc::control_root(en, /*stop_at_clock_cell=*/true);
-        if (er.net.is_invalid() || gu::is_graph_input_pin(er.net) || er.net.is_const()
-            || gu::type_op_of(er.net.get_master_node()) != Ntype_op::Latch) {
+        if (er.net.is_invalid() || gu::is_graph_input_pin(er.net) || er.net.is_const() || gu::type_op_of(er.net.get_master_node()) != Ntype_op::Latch) {
           return false;
         }
         if (er.inverted != (op == Ntype_op::Or)) {
           return true;
         }
         const auto latch = er.net.get_master_node();
-        const auto len   = lc::sink_driver_hier(latch, "enable");
+        const auto len = lc::sink_driver_hier(latch, "enable");
         if (len.is_invalid() || clk_op.is_invalid()) {
           return false;
         }
@@ -346,7 +346,7 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
         }
         ch.guards.insert(ch.guards.end(), ens.begin(), ens.end());
         ch.gated = true;
-        cur      = clk_op;
+        cur = clk_op;
         continue;
       }
       ch.root = cr.net;  // a mask or an ambiguous cone: this node IS the root
@@ -357,7 +357,7 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
   }
   if (!cur.is_invalid()) {
     ch.refused = true;
-    ch.why     = "is clocked through a clock chain beyond the phase scheduler's hop limit";
+    ch.why = "is clocked through a clock chain beyond the phase scheduler's hop limit";
   }
   return ch;
 }
@@ -367,8 +367,8 @@ Clock_chain resolve_chain(hhds::Occurrence_pin clk, const lc::Design_clocks& clo
 // and can manufacture a mixed-sample chain with G's real Clock_cell. Keep G's
 // sampled clock guard and consume the one-bit data terms live at latch close.
 std::optional<Clock_chain> qualified_window_chain(const hhds::Occurrence_pin& control, const lc::Design_clocks& clocks) {
-  const bool trace  = livehd::debug::env<"LHD_LEC_PHASE_PLAN">() != nullptr;
-  auto       reject = [&](const char* reason) -> std::optional<Clock_chain> {
+  const bool trace = livehd::debug::env<"LHD_LEC_PHASE_PLAN">() != nullptr;
+  auto reject = [&](const char* reason) -> std::optional<Clock_chain> {
     if (trace) {
       std::fprintf(stderr, "[LEC_WINDOW] qualified-window refused: %s\n", reason);
     }
@@ -379,7 +379,7 @@ std::optional<Clock_chain> qualified_window_chain(const hhds::Occurrence_pin& co
       || gu::type_op_of(window.net.get_master_node()) != Ntype_op::And) {
     return reject("not a direct AND window");
   }
-  hhds::Occurrence_pin              clock;
+  hhds::Occurrence_pin clock;
   std::vector<hhds::Occurrence_pin> data;
   for (const auto& sink : window.net.get_master_node().inp_sorted_pins()) {
     for (const auto& driver : sink.get_driver_pins()) {
@@ -432,8 +432,7 @@ std::optional<Clock_chain> qualified_window_chain(const hhds::Occurrence_pin& co
 // must see the current half-period's data instead. No other observation is
 // admitted here: in particular, a primary output, another latch or a rising-edge
 // reader needs a more general transparency model.
-bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& chain, const lc::Design_clocks& clocks,
-                         bool closes_on_rise) {
+bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& chain, const lc::Design_clocks& clocks, bool closes_on_rise) {
   if (!closes_on_rise || chain.guard_before_fall || chain.guards.empty() || !chain.window_guards.empty()) {
     return false;
   }
@@ -442,14 +441,13 @@ bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& 
     return false;
   }
   const auto window = lc::control_root(lc::sink_driver_hier(latch, "enable"), true);
-  if (window.net.is_invalid() || window.net.is_const() || gu::is_graph_input_pin(window.net)
-      || window.inverted == posclk_is_false(latch)) {
+  if (window.net.is_invalid() || window.net.is_const() || gu::is_graph_input_pin(window.net) || window.inverted == posclk_is_false(latch)) {
     return false;
   }
   const auto gate = window.net.get_master_node();
   if (gu::type_op_of(gate) == Ntype_op::Clock_cell) {
     const auto invert = lc::sink_driver_hier(gate, "invert");
-    const auto div    = lc::sink_driver_hier(gate, "div");
+    const auto div = lc::sink_driver_hier(gate, "div");
     if ((!invert.is_invalid() && !invert.is_known_false())
         || (!div.is_invalid() && (!div.is_const() || !gu::const_of(div).is_just_i64() || gu::const_of(div).to_just_i64() != 1))) {
       return false;
@@ -459,31 +457,29 @@ bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& 
     // held by a low-window latch; a live AND enable can glitch during high.
     const auto held = lc::control_root(chain.live_guards.front(), true);
     if (held.net.is_invalid() || held.net.is_const() || gu::is_graph_input_pin(held.net) || held.inverted
-        || gu::type_op_of(held.net.get_master_node()) != Ntype_op::Latch
-        || !lc::gated_latch_closed_at(held.net.get_master_node(), chain.root, true)) {
+        || gu::type_op_of(held.net.get_master_node()) != Ntype_op::Latch || !lc::gated_latch_closed_at(held.net.get_master_node(), chain.root, true)) {
       return false;
     }
   } else {
     return false;
   }
-  const auto                                  latch_din = lc::sink_driver_hier(latch, "din");
-  const auto                                  open_data = lc::latch_transparent_arm(latch);
-  std::vector<hhds::Occurrence_pin>           work{latch.get_driver_pin(0)};
+  const auto latch_din = lc::sink_driver_hier(latch, "din");
+  const auto open_data = lc::latch_transparent_arm(latch);
+  std::vector<hhds::Occurrence_pin> work{latch.get_driver_pin(0)};
   absl::flat_hash_set<hhds::Occurrence_index> seen;
-  bool                                        saw_reader = false;
-  const auto                                  din_pid    = Ntype::get_sink_pid(Ntype_op::Flop, "din");
-  const auto                                  en_pid     = Ntype::get_sink_pid(Ntype_op::Flop, "enable");
+  bool saw_reader = false;
+  const auto din_pid = Ntype::get_sink_pid(Ntype_op::Flop, "din");
+  const auto en_pid = Ntype::get_sink_pid(Ntype_op::Flop, "enable");
   while (!work.empty()) {
     const auto from = work.back();
     work.pop_back();
     for (auto edge : from.out_edges()) {
       const auto sink = edge.sink.get_master_node();
-      const auto op   = gu::type_op_of(sink);
+      const auto op = gu::type_op_of(sink);
       // The frontend's explicit hold mux feeds Q back only to this latch's
       // own D. It is storage implementation, not an external observation.
       if (op == Ntype_op::Latch && sink.get_occurrence_index() == latch.get_occurrence_index()
-          && edge.sink.get_port_id() == Ntype::get_sink_pid(Ntype_op::Latch, "din") && from == latch_din && !open_data.is_invalid()
-          && open_data != latch_din) {
+          && edge.sink.get_port_id() == Ntype::get_sink_pid(Ntype_op::Latch, "din") && from == latch_din && !open_data.is_invalid() && open_data != latch_din) {
         continue;
       }
       if (op == Ntype_op::Flop) {
@@ -496,8 +492,7 @@ bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& 
         }
         const auto reader = resolve_chain(lc::sink_driver_hier(sink, "clock_pin"), clocks);
         const bool rising = !posclk_is_false(sink) != reader.inverted;
-        if (reader.refused || reader.gated || reader.root.is_invalid() || reader.root != chain.root
-            || reader.root_bit != chain.root_bit || rising) {
+        if (reader.refused || reader.gated || reader.root.is_invalid() || reader.root != chain.root || reader.root_bit != chain.root_bit || rising) {
           return false;
         }
         saw_reader = true;
@@ -536,8 +531,7 @@ bool preview_off_forward(const hhds::Occurrence_node& latch, const Clock_chain& 
 // (`clks` for bit 0, `clks[1]`, ...), the same identity encode.cpp's Clk_root
 // gives them, so a design clocked from two bits of one bus is multi-root here
 // and keeps the encoder's bit-aware detected-edge path.
-std::string root_key(const hhds::Occurrence_pin& root, const hhds::Occurrence_node* owner, const Clock_forest* forest,
-                     std::string_view bit = {}) {
+std::string root_key(const hhds::Occurrence_pin& root, const hhds::Occurrence_node* owner, const Clock_forest* forest, std::string_view bit = {}) {
   if (root.is_invalid()) {
     if (forest != nullptr && owner != nullptr) {
       if (auto* r = forest->find(owner->get_graph()->get_name(), "")) {
@@ -569,27 +563,25 @@ std::string root_key(const hhds::Occurrence_pin& root, const hhds::Occurrence_no
 }  // namespace
 
 std::string Phase_plan::signature() const {
-  return "phase3:" + root_clock + ":" + std::to_string(n_flop_rise) + "/" + std::to_string(n_flop_fall) + "/"
-         + std::to_string(n_latch_low) + "/" + std::to_string(n_latch_high) + "/" + std::to_string(n_latch_data) + "/"
-         + std::to_string(n_mem_rise) + "/" + std::to_string(n_mem_fall) + "/" + std::to_string(n_guards) + "/"
-         + std::to_string(n_latch_off_read) + "/" + std::to_string(n_latch_window_guards);
+  return "phase3:" + root_clock + ":" + std::to_string(n_flop_rise) + "/" + std::to_string(n_flop_fall) + "/" + std::to_string(n_latch_low) + "/"
+         + std::to_string(n_latch_high) + "/" + std::to_string(n_latch_data) + "/" + std::to_string(n_mem_rise) + "/" + std::to_string(n_mem_fall) + "/"
+         + std::to_string(n_guards) + "/" + std::to_string(n_latch_off_read) + "/" + std::to_string(n_latch_window_guards);
 }
 
 std::string Phase_plan::describe() const {
-  std::string s  = "root=" + (root_clock.empty() ? std::string("<implicit>") : root_clock);
-  s             += ", flops rise/fall=" + std::to_string(n_flop_rise) + "/" + std::to_string(n_flop_fall);
-  s             += ", clock latches low/high=" + std::to_string(n_latch_low) + "/" + std::to_string(n_latch_high);
-  s              += ", gated-off fall forwards=" + std::to_string(n_latch_off_read);
-  s              += ", live latch-window qualifiers=" + std::to_string(n_latch_window_guards);
-  s             += ", data latches=" + std::to_string(n_latch_data);
-  s             += ", transparent latches=" + std::to_string(n_latch_transparent);
-  s             += ", mem rise/fall=" + std::to_string(n_mem_rise) + "/" + std::to_string(n_mem_fall);
-  s             += ", sampled clock guards=" + std::to_string(n_guards);
+  std::string s = "root=" + (root_clock.empty() ? std::string("<implicit>") : root_clock);
+  s += ", flops rise/fall=" + std::to_string(n_flop_rise) + "/" + std::to_string(n_flop_fall);
+  s += ", clock latches low/high=" + std::to_string(n_latch_low) + "/" + std::to_string(n_latch_high);
+  s += ", gated-off fall forwards=" + std::to_string(n_latch_off_read);
+  s += ", live latch-window qualifiers=" + std::to_string(n_latch_window_guards);
+  s += ", data latches=" + std::to_string(n_latch_data);
+  s += ", transparent latches=" + std::to_string(n_latch_transparent);
+  s += ", mem rise/fall=" + std::to_string(n_mem_rise) + "/" + std::to_string(n_mem_fall);
+  s += ", sampled clock guards=" + std::to_string(n_guards);
   return s;
 }
 
-Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bool>* collapse_defs,
-                       const Clock_forest* clock_forest) {
+Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bool>* collapse_defs, const Clock_forest* clock_forest) {
   Phase_plan plan;
   if (g == nullptr) {
     return plan;
@@ -632,9 +624,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     }
     if (!interesting) {
       if (livehd::debug::env<"LHD_LEC_PHASE_PLAN">() != nullptr) {
-        std::fprintf(stderr,
-                     "[LEC_PLAN] %-46s FAST-REJECT (no latch / negedge / Clock_cell anywhere)\n",
-                     std::string{g->get_name()}.c_str());
+        std::fprintf(stderr, "[LEC_PLAN] %-46s FAST-REJECT (no latch / negedge / Clock_cell anywhere)\n", std::string{g->get_name()}.c_str());
       }
       return plan;  // ok, !multi, !needs_plan -- the legacy encoding is exact
     }
@@ -652,17 +642,17 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     }
   }
   const ankerl::unordered_dense::set<hhds::Gid>* opaque = opaque_subs.empty() ? nullptr : &opaque_subs;
-  lc::Design_clocks                              clocks(g, /*hier=*/true, opaque);
+  lc::Design_clocks clocks(g, /*hier=*/true, opaque);
 
   absl::flat_hash_set<std::string> roots;       // distinct root nets any endpoint commits on
   absl::flat_hash_set<std::string> guard_keys;  // distinct sampled guards
-  bool                             implicit_root     = false;
-  std::string                      implicit_root_key = "\x01implicit";
-  std::string                      derived_root;  // an endpoint whose clock is not a clock INPUT
+  bool implicit_root = false;
+  std::string implicit_root_key = "\x01implicit";
+  std::string derived_root;  // an endpoint whose clock is not a clock INPUT
   // A multi-bit clock input's root key -> the ONE bit it stands for (decided
   // bits only), and an endpoint whose bus bit the walk could NOT decide.
   absl::flat_hash_map<std::string, int> bus_root_bit;
-  std::string                           bus_undecided;
+  std::string bus_undecided;
   auto note_bus_root = [&](const Clock_chain& c, const std::string& key, const std::string& who) {
     if (!gu::is_graph_input_pin(c.root) || gu::bits_of(c.root) <= 1) {
       return;
@@ -676,7 +666,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
 
   auto refuse = [&](const std::string& msg) {
     if (plan.ok) {
-      plan.ok    = false;
+      plan.ok = false;
       plan.error = msg;
     }
   };
@@ -690,14 +680,13 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
       continue;  // unobservable: the encoder skips it too
     }
     Phase_endpoint e;
-    const bool     is_latch = op == Ntype_op::Latch;
+    const bool is_latch = op == Ntype_op::Latch;
     // A latch's window is controlled by its ENABLE (its gate IS its enable);
     // everything else by `clock_pin`.
     auto ctrl = lc::sink_driver_hier(node, is_latch ? "enable" : "clock_pin");
     if (op == Ntype_op::Memory) {
       const auto type = lc::sink_driver_hier(node, "type");
-      if (type.is_const() && gu::const_of(type).is_just_i64()
-          && gu::const_of(type).to_just_i64() == Ntype::Memory_type_array) {
+      if (type.is_const() && gu::const_of(type).is_just_i64() && gu::const_of(type).to_just_i64() == Ntype::Memory_type_array) {
         continue;  // a combinational array has no commit clock
       }
       if (ctrl.is_invalid()) {
@@ -706,7 +695,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
         // absent port-zero clock does not introduce an implicit clock beside
         // the real write clocks. Other ports still join the root census below.
         constexpr auto stride = static_cast<int>(Ntype::Memory_port_stride);
-        const auto     ck_pid = static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
+        const auto ck_pid = static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
         for (const auto& sink : node.inp_sorted_pins()) {
           if (static_cast<int>(sink.get_port_id()) % stride != ck_pid) {
             continue;
@@ -730,7 +719,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     // "derived clock" and refuse what is really a combinational buffer.
     if (is_latch && (ctrl.is_invalid() || (ctrl.is_const() && !ctrl.is_known_false()))) {
       e.transparent = true;
-      e.phase       = Phase::Rise;
+      e.phase = Phase::Rise;
       ++plan.n_latch_transparent;
       plan.ep[box_node_key(node)] = std::move(e);
       continue;
@@ -751,7 +740,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
       // unresolvable cone. The forest names it (top-down, from whichever root
       // reaches this module); without one it stays the synthetic "\x01implicit".
       implicit_root_key = root_key({}, &node, clock_forest);
-      implicit_root     = true;
+      implicit_root = true;
     }
 
     bool clock_role = true;
@@ -773,7 +762,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     }
 
     if (op == Ntype_op::Memory) {
-      e.phase                                       = rising ? Phase::Rise : Phase::Fall;
+      e.phase = rising ? Phase::Rise : Phase::Fall;
       (rising ? plan.n_mem_rise : plan.n_mem_fall) += 1;
     } else if (is_latch && clock_role) {
       // A GATED window is encoded below as "commit at the closing edge iff the
@@ -792,8 +781,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
       // (A latch whose every reader is masked by that same gated clock -- an
       // ICG's own enable latch on a gated clock -- is unobservable while gated
       // off, so the hold model stays exact for it.)
-      if (ch.gated && !lc::gated_latch_closed_at(node, ch.root, /*closed_level=*/rising)
-          && !lc::gated_latch_masked_off(node)) {
+      if (ch.gated && !lc::gated_latch_closed_at(node, ch.root, /*closed_level=*/rising) && !lc::gated_latch_masked_off(node)) {
         if (preview_off_forward(node, ch, clocks, rising)) {
           e.forward_off_at_fall = true;
           ++plan.n_latch_off_read;
@@ -807,14 +795,14 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
       }
       // Transparent-LOW closes at the RISE, so it must commit in the microstep
       // IMMEDIATELY BEFORE the rise batch; transparent-HIGH closes at the FALL.
-      e.phase                                          = rising ? Phase::Close_low : Phase::Close_high;
-      e.clock_role_latch                               = true;
+      e.phase = rising ? Phase::Close_low : Phase::Close_high;
+      e.clock_role_latch = true;
       (rising ? plan.n_latch_low : plan.n_latch_high) += 1;
     } else if (is_latch) {
       e.phase = Phase::Rise;
       ++plan.n_latch_data;
     } else {
-      e.phase                                         = rising ? Phase::Rise : Phase::Fall;
+      e.phase = rising ? Phase::Rise : Phase::Fall;
       (rising ? plan.n_flop_rise : plan.n_flop_fall) += 1;
     }
 
@@ -824,8 +812,8 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     // cell's guard half a period early, which is a wrong verdict rather than an
     // UNKNOWN (`phase_clock_gate_invert` is exactly that fixture).
     if (ch.gated && !ch.guards.empty()) {
-      e.guard_sample     = ch.guard_before_fall ? Phase::Close_high : Phase::Close_low;
-      e.live_guard       = is_latch && clock_role && !e.forward_off_at_fall && ch.window_guards.empty() && !ch.live_guards.empty();
+      e.guard_sample = ch.guard_before_fall ? Phase::Close_high : Phase::Close_low;
+      e.live_guard = is_latch && clock_role && !e.forward_off_at_fall && ch.window_guards.empty() && !ch.live_guards.empty();
       const auto& guards = e.live_guard ? ch.live_guards : ch.guards;
       std::string digest = root_key(ch.root, &node, clock_forest, ch.root_bit) + (ch.guard_before_fall ? "-" : "+");
       for (const auto& gp : guards) {
@@ -843,7 +831,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
       for (const auto& cone : ch.window_guards) {
         digest += "&" + cone_identity(cone);
       }
-      e.window_guard_key                   = "\x01windowguard:" + digest;
+      e.window_guard_key = "\x01windowguard:" + digest;
       plan.guard_cones[e.window_guard_key] = ch.window_guards;
       ++plan.n_latch_window_guards;
     }
@@ -884,7 +872,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
     // phase-scheduled port behind a different Clock_cell than port 0.
     if (op == Ntype_op::Memory) {
       constexpr auto stride = static_cast<int>(Ntype::Memory_port_stride);
-      const auto     ck_pid = static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
+      const auto ck_pid = static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
       for (const auto& sink : node.inp_sorted_pins()) {
         const auto raw = static_cast<int>(sink.get_port_id());
         if (raw == ck_pid || raw % stride != ck_pid) {
@@ -901,7 +889,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
           }
           if (lch.root.is_invalid()) {
             implicit_root_key = root_key({}, &node, clock_forest);
-            implicit_root     = true;
+            implicit_root = true;
             continue;
           }
           // One phase per memory endpoint: a lane on the opposite edge of the
@@ -944,7 +932,7 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
   // corpus for no verdict it does not already get -- and it measurably COSTS
   // verdicts, because the single-step inductive engine declines a multi design
   // and the bounded-BMC fallback is suppressed under a speculative state pair.
-  plan.multi   = plan.n_flop_fall > 0 || plan.n_latch_low > 0 || plan.n_latch_high > 0 || plan.n_mem_fall > 0;
+  plan.multi = plan.n_flop_fall > 0 || plan.n_latch_low > 0 || plan.n_latch_high > 0 || plan.n_mem_fall > 0;
   if (!roots.empty()) {
     std::vector<std::string> sorted(roots.begin(), roots.end());
     std::sort(sorted.begin(), sorted.end());
@@ -994,15 +982,8 @@ Phase_plan plan_phases(hhds::Graph* g, const absl::flat_hash_map<std::string, bo
   // refusals are all decided above, and printing before they are set reports a
   // plan that does not exist (it cost an hour of chasing a phantom `multi=0`).
   if (livehd::debug::env<"LHD_LEC_PHASE_PLAN">() != nullptr) {
-    std::fprintf(stderr,
-                 "[LEC_PLAN] %-46s %s roots=%d multi=%d needs_plan=%d multi_root=%d ok=%d %s\n",
-                 std::string{g->get_name()}.c_str(),
-                 plan.describe().c_str(),
-                 plan.n_roots,
-                 plan.multi ? 1 : 0,
-                 plan.needs_plan() ? 1 : 0,
-                 plan.multi_root() ? 1 : 0,
-                 plan.ok ? 1 : 0,
+    std::fprintf(stderr, "[LEC_PLAN] %-46s %s roots=%d multi=%d needs_plan=%d multi_root=%d ok=%d %s\n", std::string{g->get_name()}.c_str(),
+                 plan.describe().c_str(), plan.n_roots, plan.multi ? 1 : 0, plan.needs_plan() ? 1 : 0, plan.multi_root() ? 1 : 0, plan.ok ? 1 : 0,
                  plan.error.c_str());
   }
   return plan;

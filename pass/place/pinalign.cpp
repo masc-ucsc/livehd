@@ -9,23 +9,23 @@
 #include "inou/lefdef/index_union_find.hpp"
 
 namespace livehd::placement {
-Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh& mesh, const std::vector<Bus_bit>& identities,
-                                    const std::vector<int>& macros, double near) {
-  auto&           d = model.design;
+Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh& mesh, const std::vector<Bus_bit>& identities, const std::vector<int>& macros,
+                                    double near) {
+  auto& d = model.design;
   Pin_align_stats stats;
-  const int       nets = d.net_weights.size(), count = model.anchors.size();
+  const int nets = d.net_weights.size(), count = model.anchors.size();
   if (model.piece_region.size() != size_t(nets) || model.pin_is_driver.size() != d.pin2node.size()) {
     throw std::invalid_argument("pinalign requires directed split-net metadata");
   }
   model.edges = mesh.edges;
-  std::vector<int>              node_anchor(d.node_x.size(), -1);
+  std::vector<int> node_anchor(d.node_x.size(), -1);
   std::vector<std::vector<int>> edge_pins(model.edges.size()), incident(count), terminals(nets), real(nets);
   for (int i = 0; i < count; ++i) {
-    auto& p             = model.anchors[i];
+    auto& p = model.anchors[i];
     node_anchor[p.node] = i;
-    p.edge              = -1;
+    p.edge = -1;
     for (size_t k = 0; k < model.edges.size(); ++k) {
-      const auto&  e      = model.edges[k];
+      const auto& e = model.edges[k];
       const double normal = e.axis == 0 ? p.x : p.y, t = e.axis == 0 ? p.y : p.x;
       if (normal == e.position && e.low < t && t < e.high) {
         if (p.edge >= 0) {
@@ -40,7 +40,7 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
     }
   }
   std::vector<int> distance(nets, -1);
-  std::queue<int>  queue;
+  std::queue<int> queue;
   for (int n = 0; n < nets; ++n) {
     if (!d.net_mask[n]) {
       continue;
@@ -87,7 +87,7 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
     if (ea.axis != eb.axis) {
       return false;
     }
-    const auto&  r  = mesh.rects[box];
+    const auto& r = mesh.rects[box];
     const double lo = ea.axis == 0 ? r.xl : r.yl, hi = ea.axis == 0 ? r.xh : r.yh;
     return (ea.position == lo && eb.position == hi) || (ea.position == hi && eb.position == lo);
   };
@@ -110,7 +110,7 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
       bool upstream = false, downstream = false;
       for (int other : incident[a]) {
         if (other != n) {
-          upstream   |= distance[other] >= 0 && distance[other] < distance[n];
+          upstream |= distance[other] >= 0 && distance[other] < distance[n];
           downstream |= distance[other] > distance[n];
         }
       }
@@ -140,7 +140,7 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
     if (node >= d.num_movable || (!d.node_macro.empty() && d.node_macro[node])) {
       continue;
     }
-    const auto&  r = mesh.rects[box];
+    const auto& r = mesh.rects[box];
     const double x = d.node_x[node] + d.node_size_x[node] / 2, y = d.node_y[node] + d.node_size_y[node] / 2;
     if (!(r.xl <= x && x < r.xh && r.yl <= y && y < r.yh)) {
       continue;
@@ -168,11 +168,11 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
     Pin_align_pair pair{a, b, box, cell, {}, input_pin, output_pin};
     if (cell >= 0) {
       // Native offsets already include the physical cell orientation.
-      const bool   vertical_edge = model.edges[model.anchors[a].edge].axis == 0;
-      const auto&  offsets       = vertical_edge ? d.pin_offset_y : d.pin_offset_x;
-      const double origin        = vertical_edge ? d.node_y[cell] : d.node_x[cell];
-      pair.input_target          = origin + offsets[input_pin];
-      pair.output_target         = origin + offsets[output_pin];
+      const bool vertical_edge = model.edges[model.anchors[a].edge].axis == 0;
+      const auto& offsets = vertical_edge ? d.pin_offset_y : d.pin_offset_x;
+      const double origin = vertical_edge ? d.node_y[cell] : d.node_x[cell];
+      pair.input_target = origin + offsets[input_pin];
+      pair.output_target = origin + offsets[output_pin];
     }
     stats.pairs.push_back(pair);
     if (cell == -2) {
@@ -189,10 +189,9 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
     components[sets.find(stats.pairs[i].input)].push_back(i);
   }
   constexpr double tolerance = 1e-6;  // native coordinates; tolerate floating point sums
-  const auto       aligned   = [&](const Pin_align_pair& p) {
-    return p.cell < 0
-                       ? std::abs(coord(p.input) - coord(p.output)) <= tolerance
-                       : std::abs(coord(p.input) - p.input_target) <= tolerance && std::abs(coord(p.output) - p.output_target) <= tolerance;
+  const auto aligned = [&](const Pin_align_pair& p) {
+    return p.cell < 0 ? std::abs(coord(p.input) - coord(p.output)) <= tolerance
+                      : std::abs(coord(p.input) - p.input_target) <= tolerance && std::abs(coord(p.output) - p.output_target) <= tolerance;
   };
   std::vector<bool> was_aligned;
   for (const auto& p : stats.pairs) {
@@ -202,11 +201,11 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
   for (const auto& [component, links] : components) {
     (void)component;
     std::map<int, std::vector<int>> next;  // outgoing pair indices
-    std::map<int, int>              degree;
-    std::map<int, double>           targets;
-    std::set<int>                   touched;
-    std::string                     failure;
-    const auto                      constrain = [&](int anchor, double coordinate) {
+    std::map<int, int> degree;
+    std::map<int, double> targets;
+    std::set<int> touched;
+    std::string failure;
+    const auto constrain = [&](int anchor, double coordinate) {
       const auto [it, inserted] = targets.try_emplace(anchor, coordinate);
       if (!inserted && std::abs(it->second - coordinate) > tolerance) {
         failure = "ambiguous";
@@ -232,8 +231,8 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
         targets.try_emplace(a, coord(a));
       }
     }
-    unsigned visited   = 0;
-    auto     remaining = degree;
+    unsigned visited = 0;
+    auto remaining = degree;
     while (!ready.empty()) {
       int a = ready.front();
       ready.pop();
@@ -262,7 +261,7 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
         if (!changed(a)) {
           continue;
         }
-        const auto&  e      = model.edges[model.anchors[a].edge];
+        const auto& e = model.edges[model.anchors[a].edge];
         const double target = proposed(a);
         if (target < e.low + pitch || target > e.high - pitch) {
           failure = "range";
@@ -330,7 +329,7 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
         (void)incoming;
         if (changed(a)) {
           const double target = proposed(a);
-          auto&        p      = model.anchors[a];
+          auto& p = model.anchors[a];
           if (model.edges[p.edge].axis == 0) {
             p.y = target;
           } else {
@@ -349,12 +348,12 @@ Pin_align_stats align_boundary_pins(Boundary_pin_model& model, const Region_mesh
         stats.already_aligned += was_aligned[k];
       }
     } else {
-      auto& skipped  = failure == "ambiguous" ? stats.ambiguous
-                       : failure == "order"   ? stats.order_conflicts
-                       : failure == "spacing" ? stats.spacing_conflicts
-                       : failure == "range"   ? stats.range_conflicts
-                                              : stats.macro_conflicts;
-      skipped       += links.size();
+      auto& skipped = failure == "ambiguous" ? stats.ambiguous
+                      : failure == "order"   ? stats.order_conflicts
+                      : failure == "spacing" ? stats.spacing_conflicts
+                      : failure == "range"   ? stats.range_conflicts
+                                             : stats.macro_conflicts;
+      skipped += links.size();
     }
     for (int k : links) {
       stats.pairs[k].outcome = failure.empty() ? "aligned" : failure;

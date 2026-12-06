@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The tree aegraph (todo 2a-treeaeg): the aegraph rules on the staged LNAST of
@@ -54,25 +54,25 @@ void report(const Staging_rewrite_stats& total);
 // What the prescan derived (upass_aeg_test; names resolved to text).
 struct Prescan_report {
   struct Name {
-    uint32_t reads   = 0;
-    uint32_t defs    = 0;
-    Kind     kind    = Kind::unknown;
-    bool     tmp     = false;
-    bool     state   = false;
-    bool     special = false;
-    bool     clock   = false;
+    uint32_t reads = 0;
+    uint32_t defs = 0;
+    Kind kind = Kind::unknown;
+    bool tmp = false;
+    bool state = false;
+    bool special = false;
+    bool clock = false;
   };
   struct Stmt {
     std::string dst;  // the defined name, "" for none
     std::string op;   // the LNAST node type
-    bool        pinned      = false;
-    bool        w_seed      = false;
-    bool        chain_inner = false;  // its one reader is a same-op, same-region statement
-    bool        dead        = false;  // the runner's DCE sweeps it right after the step
+    bool pinned = false;
+    bool w_seed = false;
+    bool chain_inner = false;  // its one reader is a same-op, same-region statement
+    bool dead = false;         // the runner's DCE sweeps it right after the step
   };
   absl::flat_hash_map<std::string, Name> names;
-  std::vector<Stmt>                      stmts;  // preorder
-  int64_t                                prologue_last = -1;
+  std::vector<Stmt> stmts;  // preorder
+  int64_t prologue_last = -1;
 };
 [[nodiscard]] Prescan_report prescan_report(const Lnast& ln, const Lnast_tree_io& io);
 

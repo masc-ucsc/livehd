@@ -53,15 +53,15 @@ std::string clock_edits_json(const Clock_edits& edits);
 // --set values naming them. The schedule extends the one the tree was built with.
 struct Clock_restart {
   std::vector<std::pair<std::string, std::string>> files;
-  std::map<std::string, std::string>               set;
+  std::map<std::string, std::string> set;
 };
 Clock_restart clock_restart(const Scene& scene, const Clock_edits& edits, const std::string& directory);
 
 // The clock layer of the software renderer and the page: trunk and leaf segments as (x0, y0, x1, y1, level) in DBU.
 struct Clock_segment {
   double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-  int    level = 0;
-  bool   leaf  = false;
+  int level = 0;
+  bool leaf = false;
 };
 std::vector<Clock_segment> clock_segments(const Scene& scene, const Frame& frame);
 

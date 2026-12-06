@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 //  pass.isabelle - emit a per-design Isabelle theory <Top>_Lgraph.thy
 //  See plan 20 (lovely-popping-canyon.md).
@@ -101,14 +101,14 @@ CertWFFallback parse_cert_wf_fallback(std::string_view mode) {
 
 Pass_isabelle::Pass_isabelle(const Eprp_var& var) : Pass("pass.isabelle", var) {
   // strict defaults to true (regression mode)
-  auto s           = var.get("strict");
-  strict           = (s == "false") ? false : true;
-  auto n           = var.get("normalize");
-  normalize        = (n == "false") ? false : true;
-  auto efb         = var.get("emit_fast_bridge");
+  auto s = var.get("strict");
+  strict = (s == "false") ? false : true;
+  auto n = var.get("normalize");
+  normalize = (n == "false") ? false : true;
+  auto efb = var.get("emit_fast_bridge");
   emit_fast_bridge = (efb == "true") ? true : false;
-  top              = std::string(var.get("top"));
-  cert_wf          = parse_cert_wf_mode(var.get("cert_wf"));
+  top = std::string(var.get("top"));
+  cert_wf = parse_cert_wf_mode(var.get("cert_wf"));
   cert_wf_fallback = parse_cert_wf_fallback(var.get("cert_wf_fallback"));
 
   auto ccs = var.get("cert_chunk_size");
@@ -140,19 +140,14 @@ Pass_isabelle::Pass_isabelle(const Eprp_var& var) : Pass("pass.isabelle", var) {
 }
 
 void Pass_isabelle::setup() {
-  Eprp_method m1("pass.isabelle",
-                 "Emit per-design Isabelle theories (combinational + Flop) for `by eval` regression.",
-                 &Pass_isabelle::work);
+  Eprp_method m1("pass.isabelle", "Emit per-design Isabelle theories (combinational + Flop) for `by eval` regression.", &Pass_isabelle::work);
   m1.add_label_optional("path", "Output directory for emitted *_Lgraph.thy");
   m1.add_label_optional("top", "Top module name (informational only)");
   m1.add_label_optional("strict", "true|false. Abort on unsupported ops", "true");
   m1.add_label_optional("normalize", "true|false. Normalize pre-export width artifacts (formal.normalize applies too)", "true");
-  m1.add_label_optional("emit_fast_bridge",
-                        "true|false. Emit per-node fast values for bridge proofs; no equivalence theorem yet. Non-memory designs only.",
+  m1.add_label_optional("emit_fast_bridge", "true|false. Emit per-node fast values for bridge proofs; no equivalence theorem yet. Non-memory designs only.",
                         "false");
-  m1.add_label_optional("max_width",
-                        "Hard cap on node Bits width; 0 or 'unlimited' = no cap (default: no cap).",
-                        "unlimited");
+  m1.add_label_optional("max_width", "Hard cap on node Bits width; 0 or 'unlimited' = no cap (default: no cap).", "unlimited");
   m1.add_label_optional("cert_wf", "skip|eval|sorry|chunked. Certificate well-formedness proof mode.", "skip");
   m1.add_label_optional("cert_wf_fallback", "fail|sorry|eval for unsupported cert_wf:chunked chunk shapes.", "fail");
   m1.add_label_optional("cert_chunk_size", "Number of node certificates per chunk for cert_wf:chunked.", "25");
@@ -175,9 +170,8 @@ namespace {
 
 // Reserved Isabelle keywords we must not use as field/variable names.
 const std::unordered_set<std::string> kIsabelleReserved = {
-    "type",  "record",  "let",   "if",       "then",  "else",    "case", "end",    "fun",  "definition", "primrec",
-    "where", "imports", "begin", "datatype", "lemma", "theorem", "by",   "assume", "show", "obtain",     "fix",
-    "do",    "in",      "of",    "and",      "or",    "not",     "True", "False",  "for",
+    "type",    "record", "let",    "if",   "then",   "else", "case", "end", "fun", "definition", "primrec", "where", "imports", "begin", "datatype", "lemma",
+    "theorem", "by",     "assume", "show", "obtain", "fix",  "do",   "in",  "of",  "and",        "or",      "not",   "True",    "False", "for",
 };
 
 // Sanitize an RTL identifier so it is a valid Isabelle identifier:
@@ -213,7 +207,7 @@ std::string sanitize(std::string_view name) {
 std::string make_field_name(std::string_view role, std::string_view rtl_name, absl::flat_hash_set<std::string>& used) {
   std::string base = std::string(role) + sanitize(rtl_name);
   std::string name = base;
-  size_t      n    = 0;
+  size_t n = 0;
   while (used.count(name) > 0 || kIsabelleReserved.count(name) > 0) {
     ++n;
     name = base + "_" + std::to_string(n);
@@ -251,9 +245,7 @@ std::string ucast_at(const std::string& expr, uint32_t w) { return "((ucast (" +
 
 // Format a numeric literal of width w.
 std::string lit_const_pos(int64_t v, uint32_t w) { return "(" + std::to_string(v) + " :: " + std::to_string(w) + " word)"; }
-std::string lit_const_neg(int64_t v, uint32_t w) {
-  return "((word_of_int (" + std::to_string(v) + ")) :: " + std::to_string(w) + " word)";
-}
+std::string lit_const_neg(int64_t v, uint32_t w) { return "((word_of_int (" + std::to_string(v) + ")) :: " + std::to_string(w) + " word)"; }
 
 std::string isabelle_int_literal(std::string_view decimal) {
   if (!decimal.empty() && decimal.front() == '-') {
@@ -272,7 +264,7 @@ std::string chunk_op_summary(const std::vector<std::string>& tags, size_t begin,
     counts[tags[i]]++;
   }
   std::ostringstream oss;
-  bool               first = true;
+  bool first = true;
   for (const auto& kv : counts) {
     if (!first) {
       oss << ", ";
@@ -284,24 +276,9 @@ std::string chunk_op_summary(const std::vector<std::string>& tags, size_t begin,
 }
 
 bool is_simple_cert_op_tag(const std::string& tag) {
-  static const std::unordered_set<std::string> simple_ops = {"Op_Const",
-                                                             "Op_Sum",
-                                                             "Op_And",
-                                                             "Op_Or",
-                                                             "Op_Xor",
-                                                             "Op_Ror",
-                                                             "Op_Not",
-                                                             "Op_EQ",
-                                                             "Op_ULT",
-                                                             "Op_UGT",
-                                                             "Op_SLT",
-                                                             "Op_SGT",
-                                                             "Op_GetMask",
-                                                             "Op_MuxBool",
-                                                             "Op_MuxN",
-                                                             "Op_SHL",
-                                                             "Op_SRA",
-                                                             "Op_Sext"};
+  static const std::unordered_set<std::string> simple_ops
+      = {"Op_Const", "Op_Sum", "Op_And", "Op_Or",      "Op_Xor",     "Op_Ror",  "Op_Not", "Op_EQ",  "Op_ULT",
+         "Op_UGT",   "Op_SLT", "Op_SGT", "Op_GetMask", "Op_MuxBool", "Op_MuxN", "Op_SHL", "Op_SRA", "Op_Sext"};
   return simple_ops.count(tag) != 0;
 }
 
@@ -316,24 +293,24 @@ bool is_simple_cert_chunk(const std::vector<std::string>& tags, size_t begin, si
 
 std::vector<uint32_t> chunk_dep_ids(const std::vector<std::string>& exprs, size_t begin, size_t end) {
   std::set<uint32_t> deps;
-  const std::string  marker = "deps = [";
+  const std::string marker = "deps = [";
   for (size_t i = begin; i < end && i < exprs.size(); ++i) {
     const auto& expr = exprs[i];
-    auto        pos  = expr.find(marker);
+    auto pos = expr.find(marker);
     if (pos == std::string::npos) {
       continue;
     }
-    pos        += marker.size();
-    auto close  = expr.find("]", pos);
+    pos += marker.size();
+    auto close = expr.find("]", pos);
     if (close == std::string::npos || close <= pos) {
       continue;
     }
-    std::string       deps_text = expr.substr(pos, close - pos);
+    std::string deps_text = expr.substr(pos, close - pos);
     std::stringstream ss(deps_text);
-    std::string       item;
+    std::string item;
     while (std::getline(ss, item, ',')) {
       auto first = item.find_first_not_of(" \t\n\r");
-      auto last  = item.find_last_not_of(" \t\n\r");
+      auto last = item.find_last_not_of(" \t\n\r");
       if (first == std::string::npos || last == std::string::npos) {
         continue;
       }
@@ -347,8 +324,7 @@ std::vector<uint32_t> chunk_dep_ids(const std::vector<std::string>& exprs, size_
   return std::vector<uint32_t>(deps.begin(), deps.end());
 }
 
-std::vector<size_t> needed_id_chunks(const std::vector<uint32_t>& deps, const std::vector<uint32_t>& all_ids, size_t chunk_size,
-                                     size_t chunk_count) {
+std::vector<size_t> needed_id_chunks(const std::vector<uint32_t>& deps, const std::vector<uint32_t>& all_ids, size_t chunk_size, size_t chunk_count) {
   std::set<size_t> chunks;
   if (chunk_size == 0) {
     return {};
@@ -378,17 +354,17 @@ std::string undefined_at(uint32_t w, const std::string& reason) {
 
 // Per-graph context.
 struct Ctx {
-  hhds::Graph*   g;
-  std::string    top_name;   // sanitized top module name
-  std::string    base_name;  // raw top module name (for messages)
-  bool           strict;
-  bool           normalize;
-  size_t         max_width;
-  CertWFMode     cert_wf;
+  hhds::Graph* g;
+  std::string top_name;   // sanitized top module name
+  std::string base_name;  // raw top module name (for messages)
+  bool strict;
+  bool normalize;
+  size_t max_width;
+  CertWFMode cert_wf;
   CertWFFallback cert_wf_fallback;
-  size_t         cert_chunk_size;
-  size_t         cert_chunk_limit;
-  std::string    output_dir;
+  size_t cert_chunk_size;
+  size_t cert_chunk_limit;
+  std::string output_dir;
 
   // Bridge mode: internal nodes are referenced as `<top>_fv<id> i s` (top-level
   // definitions, one per node) instead of `n_<id>` (a let-binding).  The bridge
@@ -396,27 +372,27 @@ struct Ctx {
   // about it; it also removes the two monolithic `definition`s, which are single
   // declarations and therefore single-threaded (measured 107 s + 83 s at DINO).
   // Empty means the classic let-chain naming.
-  std::string    fv_args;  // " i s" (sequential) or " i" (combinational)
-  bool           fv_naming = false;
+  std::string fv_args;  // " i s" (sequential) or " i" (combinational)
+  bool fv_naming = false;
 
   // Field name registries.
   absl::flat_hash_set<std::string> used_fields;
 
   // Map: graph-input pin name -> field selector name
   std::map<std::string, std::string> input_field;
-  std::map<std::string, uint32_t>    input_width;
-  std::map<std::string, uint32_t>    input_source_id;
+  std::map<std::string, uint32_t> input_width;
+  std::map<std::string, uint32_t> input_source_id;
   // Map: graph-output pin name -> field selector name
   std::map<std::string, std::string> output_field;
-  std::map<std::string, uint32_t>    output_width;
+  std::map<std::string, uint32_t> output_width;
   // Map: flop nid -> field selector name
-  std::map<uint32_t, std::string>    flop_field;
-  std::map<uint32_t, uint32_t>       flop_width;
-  absl::flat_hash_set<uint32_t>      active_low_reset;
-  std::map<uint32_t, std::string>    reset_value;
-  std::string                        clock_input;
+  std::map<uint32_t, std::string> flop_field;
+  std::map<uint32_t, uint32_t> flop_width;
+  absl::flat_hash_set<uint32_t> active_low_reset;
+  std::map<uint32_t, std::string> reset_value;
+  std::string clock_input;
   // Map: memory nid -> function-valued state metadata.
-  std::map<uint32_t, Memory_info>    memory_info;
+  std::map<uint32_t, Memory_info> memory_info;
 
   // Reverse map: rtl name -> isabelle field (for name-map header).
   std::vector<std::tuple<std::string, std::string, std::string>> name_map_rows;
@@ -428,14 +404,12 @@ using lean_pass::input_name_for_pin;
 
 void check_width(const Ctx& ctx, const Node& node, uint32_t w, std::string_view what) {
   if (w == 0) {
-    fatal(ctx,
-          "node n_" + std::to_string(node_id(node)) + " (" + std::string(what)
-              + ") has zero-width Bits attribute; Isabelle word types require LENGTH('a) >= 1.");
+    fatal(ctx, "node n_" + std::to_string(node_id(node)) + " (" + std::string(what)
+                   + ") has zero-width Bits attribute; Isabelle word types require LENGTH('a) >= 1.");
   }
   if (w > ctx.max_width) {
-    fatal(ctx,
-          "node n_" + std::to_string(node_id(node)) + " (" + std::string(what) + ") has width " + std::to_string(w)
-              + " > max_width=" + std::to_string(ctx.max_width));
+    fatal(ctx, "node n_" + std::to_string(node_id(node)) + " (" + std::string(what) + ") has width " + std::to_string(w)
+                   + " > max_width=" + std::to_string(ctx.max_width));
   }
 }
 
@@ -468,14 +442,13 @@ Memory_info parse_memory_info(Ctx& ctx, const Node& node) {
       fatal(ctx, "pass.isabelle memory v1 cannot model the '" + std::string(port) + "' port.");
     }
   }
-  if (const auto posclk = driver("posclk");
-      !posclk.is_invalid() && (!posclk.is_const() || !pin_const_value(posclk).is_just_i64())) {
+  if (const auto posclk = driver("posclk"); !posclk.is_invalid() && (!posclk.is_const() || !pin_const_value(posclk).is_just_i64())) {
     fatal(ctx, "pass.isabelle memory v1 requires a known clock-edge policy.");
   }
 
   lean_pass::LeanCtx scan;
-  scan.g         = ctx.g;
-  scan.strict    = ctx.strict;
+  scan.g = ctx.g;
+  scan.strict = ctx.strict;
   scan.max_width = ctx.max_width;
   Memory_info mi;
   try {
@@ -483,8 +456,7 @@ Memory_info parse_memory_info(Ctx& ctx, const Node& node) {
   } catch (const lean_pass::Emit_error& error) {
     fatal(ctx, error.what());
   }
-  const auto reject
-      = [&](std::string_view reason) { fatal(ctx, lean_pass::memory_policy_summary(mi) + ". " + std::string(reason)); };
+  const auto reject = [&](std::string_view reason) { fatal(ctx, lean_pass::memory_policy_summary(mi) + ". " + std::string(reason)); };
   if (mi.read_ports.size() > 1 || mi.write_ports.size() > 1) {
     reject("pass.isabelle memory v1 supports at most one read and one write port.");
   }
@@ -502,7 +474,7 @@ Memory_info parse_memory_info(Ctx& ctx, const Node& node) {
 
 uint32_t pin_width(const Ctx& ctx, const Node_pin& pin, const Node& owner) {
   lean_pass::LeanCtx scan;
-  scan.strict    = ctx.strict;
+  scan.strict = ctx.strict;
   scan.max_width = ctx.max_width;
   try {
     return lean_pass::pin_width(scan, pin, owner);
@@ -559,7 +531,7 @@ std::string driver_expr(const Ctx& ctx, const Node_pin& dpin) {
   auto driver_node = pin_node(dpin);
   if (pin_is_input(dpin)) {
     auto pname = input_name_for_pin(ctx, dpin);
-    auto it    = ctx.input_field.find(pname);
+    auto it = ctx.input_field.find(pname);
     if (it == ctx.input_field.end()) {
       throw Emit_error("internal: graph-input pin '" + pname + "' has no input field");
     }
@@ -603,9 +575,7 @@ std::string shift_amount_expr_at(const Ctx& ctx, const Node_pin& dpin, uint32_t 
 
 std::string ucast_pin_at(const Ctx& ctx, const Node_pin& dpin, uint32_t w) { return ucast_at(driver_expr_at(ctx, dpin, w), w); }
 
-std::string bool_pin_at(const Ctx& ctx, const Node_pin& dpin, uint32_t w = 1) {
-  return "((" + driver_expr_at(ctx, dpin, w) + ") \\<noteq> 0)";
-}
+std::string bool_pin_at(const Ctx& ctx, const Node_pin& dpin, uint32_t w = 1) { return "((" + driver_expr_at(ctx, dpin, w) + ") \\<noteq> 0)"; }
 
 const Memory_info& memory_info_for(const Ctx& ctx, const Node& node) {
   auto it = ctx.memory_info.find(node_id(node));
@@ -619,9 +589,9 @@ std::string memory_read_expr(const Ctx& ctx, const Memory_info& mi) {
   if (mi.read_ports.empty()) {
     fatal(ctx, memory_policy_summary(mi) + ". memory read expression requested for write-only memory.");
   }
-  const auto& p    = mi.ports.at(mi.read_ports.front());
-  const auto  addr = ucast_pin_at(ctx, p.addr, mi.addr_width);
-  const auto  en   = bool_pin_at(ctx, p.enable, pin_width(ctx, p.enable, mi.node));
+  const auto& p = mi.ports.at(mi.read_ports.front());
+  const auto addr = ucast_pin_at(ctx, p.addr, mi.addr_width);
+  const auto en = bool_pin_at(ctx, p.enable, pin_width(ctx, p.enable, mi.node));
   return "(if " + en + " then mem_read (" + mi.field + " s) " + addr + " else " + lit_zero(mi.bits) + ")";
 }
 
@@ -630,21 +600,21 @@ std::string memory_next_expr(const Ctx& ctx, const Memory_info& mi) {
     return mi.field + " s";
   }
 
-  const auto& p           = mi.ports.at(mi.write_ports.front());
-  const auto  current     = mi.field + " s";
-  const auto  addr        = ucast_pin_at(ctx, p.addr, mi.addr_width);
-  const auto  data        = ucast_pin_at(ctx, p.din, mi.bits);
-  const auto  enable_w    = std::max<uint32_t>(1, mi.wensize);
-  const auto  enable      = ucast_pin_at(ctx, p.enable, enable_w);
-  const auto  enable_bool = "((" + enable + ") \\<noteq> 0)";
+  const auto& p = mi.ports.at(mi.write_ports.front());
+  const auto current = mi.field + " s";
+  const auto addr = ucast_pin_at(ctx, p.addr, mi.addr_width);
+  const auto data = ucast_pin_at(ctx, p.din, mi.bits);
+  const auto enable_w = std::max<uint32_t>(1, mi.wensize);
+  const auto enable = ucast_pin_at(ctx, p.enable, enable_w);
+  const auto enable_bool = "((" + enable + ") \\<noteq> 0)";
 
   if (mi.wensize <= 1) {
     return "(if " + enable_bool + " then mem_write (" + current + ") " + addr + " " + data + " else " + current + ")";
   }
 
   const auto byte_w = mi.bits / mi.wensize;
-  return "(if " + enable_bool + " then mem_write_be (" + current + ") " + addr + " " + data + " " + enable + " "
-         + std::to_string(byte_w) + " else " + current + ")";
+  return "(if " + enable_bool + " then mem_write_be (" + current + ") " + addr + " " + data + " " + enable + " " + std::to_string(byte_w) + " else " + current
+         + ")";
 }
 
 // Format an n-ary infix operator using lowercase function-name form
@@ -690,8 +660,7 @@ std::string nat_list(const std::vector<uint32_t>& xs) {
 
 std::string int_of_const(const Ctx& ctx, const Node& node, const Dlop& v, uint32_t w) {
   if (v.has_unknowns()) {
-    fatal(ctx,
-          "Const node n_" + std::to_string(node_id(node)) + " has X/Z bits; certificate strict mode rejects four-valued logic.");
+    fatal(ctx, "Const node n_" + std::to_string(node_id(node)) + " has X/Z bits; certificate strict mode rejects four-valued logic.");
   }
   if (v.is_known_zero()) {
     return "0";
@@ -710,12 +679,12 @@ std::string int_of_const(const Ctx& ctx, const Node& node, const Dlop& v, uint32
 }
 
 struct Cert_build {
-  std::set<uint32_t>                                source_ids;
-  std::map<uint32_t, std::string>                   source_exprs;
-  std::map<uint32_t, uint32_t>                      source_widths;
+  std::set<uint32_t> source_ids;
+  std::map<uint32_t, std::string> source_exprs;
+  std::map<uint32_t, uint32_t> source_widths;
   std::map<std::pair<uint64_t, uint32_t>, Node_pin> const_pins;
   std::map<std::pair<uint64_t, uint32_t>, uint32_t> const_ids;
-  uint32_t                                          next_synth_id = 1000000000;
+  uint32_t next_synth_id = 1000000000;
 };
 
 std::string bv_of_word_expr(const std::string& expr, uint32_t w) { return "(BV " + std::to_string(w) + " (uint (" + expr + ")))"; }
@@ -725,7 +694,7 @@ std::string word_of_bv_expr(const std::string& rho, uint32_t id, uint32_t w) {
 }
 
 uint32_t cert_dep_id(const Ctx& ctx, Cert_build& build, const Node_pin& pin, uint32_t expected_w) {
-  auto n  = pin_node(pin);
+  auto n = pin_node(pin);
   auto id = node_id(n);
   if (pin_is_const(pin)) {
     if (expected_w == 0) {
@@ -743,7 +712,7 @@ uint32_t cert_dep_id(const Ctx& ctx, Cert_build& build, const Node_pin& pin, uin
   } else if (pin_is_input(pin) || node_is_flop(n)) {
     if (pin_is_input(pin)) {
       auto pname = input_name_for_pin(ctx, pin);
-      auto it    = ctx.input_field.find(pname);
+      auto it = ctx.input_field.find(pname);
       if (it == ctx.input_field.end()) {
         fatal(ctx, "internal: graph-input pin '" + pname + "' has no input field for certificate source.");
       }
@@ -751,18 +720,18 @@ uint32_t cert_dep_id(const Ctx& ctx, Cert_build& build, const Node_pin& pin, uin
       if (sid_it == ctx.input_source_id.end()) {
         fatal(ctx, "internal: graph-input pin '" + pname + "' has no synthetic certificate source id.");
       }
-      id                      = sid_it->second;
-      auto w                  = ctx.input_width.at(pname);
-      build.source_exprs[id]  = bv_of_word_expr(it->second + " i", w);
+      id = sid_it->second;
+      auto w = ctx.input_width.at(pname);
+      build.source_exprs[id] = bv_of_word_expr(it->second + " i", w);
       build.source_widths[id] = w;
     } else {
-      id       = node_id(n);
+      id = node_id(n);
       auto fit = ctx.flop_field.find(id);
       if (fit == ctx.flop_field.end()) {
         fatal(ctx, "internal: flop n_" + std::to_string(id) + " has no state field for certificate source.");
       }
-      auto w                  = ctx.flop_width.at(id);
-      build.source_exprs[id]  = bv_of_word_expr(fit->second + " s", w);
+      auto w = ctx.flop_width.at(id);
+      build.source_exprs[id] = bv_of_word_expr(fit->second + " s", w);
       build.source_widths[id] = w;
     }
     build.source_ids.insert(id);
@@ -774,8 +743,7 @@ std::string cert_const_pin_expr(const Ctx& ctx, const Node_pin& pin, uint32_t sy
   auto node = pin_node(pin);
   check_width(ctx, node, w, "certificate const width");
   std::ostringstream oss;
-  oss << "\\<lparr>nid = " << synth_id << ", op = Op_Const " << int_of_const(ctx, node, pin_const_value(pin), w)
-      << ", width = " << w << ", deps = []\\<rparr>";
+  oss << "\\<lparr>nid = " << synth_id << ", op = Op_Const " << int_of_const(ctx, node, pin_const_value(pin), w) << ", width = " << w << ", deps = []\\<rparr>";
   return oss.str();
 }
 
@@ -784,9 +752,9 @@ std::string cert_const_pin_expr(const Ctx& ctx, const Node_pin& pin, uint32_t sy
 // by re-parsing the rendered Isabelle text (as cert_op_tag_from_expr did) is
 // fragile. Keep this metadata alongside the rendered certificate records.
 struct Cert_node_info {
-  uint32_t              nid = 0;
-  std::string           op_expr;  // e.g. "Op_And", "Op_Const (- 1)"
-  uint32_t              width = 0;
+  uint32_t nid = 0;
+  std::string op_expr;  // e.g. "Op_And", "Op_Const (- 1)"
+  uint32_t width = 0;
   std::vector<uint32_t> deps;
 };
 
@@ -799,8 +767,8 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
   } else {
     w = node_width(ctx, node);
   }
-  std::string           op_expr = forced_op;
-  std::vector<uint32_t> deps    = forced_deps;
+  std::string op_expr = forced_op;
+  std::vector<uint32_t> deps = forced_deps;
 
   if (op_expr.empty()) {
     switch (node_op(node)) {
@@ -834,7 +802,7 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
           fatal(ctx, "Div node n_" + std::to_string(node_id(node)) + " missing a/b.");
         }
         op_expr = "Op_UDiv";
-        deps    = {cert_dep_id(ctx, build, a, w), cert_dep_id(ctx, build, b, w)};
+        deps = {cert_dep_id(ctx, build, a, w), cert_dep_id(ctx, build, b, w)};
         break;
       }
 
@@ -864,7 +832,7 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
         //                every operand to bit 0 and flip the result for any
         //                operand whose only set bits are above bit 0.
         const bool is_ror = node_op(node) == Ntype_op::Ror;
-        uint32_t   dep_w  = w;
+        uint32_t dep_w = w;
         if (node_op(node) == Ntype_op::EQ) {
           dep_w = 1;
           for (const auto& e : inp_sinks_ordered(node)) {
@@ -880,9 +848,9 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
 
       case Ntype_op::Not: {
         Node_pin a;
-        bool     have = false;
+        bool have = false;
         for (const auto& e : inp_sinks_ordered(node)) {
-          a    = e.get_driver_pin();
+          a = e.get_driver_pin();
           have = true;
           break;
         }
@@ -890,7 +858,7 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
           fatal(ctx, "Not node n_" + std::to_string(node_id(node)) + " has no input.");
         }
         op_expr = "Op_Not";
-        deps    = {cert_dep_id(ctx, build, a, w)};
+        deps = {cert_dep_id(ctx, build, a, w)};
         break;
       }
 
@@ -910,18 +878,18 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
           fatal(ctx, "LT/GT node n_" + std::to_string(node_id(node)) + " is not binary.");
         }
         const uint32_t cmp_w = std::max(pin_width(ctx, drivers[0], node), pin_width(ctx, drivers[1], node));
-        deps                 = {cert_dep_id(ctx, build, drivers[0], cmp_w), cert_dep_id(ctx, build, drivers[1], cmp_w)};
+        deps = {cert_dep_id(ctx, build, drivers[0], cmp_w), cert_dep_id(ctx, build, drivers[1], cmp_w)};
         break;
       }
 
       case Ntype_op::SHL: {
-        Node_pin              a;
+        Node_pin a;
         std::vector<Node_pin> bs;
-        bool                  have_a = false;
+        bool have_a = false;
         for (const auto& e : inp_sinks_ordered(node)) {
           auto pname = sink_pin_name(e);
           if (pname == "a" || e.get_port_id() == 0) {
-            a      = e.get_driver_pin();
+            a = e.get_driver_pin();
             have_a = true;
           } else if (pname == "B" || pname == "b" || e.get_port_id() == 1) {
             bs.push_back(e.get_driver_pin());
@@ -946,23 +914,23 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
       }
 
       case Ntype_op::SRA: {
-        Node_pin              a, b;
-        bool                  have_a = false, have_b = false;
+        Node_pin a, b;
+        bool have_a = false, have_b = false;
         std::vector<Node_pin> ordered;
         for (const auto& e : inp_sinks_ordered(node)) {
           ordered.push_back(e.get_driver_pin());
           auto pname = sink_pin_name(e);
           if (pname == "a" || e.get_port_id() == 0) {
-            a      = e.get_driver_pin();
+            a = e.get_driver_pin();
             have_a = true;
           } else if (pname == "B" || pname == "b" || e.get_port_id() == 1) {
-            b      = e.get_driver_pin();
+            b = e.get_driver_pin();
             have_b = true;
           }
         }
         if ((!have_a || !have_b) && ordered.size() == 2) {
-          a      = ordered[0];
-          b      = ordered[1];
+          a = ordered[0];
+          b = ordered[1];
           have_a = true;
           have_b = true;
         }
@@ -970,9 +938,9 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
           op_expr = "Op_Const 0";
         } else if (have_a && !have_b) {
           op_expr = "Op_Sum 1";
-          deps    = {cert_dep_id(ctx, build, a, pin_width(ctx, a, node))};
+          deps = {cert_dep_id(ctx, build, a, pin_width(ctx, a, node))};
         } else if (have_a && have_b) {
-          op_expr      = "Op_SRA";
+          op_expr = "Op_SRA";
           auto shift_w = pin_width(ctx, b, node);
           if (pin_is_const(b)) {
             shift_w = std::max<uint32_t>(shift_w, minimal_unsigned_const_width(pin_const_value(b)));
@@ -985,16 +953,16 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
       }
 
       case Ntype_op::Mux: {
-        Node_pin                sel;
-        bool                    have_sel = false;
+        Node_pin sel;
+        bool have_sel = false;
         std::map<int, Node_pin> options;
-        uint32_t                sel_w = 0;
+        uint32_t sel_w = 0;
         for (const auto& e : inp_sinks_ordered(node)) {
           int pid = e.get_port_id();
           if (pid == 0) {
-            sel      = e.get_driver_pin();
+            sel = e.get_driver_pin();
             have_sel = true;
-            sel_w    = pin_width(ctx, e.get_driver_pin(), node);
+            sel_w = pin_width(ctx, e.get_driver_pin(), node);
           } else {
             options[pid] = e.get_driver_pin();
           }
@@ -1029,7 +997,7 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
           sext_amount_w = std::max<uint32_t>(sext_amount_w, minimal_unsigned_const_width(pin_const_value(b)));
         }
         op_expr = "Op_Sext";
-        deps    = {cert_dep_id(ctx, build, a, pin_width(ctx, a, node)), cert_dep_id(ctx, build, b, sext_amount_w)};
+        deps = {cert_dep_id(ctx, build, a, pin_width(ctx, a, node)), cert_dep_id(ctx, build, b, sext_amount_w)};
         break;
       }
 
@@ -1038,13 +1006,12 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
         if (!range) {
           fatal(ctx, "Get_mask requires constant lo/hi endpoints");
         }
-        const auto     a     = livehd::graph_util::get_driver_of_sink_name(node, "a");
-        const auto     mask  = livehd::graph_util::create_const(*node.get_graph(),
-                                                                livehd::graph_util::mask_window_const(range->first, range->second));
+        const auto a = livehd::graph_util::get_driver_of_sink_name(node, "a");
+        const auto mask = livehd::graph_util::create_const(*node.get_graph(), livehd::graph_util::mask_window_const(range->first, range->second));
         const uint32_t src_w = pin_width(ctx, a, node);
         const uint32_t mask_w = range->second;
-        op_expr               = "Op_GetMask";
-        deps                  = {cert_dep_id(ctx, build, a, src_w), cert_dep_id(ctx, build, mask, mask_w)};
+        op_expr = "Op_GetMask";
+        deps = {cert_dep_id(ctx, build, a, src_w), cert_dep_id(ctx, build, mask, mask_w)};
         break;
       }
 
@@ -1053,15 +1020,12 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
         if (!range) {
           fatal(ctx, "Set_mask requires constant lo/hi endpoints");
         }
-        const auto     a     = livehd::graph_util::get_driver_of_sink_name(node, "a");
-        const auto     value = livehd::graph_util::get_driver_of_sink_name(node, "value");
-        const auto     mask  = livehd::graph_util::create_const(*node.get_graph(),
-                                                                livehd::graph_util::mask_window_const(range->first, range->second));
+        const auto a = livehd::graph_util::get_driver_of_sink_name(node, "a");
+        const auto value = livehd::graph_util::get_driver_of_sink_name(node, "value");
+        const auto mask = livehd::graph_util::create_const(*node.get_graph(), livehd::graph_util::mask_window_const(range->first, range->second));
         const uint32_t mask_w = range->second;
-        op_expr               = "Op_SetMask";
-        deps                  = {cert_dep_id(ctx, build, a, w),
-                                 cert_dep_id(ctx, build, mask, mask_w),
-                                 cert_dep_id(ctx, build, value, pin_width(ctx, value, node))};
+        op_expr = "Op_SetMask";
+        deps = {cert_dep_id(ctx, build, a, w), cert_dep_id(ctx, build, mask, mask_w), cert_dep_id(ctx, build, value, pin_width(ctx, value, node))};
         break;
       }
       case Ntype_op::Concat:
@@ -1084,24 +1048,22 @@ std::string cert_node_expr(const Ctx& ctx, Cert_build& build, const Node& node, 
   }
 
   if (info != nullptr) {
-    info->nid     = node_id(node);
+    info->nid = node_id(node);
     info->op_expr = op_expr;
-    info->width   = w;
-    info->deps    = deps;
+    info->width = w;
+    info->deps = deps;
   }
 
   std::ostringstream oss;
-  oss << "\\<lparr>nid = " << node_id(node) << ", op = " << op_expr << ", width = " << w << ", deps = " << nat_list(deps)
-      << "\\<rparr>";
+  oss << "\\<lparr>nid = " << node_id(node) << ", op = " << op_expr << ", width = " << w << ", deps = " << nat_list(deps) << "\\<rparr>";
   return oss.str();
 }
 
-void emit_memory_cert_stub_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::vector<Node>& flop_nodes,
-                                  const std::vector<Node>& memory_nodes) {
+void emit_memory_cert_stub_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::vector<Node>& flop_nodes, const std::vector<Node>& memory_nodes) {
   const std::string model_theory = ctx.top_name + "_Lgraph";
-  const std::string cert_theory  = ctx.top_name + "_Lgraph_Cert";
-  const std::string path         = ctx.output_dir + "/" + cert_theory + ".thy";
-  std::ofstream     ofs(path);
+  const std::string cert_theory = ctx.top_name + "_Lgraph_Cert";
+  const std::string path = ctx.output_dir + "/" + cert_theory + ".thy";
+  std::ofstream ofs(path);
   if (!ofs) {
     std::cerr << "pass.isabelle could not write " << path << "\n";
     return;
@@ -1120,11 +1082,9 @@ void emit_memory_cert_stub_theory(const Ctx& ctx, const std::vector<Node>& topo,
   ofs << "  \"" << ctx.top_name << "_memory_count = " << memory_nodes.size() << "\"\n\n";
 
   ofs << "lemma " << ctx.top_name << "_certificate_counts:\n";
-  ofs << "  \"" << ctx.top_name << "_node_count = " << topo.size() << " \\<and> " << ctx.top_name
-      << "_flop_count = " << flop_nodes.size() << " \\<and> " << ctx.top_name << "_memory_count = " << memory_nodes.size()
-      << "\"\n";
-  ofs << "  by (simp add: " << ctx.top_name << "_node_count_def " << ctx.top_name << "_flop_count_def " << ctx.top_name
-      << "_memory_count_def)\n\n";
+  ofs << "  \"" << ctx.top_name << "_node_count = " << topo.size() << " \\<and> " << ctx.top_name << "_flop_count = " << flop_nodes.size() << " \\<and> "
+      << ctx.top_name << "_memory_count = " << memory_nodes.size() << "\"\n";
+  ofs << "  by (simp add: " << ctx.top_name << "_node_count_def " << ctx.top_name << "_flop_count_def " << ctx.top_name << "_memory_count_def)\n\n";
 
   ofs << "text \\<open>\n";
   ofs << "  This design contains preserved LGraph Memory nodes.  The executable\n";
@@ -1138,44 +1098,43 @@ void emit_memory_cert_stub_theory(const Ctx& ctx, const std::vector<Node>& topo,
 
   ofs << "end\n";
 
-  std::cout << "pass.isabelle: " << ctx.base_name << " -> " << path << " (memory certificate stub: " << topo.size()
-            << " internal nodes, " << flop_nodes.size() << " flops, " << memory_nodes.size() << " memories)\n";
+  std::cout << "pass.isabelle: " << ctx.base_name << " -> " << path << " (memory certificate stub: " << topo.size() << " internal nodes, " << flop_nodes.size()
+            << " flops, " << memory_nodes.size() << " memories)\n";
 }
 
-void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::vector<Node>& flop_nodes,
-                      const absl::flat_hash_set<uint32_t>& flop_nids, const std::map<std::string, Node_pin>& out_drivers,
-                      const std::map<uint32_t, Node_pin>& flop_din, const std::map<uint32_t, Node_pin>& flop_reset,
-                      const std::map<uint32_t, Node_pin>& flop_enable) {
+void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::vector<Node>& flop_nodes, const absl::flat_hash_set<uint32_t>& flop_nids,
+                      const std::map<std::string, Node_pin>& out_drivers, const std::map<uint32_t, Node_pin>& flop_din,
+                      const std::map<uint32_t, Node_pin>& flop_reset, const std::map<uint32_t, Node_pin>& flop_enable) {
   (void)flop_nids;
   const std::string model_theory = ctx.top_name + "_Lgraph";
-  const std::string cert_theory  = ctx.top_name + "_Lgraph_Cert";
-  const std::string path         = ctx.output_dir + "/" + cert_theory + ".thy";
-  std::ofstream     ofs(path);
+  const std::string cert_theory = ctx.top_name + "_Lgraph_Cert";
+  const std::string path = ctx.output_dir + "/" + cert_theory + ".thy";
+  std::ofstream ofs(path);
   if (!ofs) {
     std::cerr << "pass.isabelle could not write " << path << "\n";
     return;
   }
 
-  const std::string node_count_name  = ctx.top_name + "_node_count";
-  const std::string flop_count_name  = ctx.top_name + "_flop_count";
-  const std::string certs_name       = ctx.top_name + "_node_certs";
+  const std::string node_count_name = ctx.top_name + "_node_count";
+  const std::string flop_count_name = ctx.top_name + "_flop_count";
+  const std::string certs_name = ctx.top_name + "_node_certs";
   const std::string cert_chunks_name = ctx.top_name + "_node_cert_chunks";
-  const std::string id_chunks_name   = ctx.top_name + "_cert_id_chunks";
-  const std::string all_ids_name     = ctx.top_name + "_cert_all_ids";
-  const std::string topo_name        = ctx.top_name + "_cert_topo";
-  const std::string sources_name     = ctx.top_name + "_cert_sources";
-  const std::string nodes_name       = ctx.top_name + "_cert_nodes";
-  const std::string graph_name       = ctx.top_name + "_graph_cert";
-  const std::string wf_bool_name     = ctx.top_name + "_graph_cert_wf_bool";
-  const std::string source_env_name  = ctx.top_name + "_source_env";
-  const std::string outputs_name     = ctx.top_name + "_outputs_from_cert";
-  const std::string next_name        = ctx.top_name + "_next_state_from_cert";
-  const std::string cert_step_name   = ctx.top_name + "_cert_step";
+  const std::string id_chunks_name = ctx.top_name + "_cert_id_chunks";
+  const std::string all_ids_name = ctx.top_name + "_cert_all_ids";
+  const std::string topo_name = ctx.top_name + "_cert_topo";
+  const std::string sources_name = ctx.top_name + "_cert_sources";
+  const std::string nodes_name = ctx.top_name + "_cert_nodes";
+  const std::string graph_name = ctx.top_name + "_graph_cert";
+  const std::string wf_bool_name = ctx.top_name + "_graph_cert_wf_bool";
+  const std::string source_env_name = ctx.top_name + "_source_env";
+  const std::string outputs_name = ctx.top_name + "_outputs_from_cert";
+  const std::string next_name = ctx.top_name + "_next_state_from_cert";
+  const std::string cert_step_name = ctx.top_name + "_cert_step";
 
-  Cert_build                  build;
-  std::vector<std::string>    internal_exprs;
-  std::vector<std::string>    internal_op_tags;
-  std::vector<uint32_t>       internal_ids;
+  Cert_build build;
+  std::vector<std::string> internal_exprs;
+  std::vector<std::string> internal_op_tags;
+  std::vector<uint32_t> internal_ids;
   std::vector<Cert_node_info> internal_infos;  // structured form, for the bridge
   internal_exprs.reserve(topo.size());
   internal_op_tags.reserve(topo.size());
@@ -1193,7 +1152,7 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
   std::map<std::string, uint32_t> out_driver_ids;
   for (const auto& kv : ctx.output_field) {
     const auto& out_name = kv.first;
-    auto        drv      = out_drivers.find(out_name);
+    auto drv = out_drivers.find(out_name);
     if (drv != out_drivers.end()) {
       out_driver_ids[out_name] = cert_dep_id(ctx, build, drv->second, ctx.output_width.at(out_name));
     }
@@ -1202,7 +1161,7 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
   std::map<uint32_t, uint32_t> flop_din_ids, flop_reset_ids, flop_enable_ids;
   for (const auto& fn : flop_nodes) {
     auto fid = node_id(fn);
-    auto fw  = ctx.flop_width.at(fid);
+    auto fw = ctx.flop_width.at(fid);
     if (auto it = flop_din.find(fid); it != flop_din.end()) {
       flop_din_ids[fid] = cert_dep_id(ctx, build, it->second, fw);
     }
@@ -1213,21 +1172,20 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
       flop_enable_ids[fid] = cert_dep_id(ctx, build, it->second, 1);
     }
     build.source_ids.insert(fid);
-    build.source_exprs[fid]  = bv_of_word_expr(ctx.flop_field.at(fid) + " s", fw);
+    build.source_exprs[fid] = bv_of_word_expr(ctx.flop_field.at(fid) + " s", fw);
     build.source_widths[fid] = fw;
   }
 
   std::vector<std::string> const_exprs;
   std::vector<std::string> const_op_tags;
-  std::vector<uint32_t>    const_ids;
+  std::vector<uint32_t> const_ids;
   const_exprs.reserve(build.const_pins.size());
   const_op_tags.reserve(build.const_pins.size());
   const_ids.reserve(build.const_pins.size());
   for (const auto& kv : build.const_pins) {
     const auto id_it = build.const_ids.find(kv.first);
     if (id_it == build.const_ids.end()) {
-      fatal(ctx,
-            "internal: missing synthetic certificate id for const node n_" + std::to_string(static_cast<uint64_t>(kv.first.first)));
+      fatal(ctx, "internal: missing synthetic certificate id for const node n_" + std::to_string(static_cast<uint64_t>(kv.first.first)));
     }
     const_exprs.push_back(cert_const_pin_expr(ctx, kv.second, id_it->second, kv.first.second));
     const_op_tags.push_back("Op_Const");
@@ -1236,7 +1194,7 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
 
   std::vector<std::string> all_exprs;
   std::vector<std::string> all_op_tags;
-  std::vector<uint32_t>    all_ids;
+  std::vector<uint32_t> all_ids;
   all_exprs.reserve(const_exprs.size() + internal_exprs.size());
   all_op_tags.reserve(const_op_tags.size() + internal_op_tags.size());
   all_ids.reserve(const_ids.size() + internal_ids.size());
@@ -1248,17 +1206,17 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
   all_ids.insert(all_ids.end(), internal_ids.begin(), internal_ids.end());
 
   std::vector<uint32_t> source_ids(build.source_ids.begin(), build.source_ids.end());
-  const size_t          chunk_size       = ctx.cert_chunk_size == 0 ? 25 : ctx.cert_chunk_size;
-  const size_t          full_chunk_count = (all_exprs.size() + chunk_size - 1) / chunk_size;
-  const bool            chunk_limited    = ctx.cert_chunk_limit != 0 && ctx.cert_chunk_limit < full_chunk_count;
-  const size_t          chunk_count      = chunk_limited ? ctx.cert_chunk_limit : full_chunk_count;
-  std::cerr << "pass.isabelle cert chunks for " << ctx.top_name << ": total_nodes=" << all_exprs.size()
-            << " chunk_size=" << chunk_size << " emitted_chunks=" << chunk_count << " full_chunks=" << full_chunk_count << "\n";
+  const size_t chunk_size = ctx.cert_chunk_size == 0 ? 25 : ctx.cert_chunk_size;
+  const size_t full_chunk_count = (all_exprs.size() + chunk_size - 1) / chunk_size;
+  const bool chunk_limited = ctx.cert_chunk_limit != 0 && ctx.cert_chunk_limit < full_chunk_count;
+  const size_t chunk_count = chunk_limited ? ctx.cert_chunk_limit : full_chunk_count;
+  std::cerr << "pass.isabelle cert chunks for " << ctx.top_name << ": total_nodes=" << all_exprs.size() << " chunk_size=" << chunk_size
+            << " emitted_chunks=" << chunk_count << " full_chunks=" << full_chunk_count << "\n";
   for (size_t chunk = 0; chunk < chunk_count; ++chunk) {
-    const size_t begin            = chunk * chunk_size;
-    const size_t end              = std::min(begin + chunk_size, all_exprs.size());
-    const bool   const_only_chunk = end <= const_exprs.size();
-    const bool   simple_chunk     = !const_only_chunk && is_simple_cert_chunk(all_op_tags, begin, end);
+    const size_t begin = chunk * chunk_size;
+    const size_t end = std::min(begin + chunk_size, all_exprs.size());
+    const bool const_only_chunk = end <= const_exprs.size();
+    const bool simple_chunk = !const_only_chunk && is_simple_cert_chunk(all_op_tags, begin, end);
     std::cerr << "  chunk " << chunk << ": nodes=" << (end - begin)
               << " class=" << (const_only_chunk ? "const-only" : (simple_chunk ? "simple-mixed" : "unsupported-mixed")) << " ops={"
               << chunk_op_summary(all_op_tags, begin, end) << "}\n";
@@ -1282,13 +1240,12 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
   ofs << "  \"" << flop_count_name << " = " << flop_nodes.size() << "\"\n\n";
 
   ofs << "lemma " << ctx.top_name << "_certificate_counts:\n";
-  ofs << "  \"" << node_count_name << " = " << topo.size() << " \\<and> " << flop_count_name << " = " << flop_nodes.size()
-      << "\"\n";
+  ofs << "  \"" << node_count_name << " = " << topo.size() << " \\<and> " << flop_count_name << " = " << flop_nodes.size() << "\"\n";
   ofs << "  by (simp add: " << node_count_name << "_def " << flop_count_name << "_def)\n\n";
 
   for (size_t chunk = 0; chunk < chunk_count; ++chunk) {
     const size_t begin = chunk * chunk_size;
-    const size_t end   = std::min(begin + chunk_size, all_exprs.size());
+    const size_t end = std::min(begin + chunk_size, all_exprs.size());
     ofs << "definition " << certs_name << "_" << chunk << " :: \"node_cert list\" where\n";
     ofs << "  \"" << certs_name << "_" << chunk << " = [\n";
     for (size_t i = begin; i < end; ++i) {
@@ -1370,14 +1327,14 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
         continue;  // already diagnosed above
       }
       const uint32_t cid = id_it->second;
-      const uint32_t cw  = kv.first.second;
+      const uint32_t cw = kv.first.second;
       ofs << "definition " << ctx.top_name << "_fv" << cid << " :: \"" << ctx.top_name << "_in \\<Rightarrow> ";
       if (seq) {
         ofs << ctx.top_name << "_state \\<Rightarrow> ";
       }
       ofs << cw << " word\" where\n";
-      ofs << "  \"" << ctx.top_name << "_fv" << cid << ctx.fv_args << " = ("
-          << lit_const_at(ctx, pin_node(kv.second), pin_const_value(kv.second), cw) << ")\"\n\n";
+      ofs << "  \"" << ctx.top_name << "_fv" << cid << ctx.fv_args << " = (" << lit_const_at(ctx, pin_node(kv.second), pin_const_value(kv.second), cw)
+          << ")\"\n\n";
     }
   }
 
@@ -1413,9 +1370,9 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
     if (!first_out) {
       ofs << ", ";
     }
-    first_out            = false;
+    first_out = false;
     const auto& out_name = kv.first;
-    auto        id_it    = out_driver_ids.find(out_name);
+    auto id_it = out_driver_ids.find(out_name);
     if (id_it == out_driver_ids.end()) {
       ofs << kv.second << " = " << lit_zero(ctx.output_width.at(out_name));
     } else {
@@ -1434,25 +1391,24 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
     for (const auto& fn : flop_nodes) {
       auto fid = node_id(fn);
       auto fld = ctx.flop_field.at(fid);
-      auto fw  = ctx.flop_width.at(fid);
+      auto fw = ctx.flop_width.at(fid);
       if (!first_flop) {
         ofs << ", ";
       }
-      first_flop         = false;
+      first_flop = false;
       const auto current = word_of_bv_expr("rho", fid, fw);
-      const auto din     = flop_din_ids.count(fid) ? word_of_bv_expr("rho", flop_din_ids.at(fid), fw) : lit_zero(fw);
-      auto       reset = flop_reset_ids.count(fid) ? "(bv_nonzero (rho " + std::to_string(flop_reset_ids.at(fid)) + "))" : "False";
+      const auto din = flop_din_ids.count(fid) ? word_of_bv_expr("rho", flop_din_ids.at(fid), fw) : lit_zero(fw);
+      auto reset = flop_reset_ids.count(fid) ? "(bv_nonzero (rho " + std::to_string(flop_reset_ids.at(fid)) + "))" : "False";
       if (flop_reset_ids.contains(fid) && ctx.active_low_reset.contains(fid)) {
         reset = "(\\<not> " + reset + ")";
       }
-      const auto enable
-          = flop_enable_ids.count(fid) ? "(bv_nonzero (rho " + std::to_string(flop_enable_ids.at(fid)) + "))" : "True";
+      const auto enable = flop_enable_ids.count(fid) ? "(bv_nonzero (rho " + std::to_string(flop_enable_ids.at(fid)) + "))" : "True";
       ofs << fld << " = flop_next " << reset << " " << ctx.reset_value.at(fid) << " " << enable << " " << din << " " << current;
     }
     ofs << "\\<rparr>\"\n\n";
 
-    ofs << "definition " << cert_step_name << " :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name
-        << "_state \\<Rightarrow> " << ctx.top_name << "_state \\<times> " << ctx.top_name << "_out\" where\n";
+    ofs << "definition " << cert_step_name << " :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name << "_state \\<Rightarrow> " << ctx.top_name
+        << "_state \\<times> " << ctx.top_name << "_out\" where\n";
     ofs << "  \"" << cert_step_name << " i s =\n";
     ofs << "     (let rho = eval_graph (topo " << graph_name << ") " << graph_name << " (" << source_env_name << " i s)\n";
     ofs << "      in (" << next_name << " rho, " << outputs_name << " rho))\"\n\n";
@@ -1463,10 +1419,10 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
 
   if (ctx.cert_wf == CertWFMode::Chunked) {
     for (size_t chunk = 0; chunk < chunk_count; ++chunk) {
-      const size_t begin            = chunk * chunk_size;
-      const size_t end              = std::min(begin + chunk_size, all_exprs.size());
-      const bool   const_only_chunk = end <= const_exprs.size();
-      const bool   simple_chunk     = !const_only_chunk && is_simple_cert_chunk(all_op_tags, begin, end);
+      const size_t begin = chunk * chunk_size;
+      const size_t end = std::min(begin + chunk_size, all_exprs.size());
+      const bool const_only_chunk = end <= const_exprs.size();
+      const bool simple_chunk = !const_only_chunk && is_simple_cert_chunk(all_op_tags, begin, end);
 
       ofs << "lemma " << ctx.top_name << "_cert_chunk_" << chunk << "_ids:\n";
       ofs << "  \"map nid " << certs_name << "_" << chunk << " = " << certs_name << "_ids_" << chunk << "\"\n";
@@ -1483,8 +1439,7 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
 
         ofs << "lemma " << ctx.top_name << "_cert_chunk_" << chunk << "_ids_subset:\n";
         ofs << "  \"set (map nid " << certs_name << "_" << chunk << ") \\<subseteq> set " << all_ids_name << "\"\n";
-        ofs << "  by (auto simp add: " << all_ids_name << "_def " << id_chunks_name << "_def " << certs_name << "_ids_" << chunk
-            << "_def)\n\n";
+        ofs << "  by (auto simp add: " << all_ids_name << "_def " << id_chunks_name << "_def " << certs_name << "_ids_" << chunk << "_def)\n\n";
 
         ofs << "lemma " << ctx.top_name << "_cert_chunk_" << chunk << "_ids_disjoint:\n";
         ofs << "  \"set (map nid " << certs_name << "_" << chunk << ") \\<inter> set " << sources_name << " = {}\"\n";
@@ -1498,9 +1453,9 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
         ofs << "        " << ctx.top_name << "_cert_chunk_" << chunk << "_ids_disjoint\n";
         ofs << "  by (rule const_node_cert_chunk_wf_bool_sound)\n\n";
       } else if (simple_chunk) {
-        const auto        deps         = chunk_dep_ids(all_exprs, begin, end);
-        const auto        proof_chunks = needed_id_chunks(deps, all_ids, chunk_size, chunk_count);
-        const std::string deps_name    = ctx.top_name + "_cert_chunk_" + std::to_string(chunk) + "_deps";
+        const auto deps = chunk_dep_ids(all_exprs, begin, end);
+        const auto proof_chunks = needed_id_chunks(deps, all_ids, chunk_size, chunk_count);
+        const std::string deps_name = ctx.top_name + "_cert_chunk_" + std::to_string(chunk) + "_deps";
 
         ofs << "definition " << deps_name << " :: \"nat list\" where\n";
         ofs << "  \"" << deps_name << " = " << nat_list(deps) << "\"\n\n";
@@ -1520,16 +1475,14 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
 
         ofs << "lemma " << ctx.top_name << "_cert_chunk_" << chunk << "_ids_subset:\n";
         ofs << "  \"set (map nid " << certs_name << "_" << chunk << ") \\<subseteq> set " << all_ids_name << "\"\n";
-        ofs << "  by (auto simp add: " << all_ids_name << "_def " << id_chunks_name << "_def " << certs_name << "_ids_" << chunk
-            << "_def)\n\n";
+        ofs << "  by (auto simp add: " << all_ids_name << "_def " << id_chunks_name << "_def " << certs_name << "_ids_" << chunk << "_def)\n\n";
 
         ofs << "lemma " << ctx.top_name << "_cert_chunk_" << chunk << "_ids_disjoint:\n";
         ofs << "  \"set (map nid " << certs_name << "_" << chunk << ") \\<inter> set " << sources_name << " = {}\"\n";
         ofs << "  by (simp add: " << certs_name << "_" << chunk << "_def " << sources_name << "_def)\n\n";
 
         ofs << "lemma " << ctx.top_name << "_cert_chunk_" << chunk << "_deps_subset:\n";
-        ofs << "  \"set (node_cert_deps " << certs_name << "_" << chunk << ") \\<subseteq> set " << all_ids_name
-            << " \\<union> set " << sources_name << "\"\n";
+        ofs << "  \"set (node_cert_deps " << certs_name << "_" << chunk << ") \\<subseteq> set " << all_ids_name << " \\<union> set " << sources_name << "\"\n";
         ofs << "  using " << ctx.top_name << "_cert_chunk_" << chunk << "_deps\n";
         for (auto proof_chunk : proof_chunks) {
           ofs << "        " << ctx.top_name << "_cert_chunk_" << proof_chunk << "_ids_subset\n";
@@ -1543,21 +1496,18 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
 
         ofs << "lemma " << ctx.top_name << "_cert_chunk_" << chunk << "_ok:\n";
         ofs << "  \"node_cert_chunk_wf_bool " << all_ids_name << " " << sources_name << " " << certs_name << "_" << chunk << "\"\n";
-        ofs << "  by (rule simple_node_cert_chunk_wf_bool_sound'[OF " << ctx.top_name << "_cert_chunk_" << chunk << "_shape "
-            << ctx.top_name << "_cert_chunk_" << chunk << "_deps_subset " << ctx.top_name << "_cert_chunk_" << chunk
-            << "_ids_distinct " << ctx.top_name << "_cert_chunk_" << chunk << "_ids_subset " << ctx.top_name << "_cert_chunk_"
-            << chunk << "_ids_disjoint])\n\n";
+        ofs << "  by (rule simple_node_cert_chunk_wf_bool_sound'[OF " << ctx.top_name << "_cert_chunk_" << chunk << "_shape " << ctx.top_name << "_cert_chunk_"
+            << chunk << "_deps_subset " << ctx.top_name << "_cert_chunk_" << chunk << "_ids_distinct " << ctx.top_name << "_cert_chunk_" << chunk
+            << "_ids_subset " << ctx.top_name << "_cert_chunk_" << chunk << "_ids_disjoint])\n\n";
       } else {
         if (ctx.cert_wf_fallback == CertWFFallback::Fail) {
-          fatal(ctx,
-                "unsupported mixed certificate chunk " + std::to_string(chunk) + " for " + ctx.top_name
-                    + " under cert_wf_fallback:fail; ops={" + chunk_op_summary(all_op_tags, begin, end) + "}");
+          fatal(ctx, "unsupported mixed certificate chunk " + std::to_string(chunk) + " for " + ctx.top_name + " under cert_wf_fallback:fail; ops={"
+                         + chunk_op_summary(all_op_tags, begin, end) + "}");
         }
         ofs << "lemma " << ctx.top_name << "_cert_chunk_" << chunk << "_ok:\n";
         ofs << "  \"node_cert_chunk_wf_bool " << all_ids_name << " " << sources_name << " " << certs_name << "_" << chunk << "\"\n";
         if (ctx.cert_wf_fallback == CertWFFallback::Sorry) {
-          ofs << "  sorry (* placeholder: unsupported mixed certificate chunk; ops={" << chunk_op_summary(all_op_tags, begin, end)
-              << "} *)\n\n";
+          ofs << "  sorry (* placeholder: unsupported mixed certificate chunk; ops={" << chunk_op_summary(all_op_tags, begin, end) << "} *)\n\n";
         } else {
           ofs << "  by eval\n\n";
         }
@@ -1596,8 +1546,7 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
 
     if (chunk_limited) {
       ofs << "text \\<open>\n";
-      ofs << "  cert_chunk_limit emitted only " << chunk_count << " of " << full_chunk_count
-          << " chunks.  This theory is for proof-shape\n";
+      ofs << "  cert_chunk_limit emitted only " << chunk_count << " of " << full_chunk_count << " chunks.  This theory is for proof-shape\n";
       ofs << "  benchmarking and intentionally does not state graph_cert_wf for\n";
       ofs << "  the full design certificate.\n";
       ofs << "\\<close>\n\n";
@@ -1614,10 +1563,9 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
       ofs << "theorem " << ctx.top_name << "_graph_cert_wf:\n";
       ofs << "  \"graph_cert_wf " << graph_name << "\"\n";
       ofs << "  unfolding " << graph_name << "_def " << topo_name << "_def " << nodes_name << "_def " << certs_name << "_def\n";
-      ofs << "  by (rule graph_cert_wf_from_chunk_checks[where chunks=" << cert_chunks_name << " and id_chunks=" << id_chunks_name
-          << "],\n";
-      ofs << "      simp_all add: " << ctx.top_name << "_cert_chunks_ids " << ctx.top_name << "_cert_all_ids_distinct "
-          << ctx.top_name << "_cert_sources_distinct " << ctx.top_name << "_cert_chunks_ok " << all_ids_name << "_def)\n\n";
+      ofs << "  by (rule graph_cert_wf_from_chunk_checks[where chunks=" << cert_chunks_name << " and id_chunks=" << id_chunks_name << "],\n";
+      ofs << "      simp_all add: " << ctx.top_name << "_cert_chunks_ids " << ctx.top_name << "_cert_all_ids_distinct " << ctx.top_name
+          << "_cert_sources_distinct " << ctx.top_name << "_cert_chunks_ok " << all_ids_name << "_def)\n\n";
     }
   } else if (ctx.cert_wf == CertWFMode::Eval) {
     ofs << "lemma " << ctx.top_name << "_graph_cert_wf_bool:\n";
@@ -1630,10 +1578,8 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
 
     ofs << "theorem " << ctx.top_name << "_graph_cert_wf:\n";
     ofs << "  \"graph_cert_wf " << graph_name << "\"\n";
-    ofs << "  unfolding " << graph_name << "_def " << topo_name << "_def " << nodes_name << "_def "
-        << ctx.top_name << "_cert_all_ids_eq_map_nid\n";
-    ofs << "  by (rule graph_cert_wf_bool_sound[OF " << ctx.top_name << "_graph_cert_wf_bool[unfolded "
-        << wf_bool_name << "_def]])\n\n";
+    ofs << "  unfolding " << graph_name << "_def " << topo_name << "_def " << nodes_name << "_def " << ctx.top_name << "_cert_all_ids_eq_map_nid\n";
+    ofs << "  by (rule graph_cert_wf_bool_sound[OF " << ctx.top_name << "_graph_cert_wf_bool[unfolded " << wf_bool_name << "_def]])\n\n";
   } else if (ctx.cert_wf == CertWFMode::Sorry) {
     ofs << "lemma " << ctx.top_name << "_graph_cert_wf_bool:\n";
     ofs << "  \"" << wf_bool_name << "\"\n";
@@ -1700,15 +1646,14 @@ void emit_cert_theory(const Ctx& ctx, const std::vector<Node>& topo, const std::
 
   ofs << "end\n";
 
-  std::cout << "pass.isabelle: " << ctx.base_name << " -> " << path << " (" << topo.size() << " internal nodes, "
-            << build.const_pins.size() << " const nodes, " << build.source_ids.size() << " source nodes, " << flop_nodes.size()
-            << " flops)\n";
+  std::cout << "pass.isabelle: " << ctx.base_name << " -> " << path << " (" << topo.size() << " internal nodes, " << build.const_pins.size() << " const nodes, "
+            << build.source_ids.size() << " source nodes, " << flop_nodes.size() << " flops)\n";
 }
 
 // Emit the inline Isabelle expression for a node (no surrounding `let n_<id>`).
 std::string emit_node_expr(const Ctx& ctx, const Node& node) {
   const auto op = node_op(node);
-  const auto w  = node_is_memory(node) ? memory_info_for(ctx, node).bits : node_width(ctx, node);
+  const auto w = node_is_memory(node) ? memory_info_for(ctx, node).bits : node_width(ctx, node);
 
   // Gather sink edges grouped by pin.
   // For multi-driver pin groups (Sum's A/B, EQ's variadic A, And's variadic A,
@@ -1722,7 +1667,7 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
       // pid per operand (graph/cell.hpp's ONE DRIVER PER SINK PIN block).
       std::vector<std::string> a_terms, b_terms;
       for (const auto& e : inp_sinks_ordered(node)) {
-        auto pid  = Ntype::sink_bank(Ntype_op::Sum, e.get_port_id());
+        auto pid = Ntype::sink_bank(Ntype_op::Sum, e.get_port_id());
         auto expr = ucast_pin_at(ctx, e.get_driver_pin(), w);
         if (pid == 0) {
           a_terms.push_back(expr);
@@ -1805,7 +1750,7 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
       std::vector<std::string> bools;
       for (const auto& e : inp_sinks_ordered(node)) {
         const auto drv = e.get_driver_pin();
-        auto       ew  = pin_width(ctx, drv, node);
+        auto ew = pin_width(ctx, drv, node);
         bools.push_back("(" + driver_expr_at(ctx, drv, ew) + ") \\<noteq> 0");
       }
       if (bools.empty()) {
@@ -1821,9 +1766,9 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
 
     case Ntype_op::Not: {
       Node_pin a;
-      bool     have = false;
+      bool have = false;
       for (const auto& e : inp_sinks_ordered(node)) {
-        a    = e.get_driver_pin();
+        a = e.get_driver_pin();
         have = true;
         break;
       }
@@ -1848,20 +1793,18 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
         drivers.push_back(p.second);
       }
       if (drivers.size() != 2) {
-        fatal(
-            ctx,
-            "LT/GT node n_" + std::to_string(node_id(node)) + " has " + std::to_string(drivers.size()) + " inputs; v1 expects 2.");
+        fatal(ctx, "LT/GT node n_" + std::to_string(node_id(node)) + " has " + std::to_string(drivers.size()) + " inputs; v1 expects 2.");
       }
-      uint32_t    wa    = pin_width(ctx, drivers[0], node);
-      uint32_t    wb    = pin_width(ctx, drivers[1], node);
-      uint32_t    cmp_w = std::max(wa, wb);
-      const char* cmp   = (op == Ntype_op::LT) ? "<" : ">";
+      uint32_t wa = pin_width(ctx, drivers[0], node);
+      uint32_t wb = pin_width(ctx, drivers[1], node);
+      uint32_t cmp_w = std::max(wa, wb);
+      const char* cmp = (op == Ntype_op::LT) ? "<" : ">";
       if (node_output_is_signed(node)) {
-        return "(if sint " + ucast_pin_at(ctx, drivers[0], cmp_w) + " " + cmp + " sint " + ucast_pin_at(ctx, drivers[1], cmp_w)
-               + " then " + lit_one(1) + " else " + lit_zero(1) + ")";
+        return "(if sint " + ucast_pin_at(ctx, drivers[0], cmp_w) + " " + cmp + " sint " + ucast_pin_at(ctx, drivers[1], cmp_w) + " then " + lit_one(1)
+               + " else " + lit_zero(1) + ")";
       }
-      return "(if " + ucast_pin_at(ctx, drivers[0], cmp_w) + " " + cmp + " " + ucast_pin_at(ctx, drivers[1], cmp_w) + " then "
-             + lit_one(1) + " else " + lit_zero(1) + ")";
+      return "(if " + ucast_pin_at(ctx, drivers[0], cmp_w) + " " + cmp + " " + ucast_pin_at(ctx, drivers[1], cmp_w) + " then " + lit_one(1) + " else "
+             + lit_zero(1) + ")";
     }
 
     case Ntype_op::EQ: {
@@ -1880,22 +1823,22 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
         eq_w = std::max(eq_w, pin_width(ctx, dp, node));
       }
       const std::string head = ucast_pin_at(ctx, drivers[0], eq_w);
-      std::string       conj;
+      std::string conj;
       for (size_t i = 1; i < drivers.size(); ++i) {
         const auto t = ucast_pin_at(ctx, drivers[i], eq_w) + " = " + head;
-        conj         = (i == 1) ? t : (conj + " \\<and> " + t);
+        conj = (i == 1) ? t : (conj + " \\<and> " + t);
       }
       return "(if " + conj + " then " + lit_one(1) + " else " + lit_zero(1) + ")";
     }
 
     case Ntype_op::SHL: {
-      Node_pin              a;
+      Node_pin a;
       std::vector<Node_pin> bs;
-      bool                  have_a = false;
+      bool have_a = false;
       for (const auto& e : inp_sinks_ordered(node)) {
         auto pname = sink_pin_name(e);
         if (pname == "a" || e.get_port_id() == 0) {
-          a      = e.get_driver_pin();
+          a = e.get_driver_pin();
           have_a = true;
         } else if (pname == "B" || pname == "b" || e.get_port_id() == 1) {
           bs.push_back(e.get_driver_pin());
@@ -1927,25 +1870,25 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
     }
 
     case Ntype_op::SRA: {
-      Node_pin                 a, b;
-      bool                     have_a = false, have_b = false;
-      std::vector<Node_pin>    ordered;
+      Node_pin a, b;
+      bool have_a = false, have_b = false;
+      std::vector<Node_pin> ordered;
       std::vector<std::string> pins;
       for (const auto& e : inp_sinks_ordered(node)) {
         ordered.push_back(e.get_driver_pin());
         auto pname = sink_pin_name(e);
         pins.push_back(pname + "#" + std::to_string(e.get_port_id()));
         if (pname == "a" || e.get_port_id() == 0) {
-          a      = e.get_driver_pin();
+          a = e.get_driver_pin();
           have_a = true;
         } else if (pname == "B" || pname == "b" || e.get_port_id() == 1) {
-          b      = e.get_driver_pin();
+          b = e.get_driver_pin();
           have_b = true;
         }
       }
       if ((!have_a || !have_b) && ordered.size() == 2) {
-        a      = ordered[0];
-        b      = ordered[1];
+        a = ordered[0];
+        b = ordered[1];
         have_a = true;
         have_b = true;
       }
@@ -1976,23 +1919,22 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
       }
       // sem_sra returns the operand width. Widen its result with the sign
       // intact; truncating with scast also preserves the low result bits.
-      return "((scast (sem_sra " + ucast_pin_at(ctx, a, value_w) + " " + shift_amount_expr_at(ctx, b, shift_w)
-             + ") :: " + std::to_string(w) + " word))";
+      return "((scast (sem_sra " + ucast_pin_at(ctx, a, value_w) + " " + shift_amount_expr_at(ctx, b, shift_w) + ") :: " + std::to_string(w) + " word))";
     }
 
     case Ntype_op::Mux: {
       // pin 0 = selector; pin 1..k = data options
-      Node_pin                sel;
-      bool                    have_sel = false;
+      Node_pin sel;
+      bool have_sel = false;
       // Collect drivers indexed by pid (1, 2, 3, ...)
       std::map<int, Node_pin> options;
-      uint32_t                sel_w = 0;
+      uint32_t sel_w = 0;
       for (const auto& e : inp_sinks_ordered(node)) {
         int pid = e.get_port_id();
         if (pid == 0) {
-          sel      = e.get_driver_pin();
+          sel = e.get_driver_pin();
           have_sel = true;
-          sel_w    = pin_width(ctx, e.get_driver_pin(), node);
+          sel_w = pin_width(ctx, e.get_driver_pin(), node);
         } else {
           options[pid] = e.get_driver_pin();
         }
@@ -2005,13 +1947,12 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
       if (options.size() == 2 && sel_w == 1) {
         // pid 1 = false / sel == 0; pid 2 = true / sel == 1
         const auto& false_drv = options.at(1);
-        const auto& true_drv  = options.at(2);
-        return "(if (" + sel_e + ") \\<noteq> 0 then " + ucast_pin_at(ctx, true_drv, w) + " else " + ucast_pin_at(ctx, false_drv, w)
-               + ")";
+        const auto& true_drv = options.at(2);
+        return "(if (" + sel_e + ") \\<noteq> 0 then " + ucast_pin_at(ctx, true_drv, w) + " else " + ucast_pin_at(ctx, false_drv, w) + ")";
       }
       // Form B (n-way numeric, totalized)
       std::string out = "(";
-      size_t      idx = 0;
+      size_t idx = 0;
       for (auto& kv : options) {
         out += "if unat (" + sel_e + ") = " + std::to_string(idx) + " then " + ucast_pin_at(ctx, kv.second, w) + " else ";
         ++idx;
@@ -2030,7 +1971,7 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
         }
         return undefined_at(w, reason);
       }
-      uint32_t src_w    = pin_width(ctx, a, node);
+      uint32_t src_w = pin_width(ctx, a, node);
       // The sign position is a VALUE, not a bit slice. LiveHD routinely gives a
       // constant amount a 1-bit pin, and `unat (32 :: 1 word) = 0` silently
       // turns the sign-extend into a no-op. Widen the amount to hold its value,
@@ -2040,8 +1981,8 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
       if (pin_is_const(b)) {
         amount_w = std::max<uint32_t>(amount_w, minimal_unsigned_const_width(pin_const_value(b)));
       }
-      return "((word_of_int (signed_take_bit (unat (" + shift_amount_expr_at(ctx, b, amount_w) + ")) (uint "
-             + ucast_pin_at(ctx, a, src_w) + "))) " + ty_word(w) + ")";
+      return "((word_of_int (signed_take_bit (unat (" + shift_amount_expr_at(ctx, b, amount_w) + ")) (uint " + ucast_pin_at(ctx, a, src_w) + "))) " + ty_word(w)
+             + ")";
     }
 
     case Ntype_op::Get_mask: {
@@ -2050,9 +1991,8 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
         fatal(ctx, "Get_mask requires constant lo/hi endpoints");
       }
       const auto a = livehd::graph_util::get_driver_of_sink_name(node, "a");
-      const auto mask
-          = livehd::graph_util::create_const(*node.get_graph(), livehd::graph_util::mask_window_const(range->first, range->second));
-      const uint32_t src_w  = pin_width(ctx, a, node);
+      const auto mask = livehd::graph_util::create_const(*node.get_graph(), livehd::graph_util::mask_window_const(range->first, range->second));
+      const uint32_t src_w = pin_width(ctx, a, node);
       const uint32_t mask_w = range->second;
       return "((sem_get_mask " + ucast_pin_at(ctx, a, src_w) + " " + driver_expr_at(ctx, mask, mask_w) + ") " + ty_word(w) + ")";
     }
@@ -2062,10 +2002,9 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
       if (!range) {
         fatal(ctx, "Set_mask requires constant lo/hi endpoints");
       }
-      const auto a     = livehd::graph_util::get_driver_of_sink_name(node, "a");
+      const auto a = livehd::graph_util::get_driver_of_sink_name(node, "a");
       const auto value = livehd::graph_util::get_driver_of_sink_name(node, "value");
-      const auto mask
-          = livehd::graph_util::create_const(*node.get_graph(), livehd::graph_util::mask_window_const(range->first, range->second));
+      const auto mask = livehd::graph_util::create_const(*node.get_graph(), livehd::graph_util::mask_window_const(range->first, range->second));
       const uint32_t mask_w = range->second;
       return "(sem_set_mask " + ucast_pin_at(ctx, a, w) + " " + driver_expr_at(ctx, mask, mask_w) + " "
              + driver_expr_at(ctx, value, pin_width(ctx, value, node)) + ")";
@@ -2082,8 +2021,7 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
       // means the cell is malformed.
       const auto lanes = livehd::graph_util::concat_lanes(node);
       if (lanes.empty()) {
-        const auto reason
-            = "Concat node n_" + std::to_string(node_id(node)) + " is malformed (missing lane value or non-constant lane width)";
+        const auto reason = "Concat node n_" + std::to_string(node_id(node)) + " is malformed (missing lane value or non-constant lane width)";
         if (ctx.strict) {
           fatal(ctx, reason + ".");
         }
@@ -2099,10 +2037,8 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
       // then prove the wrong bus.  Hard-fail like the Memory width mismatch
       // below, in strict mode or not.
       if (total > static_cast<int64_t>(w)) {
-        fatal(ctx,
-              "Concat node n_" + std::to_string(node_id(node)) + " assembles " + std::to_string(total)
-                  + " lane bits but its driver pin is stamped " + std::to_string(w)
-                  + " bits; the most significant lanes would be dropped.");
+        fatal(ctx, "Concat node n_" + std::to_string(node_id(node)) + " assembles " + std::to_string(total) + " lane bits but its driver pin is stamped "
+                       + std::to_string(w) + " bits; the most significant lanes would be dropped.");
       }
       if (const auto lane_bad = livehd::graph_util::concat_lane_violation(lanes); !lane_bad.empty()) {
         fatal(ctx, lane_bad);
@@ -2130,9 +2066,8 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
     case Ntype_op::Memory: {
       const auto& mi = memory_info_for(ctx, node);
       if (mi.bits != w) {
-        fatal(ctx,
-              "Memory node n_" + std::to_string(node_id(node)) + " output width " + std::to_string(w)
-                  + " does not match memory bits " + std::to_string(mi.bits));
+        fatal(ctx, "Memory node n_" + std::to_string(node_id(node)) + " output width " + std::to_string(w) + " does not match memory bits "
+                       + std::to_string(mi.bits));
       }
       return memory_read_expr(ctx, mi);
     }
@@ -2160,12 +2095,11 @@ std::string emit_node_expr(const Ctx& ctx, const Node& node) {
 // Reachability: starting from the union of root-set drivers, walk reverse-fanin
 // stopping at primary inputs, flop outputs, and Dlop nodes. Emit a topological
 // order of all reached internal combinational nodes.
-std::vector<Node> reachable_topo_order(Ctx& ctx, const std::vector<Node_pin>& roots,
-                                       const absl::flat_hash_set<uint32_t>& flop_nids) {
-  absl::flat_hash_set<uint32_t>      reached, active;
-  std::vector<Node>                  order;
+std::vector<Node> reachable_topo_order(Ctx& ctx, const std::vector<Node_pin>& roots, const absl::flat_hash_set<uint32_t>& flop_nids) {
+  absl::flat_hash_set<uint32_t> reached, active;
+  std::vector<Node> order;
   std::vector<std::pair<Node, bool>> stack;
-  const auto                         push = [&](const Node_pin& pin) {
+  const auto push = [&](const Node_pin& pin) {
     if (!pin.is_invalid() && !pin_is_input(pin) && !pin_is_const(pin)) {
       const auto node = pin_node(pin);
       if (!flop_nids.contains(node_id(node))) {
@@ -2240,15 +2174,15 @@ void normalize_zero_width_get_masks(const Ctx& ctx, const std::vector<Node>& top
       continue;
     }
 
-    uint32_t    expected = 0;
+    uint32_t expected = 0;
     std::string consumers;
     // Pin-centric: out_sorted_pins() yields this node's CONNECTED driver pins;
     // a driver's fanout stays a SET, so the consumers come from the pin's own
     // out_edges(). Read-only walk.
     for (const auto& dpin : node.out_sorted_pins()) {
       for (const auto& oe : dpin.out_edges()) {
-        const auto ew  = consumer_expected_width(oe.sink);
-        consumers     += " n_" + std::to_string(node_id(pin_node(oe.sink))) + ":" + std::to_string(ew);
+        const auto ew = consumer_expected_width(oe.sink);
+        consumers += " n_" + std::to_string(node_id(pin_node(oe.sink))) + ":" + std::to_string(ew);
         if (ew == 0) {
           continue;
         }
@@ -2261,14 +2195,11 @@ void normalize_zero_width_get_masks(const Ctx& ctx, const std::vector<Node>& top
     }
 
     if (expected == 0) {
-      fatal(ctx,
-            "Get_mask node n_" + std::to_string(node_id(node))
-                + " has zero width and no inferable consumer width; consumers:" + consumers);
+      fatal(ctx, "Get_mask node n_" + std::to_string(node_id(node)) + " has zero width and no inferable consumer width; consumers:" + consumers);
     }
     if (static_cast<size_t>(expected) > ctx.max_width) {
-      fatal(ctx,
-            "Get_mask node n_" + std::to_string(node_id(node)) + " inferred width " + std::to_string(expected)
-                + " > max_width=" + std::to_string(ctx.max_width));
+      fatal(ctx, "Get_mask node n_" + std::to_string(node_id(node)) + " inferred width " + std::to_string(expected)
+                     + " > max_width=" + std::to_string(ctx.max_width));
     }
 
     auto dpin = node.create_driver_pin(0);
@@ -2286,44 +2217,44 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
     return;
   }
   hhds::GraphLibrary reduction_scratch;
-  auto               lowered = livehd::graph_util::lower_counted_reductions_copy(graph, reduction_scratch);
-  auto*              g       = lowered.get();
+  auto lowered = livehd::graph_util::lower_counted_reductions_copy(graph, reduction_scratch);
+  auto* g = lowered.get();
 
   Ctx ctx;
-  ctx.g                = g;
-  ctx.base_name        = std::string(g->get_name());
-  ctx.top_name         = sanitize(ctx.base_name);
-  ctx.strict           = strict;
-  ctx.normalize        = normalize;
-  ctx.max_width        = max_width;
-  ctx.cert_wf          = cert_wf;
+  ctx.g = g;
+  ctx.base_name = std::string(g->get_name());
+  ctx.top_name = sanitize(ctx.base_name);
+  ctx.strict = strict;
+  ctx.normalize = normalize;
+  ctx.max_width = max_width;
+  ctx.cert_wf = cert_wf;
   ctx.cert_wf_fallback = cert_wf_fallback;
-  ctx.cert_chunk_size  = cert_chunk_size;
+  ctx.cert_chunk_size = cert_chunk_size;
   ctx.cert_chunk_limit = cert_chunk_limit;
-  ctx.output_dir       = (path == "/INVALID") ? std::string(".") : path;
+  ctx.output_dir = (path == "/INVALID") ? std::string(".") : path;
 
   // ---- Collect inputs / outputs / flops --------------------------------
-  auto     gio                  = g->get_io();
+  auto gio = g->get_io();
   uint32_t next_input_source_id = 2000000000;
   for (const auto& decl : gio->get_input_pin_decls()) {
-    auto raw             = std::string(decl.name);
-    auto pin             = g->get_input_pin(decl.name);
-    auto fld             = make_field_name("in_", raw, ctx.used_fields);
+    auto raw = std::string(decl.name);
+    auto pin = g->get_input_pin(decl.name);
+    auto fld = make_field_name("in_", raw, ctx.used_fields);
     ctx.input_field[raw] = fld;
-    auto w               = static_cast<uint32_t>(livehd::graph_util::bits_of(pin, *gio, decl.name));
+    auto w = static_cast<uint32_t>(livehd::graph_util::bits_of(pin, *gio, decl.name));
     if (w == 0 || w > ctx.max_width) {
       check_width(ctx, pin_node(pin), w, "input port");
     }
-    ctx.input_width[raw]     = w;
+    ctx.input_width[raw] = w;
     ctx.input_source_id[raw] = next_input_source_id++;
     ctx.name_map_rows.emplace_back("input", raw, fld);
   }
   for (const auto& decl : gio->get_output_pin_decls()) {
-    auto raw              = std::string(decl.name);
-    auto pin              = g->get_output_pin(decl.name);
-    auto fld              = make_field_name("out_", raw, ctx.used_fields);
+    auto raw = std::string(decl.name);
+    auto pin = g->get_output_pin(decl.name);
+    auto fld = make_field_name("out_", raw, ctx.used_fields);
     ctx.output_field[raw] = fld;
-    auto w                = static_cast<uint32_t>(livehd::graph_util::bits_of(pin, *gio, decl.name));
+    auto w = static_cast<uint32_t>(livehd::graph_util::bits_of(pin, *gio, decl.name));
     if (w == 0 || w > ctx.max_width) {
       check_width(ctx, pin_node(pin), w, "output port");
     }
@@ -2332,7 +2263,7 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
   }
 
   // Flops
-  std::vector<Node>             flop_nodes;
+  std::vector<Node> flop_nodes;
   absl::flat_hash_set<uint32_t> flop_nids;
   for (auto node : g->body().nodes()) {
     if (node_is_flop(node)) {
@@ -2352,9 +2283,9 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
       if (flop_raw.empty()) {
         flop_raw = "flop_" + std::to_string(node_id(node));
       }
-      auto fld                      = make_field_name("st_", flop_raw, ctx.used_fields);
+      auto fld = make_field_name("st_", flop_raw, ctx.used_fields);
       ctx.flop_field[node_id(node)] = fld;
-      auto w                        = raw_node_width(node);
+      auto w = raw_node_width(node);
       check_width(ctx, node, w, "flop");
       ctx.flop_width[node_id(node)] = w;
       ctx.name_map_rows.emplace_back("state", flop_raw, fld);
@@ -2364,13 +2295,13 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
   // Preserved LGraph memories become function-valued state fields.  The v1
   // executable model intentionally supports only a conservative async/array
   // subset; parse_memory_info rejects the rest before emission.
-  std::vector<Node>             memory_nodes;
+  std::vector<Node> memory_nodes;
   absl::flat_hash_set<uint32_t> memory_nids;
   for (auto node : g->body().nodes()) {
     if (node_is_memory(node)) {
-      auto        mi = parse_memory_info(ctx, node);
+      auto mi = parse_memory_info(ctx, node);
       std::string mem_raw;
-      auto        nm = livehd::graph_util::node_name_of(node);
+      auto nm = livehd::graph_util::node_name_of(node);
       if (!nm.empty() && nm[0] != '_') {
         mem_raw = std::string(nm);
       }
@@ -2378,7 +2309,7 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
         mem_raw = "memory_" + std::to_string(node_id(node));
       }
       mi.raw_name = mem_raw;
-      mi.field    = make_field_name("st_", mem_raw, ctx.used_fields);
+      mi.field = make_field_name("st_", mem_raw, ctx.used_fields);
       ctx.name_map_rows.emplace_back("memory", mem_raw, mi.field);
       ctx.memory_info[node_id(node)] = mi;
       memory_nodes.emplace_back(node);
@@ -2393,20 +2324,21 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
   // would be unprovable rather than merely slow.
   if (emit_fast_bridge) {
     if (!memory_nodes.empty()) {
-      fatal(ctx, "formal.isabelle.emit_fast_bridge is not supported for designs with memory nodes: "
-                 "the graph certificate has no memory operator.");
+      fatal(ctx,
+            "formal.isabelle.emit_fast_bridge is not supported for designs with memory nodes: "
+            "the graph certificate has no memory operator.");
     }
     ctx.fv_naming = true;
-    ctx.fv_args   = sequential ? " i s" : " i";
+    ctx.fv_args = sequential ? " i s" : " i";
   }
 
   // ---- Compute root set for reachability -------------------------------
-  std::vector<Node_pin>           roots;
+  std::vector<Node_pin> roots;
   // (a) drivers of every graph output
   std::map<std::string, Node_pin> out_drivers;
   for (const auto& decl : gio->get_output_pin_decls()) {
     auto out_sink = g->get_output_pin(decl.name);
-    auto drv      = out_sink.get_driver_pin();  // one driver per sink pin
+    auto drv = out_sink.get_driver_pin();  // one driver per sink pin
     if (!drv.is_invalid()) {
       out_drivers[std::string(decl.name)] = drv;
     }
@@ -2418,10 +2350,10 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
   // (b) drivers of every flop's D/reset/enable input
   std::map<uint32_t, Node_pin> flop_din, flop_reset, flop_enable;
   for (auto& fn : flop_nodes) {
-    const auto fid       = node_id(fn);
+    const auto fid = node_id(fn);
     ctx.reset_value[fid] = lit_zero(ctx.flop_width.at(fid));
     Node_pin clock;
-    bool     rising = true;
+    bool rising = true;
     for (const auto& e : inp_sinks_ordered(fn)) {
       auto pname = sink_pin_name(e);
       if (pname == "din") {
@@ -2481,8 +2413,8 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
   }
 
   // ---- Emit theory file ------------------------------------------------
-  std::string   theory_name = ctx.top_name + "_Lgraph";
-  std::string   theory_path = ctx.output_dir + "/" + theory_name + ".thy";
+  std::string theory_name = ctx.top_name + "_Lgraph";
+  std::string theory_path = ctx.output_dir + "/" + theory_name + ".thy";
   std::ofstream ofs(theory_path);
   if (!ofs) {
     livehd::diag::warn("pass.isabelle", "write-failed", "io").msg("could not write {}", theory_path).emit();
@@ -2564,8 +2496,7 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
           ofs << ctx.top_name << "_state \\<Rightarrow> ";
         }
         ofs << std::to_string(w) << " word\" where\n";
-        ofs << "  \"" << ctx.top_name << "_fv" << node_id(n) << ctx.fv_args << " = (" << emit_node_expr(ctx, n) << " "
-            << ty_word(w) << ")\"\n\n";
+        ofs << "  \"" << ctx.top_name << "_fv" << node_id(n) << ctx.fv_args << " = (" << emit_node_expr(ctx, n) << " " << ty_word(w) << ")\"\n\n";
       }
     }
 
@@ -2579,9 +2510,9 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
           if (!bf) {
             oss << ", ";
           }
-          bf                   = false;
+          bf = false;
           const auto& out_name = kv.first;
-          auto        drv      = out_drivers.find(out_name);
+          auto drv = out_drivers.find(out_name);
           if (drv == out_drivers.end()) {
             oss << kv.second << " = " << lit_zero(ctx.output_width[out_name]);
           } else {
@@ -2600,8 +2531,8 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
         if (!first) {
           oss << ";\n";
         }
-        first    = false;
-        auto w   = node_is_memory(n) ? memory_info_for(ctx, n).bits : node_width(ctx, n);
+        first = false;
+        auto w = node_is_memory(n) ? memory_info_for(ctx, n).bits : node_width(ctx, n);
         auto rhs = emit_node_expr(ctx, n);
         oss << "       n_" << node_id(n) << " = (" << rhs << " " << ty_word(w) << ")";
       }
@@ -2616,9 +2547,9 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
         if (!firstf) {
           oss << ", ";
         }
-        firstf               = false;
+        firstf = false;
         const auto& out_name = kv.first;
-        auto        drv      = out_drivers.find(out_name);
+        auto drv = out_drivers.find(out_name);
         if (drv == out_drivers.end()) {
           oss << kv.second << " = " << lit_zero(ctx.output_width[out_name]);
         } else {
@@ -2634,19 +2565,18 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
 
     // <top>_comb signature.
     if (sequential) {
-      ofs << "definition " << ctx.top_name << "_comb :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name
-          << "_state \\<Rightarrow> " << ctx.top_name << "_out\" where\n";
+      ofs << "definition " << ctx.top_name << "_comb :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name << "_state \\<Rightarrow> " << ctx.top_name
+          << "_out\" where\n";
       ofs << "  \"" << ctx.top_name << "_comb i s =\n" << emit_let_chain() << "\"\n\n";
     } else {
-      ofs << "definition " << ctx.top_name << "_comb :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name
-          << "_out\" where\n";
+      ofs << "definition " << ctx.top_name << "_comb :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name << "_out\" where\n";
       ofs << "  \"" << ctx.top_name << "_comb i =\n" << emit_let_chain() << "\"\n\n";
     }
 
     // Sequential-only: emit <top>_next and <top>_step.
     if (sequential) {
-      ofs << "definition " << ctx.top_name << "_next :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name
-          << "_state \\<Rightarrow> " << ctx.top_name << "_state\" where\n";
+      ofs << "definition " << ctx.top_name << "_next :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name << "_state \\<Rightarrow> " << ctx.top_name
+          << "_state\" where\n";
       ofs << "  \"" << ctx.top_name << "_next i s =\n";
       ofs << "    (let\n";
       // Emit the same combinational let-chain (it covers reset/enable/din cones).
@@ -2655,16 +2585,16 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
         if (!first) {
           ofs << ";\n";
         }
-        first    = false;
-        auto w   = node_is_memory(n) ? memory_info_for(ctx, n).bits : node_width(ctx, n);
+        first = false;
+        auto w = node_is_memory(n) ? memory_info_for(ctx, n).bits : node_width(ctx, n);
         auto rhs = emit_node_expr(ctx, n);
         ofs << "       n_" << node_id(n) << " = (" << rhs << " " << ty_word(w) << ")";
       }
       // Per-flop new value via flop_next.
       for (auto& fn : flop_nodes) {
-        auto        fid   = node_id(fn);
-        auto        fld   = ctx.flop_field[fid];
-        auto        fw    = ctx.flop_width[fid];
+        auto fid = node_id(fn);
+        auto fld = ctx.flop_field[fid];
+        auto fw = ctx.flop_width[fid];
         std::string din_e = "(0 :: " + std::to_string(fw) + " word)";
         if (auto it = flop_din.find(fid); it != flop_din.end()) {
           din_e = ucast_pin_at(ctx, it->second, fw);
@@ -2681,8 +2611,7 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
           ofs << ";\n";
         }
         first = false;
-        ofs << "       new_" << fld << " = flop_next " << reset_e << " " << ctx.reset_value.at(fid) << " " << en_e << " " << din_e
-            << " (" << fld << " s)";
+        ofs << "       new_" << fld << " = flop_next " << reset_e << " " << ctx.reset_value.at(fid) << " " << en_e << " " << din_e << " (" << fld << " s)";
       }
       // Per-memory new value via function-map updates.  All RHS expressions
       // reference old state s; record update below is simultaneous.
@@ -2700,7 +2629,7 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
         if (!fc) {
           ofs << ", ";
         }
-        fc       = false;
+        fc = false;
         auto fld = ctx.flop_field[node_id(fn)];
         ofs << fld << " := new_" << fld;
       }
@@ -2708,14 +2637,14 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
         if (!fc) {
           ofs << ", ";
         }
-        fc             = false;
+        fc = false;
         const auto& mi = ctx.memory_info.at(node_id(mn));
         ofs << mi.field << " := new_" << mi.field;
       }
       ofs << "\\<rparr>)\"\n\n";
 
-      ofs << "definition " << ctx.top_name << "_step :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name
-          << "_state \\<Rightarrow> " << ctx.top_name << "_state \\<times> " << ctx.top_name << "_out\" where\n";
+      ofs << "definition " << ctx.top_name << "_step :: \"" << ctx.top_name << "_in \\<Rightarrow> " << ctx.top_name << "_state \\<Rightarrow> " << ctx.top_name
+          << "_state \\<times> " << ctx.top_name << "_out\" where\n";
       ofs << "  \"" << ctx.top_name << "_step i s = (" << ctx.top_name << "_next i s, " << ctx.top_name << "_comb i s)\"\n\n";
     }
 
@@ -2737,6 +2666,6 @@ void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) co
     emit_cert_theory(ctx, topo, flop_nodes, flop_nids, out_drivers, flop_din, flop_reset, flop_enable);
   }
 
-  std::cout << "pass.isabelle: " << ctx.base_name << " -> " << theory_path << " (" << topo.size() << " nodes, " << flop_nodes.size()
-            << " flops, " << memory_nodes.size() << " memories, sequential=" << (sequential ? "yes" : "no") << ")\n";
+  std::cout << "pass.isabelle: " << ctx.base_name << " -> " << theory_path << " (" << topo.size() << " nodes, " << flop_nodes.size() << " flops, "
+            << memory_nodes.size() << " memories, sequential=" << (sequential ? "yes" : "no") << ")\n";
 }

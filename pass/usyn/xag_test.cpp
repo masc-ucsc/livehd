@@ -9,7 +9,7 @@
 
 namespace livehd::usyn {
 TEST(Xag, StructuralHashingKeepsXorAndCanonicalComplements) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b");
   EXPECT_EQ(g.land(a, b), g.land(b, a));
   EXPECT_EQ(g.lxor(a, b), g.lxor(~a, ~b));
@@ -24,10 +24,10 @@ TEST(Xag, StructuralHashingKeepsXorAndCanonicalComplements) {
 }
 
 TEST(Xag, WholeReconvergentConeExposesTheCommonLogicalInput) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
   const auto u = g.lor(a, b), v = g.lor(a, c), root = g.land(u, v);
-  Budget     work{10000};
+  Budget work{10000};
   const auto whole = whole_cone(g, root, {}, work);
   ASSERT_EQ(whole.status, Status::feasible);
   EXPECT_TRUE(whole.whole_cone);
@@ -41,7 +41,7 @@ TEST(Xag, WholeReconvergentConeExposesTheCommonLogicalInput) {
   ASSERT_EQ(grown.status, Status::feasible);
   EXPECT_EQ(grown.leaves, whole.leaves);
   const std::array<Id, 2> boundary{u.id, v.id};
-  const auto              shallow = collect_window(g, root, boundary, {}, work);
+  const auto shallow = collect_window(g, root, boundary, {}, work);
   ASSERT_EQ(shallow.status, Status::feasible);
   EXPECT_FALSE(shallow.whole_cone);
   // u and v are complemented AND nodes: their positive XAG nodes are NORs.
@@ -51,15 +51,15 @@ TEST(Xag, WholeReconvergentConeExposesTheCommonLogicalInput) {
 }
 
 TEST(Xag, WordSimulationUsesAllSixteenVariablesAndOrderedLeaves) {
-  Xag             g;
+  Xag g;
   std::vector<Id> leaves;
-  auto            root = g.constant(false);
+  auto root = g.constant(false);
   for (uint32_t i = 0; i < 16; ++i) {
     const auto input = g.input(std::to_string(i));
     leaves.push_back(input.id);
     root = g.lxor(root, input);
   }
-  Budget     work{100000};
+  Budget work{100000};
   const auto window = collect_window(g, ~root, leaves, {}, work);
   ASSERT_EQ(window.status, Status::feasible);
   const auto f = window_function(g, window, work);
@@ -71,12 +71,12 @@ TEST(Xag, WordSimulationUsesAllSixteenVariablesAndOrderedLeaves) {
 }
 
 TEST(Xag, PartialExpansionPreservesAsymmetricAndDependentBoundaries) {
-  Xag                     g;
-  const auto              a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto              u = g.lxor(a, b), root = g.lor(u, g.land(a, c));
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto u = g.lxor(a, b), root = g.lor(u, g.land(a, c));
   const std::array<Id, 3> leaves{c.id, u.id, a.id};
-  Budget                  work{10000};
-  const auto              cut = collect_window(g, root, leaves, {}, work);
+  Budget work{10000};
+  const auto cut = collect_window(g, root, leaves, {}, work);
   ASSERT_EQ(cut.status, Status::feasible);
   const auto f = window_function(g, cut, work);
   ASSERT_EQ(f.status, Status::feasible);
@@ -86,16 +86,16 @@ TEST(Xag, PartialExpansionPreservesAsymmetricAndDependentBoundaries) {
 }
 
 TEST(Xag, LargeWholeConeFallsBackToBoundedGrowthWithoutTables) {
-  Xag  g;
+  Xag g;
   auto root = g.input("first");
   for (uint32_t i = 0; i < 10000; ++i) {
     root = g.land(root, g.input(std::to_string(i)));
   }
-  Budget     whole_work{500};
+  Budget whole_work{500};
   const auto whole = whole_cone(g, root, {}, whole_work);
   EXPECT_EQ(whole.status, Status::search_exhausted);
   EXPECT_FALSE(whole.whole_cone);
-  Budget     growth_work{5000};
+  Budget growth_work{5000};
   const auto bounded = grow_window(g, root, {8, 100}, growth_work);
   ASSERT_EQ(bounded.status, Status::feasible) << bounded.reason;
   EXPECT_EQ(bounded.leaves.size(), 8U);
@@ -109,9 +109,9 @@ TEST(Xag, LargeWholeConeFallsBackToBoundedGrowthWithoutTables) {
 }
 
 TEST(Xag, RejectsInvalidCutsAndPreservesExplicitBudgetFailures) {
-  Xag                     g;
-  const auto              a = g.input("a"), b = g.input("b"), root = g.lxor(a, b);
-  Budget                  work{10000};
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), root = g.lxor(a, b);
+  Budget work{10000};
   const std::array<Id, 1> missing{a.id};
   EXPECT_EQ(collect_window(g, root, missing, {}, work).status, Status::invalid);
   const std::array<Id, 2> duplicate{a.id, a.id};
@@ -119,7 +119,7 @@ TEST(Xag, RejectsInvalidCutsAndPreservesExplicitBudgetFailures) {
   Budget none{0};
   EXPECT_EQ(whole_cone(g, root, {}, none).status, Status::search_exhausted);
   const auto constant = whole_cone(g, g.constant(true), {}, work);
-  const auto f        = window_function(g, constant, work);
+  const auto f = window_function(g, constant, work);
   ASSERT_EQ(f.status, Status::feasible);
   EXPECT_EQ(f.table.inputs, 0U);
   EXPECT_EQ(f.table.words[0], 1U);
@@ -127,10 +127,10 @@ TEST(Xag, RejectsInvalidCutsAndPreservesExplicitBudgetFailures) {
 TEST(Xag, LiftProjectsCarriesAcrossTruthTableWords) {
   const std::array<Id, 8> basis{1, 2, 3, 4, 5, 6, 7, 8};
   const std::array<Id, 3> inputs{8, 1, 7};
-  Truth_table             table(3);
+  Truth_table table(3);
   table.set(1, true);
   table.set(6, true);
-  Budget     work{256 * 4};
+  Budget work{256 * 4};
   const auto lifted = lift_function(table, inputs, basis, work);
   ASSERT_EQ(lifted.status, Status::feasible);
   EXPECT_EQ(work.remaining, 0U);
@@ -141,12 +141,12 @@ TEST(Xag, LiftProjectsCarriesAcrossTruthTableWords) {
 }
 
 TEST(Xag, DivisorFunctionsKeepCommonBasisOrderAndUnusedInputs) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       ab = g.land(a, b);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto ab = g.land(a, b);
   const std::array basis{c.id, ab.id};
-  Budget           work{10000};
-  const auto       f = basis_function(g, ~ab, basis, {}, work);
+  Budget work{10000};
+  const auto f = basis_function(g, ~ab, basis, {}, work);
   ASSERT_EQ(f.status, Status::feasible);
   ASSERT_EQ(f.table.inputs, 2U);
   for (uint32_t x = 0; x < 4; ++x) {
@@ -166,11 +166,11 @@ TEST(Xag, DivisorFunctionsKeepCommonBasisOrderAndUnusedInputs) {
   EXPECT_EQ(combined.table.words[0], 6U);
 }
 TEST(Xag, PriorityWindowsRetainGreedyAndShallowComputedBasis) {
-  Xag        graph;
+  Xag graph;
   const auto a = graph.input("a"), b = graph.input("b"), c = graph.input("c");
   const auto ab = graph.land(a, b), ac = graph.land(a, c), root = graph.lxor(ab, ac);
-  Budget     work{100000}, replay{100000};
-  const auto cuts     = priority_windows(graph, root, {4, 100}, work, 8);
+  Budget work{100000}, replay{100000};
+  const auto cuts = priority_windows(graph, root, {4, 100}, work, 8);
   const auto repeated = priority_windows(graph, root, {4, 100}, replay, 8);
   ASSERT_EQ(cuts.status, Status::feasible);
   ASSERT_FALSE(cuts.windows.empty());

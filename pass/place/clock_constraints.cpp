@@ -35,8 +35,7 @@ void validate(const Ideal_clock& clock) {
 }  // namespace
 
 Clock_system::Clock_system(const std::optional<Ideal_clock>& legacy, const std::map<std::string, Ideal_clock>& named,
-                           const std::map<std::string, Clock_alias>&            aliases,
-                           const std::set<std::pair<std::string, std::string>>& async) {
+                           const std::map<std::string, Clock_alias>& aliases, const std::set<std::pair<std::string, std::string>>& async) {
   if (legacy && (!named.empty() || !aliases.empty() || !async.empty())) {
     throw std::invalid_argument("legacy clock and named-clock constraints cannot be combined");
   }
@@ -54,7 +53,7 @@ Clock_system::Clock_system(const std::optional<Ideal_clock>& legacy, const std::
   for (const auto& [name, clock] : named) {
     add(name, clock);
   }
-  std::set<std::string>                     resolving;
+  std::set<std::string> resolving;
   std::function<size_t(const std::string&)> resolve = [&](const std::string& name) {
     if (identities.contains(name)) {
       return identities.at(name);
@@ -101,12 +100,12 @@ size_t Clock_system::find(const std::string& name) const {
 }
 std::optional<double> Clock_system::separation(size_t launch, size_t capture) const {
   const auto& from = clocks.at(launch).model;
-  const auto& to   = clocks.at(capture).model;
+  const auto& to = clocks.at(capture).model;
   if (asynchronous.contains({std::min(launch, capture), std::max(launch, capture)})) {
     return {};
   }
-  const auto interval   = std::gcd(ticks(from.period_ps), ticks(to.period_ps));
-  auto       difference = (ticks(to.phase_ps) - ticks(from.phase_ps)) % interval;
+  const auto interval = std::gcd(ticks(from.period_ps), ticks(to.period_ps));
+  auto difference = (ticks(to.phase_ps) - ticks(from.phase_ps)) % interval;
   if (difference <= 0) {
     difference += interval;
   }

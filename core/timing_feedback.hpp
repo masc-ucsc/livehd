@@ -25,7 +25,7 @@ class Critical_targets;
 struct Feedback {
   struct Pin_index {
     std::vector<std::string> labels;  // sorted, unique physical identities
-    size_t                   find(std::string_view name) const {
+    size_t find(std::string_view name) const {
       const auto it = std::lower_bound(labels.begin(), labels.end(), name);
       return it != labels.end() && *it == name ? size_t(it - labels.begin()) : labels.size();
     }
@@ -36,9 +36,9 @@ struct Feedback {
     }
   };
   struct Rank_pin {
-    double slack  = std::numeric_limits<double>::infinity();
-    bool   clock  = false;
-    float  period = 0, criticality = -1.f, capacitance_ff = 0;
+    double slack = std::numeric_limits<double>::infinity();
+    bool clock = false;
+    float period = 0, criticality = -1.f, capacitance_ff = 0;
   };
   struct Net_layout : Pin_index {
     std::vector<size_t> net_offsets, net_pins;
@@ -46,7 +46,7 @@ struct Feedback {
   template <class Row, class Layout = Pin_index>
   struct Pin_rows {
     std::shared_ptr<const Layout> layout;
-    std::vector<Row>              values;
+    std::vector<Row> values;
     template <class Label>
     const Row* find(const Label& label) const {
       if (!layout) {
@@ -57,18 +57,18 @@ struct Feedback {
     }
   };
   struct Ranking : Pin_rows<Rank_pin, Net_layout> {
-    using Pin    = Rank_pin;
+    using Pin = Rank_pin;
     using Layout = Net_layout;
     std::shared_ptr<const physical::Parasitics> parasitics;
   };
   struct Pin {
     std::optional<double> arrival, required, slew, load_ff, slack, capacitance_ff;
-    unsigned              violations        = 0;
-    double                electrical_excess = 0;
-    bool                  clock             = false;
+    unsigned violations = 0;
+    double electrical_excess = 0;
+    bool clock = false;
     std::optional<double> hold_slack{};  // MIN-corner slack, in time_unit_ps units
-    float                 criticality = -1.f;
-    float                 period = 0;    // the clock period `slack` is measured against (slack units); 0: unknown
+    float criticality = -1.f;
+    float period = 0;  // the clock period `slack` is measured against (slack units); 0: unknown
   };
   struct Detailed_pins : Pin_rows<Pin> {
     // Names arriving individually from a report or a provisional waveform are bound
@@ -84,10 +84,10 @@ struct Feedback {
     }
     // Filtering a snapshot must not alter the shared identity or another
     // snapshot. Allocate the exclusion bits only when a pin is removed.
-    std::vector<bool>                excluded;
-    size_t                           excluded_count = 0;
-    bool                             contains(size_t i) const { return i < values.size() && (excluded.empty() || !excluded[i]); }
-    void                             erase(size_t i) {
+    std::vector<bool> excluded;
+    size_t excluded_count = 0;
+    bool contains(size_t i) const { return i < values.size() && (excluded.empty() || !excluded[i]); }
+    void erase(size_t i) {
       if (!contains(i)) {
         return;
       }
@@ -98,15 +98,15 @@ struct Feedback {
       ++excluded_count;
     }
   };
-  double                     time_unit_ps = 1000;
+  double time_unit_ps = 1000;
   // The smallest clock period of the design in the slack's unit; 0: unknown. A pin's own `period` wins.
-  double                     clock_period = 0;
+  double clock_period = 0;
   std::variant<Detailed_pins, Ranking> pin_rows;
-  const Ranking*                       ranking() const { return std::get_if<Ranking>(&pin_rows); }
-  Ranking&                             make_ranking() { return pin_rows.emplace<Ranking>(); }
-  Detailed_pins&                       make_detailed() { return pin_rows.emplace<Detailed_pins>(); }
-  Detailed_pins*                       detailed() { return std::get_if<Detailed_pins>(&pin_rows); }
-  const Detailed_pins*                 detailed() const { return std::get_if<Detailed_pins>(&pin_rows); }
+  const Ranking* ranking() const { return std::get_if<Ranking>(&pin_rows); }
+  Ranking& make_ranking() { return pin_rows.emplace<Ranking>(); }
+  Detailed_pins& make_detailed() { return pin_rows.emplace<Detailed_pins>(); }
+  Detailed_pins* detailed() { return std::get_if<Detailed_pins>(&pin_rows); }
+  const Detailed_pins* detailed() const { return std::get_if<Detailed_pins>(&pin_rows); }
 
   template <std::same_as<Pin_label> Label>
   Pin& pin(const Label& label) {
@@ -136,17 +136,17 @@ struct Feedback {
     }
     return table.values[it->second];
   }
-  double                     delay = 0, area = 0, electrical_excess = 0;
-  unsigned                   violations              = 0;
-  bool                       electrical_pin_feedback = false;
-  std::string                source_report;  // optional external-report provenance only
-  std::optional<double>      wns, tns, hold_wns;
-  std::vector<std::string>   path;
+  double delay = 0, area = 0, electrical_excess = 0;
+  unsigned violations = 0;
+  bool electrical_pin_feedback = false;
+  std::string source_report;  // optional external-report provenance only
+  std::optional<double> wns, tns, hold_wns;
+  std::vector<std::string> path;
   // Approximate path ordering only; no sign-off WNS, electrical or pin-time
   // breakdown is present. Consumers may use pin slacks to rank net weights.
-  bool                       ranking_only = false;
+  bool ranking_only = false;
   std::shared_ptr<const Critical_targets> critical_targets;
-  size_t                                  pin_count() const {
+  size_t pin_count() const {
     const auto* table = detailed();
     return table ? table->values.size() - table->excluded_count : 0;
   }
@@ -208,10 +208,7 @@ struct Feedback {
         return *value;
       }
     } else if (const auto* value = find_label(label)) {
-      return Ranking::Pin{value->slack.value_or(std::numeric_limits<double>::infinity()),
-                          value->clock,
-                          value->period,
-                          value->criticality,
+      return Ranking::Pin{value->slack.value_or(std::numeric_limits<double>::infinity()), value->clock, value->period, value->criticality,
                           static_cast<float>(value->capacitance_ff.value_or(0))};
     }
     return {};
@@ -228,9 +225,9 @@ struct Feedback {
   }
   bool is_clock_pin(const std::string& instance, const std::string& pin) const { return pin_rank(instance, pin).clock; }
   std::optional<double> cell_slack(const std::string& instance) const {
-    const auto            prefix = instance + ":";
+    const auto prefix = instance + ":";
     std::optional<double> slack;
-    const auto            include = [&](double value, bool clock) {
+    const auto include = [&](double value, bool clock) {
       if (!clock && std::isfinite(value)) {
         slack = slack ? std::min(*slack, value) : value;
       }

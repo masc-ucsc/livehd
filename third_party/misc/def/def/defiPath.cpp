@@ -57,8 +57,8 @@ defiPath::defiPath(defiPath* defiPathRef) {
   *this = *defiPathRef;
 
   defiPathRef->pointer_ = NULL;
-  defiPathRef->keys_    = NULL;
-  defiPathRef->data_    = NULL;
+  defiPathRef->keys_ = NULL;
+  defiPathRef->data_ = NULL;
 }
 
 defiPath::~defiPath() { Destroy(); }
@@ -67,18 +67,18 @@ void defiPath::Init() {
   // Should do nothing in constructor case.
   Destroy();
 
-  numUsed_      = 0;
+  numUsed_ = 0;
   numAllocated_ = 0;
-  pointer_      = new int;
-  *pointer_     = -1;
+  pointer_ = new int;
+  *pointer_ = -1;
 
-  numX_   = 0;
-  numY_   = 0;
-  stepX_  = 0;
-  stepY_  = 0;
+  numX_ = 0;
+  numY_ = 0;
+  stepX_ = 0;
+  stepY_ = 0;
   deltaX_ = 0;
   deltaY_ = 0;
-  mask_   = 0;
+  mask_ = 0;
 
   bumpSize(16);
 }
@@ -110,15 +110,15 @@ void defiPath::Destroy() {
 }
 
 void defiPath::reverseOrder() {
-  int   one = 0;
-  int   two = numUsed_ - 1;
-  int   t;
+  int one = 0;
+  int two = numUsed_ - 1;
+  int t;
   void* tptr;
   while (one < two) {
-    t          = keys_[one];
+    t = keys_[one];
     keys_[one] = keys_[two];
     keys_[two] = t;
-    tptr       = data_[one];
+    tptr = data_[one];
     data_[one] = data_[two];
     data_[two] = tptr;
     one++;
@@ -148,7 +148,7 @@ int defiPath::currentType() const {
       case 'U': return DEFIPATH_VIRTUALPOINT;
       case 'M': return DEFIPATH_MASK;
       case 'C': return DEFIPATH_VIAMASK;
-      default: return DEFIPATH_DONE;
+      default : return DEFIPATH_DONE;
     }
   }
 
@@ -297,8 +297,8 @@ void defiPath::getViaData(int* numX, int* numY, int* stepX, int* stepY) const {
   if (keys_[*(pointer_)] != 'D') {
     return;
   }
-  *numX  = ((struct defiViaData*)(data_[*(pointer_)]))->numX;
-  *numY  = ((struct defiViaData*)(data_[*(pointer_)]))->numY;
+  *numX = ((struct defiViaData*)(data_[*(pointer_)]))->numX;
+  *numY = ((struct defiViaData*)(data_[*(pointer_)]))->numY;
   *stepX = ((struct defiViaData*)(data_[*(pointer_)]))->stepX;
   *stepY = ((struct defiViaData*)(data_[*(pointer_)]))->stepY;
 }
@@ -307,8 +307,8 @@ void defiPath::getFlushPoint(int* x, int* y, int* ext) const {
   if (keys_[*(pointer_)] != 'F') {
     return;
   }
-  *x   = ((struct defiPnt*)(data_[*(pointer_)]))->x;
-  *y   = ((struct defiPnt*)(data_[*(pointer_)]))->y;
+  *x = ((struct defiPnt*)(data_[*(pointer_)]))->x;
+  *y = ((struct defiPnt*)(data_[*(pointer_)]))->y;
   *ext = ((struct defiPnt*)(data_[*(pointer_)]))->ext;
 }
 
@@ -333,8 +333,8 @@ void defiPath::addWidth(int w) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  wValue          = (int*)malloc(sizeof(int));
-  *wValue         = w;
+  wValue = (int*)malloc(sizeof(int));
+  *wValue = w;
   keys_[numUsed_] = 'W';
   data_[numUsed_] = wValue;
   (numUsed_)++;
@@ -356,8 +356,8 @@ void defiPath::addViaRotation(int o) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  orient          = (int*)malloc(sizeof(int));
-  *orient         = o;
+  orient = (int*)malloc(sizeof(int));
+  *orient = o;
   keys_[numUsed_] = 'O';
   data_[numUsed_] = orient;
   (numUsed_)++;
@@ -367,8 +367,8 @@ void defiPath::addViaRect(int deltaX1, int deltaY1, int deltaX2, int deltaY2) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  keys_[numUsed_]                                   = 'E';  // RECT
-  data_[numUsed_]                                   = malloc(sizeof(struct defiViaRect));
+  keys_[numUsed_] = 'E';  // RECT
+  data_[numUsed_] = malloc(sizeof(struct defiViaRect));
   ((struct defiViaRect*)(data_[numUsed_]))->deltaX1 = deltaX1;
   ((struct defiViaRect*)(data_[numUsed_]))->deltaY1 = deltaY1;
   ((struct defiViaRect*)(data_[numUsed_]))->deltaX2 = deltaX2;
@@ -380,10 +380,10 @@ void defiPath::addViaData(int numX, int numY, int stepX, int stepY) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  keys_[numUsed_]                                 = 'D';
-  data_[numUsed_]                                 = malloc(sizeof(struct defiViaData));
-  ((struct defiViaData*)(data_[numUsed_]))->numX  = numX;
-  ((struct defiViaData*)(data_[numUsed_]))->numY  = numY;
+  keys_[numUsed_] = 'D';
+  data_[numUsed_] = malloc(sizeof(struct defiViaData));
+  ((struct defiViaData*)(data_[numUsed_]))->numX = numX;
+  ((struct defiViaData*)(data_[numUsed_]))->numY = numY;
   ((struct defiViaData*)(data_[numUsed_]))->stepX = stepX;
   ((struct defiViaData*)(data_[numUsed_]))->stepY = stepY;
   (numUsed_)++;
@@ -415,8 +415,8 @@ void defiPath::addPoint(int x, int y) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  keys_[numUsed_]                         = 'P';
-  data_[numUsed_]                         = malloc(sizeof(struct defiPnt));
+  keys_[numUsed_] = 'P';
+  data_[numUsed_] = malloc(sizeof(struct defiPnt));
   ((struct defiPnt*)(data_[numUsed_]))->x = x;
   ((struct defiPnt*)(data_[numUsed_]))->y = y;
   (numUsed_)++;
@@ -427,8 +427,8 @@ void defiPath::addMask(int colorMask) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  mask            = (int*)malloc(sizeof(int));
-  *mask           = colorMask;
+  mask = (int*)malloc(sizeof(int));
+  *mask = colorMask;
   keys_[numUsed_] = 'M';  // Mask for points
   data_[numUsed_] = mask;
   (numUsed_)++;
@@ -439,8 +439,8 @@ void defiPath::addViaMask(int colorMask) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  mask            = (int*)malloc(sizeof(int));
-  *mask           = colorMask;
+  mask = (int*)malloc(sizeof(int));
+  *mask = colorMask;
   keys_[numUsed_] = 'C';  // viaMask
   data_[numUsed_] = mask;
   (numUsed_)++;
@@ -450,10 +450,10 @@ void defiPath::addFlushPoint(int x, int y, int ext) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  keys_[numUsed_]                           = 'F';
-  data_[numUsed_]                           = malloc(sizeof(struct defiPnt));
-  ((struct defiPnt*)(data_[numUsed_]))->x   = x;
-  ((struct defiPnt*)(data_[numUsed_]))->y   = y;
+  keys_[numUsed_] = 'F';
+  data_[numUsed_] = malloc(sizeof(struct defiPnt));
+  ((struct defiPnt*)(data_[numUsed_]))->x = x;
+  ((struct defiPnt*)(data_[numUsed_]))->y = y;
   ((struct defiPnt*)(data_[numUsed_]))->ext = ext;
   (numUsed_)++;
 }
@@ -462,8 +462,8 @@ void defiPath::addVirtualPoint(int x, int y) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  keys_[numUsed_]                         = 'U';
-  data_[numUsed_]                         = malloc(sizeof(struct defiPnt));
+  keys_[numUsed_] = 'U';
+  data_[numUsed_] = malloc(sizeof(struct defiPnt));
   ((struct defiPnt*)(data_[numUsed_]))->x = x;
   ((struct defiPnt*)(data_[numUsed_]))->y = y;
   (numUsed_)++;
@@ -494,15 +494,15 @@ void defiPath::addStyle(int s) {
   if (numUsed_ == numAllocated_) {
     bumpSize(numAllocated_ * 2);
   }
-  style           = (int*)malloc(sizeof(int));
-  *style          = s;
+  style = (int*)malloc(sizeof(int));
+  *style = s;
   keys_[numUsed_] = 'Y';
   data_[numUsed_] = style;
   (numUsed_)++;
 }
 
 void defiPath::print(FILE* fout) const {
-  int  i;
+  int i;
   int* wptr;
   if (fout == 0) {
     fout = stdout;
@@ -524,32 +524,20 @@ void defiPath::print(FILE* fout) const {
     } else if (keys_[i] == 'M') {
       fprintf(fout, " mask %d\n", getMask());
     } else if (keys_[i] == 'E') {
-      fprintf(fout,
-              " rect %d,%d,%d,%d\n",
-              ((struct defiViaRect*)(data_[i]))->deltaX1,
-              ((struct defiViaRect*)(data_[i]))->deltaY1,
-              ((struct defiViaRect*)(data_[i]))->deltaX2,
-              ((struct defiViaRect*)(data_[i]))->deltaY2);
+      fprintf(fout, " rect %d,%d,%d,%d\n", ((struct defiViaRect*)(data_[i]))->deltaX1, ((struct defiViaRect*)(data_[i]))->deltaY1,
+              ((struct defiViaRect*)(data_[i]))->deltaX2, ((struct defiViaRect*)(data_[i]))->deltaY2);
     } else if (keys_[i] == 'W') {
       wptr = (int*)(data_[i]);
       fprintf(fout, " width %d\n", *wptr);
     } else if (keys_[i] == 'P') {
       fprintf(fout, " point %d,%d\n", ((struct defiPnt*)(data_[i]))->x, ((struct defiPnt*)(data_[i]))->y);
     } else if (keys_[i] == 'F') {
-      fprintf(fout,
-              " flushpoint %d,%d,%d\n",
-              ((struct defiPnt*)(data_[i]))->x,
-              ((struct defiPnt*)(data_[i]))->y,
-              ((struct defiPnt*)(data_[i]))->ext);
+      fprintf(fout, " flushpoint %d,%d,%d\n", ((struct defiPnt*)(data_[i]))->x, ((struct defiPnt*)(data_[i]))->y, ((struct defiPnt*)(data_[i]))->ext);
     } else if (keys_[i] == 'U') {
       fprintf(fout, " virtualpoint %d,%d\n", ((struct defiPnt*)(data_[i]))->x, ((struct defiPnt*)(data_[i]))->y);
     } else if (keys_[i] == 'D') {
-      fprintf(fout,
-              " DO %d BY %d STEP %d %d\n",
-              ((struct defiViaData*)(data_[i]))->numX,
-              ((struct defiViaData*)(data_[i]))->numY,
-              ((struct defiViaData*)(data_[i]))->stepX,
-              ((struct defiViaData*)(data_[i]))->stepY);
+      fprintf(fout, " DO %d BY %d STEP %d %d\n", ((struct defiViaData*)(data_[i]))->numX, ((struct defiViaData*)(data_[i]))->numY,
+              ((struct defiViaData*)(data_[i]))->stepX, ((struct defiViaData*)(data_[i]))->stepY);
     } else {
       fprintf(fout, " ERROR\n");
     }
@@ -557,8 +545,8 @@ void defiPath::print(FILE* fout) const {
 }
 
 void defiPath::bumpSize(int size) {
-  int    i;
-  int*   newKeys = (int*)malloc(size * sizeof(int*));
+  int i;
+  int* newKeys = (int*)malloc(size * sizeof(int*));
   void** newData = (void**)malloc(size * sizeof(void*));
 
   for (i = 0; i < numUsed_; i++) {
@@ -573,8 +561,8 @@ void defiPath::bumpSize(int size) {
     free((char*)(data_));
   }
 
-  keys_         = newKeys;
-  data_         = newData;
+  keys_ = newKeys;
+  data_ = newData;
   numAllocated_ = size;
 }
 

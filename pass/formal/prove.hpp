@@ -52,35 +52,35 @@ struct Prove_options {
   // budget_k * (#driver pins in the property cone). cvc5's rlimit is a
   // machine-/wall-clock-independent internal counter, so the same config yields
   // the same verdict everywhere. 0 disables the limit.
-  int  budget_k                 = 256;
+  int budget_k = 256;
   // Floor of that rlimit. A tiny cone's budget_k * pins can be too small for
   // the solver's fixed start-up cost, so the verdict would depend on what an
   // earlier query already cached. 0 = no floor.
-  long long min_rlimit          = 0;
+  long long min_rlimit = 0;
   // Pre-solve gate: a cone larger than this skips the solver entirely -> Unknown.
-  int  cone_max                 = 50000;
+  int cone_max = 50000;
   // No wall-clock cap: the deterministic `budget_k` rlimit alone bounds a query,
   // so the same config yields the same verdict on every machine, build mode and
   // load (the cvc5 `tlimit-per` cap fed by pass.formal.timeout was retired
   // 2026-12-02; pass.formal bounds its total with a question count instead).
   // Synthesis queries cut each memory dout to an independent free word.
-  bool memory_as_symbols        = false;
+  bool memory_as_symbols = false;
   bool reject_unknown_constants = false;
   // Encode through Sub instances (virtual flat) instead of stopping at them.
-  bool descend_subs             = false;
+  bool descend_subs = false;
   // An instance output the encoding cannot enter (descend_subs off, a body-less
   // or loop callee, or something unsupported inside it) is an independent free
   // word, like a memory output under memory_as_symbols, instead of making the
   // whole cone Unknown. Sound for any fact proven for every value of that word.
-  bool subs_as_symbols          = false;
+  bool subs_as_symbols = false;
   // A driver pin with no stamped width (bits 0) makes its cone Unknown instead
   // of being read as one bit: a rewrite proven about a guessed width would be
   // proven about a different circuit (satopt).
-  bool reject_unstamped         = false;
+  bool reject_unstamped = false;
   // Fill Query_out::model on a Refuted query (satopt feeds it back into its
   // simulation). Off by default: reading every leaf's value costs a solver
   // call each.
-  bool produce_model            = false;
+  bool produce_model = false;
 };
 
 // One free symbol of a refuted query -- a primary input, or a state or memory
@@ -89,16 +89,16 @@ struct Prove_options {
 // it: the leaf's bits, read unsigned.
 struct Model_leaf {
   std::vector<hhds::Node_class> path;
-  hhds::Pin_class               pin;
-  Dlop                          value;
+  hhds::Pin_class pin;
+  Dlop value;
 };
 using Model = std::vector<Model_leaf>;
 
 struct Query_out {
-  Verdict     verdict  = Verdict::Undecided;
-  bool        stateful = false;  // cone cut a Flop/Memory (a Refuted witness may be unreachable)
-  std::string witness;           // input assignment, when Refuted
-  Model       model;             // every leaf of the refuted formula, when Refuted and produce_model
+  Verdict verdict = Verdict::Undecided;
+  bool stateful = false;  // cone cut a Flop/Memory (a Refuted witness may be unreachable)
+  std::string witness;    // input assignment, when Refuted
+  Model model;            // every leaf of the refuted formula, when Refuted and produce_model
 };
 
 class Prover {
@@ -118,10 +118,8 @@ public:
   Query_out are_exclusive(const std::vector<hhds::Pin_class>& controls);
   // exactly-one-bit-set (onehot0 AND sel != 0).
   Query_out is_onehot(const hhds::Pin_class& sel);
-  Query_out equal_when(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables,
-                       int address_bits = 0);
-  Query_out never_collide(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables,
-                          int address_bits = 0);
+  Query_out equal_when(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables, int address_bits = 0);
+  Query_out never_collide(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables, int address_bits = 0);
   Query_out constant_bit(const hhds::Pin_class& pin, int bit, bool value);
   // Word-level masked facts over the low `width` bits (each value fitted to
   // `width` by its own signedness); `mask` and `value` are read as unsigned
@@ -143,8 +141,8 @@ public:
   // topological order; each exit is an output of one of them, and every other
   // input of a window cell keeps its value (the caller makes every edge that
   // leaves the window an exit, so reconvergence outside is covered).
-  Query_out unchanged_under(const hhds::Pin_class& target, int width, const Dlop& mask, const Dlop& value,
-                            const std::vector<hhds::Node_class>& window, const std::vector<hhds::Pin_class>& exits);
+  Query_out unchanged_under(const hhds::Pin_class& target, int width, const Dlop& mask, const Dlop& value, const std::vector<hhds::Node_class>& window,
+                            const std::vector<hhds::Pin_class>& exits);
 
   // Register a hypothesis (an assume condition's driver pin): every later query
   // assumes cond != 0. Returns false if the assume cone is unsupported.
@@ -174,11 +172,11 @@ private:
   // descended Sub instance (see scopes_).
   using Key = std::pair<uint32_t, hhds::Class_index>;
   struct Scope {
-    hhds::Graph*     graph  = nullptr;
-    uint32_t         parent = 0;
-    hhds::Node_class inst;    // the Sub in `parent` (invalid for scope 0)
-    std::string      prefix;  // keeps state symbols apart per instance
-    int              depth = 0;
+    hhds::Graph* graph = nullptr;
+    uint32_t parent = 0;
+    hhds::Node_class inst;  // the Sub in `parent` (invalid for scope 0)
+    std::string prefix;     // keeps state symbols apart per instance
+    int depth = 0;
   };
   // The scope of `inst`'s body inside `scope`; nullopt past the depth cap.
   std::optional<uint32_t> child_scope(uint32_t scope, const hhds::Node_class& inst);
@@ -196,14 +194,13 @@ private:
   // Counts unique driver pins reachable backward from `pin`; sets `stateful`
   // (cone cuts a Flop/Memory) and `unsupported` (cone hits an op the encoder
   // cannot handle: Memory/undescended Sub/Fflop/Latch).
-  int  cone_info(const hhds::Pin_class& pin, bool& stateful, bool& unsupported);
-  void cone_walk(uint32_t scope, const hhds::Pin_class& pin, absl::flat_hash_set<Key>& seen, int& n, bool& stateful,
-                 bool& unsupported);
+  int cone_info(const hhds::Pin_class& pin, bool& stateful, bool& unsupported);
+  void cone_walk(uint32_t scope, const hhds::Pin_class& pin, absl::flat_hash_set<Key>& seen, int& n, bool& stateful, bool& unsupported);
 
-  Query_out  address_relation(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables,
-                              bool equal, int address_bits);
+  Query_out address_relation(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables, bool equal, int address_bits);
   cvc5::Term bv_const(int width, uint64_t val);
-  Query_out  masked(const std::vector<hhds::Pin_class>& pins, const std::function<std::optional<cvc5::Term>(const std::vector<cvc5::Term>&)>& refute_of, int width);
+  Query_out masked(const std::vector<hhds::Pin_class>& pins, const std::function<std::optional<cvc5::Term>(const std::vector<cvc5::Term>&)>& refute_of,
+                   int width);
   cvc5::Term bv_of(int width, const Dlop& v);  // the low `width` bits of v
   cvc5::Term bv_extract(const cvc5::Term& t, int hi, int lo);
   cvc5::Term pred_to_bv(const cvc5::Term& b);
@@ -213,25 +210,25 @@ private:
   Query_out solve(const cvc5::Term& refute, int cone_nodes, bool stateful);
 
   cvc5::TermManager tm_;
-  hhds::Graph*      g_;
-  Prove_options     opts_;
-  uint64_t          work_ = 0;
+  hhds::Graph* g_;
+  Prove_options opts_;
+  uint64_t work_ = 0;
 
-  std::vector<Scope>                                       scopes_;        // [0] = g_
-  absl::flat_hash_map<Key, uint32_t>                       child_scopes_;  // (parent scope, Sub) -> scope
-  absl::flat_hash_map<Key, livehd::lec::Val>               memo_;          // driver pin -> Val (shared across queries)
-  absl::flat_hash_set<Key>                                 on_stack_;      // combinational-cycle guard
-  std::vector<std::pair<cvc5::Term, cvc5::Term>>           side_eqs_;  // memory read ties (asserted every query)
-  std::vector<cvc5::Term>                                  assumes_;   // hypotheses (cond != 0)
-  std::vector<std::pair<std::string, cvc5::Term>>          inputs_;    // seeded input symbols, for witnesses
+  std::vector<Scope> scopes_;                                // [0] = g_
+  absl::flat_hash_map<Key, uint32_t> child_scopes_;          // (parent scope, Sub) -> scope
+  absl::flat_hash_map<Key, livehd::lec::Val> memo_;          // driver pin -> Val (shared across queries)
+  absl::flat_hash_set<Key> on_stack_;                        // combinational-cycle guard
+  std::vector<std::pair<cvc5::Term, cvc5::Term>> side_eqs_;  // memory read ties (asserted every query)
+  std::vector<cvc5::Term> assumes_;                          // hypotheses (cond != 0)
+  std::vector<std::pair<std::string, cvc5::Term>> inputs_;   // seeded input symbols, for witnesses
   // Every free symbol that stands for a pin (input, flop Q, memory output):
   // how a model names its leaves.
   std::unordered_map<cvc5::Term, std::pair<uint32_t, hhds::Pin_class>> leaves_;
-  void                                                     leaf(const cvc5::Term& t, uint32_t scope, const hhds::Pin_class& pin);
-  Model                                                    model(cvc5::Solver& solver, const cvc5::Term& refute);
+  void leaf(const cvc5::Term& t, uint32_t scope, const hhds::Pin_class& pin);
+  Model model(cvc5::Solver& solver, const cvc5::Term& refute);
 
   bool enc_unsupported_ = false;  // set by val_of when the cone hit an unsupported op
-  bool enc_stateful_    = false;  // set by val_of when the cone cut a Flop/Memory
+  bool enc_stateful_ = false;     // set by val_of when the cone cut a Flop/Memory
 };
 
 }  // namespace livehd::formal

@@ -15,9 +15,7 @@
 namespace {
 using namespace livehd::graph_util;
 using Inp_pins = Cprop::Inp_pins;
-bool is_two_arm_mux(const Inp_pins& e) {
-  return e.size() == 3 && e[0].get_port_id() == 0 && e[1].get_port_id() == 1 && e[2].get_port_id() == 2;
-}
+bool is_two_arm_mux(const Inp_pins& e) { return e.size() == 3 && e[0].get_port_id() == 0 && e[1].get_port_id() == 1 && e[2].get_port_id() == 2; }
 bool is_two_arm_mux(const hhds::Node_class& node) {
   // A shared indexed mux may feed many states. Reject it after at most four
   // inputs instead of copying every arm again for each destination.
@@ -40,15 +38,15 @@ using livehd::muxctx::const_truth;
 class State_optimizer {
   struct Clause {
     absl::flat_hash_map<hhds::Class_index, bool> literals;
-    decltype(hhds::Class_index{}.value)          unresolved_xor = 0;
-    bool                                         usable         = true;
+    decltype(hhds::Class_index{}.value) unresolved_xor = 0;
+    bool usable = true;
   };
   absl::flat_hash_map<hhds::Class_index, Clause> clauses;
 
-  absl::flat_hash_map<hhds::Class_index, Bool_condition>      conditions;
-  absl::flat_hash_set<hhds::Class_index>                      booleans;
-  absl::flat_hash_set<hhds::Class_index>                      state_free;
-  absl::flat_hash_map<hhds::Class_index, hhds::Pin_class>     hold_sources;
+  absl::flat_hash_map<hhds::Class_index, Bool_condition> conditions;
+  absl::flat_hash_set<hhds::Class_index> booleans;
+  absl::flat_hash_set<hhds::Class_index> state_free;
+  absl::flat_hash_map<hhds::Class_index, hhds::Pin_class> hold_sources;
   absl::flat_hash_map<hhds::Class_index, std::optional<bool>> dependencies;
 
   bool is_bool01(const hhds::Pin_class& p) const {
@@ -78,14 +76,12 @@ class State_optimizer {
   // structural decoder, not a general boolean-equivalence proof.
   [[nodiscard]] std::optional<Bool_condition> compute_condition(const hhds::Pin_class& p) {
     return livehd::muxctx::compute_condition(
-        p,
-        [&](const hhds::Pin_class& input) { return decode_bool_condition(input); },
-        [&](const hhds::Pin_class& input) { return is_bool01(input); });
+        p, [&](const hhds::Pin_class& input) { return decode_bool_condition(input); }, [&](const hhds::Pin_class& input) { return is_bool01(input); });
   }
 
   struct Hold_mux_match {
     hhds::Node_class mux;
-    hhds::Pin_class  data;
+    hhds::Pin_class data;
   };
 
   [[nodiscard]] bool is_latch_hold_value(const hhds::Pin_class& p, const hhds::Pin_class& q) const {
@@ -102,11 +98,10 @@ class State_optimizer {
   // driver misses the nested form. A candidate must have a single consumer: its
   // disabled value is irrelevant only on this latch-D path, not to arbitrary
   // other observers of a shared mux.
-  [[nodiscard]] std::vector<Hold_mux_match> find_latch_hold_muxes(const hhds::Pin_class& start, const hhds::Pin_class& q,
-                                                                  const Bool_condition& open) {
-    std::vector<Hold_mux_match>            matches;
+  [[nodiscard]] std::vector<Hold_mux_match> find_latch_hold_muxes(const hhds::Pin_class& start, const hhds::Pin_class& q, const Bool_condition& open) {
+    std::vector<Hold_mux_match> matches;
     absl::flat_hash_set<hhds::Class_index> seen;
-    std::vector<hhds::Pin_class>           work{start};
+    std::vector<hhds::Pin_class> work{start};
     while (!work.empty()) {
       auto p = work.back();
       work.pop_back();
@@ -118,11 +113,11 @@ class State_optimizer {
         continue;
       }
       if (type_op_of(n) == Ntype_op::Mux) {
-        auto       sel  = drv_at(n, 0);
-        auto       arm0 = drv_at(n, 1);
-        auto       arm1 = drv_at(n, 2);
-        const bool q0   = is_latch_hold_value(arm0, q);
-        const bool q1   = is_latch_hold_value(arm1, q);
+        auto sel = drv_at(n, 0);
+        auto arm0 = drv_at(n, 1);
+        auto arm1 = drv_at(n, 2);
+        const bool q0 = is_latch_hold_value(arm0, q);
+        const bool q1 = is_latch_hold_value(arm1, q);
         if (q0 != q1) {
           auto selected = decode_bool_condition(sel);
           if (selected.has_value()) {
@@ -162,8 +157,8 @@ class State_optimizer {
   // not visible from here, so they stay unknown.
   [[nodiscard]] std::optional<bool> comb_cone_reaches_q(const hhds::Pin_class& start, const hhds::Pin_class& q) const {
     absl::flat_hash_set<hhds::Class_index> seen;
-    std::vector<hhds::Pin_class>           work{start};
-    bool                                   unknown = false;
+    std::vector<hhds::Pin_class> work{start};
+    bool unknown = false;
     while (!work.empty()) {
       auto p = work.back();
       work.pop_back();
@@ -173,7 +168,7 @@ class State_optimizer {
       if (same_pin(p, q)) {
         return true;
       }
-      auto       n  = p.get_master_node();
+      auto n = p.get_master_node();
       const auto op = type_op_of(n);
       if (op == Ntype_op::Flop || op == Ntype_op::Fflop) {
         continue;
@@ -200,7 +195,7 @@ class State_optimizer {
   [[nodiscard]] std::optional<bool> cone_reaches_q(const hhds::Pin_class& start, const hhds::Pin_class& q) {
     struct Visit {
       hhds::Pin_class pin;
-      bool            finish;
+      bool finish;
     };
     std::vector<Visit> work{
         {start, false}
@@ -221,9 +216,7 @@ class State_optimizer {
             }
           }
         }
-        dependencies[pin.get_class_index()] = reaches   ? std::optional<bool>{true}
-                                              : unknown ? std::nullopt
-                                                        : std::optional<bool>{false};
+        dependencies[pin.get_class_index()] = reaches ? std::optional<bool>{true} : unknown ? std::nullopt : std::optional<bool>{false};
         continue;
       }
       if (dependencies.contains(pin.get_class_index())) {
@@ -264,10 +257,9 @@ class State_optimizer {
   // override branch must not reach Q, while the normal branch must contain the
   // hold path. This proves that the extra aggregate-enable cause is reset-like
   // priority logic and does not qualify normal latch data.
-  [[nodiscard]] bool has_guarded_data_override(const hhds::Pin_class& din, const hhds::Pin_class& q, const Bool_condition& gate,
-                                               bool override_when_base) {
+  [[nodiscard]] bool has_guarded_data_override(const hhds::Pin_class& din, const hhds::Pin_class& q, const Bool_condition& gate, bool override_when_base) {
     absl::flat_hash_set<hhds::Class_index> seen;
-    std::vector<hhds::Pin_class>           work{din};
+    std::vector<hhds::Pin_class> work{din};
     while (!work.empty()) {
       auto p = work.back();
       work.pop_back();
@@ -280,12 +272,12 @@ class State_optimizer {
       }
       if (type_op_of(n) == Ntype_op::Mux) {
         auto selected = decode_bool_condition(drv_at(n, 0));
-        auto arm0     = drv_at(n, 1);
-        auto arm1     = drv_at(n, 2);
+        auto arm0 = drv_at(n, 1);
+        auto arm1 = drv_at(n, 2);
         if (selected.has_value() && same_pin(selected->base, gate.base)) {
           const bool override_on_sel1 = selected->true_when_base == override_when_base;
-          auto       override_arm     = override_on_sel1 ? arm1 : arm0;
-          auto       normal_arm       = override_on_sel1 ? arm0 : arm1;
+          auto override_arm = override_on_sel1 ? arm1 : arm0;
+          auto normal_arm = override_on_sel1 ? arm0 : arm1;
           if (cone_reaches_q(override_arm, q) == false && cone_reaches_q(normal_arm, q) == true) {
             return true;
           }
@@ -305,23 +297,22 @@ class State_optimizer {
   // Slang represents an async-reset latch's aggregate write-enable as
   // `reset ? 1 : data_enable`. Recover the normal data enable only when din has
   // the matching priority override. Reset value and priority remain untouched.
-  [[nodiscard]] std::optional<Bool_condition> latch_data_open_condition(const hhds::Node_class& latch, const hhds::Pin_class& q,
-                                                                        const hhds::Pin_class& din, const hhds::Pin_class& enable) {
+  [[nodiscard]] std::optional<Bool_condition> latch_data_open_condition(const hhds::Node_class& latch, const hhds::Pin_class& q, const hhds::Pin_class& din,
+                                                                        const hhds::Pin_class& enable) {
     auto open = decode_bool_condition(enable);
-    if (!open.has_value() || !open->true_when_base || open->base.is_invalid() || open->base.is_const()
-        || is_graph_input_pin(open->base)) {
+    if (!open.has_value() || !open->true_when_base || open->base.is_invalid() || open->base.is_const() || is_graph_input_pin(open->base)) {
       return open;
     }
     auto mux = open->base.get_master_node();
     if (type_op_of(mux) != Ntype_op::Mux) {
       return open;
     }
-    auto sel  = drv_at(mux, 0);
+    auto sel = drv_at(mux, 0);
     auto arm0 = drv_at(mux, 1);
     auto arm1 = drv_at(mux, 2);
     auto gate = decode_bool_condition(sel);
-    auto v0   = const_truth(arm0);
-    auto v1   = const_truth(arm1);
+    auto v0 = const_truth(arm0);
+    auto v1 = const_truth(arm1);
     if (!gate.has_value()) {
       return open;
     }
@@ -330,7 +321,7 @@ class State_optimizer {
     if (arm0_override == arm1_override) {
       return open;
     }
-    const bool override_on_sel1   = arm1_override;
+    const bool override_on_sel1 = arm1_override;
     const bool override_when_base = override_on_sel1 ? gate->true_when_base : !gate->true_when_base;
     if (!has_guarded_data_override(din, q, *gate, override_when_base)) {
       return open;
@@ -367,12 +358,11 @@ public:
   explicit State_optimizer(hhds::Graph& graph, bool has_latches) {
     livehd::cprop_profile::Timer timer(livehd::cprop_profile::order);
     for (auto node : graph.body().nodes(hhds::Node_order::forward)) {
-      const auto op       = type_op_of(node);
-      bool       no_state = has_latches && !is_type_register(node) && op != Ntype_op::Sub && op != Ntype_op::Memory;
-      bool       all_bool = true, any_bool = false, has_data = false;
+      const auto op = type_op_of(node);
+      bool no_state = has_latches && !is_type_register(node) && op != Ntype_op::Sub && op != Ntype_op::Memory;
+      bool all_bool = true, any_bool = false, has_data = false;
       const auto control_end = op == Ntype_op::Hotmux ? hotmux_control_end(node) : 0;
-      const bool boolean_operator
-          = op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Mux || op == Ntype_op::Hotmux;
+      const bool boolean_operator = op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Mux || op == Ntype_op::Hotmux;
       if (has_latches || boolean_operator) {
         for (auto sink : node.inp_sorted_pins()) {
           if (no_state) {
@@ -383,27 +373,25 @@ public:
           if (!boolean_operator) {
             continue;
           }
-          if ((op == Ntype_op::Mux && sink.get_port_id() == 0)
-              || (op == Ntype_op::Hotmux && is_hotmux_control(sink.get_port_id(), control_end))) {
+          if ((op == Ntype_op::Mux && sink.get_port_id() == 0) || (op == Ntype_op::Hotmux && is_hotmux_control(sink.get_port_id(), control_end))) {
             continue;
           }
           for (auto input : sink.get_driver_pins()) {
-            const bool boolean  = is_bool01(input);
-            all_bool           &= boolean;
-            any_bool           |= boolean;
-            has_data            = true;
+            const bool boolean = is_bool01(input);
+            all_bool &= boolean;
+            any_bool |= boolean;
+            has_data = true;
           }
         }
       }
       bool boolean = op == Ntype_op::EQ || op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::Ror || op == Ntype_op::Rxor
                      || (op == Ntype_op::And && any_bool)
-                     || ((op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Mux || op == Ntype_op::Hotmux) && has_data
-                         && all_bool);
+                     || ((op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Mux || op == Ntype_op::Hotmux) && has_data && all_bool);
       if (op == Ntype_op::Get_mask) {
         const auto mask = livehd::graph_util::bit_range(node);
-        boolean         = mask.has_value() && !livehd::graph_util::mask_window_const(mask->first, mask->second).is_negative()
-                          && !livehd::graph_util::mask_window_const(mask->first, mask->second).has_unknowns()
-                          && livehd::graph_util::mask_window_const(mask->first, mask->second).popcount() <= 1;
+        boolean = mask.has_value() && !livehd::graph_util::mask_window_const(mask->first, mask->second).is_negative()
+                  && !livehd::graph_util::mask_window_const(mask->first, mask->second).has_unknowns()
+                  && livehd::graph_util::mask_window_const(mask->first, mask->second).popcount() <= 1;
       }
       for (auto output : node.out_sorted_pins()) {
         if (boolean) {
@@ -417,7 +405,7 @@ public:
         }
         if (has_latches && (op == Ntype_op::Get_mask || op == Ntype_op::Sext)) {
           auto source = drv_at(node, 0);
-          auto it     = hold_sources.find(source.get_class_index());
+          auto it = hold_sources.find(source.get_class_index());
           // Copy before emplacing: `it->second` is a reference into the map,
           // and a rehash inside emplace freed it before the new entry was
           // built from it (garbage Pin_class, random Verilog latch fuzz).
@@ -446,7 +434,7 @@ void State_optimizer::canonicalize_flop_hold(const hhds::Node_class& flop) {
     return;
   }
   auto enable = livehd::graph_util::get_driver_of_sink_name(flop, "enable");
-  auto open   = decode_bool_condition(enable);
+  auto open = decode_bool_condition(enable);
   if (!open.has_value()) {
     return;
   }
@@ -497,7 +485,7 @@ void State_optimizer::canonicalize_flop_enable(const hhds::Node_class& flop) {
     return;
   }
   auto [clause_it, fresh] = clauses.try_emplace(enable.get_class_index());
-  auto& clause            = clause_it->second;
+  auto& clause = clause_it->second;
   if (fresh) {
     auto add = [&](const hhds::Pin_class& pin) {
       auto cond = decode_bool_condition(pin);
@@ -529,11 +517,11 @@ void State_optimizer::canonicalize_flop_enable(const hhds::Node_class& flop) {
     return;
   }
   using Index = hhds::Class_index;
-  absl::flat_hash_map<Index, bool>                   facts;
+  absl::flat_hash_map<Index, bool> facts;
   std::vector<std::pair<Index, std::optional<bool>>> undo;
-  size_t                                             unresolved = clause.literals.size(), satisfied = 0;
-  auto                                               unresolved_xor = clause.unresolved_xor;
-  const auto                                         truth          = [&](Index id) -> std::optional<bool> {
+  size_t unresolved = clause.literals.size(), satisfied = 0;
+  auto unresolved_xor = clause.unresolved_xor;
+  const auto truth = [&](Index id) -> std::optional<bool> {
     auto it = facts.find(id);
     return it == facts.end() ? std::nullopt : std::optional<bool>{it->second};
   };
@@ -588,15 +576,15 @@ void State_optimizer::canonicalize_flop_enable(const hhds::Node_class& flop) {
   };
   // Explicit continuations keep arbitrarily deep private update trees off the
   // C++ stack. At most one visit and one rollback are queued per owned edge.
-  std::vector<std::function<void()>>                    work;
-  absl::flat_hash_set<Index>                            visited;
+  std::vector<std::function<void()>> work;
+  absl::flat_hash_set<Index> visited;
   std::function<void(hhds::Pin_class, hhds::Pin_class)> visit;
   visit = [&](hhds::Pin_class pin, hhds::Pin_class sink) {
     if (pin.is_invalid() || pin.is_const() || is_graph_input_pin(pin)) {
       return;
     }
-    auto       node = pin.get_master_node();
-    const auto op   = type_op_of(node);
+    auto node = pin.get_master_node();
+    const auto op = type_op_of(node);
     if (op != Ntype_op::Mux && op != Ntype_op::Or && op != Ntype_op::Set_mask && op != Ntype_op::Concat) {
       return;
     }
@@ -642,8 +630,7 @@ void State_optimizer::canonicalize_flop_enable(const hhds::Node_class& flop) {
         work.push_back([&, edge, selected, arm] {
           const size_t branch = undo.size();
           work.push_back([&, branch] { restore(branch); });
-          if (selected
-              && !assign(selected->base.get_class_index(), arm == 2 ? selected->true_when_base : !selected->true_when_base)) {
+          if (selected && !assign(selected->base.get_class_index(), arm == 2 ? selected->true_when_base : !selected->true_when_base)) {
             return;
           }
           const auto driver = edge.get_driver_pin();
@@ -660,15 +647,15 @@ void State_optimizer::canonicalize_flop_enable(const hhds::Node_class& flop) {
         return;
       }
       struct Operand {
-        hhds::Pin_class               edge;
+        hhds::Pin_class edge;
         std::optional<Bool_condition> condition;
       };
-      std::vector<Operand>               operands;
+      std::vector<Operand> operands;
       absl::flat_hash_map<Index, size_t> multiplicity;
-      absl::flat_hash_set<Index>         introduced;
+      absl::flat_hash_set<Index> introduced;
       for (auto edge : node.inp_pins_snapshot()) {
-        const auto driver    = edge.get_driver_pin();
-        auto       condition = driver.is_const() ? std::nullopt : decode_bool_condition(driver);
+        const auto driver = edge.get_driver_pin();
+        auto condition = driver.is_const() ? std::nullopt : decode_bool_condition(driver);
         operands.push_back({edge, condition});
         if (condition) {
           const auto id = condition->base.get_class_index();
@@ -729,8 +716,8 @@ void State_optimizer::canonicalize_latch_hold(const hhds::Node_class& latch) {
   if (latch.is_invalid() || type_op_of(latch) != Ntype_op::Latch) {
     return;
   }
-  auto q      = latch.get_driver_pin(0);
-  auto din    = livehd::graph_util::get_driver_of_sink_name(latch, "din");
+  auto q = latch.get_driver_pin(0);
+  auto din = livehd::graph_util::get_driver_of_sink_name(latch, "din");
   auto enable = livehd::graph_util::get_driver_of_sink_name(latch, "enable");
 
   // An unwritten declaration can survive as a private Q-to-D self edge.
@@ -761,7 +748,7 @@ void State_optimizer::canonicalize_latch_hold(const hhds::Node_class& latch) {
     auto en_value = const_truth(enable);
     if (en_value.has_value()) {
       bool active_high = true;
-      auto posclk      = livehd::graph_util::get_driver_of_sink_name(latch, "posclk");
+      auto posclk = livehd::graph_util::get_driver_of_sink_name(latch, "posclk");
       if (!posclk.is_invalid()) {
         auto positive = const_truth(posclk);
         if (!positive.has_value()) {
@@ -780,7 +767,7 @@ void State_optimizer::canonicalize_latch_hold(const hhds::Node_class& latch) {
     // vector the in-flight iterator is borrowing from. Walking and connecting
     // in one loop read freed storage; hhds's debug mutation guard now aborts
     // on it.
-    const auto                   q_view = q.out_edges();
+    const auto q_view = q.out_edges();
     livehd::graph_util::Edge_vec q_outs(q_view.begin(), q_view.end());
     for (const auto& out : q_outs) {
       din.connect_sink(out.sink);
@@ -807,7 +794,7 @@ void State_optimizer::canonicalize_latch_hold(const hhds::Node_class& latch) {
   // Discover the private region once, then consume every matched hold mux.
   // Removing one match must not restart a search over surviving siblings.
   for (auto hit : find_latch_hold_muxes(din, q, *open)) {
-    const auto                   mux_view = hit.mux.out_edges();
+    const auto mux_view = hit.mux.out_edges();
     livehd::graph_util::Edge_vec mux_outs(mux_view.begin(), mux_view.end());
     for (const auto& out : mux_outs) {
       hit.data.connect_sink(out.sink);
@@ -841,9 +828,9 @@ void Enableopt::do_trans(const std::shared_ptr<hhds::Graph>& graph) {
   if (states.empty()) {
     return;
   }
-  const auto                        profile_name = std::string{"enableopt:"} + std::string{graph->get_io()->get_name()};
+  const auto profile_name = std::string{"enableopt:"} + std::string{graph->get_io()->get_name()};
   livehd::cprop_profile::Invocation profile(profile_name);
-  const bool      has_latches = std::ranges::any_of(states, [](auto node) { return type_op_of(node) == Ntype_op::Latch; });
+  const bool has_latches = std::ranges::any_of(states, [](auto node) { return type_op_of(node) == Ntype_op::Latch; });
   State_optimizer optimizer(*graph, has_latches);
   for (auto node : states) {
     optimizer.optimize(node);

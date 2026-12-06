@@ -15,20 +15,20 @@ namespace {
 // large buffer geometrically temporarily retains both allocations and leaves
 // spare capacity resident in the graph attribute at the final RC memory peak.
 struct Rc_json_size {
-  using Ch     = char;
+  using Ch = char;
   size_t bytes = 0;
-  void   Put(char) { ++bytes; }
-  void   Flush() {}
+  void Put(char) { ++bytes; }
+  void Flush() {}
 };
 class Rc_json_buffer {
   std::string bytes;
-  size_t      used = 0;
+  size_t used = 0;
 
 public:
   using Ch = char;
   explicit Rc_json_buffer(size_t size) : bytes(size, '\0') {}
-  void        Put(char c) { bytes.at(used++) = c; }
-  void        Flush() {}
+  void Put(char c) { bytes.at(used++) = c; }
+  void Flush() {}
   std::string take() {
     if (used != bytes.size()) {
       throw std::logic_error("placement RC serialization size changed");
@@ -43,13 +43,13 @@ void validate_rc_tree(const Rc_net& net) {
   if (net.nodes.empty()) {
     fail();
   }
-  std::vector<size_t>   parent(net.nodes.size());
+  std::vector<size_t> parent(net.nodes.size());
   std::vector<unsigned> rank(net.nodes.size());
   std::iota(parent.begin(), parent.end(), 0);
   const auto root = [&](size_t node) {
     while (parent[node] != node) {
       parent[node] = parent[parent[node]];
-      node         = parent[node];
+      node = parent[node];
     }
     return node;
   };
@@ -64,8 +64,8 @@ void validate_rc_tree(const Rc_net& net) {
     if (rank[a] < rank[b]) {
       std::swap(a, b);
     }
-    parent[b]  = a;
-    rank[a]   += rank[a] == rank[b];
+    parent[b] = a;
+    rank[a] += rank[a] == rank[b];
   }
   if (net.edges.size() != net.nodes.size() - 1) {
     fail();
@@ -164,12 +164,11 @@ static Parasitics parse_parasitics(std::string_view text, bool full_precision) {
   }
   require(!json.HasParseError() && json.IsObject());
   require(json.HasMember("version") && json["version"].IsInt() && json["version"].GetInt() >= 1 && json["version"].GetInt() <= 3);
-  require(json.HasMember("identity") && json["identity"].IsString() && json.HasMember("approximate")
-          && json["approximate"].IsBool());
-  require(json.HasMember("cells") && json["cells"].IsArray() && json.HasMember("terminals") && json["terminals"].IsArray()
-          && json.HasMember("nets") && json["nets"].IsArray());
+  require(json.HasMember("identity") && json["identity"].IsString() && json.HasMember("approximate") && json["approximate"].IsBool());
+  require(json.HasMember("cells") && json["cells"].IsArray() && json.HasMember("terminals") && json["terminals"].IsArray() && json.HasMember("nets")
+          && json["nets"].IsArray());
   Parasitics result;
-  result.identity    = json["identity"].GetString();
+  result.identity = json["identity"].GetString();
   result.approximate = json["approximate"].GetBool();
   if (json["version"].GetInt() >= 3 || json.HasMember("timing_cuts")) {
     require(json.HasMember("timing_cuts") && json["timing_cuts"].IsArray());
@@ -179,17 +178,17 @@ static Parasitics parse_parasitics(std::string_view text, bool full_precision) {
     }
   }
   for (const auto& cell : json["cells"].GetArray()) {
-    require(cell.IsArray() && (cell.Size() == 4 || cell.Size() == 7) && cell[0].IsString() && cell[1].IsInt64() && cell[2].IsInt64()
-            && cell[3].IsUint() && cell[3].GetUint() < 8);
+    require(cell.IsArray() && (cell.Size() == 4 || cell.Size() == 7) && cell[0].IsString() && cell[1].IsInt64() && cell[2].IsInt64() && cell[3].IsUint()
+            && cell[3].GetUint() < 8);
     Parasitics::Cell c;
-    c.name        = cell[0].GetString();
-    c.x           = cell[1].GetInt64();
-    c.y           = cell[2].GetInt64();
+    c.name = cell[0].GetString();
+    c.x = cell[1].GetInt64();
+    c.y = cell[2].GetInt64();
     c.orientation = cell[3].GetUint();
     if (cell.Size() == 7) {
       require(cell[4].IsString() && cell[5].IsInt64() && cell[6].IsInt64() && cell[5].GetInt64() >= 0 && cell[6].GetInt64() >= 0);
       c.master = cell[4].GetString();
-      c.width  = cell[5].GetInt64();
+      c.width = cell[5].GetInt64();
       c.height = cell[6].GetInt64();
     }
     result.cells.push_back(std::move(c));
@@ -199,24 +198,21 @@ static Parasitics parse_parasitics(std::string_view text, bool full_precision) {
     result.terminals.push_back({terminal[0].GetString(), terminal[1].GetInt64(), terminal[2].GetInt64()});
   }
   for (const auto& net : json["nets"].GetArray()) {
-    require(net.IsObject() && net.HasMember("driver") && net["driver"].IsString() && net.HasMember("nodes")
-            && net["nodes"].IsArray() && net.HasMember("edges") && net["edges"].IsArray());
+    require(net.IsObject() && net.HasMember("driver") && net["driver"].IsString() && net.HasMember("nodes") && net["nodes"].IsArray() && net.HasMember("edges")
+            && net["edges"].IsArray());
     Rc_net output;
     output.driver = net["driver"].GetString();
     if (net.HasMember("wire_length_um")) {
-      require(net["wire_length_um"].IsNumber() && std::isfinite(net["wire_length_um"].GetDouble())
-              && net["wire_length_um"].GetDouble() >= 0);
+      require(net["wire_length_um"].IsNumber() && std::isfinite(net["wire_length_um"].GetDouble()) && net["wire_length_um"].GetDouble() >= 0);
       output.wire_length_um = net["wire_length_um"].GetDouble();
     }
     for (const auto& node : net["nodes"].GetArray()) {
-      require(node.IsArray() && node.Size() == 2 && node[0].IsString() && node[1].IsNumber() && node[1].GetDouble() >= 0
-              && std::isfinite(node[1].GetDouble()));
+      require(node.IsArray() && node.Size() == 2 && node[0].IsString() && node[1].IsNumber() && node[1].GetDouble() >= 0 && std::isfinite(node[1].GetDouble()));
       output.nodes.push_back({node[0].GetString(), node[1].GetDouble()});
     }
     for (const auto& edge : net["edges"].GetArray()) {
-      require(edge.IsArray() && edge.Size() == 3 && edge[0].IsUint() && edge[1].IsUint() && edge[2].IsNumber()
-              && edge[0].GetUint() < output.nodes.size() && edge[1].GetUint() < output.nodes.size() && edge[2].GetDouble() >= 0
-              && std::isfinite(edge[2].GetDouble()));
+      require(edge.IsArray() && edge.Size() == 3 && edge[0].IsUint() && edge[1].IsUint() && edge[2].IsNumber() && edge[0].GetUint() < output.nodes.size()
+              && edge[1].GetUint() < output.nodes.size() && edge[2].GetDouble() >= 0 && std::isfinite(edge[2].GetDouble()));
       output.edges.push_back({edge[0].GetUint(), edge[1].GetUint(), edge[2].GetDouble()});
     }
     result.nets.push_back(std::move(output));

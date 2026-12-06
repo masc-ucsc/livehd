@@ -27,7 +27,7 @@ struct Map_options : synth::Driver_options {
   // `buffer -N <n>; dnsize` to a built-in flow. 0 disables the tail.
   // Nets driven by native (unblasted) nodes are outside ABC and keep their
   // fanout regardless. Default 16 (pass.usyn's too).
-  uint32_t    max_fanout = 16;
+  uint32_t max_fanout = 16;
   // Indivisible wide operations can exceed pass.color.synth.max_gate by orders of
   // magnitude. The default large tier (at or above Driver_options::large_ge)
   // skips ABC's unbounded structural-choice synthesis and maps the already
@@ -39,7 +39,7 @@ struct Map_options : synth::Driver_options {
   // and asynchronously reset registers stay native flops (unplaceable). The tool's own default
   // large_flow only strashes and maps, which keeps every latch: true treats a region mapped by
   // the tier's flow like the built-in flow (a user-supplied large_flow keeps the old rule).
-  bool        large_flow_latches = false;
+  bool large_flow_latches = false;
   std::string load;  // {L} substitution
   // Where the library ABC maps with is kept between runs (abc_scl.hpp); empty: this process only.
   std::string liberty_cache;
@@ -52,7 +52,7 @@ struct Map_options : synth::Driver_options {
   // percentage; 0 disables the recovery entirely and restores minimum-delay
   // mapping. Needs a physical (NLDM) Liberty and a `delay` target: with neither
   // there is no budget to be inside of.
-  uint32_t    area_relax_pct = 0;
+  uint32_t area_relax_pct = 0;
   // tmap regions only (pass.usyn.tmap_pre): `;`-separated GIA commands run
   // before `&nf` (empty: none).
   std::string tmap_pre;
@@ -77,7 +77,7 @@ struct Map_options : synth::Driver_options {
   // additionally needs a `delay` target (there is no budget to size to
   // without one). A crossing net is buffered on BOTH sides: the sink side by
   // each region (boundary_buffer), the driver side by its real load.
-  bool        boundary        = false;
+  bool boundary = false;
   // Tree every region input's fanout inside the region when it exceeds
   // `max_fanout` -- the design's primary inputs and the sink side of crossing
   // nets alike, the same fanout rule internal nets follow -- by declaring
@@ -85,7 +85,7 @@ struct Map_options : synth::Driver_options {
   // that has a driver (`buffer -p` is inert in the current ABC). Independent
   // of `boundary`. False leaves inputs unbuffered and lets the exact re-size
   // upsize the driver instead.
-  bool        boundary_buffer = true;
+  bool boundary_buffer = true;
   // Stand-in Liberty cell driving a region input whose real driver is not a
   // mapped cell (a primary input, a native flop, a memory or child-instance
   // output, and every input under the static estimate): empty = the
@@ -94,12 +94,12 @@ struct Map_options : synth::Driver_options {
   // Load in fF on a PRIMARY output of the design (a port of --top) and on a
   // port whose sink cannot be resolved; <0 = one typical input pin of the
   // library (the average input capacitance over its smallest cells).
-  float       io_load         = -1.0f;
+  float io_load = -1.0f;
   // Rounds of the exact re-size. Each round sizes every region under the
   // loads/drivers as they stand plus the arrival and required-time budgets
   // the previous round propagated across the hierarchy; a path through k
   // regions needs k rounds to be seen whole.
-  int         boundary_rounds = 1;
+  int boundary_rounds = 1;
 };
 
 // The region driver over an ABC backend: pass.abc. The backend's session

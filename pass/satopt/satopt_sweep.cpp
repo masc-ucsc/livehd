@@ -1,5 +1,4 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "fnv1a.hpp"
 #include "satopt_sweep.hpp"
 
 #include <algorithm>
@@ -15,6 +14,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "attr_carry.hpp"
 #include "cprop.hpp"
+#include "fnv1a.hpp"
 #include "json_util.hpp"
 #include "node_util.hpp"
 #include "rapidjson/document.h"
@@ -25,15 +25,15 @@ namespace livehd::satopt {
 namespace {
 using namespace detail;
 
-constexpr int      kSweepCacheVersion = 4;
-constexpr int      kMaxWidth          = 4096;  // wider outputs are left alone
-constexpr int      kMaxTries          = 3;     // earlier values tried per output
-constexpr uint64_t kMaxBucket         = 64;    // surviving representatives per signature bucket
-constexpr size_t   kMaxWindow         = 16;    // cells in an observability window (G)
-constexpr int      kMaxOdc            = 256;   // contextual rewrites per graph and run (G)
-constexpr int      kMaxOdcWidth       = 64;    // wider outputs are left alone (G)
-constexpr size_t   kMaxDivisors       = 24;    // one-bit values a resubstitution may read (J)
-constexpr int      kDivisorDepth      = 3;     // fanin levels they come from (J)
+constexpr int kSweepCacheVersion = 4;
+constexpr int kMaxWidth = 4096;      // wider outputs are left alone
+constexpr int kMaxTries = 3;         // earlier values tried per output
+constexpr uint64_t kMaxBucket = 64;  // surviving representatives per signature bucket
+constexpr size_t kMaxWindow = 16;    // cells in an observability window (G)
+constexpr int kMaxOdc = 256;         // contextual rewrites per graph and run (G)
+constexpr int kMaxOdcWidth = 64;     // wider outputs are left alone (G)
+constexpr size_t kMaxDivisors = 24;  // one-bit values a resubstitution may read (J)
+constexpr int kDivisorDepth = 3;     // fanin levels they come from (J)
 
 // F: the operation cells whose output may be replaced.
 bool target_op(Ntype_op op) { return sweep_target(op); }
@@ -41,24 +41,24 @@ bool target_op(Ntype_op op) { return sweep_target(op); }
 
 bool sweep_target(Ntype_op op) {
   switch (op) {
-    case Ntype_op::Sum:
-    case Ntype_op::Mult:
-    case Ntype_op::Div:
-    case Ntype_op::And:
-    case Ntype_op::Or:
-    case Ntype_op::Xor:
-    case Ntype_op::Not:
-    case Ntype_op::Ror:
-    case Ntype_op::Rxor:
+    case Ntype_op::Sum     :
+    case Ntype_op::Mult    :
+    case Ntype_op::Div     :
+    case Ntype_op::And     :
+    case Ntype_op::Or      :
+    case Ntype_op::Xor     :
+    case Ntype_op::Not     :
+    case Ntype_op::Ror     :
+    case Ntype_op::Rxor    :
     case Ntype_op::Popcount:
-    case Ntype_op::EQ:
-    case Ntype_op::LT:
-    case Ntype_op::GT:
-    case Ntype_op::SHL:
-    case Ntype_op::SRA:
-    case Ntype_op::Mux:
-    case Ntype_op::Hotmux: return true;
-    default: return false;
+    case Ntype_op::EQ      :
+    case Ntype_op::LT      :
+    case Ntype_op::GT      :
+    case Ntype_op::SHL     :
+    case Ntype_op::SRA     :
+    case Ntype_op::Mux     :
+    case Ntype_op::Hotmux  : return true;
+    default                : return false;
   }
 }
 
@@ -66,11 +66,11 @@ namespace {
 
 std::string_view kind_name(Sweep k) {
   switch (k) {
-    case Sweep::constants: return "constant";
-    case Sweep::equiv: return "equal";
+    case Sweep::constants : return "constant";
+    case Sweep::equiv     : return "equal";
     case Sweep::complement: return "complement";
-    case Sweep::odc: return "odc";
-    case Sweep::resub: return "resub";
+    case Sweep::odc       : return "odc";
+    case Sweep::resub     : return "resub";
   }
   return "?";
 }
@@ -79,23 +79,23 @@ std::string_view kind_name(Sweep k) {
 // (constants; with a `mask`, only the masked bits do), or equals /
 // complements the value `(rep_node, rep_pid)` drives.
 struct Fact {
-  uint64_t    node = 0, rep_node = 0;
-  int         rep_pid = 0;
+  uint64_t node = 0, rep_node = 0;
+  int rep_pid = 0;
   std::string value;  // satopt_constant_key of the constant
   std::string mask;   // satopt_constant_key of the constant bits (E); empty = every bit
   // J: node := gate(rep, rep2) with gate And/Or/Xor/And-not (rep & ~rep2).
-  uint64_t    rep2_node = 0;
-  int         rep2_pid  = 0;
-  int         gate      = 0;
+  uint64_t rep2_node = 0;
+  int rep2_pid = 0;
+  int gate = 0;
 };
 struct Row {
-  std::string       source, options;
-  bool              complete = false;
-  uint64_t          work = 0, queries = 0;  // what the search cost (Meter::replay)
+  std::string source, options;
+  bool complete = false;
+  uint64_t work = 0, queries = 0;  // what the search cost (Meter::replay)
   std::vector<Fact> facts;
 };
 std::map<std::string, Row> saved;
-std::mutex                 saved_mutex;
+std::mutex saved_mutex;
 
 bool valid_constant_key(std::string_view key) {
   // Dlop's serialized payload has a one-byte tag and two-byte word count,
@@ -103,7 +103,7 @@ bool valid_constant_key(std::string_view key) {
   if (key.size() < 6 || key.size() % 2 || key.find_first_not_of("0123456789abcdefABCDEF") != std::string_view::npos) {
     return false;
   }
-  unsigned type  = 0;
+  unsigned type = 0;
   unsigned words = 0;
   std::from_chars(key.data(), key.data() + 2, type, 16);
   std::from_chars(key.data() + 2, key.data() + 6, words, 16);
@@ -115,19 +115,19 @@ Row read_row(const std::string& path, Sweep kind) {
   if (path.empty()) {
     return row;
   }
-  std::ifstream       input(path);
-  std::string         text((std::istreambuf_iterator<char>(input)), {});
+  std::ifstream input(path);
+  std::string text((std::istreambuf_iterator<char>(input)), {});
   rapidjson::Document doc;
   doc.Parse(text.c_str());
-  if (!doc.IsObject() || !doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt() != kSweepCacheVersion
-      || !doc.HasMember("source") || !doc["source"].IsString() || !doc.HasMember("options") || !doc["options"].IsString()
-      || !doc.HasMember("complete") || !doc["complete"].IsBool() || !doc.HasMember("work") || !doc["work"].IsUint64()
-      || !doc.HasMember("queries") || !doc["queries"].IsUint64() || !doc.HasMember("facts") || !doc["facts"].IsArray()) {
+  if (!doc.IsObject() || !doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt() != kSweepCacheVersion || !doc.HasMember("source")
+      || !doc["source"].IsString() || !doc.HasMember("options") || !doc["options"].IsString() || !doc.HasMember("complete") || !doc["complete"].IsBool()
+      || !doc.HasMember("work") || !doc["work"].IsUint64() || !doc.HasMember("queries") || !doc["queries"].IsUint64() || !doc.HasMember("facts")
+      || !doc["facts"].IsArray()) {
     return row;
   }
   for (const auto& f : doc["facts"].GetArray()) {
-    if (!f.IsArray() || f.Size() != 8 || !f[0].IsUint64() || !f[1].IsUint64() || !f[2].IsInt() || !f[3].IsString()
-        || !f[4].IsString() || !f[5].IsUint64() || !f[6].IsInt() || !f[7].IsInt()) {
+    if (!f.IsArray() || f.Size() != 8 || !f[0].IsUint64() || !f[1].IsUint64() || !f[2].IsInt() || !f[3].IsString() || !f[4].IsString() || !f[5].IsUint64()
+        || !f[6].IsInt() || !f[7].IsInt()) {
       return {};
     }
     const std::string_view value(f[3].GetString(), f[3].GetStringLength()), mask(f[4].GetString(), f[4].GetStringLength());
@@ -135,45 +135,25 @@ Row read_row(const std::string& path, Sweep kind) {
         || ((kind == Sweep::odc || !mask.empty()) && !valid_constant_key(mask))) {
       return {};
     }
-    row.facts.push_back({f[0].GetUint64(),
-                         f[1].GetUint64(),
-                         f[2].GetInt(),
-                         f[3].GetString(),
-                         f[4].GetString(),
-                         f[5].GetUint64(),
-                         f[6].GetInt(),
-                         f[7].GetInt()});
+    row.facts.push_back(
+        {f[0].GetUint64(), f[1].GetUint64(), f[2].GetInt(), f[3].GetString(), f[4].GetString(), f[5].GetUint64(), f[6].GetInt(), f[7].GetInt()});
   }
-  row.source   = doc["source"].GetString();
-  row.options  = doc["options"].GetString();
+  row.source = doc["source"].GetString();
+  row.options = doc["options"].GetString();
   row.complete = doc["complete"].GetBool();
-  row.work     = doc["work"].GetUint64();
-  row.queries  = doc["queries"].GetUint64();
+  row.work = doc["work"].GetUint64();
+  row.queries = doc["queries"].GetUint64();
   return row;
 }
 void write_row(const std::string& path, const Row& row) {
   if (path.empty()) {
     return;
   }
-  auto text = std::format(R"({{"version":{},"source":"{}","options":"{}","complete":{},"work":{},"queries":{},"facts":[)",
-                          kSweepCacheVersion,
-                          json_util::escape(row.source),
-                          json_util::escape(row.options),
-                          row.complete ? "true" : "false",
-                          row.work,
-                          row.queries);
+  auto text = std::format(R"({{"version":{},"source":"{}","options":"{}","complete":{},"work":{},"queries":{},"facts":[)", kSweepCacheVersion,
+                          json_util::escape(row.source), json_util::escape(row.options), row.complete ? "true" : "false", row.work, row.queries);
   for (size_t i = 0; i < row.facts.size(); ++i) {
-    const auto& f  = row.facts[i];
-    text          += std::format(R"({}[{},{},{},"{}","{}",{},{},{}])",
-                        i ? "," : "",
-                        f.node,
-                        f.rep_node,
-                        f.rep_pid,
-                        f.value,
-                        f.mask,
-                        f.rep2_node,
-                        f.rep2_pid,
-                        f.gate);
+    const auto& f = row.facts[i];
+    text += std::format(R"({}[{},{},{},"{}","{}",{},{},{}])", i ? "," : "", f.node, f.rep_node, f.rep_pid, f.value, f.mask, f.rep2_node, f.rep2_pid, f.gate);
   }
   write_atomic(path, text + "]}\n");
 }
@@ -196,10 +176,10 @@ uint64_t word_hash(const Dlop& v) { return livehd::hash_util::fnv1a64(v.serializ
 
 // The cells deleted if `t` lost its consumers (a lower bound, at most `cap`).
 absl::flat_hash_set<Node> mffc_set(const Node& t, int cap);
-int                       mffc(const Node& t, int cap) { return static_cast<int>(mffc_set(t, cap).size()); }
+int mffc(const Node& t, int cap) { return static_cast<int>(mffc_set(t, cap).size()); }
 absl::flat_hash_set<Node> mffc_set(const Node& t, int cap) {
   absl::flat_hash_set<Node> in{t};
-  std::vector<Node>         work{t};
+  std::vector<Node> work{t};
   while (!work.empty() && static_cast<int>(in.size()) < cap) {
     const auto n = work.back();
     work.pop_back();
@@ -231,16 +211,16 @@ enum Gate : int { gate_and = 1, gate_or = 2, gate_xor = 3, gate_andnot = 4 };
 bool gate_bit(int gate, bool a, bool b) {
   switch (gate) {
     case gate_and: return a && b;
-    case gate_or: return a || b;
+    case gate_or : return a || b;
     case gate_xor: return a != b;
-    default: return a && !b;
+    default      : return a && !b;
   }
 }
 // The gate's cells next to `near` (color and source location carried), its
 // one-bit output, and the cells it created.
 Pin build_gate(hhds::Graph& g, const Node& near, int gate, const Pin& a, const Pin& b, std::vector<Node>& made) {
   Arm_builder build{g, near};
-  auto        rhs = b;
+  auto rhs = b;
   if (gate == gate_andnot) {
     auto inv = build.node(Ntype_op::Xor);
     b.connect_sink(gu::setup_sink_pid(inv, 0));
@@ -257,9 +237,9 @@ Pin build_gate(hhds::Graph& g, const Node& near, int gate, const Pin& a, const P
 // One-bit unsigned values in t's fanin window (kDivisorDepth levels, at most
 // kMaxDivisors) outside t's private cone: what a replacement may read.
 std::vector<Pin> divisors_of(const Pin& t, const absl::flat_hash_set<Node>& cone) {
-  std::vector<Pin>          out;
-  absl::flat_hash_set<Pin>  seen;
-  std::vector<Node>         frontier{t.get_master_node()};
+  std::vector<Pin> out;
+  absl::flat_hash_set<Pin> seen;
+  std::vector<Node> frontier{t.get_master_node()};
   absl::flat_hash_set<Node> walked{t.get_master_node()};
   for (int level = 0; level < kDivisorDepth && !frontier.empty() && out.size() < kMaxDivisors; ++level) {
     std::vector<Node> next;
@@ -270,8 +250,7 @@ std::vector<Pin> divisors_of(const Pin& t, const absl::flat_hash_set<Node>& cone
             continue;
           }
           const bool leaf = gu::is_graph_input_pin(d) || cut(d);
-          if (gu::bits_of(d) == 1 && gu::is_unsign(d) && (leaf || !cone.contains(d.get_master_node()))
-              && out.size() < kMaxDivisors) {
+          if (gu::bits_of(d) == 1 && gu::is_unsign(d) && (leaf || !cone.contains(d.get_master_node())) && out.size() < kMaxDivisors) {
             out.push_back(d);
           }
           if (!leaf && walked.insert(d.get_master_node()).second) {
@@ -315,7 +294,7 @@ bool wiring_only(const Pin& p) {
     if (e.driver != p) {
       continue;
     }
-    any           = true;
+    any = true;
     const auto op = gu::type_op_of(e.sink.get_master_node());
     if (op != Ntype_op::Get_mask && op != Ntype_op::Concat && op != Ntype_op::Sext && op != Ntype_op::Set_mask) {
       return false;
@@ -339,14 +318,12 @@ std::vector<Run> runs_of(int width, const Dlop& mask, const Dlop& value) {
   }
   return runs;
 }
-bool is_latch_q(const Pin& p) {
-  return !p.is_const() && !gu::is_graph_input_pin(p) && gu::type_op_of(p.get_master_node()) == Ntype_op::Latch;
-}
+bool is_latch_q(const Pin& p) { return !p.is_const() && !gu::is_graph_input_pin(p) && gu::type_op_of(p.get_master_node()) == Ntype_op::Latch; }
 
 // Every live value in topological order (graph inputs first): the order the
 // earlier-value rule and the simulation use.
 std::vector<Pin> live_values(hhds::Graph& g) {
-  std::vector<Pin>         out;
+  std::vector<Pin> out;
   absl::flat_hash_set<Pin> seen;
   for (const auto& d : g.get_io()->get_input_pin_decls()) {
     const auto p = g.get_input_pin(d.name);
@@ -374,7 +351,7 @@ std::vector<Pin> live_values(hhds::Graph& g) {
 // cell, or is a Hotmux control.
 struct Window {
   std::vector<Node> nodes;
-  std::vector<Pin>  exits;
+  std::vector<Pin> exits;
 };
 bool window_cell(const Node& n) {
   const auto op = gu::type_op_of(n);
@@ -382,7 +359,7 @@ bool window_cell(const Node& n) {
 }
 std::optional<Window> window_of(const Pin& t, int depth) {
   absl::flat_hash_set<Node> in;
-  std::vector<Pin>          frontier{t};
+  std::vector<Pin> frontier{t};
   for (int level = 0; level < depth && !frontier.empty(); ++level) {
     std::vector<Pin> next;
     for (const auto& p : frontier) {
@@ -468,8 +445,7 @@ std::optional<Window> window_of(const Pin& t, int depth) {
       // (shared), and the synthesis AND-OR cover needs them exclusive.
       for (const auto& [control, value] : gu::hotmux_inputs(n).arms) {
         (void)value;
-        if (!control.is_const() && !gu::is_graph_input_pin(control) && in.contains(control.get_master_node())
-            && exits.insert(control).second) {
+        if (!control.is_const() && !gu::is_graph_input_pin(control) && in.contains(control.get_master_node()) && exits.insert(control).second) {
           w.exits.push_back(control);
         }
       }
@@ -483,12 +459,11 @@ std::optional<Window> window_of(const Pin& t, int depth) {
 
 // Applies one odc fact: t's consumers read the constant, or t's low bits.
 // The deleted cells and their driver pins are appended.
-bool apply_odc(hhds::Graph& g, const Node& node, const Fact& f, bool shared, Stage_report& rep, std::vector<Node>& deleted,
-               std::vector<Pin>& deleted_pins) {
-  const auto t    = node.create_driver_pin(0);
-  const int  w    = gu::bits_of(t);
+bool apply_odc(hhds::Graph& g, const Node& node, const Fact& f, bool shared, Stage_report& rep, std::vector<Node>& deleted, std::vector<Pin>& deleted_pins) {
+  const auto t = node.create_driver_pin(0);
+  const int w = gu::bits_of(t);
   const auto mask = constant_of(f.mask);
-  auto       v    = constant_of(f.value);
+  auto v = constant_of(f.value);
   if (w <= 0) {
     return false;
   }
@@ -499,7 +474,7 @@ bool apply_odc(hhds::Graph& g, const Node& node, const Fact& f, bool shared, Sta
     }
   }
   Select_rewrite rw{g, {}, shared};
-  Pin            replacement;
+  Pin replacement;
   if (mask.is_known_eq(*Dlop::get_mask_value(w))) {
     // The whole value: the constant, read with t's sign.
     if (!gu::is_unsign(t)) {
@@ -531,8 +506,7 @@ bool apply_odc(hhds::Graph& g, const Node& node, const Fact& f, bool shared, Sta
 
 // J: t's consumers read `n` (proven equal); t's private cone is swept, its
 // cells' pins appended to `stale` and the cells themselves to `deleted`.
-void rewire_resub(hhds::Graph& g, const Pin& t, const Pin& n, bool shared, Stage_report& rep, std::vector<Pin>& stale,
-                  std::vector<Node>* deleted = nullptr) {
+void rewire_resub(hhds::Graph& g, const Pin& t, const Pin& n, bool shared, Stage_report& rep, std::vector<Pin>& stale, std::vector<Node>* deleted = nullptr) {
   std::vector<Pin> sinks;
   for (const auto& e : t.get_master_node().out_edges()) {
     if (e.driver == t && e.sink.get_master_node() != n.get_master_node()) {
@@ -553,15 +527,15 @@ void rewire_resub(hhds::Graph& g, const Pin& t, const Pin& n, bool shared, Stage
 }
 
 struct Search {
-  hhds::Graph&  g;
-  Sweep         kind;
-  bool          shared;
-  Meter&        m;
+  hhds::Graph& g;
+  Sweep kind;
+  bool shared;
+  Meter& m;
   Stage_report& rep;
-  Row&          row;
-  Word_sim      sim;
+  Row& row;
+  Word_sim sim;
   std::optional<formal::Prover> prover;
-  uint64_t      sim_charged = 0, solver_charged = 0;
+  uint64_t sim_charged = 0, solver_charged = 0;
 
   Search(hhds::Graph& graph, Sweep k, bool sh, Meter& meter, Stage_report& report, Row& r)
       : g(graph), kind(k), shared(sh), m(meter), rep(report), row(r), sim(sim_options(meter.budget(), false, sh)) {}
@@ -577,7 +551,7 @@ struct Search {
 
   bool charge_sim() {
     const bool ok = m.work(sim.work() - sim_charged);
-    sim_charged   = sim.work();
+    sim_charged = sim.work();
     return ok;
   }
   bool afford_work(uint64_t units) {
@@ -643,7 +617,7 @@ struct Search {
       if (!afford_query()) {
         return;
       }
-      const int  w   = gu::bits_of(p);
+      const int w = gu::bits_of(p);
       const auto out = solver().masked_const(p, w, *Dlop::get_mask_value(w), low_bits(value, w, false));
       charge_solver();
       if (out.verdict == formal::Verdict::Proven) {
@@ -712,7 +686,7 @@ struct Search {
       }
       Dlop value = *Dlop::create_integer(0);
       if (low > 0) {
-        mask  = *mask.or_op(*Dlop::get_mask_value(low));
+        mask = *mask.or_op(*Dlop::get_mask_value(low));
         value = *all.and_op(*Dlop::get_mask_value(low));
       }
       ++rep.candidates;
@@ -723,11 +697,7 @@ struct Search {
       charge_solver();
       if (out.verdict == formal::Verdict::Proven) {
         ++rep.proven;
-        row.facts.push_back({static_cast<uint64_t>(p.get_master_node().get_debug_nid()),
-                             0,
-                             0,
-                             satopt_constant_key(value),
-                             satopt_constant_key(mask)});
+        row.facts.push_back({static_cast<uint64_t>(p.get_master_node().get_debug_nid()), 0, 0, satopt_constant_key(value), satopt_constant_key(mask)});
         return;
       }
       if (out.verdict != formal::Verdict::Refuted) {
@@ -746,8 +716,8 @@ struct Search {
       if (e.driver != p) {
         continue;
       }
-      any           = true;
-      const auto n  = e.sink.get_master_node();
+      any = true;
+      const auto n = e.sink.get_master_node();
       const auto op = gu::type_op_of(n);
       if (op == Ntype_op::SRA && e.sink.get_port_id() == 0) {
         const auto b = gu::get_driver_of_sink_name(n, "b");
@@ -765,8 +735,8 @@ struct Search {
   // G: contextual constants, one proven rewrite at a time.
   void odc(const std::vector<Pin>& values) {
     std::optional<formal::Prover> local;
-    uint64_t                      local_charged = 0;
-    const auto                    fresh         = [&]() -> formal::Prover& {
+    uint64_t local_charged = 0;
+    const auto fresh = [&]() -> formal::Prover& {
       if (!local) {
         local.emplace(&g, prove_options(m.budget(), false, shared));
         local_charged = 0;
@@ -774,7 +744,7 @@ struct Search {
       return *local;
     };
     absl::flat_hash_set<Pin> dead;  // pins of deleted cells: never touched again
-    int                      rewrites = 0;
+    int rewrites = 0;
     for (const auto& t : values) {
       if (rewrites >= kMaxOdc) {
         return;
@@ -795,8 +765,8 @@ struct Search {
       if (tv == nullptr || constant(*tv)) {
         continue;  // a constant is the constants sweep's
       }
-      const auto all  = *Dlop::get_mask_value(w);
-      bool       done = false;
+      const auto all = *Dlop::get_mask_value(w);
+      bool done = false;
       for (int depth = 1; depth <= 2 && !done; ++depth) {
         const auto win = window_of(t, depth);
         if (!win) {
@@ -807,13 +777,15 @@ struct Search {
           row.complete = false;
           return;
         }
-        std::vector<std::pair<Dlop, Dlop>> tries{{all, *Dlop::create_integer(0)}, {all, all}};
+        std::vector<std::pair<Dlop, Dlop>> tries{
+            {all, *Dlop::create_integer(0)},
+            {all,                      all}
+        };
         if (gu::is_unsign(t) && !wiring_only(t)) {
           // The widest top run no column observes, grown one bit at a time.
           int top = w;
           while (top > 1) {
-            const auto ok
-                = sim.unchanged_under(t, *Dlop::get_mask_value(w - 1, top - 1), *Dlop::create_integer(0), win->nodes, win->exits);
+            const auto ok = sim.unchanged_under(t, *Dlop::get_mask_value(w - 1, top - 1), *Dlop::create_integer(0), win->nodes, win->exits);
             if (!charge_sim()) {
               afford_work(0);
               return;
@@ -844,8 +816,8 @@ struct Search {
           if (!afford_query()) {
             return;
           }
-          auto&      prover_now = fresh();
-          const auto out        = prover_now.unchanged_under(t, w, mask, value, win->nodes, win->exits);
+          auto& prover_now = fresh();
+          const auto out = prover_now.unchanged_under(t, w, mask, value, win->nodes, win->exits);
           m.work(prover_now.work() - local_charged);
           local_charged = prover_now.work();
           if (out.verdict == formal::Verdict::Proven) {
@@ -887,16 +859,15 @@ struct Search {
     // Gates this search built: never divisors of a later rewrite, so every
     // fact names cells a replay of the row finds.
     absl::flat_hash_set<Node> made_here;
-    absl::flat_hash_set<Pin>  dead;
-    int                      rewrites = 0;
+    absl::flat_hash_set<Pin> dead;
+    int rewrites = 0;
     std::optional<formal::Prover> local;
-    uint64_t                      local_charged = 0;
+    uint64_t local_charged = 0;
     for (const auto& t : values) {
       if (rewrites >= kMaxOdc) {
         return;
       }
-      if (dead.contains(t) || t.is_const() || gu::is_graph_input_pin(t) || !target(t) || gu::bits_of(t) != 1
-          || !gu::is_unsign(t)) {
+      if (dead.contains(t) || t.is_const() || gu::is_graph_input_pin(t) || !target(t) || gu::bits_of(t) != 1 || !gu::is_unsign(t)) {
         continue;
       }
       const auto cone = mffc_set(t.get_master_node(), 64);
@@ -961,7 +932,7 @@ struct Search {
               local_charged = 0;
             }
             const auto cell = gate == gate_or ? Ntype_op::Or : gate == gate_xor ? Ntype_op::Xor : Ntype_op::And;
-            const auto out  = local->bit_gate(t, cell, divs[i], divs[k], gate == gate_andnot);
+            const auto out = local->bit_gate(t, cell, divs[i], divs[k], gate == gate_andnot);
             m.work(local->work() - local_charged);
             local_charged = local->work();
             if (out.verdict != formal::Verdict::Proven) {
@@ -974,7 +945,7 @@ struct Search {
             }
             ++rep.proven;
             std::vector<Node> made;
-            const auto        n = build_gate(g, t.get_master_node(), gate, divs[i], divs[k], made);
+            const auto n = build_gate(g, t.get_master_node(), gate, divs[i], divs[k], made);
             made_here.insert(made.begin(), made.end());
             local.reset();  // the rewrite deletes cells: encode afresh
             Fact f{static_cast<uint64_t>(t.get_master_node().get_debug_nid()),
@@ -1005,7 +976,7 @@ struct Search {
     // complement sweep canonicalizes each word so bit 0 of column 0 is 0 and
     // pairs opposite polarities; the equal sweep pairs identical words.
     struct Member {
-      Pin  pin;
+      Pin pin;
       bool flip = false;
     };
     absl::flat_hash_map<std::tuple<int, bool, uint64_t>, std::vector<Member>> buckets;
@@ -1027,7 +998,7 @@ struct Search {
         continue;  // constants are the constants sweep's; they never pair here
       }
       const bool flip = complement && v->front().bit_test(0);
-      uint64_t   h    = 0;
+      uint64_t h = 0;
       // Keep the index stable as counterexamples append columns. The full
       // signature, including those columns, is checked before each proof.
       for (uint32_t j = 0; j < m.budget().samples; ++j) {
@@ -1036,8 +1007,8 @@ struct Search {
       if (!afford_work(m.budget().samples)) {
         return;
       }
-      auto& members  = buckets[{w, gu::is_unsign(p), h}];
-      bool  replaced = false;
+      auto& members = buckets[{w, gu::is_unsign(p), h}];
+      bool replaced = false;
       if (target(p) && (!complement || mffc(p.get_master_node(), 2) >= 2)) {
         int tries = 0;
         for (size_t r = 0; r < members.size() && tries < kMaxTries; ++r) {
@@ -1114,7 +1085,7 @@ uint64_t apply(hhds::Graph& g, Sweep kind, const std::vector<Fact>& facts, bool 
     return it == nodes.end() ? Pin{} : it->second.create_driver_pin(static_cast<hhds::Port_id>(pid));
   };
   Select_rewrite rw{g, {}, shared};
-  uint64_t       applied = 0;
+  uint64_t applied = 0;
   // Whole values first, swept: a value whose constant bits were proven may
   // have lost its reader to a whole-value rewrite, and then needs no rebuild.
   std::vector<const Fact*> order;
@@ -1143,7 +1114,7 @@ uint64_t apply(hhds::Graph& g, Sweep kind, const std::vector<Fact>& facts, bool 
       continue;
     }
     const auto t = it->second.create_driver_pin(0);
-    const int  w = gu::bits_of(t);
+    const int w = gu::bits_of(t);
     std::vector<Pin> sinks;
     for (const auto& e : t.get_master_node().out_edges()) {
       if (e.driver == t) {
@@ -1155,9 +1126,9 @@ uint64_t apply(hhds::Graph& g, Sweep kind, const std::vector<Fact>& facts, bool 
       // E: the mask is a low window [0, low) and/or a zero top window
       // [top, w) of an unsigned value. Consumers read the narrower slice and
       // the low-lane form Or(And(slice, -2^low), C); the value itself stays.
-      const auto mask  = constant_of(f.mask);
+      const auto mask = constant_of(f.mask);
       const auto value = constant_of(f.value);
-      int        low   = 0;
+      int low = 0;
       while (low < w && mask.bit_test(low)) {
         ++low;
       }
@@ -1176,11 +1147,11 @@ uint64_t apply(hhds::Graph& g, Sweep kind, const std::vector<Fact>& facts, bool 
       replacement = top < w ? build.slice(t, 0, top) : t;
       if (low > 0) {
         const bool unsign = top < w || gu::is_unsign(t);
-        const int  width  = top < w ? top : w;
-        auto       masked = build.node(Ntype_op::And);
+        const int width = top < w ? top : w;
+        auto masked = build.node(Ntype_op::And);
         replacement.connect_sink(gu::setup_sink_pid(masked, 0));
         gu::create_const(g, *Dlop::get_neg_mask_value(low)).connect_sink(gu::setup_sink_pid(masked, 0));
-        replacement    = masked.create_driver_pin(0);
+        replacement = masked.create_driver_pin(0);
         const auto set = [&](const Pin& p) { unsign ? gu::set_ubits(p, width) : gu::set_sbits(p, width); };
         set(replacement);
         const auto c = *value.get_mask_op_opt(0, low);
@@ -1211,7 +1182,7 @@ uint64_t apply(hhds::Graph& g, Sweep kind, const std::vector<Fact>& facts, bool 
         // ~r at t's width and sign: Not is exact for signed words, an Xor
         // with the width's mask for unsigned ones.
         const bool unsign = gu::is_unsign(t);
-        auto       n      = gu::create_typed_node(g, unsign ? Ntype_op::Xor : Ntype_op::Not);
+        auto n = gu::create_typed_node(g, unsign ? Ntype_op::Xor : Ntype_op::Not);
         if (gu::has_color(it->second)) {
           gu::set_color(n, gu::color_of(it->second));
         }
@@ -1258,14 +1229,14 @@ uint64_t replay_resub(hhds::Graph& g, const std::vector<Fact>& facts, bool share
   uint64_t applied = 0;
   for (const auto& f : facts) {
     const auto it = nodes.find(f.node);
-    const auto a  = pin_of(f.rep_node, f.rep_pid);
-    const auto b  = pin_of(f.rep2_node, f.rep2_pid);
+    const auto a = pin_of(f.rep_node, f.rep_pid);
+    const auto b = pin_of(f.rep2_node, f.rep2_pid);
     if (it == nodes.end() || a.is_invalid() || b.is_invalid()) {
       continue;
     }
     std::vector<Node> made, deleted;
-    std::vector<Pin>  stale;
-    const auto        t = it->second.create_driver_pin(0);
+    std::vector<Pin> stale;
+    const auto t = it->second.create_driver_pin(0);
     rewire_resub(g, t, build_gate(g, it->second, f.gate, a, b, made), shared, rep, stale, &deleted);
     for (const auto& n : deleted) {
       nodes.erase(static_cast<uint64_t>(n.get_debug_nid()));
@@ -1288,7 +1259,7 @@ uint64_t replay_odc(hhds::Graph& g, const std::vector<Fact>& facts, bool shared,
       continue;
     }
     std::vector<Node> deleted;
-    std::vector<Pin>  deleted_pins;
+    std::vector<Pin> deleted_pins;
     if (apply_odc(g, it->second, f, shared, rep, deleted, deleted_pins)) {
       ++applied;
     }
@@ -1300,13 +1271,13 @@ uint64_t replay_odc(hhds::Graph& g, const std::vector<Fact>& facts, bool shared,
 }
 }  // namespace
 
-void sweep_values(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Sweep kind, Profile profile,
-                  std::string_view cache_dir, Stage_report& rep, Meter& meter) {
+void sweep_values(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Sweep kind, Profile profile, std::string_view cache_dir, Stage_report& rep,
+                  Meter& meter) {
   std::lock_guard lock(saved_mutex);
-  const bool      shared  = profile == Profile::shared;
-  const auto      options = meter.budget().proof_key();
-  const auto      suffix  = std::format("-sweep-{}{}", kind_name(kind), shared ? "-shared" : "");
-  uint64_t        applied = 0, reused = 0;
+  const bool shared = profile == Profile::shared;
+  const auto options = meter.budget().proof_key();
+  const auto suffix = std::format("-sweep-{}{}", kind_name(kind), shared ? "-shared" : "");
+  uint64_t applied = 0, reused = 0;
   for (const auto& graph : graphs) {
     if (!graph) {
       continue;
@@ -1316,28 +1287,28 @@ void sweep_values(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Sweep
       break;
     }
     const auto source = source_key(graph.get(), false, kSatoptSrcSalt);
-    const auto path   = cache_path(cache_dir, graph->get_name(), suffix);
-    auto&      row    = saved[std::string(graph->get_name()) + suffix];
+    const auto path = cache_path(cache_dir, graph->get_name(), suffix);
+    auto& row = saved[std::string(graph->get_name()) + suffix];
     const auto usable = [&] { return row.complete && row.source == source && row.options == options; };
     if (!usable()) {
       row = read_row(path, kind);
     }
     std::vector<Fact> facts;
-    bool              searched_odc = false;  // applied during the search
-    const bool        had_complete = usable();
+    bool searched_odc = false;  // applied during the search
+    const bool had_complete = usable();
     if (had_complete && meter.replay(row.work, row.queries)) {
-      reused      += row.facts.size();
-      rep.reused  += row.facts.size();
-      rep.proven  += row.facts.size();
-      facts        = row.facts;
+      reused += row.facts.size();
+      rep.reused += row.facts.size();
+      rep.proven += row.facts.size();
+      facts = row.facts;
     } else {
       // A complete row this budget cannot replay stays for a later, larger
       // run: a partial search never replaces it.
-      const auto prior  = had_complete ? row : Row{};
-      const auto work0  = meter.work_done();
+      const auto prior = had_complete ? row : Row{};
+      const auto work0 = meter.work_done();
       const auto query0 = meter.queries_done();
-      row               = {source, options, true, 0, 0, {}};
-      Search     s(*graph, kind, shared, meter, rep, row);
+      row = {source, options, true, 0, 0, {}};
+      Search s(*graph, kind, shared, meter, rep, row);
       const auto values = live_values(*graph);
       if (!meter.work(values.size())) {
         ++rep.budget_skips;
@@ -1356,9 +1327,9 @@ void sweep_values(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Sweep
       if (meter.exhausted()) {
         row.complete = false;  // some charge failed: whatever it paid for went unsearched
       }
-      row.work    = meter.work_done() - work0;
+      row.work = meter.work_done() - work0;
       row.queries = meter.queries_done() - query0;
-      facts       = row.facts;
+      facts = row.facts;
       if (row.complete || !had_complete) {
         write_row(path, row);
       } else {
@@ -1369,17 +1340,13 @@ void sweep_values(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Sweep
       applied += facts.size();
       continue;
     }
-    const auto n  = kind == Sweep::odc     ? replay_odc(*graph, facts, shared, rep)
-                    : kind == Sweep::resub ? replay_resub(*graph, facts, shared, rep)
-                                           : apply(*graph, kind, facts, shared, rep);
-    applied      += n;
-    rep.applied  += n;
+    const auto n = kind == Sweep::odc     ? replay_odc(*graph, facts, shared, rep)
+                   : kind == Sweep::resub ? replay_resub(*graph, facts, shared, rep)
+                                          : apply(*graph, kind, facts, shared, rep);
+    applied += n;
+    rep.applied += n;
   }
-  std::print("[pass.satopt] {} sweep: {} candidate(s), {} proven ({} reused), {} output(s) replaced\n",
-             kind_name(kind),
-             rep.candidates,
-             rep.proven,
-             reused,
+  std::print("[pass.satopt] {} sweep: {} candidate(s), {} proven ({} reused), {} output(s) replaced\n", kind_name(kind), rep.candidates, rep.proven, reused,
              applied);
 }
 

@@ -36,9 +36,8 @@ inline std::unique_ptr<llvm::TargetMachine> object_machine(llvm::Module& module,
   if (!target) {
     return nullptr;
   }
-  llvm::TargetOptions                  options;
-  std::unique_ptr<llvm::TargetMachine> machine(
-      target->createTargetMachine(triple, "generic", "", options, llvm::Reloc::PIC_, std::nullopt, level));
+  llvm::TargetOptions options;
+  std::unique_ptr<llvm::TargetMachine> machine(target->createTargetMachine(triple, "generic", "", options, llvm::Reloc::PIC_, std::nullopt, level));
   if (!machine) {
     error = "LLVM could not create a native target machine";
     return nullptr;

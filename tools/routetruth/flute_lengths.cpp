@@ -46,8 +46,8 @@ int main(int argc, char** argv) {
     if (argc != 3) {
       throw std::invalid_argument("usage: flute_lengths geometry.json flute.json");
     }
-    std::ifstream       input(argv[1]);
-    const std::string   text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+    std::ifstream input(argv[1]);
+    const std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
     rapidjson::Document doc;
     doc.Parse(text.c_str());
     if (!input || doc.HasParseError()) {
@@ -58,7 +58,7 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("nets must be an array");
     }
     dp::RudyOptions options;
-    options.degree     = 4096;
+    options.degree = 4096;
     options.initialize = livehd::placement::initialize_flute_tables;
     std::ofstream output(argv[2]);
     output << std::setprecision(17) << '[';
@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
       if (!first) {
         output << ',';
       }
-      first            = false;
+      first = false;
       const auto& list = field(net, "pins");
       if (!list.IsArray()) {
         throw std::invalid_argument("pins must be an array");

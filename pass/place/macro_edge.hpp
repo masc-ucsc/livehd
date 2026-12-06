@@ -9,12 +9,12 @@ namespace livehd::placement {
 // clearance from a macro body, two macros keep `space` (max(channel, 2*halo)).
 struct Edge_object {
   int64_t xl = 0, yl = 0, xh = 0, yh = 0;
-  bool    movable = false;
-  bool    macro   = true;
+  bool movable = false;
+  bool macro = true;
   // faces with signal pins: left 1, right 2, bottom 4, top 8 (sliver snap keeps a channel between two pinned faces)
   unsigned pin_faces = 0;
   // routing-track lattice of the origin per axis (x 0, y 1): phases[a][i] + k * period[a]; period 0 = any origin
-  int64_t              period[2] = {0, 0};
+  int64_t period[2] = {0, 0};
   std::vector<int64_t> phases[2];
 };
 struct Edge_snap_limits {
@@ -34,8 +34,8 @@ struct Edge_snap_limits {
   int64_t pin_edge_x = 0, pin_edge_y = 0;
 };
 struct Edge_snap_report {
-  int64_t moved    = 0;  // macros displaced on at least one axis
-  int64_t moves    = 0;  // axis moves
+  int64_t moved = 0;     // macros displaced on at least one axis
+  int64_t moves = 0;     // axis moves
   int64_t distance = 0;  // total displacement, DBU
 };
 // Slide movable macros toward their nearest core edge, first along x, then

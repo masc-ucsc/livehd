@@ -3,8 +3,7 @@
 
 namespace livehd::usyn {
 
-Lnet_result expand_cmos(const Xag_region& region, std::span<const Cmos_endpoint> endpoints, const Endpoint_options& options,
-                        Budget& work, uint32_t max_nodes) {
+Lnet_result expand_cmos(const Xag_region& region, std::span<const Cmos_endpoint> endpoints, const Endpoint_options& options, Budget& work, uint32_t max_nodes) {
   Lnet_result result;
   if (region.status != Status::feasible || endpoints.size() > region.state.size() || max_nodes == 0) {
     result.reason = "invalid CMOS expansion request";
@@ -18,8 +17,7 @@ Lnet_result expand_cmos(const Xag_region& region, std::span<const Cmos_endpoint>
     result.reason = "CMOS expansion budget";
     return std::move(result);
   };
-  if (region.graph.size() > max_nodes || region.inputs.size() > max_nodes || region.state.size() > max_nodes
-      || region.outputs.size() > max_nodes
+  if (region.graph.size() > max_nodes || region.inputs.size() > max_nodes || region.state.size() > max_nodes || region.outputs.size() > max_nodes
       || !work.spend(region.graph.size() + region.inputs.size() + region.state.size() + region.outputs.size())) {
     return refuse();
   }
@@ -48,15 +46,15 @@ Lnet_result expand_cmos(const Xag_region& region, std::span<const Cmos_endpoint>
   // proposed DOMINO boundaries. The selected artifact remains authoritative;
   // this expansion deliberately imposes no mapping boundary at a cell output.
   Xag_region lowered;
-  lowered.graph   = region.graph;
-  lowered.inputs  = region.inputs;
-  lowered.state   = region.state;
+  lowered.graph = region.graph;
+  lowered.inputs = region.inputs;
+  lowered.state = region.state;
   lowered.outputs = region.outputs;
-  lowered.status  = Status::feasible;
+  lowered.status = Status::feasible;
   for (const auto& endpoint : endpoints) {
     std::vector<Xsignal> cells;
     for (const auto& cell : endpoint.solution.cells) {
-      const auto&          function = *cell.function;
+      const auto& function = *cell.function;
       std::vector<Xsignal> inputs;
       for (size_t i = 0; i < function.inputs.size(); ++i) {
         inputs.push_back(cell.producers[i] < 0 ? Xsignal{function.inputs[i], false} : cells[cell.producers[i]]);

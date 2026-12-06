@@ -23,7 +23,7 @@ std::string lit_zero(uint32_t width);
 std::string lit_one(uint32_t width);
 std::string nat_list(const std::vector<uint32_t>& values);
 std::string bst_literal(std::vector<std::pair<uint32_t, std::string>> pairs);
-void        write_atomic(const std::string& path, const std::function<void(std::ostream&)>& emit);
+void write_atomic(const std::string& path, const std::function<void(std::ostream&)>& emit);
 
 // Publish TWO files as a pair, keeping the previous coherent pair on failure.
 //
@@ -53,8 +53,8 @@ void        write_atomic(const std::string& path, const std::function<void(std::
 // A pre-existing `.bak` is REFUSED before anything is mutated, rather than
 // overwritten: it may be an interrupted publish's only copy of a previous
 // artifact.
-void publish_pair(const std::string& path_a, const std::function<void(std::ostream&)>& emit_a,
-                  const std::string& path_b, const std::function<void(std::ostream&)>& emit_b);
+void publish_pair(const std::string& path_a, const std::function<void(std::ostream&)>& emit_a, const std::string& path_b,
+                  const std::function<void(std::ostream&)>& emit_b);
 
 // The same transaction over N artifacts.
 //
@@ -67,8 +67,8 @@ void publish_pair(const std::string& path_a, const std::function<void(std::ostre
 // some old. Adding a third artifact does not make it so; it makes the
 // non-atomic window wider.
 struct PublishItem {
-  std::string                            path;
-  std::function<void(std::ostream&)>     emit;
+  std::string path;
+  std::function<void(std::ostream&)> emit;
 };
 void publish_group(const std::vector<PublishItem>& items);
 
@@ -87,12 +87,10 @@ namespace detail {
 // against came from ASSUMING both originals had been backed up. Returns the
 // paths of any backups that could not be restored -- empty when the unwind was
 // clean.
-std::string rollback_pair(const std::string& path_a, const std::string& path_b, bool moved_a, bool moved_b,
-                          bool put_a, bool put_b);
+std::string rollback_pair(const std::string& path_a, const std::string& path_b, bool moved_a, bool moved_b, bool put_a, bool put_b);
 
 // The N-artifact rollback `rollback_pair` delegates to. `moved[i]`/`put[i]`
 // have the same meaning per artifact.
-std::string rollback_group(const std::vector<std::string>& paths, const std::vector<bool>& moved,
-                           const std::vector<bool>& put);
+std::string rollback_group(const std::vector<std::string>& paths, const std::vector<bool>& moved, const std::vector<bool>& put);
 }  // namespace detail
 }  // namespace lean_export

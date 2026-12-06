@@ -31,7 +31,7 @@ static_assert(sizeof(dp::Layout) == 48, "DreamPlace::native::Layout changed: upd
 
 namespace {
 constexpr uint64_t kSessionMagic = 0x4c48'4453'4553'0001ULL;  // "LHDSES" v1
-constexpr uint64_t kIoFlowMagic  = 0x4c48'4449'4f46'0001ULL;  // "LHDIOF" v1
+constexpr uint64_t kIoFlowMagic = 0x4c48'4449'4f46'0001ULL;   // "LHDIOF" v1
 
 template <class T>
 concept Raw = std::is_arithmetic_v<T> || std::is_enum_v<T>;
@@ -105,8 +105,8 @@ struct Out {
     (*this)(g.target_weight);
   }
   void operator()(const dp::CentroidGroup& g) {
-    const auto& [name, parent, family, scope_macros, scope_cells, equivalent_cells, nodes, colors, copy_parent, copies_per_parent,
-                 repulsion_scope, repulsion_area, areas, offsets] = g;
+    const auto& [name, parent, family, scope_macros, scope_cells, equivalent_cells, nodes, colors, copy_parent, copies_per_parent, repulsion_scope,
+                 repulsion_area, areas, offsets] = g;
     (*this)(name);
     (*this)(parent);
     (*this)(family);
@@ -206,15 +206,8 @@ struct Out {
     (*this)(d.checked);
     (*this)(d.fired);
     (*this)(d.accepted);
-    for (const double v : {d.slack_before_ps,
-                           d.slack_after_ps,
-                           d.delta_ps,
-                           d.seconds,
-                           d.no_wire_delay_ps,
-                           d.wire_delay_ps,
-                           d.required_period_ps,
-                           d.requested_period_ps,
-                           d.area}) {
+    for (const double v : {d.slack_before_ps, d.slack_after_ps, d.delta_ps, d.seconds, d.no_wire_delay_ps, d.wire_delay_ps, d.required_period_ps,
+                           d.requested_period_ps, d.area}) {
       (*this)(v);
     }
     (*this)(d.gates);
@@ -224,8 +217,8 @@ struct Out {
 
 struct In {
   const std::string& b;
-  size_t             at = 0;
-  void               need(size_t n) const {
+  size_t at = 0;
+  void need(size_t n) const {
     if (at + n > b.size()) {
       throw std::runtime_error("truncated placement checkpoint");
     }
@@ -417,15 +410,8 @@ struct In {
     (*this)(d.checked);
     (*this)(d.fired);
     (*this)(d.accepted);
-    for (double* v : {&d.slack_before_ps,
-                      &d.slack_after_ps,
-                      &d.delta_ps,
-                      &d.seconds,
-                      &d.no_wire_delay_ps,
-                      &d.wire_delay_ps,
-                      &d.required_period_ps,
-                      &d.requested_period_ps,
-                      &d.area}) {
+    for (double* v : {&d.slack_before_ps, &d.slack_after_ps, &d.delta_ps, &d.seconds, &d.no_wire_delay_ps, &d.wire_delay_ps, &d.required_period_ps,
+                      &d.requested_period_ps, &d.area}) {
       (*this)(*v);
     }
     (*this)(d.gates);
@@ -628,7 +614,7 @@ struct Io_flow_archive {
     return std::move(o.b);
   }
   static void read(Io_timing_flow& f, const std::string& bytes) {
-    In       in{bytes};
+    In in{bytes};
     uint64_t magic = 0;
     in(magic);
     if (magic != kIoFlowMagic) {
@@ -675,11 +661,11 @@ void read_session(Placement_session& session, const std::string& path) {
     throw std::runtime_error("cannot read the placement session checkpoint " + path);
   }
   Placement_session loaded;
-  In                in{*bytes};
+  In in{*bytes};
   Session_archive::read(loaded, in);
   session = std::move(loaded);
 }
 std::string io_flow_state(const Io_timing_flow& flow) { return Io_flow_archive::write(flow); }
-void        restore_io_flow(Io_timing_flow& flow, const std::string& state) { Io_flow_archive::read(flow, state); }
+void restore_io_flow(Io_timing_flow& flow, const std::string& state) { Io_flow_archive::read(flow, state); }
 }  // namespace checkpoint
 }  // namespace livehd::placement

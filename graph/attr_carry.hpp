@@ -59,17 +59,15 @@ inline void carry_attr(const Src& from, const Dst& to) {
 namespace attr_carry_detail {
 
 template <class Tag>
-inline constexpr bool is_node_carried
-    = livehd::attrs::carry_on_rebuild<Tag> && livehd::attrs::attr_kind<Tag> == livehd::attrs::Attr_kind::node
-      && !std::is_same_v<Tag, livehd::attrs::hier_color_t>;
+inline constexpr bool is_node_carried = livehd::attrs::carry_on_rebuild<Tag> && livehd::attrs::attr_kind<Tag> == livehd::attrs::Attr_kind::node
+                                        && !std::is_same_v<Tag, livehd::attrs::hier_color_t>;
 template <class Tag>
-inline constexpr bool is_pin_carried
-    = livehd::attrs::carry_on_rebuild<Tag> && livehd::attrs::attr_kind<Tag> != livehd::attrs::Attr_kind::node;
+inline constexpr bool is_pin_carried = livehd::attrs::carry_on_rebuild<Tag> && livehd::attrs::attr_kind<Tag> != livehd::attrs::Attr_kind::node;
 
 #define LIVEHD_ATTR_CARRY_COUNT_NODE(tag) +(is_node_carried<livehd::attrs::tag##_t> ? 1 : 0)
 #define LIVEHD_ATTR_CARRY_COUNT_PIN(tag)  +(is_pin_carried<livehd::attrs::tag##_t> ? 1 : 0)
 inline constexpr std::size_t node_tag_count = 0 LIVEHD_FOR_EACH_ATTR_TAG(LIVEHD_ATTR_CARRY_COUNT_NODE);
-inline constexpr std::size_t pin_tag_count  = 0 LIVEHD_FOR_EACH_ATTR_TAG(LIVEHD_ATTR_CARRY_COUNT_PIN);
+inline constexpr std::size_t pin_tag_count = 0 LIVEHD_FOR_EACH_ATTR_TAG(LIVEHD_ATTR_CARRY_COUNT_PIN);
 #undef LIVEHD_ATTR_CARRY_COUNT_NODE
 #undef LIVEHD_ATTR_CARRY_COUNT_PIN
 
@@ -81,30 +79,30 @@ inline constexpr std::size_t pin_tag_count  = 0 LIVEHD_FOR_EACH_ATTR_TAG(LIVEHD_
 // through their text, see graph/shared_text.hpp); pin tags eligible for carry.
 // Physical route tags are excluded.
 inline constexpr std::size_t kNodeAttrTagCount = attr_carry_detail::node_tag_count + 4;
-inline constexpr std::size_t kPinAttrTagCount  = attr_carry_detail::pin_tag_count;
+inline constexpr std::size_t kPinAttrTagCount = attr_carry_detail::pin_tag_count;
 
 struct Carry_policy {
-  bool names            = true;
-  bool colors           = true;
-  bool placement        = true;
-  bool analysis         = true;
-  bool synth_policy     = true;
+  bool names = true;
+  bool colors = true;
+  bool placement = true;
+  bool analysis = true;
+  bool synth_policy = true;
   bool aggregate_origin = true;
-  bool matches          = true;
+  bool matches = true;
 
   template <class Tag>
   [[nodiscard]] bool allows() const {
     using Group = livehd::attrs::Rebuild_group;
     switch (livehd::attrs::Attr_traits<Tag>::rebuild) {
-      case Group::always          : return true;
-      case Group::names           : return names;
-      case Group::colors          : return colors;
-      case Group::placement       : return placement;
-      case Group::analysis        : return analysis;
-      case Group::policy          : return synth_policy;
-      case Group::origin          : return aggregate_origin;
-      case Group::matches         : return matches;
-      case Group::skip_raw        : return false;
+      case Group::always   : return true;
+      case Group::names    : return names;
+      case Group::colors   : return colors;
+      case Group::placement: return placement;
+      case Group::analysis : return analysis;
+      case Group::policy   : return synth_policy;
+      case Group::origin   : return aggregate_origin;
+      case Group::matches  : return matches;
+      case Group::skip_raw : return false;
     }
     static_assert(livehd::attrs::Attr_traits<Tag>::rebuild <= Group::skip_raw);
     return false;
@@ -157,15 +155,13 @@ inline void carry_pin_attrs(const Src& from, const Dst& to, const Carry_policy& 
 // Source ids are local to a locator chain. Import into the destination
 // library's shared map for region bodies (one line-offset table per file), or
 // into the destination graph's locator when the graph owns the copied spans.
-inline void carry_srcid(const hhds::Node_class& from, const hhds::Node_class& to, const hhds::Source_locator& source,
-                        hhds::Source_locator& destination) {
+inline void carry_srcid(const hhds::Node_class& from, const hhds::Node_class& to, const hhds::Source_locator& source, hhds::Source_locator& destination) {
   if (auto id = from.attr(hhds::attrs::srcid); id.has() && id.get() != 0) {
     to.attr(hhds::attrs::srcid).set(destination.import_from(source, id.get()));
   }
 }
 
-inline void carry_srcid(const hhds::Node_class& from, const hhds::Node_class& to, hhds::Graph* src_graph = nullptr,
-                        hhds::GraphLibrary* dst_lib = nullptr) {
+inline void carry_srcid(const hhds::Node_class& from, const hhds::Node_class& to, hhds::Graph* src_graph = nullptr, hhds::GraphLibrary* dst_lib = nullptr) {
   if (src_graph && dst_lib) {
     carry_srcid(from, to, src_graph->source_locator(), dst_lib->source_map());
   } else if (auto id = from.attr(hhds::attrs::srcid); id.has() && id.get() != 0) {

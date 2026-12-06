@@ -1,10 +1,11 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "runtime/match.hpp"
-#include "runtime/analyses.hpp"
 
 #include <algorithm>
 #include <cstring>
 #include <string>
+
+#include "runtime/analyses.hpp"
 
 namespace livehd::aegraph::rt {
 
@@ -40,11 +41,11 @@ bool Ctx::bool01(Class_id cls, int depth) {
     }
     const auto ops = operands_of(*n);
     switch (n->op) {
-      case Ntype_op::EQ:
-      case Ntype_op::LT:
-      case Ntype_op::GT:
-      case Ntype_op::Ror:
-      case Ntype_op::Rxor: return true;
+      case Ntype_op::EQ      :
+      case Ntype_op::LT      :
+      case Ntype_op::GT      :
+      case Ntype_op::Ror     :
+      case Ntype_op::Rxor    : return true;
       case Ntype_op::Get_mask: {
         // ports 0 (value), 2 (lo), 3 (hi): a one-bit window
         if (ops.size() != 3 || ops[1].bank != 2 || ops[2].bank != 3) {
@@ -56,11 +57,10 @@ bool Ctx::bool01(Class_id cls, int depth) {
       case Ntype_op::And:
         // a & b for a boolean b is 0 or 1 whatever a is (even negative)
         return std::ranges::any_of(ops, [&](const Operand& o) { return bool01(o.cls, depth - 1); });
-      case Ntype_op::Or:
+      case Ntype_op::Or :
       case Ntype_op::Xor: return std::ranges::all_of(ops, [&](const Operand& o) { return bool01(o.cls, depth - 1); });
       case Ntype_op::Mux:
-        return ops.size() == 3 && ops[0].bank == 0 && ops[1].bank == 1 && ops[2].bank == 2 && bool01(ops[1].cls, depth - 1)
-               && bool01(ops[2].cls, depth - 1);
+        return ops.size() == 3 && ops[0].bank == 0 && ops[1].bank == 1 && ops[2].bank == 2 && bool01(ops[1].cls, depth - 1) && bool01(ops[2].cls, depth - 1);
       default: return false;
     }
   });
@@ -120,7 +120,7 @@ void Registry::freeze() {
 
 void Registry::freeze_once() {
   frozen_ = true;
-  table_  = std::move(pending_);
+  table_ = std::move(pending_);
   // A pure function of the rule set: static-initialization order never shows.
   std::ranges::sort(table_, [](const Rule_info& a, const Rule_info& b) {
     if (a.prio != b.prio) {

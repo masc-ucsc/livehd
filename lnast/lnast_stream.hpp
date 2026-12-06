@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // Minimal LNAST-to-LNAST streaming passes.
@@ -61,12 +61,11 @@ public:
 
 private:
   std::shared_ptr<Lnast> out_;
-  Lnast_nid              stmts_;
+  Lnast_nid stmts_;
 };
 
 // Deep copy of one subtree, including source spans.
-inline void copy_subtree(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst,
-                         const Lnast_nid& dst_parent) {
+inline void copy_subtree(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst, const Lnast_nid& dst_parent) {
   src->copy_subtree(src_nid, *dst, dst_parent);
 }
 

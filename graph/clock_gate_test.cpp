@@ -12,29 +12,29 @@ using livehd::clock_gate::Leaf_kind;
 
 TEST(ClockGateLeaf, TracesTheSampledClockAndTheGatedOutput) {
   hhds::GraphLibrary library;
-  const auto         io = library.create_io("gate");
+  const auto io = library.create_io("gate");
   io->add_input("clock", 0);
   io->add_input("enable", 1);
   io->add_output("gated", 2);
   for (const auto* port : {"clock", "enable", "gated"}) {
     io->set_bits(port, 1);
   }
-  const auto graph  = io->create_graph();
-  const auto clock  = graph->get_input_pin("clock");
+  const auto graph = io->create_graph();
+  const auto clock = graph->get_input_pin("clock");
   const auto enable = graph->get_input_pin("enable");
   const auto invert = gu::create_typed_node(*graph, Ntype_op::Not, 1);
   clock.connect_sink(invert.create_sink_pin(0));
-  const auto latch   = gu::create_typed_node(*graph, Ntype_op::Latch, 1);
-  auto       control = gu::setup_sink_by_name(latch, "enable");
+  const auto latch = gu::create_typed_node(*graph, Ntype_op::Latch, 1);
+  auto control = gu::setup_sink_by_name(latch, "enable");
   invert.create_driver_pin(0).connect_sink(control);
   enable.connect_sink(gu::setup_sink_by_name(latch, "din"));
   const auto gate = gu::create_typed_node(*graph, Ntype_op::And, 1);
   clock.connect_sink(gu::setup_sink_by_name(gate, "as"));
   const auto signed_q = gu::fit_to_port(*graph, latch.create_driver_pin(0), 1, true);
   signed_q.connect_sink(gu::setup_sink_by_name(gate, "as"));
-  const auto gated  = gate.create_driver_pin(0);
+  const auto gated = gate.create_driver_pin(0);
   const auto output = graph->get_output_pin("gated");
-  const auto low    = gu::create_get_mask(*graph, gated, 0, 1).create_driver_pin(0);
+  const auto low = gu::create_get_mask(*graph, gated, 0, 1).create_driver_pin(0);
   gu::set_ubits(low, 1);
   low.connect_sink(output);
   EXPECT_EQ(classify_leaf(*graph), Leaf_kind::latch);

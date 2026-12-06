@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "log.hpp"
 
 #include <array>
@@ -59,7 +59,7 @@ constexpr std::string_view kChannels[] = {
 // Explicit (channel -> level) from configure(); resolved into a per-channel
 // effective level (value-init = Level::off, so nothing logs by default).
 std::vector<std::pair<std::string, Level>> g_explicit;
-std::array<Level, std::size(kChannels)>     g_effective{};
+std::array<Level, std::size(kChannels)> g_effective{};
 
 int find_channel(std::string_view channel) {
   for (size_t i = 0; i < std::size(kChannels); ++i) {
@@ -73,7 +73,7 @@ int find_channel(std::string_view channel) {
 // Effective level of `channel`: the level of its longest configured ancestor
 // (the channel itself, then each dotted prefix on a dot boundary), else off.
 Level resolve(std::string_view channel) {
-  Level  best     = Level::off;
+  Level best = Level::off;
   size_t best_len = 0;
   for (const auto& [name, lvl] : g_explicit) {
     if (channel.size() < name.size() || channel.substr(0, name.size()) != name) {
@@ -84,7 +84,7 @@ Level resolve(std::string_view channel) {
     }
     if (name.size() >= best_len) {  // longer (more specific) ancestor wins
       best_len = name.size();
-      best     = lvl;
+      best = lvl;
     }
   }
   return best;
@@ -124,10 +124,10 @@ Level parse_level(std::string_view name, bool& ok) {
 
 std::string_view level_name(Level lvl) {
   switch (lvl) {
-    case Level::off: return "off";
+    case Level::off  : return "off";
     case Level::error: return "error";
-    case Level::warn: return "warn";
-    case Level::info: return "info";
+    case Level::warn : return "warn";
+    case Level::info : return "info";
     case Level::debug: return "debug";
     case Level::trace: return "trace";
   }
@@ -174,8 +174,6 @@ bool enabled(int channel_id, Level lvl) {
   return static_cast<uint8_t>(g_effective[channel_id]) >= static_cast<uint8_t>(lvl);
 }
 
-void emit(std::string_view channel, std::string_view level, std::string_view msg) {
-  std::println(stderr, "[lhd:{}:{}] {}", level, channel, msg);
-}
+void emit(std::string_view channel, std::string_view level, std::string_view msg) { std::println(stderr, "[lhd:{}:{}] {}", level, channel, msg); }
 
 }  // namespace livehd::log

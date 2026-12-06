@@ -19,8 +19,8 @@ struct Phase_profile {
   inline static thread_local Profile* active = nullptr;
 
   class Timer {
-    Phase                                 phase;
-    Profile*                              profile = active;
+    Phase phase;
+    Profile* profile = active;
     std::chrono::steady_clock::time_point start;
 
   public:
@@ -35,15 +35,15 @@ struct Phase_profile {
         ++profile->calls[phase];
       }
     }
-    Timer(const Timer&)            = delete;
+    Timer(const Timer&) = delete;
     Timer& operator=(const Timer&) = delete;
   };
 
   class Invocation {
-    Profile          profile;
-    Profile*         previous = active;
+    Profile profile;
+    Profile* previous = active;
     std::string_view name;
-    bool             enabled = Spec::enabled();
+    bool enabled = Spec::enabled();
 
   public:
     explicit Invocation(std::string_view n) : name(n) {
@@ -59,17 +59,11 @@ struct Phase_profile {
       // One output record per phase so parallel graph workers cannot interleave
       // fragments of a record.
       for (size_t i = 0; i < Spec::names.size(); ++i) {
-        std::fprintf(stderr,
-                     "%s-profile graph=%.*s phase=%s ms=%.6f calls=%zu\n",
-                     Spec::label,
-                     static_cast<int>(name.size()),
-                     name.data(),
-                     Spec::names[i],
-                     profile.ms[i],
-                     profile.calls[i]);
+        std::fprintf(stderr, "%s-profile graph=%.*s phase=%s ms=%.6f calls=%zu\n", Spec::label, static_cast<int>(name.size()), name.data(), Spec::names[i],
+                     profile.ms[i], profile.calls[i]);
       }
     }
-    Invocation(const Invocation&)            = delete;
+    Invocation(const Invocation&) = delete;
     Invocation& operator=(const Invocation&) = delete;
   };
 };

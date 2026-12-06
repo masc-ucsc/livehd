@@ -9,9 +9,9 @@ namespace gu = livehd::graph_util;
 using namespace livehd::satopt;
 using Pin = hhds::Pin_class;
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> graph;
-  Pin                          x, a, b, first, second;
+  Pin x, a, b, first, second;
   Fixture(bool overlap = false, bool extra_use = false, Ntype_op op = Ntype_op::Mult) {
     auto io = lib.create_io("arithmetic_share");
     for (const auto& [name, pid] : {
@@ -32,9 +32,9 @@ struct Fixture {
       io->set_unsign(name, true);
     }
     graph = io->create_graph();
-    x     = graph->get_input_pin("x");
-    a     = graph->get_input_pin("a");
-    b     = graph->get_input_pin("b");
+    x = graph->get_input_pin("x");
+    a = graph->get_input_pin("a");
+    b = graph->get_input_pin("b");
     for (auto pin : {x, a, b}) {
       gu::set_ubits(pin, 4);
     }
@@ -45,9 +45,9 @@ struct Fixture {
       gu::set_ubits(n.create_driver_pin(0), 8);
       return n.create_driver_pin(0);
     };
-    first      = expression(a, 3);
-    second     = expression(b, 5);
-    auto left  = mux(cmp(Ntype_op::LT, 8), c(11), first);
+    first = expression(a, 3);
+    second = expression(b, 5);
+    auto left = mux(cmp(Ntype_op::LT, 8), c(11), first);
     auto right = mux(cmp(overlap ? Ntype_op::LT : Ntype_op::GT, overlap ? 10 : 7), c(13), second);
     left.connect_sink(graph->get_output_pin("out"));
     right.connect_sink(graph->get_output_pin("observe"));
@@ -83,7 +83,7 @@ struct Fixture {
 
 TEST(SatoptShare, ExclusiveArithmeticSharesAcrossDifferentMuxRegions) {
   for (auto op : {Ntype_op::Mult, Ntype_op::Div, Ntype_op::Rem}) {
-    Fixture            f(false, false, op);
+    Fixture f(false, false, op);
     hhds::GraphLibrary refs;
     ASSERT_TRUE(refs.copy_from(f.lib, "arithmetic_share"));
     const auto r = f.run();
@@ -96,9 +96,9 @@ TEST(SatoptShare, ExclusiveArithmeticSharesAcrossDifferentMuxRegions) {
     }
     EXPECT_EQ(count, 1);
     livehd::lec::Lec_options options;
-    options.cones     = "false";
-    options.work_budget   = 5;
-    auto       ref    = refs.find_io("arithmetic_share")->get_graph();
+    options.cones = "false";
+    options.work_budget = 5;
+    auto ref = refs.find_io("arithmetic_share")->get_graph();
     const auto result = livehd::lec::prove_equal(ref.get(), f.graph.get(), options);
     EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
   }
@@ -107,7 +107,7 @@ TEST(SatoptShare, ExclusiveArithmeticSharesAcrossDifferentMuxRegions) {
 TEST(SatoptShare, OverlapAdditionalUsesAndFailedProofsNeverRewrite) {
   for (int mode = 0; mode < 4; ++mode) {
     Fixture f(mode == 0, mode == 1);
-    Budget  budget;
+    Budget budget;
     if (mode == 2) {
       budget.queries = 0;
     }
@@ -115,7 +115,7 @@ TEST(SatoptShare, OverlapAdditionalUsesAndFailedProofsNeverRewrite) {
       budget.cone_max = 1;
     }
     const auto before = f.graph->body_epoch();
-    const auto r      = f.run(budget);
+    const auto r = f.run(budget);
     EXPECT_EQ(r.applied, 0);
     EXPECT_EQ(f.graph->body_epoch(), before);
     if (mode == 3) {
@@ -125,12 +125,12 @@ TEST(SatoptShare, OverlapAdditionalUsesAndFailedProofsNeverRewrite) {
 }
 
 TEST(SatoptShare, ActivationDependencyOnReplacedOutputRejectsCycle) {
-  Fixture    f;
+  Fixture f;
   // first -> its private mux -> control of the second private mux. Sharing
   // first into second would create a cycle if that activation were chosen.
   const auto parent = f.graph->get_output_pin("out").get_driver_pin();
-  const auto other  = f.graph->get_output_pin("observe").get_driver_pin().get_master_node();
-  const auto sink   = other.get_sink_pin(0);
+  const auto other = f.graph->get_output_pin("observe").get_driver_pin().get_master_node();
+  const auto sink = other.get_sink_pin(0);
   sink.get_driver_pin().del_sink(sink);
   parent.connect_sink(sink);
   const auto before = f.graph->body_epoch();

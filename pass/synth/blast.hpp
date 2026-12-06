@@ -30,46 +30,46 @@ namespace blast_gu = livehd::graph_util;
 // The blaster's knobs (abc_cleanup.md section 5): the arithmetic
 // architectures, and how registers cross a region's translation.
 struct Blast_options {
-  arith::Adder_kind                adder = arith::Adder_kind::rca;
+  arith::Adder_kind adder = arith::Adder_kind::rca;
   std::optional<arith::Adder_kind> sum_adder;
   std::optional<arith::Adder_kind> multiplier_adder;
   std::optional<arith::Adder_kind> comparator_adder;
   // Region-local word operators feeding a measured, violating output. Explicit source choices still win.
-  const absl::flat_hash_set<hhds::Node_class>* timing_cone                = nullptr;
-  int                              comparator_adder_min_width = 0;
-  int                              sum_adder_min_width        = 0;
-  int                              block_size       = 0;  // CSKA skip-block / CLA group width; 0 = auto from the operating width
-  arith::Mult_kind                 multiplier       = arith::Mult_kind::array;
-  bool                             reverse_barrel   = false;
+  const absl::flat_hash_set<hhds::Node_class>* timing_cone = nullptr;
+  int comparator_adder_min_width = 0;
+  int sum_adder_min_width = 0;
+  int block_size = 0;  // CSKA skip-block / CLA group width; 0 = auto from the operating width
+  arith::Mult_kind multiplier = arith::Mult_kind::array;
+  bool reverse_barrel = false;
   // Native mux-lowering experiment. Indexed muxes only; two-arm predicates
   // retain their nonzero-selector semantics. The default shared flow is decode.
-  bool                             mux_tree         = false;
-  bool                             eq_balance       = false;
+  bool mux_tree = false;
+  bool eq_balance = false;
   // Flops cross as latches (register mapping); false keeps every flop a native
   // boundary.
-  bool                             map_register     = true;
+  bool map_register = true;
   // A crossing latch without a power-on value stores ~next_state: the QN-only
   // DFF encoding, exact only under a flow that preserves the latches.
-  bool                             qn_encode        = false;
+  bool qn_encode = false;
   // Asynchronous-reset register cells for reset value v: -1 none, else that
   // cell's q_inverted (0/1). A register whose async reset the cells can
   // express crosses as a latch (reset left OUT of D, Seq_flop::async_reset);
   // otherwise it stays a native boundary.
-  int8_t                           areset_cell[2]   = {-1, -1};
+  int8_t areset_cell[2] = {-1, -1};
   // Whether that cell's reset pin asserts at 0 (Dff_cell::reset_low): the
   // level an internally computed reset crosses at (Seq_flop::arst_po).
-  bool                             areset_low[2]    = {false, false};
+  bool areset_low[2] = {false, false};
   // The flow keeps every latch as crossed (why an async cell may be absent:
   // reported precisely in the reset-native diagnostic).
-  bool                             areset_flow_ok   = true;
+  bool areset_flow_ok = true;
   // The Liberty has an integrated clock-gate cell (Dff_selection::icg_ladder)
   // and the flow keeps every latch as crossed: a register clocked by a
   // recognized latch+AND clock gate crosses as a latch clocked by an ICG cell
   // (Region_blast::icgs) instead of staying a native flop.
-  bool                             icg              = false;
+  bool icg = false;
   // Why `icg` is off, for the derived-clock-native report: false = the flow may
   // reshape latches, true = the Liberty has no ICG cell (or no DFF cell).
-  bool                             icg_flow_ok      = true;
+  bool icg_flow_ok = true;
   // synth.derived_clock: a register clocked by region-internal logic that is
   // not a recognized clock gate (a derived/gated clock, e.g. `clk & latch` with
   // no integrated clock-gate cell in the Liberty) still crosses as a latch, and
@@ -77,14 +77,14 @@ struct Blast_options {
   // instead of staying a native flop that physical flows cannot place. Needs the
   // flow to keep every latch as crossed (icg_flow_ok); a negedge register stays
   // native.
-  bool                             derived_clock    = false;
+  bool derived_clock = false;
   // The Liberty's transparent data-latch cells (Dff_selection::latch_ladder),
   // [enable active-low][0 plain, 1 reset-to-0, 2 reset-to-1]: -1 none, else
   // that pick's q_inverted (0/1). A level-sensitive Latch whose shape a cell
   // covers is still a native boundary for ABC (a level-sensitive latch never
   // crosses as an ABC latch), but the read-back mints one cell per bit
   // (Bbox::latch_map) instead of rebuilding the native Latch.
-  int8_t                           latch_cell[2][3] = {
+  int8_t latch_cell[2][3] = {
       {-1, -1, -1},
       {-1, -1, -1}
   };
@@ -94,26 +94,26 @@ struct Blast_options {
       {false, false, false},
       {false, false, false}
   };
-  bool                             verbose      = false;
+  bool verbose = false;
   // Targeted CLI choices beat source hints; global defaults do not.
-  bool                             source_adder = true, source_multiplier = true, source_barrel = true, source_block = true;
-  bool                             usyn = false;
+  bool source_adder = true, source_multiplier = true, source_barrel = true, source_block = true;
+  bool usyn = false;
   // Freeze inherited concrete defaults while a local explicit auto is tuned.
   std::optional<arith::Adder_kind> inherited_adder;
-  std::optional<arith::Mult_kind>  inherited_multiplier;
-  std::optional<bool>              inherited_barrel;
+  std::optional<arith::Mult_kind> inherited_multiplier;
+  std::optional<bool> inherited_barrel;
 
   // Snapshot source semantics independently of mapping. Expanded memories use
   // their structural memory_module attribute; other special scopes are explicit.
-  bool         capture_state     = false;
-  State_scope  state_scope       = State_scope::logic;
+  bool capture_state = false;
+  State_scope state_scope = State_scope::logic;
   // Independent logical translation: cross all ordinary register bits/stages
   // with semantic D, regardless of Liberty/mapping knobs. Keep special state
   // native and carry clock/async controls in the source-state output interface.
   // Implies capture_state; only this mode applies state_target restrictions.
-  bool         logical_state     = false;
-  State_target state_target      = State_target::cmos;
-  uint32_t     logical_max_nodes = 2000000;
+  bool logical_state = false;
+  State_target state_target = State_target::cmos;
+  uint32_t logical_max_nodes = 2000000;
 };
 
 // Sparse wiring is shared as well as Boolean cells: resolving one demanded
@@ -124,20 +124,20 @@ class Wiring_blaster {
     int lo, hi, base;
   };
   struct Alias {
-    hhds::Pin_class  base, value;
+    hhds::Pin_class base, value;
     std::vector<Run> runs;
-    bool             valid = false;
+    bool valid = false;
   };
-  absl::node_hash_map<hhds::Node_class, Alias>                              aliases_;
+  absl::node_hash_map<hhds::Node_class, Alias> aliases_;
   absl::node_hash_map<hhds::Node_class, std::vector<blast_gu::Concat_lane>> lanes_;
-  absl::node_hash_map<hhds::Pin_class, absl::flat_hash_set<int>>            active_;
+  absl::node_hash_map<hhds::Pin_class, absl::flat_hash_set<int>> active_;
 
 public:
   template <class Read, class Zero, class Fail>
   Bit bit(const hhds::Pin_class& pin, int index, const Read& read, const Zero& zero, const Fail& fail) {
-    namespace gu      = livehd::graph_util;
-    const auto node   = pin.get_master_node();
-    auto&      active = active_[pin];
+    namespace gu = livehd::graph_util;
+    const auto node = pin.get_master_node();
+    auto& active = active_[pin];
     if (!active.insert(index).second) {
       fail("combinational wiring cycle");
       return zero();
@@ -148,18 +148,18 @@ public:
     };
     if (gu::type_op_of(node) == Ntype_op::Set_mask) {
       auto [it, fresh] = aliases_.try_emplace(node);
-      auto& alias      = it->second;
+      auto& alias = it->second;
       if (fresh) {
-        alias.base          = gu::get_driver_of_sink_name(node, "a");
-        alias.value         = gu::get_driver_of_sink_name(node, "value");
+        alias.base = gu::get_driver_of_sink_name(node, "a");
+        alias.value = gu::get_driver_of_sink_name(node, "value");
         const auto mask_pin = livehd::graph_util::bit_range(node);
         if (!mask_pin.has_value()) {
           fail("set_mask needs constant lo/hi endpoints");
           return finish(zero());
         }
         const int width = gu::bits_of(pin);
-        const int lo    = mask_pin->first;
-        const int hi    = width > 0 ? std::min(mask_pin->second, width) : mask_pin->second;
+        const int lo = mask_pin->first;
+        const int hi = width > 0 ? std::min(mask_pin->second, width) : mask_pin->second;
         if (hi > lo) {
           alias.runs.push_back({lo, hi, 0});
         }
@@ -195,24 +195,22 @@ public:
         continue;
       }
       int b = index - lane.offset, real = std::max(1, gu::real_width(lane.value));
-      return finish(lane.value.is_const() || b < real ? read(lane.value, b)
-                    : gu::is_unsign(lane.value)       ? zero()
-                                                      : read(lane.value, real - 1));
+      return finish(lane.value.is_const() || b < real ? read(lane.value, b) : gu::is_unsign(lane.value) ? zero() : read(lane.value, real - 1));
     }
     return finish(zero());
   }
 };
 
 template <class Ops, class ReadBit, class Slots, class Refuse, class RefuseShift>
-void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops, const ReadBit& abc_bit,
-                const Blast_options& defaults, const livehd::partition::Region_body& rb,
-                const absl::flat_hash_set<hhds::Node_class>& region, const Refuse& refuse, const RefuseShift& refuse_shift_amount) {
+void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops, const ReadBit& abc_bit, const Blast_options& defaults,
+                const livehd::partition::Region_body& rb, const absl::flat_hash_set<hhds::Node_class>& region, const Refuse& refuse,
+                const RefuseShift& refuse_shift_amount) {
   // Resolve optional choices from the original options: copying disengaged
   // optional payloads before value_or triggers GCC's uninitialized analysis.
-  auto       sum_adder        = defaults.sum_adder.value_or(defaults.adder);
-  auto       comparator_adder = defaults.comparator_adder.value_or(defaults.adder);
-  auto       multiplier_adder = defaults.multiplier_adder.value_or(defaults.adder);
-  auto       opts_            = defaults;
+  auto sum_adder = defaults.sum_adder.value_or(defaults.adder);
+  auto comparator_adder = defaults.comparator_adder.value_or(defaults.adder);
+  auto multiplier_adder = defaults.multiplier_adder.value_or(defaults.adder);
+  auto opts_ = defaults;
   if (defaults.timing_cone && defaults.timing_cone->contains(n)) {
     opts_.sum_adder_min_width = opts_.comparator_adder_min_width = 0;
   }
@@ -248,31 +246,23 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       opts_.block_size = std::stoi(b->second.value);
     }
     if (opts_.usyn && node_policy.contains("abc")) {
-      refuse(n,
-             "synth-abc-usyn",
-             "unsupported",
-             "synth.abc cannot be honored by USYN",
-             "remove synth.abc or select the ABC mapper",
-             hhds::Pin_class{},
+      refuse(n, "synth-abc-usyn", "unsupported", "synth.abc cannot be honored by USYN", "remove synth.abc or select the ABC mapper", hhds::Pin_class{},
              std::string_view{});
     }
   }
-  namespace gu             = livehd::graph_util;
-  using Bit                = decltype(ops.zero());
-  const auto op            = gu::type_op_of(n);
-  const auto out_pin       = n.create_driver_pin(0);
-  const auto abc_const0    = [&] { return ops.zero(); };
-  const auto abc_const1    = [&] { return ops.one(); };
+  namespace gu = livehd::graph_util;
+  using Bit = decltype(ops.zero());
+  const auto op = gu::type_op_of(n);
+  const auto out_pin = n.create_driver_pin(0);
+  const auto abc_const0 = [&] { return ops.zero(); };
+  const auto abc_const1 = [&] { return ops.one(); };
   const auto abc_const_bit = [&](bool v) { return v ? ops.one() : ops.zero(); };
-  const auto abc_not       = [&](Bit a) { return ops.inv(a); };
-  const auto abc_bin       = [&](Bit a, Bit b, char kind) {
-    return kind == '&' ? ops.and_(a, b) : kind == '|' ? ops.or_(a, b) : ops.xor_(a, b);
-  };
-  const auto abc_mux    = [&](Bit sel, Bit t, Bit f) { return ops.or_(ops.and_(sel, t), ops.and_(ops.inv(sel), f)); };
+  const auto abc_not = [&](Bit a) { return ops.inv(a); };
+  const auto abc_bin = [&](Bit a, Bit b, char kind) { return kind == '&' ? ops.and_(a, b) : kind == '|' ? ops.or_(a, b) : ops.xor_(a, b); };
+  const auto abc_mux = [&](Bit sel, Bit t, Bit f) { return ops.or_(ops.and_(sel, t), ops.and_(ops.inv(sel), f)); };
   const auto real_width = [](const hhds::Pin_class& p) { return std::max(1, gu::real_width(p)); };
-  const auto eff_width  = [&](const hhds::Pin_class& p) {
-    return p.is_const() ? std::max(1, static_cast<int>(gu::const_of(p).get_signed_bits())) : real_width(p);
-  };
+  const auto eff_width
+      = [&](const hhds::Pin_class& p) { return p.is_const() ? std::max(1, static_cast<int>(gu::const_of(p).get_signed_bits())) : real_width(p); };
   const auto abc_eff_bit = [&](const hhds::Pin_class& p, int i) {
     if (p.is_const() || i < eff_width(p)) {
       return abc_bit(p, i);
@@ -283,14 +273,14 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     hhds::Pin_class a;
     for (const auto& in_pin : n.inp_sorted_pins()) {
       const auto in_drv = in_pin.get_driver_pin();
-      a                 = in_drv;
+      a = in_drv;
     }
     for (int b = 0; b < out_bits; ++b) {
       slots[b] = abc_not(abc_bit(a, b));
     }
   } else if (op == Ntype_op::Rxor || op == Ntype_op::Popcount) {
-    const auto                    input = gu::get_driver_of_sink_name(n, "a");
-    const int                     count = gu::reduction_count(n);
+    const auto input = gu::get_driver_of_sink_name(n, "a");
+    const int count = gu::reduction_count(n);
     std::vector<std::vector<Bit>> level;
     for (int bit = 0; bit < count; ++bit) {
       level.push_back({abc_eff_bit(input, bit)});
@@ -308,12 +298,12 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           next.push_back({abc_bin(a[0], b[0], '^')});
           continue;
         }
-        const int        width = std::min(out_bits, static_cast<int>(std::max(a.size(), b.size())) + 1);
+        const int width = std::min(out_bits, static_cast<int>(std::max(a.size(), b.size())) + 1);
         std::vector<Bit> sum;
-        auto             carry = abc_const_bit(false);
+        auto carry = abc_const_bit(false);
         for (int bit = 0; bit < width; ++bit) {
-          const auto x  = bit < static_cast<int>(a.size()) ? a[bit] : abc_const_bit(false);
-          const auto y  = bit < static_cast<int>(b.size()) ? b[bit] : abc_const_bit(false);
+          const auto x = bit < static_cast<int>(a.size()) ? a[bit] : abc_const_bit(false);
+          const auto y = bit < static_cast<int>(b.size()) ? b[bit] : abc_const_bit(false);
           const auto xy = abc_bin(x, y, '^');
           sum.push_back(abc_bin(xy, carry, '^'));
           carry = abc_bin(abc_bin(x, y, '&'), abc_bin(xy, carry, '&'), '|');
@@ -349,7 +339,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       slots[b] = b == 0 && !level.empty() ? level.front() : abc_const_bit(false);
     }
   } else if (op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor) {
-    char                         kind = op == Ntype_op::And ? '&' : (op == Ntype_op::Or ? '|' : '^');
+    char kind = op == Ntype_op::And ? '&' : (op == Ntype_op::Or ? '|' : '^');
     std::vector<hhds::Pin_class> ins;
     for (const auto& in_pin : n.inp_sorted_pins()) {
       const auto in_drv = in_pin.get_driver_pin();
@@ -376,7 +366,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       slots[b] = level.empty() ? abc_const_bit(false) : level.front();
     }
   } else if (op == Ntype_op::Hotmux) {
-    const auto       inputs = gu::hotmux_inputs(n);
+    const auto inputs = gu::hotmux_inputs(n);
     std::vector<Bit> controls;
     controls.reserve(inputs.arms.size());
     for (const auto& [control, value] : inputs.arms) {
@@ -422,17 +412,17 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       slots[b] = products.empty() ? abc_const0() : products.front();
     }
   } else if (op == Ntype_op::Mux) {
-    hhds::Pin_class                       sel;
+    hhds::Pin_class sel;
     absl::btree_map<int, hhds::Pin_class> data;  // pid-1 (value) -> driver; ordered so the OR-tree fed to ABC is deterministic
-    int                                   max_v = -1;
+    int max_v = -1;
     for (const auto& in_pin : n.inp_sorted_pins()) {
       const auto in_drv = in_pin.get_driver_pin();
-      auto       pid    = in_pin.get_port_id();
+      auto pid = in_pin.get_port_id();
       if (pid == 0) {
         sel = in_drv;
       } else {
         data[static_cast<int>(pid) - 1] = in_drv;
-        max_v                           = std::max(max_v, static_cast<int>(pid) - 1);
+        max_v = std::max(max_v, static_cast<int>(pid) - 1);
       }
     }
     int sel_bits = gu::bits_of(sel);
@@ -472,7 +462,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       if (opts_.mux_tree && sel_bits <= 32) {
         using Arm = std::pair<int, hhds::Pin_class>;
         std::vector<Arm> arms(data.begin(), data.end());
-        const auto       tree = [&](auto&& self, std::span<const Arm> group, int sb) -> Bit {
+        const auto tree = [&](auto&& self, std::span<const Arm> group, int sb) -> Bit {
           if (group.empty()) {
             return abc_const0();
           }
@@ -486,7 +476,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
             }
             return result;
           }
-          const auto       select = abc_bit(sel, sb);
+          const auto select = abc_bit(sel, sb);
           std::vector<Arm> lo, hi;
           for (const auto& arm : group) {
             (((static_cast<uint32_t>(arm.first) >> sb) & 1U) ? hi : lo).push_back(arm);
@@ -500,7 +490,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
             return self(self, hi, sb - 1);
           }
           const auto when_false = self(self, lo, sb - 1);
-          const auto when_true  = self(self, hi, sb - 1);
+          const auto when_true = self(self, hi, sb - 1);
           return abc_mux(select, when_true, when_false);
         };
         slots[b] = tree(tree, arms, sel_bits - 1);
@@ -509,12 +499,12 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       std::vector<Bit> products;
       products.reserve(data.size());
       for (const auto& [v, drv] : data) {
-        Bit              hit{};  // selector matches value v
+        Bit hit{};  // selector matches value v
         std::vector<Bit> literals;
         literals.reserve(sel_bits);
         for (int sb = 0; sb < sel_bits; ++sb) {
           Bit sbit = abc_bit(sel, sb);
-          Bit lit  = ((v >> sb) & 1) ? sbit : abc_not(sbit);
+          Bit lit = ((v >> sb) & 1) ? sbit : abc_not(sbit);
           literals.push_back(lit);
         }
         while (literals.size() > 1) {
@@ -551,19 +541,14 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     }
   } else if (op == Ntype_op::Get_mask) {
     // out[j] = a[positions[j]] where positions = mask-selected source bits.
-    auto       a_drv = gu::get_driver_of_sink_name(n, "a");
+    auto a_drv = gu::get_driver_of_sink_name(n, "a");
     const auto m_drv = livehd::graph_util::bit_range(n);
     if (!m_drv.has_value()) {
-      refuse(n,
-             "unsupported-cell",
-             "unsupported",
-             "get_mask requires constant lo/hi endpoints for technology mapping",
-             {},
-             gu::get_driver_of_sink_name(n, "lo"),
-             "endpoint driven here");
+      refuse(n, "unsupported-cell", "unsupported", "get_mask requires constant lo/hi endpoints for technology mapping", {},
+             gu::get_driver_of_sink_name(n, "lo"), "endpoint driven here");
     } else {
       const auto [lo, hi] = *m_drv;
-      const int span      = hi - lo;
+      const int span = hi - lo;
       for (int b = 0; b < out_bits; ++b) {
         slots[b] = b < span ? abc_bit(a_drv, lo + b) : abc_const_bit(false);
       }
@@ -573,13 +558,8 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     // bit of a wide sparse-update bus here.
     const auto m_drv = livehd::graph_util::bit_range(n);
     if (!m_drv.has_value()) {
-      refuse(n,
-             "unsupported-cell",
-             "unsupported",
-             "set_mask requires constant lo/hi endpoints for technology mapping",
-             {},
-             gu::get_driver_of_sink_name(n, "lo"),
-             "endpoint driven here");
+      refuse(n, "unsupported-cell", "unsupported", "set_mask requires constant lo/hi endpoints for technology mapping", {},
+             gu::get_driver_of_sink_name(n, "lo"), "endpoint driven here");
     }
   } else if (op == Ntype_op::Sext) {
     // The Sext cell's `b` is the KEPT BIT COUNT, so the sign bit sits at
@@ -588,20 +568,10 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     auto a_drv = gu::get_driver_of_sink_name(n, "a");
     auto b_drv = gu::get_driver_of_sink_name(n, "b");
     if (!b_drv.is_const()) {
-      refuse(n,
-             "unsupported-cell",
-             "unsupported",
-             "sext has a non-constant bit position, which cannot be technology-mapped",
-             {},
-             b_drv,
+      refuse(n, "unsupported-cell", "unsupported", "sext has a non-constant bit position, which cannot be technology-mapped", {}, b_drv,
              "bit position driven here");
     } else if (int keep = static_cast<int>(gu::const_of(b_drv).to_just_i64()); keep < 1) {
-      refuse(n,
-             "unsupported-cell",
-             "unsupported",
-             "sext keeps a non-positive number of bits, which has no gate-level meaning",
-             {},
-             b_drv,
+      refuse(n, "unsupported-cell", "unsupported", "sext keeps a non-positive number of bits, which has no gate-level meaning", {}, b_drv,
              "kept bit count driven here");
     } else {
       const int sign_bit = keep - 1;
@@ -612,22 +582,22 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
   } else if (op == Ntype_op::Sum) {
     std::vector<arith::Sum_operand<Bit>> operands;
     for (const auto& in_pin : n.inp_sorted_pins()) {
-      const auto              in_drv = in_pin.get_driver_pin();
+      const auto in_drv = in_pin.get_driver_pin();
       // Every operand has its OWN sink pid; the add/subtract bank is the pid's
       // PARITY (Ntype::sink_bank, graph/cell.hpp).
       arith::Sum_operand<Bit> operand;
       operand.is_signed = !gu::is_unsign(in_drv);
-      operand.subtract  = Ntype::sink_bank(op, in_pin.get_port_id()) == 1;
-      const int width   = in_drv.is_const() ? out_bits : std::min(real_width(in_drv), out_bits);
+      operand.subtract = Ntype::sink_bank(op, in_pin.get_port_id()) == 1;
+      const int width = in_drv.is_const() ? out_bits : std::min(real_width(in_drv), out_bits);
       operand.bits.reserve(width);
       for (int i = 0; i < width; ++i) {
         operand.bits.push_back(abc_bit(in_drv, i));
       }
       operands.push_back(std::move(operand));
     }
-    const int  bs   = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(out_bits);
+    const int bs = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(out_bits);
     const auto kind = out_bits >= opts_.sum_adder_min_width ? sum_adder : opts_.adder;
-    auto       acc  = arith::build_sum(kind, bs, ops, operands, out_bits);
+    auto acc = arith::build_sum(kind, bs, ops, operands, out_bits);
     for (int b = 0; b < out_bits; ++b) {
       slots[b] = acc[b];
     }
@@ -642,19 +612,17 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       refuse(n, "invalid-compare", "unsupported", "LT/GT requires an operand in each bank", "check the comparison's input banks");
       return;
     }
-    const auto unsigned_value
-        = [&](const hhds::Pin_class& pin) { return pin.is_const() ? !gu::const_of(pin).is_negative() : gu::is_unsign(pin); };
+    const auto unsigned_value = [&](const hhds::Pin_class& pin) { return pin.is_const() ? !gu::const_of(pin).is_negative() : gu::is_unsign(pin); };
     Bit result = abc_const1();
     for (auto a : lhs) {
       for (auto b : rhs) {
-        const bool       a_unsigned = unsigned_value(a), b_unsigned = unsigned_value(b);
-        const bool       uns = a_unsigned && b_unsigned;
+        const bool a_unsigned = unsigned_value(a), b_unsigned = unsigned_value(b);
+        const bool uns = a_unsigned && b_unsigned;
         // The signed builder reads the subtraction's sign bit. First make
         // unsigned magnitudes positive signed values, then reserve a guard
         // bit for subtraction: s2(-2) - u2(3) needs four signed bits, not three.
-        const int        w   = uns ? std::max(eff_width(a), eff_width(b))
-                                   : std::max(eff_width(a) + int(a_unsigned), eff_width(b) + int(b_unsigned)) + 1;
-        const int        bs  = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(w);
+        const int w = uns ? std::max(eff_width(a), eff_width(b)) : std::max(eff_width(a) + int(a_unsigned), eff_width(b) + int(b_unsigned)) + 1;
+        const int bs = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(w);
         std::vector<Bit> av(w), bv(w);
         for (int i = 0; i < w; ++i) {
           av[i] = abc_eff_bit(a, i);
@@ -662,7 +630,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         }
         const auto kind = w >= opts_.comparator_adder_min_width ? comparator_adder : opts_.adder;
         auto pair = op == Ntype_op::LT ? arith::build_lt(kind, bs, ops, av, bv, uns) : arith::build_lt(kind, bs, ops, bv, av, uns);
-        result    = ops.and_(result, pair);
+        result = ops.and_(result, pair);
       }
     }
     slots[0] = result;
@@ -789,12 +757,12 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         }
       }
     }
-    bool a_sign          = !gu::is_unsign(a_d);
-    int  a_width         = eff_width(a_d);       // operand width as the LEC reads it (port=bits_of, internal=real_width)
-    int  out_w           = real_width(out_pin);  // result magnitude width (LEC W)
-    int  cw              = std::max(a_width, std::max(out_w, 1));  // shift at the wider of the two
-    int  demand_w        = out_w;
-    bool sliced_demand   = false;
+    bool a_sign = !gu::is_unsign(a_d);
+    int a_width = eff_width(a_d);                    // operand width as the LEC reads it (port=bits_of, internal=real_width)
+    int out_w = real_width(out_pin);                 // result magnitude width (LEC W)
+    int cw = std::max(a_width, std::max(out_w, 1));  // shift at the wider of the two
+    int demand_w = out_w;
+    bool sliced_demand = false;
     bool boundary_output = false;
     // A constant Get_mask is pure wiring. If every in-region consumer only
     // selects a narrow prefix of this shift, build just the barrel-shifter
@@ -807,9 +775,9 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       }
     }
     if (!boundary_output) {
-      int  selected_hi = 0;
-      bool all_slices  = true;
-      bool saw_use     = false;
+      int selected_hi = 0;
+      bool all_slices = true;
+      bool saw_use = false;
       for (const auto& e : out_pin.out_edges()) {
         auto sink_node = e.sink.get_master_node();
         if (!region.contains(sink_node) || gu::type_op_of(sink_node) != Ntype_op::Get_mask) {
@@ -827,8 +795,8 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           break;
         }
         const int wanted = std::max(0, real_width(sink_node.create_driver_pin(0)));
-        int       found  = 0;
-        int       hi     = 0;
+        int found = 0;
+        int hi = 0;
         for (int bit = 0; bit < static_cast<int>(mask.get_signed_bits()) && found < wanted; ++bit) {
           if (mask.bit_test(bit)) {
             hi = bit + 1;
@@ -836,10 +804,10 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           }
         }
         selected_hi = std::max(selected_hi, hi);
-        saw_use     = true;
+        saw_use = true;
       }
       if (all_slices && saw_use && selected_hi > 0 && selected_hi < out_w) {
-        demand_w      = selected_hi;
+        demand_w = selected_hi;
         sliced_demand = true;
       }
     }
@@ -850,8 +818,8 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
     for (int i = 0; i < cw; ++i) {
       av[i] = abc_eff_bit(a_d, i);  // a, sign/zero-extended (past its effective width) to the shift width cw
     }
-    Bit              fill = a_sign ? av[cw - 1] : abc_const_bit(false);  // sign bit (arith) or 0 (logical)
-    std::vector<Bit> res;                                                // cw-wide shifted value
+    Bit fill = a_sign ? av[cw - 1] : abc_const_bit(false);  // sign bit (arith) or 0 (logical)
+    std::vector<Bit> res;                                   // cw-wide shifted value
     if (b_d.is_const()) {
       const auto& amt_c = gu::const_of(b_d);
       if (amt_c.has_unknowns() || amt_c.is_negative()) {
@@ -864,7 +832,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         }
       }
     } else {
-      int              nb = eff_width(b_d);  // all self-determined amount bits participate in overshift detection
+      int nb = eff_width(b_d);  // all self-determined amount bits participate in overshift detection
       std::vector<Bit> bv(nb);
       for (int i = 0; i < nb; ++i) {
         bv[i] = abc_bit(b_d, i);  // unsigned shift count (i < eff width, so the real bit)
@@ -878,17 +846,16 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       // shift whose own result is already narrower than its operand (a ware
       // module narrows its output port to the demanded width, so its consumer
       // is a module port, never an in-region Get_mask) is the same word select.
-      const bool            narrow_demand = sliced_demand || demand_w < cw;
-      hhds::Pin_class       index;
+      const bool narrow_demand = sliced_demand || demand_w < cw;
+      hhds::Pin_class index;
       std::vector<uint64_t> amounts;  // the amount net's value for each index value
       if (narrow_demand) {
         // index*scale + bias in any spelling (affine_amount.hpp), every link
         // in this region and the index read as a non-negative value.
         if (const auto chain = affine_chain(b_d); chain && gu::is_unsign(chain->index)) {
-          const int iw    = eff_width(chain->index);
-          bool      valid = iw > 0 && iw <= 16
-                       && (uint64_t{1} << iw) * static_cast<uint64_t>(demand_w)
-                              < static_cast<uint64_t>(cw) * static_cast<uint64_t>(std::max(nb, 1));
+          const int iw = eff_width(chain->index);
+          bool valid = iw > 0 && iw <= 16
+                       && (uint64_t{1} << iw) * static_cast<uint64_t>(demand_w) < static_cast<uint64_t>(cw) * static_cast<uint64_t>(std::max(nb, 1));
           for (size_t i = 0; valid && i < chain->links.size(); ++i) {
             valid = region.contains(chain->links[i].first);
           }
@@ -900,7 +867,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           // a wrap), then the low nb bits the barrel reads.
           for (uint64_t v = 0; valid && v < (uint64_t{1} << iw); ++v) {
             const auto amt = chain->eval(v);
-            valid          = amt.has_value();
+            valid = amt.has_value();
             if (valid) {
               amounts.push_back(nb < 63 ? (*amt & ((uint64_t{1} << nb) - 1)) : *amt);
             }
@@ -913,17 +880,14 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
         }
       }
       if (!amounts.empty()) {
-        const int        index_w = eff_width(index);
+        const int index_w = eff_width(index);
         std::vector<Bit> iv(index_w);
         for (int i = 0; i < index_w; ++i) {
           iv[i] = abc_bit(index, i);
         }
         res = arith::build_table_shr_prefix(ops, av, iv, fill, amounts, demand_w);
         if (opts_.verbose) {
-          std::print("[pass.abc] region '{}': affine right shift selected ({} output bits, {}-bit index)\n",
-                     rb.module_name,
-                     demand_w,
-                     index_w);
+          std::print("[pass.abc] region '{}': affine right shift selected ({} output bits, {}-bit index)\n", rb.module_name, demand_w, index_w);
         }
       } else {
         res = arith::build_shr_prefix(ops, av, bv, fill, demand_w, opts_.reverse_barrel);
@@ -947,14 +911,14 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       slots[b] = (b < out_w && b < static_cast<int>(res.size())) ? res[b] : pad;
     }
   } else if (op == Ntype_op::Div || op == Ntype_op::Rem) {
-    const auto       a     = gu::get_driver_of_sink_name(n, "a");
-    const auto       b     = gu::get_driver_of_sink_name(n, "b");
+    const auto a = gu::get_driver_of_sink_name(n, "a");
+    const auto b = gu::get_driver_of_sink_name(n, "b");
     // eff_width, NOT real_width: a constant driver carries no `bits` attr, so
     // real_width clamps it to 1 and the `i < width` loop below would silently
     // drop its high bits (`x / 300` mapped as `x / (300 & 0xF)` = `x / 12`).
     // Same soundness fix the EQ/LT arms already carry.
-    const int        width = std::max({eff_width(a), eff_width(b), real_width(out_pin), 1});
-    const int        bs    = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(width);
+    const int width = std::max({eff_width(a), eff_width(b), real_width(out_pin), 1});
+    const int bs = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(width);
     std::vector<Bit> av(width), bv(width);
     for (int i = 0; i < width; ++i) {
       av[i] = abc_eff_bit(a, i);
@@ -991,8 +955,8 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       const auto in_drv = in_pin.get_driver_pin();
       ds.push_back(in_drv);
     }
-    int  out_w  = real_width(out_pin);  // result magnitude width (LEC W); product is mod 2^out_w
-    int  bs     = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(out_w);
+    int out_w = real_width(out_pin);  // result magnitude width (LEC W); product is mod 2^out_w
+    int bs = opts_.block_size > 0 ? opts_.block_size : arith::default_block_size(out_w);
     auto extend = [&](const hhds::Pin_class& d) {
       std::vector<Bit> v(out_w);
       for (int i = 0; i < out_w; ++i) {
@@ -1014,8 +978,8 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           // Non-adjacent form of the factor mod 2^out_w: the fewest +/- shifted
           // copies of the other operand (0x7F is 128 - 1, not seven rows).
           const uint64_t mask = (uint64_t{1} << out_w) - 1;
-          int64_t        v    = static_cast<int64_t>(static_cast<uint64_t>(cv.to_just_i64()) & mask);
-          const auto     other = extend(ds[1 - ck]);
+          int64_t v = static_cast<int64_t>(static_cast<uint64_t>(cv.to_just_i64()) & mask);
+          const auto other = extend(ds[1 - ck]);
           std::vector<arith::Sum_operand<Bit>> terms;
           for (int j = 0; v != 0 && j < out_w; ++j, v >>= 1) {
             if ((v & 1) == 0) {
@@ -1051,8 +1015,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       acc = std::move(*constant_product);
     } else {
       if (opts_.multiplier == arith::Mult_kind::tdm && ds.size() > 1) {
-        const auto signed_operand
-            = [&](const hhds::Pin_class& d) { return d.is_const() ? gu::const_of(d).is_negative() : !gu::is_unsign(d); };
+        const auto signed_operand = [&](const hhds::Pin_class& d) { return d.is_const() ? gu::const_of(d).is_negative() : !gu::is_unsign(d); };
         const auto native_bits = [&](const hhds::Pin_class& d) {
           std::vector<Bit> v(std::min(eff_width(d), out_w));
           for (size_t i = 0; i < v.size(); ++i) {
@@ -1060,37 +1023,22 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
           }
           return v;
         };
-        acc             = native_bits(ds[0]);
+        acc = native_bits(ds[0]);
         bool acc_signed = signed_operand(ds[0]);
         // x * x: the squarer places each symmetric partial product once.
         const bool squared = ds.size() == 2 && ds[0] == ds[1];
         for (size_t k = 1; k < ds.size(); ++k) {
           const bool rhs_signed = signed_operand(ds[k]);
-          const auto rhs        = native_bits(ds[k]);
+          const auto rhs = native_bits(ds[k]);
           // A full-width unsigned intermediate keeps a zero sign guard when
           // multiplied by another signed operand; each stage remains modulo W.
-          acc                   = arith::build_mul(opts_.multiplier,
-                                 multiplier_adder,
-                                 bs,
-                                 ops,
-                                 acc,
-                                 rhs,
-                                 out_w,
-                                 acc_signed,
-                                 rhs_signed,
-                                 squared);
-          acc_signed            = acc_signed || rhs_signed;
+          acc = arith::build_mul(opts_.multiplier, multiplier_adder, bs, ops, acc, rhs, out_w, acc_signed, rhs_signed, squared);
+          acc_signed = acc_signed || rhs_signed;
         }
       } else {
         acc = extend(ds[0]);
         for (size_t k = 1; k < ds.size(); ++k) {
-          acc = arith::build_mul(opts_.multiplier,
-                                 multiplier_adder,
-                                 bs,
-                                 ops,
-                                 acc,
-                                 extend(ds[k]),
-                                 out_w);
+          acc = arith::build_mul(opts_.multiplier, multiplier_adder, bs, ops, acc, extend(ds[k]), out_w);
         }
       }
     }
@@ -1101,10 +1049,7 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
       slots[b] = (b < out_w && b < static_cast<int>(acc.size())) ? acc[b] : abc_const_bit(false);
     }
   } else {
-    refuse(n,
-           "unsupported-cell",
-           "unsupported",
-           std::format("cell '{}' has no combinational bit-blast yet", Ntype::get_name(op)),
+    refuse(n, "unsupported-cell", "unsupported", std::format("cell '{}' has no combinational bit-blast yet", Ntype::get_name(op)),
            "supported: and/or/xor/ror/not/mux/hotmux/sum/mult/div/rem/lt/gt/eq/get_mask/set_mask/sext/shl/sra/const; concat is pure "
            "wiring, resolved per demanded bit");
   }

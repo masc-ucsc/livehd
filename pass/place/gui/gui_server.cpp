@@ -53,7 +53,7 @@ void remove_stale_agent_sockets(const std::filesystem::path& dir) {
     }
     sockaddr_un address{};
     address.sun_family = AF_UNIX;
-    const auto native  = it->path().native();
+    const auto native = it->path().native();
     if (native.size() >= sizeof(address.sun_path)) {
       continue;
     }
@@ -83,14 +83,14 @@ void remove_stale_agent_sockets(const std::filesystem::path& dir) {
 }  // namespace
 
 struct Session::Server {
-  Session*                 session = nullptr;
-  int                      fd      = -1;
-  int                      ufd     = -1;  // the agent's Unix-domain socket (local processes of the same user only)
-  std::string              upath;
-  std::atomic<bool>        stop{false};
-  std::atomic<int>         active{0};
-  std::thread              accept_thread;
-  void                     close_listeners() {
+  Session* session = nullptr;
+  int fd = -1;
+  int ufd = -1;  // the agent's Unix-domain socket (local processes of the same user only)
+  std::string upath;
+  std::atomic<bool> stop{false};
+  std::atomic<int> active{0};
+  std::thread accept_thread;
+  void close_listeners() {
     if (stop.exchange(true)) {
       return;
     }
@@ -121,15 +121,15 @@ struct Session::Server {
 namespace {
 struct Request {
   std::string method, path, query, body;
-  bool        ok = false;
+  bool ok = false;
 };
 
 std::string query_value(const std::string& query, const std::string& key, size_t* start = nullptr) {
   size_t pos = 0;
   while (pos <= query.size()) {
-    const auto amp  = query.find('&', pos);
+    const auto amp = query.find('&', pos);
     const auto part = query.substr(pos, amp == std::string::npos ? std::string::npos : amp - pos);
-    const auto eq   = part.find('=');
+    const auto eq = part.find('=');
     if (eq != std::string::npos && part.substr(0, eq) == key) {
       if (start) {
         *start = pos;
@@ -173,10 +173,10 @@ bool wait_readable(int fd, std::atomic<bool>& stop, int total_ms) {
 }
 
 Request read_request(int fd, std::atomic<bool>& stop) {
-  Request     req;
+  Request req;
   std::string buf;
-  char        chunk[4096];
-  size_t      header_end = std::string::npos;
+  char chunk[4096];
+  size_t header_end = std::string::npos;
   while (header_end == std::string::npos) {
     if (buf.size() > 16384 || !wait_readable(fd, stop, 10000)) {
       return req;
@@ -189,7 +189,7 @@ Request read_request(int fd, std::atomic<bool>& stop) {
     header_end = buf.find("\r\n\r\n");
   }
   const std::string head = buf.substr(0, header_end);
-  size_t            content = 0;
+  size_t content = 0;
   {
     std::string lower = head;
     for (auto& c : lower) {
@@ -215,13 +215,13 @@ Request read_request(int fd, std::atomic<bool>& stop) {
     req.body.append(chunk, size_t(n));
   }
   const auto line_end = head.find("\r\n");
-  const auto line     = head.substr(0, line_end);
-  const auto sp1      = line.find(' ');
-  const auto sp2      = line.find(' ', sp1 == std::string::npos ? 0 : sp1 + 1);
+  const auto line = head.substr(0, line_end);
+  const auto sp1 = line.find(' ');
+  const auto sp2 = line.find(' ', sp1 == std::string::npos ? 0 : sp1 + 1);
   if (sp1 == std::string::npos || sp2 == std::string::npos) {
     return req;
   }
-  req.method  = line.substr(0, sp1);
+  req.method = line.substr(0, sp1);
   auto target = line.substr(sp1 + 1, sp2 - sp1 - 1);
   const auto q = target.find('?');
   if (q != std::string::npos) {
@@ -229,7 +229,7 @@ Request read_request(int fd, std::atomic<bool>& stop) {
     target.resize(q);
   }
   req.path = target;
-  req.ok   = true;
+  req.ok = true;
   return req;
 }
 
@@ -250,12 +250,8 @@ void send_all(int fd, std::string_view data) {
 
 void respond(int fd, int code, std::string_view type, std::string_view body) {
   const char* text = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" : "Error";
-  send_all(fd,
-           std::format("HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-                       code,
-                       text,
-                       type,
-                       body.size()));
+  send_all(fd, std::format("HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", code, text, type,
+                           body.size()));
   send_all(fd, body);
 }
 
@@ -287,12 +283,12 @@ bool viewer_request(std::string_view route, const std::string& body) {
   if (cmd == "export") {
     return command(d, "what") != "connected" || !d.HasMember("add_to_selection");
   }
-  return cmd == "hello" || cmd == "summary" || cmd == "explorations" || cmd == "compare" || cmd == "geometry" || cmd == "clock"
-         || cmd == "maps" || cmd == "selection" || cmd == "describe" || cmd == "find" || cmd == "highlight_names";
+  return cmd == "hello" || cmd == "summary" || cmd == "explorations" || cmd == "compare" || cmd == "geometry" || cmd == "clock" || cmd == "maps"
+         || cmd == "selection" || cmd == "describe" || cmd == "find" || cmd == "highlight_names";
 }
 
 int query_integer(std::string_view value, int minimum, int maximum) {
-  int n                   = 0;
+  int n = 0;
   const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), n);
   if (error != std::errc{} || end != value.data() + value.size() || n < minimum || n > maximum) {
     throw std::invalid_argument("invalid integer query parameter");
@@ -311,10 +307,7 @@ void handle(Session& s, const std::string& token, int fd, std::atomic<bool>& sto
     return;
   }
   if (!trusted && !s.config().interactive && req.method == "POST" && !viewer_request(req.path, req.body)) {
-    respond(fd,
-            403,
-            "application/json",
-            R"({"ok":false,"error":"placement commands require the local agent socket or --gui-interactive"})");
+    respond(fd, 403, "application/json", R"({"ok":false,"error":"placement commands require the local agent socket or --gui-interactive"})");
     return;
   }
   size_t target_pos = 0;
@@ -327,8 +320,7 @@ void handle(Session& s, const std::string& token, int fd, std::atomic<bool>& sto
       const auto end = query.find('&', target_pos);
       query.erase(target_pos, end == query.npos ? end : end + 1 - target_pos);
       const auto body = s.exploration_get(target, req.path + "?" + query);
-      respond(fd,
-              200,
+      respond(fd, 200,
               req.path.starts_with("/validation/")           ? "application/octet-stream"
               : req.path == "/screenshot.png"                ? "image/png"
               : (req.path == "/frame" || req.path == "/map") ? "application/octet-stream"
@@ -363,8 +355,7 @@ void handle(Session& s, const std::string& token, int fd, std::atomic<bool>& sto
     }
     try {
       const auto body = s.read_document(req.path + "?" + req.query);
-      respond(fd,
-              200,
+      respond(fd, 200,
               req.path == "/screenshot.png"                  ? "image/png"
               : (req.path == "/frame" || req.path == "/map") ? "application/octet-stream"
                                                              : "application/json",
@@ -387,33 +378,28 @@ void handle(Session& s, const std::string& token, int fd, std::atomic<bool>& sto
 }  // namespace
 
 std::string Session::read_document(const std::string& route) const {
-  const auto at    = route.find('?');
-  const auto path  = route.substr(0, at);
+  const auto at = route.find('?');
+  const auto path = route.substr(0, at);
   const auto query = at == route.npos ? std::string{} : route.substr(at + 1);
   if (path == "/viewer") {
     return cfg_.interactive ? R"({"interactive":true})" : R"({"interactive":false})";
   }
   if (path == "/design" || path == "/chunk-plan") {
     const auto cp = query_value(query, "cp"), tl = query_value(query, "tl");
-    return this->design_json(cp.empty() ? -1 : std::atoi(cp.c_str()),
-                             tl.empty() ? -1 : std::atoi(tl.c_str()),
-                             path == "/chunk-plan");
+    return this->design_json(cp.empty() ? -1 : std::atoi(cp.c_str()), tl.empty() ? -1 : std::atoi(tl.c_str()), path == "/chunk-plan");
   } else if (path == "/state") {
     return this->state_json();
   } else if (path == "/frame") {
-    return this->frame_binary(nullptr,
-                              query_value(query, "q") == "16",
-                              std::strtoull(query_value(query, "since").c_str(), nullptr, 10),
+    return this->frame_binary(nullptr, query_value(query, "q") == "16", std::strtoull(query_value(query, "since").c_str(), nullptr, 10),
                               query_value(query, "cp").empty() ? -1 : std::atoi(query_value(query, "cp").c_str()),
                               query_value(query, "tl").empty() ? -1 : std::atoi(query_value(query, "tl").c_str()));
   } else if (path == "/screenshot.png") {
     const auto w = query_value(query, "w"), h = query_value(query, "h");
-    const int  width  = w.empty() ? 0 : query_integer(w, 1, 4096);
-    const int  height = h.empty() ? 0 : query_integer(h, 1, 4096);
-    Box        view;
+    const int width = w.empty() ? 0 : query_integer(w, 1, 4096);
+    const int height = h.empty() ? 0 : query_integer(h, 1, 4096);
+    Box view;
     const Box* pv = nullptr;
-    const auto x0 = query_value(query, "x0"), y0 = query_value(query, "y0"), x1 = query_value(query, "x1"),
-               y1 = query_value(query, "y1");
+    const auto x0 = query_value(query, "x0"), y0 = query_value(query, "y0"), x1 = query_value(query, "x1"), y1 = query_value(query, "y1");
     if (!x0.empty() || !y0.empty() || !x1.empty() || !y1.empty()) {
       const auto coordinate = [](std::string_view text) {
         double value = 0;
@@ -424,8 +410,7 @@ std::string Session::read_document(const std::string& route) const {
         return value;
       };
       view = {coordinate(x0), coordinate(y0), coordinate(x1), coordinate(y1)};
-      if (view.xl >= view.xh || view.yl >= view.yh || !std::isfinite(view.xh - view.xl)
-          || !std::isfinite(view.yh - view.yl)) {
+      if (view.xl >= view.xh || view.yl >= view.yh || !std::isfinite(view.xh - view.xl) || !std::isfinite(view.yh - view.yl)) {
         throw std::invalid_argument("invalid screenshot bounds");
       }
       pv = &view;
@@ -437,13 +422,12 @@ std::string Session::read_document(const std::string& route) const {
       return png;
     }
   } else if (path == "/query") {
-    Box        box;
+    Box box;
     const Box* pb = nullptr;
-    const auto x0 = query_value(query, "x0"), y0 = query_value(query, "y0"), x1 = query_value(query, "x1"),
-               y1 = query_value(query, "y1");
+    const auto x0 = query_value(query, "x0"), y0 = query_value(query, "y0"), x1 = query_value(query, "x1"), y1 = query_value(query, "y1");
     if (!x0.empty() && !y0.empty() && !x1.empty() && !y1.empty()) {
       box = {std::atof(x0.c_str()), std::atof(y0.c_str()), std::atof(x1.c_str()), std::atof(y1.c_str())};
-      pb  = &box;
+      pb = &box;
     }
     const int limit = std::clamp(std::atoi(query_value(query, "limit").c_str()), 1, 1000);
     return this->query_json(query_value(query, "name"), pb, query_value(query, "limit").empty() ? 100 : limit);
@@ -476,10 +460,10 @@ bool Session::start(std::string* error) {
   };
   if (!cfg_.controller_executable.empty()) {
     try {
-      controller_   = std::make_shared<Controller_link>(cfg_);
-      url_          = controller_->url;
-      token_        = controller_->token;
-      port_         = controller_->port;
+      controller_ = std::make_shared<Controller_link>(cfg_);
+      url_ = controller_->url;
+      token_ = controller_->token;
+      port_ = controller_->port;
       agent_socket_ = cfg_.agent_socket;
       return true;
     } catch (const std::exception& e) {
@@ -487,7 +471,7 @@ bool Session::start(std::string* error) {
     }
   }
   std::erase_if(retired_servers_, [](const auto& s) { return !s->active.load(); });
-  auto server     = std::make_shared<Server>();
+  auto server = std::make_shared<Server>();
   server->session = this;
   if (cfg_.target == "main") {
     server->fd = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -497,25 +481,25 @@ bool Session::start(std::string* error) {
     const int one = 1;
     ::setsockopt(server->fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
 #ifdef SO_NOSIGPIPE
-  ::setsockopt(server->fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    ::setsockopt(server->fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
 #endif
-  sockaddr_in addr{};
-  addr.sin_family      = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  // The configured port, or the one this session was already serving on (a restart that could not re-execute).
-  const int port       = port_ != 0 ? port_ : cfg_.port;
-  addr.sin_port        = htons(uint16_t(port));
-  if (::bind(server->fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
-    return fail(std::format("cannot bind 127.0.0.1:{}", port));
-  }
-  socklen_t len = sizeof(addr);
-  ::getsockname(server->fd, reinterpret_cast<sockaddr*>(&addr), &len);
-  if (::listen(server->fd, 128) != 0) {
-    return fail("listen() failed");
-  }
-  port_ = ntohs(addr.sin_port);
-  ::fcntl(server->fd, F_SETFD, FD_CLOEXEC);  // a restart re-executes the process and rebinds the same port
-  url_ = std::format("http://127.0.0.1:{}/?t={}", ntohs(addr.sin_port), token_);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    // The configured port, or the one this session was already serving on (a restart that could not re-execute).
+    const int port = port_ != 0 ? port_ : cfg_.port;
+    addr.sin_port = htons(uint16_t(port));
+    if (::bind(server->fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+      return fail(std::format("cannot bind 127.0.0.1:{}", port));
+    }
+    socklen_t len = sizeof(addr);
+    ::getsockname(server->fd, reinterpret_cast<sockaddr*>(&addr), &len);
+    if (::listen(server->fd, 128) != 0) {
+      return fail("listen() failed");
+    }
+    port_ = ntohs(addr.sin_port);
+    ::fcntl(server->fd, F_SETFD, FD_CLOEXEC);  // a restart re-executes the process and rebinds the same port
+    url_ = std::format("http://127.0.0.1:{}/?t={}", ntohs(addr.sin_port), token_);
   }
   if (!cfg_.agent_socket.empty()) {
     sockaddr_un ua{};
@@ -531,7 +515,7 @@ bool Session::start(std::string* error) {
       return fail("socket(AF_UNIX) failed");
     }
     const mode_t old = ::umask(0177);  // created 0600: only the user running lhd can talk to it
-    const int    rc  = ::bind(server->ufd, reinterpret_cast<sockaddr*>(&ua), sizeof(ua));
+    const int rc = ::bind(server->ufd, reinterpret_cast<sockaddr*>(&ua), sizeof(ua));
     ::umask(old);
     if (rc != 0 || ::listen(server->ufd, 128) != 0) {
       return fail("cannot listen on the agent socket " + cfg_.agent_socket);
@@ -545,13 +529,16 @@ bool Session::start(std::string* error) {
   Session* self = this;
   raw->accept_thread = std::thread([raw, self] {
     while (!raw->stop.load()) {
-      pollfd p[2] = {{raw->fd, POLLIN, 0}, {raw->ufd, POLLIN, 0}};
+      pollfd p[2] = {
+          { raw->fd, POLLIN, 0},
+          {raw->ufd, POLLIN, 0}
+      };
       const int r = ::poll(p, raw->ufd >= 0 ? 2 : 1, 200);
       if (r <= 0) {
         continue;
       }
-      const bool local  = raw->ufd >= 0 && (p[1].revents & POLLIN) && !(p[0].revents & POLLIN);
-      const int  client = ::accept(local ? raw->ufd : raw->fd, nullptr, nullptr);
+      const bool local = raw->ufd >= 0 && (p[1].revents & POLLIN) && !(p[0].revents & POLLIN);
+      const int client = ::accept(local ? raw->ufd : raw->fd, nullptr, nullptr);
       if (client < 0) {
         continue;
       }
@@ -575,10 +562,7 @@ bool Session::start(std::string* error) {
           } catch (const std::exception& e) {
             // Whatever a command throws (an allocation that cannot be satisfied, a bad index) answers this request
             // and nothing more: an exception leaving a detached thread ends the whole process, the flow with it.
-            respond(client,
-                    500,
-                    "application/json",
-                    std::format(R"({{"ok":false,"error":"internal error: {}"}})", json_util::escape(e.what())));
+            respond(client, 500, "application/json", std::format(R"({{"ok":false,"error":"internal error: {}"}})", json_util::escape(e.what())));
           } catch (...) {
             respond(client, 500, "application/json", R"({"ok":false,"error":"internal error"})");
           }

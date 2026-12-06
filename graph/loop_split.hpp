@@ -54,14 +54,14 @@ enum class Carry_kind : uint8_t {
 };
 
 struct Carry_class {
-  hhds::Port_id in_port  = 0;
+  hhds::Port_id in_port = 0;
   hhds::Port_id out_port = 0;
-  Carry_kind    kind     = Carry_kind::induction;
+  Carry_kind kind = Carry_kind::induction;
 
   // assoc_reduction only.
-  Ntype_op reduce_op  = Ntype_op::Invalid;
-  bool     idempotent = false;  // Or/And/min/max: applying it twice changes nothing,
-                                // so the loop is COUNT-INDEPENDENT once saturated
+  Ntype_op reduce_op = Ntype_op::Invalid;
+  bool idempotent = false;  // Or/And/min/max: applying it twice changes nothing,
+                            // so the loop is COUNT-INDEPENDENT once saturated
 
   // disjoint_slice only. The shape held (a Set_mask of the carry at a position
   // that reaches the loop INDEX and no carry -- its own or a sibling's), but
@@ -76,7 +76,7 @@ struct Carry_class {
 };
 
 struct Loop_split {
-  bool                     valid = false;  // false: not a compact loop, or no body
+  bool valid = false;  // false: not a compact loop, or no body
   std::vector<Carry_class> carries;
 
   // Callee-body nodes on a carry_in -> carry_out path for a carry classified
@@ -84,17 +84,13 @@ struct Loop_split {
   // is still a recurrence, but one a consumer can re-associate, so it is
   // reported through `carries` rather than as an induction node set.
   absl::flat_hash_set<hhds::Node_class> induction_nodes;
-  std::size_t                           body_nodes = 0;
+  std::size_t body_nodes = 0;
 
-  [[nodiscard]] std::size_t parallel_nodes() const {
-    return body_nodes >= induction_nodes.size() ? body_nodes - induction_nodes.size() : 0;
-  }
+  [[nodiscard]] std::size_t parallel_nodes() const { return body_nodes >= induction_nodes.size() ? body_nodes - induction_nodes.size() : 0; }
   // What fraction of the body is a genuine recurrence. The design premise is
   // that this is SMALL; report it so that premise can be measured rather than
   // assumed.
-  [[nodiscard]] double induction_ratio() const {
-    return body_nodes == 0 ? 0.0 : static_cast<double>(induction_nodes.size()) / static_cast<double>(body_nodes);
-  }
+  [[nodiscard]] double induction_ratio() const { return body_nodes == 0 ? 0.0 : static_cast<double>(induction_nodes.size()) / static_cast<double>(body_nodes); }
   // Every carry is a per-lane slice write. Derived from the carries themselves
   // rather than from `induction_nodes`: a reduction adds no induction node, and
   // an undriven carry has no cone, yet neither is parallel.

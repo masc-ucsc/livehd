@@ -36,9 +36,9 @@ template <class Id_tag, class Names_tag>
 struct Shared_text {
   using Table = std::vector<std::string>;
 
-  [[nodiscard]] static const Table*     table_of(hhds::Graph* graph) { return graph->get_input_node().attr(Names_tag{}).try_get(); }
-  [[nodiscard]] static uint32_t         id_of(const hhds::Node_class& node) { return node.attr(Id_tag{}).get_or(0); }
-  [[nodiscard]] static bool             has(const hhds::Node_class& node) { return id_of(node) != 0; }
+  [[nodiscard]] static const Table* table_of(hhds::Graph* graph) { return graph->get_input_node().attr(Names_tag{}).try_get(); }
+  [[nodiscard]] static uint32_t id_of(const hhds::Node_class& node) { return node.attr(Id_tag{}).get_or(0); }
+  [[nodiscard]] static bool has(const hhds::Node_class& node) { return id_of(node) != 0; }
   // The view is into the graph's table: it holds until a text is added to that graph.
   [[nodiscard]] static std::string_view text(const hhds::Node_class& node) {
     const auto id = id_of(node);
@@ -60,7 +60,7 @@ struct Shared_text {
   }
   // For a few nodes. A loop over the nodes of a graph uses a Writer.
   static void set(const hhds::Node_class& node, std::string_view text) {
-    auto*       graph = node.get_graph();
+    auto* graph = node.get_graph();
     const auto* table = table_of(graph);
     if (table != nullptr) {
       for (size_t i = 0; i < table->size(); ++i) {
@@ -99,7 +99,7 @@ struct Shared_text {
       }
       loaded_ = texts_.size();
     }
-    Writer(const Writer&)            = delete;
+    Writer(const Writer&) = delete;
     Writer& operator=(const Writer&) = delete;
     ~Writer() {
       try {
@@ -126,19 +126,17 @@ struct Shared_text {
       auto& translated = ids[source - 1];
       if (translated == 0) {
         const auto value = Shared_text::text(from);
-        translated       = prefix.empty() ? id(value) : id(prefix + std::string(value));
+        translated = prefix.empty() ? id(value) : id(prefix + std::string(value));
       }
       return translated;
     }
-    [[nodiscard]] std::string_view text(uint32_t id) const {
-      return id == 0 ? std::string_view{} : std::string_view(texts_.at(id - 1));
-    }
+    [[nodiscard]] std::string_view text(uint32_t id) const { return id == 0 ? std::string_view{} : std::string_view(texts_.at(id - 1)); }
     [[nodiscard]] std::string_view text(const hhds::Node_class& node) const { return text(id_of(node)); }
-    void                           set(const hhds::Node_class& node, std::string_view text) { node.attr(Id_tag{}).set(id(text)); }
-    void                           set(const hhds::Node_class& node, uint32_t id) { node.attr(Id_tag{}).set(id); }
-    [[nodiscard]] hhds::Graph*     graph() const { return graph_; }
+    void set(const hhds::Node_class& node, std::string_view text) { node.attr(Id_tag{}).set(id(text)); }
+    void set(const hhds::Node_class& node, uint32_t id) { node.attr(Id_tag{}).set(id); }
+    [[nodiscard]] hhds::Graph* graph() const { return graph_; }
     // Store the table if it grew.
-    void                           flush() {
+    void flush() {
       if (texts_.size() == loaded_) {
         return;
       }
@@ -153,14 +151,14 @@ struct Shared_text {
   private:
     uint32_t append(std::string_view text) {
       const auto& stored = texts_.emplace_back(text);  // a deque never moves its elements: the index keys stay valid
-      const auto  id     = static_cast<uint32_t>(texts_.size());
+      const auto id = static_cast<uint32_t>(texts_.size());
       index_.emplace(std::string_view(stored), id);
       return id;
     }
-    hhds::Graph*                                    graph_;
-    std::deque<std::string>                         texts_;
+    hhds::Graph* graph_;
+    std::deque<std::string> texts_;
     absl::flat_hash_map<std::string_view, uint32_t> index_;
-    size_t                                          loaded_ = 0;
+    size_t loaded_ = 0;
   };
 
   // The ids of one source graph in a destination graph, for a copy of many nodes across graphs (a prefix can
@@ -182,13 +180,13 @@ struct Shared_text {
     }
 
   private:
-    Writer&                                                  to_;
-    std::string                                              prefix_;
+    Writer& to_;
+    std::string prefix_;
     absl::flat_hash_map<hhds::Graph*, std::vector<uint32_t>> by_source_;
   };
 };
 
-using Color_group     = Shared_text<livehd::attrs::synth_color_group_id_t, livehd::attrs::synth_color_group_names_t>;
+using Color_group = Shared_text<livehd::attrs::synth_color_group_id_t, livehd::attrs::synth_color_group_names_t>;
 using Placement_block = Shared_text<livehd::attrs::placement_block_id_t, livehd::attrs::placement_block_names_t>;
 
 }  // namespace livehd::graph_util

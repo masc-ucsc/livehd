@@ -35,10 +35,10 @@ hhds::Node_class latch(hhds::Graph& g, const std::string& name, hhds::Pin_class 
 }
 
 struct Fixture {
-  hhds::GraphLibrary&          lib;
+  hhds::GraphLibrary& lib;
   std::shared_ptr<hhds::Graph> graph;
-  hhds::Node_class             source;
-  hhds::Pin_class              gate;
+  hhds::Node_class source;
+  hhds::Pin_class gate;
 
   explicit Fixture(const std::string& tag) : lib(livehd::Hhds_graph_library::instance("lgdb_latch_window_" + tag)) {
     auto io = lib.create_io("top");
@@ -52,8 +52,8 @@ struct Fixture {
       io->set_bits(name, 1);
       io->set_unsign(name, true);
     }
-    graph  = io->create_graph();
-    gate   = bit(*graph, Ntype_op::And, graph->get_input_pin("clk"), graph->get_input_pin("en"));
+    graph = io->create_graph();
+    gate = bit(*graph, Ntype_op::And, graph->get_input_pin("clk"), graph->get_input_pin("en"));
     source = latch(*graph, "source", bit(*graph, Ntype_op::Not, gate), graph->get_input_pin("data"));
   }
 
@@ -69,8 +69,8 @@ struct Fixture {
     for (int i = 0; i < 13; ++i) {
       auto next_a = bit(*graph, Ntype_op::Or, a, b);
       auto next_b = bit(*graph, Ntype_op::Xor, a, b);
-      a           = next_a;
-      b           = next_b;
+      a = next_a;
+      b = next_b;
     }
     masked_reader(bit(*graph, Ntype_op::Or, a, b));
   }
@@ -111,13 +111,13 @@ TEST(LatchWindow, AnUnmaskedOutputStillRefuses) {
 TEST(LatchWindow, SeparateInstancesMustKeepSeparateReaders) {
   for (bool leak_first : {false, true}) {
     Fixture fixture(leak_first ? "instances_leak_first" : "instances_masked_first");
-    auto    io = fixture.lib.create_io("invert");
+    auto io = fixture.lib.create_io("invert");
     // Instance pin zero is the node-as-pin, so boundary ports are nonzero.
     io->add_input("a", 1);
     io->add_output("z", 2);
     io->set_bits("a", 1);
     io->set_bits("z", 1);
-    auto child    = io->create_graph();
+    auto child = io->create_graph();
     auto inverted = bit(*child, Ntype_op::Not, child->get_input_pin("a"));
     inverted.connect_sink(child->get_output_pin("z"));
     int child_input_edges = 0;

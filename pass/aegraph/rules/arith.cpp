@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Hand-written rules, milestone D, in the order of the parity-gap list
 // (scripts/cprop_engine_sweep.py: what classic cprop still removes after the
@@ -85,9 +85,8 @@ AEG_NATIVE_RULE(const_fold_bank, simplify, 100, Ntype_op::Sum, Ntype_op::Mult, N
       rest.push_back(root.ops[i]);
     }
   }
-  const bool identity = (root.op == Ntype_op::Mult || root.op == Ntype_op::And)
-                            ? acc.is_just_i64() && acc.to_just_i64() == (root.op == Ntype_op::Mult ? 1 : -1)
-                            : acc.is_known_zero();
+  const bool identity = (root.op == Ntype_op::Mult || root.op == Ntype_op::And) ? acc.is_just_i64() && acc.to_just_i64() == (root.op == Ntype_op::Mult ? 1 : -1)
+                                                                                : acc.is_known_zero();
   if (!identity) {
     if (root.op == Ntype_op::Sum && acc.is_negative()) {
       Dlop zero;
@@ -157,7 +156,7 @@ AEG_NATIVE_RULE(idempotent, simplify, 60, Ntype_op::And, Ntype_op::Or) {
 // Xor(x, x, y) = y: pairs cancel, the parity of each operand survives.
 AEG_NATIVE_RULE(xor_pair_cancel, simplify, 60, Ntype_op::Xor) {
   std::vector<Operand> rest;
-  size_t               i = 0;
+  size_t i = 0;
   while (i < root.ops.size()) {
     size_t j = i;
     while (j < root.ops.size() && root.ops[j].cls == root.ops[i].cls) {
@@ -180,22 +179,21 @@ AEG_NATIVE_RULE(xor_pair_cancel, simplify, 60, Ntype_op::Xor) {
 // operand was quadratic there).
 AEG_NATIVE_RULE(sum_cancel, simplify, 60, Ntype_op::Sum) {
   std::span<const Operand> ops = root.ops;
-  std::vector<Operand>     sorted;
+  std::vector<Operand> sorted;
   if (!std::ranges::is_sorted(ops)) {
     sorted.assign(ops.begin(), ops.end());
     std::ranges::sort(sorted);
     ops = sorted;
   }
-  const size_t mid
-      = static_cast<size_t>(std::ranges::partition_point(ops, [](const Operand& o) { return o.bank == 0; }) - ops.begin());
+  const size_t mid = static_cast<size_t>(std::ranges::partition_point(ops, [](const Operand& o) { return o.bank == 0; }) - ops.begin());
   if (mid == 0 || mid == ops.size()) {
     return;
   }
   std::vector<Operand> rest;
   std::vector<Operand> rest_sub;
-  size_t               i       = 0;
-  size_t               j       = mid;
-  bool                 changed = false;
+  size_t i = 0;
+  size_t j = mid;
+  bool changed = false;
   while (i < mid && j < ops.size()) {
     if (ops[i].cls == ops[j].cls) {
       ++i;
@@ -230,15 +228,14 @@ AEG_NATIVE_RULE(flatten, simplify, 50, Ntype_op::Sum, Ntype_op::Mult, Ntype_op::
   }
   const auto absorbable = [&](const Operand& o) -> const Enode* {
     const Enode* inner = ctx.eg().enode_of(o.cls);
-    if (inner != nullptr && inner->op == root.op && ctx.eg().attrs_of(*inner) == root.attrs && o.cls != root.cls
-        && ctx.single_use(o.cls)) {
+    if (inner != nullptr && inner->op == root.op && ctx.eg().attrs_of(*inner) == root.attrs && o.cls != root.cls && ctx.single_use(o.cls)) {
       return inner;
     }
     return nullptr;
   };
   std::vector<Operand> merged;
   std::vector<Operand> pending(root.ops.begin(), root.ops.end());
-  bool                 any = false;
+  bool any = false;
   while (!pending.empty()) {
     const Operand o = pending.back();
     pending.pop_back();
@@ -280,9 +277,7 @@ void absorb(Ctx& ctx, const Root& root, Ntype_op inner_op, Results& out) {
       if (n == nullptr || n->op != inner_op) {
         return false;
       }
-      return std::ranges::any_of(ctx.operands_of(*n), [&](const Operand& io) {
-        return io.cls != o.cls && std::ranges::binary_search(classes, io.cls);
-      });
+      return std::ranges::any_of(ctx.operands_of(*n), [&](const Operand& io) { return io.cls != o.cls && std::ranges::binary_search(classes, io.cls); });
     });
     if (!absorbed) {
       rest.push_back(o);
@@ -336,17 +331,20 @@ AEG_NATIVE_RULE(and_mask_get_mask, simplify, 20, Ntype_op::And) {
   }
   for (size_t i = 0; i < 2; ++i) {
     const auto* mask = ctx.known(root.ops[i].cls);
-    if (mask == nullptr || ctx.eg().cls(root.ops[i ^ 1].cls).kind == Egraph::Kind::konst
-        || ctx.eg().cls(root.ops[i ^ 1].cls).kind == Egraph::Kind::literal) {
+    if (mask == nullptr || ctx.eg().cls(root.ops[i ^ 1].cls).kind == Egraph::Kind::konst || ctx.eg().cls(root.ops[i ^ 1].cls).kind == Egraph::Kind::literal) {
       continue;
     }
     const auto window = livehd::graph_util::mask_window_of(*mask);
     if (!window || window->first != 0) {
       continue;
     }
-    const auto x  = root.ops[i ^ 1].cls;
+    const auto x = root.ops[i ^ 1].cls;
     const auto hi = window->second;
-    out.subsume(ctx.make(Ntype_op::Get_mask, {Operand{0, x}, Operand{2, ctx.konst(0)}, Operand{3, ctx.konst(hi)}}));
+    out.subsume(ctx.make(Ntype_op::Get_mask, {
+                                                 Operand{0,             x},
+                                                 Operand{2,  ctx.konst(0)},
+                                                 Operand{3, ctx.konst(hi)}
+    }));
     return;
   }
 }

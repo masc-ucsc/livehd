@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "pass_opentimer.hpp"
 
@@ -33,9 +33,7 @@ void Pass_opentimer::setup() {
   m1.add_label_optional("margin", "% arrival time marging (0-100)", "0");
   m1.add_label_optional("critical", "Annotate all nodes on paths near their timing target; requires targets or SDC", "false");
   m1.add_label_optional("critical_percent", "Setup slack margin as a percentage of each target period (0-100)", "5");
-  m1.add_label_optional("targets",
-                        "Comma-separated clock:period overrides, e.g. clk:1ns,bus:4ns; bare periods use Liberty units",
-                        "");
+  m1.add_label_optional("targets", "Comma-separated clock:period overrides, e.g. clk:1ns,bus:4ns; bare periods use Liberty units", "");
   m1.add_label_optional("io_load", "Primary-output load in fF; negative preserves the default", "-1");
   m1.add_label_optional("top", "analyze only this module (required when the library holds several defs)", "");
   m1.add_label_optional("hier",
@@ -75,12 +73,12 @@ Pass_opentimer::Pass_opentimer(const Eprp_var& var) : Pass("pass.opentimer", var
   // A negative-edge check (clock-gate enable flops) captures the rising-edge
   // launch of the same cycle, as OpenSTA times a half-cycle path.
   timer.falling_edge_same_cycle(true);
-  physical_rc_          = var.physical_rc;
+  physical_rc_ = var.physical_rc;
   physical_timing_cuts_ = var.physical_timing_cuts;
   parse_critical_options(var);
   const auto load_text = std::string(var.get("io_load", "-1"));
-  char*      load_end  = nullptr;
-  io_load_ff_          = std::strtof(load_text.c_str(), &load_end);
+  char* load_end = nullptr;
+  io_load_ff_ = std::strtof(load_text.c_str(), &load_end);
   if (load_end == load_text.c_str() || *load_end != '\0' || !std::isfinite(io_load_ff_)) {
     livehd::diag::err("pass.opentimer", "bad-option", "io").msg("io_load must be a finite capacitance in fF").fatal();
   }
@@ -118,9 +116,7 @@ Pass_opentimer::Pass_opentimer(const Eprp_var& var) : Pass("pass.opentimer", var
   }
 
   if (n_lib_read > 2) {
-    livehd::diag::err("pass.opentimer", "bad-option", "io")
-        .msg("only supports 1 or 2 liberty (max/min) files not {}", files)
-        .fatal();
+    livehd::diag::err("pass.opentimer", "bad-option", "io").msg("only supports 1 or 2 liberty (max/min) files not {}", files).fatal();
   }
 
   margin = 0;
@@ -143,12 +139,12 @@ Pass_opentimer::Pass_opentimer(const Eprp_var& var) : Pass("pass.opentimer", var
   }
   margin_delay = 0;
 
-  qor_path               = var.get("qor", "");
-  cache_dir_             = var.get("cache_dir", "");
-  top_filter             = var.get("top", "");
-  hier_setting_          = var.get("hier", "true");
+  qor_path = var.get("qor", "");
+  cache_dir_ = var.get("cache_dir", "");
+  top_filter = var.get("top", "");
+  hier_setting_ = var.get("hier", "true");
   const auto stats_label = std::string{var.get("stats", "false")};
-  stats_                 = stats_label != "false" && stats_label != "0" && !stats_label.empty();
+  stats_ = stats_label != "false" && stats_label != "0" && !stats_label.empty();
   if (hier_setting_ == "1") {
     hier_setting_ = "true";
   } else if (hier_setting_ == "0") {
@@ -163,17 +159,16 @@ bool Pass_opentimer::configure_session_report(const Eprp_var& var) {
   // Reporting/cache policy may change, but timing semantics must match. The
   // physical session already owns a flat design; legacy stitching/annotations
   // still take the standalone path. Nonzero margin annotates graph colors.
-  if (requested.critical_ || requested.margin != 0 || requested.hier_setting_ == "stitch"
-      || requested.timing_file_list != timing_file_list || requested.top_filter != top_filter
-      || requested.io_load_ff_ != io_load_ff_ || requested.targets_text_ != targets_text_ || requested.qor_path.empty()) {
+  if (requested.critical_ || requested.margin != 0 || requested.hier_setting_ == "stitch" || requested.timing_file_list != timing_file_list
+      || requested.top_filter != top_filter || requested.io_load_ff_ != io_load_ff_ || requested.targets_text_ != targets_text_ || requested.qor_path.empty()) {
     return false;
   }
-  margin                = requested.margin;
-  critical_percent_     = requested.critical_percent_;
-  qor_path              = requested.qor_path;
-  cache_dir_            = requested.cache_dir_;
-  stats_                = requested.stats_;
-  hier_setting_         = requested.hier_setting_;
+  margin = requested.margin;
+  critical_percent_ = requested.critical_percent_;
+  qor_path = requested.qor_path;
+  cache_dir_ = requested.cache_dir_;
+  stats_ = requested.stats_;
+  hier_setting_ = requested.hier_setting_;
   physical_timing_cuts_ = requested.physical_timing_cuts_;
   if (var.physical_rc) {
     physical_timing_cuts_.insert(var.physical_rc->timing_cuts.begin(), var.physical_rc->timing_cuts.end());
@@ -240,8 +235,7 @@ void Pass_opentimer::ensure_libs() {
         }
         std::erase_if(pin.timings, [&](const ot::Timing& t) {
           const auto type = t.type.value_or(ot::TimingType::COMBINATIONAL);  // the Liberty default
-          return (type == ot::TimingType::COMBINATIONAL || type == ot::TimingType::COMBINATIONAL_RISE
-                  || type == ot::TimingType::COMBINATIONAL_FALL)
+          return (type == ot::TimingType::COMBINATIONAL || type == ot::TimingType::COMBINATIONAL_RISE || type == ot::TimingType::COMBINATIONAL_FALL)
                  && !edge_pins.contains(t.related_pin);
         });
       }
@@ -282,7 +276,7 @@ std::string sdc_strip(std::string_view t) {
 
 struct Sdc_selector {
   std::vector<std::string> args;
-  bool                     closed = false;
+  bool closed = false;
 };
 
 // Read the outer command substitution, not the first bus-index ']'. Braced
@@ -290,8 +284,8 @@ struct Sdc_selector {
 // brackets must likewise survive as part of the selected pin name.
 Sdc_selector sdc_selector(const std::vector<std::string>& tokens, size_t& index) {
   Sdc_selector result;
-  unsigned     braces = 0, brackets = 1;
-  bool         quoted = false;
+  unsigned braces = 0, brackets = 1;
+  bool quoted = false;
   for (++index; index < tokens.size(); ++index) {
     std::string argument;
     const auto& token = tokens[index];
@@ -362,8 +356,8 @@ bool sdc_number(const std::string& t, float& out) {
   if (t.empty()) {
     return false;
   }
-  char*       endp = nullptr;
-  const float v    = std::strtof(t.c_str(), &endp);
+  char* endp = nullptr;
+  const float v = std::strtof(t.c_str(), &endp);
   if (endp == t.c_str() || *endp != '\0' || !std::isfinite(v)) {
     return false;
   }
@@ -377,8 +371,7 @@ bool sdc_number(const std::string& t, float& out) {
 // elements are not ports of the design. An instance pin is `instance/pin`, `instance:pin` in the timer.
 class Timer_design final : public livehd::timing::fast::Sdc_design {
 public:
-  Timer_design(const ot::Timer& timer, const std::map<std::string, std::string>& start_clocks,
-               const std::map<std::string, std::string>& end_clocks)
+  Timer_design(const ot::Timer& timer, const std::map<std::string, std::string>& start_clocks, const std::map<std::string, std::string>& end_clocks)
       : timer_(timer) {
     const auto add = [&](const auto& ports, const auto& hidden, bool input) {
       for (const auto& [name, port] : ports) {
@@ -388,8 +381,7 @@ public:
         }
         std::string spelled = name;
         if (const auto dot = name.rfind('.'); dot != std::string::npos && dot + 1 < name.size()
-                                              && name.find_first_not_of("0123456789", dot + 1) == std::string::npos
-                                              && ports.contains(name.substr(0, dot))) {
+                                              && name.find_first_not_of("0123456789", dot + 1) == std::string::npos && ports.contains(name.substr(0, dot))) {
           spelled = name.substr(0, dot) + "[" + name.substr(dot + 1) + "]";
         } else if (ports.contains(name + ".1")) {
           spelled = name + "[0]";
@@ -434,7 +426,7 @@ public:
       visit(name);
     }
   }
-  bool               has_cell(std::string_view name) const override { return !gate_of(name).empty(); }
+  bool has_cell(std::string_view name) const override { return !gate_of(name).empty(); }
   // The command handlers below resolve names themselves and have their own rule for a missing one.
   [[nodiscard]] bool keep_unmatched() const override { return true; }
 
@@ -453,8 +445,8 @@ private:
       indexed_ = true;
       for (const auto& [name, gate] : timer_.gates()) {
         (void)gate;
-        if (const auto tail = name.rfind("__n"); tail != std::string::npos && tail != 0 && tail + 3 < name.size()
-                                                 && name.find_first_not_of("0123456789", tail + 3) == std::string::npos) {
+        if (const auto tail = name.rfind("__n");
+            tail != std::string::npos && tail != 0 && tail + 3 < name.size() && name.find_first_not_of("0123456789", tail + 3) == std::string::npos) {
           // Two gates of one base name are no answer to either.
           const auto [it, fresh] = by_base_.emplace(name.substr(0, tail), name);
           if (!fresh) {
@@ -472,9 +464,9 @@ private:
     return {};
   }
 
-  const ot::Timer&                                     timer_;
-  std::vector<std::pair<std::string, bool>>           ports_;
-  mutable bool                                         indexed_ = false;
+  const ot::Timer& timer_;
+  std::vector<std::pair<std::string, bool>> ports_;
+  mutable bool indexed_ = false;
   mutable absl::flat_hash_map<std::string, std::string> by_base_;
 };
 
@@ -498,7 +490,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
   const auto script = livehd::timing::fast::read_sdc(text.str(), {}, Timer_design(timer, native_start_clocks_, native_end_clocks_));
 
   std::string line;
-  size_t      lineno = 0;
+  size_t lineno = 0;
 
   // Ports named by a create_clock, so `[all_inputs -no_clocks]` can exclude
   // them. Both spellings are recorded: the clock's -name and its [get_ports].
@@ -510,9 +502,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
     livehd::diag::err("pass.opentimer", code, "io").msg("{}:{}: {}", sdc_file, lineno, what).hint(std::string{line}).fatal();
   };
   const auto port_name = [&](const std::string& name) {
-    const auto exists = [&](const std::string& candidate) {
-      return timer.primary_inputs().contains(candidate) || timer.primary_outputs().contains(candidate);
-    };
+    const auto exists = [&](const std::string& candidate) { return timer.primary_inputs().contains(candidate) || timer.primary_outputs().contains(candidate); };
     if (exists(name) || name.empty() || name.back() != ']') {
       return name;
     }
@@ -550,32 +540,23 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
     }
   };
   // Directives whose lines this reader models: a bad Tcl substitution there is a hard error.
-  static const absl::flat_hash_set<std::string> modelled{"create_clock",
-                                                         "set_input_delay",
-                                                         "set_input_transition",
-                                                         "set_output_delay",
-                                                         "set_load",
-                                                         "set_driving_cell",
-                                                         "set_false_path",
-                                                         "set_ideal_network",
-                                                         "set_clock_transition",
-                                                         "set_propagated_clock",
-                                                         "current_design"};
+  static const absl::flat_hash_set<std::string> modelled{
+      "create_clock",   "set_input_delay",   "set_input_transition", "set_output_delay",     "set_load",      "set_driving_cell",
+      "set_false_path", "set_ideal_network", "set_clock_transition", "set_propagated_clock", "current_design"};
 
   for (const auto& entry : script.commands) {
     lineno = entry.line;
-    line   = entry.error.empty() ? entry.text : entry.name;
+    line = entry.error.empty() ? entry.text : entry.name;
     if (!entry.error.empty()) {
       // A command that could not be evaluated: a Tcl error (also the file's own `error`), a failed object query.
       if (modelled.contains(entry.name)) {
         fail("sdc-syntax", entry.error);
       }
-      warn_ignored(entry.name.empty() ? std::string("<script>") : entry.name,
-                   std::format("could not be evaluated by the constraint reader ({})", entry.error));
+      warn_ignored(entry.name.empty() ? std::string("<script>") : entry.name, std::format("could not be evaluated by the constraint reader ({})", entry.error));
       continue;
     }
-    const std::string&             expanded = entry.text;
-    const std::vector<std::string> tok      = absl::StrSplit(expanded, absl::ByAnyChar(" \t\r"), absl::SkipWhitespace());
+    const std::string& expanded = entry.text;
+    const std::vector<std::string> tok = absl::StrSplit(expanded, absl::ByAnyChar(" \t\r"), absl::SkipWhitespace());
     if (tok.empty()) {
       continue;
     }
@@ -591,10 +572,10 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
       // still wired, loaded and repaired (a reset still gets its tree): it only stops being a timing path that is
       // reported or ranked. A -from together with a -to (one pair of ports only), -through, clocks, pins and
       // edge- or corner-specific forms remain unsupported.
-      const bool               ideal = directive == "set_ideal_network";
+      const bool ideal = directive == "set_ideal_network";
       std::vector<std::string> from, to;
-      std::vector<std::string>* into       = ideal ? &from : nullptr;
-      bool                      understood = true;
+      std::vector<std::string>* into = ideal ? &from : nullptr;
+      bool understood = true;
       for (size_t i = 1; i < tok.size() && understood; ++i) {
         const auto& t = tok[i];
         if (t == "-from" && !ideal) {
@@ -605,7 +586,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
           // the net alone, not what its loads drive: for a port's net that is the same start
         } else if (const std::string bare = sdc_strip(t); into && (bare == "get_ports" || (ideal && bare == "get_nets"))) {
           const auto selector = sdc_selector(tok, i);
-          understood          = selector.closed && !selector.args.empty();
+          understood = selector.closed && !selector.args.empty();
           into->insert(into->end(), selector.args.begin(), selector.args.end());
         } else {
           understood = false;
@@ -622,7 +603,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
           if (const auto dot = name.rfind('.');
               dot != std::string::npos && dot + 1 < name.size() && name.find_first_not_of("0123456789", dot + 1) == std::string::npos) {
             base = name.substr(0, dot);
-            bit  = base + "[" + name.substr(dot + 1) + "]";
+            bit = base + "[" + name.substr(dot + 1) + "]";
           }
           for (const auto& pattern : patterns) {
             if (sdc_glob(pattern, name) || sdc_glob(pattern, base) || sdc_glob(pattern, bit)) {
@@ -634,7 +615,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
       };
       if (understood) {
         const auto starts = matching(from, timer.primary_inputs());
-        const auto ends   = matching(to, timer.primary_outputs());
+        const auto ends = matching(to, timer.primary_outputs());
         // A pattern that names nothing here is not an exception this netlist needs (a port another partition
         // has); a clock port keeps its arrival, it is the clock.
         for (const auto& name : starts) {
@@ -654,8 +635,8 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
     }
     if (directive == "set_clock_transition") {
       // set_clock_transition [-rise] [-fall] [-min] [-max] value [get_clocks name]: the slew at the clock's source.
-      bool                     rise = false, fall = false, lo = false, hi = false, have = false, ok = true;
-      float                    value = 0;
+      bool rise = false, fall = false, lo = false, hi = false, have = false, ok = true;
+      float value = 0;
       std::vector<std::string> clocks;
       for (size_t i = 1; i < tok.size() && ok; ++i) {
         const auto& t = tok[i];
@@ -671,8 +652,8 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
           have = true;
         } else if (sdc_strip(t) == "get_clocks") {
           const auto selector = sdc_selector(tok, i);
-          ok                  = selector.closed && !selector.args.empty();
-          clocks              = selector.args;
+          ok = selector.closed && !selector.args.empty();
+          clocks = selector.args;
         } else {
           ok = false;
         }
@@ -680,7 +661,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
       std::vector<std::string> sources;
       for (const auto& clock : clocks) {
         const auto target = timing_targets_.find(clock);
-        ok                = ok && target != timing_targets_.end() && target->second.pin.empty() && !target->second.ports.empty();
+        ok = ok && target != timing_targets_.end() && target->second.pin.empty() && !target->second.ports.empty();
         if (ok) {
           sources.insert(sources.end(), target->second.ports.begin(), target->second.ports.end());
         }
@@ -713,8 +694,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
           fail("sdc-syntax", "set_propagated_clock requires a known clock");
         }
         // `[get_clocks {clk}]`, `"clk"` and `{a b}` name clocks like a bare word does.
-        const std::vector<std::string> names
-            = absl::StrSplit(expanded.substr(begin, end - begin), absl::ByAnyChar(" \t\r"), absl::SkipWhitespace());
+        const std::vector<std::string> names = absl::StrSplit(expanded.substr(begin, end - begin), absl::ByAnyChar(" \t\r"), absl::SkipWhitespace());
         bool any = false;
         for (auto name : names) {
           name.erase(0, name.find_first_not_of("{}\""));
@@ -738,10 +718,10 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
     }
     if (directive == "create_clock") {
       ++sdc_clocks_;
-      bool                     supported = true, have_period = false, have_name = false;
-      float                    period = 1000;
-      std::vector<float>       waveform;  // -waveform {rise fall}
-      std::string              pname = "clock";
+      bool supported = true, have_period = false, have_name = false;
+      float period = 1000;
+      std::vector<float> waveform;  // -waveform {rise fall}
+      std::string pname = "clock";
       std::vector<std::string> source_ports, source_pins;
       for (std::size_t i = 1; i < tok.size(); i++) {
         if (tok[i] == "-period" || tok[i] == "-name") {
@@ -753,13 +733,13 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
               supported = false;
             }
             have_name = true;
-            pname     = sdc_strip(tok[i + 1]);
+            pname = sdc_strip(tok[i + 1]);
           } else if (float v = 0; sdc_number(tok[i + 1], v)) {
             if (have_period || v <= 0) {
               supported = false;
             }
             have_period = true;
-            period      = v;
+            period = v;
           } else {
             fail("sdc-syntax", std::format("create_clock -period expects a number, got '{}'", tok[i + 1]));
           }
@@ -776,7 +756,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
               }
             }
             if (!tok[j].empty() && tok[j].back() == '}') {
-              i      = j;
+              i = j;
               closed = true;
               break;
             }
@@ -805,8 +785,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
       // The one pin the clock is attached to, as OpenTimer names it; empty unless a single plain pin of
       // the timing graph is given (a missing or wildcard pin leaves a virtual clock, reported incomplete).
       std::string clock_pin;
-      if (supported && source_ports.empty() && source_pins.size() == 1
-          && source_pins.front().find_first_of("*?[") == std::string::npos) {
+      if (supported && source_ports.empty() && source_pins.size() == 1 && source_pins.front().find_first_of("*?[") == std::string::npos) {
         auto candidate = source_pins.front();
         if (const auto slash = candidate.rfind('/'); slash != std::string::npos) {
           candidate[slash] = ':';
@@ -817,7 +796,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
           // The mapped netlist is flattened out of region modules, so an instance carries a hierarchy
           // prefix and a uniquifier (`sub_16.pcie_us__n6780`). Accept exactly one pin on an instance
           // that is the SDC's name once those are removed.
-          const std::string        wanted = candidate.substr(0, colon), pin = candidate.substr(colon);
+          const std::string wanted = candidate.substr(0, colon), pin = candidate.substr(colon);
           std::vector<std::string> match;
           for (const auto& [key, pin_data] : timer.pins()) {
             (void)pin_data;
@@ -827,13 +806,10 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
             }
             std::string_view instance(key.data(), at);
             if (const auto tail = instance.rfind("__n");
-                tail != std::string_view::npos && tail + 3 < instance.size()
-                && instance.find_first_not_of("0123456789", tail + 3) == std::string_view::npos) {
+                tail != std::string_view::npos && tail + 3 < instance.size() && instance.find_first_not_of("0123456789", tail + 3) == std::string_view::npos) {
               instance = instance.substr(0, tail);
             }
-            if (instance == wanted
-                || (instance.size() > wanted.size() && instance.ends_with(wanted)
-                    && instance[instance.size() - wanted.size() - 1] == '.')) {
+            if (instance == wanted || (instance.size() > wanted.size() && instance.ends_with(wanted) && instance[instance.size() - wanted.size() - 1] == '.')) {
               match.push_back(key);
             }
           }
@@ -847,9 +823,9 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
         std::string similar;
         // Say what the graph does have under that instance (or pin) name, to make a typo or a hierarchy
         // prefix obvious.
-        const auto  slash = source_pins.front().rfind('/');
-        const auto  leaf  = slash == std::string::npos ? source_pins.front() : source_pins.front().substr(0, slash);
-        size_t      shown = 0;
+        const auto slash = source_pins.front().rfind('/');
+        const auto leaf = slash == std::string::npos ? source_pins.front() : source_pins.front().substr(0, slash);
+        size_t shown = 0;
         for (const auto& [key, pin_data] : timer.pins()) {
           (void)pin_data;
           if (shown < 4 && key.find(leaf) != std::string::npos) {
@@ -858,10 +834,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
         }
         sdc_issues_.insert(std::format("{}:{}: create_clock {} has no unique source pin", sdc_file, lineno, pname));
         livehd::diag::warn("pass.opentimer", "sdc-clock-pin-missing", "unsupported")
-            .msg("{}:{}: create_clock {} names no single pin of the timing graph; the clock stays virtual{}",
-                 sdc_file,
-                 lineno,
-                 pname,
+            .msg("{}:{}: create_clock {} names no single pin of the timing graph; the clock stays virtual{}", sdc_file, lineno, pname,
                  similar.empty() ? std::format(" (the graph has {} pins, none containing '{}')", timer.num_pins(), leaf)
                                  : " (pins containing '" + leaf + "': " + similar + ")")
             .emit();
@@ -886,8 +859,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
       if (supported && !waveform.empty() && waveform[1] - waveform[0] >= period) {
         supported = false;  // edges must fit one period
       }
-      const bool default_waveform
-          = waveform.empty() || (waveform[0] == 0 && std::abs(waveform[1] - period / 2) <= 1e-6f * std::max(1.0f, period));
+      const bool default_waveform = waveform.empty() || (waveform[0] == 0 && std::abs(waveform[1] - period / 2) <= 1e-6f * std::max(1.0f, period));
       if (!default_waveform && source_ports.empty() && clock_pin.empty()) {
         supported = false;  // a virtual clock has no source to carry its edges
       }
@@ -895,9 +867,8 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
         sdc_issues_.insert(std::format("{}:{}: create_clock {} uses unsupported constraints", sdc_file, lineno, pname));
       }
       timing_targets_[pname] = {period, source_ports, clock_pin};
-      if (supported && source_ports.empty() && clock_pin.empty() && have_period && have_name && !pname.empty()
-          && sdc_clocks_ == 1) {
-        virtual_clock_name_   = pname;
+      if (supported && source_ports.empty() && clock_pin.empty() && have_period && have_name && !pname.empty() && sdc_clocks_ == 1) {
+        virtual_clock_name_ = pname;
         virtual_clock_period_ = period;
       } else {
         constraints_complete_ = false;
@@ -918,32 +889,30 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
       continue;
     }
 
-    const bool is_at    = directive == "set_input_delay";
-    const bool is_slew  = directive == "set_input_transition";
-    const bool is_rat   = directive == "set_output_delay";
-    const bool is_load  = directive == "set_load";
+    const bool is_at = directive == "set_input_delay";
+    const bool is_slew = directive == "set_input_transition";
+    const bool is_rat = directive == "set_output_delay";
+    const bool is_load = directive == "set_load";
     const bool is_drive = directive == "set_driving_cell";
     if (!is_at && !is_slew && !is_rat && !is_load && !is_drive) {
       warn_ignored(directive, "is not modelled by pass.opentimer");
       continue;
     }
 
-    float                            value      = 0;
-    bool                             have_value = is_drive;
-    bool                             want_min = false, want_max = false, want_rise = false, want_fall = false;
-    bool                             all_inputs = false, all_outputs = false, no_clocks = false;
-    std::vector<std::string>         ports;
+    float value = 0;
+    bool have_value = is_drive;
+    bool want_min = false, want_max = false, want_rise = false, want_fall = false;
+    bool all_inputs = false, all_outputs = false, no_clocks = false;
+    std::vector<std::string> ports;
     absl::flat_hash_set<std::string> excluded_inputs, excluded_outputs;
-    std::string                      reference_clock;
-    std::string                      drive_cell, drive_pin, drive_from;
-    std::array<float, 2>             drive_slew{0, 0};
-    bool                             skipped = false;
+    std::string reference_clock;
+    std::string drive_cell, drive_pin, drive_from;
+    std::array<float, 2> drive_slew{0, 0};
+    bool skipped = false;
 
     for (std::size_t i = 1; i < tok.size(); i++) {
       const std::string& t = tok[i];
-      if (is_drive
-          && (t == "-lib_cell" || t == "-pin" || t == "-from_pin" || t == "-input_transition_rise"
-              || t == "-input_transition_fall")) {
+      if (is_drive && (t == "-lib_cell" || t == "-pin" || t == "-from_pin" || t == "-input_transition_rise" || t == "-input_transition_fall")) {
         if (++i >= tok.size()) {
           fail("sdc-syntax", std::format("{} {} needs a value", directive, t));
         }
@@ -979,8 +948,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
           constraints_complete_ = false;
         }
         reference_clock = sdc_strip(tok[++i]);
-      } else if (t == "-add_delay" || t == "-clock_fall" || t == "-level_sensitive" || t == "-network_latency_included"
-                 || t == "-source_latency_included") {
+      } else if (t == "-add_delay" || t == "-clock_fall" || t == "-level_sensitive" || t == "-network_latency_included" || t == "-source_latency_included") {
         if (critical_) {
           fail("critical-constraints", std::format("critical annotations cannot honor '{}'", t));
         }
@@ -1042,8 +1010,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
     }
     if (all_inputs) {
       for (const auto& [pname, _] : timer.primary_inputs()) {
-        if (!native_start_clocks_.contains(pname) && !excluded_inputs.contains(pname)
-            && (!no_clocks || !clock_ports.contains(pname))) {
+        if (!native_start_clocks_.contains(pname) && !excluded_inputs.contains(pname) && (!no_clocks || !clock_ports.contains(pname))) {
           ports.push_back(pname);
         }
       }
@@ -1059,8 +1026,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
       port = port_name(port);
     }
 
-    const bool clocked
-        = !reference_clock.empty() && reference_clock == virtual_clock_name_ && virtual_clock_period_ > 0 && sdc_clocks_ == 1;
+    const bool clocked = !reference_clock.empty() && reference_clock == virtual_clock_name_ && virtual_clock_period_ > 0 && sdc_clocks_ == 1;
     if (critical_ && is_rat && reference_clock.empty()) {
       fail("critical-constraints", "critical annotations require set_output_delay to name its -clock");
     }
@@ -1070,8 +1036,8 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
 
     // No -min/-max selects both splits, no -rise/-fall both transitions --
     // the SDC default, and what the three inlined ladders this replaces did.
-    const bool do_min  = want_min || !want_max;
-    const bool do_max  = want_max || !want_min;
+    const bool do_min = want_min || !want_max;
+    const bool do_max = want_max || !want_min;
     const bool do_rise = want_rise || !want_fall;
     const bool do_fall = want_fall || !want_rise;
     if (!critical_ && (is_load || is_drive)) {
@@ -1082,8 +1048,8 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
       }
       for (const auto split : {ot::MIN, ot::MAX}) {
         if (is_drive && applicable && ((split == ot::MIN && do_min) || (split == ot::MAX && do_max))) {
-          const auto& library  = timer.celllib(split);
-          applicable          &= library && library->cell(drive_cell);
+          const auto& library = timer.celllib(split);
+          applicable &= library && library->cell(drive_cell);
         }
       }
       if (!applicable) {
@@ -1130,7 +1096,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
               fail("sdc-unsupported", "set_driving_cell requires primary inputs");
             }
             const auto& library = timer.celllib(split);
-            const auto* cell    = library ? library->cell(drive_cell) : nullptr;
+            const auto* cell = library ? library->cell(drive_cell) : nullptr;
             if (!cell) {
               fail("sdc-unsupported", "set_driving_cell needs a known -lib_cell");
             }
@@ -1155,8 +1121,8 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
                 continue;
               }
               for (auto input_tran : {ot::RISE, ot::FALL}) {
-                characterized |= arc.delay(input_tran, tran, drive_slew[input_tran], 0).has_value()
-                                 && arc.slew(input_tran, tran, drive_slew[input_tran], 0).has_value();
+                characterized
+                    |= arc.delay(input_tran, tran, drive_slew[input_tran], 0).has_value() && arc.slew(input_tran, tran, drive_slew[input_tran], 0).has_value();
               }
             }
             if (!characterized) {
@@ -1181,7 +1147,7 @@ void Pass_opentimer::read_sdc(std::string_view sdc_file) {
             }
             // Setup captures at the next rising edge; hold captures at this
             // edge. SDC output delay subtracts from the required arrival.
-            const bool  resolved = timing_targets_.contains(reference_clock);
+            const bool resolved = timing_targets_.contains(reference_clock);
             const float required = resolved  ? (split == ot::MAX ? timing_targets_.at(reference_clock).period - value : -value)
                                    : clocked ? (split == ot::MAX ? virtual_clock_period_ - value : -value)
                                              : value;

@@ -21,17 +21,14 @@ using Json = rapidjson::Value;
 using Writer = rapidjson::Writer<rapidjson::StringBuffer>;
 
 bool file_name(std::string_view name) {
-  return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\") == name.npos
-         && name.find('\0') == name.npos;
+  return !name.empty() && name != "." && name != ".." && name.find_first_of("/\\") == name.npos && name.find('\0') == name.npos;
 }
 
-[[noreturn]] void invalid(std::string_view key) {
-  throw std::invalid_argument(std::format("invalid or missing '{}' field", key));
-}
+[[noreturn]] void invalid(std::string_view key) { throw std::invalid_argument(std::format("invalid or missing '{}' field", key)); }
 
 const Json& member(const Json& obj, const char* key, bool required = true) {
   static const Json absent;
-  const auto        it = obj.FindMember(key);
+  const auto it = obj.FindMember(key);
   if (it != obj.MemberEnd()) {
     return it->value;
   }
@@ -88,13 +85,16 @@ void each(const Json& obj, const char* key, Visit visit, bool required = false) 
 
 std::vector<std::string> strings(const Json& obj, const char* key, bool paths = false) {
   std::vector<std::string> out;
-  each(obj, key, [&](const auto& item) {
-    auto name = str(item, key);
-    if (name.empty() || (paths && !file_name(name))) {
-      invalid(key);
-    }
-    out.push_back(std::move(name));
-  }, paths);
+  each(
+      obj, key,
+      [&](const auto& item) {
+        auto name = str(item, key);
+        if (name.empty() || (paths && !file_name(name))) {
+          invalid(key);
+        }
+        out.push_back(std::move(name));
+      },
+      paths);
   return out;
 }
 
@@ -103,19 +103,19 @@ Dut_field read_field(const Json& j, size_t words, size_t gate_bits) {
     invalid("fields");
   }
   Dut_field f;
-  f.name    = text(j, "name", true);
+  f.name = text(j, "name", true);
   const auto bits = number(j, "bits", true);
   if (bits == 0 || bits > std::numeric_limits<uint32_t>::max() - 63) {
     invalid("fields.bits");
   }
-  f.bits    = static_cast<uint32_t>(bits);
-  f.word    = number(j, "word", true);
+  f.bits = static_cast<uint32_t>(bits);
+  f.word = number(j, "word", true);
   const auto kind = number(j, "kind", true);
   if (kind > Dut_field::memory) {
     invalid("fields.kind");
   }
-  f.kind    = static_cast<Dut_field::Kind>(kind);
-  f.sign    = flag(j, "sign");
+  f.kind = static_cast<Dut_field::Kind>(kind);
+  f.sign = flag(j, "sign");
   f.entries = number(j, "entries");
   const auto fill = number(j, "fill");
   if (fill > 2 || ((f.kind == Dut_field::memory) != (f.entries > 0)) || f.word >= words) {
@@ -124,7 +124,7 @@ Dut_field read_field(const Json& j, size_t words, size_t gate_bits) {
   f.fill = static_cast<int>(fill);
 
   const auto value_words = (bits + 63) / 64;
-  const auto available   = words - f.word;
+  const auto available = words - f.word;
   if (f.kind == Dut_field::memory) {
     const Native_array_layout layout(f.bits, f.entries);
     if (f.entries > (available * 64) / layout.stride_bits()) {
@@ -139,7 +139,7 @@ Dut_field read_field(const Json& j, size_t words, size_t gate_bits) {
     if (!image.IsObject() || f.kind != Dut_field::memory) {
       invalid("fields.image");
     }
-    f.image.path     = text(image, "path", true);
+    f.image.path = text(image, "path", true);
     const auto radix = number(image, "radix", true);
     if (f.image.path.empty() || (radix != 2 && radix != 16)) {
       invalid("fields.image");
@@ -153,15 +153,14 @@ Dut_field read_field(const Json& j, size_t words, size_t gate_bits) {
       invalid("fields.init");
     }
     const char* end = hex.data() + hex.size();
-    uint64_t    word;
-    const auto  parsed = std::from_chars(hex.data() + 2, end, word, 16);
+    uint64_t word;
+    const auto parsed = std::from_chars(hex.data() + 2, end, word, 16);
     if (parsed.ec != std::errc{} || parsed.ptr != end) {
       invalid("fields.init");
     }
     f.init.push_back(word);
   });
-  if (f.has_init && f.kind == Dut_field::memory
-      && (f.init.size() / value_words != f.entries || f.init.size() % value_words != 0)) {
+  if (f.has_init && f.kind == Dut_field::memory && (f.init.size() / value_words != f.entries || f.init.size() % value_words != 0)) {
     invalid("fields.init length");
   }
   each(j, "marks", [&](const auto& item) {
@@ -180,24 +179,23 @@ Dut decode(const Json& j, std::string_view stem) {
     invalid("descriptor identity");
   }
   u.module = text(j, "module", true);
-  u.words  = number(j, "words", true);
+  u.words = number(j, "words", true);
   if (u.words > (std::numeric_limits<size_t>::max() - 63) / 64) {
     invalid("words");
   }
-  u.gate_word   = number(j, "gate_word");
-  u.gate_bits   = number(j, "gate_bits");
-  if (u.gate_bits != 0
-      && (u.gate_word >= u.words || (u.gate_bits - 1) / 64 >= u.words - u.gate_word)) {
+  u.gate_word = number(j, "gate_word");
+  u.gate_bits = number(j, "gate_bits");
+  if (u.gate_bits != 0 && (u.gate_word >= u.words || (u.gate_bits - 1) / 64 >= u.words - u.gate_word)) {
     invalid("gate layout");
   }
-  u.edge        = strings(j, "edge");
-  u.fall        = strings(j, "fall");
-  u.settle      = strings(j, "settle");
-  u.clocks      = strings(j, "clocks");
-  u.objects     = strings(j, "objects", true);
-  u.commit      = text(j, "commit");
+  u.edge = strings(j, "edge");
+  u.fall = strings(j, "fall");
+  u.settle = strings(j, "settle");
+  u.clocks = strings(j, "clocks");
+  u.objects = strings(j, "objects", true);
+  u.commit = text(j, "commit");
   u.fall_commit = text(j, "fall_commit");
-  u.sim_init    = text(j, "sim_init");
+  u.sim_init = text(j, "sim_init");
 
   const auto& guards = member(j, "edge_guards", false);
   if (!guards.IsNull()) {
@@ -227,8 +225,7 @@ Dut decode(const Json& j, std::string_view stem) {
     if (!x.IsObject() || number(x, "word", true) >= u.words) {
       invalid("undefined");
     }
-    u.undefined.push_back({text(x, "what", true), text(x, "where", true),
-                           static_cast<size_t>(number(x, "word", true)), flag(x, "fatal")});
+    u.undefined.push_back({text(x, "what", true), text(x, "where", true), static_cast<size_t>(number(x, "word", true)), flag(x, "fatal")});
   });
   each(j, "fields", [&](const auto& f) { u.fields.push_back(read_field(f, u.words, u.gate_bits)); }, true);
   return u;

@@ -25,7 +25,7 @@
 #include "rapidjson/writer.h"
 #include "zlib.h"
 
-namespace b  = livehd::placement::buffering;
+namespace b = livehd::placement::buffering;
 namespace dp = DreamPlace::native;
 namespace {
 constexpr auto check = livehd::placement::require;
@@ -34,8 +34,8 @@ std::string read(const std::string& path) {
     gzFile input = gzopen(path.c_str(), "rb");
     check(input, "cannot open compressed library");
     std::string result;
-    char        bytes[65536];
-    int         count = 0;
+    char bytes[65536];
+    int count = 0;
     while ((count = gzread(input, bytes, sizeof(bytes))) > 0) {
       result.append(bytes, count);
     }
@@ -55,8 +55,7 @@ b::Site_rect rect(const rapidjson::Value& value) {
   return {value[0].GetInt64(), value[1].GetInt64(), value[2].GetInt64(), value[3].GetInt64()};
 }
 b::Route_point point(const rapidjson::Value& value) {
-  check(value.IsArray() && value.Size() == 2 && value[0].IsInt64() && value[1].IsInt64(),
-        "point needs two integer DBU coordinates");
+  check(value.IsArray() && value.Size() == 2 && value[0].IsInt64() && value[1].IsInt64(), "point needs two integer DBU coordinates");
   return {value[0].GetInt64(), value[1].GetInt64()};
 }
 const rapidjson::Value& field(const rapidjson::Value& object, const char* name) {
@@ -80,11 +79,8 @@ std::string string(const rapidjson::Value& object, const char* key) {
 b::Context context(const rapidjson::Value& item, const b::Geometry_request& geometry, double dbu) {
   const auto& timing = field(item, "timing_context");
   const auto& driver = field(timing, "driver");
-  b::Context  c;
-  c.core   = {double(geometry.core.xl) / dbu,
-              double(geometry.core.yl) / dbu,
-              double(geometry.core.xh) / dbu,
-              double(geometry.core.yh) / dbu};
+  b::Context c;
+  c.core = {double(geometry.core.xl) / dbu, double(geometry.core.yl) / dbu, double(geometry.core.xh) / dbu, double(geometry.core.yh) / dbu};
   c.driver = {
       string(driver, "name"),
       {string(driver, "cell"), string(driver, "input"), string(driver, "output")},
@@ -93,23 +89,23 @@ b::Context context(const rapidjson::Value& item, const b::Geometry_request& geom
       pair(field(driver, "input_slew_ps"))
   };
   c.normalization_period_ps = number(timing, "normalization_period_ps");
-  const auto& sinks         = field(timing, "sinks");
+  const auto& sinks = field(timing, "sinks");
   check(sinks.IsArray() && sinks.Size() + 1 == geometry.terminals.size(), "timing sink inventory differs from geometry");
   for (size_t i = 0; i < sinks.Size(); ++i) {
     const auto& sink = sinks[rapidjson::SizeType(i)];
-    const auto  p    = geometry.terminals[i + 1];
-    b::Sink     out;
-    out.name             = string(sink, "name");
-    out.cell             = string(sink, "cell");
-    out.pin              = string(sink, "pin");
-    out.position         = {double(p.x) / dbu, double(p.y) / dbu};
+    const auto p = geometry.terminals[i + 1];
+    b::Sink out;
+    out.name = string(sink, "name");
+    out.cell = string(sink, "cell");
+    out.pin = string(sink, "pin");
+    out.position = {double(p.x) / dbu, double(p.y) / dbu};
     const auto& required = field(sink, "required_ps");
     check(required.IsArray() && required.Size() == 2, "required pair malformed");
     for (unsigned t = 0; t < 2; ++t) {
       check(required[t].IsNull() || required[t].IsNumber(), "required time must be numeric or missing");
       if (required[t].IsNumber()) {
         out.required_ps[t] = required[t].GetDouble();
-        out.multiplier[t]  = .5 / sinks.Size();
+        out.multiplier[t] = .5 / sinks.Size();
       }
     }
     c.sinks.push_back(std::move(out));
@@ -148,7 +144,7 @@ int main(int argc, char** argv) {
     check(argc == 2, "usage: buffer_geometry_probe INPUT.json");
     std::ifstream in(argv[1]);
     check(bool(in), "cannot open geometry input");
-    const std::string   text((std::istreambuf_iterator<char>(in)), {});
+    const std::string text((std::istreambuf_iterator<char>(in)), {});
     rapidjson::Document input;
     input.Parse(text.c_str());
     check(!input.HasParseError() && input.IsObject(), "geometry input must be a JSON object");
@@ -168,12 +164,12 @@ int main(int argc, char** argv) {
       validate_density_reservations = input["density_reservation_validation"].GetBool();
       check(!validate_density_reservations || input.HasMember("negotiation"), "density validation requires negotiation");
     }
-    std::vector<b::Site_rect>                     joint_masks;
-    std::shared_ptr<livehd::physical::Floorplan>  joint_frame;
+    std::vector<b::Site_rect> joint_masks;
+    std::shared_ptr<livehd::physical::Floorplan> joint_frame;
     std::shared_ptr<livehd::physical::Technology> joint_technology;
-    dp::Design                                    force_design;
-    std::map<std::string, size_t>                 force_cell_index;
-    const auto&                                   cases = field(input, "cases");
+    dp::Design force_design;
+    std::map<std::string, size_t> force_cell_index;
+    const auto& cases = field(input, "cases");
     check(cases.IsArray(), "cases must be an array");
     std::optional<livehd::liberty::timing::Library> library;
     if (input.HasMember("liberty")) {
@@ -187,26 +183,26 @@ int main(int argc, char** argv) {
       }
       library = livehd::liberty::timing::parse(contents);
     }
-    std::optional<b::Physical_sites>      pool;
-    std::optional<b::Site_reservations>   allocator;
+    std::optional<b::Physical_sites> pool;
+    std::optional<b::Site_reservations> allocator;
     std::vector<b::Physical_buffer_model> physical_models;
-    std::vector<std::string>              physical_model_errors;
-    size_t                                enabled_vertex_limit = 8;
-    b::Site_option_settings               option_settings;
-    double                                physical_setup_seconds = 0;
+    std::vector<std::string> physical_model_errors;
+    size_t enabled_vertex_limit = 8;
+    b::Site_option_settings option_settings;
+    double physical_setup_seconds = 0;
     if (input.HasMember("physical_sites")) {
       check(bool(library), "physical buffer profiling requires timing libraries");
-      const auto               started = std::chrono::steady_clock::now();
-      const auto&              cfg     = input["physical_sites"];
+      const auto started = std::chrono::steady_clock::now();
+      const auto& cfg = input["physical_sites"];
       std::vector<std::string> paths;
-      const auto&              lefs = field(cfg, "lefs");
+      const auto& lefs = field(cfg, "lefs");
       check(lefs.IsArray(), "physical LEFs must be an array");
       for (const auto& path : lefs.GetArray()) {
         check(path.IsString(), "LEF path must be a string");
         paths.push_back(path.GetString());
       }
-      auto                technology = livehd::physical::read_lef(paths);
-      auto                frame      = livehd::physical::read_def(string(cfg, "original_def"));
+      auto technology = livehd::physical::read_lef(paths);
+      auto frame = livehd::physical::read_def(string(cfg, "original_def"));
       rapidjson::Document poses;
       poses.Parse(read(string(cfg, "pose_rc")).c_str());
       check(!poses.HasParseError() && poses.IsObject(), "invalid pose RC JSON");
@@ -232,20 +228,18 @@ int main(int argc, char** argv) {
           check(cell.place.x == entry[1].GetInt64() && cell.place.y == entry[2].GetInt64() && cell.place.orientation == orientation,
                 "fixed source geometry changed");
         }
-        cell.place.x           = entry[1].GetInt64();
-        cell.place.y           = entry[2].GetInt64();
+        cell.place.x = entry[1].GetInt64();
+        cell.place.y = entry[2].GetInt64();
         cell.place.orientation = orientation;
-        cell.place.width       = entry[5].GetInt64();
-        cell.place.height      = entry[6].GetInt64();
+        cell.place.width = entry[5].GetInt64();
+        cell.place.height = entry[6].GetInt64();
       }
       auto extra = livehd::physical::read_def(string(cfg, "extra_occupancy_def"));
-      check(extra.dbu == frame.dbu && extra.die == frame.die && extra.components.empty(),
-            "physical-only mask frame differs from original");
+      check(extra.dbu == frame.dbu && extra.die == frame.die && extra.components.empty(), "physical-only mask frame differs from original");
       std::vector<b::Site_rect> masks;
       for (const auto& blockage : extra.blockages) {
         for (auto rect : blockage.rectangles) {
-          check(std::floor(rect.xl) == rect.xl && std::floor(rect.yl) == rect.yl && std::floor(rect.xh) == rect.xh
-                    && std::floor(rect.yh) == rect.yh,
+          check(std::floor(rect.xl) == rect.xl && std::floor(rect.yl) == rect.yl && std::floor(rect.xh) == rect.xh && std::floor(rect.yh) == rect.yh,
                 "physical-only mask must be integer DBU");
           masks.push_back({int64_t(rect.xl), int64_t(rect.yl), int64_t(rect.xh), int64_t(rect.yh)});
         }
@@ -256,8 +250,7 @@ int main(int argc, char** argv) {
         // no density solve, legalization or physical movement is requested.
         for (bool fixed_pass : {false, true}) {
           for (const auto& cell : frame.components) {
-            const bool fixed = cell.place.status == livehd::physical::Status::FIXED
-                               || cell.place.status == livehd::physical::Status::LOCKED
+            const bool fixed = cell.place.status == livehd::physical::Status::FIXED || cell.place.status == livehd::physical::Status::LOCKED
                                || !technology.macros.at(cell.macro).klass.starts_with("CORE");
             if (fixed != fixed_pass) {
               continue;
@@ -274,8 +267,8 @@ int main(int argc, char** argv) {
         }
       }
       if (input.HasMember("joint_checkpoint_validation")) {
-        joint_masks      = masks;
-        joint_frame      = std::make_shared<livehd::physical::Floorplan>(frame);
+        joint_masks = masks;
+        joint_frame = std::make_shared<livehd::physical::Floorplan>(frame);
         joint_technology = std::make_shared<livehd::physical::Technology>(technology);
       }
       pool = b::build_physical_sites(technology, frame, masks);
@@ -283,9 +276,7 @@ int main(int argc, char** argv) {
       const auto& requested = field(cfg, "models");
       check(requested.IsArray() && !requested.Empty(), "physical buffer models must be a nonempty array");
       for (const auto& model : requested.GetArray()) {
-        auto result = b::physical_buffer_model(technology,
-                                               *library,
-                                               {string(model, "cell"), string(model, "input"), string(model, "output")});
+        auto result = b::physical_buffer_model(technology, *library, {string(model, "cell"), string(model, "input"), string(model, "output")});
         if (result.model) {
           physical_models.push_back(*result.model);
         } else {
@@ -294,25 +285,24 @@ int main(int argc, char** argv) {
       }
       const auto& radius = field(cfg, "max_attachment_dbu");
       check(radius.IsInt64(), "attachment radius needs integer DBU");
-      option_settings.max_attachment_dbu     = radius.GetInt64();
+      option_settings.max_attachment_dbu = radius.GetInt64();
       option_settings.max_options_per_vertex = 4;
       if (cfg.HasMember("max_options_per_model_per_vertex")) {
         check(cfg["max_options_per_model_per_vertex"].IsUint64(), "per-model option limit must be nonnegative integer");
         option_settings.max_options_per_model_per_vertex = cfg["max_options_per_model_per_vertex"].GetUint64();
       }
       option_settings.max_seconds = 1;
-      physical_setup_seconds      = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      physical_setup_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     }
-    rapidjson::StringBuffer                    buffer;
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> out(buffer);
     out.StartObject();
     out.Key("scope");
-    out.String(pool ? "Bounded real physical-buffer/site/native-timing diagnostic; no graph materialization or whole-design/routed "
-                      "acceptance"
-               : library
-                   ? "Bounded topology/native-timing diagnostic with saved source slew and no physical buffer options; not "
-                     "whole-design or routed acceptance"
-                   : "Geometry-only diagnostic; one shortest-path topology, no buffer frontier or electrical/routed acceptance");
+    out.String(pool      ? "Bounded real physical-buffer/site/native-timing diagnostic; no graph materialization or whole-design/routed "
+                           "acceptance"
+               : library ? "Bounded topology/native-timing diagnostic with saved source slew and no physical buffer options; not "
+                           "whole-design or routed acceptance"
+                         : "Geometry-only diagnostic; one shortest-path topology, no buffer frontier or electrical/routed acceptance");
     if (pool) {
       out.Key("physical_environment");
       out.StartObject();
@@ -335,11 +325,11 @@ int main(int argc, char** argv) {
       out.EndObject();
     }
     std::vector<b::Allocation_net> allocation_nets;
-    std::string                    allocation_cohort;
-    b::Allocation_settings         allocation_settings;
+    std::string allocation_cohort;
+    b::Allocation_settings allocation_settings;
     if (input.HasMember("negotiation")) {
       check(pool && library, "negotiation requires physical sites and timing libraries");
-      const auto& cfg   = input["negotiation"];
+      const auto& cfg = input["negotiation"];
       allocation_cohort = string(cfg, "cohort");
       check(!allocation_cohort.empty(), "negotiation cohort must be explicit");
       allocation_settings.dbu_per_um = pool->dbu;
@@ -361,13 +351,13 @@ int main(int argc, char** argv) {
       if (!allocation_cohort.empty() && string(item, "cohort") == allocation_cohort) {
         allocation_index = allocation_nets.size();
         b::Allocation_net net;
-        net.owner                 = string(item, "driver");
+        net.owner = string(item, "driver");
         net.input_search_complete = false;
         allocation_nets.push_back(std::move(net));
       }
-      const auto          owner = allocation_index ? allocation_nets[*allocation_index].owner : std::string("probe");
+      const auto owner = allocation_index ? allocation_nets[*allocation_index].owner : std::string("probe");
       b::Geometry_request request;
-      request.core          = rect(field(item, "core"));
+      request.core = rect(field(item, "core"));
       const auto& terminals = field(item, "terminals");
       check(terminals.IsArray() && terminals.Size() >= 2, "terminals must include a driver and at least one sink");
       for (const auto& t : terminals.GetArray()) {
@@ -394,8 +384,8 @@ int main(int argc, char** argv) {
         rc[i] = wire[i].GetDouble();
       }
       b::Geometry_cache cache;
-      auto              built = cache.get(request);
-      auto              hit   = cache.get(request);
+      auto built = cache.get(request);
+      auto hit = cache.get(request);
       out.StartObject();
       out.Key("name");
       out.String(name.GetString(), name.GetStringLength());
@@ -448,41 +438,35 @@ int main(int argc, char** argv) {
           check(item["context_error"].IsString(), "context error must be a string");
           out.String(item["context_error"].GetString());
         } else {
-          auto                     timing = context(item, request, units.GetDouble());
+          auto timing = context(item, request, units.GetDouble());
           b::Graph_search_settings settings;
           settings.tree.dbu_per_um = units.GetDouble();
-          settings.max_seconds     = .2;
+          settings.max_seconds = .2;
           std::vector<std::vector<b::Tree_option>> options(built.graph->vertices.size());
-          b::Site_reservations                     empty_reservations(b::Legal_sites{});
-          const auto*                              reservations              = &empty_reservations;
-          bool                                     physical_options_complete = true;
+          b::Site_reservations empty_reservations(b::Legal_sites{});
+          const auto* reservations = &empty_reservations;
+          bool physical_options_complete = true;
           if (pool) {
             check(pool->dbu == units.GetDouble(), "physical site and graph DBU differ");
             reservations = &*allocator;
-            auto route   = b::shortest_path_tree(*built.graph, units.GetDouble(), rc);
+            auto route = b::shortest_path_tree(*built.graph, units.GetDouble(), rc);
             if (route.tree) {
               std::map<std::pair<double, double>, size_t> indices;
               for (size_t i = 0; i < built.graph->vertices.size(); ++i) {
                 auto p = built.graph->vertices[i];
                 indices.emplace(std::pair{double(p.x) / pool->dbu, double(p.y) / pool->dbu}, i);
               }
-              std::vector<size_t>         chosen;
+              std::vector<size_t> chosen;
               std::vector<b::Route_point> anchors;
-              size_t                      count = std::min(enabled_vertex_limit, route.tree->vertices.size());
+              size_t count = std::min(enabled_vertex_limit, route.tree->vertices.size());
               for (size_t i = 0; i < count; ++i) {
-                size_t     index = count == 1 ? 0 : i * (route.tree->vertices.size() - 1) / (count - 1);
-                auto       p     = route.tree->vertices[index].position;
-                const auto id    = indices.at({p.x, p.y});
+                size_t index = count == 1 ? 0 : i * (route.tree->vertices.size() - 1) / (count - 1);
+                auto p = route.tree->vertices[index].position;
+                const auto id = indices.at({p.x, p.y});
                 chosen.push_back(id);
                 anchors.push_back(built.graph->vertices[id]);
               }
-              auto generated            = b::physical_site_options(*pool,
-                                                        *allocator,
-                                                        owner,
-                                                        anchors,
-                                                        physical_models,
-                                                        request.routing_exclusions,
-                                                        option_settings);
+              auto generated = b::physical_site_options(*pool, *allocator, owner, anchors, physical_models, request.routing_exclusions, option_settings);
               physical_options_complete = generated.status == b::Site_option_status::complete && physical_model_errors.empty();
               out.Key("physical_option_status");
               out.String(physical_options_complete ? "complete" : "budget_or_model_incomplete");
@@ -522,15 +506,14 @@ int main(int argc, char** argv) {
           }
           auto selected = b::search_graph(*library, timing, *built.graph, options, rc, *reservations, owner, settings);
           if (allocation_index) {
-            auto& net                 = allocation_nets[*allocation_index];
-            net.context               = timing;
+            auto& net = allocation_nets[*allocation_index];
+            net.context = timing;
             net.input_search_complete = selected.topology_space_exhausted && physical_options_complete;
             if (selected.best) {
               net.candidates.push_back({selected.best->solution.candidate, selected.best->solution.sites, {}});
             }
             for (const auto& option : selected.frontier) {
-              if (!selected.best || option.edges != selected.best->edges
-                  || option.solution.choices != selected.best->solution.choices) {
+              if (!selected.best || option.edges != selected.best->edges || option.solution.choices != selected.best->solution.choices) {
                 net.candidates.push_back({option.solution.candidate, option.solution.sites, {}});
               }
             }
@@ -538,8 +521,7 @@ int main(int argc, char** argv) {
             // The common evaluator decides electrical feasibility afresh.
             auto route = b::shortest_path_tree(*built.graph, units.GetDouble(), rc);
             if (route.tree) {
-              net.candidates.push_back(
-                  {b::expand_tree(timing, *route.tree, std::vector<size_t>(route.tree->vertices.size())), {}, {}});
+              net.candidates.push_back({b::expand_tree(timing, *route.tree, std::vector<size_t>(route.tree->vertices.size())), {}, {}});
             }
           }
           out.Key("graph_status");
@@ -566,8 +548,8 @@ int main(int argc, char** argv) {
           out.Bool(selected.topology_space_exhausted && physical_options_complete);
           size_t electrical = 0, site_rejected = 0, resource_rejected = 0;
           for (const auto& trial : selected.trials) {
-            electrical        += trial.electrical_rejected;
-            site_rejected     += trial.site_rejected;
+            electrical += trial.electrical_rejected;
+            site_rejected += trial.site_rejected;
             resource_rejected += trial.resource_rejected;
           }
           out.Key("graph_electrical_rejected");
@@ -654,7 +636,7 @@ int main(int argc, char** argv) {
     if (!allocation_cohort.empty()) {
       check(!allocation_nets.empty(), "negotiation cohort has no nets");
       const b::Allocation_state original(*allocator);
-      auto                      result = b::negotiate(*library, original, allocation_nets, {}, {}, allocation_settings);
+      auto result = b::negotiate(*library, original, allocation_nets, {}, {}, allocation_settings);
       out.Key("negotiation");
       out.StartObject();
       out.Key("scope");
@@ -708,7 +690,7 @@ int main(int argc, char** argv) {
       out.StartArray();
       for (size_t i = 0; i < result.nets.size(); ++i) {
         const auto& report = result.nets[i];
-        const auto& net    = allocation_nets[i];
+        const auto& net = allocation_nets[i];
         out.StartObject();
         out.Key("owner");
         out.String(report.owner.c_str());
@@ -818,12 +800,12 @@ int main(int argc, char** argv) {
       out.EndArray();
       if (validate_gap_forces) {
 #if DREAMPLACE_NATIVE_PIN_TIMING_API >= 3
-        const auto                 started = std::chrono::steady_clock::now();
-        dp::PinTiming              base;
+        const auto started = std::chrono::steady_clock::now();
+        dp::PinTiming base;
         std::map<std::string, int> drivers;
-        const auto                 pin = [&](const std::string& instance, b::Point p) {
+        const auto pin = [&](const std::string& instance, b::Point p) {
           const auto found = force_cell_index.find(instance);
-          size_t     node  = 0;
+          size_t node = 0;
           if (found == force_cell_index.end()) {
             check(instance == "PIN", "force endpoint absent from exact original pose inventory");
             node = force_design.node_x.size();
@@ -848,12 +830,12 @@ int main(int argc, char** argv) {
             continue;
           }
           const auto& context = *net.context;
-          const int   source  = pin(context.driver.name, context.driver.output);
+          const int source = pin(context.driver.name, context.driver.output);
           drivers.emplace(net.owner, source);
           for (const auto& sink : context.sinks) {
-            const auto colon    = sink.name.rfind(':');
+            const auto colon = sink.name.rfind(':');
             const auto instance = colon == std::string::npos ? std::string("PIN") : sink.name.substr(0, colon);
-            const int  target   = pin(instance, sink.position);
+            const int target = pin(instance, sink.position);
             base.driver[target] = source;
             base.weight[target] = 1. / context.sinks.size();
           }
@@ -862,13 +844,12 @@ int main(int argc, char** argv) {
         force_design.build_maps();
         force_design.pin_timing = base;
         force_design.validate();
-        const auto bound
-            = b::bind_gap_forces(force_design, base, drivers, result.pulls, pool->dbu, allocation_settings.maximum_pull_fraction);
-        force_design.pin_timing  = bound.timing;
-        const double gamma       = pool->dbu;
-        const auto   gradient    = dp::detail::pin_timing_force(force_design, gamma);
-        double       max_error   = 0;
-        size_t       differences = 0;
+        const auto bound = b::bind_gap_forces(force_design, base, drivers, result.pulls, pool->dbu, allocation_settings.maximum_pull_fraction);
+        force_design.pin_timing = bound.timing;
+        const double gamma = pool->dbu;
+        const auto gradient = dp::detail::pin_timing_force(force_design, gamma);
+        double max_error = 0;
+        size_t differences = 0;
         if (bound.supported_api) {
           std::set<int> nodes;
           for (const auto& [owner, source] : drivers) {
@@ -876,15 +857,15 @@ int main(int argc, char** argv) {
           }
           for (int node : nodes) {
             for (bool horizontal : {true, false}) {
-              auto&        coordinate = horizontal ? force_design.node_x[node] : force_design.node_y[node];
+              auto& coordinate = horizontal ? force_design.node_x[node] : force_design.node_y[node];
               const double saved = coordinate, epsilon = .01;
-              coordinate            = saved + epsilon;
-              const double high     = dp::detail::pin_timing_force(force_design, gamma).value;
-              coordinate            = saved - epsilon;
-              const double low      = dp::detail::pin_timing_force(force_design, gamma).value;
-              coordinate            = saved;
+              coordinate = saved + epsilon;
+              const double high = dp::detail::pin_timing_force(force_design, gamma).value;
+              coordinate = saved - epsilon;
+              const double low = dp::detail::pin_timing_force(force_design, gamma).value;
+              coordinate = saved;
               const double analytic = horizontal ? gradient.x[node] : gradient.y[node];
-              const double error    = std::abs((high - low) / (2 * epsilon) - analytic);
+              const double error = std::abs((high - low) / (2 * epsilon) - analytic);
               check(std::isfinite(error), "nonfinite real-cohort force difference");
               max_error = std::max(max_error, error);
               ++differences;
@@ -950,8 +931,7 @@ int main(int argc, char** argv) {
         dp::detail::reservation_density_map(force_design, 32, 32, true, 1, exact_map);
         dp::detail::reservation_density_map(force_design, 32, 32, false, 1, smooth_map);
         const double deposited = std::accumulate(exact_map.begin(), exact_map.end(), 0.);
-        check(std::abs(deposited - bound.virtual_area) <= 1e-8 * std::max(1., bound.virtual_area),
-              "exact reservation map lost physical area");
+        check(std::abs(deposited - bound.virtual_area) <= 1e-8 * std::max(1., bound.virtual_area), "exact reservation map lost physical area");
         out.Key("supported_api");
         out.Bool(true);
         out.Key("component_nodes");
@@ -1003,8 +983,8 @@ int main(int argc, char** argv) {
         out.Key("joint_checkpoint_validation");
         out.StartObject();
 #if DREAMPLACE_NATIVE_DENSITY_RESERVATION_API >= 2 && DREAMPLACE_NATIVE_PIN_TIMING_API >= 3
-        const auto  started = std::chrono::steady_clock::now();
-        const auto& spec    = input["joint_checkpoint_validation"];
+        const auto started = std::chrono::steady_clock::now();
+        const auto& spec = input["joint_checkpoint_validation"];
         if (spec.HasMember("generate_native_candidates")) {
           check(spec["generate_native_candidates"].IsBool(), "native candidate generation must be boolean");
         }
@@ -1012,30 +992,25 @@ int main(int argc, char** argv) {
         config.Parse(read(string(spec, "native_config")).c_str());
         check(!config.HasParseError() && config.IsObject(), "invalid native joint replay config");
         const auto& units = field(config, "sdc_units");
-        const auto  constraints
-            = livehd::placement::late::read_saved_sdc(read(string(config, "sdc")),
-                                                      joint_frame->design,
-                                                      {number(units, "time_ps"), number(units, "capacitance_ff")});
-        const auto          rc = livehd::physical::deserialize_parasitics_exact(read(string(config, "parasitics")));
+        const auto constraints = livehd::placement::late::read_saved_sdc(read(string(config, "sdc")), joint_frame->design,
+                                                                         {number(units, "time_ps"), number(units, "capacitance_ff")});
+        const auto rc = livehd::physical::deserialize_parasitics_exact(read(string(config, "parasitics")));
         rapidjson::Document poses;
         poses.Parse(read(string(spec, "pin_locations")).c_str());
         check(!poses.HasParseError() && poses.IsObject(), "invalid joint replay pin locations");
         livehd::physical::Pin_locations locations;
         for (auto it = poses.MemberBegin(); it != poses.MemberEnd(); ++it) {
-          check(it->value.IsArray() && it->value.Size() == 2 && it->value[0].IsNumber() && it->value[1].IsNumber(),
-                "invalid joint replay pin point");
-          locations.emplace(
-              it->name.GetString(),
-              std::make_pair(spec.HasMember("generate_native_candidates") && spec["generate_native_candidates"].GetBool()
-                                 ? it->value[0].GetDouble()
-                                 : std::round(it->value[0].GetDouble()),
-                             spec.HasMember("generate_native_candidates") && spec["generate_native_candidates"].GetBool()
-                                 ? it->value[1].GetDouble()
-                                 : std::round(it->value[1].GetDouble())));
+          check(it->value.IsArray() && it->value.Size() == 2 && it->value[0].IsNumber() && it->value[1].IsNumber(), "invalid joint replay pin point");
+          locations.emplace(it->name.GetString(), std::make_pair(spec.HasMember("generate_native_candidates") && spec["generate_native_candidates"].GetBool()
+                                                                     ? it->value[0].GetDouble()
+                                                                     : std::round(it->value[0].GetDouble()),
+                                                                 spec.HasMember("generate_native_candidates") && spec["generate_native_candidates"].GetBool()
+                                                                     ? it->value[1].GetDouble()
+                                                                     : std::round(it->value[1].GetDouble())));
         }
-        hhds::GraphLibrary                      graphs;
-        const auto                              graph  = livehd::physical::mapped_graph(graphs, *joint_frame, *joint_technology);
-        auto                                    models = std::make_shared<livehd::liberty::timing::Library>(*library);
+        hhds::GraphLibrary graphs;
+        const auto graph = livehd::physical::mapped_graph(graphs, *joint_frame, *joint_technology);
+        auto models = std::make_shared<livehd::liberty::timing::Library>(*library);
         livehd::placement::late::Driver_options driver;
         if (config.HasMember("characterized_driver_boundary")) {
           check(config["characterized_driver_boundary"].IsBool(), "characterized boundary policy must be boolean");
@@ -1046,15 +1021,15 @@ int main(int argc, char** argv) {
           driver.bounded_boundary = config["bounded_driver_boundary"].GetBool();
         }
         livehd::placement::late::Waveform_session proxy(*graph, models, constraints);
-        const auto                     native_start = std::chrono::steady_clock::now();
-        const auto                     timing = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true, .driver = driver});
+        const auto native_start = std::chrono::steady_clock::now();
+        const auto timing = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true, .driver = driver});
         const double native_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - native_start).count();
         check(timing.certified && timing.achievable_period_ps.has_value(), "joint replay lacks complete native timing coverage");
         livehd::placement::timeclosure::Pin_weight_bank bank;
-        const auto                                      lr_start = std::chrono::steady_clock::now();
-        const auto                                      weights  = bank.update(timing);
+        const auto lr_start = std::chrono::steady_clock::now();
+        const auto weights = bank.update(timing);
         const double lr_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - lr_start).count();
-        dp::Design   design     = force_design;
+        dp::Design design = force_design;
         design.node_x.resize(force_cell_index.size());
         design.node_y.resize(force_cell_index.size());
         design.node_size_x.resize(force_cell_index.size());
@@ -1069,20 +1044,20 @@ int main(int argc, char** argv) {
         design.net_mask.clear();
         design.pin_timing.reset();
         design.density_reservations.clear();
-        std::map<std::string, int>    physical_pins, drivers;
+        std::map<std::string, int> physical_pins, drivers;
         std::map<std::string, size_t> io_nodes;
         for (const auto& net : rc.nets) {
           const auto bind_pin = [&](const std::string& name) {
             check(locations.contains(name), "full joint replay RC pin has no geometry");
             const auto colon = name.rfind(':');
-            size_t     node  = 0;
+            size_t node = 0;
             if (colon != std::string::npos) {
               const auto found = force_cell_index.find(name.substr(0, colon));
               check(found != force_cell_index.end(), "full joint replay pin has no original instance");
               node = found->second;
             } else {
               auto [found, inserted] = io_nodes.emplace(name, design.node_x.size());
-              node                   = found->second;
+              node = found->second;
               if (inserted) {
                 design.node_x.push_back(locations.at(name).first);
                 design.node_y.push_back(locations.at(name).second);
@@ -1119,27 +1094,27 @@ int main(int argc, char** argv) {
         base.weight.assign(design.pin2node.size(), 0);
         for (const auto& [name, w] : weights.pins) {
           check(physical_pins.contains(name) && drivers.contains(w.driver), "joint native weight lacks full physical binding");
-          const int pin    = physical_pins.at(name);
+          const int pin = physical_pins.at(name);
           base.driver[pin] = drivers.at(w.driver);
           base.weight[pin] = w.weight;
         }
         b::Checkpoint_problem problem;
         problem.sites = pool->legal;
-        problem.nets  = allocation_nets;
+        problem.nets = allocation_nets;
         b::Checkpoint_settings settings;
-        settings.start               = 0;
+        settings.start = 0;
         settings.native_units_per_um = settings.site_dbu_per_um = pool->dbu;
-        settings.allocation                                     = allocation_settings;
+        settings.allocation = allocation_settings;
         settings.generate = [](const b::Checkpoint_input&) { return b::Checkpoint_problem{}; };
         const b::Checkpoint_input frame{design, timing, weights, rc, locations, 20};
         if (spec.HasMember("generate_native_candidates") && spec["generate_native_candidates"].GetBool()) {
           b::Producer_settings policy;
-          policy.max_seconds            = 30;
-          policy.max_nets               = 32;
-          policy.max_fanout             = 4;
-          policy.options                = option_settings;
+          policy.max_seconds = 30;
+          policy.max_nets = 32;
+          policy.max_fanout = 4;
+          policy.options = option_settings;
           policy.search.max_assignments = 256;
-          const auto& wire              = field(spec, "directional_rc");
+          const auto& wire = field(spec, "directional_rc");
           check(wire.IsArray() && wire.Size() == 4, "native generation needs explicit directional technology RC");
           for (unsigned k = 0; k < 4; ++k) {
             check(wire[k].IsNumber(), "native directional RC must be numeric");
@@ -1148,19 +1123,10 @@ int main(int argc, char** argv) {
           std::vector<b::Site_rect> opaque_macros;
           for (const auto& cell : joint_frame->components) {
             if (!joint_technology->macros.at(cell.macro).klass.starts_with("CORE")) {
-              opaque_macros.push_back(
-                  {cell.place.x, cell.place.y, cell.place.x + cell.place.width, cell.place.y + cell.place.height});
+              opaque_macros.push_back({cell.place.x, cell.place.y, cell.place.x + cell.place.width, cell.place.y + cell.place.height});
             }
           }
-          auto generated = b::generate_checkpoint(frame,
-                                                  *models,
-                                                  driver,
-                                                  *joint_technology,
-                                                  *joint_frame,
-                                                  joint_masks,
-                                                  opaque_macros,
-                                                  physical_models,
-                                                  policy);
+          auto generated = b::generate_checkpoint(frame, *models, driver, *joint_technology, *joint_frame, joint_masks, opaque_macros, physical_models, policy);
           check(generated.supported_api, "native generator unavailable");
           problem = std::move(generated.problem);
           out.Key("native_generation");
@@ -1205,8 +1171,8 @@ int main(int argc, char** argv) {
           out.EndObject();
         }
 
-        const auto   prepare_start   = std::chrono::steady_clock::now();
-        const auto   joint           = b::prepare_checkpoint(frame, problem, {}, *models, base, drivers, driver, settings);
+        const auto prepare_start = std::chrono::steady_clock::now();
+        const auto joint = b::prepare_checkpoint(frame, problem, {}, *models, base, drivers, driver, settings);
         const double prepare_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - prepare_start).count();
         check(joint.supported_api, "joint replay unavailable on owned API");
         out.Key("continuous_terminal_geometry");
@@ -1225,9 +1191,7 @@ int main(int argc, char** argv) {
         out.Uint64(timing.visited_pins);
         out.Key("native_evaluated_arcs");
         out.Uint64(timing.evaluated_arcs);
-        const size_t allocated = std::count_if(joint.negotiation->nets.begin(), joint.negotiation->nets.end(), [](const auto& n) {
-          return bool(n.candidate);
-        });
+        const size_t allocated = std::count_if(joint.negotiation->nets.begin(), joint.negotiation->nets.end(), [](const auto& n) { return bool(n.candidate); });
         out.Key("allocated_nets");
         out.Uint64(allocated);
         out.Key("unmet_nets");
@@ -1307,13 +1271,12 @@ int main(int argc, char** argv) {
         out.Key("seconds");
         out.Double(std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
         out.Key("scope");
-        out.String(
-            spec.HasMember("generate_native_candidates") && spec["generate_native_candidates"].GetBool()
-                ? "Fresh native critical/window generation on the original graph/saved RC, continuous pin geometry and "
-                  "conservative integer-DBU occupancy. One topology with bounded site/cell search, opaque macros, empty history; "
-                  "no GP solve, graph edit, continuous/Steiner or routed acceptance."
-                : "Single native joint-checkpoint replay on original graph/saved wire RC and rounded endpoint geometry, with fresh "
-                  "LR/window/source context and empty history. No GP solve, graph edit, continuous/Steiner or routed acceptance.");
+        out.String(spec.HasMember("generate_native_candidates") && spec["generate_native_candidates"].GetBool()
+                       ? "Fresh native critical/window generation on the original graph/saved RC, continuous pin geometry and "
+                         "conservative integer-DBU occupancy. One topology with bounded site/cell search, opaque macros, empty history; "
+                         "no GP solve, graph edit, continuous/Steiner or routed acceptance."
+                       : "Single native joint-checkpoint replay on original graph/saved wire RC and rounded endpoint geometry, with fresh "
+                         "LR/window/source context and empty history. No GP solve, graph edit, continuous/Steiner or routed acceptance.");
 #else
         out.Key("supported_api");
         out.Bool(false);

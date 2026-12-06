@@ -72,7 +72,7 @@ bool Color_synth::is_arith_cut(const hhds::Node_class& node) {
   if (op == Ntype_op::SHL || op == Ntype_op::SRA) {
     // Constant shifts remain wiring, not a ware module.
     auto amount = graph_util::get_driver_of_sink_name(node, "b");
-    auto value  = graph_util::get_driver_of_sink_name(node, "a");
+    auto value = graph_util::get_driver_of_sink_name(node, "a");
     // Shifting a constant is a decoder/mask cone. Keep its consumers visible:
     // extracting only the shift can expose an enormous unobserved mask bus.
     return !value.is_const() && !amount.is_invalid() && !amount.is_const() && driver_bits(node) > 8;
@@ -87,7 +87,7 @@ bool Color_synth::is_arith_cut(const hhds::Node_class& node) {
 // to it did exactly that -- disabling control grouping silently re-armed the
 // barrel-shifter cut and produced MORE colors than leaving it on.
 bool Color_synth::is_arith_boundary(const hhds::Node_class& node) const {
-  const auto  op  = type_op_of(node);
+  const auto op = type_op_of(node);
   // A source `synth.stop_*` attribute on this cell beats the global option in
   // both directions: false keeps it in its region, true cuts it even when the
   // mapper profile would not (the size/width conditions of is_arith_cut still
@@ -130,7 +130,7 @@ bool Color_synth::is_cut(const hhds::Node_class& node) const {
   if (!opts.library_ports.empty()) {
     if (const auto io = node.get_subnode_io()) {
       const auto cell = opts.library_ports.find(std::string(io->get_name()));
-      liberty_memory  = cell != opts.library_ports.end() && cell->second.memory;
+      liberty_memory = cell != opts.library_ports.end() && cell->second.memory;
     }
   }
   if (node.is_loop_break() || type_op_of(node) == Ntype_op::Memory || liberty_memory) {
@@ -170,9 +170,7 @@ int Color_synth::data_cone_id(const hhds::Node_class& node) {
 // that meet on it into one region, even though the final coloring puts those
 // cones in different regions than the seeded one between them. The size window
 // would then be measuring a partition that never reaches pass.partition.
-bool Color_synth::is_seeded(const hhds::Node_class& node) const {
-  return seeded && graph_util::has_color(node) && graph_util::color_of(node) != NO_COLOR;
-}
+bool Color_synth::is_seeded(const hhds::Node_class& node) const { return seeded && graph_util::has_color(node) && graph_util::color_of(node) != NO_COLOR; }
 
 void Color_synth::mark_ids(hhds::Graph* g) {
   // Pass 1 -- the combinational regions. Cuts take no part: they neither
@@ -184,7 +182,7 @@ void Color_synth::mark_ids(hhds::Graph* g) {
       continue;
     }
 
-    auto      it = flat_node2id.find(node);
+    auto it = flat_node2id.find(node);
     const int id = it == flat_node2id.end() ? get_free_id() : it->second;
     set_id(node, id);  // the node records its OWN id, not just its sinks'
 
@@ -228,9 +226,7 @@ void Color_synth::preserve_arith_cuts() {
       cuts.push_back(node);
     }
   }
-  std::sort(cuts.begin(), cuts.end(), [](const auto& a, const auto& b) {
-    return a.get_class_index().value < b.get_class_index().value;
-  });
+  std::sort(cuts.begin(), cuts.end(), [](const auto& a, const auto& b) { return a.get_class_index().value < b.get_class_index().value; });
   // Zero-cost wiring that shapes a runtime shifter's AMOUNT (a constant left
   // shift or constant mask, e.g. `select << 5` whose five low bits are known
   // zero) travels with the shifter. Left in another region it becomes an opaque
@@ -244,14 +240,14 @@ void Color_synth::preserve_arith_cuts() {
       return;
     }
     hhds::Node_class consumer = cut;
-    auto             driver   = livehd::graph_util::get_driver_of_sink_name(cut, "b");
+    auto driver = livehd::graph_util::get_driver_of_sink_name(cut, "b");
     for (int depth = 0; depth < 4 && !driver.is_invalid() && !driver.is_const(); ++depth) {
       auto producer = driver.get_master_node();
       if (!flat_node2id.contains(producer) || is_seeded(producer) || is_arith_boundary(producer) || producer.is_loop_break()) {
         return;
       }
-      const auto      pop    = type_op_of(producer);
-      bool            wiring = false;
+      const auto pop = type_op_of(producer);
+      bool wiring = false;
       hhds::Pin_class next_driver;
       if (pop == Ntype_op::Sum) {
         // `x + constant` on a narrow amount (a base offset into the shifted bus):
@@ -269,7 +265,7 @@ void Color_synth::preserve_arith_cuts() {
         wiring = livehd::graph_util::bit_range(producer).has_value();
       } else if (pop == Ntype_op::SHL || pop == Ntype_op::SRA) {
         const auto amount = livehd::graph_util::get_driver_of_sink_name(producer, "b");
-        wiring            = !amount.is_invalid() && amount.is_const();
+        wiring = !amount.is_invalid() && amount.is_const();
       }
       if (!wiring) {
         return;
@@ -284,13 +280,13 @@ void Color_synth::preserve_arith_cuts() {
         return;
       }
       flat_node2id[producer] = cut_id;
-      consumer               = producer;
-      driver                 = pop == Ntype_op::Sum ? next_driver : livehd::graph_util::get_driver_of_sink_name(producer, "a");
+      consumer = producer;
+      driver = pop == Ntype_op::Sum ? next_driver : livehd::graph_util::get_driver_of_sink_name(producer, "a");
     }
   };
   for (auto n : cuts) {
     const int cut_id = ++id;
-    flat_node2id[n]  = cut_id;
+    flat_node2id[n] = cut_id;
     pull_amount_wiring(n, cut_id);
     // Keep constant output slicing with its producer so ABC can see the
     // demanded width when lowering a wide barrel shifter.
@@ -322,8 +318,8 @@ void Color_synth::keep_clock_gates_whole(hhds::Graph* g) {
       continue;
     }
     std::vector<hhds::Node_class> path{node};
-    hhds::Node_class              gate;
-    bool                          ok = true;
+    hhds::Node_class gate;
+    bool ok = true;
     for (size_t k = 0; k < path.size() && ok && path.size() < 8; ++k) {
       for (const auto& e : path[k].out_edges()) {
         const auto sn = e.sink.get_master_node();
@@ -354,12 +350,12 @@ void Color_synth::keep_clock_gates_whole(hhds::Graph* g) {
 
 void Color_synth::label(hhds::Graph* g) {
   if (livehd::synth_attr::seed_groups(g)) {
-    opts.ctrl_cones      = false;
+    opts.ctrl_cones = false;
     opts.boundary_wiring = false;
   }
   last_free_id = 1;
   flat_node2id.clear();
-  uf     = Int_union_find{};
+  uf = Int_union_find{};
   seeded = has_seeded_coloring(g);
 
   if (mode == Mode::cones) {
@@ -380,16 +376,8 @@ void Color_synth::label(hhds::Graph* g) {
     flat_node2id = apply_size_window(g, flat_node2id, opts.min_ge, opts.max_ge, &st, opts.name_weight);
     o.continuous = false;
     if (opts.verbose) {
-      std::print(stderr,
-                 "[color.synth] {} window: {} -> {} region(s), {} merge(s), {} split(s), {} packed, {} under min, {} over max\n",
-                 g->get_name(),
-                 st.regions_in,
-                 st.regions_out,
-                 st.merges,
-                 st.splits,
-                 st.packed,
-                 st.left_under,
-                 st.left_over);
+      std::print(stderr, "[color.synth] {} window: {} -> {} region(s), {} merge(s), {} split(s), {} packed, {} under min, {} over max\n", g->get_name(),
+                 st.regions_in, st.regions_out, st.merges, st.splits, st.packed, st.left_under, st.left_over);
     }
   }
 

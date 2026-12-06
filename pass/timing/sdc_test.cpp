@@ -12,23 +12,23 @@
 #include "test_library.hpp"
 
 namespace fast = livehd::timing::fast;
-namespace lt   = livehd::liberty::timing;
-namespace tcl  = livehd::timing::fast::tcl;
+namespace lt = livehd::liberty::timing;
+namespace tcl = livehd::timing::fast::tcl;
 
 namespace {
 constexpr float inf = std::numeric_limits<float>::infinity();
 
 // A netlist with names: ports, cells by instance name, nets by the name given to their driver.
 struct Design : fast::Design_names {
-  lt::Library                                  library = lt::parse(fast::test::library_text(1.0));
-  fast::Cell_types                             types;
-  std::unique_ptr<fast::Netlist>               netlist;
+  lt::Library library = lt::parse(fast::test::library_text(1.0));
+  fast::Cell_types types;
+  std::unique_ptr<fast::Netlist> netlist;
   std::map<std::string, uint32_t, std::less<>> cell_by, net_by;
 
   Design() {
-    const lt::Library*             pointer = &library;
+    const lt::Library* pointer = &library;
     const std::vector<std::string> names{"c0"};
-    types   = fast::Cell_types::build(std::span<const lt::Library* const>(&pointer, 1), names);
+    types = fast::Cell_types::build(std::span<const lt::Library* const>(&pointer, 1), names);
     netlist = std::make_unique<fast::Netlist>(types);
   }
   uint32_t in(const char* name) { return netlist->pin(netlist->add_input_port(name), 0u); }
@@ -39,7 +39,7 @@ struct Design : fast::Design_names {
     return c;
   }
   uint32_t pin(const char* instance, const char* name) const { return netlist->pin(cell_by.find(instance)->second, name); }
-  void     wire(uint32_t driver, uint32_t sink) { netlist->connect(driver, sink); }
+  void wire(uint32_t driver, uint32_t sink) { netlist->connect(driver, sink); }
   uint32_t port(const std::string& name) const {
     for (const auto& p : netlist->ports()) {
       if (p.name == name) {
@@ -101,7 +101,7 @@ std::string run(std::string_view script) {
 }  // namespace
 
 TEST(SdcRegisterPaths, OneLaunchToOneCapturePreservesCompetingPaths) {
-  Design     d;
+  Design d;
   const auto clk = d.in("clk");
   for (const auto cell : {"a", "b", "c", "other"}) {
     d.cell("FF", cell);
@@ -127,26 +127,26 @@ TEST(SdcRegisterPaths, OneLaunchToOneCapturePreservesCompetingPaths) {
 TEST(SdcClockLatency, SchedulesIndividualIdealSinkEdgesAndAnalyses) {
   Design d;
   const auto clk = d.in("clk");
-  d.cell("FF","a");
-  d.cell("FF","b");
-  d.wire(clk,d.pin("a","CLK"));
-  d.wire(clk,d.pin("b","CLK"));
-  d.wire(d.pin("a","Q"),d.pin("b","D"));
+  d.cell("FF", "a");
+  d.cell("FF", "b");
+  d.wire(clk, d.pin("a", "CLK"));
+  d.wire(clk, d.pin("b", "CLK"));
+  d.wire(d.pin("a", "Q"), d.pin("b", "D"));
   d.netlist->finalize();
   const std::string clocks = "create_clock -period 100 [get_ports clk]\n";
   const auto constraints=d.read(clocks + "set_clock_latency 12 [get_pins b/CLK]\n"
                       "set_clock_latency -rise -max 18 [get_pins b/CLK]\n");
-  ASSERT_TRUE(constraints.unsupported.empty())<<all(constraints.unsupported);
-  fast::Engine plain(*d.netlist,d.read(clocks)), scheduled(*d.netlist,constraints);
+  ASSERT_TRUE(constraints.unsupported.empty()) << all(constraints.unsupported);
+  fast::Engine plain(*d.netlist, d.read(clocks)), scheduled(*d.netlist, constraints);
   plain.evaluate();
   scheduled.evaluate();
-  const auto ck=d.pin("b","CLK"), data=d.pin("b","D");
-  EXPECT_FLOAT_EQ(scheduled.clock_edge(ck,0,0,false).arrival,18);
-  EXPECT_FLOAT_EQ(scheduled.clock_edge(ck,0,0,true).arrival,12);
-  EXPECT_FLOAT_EQ(scheduled.clock_edge(ck,0,1,false).arrival,12);
-  EXPECT_FLOAT_EQ(scheduled.endpoint_setup_slack(data)-plain.endpoint_setup_slack(data),12);
-  EXPECT_FLOAT_EQ(scheduled.hold_slack(data)-plain.hold_slack(data),-18);
-  EXPECT_FALSE(d.read(clocks+"set_clock_latency -source 2 [get_clocks clk]").unsupported.empty());
+  const auto ck = d.pin("b", "CLK"), data = d.pin("b", "D");
+  EXPECT_FLOAT_EQ(scheduled.clock_edge(ck, 0, 0, false).arrival, 18);
+  EXPECT_FLOAT_EQ(scheduled.clock_edge(ck, 0, 0, true).arrival, 12);
+  EXPECT_FLOAT_EQ(scheduled.clock_edge(ck, 0, 1, false).arrival, 12);
+  EXPECT_FLOAT_EQ(scheduled.endpoint_setup_slack(data) - plain.endpoint_setup_slack(data), 12);
+  EXPECT_FLOAT_EQ(scheduled.hold_slack(data) - plain.hold_slack(data), -18);
+  EXPECT_FALSE(d.read(clocks + "set_clock_latency -source 2 [get_clocks clk]").unsupported.empty());
 }
 
 // ---- the Tcl the constraint files are written in ----
@@ -234,7 +234,7 @@ TEST(SdcTcl, StringsFormatAndSearch) {
 // ---- the constraint files of the benchmarks ----
 
 TEST(Sdc, EyerissStyle) {
-  Ports      ports;
+  Ports ports;
   const auto c = ports.read(R"(
 set ::sta_dynamic_loop_breaking 1
 current_design TOP
@@ -271,7 +271,7 @@ set_false_path -from [get_ports reset]
 }
 
 TEST(Sdc, Sha3StyleWithLoadDrivingCellAndFanout) {
-  Ports      ports;
+  Ports ports;
   const auto c = ports.read(R"(
 current_design sha3
 set clk_name  clk
@@ -309,7 +309,7 @@ set_wire_load_mode enclosed
 }
 
 TEST(Sdc, PortsByPatternBitsAndFalseToOutput) {
-  Ports      ports;
+  Ports ports;
   const auto c = ports.read(R"(
 create_clock -name core -period 1000 [get_ports clk]
 set_clock_uncertainty 25 [get_clocks core]
@@ -356,7 +356,7 @@ set_false_path -from [get_ports nothere]
 }
 
 TEST(Sdc, AnUnmatchedQueryCountsOnlyForACommandWithEffect) {
-  Ports      ports;
+  Ports ports;
   // set_ideal_network is accepted without effect, so a net it names that synthesis removed loses nothing.
   const auto ideal = ports.read("create_clock -name c -period 5 [get_ports clk]\nset_ideal_network -no_propagate [get_nets gone_rstn]\n");
   EXPECT_TRUE(ideal.unsupported.empty()) << all(ideal.unsupported);
@@ -365,7 +365,7 @@ TEST(Sdc, AnUnmatchedQueryCountsOnlyForACommandWithEffect) {
 }
 
 TEST(Sdc, MinAndMaxOnlyDelays) {
-  Ports      ports;
+  Ports ports;
   const auto c = ports.read(R"(
 create_clock -name c -period 1000 [get_ports clk]
 set_input_delay -max 300 -clock c [get_ports reset]
@@ -392,7 +392,7 @@ set_output_delay -min 5 -clock c [get_ports z]
 }
 
 TEST(Sdc, WhatIsNotModelledIsListedOnceAndTheScriptGoesOn) {
-  Ports      ports;
+  Ports ports;
   const auto c = ports.read(R"(
 create_clock -name c -period 100 [get_ports clk]
 set_multicycle_path 2 -from [get_ports a*]
@@ -427,10 +427,11 @@ set_output_delay 7 -clock c [get_ports z]
 }
 
 TEST(Sdc, UnitsContinuationAndWaveform) {
-  Ports      ports;
-  const auto c = ports.read("create_clock -name c \\\n -period 2 -waveform [list 0 [expr 2 / 2]] [get_ports clk]\nset_load 3 [all_outputs]\n"
-                            "set_clock_transition -rise -min 0.1 [get_clocks c]\nset_clock_transition -fall -max 0.2 [get_clocks {c}]\n",
-                            {.time_ps = 1000, .capacitance_ff = 1000});
+  Ports ports;
+  const auto c = ports.read(
+      "create_clock -name c \\\n -period 2 -waveform [list 0 [expr 2 / 2]] [get_ports clk]\nset_load 3 [all_outputs]\n"
+      "set_clock_transition -rise -min 0.1 [get_clocks c]\nset_clock_transition -fall -max 0.2 [get_clocks {c}]\n",
+      {.time_ps = 1000, .capacitance_ff = 1000});
   EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
   ASSERT_EQ(c.clocks.size(), 1u);
   EXPECT_FLOAT_EQ(c.clocks[0].period_ps, 2000);
@@ -450,8 +451,8 @@ set_timing_derate -cell_delay -clock -late 1.2
   EXPECT_TRUE(sdc.unsupported.empty()) << all(sdc.unsupported);
   EXPECT_EQ(sdc.clock_derates.cell, (std::array<float, 2>{.95f, 1.2f}));
   EXPECT_EQ(sdc.clock_derates.net, (std::array<float, 2>{.8f, 1.1f}));
-  for (const auto cmd : {"-data -early .8", "-clock -early -rise .8", "-clock -late -cell_check 1.2",
-                         "-clock -early .9 cells", "-clock -early -late 2", "-clock -early 0"}) {
+  for (const auto cmd :
+       {"-data -early .8", "-clock -early -rise .8", "-clock -late -cell_check 1.2", "-clock -early .9 cells", "-clock -early -late 2", "-clock -early 0"}) {
     const auto bad = fast::read_sdc(std::string("set_timing_derate ") + cmd);
     EXPECT_FALSE(bad.unsupported.empty()) << cmd;
     EXPECT_EQ(bad.clock_derates, fast::Clock_derates{}) << cmd;
@@ -490,9 +491,9 @@ set_false_path -through [get_nets u.q]
 // ---- the script as flat commands, for a consumer with its own command handlers (pass.opentimer) ----
 
 TEST(Sdc, FlatCommands) {
-  Ports                  ports;
+  Ports ports;
   const fast::Netlist_design design(*ports.netlist, &ports);
-  const auto             sdc = fast::read_sdc(R"(current_design top
+  const auto sdc = fast::read_sdc(R"(current_design top
 set clk_name core
 set clk_period 1300
 set clk_port [get_ports clk]
@@ -509,7 +510,7 @@ set_max_fanout 8 [current_design]
 set_input_delay $oops -clock core [all_inputs]
 set_load 2 [get_ports {y[1]}]
 )",
-                                      {}, design);
+                                  {}, design);
   std::vector<std::string> text;
   for (const auto& command : sdc.commands) {
     text.push_back(command.error.empty() ? command.text : "error in " + command.name + ": " + command.error);
@@ -549,7 +550,7 @@ struct Two_clocks : Design {
     ffb = cell("FF", "ffb");
     ffc = cell("FF", "ffc");
     inv = cell("INV", "i1");
-    x   = cell("XOR2", "x1");
+    x = cell("XOR2", "x1");
     wire(clk_a, pin("ffa", "CLK"));
     wire(clk_a, pin("ffc", "CLK"));
     wire(clk_b, pin("ffb", "CLK"));
@@ -610,8 +611,8 @@ TEST(Sdc, TwoClocksOfDifferentPeriods) {
 }
 
 TEST(Sdc, FalsePathBetweenClocksLeavesTheOtherPaths) {
-  Two_clocks  d;
-  const auto  blocked = d.read(std::string(two_clock_text) + R"(
+  Two_clocks d;
+  const auto blocked = d.read(std::string(two_clock_text) + R"(
 set_false_path -from [get_clocks b] -to [get_clocks a]
 set_false_path -from [get_clocks a] -to [get_clocks b]
 )");
@@ -650,8 +651,8 @@ set_false_path -from [get_clocks a] -to [get_clocks b]
 TEST(Sdc, AsynchronousClockGroups) {
   Two_clocks d;
   const auto groups = d.read(std::string(two_clock_text) + "set_clock_groups -asynchronous -group [get_clocks a] -group [get_clocks b]\n");
-  const auto paths  = d.read(std::string(two_clock_text)
-                             + "set_false_path -from [get_clocks b] -to [get_clocks a]\nset_false_path -from [get_clocks a] -to [get_clocks b]\n");
+  const auto paths = d.read(std::string(two_clock_text)
+                            + "set_false_path -from [get_clocks b] -to [get_clocks a]\nset_false_path -from [get_clocks a] -to [get_clocks b]\n");
   EXPECT_TRUE(groups.unsupported.empty()) << all(groups.unsupported);
   EXPECT_EQ(groups.setup_relation_ps, paths.setup_relation_ps);
   EXPECT_EQ(groups.hold_relation_ps, paths.hold_relation_ps);
@@ -719,7 +720,7 @@ set_output_delay 100 -clock clk [all_outputs]
   bool has_clk_out = false, has_q = false;
   for (const auto pin : engine.endpoint_pins()) {
     has_clk_out = has_clk_out || pin == clk_out;
-    has_q       = has_q || pin == q;
+    has_q = has_q || pin == q;
   }
   EXPECT_FALSE(has_clk_out);
   EXPECT_TRUE(has_q);
@@ -818,8 +819,10 @@ foreach reset_sync_net {
   EXPECT_FLOAT_EQ(engine.slack(d.pin("ff3", "D")), alone.slack(d.pin("ff3", "D")));
 
   // The same file on a netlist without the net stops at its own error, which is listed.
-  const auto missing = d.read(std::string(exception_clock)
-                              + "set net [get_nets -quiet nope]\nif {[llength $net] == 0} { error \"net nope not found\" }\nset_false_path -through $net\n");
+  const auto missing = d.read(
+      std::string(exception_clock)
+      + "set net [get_nets -quiet nope]\nif {[llength $net] == 0} { error \"net nope not found\" }\nset_false_path -through "
+        "$net\n");
   EXPECT_TRUE(listed(missing.unsupported, "net nope not found")) << all(missing.unsupported);
   EXPECT_TRUE(missing.cut_pins.empty());
 }
@@ -962,8 +965,8 @@ const char* feedthrough_clock = "create_clock -name clk -period 1000 [get_ports 
 
 TEST(Sdc, MaxDelayFromAPortToAPortIsForThatPathOnly) {
   Feedthrough d;
-  const auto  c = d.read(std::string(feedthrough_clock)
-                         + "set_output_delay 100 -clock clk [get_ports out]\nset_max_delay 180 -from [get_ports in] -to [get_ports out]\n");
+  const auto c = d.read(std::string(feedthrough_clock)
+                        + "set_output_delay 100 -clock clk [get_ports out]\nset_max_delay 180 -from [get_ports in] -to [get_ports out]\n");
   EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
   // The port out is also reached from ffq, so the port in launches in a group of its own.
   ASSERT_EQ(c.groups, 2u);
@@ -991,7 +994,7 @@ TEST(Sdc, MaxDelayFromAPortToAPortIsForThatPathOnly) {
 
 TEST(Sdc, MaxDelayMakesAnOutputWithoutADelayAnEndpointOfThatPath) {
   Feedthrough d;
-  const auto  c = d.read(std::string(feedthrough_clock) + "set_max_delay 180 -from [get_ports in] -to [get_ports out]\n");
+  const auto c = d.read(std::string(feedthrough_clock) + "set_max_delay 180 -from [get_ports in] -to [get_ports out]\n");
   EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
   ASSERT_EQ(c.outputs.size(), 1u);
   EXPECT_FALSE(c.outputs[0].clocked);
@@ -1002,7 +1005,7 @@ TEST(Sdc, MaxDelayMakesAnOutputWithoutADelayAnEndpointOfThatPath) {
   EXPECT_FLOAT_EQ(engine.required(d.out_pin, 0, 0, port_group), 180);
   EXPECT_EQ(engine.required(d.out_pin, 0, 0, clock_group), inf);
   // Without -to, every endpoint the port reaches has the delay: the flip-flop (less its setup) and the output.
-  const auto   from_only = d.read(std::string(feedthrough_clock) + "set_max_delay 70 -from [get_ports in]\n");
+  const auto from_only = d.read(std::string(feedthrough_clock) + "set_max_delay 70 -from [get_ports in]\n");
   fast::Engine all_ends(*d.netlist, from_only);
   all_ends.evaluate();
   const auto g = from_only.inputs.at(0).group;
@@ -1029,7 +1032,7 @@ TEST(Sdc, MaxDelayBetweenClocksAndToAPin) {
     const auto both = d.read(std::string(two_clock_text) + "set_max_delay 300 -from [get_clocks a] -to [get_clocks b]\n" + stronger);
     EXPECT_EQ(both.setup_relation_ps[both.clocks[0].group * 2 + 1], inf) << stronger;
     // ... also over a delay to a pin of the other domain.
-    const auto   to_pin = d.read(std::string(two_clock_text) + "set_max_delay 300 -to [get_pins ffb/D]\n" + stronger);
+    const auto to_pin = d.read(std::string(two_clock_text) + "set_max_delay 300 -to [get_pins ffb/D]\n" + stronger);
     fast::Engine unchecked(*d.netlist, to_pin);
     unchecked.evaluate();
     EXPECT_EQ(unchecked.slack(d.pin("ffb", "D")), inf) << stronger;
@@ -1051,9 +1054,9 @@ TEST(Sdc, MaxDelayBetweenClocksAndToAPin) {
 }
 
 TEST(Sdc, ClockExceptionsUseTheSelectedLaunchAndCapturePeriods) {
-  Two_clocks        d;
-  const std::string base  = std::string(two_clock_text) + "set_multicycle_path 2 -from [get_clocks a] -to [get_clocks b]\n";
-  const auto        setup = d.read(base);
+  Two_clocks d;
+  const std::string base = std::string(two_clock_text) + "set_multicycle_path 2 -from [get_clocks a] -to [get_clocks b]\n";
+  const auto setup = d.read(base);
   ASSERT_TRUE(setup.unsupported.empty()) << all(setup.unsupported);
   const auto ab = setup.clocks[0].group * 2 + 1;
   EXPECT_FLOAT_EQ(setup.setup_relation_ps.at(ab), 2000);
@@ -1099,7 +1102,7 @@ TEST(Sdc, DrivingCellAddsItsLoadDependentDelay) {
   d.wire(d.pin("i1", "Y"), d.pin("ff", "D"));
   d.netlist->finalize();
   const std::string text = "create_clock -name clk -period 1000 [get_ports clk]\nset_input_delay 100 -clock clk [get_ports a]\n";
-  const auto        c    = d.read(text + "set_driving_cell -lib_cell BUF -pin Y [get_ports a]\n");
+  const auto c = d.read(text + "set_driving_cell -lib_cell BUF -pin Y [get_ports a]\n");
   EXPECT_TRUE(c.unsupported.empty()) << all(c.unsupported);
   fast::Engine engine(*d.netlist, c);
   engine.evaluate();
@@ -1114,7 +1117,7 @@ TEST(Sdc, DrivingCellAddsItsLoadDependentDelay) {
 
   // A larger inverter loads the port more: the edit moves the launch of the port with it.
   const auto before = engine.arrival(a, 0, 0);
-  const auto mark   = engine.mark();
+  const auto mark = engine.mark();
   engine.resize_cell(d.cell_by["i1"], d.types.find("INV2"));
   engine.settle();
   EXPECT_NEAR(engine.arrival(a, 0, 0), 100 + 2 * 4, 1e-3);
@@ -1136,7 +1139,7 @@ TEST(Sdc, FanoutLimitOfTheDesign) {
   }
   d.netlist->finalize();
   const std::string text = "create_clock -name clk -period 1000 [get_ports clk]\n";
-  fast::Engine      within(*d.netlist, d.read(text + "set_max_fanout 3 [current_design]\n"));
+  fast::Engine within(*d.netlist, d.read(text + "set_max_fanout 3 [current_design]\n"));
   within.evaluate();
   EXPECT_EQ(within.report().fanout_violations, 0u);
   fast::Engine over(*d.netlist, d.read(text + "set_max_fanout 2 [current_design]\n"));

@@ -7,7 +7,7 @@ namespace livehd::usyn {
 uint64_t Resource_observation::sample(uint64_t footprint) {
   ++samples;
   unavailable += footprint == 0;
-  peak_bytes   = std::max(peak_bytes, footprint);
+  peak_bytes = std::max(peak_bytes, footprint);
   return footprint;
 }
 

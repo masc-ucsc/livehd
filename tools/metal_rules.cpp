@@ -10,9 +10,9 @@
 
 int main(int argc, char** argv) {
   try {
-    std::vector<std::string>             lefs;
+    std::vector<std::string> lefs;
     std::vector<livehd::physical::Shape> shapes;
-    std::string                          def;
+    std::string def;
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
       if (++i == argc) {
@@ -25,8 +25,8 @@ int main(int argc, char** argv) {
         def = value;
       } else if (key == "--shape") {
         livehd::physical::Shape shape;
-        std::istringstream      input(value);
-        std::string             trailing;
+        std::istringstream input(value);
+        std::string trailing;
         if (!(input >> shape.layer >> shape.rect.xl >> shape.rect.yl >> shape.rect.xh >> shape.rect.yh) || input >> trailing) {
           throw std::invalid_argument("--shape needs 'layer xl yl xh yh' in DEF DBU");
         }
@@ -38,12 +38,12 @@ int main(int argc, char** argv) {
     if (lefs.empty() || def.empty() || shapes.empty()) {
       throw std::invalid_argument("metal_rules requires --lef, --def and --shape");
     }
-    const auto                                 tech = livehd::physical::read_lef(lefs);
-    const auto                                 fp   = livehd::physical::read_def(def);
+    const auto tech = livehd::physical::read_lef(lefs);
+    const auto fp = livehd::physical::read_def(def);
     const livehd::physical::Signal_metal_rules rules(tech, fp);
-    rapidjson::StringBuffer                    buffer;
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> out(buffer);
-    const auto                                 result = [&](const livehd::physical::Rule_check& check) {
+    const auto result = [&](const livehd::physical::Rule_check& check) {
       out.StartObject();
       out.Key("accepted");
       out.Bool(check.legal);

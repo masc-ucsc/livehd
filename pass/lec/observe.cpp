@@ -8,8 +8,8 @@
 #include <cstdlib>
 
 #include "absl/container/flat_hash_set.h"
-#include "debug_env.hpp"
 #include "bv_words.hpp"
+#include "debug_env.hpp"
 
 namespace livehd::lec {
 
@@ -68,8 +68,8 @@ int cmp_bits(const Bits& a, const Bits& b, bool is_signed) {
 
 std::optional<Bits> eval_node(const cvc5::Term& t, const std::vector<const std::optional<Bits>*>& ch) {
   const auto kind = t.getKind();
-  auto       get  = [&](size_t i) -> const Bits* { return i < ch.size() && ch[i]->has_value() ? &**ch[i] : nullptr; };
-  auto       all  = [&]() {
+  auto get = [&](size_t i) -> const Bits* { return i < ch.size() && ch[i]->has_value() ? &**ch[i] : nullptr; };
+  auto all = [&]() {
     for (size_t i = 0; i < ch.size(); ++i) {
       if (get(i) == nullptr) {
         return false;
@@ -81,7 +81,7 @@ std::optional<Bits> eval_node(const cvc5::Term& t, const std::vector<const std::
   switch (kind) {
     case cvc5::Kind::CONST_BITVECTOR: {
       std::string s = t.getBitVectorValue(2);
-      Bits        r(s.size());
+      Bits r(s.size());
       for (size_t i = 0; i < s.size(); ++i) {
         r[s.size() - 1 - i] = s[i] == '1' ? 1 : 0;
       }
@@ -146,10 +146,8 @@ std::optional<Bits> eval_node(const cvc5::Term& t, const std::vector<const std::
       return r;
     }
     case cvc5::Kind::IMPLIES : return Bits{static_cast<uint8_t>((a[0] == 0 || (*get(1))[0] != 0) ? 1 : 0)};
-    case cvc5::Kind::EQUAL:
-      return Bits{static_cast<uint8_t>(std::all_of(ch.begin() + 1, ch.end(), [&](const auto& b) { return **b == a; }))};
-    case cvc5::Kind::DISTINCT:
-      return Bits{static_cast<uint8_t>(bv_words::all_distinct(ch.size(), [&](size_t i, size_t j) { return *get(i) == *get(j); }))};
+    case cvc5::Kind::EQUAL   : return Bits{static_cast<uint8_t>(std::all_of(ch.begin() + 1, ch.end(), [&](const auto& b) { return **b == a; }))};
+    case cvc5::Kind::DISTINCT: return Bits{static_cast<uint8_t>(bv_words::all_distinct(ch.size(), [&](size_t i, size_t j) { return *get(i) == *get(j); }))};
     case cvc5::Kind::BITVECTOR_ULT:
     case cvc5::Kind::BITVECTOR_ULE:
     case cvc5::Kind::BITVECTOR_UGT:
@@ -158,10 +156,10 @@ std::optional<Bits> eval_node(const cvc5::Term& t, const std::vector<const std::
     case cvc5::Kind::BITVECTOR_SLE:
     case cvc5::Kind::BITVECTOR_SGT:
     case cvc5::Kind::BITVECTOR_SGE: {
-      const bool sg = kind == cvc5::Kind::BITVECTOR_SLT || kind == cvc5::Kind::BITVECTOR_SLE || kind == cvc5::Kind::BITVECTOR_SGT
-                      || kind == cvc5::Kind::BITVECTOR_SGE;
-      const int  c  = cmp_bits(a, *get(1), sg);
-      bool       r  = false;
+      const bool sg
+          = kind == cvc5::Kind::BITVECTOR_SLT || kind == cvc5::Kind::BITVECTOR_SLE || kind == cvc5::Kind::BITVECTOR_SGT || kind == cvc5::Kind::BITVECTOR_SGE;
+      const int c = cmp_bits(a, *get(1), sg);
+      bool r = false;
       switch (kind) {
         case cvc5::Kind::BITVECTOR_ULT:
         case cvc5::Kind::BITVECTOR_SLT: r = c < 0; break;
@@ -191,7 +189,7 @@ std::optional<Bits> eval_node(const cvc5::Term& t, const std::vector<const std::
     }
     case cvc5::Kind::BITVECTOR_ZERO_EXTEND:
     case cvc5::Kind::BITVECTOR_SIGN_EXTEND: {
-      Bits          r   = a;
+      Bits r = a;
       const uint8_t ext = kind == cvc5::Kind::BITVECTOR_SIGN_EXTEND && !a.empty() ? a.back() : 0;
       r.resize(static_cast<size_t>(w), ext);
       return r;
@@ -207,9 +205,9 @@ std::optional<Bits> eval_node(const cvc5::Term& t, const std::vector<const std::
     case cvc5::Kind::BITVECTOR_SHL :
     case cvc5::Kind::BITVECTOR_LSHR:
     case cvc5::Kind::BITVECTOR_ASHR: {
-      const int     n    = amount_of(*get(1), w);
+      const int n = amount_of(*get(1), w);
       const uint8_t fill = kind == cvc5::Kind::BITVECTOR_ASHR && !a.empty() ? a.back() : 0;
-      Bits          r(a.size(), kind == cvc5::Kind::BITVECTOR_SHL ? 0 : fill);
+      Bits r(a.size(), kind == cvc5::Kind::BITVECTOR_SHL ? 0 : fill);
       for (int i = 0; i < w; ++i) {
         const int src = kind == cvc5::Kind::BITVECTOR_SHL ? i - n : i + n;
         if (src >= 0 && src < w) {
@@ -228,7 +226,7 @@ std::optional<Bits> eval_node(const cvc5::Term& t, const std::vector<const std::
     case cvc5::Kind::BITVECTOR_MULT:
     case cvc5::Kind::BITVECTOR_UDIV:
     case cvc5::Kind::BITVECTOR_UREM: {
-      auto                  acc = pack_bits(a);
+      auto acc = pack_bits(a);
       std::vector<uint64_t> result(acc.size());
       for (size_t k = 1; k < ch.size(); ++k) {
         auto b = pack_bits(*get(k));
@@ -281,12 +279,12 @@ int Bit_set::highest() const {
 }
 
 Bit_set Bit_set::merge(const Bit_set& o) {
-  Bit_set      fresh(width_);
+  Bit_set fresh(width_);
   const size_t n = std::min(words_.size(), o.words_.size());
   for (size_t i = 0; i < n; ++i) {
-    const uint64_t add  = o.words_[i] & ~words_[i];
-    fresh.words_[i]     = add;
-    words_[i]          |= add;
+    const uint64_t add = o.words_[i] & ~words_[i];
+    fresh.words_[i] = add;
+    words_[i] |= add;
   }
   return fresh;
 }
@@ -351,8 +349,8 @@ int Bit_demand::width_of(const cvc5::Term& t) {
 Bit_demand::Slot& Bit_demand::slot(const cvc5::Term& t) {
   auto [it, fresh] = slots_.try_emplace(t);
   if (fresh) {
-    const int w        = width_of(t);
-    it->second.seen    = Bit_set(w);
+    const int w = width_of(t);
+    it->second.seen = Bit_set(w);
     it->second.pending = Bit_set(w);
   }
   return it->second;
@@ -362,8 +360,8 @@ void Bit_demand::push(const cvc5::Term& t, const Bit_set& d) {
   if (!d.any()) {
     return;
   }
-  auto& s     = slot(t);
-  auto  added = s.seen.merge(d);
+  auto& s = slot(t);
+  auto added = s.seen.merge(d);
   if (!added.any()) {
     return;
   }
@@ -393,8 +391,8 @@ void Bit_demand::run(const Target_cb& cb) {
   while (!work_.empty()) {
     const cvc5::Term t = work_.back();
     work_.pop_back();
-    auto& s   = slot(t);
-    s.queued  = false;
+    auto& s = slot(t);
+    s.queued = false;
     Bit_set d = s.pending;
     s.pending = Bit_set(d.width());
     if (!d.any()) {
@@ -407,10 +405,10 @@ void Bit_demand::run(const Target_cb& cb) {
     if (ground_.eval(t)) {
       continue;  // a comptime value: no symbol below to observe
     }
-    const size_t n    = t.getNumChildren();
-    const int    w    = d.width();
-    auto         all  = [&](const cvc5::Term& c) { demand_all(c); };
-    auto         same = [&](const cvc5::Term& c, const Bit_set& b) {
+    const size_t n = t.getNumChildren();
+    const int w = d.width();
+    auto all = [&](const cvc5::Term& c) { demand_all(c); };
+    auto same = [&](const cvc5::Term& c, const Bit_set& b) {
       if (width_of(c) == b.width()) {
         push(c, b);
       } else {
@@ -424,7 +422,7 @@ void Bit_demand::run(const Target_cb& cb) {
       case cvc5::Kind::CONST_BOOLEAN    : break;
       case cvc5::Kind::BITVECTOR_EXTRACT: {
         const int lo = static_cast<int>(t.getOp()[1].getUInt32Value());
-        Bit_set   c(width_of(t[0]));
+        Bit_set c(width_of(t[0]));
         for (int i : d.bits()) {
           c.set(i + lo);
         }
@@ -435,7 +433,7 @@ void Bit_demand::run(const Target_cb& cb) {
         int base = 0;  // the LAST operand holds the low bits
         for (size_t k = n; k-- > 0;) {
           const int cw = width_of(t[k]);
-          Bit_set   c(cw);
+          Bit_set c(cw);
           for (int i : d.bits()) {
             if (i >= base && i < base + cw) {
               c.set(i - base);
@@ -459,9 +457,9 @@ void Bit_demand::run(const Target_cb& cb) {
       case cvc5::Kind::BITVECTOR_NOR : {
         // A constant operand bit that DOMINATES (0 for and, 1 for or) fixes the
         // result bit: no other operand's bit there is needed.
-        const bool    is_and = t.getKind() == cvc5::Kind::BITVECTOR_AND || t.getKind() == cvc5::Kind::BITVECTOR_NAND;
-        const uint8_t dom    = is_and ? 0 : 1;
-        Bit_set       live   = d;
+        const bool is_and = t.getKind() == cvc5::Kind::BITVECTOR_AND || t.getKind() == cvc5::Kind::BITVECTOR_NAND;
+        const uint8_t dom = is_and ? 0 : 1;
+        Bit_set live = d;
         for (size_t k = 0; k < n; ++k) {
           const auto& cv = ground_.eval(t[k]);
           if (!cv || cv->size() != static_cast<size_t>(w)) {
@@ -497,8 +495,8 @@ void Bit_demand::run(const Target_cb& cb) {
       case cvc5::Kind::BITVECTOR_ZERO_EXTEND:
       case cvc5::Kind::BITVECTOR_SIGN_EXTEND: {
         const int cw = width_of(t[0]);
-        Bit_set   c(cw);
-        bool      high = false;
+        Bit_set c(cw);
+        bool high = false;
         for (int i : d.bits()) {
           if (i < cw) {
             c.set(i);
@@ -514,7 +512,7 @@ void Bit_demand::run(const Target_cb& cb) {
       }
       case cvc5::Kind::BITVECTOR_REPEAT: {
         const int cw = width_of(t[0]);
-        Bit_set   c(cw);
+        Bit_set c(cw);
         for (int i : d.bits()) {
           c.set(i % cw);
         }
@@ -523,9 +521,9 @@ void Bit_demand::run(const Target_cb& cb) {
       }
       case cvc5::Kind::BITVECTOR_ROTATE_LEFT :
       case cvc5::Kind::BITVECTOR_ROTATE_RIGHT: {
-        const int  r    = static_cast<int>(t.getOp()[0].getUInt32Value() % static_cast<uint32_t>(std::max(1, w)));
+        const int r = static_cast<int>(t.getOp()[0].getUInt32Value() % static_cast<uint32_t>(std::max(1, w)));
         const bool left = t.getKind() == cvc5::Kind::BITVECTOR_ROTATE_LEFT;
-        Bit_set    c(w);
+        Bit_set c(w);
         for (int i : d.bits()) {
           c.set(left ? (i - r + w) % w : (i + r) % w);
         }
@@ -535,7 +533,7 @@ void Bit_demand::run(const Target_cb& cb) {
       case cvc5::Kind::BITVECTOR_SHL :
       case cvc5::Kind::BITVECTOR_LSHR:
       case cvc5::Kind::BITVECTOR_ASHR: {
-        int     amount = 0;
+        int amount = 0;
         Bit_set c(w);
         if (const auto& av = ground_.eval(t[1]); av) {
           amount = amount_of(*av, w);
@@ -579,24 +577,23 @@ void Bit_demand::run(const Target_cb& cb) {
   }
 }
 
-absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re, const Encoded& ie,
-                                                              const std::vector<Obs_candidate>& cands) {
+absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re, const Encoded& ie, const std::vector<Obs_candidate>& cands) {
   const Encoded* enc[2] = {&re, &ie};
-  Bit_demand     eng[2];
+  Bit_demand eng[2];
   struct Cut {
-    int     w[2]  = {0, 0};
-    int     w_min = 0;
-    Bit_set keep;           // positions < w_min tied + compared
-    bool    whole = false;  // a demand above w_min: keep the full cut
+    int w[2] = {0, 0};
+    int w_min = 0;
+    Bit_set keep;        // positions < w_min tied + compared
+    bool whole = false;  // a demand above w_min: keep the full cut
   };
-  std::vector<Cut>                 cuts(cands.size());
+  std::vector<Cut> cuts(cands.size());
   absl::flat_hash_set<std::string> cand_next;
   for (size_t i = 0; i < cands.size(); ++i) {
     auto& c = cuts[i];
-    c.w[0]  = cands[i].cur[0].width;
-    c.w[1]  = cands[i].cur[1].width;
+    c.w[0] = cands[i].cur[0].width;
+    c.w[1] = cands[i].cur[1].width;
     c.w_min = std::min(c.w[0], c.w[1]);
-    c.keep  = Bit_set(c.w_min);
+    c.keep = Bit_set(c.w_min);
     for (int s = 0; s < 2; ++s) {
       eng[s].add_target(cands[i].cur[s].term, static_cast<int>(i));
     }
@@ -606,7 +603,7 @@ absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re,
   // Roots: every obligation other than a candidate's next state.
   for (int s = 0; s < 2; ++s) {
     const Encoded& e = *enc[s];
-    auto&          g = eng[s];
+    auto& g = eng[s];
     for (const auto& [name, v] : e.outputs) {
       if (cand_next.contains(name)) {
         continue;
@@ -668,7 +665,7 @@ absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re,
     }
     for (int s = 0; s < 2; ++s) {
       const Val& nx = cands[i].next[s];
-      Bit_set    nb(nx.width);
+      Bit_set nb(nx.width);
       for (int b : add.bits()) {
         nb.set(b);
       }
@@ -695,7 +692,7 @@ absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re,
   if (dbg) {
     // Roots only: which cut bits each side's obligations read directly.
     for (int s = 0; s < 2; ++s) {
-      Bit_demand           probe = eng[s];
+      Bit_demand probe = eng[s];
       std::vector<Bit_set> seen;
       for (const auto& c : cands) {
         seen.emplace_back(c.cur[s].width);
@@ -703,19 +700,13 @@ absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re,
       probe.run([&](int id, const Bit_set& nb) { seen[static_cast<size_t>(id)].merge(nb); });
       for (size_t i = 0; i < cands.size(); ++i) {
         std::string list;
-        int         shown = 0;
+        int shown = 0;
         for (int b : seen[i].bits()) {
           if (shown++ < 64) {
             list += std::to_string(b) + ",";
           }
         }
-        std::fprintf(stderr,
-                     "[LEC_OBS] side %d roots read %d/%d bit(s) of %s {%s}\n",
-                     s,
-                     seen[i].count(),
-                     seen[i].width(),
-                     cands[i].key.c_str(),
-                     list.c_str());
+        std::fprintf(stderr, "[LEC_OBS] side %d roots read %d/%d bit(s) of %s {%s}\n", s, seen[i].count(), seen[i].width(), cands[i].key.c_str(), list.c_str());
       }
     }
   }
@@ -750,9 +741,9 @@ absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re,
       continue;
     }
     Obs_plan p;
-    p.w_ref  = c.w[0];
+    p.w_ref = c.w[0];
     p.w_impl = c.w[1];
-    p.keep   = c.keep.bits();
+    p.keep = c.keep.bits();
     out.emplace(cands[i].key, std::move(p));
   }
   return out;
@@ -761,17 +752,17 @@ absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re,
 absl::flat_hash_map<std::string, Bit_set> state_bit_demand(const Encoded& e, const std::vector<std::string>& keys) {
   struct Cut {
     std::string key;
-    Val         cur, next;
-    Bit_set     seen;
+    Val cur, next;
+    Bit_set seen;
   };
-  std::vector<Cut>                 cuts;
+  std::vector<Cut> cuts;
   absl::flat_hash_set<std::string> cut_next;
-  Bit_demand                       eng;
+  Bit_demand eng;
   for (const auto& key : keys) {
     const auto cur = e.inputs.find(key);
     const auto nxt = e.outputs.find(std::string("\x01nxt:") + key);
-    if (cur == e.inputs.end() || nxt == e.outputs.end() || cur->second.term.isNull() || nxt->second.term.isNull()
-        || cur->second.width != nxt->second.width || cur->second.width <= 0) {
+    if (cur == e.inputs.end() || nxt == e.outputs.end() || cur->second.term.isNull() || nxt->second.term.isNull() || cur->second.width != nxt->second.width
+        || cur->second.width <= 0) {
       continue;
     }
     eng.add_target(cur->second.term, static_cast<int>(cuts.size()));
@@ -834,7 +825,7 @@ absl::flat_hash_map<std::string, Bit_set> state_bit_demand(const Encoded& e, con
   while (progress) {
     progress = false;
     eng.run([&](int id, const Bit_set& nb) {
-      auto&   c = cuts[static_cast<size_t>(id)];
+      auto& c = cuts[static_cast<size_t>(id)];
       Bit_set b(c.cur.width);
       for (int x : nb.bits()) {
         b.set(x);
@@ -864,10 +855,10 @@ Val free_unkept_bits(cvc5::TermManager& tm, const Val& v, int width, const std::
   }
   // Runs from the LSB up; the concat wants MSB first.
   std::vector<cvc5::Term> parts;
-  int                     lo = 0;
+  int lo = 0;
   while (lo < width) {
-    const uint8_t k  = kept[static_cast<size_t>(lo)];
-    int           hi = lo;
+    const uint8_t k = kept[static_cast<size_t>(lo)];
+    int hi = lo;
     while (hi + 1 < width && kept[static_cast<size_t>(hi + 1)] == k) {
       ++hi;
     }
@@ -889,7 +880,7 @@ Val free_unkept_bits(cvc5::TermManager& tm, const Val& v, int width, const std::
 
 cvc5::Term extract_kept(cvc5::TermManager& tm, const cvc5::Term& t, const std::vector<int>& keep) {
   std::vector<cvc5::Term> parts;  // LSB-first runs, reversed below
-  size_t                  i = 0;
+  size_t i = 0;
   while (i < keep.size()) {
     size_t j = i;
     while (j + 1 < keep.size() && keep[j + 1] == keep[j] + 1) {

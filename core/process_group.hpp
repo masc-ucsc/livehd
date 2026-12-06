@@ -15,7 +15,7 @@ inline void kill_tree(pid_t p) {
 
 struct Parent_watch {
   pid_t parent;
-  bool  own_group;
+  bool own_group;
 };
 
 inline void* parent_watch_main(void* arg) {
@@ -40,7 +40,7 @@ inline void* parent_watch_main(void* arg) {
 // start a detached thread that ends the worker's group once `parent` is gone.
 // A failed thread start only loses the parent-death cleanup, never a verdict.
 inline void watch_parent(pid_t parent) {
-  const bool     own_group = ::setpgid(0, 0) == 0;
+  const bool own_group = ::setpgid(0, 0) == 0;
   pthread_attr_t attr;
   if (::pthread_attr_init(&attr) != 0) {
     return;
@@ -49,7 +49,7 @@ inline void watch_parent(pid_t parent) {
   // Keep the platform default stack: linked libraries' static TLS can exceed
   // 64 KiB, in which case pthread_create rejects a smaller stack with EINVAL
   // and no parent-death watchdog runs. It still counts against RLIMIT_AS.
-  auto*     w = new Parent_watch{parent, own_group};
+  auto* w = new Parent_watch{parent, own_group};
   pthread_t t;
   if (::pthread_create(&t, &attr, parent_watch_main, w) != 0) {
     delete w;

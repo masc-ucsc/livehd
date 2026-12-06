@@ -12,7 +12,7 @@ namespace dp = DreamPlace::native;
 namespace {
 dp::Design fixture(const std::vector<double>& lanes = {10, 20, 40, 30}) {
   dp::Design d;
-  d.layout      = {0, 0, 1000, 100, 1, 1};
+  d.layout = {0, 0, 1000, 100, 1, 1};
   d.num_movable = 8;
   for (double x : {20., 980.}) {
     for (double y : lanes) {
@@ -28,7 +28,7 @@ dp::Design fixture(const std::vector<double>& lanes = {10, 20, 40, 30}) {
   d.node_size_x.insert(d.node_size_x.end(), {10, 0});
   d.node_size_y.insert(d.node_size_y.end(), {10, 0});
   d.node_macro.assign(10, 0);
-  d.node_macro[8]      = 1;
+  d.node_macro[8] = 1;
   d.flat_net2pin_start = {0};
   for (int bit = 0; bit < 4; ++bit) {
     d.pin2node.insert(d.pin2node.end(), {bit, bit + 4});
@@ -44,25 +44,23 @@ dp::Design fixture(const std::vector<double>& lanes = {10, 20, 40, 30}) {
   return d;
 }
 Region_mesh mesh(const dp::Design& d) { return Region_mesh::build(d, {}, {}, {.max_cells = 4, .merge_um = 0}, 1); }
-Busorder    make_order(const dp::Design& d) {
+Busorder make_order(const dp::Design& d) {
   const auto router = [](const std::vector<Busorder_point>& pins) {
-    const auto    tree = steiner_tree(pins);
+    const auto tree = steiner_tree(pins);
     Busorder_tree edges;
     for (auto [a, b] : tree.edges) {
       edges.emplace_back(tree.points[a], tree.points[b]);
     }
     return edges;
   };
-  return Busorder(d,
-                  mesh(d),
+  return Busorder(d, mesh(d),
                   {
                       {"bus",  1},
                       {"bus",  2},
                       {"bus", 20},
                       {"bus", 21}
   },
-                  router,
-                  1);
+                  router, 1);
 }
 }  // namespace
 
@@ -79,7 +77,7 @@ TEST(Busorder, AcceptsBothDirectionsAndExcludesMaskedNets) {
            std::vector<double>{10, 20, 30, 40},
            std::vector<double>{40, 30, 20, 10}
   }) {
-    auto d     = fixture(lanes);
+    auto d = fixture(lanes);
     auto order = make_order(d);
     order.observe(d, "before");
     ASSERT_GT(order.samples().back().groups, 0u);
@@ -95,7 +93,7 @@ TEST(Busorder, AcceptsBothDirectionsAndExcludesMaskedNets) {
   EXPECT_EQ(order.samples().back().groups, 0u);  // masked nets are never measured
 }
 TEST(Busorder, CoincidentCrossingsAreNotCountedAsUntangled) {
-  auto d     = fixture();
+  auto d = fixture();
   auto order = make_order(d);
   order.observe(d, "before");
   const auto count = order.samples().back().initially_unordered;

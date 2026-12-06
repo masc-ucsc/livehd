@@ -70,25 +70,25 @@ void defiOrdered::Destroy() {
 }
 
 void defiOrdered::Init() {
-  num_       = 0;
+  num_ = 0;
   allocated_ = 32;
-  inst_      = (char**)malloc(sizeof(char*) * 32);
-  in_        = (char**)malloc(sizeof(char*) * 32);
-  out_       = (char**)malloc(sizeof(char*) * 32);
-  bits_      = (int*)malloc(sizeof(int) * 32);
+  inst_ = (char**)malloc(sizeof(char*) * 32);
+  in_ = (char**)malloc(sizeof(char*) * 32);
+  out_ = (char**)malloc(sizeof(char*) * 32);
+  bits_ = (int*)malloc(sizeof(int) * 32);
 }
 
 void defiOrdered::bump() {
-  int    max = allocated_ * 2;
-  int    i;
-  char** nin   = (char**)malloc(sizeof(char*) * max);
-  char** nout  = (char**)malloc(sizeof(char*) * max);
+  int max = allocated_ * 2;
+  int i;
+  char** nin = (char**)malloc(sizeof(char*) * max);
+  char** nout = (char**)malloc(sizeof(char*) * max);
   char** ninst = (char**)malloc(sizeof(char*) * max);
-  int*   nbits = (int*)malloc(sizeof(int) * max);
+  int* nbits = (int*)malloc(sizeof(int) * max);
 
   for (i = 0; i < num_; i++) {
-    nin[i]   = in_[i];
-    nout[i]  = out_[i];
+    nin[i] = in_[i];
+    nout[i] = out_[i];
     ninst[i] = inst_[i];
     nbits[i] = bits_[i];
   }
@@ -97,10 +97,10 @@ void defiOrdered::bump() {
   free((char*)(out_));
   free((char*)(bits_));
   allocated_ = max;
-  inst_      = ninst;
-  in_        = nin;
-  out_       = nout;
-  bits_      = nbits;
+  inst_ = ninst;
+  in_ = nin;
+  out_ = nout;
+  bits_ = nbits;
 }
 
 void defiOrdered::addOrdered(const char* inst) {
@@ -109,8 +109,8 @@ void defiOrdered::addOrdered(const char* inst) {
   }
   inst_[num_] = (char*)malloc(strlen(inst) + 1);
   strcpy(inst_[num_], defData->DEFCASE(inst));
-  in_[num_]   = 0;
-  out_[num_]  = 0;
+  in_[num_] = 0;
+  out_[num_] = 0;
   bits_[num_] = -1;
   num_ += 1;
 }
@@ -140,31 +140,31 @@ int* defiOrdered::bits() const { return bits_; }
 defiScanchain::defiScanchain(defrData* data) : defData(data) { Init(); }
 
 void defiScanchain::Init() {
-  name_       = (char*)malloc(32);
+  name_ = (char*)malloc(32);
   nameLength_ = 32;
 
-  numOrdered_          = 0;
+  numOrdered_ = 0;
   numOrderedAllocated_ = 4;
-  ordered_             = (defiOrdered**)malloc(sizeof(defiOrdered*) * 4);
+  ordered_ = (defiOrdered**)malloc(sizeof(defiOrdered*) * 4);
 
-  numFloating_          = 0;
+  numFloating_ = 0;
   numFloatingAllocated_ = 4;
-  floatInst_            = (char**)malloc(sizeof(char*) * 4);
-  floatIn_              = (char**)malloc(sizeof(char*) * 4);
-  floatOut_             = (char**)malloc(sizeof(char*) * 4);
-  floatBits_            = (int*)malloc(sizeof(int) * 4);
+  floatInst_ = (char**)malloc(sizeof(char*) * 4);
+  floatIn_ = (char**)malloc(sizeof(char*) * 4);
+  floatOut_ = (char**)malloc(sizeof(char*) * 4);
+  floatBits_ = (int*)malloc(sizeof(int) * 4);
 
-  stopInst_     = 0;
-  stopPin_      = 0;
-  startInst_    = 0;
-  startPin_     = 0;
-  hasStart_     = 0;
-  hasStop_      = 0;
-  commonInPin_  = 0;
+  stopInst_ = 0;
+  stopPin_ = 0;
+  startInst_ = 0;
+  startPin_ = 0;
+  hasStart_ = 0;
+  hasStop_ = 0;
+  commonInPin_ = 0;
   commonOutPin_ = 0;
   hasPartition_ = 0;
-  partName_     = 0;
-  maxBits_      = -1;
+  partName_ = 0;
+  maxBits_ = -1;
 }
 
 void defiScanchain::clear() {
@@ -209,20 +209,20 @@ void defiScanchain::clear() {
     free(commonOutPin_);
   }
 
-  stopInst_     = 0;
-  stopPin_      = 0;
-  startInst_    = 0;
-  startPin_     = 0;
-  hasStart_     = 0;
-  hasStop_      = 0;
-  commonInPin_  = 0;
+  stopInst_ = 0;
+  stopPin_ = 0;
+  startInst_ = 0;
+  startPin_ = 0;
+  hasStart_ = 0;
+  hasStop_ = 0;
+  commonInPin_ = 0;
   commonOutPin_ = 0;
   hasPartition_ = 0;
   if (partName_) {
     free((char*)(partName_));
   }
   partName_ = 0;
-  maxBits_  = -1;
+  maxBits_ = -1;
 }
 
 void defiScanchain::Destroy() {
@@ -244,7 +244,7 @@ void defiScanchain::setName(const char* name) {
 
   if (len > nameLength_) {
     free(name_);
-    name_       = (char*)malloc(len);
+    name_ = (char*)malloc(len);
     nameLength_ = len;
   }
   strcpy(name_, defData->DEFCASE(name));
@@ -254,45 +254,45 @@ const char* defiScanchain::name() const { return name_; }
 
 void defiScanchain::addFloatingInst(const char* name) {
   if (numFloating_ >= numFloatingAllocated_) {
-    int    max = 2 * numFloatingAllocated_;
-    int    i;
+    int max = 2 * numFloatingAllocated_;
+    int i;
     char** ninst = (char**)malloc(sizeof(char*) * max);
-    char** nin   = (char**)malloc(sizeof(char*) * max);
-    char** nout  = (char**)malloc(sizeof(char*) * max);
-    int*   nbits = (int*)malloc(sizeof(int) * max);
+    char** nin = (char**)malloc(sizeof(char*) * max);
+    char** nout = (char**)malloc(sizeof(char*) * max);
+    int* nbits = (int*)malloc(sizeof(int) * max);
     for (i = 0; i < numFloating_; i++) {
       ninst[i] = floatInst_[i];
-      nin[i]   = floatIn_[i];
-      nout[i]  = floatOut_[i];
+      nin[i] = floatIn_[i];
+      nout[i] = floatOut_[i];
       nbits[i] = floatBits_[i];
     }
     free((char*)(floatInst_));
     free((char*)(floatIn_));
     free((char*)(floatOut_));
     free((char*)(floatBits_));
-    floatInst_            = ninst;
-    floatOut_             = nout;
-    floatIn_              = nin;
-    floatBits_            = nbits;
+    floatInst_ = ninst;
+    floatOut_ = nout;
+    floatIn_ = nin;
+    floatBits_ = nbits;
     numFloatingAllocated_ = max;
   }
 
   floatInst_[numFloating_] = (char*)malloc(strlen(name) + 1);
   strcpy(floatInst_[numFloating_], defData->DEFCASE(name));
-  floatIn_[numFloating_]   = 0;
-  floatOut_[numFloating_]  = 0;
+  floatIn_[numFloating_] = 0;
+  floatOut_[numFloating_] = 0;
   floatBits_[numFloating_] = -1;
   numFloating_ += 1;
 }
 
 void defiScanchain::addFloatingIn(const char* name) {
-  int len                    = strlen(name) + 1;
+  int len = strlen(name) + 1;
   floatIn_[numFloating_ - 1] = (char*)malloc(len);
   strcpy(floatIn_[numFloating_ - 1], defData->DEFCASE(name));
 }
 
 void defiScanchain::addFloatingOut(const char* name) {
-  int len                     = strlen(name) + 1;
+  int len = strlen(name) + 1;
   floatOut_[numFloating_ - 1] = (char*)malloc(len);
   strcpy(floatOut_[numFloating_ - 1], defData->DEFCASE(name));
 }
@@ -323,18 +323,18 @@ void defiScanchain::addOrderedList() {
   defiOrdered* o;
 
   if (numOrdered_ == numOrderedAllocated_) {
-    int           max = 2 * numOrderedAllocated_;
-    int           i;
+    int max = 2 * numOrderedAllocated_;
+    int i;
     defiOrdered** no = (defiOrdered**)malloc(sizeof(defiOrdered*) * max);
     for (i = 0; i < numOrdered_; i++) {
       no[i] = ordered_[i];
     }
     free((char*)(ordered_));
-    ordered_             = no;
+    ordered_ = no;
     numOrderedAllocated_ = max;
   }
 
-  o                     = new defiOrdered(defData);
+  o = new defiOrdered(defData);
   ordered_[numOrdered_] = o;
   o->Init();
   numOrdered_ += 1;
@@ -343,16 +343,15 @@ void defiScanchain::addOrderedList() {
 void defiScanchain::setStart(const char* inst, const char* pin) {
   int len;
   if (startInst_) {
-    defiError(0,
-              6150,
+    defiError(0, 6150,
               "ERROR (DEFPARS-6150): The START statement in the SCANCHAINS has defined more than one time in the SCANCHAINS "
               "statement.\nUpdate the DEF file to only one START statement and then try again.",
               defData);
   }
-  len        = strlen(inst) + 1;
+  len = strlen(inst) + 1;
   startInst_ = (char*)malloc(len);
   strcpy(startInst_, defData->DEFCASE(inst));
-  len       = strlen(pin) + 1;
+  len = strlen(pin) + 1;
   startPin_ = (char*)malloc(len);
   strcpy(startPin_, defData->DEFCASE(pin));
   hasStart_ = 1;
@@ -361,16 +360,15 @@ void defiScanchain::setStart(const char* inst, const char* pin) {
 void defiScanchain::setStop(const char* inst, const char* pin) {
   int len;
   if (stopInst_) {
-    defiError(0,
-              6151,
+    defiError(0, 6151,
               "ERROR (DEFPARS-6151): The STOP statment in the SCANCHAINS has defined more than one time in the SCANCHAINS "
               "statement.\nUpdate the DEF file to only one STOP statement and then try again.",
               defData);
   }
-  len       = strlen(inst) + 1;
+  len = strlen(inst) + 1;
   stopInst_ = (char*)malloc(len);
   strcpy(stopInst_, defData->DEFCASE(inst));
-  len      = strlen(pin) + 1;
+  len = strlen(pin) + 1;
   stopPin_ = (char*)malloc(len);
   strcpy(stopPin_, defData->DEFCASE(pin));
   hasStop_ = 1;
@@ -383,7 +381,7 @@ void defiScanchain::setPartition(const char* partName, int maxBits) {
   }
   partName_ = (char*)malloc(strlen(partName) + 1);
   strcpy(partName_, defData->DEFCASE(partName));
-  maxBits_      = maxBits;
+  maxBits_ = maxBits;
   hasPartition_ = 1;
 }
 
@@ -430,12 +428,12 @@ int defiScanchain::numOrderedLists() const { return numOrdered_; }
 void defiScanchain::ordered(int index, int* size, char*** inst, char*** inPin, char*** outPin, int** bits) const {
   defiOrdered* o;
   if (index >= 0 && index <= numOrdered_) {
-    o       = ordered_[index];
-    *size   = o->num();
-    *inst   = o->inst();
-    *inPin  = o->in();
+    o = ordered_[index];
+    *size = o->num();
+    *inst = o->inst();
+    *inPin = o->in();
     *outPin = o->out();
-    *bits   = o->bits();
+    *bits = o->bits();
   } else {
     *size = 10;
     *inst = 0;
@@ -443,21 +441,21 @@ void defiScanchain::ordered(int index, int* size, char*** inst, char*** inPin, c
 }
 
 void defiScanchain::floating(int* size, char*** inst, char*** inPin, char*** outPin, int** bits) const {
-  *size   = numFloating_;
-  *inst   = floatInst_;
-  *inPin  = floatIn_;
+  *size = numFloating_;
+  *inst = floatInst_;
+  *inPin = floatIn_;
   *outPin = floatOut_;
-  *bits   = floatBits_;
+  *bits = floatBits_;
 }
 
 void defiScanchain::setCommonOut(const char* pin) {
-  int len       = strlen(pin) + 1;
+  int len = strlen(pin) + 1;
   commonOutPin_ = (char*)malloc(len);
   strcpy(commonOutPin_, defData->DEFCASE(pin));
 }
 
 void defiScanchain::setCommonIn(const char* pin) {
-  int len      = strlen(pin) + 1;
+  int len = strlen(pin) + 1;
   commonInPin_ = (char*)malloc(len);
   strcpy(commonInPin_, defData->DEFCASE(pin));
 }
@@ -477,10 +475,10 @@ void defiScanchain::print(FILE* f) const {
   char** inst;
   char** in;
   char** out;
-  int*   bits;
-  int    num;
-  int    i;
-  int    h;
+  int* bits;
+  int num;
+  int i;
+  int h;
 
   fprintf(f, "Scan chain '%s'  %d things\n", name(), hasStart() + hasStop() + numFloating_ + numOrderedLists());
 
@@ -496,24 +494,14 @@ void defiScanchain::print(FILE* f) const {
 
   floating(&num, &inst, &in, &out, &bits);
   for (i = 0; i < num; i++) {
-    fprintf(f,
-            "  floating '%s' IN=%s  OUT=%s BITS=%d\n",
-            inst[i],
-            in[i] ? in[i] : "NIL",
-            out[i] ? out[i] : "NIL",
-            bits[i] ? bits[i] : 0);
+    fprintf(f, "  floating '%s' IN=%s  OUT=%s BITS=%d\n", inst[i], in[i] ? in[i] : "NIL", out[i] ? out[i] : "NIL", bits[i] ? bits[i] : 0);
   }
 
   for (i = 0; i < numOrderedLists(); i++) {
     ordered(i, &num, &inst, &in, &out, &bits);
     fprintf(f, "  %d ordered\n", i);
     for (h = 0; h < num; h++) {
-      fprintf(f,
-              "        '%s' IN=%s OUT=%s BITS=%d\n",
-              inst[h],
-              in[h] ? in[h] : "NIL",
-              out[h] ? out[h] : "NIL",
-              bits[h] ? bits[h] : 0);
+      fprintf(f, "        '%s' IN=%s OUT=%s BITS=%d\n", inst[h], in[h] ? in[h] : "NIL", out[h] ? out[h] : "NIL", bits[h] ? bits[h] : 0);
     }
   }
 

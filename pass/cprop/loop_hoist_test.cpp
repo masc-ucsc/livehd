@@ -14,8 +14,8 @@ namespace gu = livehd::graph_util;
 struct Fixture {
   std::shared_ptr<hhds::Graph> parent;
   std::shared_ptr<hhds::Graph> body;
-  hhds::Node_class             loop;
-  hhds::Node_class             plain;  // an ordinary instance of the same body, when requested
+  hhds::Node_class loop;
+  hhds::Node_class plain;  // an ordinary instance of the same body, when requested
 };
 
 size_t count_op(const std::shared_ptr<hhds::Graph>& g, Ntype_op op) {
@@ -47,7 +47,7 @@ Fixture make(std::string_view tag, bool with_plain_call) {
   }
   body_io->set_bits("i", 4);
   auto body = body_io->create_graph();
-  auto t    = gu::create_typed_node(*body, Ntype_op::Not);
+  auto t = gu::create_typed_node(*body, Ntype_op::Not);
   body->get_input_pin("inv").connect_sink(t.create_sink_pin(0));
   gu::set_ubits(t.create_driver_pin(0), 8);
   auto m = gu::create_typed_node(*body, Ntype_op::And);
@@ -74,7 +74,7 @@ Fixture make(std::string_view tag, bool with_plain_call) {
   auto loop = gu::create_typed_node(*parent, Ntype_op::Sub);
   loop.set_name("u_loop");
   hhds::Subnode_loop desc;
-  desc.count       = 4;
+  desc.count = 4;
   desc.index_input = hhds::Port_id{1};
   loop.set_subnode(body_io, desc);
   parent->get_input_pin("x").connect_sink(loop.create_sink_pin(0));
@@ -168,7 +168,7 @@ TEST(LoopHoist, InvariantConeMovesToEveryParentOnce) {
 // simulator's inline evaluator). Both stay in the body.
 TEST(LoopHoist, WiringOnlyAndUnsizedConesStay) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_loop_hoist_wiring");
-  auto  body_io = lib.create_io("wiring_body");
+  auto body_io = lib.create_io("wiring_body");
   body_io->add_input("inv", 0);
   body_io->add_input("i", 1);
   body_io->add_input("acc_in", 2);
@@ -203,9 +203,9 @@ TEST(LoopHoist, WiringOnlyAndUnsizedConesStay) {
   parent_io->set_bits("x", 8);
   parent_io->set_bits("result", 8);
   auto parent = parent_io->create_graph();
-  auto loop   = gu::create_typed_node(*parent, Ntype_op::Sub);
+  auto loop = gu::create_typed_node(*parent, Ntype_op::Sub);
   hhds::Subnode_loop desc;
-  desc.count       = 4;
+  desc.count = 4;
   desc.index_input = hhds::Port_id{1};
   loop.set_subnode(body_io, desc);
   parent->get_input_pin("x").connect_sink(loop.create_sink_pin(0));
@@ -226,7 +226,7 @@ TEST(LoopHoist, WiringOnlyAndUnsizedConesStay) {
 // A body that is also called as an ordinary Sub has no invariant inputs for
 // that call, so it is left alone entirely.
 TEST(LoopHoist, BodyWithAPlainCallIsLeftAlone) {
-  auto       f     = make("mixed", true);
+  auto f = make("mixed", true);
   const auto stats = livehd::cprop::hoist_loop_invariants({f.parent, f.body});
   EXPECT_EQ(stats.hoisted_values, 0u);
   EXPECT_EQ(count_op(f.body, Ntype_op::Not), 1u);
@@ -239,9 +239,9 @@ TEST(LoopHoist, BodyWithAPlainCallIsLeftAlone) {
 // instantiates, or a body itself out of scope, is left alone.
 TEST(LoopHoist, PartialScopeHoistsUnlessAnOutsideGraphInstantiatesTheBody) {
   {
-    auto  f     = make("partial_unrelated", false);
-    auto& lib   = livehd::Hhds_graph_library::instance("lgdb_loop_hoist_partial_unrelated");
-    auto  oio   = lib.create_io("partial_unrelated_other");
+    auto f = make("partial_unrelated", false);
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_loop_hoist_partial_unrelated");
+    auto oio = lib.create_io("partial_unrelated_other");
     oio->add_input("a", 0);
     oio->add_output("b", 1);
     auto other = oio->create_graph();
@@ -252,9 +252,9 @@ TEST(LoopHoist, PartialScopeHoistsUnlessAnOutsideGraphInstantiatesTheBody) {
     EXPECT_EQ(count_op(f.body, Ntype_op::Not), 0u);
   }
   {
-    auto  f   = make("partial_caller", false);
+    auto f = make("partial_caller", false);
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_loop_hoist_partial_caller");
-    auto  oio = lib.create_io("partial_caller_other");
+    auto oio = lib.create_io("partial_caller_other");
     oio->add_input("x", 0);
     oio->add_input("seed", 1);
     oio->add_output("r", 2);
@@ -262,10 +262,10 @@ TEST(LoopHoist, PartialScopeHoistsUnlessAnOutsideGraphInstantiatesTheBody) {
     oio->set_bits("seed", 8);
     oio->set_bits("r", 8);
     auto other = oio->create_graph();
-    auto sub   = gu::create_typed_node(*other, Ntype_op::Sub);
+    auto sub = gu::create_typed_node(*other, Ntype_op::Sub);
     sub.set_name("u_other");
     hhds::Subnode_loop desc;
-    desc.count       = 2;
+    desc.count = 2;
     desc.index_input = hhds::Port_id{1};
     sub.set_subnode(f.body->get_io(), desc);
     other->get_input_pin("x").connect_sink(sub.create_sink_pin(0));
@@ -282,7 +282,7 @@ TEST(LoopHoist, PartialScopeHoistsUnlessAnOutsideGraphInstantiatesTheBody) {
     EXPECT_EQ(f.body->get_io()->get_input_pin_decls().size(), 3u);
   }
   {
-    auto       f     = make("partial_body", false);
+    auto f = make("partial_body", false);
     const auto stats = livehd::cprop::hoist_loop_invariants({f.parent});
     EXPECT_EQ(stats.hoisted_values, 0u) << "a body outside the scope is never rewritten";
     EXPECT_EQ(count_op(f.body, Ntype_op::Not), 1u);

@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "handoff_pins.hpp"
 
 #include <tuple>
@@ -12,11 +14,11 @@ ph::Technology technology() {
   ph::Technology tech;
   tech.manufacturing_grid = .001;
   for (const auto& name : {"M4", "M5"}) {
-    auto& layer         = tech.layers[name];
-    layer.width         = .020;
-    layer.direction     = name == std::string("M4") ? "HORIZONTAL" : "VERTICAL";
-    layer.rules.loaded  = true;
-    layer.rules.area    = .002;
+    auto& layer = tech.layers[name];
+    layer.width = .020;
+    layer.direction = name == std::string("M4") ? "HORIZONTAL" : "VERTICAL";
+    layer.rules.loaded = true;
+    layer.rules.area = .002;
     layer.rules.spacing = {
         {.020, {}, {}}
     };
@@ -26,7 +28,7 @@ ph::Technology technology() {
 }
 ph::Floorplan floorplan() {
   ph::Floorplan fp;
-  fp.die    = {0, 0, 1000, 1000};
+  fp.die = {0, 0, 1000, 1000};
   fp.tracks = {
       {"Y", "M4", 10, 10, 100},
       {"X", "M5", 10, 10, 100}
@@ -42,7 +44,7 @@ ph::Floorplan floorplan() {
 }  // namespace
 TEST(HandoffPins, AlignsPreferredTracksAndAreaWithoutChangingFixedPins) {
   const auto tech = technology();
-  const auto fp   = floorplan();
+  const auto fp = floorplan();
   const auto pins = handoff_pins(tech, fp, "M4", "M5");
   ASSERT_EQ(pins.size(), fp.terminals.size());
   EXPECT_EQ(pins[0].x, 110);
@@ -54,7 +56,7 @@ TEST(HandoffPins, AlignsPreferredTracksAndAreaWithoutChangingFixedPins) {
   const ph::Signal_metal_rules rules(tech, fp);
   for (const auto& pin : pins) {
     ASSERT_EQ(pin.shapes.size(), 1);
-    auto shape     = pin.shapes[0];
+    auto shape = pin.shapes[0];
     shape.rect.xl += pin.x;
     shape.rect.xh += pin.x;
     shape.rect.yl += pin.y;
@@ -70,8 +72,7 @@ TEST(HandoffPins, AlignsPreferredTracksAndAreaWithoutChangingFixedPins) {
 }
 TEST(HandoffPins, ReservesPowerAndOtherPinSpacing) {
   auto fp = floorplan();
-  fp.terminals.push_back(
-      {.name = "VDD", .net = "VDD", .status = ph::Status::FIXED, .shapes = {{"M5", {100, 0, 120, 200}}}, .use = "POWER"});
+  fp.terminals.push_back({.name = "VDD", .net = "VDD", .status = ph::Status::FIXED, .shapes = {{"M5", {100, 0, 120, 200}}}, .use = "POWER"});
   const auto pins = handoff_pins(technology(), fp, "M4", "M5");
   EXPECT_EQ(pins[0].x, 10);  // Same distance as 210; deterministic lower-track tie.
   EXPECT_EQ(pins[1].x, 210);
@@ -85,14 +86,13 @@ TEST(HandoffPins, IsolatedRectangularPinMeetsMinimumEnclosedArea) {
   fp.rows.push_back({.site = "unithd"});
   const auto pins = handoff_pins(tech, fp, "M4", "M5");
   EXPECT_EQ(pins, handoff_pins(technology(), floorplan(), "M4", "M5"));
-  fp.terminals.push_back({.name = "left_fixed", .net = "left", .x = 50, .y = 110,
-                          .status = ph::Status::FIXED, .shapes = {{"M4", {-10, -10, 10, 10}}}});
+  fp.terminals.push_back({.name = "left_fixed", .net = "left", .x = 50, .y = 110, .status = ph::Status::FIXED, .shapes = {{"M4", {-10, -10, 10, 10}}}});
   EXPECT_EQ(handoff_pins(tech, fp, "M4", "M5")[2].y, 210);
 }
 // Without an area rule a pin of width alone would be a square between the tracks of the layers below and above
 // (nangate45 metal5: 0.14 um against metal4's 0.28 um pitch); it spans the closer crossing pitch instead.
 TEST(HandoffPins, PinSpansACrossingTrackOfTheNeighbouringLayers) {
-  auto tech           = technology();
+  auto tech = technology();
   tech.routing_layers = {"M3", "M4", "M5", "M6"};
   for (const auto& [name, horizontal, pitch] : {
            std::tuple{"M3", false,  .1},
@@ -100,7 +100,7 @@ TEST(HandoffPins, PinSpansACrossingTrackOfTheNeighbouringLayers) {
            {"M5", false,  .2},
            {"M6",  true,  .3}
   }) {
-    auto& layer     = tech.layers[name];
+    auto& layer = tech.layers[name];
     layer.direction = horizontal ? "HORIZONTAL" : "VERTICAL";
     layer.pitch_x = layer.pitch_y = pitch;
   }
@@ -118,7 +118,7 @@ TEST(HandoffPins, PinSpansACrossingTrackOfTheNeighbouringLayers) {
 // 0.29 um below the top): a pin flush with an edge that its length would leave without a crossing track reaches to the
 // nearest one, at that edge alone.
 TEST(HandoffPins, PinReachesTheNearestCrossingTrackAtItsEdge) {
-  auto tech           = technology();
+  auto tech = technology();
   tech.routing_layers = {"M3", "M4", "M5", "M6"};
   for (const auto& [name, horizontal, pitch] : {
            std::tuple{"M3", false,  .1},
@@ -126,7 +126,7 @@ TEST(HandoffPins, PinReachesTheNearestCrossingTrackAtItsEdge) {
            {"M5", false,  .2},
            {"M6",  true,  .3}
   }) {
-    auto& layer     = tech.layers[name];
+    auto& layer = tech.layers[name];
     layer.direction = horizontal ? "HORIZONTAL" : "VERTICAL";
     layer.pitch_x = layer.pitch_y = pitch;
   }
@@ -145,7 +145,7 @@ TEST(HandoffPins, MissingTracksAndUnsupportedRulesFailWithoutChangingInput) {
   auto fp = floorplan();
   fp.tracks.clear();
   EXPECT_THROW(handoff_pins(technology(), fp, "M4", "M5"), std::invalid_argument);
-  fp        = floorplan();
+  fp = floorplan();
   auto tech = technology();
   tech.layers["M4"].rules.unsupported.insert("unknown rule");
   EXPECT_THROW(handoff_pins(tech, fp, "M4", "M5"), std::invalid_argument);
@@ -154,7 +154,7 @@ TEST(HandoffPins, MissingTracksAndUnsupportedRulesFailWithoutChangingInput) {
 // An edge with more pins than legal tracks (nangate45 floonoc: as many pins as metal5 tracks on an edge, and the power
 // grid's metal5 pads take some): the leftover pin takes the nearest legal track of the nearest other edge.
 TEST(HandoffPins, PinsBeyondAnEdgesTracksSpillToTheNextEdge) {
-  auto fp      = floorplan();
+  auto fp = floorplan();
   fp.tracks[0] = {.axis = "Y", .layer = "M4", .start = 10, .count = 3, .step = 10};  // M4 at 10, 20, 30: room for one pin
   fp.terminals = {
       {.name = "l0", .net = "l0", .x = 0, .y = 15, .status = ph::Status::PLACED},
@@ -166,11 +166,11 @@ TEST(HandoffPins, PinsBeyondAnEdgesTracksSpillToTheNextEdge) {
   EXPECT_EQ(pins[1].shapes.at(0).layer, "M5") << "spilled to the bottom edge, the nearer other edge";
   EXPECT_EQ(pins[1].y, 50);
   const ph::Signal_metal_rules rules(technology(), fp);
-  ph::Shape                    b = pins[1].shapes[0];
-  b.rect                         = b.rect.translated(pins[1].x, pins[1].y);
+  ph::Shape b = pins[1].shapes[0];
+  b.rect = b.rect.translated(pins[1].x, pins[1].y);
   EXPECT_TRUE(rules.rectangle(b).legal);
   // with room on the edge nothing spills
-  fp.tracks[0]    = {.axis = "Y", .layer = "M4", .start = 10, .count = 100, .step = 10};
+  fp.tracks[0] = {.axis = "Y", .layer = "M4", .start = 10, .count = 100, .step = 10};
   const auto room = handoff_pins(technology(), fp, "M4", "M5");
   EXPECT_EQ(room[1].shapes.at(0).layer, "M4");
 }

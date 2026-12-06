@@ -47,7 +47,7 @@ class Parallel_boundary : public testing::TestWithParam<bool> {};
 
 TEST_P(Parallel_boundary, PreservesDeclaredUpperBitAcrossExtraction) {
   hhds::GraphLibrary library;
-  auto               body_io = library.create_io("body");
+  auto body_io = library.create_io("body");
   body_io->add_input("hoist", 1);
   body_io->set_bits("hoist", 2);
   body_io->set_unsign("hoist", true);
@@ -59,7 +59,7 @@ TEST_P(Parallel_boundary, PreservesDeclaredUpperBitAcrossExtraction) {
   body_io->add_output("next", 4);
   body_io->set_bits("next", 1);
   body_io->set_unsign("next", true);
-  auto body  = body_io->create_graph();
+  auto body = body_io->create_graph();
   auto hoist = body->get_input_pin("hoist");
   gu::set_ubits(hoist, 2);
   gu::set_sbits(body->get_input_pin("index"), 2);
@@ -86,13 +86,13 @@ TEST_P(Parallel_boundary, PreservesDeclaredUpperBitAcrossExtraction) {
   // two bits wide. Creating a new one-bit interface here discarded bit 1.
   gu::set_ubits(hoist, 1);
   auto combined = op(*body, Ntype_op::Or, {hoist, constant(*body, 1)}, 2);
-  auto high     = op(*body, Ntype_op::EQ, {combined, constant(*body, 3)}, 1);
+  auto high = op(*body, Ntype_op::EQ, {combined, constant(*body, 3)}, 1);
   op(*body, Ntype_op::Or, {body->get_input_pin("carry"), high}, 1).connect_sink(body->get_output_pin("next"));
 
-  auto               parent   = top(library, "parent");
-  auto               instance = gu::create_typed_node(*parent, Ntype_op::Sub);
+  auto parent = top(library, "parent");
+  auto instance = gu::create_typed_node(*parent, Ntype_op::Sub);
   hhds::Subnode_loop descriptor;
-  descriptor.count       = 2;
+  descriptor.count = 2;
   descriptor.index_input = 2;
   instance.set_subnode(body_io, descriptor);
   parent->get_input_pin("hoist").connect_sink(instance.create_sink_pin(1));
@@ -107,11 +107,10 @@ TEST_P(Parallel_boundary, PreservesDeclaredUpperBitAcrossExtraction) {
   ASSERT_TRUE(prepare_loop_bodies(definitions, true, prepared));
   ASSERT_EQ(prepared.expanded, 1);
   ASSERT_FALSE(prepared.shared_bodies.empty());
-  auto reference          = top(library, "reference");
+  auto reference = top(library, "reference");
   auto reference_combined = op(*reference, Ntype_op::Or, {reference->get_input_pin("hoist"), constant(*reference, 1)}, 2);
-  auto reference_high     = op(*reference, Ntype_op::EQ, {reference_combined, constant(*reference, 3)}, 1);
-  op(*reference, Ntype_op::Or, {reference->get_input_pin("seed"), reference_high}, 1)
-      .connect_sink(reference->get_output_pin("result"));
+  auto reference_high = op(*reference, Ntype_op::EQ, {reference_combined, constant(*reference, 3)}, 1);
+  op(*reference, Ntype_op::Or, {reference->get_input_pin("seed"), reference_high}, 1).connect_sink(reference->get_output_pin("result"));
   absl::flat_hash_map<hhds::Gid, hhds::Graph*> callees;
   for (const auto& graph : definitions) {
     callees.emplace(graph->get_gid(), graph.get());
@@ -120,7 +119,7 @@ TEST_P(Parallel_boundary, PreservesDeclaredUpperBitAcrossExtraction) {
     callees.emplace(graph->get_gid(), graph.get());
   }
   lec::Lec_options options;
-  options.engine     = "ind";
+  options.engine = "ind";
   const auto checked = lec::prove_equal(reference.get(), parent.get(), options, &callees);
   EXPECT_EQ(checked.verdict, lec::Verdict::Proven) << checked.detail << ' ' << checked.witness;
 }

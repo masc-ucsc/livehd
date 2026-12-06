@@ -15,10 +15,10 @@
 namespace gu = livehd::graph_util;
 namespace {
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  hhds::Pin_class              x, s;
-  hhds::Node_class             mux;
+  hhds::Pin_class x, s;
+  hhds::Node_class mux;
   Fixture(std::string_view name) {
     auto io = lib.create_io(name);
     io->add_input("x", 1);
@@ -53,7 +53,7 @@ TEST(Satopt, SharedHotmuxBlasterUsesEveryControlBit) {
   gu::create_const(*f.g, *Dlop::create_integer(255)).connect_sink(f.mux.create_sink_pin(1));
   gu::create_const(*f.g, *Dlop::create_integer(0)).connect_sink(f.mux.create_sink_pin(2));
   struct Boolean {
-    int        values[2] = {0, 1};
+    int values[2] = {0, 1};
     const int* zero() const { return &values[0]; }
     const int* one() const { return &values[1]; }
     const int* inv(const int* a) const { return &values[*a ^ 1]; }
@@ -63,20 +63,13 @@ TEST(Satopt, SharedHotmuxBlasterUsesEveryControlBit) {
   } ops;
   for (int input = 0; input < 256; ++input) {
     std::vector<const int*> slots(8);
-    auto                    read = [&](const hhds::Pin_class& p, int bit) {
+    auto read = [&](const hhds::Pin_class& p, int bit) {
       const bool value = p.is_const() ? gu::const_of(p).bit_test(bit) : ((input >> bit) & 1) != 0;
       return value ? ops.one() : ops.zero();
     };
-    auto refuse = [](const hhds::Node_class&,
-                     std::string_view,
-                     std::string_view,
-                     std::string_view,
-                     std::string_view       = {},
-                     const hhds::Pin_class& = {},
-                     std::string_view       = {}) { throw std::runtime_error("unsupported test cell"); };
-    auto shift  = [](const hhds::Node_class&, std::string_view, const Dlop&, const hhds::Pin_class&) {
-      throw std::runtime_error("unsupported test shift");
-    };
+    auto refuse = [](const hhds::Node_class&, std::string_view, std::string_view, std::string_view, std::string_view = {}, const hhds::Pin_class& = {},
+                     std::string_view = {}) { throw std::runtime_error("unsupported test cell"); };
+    auto shift = [](const hhds::Node_class&, std::string_view, const Dlop&, const hhds::Pin_class&) { throw std::runtime_error("unsupported test shift"); };
     livehd::synth::blast_comb(f.mux, 8, slots, ops, read, {}, {}, {}, refuse, shift);
     for (const int* value : slots) {
       EXPECT_EQ(*value, input != 0) << input;
@@ -86,9 +79,9 @@ TEST(Satopt, SharedHotmuxBlasterUsesEveryControlBit) {
 
 namespace {
 struct Select_fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  hhds::Pin_class              x, y, w, clk;
+  hhds::Pin_class x, y, w, clk;
   explicit Select_fixture(std::string_view name) {
     auto io = lib.create_io(name);
     io->add_input("x", 1);
@@ -103,10 +96,10 @@ struct Select_fixture {
     io->set_bits("o", 8);
     io->add_output("p", 6);
     io->set_bits("p", 9);
-    g   = io->create_graph();
-    x   = input("x", 8);
-    y   = input("y", 8);
-    w   = input("w", 32);
+    g = io->create_graph();
+    x = input("x", 8);
+    y = input("y", 8);
+    w = input("w", 32);
     clk = input("clk", 1);
   }
   // The IO declaration and the pin must agree: cvc5 seeds an input from its
@@ -128,9 +121,30 @@ struct Select_fixture {
     return out;
   }
   // x + 1 never equals x and is always greater than it: cprop sees neither.
-  hhds::Pin_class next() { return op(Ntype_op::Sum, {{0, x}, {0, konst(1)}}, 9); }
-  hhds::Pin_class never() { return op(Ntype_op::EQ, {{0, x}, {0, next()}}, 1); }
-  hhds::Pin_class always() { return op(Ntype_op::LT, {{0, x}, {1, next()}}, 1); }
+  hhds::Pin_class next() {
+    return op(Ntype_op::Sum,
+              {
+                  {0,        x},
+                  {0, konst(1)}
+    },
+              9);
+  }
+  hhds::Pin_class never() {
+    return op(Ntype_op::EQ,
+              {
+                  {0,      x},
+                  {0, next()}
+    },
+              1);
+  }
+  hhds::Pin_class always() {
+    return op(Ntype_op::LT,
+              {
+                  {0,      x},
+                  {1, next()}
+    },
+              1);
+  }
   hhds::Node_class mux(const hhds::Pin_class& sel) {
     auto m = gu::create_typed_node(*g, Ntype_op::Mux);
     sel.connect_sink(m.create_sink_pin(0));
@@ -159,8 +173,7 @@ struct Select_fixture {
     return n;
   }
 };
-hhds::Pin_class node_op(hhds::Graph& g, Ntype_op kind, std::initializer_list<std::pair<hhds::Port_id, hhds::Pin_class>> ins,
-                        int bits) {
+hhds::Pin_class node_op(hhds::Graph& g, Ntype_op kind, std::initializer_list<std::pair<hhds::Port_id, hhds::Pin_class>> ins, int bits) {
   auto n = gu::create_typed_node(g, kind);
   for (const auto& [pid, p] : ins) {
     p.connect_sink(gu::setup_sink_pid(n, pid));
@@ -201,12 +214,17 @@ bool is_const(const hhds::Node_class& n, hhds::Port_id pid, int64_t value) {
 
 TEST(SatoptSelect, NeverTrueMuxSelectIsTiedAndItsDeadConeDeleted) {
   Select_fixture f("select_never");
-  auto           sum = f.next();
+  auto sum = f.next();
   gu::set_ubits(sum, 9);
   sum.connect_sink(f.g->get_output_pin("p"));
-  auto sel = f.op(Ntype_op::EQ, {{0, f.x}, {0, sum}}, 1);
-  auto m   = f.mux(sel);
-  auto s   = livehd::satopt::optimize_selects({f.g});
+  auto sel = f.op(Ntype_op::EQ,
+                  {
+                      {0, f.x},
+                      {0, sum}
+  },
+                  1);
+  auto m = f.mux(sel);
+  auto s = livehd::satopt::optimize_selects({f.g});
   EXPECT_EQ(s.proven, 1);
   EXPECT_EQ(s.muxes, 1);
   EXPECT_TRUE(is_const(m, 0, 0));
@@ -218,12 +236,22 @@ TEST(SatoptSelect, NeverTrueMuxSelectIsTiedAndItsDeadConeDeleted) {
 
 TEST(SatoptSelect, AlwaysTrueHotmuxControlWinsOverLaterArms) {
   Select_fixture f("select_hotmux");
-  auto           hot = gu::create_typed_node(*f.g, Ntype_op::Hotmux);
-  f.op(Ntype_op::Ror, {{0, f.y}}, 1).connect_sink(hot.create_sink_pin(0));
+  auto hot = gu::create_typed_node(*f.g, Ntype_op::Hotmux);
+  f.op(Ntype_op::Ror,
+       {
+           {0, f.y}
+  },
+       1)
+      .connect_sink(hot.create_sink_pin(0));
   f.x.connect_sink(hot.create_sink_pin(1));
   f.always().connect_sink(hot.create_sink_pin(2));
   f.y.connect_sink(hot.create_sink_pin(3));
-  f.op(Ntype_op::Ror, {{0, f.x}}, 1).connect_sink(hot.create_sink_pin(4));
+  f.op(Ntype_op::Ror,
+       {
+           {0, f.x}
+  },
+       1)
+      .connect_sink(hot.create_sink_pin(4));
   f.konst(7).connect_sink(hot.create_sink_pin(5));
   f.x.connect_sink(hot.create_sink_pin(6));
   auto out = hot.create_driver_pin(0);
@@ -246,7 +274,7 @@ TEST(SatoptSelect, AlwaysTrueHotmuxControlWinsOverLaterArms) {
 
 TEST(SatoptSelect, BodylessSubOutputStays) {
   Select_fixture f("select_sub");
-  auto           child = f.lib.create_io("select_sub_child");
+  auto child = f.lib.create_io("select_sub_child");
   child->add_output("q", 1);
   child->set_bits("q", 8);
   child->set_unsign("q", true);
@@ -255,9 +283,19 @@ TEST(SatoptSelect, BodylessSubOutputStays) {
   auto q = sub.create_driver_pin(1);
   gu::set_ubits(q, 8);
   // No body to descend into, and cvc5 cannot encode an opaque output.
-  auto next = f.op(Ntype_op::Sum, {{0, q}, {0, f.konst(1)}}, 9);
-  auto m    = f.mux(f.op(Ntype_op::EQ, {{0, q}, {0, next}}, 1));
-  auto s    = livehd::satopt::optimize_selects({f.g});
+  auto next = f.op(Ntype_op::Sum,
+                   {
+                       {0,          q},
+                       {0, f.konst(1)}
+  },
+                   9);
+  auto m = f.mux(f.op(Ntype_op::EQ,
+                      {
+                          {0,    q},
+                          {0, next}
+  },
+                      1));
+  auto s = livehd::satopt::optimize_selects({f.g});
   EXPECT_EQ(s.survivors, 1);
   EXPECT_EQ(s.proven, 0);
   EXPECT_FALSE(m.create_sink_pin(0).get_driver_pin().is_const());
@@ -265,11 +303,21 @@ TEST(SatoptSelect, BodylessSubOutputStays) {
 
 TEST(SatoptSelect, CalleeBodyIsDescended) {
   Select_fixture f("select_callee");
-  auto           inc = callee(f.lib, "select_callee_inc", 9, [](hhds::Graph& g, const hhds::Pin_class& a) {
-    return node_op(g, Ntype_op::Sum, {{0, a}, {0, gu::create_const(g, *Dlop::create_integer(1))}}, 9);
+  auto inc = callee(f.lib, "select_callee_inc", 9, [](hhds::Graph& g, const hhds::Pin_class& a) {
+    return node_op(g, Ntype_op::Sum,
+                   {
+                       {0, a},
+                       {0, gu::create_const(g, *Dlop::create_integer(1))}
+    },
+                   9);
   });
   // x < inc(a=x).q holds only through the callee's body and its input binding.
-  auto m = f.mux(f.op(Ntype_op::LT, {{0, f.x}, {1, instance(*f.g, inc, f.x, 9)}}, 1));
+  auto m = f.mux(f.op(Ntype_op::LT,
+                      {
+                          {0, f.x},
+                          {1, instance(*f.g, inc, f.x, 9)}
+  },
+                      1));
   auto s = livehd::satopt::optimize_selects({f.g});
   EXPECT_EQ(s.proven, 1);
   EXPECT_TRUE(is_const(m, 0, 1));
@@ -278,13 +326,23 @@ TEST(SatoptSelect, CalleeBodyIsDescended) {
 
 TEST(SatoptSelect, CalleeConstantPassesTheSeeds) {
   Select_fixture f("select_callee_const");
-  auto           zero = callee(f.lib, "select_callee_zero", 8, [](hhds::Graph& g, const hhds::Pin_class& a) {
-    return node_op(g, Ntype_op::And, {{0, a}, {0, gu::create_const(g, *Dlop::create_integer(0))}}, 8);
+  auto zero = callee(f.lib, "select_callee_zero", 8, [](hhds::Graph& g, const hhds::Pin_class& a) {
+    return node_op(g, Ntype_op::And,
+                   {
+                       {0, a},
+                       {0, gu::create_const(g, *Dlop::create_integer(0))}
+    },
+                   8);
   });
   // A free (undescended) callee output would be random, so the seeds would
   // reject this before cvc5 saw it.
   auto q = instance(*f.g, zero, f.x, 8);
-  auto m = f.mux(f.op(Ntype_op::EQ, {{0, q}, {0, f.konst(0)}}, 1));
+  auto m = f.mux(f.op(Ntype_op::EQ,
+                      {
+                          {0,          q},
+                          {0, f.konst(0)}
+  },
+                      1));
   auto s = livehd::satopt::optimize_selects({f.g});
   EXPECT_EQ(s.survivors, 1);
   EXPECT_EQ(s.proven, 1);
@@ -293,7 +351,7 @@ TEST(SatoptSelect, CalleeConstantPassesTheSeeds) {
 
 TEST(SatoptSelect, InstancesKeepSeparateState) {
   Select_fixture f("select_callee_state");
-  auto           reg = callee(f.lib, "select_callee_reg", 8, [](hhds::Graph& g, const hhds::Pin_class& a) {
+  auto reg = callee(f.lib, "select_callee_reg", 8, [](hhds::Graph& g, const hhds::Pin_class& a) {
     auto flop = gu::create_typed_node(g, Ntype_op::Flop);
     a.connect_sink(flop.create_sink_pin(3));
     auto q = flop.create_driver_pin(0);
@@ -302,8 +360,18 @@ TEST(SatoptSelect, InstancesKeepSeparateState) {
   });
   auto q1 = instance(*f.g, reg, f.x, 8);
   auto q2 = instance(*f.g, reg, f.x, 8);
-  auto eq = f.op(Ntype_op::EQ, {{0, q1}, {0, q2}}, 1);
-  auto same = f.op(Ntype_op::EQ, {{0, q1}, {0, q1}}, 1);
+  auto eq = f.op(Ntype_op::EQ,
+                 {
+                     {0, q1},
+                     {0, q2}
+  },
+                 1);
+  auto same = f.op(Ntype_op::EQ,
+                   {
+                       {0, q1},
+                       {0, q1}
+  },
+                   1);
   // Same definition, same input, two registers: never assumed equal.
   livehd::formal::Prover p(f.g.get(), {.descend_subs = true});
   EXPECT_EQ(p.is_true(eq).verdict, livehd::formal::Verdict::Refuted);
@@ -314,21 +382,31 @@ TEST(SatoptSelect, InstancesKeepSeparateState) {
 }
 
 TEST(SatoptSelect, CalleeEditInvalidatesReuse) {
-  const auto dir   = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_select_callee";
-  auto       build = [](Select_fixture& f, bool increment) {
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_select_callee";
+  auto build = [](Select_fixture& f, bool increment) {
     auto body = callee(f.lib, "select_edit_callee", 9, [increment](hhds::Graph& g, const hhds::Pin_class& a) {
-      return increment ? node_op(g, Ntype_op::Sum, {{0, a}, {0, gu::create_const(g, *Dlop::create_integer(1))}}, 9)
+      return increment ? node_op(g, Ntype_op::Sum,
+                                 {
+                                     {0, a},
+                                     {0, gu::create_const(g, *Dlop::create_integer(1))}
+      },
+                                 9)
                        : node_op(g, Ntype_op::Sum, {{0, a}, {0, gu::create_const(g, *Dlop::create_integer(0))}}, 9);
     });
-    return f.mux(f.op(Ntype_op::LT, {{0, f.x}, {1, instance(*f.g, body, f.x, 9)}}, 1));
+    return f.mux(f.op(Ntype_op::LT,
+                      {
+                          {0, f.x},
+                          {1, instance(*f.g, body, f.x, 9)}
+    },
+                      1));
   };
   Select_fixture first("select_edit");
   build(first, true);
   EXPECT_EQ(livehd::satopt::optimize_selects({first.g}, dir).proven, 1);
   // Same parent, edited callee (x < x + 0 is never true): nothing is reused.
   Select_fixture second("select_edit");
-  auto           m = build(second, false);
-  auto           s = livehd::satopt::optimize_selects({second.g}, dir);
+  auto m = build(second, false);
+  auto s = livehd::satopt::optimize_selects({second.g}, dir);
   EXPECT_EQ(s.reused, 0);
   EXPECT_EQ(s.proven, 1);
   EXPECT_TRUE(is_const(m, 0, 0));
@@ -338,23 +416,38 @@ TEST(SatoptSelect, CalleeEditInvalidatesReuse) {
 // every recorded callee is unchanged: x < plus1(x) is always true, x <
 // plus0(x) never.
 TEST(SatoptSelect, CalleeSwitchInvalidatesReuse) {
-  const auto dir   = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_select_switch";
-  auto       build = [](Select_fixture& f, bool plus1) {
-    auto one  = callee(f.lib, "switch_plus1", 9, [](hhds::Graph& g, const hhds::Pin_class& a) {
-      return node_op(g, Ntype_op::Sum, {{0, a}, {0, gu::create_const(g, *Dlop::create_integer(1))}}, 9);
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_select_switch";
+  auto build = [](Select_fixture& f, bool plus1) {
+    auto one = callee(f.lib, "switch_plus1", 9, [](hhds::Graph& g, const hhds::Pin_class& a) {
+      return node_op(g, Ntype_op::Sum,
+                     {
+                         {0, a},
+                         {0, gu::create_const(g, *Dlop::create_integer(1))}
+      },
+                     9);
     });
     auto zero = callee(f.lib, "switch_plus0", 9, [](hhds::Graph& g, const hhds::Pin_class& a) {
-      return node_op(g, Ntype_op::Sum, {{0, a}, {0, gu::create_const(g, *Dlop::create_integer(0))}}, 9);
+      return node_op(g, Ntype_op::Sum,
+                     {
+                         {0, a},
+                         {0, gu::create_const(g, *Dlop::create_integer(0))}
+      },
+                     9);
     });
-    return f.mux(f.op(Ntype_op::LT, {{0, f.x}, {1, instance(*f.g, plus1 ? one : zero, f.x, 9)}}, 1));
+    return f.mux(f.op(Ntype_op::LT,
+                      {
+                          {0, f.x},
+                          {1, instance(*f.g, plus1 ? one : zero, f.x, 9)}
+    },
+                      1));
   };
   Select_fixture first("select_switch");
-  auto           a = build(first, true);
+  auto a = build(first, true);
   EXPECT_EQ(livehd::satopt::optimize_selects({first.g}, dir).proven, 1);
   EXPECT_TRUE(is_const(a, 0, 1));
   Select_fixture second("select_switch");
-  auto           b = build(second, false);
-  const auto     s = livehd::satopt::optimize_selects({second.g}, dir);
+  auto b = build(second, false);
+  const auto s = livehd::satopt::optimize_selects({second.g}, dir);
   EXPECT_EQ(s.reused, 0);
   EXPECT_EQ(s.proven, 1);
   EXPECT_TRUE(is_const(b, 0, 0));
@@ -381,7 +474,7 @@ TEST(SatoptBudget, ReuseReplaysTheSearchCost) {
   livehd::satopt::Budget none;
   none.queries = 0;
   livehd::satopt::Meter starved(none);
-  const auto            s = run(starved);
+  const auto s = run(starved);
   EXPECT_EQ(s.reused, 0);
   EXPECT_EQ(s.proven, 0);
   livehd::satopt::Meter again(livehd::satopt::Budget{});
@@ -392,8 +485,18 @@ TEST(SatoptSelect, WrappingSumIsNotAlwaysGreater) {
   Select_fixture f("select_wrap");
   // Stamped u8, so x + 1 wraps to 0 at x == 255: the all-ones corner pattern
   // rejects it before any query.
-  auto                         sum = f.op(Ntype_op::Sum, {{0, f.x}, {0, f.konst(1)}}, 8);
-  auto                         m   = f.mux(f.op(Ntype_op::LT, {{0, f.x}, {1, sum}}, 1));
+  auto sum = f.op(Ntype_op::Sum,
+                  {
+                      {0,        f.x},
+                      {0, f.konst(1)}
+  },
+                  8);
+  auto m = f.mux(f.op(Ntype_op::LT,
+                      {
+                          {0, f.x},
+                          {1, sum}
+  },
+                      1));
   livehd::satopt::Stage_report report;
   auto s = livehd::satopt::optimize_selects({f.g}, {}, livehd::satopt::Profile::synthesis, &report);
   EXPECT_EQ(s.survivors, 0);
@@ -408,9 +511,20 @@ TEST(SatoptSelect, WrappingSumIsNotAlwaysGreater) {
 // rejects the second one without a query.
 TEST(SatoptSelect, CounterexampleRejectsTheNextCandidate) {
   Select_fixture f("select_counterexample");
-  auto           first = f.mux(f.op(Ntype_op::EQ, {{0, f.w}, {0, f.konst(0x12345678)}}, 1));
-  auto           twin  = gu::create_typed_node(*f.g, Ntype_op::Mux);
-  f.op(Ntype_op::EQ, {{0, f.konst(0x12345678)}, {0, f.w}}, 1).connect_sink(twin.create_sink_pin(0));
+  auto first = f.mux(f.op(Ntype_op::EQ,
+                          {
+                              {0,                 f.w},
+                              {0, f.konst(0x12345678)}
+  },
+                          1));
+  auto twin = gu::create_typed_node(*f.g, Ntype_op::Mux);
+  f.op(Ntype_op::EQ,
+       {
+           {0, f.konst(0x12345678)},
+           {0,                 f.w}
+  },
+       1)
+      .connect_sink(twin.create_sink_pin(0));
   f.x.connect_sink(twin.create_sink_pin(1));
   f.y.connect_sink(twin.create_sink_pin(2));
   gu::set_ubits(twin.create_driver_pin(0), 9);
@@ -429,7 +543,12 @@ TEST(SatoptSelect, CounterexampleRejectsTheNextCandidate) {
 TEST(SatoptSelect, FreeAndRarelyTrueSelectsStay) {
   Select_fixture f("select_free");
   // All eight seeds miss w == K, so only the prover can reject it.
-  auto m = f.mux(f.op(Ntype_op::EQ, {{0, f.w}, {0, f.konst(0x12345678)}}, 1));
+  auto m = f.mux(f.op(Ntype_op::EQ,
+                      {
+                          {0,                 f.w},
+                          {0, f.konst(0x12345678)}
+  },
+                      1));
   auto s = livehd::satopt::optimize_selects({f.g});
   EXPECT_EQ(s.survivors, 1);
   EXPECT_EQ(s.proven, 0);
@@ -440,27 +559,27 @@ TEST(SatoptSelect, FreeAndRarelyTrueSelectsStay) {
 
 TEST(SatoptSelect, FlopEnablesAreTied) {
   Select_fixture on("select_enable_on");
-  auto           a = on.flop(on.always());
+  auto a = on.flop(on.always());
   EXPECT_EQ(livehd::satopt::optimize_selects({on.g}).enables, 1);
   EXPECT_TRUE(is_const(a, 4, 1));
   EXPECT_EQ(on.count(Ntype_op::LT), 0);
   Select_fixture off("select_enable_off");
-  auto           b = off.flop(off.never());
+  auto b = off.flop(off.never());
   EXPECT_EQ(livehd::satopt::optimize_selects({off.g}).enables, 1);
   EXPECT_TRUE(is_const(b, 4, 0));
   EXPECT_EQ(off.count(Ntype_op::EQ), 0);
 }
 
 TEST(SatoptSelect, ProofsAreReusedAcrossRuns) {
-  const auto     dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_select";
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_select";
   Select_fixture first("select_reuse");
   first.mux(first.never());
   auto cold = livehd::satopt::optimize_selects({first.g}, dir);
   EXPECT_EQ(cold.proven, 1);
   EXPECT_EQ(cold.reused, 0);
   Select_fixture second("select_reuse");
-  auto           m    = second.mux(second.never());
-  auto           warm = livehd::satopt::optimize_selects({second.g}, dir);
+  auto m = second.mux(second.never());
+  auto warm = livehd::satopt::optimize_selects({second.g}, dir);
   EXPECT_EQ(warm.reused, 1);
   EXPECT_EQ(warm.survivors, 0);
   EXPECT_TRUE(is_const(m, 0, 0));
@@ -469,9 +588,9 @@ TEST(SatoptSelect, ProofsAreReusedAcrossRuns) {
 // A search the budget cut short keeps (and applies) what it proved, but its
 // proof row is partial: a later run searches again instead of reusing it.
 TEST(SatoptBudget, PartialSearchIsNeverReusedAsComplete) {
-  const auto dir   = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_budget_partial";
-  auto       build = [](Select_fixture& f) {
-    auto first  = f.mux(f.never());
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_budget_partial";
+  auto build = [](Select_fixture& f) {
+    auto first = f.mux(f.never());
     auto second = gu::create_typed_node(*f.g, Ntype_op::Mux);
     f.always().connect_sink(second.create_sink_pin(0));
     f.x.connect_sink(second.create_sink_pin(1));
@@ -482,9 +601,9 @@ TEST(SatoptBudget, PartialSearchIsNeverReusedAsComplete) {
   };
   livehd::satopt::Budget one;
   one.queries = 1;
-  Select_fixture         starved("budget_partial");
-  auto [a, b]  = build(starved);
-  livehd::satopt::Meter        meter(one);
+  Select_fixture starved("budget_partial");
+  auto [a, b] = build(starved);
+  livehd::satopt::Meter meter(one);
   livehd::satopt::Stage_report report;
   meter.begin_stage(0);
   auto s = livehd::satopt::optimize_selects({starved.g}, dir, livehd::satopt::Profile::synthesis, &report, &meter);
@@ -495,7 +614,7 @@ TEST(SatoptBudget, PartialSearchIsNeverReusedAsComplete) {
 
   Select_fixture full("budget_partial");
   auto [c, d] = build(full);
-  s           = livehd::satopt::optimize_selects({full.g}, dir);
+  s = livehd::satopt::optimize_selects({full.g}, dir);
   EXPECT_EQ(s.reused, 0);
   EXPECT_EQ(s.proven, 2);
   EXPECT_TRUE(is_const(c, 0, 0));
@@ -508,7 +627,7 @@ TEST(SatoptBudget, PartialSearchIsNeverReusedAsComplete) {
 
 // The proof-relevant options are part of the reuse key.
 TEST(SatoptBudget, SolverOptionsAreInTheReuseKey) {
-  const auto     dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_budget_options";
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_budget_options";
   Select_fixture first("budget_options");
   first.mux(first.never());
   EXPECT_EQ(livehd::satopt::optimize_selects({first.g}, dir).proven, 1);
@@ -527,7 +646,7 @@ TEST(SatoptBudget, SolverOptionsAreInTheReuseKey) {
 // if` obligation) together with the cone that fed only it; live logic stays.
 TEST(Satopt, DropDeadLogicRemovesAnUnreadHotmuxCone) {
   Fixture f("satopt_drop_dead");
-  auto    control = gu::create_typed_node(*f.g, Ntype_op::And);
+  auto control = gu::create_typed_node(*f.g, Ntype_op::And);
   f.x.connect_sink(gu::setup_sink_pid(control, 0));
   f.x.connect_sink(gu::setup_sink_pid(control, 0));
   gu::set_ubits(control.create_driver_pin(0), 8);
@@ -552,12 +671,21 @@ TEST(Satopt, DropDeadLogicRemovesAnUnreadHotmuxCone) {
 // control the obligation reads stays: only the never-selected DATA goes.
 TEST(SatoptShared, AlwaysTrueHotmuxControlKeepsLaterControls) {
   Select_fixture f("shared_hotmux");
-  auto           hot = gu::create_typed_node(*f.g, Ntype_op::Hotmux);
-  f.op(Ntype_op::Ror, {{0, f.y}}, 1).connect_sink(hot.create_sink_pin(0));
+  auto hot = gu::create_typed_node(*f.g, Ntype_op::Hotmux);
+  f.op(Ntype_op::Ror,
+       {
+           {0, f.y}
+  },
+       1)
+      .connect_sink(hot.create_sink_pin(0));
   f.x.connect_sink(hot.create_sink_pin(1));
   f.always().connect_sink(hot.create_sink_pin(2));
   f.y.connect_sink(hot.create_sink_pin(3));
-  const auto later = f.op(Ntype_op::Ror, {{0, f.x}}, 1);
+  const auto later = f.op(Ntype_op::Ror,
+                          {
+                              {0, f.x}
+  },
+                          1);
   later.connect_sink(hot.create_sink_pin(4));
   f.konst(7).connect_sink(hot.create_sink_pin(5));
   f.x.connect_sink(hot.create_sink_pin(6));
@@ -580,8 +708,13 @@ TEST(SatoptShared, AlwaysTrueHotmuxControlKeepsLaterControls) {
 TEST(SatoptShared, SweepKeepsAHotmuxThatLostItsReader) {
   for (const auto profile : {livehd::satopt::Profile::shared, livehd::satopt::Profile::synthesis}) {
     Select_fixture f(profile == livehd::satopt::Profile::shared ? "shared_dead_hotmux" : "synth_dead_hotmux");
-    auto           hot = gu::create_typed_node(*f.g, Ntype_op::Hotmux);
-    f.op(Ntype_op::Ror, {{0, f.x}}, 1).connect_sink(hot.create_sink_pin(0));
+    auto hot = gu::create_typed_node(*f.g, Ntype_op::Hotmux);
+    f.op(Ntype_op::Ror,
+         {
+             {0, f.x}
+    },
+         1)
+        .connect_sink(hot.create_sink_pin(0));
     f.x.connect_sink(hot.create_sink_pin(1));
     f.y.connect_sink(hot.create_sink_pin(2));
     auto hout = hot.create_driver_pin(0);
@@ -604,12 +737,17 @@ TEST(SatoptShared, SweepKeepsAHotmuxThatLostItsReader) {
 // prover would reason about a one-bit guess of the value.
 TEST(SatoptShared, UnstampedWidthGivesNoRewrite) {
   Select_fixture f("shared_unstamped");
-  auto           sum = gu::create_typed_node(*f.g, Ntype_op::Sum);  // x + 1, no bits stamped
+  auto sum = gu::create_typed_node(*f.g, Ntype_op::Sum);  // x + 1, no bits stamped
   f.x.connect_sink(gu::setup_sink_pid(sum, 0));
   f.konst(1).connect_sink(gu::setup_sink_pid(sum, 0));
-  auto sel = f.op(Ntype_op::EQ, {{0, f.x}, {0, sum.create_driver_pin(0)}}, 1);
-  auto m   = f.mux(sel);
-  auto s   = livehd::satopt::optimize_selects({f.g}, {}, livehd::satopt::Profile::shared);
+  auto sel = f.op(Ntype_op::EQ,
+                  {
+                      {0,                      f.x},
+                      {0, sum.create_driver_pin(0)}
+  },
+                  1);
+  auto m = f.mux(sel);
+  auto s = livehd::satopt::optimize_selects({f.g}, {}, livehd::satopt::Profile::shared);
   EXPECT_EQ(s.proven, 0);
   EXPECT_FALSE(m.create_sink_pin(0).get_driver_pin().is_const());
 }
@@ -621,17 +759,33 @@ namespace {
 struct Collapse_fixture : Select_fixture {
   hhds::Node_class hot, outer;
   explicit Collapse_fixture(std::string_view name, bool overlap) : Select_fixture(name) {
-    const auto c0 = op(Ntype_op::LT, {{0, x}, {1, konst(4)}}, 1);
-    const auto c1 = overlap ? op(Ntype_op::LT, {{0, x}, {1, konst(8)}}, 1) : op(Ntype_op::GT, {{0, x}, {1, konst(8)}}, 1);
-    hot           = gu::create_typed_node(*g, Ntype_op::Hotmux);
+    const auto c0 = op(Ntype_op::LT,
+                       {
+                           {0,        x},
+                           {1, konst(4)}
+    },
+                       1);
+    const auto c1 = overlap ? op(Ntype_op::LT,
+                                 {
+                                     {0,        x},
+                                     {1, konst(8)}
+    },
+                                 1)
+                            : op(Ntype_op::GT, {{0, x}, {1, konst(8)}}, 1);
+    hot = gu::create_typed_node(*g, Ntype_op::Hotmux);
     c0.connect_sink(hot.create_sink_pin(0));
     x.connect_sink(hot.create_sink_pin(1));
     c1.connect_sink(hot.create_sink_pin(2));
     y.connect_sink(hot.create_sink_pin(3));
     konst(0).connect_sink(hot.create_sink_pin(4));
     gu::set_ubits(hot.create_driver_pin(0), 8);
-    const auto s = op(Ntype_op::EQ, {{0, y}, {0, konst(7)}}, 1);
-    outer        = gu::create_typed_node(*g, Ntype_op::Mux);
+    const auto s = op(Ntype_op::EQ,
+                      {
+                          {0,        y},
+                          {0, konst(7)}
+    },
+                      1);
+    outer = gu::create_typed_node(*g, Ntype_op::Mux);
     s.connect_sink(outer.create_sink_pin(0));
     konst(0).connect_sink(outer.create_sink_pin(1));
     hot.create_driver_pin(0).connect_sink(outer.create_sink_pin(2));
@@ -645,10 +799,10 @@ struct Collapse_fixture : Select_fixture {
 // enclosing selection; the output keeps every value.
 TEST(SatoptCollapse, ExclusiveHotmuxIsAbsorbed) {
   Collapse_fixture f("collapse_exclusive", false);
-  const auto       before = livehd::satopt::Satopt_seeds{}.sample(f.g->get_output_pin("o").get_driver_pin());
+  const auto before = livehd::satopt::Satopt_seeds{}.sample(f.g->get_output_pin("o").get_driver_pin());
   ASSERT_TRUE(before.has_value());
-  const int  selections = f.count(Ntype_op::Mux) + f.count(Ntype_op::Hotmux);
-  const auto s          = livehd::satopt::collapse_hotmuxes(f.g.get(), livehd::satopt::Profile::shared);
+  const int selections = f.count(Ntype_op::Mux) + f.count(Ntype_op::Hotmux);
+  const auto s = livehd::satopt::collapse_hotmuxes(f.g.get(), livehd::satopt::Profile::shared);
   EXPECT_EQ(s.proven, 1u);
   EXPECT_LT(f.count(Ntype_op::Mux) + f.count(Ntype_op::Hotmux), selections);
   const auto after = livehd::satopt::Satopt_seeds{}.sample(f.g->get_output_pin("o").get_driver_pin());
@@ -661,7 +815,7 @@ TEST(SatoptCollapse, ExclusiveHotmuxIsAbsorbed) {
 // I: an overlapping `unique if` keeps its obligation and its region.
 TEST(SatoptCollapse, OverlappingHotmuxStays) {
   Collapse_fixture f("collapse_overlap", true);
-  const auto       s = livehd::satopt::collapse_hotmuxes(f.g.get(), livehd::satopt::Profile::shared);
+  const auto s = livehd::satopt::collapse_hotmuxes(f.g.get(), livehd::satopt::Profile::shared);
   EXPECT_EQ(s.proven, 0u);
   EXPECT_EQ(s.refuted, 1u);
   EXPECT_NE(gu::proven_of(f.hot), gu::kFormalOnehot);
@@ -670,12 +824,12 @@ TEST(SatoptCollapse, OverlappingHotmuxStays) {
 
 TEST(SatoptCollapse, CoordinatorCollapsesWithoutAnAbcProver) {
   ASSERT_EQ(livehd::satopt::registered_mux_prover(), nullptr);
-  Collapse_fixture        f("collapse_no_abc", false);
-  const int               selections = f.count(Ntype_op::Mux) + f.count(Ntype_op::Hotmux);
+  Collapse_fixture f("collapse_no_abc", false);
+  const int selections = f.count(Ntype_op::Mux) + f.count(Ntype_op::Hotmux);
   livehd::satopt::Options opts;
-  opts.stages        = {livehd::satopt::Stage::hotmux};
-  const auto  report = livehd::satopt::run(f.g.get(), opts);
-  const auto& stage  = report.at(livehd::satopt::Stage::hotmux);
+  opts.stages = {livehd::satopt::Stage::hotmux};
+  const auto report = livehd::satopt::run(f.g.get(), opts);
+  const auto& stage = report.at(livehd::satopt::Stage::hotmux);
   EXPECT_EQ(stage.state, livehd::satopt::Stage_state::completed);
   EXPECT_EQ(stage.proven, 1u);
   EXPECT_LT(f.count(Ntype_op::Mux) + f.count(Ntype_op::Hotmux), selections);
@@ -685,8 +839,18 @@ TEST(SatoptCollapse, CoordinatorCollapsesWithoutAnAbcProver) {
 // pin must forget them), although a deleted cell lists none any more.
 TEST(Satopt, SweepRecordsDeletedPins) {
   Select_fixture f("sweep_deleted_pins");
-  const auto     inner = f.op(Ntype_op::Xor, {{0, f.x}, {0, f.y}}, 8);
-  const auto     outer = f.op(Ntype_op::And, {{0, inner}, {0, f.konst(15)}}, 8);
+  const auto inner = f.op(Ntype_op::Xor,
+                          {
+                              {0, f.x},
+                              {0, f.y}
+  },
+                          8);
+  const auto outer = f.op(Ntype_op::And,
+                          {
+                              {0,       inner},
+                              {0, f.konst(15)}
+  },
+                          8);
   outer.connect_sink(f.g->get_output_pin("o"));
   gu::drop_drivers(f.g->get_output_pin("o"));
   f.x.connect_sink(f.g->get_output_pin("o"));

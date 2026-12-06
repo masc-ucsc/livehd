@@ -24,7 +24,7 @@
 
 namespace livehd::cost {
 namespace {
-constexpr size_t               limit = 4096;
+constexpr size_t limit = 4096;
 std::optional<Process_reading> read_process(int pid) {
   Process_reading result;
   result.pid = pid;
@@ -33,18 +33,18 @@ std::optional<Process_reading> read_process(int pid) {
   if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) {
     return {};
   }
-  result.parent         = static_cast<int>(info.pbi_ppid);
-  result.birth          = info.pbi_start_tvsec;
+  result.parent = static_cast<int>(info.pbi_ppid);
+  result.birth = info.pbi_start_tvsec;
   result.birth_fraction = info.pbi_start_tvusec;
-  result.stopped        = info.pbi_status == SSTOP;
-  result.zombie         = info.pbi_status == SZOMB;
+  result.stopped = info.pbi_status == SSTOP;
+  result.zombie = info.pbi_status == SZOMB;
   rusage_info_v4 usage{};
   if (proc_pid_rusage(pid, RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&usage)) == 0) {
     result.bytes = usage.ri_phys_footprint;
   }
 #else
   std::ifstream input("/proc/" + std::to_string(pid) + "/stat");
-  std::string   line;
+  std::string line;
   std::getline(input, line);
   // comm is parenthesized and may itself contain spaces or closing parens.
   const auto close = line.rfind(')');
@@ -52,22 +52,21 @@ std::optional<Process_reading> read_process(int pid) {
     return {};
   }
   std::istringstream fields(line.substr(close + 1));
-  char               state;
+  char state;
   if (!(fields >> state >> result.parent)) {
     return {};
   }
   result.stopped = state == 'T' || state == 't';
-  result.zombie  = state == 'Z';
+  result.zombie = state == 'Z';
   std::string ignored;
   for (int field = 5; field < 22; ++field) {
     if (!(fields >> ignored)) {
       return {};
     }
   }
-  uint64_t   virtual_bytes = 0, pages = 0;
+  uint64_t virtual_bytes = 0, pages = 0;
   const auto page = sysconf(_SC_PAGESIZE);
-  if (!(fields >> result.birth >> virtual_bytes >> pages) || page <= 0
-      || pages > std::numeric_limits<uint64_t>::max() / uint64_t(page)) {
+  if (!(fields >> result.birth >> virtual_bytes >> pages) || page <= 0 || pages > std::numeric_limits<uint64_t>::max() / uint64_t(page)) {
     return {};
   }
   result.bytes = pages * uint64_t(page);
@@ -78,7 +77,7 @@ std::vector<int> children(int parent, bool& truncated, uint64_t& missing) {
   std::vector<int> result;
 #if defined(__APPLE__)
   std::array<int, limit> pids{};
-  const auto             bytes = proc_listpids(PROC_PPID_ONLY, static_cast<uint32_t>(parent), pids.data(), sizeof(pids));
+  const auto bytes = proc_listpids(PROC_PPID_ONLY, static_cast<uint32_t>(parent), pids.data(), sizeof(pids));
   if (bytes < 0) {
     ++missing;
     return result;
@@ -91,8 +90,8 @@ std::vector<int> children(int parent, bool& truncated, uint64_t& missing) {
   }
 #else
   std::error_code error;
-  const auto      tasks = std::filesystem::path("/proc") / std::to_string(parent) / "task";
-  size_t          count = 0;
+  const auto tasks = std::filesystem::path("/proc") / std::to_string(parent) / "task";
+  size_t count = 0;
   for (std::filesystem::directory_iterator it(tasks, error), end; !error && it != end; it.increment(error)) {
     if (++count > limit) {
       truncated = true;
@@ -124,7 +123,7 @@ std::vector<int> children(int parent, bool& truncated, uint64_t& missing) {
 }  // namespace
 
 Process_tree_reading read_process_tree(int root) {
-  Process_tree_reading             result;
+  Process_tree_reading result;
   std::vector<std::pair<int, int>> pending{
       {root, 0}
   };
@@ -140,8 +139,7 @@ Process_tree_reading read_process_tree(int root) {
       continue;
     }
     result.missing += process->bytes == 0;
-    result.bytes    = process->bytes > std::numeric_limits<uint64_t>::max() - result.bytes ? std::numeric_limits<uint64_t>::max()
-                                                                                           : result.bytes + process->bytes;
+    result.bytes = process->bytes > std::numeric_limits<uint64_t>::max() - result.bytes ? std::numeric_limits<uint64_t>::max() : result.bytes + process->bytes;
     result.processes.push_back(*process);
     for (auto child : children(pid, result.truncated, result.missing)) {
       if (pending.size() == limit) {
@@ -160,10 +158,10 @@ bool stop_process_tree(int root) {
     return false;  // Never signal an arbitrary caller-supplied PID.
   }
   std::vector<int> owned{root};
-  std::set<int>    seen;
-  bool             complete = true, truncated = false;
-  uint64_t         missing  = 0;
-  const auto       deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  std::set<int> seen;
+  bool complete = true, truncated = false;
+  uint64_t missing = 0;
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   for (size_t index = 0; index < owned.size(); ++index) {
     const auto pid = owned[index];
     if (!seen.insert(pid).second) {

@@ -7,15 +7,15 @@
 
 namespace livehd::muxctx {
 namespace gu = graph_util;
-using Pin    = hhds::Pin_class;
-using Node   = hhds::Node_class;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
 
 std::optional<Equality> equality(const Pin& pin) {
   if (pin.is_invalid() || pin.is_const() || gu::type_op_of(pin.get_master_node()) != Ntype_op::EQ) {
     return {};
   }
   std::array<Pin, 2> operands;
-  size_t             count = 0;
+  size_t count = 0;
   for (auto sink : pin.get_master_node().inp_sorted_pins()) {
     if (count == 2) {
       return {};
@@ -45,11 +45,11 @@ bool exclusive(const Node& node) {
   if (gu::proven_of(node) == gu::kFormalOnehot) {
     return true;
   }
-  Pin                          selector;
+  Pin selector;
   absl::flat_hash_set<int64_t> constants;
-  size_t                       count = 0;
+  size_t count = 0;
   // Validate dense pairs before calling hotmux_inputs (which asserts density).
-  std::vector<Pin>             pins;
+  std::vector<Pin> pins;
   for (auto sink : node.inp_sorted_pins()) {
     if (sink.get_port_id() != count++ || sink.get_driver_pin().is_invalid()) {
       return false;
@@ -64,7 +64,7 @@ bool exclusive(const Node& node) {
     if (pins[i].is_const() && gu::const_of(pins[i]).is_known_zero()) {
       continue;
     }
-    any_live     = true;
+    any_live = true;
     const auto d = equality(pins[i]);
     if (!d || (!selector.is_invalid() && selector != d->value) || !constants.insert(d->constant).second) {
       return false;
@@ -107,7 +107,7 @@ std::optional<bool> Path_facts::truth(Pin pin, const Decode& decode) const {
   if (!condition) {
     return {};
   }
-  auto base  = condition->base;
+  auto base = condition->base;
   auto truth = const_truth(base);
   if (!truth) {
     if (auto zero = compare(base, 0)) {
@@ -138,22 +138,22 @@ void Path_facts::assume(Pin pin, bool truth, const Decode& decode) {
 
 size_t prune(hhds::Graph& graph, const Decode& decode, const Boolean& boolean) {
   struct Candidate {
-    Node             node;
+    Node node;
     std::vector<Pin> pins;
-    bool             hot;
-    bool             owned = false;
+    bool hot;
+    bool owned = false;
     std::vector<Pin> sinks;  // by port: get_sink_pin(i) rescans the pin list, O(arms^2) on a wide Hotmux
   };
-  std::vector<Candidate>                         nodes;
+  std::vector<Candidate> nodes;
   absl::flat_hash_map<hhds::Class_index, size_t> ids;
   for (auto node : graph.body().nodes()) {
     const auto op = gu::type_op_of(node);
-    if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || gu::has_color(node) || gu::has_runtime_check(node)
-        || !node.has_out_edges() || (op == Ntype_op::Hotmux && !exclusive(node))) {
+    if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || gu::has_color(node) || gu::has_runtime_check(node) || !node.has_out_edges()
+        || (op == Ntype_op::Hotmux && !exclusive(node))) {
       continue;
     }
     Candidate c{node, {}, op == Ntype_op::Hotmux};
-    bool      valid = true;
+    bool valid = true;
     for (auto sink : node.inp_sorted_pins()) {
       const auto pin = sink.get_driver_pin();
       if (sink.get_port_id() != c.pins.size() || pin.is_invalid() || (pin.is_const() && gu::const_of(pin).has_unknowns())) {
@@ -180,7 +180,7 @@ size_t prune(hhds::Graph& graph, const Decode& decode, const Boolean& boolean) {
       continue;
     }
     auto edges = c.node.out_edges();
-    auto it    = edges.begin();
+    auto it = edges.begin();
     if (it == edges.end()) {
       continue;
     }
@@ -190,15 +190,15 @@ size_t prune(hhds::Graph& graph, const Decode& decode, const Boolean& boolean) {
     }
     auto parent = ids.find(sink.get_master_node().get_class_index());
     if (parent != ids.end()) {
-      const auto& p   = nodes[parent->second];
-      const auto  pid = sink.get_port_id();
-      c.owned         = p.hot ? pid % 2 == 1 || pid + 1 == p.pins.size() : pid != 0;
+      const auto& p = nodes[parent->second];
+      const auto pid = sink.get_port_id();
+      c.owned = p.hot ? pid % 2 == 1 || pid + 1 == p.pins.size() : pid != 0;
     }
   }
   struct Visit {
-    size_t     id;
+    size_t id;
     Path_facts facts;
-    Pin        consumer;
+    Pin consumer;
   };
   std::vector<Visit> pending;
   for (size_t i = 0; i < nodes.size(); ++i) {
@@ -207,10 +207,10 @@ size_t prune(hhds::Graph& graph, const Decode& decode, const Boolean& boolean) {
     }
   }
   absl::flat_hash_set<size_t> visited;
-  const auto                  zero    = gu::create_const(graph, *Dlop::create_integer(0));
-  const auto                  one     = gu::create_const(graph, *Dlop::create_integer(1));
-  size_t                      changed = 0;
-  const auto                  replace = [&](Pin sink, Pin value) {
+  const auto zero = gu::create_const(graph, *Dlop::create_integer(0));
+  const auto one = gu::create_const(graph, *Dlop::create_integer(1));
+  size_t changed = 0;
+  const auto replace = [&](Pin sink, Pin value) {
     const auto old = sink.get_driver_pin();
     if (old != value) {
       cprop_value::forget(sink.get_master_node().get_driver_pin(0));
@@ -225,7 +225,7 @@ size_t prune(hhds::Graph& graph, const Decode& decode, const Boolean& boolean) {
     if (!visit.facts.reachable() || !visited.insert(visit.id).second) {
       continue;
     }
-    auto&      c       = nodes[visit.id];
+    auto& c = nodes[visit.id];
     const auto descend = [&](Pin sink, Pin value, const Path_facts& facts) {
       if (!facts.reachable()) {
         return;

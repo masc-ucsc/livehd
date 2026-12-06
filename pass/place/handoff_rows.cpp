@@ -4,12 +4,13 @@
 // OpenROAD src/tap/src/tapcell.cpp, revision
 // b65c274cadefe2151aa7eee32e1be9026e8ff14a. See LICENSE for license terms.
 #include "handoff_rows.hpp"
-#include "repeater_wire_filter.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
+
+#include "repeater_wire_filter.hpp"
 
 namespace livehd::placement {
 namespace {
@@ -27,8 +28,7 @@ int64_t align(int64_t x, int64_t width, int64_t origin, bool left) {
 }
 }  // namespace
 
-std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::Technology& tech, int64_t halo_x, int64_t halo_y,
-                                          int64_t min_row_width) {
+std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::Technology& tech, int64_t halo_x, int64_t halo_y, int64_t min_row_width) {
   if (frame.dbu <= 0 || halo_x < 0 || halo_y < 0 || min_row_width < 0) {
     throw std::invalid_argument("row-cut units, halos and minimum width must be valid nonnegative dimensions");
   }
@@ -41,7 +41,7 @@ std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::
       continue;
     }
     const auto& master = tech.macros.at(inst.macro);
-    auto        width = dbu(master.width * frame.dbu), height = dbu(master.height * frame.dbu);
+    auto width = dbu(master.width * frame.dbu), height = dbu(master.height * frame.dbu);
     if (width <= 0 || height <= 0) {
       throw std::runtime_error("row cutting requires positive component dimensions");
     }
@@ -67,34 +67,33 @@ std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::
     dbu(double(row.x));
     dbu(double(row.y));
     const auto& site = tech.sites.at(row.site);
-    const auto  sw = dbu(site.width * frame.dbu), rh = dbu(site.height * frame.dbu);
+    const auto sw = dbu(site.width * frame.dbu), rh = dbu(site.height * frame.dbu);
     if (sw <= 0 || rh <= 0 || row.step <= 0 || row.count <= 0 || ph::swaps_axes(row.orientation)) {
       throw std::runtime_error("row cutting requires horizontal rows with positive site dimensions");
     }
-    const int64_t                            right = dbu(double(row.x) + double(row.count - 1) * row.step + sw);
-    const ph::Rect                           bounds{double(row.x), double(row.y), double(right), double(row.y) + rh};
+    const int64_t right = dbu(double(row.x) + double(row.count - 1) * row.step + sw);
+    const ph::Rect bounds{double(row.x), double(row.y), double(right), double(row.y) + rh};
     std::vector<std::pair<int64_t, int64_t>> intervals;
     for (const auto& obstruction : blockages) {
       if (bounds.overlaps(obstruction)) {
         intervals.emplace_back(dbu(obstruction.xl), dbu(obstruction.xh));
       }
     }
-    if (intervals.empty()
-        || std::any_of(fixed_cells.begin(), fixed_cells.end(), [&](const auto& cell) { return bounds.contains(cell); })) {
+    if (intervals.empty() || std::any_of(fixed_cells.begin(), fixed_cells.end(), [&](const auto& cell) { return bounds.contains(cell); })) {
       result.push_back(row);
       continue;
     }
     std::sort(intervals.begin(), intervals.end());
     std::vector<std::pair<int64_t, int64_t>> segments;
-    int64_t                                  start = row.x;
+    int64_t start = row.x;
     for (const auto& [lo, hi] : intervals) {
       segments.emplace_back(start, align(lo, sw, start, true));
       start = std::max(start, align(hi, sw, start, false));
     }
     segments.emplace_back(start, right);
     const auto minimum = min_row_width + 2 * sw;
-    const auto valid   = [&](const auto& segment) { return (segment.second - segment.first) / sw * sw >= minimum; };
-    const auto endcap  = min_row_width / 2;
+    const auto valid = [&](const auto& segment) { return (segment.second - segment.first) / sw * sw >= minimum; };
+    const auto endcap = min_row_width / 2;
     if (endcap > 0) {
       const auto first = std::find_if(segments.begin(), segments.end(), valid);
       if (first != segments.end() && first->first > row.x && first->first - row.x < endcap) {
@@ -110,7 +109,7 @@ std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::
     }
     for (size_t i = 0; i < segments.size(); ++i) {
       const auto [lo, hi] = segments[i];
-      const auto count    = (hi - lo) / sw;
+      const auto count = (hi - lo) / sw;
       if (count > 0 && count * sw >= minimum) {
         result.push_back({row.name + "_" + std::to_string(i + 1), row.site, lo, row.y, count, sw, row.orientation});
       }
@@ -118,18 +117,17 @@ std::vector<physical::Row> cut_macro_rows(const ph::Floorplan& frame, const ph::
   }
   return result;
 }
-std::vector<ph::Component> row_endcaps(const ph::Floorplan& frame, const ph::Technology& tech, const std::string& master_name,
-                                       const std::string& prefix) {
+std::vector<ph::Component> row_endcaps(const ph::Floorplan& frame, const ph::Technology& tech, const std::string& master_name, const std::string& prefix) {
   if (frame.dbu <= 0 || prefix.empty()) {
     throw std::invalid_argument("endcaps require positive DBU and a nonempty name prefix");
   }
   const auto& master = tech.macros.at(master_name);
-  const auto  width = dbu(master.width * frame.dbu), height = dbu(master.height * frame.dbu);
+  const auto width = dbu(master.width * frame.dbu), height = dbu(master.height * frame.dbu);
   if (width <= 0 || height <= 0 || master.site.empty()) {
     throw std::invalid_argument("endcap master requires positive dimensions and a site");
   }
   const auto& site = tech.sites.at(master.site);
-  const auto  sw = dbu(site.width * frame.dbu), sh = dbu(site.height * frame.dbu);
+  const auto sw = dbu(site.width * frame.dbu), sh = dbu(site.height * frame.dbu);
   if (sw <= 0 || sh != height || width % sw != 0) {
     throw std::invalid_argument("endcap master must occupy whole sites in a single row");
   }
@@ -146,15 +144,15 @@ std::vector<ph::Component> row_endcaps(const ph::Floorplan& frame, const ph::Tec
     dbu(double(row.x));
     dbu(double(row.y));
     if (row.count <= 0 || row.step != sw
-        || (row.orientation != ph::Orientation::N && row.orientation != ph::Orientation::FS
-            && row.orientation != ph::Orientation::FN && row.orientation != ph::Orientation::S)) {
+        || (row.orientation != ph::Orientation::N && row.orientation != ph::Orientation::FS && row.orientation != ph::Orientation::FN
+            && row.orientation != ph::Orientation::S)) {
       throw std::invalid_argument("endcaps require contiguous horizontal site rows");
     }
     dbu(double(row.x) + double(row.count) * sw);
     bands[row.y].push_back(&row);
   }
   std::vector<ph::Component> result;
-  std::optional<int64_t>     previous_y;
+  std::optional<int64_t> previous_y;
   for (auto& [y, rows] : bands) {
     if (previous_y && y < *previous_y + height) {
       throw std::invalid_argument("endcap rows overlap vertically");
@@ -162,12 +160,12 @@ std::vector<ph::Component> row_endcaps(const ph::Floorplan& frame, const ph::Tec
     previous_y = y;
     std::sort(rows.begin(), rows.end(), [](auto a, auto b) { return a->x < b->x; });
     for (size_t i = 0; i < rows.size(); ++i) {
-      const auto& row   = *rows[i];
-      const auto  right = row.x + row.count * sw;
+      const auto& row = *rows[i];
+      const auto right = row.x + row.count * sw;
       if (i && rows[i - 1]->x + rows[i - 1]->count * sw > row.x) {
         throw std::invalid_argument("endcap rows overlap horizontally");
       }
-      const bool left_edge  = i == 0 || rows[i - 1]->x + rows[i - 1]->count * sw != row.x;
+      const bool left_edge = i == 0 || rows[i - 1]->x + rows[i - 1]->count * sw != row.x;
       const bool right_edge = i + 1 == rows.size() || right != rows[i + 1]->x;
       if (row.count * sw < width * (int(left_edge) + int(right_edge))) {
         throw std::invalid_argument("row cannot contain its endcaps");
@@ -189,14 +187,14 @@ std::vector<ph::Component> row_endcaps(const ph::Floorplan& frame, const ph::Tec
         if (!ph::orientation_allowed(master, orient)) {
           throw std::invalid_argument("endcap master symmetry does not support row orientation");
         }
-        const auto        x    = is_right ? right - width : row.x;
+        const auto x = is_right ? right - width : row.x;
         const std::string name = prefix + row.name + (is_right ? "_Right" : "_Left");
         if (!names.insert(name).second) {
           throw std::invalid_argument("endcap instance name collision: " + name);
         }
         Ann_place place(x, y, width, height);
         place.orientation = orient;
-        place.status      = ph::Status::LOCKED;
+        place.status = ph::Status::LOCKED;
         result.push_back({name, master_name, place});
       }
     }
@@ -204,27 +202,26 @@ std::vector<ph::Component> row_endcaps(const ph::Floorplan& frame, const ph::Tec
   return result;
 }
 
-std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Technology& tech, const std::string& master_name,
-                                    int64_t distance, const std::string& prefix) {
+std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Technology& tech, const std::string& master_name, int64_t distance,
+                                    const std::string& prefix) {
   if (frame.dbu <= 0 || distance <= 0 || prefix.empty()) {
     throw std::invalid_argument("taps require positive DBU, distance and a nonempty prefix");
   }
   dbu(double(distance));
   const auto& master = tech.macros.at(master_name);
-  const auto  width = dbu(master.width * frame.dbu), height = dbu(master.height * frame.dbu);
+  const auto width = dbu(master.width * frame.dbu), height = dbu(master.height * frame.dbu);
   const auto& site = tech.sites.at(master.site);
-  const auto  sw = dbu(site.width * frame.dbu), sh = dbu(site.height * frame.dbu);
+  const auto sw = dbu(site.width * frame.dbu), sh = dbu(site.height * frame.dbu);
   if (width <= 0 || sw <= 0 || height <= 1 || height != sh || width % sw || distance < width) {
     throw std::invalid_argument("tap master requires whole sites, single-row height, and distance >= width");
   }
   struct Band {
     std::vector<const ph::Row*> rows;
-    std::vector<ph::Rect>       fixed;
+    std::vector<ph::Rect> fixed;
   };
   std::map<int64_t, Band> bands;
   for (const auto& row : frame.rows) {
-    if (row.site != master.site || row.count <= 0 || row.step != sw
-        || (row.orientation != ph::Orientation::N && row.orientation != ph::Orientation::FS)
+    if (row.site != master.site || row.count <= 0 || row.step != sw || (row.orientation != ph::Orientation::N && row.orientation != ph::Orientation::FS)
         || (row.orientation == ph::Orientation::FS && !master.symmetry_x)) {
       throw std::invalid_argument("taps require a single site with supported contiguous N/FS rows");
     }
@@ -249,9 +246,8 @@ std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Techno
   }
   bool one_site = false;
   for (const auto& [name, cell] : tech.macros) {
-    if (cell.klass.starts_with("BLOCK") || cell.klass.starts_with("PAD") || cell.klass.starts_with("COVER")
-        || cell.klass == "ENDCAP TOPLEFT" || cell.klass == "ENDCAP TOPRIGHT" || cell.klass == "ENDCAP BOTTOMLEFT"
-        || cell.klass == "ENDCAP BOTTOMRIGHT" || cell.site.empty()) {
+    if (cell.klass.starts_with("BLOCK") || cell.klass.starts_with("PAD") || cell.klass.starts_with("COVER") || cell.klass == "ENDCAP TOPLEFT"
+        || cell.klass == "ENDCAP TOPRIGHT" || cell.klass == "ENDCAP BOTTOMLEFT" || cell.klass == "ENDCAP BOTTOMRIGHT" || cell.site.empty()) {
       continue;
     }
     const auto cell_site = tech.sites.find(cell.site);
@@ -277,7 +273,7 @@ std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Techno
     if (ph::swaps_axes(inst.place.orientation)) {
       std::swap(w, h);
     }
-    const auto     x = dbu(double(inst.place.x)), y = dbu(double(inst.place.y));
+    const auto x = dbu(double(inst.place.x)), y = dbu(double(inst.place.y));
     const ph::Rect rect{double(x), double(y), double(dbu(double(x) + w)), double(dbu(double(y) + h))};
     // Each fixed instance visits only the bands it intersects. Preserve input
     // order for OpenDB's first-obstacle relocation rule.
@@ -306,11 +302,11 @@ std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Techno
   std::vector<ph::Component> result;
   for (const auto& [y, band] : bands) {
     for (const auto* row : band.rows) {
-      const auto                               right  = row->x + row->count * sw;
-      const bool                               edge   = !covered(y - height, row->x, right) || !covered(y + height, row->x, right);
-      const int                                mult   = edge ? 1 : 2;
-      const auto                               pitch  = (mult * distance / width) * width;
-      const auto                               offset = row->orientation == ph::Orientation::N || edge ? pitch / mult : pitch;
+      const auto right = row->x + row->count * sw;
+      const bool edge = !covered(y - height, row->x, right) || !covered(y + height, row->x, right);
+      const int mult = edge ? 1 : 2;
+      const auto pitch = (mult * distance / width) * width;
+      const auto offset = row->orientation == ph::Orientation::N || edge ? pitch / mult : pitch;
       std::vector<std::pair<int64_t, int64_t>> occupied;
       for (const auto& rect : band.fixed) {
         // OpenDB intersects the row bbox shrunk by 1 DBU, including its boundary.
@@ -320,10 +316,10 @@ std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Techno
       }
       size_t index = 0;
       for (auto x = row->x + offset; x < right; x += pitch) {
-        x                               = align(x, sw, row->x, true);
-        const auto             margin   = one_site ? 0 : sw + 1;
+        x = align(x, sw, row->x, true);
+        const auto margin = one_site ? 0 : sw + 1;
         std::optional<int64_t> location = x;
-        bool                   overlap  = false;
+        bool overlap = false;
         for (const auto& [lo, hi] : occupied) {
           if (x + width + margin > lo && x - margin < hi) {
             overlap = true;
@@ -353,7 +349,7 @@ std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Techno
         }
         Ann_place place(*location, y, width, height);
         place.orientation = row->orientation;
-        place.status      = ph::Status::LOCKED;
+        place.status = ph::Status::LOCKED;
         result.push_back({name, master_name, place});
         occupied.emplace_back(*location, *location + width);
         x = *location;
@@ -363,16 +359,15 @@ std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Techno
   return result;
 }
 std::optional<std::vector<physical::Component>> reserve_repeater_sites(const ph::Floorplan& frame, const ph::Technology& tech,
-                                                                       const std::vector<Repeater_site_request>& requests,
-                                                                       const Work_budget&                        work) {
-  if (frame.dbu <= 0 || !std::isfinite(frame.die.xl) || !std::isfinite(frame.die.yl) || !std::isfinite(frame.die.xh)
-      || !std::isfinite(frame.die.yh) || frame.die.empty() || !work.limited()) {
+                                                                       const std::vector<Repeater_site_request>& requests, const Work_budget& work) {
+  if (frame.dbu <= 0 || !std::isfinite(frame.die.xl) || !std::isfinite(frame.die.yl) || !std::isfinite(frame.die.xh) || !std::isfinite(frame.die.yh)
+      || frame.die.empty() || !work.limited()) {
     throw std::invalid_argument("repeater sites require a valid die, DBU and a finite work budget");
   }
-  const auto expired   = [&] { return work.spend(); };
+  const auto expired = [&] { return work.spend(); };
   const auto dimension = [&](double microns) {
-    const double value   = microns * frame.dbu;
-    const auto   rounded = dbu(value);
+    const double value = microns * frame.dbu;
+    const auto rounded = dbu(value);
     if (rounded <= 0 || std::abs(value - rounded) > 1e-6) {
       throw std::invalid_argument("repeater site dimensions must be positive integer DBU");
     }
@@ -398,8 +393,8 @@ std::optional<std::vector<physical::Component>> reserve_repeater_sites(const ph:
     occupied.push_back({double(cell.place.x), double(cell.place.y), double(cell.place.x) + w, double(cell.place.y) + h});
   }
   struct Space {
-    const ph::Row*                           row;
-    int64_t                                  width, height, right;
+    const ph::Row* row;
+    int64_t width, height, right;
     std::vector<std::pair<int64_t, int64_t>> blocked;
   };
   std::vector<Space> spaces;
@@ -410,7 +405,7 @@ std::optional<std::vector<physical::Component>> reserve_repeater_sites(const ph:
     dbu(double(row.x));
     dbu(double(row.y));
     const auto& site = tech.sites.at(row.site);
-    const auto  sw = dimension(site.width), rh = dimension(site.height);
+    const auto sw = dimension(site.width), rh = dimension(site.height);
     if (row.step != sw || row.count <= 0 || (row.orientation != ph::Orientation::N && row.orientation != ph::Orientation::FS)) {
       throw std::invalid_argument("repeater reservation requires contiguous N/FS rows");
     }
@@ -418,7 +413,7 @@ std::optional<std::vector<physical::Component>> reserve_repeater_sites(const ph:
     spaces.push_back({&row, sw, rh, right, {}});
   }
   std::vector<Space*> rows_by_y;
-  int64_t            max_row_height = 0;
+  int64_t max_row_height = 0;
   for (auto& space : spaces) {
     rows_by_y.push_back(&space);
     max_row_height = std::max(max_row_height, space.height);
@@ -428,10 +423,9 @@ std::optional<std::vector<physical::Component>> reserve_repeater_sites(const ph:
     // Most obstacles cover only one or two rows. Keep the original row order
     // for placement ties, but index overlap queries by row origin. The maximum
     // height keeps this conservative when the floorplan uses different sites.
-    auto first = std::upper_bound(rows_by_y.begin(), rows_by_y.end(), rect.yl - max_row_height,
-                                  [](double y, const auto* space) { return y < space->row->y; });
+    auto first = std::upper_bound(rows_by_y.begin(), rows_by_y.end(), rect.yl - max_row_height, [](double y, const auto* space) { return y < space->row->y; });
     for (auto it = first; it != rows_by_y.end() && (*it)->row->y < rect.yh; ++it) {
-      auto&       space = **it;
+      auto& space = **it;
       const auto& row = *space.row;
       if (rect.yl < double(row.y) + space.height && row.y < rect.yh) {
         // Outward-rounded obstacle edges: a partial site is unavailable.
@@ -451,25 +445,23 @@ std::optional<std::vector<physical::Component>> reserve_repeater_sites(const ph:
     if (expired()) {
       return {};
     }
-    if (request.name.empty() || !names.insert(request.name).second || !std::isfinite(request.center_x)
-        || !std::isfinite(request.center_y)) {
+    if (request.name.empty() || !names.insert(request.name).second || !std::isfinite(request.center_x) || !std::isfinite(request.center_y)) {
       throw std::invalid_argument("invalid or duplicate repeater request");
     }
     const auto& master = tech.macros.at(request.master);
     if (!master.klass.starts_with("CORE") || master.virtual_proxy || master.origin_x != 0 || master.origin_y != 0) {
       throw std::invalid_argument("repeater master must be a physical CORE cell with zero origin");
     }
-    const auto                   w = dimension(master.width), h = dimension(master.height);
+    const auto w = dimension(master.width), h = dimension(master.height);
     std::optional<ph::Component> best;
-    double                       best_distance = std::numeric_limits<double>::infinity();
+    double best_distance = std::numeric_limits<double>::infinity();
     for (auto& space : spaces) {
       if (expired()) {
         return {};
       }
       const auto& row = *space.row;
-      if (master.site != row.site || h != space.height || w % space.width != 0
-          || (row.orientation == ph::Orientation::FS && !master.symmetry_x) || row.y < frame.die.yl
-          || double(row.y) + h > frame.die.yh) {
+      if (master.site != row.site || h != space.height || w % space.width != 0 || (row.orientation == ph::Orientation::FS && !master.symmetry_x)
+          || row.y < frame.die.yl || double(row.y) + h > frame.die.yh) {
         continue;
       }
       std::sort(space.blocked.begin(), space.blocked.end());
@@ -494,14 +486,13 @@ std::optional<std::vector<physical::Component>> reserve_repeater_sites(const ph:
           } else {
             left -= space.width;
           }
-          const auto distance = std::abs(double(x) + double(w) / 2 - request.center_x)
-                                + std::abs(double(row.y) + double(h) / 2 - request.center_y);
+          const auto distance = std::abs(double(x) + double(w) / 2 - request.center_x) + std::abs(double(row.y) + double(h) / 2 - request.center_y);
           if (distance >= best_distance) {
             return;
           }
           Ann_place place(x, row.y, w, h);
           place.orientation = row.orientation;
-          place.status      = ph::Status::FIXED;
+          place.status = ph::Status::FIXED;
           ph::Component candidate{request.name, request.master, place};
           if (!permits || permits(candidate)) {
             best = std::move(candidate);

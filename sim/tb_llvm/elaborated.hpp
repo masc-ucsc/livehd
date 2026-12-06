@@ -18,27 +18,27 @@ namespace livehd::sim::tb_llvm {
 
 struct Elaborated_request {
   std::span<const std::shared_ptr<Lnast>> roots;
-  std::span<const Dut>                   duts;
-  std::filesystem::path                  directory;
-  std::optional<uint64_t>                cache_salt;
-  bool                                  dump_bitcode = false;
-  bool                                  emit_trace = false;
-  bool                                  eval_counts = false;
-  bool                                  use_profile = false;
-  std::string_view                       source_file = {};
+  std::span<const Dut> duts;
+  std::filesystem::path directory;
+  std::optional<uint64_t> cache_salt;
+  bool dump_bitcode = false;
+  bool emit_trace = false;
+  bool eval_counts = false;
+  bool use_profile = false;
+  std::string_view source_file = {};
 };
 
 struct Elaboration_error {
   livehd::diag::Span span;
-  std::string       message;
-  std::string_view  code = "testbench-lowering";
-  std::string_view  category = "unsupported";
+  std::string message;
+  std::string_view code = "testbench-lowering";
+  std::string_view category = "unsupported";
 };
 
 struct Test_dut_binding {
-  std::string              name;
-  std::string              artifact;
-  Lnast_nid                declaration;
+  std::string name;
+  std::string artifact;
+  Lnast_nid declaration;
   std::vector<std::string> observed_fields;
 };
 

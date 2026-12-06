@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <filesystem>
@@ -36,8 +36,7 @@ namespace livehd::file_utils {
 
 // Append complete records under a caller-held lock, optionally discarding
 // the unterminated tail left by an interrupted writer.
-[[nodiscard]] std::error_code append_file(const std::string& path, std::string_view bytes, bool repair_partial_line = false,
-                                         bool sync = false);
+[[nodiscard]] std::error_code append_file(const std::string& path, std::string_view bytes, bool repair_partial_line = false, bool sync = false);
 
 // Publish a complete file with a same-directory rename. The caller owns
 // parent directory creation and any lock needed for read-modify-write.
@@ -45,8 +44,7 @@ namespace livehd::file_utils {
 
 // The producer streams into an open temporary descriptor and may set its mode.
 // A failed producer or close leaves the previous destination intact.
-[[nodiscard]] std::error_code write_file_atomic(const std::filesystem::path&               path,
-                                                const std::function<std::error_code(int)>& produce);
+[[nodiscard]] std::error_code write_file_atomic(const std::filesystem::path& path, const std::function<std::error_code(int)>& produce);
 
 // Write a caller-owned staging path. Close errors propagate before its caller
 // publishes a generation pointer or a group of companion files.
@@ -61,21 +59,21 @@ void write_staged_file(const std::filesystem::path& path, const std::function<vo
 // caller that re-acquires EXCLUSIVE must re-validate what it saw before.
 class File_lock {
 public:
-  File_lock()                            = default;
-  File_lock(const File_lock&)            = delete;
+  File_lock() = default;
+  File_lock(const File_lock&) = delete;
   File_lock& operator=(const File_lock&) = delete;
   ~File_lock();
 
-  bool               open(const std::string& path, std::string& why);
+  bool open(const std::string& path, std::string& why);
   // Blocks. When another holder has it, prints `waiting` to stderr once first.
-  bool               exclusive(std::string_view waiting = {});
-  bool               shared();
-  void               release() noexcept;
+  bool exclusive(std::string_view waiting = {});
+  bool shared();
+  void release() noexcept;
   [[nodiscard]] bool is_open() const { return fd_ >= 0; }
 
 private:
   bool lock(int op, std::string_view waiting);
-  int  fd_ = -1;
+  int fd_ = -1;
 };
 
 // Install a staged directory. Native exchanges keep readers on a complete

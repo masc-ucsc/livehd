@@ -52,7 +52,7 @@ TEST(IntervalOccupancy, RandomIntervalsMatchIndependentBitOracleBeforeAndAfterCo
   std::mt19937 random(713);
   for (uint32_t extent : {256U, 4096U, 65536U, 131072U}) {
     Interval_occupancy index;
-    std::vector<bool>  expected(extent);
+    std::vector<bool> expected(extent);
     for (unsigned i = 0; i < 2000; ++i) {
       uint32_t a = random() % extent, b = std::min(extent - 1, a + uint32_t(random() % 12));
       index.insert(a, b);
@@ -63,8 +63,7 @@ TEST(IntervalOccupancy, RandomIntervalsMatchIndependentBitOracleBeforeAndAfterCo
       for (unsigned q = 0; q < 10; ++q) {
         a = random() % extent;
         b = std::min(extent - 1, a + uint32_t(random() % 32));
-        ASSERT_EQ(index.intersects(a, b),
-                  std::any_of(expected.begin() + a, expected.begin() + b + 1, [](bool bit) { return bit; }));
+        ASSERT_EQ(index.intersects(a, b), std::any_of(expected.begin() + a, expected.begin() + b + 1, [](bool bit) { return bit; }));
       }
     }
   }

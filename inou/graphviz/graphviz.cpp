@@ -81,8 +81,8 @@ void Graphviz::populate_lg_handle_xedge(const hhds::Edge_class& out, std::string
     sn_name = graphviz_legalize_name(debug_name(out.sink.get_master_node()));
   }
 
-  auto dbits   = bits_of(out.driver);
-  auto pn      = pin_name_of(out.driver);
+  auto dbits = bits_of(out.driver);
+  auto pn = pin_name_of(out.driver);
   auto dp_name = graphviz_legalize_name(!pn.empty() ? pn : std::string_view{"unk"});
 
   if (out.driver.is_const()) {
@@ -133,7 +133,7 @@ void Graphviz::do_hierarchy(hhds::Graph* lg) {
   }
 
   absl::flat_hash_set<std::pair<std::string, std::string>> added;
-  auto                                                     parent_name = std::string{gio->get_name()};
+  auto parent_name = std::string{gio->get_name()};
 
   for (auto node : lg->body().nodes()) {
     if (type_op_of(node) != Ntype_op::Sub) {
@@ -204,9 +204,9 @@ void Graphviz::create_color_map(hhds::Graph* lg) {
           continue;
         }
 
-        uint64_t edge   = static_cast<uint64_t>(c);
-        edge          <<= 32;
-        edge           |= static_cast<uint32_t>(sc);
+        uint64_t edge = static_cast<uint64_t>(c);
+        edge <<= 32;
+        edge |= static_cast<uint32_t>(sc);
 
         if (edges.contains(edge)) {
           continue;
@@ -220,7 +220,7 @@ void Graphviz::create_color_map(hhds::Graph* lg) {
 
   data += "}\n";
 
-  auto gio  = lg->get_io();
+  auto gio = lg->get_io();
   auto name = gio ? std::string{gio->get_name()} : std::string{};
   save_graph(name, "color_map", data);
 }
@@ -258,16 +258,16 @@ void Graphviz::populate_lg_data(hhds::Graph* g, std::string_view dot_postfix) {
       continue;
     }
     std::string node_info;
-    auto        dn = debug_name(node);
+    auto dn = debug_name(node);
     if (!verbose) {
-      auto pos  = dn.find("_lg");
+      auto pos = dn.find("_lg");
       node_info = dn.substr(0, pos);
       node_info = graphviz_legalize_name(std::regex_replace(node_info, std::regex("node_"), "n"));
     } else {
       node_info = graphviz_legalize_name(dn);
     }
 
-    auto        gv_name = graphviz_legalize_name(dn);
+    auto gv_name = graphviz_legalize_name(dn);
     std::string color;
     if (has_color(node)) {
       const auto it = color2rgb.find(color_of(node));
@@ -293,15 +293,10 @@ void Graphviz::populate_lg_data(hhds::Graph* g, std::string_view dot_postfix) {
           if (!drv.is_const()) {
             continue;
           }
-          const auto& v  = const_of(drv);
-          data          += std::format(" const_{} [ label = <{}> ];\n",
-                                       graphviz_legalize_name(v.to_pyrope()),
-                                       graphviz_legalize_name(v.to_pyrope()));
-          data          += std::format(" const_{} -> {} [ label = <{}b:(,{})> ];\n",
-                                       graphviz_legalize_name(v.to_pyrope()),
-                                       gv_name,
-                                       bits_of(drv),
-                                       graphviz_legalize_name(pin_name_of(inp)));
+          const auto& v = const_of(drv);
+          data += std::format(" const_{} [ label = <{}> ];\n", graphviz_legalize_name(v.to_pyrope()), graphviz_legalize_name(v.to_pyrope()));
+          data += std::format(" const_{} -> {} [ label = <{}b:(,{})> ];\n", graphviz_legalize_name(v.to_pyrope()), gv_name, bits_of(drv),
+                              graphviz_legalize_name(pin_name_of(inp)));
         }
       }
     }
@@ -310,32 +305,27 @@ void Graphviz::populate_lg_data(hhds::Graph* g, std::string_view dot_postfix) {
   auto gio = g->get_io();
   if (gio) {
     for (const auto& decl : gio->get_input_pin_decls()) {
-      auto pin      = g->get_input_pin(decl.name);
-      auto io_name  = graphviz_legalize_name(decl.name);
-      data         += std::format(" {} [ label = <{}> ];\n", io_name, io_name);
+      auto pin = g->get_input_pin(decl.name);
+      auto io_name = graphviz_legalize_name(decl.name);
+      data += std::format(" {} [ label = <{}> ];\n", io_name, io_name);
       for (const auto& out : pin.out_edges()) {
         populate_lg_handle_xedge(out, data, verbose);
       }
     }
     for (const auto& decl : gio->get_output_pin_decls()) {
-      auto             pin      = g->get_output_pin(decl.name);
-      std::string_view dst_str  = "virtual_dst_module";
-      auto             dbits    = bits_of(pin);
-      data                     += std::format(" {} -> {} [ label = <{}b> ];\n", graphviz_legalize_name(decl.name), dst_str, dbits);
+      auto pin = g->get_output_pin(decl.name);
+      std::string_view dst_str = "virtual_dst_module";
+      auto dbits = bits_of(pin);
+      data += std::format(" {} -> {} [ label = <{}b> ];\n", graphviz_legalize_name(decl.name), dst_str, dbits);
       for (const auto& out : pin.out_edges()) {
         populate_lg_handle_xedge(out, data, verbose);
       }
       if (verbose) {
         // A graph output pin is a sink: one driver, no list.
         if (const auto drv = pin.get_driver_pin(); drv.is_const()) {
-          const auto& v  = const_of(drv);
-          data          += std::format(" const_{} [ label = <{}> ];\n",
-                                       graphviz_legalize_name(v.to_pyrope()),
-                                       graphviz_legalize_name(v.to_pyrope()));
-          data          += std::format(" const_{} -> {} [ label = <{}b> ];\n",
-                                       graphviz_legalize_name(v.to_pyrope()),
-                                       graphviz_legalize_name(decl.name),
-                                       bits_of(drv));
+          const auto& v = const_of(drv);
+          data += std::format(" const_{} [ label = <{}> ];\n", graphviz_legalize_name(v.to_pyrope()), graphviz_legalize_name(v.to_pyrope()));
+          data += std::format(" const_{} -> {} [ label = <{}b> ];\n", graphviz_legalize_name(v.to_pyrope()), graphviz_legalize_name(decl.name), bits_of(drv));
         }
       }
     }
@@ -354,8 +344,8 @@ void Graphviz::do_from_lnast(const std::shared_ptr<Lnast>& lnast, std::string_vi
     auto type = lnast->get_type(itr);
     auto name = lnast->get_name(itr);
 
-    auto id  = std::to_string(level_of(itr)) + std::to_string(pos_of(itr));
-    data    += std::format(" {} [ label = <{}, {}> ];\n", id, Lnast_ntype::debug_name(type), name);
+    auto id = std::to_string(level_of(itr)) + std::to_string(pos_of(itr));
+    data += std::format(" {} [ label = <{}, {}> ];\n", id, Lnast_ntype::debug_name(type), name);
 
     if (Lnast_ntype::is_top(type)) {
       continue;
@@ -363,8 +353,8 @@ void Graphviz::do_from_lnast(const std::shared_ptr<Lnast>& lnast, std::string_vi
 
     auto p = lnast->get_parent(itr);
 
-    auto parent_id  = std::to_string(level_of(p)) + std::to_string(pos_of(p));
-    data           += std::format(" {} -> {};\n", parent_id, id);
+    auto parent_id = std::to_string(level_of(p)) + std::to_string(pos_of(p));
+    data += std::format(" {} -> {};\n", parent_id, id);
   }
 
   data += "}\n";

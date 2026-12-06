@@ -1,7 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "placement_hints.hpp"
 
-
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -31,7 +30,7 @@ std::vector<std::string> path(const J& v) {
   std::vector<std::string> out;
   if (v.IsString()) {
     std::string s(v.GetString(), v.GetStringLength());
-    size_t      start = 0;
+    size_t start = 0;
     do {
       auto end = s.find('/', start);
       out.push_back(s.substr(start, end - start));
@@ -82,7 +81,7 @@ Box bounds(const dp::Design& d, const std::vector<int>& nodes) {
   auto b = box(d, nodes.front());
   for (int i : nodes) {
     auto c = box(d, i);
-    b      = {std::min(b.xl, c.xl), std::min(b.yl, c.yl), std::max(b.xh, c.xh), std::max(b.yh, c.yh)};
+    b = {std::min(b.xl, c.xl), std::min(b.yl, c.yl), std::max(b.xh, c.xh), std::max(b.yh, c.yh)};
   }
   return b;
 }
@@ -100,11 +99,16 @@ std::pair<double, double> group_center(const dp::Design& d, const std::vector<in
 // orthogonal axis. Its residual must use the same side as the actual pull.
 std::pair<double, double> relative_shift(Box a, Box b, std::string_view kind, std::string_view side, double gap) {
   if (side.empty()) {
-    side = std::min({std::pair<double, std::string_view>{std::abs(b.xh - a.xl), "east"},
-                     {std::abs(b.xl - a.xh), "west"}, {std::abs(b.yh - a.yl), "north"}, {std::abs(b.yl - a.yh), "south"}}).second;
+    side = std::min({
+                        std::pair<double, std::string_view>{std::abs(b.xh - a.xl),  "east"},
+                        {std::abs(b.xl - a.xh),  "west"},
+                        {std::abs(b.yh - a.yl), "north"},
+                        {std::abs(b.yl - a.yh), "south"}
+    })
+               .second;
   }
   const bool horizontal = side == "east" || side == "west";
-  const bool positive   = side == "east" || side == "north";
+  const bool positive = side == "east" || side == "north";
   double delta = side == "east" ? b.xh - a.xl : side == "west" ? b.xl - a.xh : side == "north" ? b.yh - a.yl : b.yl - a.yh;
   double across = 0;
   if (kind == "direction") {
@@ -177,8 +181,8 @@ void Placement_hints::reject(Hint& h, const std::string& reason) {
   h.reason = reason;
   diag::warn("pass.place", "placement-hint", "unsupported").msg("placement hint '{}': {}; ignored", h.id, reason).emit();
 }
-Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, std::string design,
-                                 const std::vector<Hint_scope>& scopes, std::vector<Hint_object> objects, double dbu, bool centroids_only)
+Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, std::string design, const std::vector<Hint_scope>& scopes,
+                                 std::vector<Hint_object> objects, double dbu, bool centroids_only)
     : input_(std::move(input)), design_(std::move(design)), objects_(std::move(objects)), dbu_(dbu) {
   if (!input_) {
     return;
@@ -194,15 +198,15 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
     }
   }
   struct Template {
-    const J*    value;
+    const J* value;
     std::string id;
-    Hint_scope  scope;
-    int         version;
+    Hint_scope scope;
+    int version;
   };
   std::vector<Template> templates;
   for (const auto* record : input_->select("livehd.placement.hints", design_)) {
     Hint invalid;
-    invalid.id                = "<record>";
+    invalid.id = "<record>";
     const auto template_start = templates.size();
     try {
       invalid.id = str(*record, "id");
@@ -217,7 +221,7 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
         throw std::invalid_argument("templates must be an array");
       }
       for (const auto& t : (*record)["templates"].GetArray()) {
-        const auto            module = str(t, "module");
+        const auto module = str(t, "module");
         std::set<std::string> matched;
         for (const auto& s : scopes) {
           if (s.module == module) {
@@ -248,7 +252,7 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
   }
   std::map<std::string, std::vector<std::vector<int>>> groups;
   auto physical_index = [&](const std::string& key) {
-    auto it  = names.find(key);
+    auto it = names.find(key);
     if (key.empty() || it == names.end() || it->second.size() != 1) {
       throw std::invalid_argument("physical instance '" + key + "' is missing or ambiguous");
     }
@@ -305,7 +309,7 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
   }
   auto resolve = [&](const Template& t, const J& ref) {
     auto key = scoped(t.scope.path, path(ref));
-    auto g   = groups.find(key);
+    auto g = groups.find(key);
     if (g != groups.end()) {
       if (g->second.size() != 1 || names.contains(key) || memories.contains(key)) {
         throw std::invalid_argument("ambiguous group '" + key + "'");
@@ -344,9 +348,7 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
             }
             instance.emplace_back(part.GetString());
           }
-          if (std::ranges::none_of(scopes, [&](const Hint_scope& scope) {
-                return scope.module == t.scope.module && scope.path == instance;
-              })) {
+          if (std::ranges::none_of(scopes, [&](const Hint_scope& scope) { return scope.module == t.scope.module && scope.path == instance; })) {
             throw std::invalid_argument("unbound override instance " + join(instance, '/'));
           }
           if (instance != t.scope.path) {
@@ -371,17 +373,18 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
     }
     for (const auto& authored : (*t.value)["hints"].GetArray()) {
       rapidjson::Document merged;
-      const J*            value = &authored;
+      const J* value = &authored;
 
-      if (centroids_only && !(authored.IsObject() && authored.HasMember("kind") && authored["kind"].IsString()
-                              && std::string_view(authored["kind"].GetString()) == "centroid")) {
+      if (centroids_only
+          && !(authored.IsObject() && authored.HasMember("kind") && authored["kind"].IsString()
+               && std::string_view(authored["kind"].GetString()) == "centroid")) {
         continue;  // a reader of the centroid records only (the clock builder) does not judge macro hints
       }
       Hint h;
       h.id = t.id + ":" + join(t.scope.path, '/') + ":";
       try {
-        auto id  = str(authored, "id");
-        h.id    += id;
+        auto id = str(authored, "id");
+        h.id += id;
         if (id.empty() || !ids.insert(h.id).second) {
           throw std::invalid_argument("missing or duplicate hint id");
         }
@@ -389,7 +392,7 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
           const auto& edit = *found->second;
           overrides.erase(found);
           if (edit.HasMember("disabled") && edit["disabled"].GetBool()) {
-            h.kind   = str(authored, "kind");
+            h.kind = str(authored, "kind");
             h.status = "discarded";
             h.reason = "disabled by instance override";
             hints_.push_back(std::move(h));
@@ -432,7 +435,7 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
             throw std::invalid_argument("pin_facing needs a macro subject and signal pin names");
           }
           h.subject = resolve(t, v["subject"]);
-          h.side    = str(v, "side");
+          h.side = str(v, "side");
           if (h.subject.size() != 1 || (h.side != "north" && h.side != "south" && h.side != "west" && h.side != "east")) {
             throw std::invalid_argument("pin_facing needs one bound macro and a core compass side");
           }
@@ -450,11 +453,11 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
           if (!v.HasMember("subject") || str(v, "frame") != "core") {
             throw std::invalid_argument("anchor requires subject and core frame");
           }
-          h.subject  = resolve(t, v["subject"]);
+          h.subject = resolve(t, v["subject"]);
           h.anchor_x = finite("anchor_x", .5);
           h.anchor_y = finite("anchor_y", .5);
-          h.x        = finite("offset_x_um", 0) * dbu_;
-          h.y        = finite("offset_y_um", 0) * dbu_;
+          h.x = finite("offset_x_um", 0) * dbu_;
+          h.y = finite("offset_y_um", 0) * dbu_;
           if (h.anchor_x < 0 || h.anchor_x > 1 || h.anchor_y < 0 || h.anchor_y > 1) {
             throw std::invalid_argument("invalid normalized anchor");
           }
@@ -497,8 +500,8 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
           if (h.columns < 1 || size_t(h.columns) > h.subject.size()) {
             throw std::invalid_argument("invalid matrix columns");
           }
-          h.gap_x    = finite("gap_x_um", 0) * dbu_;
-          h.gap_y    = finite("gap_y_um", 0) * dbu_;
+          h.gap_x = finite("gap_x_um", 0) * dbu_;
+          h.gap_y = finite("gap_y_um", 0) * dbu_;
           h.anchor_x = finite("anchor_x", .5);
           h.anchor_y = finite("anchor_y", .5);
           if (h.anchor_x < 0 || h.anchor_x > 1 || h.anchor_y < 0 || h.anchor_y > 1 || h.gap_x < 0 || h.gap_y < 0) {
@@ -520,7 +523,7 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
           if (h.subject.size() < 2) {
             throw std::invalid_argument("align needs at least two objects");
           }
-          h.axis   = str(v, "axis");
+          h.axis = str(v, "axis");
           h.anchor = str(v, "anchor", "center");
           if ((h.axis != "x" && h.axis != "y") || (h.anchor != "center" && h.anchor != "min" && h.anchor != "max")) {
             throw std::invalid_argument("align needs axis x/y and anchor center/min/max");
@@ -540,8 +543,8 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
             if (!v.HasMember("x_um") || !v["x_um"].IsNumber() || !v.HasMember("y_um") || !v["y_um"].IsNumber()) {
               throw std::invalid_argument("position needs finite x_um/y_um");
             }
-            h.x           = v["x_um"].GetDouble() * dbu_;
-            h.y           = v["y_um"].GetDouble() * dbu_;
+            h.x = v["x_um"].GetDouble() * dbu_;
+            h.y = v["y_um"].GetDouble() * dbu_;
             h.orientation = str(v, "orientation");
             if (!std::isfinite(h.x) || !std::isfinite(h.y)) {
               throw std::invalid_argument("nonfinite position");
@@ -563,20 +566,19 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
               }
             }
             h.side = str(v, "side");
-            if (h.side != "north" && h.side != "south" && h.side != "east" && h.side != "west"
-                && !(h.kind == "snap" && h.side.empty())) {
+            if (h.side != "north" && h.side != "south" && h.side != "east" && h.side != "west" && !(h.kind == "snap" && h.side.empty())) {
               throw std::invalid_argument("invalid direction");
             }
           }
         } else if (h.kind == "centroid") {
           // Members are instances of any kind (flops, cells, memories, macros) or other centroids, named relative to the scope.
           // They bind to placement nodes when a stage compiles the set, not here: only hard macros are hint objects.
-          const auto     prefix = t.id + ":" + join(t.scope.path, '/') + ":";
+          const auto prefix = t.id + ":" + join(t.scope.path, '/') + ":";
           Centroid_names qualify;
-          qualify.member   = [&](const std::vector<std::string>& ref) { return scoped(t.scope.path, ref); };
+          qualify.member = [&](const std::vector<std::string>& ref) { return scoped(t.scope.path, ref); };
           qualify.centroid = [&](const std::string& local) { return prefix + local; };
-          auto record      = parse_centroid(v, qualify);
-          record.origin    = record.origin.empty() ? "file" : record.origin;
+          auto record = parse_centroid(v, qualify);
+          record.origin = record.origin.empty() ? "file" : record.origin;
           pending_centroids.emplace(h.id, std::move(record));
         } else {
           throw std::invalid_argument("unknown hint kind '" + h.kind + "'");
@@ -614,9 +616,7 @@ Placement_hints::Placement_hints(std::shared_ptr<const metadata::Bundle> input, 
 }
 void Placement_hints::rebind(std::vector<Hint_object> objects) {
   if (objects.size() == objects_.size()
-      && std::equal(objects.begin(), objects.end(), objects_.begin(), [](const auto& a, const auto& b) {
-           return a.name == b.name && a.master == b.master;
-         })) {
+      && std::equal(objects.begin(), objects.end(), objects_.begin(), [](const auto& a, const auto& b) { return a.name == b.name && a.master == b.master; })) {
     return;
   }
   std::map<std::string, int> index;
@@ -644,10 +644,10 @@ void Placement_hints::rebind(std::vector<Hint_object> objects) {
   objects_ = std::move(objects);
 }
 double Placement_hints::pin_distance(const Hint& h, const dp::Design& d, dp::Orientation orient) const {
-  const int    i    = h.subject.front();
-  const auto&  pins = objects_[i].signal_pin_centers;
+  const int i = h.subject.front();
+  const auto& pins = objects_[i].signal_pin_centers;
   const double w = d.node_size_x[i], height = d.node_size_y[i];
-  double       sum = 0;
+  double sum = 0;
   for (const auto& pin : h.pins) {
     if (!pins.contains(pin)) {
       return std::numeric_limits<double>::infinity();
@@ -665,15 +665,15 @@ double Placement_hints::pin_distance(const Hint& h, const dp::Design& d, dp::Ori
 }
 void Placement_hints::seed(dp::Design& d) {
   struct Candidate {
-    Hint*           hint;
-    int             node;
-    Box             bounds;
+    Hint* hint;
+    int node;
+    Box bounds;
     dp::Orientation orientation;
   };
   std::vector<Candidate> candidates;
-  std::map<int, int>     coordinate_counts;
+  std::map<int, int> coordinate_counts;
   std::map<int, std::vector<Hint*>> facing;
-  std::set<int>                     positioned_orientation;
+  std::set<int> positioned_orientation;
   for (const auto& h : hints_) {
     if (h.status != "discarded" && h.kind == "position") {
       ++coordinate_counts[h.subject.front()];
@@ -728,7 +728,7 @@ void Placement_hints::seed(dp::Design& d) {
         continue;
       }
     }
-    auto   b  = box(d, i);
+    auto b = box(d, i);
     double dx = h.x - d.node_x[i], dy = h.y - d.node_y[i];
     b = {b.xl + dx, b.yl + dy, b.xh + dx, b.yh + dy};
     if (b.xl < d.layout.xl || b.yl < d.layout.yl || b.xh > d.layout.xh || b.yh > d.layout.yh) {
@@ -771,26 +771,25 @@ void Placement_hints::seed(dp::Design& d) {
     }
     d.node_x[c.node] = h.x;
     d.node_y[c.node] = h.y;
-    h.applied        = true;
+    h.applied = true;
   }
   for (const auto& [i, hints] : facing) {
     if (positioned_orientation.contains(i) || (!d.node_orientation_fixed.empty() && d.node_orientation_fixed[i])) {
       continue;
     }
     const auto current = d.node_orientation.empty() ? dp::Orientation::N : d.node_orientation[i];
-    if (current != dp::Orientation::N && current != dp::Orientation::FN && current != dp::Orientation::S
-        && current != dp::Orientation::FS) {
+    if (current != dp::Orientation::N && current != dp::Orientation::FN && current != dp::Orientation::S && current != dp::Orientation::FS) {
       continue;
     }
-    const auto& m    = objects_[i];
-    auto        cost = [&](auto orient) {
+    const auto& m = objects_[i];
+    auto cost = [&](auto orient) {
       double total = 0;
       for (const Hint* h : hints) {
         total += h->weight * pin_distance(*h, d, orient);
       }
       return total;
     };
-    auto   best    = current;
+    auto best = current;
     double minimum = cost(current);
     for (auto orient : {dp::Orientation::N, dp::Orientation::FN, dp::Orientation::FS, dp::Orientation::S}) {
       if ((orient == dp::Orientation::FN || orient == dp::Orientation::S) && !m.symmetry_y) {
@@ -802,7 +801,7 @@ void Placement_hints::seed(dp::Design& d) {
       const auto c = cost(orient);
       if (c < minimum) {
         minimum = c;
-        best    = orient;
+        best = orient;
       }
     }
     if (std::isfinite(minimum)) {
@@ -816,26 +815,26 @@ void Placement_hints::seed(dp::Design& d) {
 // Row-major membership is authored once. The matrix envelope uses real sizes
 // and halos; the normalized anchor locates it in the remaining core space.
 std::vector<std::pair<double, double>> Placement_hints::matrix_targets(const Hint& hint, const dp::Design& d, bool* fits_core) const {
-  const size_t        cols = hint.columns, rows = (hint.subject.size() + cols - 1) / cols;
+  const size_t cols = hint.columns, rows = (hint.subject.size() + cols - 1) / cols;
   std::vector<double> widths(cols), heights(rows);
   for (size_t k = 0; k < hint.subject.size(); ++k) {
-    const auto b      = box(d, hint.subject[k]);
-    widths[k % cols]  = std::max(widths[k % cols], b.xh - b.xl);
+    const auto b = box(d, hint.subject[k]);
+    widths[k % cols] = std::max(widths[k % cols], b.xh - b.xl);
     heights[k / cols] = std::max(heights[k / cols], b.yh - b.yl);
   }
-  const double                           width  = std::accumulate(widths.begin(), widths.end(), hint.gap_x * (cols - 1));
-  const double                           height = std::accumulate(heights.begin(), heights.end(), hint.gap_y * (rows - 1));
+  const double width = std::accumulate(widths.begin(), widths.end(), hint.gap_x * (cols - 1));
+  const double height = std::accumulate(heights.begin(), heights.end(), hint.gap_y * (rows - 1));
   if (fits_core) {
     *fits_core = width <= d.layout.xh - d.layout.xl && height <= d.layout.yh - d.layout.yl;
   }
   const double left = d.layout.xl + hint.anchor_x * (d.layout.xh - d.layout.xl - width);
-  double                                 y = d.layout.yl + hint.anchor_y * (d.layout.yh - d.layout.yl - height), x = left;
+  double y = d.layout.yl + hint.anchor_y * (d.layout.yh - d.layout.yl - height), x = left;
   std::vector<std::pair<double, double>> targets;
   for (size_t k = 0; k < hint.subject.size(); ++k) {
     const size_t row = k / cols, col = k % cols;
     if (col == 0 && row) {
       y += heights[row - 1] + hint.gap_y;
-      x  = left;
+      x = left;
     }
     targets.emplace_back(x + .5 * widths[col], y + .5 * heights[row]);
     x += widths[col] + hint.gap_x;
@@ -847,28 +846,28 @@ std::vector<std::pair<double, double>> Placement_hints::relationship_targets(con
     return matrix_targets(hint, d);
   }
   const auto envelope = bounds(d, hint.subject);
-  double     dx = 0, dy = 0;
+  double dx = 0, dy = 0;
   const bool horizontal = hint.axis == "x";
-  double     cursor = horizontal ? envelope.xl : envelope.yl, gap = 0;
+  double cursor = horizontal ? envelope.xl : envelope.yl, gap = 0;
   if (hint.kind == "anchor") {
     dx = d.layout.xl + hint.anchor_x * (d.layout.xh - d.layout.xl - (envelope.xh - envelope.xl)) + hint.x - envelope.xl;
     dy = d.layout.yl + hint.anchor_y * (d.layout.yh - d.layout.yl - (envelope.yh - envelope.yl)) + hint.y - envelope.yl;
   } else {
     double available = horizontal ? envelope.xh - envelope.xl : envelope.yh - envelope.yl;
     for (int node : hint.subject) {
-      const auto b  = box(d, node);
-      available    -= horizontal ? b.xh - b.xl : b.yh - b.yl;
+      const auto b = box(d, node);
+      available -= horizontal ? b.xh - b.xl : b.yh - b.yl;
     }
     gap = std::max(0., available / (hint.subject.size() - 1));
   }
   std::vector<std::pair<double, double>> targets;
   for (int node : hint.subject) {
     const auto b = box(d, node);
-    double     x = (b.xl + b.xh) / 2 + dx, y = (b.yl + b.yh) / 2 + dy;
+    double x = (b.xl + b.xh) / 2 + dx, y = (b.yl + b.yh) / 2 + dy;
     if (hint.kind == "distribute") {
-      const double dimension  = horizontal ? b.xh - b.xl : b.yh - b.yl;
-      (horizontal ? x : y)    = cursor + dimension / 2;
-      cursor                 += dimension + gap;
+      const double dimension = horizontal ? b.xh - b.xl : b.yh - b.yl;
+      (horizontal ? x : y) = cursor + dimension / 2;
+      cursor += dimension + gap;
     }
     targets.emplace_back(x, y);
   }
@@ -879,22 +878,22 @@ std::vector<dp::MacroPull> Placement_hints::pulls(const dp::Design& d) const {
     double x = 0, y = 0, w = 0;
   };
   std::map<int, Sum> sums;
-  auto               add = [&](int i, double dx, double dy, double weight) {
+  auto add = [&](int i, double dx, double dy, double weight) {
     if (!movable_macro(d, i)) {
       return;
     }
-    auto   b  = box(d, i);
+    auto b = box(d, i);
     double cx = d.node_x[i] + d.node_size_x[i] / 2, cy = d.node_y[i] + d.node_size_y[i] / 2;
     // Clamp displacement to the legal core for the full halo envelope.
     if (b.xh - b.xl > d.layout.xh - d.layout.xl || b.yh - b.yl > d.layout.yh - d.layout.yl) {
       return;
     }
-    dx       = std::clamp(dx, d.layout.xl - b.xl, d.layout.xh - b.xh);
-    dy       = std::clamp(dy, d.layout.yl - b.yl, d.layout.yh - b.yh);
-    auto& s  = sums[i];
-    s.x     += (cx + dx) * weight;
-    s.y     += (cy + dy) * weight;
-    s.w     += weight;
+    dx = std::clamp(dx, d.layout.xl - b.xl, d.layout.xh - b.xh);
+    dy = std::clamp(dy, d.layout.yl - b.yl, d.layout.yh - b.yh);
+    auto& s = sums[i];
+    s.x += (cx + dx) * weight;
+    s.y += (cy + dy) * weight;
+    s.w += weight;
   };
   for (const auto& h : hints_) {
     if (h.status == "discarded" || h.kind == "position" || h.kind == "pin_facing" || h.subject.empty()) {
@@ -912,8 +911,8 @@ std::vector<dp::MacroPull> Placement_hints::pulls(const dp::Design& d) const {
       if (h.kind == "align" && h.anchor != "center") {
         double total = 0;
         for (int i : h.subject) {
-          auto b  = box(d, i, false);
-          total  += h.axis == "x" ? (h.anchor == "min" ? b.xl : b.xh) : (h.anchor == "min" ? b.yl : b.yh);
+          auto b = box(d, i, false);
+          total += h.axis == "x" ? (h.anchor == "min" ? b.xl : b.xh) : (h.anchor == "min" ? b.yl : b.yh);
         }
         total /= h.subject.size();
         if (h.axis == "x") {
@@ -923,7 +922,7 @@ std::vector<dp::MacroPull> Placement_hints::pulls(const dp::Design& d) const {
         }
       }
       for (int i : h.subject) {
-        auto   b = box(d, i, false);
+        auto b = box(d, i, false);
         double x = (b.xl + b.xh) / 2, y = (b.yl + b.yh) / 2;
         if (h.kind == "align" && h.anchor != "center") {
           x = h.anchor == "min" ? b.xl : b.xh;
@@ -945,9 +944,8 @@ std::vector<dp::MacroPull> Placement_hints::pulls(const dp::Design& d) const {
   return out;
 }
 bool Placement_hints::has_pull_hints() const {
-  return std::any_of(hints_.begin(), hints_.end(), [](const auto& h) {
-    return h.status != "discarded" && !h.subject.empty() && h.kind != "position" && h.kind != "pin_facing";
-  });
+  return std::any_of(hints_.begin(), hints_.end(),
+                     [](const auto& h) { return h.status != "discarded" && !h.subject.empty() && h.kind != "position" && h.kind != "pin_facing"; });
 }
 
 void Placement_hints::attach(dp::Options& control, std::function<std::vector<Hint_object>()> objects, bool dynamic) {
@@ -965,21 +963,20 @@ void Placement_hints::attach(dp::Options& control, std::function<std::vector<Hin
     return;
   }
   constexpr int hint_interval = 25;
-  const int     interval      = control.macro_pull_interval;
-  const auto    prior         = interval > 0 ? control.macro_pull_update : nullptr;
+  const int interval = control.macro_pull_interval;
+  const auto prior = interval > 0 ? control.macro_pull_update : nullptr;
   // DREAMPlace constructs a physical snapshot when the interval expires.
   // Keep both producers' due iterations without requesting every iteration.
   control.macro_pull_interval = prior ? std::gcd(interval, hint_interval) : hint_interval;
-  control.macro_pull_update   = [this, prior, interval, objects, old = std::vector<dp::MacroPull>{}, had_hint_pulls = false](
-                                    const dp::Design& d,
-                                    int               iteration) mutable -> std::optional<std::vector<dp::MacroPull>> {
+  control.macro_pull_update = [this, prior, interval, objects, old = std::vector<dp::MacroPull>{}, had_hint_pulls = false](
+                                  const dp::Design& d, int iteration) mutable -> std::optional<std::vector<dp::MacroPull>> {
     bool changed = false;
     for (auto& p : old) {
       p.jump = false;  // A cached anchor persists; its one-shot move has already been delivered.
     }
     if (prior && iteration % interval == 0) {
       if (auto p = prior(d, iteration)) {
-        old     = std::move(*p);
+        old = std::move(*p);
         changed = true;
       }
     }
@@ -1006,8 +1003,8 @@ void Placement_hints::attach(dp::Options& control, std::function<std::vector<Hin
       } else {
         double w = p.weight + found->weight;
         if (w > 0) {
-          found->x      = (p.x * p.weight + found->x * found->weight) / w;
-          found->y      = (p.y * p.weight + found->y * found->weight) / w;
+          found->x = (p.x * p.weight + found->x * found->weight) / w;
+          found->y = (p.y * p.weight + found->y * found->weight) / w;
           found->weight = std::min(1., w);
         }
       }
@@ -1058,8 +1055,8 @@ rapidjson::Document Placement_hints::preview(const dp::Design& d) const {
 rapidjson::Document Placement_hints::report(const dp::Design& d, bool warnings) const {
   rapidjson::Document report;
   report.SetObject();
-  auto& a      = report.GetAllocator();
-  auto  string = [&](std::string_view s) { return J(s.data(), s.size(), a); };
+  auto& a = report.GetAllocator();
+  auto string = [&](std::string_view s) { return J(s.data(), s.size(), a); };
   report.AddMember("class", "livehd.placement.hint_results", a);
   report.AddMember("schema_version", 1, a);
   report.AddMember("id", "placement", a);
@@ -1069,10 +1066,9 @@ rapidjson::Document Placement_hints::report(const dp::Design& d, bool warnings) 
     double residual = 0;
     bool fits_core = true;
     if (h.status != "discarded" && h.kind == "pin_facing") {
-      int        i      = h.subject.front();
+      int i = h.subject.front();
       const auto orient = d.node_orientation.empty() ? dp::Orientation::N : d.node_orientation.at(i);
-      if (orient != dp::Orientation::N && orient != dp::Orientation::S && orient != dp::Orientation::FS
-          && orient != dp::Orientation::FN) {
+      if (orient != dp::Orientation::N && orient != dp::Orientation::S && orient != dp::Orientation::FS && orient != dp::Orientation::FN) {
         h.status = "discarded";
         h.reason = "rotated macro pin geometry unsupported";
       } else {
@@ -1087,20 +1083,20 @@ rapidjson::Document Placement_hints::report(const dp::Design& d, bool warnings) 
       const auto targets = h.kind == "matrix" ? matrix_targets(h, d, &fits_core) : relationship_targets(h, d);
       for (size_t k = 0; k < h.subject.size(); ++k) {
         const auto b = box(d, h.subject[k], false);
-        residual     = std::max(residual, std::hypot(targets[k].first - (b.xl + b.xh) / 2, targets[k].second - (b.yl + b.yh) / 2));
+        residual = std::max(residual, std::hypot(targets[k].first - (b.xl + b.xh) / 2, targets[k].second - (b.yl + b.yh) / 2));
       }
     } else if (h.status != "discarded" && h.kind == "align") {
       double lo = std::numeric_limits<double>::infinity(), hi = -lo;
       for (int i : h.subject) {
-        auto   b = box(d, i, false);
+        auto b = box(d, i, false);
         double v = h.axis == "x" ? (h.anchor == "min"   ? b.xl
                                     : h.anchor == "max" ? b.xh
                                                         : (b.xl + b.xh) / 2)
                                  : (h.anchor == "min"   ? b.yl
                                     : h.anchor == "max" ? b.yh
                                                         : (b.yl + b.yh) / 2);
-        lo       = std::min(lo, v);
-        hi       = std::max(hi, v);
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
       }
       residual = hi - lo;
     } else if (h.status != "discarded" && (h.kind == "direction" || h.kind == "snap" || h.kind == "gap")) {
@@ -1168,7 +1164,5 @@ void Placement_hints::note_centroids(Centroid_compiled compiled) {
   compiled.groups.clear();
   centroid_report_ = std::move(compiled);
 }
-void Placement_hints::append_results(metadata::Bundle& out, const dp::Design& d) {
-  out.replace(report(d, true));
-}
+void Placement_hints::append_results(metadata::Bundle& out, const dp::Design& d) { out.replace(report(d, true)); }
 }  // namespace livehd::placement

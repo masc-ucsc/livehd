@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_verifier.hpp"
 
@@ -25,20 +25,20 @@ static livehd::diag::Span span_from_nid(const std::shared_ptr<upass::Lnast_manag
 // dropped when no TU in the final binary includes upass_verifier.hpp.
 static upass::uPass_plugin plugin_verifier("verifier", upass::uPass_wrapper<uPass_verifier>::get_upass);
 
-std::size_t                     uPass_verifier::aggregate_pass_count    = 0;
-std::size_t                     uPass_verifier::aggregate_fail_count    = 0;
-std::size_t                     uPass_verifier::aggregate_unknown_count = 0;
-std::size_t                     uPass_verifier::aggregate_cputs_count   = 0;
-std::vector<std::string>        uPass_verifier::aggregate_unknown_operands;
-int                             uPass_verifier::aggregate_expected_pass = -1;
-int                             uPass_verifier::aggregate_expected_fail = -1;
+std::size_t uPass_verifier::aggregate_pass_count = 0;
+std::size_t uPass_verifier::aggregate_fail_count = 0;
+std::size_t uPass_verifier::aggregate_unknown_count = 0;
+std::size_t uPass_verifier::aggregate_cputs_count = 0;
+std::vector<std::string> uPass_verifier::aggregate_unknown_operands;
+int uPass_verifier::aggregate_expected_pass = -1;
+int uPass_verifier::aggregate_expected_fail = -1;
 std::unordered_set<std::string> uPass_verifier::processed_cputs_keys;
 
 void uPass_verifier::reset_aggregate() {
-  aggregate_pass_count    = 0;
-  aggregate_fail_count    = 0;
+  aggregate_pass_count = 0;
+  aggregate_fail_count = 0;
   aggregate_unknown_count = 0;
-  aggregate_cputs_count   = 0;
+  aggregate_cputs_count = 0;
   aggregate_unknown_operands.clear();
   aggregate_expected_pass = -1;
   aggregate_expected_fail = -1;
@@ -56,8 +56,7 @@ void uPass_verifier::set_aggregate_expected(int expected_pass, int expected_fail
 // this record is the per-assertion breadcrumb that makes the failure
 // debuggable. `operand_text` is the (usually folded-to-a-temp) condition ref,
 // `value` is what it evaluated to, and `msg` is the optional user string.
-void uPass_verifier::emit_false_cassert_diag(const Lnast_nid& cassert_nid, const std::string& operand_text,
-                                             const std::string& value, const std::string& msg) {
+void uPass_verifier::emit_false_cassert_diag(const Lnast_nid& cassert_nid, const std::string& operand_text, const std::string& value, const std::string& msg) {
   livehd::diag::Span span = span_from_nid(lm, cassert_nid);
 
   // The message line leads with the user-supplied text when present (that is
@@ -80,13 +79,12 @@ void uPass_verifier::emit_false_cassert_diag(const Lnast_nid& cassert_nid, const
 
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "cassert-false",
+      .code = "cassert-false",
       .category = "type",
-      .pass     = "upass.verifier",
-      .message  = std::move(message),
-      .span     = std::move(span),
-      .hint
-      = msg.empty() ? "pass a message as cassert's 2nd argument (cassert(cond, \"why\")) to label this assertion" : std::string{},
+      .pass = "upass.verifier",
+      .message = std::move(message),
+      .span = std::move(span),
+      .hint = msg.empty() ? "pass a message as cassert's 2nd argument (cassert(cond, \"why\")) to label this assertion" : std::string{},
       .notes = std::move(notes),
   });
 }
@@ -99,16 +97,15 @@ void uPass_verifier::emit_false_cassert_diag(const Lnast_nid& cassert_nid, const
 // count) is a Pyrope-source mistake, not an internal invariant violation, so it
 // gets a located, non-fatal diagnostic and the node is simply dropped (there is
 // no runtime equivalent of a comptime print to fall back to).
-void uPass_verifier::emit_cputs_diag(const Lnast_nid& fcall_nid, const std::string& code, const std::string& message,
-                                     const std::string& hint) {
+void uPass_verifier::emit_cputs_diag(const Lnast_nid& fcall_nid, const std::string& code, const std::string& message, const std::string& hint) {
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = code,
+      .code = code,
       .category = "type",
-      .pass     = "upass.verifier",
-      .message  = message,
-      .span     = span_from_nid(lm, fcall_nid),
-      .hint     = hint,
+      .pass = "upass.verifier",
+      .message = message,
+      .span = span_from_nid(lm, fcall_nid),
+      .hint = hint,
   });
 }
 
@@ -130,19 +127,19 @@ upass::Emit_decision uPass_verifier::classify_statement() {
   // Resolve both through the runner's aggregated fold_ref so we see whatever
   // constprop (or any future pass) knows.
   std::optional<Dlop> val;
-  std::string         operand_text;
-  std::string         assert_msg;  // user-supplied message (cassert's 2nd arg), if any
+  std::string operand_text;
+  std::string assert_msg;  // user-supplied message (cassert's 2nd arg), if any
   // A plain `assert` emits NO `__fkind__` sentinel (prp2lnast.cpp:2413,
   // slang_stmt.cpp:333), so the sentinel branch below never runs for one --
   // it must therefore DEFAULT to a design assert (kept as a runtime check),
   // exactly like tolg's `std::string kind = "assert";`.  Defaulting to true
   // made an unknown-valued plain assert a hard error AND dropped the node.
-  bool                elaboration_assert = false;
+  bool elaboration_assert = false;
   // `__fkind__undefined` (sim.warn_undefined, the slang reader's out-of-range
   // memory access): not an obligation. A known-true one is dropped; anything
   // else stays for tolg to lower into a warning marker -- never an error.
-  bool                undefined_check    = false;
-  bool                got_child          = move_to_child();
+  bool undefined_check = false;
+  bool got_child = move_to_child();
   if (got_child) {
     operand_text = std::string{current_text()};
     if (is_type(Lnast_ntype::Lnast_ntype_const)) {
@@ -162,8 +159,8 @@ upass::Emit_decision uPass_verifier::classify_statement() {
     bool have_msg_child = move_to_sibling();
     if (have_msg_child && current_text().rfind("__fkind__", 0) == 0) {
       elaboration_assert = current_text() == "__fkind__cassert";
-      undefined_check    = current_text() == "__fkind__undefined";
-      have_msg_child     = move_to_sibling();
+      undefined_check = current_text() == "__fkind__undefined";
+      have_msg_child = move_to_sibling();
     }
     if (have_msg_child) {
       std::optional<Dlop> mval;
@@ -187,12 +184,12 @@ upass::Emit_decision uPass_verifier::classify_statement() {
     ++unknown_count;
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "cassert-unknown",
+        .code = "cassert-unknown",
         .category = "type",
-        .pass     = "upass.verifier",
-        .message  = "cassert condition is unknown at compile time",
-        .span     = span_from_nid(lm, cassert_nid),
-        .hint     = "cassert must fold to true; inspect unknown bit patterns as text in comptime tests",
+        .pass = "upass.verifier",
+        .message = "cassert condition is unknown at compile time",
+        .span = span_from_nid(lm, cassert_nid),
+        .hint = "cassert must fold to true; inspect unknown bit patterns as text in comptime tests",
     });
     return upass::Emit_decision::drop();
   }
@@ -323,10 +320,7 @@ upass::Emit_decision uPass_verifier::classify_func_call() {
   }
   if (!move_to_sibling()) {
     move_to_parent();
-    emit_cputs_diag(fcall_nid,
-                    "cputs-arg-count",
-                    "cputs requires exactly one argument",
-                    "call cputs with a single comptime string operand");
+    emit_cputs_diag(fcall_nid, "cputs-arg-count", "cputs requires exactly one argument", "call cputs with a single comptime string operand");
     return upass::Emit_decision::drop();
   }
 
@@ -347,24 +341,16 @@ upass::Emit_decision uPass_verifier::classify_func_call() {
   move_to_parent();
 
   if (extra_args) {
-    emit_cputs_diag(fcall_nid,
-                    "cputs-arg-count",
-                    "cputs accepts exactly one argument",
-                    "call cputs with a single comptime string operand");
+    emit_cputs_diag(fcall_nid, "cputs-arg-count", "cputs accepts exactly one argument", "call cputs with a single comptime string operand");
     return upass::Emit_decision::drop();
   }
   if (!val || val->is_invalid()) {
-    emit_cputs_diag(fcall_nid,
-                    "cputs-not-comptime",
-                    "cputs operand is not comptime-known",
+    emit_cputs_diag(fcall_nid, "cputs-not-comptime", "cputs operand is not comptime-known",
                     "cputs prints at compile time, so its operand must fold to a comptime constant");
     return upass::Emit_decision::drop();
   }
   if (!val->is_string()) {
-    emit_cputs_diag(fcall_nid,
-                    "cputs-not-string",
-                    "cputs operand must be a string",
-                    "pass a string literal or interpolated string to cputs");
+    emit_cputs_diag(fcall_nid, "cputs-not-string", "cputs operand must be a string", "pass a string literal or interpolated string to cputs");
     return upass::Emit_decision::drop();
   }
 
@@ -372,7 +358,7 @@ upass::Emit_decision uPass_verifier::classify_func_call() {
   ++cputs_count;
   // Prefix every printed message with `file:line:cputs:` so the origin of a
   // comptime print is always visible (mirrors the runtime puts/assert prefix).
-  const auto  span = span_from_nid(lm, fcall_nid);
+  const auto span = span_from_nid(lm, fcall_nid);
   std::string floc = span.file;
   if (const auto slash = floc.find_last_of('/'); slash != std::string::npos) {
     floc = floc.substr(slash + 1);  // basename only
@@ -391,21 +377,16 @@ void uPass_verifier::end_run() {
   // quiet — a comptime-false cassert already surfaces as a located
   // `cassert-false` error diagnostic, which is the only signal that matters.
   if (has_expectations()) {
-    std::print(stderr,
-               "uPass - verifier cassert counts: pass:{} fail:{} unknown:{} cputs:{}\n",
-               pass_count,
-               fail_count,
-               unknown_count,
-               cputs_count);
+    std::print(stderr, "uPass - verifier cassert counts: pass:{} fail:{} unknown:{} cputs:{}\n", pass_count, fail_count, unknown_count, cputs_count);
   }
 
   // Roll local counts into the test-level aggregate. The mismatch check
   // moved to finalize_aggregate so it runs once across the whole program
   // (top lnast + any lnasts spawned by func_extract).
-  aggregate_pass_count    += pass_count;
-  aggregate_fail_count    += fail_count;
+  aggregate_pass_count += pass_count;
+  aggregate_fail_count += fail_count;
   aggregate_unknown_count += unknown_count;
-  aggregate_cputs_count   += cputs_count;
+  aggregate_cputs_count += cputs_count;
   for (auto& s : unknown_operands) {
     aggregate_unknown_operands.emplace_back(std::move(s));
   }
@@ -424,12 +405,8 @@ void uPass_verifier::finalize_aggregate() {
     return;
   }
 
-  std::print(stderr,
-             "uPass - verifier aggregate cassert counts: pass:{} fail:{} unknown:{} cputs:{}\n",
-             aggregate_pass_count,
-             aggregate_fail_count,
-             aggregate_unknown_count,
-             aggregate_cputs_count);
+  std::print(stderr, "uPass - verifier aggregate cassert counts: pass:{} fail:{} unknown:{} cputs:{}\n", aggregate_pass_count, aggregate_fail_count,
+             aggregate_unknown_count, aggregate_cputs_count);
 
   // Build the mismatch report as ONE string and hand it to upass::error, which
   // is the diagnostics-sink path: the CLI renders it per --diag-fmt and lifts it
@@ -437,7 +414,7 @@ void uPass_verifier::finalize_aggregate() {
   // neither -q nor --diag-fmt json and never reaches an `--emit diagnostics:`
   // consumer, so the reader is told the tally mismatched but not by how much.
   std::string detail;
-  const auto  add_detail = [&detail](std::string_view d) {
+  const auto add_detail = [&detail](std::string_view d) {
     if (!detail.empty()) {
       detail += "; ";
     }

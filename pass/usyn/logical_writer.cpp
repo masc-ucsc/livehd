@@ -56,12 +56,11 @@ std::optional<Xsignal> cofactor(Xag& graph, Xsignal root, Id source, bool value,
   return root.inverted ? ~result : result;
 }
 
-Logical_module_result write_module(const synth::Source_state_table& source, std::span<const uint32_t> state_bits,
-                                   const Endpoint_netlist* frozen, const Xag_region* legacy, std::string_view name, Budget& work,
-                                   uint32_t max_nodes, const Cmos_cleanup* cleanup, std::span<const Literal_rewrite> literal = {},
-                                   const Physical_emission* physical = nullptr) {
+Logical_module_result write_module(const synth::Source_state_table& source, std::span<const uint32_t> state_bits, const Endpoint_netlist* frozen,
+                                   const Xag_region* legacy, std::string_view name, Budget& work, uint32_t max_nodes, const Cmos_cleanup* cleanup,
+                                   std::span<const Literal_rewrite> literal = {}, const Physical_emission* physical = nullptr) {
   Logical_module_result result;
-  const auto            invalid = [&](std::string reason) {
+  const auto invalid = [&](std::string reason) {
     result.reason = std::move(reason);
     return std::move(result);
   };
@@ -73,9 +72,8 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
   if (name.empty() || !source.logical_boundary || max_nodes == 0) {
     return invalid("logical graph emission requires a named module and complete logical controls");
   }
-  if (source.sources.size() > max_nodes || source.bits.size() > max_nodes || source.controls.size() > max_nodes
-      || source.control_signals.size() > max_nodes || state_bits.size() > max_nodes
-      || !work.spend(source.sources.size() + source.bits.size() + source.controls.size())) {
+  if (source.sources.size() > max_nodes || source.bits.size() > max_nodes || source.controls.size() > max_nodes || source.control_signals.size() > max_nodes
+      || state_bits.size() > max_nodes || !work.spend(source.sources.size() + source.bits.size() + source.controls.size())) {
     return exhausted();
   }
   uint64_t control_lanes = 0;
@@ -97,18 +95,22 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
     // preserving; the replaced cones go dead and export drops them.
     if (!literal.empty()) {
       std::vector<Xsignal> d;
-      for (const auto& s : expanded.state) d.push_back(s.d);
+      for (const auto& s : expanded.state) {
+        d.push_back(s.d);
+      }
       result.literal_rewrites = apply_literal_rewrites(expanded.graph, d, literal);
-      for (size_t i = 0; i < d.size(); ++i) expanded.state[i].d = d[i];
+      for (size_t i = 0; i < d.size(); ++i) {
+        expanded.state[i].d = d[i];
+      }
     }
   }
   // A converted state's rails become protected outputs past the original
   // ones, so cleanup and export keep their producers (and give a complemented
   // one an explicit inverter); its D no longer roots the expansion, so logic
   // only that D used is not emitted.
-  size_t                             original_outputs = expanded.outputs.size();
+  size_t original_outputs = expanded.outputs.size();
   std::vector<const Physical_state*> converted;
-  std::vector<size_t>                rail_begin;
+  std::vector<size_t> rail_begin;
   if (physical) {
     if (!frozen || physical->states.size() != expanded.state.size()) {
       return invalid("physical emission does not match the frozen state");
@@ -135,11 +137,10 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
         }
         continue;
       }
-      if (state.cell >= physical->cells.size() || state.rails.empty()
-          || state.rails.size() != physical->cells[state.cell].rails.size()) {
+      if (state.cell >= physical->cells.size() || state.rails.empty() || state.rails.size() != physical->cells[state.cell].rails.size()) {
         return invalid("invalid physical cell interface");
       }
-      converted[i]  = &state;
+      converted[i] = &state;
       rail_begin[i] = expanded.outputs.size();
       // U22: no rail reads the reset, not even through upstream logic the
       // selection cut shares with it: each producer is rebuilt with the reset
@@ -165,7 +166,7 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
         if (reset_net && reset_net->id != 0) {
           // The net's inactive level, as the value of its node.
           const bool inactive = state.reset->active_low != reset_net->inverted;
-          const auto rebuilt  = cofactor(expanded.graph, producer, reset_net->id, inactive, work);
+          const auto rebuilt = cofactor(expanded.graph, producer, reset_net->id, inactive, work);
           if (!rebuilt) {
             return exhausted();
           }
@@ -180,23 +181,14 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
     if (!frozen) {
       expanded = *legacy;
     }
-    auto options      = cleanup->options;
-    options.max_nodes = std::min(options.max_nodes,
-                                 logical_search_nodes(max_nodes,
-                                                      expanded.state.size(),
-                                                      source.controls.size(),
-                                                      expanded.inputs.size(),
-                                                      expanded.outputs.size()));
+    auto options = cleanup->options;
+    options.max_nodes = std::min(
+        options.max_nodes, logical_search_nodes(max_nodes, expanded.state.size(), source.controls.size(), expanded.inputs.size(), expanded.outputs.size()));
     if (options.max_nodes) {
-      auto trial          = clean_cmos_expansion(expanded,
-                                                 options,
-                                                 *cleanup->search,
-                                                 cleanup->sop_tree,
-                                                 cleanup->multi_rep,
-                                                 cleanup->cost_model,
-                                                 cleanup->gate_objective);
+      auto trial
+          = clean_cmos_expansion(expanded, options, *cleanup->search, cleanup->sop_tree, cleanup->multi_rep, cleanup->cost_model, cleanup->gate_objective);
       result.cmos_cleanup = std::move(trial.report);
-      result.choices      = std::move(trial.choices);
+      result.choices = std::move(trial.choices);
       if (trial.status == Status::invalid || cleanup->search->resource_exhausted) {
         result.status = trial.status == Status::invalid ? Status::invalid : Status::search_exhausted;
         return invalid(std::move(trial.reason));
@@ -215,8 +207,7 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
     return invalid(std::move(exported.reason));
   }
   const auto& net = *exported.net;
-  if (!synth::validate_state_controls(source, net) || state_bits.size() != net.latches().size()
-      || source.bits.size() != net.latches().size()) {
+  if (!synth::validate_state_controls(source, net) || state_bits.size() != net.latches().size() || source.bits.size() != net.latches().size()) {
     return invalid("invalid logical state/control correspondence");
   }
   if (!physical) {
@@ -229,16 +220,14 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
   // the emitted body. Per-loop work still samples memory admission. HHDS stores a
   // pin's port id in a Port_bits-wide field, so bound IO and Concat lanes by
   // Port_invalid rather than the Port_id type.
-  const uint64_t reserved
-      = logical_emission_nodes(net.size(), net.latches().size(), source.controls.size(), net.inputs().size(), net.outputs().size());
-  if (reserved > max_nodes || net.inputs().size() + net.outputs().size() >= hhds::Port_invalid
-      || 2 * control_lanes + 1 >= hhds::Port_invalid) {
+  const uint64_t reserved = logical_emission_nodes(net.size(), net.latches().size(), source.controls.size(), net.inputs().size(), net.outputs().size());
+  if (reserved > max_nodes || net.inputs().size() + net.outputs().size() >= hhds::Port_invalid || 2 * control_lanes + 1 >= hhds::Port_invalid) {
     return exhausted();
   }
-  std::vector<bool>                 seen(source.bits.size());
-  std::vector<uint64_t>             counts(source.sources.size());
+  std::vector<bool> seen(source.bits.size());
+  std::vector<uint64_t> counts(source.sources.size());
   std::set<std::array<uint32_t, 3>> identities;
-  std::set<std::string>             names;
+  std::set<std::string> names;
   for (size_t i = 0; i < state_bits.size(); ++i) {
     if (!work.spend()) {
       return exhausted();
@@ -247,7 +236,7 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
     if (index >= source.bits.size() || seen[index]) {
       return invalid("invalid or repeated source state bit");
     }
-    seen[index]     = true;
+    seen[index] = true;
     const auto& bit = source.bits[index];
     if (bit.source >= source.sources.size()) {
       return invalid("invalid source state row");
@@ -260,8 +249,8 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
       result.status = Status::unsupported;
       return invalid("logical writer requires ordinary registers with known clock polarity");
     }
-    if (bit.bit >= row.bits || bit.stage >= row.stages || !identities.insert({bit.source, bit.stage, bit.bit}).second
-        || net.latch(i).name.empty() || !names.insert(net.latch(i).name).second) {
+    if (bit.bit >= row.bits || bit.stage >= row.stages || !identities.insert({bit.source, bit.stage, bit.bit}).second || net.latch(i).name.empty()
+        || !names.insert(net.latch(i).name).second) {
       return invalid("invalid or duplicate logical state identity");
     }
     ++counts[bit.source];
@@ -273,8 +262,8 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
       return invalid("incomplete ordinary register emission");
     }
   }
-  auto       module    = std::make_unique<Logical_module>();
-  auto       io        = module->library.create_io(name);
+  auto module = std::make_unique<Logical_module>();
+  auto io = module->library.create_io(name);
   const auto port_name = [&](std::string base) {
     while (!names.insert(base).second) {
       if (!work.spend()) {
@@ -308,19 +297,17 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
     io->set_bits(module->outputs.back(), 1);
     io->set_unsign(module->outputs.back(), true);
   }
-  module->graph       = io->create_graph();
-  auto&      graph    = *module->graph;
+  module->graph = io->create_graph();
+  auto& graph = *module->graph;
   const auto constant = [&](int value) { return gu::create_const(graph, *Dlop::create_integer(value)); };
-  const auto connect  = [&](hhds::Node_class node, std::string_view pin, hhds::Pin_class driver) {
-    driver.connect_sink(gu::setup_sink_by_name(node, pin));
-  };
+  const auto connect = [&](hhds::Node_class node, std::string_view pin, hhds::Pin_class driver) { driver.connect_sink(gu::setup_sink_by_name(node, pin)); };
   const auto output = [&](hhds::Node_class node) {
     auto pin = node.create_driver_pin(0);
     gu::set_ubits(pin, 1);
     return pin;
   };
   std::vector<hhds::Pin_class> pins(net.size()), inverse(net.size());
-  const auto                   invert = [&](synth::Lid id) {
+  const auto invert = [&](synth::Lid id) {
     if (inverse[id].is_invalid()) {
       // XOR with one is an exact 0/1 complement. An unlimited-width Not
       // would produce a negative integer despite a one-bit width hint.
@@ -346,9 +333,9 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
       return exhausted();
     }
     hhds::Node_class node;
-    hhds::Pin_class  q;
+    hhds::Pin_class q;
     if (!converted.empty() && converted[i]) {
-      const auto&                    cell = physical->cells[converted[i]->cell];
+      const auto& cell = physical->cells[converted[i]->cell];
       std::shared_ptr<hhds::GraphIO> decl;
       try {
         decl = declare_physical_cell(module->library, cell);
@@ -361,7 +348,7 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
       gu::set_ubits(q, 1);
     } else {
       node = gu::create_typed_node(graph, Ntype_op::Flop);
-      q    = output(node);
+      q = output(node);
     }
     node.attr(hhds::attrs::name).set(net.latch(i).name);
     gu::set_pin_name(q, net.latch(i).name);
@@ -369,10 +356,9 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
     module->state.push_back(node);
     const auto& span = source.sources[source.bits[state_bits[i]].source].span;
     if (!span.file.empty() && span.start_line) {
-      auto&      locator = graph.source_locator();
-      const auto sid     = span.start_byte && span.end_byte
-                               ? locator.mint(span.file, *span.start_byte, *span.end_byte, *span.start_line)
-                               : locator.mint_line(span.file, *span.start_line);
+      auto& locator = graph.source_locator();
+      const auto sid = span.start_byte && span.end_byte ? locator.mint(span.file, *span.start_byte, *span.end_byte, *span.start_line)
+                                                        : locator.mint_line(span.file, *span.start_line);
       node.attr(hhds::attrs::srcid).set(sid);
     }
   }
@@ -407,20 +393,20 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
       pins[id] = output(node);
       if (fn == 9) {
         const auto positive = pins[id];
-        pins[id]            = invert(id);
-        inverse[id]         = positive;
+        pins[id] = invert(id);
+        inverse[id] = positive;
       }
     } else if (std::popcount(fn) == 1 || std::popcount(fn) == 3) {
-      const bool     complemented = std::popcount(fn) == 3;
-      const unsigned term         = std::countr_zero(complemented ? fn ^ 15U : fn);
-      auto           node         = gu::create_typed_node(graph, Ntype_op::And);
+      const bool complemented = std::popcount(fn) == 3;
+      const unsigned term = std::countr_zero(complemented ? fn ^ 15U : fn);
+      auto node = gu::create_typed_node(graph, Ntype_op::And);
       ((term & 1) ? pins[fanins[0]] : invert(fanins[0])).connect_sink(gu::setup_sink_pid(node, 0));
       ((term & 2) ? pins[fanins[1]] : invert(fanins[1])).connect_sink(gu::setup_sink_pid(node, 0));
       pins[id] = output(node);
       if (complemented) {
         const auto positive = pins[id];
-        pins[id]            = invert(id);
-        inverse[id]         = positive;
+        pins[id] = invert(id);
+        inverse[id] = positive;
       }
     } else {
       return invalid("CMOS expansion contains an unexpected binary function");
@@ -482,24 +468,23 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
     if (!work.spend(12)) {
       return exhausted();
     }
-    const auto  node = module->state[i];
-    const auto& bit  = source.bits[state_bits[i]];
-    const auto& row  = source.sources[bit.source];
+    const auto node = module->state[i];
+    const auto& bit = source.bits[state_bits[i]];
+    const auto& row = source.sources[bit.source];
     // A folded clock gate (U21): the converted stage clocks on the root, a
     // retained register on the original gated clock.
-    const auto  frozen_input = [&](const std::optional<uint32_t>& index) {
-      return index && *index < net.inputs().size() ? pins[net.inputs()[*index].node] : hhds::Pin_class{};
-    };
+    const auto frozen_input
+        = [&](const std::optional<uint32_t>& index) { return index && *index < net.inputs().size() ? pins[net.inputs()[*index].node] : hhds::Pin_class{}; };
     if (!converted.empty() && converted[i]) {
       // Physical eligibility admits only a plain positive-edge clock.
-      const auto& cell  = physical->cells[converted[i]->cell];
-      auto        clock = controls[bit.source][static_cast<size_t>(synth::State_control_kind::clock)];
+      const auto& cell = physical->cells[converted[i]->cell];
+      auto clock = controls[bit.source][static_cast<size_t>(synth::State_control_kind::clock)];
       if (converted[i]->clock_root) {
         clock = frozen_input(converted[i]->clock_root);
       }
       const auto& reset = converted[i]->reset;
-      if (row.neg_clock || (row.async_reset && !(reset && reset->async)) || row.power_on || !row.clock.present || row.clock.constant
-          || clock.is_invalid() || reset.has_value() == cell.reset.empty() || !work.spend(cell.rails.size())) {
+      if (row.neg_clock || (row.async_reset && !(reset && reset->async)) || row.power_on || !row.clock.present || row.clock.constant || clock.is_invalid()
+          || reset.has_value() == cell.reset.empty() || !work.spend(cell.rails.size())) {
         return invalid("a converted physical state needs a plain positive-edge clock control");
       }
       const auto decl = node.get_subnode_io();
@@ -510,13 +495,9 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
       if (reset) {
         hhds::Pin_class rst;
         switch (reset->source) {
-          case Physical_reset::Source::control:
-            rst = controls[bit.source][static_cast<size_t>(synth::State_control_kind::async_reset)];
-            break;
-          case Physical_reset::Source::input: rst = frozen_input(reset->index); break;
-          case Physical_reset::Source::state:
-            rst = reset->index < net.latches().size() ? pins[net.latch(reset->index).q] : hhds::Pin_class{};
-            break;
+          case Physical_reset::Source::control: rst = controls[bit.source][static_cast<size_t>(synth::State_control_kind::async_reset)]; break;
+          case Physical_reset::Source::input  : rst = frozen_input(reset->index); break;
+          case Physical_reset::Source::state  : rst = reset->index < net.latches().size() ? pins[net.latch(reset->index).q] : hhds::Pin_class{}; break;
         }
         if (rst.is_invalid()) {
           return invalid("a converted physical state's reset net is missing");
@@ -529,9 +510,7 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
     connect(node, "din", pins[net.latch(i).d]);
     const auto attach = [&](std::string_view pin, const synth::Source_signal& signal, synth::State_control_kind kind) {
       if (signal.present) {
-        connect(node,
-                pin,
-                signal.constant ? gu::create_const(graph, signal.value) : controls[bit.source][static_cast<size_t>(kind)]);
+        connect(node, pin, signal.constant ? gu::create_const(graph, signal.value) : controls[bit.source][static_cast<size_t>(kind)]);
       }
     };
     if (const auto gated = physical ? frozen_input(physical->states[i].gated_clock) : hhds::Pin_class{}; !gated.is_invalid()) {
@@ -553,7 +532,7 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
       hhds::Pin_class value;
       if (row.initial.constant) {
         const char digit = row.initial.value.unknown_bit_test(bit.bit) ? '?' : row.initial.value.bit_test(bit.bit) ? '1' : '0';
-        value            = gu::create_const(graph, *Dlop::from_binary(std::string(1, digit), true));
+        value = gu::create_const(graph, *Dlop::from_binary(std::string(1, digit), true));
       } else {
         value = pins[net.outputs()[initial[bit.source]->outputs[bit.bit]].node];
       }
@@ -575,16 +554,9 @@ Logical_module_result write_module(const synth::Source_state_table& source, std:
 
 }  // namespace
 
-Logical_module_result write_logical_module(const Stateful_region& region, std::string_view name, Budget& work, uint32_t max_nodes,
-                                           const Cmos_cleanup* cleanup, std::span<const Literal_rewrite> literal) {
-  return write_module(region.source,
-                      region.state_bits,
-                      region.frozen ? &*region.frozen : nullptr,
-                      &region.selected.logic,
-                      name,
-                      work,
-                      max_nodes,
-                      cleanup,
+Logical_module_result write_logical_module(const Stateful_region& region, std::string_view name, Budget& work, uint32_t max_nodes, const Cmos_cleanup* cleanup,
+                                           std::span<const Literal_rewrite> literal) {
+  return write_module(region.source, region.state_bits, region.frozen ? &*region.frozen : nullptr, &region.selected.logic, name, work, max_nodes, cleanup,
                       literal);
 }
 
@@ -592,8 +564,8 @@ Logical_module_result write_logical_module(const Frozen_region& region, Budget& 
   return write_module(region.source, region.state_bits, &region.netlist, nullptr, region.module_name, work, max_nodes, nullptr);
 }
 
-Logical_module_result write_physical_module(const Stateful_region& region, const Physical_emission& physical, std::string_view name,
-                                            Budget& work, uint32_t max_nodes, const Cmos_cleanup* cleanup) {
+Logical_module_result write_physical_module(const Stateful_region& region, const Physical_emission& physical, std::string_view name, Budget& work,
+                                            uint32_t max_nodes, const Cmos_cleanup* cleanup) {
   if (!region.frozen) {
     Logical_module_result result;
     result.reason = "physical emission requires a frozen netlist";

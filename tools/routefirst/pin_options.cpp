@@ -12,23 +12,23 @@ namespace ph = livehd::physical;
 
 int main(int argc, char** argv) {
   const bool filter = argc > 2 && std::string_view(argv[1]) == "--net";
-  const int  first  = filter ? 3 : 1;
+  const int first = filter ? 3 : 1;
   if (argc < first + 4) {
     std::cerr << "usage: pin_options [--net name] input.def pin-options.tsv tech.lef cells.lef ...\n";
     return 2;
   }
   try {
-    const auto                                            tech     = ph::read_lef({argv + first + 2, argv + argc});
-    const auto                                            fp       = ph::read_def_snapshot(argv[first], &tech);
-    const auto&                                           policy   = ph::tech_profile("asap7").route;
-    const auto                                            occupied = ph::routing_occupancy(tech, fp, fp.dbu);
-    const ph::Signal_metal_rules                          rules(tech, fp);
+    const auto tech = ph::read_lef({argv + first + 2, argv + argc});
+    const auto fp = ph::read_def_snapshot(argv[first], &tech);
+    const auto& policy = ph::tech_profile("asap7").route;
+    const auto occupied = ph::routing_occupancy(tech, fp, fp.dbu);
+    const ph::Signal_metal_rules rules(tech, fp);
     std::unordered_map<std::string, const ph::Component*> cells;
     for (const auto& cell : fp.components) {
       cells.emplace(cell.name.str(), &cell);
     }
     std::ofstream out(argv[first + 1]);
-    bool          found = false;
+    bool found = false;
     for (const auto& net : fp.nets) {
       if (filter && net.name != argv[2]) {
         continue;
@@ -39,8 +39,7 @@ int main(int argc, char** argv) {
           continue;
         }
         const auto& cell = *cells.at(terminal.instance.str());
-        const auto  access
-            = ph::enumerate_pin_access(tech, fp, cell, terminal.pin.str(), occupied, rules, 4096, net.name.str(), policy.access);
+        const auto access = ph::enumerate_pin_access(tech, fp, cell, terminal.pin.str(), occupied, rules, 4096, net.name.str(), policy.access);
         if (filter) {
           for (const auto& [reason, count] : access.rejected) {
             std::cerr << cell.name << '\t' << terminal.pin << '\t' << reason << '\t' << count << '\n';

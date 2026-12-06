@@ -30,11 +30,11 @@ namespace gu = graph_util;
 TEST(WirelengthFactor, RefactorsAndOrXorAndRejectsWrongPinOrder) {
   const auto make = [](std::string name, std::vector<std::string> inputs, std::string function) {
     liberty::Comb_cell cell;
-    cell.name     = std::move(name);
-    cell.inputs   = std::move(inputs);
+    cell.name = std::move(name);
+    cell.inputs = std::move(inputs);
     cell.function = std::move(function);
-    cell.output   = "Y";
-    cell.area     = 1;
+    cell.output = "Y";
+    cell.area = 1;
     return cell;
   };
   std::map<std::string, liberty::Comb_cell> library;
@@ -46,26 +46,26 @@ TEST(WirelengthFactor, RefactorsAndOrXorAndRejectsWrongPinOrder) {
     library.emplace(name, make(name, {"A", "B"}, fn));
   }
   for (const auto& fn : {"(A & B) | C", "(A | B) & C", "A ^ B ^ C", "(!A & B) | (A & C)"}) {
-    const auto source  = make("wide", {"A", "B", "C"}, fn);
+    const auto source = make("wide", {"A", "B", "C"}, fn);
     const auto factors = wire_factors(source, library);
     ASSERT_FALSE(factors.empty()) << fn;
     for (const auto& factor : factors) {
       EXPECT_TRUE(equivalent_factor(source, factor, library));
     }
-    auto bad     = factors.front();
+    auto bad = factors.front();
     bad.bound[0] = bad.bound[1];
     EXPECT_FALSE(equivalent_factor(source, bad, library));
   }
 }
 TEST(WirelengthFactor, PushesInputPhaseAcrossIndependentSideInputs) {
   std::map<std::string, liberty::Comb_cell> lib;
-  const auto                                add = [&](std::string name, std::vector<std::string> inputs, std::string fn) {
+  const auto add = [&](std::string name, std::vector<std::string> inputs, std::string fn) {
     liberty::Comb_cell c;
-    c.name     = name;
-    c.inputs   = std::move(inputs);
+    c.name = name;
+    c.inputs = std::move(inputs);
     c.function = std::move(fn);
-    c.output   = "Y";
-    c.area     = 1;
+    c.output = "Y";
+    c.area = 1;
     lib.emplace(name, c);
   };
   add("NAND", {"A", "B"}, "!(A & B)");
@@ -85,11 +85,11 @@ TEST(WirelengthFactor, PushesInputPhaseAcrossIndependentSideInputs) {
 }
 class Buffer_repair : public ::testing::Test {
 protected:
-  hhds::GraphLibrary                                   source, flat;
-  std::shared_ptr<hhds::Graph>                         graph;
-  Options                                              options;
+  hhds::GraphLibrary source, flat;
+  std::shared_ptr<hhds::Graph> graph;
+  Options options;
   std::unique_ptr<livehd::opentimer::Physical_session> timing_session;
-  void                                                 SetUp() override {
+  void SetUp() override {
     // Repair fixtures use a controlled plain frame, independent of the
     // production floorplan/macro pipeline and its density policy.
     options.optimization_pending = true;  // Exercise the post-placement repair API.
@@ -98,17 +98,16 @@ protected:
     options.macro_overlap_weight = options.macro_jitter = 0;
     options.io_iterations = options.schedule_iterations = 0;
     options.halo_x = options.halo_y = 0;
-    options.core_margin             = 0;  // tiny frames sized for the repairs below, die == core
-    options.utilization             = .5;
-    options.density                 = .8;
-    options.lefs                    = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
-    options.liberty                 = "inou/lefdef/tests/data/sky130hd.lib";
-    options.iterations              = 10;
-    options.macro_timing_interval   = 0;  // Existing repair fixtures isolate FP or post-placement repair.
-    options.final_timing_start      = 0;  // Short fixture: exercise in-loop timing.
-    options.bins                    = 8;
-    options.output_dir
-        = std::string(std::getenv("TEST_TMPDIR")) + "/" + ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    options.core_margin = 0;  // tiny frames sized for the repairs below, die == core
+    options.utilization = .5;
+    options.density = .8;
+    options.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+    options.liberty = "inou/lefdef/tests/data/sky130hd.lib";
+    options.iterations = 10;
+    options.macro_timing_interval = 0;  // Existing repair fixtures isolate FP or post-placement repair.
+    options.final_timing_start = 0;     // Short fixture: exercise in-loop timing.
+    options.bins = 8;
+    options.output_dir = std::string(std::getenv("TEST_TMPDIR")) + "/" + ::testing::UnitTest::GetInstance()->current_test_info()->name();
     const auto io = source.create_io("top");
     io->add_input("a", 0);
     io->set_bits("a", 1);
@@ -119,7 +118,7 @@ protected:
   }
   hhds::Pin_class gate(std::string master, std::string name, hhds::Pin_class driver) {
     const auto out_name = master.find("__buf_") != std::string::npos ? "X" : "Y";
-    auto       io       = source.find_io(master);
+    auto io = source.find_io(master);
     if (!io) {
       io = source.create_io(master);
       io->add_input("A", 0);
@@ -140,8 +139,8 @@ protected:
     // stronger identity with the same pin/footprint and legal physical shape.
     std::filesystem::create_directories(options.output_dir);
     std::ifstream lib_input(options.liberty);
-    std::string   lib{std::istreambuf_iterator<char>(lib_input), {}};
-    const auto    end = lib.rfind('}');
+    std::string lib{std::istreambuf_iterator<char>(lib_input), {}};
+    const auto end = lib.rfind('}');
     ASSERT_NE(end, std::string::npos);
     lib.insert(end,
                R"(cell(sky130_fd_sc_hd__buf_2) { area: 1; cell_footprint: "sky130_fd_sc_hd__buf";
@@ -150,10 +149,10 @@ protected:
                     timing() {related_pin: "A"; cell_rise(t) {index_1("0.001"); index_2("0.001,0.021"); values("0.001,0.003");}}}})");
     options.liberty = options.output_dir + "/allowed.lib";
     std::ofstream(options.liberty) << lib;
-    std::ifstream     lef_input(options.lefs.back());
-    std::string       lef{std::istreambuf_iterator<char>(lef_input), {}};
+    std::ifstream lef_input(options.lefs.back());
+    std::string lef{std::istreambuf_iterator<char>(lef_input), {}};
     const std::string from = "sky130_fd_sc_hd__buf_1", to = "sky130_fd_sc_hd__buf_2";
-    const auto        begin = lef.find("MACRO " + from), finish = lef.find("END " + from, begin);
+    const auto begin = lef.find("MACRO " + from), finish = lef.find("END " + from, begin);
     ASSERT_NE(begin, std::string::npos);
     ASSERT_NE(finish, std::string::npos);
     auto macro = lef.substr(begin, finish + 4 + from.size() - begin);
@@ -166,8 +165,8 @@ protected:
   void enable_floorplan() {
     std::filesystem::create_directories(options.output_dir);
     std::ifstream input(options.lefs[1]);
-    std::string   lef{std::istreambuf_iterator<char>(input), {}};
-    const auto    start = lef.find("MACRO sky130_fd_sc_hd__inv_1\n");
+    std::string lef{std::istreambuf_iterator<char>(input), {}};
+    const auto start = lef.find("MACRO sky130_fd_sc_hd__inv_1\n");
     ASSERT_NE(start, std::string::npos);
     const auto klass = lef.find("CLASS CORE", start);
     ASSERT_NE(klass, std::string::npos);
@@ -175,12 +174,12 @@ protected:
     options.lefs[1] = options.output_dir + "/macro.lef";
     std::ofstream(options.lefs[1]) << lef;
     options.fp_place = options.final_cells = options.fp_colors = options.fp_resize = true;
-    options.fp_minimum                                                             = 0;
-    options.fp_iterations                                                          = 120;
-    options.iterations                                                             = 40;
-    options.fp_timing_interval                                                     = 50;
+    options.fp_minimum = 0;
+    options.fp_iterations = 120;
+    options.iterations = 40;
+    options.fp_timing_interval = 50;
     options.halo_x = options.halo_y = .46;
-    options.utilization             = .1;
+    options.utilization = .1;
     for (auto n : graph->body().nodes()) {
       livehd::graph_util::Color_group::set(n, std::string("bank:color:1"));
     }
@@ -215,8 +214,8 @@ protected:
   // of non-inverting buffers; catches disconnected branches and cycles.
   void equivalent(const Result& state, unsigned expected_inversions = 1) {
     for (const auto& decl : state.graph->get_io()->get_output_pin_decls()) {
-      auto               driver     = state.graph->get_output_pin(decl.name).get_driver_pin();
-      unsigned           inversions = 0;
+      auto driver = state.graph->get_output_pin(decl.name).get_driver_pin();
+      unsigned inversions = 0;
       std::set<uint64_t> visited;
       while (!driver.get_master_node().is_input_node()) {
         auto n = driver.get_master_node();
@@ -225,8 +224,8 @@ protected:
         ASSERT_TRUE(io);
         const auto name = io->get_name();
         ASSERT_TRUE(name == "sky130_fd_sc_hd__buf_1" || name == "sky130_fd_sc_hd__buf_2" || name == "sky130_fd_sc_hd__inv_1");
-        inversions   += name == "sky130_fd_sc_hd__inv_1";
-        const auto p  = n.get_sink_pin("A").get_driver_pins();
+        inversions += name == "sky130_fd_sc_hd__inv_1";
+        const auto p = n.get_sink_pin("A").get_driver_pins();
         ASSERT_EQ(p.size(), 1);
         driver = p.front();
       }
@@ -236,15 +235,15 @@ protected:
   }
 };
 TEST_F(Buffer_repair, SynthesisBufferCleanupPreservesBoundaryBindingsAndSource) {
-  auto in  = gate("sky130_fd_sc_hd__buf_1", "input_binding", graph->get_input_pin("a"));
+  auto in = gate("sky130_fd_sc_hd__buf_1", "input_binding", graph->get_input_pin("a"));
   auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", in);
-  auto b1  = gate("sky130_fd_sc_hd__buf_1", "internal1", inv);
-  auto b2  = gate("sky130_fd_sc_hd__buf_1", "internal2", b1);
+  auto b1 = gate("sky130_fd_sc_hd__buf_1", "internal1", inv);
+  auto b2 = gate("sky130_fd_sc_hd__buf_1", "internal2", b1);
   b2.attr(attrs::preroute_net_exclude).set();
   auto out = gate("sky130_fd_sc_hd__buf_1", "output_binding", b2);
   graph->get_output_pin("y").connect_driver(out);
   const auto identity = synth::mapped_identity(*graph);
-  auto       cleaned  = remove_synthesis_buffers(*graph, flat, options);
+  auto cleaned = remove_synthesis_buffers(*graph, flat, options);
   EXPECT_EQ(cleaned.removed, 2U);
   EXPECT_EQ(cleaned.boundary, 2U);
   EXPECT_EQ(cleaned.protected_cells, 0U);
@@ -263,16 +262,16 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupPreservesBoundaryBindingsAndSource) 
 }
 TEST_F(Buffer_repair, SynthesisBufferCleanupKeepsTreesWiderThanTheCap) {
   auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
-  auto b1  = gate("sky130_fd_sc_hd__buf_1", "internal", inv);
+  auto b1 = gate("sky130_fd_sc_hd__buf_1", "internal", inv);
   for (int i = 0; i < 3; ++i) {
     gate("sky130_fd_sc_hd__inv_1", "load" + std::to_string(i), b1);
   }
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__buf_1", "output_binding", inv));
   // The root net (`logic`) reaches 4 final loads: three under `internal`, one through the output binding.
   // The cap is the fallback without virtual buffer trees; with them every tree is bypassed and recorded.
-  options.virtual_buffers           = false;
+  options.virtual_buffers = false;
   options.buffer_cleanup_max_fanout = 3;
-  auto kept                         = remove_synthesis_buffers(*graph, flat, options);
+  auto kept = remove_synthesis_buffers(*graph, flat, options);
   EXPECT_EQ(kept.removed, 0U);
   EXPECT_EQ(kept.protected_cells, 1U);
   options.buffer_cleanup_max_fanout = 4;
@@ -295,10 +294,10 @@ TEST_F(Buffer_repair, WirelengthMovesOrCopiesOneRootOnAPrivatePlacement) {
     graph->get_output_pin(name).connect_driver(pin);
   }
   graph->get_output_pin("y").connect_driver(side);
-  auto trees                   = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
-  (*trees)["root:Y"]           = {"sky130_fd_sc_hd__buf_1", 4, 1};
+  auto trees = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
+  (*trees)["root:Y"] = {"sky130_fd_sc_hd__buf_1", 4, 1};
   options.virtual_buffer_trees = trees;
-  const auto evaluate          = [](const Result& r) {
+  const auto evaluate = [](const Result& r) {
     Timing_feedback t;
     t.wns = 100;
     t.tns = 0;
@@ -309,27 +308,27 @@ TEST_F(Buffer_repair, WirelengthMovesOrCopiesOneRootOnAPrivatePlacement) {
   };
   for (bool split : {false, true}) {
     hhds::GraphLibrary owner;
-    auto               initial = place(*graph, owner, options);
+    auto initial = place(*graph, owner, options);
     for (auto& [pin, xy] : initial.pin_locations) {
       const std::string name = pin;
-      const bool        far  = name.starts_with("side:") || name.starts_with("out") || name.starts_with("load2:")
-                       || name.starts_with("load3:") || (!split && name.starts_with("load"));
+      const bool far = name.starts_with("side:") || name.starts_with("out") || name.starts_with("load2:") || name.starts_with("load3:")
+                       || (!split && name.starts_with("load"));
       xy = {far ? 100000. : 0., 0.};
     }
     Virtual_expansion stats;
-    const auto        r = wirelength_resynthesize(initial, options, evaluate, evaluate, stats);
+    const auto r = wirelength_resynthesize(initial, options, evaluate, evaluate, stats);
     EXPECT_NE(r.report.find("accepted=1"), std::string::npos) << r.report;
     EXPECT_EQ(count(r.placed, "__wl_copy_root"), split ? 1U : 0U);
     EXPECT_EQ(count(initial, "__wl_copy_"), 0U);
     for (const auto& decl : r.placed.graph->get_io()->get_output_pin_decls()) {
-      auto     at         = r.placed.graph->get_output_pin(decl.name).get_driver_pin();
+      auto at = r.placed.graph->get_output_pin(decl.name).get_driver_pin();
       unsigned inversions = 0, visited = 0;
       while (!at.get_master_node().is_input_node()) {
         ASSERT_LT(++visited, 20U);
         auto n = at.get_master_node();
         ASSERT_TRUE(n.get_subnode_io());
         inversions += n.get_subnode_io()->get_name() == "sky130_fd_sc_hd__inv_1";
-        at          = n.get_sink_pin("A").get_driver_pin();
+        at = n.get_sink_pin("A").get_driver_pin();
       }
       EXPECT_EQ(inversions, (decl.name == "y" || decl.name == "out4") ? 0U : 1U);
     }
@@ -338,24 +337,23 @@ TEST_F(Buffer_repair, WirelengthMovesOrCopiesOneRootOnAPrivatePlacement) {
 
 TEST_F(Buffer_repair, WirelengthRejectsConeWithRenamedUpstreamCell) {
   const std::string scoped_name = "__flat___scope.upstream";
-  const auto        input       = graph->get_input_pin("a");
-  const auto        upstream    = gate("sky130_fd_sc_hd__inv_1", "upstream", input);
-  const auto        root        = gate("sky130_fd_sc_hd__inv_1", "root", upstream);
-  const auto        side        = gate("sky130_fd_sc_hd__buf_1", "side", input);
+  const auto input = graph->get_input_pin("a");
+  const auto upstream = gate("sky130_fd_sc_hd__inv_1", "upstream", input);
+  const auto root = gate("sky130_fd_sc_hd__inv_1", "root", upstream);
+  const auto side = gate("sky130_fd_sc_hd__buf_1", "side", input);
   graph->get_output_pin("y").connect_driver(side);
   for (unsigned index = 0; index < 5; ++index) {
     const auto name = std::format("out{}", index);
     graph->get_io()->add_output(name, index + 1);
     graph->get_io()->set_bits(name, 1);
-    const auto pin = index == 4 ? side
-                               : gate("sky130_fd_sc_hd__buf_1", std::format("load{}", index), root);
+    const auto pin = index == 4 ? side : gate("sky130_fd_sc_hd__buf_1", std::format("load{}", index), root);
     graph->get_output_pin(name).connect_driver(pin);
   }
-  auto trees                   = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
-  (*trees)["root:Y"]           = {"sky130_fd_sc_hd__buf_1", 4, 1};
+  auto trees = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
+  (*trees)["root:Y"] = {"sky130_fd_sc_hd__buf_1", 4, 1};
   options.virtual_buffer_trees = trees;
   hhds::GraphLibrary owner;
-  auto               initial = place(*graph, owner, options);
+  auto initial = place(*graph, owner, options);
   for (auto node : initial.graph->body().nodes()) {
     if (node.get_name() == "upstream") {
       node.set_name(scoped_name);
@@ -385,8 +383,7 @@ TEST_F(Buffer_repair, WirelengthRejectsConeWithRenamedUpstreamCell) {
   }
   for (auto& [pin, xy] : initial.pin_locations) {
     const std::string name = pin;
-    const bool far = name.starts_with("side:") || name.starts_with("out") || name.starts_with("load2:")
-                     || name.starts_with("load3:");
+    const bool far = name.starts_with("side:") || name.starts_with("out") || name.starts_with("load2:") || name.starts_with("load3:");
     xy = {far ? 100000. : 0., 0.};
   }
   const auto evaluate = [](const Result& placed) {
@@ -399,7 +396,7 @@ TEST_F(Buffer_repair, WirelengthRejectsConeWithRenamedUpstreamCell) {
     return timing;
   };
   Virtual_expansion stats;
-  const auto        result = wirelength_resynthesize(initial, options, evaluate, evaluate, stats);
+  const auto result = wirelength_resynthesize(initial, options, evaluate, evaluate, stats);
   EXPECT_EQ(result.report, "accepted=0.attempts=1");
   EXPECT_EQ(count(result.placed, "__wl_copy_"), 0U);
 }
@@ -415,7 +412,7 @@ TEST_F(Buffer_repair, WireRegisterProofFoldsOnlyTheSameStateAfterReset) {
   options.liberty = options.output_dir + "/seq.lib";
   std::ofstream(options.liberty) << lib;
   liberty::Cell_library technology(options.liberty);
-  auto                  master = source.create_io("sky130_fd_sc_hd__dfrtp_1");
+  auto master = source.create_io("sky130_fd_sc_hd__dfrtp_1");
   for (const auto& [name, id] : std::map<std::string, unsigned>{
            {      "D", 0},
            {    "CLK", 1},
@@ -455,7 +452,7 @@ TEST_F(Buffer_repair, WireRegisterProofFoldsOnlyTheSameStateAfterReset) {
   lef.insert(lef.rfind("END LIBRARY"), lib_text("inou/lefdef/tests/data/sky130hd_seq.lef.fragment"));
   options.lefs.back() = options.output_dir + "/seq.lef";
   std::ofstream(options.lefs.back()) << lef;
-  unsigned   out_id  = 1;
+  unsigned out_id = 1;
   const auto observe = [&](hhds::Pin_class p, std::string name) {
     graph->get_io()->add_output(name, out_id++);
     graph->get_io()->set_bits(name, 1);
@@ -468,15 +465,14 @@ TEST_F(Buffer_repair, WireRegisterProofFoldsOnlyTheSameStateAfterReset) {
     observe(gate("sky130_fd_sc_hd__buf_1", std::format("load{}", i), orig.get_driver_pin("Q")), std::format("out{}", i));
   }
   graph->get_output_pin("y").connect_driver(orig.get_driver_pin("Q"));
-  auto trees                   = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
-  (*trees)["q:Q"]              = {"sky130_fd_sc_hd__buf_1", 5, 1};
+  auto trees = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
+  (*trees)["q:Q"] = {"sky130_fd_sc_hd__buf_1", 5, 1};
   options.virtual_buffer_trees = trees;
   hhds::GraphLibrary place_owner;
-  auto               initial = place(*graph, place_owner, options);
+  auto initial = place(*graph, place_owner, options);
   for (auto& [label, xy] : initial.pin_locations) {
     std::string name = label;
-    const bool  far  = name == "y" || name.starts_with("far_") || name.starts_with("out") || name.starts_with("load2:")
-                     || name.starts_with("load3:");
+    const bool far = name == "y" || name.starts_with("far_") || name.starts_with("out") || name.starts_with("load2:") || name.starts_with("load3:");
     xy = {far ? 100000. : 0., 0.};
   }
   const auto timer = [](const Result& r) {
@@ -489,7 +485,7 @@ TEST_F(Buffer_repair, WireRegisterProofFoldsOnlyTheSameStateAfterReset) {
     return t;
   };
   Virtual_expansion stats;
-  auto              trial = wirelength_resynthesize(initial, options, timer, timer, stats);
+  auto trial = wirelength_resynthesize(initial, options, timer, timer, stats);
   EXPECT_EQ(count(trial.placed, "__wl_copy_q"), 1U) << trial.report;
   for (auto n : trial.placed.graph->body().nodes()) {
     if (n.get_name() == "__wl_copy_q") {
@@ -497,7 +493,7 @@ TEST_F(Buffer_repair, WireRegisterProofFoldsOnlyTheSameStateAfterReset) {
     }
   }
   hhds::GraphLibrary trial_owner;
-  auto               normalized = wire_register_proof_view(*trial.placed.graph, trial_owner, technology, true);
+  auto normalized = wire_register_proof_view(*trial.placed.graph, trial_owner, technology, true);
   ASSERT_TRUE(normalized);
   EXPECT_FALSE(has_wire_register_replicas(*normalized));
   graph->get_output_pin("y").del_sink(orig.get_driver_pin("Q"));
@@ -518,14 +514,14 @@ TEST_F(Buffer_repair, WireRegisterProofFoldsOnlyTheSameStateAfterReset) {
 }
 TEST_F(Buffer_repair, SynthesisBufferCleanupRecordsVirtualTreesWithoutTheCap) {
   auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
-  auto b1  = gate("sky130_fd_sc_hd__buf_1", "internal", inv);
+  auto b1 = gate("sky130_fd_sc_hd__buf_1", "internal", inv);
   for (int i = 0; i < 3; ++i) {
     gate("sky130_fd_sc_hd__inv_1", "load" + std::to_string(i), b1);
   }
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__buf_1", "output_binding", inv));
-  options.virtual_buffers           = true;
+  options.virtual_buffers = true;
   options.buffer_cleanup_max_fanout = 3;  // ignored: the wide tree becomes a virtual node
-  auto cleaned                      = remove_synthesis_buffers(*graph, flat, options);
+  auto cleaned = remove_synthesis_buffers(*graph, flat, options);
   EXPECT_EQ(cleaned.removed, 1U);
   ASSERT_EQ(cleaned.virtual_trees.size(), 1U);
   const auto& [root, tree] = *cleaned.virtual_trees.begin();
@@ -543,7 +539,7 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupCollapsesInverterPairsIntoAVirtualTr
   gate("sky130_fd_sc_hd__inv_1", "l1", p1);
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__buf_1", "output_binding", l0));
   options.virtual_buffers = true;
-  auto cleaned            = remove_synthesis_buffers(*graph, flat, options);
+  auto cleaned = remove_synthesis_buffers(*graph, flat, options);
   EXPECT_EQ(cleaned.inverter_pairs, 2U);
   ASSERT_TRUE(cleaned.virtual_trees.contains("input_binding:X"));
   EXPECT_EQ(cleaned.virtual_trees.at("input_binding:X").loads, 2U);
@@ -556,13 +552,13 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupCollapsesInverterPairsIntoAVirtualTr
   EXPECT_EQ(remove_synthesis_buffers(*graph, kept, options).inverter_pairs, 0U);
 }
 TEST_F(Buffer_repair, SynthesisBufferCleanupPreservesFixedAndControlCones) {
-  auto      inv   = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
-  auto      fixed = gate("sky130_fd_sc_hd__buf_1", "fixed", inv);
+  auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
+  auto fixed = gate("sky130_fd_sc_hd__buf_1", "fixed", inv);
   Ann_place location;
   location.status = Ann_place::Status::FIXED;
   fixed.get_master_node().attr(attrs::place).set(location);
   auto control = gate("sky130_fd_sc_hd__buf_1", "control", inv);
-  auto reset   = gate("sky130_fd_sc_hd__inv_1", "reset_logic", control);
+  auto reset = gate("sky130_fd_sc_hd__inv_1", "reset_logic", control);
   gu::add_signal_roles(reset, attrs::signal_reset);
   // Also consumed as data: its reset role, rather than a named reset sink,
   // protects the complete cone and its distribution branches.
@@ -570,7 +566,7 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupPreservesFixedAndControlCones) {
   flop.set_name("state");
   flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "din")).connect_driver(reset);
   auto data = gate("sky130_fd_sc_hd__buf_1", "data_branch", inv);
-  auto out  = gate("sky130_fd_sc_hd__buf_1", "output_binding", data);
+  auto out = gate("sky130_fd_sc_hd__buf_1", "output_binding", data);
   graph->get_output_pin("y").connect_driver(out);
   // The reset cone's sibling distribution branches are protected as well.
   const auto cleaned = remove_synthesis_buffers(*graph, flat, options);
@@ -588,23 +584,23 @@ TEST_F(Buffer_repair, FrozenRailDistributionDoesNotReuseBufferedPlacement) {
     graph->get_output_pin(name).connect_driver(gate("sky130_fd_sc_hd__inv_1", "sink" + std::to_string(i), driver));
   }
   options.domino_rail_pins["sky130_fd_sc_hd__inv_1"] = {"A"};
-  options.domino_rail_fanout                         = 3;
-  options.cache_dir                                  = options.output_dir + "/cache";
+  options.domino_rail_fanout = 3;
+  options.cache_dir = options.output_dir + "/cache";
   std::filesystem::create_directories(options.cache_dir);
   options.runtime_policy = std::make_shared<Mutation_policy>();
-  auto run               = [&](bool buffer_freeze, bool size_freeze, unsigned expected_min) -> std::string {
+  auto run = [&](bool buffer_freeze, bool size_freeze, unsigned expected_min) -> std::string {
     options.runtime_policy->no_buffer_edits = buffer_freeze;
-    options.runtime_policy->no_sizing       = size_freeze;
+    options.runtime_policy->no_sizing = size_freeze;
     hhds::GraphLibrary owner;
-    const auto         result  = place(*graph, owner, options);
-    const auto         buffers = count(result, "__place_railtree");
+    const auto result = place(*graph, owner, options);
+    const auto buffers = count(result, "__place_railtree");
     if (buffer_freeze) {
       EXPECT_EQ(buffers, 0u);
     } else {
       EXPECT_GE(buffers, expected_min);
     }
-    std::ifstream       in(options.cache_dir + "/placement.json");
-    const std::string   text{std::istreambuf_iterator<char>(in), {}};
+    std::ifstream in(options.cache_dir + "/placement.json");
+    const std::string text{std::istreambuf_iterator<char>(in), {}};
     rapidjson::Document cached;
     cached.Parse(text.c_str());
     if (!cached.IsObject() || !cached.HasMember("environment")) {
@@ -614,7 +610,7 @@ TEST_F(Buffer_repair, FrozenRailDistributionDoesNotReuseBufferedPlacement) {
     return cached["environment"].GetString();
   };
   const auto buffered = run(false, false, 1);
-  const auto frozen   = run(true, false, 0);
+  const auto frozen = run(true, false, 0);
   EXPECT_NE(buffered, frozen);
   EXPECT_EQ(frozen, run(true, false, 0));
   EXPECT_NE(frozen, run(true, true, 0));  // Same rail topology, different repair permission.
@@ -622,19 +618,19 @@ TEST_F(Buffer_repair, FrozenRailDistributionDoesNotReuseBufferedPlacement) {
 }
 
 TEST_F(Buffer_repair, SynthesisBufferCleanupProtectsControlsAcrossHierarchy) {
-  const auto top      = graph;
-  auto       child_io = source.create_io("region");
+  const auto top = graph;
+  auto child_io = source.create_io("region");
   child_io->add_input("a", 0);
   child_io->set_bits("a", 1);
   child_io->add_output("y", 0);
   child_io->set_bits("y", 1);
   graph = child_io->create_graph();
   gu::set_bits(graph->get_input_pin("a"), 1);
-  auto inv      = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
+  auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", graph->get_input_pin("a"));
   auto internal = gate("sky130_fd_sc_hd__buf_1", "internal", inv);
   auto boundary = gate("sky130_fd_sc_hd__buf_1", "output_binding", internal);
   graph->get_output_pin("y").connect_driver(boundary);
-  graph         = top;
+  graph = top;
   auto instance = gu::create_typed_node(*top, Ntype_op::Sub);
   instance.set_name("region_instance");
   instance.set_subnode(child_io);
@@ -651,7 +647,7 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupProtectsControlsAcrossHierarchy) {
   flop.set_name("state");
   flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "reset_pin")).connect_driver(out);
   hhds::GraphLibrary protected_library;
-  const auto         protected_copy = remove_synthesis_buffers(*top, protected_library, options);
+  const auto protected_copy = remove_synthesis_buffers(*top, protected_library, options);
   EXPECT_EQ(protected_copy.removed, 0U);
   EXPECT_EQ(protected_copy.protected_cells, 2U);
 }
@@ -672,20 +668,20 @@ TEST_F(Buffer_repair, UnnamedControlWiringDoesNotProtectUnrelatedBuffers) {
   flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "din")).connect_driver(graph->get_input_pin("a"));
   gu::set_bits(flop.create_driver_pin(0), 1);
   auto data = gate("sky130_fd_sc_hd__buf_1", "data_buffer", wire(graph->get_input_pin("a")));
-  auto inv  = gate("sky130_fd_sc_hd__inv_1", "logic", data);
+  auto inv = gate("sky130_fd_sc_hd__inv_1", "logic", data);
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__buf_1", "output_binding", inv));
   const auto cleaned = remove_synthesis_buffers(*graph, flat, options);
   EXPECT_EQ(cleaned.protected_cells, 0U);
   EXPECT_EQ(cleaned.removed, 1U);
 }
 TEST_F(Buffer_repair, FinalLegalizationReusesTimingOnlyForIdenticalPhysicalState) {
-  options.density     = .5;
+  options.density = .5;
   options.tile_spread = false;  // the spread re-runs on the final pass; this test needs an identical physical state
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "sink", graph->get_input_pin("a")));
-  auto           initial  = place(*graph, flat, options);
+  auto initial = place(*graph, flat, options);
   ASSERT_TRUE(initial.gp_density_weight);
-  const auto     before   = timing(initial);
-  unsigned       calls    = 0;
+  const auto before = timing(initial);
+  unsigned calls = 0;
   const Evaluate evaluate = [&](const Result& state) {
     ++calls;
     return timing(state);
@@ -699,10 +695,10 @@ TEST_F(Buffer_repair, FinalLegalizationReusesTimingOnlyForIdenticalPhysicalState
   rapidjson::Document report;
   report.Parse(reused.report.c_str());
   EXPECT_TRUE(report["reused_timing"].GetBool());
-  auto changed              = options;
+  auto changed = options;
   changed.resistance_ohm_um = 40;
   changed.capacitance_ff_um = 42;
-  const auto retimed        = finalize_placement(initial, changed, evaluate, before);
+  const auto retimed = finalize_placement(initial, changed, evaluate, before);
   EXPECT_EQ(calls, 1U);
   EXPECT_NE(retimed.placed.parasitics->nets, initial.parasitics->nets);
   report.Parse(retimed.report.c_str());
@@ -733,7 +729,7 @@ TEST_F(Buffer_repair, FinalLegalizationRestoresThePlacersOwnPins) {
     terminal.status = physical::Status::FIXED;  // a stage freeze
   }
   const auto evaluate = [&](const Result& state) { return timing(state); };
-  const auto own      = finalize_placement(initial, options, evaluate);
+  const auto own = finalize_placement(initial, options, evaluate);
   for (size_t i = 0; i < own.placed.floorplan.terminals.size(); ++i) {
     const auto& t = own.placed.floorplan.terminals[i];
     EXPECT_EQ(t.status, physical::Status::PLACED) << t.name;
@@ -742,7 +738,7 @@ TEST_F(Buffer_repair, FinalLegalizationRestoresThePlacersOwnPins) {
   // Pins of an imported floorplan are the user's: their FIXED status survives.
   const auto def = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "user_pins.def";
   physical::write_def(initial.floorplan, def.string());
-  auto user      = options;
+  auto user = options;
   user.floorplan = def.string();
   const auto kept = finalize_placement(initial, user, evaluate);
   for (const auto& t : kept.placed.floorplan.terminals) {
@@ -752,7 +748,7 @@ TEST_F(Buffer_repair, FinalLegalizationRestoresThePlacersOwnPins) {
 TEST_F(Buffer_repair, FinalLegalizationPreservesOptimizerProvenanceAndRefreshesGeometry) {
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "sink", graph->get_input_pin("a")));
   options.density = .5;
-  auto initial    = place(*graph, flat, options);
+  auto initial = place(*graph, flat, options);
   // The optimizer's route model is provenance: final legalization keeps the
   // value the prior report recorded, whichever estimator it names.
   for (const char* model : {"rsmt", "rudy"}) {
@@ -775,24 +771,16 @@ TEST_F(Buffer_repair, FinalLegalizationPreservesOptimizerProvenanceAndRefreshesG
     prior["virtual_filler_count_limited"].SetBool(true);
     prior["hpwl_um"].SetDouble(-1);
     prior["rc_identity"].SetString("stale", allocator);
-    rapidjson::StringBuffer                    buffer;
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
     prior.Accept(writer);
-    initial.qor                = buffer.GetString();
-    const auto          result = finalize_placement(initial, options, [](const Result&) { return Timing_feedback{}; });
+    initial.qor = buffer.GetString();
+    const auto result = finalize_placement(initial, options, [](const Result&) { return Timing_feedback{}; });
     rapidjson::Document final;
     final.Parse(result.placed.qor.c_str());
     ASSERT_TRUE(final.IsObject());
-    for (const auto* key : {"incremental",
-                            "gp_converged",
-                            "gp_overflow",
-                            "initial_hpwl_um",
-                            "virtual_filler_count",
-                            "virtual_filler_area_um2",
-                            "virtual_filler_size_x_um",
-                            "virtual_filler_size_y_um",
-                            "virtual_filler_count_limited",
-                            "route_model"}) {
+    for (const auto* key : {"incremental", "gp_converged", "gp_overflow", "initial_hpwl_um", "virtual_filler_count", "virtual_filler_area_um2",
+                            "virtual_filler_size_x_um", "virtual_filler_size_y_um", "virtual_filler_count_limited", "route_model"}) {
       EXPECT_EQ(final[key], prior[key]) << key;
       EXPECT_EQ(final["before_final_legalization"][key], prior[key]) << key;
     }
@@ -807,12 +795,12 @@ TEST_F(Buffer_repair, DensityMilestonesKeepWarmupWithoutRepeatingSta) {
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "sink", root));
   options.virtual_fillers = false;
   options.iterations = options.min_iterations = 12;
-  options.post_density_factor                 = 0;
-  options.final_timing_start                  = 2;
-  options.macro_timing_interval               = 1;
-  options.final_timing_schedule               = "late";
-  options.fp_evaluate                         = [&](const Result& state) { return timing(state); };
-  const auto    placed                        = place(*graph, flat, options);
+  options.post_density_factor = 0;
+  options.final_timing_start = 2;
+  options.macro_timing_interval = 1;
+  options.final_timing_schedule = "late";
+  options.fp_evaluate = [&](const Result& state) { return timing(state); };
+  const auto placed = place(*graph, flat, options);
   std::ifstream trace(options.output_dir + "/final_timing.jsonl");
   std::set<int> iterations;
   for (std::string line; std::getline(trace, line);) {
@@ -838,23 +826,23 @@ TEST_F(Buffer_repair, FinalGpPreservesTopologyUntilLegalRepair) {
   options.virtual_fillers = false;
   // Depth two runs at iteration one. Timing starts at two, so depths three
   // and four must not inspect the subsequently repaired topology.
-  options.cell_jump       = {.depth = 4, .settle = 1, .interval = 2, .fix_period = 1};
-  options.core = options.die    = {0, 0, 500, 50};
-  options.resistance_ohm_um     = 1000;
-  options.capacitance_ff_um     = 10;
+  options.cell_jump = {.depth = 4, .settle = 1, .interval = 2, .fix_period = 1};
+  options.core = options.die = {0, 0, 500, 50};
+  options.resistance_ohm_um = 1000;
+  options.capacitance_ff_um = 10;
   options.macro_timing_interval = 2;
-  options.final_timing_start    = 0;  // Short fixture: exercise in-loop timing.
+  options.final_timing_start = 0;  // Short fixture: exercise in-loop timing.
   options.iterations = options.min_iterations = 12;
-  options.post_density_factor                 = 0;
-  options.fp_evaluate                         = [&](const Result& state) {
-    auto score          = timing(state);  // Check real RC provenance on every trial.
-    options.whatif      = &timing_session->whatif();
+  options.post_density_factor = 0;
+  options.fp_evaluate = [&](const Result& state) {
+    auto score = timing(state);  // Check real RC provenance on every trial.
+    options.whatif = &timing_session->whatif();
     const auto inserted = count(state, "__place_rebuffer");
-    score.delay         = inserted ? 1 : 2;
-    score.area          = inserted ? 0 : 100;
-    score.wns = score.tns   = -1;
-    score.hold_wns          = 0;
-    score.violations        = 0;
+    score.delay = inserted ? 1 : 2;
+    score.area = inserted ? 0 : 100;
+    score.wns = score.tns = -1;
+    score.hold_wns = 0;
+    score.violations = 0;
     score.electrical_excess = 0;
     score.for_each_pin([&](const auto& name, const auto&) {
       auto& pin = score.at_pin(name);
@@ -862,9 +850,9 @@ TEST_F(Buffer_repair, FinalGpPreservesTopologyUntilLegalRepair) {
     });
     return score;
   };
-  const auto    placed = place(*graph, flat, options);
+  const auto placed = place(*graph, flat, options);
   std::ifstream jumps(options.output_dir + "/cell_jump.jsonl");
-  std::string   jump_line;
+  std::string jump_line;
   ASSERT_TRUE(std::getline(jumps, jump_line));
   rapidjson::Document jump;
   jump.Parse(jump_line.c_str());
@@ -882,36 +870,36 @@ TEST_F(Buffer_repair, FinalGpDoesNotRemoveBuffersOnProvisionalTiming) {
   auto b = gate("sky130_fd_sc_hd__buf_1", "buffer", graph->get_input_pin("a"));
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "sink", b));
   options.macro_timing_interval = 2;
-  options.final_timing_start    = 0;  // Short fixture: exercise in-loop timing.
+  options.final_timing_start = 0;  // Short fixture: exercise in-loop timing.
   options.iterations = options.min_iterations = 8;
-  options.post_density_factor                 = 0;
-  const auto directory                        = options.output_dir;
+  options.post_density_factor = 0;
+  const auto directory = options.output_dir;
   for (unsigned mode = 0; mode < 4; ++mode) {
-    options.output_dir       = directory + "/" + std::to_string(mode);
+    options.output_dir = directory + "/" + std::to_string(mode);
     // Timing precedes the default jump schedule.
     // The short run need not budget for depths that timing will cancel.
-    options.cell_jump.depth  = 4;
-    options.fp_evaluate      = [&](const Result& state) {
-      auto score           = timing(state);
-      options.whatif       = &timing_session->whatif();
-      const double period  = options.whatif->clock_period();
-      const bool   present = count(state, "buffer");
-      score.delay          = present ? 2 : mode == 2 ? 3 : 1;
-      score.area           = present ? 2 : 1;
-      score.wns = score.tns   = 0;
-      score.hold_wns          = 0;
-      score.violations        = 0;
+    options.cell_jump.depth = 4;
+    options.fp_evaluate = [&](const Result& state) {
+      auto score = timing(state);
+      options.whatif = &timing_session->whatif();
+      const double period = options.whatif->clock_period();
+      const bool present = count(state, "buffer");
+      score.delay = present ? 2 : mode == 2 ? 3 : 1;
+      score.area = present ? 2 : 1;
+      score.wns = score.tns = 0;
+      score.hold_wns = 0;
+      score.violations = 0;
       score.electrical_excess = 0;
       score.for_each_pin([&](const auto& name, const auto&) {
-        auto& pin   = score.at_pin(name);
-        pin.slack   = (mode == 1 ? .005 : .05) * period / score.time_unit_ps;
+        auto& pin = score.at_pin(name);
+        pin.slack = (mode == 1 ? .005 : .05) * period / score.time_unit_ps;
         pin.load_ff = 0;
-        pin.slew    = 0;
+        pin.slew = 0;
       });
       return score;
     };
     hhds::GraphLibrary owner;
-    const auto         placed = place(*graph, owner, options);
+    const auto placed = place(*graph, owner, options);
     EXPECT_FALSE(std::filesystem::exists(options.output_dir + "/cell_jump.jsonl"));
     EXPECT_EQ(count(placed, "buffer"), 1U) << mode;
     EXPECT_NO_THROW(timing(placed));
@@ -927,22 +915,22 @@ TEST_F(Buffer_repair, GpTimingSnapshotsOwnRcAndMatchFractionalGeometry) {
   }
   graph->get_output_pin("y").connect_driver(p);
   options.macro_timing_interval = 2;
-  options.final_timing_start    = 0;
+  options.final_timing_start = 0;
   options.iterations = options.min_iterations = 8;
-  options.post_density_factor                 = 0;
-  options.cell_jump.depth                     = 0;
-  const auto                            tech  = physical::read_lef(options.lefs);
+  options.post_density_factor = 0;
+  options.cell_jump.depth = 0;
+  const auto tech = physical::read_lef(options.lefs);
   std::shared_ptr<physical::Parasitics> first_rc;
-  std::string                           first_serialized;
-  unsigned                              calls      = 0;
-  bool                                  fractional = false;
-  options.fp_evaluate                              = [&](const Result& snapshot) {
+  std::string first_serialized;
+  unsigned calls = 0;
+  bool fractional = false;
+  options.fp_evaluate = [&](const Result& snapshot) {
     ++calls;
     for (const auto& cell : snapshot.floorplan.components) {
       const auto& master = tech.macros.at(cell.macro);
       for (const char* pin : {"A", "Y"}) {
         const auto [dx, dy] = physical::oriented_center(master, master.pins.at(pin).shapes.front().rect, cell.place.orientation);
-        const auto   xy     = snapshot.pin_locations.at(cell.name + ":" + pin);
+        const auto xy = snapshot.pin_locations.at(cell.name + ":" + pin);
         const double x = xy.first - dx * tech.dbu, y = xy.second - dy * tech.dbu;
         // The exported DBU pose and the electrical pin geometry must describe
         // the same checkpoint, including legal row flips. GP RC may retain the
@@ -953,7 +941,7 @@ TEST_F(Buffer_repair, GpTimingSnapshotsOwnRcAndMatchFractionalGeometry) {
       }
     }
     if (!first_rc) {
-      first_rc         = snapshot.parasitics;
+      first_rc = snapshot.parasitics;
       first_serialized = physical::serialize_parasitics(*first_rc);
     } else {
       EXPECT_EQ(physical::serialize_parasitics(*first_rc), first_serialized);
@@ -972,26 +960,24 @@ TEST_F(Buffer_repair, GpTimingSnapshotsOwnRcAndMatchFractionalGeometry) {
 TEST_F(Buffer_repair, SingleCellLegalizationKeepsEveryExistingNeighborFixed) {
   // The production stage selection must also preserve an explicit ECO frame.
   options.fp_place = options.final_cells = true;
-  options.utilization                    = 0.25;
-  auto b                                 = gate("sky130_fd_sc_hd__buf_1", "b", graph->get_input_pin("a"));
-  auto p                                 = gate("sky130_fd_sc_hd__inv_1", "invert", b);
+  options.utilization = 0.25;
+  auto b = gate("sky130_fd_sc_hd__buf_1", "b", graph->get_input_pin("a"));
+  auto p = gate("sky130_fd_sc_hd__inv_1", "invert", b);
   graph->get_output_pin("y").connect_driver(p);
   const auto before = place(*graph, flat, options);
-  auto       added  = gate("sky130_fd_sc_hd__buf_1", "added", p);
+  auto added = gate("sky130_fd_sc_hd__buf_1", "added", p);
   gu::drop_drivers(graph->get_output_pin("y"));
   graph->get_output_pin("y").connect_driver(added);
-  auto seed   = before.floorplan.components.front().place;
+  auto seed = before.floorplan.components.front().place;
   seed.status = Ann_place::Status::PLACED;
   added.get_master_node().attr(attrs::place).set(seed);
-  options.previous       = std::make_shared<physical::Floorplan>(before.floorplan);
-  options.changed_cells  = {"added"};
+  options.previous = std::make_shared<physical::Floorplan>(before.floorplan);
+  options.changed_cells = {"added"};
   options.legalize_cells = true;
   hhds::GraphLibrary owner;
-  const auto         after = place(*graph, owner, options);
+  const auto after = place(*graph, owner, options);
   for (const auto& old : before.floorplan.components) {
-    const auto next = std::find_if(after.floorplan.components.begin(), after.floorplan.components.end(), [&](const auto& c) {
-      return c.name == old.name;
-    });
+    const auto next = std::find_if(after.floorplan.components.begin(), after.floorplan.components.end(), [&](const auto& c) { return c.name == old.name; });
     ASSERT_NE(next, after.floorplan.components.end());
     EXPECT_EQ(next->place, old.place);
   }
@@ -1002,74 +988,74 @@ TEST_F(Buffer_repair, SingleCellLegalizationKeepsEveryExistingNeighborFixed) {
 }
 TEST(PhysicalAcceptance, SetupProgressDoesNotRequireChangingTheLongestArrival) {
   Timing_feedback before;
-  before.delay    = 100;
-  before.area     = 10;
-  before.wns      = -20;
-  before.tns      = -50;
+  before.delay = 100;
+  before.area = 10;
+  before.wns = -20;
+  before.tns = -50;
   before.hold_wns = 0;
-  auto after      = before;
-  after.wns       = -10;
-  after.area      = 10.1;
+  auto after = before;
+  after.wns = -10;
+  after.area = 10.1;
   EXPECT_TRUE(timing_improves(before, after));
-  after     = before;
+  after = before;
   after.tns = -40;
   EXPECT_TRUE(timing_improves(before, after));
   // A material setup gain outranks the electrical tally; a marginal one (under 1% of the violation) does not.
-  after.violations        = 1;
+  after.violations = 1;
   after.electrical_excess = .5;
   EXPECT_TRUE(timing_improves(before, after));
   after.tns = -49.9;
   EXPECT_FALSE(timing_improves(before, after));
-  after.violations        = 0;
+  after.violations = 0;
   after.electrical_excess = 0;
   EXPECT_TRUE(timing_improves(before, after));
-  after          = before;
-  after.wns      = -10;
+  after = before;
+  after.wns = -10;
   after.hold_wns = -1;
   EXPECT_FALSE(timing_improves(before, after));
-  after     = before;
+  after = before;
   after.wns = -10;
   after.tns = -60;
   EXPECT_FALSE(timing_improves(before, after));
   before.wns = 1;
   before.tns = 0;
-  after      = before;
-  after.wns  = 2;
+  after = before;
+  after.wns = 2;
   EXPECT_FALSE(timing_improves(before, after));
 }
 TEST(PhysicalAcceptance, ALargeSetupGainMayCostALittleOfAHoldViolationThatWasAlreadyThere) {
   Timing_feedback before;
-  before.delay    = 11000;
-  before.area     = 10;
-  before.wns      = -7000;
-  before.tns      = -5.0e6;
+  before.delay = 11000;
+  before.area = 10;
+  before.wns = -7000;
+  before.tns = -5.0e6;
   before.hold_wns = -266;
-  auto after      = before;
-  after.delay     = 4000;
-  after.wns       = -200;
-  after.tns       = -8000;
-  after.hold_wns  = -270;  // 4 ps of hold for 6.8 ns of setup
+  auto after = before;
+  after.delay = 4000;
+  after.wns = -200;
+  after.tns = -8000;
+  after.hold_wns = -270;  // 4 ps of hold for 6.8 ns of setup
   EXPECT_TRUE(timing_improves(before, after));
   after.hold_wns = -266 - 60;  // more than the trade allows
   EXPECT_FALSE(timing_improves(before, after));
   after.hold_wns = -266 - 40;  // the loss must also be small against the gain
-  after.wns      = -7000 + 100;
-  after.tns      = -4.9e6;
-  after.delay    = 10000;
+  after.wns = -7000 + 100;
+  after.tns = -4.9e6;
+  after.delay = 10000;
   EXPECT_FALSE(timing_improves(before, after));
   // A hold that was clean and turns violating is not traded.
   before.hold_wns = 0;
-  after           = before;
-  after.delay     = 4000;
-  after.wns       = -200;
-  after.tns       = -8000;
-  after.hold_wns  = -4;
+  after = before;
+  after.delay = 4000;
+  after.wns = -200;
+  after.tns = -8000;
+  after.hold_wns = -4;
   EXPECT_FALSE(timing_improves(before, after));
   // Without any setup gain a hold loss is refused as before.
   before.hold_wns = -266;
-  after           = before;
-  after.area      = 9;
-  after.hold_wns  = -267;
+  after = before;
+  after.area = 9;
+  after.hold_wns = -267;
   EXPECT_FALSE(timing_improves(before, after));
 }
 TEST(SteinerRepair, SplitsLongEdgesAndVisitsEverySinkExactlyOnce) {
@@ -1082,8 +1068,8 @@ TEST(SteinerRepair, SplitsLongEdgesAndVisitsEverySinkExactlyOnce) {
   const auto plan = plan_buffers({0, 0}, locations, {1, 1, 1, 1}, 0.5, 10, 2, 2000, 0.0001);
   ASSERT_GT(plan.buffers.size(), 4);
   std::vector<unsigned> seen(locations.size());
-  std::set<unsigned>    visited;
-  const auto            walk = [&](auto&& self, Point origin, const std::vector<Buffer_tree::Load>& loads) -> void {
+  std::set<unsigned> visited;
+  const auto walk = [&](auto&& self, Point origin, const std::vector<Buffer_tree::Load>& loads) -> void {
     EXPECT_LE(loads.size(), 2);
     for (const auto& load : loads) {
       if (load.buffer) {
@@ -1106,7 +1092,7 @@ TEST(SteinerRepair, SplitsLongEdgesAndVisitsEverySinkExactlyOnce) {
 }
 TEST(SteinerRepair, CoincidentPinsAndAlreadySmallNets) {
   const std::vector<Point> pins(20, {100, 100});
-  const auto               plan = plan_buffers({100, 100}, pins, std::vector<double>(20, 2), 1, 8, 4, 100, 0.01);
+  const auto plan = plan_buffers({100, 100}, pins, std::vector<double>(20, 2), 1, 8, 4, 100, 0.01);
   ASSERT_FALSE(plan.buffers.empty());
   unsigned leaves = 0;
   for (const auto& b : plan.buffers) {
@@ -1122,16 +1108,9 @@ TEST(SteinerRepair, CoincidentPinsAndAlreadySmallNets) {
   EXPECT_EQ(leaves, 20);
   const auto small = plan_buffers(
       {
-          0,
-          0
+          0, 0
   },
-      {{1, 0}, {0, 1}},
-      {1, 1},
-      1,
-      8,
-      4,
-      100,
-      0.01);
+      {{1, 0}, {0, 1}}, {1, 1}, 1, 8, 4, 100, 0.01);
   EXPECT_TRUE(small.buffers.empty());
   EXPECT_EQ(small.root.size(), 2);
 }
@@ -1143,7 +1122,7 @@ TEST(SteinerRepair, LargeSpatialNetExceedsOldTerminalAndBufferLimits) {
   const auto plan = plan_buffers({-10, -10}, pins, std::vector<double>(pins.size(), 1), .25, 4, 4, 100, 0);
   EXPECT_GT(plan.buffers.size(), 256);
   std::vector<unsigned> seen(pins.size()), parents(plan.buffers.size());
-  const auto            check = [&](Point xy, const std::vector<Buffer_tree::Load>& loads) {
+  const auto check = [&](Point xy, const std::vector<Buffer_tree::Load>& loads) {
     EXPECT_LE(loads.size(), 4);
     double cap = 0;
     for (const auto& load : loads) {
@@ -1178,18 +1157,11 @@ TEST(SteinerRepair, LargeSpatialNetExceedsOldTerminalAndBufferLimits) {
 TEST(SteinerRepair, StrongSourceCanKeepDirectConnectionBeyondBufferSpacing) {
   const Buffer_drive repeater{1, 20, 20, 4, 20, 1000, 1};
   const Buffer_drive source{1, 100, 1000, 32, 1, 10, 1};
-  const auto         plan = plan_buffer_choices(
+  const auto plan = plan_buffer_choices(
       {
-          0,
-          0
+          0, 0
   },
-      {{100, 0}, {0, 100}},
-      {1, 1},
-      {100, 100},
-      {repeater},
-      source,
-      .01,
-      .001);
+      {{100, 0}, {0, 100}}, {1, 1}, {100, 100}, {repeater}, source, .01, .001);
   EXPECT_TRUE(plan.buffers.empty());
   ASSERT_EQ(plan.root.size(), 2);
   EXPECT_FALSE(plan.root[0].buffer);
@@ -1198,20 +1170,13 @@ TEST(SteinerRepair, StrongSourceCanKeepDirectConnectionBeyondBufferSpacing) {
 TEST(SteinerRepair, DriveChoiceRespectsRootAndLargeSinkCapacitance) {
   const Buffer_drive weak{.1, 4, 1000, 4, 1, 1000, 1};
   const Buffer_drive strong{.5, 64, 1000, 32, 2, 50, 2};
-  auto               driver = weak;
-  driver.max_cap_ff         = .6;
-  const auto plan           = plan_buffer_choices(
+  auto driver = weak;
+  driver.max_cap_ff = .6;
+  const auto plan = plan_buffer_choices(
       {
-          0,
-          0
+          0, 0
   },
-      {{100, 0}, {0, 100}},
-      {20, 1},
-      {10, 100},
-      {weak, strong},
-      driver,
-      .1,
-      .001);
+      {{100, 0}, {0, 100}}, {20, 1}, {10, 100}, {weak, strong}, driver, .1, .001);
   ASSERT_FALSE(plan.buffers.empty());
   EXPECT_EQ(plan.root.size(), 1);
   EXPECT_TRUE(plan.root.front().buffer);
@@ -1227,21 +1192,14 @@ TEST(SteinerRepair, DriveChoiceRespectsRootAndLargeSinkCapacitance) {
   EXPECT_TRUE(drives_heavy);
   EXPECT_THROW(plan_buffer_choices(
                    {
-                       0,
-                       0
+                       0, 0
   },
-                   {{1, 0}},
-                   {100},
-                   {0},
-                   {weak, strong},
-                   driver,
-                   .1,
-                   .001),
+                   {{1, 0}}, {100}, {0}, {weak, strong}, driver, .1, .001),
                std::runtime_error);
 }
 TEST(SteinerRepair, LegalWeakSourceCanUseOneRepeaterBeyondSpacingHint) {
-  const Buffer_drive       repeater{.1, 100, 20, 32, 1, 10, 1};
-  const Buffer_drive       source{.1, 100, 1000, 32, 1, 10000, 1};
+  const Buffer_drive repeater{.1, 100, 20, 32, 1, 10, 1};
+  const Buffer_drive source{.1, 100, 1000, 32, 1, 10000, 1};
   const std::vector<Point> loads{
       {100,   0},
       {  0, 100}
@@ -1263,12 +1221,12 @@ TEST(SteinerRepair, LegalWeakSourceCanUseOneRepeaterBeyondSpacingHint) {
   EXPECT_TRUE(no_growth.buffers.empty());
 }
 TEST(SteinerRepair, SelectsAnAffordableAlternativeInsteadOfRejectingTheFastestTree) {
-  const Buffer_drive        small{.1, 8, 1000, 4, .1, 1, 1};
-  const Buffer_drive        large{.2, 100, 1000, 32, 100, 1, 3};
-  const Buffer_drive        source{.1, .5, 1000, 1, 1, 1, 1};
-  const std::vector<Point>  loads(20, {0, 0});
+  const Buffer_drive small{.1, 8, 1000, 4, .1, 1, 1};
+  const Buffer_drive large{.2, 100, 1000, 32, 100, 1, 3};
+  const Buffer_drive source{.1, .5, 1000, 1, 1, 1, 1};
+  const std::vector<Point> loads(20, {0, 0});
   const std::vector<double> caps(20, 1), required(20, 1000);
-  const auto                fastest = plan_buffer_choices({0, 0}, loads, caps, required, {small, large}, source, 0, 0);
+  const auto fastest = plan_buffer_choices({0, 0}, loads, caps, required, {small, large}, source, 0, 0);
   ASSERT_GT(fastest.buffers.size(), 1U);
   for (const auto limit : {
            Buffer_limits{  1, INFINITY},
@@ -1284,13 +1242,13 @@ TEST(SteinerRepair, SelectsAnAffordableAlternativeInsteadOfRejectingTheFastestTr
   EXPECT_THROW(plan_buffer_choices({0, 0}, loads, caps, required, {small, large}, source, 0, 0, {0, 0}), std::runtime_error);
 }
 TEST(SteinerRepair, DuplicateDrivesAreOneAlternativeAndLowEffortStillFindsTheLegalPlan) {
-  const Buffer_drive        small{.1, 8, 1000, 4, .1, 1, 1};
-  const Buffer_drive        large{.2, 100, 1000, 32, 100, 1, 3};
-  const Buffer_drive        source{.1, .5, 1000, 1, 1, 1, 1};
-  const std::vector<Point>  loads(20, {0, 0});
+  const Buffer_drive small{.1, 8, 1000, 4, .1, 1, 1};
+  const Buffer_drive large{.2, 100, 1000, 32, 100, 1, 3};
+  const Buffer_drive source{.1, .5, 1000, 1, 1, 1, 1};
+  const std::vector<Point> loads(20, {0, 0});
   const std::vector<double> caps(20, 1), required(20, 1000);
   // A library that repeats a cell offers the same alternatives: the plan is the one of the library without the copy.
-  const auto once   = plan_buffer_choices({0, 0}, loads, caps, required, {small, large}, source, 0, 0);
+  const auto once = plan_buffer_choices({0, 0}, loads, caps, required, {small, large}, source, 0, 0);
   const auto copied = plan_buffer_choices({0, 0}, loads, caps, required, {small, large, large, small}, source, 0, 0);
   ASSERT_EQ(once.buffers.size(), copied.buffers.size());
   for (size_t i = 0; i < once.buffers.size(); ++i) {
@@ -1308,14 +1266,13 @@ TEST(SteinerRepair, SpatialClustersIsolateDistantSinkCapacitance) {
   const Buffer_drive source{.1, .5, 1000000, 1, 0, 10, 1};
   std::vector<Point> loads(16, {-100, 0});
   loads.insert(loads.end(), 16, {100, 0});
-  const auto plan
-      = plan_buffer_choices({0, 0}, loads, std::vector<double>(32, 1), std::vector<double>(32, 100), {buffer}, source, 1, 0);
+  const auto plan = plan_buffer_choices({0, 0}, loads, std::vector<double>(32, 1), std::vector<double>(32, 100), {buffer}, source, 1, 0);
   // Each remote group gets a local buffer, so its long upstream wire drives
   // one small buffer input instead of sixteen sink capacitances. A third
   // buffer at the source satisfies the original driver's fanout-one limit.
   ASSERT_EQ(plan.buffers.size(), 3U);
   std::vector<unsigned> seen(loads.size());
-  size_t                leaf_groups = 0;
+  size_t leaf_groups = 0;
   for (const auto& branch : plan.buffers) {
     if (branch.loads.front().buffer) {
       EXPECT_EQ(branch.position, Point(0, 0));
@@ -1377,16 +1334,15 @@ TEST(SteinerRepair, SpatialClustersDoNotDuplicateTheNetBoundingBox) {
   }) {
     loads.insert(loads.end(), 8, xy);
   }
-  const auto plan
-      = plan_buffer_choices({0, 0}, loads, std::vector<double>(32, 1), std::vector<double>(32, 100), {buffer}, source, 1, 0);
+  const auto plan = plan_buffer_choices({0, 0}, loads, std::vector<double>(32, 1), std::vector<double>(32, 100), {buffer}, source, 1, 0);
   const auto hpwl = [&](Point origin, const std::vector<Buffer_tree::Load>& children) {
     auto low = origin, high = origin;
     for (const auto& child : children) {
       const auto xy = child.buffer ? plan.buffers.at(child.index).position : loads.at(child.index);
-      low.first     = std::min(low.first, xy.first);
-      low.second    = std::min(low.second, xy.second);
-      high.first    = std::max(high.first, xy.first);
-      high.second   = std::max(high.second, xy.second);
+      low.first = std::min(low.first, xy.first);
+      low.second = std::min(low.second, xy.second);
+      high.first = std::max(high.first, xy.first);
+      high.second = std::max(high.second, xy.second);
     }
     return high.first - low.first + high.second - low.second;
   };
@@ -1399,11 +1355,10 @@ TEST(SteinerRepair, SpatialClustersDoNotDuplicateTheNetBoundingBox) {
 TEST(SteinerRepair, FasterClusterCannotAddAnOverlappingSourceWire) {
   const Buffer_drive buffer{.1, 100, 1000000, 32, 1, 1, 1};
   const Buffer_drive source{.1, .5, 1000000, 1, 0, 1000, 1};
-  const Point        root{-50, 0};
+  const Point root{-50, 0};
   std::vector<Point> loads(16, {-100, 0});
   loads.insert(loads.end(), 16, {100, 0});
-  const auto plan
-      = plan_buffer_choices(root, loads, std::vector<double>(32, 1), std::vector<double>(32, 100), {buffer}, source, .01, 0);
+  const auto plan = plan_buffer_choices(root, loads, std::vector<double>(32, 1), std::vector<double>(32, 100), {buffer}, source, .01, 0);
   // Moving the repeater to the center reduces its longest sink path, but
   // adds a 50-unit source wire over the unchanged 200-unit leaf-net box.
   // The faster spatial alternative must preserve the reference wire budget.
@@ -1421,13 +1376,8 @@ TEST(SteinerRepair, ALongNetWithManyLoadsIsSplitNotLeftAsOneNet) {
   for (int i = 0; i < 200; ++i) {
     loads.push_back({1000 * (i % 100), 10 * (i / 100)});  // 100 columns along 100000 units, two rows
   }
-  const auto plan = plan_buffer_choices({0, 0},
-                                        loads,
-                                        std::vector<double>(loads.size(), 1),
-                                        std::vector<double>(loads.size(), 5000),
-                                        {repeater},
-                                        source,
-                                        .05,   // ohm per unit
+  const auto plan = plan_buffer_choices({0, 0}, loads, std::vector<double>(loads.size(), 1), std::vector<double>(loads.size(), 5000), {repeater}, source,
+                                        .05,     // ohm per unit
                                         .0002);  // fF per unit
   ASSERT_FALSE(plan.buffers.empty()) << "the whole net left on one driver: shared-trunk delay was not counted";
   size_t widest = plan.root.size();
@@ -1444,8 +1394,7 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
   std::ofstream lib(options.liberty);
   lib << "library(test) { time_unit : \"1ps\"; capacitive_load_unit(1,ff);\n";
   for (const auto& name : {from, to, overloaded}) {
-    lib << "cell(" << name
-        << ") { area: 1; cell_footprint: buf; pin(A) {direction: input; capacitance: " << (name == overloaded ? 10 : .1) << ";} "
+    lib << "cell(" << name << ") { area: 1; cell_footprint: buf; pin(A) {direction: input; capacitance: " << (name == overloaded ? 10 : .1) << ";} "
         << "pin(X) {direction: output; function: \"A\"; max_capacitance: 100; timing() { related_pin: \"A\"; "
         << "cell_rise(t) { index_1(\"1\"); index_2(\"1,21\"); values(\"1,"
         << (name == from ? 21
@@ -1456,8 +1405,8 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
   lib << "}\n";
   lib.close();
   std::ifstream lef_input(options.lefs.back());
-  std::string   lef{std::istreambuf_iterator<char>(lef_input), {}};
-  const auto    begin = lef.find("MACRO " + from), end = lef.find("END " + from, begin) + 4 + from.size();
+  std::string lef{std::istreambuf_iterator<char>(lef_input), {}};
+  const auto begin = lef.find("MACRO " + from), end = lef.find("END " + from, begin) + 4 + from.size();
   options.lefs.push_back(options.output_dir + "/drives.lef");
   std::ofstream added_lef(options.lefs.back());
   added_lef << "VERSION 5.8 ;\n";
@@ -1472,7 +1421,7 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
   added_lef.close();
   for (unsigned i = 0; i < 32; ++i) {
     const auto name = "b" + std::to_string(i);
-    auto       out  = gate(from, name, graph->get_input_pin("a"));
+    auto out = gate(from, name, graph->get_input_pin("a"));
     const auto port = i ? "y" + std::to_string(i) : "y";
     if (i) {
       graph->get_io()->add_output(port, i);
@@ -1488,23 +1437,21 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
   }
   Timing_feedback before;
   before.delay = 20;
-  before.area  = 32;
+  before.area = 32;
   for (unsigned i = 0; i < 32; ++i) {
-    auto& pin   = before.pin("b" + std::to_string(i) + ":X");
+    auto& pin = before.pin("b" + std::to_string(i) + ":X");
     pin.load_ff = 20;
-    pin.slack   = -1;
+    pin.slack = -1;
   }
-  unsigned   evaluations = 0;
-  const auto result      = resize_floorplan(
-      state,
-      options,
-      before,
+  unsigned evaluations = 0;
+  const auto result = resize_floorplan(
+      state, options, before,
       [&](const Result& trial) {
         ++evaluations;
         for (const auto& cell : trial.floorplan.components) {
           EXPECT_EQ(cell.macro, to);
         }
-        auto after  = before;
+        auto after = before;
         after.delay = 5;
         return after;
       },
@@ -1516,31 +1463,31 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
   // survive bisection. This catches both the old two-driver starvation and
   // accidental publication of partially accepted graph/geometry changes.
   hhds::GraphLibrary owner;
-  auto               legal = place(*graph, owner, options);
+  auto legal = place(*graph, owner, options);
   for (auto& net : legal.parasitics->nets) {
     for (auto& edge : net.edges) {
       edge.resistance_ohm = 10000;
     }
   }
   const auto evaluate = [&](const Result& trial) {
-    auto     feedback = before;
+    auto feedback = before;
     unsigned weak = 0, present = 0;
-    bool     bad = false;
+    bool bad = false;
     for (const auto& cell : trial.floorplan.components) {
       ++present;
       weak += cell.macro == from;
-      bad  |= cell.name == "b0" && cell.macro == to;
+      bad |= cell.name == "b0" && cell.macro == to;
     }
-    feedback.delay             = present != 32 ? 40 : bad ? 30 : weak == 32 ? 20 : 5;
-    feedback.violations        = weak;
+    feedback.delay = present != 32 ? 40 : bad ? 30 : weak == 32 ? 20 : 5;
+    feedback.violations = weak;
     feedback.electrical_excess = weak;
     return feedback;
   };
-  const auto          repaired = repair_buffers(std::move(legal), options, evaluate, Repair_scope::sizing);
+  const auto repaired = repair_buffers(std::move(legal), options, evaluate, Repair_scope::sizing);
   rapidjson::Document trace;
   trace.Parse(repaired.report.c_str());
-  unsigned visited_batches         = 0;
-  bool     covered_disjoint_subset = false;
+  unsigned visited_batches = 0;
+  bool covered_disjoint_subset = false;
   for (const auto& trial : trace["trials"].GetArray()) {
     if (std::string_view(trial["action"].GetString()) != "sizing_sweep") {
       continue;
@@ -1564,33 +1511,33 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
   // must keep the independent useful changes in one retry, without weakening
   // the electrical acceptance gate. Reuse the already measured initial state.
   hhds::GraphLibrary guided_owner;
-  auto               guided = place(*graph, guided_owner, options);
+  auto guided = place(*graph, guided_owner, options);
   for (auto& net : guided.parasitics->nets) {
     for (auto& edge : net.edges) {
       edge.resistance_ohm = 10000;
     }
   }
-  auto guided_before                    = before;
+  auto guided_before = before;
   guided_before.electrical_pin_feedback = true;
-  guided_before.wns                     = -1;
-  guided_before.tns                     = -32;
-  unsigned   guided_calls               = 0;
-  const auto guided_evaluate            = [&](const Result& trial) {
+  guided_before.wns = -1;
+  guided_before.tns = -32;
+  unsigned guided_calls = 0;
+  const auto guided_evaluate = [&](const Result& trial) {
     ++guided_calls;
-    auto feedback  = guided_before;
+    auto feedback = guided_before;
     feedback.delay = 5;
     for (const auto& cell : trial.floorplan.components) {
       const auto i = std::stoul(cell.name.substr(1));
       if (cell.macro == to && i % 4 == 0) {
         auto& pin = feedback.pin(cell.name + ":X");
         if (i % 8 == 0) {
-          pin.violations        = 1;
+          pin.violations = 1;
           pin.electrical_excess = .5;
           ++feedback.violations;
           feedback.electrical_excess += .5;
         } else {
-          pin.slack      = -2;
-          feedback.wns   = -2;
+          pin.slack = -2;
+          feedback.wns = -2;
           *feedback.tns -= 1;
         }
       }
@@ -1624,20 +1571,17 @@ TEST_F(Buffer_repair, RepairReusesDetailedFeedbackButNeverApproximateRankings) {
   graph->get_output_pin("y").connect_driver(output);
   for (bool ranking : {false, true}) {
     hhds::GraphLibrary owner;
-    auto               placed = place(*graph, owner, options);
-    auto               prior  = timing(placed);
-    prior.ranking_only        = ranking;
-    unsigned evaluations      = 0;
-    auto     result           = repair_buffers(
-        std::move(placed),
-        options,
+    auto placed = place(*graph, owner, options);
+    auto prior = timing(placed);
+    prior.ranking_only = ranking;
+    unsigned evaluations = 0;
+    auto result = repair_buffers(
+        std::move(placed), options,
         [&](const Result& state) {
           ++evaluations;
           return timing(state);
         },
-        Repair_scope::all,
-        std::move(prior),
-        [] { return false; });
+        Repair_scope::all, std::move(prior), [] { return false; });
     // Optional-trial exhaustion never makes approximate feedback a valid
     // detailed baseline. No edit or trial is needed to expose this error.
     EXPECT_EQ(evaluations, ranking ? 1U : 0U);
@@ -1653,15 +1597,15 @@ TEST_F(Buffer_repair, SharedTimingBudgetStopsTrialsAcrossOptimizationPhases) {
   }
   p = gate("sky130_fd_sc_hd__inv_1", "invert", p);
   graph->get_output_pin("y").connect_driver(p);
-  auto           initial  = place(*graph, flat, options);
-  const auto     before   = timing(initial);
-  unsigned       calls    = 0;
+  auto initial = place(*graph, flat, options);
+  const auto before = timing(initial);
+  unsigned calls = 0;
   const Evaluate evaluate = [&](const Result& candidate) {
     ++calls;
     return timing(candidate);
   };
   const Trial_admission admit_trial = [&] { return calls < 1; };
-  auto                  first = repair_buffers(std::move(initial), options, evaluate, Repair_scope::recovery, before, admit_trial);
+  auto first = repair_buffers(std::move(initial), options, evaluate, Repair_scope::recovery, before, admit_trial);
   EXPECT_EQ(calls, 1U);
   EXPECT_LT(first.timing->area, before.area);
   equivalent(first.placed);
@@ -1670,7 +1614,7 @@ TEST_F(Buffer_repair, SharedTimingBudgetStopsTrialsAcrossOptimizationPhases) {
   EXPECT_EQ(report["attempts"].GetUint(), 1U);
   EXPECT_TRUE(report["timing_budget_exhausted"].GetBool());
   const auto identity = synth::mapped_identity(*first.placed.graph);
-  auto       second = repair_buffers(std::move(first.placed), options, evaluate, Repair_scope::recovery, first.timing, admit_trial);
+  auto second = repair_buffers(std::move(first.placed), options, evaluate, Repair_scope::recovery, first.timing, admit_trial);
   EXPECT_EQ(calls, 1U);
   EXPECT_EQ(synth::mapped_identity(*second.placed.graph), identity);
   report.Parse(second.report.c_str());
@@ -1678,7 +1622,7 @@ TEST_F(Buffer_repair, SharedTimingBudgetStopsTrialsAcrossOptimizationPhases) {
   // A phase boundary must not reset admission or repeat baseline STA. Negative
   // setup forces the warm-placement loop to consult the budget as well.
   second.timing->wns = -1;
-  auto warm          = timing_place(std::move(second.placed), options, evaluate, 2, second.timing, admit_trial);
+  auto warm = timing_place(std::move(second.placed), options, evaluate, 2, second.timing, admit_trial);
   EXPECT_EQ(calls, 1U);
   EXPECT_EQ(synth::mapped_identity(*warm.placed.graph), identity);
   report.Parse(warm.report.c_str());
@@ -1692,10 +1636,9 @@ TEST_F(Buffer_repair, ExplicitRecoveryReducesBufferChainAndPreservesFunction) {
   }
   p = gate("sky130_fd_sc_hd__inv_1", "invert", p);
   graph->get_output_pin("y").connect_driver(p);
-  auto       placed = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   const auto before = timing(placed);
-  const auto repaired
-      = repair_buffers(std::move(placed), options, [&](const Result& r) { return timing(r); }, Repair_scope::recovery);
+  const auto repaired = repair_buffers(std::move(placed), options, [&](const Result& r) { return timing(r); }, Repair_scope::recovery);
   const auto after = timing(repaired.placed);
   EXPECT_LT(after.delay, before.delay);
   EXPECT_LT(after.area, before.area);
@@ -1716,9 +1659,9 @@ TEST_F(Buffer_repair, ConstantTopOutputBitsUsePhysicalTieSourcesForTiming) {
   graph->get_output_pin("y").connect_driver(p);
   graph->get_io()->add_output("bus", 1);
   graph->get_io()->set_bits("bus", 3);
-  auto       concat = gu::create_typed_node(*graph, Ntype_op::Concat);
-  const auto one    = gu::create_const(*graph, *Dlop::create_integer(1));
-  const auto zero   = gu::create_const(*graph, *Dlop::create_integer(0));
+  auto concat = gu::create_typed_node(*graph, Ntype_op::Concat);
+  const auto one = gu::create_const(*graph, *Dlop::create_integer(1));
+  const auto zero = gu::create_const(*graph, *Dlop::create_integer(0));
   concat.create_sink_pin(0).connect_driver(graph->get_input_pin("a"));
   concat.create_sink_pin(1).connect_driver(one);
   concat.create_sink_pin(2).connect_driver(one);
@@ -1730,28 +1673,28 @@ TEST_F(Buffer_repair, ConstantTopOutputBitsUsePhysicalTieSourcesForTiming) {
   gu::set_unsign(out);
   graph->get_output_pin("bus").connect_driver(out);
   options.timing_seed = true;
-  const auto initial  = place(*graph, flat, options);
-  const auto before   = timing(initial);  // rejects a physical/STA endpoint mismatch
+  const auto initial = place(*graph, flat, options);
+  const auto before = timing(initial);  // rejects a physical/STA endpoint mismatch
   EXPECT_TRUE(std::isfinite(before.delay));
   hhds::GraphLibrary warm;
-  const auto         again = place(*initial.graph, warm, options);
-  const auto         after = timing(again);
+  const auto again = place(*initial.graph, warm, options);
+  const auto after = timing(again);
   EXPECT_FLOAT_EQ(before.delay, after.delay);
   EXPECT_EQ(initial.floorplan.components.size(), again.floorplan.components.size());
   EXPECT_EQ(count(initial, "__place_tie"), 2U);
 }
 TEST_F(Buffer_repair, PostSynthesisWeightsSeedFirstPlacementThenUsePlacedRc) {
   auto p = gate("sky130_fd_sc_hd__buf_1", "buffer", graph->get_input_pin("a"));
-  p      = gate("sky130_fd_sc_hd__inv_1", "invert", p);
+  p = gate("sky130_fd_sc_hd__inv_1", "invert", p);
   graph->get_output_pin("y").connect_driver(p);
-  auto seed_options         = options;
-  seed_options.timing_seed  = true;
-  seed_options.output_dir   += "/post_synth";
+  auto seed_options = options;
+  seed_options.timing_seed = true;
+  seed_options.output_dir += "/post_synth";
   hhds::GraphLibrary placed_library;
-  auto               seed_library    = std::make_unique<hhds::GraphLibrary>();
-  auto               cleanup_library = std::make_unique<hhds::GraphLibrary>();
-  auto               cleaned         = remove_synthesis_buffers(*graph, *cleanup_library, options);
-  auto               seed            = place(*cleaned.graph, *seed_library, seed_options);
+  auto seed_library = std::make_unique<hhds::GraphLibrary>();
+  auto cleanup_library = std::make_unique<hhds::GraphLibrary>();
+  auto cleaned = remove_synthesis_buffers(*graph, *cleanup_library, options);
+  auto seed = place(*cleaned.graph, *seed_library, seed_options);
   cleaned.graph.reset();
   cleanup_library.reset();  // The seed must own all declarations/provenance it needs.
   EXPECT_FALSE(std::filesystem::exists(seed_options.output_dir + "/out.def"));
@@ -1764,8 +1707,8 @@ TEST_F(Buffer_repair, PostSynthesisWeightsSeedFirstPlacementThenUsePlacedRc) {
   options.net_weights = timing_weights(*seed.parasitics, timing(seed));
   ASSERT_FALSE(options.net_weights.empty());
   std::weak_ptr<hhds::Graph> seed_graph = seed.graph;
-  unsigned                   releases   = 0;
-  auto                       initial    = place(*seed.graph, placed_library, options, [&] {
+  unsigned releases = 0;
+  auto initial = place(*seed.graph, placed_library, options, [&] {
     ++releases;
     seed.graph.reset();
     seed_library.reset();
@@ -1794,8 +1737,8 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
   }
   // A real Liberty cell with macro LEF geometry avoids a second timing library.
   std::ifstream input(options.lefs[1]);
-  std::string   lef{std::istreambuf_iterator<char>(input), {}};
-  const auto    start = lef.find("MACRO sky130_fd_sc_hd__inv_1\n");
+  std::string lef{std::istreambuf_iterator<char>(input), {}};
+  const auto start = lef.find("MACRO sky130_fd_sc_hd__inv_1\n");
   ASSERT_NE(start, std::string::npos);
   const auto klass = lef.find("CLASS CORE", start);
   ASSERT_NE(klass, std::string::npos);
@@ -1804,15 +1747,15 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
   const auto macro_lef = directory + "/macro.lef";
   lef.replace(klass, std::string("CLASS CORE").size(), "CLASS BLOCK");
   std::ofstream(macro_lef) << lef;
-  options.lefs[1]        = macro_lef;
+  options.lefs[1] = macro_lef;
   // Add an equivalent wider drive variant, absent from the base tiny library.
   const std::string from = "sky130_fd_sc_hd__buf_1", to = "sky130_fd_sc_hd__buf_2";
-  std::ifstream     base_lib(options.liberty);
-  std::string       lib{std::istreambuf_iterator<char>(base_lib), {}};
-  const auto        cell_start = lib.find("cell (\"" + from + "\")");
+  std::ifstream base_lib(options.liberty);
+  std::string lib{std::istreambuf_iterator<char>(base_lib), {}};
+  const auto cell_start = lib.find("cell (\"" + from + "\")");
   ASSERT_NE(cell_start, std::string::npos);
   auto cell_end = lib.find('{', cell_start);
-  int  depth    = 1;
+  int depth = 1;
   for (++cell_end; depth && cell_end < lib.size(); ++cell_end) {
     if (lib[cell_end] == '{') {
       ++depth;
@@ -1826,9 +1769,9 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
   lib.insert(lib.rfind('}'), variant);
   options.liberty = directory + "/sizing.lib";
   std::ofstream(options.liberty) << lib;
-  const auto begin  = lef.find("MACRO " + from);
-  const auto end    = lef.find("END " + from, begin) + 4 + from.size();
-  auto       larger = lef.substr(begin, end - begin);
+  const auto begin = lef.find("MACRO " + from);
+  const auto end = lef.find("END " + from, begin) + 4 + from.size();
+  auto larger = lef.substr(begin, end - begin);
   for (auto pos = larger.find(from); pos != std::string::npos; pos = larger.find(from, pos + to.size())) {
     larger.replace(pos, from.size(), to);
   }
@@ -1836,19 +1779,19 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
   options.lefs.push_back(directory + "/sizing.lef");
   std::ofstream(options.lefs.back()) << "VERSION 5.8 ;\n" << larger << "\nEND LIBRARY\n";
   options.fp_place = options.final_cells = options.fp_colors = true;
-  options.fp_minimum                                         = 0;
-  options.fp_iterations                                      = 120;
-  options.iterations                                         = 40;
-  options.fp_timing_interval                                 = 50;
-  options.utilization                                        = .1;  // The full centroid circle must fit inside the core.
+  options.fp_minimum = 0;
+  options.fp_iterations = 120;
+  options.iterations = 40;
+  options.fp_timing_interval = 50;
+  options.utilization = .1;  // The full centroid circle must fit inside the core.
   for (unsigned mode = 0; mode < 3; ++mode) {
     const bool resize = mode != 0, accept = mode == 1;
-    unsigned   calls    = 0;
-    options.fp_resize   = resize;
+    unsigned calls = 0;
+    options.fp_resize = resize;
     // Conversely, a frozen buffer topology must still permit measured master changes.
     options.runtime_policy = std::make_shared<Mutation_policy>();
     options.runtime_policy->no_buffer_edits = true;
-    options.output_dir  = directory + (resize ? (accept ? "/resize" : "/reject") : "/weights");
+    options.output_dir = directory + (resize ? (accept ? "/resize" : "/reject") : "/weights");
     options.fp_evaluate = [&](const Result& snapshot) {
       ++calls;
       EXPECT_TRUE(snapshot.parasitics->approximate);
@@ -1858,14 +1801,14 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
         bool stronger = false, present = false;
         for (auto n : snapshot.graph->body().nodes()) {
           if (n.get_name() == "buffer") {
-            present  = true;
+            present = true;
             stronger = n.get_subnode_io()->get_name() == "sky130_fd_sc_hd__buf_2";
           }
         }
         score.delay = !present ? 4 : stronger ? (accept ? 1 : 3) : 2;
-        score.wns = score.tns   = -1;
-        score.hold_wns          = 0;
-        score.violations        = 0;
+        score.wns = score.tns = -1;
+        score.hold_wns = 0;
+        score.violations = 0;
         score.electrical_excess = 0;
         score.for_each_pin([&](const auto& name, const auto&) {
           auto& pin = score.at_pin(name);
@@ -1875,7 +1818,7 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
       return score;
     };
     hhds::GraphLibrary owner;
-    const auto         placed = place(*graph, owner, options);
+    const auto placed = place(*graph, owner, options);
     if (resize) {
       EXPECT_GE(calls, 4U);
     } else {
@@ -1883,8 +1826,8 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
     }
     ASSERT_FALSE(placed.net_weights.empty());
     equivalent(placed);
-    std::ifstream       report(options.output_dir + "/macro/fp_place.json");
-    const std::string   text{std::istreambuf_iterator<char>(report), {}};
+    std::ifstream report(options.output_dir + "/macro/fp_place.json");
+    const std::string text{std::istreambuf_iterator<char>(report), {}};
     rapidjson::Document doc;
     doc.Parse(text.c_str());
     ASSERT_FALSE(doc.HasParseError());
@@ -1892,9 +1835,7 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
     EXPECT_EQ(doc["timing_sta_calls"].GetUint(), calls);
     EXPECT_EQ(doc["timing_resized_cells"].GetUint(), accept ? 1U : 0U);
     if (resize) {
-      const auto sized = std::find_if(placed.floorplan.components.begin(), placed.floorplan.components.end(), [](const auto& c) {
-        return c.name == "buffer";
-      });
+      const auto sized = std::find_if(placed.floorplan.components.begin(), placed.floorplan.components.end(), [](const auto& c) { return c.name == "buffer"; });
       ASSERT_NE(sized, placed.floorplan.components.end());
       EXPECT_EQ(sized->macro, accept ? "sky130_fd_sc_hd__buf_2" : "sky130_fd_sc_hd__buf_1");
       for (auto n : placed.graph->body().nodes()) {
@@ -1906,7 +1847,7 @@ TEST_F(Buffer_repair, FloorplanTimingCheckpointsAreScopedAndResizeRunsStaTwice) 
     }
     // Disabling the interval suppresses both timing and sizing, in FP only.
     options.fp_timing_interval = 0;
-    calls                      = 0;
+    calls = 0;
     hhds::GraphLibrary disabled;
     (void)place(*graph, disabled, options);
     EXPECT_EQ(calls, 0U);
@@ -1917,18 +1858,18 @@ TEST_F(Buffer_repair, FloorplanMovementCoalescesStationaryTimingAndSamplesTheCap
   auto b = gate("sky130_fd_sc_hd__buf_1", "buffer", graph->get_input_pin("a"));
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "macro", b));
   enable_floorplan();
-  options.fp_resize          = false;
+  options.fp_resize = false;
   options.fp_timing_movement = 1e9;  // isolate initial/final calls despite normal GP motion
-  unsigned calls             = 0;
-  options.fp_evaluate        = [&](const Result& state) {
+  unsigned calls = 0;
+  options.fp_evaluate = [&](const Result& state) {
     ++calls;
     return timing(state);
   };
   const auto placed = place(*graph, flat, options);
   equivalent(placed);
-  std::ifstream            trace(options.output_dir + "/macro/fp_timing.jsonl");
-  std::string              line;
-  std::vector<int>         iterations;
+  std::ifstream trace(options.output_dir + "/macro/fp_timing.jsonl");
+  std::string line;
+  std::vector<int> iterations;
   std::vector<std::string> reasons;
   while (std::getline(trace, line)) {
     rapidjson::Document d;
@@ -1945,13 +1886,13 @@ TEST_F(Buffer_repair, FloorplanAndMacroTimingApplyRankCriticalityCurve) {
   auto b = gate("sky130_fd_sc_hd__buf_1", "buffer", graph->get_input_pin("a"));
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "macro", b));
   enable_floorplan();
-  options.fp_resize             = false;
+  options.fp_resize = false;
   options.macro_timing_interval = 10;
-  options.final_timing_start    = 0;  // Short fixture: exercise in-loop timing.
-  options.iterations            = 60;
-  options.timing_smoothing      = 1;
-  unsigned calls                = 0;
-  options.fp_evaluate           = [&](const Result& snapshot) {
+  options.final_timing_start = 0;  // Short fixture: exercise in-loop timing.
+  options.iterations = 60;
+  options.timing_smoothing = 1;
+  unsigned calls = 0;
+  options.fp_evaluate = [&](const Result& snapshot) {
     ++calls;
     auto score = timing(snapshot);  // Validate actual RC/STA in both stages.
     if (calls == 3) {
@@ -1966,10 +1907,10 @@ TEST_F(Buffer_repair, FloorplanAndMacroTimingApplyRankCriticalityCurve) {
     });
     // Simulate criticality changing with the macro placement. The later solve
     // must reweight the opposite end of this path, not keep its FP weights.
-    score.at_pin("a").slack        = calls <= 2 ? -100 : 0;
+    score.at_pin("a").slack = calls <= 2 ? -100 : 0;
     score.at_pin("buffer:X").slack = -50;
-    score.at_pin("macro:Y").slack  = calls <= 2 ? 0 : -100;
-    score.wns                    = 0;
+    score.at_pin("macro:Y").slack = calls <= 2 ? 0 : -100;
+    score.wns = 0;
     return score;
   };
   const auto placed = place(*graph, flat, options);
@@ -1980,7 +1921,7 @@ TEST_F(Buffer_repair, FloorplanAndMacroTimingApplyRankCriticalityCurve) {
   equivalent(placed);
   for (const auto* stage : {"fp", "macro"}) {
     std::ifstream trace(options.output_dir + "/macro/" + stage + "_timing.jsonl");
-    std::string   line;
+    std::string line;
     ASSERT_TRUE(bool(std::getline(trace, line)));
     rapidjson::Document d;
     d.Parse(line.c_str());
@@ -1992,19 +1933,19 @@ TEST_F(Buffer_repair, FloorplanDensityGateDefersTimingAndRepairUntilTheCap) {
   auto b = gate("sky130_fd_sc_hd__buf_1", "buffer", graph->get_input_pin("a"));
   graph->get_output_pin("y").connect_driver(gate("sky130_fd_sc_hd__inv_1", "macro", b));
   enable_floorplan();
-  options.density = .0001;                             // Deliberately tight for the coarse 8x8 density map.
-  options.die = options.core      = {0, 0, 500, 500};  // Keep the area/density centroid circle feasible.
+  options.density = .0001;                        // Deliberately tight for the coarse 8x8 density map.
+  options.die = options.core = {0, 0, 500, 500};  // Keep the area/density centroid circle feasible.
   options.fp_timing_after_density = true;
-  options.fp_timing_movement      = 1e9;
-  unsigned calls                  = 0;
-  options.fp_evaluate             = [&](const Result& state) {
+  options.fp_timing_movement = 1e9;
+  unsigned calls = 0;
+  options.fp_evaluate = [&](const Result& state) {
     ++calls;
     return timing(state);
   };
   const auto placed = place(*graph, flat, options);
   equivalent(placed);
-  std::ifstream       report(options.output_dir + "/macro/fp_place.json");
-  const std::string   text{std::istreambuf_iterator<char>(report), {}};
+  std::ifstream report(options.output_dir + "/macro/fp_place.json");
+  const std::string text{std::istreambuf_iterator<char>(report), {}};
   rapidjson::Document doc;
   doc.Parse(text.c_str());
   ASSERT_FALSE(doc.HasParseError());
@@ -2027,24 +1968,24 @@ TEST_F(Buffer_repair, FloorplanRemovesBuffersAndRollsBackRejectedTopology) {
   const auto directory = options.output_dir;
   for (const auto* source_name : {"synthesis", "placement", "memory_first"}) {
     options.fp_color_source = source_name;
-    options.fp_pin_adjust   = options.fp_color_source != "synthesis";
+    options.fp_pin_adjust = options.fp_color_source != "synthesis";
     // Disabling master changes must leave eligible FP buffer removal working.
     options.runtime_policy = std::make_shared<Mutation_policy>();
     options.runtime_policy->no_sizing = true;
     for (bool accept : {false, true}) {
-      options.output_dir  = directory + "/" + source_name + (accept ? "/accepted" : "/rejected");
+      options.output_dir = directory + "/" + source_name + (accept ? "/accepted" : "/rejected");
       options.fp_evaluate = [&](const Result& state) {
-        auto       score   = timing(state);  // validates real graph, cell/pin geometry and RC
+        auto score = timing(state);  // validates real graph, cell/pin geometry and RC
         const auto buffers = count(state, "buffer");
-        score.delay        = buffers ? 2 : accept ? 1 : 3;
-        score.wns = score.tns   = -1;
-        score.hold_wns          = 0;
-        score.violations        = 0;
+        score.delay = buffers ? 2 : accept ? 1 : 3;
+        score.wns = score.tns = -1;
+        score.hold_wns = 0;
+        score.violations = 0;
         score.electrical_excess = 0;
         return score;
       };
       hhds::GraphLibrary owner;
-      const auto         placed = place(*graph, owner, options);
+      const auto placed = place(*graph, owner, options);
       EXPECT_EQ(count(placed, "buffer"), accept ? 0U : 1U);
       EXPECT_EQ(placed.fp_repair_edits, accept ? 1U : 0U);
       EXPECT_EQ(gu::preroute_net_excluded(placed.graph->get_input_pin("a")), accept);
@@ -2070,13 +2011,13 @@ TEST_F(Buffer_repair, FloorplanRebuildsFanoutWithSteinerSeedsAndOwnerColors) {
   const auto directory = options.output_dir;
   for (const auto* source_name : {"synthesis", "placement", "memory_first"}) {
     options.fp_color_source = source_name;
-    options.fp_pin_adjust   = options.fp_color_source != "synthesis";
-    options.output_dir      = directory + "/" + source_name;
-    unsigned saw_tree       = 0;
-    options.fp_evaluate     = [&](const Result& state) {
-      auto       score     = timing(state);
-      const auto inserted  = count(state, "__place_rebuffer");
-      saw_tree            += inserted > 0;
+    options.fp_pin_adjust = options.fp_color_source != "synthesis";
+    options.output_dir = directory + "/" + source_name;
+    unsigned saw_tree = 0;
+    options.fp_evaluate = [&](const Result& state) {
+      auto score = timing(state);
+      const auto inserted = count(state, "__place_rebuffer");
+      saw_tree += inserted > 0;
       for (auto n : state.graph->body().nodes()) {
         if (n.get_name().starts_with("__place_rebuffer")) {
           EXPECT_TRUE(n.attr(attrs::place).has());
@@ -2090,23 +2031,23 @@ TEST_F(Buffer_repair, FloorplanRebuildsFanoutWithSteinerSeedsAndOwnerColors) {
         }
       }
       score.delay = inserted ? 1 : count(state, "root") ? 2 : 3;
-      score.area  = inserted ? 0 : 100;
-      score.wns = score.tns   = -1;
-      score.hold_wns          = 0;
-      score.violations        = 0;
+      score.area = inserted ? 0 : 100;
+      score.wns = score.tns = -1;
+      score.hold_wns = 0;
+      score.violations = 0;
       score.electrical_excess = 0;
       return score;
     };
     hhds::GraphLibrary owner;
-    const auto         placed = place(*graph, owner, options);
+    const auto placed = place(*graph, owner, options);
     EXPECT_GT(saw_tree, 0U);
     EXPECT_GT(placed.fp_repair_edits, 0U);
     EXPECT_GT(count(placed, "__place_rebuffer"), 0U);
     equivalent(placed);
     check_legality(physical::read_lef(options.lefs), placed.floorplan, options.halo_x, options.halo_y);
     if (options.fp_color_source != "synthesis") {
-      std::ifstream       f(options.output_dir + "/macro/fp_placement_colors.json");
-      const std::string   text{std::istreambuf_iterator<char>(f), {}};
+      std::ifstream f(options.output_dir + "/macro/fp_placement_colors.json");
+      const std::string text{std::istreambuf_iterator<char>(f), {}};
       rapidjson::Document report;
       report.Parse(text.c_str());
       ASSERT_FALSE(report.HasParseError());
@@ -2120,16 +2061,15 @@ TEST_F(Buffer_repair, FloorplanRebuildsFanoutWithSteinerSeedsAndOwnerColors) {
 TEST_F(Buffer_repair, TimingPlacementSkipsSatisfiedSetupWithoutChangingGeometry) {
   auto output = gate("sky130_fd_sc_hd__inv_1", "invert", graph->get_input_pin("a"));
   graph->get_output_pin("y").connect_driver(output);
-  auto       placed      = place(*graph, flat, options);
-  const auto identity    = placed.parasitics->identity;
-  unsigned   evaluations = 0;
-  auto       result      = timing_place(
-      std::move(placed),
-      options,
+  auto placed = place(*graph, flat, options);
+  const auto identity = placed.parasitics->identity;
+  unsigned evaluations = 0;
+  auto result = timing_place(
+      std::move(placed), options,
       [&](const Result& state) {
         ++evaluations;
         auto feedback = timing(state);
-        feedback.wns  = 1;
+        feedback.wns = 1;
         return feedback;
       },
       3);
@@ -2147,22 +2087,20 @@ TEST_F(Buffer_repair, TimingPlacementReusesDetailedStageFeedbackButNotRankings) 
   graph->get_output_pin("y").connect_driver(output);
   for (bool ranking : {false, true}) {
     hhds::GraphLibrary owner;
-    auto               placed = place(*graph, owner, options);
-    auto               prior  = timing(placed);
-    prior.wns                 = 1;
-    prior.ranking_only        = ranking;
-    unsigned evaluations      = 0;
-    auto     result           = timing_place(
-        std::move(placed),
-        options,
+    auto placed = place(*graph, owner, options);
+    auto prior = timing(placed);
+    prior.wns = 1;
+    prior.ranking_only = ranking;
+    unsigned evaluations = 0;
+    auto result = timing_place(
+        std::move(placed), options,
         [&](const Result& state) {
           ++evaluations;
           auto feedback = timing(state);
-          feedback.wns  = 1;
+          feedback.wns = 1;
           return feedback;
         },
-        3,
-        std::move(prior));
+        3, std::move(prior));
     EXPECT_EQ(evaluations, ranking ? 1U : 0U);
     ASSERT_TRUE(result.timing);
     EXPECT_FALSE(result.timing->ranking_only);
@@ -2172,29 +2110,27 @@ TEST_F(Buffer_repair, TimingPlacementReusesDetailedStageFeedbackButNotRankings) 
 
 TEST_F(Buffer_repair, TimingPlacementEvaluatesDensityFeasibleShortRefinement) {
   options.bins = 2;
-  auto p       = gate("sky130_fd_sc_hd__inv_1", "invert", graph->get_input_pin("a"));
+  auto p = gate("sky130_fd_sc_hd__inv_1", "invert", graph->get_input_pin("a"));
   graph->get_output_pin("y").connect_driver(p);
-  auto initial                = place(*graph, flat, options);
-  auto before                 = timing(initial);
-  before.delay                = 100;
-  before.wns                  = -20;
-  before.tns                  = -20;
-  options.iterations          = 1;
+  auto initial = place(*graph, flat, options);
+  auto before = timing(initial);
+  before.delay = 100;
+  before.wns = -20;
+  before.tns = -20;
+  options.iterations = 1;
   options.post_density_factor = 4;
-  unsigned   evaluations      = 0;
-  const auto result           = timing_place(
-      std::move(initial),
-      options,
+  unsigned evaluations = 0;
+  const auto result = timing_place(
+      std::move(initial), options,
       [&](const Result& candidate) {
         ++evaluations;
         check_legality(physical::read_lef(options.lefs), candidate.floorplan);
         auto after = before;
-        after.wns  = -10;
-        after.tns  = -10;
+        after.wns = -10;
+        after.tns = -10;
         return after;
       },
-      1,
-      before);
+      1, before);
   rapidjson::Document report;
   report.Parse(result.report.c_str());
   ASSERT_EQ(report["rounds"].Size(), 1U);
@@ -2208,24 +2144,23 @@ TEST_F(Buffer_repair, TimingPlacementEvaluatesDensityFeasibleShortRefinement) {
 }
 TEST_F(Buffer_repair, TimingPlacementUsesSlackWeightsAndRejectsRegressions) {
   options.bins = 2;  // Coarse density keeps this tiny fixture feasible during warm refinement.
-  auto p       = graph->get_input_pin("a");
+  auto p = graph->get_input_pin("a");
   for (unsigned i = 0; i < 3; ++i) {
     p = gate("sky130_fd_sc_hd__buf_1", "b" + std::to_string(i), p);
   }
   p = gate("sky130_fd_sc_hd__inv_1", "invert", p);
   graph->get_output_pin("y").connect_driver(p);
-  auto                placed = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   rapidjson::Document initial_qor;
   initial_qor.Parse(placed.qor.c_str());
   const auto before = timing(placed);
   ASSERT_TRUE(before.has_pins());
   options.iterations = 200;  // Give each warm candidate time to reach the timing guard.
-  const auto result  = timing_place(
-      std::move(placed),
-      options,
+  const auto result = timing_place(
+      std::move(placed), options,
       [&](const Result& r) {
         auto feedback = timing(r);
-        feedback.wns  = -1;  // Exercise refinement for an unmet setup objective.
+        feedback.wns = -1;  // Exercise refinement for an unmet setup objective.
         return feedback;
       },
       2);
@@ -2254,17 +2189,16 @@ TEST_F(Buffer_repair, TimingPlacementUsesSlackWeightsAndRejectsRegressions) {
 TEST_F(Buffer_repair, TimingPlacementRejectsUnconvergedGeometryBeforeDetailedTiming) {
   auto output = gate("sky130_fd_sc_hd__inv_1", "invert", graph->get_input_pin("a"));
   graph->get_output_pin("y").connect_driver(output);
-  auto       placed   = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   const auto identity = placed.parasitics->identity;
   options.iterations = options.min_iterations = 1;
-  unsigned   evaluations                      = 0;
-  const auto result                           = timing_place(
-      std::move(placed),
-      options,
+  unsigned evaluations = 0;
+  const auto result = timing_place(
+      std::move(placed), options,
       [&](const Result& state) {
         ++evaluations;
         auto feedback = timing(state);
-        feedback.wns  = -1;
+        feedback.wns = -1;
         return feedback;
       },
       2);
@@ -2297,8 +2231,8 @@ TEST_F(Buffer_repair, PreparsedTimingRolesRetainDynamicControlSeeds) {
     feedback.pin(driver).slack = std::string_view(driver) == "a" ? -100 : -10;
   }
   options.timing_smoothing = .5;
-  const auto roles         = prects_library(options.liberty, options.control_ports);
-  auto       reused        = state;
+  const auto roles = prects_library(options.liberty, options.control_ports);
+  auto reused = state;
   for (const auto* control : {"a", "d"}) {
     state.prects.ports = reused.prects.ports = {control};
     refresh_timing_weights(state, options, feedback);
@@ -2316,15 +2250,13 @@ TEST_F(Buffer_repair, TimingControlMaskMatchesFilteredFeedbackAcrossRepresentati
   for (unsigned i = 0; i < 20; ++i) {
     const auto driver = "d" + std::to_string(i), sink = "u" + std::to_string(i);
     state.floorplan.nets.push_back({
-        driver,
-        {{"PIN", driver}, {sink, "A"}},
-        {},
-        "SIGNAL"
+        driver, {{"PIN", driver}, {sink, "A"}},
+         {},
+         "SIGNAL"
     });
     state.parasitics->nets.push_back({
-        driver,
-        {{driver, 0}, {sink + (i % 2 ? "/A" : ":A"), 0}},
-        {}
+        driver, {{driver, 0}, {sink + (i % 2 ? "/A" : ":A"), 0}},
+         {}
     });
     feedback.pin(driver).slack = i - 30.;
     for (const auto& label : {sink + ":A", sink + "/A"}) {
@@ -2338,23 +2270,23 @@ TEST_F(Buffer_repair, TimingControlMaskMatchesFilteredFeedbackAcrossRepresentati
   feedback.pin("u18:A").slack.reset();
   feedback.pin("u18/A").slack.reset();
   feedback.pin("u19/A").slack.reset();
-  feedback.pin("u19/A").clock  = true;
-  feedback.path                = {"d0", "u0:A", "d4"};
+  feedback.pin("u19/A").clock = true;
+  feedback.path = {"d0", "u0:A", "d4"};
   Prects_library roles;
-  roles.reset_ports     = {"d0"};
-  roles.pins            = {"u3/A"};
-  state.prects.ports    = {"d2"};
-  auto effective_roles  = roles;
+  roles.reset_ports = {"d0"};
+  roles.pins = {"u3/A"};
+  state.prects.ports = {"d2"};
+  auto effective_roles = roles;
   effective_roles.ports = state.prects.ports;
-  const auto& tech      = options.technology().lef;
+  const auto& tech = options.technology().lef;
   for (bool ranking_only : {false, true}) {
     feedback.ranking_only = ranking_only;
     for (unsigned representation = 0; representation < 3; ++representation) {
       auto input = feedback;
       if (representation) {
         auto layout = std::make_shared<Timing_feedback::Ranking::Layout>();
-        auto& ranking      = input.make_ranking();
-        ranking.layout     = layout;
+        auto& ranking = input.make_ranking();
+        ranking.layout = layout;
         ranking.parasitics = state.parasitics;
         feedback.for_each_pin([&](const auto& label, const auto& pin) {
           layout->labels.push_back(label);
@@ -2379,12 +2311,12 @@ TEST_F(Buffer_repair, TimingControlMaskMatchesFilteredFeedbackAcrossRepresentati
       ASSERT_TRUE(controls.pins.contains("u3:A"));
       for (double steep : {1.5, 2., 4.}) {
         options.timing_max_weight = steep;
-        options.timing_smoothing  = .25;
-        const auto target         = timing_weights(*actual.parasitics, prects_data_timing(input, controls), .5, steep);
-        actual.net_weights       = state.net_weights;
+        options.timing_smoothing = .25;
+        const auto target = timing_weights(*actual.parasitics, prects_data_timing(input, controls), .5, steep);
+        actual.net_weights = state.net_weights;
         refresh_timing_weights(actual, options, input, roles);
         for (const auto& [driver, weight] : actual.net_weights) {
-          const auto   found    = target.find(driver);
+          const auto found = target.find(driver);
           const double expected = found == target.end() ? 1 : .75 * 3 + .25 * found->second;
           EXPECT_DOUBLE_EQ(weight, expected) << driver << " representation=" << representation;
         }
@@ -2408,20 +2340,20 @@ TEST_F(Buffer_repair, TimingControlMaskMatchesFilteredFeedbackAcrossRepresentati
 
 TEST_F(Buffer_repair, FinalRecoveryCollapsesLegalCellBufferChainsAndRepeatsSafely) {
   auto p = gate("sky130_fd_sc_hd__inv_1", "driver", graph->get_input_pin("a"));
-  p      = gate("sky130_fd_sc_hd__buf_1", "b0", p);
-  p      = gate("sky130_fd_sc_hd__buf_1", "b1", p);
-  p      = gate("sky130_fd_sc_hd__inv_1", "sink", p);
+  p = gate("sky130_fd_sc_hd__buf_1", "b0", p);
+  p = gate("sky130_fd_sc_hd__buf_1", "b1", p);
+  p = gate("sky130_fd_sc_hd__inv_1", "sink", p);
   graph->get_output_pin("y").connect_driver(p);
-  auto                placed = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   rapidjson::Document seeded_qor;
   seeded_qor.Parse(placed.qor.c_str());
   rapidjson::Value alignment(rapidjson::kObjectType);
   alignment.AddMember("retained", 2, seeded_qor.GetAllocator());
   seeded_qor.AddMember("satlegalize", alignment, seeded_qor.GetAllocator());
-  rapidjson::StringBuffer                    seeded_json;
+  rapidjson::StringBuffer seeded_json;
   rapidjson::Writer<rapidjson::StringBuffer> seeded_writer(seeded_json);
   seeded_qor.Accept(seeded_writer);
-  placed.qor          = seeded_json.GetString();
+  placed.qor = seeded_json.GetString();
   const auto original = timing(placed);
   auto recovered = repair_buffers(std::move(placed), options, [&](const Result& r) { return timing(r); }, Repair_scope::recovery);
   EXPECT_EQ(count(recovered.placed, "b"), 0);
@@ -2433,8 +2365,7 @@ TEST_F(Buffer_repair, FinalRecoveryCollapsesLegalCellBufferChainsAndRepeatsSafel
   EXPECT_EQ(recovered_qor["satlegalize"]["previous_retained"].GetUint(), 2);
   EXPECT_STREQ(recovered_qor["satlegalize"]["relaxed_by"].GetString(), "physical_repair");
   equivalent(recovered.placed, 0);
-  auto repeated
-      = repair_buffers(std::move(recovered.placed), options, [&](const Result& r) { return timing(r); }, Repair_scope::recovery);
+  auto repeated = repair_buffers(std::move(recovered.placed), options, [&](const Result& r) { return timing(r); }, Repair_scope::recovery);
   EXPECT_EQ(count(repeated.placed, "b"), 0);
   equivalent(repeated.placed, 0);
 }
@@ -2444,7 +2375,7 @@ TEST_F(Buffer_repair, FinalRecoveryRejectsElectricalRegressionAndExtraFanout) {
   auto b = gate("sky130_fd_sc_hd__buf_1", "b0", p);
   auto q = gate("sky130_fd_sc_hd__inv_1", "sink", b);
   graph->get_output_pin("y").connect_driver(q);
-  auto       placed   = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   const auto feedback = [&](const Result& r) {
     auto t = timing(r);
     if (!count(r, "b")) {
@@ -2462,11 +2393,10 @@ TEST_F(Buffer_repair, FinalRecoveryRejectsElectricalRegressionAndExtraFanout) {
   graph->get_output_pin("branch").connect_driver(p);  // input net now has a port branch
   timing_session.reset();                             // the interface changed; rebuild its port constraints and timing identities
   hhds::GraphLibrary branch_owner;
-  auto               branched = place(*graph, branch_owner, options);
-  unsigned           calls    = 0;
-  const auto         retained = repair_buffers(
-      std::move(branched),
-      options,
+  auto branched = place(*graph, branch_owner, options);
+  unsigned calls = 0;
+  const auto retained = repair_buffers(
+      std::move(branched), options,
       [&](const Result& r) {
         ++calls;
         return timing(r);
@@ -2478,7 +2408,7 @@ TEST_F(Buffer_repair, FinalRecoveryRejectsElectricalRegressionAndExtraFanout) {
 
 TEST(Timing_weights, RankCurveWeightsEveryTimedNetAndExcludesUntimedClocks) {
   physical::Parasitics rc;
-  Timing_feedback      timing;
+  Timing_feedback timing;
   for (int i = 0; i < 101; ++i) {  // slack ordering d0 (worst) .. d100 (best); all negative, spacing irregular
     const auto driver = "d" + std::to_string(i);
     rc.nets.push_back({driver, {{driver, 0}}, {}});
@@ -2524,7 +2454,7 @@ TEST(Timing_weights, RankCurveWeightsEveryTimedNetAndExcludesUntimedClocks) {
 }
 TEST(Timing_weights, EqualSlackNetsShareOneWeightIndependentOfInputOrder) {
   physical::Parasitics rc;
-  Timing_feedback      timing;
+  Timing_feedback timing;
   for (int i = 0; i < 100; ++i) {
     const auto driver = std::format("d{:03}", i);
     rc.nets.push_back({driver, {{driver, 0}}, {}});
@@ -2539,31 +2469,30 @@ TEST(Timing_weights, EqualSlackNetsShareOneWeightIndependentOfInputOrder) {
   std::reverse(rc.nets.begin(), rc.nets.end());
   EXPECT_EQ(timing_weights(rc, timing), expected);
   // One fast net among tied failing nets: the tie keeps the median-or-worse side, the fast net the best weight.
-  timing.pin("d000").slack  = 100;
-  const auto mixed          = timing_weights(rc, timing);
+  timing.pin("d000").slack = 100;
+  const auto mixed = timing_weights(rc, timing);
   EXPECT_DOUBLE_EQ(mixed.at("d000"), .5);
   EXPECT_GT(mixed.at("d001"), 1);
   EXPECT_EQ(mixed.at("d001"), mixed.at("d099"));
 }
 TEST_F(Buffer_repair, TimingWeightsExcludeClockNetsAndRevertWorsePlacements) {
   options.bins = 2;
-  auto b       = gate("sky130_fd_sc_hd__buf_1", "clock_buffer", graph->get_input_pin("a"));
-  auto p       = gate("sky130_fd_sc_hd__inv_1", "invert", b);
+  auto b = gate("sky130_fd_sc_hd__buf_1", "clock_buffer", graph->get_input_pin("a"));
+  auto p = gate("sky130_fd_sc_hd__inv_1", "invert", b);
   graph->get_output_pin("y").connect_driver(p);
-  auto       placed         = place(*graph, flat, options);
-  const auto identity       = placed.parasitics->identity;
+  auto placed = place(*graph, flat, options);
+  const auto identity = placed.parasitics->identity;
   options.timing_max_weight = 3;
-  options.timing_smoothing  = .25;
-  options.iterations        = 200;
-  unsigned   evaluations    = 0;
-  const auto result         = timing_place(
-      std::move(placed),
-      options,
+  options.timing_smoothing = .25;
+  options.iterations = 200;
+  unsigned evaluations = 0;
+  const auto result = timing_place(
+      std::move(placed), options,
       [&](const Result& r) {
-        auto f                      = timing(r);
-        f.at_pin("invert:A").clock  = true;
-        f.delay                     = evaluations++ ? 100 : 1;
-        f.wns                       = -1;
+        auto f = timing(r);
+        f.at_pin("invert:A").clock = true;
+        f.delay = evaluations++ ? 100 : 1;
+        f.wns = -1;
         return f;
       },
       2);
@@ -2599,20 +2528,18 @@ TEST_F(Buffer_repair, PreservesCriticalAndNameTieOrderForRepairCandidates) {
     graph->get_output_pin(port).connect_driver(gate("sky130_fd_sc_hd__buf_1", name, graph->get_input_pin("a")));
     ++port_id;
   }
-  auto            placed = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   Timing_feedback before;
   before.delay = before.area = 1;
-  before.path                = {"b_critical:X"};
-  const auto result          = repair_buffers(
-      std::move(placed),
-      options,
+  before.path = {"b_critical:X"};
+  const auto result = repair_buffers(
+      std::move(placed), options,
       [&](const Result&) {
-        auto after  = before;
+        auto after = before;
         after.delay = 2;
         return after;
       },
-      Repair_scope::sizing,
-      before);
+      Repair_scope::sizing, before);
   rapidjson::Document report;
   report.Parse(result.report.c_str());
   ASSERT_GE(report["trials"].Size(), 3);
@@ -2630,7 +2557,7 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupFlattensCascadedClockGates) {
   std::filesystem::create_directories(options.output_dir);
   {
     std::ifstream lib_input(options.liberty);
-    std::string   lib{std::istreambuf_iterator<char>(lib_input), {}};
+    std::string lib{std::istreambuf_iterator<char>(lib_input), {}};
     lib.insert(lib.rfind('}'),
                R"lib(cell(sky130_fd_sc_hd__and2_1) { area: 2;
                     pin(A) {direction: input; capacitance: 0.1;} pin(B) {direction: input; capacitance: 0.1;}
@@ -2642,14 +2569,17 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupFlattensCascadedClockGates) {
     options.liberty = options.output_dir + "/and.lib";
     std::ofstream(options.liberty) << lib;
     std::string lef = "VERSION 5.8 ;\n";
-    for (const auto& [name, pins] : {std::pair{std::string("sky130_fd_sc_hd__and2_1"), std::string("ABX")},
-                                     std::pair{std::string("sky130_fd_sc_hd__and3_1"), std::string("ABCX")}}) {
+    for (const auto& [name, pins] : {
+             std::pair{std::string("sky130_fd_sc_hd__and2_1"),  std::string("ABX")},
+             std::pair{std::string("sky130_fd_sc_hd__and3_1"), std::string("ABCX")}
+    }) {
       lef += "MACRO " + name + "\n  CLASS CORE ;\n  ORIGIN 0 0 ;\n  SIZE 1.840 BY 2.720 ;\n  SYMMETRY X Y R90 ;\n  SITE unithd ;\n";
       double x = 0.1;
       for (char pin : pins) {
-        lef += std::format("  PIN {}\n    DIRECTION {} ;\n    USE SIGNAL ;\n    PORT\n      LAYER li1 ;\n        RECT {:.3f} 1.0 {:.3f} 1.3 ;\n"
-                           "    END\n  END {}\n",
-                           pin, pin == 'X' ? "OUTPUT" : "INPUT", x, x + 0.2, pin);
+        lef += std::format(
+            "  PIN {}\n    DIRECTION {} ;\n    USE SIGNAL ;\n    PORT\n      LAYER li1 ;\n        RECT {:.3f} 1.0 {:.3f} 1.3 ;\n"
+            "    END\n  END {}\n",
+            pin, pin == 'X' ? "OUTPUT" : "INPUT", x, x + 0.2, pin);
         x += 0.4;
       }
       lef += "END " + name + "\n";
@@ -2657,11 +2587,10 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupFlattensCascadedClockGates) {
     options.lefs.push_back(options.output_dir + "/and.lef");
     std::ofstream(options.lefs.back()) << lef << "END LIBRARY\n";
   }
-  const auto cell = [&](const std::string& master, const std::string& name, std::vector<std::pair<std::string, hhds::Pin_class>> ins,
-                        const std::string& out) {
+  const auto cell = [&](const std::string& master, const std::string& name, std::vector<std::pair<std::string, hhds::Pin_class>> ins, const std::string& out) {
     auto io = source.find_io(master);
     if (!io) {
-      io      = source.create_io(master);
+      io = source.create_io(master);
       int pid = 0;
       for (const auto& [pin, _] : ins) {
         io->add_input(pin, pid++);
@@ -2680,22 +2609,42 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupFlattensCascadedClockGates) {
     gu::set_bits(q, 1);
     return q;
   };
-  const auto a   = graph->get_input_pin("a");
+  const auto a = graph->get_input_pin("a");
   const auto flop = [&](const std::string& name, hhds::Pin_class clk) {
-    return cell("sky130_fd_sc_hd__dfxtp_1", name, {{"D", a}, {"CLK", clk}}, "Q");
+    return cell("sky130_fd_sc_hd__dfxtp_1", name,
+                {
+                    {  "D",   a},
+                    {"CLK", clk}
+    },
+                "Q");
   };
   const auto e0 = flop("enable0", a), e1 = flop("enable1", a);
   // io clock -> g1 = AND(clk, e0) clocks `first`; g2 = AND(g1, e1) clocks `second`: a cascade.
-  const auto g1 = cell("sky130_fd_sc_hd__and2_1", "gate1", {{"A", a}, {"B", e0}}, "X");
-  const auto g2 = cell("sky130_fd_sc_hd__and2_1", "gate2", {{"A", g1}, {"B", e1}}, "X");
+  const auto g1 = cell("sky130_fd_sc_hd__and2_1", "gate1",
+                       {
+                           {"A",  a},
+                           {"B", e0}
+  },
+                       "X");
+  const auto g2 = cell("sky130_fd_sc_hd__and2_1", "gate2",
+                       {
+                           {"A", g1},
+                           {"B", e1}
+  },
+                       "X");
   flop("first", g1);
   graph->get_output_pin("y").connect_driver(flop("second", g2));
   // A data AND (no clock load) fed by a gate is left alone.
-  const auto d = cell("sky130_fd_sc_hd__and2_1", "data_and", {{"A", g1}, {"B", e1}}, "X");
+  const auto d = cell("sky130_fd_sc_hd__and2_1", "data_and",
+                      {
+                          {"A", g1},
+                          {"B", e1}
+  },
+                      "X");
   flop("sink", a).get_master_node().get_sink_pin("D").connect_driver(d);
 
   options.virtual_buffers = true;
-  auto cleaned            = remove_synthesis_buffers(*graph, flat, options);
+  auto cleaned = remove_synthesis_buffers(*graph, flat, options);
   EXPECT_EQ(cleaned.clock_gates, 1U);
   bool saw_gate1 = false, saw_gate2 = false;
   for (auto n : cleaned.graph->body().nodes()) {
@@ -2708,8 +2657,7 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupFlattensCascadedClockGates) {
       for (const auto& pin : {"A", "B", "C"}) {
         const auto drv = n.get_sink_pin(pin).get_driver_pins();
         ASSERT_EQ(drv.size(), 1);
-        drivers.insert(drv.front().get_master_node().is_input_node() ? std::string("@a")
-                                                                      : std::string(drv.front().get_master_node().get_name()));
+        drivers.insert(drv.front().get_master_node().is_input_node() ? std::string("@a") : std::string(drv.front().get_master_node().get_name()));
       }
       EXPECT_EQ(drivers, (std::set<std::string>{"@a", "enable0", "enable1"}));
     } else if (n.get_name() == "gate1") {
@@ -2726,9 +2674,9 @@ TEST_F(Buffer_repair, SynthesisBufferCleanupFlattensCascadedClockGates) {
   EXPECT_EQ(remove_synthesis_buffers(*graph, kept, options).clock_gates, 0U);
 }
 TEST_F(Buffer_repair, ProtectsClockLogicThroughAliasesAndBuffers) {
-  auto p  = gate("sky130_fd_sc_hd__buf_1", "clock_buffer", graph->get_input_pin("a"));
-  p       = gate("sky130_fd_sc_hd__inv_1", "clock_inverter", p);
-  p       = gu::create_get_mask(*graph, p, 0).get_driver_pin(0);
+  auto p = gate("sky130_fd_sc_hd__buf_1", "clock_buffer", graph->get_input_pin("a"));
+  p = gate("sky130_fd_sc_hd__inv_1", "clock_inverter", p);
+  p = gu::create_get_mask(*graph, p, 0).get_driver_pin(0);
   auto io = source.create_io("sky130_fd_sc_hd__dfxtp_1");
   io->add_input("D", 1);
   io->add_input("CLK", 2);
@@ -2744,15 +2692,15 @@ TEST_F(Buffer_repair, ProtectsClockLogicThroughAliasesAndBuffers) {
   auto q = n.create_driver_pin("Q");
   gu::set_bits(q, 1);
   graph->get_output_pin("y").connect_driver(q);
-  auto       placed = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   const auto result = repair_buffers(std::move(placed), options, [&](const Result& r) {
     auto f = timing(r);
-    f.wns = f.tns       = -1;
-    f.hold_wns          = 0;
-    f.violations        = 0;
+    f.wns = f.tns = -1;
+    f.hold_wns = 0;
+    f.violations = 0;
     f.electrical_excess = 0;
-    f.delay             = count(r, "clock_buffer") ? 10 : 1;
-    f.area              = 1;
+    f.delay = count(r, "clock_buffer") ? 10 : 1;
+    f.area = 1;
     return f;
   });
   EXPECT_EQ(count(result.placed, "clock_buffer"), 1);
@@ -2761,20 +2709,20 @@ TEST_F(Buffer_repair, ProtectsClockLogicThroughAliasesAndBuffers) {
   EXPECT_EQ(report["attempts"].GetUint(), 0);
 }
 TEST_F(Buffer_repair, ExplicitControlRootProtectsEveryBufferedBranch) {
-  auto root   = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
-  auto first  = gate("sky130_fd_sc_hd__inv_1", "first", root);
+  auto root = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
+  auto first = gate("sky130_fd_sc_hd__inv_1", "first", root);
   auto second = gate("sky130_fd_sc_hd__buf_1", "second", root);
   graph->get_output_pin("y").connect_driver(first);
   (void)second;
   options.control_ports = "a";
-  const auto evaluate   = [&](const Result& r) {
+  const auto evaluate = [&](const Result& r) {
     Timing_feedback feedback;
     feedback.delay = 10 * r.floorplan.components.size();
-    feedback.area  = r.floorplan.components.size();
+    feedback.area = r.floorplan.components.size();
     return feedback;
   };
   auto initial = place(*graph, flat, options);
-  auto result  = repair_buffers(std::move(initial), options, evaluate);
+  auto result = repair_buffers(std::move(initial), options, evaluate);
   EXPECT_EQ(count(result.placed, "root"), 1);
   EXPECT_EQ(count(result.placed, "first"), 1);
   EXPECT_EQ(count(result.placed, "second"), 1);
@@ -2792,11 +2740,7 @@ TEST_F(Buffer_repair, ResetLogicIsProtectedAndRepairOverrideIsRejected) {
     std::ifstream input(path);
     return std::string{std::istreambuf_iterator<char>(input), {}};
   };
-  const auto clone_cell = [](std::string        text,
-                             const std::string& open,
-                             const std::string& close,
-                             const std::string& extra,
-                             const std::string& extra_anchor) {
+  const auto clone_cell = [](std::string text, const std::string& open, const std::string& close, const std::string& extra, const std::string& extra_anchor) {
     const auto start = text.find(open);
     EXPECT_NE(start, std::string::npos);
     const auto end = text.find(close, start);
@@ -2812,13 +2756,11 @@ TEST_F(Buffer_repair, ResetLogicIsProtectedAndRepairOverrideIsRejected) {
     return text;
   };
   // A reset-pin clone of the plain flop: same geometry and timing plus RESET_B.
-  auto       lef        = clone_cell(slurp(options.lefs[1]),
-                                     "MACRO sky130_fd_sc_hd__dfxtp_1\n",
-                                     "END sky130_fd_sc_hd__dfxtp_1\n",
-                                     "  PIN RESET_B\n    DIRECTION INPUT ;\n    USE SIGNAL ;\n    PORT\n      LAYER li1 ;\n"
-                                     "        RECT 3.370 0.715 3.650 1.665 ;\n    END\n  END RESET_B\n",
-                                     "  PIN VGND\n");
-  auto       lib        = slurp(options.liberty);
+  auto lef = clone_cell(slurp(options.lefs[1]), "MACRO sky130_fd_sc_hd__dfxtp_1\n", "END sky130_fd_sc_hd__dfxtp_1\n",
+                        "  PIN RESET_B\n    DIRECTION INPUT ;\n    USE SIGNAL ;\n    PORT\n      LAYER li1 ;\n"
+                        "        RECT 3.370 0.715 3.650 1.665 ;\n    END\n  END RESET_B\n",
+                        "  PIN VGND\n");
+  auto lib = slurp(options.liberty);
   const auto cell_start = lib.find("cell (\"sky130_fd_sc_hd__dfxtp_1\") {");
   ASSERT_NE(cell_start, std::string::npos);
   size_t depth = 0, cell_end = cell_start;
@@ -2845,8 +2787,8 @@ TEST_F(Buffer_repair, ResetLogicIsProtectedAndRepairOverrideIsRejected) {
   std::ofstream(options.lefs[1]) << lef;
   std::ofstream(options.liberty) << lib;
 
-  auto p  = gate("sky130_fd_sc_hd__buf_1", "reset_buffer", graph->get_input_pin("a"));
-  p       = gate("sky130_fd_sc_hd__inv_1", "reset_inverter", p);
+  auto p = gate("sky130_fd_sc_hd__buf_1", "reset_buffer", graph->get_input_pin("a"));
+  p = gate("sky130_fd_sc_hd__inv_1", "reset_inverter", p);
   auto io = source.create_io("sky130_fd_sc_hd__dfrtp_1");
   io->add_input("D", 1);
   io->add_input("CLK", 2);
@@ -2870,10 +2812,10 @@ TEST_F(Buffer_repair, ResetLogicIsProtectedAndRepairOverrideIsRejected) {
   const auto evaluate = [&](const Result& r) {
     Timing_feedback f;
     f.delay = count(r, "reset_buffer") ? 10 : 1;
-    f.area  = r.floorplan.components.size();
+    f.area = r.floorplan.components.size();
     return f;
   };
-  auto       placed     = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   const auto protected_ = repair_buffers(std::move(placed), options, evaluate);
   EXPECT_EQ(count(protected_.placed, "reset_buffer"), 1);
   rapidjson::Document report;
@@ -2882,13 +2824,13 @@ TEST_F(Buffer_repair, ResetLogicIsProtectedAndRepairOverrideIsRejected) {
 
   options.reset_fanout = 32;  // the reset tree (reset_tree.hpp) is not reset repair: a small net stays as it is
   hhds::GraphLibrary treed_flat;
-  const auto         treed = repair_buffers(place(*graph, treed_flat, options), options, evaluate);
+  const auto treed = repair_buffers(place(*graph, treed_flat, options), options, evaluate);
   EXPECT_EQ(count(treed.placed, "reset_buffer"), 1);
 }
 TEST_F(Buffer_repair, RejectsWorseTrialsAndRebuildsEveryFanoutBranch) {
   auto root = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
   for (unsigned i = 0; i < 6; ++i) {
-    auto       p    = gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), root);
+    auto p = gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), root);
     const auto name = i == 0 ? std::string("y") : "y" + std::to_string(i);
     if (i) {
       graph->get_io()->add_output(name, i);
@@ -2896,7 +2838,7 @@ TEST_F(Buffer_repair, RejectsWorseTrialsAndRebuildsEveryFanoutBranch) {
     }
     graph->get_output_pin(name).connect_driver(p);
   }
-  auto       placed   = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   ASSERT_TRUE(placed.gp_density_weight);
   const auto density_weight = placed.gp_density_weight;
   // Controlled objective isolates the rebuffer mutation/rollback machinery
@@ -2904,7 +2846,7 @@ TEST_F(Buffer_repair, RejectsWorseTrialsAndRebuildsEveryFanoutBranch) {
   const auto evaluate = [&](const Result& r) {
     Timing_feedback f;
     f.delay = count(r, "__place_rebuffer") >= 3 ? 5 : count(r, "root") ? 10 : 20;
-    f.area  = r.floorplan.components.size();
+    f.area = r.floorplan.components.size();
     return f;
   };
   const auto repaired = repair_buffers(std::move(placed), options, evaluate);
@@ -2927,22 +2869,22 @@ TEST_F(Buffer_repair, GrowthLimitRejectsSizingBeforeTimingAndPreservesTheOrigina
   const std::string weak = "sky130_fd_sc_hd__buf_1";
   // Give the faster drive a physically larger footprint. Liberty area alone
   // must not bypass the placement-area budget.
-  std::ifstream     input(options.lefs.back());
+  std::ifstream input(options.lefs.back());
   const std::string lef{std::istreambuf_iterator<char>(input), {}};
   input.close();
   std::ofstream(options.lefs.back()) << std::regex_replace(lef, std::regex(R"(SIZE [0-9.]+ BY)"), "SIZE 2.760 BY");
   graph->get_output_pin("y").connect_driver(gate(weak, "root", graph->get_input_pin("a")));
   initialize_growth_budget(*graph, options);
-  auto            initial = place(*graph, flat, options);
+  auto initial = place(*graph, flat, options);
   Timing_feedback before;
-  before.delay                  = 10;
-  before.area                   = 1;
-  before.pin("root:X").load_ff  = 100;
-  before.pin("root:X").slack    = -1;
-  unsigned       calls          = 0;
-  const Evaluate evaluate       = [&](const Result&) {
+  before.delay = 10;
+  before.area = 1;
+  before.pin("root:X").load_ff = 100;
+  before.pin("root:X").slack = -1;
+  unsigned calls = 0;
+  const Evaluate evaluate = [&](const Result&) {
     ++calls;
-    auto after  = before;
+    auto after = before;
     after.delay = 1;
     return after;
   };
@@ -2961,13 +2903,13 @@ TEST_F(Buffer_repair, GrowthLimitRejectsSizingBeforeTimingAndPreservesTheOrigina
 TEST_F(Buffer_repair, GrowthLimitedBatchSpendsHeadroomOnTheMostCriticalDriver) {
   add_allowed_buffer_variant();
   const std::string weak = "sky130_fd_sc_hd__buf_1", strong = "sky130_fd_sc_hd__buf_2";
-  std::ifstream     input(options.lefs.back());
+  std::ifstream input(options.lefs.back());
   const std::string lef{std::istreambuf_iterator<char>(input), {}};
   input.close();
   std::ofstream(options.lefs.back()) << std::regex_replace(lef, std::regex(R"(SIZE [0-9.]+ BY)"), "SIZE 2.760 BY");
   Timing_feedback before;
   before.delay = 10;
-  before.area  = 40;
+  before.area = 40;
   for (unsigned i = 0; i < 40; ++i) {
     const auto name = "b" + std::to_string(i);
     const auto port = i ? "y" + std::to_string(i) : "y";
@@ -2977,51 +2919,52 @@ TEST_F(Buffer_repair, GrowthLimitedBatchSpendsHeadroomOnTheMostCriticalDriver) {
     }
     graph->get_output_pin(port).connect_driver(gate(weak, name, graph->get_input_pin("a")));
     before.pin(name + ":X").load_ff = 100;
-    before.pin(name + ":X").slack   = i == 39 ? -100 : -1;
+    before.pin(name + ":X").slack = i == 39 ? -100 : -1;
   }
   // The sizing share of the allowance (3%) of forty equal cells admits one doubled-area drive, not two.
   // The one drive goes to the worst setup slack (b39); an electrical violation (b38) decides only among equal
   // slacks: a critical net can sit inside its driver's ratings and must not queue behind every overloaded one.
   struct Case {
-    bool        electrical, equal_slack;
+    bool electrical, equal_slack;
     const char* expected;
   };
-  for (const auto& [electrical, equal_slack, expected] :
-       {Case{false, false, "b39"}, Case{true, true, "b38"}, Case{true, false, "b39"}}) {
+  for (const auto& [electrical, equal_slack, expected] : {
+           Case{false, false, "b39"},
+           Case{ true,  true, "b38"},
+           Case{ true, false, "b39"}
+  }) {
     SCOPED_TRACE(expected);
     SCOPED_TRACE(electrical);
-    auto score                            = before;
+    auto score = before;
     if (equal_slack) {
       score.pin("b39:X").slack = -1;
     }
-    score.electrical_pin_feedback         = electrical;
-    score.electrical_excess               = electrical ? 100 : 0;
-    score.violations                      = electrical ? 1 : 0;
-    score.pin("b38:X").electrical_excess  = score.electrical_excess;
-    score.pin("b38:X").violations         = score.violations;
+    score.electrical_pin_feedback = electrical;
+    score.electrical_excess = electrical ? 100 : 0;
+    score.violations = electrical ? 1 : 0;
+    score.pin("b38:X").electrical_excess = score.electrical_excess;
+    score.pin("b38:X").violations = score.violations;
     initialize_growth_budget(*graph, options);
     options.growth_budget->fraction = .03 / sizing_growth_share;
     hhds::GraphLibrary owner;
-    auto               initial  = place(*graph, owner, options);
-    unsigned           calls    = 0;
-    const auto         repaired = repair_buffers(
-        std::move(initial),
-        options,
+    auto initial = place(*graph, owner, options);
+    unsigned calls = 0;
+    const auto repaired = repair_buffers(
+        std::move(initial), options,
         [&](const Result& trial) {
           ++calls;
           const std::string selected = expected;
           for (const auto& cell : trial.floorplan.components) {
             EXPECT_EQ(cell.macro, cell.name == selected ? strong : weak);
           }
-          auto after              = score;
-          after.delay             = 1;
-          after.wns               = 1;
+          auto after = score;
+          after.delay = 1;
+          after.wns = 1;
           after.electrical_excess = 0;
-          after.violations        = 0;
+          after.violations = 0;
           return after;
         },
-        Repair_scope::sizing,
-        score);
+        Repair_scope::sizing, score);
     EXPECT_EQ(calls, 1U);
     EXPECT_GT(options.growth_budget->rejected, 0U);
     EXPECT_TRUE(options.growth_budget->allows(physical_size(*repaired.placed.graph, physical::read_lef(options.lefs))));
@@ -3034,11 +2977,11 @@ TEST_F(Buffer_repair, LegacySizingHonorsDontUseWithoutLosingExistingModels) {
   graph->get_output_pin("y").connect_driver(gate(weak, "root", graph->get_input_pin("a")));
   const auto evaluate = [&](const Result& r) {
     Timing_feedback f;
-    const bool      sized    = r.floorplan.components.at(0).macro == strong;
-    f.delay                  = sized ? 1 : 10;
-    f.area                   = r.floorplan.components.size();
-    f.pin("root:X").load_ff  = 100;
-    f.pin("root:X").slack    = -1;
+    const bool sized = r.floorplan.components.at(0).macro == strong;
+    f.delay = sized ? 1 : 10;
+    f.area = r.floorplan.components.size();
+    f.pin("root:X").load_ff = 100;
+    f.pin("root:X").slack = -1;
     return f;
   };
   for (bool excluded : {false, true}) {
@@ -3047,8 +2990,8 @@ TEST_F(Buffer_repair, LegacySizingHonorsDontUseWithoutLosingExistingModels) {
     // replacement by a legal master. Excluding both leaves the design intact.
     options.resize_dont_use = {excluded ? "*__buf_?" : "*__buf_1"};
     hhds::GraphLibrary owner;
-    auto               initial = place(*graph, owner, options);
-    const auto         result  = repair_buffers(std::move(initial), options, evaluate, Repair_scope::sizing);
+    auto initial = place(*graph, owner, options);
+    const auto result = repair_buffers(std::move(initial), options, evaluate, Repair_scope::sizing);
     ASSERT_EQ(result.placed.floorplan.components.size(), 1);
     EXPECT_EQ(result.placed.floorplan.components.front().macro, excluded ? weak : strong) << result.report;
     equivalent(result.placed, 0);
@@ -3059,7 +3002,7 @@ TEST_F(Buffer_repair, LegacyRebufferHonorsDontUseForEveryInsertedDrive) {
   add_allowed_buffer_variant();
   auto root = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
   for (unsigned i = 0; i < 6; ++i) {
-    auto       p    = gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), root);
+    auto p = gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), root);
     const auto port = i ? "y" + std::to_string(i) : "y";
     if (i) {
       graph->get_io()->add_output(port, i);
@@ -3071,11 +3014,11 @@ TEST_F(Buffer_repair, LegacyRebufferHonorsDontUseForEveryInsertedDrive) {
   for (bool pin_feedback : {false, true}) {
     SCOPED_TRACE(pin_feedback);
     hhds::GraphLibrary owner;
-    auto               placed   = place(*graph, owner, options);
-    const auto         evaluate = [&](const Result& r) {
+    auto placed = place(*graph, owner, options);
+    const auto evaluate = [&](const Result& r) {
       Timing_feedback f;
       f.delay = count(r, "__place_rebuffer") ? 5 : count(r, "root") ? 10 : 20;
-      f.area  = r.floorplan.components.size();
+      f.area = r.floorplan.components.size();
       if (pin_feedback) {
         f.wns = f.tns = -f.delay;
         for (const auto& net : r.parasitics->nets) {
@@ -3083,10 +3026,10 @@ TEST_F(Buffer_repair, LegacyRebufferHonorsDontUseForEveryInsertedDrive) {
             if (point.pin.empty()) {
               continue;
             }
-            auto& pin   = f.pin(point.pin);
-            pin.slack   = -1;
+            auto& pin = f.pin(point.pin);
+            pin.slack = -1;
             pin.load_ff = pin.capacitance_ff = 100;
-            pin.required                     = 0;
+            pin.required = 0;
           }
         }
       }
@@ -3106,9 +3049,9 @@ TEST_F(Buffer_repair, LegacyRebufferHonorsDontUseForEveryInsertedDrive) {
 TEST_F(Buffer_repair, RealTimingSteinerRepairReducesLongWireViolations) {
   options.resistance_ohm_um = 50;
   options.capacitance_ff_um = 5;
-  auto root                 = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
+  auto root = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
   for (unsigned i = 0; i < 6; ++i) {
-    auto       p    = gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), root);
+    auto p = gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), root);
     const auto name = i == 0 ? std::string("y") : "y" + std::to_string(i);
     if (i) {
       graph->get_io()->add_output(name, i);
@@ -3116,9 +3059,9 @@ TEST_F(Buffer_repair, RealTimingSteinerRepairReducesLongWireViolations) {
     }
     graph->get_output_pin(name).connect_driver(p);
   }
-  auto       initial = place(*graph, flat, options);
-  auto       frame   = initial.floorplan;
-  const auto site    = frame.rows.front().site;
+  auto initial = place(*graph, flat, options);
+  auto frame = initial.floorplan;
+  const auto site = frame.rows.front().site;
   frame.rows.clear();
   frame.die = {0, 0, 276000, 27200};
   for (unsigned i = 0; i < 10; ++i) {
@@ -3126,32 +3069,32 @@ TEST_F(Buffer_repair, RealTimingSteinerRepairReducesLongWireViolations) {
   }
   unsigned row = 0;
   for (auto& c : frame.components) {
-    c.place.status      = Ann_place::Status::PLACED;
+    c.place.status = Ann_place::Status::PLACED;
     c.place.orientation = Ann_place::Orientation::N;
-    c.place.x           = c.name == "root" ? 460 : 267260;
-    c.place.y           = c.name == "root" ? 0 : row++ * 2720;
+    c.place.x = c.name == "root" ? 460 : 267260;
+    c.place.y = c.name == "root" ? 0 : row++ * 2720;
   }
   for (auto& t : frame.terminals) {
     t.status = Ann_place::Status::FIXED;
-    t.x      = t.name == "a" ? 0 : 276000;
-    t.y      = 0;
+    t.x = t.name == "a" ? 0 : 276000;
+    t.y = 0;
   }
   options.previous = std::make_shared<physical::Floorplan>(frame);
   hhds::GraphLibrary stretched;
-  auto               placed = place(*graph, stretched, options);
-  const auto         before = timing(placed);
+  auto placed = place(*graph, stretched, options);
+  const auto before = timing(placed);
   ASSERT_GT(before.violations, 0);
   ASSERT_TRUE(before.electrical_pin_feedback);
   unsigned pin_violations = 0;
-  double   pin_excess     = 0;
+  double pin_excess = 0;
   before.for_each_pin([&](const auto&, const auto& pin) {
     pin_violations += pin.violations;
-    pin_excess     += pin.electrical_excess;
+    pin_excess += pin.electrical_excess;
   });
   EXPECT_EQ(pin_violations, before.violations);
   EXPECT_NEAR(pin_excess, before.electrical_excess, before.electrical_excess * 1e-7);
   const auto result = repair_buffers(std::move(placed), options, [&](const Result& r) { return timing(r); }, Repair_scope::design);
-  const auto after  = timing(result.placed);
+  const auto after = timing(result.placed);
   SCOPED_TRACE(result.report);
   EXPECT_GT(count(result.placed, "__place_rebuffer"), 0);
   EXPECT_LT(after.violations, before.violations);
@@ -3165,10 +3108,10 @@ TEST_F(Buffer_repair, SteinerRepairSplitsAliasesAndPreservesOtherPackedBits) {
   graph->get_io()->add_input("guard", 1);
   graph->get_io()->set_bits("guard", 1);
   gu::set_bits(graph->get_input_pin("guard"), 1);
-  auto root  = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
+  auto root = gate("sky130_fd_sc_hd__buf_1", "root", graph->get_input_pin("a"));
   auto alias = gu::create_get_mask(*graph, root, 0).get_driver_pin(0);
   for (unsigned i = 0; i < 6; ++i) {
-    auto       p    = gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), alias);
+    auto p = gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(i), alias);
     const auto name = i == 0 ? std::string("y") : "y" + std::to_string(i);
     if (i) {
       graph->get_io()->add_output(name, i);
@@ -3179,7 +3122,7 @@ TEST_F(Buffer_repair, SteinerRepairSplitsAliasesAndPreservesOtherPackedBits) {
   graph->get_io()->add_output("packed", 6);
   graph->get_io()->set_bits("packed", 2);
   auto concat = gu::create_typed_node(*graph, Ntype_op::Concat);
-  auto one    = gu::create_const(*graph, *Dlop::create_integer(1));
+  auto one = gu::create_const(*graph, *Dlop::create_integer(1));
   concat.create_sink_pin(0).connect_driver(graph->get_input_pin("guard"));
   concat.create_sink_pin(1).connect_driver(one);
   concat.create_sink_pin(2).connect_driver(alias);
@@ -3188,11 +3131,11 @@ TEST_F(Buffer_repair, SteinerRepairSplitsAliasesAndPreservesOtherPackedBits) {
   gu::set_bits(packed, 2);
   gu::set_unsign(packed);
   graph->get_output_pin("packed").connect_driver(packed);
-  auto       placed   = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   const auto repaired = repair_buffers(std::move(placed), options, [&](const Result& r) {
     Timing_feedback f;
     f.delay = count(r, "__place_rebuffer") >= 3 ? 5 : count(r, "root") ? 10 : 20;
-    f.area  = r.floorplan.components.size();
+    f.area = r.floorplan.components.size();
     return f;
   });
   ASSERT_GT(count(repaired.placed, "__place_rebuffer"), 0) << repaired.report;
@@ -3207,8 +3150,7 @@ TEST_F(Buffer_repair, SteinerRepairSplitsAliasesAndPreservesOtherPackedBits) {
     if (n.is_input_node()) {
       return (pattern >> (p.get_pin_name() == "guard" ? 1 : 0)) & 1;
     }
-    const auto input
-        = [&](const char* name, int b) { return self(self, gu::get_driver_of_sink_name(n, name), b, pattern, depth + 1); };
+    const auto input = [&](const char* name, int b) { return self(self, gu::get_driver_of_sink_name(n, name), b, pattern, depth + 1); };
     if (const auto io = n.get_subnode_io()) {
       return input("A", 0) ^ (io->get_name() == "sky130_fd_sc_hd__inv_1");
     }
@@ -3259,18 +3201,17 @@ TEST_F(Buffer_repair, BuffersPrimaryInputBusBitsWithoutChangingOtherBits) {
   graph->get_io()->add_output("guard", 6);
   graph->get_io()->set_bits("guard", 1);
   graph->get_output_pin("guard").connect_driver(bit1);
-  auto       initial = place(*graph, flat, options);
-  const auto result  = repair_buffers(
-      std::move(initial),
-      options,
+  auto initial = place(*graph, flat, options);
+  const auto result = repair_buffers(
+      std::move(initial), options,
       [&](const Result& trial) {
-        auto       score = timing(trial);  // real STA verifies every new connection/RC endpoint
+        auto score = timing(trial);  // real STA verifies every new connection/RC endpoint
         const bool split = count(trial, "__place_rebuffer") > 0;
-        score.delay      = split ? 1 : 2;
-        score.area       = split ? 0 : 100;
-        score.wns = score.tns   = -1;
-        score.hold_wns          = 0;
-        score.violations        = 0;
+        score.delay = split ? 1 : 2;
+        score.area = split ? 0 : 100;
+        score.wns = score.tns = -1;
+        score.hold_wns = 0;
+        score.violations = 0;
         score.electrical_excess = 0;
         return score;
       },
@@ -3303,31 +3244,31 @@ TEST_F(Buffer_repair, BuffersPrimaryInputBusBitsWithoutChangingOtherBits) {
 }
 TEST_F(Buffer_repair, HealthyCharacterizedStateOutputDoesNotRequestAFanoutTree) {
   std::ifstream input(options.liberty);
-  std::string   lib{std::istreambuf_iterator<char>(input), {}};
-  const auto    begin = lib.find("cell (\"sky130_fd_sc_hd__buf_1\") {");
+  std::string lib{std::istreambuf_iterator<char>(input), {}};
+  const auto begin = lib.find("cell (\"sky130_fd_sc_hd__buf_1\") {");
   ASSERT_NE(begin, std::string::npos);
-  const auto open  = lib.find('{', begin);
-  size_t     end   = open + 1;
-  int        depth = 1;
+  const auto open = lib.find('{', begin);
+  size_t end = open + 1;
+  int depth = 1;
   for (; end < lib.size() && depth; ++end) {
     depth += (lib[end] == '{') - (lib[end] == '}');
   }
   ASSERT_EQ(depth, 0);
-  auto cell                = lib.substr(open + 1, end - open - 2);
+  auto cell = lib.substr(open + 1, end - open - 2);
   // A one-pin state element (data and clock share A) reuses this small LEF.
   // Synthetic timing below isolates eligibility; it is not a clock model test.
-  cell                     = std::regex_replace(cell, std::regex(R"rx(function\s*:\s*"\(A\)")rx"), "function : \"IQ\"");
+  cell = std::regex_replace(cell, std::regex(R"rx(function\s*:\s*"\(A\)")rx"), "function : \"IQ\"");
   const std::string master = "test__buf_state";
   lib.insert(lib.rfind('}'), "cell (\"" + master + "\") {ff(IQ,IQN) {next_state : \"A\"; clocked_on : \"A\";}\n" + cell + "}\n");
   std::filesystem::create_directories(options.output_dir);
   options.liberty = options.output_dir + "/state.lib";
   std::ofstream(options.liberty) << lib;
-  std::ifstream     lef_input(options.lefs.back());
-  std::string       lef{std::istreambuf_iterator<char>(lef_input), {}};
-  const std::string original    = "sky130_fd_sc_hd__buf_1";
-  const auto        macro_begin = lef.find("MACRO " + original);
-  const auto        macro_end   = lef.find("END " + original, macro_begin) + 4 + original.size();
-  auto              macro       = lef.substr(macro_begin, macro_end - macro_begin);
+  std::ifstream lef_input(options.lefs.back());
+  std::string lef{std::istreambuf_iterator<char>(lef_input), {}};
+  const std::string original = "sky130_fd_sc_hd__buf_1";
+  const auto macro_begin = lef.find("MACRO " + original);
+  const auto macro_end = lef.find("END " + original, macro_begin) + 4 + original.size();
+  auto macro = lef.substr(macro_begin, macro_end - macro_begin);
   for (size_t at = macro.find(original); at != std::string::npos; at = macro.find(original, at + master.size())) {
     macro.replace(at, original.size(), master);
   }
@@ -3342,40 +3283,39 @@ TEST_F(Buffer_repair, HealthyCharacterizedStateOutputDoesNotRequestAFanoutTree) 
     }
     graph->get_output_pin(port).connect_driver(root);
   }
-  auto       initial  = place(*graph, flat, options);
+  auto initial = place(*graph, flat, options);
   const auto evaluate = [&](const Result& state) {
     Timing_feedback f;
     f.delay = 1;
-    f.area  = state.floorplan.components.size();
-    f.wns   = 100;
-    f.tns   = 0;
+    f.area = state.floorplan.components.size();
+    f.wns = 100;
+    f.tns = 0;
     for (const auto& net : state.parasitics->nets) {
       for (const auto& point : net.nodes) {
         if (point.pin.empty()) {
           continue;
         }
-        auto& pin          = f.pin(point.pin);
-        pin.slack          = 100;
-        pin.slew           = .001;
-        pin.load_ff        = .01;
+        auto& pin = f.pin(point.pin);
+        pin.slack = 100;
+        pin.slew = .001;
+        pin.load_ff = .01;
         pin.capacitance_ff = .01;
       }
     }
     return f;
   };
-  const auto          result = repair_buffers(initial, options, evaluate, Repair_scope::forest);
+  const auto result = repair_buffers(initial, options, evaluate, Repair_scope::forest);
   rapidjson::Document report;
   report.Parse(result.report.c_str());
   ASSERT_TRUE(report.IsObject()) << result.report;
   EXPECT_TRUE(report["trials"].Empty()) << result.report;
   EXPECT_EQ(count(result.placed, "__place_rebuffer"), 0);
   const auto stressed = repair_buffers(
-      initial,
-      options,
+      initial, options,
       [&](const Result& r) {
-        auto f                    = evaluate(r);
-        f.at_pin("state:X").slew  = 1e6;
-        f.violations              = 1;
+        auto f = evaluate(r);
+        f.at_pin("state:X").slew = 1e6;
+        f.violations = 1;
         return f;
       },
       Repair_scope::forest);
@@ -3391,17 +3331,16 @@ TEST_F(Buffer_repair, FanoutLimitSplitsAWidePortNetWhateverTheSetupEstimate) {
       graph->get_io()->add_output(port, i);
       graph->get_io()->set_bits(port, 1);
     }
-    graph->get_output_pin(port).connect_driver(
-        gate("sky130_fd_sc_hd__inv_1", "sink" + std::to_string(i), graph->get_input_pin("a")));
+    graph->get_output_pin(port).connect_driver(gate("sky130_fd_sc_hd__inv_1", "sink" + std::to_string(i), graph->get_input_pin("a")));
   }
-  auto       initial  = place(*graph, flat, options);
+  auto initial = place(*graph, flat, options);
   const auto evaluate = [&](const Result& trial) {
     auto score = timing(trial);
-    score.wns  = count(trial, "__place_rebuffer") ? -1e6 : 100.0;
+    score.wns = count(trial, "__place_rebuffer") ? -1e6 : 100.0;
     score.for_each_pin([&](const auto& name, const auto&) {
-      auto& pin   = score.at_pin(name);
-      pin.slack   = 1;
-      pin.slew    = .001;
+      auto& pin = score.at_pin(name);
+      pin.slack = 1;
+      pin.slew = .001;
       pin.load_ff = .01;
     });
     return score;
@@ -3423,7 +3362,7 @@ TEST_F(Buffer_repair, FanoutLimitSplitsAWidePortNetWhateverTheSetupEstimate) {
   equivalent(long_net.placed);
   options.repair_split_wire_um = 0;
   options.repair_fanout_limit = 6;
-  const auto on                 = repair_buffers(initial, options, evaluate, Repair_scope::forest);
+  const auto on = repair_buffers(initial, options, evaluate, Repair_scope::forest);
   EXPECT_GT(count(on.placed, "__place_rebuffer"), 0) << on.report;
   for (const auto& net : on.placed.parasitics->nets) {
     const auto sinks = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
@@ -3442,15 +3381,14 @@ TEST_F(Buffer_repair, HealthyPositiveSlackGateDoesNotGetAnArtificialFanoutFourTr
     graph->get_output_pin(port).connect_driver(root);
   }
   auto initial = place(*graph, flat, options);
-  auto result  = repair_buffers(
-      std::move(initial),
-      options,
+  auto result = repair_buffers(
+      std::move(initial), options,
       [&](const Result& trial) {
         auto score = timing(trial);
         score.for_each_pin([&](const auto& name, const auto&) {
-          auto& pin   = score.at_pin(name);
-          pin.slack   = 1;
-          pin.slew    = .001;
+          auto& pin = score.at_pin(name);
+          pin.slack = 1;
+          pin.slew = .001;
           pin.load_ff = .01;
         });
         return score;
@@ -3467,9 +3405,9 @@ TEST_F(Buffer_repair, HealthyPositiveSlackGateDoesNotGetAnArtificialFanoutFourTr
   equivalent(result.placed);
 }
 TEST_F(Buffer_repair, KeepsDistributionForksWhileRemovingLinearBufferChains) {
-  auto root  = gate("sky130_fd_sc_hd__inv_1", "driver", graph->get_input_pin("a"));
+  auto root = gate("sky130_fd_sc_hd__inv_1", "driver", graph->get_input_pin("a"));
   auto chain = gate("sky130_fd_sc_hd__buf_1", "old_linear", root);
-  auto fork  = gate("sky130_fd_sc_hd__buf_1", "distribution_fork", chain);
+  auto fork = gate("sky130_fd_sc_hd__buf_1", "distribution_fork", chain);
   for (unsigned i = 0; i < 6; ++i) {
     const auto port = i ? "y" + std::to_string(i) : "y";
     if (i) {
@@ -3478,17 +3416,16 @@ TEST_F(Buffer_repair, KeepsDistributionForksWhileRemovingLinearBufferChains) {
     }
     graph->get_output_pin(port).connect_driver(gate("sky130_fd_sc_hd__buf_1", "leaf_chain" + std::to_string(i), fork));
   }
-  auto       original = place(*graph, flat, options);
-  const auto result   = repair_buffers(
-      std::move(original),
-      options,
+  auto original = place(*graph, flat, options);
+  const auto result = repair_buffers(
+      std::move(original), options,
       [&](const Result& trial) {
-        auto score  = timing(trial);
+        auto score = timing(trial);
         score.delay = count(trial, "old_linear") ? 2 : 1;
-        score.area  = count(trial, "leaf_chain");
-        score.wns = score.tns   = -1;
-        score.hold_wns          = 0;
-        score.violations        = 0;
+        score.area = count(trial, "leaf_chain");
+        score.wns = score.tns = -1;
+        score.hold_wns = 0;
+        score.violations = 0;
         score.electrical_excess = 0;
         return score;
       },
@@ -3502,8 +3439,8 @@ TEST_F(Buffer_repair, KeepsDistributionForksWhileRemovingLinearBufferChains) {
 TEST_F(Buffer_repair, RepairsDownstreamForestOfFixedMacroWithoutMovingIt) {
   std::filesystem::create_directories(options.output_dir);
   std::ifstream input(options.lefs.back());
-  std::string   lef{std::istreambuf_iterator<char>(input), {}};
-  const auto    start = lef.find("MACRO sky130_fd_sc_hd__inv_1\n"), klass = lef.find("CLASS CORE", start);
+  std::string lef{std::istreambuf_iterator<char>(input), {}};
+  const auto start = lef.find("MACRO sky130_fd_sc_hd__inv_1\n"), klass = lef.find("CLASS CORE", start);
   ASSERT_NE(start, std::string::npos);
   ASSERT_NE(klass, std::string::npos);
   lef.replace(klass, std::string("CLASS CORE").size(), "CLASS BLOCK");
@@ -3519,28 +3456,27 @@ TEST_F(Buffer_repair, RepairsDownstreamForestOfFixedMacroWithoutMovingIt) {
     graph->get_output_pin(port).connect_driver(gate("sky130_fd_sc_hd__buf_1", "old_buffer" + std::to_string(i), root));
   }
   const auto original = place(*graph, flat, options);
-  auto       frame    = std::make_shared<physical::Floorplan>(original.floorplan);
-  Ann_place  macro_position;
+  auto frame = std::make_shared<physical::Floorplan>(original.floorplan);
+  Ann_place macro_position;
   for (auto& cell : frame->components) {
     if (cell.name == "macro") {
       cell.place.status = Ann_place::Status::FIXED;
-      macro_position    = cell.place;
+      macro_position = cell.place;
     }
   }
   options.previous = frame;
   hhds::GraphLibrary fixed_owner;
-  auto               fixed_placement = place(*graph, fixed_owner, options);
-  const auto         result          = repair_buffers(
-      std::move(fixed_placement),
-      options,
+  auto fixed_placement = place(*graph, fixed_owner, options);
+  const auto result = repair_buffers(
+      std::move(fixed_placement), options,
       [&](const Result& trial) {
-        auto       score = timing(trial);
+        auto score = timing(trial);
         const bool split = count(trial, "__place_rebuffer") > 0;
-        score.delay      = split ? 1 : 2;
-        score.area       = split ? 0 : 100;
-        score.wns = score.tns   = -1;
-        score.hold_wns          = 0;
-        score.violations        = 0;
+        score.delay = split ? 1 : 2;
+        score.area = split ? 0 : 100;
+        score.wns = score.tns = -1;
+        score.hold_wns = 0;
+        score.violations = 0;
         score.electrical_excess = 0;
         return score;
       },
@@ -3554,8 +3490,8 @@ TEST_F(Buffer_repair, RepairsDownstreamForestOfFixedMacroWithoutMovingIt) {
   }
   equivalent(result.placed);
   check_legality(physical::read_lef(options.lefs), result.placed.floorplan);
-  options.density                                     = .5;
-  options.terminal_legalize_options.padding_sites     = 0;
+  options.density = .5;
+  options.terminal_legalize_options.padding_sites = 0;
   options.terminal_legalize_options.critical_fraction = 0;
   const auto finalized = finalize_placement(result.placed, options, [&](const Result& state) { return timing(state); });
   EXPECT_EQ(count(finalized.placed, "__place_rebuffer"), count(result.placed, "__place_rebuffer"));
@@ -3576,9 +3512,8 @@ TEST_F(Buffer_repair, BuffersEveryBitOfFixedMacroOutput) {
   lef << "VERSION 5.8 ;\nMACRO BUS_SOURCE\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 10 BY 10 ;\n SYMMETRY X Y ;\n";
   for (unsigned bit = 0; bit < 2; ++bit) {
     for (const auto& pin : {std::string("D"), std::string("Q")}) {
-      lef << " PIN " << pin << '[' << bit << "]\n DIRECTION " << (pin == "D" ? "INPUT" : "OUTPUT")
-          << " ;\n PORT\n LAYER li1 ;\n RECT " << bit + 1 << " 1 " << bit + 1.1 << " 1.1 ;\n END\n END " << pin << '[' << bit
-          << "]\n";
+      lef << " PIN " << pin << '[' << bit << "]\n DIRECTION " << (pin == "D" ? "INPUT" : "OUTPUT") << " ;\n PORT\n LAYER li1 ;\n RECT " << bit + 1 << " 1 "
+          << bit + 1.1 << " 1.1 ;\n END\n END " << pin << '[' << bit << "]\n";
     }
   }
   lef << "END BUS_SOURCE\nEND LIBRARY\n";
@@ -3605,29 +3540,27 @@ TEST_F(Buffer_repair, BuffersEveryBitOfFixedMacroOutput) {
         graph->get_io()->set_bits(port, 1);
       }
       const auto value = gu::create_get_mask(*graph, q, bit).get_driver_pin(0);
-      graph->get_output_pin(port).connect_driver(
-          gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(bit) + "_" + std::to_string(leaf), value));
+      graph->get_output_pin(port).connect_driver(gate("sky130_fd_sc_hd__inv_1", "leaf" + std::to_string(bit) + "_" + std::to_string(leaf), value));
     }
   }
   const auto first = place(*graph, flat, options);
-  auto       frame = std::make_shared<physical::Floorplan>(first.floorplan);
-  Ann_place  fixed_position;
+  auto frame = std::make_shared<physical::Floorplan>(first.floorplan);
+  Ann_place fixed_position;
   for (auto& cell : frame->components) {
     if (cell.name == "macro") {
       cell.place.status = Ann_place::Status::FIXED;
-      fixed_position    = cell.place;
+      fixed_position = cell.place;
     }
   }
   options.previous = frame;
   hhds::GraphLibrary fixed_owner;
-  auto               fixed = place(*graph, fixed_owner, options);
+  auto fixed = place(*graph, fixed_owner, options);
   // Macro spacing stays requested; the placed-repair API propagates only the
   // smaller CORE exclusion to its edited-cell legalization.
   options.halo_x = options.halo_y = 2.72;
-  options.cell_halo               = std::pair{0., 0.};
-  const auto repaired             = repair_buffers(
-      std::move(fixed),
-      options,
+  options.cell_halo = std::pair{0., 0.};
+  const auto repaired = repair_buffers(
+      std::move(fixed), options,
       [&](const Result& trial) {
         Timing_feedback score;
         if (count(trial, "__place_rebuffer")) {
@@ -3638,20 +3571,20 @@ TEST_F(Buffer_repair, BuffersEveryBitOfFixedMacroOutput) {
           EXPECT_EQ(placement_qor["macro_halo"]["x_um"].GetDouble(), 2.72);
         }
         score.delay = count(trial, "__place_rebuffer") ? 1 : 2;
-        score.area  = count(trial, "__place_rebuffer") ? 0 : 100;
+        score.area = count(trial, "__place_rebuffer") ? 0 : 100;
         for (const auto& [name, xy] : trial.pin_locations) {
           (void)xy;
-          auto& pin          = score.pin(name);
+          auto& pin = score.pin(name);
           pin.capacitance_ff = 1;
-          pin.required       = 1;
+          pin.required = 1;
         }
         return score;
       },
       Repair_scope::design);
   ASSERT_GE(count(repaired.placed, "__place_rebuffer"), 2) << repaired.report;
-  bool               through_buffer = false;
+  bool through_buffer = false;
   std::set<unsigned> buffered_bits;
-  const auto         value = [&](auto&& self, hhds::Pin_class p, unsigned bit, unsigned pattern, unsigned depth) -> bool {
+  const auto value = [&](auto&& self, hhds::Pin_class p, unsigned bit, unsigned pattern, unsigned depth) -> bool {
     if (depth > 512 || p.is_invalid()) {
       throw std::runtime_error("broken macro bus repair");
     }
@@ -3664,8 +3597,7 @@ TEST_F(Buffer_repair, BuffersEveryBitOfFixedMacroOutput) {
         return (pattern >> bit) & 1;
       }
       through_buffer |= n.get_name().starts_with("__place_rebuffer");
-      return self(self, n.get_sink_pin("A").get_driver_pin(), 0, pattern, depth + 1)
-             ^ (cell->get_name() == "sky130_fd_sc_hd__inv_1");
+      return self(self, n.get_sink_pin("A").get_driver_pin(), 0, pattern, depth + 1) ^ (cell->get_name() == "sky130_fd_sc_hd__inv_1");
     }
     if (gu::type_op_of(n) == Ntype_op::Get_mask) {
       return self(self, gu::get_driver_of_sink_name(n, "a"), bit + gu::bit_range(n)->first, pattern, depth + 1);
@@ -3676,8 +3608,7 @@ TEST_F(Buffer_repair, BuffersEveryBitOfFixedMacroOutput) {
     for (const auto& port : repaired.placed.graph->get_io()->get_output_pin_decls()) {
       const auto bit = port.name.starts_with("y1_") ? 1u : 0u;
       through_buffer = false;
-      EXPECT_EQ(value(value, repaired.placed.graph->get_output_pin(port.name).get_driver_pin(), 0, pattern, 0),
-                !((pattern >> bit) & 1));
+      EXPECT_EQ(value(value, repaired.placed.graph->get_output_pin(port.name).get_driver_pin(), 0, pattern, 0), !((pattern >> bit) & 1));
     }
   }
   EXPECT_EQ(buffered_bits, (std::set<unsigned>{0, 1}));
@@ -3690,9 +3621,9 @@ TEST_F(Buffer_repair, BuffersEveryBitOfFixedMacroOutput) {
 }
 TEST_F(Buffer_repair, ElectricalSizingDoesNotSpendTrialsDownsizingHealthyNeighbors) {
   add_allowed_buffer_variant();
-  const auto from     = std::string("sky130_fd_sc_hd__buf_1");
-  const auto to       = std::string("sky130_fd_sc_hd__buf_2");
-  const auto healthy  = gate(from, "healthy", graph->get_input_pin("a"));
+  const auto from = std::string("sky130_fd_sc_hd__buf_1");
+  const auto to = std::string("sky130_fd_sc_hd__buf_2");
+  const auto healthy = gate(from, "healthy", graph->get_input_pin("a"));
   const auto stressed = gate(from, "stressed", graph->get_input_pin("a"));
   graph->get_output_pin("y").connect_driver(healthy);
   graph->get_io()->add_output("z", 1);
@@ -3701,11 +3632,10 @@ TEST_F(Buffer_repair, ElectricalSizingDoesNotSpendTrialsDownsizingHealthyNeighbo
   // Healthy neighbors stay out of repair even when another path misses setup.
   for (const double setup_wns : {100.0, -100.0}) {
     hhds::GraphLibrary placement_owner;
-    auto               placed      = place(*graph, placement_owner, options);
-    unsigned           evaluations = 0;
-    const auto         repaired    = repair_buffers(
-        std::move(placed),
-        options,
+    auto placed = place(*graph, placement_owner, options);
+    unsigned evaluations = 0;
+    const auto repaired = repair_buffers(
+        std::move(placed), options,
         [&](const Result& state) {
           ++evaluations;
           bool fixed_stress = false;
@@ -3715,20 +3645,20 @@ TEST_F(Buffer_repair, ElectricalSizingDoesNotSpendTrialsDownsizingHealthyNeighbo
             }
           }
           Timing_feedback feedback;
-          feedback.delay                   = 10;
-          feedback.area                    = 10;
-          feedback.wns                     = setup_wns;
-          feedback.time_unit_ps            = 1;
+          feedback.delay = 10;
+          feedback.area = 10;
+          feedback.wns = setup_wns;
+          feedback.time_unit_ps = 1;
           feedback.electrical_pin_feedback = true;
-          feedback.violations              = fixed_stress ? 0 : 1;
-          feedback.electrical_excess       = fixed_stress ? 0 : 1;
+          feedback.violations = fixed_stress ? 0 : 1;
+          feedback.electrical_excess = fixed_stress ? 0 : 1;
           for (const auto* name : {"healthy:X", "stressed:X"}) {
-            auto& pin   = feedback.pin(name);
-            pin.slack   = 10000;
-            pin.slew    = 1;
+            auto& pin = feedback.pin(name);
+            pin.slack = 10000;
+            pin.slew = 1;
             pin.load_ff = std::string_view(name) == "stressed:X" ? 10000 : 1;
             if (std::string_view(name) == "stressed:X") {
-              pin.violations        = feedback.violations;
+              pin.violations = feedback.violations;
               pin.electrical_excess = feedback.electrical_excess;
             }
           }
@@ -3749,39 +3679,38 @@ TEST_F(Buffer_repair, ElectricalSizingDoesNotSpendTrialsDownsizingHealthyNeighbo
 }
 
 TEST_F(Buffer_repair, ElectricalForestRepairSkipsHealthyBufferChains) {
-  auto root   = gate("sky130_fd_sc_hd__inv_1", "root", graph->get_input_pin("a"));
-  auto first  = gate("sky130_fd_sc_hd__buf_1", "first", root);
+  auto root = gate("sky130_fd_sc_hd__inv_1", "root", graph->get_input_pin("a"));
+  auto first = gate("sky130_fd_sc_hd__buf_1", "first", root);
   auto second = gate("sky130_fd_sc_hd__buf_1", "second", first);
   graph->get_output_pin("y").connect_driver(second);
   // Healthy neighbors stay out of repair even when another path misses setup.
   for (const double setup_wns : {100.0, -100.0}) {
     hhds::GraphLibrary placement_owner;
-    auto               placed      = place(*graph, placement_owner, options);
-    const auto         identity    = placed.parasitics->identity;
-    unsigned           evaluations = 0;
-    const auto         repaired    = repair_buffers(
-        std::move(placed),
-        options,
+    auto placed = place(*graph, placement_owner, options);
+    const auto identity = placed.parasitics->identity;
+    unsigned evaluations = 0;
+    const auto repaired = repair_buffers(
+        std::move(placed), options,
         [&](const Result& state) {
           ++evaluations;
           Timing_feedback feedback;
-          feedback.delay                   = 10;
-          feedback.area                    = 10;
-          feedback.wns                     = setup_wns;
-          feedback.time_unit_ps            = 1;
+          feedback.delay = 10;
+          feedback.area = 10;
+          feedback.wns = setup_wns;
+          feedback.time_unit_ps = 1;
           feedback.electrical_pin_feedback = true;
           // An unrelated/unrepairable electrical violation keeps the repair stage
           // active, but does not justify collapsing a healthy buffer forest.
-          feedback.violations              = 1;
-          feedback.electrical_excess       = 1;
+          feedback.violations = 1;
+          feedback.electrical_excess = 1;
           for (const auto& net : state.parasitics->nets) {
             for (const auto& point : net.nodes) {
               if (point.pin.empty()) {
                 continue;
               }
-              auto& pin   = feedback.pin(point.pin);
-              pin.slack   = 100;
-              pin.slew    = 1;
+              auto& pin = feedback.pin(point.pin);
+              pin.slack = 100;
+              pin.slew = 1;
               pin.load_ff = 1;
             }
           }
@@ -3807,23 +3736,23 @@ TEST_F(Buffer_repair, UnchangedForestDoesNotRepeatCompletedSizing) {
   add_allowed_buffer_variant();
   const auto from = std::string("sky130_fd_sc_hd__buf_1");
   graph->get_output_pin("y").connect_driver(gate(from, "stressed", graph->get_input_pin("a")));
-  auto       placed        = place(*graph, flat, options);
-  unsigned   sizing_trials = 0;
-  const auto evaluate      = [&](const Result& state) {
+  auto placed = place(*graph, flat, options);
+  unsigned sizing_trials = 0;
+  const auto evaluate = [&](const Result& state) {
     Timing_feedback feedback;
-    feedback.delay                   = 10;
-    feedback.area                    = 10;
-    feedback.wns                     = 100;
-    feedback.time_unit_ps            = 1;
+    feedback.delay = 10;
+    feedback.area = 10;
+    feedback.wns = 100;
+    feedback.time_unit_ps = 1;
     feedback.electrical_pin_feedback = true;
-    feedback.violations              = 1;
-    feedback.electrical_excess       = 1;
-    auto& pin                        = feedback.pin("stressed:X");
-    pin.slack                        = 10000;
-    pin.slew                         = 1;
-    pin.load_ff                      = 10000;
-    pin.violations                   = 1;
-    pin.electrical_excess            = 1;
+    feedback.violations = 1;
+    feedback.electrical_excess = 1;
+    auto& pin = feedback.pin("stressed:X");
+    pin.slack = 10000;
+    pin.slew = 1;
+    pin.load_ff = 10000;
+    pin.violations = 1;
+    pin.electrical_excess = 1;
     for (const auto& cell : state.floorplan.components) {
       if (cell.name == "stressed" && cell.macro != from) {
         ++sizing_trials;
@@ -3835,8 +3764,7 @@ TEST_F(Buffer_repair, UnchangedForestDoesNotRepeatCompletedSizing) {
   auto sized = repair_buffers(std::move(placed), options, evaluate, Repair_scope::sizing);
   ASSERT_GT(sizing_trials, 0U);
   const auto completed_trials = sizing_trials;
-  auto       repaired
-      = repair_buffers(std::move(sized.placed), options, evaluate, Repair_scope::design_after_sizing, std::move(sized.timing));
+  auto repaired = repair_buffers(std::move(sized.placed), options, evaluate, Repair_scope::design_after_sizing, std::move(sized.timing));
   EXPECT_EQ(sizing_trials, completed_trials);
   rapidjson::Document report;
   report.Parse(repaired.report.c_str());
@@ -3852,11 +3780,11 @@ TEST_F(Buffer_repair, ResizesAcrossEquivalentDriveCellsAndKeepsPortConnectivity)
   };
   std::filesystem::create_directories(options.output_dir);
   const std::string from = "sky130_fd_sc_hd__buf_1", to = "sky130_fd_sc_hd__buf_2";
-  auto              lib   = read(options.liberty);
-  const auto        start = lib.find("cell (\"" + from + "\")");
+  auto lib = read(options.liberty);
+  const auto start = lib.find("cell (\"" + from + "\")");
   ASSERT_NE(start, std::string::npos);
-  auto end   = lib.find('{', start);
-  int  depth = 1;
+  auto end = lib.find('{', start);
+  int depth = 1;
   for (++end; depth && end < lib.size(); ++end) {
     if (lib[end] == '{') {
       ++depth;
@@ -3870,10 +3798,10 @@ TEST_F(Buffer_repair, ResizesAcrossEquivalentDriveCellsAndKeepsPortConnectivity)
   lib.insert(lib.rfind('}'), cell);
   options.liberty = options.output_dir + "/sizing.lib";
   std::ofstream(options.liberty) << lib;
-  auto       lef    = read(options.lefs.back());
-  const auto begin  = lef.find("MACRO " + from);
+  auto lef = read(options.lefs.back());
+  const auto begin = lef.find("MACRO " + from);
   const auto finish = lef.find("END " + from, begin) + 4 + from.size();
-  auto       macro  = lef.substr(begin, finish - begin);
+  auto macro = lef.substr(begin, finish - begin);
   for (size_t pos = macro.find(from); pos != std::string::npos; pos = macro.find(from, pos + to.size())) {
     macro.replace(pos, from.size(), to);
   }
@@ -3883,20 +3811,20 @@ TEST_F(Buffer_repair, ResizesAcrossEquivalentDriveCellsAndKeepsPortConnectivity)
   auto b = gate(from, "b", graph->get_input_pin("a"));
   auto p = gate("sky130_fd_sc_hd__inv_1", "invert", b);
   graph->get_output_pin("y").connect_driver(p);
-  auto       placed   = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   const auto repaired = repair_buffers(std::move(placed), options, [&](const Result& r) {
     Timing_feedback f;
     f.delay = 20;
-    f.area  = 1;
+    f.area = 1;
     for (const auto& c : r.floorplan.components) {
       if (c.name == "b") {
         f.delay = c.macro == to ? 5 : 10;
-        f.area  = c.macro == to ? 2 : 1;
+        f.area = c.macro == to ? 2 : 1;
       }
     }
     return f;
   });
-  bool       resized  = false;
+  bool resized = false;
   for (const auto& c : repaired.placed.floorplan.components) {
     if (c.name == "b") {
       EXPECT_EQ(c.macro, to);
@@ -3914,11 +3842,11 @@ TEST_F(Buffer_repair, SizesMultiInputLogicAndRejectsSameFootprintWrongFunction) 
   };
   std::filesystem::create_directories(options.output_dir);
   const std::string from = "sky130_fd_sc_hd__nand2_1", to = "sky130_fd_sc_hd__nand2_2", wrong = "nand_wrong";
-  auto              lib   = read(options.liberty);
-  const auto        start = lib.find("cell (\"" + from + "\")");
+  auto lib = read(options.liberty);
+  const auto start = lib.find("cell (\"" + from + "\")");
   ASSERT_NE(start, std::string::npos);
-  auto end   = lib.find('{', start);
-  int  depth = 1;
+  auto end = lib.find('{', start);
+  int depth = 1;
   for (++end; depth && end < lib.size(); ++end) {
     if (lib[end] == '{') {
       ++depth;
@@ -3927,7 +3855,7 @@ TEST_F(Buffer_repair, SizesMultiInputLogicAndRejectsSameFootprintWrongFunction) 
     }
   }
   const auto original = lib.substr(start, end - start);
-  auto       cell     = original;
+  auto cell = original;
   cell.replace(cell.find(from), from.size(), to);
   lib.insert(lib.rfind('}'), cell);
   cell = original;
@@ -3936,8 +3864,8 @@ TEST_F(Buffer_repair, SizesMultiInputLogicAndRejectsSameFootprintWrongFunction) 
   lib.insert(lib.rfind('}'), cell);
   options.liberty = options.output_dir + "/logic.lib";
   std::ofstream(options.liberty) << lib;
-  const auto lef    = read(options.lefs.back());
-  const auto begin  = lef.find("MACRO " + from);
+  const auto lef = read(options.lefs.back());
+  const auto begin = lef.find("MACRO " + from);
   const auto finish = lef.find("END " + from, begin) + 4 + from.size();
   options.lefs.push_back(options.output_dir + "/logic.lef");
   std::ofstream extra(options.lefs.back());
@@ -3969,12 +3897,12 @@ TEST_F(Buffer_repair, SizesMultiInputLogicAndRejectsSameFootprintWrongFunction) 
   auto out = n.create_driver_pin("Y");
   gu::set_bits(out, 1);
   graph->get_output_pin("y").connect_driver(out);
-  auto       placed        = place(*graph, flat, options);
-  bool       invalid_trial = false;
-  const auto repaired      = repair_buffers(std::move(placed), options, [&](const Result& r) {
+  auto placed = place(*graph, flat, options);
+  bool invalid_trial = false;
+  const auto repaired = repair_buffers(std::move(placed), options, [&](const Result& r) {
     Timing_feedback f;
     f.delay = 10;
-    f.area  = 1;
+    f.area = 1;
     for (const auto& c : r.floorplan.components) {
       invalid_trial |= c.macro == wrong;
       if (c.macro == to) {
@@ -3984,7 +3912,7 @@ TEST_F(Buffer_repair, SizesMultiInputLogicAndRejectsSameFootprintWrongFunction) 
     return f;
   });
   EXPECT_FALSE(invalid_trial);
-  auto driver  = repaired.placed.graph->get_output_pin("y").get_driver_pin();
+  auto driver = repaired.placed.graph->get_output_pin("y").get_driver_pin();
   auto resized = driver.get_master_node();
   ASSERT_EQ(resized.get_subnode_io()->get_name(), to);
   EXPECT_EQ(resized.get_sink_pin("A").get_driver_pin().get_pin_name(), "a");
@@ -4004,7 +3932,7 @@ TEST_F(Buffer_repair, ProvedConeResynthesisPreservesSideOutputsAndImprovesRealTi
   // y = ~a through five inverters while side = i0 = ~a: a proved mapping can
   // drop the redundant stages even with the IO pins kept where they are.
   auto first = gate("sky130_fd_sc_hd__inv_1", "i0", graph->get_input_pin("a"));
-  auto p     = first;
+  auto p = first;
   for (unsigned i = 1; i < 5; ++i) {
     p = gate("sky130_fd_sc_hd__inv_1", "i" + std::to_string(i), p);
   }
@@ -4012,14 +3940,12 @@ TEST_F(Buffer_repair, ProvedConeResynthesisPreservesSideOutputsAndImprovesRealTi
   graph->get_io()->add_output("side", 1);
   graph->get_io()->set_bits("side", 1);
   graph->get_output_pin("side").connect_driver(first);
-  auto       placed = place(*graph, flat, options);
+  auto placed = place(*graph, flat, options);
   const auto before = timing(placed);
   ASSERT_TRUE(synth::has_cone_provider("abc"));
-  bool       side_cut = false;
-  const auto result   = resynthesize_cones(
-      std::move(placed),
-      options,
-      [&](const Result& r) { return timing(r); },
+  bool side_cut = false;
+  const auto result = resynthesize_cones(
+      std::move(placed), options, [&](const Result& r) { return timing(r); },
       [&](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& lib) {
         side_cut |= logic.outputs().size() == 2;
         EXPECT_EQ(logic.inputs().size(), boundary.inputs.size());
@@ -4052,18 +3978,17 @@ TEST_F(Buffer_repair, ProvedConeResynthesisPreservesSideOutputsAndImprovesRealTi
 }
 TEST_F(Buffer_repair, ConeProofRejectsIncorrectSideOutputBeforePlacementOrTiming) {
   auto first = gate("sky130_fd_sc_hd__inv_1", "i0", graph->get_input_pin("a"));
-  auto p     = gate("sky130_fd_sc_hd__inv_1", "i1", first);
-  p          = gate("sky130_fd_sc_hd__inv_1", "i2", p);
+  auto p = gate("sky130_fd_sc_hd__inv_1", "i1", first);
+  p = gate("sky130_fd_sc_hd__inv_1", "i2", p);
   graph->get_output_pin("y").connect_driver(p);
   graph->get_io()->add_output("side", 1);
   graph->get_io()->set_bits("side", 1);
   graph->get_output_pin("side").connect_driver(first);
-  auto       placed      = place(*graph, flat, options);
-  const auto identity    = placed.parasitics->identity;
-  unsigned   evaluations = 0;
-  const auto result      = resynthesize_cones(
-      std::move(placed),
-      options,
+  auto placed = place(*graph, flat, options);
+  const auto identity = placed.parasitics->identity;
+  unsigned evaluations = 0;
+  const auto result = resynthesize_cones(
+      std::move(placed), options,
       [&](const Result& r) {
         ++evaluations;
         return timing(r);
@@ -4088,15 +4013,14 @@ TEST_F(Buffer_repair, ProvedConeTimingRegressionRestoresOriginalPlacement) {
     p = gate("sky130_fd_sc_hd__inv_1", "i" + std::to_string(i), p);
   }
   graph->get_output_pin("y").connect_driver(p);
-  auto       placed      = place(*graph, flat, options);
-  const auto identity    = placed.parasitics->identity;
-  const auto components  = placed.floorplan.components;
-  unsigned   evaluations = 0;
-  const auto result      = resynthesize_cones(
-      std::move(placed),
-      options,
+  auto placed = place(*graph, flat, options);
+  const auto identity = placed.parasitics->identity;
+  const auto components = placed.floorplan.components;
+  unsigned evaluations = 0;
+  const auto result = resynthesize_cones(
+      std::move(placed), options,
       [&](const Result& r) {
-        auto f  = timing(r);
+        auto f = timing(r);
         f.delay = evaluations++ ? 100 : 1;
         return f;
       },
@@ -4112,13 +4036,13 @@ TEST_F(Buffer_repair, RejectsAllDegradationsWithoutChangingThePlacedGraph) {
   auto b = gate("sky130_fd_sc_hd__buf_1", "b", graph->get_input_pin("a"));
   auto p = gate("sky130_fd_sc_hd__inv_1", "invert", b);
   graph->get_output_pin("y").connect_driver(p);
-  auto       placed     = place(*graph, flat, options);
-  const auto identity   = placed.parasitics->identity;
+  auto placed = place(*graph, flat, options);
+  const auto identity = placed.parasitics->identity;
   const auto components = placed.floorplan.components;
-  const auto repaired   = repair_buffers(std::move(placed), options, [&](const Result& r) {
+  const auto repaired = repair_buffers(std::move(placed), options, [&](const Result& r) {
     Timing_feedback f;
     f.delay = count(r, "b") ? 1 : 2;
-    f.area  = r.floorplan.components.size();
+    f.area = r.floorplan.components.size();
     return f;
   });
   EXPECT_EQ(repaired.placed.parasitics->identity, identity);

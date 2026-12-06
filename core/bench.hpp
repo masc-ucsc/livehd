@@ -38,9 +38,9 @@ struct Config {
   std::string process;  // the label of this process, e.g. "lhd synth"
   // Fragment destination supplied by the process that owns the trace.
   std::string children_dir;
-  bool        fragment     = false;
-  bool        hw           = false;  // hardware counters per phase (instructions, cycles, misses where the host has them)
-  unsigned    min_slice_us = 100;
+  bool fragment = false;
+  bool hw = false;  // hardware counters per phase (instructions, cycles, misses where the host has them)
+  unsigned min_slice_us = 100;
 };
 
 // Starts recording; the calling thread becomes the "main" track. False (and nothing recorded) when the trace file
@@ -62,8 +62,8 @@ const char* worker_label() noexcept;
 
 class Scope {
 public:
-  Scope() noexcept               = default;
-  Scope(const Scope&)            = delete;
+  Scope() noexcept = default;
+  Scope(const Scope&) = delete;
   Scope& operator=(const Scope&) = delete;
   ~Scope() {
     if (open_) [[unlikely]] {
@@ -78,15 +78,15 @@ public:
   void end() noexcept;
 
 private:
-  bool                open_        = false;
-  const char*         category_    = nullptr;
-  const char*         name_        = nullptr;
-  const char*         parent_      = nullptr;  // the region this one is nested in
-  detail::Phase_open* phase_       = nullptr;
-  uint64_t            generation_  = 0;
-  uint64_t            start_ns_    = 0;
-  uint64_t            thread_cpu0_ = 0;
-  std::string         detail_;
+  bool open_ = false;
+  const char* category_ = nullptr;
+  const char* name_ = nullptr;
+  const char* parent_ = nullptr;  // the region this one is nested in
+  detail::Phase_open* phase_ = nullptr;
+  uint64_t generation_ = 0;
+  uint64_t start_ns_ = 0;
+  uint64_t thread_cpu0_ = 0;
+  std::string detail_;
 };
 
 }  // namespace livehd::bench

@@ -13,20 +13,20 @@
 namespace {
 struct Integer {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 struct Text {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 struct Dense {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
-  using layout     = hhds::dense_layout;
+  using storage = hhds::flat_storage;
+  using layout = hhds::dense_layout;
 };
 struct Flag {
   using value_type = hhds::flag;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 class Host : public hhds::Attr_host {
 public:
@@ -59,7 +59,7 @@ int main() {
   std::vector<uint64_t> keys(2048);
   std::iota(keys.begin(), keys.end(), uint64_t{1});
   std::mt19937 random(42);
-  std::string  reference;
+  std::string reference;
   for (int trial = 0; trial < 5; ++trial) {
     std::shuffle(keys.begin(), keys.end(), random);
     Host host;
@@ -82,7 +82,7 @@ int main() {
     } else {
       check(bytes == reference);
     }
-    Host               loaded;
+    Host loaded;
     std::istringstream input(bytes, std::ios::binary);
     loaded.load_attr_stores(input);
     for (auto key : keys) {

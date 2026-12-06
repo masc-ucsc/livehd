@@ -56,9 +56,9 @@ int main(int argc, char** argv) {
     return 1;
   }
   const auto dbu = tech.dbu;
-  std::cout << "read: ok version=" << tech.lef_version << " dbu=" << dbu << " grid=" << tech.manufacturing_grid
-            << " sites=" << tech.sites.size() << " macros=" << tech.macros.size() << " vias=" << tech.vias.size()
-            << " viarules=" << tech.via_rules.size() << " ndr=" << tech.nondefault_rules.size() << '\n';
+  std::cout << "read: ok version=" << tech.lef_version << " dbu=" << dbu << " grid=" << tech.manufacturing_grid << " sites=" << tech.sites.size()
+            << " macros=" << tech.macros.size() << " vias=" << tech.vias.size() << " viarules=" << tech.via_rules.size()
+            << " ndr=" << tech.nondefault_rules.size() << '\n';
   std::cout << "routing layers: " << join(tech.routing_layers) << '\n';
   std::map<std::string, size_t> types;
   for (const auto& [name, type] : tech.layer_types) {
@@ -71,31 +71,29 @@ int main(int argc, char** argv) {
   }
 
   ph::Floorplan fp;
-  fp.dbu     = dbu;
+  fp.dbu = dbu;
   int issues = 0;
   try {
     const ph::Signal_metal_rules oracle(tech, fp);
     for (const auto& name : tech.routing_layers) {
       const auto& layer = tech.layers.at(name);
-      const auto  width = ph::wire_width_dbu(layer, dbu);
+      const auto width = ph::wire_width_dbu(layer, dbu);
       std::string verdict;
       if (!width) {
         verdict = "no even DBU default width";
       } else {
-        const bool    h = layer.direction == "HORIZONTAL";
+        const bool h = layer.direction == "HORIZONTAL";
         const int64_t w = *width, len = 400 * w;
-        const auto    check = oracle.rectangle({
-            name,
-            h ? ph::Rect{0, 0, double(len),   double(w)}
-              : ph::Rect{0, 0,   double(w), double(len)}
+        const auto check = oracle.rectangle({
+            name, h ? ph::Rect{0, 0, double(len),   double(w)}
+               : ph::Rect{0, 0,   double(w), double(len)}
         });
-        verdict             = check.legal ? "ok" : check.reason;
+        verdict = check.legal ? "ok" : check.reason;
       }
-      const bool clear  = oracle.clearance(name).has_value();
-      issues           += verdict != "ok" || !clear || !layer.rules.unsupported.empty() || !layer.rules.properties.empty();
-      std::cout << "metal " << name << ": oracle=" << verdict << " clearance=" << (clear ? "ok" : "none") << " unsupported=["
-                << join(layer.rules.unsupported) << "] unmodeled-properties=[" << keys(layer.rules.properties) << "] modeled=["
-                << keys(layer.rules.modeled_properties) << "]\n";
+      const bool clear = oracle.clearance(name).has_value();
+      issues += verdict != "ok" || !clear || !layer.rules.unsupported.empty() || !layer.rules.properties.empty();
+      std::cout << "metal " << name << ": oracle=" << verdict << " clearance=" << (clear ? "ok" : "none") << " unsupported=[" << join(layer.rules.unsupported)
+                << "] unmodeled-properties=[" << keys(layer.rules.properties) << "] modeled=[" << keys(layer.rules.modeled_properties) << "]\n";
     }
   } catch (const std::exception& e) {
     ++issues;
@@ -109,8 +107,8 @@ int main(int argc, char** argv) {
       verdict = std::string("ERROR ") + e.what();
       ++issues;
     }
-    std::cout << "cut " << name << ": signal-spacing=" << verdict << " unsupported=[" << join(cut.unsupported) << "] properties=["
-              << keys(cut.properties) << "]\n";
+    std::cout << "cut " << name << ": signal-spacing=" << verdict << " unsupported=[" << join(cut.unsupported) << "] properties=[" << keys(cut.properties)
+              << "]\n";
   }
   std::map<std::string, size_t> via_issues, rule_issues;
   for (const auto& [name, via] : tech.vias) {
@@ -127,7 +125,7 @@ int main(int argc, char** argv) {
   std::cout << "vias unsupported: " << counts(via_issues) << '\n' << "viarules unsupported: " << counts(rule_issues) << '\n';
 
   try {
-    const auto               stack = livehd::routing::derive_tech_stack(tech, dbu, [](const std::string&, bool) { return true; });
+    const auto stack = livehd::routing::derive_tech_stack(tech, dbu, [](const std::string&, bool) { return true; });
     std::vector<std::string> layers, cuts;
     for (const auto& layer : stack.layers) {
       layers.push_back(layer.name);
@@ -135,8 +133,8 @@ int main(int argc, char** argv) {
     for (const auto& cut : stack.cuts) {
       cuts.push_back(cut.name + ":" + cut.via);
     }
-    std::cout << "track router: ok pins=" << stack.pin_layer << " layers=" << join(layers) << " vias=" << join(cuts)
-              << " unused=" << join(stack.unused) << '\n';
+    std::cout << "track router: ok pins=" << stack.pin_layer << " layers=" << join(layers) << " vias=" << join(cuts) << " unused=" << join(stack.unused)
+              << '\n';
   } catch (const std::exception& e) {
     ++issues;
     std::cout << "track router: ERROR " << e.what() << '\n';
@@ -167,12 +165,12 @@ int main(int argc, char** argv) {
   std::map<std::string, size_t> classes, directions, uses, properties, pin_layers, macro_issues;
   for (const auto& [name, macro] : tech.macros) {
     ++classes[macro.klass.empty() ? "(none)" : macro.klass];
-    macro_issues["no SIZE"]                += !macro.has_size;
-    macro_issues["site not in library"]    += !macro.site.empty() && !tech.sites.contains(macro.site);
-    macro_issues["CORE without SITE"]      += macro.klass.starts_with("CORE") && macro.site.empty();
-    macro_issues["R90 symmetry"]           += macro.symmetry_r90;
-    macro_issues["diagonal OBS polygons"]  += !macro.obstruction_polygons.empty();
-    macro_issues["zero-area OBS"]          += !macro.line_obstructions.empty();
+    macro_issues["no SIZE"] += !macro.has_size;
+    macro_issues["site not in library"] += !macro.site.empty() && !tech.sites.contains(macro.site);
+    macro_issues["CORE without SITE"] += macro.klass.starts_with("CORE") && macro.site.empty();
+    macro_issues["R90 symmetry"] += macro.symmetry_r90;
+    macro_issues["diagonal OBS polygons"] += !macro.obstruction_polygons.empty();
+    macro_issues["zero-area OBS"] += !macro.line_obstructions.empty();
     macro_issues["conservative OBS layer"] += !macro.conservative_obstructions.empty();
     for (const auto& property : macro.properties) {
       ++properties[property.name];
@@ -183,11 +181,11 @@ int main(int argc, char** argv) {
     for (const auto& [pin_name, pin] : macro.pins) {
       ++directions[pin.direction.empty() ? "(none)" : pin.direction];
       ++uses[pin.use.empty() ? "(none)" : pin.use];
-      macro_issues["pin without geometry"]   += pin.shapes.empty();
+      macro_issues["pin without geometry"] += pin.shapes.empty();
       macro_issues["pin with several PORTs"] += pin.port_count() > 1;
-      macro_issues["diagonal pin polygons"]  += !pin.polygons.empty();
-      macro_issues["tristate pin"]           += pin.tristate;
-      macro_issues["must-join-all-ports"]    += pin.must_join_all_ports;
+      macro_issues["diagonal pin polygons"] += !pin.polygons.empty();
+      macro_issues["tristate pin"] += pin.tristate;
+      macro_issues["must-join-all-ports"] += pin.must_join_all_ports;
       std::set<std::string> layers;
       for (const auto& shape : pin.shapes) {
         layers.insert(shape.layer);

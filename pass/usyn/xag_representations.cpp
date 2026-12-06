@@ -13,9 +13,9 @@ class Builder {
 public:
   Builder(Xag& target, std::span<const Xsignal> basis, Budget& budget, uint32_t node_limit)
       : graph(target), inputs(basis), work(budget), max_nodes(node_limit) {}
-  bool     refused = false, limited = false;
+  bool refused = false, limited = false;
   uint64_t bdd_nodes = 0;
-  Xsignal  sop(const Form& form) {
+  Xsignal sop(const Form& form) {
     std::vector<Xsignal> sum;
     for (const auto& cube : form.cubes) {
       std::vector<Xsignal> product;
@@ -39,7 +39,7 @@ public:
     bool zero = true, one = true;
     for (uint32_t pattern = 0; pattern < (1U << function.inputs); ++pattern) {
       zero &= !function.get(pattern);
-      one  &= function.get(pattern);
+      one &= function.get(pattern);
     }
     if (zero || one) {
       return graph.constant(one);
@@ -89,12 +89,12 @@ public:
   }
 
 private:
-  Xag&                                                          graph;
-  std::span<const Xsignal>                                      inputs;
-  Budget&                                                       work;
-  uint32_t                                                      max_nodes;
+  Xag& graph;
+  std::span<const Xsignal> inputs;
+  Budget& work;
+  uint32_t max_nodes;
   std::map<std::pair<uint32_t, std::vector<uint64_t>>, Xsignal> unique;
-  Xsignal                                                       combine(Xsignal a, Xsignal b, bool conjunction) {
+  Xsignal combine(Xsignal a, Xsignal b, bool conjunction) {
     if (!work.spend() || graph.size() >= max_nodes) {
       refused = true;
       return {};
@@ -122,9 +122,9 @@ private:
 class Decomposer {
 public:
   Decomposer(Xag& target, Budget& budget, uint32_t node_limit) : graph(target), work(budget), max_nodes(node_limit) {}
-  bool     refused = false;
+  bool refused = false;
   uint64_t blocks = 0, bdd_nodes = 0;
-  Xsignal  build(const Truth_table& function, std::span<const Xsignal> inputs) {
+  Xsignal build(const Truth_table& function, std::span<const Xsignal> inputs) {
     const auto n = function.inputs;
     for (uint32_t mask = 1; n > 2 && mask < (1U << n) - 1; ++mask) {
       const auto width = static_cast<uint32_t>(std::popcount(mask));
@@ -136,15 +136,15 @@ public:
         return {};
       }
       std::vector<uint32_t> a, b;
-      std::vector<Xsignal>  a_inputs, b_inputs;
+      std::vector<Xsignal> a_inputs, b_inputs;
       for (uint32_t i = 0; i < n; ++i) {
         (mask & (1U << i) ? a : b).push_back(i);
         (mask & (1U << i) ? a_inputs : b_inputs).push_back(inputs[i]);
       }
       std::array<uint64_t, 2> patterns{};
-      uint32_t                distinct = 0;
-      Truth_table             inner(width);
-      bool                    prime = false;
+      uint32_t distinct = 0;
+      Truth_table inner(width);
+      bool prime = false;
       for (uint32_t ax = 0; ax < (1U << width); ++ax) {
         uint32_t fixed = 0;
         for (uint32_t i = 0; i < width; ++i) {
@@ -192,25 +192,23 @@ public:
       return build(outer, b_inputs);
     }
     Builder builder(graph, inputs, work, max_nodes);
-    auto    root  = builder.bdd(function);
-    bdd_nodes    += builder.bdd_nodes;
-    refused      |= builder.refused || bdd_nodes > 128;
+    auto root = builder.bdd(function);
+    bdd_nodes += builder.bdd_nodes;
+    refused |= builder.refused || bdd_nodes > 128;
     return root;
   }
 
 private:
-  Xag&     graph;
-  Budget&  work;
+  Xag& graph;
+  Budget& work;
   uint32_t max_nodes;
   uint32_t partitions = 0;
 };
 }  // namespace
 
-Representation_result represent_function(Xag& graph, const Truth_table& function, std::span<const Xsignal> inputs, Budget& work,
-                                         uint32_t max_nodes) {
+Representation_result represent_function(Xag& graph, const Truth_table& function, std::span<const Xsignal> inputs, Budget& work, uint32_t max_nodes) {
   Representation_result result;
-  if (function.inputs != inputs.size() || inputs.empty() || inputs.size() > 8 || graph.size() > max_nodes
-      || !valid_truth_table(function)) {
+  if (function.inputs != inputs.size() || inputs.empty() || inputs.size() > 8 || graph.size() > max_nodes || !valid_truth_table(function)) {
     return result;
   }
   std::vector<Id> basis;
@@ -234,14 +232,12 @@ Representation_result represent_function(Xag& graph, const Truth_table& function
       ++result.rejected;
       return;
     }
-    if (std::none_of(result.candidates.begin(), result.candidates.end(), [&](const auto& candidate) {
-          return candidate.signal == signal;
-        })) {
+    if (std::none_of(result.candidates.begin(), result.candidates.end(), [&](const auto& candidate) { return candidate.signal == signal; })) {
       result.candidates.push_back({signal, std::move(name)});
     }
   };
-  result.status       = Status::feasible;
-  auto       dsd_work = work.slice(8000, 8, 8192);
+  result.status = Status::feasible;
+  auto dsd_work = work.slice(8000, 8, 8192);
   Decomposer decomposition(graph, dsd_work, max_nodes);
   const auto decomposed = decomposition.build(function, inputs);
   work.absorb(dsd_work);
@@ -255,15 +251,15 @@ Representation_result represent_function(Xag& graph, const Truth_table& function
     return result;
   }
   for (bool inverted : {false, true}) {
-    const auto table     = inverted ? function.complement() : function;
-    auto       form_work = work.slice(12000, 1, 8192);
-    auto       form      = exact_form(table, 64, 8, false, form_work);
+    const auto table = inverted ? function.complement() : function;
+    auto form_work = work.slice(12000, 1, 8192);
+    auto form = exact_form(table, 64, 8, false, form_work);
     work.absorb(form_work);
     if (form.status != Status::feasible) {
       result.limited = true;
       continue;
     }
-    Builder    builder(graph, inputs, work, max_nodes);
+    Builder builder(graph, inputs, work, max_nodes);
     const auto signal = builder.sop(form);
     if (builder.refused) {
       result.limited = true;
@@ -275,8 +271,8 @@ Representation_result represent_function(Xag& graph, const Truth_table& function
       return result;
     }
   }
-  auto       bdd_work = work.slice(8000, 1, 8192);
-  Builder    builder(graph, inputs, bdd_work, max_nodes);
+  auto bdd_work = work.slice(8000, 1, 8192);
+  Builder builder(graph, inputs, bdd_work, max_nodes);
   const auto signal = builder.bdd(function);
   work.absorb(bdd_work);
   result.bdd_nodes = builder.bdd_nodes;

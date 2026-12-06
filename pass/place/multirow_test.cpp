@@ -31,7 +31,7 @@ struct Fixture : test::Multirow_frame {
   // x and y in sites and rows; a fixed cell takes its row's orientation.
   size_t cell(double x, double y, const std::string& master = "dom", Status status = Status::PLACED) {
     const auto& m = tech.macros.at(master);
-    Ann_place   p(x * 100, y * 100, m.width * 100, m.height * 100);
+    Ann_place p(x * 100, y * 100, m.width * 100, m.height * 100);
     p.status = status;
     if (status == Status::FIXED && m.klass.starts_with("CORE")) {
       p.orientation = fp.rows.at(size_t(y)).orientation;
@@ -46,7 +46,7 @@ struct Fixture : test::Multirow_frame {
 // cells and hard placement blockages.
 std::string native_violation(const Fixture& f, const ph::Floorplan& fp) {
   dp::Design d;
-  d.layout       = {f.fp.die.xl, f.fp.die.yl, f.fp.die.xh, f.fp.die.yh, 100, 100};
+  d.layout = {f.fp.die.xl, f.fp.die.yl, f.fp.die.xh, f.fp.die.yh, 100, 100};
   const auto add = [&](const ph::Rect& r, bool macro) {
     d.node_x.push_back(r.xl);
     d.node_y.push_back(r.yl);
@@ -123,7 +123,7 @@ TEST(Multirow, RowCountsAndStartChecks) {
 }
 
 TEST(Multirow, EvenAndOddStartsTakeTheStartRowOrientation) {
-  Fixture    f(20, 6);
+  Fixture f(20, 6);
   const auto even = f.cell(2, .2), odd = f.cell(10, 3.1);
   for (size_t row = 0; row < f.fp.rows.size(); ++row) {
     EXPECT_TRUE(multirow_start_allowed(f.tech, f.fp, row, "dom", f.options)) << row;
@@ -154,9 +154,7 @@ TEST(Multirow, RailTwinsServeBothParitiesOfAlternatingRows) {
   f.pg_rails();
   f.twin_pair("__lhd_domino_pair", 3);
   for (size_t row = 0; row < 5; ++row) {
-    EXPECT_EQ(multirow_start_master(f.tech, f.fp, row, "__lhd_domino_pair", f.options),
-              row % 2 ? "__lhd_domino_pair_t1" : "__lhd_domino_pair")
-        << row;
+    EXPECT_EQ(multirow_start_master(f.tech, f.fp, row, "__lhd_domino_pair", f.options), row % 2 ? "__lhd_domino_pair_t1" : "__lhd_domino_pair") << row;
     EXPECT_EQ(multirow_start_allowed(f.tech, f.fp, row, "__lhd_domino_pair", f.options), row % 2 == 0) << row;
   }
   const auto even = f.cell(2, .2, "__lhd_domino_pair"), odd = f.cell(10, 3.1, "__lhd_domino_pair");
@@ -178,7 +176,7 @@ TEST(Multirow, RailTwinsServeBothParitiesOfAlternatingRows) {
            std::pair{ odd,    "__lhd_domino_pair"},
            {even, "__lhd_domino_pair_t1"}
   }) {
-    auto bad                   = frame;
+    auto bad = frame;
     bad.components[cell].macro = wrong;
     try {
       check_legality(f.tech, bad);
@@ -213,7 +211,7 @@ TEST(Multirow, RailTwinsServeBothParitiesOfAlternatingRows) {
 }
 
 TEST(Multirow, AllNRowsRestrictTheTemplateToEvenStarts) {
-  Fixture    f(12, 6, false);
+  Fixture f(12, 6, false);
   const auto c = f.cell(5, 3);
   EXPECT_FALSE(multirow_start_allowed(f.tech, f.fp, 3, "dom", f.options));
   EXPECT_TRUE(multirow_start_allowed(f.tech, f.fp, 2, "dom", f.options));
@@ -225,7 +223,7 @@ TEST(Multirow, AllNRowsRestrictTheTemplateToEvenStarts) {
 
   Fixture plain(12, 6, false);
   plain.options.templates = nullptr;  // no template: orientation symmetry only
-  const auto untemplated  = plain.cell(5, 3);
+  const auto untemplated = plain.cell(5, 3);
   expect_legal(plain, anchor_multirow_cells(plain.tech, plain.fp, plain.options));
   EXPECT_EQ(plain.at(untemplated).y, 300);
 }
@@ -241,7 +239,7 @@ TEST(Multirow, StartsNeedTheTemplateAndSymmetry) {
   EXPECT_TRUE(contains(message, "starts miss the row-access template")) << message;
 
   Fixture flipless(12, 4);
-  flipless.options.templates                = nullptr;
+  flipless.options.templates = nullptr;
   flipless.tech.macros.at("dom").symmetry_x = false;
   EXPECT_FALSE(multirow_start_allowed(flipless.tech, flipless.fp, 1, "dom", flipless.options));
   const auto c = flipless.cell(4, 1);
@@ -261,7 +259,7 @@ TEST(Multirow, ACutBottomRowKeepsTheRowAccessOrigin) {
   // cut_macro_rows does: parity must still count from the original first row.
   Fixture f(12, 6);
   f.fp.rows.erase(f.fp.rows.begin());
-  const auto c       = f.cell(5, 3);
+  const auto c = f.cell(5, 3);
   // Counting from the lowest remaining (FS) row reads it as even: every start misses t0.
   const auto message = failure(f);
   EXPECT_TRUE(contains(message, "starts miss the row-access template")) << message;
@@ -283,7 +281,7 @@ TEST(Multirow, ACutBottomRowKeepsTheRowAccessOrigin) {
 TEST(Multirow, AGapInTheUpperRowOnlyNeverSplitsTheFootprint) {
   Fixture f;
   f.cell(5, 1, "cell", Status::FIXED);
-  const auto c      = f.cell(4, 0);
+  const auto c = f.cell(4, 0);
   const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
   EXPECT_EQ(f.at(c).x, 200);  // sites 2 and 6 tie; the lower x wins
   EXPECT_EQ(f.at(c).y, 0);
@@ -301,7 +299,7 @@ TEST(Multirow, HardBlockagesTapsAndFixedLogicAreObstacles) {
     } else {
       f.cell(1, kind == 1 ? 1 : 0, kind == 1 ? "tap" : "cell", Status::FIXED);
     }
-    const auto c      = f.cell(0, 0);
+    const auto c = f.cell(0, 0);
     const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
     EXPECT_EQ(f.at(c).x, 200) << kind;
     EXPECT_EQ(f.at(c).y, 0) << kind;
@@ -311,8 +309,8 @@ TEST(Multirow, HardBlockagesTapsAndFixedLogicAreObstacles) {
 
 TEST(Multirow, RowsAreClippedToTheDie) {
   Fixture f;
-  f.fp.die.xh       = 800;  // rows extend four sites past the die
-  const auto c      = f.cell(7, 0);
+  f.fp.die.xh = 800;  // rows extend four sites past the die
+  const auto c = f.cell(7, 0);
   const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
   EXPECT_EQ(f.at(c).x, 500);
   EXPECT_EQ(report.anchors.size(), 1);
@@ -325,7 +323,7 @@ TEST(Multirow, CutRowsKeepEachSegmentsSiteGrid) {
     Fixture f;
     f.fp.rows[1].count = 3;
     f.fp.rows.push_back({"r1b", "core", upper, 100, 5, 100, Orientation::FS});
-    const auto c      = f.cell(4, 0);
+    const auto c = f.cell(4, 0);
     const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
     EXPECT_EQ(f.at(c).x, upper == 600 ? 600 : 0);
     expect_legal(f, report);
@@ -337,7 +335,7 @@ TEST(Multirow, MacroHalosAreReservedInEveryRow) {
     Fixture f(12, 4);
     f.options.occupancy.macro_halo_x_dbu = f.options.occupancy.macro_halo_y_dbu = halo;
     f.cell(4, 0, "block", Status::FIXED);
-    const auto c      = f.cell(4, 0);
+    const auto c = f.cell(4, 0);
     const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
     EXPECT_EQ(f.at(c).x, halo ? 700 : 600);
     EXPECT_EQ(f.at(c).y, 0);
@@ -367,7 +365,7 @@ TEST(Multirow, PaddingHoldsOnEveryRowTheAnchorSpans) {
   EXPECT_EQ(pair.at(second).x, 700);  // each anchor keeps its own padding site
   Fixture edge(12, 2);
   edge.options.occupancy.padding_sites = 1;
-  const auto last            = edge.cell(9, 0);
+  const auto last = edge.cell(9, 0);
   expect_legal(edge, anchor_multirow_cells(edge.tech, edge.fp, edge.options));
   EXPECT_EQ(edge.at(last).x, 800);  // its padding stays inside the row
   Fixture narrow(4, 2);
@@ -378,14 +376,14 @@ TEST(Multirow, PaddingHoldsOnEveryRowTheAnchorSpans) {
 
 TEST(Multirow, TheDensityCapMovesTheAnchorAndTerminalLegalizationAcceptsIt) {
   Fixture f(20, 2);
-  f.options.occupancy.bins_x      = 2;
+  f.options.occupancy.bins_x = 2;
   f.options.occupancy.max_density = .6;
   for (int y = 0; y < 2; ++y) {
     for (int x = 0; x < 4; ++x) {
       f.cell(x, y, "cell", Status::FIXED);
     }
   }
-  const auto c      = f.cell(5, 0);
+  const auto c = f.cell(5, 0);
   const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
   // The left bin holds 8 fixed sites of 20; at most 4 more fit under 0.6.
   EXPECT_EQ(f.at(c).x, 800);
@@ -393,8 +391,8 @@ TEST(Multirow, TheDensityCapMovesTheAnchorAndTerminalLegalizationAcceptsIt) {
   expect_legal(f, report);
 
   Terminal_legalize_options terminal;
-  terminal.bins_x      = f.options.occupancy.bins_x;
-  terminal.bins_y      = f.options.occupancy.bins_y;
+  terminal.bins_x = f.options.occupancy.bins_x;
+  terminal.bins_y = f.options.occupancy.bins_y;
   terminal.max_density = f.options.occupancy.max_density;
   EXPECT_NO_THROW(terminal_legalize(f.tech, f.fp, timing::Feedback{}, terminal));
 
@@ -447,7 +445,7 @@ TEST(Multirow, TinyCoreBinsAreAtLeastAsTallAsTheTwoRowCells) {
   const auto frame = [](Fixture& f) {
     f.two_row("dom17", 17);
     f.options.occupancy.padding_sites = 1;
-    f.options.occupancy.max_density   = .8;
+    f.options.occupancy.max_density = .8;
     for (const auto& [x, y] : gp) {
       f.cell(x, y, "dom17");
     }
@@ -459,8 +457,8 @@ TEST(Multirow, TinyCoreBinsAreAtLeastAsTallAsTheTwoRowCells) {
   frame(f);
   Terminal_legalize_options terminal;
   terminal.bins_x = terminal.bins_y = 64;  // the inherited placement grid
-  terminal.max_density              = f.options.occupancy.max_density;
-  terminal.padding_sites            = f.options.occupancy.padding_sites;
+  terminal.max_density = f.options.occupancy.max_density;
+  terminal.padding_sites = f.options.occupancy.padding_sites;
   fit_terminal_legalize_grid(f.tech, f.fp, terminal);
   EXPECT_EQ(terminal.bins_x, 4);   // 17 / 0.8 sites wide at least
   EXPECT_EQ(terminal.bins_y, 10);  // two rows tall at least, not one
@@ -476,7 +474,7 @@ TEST(Multirow, TinyCoreBinsAreAtLeastAsTallAsTheTwoRowCells) {
   // The one-row grid the fit used to keep fails on the same frame.
   Fixture rows(104, 21);
   frame(rows);
-  rows.options.occupancy        = occupancy_controls(terminal);
+  rows.options.occupancy = occupancy_controls(terminal);
   rows.options.occupancy.bins_y = 21;
   EXPECT_TRUE(contains(failure(rows), "exceeds the hard bin density cap")) << "one-row bins";
 
@@ -558,10 +556,10 @@ TEST(Multirow, OrderIsWidestFirstThenByNameRegardlessOfInputOrder) {
 TEST(Multirow, AnEmptyWindowFallsBackToTheWholeCore) {
   Fixture f(40, 2);
   f.macro("big", "BLOCK", 30, 2);
-  f.options.window_rows  = 0;
+  f.options.window_rows = 0;
   f.options.window_sites = 4;
   f.cell(0, 0, "big", Status::FIXED);
-  const auto c      = f.cell(2, 0);
+  const auto c = f.cell(2, 0);
   const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
   EXPECT_EQ(f.at(c).x, 3000);
   EXPECT_EQ(report.full_core_scans, 1);
@@ -572,21 +570,21 @@ TEST(Multirow, AnEmptyWindowFallsBackToTheWholeCore) {
 TEST(Multirow, AnchorsSurviveTerminalLegalizationAndReleaseLegally) {
   Fixture f(16, 4);
   f.options.occupancy.bins_x = f.options.occupancy.bins_y = 2;
-  f.options.occupancy.max_density                         = .9;
+  f.options.occupancy.max_density = .9;
   const auto a = f.cell(2, .4), b = f.cell(9, 1.2);
-  const int  xs[] = {2, 3, 9, 10, 5, 2}, ys[] = {0, 1, 1, 2, 0, 1};
+  const int xs[] = {2, 3, 9, 10, 5, 2}, ys[] = {0, 1, 1, 2, 0, 1};
   for (int i = 0; i < 6; ++i) {
     f.cell(xs[i], ys[i], "cell");  // overlapping single-row cells
   }
-  const auto report  = anchor_multirow_cells(f.tech, f.fp, f.options);
+  const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
   const auto anchors = f.fp;
   EXPECT_EQ(f.at(a).y, 0);
   EXPECT_EQ(f.at(b).y, 100);
   EXPECT_EQ(f.at(b).orientation, Orientation::FS);
 
   Terminal_legalize_options terminal;
-  terminal.bins_x      = f.options.occupancy.bins_x;
-  terminal.bins_y      = f.options.occupancy.bins_y;
+  terminal.bins_x = f.options.occupancy.bins_x;
+  terminal.bins_y = f.options.occupancy.bins_y;
   terminal.max_density = f.options.occupancy.max_density;
   ASSERT_NO_THROW(terminal_legalize(f.tech, f.fp, timing::Feedback{}, terminal));
   for (const auto& anchor : report.anchors) {
@@ -610,9 +608,9 @@ TEST(Multirow, ReleaseIsAtomicAndRequiresFixedAnchors) {
 }
 
 TEST(Multirow, OnlyAdmittedMastersAreAnchored) {
-  Fixture    f;
+  Fixture f;
   const auto dom = f.cell(1, 0), wide = f.cell(6, 0, "wide");
-  f.options.admits  = [](std::string_view master) { return master == "dom"; };
+  f.options.admits = [](std::string_view master) { return master == "dom"; };
   const auto before = f.at(wide);
   const auto report = anchor_multirow_cells(f.tech, f.fp, f.options);
   ASSERT_EQ(report.anchors.size(), 1);
@@ -653,12 +651,12 @@ TEST(Multirow, GreedyPackerLimitIsAtomicAndNamed) {
   EXPECT_TRUE(contains(split_sites, "cannot anchor c1 (wide): no free interval of 500 DBU")) << split_sites;
 
   // From other global-placement poses the same frames hold both cells.
-  Fixture    stacked(5, 4);
+  Fixture stacked(5, 4);
   const auto low = stacked.cell(0, 0, "wide"), high = stacked.cell(0, 2, "wide");
   expect_legal(stacked, anchor_multirow_cells(stacked.tech, stacked.fp, stacked.options));
   EXPECT_EQ(stacked.at(low).y, 0);
   EXPECT_EQ(stacked.at(high).y, 200);
-  Fixture    side(10, 2);
+  Fixture side(10, 2);
   const auto left = side.cell(0, 0, "wide"), right = side.cell(5, 0, "wide");
   expect_legal(side, anchor_multirow_cells(side.tech, side.fp, side.options));
   EXPECT_EQ(side.at(left).x, 0);

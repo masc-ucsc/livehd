@@ -51,37 +51,25 @@ void lefwSetVersionCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetVersionCbk
 
 void lefwSetCaseSensitiveCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetCaseSensitiveCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
-void lefwSetNoWireExtensionCbk(::lefwVoidCbkFnType p0) {
-  LefDefParser::lefwSetNoWireExtensionCbk((LefDefParser::lefwVoidCbkFnType)p0);
-}
+void lefwSetNoWireExtensionCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetNoWireExtensionCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
 void lefwSetBusBitCharsCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetBusBitCharsCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
 void lefwSetDividerCharCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetDividerCharCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
-void lefwSetManufacturingGridCbk(::lefwVoidCbkFnType p0) {
-  LefDefParser::lefwSetManufacturingGridCbk((LefDefParser::lefwVoidCbkFnType)p0);
-}
+void lefwSetManufacturingGridCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetManufacturingGridCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
 void lefwSetUseMinSpacingCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetUseMinSpacingCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
-void lefwSetClearanceMeasureCbk(::lefwVoidCbkFnType p0) {
-  LefDefParser::lefwSetClearanceMeasureCbk((LefDefParser::lefwVoidCbkFnType)p0);
-}
+void lefwSetClearanceMeasureCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetClearanceMeasureCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
 void lefwSetUnitsCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetUnitsCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
-void lefwAntennaInputGateAreaCbk(::lefwVoidCbkFnType p0) {
-  LefDefParser::lefwAntennaInputGateAreaCbk((LefDefParser::lefwVoidCbkFnType)p0);
-}
+void lefwAntennaInputGateAreaCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwAntennaInputGateAreaCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
-void lefwAntennaInOutDiffAreaCbk(::lefwVoidCbkFnType p0) {
-  LefDefParser::lefwAntennaInOutDiffAreaCbk((LefDefParser::lefwVoidCbkFnType)p0);
-}
+void lefwAntennaInOutDiffAreaCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwAntennaInOutDiffAreaCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
-void lefwAntennaOutputDiffAreaCbk(::lefwVoidCbkFnType p0) {
-  LefDefParser::lefwAntennaOutputDiffAreaCbk((LefDefParser::lefwVoidCbkFnType)p0);
-}
+void lefwAntennaOutputDiffAreaCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwAntennaOutputDiffAreaCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
 void lefwSetPropDefCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetPropDefCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
@@ -97,9 +85,7 @@ void lefwSetCrossTalkCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetCrossTal
 
 void lefwSetNoiseTableCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetNoiseTableCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
-void lefwSetCorrectionTableCbk(::lefwVoidCbkFnType p0) {
-  LefDefParser::lefwSetCorrectionTableCbk((LefDefParser::lefwVoidCbkFnType)p0);
-}
+void lefwSetCorrectionTableCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetCorrectionTableCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
 void lefwSetSpacingCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetSpacingCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
@@ -121,9 +107,7 @@ void lefwSetExtCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetExtCbk((LefDef
 
 void lefwSetEndLibCbk(::lefwVoidCbkFnType p0) { LefDefParser::lefwSetEndLibCbk((LefDefParser::lefwVoidCbkFnType)p0); }
 
-void lefwSetUnusedCallbacks(::lefwVoidCbkFnType func) {
-  LefDefParser::lefwSetUnusedCallbacks((LefDefParser::lefwVoidCbkFnType)func);
-}
+void lefwSetUnusedCallbacks(::lefwVoidCbkFnType func) { LefDefParser::lefwSetUnusedCallbacks((LefDefParser::lefwVoidCbkFnType)func); }
 
 void lefwSetLogFunction(::LEFI_LOG_FUNCTION p0) { LefDefParser::lefwSetLogFunction(p0); }
 

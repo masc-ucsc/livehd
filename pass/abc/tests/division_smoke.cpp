@@ -40,9 +40,9 @@ TEST(Division, ExhaustiveIndependentOperandSigns) {
           for (int a = 0; a < limit; ++a) {
             const int av = as && a >= limit / 2 ? a - limit : a;
             for (int b = 0; b < limit; ++b) {
-              const int  bv       = bs && b >= limit / 2 ? b - limit : b;
-              const int  expected = bv == 0 ? (av < 0 ? 1 : -1) : av / bv;
-              const auto q        = build_div(kind, 2, ops, bits(a, w), bits(b, w), as, bs);
+              const int bv = bs && b >= limit / 2 ? b - limit : b;
+              const int expected = bv == 0 ? (av < 0 ? 1 : -1) : av / bv;
+              const auto q = build_div(kind, 2, ops, bits(a, w), bits(b, w), as, bs);
               ASSERT_EQ(value(q), static_cast<uint64_t>(expected) & (limit - 1)) << "width=" << w << " a=" << av << " b=" << bv;
             }
           }
@@ -60,6 +60,5 @@ TEST(Division, FullWidthUnsignedAndSignedMinimum) {
       EXPECT_EQ(value(build_div(Adder_kind::rca, 4, ops, bits(a, 64), bits(b, 64), false, false)), a / b);
     }
   }
-  EXPECT_EQ(value(build_div(Adder_kind::rca, 4, ops, bits(uint64_t{1} << 63, 64), bits(UINT64_MAX, 64), true, true)),
-            uint64_t{1} << 63);
+  EXPECT_EQ(value(build_div(Adder_kind::rca, 4, ops, bits(uint64_t{1} << 63, 64), bits(UINT64_MAX, 64), true, true)), uint64_t{1} << 63);
 }

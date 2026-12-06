@@ -6,13 +6,12 @@
 #include <unordered_set>
 
 namespace livehd::lec {
-std::vector<cvc5::Term> expand_cone_definitions(cvc5::TermManager&                                    tm,
-                                                const std::vector<std::pair<cvc5::Term, cvc5::Term>>& definitions,
-                                                const std::vector<cvc5::Term>&                        obligations) {
+std::vector<cvc5::Term> expand_cone_definitions(cvc5::TermManager& tm, const std::vector<std::pair<cvc5::Term, cvc5::Term>>& definitions,
+                                                const std::vector<cvc5::Term>& obligations) {
   using cvc5::Kind;
   using cvc5::Term;
   std::unordered_map<Term, Term> defs, memo;
-  std::unordered_set<Term>       ambiguous, active;
+  std::unordered_set<Term> ambiguous, active;
   for (const auto& [symbol, value] : definitions) {
     if (symbol.getKind() != Kind::CONSTANT || !symbol.getSort().isBitVector() || symbol.getSort() != value.getSort()) {
       continue;
@@ -39,7 +38,7 @@ std::vector<cvc5::Term> expand_cone_definitions(cvc5::TermManager&              
       result = expand(definition->second);
     } else if (term.getNumChildren() != 0) {
       std::vector<Term> children;
-      bool              changed = false;
+      bool changed = false;
       for (const auto& child : term) {
         children.push_back(expand(child));
         changed |= children.back() != child;
@@ -48,8 +47,8 @@ std::vector<cvc5::Term> expand_cone_definitions(cvc5::TermManager&              
         result = term.hasOp() ? tm.mkTerm(term.getOp(), children) : tm.mkTerm(term.getKind(), children);
       }
       if (result.getKind() == Kind::SELECT) {
-        const Term                         address = result[1];
-        Term                               array   = result[0];
+        const Term address = result[1];
+        Term array = result[0];
         std::vector<std::pair<Term, Term>> stores;
         while (array.getKind() == Kind::STORE) {
           stores.emplace_back(array[1], array[2]);

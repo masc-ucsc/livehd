@@ -17,18 +17,18 @@ public:
   Tmap_cache(std::string directory, uint64_t salt, uint64_t max_bytes, std::function<bool(std::string_view)> admission = {});
   ~Tmap_cache();
   Region_cache* regions() const { return cache.get(); }
-  bool          save();
-  bool          invalid() const { return invalid_snapshot; }
-  bool          refused() const { return resource_refused; }
+  bool save();
+  bool invalid() const { return invalid_snapshot; }
+  bool refused() const { return resource_refused; }
 
 private:
-  std::filesystem::path                 root, pending;
-  std::unique_ptr<Region_cache>         cache;
-  uint64_t                              byte_limit;
+  std::filesystem::path root, pending;
+  std::unique_ptr<Region_cache> cache;
+  uint64_t byte_limit;
   std::function<bool(std::string_view)> admission;
-  bool                                  invalid_snapshot = false, resource_refused = false;
-  bool                                  admit();
-  std::filesystem::path                 make_generation();
-  std::string                           inventory(const std::filesystem::path& directory);
+  bool invalid_snapshot = false, resource_refused = false;
+  bool admit();
+  std::filesystem::path make_generation();
+  std::string inventory(const std::filesystem::path& directory);
 };
 }  // namespace livehd::synth

@@ -18,7 +18,7 @@ namespace livehd::binary_message {
 // including exact solver coordinates. Never transfer a pointer or a handle.
 struct Encoder {
   std::string bytes;
-  void        raw(const void* data, size_t n) {
+  void raw(const void* data, size_t n) {
     if (n) {
       bytes.append(static_cast<const char*>(data), n);
     }
@@ -26,7 +26,7 @@ struct Encoder {
 };
 struct Decoder {
   std::string_view bytes;
-  void             raw(void* data, size_t n) {
+  void raw(void* data, size_t n) {
     if (n > bytes.size()) {
       throw std::runtime_error("short binary message");
     }

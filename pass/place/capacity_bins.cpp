@@ -25,14 +25,14 @@ double Capacity_bins::total_capacity() const {
 bool Capacity_bins::fits(const Ann_place& a, const Ann_place* b, double limit) const {
   bool ok = true;
   each(footprint(a), [&](size_t bin, double area) {
-    const auto&  tile   = bins[bin];
-    const double other  = b ? overlap(footprint(*b), tile.bounds) : 0;
-    ok                 &= tile.after + area + other <= limit * tile.capacity + epsilon;
+    const auto& tile = bins[bin];
+    const double other = b ? overlap(footprint(*b), tile.bounds) : 0;
+    ok &= tile.after + area + other <= limit * tile.capacity + epsilon;
   });
   if (b) {
     each(footprint(*b), [&](size_t bin, double area) {
-      const auto& tile  = bins[bin];
-      ok               &= tile.after + area + overlap(footprint(a), tile.bounds) <= limit * tile.capacity + epsilon;
+      const auto& tile = bins[bin];
+      ok &= tile.after + area + overlap(footprint(a), tile.bounds) <= limit * tile.capacity + epsilon;
     });
   }
   return ok;

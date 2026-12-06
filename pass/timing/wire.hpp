@@ -21,7 +21,7 @@ namespace livehd::timing::fast {
 
 struct Wire_edge {
   uint32_t from = 0, to = 0;
-  float    resistance_ohm = 0;
+  float resistance_ohm = 0;
 };
 
 class Elmore {
@@ -36,9 +36,9 @@ public:
   [[nodiscard]] float impulse_ps2(uint32_t node) const { return impulse_[node]; }
 
 private:
-  uint32_t              root_ = 0;
+  uint32_t root_ = 0;
   std::vector<uint32_t> start_, adjacent_edge_, order_, parent_, parent_edge_;
-  std::vector<float>    load_, delay_, ldelay_, beta_, impulse_, parent_res_;
+  std::vector<float> load_, delay_, ldelay_, beta_, impulse_, parent_res_;
 };
 
 }  // namespace livehd::timing::fast

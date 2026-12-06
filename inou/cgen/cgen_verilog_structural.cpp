@@ -24,8 +24,7 @@ std::optional<int64_t> Cgen_verilog::structural_shift_amount(const hhds::Node_cl
     return std::nullopt;
   }
   const auto& value = gu::const_of(b);
-  if (!value.is_numeric() || !value.is_just_i64() || value.has_unknowns() || value.to_just_i64() < 0
-      || value.to_just_i64() > (int64_t{1} << 20)) {
+  if (!value.is_numeric() || !value.is_just_i64() || value.has_unknowns() || value.to_just_i64() < 0 || value.to_just_i64() > (int64_t{1} << 20)) {
     return std::nullopt;
   }
   return value.to_just_i64();
@@ -102,11 +101,11 @@ std::string Cgen_verilog::structural_range(const hhds::Pin_class& pin, int width
     // An instance pin connection keeps the sized-hex literal the procedural
     // emitter prints for a fully known constant (`1'h1`), not a bit concatenation.
     uint64_t value = 0;
-    bool     known = true;
+    bool known = true;
     for (int bit = 0; bit < width && known; ++bit) {
-      const auto text  = structural_bit(pin, low + bit);
-      known            = text != "1'bx";
-      value           |= (text == "1'b1" ? uint64_t{1} : uint64_t{0}) << bit;
+      const auto text = structural_bit(pin, low + bit);
+      known = text != "1'bx";
+      value |= (text == "1'b1" ? uint64_t{1} : uint64_t{0}) << bit;
     }
     if (known) {
       return absl::StrCat(width, "'h", absl::Hex(value));
@@ -147,18 +146,18 @@ void Cgen_verilog::create_structural_wiring(std::shared_ptr<File_output> fout, h
     if (op == Ntype_op::Sub || op == Ntype_op::Memory || !node.has_out_edges()) {
       continue;
     }
-    const auto               pin   = node.get_driver_pin(0);
-    const int                width = std::max(1, decl_bits_of(pin));
+    const auto pin = node.get_driver_pin(0);
+    const int width = std::max(1, decl_bits_of(pin));
     std::vector<std::string> bits(static_cast<size_t>(width));  // least significant first
     if (op == Ntype_op::Get_mask) {
-      const auto source      = gu::get_driver_of_sink_name(node, "a");
+      const auto source = gu::get_driver_of_sink_name(node, "a");
       const auto [low, high] = *gu::bit_range(node);
       for (int bit = 0; bit < width; ++bit) {
         bits[bit] = bit < high - low ? structural_bit(source, low + bit) : "1'b0";
       }
     } else if (op == Ntype_op::Sext) {
       const auto source = gu::get_driver_of_sink_name(node, "a");
-      const auto keep   = gu::const_of(gu::get_driver_of_sink_name(node, "b")).to_just_i64();
+      const auto keep = gu::const_of(gu::get_driver_of_sink_name(node, "b")).to_just_i64();
       for (int bit = 0; bit < width; ++bit) {
         bits[bit] = structural_bit(source, keep > 0 ? std::min<int64_t>(bit, keep - 1) : bit);
       }
@@ -203,13 +202,13 @@ void Cgen_verilog::create_structural_wiring(std::shared_ptr<File_output> fout, h
   }
   const auto io = graph->get_io();
   for (const auto& decl : io->get_output_pin_decls()) {
-    const auto sink   = graph->get_output_pin(decl.name);
+    const auto sink = graph->get_output_pin(decl.name);
     const auto driver = sink.is_invalid() ? hhds::Pin_class{} : get_driver(sink);
     if (driver.is_invalid()) {
       continue;
     }
-    const auto name       = get_scaped_name(decl.name);
-    const int  width      = gu::bits_of(sink, *io, decl.name);
+    const auto name = get_scaped_name(decl.name);
+    const int width = gu::bits_of(sink, *io, decl.name);
     const auto expression = structural_range(driver, width);
     if (name != expression) {
       note_src(fout, driver.get_master_node());

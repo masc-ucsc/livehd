@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "bitfuzz.hpp"
 
@@ -76,14 +76,14 @@ constexpr int32_t kSentinelBits = 32768;
 
 struct Snap {
   hhds::Node_class node;
-  hhds::Pin_class  pin;
-  std::string      name;
-  Ntype_op         op       = Ntype_op::Invalid;
-  int32_t          bits     = 0;
-  bool             unsign   = true;
-  bool             is_state = false;
-  bool             restored = false;
-  bool             cyclic   = false;
+  hhds::Pin_class pin;
+  std::string name;
+  Ntype_op op = Ntype_op::Invalid;
+  int32_t bits = 0;
+  bool unsign = true;
+  bool is_state = false;
+  bool restored = false;
+  bool cyclic = false;
 };
 
 // Every driver pin this pass is allowed to strip.
@@ -149,12 +149,12 @@ struct Snap {
         continue;  // already unannotated: nothing to strip, nothing to check
       }
       Snap s;
-      s.node     = node;
-      s.pin      = dpin;
-      s.name     = gu::wire_name(dpin);
-      s.op       = op;
-      s.bits     = bits;
-      s.unsign   = gu::is_unsign(dpin);
+      s.node = node;
+      s.pin = dpin;
+      s.name = gu::wire_name(dpin);
+      s.op = op;
+      s.bits = bits;
+      s.unsign = gu::is_unsign(dpin);
       s.is_state = is_state;
       out.push_back(std::move(s));
     }
@@ -300,7 +300,7 @@ Stats fuzz(const std::shared_ptr<hhds::Graph>& g, const Options& opts) {
       for (auto* s : roots) {
         restore(*s);
         s->restored = true;
-        s->cyclic   = cyclic;
+        s->cyclic = cyclic;
         ++st.repaired;
       }
       ++st.repair_rounds;
@@ -319,13 +319,13 @@ Stats fuzz(const std::shared_ptr<hhds::Graph>& g, const Options& opts) {
 
   for (const auto& s : snaps) {
     Finding f;
-    f.pin        = s.name;
-    f.op         = std::string{Ntype::get_name(s.op)};
-    f.was_bits   = s.bits;
+    f.pin = s.name;
+    f.op = std::string{Ntype::get_name(s.op)};
+    f.was_bits = s.bits;
     f.was_unsign = s.unsign;
-    f.is_state   = s.is_state;
-    f.no_rule    = has_no_inference_rule(s.op);
-    f.cyclic     = s.cyclic;
+    f.is_state = s.is_state;
+    f.no_rule = has_no_inference_rule(s.op);
+    f.cyclic = s.cyclic;
 
     if (s.pin.is_invalid() || s.node.is_invalid()) {
       f.kind = "vanished";
@@ -335,8 +335,8 @@ Stats fuzz(const std::shared_ptr<hhds::Graph>& g, const Options& opts) {
     }
 
     const auto now = gu::bits_of(s.pin);
-    f.now_bits     = now;
-    f.now_unsign   = gu::is_unsign(s.pin);
+    f.now_bits = now;
+    f.now_unsign = gu::is_unsign(s.pin);
 
     if (s.restored || is_pathological(now)) {
       f.kind = "unrecovered";

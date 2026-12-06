@@ -30,7 +30,7 @@ Steiner_topology steiner_topology(const std::vector<Steiner_location>& pins) {
     throw std::invalid_argument("Steiner topology requires pins");
   }
   std::map<Steiner_location, size_t> vertices;
-  constexpr auto                     limit = std::numeric_limits<int>::max() / 4;
+  constexpr auto limit = std::numeric_limits<int>::max() / 4;
   for (const auto& p : pins) {
     if (p.first < -limit || p.first > limit || p.second < -limit || p.second > limit) {
       throw std::invalid_argument("coordinates exceed FLUTE integer range");
@@ -55,7 +55,7 @@ Steiner_topology steiner_topology(const std::vector<Steiner_location>& pins) {
     return out;
   }
   initialize_flute_tables();
-  auto                                                 tree = flute::flute(xs.size(), xs.data(), ys.data(), 3);
+  auto tree = flute::flute(xs.size(), xs.data(), ys.data(), 3);
   // Keep ownership across allocations/validation failures below.
   std::unique_ptr<flute::Branch, decltype(&std::free)> branches(tree.branch, &std::free);
   if (!branches || tree.deg != static_cast<int>(xs.size())) {
@@ -73,8 +73,8 @@ Steiner_topology steiner_topology(const std::vector<Steiner_location>& pins) {
     if (a.n < 0 || a.n >= 2 * tree.deg - 2) {
       throw std::runtime_error("invalid FLUTE branch index");
     }
-    const auto& b  = tree.branch[a.n];
-    const auto  ai = vertex({a.x, a.y}), bi = vertex({b.x, b.y});
+    const auto& b = tree.branch[a.n];
+    const auto ai = vertex({a.x, a.y}), bi = vertex({b.x, b.y});
     if (ai != bi) {
       out.edges.emplace_back(std::min(ai, bi), std::max(ai, bi));
     }
@@ -97,18 +97,17 @@ std::vector<std::vector<size_t>> detail::timing_neighbors(const std::vector<Stei
   if (count <= 512) {
     std::vector<size_t> order(count);
     std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-      return std::pair{locations[a].second, locations[a].first} < std::pair{locations[b].second, locations[b].first};
-    });
+    std::sort(order.begin(), order.end(),
+              [&](size_t a, size_t b) { return std::pair{locations[a].second, locations[a].first} < std::pair{locations[b].second, locations[b].first}; });
     std::vector<std::vector<size_t>> neighbors(count);
-    std::vector<int64_t>             upper_right(count, std::numeric_limits<int64_t>::max());
-    std::vector<int64_t>             upper_left(count, std::numeric_limits<int64_t>::min());
+    std::vector<int64_t> upper_right(count, std::numeric_limits<int64_t>::max());
+    std::vector<int64_t> upper_left(count, std::numeric_limits<int64_t>::min());
     for (size_t idx = 0; idx < count; ++idx) {
       const auto n = order[idx];
       const auto x = locations[n].first;
       for (size_t i = 0; i < idx; ++i) {
         const auto below = order[i];
-        const auto bx    = locations[below].first;
+        const auto bx = locations[below].first;
         if (bx <= x && x < upper_right[below]) {
           neighbors[below].push_back(n);
           upper_right[below] = x;
@@ -120,7 +119,7 @@ std::vector<std::vector<size_t>> detail::timing_neighbors(const std::vector<Stei
       int64_t right = std::numeric_limits<int64_t>::max(), left = std::numeric_limits<int64_t>::min();
       for (size_t i = idx; i > 0; --i) {
         const auto below = order[i - 1];
-        const auto bx    = locations[below].first;
+        const auto bx = locations[below].first;
         if (x <= bx && bx < right) {
           neighbors[n].push_back(below);
           right = bx;
@@ -143,15 +142,14 @@ std::vector<std::vector<size_t>> detail::timing_neighbors(const std::vector<Stei
   for (size_t i = 0; i < count; ++i) {
     x_rank[i] = std::lower_bound(xs.begin(), xs.end(), locations[i].first) - xs.begin();
   }
-  std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
-    return std::pair{locations[a].second, locations[a].first} < std::pair{locations[b].second, locations[b].first};
-  });
+  std::sort(order.begin(), order.end(),
+            [&](size_t a, size_t b) { return std::pair{locations[a].second, locations[a].first} < std::pair{locations[b].second, locations[b].first}; });
   size_t base = 1;
   while (base < xs.size()) {
     base *= 2;
   }
   std::vector<size_t> tree(2 * base);
-  const auto          latest = [&](size_t left, size_t right) {
+  const auto latest = [&](size_t left, size_t right) {
     size_t stamp = 0;
     for (left += base, right += base; left < right; left /= 2, right /= 2) {
       if (left & 1) {
@@ -167,14 +165,14 @@ std::vector<std::vector<size_t>> detail::timing_neighbors(const std::vector<Stei
   // Separated rows can expose quadratically many visible pairs. Preserve
   // previous inputs exactly, but bound work before trying a spatial fallback
   // on larger nets. Count both directed sweeps in the budget.
-  size_t                           visible_edges = 0;
-  const size_t                     edge_budget   = count <= 1000 ? std::numeric_limits<size_t>::max() : 64 * count;
+  size_t visible_edges = 0;
+  const size_t edge_budget = count <= 1000 ? std::numeric_limits<size_t>::max() : 64 * count;
   for (bool reverse : {false, true}) {
     std::fill(tree.begin(), tree.end(), 0);
     for (size_t step = 0; step < count; ++step) {
-      const size_t n    = order[reverse ? count - step - 1 : step];
-      const size_t x    = x_rank[n];
-      size_t       left = latest(0, x), right = latest(x, xs.size());
+      const size_t n = order[reverse ? count - step - 1 : step];
+      const size_t x = x_rank[n];
+      size_t left = latest(0, x), right = latest(x, xs.size());
       // The newest visible point in each quadrant bounds the next query.
       // Merge the quadrants by sweep time, reproducing the old scan's order.
       while (left || right) {
@@ -191,7 +189,7 @@ std::vector<std::vector<size_t>> detail::timing_neighbors(const std::vector<Stei
         }
       }
       size_t node = base + x;
-      tree[node]  = step + 1;
+      tree[node] = step + 1;
       while ((node /= 2) != 0) {
         tree[node] = std::max(tree[2 * node], tree[2 * node + 1]);
       }
@@ -205,7 +203,7 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
     throw std::invalid_argument("timing Steiner topology requires a valid driver");
   }
   std::map<Steiner_location, size_t> vertices;
-  constexpr auto                     limit = std::numeric_limits<int>::max() / 4;
+  constexpr auto limit = std::numeric_limits<int>::max() / 4;
   for (const auto& p : pins) {
     if (p.first < -limit || p.first > limit || p.second < -limit || p.second > limit) {
       throw std::invalid_argument("coordinates exceed Steiner integer range");
@@ -233,18 +231,18 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
   // Alpha weights distance already traveled from the driver. An unrooted
   // minimum-length tree can leave distant sinks behind long shared RC trunks.
   // The 0.3 balance matches the placement estimator used for independent STA.
-  using Search         = std::tuple<float, size_t, size_t, int64_t, size_t>;
+  using Search = std::tuple<float, size_t, size_t, int64_t, size_t>;
   std::priority_queue<Search, std::vector<Search>, std::greater<Search>> search;
-  std::vector<float>                                                     weights(count, std::numeric_limits<float>::infinity());
-  std::vector<size_t>                                                    generations(count);
-  std::vector<bool>                                                      visited(count);
-  std::vector<std::vector<size_t>>                                       adjacent(count);
-  const auto                                                             connect = [&](size_t a, size_t b) {
+  std::vector<float> weights(count, std::numeric_limits<float>::infinity());
+  std::vector<size_t> generations(count);
+  std::vector<bool> visited(count);
+  std::vector<std::vector<size_t>> adjacent(count);
+  const auto connect = [&](size_t a, size_t b) {
     adjacent[a].push_back(b);
     adjacent[b].push_back(a);
   };
   const size_t root = out.terminals[driver];
-  weights[root]     = 0;
+  weights[root] = 0;
   search.emplace(0, root, root, 0, 0);
   size_t reached = 0;
   while (!search.empty()) {
@@ -262,8 +260,8 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
       if (visited[next]) {
         continue;
       }
-      const auto  edge_length = distance(node, next);
-      const float cost        = edge_length + 0.3F * length;
+      const auto edge_length = distance(node, next);
+      const float cost = edge_length + 0.3F * length;
       if (cost <= weights[next]) {
         weights[next] = cost;
         search.emplace(cost, node, next, length + edge_length, ++generations[next]);
@@ -276,20 +274,18 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
   // Share the longest common rectilinear portion of two incident branches.
   // This never increases driver-to-sink path length and reduces wire load.
   struct Candidate {
-    int64_t          gain;
+    int64_t gain;
     Steiner_location point;
-    size_t           node, first, second, generation;
-    bool             operator<(const Candidate& other) const {
-      return std::tie(gain, point, node) < std::tie(other.gain, other.point, other.node);
-    }
+    size_t node, first, second, generation;
+    bool operator<(const Candidate& other) const { return std::tie(gain, point, node) < std::tie(other.gain, other.point, other.node); }
   };
   std::priority_queue<Candidate> candidates;
   generations.assign(count, 0);
-  size_t       branch_work   = 0;
+  size_t branch_work = 0;
   const size_t branch_budget = count <= 1000 ? std::numeric_limits<size_t>::max() : 1024 * count;
-  const auto   refresh       = [&](size_t node) {
-    const auto  center = out.locations[node];
-    Candidate   best{0, center, node, node, node, ++generations[node]};
+  const auto refresh = [&](size_t node) {
+    const auto center = out.locations[node];
+    Candidate best{0, center, node, node, node, ++generations[node]};
     const auto& links = adjacent[node];
     for (size_t i = links.size(); i > 0; --i) {
       const auto a = out.locations[links[i - 1]];
@@ -297,14 +293,14 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
         if (++branch_work > branch_budget) {
           throw std::length_error("timing Steiner branch sharing exceeds work bound");
         }
-        const auto             b = out.locations[links[j - 1]];
+        const auto b = out.locations[links[j - 1]];
         const Steiner_location point{std::clamp(center.first, std::min(a.first, b.first), std::max(a.first, b.first)),
                                      std::clamp(center.second, std::min(a.second, b.second), std::max(a.second, b.second))};
-        const auto             gain = std::abs(point.first - center.first) + std::abs(point.second - center.second);
+        const auto gain = std::abs(point.first - center.first) + std::abs(point.second - center.second);
         if (gain > best.gain) {
-          best.gain   = gain;
-          best.point  = point;
-          best.first  = links[i - 1];
+          best.gain = gain;
+          best.point = point;
+          best.first = links[i - 1];
           best.second = links[j - 1];
         }
       }
@@ -366,14 +362,14 @@ static Steiner_tree build_steiner_tree(const std::vector<Point>& points) {
   if (points.empty() || points.size() > std::numeric_limits<unsigned>::max() / 4) {
     throw std::invalid_argument("invalid Steiner terminal count");
   }
-  Steiner_tree                            result;
+  Steiner_tree result;
   std::map<std::pair<int, int>, unsigned> indices;
-  const auto                              vertex = [&](Point p) {
+  const auto vertex = [&](Point p) {
     if (!std::isfinite(p.first) || !std::isfinite(p.second) || std::abs(p.first) > std::numeric_limits<int>::max() / 4.0
         || std::abs(p.second) > std::numeric_limits<int>::max() / 4.0) {
       throw std::invalid_argument("invalid Steiner coordinate");
     }
-    const auto key         = std::pair{int(std::llround(p.first)), int(std::llround(p.second))};
+    const auto key = std::pair{int(std::llround(p.first)), int(std::llround(p.second))};
     const auto [it, added] = indices.emplace(key, result.points.size());
     if (added) {
       result.points.emplace_back(key.first, key.second);
@@ -399,17 +395,16 @@ static Steiner_tree build_steiner_tree(const std::vector<Point>& points) {
       double xl = std::numeric_limits<double>::infinity(), yl = xl, xh = -xl, yh = -xl;
       for (size_t i = begin; i < end; ++i) {
         const auto p = result.points[terminals[i]];
-        xl           = std::min(xl, p.first);
-        xh           = std::max(xh, p.first);
-        yl           = std::min(yl, p.second);
-        yh           = std::max(yh, p.second);
+        xl = std::min(xl, p.first);
+        xh = std::max(xh, p.first);
+        yl = std::min(yl, p.second);
+        yh = std::max(yh, p.second);
       }
-      const bool x   = xh - xl >= yh - yl;
+      const bool x = xh - xl >= yh - yl;
       const auto mid = begin + (end - begin) / 2;
       std::nth_element(terminals.begin() + begin, terminals.begin() + mid, terminals.begin() + end, [&](unsigned a, unsigned b) {
         const auto pa = result.points[a], pb = result.points[b];
-        return x ? std::tie(pa.first, pa.second) < std::tie(pb.first, pb.second)
-                 : std::tie(pa.second, pa.first) < std::tie(pb.second, pb.first);
+        return x ? std::tie(pa.first, pa.second) < std::tie(pb.first, pb.second) : std::tie(pa.second, pa.first) < std::tie(pb.second, pb.first);
       });
       const auto a = self(self, begin, mid), b = self(self, mid, end);
       const auto hub = vertex({(xl + xh) / 2, (yl + yh) / 2});
@@ -437,8 +432,8 @@ static Steiner_tree build_steiner_tree(const std::vector<Point>& points) {
   for (const auto& [ai, bi] : tree.edges) {
     const auto& [ax, ay] = tree.locations[ai];
     const auto& [bx, by] = tree.locations[bi];
-    const auto a         = vertex({double(ax), double(ay)});
-    const auto b         = vertex({double(bx), double(by)});
+    const auto a = vertex({double(ax), double(ay)});
+    const auto b = vertex({double(bx), double(by)});
     result.edges.emplace_back(a, b);
   }
   return result;
@@ -452,13 +447,13 @@ Steiner_tree steiner_tree(const std::vector<Point>& points) {
     return build_steiner_tree(points);
   }
   struct Entry {
-    uint64_t           hash = 0;
+    uint64_t hash = 0;
     std::vector<Point> points;
-    Steiner_tree       tree;
+    Steiner_tree tree;
   };
   thread_local std::array<Entry, 16> cache;
-  thread_local size_t                next = 0;
-  uint64_t                           hash = 14695981039346656037ULL ^ points.size();
+  thread_local size_t next = 0;
+  uint64_t hash = 14695981039346656037ULL ^ points.size();
   for (const auto& [x, y] : points) {
     hash = (hash ^ std::bit_cast<uint64_t>(x)) * 1099511628211ULL;
     hash = (hash ^ std::bit_cast<uint64_t>(y)) * 1099511628211ULL;
@@ -468,11 +463,11 @@ Steiner_tree steiner_tree(const std::vector<Point>& points) {
       return entry.tree;
     }
   }
-  auto  tree   = build_steiner_tree(points);
-  auto& entry  = cache[next++ % cache.size()];
-  entry.hash   = hash;
+  auto tree = build_steiner_tree(points);
+  auto& entry = cache[next++ % cache.size()];
+  entry.hash = hash;
   entry.points = points;
-  entry.tree   = tree;
+  entry.tree = tree;
   return tree;
 }
 }  // namespace livehd::placement

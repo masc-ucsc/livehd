@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The cost profiles of the aegraph (todo/livehd/2a-aegraph.html, milestone I): pass/aegraph/cost/<profile>.cost.
@@ -39,49 +39,49 @@ inline constexpr int64_t kMaxPrice = int64_t{1} << 20;
 
 // One operand of the node being priced.
 struct Operand {
-  uint32_t bank     = 0;      // the sink bank / pin id (operands come in ascending order)
-  int64_t  width    = 0;      // bits
-  bool     is_const = false;  // a fully known constant that fits an int64
-  int64_t  value    = 0;      // valid when is_const
+  uint32_t bank = 0;      // the sink bank / pin id (operands come in ascending order)
+  int64_t width = 0;      // bits
+  bool is_const = false;  // a fully known constant that fits an int64
+  int64_t value = 0;      // valid when is_const
 };
 
 // A compiled expression.
 struct Code {
   enum class Kind : uint8_t { num, W, A, Wmax, Wsum, N, Nmax, bound, call };
-  Kind                   kind  = Kind::num;
-  int64_t                num   = 0;  // num: the value; bound: the binding index
-  const rt::ex::Builtin* fn    = nullptr;
-  std::vector<Code>      args;
-  int                    line  = 0;
+  Kind kind = Kind::num;
+  int64_t num = 0;  // num: the value; bound: the binding index
+  const rt::ex::Builtin* fn = nullptr;
+  std::vector<Code> args;
+  int line = 0;
 };
 
 struct Item {
   enum class Kind : uint8_t { any, konst, rest };
-  Kind        kind = Kind::any;
+  Kind kind = Kind::any;
   std::string name;  // konst: the binder ("" = unnamed)
-  int         bind = -1;
+  int bind = -1;
 };
 
 struct Entry {
-  Ntype_op          op = Ntype_op::Invalid;
-  bool              any_op = false;      // `_`
-  bool              has_items = false;   // `(OP item...)` form
+  Ntype_op op = Ntype_op::Invalid;
+  bool any_op = false;     // `_`
+  bool has_items = false;  // `(OP item...)` form
   std::vector<Item> items;
-  bool              has_rest = false;
-  std::vector<std::string> binds;        // binder names, by index
+  bool has_rest = false;
+  std::vector<std::string> binds;  // binder names, by index
   std::vector<Code> whens;
-  Code              price;
-  std::string       doc;
-  int               line = 0;
+  Code price;
+  std::string doc;
+  int line = 0;
 };
 
 struct Profile {
-  std::string        name;
-  int64_t            default_width = 32;
-  std::string        doc;
+  std::string name;
+  int64_t default_width = 32;
+  std::string doc;
   std::vector<Entry> entries;
-  std::string        path;
-  int                line = 0;
+  std::string path;
+  int line = 0;
 };
 
 using Diags = std::vector<std::string>;  // "file:line: error: message"

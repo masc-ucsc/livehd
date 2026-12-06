@@ -5,15 +5,15 @@
 
 namespace livehd::usyn {
 struct Representation_candidate {
-  Xsignal     signal;
+  Xsignal signal;
   std::string representation;
 };
 struct Representation_result {
-  Status                                status = Status::invalid;
+  Status status = Status::invalid;
   std::vector<Representation_candidate> candidates;
-  uint64_t                              bdd_nodes = 0, sop_cubes = 0, dsd_blocks = 0;
-  uint64_t                              rejected = 0;
-  bool                                  limited  = false;
+  uint64_t bdd_nodes = 0, sop_cubes = 0, dsd_blocks = 0;
+  uint64_t rejected = 0;
+  bool limited = false;
 };
 // Total-function alternatives on the identical ordered independent basis:
 // bounded disjoint-support decomposition, signed SOPs of f and ~f, and a
@@ -22,6 +22,5 @@ struct Representation_result {
 // canonical or exhaustive decomposition algorithm.
 // <=8 inputs, <=64 SOP literals, <=128 BDD nodes. No wide SOP expansion or care
 // assumptions. Every completed candidate is exhaustively checked before return.
-Representation_result represent_function(Xag& graph, const Truth_table& function, std::span<const Xsignal> inputs, Budget& work,
-                                         uint32_t max_nodes = 2000000);
+Representation_result represent_function(Xag& graph, const Truth_table& function, std::span<const Xsignal> inputs, Budget& work, uint32_t max_nodes = 2000000);
 }  // namespace livehd::usyn

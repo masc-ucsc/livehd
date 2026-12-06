@@ -1,5 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for
-//  details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_ssa.hpp"
 
@@ -34,8 +33,7 @@ namespace {
 // A field spelled like a type is quoted (`U0`). Inside a dotted leaf name the
 // quotes are dropped (unless it holds whitespace), so every reader agrees.
 std::string_view unquote_field(std::string_view f) {
-  if (f.size() >= 2 && f.front() == '`' && f.back() == '`'
-      && std::none_of(f.begin(), f.end(), [](unsigned char c) { return std::isspace(c) != 0; })) {
+  if (f.size() >= 2 && f.front() == '`' && f.back() == '`' && std::none_of(f.begin(), f.end(), [](unsigned char c) { return std::isspace(c) != 0; })) {
     return f.substr(1, f.size() - 2);
   }
   return f;
@@ -48,9 +46,7 @@ std::string_view unquote_field(std::string_view f) {
 // in range; the caller excludes declare + store-as-tuple_set from versioning.)
 // Excluded: if, for, while, func_*, stmts, io, top, ref, const, tuple_*,
 // attr_*, cassert, type_*, and all type-leaf nodes.
-constexpr bool stmt_has_dest(Lnast_ntype::Lnast_ntype_int t) {
-  return t >= Lnast_ntype::Lnast_ntype_dp_assign && t <= Lnast_ntype::Lnast_ntype_ge;
-}
+constexpr bool stmt_has_dest(Lnast_ntype::Lnast_ntype_int t) { return t >= Lnast_ntype::Lnast_ntype_dp_assign && t <= Lnast_ntype::Lnast_ntype_ge; }
 
 // Statement kinds whose subtree is a SEPARATE name scope or pure name/type
 // structure — the ONLY statements process_child copies verbatim. Everything
@@ -68,35 +64,34 @@ constexpr bool stmt_has_dest(Lnast_ntype::Lnast_ntype_int t) {
 //    rename_map must not leak in (func_call is handled separately — its
 //    ARGUMENTS are reads of this scope).
 constexpr bool stmt_is_scope_barrier(Lnast_ntype::Lnast_ntype_int t) {
-  return Lnast_ntype::is_declare(t) || Lnast_ntype::is_type_spec(t) || Lnast_ntype::is_io(t) || Lnast_ntype::is_for(t)
-         || Lnast_ntype::is_while(t) || Lnast_ntype::is_func_def(t) || Lnast_ntype::is_func_does(t)
-         || Lnast_ntype::is_func_equals(t) || Lnast_ntype::is_func_in(t) || Lnast_ntype::is_func_has(t)
-         || Lnast_ntype::is_func_case(t) || Lnast_ntype::is_func_break(t) || Lnast_ntype::is_func_continue(t)
+  return Lnast_ntype::is_declare(t) || Lnast_ntype::is_type_spec(t) || Lnast_ntype::is_io(t) || Lnast_ntype::is_for(t) || Lnast_ntype::is_while(t)
+         || Lnast_ntype::is_func_def(t) || Lnast_ntype::is_func_does(t) || Lnast_ntype::is_func_equals(t) || Lnast_ntype::is_func_in(t)
+         || Lnast_ntype::is_func_has(t) || Lnast_ntype::is_func_case(t) || Lnast_ntype::is_func_break(t) || Lnast_ntype::is_func_continue(t)
          || Lnast_ntype::is_func_return(t);
 }
 
 // Parse the bits/is_signed from a prim_type_uint/prim_type_sint subtree
 // (or any other type ntype). Returns {bits=0, is_signed=true} on miss.
 struct Type_info {
-  int32_t              bits      = 0;
-  bool                 is_signed = true;
-  Io_kind              kind      = Io_kind::none;
-  Io_sig               sig       = Io_sig::none;  // `Clock`/`Reset` (kind == boolean)
-  bool                 has_range = false;         // explicit `int(min,max)` bounds (both known, fit i64)
-  int64_t              range_min = 0;
-  int64_t              range_max = 0;
+  int32_t bits = 0;
+  bool is_signed = true;
+  Io_kind kind = Io_kind::none;
+  Io_sig sig = Io_sig::none;  // `Clock`/`Reset` (kind == boolean)
+  bool has_range = false;     // explicit `int(min,max)` bounds (both known, fit i64)
+  int64_t range_min = 0;
+  int64_t range_max = 0;
   // Both bounds known but past an i64 (see Lnast_io_entry::wide_range_min).
-  std::optional<Dlop>  wide_range_min;
-  std::optional<Dlop>  wide_range_max;
+  std::optional<Dlop> wide_range_min;
+  std::optional<Dlop> wide_range_max;
   // `[N]T` port: packed bus of N lanes (see Lnast_io_entry).
-  int64_t              array_size  = 0;
-  int32_t              elem_bits   = 0;
-  bool                 elem_signed = false;
-  bool                 elem_bool   = false;
+  int64_t array_size = 0;
+  int32_t elem_bits = 0;
+  bool elem_signed = false;
+  bool elem_bool = false;
   std::vector<int64_t> inner_dims;  // `[N][M]T`: {M} (Lnast_io_entry::inner_dims)
   // Deferred generic-width bound leaves (see Lnast_io_entry::bound_max_text).
-  std::string          bound_max_text;
-  std::string          bound_min_text;
+  std::string bound_max_text;
+  std::string bound_min_text;
 };
 Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid) {
   Type_info ti;
@@ -109,7 +104,7 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
     // packed, unsigned N*W-bit bus; the element type rides separately so tolg
     // can register the lane view (signed lanes need their own sign).
     auto elem_nid = lnast->get_first_child(type_nid);
-    auto len_nid  = elem_nid.is_invalid() ? elem_nid : lnast->get_sibling_next(elem_nid);
+    auto len_nid = elem_nid.is_invalid() ? elem_nid : lnast->get_sibling_next(elem_nid);
     if (elem_nid.is_invalid() || len_nid.is_invalid()) {
       return ti;
     }
@@ -117,7 +112,7 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
     // bound leaves, which the specializer folds and patches into the element.
     auto et = type_info_from(lnast, elem_nid);
     if (et.kind == Io_kind::boolean) {
-      et.bits      = 1;
+      et.bits = 1;
       et.is_signed = false;
     }
     ti.bound_max_text = et.bound_max_text;
@@ -141,23 +136,20 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
     // caps its width the same way (prp2lnast kMaxIntTypeWidth).
     const int64_t total_bits = n * static_cast<int64_t>(et.bits);
     if (total_bits <= 0 || total_bits > std::numeric_limits<int32_t>::max()) {
-      livehd::diag::sink().emit(
-          livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                   .code     = "width-too-large",
-                                   .category = "bitwidth",
-                                   .pass     = "upass.ssa",
-                                   .message  = std::format("array port packed width {} x {} bits is out of range (1..{})",
-                                                           n,
-                                                           et.bits,
-                                                           std::numeric_limits<int32_t>::max()),
-                                   .span     = lnast->span_of(len_nid)});
+      livehd::diag::sink().emit(livehd::diag::Diagnostic{
+          .severity = livehd::diag::Severity::error,
+          .code = "width-too-large",
+          .category = "bitwidth",
+          .pass = "upass.ssa",
+          .message = std::format("array port packed width {} x {} bits is out of range (1..{})", n, et.bits, std::numeric_limits<int32_t>::max()),
+          .span = lnast->span_of(len_nid)});
       return Type_info{};
     }
-    ti.kind        = Io_kind::integer;
-    ti.array_size  = n;
-    ti.elem_bits   = et.bits;
+    ti.kind = Io_kind::integer;
+    ti.array_size = n;
+    ti.elem_bits = et.bits;
     ti.elem_signed = et.is_signed;
-    ti.elem_bool   = et.kind == Io_kind::boolean;
+    ti.elem_bool = et.kind == Io_kind::boolean;
     if (et.array_size > 0) {
       // `[N][M]T`: the element is itself a packed row. Keep its dims, so the
       // port is not mistaken for N lanes of one wide integer, and the LEAF's
@@ -165,9 +157,9 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
       ti.inner_dims.push_back(et.array_size);
       ti.inner_dims.insert(ti.inner_dims.end(), et.inner_dims.begin(), et.inner_dims.end());
       ti.elem_signed = et.elem_signed;
-      ti.elem_bool   = et.elem_bool;
+      ti.elem_bool = et.elem_bool;
     }
-    ti.bits      = static_cast<int32_t>(total_bits);
+    ti.bits = static_cast<int32_t>(total_bits);
     ti.is_signed = false;
     return ti;
   }
@@ -178,9 +170,7 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
   if (Lnast_ntype::is_prim_type_clock_or_reset(tty)) {
     // `Clock`/`Reset`/`Clear`: a 1-bit Bool-shaped port that binds by type.
     ti.kind = Io_kind::boolean;
-    ti.sig  = Lnast_ntype::is_prim_type_clock(tty)   ? Io_sig::clock
-              : Lnast_ntype::is_prim_type_clear(tty) ? Io_sig::clear
-                                                     : Io_sig::reset;
+    ti.sig = Lnast_ntype::is_prim_type_clock(tty) ? Io_sig::clock : Lnast_ntype::is_prim_type_clear(tty) ? Io_sig::clear : Io_sig::reset;
     return ti;
   }
   if (Lnast_ntype::is_prim_type_string(tty)) {
@@ -188,17 +178,17 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
     return ti;
   }
   if (Lnast_ntype::is_prim_type_int(tty)) {
-    ti.kind                     = Io_kind::integer;
+    ti.kind = Io_kind::integer;
     // Canonical integer: derive bits/signed from the (max,min)
     // range children ("nil" = unbounded). signed ⇐ min<0; bits ⇐ both known.
-    auto                max_nid = lnast->get_first_child(type_nid);
+    auto max_nid = lnast->get_first_child(type_nid);
     std::optional<Dlop> max_v;
     std::optional<Dlop> min_v;
     // 2f-generic_port_width — a REF bound (a deferred generic width, e.g.
     // `unsigned(bits=N * 4)` on a generic lambda's port): keep both leaves'
     // text for the specializer; bits stays 0 so nothing reads a 1-bit port.
     if (!max_nid.is_invalid()) {
-      const auto min_n   = lnast->get_sibling_next(max_nid);
+      const auto min_n = lnast->get_sibling_next(max_nid);
       const bool max_ref = Lnast_ntype::is_ref(lnast->get_type(max_nid));
       const bool min_ref = !min_n.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(min_n));
       if (max_ref || min_ref) {
@@ -258,21 +248,20 @@ bool uPass_ssa::is_user_var(std::string_view name) {
 }
 
 // ── copy_subtree ─────────────────────────────────────────────────────────────
-void uPass_ssa::copy_subtree(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst,
-                             const Lnast_nid& dst_parent) {
+void uPass_ssa::copy_subtree(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst, const Lnast_nid& dst_parent) {
   src->copy_subtree(src_nid, *dst, dst_parent);
 }
 
 // ── copy_with_rename ─────────────────────────────────────────────────────────
-void uPass_ssa::copy_with_rename(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst,
-                                 const Lnast_nid& dst_parent, const absl::flat_hash_map<std::string, std::string>& rename_map) {
-  auto      type = src->get_type(src_nid);
+void uPass_ssa::copy_with_rename(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst, const Lnast_nid& dst_parent,
+                                 const absl::flat_hash_map<std::string, std::string>& rename_map) {
+  auto type = src->get_type(src_nid);
   Lnast_nid new_nid;
   if (Lnast_ntype::is_ref(type)) {
     // Heterogeneous lookup: no temporary std::string allocation per ref.
     std::string_view name = src->get_name(src_nid);
-    auto             it   = rename_map.find(name);
-    new_nid               = dst->add_child(dst_parent, type);
+    auto it = rename_map.find(name);
+    new_nid = dst->add_child(dst_parent, type);
     if (it != rename_map.end()) {
       dst->set_name(new_nid, it->second);
     } else {
@@ -319,8 +308,7 @@ void uPass_ssa::copy_with_rename(const std::shared_ptr<Lnast>& src, const Lnast_
 }
 
 // ── run ──────────────────────────────────────────────────────────────────────
-void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::shared_ptr<Lnast>>* all_units_,
-                    bool allow_stream_ssa) {
+void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::shared_ptr<Lnast>>* all_units_, bool allow_stream_ssa) {
   lnast->set_stream_ssa(false);
   lnast->set_stream_ssa_names({});
   auto root = lnast->get_root();
@@ -349,19 +337,19 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   const bool has_stale_ssa = !upass::demote_stale_ssa(*lnast, root).empty();
 
   // ── Detect post-func_extract shape: top must have an 'io' child ──────────
-  bool      found_io    = false;
-  bool      found_stmts = false;
+  bool found_io = false;
+  bool found_stmts = false;
   Lnast_nid io_nid;
   Lnast_nid stmts_nid;
 
   for (auto child : lnast->children(root)) {
     const auto t = lnast->get_type(child);
     if (Lnast_ntype::is_io(t)) {
-      io_nid   = child;
+      io_nid = child;
       found_io = true;
     }
     if (Lnast_ntype::is_stmts(t)) {
-      stmts_nid   = child;
+      stmts_nid = child;
       found_stmts = true;
     }
   }
@@ -381,7 +369,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   Lnast_nid in_tup_nid;
   Lnast_nid out_tup_nid;
   {
-    auto it  = lnast->children(io_nid).begin();
+    auto it = lnast->children(io_nid).begin();
     auto end = lnast->children(io_nid).end();
     if (it != end) {
       in_tup_nid = *it;
@@ -398,10 +386,10 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // when an assign's type slot is a `tuple_add`, expand each field with a
   // dotted-name prefix; otherwise emit one leaf entry.
   using Flat_field = Lnast_io_entry;
-  std::vector<Flat_field>                     flat_inputs;
-  std::vector<Flat_field>                     flat_outputs;
+  std::vector<Flat_field> flat_inputs;
+  std::vector<Flat_field> flat_outputs;
   absl::flat_hash_map<std::string, Lnast_nid> input_slots;
-  bool                                        saw_composite_port = false;
+  bool saw_composite_port = false;
 
   // An `a:[N]T` port's array view, as it stood BEFORE this rebuild. uPass_ssa's
   // own staging io re-emits every leaf as a flat prim_type_int (the packed
@@ -412,10 +400,10 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // bus. Carry the view across the overwrite; the packed width has to agree, so
   // a genuinely changed port cannot inherit a stale one.
   struct Array_view {
-    int64_t              size        = 0;
-    int32_t              elem_bits   = 0;
-    bool                 elem_signed = false;
-    bool                 elem_bool   = false;
+    int64_t size = 0;
+    int32_t elem_bits = 0;
+    bool elem_signed = false;
+    bool elem_bool = false;
     std::vector<int64_t> inner_dims;
   };
   // By VALUE, not by pointer into meta.inputs/meta.outputs: those two vectors
@@ -424,7 +412,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   absl::flat_hash_map<std::string, Array_view> prior_array_view;
   // Likewise a `Clock`/`Reset` port: the staging io re-emits a Bool-kind port
   // with no type child, so a second pass would read it back untyped.
-  absl::flat_hash_map<std::string, Io_sig>     prior_sig;
+  absl::flat_hash_map<std::string, Io_sig> prior_sig;
   for (const auto* v : {&meta.inputs, &meta.outputs}) {
     for (const auto& e : *v) {
       if (e.array_size > 0 && e.elem_bits > 0) {
@@ -439,17 +427,16 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // declarations from the owning unit, including fields of imported types.
   struct Array_type_source {
     std::shared_ptr<Lnast> unit;
-    Lnast_nid              node;
+    Lnast_nid node;
   };
   absl::flat_hash_map<std::string, Array_type_source> array_type;
 
   auto restore_array_view = [&](std::vector<Flat_field>& fields) {
     for (auto& f : fields) {
-      if (const auto sit = prior_sig.find(f.name); sit != prior_sig.end() && f.sig == Io_sig::none && f.bits == 0
-                                                   && f.array_size == 0
-                                                   && (f.kind == Io_kind::none || f.kind == Io_kind::boolean)) {
+      if (const auto sit = prior_sig.find(f.name);
+          sit != prior_sig.end() && f.sig == Io_sig::none && f.bits == 0 && f.array_size == 0 && (f.kind == Io_kind::none || f.kind == Io_kind::boolean)) {
         f.kind = Io_kind::boolean;
-        f.sig  = sit->second;
+        f.sig = sit->second;
       }
       if (f.array_size > 0) {
         continue;
@@ -458,11 +445,11 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       if (it == prior_array_view.end() || it->second.size * it->second.elem_bits != f.bits) {
         continue;
       }
-      f.array_size  = it->second.size;
-      f.elem_bits   = it->second.elem_bits;
+      f.array_size = it->second.size;
+      f.elem_bits = it->second.elem_bits;
       f.elem_signed = it->second.elem_signed;
-      f.elem_bool   = it->second.elem_bool;
-      f.inner_dims  = it->second.inner_dims;
+      f.elem_bool = it->second.elem_bool;
+      f.inner_dims = it->second.inner_dims;
     }
   };
 
@@ -473,7 +460,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   auto read_stages = [&](Lnast_nid st_nid) -> std::pair<int32_t, int32_t> {
     int32_t smin = 0;
     int32_t smax = 0;
-    auto    c    = lnast->get_first_child(st_nid);
+    auto c = lnast->get_first_child(st_nid);
     if (!c.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c))) {
       if (lnast->get_name(c) == "nil") {
         smin = -1;
@@ -497,9 +484,9 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // rebuilt io below re-emits them. Without this a template body that SSA had
   // to rewrite (any reassigned `mut`) lost its depth, and every
   // specialization got latency 0 (`stage[2]` on its result was rejected).
-  std::pair<std::string, std::string>                                   stage_refs_ctx;
+  std::pair<std::string, std::string> stage_refs_ctx;
   absl::flat_hash_map<std::string, std::pair<std::string, std::string>> deferred_stage_refs;  // leaf -> (min, max) text
-  auto                                                                  read_stage_refs = [&](Lnast_nid st_nid) {
+  auto read_stage_refs = [&](Lnast_nid st_nid) {
     auto c = lnast->get_first_child(st_nid);
     if (c.is_invalid()) {
       return;
@@ -530,10 +517,10 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // named-type ports, and every one used to rescan the same statements.
   struct Named_type {
     std::shared_ptr<Lnast> unit;
-    std::string            member;
+    std::string member;
   };
   absl::flat_hash_map<std::string_view, std::shared_ptr<Lnast>> units_by_name;
-  const auto                                                    unit_named = [&](std::string_view name) -> std::shared_ptr<Lnast> {
+  const auto unit_named = [&](std::string_view name) -> std::shared_ptr<Lnast> {
     if (units_by_name.empty()) {
       for (const auto& ex : *all_units_) {
         if (ex != nullptr) {
@@ -565,7 +552,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // Per unit: type name -> its `declare(<member>, <type>, 'type')`.
   absl::flat_hash_map<const Lnast*, absl::flat_hash_map<std::string, Lnast_nid>> type_decls;
   const auto type_decl_of = [&](const Named_type& nt) -> Lnast_nid {
-    const auto& ex       = *nt.unit;
+    const auto& ex = *nt.unit;
     auto [cached, fresh] = type_decls.try_emplace(&ex);
     if (fresh) {
       if (const auto stmts = first_stmts(ex); !stmts.is_invalid()) {
@@ -576,8 +563,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
           const auto n_nid = ex.get_first_child(stmt);
           const auto t_nid = n_nid.is_invalid() ? n_nid : ex.get_sibling_next(n_nid);
           const auto m_nid = t_nid.is_invalid() ? t_nid : ex.get_sibling_next(t_nid);
-          if (!m_nid.is_invalid() && Lnast_ntype::is_ref(ex.get_type(n_nid)) && Lnast_ntype::is_const(ex.get_type(m_nid))
-              && ex.get_name(m_nid) == "type") {
+          if (!m_nid.is_invalid() && Lnast_ntype::is_ref(ex.get_type(n_nid)) && Lnast_ntype::is_const(ex.get_type(m_nid)) && ex.get_name(m_nid) == "type") {
             cached->second.try_emplace(std::string(ex.get_name(n_nid)), stmt);
           }
         }
@@ -589,10 +575,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // Another unit exports only its `pub type`s. A unit that is loaded but does
   // not export the member is a user error (`why`); a unit that is not loaded
   // here says nothing.
-  const auto imported = [&](const std::shared_ptr<Lnast>& unit,
-                            std::string                   member,
-                            std::string_view              spelled,
-                            std::string&                  why) -> std::optional<Named_type> {
+  const auto imported = [&](const std::shared_ptr<Lnast>& unit, std::string member, std::string_view spelled, std::string& why) -> std::optional<Named_type> {
     if (unit == nullptr) {
       return std::nullopt;
     }
@@ -606,9 +589,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         }
       }
       Named_type nt{unit, member};
-      why = type_decl_of(nt).is_invalid()
-                ? std::format("`{}` is not a type (`{}` declares no `type {}`)", spelled, unit->get_top_module_name(), member)
-                : std::format("type `{}` of `{}` is not `pub`", member, unit->get_top_module_name());
+      why = type_decl_of(nt).is_invalid() ? std::format("`{}` is not a type (`{}` declares no `type {}`)", spelled, unit->get_top_module_name(), member)
+                                          : std::format("type `{}` of `{}` is not `pub`", member, unit->get_top_module_name());
       return std::nullopt;
     }
     return Named_type{unit, std::move(member)};
@@ -616,18 +598,17 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // (context unit, spelled name) -> (the type, or why it is not one).
   absl::flat_hash_map<std::pair<const Lnast*, std::string>, std::pair<std::optional<Named_type>, std::string>> resolved_types;
 
-  const auto resolve_named_type
-      = [&](const std::shared_ptr<Lnast>& ctx, const std::string& type_name, std::string& why) -> std::optional<Named_type> {
+  const auto resolve_named_type = [&](const std::shared_ptr<Lnast>& ctx, const std::string& type_name, std::string& why) -> std::optional<Named_type> {
     if (all_units_ == nullptr || ctx == nullptr) {
       return std::nullopt;
     }
-    auto [cached, fresh]   = resolved_types.try_emplace(std::pair<const Lnast*, std::string>{ctx.get(), type_name});
+    auto [cached, fresh] = resolved_types.try_emplace(std::pair<const Lnast*, std::string>{ctx.get(), type_name});
     auto& [result, reason] = cached->second;
     if (fresh) {
       if (const auto dot = type_name.rfind('.'); dot != std::string::npos) {
         const auto binding = type_name.substr(0, dot);
-        const auto text    = import_text_of(*ctx, binding);
-        result             = imported(unit_named(text ? *text : binding), type_name.substr(dot + 1), type_name, reason);
+        const auto text = import_text_of(*ctx, binding);
+        result = imported(unit_named(text ? *text : binding), type_name.substr(dot + 1), type_name, reason);
       } else if (const auto text = import_text_of(*ctx, type_name)) {
         if (const auto mdot = text->rfind('.'); mdot != std::string::npos) {
           result = imported(unit_named(std::string_view(*text).substr(0, mdot)), text->substr(mdot + 1), type_name, reason);
@@ -657,27 +638,11 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // another named type recurses in the scope of the unit that declares it).
   // `ti` receives a scalar alias's type instead. False when the name resolves
   // to nothing; `why` then says why when that is a user error.
-  std::function<bool(const std::shared_ptr<Lnast>&,
-                     const std::string&,
-                     const std::string&,
-                     bool,
-                     std::vector<Flat_field>&,
-                     int32_t,
-                     int32_t,
-                     Type_info&,
-                     int,
+  std::function<bool(const std::shared_ptr<Lnast>&, const std::string&, const std::string&, bool, std::vector<Flat_field>&, int32_t, int32_t, Type_info&, int,
                      std::string&)>
       expand_named_type;
-  expand_named_type = [&](const std::shared_ptr<Lnast>& ctx,
-                          const std::string&            type_name,
-                          const std::string&            full,
-                          bool                          expand_tuple,
-                          std::vector<Flat_field>&      out,
-                          int32_t                       smin,
-                          int32_t                       smax,
-                          Type_info&                    ti,
-                          int                           depth,
-                          std::string&                  why) -> bool {
+  expand_named_type = [&](const std::shared_ptr<Lnast>& ctx, const std::string& type_name, const std::string& full, bool expand_tuple,
+                          std::vector<Flat_field>& out, int32_t smin, int32_t smax, Type_info& ti, int depth, std::string& why) -> bool {
     const auto nt = depth < 16 ? resolve_named_type(ctx, type_name, why) : std::nullopt;
     if (!nt) {
       // `const Color = enum(…)` binds a value, not a `type`, but it is a type
@@ -690,15 +655,15 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         return false;
       }
       const auto& ex = *enc->unit;
-      ti             = type_info_from(enc->unit, ex.get_sibling_next(ex.get_first_child(type_decl_of(*enc))));
+      ti = type_info_from(enc->unit, ex.get_sibling_next(ex.get_first_child(type_decl_of(*enc))));
       return ti.kind != Io_kind::none;
     }
     const auto decl = type_decl_of(*nt);
     if (decl.is_invalid()) {
       return false;
     }
-    const auto& ex    = *nt->unit;
-    const auto  t_nid = ex.get_sibling_next(ex.get_first_child(decl));
+    const auto& ex = *nt->unit;
+    const auto t_nid = ex.get_sibling_next(ex.get_first_child(decl));
     if (Lnast_ntype::is_ref(ex.get_type(t_nid))) {  // an alias of another named type
       return expand_named_type(nt->unit, std::string(ex.get_name(t_nid)), full, expand_tuple, out, smin, smax, ti, depth + 1, why);
     }
@@ -716,23 +681,22 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       return true;  // a tuple type left whole (a named `self`)
     }
     const auto field_prefix = nt->member + ".";
-    bool       any          = false;
+    bool any = false;
     // The rows follow the declare; a named field's `attr_set(<f>, 'typename',
     // …)` sits among them.
-    for (auto row = ex.get_sibling_next(decl);
-         !row.is_invalid() && (Lnast_ntype::is_type_spec(ex.get_type(row)) || Lnast_ntype::is_attr_set(ex.get_type(row)));
+    for (auto row = ex.get_sibling_next(decl); !row.is_invalid() && (Lnast_ntype::is_type_spec(ex.get_type(row)) || Lnast_ntype::is_attr_set(ex.get_type(row)));
          row = ex.get_sibling_next(row)) {
       if (!Lnast_ntype::is_type_spec(ex.get_type(row))) {
         continue;
       }
       const auto f_nid = ex.get_first_child(row);
-      const auto f_ty  = f_nid.is_invalid() ? f_nid : ex.get_sibling_next(f_nid);
+      const auto f_ty = f_nid.is_invalid() ? f_nid : ex.get_sibling_next(f_nid);
       if (f_ty.is_invalid() || !ex.get_name(f_nid).starts_with(field_prefix)) {
         continue;
       }
-      any                 = true;
-      const auto leaf     = full + "." + std::string(ex.get_name(f_nid).substr(field_prefix.size()));
-      Type_info  field_ti = type_info_from(nt->unit, f_ty);
+      any = true;
+      const auto leaf = full + "." + std::string(ex.get_name(f_nid).substr(field_prefix.size()));
+      Type_info field_ti = type_info_from(nt->unit, f_ty);
       if (Lnast_ntype::is_comp_type_array(ex.get_type(f_ty))) {
         array_type.insert_or_assign(leaf, Array_type_source{nt->unit, f_ty});
       }
@@ -746,14 +710,14 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       }
       // Exactly the leaf the inline spelling (`x:(v:[2]u4, s:s3)`) flattens to.
       out.push_back({leaf, field_ti.bits, field_ti.is_signed, false, false, field_ti.kind, smin, smax, {}});
-      out.back().array_size     = field_ti.array_size;
-      out.back().elem_bits      = field_ti.elem_bits;
-      out.back().elem_signed    = field_ti.elem_signed;
-      out.back().elem_bool      = field_ti.elem_bool;
-      out.back().inner_dims     = field_ti.inner_dims;
-      out.back().has_range      = field_ti.has_range;
-      out.back().range_min      = field_ti.range_min;
-      out.back().range_max      = field_ti.range_max;
+      out.back().array_size = field_ti.array_size;
+      out.back().elem_bits = field_ti.elem_bits;
+      out.back().elem_signed = field_ti.elem_signed;
+      out.back().elem_bool = field_ti.elem_bool;
+      out.back().inner_dims = field_ti.inner_dims;
+      out.back().has_range = field_ti.has_range;
+      out.back().range_min = field_ti.range_min;
+      out.back().range_max = field_ti.range_max;
       out.back().wide_range_min = std::move(field_ti.wide_range_min);
       out.back().wide_range_max = std::move(field_ti.wide_range_max);
     }
@@ -781,12 +745,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       }
     }
   };
-  flatten_assign = [&](Lnast_nid                assign_nid,
-                       const std::string&       prefix,
-                       bool                     collect_is_ref,
-                       std::vector<Flat_field>& out,
-                       int32_t                  inh_smin,
-                       int32_t                  inh_smax) {
+  flatten_assign = [&](Lnast_nid assign_nid, const std::string& prefix, bool collect_is_ref, std::vector<Flat_field>& out, int32_t inh_smin, int32_t inh_smax) {
     if (!Lnast_ntype::is_store(lnast->get_type(assign_nid))) {
       return;
     }
@@ -794,11 +753,11 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     // a named tuple type) inherits the deferred generic depth in force when it
     // was pushed; the guard restores the enclosing one on every exit.
     struct Stage_refs_scope {
-      std::pair<std::string, std::string>&                                   ctx;
+      std::pair<std::string, std::string>& ctx;
       absl::flat_hash_map<std::string, std::pair<std::string, std::string>>& map;
-      std::vector<Flat_field>&                                               leaves;
-      size_t                                                                 first;
-      std::pair<std::string, std::string>                                    saved;
+      std::vector<Flat_field>& leaves;
+      size_t first;
+      std::pair<std::string, std::string> saved;
       ~Stage_refs_scope() {
         if (!ctx.first.empty()) {
           for (size_t i = first; i < leaves.size(); ++i) {
@@ -823,9 +782,9 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     if (!prefix.empty()) {
       leaf_name = std::string(unquote_field(leaf_name));
     }
-    auto full      = prefix.empty() ? leaf_name : prefix + "." + leaf_name;
+    auto full = prefix.empty() ? leaf_name : prefix + "." + leaf_name;
 
-    auto rhs_nid  = lnast->get_sibling_next(name_nid);
+    auto rhs_nid = lnast->get_sibling_next(name_nid);
     auto type_nid = rhs_nid.is_invalid() ? rhs_nid : lnast->get_sibling_next(rhs_nid);
 
     // The trailing stages(min,max) annotation either follows the
@@ -841,7 +800,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // A type may still FOLLOW the stages child: trees are append-only, so
       // the generic specializer injects `-> (r:T@[N])`'s concrete type after
       // the re-emitted stages slot (store(r, nil, stages, prim_type_int)).
-      auto after           = lnast->get_sibling_next(type_nid);
+      auto after = lnast->get_sibling_next(type_nid);
       if (!after.is_invalid() && !Lnast_ntype::is_stages(lnast->get_type(after))) {
         type_nid = after;
       } else {
@@ -865,12 +824,12 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       if (collect_is_ref && prefix.empty() && leaf_name == "self") {
         const auto msg = std::format("`self` cannot use an inline tuple type in `{}`", lnast->get_top_module_name());
         livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                           .code     = "self-inline-type",
+                                                           .code = "self-inline-type",
                                                            .category = "type",
-                                                           .pass     = "upass.ssa",
-                                                           .message  = msg,
-                                                           .span     = lnast->span_of(type_nid),
-                                                           .hint     = "declare the tuple as a named type and use `self:Name`"});
+                                                           .pass = "upass.ssa",
+                                                           .message = msg,
+                                                           .span = lnast->span_of(type_nid),
+                                                           .hint = "declare the tuple as a named type and use `self:Name`"});
         throw std::runtime_error(msg);
       }
       const auto first = out.size();
@@ -882,15 +841,13 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     }
 
     bool is_ref = false;
-    if (collect_is_ref && !rhs_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(rhs_nid))
-        && lnast->get_name(rhs_nid) == "ref") {
+    if (collect_is_ref && !rhs_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(rhs_nid)) && lnast->get_name(rhs_nid) == "ref") {
       is_ref = true;
     }
     // Var-arg param: the default-value slot carries the `...`
     // sentinel (mirrors the `ref` marker above). Only meaningful on an input.
     bool is_vararg = false;
-    if (collect_is_ref && !rhs_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(rhs_nid))
-        && lnast->get_name(rhs_nid) == "...") {
+    if (collect_is_ref && !rhs_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(rhs_nid)) && lnast->get_name(rhs_nid) == "...") {
       is_vararg = true;
     }
     // Input DEFAULT (`comb f(in1:u4, in2=3)`, todo 3g E): the slot carries the
@@ -898,8 +855,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     // io_meta.has_default so the comb inliner tolerates an omitted arg (and
     // skips the prologue when the arg is provided).
     bool has_default = false;
-    if (collect_is_ref && !rhs_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(rhs_nid))
-        && lnast->get_name(rhs_nid) == "__default") {
+    if (collect_is_ref && !rhs_nid.is_invalid() && Lnast_ntype::is_const(lnast->get_type(rhs_nid)) && lnast->get_name(rhs_nid) == "__default") {
       has_default = true;
     }
     // A NAMED type annotation (`self:t1`, `x:Point`) arrives as a
@@ -909,7 +865,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     if (!type_nid.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(type_nid))) {
       type_name = std::string(lnast->get_name(type_nid));
     }
-    auto        ti   = type_info_from(lnast, type_nid);
+    auto ti = type_info_from(lnast, type_nid);
     // A NAMED port type -- a scalar alias (`type Elem_T = u4`, `pk.Byte`) or a
     // tuple type (`type Req_t = (…)`) -- is harvested HERE from the raw `ref`:
     // without it the port harvested width-less (`input signed a`, one SIGNED
@@ -919,25 +875,24 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     // for the specializer.
     const auto& gens = lnast->get_generics();
     if (ti.kind == Io_kind::none && !type_name.empty() && std::find(gens.begin(), gens.end(), type_name) == gens.end()) {
-      const bool  keep_whole = collect_is_ref && prefix.empty() && leaf_name == "self";
-      const auto  before     = out.size();
+      const bool keep_whole = collect_is_ref && prefix.empty() && leaf_name == "self";
+      const auto before = out.size();
       std::string why;
-      if (expand_named_type(lnast, type_name, full, !keep_whole, out, smin, smax, ti, 0, why) && ti.kind == Io_kind::none
-          && out.size() != before) {
+      if (expand_named_type(lnast, type_name, full, !keep_whole, out, smin, smax, ti, 0, why) && ti.kind == Io_kind::none && out.size() != before) {
         inherit_default(full, rhs_nid, out, before);
         return;  // the tuple's leaves replace the port
       }
       if (!why.empty()) {
         // Without this the port would harvest width-less (`input signed a`).
-        livehd::diag::sink().emit(livehd::diag::Diagnostic{
-            .severity = livehd::diag::Severity::error,
-            .code     = "unknown-type",
-            .category = "type",
-            .pass     = "upass.ssa",
-            .message  = std::format("port `{}` of `{}`: {}", full, lnast->get_top_module_name(), why),
-            .span     = lnast->span_of(type_nid).is_null() ? lnast->span_of_nearest(assign_nid) : lnast->span_of(type_nid),
-            .hint     = "import a `pub type` of that unit, or declare the type here; a port type needs a width (an integer, "
-                        "a tuple of typed fields, or an enum without payloads)"});
+        livehd::diag::sink().emit(
+            livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                     .code = "unknown-type",
+                                     .category = "type",
+                                     .pass = "upass.ssa",
+                                     .message = std::format("port `{}` of `{}`: {}", full, lnast->get_top_module_name(), why),
+                                     .span = lnast->span_of(type_nid).is_null() ? lnast->span_of_nearest(assign_nid) : lnast->span_of(type_nid),
+                                     .hint = "import a `pub type` of that unit, or declare the type here; a port type needs a width (an integer, "
+                                             "a tuple of typed fields, or an enum without payloads)"});
         throw std::runtime_error(why);
       }
     }
@@ -950,20 +905,18 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // (`input signed v`, one bit) and silently drop every lane.
       for (auto lvl = type_nid; !lnast->is_template() && Lnast_ntype::is_comp_type_array(lnast->get_type(lvl));) {
         const auto elem = lnast->get_first_child(lvl);
-        const auto dim  = elem.is_invalid() ? elem : lnast->get_sibling_next(elem);
+        const auto dim = elem.is_invalid() ? elem : lnast->get_sibling_next(elem);
         if (!dim.is_invalid() && !(Lnast_ntype::is_const(lnast->get_type(dim)) && upass::array_dim_lanes(lnast->get_name(dim)))) {
-          const auto msg = std::format("the dimension of array port `{}` of `{}` is not a compile-time constant",
-                                       full,
-                                       lnast->get_top_module_name());
-          livehd::diag::sink().emit(livehd::diag::Diagnostic{
-              .severity = livehd::diag::Severity::error,
-              .code     = "array-port-dim-not-comptime",
-              .category = "type",
-              .pass     = "upass.ssa",
-              .message  = msg,
-              .span     = lnast->span_of_nearest(assign_nid),
-              .hint     = "size a port with a literal, a `comptime const`, or an expression over the lambda's generic "
-                          "parameters (`[N+1]`)"});
+          const auto msg = std::format("the dimension of array port `{}` of `{}` is not a compile-time constant", full, lnast->get_top_module_name());
+          livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                             .code = "array-port-dim-not-comptime",
+                                                             .category = "type",
+                                                             .pass = "upass.ssa",
+                                                             .message = msg,
+                                                             .span = lnast->span_of_nearest(assign_nid),
+                                                             .hint
+                                                             = "size a port with a literal, a `comptime const`, or an expression over the lambda's generic "
+                                                               "parameters (`[N+1]`)"});
           throw std::runtime_error(msg);
         }
         if (elem.is_invalid()) {
@@ -972,25 +925,24 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         lvl = elem;
       }
     }
-    if (collect_is_ref && rhs_nid.is_valid()
-        && !(Lnast_ntype::is_const(lnast->get_type(rhs_nid)) && lnast->get_name(rhs_nid) == "nil")) {
+    if (collect_is_ref && rhs_nid.is_valid() && !(Lnast_ntype::is_const(lnast->get_type(rhs_nid)) && lnast->get_name(rhs_nid) == "nil")) {
       input_slots.emplace(full, rhs_nid);
     }
     out.push_back({full, ti.bits, ti.is_signed, is_ref, is_vararg, ti.kind, smin, smax, std::move(type_name)});
-    out.back().array_size     = ti.array_size;
-    out.back().elem_bits      = ti.elem_bits;
-    out.back().elem_signed    = ti.elem_signed;
-    out.back().elem_bool      = ti.elem_bool;
-    out.back().inner_dims     = ti.inner_dims;
-    out.back().has_range      = ti.has_range;
-    out.back().range_min      = ti.range_min;
-    out.back().range_max      = ti.range_max;
+    out.back().array_size = ti.array_size;
+    out.back().elem_bits = ti.elem_bits;
+    out.back().elem_signed = ti.elem_signed;
+    out.back().elem_bool = ti.elem_bool;
+    out.back().inner_dims = ti.inner_dims;
+    out.back().has_range = ti.has_range;
+    out.back().range_min = ti.range_min;
+    out.back().range_max = ti.range_max;
     out.back().wide_range_min = std::move(ti.wide_range_min);
     out.back().wide_range_max = std::move(ti.wide_range_max);
-    out.back().has_default    = has_default;
+    out.back().has_default = has_default;
     out.back().bound_max_text = ti.bound_max_text;
     out.back().bound_min_text = ti.bound_min_text;
-    out.back().sig            = ti.sig;
+    out.back().sig = ti.sig;
   };
 
   if (!in_tup_nid.is_invalid()) {
@@ -1027,13 +979,13 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     }
   }
   meta.invalidate_index();
-  meta.inputs  = flat_inputs;
+  meta.inputs = flat_inputs;
   meta.outputs = flat_outputs;
 
   // ── Build staging tree with SSA renaming ─────────────────────────────────
   auto staging_body = lnast->forest()->create_tree_temp(std::format("ssa-{}", lnast->get_top_module_name()));
-  auto staging      = std::make_shared<Lnast>(staging_body, lnast->get_top_module_name());
-  auto new_root     = staging->set_root(Lnast_ntype::create_top());
+  auto staging = std::make_shared<Lnast>(staging_body, lnast->get_top_module_name());
+  auto new_root = staging->set_root(Lnast_ntype::create_top());
   // Module anchor: replace_body swaps the whole tree — re-stamp the
   // unit-declaration id (func_extract put it on the source root; the id
   // lives in `lnast`'s locator, which survives replace_body).
@@ -1043,7 +995,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
 
   // Re-emit the io node with flattened leaf entries (no nested tuple_add
   // type subtree). Width/signedness for each entry come from io_meta.
-  auto new_io       = staging->add_child(new_root, Lnast_ntype::create_io());
+  auto new_io = staging->add_child(new_root, Lnast_ntype::create_io());
   auto emit_section = [&](const std::vector<Flat_field>& fields, bool is_input) {
     auto tup = staging->add_child(new_io, Lnast_ntype::create_tuple_add());
     for (const auto& f : fields) {
@@ -1059,10 +1011,9 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       if (!lnast->is_verilog_origin() && f.sig != Io_sig::none) {
         // Specialization clones the structural IO tree, not its old io_meta.
         // Keep signal classes there so a Clock cannot become an untyped port.
-        staging->add_child(a,
-                           f.sig == Io_sig::clock   ? Lnast_ntype::create_prim_type_clock()
-                           : f.sig == Io_sig::clear ? Lnast_ntype::create_prim_type_clear()
-                                                    : Lnast_ntype::create_prim_type_reset());
+        staging->add_child(a, f.sig == Io_sig::clock   ? Lnast_ntype::create_prim_type_clock()
+                              : f.sig == Io_sig::clear ? Lnast_ntype::create_prim_type_clear()
+                                                       : Lnast_ntype::create_prim_type_reset());
       } else if (f.kind == Io_kind::boolean) {
         staging->add_child(a, Lnast_ntype::create_prim_type_bool());
       } else if (const auto ait = array_type.find(f.name); ait != array_type.end()) {
@@ -1080,8 +1031,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         // rebuild so the specializer's in-place patch
         // (clone_template_specialized) still finds the ref leaves.
         auto leaf = [](const std::string& txt) {
-          const bool lit
-              = txt.empty() || txt == "nil" || txt.front() == '-' || std::isdigit(static_cast<unsigned char>(txt.front())) != 0;
+          const bool lit = txt.empty() || txt == "nil" || txt.front() == '-' || std::isdigit(static_cast<unsigned char>(txt.front())) != 0;
           return lit ? Lnast_node::create_const(txt.empty() ? "nil" : txt) : Lnast_node::create_ref(txt);
         };
         auto ty = staging->add_child(a, Lnast_ntype::create_prim_type_int());
@@ -1135,7 +1085,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     // Names bound as a comptime entity — `declare/attr_set(name, …, mode)` with
     // a non-value mode (`type`/`enum`/`fun`, not mut/const/reg/stage). `enum E`
     // and a value `const e` are NOT a collision (different namespaces).
-    absl::flat_hash_set<std::string>      type_names;
+    absl::flat_hash_set<std::string> type_names;
     std::function<void(const Lnast_nid&)> collect_types = [&](const Lnast_nid& nid) {
       const auto t = lnast->get_type(nid);
       if (Lnast_ntype::is_declare(t) || Lnast_ntype::is_attr_set(t)) {
@@ -1158,14 +1108,14 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     collect_types(stmts_nid);
 
     absl::flat_hash_map<std::string, std::string> first_spelling;  // folded base → first spelling
-    absl::flat_hash_set<std::string>              warned;          // folds already reported
+    absl::flat_hash_set<std::string> warned;                       // folds already reported
 
     auto note = [&](std::string_view name, const Lnast_nid& at) {
       const auto base = base_of(name);
       if (base.empty() || !is_user_var(base) || type_names.contains(base)) {
         return;
       }
-      auto        fold = str_tools::ascii_fold(base);
+      auto fold = str_tools::ascii_fold(base);
       const auto& kept = first_spelling.try_emplace(fold, base).first->second;
       if (kept == base || warned.contains(fold)) {
         return;  // identical spelling, or already reported this fold
@@ -1174,16 +1124,14 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       const auto msg = std::format(
           "variables `{}` and `{}` differ only in letter case; "
           "Pyrope is case sensitive, but this feels wrong",
-          kept,
-          base);
-      livehd::diag::sink().emit(
-          livehd::diag::Diagnostic{.severity = livehd::diag::Severity::warning,
-                                   .code     = "name-case-collision",
-                                   .category = "name",
-                                   .pass     = "upass.ssa",
-                                   .message  = msg,
-                                   .span = lnast->span_of_nearest(at),  // IO-seed anchor (io_nid) may lack a srcid; walk up to one
-                                   .hint = "rename one of them if they were meant to be the same variable"});
+          kept, base);
+      livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::warning,
+                                                         .code = "name-case-collision",
+                                                         .category = "name",
+                                                         .pass = "upass.ssa",
+                                                         .message = msg,
+                                                         .span = lnast->span_of_nearest(at),  // IO-seed anchor (io_nid) may lack a srcid; walk up to one
+                                                         .hint = "rename one of them if they were meant to be the same variable"});
     };
 
     // Seed with IO port base names: an input `Foo` and a local `foo` used to
@@ -1218,8 +1166,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // lookup — the hot inner loop walks 1M+ refs and reads these via views,
   // never paying for a std::string temporary on the read path.
   absl::flat_hash_map<std::string, std::string> rename_map;  // base → current SSA name
-  absl::flat_hash_map<std::string, int>         ssa_count;   // version counter
-  absl::flat_hash_set<std::string>              seen_lhs;    // first-seen tracker
+  absl::flat_hash_map<std::string, int> ssa_count;           // version counter
+  absl::flat_hash_set<std::string> seen_lhs;                 // first-seen tracker
 
   // Reg-declared names are NEVER SSA-versioned: every read of a reg
   // sees the flop's q (Verilog `<=` semantics) regardless of program order,
@@ -1248,8 +1196,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     if (c2.is_invalid() || !Lnast_ntype::is_const(lnast->get_type(c2))) {
       continue;
     }
-    auto       mode    = lnast->get_name(c2);
-    const bool is_reg  = (mode == "reg" || mode.starts_with("reg "));
+    auto mode = lnast->get_name(c2);
+    const bool is_reg = (mode == "reg" || mode.starts_with("reg "));
     const bool is_wire = (mode == "wire" || mode.starts_with("wire "));
     if (is_reg || is_wire) {
       reg_names.emplace(lnast->get_name(c0));
@@ -1280,8 +1228,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // its pending temp is dropped (subsequent set_masks fall back to q — the
   // prior behavior, no regression).
   if (!reg_only_names.empty()) {
-    auto is_temp_ref
-        = [&](const Lnast_nid& nid) { return Lnast_ntype::is_ref(lnast->get_type(nid)) && !is_user_var(lnast->get_name(nid)); };
+    auto is_temp_ref = [&](const Lnast_nid& nid) { return Lnast_ntype::is_ref(lnast->get_type(nid)) && !is_user_var(lnast->get_name(nid)); };
     // Reg names a subtree (re)writes via a 2-child store, recursively.
     std::function<void(const Lnast_nid&, absl::flat_hash_set<std::string>&)> collect_reg_writes
         = [&](const Lnast_nid& sub, absl::flat_hash_set<std::string>& out) {
@@ -1303,7 +1250,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
                 // children: result, base, mask, value — rewrite base when it
                 // reads a reg that already has an in-flight next-state temp
                 // this scope.
-                auto res  = lnast->get_first_child(c);
+                auto res = lnast->get_first_child(c);
                 auto base = res.is_invalid() ? res : lnast->get_sibling_next(res);
                 if (!base.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(base))) {
                   auto bn = lnast->get_name(base);
@@ -1343,8 +1290,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
                     }
                   }
                 }
-              } else if (Lnast_ntype::is_if_like(ct) || Lnast_ntype::is_for(ct) || Lnast_ntype::is_while(ct)
-                         || Lnast_ntype::is_tick(ct)) {
+              } else if (Lnast_ntype::is_if_like(ct) || Lnast_ntype::is_for(ct) || Lnast_ntype::is_while(ct) || Lnast_ntype::is_tick(ct)) {
                 absl::flat_hash_set<std::string> rw;
                 collect_reg_writes(c, rw);
                 for (auto sub : lnast->children(c)) {
@@ -1429,7 +1375,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   absl::flat_hash_set<std::string> port_in_leaf;   // full input leaf names ("ar.x")
   absl::flat_hash_set<std::string> port_out_leaf;  // full output leaf names ("p.q")
   absl::flat_hash_set<std::string> port_prefix;    // every proper prefix ("ar"; "p","p.q" for "p.q.a")
-  auto                             register_port_leaf = [&](const std::string& nm, bool is_in) {
+  auto register_port_leaf = [&](const std::string& nm, bool is_in) {
     if (nm.find('.') == std::string::npos) {
       return;  // scalar port — already a plain leaf, nothing to flatten
     }
@@ -1455,7 +1401,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // value, a dynamic field/index, or a write that does not resolve to an output
   // leaf. This is deliberately a conservative syntax check; a false negative
   // costs one legacy rebuild but cannot change semantics.
-  bool        needs_tuple_port_rewrite = false;
+  bool needs_tuple_port_rewrite = false;
   std::string tuple_rewrite_reason;
   if (has_tuple_ports) {
     absl::flat_hash_map<std::string, std::string> stream_alias_path;
@@ -1474,15 +1420,15 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       const auto parent = nid.parent();
       if (parent.is_invalid()) {
         needs_tuple_port_rewrite = true;
-        tuple_rewrite_reason     = std::format("{} has no parent", lnast->get_name(nid));
+        tuple_rewrite_reason = std::format("{} has no parent", lnast->get_name(nid));
         break;
       }
       std::vector<Lnast_nid> kids;
       for (const auto& kid : lnast->children(parent)) {
         kids.push_back(kid);
       }
-      auto       same_nid    = [](const Lnast_nid& a, const Lnast_nid& b) { return a.get_class_index() == b.get_class_index(); };
-      bool       streamable  = false;
+      auto same_nid = [](const Lnast_nid& a, const Lnast_nid& b) { return a.get_class_index() == b.get_class_index(); };
+      bool streamable = false;
       const auto grandparent = parent.parent();
       if (Lnast_ntype::is_store(lnast->get_type(parent)) && !kids.empty() && same_nid(nid, kids[0]) && grandparent.is_valid()
           && (Lnast_ntype::is_func_call(lnast->get_type(grandparent)) || Lnast_ntype::is_tuple_add(lnast->get_type(grandparent)))) {
@@ -1492,7 +1438,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         streamable = true;
       } else if (Lnast_ntype::is_tuple_get(lnast->get_type(parent)) && kids.size() >= 3 && same_nid(nid, kids[1])) {
         std::string path(*base_path);
-        bool        static_path = true;
+        bool static_path = true;
         for (size_t i = 2; i < kids.size(); ++i) {
           if (!Lnast_ntype::is_const(lnast->get_type(kids[i]))) {
             static_path = false;
@@ -1505,15 +1451,15 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         if (streamable && port_prefix.contains(path) && Lnast_ntype::is_ref(lnast->get_type(kids[0]))) {
           stream_alias_path.insert_or_assign(std::string(lnast->get_name(kids[0])), std::move(path));
         }
-      } else if (Lnast_ntype::is_store(lnast->get_type(parent)) && kids.size() == 2 && same_nid(nid, kids[1])
-                 && Lnast_ntype::is_ref(lnast->get_type(kids[0])) && Lnast::is_tmp(lnast->get_name(kids[0]))) {
+      } else if (Lnast_ntype::is_store(lnast->get_type(parent)) && kids.size() == 2 && same_nid(nid, kids[1]) && Lnast_ntype::is_ref(lnast->get_type(kids[0]))
+                 && Lnast::is_tmp(lnast->get_name(kids[0]))) {
         // Parser carrier for a dotted access chain: tmp = whole-port. The
         // runner records the alias without emitting a tuple-valued store.
         stream_alias_path.insert_or_assign(std::string(lnast->get_name(kids[0])), *base_path);
         streamable = true;
       } else if (Lnast_ntype::is_store(lnast->get_type(parent)) && kids.size() >= 3 && same_nid(nid, kids[0])) {
         std::string path(*base_path);
-        bool        static_path = true;
+        bool static_path = true;
         for (size_t i = 1; i + 1 < kids.size(); ++i) {
           if (!Lnast_ntype::is_const(lnast->get_type(kids[i]))) {
             static_path = false;
@@ -1526,20 +1472,14 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       }
       if (!streamable) {
         needs_tuple_port_rewrite = true;
-        size_t ref_pos           = 0;
+        size_t ref_pos = 0;
         while (ref_pos < kids.size() && !same_nid(nid, kids[ref_pos])) {
           ++ref_pos;
         }
-        tuple_rewrite_reason = std::format("{} child {}/{} under {}",
-                                           lnast->get_name(nid),
-                                           ref_pos,
-                                           kids.size(),
-                                           Lnast_ntype::debug_name(lnast->get_type(parent)));
+        tuple_rewrite_reason
+            = std::format("{} child {}/{} under {}", lnast->get_name(nid), ref_pos, kids.size(), Lnast_ntype::debug_name(lnast->get_type(parent)));
         for (const auto& kid : kids) {
-          std::format_to(std::back_inserter(tuple_rewrite_reason),
-                         " {}:{}",
-                         Lnast_ntype::debug_name(lnast->get_type(kid)),
-                         lnast->get_name(kid));
+          std::format_to(std::back_inserter(tuple_rewrite_reason), " {}:{}", Lnast_ntype::debug_name(lnast->get_type(kid)), lnast->get_name(kid));
         }
         break;
       }
@@ -1572,8 +1512,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // bundle; reg/wire names deliberately retain one stable identity; compiler
   // temporaries are already unique.  The scan is conservative across control
   // scopes: a false positive only selects the established rebuilding path.
-  bool                             requires_ssa_rebuild = has_stale_ssa || needs_tuple_port_rewrite || !default_fields.empty();
-  bool                             use_stream_ssa       = false;
+  bool requires_ssa_rebuild = has_stale_ssa || needs_tuple_port_rewrite || !default_fields.empty();
+  bool use_stream_ssa = false;
   absl::flat_hash_set<std::string> stream_ssa_names;
   absl::flat_hash_set<std::string> output_names;
   for (const auto& output : flat_outputs) {
@@ -1588,7 +1528,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     // versioned by the established transformer. Counting them globally made a
     // generated SSA-shaped module look multiply defined solely because the
     // same destination appeared in mutually exclusive arms.
-    std::function<void(const Lnast_nid&)>  scan_straight_line = [&](const Lnast_nid& block) {
+    std::function<void(const Lnast_nid&)> scan_straight_line = [&](const Lnast_nid& block) {
       for (const auto& nid : lnast->children(block)) {
         if (requires_ssa_rebuild) {
           return;
@@ -1621,7 +1561,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         if (!is_user_var(name) || reg_names.contains(name)) {
           continue;
         }
-        const bool plain_store       = Lnast_ntype::is_store(t);
+        const bool plain_store = Lnast_ntype::is_store(t);
         const auto [def_it, first_d] = defined.try_emplace(std::string(name), plain_store);
         if (!first_d) {
           if (repeated_definition.empty()) {
@@ -1677,14 +1617,13 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
           const auto t = lnast->get_type(nid);
           if (under_control && stmt_has_dest(t) && !Lnast_ntype::is_declare(t)) {
             const auto lhs = lnast->get_first_child(nid);
-            if (!lhs.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(lhs))
-                && stream_ssa_names.contains(std::string(lnast->get_name(lhs)))) {
+            if (!lhs.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(lhs)) && stream_ssa_names.contains(std::string(lnast->get_name(lhs)))) {
               requires_ssa_rebuild = true;
               return;
             }
           }
-          const bool child_control = under_control || Lnast_ntype::is_if_like(t) || Lnast_ntype::is_for(t)
-                                     || Lnast_ntype::is_while(t) || Lnast_ntype::is_tick(t);
+          const bool child_control
+              = under_control || Lnast_ntype::is_if_like(t) || Lnast_ntype::is_for(t) || Lnast_ntype::is_while(t) || Lnast_ntype::is_tick(t);
           find_controlled_selected_write(nid, child_control);
         }
       };
@@ -1699,15 +1638,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     std::print(stderr,
                "uPass stats [ssa]: unit={} rebuild={} stream={} origin={} stale={} composite_ports={} tuple_port_rewrite={} "
                "tuple_reason={} repeated={}\n",
-               lnast->get_top_module_name(),
-               requires_ssa_rebuild,
-               lnast->needs_stream_ssa(),
-               lnast->is_verilog_origin(),
-               has_stale_ssa,
-               has_tuple_ports,
-               needs_tuple_port_rewrite,
-               tuple_rewrite_reason.empty() ? "-" : tuple_rewrite_reason,
-               repeated_definition.empty() ? "-" : repeated_definition);
+               lnast->get_top_module_name(), requires_ssa_rebuild, lnast->needs_stream_ssa(), lnast->is_verilog_origin(), has_stale_ssa, has_tuple_ports,
+               needs_tuple_port_rewrite, tuple_rewrite_reason.empty() ? "-" : tuple_rewrite_reason, repeated_definition.empty() ? "-" : repeated_definition);
   }
   if (!requires_ssa_rebuild) {
     return;
@@ -1730,8 +1662,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // writing the fields conditionally by hand. `port_split_armed` records which
   // ports got arm-driven so the now-redundant post-if whole-store is dropped.
   absl::flat_hash_map<std::string, std::string> whole_port_split;  // src temp -> port prefix
-  absl::flat_hash_set<std::string>              port_split_armed;  // ports driven by arm distribution
-  int                                           arm_split_tmp = 0;
+  absl::flat_hash_set<std::string> port_split_armed;               // ports driven by arm distribution
+  int arm_split_tmp = 0;
 
   // base/interior name -> its tuple-port dotted path (if it is one).
   auto resolve_port_path = [&](std::string_view name) -> std::optional<std::string> {
@@ -1871,8 +1803,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     }
     std::string pending_lhs;
     std::string pending_ssa;
-    auto        out_name = version_lhs(path, pending_lhs, pending_ssa);
-    auto        st       = staging->add_child(new_stmts, Lnast_ntype::create_store());
+    auto out_name = version_lhs(path, pending_lhs, pending_ssa);
+    auto st = staging->add_child(new_stmts, Lnast_ntype::create_store());
     if (Lnast::srcid_carries(Lnast_ntype::create_store())) {
       staging->set_srcid(st, lnast->get_srcid(child));
     }
@@ -1894,7 +1826,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // leaf-to-leaf. Without this split tolg records a driver for `p`/`src` but
   // none for the flattened leaf names, so the output finalize loop reports
   // `p.first` undriven.
-  int  whole_store_tmp              = 0;
+  int whole_store_tmp = 0;
   auto try_rewrite_port_whole_store = [&](const Lnast_nid& child) -> bool {
     std::vector<Lnast_nid> kids;
     for (auto c : lnast->children(child)) {
@@ -1915,19 +1847,19 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     // src may need a rename (a reassigned comb net); also resolve whether src
     // is itself a tuple input port (then the leaves are read directly, not via
     // get).
-    std::string       src_name(lnast->get_name(kids[1]));
+    std::string src_name(lnast->get_name(kids[1]));
     if (auto it = rename_map.find(src_name); it != rename_map.end()) {
       src_name = it->second;
     }
     auto src_port = resolve_port_path(lnast->get_name(kids[1]));
-    bool any      = false;
+    bool any = false;
     for (const auto& f : flat_outputs) {
       if (f.name.size() <= dot_prefix.size() || f.name.compare(0, dot_prefix.size(), dot_prefix) != 0) {
         continue;  // not a leaf under this prefix
       }
-      any                   = true;
+      any = true;
       const std::string sub = f.name.substr(dot_prefix.size());  // "first" | "s.n"
-      std::string       value_ref;                               // the per-leaf RHS ref name
+      std::string value_ref;                                     // the per-leaf RHS ref name
       if (src_port) {
         value_ref = *src_port + "." + sub;  // leaf-to-leaf from a tuple input port
       } else {
@@ -1936,14 +1868,14 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         // `t1 = src['s'] ; t2 = t1['n']` left the intermediate sub-tuple temp
         // unresolved for a runtime field).
         std::string tmp = absl::StrCat("%ws_", whole_store_tmp++);
-        auto        tg  = staging->add_child(new_stmts, Lnast_ntype::create_tuple_get());
+        auto tg = staging->add_child(new_stmts, Lnast_ntype::create_tuple_get());
         if (Lnast::srcid_carries(Lnast_ntype::create_tuple_get())) {
           staging->set_srcid(tg, lnast->get_srcid(child));
         }
         staging->add_child(tg, Lnast_node::create_ref(tmp));
         staging->add_child(tg, Lnast_node::create_ref(src_name));
         for (size_t pos = 0; pos != std::string::npos;) {
-          size_t      dot   = sub.find('.', pos);
+          size_t dot = sub.find('.', pos);
           std::string field = (dot == std::string::npos) ? sub.substr(pos) : sub.substr(pos, dot - pos);
           staging->add_child(tg, Lnast_node::create_const(field));
           pos = (dot == std::string::npos) ? std::string::npos : dot + 1;
@@ -1952,8 +1884,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       }
       std::string pending_lhs;
       std::string pending_ssa;
-      auto        out_name = version_lhs(f.name, pending_lhs, pending_ssa);
-      auto        st       = staging->add_child(new_stmts, Lnast_ntype::create_store());
+      auto out_name = version_lhs(f.name, pending_lhs, pending_ssa);
+      auto st = staging->add_child(new_stmts, Lnast_ntype::create_store());
       if (Lnast::srcid_carries(Lnast_ntype::create_store())) {
         staging->set_srcid(st, lnast->get_srcid(child));
       }
@@ -1975,8 +1907,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // level. Interior reads (`ar.x.a` chains) record an alias and emit nothing,
   // resolved by the deeper read — matching the top-level
   // try_rewrite_port_tuple_get.
-  std::function<void(const Lnast_nid&, const Lnast_nid&)> copy_branch_port_aware = [&](const Lnast_nid& src_nid,
-                                                                                       const Lnast_nid& dst_parent) {
+  std::function<void(const Lnast_nid&, const Lnast_nid&)> copy_branch_port_aware = [&](const Lnast_nid& src_nid, const Lnast_nid& dst_parent) {
     auto type = lnast->get_type(src_nid);
     if (Lnast_ntype::is_tuple_get(type)) {
       std::vector<Lnast_nid> kids;
@@ -1986,7 +1917,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       if (kids.size() >= 3 && Lnast_ntype::is_ref(lnast->get_type(kids[0])) && Lnast_ntype::is_ref(lnast->get_type(kids[1]))) {
         if (auto base = resolve_port_path(lnast->get_name(kids[1]))) {
           std::string path = *base;
-          bool        ok   = true;
+          bool ok = true;
           for (size_t i = 2; i < kids.size(); ++i) {
             if (!Lnast_ntype::is_const(lnast->get_type(kids[i]))) {
               ok = false;  // runtime index — not a static field access
@@ -2035,36 +1966,36 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         }
         if (kids.size() == 2 && Lnast_ntype::is_ref(lnast->get_type(kids[0])) && Lnast_ntype::is_ref(lnast->get_type(kids[1]))) {
           const std::string dst_name(lnast->get_name(kids[0]));
-          const auto        pit      = whole_port_split.find(dst_name);
-          const bool        via_temp = pit != whole_port_split.end();
+          const auto pit = whole_port_split.find(dst_name);
+          const bool via_temp = pit != whole_port_split.end();
           if (via_temp || port_prefix.contains(dst_name)) {
-            const std::string& port     = via_temp ? pit->second : dst_name;
-            const std::string  dot_port = port + ".";
-            std::string        src_name(lnast->get_name(kids[1]));
+            const std::string& port = via_temp ? pit->second : dst_name;
+            const std::string dot_port = port + ".";
+            std::string src_name(lnast->get_name(kids[1]));
             if (auto rit = rename_map.find(src_name); rit != rename_map.end()) {
               src_name = rit->second;
             }
             auto src_port = resolve_port_path(lnast->get_name(kids[1]));
-            bool any      = false;
+            bool any = false;
             for (const auto& f : flat_outputs) {
               if (f.name.size() <= dot_port.size() || f.name.compare(0, dot_port.size(), dot_port) != 0) {
                 continue;  // not a leaf under this port
               }
-              any                   = true;
+              any = true;
               const std::string sub = f.name.substr(dot_port.size());  // "first" | "lo.hi"
-              std::string       value_ref;                             // the per-leaf RHS ref name
+              std::string value_ref;                                   // the per-leaf RHS ref name
               if (src_port) {
                 value_ref = *src_port + "." + sub;  // leaf-to-leaf from a tuple input port
               } else {
                 std::string tmp = absl::StrCat("%aws_", arm_split_tmp++);
-                auto        tg  = staging->add_child(dst_parent, Lnast_ntype::create_tuple_get());
+                auto tg = staging->add_child(dst_parent, Lnast_ntype::create_tuple_get());
                 if (Lnast::srcid_carries(Lnast_ntype::create_tuple_get())) {
                   staging->set_srcid(tg, lnast->get_srcid(src_nid));
                 }
                 staging->add_child(tg, Lnast_node::create_ref(tmp));
                 staging->add_child(tg, Lnast_node::create_ref(src_name));
                 for (size_t pos = 0; pos != std::string::npos;) {
-                  size_t      dot   = sub.find('.', pos);
+                  size_t dot = sub.find('.', pos);
                   std::string field = (dot == std::string::npos) ? sub.substr(pos) : sub.substr(pos, dot - pos);
                   staging->add_child(tg, Lnast_node::create_const(field));
                   pos = (dot == std::string::npos) ? std::string::npos : dot + 1;
@@ -2103,7 +2034,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         }
         if (auto base = resolve_port_path(lnast->get_name(kids[0]))) {
           std::string path = *base;
-          bool        ok   = true;
+          bool ok = true;
           for (size_t i = 1; i + 1 < kids.size(); ++i) {
             if (!Lnast_ntype::is_const(lnast->get_type(kids[i]))) {
               ok = false;
@@ -2129,9 +2060,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     Lnast_nid new_nid;
     if (Lnast_ntype::is_ref(type)) {
       std::string_view name = lnast->get_name(src_nid);
-      auto             it   = rename_map.find(name);
-      new_nid
-          = staging->add_child(dst_parent, Lnast_node::create_ref(it != rename_map.end() ? std::string_view{it->second} : name));
+      auto it = rename_map.find(name);
+      new_nid = staging->add_child(dst_parent, Lnast_node::create_ref(it != rename_map.end() ? std::string_view{it->second} : name));
     } else if (Lnast_ntype::is_const(type)) {
       new_nid = staging->add_child(dst_parent, Lnast_node::create_const(lnast->get_name(src_nid)));
     } else if (Lnast_ntype::is_invalid(type)) {
@@ -2236,7 +2166,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
           // Read via string_view; only materialize std::string when we have
           // to insert into the rename/ssa maps.
           std::string_view lhs_view = lnast->get_name(sub);
-          std::string      out_name;
+          std::string out_name;
 
           if (is_user_var(lhs_view) && !reg_names.contains(lhs_view)) {
             if (auto seen_it = seen_lhs.find(lhs_view); seen_it != seen_lhs.end()) {
@@ -2306,8 +2236,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         }
         ++pos;
       }
-    } else if (Lnast_ntype::is_tuple_get(type) || Lnast_ntype::is_tuple_add(type) || Lnast_ntype::is_tuple_concat(type)
-               || Lnast_ntype::is_attr_get(type) || Lnast_ntype::is_attr_set(type) || Lnast_ntype::is_store(type)) {
+    } else if (Lnast_ntype::is_tuple_get(type) || Lnast_ntype::is_tuple_add(type) || Lnast_ntype::is_tuple_concat(type) || Lnast_ntype::is_attr_get(type)
+               || Lnast_ntype::is_attr_set(type) || Lnast_ntype::is_store(type)) {
       // A `store` reaching here is the >=3-child TUPLE_SET form (`arr[i] = v`,
       // `t.f = v`) — has_dest was cleared above so the bundle write is not
       // versioned. Its target binds the LIVE version (rename_target below) and
@@ -2352,11 +2282,11 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // value x holds NOW: after `x = d` it is x___ssa_1's, not the stale
       // declaration version's (3f-fluid cleanup round: the write vanished, and
       // `x.[valid]` read the assignment's valid).
-      const auto key_sub       = lnast->get_sibling_next(lnast->get_first_child(child));
-      const bool valid_set     = Lnast_ntype::is_attr_set(type) && !key_sub.is_invalid()
-                                 && Lnast_ntype::is_const(lnast->get_type(key_sub)) && lnast->get_name(key_sub) == "valid";
+      const auto key_sub = lnast->get_sibling_next(lnast->get_first_child(child));
+      const bool valid_set
+          = Lnast_ntype::is_attr_set(type) && !key_sub.is_invalid() && Lnast_ntype::is_const(lnast->get_type(key_sub)) && lnast->get_name(key_sub) == "valid";
       const bool rename_target = Lnast_ntype::is_store(type) || Lnast_ntype::is_tuple_add(type) || valid_set;
-      bool       first         = true;
+      bool first = true;
       for (auto sub : lnast->children(child)) {
         if (first) {
           if (rename_target) {
@@ -2523,7 +2453,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         continue;
       }
       const std::string dot_port = std::string(dst_nm) + ".";
-      bool              has_leaf = false;
+      bool has_leaf = false;
       for (const auto& f : flat_outputs) {
         if (f.name.size() > dot_port.size() && f.name.compare(0, dot_port.size(), dot_port) == 0) {
           has_leaf = true;
@@ -2542,9 +2472,8 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
 
   for (auto child : lnast->children(stmts_nid)) {
     const auto dst = lnast->get_first_child(child);
-    const auto group = default_fields.empty() || dst.is_invalid() || !Lnast_ntype::is_store(lnast->get_type(child))
-                         ? default_fields.end()
-                         : default_fields.find(lnast->get_name(dst));
+    const auto group = default_fields.empty() || dst.is_invalid() || !Lnast_ntype::is_store(lnast->get_type(child)) ? default_fields.end()
+                                                                                                                    : default_fields.find(lnast->get_name(dst));
     if (group == default_fields.end()) {
       process_child(child);
       continue;
@@ -2554,7 +2483,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     const auto root_name = group->first;
     for (const auto& path : group->second) {
       const auto tmp = absl::StrCat("%ws_", whole_store_tmp++);
-      auto       get = staging->add_child(new_stmts, Lnast_ntype::create_tuple_get());
+      auto get = staging->add_child(new_stmts, Lnast_ntype::create_tuple_get());
       staging->add_child(get, Lnast_node::create_ref(tmp));
       copy_with_rename(lnast, value, staging, get, rename_map);
       for (const auto field : absl::StrSplit(path, '.')) {

@@ -27,9 +27,9 @@
 
 namespace livehd::placement {
 struct Custom_sizing_options {
-  unsigned            rounds = 4, max_trials = 64;
-  bool                buffers    = true;
-  double              epsilon_ps = 1e-3;
+  unsigned rounds = 4, max_trials = 64;
+  bool buffers = true;
+  double epsilon_ps = 1e-3;
   Multirow_eco_bounds eco;
 };
 // `legal` is a legal full placement after final legalization
@@ -37,6 +37,5 @@ struct Custom_sizing_options {
 // `evaluate` gives the period as Feedback::delay, output slack per
 // "instance:pin" in period terms (slack / capture fraction, as the stage
 // timer reports it), which ranks the moves, and the area basis of acceptance.
-Repair_result size_custom_placed(Result legal, const Options& options, const Evaluate& evaluate,
-                                 const Custom_sizing_options& sizing);
+Repair_result size_custom_placed(Result legal, const Options& options, const Evaluate& evaluate, const Custom_sizing_options& sizing);
 }  // namespace livehd::placement

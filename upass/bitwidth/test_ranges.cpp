@@ -14,9 +14,7 @@ using N = Lnast_ntype;
 using Range = std::optional<Bounded_integer>;
 using Environment = std::map<std::string_view, Range, std::less<>>;
 
-Range union_range(const Range& a, const Range& b) {
-  return a && b ? Range{join_integer_ranges(*a, *b)} : std::nullopt;
-}
+Range union_range(const Range& a, const Range& b) { return a && b ? Range{join_integer_ranges(*a, *b)} : std::nullopt; }
 
 bool same_range(const Range& a, const Range& b) {
   if (!a || !b) {
@@ -355,8 +353,8 @@ private:
         assign(values, name, range);
       } else if (first.is_valid() && second.is_valid()) {
         const auto callee = ln_.get_name(first);
-        if (const auto cast = classify_typecast(callee); cast && cast->kind == Typecast_kind::to_sized && cast->sized_bits > 0
-            && cast->sized_bits <= kMaxIntTypeWidth) {
+        if (const auto cast = classify_typecast(callee);
+            cast && cast->kind == Typecast_kind::to_sized && cast->sized_bits > 0 && cast->sized_bits <= kMaxIntTypeWidth) {
           assign(values, name, integer_envelope(static_cast<unsigned>(cast->sized_bits), cast->sized_signed));
         } else if (callee == "Bool" || callee == "std.testplusarg") {
           assign(values, name, integer_envelope(1, false));
@@ -368,8 +366,8 @@ private:
           assign(values, name, type == declared_.end() ? operand(values, input) : Range{type->second});
         }
       }
-    } else if (N::is_eq(op) || N::is_ne(op) || N::is_lt(op) || N::is_le(op) || N::is_gt(op) || N::is_ge(op)
-               || N::is_log_and(op) || N::is_log_or(op) || N::is_log_not(op)) {
+    } else if (N::is_eq(op) || N::is_ne(op) || N::is_lt(op) || N::is_le(op) || N::is_gt(op) || N::is_ge(op) || N::is_log_and(op) || N::is_log_or(op)
+               || N::is_log_not(op)) {
       predicates_.insert_or_assign(name, stmt);
       assign(values, name, integer_envelope(1, false));
     } else if (second.is_valid()) {
@@ -400,8 +398,6 @@ private:
 
 }  // namespace
 
-Test_ranges analyze_test_ranges(const Lnast& ln, const Bound_test_operand& external_range) {
-  return Analysis(ln, external_range).run();
-}
+Test_ranges analyze_test_ranges(const Lnast& ln, const Bound_test_operand& external_range) { return Analysis(ln, external_range).run(); }
 
 }  // namespace upass

@@ -29,7 +29,7 @@ struct Window_nogood {
 template <typename Slacks>
 std::map<std::string, int64_t> make_window_pin_timing_risks(const Slacks& slacks) {
   // Each selected option consumes a transition, so even a sum of maximum risks fits the score.
-  constexpr auto                  max_risk = std::numeric_limits<int64_t>::max() / static_cast<int64_t>(window_choice_state_limit);
+  constexpr auto max_risk = std::numeric_limits<int64_t>::max() / static_cast<int64_t>(window_choice_state_limit);
   std::map<std::string, int64_t> risks;
   for (const auto& slack : slacks) {
     double risk = std::max(0.0, -slack.slack_ps);
@@ -40,7 +40,7 @@ std::map<std::string, int64_t> make_window_pin_timing_risks(const Slacks& slacks
       risk = std::max(risk, 1.0);
     }
     auto& pin_risk = risks[slack.pin];
-    pin_risk       = std::max(pin_risk, static_cast<int64_t>(std::min(std::ceil(risk), static_cast<double>(max_risk))));
+    pin_risk = std::max(pin_risk, static_cast<int64_t>(std::min(std::ceil(risk), static_cast<double>(max_risk))));
   }
   return risks;
 }
@@ -63,14 +63,13 @@ struct Window_timing_urgency {
 // Rank endpoints in a configurable band above the worst observed setup and hold
 // slack. This also gives useful priorities when every endpoint currently passes.
 template <typename Slacks>
-std::map<std::string, Window_timing_urgency> make_window_pin_timing_urgencies(const Slacks& slacks,
-                                                                             double margin_ps = 100) {
+std::map<std::string, Window_timing_urgency> make_window_pin_timing_urgencies(const Slacks& slacks, double margin_ps = 100) {
   std::map<std::string, Window_timing_urgency> urgency;
   if (!std::isfinite(margin_ps) || margin_ps <= 0) {
     return urgency;
   }
   double worst_setup = std::numeric_limits<double>::infinity();
-  double worst_hold  = std::numeric_limits<double>::infinity();
+  double worst_hold = std::numeric_limits<double>::infinity();
   for (const auto& slack : slacks) {
     if (std::isfinite(slack.slack_ps)) {
       worst_setup = std::min(worst_setup, slack.slack_ps);
@@ -99,10 +98,8 @@ std::map<std::string, Window_timing_urgency> make_window_pin_timing_urgencies(co
 // are interchangeable when they forbid the same remaining options and have made the
 // same progress toward every learned multi-route nogood.
 template <typename Options>
-std::optional<std::vector<size_t>> assign_window_choices(const std::vector<std::vector<size_t>>& domains,
-                                                         const Options& options,
-                                                         const std::vector<Window_nogood>& nogoods,
-                                                         size_t& states) {
+std::optional<std::vector<size_t>> assign_window_choices(const std::vector<std::vector<size_t>>& domains, const Options& options,
+                                                         const std::vector<Window_nogood>& nogoods, size_t& states) {
   std::vector<size_t> owner(options.size());
   for (size_t i = 0; i < domains.size(); ++i) {
     for (auto v : domains[i]) {
@@ -130,16 +127,14 @@ std::optional<std::vector<size_t>> assign_window_choices(const std::vector<std::
     // For each component-local nogood: matching selected options so far, or k+1
     // once an assigned variable chose something else and the nogood can no longer fire.
     std::vector<size_t> nogood_progress;
-    bool               operator<(const State& other) const {
-      return std::tie(blocked, nogood_progress) < std::tie(other.blocked, other.nogood_progress);
-    }
+    bool operator<(const State& other) const { return std::tie(blocked, nogood_progress) < std::tie(other.blocked, other.nogood_progress); }
   };
   struct Entry {
     Window_score score{};
-    size_t       parent = 0, choice = 0;
+    size_t parent = 0, choice = 0;
   };
 
-  std::vector<bool>   seen(domains.size());
+  std::vector<bool> seen(domains.size());
   std::vector<size_t> assignment(domains.size());
   for (size_t first = 0; first < domains.size(); ++first) {
     if (seen[first]) {
@@ -157,7 +152,7 @@ std::optional<std::vector<size_t>> assign_window_choices(const std::vector<std::
     }
     std::ranges::stable_sort(group, [&](size_t a, size_t b) { return adjacent[a].size() > adjacent[b].size(); });
     const std::set<size_t> group_domains(group.begin(), group.end());
-    std::vector<size_t>   group_nogoods;
+    std::vector<size_t> group_nogoods;
     for (size_t j = 0; j < nogoods.size(); ++j) {
       if (!nogoods[j].options.empty() && group_domains.contains(owner[nogoods[j].options.front()])) {
         group_nogoods.push_back(j);
@@ -169,7 +164,7 @@ std::optional<std::vector<size_t>> assign_window_choices(const std::vector<std::
     std::map<State, size_t> frontier;
     frontier.emplace(std::move(initial), 0);
     std::vector<Entry> history(1);
-    std::set<size_t>   undecided(group.begin(), group.end());
+    std::set<size_t> undecided(group.begin(), group.end());
     for (auto i : group) {
       undecided.erase(i);
       std::map<State, size_t> next;
@@ -196,7 +191,7 @@ std::optional<std::vector<size_t>> assign_window_choices(const std::vector<std::
           bool forbidden = false;
           for (size_t local = 0; local < group_nogoods.size(); ++local) {
             const auto& ng = nogoods[group_nogoods[local]].options;
-            size_t      member = options.size();
+            size_t member = options.size();
             for (auto option : ng) {
               if (owner[option] == i) {
                 member = option;
@@ -243,13 +238,11 @@ std::optional<std::vector<size_t>> assign_window_choices(const std::vector<std::
       }
       frontier = std::move(next);
     }
-    auto best = std::ranges::min_element(frontier, [&](const auto& a, const auto& b) {
-      return history[a.second].score < history[b.second].score;
-    });
+    auto best = std::ranges::min_element(frontier, [&](const auto& a, const auto& b) { return history[a.second].score < history[b.second].score; });
     auto step = best->second;
     for (auto it = group.rbegin(); it != group.rend(); ++it) {
       assignment[*it] = history[step].choice;
-      step            = history[step].parent;
+      step = history[step].parent;
     }
   }
   return assignment;

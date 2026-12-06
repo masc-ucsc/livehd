@@ -22,17 +22,17 @@ using livehd::synth::Physical_record;
 
 Physical_record sample() {
   Physical_record record;
-  record.timing    = "fast-1";
+  record.timing = "fast-1";
   record.relations = {
       {1000, -12.5f},
       {2000,     40}
   };
   record.mapped("top__c1", "00ab", {4, 7, Physical_record::kNoRoot, 12});
-  auto& region       = record.regions["top__c1"];
-  region.stage       = "final";
+  auto& region = record.regions["top__c1"];
+  region.stage = "final";
   region.occurrences = 2;
-  region.wire_ff     = 0.375f;
-  region.roots       = {
+  region.wire_ff = 0.375f;
+  region.roots = {
       { 4, 1.5f, 2.25f, 3.5f, 20,                                 -12.5f, 1000,  7.75f},
       { 7,    4,     5,    1, 10, std::numeric_limits<float>::infinity(),    0,      0},
       {12,    6,     7,    2, 15,                                     30, 2000, 1.125f}
@@ -65,8 +65,8 @@ TEST(PhysicalRecord, TheShardReadsBackAsWritten) {
 }
 
 TEST(PhysicalRecord, ARootIsFoundByStructureAndLiteral) {
-  const auto  record = sample();
-  const auto* root   = record.find("top__c1", "00ab", 12);
+  const auto record = sample();
+  const auto* root = record.find("top__c1", "00ab", 12);
   ASSERT_NE(root, nullptr);
   EXPECT_FLOAT_EQ(root->x_um, 6);
   EXPECT_FLOAT_EQ(root->slack_ps, 30);
@@ -111,13 +111,13 @@ namespace {
 // Two instances of one region (u0, u1), each an inverter g0 into a NAND g1 on the output y, with an unnamed register
 // g1_DFF beside them; a buffer the placement added; the region input a comes from the terminal `a`.
 struct Placed {
-  livehd::physical::Parasitics   rc;
-  livehd::timing::Feedback       fb;
+  livehd::physical::Parasitics rc;
+  livehd::timing::Feedback fb;
   livehd::synth::Physical_sample sample;
   Placed() {
     fb.time_unit_ps = 1000;  // the timer speaks ns
     fb.clock_period = 2;
-    int64_t x       = 0;
+    int64_t x = 0;
     for (const auto* prefix : {"u0.", "u1."}) {
       const std::string p = prefix;
       for (const auto* cell : {"g0_INV", "g1_NAND2", "g1_DFF", "__place_rebuffer_g0_INV_0"}) {
@@ -132,23 +132,23 @@ struct Placed {
       pin(p + "g1_NAND2:Y", late ? -0.125 : 0.75, 0.04, 2.5);
       pin(p + "g1_DFF:Q", 1.0, 0.03, 1.0);
       // The boundary: y is required at the NAND, a arrives at the pin it enters by.
-      fb.pin(p + "g1_NAND2:Y").required                 = late ? 1.5 : 1.9;
+      fb.pin(p + "g1_NAND2:Y").required = late ? 1.5 : 1.9;
       fb.pin(p + "__place_rebuffer_g0_INV_0:A").arrival = 0.3;
-      fb.pin(p + "__place_rebuffer_g0_INV_0:A").slack   = late ? 0.1 : 0.6;
-      fb.pin(p + "g1_DFF:CLK").clock                    = true;
+      fb.pin(p + "__place_rebuffer_g0_INV_0:A").slack = late ? 0.1 : 0.6;
+      fb.pin(p + "g1_DFF:CLK").clock = true;
     }
     net("a", {"u0.__place_rebuffer_g0_INV_0:A", "u1.__place_rebuffer_g0_INV_0:A"}, 20);
     net("clk", {"u0.g1_DFF:CLK", "u1.g1_DFF:CLK"}, 30);
     rc.terminals.push_back({"a", 500, 250});
-    fb.pin("slow:D").slack   = 3.0;  // a second relation
-    fb.pin("slow:D").period  = 8;
-    sample.stage             = "final";
-    sample.timing            = "fast";
-    sample.dbu_per_um        = 1000;
-    sample.parasitics        = &rc;
-    sample.timing_pins       = &fb;
+    fb.pin("slow:D").slack = 3.0;  // a second relation
+    fb.pin("slow:D").period = 8;
+    sample.stage = "final";
+    sample.timing = "fast";
+    sample.dbu_per_um = 1000;
+    sample.parasitics = &rc;
+    sample.timing_pins = &fb;
     // By the hierarchy of the mapped design: the buffer the placement added is no cell of the region.
-    sample.region_of         = [](std::string_view instance) -> livehd::synth::Physical_sample::Owner {
+    sample.region_of = [](std::string_view instance) -> livehd::synth::Physical_sample::Owner {
       if ((instance.starts_with("u0.") || instance.starts_with("u1.")) && instance.find("__place_") == std::string_view::npos) {
         return {"top__c1", instance.substr(3)};
       }
@@ -171,16 +171,16 @@ struct Placed {
     rc.nets.push_back(std::move(n));
   }
   void pin(const std::string& label, double slack, double slew, double load) {
-    auto& p   = fb.pin(label);
-    p.slack   = slack;
-    p.slew    = slew;
+    auto& p = fb.pin(label);
+    p.slack = slack;
+    p.slew = slew;
     p.load_ff = load;
   }
 };
 }  // namespace
 
 TEST(PhysicalRecord, APlacementIsMeasuredAtTheRootsOfTheCover) {
-  Placed          placed;
+  Placed placed;
   Physical_record record;
   record.mapped("top__c1", "00ab", {6, 9});  // g0 realizes literal 6, g1 literal 9
   record.mapped("top__c2", "00cd", {2});     // not in this placement
@@ -201,7 +201,7 @@ TEST(PhysicalRecord, APlacementIsMeasuredAtTheRootsOfTheCover) {
   EXPECT_FLOAT_EQ(region.state.at("g1_DFF")[2], 7);  // no buffer behind it: the tree is the net
   // u1 has the least slack: its cells are the record.
   const auto* inverter = record.find("top__c1", "00ab", 6);
-  const auto* nand     = record.find("top__c1", "00ab", 9);
+  const auto* nand = record.find("top__c1", "00ab", 9);
   ASSERT_NE(inverter, nullptr);
   ASSERT_NE(nand, nullptr);
   EXPECT_FLOAT_EQ(inverter->x_um, 5);
@@ -217,7 +217,7 @@ TEST(PhysicalRecord, APlacementIsMeasuredAtTheRootsOfTheCover) {
   EXPECT_FLOAT_EQ(nand->net_um, 5);
   // The mean wire of the roots stands for a cell of the region that has no measured root.
   const auto& measured_region = record.regions.find("top__c1")->second;
-  double      total_wire      = 0;
+  double total_wire = 0;
   for (const auto& root : measured_region.roots) {
     total_wire += root.wire_ff;
   }
@@ -247,7 +247,7 @@ TEST(PhysicalRecord, APlacementIsMeasuredAtTheRootsOfTheCover) {
 }
 
 TEST(PhysicalRecord, TheBuffersThePlacementAddedAreWireOfTheNetTheySplit) {
-  Placed     placed;
+  Placed placed;
   // u1's NAND reaches its register through an added buffer, and its inverter also feeds a two-input cell that is no
   // cell of the region.
   const auto label = [](const std::string& text) {
@@ -274,7 +274,7 @@ TEST(PhysicalRecord, TheBuffersThePlacementAddedAreWireOfTheNetTheySplit) {
   record.mapped("top__c1", "00ab", {6, 9});
   (void)record.measure(placed.sample);
   const auto* inverter = record.find("top__c1", "00ab", 6);
-  const auto* nand     = record.find("top__c1", "00ab", 9);
+  const auto* nand = record.find("top__c1", "00ab", 9);
   ASSERT_NE(inverter, nullptr);
   ASSERT_NE(nand, nullptr);
   EXPECT_FLOAT_EQ(nand->net_um, 5);  // what its output pin sees: the net to the buffer
@@ -286,11 +286,11 @@ TEST(PhysicalRecord, TheBuffersThePlacementAddedAreWireOfTheNetTheySplit) {
 }
 
 TEST(PhysicalRecord, SlacksOfAnotherTimingModelAreDropped) {
-  Placed          placed;
+  Placed placed;
   Physical_record record;
   record.mapped("top__c1", "00ab", {6, 9});
   record.mapped("top__c2", "00cd", {2});
-  record.timing                   = "other";
+  record.timing = "other";
   record.regions["top__c2"].roots = {
       {2, 1, 1, 1, 1, -5, 1000, 1}
   };
@@ -306,8 +306,8 @@ TEST(PhysicalRecord, SlacksOfAnotherTimingModelAreDropped) {
 TEST(PhysicalRecord, ThePortBitsOfAMappedBodyAreFoundThroughItsBusPlumbing) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary library;
-  const auto         declare = [&](const char* name, std::initializer_list<const char*> inputs) {
-    auto          io   = library.create_io(name);
+  const auto declare = [&](const char* name, std::initializer_list<const char*> inputs) {
+    auto io = library.create_io(name);
     hhds::Port_id port = 1;
     for (const auto* input : inputs) {
       io->add_input(input, port++);
@@ -316,14 +316,14 @@ TEST(PhysicalRecord, ThePortBitsOfAMappedBodyAreFoundThroughItsBusPlumbing) {
     return io;
   };
   const auto inv = declare("INV", {"A"}), nand = declare("NAND2", {"A", "B"});
-  auto       top = library.create_io("top__c1");
+  auto top = library.create_io("top__c1");
   top->add_input("en", 1);
   top->add_input("a", 2);
   top->set_bits("a", 4);
   top->add_output("y", 3);
   top->add_output("o", 4);
   top->set_bits("o", 2);
-  auto       g    = top->create_graph();
+  auto g = top->create_graph();
   const auto cell = [&](const std::shared_ptr<hhds::GraphIO>& io, const char* name) {
     auto node = gu::create_typed_node(*g, Ntype_op::Sub);
     node.set_subnode(io);
@@ -344,10 +344,10 @@ TEST(PhysicalRecord, ThePortBitsOfAMappedBodyAreFoundThroughItsBusPlumbing) {
   bit(0).connect_sink(g1.create_sink_pin("B"));
   const auto high = g1.create_driver_pin("Y");
   high.connect_sink(g2.create_sink_pin("A"));
-  const auto low    = g2.create_driver_pin("Y");
+  const auto low = g2.create_driver_pin("Y");
   // o = {g1, g2}: lane 0 of the Concat is the most significant bit.
-  auto       concat = gu::create_typed_node(*g, Ntype_op::Concat);
-  const auto one    = gu::create_const(*g, *Dlop::create_integer(1));
+  auto concat = gu::create_typed_node(*g, Ntype_op::Concat);
+  const auto one = gu::create_const(*g, *Dlop::create_integer(1));
   one.connect_sink(gu::setup_sink_pid(concat, 3));
   low.connect_sink(concat.create_sink_pin(2));
   one.connect_sink(gu::setup_sink_pid(concat, 1));
@@ -379,7 +379,7 @@ TEST(PhysicalRecord, CriticalityIsDerivedFromTheRawSlackAtEveryUse) {
   };
   const auto at = [](float slack, float period) {
     Physical_record::Root root;
-    root.slack_ps  = slack;
+    root.slack_ps = slack;
     root.period_ps = period;
     return root;
   };

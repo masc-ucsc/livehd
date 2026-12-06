@@ -11,20 +11,18 @@
 namespace livehd::usyn {
 namespace gu = graph_util;
 
-Region_emission emit_logical_region(const partition::Region_body& rb, const synth::Region_blast& blast,
-                                    const Stateful_region& selected, Budget& work, uint32_t max_nodes, const Cmos_cleanup* cleanup,
-                                    std::span<const Literal_rewrite> literal, const Physical_emission* physical) {
-  const auto invalid   = [](std::string reason) { return Region_emission{Status::invalid, std::move(reason)}; };
+Region_emission emit_logical_region(const partition::Region_body& rb, const synth::Region_blast& blast, const Stateful_region& selected, Budget& work,
+                                    uint32_t max_nodes, const Cmos_cleanup* cleanup, std::span<const Literal_rewrite> literal,
+                                    const Physical_emission* physical) {
+  const auto invalid = [](std::string reason) { return Region_emission{Status::invalid, std::move(reason)}; };
   const auto exhausted = [] { return Region_emission{Status::search_exhausted, "region emission budget"}; };
-  if (!rb.body || !rb.src || rb.body == rb.src || !blast.logical_state || blast.status != synth::Region_blast::Status::blasted
-      || !blast.source_state || !selected.source.logical_boundary || !blast.icgs.empty() || blast.has_dummy_po
-      || blast.direct_native_output.size() != rb.outputs.size() || blast.all_pi_order.size() != blast.lnet.inputs().size()
-      || blast.po_order.size() + blast.bbox_po.size() > blast.lnet.outputs().size()) {
+  if (!rb.body || !rb.src || rb.body == rb.src || !blast.logical_state || blast.status != synth::Region_blast::Status::blasted || !blast.source_state
+      || !selected.source.logical_boundary || !blast.icgs.empty() || blast.has_dummy_po || blast.direct_native_output.size() != rb.outputs.size()
+      || blast.all_pi_order.size() != blast.lnet.inputs().size() || blast.po_order.size() + blast.bbox_po.size() > blast.lnet.outputs().size()) {
     return invalid("invalid logical region boundary");
   }
-  if (rb.inputs.size() > max_nodes || rb.outputs.size() > max_nodes || blast.bboxes.size() > max_nodes
-      || blast.all_pi_order.size() > max_nodes || blast.bbox_po.size() > max_nodes || blast.bbox_pi.size() > max_nodes
-      || !work.spend(rb.inputs.size() + rb.outputs.size() + blast.bboxes.size())) {
+  if (rb.inputs.size() > max_nodes || rb.outputs.size() > max_nodes || blast.bboxes.size() > max_nodes || blast.all_pi_order.size() > max_nodes
+      || blast.bbox_po.size() > max_nodes || blast.bbox_pi.size() > max_nodes || !work.spend(rb.inputs.size() + rb.outputs.size() + blast.bboxes.size())) {
     return exhausted();
   }
   for (auto node : rb.body->body().nodes()) {
@@ -83,12 +81,12 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
   if (planned > max_nodes || !work.spend(planned)) {
     return exhausted();
   }
-  auto&                                                 body    = *rb.body;
-  auto*                                                 library = body.get_io()->get_library();
+  auto& body = *rb.body;
+  auto* library = body.get_io()->get_library();
   absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> native;
-  std::vector<hhds::Node_class>                         boundaries;
-  const auto                                            constant = [&](const Dlop& value) { return gu::create_const(body, value); };
-  const auto                                            clone_node = [&](hhds::Node_class old, hhds::Graph& source) {
+  std::vector<hhds::Node_class> boundaries;
+  const auto constant = [&](const Dlop& value) { return gu::create_const(body, value); };
+  const auto clone_node = [&](hhds::Node_class old, hhds::Graph& source) {
     auto neo = gu::create_typed_node(body, gu::type_op_of(old));
     gu::carry_node_attrs(old, neo);
     gu::carry_srcid(old, neo, &source, library);
@@ -177,16 +175,16 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
         auto shift = gu::create_typed_node(body, Ntype_op::SRA);
         value.connect_sink(gu::setup_sink_by_name(shift, "a"));
         constant(*Dlop::create_integer(index)).connect_sink(gu::setup_sink_by_name(shift, "b"));
-        const int  width = gu::bits_of(value);
-        const bool sign  = !gu::is_unsign(value);
-        value            = shift.create_driver_pin(0);
+        const int width = gu::bits_of(value);
+        const bool sign = !gu::is_unsign(value);
+        value = shift.create_driver_pin(0);
         if (width > 0) {
           gu::set_bits(value, std::max(1, width - index));
         }
         sign ? gu::set_sign(value) : gu::set_unsign(value);
       }
       auto select = gu::create_get_mask(body, value, 0, 1);
-      it->second  = select.create_driver_pin(0);
+      it->second = select.create_driver_pin(0);
       gu::set_ubits(it->second, 1);
     }
     return it->second;
@@ -196,7 +194,7 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
     if (!work.spend()) {
       return exhausted();
     }
-    const auto&     origin = blast.all_pi_order[i];
+    const auto& origin = blast.all_pi_order[i];
     hhds::Pin_class value;
     if (origin.kind == synth::Pi_kind::region_input && origin.index < blast.pi_order.size()) {
       const auto [port, lane] = blast.pi_order[origin.index];
@@ -205,8 +203,7 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
       }
     } else if (origin.kind == synth::Pi_kind::bbox_output && origin.index < blast.bbox_pi.size()) {
       const auto [box, port, lane] = blast.bbox_pi[origin.index];
-      if (box >= 0 && static_cast<size_t>(box) < blast.bboxes.size() && port >= 0
-          && static_cast<size_t>(port) < blast.bboxes[box].outs.size()) {
+      if (box >= 0 && static_cast<size_t>(box) < blast.bboxes.size() && port >= 0 && static_cast<size_t>(port) < blast.bboxes[box].outs.size()) {
         value = bit(blast.bboxes[box].outs[port].src_pin, lane);
       }
     }
@@ -222,7 +219,7 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
     }
     // A body-less Sub is a physical cell instance (write_physical_module): its
     // declaration is cloned by name and every declared output gets a driver.
-    const auto op   = gu::type_op_of(old);
+    const auto op = gu::type_op_of(old);
     const bool cell = op == Ntype_op::Sub && old.get_subnode_io() && !old.get_subnode_graph();
     if (Ntype::has_multiple_driver_pins(op) && !cell) {
       return invalid("unexpected multi-output cell in logical CMOS module");
@@ -326,9 +323,9 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
     }
   }
   for (size_t b = 0; b < blast.bboxes.size(); ++b) {
-    const auto& box  = blast.bboxes[b];
-    auto        node = boundaries[b];
-    const auto  wire = [&](int pid, hhds::Pin_class value) {
+    const auto& box = blast.bboxes[b];
+    auto node = boundaries[b];
+    const auto wire = [&](int pid, hhds::Pin_class value) {
       if (value.is_invalid()) {
         return false;
       }
@@ -351,7 +348,7 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
         return invalid("unresolved native width conversion");
       }
       auto mask = gu::create_get_mask(body, value, 0, width);
-      value     = mask.create_driver_pin(0);
+      value = mask.create_driver_pin(0);
       gu::set_bits(value, width);
       sign ? gu::set_sign(value) : gu::set_unsign(value);
       wire(pid, value);
@@ -382,8 +379,8 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
     if (!work.spend(ports[i].size() + 1)) {
       return exhausted();
     }
-    const auto& port  = rb.outputs[i];
-    auto        value = blast.direct_native_output[i] ? resolve(port.src_driver) : assemble(ports[i], port.sign);
+    const auto& port = rb.outputs[i];
+    auto value = blast.direct_native_output[i] ? resolve(port.src_driver) : assemble(ports[i], port.sign);
     if (value.is_invalid()) {
       return invalid("incomplete region output");
     }
@@ -401,8 +398,8 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
       }
       // Unread: every reader is combinational logic that is itself unread
       // (bit selects the input mapping created but the logic never used).
-      std::vector<hhds::Node_class>              dead;
-      absl::flat_hash_set<hhds::Node_class>      seen;
+      std::vector<hhds::Node_class> dead;
+      absl::flat_hash_set<hhds::Node_class> seen;
       std::function<bool(hhds::Node_class, int)> unread = [&](hhds::Node_class n, int depth) {
         if (depth > 8 || !work.spend()) {
           return false;
@@ -425,11 +422,11 @@ Region_emission emit_logical_region(const partition::Region_body& rb, const synt
         for (const auto& pin : drivers) {
           for (const auto& edge : pin.out_edges()) {
             const auto reader = edge.sink.get_master_node();
-            const auto op     = gu::type_op_of(reader);
+            const auto op = gu::type_op_of(reader);
             // A graph output (its IO node reads as no cell) or any state or
             // hierarchy keeps the boundary alive.
-            if (gu::is_graph_output_pin(edge.sink) || op == Ntype_op::IO || op == Ntype_op::Invalid || op == Ntype_op::Sub
-                || op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Memory || reader == n) {
+            if (gu::is_graph_output_pin(edge.sink) || op == Ntype_op::IO || op == Ntype_op::Invalid || op == Ntype_op::Sub || op == Ntype_op::Flop
+                || op == Ntype_op::Latch || op == Ntype_op::Memory || reader == n) {
               return false;
             }
             if (seen.insert(reader).second) {

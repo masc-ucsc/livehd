@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // lhd_full_case: mark every RTLIL `case` that enumerates all values of a narrow selector as `full_case`.
 //
@@ -44,8 +44,8 @@ bool labels_cover_selector(const RTLIL::SwitchRule* sw) {
   // Distinct variable bits of the selector; `index[i]` is the variable of selector bit i, or -1 for a
   // constant bit, whose value is in `constant[i]`.
   dict<RTLIL::SigBit, int> variable;
-  std::vector<int>         index(static_cast<size_t>(width), -1);
-  std::vector<bool>        constant(static_cast<size_t>(width), false);
+  std::vector<int> index(static_cast<size_t>(width), -1);
+  std::vector<bool> constant(static_cast<size_t>(width), false);
   for (int i = 0; i < width; ++i) {
     const RTLIL::SigBit bit = sw->signal[i];
     if (bit.wire == nullptr) {
@@ -55,24 +55,24 @@ bool labels_cover_selector(const RTLIL::SwitchRule* sw) {
       constant[static_cast<size_t>(i)] = bit.data == RTLIL::State::S1;
       continue;
     }
-    const int next                = GetSize(variable);
+    const int next = GetSize(variable);
     index[static_cast<size_t>(i)] = variable.emplace(bit, next).first->second;
   }
   const int nvars = GetSize(variable);
   if (nvars <= 0 || nvars > kMaxSelectorBits) {
     return false;
   }
-  const size_t         total = size_t{1} << nvars;
+  const size_t total = size_t{1} << nvars;
   std::vector<uint8_t> seen(total, 0);
-  size_t               covered = 0;
+  size_t covered = 0;
   for (const auto* cs : sw->cases) {
     for (const auto& label : cs->compare) {
       if (GetSize(label) != width) {
         continue;
       }
-      uint32_t fixed_mask  = 0;  // variables the label pins
+      uint32_t fixed_mask = 0;   // variables the label pins
       uint32_t fixed_value = 0;  // and the value it pins them to
-      bool     matches     = true;
+      bool matches = true;
       for (int i = 0; i < width && matches; ++i) {
         const RTLIL::SigBit bit = label[i];
         if (bit.wire != nullptr || (bit.data != RTLIL::State::S0 && bit.data != RTLIL::State::S1 && bit.data != RTLIL::State::Sa)) {
@@ -83,7 +83,7 @@ bool labels_cover_selector(const RTLIL::SwitchRule* sw) {
           continue;
         }
         const bool want = bit.data == RTLIL::State::S1;
-        const int  var  = index[static_cast<size_t>(i)];
+        const int var = index[static_cast<size_t>(i)];
         if (var < 0) {
           matches = constant[static_cast<size_t>(i)] == want;  // a constant selector bit can differ: label never fires
           continue;
@@ -99,9 +99,9 @@ bool labels_cover_selector(const RTLIL::SwitchRule* sw) {
         continue;
       }
       // Every assignment of the variables the label leaves free is one covered selector value.
-      const uint32_t all  = static_cast<uint32_t>(total - 1);
+      const uint32_t all = static_cast<uint32_t>(total - 1);
       const uint32_t wild = all & ~fixed_mask;
-      uint32_t       sub  = wild;
+      uint32_t sub = wild;
       for (;;) {
         const size_t value = fixed_value | sub;
         if (seen[value] == 0) {

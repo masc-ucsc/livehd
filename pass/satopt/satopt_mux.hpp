@@ -24,22 +24,21 @@ using Prove_const0 = std::function<std::optional<std::vector<bool>>(const livehd
 
 struct Mux_prover {
   Prove_const0 prove_const0;
-  uint64_t     salt = 0;  // the prover's code identity, part of the proof cache key
+  uint64_t salt = 0;  // the prover's code identity, part of the proof cache key
 };
 
 // The bit-level prover a caller gets when it passes none: pass/abc registers
 // ABC's (`&fraig`) at static initialization. Null when nothing registered one
 // (an ABC-free build proves no mux facts).
-void              register_mux_prover(const Mux_prover& prover);
+void register_mux_prover(const Mux_prover& prover);
 const Mux_prover* registered_mux_prover();
 
 // Combinational proofs: primary inputs and every state/opaque output are free
 // symbols. An unsupported cone or an exhausted budget yields no facts; a search
 // the budget (`meter`, null = unlimited) or a size cap cut short is reported
 // `complete=false` and never reused as a full one.
-std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_prover& prover, std::string_view cache_dir = {},
-                                                bool all_regions = false, Profile profile = Profile::synthesis,
-                                                Meter* meter = nullptr);
+std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_prover& prover, std::string_view cache_dir = {}, bool all_regions = false,
+                                                Profile profile = Profile::synthesis, Meter* meter = nullptr);
 
 // Proves per-bit mux arm facts and applies them as an LGraph rewrite: each
 // proven arm bit is replaced by its constant or by the other arm's

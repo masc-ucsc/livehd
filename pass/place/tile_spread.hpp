@@ -7,9 +7,9 @@
 
 namespace livehd::placement {
 struct Tile_spread_report {
-  int64_t tile_w   = 0;  // routing-tile width used (DBU)
-  int64_t moved    = 0;  // cells displaced
-  int64_t aligned  = 0;  // cells placed so a pin lines up with a connected pin in the row below
+  int64_t tile_w = 0;    // routing-tile width used (DBU)
+  int64_t moved = 0;     // cells displaced
+  int64_t aligned = 0;   // cells placed so a pin lines up with a connected pin in the row below
   int64_t distance = 0;  // total displacement (DBU)
 };
 // The routing tile of the global router: OpenROAD/FastRoute's GCell is 15 track pitches of the 4th routing layer

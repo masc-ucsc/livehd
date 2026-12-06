@@ -91,11 +91,10 @@ public:
       return;
     }
     for (const auto& [key, color] : *store) {
-      auto path     = key;
+      auto path = key;
       path.flat_key = 0;
-      const auto h
-          = hhds::Hier_attr_key_hash{}(path) ^ (static_cast<uint64_t>(static_cast<uint32_t>(color)) * 0x9e3779b97f4a7c15ULL);
-      auto& sig     = signature_[key.flat_key];
+      const auto h = hhds::Hier_attr_key_hash{}(path) ^ (static_cast<uint64_t>(static_cast<uint32_t>(color)) * 0x9e3779b97f4a7c15ULL);
+      auto& sig = signature_[key.flat_key];
       sig.first += mix(h);
       sig.second += mix(h ^ 0xc2b2ae3d27d4eb4fULL) | 1U;
     }
@@ -122,15 +121,14 @@ private:
   }
   [[nodiscard]] std::pair<uint64_t, uint64_t> signature_of(const hhds::Node_class& node) const {
     const auto key = hhds::make_node_attr_key(static_cast<uint64_t>(node.get_debug_nid() & ~static_cast<hhds::Nid>(3)));
-    const auto it  = signature_.find(key);
+    const auto it = signature_.find(key);
     return it == signature_.end() ? std::pair<uint64_t, uint64_t>{0, 0} : it->second;
   }
 };
 
 // A link that may disappear into its consumer: one consumer edge, into a
 // mergeable cell of the same operator in the same synthesis region.
-[[nodiscard]] bool structurally_absorbable(const hhds::Node_class& node, const hhds::Node_class& consumer,
-                                           const Region_keys& regions) {
+[[nodiscard]] bool structurally_absorbable(const hhds::Node_class& node, const hhds::Node_class& consumer, const Region_keys& regions) {
   if (consumer.is_invalid() || consumer == node || gu::type_op_of(consumer) != gu::type_op_of(node)) {
     return false;
   }
@@ -241,8 +239,7 @@ private:
 
 class Reassociator {
 public:
-  Reassociator(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget, const Reassoc_scope& scope,
-               Reassoc_trees trees)
+  Reassociator(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget, const Reassoc_scope& scope, Reassoc_trees trees)
       : graph_(graph), stats_(stats), budget_(budget), scope_(scope), trees_(trees), regions_(*graph) {}
 
   bool run() {
@@ -258,8 +255,8 @@ public:
         continue;
       }
       hhds::Pin_class sink;
-      if (single_consumer(node, sink) && !sink.is_invalid() && in_scope(sink.get_master_node())
-          && is_mergeable(sink.get_master_node()) && structurally_absorbable(node, sink.get_master_node(), regions_)) {
+      if (single_consumer(node, sink) && !sink.is_invalid() && in_scope(sink.get_master_node()) && is_mergeable(sink.get_master_node())
+          && structurally_absorbable(node, sink.get_master_node(), regions_)) {
         absorbable_.insert(node.get_class_index());
       } else {
         roots.push_back(node);
@@ -279,13 +276,13 @@ public:
   }
 
 private:
-  hhds::Graph*                                 graph_;
-  Reassoc_stats&                               stats_;
-  Preparation_budget*                          budget_;
-  const Reassoc_scope&                         scope_;
-  Reassoc_trees                                trees_;
-  Region_keys                                  regions_;
-  absl::flat_hash_set<hhds::Class_index>       absorbable_;
+  hhds::Graph* graph_;
+  Reassoc_stats& stats_;
+  Preparation_budget* budget_;
+  const Reassoc_scope& scope_;
+  Reassoc_trees trees_;
+  Region_keys regions_;
+  absl::flat_hash_set<hhds::Class_index> absorbable_;
   absl::flat_hash_map<hhds::Class_index, bool> mergeable_;
 
   // Guarded accumulation. An unrolled `if c { acc |= x }` is
@@ -357,7 +354,7 @@ private:
     }
     const int width = out_width(mux);
     for (int update = 1; update <= 2; ++update) {
-      const auto& upd  = in[update];
+      const auto& upd = in[update];
       const auto& hold = in[3 - update];
       if (upd.is_const() || gu::is_graph_input_pin(upd)) {
         continue;
@@ -370,8 +367,7 @@ private:
         continue;
       }
       hhds::Pin_class consumer;
-      if (!single_consumer(cell, consumer) || consumer.get_master_node() != mux
-          || consumer.get_port_id() != static_cast<hhds::Port_id>(update)) {
+      if (!single_consumer(cell, consumer) || consumer.get_master_node() != mux || consumer.get_port_id() != static_cast<hhds::Port_id>(update)) {
         continue;
       }
       if (!regions_.same_region(cell, mux) || ctrl_members_of(cell) != ctrl_members_of(mux)) {
@@ -389,8 +385,8 @@ private:
         continue;
       }
       const auto term = operands[1 - at];
-      const auto op   = gu::type_op_of(cell);
-      const auto id   = gu::create_const(*graph_, *Dlop::create_integer(op == Ntype_op::And ? -1 : 0));
+      const auto op = gu::type_op_of(cell);
+      const auto id = gu::create_const(*graph_, *Dlop::create_integer(op == Ntype_op::And ? -1 : 0));
       for (const auto& sink : cell.inp_pins_snapshot()) {
         sink.del_sink();
       }
@@ -423,12 +419,12 @@ private:
   }
 
   void flatten(const hhds::Node_class& root, std::vector<hhds::Node_class>& roots) {
-    const auto op   = gu::type_op_of(root);
-    const int  read = out_width(root);
-    std::vector<hhds::Pin_class>  pending;
-    std::vector<hhds::Pin_class>  leaves;
+    const auto op = gu::type_op_of(root);
+    const int read = out_width(root);
+    std::vector<hhds::Pin_class> pending;
+    std::vector<hhds::Pin_class> leaves;
     std::vector<hhds::Node_class> absorbed;
-    const auto                    push_operands = [&](const hhds::Node_class& node) {
+    const auto push_operands = [&](const hhds::Node_class& node) {
       const auto sinks = node.inp_sorted_pins();
       const auto first = pending.size();
       for (const auto& sink : sinks) {
@@ -465,8 +461,7 @@ private:
     if (trees_ == Reassoc_trees::guarded) {
       // Every link ORs (XORs, ANDs) in a guard; anything else stays a chain.
       const auto guarded = [op](const hhds::Node_class& link) {
-        return std::ranges::any_of(link.inp_sorted_pins(),
-                                   [op](const hhds::Pin_class& sink) { return guard_operand(sink.get_driver_pin(), op); });
+        return std::ranges::any_of(link.inp_sorted_pins(), [op](const hhds::Pin_class& sink) { return guard_operand(sink.get_driver_pin(), op); });
       };
       if (!guarded(root) || !std::ranges::all_of(absorbed, guarded)) {
         return;
@@ -474,8 +469,8 @@ private:
     }
     // And/Or are idempotent; Xor cancels pairs. Keep first-occurrence order.
     absl::flat_hash_map<hhds::Class_index, size_t> seen;
-    std::vector<hhds::Pin_class>                   operands;
-    std::vector<size_t>                            count;
+    std::vector<hhds::Pin_class> operands;
+    std::vector<size_t> count;
     for (const auto& pin : leaves) {
       auto [it, fresh] = seen.try_emplace(pin.get_class_index(), operands.size());
       if (fresh) {
@@ -510,8 +505,7 @@ private:
 };
 }  // namespace
 
-bool reassociate_chains(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget, const Reassoc_scope& scope,
-                        Reassoc_trees trees) {
+bool reassociate_chains(hhds::Graph* graph, Reassoc_stats& stats, Preparation_budget* budget, const Reassoc_scope& scope, Reassoc_trees trees) {
   if (!graph) {
     return true;
   }

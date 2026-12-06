@@ -23,7 +23,7 @@ namespace str_tools {
 inline void append_csv_names(std::vector<std::string>& names, std::string_view text) {
   while (!text.empty()) {
     const auto comma = text.find(',');
-    const auto name  = text.substr(0, comma);
+    const auto name = text.substr(0, comma);
     if (!name.empty()) {
       names.emplace_back(name);
     }

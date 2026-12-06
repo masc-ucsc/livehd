@@ -9,10 +9,10 @@
 TEST(PhysicalRc, PersistsGeometryAndEscapedNamesWithoutChangingSchema) {
   using namespace livehd::physical;
   Parasitics original;
-  original.identity    = "quote\"\\\n";
+  original.identity = "quote\"\\\n";
   original.approximate = false;
   original.timing_cuts = {"reset:A"};
-  original.cells       = {
+  original.cells = {
       {"u", -1, 2, 3, "INV", 4, 5}
   };
   original.terminals = {
@@ -36,19 +36,18 @@ TEST(PhysicalRc, PersistsGeometryAndEscapedNamesWithoutChangingSchema) {
 
 TEST(PhysicalRc, ExactCheckpointReaderRoundTripsAllStoredDoubles) {
   livehd::physical::Parasitics original;
-  original.identity    = "checkpoint";
+  original.identity = "checkpoint";
   original.timing_cuts = {"d"};
   original.nets.push_back({
-      "d",
-      {{"d", 0}, {"s", 0}},
-      {{0, 1, 0}}
+      "d", {{"d", 0}, {"s", 0}},
+       {{0, 1, 0}}
   });
   for (int exponent = -40; exponent <= 40; ++exponent) {
-    const double value                       = std::ldexp(std::nextafter(1., 2.), exponent);
+    const double value = std::ldexp(std::nextafter(1., 2.), exponent);
     original.nets[0].nodes[0].capacitance_ff = value;
     original.nets[0].nodes[1].capacitance_ff = value / 3;
     original.nets[0].edges[0].resistance_ohm = value * 7;
-    original.nets[0].wire_length_um          = value / 7;
+    original.nets[0].wire_length_um = value / 7;
     const auto restored = livehd::physical::deserialize_parasitics_exact(livehd::physical::serialize_parasitics(original));
     EXPECT_EQ(restored.identity, original.identity);
     EXPECT_EQ(restored.nets, original.nets);
@@ -60,7 +59,6 @@ TEST(PhysicalRc, ReadsOlderSnapshotsWithoutCutsAndRejectsMalformedCuts) {
   EXPECT_TRUE(livehd::physical::deserialize_parasitics(old).timing_cuts.empty());
   const std::string missing = R"({"version":3,"identity":"bad","approximate":true,"cells":[],"terminals":[],"nets":[]})";
   EXPECT_THROW(livehd::physical::deserialize_parasitics(missing), std::runtime_error);
-  const std::string malformed
-      = R"({"version":3,"identity":"bad","approximate":true,"cells":[],"terminals":[],"nets":[],"timing_cuts":[7]})";
+  const std::string malformed = R"({"version":3,"identity":"bad","approximate":true,"cells":[],"terminals":[],"nets":[],"timing_cuts":[7]})";
   EXPECT_THROW(livehd::physical::deserialize_parasitics(malformed), std::runtime_error);
 }

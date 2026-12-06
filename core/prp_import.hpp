@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The one on-disk Pyrope import-resolution contract shared by normal compile
@@ -21,21 +21,21 @@ inline std::string dir_of(std::string_view path) {
 
 inline std::string unit_name_of(std::string_view path) {
   const auto slash = path.rfind('/');
-  const auto base  = slash == std::string_view::npos ? path : path.substr(slash + 1);
-  const auto dot   = base.rfind('.');
+  const auto base = slash == std::string_view::npos ? path : path.substr(slash + 1);
+  const auto dot = base.rfind('.');
   return std::string(dot == std::string_view::npos ? base : base.substr(0, dot));
 }
 
 inline std::string abspath_of(std::string_view path) {
   std::error_code ec;
-  auto            abs = std::filesystem::absolute(std::filesystem::path(path), ec);
+  auto abs = std::filesystem::absolute(std::filesystem::path(path), ec);
   return ec ? std::string(path) : abs.lexically_normal().string();
 }
 
 inline std::vector<std::string> candidates(std::string_view raw) {
   std::vector<std::string> names;
-  const auto               slash = raw.rfind('/');
-  const auto               dot   = raw.rfind('.');
+  const auto slash = raw.rfind('/');
+  const auto dot = raw.rfind('.');
   if (dot != std::string_view::npos && (slash == std::string_view::npos || dot > slash)) {
     names.emplace_back(raw.substr(0, dot));
   }
@@ -47,10 +47,10 @@ class Resolver {
 public:
   std::string find(const std::string& importer_dir, const std::string& stem) {
     std::string scan_dir = importer_dir;
-    std::string leaf     = stem;
+    std::string leaf = stem;
     if (const auto slash = stem.rfind('/'); slash != std::string::npos) {
       scan_dir = (std::filesystem::path(importer_dir) / stem.substr(0, slash)).lexically_normal().string();
-      leaf     = stem.substr(slash + 1);
+      leaf = stem.substr(slash + 1);
     }
     auto [listing, first] = listings_.try_emplace(scan_dir);
     if (first) {

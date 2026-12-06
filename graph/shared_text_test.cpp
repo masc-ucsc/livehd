@@ -22,17 +22,17 @@ struct Two_graphs {
   std::shared_ptr<hhds::Graph> a, b;
   explicit Two_graphs(const std::string& tag) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_shared_text_" + tag);
-    a         = lib.create_io("a_" + tag)->create_graph();
-    b         = lib.create_io("b_" + tag)->create_graph();
+    a = lib.create_io("a_" + tag)->create_graph();
+    b = lib.create_io("b_" + tag)->create_graph();
   }
 };
 }  // namespace
 
 TEST(SharedText, OneTextPerGraphOneIdPerNode) {
   Two_graphs g("basic");
-  auto       n1 = gu::create_typed_node(*g.a, Ntype_op::Or);
-  auto       n2 = gu::create_typed_node(*g.a, Ntype_op::Or);
-  auto       n3 = gu::create_typed_node(*g.a, Ntype_op::Or);
+  auto n1 = gu::create_typed_node(*g.a, Ntype_op::Or);
+  auto n2 = gu::create_typed_node(*g.a, Ntype_op::Or);
+  auto n3 = gu::create_typed_node(*g.a, Ntype_op::Or);
   EXPECT_FALSE(gu::Color_group::has(n1));
   EXPECT_TRUE(gu::Color_group::text(n1).empty());
 
@@ -60,11 +60,11 @@ TEST(SharedText, OneTextPerGraphOneIdPerNode) {
 
 TEST(SharedText, CopyKeepsTheTextAcrossGraphs) {
   Two_graphs g("copy");
-  auto       from  = gu::create_typed_node(*g.a, Ntype_op::Or);
-  auto       same  = gu::create_typed_node(*g.a, Ntype_op::Or);
+  auto from = gu::create_typed_node(*g.a, Ntype_op::Or);
+  auto same = gu::create_typed_node(*g.a, Ntype_op::Or);
   // Give the other graph a different table first, so equal ids would mean different texts.
-  auto       other = gu::create_typed_node(*g.b, Ntype_op::Or);
-  auto       to    = gu::create_typed_node(*g.b, Ntype_op::Or);
+  auto other = gu::create_typed_node(*g.b, Ntype_op::Or);
+  auto to = gu::create_typed_node(*g.b, Ntype_op::Or);
   gu::Placement_block::set(other, "unrelated");
   gu::Placement_block::set(from, "ram");
 
@@ -99,7 +99,7 @@ TEST(SharedText, WriterAndTranslator) {
     gu::Color_group::set(source.back(), "unit:color:" + std::to_string(i % 4));
   }
   {
-    gu::Color_group::Writer     writer(g.b.get());
+    gu::Color_group::Writer writer(g.b.get());
     gu::Color_group::Translator scoped(writer, "top.u7.");
     EXPECT_EQ(writer.id("already:there"), 1U);
     for (const auto& from : source) {

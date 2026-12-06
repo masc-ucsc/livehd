@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <map>
 #include <cstdlib>
+#include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -65,27 +65,27 @@ int64_t row_height(const ph::Technology& tech, const ph::Floorplan& fp) {
 }  // namespace
 
 std::pair<int64_t, int64_t> Grid::tracks(int l, int band) const {
-  const auto& L    = layers[l];
-  auto        lo   = L.horizontal ? bottom(band) : left(band);
-  auto        hi   = lo + (L.horizontal ? tile_h : tile_w);
+  const auto& L = layers[l];
+  auto lo = L.horizontal ? bottom(band) : left(band);
+  auto hi = lo + (L.horizontal ? tile_h : tile_w);
   // a track keeps one pitch inside the die (edge tiles may reach past it)
-  lo               = std::max(lo, int64_t(std::ceil(L.horizontal ? die.yl : die.xl)) + L.pitch);
-  hi               = std::min(hi, int64_t(std::floor(L.horizontal ? die.yh : die.xh)) - L.pitch + 1);
+  lo = std::max(lo, int64_t(std::ceil(L.horizontal ? die.yl : die.xl)) + L.pitch);
+  hi = std::min(hi, int64_t(std::floor(L.horizontal ? die.yh : die.xh)) - L.pitch + 1);
   const auto first = int64_t(std::ceil(double(lo - L.offset) / L.pitch));
-  const auto last  = int64_t(std::ceil(double(hi - L.offset) / L.pitch)) - 1;
+  const auto last = int64_t(std::ceil(double(hi - L.offset) / L.pitch)) - 1;
   return {first, last};
 }
 
 Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing::Feedback& timing, const Legroute_options& opt,
                     const ph::Tech_profile* profile) {
-  Design                                    d{tech, fp, opt, profile};
-  const auto                                row_h = row_height(tech, fp);
+  Design d{tech, fp, opt, profile};
+  const auto row_h = row_height(tech, fp);
   std::unordered_map<std::string_view, int> comp_of, term_of;
   d.macro.resize(fp.components.size());
   d.cell.assign(fp.components.size(), -1);
   for (size_t i = 0; i < fp.components.size(); ++i) {
     const auto& c = fp.components[i];
-    const auto  m = tech.macros.find(c.macro);
+    const auto m = tech.macros.find(c.macro);
     if (m == tech.macros.end()) {
       throw std::invalid_argument("legroute: unknown master " + c.macro);
     }
@@ -102,7 +102,7 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     d.cell[i] = int(d.movable.size());
     d.movable.push_back(int(i));
     const auto width = std::llround(m->second.width * fp.dbu);
-    d.widest         = std::max<int64_t>(d.widest, width);
+    d.widest = std::max<int64_t>(d.widest, width);
     if (has_clock_pin(m->second) && height != 2 * row_h) {  // the tile is two flops wide: single-row flops set it
       d.flop_w = std::max<int64_t>(d.flop_w, width);
     }
@@ -111,10 +111,10 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
     term_of.emplace(fp.terminals[i].name, int(i));
   }
   const double unit = timing.time_unit_ps > 0 && std::isfinite(timing.time_unit_ps) ? timing.time_unit_ps : 1;
-  double       wns  = INFINITY;
+  double wns = INFINITY;
   for (size_t n = 0; n < fp.nets.size(); ++n) {
     const auto& fn = fp.nets[n];
-    Net         net;
+    Net net;
     net.frame = n;
     net.clock = fn.use == "CLOCK";
     net.power = power_use(fn.use);
@@ -125,25 +125,25 @@ Design build_design(const ph::Technology& tech, ph::Floorplan& fp, const timing:
         if (t == term_of.end()) {
           continue;
         }
-        p.term     = t->second;
-        p.name     = fp.terminals[t->second].name;
-        p.output   = fp.terminals[t->second].direction == "INPUT";  // a design input drives the net
+        p.term = t->second;
+        p.name = fp.terminals[t->second].name;
+        p.output = fp.terminals[t->second].direction == "INPUT";  // a design input drives the net
         net.power |= power_use(fp.terminals[t->second].use);
       } else {
         const auto ci = comp_of.find(c.instance);
         if (ci == comp_of.end()) {
           continue;
         }
-        p.comp         = ci->second;
-        const auto& m  = *d.macro[ci->second];
-        const auto  lp = m.pins.find(c.pin);
+        p.comp = ci->second;
+        const auto& m = *d.macro[ci->second];
+        const auto lp = m.pins.find(c.pin);
         if (lp == m.pins.end()) {
           continue;
         }
-        p.lef      = &lp->second;
-        p.name     = lp->first;
-        p.output   = lp->second.direction == "OUTPUT";
-        p.clock    = lp->second.use == "CLOCK";
+        p.lef = &lp->second;
+        p.name = lp->first;
+        p.output = lp->second.direction == "OUTPUT";
+        p.clock = lp->second.use == "CLOCK";
         net.clock |= p.clock;
         net.power |= power_use(lp->second.use);
         net.reset |= reset_pin(m, c.pin, lp->second);
@@ -190,17 +190,17 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
     const auto rect = ph::orient_rect(term.shapes.front().rect, 0, 0, term.orientation).translated(term.x, term.y);
     return access((rect.xl + rect.xh) / 2, (rect.yl + rect.yh) / 2);
   }
-  const auto&    component = d.fp.components.at(size_t(pin.comp));
-  const auto&    macro     = *d.macro.at(size_t(pin.comp));
-  const double   width     = (ph::swaps_axes(component.place.orientation) ? macro.height : macro.width) * d.fp.dbu;
-  const double   height    = (ph::swaps_axes(component.place.orientation) ? macro.width : macro.height) * d.fp.dbu;
+  const auto& component = d.fp.components.at(size_t(pin.comp));
+  const auto& macro = *d.macro.at(size_t(pin.comp));
+  const double width = (ph::swaps_axes(component.place.orientation) ? macro.height : macro.width) * d.fp.dbu;
+  const double height = (ph::swaps_axes(component.place.orientation) ? macro.width : macro.height) * d.fp.dbu;
   const ph::Rect body{double(component.place.x), double(component.place.y), component.place.x + width, component.place.y + height};
-  auto           result = access((body.xl + body.xh) / 2, (body.yl + body.yh) / 2);
+  auto result = access((body.xl + body.xh) / 2, (body.yl + body.yh) / 2);
   if (!pin.lef || pin.lef->shapes.empty()) {
     return result;  // No rectangular pin geometry: preserve the prior fallback; final access is still required.
   }
   const auto first = ph::placed_rect(macro, component.place, d.fp.dbu, pin.lef->shapes.front().rect);
-  result           = access((first.xl + first.xh) / 2, (first.yl + first.yh) / 2);
+  result = access((first.xl + first.xh) / 2, (first.yl + first.yh) / 2);
   if (macro.klass.starts_with("CORE")) {
     // A standard cell belongs to one gcell, the one its centre is in, and so do all its pins (user 2026-11-30): the
     // densities count the cell there, and the global route, which route-first is bound to, starts its pins there,
@@ -213,13 +213,13 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
     // nearest gcell with free sites and capacity, by distance from the cell's centre. A gcell of a halo (no site, its
     // tracks free) keeps the cell: its routing is not blocked.
     const auto any_capacity = [&](int t) { return std::ranges::any_of(g.cap, [&](const auto& c) { return c[size_t(t)] > 0; }); };
-    const auto sites        = [&](int t) { return size_t(t) >= g.placeable_sites.size() || g.placeable_sites[size_t(t)] > 0; };
+    const auto sites = [&](int t) { return size_t(t) >= g.placeable_sites.size() || g.placeable_sites[size_t(t)] > 0; };
     const auto blocked = [&](int t) { return !any_capacity(t) || (!sites(t) && !g.cap.empty() && g.cap.front()[size_t(t)] <= 0); };
     const auto has_capacity = [&](int t) { return sites(t) && any_capacity(t); };
     if (blocked(result.tile)) {
       const double cx = (body.xl + body.xh) / 2, cy = (body.yl + body.yh) / 2;
-      const int    c0 = g.col(result.tile), r0 = g.row(result.tile);
-      double       best_distance = INFINITY;
+      const int c0 = g.col(result.tile), r0 = g.row(result.tile);
+      double best_distance = INFINITY;
       for (int ring = 1; ring < std::max(g.cols, g.rows) && best_distance == INFINITY; ++ring) {
         // the whole next ring too: a tile of ring k + 1 can be nearer the centre than a corner of ring k
         for (int pass = 0; pass < 2; ++pass) {
@@ -233,7 +233,7 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
               const double dy = std::clamp(cy, double(g.bottom(r)), double(g.bottom(r) + g.tile_h)) - cy;
               if (const double distance = std::abs(dx) + std::abs(dy); distance < best_distance) {
                 best_distance = distance;
-                result.tile   = g.tile(c, r);
+                result.tile = g.tile(c, r);
               }
             }
           }
@@ -242,44 +242,44 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
     }
     return result;
   }
-  double     best = INFINITY;
+  double best = INFINITY;
   // The router is 2D: when no track leaves the pin cleanly on its own layer (power pads, a thin layer share), the tile
   // outside the macro edge the pin touches still reaches it through the layers of that tile; the detailed router finds
   // the actual escape. Without this the pin stayed inside the macro, a tile with no capacity, and its net could never
   // connect (Sky130HD liteeth: 322 nets).
   std::optional<Pin_access> outside;
-  double                    outside_best = INFINITY;
+  double outside_best = INFINITY;
   for (const auto& shape : pin.lef->shapes) {
     const auto found = std::ranges::find(g.layers, shape.layer, &Layer::name);
     if (found == g.layers.end()) {
       continue;
     }
-    const auto   layer     = size_t(found - g.layers.begin());
-    const auto&  L         = *found;
-    const auto   rect      = ph::placed_rect(macro, component.place, d.fp.dbu, shape.rect);
-    const double half      = L.width / 2.0;
+    const auto layer = size_t(found - g.layers.begin());
+    const auto& L = *found;
+    const auto rect = ph::placed_rect(macro, component.place, d.fp.dbu, shape.rect);
+    const double half = L.width / 2.0;
     // A whole-width preferred-direction track must touch this pin. Select the
     // nearest such track to its center; no nearest-free-tile snapping is used.
     const double across_lo = (L.horizontal ? rect.yl : rect.xl) + half;
     const double across_hi = (L.horizontal ? rect.yh : rect.xh) - half;
-    auto         lo        = int64_t(std::ceil((across_lo - L.offset) / L.pitch));
-    auto         hi        = int64_t(std::floor((across_hi - L.offset) / L.pitch));
-    const auto   middle = int64_t(std::llround(((across_lo + across_hi) / 2 - L.offset) / L.pitch));
+    auto lo = int64_t(std::ceil((across_lo - L.offset) / L.pitch));
+    auto hi = int64_t(std::floor((across_hi - L.offset) / L.pitch));
+    const auto middle = int64_t(std::llround(((across_lo + across_hi) / 2 - L.offset) / L.pitch));
     if (lo > hi) {
       // A pin no wider than one wire (Sky130 SRAM pins: 0.30 um on met3, the wire width) holds a whole-width track only
       // when one is centred on it. The nearest track stands for it; the detailed router jogs onto the pin.
       lo = hi = middle;
     }
-    const double track  = g.track_coord(int(layer), std::clamp(middle, lo, hi));
+    const double track = g.track_coord(int(layer), std::clamp(middle, lo, hi));
     for (bool high : {false, true}) {
-      const double edge   = L.horizontal ? (high ? body.xh : body.xl) : (high ? body.yh : body.yl);
+      const double edge = L.horizontal ? (high ? body.xh : body.xl) : (high ? body.yh : body.yl);
       const double pin_lo = L.horizontal ? rect.xl : rect.yl, pin_hi = L.horizontal ? rect.xh : rect.yh;
       if (pin_lo > edge || pin_hi < edge) {
         continue;  // Interior pins cannot teleport through the macro body.
       }
       const double origin = L.horizontal ? g.x0 : g.y0, step = L.horizontal ? g.tile_w : g.tile_h;
-      const int    band = high ? int(std::ceil((edge - origin) / step)) : int(std::floor((edge - origin) / step)) - 1;
-      const int    col = L.horizontal ? band : g.col_of(track), row = L.horizontal ? g.row_of(track) : band;
+      const int band = high ? int(std::ceil((edge - origin) / step)) : int(std::floor((edge - origin) / step)) - 1;
+      const int col = L.horizontal ? band : g.col_of(track), row = L.horizontal ? g.row_of(track) : band;
       if (col < 0 || col >= g.cols || row < 0 || row >= g.rows) {
         continue;
       }
@@ -300,7 +300,7 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
       }
       const double distance = std::abs(along - (pin_lo + pin_hi) / 2);
       if (distance < best) {
-        best   = distance;
+        best = distance;
         result = L.horizontal ? access(along, track) : access(track, along);
       }
     }
@@ -313,12 +313,12 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
 
 Grid build_grid(const Design& d, const Legroute_power& power) {
   const auto& tech = d.tech;
-  const auto& fp   = d.fp;
-  Grid        g;
-  g.dbu     = fp.dbu;
+  const auto& fp = d.fp;
+  Grid g;
+  g.dbu = fp.dbu;
   auto rows = row_gaps(tech, fp, "legroute");
-  g.site    = rows.front().step;
-  g.row_h   = rows.front().height;
+  g.site = rows.front().step;
+  g.row_h = rows.front().height;
   for (const auto& r : rows) {
     if (r.step != g.site || r.height != g.row_h) {
       throw std::invalid_argument("legroute requires one row site");
@@ -342,8 +342,8 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   for (const auto& r : rows) {
     g.x0 = std::min(g.x0, r.x);
     g.y0 = std::min(g.y0, r.y);
-    xh   = std::max(xh, r.x + r.count * r.step);
-    yh   = std::max(yh, r.y + r.height);
+    xh = std::max(xh, r.x + r.count * r.step);
+    yh = std::max(yh, r.y + r.height);
   }
   for (const auto& r : rows) {
     if ((r.x - g.x0) % g.site || (r.y - g.y0) % g.row_h) {
@@ -353,9 +353,9 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   // Use the same row complement and hard DEF blockages as the placer.
   // Derive on a frame-only copy, never copy a large routed netlist.
   ph::Floorplan row_frame;
-  row_frame.rows      = fp.rows;
-  row_frame.die       = fp.die;
-  row_frame.dbu       = fp.dbu;
+  row_frame.rows = fp.rows;
+  row_frame.die = fp.die;
+  row_frame.dbu = fp.dbu;
   row_frame.blockages = fp.blockages;
   std::set<std::string_view> associated;
   for (const auto& b : fp.blockages) {
@@ -384,21 +384,21 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   for (const auto& e : exclusions) {
     reserve_gaps(rows, e.rect);
   }
-  g.rows_per_tile   = std::max(1u, d.opt.tile_rows);
+  g.rows_per_tile = std::max(1u, d.opt.tile_rows);
   const auto widest = std::max({int64_t(std::max(1u, d.opt.tile_flops)) * d.flop_w, d.widest, g.site});
-  g.tile_w          = (widest + g.site - 1) / g.site * g.site;
-  g.tile_h          = g.rows_per_tile * g.row_h;
-  g.sites           = int(g.tile_w / g.site);
-  g.die             = fp.die;
-  g.cols            = int((xh - g.x0 + g.tile_w - 1) / g.tile_w);
-  const int prow    = int((yh - g.y0) / g.row_h);
-  g.rows            = (prow + int(g.rows_per_tile) - 1) / int(g.rows_per_tile);
+  g.tile_w = (widest + g.site - 1) / g.site * g.site;
+  g.tile_h = g.rows_per_tile * g.row_h;
+  g.sites = int(g.tile_w / g.site);
+  g.die = fp.die;
+  g.cols = int((xh - g.x0 + g.tile_w - 1) / g.tile_w);
+  const int prow = int((yh - g.y0) / g.row_h);
+  g.rows = (prow + int(g.rows_per_tile) - 1) / int(g.rows_per_tile);
   // Free sites per tile after fixed bodies and hard blockages. A movable cell's own sites are not subtracted:
   // its area is the load this capacity is compared with.
   const auto count_sites = [&] {
     std::vector<int64_t> sites(g.size(), 0);
     for (const auto& r : rows) {
-      const auto k      = (r.y - g.y0) / g.row_h;
+      const auto k = (r.y - g.y0) / g.row_h;
       const auto offset = (r.x - g.x0) / g.site;
       for (auto [lo, hi] : r.free) {
         const int64_t a = lo + offset, b = hi + offset;  // absolute site index from x0
@@ -420,10 +420,10 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   // routing layer, at most six. A two-layer stack has no layer to spare for pin escape: both layers route (one
   // horizontal, one vertical; the pins land on them directly), so the grid models what a router has there.
   std::vector<std::string> stack;
-  bool                     above = false;
+  bool above = false;
   if (d.profile && d.profile->provides(ph::Tech_policy::route)) {
     g.escape_layer = d.profile->route.access.escape;
-    stack          = d.profile->route.signal_layers;
+    stack = d.profile->route.signal_layers;
   } else if (tech.routing_layers.size() == 2) {
     g.escape_layer.clear();
     stack = tech.routing_layers;
@@ -450,13 +450,13 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       throw std::invalid_argument("legroute: unknown routing layer " + name);
     }
     const auto& L = it->second;
-    Layer       l;
-    l.name             = name;
-    l.horizontal       = L.direction == "HORIZONTAL";
+    Layer l;
+    l.name = name;
+    l.horizontal = L.direction == "HORIZONTAL";
     const double pitch = l.horizontal ? (L.pitch_y > 0 ? L.pitch_y : L.pitch_x) : (L.pitch_x > 0 ? L.pitch_x : L.pitch_y);
-    const double off   = L.has_offset ? (l.horizontal ? L.offset_y : L.offset_x) : pitch / 2;
-    l.pitch            = std::llround(pitch * fp.dbu);
-    l.offset           = std::llround(off * fp.dbu);
+    const double off = L.has_offset ? (l.horizontal ? L.offset_y : L.offset_x) : pitch / 2;
+    l.pitch = std::llround(pitch * fp.dbu);
+    l.offset = std::llround(off * fp.dbu);
     // DEF TRACKS win over the LEF pitch: TRACKS Y are horizontal lines. A layer given as several interleaved patterns
     // of one step (ORFS asap7 M2: seven patterns of a row's step) is that many tracks per step: the grid counts it at
     // the mean pitch from the first start, so it keeps all of them instead of the first pattern's one per step.
@@ -467,7 +467,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
           continue;
         }
         if (!patterns) {
-          step  = t.step;
+          step = t.step;
           start = t.start;
         } else if (t.step != step) {
           continue;  // a pattern of another step: keep the first one's
@@ -476,7 +476,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
         ++patterns;
       }
       if (patterns) {
-        l.pitch  = std::max<int64_t>(1, step / patterns);
+        l.pitch = std::max<int64_t>(1, step / patterns);
         l.offset = start;
       }
     }
@@ -489,17 +489,17 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   if (g.layers.size() < 2 || std::none_of(g.layers.begin(), g.layers.end(), [](const auto& l) { return l.horizontal; })
       || std::all_of(g.layers.begin(), g.layers.end(), [](const auto& l) { return l.horizontal; })) {
     throw std::invalid_argument(g.escape_layer.empty() ? std::string("legroute needs a horizontal and a vertical routing layer")
-                                                        : "legroute needs horizontal and vertical routing layers above " + g.escape_layer);
+                                                       : "legroute needs horizontal and vertical routing layers above " + g.escape_layer);
   }
   // the first reserved_tracks tracks of every band are kept out of the capacity
   const auto reserved = [&](int64_t ordinal) { return ordinal < int64_t(d.opt.reserved_tracks); };
   g.cap.assign(g.layers.size(), std::vector<int16_t>(g.size(), 0));
   for (size_t l = 0; l < g.layers.size(); ++l) {
-    const auto&          layer = g.layers[l];
+    const auto& layer = g.layers[l];
     std::vector<int16_t> band_capacity(layer.horizontal ? g.rows : g.cols);
     for (int band = 0; band < int(band_capacity.size()); ++band) {
       const auto [a, b] = g.tracks(int(l), band);
-      int count         = 0;
+      int count = 0;
       for (auto k = a; k <= b; ++k) {
         count += !reserved(k - a);
       }
@@ -526,21 +526,17 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       return;  // a via landing or a perpendicular strap: it blocks its span, not whole tracks
     }
     const double lo = (L.horizontal ? r.yl : r.xl) - L.pitch / 2.0, hi = (L.horizontal ? r.yh : r.xh) + L.pitch / 2.0;
-    const int    c0 = g.col_of(r.xl), c1 = g.col_of(r.xh - 1), r0 = g.row_of(r.yl), r1 = g.row_of(r.yh - 1);
+    const int c0 = g.col_of(r.xl), c1 = g.col_of(r.xh - 1), r0 = g.row_of(r.yl), r1 = g.row_of(r.yh - 1);
     for (int rr = r0; rr <= r1; ++rr) {
       for (int cc = c0; cc <= c1; ++cc) {
         const auto [a, b] = g.tracks(int(l), L.horizontal ? rr : cc);
         // place.legroute.pg_partial_tracks: a shape shorter than the gcell along its tracks (a power via landing, 1.6 um
         // of a 14.7 um Sky130 gcell) takes each track it covers in proportion to that length, not the whole track
-        double along      = 1;
+        double along = 1;
         if (d.opt.pg_partial_tracks && !all_directions) {
-          const double t0
-              = L.horizontal ? double(g.x0) + double(cc) * double(g.tile_w) : double(g.y0) + double(rr) * double(g.tile_h);
+          const double t0 = L.horizontal ? double(g.x0) + double(cc) * double(g.tile_w) : double(g.y0) + double(rr) * double(g.tile_h);
           const double t1 = t0 + double(L.horizontal ? g.tile_w : g.tile_h);
-          along           = std::clamp(
-              ((L.horizontal ? std::min(r.xh, t1) - std::max(r.xl, t0) : std::min(r.yh, t1) - std::max(r.yl, t0))) / (t1 - t0),
-              0.0,
-              1.0);
+          along = std::clamp(((L.horizontal ? std::min(r.xh, t1) - std::max(r.xl, t0) : std::min(r.yh, t1) - std::max(r.yl, t0))) / (t1 - t0), 0.0, 1.0);
         }
         int covered = 0;
         for (auto k = a; k <= b; ++k) {
@@ -550,13 +546,13 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
           }
           if (along < 0.999) {
             auto& f = partial[l][g.tile(cc, rr)][k];
-            f       = std::min(1.0, f + along);
+            f = std::min(1.0, f + along);
           } else if (taken[l][g.tile(cc, rr)].insert(k).second) {
             ++covered;
           }
         }
         auto& cap = g.cap[l][g.tile(cc, rr)];
-        cap       = int16_t(std::max(0, cap - covered));
+        cap = int16_t(std::max(0, cap - covered));
       }
     }
   };
@@ -572,11 +568,14 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     if (net.wires.empty()) {
       continue;
     }
-    ph::visit_route_geometry(tech, fp, net, [&](const ph::Shape& shape) {
-      if (const auto l = layer_index.find(shape.layer); l != layer_index.end()) {
-        take(l->second, shape.rect);
-      }
-    }, true);
+    ph::visit_route_geometry(
+        tech, fp, net,
+        [&](const ph::Shape& shape) {
+          if (const auto l = layer_index.find(shape.layer); l != layer_index.end()) {
+            take(l->second, shape.rect);
+          }
+        },
+        true);
   }
   for (const auto& s : power.obstacles) {
     if (const auto l = layer_index.find(s.layer); l != layer_index.end()) {
@@ -589,11 +588,11 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     for (const auto& [tile, tracks] : partial[l]) {
       double lost = 0;
       for (const auto& [k, share] : tracks) {
-        const auto full  = taken[l].find(tile);
-        lost            += full != taken[l].end() && full->second.contains(k) ? 0.0 : share;
+        const auto full = taken[l].find(tile);
+        lost += full != taken[l].end() && full->second.contains(k) ? 0.0 : share;
       }
       auto& cap = g.cap[l][size_t(tile)];
-      cap       = int16_t(std::max(0, int(cap) - int(std::lround(lost))));
+      cap = int16_t(std::max(0, int(cap) - int(std::lround(lost))));
     }
   }
   std::vector<bool> macro_layer(g.layers.size());
@@ -608,8 +607,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     for (const auto& o : d.macro[i]->obstructions) {
       used.insert(o.layer);
       if (o.obstruction_rule.kind == ph::Obstruction_rule::spacing) {
-        const auto rect
-            = ph::placed_rect(*d.macro[i], c.place, fp.dbu, o.rect).expanded(ph::rule_dbu(o.obstruction_rule.microns, fp.dbu));
+        const auto rect = ph::placed_rect(*d.macro[i], c.place, fp.dbu, o.rect).expanded(ph::rule_dbu(o.obstruction_rule.microns, fp.dbu));
         const auto [it, inserted] = keepouts.try_emplace(o.layer, rect);
         if (!inserted) {
           it->second = it->second.hull(rect);
@@ -621,9 +619,8 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
         used.insert(s.layer);
       }
     }
-    const bool     rotated = ph::swaps_axes(c.place.orientation);
-    const ph::Rect footprint{double(c.place.x),
-                             double(c.place.y),
+    const bool rotated = ph::swaps_axes(c.place.orientation);
+    const ph::Rect footprint{double(c.place.x), double(c.place.y),
                              double(c.place.x + std::llround((rotated ? d.macro[i]->height : d.macro[i]->width) * fp.dbu)),
                              double(c.place.y + std::llround((rotated ? d.macro[i]->width : d.macro[i]->height) * fp.dbu))};
     for (const auto& name : used) {
@@ -631,8 +628,8 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       if (l == layer_index.end()) {
         continue;
       }
-      const auto it          = keepouts.find(name);
-      const auto body        = it == keepouts.end() ? footprint : footprint.hull(it->second);
+      const auto it = keepouts.find(name);
+      const auto body = it == keepouts.end() ? footprint : footprint.hull(it->second);
       macro_layer[l->second] = true;
       g.obstacles[l->second].push_back(body);
       // A tile the body covers only in part keeps the share of its tracks the body leaves free: zeroing it cut the
@@ -641,10 +638,10 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       for (int rr = g.row_of(body.yl); rr <= g.row_of(body.yh - 1); ++rr) {
         for (int cc = g.col_of(body.xl); cc <= g.col_of(body.xh - 1); ++cc) {
           const double tx0 = double(g.x0) + double(cc) * double(g.tile_w), ty0 = double(g.y0) + double(rr) * double(g.tile_h);
-          const double fx  = std::clamp((std::min(body.xh, tx0 + double(g.tile_w)) - std::max(body.xl, tx0)) / double(g.tile_w), 0.0, 1.0);
-          const double fy  = std::clamp((std::min(body.yh, ty0 + double(g.tile_h)) - std::max(body.yl, ty0)) / double(g.tile_h), 0.0, 1.0);
-          auto&        cap = g.cap[l->second][g.tile(cc, rr)];
-          cap              = int16_t(fx * fy >= 0.999 ? 0 : std::floor(double(cap) * (1.0 - fx * fy)));
+          const double fx = std::clamp((std::min(body.xh, tx0 + double(g.tile_w)) - std::max(body.xl, tx0)) / double(g.tile_w), 0.0, 1.0);
+          const double fy = std::clamp((std::min(body.yh, ty0 + double(g.tile_h)) - std::max(body.yl, ty0)) / double(g.tile_h), 0.0, 1.0);
+          auto& cap = g.cap[l->second][g.tile(cc, rr)];
+          cap = int16_t(fx * fy >= 0.999 ? 0 : std::floor(double(cap) * (1.0 - fx * fy)));
         }
       }
     }
@@ -685,7 +682,7 @@ Legroute_tile legroute_tile(const ph::Technology& tech, const ph::Floorplan& fp)
     return t;
   }
   const auto row_h = lr::row_height(tech, fp);
-  int64_t    flop = 0, site = std::llround(tech.sites.at(fp.rows.front().site).width * fp.dbu);
+  int64_t flop = 0, site = std::llround(tech.sites.at(fp.rows.front().site).width * fp.dbu);
   for (const auto& c : fp.components) {
     const auto m = tech.macros.find(c.macro);
     if (m != tech.macros.end() && m->second.klass.starts_with("CORE") && lr::has_clock_pin(m->second)) {

@@ -33,8 +33,8 @@ bool has_wire_register_replicas(hhds::Graph& graph) {
   }
   return false;
 }
-std::shared_ptr<hhds::Graph> wire_register_proof_view(hhds::Graph& graph, hhds::GraphLibrary& owner,
-                                                      const liberty::Cell_library& technology, bool after_reset) {
+std::shared_ptr<hhds::Graph> wire_register_proof_view(hhds::Graph& graph, hhds::GraphLibrary& owner, const liberty::Cell_library& technology,
+                                                      bool after_reset) {
   if (!has_wire_register_replicas(graph)) {
     return {};
   }
@@ -49,8 +49,8 @@ std::shared_ptr<hhds::Graph> wire_register_proof_view(hhds::Graph& graph, hhds::
   for (const auto& dff : technology.async_dffs) {
     sequential.emplace(dff.name, dff);
   }
-  const auto                    sources = graph_util::placed_replica_sources(*proof);
-  unsigned                      folded  = 0;
+  const auto sources = graph_util::placed_replica_sources(*proof);
+  unsigned folded = 0;
   std::vector<hhds::Node_class> copies;
   for (auto n : proof->body().nodes()) {
     if (sources.contains(n.get_debug_nid())) {
@@ -58,8 +58,8 @@ std::shared_ptr<hhds::Graph> wire_register_proof_view(hhds::Graph& graph, hhds::
     }
   }
   for (auto copy : copies) {
-    auto       original = sources.at(copy.get_debug_nid());
-    const auto io       = copy.get_subnode_io();
+    auto original = sources.at(copy.get_debug_nid());
+    const auto io = copy.get_subnode_io();
     if (!io) {
       continue;
     }

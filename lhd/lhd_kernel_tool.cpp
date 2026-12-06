@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Unified LNAST/LGraph inspection tools: cat, grep, diff, and tree.
 
 #include <algorithm>
@@ -59,18 +59,17 @@ Tool_target parse_tool_target(const std::string& s) {
 struct Tool_filter {
   enum class Kind { sub, re, eq, num_eq, num_gt, num_lt, num_ge, num_le, num_range, is_nil, any_sub };
   std::string field;
-  Kind        kind = Kind::sub;
+  Kind kind = Kind::sub;
   std::string sval;
-  std::regex  re;
-  long        n1       = 0;
-  long        n2       = 0;
-  bool        floating = false;
-  double      r1 = 0, r2 = 0;
+  std::regex re;
+  long n1 = 0;
+  long n2 = 0;
+  bool floating = false;
+  double r1 = 0, r2 = 0;
 };
 
 bool tool_is_numeric_field(std::string_view f) {
-  return f == "id" || f == "nid" || f == "color" || f == "bits" || f == "delay" || f == "hier_color" || f == "match" || f == "slack"
-         || f == "period";
+  return f == "id" || f == "nid" || f == "color" || f == "bits" || f == "delay" || f == "hier_color" || f == "match" || f == "slack" || f == "period";
 }
 
 // The columns a `<field><sep><value>` filter may target. A token whose head is
@@ -78,14 +77,14 @@ bool tool_is_numeric_field(std::string_view f) {
 // value that merely contains ':'/'=' (e.g. a src path `x.prp:5`) is not
 // mis-split into a bogus field.
 bool tool_is_known_field(std::string_view f) {
-  return f == "nid" || f == "id" || f == "kind" || f == "name" || f == "color" || f == "src" || f == "partitionable" || f == "bits"
-         || f == "signed" || f == "from" || f == "to" || f == "delay" || f == "hier_color" || f == "match" || f == "critical"
-         || f == "clock" || f == "slack" || f == "period" || f == "module" || f == "pin" || f == "unit";
+  return f == "nid" || f == "id" || f == "kind" || f == "name" || f == "color" || f == "src" || f == "partitionable" || f == "bits" || f == "signed"
+         || f == "from" || f == "to" || f == "delay" || f == "hier_color" || f == "match" || f == "critical" || f == "clock" || f == "slack" || f == "period"
+         || f == "module" || f == "pin" || f == "unit";
 }
 
 long tool_parse_long(std::string_view v, std::string_view ctx) {
   size_t consumed = 0;
-  long   n        = 0;
+  long n = 0;
   try {
     n = std::stol(std::string{v}, &consumed);
   } catch (const std::exception&) {
@@ -98,7 +97,7 @@ long tool_parse_long(std::string_view v, std::string_view ctx) {
 }
 
 double tool_parse_real(std::string_view value) {
-  size_t used   = 0;
+  size_t used = 0;
   double number = 0;
   try {
     number = std::stod(std::string{value}, &used);
@@ -122,15 +121,15 @@ Tool_filter parse_tool_filter(const std::string& tok) {
   // `x.prp:5`) — is a bare match-everything term: a substring tested against
   // every column and the node/pin identity, so `lhd tool grep get_mask lg:dir`
   // lights up the get_mask cells exactly as `cat` shows them.
-  auto        sep = tok.find_first_of(":=<>~");
+  auto sep = tok.find_first_of(":=<>~");
   if (sep == std::string::npos || !tool_is_known_field(std::string_view{tok}.substr(0, sep))) {
     f.kind = Tool_filter::Kind::any_sub;
     f.sval = tok;
     return f;
   }
   std::string field = tok.substr(0, sep);
-  std::string val   = tok.substr(sep);  // operator(s) + value; e.g. ">8", "=nil", ":Mult"
-  f.field           = field;
+  std::string val = tok.substr(sep);  // operator(s) + value; e.g. ">8", "=nil", ":Mult"
+  f.field = field;
   if (!val.empty() && (val.front() == ':' || val.front() == '=')) {
     val.erase(0, 1);  // strip one equality separator; a relational op may remain (`=>8`, `:>8`)
   }
@@ -157,8 +156,8 @@ Tool_filter parse_tool_filter(const std::string& tok) {
     }
     if (auto range = val.find(".."); range != std::string::npos) {
       f.kind = Tool_filter::Kind::num_range;
-      f.r1   = tool_parse_real(val.substr(0, range));
-      f.r2   = tool_parse_real(val.substr(range + 2));
+      f.r1 = tool_parse_real(val.substr(0, range));
+      f.r2 = tool_parse_real(val.substr(range + 2));
     } else {
       f.r1 = tool_parse_real(val);
     }
@@ -167,23 +166,23 @@ Tool_filter parse_tool_filter(const std::string& tok) {
   if (tool_is_numeric_field(field)) {
     if (val.starts_with(">=")) {
       f.kind = Tool_filter::Kind::num_ge;
-      f.n1   = tool_parse_long(val.substr(2), tok);
+      f.n1 = tool_parse_long(val.substr(2), tok);
     } else if (val.starts_with("<=")) {
       f.kind = Tool_filter::Kind::num_le;
-      f.n1   = tool_parse_long(val.substr(2), tok);
+      f.n1 = tool_parse_long(val.substr(2), tok);
     } else if (val.starts_with(">")) {
       f.kind = Tool_filter::Kind::num_gt;
-      f.n1   = tool_parse_long(val.substr(1), tok);
+      f.n1 = tool_parse_long(val.substr(1), tok);
     } else if (val.starts_with("<")) {
       f.kind = Tool_filter::Kind::num_lt;
-      f.n1   = tool_parse_long(val.substr(1), tok);
+      f.n1 = tool_parse_long(val.substr(1), tok);
     } else if (auto rp = val.find(".."); rp != std::string::npos) {
       f.kind = Tool_filter::Kind::num_range;
-      f.n1   = tool_parse_long(val.substr(0, rp), tok);
-      f.n2   = tool_parse_long(val.substr(rp + 2), tok);
+      f.n1 = tool_parse_long(val.substr(0, rp), tok);
+      f.n2 = tool_parse_long(val.substr(rp + 2), tok);
     } else {
       f.kind = Tool_filter::Kind::num_eq;
-      f.n1   = tool_parse_long(val, tok);
+      f.n1 = tool_parse_long(val, tok);
     }
   } else if (val.starts_with("~")) {
     f.kind = Tool_filter::Kind::re;
@@ -205,8 +204,8 @@ Tool_filter parse_tool_filter(const std::string& tok) {
 // A flattened inspector record. `cols` carries every filterable+displayable
 // field (value "nil" = unset); `ident` is the always-shown identity.
 struct Tool_record {
-  char                                             type = 'n';  // n|p|e
-  std::string                                      ident;
+  char type = 'n';  // n|p|e
+  std::string ident;
   std::vector<std::pair<std::string, std::string>> cols;
 };
 
@@ -353,7 +352,7 @@ std::string tool_const_width_str(const hhds::Pin_class& pin) {
   if (v.has_unknowns()) {
     return "?";
   }
-  const auto    intrinsic = gu::intrinsic_const_width(v);
+  const auto intrinsic = gu::intrinsic_const_width(v);
   const int32_t declared = gu::bits_of(pin);
   if (declared > 0) {
     // The "declared width is a lie" check, with pin_width's own guard, which
@@ -412,7 +411,7 @@ Tool_consts tool_node_consts(const hhds::Node_class& node) {
 Tool_record tool_node_record(hhds::Graph* g, const hhds::Node_class& node) {
   namespace gu = livehd::graph_util;
   Tool_record r;
-  r.type  = 'n';
+  r.type = 'n';
   r.ident = gu::debug_name(node);
   r.cols.emplace_back("nid", std::to_string(static_cast<uint64_t>(node.get_debug_nid())));
   r.cols.emplace_back("kind", std::string{Ntype::get_name(gu::type_op_of(node))});
@@ -443,7 +442,7 @@ void tool_pin_records(const hhds::Node_class& node, std::vector<Tool_record>& ou
       continue;
     }
     Tool_record r;
-    r.type  = 'p';
+    r.type = 'p';
     r.ident = tool_endpoint_name(pin, /*is_sink=*/false);
     r.cols.emplace_back("nid", std::to_string(static_cast<uint64_t>(node.get_debug_nid())));
     r.cols.emplace_back("name", pn.empty() ? std::string{"nil"} : std::string{pn});
@@ -456,12 +455,12 @@ void tool_pin_records(const hhds::Node_class& node, std::vector<Tool_record>& ou
 }
 
 void tool_edge_record(const hhds::Pin_class& driver, const hhds::Pin_class& sink, std::vector<Tool_record>& out) {
-  namespace gu     = livehd::graph_util;
+  namespace gu = livehd::graph_util;
   std::string from = tool_endpoint_name(driver, /*is_sink=*/false);
-  std::string to   = tool_endpoint_name(sink, /*is_sink=*/true);
-  int32_t     b    = gu::bits_of(driver);
+  std::string to = tool_endpoint_name(sink, /*is_sink=*/true);
+  int32_t b = gu::bits_of(driver);
   Tool_record r;
-  r.type  = 'e';
+  r.type = 'e';
   r.ident = std::format("{} -> {}  ({}b)", from, to, b);
   r.cols.emplace_back("from", from);
   r.cols.emplace_back("to", to);
@@ -506,7 +505,7 @@ void tool_flat_records(hhds::Graph* g, Tool_target tgt, std::vector<Tool_record>
 
 std::vector<std::string> tool_split_csv(const std::string& s) {
   std::vector<std::string> out;
-  size_t                   start = 0;
+  size_t start = 0;
   while (start <= s.size()) {
     auto end = s.find(',', start);
     out.push_back(s.substr(start, end == std::string::npos ? std::string::npos : end - start));
@@ -552,9 +551,9 @@ std::string tool_render_pretty(const Tool_record& r, const std::vector<std::stri
 }
 
 std::string tool_render_jsonl(const Tool_record& r, std::string_view mod) {
-  std::string out  = "{";
-  out             += std::format("\"t\":\"{}\"", r.type == 'n' ? "node" : (r.type == 'p' ? "pin" : "edge"));
-  out             += std::format(",\"mod\":\"{}\"", json_escape_min(mod));
+  std::string out = "{";
+  out += std::format("\"t\":\"{}\"", r.type == 'n' ? "node" : (r.type == 'p' ? "pin" : "edge"));
+  out += std::format(",\"mod\":\"{}\"", json_escape_min(mod));
   for (const auto& [k, v] : r.cols) {
     if (v == "nil") {
       out += std::format(",\"{}\":null", k);
@@ -585,7 +584,7 @@ std::vector<std::shared_ptr<hhds::Graph>> tool_select_graphs(const std::string& 
   // whole library via load_lg_into_var would instead materialize every graph — on
   // a large design (XiangShan: 1630 graphs, top needs ~79) that is the difference
   // between reading a handful of bodies and reading all of them.
-  auto&                                     lib = livehd::Hhds_graph_library::instance(dir);
+  auto& lib = livehd::Hhds_graph_library::instance(dir);
   std::vector<std::shared_ptr<hhds::Graph>> sel;
   if (!opts.top.empty()) {
     auto gio = lib.find_io(opts.top);
@@ -623,10 +622,9 @@ std::vector<std::shared_ptr<hhds::Graph>> tool_select_graphs(const std::string& 
 
 // Nested per-node block for `cat --target all` (pretty): node header + its
 // input pins (with driver) + output pins (with sink).
-void tool_cat_all_pretty(hhds::Graph* g, const std::vector<Tool_filter>& filters, std::string& out, size_t& budget,
-                         bool& truncated) {
+void tool_cat_all_pretty(hhds::Graph* g, const std::vector<Tool_filter>& filters, std::string& out, size_t& budget, bool& truncated) {
   namespace gu = livehd::graph_util;
-  auto take    = [&](const std::string& line) {
+  auto take = [&](const std::string& line) {
     if (budget == 0) {
       truncated = true;
       return false;
@@ -651,11 +649,8 @@ void tool_cat_all_pretty(hhds::Graph* g, const std::vector<Tool_filter>& filters
         // A sink pin has no width of its own — its width is the DRIVER's (`bits` is a
         // driver-pin property; see graph/node_util.hpp set_bits). Read the driver.
         int32_t b = gu::bits_of(drv);
-        if (!take(std::format("    .{}  bits={}{}  <- {}",
-                              tool_pin_label(sink),
-                              b != 0 ? std::to_string(b) : std::string{"nil"},
-                              gu::is_unsign(drv) ? "" : " signed",
-                              tool_endpoint_name(drv, /*is_sink=*/false)))) {
+        if (!take(std::format("    .{}  bits={}{}  <- {}", tool_pin_label(sink), b != 0 ? std::to_string(b) : std::string{"nil"},
+                              gu::is_unsign(drv) ? "" : " signed", tool_endpoint_name(drv, /*is_sink=*/false)))) {
           return;
         }
       }
@@ -663,11 +658,8 @@ void tool_cat_all_pretty(hhds::Graph* g, const std::vector<Tool_filter>& filters
     for (const auto& dpin : node.out_sorted_pins()) {
       for (const auto& e : dpin.out_edges()) {
         int32_t b = gu::bits_of(e.driver);
-        if (!take(std::format("    .{}  bits={}{}  -> {}",
-                              tool_pin_label(e.driver),
-                              b != 0 ? std::to_string(b) : std::string{"nil"},
-                              gu::is_unsign(e.driver) ? "" : " signed",
-                              tool_endpoint_name(e.sink, /*is_sink=*/true)))) {
+        if (!take(std::format("    .{}  bits={}{}  -> {}", tool_pin_label(e.driver), b != 0 ? std::to_string(b) : std::string{"nil"},
+                              gu::is_unsign(e.driver) ? "" : " signed", tool_endpoint_name(e.sink, /*is_sink=*/true)))) {
           return;
         }
       }
@@ -675,25 +667,23 @@ void tool_cat_all_pretty(hhds::Graph* g, const std::vector<Tool_filter>& filters
   }
 }
 
-size_t tool_budget(const Options& opts) {
-  return opts.tool_max <= 0 ? std::numeric_limits<size_t>::max() : static_cast<size_t>(opts.tool_max);
-}
+size_t tool_budget(const Options& opts) { return opts.tool_max <= 0 ? std::numeric_limits<size_t>::max() : static_cast<size_t>(opts.tool_max); }
 
 // `tool cat lg:…` — single-library structured dump (module headers preserved).
 void tool_cat_lg(Options& opts, const std::vector<std::string>& lg_dirs, const std::vector<Tool_filter>& filters) {
   if (lg_dirs.size() > 1) {
     throw Lhd_error{"usage", "tool cat takes one lg: input (use tool grep for multi-library search)", ""};
   }
-  Tool_target tgt    = parse_tool_target(opts.tool_target);
-  auto        dcols  = tool_display_cols(opts, tgt);
-  bool        jsonl  = opts.diag_fmt == Diag_fmt::jsonl;
-  auto        graphs = tool_select_graphs(lg_dirs.front(), opts);
+  Tool_target tgt = parse_tool_target(opts.tool_target);
+  auto dcols = tool_display_cols(opts, tgt);
+  bool jsonl = opts.diag_fmt == Diag_fmt::jsonl;
+  auto graphs = tool_select_graphs(lg_dirs.front(), opts);
   if (graphs.empty()) {
     throw Lhd_error{"config", std::format("lg: input {} holds no matching graphs", lg_dirs.front()), "check --top"};
   }
   std::string out;
-  size_t      budget    = tool_budget(opts);
-  bool        truncated = false;
+  size_t budget = tool_budget(opts);
+  bool truncated = false;
   for (const auto& gp : graphs) {
     hhds::Graph* g = gp.get();
     if (!jsonl) {
@@ -722,8 +712,7 @@ void tool_cat_lg(Options& opts, const std::vector<std::string>& lg_dirs, const s
     }
   }
   if (truncated) {
-    out += std::format("-- output truncated at --max {} rows; narrow with --top/filters or raise --max (0 = unlimited)\n",
-                       opts.tool_max);
+    out += std::format("-- output truncated at --max {} rows; narrow with --top/filters or raise --max (0 = unlimited)\n", opts.tool_max);
   }
   std::fwrite(out.data(), 1, out.size(), stdout);
   std::fflush(stdout);
@@ -735,19 +724,19 @@ void tool_grep_lg(Options& opts, const std::vector<std::string>& lg_dirs, const 
   if (filters.empty()) {
     throw Lhd_error{"usage", "tool grep requires at least one filter (e.g. color:nil, name:Mult, bits:>8)", ""};
   }
-  Tool_target tgt   = parse_tool_target(opts.tool_target);
-  auto        dcols = tool_display_cols(opts, tgt);
-  bool        jsonl = opts.diag_fmt == Diag_fmt::jsonl;
+  Tool_target tgt = parse_tool_target(opts.tool_target);
+  auto dcols = tool_display_cols(opts, tgt);
+  bool jsonl = opts.diag_fmt == Diag_fmt::jsonl;
   std::string out;
-  size_t      budget    = tool_budget(opts);
-  bool        truncated = false;
+  size_t budget = tool_budget(opts);
+  bool truncated = false;
   for (const auto& dir : lg_dirs) {
     std::string lib = fs::path(dir).filename().string();
     if (lib.empty()) {
       lib = dir;
     }
     for (const auto& gp : tool_select_graphs(dir, opts)) {
-      hhds::Graph*             g = gp.get();
+      hhds::Graph* g = gp.get();
       std::vector<Tool_record> recs;
       tool_flat_records(g, tgt, recs);
       for (const auto& r : recs) {
@@ -785,11 +774,11 @@ void tool_grep_lg(Options& opts, const std::vector<std::string>& lg_dirs, const 
 
 // Deterministic per-line listing of one library for `tool diff` (module-prefixed
 // so the unified diff stays aligned across modules).
-std::vector<std::string> tool_diff_lines(const std::string& dir, Options& opts, Tool_target tgt,
-                                         const std::vector<Tool_filter>& filters, const std::vector<std::string>& dcols) {
+std::vector<std::string> tool_diff_lines(const std::string& dir, Options& opts, Tool_target tgt, const std::vector<Tool_filter>& filters,
+                                         const std::vector<std::string>& dcols) {
   std::vector<std::string> lines;
   for (const auto& gp : tool_select_graphs(dir, opts)) {
-    hhds::Graph*             g = gp.get();
+    hhds::Graph* g = gp.get();
     std::vector<Tool_record> recs;
     tool_flat_records(g, tgt, recs);
     for (const auto& r : recs) {
@@ -808,8 +797,8 @@ bool tool_same_io(const hhds::GraphIO& a, const hhds::GraphIO& b) {
       return false;
     }
     for (size_t i = 0; i < ap.size(); ++i) {
-      if (ap[i].name != bp[i].name || ap[i].port_id != bp[i].port_id || ap[i].loop_break != bp[i].loop_break
-          || ap[i].bits != bp[i].bits || ap[i].unsign != bp[i].unsign) {
+      if (ap[i].name != bp[i].name || ap[i].port_id != bp[i].port_id || ap[i].loop_break != bp[i].loop_break || ap[i].bits != bp[i].bits
+          || ap[i].unsign != bp[i].unsign) {
         return false;
       }
     }
@@ -877,7 +866,7 @@ std::string tool_ident_without_nids(std::string_view ident) {
           continue;  // `<cell>_` with no digits: not a debug_name
         }
         out.append(cell).append("_#");
-        i       = d;
+        i = d;
         rewrote = true;
         break;
       }
@@ -902,11 +891,8 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
     // The match id says HOW the two sides were paired; without it a report on a
     // design whose two runs number nodes differently is unreadable (and, before
     // the correspondence pairing below, was not even about the same node).
-    return std::format(
-        "n{}{} [{}]",
-        n.get_debug_nid(),
-        nm.has() ? std::format(" '{}'", nm.get()) : std::string{},
-        livehd::graph_util::has_match(n) ? std::format("match={}", livehd::graph_util::match_of(n)) : std::string{"no-match"});
+    return std::format("n{}{} [{}]", n.get_debug_nid(), nm.has() ? std::format(" '{}'", nm.get()) : std::string{},
+                       livehd::graph_util::has_match(n) ? std::format("match={}", livehd::graph_util::match_of(n)) : std::string{"no-match"});
   };
   std::vector<Tool_record> ar;
   std::vector<Tool_record> br;
@@ -916,7 +902,7 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
     return no(std::format("record count {} vs {}", ar.size(), br.size()));
   }
   const std::vector<std::string> cols{"kind", "name", "color", "partitionable", "bits", "signed"};
-  const auto                     record_key = [&](const Tool_record& r) {
+  const auto record_key = [&](const Tool_record& r) {
     return std::format("{}|{}|{}", r.type, tool_ident_without_nids(r.ident), tool_ident_without_nids(tool_render_pretty(r, cols)));
   };
   // Materialize each key once: computing format+render inside the sort
@@ -945,7 +931,7 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
       std::set_difference(bk.begin(), bk.end(), ak.begin(), ak.end(), std::back_inserter(only_b));
       const auto brief = [](const std::vector<std::string>& v) {
         constexpr size_t kShow = 3;
-        std::string      out;
+        std::string out;
         for (size_t i = 0; i < v.size() && i < kShow; ++i) {
           out += std::format("{}'{}'", out.empty() ? "" : ", ", v[i]);
         }
@@ -966,10 +952,7 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
         spill("first_only", only_a);
         spill("second_only", only_b);
       }
-      return no(std::format("{} record(s) only in the first, {} only in the second; first-only {}; second-only {}",
-                            only_a.size(),
-                            only_b.size(),
-                            brief(only_a),
+      return no(std::format("{} record(s) only in the first, {} only in the second; first-only {}; second-only {}", only_a.size(), only_b.size(), brief(only_a),
                             brief(only_b)));
     }
   }
@@ -977,7 +960,7 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
   // Each helper reports the attribute NAME of the first mismatch through
   // `detail`, so the caller can prefix it with whatever host it was checking.
   std::string detail;
-  auto        same_attr = [&detail](auto ahost, auto bhost, auto tag, std::string_view label) {
+  auto same_attr = [&detail](auto ahost, auto bhost, auto tag, std::string_view label) {
     auto aa = ahost.attr(tag);
     auto ba = bhost.attr(tag);
     if (aa.has() != ba.has()) {
@@ -1006,8 +989,7 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
   auto same_pin_attrs = [&](auto ap, auto bp) {
     if (!same_attr(ap, bp, livehd::attrs::bits, "pin bits") || !same_attr(ap, bp, livehd::attrs::pin_offset, "pin_offset")
         || !same_attr(ap, bp, livehd::attrs::pin_name, "pin_name") || !same_attr(ap, bp, livehd::attrs::pin_delay, "pin_delay")
-        || !same_range_attr(ap, bp, livehd::attrs::time_range, "pin time_range")
-        || !same_range_attr(ap, bp, livehd::attrs::pending_time, "pin pending_time")) {
+        || !same_range_attr(ap, bp, livehd::attrs::time_range, "pin time_range") || !same_range_attr(ap, bp, livehd::attrs::pending_time, "pin pending_time")) {
       return false;
     }
     if (ap.attr(livehd::attrs::pin_signed).has() != bp.attr(livehd::attrs::pin_signed).has()) {
@@ -1060,31 +1042,26 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
     return true;
   };
   if (match_usable(anodes) && match_usable(bnodes)) {
-    const auto by_match = [](const hhds::Node_class& lhs, const hhds::Node_class& rhs) {
-      return livehd::graph_util::match_of(lhs) < livehd::graph_util::match_of(rhs);
-    };
+    const auto by_match
+        = [](const hhds::Node_class& lhs, const hhds::Node_class& rhs) { return livehd::graph_util::match_of(lhs) < livehd::graph_util::match_of(rhs); };
     std::sort(anodes.begin(), anodes.end(), by_match);
     std::sort(bnodes.begin(), bnodes.end(), by_match);
     for (size_t i = 0; i < anodes.size(); ++i) {
       if (livehd::graph_util::match_of(anodes[i]) != livehd::graph_util::match_of(bnodes[i])) {
-        return no(std::format("correspondence ids differ ({} vs {})",
-                              livehd::graph_util::match_of(anodes[i]),
-                              livehd::graph_util::match_of(bnodes[i])));
+        return no(std::format("correspondence ids differ ({} vs {})", livehd::graph_util::match_of(anodes[i]), livehd::graph_util::match_of(bnodes[i])));
       }
     }
   } else {
-    const auto node_less
-        = [](const hhds::Node_class& lhs, const hhds::Node_class& rhs) { return lhs.get_debug_nid() < rhs.get_debug_nid(); };
+    const auto node_less = [](const hhds::Node_class& lhs, const hhds::Node_class& rhs) { return lhs.get_debug_nid() < rhs.get_debug_nid(); };
     std::sort(anodes.begin(), anodes.end(), node_less);
     std::sort(bnodes.begin(), bnodes.end(), node_less);
   }
   for (size_t i = 0; i < anodes.size(); ++i) {
     auto an = anodes[i];
     auto bn = bnodes[i];
-    if (!same_attr(an, bn, hhds::attrs::name, "name") || !same_attr(an, bn, livehd::attrs::color, "color")
-        || !same_attr(an, bn, livehd::attrs::place, "place") || !same_attr(an, bn, livehd::attrs::proven, "proven")
-        || !same_attr(an, bn, livehd::attrs::runtime_check, "runtime_check") || !same_attr(an, bn, livehd::attrs::lut, "lut")
-        || !same_range_attr(an, bn, livehd::attrs::time_range, "time_range")
+    if (!same_attr(an, bn, hhds::attrs::name, "name") || !same_attr(an, bn, livehd::attrs::color, "color") || !same_attr(an, bn, livehd::attrs::place, "place")
+        || !same_attr(an, bn, livehd::attrs::proven, "proven") || !same_attr(an, bn, livehd::attrs::runtime_check, "runtime_check")
+        || !same_attr(an, bn, livehd::attrs::lut, "lut") || !same_range_attr(an, bn, livehd::attrs::time_range, "time_range")
         || !same_range_attr(an, bn, livehd::attrs::pending_time, "pending_time")) {
       return no(std::format("{}: {}", node_id(an), detail));
     }
@@ -1105,8 +1082,8 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
       return v;
     };
     if (const_operands(an) != const_operands(bn)) {
-      const auto av  = const_operands(an);
-      const auto bv  = const_operands(bn);
+      const auto av = const_operands(an);
+      const auto bv = const_operands(bn);
       // A serialized Dlop can hold unknown bits and padding that render as blanks
       // (or as control bytes), so "[0:    ] vs [0:    ]" is a useless report.
       // Escape anything not printable-ASCII.
@@ -1145,9 +1122,7 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
     }
     const auto edge_less = [](const hhds::Edge_class& lhs, const hhds::Edge_class& rhs) {
       const auto key = [](const hhds::Edge_class& edge) {
-        return std::tuple{edge.driver.get_master_node().get_debug_nid(),
-                          edge.driver.get_port_id(),
-                          edge.sink.get_master_node().get_debug_nid(),
+        return std::tuple{edge.driver.get_master_node().get_debug_nid(), edge.driver.get_port_id(), edge.sink.get_master_node().get_debug_nid(),
                           edge.sink.get_port_id()};
       };
       return key(lhs) < key(rhs);
@@ -1175,9 +1150,9 @@ bool tool_same_semantic_attrs(hhds::Graph* a, hhds::Graph* b, std::string* why) 
 }
 
 bool tool_structural_h5(const std::vector<std::string>& lg_dirs, const Options& opts, std::string& why) {
-  auto& alib          = livehd::Hhds_graph_library::instance(lg_dirs[0]);
-  auto& blib          = livehd::Hhds_graph_library::instance(lg_dirs[1]);
-  auto  collect_names = [&](auto& lib) {
+  auto& alib = livehd::Hhds_graph_library::instance(lg_dirs[0]);
+  auto& blib = livehd::Hhds_graph_library::instance(lg_dirs[1]);
+  auto collect_names = [&](auto& lib) {
     std::vector<std::string> all;
     for (const auto gid : lib.all_io_gids()) {
       if (auto io = lib.find_io(gid)) {
@@ -1191,7 +1166,7 @@ bool tool_structural_h5(const std::vector<std::string>& lg_dirs, const Options& 
     const auto resolved = resolve_top_name(all, opts.top, "lhd.tool.diff");
     return resolved.empty() ? std::vector<std::string>{} : std::vector<std::string>{resolved};
   };
-  const auto names  = collect_names(alib);
+  const auto names = collect_names(alib);
   const auto bnames = collect_names(blib);
   if (names != bnames || names.empty()) {
     why = names.empty() && bnames.empty() ? "no matching graph definitions" : "definition inventories differ";
@@ -1211,8 +1186,8 @@ bool tool_structural_h5(const std::vector<std::string>& lg_dirs, const Options& 
     if (!aio->has_graph()) {
       continue;
     }
-    auto                             ag = aio->get_graph();
-    auto                             bg = bio->get_graph();
+    auto ag = aio->get_graph();
+    auto bg = bio->get_graph();
     livehd::semdiff::Semdiff_options semopts;
     semopts.matching_names = true;  // persisted state identity is part of H5
     semopts.exact_fallback = true;  // H5 needs a complete exact decision for cyclic/ambiguous signatures
@@ -1220,17 +1195,15 @@ bool tool_structural_h5(const std::vector<std::string>& lg_dirs, const Options& 
     // boundaries prevents a parent compare from depending on which library's
     // child body happened to materialize first while still checking the exact
     // Sub interface/wiring; the child body receives its own identity check.
-    semopts.blackbox_subs  = true;
+    semopts.blackbox_subs = true;
     if (!livehd::semdiff::structural_identical(ag.get(), bg.get(), semopts)) {
       const bool traversal_identical = livehd::semdiff::structural_equivalent_traversal(ag.get(), bg.get(), semopts);
       if (!traversal_identical) {
-        auto diagnostic    = semopts;
+        auto diagnostic = semopts;
         diagnostic.verbose = true;
         (void)livehd::semdiff::structural_equivalent_traversal(ag.get(), bg.get(), diagnostic);
       }
-      why = std::format("{}: semdiff structural identity failed (exact traversal {})",
-                        name,
-                        traversal_identical ? "agrees" : "also differs");
+      why = std::format("{}: semdiff structural identity failed (exact traversal {})", name, traversal_identical ? "agrees" : "also differs");
       return false;
     }
     std::string attr_why;
@@ -1244,7 +1217,7 @@ bool tool_structural_h5(const std::vector<std::string>& lg_dirs, const Options& 
 
 // One node as seen by the match-aware diff: its correspondence id + a label.
 struct Match_node {
-  uint32_t    id;
+  uint32_t id;
   std::string line;  // "<kind>  <ident>  src=…"
 };
 
@@ -1252,7 +1225,7 @@ std::vector<Match_node> tool_match_nodes(hhds::Graph* g) {
   namespace gu = livehd::graph_util;
   std::vector<Match_node> v;
   for (auto node : g->body().nodes(hhds::Node_order::forward)) {
-    std::string src  = tool_node_src(g, node);
+    std::string src = tool_node_src(g, node);
     std::string line = std::format("{:<10}  {}", Ntype::get_name(gu::type_op_of(node)), gu::debug_name(node));
     if (src != "nil") {
       line += std::format("  src={}", src);
@@ -1267,15 +1240,15 @@ std::vector<Match_node> tool_match_nodes(hhds::Graph* g) {
 // unmatched nodes (match=0) are the actual differences, printed `-` for ref-only
 // and `+` for impl-only. Falls back with a hint when neither side was marked.
 void tool_diff_match_lg(Options& opts, const std::vector<std::string>& lg_dirs) {
-  auto   ga    = tool_select_graphs(lg_dirs[0], opts);
-  auto   gb    = tool_select_graphs(lg_dirs[1], opts);
+  auto ga = tool_select_graphs(lg_dirs[0], opts);
+  auto gb = tool_select_graphs(lg_dirs[1], opts);
   size_t pairs = std::min(ga.size(), gb.size());
   if (pairs == 0 && !opts.top.empty()) {
     // A match-diff needs the module on BOTH sides. Without this, an
     // unresolvable --top falls through to the misleading "no `match`
     // attribute found; run semdiff" hint. Name the side(s) that missed.
-    const std::string which = ga.empty() && gb.empty() ? std::format("lg:{} and lg:{}", lg_dirs[0], lg_dirs[1])
-                                                       : std::format("lg:{}", ga.empty() ? lg_dirs[0] : lg_dirs[1]);
+    const std::string which
+        = ga.empty() && gb.empty() ? std::format("lg:{} and lg:{}", lg_dirs[0], lg_dirs[1]) : std::format("lg:{}", ga.empty() ? lg_dirs[0] : lg_dirs[1]);
     throw Lhd_error{"config", std::format("{} holds no graph matching --top {}", which, opts.top), "check --top"};
   }
 
@@ -1296,16 +1269,16 @@ void tool_diff_match_lg(Options& opts, const std::vector<std::string>& lg_dirs) 
 
   std::string out;
   for (size_t i = 0; i < pairs; ++i) {
-    hhds::Graph* a  = ga[i].get();
-    hhds::Graph* b  = gb[i].get();
-    auto         ra = tool_match_nodes(a);
-    auto         rb = tool_match_nodes(b);
+    hhds::Graph* a = ga[i].get();
+    hhds::Graph* b = gb[i].get();
+    auto ra = tool_match_nodes(a);
+    auto rb = tool_match_nodes(b);
 
     // Matched ids on each side (id != 0); a node is part of the common region.
     std::set<uint32_t> ids_a;
     std::set<uint32_t> ids_b;
-    uint32_t           ma = 0;
-    uint32_t           mb = 0;
+    uint32_t ma = 0;
+    uint32_t mb = 0;
     for (const auto& r : ra) {
       if (r.id != 0) {
         ids_a.insert(r.id);
@@ -1337,11 +1310,11 @@ void tool_diff_match_lg(Options& opts, const std::vector<std::string>& lg_dirs) 
         out += std::format("  + {}\n", r.line);
       }
     }
-    uint32_t ta   = static_cast<uint32_t>(ra.size());
-    uint32_t tb   = static_cast<uint32_t>(rb.size());
-    uint32_t tot  = ta + tb;
-    double   sim  = tot == 0 ? 1.0 : static_cast<double>(ma + mb) / static_cast<double>(tot);
-    out          += std::format("  {}/{} ref matched, {}/{} impl matched, similarity {:.3f}\n", ma, ta, mb, tb, sim);
+    uint32_t ta = static_cast<uint32_t>(ra.size());
+    uint32_t tb = static_cast<uint32_t>(rb.size());
+    uint32_t tot = ta + tb;
+    double sim = tot == 0 ? 1.0 : static_cast<double>(ma + mb) / static_cast<double>(tot);
+    out += std::format("  {}/{} ref matched, {}/{} impl matched, similarity {:.3f}\n", ma, ta, mb, tb, sim);
   }
   std::fwrite(out.data(), 1, out.size(), stdout);
   std::fflush(stdout);
@@ -1370,8 +1343,8 @@ void tool_diff_lg(Options& opts, const std::vector<std::string>& lg_dirs, const 
     std::fflush(stdout);
     return;
   }
-  Tool_target tgt   = parse_tool_target(opts.tool_target);
-  auto        dcols = tool_display_cols(opts, tgt);
+  Tool_target tgt = parse_tool_target(opts.tool_target);
+  auto dcols = tool_display_cols(opts, tgt);
   // A --top that selects nothing on EITHER side must not fall through to the
   // line diff: both sides empty would print "identical" (a typo'd top reading
   // as a no-differences verdict). The graphs are cached, so the reload by
@@ -1379,8 +1352,8 @@ void tool_diff_lg(Options& opts, const std::vector<std::string>& lg_dirs, const 
   if (!opts.top.empty() && tool_select_graphs(lg_dirs[0], opts).empty() && tool_select_graphs(lg_dirs[1], opts).empty()) {
     throw Lhd_error{"config", std::format("lg: inputs hold no graphs matching --top {}", opts.top), "check --top"};
   }
-  auto        a = tool_diff_lines(lg_dirs[0], opts, tgt, filters, dcols);
-  auto        b = tool_diff_lines(lg_dirs[1], opts, tgt, filters, dcols);
+  auto a = tool_diff_lines(lg_dirs[0], opts, tgt, filters, dcols);
+  auto b = tool_diff_lines(lg_dirs[1], opts, tgt, filters, dcols);
   std::string out;
   if (a == b) {
     out += "identical\n";
@@ -1442,8 +1415,7 @@ int32_t tool_tree_node_bits(const hhds::Node_class& node) {
 // List the nodes of `g` whose kind matches `kinds`, indented to sit beside the
 // module's sub-instances (a register/memory is content of the module, not a
 // child in the call tree). No-op when `kinds` is empty (the default tree).
-void tool_tree_kind_nodes(hhds::Graph* g, const std::vector<std::string>& kinds, int indent, std::string& out, size_t& budget,
-                          bool& truncated) {
+void tool_tree_kind_nodes(hhds::Graph* g, const std::vector<std::string>& kinds, int indent, std::string& out, size_t& budget, bool& truncated) {
   namespace gu = livehd::graph_util;
   if (kinds.empty()) {
     return;
@@ -1457,18 +1429,15 @@ void tool_tree_kind_nodes(hhds::Graph* g, const std::vector<std::string>& kinds,
       truncated = true;
       return;
     }
-    auto bits  = tool_tree_node_bits(node);
-    out       += std::format("{}{}  : {}{}\n",
-                             std::string(static_cast<size_t>(indent), ' '),
-                             gu::default_instance_name(node),
-                             Ntype::get_name(op),
-                             bits != 0 ? std::format("  ({}b)", bits) : std::string{});
+    auto bits = tool_tree_node_bits(node);
+    out += std::format("{}{}  : {}{}\n", std::string(static_cast<size_t>(indent), ' '), gu::default_instance_name(node), Ntype::get_name(op),
+                       bits != 0 ? std::format("  ({}b)", bits) : std::string{});
     --budget;
   }
 }
 
-void tool_tree_children(hhds::Graph* g, const std::vector<std::string>& kinds, int maxdepth, int depth,
-                        std::set<hhds::Gid>& on_path, std::string& out, size_t& budget, bool& truncated) {
+void tool_tree_children(hhds::Graph* g, const std::vector<std::string>& kinds, int maxdepth, int depth, std::set<hhds::Gid>& on_path, std::string& out,
+                        size_t& budget, bool& truncated) {
   namespace gu = livehd::graph_util;
   if (depth >= maxdepth) {
     return;
@@ -1485,10 +1454,7 @@ void tool_tree_children(hhds::Graph* g, const std::vector<std::string>& kinds, i
       truncated = true;
       return;
     }
-    out += std::format("{}{}  : {}  [{} nodes]\n",
-                       std::string(static_cast<size_t>(depth + 1) * 2, ' '),
-                       gu::default_instance_name(node),
-                       sub->get_name(),
+    out += std::format("{}{}  : {}  [{} nodes]\n", std::string(static_cast<size_t>(depth + 1) * 2, ' '), gu::default_instance_name(node), sub->get_name(),
                        tool_node_count(sub.get()));
     --budget;
     // The instance's registers/memories sit one level in, alongside its own
@@ -1512,17 +1478,17 @@ void tool_tree_lg(Options& opts, const std::vector<std::string>& lg_dirs) {
   if (lg_dirs.size() != 1) {
     throw Lhd_error{"usage", "tool tree takes one lg: input", ""};
   }
-  int  maxdepth = opts.tool_hier < 0 ? std::numeric_limits<int>::max() : opts.tool_hier;  // tree: full by default
-  auto graphs   = tool_select_graphs(lg_dirs.front(), opts);
+  int maxdepth = opts.tool_hier < 0 ? std::numeric_limits<int>::max() : opts.tool_hier;  // tree: full by default
+  auto graphs = tool_select_graphs(lg_dirs.front(), opts);
   if (graphs.empty()) {
     throw Lhd_error{"config", std::format("lg: input {} holds no matching graphs", lg_dirs.front()), "check --top"};
   }
   std::string out;
-  size_t      budget    = tool_budget(opts);
-  bool        truncated = false;
+  size_t budget = tool_budget(opts);
+  bool truncated = false;
   for (const auto& gp : graphs) {
-    hhds::Graph* g  = gp.get();
-    out            += std::format("{}  [{} nodes]\n", g->get_name(), tool_node_count(g));
+    hhds::Graph* g = gp.get();
+    out += std::format("{}  [{} nodes]\n", g->get_name(), tool_node_count(g));
     tool_tree_kind_nodes(g, opts.tool_kinds, 2, out, budget, truncated);  // top module's own regs/mems
     if (truncated) {
       break;
@@ -1548,14 +1514,14 @@ void tool_tree_lg(Options& opts, const std::vector<std::string>& lg_dirs) {
 // types) is collapsed. `--target kind:<verbal>` adds extra node kinds; `--hier N`
 // limits depth; `--max N` caps rows. Rendered with box-drawing connectors.
 struct Ln_tree_row {
-  std::string              label;
+  std::string label;
   std::vector<Ln_tree_row> children;
 };
 
 bool tool_tree_ln_skeleton(Lnast_ntype::Lnast_ntype_int t) {
   using L = Lnast_ntype;
-  return L::is_top(t) || L::is_stmts(t) || L::is_if(t) || L::is_unique_if(t) || L::is_for(t) || L::is_while(t) || L::is_tick(t)
-         || L::is_func_def(t) || L::is_func_call(t) || L::is_io(t);
+  return L::is_top(t) || L::is_stmts(t) || L::is_if(t) || L::is_unique_if(t) || L::is_for(t) || L::is_while(t) || L::is_tick(t) || L::is_func_def(t)
+         || L::is_func_call(t) || L::is_io(t);
 }
 
 // `--target kind:<X>` for the ln tree: X names an Lnast verbal (store, declare,
@@ -1604,15 +1570,15 @@ std::string tool_tree_ln_label(const Lnast& ln, const Lnast_nid& nid, Lnast_ntyp
 // everything it holds. `sink == nullptr` ⇒ count only (over depth / suppressed).
 size_t tool_tree_ln_collect(const Lnast& ln, const Lnast_nid& nid, int depth, int maxdepth, const std::vector<std::string>& kinds,
                             std::vector<Ln_tree_row>* sink) {
-  auto type  = ln.get_type(nid);
+  auto type = ln.get_type(nid);
   bool shown = tool_tree_ln_skeleton(type) || tool_tree_ln_kind_match(type, kinds);
 
-  std::vector<Ln_tree_row>  kids;
+  std::vector<Ln_tree_row> kids;
   std::vector<Ln_tree_row>* child_sink = sink;  // non-shown nodes are transparent (pass through)
-  bool                      emit       = false;
+  bool emit = false;
   if (shown) {
     if (sink != nullptr && depth < maxdepth) {
-      emit       = true;
+      emit = true;
       child_sink = &kids;
     } else {
       child_sink = nullptr;  // over depth (or already suppressed): count only
@@ -1630,8 +1596,7 @@ size_t tool_tree_ln_collect(const Lnast& ln, const Lnast_nid& nid, int depth, in
   return total;
 }
 
-void tool_tree_ln_print(const Ln_tree_row& row, const std::string& prefix, bool last, std::string& out, size_t& budget,
-                        bool& truncated) {
+void tool_tree_ln_print(const Ln_tree_row& row, const std::string& prefix, bool last, std::string& out, size_t& budget, bool& truncated) {
   if (budget == 0) {
     truncated = true;
     return;
@@ -1651,21 +1616,21 @@ void tool_tree_ln_print(const Ln_tree_row& row, const std::string& prefix, bool 
 }
 
 void tool_tree_ln(Options& opts, Result& res, const std::vector<std::string>& ln_tokens) {
-  auto in    = classify_ln_inputs(ln_tokens, "tool tree");
+  auto in = classify_ln_inputs(ln_tokens, "tool tree");
   auto units = sorted_by_name(filter_top(ln_tool_units(opts, res, in), opts.top));
   if (units.empty()) {
     throw Lhd_error{"config", "ln: input holds no matching units", "check --top"};
   }
 
-  int         maxdepth  = opts.tool_hier < 0 ? std::numeric_limits<int>::max() : opts.tool_hier;  // tree: full by default
-  size_t      budget    = tool_budget(opts);
-  bool        truncated = false;
+  int maxdepth = opts.tool_hier < 0 ? std::numeric_limits<int>::max() : opts.tool_hier;  // tree: full by default
+  size_t budget = tool_budget(opts);
+  bool truncated = false;
   std::string out;
   for (const auto& ln : units) {
     // The unit's root (top/stmts/func_def) is the header; its children are the
     // box-tree body — so the count beside the header is the whole-unit total.
     std::vector<Ln_tree_row> body;
-    size_t                   total = 1;  // the root node itself
+    size_t total = 1;  // the root node itself
     for (auto c = ln->get_first_child(ln->get_root()); !c.is_invalid(); c = ln->get_sibling_next(c)) {
       total += tool_tree_ln_collect(*ln, c, 0, maxdepth, opts.tool_kinds, &body);
     }
@@ -1673,10 +1638,7 @@ void tool_tree_ln(Options& opts, Result& res, const std::vector<std::string>& ln
     if (ln->is_verilog_origin()) {
       suffix += suffix.empty() ? "verilog" : ", verilog";
     }
-    out += std::format("{}  [{} nodes]{}\n",
-                       ln->get_top_module_name(),
-                       total,
-                       suffix.empty() ? std::string{} : std::format("  ({})", suffix));
+    out += std::format("{}  [{} nodes]{}\n", ln->get_top_module_name(), total, suffix.empty() ? std::string{} : std::format("  ({})", suffix));
     for (size_t i = 0; i < body.size(); ++i) {
       tool_tree_ln_print(body[i], "", i + 1 == body.size(), out, budget, truncated);
       if (truncated) {
@@ -1720,10 +1682,10 @@ std::string tool_input_kind(const std::string& t) {
 // Timing evidence is definition-local: a repeated module appears once, with
 // the worst occurrence per clock. Queries never require Liberty or re-run STA.
 struct Sta_path {
-  double                      slack = 0;
-  std::string                 clock, unit, module;
-  std::set<std::string>       starts, ends;
-  size_t                      cells = 0;
+  double slack = 0;
+  std::string clock, unit, module;
+  std::set<std::string> starts, ends;
+  size_t cells = 0;
   std::map<std::string, size_t> sources;
 };
 
@@ -1739,12 +1701,11 @@ std::string tool_sta_paths(const std::map<std::pair<std::string, std::string>, S
   }
   std::stable_sort(order.begin(), order.end(), [](const Sta_path* a, const Sta_path* b) { return a->slack < b->slack; });
   const auto names = [](const std::set<std::string>& set) {
-    return set.empty() ? std::string{"?"}
-                       : set.size() == 1 ? *set.begin() : std::format("{} (+{})", *set.begin(), set.size() - 1);
+    return set.empty() ? std::string{"?"} : set.size() == 1 ? *set.begin() : std::format("{} (+{})", *set.begin(), set.size() - 1);
   };
   std::string out;
   for (size_t i = 0; i < order.size() && i < limit; ++i) {
-    const auto&                                  p = *order[i];
+    const auto& p = *order[i];
     std::vector<std::pair<size_t, std::string>> src;
     for (const auto& [name, count] : p.sources) {
       src.emplace_back(count, name);
@@ -1754,14 +1715,7 @@ std::string tool_sta_paths(const std::map<std::pair<std::string, std::string>, S
     for (size_t k = 0; k < src.size() && k < 3; ++k) {
       where += std::format("{}{}x{}", k ? " " : "", src[k].second, src[k].first);
     }
-    out += std::format("slack {:.4g}{} clock {} cells {} {} -> {}  [{}]  {}\n",
-                       p.slack,
-                       p.unit,
-                       p.clock,
-                       p.cells,
-                       names(p.starts),
-                       names(p.ends),
-                       p.module,
+    out += std::format("slack {:.4g}{} clock {} cells {} {} -> {}  [{}]  {}\n", p.slack, p.unit, p.clock, p.cells, names(p.starts), names(p.ends), p.module,
                        where);
   }
   return out;
@@ -1771,15 +1725,14 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
   if (std::none_of(filters.begin(), filters.end(), [](const auto& f) { return f.field == "critical"; })) {
     filters.push_back(parse_tool_filter("critical=true"));
   }
-  size_t      budget    = tool_budget(opts);
-  bool        jsonl     = opts.diag_fmt == Diag_fmt::jsonl;
-  bool        annotated = false;
-  bool        truncated = false;
+  size_t budget = tool_budget(opts);
+  bool jsonl = opts.diag_fmt == Diag_fmt::jsonl;
+  bool annotated = false;
+  bool truncated = false;
   std::string out;
   std::map<std::pair<std::string, std::string>, Sta_path> groups;
-  const auto  columns = opts.tool_attr.empty()
-                            ? std::vector<std::string>{"critical", "clock", "slack", "period", "unit", "src", "pin"}
-                            : tool_split_csv(opts.tool_attr);
+  const auto columns
+      = opts.tool_attr.empty() ? std::vector<std::string>{"critical", "clock", "slack", "period", "unit", "src", "pin"} : tool_split_csv(opts.tool_attr);
   for (const auto& dir : dirs) {
     std::set<hhds::Gid> seen;
     for (const auto& top : tool_select_graphs(dir, opts)) {
@@ -1790,12 +1743,11 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
         if (auto summary = graph->get_input_node().attr(livehd::attrs::sta); summary.has()) {
           annotated = true;
           rapidjson::Document doc;
-          const std::string   text{summary.get()};
+          const std::string text{summary.get()};
           doc.Parse(text.c_str());
           if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("identity") && doc["identity"].IsString()
               && doc["identity"].GetString() != livehd::opentimer::critical_identity(graph)) {
-            throw Lhd_error{"config",
-                            std::format("STA annotations on '{}' are stale: the graph changed after pass opentimer", graph->get_name()),
+            throw Lhd_error{"config", std::format("STA annotations on '{}' are stale: the graph changed after pass opentimer", graph->get_name()),
                             "rerun pass opentimer with --set pass.opentimer.critical=true"};
           }
         }
@@ -1805,7 +1757,7 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
             continue;
           }
           annotated = true;
-          const std::string   text{attribute.get()};
+          const std::string text{attribute.get()};
           rapidjson::Document data;
           data.Parse(text.c_str());
           if (data.HasParseError()) {
@@ -1815,9 +1767,9 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
             continue;  // top-level analysis descriptor
           }
           for (const auto& row : data.GetArray()) {
-            if (!row.IsObject() || !row.HasMember("clock") || !row["clock"].IsString() || !row.HasMember("critical")
-                || !row["critical"].IsBool() || !row.HasMember("slack") || !row["slack"].IsNumber() || !row.HasMember("period")
-                || !row["period"].IsNumber() || !row.HasMember("pin") || !row["pin"].IsString()) {
+            if (!row.IsObject() || !row.HasMember("clock") || !row["clock"].IsString() || !row.HasMember("critical") || !row["critical"].IsBool()
+                || !row.HasMember("slack") || !row["slack"].IsNumber() || !row.HasMember("period") || !row["period"].IsNumber() || !row.HasMember("pin")
+                || !row["pin"].IsString()) {
               throw Lhd_error{"config", "invalid persisted STA evidence", "rerun pass opentimer"};
             }
             auto r = tool_node_record(graph.get(), node);
@@ -1840,15 +1792,15 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
             if (path_limit != 0) {
               const auto* slack = tool_col(r, "slack");
               const auto* clock = tool_col(r, "clock");
-              const auto* pin   = tool_col(r, "pin");
-              const auto* name  = tool_col(r, "name");
-              const auto* src   = tool_col(r, "src");
-              const auto* unit  = tool_col(r, "unit");
-              const auto  key   = std::make_pair(clock ? *clock : std::string{}, std::format("{:.3f}", std::stod(slack ? *slack : "0")));
-              auto&       path  = groups[key];
-              path.slack        = std::stod(slack ? *slack : "0");
-              path.clock        = key.first;
-              path.unit         = unit ? *unit : std::string{};
+              const auto* pin = tool_col(r, "pin");
+              const auto* name = tool_col(r, "name");
+              const auto* src = tool_col(r, "src");
+              const auto* unit = tool_col(r, "unit");
+              const auto key = std::make_pair(clock ? *clock : std::string{}, std::format("{:.3f}", std::stod(slack ? *slack : "0")));
+              auto& path = groups[key];
+              path.slack = std::stod(slack ? *slack : "0");
+              path.clock = key.first;
+              path.unit = unit ? *unit : std::string{};
               if (path.module.empty()) {
                 path.module = graph->get_name().substr(0, 48);
               }
@@ -1857,7 +1809,7 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
                 ++path.sources[*src];
               }
               const std::string where_pin = pin ? *pin : std::string{};
-              std::string       state;
+              std::string state;
               if (name && !name->empty() && *name != "nil") {
                 state = *name;
               } else if (auto cut = where_pin.find("__n"); cut != std::string::npos) {
@@ -1874,8 +1826,7 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
               truncated = true;
               continue;
             }
-            out += jsonl ? tool_render_jsonl(r, graph->get_name())
-                         : std::format("{}  {}", graph->get_name(), tool_render_pretty(r, columns));
+            out += jsonl ? tool_render_jsonl(r, graph->get_name()) : std::format("{}  {}", graph->get_name(), tool_render_pretty(r, columns));
             out += '\n';
             --budget;
           }
@@ -1899,9 +1850,7 @@ void tool_sta(Options& opts, const std::vector<std::string>& dirs, std::vector<T
 void tool_command(Options& opts, Result& res) {
   setup_diag(opts, "tool");
   if (opts.files.empty()) {
-    throw Lhd_error{"usage",
-                    "tool requires a verb: cat | grep | diff | tree | sta",
-                    "e.g. `lhd tool cat lg:dir` or `lhd tool grep color:nil lg:dir`"};
+    throw Lhd_error{"usage", "tool requires a verb: cat | grep | diff | tree | sta", "e.g. `lhd tool cat lg:dir` or `lhd tool grep color:nil lg:dir`"};
   }
   const std::string verb = opts.files[0];
   if (verb != "cat" && verb != "grep" && verb != "diff" && verb != "tree" && verb != "sta") {
@@ -1911,16 +1860,16 @@ void tool_command(Options& opts, Result& res) {
   std::vector<std::string> lg_dirs;
   std::vector<std::string> ln_tokens;  // ln:/source tokens, raw for classify_ln_inputs
   std::vector<Tool_filter> filters;
-  size_t                   sta_paths = 0;  // `paths=N`: summarize the N worst critical paths instead of listing cells
+  size_t sta_paths = 0;  // `paths=N`: summarize the N worst critical paths instead of listing cells
   for (size_t k = 1; k < opts.files.size(); ++k) {
     const std::string& t = opts.files[k];
     if (verb == "sta" && t.starts_with("paths=")) {
       sta_paths = static_cast<size_t>(std::max(1L, tool_parse_long(std::string_view{t}.substr(6), t)));
       continue;
     }
-    const auto         separator = t.find_first_of(":=<>~");
-    const bool         is_filter = separator != std::string::npos && tool_is_known_field(std::string_view{t}.substr(0, separator));
-    auto               kind      = is_filter ? std::string{} : tool_input_kind(t);
+    const auto separator = t.find_first_of(":=<>~");
+    const bool is_filter = separator != std::string::npos && tool_is_known_field(std::string_view{t}.substr(0, separator));
+    auto kind = is_filter ? std::string{} : tool_input_kind(t);
     if (kind == "lg") {
       lg_dirs.push_back(t.substr(t.find(':') + 1));
     } else if (kind == "ln" || kind == "src") {
@@ -1960,9 +1909,7 @@ void tool_command(Options& opts, Result& res) {
       return;
     }
     if (!have_lg) {
-      throw Lhd_error{"usage",
-                      "tool tree needs an lg: or ln:/source input",
-                      "e.g. `lhd tool tree lg:dir --top m` or `lhd tool tree ln:dir`"};
+      throw Lhd_error{"usage", "tool tree needs an lg: or ln:/source input", "e.g. `lhd tool tree lg:dir --top m` or `lhd tool tree ln:dir`"};
     }
     tool_tree_lg(opts, lg_dirs);
     return;

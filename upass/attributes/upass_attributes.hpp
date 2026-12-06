@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstdint>
@@ -49,7 +49,7 @@ public:
 
   // Sticky propagation needs a hook at every assignment-shaped op so it can
   // observe RHS refs and mark the destination.
-  void        process_assign() override;
+  void process_assign() override;
   upass::Vote process_store(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_plus(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
   upass::Vote process_minus(std::string_view dst_name, Bundle& dst, upass::Src_span src) override;
@@ -174,9 +174,9 @@ private:
     // for the duration of the per-op process_*. Avoiding the std::string
     // copy here saves one heap allocation per arithmetic statement (and ≈50ns
     // per node on bulk-arithmetic workloads).
-    std::string_view                         lhs;
+    std::string_view lhs;
     absl::InlinedVector<std::string_view, 4> rhs_refs;
-    bool                                     is_alias{false};
+    bool is_alias{false};
   };
   Op_view scan_op();
 
@@ -204,7 +204,7 @@ private:
   // Stack of stmts nids whose on_if_arm_enter was fired and is awaiting
   // its on_if_arm_exit. Used to balance the enter/exit pair across the
   // recursive process_stmts walk.
-  std::vector<uint64_t>           active_arm_stack;
+  std::vector<uint64_t> active_arm_stack;
 
   // Canonicalize ref text before using it as a handler key.
   static std::string normalize_name(std::string_view name);
@@ -232,15 +232,15 @@ public:
   // shared decl_facts::Num so the derivation and the reader agree by construction.
   using Numeric_kind = upass::decl_facts::Num;
   struct Type_info {
-    Decl_kind            decl{Decl_kind::unknown};
-    Numeric_kind         kind{Numeric_kind::none};
-    uint32_t             bits{0};
-    bool                 is_comptime{false};
+    Decl_kind decl{Decl_kind::unknown};
+    Numeric_kind kind{Numeric_kind::none};
+    uint32_t bits{0};
+    bool is_comptime{false};
     // True when an explicit `:type` annotation was processed for this
     // variable. Distinguishes `const a:int = 3` (annotated but unbounded —
     // size attrs read as nil per the typesystem redesign) from
     // `const b = 3` (no annotation — legacy value-based fallback).
-    bool                 has_type_spec{false};
+    bool has_type_spec{false};
     // The integer `(max,min)` range carried by a `prim_type_int`
     // node (`int(max=,min=)` / `uint(bits=)` type-call). When set, these are
     // the single source of truth for max/min/bits/sign derivation. Either
@@ -286,12 +286,11 @@ public:
   // that tmp can lower to max/min).
   std::optional<std::pair<Dlop, Dlop>> lookup_range(std::string_view tmp) const;
 
-
 private:
   // lookup_type_info_bundle return scratch (per-call; do not hold across calls)
   mutable Type_info ti_scratch_;
   std::map<std::string, std::pair<Dlop, Dlop>> range_bounds;  // start, end keyed by tmp
-  std::map<std::string, Dlop>                  tmp_fold;      // attr_get dst → folded Dlop
+  std::map<std::string, Dlop> tmp_fold;                       // attr_get dst → folded Dlop
 
 public:
   // ── Tuple-shape side state (see upass_attributes_tuple.cpp) ──────────────
@@ -303,7 +302,7 @@ public:
   struct Tuple_field {
     std::string positional;  // "0", "1", ...
     std::string name;        // "a", "xx", or empty for unnamed positional
-    bool        operator==(const Tuple_field& other) const { return positional == other.positional && name == other.name; }
+    bool operator==(const Tuple_field& other) const { return positional == other.positional && name == other.name; }
   };
 
   // tuple_get destination tmp → resolution info. Lets later attr_get see what
@@ -350,9 +349,9 @@ public:
     if (runner_st == nullptr) {
       return false;
     }
-    const auto root  = Bundle::get_first_level(var);
+    const auto root = Bundle::get_first_level(var);
     const auto field = Bundle::get_all_but_first_level(var);
-    const auto b     = runner_st->get_bundle(root);
+    const auto b = runner_st->get_bundle(root);
     if (!b) {
       return false;
     }
@@ -399,7 +398,7 @@ private:
   // Helpers used by evaluate_attr_get.
   std::optional<Dlop> derive_max(std::string_view base) const;
   std::optional<Dlop> derive_min(std::string_view base) const;
-  std::optional<Dlop> derive_bw(std::string_view base, bool want_max) const;  // .[bw_max]/.[bw_min] running range
+  std::optional<Dlop> derive_bw(std::string_view base, bool want_max) const;               // .[bw_max]/.[bw_min] running range
   std::optional<Dlop> derive_bits(std::string_view base, std::string_view variant) const;  // "bits"/"ubits"/"sbits"
   std::optional<Dlop> derive_comptime(std::string_view base, std::string_view base_text) const;
 
@@ -409,8 +408,7 @@ private:
   // `is_real_type` is set true for a concrete numeric/string type (so the
   // caller marks has_type_spec), false for none/unknown. Shared by
   // process_type_spec and process_declare.
-  void read_scalar_type_at_cursor(Numeric_kind& kind, uint32_t& bits, std::optional<Dlop>& range_max,
-                                  std::optional<Dlop>& range_min, bool& is_real_type);
+  void read_scalar_type_at_cursor(Numeric_kind& kind, uint32_t& bits, std::optional<Dlop>& range_max, std::optional<Dlop>& range_min, bool& is_real_type);
 
   // Best-effort comptime value for `var` — consults runner_fold_fn (which
   // aggregates every pass's fold_ref) and our own tmp_fold, returning the

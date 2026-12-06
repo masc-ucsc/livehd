@@ -13,15 +13,13 @@ namespace m = livehd::liberty::timing;
 namespace {
 m::Table table(double base, double cap) {
   return {
-      m::Variable::input_slew,
-      m::Variable::output_load,
-      {0, 128},
-      {0, 128},
-      {base, base + 128 * cap, base, base + 128 * cap}
+      m::Variable::input_slew, m::Variable::output_load, {0, 128},
+        {0, 128},
+        {base, base + 128 * cap, base, base + 128 * cap}
   };
 }
 struct Fixture {
-  m::Library          lib;
+  m::Library lib;
   b::Allocation_state state{
       b::Site_reservations(b::build_legal_sites({{"r", {0, 0, 10, 1}, 1}},
       {                      }
@@ -34,40 +32,34 @@ struct Fixture {
              {"B", 1, 1, .1},
              {"S", 4, 0,  0}
     }) {
-      lib.cells.emplace(name,
-                        b::test_fixture::buffer_cell(name,
-                                                     {cin, cin},
-                                                     name == "D" ? 1 : 100,
-                                                     {table(delay, dc), table(delay, dc)},
-                                                     {table(1, .1), table(1, .1)}));
+      lib.cells.emplace(
+          name, b::test_fixture::buffer_cell(name, {cin, cin}, name == "D" ? 1 : 100, {table(delay, dc), table(delay, dc)}, {table(1, .1), table(1, .1)}));
     }
-    settings.dbu_per_um  = 1;
+    settings.dbu_per_um = 1;
     settings.max_seconds = 10;
   }
   b::Allocation_net net(std::string owner, b::Net_class kind = b::Net_class::critical) const {
     b::Allocation_net net;
-    net.owner          = owner;
+    net.owner = owner;
     net.classification = kind;
     b::Context context;
     context.driver = {
-        owner + "d",
-        {"D", "A", "Y"},
-        {0, .5},
-        {0, 0},
-        {1, 1}
+        owner + "d", {"D", "A", "Y"},
+           {0, .5},
+           {0, 0},
+           {1, 1}
     };
-    context.core  = {0, 0, 10, 1};
+    context.core = {0, 0, 10, 1};
     context.sinks = {
         {owner + "s", "S", "A", {8, .5}, {100, 100}, {.5, .5}}
     };
-    context.capacity["sites:r"]     = 10;
+    context.capacity["sites:r"] = 10;
     context.normalization_period_ps = 128;
-    net.context                     = context;
+    net.context = context;
     return net;
   }
-  b::Allocation_candidate alternative(const b::Allocation_net& net, uint64_t first = 3, uint64_t width = 1,
-                                      bool buffered = true) const {
-    const double    x = double(first + width);
+  b::Allocation_candidate alternative(const b::Allocation_net& net, uint64_t first = 3, uint64_t width = 1, bool buffered = true) const {
+    const double x = double(first + width);
     b::Routing_tree tree;
     tree.vertices = {
         {{0, .5},  {}, {}},
@@ -79,18 +71,15 @@ struct Fixture {
         {1, 2, 0, 0, std::abs(8 - x), true}
     };
     b::Buffer buffer{
-        net.owner + "b",
-        {"B", "A", "Y"},
-        {x, .5},
-        {x, .5},
-        {double(first), 0, x, 1},
-        true,
-        {{"sites:r", width}}
+        net.owner + "b", {"B", "A", "Y"},
+           {x, .5},
+           {x, .5},
+           {double(first), 0, x, 1},
+           true, {{"sites:r", width}}
     };
     tree.vertices[1].options.push_back({
-        buffer,
-        {"r", first, width},
-        true
+        buffer, {"r", first, width},
+         true
     });
     std::vector<b::Site_span> spans;
     if (buffered) {
@@ -105,10 +94,10 @@ size_t allocated(const b::Allocation_result& result) {
 }  // namespace
 TEST(BufferNegotiation, TwoMandatoryNetsCannotClaimTheSameLastSlot) {
   Fixture f;
-  auto    a = f.net("a"), z = f.net("z");
+  auto a = f.net("a"), z = f.net("z");
   a.candidates = {f.alternative(a)};
   z.candidates = {f.alternative(z)};
-  auto result  = b::negotiate(f.lib, f.state, {a, z}, {}, {}, f.settings);
+  auto result = b::negotiate(f.lib, f.state, {a, z}, {}, {}, f.settings);
   EXPECT_EQ(result.status, b::Allocation_status::budget_exhausted);
   EXPECT_EQ(allocated(result), 1);
   EXPECT_EQ(result.proposal.sites.reservations().size(), 1);
@@ -121,10 +110,10 @@ TEST(BufferNegotiation, TwoMandatoryNetsCannotClaimTheSameLastSlot) {
 }
 TEST(BufferNegotiation, UnmetPromotionAndAlternateSlotCanSettleBothNets) {
   Fixture f;
-  auto    a = f.net("a"), z = f.net("z");
+  auto a = f.net("a"), z = f.net("z");
   a.candidates = {f.alternative(a, 3), f.alternative(a, 6)};
   z.candidates = {f.alternative(z, 3)};
-  auto result  = b::negotiate(f.lib, f.state, {a, z}, {}, {}, f.settings);
+  auto result = b::negotiate(f.lib, f.state, {a, z}, {}, {}, f.settings);
   EXPECT_EQ(result.status, b::Allocation_status::settled);
   EXPECT_EQ(allocated(result), 2);
   EXPECT_EQ(result.proposal.sites.reservations().at("a")[0].first, 6);
@@ -134,25 +123,25 @@ TEST(BufferNegotiation, UnmetPromotionAndAlternateSlotCanSettleBothNets) {
 }
 TEST(BufferNegotiation, CriticalNetsPrecedeOutsideNetsRegardlessOfInputOrder) {
   Fixture f;
-  auto    outside = f.net("a", b::Net_class::outside_window), critical = f.net("z");
-  outside.severity    = 100;
-  outside.candidates  = {f.alternative(outside)};
+  auto outside = f.net("a", b::Net_class::outside_window), critical = f.net("z");
+  outside.severity = 100;
+  outside.candidates = {f.alternative(outside)};
   critical.candidates = {f.alternative(critical)};
-  auto result         = b::negotiate(f.lib, f.state, {outside, critical}, {}, {}, f.settings);
+  auto result = b::negotiate(f.lib, f.state, {outside, critical}, {}, {}, f.settings);
   ASSERT_EQ(result.nets.size(), 2);
   EXPECT_FALSE(result.nets[0].candidate);
   EXPECT_TRUE(result.nets[1].candidate);
 }
 TEST(BufferNegotiation, EnteringTheWindowReordersAllocationAndHistoryEpochCanRebase) {
   Fixture f;
-  auto    a = f.net("a", b::Net_class::outside_window), z = f.net("z", b::Net_class::window);
+  auto a = f.net("a", b::Net_class::outside_window), z = f.net("z", b::Net_class::window);
   a.candidates = {f.alternative(a)};
   z.candidates = {f.alternative(z)};
-  auto prior   = b::negotiate(f.lib, f.state, {a, z}, {}, {}, f.settings);
+  auto prior = b::negotiate(f.lib, f.state, {a, z}, {}, {}, f.settings);
   EXPECT_TRUE(prior.nets[1].candidate);
-  a.classification          = b::Net_class::critical;
+  a.classification = b::Net_class::critical;
   f.settings.geometry_epoch = 1;
-  auto next                 = b::negotiate(f.lib, prior.proposal, {a, z}, {}, {}, f.settings);
+  auto next = b::negotiate(f.lib, prior.proposal, {a, z}, {}, {}, f.settings);
   EXPECT_TRUE(next.nets[0].candidate);
   EXPECT_FALSE(next.nets[1].candidate);
   EXPECT_TRUE(next.history_rebased);
@@ -160,15 +149,15 @@ TEST(BufferNegotiation, EnteringTheWindowReordersAllocationAndHistoryEpochCanReb
 }
 TEST(BufferNegotiation, CongestionHistoryPricesAlternativeGapsWithoutTimeOffsets) {
   Fixture f;
-  f.state                           = b::Allocation_state(b::Site_reservations(b::build_legal_sites(
+  f.state = b::Allocation_state(b::Site_reservations(b::build_legal_sites(
       {
           {"r", {0, 0, 10, 1}, 1}
   },
       {{4, 0, 5, 1}})));
-  auto net                          = f.net("n", b::Net_class::outside_window);
-  net.candidates                    = {f.alternative(net, 1), f.alternative(net, 5, 2)};
+  auto net = f.net("n", b::Net_class::outside_window);
+  net.candidates = {f.alternative(net, 1), f.alternative(net, 5, 2)};
   f.state.history.gaps[{"r", 0, 4}] = 50;
-  auto result                       = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  auto result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   ASSERT_TRUE(result.nets[0].candidate);
   EXPECT_EQ(*result.nets[0].candidate, 1);
   ASSERT_TRUE(result.nets[0].timing);
@@ -178,29 +167,29 @@ TEST(BufferNegotiation, CongestionHistoryPricesAlternativeGapsWithoutTimeOffsets
 }
 TEST(BufferNegotiation, PhysicalWindowAndCapSlewRoutingRemainHardAtAnyPrice) {
   Fixture f;
-  auto    net                       = f.net("n", b::Net_class::outside_window);
+  auto net = f.net("n", b::Net_class::outside_window);
   net.context->sinks[0].required_ps = {1, 1};
-  net.candidates                    = {f.alternative(net)};
-  auto result                       = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  net.candidates = {f.alternative(net)};
+  auto result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   EXPECT_EQ(allocated(result), 0);
   EXPECT_GT(result.rejected, 0);
   net.classification = b::Net_class::critical;
-  result             = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   ASSERT_EQ(allocated(result), 1);
   EXPECT_FALSE(result.nets[0].timing->meets_required.value());
   net.candidates[0].candidate.trees[0].routing_allowed = false;
-  result                                               = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   EXPECT_EQ(allocated(result), 0);
-  net.candidates                                      = {f.alternative(net)};
+  net.candidates = {f.alternative(net)};
   f.lib.cells.at("B").pins.at("Y").max_capacitance_ff = 0;
-  result                                              = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   EXPECT_EQ(allocated(result), 0);
 }
 TEST(BufferNegotiation, ZeroUnknownAndCompetingCrossingCapacityAreDistinct) {
   Fixture f;
-  auto    a = f.net("a"), z = f.net("z");
-  a.candidates              = {f.alternative(a, 3)};
-  z.candidates              = {f.alternative(z, 6)};
+  auto a = f.net("a"), z = f.net("z");
+  a.candidates = {f.alternative(a, 3)};
+  z.candidates = {f.alternative(z, 6)};
   a.candidates[0].resources = {
       {"crossing", 1}
   };
@@ -210,25 +199,18 @@ TEST(BufferNegotiation, ZeroUnknownAndCompetingCrossingCapacityAreDistinct) {
   auto unknown = b::negotiate(f.lib, f.state, {a}, {}, {}, f.settings);
   EXPECT_EQ(unknown.status, b::Allocation_status::incomplete_models);
   EXPECT_EQ(allocated(unknown), 0);
-  auto zero = b::negotiate(f.lib,
-                           f.state,
+  auto zero = b::negotiate(f.lib, f.state,
                            {
                                a
   },
-                           {{"crossing", 0}},
-                           {},
-                           f.settings);
+                           {{"crossing", 0}}, {}, f.settings);
   EXPECT_EQ(allocated(zero), 0);
   EXPECT_EQ(zero.unsupported, 0);
-  auto limited = b::negotiate(f.lib,
-                              f.state,
+  auto limited = b::negotiate(f.lib, f.state,
                               {
-                                  a,
-                                  z
+                                  a, z
   },
-                              {{"crossing", 1}},
-                              {},
-                              f.settings);
+                              {{"crossing", 1}}, {}, f.settings);
   EXPECT_EQ(allocated(limited), 1);
   uint64_t used = 0;
   for (const auto& [owner, resources] : limited.proposal.resources) {
@@ -248,14 +230,14 @@ TEST(BufferNegotiation, ProtectedOwnersAndMissingModelsRetainExistingReservation
   })
                 .status,
             b::Reservation_status::reserved);
-  auto net       = f.net("n");
+  auto net = f.net("n");
   net.candidates = {f.alternative(net)};
-  auto result    = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  auto result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   EXPECT_EQ(allocated(result), 0);
   EXPECT_TRUE(result.proposal.sites.reservations().contains("protected"));
   b::Allocation_net absent;
   absent.owner = "protected";
-  result       = b::negotiate(f.lib, f.state, {absent, net}, {}, {}, f.settings);
+  result = b::negotiate(f.lib, f.state, {absent, net}, {}, {}, f.settings);
   EXPECT_EQ(result.status, b::Allocation_status::incomplete_models);
   EXPECT_EQ(allocated(result), 0);
   EXPECT_EQ(result.proposal.sites.reservations(), f.state.sites.reservations());
@@ -270,27 +252,21 @@ TEST(BufferNegotiation, RetiredOrUnbufferedOwnersReleaseStaleDemand) {
                 .status,
             b::Reservation_status::reserved);
   f.state.resources["old"]["crossing"] = 1;
-  auto retired                         = b::negotiate(f.lib,
-                              f.state,
-                                                      {
+  auto retired = b::negotiate(f.lib, f.state,
+                              {
   },
-                                                      {{"crossing", 1}},
-                                                      {"old"},
-                              f.settings);
+                              {{"crossing", 1}}, {"old"}, f.settings);
   EXPECT_EQ(retired.status, b::Allocation_status::settled);
   EXPECT_TRUE(retired.proposal.sites.reservations().empty());
   EXPECT_TRUE(retired.proposal.resources.empty());
-  auto net                                            = f.net("old", b::Net_class::outside_window);
-  net.candidates                                      = {f.alternative(net, 3, 1, false), f.alternative(net)};
+  auto net = f.net("old", b::Net_class::outside_window);
+  net.candidates = {f.alternative(net, 3, 1, false), f.alternative(net)};
   f.lib.cells.at("D").pins.at("Y").max_capacitance_ff = 100;
-  auto direct                                         = b::negotiate(f.lib,
-                             f.state,
-                                                                     {
+  auto direct = b::negotiate(f.lib, f.state,
+                             {
                                  net
   },
-                                                                     {{"crossing", 1}},
-                                                                     {},
-                             f.settings);
+                             {{"crossing", 1}}, {}, f.settings);
   ASSERT_TRUE(direct.nets[0].candidate);
   EXPECT_EQ(*direct.nets[0].candidate, 0);
   EXPECT_TRUE(direct.proposal.sites.reservations().empty());
@@ -298,10 +274,10 @@ TEST(BufferNegotiation, RetiredOrUnbufferedOwnersReleaseStaleDemand) {
 }
 TEST(BufferNegotiation, IncompleteInputSearchIsReportedWithoutInventingAnOptimum) {
   Fixture f;
-  auto    net               = f.net("n");
-  net.candidates            = {f.alternative(net)};
+  auto net = f.net("n");
+  net.candidates = {f.alternative(net)};
   net.input_search_complete = false;
-  auto result               = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  auto result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   EXPECT_EQ(result.status, b::Allocation_status::settled);
   EXPECT_FALSE(result.input_search_complete);
   EXPECT_EQ(allocated(result), 1);
@@ -309,7 +285,7 @@ TEST(BufferNegotiation, IncompleteInputSearchIsReportedWithoutInventingAnOptimum
 TEST(BufferNegotiation, CandidateFitRoundAndTimeWorkBoundsKeepTheOriginalSafe) {
   for (unsigned which = 0; which < 3; ++which) {
     Fixture f;
-    auto    net    = f.net("n");
+    auto net = f.net("n");
     net.candidates = {f.alternative(net)};
     if (which == 0) {
       f.settings.max_candidates = 0;
@@ -329,9 +305,9 @@ TEST(BufferNegotiation, CandidateFitRoundAndTimeWorkBoundsKeepTheOriginalSafe) {
 }
 TEST(BufferNegotiation, GapEntryPullsFollowActualPathsAndStayWithinTheNetBound) {
   Fixture f;
-  auto    net    = f.net("n");
+  auto net = f.net("n");
   net.candidates = {f.alternative(net)};
-  auto result    = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  auto result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   ASSERT_EQ(result.pulls.size(), 1);
   EXPECT_EQ(result.pulls[0].target, (b::Point{0, .5}));
   EXPECT_EQ(result.pulls[0].driver_stage, 0);
@@ -339,13 +315,13 @@ TEST(BufferNegotiation, GapEntryPullsFollowActualPathsAndStayWithinTheNetBound) 
   EXPECT_LE(result.pulls[0].fraction, f.settings.maximum_pull_fraction);
   EXPECT_GT(result.pulls[0].fraction, 0);
   f.settings.maximum_pull_fraction = 0;
-  result                           = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   EXPECT_TRUE(result.pulls.empty());
   EXPECT_EQ(result.missing_gap_entries, 0);
 }
 TEST(BufferNegotiation, InvalidHistoryGeometryAndOwnerInputsNeverMutateOriginalState) {
   Fixture f;
-  auto    net    = f.net("n");
+  auto net = f.net("n");
   net.candidates = {f.alternative(net)};
   EXPECT_THROW(b::negotiate(f.lib, f.state, {net, net}, {}, {}, f.settings), std::invalid_argument);
   f.state.history.gaps[{"r", 0, 10}] = -1;
@@ -359,30 +335,30 @@ TEST(BufferNegotiation, InvalidHistoryGeometryAndOwnerInputsNeverMutateOriginalS
 }
 TEST(BufferNegotiation, GapEntryIsTheFirstCrossingAlongTheActualRootPath) {
   Fixture f;
-  f.state           = b::Allocation_state(b::Site_reservations(b::build_legal_sites(
+  f.state = b::Allocation_state(b::Site_reservations(b::build_legal_sites(
       {
           {"r", {0, 0, 10, 1}, 1}
   },
       {{4, 0, 5, 1}})));
-  auto net          = f.net("n");
-  net.candidates    = {f.alternative(net, 6)};
+  auto net = f.net("n");
+  net.candidates = {f.alternative(net, 6)};
   const auto result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   ASSERT_EQ(result.pulls.size(), 1);
   EXPECT_EQ(result.pulls[0].target, (b::Point{5, .5}));
 }
 TEST(BufferNegotiation, CoincidentRootAndBufferInputStillHaveAGapEntry) {
   Fixture f;
-  auto    net                            = f.net("n");
-  auto    alternative                    = f.alternative(net, 0);
+  auto net = f.net("n");
+  auto alternative = f.alternative(net, 0);
   alternative.candidate.buffers[0].input = {0, .5};
-  auto& tree                             = alternative.candidate.trees[0];
+  auto& tree = alternative.candidate.trees[0];
   tree.rc.nodes.resize(1);
   tree.rc.edges.clear();
   tree.rc.wire_length_um = 0;
   tree.positions.resize(1);
   tree.terminals[0].node = 0;
-  net.candidates         = {alternative};
-  const auto result      = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
+  net.candidates = {alternative};
+  const auto result = b::negotiate(f.lib, f.state, {net}, {}, {}, f.settings);
   ASSERT_EQ(allocated(result), 1);
   ASSERT_EQ(result.pulls.size(), 1);
   EXPECT_EQ(result.pulls[0].target, (b::Point{0, .5}));
@@ -391,9 +367,9 @@ TEST(BufferNegotiation, CoincidentRootAndBufferInputStillHaveAGapEntry) {
 TEST(BufferNegotiation, EarlyBudgetReportsEveryOwnerAndAllUpstreamIncompleteness) {
   for (bool time_bound : {false, true}) {
     Fixture f;
-    auto    a = f.net("a"), z = f.net("z");
-    a.candidates            = {f.alternative(a)};
-    z.candidates            = {f.alternative(z, 6)};
+    auto a = f.net("a"), z = f.net("z");
+    a.candidates = {f.alternative(a)};
+    z.candidates = {f.alternative(z, 6)};
     z.input_search_complete = false;
     if (time_bound) {
       f.settings.max_seconds = std::numeric_limits<double>::min();

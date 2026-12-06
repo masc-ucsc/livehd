@@ -45,22 +45,21 @@ namespace livehd::placement {
 namespace {
 using Edge = std::pair<int, int>;
 struct Cost {
-  long double value   = 0;
-  size_t      blocked = 0, added = 0;
-  Cost        operator+(const Cost& b) const { return {value + b.value, blocked + b.blocked, added + b.added}; }
-  Cost        operator-(const Cost& b) const { return {value - b.value, blocked - b.blocked, added - b.added}; }
+  long double value = 0;
+  size_t blocked = 0, added = 0;
+  Cost operator+(const Cost& b) const { return {value + b.value, blocked + b.blocked, added + b.added}; }
+  Cost operator-(const Cost& b) const { return {value - b.value, blocked - b.blocked, added - b.added}; }
 };
 struct Work_limit {};
 }  // namespace
 
-Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertices,
-                                 std::span<const std::pair<size_t, size_t>> branches,
+Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertices, std::span<const std::pair<size_t, size_t>> branches,
                                  const std::function<double(int, int)>& edge_cost, size_t work_limit, Pattern_route_mode mode) {
   if (cols <= 0 || rows <= 0 || int64_t(cols) * rows > std::numeric_limits<int>::max() || !edge_cost) {
     throw std::invalid_argument("pattern route: invalid grid or edge-cost callback");
   }
   Pattern_route result;
-  const auto    tick = [&] {
+  const auto tick = [&] {
     if (result.work == work_limit) {
       throw Work_limit{};
     }
@@ -76,7 +75,7 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
     const auto root = [&](size_t x) {
       while (parent[x] != x) {
         parent[x] = parent[parent[x]];
-        x         = parent[x];
+        x = parent[x];
       }
       return x;
     };
@@ -108,9 +107,9 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
     // The callback is stable within this call. Retain actual cost separately from
     // the marginal score, so shared metal is paid exactly once in the result.
     std::map<Edge, double> evaluated;
-    const auto             cost = [&](int a, int b) -> Cost {
+    const auto cost = [&](int a, int b) -> Cost {
       tick();
-      const Edge edge     = std::minmax(a, b);
+      const Edge edge = std::minmax(a, b);
       auto [it, inserted] = evaluated.try_emplace(edge, 0);
       if (inserted) {
         it->second = edge_cost(edge.first, edge.second);
@@ -130,22 +129,20 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
       if (a == b) {
         continue;
       }
-      const int  ax = a % cols, ay = a / cols, bx = b % cols, by = b / cols;
-      const int  xl = std::min(ax, bx), xh = std::max(ax, bx), yl = ay, yh = by;
-      const int  width = xh - xl, height = yh - yl;
+      const int ax = a % cols, ay = a / cols, bx = b % cols, by = b / cols;
+      const int xl = std::min(ax, bx), xh = std::max(ax, bx), yl = ay, yh = by;
+      const int width = xh - xl, height = yh - yl;
       const auto better = [](const Cost& candidate, const Cost& incumbent) {
         return !candidate.blocked
-               && (incumbent.blocked || candidate.value < incumbent.value
-                   || (candidate.value == incumbent.value && candidate.added < incumbent.added));
+               && (incumbent.blocked || candidate.value < incumbent.value || (candidate.value == incumbent.value && candidate.added < incumbent.added));
       };
-      const auto step_toward
-          = [cols](int from, int to) { return from / cols == to / cols ? (from < to ? 1 : -1) : (from < to ? cols : -cols); };
-      int        cursor = a;
-      const auto line   = [&](int target) {
+      const auto step_toward = [cols](int from, int to) { return from / cols == to / cols ? (from < to ? 1 : -1) : (from < to ? cols : -cols); };
+      int cursor = a;
+      const auto line = [&](int target) {
         const int step = step_toward(cursor, target);
         while (cursor != target) {
           tick();
-          const int  next = cursor + step;
+          const int next = cursor + step;
           const Edge edge = std::minmax(cursor, next);
           used.try_emplace(edge, evaluated.at(edge));
           cursor = next;
@@ -153,16 +150,16 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
       };
       if (mode == Pattern_route_mode::l_first) {
         const auto line_cost = [&](int from, int to) {
-          Cost      value;
+          Cost value;
           const int step = step_toward(from, to);
           while (from != to && !value.blocked) {
-            value  = value + cost(from, from + step);
-            from  += step;
+            value = value + cost(from, from + step);
+            from += step;
           }
           return value;
         };
         Cost best_l{0, 1, 0};
-        int  bend_l = xl;
+        int bend_l = xl;
         for (int x : {xl, xh}) {
           tick();
           Cost value = line_cost(a, tile(x, ay));
@@ -199,7 +196,7 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
       // costs evaluate every L/Z candidate in O(width*height + width + height).
       for (int y = yl; y <= yh; ++y) {
         for (int x = xl; x < xh; ++x) {
-          const Cost c               = cost(tile(x, y), tile(x + 1, y));
+          const Cost c = cost(tile(x, y), tile(x + 1, y));
           horizontal[size_t(y - yl)] = horizontal[size_t(y - yl)] + c;
           if (y == yl) {
             bottom[size_t(x - xl) + 1] = bottom[size_t(x - xl)] + c;
@@ -211,7 +208,7 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
       }
       for (int x = xl; x <= xh; ++x) {
         for (int y = yl; y < yh; ++y) {
-          const Cost c             = cost(tile(x, y), tile(x, y + 1));
+          const Cost c = cost(tile(x, y), tile(x, y + 1));
           vertical[size_t(x - xl)] = vertical[size_t(x - xl)] + c;
           if (x == xl) {
             left[size_t(y - yl) + 1] = left[size_t(y - yl)] + c;
@@ -225,14 +222,14 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
         const auto [lo, hi] = std::minmax(u, v);
         return prefix[size_t(hi)] - prefix[size_t(lo)];
       };
-      Cost       best{0, 1, 0};
-      bool       best_hvh  = true;
-      int        best_bend = 0;
-      const auto consider  = [&](const Cost& candidate, bool hvh, int bend) {
+      Cost best{0, 1, 0};
+      bool best_hvh = true;
+      int best_bend = 0;
+      const auto consider = [&](const Cost& candidate, bool hvh, int bend) {
         tick();
         if (better(candidate, best)) {
-          best      = candidate;
-          best_hvh  = hvh;
+          best = candidate;
+          best_hvh = hvh;
           best_bend = bend;
         }
       };
@@ -240,7 +237,7 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
         consider(interval(bottom, ax - xl, x - xl) + vertical[size_t(x - xl)] + interval(top, x - xl, bx - xl), true, x);
       }
       const auto& start_side = ax == xl ? left : right;
-      const auto& end_side   = bx == xl ? left : right;
+      const auto& end_side = bx == xl ? left : right;
       // Boundary rows duplicate the L candidates already considered above.
       for (int y = yl + 1; y < yh; ++y) {
         consider(interval(start_side, 0, y - yl) + horizontal[size_t(y - yl)] + interval(end_side, y - yl, height), false, y);
@@ -265,7 +262,7 @@ Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertic
     if (total > std::numeric_limits<double>::max()) {
       throw std::overflow_error("pattern route: total edge cost is not representable");
     }
-    result.cost   = double(total);
+    result.cost = double(total);
     result.status = Pattern_route_status::complete;
   } catch (const Work_limit&) {
     result.status = Pattern_route_status::work_limit;

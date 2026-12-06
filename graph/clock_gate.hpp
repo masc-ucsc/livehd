@@ -32,17 +32,17 @@ struct Clock_gate_options {
   // still share. 1 (siblings on the clock) is the default: pass.lec recognizes an inline ICG only on a graph-input clock, so a
   // mapped CASCADE of inferred gates cannot be proven yet, and a cascade adds clock latency a CTS has to balance. The netlists
   // are right (iverilog agrees on random stimulus); the proof is what is missing.
-  uint32_t depth    = 1;
+  uint32_t depth = 1;
 };
 
 struct Clock_gate_stats {
-  uint64_t gates      = 0;  // Clock_cells inferred
-  uint64_t registers  = 0;  // registers moved onto a gated clock
-  uint64_t bits       = 0;  // their bits
-  uint64_t enables    = 0;  // register enables that vanished entirely (the gate carries all of them)
-  uint64_t collapsed  = 0;  // existing Clock_cells removed because an earlier gate in the chain already checks their enable
+  uint64_t gates = 0;       // Clock_cells inferred
+  uint64_t registers = 0;   // registers moved onto a gated clock
+  uint64_t bits = 0;        // their bits
+  uint64_t enables = 0;     // register enables that vanished entirely (the gate carries all of them)
+  uint64_t collapsed = 0;   // existing Clock_cells removed because an earlier gate in the chain already checks their enable
   uint64_t duplicates = 0;  // existing Clock_cells merged with an identical sibling
-  uint64_t redundant  = 0;  // register enable conjuncts dropped because the gated clock already implies them
+  uint64_t redundant = 0;   // register enable conjuncts dropped because the gated clock already implies them
 };
 
 // Clock gating on a consumer's PRIVATE copy of the design (synth.clock_gate for the mappers, the simulator's own preparation), in
@@ -65,11 +65,10 @@ struct Clock_gate_stats {
 // `clk & latch(en)` and map it onto a Liberty ICG when the library has one.
 //
 // Returns no value when the budget refused.
-std::optional<Clock_gate_stats> infer_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions,
-                                                  const Clock_gate_options& options, const Admit& admit = {});
+std::optional<Clock_gate_stats> infer_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions, const Clock_gate_options& options,
+                                                  const Admit& admit = {});
 
 // Step 1 alone, for any caller that wants the existing gates tidied (no gate is created).
-std::optional<Clock_gate_stats> collapse_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions,
-                                                     const Admit&                                  admit = {});
+std::optional<Clock_gate_stats> collapse_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions, const Admit& admit = {});
 
 }  // namespace livehd::clock_gate

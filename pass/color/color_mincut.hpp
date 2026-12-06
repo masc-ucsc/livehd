@@ -23,9 +23,9 @@ public:
 private:
   using IntSet = absl::flat_hash_set<int>;
 
-  Color_opts  opts;
-  int         iters;
-  int         seed;
+  Color_opts opts;
+  int iters;
+  int seed;
   std::string alg;
 
   int num_nodes = 0;
@@ -33,7 +33,7 @@ private:
 
   absl::flat_hash_map<hhds::Node_class, int> node2id;     // node -> dense VieCut id
   absl::flat_hash_map<int, hhds::Node_class> id2node;     // dense VieCut id -> node
-  absl::flat_hash_map<int, IntSet>           id2neighs;   // id -> neighbor ids
+  absl::flat_hash_map<int, IntSet> id2neighs;             // id -> neighbor ids
   absl::flat_hash_map<hhds::Node_class, int> node2color;  // node -> color
 
   void gather_ids(hhds::Graph* g);

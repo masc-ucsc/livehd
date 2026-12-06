@@ -45,18 +45,18 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 lefiGeometries::lefiGeometries() { Init(); }
 
 void lefiGeometries::Init() {
-  itemsAllocated_  = 2;
-  numItems_        = 0;
-  itemType_        = (lefiGeomEnum*)lefMalloc(sizeof(lefiGeomEnum) * 2);
-  items_           = (void**)lefMalloc(sizeof(void*) * 2);
-  numPoints_       = 0;
+  itemsAllocated_ = 2;
+  numItems_ = 0;
+  itemType_ = (lefiGeomEnum*)lefMalloc(sizeof(lefiGeomEnum) * 2);
+  items_ = (void**)lefMalloc(sizeof(void*) * 2);
+  numPoints_ = 0;
   pointsAllocated_ = 0;
-  x_               = 0;
-  y_               = 0;
-  xStart_          = -1;
-  yStart_          = -1;
-  xStep_           = -1;
-  yStep_           = -1;
+  x_ = 0;
+  y_ = 0;
+  xStart_ = -1;
+  yStart_ = -1;
+  xStep_ = -1;
+  yStep_ = -1;
 }
 
 void lefiGeometries::Destroy() {
@@ -112,15 +112,15 @@ void lefiGeometries::clearPolyItems() {
     lefFree((double*)(x_));
     lefFree((double*)(y_));
   }
-  numPoints_       = 0;
+  numPoints_ = 0;
   pointsAllocated_ = 0;
-  numItems_        = 0;
+  numItems_ = 0;
 }
 
 void lefiGeometries::add(void* v, lefiGeomEnum e) {
   if (numItems_ == itemsAllocated_) {
-    int           i;
-    void**        newi;
+    int i;
+    void** newi;
     lefiGeomEnum* newe;
     if (itemsAllocated_ == 0) {  // 9/12/2002 - for C version
       itemsAllocated_ = 2;
@@ -135,10 +135,10 @@ void lefiGeometries::add(void* v, lefiGeomEnum e) {
     }
     lefFree((char*)(items_));
     lefFree((char*)(itemType_));
-    items_    = newi;
+    items_ = newi;
     itemType_ = newe;
   }
-  items_[numItems_]    = v;
+  items_[numItems_] = v;
   itemType_[numItems_] = e;
   numItems_ += 1;
 }
@@ -152,19 +152,19 @@ void lefiGeometries::addLayer(const char* name) {
 // 5.7
 void lefiGeometries::addLayerExceptPgNet() {
   int* d = (int*)lefMalloc(sizeof(int));
-  *d     = 1;
+  *d = 1;
   add((void*)d, lefiGeomLayerExceptPgNetE);
 }
 
 void lefiGeometries::addLayerMinSpacing(double spacing) {
   double* d = (double*)lefMalloc(sizeof(double));
-  *d        = spacing;
+  *d = spacing;
   add((void*)d, lefiGeomLayerMinSpacingE);
 }
 
 void lefiGeometries::addLayerRuleWidth(double width) {
   double* d = (double*)lefMalloc(sizeof(double));
-  *d        = width;
+  *d = width;
   add((void*)d, lefiGeomLayerRuleWidthE);
 }
 
@@ -176,13 +176,13 @@ void lefiGeometries::addClass(const char* name) {
 
 void lefiGeometries::addWidth(double w) {
   double* d = (double*)lefMalloc(sizeof(double));
-  *d        = w;
+  *d = w;
   add((void*)d, lefiGeomWidthE);
 }
 
 void lefiGeometries::addPath(int colorMask) {
-  int           i;
-  int           lim;
+  int i;
+  int lim;
   lefiGeomPath* p = (lefiGeomPath*)lefMalloc(sizeof(lefiGeomPath));
 
   lim = p->numPoints = numPoints_;
@@ -205,8 +205,8 @@ void lefiGeometries::addPath(int colorMask) {
 }
 
 void lefiGeometries::addPathIter(int colorMask) {
-  int               i;
-  int               lim;
+  int i;
+  int lim;
   lefiGeomPathIter* p = (lefiGeomPathIter*)lefMalloc(sizeof(lefiGeomPathIter));
 
   lim = p->numPoints = numPoints_;
@@ -224,10 +224,10 @@ void lefiGeometries::addPathIter(int colorMask) {
   }
 
   p->colorMask = colorMask;
-  p->xStart    = xStart_;
-  p->yStart    = yStart_;
-  p->xStep     = xStep_;
-  p->yStep     = yStep_;
+  p->xStart = xStart_;
+  p->yStart = yStart_;
+  p->xStep = xStep_;
+  p->yStep = yStep_;
 
   add((void*)p, lefiGeomPathIterE);
 }
@@ -235,11 +235,11 @@ void lefiGeometries::addPathIter(int colorMask) {
 // pcr 481783 & 560504
 void lefiGeometries::addRect(int colorMask, double xl, double yl, double xh, double yh) {
   lefiGeomRect* p = (lefiGeomRect*)lefMalloc(sizeof(lefiGeomRect));
-  p->xl           = xl;
-  p->yl           = yl;
-  p->xh           = xh;
-  p->yh           = yh;
-  p->colorMask    = colorMask;
+  p->xl = xl;
+  p->yl = yl;
+  p->xh = xh;
+  p->yh = yh;
+  p->colorMask = colorMask;
 
   add((void*)p, lefiGeomRectE);
 }
@@ -247,22 +247,22 @@ void lefiGeometries::addRect(int colorMask, double xl, double yl, double xh, dou
 void lefiGeometries::addRectIter(int colorMask, double xl, double yl, double xh, double yh) {
   lefiGeomRectIter* p = (lefiGeomRectIter*)lefMalloc(sizeof(lefiGeomRectIter));
 
-  p->xl        = xl;
-  p->yl        = yl;
-  p->xh        = xh;
-  p->yh        = yh;
-  p->xStart    = xStart_;
-  p->yStart    = yStart_;
-  p->xStep     = xStep_;
-  p->yStep     = yStep_;
+  p->xl = xl;
+  p->yl = yl;
+  p->xh = xh;
+  p->yh = yh;
+  p->xStart = xStart_;
+  p->yStart = yStart_;
+  p->xStep = xStep_;
+  p->yStep = yStep_;
   p->colorMask = colorMask;
 
   add((void*)p, lefiGeomRectIterE);
 }
 
 void lefiGeometries::addPolygon(int colorMask) {
-  int              i;
-  int              lim;
+  int i;
+  int lim;
   lefiGeomPolygon* p = (lefiGeomPolygon*)lefMalloc(sizeof(lefiGeomPolygon));
 
   lim = p->numPoints = numPoints_;
@@ -285,8 +285,8 @@ void lefiGeometries::addPolygon(int colorMask) {
 }
 
 void lefiGeometries::addPolygonIter(int colorMask) {
-  int                  i;
-  int                  lim;
+  int i;
+  int lim;
   lefiGeomPolygonIter* p = (lefiGeomPolygonIter*)lefMalloc(sizeof(lefiGeomPolygonIter));
 
   lim = p->numPoints = numPoints_;
@@ -305,8 +305,8 @@ void lefiGeometries::addPolygonIter(int colorMask) {
 
   p->xStart = xStart_;
   p->yStart = yStart_;
-  p->xStep  = xStep_;
-  p->yStep  = yStep_;
+  p->xStep = xStep_;
+  p->yStep = yStep_;
 
   p->colorMask = colorMask;
 
@@ -315,34 +315,34 @@ void lefiGeometries::addPolygonIter(int colorMask) {
 
 void lefiGeometries::addVia(int viaMask, double x, double y, const char* name) {
   lefiGeomVia* p = (lefiGeomVia*)lefMalloc(sizeof(lefiGeomVia));
-  char*        c = (char*)lefMalloc(strlen(name) + 1);
+  char* c = (char*)lefMalloc(strlen(name) + 1);
 
   strcpy(c, CASE(name));
-  p->x             = x;
-  p->y             = y;
-  p->name          = c;
+  p->x = x;
+  p->y = y;
+  p->name = c;
   p->bottomMaskNum = viaMask % 10;
-  p->cutMaskNum    = viaMask / 10 % 10;
-  p->topMaskNum    = viaMask / 100;
+  p->cutMaskNum = viaMask / 10 % 10;
+  p->topMaskNum = viaMask / 100;
 
   add((void*)p, lefiGeomViaE);
 }
 
 void lefiGeometries::addViaIter(int viaMask, double x, double y, const char* name) {
   lefiGeomViaIter* p = (lefiGeomViaIter*)lefMalloc(sizeof(lefiGeomViaIter));
-  char*            c = (char*)lefMalloc(strlen(name) + 1);
+  char* c = (char*)lefMalloc(strlen(name) + 1);
 
   strcpy(c, CASE(name));
   p->bottomMaskNum = viaMask % 10;
-  p->cutMaskNum    = viaMask / 10 % 10;
-  p->topMaskNum    = viaMask / 100;
-  p->x             = x;
-  p->y             = y;
-  p->name          = c;
-  p->xStart        = xStart_;
-  p->yStart        = yStart_;
-  p->xStep         = xStep_;
-  p->yStep         = yStep_;
+  p->cutMaskNum = viaMask / 10 % 10;
+  p->topMaskNum = viaMask / 100;
+  p->x = x;
+  p->y = y;
+  p->name = c;
+  p->xStart = xStart_;
+  p->yStart = yStart_;
+  p->xStep = xStep_;
+  p->yStep = yStep_;
 
   add((void*)p, lefiGeomViaIterE);
 }
@@ -350,16 +350,16 @@ void lefiGeometries::addViaIter(int viaMask, double x, double y, const char* nam
 void lefiGeometries::addStepPattern(double xStart, double yStart, double xStep, double yStep) {
   xStart_ = xStart;
   yStart_ = yStart;
-  xStep_  = xStep;
-  yStep_  = yStep;
+  xStep_ = xStep;
+  yStep_ = yStep;
 }
 
 void lefiGeometries::startList(double x, double y) {
   if (!x_) {
-    numPoints_       = 0;
+    numPoints_ = 0;
     pointsAllocated_ = 16;
-    x_               = (double*)lefMalloc(sizeof(double) * 16);
-    y_               = (double*)lefMalloc(sizeof(double) * 16);
+    x_ = (double*)lefMalloc(sizeof(double) * 16);
+    y_ = (double*)lefMalloc(sizeof(double) * 16);
   } else {  // reset the numPoits to 0
     numPoints_ = 0;
   }
@@ -368,7 +368,7 @@ void lefiGeometries::startList(double x, double y) {
 
 void lefiGeometries::addToList(double x, double y) {
   if (numPoints_ == pointsAllocated_) {
-    int     i;
+    int i;
     double* nx;
     double* ny;
     if (pointsAllocated_ == 0) {
@@ -397,10 +397,7 @@ int lefiGeometries::numItems() const { return numItems_; }
 lefiGeomEnum lefiGeometries::itemType(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1360): The index number %d given for the geometry item is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1360): The index number %d given for the geometry item is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1360, msg);
     return lefiGeomUnknown;
   }
@@ -410,10 +407,7 @@ lefiGeomEnum lefiGeometries::itemType(int index) const {
 lefiGeomRect* lefiGeometries::getRect(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1361): The index number %d given for the geometry RECTANGLE is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1361): The index number %d given for the geometry RECTANGLE is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1361, msg);
     return 0;
   }
@@ -426,8 +420,7 @@ lefiGeomRectIter* lefiGeometries::getRectIter(int index) const {
     sprintf(msg,
             "ERROR (LEFPARS-1362): The index number %d given for the geometry RECTANGLE ITERATE is invalid.\nValid index is from 0 "
             "to %d",
-            index,
-            numItems_);
+            index, numItems_);
     lefiError(0, 1362, msg);
     return 0;
   }
@@ -437,10 +430,7 @@ lefiGeomRectIter* lefiGeometries::getRectIter(int index) const {
 lefiGeomPath* lefiGeometries::getPath(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1363): The index number %d given for the geometry PATH is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1363): The index number %d given for the geometry PATH is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1363, msg);
     return 0;
   }
@@ -450,11 +440,7 @@ lefiGeomPath* lefiGeometries::getPath(int index) const {
 lefiGeomPathIter* lefiGeometries::getPathIter(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(
-        msg,
-        "ERROR (LEFPARS-1364): The index number %d given for the geometry PATH ITERATE is invalid.\nValid index is from 0 to %d",
-        index,
-        numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1364): The index number %d given for the geometry PATH ITERATE is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1364, msg);
     return 0;
   }
@@ -464,10 +450,7 @@ lefiGeomPathIter* lefiGeometries::getPathIter(int index) const {
 char* lefiGeometries::getLayer(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1365): The index number %d given for the geometry LAYER is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1365): The index number %d given for the geometry LAYER is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1365, msg);
     return 0;
   }
@@ -481,8 +464,7 @@ int lefiGeometries::hasLayerExceptPgNet(int index) const {
     sprintf(msg,
             "ERROR (LEFPARS-1366): The index number %d given for the geometry LAYER EXCEPT PG NET is invalid.\nValid index is from "
             "0 to %d",
-            index,
-            numItems_);
+            index, numItems_);
     lefiError(0, 1366, msg);
     return 0;
   }
@@ -495,8 +477,7 @@ double lefiGeometries::getLayerMinSpacing(int index) const {
     sprintf(msg,
             "ERROR (LEFPARS-1367): The index number %d given for the geometry LAYER MINSPACING is invalid.\nValid index is from 0 "
             "to %d",
-            index,
-            numItems_);
+            index, numItems_);
     lefiError(0, 1367, msg);
     return 0;
   }
@@ -509,8 +490,7 @@ double lefiGeometries::getLayerRuleWidth(int index) const {
     sprintf(msg,
             "ERROR (LEFPARS-1368): The index number %d given for the geometry LAYER RULE WIDTH is invalid.\nValid index is from 0 "
             "to %d",
-            index,
-            numItems_);
+            index, numItems_);
     lefiError(0, 1368, msg);
     return 0;
   }
@@ -520,10 +500,7 @@ double lefiGeometries::getLayerRuleWidth(int index) const {
 double lefiGeometries::getWidth(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1369): The index number %d given for the geometry WIDTH is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1369): The index number %d given for the geometry WIDTH is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1369, msg);
     return 0;
   }
@@ -533,10 +510,7 @@ double lefiGeometries::getWidth(int index) const {
 lefiGeomPolygon* lefiGeometries::getPolygon(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1370): The index number %d given for the geometry POLYGON is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1370): The index number %d given for the geometry POLYGON is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1370, msg);
     return 0;
   }
@@ -546,11 +520,7 @@ lefiGeomPolygon* lefiGeometries::getPolygon(int index) const {
 lefiGeomPolygonIter* lefiGeometries::getPolygonIter(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(
-        msg,
-        "ERROR (LEFPARS-1371): The index number %d given for the geometry POLYGON ITERATE is invalid.\nValid index is from 0 to %d",
-        index,
-        numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1371): The index number %d given for the geometry POLYGON ITERATE is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1371, msg);
     return 0;
   }
@@ -560,10 +530,7 @@ lefiGeomPolygonIter* lefiGeometries::getPolygonIter(int index) const {
 char* lefiGeometries::getClass(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1372): The index number %d given for the geometry CLASS is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1372): The index number %d given for the geometry CLASS is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1372, msg);
     return 0;
   }
@@ -573,10 +540,7 @@ char* lefiGeometries::getClass(int index) const {
 lefiGeomVia* lefiGeometries::getVia(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1373): The index number %d given for the geometry VIA is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1373): The index number %d given for the geometry VIA is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1373, msg);
     return 0;
   }
@@ -586,10 +550,7 @@ lefiGeomVia* lefiGeometries::getVia(int index) const {
 lefiGeomViaIter* lefiGeometries::getViaIter(int index) const {
   char msg[160];
   if (index < 0 || index >= numItems_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1374): The index number %d given for the geometry VIA ITERATE is invalid.\nValid index is from 0 to %d",
-            index,
-            numItems_);
+    sprintf(msg, "ERROR (LEFPARS-1374): The index number %d given for the geometry VIA ITERATE is invalid.\nValid index is from 0 to %d", index, numItems_);
     lefiError(0, 1374, msg);
     return 0;
   }
@@ -597,13 +558,13 @@ lefiGeomViaIter* lefiGeometries::getViaIter(int index) const {
 }
 
 void lefiGeometries::print(FILE* f) const {
-  int                  i;
-  int                  l;
-  lefiGeomRect*        rect;
-  lefiGeomRectIter*    rectiter;
-  lefiGeomPath*        path;
-  lefiGeomPathIter*    pathiter;
-  lefiGeomPolygon*     polygon;
+  int i;
+  int l;
+  lefiGeomRect* rect;
+  lefiGeomRectIter* rectiter;
+  lefiGeomPath* path;
+  lefiGeomPathIter* pathiter;
+  lefiGeomPolygon* polygon;
   lefiGeomPolygonIter* polygoniter;
 
   for (i = 0; i < numItems_; i++) {
@@ -665,13 +626,7 @@ void lefiGeometries::print(FILE* f) const {
         rectiter = getRectIter(i);
 
         if (rectiter->colorMask) {
-          fprintf(f,
-                  "Rect MASK %d iter  start %g,%g  step %g,%g\n",
-                  rectiter->colorMask,
-                  rectiter->xStart,
-                  rectiter->yStart,
-                  rectiter->xStep,
-                  rectiter->yStep);
+          fprintf(f, "Rect MASK %d iter  start %g,%g  step %g,%g\n", rectiter->colorMask, rectiter->xStart, rectiter->yStart, rectiter->xStep, rectiter->yStep);
         } else {
           fprintf(f, "Rect iter  start %g,%g  step %g,%g\n", rectiter->xStart, rectiter->yStart, rectiter->xStep, rectiter->yStep);
         }
@@ -698,20 +653,10 @@ void lefiGeometries::print(FILE* f) const {
         polygoniter = getPolygonIter(i);
 
         if (polygoniter->colorMask) {
-          fprintf(f,
-                  "Polygon MASK %d iter  start %g,%g  step %g,%g\n",
-                  polygoniter->colorMask,
-                  polygoniter->xStart,
-                  polygoniter->yStart,
-                  polygoniter->xStep,
+          fprintf(f, "Polygon MASK %d iter  start %g,%g  step %g,%g\n", polygoniter->colorMask, polygoniter->xStart, polygoniter->yStart, polygoniter->xStep,
                   polygoniter->yStep);
         } else {
-          fprintf(f,
-                  "Polygon iter  start %g,%g  step %g,%g\n",
-                  polygoniter->xStart,
-                  polygoniter->yStart,
-                  polygoniter->xStep,
-                  polygoniter->yStep);
+          fprintf(f, "Polygon iter  start %g,%g  step %g,%g\n", polygoniter->xStart, polygoniter->yStart, polygoniter->xStep, polygoniter->yStep);
         }
 
         for (l = 0; l < polygoniter->numPoints; l++) {
@@ -742,12 +687,12 @@ void lefiGeometries::print(FILE* f) const {
 lefiSpacing::lefiSpacing() { Init(); }
 
 void lefiSpacing::Init() {
-  name1_     = (char*)lefMalloc(16);
-  name2_     = (char*)lefMalloc(16);
+  name1_ = (char*)lefMalloc(16);
+  name2_ = (char*)lefMalloc(16);
   name1Size_ = 16;
   name2Size_ = 16;
-  distance_  = 0;
-  hasStack_  = 0;
+  distance_ = 0;
+  hasStack_ = 0;
 }
 
 void lefiSpacing::Destroy() {
@@ -763,11 +708,11 @@ lefiSpacing::~lefiSpacing() { Destroy(); }
 
 lefiSpacing* lefiSpacing::clone() {
   lefiSpacing* sp = (lefiSpacing*)lefMalloc(sizeof(lefiSpacing));
-  sp->name1Size_  = strlen(name1_) + 1;
-  sp->name1_      = (char*)lefMalloc(sp->name1Size_);
+  sp->name1Size_ = strlen(name1_) + 1;
+  sp->name1_ = (char*)lefMalloc(sp->name1Size_);
   strcpy(sp->name1_, name1_);
   sp->name2Size_ = strlen(name2_) + 1;
-  sp->name2_     = (char*)lefMalloc(sp->name2Size_);
+  sp->name2_ = (char*)lefMalloc(sp->name2Size_);
   strcpy(sp->name2_, name2_);
   sp->distance_ = distance_;
   sp->hasStack_ = hasStack_;
@@ -778,13 +723,13 @@ void lefiSpacing::set(const char* name1, const char* name2, double d, int hasSta
   int len = strlen(name1) + 1;
   if (len > name1Size_) {
     lefFree(name1_);
-    name1_     = (char*)lefMalloc(len);
+    name1_ = (char*)lefMalloc(len);
     name1Size_ = len;
   }
   len = strlen(name2) + 1;
   if (len > name2Size_) {
     lefFree(name2_);
-    name2_     = (char*)lefMalloc(len);
+    name2_ = (char*)lefMalloc(len);
     name2Size_ = len;
   }
   strcpy(name1_, CASE(name1));
@@ -799,7 +744,7 @@ const char* lefiSpacing::name2() const { return name2_; }
 
 double lefiSpacing::distance() const { return distance_; }
 
-int  lefiSpacing::hasStack() const { return hasStack_; }
+int lefiSpacing::hasStack() const { return hasStack_; }
 void lefiSpacing::print(FILE* f) const {
   fprintf(f, "SPACING %s %s %g", name1(), name2(), distance());
 
@@ -817,14 +762,14 @@ void lefiSpacing::print(FILE* f) const {
 lefiIRDrop::lefiIRDrop() { Init(); }
 
 void lefiIRDrop::Init() {
-  nameSize_        = 16;
-  value1Size_      = 16;
-  value2Size_      = 16;
-  name_            = (char*)lefMalloc(16);
-  numValues_       = 0;
+  nameSize_ = 16;
+  value1Size_ = 16;
+  value2Size_ = 16;
+  name_ = (char*)lefMalloc(16);
+  numValues_ = 0;
   valuesAllocated_ = 2;
-  value1_          = (double*)lefMalloc(sizeof(double) * 2);
-  value2_          = (double*)lefMalloc(sizeof(double) * 2);
+  value1_ = (double*)lefMalloc(sizeof(double) * 2);
+  value2_ = (double*)lefMalloc(sizeof(double) * 2);
 }
 
 void lefiIRDrop::Destroy() {
@@ -842,7 +787,7 @@ void lefiIRDrop::setTableName(const char* name) {
   int len = strlen(name) + 1;
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
@@ -855,13 +800,13 @@ void lefiIRDrop::setTableName(const char* name) {
 
 void lefiIRDrop::setValues(double value1, double value2) {
   if (numValues_ == valuesAllocated_) {
-    int     i;
+    int i;
     double* v1;
     double* v2;
     if (valuesAllocated_ == 0) {
       valuesAllocated_ = 2;
-      v1               = (double*)lefMalloc(sizeof(double) * valuesAllocated_);
-      v2               = (double*)lefMalloc(sizeof(double) * valuesAllocated_);
+      v1 = (double*)lefMalloc(sizeof(double) * valuesAllocated_);
+      v2 = (double*)lefMalloc(sizeof(double) * valuesAllocated_);
     } else {
       valuesAllocated_ *= 2;
       v1 = (double*)lefMalloc(sizeof(double) * valuesAllocated_);
@@ -888,10 +833,7 @@ int lefiIRDrop::numValues() const { return numValues_; }
 double lefiIRDrop::value1(int index) const {
   char msg[160];
   if (index < 0 || index >= numValues_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1376): The index number %d given for the IRDROP is invalid.\nValid index is from 0 to %d",
-            index,
-            numValues_);
+    sprintf(msg, "ERROR (LEFPARS-1376): The index number %d given for the IRDROP is invalid.\nValid index is from 0 to %d", index, numValues_);
     lefiError(0, 1376, msg);
     return 0;
   }
@@ -901,10 +843,7 @@ double lefiIRDrop::value1(int index) const {
 double lefiIRDrop::value2(int index) const {
   char msg[160];
   if (index < 0 || index >= numValues_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1376): The index number %d given for the IRDROP is invalid.\nValid index is from 0 to %d",
-            index,
-            numValues_);
+    sprintf(msg, "ERROR (LEFPARS-1376): The index number %d given for the IRDROP is invalid.\nValid index is from 0 to %d", index, numValues_);
     lefiError(0, 1376, msg);
     return 0;
   }
@@ -954,12 +893,12 @@ void lefiMinFeature::print(FILE* f) const { fprintf(f, "MINfEATURE %g %g\n", one
 lefiSite::lefiSite() { Init(); }
 
 void lefiSite::Init() {
-  nameSize_            = 16;
-  name_                = (char*)lefMalloc(16);
-  numRowPattern_       = 0;
+  nameSize_ = 16;
+  name_ = (char*)lefMalloc(16);
+  numRowPattern_ = 0;
   rowPatternAllocated_ = 0;
-  siteNames_           = 0;
-  siteOrients_         = 0;
+  siteNames_ = 0;
+  siteOrients_ = 0;
 }
 
 void lefiSite::Destroy() {
@@ -983,14 +922,14 @@ void lefiSite::setName(const char* name) {
   int len = strlen(name) + 1;
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
-  hasClass_     = 0;
+  hasClass_ = 0;
   *(siteClass_) = 0;
-  hasSize_      = 0;
-  symmetry_     = 0;
+  hasSize_ = 0;
+  symmetry_ = 0;
   if (numRowPattern_) {
     for (i = 0; i < numRowPattern_; i++) {
       lefFree(siteNames_[i]);
@@ -1006,8 +945,8 @@ void lefiSite::setClass(const char* cls) {
 
 void lefiSite::setSize(double x, double y) {
   hasSize_ = 1;
-  sizeX_   = x;
-  sizeY_   = y;
+  sizeX_ = x;
+  sizeY_ = y;
 }
 
 void lefiSite::setXSymmetry() { symmetry_ |= 1; }
@@ -1018,13 +957,13 @@ void lefiSite::set90Symmetry() { symmetry_ |= 4; }
 
 void lefiSite::addRowPattern(const char* name, int orient) {
   if (numRowPattern_ == rowPatternAllocated_) {
-    int    i;
+    int i;
     char** sn;
-    int*   so;
+    int* so;
 
     rowPatternAllocated_ = (rowPatternAllocated_ == 0) ? 2 : rowPatternAllocated_ * 2;
-    sn                   = (char**)lefMalloc(sizeof(char*) * rowPatternAllocated_);
-    so                   = (int*)lefMalloc(sizeof(int) * rowPatternAllocated_);
+    sn = (char**)lefMalloc(sizeof(char*) * rowPatternAllocated_);
+    so = (int*)lefMalloc(sizeof(int) * rowPatternAllocated_);
     for (i = 0; i < numRowPattern_; i++) {
       sn[i] = siteNames_[i];
       so[i] = siteOrients_[i];
@@ -1033,10 +972,10 @@ void lefiSite::addRowPattern(const char* name, int orient) {
       lefFree((char*)(siteNames_));
       lefFree((char*)(siteOrients_));
     }
-    siteNames_   = sn;
+    siteNames_ = sn;
     siteOrients_ = so;
   }
-  siteNames_[numRowPattern_]   = strdup(name);
+  siteNames_[numRowPattern_] = strdup(name);
   siteOrients_[numRowPattern_] = orient;
   numRowPattern_ += 1;
 }
@@ -1103,27 +1042,26 @@ lefiSitePattern::lefiSitePattern() { Init(); }
 
 void lefiSitePattern::Init() {
   nameSize_ = 16;
-  name_     = (char*)lefMalloc(16);
+  name_ = (char*)lefMalloc(16);
 }
 
 void lefiSitePattern::Destroy() { lefFree(name_); }
 
 lefiSitePattern::~lefiSitePattern() { Destroy(); }
 
-void lefiSitePattern::set(const char* name, double x, double y, int orient, double xStart, double yStart, double xStep,
-                          double yStep) {
+void lefiSitePattern::set(const char* name, double x, double y, int orient, double xStart, double yStart, double xStep, double yStep) {
   int len = strlen(name) + 1;
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
 
-  x_      = x;
-  y_      = y;
-  xStep_  = xStep;
-  yStep_  = yStep;
+  x_ = x;
+  y_ = y;
+  xStep_ = xStep;
+  yStep_ = yStep;
   xStart_ = xStart;
   yStart_ = yStart;
   orient_ = orient;
@@ -1166,14 +1104,14 @@ void lefiSitePattern::print(FILE* f) const {
 lefiTrackPattern::lefiTrackPattern() { Init(); }
 
 void lefiTrackPattern::Init() {
-  nameSize_       = 16;
-  name_           = (char*)lefMalloc(16);
-  start_          = 0;
-  numTracks_      = 0;
-  space_          = 0;
-  numLayers_      = 0;
+  nameSize_ = 16;
+  name_ = (char*)lefMalloc(16);
+  start_ = 0;
+  numTracks_ = 0;
+  space_ = 0;
+  numLayers_ = 0;
   layerAllocated_ = 2;
-  layerNames_     = (char**)lefMalloc(sizeof(char*) * 2);
+  layerNames_ = (char**)lefMalloc(sizeof(char*) * 2);
   clear();
 }
 
@@ -1182,10 +1120,10 @@ void lefiTrackPattern::Destroy() {
     lefFree(name_);
   }
   clear();
-  name_      = 0;
-  start_     = 0;
+  name_ = 0;
+  start_ = 0;
   numTracks_ = 0;
-  space_     = 0;
+  space_ = 0;
   lefFree((char*)(layerNames_));
 }
 
@@ -1202,20 +1140,20 @@ void lefiTrackPattern::set(const char* name, double start, int numTracks, double
   int len = strlen(name) + 1;
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
 
-  start_     = start;
+  start_ = start;
   numTracks_ = numTracks;
-  space_     = space;
+  space_ = space;
 }
 
 void lefiTrackPattern::addLayer(const char* name) {
   int len;
   if (numLayers_ == layerAllocated_) {
-    int    i;
+    int i;
     char** nn;
 
     if (layerAllocated_ == 0) {
@@ -1230,7 +1168,7 @@ void lefiTrackPattern::addLayer(const char* name) {
     lefFree((char*)(layerNames_));
     layerNames_ = nn;
   }
-  len                     = strlen(name) + 1;
+  len = strlen(name) + 1;
   layerNames_[numLayers_] = (char*)lefMalloc(len);
   strcpy(layerNames_[numLayers_], CASE(name));
   numLayers_ += 1;
@@ -1249,10 +1187,7 @@ int lefiTrackPattern::numLayers() const { return numLayers_; }
 const char* lefiTrackPattern::layerName(int index) const {
   char msg[160];
   if (index < 0 || index >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1377): The index number %d given for the TRACK PATTERN  is invalid.\nValid index is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1377): The index number %d given for the TRACK PATTERN  is invalid.\nValid index is from 0 to %d", index, numLayers_);
     lefiError(0, 1377, msg);
     return 0;
   }
@@ -1279,20 +1214,20 @@ lefiGcellPattern::lefiGcellPattern() { Init(); }
 
 void lefiGcellPattern::Init() {
   nameSize_ = 16;
-  name_     = (char*)lefMalloc(16);
-  start_    = 0;
-  numCRs_   = 0;
-  space_    = 0;
+  name_ = (char*)lefMalloc(16);
+  start_ = 0;
+  numCRs_ = 0;
+  space_ = 0;
 }
 
 void lefiGcellPattern::Destroy() {
   if (name_) {
     lefFree(name_);
   }
-  name_   = 0;
-  start_  = 0;
+  name_ = 0;
+  start_ = 0;
   numCRs_ = 0;
-  space_  = 0;
+  space_ = 0;
 }
 
 lefiGcellPattern::~lefiGcellPattern() { Destroy(); }
@@ -1301,14 +1236,14 @@ void lefiGcellPattern::set(const char* name, double start, int numCRs, double sp
   int len = strlen(name) + 1;
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
 
-  start_  = start;
+  start_ = start;
   numCRs_ = numCRs;
-  space_  = space;
+  space_ = space;
 }
 
 const char* lefiGcellPattern::name() const { return name_; }
@@ -1319,9 +1254,7 @@ int lefiGcellPattern::numCRs() const { return numCRs_; }
 
 double lefiGcellPattern::space() const { return space_; }
 
-void lefiGcellPattern::print(FILE* f) const {
-  fprintf(f, "  TRACK Pattern %s  %g DO %d STEP %g\n", name(), start(), numCRs(), space());
-}
+void lefiGcellPattern::print(FILE* f) const { fprintf(f, "  TRACK Pattern %s  %g DO %d STEP %g\n", name(), start(), numCRs(), space()); }
 
 // *****************************************************************************
 // lefiUseMinSpacing
@@ -1330,7 +1263,7 @@ void lefiGcellPattern::print(FILE* f) const {
 lefiUseMinSpacing::lefiUseMinSpacing() { Init(); }
 
 void lefiUseMinSpacing::Init() {
-  name_  = 0;
+  name_ = 0;
   value_ = 0;
 }
 
@@ -1361,12 +1294,12 @@ void lefiUseMinSpacing::print(FILE* f) const { fprintf(f, "USEMINSPACING %s %d\n
 
 lefiMaxStackVia::lefiMaxStackVia() {
   bottomLayer_ = 0;
-  topLayer_    = 0;
+  topLayer_ = 0;
   Init();
 }
 
 void lefiMaxStackVia::Init() {
-  value_    = 0;
+  value_ = 0;
   hasRange_ = 0;
   if (bottomLayer_) {       // This is for C version, since C will
     lefFree(bottomLayer_);  // call this function before calling
@@ -1375,7 +1308,7 @@ void lefiMaxStackVia::Init() {
     lefFree(topLayer_);  // files are parse. C++ skips this function
   }
   bottomLayer_ = 0;
-  topLayer_    = 0;
+  topLayer_ = 0;
 }
 
 void lefiMaxStackVia::Destroy() {
@@ -1386,9 +1319,9 @@ void lefiMaxStackVia::Destroy() {
     lefFree(topLayer_);
   }
   bottomLayer_ = 0;
-  topLayer_    = 0;
-  hasRange_    = 0;
-  value_       = 0;
+  topLayer_ = 0;
+  hasRange_ = 0;
+  value_ = 0;
 }
 
 lefiMaxStackVia::~lefiMaxStackVia() { Destroy(); }

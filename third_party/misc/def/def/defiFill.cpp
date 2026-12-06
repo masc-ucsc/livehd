@@ -50,38 +50,38 @@ defiFill::defiFill(defrData* data) : defData(data) { Init(); }
 
 void defiFill::Init() {
   numPolys_ = 0;
-  numPts_   = 0;
+  numPts_ = 0;
   clear();
   layerNameLength_ = 0;
-  xl_              = (int*)malloc(sizeof(int) * 1);
-  yl_              = (int*)malloc(sizeof(int) * 1);
-  xh_              = (int*)malloc(sizeof(int) * 1);
-  yh_              = (int*)malloc(sizeof(int) * 1);
-  rectsAllocated_  = 1;  // At least 1 rectangle will define
-  polysAllocated_  = 0;
-  polygons_        = 0;
-  layerName_       = 0;
-  viaName_         = 0;
-  viaNameLength_   = 0;
-  viaPts_          = 0;
-  ptsAllocated_    = 0;
-  viaPts_          = 0;
+  xl_ = (int*)malloc(sizeof(int) * 1);
+  yl_ = (int*)malloc(sizeof(int) * 1);
+  xh_ = (int*)malloc(sizeof(int) * 1);
+  yh_ = (int*)malloc(sizeof(int) * 1);
+  rectsAllocated_ = 1;  // At least 1 rectangle will define
+  polysAllocated_ = 0;
+  polygons_ = 0;
+  layerName_ = 0;
+  viaName_ = 0;
+  viaNameLength_ = 0;
+  viaPts_ = 0;
+  ptsAllocated_ = 0;
+  viaPts_ = 0;
 }
 
 defiFill::~defiFill() { Destroy(); }
 
 void defiFill::clear() {
-  hasLayer_      = 0;
-  layerOpc_      = 0;
+  hasLayer_ = 0;
+  layerOpc_ = 0;
   numRectangles_ = 0;
-  hasVia_        = 0;
-  viaOpc_        = 0;
-  mask_          = 0;
+  hasVia_ = 0;
+  viaOpc_ = 0;
+  mask_ = 0;
 }
 
 void defiFill::clearPoly() {
   struct defiPoints* p;
-  int                i;
+  int i;
 
   for (i = 0; i < numPolys_; i++) {
     p = polygons_[i];
@@ -94,7 +94,7 @@ void defiFill::clearPoly() {
 
 void defiFill::clearPts() {
   struct defiPoints* p;
-  int                i;
+  int i;
 
   for (i = 0; i < numPts_; i++) {
     p = viaPts_[i];
@@ -117,10 +117,10 @@ void defiFill::Destroy() {
   free((char*)(xh_));
   free((char*)(yh_));
   rectsAllocated_ = 0;
-  xl_             = 0;
-  yl_             = 0;
-  xh_             = 0;
-  yh_             = 0;
+  xl_ = 0;
+  yl_ = 0;
+  xh_ = 0;
+  yh_ = 0;
   clearPoly();
   if (polygons_) {
     free((char*)(polygons_));
@@ -140,7 +140,7 @@ void defiFill::setLayer(const char* name) {
     if (layerName_) {
       free(layerName_);
     }
-    layerName_       = (char*)malloc(len);
+    layerName_ = (char*)malloc(len);
     layerNameLength_ = len;
   }
   strcpy(layerName_, defData->DEFCASE(name));
@@ -152,12 +152,12 @@ void defiFill::setLayerOpc() { layerOpc_ = 1; }
 
 void defiFill::addRect(int xl, int yl, int xh, int yh) {
   if (numRectangles_ == rectsAllocated_) {
-    int  i;
-    int  max = rectsAllocated_ = rectsAllocated_ * 2;
-    int* newxl                 = (int*)malloc(sizeof(int) * max);
-    int* newyl                 = (int*)malloc(sizeof(int) * max);
-    int* newxh                 = (int*)malloc(sizeof(int) * max);
-    int* newyh                 = (int*)malloc(sizeof(int) * max);
+    int i;
+    int max = rectsAllocated_ = rectsAllocated_ * 2;
+    int* newxl = (int*)malloc(sizeof(int) * max);
+    int* newyl = (int*)malloc(sizeof(int) * max);
+    int* newxh = (int*)malloc(sizeof(int) * max);
+    int* newyh = (int*)malloc(sizeof(int) * max);
     for (i = 0; i < numRectangles_; i++) {
       newxl[i] = xl_[i];
       newyl[i] = yl_[i];
@@ -183,13 +183,13 @@ void defiFill::addRect(int xl, int yl, int xh, int yh) {
 // 5.6
 void defiFill::addPolygon(defiGeometries* geom) {
   struct defiPoints* p;
-  int                x, y;
-  int                i;
+  int x, y;
+  int i;
 
   if (numPolys_ == polysAllocated_) {
     struct defiPoints** poly;
     polysAllocated_ = (polysAllocated_ == 0) ? 2 : polysAllocated_ * 2;
-    poly            = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
+    poly = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
     for (i = 0; i < numPolys_; i++) {
       poly[i] = polygons_[i];
     }
@@ -198,10 +198,10 @@ void defiFill::addPolygon(defiGeometries* geom) {
     }
     polygons_ = poly;
   }
-  p            = (struct defiPoints*)malloc(sizeof(struct defiPoints));
+  p = (struct defiPoints*)malloc(sizeof(struct defiPoints));
   p->numPoints = geom->numPoints();
-  p->x         = (int*)malloc(sizeof(int) * p->numPoints);
-  p->y         = (int*)malloc(sizeof(int) * p->numPoints);
+  p->x = (int*)malloc(sizeof(int) * p->numPoints);
+  p->y = (int*)malloc(sizeof(int) * p->numPoints);
   for (i = 0; i < p->numPoints; i++) {
     geom->points(i, &x, &y);
     p->x[i] = x;
@@ -265,7 +265,7 @@ void defiFill::setVia(const char* name) {
     if (viaName_) {
       free(viaName_);
     }
-    viaName_       = (char*)malloc(len);
+    viaName_ = (char*)malloc(len);
     viaNameLength_ = len;
   }
   strcpy(viaName_, defData->DEFCASE(name));
@@ -281,13 +281,13 @@ void defiFill::setMask(int colorMask) { mask_ = colorMask; }
 // 5.7
 void defiFill::addPts(defiGeometries* geom) {
   struct defiPoints* p;
-  int                x, y;
-  int                i;
+  int x, y;
+  int i;
 
   if (numPts_ == ptsAllocated_) {
     struct defiPoints** pts;
     ptsAllocated_ = (ptsAllocated_ == 0) ? 2 : ptsAllocated_ * 2;
-    pts           = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * ptsAllocated_);
+    pts = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * ptsAllocated_);
     for (i = 0; i < numPts_; i++) {
       pts[i] = viaPts_[i];
     }
@@ -296,10 +296,10 @@ void defiFill::addPts(defiGeometries* geom) {
     }
     viaPts_ = pts;
   }
-  p            = (struct defiPoints*)malloc(sizeof(struct defiPoints));
+  p = (struct defiPoints*)malloc(sizeof(struct defiPoints));
   p->numPoints = geom->numPoints();
-  p->x         = (int*)malloc(sizeof(int) * p->numPoints);
-  p->y         = (int*)malloc(sizeof(int) * p->numPoints);
+  p->x = (int*)malloc(sizeof(int) * p->numPoints);
+  p->y = (int*)malloc(sizeof(int) * p->numPoints);
   for (i = 0; i < p->numPoints; i++) {
     geom->points(i, &x, &y);
     p->x[i] = x;
@@ -337,7 +337,7 @@ int defiFill::viaBottomMask() const { return mask_ % 10; }
 struct defiPoints defiFill::getViaPts(int index) const { return *(viaPts_[index]); }
 
 void defiFill::print(FILE* f) const {
-  int               i, j;
+  int i, j;
   struct defiPoints points;
 
   if (hasLayer()) {

@@ -63,7 +63,7 @@ std::string key(const rapidjson::Value& v) {
 }  // namespace
 std::string canonical(const rapidjson::Value& value) {
   rapidjson::StringBuffer b;
-  Writer                  w(b);
+  Writer w(b);
   encode(w, value);
   return {b.GetString(), b.GetSize()};
 }
@@ -98,7 +98,7 @@ Bundle Bundle::read(const std::string& path) {
 }
 std::vector<const rapidjson::Value*> Bundle::select(std::string_view klass, std::string_view design) const {
   std::vector<const rapidjson::Value*> out;
-  std::vector<std::string>             seen;
+  std::vector<std::string> seen;
   for (const auto& e : entries_.GetArray()) {
     if (text(e, "class") != klass) {
       continue;
@@ -135,7 +135,7 @@ std::string Bundle::identity(std::span<const std::string_view> classes, std::str
   return out + "]";
 }
 std::string Bundle::json() const { return canonical(entries_); }
-void        Bundle::merge(const Bundle& other) {
+void Bundle::merge(const Bundle& other) {
   rapidjson::Document combined;
   combined.CopyFrom(entries_, combined.GetAllocator());
   for (const auto& entry : other.entries_.GetArray()) {
@@ -170,7 +170,7 @@ void Bundle::replace(const rapidjson::Value& record) {
     throw std::invalid_argument("generated metadata needs class and id");
   }
   const auto identity = key(record);
-  auto&      a        = entries_.GetAllocator();
+  auto& a = entries_.GetAllocator();
   for (auto i = entries_.Begin(); i != entries_.End();) {
     if (key(*i) == identity) {
       i = entries_.Erase(i);

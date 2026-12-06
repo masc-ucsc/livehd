@@ -36,21 +36,22 @@ namespace livehd::placement::gui {
 
 namespace {
 bool below_instance(std::string_view name, std::string_view hierarchy) {
-  return name.size() > hierarchy.size() && name.starts_with(hierarchy)
-         && (name[hierarchy.size()] == '.' || name[hierarchy.size()] == '/');
+  return name.size() > hierarchy.size() && name.starts_with(hierarchy) && (name[hierarchy.size()] == '.' || name[hierarchy.size()] == '/');
 }
 
 // The instances a request names: `where` (a target, gui_target.hpp) and/or the older chunk, hierarchy, source_file and kind
 // keys, which are the same selectors spelled as fields. Nothing: the request names no set, or `why` says what is wrong.
 std::optional<std::vector<std::string>> instance_members(const Scene& scene, const rapidjson::Value& request, std::string* why = nullptr) {
   std::string error;
-  const auto  refuse = [&](std::string reason) {
+  const auto refuse = [&](std::string reason) {
     if (why) {
       *why = std::move(reason);
     }
     return std::nullopt;
   };
-  std::vector<Target_term> terms{{"kind", "instances"}};
+  std::vector<Target_term> terms{
+      {"kind", "instances"}
+  };
   if (request.HasMember("where")) {
     if (!request["where"].IsString()) {
       return refuse("where is a target selector string here (help topic=target)");
@@ -62,7 +63,11 @@ std::optional<std::vector<std::string>> instance_members(const Scene& scene, con
     terms.insert(terms.end(), std::make_move_iterator(parsed.begin()), std::make_move_iterator(parsed.end()));
   }
   bool named = request.HasMember("where");
-  for (const auto& [key, selector] : {std::pair{"chunk", "chunk"}, std::pair{"hierarchy", "hier"}, std::pair{"source_file", "src"}}) {
+  for (const auto& [key, selector] : {
+           std::pair{      "chunk", "chunk"},
+           std::pair{  "hierarchy",  "hier"},
+           std::pair{"source_file",   "src"}
+  }) {
     if (!request.HasMember(key)) {
       continue;
     }
@@ -100,7 +105,7 @@ std::string esc(const std::string& s) {
   std::string out;
   for (const unsigned char c : s) {
     switch (c) {
-      case '"': out += "\\\""; break;
+      case '"' : out += "\\\""; break;
       case '\\': out += "\\\\"; break;
       case '\n': out += "\\n"; break;
       case '\r': out += "\\r"; break;
@@ -126,9 +131,9 @@ bool same_endpoints(const rapidjson::Value& a, const rapidjson::Value& b) {
   return a["endpoints"] == b["endpoints"] && a["population"] == b["population"] && a["clock_population"] == b["clock_population"];
 }
 bool compatible_score(const rapidjson::Value& x, const rapidjson::Value& y, bool matched, bool same_routing) {
-  bool        same_score = x["quality"]["estimator"] == y["quality"]["estimator"];
-  const auto& left       = x["quality"]["components"];
-  const auto& right      = y["quality"]["components"];
+  bool same_score = x["quality"]["estimator"] == y["quality"]["estimator"];
+  const auto& left = x["quality"]["components"];
+  const auto& right = y["quality"]["components"];
   if (left.Size() != right.Size()) {
     same_score = false;
   }
@@ -166,9 +171,8 @@ std::string timing_groups(const rapidjson::Value& a, const rapidjson::Value& b, 
     const bool matched = has_left && has_right && same_endpoints(x->value, y->value);
     auto delta = [&](const char* metric) { return matched ? metric_delta(x->value, y->value, metric) : "null"; };
     rows += std::format(R"({}"{}":{{"coverage":"{}","reference_endpoints":{},"candidate_endpoints":{},"wns_ps":{},"tns_ps":{},"failing":{}}})",
-                        rows.empty() ? "" : ",", esc(name), matched ? "matched" : "changed",
-                        has_left ? x->value["endpoints"].GetUint() : 0, has_right ? y->value["endpoints"].GetUint() : 0,
-                        delta("wns_ps"), delta("tns_ps"), delta("failing"));
+                        rows.empty() ? "" : ",", esc(name), matched ? "matched" : "changed", has_left ? x->value["endpoints"].GetUint() : 0,
+                        has_right ? y->value["endpoints"].GetUint() : 0, delta("wns_ps"), delta("tns_ps"), delta("failing"));
   }
   return "{" + rows + "}";
 }
@@ -182,15 +186,8 @@ std::string replay_flags(const rapidjson::Value& request, Restart_request& check
   if (!values.IsObject()) {
     return "set requires a physical option map";
   }
-  static const std::set<std::string> allowed{"lhd.seed",
-                                             "synth.place.aspect",
-                                             "synth.place.utilization",
-                                             "synth.place.area",
-                                             "synth.place.die",
-                                             "synth.place.core",
-                                             "synth.place.density",
-                                             "synth.place.halo",
-                                             "synth.place.iterations"};
+  static const std::set<std::string> allowed{"lhd.seed",         "synth.place.aspect",  "synth.place.utilization", "synth.place.area",      "synth.place.die",
+                                             "synth.place.core", "synth.place.density", "synth.place.halo",        "synth.place.iterations"};
   const bool clock_variant = request.HasMember("clock_variant") && request["clock_variant"] == true;
   for (const auto& field : values.GetObject()) {
     const std::string key(field.name.GetString(), field.name.GetStringLength());
@@ -200,7 +197,8 @@ std::string replay_flags(const rapidjson::Value& request, Restart_request& check
     if (clock_variant && key.starts_with("synth.place.pcrs.") && key != "synth.place.pcrs.clock") {
       rapidjson::Document change(rapidjson::kObjectType);
       auto& alloc = change.GetAllocator();
-      change.AddMember("op", "option", alloc).AddMember("key", rapidjson::Value(field.name, alloc), alloc)
+      change.AddMember("op", "option", alloc)
+          .AddMember("key", rapidjson::Value(field.name, alloc), alloc)
           .AddMember("value", rapidjson::Value(field.value, alloc), alloc);
       Clock_edits staged;
       bool changed = false;
@@ -219,11 +217,11 @@ std::string replay_flags(const rapidjson::Value& request, Restart_request& check
 }
 const char* kind_name(Kind k) {
   switch (k) {
-    case Kind::cell: return "cell";
-    case Kind::macro: return "macro";
-    case Kind::fixed: return "fixed";
+    case Kind::cell    : return "cell";
+    case Kind::macro   : return "macro";
+    case Kind::fixed   : return "fixed";
     case Kind::blockage: return "blockage";
-    case Kind::io: return "io";
+    case Kind::io      : return "io";
   }
   return "?";
 }
@@ -310,46 +308,25 @@ std::string Session::node_details_locked(size_t i) const {
   if (!scene_ || i >= scene_->nodes.size()) {
     return "null";
   }
-  const auto&  n   = scene_->nodes[i];
-  const double um  = scene_->dbu_per_um > 0 ? scene_->dbu_per_um : 1;
-  const double x   = frame_ && i < frame_->x.size() ? double(frame_->x[i]) : 0, y = frame_ && i < frame_->y.size() ? double(frame_->y[i]) : 0;
-  std::string  orientations;
+  const auto& n = scene_->nodes[i];
+  const double um = scene_->dbu_per_um > 0 ? scene_->dbu_per_um : 1;
+  const double x = frame_ && i < frame_->x.size() ? double(frame_->x[i]) : 0, y = frame_ && i < frame_->y.size() ? double(frame_->y[i]) : 0;
+  std::string orientations;
   for (const auto& value : n.allowed_orientations) {
     orientations += std::format(R"({}"{}")", orientations.empty() ? "" : ",", esc(value));
   }
-  std::string             locations;
+  std::string locations;
   std::array<unsigned, 4> sides{};
   for (const auto& pin : n.signal_pins) {
     const std::array distance{pin.x, n.w - pin.x, pin.y, n.h - pin.y};
     ++sides[std::ranges::min_element(distance) - distance.begin()];
-    locations += std::format(R"({}{{"pin":"{}","x":{},"y":{}}})",
-                             locations.empty() ? "" : ",",
-                             esc(pin.name),
-                             num(x + pin.x),
-                             num(y + pin.y));
+    locations += std::format(R"({}{{"pin":"{}","x":{},"y":{}}})", locations.empty() ? "" : ",", esc(pin.name), num(x + pin.x), num(y + pin.y));
   }
   auto out = std::format(
       R"({{"name":"{}","kind":"{}","register":{},"master":"{}","class":"{}","x_um":{},"y_um":{},"w_um":{},"h_um":{},"area_um2":{},"movable":{},"pinned":{},"pins":{},"orient":"{}","allowed_orientations":[{}],"signal_pins_dbu":[{}],"pin_sides":{{"left":{},"right":{},"bottom":{},"top":{}}}}})",
-      esc(n.name),
-      kind_name(n.kind),
-      n.seq ? "true" : "false",
-      esc(n.master),
-      esc(n.klass),
-      num(x / um),
-      num(y / um),
-      num(n.w / um),
-      num(n.h / um),
-      num(n.w * n.h / (um * um)),
-      n.movable ? "true" : "false",
-      pins_.contains(n.name) ? "true" : "false",
-      n.pins,
-      esc(n.orient),
-      orientations,
-      locations,
-      sides[0],
-      sides[1],
-      sides[2],
-      sides[3]);
+      esc(n.name), kind_name(n.kind), n.seq ? "true" : "false", esc(n.master), esc(n.klass), num(x / um), num(y / um), num(n.w / um), num(n.h / um),
+      num(n.w * n.h / (um * um)), n.movable ? "true" : "false", pins_.contains(n.name) ? "true" : "false", n.pins, esc(n.orient), orientations, locations,
+      sides[0], sides[1], sides[2], sides[3]);
   if (n.kind == Kind::macro || n.kind == Kind::fixed) {
     out.pop_back();  // the routing-track constraint a pinned or fixed pose must meet
     out += std::format(R"(,"track_check":"{}"}})", esc(track_describe(*scene_, i, n.orient)));
@@ -371,12 +348,12 @@ int Session::add_highlight_locked(const std::string& label, const std::string& c
                                   std::vector<std::string> names, bool truncated) {
   std::erase_if(highlights_, [&](const Highlight& h) { return h.label == label; });  // the same label repaints
   Highlight h;
-  h.id        = next_highlight_++;
-  h.label     = label;
-  h.color     = color;
-  h.regex     = regex;
-  h.scope     = scope;
-  h.names     = std::move(names);
+  h.id = next_highlight_++;
+  h.label = label;
+  h.color = color;
+  h.regex = regex;
+  h.scope = scope;
+  h.names = std::move(names);
   h.truncated = truncated;
   highlights_.push_back(std::move(h));
   ++hl_version_;
@@ -386,11 +363,11 @@ int Session::add_highlight_locked(const std::string& label, const std::string& c
 
 std::string Session::highlights_json() const {
   std::lock_guard lk(m_);
-  std::string     out = std::format(R"({{"v":{},"h":[)", hl_version_);
+  std::string out = std::format(R"({{"v":{},"h":[)", hl_version_);
   for (size_t k = 0; k < highlights_.size(); ++k) {
     const auto& h = highlights_[k];
     std::string idx;
-    size_t      count = 0;
+    size_t count = 0;
     if (scene_) {
       for (const auto& name : h.names) {
         if (const auto it = scene_->index.find(name); it != scene_->index.end()) {
@@ -407,8 +384,8 @@ std::string Session::highlights_json() const {
 
 std::string Session::selection_json() const {
   std::lock_guard lk(m_);
-  std::string     idx;
-  size_t          count = 0;
+  std::string idx;
+  size_t count = 0;
   if (scene_) {
     for (const auto& name : selection_) {
       if (const auto it = scene_->index.find(name); it != scene_->index.end()) {
@@ -425,22 +402,21 @@ std::string Session::Background::status() const {
     return terminal_row;
   }
   const bool terminal = worker ? worker->terminal() : state != "queued" && state != "starting";
-  auto                row = worker ? worker->status()
-                                   : std::format(R"({{"id":"{}","tier":"{}","state":"{}","reason":"{}"}})", id, tier, state, esc(reason));
+  auto row = worker ? worker->status() : std::format(R"({{"id":"{}","tier":"{}","state":"{}","reason":"{}"}})", id, tier, state, esc(reason));
   rapidjson::Document details;
   details.Parse(row.c_str());
-  const double worker_s = details.HasMember("worker_s") ? details["worker_s"].GetDouble()
-                          : admitted != decltype(admitted){} && finished != decltype(finished){}
-                              ? std::chrono::duration<double>(finished - admitted).count() : 0;
-  const auto   now       = std::chrono::steady_clock::now();
-  const auto   queue_end = admitted != decltype(admitted){} ? admitted : finished != decltype(finished){} ? finished : now;
-  const auto   queue_s   = std::chrono::duration<double>(queue_end - submitted).count();
+  const double worker_s = details.HasMember("worker_s")                                          ? details["worker_s"].GetDouble()
+                          : admitted != decltype(admitted){} && finished != decltype(finished){} ? std::chrono::duration<double>(finished - admitted).count()
+                                                                                                 : 0;
+  const auto now = std::chrono::steady_clock::now();
+  const auto queue_end = admitted != decltype(admitted){} ? admitted : finished != decltype(finished){} ? finished : now;
+  const auto queue_s = std::chrono::duration<double>(queue_end - submitted).count();
   row.pop_back();
-  row        += R"(,"set":{)";
-  bool first  = true;
+  row += R"(,"set":{)";
+  bool first = true;
   for (const auto& [key, value] : checkpoint.set) {
-    row   += std::format(R"({}"{}":"{}")", first ? "" : ",", esc(key), esc(value));
-    first  = false;
+    row += std::format(R"({}"{}":"{}")", first ? "" : ",", esc(key), esc(value));
+    first = false;
   }
   row += "}";
   if (worker && !reason.empty()) {
@@ -465,28 +441,13 @@ std::string Session::Background::status() const {
     row += std::format(R"(,"placement_seconds":{},"placement_time_source":"{}")", placement_seconds, placement_time_source);
   }
   if (tier == "T3") {
-    row += std::format(R"(,"repair_policy":{{"sizing":{},"buffering":{},"resynthesis":{}}},"budget":{{"repair_trials":{}}})",
-                       repair_mode.contains("sizing"),
-                       repair_mode.contains("buffering"),
-                       repair_mode.contains("resynthesis"),
-                       repair_limit);
+    row += std::format(R"(,"repair_policy":{{"sizing":{},"buffering":{},"resynthesis":{}}},"budget":{{"repair_trials":{}}})", repair_mode.contains("sizing"),
+                       repair_mode.contains("buffering"), repair_mode.contains("resynthesis"), repair_limit);
   }
   row += std::format(
       R"(,"mode":"background","parent":"{}","label":"{}","client":"{}","annotation":"{}","baseline":"{}","baseline_frame":{},"gate":"{}","trace_seq":{},"queue_s":{},"elapsed_s":{},"active_cells":{},"scope_recipe":"{}","estimator":"{}","patch":{}}})",
-      esc(parent),
-      esc(label),
-      esc(client),
-      esc(annotation),
-      baseline,
-      frame,
-      esc(checkpoint.label),
-      checkpoint.seq,
-      queue_s,
-      queue_s + worker_s,
-      active_cells,
-      scope_key,
-      esc(estimator),
-      patch.empty() ? "[]" : patch);
+      esc(parent), esc(label), esc(client), esc(annotation), baseline, frame, esc(checkpoint.label), checkpoint.seq, queue_s, queue_s + worker_s, active_cells,
+      scope_key, esc(estimator), patch.empty() ? "[]" : patch);
   if (terminal) {
     terminal_row = row;
   }
@@ -500,22 +461,21 @@ std::string Session::foreground_status_locked() const {
   for (const auto& [key, value] : foreground_flags_) {
     flags += std::format(R"({}"{}":"{}")", flags.empty() ? "" : ",", esc(key), esc(value));
   }
-  return status + std::format(R"(,"baseline_frame":{},"label":"{}","annotation":"{}","client":"{}","set":{{{}}}}})",
-                              foreground_frame_, esc(foreground_label_), esc(foreground_annotation_), esc(foreground_client_), flags);
+  return status
+         + std::format(R"(,"baseline_frame":{},"label":"{}","annotation":"{}","client":"{}","set":{{{}}}}})", foreground_frame_, esc(foreground_label_),
+                       esc(foreground_annotation_), esc(foreground_client_), flags);
 }
 
 std::string Session::snapshot_reason_locked() const {
   const bool ready = snapshot_owner_ && snapshot_baseline_ == baseline_identity_locked();
-  return !cfg_.snapshot_available          ? "the configured timing engine requires spawned replay"
-               : cfg_.explore_worker == "replay" ? "replay selected by configuration"
-               : ready                           ? ""
-               : snapshot_attempt_ == baseline_identity_locked() && !snapshot_reason_.empty()
-                   ? snapshot_reason_
-                   : "a frozen timing checkpoint is created on first use";
+  return !cfg_.snapshot_available                                                       ? "the configured timing engine requires spawned replay"
+         : cfg_.explore_worker == "replay"                                              ? "replay selected by configuration"
+         : ready                                                                        ? ""
+         : snapshot_attempt_ == baseline_identity_locked() && !snapshot_reason_.empty() ? snapshot_reason_
+                                                                                        : "a frozen timing checkpoint is created on first use";
 }
 bool Session::queue_full_locked() const {
-  return std::ranges::count_if(background_, [](const auto& pair) { return !pair.second.worker && pair.second.state == "queued"; })
-         >= cfg_.explore_queue;
+  return std::ranges::count_if(background_, [](const auto& pair) { return !pair.second.worker && pair.second.state == "queued"; }) >= cfg_.explore_queue;
 }
 uint64_t Session::memory_prediction(size_t nodes, bool full_replay) const {
   const auto from_nodes = Job_manager::global().stats()[static_cast<unsigned>(Job_class::place_explore)].predicted_bytes(nodes);
@@ -556,26 +516,15 @@ std::string Session::exploration_limits_locked() const {
     if (job.worker) {
       running += !job.worker->terminal();
     } else {
-      queued  += job.state == "queued";
+      queued += job.state == "queued";
       running += job.state == "starting";
     }
   }
   return std::format(
       R"({{"lhd_jobs":{},"background_slots":{},"running":{},"queued":{},"max_queued":{},"open":{},"max_open":{},"timeout_s":{},"threads_per_worker":{},"memory_mb_per_worker":{},"session_memory_bytes":{},"disk_mb_per_worker":{},"history_limit_mb":{},"history_evicted":{}}})",
-      Job_manager::global().ceiling(),
-      cfg_.explore_jobs,
-      running,
-      queued,
-      cfg_.explore_queue,
-      background_.size() + geometry_results_.size() + bool(foreground_),
-      cfg_.explore_open,
-      cfg_.explore_timeout,
-      cfg_.explore_threads,
-      cfg_.worker_memory_mb,
-      cfg_.session_memory_bytes,
-      cfg_.worker_disk_mb,
-      cfg_.history_result_mb,
-      history_evicted_);
+      Job_manager::global().ceiling(), cfg_.explore_jobs, running, queued, cfg_.explore_queue,
+      background_.size() + geometry_results_.size() + bool(foreground_), cfg_.explore_open, cfg_.explore_timeout, cfg_.explore_threads, cfg_.worker_memory_mb,
+      cfg_.session_memory_bytes, cfg_.worker_disk_mb, cfg_.history_result_mb, history_evicted_);
 }
 void Session::dispatch_explorations(std::stop_token stop) {
   std::unique_lock lock(m_);
@@ -599,8 +548,7 @@ void Session::dispatch_explorations(std::stop_token stop) {
       for (const auto& [trial, tier] : observations) {
         rapidjson::Document where(rapidjson::kObjectType);
         auto& a = where.GetAllocator();
-        where.AddMember("trial", rapidjson::Value(trial.c_str(), a), a)
-            .AddMember("tier", rapidjson::Value(tier.c_str(), a), a);
+        where.AddMember("trial", rapidjson::Value(trial.c_str(), a), a).AddMember("tier", rapidjson::Value(tier.c_str(), a), a);
         trial_call(where, "observe_trial");
       }
       lock.lock();
@@ -626,17 +574,18 @@ void Session::dispatch_explorations(std::stop_token stop) {
       if (job.state != "queued") {
         continue;
       }
-      if (job.parent == "main" && (!frame_ || job.frame != frame_->id || job.baseline != baseline_identity_locked()
-          || (state_name_ != "gate" && state_name_ != "paused") || gate_name_ != job.checkpoint.label)) {
-        job.state    = "stale";
+      if (job.parent == "main"
+          && (!frame_ || job.frame != frame_->id || job.baseline != baseline_identity_locked() || (state_name_ != "gate" && state_name_ != "paused")
+              || gate_name_ != job.checkpoint.label)) {
+        job.state = "stale";
         job.finished = std::chrono::steady_clock::now();
-        job.reason   = "baseline gate or frame changed";
+        job.reason = "baseline gate or frame changed";
         continue;
       }
       if (std::chrono::steady_clock::now() - job.submitted > std::chrono::seconds(job.deadline_s ? job.deadline_s : cfg_.timeout_for(job.tier))) {
         job.finished = std::chrono::steady_clock::now();
-        job.state    = "timed_out";
-        job.reason   = job.waiting_for_memory ? "queue admission deadline reached waiting for session memory" : "queue admission deadline reached";
+        job.state = "timed_out";
+        job.reason = job.waiting_for_memory ? "queue admission deadline reached waiting for session memory" : "queue admission deadline reached";
         cv_.notify_all();
         continue;
       }
@@ -648,18 +597,18 @@ void Session::dispatch_explorations(std::stop_token stop) {
           continue;
         }
         if (job.worker_kind == "snapshot") {
-          job.state    = snapshot_reason_.starts_with("session memory budget") ? "budget_exhausted" : "failed";
-          job.reason   = snapshot_reason_;
+          job.state = snapshot_reason_.starts_with("session memory budget") ? "budget_exhausted" : "failed";
+          job.reason = snapshot_reason_;
           job.finished = std::chrono::steady_clock::now();
           continue;
         }
         job.worker_kind = "replay";
-        job.reason      = snapshot_reason_;
+        job.reason = snapshot_reason_;
       }
       if (job.worker_kind != "replay" && job.until == "gp_end" && snapshot_owner_ && !snapshot_owner_->carries_gp()) {
         job.reason = "the current checkpoint cannot retain native GP";
         if (job.worker_kind == "snapshot") {
-          job.state    = "failed";
+          job.state = "failed";
           job.finished = std::chrono::steady_clock::now();
           continue;
         }
@@ -676,9 +625,8 @@ void Session::dispatch_explorations(std::stop_token stop) {
       if (it == clients.end()) {
         it = clients.begin();
       }
-      auto& job  = *it->second;
-      const bool snapshot = (job.tier == "T1" || job.tier == "T2") && job.worker_kind != "replay" && snapshot_owner_
-                            && job.baseline == snapshot_baseline_;
+      auto& job = *it->second;
+      const bool snapshot = (job.tier == "T1" || job.tier == "T2") && job.worker_kind != "replay" && snapshot_owner_ && job.baseline == snapshot_baseline_;
       const auto prediction = memory_prediction(job.baseline_nodes, !snapshot && job.tier != "T4");
       if (!memory_fits_locked(prediction)) {
         job.waiting_for_memory = true;
@@ -694,8 +642,7 @@ void Session::dispatch_explorations(std::stop_token stop) {
         continue;
       }
       job.waiting_for_memory = false;
-      auto slot = Job_manager::global().try_acquire(Job_class::place_explore, job.baseline_nodes, prediction, false, 1,
-                                                   snapshot ? 1 : cfg_.explore_threads);
+      auto slot = Job_manager::global().try_acquire(Job_class::place_explore, job.baseline_nodes, prediction, false, 1, snapshot ? 1 : cfg_.explore_threads);
       job.waiting_for_admission = !slot;
       if (slot) {
         try {
@@ -710,43 +657,22 @@ void Session::dispatch_explorations(std::stop_token stop) {
           const int duration = job.deadline_s ? job.deadline_s : cfg_.timeout_for(job.tier);
           worker_config.worker_deadline = job.submitted + std::chrono::seconds(duration);
           if (job.tier == "T4") {
-            job.worker = std::make_shared<Replay_worker>(worker_config,
-                                                         scratch_root_locked(),
-                                                         job.id,
-                                                         job.validation_document,
-                                                         job.placement_seconds,
+            job.worker = std::make_shared<Replay_worker>(worker_config, scratch_root_locked(), job.id, job.validation_document, job.placement_seconds,
                                                          std::move(slot));
             job.validation_document.reset();
           } else if (snapshot) {
-            job.worker = std::make_shared<Replay_worker>(worker_config,
-                                                         scratch_root_locked(),
-                                                         job.id,
-                                                         job.baseline,
-                                                         job.patch.empty() ? "[]" : job.patch,
-                                                         std::move(slot),
-                                                         snapshot_owner_,
-                                                         job.until=="gp_end" ? "@gp_end" : job.relax,
-                                                         job.measure_maps);
+            job.worker = std::make_shared<Replay_worker>(worker_config, scratch_root_locked(), job.id, job.baseline, job.patch.empty() ? "[]" : job.patch,
+                                                         std::move(slot), snapshot_owner_, job.until == "gp_end" ? "@gp_end" : job.relax, job.measure_maps);
           } else {
-            job.worker = std::make_shared<Replay_worker>(worker_config,
-                                                         scratch_root_locked(),
-                                                         job.id,
-                                                         job.checkpoint,
-                                                         job.baseline,
-                                                         std::move(slot),
-                                                         job.tier,
-                                                         job.patch,
-                                                         job.relax,
-                                                         job.repair_mode,
-                                                         job.repair_limit,
-                                                         job.until);
+            job.worker = std::make_shared<Replay_worker>(worker_config, scratch_root_locked(), job.id, job.checkpoint, job.baseline, std::move(slot), job.tier,
+                                                         job.patch, job.relax, job.repair_mode, job.repair_limit, job.until);
           }
           job.checkpoint.captured_trace.reset();
-          job.state    = "running";
+          job.state = "running";
           last_client_ = job.client;
         } catch (const std::exception& e) {
-          job.state    = "failed";
-          job.reason   = e.what();
+          job.state = "failed";
+          job.reason = e.what();
           job.finished = std::chrono::steady_clock::now();
         }
         cv_.notify_all();
@@ -759,7 +685,7 @@ void Session::dispatch_explorations(std::stop_token stop) {
 
 std::string Session::exploration_get(const std::string& id, const std::string& route) const {
   std::shared_ptr<Replay_worker> worker;
-  std::shared_ptr<Session>       geometry;
+  std::shared_ptr<Session> geometry;
   {
     std::lock_guard lock(m_);
     if (const auto found = geometry_results_.find(id); found != geometry_results_.end()) {
@@ -829,11 +755,10 @@ bool Session::discard_exploration(const std::string& id) {
   history.Parse<rapidjson::kParseFullPrecisionFlag>(row.c_str());
   history.AddMember("closed", true, history.GetAllocator());
   history.AddMember("close_reason", "discarded", history.GetAllocator());
-  if (std::string_view(history["state"].GetString()) == "running"
-      || std::string_view(history["state"].GetString()) == "starting") {
+  if (std::string_view(history["state"].GetString()) == "running" || std::string_view(history["state"].GetString()) == "starting") {
     history["state"].SetString("cancelled");
   }
-  rapidjson::StringBuffer                    buf;
+  rapidjson::StringBuffer buf;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
   history.Accept(writer);
   closed_bytes_ += buf.GetSize();
@@ -863,8 +788,7 @@ std::string Session::submit_reply(const std::string& json, bool* accepted) {
   return sequence ? std::format(R"({{"ok":true,"status":"queued","sequence":{}}})", sequence) : R"({"ok":true,"status":"applied"})";
 }
 
-std::string Session::record_trial_event(std::string_view event, const std::string& trial, const std::string& tier,
-                                        std::string_view payload) const {
+std::string Session::record_trial_event(std::string_view event, const std::string& trial, const std::string& tier, std::string_view payload) const {
   if (cfg_.experiment_path.empty()) {
     return {};
   }
@@ -874,7 +798,8 @@ std::string Session::record_trial_event(std::string_view event, const std::strin
     return why.empty() ? "cannot lock experiment journal" : why;
   }
   const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-  const auto entry = std::format(R"({{"schema_version":1,"event":"{}","trial":"{}","tier":"{}","timestamp_ms":{},"payload":{}}})" "\n",
+  const auto entry = std::format(R"({{"schema_version":1,"event":"{}","trial":"{}","tier":"{}","timestamp_ms":{},"payload":{}}})"
+                                 "\n",
                                  event, esc(trial), esc(tier), now, payload);
   const auto error = file_utils::append_file(cfg_.experiment_path, entry, true, true);
   return error ? "cannot append experiment journal: " + error.message() : std::string{};
@@ -889,9 +814,8 @@ std::string Session::archived_trials(const std::string& trial, const std::string
     for (std::string line; std::getline(file, line);) {
       rapidjson::Document entry;
       entry.Parse(line.c_str());
-      if (!entry.IsObject() || !entry.HasMember("schema_version") || entry["schema_version"] != 1
-          || !entry.HasMember("trial") || !entry["trial"].IsString() || !entry.HasMember("event") || !entry["event"].IsString()
-          || !entry.HasMember("tier") || !entry["tier"].IsString() || !entry.HasMember("payload")) {
+      if (!entry.IsObject() || !entry.HasMember("schema_version") || entry["schema_version"] != 1 || !entry.HasMember("trial") || !entry["trial"].IsString()
+          || !entry.HasMember("event") || !entry["event"].IsString() || !entry.HasMember("tier") || !entry["tier"].IsString() || !entry.HasMember("payload")) {
         continue;
       }
       const std::string id = entry["trial"].GetString();
@@ -908,8 +832,8 @@ std::string Session::archived_trials(const std::string& trial, const std::string
         }
         auto& row = rows[entry["tier"].GetString()];
         const auto active = [](const rapidjson::Value& branch) {
-          return branch.IsObject() && branch.HasMember("state") && (branch["state"] == "queued" || branch["state"] == "running"
-                                               || branch["state"] == "starting" || branch["state"] == "configuring");
+          return branch.IsObject() && branch.HasMember("state")
+                 && (branch["state"] == "queued" || branch["state"] == "running" || branch["state"] == "starting" || branch["state"] == "configuring");
         };
         rapidjson::Document old;
         old.Parse(row.c_str());
@@ -947,8 +871,8 @@ std::string Session::archived_trials(const std::string& trial, const std::string
   if (row.HasMember("branches") && row["branches"].IsObject()) {
     for (auto& branch : row["branches"].GetObject()) {
       auto& value = branch.value;
-      if (value.IsObject() && value.HasMember("state") && (value["state"] == "queued" || value["state"] == "running" || value["state"] == "starting"
-                                       || value["state"] == "configuring")) {
+      if (value.IsObject() && value.HasMember("state")
+          && (value["state"] == "queued" || value["state"] == "running" || value["state"] == "starting" || value["state"] == "configuring")) {
         value["state"].SetString("interrupted");
         if (value.HasMember("status")) {
           value["status"].SetString("interrupted");
@@ -975,8 +899,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
     reply.Parse<rapidjson::kParseFullPrecisionFlag>(agent_call(metadata::canonical(request)).c_str());
     return reply;
   };
-  const auto group_json = [&](const std::string& id, const Trial_group& group, const std::string& tier, int wait_ms,
-                              bool* complete = nullptr) {
+  const auto group_json = [&](const std::string& id, const Trial_group& group, const std::string& tier, int wait_ms, bool* complete = nullptr) {
     rapidjson::Document out(rapidjson::kObjectType);
     auto& a = out.GetAllocator();
     auto json = [&](const std::string& v) { return rapidjson::Value(v.data(), rapidjson::SizeType(v.size()), a); };
@@ -1023,11 +946,13 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
       rapidjson::Value row(*result, a);
       if (row.HasMember("state")) {
         row.AddMember("status", rapidjson::Value(row["state"], a), a);
-        terminal &= row["state"] != "queued" && row["state"] != "starting" && row["state"] != "configuring"
-                    && row["state"] != "running" && row["state"] != "ready";
+        terminal
+            &= row["state"] != "queued" && row["state"] != "starting" && row["state"] != "configuring" && row["state"] != "running" && row["state"] != "ready";
         if (!row.HasMember("ok")) {
-          row.AddMember("ok", row["state"] == "done" || row["state"] == "running" || row["state"] == "queued"
-                              || row["state"] == "starting" || row["state"] == "configuring", a);
+          row.AddMember(
+              "ok",
+              row["state"] == "done" || row["state"] == "running" || row["state"] == "queued" || row["state"] == "starting" || row["state"] == "configuring",
+              a);
         }
       } else {
         row.AddMember("status", "rejected", a);
@@ -1037,13 +962,18 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
     if (complete) {
       *complete = terminal;
     }
-    out.AddMember("ok", true, a).AddMember("trial", json(id), a).AddMember("baseline", json(group.baseline), a)
-        .AddMember("frame", group.frame, a).AddMember("tier", json(tier), a).AddMember("hypothesis", json(group.hypothesis), a)
-        .AddMember("selection", selection, a).AddMember("tiers", stages, a).AddMember("branches", branches, a);
+    out.AddMember("ok", true, a)
+        .AddMember("trial", json(id), a)
+        .AddMember("baseline", json(group.baseline), a)
+        .AddMember("frame", group.frame, a)
+        .AddMember("tier", json(tier), a)
+        .AddMember("hypothesis", json(group.hypothesis), a)
+        .AddMember("selection", selection, a)
+        .AddMember("tiers", stages, a)
+        .AddMember("branches", branches, a);
     return metadata::canonical(out);
   };
-  const auto observed = [&](const std::string& trial, const Trial_group& group, const std::string& tier, int wait_ms,
-                            bool dispatched = false) {
+  const auto observed = [&](const std::string& trial, const Trial_group& group, const std::string& tier, int wait_ms, bool dispatched = false) {
     if (!group.stages.contains(tier)) {
       return err_json("unknown trial tier");
     }
@@ -1082,8 +1012,9 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
     const auto tier = command == "screen" ? std::string("T0") : string("tier", "T1");
     const auto target = string("target", "main");
     const bool targeted = req.HasMember("capture");
-    if (targeted && (tier != "T3" || string("capture").empty() || req.HasMember("policy") || req.HasMember("set")
-                     || req.HasMember("scope") || req.HasMember("worker") || req.HasMember("until"))) {
+    if (targeted
+        && (tier != "T3" || string("capture").empty() || req.HasMember("policy") || req.HasMember("set") || req.HasMember("scope") || req.HasMember("worker")
+            || req.HasMember("until"))) {
       return err_json("capture requires a T3 trial with a named flop and no policy, set, scope, worker or until override");
     }
     if (target != cfg_.target || (tier != "T0" && tier != "T1" && tier != "T2" && tier != "T3" && tier != "T4")) {
@@ -1097,8 +1028,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
     bool clock_variants = false, placement_variants = false;
     for (const auto& item : req["branches"].GetObject()) {
       const std::string label(item.name.GetString(), item.name.GetStringLength());
-      if (label.empty() || label == "control" || label == "main" || requests.contains(label)
-          || !item.value.IsObject() || item.value.MemberCount() != 1
+      if (label.empty() || label == "control" || label == "main" || requests.contains(label) || !item.value.IsObject() || item.value.MemberCount() != 1
           || (!item.value.HasMember("copy") && !item.value.HasMember("mesh") && !item.value.HasMember("clock")
               && (!item.value.HasMember("moves") || !item.value["moves"].IsArray()))) {
         return err_json("each named candidate needs moves, copy, mesh or clock; control is generated automatically");
@@ -1129,21 +1059,22 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
       std::set<std::string> names;
       std::string patch;
       for (const auto& move : item.value["moves"].GetArray()) {
-        if (!move.IsObject() || move.MemberCount() != 3 || !move.HasMember("name") || !move["name"].IsString()
-            || !move.HasMember("x_dbu") || !move["x_dbu"].IsInt64() || !move.HasMember("y_dbu") || !move["y_dbu"].IsInt64()) {
+        if (!move.IsObject() || move.MemberCount() != 3 || !move.HasMember("name") || !move["name"].IsString() || !move.HasMember("x_dbu")
+            || !move["x_dbu"].IsInt64() || !move.HasMember("y_dbu") || !move["y_dbu"].IsInt64()) {
           return err_json("moves need name and integer x_dbu and y_dbu body coordinates");
         }
         std::string name(move["name"].GetString(), move["name"].GetStringLength());
         if (name.empty() || !names.insert(name).second) {
           return err_json("a branch must name each moved instance once");
         }
-        patch += std::format(R"({}{{"cmd":"move","nodes":["{}"],"x":[{}],"y":[{}],"strict_pose":true}})",
-                             patch.empty() ? "" : ",", esc(name), move["x_dbu"].GetInt64(), move["y_dbu"].GetInt64());
+        patch += std::format(R"({}{{"cmd":"move","nodes":["{}"],"x":[{}],"y":[{}],"strict_pose":true}})", patch.empty() ? "" : ",", esc(name),
+                             move["x_dbu"].GetInt64(), move["y_dbu"].GetInt64());
       }
       requests.emplace(label, "[" + patch + "]");
     }
-    if (clock_variants && (placement_variants || tier != "T2" || req.HasMember("scope") || req.HasMember("set")
-                           || req.HasMember("until") || req.HasMember("worker") || req.HasMember("budget"))) {
+    if (clock_variants
+        && (placement_variants || tier != "T2" || req.HasMember("scope") || req.HasMember("set") || req.HasMember("until") || req.HasMember("worker")
+            || req.HasMember("budget"))) {
       return err_json("clock-only T2 branches run through CTS with the session recipe and their own clock options");
     }
     if (req.HasMember("replay_reference") && (!req["replay_reference"].IsBool() || (!clock_variants && !targeted))) {
@@ -1179,8 +1110,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
           for (const auto& option : branch.value["clock"].GetObject()) {
             rapidjson::Document change(rapidjson::kObjectType);
             auto& a = change.GetAllocator();
-            change.AddMember("op", "option", a).AddMember("key", rapidjson::Value(option.name, a), a)
-                .AddMember("value", rapidjson::Value(option.value, a), a);
+            change.AddMember("op", "option", a).AddMember("key", rapidjson::Value(option.name, a), a).AddMember("value", rapidjson::Value(option.value, a), a);
             bool changed = false;
             auto receipt = clock_edit(*scene_, staged, change, changed);
             if (!changed) {
@@ -1191,11 +1121,10 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
         if (branch.value.HasMember("mesh")) {
           const auto& mesh = branch.value["mesh"];
           const auto vector = [&](const char* key) {
-            return mesh.HasMember(key) && mesh[key].IsArray() && mesh[key].Size() == 2
-                   && mesh[key][0].IsInt64() && mesh[key][1].IsInt64();
+            return mesh.HasMember(key) && mesh[key].IsArray() && mesh[key].Size() == 2 && mesh[key][0].IsInt64() && mesh[key][1].IsInt64();
           };
-          if (!mesh.IsObject() || !mesh.HasMember("members") || !mesh.HasMember("columns") || !mesh["columns"].IsUint()
-              || !mesh["columns"].GetUint() || !vector("origin_dbu") || (mesh.HasMember("gap_dbu") && !vector("gap_dbu"))) {
+          if (!mesh.IsObject() || !mesh.HasMember("members") || !mesh.HasMember("columns") || !mesh["columns"].IsUint() || !mesh["columns"].GetUint()
+              || !vector("origin_dbu") || (mesh.HasMember("gap_dbu") && !vector("gap_dbu"))) {
             return err_json("mesh needs members, columns, origin_dbu [x,y], and optional gap_dbu [x,y]");
           }
           const auto& members = mesh["members"];
@@ -1251,8 +1180,8 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
             if (x < scene_->die.xl || y < scene_->die.yl || x + node.w > scene_->die.xh || y + node.h > scene_->die.yh) {
               return err_json("mesh places " + node.name + " outside the core");
             }
-            patch += std::format(R"({}{{"cmd":"move","nodes":["{}"],"x":[{}],"y":[{}],"strict_pose":true}})",
-                                 patch.empty() ? "" : ",", esc(node.name), std::llround(x), std::llround(y));
+            patch += std::format(R"({}{{"cmd":"move","nodes":["{}"],"x":[{}],"y":[{}],"strict_pose":true}})", patch.empty() ? "" : ",", esc(node.name),
+                                 std::llround(x), std::llround(y));
           }
           requests.at(branch.name.GetString()) = "[" + patch + "]";
         }
@@ -1260,10 +1189,9 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
           continue;
         }
         const auto& copy = branch.value["copy"];
-        if (!copy.IsObject() || copy.MemberCount() != 3 || !copy.HasMember("source") || !copy["source"].IsString()
-            || !copy.HasMember("target") || !copy["target"].IsString() || !copy.HasMember("offset_dbu")
-            || !copy["offset_dbu"].IsArray() || copy["offset_dbu"].Size() != 2 || !copy["offset_dbu"][0].IsInt64()
-            || !copy["offset_dbu"][1].IsInt64() || gate_name_ == "post_cts"
+        if (!copy.IsObject() || copy.MemberCount() != 3 || !copy.HasMember("source") || !copy["source"].IsString() || !copy.HasMember("target")
+            || !copy["target"].IsString() || !copy.HasMember("offset_dbu") || !copy["offset_dbu"].IsArray() || copy["offset_dbu"].Size() != 2
+            || !copy["offset_dbu"][0].IsInt64() || !copy["offset_dbu"][1].IsInt64() || gate_name_ == "post_cts"
             || scene_->fanin_offsets.size() != scene_->nodes.size() + 1) {
           return err_json("copy needs source, target, and integer offset_dbu [dx,dy] on a pre-CTS connectivity frame");
         }
@@ -1330,8 +1258,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
         }
         if (!names.Empty()) {
           rapidjson::Value move(rapidjson::kObjectType);
-          move.AddMember("cmd", "move", a).AddMember("nodes", names, a).AddMember("x", xs, a).AddMember("y", ys, a)
-              .AddMember("strict_pose", true, a);
+          move.AddMember("cmd", "move", a).AddMember("nodes", names, a).AddMember("x", xs, a).AddMember("y", ys, a).AddMember("strict_pose", true, a);
           patch.PushBack(move, a);
         }
         requests.at(branch.name.GetString()) = metadata::canonical(patch);
@@ -1348,8 +1275,8 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
       }
       if (around) {
         const auto& names = (*scope)["around"];
-        if (!names.IsArray() || names.Empty() || scope->MemberCount() != 2 || !scope->HasMember("margin_um")
-            || !(*scope)["margin_um"].IsNumber() || (*scope)["margin_um"].GetDouble() < 0) {
+        if (!names.IsArray() || names.Empty() || scope->MemberCount() != 2 || !scope->HasMember("margin_um") || !(*scope)["margin_um"].IsNumber()
+            || (*scope)["margin_um"].GetDouble() < 0) {
           return err_json("scope needs a nonempty around array and a nonnegative margin_um");
         }
         const double margin = (*scope)["margin_um"].GetDouble() * scene_->dbu_per_um;
@@ -1389,14 +1316,12 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
               continue;
             }
             include(i, frame_->x[i], frame_->y[i]);
-            const auto resolved = (node.kind == Kind::macro || node.kind == Kind::fixed)
-                                      ? track_nearest(*scene_, i, node.orient, x, y) : std::array{x, y};
+            const auto resolved = (node.kind == Kind::macro || node.kind == Kind::fixed) ? track_nearest(*scene_, i, node.orient, x, y) : std::array{x, y};
             include(i, resolved[0], resolved[1]);
           }
         }
         const auto& core = scene_->die;
-        neighborhood = Box{std::max(core.xl, bounds.xl), std::max(core.yl, bounds.yl),
-                           std::min(core.xh, bounds.xh), std::min(core.yh, bounds.yh)};
+        neighborhood = Box{std::max(core.xl, bounds.xl), std::max(core.yl, bounds.yl), std::min(core.xh, bounds.xh), std::min(core.yh, bounds.yh)};
         if (neighborhood->xl >= neighborhood->xh || neighborhood->yl >= neighborhood->yh) {
           return err_json("neighborhood does not contain placement area");
         }
@@ -1409,8 +1334,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
         size_t active = 0, frozen = 0;
         for (size_t i = 0; i < scene_->nodes.size(); ++i) {
           const auto& n = scene_->nodes[i];
-          if (n.movable && frame_->x[i] >= box.xl && frame_->y[i] >= box.yl
-              && frame_->x[i] + n.w <= box.xh && frame_->y[i] + n.h <= box.yh) {
+          if (n.movable && frame_->x[i] >= box.xl && frame_->y[i] >= box.yl && frame_->x[i] + n.w <= box.xh && frame_->y[i] + n.h <= box.yh) {
             ++active;
           } else if (n.kind != Kind::io) {
             ++frozen;
@@ -1458,9 +1382,11 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
     }
     for (const auto& [label, patch] : requests) {
       rapidjson::Document query;
-      query.Parse(std::format(R"({{"cmd":"explore","target":"{}","tier":"{}","patch":{},"label":"{}","client":"{}","annotation":"{}","expect":{{"frame":{},"baseline":"{}"}}}})",
-                              esc(target), tier, patch, esc(id + "/" + label), esc(id), esc(group.hypothesis),
-                              group.frame, esc(group.baseline)).c_str());
+      query.Parse(
+          std::format(
+              R"({{"cmd":"explore","target":"{}","tier":"{}","patch":{},"label":"{}","client":"{}","annotation":"{}","expect":{{"frame":{},"baseline":"{}"}}}})",
+              esc(target), tier, patch, esc(id + "/" + label), esc(id), esc(group.hypothesis), group.frame, esc(group.baseline))
+              .c_str());
       auto& a = query.GetAllocator();
       for (const auto* key : {"budget", "worker", "until", "policy", "set", "maps"}) {
         if (req.HasMember(key)) {
@@ -1478,8 +1404,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
       if (targeted) {
         rapidjson::Value policy(rapidjson::kObjectType);
         policy.AddMember("resynthesis", true, a);
-        query.AddMember("policy", policy, a).AddMember("capture", rapidjson::Value(capture.c_str(), a), a)
-            .AddMember("repair_control", label == "control", a);
+        query.AddMember("policy", policy, a).AddMember("capture", rapidjson::Value(capture.c_str(), a), a).AddMember("repair_control", label == "control", a);
         if (!query.HasMember("budget")) {
           rapidjson::Value budget(rapidjson::kObjectType);
           budget.AddMember("repair_trials", 1, a);
@@ -1579,8 +1504,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
       } catch (const std::exception& error) {
         return err_json(error.what());
       }
-      if (!result || !result->scene_ || !result->frame_ || result->legalization_status_ != "applied"
-          || !result->geometry_conflicts_.empty()) {
+      if (!result || !result->scene_ || !result->frame_ || result->legalization_status_ != "applied" || !result->geometry_conflicts_.empty()) {
         return err_json("apply requires a completed legal placement relaxation");
       }
     }
@@ -1741,7 +1665,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       || ((cmd == "compare" || cmd == "discard" || cmd == "undo") && d.HasMember("trial"))) {
     return trial_call(d, cmd);
   }
-  const auto        str = [&](const char* key, const std::string& def = "") {
+  const auto str = [&](const char* key, const std::string& def = "") {
     return d.HasMember(key) && d[key].IsString() ? std::string(d[key].GetString(), d[key].GetStringLength()) : def;
   };
   const auto integer = [&](const char* key, int def) { return d.HasMember(key) && d[key].IsInt() ? d[key].GetInt() : def; };
@@ -1757,18 +1681,17 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     return d[key].GetInt();
   };
-  const auto number  = [&](const char* key, double def) { return d.HasMember(key) && d[key].IsNumber() ? d[key].GetDouble() : def; };
+  const auto number = [&](const char* key, double def) { return d.HasMember(key) && d[key].IsNumber() ? d[key].GetDouble() : def; };
   // A browser cannot round-trip arbitrary 64-bit JSON integers through Number.
   // Offer the serialized array for downloads/editors; normal socket clients still get records.
   const auto record_field = [&](const std::string& records) {
-    return str("encoding") == "json_text" ? std::format(R"("records_json":"{}")", esc(records))
-                                         : std::format(R"("records":{})", records);
+    return str("encoding") == "json_text" ? std::format(R"("records_json":"{}")", esc(records)) : std::format(R"("records":{})", records);
   };
 
   if (cmd == "inspect") {
     const auto what = str("what", "nodes");
-    if (what != "nodes" && what != "macros" && what != "geometry" && what != "critical" && what != "maps" && what != "clock"
-        && what != "selection" && what != "summary" && what != "members" && what != "cone") {
+    if (what != "nodes" && what != "macros" && what != "geometry" && what != "critical" && what != "maps" && what != "clock" && what != "selection"
+        && what != "summary" && what != "members" && what != "cone") {
       return err_json("unknown inspect subject");
     }
     d.RemoveMember("what");
@@ -1810,7 +1733,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     bool truncated = false;
     if (cmd == "members") {
       std::string why;
-      auto        members = instance_members(*scene, d, &why);
+      auto members = instance_members(*scene, d, &why);
       if (!members) {
         return err_json("members: " + why);
       }
@@ -1829,7 +1752,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (!bad.empty() || root < 0 || scene->fanin_offsets.size() != scene->nodes.size() + 1) {
         return err_json(bad.empty() ? "cone requires a known instance on a frame with directed connectivity" : bad);
       }
-      std::vector<std::pair<int, int>> pending{{root, 0}};
+      std::vector<std::pair<int, int>> pending{
+          {root, 0}
+      };
       std::unordered_set<int> seen{root};
       for (size_t head = 0; head < pending.size(); ++head) {
         const auto [i, level] = pending[head];
@@ -1866,8 +1791,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (scene_ != scene || !frame_ || frame_->id != frame) {
         return err_json("frame changed before highlighting; retry with the current frame");
       }
-      highlight = add_highlight_locked(str("label", cmd == "clock" ? "clock branch" : cmd), str("color", "#4eb3fe"), "", cmd,
-                                       std::move(paint), truncated);
+      highlight = add_highlight_locked(str("label", cmd == "clock" ? "clock branch" : cmd), str("color", "#4eb3fe"), "", cmd, std::move(paint), truncated);
     }
     rapidjson::Document out(rapidjson::kObjectType);
     auto& a = out.GetAllocator();
@@ -1878,8 +1802,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     for (const auto& name : boundaries) {
       edges.PushBack(rapidjson::Value(name.c_str(), a), a);
     }
-    out.AddMember("ok", true, a).AddMember("frame", frame, a).AddMember("count", uint64_t(count), a)
-        .AddMember("names", found, a).AddMember("boundaries", edges, a).AddMember("truncated", truncated, a)
+    out.AddMember("ok", true, a)
+        .AddMember("frame", frame, a)
+        .AddMember("count", uint64_t(count), a)
+        .AddMember("names", found, a)
+        .AddMember("boundaries", edges, a)
+        .AddMember("truncated", truncated, a)
         .AddMember("highlight_id", highlight, a);
     return metadata::canonical(out);
   }
@@ -1887,10 +1815,10 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (cfg_.feedback_dir.empty()) {
       return err_json("feedback requires a named --workdir on the main session");
     }
-    std::lock_guard             lock(m_);
-    const std::filesystem::path dir    = cfg_.feedback_dir;
-    const auto                  encode = [](const auto& object) {
-      rapidjson::StringBuffer                    buffer;
+    std::lock_guard lock(m_);
+    const std::filesystem::path dir = cfg_.feedback_dir;
+    const auto encode = [](const auto& object) {
+      rapidjson::StringBuffer buffer;
       rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
       object.Accept(writer);
       return std::string(buffer.GetString(), buffer.GetSize());
@@ -1898,7 +1826,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     const auto op = str("op", "list");
     if (op == "list") {
       std::vector<std::filesystem::path> paths;
-      std::error_code                    error;
+      std::error_code error;
       for (std::filesystem::directory_iterator it(dir, error), end; !error && it != end; it.increment(error)) {
         if (it->path().extension() == ".json") {
           paths.push_back(it->path());
@@ -1909,8 +1837,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       }
       std::ranges::sort(paths, std::greater{});
       std::string bad;
-      const int   limit  = bounded("limit", 25, 1, 100, bad);
-      const int   offset = bounded("offset", 0, 0, 1000000, bad);
+      const int limit = bounded("limit", 25, 1, 100, bad);
+      const int offset = bounded("offset", 0, 0, 1000000, bad);
       if (!bad.empty()) {
         return err_json(bad);
       }
@@ -1928,12 +1856,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return std::format(R"({{"ok":true,"total":{},"notes":[{}]}})", paths.size(), rows);
     }
     rapidjson::Document note(rapidjson::kObjectType);
-    auto&               alloc     = note.GetAllocator();
-    auto                id        = str("id");
-    const auto          text      = str("text");
-    const auto          now       = std::chrono::system_clock::now().time_since_epoch();
-    const auto          timestamp = std::chrono::duration_cast<std::chrono::microseconds>(now).count();
-    const auto          set       = [&](const char* key, const std::string& val) {
+    auto& alloc = note.GetAllocator();
+    auto id = str("id");
+    const auto text = str("text");
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const auto timestamp = std::chrono::duration_cast<std::chrono::microseconds>(now).count();
+    const auto set = [&](const char* key, const std::string& val) {
       note.RemoveMember(key);
       note.AddMember(rapidjson::StringRef(key), rapidjson::Value(val.data(), rapidjson::SizeType(val.size()), alloc), alloc);
     };
@@ -2032,21 +1960,21 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     return basis->check_expectation_locked(expected);
   };
   if (cmd == "explore" && (str("tier") == "T0" || str("tier") == "T4")) {
-    const bool               validate = str("tier") == "T4";
-    Config                   cfg;
-    std::string              id, baseline;
-    auto                     frame = std::make_shared<Frame>();
+    const bool validate = str("tier") == "T4";
+    Config cfg;
+    std::string id, baseline;
+    auto frame = std::make_shared<Frame>();
     std::shared_ptr<Session> doc;
-    std::vector<Command>     commands;
-    std::set<std::string>    edited;
-    const auto               parse_patch = [&](const auto& object) -> std::string {
+    std::vector<Command> commands;
+    std::set<std::string> edited;
+    const auto parse_patch = [&](const auto& object) -> std::string {
       if (!object.IsObject()) {
         return "patch must contain placement commands";
       }
       if (object.HasMember("expect") || object.HasMember("target")) {
         return "patch entries use a common submission target and revision";
       }
-      rapidjson::StringBuffer                    buf;
+      rapidjson::StringBuffer buf;
       rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
       object.Accept(writer);
       Command c;
@@ -2079,8 +2007,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return err_json("no placement available");
     }
     if (validate && d.HasMember("placement_seconds")
-        && (!d["placement_seconds"].IsNumber() || !std::isfinite(d["placement_seconds"].GetDouble())
-            || d["placement_seconds"].GetDouble() < 0)) {
+        && (!d["placement_seconds"].IsNumber() || !std::isfinite(d["placement_seconds"].GetDouble()) || d["placement_seconds"].GetDouble() < 0)) {
       return err_json("placement_seconds must be a nonnegative elapsed time");
     }
     if (validate && (cfg_.validation_args.empty() || cfg_.worker_args.empty() || !cfg_.heavy_jobs || !cfg_.explore_jobs)) {
@@ -2101,40 +2028,41 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (background_.size() + geometry_results_.size() + bool(foreground_) >= size_t(cfg_.explore_open)) {
       return err_json("open exploration limit reached");
     }
-    id                    = std::format("x{}", next_worker_++);
-    baseline              = basis->baseline_identity_locked();
-    cfg.target            = id;
-    cfg.input_identity    = basis->cfg_.input_identity;
-    cfg.source_identity   = basis->cfg_.source_identity;
-    cfg.intent            = basis->cfg_.intent;
-    cfg.open_browser      = false;
-    cfg.hello             = cfg_.hello;
-    cfg.policy            = basis->cfg_.policy;
-    cfg.score             = basis->cfg_.score;
-    cfg.score_estimator   = basis->cfg_.score_estimator;
-    doc                   = std::make_shared<Session>(std::move(cfg));
-    doc->initial_policy_  = initial_policy_;
-    doc->scene_           = basis->scene_;
-    doc->scene_version_   = basis->scene_version_;
-    doc->design_hash_     = basis->design_hash_;
-    doc->hint_hash_       = basis->hint_hash_;
-    doc->stage_name_      = basis->stage_name_;
-    doc->gate_name_       = basis->gate_name_;
-    doc->state_name_      = "done";
-    doc->options_json_    = basis->options_json_;
-    doc->period_ps_       = basis->period_ps_;
+    id = std::format("x{}", next_worker_++);
+    baseline = basis->baseline_identity_locked();
+    cfg.target = id;
+    cfg.input_identity = basis->cfg_.input_identity;
+    cfg.source_identity = basis->cfg_.source_identity;
+    cfg.intent = basis->cfg_.intent;
+    cfg.open_browser = false;
+    cfg.hello = cfg_.hello;
+    cfg.policy = basis->cfg_.policy;
+    cfg.score = basis->cfg_.score;
+    cfg.score_estimator = basis->cfg_.score_estimator;
+    doc = std::make_shared<Session>(std::move(cfg));
+    doc->initial_policy_ = initial_policy_;
+    doc->scene_ = basis->scene_;
+    doc->scene_version_ = basis->scene_version_;
+    doc->design_hash_ = basis->design_hash_;
+    doc->hint_hash_ = basis->hint_hash_;
+    doc->stage_name_ = basis->stage_name_;
+    doc->gate_name_ = basis->gate_name_;
+    doc->state_name_ = "done";
+    doc->options_json_ = basis->options_json_;
+    doc->period_ps_ = basis->period_ps_;
     doc->intent_revision_ = basis->intent_revision_;
-    doc->intent_report_   = basis->intent_report_;
+    doc->intent_report_ = basis->intent_report_;
     doc->intent_report_frame_ = basis->intent_report_frame_;
     doc->intent_status_ = basis->intent_status_;
-    doc->pins_            = basis->pins_;
-    doc->suspended_pins_  = basis->suspended_pins_;
-    doc->frame_id_        = basis->frame_->id;
-    const auto baseframe  = basis->frame_;
-    const auto started    = std::chrono::steady_clock::now();
+    doc->pins_ = basis->pins_;
+    doc->suspended_pins_ = basis->suspended_pins_;
+    doc->frame_id_ = basis->frame_->id;
+    const auto baseframe = basis->frame_;
+    const auto started = std::chrono::steady_clock::now();
     // Reserve the result under the lock; the candidate itself only uses the
     // immutable scene/frame and never needs the solver or an admission slot.
-    geometry_results_.emplace(id, Geometry_result{nullptr, std::format(R"({{"id":"{}","tier":"T0","state":"running"}})", id), false, str("label"), inherited_flags});
+    geometry_results_.emplace(
+        id, Geometry_result{nullptr, std::format(R"({{"id":"{}","tier":"T0","state":"running"}})", id), false, str("label"), inherited_flags});
     lock.unlock();
     std::string why;
     try {
@@ -2178,8 +2106,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     } catch (const std::exception& e) {
       why = e.what();
     }
-    const auto estimate = !validate && why.empty() ? macro_screen_delta(*doc->scene_, *baseframe, *doc->frame_, edited)
-                                                   : Macro_screen_delta{};
+    const auto estimate = !validate && why.empty() ? macro_screen_delta(*doc->scene_, *baseframe, *doc->frame_, edited) : Macro_screen_delta{};
     lock.lock();
     const auto found = geometry_results_.find(id);
     if (found == geometry_results_.end()) {
@@ -2188,17 +2115,17 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     rapidjson::StringBuffer patch_buffer;
     rapidjson::Writer<rapidjson::StringBuffer> patch_writer(patch_buffer);
     d["patch"].Accept(patch_writer);
-    const auto row_fields = std::format(R"(,"parent":"{}","client":"{}","label":"{}","annotation":"{}","baseline":"{}","baseline_frame":{},"patch":{})",
-                                        esc(target_session), esc(str("client")), esc(str("label")), esc(str("annotation")),
-                                        baseline, baseframe->id, patch_buffer.GetString());
+    const auto row_fields
+        = std::format(R"(,"parent":"{}","client":"{}","label":"{}","annotation":"{}","baseline":"{}","baseline_frame":{},"patch":{})", esc(target_session),
+                      esc(str("client")), esc(str("label")), esc(str("annotation")), baseline, baseframe->id, patch_buffer.GetString());
     const auto controller_cost = [&] {
       const double run = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
       return std::format(R"(,"run_s":{},"elapsed_s":{},"work":{})", run, run, doc->work_.json());
     };
     if (!why.empty()) {
       found->second.failed = true;
-      found->second.summary = std::format(R"({{"id":"{}","tier":"{}","worker":"controller","state":"failed","reason":"{}"{}}})",
-                                          id, validate ? "T4" : "T0", esc(why), row_fields + controller_cost());
+      found->second.summary = std::format(R"({{"id":"{}","tier":"{}","worker":"controller","state":"failed","reason":"{}"{}}})", id, validate ? "T4" : "T0",
+                                          esc(why), row_fields + controller_cost());
       cv_.notify_all();
       return std::format(R"({{"ok":false,"id":"{}","error":"{}"}})", id, esc(why));
     }
@@ -2212,28 +2139,26 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         return err_json("background queue limit reached");
       }
       Background job;
-      job.id                    = id;
+      job.id = id;
       job.parent = target_session;
       job.baseline_nodes = basis->scene_->nodes.size();
-      job.tier                  = "T4";
-      job.checkpoint.set        = inherited_flags;
-      job.frame                 = basis->frame_->id;
-      job.baseline              = baseline;
-      job.submitted             = started;
-      job.checkpoint.label      = basis->gate_name_;
-      job.checkpoint.seq        = basis->seq_;
-      job.label                 = str("label");
-      job.client                = str("client");
-      job.annotation            = str("annotation");
-      job.estimator             = "OpenROAD";
-      job.validation_document   = doc;
+      job.tier = "T4";
+      job.checkpoint.set = inherited_flags;
+      job.frame = basis->frame_->id;
+      job.baseline = baseline;
+      job.submitted = started;
+      job.checkpoint.label = basis->gate_name_;
+      job.checkpoint.seq = basis->seq_;
+      job.label = str("label");
+      job.client = str("client");
+      job.annotation = str("annotation");
+      job.estimator = "OpenROAD";
+      job.validation_document = doc;
       job.placement_time_source = d.HasMember("placement_seconds") ? "caller" : "session_wall";
       job.placement_seconds
           = d.HasMember("placement_seconds")
                 ? d["placement_seconds"].GetDouble()
-                : std::max(0.,
-                           std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count()
-                               - cfg_.invocation_start_s);
+                : std::max(0., std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count() - cfg_.invocation_start_s);
       job.patch = patch_buffer.GetString();
       background_.emplace(id, std::move(job));
       if (!dispatcher_.joinable()) {
@@ -2247,23 +2172,21 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     std::string poses;
     for (const auto& name : edited) {
       const auto i = doc->scene_->index.at(name);
-      poses += std::format(R"({}{{"name":"{}","x_dbu":{},"y_dbu":{}}})",
-                           poses.empty() ? "" : ",", esc(name), num(doc->frame_->x[i]), num(doc->frame_->y[i]));
+      poses += std::format(R"({}{{"name":"{}","x_dbu":{},"y_dbu":{}}})", poses.empty() ? "" : ",", esc(name), num(doc->frame_->x[i]), num(doc->frame_->y[i]));
     }
     const auto row = std::format(
         R"({{"id":"{}","tier":"T0","worker":"controller","state":"done"{},"signature":{},"geometry_status":"{}"{},"result":{{"summary":{},"geometry_status":"{}","resolved":[{}],"screen_estimate":{{"estimator":"macro_pin_peer_centers","covered_pins":{},"hpwl_delta_um":{},"rudy_peak_delta":{}}}}}}})",
-        id, row_fields, signature, geometry, controller_cost(),
-        doc->summary_locked(), geometry, poses, estimate.covered_pins,
+        id, row_fields, signature, geometry, controller_cost(), doc->summary_locked(), geometry, poses, estimate.covered_pins,
         estimate.covered_pins ? num(estimate.hpwl_um) : "null", estimate.covered_pins ? num(estimate.rudy_peak) : "null");
     found->second.document = std::move(doc);
-    found->second.summary  = row;
+    found->second.summary = row;
     bump_locked();
     cv_.notify_all();
     return std::format(R"({{"ok":true,"id":"{}","state":"done","result":{}}})", id, row);
   }
   if (cmd == "explore") {
     std::lock_guard lock(m_);
-    const auto      tier = str("tier");
+    const auto tier = str("tier");
     if (tier != "T1" && tier != "T2" && tier != "T3") {
       return err_json("supported background tiers are T0, T1, T2 and T3");
     }
@@ -2286,8 +2209,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return err_json("open exploration limit reached");
     }
     for (const auto* option : {"policy", "until"}) {
-      if (d.HasMember(option) && !(tier == "T3" && std::string_view(option) == "policy")
-          && !(tier == "T2" && std::string_view(option) == "until")) {
+      if (d.HasMember(option) && !(tier == "T3" && std::string_view(option) == "policy") && !(tier == "T2" && std::string_view(option) == "until")) {
         return err_json("unsupported " + tier + " option " + option);
       }
     }
@@ -2328,7 +2250,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (!d.HasMember("patch")) {
       return err_json("explore needs a patch");
     }
-    const auto&                          patch = d["patch"];
+    const auto& patch = d["patch"];
     std::vector<const rapidjson::Value*> entries;
     if (patch.IsArray()) {
       if (patch.Size() > 4096) {
@@ -2341,17 +2263,17 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       entries.push_back(&patch);
     }
     std::set<std::string> active;
-    bool                  restricted = false;
-    bool                  exact_scope = false;
-    Background            job;
+    bool restricted = false;
+    bool exact_scope = false;
+    Background job;
     const bool variant = d.HasMember("set") && d["set"].IsObject() && !d["set"].ObjectEmpty();
     const bool clock_variant = d.HasMember("clock_variant") && d["clock_variant"] == true;
     if (auto why = replay_flags(d, job.checkpoint); !why.empty()) {
       return err_json(why);
     }
-    if (clock_variant && (tier != "T2" || str("until") != "end" || !variant || !entries.empty()
-        || !job.checkpoint.set.contains("synth.place.pcrs.clock")
-        || std::ranges::any_of(job.checkpoint.set, [](const auto& option) { return !option.first.starts_with("synth.place.pcrs."); }))) {
+    if (clock_variant
+        && (tier != "T2" || str("until") != "end" || !variant || !entries.empty() || !job.checkpoint.set.contains("synth.place.pcrs.clock")
+            || std::ranges::any_of(job.checkpoint.set, [](const auto& option) { return !option.first.starts_with("synth.place.pcrs."); }))) {
       return err_json("clock variants need a terminal T2 replay with clock options and no geometry patch");
     }
     if (tier == "T3") {
@@ -2384,9 +2306,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (d.HasMember("capture")) {
         const auto capture = str("capture");
         const int i = capture.empty() ? -1 : basis->scene_->node_index(capture);
-        if (i < 0 || !basis->scene_->nodes[i].seq || basis->scene_->nodes[i].kind != Kind::cell
-            || !resynth || size || buffer || !entries.empty() || d.HasMember("scope") || variant
-            || (d.HasMember("repair_control") && !d["repair_control"].IsBool())) {
+        if (i < 0 || !basis->scene_->nodes[i].seq || basis->scene_->nodes[i].kind != Kind::cell || !resynth || size || buffer || !entries.empty()
+            || d.HasMember("scope") || variant || (d.HasMember("repair_control") && !d["repair_control"].IsBool())) {
           return err_json("capture trials require a flip-flop, an unchanged pose and resynthesis only");
         }
         job.checkpoint.set["synth.place.resynth.capture"] = basis->scene_->nodes[i].name;
@@ -2395,12 +2316,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       }
       if (!d.HasMember("budget") || !d["budget"].IsObject()
           || d["budget"].MemberCount() != 1u + unsigned(d.HasMember("scope") && d["budget"].HasMember("active_cells"))
-          || !d["budget"].HasMember("repair_trials") || !d["budget"]["repair_trials"].IsUint()
-          || d["budget"]["repair_trials"].GetUint() < 1 || d["budget"]["repair_trials"].GetUint() > 64) {
+          || !d["budget"].HasMember("repair_trials") || !d["budget"]["repair_trials"].IsUint() || d["budget"]["repair_trials"].GetUint() < 1
+          || d["budget"]["repair_trials"].GetUint() > 64) {
         return err_json("T3 requires budget.repair_trials in [1,64]");
       }
       job.repair_limit = d["budget"]["repair_trials"].GetUint();
-      job.repair_mode  = size ? "sizing" : "";
+      job.repair_mode = size ? "sizing" : "";
       if (buffer) {
         job.repair_mode += " buffering";
       }
@@ -2419,8 +2340,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         return err_json("until needs a placement gate name or end");
       }
       job.until = d["until"].GetString();
-      job.active_cells
-          = std::count_if(basis->scene_->nodes.begin(), basis->scene_->nodes.end(), [](const Node& n) { return n.movable; });
+      job.active_cells = std::count_if(basis->scene_->nodes.begin(), basis->scene_->nodes.end(), [](const Node& n) { return n.movable; });
       static const std::set<std::string> stops{"fp", "macro", "macro_legalize", "final", "gp_end", "legalize", "edit", "end"};
       if (!stops.contains(job.until)) {
         return err_json("unknown T2 stop");
@@ -2428,8 +2348,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     const bool scoped_repair = tier == "T3" && d.HasMember("scope");
     if ((tier == "T2" && job.until.empty()) || scoped_repair) {
-      if (!scoped_repair && (!basis->legalize_available_ || !d.HasMember("budget") || !d["budget"].IsObject() || !d["budget"].HasMember("iterations")
-          || !d["budget"]["iterations"].IsInt())) {
+      if (!scoped_repair
+          && (!basis->legalize_available_ || !d.HasMember("budget") || !d["budget"].IsObject() || !d["budget"].HasMember("iterations")
+              || !d["budget"]["iterations"].IsInt())) {
         return err_json("T2 requires a legalization gate and budget.iterations");
       }
       for (const auto& entry : d["budget"].GetObject()) {
@@ -2449,7 +2370,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         cmd_json.AddMember("iterations", d["budget"]["iterations"].GetInt(), alloc);
       }
       if (d.HasMember("scope")) {
-        restricted        = true;
+        restricted = true;
         const auto& scope = d["scope"];
         if (!scope.IsObject()) {
           return err_json("invalid movement scope");
@@ -2489,7 +2410,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
             return err_json("requested region unavailable at this frame; request regions first");
           }
           const auto k = size_t(scope["region"].GetUint()) * 5;
-          window       = Box{basis->regions_->rects[k], basis->regions_->rects[k + 1], basis->regions_->rects[k + 2], basis->regions_->rects[k + 3]};
+          window = Box{basis->regions_->rects[k], basis->regions_->rects[k + 1], basis->regions_->rects[k + 2], basis->regions_->rects[k + 3]};
         } else if (scope.HasMember("cluster")) {
           if (!scope["cluster"].IsString() || !basis->scene_->groups.contains(scope["cluster"].GetString())) {
             return err_json("unknown placement cluster");
@@ -2540,14 +2461,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         if (halo > 0 && !window) {
           for (const auto& name : active) {
             const auto i = basis->scene_->index.at(name);
-            const Box  body{basis->frame_->x[i], basis->frame_->y[i], basis->frame_->x[i] + basis->scene_->nodes[i].w, basis->frame_->y[i] + basis->scene_->nodes[i].h};
+            const Box body{basis->frame_->x[i], basis->frame_->y[i], basis->frame_->x[i] + basis->scene_->nodes[i].w,
+                           basis->frame_->y[i] + basis->scene_->nodes[i].h};
             if (!window) {
               window = body;
             } else {
-              window = Box{std::min(window->xl, body.xl),
-                           std::min(window->yl, body.yl),
-                           std::max(window->xh, body.xh),
-                           std::max(window->yh, body.yh)};
+              window = Box{std::min(window->xl, body.xl), std::min(window->yl, body.yl), std::max(window->xh, body.xh), std::max(window->yh, body.yh)};
             }
           }
         }
@@ -2569,8 +2488,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
             return err_json("a movement kernel is only used for T2 relaxation");
           }
           if (!scope["kernel"].IsString()
-              || (std::string_view(scope["kernel"].GetString()) != "local"
-                  && std::string_view(scope["kernel"].GetString()) != "full_reference")) {
+              || (std::string_view(scope["kernel"].GetString()) != "local" && std::string_view(scope["kernel"].GetString()) != "full_reference")) {
             return err_json("unknown movement kernel");
           }
           resolved.AddMember("kernel", rapidjson::Value(scope["kernel"], alloc), alloc);
@@ -2590,8 +2508,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         cmd_json.AddMember("scope", resolved, alloc);
       }
       const auto active_count
-          = restricted ? active.size()
-                       : std::count_if(basis->scene_->nodes.begin(), basis->scene_->nodes.end(), [](const Node& n) { return n.movable; });
+          = restricted ? active.size() : std::count_if(basis->scene_->nodes.begin(), basis->scene_->nodes.end(), [](const Node& n) { return n.movable; });
       job.active_cells = active_count;
       if (d["budget"].HasMember("active_cells")) {
         const auto& limit = d["budget"]["active_cells"];
@@ -2599,7 +2516,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           return err_json("movement scope exceeds active_cells budget");
         }
       }
-      rapidjson::StringBuffer                    buffer;
+      rapidjson::StringBuffer buffer;
       rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
       cmd_json.Accept(writer);
       job.relax = buffer.GetString();
@@ -2639,14 +2556,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     bool fixed_translation = false;
     std::set<std::string> edited;
-    const bool can_translate_fixed = (tier == "T1" || (tier == "T2" && !job.relax.empty())) && fallback.empty()
-                                     && requested != "replay" && basis == this;
+    const bool can_translate_fixed = (tier == "T1" || (tier == "T2" && !job.relax.empty())) && fallback.empty() && requested != "replay" && basis == this;
     for (const auto* entry : entries) {
-      if (!entry->IsObject() || !entry->HasMember("cmd") || !(*entry)["cmd"].IsString() || entry->HasMember("expect")
-          || entry->HasMember("target")) {
+      if (!entry->IsObject() || !entry->HasMember("cmd") || !(*entry)["cmd"].IsString() || entry->HasMember("expect") || entry->HasMember("target")) {
         return err_json("patch entries use a common submission target and revision");
       }
-      rapidjson::StringBuffer                    buffer;
+      rapidjson::StringBuffer buffer;
       rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
       entry->Accept(writer);
       Command c;
@@ -2671,17 +2586,15 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           return err_json("duplicate instance " + name);
         }
         const auto& node = basis->scene_->nodes.at(basis->scene_->index.at(name));
-        const bool proposed = can_translate_fixed && c.cmd == "move" && c.orientations.empty()
-                              && node.kind == Kind::fixed && !node.exclusion;
+        const bool proposed = can_translate_fixed && c.cmd == "move" && c.orientations.empty() && node.kind == Kind::fixed && !node.exclusion;
         if (!node.movable && !proposed) {
           return err_json("requires a movable node at this gate: " + name);
         }
         if (proposed) {
           fixed_translation = true;
           const auto index = basis->scene_->index.at(name);
-          const auto inside = [&](double x, double y) {
-            return x >= job.window.xl && y >= job.window.yl && x + node.w <= job.window.xh && y + node.h <= job.window.yh;
-          };
+          const auto inside
+              = [&](double x, double y) { return x >= job.window.xl && y >= job.window.yl && x + node.w <= job.window.xh && y + node.h <= job.window.yh; };
           if (exact_scope) {
             return err_json("patch addresses a frozen exterior node: " + name);
           }
@@ -2709,7 +2622,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       job.reason = fallback;
     }
     if (!entries.empty()) {
-      rapidjson::StringBuffer                    buffer;
+      rapidjson::StringBuffer buffer;
       rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
       patch.Accept(writer);
       job.patch = buffer.GetString();
@@ -2732,13 +2645,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (scratch) {
       job.checkpoint.captured_trace = std::move(source_trace);
     }
-    job.id             = std::format("x{}", next_worker_++);
-    job.submitted      = std::chrono::steady_clock::now();
-    job.estimator      = basis->cfg_.score_estimator;
-    job.score          = basis->cfg_.score;
-    job.annotation     = str("annotation");
-    std::string recipe = job.until + job.relax + (d.HasMember("capture") ? "capture_resynthesis" : job.repair_mode)
-                         + std::to_string(job.repair_limit);
+    job.id = std::format("x{}", next_worker_++);
+    job.submitted = std::chrono::steady_clock::now();
+    job.estimator = basis->cfg_.score_estimator;
+    job.score = basis->cfg_.score;
+    job.annotation = str("annotation");
+    std::string recipe = job.until + job.relax + (d.HasMember("capture") ? "capture_resynthesis" : job.repair_mode) + std::to_string(job.repair_limit);
     if (clock_variant) {
       recipe += "|clock_variant";
     } else {
@@ -2746,15 +2658,15 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         recipe += std::format("|{}={}#{}", key, setting.size(), setting);
       }
     }
-    job.scope_key        = std::format("{:016x}", hash_util::fnv1a64(recipe));
-    job.label            = str("label");
-    job.client           = str("client");
-    job.tier             = tier;
-    job.frame            = basis->frame_->id;
-    job.baseline         = basis->baseline_identity_locked();
+    job.scope_key = std::format("{:016x}", hash_util::fnv1a64(recipe));
+    job.label = str("label");
+    job.client = str("client");
+    job.tier = tier;
+    job.frame = basis->frame_->id;
+    job.baseline = basis->baseline_identity_locked();
     job.checkpoint.label = scratch ? source_gate : checkpoints_.back().label;
-    job.checkpoint.nth   = scratch ? source_nth : checkpoints_.back().nth;
-    job.checkpoint.seq   = basis->seq_;
+    job.checkpoint.nth = scratch ? source_nth : checkpoints_.back().nth;
+    job.checkpoint.seq = basis->seq_;
     if (job.worker_kind != "replay" && job.baseline != snapshot_baseline_ && job.baseline != snapshot_attempt_) {
       snapshot_requested_ = job.baseline;
       cv_.notify_all();
@@ -2776,7 +2688,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (!d.HasMember(key) || !d[key].IsString()) {
         return err_json("similarity requires reference and candidate targets");
       }
-      const auto  target = str(key);
+      const auto target = str(key);
       std::string signature;
       {
         std::lock_guard lock(m_);
@@ -2790,7 +2702,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           if (!value.IsObject() || !value.HasMember("signature")) {
             return err_json("target has no measured signature");
           }
-          rapidjson::StringBuffer                    text;
+          rapidjson::StringBuffer text;
           rapidjson::Writer<rapidjson::StringBuffer> writer(text);
           value["signature"].Accept(writer);
           signature = text.GetString();
@@ -2805,9 +2717,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         return err_json("signature unavailable for " + target);
       }
     }
-    const auto& a      = reference["macros"];
-    const auto& b      = candidate["macros"];
-    unsigned    common = 0, matches = 0;
+    const auto& a = reference["macros"];
+    const auto& b = candidate["macros"];
+    unsigned common = 0, matches = 0;
     for (const auto& m : a.GetObject()) {
       if (!b.HasMember(m.name)) {
         continue;
@@ -2818,28 +2730,20 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       }
     }
     const auto members = a.MemberCount() + b.MemberCount() - common;
-    return std::format(
-        R"({{"ok":true,"common_macros":{},"union_macros":{},"matched_fields":{},"fields_per_macro":5,"similarity":{}}})",
-        common,
-        members,
-        matches,
-        members ? num(double(matches) / (5. * members)) : "null");
+    return std::format(R"({{"ok":true,"common_macros":{},"union_macros":{},"matched_fields":{},"fields_per_macro":5,"similarity":{}}})", common, members,
+                       matches, members ? num(double(matches) / (5. * members)) : "null");
   }
   if (cmd == "compare") {
     // The reference is another measured candidate, which may use an empty
     // patch. A later repaint or timing refresh on main is never a reference.
     std::lock_guard lock(m_);
-    auto            lookup = [&](const std::string& id) {
+    auto lookup = [&](const std::string& id) {
       rapidjson::Document row;
       if (id == "main" && frame_ && has_timing_ && !timing_est_ && evaluated_frame_ == frame_->id) {
         const auto identity = baseline_identity_locked();
-        const auto ref      = std::format(
+        const auto ref = std::format(
             R"({{"state":"done","tier":"T1","baseline":"{}","replayed_baseline":"{}","scope_recipe":"{:016x}","estimator":"{}","result":{{"summary":{}}}}})",
-            identity,
-            identity,
-            hash_util::fnv1a64("0"),
-            esc(cfg_.score_estimator),
-            summary_locked());
+            identity, identity, hash_util::fnv1a64("0"), esc(cfg_.score_estimator), summary_locked());
         row.Parse<rapidjson::kParseFullPrecisionFlag>(ref.c_str());
         return row;
       }
@@ -2906,19 +2810,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       }
       const auto& x = a["result"]["validation"];
       const auto& y = b["result"]["validation"];
-      for (auto key : {"floorplan_sha256",
-                       "templates_sha256",
-                       "aspect",
-                       "openroad_sha256",
-                       "scorer_sha256",
-                       "technology_constraints_sha256",
-                       "threads"}) {
+      for (auto key : {"floorplan_sha256", "templates_sha256", "aspect", "openroad_sha256", "scorer_sha256", "technology_constraints_sha256", "threads"}) {
         if (!x["inputs"].HasMember(key) || !y["inputs"].HasMember(key) || x["inputs"][key] != y["inputs"][key]) {
           return err_json("unmatched validation recipe");
         }
       }
-      if (std::string_view(x["row"]["status"].GetString()) != "routed"
-          || std::string_view(y["row"]["status"].GetString()) != "routed") {
+      if (std::string_view(x["row"]["status"].GetString()) != "routed" || std::string_view(y["row"]["status"].GetString()) != "routed") {
         return err_json("both validations must complete routing");
       }
       auto diff = [&](const char* metric) {
@@ -2929,45 +2826,36 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         const auto& r = y["row"][metric];
         return l.IsNumber() && r.IsNumber() ? num(r.GetDouble() - l.GetDouble()) : "null";
       };
-      const auto* left       = routed_endpoints(x);
-      const auto* right      = routed_endpoints(y);
-      const bool  compatible = left && right && (*left)["clock_periods_ns"] == (*right)["clock_periods_ns"];
-      const bool  matched    = compatible && same_endpoints((*left)["total"], (*right)["total"]);
-      const auto& lhs        = a["result"]["summary"];
-      const auto& rhs        = b["result"]["summary"];
-      const bool  same_score = compatible_score(lhs, rhs, matched, lhs["routing"]["estimator"] == rhs["routing"]["estimator"]);
+      const auto* left = routed_endpoints(x);
+      const auto* right = routed_endpoints(y);
+      const bool compatible = left && right && (*left)["clock_periods_ns"] == (*right)["clock_periods_ns"];
+      const bool matched = compatible && same_endpoints((*left)["total"], (*right)["total"]);
+      const auto& lhs = a["result"]["summary"];
+      const auto& rhs = b["result"]["summary"];
+      const bool same_score = compatible_score(lhs, rhs, matched, lhs["routing"]["estimator"] == rhs["routing"]["estimator"]);
       return std::format(
           R"({{"ok":true,"tier":"T4","baseline":"{}","geometry":{{"reference":"{}","candidate":"{}"}},"timing_coverage":"{}","delta":{{"wns_ns":{},"tns_ns":{},"failing":{},"capture_clocks":{},"path_families":{},"drc":{},"wl_um":{},"quality":{}}}}})",
-          esc(a["baseline"].GetString()),
-          a["result"]["geometry_status"].GetString(),
-          b["result"]["geometry_status"].GetString(),
+          esc(a["baseline"].GetString()), a["result"]["geometry_status"].GetString(), b["result"]["geometry_status"].GetString(),
           matched         ? "matched"
           : left && right ? "changed"
                           : "unavailable",
-          matched ? diff("wns") : "null",
-          matched ? diff("tns") : "null",
-          matched ? metric_delta((*left)["total"], (*right)["total"], "failing") : "null",
-          compatible ? timing_groups(*left, *right, "capture_clocks") : "null",
-          compatible ? timing_groups(*left, *right, "path_families") : "null",
-          diff("drc"),
-          diff("wl_um"),
-          same_score ? metric_delta(lhs["quality"], rhs["quality"], "score") : "null");
+          matched ? diff("wns") : "null", matched ? diff("tns") : "null", matched ? metric_delta((*left)["total"], (*right)["total"], "failing") : "null",
+          compatible ? timing_groups(*left, *right, "capture_clocks") : "null", compatible ? timing_groups(*left, *right, "path_families") : "null",
+          diff("drc"), diff("wl_um"), same_score ? metric_delta(lhs["quality"], rhs["quality"], "score") : "null");
     }
-    if (!a.HasMember("result") || !b.HasMember("result") || !a["result"].IsObject() || !b["result"].IsObject()
-        || !a["result"].HasMember("summary") || !b["result"].HasMember("summary")) {
+    if (!a.HasMember("result") || !b.HasMember("result") || !a["result"].IsObject() || !b["result"].IsObject() || !a["result"].HasMember("summary")
+        || !b["result"].HasMember("summary")) {
       return err_json("candidate measurements unavailable");
     }
-    if (!a.HasMember("replayed_baseline") || !b.HasMember("replayed_baseline")
-        || a["replayed_baseline"] != b["replayed_baseline"]) {
+    if (!a.HasMember("replayed_baseline") || !b.HasMember("replayed_baseline") || a["replayed_baseline"] != b["replayed_baseline"]) {
       return err_json("unmatched replayed baseline");
     }
     const auto& x = a["result"]["summary"];
     const auto& y = b["result"]["summary"];
     const auto& xends = x["timing"]["endpoints"];
     const auto& yends = y["timing"]["endpoints"];
-    const bool measured = xends.IsObject() && yends.IsObject() && x["timing"]["model"] == y["timing"]["model"]
-                          && xends["engine"] == yends["engine"] && xends["setup_corners"] == yends["setup_corners"]
-                          && xends["clock_periods_hash"] == yends["clock_periods_hash"]
+    const bool measured = xends.IsObject() && yends.IsObject() && x["timing"]["model"] == y["timing"]["model"] && xends["engine"] == yends["engine"]
+                          && xends["setup_corners"] == yends["setup_corners"] && xends["clock_periods_hash"] == yends["clock_periods_hash"]
                           && xends["constraint_issues_hash"] == yends["constraint_issues_hash"];
     const bool matched = measured && same_endpoints(xends["total"], yends["total"]) && xends["total"]["endpoints"].GetUint() > 0;
     const bool same_routing = x["routing"]["estimator"] == y["routing"]["estimator"];
@@ -2979,31 +2867,21 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     };
     return std::format(
         R"({{"ok":true,"tier":"{}","reference":"{}","candidate":"{}","reference_frame":{},"candidate_frame":{},"baseline":"{}","replayed_baseline":"{}","geometry":{{"reference":"{}","candidate":"{}"}},"timing_coverage":"{}","delta":{{"wns_ps":{},"tns_ps":{},"frequency_mhz":{},"failing":{},"capture_clocks":{},"path_families":{},"overflow_bin_share":{},"hpwl_um":{},"cell_area_um2":{},"core_area_um2":{},"quality":{}}}}})",
-        a["tier"].GetString(),
-        esc(str("reference")),
-        esc(str("candidate")),
-        x["timing"]["frame"].GetUint64(),
-        y["timing"]["frame"].GetUint64(),
-        esc(a["baseline"].GetString()),
-        esc(a["replayed_baseline"].GetString()),
-        x["geometry_status"].GetString(),
-        y["geometry_status"].GetString(),
-        !measured ? "unavailable" : matched ? "matched" : "changed",
-        matched ? metric_delta(x["timing"], y["timing"], "wns_ps") : "null",
-        matched ? metric_delta(x["timing"], y["timing"], "tns_ps") : "null",
+        a["tier"].GetString(), esc(str("reference")), esc(str("candidate")), x["timing"]["frame"].GetUint64(), y["timing"]["frame"].GetUint64(),
+        esc(a["baseline"].GetString()), esc(a["replayed_baseline"].GetString()), x["geometry_status"].GetString(), y["geometry_status"].GetString(),
+        !measured ? "unavailable"
+        : matched ? "matched"
+                  : "changed",
+        matched ? metric_delta(x["timing"], y["timing"], "wns_ps") : "null", matched ? metric_delta(x["timing"], y["timing"], "tns_ps") : "null",
         matched && xends.HasMember("frequency_mhz") && yends.HasMember("frequency_mhz") ? metric_delta(xends, yends, "frequency_mhz") : "null",
-        matched ? metric_delta(xends["total"], yends["total"], "failing") : "null",
-        measured ? timing_groups(xends, yends, "capture_clocks") : "null",
+        matched ? metric_delta(xends["total"], yends["total"], "failing") : "null", measured ? timing_groups(xends, yends, "capture_clocks") : "null",
         measured ? timing_groups(xends, yends, "path_families") : "null",
-        same_routing ? metric_delta(x["routing"], y["routing"], "overflow_bin_share") : "null",
-        measurement_delta("hpwl"),
-        measurement_delta("cell_area"),
-        measurement_delta("core_area"),
-        same_score ? metric_delta(x["quality"], y["quality"], "score") : "null");
+        same_routing ? metric_delta(x["routing"], y["routing"], "overflow_bin_share") : "null", measurement_delta("hpwl"), measurement_delta("cell_area"),
+        measurement_delta("core_area"), same_score ? metric_delta(x["quality"], y["quality"], "score") : "null");
   }
   if (cmd == "export" && str("what") == "scope") {
     std::lock_guard lock(m_);
-    auto            found = background_.find(str("target"));
+    auto found = background_.find(str("target"));
     if (found == background_.end() || (found->second.tier != "T2" && found->second.tier != "T3")) {
       return err_json("select an open T2 or T3 exploration");
     }
@@ -3028,9 +2906,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     return R"({"ok":true})";
   }
   if (cmd == "explorations" || cmd == "explore_wait") {
-    auto until
-        = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::clamp(integer("timeout_ms", timeout_ms), 0, 60000));
-    std::unique_lock      lk(m_);
+    auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::clamp(integer("timeout_ms", timeout_ms), 0, 60000));
+    std::unique_lock lk(m_);
     std::set<std::string> ids;
     if (d.HasMember("ids")) {
       if (!d["ids"].IsArray()) {
@@ -3041,14 +2918,14 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           return err_json("invalid exploration id");
         }
         ids.insert(id.GetString());
-        if (!background_.contains(id.GetString()) && !geometry_results_.contains(id.GetString())
-            && foreground_id_ != id.GetString() && !closed_summaries_.contains(id.GetString())
+        if (!background_.contains(id.GetString()) && !geometry_results_.contains(id.GetString()) && foreground_id_ != id.GetString()
+            && !closed_summaries_.contains(id.GetString())
             && std::ranges::none_of(closed_workers_, [&](const auto& entry) { return entry.first == id.GetString(); })) {
           return err_json("unknown exploration");
         }
       }
     }
-    const auto matches  = [&](const std::string& id) { return ids.empty() || ids.contains(id); };
+    const auto matches = [&](const std::string& id) { return ids.empty() || ids.contains(id); };
     const auto finished = [&] {
       size_t n = 0, done = 0;
       for (const auto& [id, j] : background_) {
@@ -3140,13 +3017,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         append(decisions, std::format(R"("{}":{{"verdict":"{}","text":"{}"}})", esc(id), esc(note.first), esc(note.second)));
       }
     }
-    return std::format(R"({{"ok":true,"epoch":"{}","limits":{},"main":{},"explorations":[{}],"decisions":{{{}}}{}}})",
-                       esc(epoch_),
-                       exploration_limits_locked(),
-                       summary_locked(),
-                       rows,
-                       decisions,
-                       incremental ? R"(,"unchanged":[)" + unchanged + "]" : "");
+    return std::format(R"({{"ok":true,"epoch":"{}","limits":{},"main":{},"explorations":[{}],"decisions":{{{}}}{}}})", esc(epoch_), exploration_limits_locked(),
+                       summary_locked(), rows, decisions, incremental ? R"(,"unchanged":[)" + unchanged + "]" : "");
   }
   if (cmd == "explore_begin") {
     std::lock_guard lk(m_);
@@ -3176,19 +3048,19 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (host.available && host.available < prediction) {
       return err_json("insufficient available memory for replay");
     }
-    const auto&     cp = checkpoints_.back();
+    const auto& cp = checkpoints_.back();
     Restart_request base;
     if (auto why = replay_flags(d, base); !why.empty()) {
       return err_json(why);
     }
     base.trace_source = private_trace_path_;
     base.recipe_variant = !base.set.empty();
-    base.label    = cp.label;
-    base.nth      = cp.nth;
-    base.seq      = seq_;
+    base.label = cp.label;
+    base.nth = cp.nth;
+    base.seq = seq_;
     const auto id = std::format("x{}", next_worker_++);
     try {
-      foreground_    = std::make_shared<Replay_worker>(cfg_, scratch_root_locked(), id, base, baseline_identity_locked());
+      foreground_ = std::make_shared<Replay_worker>(cfg_, scratch_root_locked(), id, base, baseline_identity_locked());
       foreground_reserved_bytes_ = prediction;
       foreground_id_ = id;
       foreground_flags_ = base.set;
@@ -3197,20 +3069,15 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       foreground_annotation_ = str("annotation");
       foreground_client_ = str("client");
       bump_locked();
-      return std::format(R"({{"ok":true,"id":"{}","state":"starting","baseline_frame":{},"baseline":"{}"}})",
-                         id,
-                         frame_->id,
-                         baseline_identity_locked());
+      return std::format(R"({{"ok":true,"id":"{}","state":"starting","baseline_frame":{},"baseline":"{}"}})", id, frame_->id, baseline_identity_locked());
     } catch (const std::exception& e) {
       return err_json(e.what());
     }
   }
   if (cmd == "explore_discard") {
     const bool all = d.HasMember("all");
-    if ((all && (!d["all"].IsBool() || !d["all"].GetBool()))
-        || (d.HasMember("label") && (!d["label"].IsString() || !d["label"].GetStringLength()))
-        || (d.HasMember("id") && !d["id"].IsString())
-        || int(all) + int(d.HasMember("label")) + int(d.HasMember("id")) > 1) {
+    if ((all && (!d["all"].IsBool() || !d["all"].GetBool())) || (d.HasMember("label") && (!d["label"].IsString() || !d["label"].GetStringLength()))
+        || (d.HasMember("id") && !d["id"].IsString()) || int(all) + int(d.HasMember("label")) + int(d.HasMember("id")) > 1) {
       return err_json("choose one exploration id, a nonempty label or all=true");
     }
     std::vector<std::string> ids;
@@ -3242,11 +3109,10 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     for (const auto& id : ids) {
       closed += discard_exploration(id);
     }
-    return !all && !closed ? err_json("unknown exploration")
-                           : std::format(R"({{"ok":true,"target":"main","closed":{}}})", closed);
+    return !all && !closed ? err_json("unknown exploration") : std::format(R"({{"ok":true,"target":"main","closed":{}}})", closed);
   }
   std::shared_ptr<Replay_worker> worker;
-  std::shared_ptr<Session>       geometry;
+  std::shared_ptr<Session> geometry;
   const bool exporting_flags = cmd == "export" && str("what") == "flags";
   std::map<std::string, std::string> recipe_flags;
   {
@@ -3272,8 +3138,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         if (!worker || !worker->ready()) {
           return err_json("background result unavailable");
         }
-        if (cmd != "geometry" && cmd != "maps" && cmd != "clusters" && cmd != "signature" && cmd != "state" && cmd != "summary"
-            && cmd != "export" && cmd != "command_status" && cmd != "describe" && cmd != "find" && cmd != "selection" && cmd != "critical" && cmd != "evidence"
+        if (cmd != "geometry" && cmd != "maps" && cmd != "clusters" && cmd != "signature" && cmd != "state" && cmd != "summary" && cmd != "export"
+            && cmd != "command_status" && cmd != "describe" && cmd != "find" && cmd != "selection" && cmd != "critical" && cmd != "evidence"
             && cmd != "leverage") {
           return err_json("background results are read-only");
         }
@@ -3323,8 +3189,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
   }
   if (geometry) {
-    if (cmd != "geometry" && cmd != "maps" && cmd != "clusters" && cmd != "signature" && cmd != "state" && cmd != "summary" && cmd != "export" && cmd != "describe"
-        && cmd != "find" && cmd != "selection") {
+    if (cmd != "geometry" && cmd != "maps" && cmd != "clusters" && cmd != "signature" && cmd != "state" && cmd != "summary" && cmd != "export"
+        && cmd != "describe" && cmd != "find" && cmd != "selection") {
       return err_json("completed geometry results are read-only");
     }
     return geometry->agent_call(json, timeout_ms);
@@ -3357,13 +3223,13 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (max_nets <= 0 || max_nets > 4096) {
       return err_json("max_nets must be in [1,4096]");
     }
-    auto request        = std::make_shared<Inline_request>();
-    request->frame      = frame_->id;
+    auto request = std::make_shared<Inline_request>();
+    request->frame = frame_->id;
     const auto baseline = baseline_identity_locked();
     for (const auto& candidate : d["candidates"].GetArray()) {
-      rapidjson::StringBuffer                    buf;
+      rapidjson::StringBuffer buf;
       rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
-      rapidjson::Document                        copy;  // a candidate is a move unless it says it is a batch
+      rapidjson::Document copy;  // a candidate is a move unless it says it is a batch
       copy.CopyFrom(candidate, copy.GetAllocator());
       if (copy.IsObject() && !copy.HasMember("cmd")) {
         copy.AddMember("cmd", "move", copy.GetAllocator());
@@ -3379,13 +3245,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (auto why = resolve_move_locked(move); !why.empty()) {
         return err_json(why);
       }
-      if (!move.orientations.empty()
-          || std::ranges::any_of(move.batch, [](const Command& entry) { return !entry.orientations.empty(); })) {
+      if (!move.orientations.empty() || std::ranges::any_of(move.batch, [](const Command& entry) { return !entry.orientations.empty(); })) {
         return err_json("journal trials support translations; use T1 for orientation");
       }
       Timing_trial trial;
       trial.max_nets = max_nets;
-      auto collect   = [&](const Command& command) {
+      auto collect = [&](const Command& command) {
         for (size_t i = 0; i < command.nodes.size(); ++i) {
           const auto node = scene_->index.at(command.nodes[i]);
           if (!scene_->nodes[node].movable) {
@@ -3402,9 +3267,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     inline_requests_.push_back(request);
     cv_.notify_all();
-    if (!cv_.wait_for(lock, std::chrono::milliseconds(std::clamp(integer("timeout_ms", timeout_ms), 1, 120000)), [&] {
-          return request->done || exit_.load();
-        })) {
+    if (!cv_.wait_for(lock, std::chrono::milliseconds(std::clamp(integer("timeout_ms", timeout_ms), 1, 120000)),
+                      [&] { return request->done || exit_.load(); })) {
       std::erase(inline_requests_, request);
       return err_json("inline timing request timed out");
     }
@@ -3413,24 +3277,14 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     std::string rows;
     for (const auto& trial : request->trials) {
-      const bool ok  = trial.error.empty();
-      rows          += std::format(R"({}{{"ok":{},"error":"{}","touched_nets":{},"wns_ps":{},"tns_ps":{},"failing_endpoints":{}}})",
-                          rows.empty() ? "" : ",",
-                          ok,
-                          esc(trial.error),
-                          trial.touched,
-                          ok ? num(trial.wns_ps) : "null",
-                          ok ? num(trial.tns_ps) : "null",
+      const bool ok = trial.error.empty();
+      rows += std::format(R"({}{{"ok":{},"error":"{}","touched_nets":{},"wns_ps":{},"tns_ps":{},"failing_endpoints":{}}})", rows.empty() ? "" : ",", ok,
+                          esc(trial.error), trial.touched, ok ? num(trial.wns_ps) : "null", ok ? num(trial.tns_ps) : "null",
                           ok ? std::to_string(trial.failing) : "null");
     }
     return std::format(
         R"({{"ok":true,"baseline":"{}","frame":{},"worker":"inline","model":"placement_rc","rollback_verified":true,"baseline_timing":{{"wns_ps":{},"tns_ps":{},"failing_endpoints":{}}},"candidates":[{}]}})",
-        baseline,
-        request->frame,
-        num(request->wns_ps),
-        num(request->tns_ps),
-        request->failing,
-        rows);
+        baseline, request->frame, num(request->wns_ps), num(request->tns_ps), request->failing, rows);
   }
   if (cmd == "score_config") {
     if (!d.HasMember("components") || !d["components"].IsArray()) {
@@ -3441,20 +3295,18 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return err_json("unknown score estimator");
     }
     Score_components config;
-    double           sum = 0;
+    double sum = 0;
     for (const auto& term : d["components"].GetArray()) {
-      if (!term.IsObject() || !term.HasMember("loss") || !term["loss"].IsString() || !term.HasMember("weight")
-          || !term["weight"].IsNumber() || !term.HasMember("half") || !term["half"].IsNumber()) {
+      if (!term.IsObject() || !term.HasMember("loss") || !term["loss"].IsString() || !term.HasMember("weight") || !term["weight"].IsNumber()
+          || !term.HasMember("half") || !term["half"].IsNumber()) {
         return err_json("each score component needs loss, weight and half");
       }
       const std::string name = term["loss"].GetString();
-      if (name != "negative_wns_ps" && name != "negative_tns_ps" && name != "routing_overflow" && name != "overflow_bin_share"
-          && name != "hpwl_um") {
+      if (name != "negative_wns_ps" && name != "negative_tns_ps" && name != "routing_overflow" && name != "overflow_bin_share" && name != "hpwl_um") {
         return err_json("unsupported score loss " + name);
       }
       const auto weight = term["weight"].GetDouble(), half = term["half"].GetDouble();
-      if (!std::isfinite(weight) || weight < 0 || !std::isfinite(half) || half <= 0
-          || !config.emplace(name, std::pair{weight, half}).second) {
+      if (!std::isfinite(weight) || weight < 0 || !std::isfinite(half) || half <= 0 || !config.emplace(name, std::pair{weight, half}).second) {
         return err_json("invalid or repeated score component");
       }
       sum += weight;
@@ -3466,9 +3318,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (!foreground_id_.empty()) {
       return err_json("discard the foreground exploration before changing main");
     }
-    cfg_.score           = std::move(config);
+    cfg_.score = std::move(config);
     cfg_.score_estimator = estimator;
-    score_map_wanted_    = true;
+    score_map_wanted_ = true;
     if (all_maps_wanted_ && wanted_map_ != estimator) {
       wanted_map_ = estimator;
       map_dirty_ = true;
@@ -3496,8 +3348,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     if (d.HasMember("brief") && d["brief"] == true) {
       const auto& b = scene->die;
-      return std::format(R"({{"ok":true,"frame":{},"units":"dbu","dbu_per_um":{},"core_dbu":[{},{},{},{}],"instances":{}}})",
-                         frame->id, scene->dbu_per_um, b.xl, b.yl, b.xh, b.yh, scene->nodes.size());
+      return std::format(R"({{"ok":true,"frame":{},"units":"dbu","dbu_per_um":{},"core_dbu":[{},{},{},{}],"instances":{}}})", frame->id, scene->dbu_per_um,
+                         b.xl, b.yl, b.xh, b.yh, scene->nodes.size());
     }
     if (!report) {
       report = std::make_shared<const std::string>(floorplan_findings(*scene, *frame));
@@ -3506,7 +3358,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (scene == scene_ && frame == frame_ && report->size() <= 4 * 1024 * 1024) {
         findings_scene_ = scene;
         findings_frame_ = frame;
-        findings_json_  = report;
+        findings_json_ = report;
       }
     }
     return *report;
@@ -3541,7 +3393,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   if (cmd == "macro_scan") {
     std::shared_ptr<const Scene> scene;
     std::shared_ptr<const Frame> frame;
-    bool                         orientation_editable = false;
+    bool orientation_editable = false;
     std::shared_ptr<const Chunk_frame> chunks;
     {
       std::lock_guard lock(m_);
@@ -3584,8 +3436,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     if (str("op") != "apply") {
       std::lock_guard lock(m_);
-      bool            changed = false;
-      auto            reply   = clock_edit(*scene, clock_edits_, d, changed);
+      bool changed = false;
+      auto reply = clock_edit(*scene, clock_edits_, d, changed);
       if (changed) {
         bump_locked();
       }
@@ -3608,7 +3460,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return err_json("clock_edit op=apply needs --workdir (the decision files are stored next to the action trace)");
     }
     const auto directory = std::filesystem::path(cfg_.trace_path).parent_path().string();
-    const auto restart   = clock_restart(*scene, staged, directory);
+    const auto restart = clock_restart(*scene, staged, directory);
     for (const auto& [path, contents] : restart.files) {
       std::ofstream out(path, std::ios::trunc);
       out << contents << '\n';
@@ -3616,7 +3468,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         return err_json("cannot write " + path);
       }
     }
-    rapidjson::StringBuffer                    buf;
+    rapidjson::StringBuffer buf;
     rapidjson::Writer<rapidjson::StringBuffer> w(buf);
     w.StartObject();
     w.Key("cmd");
@@ -3635,8 +3487,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     w.Key("target");
     w.String(cfg_.target.c_str());
     w.EndObject();
-    bool       accepted = false;
-    const auto reply    = submit_reply(buf.GetString(), &accepted);
+    bool accepted = false;
+    const auto reply = submit_reply(buf.GetString(), &accepted);
     if (!accepted) {
       return reply;
     }
@@ -3669,40 +3521,32 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     return summary_locked();
   }
   if (cmd == "hello") {
-    bool        ready;
+    bool ready;
     std::string reason;
     {
       std::lock_guard lock(m_);
-      ready  = snapshot_owner_ && snapshot_baseline_ == baseline_identity_locked();
+      ready = snapshot_owner_ && snapshot_baseline_ == baseline_identity_locked();
       reason = snapshot_reason_locked();
     }
     return std::format(
         R"({{"ok":true,"mode":"whole","trial_api":1,"session":{},"url":"{}","capabilities":{{"controller":"separate process","snapshot":{},"snapshot_ready":{},"snapshot_reason":"{}","geometry":true,"replay":{},"terminal_repair":{},"external_validation":{},"repair_operations":["sizing","buffering"{}],"local_repair":{},"local_repair_operations":["sizing"],"h2d_intent":false,"rigid_macro_magnets":false,"region_macro_buses":false}},"options":{},"state":{}}})",
-        cfg_.hello,
-        esc(url()),
-        cfg_.snapshot_available && cfg_.explore_worker != "replay",
-        ready,
-        esc(reason),
-        !cfg_.worker_args.empty(),
-        cfg_.repair_available && cfg_.heavy_jobs > 0 && !cfg_.worker_args.empty(),
-        !cfg_.validation_args.empty() && cfg_.heavy_jobs > 0,
-        cfg_.resynthesis_available ? R"(,"resynthesis")" : "",
-        cfg_.repair_available && cfg_.heavy_jobs > 0 && !cfg_.worker_args.empty(),
-        d.HasMember("options") && d["options"] == true ? options_json() : "null",
-        state_json());
+        cfg_.hello, esc(url()), cfg_.snapshot_available && cfg_.explore_worker != "replay", ready, esc(reason), !cfg_.worker_args.empty(),
+        cfg_.repair_available && cfg_.heavy_jobs > 0 && !cfg_.worker_args.empty(), !cfg_.validation_args.empty() && cfg_.heavy_jobs > 0,
+        cfg_.resynthesis_available ? R"(,"resynthesis")" : "", cfg_.repair_available && cfg_.heavy_jobs > 0 && !cfg_.worker_args.empty(),
+        d.HasMember("options") && d["options"] == true ? options_json() : "null", state_json());
   }
   if (cmd == "chunk_edit") {
     auto field = str("field");
     if ((field != "topology" && field != "geometry") || !d.HasMember("op") || (d.HasMember("apply") && !d["apply"].IsBool())) {
       return err_json("supply field (topology or geometry), op and an optional boolean apply");
     }
-    const auto& op   = d["op"];
-    const bool  undo = op.IsString() && std::string_view(op.GetString()) == "undo";
+    const auto& op = d["op"];
+    const bool undo = op.IsString() && std::string_view(op.GetString()) == "undo";
     if (!undo && !op.IsObject()) {
       return err_json("op must be an edit object or undo");
     }
     std::string design, intent, plan;
-    uint64_t    frame, revision;
+    uint64_t frame, revision;
     {
       std::lock_guard lock(m_);
       if (!scene_ || !frame_ || scene_->phase != "fp" || scene_->chunk_plan.empty() || state_name_ != "gate") {
@@ -3711,14 +3555,13 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (auto why = expected_revision_locked(); !why.empty()) {
         return err_json(why);
       }
-      design   = scene_->design;
-      intent   = cfg_.intent;
-      frame    = frame_->id;
+      design = scene_->design;
+      intent = cfg_.intent;
+      frame = frame_->id;
       revision = intent_revision_;
       if (field == "topology" && !undo) {
         auto& operation = d["op"];
-        if (operation.HasMember("members") && operation["members"].IsString()
-            && std::string_view(operation["members"].GetString()) == "selected") {
+        if (operation.HasMember("members") && operation["members"].IsString() && std::string_view(operation["members"].GetString()) == "selected") {
           if (selection_.empty() || selection_count_ != selection_.size()) {
             return err_json("select one or more floorplan objects; the entire selection must fit");
           }
@@ -3729,34 +3572,30 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
               return err_json("selection contains an object outside the floorplan");
             }
             rapidjson::Value member(rapidjson::kObjectType);
-            member.AddMember("macro", macro, d.GetAllocator())
-                .AddMember("id", rapidjson::Value(name.c_str() + 6, d.GetAllocator()), d.GetAllocator());
+            member.AddMember("macro", macro, d.GetAllocator()).AddMember("id", rapidjson::Value(name.c_str() + 6, d.GetAllocator()), d.GetAllocator());
             members.PushBack(member, d.GetAllocator());
           }
         }
         plan = scene_->chunk_plan;
       }
     }
-    metadata::Bundle        prior(intent), edits;
-    rapidjson::Document     record(rapidjson::kObjectType);
-    auto&                   a     = record.GetAllocator();
+    metadata::Bundle prior(intent), edits;
+    rapidjson::Document record(rapidjson::kObjectType);
+    auto& a = record.GetAllocator();
     // The planner accepts one ordered array per field; append to its owner.
     const rapidjson::Value* owner = nullptr;
     for (auto* r : prior.select("livehd.placement.chunk_guidance", design)) {
       edits.replace(*r);
       if (r->HasMember(field.c_str())) {
         owner = r;
-      } else if (!owner && r->HasMember("id") && (*r)["id"] == "gui" && r->HasMember("design")
-                 && (*r)["design"] == design.c_str()) {
+      } else if (!owner && r->HasMember("id") && (*r)["id"] == "gui" && r->HasMember("design") && (*r)["design"] == design.c_str()) {
         owner = r;
       }
     }
     if (owner) {
       record.CopyFrom(*owner, a);
     } else {
-      record.AddMember("class", "livehd.placement.chunk_guidance", a)
-          .AddMember("id", "gui", a)
-          .AddMember("design", rapidjson::Value(design.c_str(), a), a);
+      record.AddMember("class", "livehd.placement.chunk_guidance", a).AddMember("id", "gui", a).AddMember("design", rapidjson::Value(design.c_str(), a), a);
     }
     if (!record.HasMember(field.c_str())) {
       record.AddMember(rapidjson::Value(field.c_str(), a), rapidjson::Value(rapidjson::kArrayType), a);
@@ -3785,15 +3624,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     edits.replace(record);
     const bool apply = d.HasMember("apply") && d["apply"].GetBool();
-    return submit_reply(std::format(R"({{"cmd":"{}","expect":{{"frame":{},"intent":{}}},"records":{}}})",
-                                    apply ? "intent_apply" : "intent_preview",
-                                    frame,
-                                    revision,
-                                    edits.json()));
+    return submit_reply(std::format(R"({{"cmd":"{}","expect":{{"frame":{},"intent":{}}},"records":{}}})", apply ? "intent_apply" : "intent_preview", frame,
+                                    revision, edits.json()));
   }
   if (cmd == "centroids") {
     // The authored records of the placement hints, and the groups the flow compiled (record centroids and PCRS leaf groups).
-    std::string                                                design, intent;
+    std::string design, intent;
     std::vector<std::pair<std::string, std::array<double, 4>>> compiled;
     {
       std::lock_guard lock(m_);
@@ -3806,15 +3642,14 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         if (c.name.starts_with("rec:")) {
           const auto found = scene_->groups.find(c.name);
           compiled.push_back({
-              c.name.substr(4),
-              {c.x, c.y, c.radius, found == scene_->groups.end() ? 0. : double(found->second.size())}
+              c.name.substr(4), {c.x, c.y, c.radius, found == scene_->groups.end() ? 0. : double(found->second.size())}
           });
         }
       }
     }
     rapidjson::Document out;
     out.Parse(list_centroid_records(intent, design).c_str());
-    auto&            a = out.GetAllocator();
+    auto& a = out.GetAllocator();
     rapidjson::Value flow(rapidjson::kArrayType);
     for (const auto& [id, v] : compiled) {
       rapidjson::Value row(rapidjson::kObjectType);
@@ -3827,7 +3662,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       flow.PushBack(row, a);
     }
     out.AddMember("ok", true, a).AddMember("compiled", flow, a);
-    rapidjson::StringBuffer                    buffer;
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
     out.Accept(writer);
     return buffer.GetString();
@@ -3837,14 +3672,13 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (d.HasMember("apply") && !d["apply"].IsBool()) {
       return err_json("apply must be a boolean");
     }
-    std::string   design, intent, module;
-    uint64_t      frame = 0, revision = 0;
+    std::string design, intent, module;
+    uint64_t frame = 0, revision = 0;
     Centroid_edit result;
     {
       std::lock_guard lock(m_);
       if (!scene_ || !frame_ || state_name_ != "gate" || !intent_provider_) {
-        return err_json(
-            "centroid edits require a placement gate with placement hints (a plain placement, not the chunk floorplan)");
+        return err_json("centroid edits require a placement gate with placement hints (a plain placement, not the chunk floorplan)");
       }
       if (auto why = expected_revision_locked(); !why.empty()) {
         return err_json(why);
@@ -3852,11 +3686,11 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (str("members") == "selected" && selection_count_ != selection_.size()) {
         return err_json("the selection is too large to edit as a whole; name the members");
       }
-      design   = scene_->design;
-      intent   = cfg_.intent;
-      frame    = frame_->id;
+      design = scene_->design;
+      intent = cfg_.intent;
+      frame = frame_->id;
       revision = intent_revision_;
-      module   = scene_->design;
+      module = scene_->design;
       try {
         if (d.HasMember("members") && d["members"].IsObject()) {
           auto names = instance_members(*scene_, d["members"]);
@@ -3885,14 +3719,11 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         return err_json(e.what());
       }
     }
-    const bool apply    = !d.HasMember("apply") || d["apply"].GetBool();
-    bool       accepted = false;
-    auto       reply    = submit_reply(std::format(R"({{"cmd":"{}","expect":{{"frame":{},"intent":{}}},"records_json":"{}"}})",
-                                                   apply ? "intent_apply" : "intent_preview",
-                                                   frame,
-                                                   revision,
-                                                   esc(result.intent)),
-                                       &accepted);
+    const bool apply = !d.HasMember("apply") || d["apply"].GetBool();
+    bool accepted = false;
+    auto reply = submit_reply(std::format(R"({{"cmd":"{}","expect":{{"frame":{},"intent":{}}},"records_json":"{}"}})",
+                                          apply ? "intent_apply" : "intent_preview", frame, revision, esc(result.intent)),
+                              &accepted);
     if (!accepted) {
       return reply;
     }
@@ -3900,7 +3731,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   }
   if (cmd == "chunk_interface") {
     std::string design, intent;
-    uint64_t    frame = 0, revision = 0;
+    uint64_t frame = 0, revision = 0;
     {
       std::lock_guard lock(m_);
       if (!scene_ || !frame_ || scene_->phase != "fp" || scene_->chunk_plan.empty() || state_name_ != "gate") {
@@ -3909,9 +3740,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (auto why = expected_revision_locked(); !why.empty()) {
         return err_json(why);
       }
-      design   = scene_->design;
-      intent   = cfg_.intent;
-      frame    = frame_->id;
+      design = scene_->design;
+      intent = cfg_.intent;
+      frame = frame_->id;
       revision = intent_revision_;
     }
     auto dst = str("chunk"), src = str("source"), ori = str("orientation", "auto");
@@ -3919,9 +3750,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         || (d.HasMember("apply") && !d["apply"].IsBool())) {
       return err_json("supply chunk, source and orientation (or clear), and an optional boolean apply");
     }
-    const bool       apply = d.HasMember("apply") && d["apply"].GetBool();
+    const bool apply = d.HasMember("apply") && d["apply"].GetBool();
     metadata::Bundle prior(intent), edits;
-    bool             removed = false;
+    bool removed = false;
     for (auto* record : prior.select("livehd.placement.chunk_guidance", design)) {
       rapidjson::Document r;
       r.CopyFrom(*record, r.GetAllocator());
@@ -3932,7 +3763,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
             if (!r.HasMember("design") || r["design"].IsNull()) {
               return err_json("this interface is set by design-wide default metadata; edit that input explicitly");
             }
-            it      = a.Erase(it);
+            it = a.Erase(it);
             removed = true;
           } else {
             ++it;
@@ -3945,12 +3776,11 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return err_json("this home has no authored interface copy");
     }
     if (ori != "clear") {
-      const auto          id = "interface:" + dst;
+      const auto id = "interface:" + dst;
       rapidjson::Document r(rapidjson::kObjectType);
-      auto&               a = r.GetAllocator();
+      auto& a = r.GetAllocator();
       for (auto* e : edits.select("livehd.placement.chunk_guidance", design)) {
-        if (e->HasMember("id") && (*e)["id"].IsString() && id == (*e)["id"].GetString() && e->HasMember("design")
-            && (*e)["design"].IsString()) {
+        if (e->HasMember("id") && (*e)["id"].IsString() && id == (*e)["id"].GetString() && e->HasMember("design") && (*e)["design"].IsString()) {
           r.CopyFrom(*e, a);
         }
       }
@@ -3969,15 +3799,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       r["interface_copies"].PushBack(op, a);
       edits.replace(r);
     }
-    return submit_reply(std::format(R"({{"cmd":"{}","expect":{{"frame":{},"intent":{}}},"records":{}}})",
-                                    apply ? "intent_apply" : "intent_preview",
-                                    frame,
-                                    revision,
-                                    edits.json()));
+    return submit_reply(std::format(R"({{"cmd":"{}","expect":{{"frame":{},"intent":{}}},"records":{}}})", apply ? "intent_apply" : "intent_preview", frame,
+                                    revision, edits.json()));
   }
   if (cmd == "export" && str("what") != "macros") {
     std::lock_guard lock(m_);
-    const auto      what = str("what");
+    const auto what = str("what");
     if (what == "relationships") {
       if (!scene_ || !frame_) {
         return err_json("no placement available");
@@ -3989,18 +3816,15 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         }
         moves += move;
       }
-      return std::format(R"({{"ok":true,"target":"{}","frame":{},"units":"dbu","dbu_per_um":{},"moves":[{}]}})",
-                         esc(cfg_.target),
-                         frame_->id,
-                         scene_->dbu_per_um,
-                         moves);
+      return std::format(R"({{"ok":true,"target":"{}","frame":{},"units":"dbu","dbu_per_um":{},"moves":[{}]}})", esc(cfg_.target), frame_->id,
+                         scene_->dbu_per_um, moves);
     }
     if (what == "connected") {
       if (!scene_ || scene_->phase != "fp" || selection_.empty() || selection_count_ != selection_.size()) {
         return err_json("select floorplan members first");
       }
       std::string bad;
-      const auto  limit = bounded("limit", 16, 1, 256, bad);
+      const auto limit = bounded("limit", 16, 1, 256, bad);
       if (!bad.empty()) {
         return err_json(bad);
       }
@@ -4029,14 +3853,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           ranked.emplace_back(counts[i], name);
         }
       }
-      std::sort(ranked.begin(), ranked.end(), [](const auto& l, const auto& r) {
-        return l.first == r.first ? l.second < r.second : l.first > r.first;
-      });
+      std::sort(ranked.begin(), ranked.end(), [](const auto& l, const auto& r) { return l.first == r.first ? l.second < r.second : l.first > r.first; });
       std::string rows;
-      auto        selection = selection_;
+      auto selection = selection_;
       for (size_t i = 0; i < std::min(size_t(limit), ranked.size()); ++i) {
-        const auto& [count, name]  = ranked[i];
-        rows                      += std::format(R"({}{{"name":"{}","shared_nets":{}}})", i ? "," : "", esc(name), count);
+        const auto& [count, name] = ranked[i];
+        rows += std::format(R"({}{{"name":"{}","shared_nets":{}}})", i ? "," : "", esc(name), count);
         selection.push_back(name);
       }
       if (d.HasMember("add_to_selection")) {
@@ -4056,7 +3878,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (!scene_ || scene_->chunk_plan.empty()) {
         return err_json("no chunk floorplan at this frame");
       }
-      auto view    = str("view", "live");
+      auto view = str("view", "live");
       bool preview = view == "preview";
       if (view != "live" && !preview) {
         return err_json("chunk view must be live or preview");
@@ -4064,13 +3886,12 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (preview && (intent_status_ != "preview" || !frame_ || intent_report_frame_ != frame_->id)) {
         return err_json("no current chunk preview");
       }
-      if (chunk_query_scene_.lock() != scene_ || chunk_query_preview_ != preview
-          || (preview && chunk_query_sequence_ != intent_report_sequence_)) {
+      if (chunk_query_scene_.lock() != scene_ || chunk_query_preview_ != preview || (preview && chunk_query_sequence_ != intent_report_sequence_)) {
         auto parsed = std::make_shared<rapidjson::Document>();
         parsed->Parse<rapidjson::kParseFullPrecisionFlag>((preview ? intent_report_ : scene_->chunk_plan).c_str());
-        chunk_query_plan_     = std::move(parsed);
-        chunk_query_scene_    = scene_;
-        chunk_query_preview_  = preview;
+        chunk_query_plan_ = std::move(parsed);
+        chunk_query_scene_ = scene_;
+        chunk_query_preview_ = preview;
         chunk_query_sequence_ = intent_report_sequence_;
       }
       const auto& plan = *chunk_query_plan_;
@@ -4078,9 +3899,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         return err_json("no chunk plan in this result");
       }
       auto filter = str("chunk");
-      int  start = integer("offset", 0), limit = integer("limit", 64);
-      if (start < 0 || limit < 1 || limit > 256 || (d.HasMember("offset") && !d["offset"].IsInt())
-          || (d.HasMember("limit") && !d["limit"].IsInt())) {
+      int start = integer("offset", 0), limit = integer("limit", 64);
+      if (start < 0 || limit < 1 || limit > 256 || (d.HasMember("offset") && !d["offset"].IsInt()) || (d.HasMember("limit") && !d["limit"].IsInt())) {
         return err_json("use a nonnegative offset and a limit between 1 and 256");
       }
       if (what == "chunk_transfers") {
@@ -4089,7 +3909,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           return err_json("choose a source and a different peer at fp_plan");
         }
         std::vector<int> owner(scene_->nodes.size(), -1);
-        int              source = -1, dest = -1, n = 0;
+        int source = -1, dest = -1, n = 0;
         for (const auto& c : plan["chunks"].GetArray()) {
           if (filter == c["id"].GetString()) {
             source = n;
@@ -4110,18 +3930,18 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         }
         std::vector<std::array<int64_t, 2>> gains(owner.size());
         for (const auto& [net, count] : scene_->floorplan_nets) {
-          int  ns = 0, nd = 0;
+          int ns = 0, nd = 0;
           bool other = false;
           for (int i : net) {
-            ns    += owner.at(i) == source;
-            nd    += owner[i] == dest;
+            ns += owner.at(i) == source;
+            nd += owner[i] == dest;
             other |= owner[i] != source && owner[i] != dest;
           }
           if (ns == 0) {
             continue;
           }
           const int seam_delta = int(ns > 1) - int(nd > 0);
-          const int cut_delta  = other ? 0 : seam_delta;
+          const int cut_delta = other ? 0 : seam_delta;
           for (int i : net) {
             if (owner[i] == source) {
               gains[i][0] += int64_t(count) * seam_delta;
@@ -4152,10 +3972,10 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           if (filter != c["id"].GetString()) {
             continue;
           }
-          const auto&         members = c["members"];
+          const auto& members = c["members"];
           rapidjson::Document reply(rapidjson::kObjectType);
-          auto&               a = reply.GetAllocator();
-          rapidjson::Value    page(rapidjson::kArrayType);
+          auto& a = reply.GetAllocator();
+          rapidjson::Value page(rapidjson::kArrayType);
           for (size_t i = start; i < members.Size() && page.Size() < unsigned(limit); ++i) {
             page.PushBack(rapidjson::Value(members[rapidjson::SizeType(i)], a), a);
           }
@@ -4170,30 +3990,28 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       }
       if (what == "chunk_peers") {
         auto homes = plan["chunks"].GetArray();
-        auto src   = std::find_if(homes.Begin(), homes.End(), [&](const auto& c) { return filter == c["id"].GetString(); });
+        auto src = std::find_if(homes.Begin(), homes.End(), [&](const auto& c) { return filter == c["id"].GetString(); });
         if (src == homes.End()) {
           return err_json("chunk_peers requires a known physical chunk");
         }
-        auto root = [](const auto& c) -> std::string_view {
-          return (c.HasMember("interface_copy") ? c["interface_copy"]["source"] : c["id"]).GetString();
-        };
+        auto root = [](const auto& c) -> std::string_view { return (c.HasMember("interface_copy") ? c["interface_copy"]["source"] : c["id"]).GetString(); };
         // The planner emits one boundary contact per (home, crossing net).
         std::unordered_set<uint64_t> incident;
         for (const auto& p : (*src)["ports"].GetArray()) {
           incident.insert(p["net_index"].GetUint64());
         }
         rapidjson::Document reply(rapidjson::kObjectType);
-        auto&               a = reply.GetAllocator();
-        rapidjson::Value    peers(rapidjson::kArrayType);
-        unsigned            total = 0;
+        auto& a = reply.GetAllocator();
+        rapidjson::Value peers(rapidjson::kArrayType);
+        unsigned total = 0;
         for (const auto& c : homes) {
           if (&c == &*src) {
             continue;
           }
-          const bool logical  = c["partition"] == (*src)["partition"];
+          const bool logical = c["partition"] == (*src)["partition"];
           const bool physical = logical && c["implementation"] == (*src)["implementation"];
-          const bool pins     = root(c) == root(*src);
-          unsigned   shared   = 0;
+          const bool pins = root(c) == root(*src);
+          unsigned shared = 0;
           for (const auto& p : c["ports"].GetArray()) {
             shared += incident.contains(p["net_index"].GetUint64());
           }
@@ -4228,14 +4046,14 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           return err_json("supply a physical chunk and match=all, copied or local");
         }
         auto homes = plan["chunks"].GetArray();
-        auto c     = std::find_if(homes.Begin(), homes.End(), [&](const auto& h) { return filter == h["id"].GetString(); });
+        auto c = std::find_if(homes.Begin(), homes.End(), [&](const auto& h) { return filter == h["id"].GetString(); });
         if (c == homes.End()) {
           return err_json("unknown physical chunk: " + filter);
         }
-        rapidjson::Document          reply(rapidjson::kObjectType);
-        auto&                        a = reply.GetAllocator();
-        rapidjson::Value             rows(rapidjson::kArrayType);
-        size_t                       total = 0;
+        rapidjson::Document reply(rapidjson::kObjectType);
+        auto& a = reply.GetAllocator();
+        rapidjson::Value rows(rapidjson::kArrayType);
+        size_t total = 0;
         std::map<uint64_t, unsigned> page_sources;
         for (const auto& pin : (*c)["ports"].GetArray()) {
           bool copied = pin.HasMember("copy_source_net");
@@ -4285,9 +4103,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         }
       }
       rapidjson::Document reply(rapidjson::kObjectType);
-      auto&               a = reply.GetAllocator();
-      rapidjson::Value    rows(rapidjson::kArrayType);
-      int                 seen = 0;
+      auto& a = reply.GetAllocator();
+      rapidjson::Value rows(rapidjson::kArrayType);
+      int seen = 0;
       for (const auto& c : plan["chunks"].GetArray()) {
         auto id = c["id"].GetString();
         if (!filter.empty() && filter != id) {
@@ -4297,18 +4115,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
           continue;
         }
         rapidjson::Value row(rapidjson::kObjectType);
-        for (const auto* f : {"id",
-                              "partition",
-                              "implementation",
-                              "box_dbu",
-                              "region_dbu",
-                              "perimeter_dbu",
-                              "worker_box_dbu",
-                              "exclusions_dbu",
-                              "density",
-                              "estimated_bytes",
-                              "incident_pin_hpwl_dbu",
-                              "interface_copy"}) {
+        for (const auto* f : {"id", "partition", "implementation", "box_dbu", "region_dbu", "perimeter_dbu", "worker_box_dbu", "exclusions_dbu", "density",
+                              "estimated_bytes", "incident_pin_hpwl_dbu", "interface_copy"}) {
           if (c.HasMember(f)) {
             row.AddMember(rapidjson::StringRef(f), rapidjson::Value(c[f], a), a);
           }
@@ -4349,11 +4157,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return std::format(R"({{"ok":true,{}}})", record_field(bundle.json()));
     }
     if (what == "intent") {
-      return std::format(R"({{"ok":true,"revision":{},"frame":{},"sequence":{},{},"bindings":{},"status":"{}"}})",
-                         intent_revision_, intent_report_frame_, intent_report_sequence_,
-                         record_field(cfg_.intent),
-                         intent_report_,
-                         esc(intent_status_));
+      return std::format(R"({{"ok":true,"revision":{},"frame":{},"sequence":{},{},"bindings":{},"status":"{}"}})", intent_revision_, intent_report_frame_,
+                         intent_report_sequence_, record_field(cfg_.intent), intent_report_, esc(intent_status_));
     }
     if (what == "summary") {
       return summary_locked();
@@ -4388,15 +4193,15 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     std::vector<Macro_pose> poses;
     std::string rows, components;
-    size_t      count = 0;
-    const auto  chunks = format == "dbu" ? chunk_frame_of(scene_) : nullptr;  // each macro's home chunk and its place in it
+    size_t count = 0;
+    const auto chunks = format == "dbu" ? chunk_frame_of(scene_) : nullptr;  // each macro's home chunk and its place in it
     for (size_t i = 0; i < scene_->nodes.size(); ++i) {
       const auto& n = scene_->nodes[i];
       if ((n.kind != Kind::fixed && n.kind != Kind::macro) || n.name.starts_with("__lhd_frame_mask_")) {
         continue;
       }
-      const auto                                      x = std::llround(frame_->x.at(i)), y = std::llround(frame_->y.at(i));
-      const auto&                                     name = format == "dbu" || n.external_name.empty() ? n.name : n.external_name;
+      const auto x = std::llround(frame_->x.at(i)), y = std::llround(frame_->y.at(i));
+      const auto& name = format == "dbu" || n.external_name.empty() ? n.name : n.external_name;
       static const std::map<std::string, std::string> odb_orient{
           { "N",    "R0"},
           { "W",   "R90"},
@@ -4412,18 +4217,13 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       } else if (format == "def") {
         components += std::format("- {} {} + FIXED ( {} {} ) {} ;\n", name, n.master, x, y, n.orient);
       } else {
-        const double scale  = format == "placereasoner" ? scene_->dbu_per_um : 1;
+        const double scale = format == "placereasoner" ? scene_->dbu_per_um : 1;
         std::string home;
         if (const auto* chunk = chunks ? chunks->of(n.name) : nullptr) {
           home = std::format(R"(,"chunk":"{}","chunk_x":{},"chunk_y":{})", esc(chunk->id), num(double(x) - chunk->box[0]), num(double(y) - chunk->box[1]));
         }
-        rows               += std::format(R"({}{{"name":"{}","x":{},"y":{},"orient":"{}"{}}})",
-                            count ? "," : "",
-                            esc(name),
-                            num(x / scale),
-                            num(y / scale),
-                            format == "placereasoner" ? odb_orient.at(n.orient) : n.orient,
-                            home);
+        rows += std::format(R"({}{{"name":"{}","x":{},"y":{},"orient":"{}"{}}})", count ? "," : "", esc(name), num(x / scale), num(y / scale),
+                            format == "placereasoner" ? odb_orient.at(n.orient) : n.orient, home);
       }
       ++count;
     }
@@ -4433,8 +4233,13 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       }
       metadata::Bundle bundle(cfg_.intent);
       if (!scene_->chunk_plan.empty()) {
-        if(scene_->phase=="fp")return err_json("coarse chunk objects have no final macro poses; export floorplan at this gate");
-        rapidjson::Document r;r.Parse<rapidjson::kParseFullPrecisionFlag>(scene_->chunk_plan.c_str());r.RemoveMember("local_placement");bundle.replace(r);
+        if (scene_->phase == "fp") {
+          return err_json("coarse chunk objects have no final macro poses; export floorplan at this gate");
+        }
+        rapidjson::Document r;
+        r.Parse<rapidjson::kParseFullPrecisionFlag>(scene_->chunk_plan.c_str());
+        r.RemoveMember("local_placement");
+        bundle.replace(r);
       }
       bundle.erase_selected("livehd.placement.state", scene_->design);
       bundle.replace(macro_state(scene_->design, poses));
@@ -4444,13 +4249,13 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       const auto section = std::format("COMPONENTS {} ;\n{}END COMPONENTS\n", count, components);
       rapidjson::Document info;
       info.Parse(cfg_.hello.c_str());
-      const std::string top = info.IsObject() && info.HasMember("top") && info["top"].IsString()
-                                  && info["top"].GetStringLength() ? info["top"].GetString() : "placement";
+      const std::string top
+          = info.IsObject() && info.HasMember("top") && info["top"].IsString() && info["top"].GetStringLength() ? info["top"].GetString() : "placement";
       const auto& die = scene_->frame_die.xh > scene_->frame_die.xl ? scene_->frame_die : scene_->die;
-      const auto file = std::format("VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN {} ;\n"
-                                    "UNITS DISTANCE MICRONS {} ;\nDIEAREA ( {} {} ) ( {} {} ) ;\n{}END DESIGN\n",
-                                    top, std::llround(scene_->dbu_per_um), std::llround(die.xl), std::llround(die.yl),
-                                    std::llround(die.xh), std::llround(die.yh), section);
+      const auto file = std::format(
+          "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN {} ;\n"
+          "UNITS DISTANCE MICRONS {} ;\nDIEAREA ( {} {} ) ( {} {} ) ;\n{}END DESIGN\n",
+          top, std::llround(scene_->dbu_per_um), std::llround(die.xl), std::llround(die.yl), std::llround(die.xh), std::llround(die.yh), section);
       return std::format(R"({{"ok":true,"frame":{},"components":"{}","def":"{}"}})", frame_->id, esc(section), esc(file));
     }
     std::string outline;
@@ -4464,20 +4269,15 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       }
     }
     const auto& core = scene_->die;
-    const auto view = format == "dbu" ? std::format(R"(,"core_dbu":[{},{},{},{}],"outline":[{}])",
-                                                     core.xl, core.yl, core.xh, core.yh, outline) : "";
-    return std::format(R"({{"ok":true,"units":"{}","dbu_per_um":{},"frame":{}{},"macros":[{}]}})",
-                       format == "placereasoner" ? "um" : "dbu",
-                       scene_->dbu_per_um,
-                       frame_->id,
-                       view,
-                       rows);
+    const auto view = format == "dbu" ? std::format(R"(,"core_dbu":[{},{},{},{}],"outline":[{}])", core.xl, core.yl, core.xh, core.yh, outline) : "";
+    return std::format(R"({{"ok":true,"units":"{}","dbu_per_um":{},"frame":{}{},"macros":[{}]}})", format == "placereasoner" ? "um" : "dbu", scene_->dbu_per_um,
+                       frame_->id, view, rows);
   }
   if (cmd == "evaluate" && d.HasMember("wait_ms")) {
     // Full timing is asynchronous: the command is queued and `state.evaluation_seq` moves when the flow has measured.
     // With wait_ms the call returns the measurement (the summary) instead of leaving the caller to poll for it.
     std::string bad;
-    const int   wait = bounded("wait_ms", 0, 0, 600000, bad);
+    const int wait = bounded("wait_ms", 0, 0, 600000, bad);
     if (!bad.empty()) {
       return err_json(bad);
     }
@@ -4486,8 +4286,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       std::lock_guard lk(m_);
       before = evaluation_seq_;
     }
-    bool       accepted = false;
-    const auto reply    = submit_reply(json, &accepted);
+    bool accepted = false;
+    const auto reply = submit_reply(json, &accepted);
     if (!accepted || wait == 0) {
       return reply;
     }
@@ -4509,10 +4309,9 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
   }
-  if (cmd == "repair_scope" || cmd == "intent_apply" || cmd == "intent_preview" || cmd == "batch" || cmd == "relax"
-      || cmd == "legalize" || cmd == "policy" || cmd == "evaluate" || cmd == "move" || cmd == "macro_move" || cmd == "pin"
-      || cmd == "unpin" || cmd == "adder_preview" || cmd == "adder_a" || cmd == "adder_b" || cmd == "adder_apply"
-      || cmd == "adder_discard") {
+  if (cmd == "repair_scope" || cmd == "intent_apply" || cmd == "intent_preview" || cmd == "batch" || cmd == "relax" || cmd == "legalize" || cmd == "policy"
+      || cmd == "evaluate" || cmd == "move" || cmd == "macro_move" || cmd == "pin" || cmd == "unpin" || cmd == "adder_preview" || cmd == "adder_a"
+      || cmd == "adder_b" || cmd == "adder_apply" || cmd == "adder_discard") {
     return submit_reply(json);
   }
   if (cmd == "help") {
@@ -4619,7 +4418,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (!d.HasMember("command") || !d["command"].IsObject()) {
       return err_json("cmd needs a \"command\" object");
     }
-    rapidjson::StringBuffer                    buf;
+    rapidjson::StringBuffer buf;
     rapidjson::Writer<rapidjson::StringBuffer> w(buf);
     auto& inner = d["command"];
     if (d.HasMember("expect")) {
@@ -4661,7 +4460,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   }
   if (cmd == "highlights") {
     std::lock_guard lk(m_);
-    std::string     out = R"({"ok":true,"highlights":[)";
+    std::string out = R"({"ok":true,"highlights":[)";
     for (size_t k = 0; k < highlights_.size(); ++k) {
       const auto& h = highlights_[k];
       out += std::format(R"({}{{"id":{},"label":"{}","color":"{}","regex":"{}","scope":"{}","count":{}}})", k ? "," : "", h.id, esc(h.label), esc(h.color),
@@ -4671,15 +4470,13 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   }
   if (cmd == "selection") {
     std::lock_guard lk(m_);
-    std::string     names;
+    std::string names;
     for (const auto& name : selection_) {
       names += std::format(R"({}"{}")", names.empty() ? "" : ",", esc(name));
     }
-    std::string out   = std::format(R"({{"ok":true,"count":{},"names":[{}],"truncated":{},"nodes":[)",
-                                    selection_count_,
-                                    names,
-                                    selection_count_ != selection_.size());
-    size_t      shown = 0;
+    std::string out
+        = std::format(R"({{"ok":true,"count":{},"names":[{}],"truncated":{},"nodes":[)", selection_count_, names, selection_count_ != selection_.size());
+    size_t shown = 0;
     if (scene_) {
       for (const auto& name : selection_) {
         const auto it = scene_->index.find(name);
@@ -4705,16 +4502,19 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     const bool fixed = node.kind == Kind::fixed && !node.exclusion;
     const bool timing = gate && !cfg_.worker_args.empty() && cfg_.explore_jobs && (node.movable || (fixed && cfg_.snapshot_available));
     const bool relax = timing && legalize_available_;
-    return std::format(R"({{"ok":true,"node":{},"operations":{{"screen":{},"move":{},"T1":{},"T2":{},"reason":"{}"}}}})",
-                       node_details_locked(size_t(i)), node.movable || fixed, gate && node.movable, timing, relax,
-                       !gate ? "evaluation needs a stable gate" : fixed ? "fixed pose changes require a frozen snapshot"
-                             : !node.movable ? "object is fixed" : !relax ? "relaxation unavailable at this gate" : "");
+    return std::format(R"({{"ok":true,"node":{},"operations":{{"screen":{},"move":{},"T1":{},"T2":{},"reason":"{}"}}}})", node_details_locked(size_t(i)),
+                       node.movable || fixed, gate && node.movable, timing, relax,
+                       !gate           ? "evaluation needs a stable gate"
+                       : fixed         ? "fixed pose changes require a frozen snapshot"
+                       : !node.movable ? "object is fixed"
+                       : !relax        ? "relaxation unavailable at this gate"
+                                       : "");
   }
 
   if (cmd == "evidence" || cmd == "leverage") {
     std::lock_guard lock(m_);
-    const bool      valid = frame_ && evaluated_frame_ == frame_->id && has_timing_ && !timing_est_;
-    std::string     path;
+    const bool valid = frame_ && evaluated_frame_ == frame_->id && has_timing_ && !timing_est_;
+    std::string path;
     if (valid) {
       for (const auto& pin : worst_path_) {
         path += std::format("{}\"{}\"", path.empty() ? "" : ",", esc(pin));
@@ -4722,21 +4522,18 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     }
     return std::format(
         R"({{"ok":true,"frame":{},"scope":"full_design","model":"{}","electrical_violations":{},"repair_advice":{},"worst_path":[{}],"endpoints":{}}})",
-        evaluated_frame_,
-        final_timing_model_.empty() ? "placement_rc" : final_timing_model_,
-        valid && electrical_violations_ >= 0 ? std::to_string(electrical_violations_) : "null",
-        repair_advice_locked(),
-        path,
+        evaluated_frame_, final_timing_model_.empty() ? "placement_rc" : final_timing_model_,
+        valid && electrical_violations_ >= 0 ? std::to_string(electrical_violations_) : "null", repair_advice_locked(), path,
         valid ? endpoint_report_ : "null");
   }
   if (cmd == "critical") {
     std::string bad;
-    const int   n = bounded("n", 25, 1, 500, bad);
+    const int n = bounded("n", 25, 1, 500, bad);
     if (!bad.empty()) {
       return err_json(bad);
     }
     std::unique_lock lk(m_);
-    const bool       archived = state_name_ == "done";
+    const bool archived = state_name_ == "done";
     if (!archived) {
       if (finished_ || failed_ || !scene_) {
         return err_json("timing is only available while the flow is running or paused inside it");
@@ -4745,10 +4542,10 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       if (crit_pending_) {
         return err_json("another critical query is still waiting for the flow");
       }
-      crit_request_.n         = n;
+      crit_request_.n = n;
       crit_request_.margin_ps = number("margin_ps", -1);
-      crit_pending_           = true;
-      const auto before       = crit_seq_;
+      crit_pending_ = true;
+      const auto before = crit_seq_;
       cv_.notify_all();
       if (!crit_cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return crit_seq_ != before || exit_.load(); })) {
         crit_pending_ = false;
@@ -4761,7 +4558,7 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
       return err_json(crit_error_);
     }
     std::vector<std::string> names;
-    std::string              cells;
+    std::string cells;
     for (size_t k = 0; k < crit_result_.size() && k < size_t(n); ++k) {
       const auto& [name, slack] = crit_result_[k];
       if (archived && number("margin_ps", -1) >= 0 && slack > crit_result_.front().second + number("margin_ps", -1)) {
@@ -4773,13 +4570,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
                            it == scene_->index.end() ? "" : esc(scene_->nodes[size_t(it->second)].master),
                            it != scene_->index.end() && scene_->nodes[size_t(it->second)].seq ? "true" : "false");
     }
-    const int id
-        = archived ? -1 : add_highlight_locked("critical", str("color", "#ff4d4d"), "", "critical", std::move(names), false);
-    return std::format(R"({{"ok":true,"id":{},"estimate":{},"frame":{},"wns_ps":{},"cells":[{}]}})",
-                       id,
-                       timing_est_,
-                       evaluated_frame_,
-                       num(stats_.wns_ps),
+    const int id = archived ? -1 : add_highlight_locked("critical", str("color", "#ff4d4d"), "", "critical", std::move(names), false);
+    return std::format(R"({{"ok":true,"id":{},"estimate":{},"frame":{},"wns_ps":{},"cells":[{}]}})", id, timing_est_, evaluated_frame_, num(stats_.wns_ps),
                        cells);
   }
 
@@ -4788,8 +4580,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   // lock, and with it the page and the flow, for minutes. It is compiled before the lock is taken. Backreferences
   // and lookaround do not exist in RE2 and are refused with its message.
   std::unique_ptr<RE2> re;
-  std::string          limit_error;
-  const int            limit = cmd == "find" ? bounded("limit", 50, 1, 1000, limit_error) : 15;
+  std::string limit_error;
+  const int limit = cmd == "find" ? bounded("limit", 50, 1, 1000, limit_error) : 15;
   if (!limit_error.empty()) {
     return err_json(limit_error);
   }
@@ -4819,14 +4611,14 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   }
   // The scene is immutable: scan it without the session lock. On a four-million-node design a scan is 100 ms or more, and
   // with the lock held every other client, the page and the flow's own publish waited behind it.
-  const auto scene_hold    = scene_;
+  const auto scene_hold = scene_;
   const auto selection_now = selection_;
   lk.unlock();
-  const auto&              s = *scene_hold;
+  const auto& s = *scene_hold;
   std::vector<std::string> names;
-  size_t                   matched = 0;
-  bool                     truncated = false;
-  std::string              regex_text = str("regex"), scope = str("scope", "all");
+  size_t matched = 0;
+  bool truncated = false;
+  std::string regex_text = str("regex"), scope = str("scope", "all");
   if (by_target) {
     // The shared way to name objects (gui_target.hpp). A find also sizes the set: its box and, with by=, what it is made of.
     const auto by = str("by");
@@ -4840,14 +4632,14 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
     if (resolved.scene != scene_hold) {
       return err_json("the frame changed while resolving the target; retry");
     }
-    matched          = resolved.nodes.size();
-    regex_text       = d["where"].IsString() ? str("where") : std::string("names");
-    scope            = "target";
+    matched = resolved.nodes.size();
+    regex_text = d["where"].IsString() ? str("where") : std::string("names");
+    scope = "target";
     const size_t cap = cmd != "find" ? kMaxNames : by.empty() || d.HasMember("limit") ? size_t(limit) : 0;
     std::map<std::string, size_t> groups;
     const bool placed = resolved.frame && resolved.frame->x.size() == s.nodes.size() && resolved.frame->y.size() == s.nodes.size();
-    Box        box{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-                   -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+    Box box{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
+            -std::numeric_limits<double>::infinity()};
     for (const int i : resolved.nodes) {
       const auto& n = s.nodes[size_t(i)];
       if (names.size() < cap) {
@@ -4883,7 +4675,8 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
         size_t rest = 0;
         for (size_t k = 0; k < order.size(); ++k) {
           if (k < 20) {
-            grouped += std::format(R"({}{{"key":"{}","count":{}}})", grouped.empty() ? "" : ",", esc(order[k].first.empty() ? "(none)" : order[k].first), order[k].second);
+            grouped += std::format(R"({}{{"key":"{}","count":{}}})", grouped.empty() ? "" : ",", esc(order[k].first.empty() ? "(none)" : order[k].first),
+                                   order[k].second);
           } else {
             rest += order[k].second;
           }
@@ -4983,13 +4776,13 @@ std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   std::string label = str("label", regex_text.empty() ? "highlight" : regex_text), color = str("color");
   if (color.empty()) {
     static const char* palette[] = {"#ffd23f", "#3ddc97", "#ff6b6b", "#4cc9f0", "#f78fb3", "#b794f6"};
-    color                        = palette[size_t(next_highlight_) % 6];
+    color = palette[size_t(next_highlight_) % 6];
   }
   if (!valid_color(color)) {
     return err_json("color must be #rgb, #rrggbb or a CSS colour name");
   }
   const size_t count = names.size();
-  const int    id    = add_highlight_locked(label, color, regex_text, scope, std::move(names), truncated);
+  const int id = add_highlight_locked(label, color, regex_text, scope, std::move(names), truncated);
   return std::format(R"({{"ok":true,"id":{},"label":"{}","color":"{}","count":{},"truncated":{},"sample":[{}]}})", id, esc(label), esc(color), count,
                      truncated ? "true" : "false", sample);
 }

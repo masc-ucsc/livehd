@@ -48,8 +48,8 @@ TEST(Function, PackedKernelsMatchScalarOraclesAcrossWordBoundaries) {
       formula.nodes.push_back({j % 2 ? Gate_formula::Kind::parallel : Gate_formula::Kind::series, last, last + 1});
     }
     formula.output_inverted = n % 2;
-    const auto expected     = truth(n, [&](auto x) { return eval(formula, x); });
-    Budget     packed{formula.nodes.size() * (expected.words.size() + 1)};
+    const auto expected = truth(n, [&](auto x) { return eval(formula, x); });
+    Budget packed{formula.nodes.size() * (expected.words.size() + 1)};
     const auto table = formula.evaluate_table(n, packed);
     ASSERT_TRUE(table);
     EXPECT_EQ(*table, expected);
@@ -69,7 +69,7 @@ TEST(Function, PackedKernelsMatchScalarOraclesAcrossWordBoundaries) {
             continue;
           }
           const auto lo = f.get(x), hi = f.get(x | (1U << j));
-          up   |= !lo && hi;
+          up |= !lo && hi;
           down |= lo && !hi;
         }
         if (up || down) {
@@ -79,7 +79,7 @@ TEST(Function, PackedKernelsMatchScalarOraclesAcrossWordBoundaries) {
           (up ? binate : negative) |= 1U << j;
         }
       }
-      Budget     work{1 + n * f.words.size()};
+      Budget work{1 + n * f.words.size()};
       const auto analysis = analyze_function(f, work);
       ASSERT_EQ(analysis.status, Status::feasible);
       EXPECT_EQ(analysis.support, support);
@@ -87,10 +87,10 @@ TEST(Function, PackedKernelsMatchScalarOraclesAcrossWordBoundaries) {
       EXPECT_EQ(analysis.binate, binate);
     }
 
-    const uint32_t phase  = 0xa55aU & ((1U << n) - 1);
-    const auto     f      = truth(n, [&](auto x) { return std::popcount(x ^ phase) >= int(n / 2); });
-    const auto     care   = truth(n, [](auto x) { return (x % 7) == 0; });
-    auto           scalar = truth(n, [&](auto x) { return f.get(x ^ phase) && care.get(x ^ phase); });
+    const uint32_t phase = 0xa55aU & ((1U << n) - 1);
+    const auto f = truth(n, [&](auto x) { return std::popcount(x ^ phase) >= int(n / 2); });
+    const auto care = truth(n, [](auto x) { return (x % 7) == 0; });
+    auto scalar = truth(n, [&](auto x) { return f.get(x ^ phase) && care.get(x ^ phase); });
     for (uint32_t j = 0; j < n; ++j) {
       for (uint32_t x = 0; x < (1U << n); ++x) {
         if (x & (1U << j)) {
@@ -99,7 +99,7 @@ TEST(Function, PackedKernelsMatchScalarOraclesAcrossWordBoundaries) {
       }
     }
     const auto completion = truth(n, [&](auto x) { return scalar.get(x ^ phase); });
-    Budget     work{(n + 16) * f.words.size()};
+    Budget work{(n + 16) * f.words.size()};
     const auto result = monotone_completion(f, care, phase, work);
     ASSERT_EQ(result.status, Status::feasible);
     EXPECT_EQ(result.table, completion);
@@ -109,7 +109,7 @@ TEST(Function, PackedKernelsMatchScalarOraclesAcrossWordBoundaries) {
 
 TEST(Function, PackedFormulaRejectsMalformedInputAndHonorsCancellation) {
   Gate_formula formula;
-  Budget       work{1000};
+  Budget work{1000};
   EXPECT_FALSE(formula.evaluate_table(0, work));
   formula.nodes.push_back({Gate_formula::Kind::literal, 0, 0, 6});
   EXPECT_FALSE(formula.evaluate_table(6, work));
@@ -125,7 +125,7 @@ TEST(Function, PackedFormulaRejectsMalformedInputAndHonorsCancellation) {
 
 TEST(Function, WideSupportAndNegativePhaseAreExact) {
   const auto t = truth(16, [](auto x) { return (x & 1) && !(x & (1U << 15)); });
-  Budget     work{3000000};
+  Budget work{3000000};
   const auto a = analyze_function(t, work);
   ASSERT_EQ(a.status, Status::feasible);
   EXPECT_EQ(a.support, 0x8001U);
@@ -143,7 +143,7 @@ TEST(Function, WideSupportAndNegativePhaseAreExact) {
 TEST(Function, EveryThreeVariableFunctionHasAnEquivalentRailNetwork) {
   for (uint32_t bits = 0; bits < 256; ++bits) {
     const auto t = truth(3, [bits](auto x) { return (bits >> x) & 1; });
-    Budget     work{200000};
+    Budget work{200000};
     const auto gate = synthesize_gate(t, {}, work);
     ASSERT_EQ(gate.status, Status::feasible) << bits << ':' << gate.reason;
     ASSERT_TRUE(gate.formula);
@@ -156,7 +156,7 @@ TEST(Function, EveryThreeVariableFunctionHasAnEquivalentRailNetwork) {
 
 TEST(Function, ParallelMetricUsesFactoredWidthNotDischargePaths) {
   const auto t = truth(4, [](auto x) { return (x & 3) && (x & 12); });
-  Budget     work{100000};
+  Budget work{100000};
   const auto gate = synthesize_gate(t, {8, 2, 2}, work);
   ASSERT_TRUE(gate.formula) << gate.reason;
   EXPECT_EQ(gate.cost.transistors, 4U);
@@ -169,13 +169,13 @@ TEST(Function, ParallelMetricUsesFactoredWidthNotDischargePaths) {
 
 TEST(Function, MixedRailsDoNotDoubleLogicalInputsOrImposeATransistorCeiling) {
   const auto parity = truth(4, [](auto x) { return (std::popcount(x) & 1) != 0; });
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto gate = synthesize_gate(parity, {4, 4, 10}, work);
   ASSERT_TRUE(gate.formula) << gate.reason;
   EXPECT_GT(gate.cost.transistors, 16U);
   EXPECT_EQ(gate.cost.positive & gate.cost.negative, 15U);
   EXPECT_EQ(std::popcount(gate.cost.support), 4);
-  Budget     small{100000};
+  Budget small{100000};
   const auto rejected = synthesize_gate(parity, {3, 4, 10}, small);
   EXPECT_FALSE(rejected.formula);
   EXPECT_EQ(rejected.reason, "logical input limit");
@@ -183,11 +183,11 @@ TEST(Function, MixedRailsDoNotDoubleLogicalInputsOrImposeATransistorCeiling) {
 
 TEST(Function, OversizedPhysicalNetworkAndExhaustionAreDifferentFromInvalidInput) {
   const auto parity = truth(3, [](auto x) { return (std::popcount(x) & 1) != 0; });
-  Budget     work{100000};
+  Budget work{100000};
   const auto no_fit = synthesize_gate(parity, {3, 1, 1}, work);
   EXPECT_FALSE(no_fit.formula);
   EXPECT_EQ(no_fit.status, Status::search_exhausted);  // heuristic, not a proof of impossibility
-  Budget     none{0};
+  Budget none{0};
   const auto exhausted = synthesize_gate(parity, {}, none);
   EXPECT_TRUE(exhausted.search_exhausted);
   EXPECT_FALSE(exhausted.formula);
@@ -198,12 +198,12 @@ TEST(Function, OversizedPhysicalNetworkAndExhaustionAreDifferentFromInvalidInput
 }
 
 TEST(Function, VerifiedIncumbentSurvivesLaterAdmissionFailure) {
-  const auto t      = truth(2, [](auto x) { return (x & 3) == 3; });
-  uint32_t   checks = 0;
-  Budget     work{100000};
+  const auto t = truth(2, [](auto x) { return (x & 3) == 3; });
+  uint32_t checks = 0;
+  Budget work{100000};
   work.admission_interval = 1;
-  work.admission          = [&]() { return ++checks < 65; };
-  const auto gate         = synthesize_gate(t, {}, work);
+  work.admission = [&]() { return ++checks < 65; };
+  const auto gate = synthesize_gate(t, {}, work);
   ASSERT_TRUE(gate.formula) << gate.reason;
   EXPECT_TRUE(gate.search_exhausted);
   EXPECT_EQ(gate.status, Status::feasible);
@@ -213,12 +213,12 @@ TEST(Function, VerifiedIncumbentSurvivesLaterAdmissionFailure) {
 }
 
 TEST(Function, DivisorImageRejectsConflictsAndRecordsUnreachableAssignments) {
-  const auto                     a    = truth(2, [](auto x) { return x & 1; });
-  const auto                     b    = truth(2, [](auto x) { return x & 2; });
-  const auto                     root = truth(2, [](auto x) { return (x & 3) != 0; });
+  const auto a = truth(2, [](auto x) { return x & 1; });
+  const auto b = truth(2, [](auto x) { return x & 2; });
+  const auto root = truth(2, [](auto x) { return (x & 3) != 0; });
   const std::vector<Truth_table> divisors{a, a.complement(), b};
-  Budget                         work{10000};
-  const auto                     derived = derive_divisor_function(root, divisors, work);
+  Budget work{10000};
+  const auto derived = derive_divisor_function(root, divisors, work);
   ASSERT_EQ(derived.status, Status::feasible);
   for (uint32_t d = 0; d < 8; ++d) {
     const bool reachable = ((d & 1) != 0) != ((d & 2) != 0);
@@ -234,11 +234,11 @@ TEST(Function, DivisorImageRejectsConflictsAndRecordsUnreachableAssignments) {
 }
 
 TEST(Function, DivisorConflictWitnessSeparatesOppositeRootAssignments) {
-  const auto       a = truth(3, [](auto x) { return x & 1; });
+  const auto a = truth(3, [](auto x) { return x & 1; });
   const std::array divisors{a};
   for (uint32_t bits = 0; bits < 256; ++bits) {
     const auto root = truth(3, [&](auto x) { return (bits >> x) & 1; });
-    Budget     work{10000};
+    Budget work{10000};
     const auto image = derive_divisor_function(root, divisors, work, true);
     if (image.status == Status::unsupported) {
       ASSERT_TRUE(image.conflict);
@@ -256,9 +256,9 @@ TEST(Function, DivisorConflictWitnessSeparatesOppositeRootAssignments) {
     }
   }
   const auto root = truth(3, [](auto x) { return x & 2; });
-  Budget     measured{1000};
+  Budget measured{1000};
   EXPECT_EQ(derive_divisor_function(root, divisors, measured).status, Status::unsupported);
-  Budget     limited{1000 - measured.remaining};
+  Budget limited{1000 - measured.remaining};
   const auto refused = derive_divisor_function(root, divisors, limited, true);
   EXPECT_EQ(refused.status, Status::search_exhausted);
   EXPECT_FALSE(refused.conflict);
@@ -284,10 +284,10 @@ TEST(Function, FormulaRejectsCyclesSharedTransistorsAndGarbage) {
 TEST(Function, EveryTwoInputPartialFunctionHasTheExactPhaseCompletionDecision) {
   for (uint32_t code = 0; code < 81; ++code) {
     Truth_table f(2), care(2);
-    auto        ternary = code;
+    auto ternary = code;
     for (uint32_t x = 0; x < 4; ++x) {
-      const auto value  = ternary % 3;
-      ternary          /= 3;
+      const auto value = ternary % 3;
+      ternary /= 3;
       care.set(x, value != 2);
       f.set(x, value == 1);
     }
@@ -306,7 +306,7 @@ TEST(Function, EveryTwoInputPartialFunctionHasTheExactPhaseCompletionDecision) {
         }
         exists |= matches;
       }
-      Budget     work{1000};
+      Budget work{1000};
       const auto c = monotone_completion(f, care, phase, work);
       ASSERT_EQ(c.status, exists ? Status::feasible : Status::unsupported) << code << ':' << phase;
       if (exists) {
@@ -321,9 +321,9 @@ TEST(Function, EveryTwoInputPartialFunctionHasTheExactPhaseCompletionDecision) {
 }
 
 TEST(Function, CareImageCanMakeXorMonotoneWithoutChangingReachableBehavior) {
-  const auto f    = truth(2, [](auto x) { return x == 1 || x == 2; });
+  const auto f = truth(2, [](auto x) { return x == 1 || x == 2; });
   const auto care = truth(2, [](auto x) { return x != 3; });
-  Budget     work{1000};
+  Budget work{1000};
   const auto completion = monotone_completion(f, care, 0, work);
   ASSERT_EQ(completion.status, Status::feasible);
   EXPECT_EQ(completion.table.words[0], 14U);  // OR, not full XOR
@@ -334,14 +334,14 @@ TEST(Function, CareImageCanMakeXorMonotoneWithoutChangingReachableBehavior) {
 TEST(Function, BoundedCompletionsPreserveEveryTwoInputPartialFunction) {
   for (uint32_t code = 0; code < 81; ++code) {
     Truth_table f(2), care(2);
-    auto        ternary = code;
+    auto ternary = code;
     for (uint32_t x = 0; x < 4; ++x) {
-      const auto value  = ternary % 3;
-      ternary          /= 3;
+      const auto value = ternary % 3;
+      ternary /= 3;
       care.set(x, value != 2);
       f.set(x, value == 1);
     }
-    Budget     work{10000};
+    Budget work{10000};
     const auto alternatives = function_completions(f, care, 4, work);
     ASSERT_EQ(alternatives.status, Status::feasible) << code;
     EXPECT_FALSE(alternatives.search_exhausted);
@@ -361,7 +361,7 @@ TEST(Function, BoundedCompletionsPreserveEveryTwoInputPartialFunction) {
     // Independently enumerate all total functions for the first (positive)
     // phase. Their intersection/union are the least/greatest completions.
     uint32_t least = 15, greatest = 0;
-    bool     exists = false;
+    bool exists = false;
     for (uint32_t bits = 0; bits < 16; ++bits) {
       bool valid = true;
       for (uint32_t x = 0; x < 4; ++x) {
@@ -373,20 +373,19 @@ TEST(Function, BoundedCompletionsPreserveEveryTwoInputPartialFunction) {
         }
       }
       if (valid) {
-        exists    = true;
-        least    &= bits;
+        exists = true;
+        least &= bits;
         greatest |= bits;
       }
     }
-    std::vector<uint32_t> expected{static_cast<uint32_t>(f.words[0] & care.words[0]),
-                                   static_cast<uint32_t>((f.words[0] | ~care.words[0]) & 15)};
+    std::vector<uint32_t> expected{static_cast<uint32_t>(f.words[0] & care.words[0]), static_cast<uint32_t>((f.words[0] | ~care.words[0]) & 15)};
     if (exists) {
       expected.push_back(least);
       expected.push_back(greatest);
     }
     std::sort(expected.begin(), expected.end());
     expected.erase(std::unique(expected.begin(), expected.end()), expected.end());
-    const auto            first_phase = function_completions(f, care, 1, work);
+    const auto first_phase = function_completions(f, care, 1, work);
     std::vector<uint32_t> actual;
     for (const auto& table : first_phase.tables) {
       actual.push_back(static_cast<uint32_t>(table.words[0]));
@@ -399,10 +398,10 @@ TEST(Function, BoundedCompletionsPreserveEveryTwoInputPartialFunction) {
 TEST(Function, CareCompletionRescuesPhysicalLimitsAndRetainsIncumbentsOnExhaustion) {
   // Reachable codes 0,1,2 select cofactors 0,r,1. Code 3 never occurs.
   Truth_table f(3), care(3);
-  f.words[0]    = 0x64;
+  f.words[0] = 0x64;
   care.words[0] = 0x77;
   const Gate_constraints gates{3, 2, 2};
-  Budget                 work{1000000};
+  Budget work{1000000};
   EXPECT_FALSE(synthesize_gate(f, gates, work).formula);
   const auto alternatives = function_completions(f, care, 8, work);
   ASSERT_EQ(alternatives.status, Status::feasible);
@@ -418,7 +417,7 @@ TEST(Function, CareCompletionRescuesPhysicalLimitsAndRetainsIncumbentsOnExhausti
     }
   }
   EXPECT_TRUE(rescued);
-  Budget     limited{12};
+  Budget limited{12};
   const auto partial = function_completions(f, care, 8, limited);
   EXPECT_EQ(partial.status, Status::feasible);
   EXPECT_TRUE(partial.search_exhausted);
@@ -440,7 +439,7 @@ TEST(Function, RedundantConsensusCubeCannotBlockALegalDivisor) {
     const bool a = x & 1, b = x & 2, c = x & 4;
     return !((!a && !c) || (a && b));
   });
-  Budget     work{100000};
+  Budget work{100000};
   const auto result = synthesize_gate(f, {3, 2, 2}, work);
   ASSERT_TRUE(result.formula) << result.reason;
   EXPECT_EQ(result.cost.transistors, 4U);
@@ -453,7 +452,7 @@ TEST(Function, SignedCompletionAlternativesExposeInputsHiddenByZeroAndOneFills) 
   f.set(3, true);
   care.set(0, true);
   care.set(3, true);
-  Budget     work{10000};
+  Budget work{10000};
   const auto result = function_completions(f, care, 4, work);
   ASSERT_EQ(result.status, Status::feasible);
   EXPECT_EQ(result.phases, 4U);
@@ -477,12 +476,12 @@ TEST(Function, PositivePolarityNeverReturnsOutputInverted) {
   // functions (AND3), so the filter is not vacuous on this family.
   for (const auto stack : {4U, 2U}) {
     const Gate_constraints constraints{8, stack, 10};
-    uint32_t               inverted = 0, refused = 0;
+    uint32_t inverted = 0, refused = 0;
     for (uint32_t bits = 0; bits < 256; ++bits) {
       const auto t = truth(3, [bits](auto x) { return (bits >> x) & 1; });
-      Budget     work{200000};
+      Budget work{200000};
       const auto logical = synthesize_gate(t, constraints, work);
-      const auto gate    = synthesize_gate(t, constraints, work, positive);
+      const auto gate = synthesize_gate(t, constraints, work, positive);
       if (!logical.formula) {
         EXPECT_FALSE(gate.formula) << bits;  // the filter never widens the legal set
         continue;
@@ -517,13 +516,13 @@ TEST(Function, PositivePolarityAnd5ExceedsStack) {
   // AND5 is logically legal through the parallel !Q realization, but a
   // positive-output network needs a series stack of five devices.
   const auto and5 = truth(5, [](auto x) { return x == 31; });
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto logical = synthesize_gate(and5, {}, work);
   ASSERT_TRUE(logical.formula) << logical.reason;
   EXPECT_TRUE(logical.formula->output_inverted);
   EXPECT_EQ(logical.cost.stack, 1U);
   Function_search_limits positive;
-  positive.output     = Output_polarity::positive;
+  positive.output = Output_polarity::positive;
   const auto physical = synthesize_gate(and5, {}, work, positive);
   EXPECT_FALSE(physical.formula);
   EXPECT_FALSE(work.exhausted);
@@ -538,7 +537,7 @@ TEST(Function, PositivePolarityAnd5ExceedsStack) {
 TEST(Function, RailsFollowVariableOrderPositiveBeforeNegative) {
   // (a & !b) | (!a & c): a binate, b negative only, c positive only.
   const auto f = truth(3, [](auto x) { return ((x & 1) && !(x & 2)) || (!(x & 1) && (x & 4)); });
-  Budget     work{100000};
+  Budget work{100000};
   const auto gate = synthesize_gate(f, {}, work);
   ASSERT_TRUE(gate.formula) << gate.reason;
   const auto rails = gate_rails(gate.cost, 3);

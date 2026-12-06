@@ -22,12 +22,12 @@ std::string read(const std::string& path) {
 
 int main(int argc, char** argv) {
   try {
-    std::string                         def, sdc, rc, spef, wire_rc, main_liberty, clock_layers;
-    std::vector<std::string>            lefs;
-    bool                                use_def_clock_nets = false;
+    std::string def, sdc, rc, spef, wire_rc, main_liberty, clock_layers;
+    std::vector<std::string> lefs;
+    bool use_def_clock_nets = false;
     livehd::timing::fast::Report_inputs inputs;
-    inputs.corner_name         = "typ";
-    inputs.time_unit_ps        = 1;
+    inputs.corner_name = "typ";
+    inputs.time_unit_ps = 1;
     inputs.physical_clock_tree = true;
     for (int i = 1; i < argc; ++i) {
       const std::string_view option = argv[i];
@@ -74,7 +74,7 @@ int main(int argc, char** argv) {
     }
     inputs.sdc_text = read(sdc);
     const auto tech = livehd::physical::read_lef(lefs);
-    auto       fp   = livehd::physical::read_def_snapshot(def, &tech);
+    auto fp = livehd::physical::read_def_snapshot(def, &tech);
     // Physical-only spacers, well taps and endcaps carry only supplies. Their absence from Liberty
     // is expected in a routed DEF; keep every component with a signal pin.
     std::erase_if(fp.components, [&](const auto& cell) {
@@ -83,19 +83,18 @@ int main(int argc, char** argv) {
              && std::ranges::all_of(m.pins, [](const auto& p) { return p.second.use == "POWER" || p.second.use == "GROUND"; });
     });
     hhds::GraphLibrary library;
-    auto               graph = livehd::physical::mapped_graph(library, fp, tech, nullptr, use_def_clock_nets);
+    auto graph = livehd::physical::mapped_graph(library, fp, tech, nullptr, use_def_clock_nets);
     std::shared_ptr<const livehd::physical::Parasitics> parasitics;
     if (int(!rc.empty()) + int(!spef.empty()) + int(!wire_rc.empty()) > 1) {
       throw std::invalid_argument("select one parasitic input");
     }
     if (!wire_rc.empty()) {
-      const auto wire
-          = livehd::placement::technology_net_wire_rc(tech, main_liberty, wire_rc, -1, -1, 1, inputs.liberty_text, clock_layers);
+      const auto wire = livehd::placement::technology_net_wire_rc(tech, main_liberty, wire_rc, -1, -1, 1, inputs.liberty_text, clock_layers);
       inputs.parasitic_model = "placement_steiner";
       parasitics = std::make_shared<livehd::physical::Parasitics>(livehd::placement::estimate_floorplan_rc(fp, tech, wire));
     } else if (!spef.empty()) {
       inputs.parasitic_model = "extracted_spef";
-      parasitics             = std::make_shared<livehd::physical::Parasitics>(livehd::physical::clock_report_spef(spef, fp, tech));
+      parasitics = std::make_shared<livehd::physical::Parasitics>(livehd::physical::clock_report_spef(spef, fp, tech));
     } else if (!rc.empty()) {
       parasitics = std::make_shared<livehd::physical::Parasitics>(livehd::physical::deserialize_parasitics_exact(read(rc)));
     }

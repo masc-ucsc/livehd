@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "lhd_compile_cache.hpp"
 
@@ -64,57 +64,57 @@ namespace fs = std::filesystem;
 namespace {
 
 struct Source_unit {
-  std::string              name;
-  std::string              path;      // user-tree path used in SourceIds
-  std::string              abs_path;  // read-only resolver identity
-  std::string              bytes;     // the hermetic per-run snapshot
+  std::string name;
+  std::string path;      // user-tree path used in SourceIds
+  std::string abs_path;  // read-only resolver identity
+  std::string bytes;     // the hermetic per-run snapshot
   std::vector<std::string> imports;
   std::map<std::string, std::string> import_bindings;
-  uint64_t                 semantic_hash{0};
-  uint64_t                 interface_hash{0};
-  bool                     exact_snapshot_match{false};
-  bool                     snapshot_unavailable{false};
-  bool                     exact_prior_match{false};
-  bool                     exact_interface_match{false};
-  std::string              snapshot_file;
-  std::shared_ptr<Lnast>   lnast;
+  uint64_t semantic_hash{0};
+  uint64_t interface_hash{0};
+  bool exact_snapshot_match{false};
+  bool snapshot_unavailable{false};
+  bool exact_prior_match{false};
+  bool exact_interface_match{false};
+  std::string snapshot_file;
+  std::shared_ptr<Lnast> lnast;
 };
 
 struct Prior_unit {
-  uint64_t                 semantic_hash{0};
-  uint64_t                 interface_hash{0};
-  std::string              snapshot_file;
-  std::string              path;
+  uint64_t semantic_hash{0};
+  uint64_t interface_hash{0};
+  std::string snapshot_file;
+  std::string path;
   std::vector<std::string> imports;
   std::map<std::string, std::string> import_bindings;
 };
 
 struct Prior_cache {
-  bool                                          compatible{false};
-  std::map<std::string, Prior_unit>             units;
+  bool compatible{false};
+  std::map<std::string, Prior_unit> units;
   std::map<std::string, std::shared_ptr<Lnast>> lnasts;
 };
 
 struct Graph_row {
-  std::string              name;
-  std::string              owner;
-  std::string              unit_key;
-  uint64_t                 interface_hash{0};
-  bool                     has_body{false};
-  bool                     snapshot_local{false};
-  uint64_t                 h0{0};
-  uint64_t                 h1{0};
+  std::string name;
+  std::string owner;
+  std::string unit_key;
+  uint64_t interface_hash{0};
+  bool has_body{false};
+  bool snapshot_local{false};
+  uint64_t h0{0};
+  uint64_t h1{0};
   std::vector<std::string> inlined;
   // A module the storing compile held (var.graphs), not merely one a shared
   // library also holds: only these are this design's to restore. Set by the
   // store and carried by the inventory; graph_rows cannot derive it.
-  bool                     design{false};
+  bool design{false};
 };
 
 struct Artifact_file {
   std::string path;
-  uint64_t    size{0};
-  int64_t     mtime{0};
+  uint64_t size{0};
+  int64_t mtime{0};
 };
 
 // A diagnostic the GRAPH PIPELINE produced, carried with the generation so a
@@ -276,20 +276,19 @@ void write_diag(W& w, const livehd::diag::Diagnostic& d) {
 
 std::optional<livehd::diag::Diagnostic> read_diag(const rapidjson::Value& v) {
   const auto str = [&](const char* k) { return v.HasMember(k) && v[k].IsString(); };
-  if (!v.IsObject() || !str("severity") || !str("pass") || !str("code") || !str("category") || !str("message") || !str("hint")
-      || !v.HasMember("span") || !v.HasMember("see") || !v["see"].IsArray() || !v.HasMember("notes") || !v["notes"].IsArray()
-      || !v.HasMember("deferred") || !v["deferred"].IsBool() || !str("verdict") || !str("engine") || !v.HasMember("duration_ms")
-      || !v["duration_ms"].IsInt64() || !v.HasMember("attrs") || !v["attrs"].IsArray()) {
+  if (!v.IsObject() || !str("severity") || !str("pass") || !str("code") || !str("category") || !str("message") || !str("hint") || !v.HasMember("span")
+      || !v.HasMember("see") || !v["see"].IsArray() || !v.HasMember("notes") || !v["notes"].IsArray() || !v.HasMember("deferred") || !v["deferred"].IsBool()
+      || !str("verdict") || !str("engine") || !v.HasMember("duration_ms") || !v["duration_ms"].IsInt64() || !v.HasMember("attrs") || !v["attrs"].IsArray()) {
     return std::nullopt;
   }
   livehd::diag::Diagnostic d;
-  const auto               sev = severity_from(v["severity"].GetString());
+  const auto sev = severity_from(v["severity"].GetString());
   if (!sev) {
     return std::nullopt;
   }
   d.severity = *sev;
-  d.pass     = v["pass"].GetString();
-  d.code     = v["code"].GetString();
+  d.pass = v["pass"].GetString();
+  d.code = v["code"].GetString();
   d.category = v["category"].GetString();
   // Sink::emit debug-asserts the pinned category vocabulary, so a damaged
   // generation must be REFUSED here rather than abort the process on replay.
@@ -297,7 +296,7 @@ std::optional<livehd::diag::Diagnostic> read_diag(const rapidjson::Value& v) {
     return std::nullopt;
   }
   d.message = v["message"].GetString();
-  d.hint    = v["hint"].GetString();
+  d.hint = v["hint"].GetString();
   auto span = read_span(v["span"]);
   if (!span) {
     return std::nullopt;
@@ -319,13 +318,12 @@ std::optional<livehd::diag::Diagnostic> read_diag(const rapidjson::Value& v) {
     }
     d.notes.push_back(livehd::diag::Note{note["message"].GetString(), std::move(*note_span)});
   }
-  d.deferred    = v["deferred"].GetBool();
-  d.verdict     = v["verdict"].GetString();
-  d.engine      = v["engine"].GetString();
+  d.deferred = v["deferred"].GetBool();
+  d.verdict = v["verdict"].GetString();
+  d.engine = v["engine"].GetString();
   d.duration_ms = v["duration_ms"].GetInt64();
   for (const auto& attr : v["attrs"].GetArray()) {
-    if (!attr.IsObject() || !attr.HasMember("key") || !attr["key"].IsString() || !attr.HasMember("value")
-        || !attr["value"].IsString()) {
+    if (!attr.IsObject() || !attr.HasMember("key") || !attr["key"].IsString() || !attr.HasMember("value") || !attr["value"].IsString()) {
       return std::nullopt;
     }
     d.attrs.emplace_back(attr["key"].GetString(), attr["value"].GetString());
@@ -334,7 +332,7 @@ std::optional<livehd::diag::Diagnostic> read_diag(const rapidjson::Value& v) {
 }
 
 struct Stored_diag {
-  std::string              owner;
+  std::string owner;
   livehd::diag::Diagnostic diagnostic;
 };
 
@@ -342,7 +340,7 @@ struct Stored_diag {
 // lifted loop body; its graph shares its name): its lnast_order position and
 // the trees whose call sites minted it (Lnast::get_minters).
 struct Stored_mint {
-  size_t                   index{0};
+  size_t index{0};
   std::vector<std::string> minters;
 };
 
@@ -350,19 +348,19 @@ struct Stored_mint {
 // and its source interface hash, as they were when the generation was stored.
 struct Stored_unit {
   std::string key;
-  uint64_t    interface_hash{0};
+  uint64_t interface_hash{0};
 };
 
 struct Graph_inventory {
-  std::string                        closure_key;
-  bool                               whole_design_only{false};
+  std::string closure_key;
+  bool whole_design_only{false};
   std::map<std::string, Stored_unit> units;
-  std::vector<std::string>           lnast_order;
+  std::vector<std::string> lnast_order;
   std::optional<std::vector<size_t>> test_units;
-  std::vector<Stored_mint>           mints;
-  std::vector<Graph_row>             rows;
-  std::vector<Artifact_file>         artifact_files;
-  std::vector<Stored_diag>           pipeline_diags;
+  std::vector<Stored_mint> mints;
+  std::vector<Graph_row> rows;
+  std::vector<Artifact_file> artifact_files;
+  std::vector<Stored_diag> pipeline_diags;
 };
 
 // Re-emit a generation's stored pipeline records. Only legal when the restore
@@ -377,18 +375,15 @@ void replay_pipeline_diags(const Graph_inventory& inventory, const std::set<std:
   }
 }
 
-std::string            lnast_unit_dir(std::string_view snapshot_file);
-std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_view expected_name,
-                                          std::optional<uint64_t> expected_hash = {});
+std::string lnast_unit_dir(std::string_view snapshot_file);
+std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_view expected_name, std::optional<uint64_t> expected_hash = {});
 
 uint64_t hash_bytes(std::string_view text) { return lh::woothash64(text.data(), text.size(), 1021); }
 
 std::string slurp(const std::string& path) {
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs.is_open()) {
-    throw Lhd_error{"missing_file",
-                    std::format("could not read Pyrope source {}", path),
-                    "check the import path and file permissions"};
+    throw Lhd_error{"missing_file", std::format("could not read Pyrope source {}", path), "check the import path and file permissions"};
   }
   ifs.seekg(0, std::ios::end);
   const auto end = ifs.tellg();
@@ -444,7 +439,7 @@ File_compare compare_file_bytes(const std::string& path, std::string_view bytes)
   }
   ifs.seekg(0, std::ios::beg);
   std::array<char, 64 * 1024> chunk;
-  size_t                      offset = 0;
+  size_t offset = 0;
   while (offset < bytes.size()) {
     const auto count = std::min(chunk.size(), bytes.size() - offset);
     ifs.read(chunk.data(), static_cast<std::streamsize>(count));
@@ -463,8 +458,8 @@ std::string normalized_user_path(std::string_view p) { return fs::path(p).lexica
 
 using Dependents = std::map<std::string, std::set<std::string>>;
 
-std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, const Eprp_var& var, const Prior_cache* prior,
-                                         const std::string& scope, Dependents& importers) {
+std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, const Eprp_var& var, const Prior_cache* prior, const std::string& scope,
+                                         Dependents& importers) {
   if (seeds.empty()) {
     return {};
   }
@@ -485,13 +480,12 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
       root = parent;
     }
   }
-  const auto name_of = [&](const std::string& path) {
-    return fs::path(livehd::prp_import::abspath_of(path)).lexically_relative(root).replace_extension().generic_string();
-  };
+  const auto name_of
+      = [&](const std::string& path) { return fs::path(livehd::prp_import::abspath_of(path)).lexically_relative(root).replace_extension().generic_string(); };
 
   // Seeds in CLI order, then one sorted breadth of local imports at a time.
-  std::vector<std::string>                     pending;
-  std::set<std::string>                        scheduled;
+  std::vector<std::string> pending;
+  std::set<std::string> scheduled;
   std::map<std::string, std::set<std::string>> seed_by_stem;
   for (const auto& path : seeds) {
     const auto name = name_of(path);
@@ -511,20 +505,20 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
   while (!pending.empty()) {
     std::map<std::string, std::string> next;
     for (const auto& path : pending) {
-      const auto  name = name_of(path);
-      const auto  abs  = livehd::prp_import::abspath_of(path);
+      const auto name = name_of(path);
+      const auto abs = livehd::prp_import::abspath_of(path);
       Source_unit unit;
-      unit.name     = name;
-      unit.path     = normalized_user_path(path);
+      unit.name = name;
+      unit.path = normalized_user_path(path);
       unit.abs_path = abs;
-      unit.bytes    = slurp(path);
+      unit.bytes = slurp(path);
       if (prior != nullptr) {
         const auto old = prior->units.find(unit.name);
         if (old != prior->units.end() && old->second.path == unit.path) {
           const auto comparison = compare_file_bytes(scope + "/pyrope/" + old->second.snapshot_file, unit.bytes);
           if (comparison == File_compare::equal) {
             unit.exact_snapshot_match = true;
-            unit.imports              = old->second.imports;
+            unit.imports = old->second.imports;
           } else {
             if (comparison == File_compare::unavailable) {
               unit.snapshot_unavailable = true;
@@ -532,7 +526,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
             // An edit that deletes or renames the last template leaves bytes that
             // no longer look templated, yet importers expanded the old text.
             std::error_code old_ec;
-            const auto  old_snapshot = scope + "/pyrope/" + old->second.snapshot_file;
+            const auto old_snapshot = scope + "/pyrope/" + old->second.snapshot_file;
             if (fs::is_regular_file(old_snapshot, old_ec) && !old_ec) {
               const auto old_bytes = slurp(old_snapshot);
               if (prp_type_alias::might_have_templates(old_bytes)) {
@@ -559,7 +553,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
           continue;
         }
         const auto candidates = livehd::prp_import::candidates(raw);
-        const auto bind       = [&](const std::string& candidate, const std::string& target) {
+        const auto bind = [&](const std::string& candidate, const std::string& target) {
           if (candidate != target) {
             unit.import_bindings.emplace(raw, target + raw.substr(candidate.size()));
           }
@@ -615,10 +609,11 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
     for (auto& unit : out) {
       by_name.emplace(unit.name, &unit);
     }
-    std::set<std::string>    dirty;
+    std::set<std::string> dirty;
     std::vector<std::string> work;
     for (const auto& unit : out) {
-      if (!unit.exact_snapshot_match && (had_templates.contains(unit.name) || prp_type_alias::might_have_templates(unit.bytes)) && dirty.insert(unit.name).second) {
+      if (!unit.exact_snapshot_match && (had_templates.contains(unit.name) || prp_type_alias::might_have_templates(unit.bytes))
+          && dirty.insert(unit.name).second) {
         work.push_back(unit.name);
       }
     }
@@ -649,8 +644,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
       by_name.emplace(unit.name, &unit);
     }
     for (const auto& unit : out) {
-      if (unit.exact_snapshot_match
-          || (!had_combs.contains(unit.name) && unit.bytes.find("comb") == std::string::npos)) {
+      if (unit.exact_snapshot_match || (!had_combs.contains(unit.name) && unit.bytes.find("comb") == std::string::npos)) {
         continue;
       }
       const auto it = importers.find(unit.name);
@@ -773,7 +767,7 @@ void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<s
   // Child 0 of an if is the first condition (the surrounding context); every
   // later child is an arm or a later condition, hence conditionally reached.
   const bool branches = Lnast_ntype::is_if(type) || Lnast_ntype::is_unique_if(type);
-  size_t     ordinal  = 0;
+  size_t ordinal = 0;
   for (const auto& c : ln.children(nid)) {
     clear_flood_shape_walk(ln, c, out, guarded || (branches && ordinal != 0));
     ++ordinal;
@@ -826,9 +820,8 @@ struct Unit_match {
 
 // An interface edit crosses the scanner's reverse import edges. A body-only
 // edit crosses the edges legalize actually inlined.
-std::vector<std::string> clean_units(const std::vector<Source_unit>& units, const std::map<std::string, Unit_match>& match,
-                                     size_t reference_units, const Dependents& imports, const Dependents& inlined,
-                                     const std::set<std::string>& clear_roots = {}) {
+std::vector<std::string> clean_units(const std::vector<Source_unit>& units, const std::map<std::string, Unit_match>& match, size_t reference_units,
+                                     const Dependents& imports, const Dependents& inlined, const std::set<std::string>& clear_roots = {}) {
   if (reference_units != units.size() || match.size() != units.size()) {
     // The current edges cannot describe an exporter that left the closure.
     return {};
@@ -914,10 +907,10 @@ std::string diagnostic_owner(const livehd::diag::Diagnostic& diagnostic, const P
     if (raw.empty()) {
       return std::string{};
     }
-    const auto  file = fs::path(raw).lexically_normal();
+    const auto file = fs::path(raw).lexically_normal();
     std::string exact;
     std::string basename;
-    bool        basename_ambiguous = false;
+    bool basename_ambiguous = false;
     for (const auto& [name, unit] : current.units) {
       const auto candidate = fs::path(unit.path).lexically_normal();
       if (candidate == file) {
@@ -968,10 +961,8 @@ std::string scope_name(const Options& opts, const std::vector<std::string>& seed
 }
 
 std::string context_descriptor(const Options& opts) {
-  std::string text = std::format("top={}|pipeline=cprop[{}],bitwidth|formal_preflight={}",
-                                  opts.top,
-                                  cprop_engine_descriptor(opts),
-                                  opts.compile_formal_preflight);
+  std::string text
+      = std::format("top={}|pipeline=cprop[{}],bitwidth|formal_preflight={}", opts.top, cprop_engine_descriptor(opts), opts.compile_formal_preflight);
   // Keep opt-in optimized graphs separate from unoptimized source compiles.
   text += std::format("|satopt={}", satopt_during_compile(opts));
   // lhd sim --set sim.fluid.jitter: the generated fflop mods carry the random hold (Prp2lnast::Sim_fluid_jitter, set
@@ -1052,9 +1043,7 @@ std::string lg_design_id(const Options& opts, const std::string& lib_path) {
   if (!lib.has_filename()) {
     lib = lib.parent_path();  // `lg:L/`
   }
-  const auto rel = [&lib](const std::string& p) {
-    return fs::path(livehd::prp_import::abspath_of(p)).lexically_relative(lib).generic_string();
-  };
+  const auto rel = [&lib](const std::string& p) { return fs::path(livehd::prp_import::abspath_of(p)).lexically_relative(lib).generic_string(); };
   std::vector<std::string> parts;
   for (const auto& f : opts.files) {
     parts.push_back(std::format("src:{}", rel(f)));
@@ -1079,14 +1068,14 @@ std::string lg_design_id(const Options& opts, const std::string& lib_path) {
 // is claimed for others.
 Lg_owners read_lg_owners(const std::string& lib_path) {
   Lg_owners owners;
-  auto      text = try_slurp((fs::path(lib_path) / kLgOwnersFile).string());
+  auto text = try_slurp((fs::path(lib_path) / kLgOwnersFile).string());
   if (!text) {
     return owners;
   }
   rapidjson::Document doc;
   doc.Parse(text->data(), text->size());
-  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("schema_version") || !doc["schema_version"].IsInt()
-      || doc["schema_version"].GetInt() != 2 || !doc.HasMember("designs") || !doc["designs"].IsArray()) {
+  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("schema_version") || !doc["schema_version"].IsInt() || doc["schema_version"].GetInt() != 2
+      || !doc.HasMember("designs") || !doc["designs"].IsArray()) {
     return owners;
   }
   const auto names = [](const rapidjson::Value& array, std::set<std::string>& out) {
@@ -1099,8 +1088,8 @@ Lg_owners read_lg_owners(const std::string& lib_path) {
     return true;
   };
   for (const auto& d : doc["designs"].GetArray()) {
-    if (!d.IsObject() || !d.HasMember("design") || !d["design"].IsString() || !d.HasMember("roots") || !d["roots"].IsArray()
-        || !d.HasMember("modules") || !d["modules"].IsArray()) {
+    if (!d.IsObject() || !d.HasMember("design") || !d["design"].IsString() || !d.HasMember("roots") || !d["roots"].IsArray() || !d.HasMember("modules")
+        || !d["modules"].IsArray()) {
       return {};
     }
     auto& record = owners[d["design"].GetString()];
@@ -1112,9 +1101,9 @@ Lg_owners read_lg_owners(const std::string& lib_path) {
 }
 
 void write_lg_owners(const std::string& lib_path, const Lg_owners& owners) {
-  rapidjson::StringBuffer                    sb;
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
-  const auto                                 names = [&w](const char* key, const std::set<std::string>& set) {
+  const auto names = [&w](const char* key, const std::set<std::string>& set) {
     w.Key(key);
     w.StartArray();
     for (const auto& m : set) {
@@ -1150,30 +1139,28 @@ void write_lg_owners(const std::string& lib_path, const Lg_owners& owners) {
 
 Prior_cache load_prior(const std::string& scope, const std::string& context) {
   Prior_cache prior;
-  auto        text = try_slurp(scope + "/inventory.json");
+  auto text = try_slurp(scope + "/inventory.json");
   if (!text) {
     return prior;
   }
   rapidjson::Document doc;
   doc.Parse(text->data(), text->size());
-  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("schema_version") || !doc["schema_version"].IsInt()
-      || doc["schema_version"].GetInt() != 5 || !doc.HasMember("code_salt") || !doc["code_salt"].IsUint64()
-      || doc["code_salt"].GetUint64() != livehd::kCompileSrcSalt || !doc.HasMember("context") || !doc["context"].IsString()
-      || context != doc["context"].GetString() || !doc.HasMember("units") || !doc["units"].IsArray()) {
+  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("schema_version") || !doc["schema_version"].IsInt() || doc["schema_version"].GetInt() != 5
+      || !doc.HasMember("code_salt") || !doc["code_salt"].IsUint64() || doc["code_salt"].GetUint64() != livehd::kCompileSrcSalt || !doc.HasMember("context")
+      || !doc["context"].IsString() || context != doc["context"].GetString() || !doc.HasMember("units") || !doc["units"].IsArray()) {
     return prior;
   }
   for (const auto& u : doc["units"].GetArray()) {
-    if (!u.IsObject() || !u.HasMember("name") || !u["name"].IsString() || !u.HasMember("semantic_hash")
-        || !u["semantic_hash"].IsUint64() || !u.HasMember("interface_hash") || !u["interface_hash"].IsUint64()
-        || !u.HasMember("snapshot") || !u["snapshot"].IsString() || !u.HasMember("path") || !u["path"].IsString()
-        || !u.HasMember("imports") || !u["imports"].IsArray()) {
+    if (!u.IsObject() || !u.HasMember("name") || !u["name"].IsString() || !u.HasMember("semantic_hash") || !u["semantic_hash"].IsUint64()
+        || !u.HasMember("interface_hash") || !u["interface_hash"].IsUint64() || !u.HasMember("snapshot") || !u["snapshot"].IsString() || !u.HasMember("path")
+        || !u["path"].IsString() || !u.HasMember("imports") || !u["imports"].IsArray()) {
       return {};
     }
     Prior_unit unit;
-    unit.semantic_hash  = u["semantic_hash"].GetUint64();
+    unit.semantic_hash = u["semantic_hash"].GetUint64();
     unit.interface_hash = u["interface_hash"].GetUint64();
-    unit.snapshot_file  = u["snapshot"].GetString();
-    unit.path           = u["path"].GetString();
+    unit.snapshot_file = u["snapshot"].GetString();
+    unit.path = u["path"].GetString();
     for (const auto& import : u["imports"].GetArray()) {
       if (!import.IsString()) {
         return {};
@@ -1199,7 +1186,7 @@ Prior_cache load_prior(const std::string& scope, const std::string& context) {
 }
 
 void write_inventory(const std::string& path, const std::string& context, const std::vector<Source_unit>& units) {
-  rapidjson::StringBuffer                    sb;
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   w.StartObject();
   w.Key("schema_version");
@@ -1258,7 +1245,7 @@ void collect_stale_temps(const fs::path& dir) {
   std::error_code ec;
   for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
     const auto name = it->path().filename().string();
-    auto       pos  = name.rfind(".new.");
+    auto pos = name.rfind(".new.");
     if (pos == std::string::npos) {
       pos = name.rfind(".old.");
     }
@@ -1334,14 +1321,14 @@ void materialize_kept_bodies(hhds::GraphLibrary& dst, const std::vector<Graph_ro
 
 std::vector<std::string> graph_inlined_callees(const hhds::Graph& graph) {
   std::vector<std::string> out;
-  auto                     attr = graph.get_input_node().attr(livehd::attrs::legalize_inlined);
+  auto attr = graph.get_input_node().attr(livehd::attrs::legalize_inlined);
   if (!attr.has()) {
     return out;
   }
   std::string_view encoded = attr.get();
   while (!encoded.empty()) {
-    const auto end  = encoded.find('\n');
-    auto       name = encoded.substr(0, end);
+    const auto end = encoded.find('\n');
+    auto name = encoded.substr(0, end);
     if (!name.empty()) {
       out.emplace_back(name);
     }
@@ -1356,9 +1343,9 @@ std::vector<std::string> graph_inlined_callees(const hhds::Graph& graph) {
 }
 
 std::vector<Graph_row> graph_rows(hhds::GraphLibrary& lib, const Result& res, bool& digestable) {
-  std::vector<Graph_row>                                            rows;
+  std::vector<Graph_row> rows;
   absl::flat_hash_map<hhds::Gid, livehd::semdiff::Canonical_digest> digest_memo;
-  auto                                                              resolver = [&](hhds::Gid gid) -> hhds::Graph* {
+  auto resolver = [&](hhds::Gid gid) -> hhds::Graph* {
     if (!lib.has_graph(gid)) {
       return nullptr;
     }
@@ -1371,13 +1358,13 @@ std::vector<Graph_row> graph_rows(hhds::GraphLibrary& lib, const Result& res, bo
       continue;
     }
     Graph_row row;
-    row.name           = std::string(io->get_name());
-    row.owner          = owner_of(row.name, res);
-    row.unit_key       = key_of(row.owner, res);
+    row.name = std::string(io->get_name());
+    row.owner = owner_of(row.name, res);
+    row.unit_key = key_of(row.owner, res);
     row.interface_hash = graph_interface_hash(*io);
-    row.has_body       = lib.has_graph(gid);
+    row.has_body = lib.has_graph(gid);
     if (row.has_body) {
-      auto graph  = lib.get_graph(gid);
+      auto graph = lib.get_graph(gid);
       // One memo for the whole library is load-bearing: the per-call overload
       // re-walks every shared child once per root (O(defs x subtree)), which
       // reached 28 GB RSS on Backend. The batch overload computes every def's
@@ -1388,14 +1375,14 @@ std::vector<Graph_row> graph_rows(hhds::GraphLibrary& lib, const Result& res, bo
         // each child. A feedback loop need not have a canonical Merkle digest
         // to verify the very same serialized definition on reload.
         row.snapshot_local = true;
-        digest             = livehd::semdiff::snapshot_digest(graph.get());
+        digest = livehd::semdiff::snapshot_digest(graph.get());
       }
       if (!digest.valid) {
         digestable = false;
         return {};
       }
-      row.h0      = digest.h0;
-      row.h1      = digest.h1;
+      row.h0 = digest.h0;
+      row.h1 = digest.h1;
       row.inlined = graph_inlined_callees(*graph);
     }
     rows.push_back(std::move(row));
@@ -1406,7 +1393,7 @@ std::vector<Graph_row> graph_rows(hhds::GraphLibrary& lib, const Result& res, bo
 
 std::vector<Artifact_file> artifact_files(const fs::path& root) {
   std::vector<Artifact_file> files;
-  std::error_code            ec;
+  std::error_code ec;
   for (fs::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
     if (!it->is_regular_file(ec) || ec) {
       continue;
@@ -1422,15 +1409,14 @@ std::vector<Artifact_file> artifact_files(const fs::path& root) {
     // clear the inner failure, silently committing a garbage size/mtime row.
     std::error_code size_ec;
     std::error_code time_ec;
-    const auto      size  = it->file_size(size_ec);
-    const auto      mtime = it->last_write_time(time_ec);
+    const auto size = it->file_size(size_ec);
+    const auto mtime = it->last_write_time(time_ec);
     if (size_ec || time_ec) {
       ec = size_ec ? size_ec : time_ec;
       break;
     }
-    files.push_back(Artifact_file{.path  = rel.generic_string(),
-                                  .size  = static_cast<uint64_t>(size),
-                                  .mtime = static_cast<int64_t>(mtime.time_since_epoch().count())});
+    files.push_back(
+        Artifact_file{.path = rel.generic_string(), .size = static_cast<uint64_t>(size), .mtime = static_cast<int64_t>(mtime.time_since_epoch().count())});
   }
   if (ec) {
     throw Lhd_error{"config", std::format("could not inventory graph artifact {}: {}", root.string(), ec.message()), ""};
@@ -1469,10 +1455,9 @@ bool artifact_matches(const fs::path& root, const std::vector<Artifact_file>& ex
   return true;
 }
 
-void write_graph_inventory(const std::string& path, const Result& res, const std::vector<Graph_row>& rows,
-                           const std::vector<std::shared_ptr<Lnast>>& lnasts, const std::vector<Artifact_file>& files,
-                           const std::vector<Stored_diag>& pipeline_diags, bool whole_design_only) {
-  rapidjson::StringBuffer                    sb;
+void write_graph_inventory(const std::string& path, const Result& res, const std::vector<Graph_row>& rows, const std::vector<std::shared_ptr<Lnast>>& lnasts,
+                           const std::vector<Artifact_file>& files, const std::vector<Stored_diag>& pipeline_diags, bool whole_design_only) {
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   w.StartObject();
   w.Key("schema_version");
@@ -1490,8 +1475,7 @@ void write_graph_inventory(const std::string& path, const Result& res, const std
   // compile republishes without storing a generation).
   w.Key("units");
   w.StartArray();
-  const absl::flat_hash_map<std::string_view, uint64_t> interfaces(res.compile_cache_unit_interfaces.begin(),
-                                                                   res.compile_cache_unit_interfaces.end());
+  const absl::flat_hash_map<std::string_view, uint64_t> interfaces(res.compile_cache_unit_interfaces.begin(), res.compile_cache_unit_interfaces.end());
   for (const auto& [unit, key] : res.compile_cache_unit_keys) {
     const auto it = interfaces.find(unit);
     w.StartObject();
@@ -1622,13 +1606,12 @@ std::optional<Graph_inventory> read_graph_inventory(const Result& res) {
   }
   rapidjson::Document doc;
   doc.Parse(text->data(), text->size());
-  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("schema_version") || !doc["schema_version"].IsInt()
-      || doc["schema_version"].GetInt() != 8 || !doc.HasMember("whole_design_only") || !doc["whole_design_only"].IsBool()
-      || !doc.HasMember("code_salt") || !doc["code_salt"].IsUint64() || doc["code_salt"].GetUint64() != livehd::kCompileSrcSalt
-      || !doc.HasMember("context") || !doc["context"].IsString() || res.compile_cache_context != doc["context"].GetString()
-      || !doc.HasMember("closure_key") || !doc["closure_key"].IsString() || !doc.HasMember("lnast_order")
-      || !doc["lnast_order"].IsArray() || !doc.HasMember("graphs") || !doc["graphs"].IsArray() || !doc.HasMember("pipeline_diags")
-      || !doc["pipeline_diags"].IsArray() || !doc.HasMember("artifact_files") || !doc["artifact_files"].IsArray()) {
+  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("schema_version") || !doc["schema_version"].IsInt() || doc["schema_version"].GetInt() != 8
+      || !doc.HasMember("whole_design_only") || !doc["whole_design_only"].IsBool() || !doc.HasMember("code_salt") || !doc["code_salt"].IsUint64()
+      || doc["code_salt"].GetUint64() != livehd::kCompileSrcSalt || !doc.HasMember("context") || !doc["context"].IsString()
+      || res.compile_cache_context != doc["context"].GetString() || !doc.HasMember("closure_key") || !doc["closure_key"].IsString()
+      || !doc.HasMember("lnast_order") || !doc["lnast_order"].IsArray() || !doc.HasMember("graphs") || !doc["graphs"].IsArray()
+      || !doc.HasMember("pipeline_diags") || !doc["pipeline_diags"].IsArray() || !doc.HasMember("artifact_files") || !doc["artifact_files"].IsArray()) {
     return std::nullopt;
   }
   Graph_inventory inventory;
@@ -1638,12 +1621,11 @@ std::optional<Graph_inventory> read_graph_inventory(const Result& res) {
     return std::nullopt;
   }
   for (const auto& u : doc["units"].GetArray()) {
-    if (!u.IsObject() || !u.HasMember("name") || !u["name"].IsString() || !u.HasMember("key") || !u["key"].IsString()
-        || !u.HasMember("interface_hash") || !u["interface_hash"].IsUint64()) {
+    if (!u.IsObject() || !u.HasMember("name") || !u["name"].IsString() || !u.HasMember("key") || !u["key"].IsString() || !u.HasMember("interface_hash")
+        || !u["interface_hash"].IsUint64()) {
       return std::nullopt;
     }
-    inventory.units.insert_or_assign(u["name"].GetString(),
-                                     Stored_unit{.key = u["key"].GetString(), .interface_hash = u["interface_hash"].GetUint64()});
+    inventory.units.insert_or_assign(u["name"].GetString(), Stored_unit{.key = u["key"].GetString(), .interface_hash = u["interface_hash"].GetUint64()});
   }
   for (const auto& name : doc["lnast_order"].GetArray()) {
     if (!name.IsString()) {
@@ -1657,8 +1639,7 @@ std::optional<Graph_inventory> read_graph_inventory(const Result& res) {
     }
     auto& units = inventory.test_units.emplace();
     for (const auto& index : doc["test_units"].GetArray()) {
-      if (!index.IsUint64() || index.GetUint64() >= inventory.lnast_order.size()
-          || (!units.empty() && index.GetUint64() <= units.back())) {
+      if (!index.IsUint64() || index.GetUint64() >= inventory.lnast_order.size() || (!units.empty() && index.GetUint64() <= units.back())) {
         return std::nullopt;
       }
       units.push_back(index.GetUint64());
@@ -1668,8 +1649,8 @@ std::optional<Graph_inventory> read_graph_inventory(const Result& res) {
     return std::nullopt;
   }
   for (const auto& m : doc["mints"].GetArray()) {
-    if (!m.IsObject() || !m.HasMember("index") || !m["index"].IsUint64() || m["index"].GetUint64() >= inventory.lnast_order.size()
-        || !m.HasMember("minters") || !m["minters"].IsArray() || m["minters"].Empty()) {
+    if (!m.IsObject() || !m.HasMember("index") || !m["index"].IsUint64() || m["index"].GetUint64() >= inventory.lnast_order.size() || !m.HasMember("minters")
+        || !m["minters"].IsArray() || m["minters"].Empty()) {
       return std::nullopt;
     }
     Stored_mint mint{.index = m["index"].GetUint64(), .minters = {}};
@@ -1682,18 +1663,18 @@ std::optional<Graph_inventory> read_graph_inventory(const Result& res) {
     inventory.mints.push_back(std::move(mint));
   }
   for (const auto& g : doc["graphs"].GetArray()) {
-    if (!g.IsObject() || !g.HasMember("name") || !g["name"].IsString() || !g.HasMember("interface_hash")
-        || !g["interface_hash"].IsUint64() || !g.HasMember("has_body") || !g["has_body"].IsBool() || !g.HasMember("design")
-        || !g["design"].IsBool() || !g.HasMember("inlined") || !g["inlined"].IsArray()) {
+    if (!g.IsObject() || !g.HasMember("name") || !g["name"].IsString() || !g.HasMember("interface_hash") || !g["interface_hash"].IsUint64()
+        || !g.HasMember("has_body") || !g["has_body"].IsBool() || !g.HasMember("design") || !g["design"].IsBool() || !g.HasMember("inlined")
+        || !g["inlined"].IsArray()) {
       return std::nullopt;
     }
     Graph_row row;
-    row.name           = g["name"].GetString();
-    row.owner          = g.HasMember("owner") && g["owner"].IsString() ? g["owner"].GetString() : "";
-    row.unit_key       = g.HasMember("unit_key") && g["unit_key"].IsString() ? g["unit_key"].GetString() : "";
+    row.name = g["name"].GetString();
+    row.owner = g.HasMember("owner") && g["owner"].IsString() ? g["owner"].GetString() : "";
+    row.unit_key = g.HasMember("unit_key") && g["unit_key"].IsString() ? g["unit_key"].GetString() : "";
     row.interface_hash = g["interface_hash"].GetUint64();
-    row.has_body       = g["has_body"].GetBool();
-    row.design         = g["design"].GetBool();
+    row.has_body = g["has_body"].GetBool();
+    row.design = g["design"].GetBool();
     if (row.has_body) {
       if (!g.HasMember("h0") || !g["h0"].IsUint64() || !g.HasMember("h1") || !g["h1"].IsUint64()) {
         return std::nullopt;
@@ -1707,8 +1688,7 @@ std::optional<Graph_inventory> read_graph_inventory(const Result& res) {
       }
       row.inlined.emplace_back(callee.GetString());
     }
-    if (!std::is_sorted(row.inlined.begin(), row.inlined.end())
-        || std::adjacent_find(row.inlined.begin(), row.inlined.end()) != row.inlined.end()) {
+    if (!std::is_sorted(row.inlined.begin(), row.inlined.end()) || std::adjacent_find(row.inlined.begin(), row.inlined.end()) != row.inlined.end()) {
       return std::nullopt;
     }
     inventory.rows.push_back(std::move(row));
@@ -1724,8 +1704,8 @@ std::optional<Graph_inventory> read_graph_inventory(const Result& res) {
     inventory.pipeline_diags.push_back(Stored_diag{d["owner"].GetString(), std::move(*diagnostic)});
   }
   for (const auto& f : doc["artifact_files"].GetArray()) {
-    if (!f.IsObject() || !f.HasMember("path") || !f["path"].IsString() || !safe_artifact_path(f["path"].GetString())
-        || !f.HasMember("size") || !f["size"].IsUint64() || !f.HasMember("mtime") || !f["mtime"].IsInt64()) {
+    if (!f.IsObject() || !f.HasMember("path") || !f["path"].IsString() || !safe_artifact_path(f["path"].GetString()) || !f.HasMember("size")
+        || !f["size"].IsUint64() || !f.HasMember("mtime") || !f["mtime"].IsInt64()) {
       return std::nullopt;
     }
     inventory.artifact_files.push_back(Artifact_file{f["path"].GetString(), f["size"].GetUint64(), f["mtime"].GetInt64()});
@@ -1782,7 +1762,7 @@ void save_type_layouts(const fs::path& path, const uPass_detuple_registry* regis
   std::ofstream os(path, std::ios::binary | std::ios::trunc);
   // Hash-table iteration order varies between processes. Use stable key order
   // at each level so identical layouts produce the same cache artifact.
-  auto          write_map = [&](const auto& map, const auto& write_value) {
+  auto write_map = [&](const auto& map, const auto& write_value) {
     std::set<std::string_view> keys;
     for (const auto& entry : map) {
       keys.emplace(entry.first);
@@ -1794,7 +1774,7 @@ void save_type_layouts(const fs::path& path, const uPass_detuple_registry* regis
     }
   };
   const uPass_detuple_registry empty;
-  const auto&                  layouts = registry ? *registry : empty;
+  const auto& layouts = registry ? *registry : empty;
   write_map(layouts.named_types, [&](const auto& fields) {
     write_pod<uint32_t>(os, fields.size());
     for (const auto& [name, type] : fields) {
@@ -1809,8 +1789,7 @@ void save_type_layouts(const fs::path& path, const uPass_detuple_registry* regis
       }
     }
   });
-  write_map(layouts.file_imports,
-            [&](const auto& imports) { write_map(imports, [&](const auto& target) { write_string(os, target); }); });
+  write_map(layouts.file_imports, [&](const auto& imports) { write_map(imports, [&](const auto& target) { write_string(os, target); }); });
   os.close();
   if (!os) {
     throw Lhd_error{"config", "could not store cached Pyrope type layouts", "check --workdir space"};
@@ -1818,9 +1797,9 @@ void save_type_layouts(const fs::path& path, const uPass_detuple_registry* regis
 }
 
 std::shared_ptr<uPass_detuple_registry> load_type_layouts(const fs::path& path, const std::set<std::string>& owners) {
-  auto          result = std::make_shared<uPass_detuple_registry>();
+  auto result = std::make_shared<uPass_detuple_registry>();
   std::ifstream is(path, std::ios::binary);
-  const auto    count = [&]() {
+  const auto count = [&]() {
     const auto n = read_pod<uint32_t>(is);
     if (n > (1U << 24)) {
       throw Lhd_error{"config", "invalid cached Pyrope type layout count", ""};
@@ -1835,8 +1814,8 @@ std::shared_ptr<uPass_detuple_registry> load_type_layouts(const fs::path& path, 
     }
     uPass_detuple_registry::Layout fields;
     for (auto f = count(); f; --f) {
-      auto& field     = fields.emplace_back();
-      field.name      = read_string(is);
+      auto& field = fields.emplace_back();
+      field.name = read_string(is);
       field.type.kind = static_cast<upass::Kind>(read_pod<uint8_t>(is));
       if (!field.type.valid()) {
         throw Lhd_error{"config", "invalid cached Pyrope field kind", ""};
@@ -1862,7 +1841,7 @@ std::shared_ptr<uPass_detuple_registry> load_type_layouts(const fs::path& path, 
     const auto file = read_string(is);
     const bool keep = owners.contains(file);
     for (auto i = count(); i; --i) {
-      auto alias  = read_string(is);
+      auto alias = read_string(is);
       auto target = read_string(is);
       if (keep) {
         result->file_imports[file].emplace(std::move(alias), std::move(target));
@@ -1878,8 +1857,8 @@ std::shared_ptr<uPass_detuple_registry> load_type_layouts(const fs::path& path, 
 void write_compact_node(std::ostream& os, const Lnast& ln, const Lnast_nid& nid) {
   write_pod<uint16_t>(os, static_cast<uint16_t>(ln.get_type(nid)));
   const auto name_id = ln.get_name_id(nid);
-  const auto srcid   = ln.get_srcid(nid);
-  uint8_t    flags   = 0;
+  const auto srcid = ln.get_srcid(nid);
+  uint8_t flags = 0;
   if (name_id != 0) {
     flags |= 1;
   }
@@ -1906,22 +1885,21 @@ void write_compact_node(std::ostream& os, const Lnast& ln, const Lnast_nid& nid)
 // Iterative on purpose: tree.bin is untrusted cache data, and a corrupt file
 // encoding a deep single-child chain must surface as the contracted "rebuilt
 // cold" refusal, never as a recursion stack overflow.
-Lnast_nid read_compact_node(std::istream& is, Lnast& ln, const Lnast_nid& parent, const std::map<int32_t, std::string>& names,
-                            uint64_t& node_budget) {
+Lnast_nid read_compact_node(std::istream& is, Lnast& ln, const Lnast_nid& parent, const std::map<int32_t, std::string>& names, uint64_t& node_budget) {
   struct Frame {
     Lnast_nid nid;
-    uint32_t  remaining;
+    uint32_t remaining;
   };
-  Lnast_nid          root{};
+  Lnast_nid root{};
   std::vector<Frame> stack;
-  auto               read_one = [&](const Lnast_nid& under) -> void {
+  auto read_one = [&](const Lnast_nid& under) -> void {
     if (node_budget == 0) {
       throw Lhd_error{"config", "compact compile-cache LNAST exceeds its node budget", "the unit will be rebuilt cold"};
     }
     --node_budget;
-    const auto type    = static_cast<Lnast_ntype::Lnast_ntype_int>(read_pod<uint16_t>(is));
-    const auto flags   = read_pod<uint8_t>(is);
-    int32_t    name_id = 0;
+    const auto type = static_cast<Lnast_ntype::Lnast_ntype_int>(read_pod<uint16_t>(is));
+    const auto flags = read_pod<uint8_t>(is);
+    int32_t name_id = 0;
     if ((flags & 1) != 0) {
       name_id = read_pod<int32_t>(is);
       if (!names.contains(name_id)) {
@@ -1936,7 +1914,7 @@ Lnast_nid read_compact_node(std::istream& is, Lnast& ln, const Lnast_nid& parent
       throw Lhd_error{"config", "compact compile-cache LNAST has invalid node flags", "the unit will be rebuilt cold"};
     }
     const auto child_count = read_pod<uint32_t>(is);
-    auto       nid         = under.is_invalid() ? ln.set_root(type) : ln.add_child(under, type);
+    auto nid = under.is_invalid() ? ln.set_root(type) : ln.add_child(under, type);
     if (root.is_invalid()) {
       root = nid;
     }
@@ -1979,7 +1957,7 @@ constexpr std::string_view kCompactLnastMagic{"lhd.cln13"};  // test identity in
 // authorize the stale tree: the pairing check is on the artifact itself.
 bool compact_lnast_header_valid(const fs::path& dir, uint64_t expected_hash) {
   std::ifstream is(dir / "tree.bin", std::ios::binary);
-  std::string   got(kCompactLnastMagic.size(), '\0');
+  std::string got(kCompactLnastMagic.size(), '\0');
   is.read(got.data(), static_cast<std::streamsize>(got.size()));
   if (!is || got != kCompactLnastMagic) {
     return false;
@@ -1996,14 +1974,12 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   fs::create_directories(dir);
   std::ofstream os(dir / "tree.bin", std::ios::binary | std::ios::trunc);
   if (!os.is_open()) {
-    throw Lhd_error{"config",
-                    std::format("could not write compile-cache LNAST for {}", ln->get_top_module_name()),
-                    "check --workdir permissions"};
+    throw Lhd_error{"config", std::format("could not write compile-cache LNAST for {}", ln->get_top_module_name()), "check --workdir permissions"};
   }
   std::shared_ptr<Lnast> stub;
-  const Lnast*           body = ln.get();
+  const Lnast* body = ln.get();
   if (metadata_only) {
-    stub            = std::make_shared<Lnast>(ln->get_top_module_name());
+    stub = std::make_shared<Lnast>(ln->get_top_module_name());
     const auto root = stub->set_root(Lnast_ntype::create_top());
     stub->add_child(root, Lnast_ntype::create_stmts());
     stub->set_simulation_init(ln->get_simulation_init());
@@ -2141,20 +2117,18 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   auto write_io = [&](const Lnast_io_entry& entry) {
     write_string(os, entry.name);
     write_pod<int64_t>(os, entry.bits);
-    const bool wide   = entry.wide_range_min && entry.wide_range_max;
-    uint8_t    flags  = 0;
-    flags            |= entry.is_signed ? 1 : 0;
-    flags            |= entry.is_ref ? 2 : 0;
-    flags            |= entry.is_varargs ? 4 : 0;
-    flags            |= entry.has_range ? 8 : 0;
-    flags            |= entry.has_default ? 16 : 0;
-    flags            |= entry.elem_signed ? 32 : 0;
-    flags            |= wide ? 64 : 0;
+    const bool wide = entry.wide_range_min && entry.wide_range_max;
+    uint8_t flags = 0;
+    flags |= entry.is_signed ? 1 : 0;
+    flags |= entry.is_ref ? 2 : 0;
+    flags |= entry.is_varargs ? 4 : 0;
+    flags |= entry.has_range ? 8 : 0;
+    flags |= entry.has_default ? 16 : 0;
+    flags |= entry.elem_signed ? 32 : 0;
+    flags |= wide ? 64 : 0;
     write_pod<uint8_t>(os, flags);
     // The `Clock`/`Reset` class rides the kind word's second byte.
-    write_pod<int32_t>(
-        os,
-        static_cast<int32_t>(entry.kind) | (static_cast<int32_t>(entry.sig) << 8) | (entry.elem_bool ? (1 << 16) : 0));
+    write_pod<int32_t>(os, static_cast<int32_t>(entry.kind) | (static_cast<int32_t>(entry.sig) << 8) | (entry.elem_bool ? (1 << 16) : 0));
     write_pod<int64_t>(os, entry.stages_min);
     write_pod<int64_t>(os, entry.stages_max);
     write_string(os, entry.type_name);
@@ -2214,9 +2188,7 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   write_compact_node(os, *body, body->get_root());
   os.close();
   if (!os) {
-    throw Lhd_error{"config",
-                    std::format("failed closing compile-cache LNAST for {}", ln->get_top_module_name()),
-                    "check --workdir space"};
+    throw Lhd_error{"config", std::format("failed closing compile-cache LNAST for {}", ln->get_top_module_name()), "check --workdir space"};
   }
   if (!metadata_only) {
     ln->source_locator().save(dir.string());
@@ -2239,8 +2211,7 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   }
 }
 
-std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_view expected_name,
-                                          std::optional<uint64_t> expected_hash) {
+std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_view expected_name, std::optional<uint64_t> expected_hash) {
   std::ifstream is(fs::path(dir) / "tree.bin", std::ios::binary);
   if (!is.is_open()) {
     throw Lhd_error{"config", std::format("missing compact compile-cache LNAST in {}", dir), "the unit will be rebuilt cold"};
@@ -2252,15 +2223,11 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   }
   const auto header_hash = read_pod<uint64_t>(is);
   if (expected_hash && header_hash != *expected_hash) {
-    throw Lhd_error{"config",
-                    std::format("compact LNAST no longer matches the captured source {}", expected_name),
-                    "rerun with a separate --workdir"};
+    throw Lhd_error{"config", std::format("compact LNAST no longer matches the captured source {}", expected_name), "rerun with a separate --workdir"};
   }
   const auto name = read_string(is);
   if (name != expected_name) {
-    throw Lhd_error{"config",
-                    std::format("compile-cache LNAST '{}' does not match expected '{}'", name, expected_name),
-                    "the unit will be rebuilt cold"};
+    throw Lhd_error{"config", std::format("compile-cache LNAST '{}' does not match expected '{}'", name, expected_name), "the unit will be rebuilt cold"};
   }
   auto ln = std::make_shared<Lnast>(name);
 
@@ -2282,8 +2249,8 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   const auto simulation_init = read_string(is);
   ln->set_lg_name(read_string(is));
   const auto tolg_flags = read_pod<uint8_t>(is);
-  if ((tolg_flags & ~uint8_t{63}) != 0 || ((tolg_flags & 2) != 0 && (tolg_flags & 1) == 0)
-      || ((tolg_flags & 8) != 0 && (tolg_flags & 4) == 0) || ((tolg_flags & 32) != 0 && (tolg_flags & 16) == 0)) {
+  if ((tolg_flags & ~uint8_t{63}) != 0 || ((tolg_flags & 2) != 0 && (tolg_flags & 1) == 0) || ((tolg_flags & 8) != 0 && (tolg_flags & 4) == 0)
+      || ((tolg_flags & 32) != 0 && (tolg_flags & 16) == 0)) {
     throw Lhd_error{"config", "compact compile-cache LNAST has invalid tolg flags", "the unit will be rebuilt cold"};
   }
   if ((tolg_flags & 1) != 0) {
@@ -2355,7 +2322,7 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
     absl::flat_hash_map<std::string, std::string> values;
     values.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
-      auto key   = read_string(is);
+      auto key = read_string(is);
       auto value = read_string(is);
       if (!values.emplace(std::move(key), std::move(value)).second) {
         throw Lhd_error{"config", "duplicate compact compile-cache string-map key", "the unit will be rebuilt cold"};
@@ -2373,13 +2340,13 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   }
 
   struct Pub_record {
-    std::string    name;
-    std::string    kind;
+    std::string name;
+    std::string kind;
     hhds::SourceId srcid;
-    std::string    lg;
+    std::string lg;
   };
   std::vector<Pub_record> pubs;
-  const auto              pub_count = read_pod<uint32_t>(is);
+  const auto pub_count = read_pod<uint32_t>(is);
   if (pub_count > (1U << 20)) {
     throw Lhd_error{"config", "invalid compact compile-cache pub count", "the unit will be rebuilt cold"};
   }
@@ -2401,27 +2368,27 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
 
   auto read_io = [&]() {
     Lnast_io_entry entry;
-    entry.name       = read_string(is);
-    entry.bits       = read_pod<int64_t>(is);
+    entry.name = read_string(is);
+    entry.bits = read_pod<int64_t>(is);
     const auto flags = read_pod<uint8_t>(is);
     if ((flags & ~uint8_t{127}) != 0) {
       throw Lhd_error{"config", "invalid compact compile-cache IO flags", "the unit will be rebuilt cold"};
     }
-    entry.is_signed   = (flags & 1) != 0;
-    entry.is_ref      = (flags & 2) != 0;
-    entry.is_varargs  = (flags & 4) != 0;
-    entry.has_range   = (flags & 8) != 0;
+    entry.is_signed = (flags & 1) != 0;
+    entry.is_ref = (flags & 2) != 0;
+    entry.is_varargs = (flags & 4) != 0;
+    entry.has_range = (flags & 8) != 0;
     entry.has_default = (flags & 16) != 0;
     entry.elem_signed = (flags & 32) != 0;
     const auto kind_w = read_pod<int32_t>(is);
-    entry.kind        = static_cast<Io_kind>(kind_w & 0xff);
-    entry.sig         = static_cast<Io_sig>((kind_w >> 8) & 0xff);
-    entry.elem_bool   = (kind_w & (1 << 16)) != 0;
-    entry.stages_min  = read_pod<int64_t>(is);
-    entry.stages_max  = read_pod<int64_t>(is);
-    entry.type_name   = read_string(is);
-    entry.range_min   = read_pod<int64_t>(is);
-    entry.range_max   = read_pod<int64_t>(is);
+    entry.kind = static_cast<Io_kind>(kind_w & 0xff);
+    entry.sig = static_cast<Io_sig>((kind_w >> 8) & 0xff);
+    entry.elem_bool = (kind_w & (1 << 16)) != 0;
+    entry.stages_min = read_pod<int64_t>(is);
+    entry.stages_max = read_pod<int64_t>(is);
+    entry.type_name = read_string(is);
+    entry.range_min = read_pod<int64_t>(is);
+    entry.range_max = read_pod<int64_t>(is);
     if ((flags & 64) != 0) {
       const auto wmin = Dlop::from_pyrope(read_string(is));
       const auto wmax = Dlop::from_pyrope(read_string(is));
@@ -2431,8 +2398,8 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
       entry.wide_range_min = *wmin;
       entry.wide_range_max = *wmax;
     }
-    entry.array_size       = read_pod<int64_t>(is);
-    entry.elem_bits        = read_pod<int32_t>(is);
+    entry.array_size = read_pod<int64_t>(is);
+    entry.elem_bits = read_pod<int32_t>(is);
     const auto inner_count = read_pod<uint32_t>(is);
     if (inner_count > 64) {
       throw Lhd_error{"config", "invalid compact compile-cache IO dimension count", "the unit will be rebuilt cold"};
@@ -2464,16 +2431,16 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
     throw Lhd_error{"config", "invalid compact compile-cache bitwidth count", "the unit will be rebuilt cold"};
   }
   for (uint32_t i = 0; i < bw_count; ++i) {
-    const auto    bw_name = read_string(is);
+    const auto bw_name = read_string(is);
     BitwidthEntry entry;
-    entry.min       = read_pod<int64_t>(is);
-    entry.max       = read_pod<int64_t>(is);
+    entry.min = read_pod<int64_t>(is);
+    entry.max = read_pod<int64_t>(is);
     entry.unbounded = read_pod<uint8_t>(is) != 0;
     ln->bw_meta().ranges.emplace(bw_name, entry);
   }
 
   std::map<int32_t, std::string> names;
-  const auto                     name_count = read_pod<uint32_t>(is);
+  const auto name_count = read_pod<uint32_t>(is);
   if (name_count > (1U << 26)) {
     throw Lhd_error{"config", "invalid compact compile-cache name count", "the unit will be rebuilt cold"};
   }
@@ -2561,7 +2528,7 @@ void copy_tree_files(const fs::path& src, const fs::path& dst) {
       fs::copy_file(it->path(), target, fs::copy_options::overwrite_existing, ec);
       if (!ec) {
         std::error_code read_ec;
-        const auto      mtime = fs::last_write_time(it->path(), read_ec);
+        const auto mtime = fs::last_write_time(it->path(), read_ec);
         if (read_ec) {
           ec = read_ec;  // never stamp a garbage timestamp: it poisons artifact_matches forever
         } else {
@@ -2589,7 +2556,7 @@ void materialize_artifact_files(const fs::path& src, const fs::path& dst, const 
       throw Lhd_error{"config", "unsafe path in graph artifact inventory", "the cache generation will be refused"};
     }
     const auto from = src / row.path;
-    const auto to   = dst / row.path;
+    const auto to = dst / row.path;
     fs::create_directories(to.parent_path(), ec);
     if (ec) {
       break;
@@ -2604,7 +2571,7 @@ void materialize_artifact_files(const fs::path& src, const fs::path& dst, const 
       break;
     }
     std::error_code read_ec;
-    const auto      mtime = fs::last_write_time(from, read_ec);
+    const auto mtime = fs::last_write_time(from, read_ec);
     if (read_ec) {
       ec = read_ec;
       break;
@@ -2619,16 +2586,14 @@ void materialize_artifact_files(const fs::path& src, const fs::path& dst, const 
   }
 }
 
-void store_cache(Options& opts, Result& res, const std::string& scope, const std::string& context,
-                 const std::vector<Source_unit>& units, const Prior_cache& prior) {
-  const std::string suffix            = std::format(".new.{}", static_cast<long>(::getpid()));
-  auto              publish_inventory = [&] {
+void store_cache(Options& opts, Result& res, const std::string& scope, const std::string& context, const std::vector<Source_unit>& units,
+                 const Prior_cache& prior) {
+  const std::string suffix = std::format(".new.{}", static_cast<long>(::getpid()));
+  auto publish_inventory = [&] {
     const auto inv_tmp = scope + "/inventory.json" + suffix;
     write_inventory(inv_tmp, context, units);
     if (::rename(inv_tmp.c_str(), (scope + "/inventory.json").c_str()) != 0) {
-      throw Lhd_error{"config",
-                      std::format("could not atomically publish {}/inventory.json", scope),
-                      "check --workdir permissions"};
+      throw Lhd_error{"config", std::format("could not atomically publish {}/inventory.json", scope), "check --workdir permissions"};
     }
   };
   auto write_snapshot = [&](const Source_unit& unit, const fs::path& path) {
@@ -2668,8 +2633,8 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
       // edit and validate the stale tree against the old inventory row -- a
       // permanent silent false hit.
       if (!unit.exact_prior_match) {
-        const fs::path  live = fs::path(scope) / "ln" / lnast_unit_dir(old.snapshot_file);
-        const fs::path  temp = live.string() + suffix;
+        const fs::path live = fs::path(scope) / "ln" / lnast_unit_dir(old.snapshot_file);
+        const fs::path temp = live.string() + suffix;
         std::error_code unit_ec;
         fs::remove_all(temp, unit_ec);
         save_compact_lnast(unit.lnast, temp);
@@ -2690,8 +2655,8 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
     return;
   }
 
-  const fs::path  py_new = scope + "/pyrope" + suffix;
-  const fs::path  ln_new = scope + "/ln" + suffix;
+  const fs::path py_new = scope + "/pyrope" + suffix;
+  const fs::path ln_new = scope + "/ln" + suffix;
   std::error_code ec;
   fs::remove_all(py_new, ec);
   fs::remove_all(ln_new, ec);
@@ -2704,9 +2669,9 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
     throw Lhd_error{"config", std::format("could not create compile LNAST cache {}: {}", ln_new.string(), ec.message()), ""};
   }
   std::atomic_size_t next{0};
-  std::mutex         error_mu;
+  std::mutex error_mu;
   std::exception_ptr error;
-  auto               store_one = [&]() {
+  auto store_one = [&]() {
     while (true) {
       const auto index = next.fetch_add(1);
       if (index >= units.size()) {
@@ -2719,9 +2684,9 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
         }
       }
       try {
-        const auto&     unit = units[index];
+        const auto& unit = units[index];
         std::error_code unit_ec;
-        const auto      old     = prior.units.find(unit.name);
+        const auto old = prior.units.find(unit.name);
         const auto old_snapshot = old == prior.units.end() ? fs::path{} : fs::path(scope) / "pyrope" / old->second.snapshot_file;
         const auto new_snapshot = py_new / unit.snapshot_file;
         if (unit.exact_snapshot_match && old != prior.units.end() && fs::is_regular_file(old_snapshot, unit_ec) && !unit_ec) {
@@ -2775,10 +2740,10 @@ void store_cache(Options& opts, Result& res, const std::string& scope, const std
 void parse_pyrope_sources(Eprp_var& var, Result& res, const std::vector<std::string>& seeds) {
   Phase_timer phase(res, "inou.prp");
   res.recipe_steps.emplace_back("inou.prp files:" + join_csv(seeds));
-  Dependents                      importers;
-  auto                            units = capture_closure(seeds, var, nullptr, {}, importers);
+  Dependents importers;
+  auto units = capture_closure(seeds, var, nullptr, {}, importers);
   std::vector<std::exception_ptr> errors(units.size());
-  std::atomic<size_t>             next{0};
+  std::atomic<size_t> next{0};
   const auto workers = std::min({units.size(), size_t{16}, std::max<size_t>(1, std::thread::hardware_concurrency())});
   if (workers != 0) {
     livehd::run_workers(workers, [&](size_t) {
@@ -2802,18 +2767,16 @@ void parse_pyrope_sources(Eprp_var& var, Result& res, const std::vector<std::str
   }
 }
 
-std::string compile_cache_scope_name(const Options& opts, const std::vector<std::string>& seed_files) {
-  return scope_name(opts, seed_files);
-}
+std::string compile_cache_scope_name(const Options& opts, const std::vector<std::string>& seed_files) { return scope_name(opts, seed_files); }
 
 size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, const std::vector<std::string>& seed_files,
                                    std::vector<Compile_source>* deferred) {
   if (seed_files.empty()) {
     return 0;
   }
-  const auto scope          = std::format("{}/incr/scopes/compile/{}", opts.workdir, scope_name(opts, seed_files));
-  const auto context        = context_descriptor(opts);
-  res.compile_cache_scope   = scope;
+  const auto scope = std::format("{}/incr/scopes/compile/{}", opts.workdir, scope_name(opts, seed_files));
+  const auto context = context_descriptor(opts);
+  res.compile_cache_scope = scope;
   res.compile_cache_context = context;
   ensure_dir(scope);
   collect_stale_temps(scope);
@@ -2838,7 +2801,7 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
     res.compile_cache_prior_units.push_back(name);
   }
   std::vector<Source_unit> units;
-  Dependents               imports;
+  Dependents imports;
   {
     Phase_timer phase(res, "compile.cache.sync");
     units = capture_closure(seed_files, var, prior.compatible ? &prior : nullptr, scope, imports);
@@ -2873,14 +2836,13 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
           // tree's OWN semantic hash against the inventory row, so a torn or
           // concurrently-republished generation can never pair new bytes with
           // a stale tree; the full artifact is decoded only when needed.
-          if (compact_lnast_header_valid(fs::path(scope) / "ln" / lnast_unit_dir(row->second.snapshot_file),
-                                         row->second.semantic_hash)
+          if (compact_lnast_header_valid(fs::path(scope) / "ln" / lnast_unit_dir(row->second.snapshot_file), row->second.semantic_hash)
               && (deferred || (unit.lnast = load_prior_unit(unit.name, row->second)))) {
-            unit.semantic_hash         = row->second.semantic_hash;
-            unit.interface_hash        = row->second.interface_hash;
-            unit.exact_prior_match     = true;
+            unit.semantic_hash = row->second.semantic_hash;
+            unit.interface_hash = row->second.interface_hash;
+            unit.exact_prior_match = true;
             unit.exact_interface_match = true;
-            hit                        = true;
+            hit = true;
           } else {
             // The user's bytes match the preserved snapshot, so a missing or
             // mismatched cached forest is cache damage, not a source edit.
@@ -2894,9 +2856,9 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
         continue;
       }
       const auto t0 = std::chrono::steady_clock::now();
-      Prp2lnast  converter(unit.path, unit.name, unit.bytes, unit.import_bindings);
-      unit.lnast          = converter.get_lnast();
-      unit.semantic_hash  = semantic_hash(*unit.lnast);
+      Prp2lnast converter(unit.path, unit.name, unit.bytes, unit.import_bindings);
+      unit.lnast = converter.get_lnast();
+      unit.semantic_hash = semantic_hash(*unit.lnast);
       unit.interface_hash = source_interface_hash(*unit.lnast);
       if (prior.compatible) {
         const auto row = prior.units.find(unit.name);
@@ -2904,32 +2866,30 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
         // consumers below require their hash to match first, so a real edit
         // (both hashes differ — the common case) never pays the full decode.
         const bool digest_hit
-            = row != prior.units.end()
-              && (row->second.semantic_hash == unit.semantic_hash || row->second.interface_hash == unit.interface_hash);
-        auto ln                    = digest_hit ? load_prior_unit(unit.name, row->second) : std::shared_ptr<Lnast>{};
+            = row != prior.units.end() && (row->second.semantic_hash == unit.semantic_hash || row->second.interface_hash == unit.interface_hash);
+        auto ln = digest_hit ? load_prior_unit(unit.name, row->second) : std::shared_ptr<Lnast>{};
         // The digest only proposes a comment-only semantic hit. The exact,
         // ordered type/name traversal decides, so a digest collision can only
         // cause this comparison -- never stale graph restoration.
-        unit.exact_prior_match     = row != prior.units.end() && ln && row->second.semantic_hash == unit.semantic_hash
-                                     && semantic_identical(*unit.lnast, *ln);
-        unit.exact_interface_match = row != prior.units.end() && ln && row->second.interface_hash == unit.interface_hash
-                                     && interface_identical(*unit.lnast, *ln);
+        unit.exact_prior_match = row != prior.units.end() && ln && row->second.semantic_hash == unit.semantic_hash && semantic_identical(*unit.lnast, *ln);
+        unit.exact_interface_match
+            = row != prior.units.end() && ln && row->second.interface_hash == unit.interface_hash && interface_identical(*unit.lnast, *ln);
       }
-      const std::chrono::duration<double, std::milli> dt  = std::chrono::steady_clock::now() - t0;
-      res.compile_cache.redone_ms                        += dt.count();
+      const std::chrono::duration<double, std::milli> dt = std::chrono::steady_clock::now() - t0;
+      res.compile_cache.redone_ms += dt.count();
       ++res.compile_cache.misses;
     }
   }
 
   res.compile_cache_closure_key = closure_key(units);
-  const auto unit_keys          = unit_body_keys(units);
+  const auto unit_keys = unit_body_keys(units);
   res.compile_cache_unit_keys.assign(unit_keys.begin(), unit_keys.end());
   res.compile_cache_unit_interfaces.clear();
   for (const auto& unit : units) {
     res.compile_cache_unit_interfaces.emplace_back(unit.name, unit.interface_hash);
   }
   std::map<std::string, std::set<std::string>> inlined_dependents;
-  const auto                                   inventory = read_graph_inventory(res);
+  const auto inventory = read_graph_inventory(res);
   if (inventory) {
     for (const auto& row : inventory->rows) {
       const auto caller = owner_of(row.name, res);
@@ -2983,8 +2943,7 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
         manifest_match.emplace(unit.name, Unit_match{.body = unit.exact_prior_match, .interface = unit.exact_interface_match});
       }
     }
-    res.compile_cache_clean_units
-        = clean_units(units, manifest_match, prior.units.size(), imports, inlined_dependents, clear_roots);
+    res.compile_cache_clean_units = clean_units(units, manifest_match, prior.units.size(), imports, inlined_dependents, clear_roots);
   } else {
     res.compile_cache_clean_units.clear();
   }
@@ -3001,12 +2960,10 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
     for (const auto& unit : units) {
       if (const auto it = inventory->units.find(unit.name); it != inventory->units.end()) {
         generation_match.emplace(unit.name,
-                                 Unit_match{.body      = it->second.key == unit_keys.at(unit.name),
-                                            .interface = it->second.interface_hash == unit.interface_hash});
+                                 Unit_match{.body = it->second.key == unit_keys.at(unit.name), .interface = it->second.interface_hash == unit.interface_hash});
       }
     }
-    const auto generation_clean
-        = clean_units(units, generation_match, inventory->units.size(), imports, inlined_dependents, clear_roots);
+    const auto generation_clean = clean_units(units, generation_match, inventory->units.size(), imports, inlined_dependents, clear_roots);
     const std::set<std::string> keep(generation_clean.begin(), generation_clean.end());
     std::erase_if(res.compile_cache_clean_units, [&keep](const std::string& unit) { return !keep.contains(unit); });
   }
@@ -3045,8 +3002,8 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
           ++res.compile_cache.misses;
         }
         Prp2lnast converter(unit.path, unit.name, unit.bytes, unit.import_bindings);
-        unit.lnast          = converter.get_lnast();
-        unit.semantic_hash  = semantic_hash(*unit.lnast);
+        unit.lnast = converter.get_lnast();
+        unit.semantic_hash = semantic_hash(*unit.lnast);
         unit.interface_hash = source_interface_hash(*unit.lnast);
       }
       var.add(unit.lnast);
@@ -3063,11 +3020,7 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
   if (deferred) {
     deferred->reserve(units.size());
     for (auto& unit : units) {
-      deferred->push_back({unit.name,
-                           unit.path,
-                           scope + "/ln/" + lnast_unit_dir(unit.snapshot_file),
-                           std::move(unit.bytes),
-                           unit.semantic_hash,
+      deferred->push_back({unit.name, unit.path, scope + "/ln/" + lnast_unit_dir(unit.snapshot_file), std::move(unit.bytes), unit.semantic_hash,
                            std::move(unit.import_bindings)});
     }
   }
@@ -3076,14 +3029,13 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
 
 // Reconstruct the cold source order. A partial graph restore supplies its
 // own post-upass trees for replaced roots, including streamed lambdas.
-static void materialize_sources(Result& res, Eprp_var& var, const std::vector<Compile_source>& sources,
-                                const std::set<std::string>& replaced) {
+static void materialize_sources(Result& res, Eprp_var& var, const std::vector<Compile_source>& sources, const std::set<std::string>& replaced) {
   absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> fresh;
   for (const auto& ln : var.lnasts) {
     fresh.emplace(ln->get_top_module_name(), ln);
   }
   std::vector<std::shared_ptr<Lnast>> ordered;
-  std::optional<Phase_timer>          decode;
+  std::optional<Phase_timer> decode;
   for (const auto& source : sources) {
     if (replaced.contains(source.name)) {
       continue;
@@ -3102,10 +3054,9 @@ static void materialize_sources(Result& res, Eprp_var& var, const std::vector<Co
       // replaced the compact tree after the scan or its payload is damaged.
       ++res.compile_cache.refused;
       Prp2lnast converter(source.path, source.name, source.bytes, source.import_bindings);
-      auto      ln = converter.get_lnast();
+      auto ln = converter.get_lnast();
       if (semantic_hash(*ln) != source.semantic_hash) {
-        throw Lhd_error{"config",
-                        std::format("source cache inventory disagrees with the captured bytes of {}", source.path),
+        throw Lhd_error{"config", std::format("source cache inventory disagrees with the captured bytes of {}", source.path),
                         "rerun with a separate --workdir or --set lhd.incremental=false"};
       }
       --res.compile_cache.hits;
@@ -3116,18 +3067,16 @@ static void materialize_sources(Result& res, Eprp_var& var, const std::vector<Co
   var.lnasts = std::move(ordered);
 }
 
-void compile_cache_materialize_sources(Result& res, Eprp_var& var, const std::vector<Compile_source>& sources) {
-  materialize_sources(res, var, sources, {});
-}
+void compile_cache_materialize_sources(Result& res, Eprp_var& var, const std::vector<Compile_source>& sources) { materialize_sources(res, var, sources, {}); }
 
 bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::string& lib_path) {
   (void)opts;
-  if (res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()
-      || res.compile_cache_clean_units.size() != res.compile_cache_unit_keys.size() || res.compile_cache_unit_keys.empty()) {
+  if (res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty() || res.compile_cache_clean_units.size() != res.compile_cache_unit_keys.size()
+      || res.compile_cache_unit_keys.empty()) {
     return false;
   }
   Phase_timer phase(res, "compile.cache.lg_artifact");
-  auto        expected = read_graph_inventory(res);
+  auto expected = read_graph_inventory(res);
   if (!expected || expected->closure_key != res.compile_cache_closure_key) {
     return false;
   }
@@ -3144,9 +3093,7 @@ bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::st
     // stored from a shared library: its snapshot also holds another design's
     // modules, as they were then, and the swap would silently revert whatever
     // that design rebuilt since.
-    if (std::any_of(expected->rows.begin(), expected->rows.end(), [](const Graph_row& row) {
-          return row.has_body && !row.design;
-        })) {
+    if (std::any_of(expected->rows.begin(), expected->rows.end(), [](const Graph_row& row) { return row.has_body && !row.design; })) {
       return false;
     }
     {
@@ -3167,7 +3114,7 @@ bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::st
         }
       }
     }
-    const fs::path  fresh = lib_path + std::format(".new.{}", static_cast<long>(::getpid()));
+    const fs::path fresh = lib_path + std::format(".new.{}", static_cast<long>(::getpid()));
     std::error_code ec;
     fs::remove_all(fresh, ec);
     try {
@@ -3191,9 +3138,7 @@ bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::st
       return false;
     }
   }
-  res.compile_cache.hits += std::count_if(expected->rows.begin(), expected->rows.end(), [](const Graph_row& row) {
-    return row.has_body && row.design;
-  });
+  res.compile_cache.hits += std::count_if(expected->rows.begin(), expected->rows.end(), [](const Graph_row& row) { return row.has_body && row.design; });
   // Every source unit is clean here, so pass.formal runs over nothing in this
   // process: the stored set IS the cold set.
   replay_pipeline_diags(*expected);
@@ -3236,9 +3181,8 @@ std::string compile_cache_sim_artifact_key(const Options& opts, const Result& re
   std::ranges::sort(sets);
   for (const auto& [k, v] : sets) {
     // Skip runtime/testbench-only options that do not affect DUT kernel objects or dut.json.
-    if (k == "sim.eval_counts" || k == "sim.vcd" || k == "sim.vcd_fake_delay" || k == "sim.init_zero"
-        || k == "sim.warn_undefined" || k == "lhd.jobs" || k.starts_with("sim.checkpoint")
-        || k.starts_with("sim.tune.profile")) {
+    if (k == "sim.eval_counts" || k == "sim.vcd" || k == "sim.vcd_fake_delay" || k == "sim.init_zero" || k == "sim.warn_undefined" || k == "lhd.jobs"
+        || k.starts_with("sim.checkpoint") || k.starts_with("sim.tune.profile")) {
       continue;
     }
     raw += '|';
@@ -3295,8 +3239,7 @@ std::string compile_cache_sim_artifact_key(const Options& opts, const Result& re
   return std::format("{:016x}", hash_bytes(raw));
 }
 
-std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(std::string_view key, Result& res,
-                                                                             const std::string& simdir) {
+std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(std::string_view key, Result& res, const std::string& simdir) {
   if (key.empty() || res.compile_cache_clean_units.size() != res.compile_cache_unit_keys.size() || res.compile_cache_unit_keys.empty()) {
     return std::nullopt;
   }
@@ -3305,13 +3248,13 @@ std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(
   }
   Phase_timer phase(res, "compile.cache.sim_artifact");
   const fs::path cache_file = fs::path(simdir) / ".sim_dut_cache.txt";
-  const auto     text       = livehd::file_utils::read_file(cache_file.string());
+  const auto text = livehd::file_utils::read_file(cache_file.string());
   if (!text) {
     return std::nullopt;
   }
   std::istringstream in(*text);
-  std::string        stored_key;
-  std::string        recipe_step;
+  std::string stored_key;
+  std::string recipe_step;
   if (!std::getline(in, stored_key) || !std::getline(in, recipe_step)) {
     return std::nullopt;
   }
@@ -3319,7 +3262,7 @@ std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(
     return std::nullopt;
   }
   std::vector<livehd::sim::Dut> duts;
-  std::string     line;
+  std::string line;
   std::error_code ec;
   while (std::getline(in, line)) {
     if (line.empty()) {
@@ -3329,9 +3272,9 @@ std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(
     if (tab == std::string::npos) {
       return std::nullopt;
     }
-    const std::string name     = line.substr(0, tab);
-    const uint64_t    exp_size = std::strtoull(line.c_str() + tab + 1, nullptr, 10);
-    const fs::path    p        = fs::path(simdir) / name;
+    const std::string name = line.substr(0, tab);
+    const uint64_t exp_size = std::strtoull(line.c_str() + tab + 1, nullptr, 10);
+    const fs::path p = fs::path(simdir) / name;
     ec.clear();
     const auto sz = fs::file_size(p, ec);
     if (ec || sz != exp_size) {
@@ -3355,8 +3298,7 @@ std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(
   return duts;
 }
 
-void compile_cache_store_sim_artifact(std::string_view key, const Result& res, const std::string& simdir,
-                                      const std::vector<std::string>& emitted_files) {
+void compile_cache_store_sim_artifact(std::string_view key, const Result& res, const std::string& simdir, const std::vector<std::string>& emitted_files) {
   if (key.empty()) {
     return;
   }
@@ -3368,7 +3310,7 @@ void compile_cache_store_sim_artifact(std::string_view key, const Result& res, c
     }
   }
   std::vector<std::pair<std::string, uint64_t>> files;
-  std::error_code                               ec;
+  std::error_code ec;
   for (const auto& name : emitted_files) {
     const auto sz = fs::file_size(fs::path(simdir) / name, ec);
     if (ec) {
@@ -3386,7 +3328,7 @@ void compile_cache_store_sim_artifact(std::string_view key, const Result& res, c
   }
   const fs::path dst = fs::path(simdir) / ".sim_dut_cache.txt";
   const fs::path tmp = fs::path(simdir) / std::format(".sim_dut_cache.{}.tmp", static_cast<long>(::getpid()));
-  std::ofstream  ofs(tmp, std::ios::binary | std::ios::trunc);
+  std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
   if (!ofs) {
     return;
   }
@@ -3400,20 +3342,18 @@ void compile_cache_store_sim_artifact(std::string_view key, const Result& res, c
   }
 }
 
-Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std::string& lib_path,
-                                           const std::vector<Compile_source>* deferred, std::string_view top, bool retain_lnasts,
-                                           const std::function<bool()>& reuse_duts) {
+Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std::string& lib_path, const std::vector<Compile_source>* deferred,
+                                           std::string_view top, bool retain_lnasts, const std::function<bool()>& reuse_duts) {
   if (res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()) {
     return Graph_restore::miss;
   }
   Phase_timer phase(res, "compile.cache.lg_lookup");
-  auto        expected = read_graph_inventory(res);
+  auto expected = read_graph_inventory(res);
   if (!expected) {
     return Graph_restore::miss;
   }
   const std::set<std::string> clean(res.compile_cache_clean_units.begin(), res.compile_cache_clean_units.end());
-  const bool                  full_clean
-      = expected->closure_key == res.compile_cache_closure_key && clean.size() == res.compile_cache_unit_keys.size();
+  const bool full_clean = expected->closure_key == res.compile_cache_closure_key && clean.size() == res.compile_cache_unit_keys.size();
   res.compile_cache_overlay_graphs.clear();
   if (!full_clean && expected->whole_design_only) {
     return Graph_restore::miss;
@@ -3456,17 +3396,17 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       }
     }
     check_ir_body_magic(res.compile_cache_scope + "/lg", "graph_", kHhdsGraphBodyMagic, "compile cache lg:");
-    auto& cache      = livehd::Hhds_graph_library::instance(res.compile_cache_scope + "/lg");
-    bool  digestable = true;
-    auto  actual     = graph_rows(cache, res, digestable);
+    auto& cache = livehd::Hhds_graph_library::instance(res.compile_cache_scope + "/lg");
+    bool digestable = true;
+    auto actual = graph_rows(cache, res, digestable);
     if (!digestable || actual.size() != expected->rows.size()) {
       return refuse("graph inventory size or digest changed");
     }
     for (size_t i = 0; i < actual.size(); ++i) {
       const auto& a = actual[i];
       const auto& e = expected->rows[i];
-      if ((!full_clean && a.snapshot_local) || a.name != e.name || a.interface_hash != e.interface_hash || a.has_body != e.has_body
-          || a.h0 != e.h0 || a.h1 != e.h1 || a.inlined != e.inlined) {
+      if ((!full_clean && a.snapshot_local) || a.name != e.name || a.interface_hash != e.interface_hash || a.has_body != e.has_body || a.h0 != e.h0
+          || a.h1 != e.h1 || a.inlined != e.inlined) {
         return refuse("graph differs from its inventory: ", a.name);
       }
       // Ownership is derived, never trusted from the manifest: changing it can
@@ -3553,7 +3493,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       }
     };
     std::set<std::string> restored_owners;
-    auto                  owner_graph_restored = [&](std::string_view name) {
+    auto owner_graph_restored = [&](std::string_view name) {
       const auto owner = owner_of(name, res);
       return clean.contains(owner) && restored_owners.contains(owner);
     };
@@ -3579,25 +3519,23 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     // unknown (havoc), and one placeholder per live owner stands for the units
     // it may add, calling anything it imports.
     std::string vp_top;
-    bool        vp_top_lost = false;  // a named top the prior generation did not hold
+    bool vp_top_lost = false;  // a named top the prior generation did not hold
     if (!top.empty() && top != "-auto-top") {
-      vp_top      = resolve_top_name(expected->lnast_order, top, /*diag_pass=*/"");
+      vp_top = resolve_top_name(expected->lnast_order, top, /*diag_pass=*/"");
       vp_top_lost = vp_top.empty();
     }
-    absl::flat_hash_map<std::string, std::vector<std::string>> imports_of(res.compile_cache_imports.begin(),
-                                                                        res.compile_cache_imports.end());
+    absl::flat_hash_map<std::string, std::vector<std::string>> imports_of(res.compile_cache_imports.begin(), res.compile_cache_imports.end());
     // The prior metadata tree of each re-lowered entry, loaded once for every
     // round of the loop below (nullptr: none on disk).
     std::vector<std::shared_ptr<Lnast>> vp_prior(expected->lnast_order.size());
-    std::vector<uint8_t>                vp_prior_tried(expected->lnast_order.size(), 0);
-    const auto valid_port_live_owners = [&](const std::vector<std::shared_ptr<Lnast>>& restored,
-                                            const std::set<std::string>&                live_owners) {
+    std::vector<uint8_t> vp_prior_tried(expected->lnast_order.size(), 0);
+    const auto valid_port_live_owners = [&](const std::vector<std::shared_ptr<Lnast>>& restored, const std::set<std::string>& live_owners) {
       std::vector<uPass_tolg::Valid_port_bound> bound;
-      std::vector<std::string>                  owner_at;
-      std::set<std::string>                     live;  // the owners re-lowered now
+      std::vector<std::string> owner_at;
+      std::set<std::string> live;  // the owners re-lowered now
       for (size_t i = 0; i < expected->lnast_order.size(); ++i) {
-        const auto& name  = expected->lnast_order[i];
-        auto        owner = owner_of(name, res);
+        const auto& name = expected->lnast_order[i];
+        auto owner = owner_of(name, res);
         if (restored[i]) {
           bound.push_back(uPass_tolg::Valid_port_bound{.ln = restored[i]});
         } else {
@@ -3648,13 +3586,12 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
         if (it == owner_nil.end()) {
           continue;
         }
-        it->second.first  = true;
+        it->second.first = true;
         it->second.second = it->second.second || uPass_tolg::may_mint_nil(*ln);
       }
       for (size_t i = 0; i < bound.size(); ++i) {
         const auto it = owner_nil.find(owner_at[i]);
-        if (it != owner_nil.end() && !it->second.second
-            && bound[i].ln->tolg_valid_summary().value_or(std::string{}).find("\tN") != std::string::npos) {
+        if (it != owner_nil.end() && !it->second.second && bound[i].ln->tolg_valid_summary().value_or(std::string{}).find("\tN") != std::string::npos) {
           it->second.second = true;
         }
       }
@@ -3662,7 +3599,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       for (const auto& [o, seen_nil] : owner_nil) {
         may_nil[o] = seen_nil.second || !seen_nil.first;
       }
-      const size_t                  real = bound.size();
+      const size_t real = bound.size();
       std::map<std::string, size_t> placeholder_at;
       for (const auto& o : live) {
         placeholder_at.emplace(o, real + placeholder_at.size());
@@ -3709,7 +3646,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     };
     std::vector<std::shared_ptr<Lnast>> cached(expected->lnast_order.size());
     // Graph names of runner-minted trees no kept call site mints any more.
-    std::set<std::string>               unminted;
+    std::set<std::string> unminted;
     for (;;) {
       if (!full_clean) {
         pull_inlined_children_live();  // run_live only grows, here and below
@@ -3742,8 +3679,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
           continue;
         }
         const auto kind = ln->get_lambda_kind();
-        if (!ln->is_test() && (kind == "mod" || kind == "pipe" || kind == "comb")
-            && !cache.find_io(std::string(ln->get_graph_name()))) {
+        if (!ln->is_test() && (kind == "mod" || kind == "pipe" || kind == "comb") && !cache.find_io(std::string(ln->get_graph_name()))) {
           const auto owner = owner_of(ln->get_top_module_name(), res);
           if (!owner.empty() && run_live.insert(owner).second) {
             missing_concrete_body = true;
@@ -3809,9 +3745,8 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       std::set<std::string> stale_records;
       for (const auto& name : unminted) {
         const auto owner = owner_of(name, res);
-        if (std::any_of(expected->pipeline_diags.begin(), expected->pipeline_diags.end(), [&owner](const Stored_diag& stored) {
-              return stored.owner == owner;
-            })) {
+        if (std::any_of(expected->pipeline_diags.begin(), expected->pipeline_diags.end(),
+                        [&owner](const Stored_diag& stored) { return stored.owner == owner; })) {
           stale_records.insert(owner);
         }
       }
@@ -3838,7 +3773,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     // a failure would exempt the freshly re-lowered fallback graphs from all
     // three — and the store would then cache the unoptimized result.
     std::vector<std::string> restored_names;
-    std::set<std::string>    eligible_names;
+    std::set<std::string> eligible_names;
     for (size_t i = 0; i < actual.size(); ++i) {
       const auto& row = actual[i];
       if (row.has_body && eligible(expected->rows[i])) {
@@ -3874,7 +3809,7 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     // guard, silently rewiring another scope's instance); and a leftover of a
     // unit that left the closure stays for compile_cache_prune_graphs, which
     // never deletes a module something else in the library still instantiates.
-    auto&                 dst = livehd::Hhds_graph_library::instance(lib_path);
+    auto& dst = livehd::Hhds_graph_library::instance(lib_path);
     std::set<std::string> held;  // what the destination held before the merge
     for (const auto gid : dst.all_io_gids()) {
       if (auto io = dst.find_io(gid)) {
@@ -3991,8 +3926,8 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
         }
       }
       var.pyrope_type_layouts = std::move(layouts);
-      var.lnasts              = std::move(ordered);
-      var.lnast_order_hint    = expected->lnast_order;
+      var.lnasts = std::move(ordered);
+      var.lnast_order_hint = expected->lnast_order;
     }
     // Past the last refusal: the restored graphs, their hit count and their
     // names become visible to the caller together or not at all.
@@ -4002,9 +3937,9 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     res.compile_cache.hits += restored_bodies;
     res.compile_cache_restored_graphs = std::move(restored_names);
 
-    const auto   design_body  = [](const Graph_row& row) { return row.has_body && row.design; };
+    const auto design_body = [](const Graph_row& row) { return row.has_body && row.design; };
     const size_t total_bodies = std::count_if(expected->rows.begin(), expected->rows.end(), design_body);
-    const bool   total        = full_clean && restored_bodies == total_bodies && restored_bodies != 0;
+    const bool total = full_clean && restored_bodies == total_bodies && restored_bodies != 0;
     if (total) {
       if (retain_lnasts) {
         var.lnasts = std::move(restored_forest);
@@ -4044,8 +3979,8 @@ Overlay_status compile_cache_overlay_clean_graphs(Result& res, Eprp_var& var, co
   // so a refusal costs exactness, not correctness -- it is COUNTED and the
   // caller warns. From the first delete_graphio on, the destination is
   // mid-transplant and a failure is real damage.
-  bool        mutated = false;
-  const auto  decline = [&res]() {
+  bool mutated = false;
+  const auto decline = [&res]() {
     ++res.compile_cache.refused;
     // Consume the pending list either way: no counter or report may later claim
     // these bodies were reused when none were transplanted.
@@ -4058,22 +3993,22 @@ Overlay_status compile_cache_overlay_clean_graphs(Result& res, Eprp_var& var, co
       return decline();
     }
     check_ir_body_magic(res.compile_cache_scope + "/lg", "graph_", kHhdsGraphBodyMagic, "compile cache lg:");
-    auto& cache      = livehd::Hhds_graph_library::instance(res.compile_cache_scope + "/lg");
-    bool  digestable = true;
-    auto  actual     = graph_rows(cache, res, digestable);
+    auto& cache = livehd::Hhds_graph_library::instance(res.compile_cache_scope + "/lg");
+    bool digestable = true;
+    auto actual = graph_rows(cache, res, digestable);
     if (!digestable || actual.size() != expected->rows.size()) {
       return decline();
     }
     for (size_t i = 0; i < actual.size(); ++i) {
       const auto& a = actual[i];
       const auto& e = expected->rows[i];
-      if (a.name != e.name || a.interface_hash != e.interface_hash || a.has_body != e.has_body || a.h0 != e.h0 || a.h1 != e.h1
-          || a.inlined != e.inlined || a.owner != e.owner) {
+      if (a.name != e.name || a.interface_hash != e.interface_hash || a.has_body != e.has_body || a.h0 != e.h0 || a.h1 != e.h1 || a.inlined != e.inlined
+          || a.owner != e.owner) {
         return decline();
       }
     }
 
-    auto&                 dst_pre = livehd::Hhds_graph_library::instance(lib_path);
+    auto& dst_pre = livehd::Hhds_graph_library::instance(lib_path);
     std::set<std::string> wanted(res.compile_cache_overlay_graphs.begin(), res.compile_cache_overlay_graphs.end());
     // A cached body carries the `proven` / `runtime_check` that pass.formal
     // stamped in the invocation that STORED it, and those are properties of the
@@ -4095,8 +4030,7 @@ Overlay_status compile_cache_overlay_clean_graphs(Result& res, Eprp_var& var, co
           if (!p && !r) {
             continue;  // the overwhelming majority -- only annotated nodes matter
           }
-          v.emplace_back(static_cast<uint64_t>(node.get_debug_nid()),
-                         p ? livehd::graph_util::proven_of(node) : ~uint32_t{0},
+          v.emplace_back(static_cast<uint64_t>(node.get_debug_nid()), p ? livehd::graph_util::proven_of(node) : ~uint32_t{0},
                          r ? livehd::graph_util::runtime_check_of(node) : ~uint32_t{0});
         }
         std::sort(v.begin(), v.end());
@@ -4123,12 +4057,12 @@ Overlay_status compile_cache_overlay_clean_graphs(Result& res, Eprp_var& var, co
         return Overlay_status::ok;  // nothing left to transplant; live result stands
       }
     }
-    std::vector<std::string>    var_names;
+    std::vector<std::string> var_names;
     var_names.reserve(var.graphs.size());
     for (const auto& graph : var.graphs) {
       var_names.emplace_back(graph ? std::string(graph->get_name()) : std::string{});
     }
-    auto&                 dst = dst_pre;
+    auto& dst = dst_pre;
     std::set<std::string> held;  // what the destination held before the merge
     for (const auto gid : dst.all_io_gids()) {
       if (auto io = dst.find_io(gid)) {
@@ -4183,7 +4117,7 @@ Overlay_status compile_cache_overlay_clean_graphs(Result& res, Eprp_var& var, co
 }
 
 void compile_cache_prune_graphs(const Eprp_var& var, const Result& res, const std::string& lib_path) {
-  auto&                 lib = livehd::Hhds_graph_library::instance(lib_path);
+  auto& lib = livehd::Hhds_graph_library::instance(lib_path);
   std::set<std::string> produced;  // this compile's graphs
   std::set<std::string> live;      // ... and whatever they instantiate
   for (const auto& graph : var.graphs) {
@@ -4236,7 +4170,7 @@ void compile_cache_prune_graphs(const Eprp_var& var, const Result& res, const st
   // names covers it (a shared unit); what it instantiates stays through the
   // reference walk below.
   const std::set<std::string> claimed(res.lg_foreign_claims.begin(), res.lg_foreign_claims.end());
-  std::set<std::string>       stale;
+  std::set<std::string> stale;
   for (const auto gid : lib.all_io_gids()) {
     if (auto io = lib.find_io(gid); io) {
       std::string name(io->get_name());
@@ -4253,7 +4187,7 @@ void compile_cache_prune_graphs(const Eprp_var& var, const Result& res, const st
   // (uPass_tolg::check_leftover_instances).
   if (!stale.empty()) {
     std::vector<std::string> keep;
-    const auto               visit = [&](std::string_view module) {
+    const auto visit = [&](std::string_view module) {
       auto io = lib.find_io(module);
       if (!io || !io->has_graph()) {
         return;
@@ -4324,9 +4258,9 @@ void compile_cache_store_graphs(Options& opts, Result& res, const Eprp_var& var,
     // The prior inventory is needed only to attribute stored records; loading
     // and re-parsing it on the (common) diagnostic-free store is pure waste.
     std::optional<Prior_cache> current;
-    const auto&                records = livehd::diag::sink().records();
-    const size_t               begin   = std::min(res.compile_cache_diag_mark, records.size());
-    const size_t               end     = std::min(res.compile_cache_diag_end, records.size());
+    const auto& records = livehd::diag::sink().records();
+    const size_t begin = std::min(res.compile_cache_diag_mark, records.size());
+    const size_t end = std::min(res.compile_cache_diag_end, records.size());
     for (size_t i = begin; i < end; ++i) {
       const auto& record = records[i];
       if (record.severity != livehd::diag::Severity::error && record.pass != "compile.cache") {
@@ -4338,20 +4272,19 @@ void compile_cache_store_graphs(Options& opts, Result& res, const Eprp_var& var,
     }
   }
   Phase_timer phase(res, "compile.cache.lg_store");
-  const auto  temp = res.compile_cache_scope + std::format("/lg.new.{}", static_cast<long>(::getpid()));
+  const auto temp = res.compile_cache_scope + std::format("/lg.new.{}", static_cast<long>(::getpid()));
   try {
     std::error_code ec;
     fs::remove_all(temp, ec);
-    auto&      src = livehd::Hhds_graph_library::instance(lib_path);
-    const bool already_saved
-        = std::any_of(opts.emit_dirs.begin(), opts.emit_dirs.end(), [](const auto& out) { return out.kind == "lg"; });
+    auto& src = livehd::Hhds_graph_library::instance(lib_path);
+    const bool already_saved = std::any_of(opts.emit_dirs.begin(), opts.emit_dirs.end(), [](const auto& out) { return out.kind == "lg"; });
     if (!already_saved) {
       // An lg: emit has already serialized this exact final library. Other
       // output shapes keep it memory-only, so serialize once before snapshot.
       lg_owners_save(res, var, lib_path);
     }
     bool digestable = true;
-    auto rows       = graph_rows(src, res, digestable);
+    auto rows = graph_rows(src, res, digestable);
     if (!digestable) {
       ++res.compile_cache.refused;
       fs::remove_all(temp, ec);
@@ -4386,7 +4319,7 @@ void compile_cache_store_graphs(Options& opts, Result& res, const Eprp_var& var,
         // must remain available to the function registry. A clean `comb` keeps
         // its body for the same reason (inline/comptime calls). This mirrors the
         // ln: import rule in pyrope_parse.
-        const auto lk        = var.lnasts[i]->get_lambda_kind();
+        const auto lk = var.lnasts[i]->get_lambda_kind();
         const bool meta_only = !var.lnasts[i]->is_template() && (lk == "mod" || lk == "pipe");
         save_compact_lnast(var.lnasts[i], lowered_dir / lowered_lnast_dir(i), meta_only);
       }
@@ -4427,7 +4360,7 @@ void lg_owners_save(const Result& res, const Eprp_var& var, const std::string& l
     livehd::Hhds_graph_library::save(lib_path);
     return;
   }
-  Lg_record             held;
+  Lg_record held;
   std::set<std::string> instantiated;
   for (const auto& graph : var.graphs) {
     if (!graph) {
@@ -4450,8 +4383,8 @@ void lg_owners_save(const Result& res, const Eprp_var& var, const std::string& l
   // Claim the union first: a crash between the two writes leaves the record
   // over-claiming this design's own leftovers (still prunable), never missing a
   // module the saved library already holds.
-  auto  owners = read_lg_owners(lib_path);
-  auto& mine   = owners[res.lg_owner_design];
+  auto owners = read_lg_owners(lib_path);
+  auto& mine = owners[res.lg_owner_design];
   mine.roots.insert(held.roots.begin(), held.roots.end());
   mine.modules.insert(held.modules.begin(), held.modules.end());
   write_lg_owners(lib_path, owners);
@@ -4466,9 +4399,8 @@ void lg_owners_save(const Result& res, const Eprp_var& var, const std::string& l
     if (design == res.lg_owner_design) {
       return false;
     }
-    return record.roots == held.roots || std::none_of(record.roots.begin(), record.roots.end(), [&lib](const std::string& root) {
-             return lib.find_io(root) != nullptr;
-           });
+    return record.roots == held.roots
+           || std::none_of(record.roots.begin(), record.roots.end(), [&lib](const std::string& root) { return lib.find_io(root) != nullptr; });
   });
   owners[res.lg_owner_design] = std::move(held);
   write_lg_owners(lib_path, owners);

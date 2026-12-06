@@ -43,7 +43,7 @@ const auto layer_spacing = pg_layer_spacing;
 
 Pg_macro_rules pg_macro_rules(const ph::Technology& tech, const ph::Pg_strategy& pg, const std::set<std::string>& masters) {
   std::set<std::string> blocked;
-  bool                  any_macro = false;
+  bool any_macro = false;
   for (const auto& name : masters) {
     const auto found = tech.macros.find(name);
     if (found == tech.macros.end()) {
@@ -104,9 +104,8 @@ Pg_macro_rules pg_macro_rules(const ph::Technology& tech, const ph::Pg_strategy&
     }
     return it->second.direction == "VERTICAL";
   };
-  const auto followpin = [&](const std::string& name) {
-    return std::find(pg.followpin_layers.begin(), pg.followpin_layers.end(), name) != pg.followpin_layers.end();
-  };
+  const auto followpin
+      = [&](const std::string& name) { return std::find(pg.followpin_layers.begin(), pg.followpin_layers.end(), name) != pg.followpin_layers.end(); };
   const auto stripe = [&](const std::string& name) -> const ph::Pg_stripe* {
     const auto it = std::find_if(pg.stripes.begin(), pg.stripes.end(), [&](const auto& s) { return s.layer == name; });
     return it == pg.stripes.end() ? nullptr : &*it;
@@ -133,8 +132,8 @@ Pg_macro_rules pg_macro_rules(const ph::Technology& tech, const ph::Pg_strategy&
       if (!crosses(source) || !blocked.contains(source)) {
         continue;
       }
-      bool        rails = followpin(source);
-      std::string cur   = source;
+      bool rails = followpin(source);
+      std::string cur = source;
       Pg_gap_rule rule;
       for (size_t guard = 0; guard <= tech.routing_layers.size(); ++guard) {
         const auto up = feed_of(cur);
@@ -153,23 +152,23 @@ Pg_macro_rules pg_macro_rules(const ph::Technology& tech, const ph::Pg_strategy&
           throw std::invalid_argument("power-grid connection to a layer without straps: " + *up);
         }
         // Via-stack clearance: the crossing layer and every layer up to (excluding) the feed, at the narrower width.
-        const double width   = std::min(spec->width, stripe(cur) ? stripe(cur)->width : spec->width);
-        double       spacing = 0;
+        const double width = std::min(spec->width, stripe(cur) ? stripe(cur)->width : spec->width);
+        double spacing = 0;
         for (auto l = level(cur); l < level(*up); ++l) {
           spacing = std::max(spacing, layer_spacing(tech.layers.at(tech.routing_layers[l]), width));
         }
         const double feed_spacing = pg_feeder_spacing(tech.layers.at(*up), *spec);
-        rule.source               = source;
-        rule.feed                 = *up;
+        rule.source = source;
+        rule.feed = *up;
         if (rails || blocked.contains(*up)) {
           // One feeder per net beside a possible existing strap, each kept a spacing from the others and the halos.
-          rule.kind      = Pg_gap_rule::Kind::feeder;
-          rule.margin    = halo + feed_spacing;
+          rule.kind = Pg_gap_rule::Kind::feeder;
+          rule.margin = halo + feed_spacing;
           rule.any_phase = rule.aligned = 2 * rule.margin + 3 * spec->width + 3 * feed_spacing;
         } else {
-          rule.kind       = Pg_gap_rule::Kind::lattice;
-          rule.margin     = halo + spacing;
-          rule.period     = spec->pitch;
+          rule.kind = Pg_gap_rule::Kind::lattice;
+          rule.margin = halo + spacing;
+          rule.period = spec->pitch;
           // Two nets per pitch (the generator's model): centers at offset and offset + width + spacing.
           const double c0 = spec->offset, c1 = spec->offset + spec->width + spec->spacing, w2 = spec->width / 2;
           rule.groups = {{{c0 - w2, c1 + w2}}, {{c1 - w2, c0 + spec->pitch + w2}}};
@@ -177,7 +176,7 @@ Pg_macro_rules pg_macro_rules(const ph::Technology& tech, const ph::Pg_strategy&
           for (const auto& g : rule.groups) {
             span = std::min(span, g[1] - g[0]);
           }
-          rule.aligned   = span + 2 * rule.margin;
+          rule.aligned = span + 2 * rule.margin;
           rule.any_phase = spec->pitch + spec->width + 2 * rule.margin;
         }
         break;
@@ -198,7 +197,7 @@ bool Pg_edge_lattice::fits(int64_t lo, int64_t hi) const {
   for (const auto& g : groups) {
     // Highest translate n with g[1] + n * period <= hi - origin, then check its low edge.
     const auto top = hi - origin - g[1];
-    const auto n   = top >= 0 ? top / period : -((-top + period - 1) / period);
+    const auto n = top >= 0 ? top / period : -((-top + period - 1) / period);
     if (origin + g[0] + n * period >= lo) {
       return true;
     }
@@ -222,8 +221,8 @@ bool Pg_edge_lattice::allows(int64_t low_edge, int64_t high_edge, int64_t core_l
   }
   return true;
 }
-Pg_macro_alignment pg_macro_alignment(const Pg_macro_rules& rules, std::array<int64_t, 2> channel, std::array<int64_t, 2> origin,
-                                      int64_t dbu, int64_t tolerance) {
+Pg_macro_alignment pg_macro_alignment(const Pg_macro_rules& rules, std::array<int64_t, 2> channel, std::array<int64_t, 2> origin, int64_t dbu,
+                                      int64_t tolerance) {
   Pg_macro_alignment result;
   for (int axis = 0; axis < 2; ++axis) {
     const auto& rule = rules.gap[axis];
@@ -232,16 +231,16 @@ Pg_macro_alignment pg_macro_alignment(const Pg_macro_rules& rules, std::array<in
     }
     // Outward rounding keeps the integer test at least as strict as the micron rule.
     Pg_edge_lattice lattice;
-    lattice.origin  = origin[axis];
-    lattice.period  = std::llround(rule.period * dbu);
+    lattice.origin = origin[axis];
+    lattice.period = std::llround(rule.period * dbu);
     lattice.channel = channel[axis];
-    lattice.margin  = static_cast<int64_t>(std::ceil(rule.margin * dbu - 1e-6)) + std::max<int64_t>(0, tolerance);
+    lattice.margin = static_cast<int64_t>(std::ceil(rule.margin * dbu - 1e-6)) + std::max<int64_t>(0, tolerance);
     if (lattice.period <= 0 || std::abs(double(lattice.period) - rule.period * dbu) > 1e-6) {
       throw std::invalid_argument("power-grid strap pitch is not an integral DBU");
     }
     for (const auto& g : rule.groups) {
-      auto       lo    = static_cast<int64_t>(std::floor(g[0] * dbu + 1e-6));
-      auto       hi    = static_cast<int64_t>(std::ceil(g[1] * dbu - 1e-6));
+      auto lo = static_cast<int64_t>(std::floor(g[0] * dbu + 1e-6));
+      auto hi = static_cast<int64_t>(std::ceil(g[1] * dbu - 1e-6));
       // Normalize the low edge into [0, period).
       const auto shift = (lo % lattice.period + lattice.period) % lattice.period - lo;
       lattice.groups.push_back({lo + shift, hi + shift});
@@ -262,9 +261,8 @@ std::map<std::string, uint64_t> pg_unfed_strap_segments(const Power_grid_plan& p
         continue;
       }
       has_upper = true;
-      fed       = fed || std::any_of(plan.metal.begin(), plan.metal.end(), [&](const auto& b) {
-              return b.layer == upper && b.net == a.net && b.rect.overlaps(a.rect);
-            });
+      fed = fed
+            || std::any_of(plan.metal.begin(), plan.metal.end(), [&](const auto& b) { return b.layer == upper && b.net == a.net && b.rect.overlaps(a.rect); });
     }
     if (has_upper && !fed) {
       ++result[a.layer];
@@ -298,7 +296,7 @@ bool pg_macro_boxes_fit(const std::vector<Pg_macro_box>& boxes, int64_t core_w, 
   if (core_w <= 0 || core_h <= 0) {
     return false;
   }
-  double  area = 0, sum_w = 0, sum_h = 0;
+  double area = 0, sum_w = 0, sum_h = 0;
   int64_t min_w = std::numeric_limits<int64_t>::max(), min_h = std::numeric_limits<int64_t>::max();
   for (const auto& b : boxes) {
     if (b.width <= 0 || b.height <= 0) {
@@ -307,17 +305,16 @@ bool pg_macro_boxes_fit(const std::vector<Pg_macro_box>& boxes, int64_t core_w, 
     if (b.width > core_w || b.height > core_h) {
       return false;
     }
-    area  += double(b.width) * double(b.height);
+    area += double(b.width) * double(b.height);
     sum_w += double(b.width);
     sum_h += double(b.height);
-    min_w  = std::min(min_w, b.width);
-    min_h  = std::min(min_h, b.height);
+    min_w = std::min(min_w, b.width);
+    min_h = std::min(min_h, b.height);
   }
   if (min_w == std::numeric_limits<int64_t>::max()) {
     return true;
   }
-  return area <= double(core_w) * double(core_h) && sum_w <= double(core_w) * double(core_h / min_h)
-         && sum_h <= double(core_h) * double(core_w / min_w);
+  return area <= double(core_w) * double(core_h) && sum_w <= double(core_w) * double(core_h / min_h) && sum_h <= double(core_h) * double(core_w / min_w);
 }
 const ph::Pg_strategy* pg_macro_strategy(const ph::Technology& tech, std::string_view pg) {
   // pg=auto enables the native grid with the LEF-detected profile: the same strategy as no pg.

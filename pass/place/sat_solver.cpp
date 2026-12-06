@@ -12,14 +12,14 @@
 #include "work_budget.hpp"
 extern "C" {
 void* lhd_sat_create(int);
-void  lhd_sat_destroy(void*);
-void  lhd_sat_variables(void*, unsigned);
-void  lhd_sat_clause(void*, const int*, unsigned);
-void  lhd_sat_xor(void*, const unsigned*, unsigned, int);
-int   lhd_sat_solve(void*, const int*, unsigned, unsigned, unsigned);
-int   lhd_sat_value(void*, unsigned);
-int   lhd_sat_failed(void*, int);
-void  lhd_sat_prefer(void*, int);
+void lhd_sat_destroy(void*);
+void lhd_sat_variables(void*, unsigned);
+void lhd_sat_clause(void*, const int*, unsigned);
+void lhd_sat_xor(void*, const unsigned*, unsigned, int);
+int lhd_sat_solve(void*, const int*, unsigned, unsigned, unsigned);
+int lhd_sat_value(void*, unsigned);
+int lhd_sat_failed(void*, int);
+void lhd_sat_prefer(void*, int);
 }
 namespace livehd::placement {
 Sat_backend sat_backend(const std::string& name) {
@@ -102,7 +102,7 @@ Sat_status Sat_solver::solve(std::span<const int> assumptions, unsigned conflict
   if (conflicts > static_cast<unsigned>(std::numeric_limits<int>::max())) {
     throw std::invalid_argument("SAT conflict limit too large");
   }
-  int result    = lhd_sat_solve(solver, assumptions.data(), static_cast<unsigned>(assumptions.size()), conflicts, milliseconds);
+  int result = lhd_sat_solve(solver, assumptions.data(), static_cast<unsigned>(assumptions.size()), conflicts, milliseconds);
   return status = result == 10 ? Sat_status::satisfiable : result == 20 ? Sat_status::unsatisfiable : Sat_status::unknown;
 }
 void Sat_solver::prefer(int literal) {
@@ -206,10 +206,10 @@ Sat_choice_cost::Sat_choice_cost(Sat_solver& sat, const std::vector<std::vector<
         next.push_back(std::move(words[i]));
         break;
       }
-      const auto&      a = words[i];
-      const auto&      b = words[i + 1];
+      const auto& a = words[i];
+      const auto& b = words[i + 1];
       std::vector<int> sum;
-      int              carry = 0;
+      int carry = 0;
       for (size_t bit = 0; bit < std::max(a.size(), b.size()); ++bit) {
         const int x = bit < a.size() ? a[bit] : 0, y = bit < b.size() ? b[bit] : 0;
         sum.push_back(xor_bit(xor_bit(x, y), carry));
@@ -238,7 +238,7 @@ int Sat_choice_cost::at_most(uint64_t bound) {
       continue;
     }
     std::vector<int> clause{-activation, -bits[bit]};
-    bool             tautology = false;
+    bool tautology = false;
     for (size_t higher = bit + 1; higher < bits.size(); ++higher) {
       const bool one = higher < 64 && ((bound >> higher) & 1);
       if (one && !bits[higher]) {

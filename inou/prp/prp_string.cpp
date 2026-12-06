@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "prp_string.hpp"
+
 #include "prpparse/lexer.hpp"
 #include "str_tools.hpp"
 
@@ -16,13 +17,13 @@ TSNode unwrap_expression(TSNode node) {
 }
 
 std::optional<std::string> literal_string(TSNode node, std::string_view source) {
-  node                        = unwrap_expression(node);
+  node = unwrap_expression(node);
   const std::string_view kind = ts_node_type(node);
   if ((kind != "string_literal" && kind != "interpolated_string_literal") || ts_node_named_child_count(node)) {
     return std::nullopt;
   }
   const auto start = ts_node_start_byte(node);
-  const auto end   = ts_node_end_byte(node);
+  const auto end = ts_node_end_byte(node);
   if (end < start + 2 || end > source.size()) {
     return std::nullopt;
   }
@@ -79,12 +80,11 @@ static std::string strip_code_comments(std::string_view s) {
   return out;
 }
 
-std::vector<Istring_piece> string_pieces(TSNode n, std::string_view source,
-                                         const std::function<void(TSNode, std::string_view)>& bad_gap) {
-  auto                       text_between = [&](uint32_t start, uint32_t end) { return source.substr(start, end - start); };
+std::vector<Istring_piece> string_pieces(TSNode n, std::string_view source, const std::function<void(TSNode, std::string_view)>& bad_gap) {
+  auto text_between = [&](uint32_t start, uint32_t end) { return source.substr(start, end - start); };
   std::vector<Istring_piece> pieces;
-  const uint32_t             body_start = ts_node_start_byte(n) + 1;
-  const uint32_t             body_end   = ts_node_end_byte(n) > body_start ? ts_node_end_byte(n) - 1 : body_start;
+  const uint32_t body_start = ts_node_start_byte(n) + 1;
+  const uint32_t body_end = ts_node_end_byte(n) > body_start ? ts_node_end_byte(n) - 1 : body_start;
 
   std::vector<TSNode> exprs;  // the holes' expressions, in source order
   for (TSNode c : ts_node_named_children(n)) {
@@ -94,9 +94,9 @@ std::vector<Istring_piece> string_pieces(TSNode n, std::string_view source,
   }
   size_t next_expr = 0;
 
-  std::string lit;                     // decoded literal text not yet emitted
-  uint32_t    seg       = body_start;  // start of the raw literal run not yet decoded
-  auto        flush_raw = [&](uint32_t upto) {
+  std::string lit;            // decoded literal text not yet emitted
+  uint32_t seg = body_start;  // start of the raw literal run not yet decoded
+  auto flush_raw = [&](uint32_t upto) {
     if (upto > seg) {
       lit += str_tools::decode_cooked_text(text_between(seg, upto));
     }
@@ -107,7 +107,7 @@ std::vector<Istring_piece> string_pieces(TSNode n, std::string_view source,
   // literal brace pair, and every other `{` opens a hole whose end the LEXER
   // finds (comments, nested strings and backtick names are skipped there).
   const prpparse::Lexer lex(*n.buf);
-  uint32_t              i = body_start;
+  uint32_t i = body_start;
   while (i < body_end) {
     const char c = source[i];
     if (c == '\\') {
@@ -132,7 +132,7 @@ std::vector<Istring_piece> string_pieces(TSNode n, std::string_view source,
       continue;
     }
     const uint32_t hole_end = lex.istring_hole_end(i);  // past the matching '}'
-    const uint32_t close    = (hole_end > i + 1 && hole_end <= body_end) ? hole_end - 1 : body_end;
+    const uint32_t close = (hole_end > i + 1 && hole_end <= body_end) ? hole_end - 1 : body_end;
     while (next_expr < exprs.size() && ts_node_start_byte(exprs[next_expr]) <= i) {
       ++next_expr;  // defensive: an expression outside every hole
     }
@@ -156,8 +156,8 @@ std::vector<Istring_piece> string_pieces(TSNode n, std::string_view source,
       // whitespace and comments (a `:` or `}` inside a comment is neither a
       // spec nor the hole's end).
       const std::string gap_s = strip_code_comments(text_between(ts_node_end_byte(expr), close));
-      auto              gap   = trim(gap_s);
-      std::string       spec;
+      auto gap = trim(gap_s);
+      std::string spec;
       if (!gap.empty() && gap.front() == ':') {
         spec = std::string(trim(gap.substr(1)));
       } else if (!gap.empty()) {
@@ -168,7 +168,7 @@ std::vector<Istring_piece> string_pieces(TSNode n, std::string_view source,
       }
       pieces.push_back(Istring_piece{.expr = expr, .spec = std::move(spec), .is_hole = true});
     }
-    i   = close < body_end ? close + 1 : body_end;
+    i = close < body_end ? close + 1 : body_end;
     seg = i;
   }
   flush_raw(body_end);

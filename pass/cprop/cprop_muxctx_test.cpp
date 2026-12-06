@@ -2,22 +2,22 @@
 #include "cprop_muxctx.hpp"
 
 #include "cprop.hpp"
-#include "pass_aegraph.hpp"
 #include "cprop_value.hpp"
 #include "gtest/gtest.h"
+#include "pass_aegraph.hpp"
 #include "query.hpp"
 
 namespace {
-namespace gu               = livehd::graph_util;
-namespace ctx              = livehd::muxctx;
-using Pin                  = hhds::Pin_class;
-using Node                 = hhds::Node_class;
+namespace gu = livehd::graph_util;
+namespace ctx = livehd::muxctx;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
 const ctx::Decode identity = [](Pin p) { return ctx::Bool_condition{p, true}; };
 
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> graph;
-  Pin                          x, a, b;
+  Pin x, a, b;
   Fixture() {
     auto io = lib.create_io("mux_context");
     for (const auto& [name, pid] : {
@@ -36,9 +36,9 @@ struct Fixture {
     io->set_bits("observe", 8);
     io->set_unsign("observe", false);
     graph = io->create_graph();
-    x     = graph->get_input_pin("x");
-    a     = graph->get_input_pin("a");
-    b     = graph->get_input_pin("b");
+    x = graph->get_input_pin("x");
+    a = graph->get_input_pin("a");
+    b = graph->get_input_pin("b");
     for (auto pin : {x, a, b}) {
       gu::set_sbits(pin, 8);
     }
@@ -65,8 +65,8 @@ struct Fixture {
     return node.create_driver_pin(0);
   }
   Pin hot(Pin c0, Pin v0, Pin c1, Pin v1, Pin d) {
-    auto     node = gu::create_typed_node(*graph, Ntype_op::Hotmux);
-    unsigned pid  = 0;
+    auto node = gu::create_typed_node(*graph, Ntype_op::Hotmux);
+    unsigned pid = 0;
     for (auto p : {c0, v0, c1, v1, d}) {
       gu::setup_sink_pid(node, pid++).connect_driver(p);
     }
@@ -76,11 +76,11 @@ struct Fixture {
   size_t prune_and_prove() {
     hhds::GraphLibrary reflib;
     EXPECT_TRUE(reflib.copy_from(lib, "mux_context"));
-    auto                     ref     = reflib.find_io("mux_context")->get_graph();
-    const auto               changes = ctx::prune(*graph, identity, livehd::cprop_value::is_bool01);
+    auto ref = reflib.find_io("mux_context")->get_graph();
+    const auto changes = ctx::prune(*graph, identity, livehd::cprop_value::is_bool01);
     livehd::lec::Lec_options options;
-    options.cones     = "false";
-    options.work_budget   = 5;
+    options.cones = "false";
+    options.work_budget = 5;
     const auto result = livehd::lec::prove_equal(ref.get(), graph.get(), options);
     EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
     return changes;
@@ -89,9 +89,9 @@ struct Fixture {
 
 TEST(CpropMuxContext, ExactEqualityContradictionsAndSiblingRollback) {
   Fixture f;
-  auto    e3 = f.eq(f.x, 3), e5 = f.eq(f.x, 5);
-  auto    left = f.mux(e3, f.a, f.b), right = f.mux(e5, f.a, f.b);
-  auto    root = f.mux(e3, left, right);
+  auto e3 = f.eq(f.x, 3), e5 = f.eq(f.x, 5);
+  auto left = f.mux(e3, f.a, f.b), right = f.mux(e5, f.a, f.b);
+  auto root = f.mux(e3, left, right);
   root.connect_sink(f.graph->get_output_pin("out"));
   EXPECT_EQ(f.prune_and_prove(), 2);
   EXPECT_EQ(root.get_master_node().get_sink_pin(1).get_driver_pin(), f.a);
@@ -101,8 +101,8 @@ TEST(CpropMuxContext, ExactEqualityContradictionsAndSiblingRollback) {
 TEST(CpropMuxContext, WideTruthIsNotOneAndBooleanDataIs) {
   for (bool boolean : {false, true}) {
     Fixture f;
-    auto    s    = boolean ? f.eq(f.x, 3) : f.x;
-    auto    root = f.mux(s, f.b, s);
+    auto s = boolean ? f.eq(f.x, 3) : f.x;
+    auto root = f.mux(s, f.b, s);
     root.connect_sink(f.graph->get_output_pin("out"));
     EXPECT_EQ(f.prune_and_prove(), boolean ? 1 : 0);
     auto t = root.get_master_node().get_sink_pin(2).get_driver_pin();
@@ -113,7 +113,7 @@ TEST(CpropMuxContext, WideTruthIsNotOneAndBooleanDataIs) {
 TEST(CpropMuxContext, SharedNamedColoredAndCheckedInteriorsAreBoundaries) {
   for (int boundary = 0; boundary < 4; ++boundary) {
     Fixture f;
-    auto    inner = f.mux(f.x, f.a, f.b);
+    auto inner = f.mux(f.x, f.a, f.b);
     if (boundary == 0) {
       auto sink = f.graph->get_output_pin("observe");
       sink.get_driver_pin().del_sink(sink);
@@ -134,16 +134,16 @@ TEST(CpropMuxContext, SharedNamedColoredAndCheckedInteriorsAreBoundaries) {
 
 TEST(CpropMuxContext, ExclusiveHotmuxDefaultSuppliesAllFalseFacts) {
   Fixture f;
-  auto    e3 = f.eq(f.x, 3), e5 = f.eq(f.x, 5);
-  auto    d    = f.mux(e5, f.mux(e3, f.a, f.b), f.b);
-  auto    root = f.hot(e3, f.b, e5, f.b, d);
+  auto e3 = f.eq(f.x, 3), e5 = f.eq(f.x, 5);
+  auto d = f.mux(e5, f.mux(e3, f.a, f.b), f.b);
+  auto root = f.hot(e3, f.b, e5, f.b, d);
   root.connect_sink(f.graph->get_output_pin("out"));
   EXPECT_EQ(f.prune_and_prove(), 2);
   EXPECT_EQ(root.get_master_node().get_sink_pin(4).get_driver_pin(), f.a);
 }
 
 TEST(CpropMuxContext, FactBudgetCountsDisequalitiesAndDropsOnlyKnowledge) {
-  Fixture         f;
+  Fixture f;
   ctx::Path_facts facts;
   for (int i = 0; i < 32; ++i) {
     facts.assume(f.eq(f.x, i), false, identity);
@@ -160,7 +160,7 @@ TEST(CpropMuxContext, FactBudgetCountsDisequalitiesAndDropsOnlyKnowledge) {
 
 TEST(CpropMuxContext, DeepPrivateRegionUsesIterativeWalk) {
   Fixture f;
-  auto    root = f.a;
+  auto root = f.a;
   for (int i = 0; i < 2048; ++i) {
     root = f.mux(f.x, f.b, root);
   }
@@ -172,10 +172,10 @@ TEST(CpropMuxContext, DeepPrivateRegionUsesIterativeWalk) {
 TEST(CpropHotmuxCse, PairOrderDefaultPairingAndObligations) {
   for (int variant = 0; variant < 5; ++variant) {
     Fixture f;
-    auto    c0     = variant == 3 ? f.a : f.eq(f.x, 3);
-    auto    c1     = variant == 3 ? f.b : f.eq(f.x, 5);
-    auto    first  = f.hot(c0, f.a, c1, f.b, f.c(7));
-    auto    second = f.hot(c1, variant == 2 ? f.a : f.b, c0, variant == 2 ? f.b : f.a, f.c(variant == 1 ? 8 : 7));
+    auto c0 = variant == 3 ? f.a : f.eq(f.x, 3);
+    auto c1 = variant == 3 ? f.b : f.eq(f.x, 5);
+    auto first = f.hot(c0, f.a, c1, f.b, f.c(7));
+    auto second = f.hot(c1, variant == 2 ? f.a : f.b, c0, variant == 2 ? f.b : f.a, f.c(variant == 1 ? 8 : 7));
     if (variant == 4) {
       gu::set_runtime_check(second.get_master_node(), gu::kFormalOnehot);
     }
@@ -190,7 +190,7 @@ TEST(CpropHotmuxCse, PairOrderDefaultPairingAndObligations) {
 
 TEST(CpropHotmuxCse, IdenticalValuesDoNotEraseUnprovenOverlap) {
   Fixture f;
-  auto    root = f.hot(f.a, f.x, f.b, f.x, f.x);
+  auto root = f.hot(f.a, f.x, f.b, f.x, f.x);
   root.connect_sink(f.graph->get_output_pin("out"));
   livehd::aegraph::fold_with(f.graph);
   EXPECT_FALSE(root.get_master_node().is_invalid());
@@ -206,9 +206,9 @@ TEST(CpropHotmuxCse, IdenticalValuesDoNotEraseUnprovenOverlap) {
 TEST(CpropMuxContext, PruneKeepsHotmuxProvenCode) {
   for (int code : {-1, static_cast<int>(gu::kFormalAssumeUnchecked), static_cast<int>(gu::kFormalOnehot)}) {
     Fixture f;
-    auto    e3 = f.eq(f.x, 3), e5 = f.eq(f.x, 5);
-    auto    inner = f.hot(e3, f.a, e5, f.b, f.x);
-    auto    node  = inner.get_master_node();
+    auto e3 = f.eq(f.x, 3), e5 = f.eq(f.x, 5);
+    auto inner = f.hot(e3, f.a, e5, f.b, f.x);
+    auto node = inner.get_master_node();
     if (code >= 0) {
       gu::set_proven(node, static_cast<uint32_t>(code));
     }
@@ -232,10 +232,10 @@ TEST(CpropMuxContext, PruneKeepsHotmuxProvenCode) {
 // prune stamps no proven code -- the stamp used to re-key H in the next CSE.
 TEST(CpropMuxContext, PruneAllControlsKeepsHotmuxUnstamped) {
   Fixture f;
-  auto    e3 = f.eq(f.x, 3), e5 = f.eq(f.x, 5);
-  auto    inner = f.hot(e3, f.a, e5, f.b, f.x);
-  auto    node  = inner.get_master_node();
-  auto    root  = f.mux(e3, f.mux(e5, inner, f.b), f.b);
+  auto e3 = f.eq(f.x, 3), e5 = f.eq(f.x, 5);
+  auto inner = f.hot(e3, f.a, e5, f.b, f.x);
+  auto node = inner.get_master_node();
+  auto root = f.mux(e3, f.mux(e5, inner, f.b), f.b);
   root.connect_sink(f.graph->get_output_pin("out"));
   EXPECT_EQ(f.prune_and_prove(), 2);
   for (int pid : {0, 2}) {
@@ -256,10 +256,10 @@ TEST(CpropMuxContext, PruneAllControlsKeepsHotmuxUnstamped) {
 TEST(CpropHotmuxCse, PrunedShapeKeepsStructuralKeyAndProvenance) {
   for (int variant = 0; variant < 3; ++variant) {
     Fixture f;
-    auto    e5   = f.eq(f.x, 5);
-    auto    zero = f.c(0);  // one zero pin, as prune() shares it
-    auto    h1   = f.hot(zero, f.a, e5, f.b, f.x);
-    auto    h2   = f.hot(zero, f.a, e5, f.b, f.x);
+    auto e5 = f.eq(f.x, 5);
+    auto zero = f.c(0);  // one zero pin, as prune() shares it
+    auto h1 = f.hot(zero, f.a, e5, f.b, f.x);
+    auto h2 = f.hot(zero, f.a, e5, f.b, f.x);
     if (variant >= 1) {
       gu::set_proven(h2.get_master_node(), gu::kFormalAssumeUnchecked);
     }
@@ -272,7 +272,7 @@ TEST(CpropHotmuxCse, PrunedShapeKeepsStructuralKeyAndProvenance) {
     sink.get_driver_pin().del_sink(sink);
     h2.connect_sink(sink);
     livehd::aegraph::fold_with(f.graph);
-    const auto out     = f.graph->get_output_pin("out").get_driver_pin();
+    const auto out = f.graph->get_output_pin("out").get_driver_pin();
     const auto observe = sink.get_driver_pin();
     EXPECT_EQ(out == observe, variant != 1) << variant;
     for (auto pin : {out, observe}) {

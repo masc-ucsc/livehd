@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The constant-expression builtins of the rule DSL (`:let`, `:when`, `(k EXPR)`).
@@ -15,16 +15,16 @@
 
 #include <array>
 #include <bit>
-#include <cstdint>
 #include <climits>
+#include <cstdint>
 #include <span>
 #include <string_view>
 
 namespace livehd::aegraph::rt::ex {
 
 struct Num {
-  int64_t v  = 0;
-  bool    ok = false;
+  int64_t v = 0;
+  bool ok = false;
 };
 
 [[nodiscard]] constexpr Num num(int64_t v) { return {v, true}; }
@@ -47,9 +47,7 @@ struct Num {
 [[nodiscard]] constexpr Num min(Num a, Num b) { return (a.ok && b.ok) ? num(a.v < b.v ? a.v : b.v) : Num{}; }
 [[nodiscard]] constexpr Num max(Num a, Num b) { return (a.ok && b.ok) ? num(a.v > b.v ? a.v : b.v) : Num{}; }
 // floor(log2 a) for a > 0.
-[[nodiscard]] constexpr Num log2_floor(Num a) {
-  return (a.ok && a.v > 0) ? num(63 - std::countl_zero(static_cast<uint64_t>(a.v))) : Num{};
-}
+[[nodiscard]] constexpr Num log2_floor(Num a) { return (a.ok && a.v > 0) ? num(63 - std::countl_zero(static_cast<uint64_t>(a.v))) : Num{}; }
 // 1 when a is a power of two (a > 0), else 0.
 [[nodiscard]] constexpr Num pow2p(Num a) { return a.ok ? flag(a.v > 0 && (a.v & (a.v - 1)) == 0) : Num{}; }
 // Number of set bits of a non-negative a.
@@ -59,15 +57,11 @@ struct Num {
 // 2^a for 0 <= a <= 62.
 [[nodiscard]] constexpr Num pow2(Num a) { return (a.ok && a.v >= 0 && a.v <= 62) ? num(int64_t{1} << a.v) : Num{}; }
 // ceil(log2 a) for a >= 1.
-[[nodiscard]] constexpr Num clog2(Num a) {
-  return (a.ok && a.v >= 1) ? num(a.v == 1 ? 0 : 64 - std::countl_zero(static_cast<uint64_t>(a.v - 1))) : Num{};
-}
+[[nodiscard]] constexpr Num clog2(Num a) { return (a.ok && a.v >= 1) ? num(a.v == 1 ? 0 : 64 - std::countl_zero(static_cast<uint64_t>(a.v - 1))) : Num{}; }
 // Bitwise and of the two's complement values.
 [[nodiscard]] constexpr Num band(Num a, Num b) { return (a.ok && b.ok) ? num(a.v & b.v) : Num{}; }
 // a / b truncated toward zero (b != 0).
-[[nodiscard]] constexpr Num div(Num a, Num b) {
-  return (a.ok && b.ok && b.v != 0 && !(a.v == INT64_MIN && b.v == -1)) ? num(a.v / b.v) : Num{};
-}
+[[nodiscard]] constexpr Num div(Num a, Num b) { return (a.ok && b.ok && b.v != 0 && !(a.v == INT64_MIN && b.v == -1)) ? num(a.v / b.v) : Num{}; }
 [[nodiscard]] constexpr Num lt(Num a, Num b) { return (a.ok && b.ok) ? flag(a.v < b.v) : Num{}; }
 [[nodiscard]] constexpr Num le(Num a, Num b) { return (a.ok && b.ok) ? flag(a.v <= b.v) : Num{}; }
 [[nodiscard]] constexpr Num gt(Num a, Num b) { return (a.ok && b.ok) ? flag(a.v > b.v) : Num{}; }
@@ -82,37 +76,39 @@ struct Num {
 // with one argument negates.
 struct Builtin {
   std::string_view name;
-  int              min_args;
-  int              max_args;  // -1 = unbounded
-  bool             boolean;   // the result is a truth value
-  std::string_view cxx;       // the function above, for the generated code
-  std::string_view cxx_unary; // `-` only: the one-argument spelling
+  int min_args;
+  int max_args;                // -1 = unbounded
+  bool boolean;                // the result is a truth value
+  std::string_view cxx;        // the function above, for the generated code
+  std::string_view cxx_unary;  // `-` only: the one-argument spelling
 };
 
-inline constexpr std::array<Builtin, 22> kBuiltins{{
-    {"+", 2, -1, false, "add", ""},
-    {"-", 1, 2, false, "sub", "neg"},
-    {"*", 2, -1, false, "mul", ""},
-    {"min", 2, -1, false, "min", ""},
-    {"max", 2, -1, false, "max", ""},
-    {"log2", 1, 1, false, "log2_floor", ""},
-    {"pow2?", 1, 1, true, "pow2p", ""},
-    {"popcount", 1, 1, false, "popcount", ""},
-    {"mask_of", 1, 1, false, "mask_of", ""},
-    {"<", 2, 2, true, "lt", ""},
-    {"<=", 2, 2, true, "le", ""},
-    {">", 2, 2, true, "gt", ""},
-    {">=", 2, 2, true, "ge", ""},
-    {"=", 2, 2, true, "eq", ""},
-    {"and", 2, -1, true, "land", ""},
-    {"or", 2, -1, true, "lor", ""},
-    {"not", 1, 1, true, "lnot", ""},
-    {"abs", 1, 1, false, "abs_", ""},
-    {"pow2", 1, 1, false, "pow2", ""},
-    {"clog2", 1, 1, false, "clog2", ""},
-    {"band", 2, 2, false, "band", ""},
-    {"div", 2, 2, false, "div", ""},
-}};
+inline constexpr std::array<Builtin, 22> kBuiltins{
+    {
+     {"+", 2, -1, false, "add", ""},
+     {"-", 1, 2, false, "sub", "neg"},
+     {"*", 2, -1, false, "mul", ""},
+     {"min", 2, -1, false, "min", ""},
+     {"max", 2, -1, false, "max", ""},
+     {"log2", 1, 1, false, "log2_floor", ""},
+     {"pow2?", 1, 1, true, "pow2p", ""},
+     {"popcount", 1, 1, false, "popcount", ""},
+     {"mask_of", 1, 1, false, "mask_of", ""},
+     {"<", 2, 2, true, "lt", ""},
+     {"<=", 2, 2, true, "le", ""},
+     {">", 2, 2, true, "gt", ""},
+     {">=", 2, 2, true, "ge", ""},
+     {"=", 2, 2, true, "eq", ""},
+     {"and", 2, -1, true, "land", ""},
+     {"or", 2, -1, true, "lor", ""},
+     {"not", 1, 1, true, "lnot", ""},
+     {"abs", 1, 1, false, "abs_", ""},
+     {"pow2", 1, 1, false, "pow2", ""},
+     {"clog2", 1, 1, false, "clog2", ""},
+     {"band", 2, 2, false, "band", ""},
+     {"div", 2, 2, false, "div", ""},
+     }
+};
 
 [[nodiscard]] constexpr Num abs_(Num a) { return a.ok ? (a.v < 0 ? neg(a) : a) : Num{}; }
 

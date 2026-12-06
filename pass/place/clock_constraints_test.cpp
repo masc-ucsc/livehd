@@ -17,7 +17,7 @@ TEST(ClockConstraints, RelatedClocksUseTheClosestPositiveSetupEdge) {
   EXPECT_EQ(clocks.separation(clocks.find("b"), clocks.find("a")), 50);
   models.at("a").phase_ps = 10;
   models.at("b").phase_ps = 25;
-  clocks                  = late::Clock_system({}, models, {}, {});
+  clocks = late::Clock_system({}, models, {}, {});
   EXPECT_EQ(clocks.separation(clocks.find("a"), clocks.find("b")), 15);
   EXPECT_EQ(clocks.separation(clocks.find("b"), clocks.find("a")), 35);
 }
@@ -25,9 +25,7 @@ TEST(ClockConstraints, AliasesInheritAsynchronousGroupsAndDoNotCreateNewWaveform
   late::Clock_system clocks(
       {
   },
-      {{"a", {.period_ps = 100, .roots = {"ca"}}}, {"b", {.period_ps = 200, .roots = {"cb"}}}},
-      {{"fwd", {"a", {"port_clk"}}}},
-      {{"fwd", "b"}});
+      {{"a", {.period_ps = 100, .roots = {"ca"}}}, {"b", {.period_ps = 200, .roots = {"cb"}}}}, {{"fwd", {"a", {"port_clk"}}}}, {{"fwd", "b"}});
   EXPECT_EQ(clocks.clocks.size(), 2);
   EXPECT_EQ(clocks.find("a"), clocks.find("fwd"));
   EXPECT_FALSE(clocks.separation(clocks.find("fwd"), clocks.find("b")));
@@ -39,31 +37,24 @@ TEST(ClockConstraints, RejectsAmbiguousOrUnsupportedClockSpecifications) {
                                    {
                                        {"a", model}
   },
-                                   {},
-                                   {})),
+                                   {}, {})),
                std::invalid_argument);
   EXPECT_THROW((late::Clock_system(
                    {
   },
-                   {{"a", model}},
-                   {{"x", {"y", {"cx"}}}, {"y", {"x", {"cy"}}}},
-                   {})),
+                   {{"a", model}}, {{"x", {"y", {"cx"}}}, {"y", {"x", {"cy"}}}}, {})),
                std::invalid_argument);
   EXPECT_THROW((late::Clock_system(
                    {
   },
-                   {{"a", model}},
-                   {},
-                   {{"a", "missing"}})),
+                   {{"a", model}}, {}, {{"a", "missing"}})),
                std::invalid_argument);
   EXPECT_THROW((late::Clock_system(
                    {
   },
-                   {{"a", model}},
-                   {{"fwd", {"a", {"co"}}}},
-                   {{"a", "fwd"}})),
+                   {{"a", model}}, {{"fwd", {"a", {"co"}}}}, {{"a", "fwd"}})),
                std::invalid_argument);
-  auto invalid     = model;
+  auto invalid = model;
   invalid.phase_ps = 100;
   EXPECT_THROW((late::Clock_system(invalid, {}, {}, {})), std::invalid_argument);
 }

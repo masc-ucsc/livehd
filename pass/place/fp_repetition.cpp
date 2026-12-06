@@ -16,13 +16,13 @@
 namespace livehd::placement {
 namespace {
 struct Scope {
-  std::string         path;
-  size_t              parent = 0;
-  int                 module = -1;  // module instance; -1 for a name-only scope
-  size_t              flops = 0, memories = 0;
-  double              flop_area = 0, memory_area = 0;
+  std::string path;
+  size_t parent = 0;
+  int module = -1;  // module instance; -1 for a name-only scope
+  size_t flops = 0, memories = 0;
+  double flop_area = 0, memory_area = 0;
   std::vector<size_t> children;
-  double              area() const { return flop_area + memory_area; }
+  double area() const { return flop_area + memory_area; }
 };
 }  // namespace
 
@@ -39,8 +39,8 @@ bool fp_rep_memory_class(std::string_view lef_class) { return lef_class.starts_w
 
 std::vector<std::string> fp_rep_split(std::string_view name) {
   std::vector<std::string> out;
-  std::string              part;
-  int                      bracket = 0;
+  std::string part;
+  int bracket = 0;
   for (char c : name) {
     if (c == '[') {
       ++bracket;
@@ -95,37 +95,37 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
   if (design.top >= design.modules.size()) {
     throw std::invalid_argument("repetition design has no top module");
   }
-  std::vector<Scope>                      scopes(1);
+  std::vector<Scope> scopes(1);
   std::unordered_map<std::string, size_t> by_path{
       {"", 0}
   };
   std::map<std::pair<size_t, std::string>, Fp_rep_array> arrays;
-  Fp_rep_result                                          result;
-  const auto                                             child_scope = [&](size_t parent, const std::string& part) {
+  Fp_rep_result result;
+  const auto child_scope = [&](size_t parent, const std::string& part) {
     auto path = scopes[parent].path.empty() ? part : scopes[parent].path + "/" + part;
     const auto [it, add] = by_path.try_emplace(path, scopes.size());
     if (add) {
       Scope s;
-      s.path   = std::move(path);
+      s.path = std::move(path);
       s.parent = parent;
       scopes.push_back(std::move(s));
       scopes[parent].children.push_back(it->second);
     }
     return it->second;
   };
-  std::vector<bool>                   active(design.modules.size(), false);
+  std::vector<bool> active(design.modules.size(), false);
   std::function<void(size_t, size_t)> walk = [&](size_t m, size_t at) {
     if (active[m]) {
       throw std::invalid_argument("recursive module instance: " + design.modules[m].name);
     }
-    active[m]          = true;
+    active[m] = true;
     const auto& module = design.modules[m];
     for (const auto& leaf : module.leaves) {
       if (!std::isfinite(leaf.area) || leaf.area < 0) {
         throw std::invalid_argument("invalid repetition leaf area: " + leaf.name);
       }
       const auto parts = fp_rep_split(leaf.name);
-      auto       scope = at;
+      auto scope = at;
       for (size_t i = 0; i + 1 < parts.size(); ++i) {
         scope = child_scope(scope, parts[i]);
       }
@@ -136,7 +136,7 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
       } else {
         ++s.flops;
         s.flop_area += leaf.area;
-        auto& a      = arrays[{scope, fp_rep_array_base(parts.empty() ? leaf.name : parts.back())}];
+        auto& a = arrays[{scope, fp_rep_array_base(parts.empty() ? leaf.name : parts.back())}];
         ++a.flops;
         a.area += leaf.area;
       }
@@ -148,7 +148,7 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
       if (child.module >= design.modules.size()) {
         throw std::invalid_argument("invalid repetition child module: " + child.name);
       }
-      auto       scope = at;
+      auto scope = at;
       const auto parts = fp_rep_split(child.name);
       for (const auto& part : parts) {
         scope = child_scope(scope, part);
@@ -162,21 +162,21 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
   };
   walk(design.top, 0);
   for (const auto& s : scopes) {
-    result.flops       += s.flops;
-    result.memories    += s.memories;
-    result.flop_area   += s.flop_area;
+    result.flops += s.flops;
+    result.memories += s.memories;
+    result.flop_area += s.flop_area;
     result.memory_area += s.memory_area;
   }
   // Children always follow their parent: accumulate bottom-up.
   for (size_t i = scopes.size(); i-- > 1;) {
-    auto& p        = scopes[scopes[i].parent];
-    p.flops       += scopes[i].flops;
-    p.memories    += scopes[i].memories;
-    p.flop_area   += scopes[i].flop_area;
+    auto& p = scopes[scopes[i].parent];
+    p.flops += scopes[i].flops;
+    p.memories += scopes[i].memories;
+    p.flop_area += scopes[i].flop_area;
     p.memory_area += scopes[i].memory_area;
   }
   result.total_area = result.flop_area + result.memory_area;
-  result.scopes     = scopes.size() - 1;
+  result.scopes = scopes.size() - 1;
   if (!(result.total_area > 0)) {
     return result;
   }
@@ -205,7 +205,7 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
       if (used[i]) {
         continue;
       }
-      const auto&         first = scopes[items[i]];
+      const auto& first = scopes[items[i]];
       std::vector<size_t> members{items[i]};
       used[i] = true;
       for (size_t k = i + 1; k < items.size(); ++k) {
@@ -222,23 +222,22 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
       }
       const size_t copies = members.size();
       Fp_rep_group group;
-      group.parent    = s.path;
-      group.flops     = first.flops;
-      group.memories  = first.memories;
+      group.parent = s.path;
+      group.flops = first.flops;
+      group.memories = first.memories;
       bool one_module = first.module >= 0;
       for (auto m : members) {
         const auto& copy = scopes[m];
         group.copies.push_back(copy.path);
         group.area += copy.area();
-        one_module  = one_module && copy.module == first.module;
+        one_module = one_module && copy.module == first.module;
       }
       if (one_module) {
         group.module = design.modules[first.module].name;
       }
       group.copy_area = group.area / static_cast<double>(copies);
-      group.share     = group.area / total;
-      group.fp_candidate
-          = group.memories > static_cast<size_t>(options.fp_min_macros) && copies >= static_cast<size_t>(options.fp_min_copies);
+      group.share = group.area / total;
+      group.fp_candidate = group.memories > static_cast<size_t>(options.fp_min_macros) && copies >= static_cast<size_t>(options.fp_min_copies);
       if (copies >= static_cast<size_t>(options.min_copies) && group.copy_area / total >= options.min_copy_share) {
         result.groups.push_back(std::move(group));
       }
@@ -251,14 +250,13 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
   });
   for (auto& [key, a] : arrays) {
     a.scope = scopes[key.first].path;
-    a.name  = key.second;
+    a.name = key.second;
     a.share = a.area / total;
     result.arrays.push_back(a);
   }
-  std::sort(result.arrays.begin(), result.arrays.end(), [](const auto& a, const auto& b) {
-    return std::tie(b.area, a.scope, a.name) < std::tie(a.area, b.scope, b.name);
-  });
-  result.share       = result.groups.empty() ? 0 : result.groups.front().share;
+  std::sort(result.arrays.begin(), result.arrays.end(),
+            [](const auto& a, const auto& b) { return std::tie(b.area, a.scope, a.name) < std::tie(a.area, b.scope, b.name); });
+  result.share = result.groups.empty() ? 0 : result.groups.front().share;
   result.array_share = result.arrays.empty() ? 0 : result.arrays.front().share;
   for (const auto& g : result.groups) {
     if (g.fp_candidate) {
@@ -266,9 +264,8 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
     }
   }
   // With `candidates`, only a floorplan candidate family can turn fp on (even at auto_share 0).
-  const bool eligible = options.candidates
-                            ? std::any_of(result.groups.begin(), result.groups.end(), [](const auto& g) { return g.fp_candidate; })
-                            : !result.groups.empty();
+  const bool eligible
+      = options.candidates ? std::any_of(result.groups.begin(), result.groups.end(), [](const auto& g) { return g.fp_candidate; }) : !result.groups.empty();
   if (eligible && (options.candidates ? result.candidate_share : result.share) >= options.share) {
     result.enabled = true;
     result.trigger = "repetition";
@@ -277,7 +274,7 @@ Fp_rep_result detect_fp_repetition(const Fp_rep_design& design, const Fp_rep_opt
 }
 
 std::string fp_rep_json(const Fp_rep_result& r, const Fp_rep_options& o, size_t limit) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
   json.StartObject();
   json.Key("proxy");

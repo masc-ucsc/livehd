@@ -14,7 +14,7 @@ namespace livehd::opentimer {
 class Rc_batch {
   ot::Timer& timer;
   std::vector<ot::BoundRc> data;
-  size_t     records = 0, nets = 0;
+  size_t records = 0, nets = 0;
 
 public:
   explicit Rc_batch(ot::Timer& value) : timer(value) {}
@@ -23,7 +23,7 @@ public:
       return;
     }
     timer.update_bound_parasitics(std::move(data), ot::farad_t(1e-15), ot::ohm_t(1));
-    data    = {};
+    data = {};
     records = 0;
   }
   void add(ot::BoundRc net) {

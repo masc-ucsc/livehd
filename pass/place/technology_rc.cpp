@@ -1,6 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "technology_rc.hpp"
-#include "steiner_net.hpp"
 
 #include <algorithm>
 #include <array>
@@ -15,6 +14,8 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
+
+#include "steiner_net.hpp"
 
 namespace livehd::placement {
 namespace {
@@ -44,7 +45,7 @@ std::string unquote(std::string value) {
   return value;
 }
 double number(const std::string& value) {
-  char*      end    = nullptr;
+  char* end = nullptr;
   const auto result = std::strtod(value.c_str(), &end);
   if (end == value.c_str() || *end || !std::isfinite(result) || result < 0) {
     throw std::runtime_error("technology RC requires a finite nonnegative numeric literal: " + value);
@@ -54,11 +55,11 @@ double number(const std::string& value) {
 double scale(std::string value, bool resistance) {
   value = unquote(value);
   std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
-  char*  end        = nullptr;
+  char* end = nullptr;
   double multiplier = std::strtod(value.c_str(), &end);
   if (end == value.c_str()) {
     multiplier = 1;
-    end        = value.data();
+    end = value.data();
   }
   if (!std::isfinite(multiplier) || multiplier <= 0) {
     throw std::runtime_error("invalid technology RC units: " + value);
@@ -80,8 +81,8 @@ Units liberty_units(const std::string& path, std::optional<std::string_view> con
   if (path.empty()) {
     return result;
   }
-  const auto       owned = contents ? std::string{} : text(path);
-  auto             view  = contents.value_or(owned);
+  const auto owned = contents ? std::string{} : text(path);
+  auto view = contents.value_or(owned);
   const std::regex first_cell(R"rc(\bcell\s*\()rc"), resistance(R"rc(pulling_resistance_unit\s*:\s*"([^"]+)")rc"),
       capacitance(R"rc(capacitive_load_unit\s*\(\s*([0-9.eE+\-]+)\s*,\s*"?([a-zA-Z]+)"?\s*\))rc");
   std::match_results<std::string_view::const_iterator> cell_match;
@@ -89,7 +90,7 @@ Units liberty_units(const std::string& path, std::optional<std::string_view> con
     view = view.substr(0, cell_match.position());
   }
   const std::string header(view);
-  std::smatch       match;
+  std::smatch match;
   if (std::regex_search(header, match, resistance)) {
     result.r = scale(match[1], true);
   }
@@ -101,12 +102,12 @@ Units liberty_units(const std::string& path, std::optional<std::string_view> con
 bool valid(const Rc& rc) { return rc.r >= 0 && rc.c >= 0 && std::isfinite(rc.r) && std::isfinite(rc.c); }
 struct Parsed_rc {
   Route_technology_rc table;
-  std::optional<Rc>   signal, clock;
+  std::optional<Rc> signal, clock;
 };
 Parsed_rc parse_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file, bool detailed,
                    std::optional<std::string_view> contents = std::nullopt) {
   Parsed_rc parsed;
-  auto&     layers    = parsed.table.layers;
+  auto& layers = parsed.table.layers;
   parsed.table.source = rc_file.empty() ? "LEF" : rc_file;
   for (const auto& [name, via] : tech.vias) {
     if (std::isfinite(via.resistance) && via.resistance > 0) {
@@ -119,15 +120,15 @@ Parsed_rc parse_rc(const physical::Technology& tech, const std::string& liberty,
     }
   }
   if (!rc_file.empty()) {
-    auto               units = liberty_units(liberty, contents);
-    auto               data  = std::regex_replace(text(rc_file), std::regex("\\\\\r?\n"), " ");
+    auto units = liberty_units(liberty, contents);
+    auto data = std::regex_replace(text(rc_file), std::regex("\\\\\r?\n"), " ");
     std::istringstream lines(data);
-    std::string        line;
-    unsigned           line_number = 0;
+    std::string line;
+    unsigned line_number = 0;
     while (std::getline(lines, line)) {
       ++line_number;
       line.erase(line.find('#') == std::string::npos ? line.size() : line.find('#'));
-      std::istringstream       input(line);
+      std::istringstream input(line);
       std::vector<std::string> words;
       for (std::string word; input >> word;) {
         words.push_back(unquote(word));
@@ -137,8 +138,7 @@ Parsed_rc parse_rc(const physical::Technology& tech, const std::string& liberty,
       }
       const auto& command = words.front();
       if (command != "set_wire_rc" && command != "set_layer_rc" && command != "set_cmd_units" && command != "set_units") {
-        throw std::runtime_error(rc_file + ":" + std::to_string(line_number)
-                                 + ": unsupported technology RC data command: " + command);
+        throw std::runtime_error(rc_file + ":" + std::to_string(line_number) + ": unsupported technology RC data command: " + command);
       }
       std::map<std::string, std::string> args;
       for (size_t i = 1; i < words.size(); ++i) {
@@ -248,10 +248,9 @@ Route_technology_rc technology_route_rc(const physical::Technology& tech, const 
 namespace {
 constexpr double kDoubleSpacedCapacitance = 0.90;
 // The layers named by a clock_layers specification, in routing order.
-std::vector<std::string> clock_layer_names(const physical::Technology& tech, const Route_technology_rc& table,
-                                           std::string_view spec) {
+std::vector<std::string> clock_layer_names(const physical::Technology& tech, const Route_technology_rc& table, std::string_view spec) {
   const auto& order = tech.routing_layers;
-  const auto  index = [&](const std::string& name) {
+  const auto index = [&](const std::string& name) {
     const auto it = std::ranges::find(order, name);
     if (it == order.end()) {
       throw std::runtime_error("clock_layers names a layer that is not a routing layer: " + name);
@@ -298,8 +297,7 @@ std::vector<std::string> clock_layer_names(const physical::Technology& tech, con
   return names;
 }
 // Direction-averaged RC of the layers; a direction without a layer takes the other one's average.
-std::optional<Wire_rc> clock_layer_rc(const physical::Technology& tech, const Parsed_rc& parsed, std::string_view spec,
-                                      const std::string& source) {
+std::optional<Wire_rc> clock_layer_rc(const physical::Technology& tech, const Parsed_rc& parsed, std::string_view spec, const std::string& source) {
   if (spec.empty()) {
     return std::nullopt;
   }
@@ -308,20 +306,19 @@ std::optional<Wire_rc> clock_layer_rc(const physical::Technology& tech, const Pa
     return std::nullopt;
   }
   std::array<std::pair<double, double>, 2> sum{};
-  std::array<unsigned, 2>                  count{};
+  std::array<unsigned, 2> count{};
   for (const auto& name : names) {
     const auto rc = parsed.table.layers.find(name);
     if (rc == parsed.table.layers.end() || !(rc->second.r >= 0) || !(rc->second.c >= 0)) {
       throw std::runtime_error("clock_layers names a layer with no characterized RC: " + name);
     }
-    const size_t side  = tech.layers.at(name).direction == "VERTICAL" ? 1 : 0;
-    sum[side].first   += rc->second.r;
-    sum[side].second  += rc->second.c;
+    const size_t side = tech.layers.at(name).direction == "VERTICAL" ? 1 : 0;
+    sum[side].first += rc->second.r;
+    sum[side].second += rc->second.c;
     ++count[side];
   }
-  const auto mean = [&](size_t side) {
-    return count[side] > 0 ? std::pair{sum[side].first / count[side], sum[side].second / count[side]} : std::pair{-1., -1.};
-  };
+  const auto mean
+      = [&](size_t side) { return count[side] > 0 ? std::pair{sum[side].first / count[side], sum[side].second / count[side]} : std::pair{-1., -1.}; };
   auto h = mean(0), v = mean(1);
   if (h.first < 0) {
     h = v;
@@ -337,21 +334,19 @@ std::optional<Wire_rc> clock_layer_rc(const physical::Technology& tech, const Pa
   // less coupling to the neighbours, less capacitance. Against the global-route estimate of 10,105 coralnpu sinks on
   // ASAP7, the M6 and M7 average gives a mean error of 62 ps (all pessimistic) and the same resistance with 10% less
   // capacitance 9 ps (median +0.8 ps); 5% less gives 33 ps and 15% less 30 ps. The factor is that measurement.
-  return Wire_rc{h.first, h.second * kDoubleSpacedCapacitance, v.first, v.second * kDoubleSpacedCapacitance,
-                 "clock layers " + used + " of " + source};
+  return Wire_rc{h.first, h.second * kDoubleSpacedCapacitance, v.first, v.second * kDoubleSpacedCapacitance, "clock layers " + used + " of " + source};
 }
 }  // namespace
-Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file,
-                                   double resistance, double capacitance, double rc_pessimism,
-                                   std::optional<std::string_view> liberty_text, std::string_view clock_layers) {
+Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file, double resistance,
+                                   double capacitance, double rc_pessimism, std::optional<std::string_view> liberty_text, std::string_view clock_layers) {
   if (!std::isfinite(rc_pessimism) || rc_pessimism < 1) {
     throw std::invalid_argument("rc_pessimism must be finite and at least 1");
   }
   const auto pessimize = [factor = std::sqrt(rc_pessimism)](Wire_rc wire) {
     wire.horizontal_r *= factor;
     wire.horizontal_c *= factor;
-    wire.vertical_r   *= factor;
-    wire.vertical_c   *= factor;
+    wire.vertical_r *= factor;
+    wire.vertical_c *= factor;
     if (!valid({wire.horizontal_r, wire.horizontal_c}) || !valid({wire.vertical_r, wire.vertical_c})) {
       throw std::invalid_argument("rc_pessimism overflows wire RC coefficients");
     }
@@ -364,9 +359,9 @@ Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::
     const auto wire = pessimize({resistance, capacitance, resistance, capacitance, "explicit wire_rc"});
     return {wire, wire};
   }
-  const auto  parsed     = parse_rc(tech, liberty, rc_file, false, liberty_text);
-  const auto& layers     = parsed.table.layers;
-  const auto  with_clock = [&](const Wire_rc& signal_wire) -> Net_wire_rc {
+  const auto parsed = parse_rc(tech, liberty, rc_file, false, liberty_text);
+  const auto& layers = parsed.table.layers;
+  const auto with_clock = [&](const Wire_rc& signal_wire) -> Net_wire_rc {
     if (auto layered = clock_layer_rc(tech, parsed, clock_layers, rc_file.empty() ? "LEF" : rc_file)) {
       return {signal_wire, pessimize(*layered)};
     }
@@ -395,9 +390,8 @@ Net_wire_rc technology_net_wire_rc(const physical::Technology& tech, const std::
   }
   throw std::runtime_error("technology has no characterized signal or horizontal/vertical wire RC; supply synth.wire_rc");
 }
-Wire_rc technology_wire_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file,
-                           double resistance, double capacitance, double rc_pessimism,
-                           std::optional<std::string_view> liberty_text) {
+Wire_rc technology_wire_rc(const physical::Technology& tech, const std::string& liberty, const std::string& rc_file, double resistance, double capacitance,
+                           double rc_pessimism, std::optional<std::string_view> liberty_text) {
   return technology_net_wire_rc(tech, liberty, rc_file, resistance, capacitance, rc_pessimism, liberty_text).signal;
 }
 std::pair<double, double> placement_pin_offset(const physical::Macro& macro, const std::string& name, physical::Orientation o, int64_t dbu) {
@@ -418,8 +412,8 @@ std::pair<double, double> placement_pin_offset(const physical::Macro& macro, con
 // capacitance on each end. Coincident pins attach to a shared junction through
 // 1e-9 ohm edges. If driver-aware construction exceeds its work bound, spatial
 // FLUTE groups are joined by representative trees and any cycles are removed.
-physical::Rc_net steiner_rc(std::string driver, const std::vector<std::pair<std::string, std::pair<double, double>>>& pins,
-                      const Wire_rc& wire, double dbu, bool* approximate) {
+physical::Rc_net steiner_rc(std::string driver, const std::vector<std::pair<std::string, std::pair<double, double>>>& pins, const Wire_rc& wire, double dbu,
+                            bool* approximate) {
   const auto driver_pin = std::find_if(pins.begin(), pins.end(), [&](const auto& pin) { return pin.first == driver; });
   if (driver_pin == pins.end()) {
     throw std::invalid_argument("Steiner RC requires a driver pin");
@@ -431,7 +425,7 @@ physical::Rc_net steiner_rc(std::string driver, const std::vector<std::pair<std:
   }
   const auto net = steiner_net(xy, static_cast<size_t>(driver_pin - pins.begin()), per_um(wire), dbu, approximate);
   physical::Rc_net rc;
-  rc.driver         = std::move(driver);
+  rc.driver = std::move(driver);
   rc.wire_length_um = net.wire_length_um;
   rc.nodes.reserve(net.node_cap_ff.size());
   for (size_t i = 0; i < net.node_cap_ff.size(); ++i) {
@@ -443,13 +437,12 @@ physical::Rc_net steiner_rc(std::string driver, const std::vector<std::pair<std:
   }
   return rc;
 }
-physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const physical::Technology& tech,
-                                          const Net_wire_rc& wire) {
+physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const physical::Technology& tech, const Net_wire_rc& wire) {
   return estimate_floorplan_rc(fp, tech, wire, {});
 }
 
-physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const physical::Technology& tech,
-                                          const Net_wire_rc& wire, const std::map<std::string, Wire_rc>& driver_rc, std::optional<std::span<const size_t>> subset) {
+physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const physical::Technology& tech, const Net_wire_rc& wire,
+                                           const std::map<std::string, Wire_rc>& driver_rc, std::optional<std::span<const size_t>> subset) {
   std::unordered_map<std::string_view, const physical::Component*> instances;
   for (const auto& c : fp.components) {
     instances.emplace(c.name.view(), &c);
@@ -460,35 +453,35 @@ physical::Parasitics estimate_floorplan_rc(const physical::Floorplan& fp, const 
   }
   physical::Parasitics result;
   result.identity = wire.signal.source;
-  const size_t count=subset?subset->size():fp.nets.size();
-  for (size_t i=0;i<count;++i) {
-    const auto& net=fp.nets.at(subset?(*subset)[i]:i);
+  const size_t count = subset ? subset->size() : fp.nets.size();
+  for (size_t i = 0; i < count; ++i) {
+    const auto& net = fp.nets.at(subset ? (*subset)[i] : i);
     if (net.connections.size() < 2 || net.use == "POWER" || net.use == "GROUND") {
       continue;
     }
     std::vector<std::pair<std::string, std::pair<double, double>>> pins;
-    std::string                                                    driver;
+    std::string driver;
     for (const auto& conn : net.connections) {
       double x, y;
-      bool   output;
+      bool output;
       if (conn.instance == "PIN") {
         const auto& t = *ports.at(conn.pin.view());
         if (t.status == physical::Status::UNPLACED) {
           throw std::invalid_argument("missing placement for port " + t.name);
         }
-        x      = t.x;
-        y      = t.y;
+        x = t.x;
+        y = t.y;
         output = t.direction == "INPUT";
       } else {
-        const auto& c      = *instances.at(conn.instance.view());
+        const auto& c = *instances.at(conn.instance.view());
         const auto& master = tech.macros.at(c.macro);
         if (c.place.status == physical::Status::UNPLACED) {
           throw std::invalid_argument("missing placement for cell " + c.name);
         }
         const auto offset = placement::placement_pin_offset(master, conn.pin, c.place.orientation, fp.dbu);
-        x                 = c.place.x + offset.first;
-        y                 = c.place.y + offset.second;
-        output            = master.pins.at(conn.pin).direction == "OUTPUT";
+        x = c.place.x + offset.first;
+        y = c.place.y + offset.second;
+        output = master.pins.at(conn.pin).direction == "OUTPUT";
       }
       const auto label = physical::connection_label(conn);
       pins.emplace_back(label, std::pair{x, y});

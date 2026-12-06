@@ -1,4 +1,6 @@
 
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include <format>
 #include <iostream>
 
@@ -15,7 +17,7 @@ public:
 
   Lgraph() {
     static int conta = 0;
-    id               = conta++;
+    id = conta++;
   };
 };
 
@@ -145,7 +147,10 @@ protected:
 
 TEST_F(Eprp_files, RunMethodFiles) {
   Eprp_var var;
-  eprp.run_method_now("test1.files2", var, {{"nofiles", "g3xx,./f1/f1.v,xotato/../bar.prp,potato/bar.v"}});
+  eprp.run_method_now("test1.files2", var,
+                      {
+                          {"nofiles", "g3xx,./f1/f1.v,xotato/../bar.prp,potato/bar.v"}
+  });
 }
 
 // The old `cmd … |> cmd2 …` pipe text is gone; chain run_method_now calls on
@@ -153,13 +158,30 @@ TEST_F(Eprp_files, RunMethodFiles) {
 TEST_F(Eprp_test, RunMethodPipe) {
   is_equal_called = false;
   Eprp_var var;
-  eprp.run_method_now("test1.xyz.generate", var, {{"lgdb", "./lgdb"}, {"graph_name", "chacha"}});
-  eprp.run_method_now("test1.fff.test", var, {{"check2", "jeje"}, {"lgdb", "potato"}, {"check1", "potato"}});
+  eprp.run_method_now("test1.xyz.generate", var,
+                      {
+                          {      "lgdb", "./lgdb"},
+                          {"graph_name", "chacha"}
+  });
+  eprp.run_method_now("test1.fff.test", var,
+                      {
+                          {"check2",   "jeje"},
+                          {  "lgdb", "potato"},
+                          {"check1", "potato"}
+  });
   EXPECT_TRUE(is_equal_called);
 
   is_equal_called = false;
   Eprp_var var2;
-  eprp.run_method_now("test1.pass", var2, {{"test1_foo", "field1"}, {"check2", "chacha"}, {"check1", "lgdb"}});
-  eprp.run_method_now("test1.fff.test", var2, {{"check2", "not_used"}});
+  eprp.run_method_now("test1.pass", var2,
+                      {
+                          {"test1_foo", "field1"},
+                          {   "check2", "chacha"},
+                          {   "check1",   "lgdb"}
+  });
+  eprp.run_method_now("test1.fff.test", var2,
+                      {
+                          {"check2", "not_used"}
+  });
   EXPECT_TRUE(is_equal_called);
 }

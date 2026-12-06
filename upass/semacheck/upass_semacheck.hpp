@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <string>
@@ -44,6 +44,5 @@ private:
 
   // Located error: span from `nid`'s loc when the node carries one (declare /
   // attr_set via the loc-carry chain), else a null span (single-line render).
-  void emit_sema_error(std::string_view code, std::string_view category, const std::string& msg, std::string_view hint,
-                       const Lnast* ln, const Lnast_nid& nid);
+  void emit_sema_error(std::string_view code, std::string_view category, const std::string& msg, std::string_view hint, const Lnast* ln, const Lnast_nid& nid);
 };

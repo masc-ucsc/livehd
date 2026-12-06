@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_constprop.hpp"
 
@@ -37,8 +37,8 @@ static std::shared_ptr<Bundle> make_range_bundle(std::string_view name, const Dl
   bundle->set_attr("rng_s", start);
   bundle->set_attr("rng_e", end);
   bundle->set_attr("rng_step", step);
-  if (!start.is_integer() || !end.is_integer() || !step.is_integer() || start.has_unknowns() || end.has_unknowns()
-      || step.has_unknowns() || step.is_negative() || step.is_known_zero()) {
+  if (!start.is_integer() || !end.is_integer() || !step.is_integer() || start.has_unknowns() || end.has_unknowns() || step.has_unknowns() || step.is_negative()
+      || step.is_known_zero()) {
     return bundle;
   }
   const Dlop span = *end.sub_op(start);
@@ -112,7 +112,7 @@ static std::optional<Dlop> stringify_concat_trivials(const std::vector<Dlop>& va
     if (s.is_invalid()) {
       return std::nullopt;
     }
-    acc   = first ? s : *acc.concat_op(s);
+    acc = first ? s : *acc.concat_op(s);
     first = false;
   }
   return acc;
@@ -129,7 +129,7 @@ static std::optional<Dlop> stringify_bundle(const std::shared_ptr<Bundle const>&
   if (!b) {
     return std::nullopt;
   }
-  Dlop acc   = *Dlop::from_string("(");
+  Dlop acc = *Dlop::from_string("(");
   bool first = true;
   for (const auto& tl : b->top_levels()) {
     if (!first) {
@@ -148,7 +148,7 @@ static std::optional<Dlop> stringify_bundle(const std::shared_ptr<Bundle const>&
       acc = *acc.concat_op(stringify_one(tl.scalar));
     } else {  // a sub-bundle: recurse into it
       const std::string seg = tl.pos == -1 ? std::string(tl.name) : std::to_string(tl.pos);
-      auto              sub = stringify_bundle(b->get_bundle(bundle_path::of_string(seg)));
+      auto sub = stringify_bundle(b->get_bundle(bundle_path::of_string(seg)));
       if (!sub.has_value()) {
         return std::nullopt;
       }
@@ -166,22 +166,22 @@ static std::optional<Dlop> stringify_bundle(const std::shared_ptr<Bundle const>&
 // a nibble with any unknown bit has no hex digit, so it renders `?` (Verilog's
 // `%h` convention, spelled with Pyrope's `?`).
 static std::string bits_to_grouped(std::string_view bits, int bpd, bool upper) {
-  static constexpr std::string_view lo     = "0123456789abcdef";
-  static constexpr std::string_view hi     = "0123456789ABCDEF";
-  std::string_view                  digits = upper ? hi : lo;
-  std::string                       padded;  // left-pad to a multiple of bpd
+  static constexpr std::string_view lo = "0123456789abcdef";
+  static constexpr std::string_view hi = "0123456789ABCDEF";
+  std::string_view digits = upper ? hi : lo;
+  std::string padded;  // left-pad to a multiple of bpd
   if (int rem = static_cast<int>(bits.size()) % bpd; rem != 0) {
     padded.assign(static_cast<size_t>(bpd - rem), '0');
   }
   padded.append(bits);
   std::string out;
   for (size_t i = 0; i < padded.size(); i += static_cast<size_t>(bpd)) {
-    unsigned v   = 0;
-    bool     unk = false;
+    unsigned v = 0;
+    bool unk = false;
     for (int k = 0; k < bpd; ++k) {
-      const char c  = padded[i + static_cast<size_t>(k)];
-      unk          |= (c == '?');
-      v             = (v << 1) | (c == '1' ? 1U : 0U);
+      const char c = padded[i + static_cast<size_t>(k)];
+      unk |= (c == '?');
+      v = (v << 1) | (c == '1' ? 1U : 0U);
     }
     out.push_back(unk ? '?' : digits[v]);
   }
@@ -213,13 +213,13 @@ static const Dlop* enum_identity_of(const std::shared_ptr<Bundle const>& b) {
     // tag under one or more positional layers ("0.__enumentry",
     // "0.0.__enumentry"); an ENTRY tag of an enum-TYPE bundle
     // ("Red.__enumentry") has a named prefix and is NOT this bundle's own.
-    auto             prefix     = Bundle::get_all_but_last_level(k);
-    bool             zeros_only = true;
+    auto prefix = Bundle::get_all_but_last_level(k);
+    bool zeros_only = true;
     std::string_view rest{prefix};
     while (!rest.empty() && zeros_only) {
-      auto seg   = Bundle::get_first_level(rest);
+      auto seg = Bundle::get_first_level(rest);
       zeros_only = (seg == "0");
-      rest       = Bundle::get_all_but_first_level(rest);
+      rest = Bundle::get_all_but_first_level(rest);
     }
     if (zeros_only && !ep.trivial.is_invalid()) {
       return &ep.trivial;
@@ -231,9 +231,7 @@ static const Dlop* enum_identity_of(const std::shared_ptr<Bundle const>& b) {
 // A hierarchical enum PARENT carrier (`Animal.bird`) is a multi-entry bundle
 // (its children navigate via `.eagle`); its own bare-bit encoding rides as the
 // `enumval` attr (prp2lnast's `__enumval` tag). Leaf carriers have no such attr.
-static bool enum_is_parent(const std::shared_ptr<Bundle const>& b) {
-  return b && b->has_attr("enumval") && !b->get_attr("enumval").is_invalid();
-}
+static bool enum_is_parent(const std::shared_ptr<Bundle const>& b) { return b && b->has_attr("enumval") && !b->get_attr("enumval").is_invalid(); }
 
 // The own bit-encoding of an enum VALUE: the `enumval` attr for a hierarchical
 // parent, else the lone scalar of a leaf carrier. Invalid when `b` is not an
@@ -283,16 +281,16 @@ static std::string format_interp_value(const Dlop& v, std::string_view spec, con
     sep = true;
     ++i;
   }
-  const int   w = static_cast<int>(width);
+  const int w = static_cast<int>(width);
   std::string out;
-  bool        bad = i != spec.size();
+  bool bad = i != spec.size();
   // An `0sb?`-carrying value is a comptime value like any other, it just has no
   // digit for the unknown bits. `:b` renders them straight through (Dlop's
   // to_binary already emits `?`); `:o`/`:h`/`:x`/`:X` poison the enclosing digit
   // via bits_to_grouped; `:d` has no positional rendering at all, so it falls
   // back to the value's Pyrope spelling (`0ub????`) — the same text a bare
   // `"{v}"` produces — and skips the pad/group cosmetics.
-  const bool  unk = v.has_unknowns();
+  const bool unk = v.has_unknowns();
   if (!bad) {
     switch (base) {
       case 'd': out = unk ? v.to_pyrope() : v.to_decimal(w, sep); break;
@@ -338,13 +336,13 @@ Dlop uPass_constprop::apply_range_mask(const Dlop& value, const Dlop& start, con
     if (!in_template_body()) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "negative-bit-index",
+          .code = "negative-bit-index",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = std::format("{} is not allowed", what),
-          .span     = lm->current_span(),
-          .hint     = "bit/array/cycle indices are non-negative and ranges increasing; "
-                      "select to the end with an open range like `x#[lo..]`",
+          .pass = "upass.constprop",
+          .message = std::format("{} is not allowed", what),
+          .span = lm->current_span(),
+          .hint = "bit/array/cycle indices are non-negative and ranges increasing; "
+                  "select to the end with an open range like `x#[lo..]`",
       });
     }
   };
@@ -363,7 +361,7 @@ Dlop uPass_constprop::apply_range_mask(const Dlop& value, const Dlop& start, con
   // Closed `start..=end`: build a contiguous mask of (end-start+1) ones at
   // position `start`, then get_mask_op selects+packs those bits to bit 0.
   //   mask = ((1 << (end - start + 1)) - 1) << start
-  auto one   = Dlop::create_integer(1);
+  auto one = Dlop::create_integer(1);
   auto width = end.sub_op(start)->add_op(*one);  // end - start + 1
   if (width->is_negative()) {
     neg_index_error("a descending bit/array range");
@@ -497,8 +495,7 @@ void uPass_constprop::check_unsigned_positive_overflow(std::string_view lhs, con
   // if-expression is being lowered.  Those facts are not a declaration on
   // the temporary: sibling arms may legally be wider, and the typed user
   // destination is checked after the arms merge.
-  if (Lnast::is_tmp(lhs) || value.is_invalid() || value.is_nil() || value.is_string() || value.has_unknowns()
-      || value.is_negative()) {
+  if (Lnast::is_tmp(lhs) || value.is_invalid() || value.is_nil() || value.is_string() || value.has_unknowns() || value.is_negative()) {
     return;
   }
   const auto umax = decl_unsigned_max_of(lhs);
@@ -508,8 +505,7 @@ void uPass_constprop::check_unsigned_positive_overflow(std::string_view lhs, con
   // A raised floor (`Signed(min=20, max=30)`) is not the plain [0, max]
   // unsigned declaration this check words its error for: leave it to the
   // bitwidth pass, which reports the one true declared range.
-  if (const auto f = upass::decl_facts::lookup(st(), lm ? lm->get_lnast().get() : nullptr, lhs);
-      f && f->range_min && f->range_min->is_positive()) {
+  if (const auto f = upass::decl_facts::lookup(st(), lm ? lm->get_lnast().get() : nullptr, lhs); f && f->range_min && f->range_min->is_positive()) {
     return;
   }
   const auto delta = value.sub_op(umax);
@@ -517,21 +513,18 @@ void uPass_constprop::check_unsigned_positive_overflow(std::string_view lhs, con
     return;
   }
 
-  auto msg = std::format("`{}` (value {}) does not fit its declared range [0, {}]",
-                         lhs,
-                         value.to_decimal_string(),
-                         umax.to_decimal_string());
+  auto msg = std::format("`{}` (value {}) does not fit its declared range [0, {}]", lhs, value.to_decimal_string(), umax.to_decimal_string());
   if (!pending_unsigned_overflow_msg_) {
     pending_unsigned_overflow_msg_ = msg;
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "bitwidth-overflow",
+      .code = "bitwidth-overflow",
       .category = "bitwidth",
-      .pass     = "upass.constprop",
-      .message  = msg,
-      .span     = lm->current_span(),
-      .hint     = "widen the declared type, force fewer bits with a bit-select, or apply a wrap/saturate policy",
+      .pass = "upass.constprop",
+      .message = msg,
+      .span = lm->current_span(),
+      .hint = "widen the declared type, force fewer bits with a bit-select, or apply a wrap/saturate policy",
   });
 }
 
@@ -581,52 +574,50 @@ void uPass_constprop::check_field_store_kind(std::string_view field_key, const D
     if (const auto rb = st().get_bundle(field_key.substr(0, root_dot)); rb) {
       if (const auto& ek = rb->get_attr("__elem_kind"); !ek.is_invalid() && ek.is_just_i64()) {
         const auto elem_kind = static_cast<upass::Kind>(ek.to_just_i64());
-        const bool v_bool    = value.is_bool();
+        const bool v_bool = value.is_bool();
         if (elem_kind == upass::Kind::integer && v_bool) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
-              .code     = "assign-type-mismatch",
+              .code = "assign-type-mismatch",
               .category = "type",
-              .pass     = "upass.constprop",
-              .message  = std::format("array element `{}` is an integer but is written a boolean value "
-                                      "(a variable's type cannot change)",
-                                      field_key),
-              .span     = lm->current_span(),
-              .hint     = "cast the boolean explicitly, e.g. `U1(v)`",
+              .pass = "upass.constprop",
+              .message = std::format("array element `{}` is an integer but is written a boolean value "
+                                     "(a variable's type cannot change)",
+                                     field_key),
+              .span = lm->current_span(),
+              .hint = "cast the boolean explicitly, e.g. `U1(v)`",
           });
           return;
         }
         if (elem_kind == upass::Kind::boolean && value.is_integer() && !v_bool && !is_single_unknown_bit(value)) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
-              .code     = "assign-type-mismatch",
+              .code = "assign-type-mismatch",
               .category = "type",
-              .pass     = "upass.constprop",
-              .message  = std::format("array element `{}` is a boolean but is written an integer value "
-                                      "(a variable's type cannot change)",
-                                      field_key),
-              .span     = lm->current_span(),
-              .hint     = "compare to make a boolean, e.g. `v != 0`",
+              .pass = "upass.constprop",
+              .message = std::format("array element `{}` is a boolean but is written an integer value "
+                                     "(a variable's type cannot change)",
+                                     field_key),
+              .span = lm->current_span(),
+              .hint = "compare to make a boolean, e.g. `v != 0`",
           });
           return;
         }
         // A value whose sign bit is '?' (the don't-care `0sb?`) is not a
         // negative value: it fits an unsigned element (CL2 c). A known sign
         // bit of 1 (`0sb1?`, -2 or -1) is negative whatever its low bits.
-        if (elem_kind == upass::Kind::integer && value.is_integer() && !v_bool && !value.unknown_bit_test(kSignBitPos)
-            && value.is_negative()) {
+        if (elem_kind == upass::Kind::integer && value.is_integer() && !v_bool && !value.unknown_bit_test(kSignBitPos) && value.is_negative()) {
           if (const auto& mn = rb->get_attr("__elem_min"); !mn.is_invalid() && !mn.is_negative()) {
             livehd::diag::sink().emit(livehd::diag::Diagnostic{
                 .severity = livehd::diag::Severity::error,
-                .code     = "bitwidth-overflow",
+                .code = "bitwidth-overflow",
                 .category = "bitwidth",
-                .pass     = "upass.constprop",
-                .message  = std::format("array element `{}` (value {}) does not fit its declared range "
-                                        "(the element type is unsigned)",
-                                        field_key,
-                                        value.to_decimal_string()),
-                .span     = lm->current_span(),
-                .hint     = "widen to a signed element type, or store a non-negative value",
+                .pass = "upass.constprop",
+                .message = std::format("array element `{}` (value {}) does not fit its declared range "
+                                       "(the element type is unsigned)",
+                                       field_key, value.to_decimal_string()),
+                .span = lm->current_span(),
+                .hint = "widen to a signed element type, or store a non-negative value",
             });
             return;
           }
@@ -660,15 +651,13 @@ void uPass_constprop::check_field_store_kind(std::string_view field_key, const D
   if (v_str != cur_str) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "assign-type-mismatch",
+        .code = "assign-type-mismatch",
         .category = "type",
-        .pass     = "upass.constprop",
-        .message  = std::format("`{}` is {} but is written a {} value (a variable's type cannot change)",
-                                field_key,
-                                cur_str ? "a string" : "an integer",
-                                v_str ? "string" : "integer"),
-        .span     = lm->current_span(),
-        .hint     = "keep the field's declared kind, or declare it with the intended type",
+        .pass = "upass.constprop",
+        .message = std::format("`{}` is {} but is written a {} value (a variable's type cannot change)", field_key, cur_str ? "a string" : "an integer",
+                               v_str ? "string" : "integer"),
+        .span = lm->current_span(),
+        .hint = "keep the field's declared kind, or declare it with the intended type",
     });
   }
 }
@@ -704,7 +693,7 @@ void uPass_constprop::record_field_write(std::string_view dst_name, upass::Src_s
   }
   // Keyed by the UNIT the sweep reports for: an inline frame or a scratch
   // emit (the inliner's bindings) swaps the active tree, not the unit.
-  const auto  unit = lm->unit_lnast()->get_top_module_name();
+  const auto unit = lm->unit_lnast()->get_top_module_name();
   std::string path(dst_name);
   for (size_t i = 0; i + 1 < src.size(); ++i) {  // leading operands are selectors
     const auto& sel = src[i];
@@ -774,21 +763,21 @@ upass::Vote uPass_constprop::process_store(std::string_view dst_name, Bundle& ds
     // error as for a `mut` one (process_tuple_set), never a dropped write.
     if (src.size() == 2) {
       const auto& ix = src.front();
-      const auto  v = ix.name.empty() ? (ix.bundle ? ix.bundle->scalar() : std::nullopt)
-                                      : (st().has_trivial(ix.name) ? std::optional<Dlop>(st().get_trivial(ix.name)) : std::nullopt);
-      if (const auto root = st().get_bundle(dst_name); v && v->is_just_i64() && root && !root->get_attr("__elem_max").is_invalid()
-                                                       && root->get_attr("__array_size").is_just_i64()) {
-        const int64_t pos  = v->to_just_i64();
+      const auto v = ix.name.empty() ? (ix.bundle ? ix.bundle->scalar() : std::nullopt)
+                                     : (st().has_trivial(ix.name) ? std::optional<Dlop>(st().get_trivial(ix.name)) : std::nullopt);
+      if (const auto root = st().get_bundle(dst_name);
+          v && v->is_just_i64() && root && !root->get_attr("__elem_max").is_invalid() && root->get_attr("__array_size").is_just_i64()) {
+        const int64_t pos = v->to_just_i64();
         const int64_t size = root->get_attr("__array_size").to_just_i64();
         if (size > 0 && (pos < 0 || pos >= size)) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
-              .code     = "array-index-out-of-range",
+              .code = "array-index-out-of-range",
               .category = "type",
-              .pass     = "upass.constprop",
-              .message  = std::format("Pyrope array index {} is outside [0, {}) for `{}`", pos, size, dst_name),
-              .span     = lm->current_span(),
-              .hint     = "use an index within the array's declared extent",
+              .pass = "upass.constprop",
+              .message = std::format("Pyrope array index {} is outside [0, {}) for `{}`", pos, size, dst_name),
+              .span = lm->current_span(),
+              .hint = "use an index within the array's declared extent",
           });
         }
       }
@@ -870,8 +859,8 @@ void uPass_constprop::drop_copy_origin(std::string_view lhs) {
 }
 
 std::string uPass_constprop::own_declared_type_name(std::string_view name) const {
-  const auto* unit  = lm->unit_lnast().get();
-  auto        typed = [&](std::string_view n) {
+  const auto* unit = lm->unit_lnast().get();
+  auto typed = [&](std::string_view n) {
     const auto f = upass::decl_facts::lookup(st(), unit, n);
     return f && f->has_type_spec;
   };
@@ -916,13 +905,13 @@ void uPass_constprop::process_assign() {
     if (auto it = st().tuple_slot_ref.find(current_text()); it != st().tuple_slot_ref.end()) {
       // Copy out first: operator[] can rehash the flat_hash_map and move the
       // element `it` points at (heap-use-after-free otherwise).
-      auto slots                                 = it->second;
+      auto slots = it->second;
       st().tuple_slot_ref[std::string(lhs_text)] = std::move(slots);
     }
     // The same for the source names of bare-variable slots (a tuple TYPE's
     // typed-only fields, `type T = (a:String, b:Signed)`, are such slots).
     if (auto it = st().tuple_slot_src.find(std::string(current_text())); it != st().tuple_slot_src.end()) {
-      auto srcs                                  = it->second;
+      auto srcs = it->second;
       st().tuple_slot_src[std::string(lhs_text)] = std::move(srcs);
     }
     auto rhs_bundle = current_bundle();
@@ -975,9 +964,8 @@ void uPass_constprop::process_assign() {
             // positional init value needs those names to bind like a call
             // argument, so name the slots when the init carries positions.
             std::map<std::string, std::string> slot_names;
-            const auto                         rhs_tops = rhs_bundle->top_levels();
-            const bool                         init_has_positions
-                = std::any_of(rhs_tops.begin(), rhs_tops.end(), [](const auto& tl) { return tl.pos >= 0; });
+            const auto rhs_tops = rhs_bundle->top_levels();
+            const bool init_has_positions = std::any_of(rhs_tops.begin(), rhs_tops.end(), [](const auto& tl) { return tl.pos >= 0; });
             if (init_has_positions) {
               if (const auto it = st().tuple_slot_src.find(nt); it != st().tuple_slot_src.end()) {
                 slot_names = it->second;
@@ -1000,9 +988,9 @@ void uPass_constprop::process_assign() {
               }
             }
             auto overlay = [&](const std::string& key, const Bundle::Entry& value) {
-              const auto  path     = bundle_path::of_string(key);
+              const auto path = bundle_path::of_string(key);
               const auto& declared = merged->get_entry(path);
-              auto        entry    = value;
+              auto entry = value;
               if (declared.kind != upass::Kind::unknown) {
                 entry.kind = declared.kind;
               }
@@ -1023,7 +1011,7 @@ void uPass_constprop::process_assign() {
             // a bare variable spelling a field, the lone field, or a value whose
             // type is unique among ALL the fields -- anything else must be named.
             std::vector<std::pair<std::size_t, Bundle::Entry>> positional;  // (position, value)
-            absl::flat_hash_set<std::string>                   bound;       // fields already bound by name
+            absl::flat_hash_set<std::string> bound;                         // fields already bound by name
             for (const auto& [rk, rep] : rhs_bundle->non_attr_entries()) {
               bool numeric = !rk.empty();
               for (char ch : rk) {
@@ -1053,10 +1041,9 @@ void uPass_constprop::process_assign() {
               std::sort(positional.begin(), positional.end(), [](const auto& l, const auto& r) { return l.first < r.first; });
               const auto field_kind = [&](const std::string& f) { return merged->get_entry(bundle_path::of_string(f)).kind; };
               // An UNTYPED field could take any value, so no value is type-unique.
-              const bool untyped    = std::any_of(base_named.begin(), base_named.end(), [&](const std::string& f) {
-                return field_kind(f) == upass::Kind::unknown;
-              });
-              const auto src_of     = [&](std::size_t pos) -> std::string {
+              const bool untyped
+                  = std::any_of(base_named.begin(), base_named.end(), [&](const std::string& f) { return field_kind(f) == upass::Kind::unknown; });
+              const auto src_of = [&](std::size_t pos) -> std::string {
                 const auto it = st().tuple_slot_src.find(std::string(current_text()));
                 if (it == st().tuple_slot_src.end()) {
                   return {};
@@ -1079,20 +1066,20 @@ void uPass_constprop::process_assign() {
               const auto fail = [&](const std::string& why) {
                 livehd::diag::sink().emit(livehd::diag::Diagnostic{
                     .severity = livehd::diag::Severity::error,
-                    .code     = "tuple-unnamed-field",
+                    .code = "tuple-unnamed-field",
                     .category = "name",
-                    .pass     = "upass.constprop",
-                    .message  = std::format("{} in the construction of `{}`: the value must be named (`field=value`)", why, nt),
-                    .span     = lm->current_span(),
-                    .hint     = "name the field, pass a variable whose name matches it, or give a value whose type "
-                                "is unique among all the fields",
+                    .pass = "upass.constprop",
+                    .message = std::format("{} in the construction of `{}`: the value must be named (`field=value`)", why, nt),
+                    .span = lm->current_span(),
+                    .hint = "name the field, pass a variable whose name matches it, or give a value whose type "
+                            "is unique among all the fields",
                 });
                 throw std::runtime_error("tuple-unnamed-field");
               };
               for (const auto& [pos, rep] : positional) {
                 std::string target;
-                if (const auto src = src_of(pos); !src.empty() && !bound.contains(src)
-                                                  && std::find(base_named.begin(), base_named.end(), src) != base_named.end()) {
+                if (const auto src = src_of(pos);
+                    !src.empty() && !bound.contains(src) && std::find(base_named.begin(), base_named.end(), src) != base_named.end()) {
                   target = src;  // exception 2: a bare variable spelling a field
                 } else if (base_named.size() == 1 && !bound.contains(base_named.front())) {
                   target = base_named.front();  // exception 1: a single field
@@ -1122,7 +1109,7 @@ void uPass_constprop::process_assign() {
         }
       }
 
-      bool                     do_merge = false;
+      bool do_merge = false;
       // LHS named slots in canonical (alphabetical) order via top_levels().
       // Nested entries (`x.b`, `x.c`) collapse to one Top_level_entry by
       // construction, so no manual de-duplication is needed.
@@ -1273,8 +1260,7 @@ void uPass_constprop::process_assign() {
     // No width/to_i. `is_negative()` is false for an unknown sign bit (`0sb?`),
     // which the width-taking fill below handles instead; a known-1 sign bit
     // (incl. interior-unknown patterns like `0sb1?01_?000`) is reinterpreted.
-    if (const auto umax = decl_unsigned_max_of(lhs_text);
-        !umax.is_invalid() && st().get_trivial(lhs_text).is_invalid() && v.is_negative()) {
+    if (const auto umax = decl_unsigned_max_of(lhs_text); !umax.is_invalid() && st().get_trivial(lhs_text).is_invalid() && v.is_negative()) {
       v = *v.and_op(umax);
     }
     // An UNKNOWN sign extension (`0sb?`, `0sb?1`) is the WIDTH-TAKING wildcard:
@@ -1470,8 +1456,7 @@ upass::Vote uPass_constprop::process_mult(std::string_view dst_name, Bundle& dst
   // The bound is generous vs. any real constant fold (operands are tiny).
   constexpr long long kMaxFoldBits = 1 << 20;  // 1,048,576 bits, << the ~2.097M overflow
   return push_nary(
-      dst_name,
-      src,
+      dst_name, src,
       [](Dlop& r, Dlop n) {
         if (r.is_invalid()) {
           return;
@@ -1499,12 +1484,12 @@ bool uPass_constprop::report_arith_nil(const Dlop& r) {
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "nil-operation",
+      .code = "nil-operation",
       .category = "type",
-      .pass     = "upass.constprop",
-      .message  = "illegal or unsupported operation: the result is nil",
-      .span     = lm->current_span(),
-      .hint     = "an operand is nil/uninitialized or the operation is undefined for these values",
+      .pass = "upass.constprop",
+      .message = "illegal or unsupported operation: the result is nil",
+      .span = lm->current_span(),
+      .hint = "an operand is nil/uninitialized or the operation is undefined for these values",
   });
   return true;
 }
@@ -1535,11 +1520,11 @@ bool uPass_constprop::report_nil_operand(upass::Src_span src) {
     if (operand_value(o).is_nil()) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "nil-operand",
+          .code = "nil-operand",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = "nil used as an operand of a non-equality operation",
-          .span     = lm->current_span(),
+          .pass = "upass.constprop",
+          .message = "nil used as an operand of a non-equality operation",
+          .span = lm->current_span(),
           .hint = "nil is only valid in `==`/`!=` or a direct assignment; it cannot feed an arithmetic/logic/shift/compare/reduce "
                   "operator",
       });
@@ -1574,16 +1559,15 @@ upass::Vote uPass_constprop::process_div(std::string_view dst_name, Bundle& dst,
       // 2c-shortcircuit: park it when this is an operand sub-expression — an
       // enclosing `and`/`or` may prove it is never evaluated. end_run reports
       // whatever is left.
-      defer_or_emit_illegal(dst_name,
-                            livehd::diag::Diagnostic{
-                                .severity = livehd::diag::Severity::error,
-                                .code     = "div-by-zero",
-                                .category = "type",
-                                .pass     = "upass.constprop",
-                                .message  = "division by zero is an illegal operation (the result is nil)",
-                                .span     = lm->current_span(),
-                                .hint     = "guard the divisor so it is non-zero at compile time",
-                            });
+      defer_or_emit_illegal(dst_name, livehd::diag::Diagnostic{
+                                          .severity = livehd::diag::Severity::error,
+                                          .code = "div-by-zero",
+                                          .category = "type",
+                                          .pass = "upass.constprop",
+                                          .message = "division by zero is an illegal operation (the result is nil)",
+                                          .span = lm->current_span(),
+                                          .hint = "guard the divisor so it is non-zero at compile time",
+                                      });
       return classify_vote();  // do not fold/store the nil
     }
   }
@@ -1607,8 +1591,7 @@ upass::Vote uPass_constprop::process_bit_not(std::string_view dst_name, Bundle& 
   int bits = 0;
   if (src.size() > 1) {
     const Dlop n = operand_value(src[1]);
-    if (!n.is_integer() || n.has_unknowns() || !n.is_just_i64() || n.to_just_i64() <= 0
-        || n.to_just_i64() > std::numeric_limits<int>::max()) {
+    if (!n.is_integer() || n.has_unknowns() || !n.is_just_i64() || n.to_just_i64() <= 0 || n.to_just_i64() > std::numeric_limits<int>::max()) {
       return classify_vote();
     }
     bits = static_cast<int>(n.to_just_i64());
@@ -1644,16 +1627,15 @@ upass::Vote uPass_constprop::process_mod(std::string_view dst_name, Bundle& dst,
   for (size_t i = 1; i < src.size() && !verilog_x; ++i) {
     const Dlop d = operand_value(src[i]);
     if (d.is_integer() && !d.has_unknowns() && d.is_known_zero()) {
-      defer_or_emit_illegal(dst_name,
-                            livehd::diag::Diagnostic{
-                                .severity = livehd::diag::Severity::error,
-                                .code     = "mod-by-zero",
-                                .category = "type",
-                                .pass     = "upass.constprop",
-                                .message  = "modulo by zero is an illegal operation (the result is nil)",
-                                .span     = lm->current_span(),
-                                .hint     = "guard the divisor so it is non-zero at compile time",
-                            });
+      defer_or_emit_illegal(dst_name, livehd::diag::Diagnostic{
+                                          .severity = livehd::diag::Severity::error,
+                                          .code = "mod-by-zero",
+                                          .category = "type",
+                                          .pass = "upass.constprop",
+                                          .message = "modulo by zero is an illegal operation (the result is nil)",
+                                          .span = lm->current_span(),
+                                          .hint = "guard the divisor so it is non-zero at compile time",
+                                      });
       return classify_vote();  // do not fold/store the nil
     }
   }
@@ -1677,7 +1659,7 @@ upass::Vote uPass_constprop::process_shl(std::string_view dst_name, Bundle& dst,
     return keep_runtime_seed(dst_name);  // runtime comb result → keep structural, do not fold to nil
   }
   const std::string var{dst_name};
-  Dlop              n1 = operand_value(src[0]);
+  Dlop n1 = operand_value(src[0]);
   if (!is_numeric(n1)) {
     return classify_vote();
   }
@@ -1690,7 +1672,7 @@ upass::Vote uPass_constprop::process_shl(std::string_view dst_name, Bundle& dst,
     std::shared_ptr<const Bundle> rb = src[1].name.empty() ? src[1].bundle : st().get_bundle(std::string(src[1].name));
     if (rb && rb->named_top_count() == 0 && rb->non_attr_entries().size() > 1) {
       Dlop acc = *Dlop::create_integer(0);
-      bool ok  = true;
+      bool ok = true;
       for (const auto& kv : rb->non_attr_entries()) {
         const Dlop& bit = kv.second.trivial;
         if (!bit.is_integer() || bit.has_unknowns() || bit.is_negative()) {
@@ -1736,8 +1718,8 @@ upass::Vote uPass_constprop::process_sra(std::string_view dst_name, Bundle& dst,
     return keep_runtime_seed(dst_name);  // runtime comb result → keep structural, do not fold to nil
   }
   const std::string var{dst_name};
-  Dlop              n1 = operand_value(src[0]);
-  Dlop              n2 = operand_value(src[1]);
+  Dlop n1 = operand_value(src[0]);
+  Dlop n2 = operand_value(src[1]);
   if (!is_numeric(n1) || !is_numeric(n2)) {
     return classify_vote();
   }
@@ -1783,8 +1765,7 @@ upass::Vote uPass_constprop::process_log_not(std::string_view dst_name, Bundle& 
   // error (nil_operand_error=false) — it propagates for the verifier.
   (void)dst;
   return push_unary(
-      dst_name,
-      src,
+      dst_name, src,
       [](Dlop& r) {
         if (r.is_nil()) {
           return;
@@ -1864,8 +1845,7 @@ static std::optional<Dlop> compare_bundles_eq(const std::shared_ptr<Bundle const
       // an unknown cross-type compare falls through to eq_op's tri-state).
       if (!ov.is_nil() && !ep.trivial.is_nil() && !ov.has_unknowns() && !ep.trivial.has_unknowns()
           && (ov.is_bool() != ep.trivial.is_bool() || ov.is_string() != ep.trivial.is_string())) {
-        upass::error(span,
-                     "uPass_constprop: comparison mixes types (bool vs int/string) — convert explicitly, e.g. `(x != 0) == b`\n");
+        upass::error(span, "uPass_constprop: comparison mixes types (bool vs int/string) — convert explicitly, e.g. `(x != 0) == b`\n");
       }
       const Dlop eq = *ov.eq_op(ep.trivial);
       if (eq.is_known_true()) {
@@ -1977,14 +1957,14 @@ upass::Vote uPass_constprop::process_eq_ne_impl(std::string_view dst_name, upass
   // check_undefined_reads — so no undeclared-reads-as-nil folding here.)
   struct Operand {
     std::shared_ptr<Bundle const> bundle;
-    Dlop                          scalar;
+    Dlop scalar;
   };
   // True when THIS unit still has an unresolved import this round: an empty
   // bundle is then ambiguous (genuine empty tuple vs deferred import-dependent
   // value), so resolve() leaves it an invalid scalar (compare stays unknown,
   // deferred) instead of folding it as `()`. Mirrors harvest_pub_values' skip.
-  const auto current_unit        = std::string(lm->get_top_module_name());
-  bool       unit_import_pending = false;
+  const auto current_unit = std::string(lm->get_top_module_name());
+  bool unit_import_pending = false;
   for (const auto& p : pending_imports_) {
     if (p.unit == current_unit) {
       unit_import_pending = true;
@@ -1997,7 +1977,7 @@ upass::Vote uPass_constprop::process_eq_ne_impl(std::string_view dst_name, upass
       const auto name = in.name;
       // cross-pass folds (wrap/sat narrowing, attr-get results, `is`)
       // land on the table now — no seam read.
-      auto       b    = st().get_bundle(name);
+      auto b = st().get_bundle(name);
       if (b && !b->is_scalar()) {
         o.bundle = b;
       } else if (b && b->is_scalar()) {
@@ -2080,17 +2060,15 @@ upass::Vote uPass_constprop::process_eq_ne_impl(std::string_view dst_name, upass
   // ordinal/payload enums (never parents) keep EXACT equality, so this never
   // widens flat-enum equality; only the parent-vs-descendant case is new.
   {
-    auto raw = [this](const upass::Operand& in) -> std::shared_ptr<Bundle const> {
-      return in.name.empty() ? in.bundle : st().get_bundle(in.name);
-    };
+    auto raw = [this](const upass::Operand& in) -> std::shared_ptr<Bundle const> { return in.name.empty() ? in.bundle : st().get_bundle(in.name); };
     const auto ea = raw(srcs[0]);
     const auto eb = raw(srcs[1]);
     if (enum_identity_of(ea) != nullptr && enum_identity_of(eb) != nullptr) {
       const Dlop av = enum_scalar_of(ea);
       const Dlop bv = enum_scalar_of(eb);
       if (av.is_integer() && bv.is_integer() && !av.has_unknowns() && !bv.has_unknowns()) {
-        auto       subset = [](const Dlop& x, const Dlop& y) { return x.and_op(y)->same_repr(x); };  // x ⊆ y
-        const bool equal  = av.same_repr(bv) || (enum_is_parent(ea) && subset(av, bv)) || (enum_is_parent(eb) && subset(bv, av));
+        auto subset = [](const Dlop& x, const Dlop& y) { return x.and_op(y)->same_repr(x); };  // x ⊆ y
+        const bool equal = av.same_repr(bv) || (enum_is_parent(ea) && subset(av, bv)) || (enum_is_parent(eb) && subset(bv, av));
         store_trivial(var, *Dlop::create_bool(Negate ? !equal : equal));
         return classify_vote();
       }
@@ -2139,8 +2117,7 @@ upass::Vote uPass_constprop::process_eq_ne_impl(std::string_view dst_name, upass
   // `v`. Without this case `(1,2) != (1,)` (where Symbol_table::set wraps
   // the 1-tuple as a scalar at position 0) hits neither the bundle-eq
   // nor scalar-eq paths and stays unfolded.
-  auto                bundle_count_non_attr
-      = [](const std::shared_ptr<Bundle const>& bnd) { return static_cast<int>(bnd->non_attr_entries().size()); };
+  auto bundle_count_non_attr = [](const std::shared_ptr<Bundle const>& bnd) { return static_cast<int>(bnd->non_attr_entries().size()); };
   if (a.bundle && b.bundle) {
     // Same bundle object (whole-bundle alias, e.g. `mut y:Color = Color.Red`)
     // is equal by identity — even when entries carry undefined slots.
@@ -2177,14 +2154,13 @@ upass::Vote uPass_constprop::process_eq_ne_impl(std::string_view dst_name, upass
     if (!a.scalar.is_nil() && !b.scalar.is_nil() && !a.scalar.has_unknowns() && !b.scalar.has_unknowns()
         && (a.scalar.is_bool() != b.scalar.is_bool() || a.scalar.is_string() != b.scalar.is_string())) {
       const std::string_view suggest = Negate ? "==" : "!=";
-      livehd::diag::sink().emit(livehd::diag::Diagnostic{
-          .severity = livehd::diag::Severity::error,
-          .code     = "compare-type-mismatch",
-          .category = "type",
-          .pass     = "upass.constprop",
-          .message  = "comparison mixes a bool with an int/string — types must match (no implicit convert)",
-          .span     = lm->current_span(),
-          .hint     = std::format("compare the integer side to zero to get a bool, e.g. `expr {} 0`", suggest)});
+      livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                         .code = "compare-type-mismatch",
+                                                         .category = "type",
+                                                         .pass = "upass.constprop",
+                                                         .message = "comparison mixes a bool with an int/string — types must match (no implicit convert)",
+                                                         .span = lm->current_span(),
+                                                         .hint = std::format("compare the integer side to zero to get a bool, e.g. `expr {} 0`", suggest)});
       throw std::runtime_error("comparison mixes a bool with an int/string");
     }
     // Unknowns were handled above. Identical known representations compare
@@ -2311,8 +2287,7 @@ void uPass_constprop::process_stmts_post() {
     // a runtime store leaves an invalid trivial behind, and the derived bw
     // range (kept below as an extra suppressor) bails out past 62 bits.
     const auto unit = std::string(lm->unit_lnast()->get_top_module_name());
-    const auto touched
-        = [&](const std::string& path) { return st().field_touched.contains(Symbol_table::field_touch_key(unit, path)); };
+    const auto touched = [&](const std::string& path) { return st().field_touched.contains(Symbol_table::field_touch_key(unit, path)); };
     const auto emit_unset_unused = [&](const std::string& path, const std::string& var) {
       // Point at the field's declaration/first-touch line: current_span()
       // here has walked off the end of the block and would name the closing
@@ -2326,20 +2301,19 @@ void uPass_constprop::process_stmts_post() {
       }
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::warning,
-          .code     = "unset-unused-field",
+          .code = "unset-unused-field",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = std::format("field `{}` is declared but never set and never used", path),
-          .span     = std::move(field_span),
-          .hint     = "drop the field, or give it a value",
+          .pass = "upass.constprop",
+          .message = std::format("field `{}` is declared but never set and never used", path),
+          .span = std::move(field_span),
+          .hint = "drop the field, or give it a value",
       });
     };
     absl::flat_hash_set<std::string> warned;  // one report per path across both sources
     for (const auto* scope : st().stack) {
       for (const auto& [var, bundle] : scope->varmap) {
-        if ((!var.empty() && var[0] == '%') || !bundle || bundle->get_mode() == upass::Mode::reg_kind
-            || bundle->get_mode() == upass::Mode::wire_kind || bundle->get_mode() == upass::Mode::type_kind
-            || !bundle->get_type_name().empty()) {
+        if ((!var.empty() && var[0] == '%') || !bundle || bundle->get_mode() == upass::Mode::reg_kind || bundle->get_mode() == upass::Mode::wire_kind
+            || bundle->get_mode() == upass::Mode::type_kind || !bundle->get_type_name().empty()) {
           // regs are runtime state; TYPE definitions (and named-type-shaped
           // values, whose nil fields are the declared-but-unset template
           // slots) are shapes, not values.
@@ -2400,7 +2374,7 @@ void uPass_constprop::process_stmts_post() {
     // an in-invocation completed unit carries stamped pub_values_. Either way
     // a LATER round re-walks the materialized tree, where fully-folded const
     // stores no longer exist — re-harvesting would spuriously fail.
-    bool       skip = function_registry.contains(unit + ".__pub") || !lm->get_lnast()->get_pub_values().empty();
+    bool skip = function_registry.contains(unit + ".__pub") || !lm->get_lnast()->get_pub_values().empty();
     if (!skip) {
       for (const auto& p : pending_imports_) {
         if (p.unit == unit) {
@@ -2424,11 +2398,11 @@ void uPass_constprop::harvest_pub_values() {
   auto fail = [&](std::string_view name, std::string_view why) {
     auto msg = std::format("pub `{}` of unit `{}` is not comptime-foldable ({})", name, ln->get_top_module_name(), why);
     livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                       .code     = "pub-not-comptime",
+                                                       .code = "pub-not-comptime",
                                                        .category = "type",
-                                                       .pass     = "upass.constprop",
-                                                       .message  = msg,
-                                                       .hint     = "a `pub const` initializer must fold to a comptime constant"});
+                                                       .pass = "upass.constprop",
+                                                       .message = msg,
+                                                       .hint = "a `pub const` initializer must fold to a comptime constant"});
     throw std::runtime_error(msg);
   };
 
@@ -2537,7 +2511,7 @@ upass::Vote uPass_constprop::process_tuple_add(std::string_view dst_name, Bundle
     // StrCat below tries a multi-terabyte allocation → std::bad_alloc (seen on
     // Linux; macOS's allocator/layout happened to hide it).
     const std::map<std::string, std::string> entries = it->second;
-    auto&                                    dst_map = st().tuple_slot_ref[dvar];  // may rehash; safe now
+    auto& dst_map = st().tuple_slot_ref[dvar];  // may rehash; safe now
     for (const auto& [sub_key, ref] : entries) {
       dst_map[absl::StrCat(field, ".", sub_key)] = ref;
     }
@@ -2552,8 +2526,8 @@ upass::Vote uPass_constprop::process_tuple_add(std::string_view dst_name, Bundle
     // (`comb m(sel:U8)` beside some `comb sel`), a declared variable or comptime
     // const, an SSA version or a tmp (a function-name ref is never renamed).
     const auto raw = lm->current_raw_text();
-    if (Lnast::is_tmp(raw) || raw.find("___ssa_") != std::string_view::npos || st().has_known(ref_text)
-        || lm->get_lnast()->io_meta().find(raw) != nullptr || st().tuple_slot_ref.contains(ref_text)) {
+    if (Lnast::is_tmp(raw) || raw.find("___ssa_") != std::string_view::npos || st().has_known(ref_text) || lm->get_lnast()->io_meta().find(raw) != nullptr
+        || st().tuple_slot_ref.contains(ref_text)) {
       return false;
     }
     // A field may refer to an enclosing/file-scope function, not just one
@@ -2561,7 +2535,7 @@ upass::Vote uPass_constprop::process_tuple_add(std::string_view dst_name, Bundle
     // LEXICAL prefix chain only. No global unique-suffix or bare file-unit
     // match — a value-position name must be in scope to mean a function.
     const std::string_view name = raw;
-    std::string            scoped;
+    std::string scoped;
     for (std::string_view unit = lm->get_top_module_name();;) {
       scoped.assign(unit);
       scoped.push_back('.');
@@ -2585,8 +2559,8 @@ upass::Vote uPass_constprop::process_tuple_add(std::string_view dst_name, Bundle
       ++unnamed_pos;
 
     } else if (is_type(Lnast_ntype::Lnast_ntype_ref)) {
-      auto       slot = std::to_string(unnamed_pos);
-      const auto txt  = current_text();
+      auto slot = std::to_string(unnamed_pos);
+      const auto txt = current_text();
       if (const auto raw = lm->current_raw_text(); !Lnast::is_tmp(raw)) {
         // The source spelling (never an inline frame's `inl<N>_x`, nor the SSA
         // version suffix) of a bare-variable slot.
@@ -2603,7 +2577,7 @@ upass::Vote uPass_constprop::process_tuple_add(std::string_view dst_name, Bundle
         // that scalar so `!(p is yy)` folds over the 1-element bundle. Only
         // runner_fold_fn (NOT st().has_trivial), so constprop's own trivials keep
         // their original bundle-only behavior.
-        auto                sub = st().get_bundle(txt);
+        auto sub = st().get_bundle(txt);
         std::optional<Dlop> xfold;
         if (!sub) {
           if (auto f = st().known_const_scalar(txt); f && !f->is_invalid()) {
@@ -2767,7 +2741,7 @@ upass::Vote uPass_constprop::process_tuple_concat(std::string_view dst_name, Bun
   };
 
   do {
-    const int   base = static_cast<int>(acc->unnamed_top_count());  // positional offset for this operand
+    const int base = static_cast<int>(acc->unnamed_top_count());  // positional offset for this operand
     std::string opname;
     if (is_type(Lnast_ntype::Lnast_ntype_ref)) {
       opname = std::string(current_text());
@@ -2786,13 +2760,13 @@ upass::Vote uPass_constprop::process_tuple_concat(std::string_view dst_name, Bun
       if (!in_template_body()) {
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
-            .code     = "tuple-concat-overlap",
+            .code = "tuple-concat-overlap",
             .category = "type",
-            .pass     = "upass.constprop",
-            .message  = std::format("tuple concat field `{}` overlaps: it already exists with a different value", conflict),
-            .span     = std::move(concat_span),
-            .hint     = "`++` (and `...`) merge an overlapping field only when one side is `nil` or "
-                        "both sides hold the same comptime value",
+            .pass = "upass.constprop",
+            .message = std::format("tuple concat field `{}` overlaps: it already exists with a different value", conflict),
+            .span = std::move(concat_span),
+            .hint = "`++` (and `...`) merge an overlapping field only when one side is `nil` or "
+                    "both sides hold the same comptime value",
         });
       }
       move_to_parent();
@@ -2804,12 +2778,12 @@ upass::Vote uPass_constprop::process_tuple_concat(std::string_view dst_name, Bun
     if (!in_template_body() && acc->has_named_top() && acc->has_unnamed_top()) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "tuple-concat-mixed",
+          .code = "tuple-concat-mixed",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = "a splice cannot mix named and unnamed tuples: the result must be all-named or all-unnamed",
-          .span     = std::move(concat_span),
-          .hint     = "splice only unnamed tuples together, or only named tuples together",
+          .pass = "upass.constprop",
+          .message = "a splice cannot mix named and unnamed tuples: the result must be all-named or all-unnamed",
+          .span = std::move(concat_span),
+          .hint = "splice only unnamed tuples together, or only named tuples together",
       });
       move_to_parent();
       return classify_vote();  // error reported; leave dst unresolved
@@ -2834,7 +2808,7 @@ upass::Vote uPass_constprop::process_tuple_concat(std::string_view dst_name, Bun
   // the bundle stays unfolded.
   auto try_stringify = [&]() -> std::optional<Dlop> {
     std::vector<Dlop> entries;
-    bool              any_string = false;
+    bool any_string = false;
     for (const auto& [k, ep] : acc->non_attr_entries()) {
       if (!Bundle::is_single_level(k)) {
         return std::nullopt;  // nested sub-bundle — don't try to stringify
@@ -2908,8 +2882,8 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::decode_prim_type_t
   Does_operand op;
   if (name == "Bool") {
     op.kind = Does_operand::Kind::boolean;
-    op.min  = *Dlop::create_integer(0);
-    op.max  = *Dlop::create_integer(1);
+    op.min = *Dlop::create_integer(0);
+    op.max = *Dlop::create_integer(1);
     return op;
   }
   if (name == "String") {
@@ -2923,7 +2897,7 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::decode_prim_type_t
   const bool is_u = (name == "Unsigned");
   const bool is_s = (name == "Signed");
   if (is_u || is_s) {
-    op.kind    = Does_operand::Kind::integer;
+    op.kind = Does_operand::Kind::integer;
     op.max_inf = true;  // unsized → unbounded above
     if (is_u) {
       op.min = *Dlop::create_integer(0);  // unsigned floor
@@ -2935,11 +2909,11 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::decode_prim_type_t
   // Width sugar `U<N>` / `S<N>`: bounds from the bit count.
   if (name.size() >= 2 && name.size() <= 10 && (name[0] == 'U' || name[0] == 'S')
       && std::all_of(name.begin() + 1, name.end(), [](unsigned char ch) { return std::isdigit(ch); })) {
-    const int n        = std::stoi(std::string(name.substr(1)));
-    op.kind            = Does_operand::Kind::integer;
+    const int n = std::stoi(std::string(name.substr(1)));
+    op.kind = Does_operand::Kind::integer;
     const bool sugar_s = (name[0] == 'S');
-    op.max             = upass::max_from_bits(static_cast<uint32_t>(n), sugar_s);
-    op.min             = upass::min_from_bits(static_cast<uint32_t>(n), sugar_s);
+    op.max = upass::max_from_bits(static_cast<uint32_t>(n), sugar_s);
+    op.min = upass::min_from_bits(static_cast<uint32_t>(n), sugar_s);
     return op;
   }
   return std::nullopt;
@@ -2962,10 +2936,10 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_does_opera
       return op;
     }
     if (txt == "true" || txt == "false") {
-      op.kind      = Does_operand::Kind::boolean;
-      op.min       = *Dlop::create_integer(0);
-      op.max       = *Dlop::create_integer(1);
-      op.value     = *Dlop::create_bool(txt == "true");
+      op.kind = Does_operand::Kind::boolean;
+      op.min = *Dlop::create_integer(0);
+      op.max = *Dlop::create_integer(1);
+      op.value = *Dlop::create_bool(txt == "true");
       op.has_value = true;
       return op;
     }
@@ -2975,25 +2949,25 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_does_opera
       return op;
     }
     if (v->is_string()) {
-      op.kind      = Does_operand::Kind::string;
-      op.value     = *v;
+      op.kind = Does_operand::Kind::string;
+      op.value = *v;
       op.has_value = true;
       return op;
     }
     if (v->is_bool()) {
-      op.kind      = Does_operand::Kind::boolean;
-      op.min       = *Dlop::create_integer(0);
-      op.max       = *Dlop::create_integer(1);
-      op.value     = *v;
+      op.kind = Does_operand::Kind::boolean;
+      op.min = *Dlop::create_integer(0);
+      op.max = *Dlop::create_integer(1);
+      op.value = *v;
       op.has_value = true;
       return op;
     }
     if (v->is_integer()) {
       // Literal `v` → the point envelope [v, v].
-      op.kind      = Does_operand::Kind::integer;
-      op.max       = *v;
-      op.min       = *v;
-      op.value     = *v;
+      op.kind = Does_operand::Kind::integer;
+      op.max = *v;
+      op.min = *v;
+      op.value = *v;
       op.has_value = true;
       return op;
     }
@@ -3003,20 +2977,20 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_does_opera
   if (!is_type(Lnast_ntype::Lnast_ntype_ref)) {
     return std::nullopt;
   }
-  auto                            name            = current_text();
+  auto name = current_text();
   // A real variable wins over a type-token spelling — Pyrope allows a variable
   // literally named `i3` (a 3-bit-signed type token) or `u8`. Gather the var's
   // state first: a bundle, a folded scalar value, and the combined type query.
   // Only when NONE of these identify a variable do we decode `name` as a
   // primitive type literal (`u32`/`int`/`bool`/…) — the operand form.
-  auto                            bundle          = current_ref_bundle();
-  upass::uPass::Scalar_type_query q               = scalar_type_query_of(name);
+  auto bundle = current_ref_bundle();
+  upass::uPass::Scalar_type_query q = scalar_type_query_of(name);
   // A tuple-shaped bundle (a named field, or ≥2 positional entries) is a real
   // tuple. A scalar-wrapper bundle (`mut a:u32=3` stores `a` as `{0:3}`, a lone
   // `(3)` single positional) is a scalar — its declared kind/envelope ride the
   // type query, not the bundle shape.
-  const bool                      bundle_is_tuple = bundle && is_tuple_shaped(bundle);
-  Dlop                            folded          = *Dlop::invalid();
+  const bool bundle_is_tuple = bundle && is_tuple_shaped(bundle);
+  Dlop folded = *Dlop::invalid();
   if (bundle && !bundle_is_tuple && bundle->has_trivial(bundle_path::of_string("0"))) {
     folded = bundle->lone_trivial();
   } else if (st().has_trivial(name)) {
@@ -3030,15 +3004,13 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_does_opera
   }
   // A `Clock`/`Reset`/`Clear` input is its own basic type, not a Bool.
   if (const auto* pe = lm->get_lnast()->io_meta().find(name); pe != nullptr && pe->sig != Io_sig::none) {
-    op.kind = pe->sig == Io_sig::clock   ? Does_operand::Kind::clock
-              : pe->sig == Io_sig::clear ? Does_operand::Kind::clear
-                                         : Does_operand::Kind::reset;
+    op.kind = pe->sig == Io_sig::clock ? Does_operand::Kind::clock : pe->sig == Io_sig::clear ? Does_operand::Kind::clear : Does_operand::Kind::reset;
     return op;
   }
   if (bundle_is_tuple) {
-    op.kind   = Does_operand::Kind::tuple;
+    op.kind = Does_operand::Kind::tuple;
     op.bundle = bundle;
-    op.name   = std::string(name);
+    op.name = std::string(name);
     return op;
   }
   return build_scalar_operand(q, folded);
@@ -3053,14 +3025,14 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_does_opera
 uPass_constprop::Does_operand uPass_constprop::build_scalar_operand(const upass::uPass::Scalar_type_query& q, const Dlop& folded) {
   Does_operand op;
   if (!folded.is_invalid()) {
-    op.value     = folded;
+    op.value = folded;
     op.has_value = true;
   }
   switch (q.kind) {
     case Io_kind::boolean:
       op.kind = Does_operand::Kind::boolean;
-      op.min  = *Dlop::create_integer(0);
-      op.max  = *Dlop::create_integer(1);
+      op.min = *Dlop::create_integer(0);
+      op.max = *Dlop::create_integer(1);
       return op;
     case Io_kind::string: op.kind = Does_operand::Kind::string; return op;
     case Io_kind::integer:
@@ -3092,10 +3064,10 @@ uPass_constprop::Does_operand uPass_constprop::build_scalar_operand(const upass:
       op.kind = Does_operand::Kind::string;
     } else if (folded.is_bool()) {
       op.kind = Does_operand::Kind::boolean;
-      op.min  = *Dlop::create_integer(0);
-      op.max  = *Dlop::create_integer(1);
+      op.min = *Dlop::create_integer(0);
+      op.max = *Dlop::create_integer(1);
     } else if (folded.is_integer()) {
-      op.kind    = Does_operand::Kind::integer;
+      op.kind = Does_operand::Kind::integer;
       op.max_inf = true;  // untyped → unbounded
       op.min_inf = true;
     }
@@ -3108,12 +3080,12 @@ uPass_constprop::Does_operand uPass_constprop::build_scalar_operand(const upass:
 // chase the typed-self does-check uses); a nested sub-bundle becomes a
 // tuple operand. nullopt when the bundle has no resolvable name (e.g. a
 // coerced literal) and the field carries no value.
-std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_field_operand(std::string_view base, const Bundle& b,
-                                                                                    std::string_view field, bool declared_only) {
+std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_field_operand(std::string_view base, const Bundle& b, std::string_view field,
+                                                                                    bool declared_only) {
   if (b.has_bundle(bundle_path::of_string(field))) {
     if (auto sub = b.get_bundle(bundle_path::of_string(field)); sub && !sub->is_scalar()) {
       Does_operand op;
-      op.kind   = Does_operand::Kind::tuple;
+      op.kind = Does_operand::Kind::tuple;
       op.bundle = sub;
       if (!base.empty()) {
         op.name = absl::StrCat(base, ".", field);
@@ -3155,8 +3127,7 @@ std::optional<bool> uPass_constprop::scalar_does(const Does_operand& a, const Do
   if (a.kind != b.kind) {
     return false;
   }
-  if (a.kind == Kind::string || a.kind == Kind::boolean || a.kind == Kind::clock || a.kind == Kind::reset
-      || a.kind == Kind::clear) {
+  if (a.kind == Kind::string || a.kind == Kind::boolean || a.kind == Kind::clock || a.kind == Kind::reset || a.kind == Kind::clear) {
     return true;  // same basic type of boolean/string/Clock/Reset/Clear → true
   }
   // Both integer: envelope superset `a.max>=b.max and a.min<=b.min`, with
@@ -3201,8 +3172,8 @@ std::optional<bool> uPass_constprop::compute_does(const Does_operand& a, const D
     // (a:u32=…)` thus stops silently ignoring the `:u32`.
     for (const auto& tb : bb->top_levels()) {
       std::string key = tb.pos < 0 ? std::string(tb.name) : std::to_string(tb.pos);
-      auto        fa  = resolve_field_operand(a.name, *ba, key, /*declared_only=*/true);
-      auto        fb  = resolve_field_operand(b.name, *bb, key, /*declared_only=*/true);
+      auto fa = resolve_field_operand(a.name, *ba, key, /*declared_only=*/true);
+      auto fb = resolve_field_operand(b.name, *bb, key, /*declared_only=*/true);
       if (fa && fb) {
         if (auto r = compute_does(*fa, *fb); r && !*r) {
           return false;
@@ -3243,9 +3214,9 @@ void uPass_constprop::fold_does(const std::string& dst) {
 // `a=1` from a nested `a=(1,2)`.
 struct Bundle_flat_entry {
   std::string_view name;  // empty for unnamed positional
-  int              pos = -1;
-  Dlop             value;  // valid only when !is_sub_bundle
-  bool             is_sub_bundle = false;
+  int pos = -1;
+  Dlop value;  // valid only when !is_sub_bundle
+  bool is_sub_bundle = false;
 };
 
 static std::vector<Bundle_flat_entry> collect_first_level(const std::shared_ptr<Bundle const>& b) {
@@ -3284,8 +3255,8 @@ static int match_case_value(const std::shared_ptr<Bundle const>& subj, const std
     return -1;
   }
   const auto subj_flat = collect_first_level(subj);
-  const auto pat_flat  = collect_first_level(pat);
-  bool       defer     = false;
+  const auto pat_flat = collect_first_level(pat);
+  bool defer = false;
   for (const auto& re : pat_flat) {
     const Bundle_flat_entry* lmatch = nullptr;
     for (const auto& le : subj_flat) {
@@ -3354,10 +3325,10 @@ void uPass_constprop::fold_has(const std::string& dst) {
     return;
   }
   std::shared_ptr<Bundle const> b;
-  std::string                   lhs;
+  std::string lhs;
   if (is_type(Lnast_ntype::Lnast_ntype_ref)) {
     lhs = std::string(current_text());
-    b   = st().get_bundle(lhs);
+    b = st().get_bundle(lhs);
   }
   // A kept call (`const r = sub(a=1)`, a Sub instance): its fields are exactly the callee's declared outputs, which
   // the handle's bundle does not hold (it would answer a false `r has "o"`).
@@ -3381,10 +3352,9 @@ void uPass_constprop::fold_has(const std::string& dst) {
     if (!key_val.is_string()) {
       return;  // an instance's fields are named: leave a positional key to the usual error
     }
-    const std::string s       = strip_pyrope_quotes(key_val.to_pyrope());
-    const auto        unquote = [](std::string_view name) {
-      return name.size() >= 2 && name.front() == '`' && name.back() == '`' ? name.substr(1, name.size() - 2) : name;
-    };
+    const std::string s = strip_pyrope_quotes(key_val.to_pyrope());
+    const auto unquote
+        = [](std::string_view name) { return name.size() >= 2 && name.front() == '`' && name.back() == '`' ? name.substr(1, name.size() - 2) : name; };
     const bool found = std::ranges::any_of(outs->second, [&](const std::string& o) {
       const auto on = unquote(o);
       return on == s || (on.size() > s.size() && on.starts_with(s) && on[s.size()] == '.');
@@ -3464,7 +3434,7 @@ void uPass_constprop::fold_case(const std::string& dst) {
       auto name = current_text();
       if (st().has_trivial(name)) {
         Bundle_flat_entry e;
-        e.pos   = 0;
+        e.pos = 0;
         e.value = st().get_trivial(name);
         return std::vector<Bundle_flat_entry>{std::move(e)};
       }
@@ -3472,7 +3442,7 @@ void uPass_constprop::fold_case(const std::string& dst) {
     }
     if (is_type(Lnast_ntype::Lnast_ntype_const)) {
       Bundle_flat_entry e;
-      e.pos   = 0;
+      e.pos = 0;
       e.value = *Dlop::from_pyrope(current_text());
       return std::vector<Bundle_flat_entry>{std::move(e)};
     }
@@ -3481,8 +3451,8 @@ void uPass_constprop::fold_case(const std::string& dst) {
 
   std::shared_ptr<Bundle const> lhs_bundle;  // subject
   std::shared_ptr<Bundle const> rhs_bundle;  // pattern
-  std::string                   lhs_name;
-  std::string                   rhs_name;
+  std::string lhs_name;
+  std::string rhs_name;
   if (!move_to_sibling()) {
     return;
   }
@@ -3542,8 +3512,8 @@ void uPass_constprop::fold_case(const std::string& dst) {
     // definite false even if the values would match a wildcard.
     if (lhs_bundle && rhs_bundle) {
       std::string key = re.name.empty() ? std::to_string(re.pos) : std::string(re.name);
-      auto        fa  = resolve_field_operand(lhs_name, *lhs_bundle, key, /*declared_only=*/true);
-      auto        fb  = resolve_field_operand(rhs_name, *rhs_bundle, key, /*declared_only=*/true);
+      auto fa = resolve_field_operand(lhs_name, *lhs_bundle, key, /*declared_only=*/true);
+      auto fb = resolve_field_operand(rhs_name, *rhs_bundle, key, /*declared_only=*/true);
       if (fa && fb) {
         if (auto r = compute_does(*fa, *fb); r && !*r) {
           store_trivial(dst, *Dlop::create_bool(false));
@@ -3724,10 +3694,10 @@ static bool ordered_bundle_scalars(const std::unordered_map<std::string, Dlop>& 
   std::vector<std::pair<int, const Dlop*>> ordered;
   ordered.reserve(bv.size());
   for (const auto& [k, v] : bv) {
-    int         idx = 0;
-    const auto* b   = k.data();
-    const auto* e   = b + k.size();
-    auto [p, ec]    = std::from_chars(b, e, idx);
+    int idx = 0;
+    const auto* b = k.data();
+    const auto* e = b + k.size();
+    auto [p, ec] = std::from_chars(b, e, idx);
     if (ec != std::errc{} || p != e || v.is_invalid() || v.is_string() || v.has_unknowns()) {
       return false;
     }
@@ -3747,12 +3717,12 @@ bool uPass_constprop::try_eval_sum_cell_call(std::string_view dst, const std::ve
   // Dlop::sum_op (add-all-a, subtract-all-b), which owns the cell semantics.
   std::vector<spool_ptr<Dlop>> a_vals, b_vals;
   for (std::size_t i = 0; i < actuals.size(); ++i) {
-    const auto&   a   = actuals[i];
+    const auto& a = actuals[i];
     hhds::Port_id pid = a.is_named ? Ntype::get_sink_pid(Ntype_op::Sum, a.name) : static_cast<hhds::Port_id>(i);
     if (pid != 0 && pid != 1) {
       return false;  // Sum only has the add (a) and subtract (b) pins
     }
-    auto&             group = (pid == 0) ? a_vals : b_vals;
+    auto& group = (pid == 0) ? a_vals : b_vals;
     std::vector<Dlop> vals;
     if (a.is_bundle) {
       if (!ordered_bundle_scalars(a.bundle_value, vals)) {
@@ -3870,11 +3840,10 @@ bool uPass_constprop::check_gate_call_binding(std::string_view fname, const std:
   const auto nop = Ntype::get_op(fname.substr(2));
   // Only the pin-addressed gates: `__memory(cfg)` takes one config tuple, and
   // the other `__` callees (`__fmt`, `__readmemh`, ...) are compiler intrinsics.
-  if (nop == Ntype_op::Invalid || nop == Ntype_op::Memory || nop == Ntype_op::Sub || nop == Ntype_op::IO
-      || nop == Ntype_op::AttrSet) {
+  if (nop == Ntype_op::Invalid || nop == Ntype_op::Memory || nop == Ntype_op::Sub || nop == Ntype_op::IO || nop == Ntype_op::AttrSet) {
     return false;
   }
-  const auto  pins = Ntype::sink_names(nop);
+  const auto pins = Ntype::sink_names(nop);
   std::string list;
   for (const auto& pin : pins) {
     list += list.empty() ? pin : ", " + pin;
@@ -3887,12 +3856,12 @@ bool uPass_constprop::check_gate_call_binding(std::string_view fname, const std:
       }
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "fcall-unknown-arg",
+          .code = "fcall-unknown-arg",
           .category = "name",
-          .pass     = "upass.constprop",
-          .message  = std::format("unknown argument `{}` in call to `{}`: not a pin of the cell", a.name, fname),
-          .span     = lm->current_span(),
-          .hint     = std::format("the pins of `{}` are {} (graph/cell.cpp)", fname, list),
+          .pass = "upass.constprop",
+          .message = std::format("unknown argument `{}` in call to `{}`: not a pin of the cell", a.name, fname),
+          .span = lm->current_span(),
+          .hint = std::format("the pins of `{}` are {} (graph/cell.cpp)", fname, list),
       });
       return true;
     }
@@ -3906,15 +3875,14 @@ bool uPass_constprop::check_gate_call_binding(std::string_view fname, const std:
     }
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "fcall-unnamed-arg",
+        .code = "fcall-unnamed-arg",
         .category = "name",
-        .pass     = "upass.constprop",
-        .message  = std::format("every argument of the basic gate `{}` must be named with its pin name ({}): an unnamed "
-                                "argument is ambiguous",
-                                fname,
-                                list),
-        .span     = lm->current_span(),
-        .hint     = std::format("write `{}({}=...)`; a gate is an ordinary call", fname, pins.empty() ? "pin" : pins.front()),
+        .pass = "upass.constprop",
+        .message = std::format("every argument of the basic gate `{}` must be named with its pin name ({}): an unnamed "
+                               "argument is ambiguous",
+                               fname, list),
+        .span = lm->current_span(),
+        .hint = std::format("write `{}({}=...)`; a gate is an ordinary call", fname, pins.empty() ? "pin" : pins.front()),
     });
     return true;
   }
@@ -3948,7 +3916,7 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
   // pin carrying a tuple (`__mult(a=(7,1))`). Inputs must be foldable (no
   // unknown bits) — the per-op kernels assume known operands; the
   // mux/hotmux/lut path above is the one that folds unknowns.
-  const Ntype_op    nop = Ntype::get_op(op);
+  const Ntype_op nop = Ntype::get_op(op);
   std::vector<Dlop> args;
   if (actuals.size() == 1 && actuals[0].is_bundle) {
     // Repeated single-pin tuple (`__mult(a=(7,1))`, `__and(a=(x,y))`, …): the
@@ -3986,7 +3954,7 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
     }
   }
 
-  auto need_n   = [&](std::size_t n) -> bool { return args.size() == n; };
+  auto need_n = [&](std::size_t n) -> bool { return args.size() == n; };
   auto need_min = [&](std::size_t n) -> bool { return args.size() >= n; };
 
   Dlop result;
@@ -3998,12 +3966,12 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
       for (std::size_t i = 1; i < args.size(); ++i) {
         r = r.mult_op(args[i]);
       }
-      result  = r;
+      result = r;
       matched = true;
     }
   } else if (op == "div") {
     if (need_n(2)) {
-      result  = *args[0].div_op(args[1]);
+      result = *args[0].div_op(args[1]);
       matched = true;
     }
   } else if (op == "rem") {
@@ -4012,7 +3980,7 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
     // stale "mod" spelling would leave `__rem(a,b)` matching no kernel and
     // silently unfolded.
     if (need_n(2)) {
-      result  = *args[0].rem_op(args[1]);
+      result = *args[0].rem_op(args[1]);
       matched = true;
     }
   } else if (op == "and") {
@@ -4021,7 +3989,7 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
       for (std::size_t i = 1; i < args.size(); ++i) {
         r = r.and_op(args[i]);
       }
-      result  = r;
+      result = r;
       matched = true;
     }
   } else if (op == "or") {
@@ -4030,7 +3998,7 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
       for (std::size_t i = 1; i < args.size(); ++i) {
         r = r.or_op(args[i]);
       }
-      result  = r;
+      result = r;
       matched = true;
     }
   } else if (op == "xor") {
@@ -4039,33 +4007,33 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
       for (std::size_t i = 1; i < args.size(); ++i) {
         r = r.xor_op(args[i]);
       }
-      result  = r;
+      result = r;
       matched = true;
     }
   } else if (op == "not") {
     if (need_n(1)) {
-      result  = args[0].not_op();
+      result = args[0].not_op();
       matched = true;
     }
   } else if (op == "ror") {
     if (need_n(1)) {
-      result  = reduction_integer(*args[0].ror_op());
+      result = reduction_integer(*args[0].ror_op());
       matched = true;
     }
   } else if (op == "rand") {
     if (need_n(1)) {
-      result  = reduction_integer(*args[0].rand_op());
+      result = reduction_integer(*args[0].rand_op());
       matched = true;
     }
   } else if (op == "rxor") {
     if (need_n(1)) {
-      result  = reduction_integer(*args[0].rxor_op());
+      result = reduction_integer(*args[0].rxor_op());
       matched = true;
     }
   } else if (op == "sext") {
     // Pin a: value, pin b: sign-bit position (passed through as a Dlop).
     if (need_n(2)) {
-      result  = args[0].sext_op(args[1]);
+      result = args[0].sext_op(args[1]);
       matched = true;
     }
   } else if (op == "get_mask") {
@@ -4079,7 +4047,7 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
         return false;
       }
       const int lo = static_cast<int>(lower), hi = static_cast<int>(upper);
-      result  = livehd::eval_get_mask(args[0], lo, hi);
+      result = livehd::eval_get_mask(args[0], lo, hi);
       matched = true;
     }
   } else if (op == "set_mask") {
@@ -4093,48 +4061,48 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
       if (lo < 0 || hi <= lo || hi > std::numeric_limits<int>::max()) {
         return false;
       }
-      result  = livehd::eval_set_mask(args[0], args.back(), static_cast<int>(lo), static_cast<int>(hi));
+      result = livehd::eval_set_mask(args[0], args.back(), static_cast<int>(lo), static_cast<int>(hi));
       matched = true;
     }
   } else if (op == "lt") {
     if (need_n(2)) {
-      result  = *args[0].lt_op(args[1]);
+      result = *args[0].lt_op(args[1]);
       matched = true;
     }
   } else if (op == "gt") {
     if (need_n(2)) {
-      result  = *args[0].gt_op(args[1]);
+      result = *args[0].gt_op(args[1]);
       matched = true;
     }
   } else if (op == "le") {
     if (need_n(2)) {
-      result  = *args[0].le_op(args[1]);
+      result = *args[0].le_op(args[1]);
       matched = true;
     }
   } else if (op == "ge") {
     if (need_n(2)) {
-      result  = *args[0].ge_op(args[1]);
+      result = *args[0].ge_op(args[1]);
       matched = true;
     }
   } else if (op == "eq") {
     if (need_n(2)) {
-      result  = *args[0].eq_op(args[1]);
+      result = *args[0].eq_op(args[1]);
       matched = true;
     }
   } else if (op == "ne") {
     if (need_n(2)) {
       auto eq = args[0].eq_op(args[1]);
-      result  = eq->not_op();
+      result = eq->not_op();
       matched = true;
     }
   } else if (op == "shl") {
     if (need_n(2)) {
-      result  = *args[0].shl_op(args[1]);
+      result = *args[0].shl_op(args[1]);
       matched = true;
     }
   } else if (op == "sra") {
     if (need_n(2)) {
-      result  = *args[0].sra_op(args[1]);
+      result = *args[0].sra_op(args[1]);
       matched = true;
     }
   } else if (op == "concat") {
@@ -4166,7 +4134,7 @@ bool uPass_constprop::try_eval_cell_call(std::string_view dst, std::string_view 
       }
       if (!lanes.empty()) {
         if (auto r = Dlop::concat_op(std::span<const Dlop::Concat_lane>(lanes.data(), lanes.size())); r && !r->is_invalid()) {
-          result  = *r;
+          result = *r;
           matched = true;
         }
       }
@@ -4205,16 +4173,12 @@ void uPass_constprop::process_import_call(const std::string& dst) {
   // (pending-import recording for the kernel's whole-file retry, and its
   // store_trivial for scalar url binds).
   upass::call_resolver::process_import_call(
-      *lm,
-      st(),
-      function_registry,
-      ambiguous_units_,
+      *lm, st(), function_registry, ambiguous_units_,
       [this](const std::string& text) {
         st().import_pending = true;
         pending_imports_.push_back({std::string(lm->get_top_module_name()), text});
       },
-      [this](std::string_view name, const Dlop& v) { store_trivial(name, v); },
-      dst);
+      [this](std::string_view name, const Dlop& v) { store_trivial(name, v); }, dst);
 }
 
 void uPass_constprop::fold_std_clog2(std::string_view dst, const std::optional<std::vector<Call_actual>>& actuals) {
@@ -4224,12 +4188,12 @@ void uPass_constprop::fold_std_clog2(std::string_view dst, const std::optional<s
   const auto fail = [&](std::string_view code, std::string msg, std::string_view hint) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = std::string{code},
+        .code = std::string{code},
         .category = "type",
-        .pass     = "upass.constprop",
-        .message  = std::move(msg),
-        .span     = lm->current_span(),
-        .hint     = std::string{hint},
+        .pass = "upass.constprop",
+        .message = std::move(msg),
+        .span = lm->current_span(),
+        .hint = std::string{hint},
     });
   };
   if (!actuals.has_value() || actuals->size() != 1 || (*actuals)[0].is_named || (*actuals)[0].is_bundle) {
@@ -4243,20 +4207,16 @@ void uPass_constprop::fold_std_clog2(std::string_view dst, const std::optional<s
     if (in_template_body() && !lm->in_inline_frame()) {
       return;
     }
-    const auto what = a.var_name.empty() || Lnast::is_tmp(a.var_name)
-                          ? std::string{"the argument"}
-                          : std::format("`{}`", upass::Lnast_manager::user_name(a.var_name));
-    fail("std-clog2-not-comptime",
-         std::format("`std.clog2(x)` needs a positive comptime integer; {} is not a compile-time value", what),
+    const auto what
+        = a.var_name.empty() || Lnast::is_tmp(a.var_name) ? std::string{"the argument"} : std::format("`{}`", upass::Lnast_manager::user_name(a.var_name));
+    fail("std-clog2-not-comptime", std::format("`std.clog2(x)` needs a positive comptime integer; {} is not a compile-time value", what),
          "`std.clog2` sizes types at compile time: size from a literal, a `comptime const`, or a generic parameter");
     return;
   }
   const auto& x = a.value;
-  const auto  r = upass::std_clog2(x);
+  const auto r = upass::std_clog2(x);
   if (!r) {
-    fail("std-clog2-domain",
-         std::format("`std.clog2(x)` needs a positive comptime integer, got {}",
-                     x.is_integer() ? x.to_decimal_string() : x.to_pyrope()),
+    fail("std-clog2-domain", std::format("`std.clog2(x)` needs a positive comptime integer, got {}", x.is_integer() ? x.to_decimal_string() : x.to_pyrope()),
          "`std.clog2` is Verilog `$clog2`, defined for x >= 1 (`std.clog2(1) == 0`)");
     return;
   }
@@ -4305,12 +4265,12 @@ void uPass_constprop::process_func_call() {
           if (amount.is_integer() && !amount.has_unknowns() && (amount.is_negative() || amount.is_known_zero())) {
             livehd::diag::sink().emit(livehd::diag::Diagnostic{
                 .severity = livehd::diag::Severity::error,
-                .code     = "invalid-range-step",
+                .code = "invalid-range-step",
                 .category = "type",
-                .pass     = "upass.constprop",
-                .message  = std::format("range step must be a positive integer (got {})", amount.to_decimal_string()),
-                .span     = lm->current_span(),
-                .hint     = "ranges only ascend; use a positive step, e.g. `0..=10 step 2`",
+                .pass = "upass.constprop",
+                .message = std::format("range step must be a positive integer (got {})", amount.to_decimal_string()),
+                .span = lm->current_span(),
+                .hint = "ranges only ascend; use a positive step, e.g. `0..=10 step 2`",
             });
           } else if (amount.is_integer() && !amount.has_unknowns()) {
             if (auto rb = st().get_bundle(range_src); rb && !rb->get_attr("rng_s").is_invalid()) {
@@ -4369,16 +4329,15 @@ void uPass_constprop::process_func_call() {
     if (actuals && actuals->size() == 2 && !(*actuals)[1].is_named && !(*actuals)[1].is_bundle && (*actuals)[1].value.is_string()) {
       source = hlop::memory_image((*actuals)[1].value.to_string());
     }
-    if (!source || (*actuals)[0].is_named || (*actuals)[0].is_bundle || !(*actuals)[0].value.is_string()
-        || (*actuals)[0].value.to_string().empty()) {
+    if (!source || (*actuals)[0].is_named || (*actuals)[0].is_bundle || !(*actuals)[0].value.is_string() || (*actuals)[0].value.to_string().empty()) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "readmem-filename",
+          .code = "readmem-filename",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = "std.readmemh/readmemb requires one nonempty comptime string filename",
-          .span     = lm->current_span(),
-          .hint     = "use reg mem:[DEPTH]uWIDTH = std.readmemh(\"image.hex\")",
+          .pass = "upass.constprop",
+          .message = "std.readmemh/readmemb requires one nonempty comptime string filename",
+          .span = lm->current_span(),
+          .hint = "use reg mem:[DEPTH]uWIDTH = std.readmemh(\"image.hex\")",
       });
     } else {
       auto path = std::filesystem::path((*actuals)[0].value.to_string());
@@ -4405,7 +4364,7 @@ void uPass_constprop::process_func_call() {
   // when the value isn't comptime-known yet.
   if (fname == "__fmt") {
     if (actuals.has_value() && actuals->size() == 2 && !(*actuals)[0].is_named && !(*actuals)[1].is_named) {
-      const Dlop& val  = (*actuals)[0].value;
+      const Dlop& val = (*actuals)[0].value;
       const Dlop& spec = (*actuals)[1].value;
       // A STRING value stays unfolded: a runtime DUT field interpolated in a
       // `test` block reaches here as a string placeholder — the sim driver
@@ -4429,12 +4388,12 @@ void uPass_constprop::process_func_call() {
     const auto cast_error = [&](std::string msg, std::string hint) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "range-tuple-cast",
+          .code = "range-tuple-cast",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = std::move(msg),
-          .span     = lm->current_span(),
-          .hint     = std::move(hint),
+          .pass = "upass.constprop",
+          .message = std::move(msg),
+          .span = lm->current_span(),
+          .hint = std::move(hint),
       });
     };
     if (!actuals.has_value() || actuals->size() != 1 || (*actuals)[0].is_named) {
@@ -4445,8 +4404,8 @@ void uPass_constprop::process_func_call() {
       move_to_parent();
       return;
     }
-    const auto arg          = (*actuals)[0];
-    const auto src          = arg.var_name.empty() ? nullptr : st().get_bundle(arg.var_name);
+    const auto arg = (*actuals)[0];
+    const auto src = arg.var_name.empty() ? nullptr : st().get_bundle(arg.var_name);
     const bool src_is_range = src && !src->get_attr("rng_s").is_invalid();
     if (fname == "tuple") {
       if (src_is_range) {
@@ -4470,8 +4429,7 @@ void uPass_constprop::process_func_call() {
     if (src_is_range) {
       st().set(dst, src);  // already a range
     } else if (src && is_tuple_shaped(src)) {
-      cast_error("`range(...)`: a tuple cannot be cast to a range",
-                 "only an integer (one-hot encoding) casts to a range; write the range `a..=b` directly");
+      cast_error("`range(...)`: a tuple cannot be cast to a range", "only an integer (one-hot encoding) casts to a range; write the range `a..=b` directly");
     } else if (!arg.value.is_invalid()) {
       const Dlop& v = arg.value;
       if (!v.is_integer() || v.has_unknowns() || v.is_negative() || v.is_known_zero()) {
@@ -4479,14 +4437,14 @@ void uPass_constprop::process_func_call() {
                    "a range casts from a non-negative integer whose set bits are the range's elements (`0ub01_1100` is `2..=4`)");
       } else {
         std::vector<int64_t> bits;
-        const int            width = v.get_signed_bits() + 1;
+        const int width = v.get_signed_bits() + 1;
         for (int i = 0; i < width && width <= 4096; ++i) {
           if (v.bit_test(i)) {
             bits.push_back(i);
           }
         }
-        const int64_t step    = bits.size() > 1 ? bits[1] - bits[0] : 1;
-        bool          uniform = !bits.empty();
+        const int64_t step = bits.size() > 1 ? bits[1] - bits[0] : 1;
+        bool uniform = !bits.empty();
         for (size_t i = 1; i < bits.size(); ++i) {
           uniform = uniform && (bits[i] - bits[i - 1] == step);
         }
@@ -4494,11 +4452,7 @@ void uPass_constprop::process_func_call() {
           cast_error(std::format("`range({})`: the set bits do not form a range", v.to_pyrope()),
                      "a one-hot integer is a range only when its set bits are evenly spaced");
         } else {
-          st().set(dst,
-                   make_range_bundle(dst,
-                                     *Dlop::create_integer(bits.front()),
-                                     *Dlop::create_integer(bits.back()),
-                                     *Dlop::create_integer(step)));
+          st().set(dst, make_range_bundle(dst, *Dlop::create_integer(bits.front()), *Dlop::create_integer(bits.back()), *Dlop::create_integer(step)));
         }
       }
     }
@@ -4522,9 +4476,9 @@ void uPass_constprop::process_func_call() {
   // Enumerate known typecast dispatch (shared name classifier so the runtime
   // hardware lowering in upass.runner stays in lock-step — see range_bits.hpp).
   enum class Cast { none, to_signed, to_uint, to_string, to_sized, to_bool };
-  Cast kind       = Cast::none;
-  bool sized_sig  = false;  // true for sN, false for uN
-  int  sized_bits = 0;
+  Cast kind = Cast::none;
+  bool sized_sig = false;  // true for sN, false for uN
+  int sized_bits = 0;
   if (const auto& tc = cast_type) {
     switch (tc->kind) {
       case upass::Typecast_kind::to_signed: kind = Cast::to_signed; break;
@@ -4532,8 +4486,8 @@ void uPass_constprop::process_func_call() {
       case upass::Typecast_kind::to_string: kind = Cast::to_string; break;
       case upass::Typecast_kind::to_bool  : kind = Cast::to_bool; break;
       case upass::Typecast_kind::to_sized:
-        kind       = Cast::to_sized;
-        sized_sig  = tc->sized_signed;
+        kind = Cast::to_sized;
+        sized_sig = tc->sized_signed;
         sized_bits = tc->sized_bits;
         break;
     }
@@ -4548,7 +4502,7 @@ void uPass_constprop::process_func_call() {
     // construction splice which only fires on a declaration RHS.
     if (actuals.has_value() && actuals->size() == 1 && !(*actuals)[0].is_named && (*actuals)[0].value.is_string()) {
       const std::string member = strip_pyrope_quotes((*actuals)[0].value.to_pyrope());
-      const std::string key    = fname + "." + member;  // member may itself contain '.'
+      const std::string key = fname + "." + member;  // member may itself contain '.'
       if (st().has_bundle(key)) {
         if (auto sub = st().get_bundle(key); enum_identity_of(sub) != nullptr) {
           st().set(dst, sub);
@@ -4634,7 +4588,7 @@ void uPass_constprop::process_func_call() {
   };
 
   Dlop result;
-  int  reinterpret_bits = 0;      // signed/unsigned reinterpret: the recovered input width
+  int reinterpret_bits = 0;       // signed/unsigned reinterpret: the recovered input width
   bool reinterpret_sign = false;  // and its new sign tag (for the typespec stamp below)
   if (kind == Cast::to_string) {
     auto stringified = stringify_concat_trivials(args);
@@ -4651,7 +4605,7 @@ void uPass_constprop::process_func_call() {
     // an assertion failure. "Integer or Signed": the string must be a validly
     // formatted Pyrope number, or an assertion is raised.
     const bool arg_is_string = args.front().is_string();
-    Dlop       v;
+    Dlop v;
     if (arg_is_string && kind == Cast::to_bool) {
       const std::string text = strip_pyrope_quotes(args.front().to_pyrope());
       if (text == "1" || text == "-1" || text == "true" || text == "TRUE" || text == "t") {
@@ -4661,11 +4615,11 @@ void uPass_constprop::process_func_call() {
       } else {
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
-            .code     = "cast-bad-string",
+            .code = "cast-bad-string",
             .category = "type",
-            .pass     = "upass.constprop",
-            .message  = std::format("`{}(\"{}\")`: the string is not a boolean spelling", fname, text),
-            .span     = lm->current_span(),
+            .pass = "upass.constprop",
+            .message = std::format("`{}(\"{}\")`: the string is not a boolean spelling", fname, text),
+            .span = lm->current_span(),
             .hint = "a string casts to Bool only as \"0\", \"1\", \"-1\", \"true\", \"TRUE\", \"t\", \"false\", \"FALSE\" or \"f\"",
         });
         return;
@@ -4676,12 +4630,12 @@ void uPass_constprop::process_func_call() {
     if (arg_is_string && (kind == Cast::to_sized) && (v.is_invalid() || v.is_string())) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "cast-bad-string",
+          .code = "cast-bad-string",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = std::format("`{}({})`: the string is not a valid Pyrope number", fname, args.front().to_pyrope()),
-          .span     = lm->current_span(),
-          .hint     = "an integer cast of a string needs a validly formatted Pyrope number (e.g. \"12\", \"0x1f\")",
+          .pass = "upass.constprop",
+          .message = std::format("`{}({})`: the string is not a valid Pyrope number", fname, args.front().to_pyrope()),
+          .span = lm->current_span(),
+          .hint = "an integer cast of a string needs a validly formatted Pyrope number (e.g. \"12\", \"0x1f\")",
       });
       return;
     }
@@ -4699,14 +4653,14 @@ void uPass_constprop::process_func_call() {
         result = Dlop::nil();
       } else if (v.is_bool() && !v.has_unknowns()) {
         // a bool is a 1-bit value: unsigned(bool) -> {0,1}; signed(bool) -> {0,-1}.
-        result           = *Dlop::from_pyrope(v.is_known_true() ? (want_signed ? "-1" : "1") : "0");
+        result = *Dlop::from_pyrope(v.is_known_true() ? (want_signed ? "-1" : "1") : "0");
         reinterpret_bits = 1;
         reinterpret_sign = want_signed;
       } else if (v.is_bool()) {
         // A bool with unknown bits (a compare over a poison/X-init value —
         // e.g. a cone statement reading a net whose driver emits later):
         // the reinterpret is a 1-bit unknown, not a type error.
-        result           = *Dlop::from_pyrope(want_signed ? "0sb?" : "0ub?");
+        result = *Dlop::from_pyrope(want_signed ? "0sb?" : "0ub?");
         reinterpret_bits = 1;
         reinterpret_sign = want_signed;
       } else {
@@ -4734,16 +4688,16 @@ void uPass_constprop::process_func_call() {
         if (W == 0) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
-              .code     = "cast-not-typed",
+              .code = "cast-not-typed",
               .category = "type",
-              .pass     = "upass.constprop",
-              .message  = std::format("`{}(...)` reinterpret needs a fully-typed input (a known bit width)", fname),
-              .span     = lm->current_span(),
-              .hint     = "give the operand a sized type (`:U<N>`/`:S<N>`) before reinterpreting its sign",
+              .pass = "upass.constprop",
+              .message = std::format("`{}(...)` reinterpret needs a fully-typed input (a known bit width)", fname),
+              .span = lm->current_span(),
+              .hint = "give the operand a sized type (`:U<N>`/`:S<N>`) before reinterpreting its sign",
           });
           return;
         }
-        result           = want_signed ? upass::bitwidth::wrap_to_signed(v, W) : upass::bitwidth::wrap_to_unsigned(v, W);
+        result = want_signed ? upass::bitwidth::wrap_to_signed(v, W) : upass::bitwidth::wrap_to_unsigned(v, W);
         reinterpret_bits = static_cast<int>(W);
         reinterpret_sign = want_signed;
       }
@@ -4756,12 +4710,12 @@ void uPass_constprop::process_func_call() {
       } else if (v.has_unknowns() || v.is_nil()) {
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
-            .code     = "cast-undefined-bool",
+            .code = "cast-undefined-bool",
             .category = "type",
-            .pass     = "upass.constprop",
-            .message  = std::format("`{}(...)` of an undefined/nil value has no boolean meaning", fname),
-            .span     = lm->current_span(),
-            .hint     = "a boolean cast needs a defined value; compare explicitly (`x != 0`) instead",
+            .pass = "upass.constprop",
+            .message = std::format("`{}(...)` of an undefined/nil value has no boolean meaning", fname),
+            .span = lm->current_span(),
+            .hint = "a boolean cast needs a defined value; compare explicitly (`x != 0`) instead",
         });
         return;
       } else {
@@ -4783,17 +4737,14 @@ void uPass_constprop::process_func_call() {
         if (v.gt_op(tmax)->is_known_true() || v.lt_op(tmin)->is_known_true()) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
-              .code     = "cast-overflow",
+              .code = "cast-overflow",
               .category = "type",
-              .pass     = "upass.constprop",
-              .message  = std::format("value {} does not fit the `{}` cast range [{}, {}]",
-                                      v.to_decimal_string(),
-                                      fname,
-                                      tmin.to_decimal_string(),
-                                      tmax.to_decimal_string()),
-              .span     = lm->current_span(),
-              .hint     = "a sized cast (`U<N>`/`S<N>`) is checked, not truncating; use a `wrap` or `sat` "
-                          "prefix to drop bits intentionally",
+              .pass = "upass.constprop",
+              .message = std::format("value {} does not fit the `{}` cast range [{}, {}]", v.to_decimal_string(), fname, tmin.to_decimal_string(),
+                                     tmax.to_decimal_string()),
+              .span = lm->current_span(),
+              .hint = "a sized cast (`U<N>`/`S<N>`) is checked, not truncating; use a `wrap` or `sat` "
+                      "prefix to drop bits intentionally",
           });
           return;  // dst left unbound (the call site is now an error)
         }
@@ -4807,7 +4758,7 @@ void uPass_constprop::process_func_call() {
   // A sized cast (`u8(1)`) OR a signed/unsigned reinterpret TYPES its result —
   // not a bare literal — so the generics inference and `.[max]` reads key on the
   // declared envelope. Stamp the dst entry's declared range (width + sign).
-  int  type_bits = 0;
+  int type_bits = 0;
   bool type_sign = false;
   if (kind == Cast::to_sized && sized_bits > 0) {
     type_bits = sized_bits;
@@ -4822,10 +4773,10 @@ void uPass_constprop::process_func_call() {
   if (type_bits > 0 && !result.is_string() && !result.is_nil() && !st().in_uncertain_scope()) {
     if (auto b = st().get_bundle_for_write(dst); b && (b->is_empty() || b->has_trivial(bundle_path::of_string("0")))) {
       Bundle::Entry e = b->get_entry(bundle_path::of_string("0"));
-      e.immutable     = false;
-      e.kind          = upass::Kind::integer;
-      e.decl_max      = upass::max_from_bits(static_cast<uint32_t>(type_bits), type_sign);
-      e.decl_min      = upass::min_from_bits(static_cast<uint32_t>(type_bits), type_sign);
+      e.immutable = false;
+      e.kind = upass::Kind::integer;
+      e.decl_max = upass::max_from_bits(static_cast<uint32_t>(type_bits), type_sign);
+      e.decl_min = upass::min_from_bits(static_cast<uint32_t>(type_bits), type_sign);
       b->set(bundle_path::of_string("0"), std::move(e));
     }
   }
@@ -4891,14 +4842,13 @@ void uPass_constprop::process_range() {
       livehd::diag::Span span = lm->current_span();
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "invalid-descending-range",
+          .code = "invalid-descending-range",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = std::format("invalid descending range: {} never reaches {} (only ascending ranges are allowed)",
-                                  start.to_decimal_string(),
-                                  end.to_decimal_string()),
-          .span     = std::move(span),
-          .hint     = "swap the bounds so the range ascends, e.g. `0..=5`",
+          .pass = "upass.constprop",
+          .message = std::format("invalid descending range: {} never reaches {} (only ascending ranges are allowed)", start.to_decimal_string(),
+                                 end.to_decimal_string()),
+          .span = std::move(span),
+          .hint = "swap the bounds so the range ascends, e.g. `0..=5`",
       });
     }
     return;  // do not register the bounds — downstream folds would be nonsense
@@ -4914,7 +4864,7 @@ void uPass_constprop::process_tuple_get() {
   auto dst = std::string(current_text());
 
   move_to_sibling();
-  auto src     = std::string(current_text());          // source tuple variable
+  auto src = std::string(current_text());              // source tuple variable
   auto src_raw = std::string(lm->current_raw_text());  // un-renamed source (inline-frame free vars)
   note_var_span(src);                                  // read source var, at this access line
 
@@ -4940,13 +4890,13 @@ void uPass_constprop::process_tuple_get() {
     const auto range_b = st().get_bundle(current_text());
     if (range_b && !range_b->get_attr("rng_s").is_invalid() && st().has_trivial(src)) {
       const auto& src_val = st().get_trivial(src);
-      const Dlop  start   = range_b->get_attr("rng_s");
-      const Dlop  end_lc  = range_b->get_attr("rng_e");
+      const Dlop start = range_b->get_attr("rng_s");
+      const Dlop end_lc = range_b->get_attr("rng_e");
       if (src_val.is_string() && start.is_just_i64()) {
-        const auto  start_idx = static_cast<size_t>(start.to_just_i64());
-        std::string body      = strip_pyrope_quotes(src_val.to_pyrope());
-        size_t      len       = body.size();
-        bool        open      = end_lc.is_nil();  // open-end sentinel for `x[a..]`
+        const auto start_idx = static_cast<size_t>(start.to_just_i64());
+        std::string body = strip_pyrope_quotes(src_val.to_pyrope());
+        size_t len = body.size();
+        bool open = end_lc.is_nil();  // open-end sentinel for `x[a..]`
         if (!open && !end_lc.is_just_i64()) {
           move_to_parent();
           return;
@@ -4979,9 +4929,9 @@ void uPass_constprop::process_tuple_get() {
   // `t[0]`, `t['b']` and `t["foo"]` resolve uniformly to the bare-name
   // stored key in the bundle.
   std::string key = src;
-  std::string first_seg;               // first (top-level) field segment, canonicalized
-  bool        first_is_index = false;  // numeric (positional) vs named
-  bool        first_captured = false;
+  std::string first_seg;        // first (top-level) field segment, canonicalized
+  bool first_is_index = false;  // numeric (positional) vs named
+  bool first_captured = false;
   do {
     std::string seg;
     if (is_type(Lnast_ntype::Lnast_ntype_const)) {
@@ -5014,7 +4964,7 @@ void uPass_constprop::process_tuple_get() {
     // parses as a char-integer. The bundle key is the discriminator.
     const bool seg_is_index = !seg.empty() && seg.find_first_not_of("0123456789") == std::string::npos;
     if (!first_captured) {
-      first_seg      = seg;
+      first_seg = seg;
       first_is_index = seg_is_index;
       first_captured = true;
     }
@@ -5050,9 +5000,9 @@ void uPass_constprop::process_tuple_get() {
   // that is its only field (`(const x = a)`, a one-member import namespace):
   // its absent fields are absent. A single-output callee result is
   // positional, never named.
-  const auto src_bundle         = (first_captured && !first_is_index) ? st().get_bundle(src) : nullptr;
-  const bool named_field_absent = src_bundle && !src_bundle->is_empty() && (!src_bundle->is_scalar() || src_bundle->has_named_top())
-                                  && !src_bundle->has_top_named(first_seg);
+  const auto src_bundle = (first_captured && !first_is_index) ? st().get_bundle(src) : nullptr;
+  const bool named_field_absent
+      = src_bundle && !src_bundle->is_empty() && (!src_bundle->is_scalar() || src_bundle->has_named_top()) && !src_bundle->has_top_named(first_seg);
 
   // A Sub instance result (`const c = inc(a=x)`) holds no value here, but its
   // fields are exactly the callee's outputs (Symbol_table::sub_output_names):
@@ -5060,22 +5010,20 @@ void uPass_constprop::process_tuple_get() {
   if (first_captured && !first_is_index && !named_field_absent) {
     // A field names an output, a tuple output's leaf (`out.tag`) or a level
     // above flattened leaves (`cmd` of `cmd.op`).
-    const auto dotted_prefix = [](std::string_view outer, std::string_view inner) {
-      return inner.size() > outer.size() && inner.starts_with(outer) && inner[outer.size()] == '.';
-    };
-    const auto unquote = [](std::string_view name) {
-      return name.size() >= 2 && name.front() == '`' && name.back() == '`' ? name.substr(1, name.size() - 2) : name;
-    };
+    const auto dotted_prefix
+        = [](std::string_view outer, std::string_view inner) { return inner.size() > outer.size() && inner.starts_with(outer) && inner[outer.size()] == '.'; };
+    const auto unquote
+        = [](std::string_view name) { return name.size() >= 2 && name.front() == '`' && name.back() == '`' ? name.substr(1, name.size() - 2) : name; };
     const auto fseg = unquote(first_seg);
     // A call bound to one name is its value (owner ruling 2026-12-02): when the
     // one output W is a tuple, `p` IS that tuple, so the instance spelling `p.W`
     // is an error (owner 2026-12-02: no alias) unless W is also a field of it.
     if (const auto on = st().sub_output_names.find(src); on != st().sub_output_names.end()) {
       std::string wrapper;
-      bool        one       = true;
-      bool        unwrapped = false;
+      bool one = true;
+      bool unwrapped = false;
       for (const auto& o : on->second) {
-        const auto uo  = unquote(o);
+        const auto uo = unquote(o);
         const auto dot = uo.find('.');
         if (dot == std::string_view::npos) {
           continue;
@@ -5103,25 +5051,19 @@ void uPass_constprop::process_tuple_get() {
           one = false;
         }
       }
-      const bool wrapper_is_field = std::any_of(on->second.begin(), on->second.end(), [&](const std::string& o) {
-        return unquote(o) == wrapper;
-      });
+      const bool wrapper_is_field = std::any_of(on->second.begin(), on->second.end(), [&](const std::string& o) { return unquote(o) == wrapper; });
       if (one && unwrapped && !wrapper.empty() && fseg == wrapper && !wrapper_is_field) {
         const std::string& shown = src_raw.empty() ? src : src_raw;
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
-            .code     = "call-value-field",
+            .code = "call-value-field",
             .category = "type",
-            .pass     = "upass.constprop",
-            .message  = std::format("`{}` is the value of its call: the tuple its one output `{}` returns, which has no field `{}`",
-                                   shown,
-                                   wrapper,
-                                   wrapper),
-            .span     = lm->current_span(),
-            .hint     = std::format("drop `.{}`: read `{}.<field>` (a call bound to one name is its value, 06-functions "
-                                    "\"Binding return values\")",
-                                    wrapper,
-                                    shown),
+            .pass = "upass.constprop",
+            .message = std::format("`{}` is the value of its call: the tuple its one output `{}` returns, which has no field `{}`", shown, wrapper, wrapper),
+            .span = lm->current_span(),
+            .hint = std::format("drop `.{}`: read `{}.<field>` (a call bound to one name is its value, 06-functions "
+                                "\"Binding return values\")",
+                                wrapper, shown),
         });
         // No nil result: a speculative pass may roll the diagnostic back, and a
         // nil left behind would surface as an unrelated error (negative shift).
@@ -5137,22 +5079,20 @@ void uPass_constprop::process_tuple_get() {
       }
       // A compiler-temp handle is an unnamed call result (a destructure slot
       // that matches no output): name the call and the `slot=field` rename.
-      const auto cit     = Lnast::is_tmp(src) ? st().call_result_callee.find(src) : st().call_result_callee.end();
+      const auto cit = Lnast::is_tmp(src) ? st().call_result_callee.find(src) : st().call_result_callee.end();
       const bool by_call = cit != st().call_result_callee.end();
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "unknown-field",
+          .code = "unknown-field",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = by_call ? std::format("unknown field `{}` on the result of `{}(…)`", first_seg, cit->second)
-                              : std::format("unknown field `{}` on instance `{}`", first_seg, src_raw.empty() ? src : src_raw),
-          .span     = lm->current_span(),
-          .hint     = by_call ? std::format("the result of `{}(…)` has fields: {}. A destructure slot binds the same-named "
-                                            "field; rename it with `({}=<field>, …)` or read `.<field>` (no by-position binding)",
-                                        cit->second,
-                                        outs,
-                                        first_seg)
-                              : std::format("the instance's fields are its outputs: {}", outs),
+          .pass = "upass.constprop",
+          .message = by_call ? std::format("unknown field `{}` on the result of `{}(…)`", first_seg, cit->second)
+                             : std::format("unknown field `{}` on instance `{}`", first_seg, src_raw.empty() ? src : src_raw),
+          .span = lm->current_span(),
+          .hint = by_call ? std::format("the result of `{}(…)` has fields: {}. A destructure slot binds the same-named "
+                                        "field; rename it with `({}=<field>, …)` or read `.<field>` (no by-position binding)",
+                                        cit->second, outs, first_seg)
+                          : std::format("the instance's fields are its outputs: {}", outs),
       });
       store_trivial(dst, *Dlop::nil());
       return;
@@ -5205,7 +5145,7 @@ void uPass_constprop::process_tuple_get() {
       if (auto db = st().get_bundle_for_write(dst); db) {
         for (const auto& [attr, entry] : sb->get_attrs()) {
           const auto prefix = Bundle::get_all_but_last_level(attr);
-          const auto name   = Bundle::get_last_level(attr);
+          const auto name = Bundle::get_last_level(attr);
           if (battr::is_array_shape_attr(name)) {
             continue;
           }
@@ -5230,17 +5170,17 @@ void uPass_constprop::process_tuple_get() {
             fe.kind = upass::Kind::boolean;
           }
         } else {
-          fe.kind     = upass::Kind::integer;
+          fe.kind = upass::Kind::integer;
           fe.decl_max = sb->get_attr("__elem_max");
           fe.decl_min = sb->get_attr("__elem_min");
         }
       }
-      const bool facts = fe.kind != upass::Kind::unknown || fe.mode != upass::Mode::unknown || !fe.decl_max.is_invalid()
-                         || !fe.decl_min.is_invalid() || fe.comptime;
+      const bool facts
+          = fe.kind != upass::Kind::unknown || fe.mode != upass::Mode::unknown || !fe.decl_max.is_invalid() || !fe.decl_min.is_invalid() || fe.comptime;
       if (facts) {
         if (auto db = st().get_bundle_for_write(dst); db && db->has_trivial(bundle_path::of_string("0"))) {
           Bundle::Entry e = db->get_entry(bundle_path::of_string("0"));
-          e.immutable     = false;
+          e.immutable = false;
           if (e.kind == upass::Kind::unknown) {
             e.kind = fe.kind;
           }
@@ -5296,35 +5236,32 @@ void uPass_constprop::process_tuple_get() {
       }
       if (const auto cit = st().call_result_callee.find(src); cit != st().call_result_callee.end()) {
         message = std::format("unknown field `{}` on the result of `{}(…)`", first_seg, cit->second);
-        hint    = std::format("the result of `{}(…)` has fields: {}. A destructure slot binds the same-named field; rename it "
-                                 "with `({}=<field>, …)` or read `.<field>` (no by-position binding)",
-                           cit->second,
-                           fields,
-                           first_seg);
+        hint = std::format(
+            "the result of `{}(…)` has fields: {}. A destructure slot binds the same-named field; rename it "
+            "with `({}=<field>, …)` or read `.<field>` (no by-position binding)",
+            cit->second, fields, first_seg);
       } else {
         message = std::format("unknown field `{}` on the tuple expression", first_seg);
-        hint    = std::format("the tuple expression has fields: {} — check existence with `<tuple> has '{}'` "
-                                 "(reading an absent field is a compile error)",
-                           fields,
-                           first_seg);
+        hint = std::format(
+            "the tuple expression has fields: {} — check existence with `<tuple> has '{}'` "
+            "(reading an absent field is a compile error)",
+            fields, first_seg);
       }
     } else {
       message = std::format("unknown field `{}` on tuple `{}`", first_seg, src);
-      hint    = std::format("`{}` has no field `{}` — check existence with `{} has '{}'` "
-                            "(reading an absent field is a compile error)",
-                         src,
-                         first_seg,
-                         src,
-                         first_seg);
+      hint = std::format(
+          "`{}` has no field `{}` — check existence with `{} has '{}'` "
+          "(reading an absent field is a compile error)",
+          src, first_seg, src, first_seg);
     }
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "unknown-field",
+        .code = "unknown-field",
         .category = "type",
-        .pass     = "upass.constprop",
-        .message  = std::move(message),
-        .span     = lm->current_span(),
-        .hint     = std::move(hint),
+        .pass = "upass.constprop",
+        .message = std::move(message),
+        .span = lm->current_span(),
+        .hint = std::move(hint),
     });
     store_trivial(dst, *Dlop::nil());
   } else if (st().has_trivial(src)) {
@@ -5337,24 +5274,19 @@ void uPass_constprop::process_tuple_get() {
     // the scalar value (which made `res <<= x.bits` quietly compute garbage).
     // A single-output instance handle whose one output IS named like a
     // built-in attribute (`-> (out:U2)`, then `q.out`) reads that output.
-    const auto so           = st().single_output_port.find(src);
+    const auto so = st().single_output_port.find(src);
     const bool output_field = so != st().single_output_port.end() && so->second == first_seg;
     if (!first_is_index && !output_field && battr::is_builtin_attr_name(first_seg)) {
       // Prefer the un-renamed source name for the message (`x`, not `inl1_x`).
       const std::string& shown = src_raw.empty() ? src : src_raw;
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "unknown-field",
+          .code = "unknown-field",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = std::format("`{}` has no field `{}` (a scalar has no fields)", shown, first_seg),
-          .span     = lm->current_span(),
-          .hint     = std::format("`{}` is a built-in attribute — read it with `{}.[{}]`, not `{}.{}`",
-                                  first_seg,
-                                  shown,
-                                  first_seg,
-                                  shown,
-                                  first_seg),
+          .pass = "upass.constprop",
+          .message = std::format("`{}` has no field `{}` (a scalar has no fields)", shown, first_seg),
+          .span = lm->current_span(),
+          .hint = std::format("`{}` is a built-in attribute — read it with `{}.[{}]`, not `{}.{}`", first_seg, shown, first_seg, shown, first_seg),
       });
       store_trivial(dst, *Dlop::nil());
       return;
@@ -5395,7 +5327,7 @@ void uPass_constprop::check_tuple_access(const std::string& base, const std::str
   if (!base_b) {
     return;
   }
-  int idx      = 0;
+  int idx = 0;
   auto [p, ec] = std::from_chars(seg.data(), seg.data() + seg.size(), idx);
   if (ec != std::errc{}) {
     return;  // unparseable index — skip
@@ -5412,12 +5344,12 @@ void uPass_constprop::check_tuple_access(const std::string& base, const std::str
     if (idx < 0 || idx >= size) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "array-index-out-of-range",
+          .code = "array-index-out-of-range",
           .category = "type",
-          .pass     = "upass.constprop",
-          .message  = std::format("Pyrope array index {} is outside [0, {}) for `{}`", idx, size, base),
-          .span     = lm->current_span(),
-          .hint     = "use an index within the array's declared extent",
+          .pass = "upass.constprop",
+          .message = std::format("Pyrope array index {} is outside [0, {}) for `{}`", idx, size, base),
+          .span = lm->current_span(),
+          .hint = "use an index within the array's declared extent",
       });
     }
     return;
@@ -5431,7 +5363,7 @@ void uPass_constprop::check_tuple_access(const std::string& base, const std::str
     return;
   }
   const size_t n_unnamed = base_b->unnamed_top_count();
-  const size_t n_named   = base_b->named_top_count();
+  const size_t n_named = base_b->named_top_count();
   if (n_unnamed == 0 && n_named == 0) {
     return;  // no resolved top-level fields — nothing to check
   }
@@ -5440,24 +5372,24 @@ void uPass_constprop::check_tuple_access(const std::string& base, const std::str
   if (n_unnamed == 0) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "index-out-of-bounds",
+        .code = "index-out-of-bounds",
         .category = "type",
-        .pass     = "upass.constprop",
-        .message  = std::format("tuple `{}` is name-access only; positional index `{}` is not allowed", base, idx),
-        .span     = lm->current_span(),
-        .hint     = "access named fields by name (e.g. `t.field`)",
+        .pass = "upass.constprop",
+        .message = std::format("tuple `{}` is name-access only; positional index `{}` is not allowed", base, idx),
+        .span = lm->current_span(),
+        .hint = "access named fields by name (e.g. `t.field`)",
     });
     return;
   }
   if (!base_b->has_top_unnamed(idx)) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "index-out-of-bounds",
+        .code = "index-out-of-bounds",
         .category = "type",
-        .pass     = "upass.constprop",
-        .message  = std::format("out of bounds access: index {} on tuple `{}` of size {}", idx, base, n_unnamed),
-        .span     = lm->current_span(),
-        .hint     = std::format("valid index range is [0, {}]", n_unnamed - 1),
+        .pass = "upass.constprop",
+        .message = std::format("out of bounds access: index {} on tuple `{}` of size {}", idx, base, n_unnamed),
+        .span = lm->current_span(),
+        .hint = std::format("valid index range is [0, {}]", n_unnamed - 1),
     });
   }
 }
@@ -5536,12 +5468,12 @@ out_of_bounds:
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "index-out-of-bounds",
+      .code = "index-out-of-bounds",
       .category = "type",
-      .pass     = "upass.constprop",
-      .message  = std::format("out of bounds access: `{}[{}]` does not exist", base, bracket_path),
-      .span     = lm->current_span(),
-      .hint     = "every index must be inside its dimension's declared size",
+      .pass = "upass.constprop",
+      .message = std::format("out of bounds access: `{}[{}]` does not exist", base, bracket_path),
+      .span = lm->current_span(),
+      .hint = "every index must be inside its dimension's declared size",
   });
 }
 
@@ -5577,7 +5509,7 @@ void uPass_constprop::process_tuple_set() {
   // would store the raw ref name (e.g. `___3`) as a string Dlop.
   struct Child {
     std::string text;
-    bool        is_ref;
+    bool is_ref;
   };
   std::vector<Child> path_and_val;
   while (move_to_sibling()) {
@@ -5709,8 +5641,8 @@ void uPass_constprop::process_tuple_set() {
   // from nid_stack, not from current_nid.
   lm->move_to_nid(set_nid);
 
-  const auto& val_child     = path_and_val.back();
-  auto        resolve_value = [&]() -> std::optional<Dlop> {
+  const auto& val_child = path_and_val.back();
+  auto resolve_value = [&]() -> std::optional<Dlop> {
     if (val_child.is_ref) {
       if (st().has_trivial(val_child.text)) {
         return st().get_trivial(val_child.text);
@@ -5768,27 +5700,27 @@ void uPass_constprop::process_tuple_set() {
   // selector. Plain tuples and named bundles remain outside this rule.
   if (path.size() == 1) {
     auto root = st().get_bundle(tuple_var);
-    auto idx  = Dlop::from_pyrope(path.front());
+    auto idx = Dlop::from_pyrope(path.front());
     if (root && !root->has_named_top() && !root->get_attr("__elem_max").is_invalid() && idx && idx->is_just_i64()) {
-      const int64_t pos           = idx->to_just_i64();
-      const auto&   declared_size = root->get_attr("__array_size");
+      const int64_t pos = idx->to_just_i64();
+      const auto& declared_size = root->get_attr("__array_size");
       // `[]T` is an inferred/growable array declaration. Its baked size is
       // zero until stores or an initializer establish the shape, so zero is
       // not a valid upper bound. Only an explicit positive extent is a static
       // bounds contract here.
-      const int64_t size          = declared_size.is_just_i64() ? declared_size.to_just_i64() : -1;
+      const int64_t size = declared_size.is_just_i64() ? declared_size.to_just_i64() : -1;
       if (size <= 0) {
         // The ordinary tuple-set path below grows the inferred positional
         // shape and still applies the element type checks.
       } else if (pos < 0 || pos >= size) {
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
-            .code     = "array-index-out-of-range",
+            .code = "array-index-out-of-range",
             .category = "type",
-            .pass     = "upass.constprop",
-            .message  = std::format("Pyrope array index {} is outside [0, {}) for `{}`", pos, size, tuple_var),
-            .span     = lm->current_span(),
-            .hint     = "use an index within the array's declared extent",
+            .pass = "upass.constprop",
+            .message = std::format("Pyrope array index {} is outside [0, {}) for `{}`", pos, size, tuple_var),
+            .span = lm->current_span(),
+            .hint = "use an index within the array's declared extent",
         });
         move_to_parent();
         return;
@@ -5872,8 +5804,8 @@ static void stamp_reduction_type(Symbol_table& table, std::string_view dst) {
     return;
   }
   if (auto b = table.get_bundle_for_write(dst); b && (b->is_empty() || b->has_trivial(bundle_path::of_string("0")))) {
-    auto e     = b->get_entry(bundle_path::of_string("0"));
-    e.kind     = upass::Kind::integer;
+    auto e = b->get_entry(bundle_path::of_string("0"));
+    e.kind = upass::Kind::integer;
     e.decl_min = *Dlop::create_integer(0);
     e.decl_max = *Dlop::create_integer(1);
     b->set(bundle_path::of_string("0"), std::move(e));
@@ -5928,8 +5860,8 @@ upass::Emit_decision uPass_constprop::classify_statement_impl() {
     return upass::Emit_decision::emit_node();
   }
 
-  bool        got_child  = move_to_child();
-  bool        lhs_is_ref = got_child && is_type(Lnast_ntype::Lnast_ntype_ref);
+  bool got_child = move_to_child();
+  bool lhs_is_ref = got_child && is_type(Lnast_ntype::Lnast_ntype_ref);
   std::string lhs_text{lhs_is_ref ? current_text() : std::string_view{}};
   move_to_parent();
 
@@ -6003,10 +5935,10 @@ upass::Emit_decision uPass_constprop::classify_statement_impl() {
   // happens in fold_ref, not here).
   {
     const auto here = lm->save_cursor();
-    bool       keep = false;
+    bool keep = false;
     if (lm->current_num_children() == 2 && move_to_child() && move_to_sibling() && is_type(Lnast_ntype::Lnast_ntype_ref)) {
       const auto rhs = current_text();
-      keep           = !st().is_known_const(rhs) || (st().has_trivial(rhs) && st().get_trivial(rhs).is_nil());
+      keep = !st().is_known_const(rhs) || (st().has_trivial(rhs) && st().get_trivial(rhs).is_nil());
     }
     lm->restore_cursor(here);
     if (keep) {
@@ -6062,7 +5994,7 @@ upass::Vote uPass_constprop::process_sext(std::string_view dst_name, Bundle& dst
   if (has_runtime_seed_operand(src)) {
     return keep_runtime_seed(dst_name);  // same guard as process_get_mask: a nil-seed has no comptime value
   }
-  const auto val      = operand_value(src[0]);
+  const auto val = operand_value(src[0]);
   const auto nbits_lc = operand_value(src[1]);
   if (is_numeric(val) && nbits_lc.is_integer() && !nbits_lc.has_unknowns()) {
     store_trivial(dst_name, val.sext_op(nbits_lc));
@@ -6122,8 +6054,8 @@ static std::optional<int> positional_array_elem_bits(const Bundle* b) {
 }
 
 std::optional<Dlop> uPass_constprop::positional_array_bitview(const upass::Operand& o) {
-  std::shared_ptr<const Bundle> b     = o.name.empty() ? o.bundle : st().get_bundle(o.name);
-  const auto                    ebits = positional_array_elem_bits(b.get());
+  std::shared_ptr<const Bundle> b = o.name.empty() ? o.bundle : st().get_bundle(o.name);
+  const auto ebits = positional_array_elem_bits(b.get());
   if (!ebits) {
     return std::nullopt;
   }
@@ -6131,13 +6063,13 @@ std::optional<Dlop> uPass_constprop::positional_array_bitview(const upass::Opera
 
   struct Lane {
     Dlop value;
-    int  bits;
+    int bits;
   };
   std::vector<Lane> lanes;
   lanes.reserve(b->unnamed_top_count());
   const Dlop lane_mask = *Dlop::get_mask_value(elem_bits);
   for (size_t pos = 0; pos < b->unnamed_top_count(); ++pos) {
-    const auto key  = std::to_string(pos);
+    const auto key = std::to_string(pos);
     const auto path = bundle_path::of_string(key);
     if (!b->has_trivial(path)) {
       return std::nullopt;
@@ -6172,7 +6104,7 @@ bool uPass_constprop::scatter_positional_array(std::string_view name, const Dlop
   if (!bundle_key::is_single_level(name)) {  // backtick-aware: `` `a.b` `` is a bare var
     return false;
   }
-  auto       b     = st().get_bundle_for_write(name);
+  auto b = st().get_bundle_for_write(name);
   const auto ebits = positional_array_elem_bits(b.get());
   if (!ebits) {
     return false;
@@ -6191,14 +6123,14 @@ bool uPass_constprop::scatter_positional_array(std::string_view name, const Dlop
   // is exactly the case Symbol_table::set would otherwise have covered.
   // No-op when no enclosing scope is uncertain.
   st().note_uncertain_write(name);
-  const int  elem_bits = *ebits;
+  const int elem_bits = *ebits;
   const Dlop lane_mask = *Dlop::get_mask_value(elem_bits);
   for (size_t pos = 0; pos < b->unnamed_top_count(); ++pos) {
-    const auto    key     = std::to_string(pos);
-    const auto    path    = bundle_path::of_string(key);
-    Dlop          shifted = pos == 0 ? packed : *packed.sra_op(*Dlop::create_integer(static_cast<int64_t>(pos) * elem_bits));
-    Dlop          lane    = *shifted.and_op(lane_mask);
-    Bundle::Entry e       = b->value_entry(path, false, lane);
+    const auto key = std::to_string(pos);
+    const auto path = bundle_path::of_string(key);
+    Dlop shifted = pos == 0 ? packed : *packed.sra_op(*Dlop::create_integer(static_cast<int64_t>(pos) * elem_bits));
+    Dlop lane = *shifted.and_op(lane_mask);
+    Bundle::Entry e = b->value_entry(path, false, lane);
     b->set(path, std::move(e));
   }
   return true;
@@ -6218,12 +6150,12 @@ bool uPass_constprop::report_reduction_nonint(upass::Src_span src) {
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "reduce-non-integer",
+      .code = "reduce-non-integer",
       .category = "type",
-      .pass     = "upass.constprop",
-      .message  = "bit reduction (`#|`/`#&`/`#^`/`#+`) requires an integer or boolean operand",
-      .span     = lm->current_span(),
-      .hint     = "reductions operate on the bits of an integer/bool; an enum, string, tuple, or array has no bit reduction",
+      .pass = "upass.constprop",
+      .message = "bit reduction (`#|`/`#&`/`#^`/`#+`) requires an integer or boolean operand",
+      .span = lm->current_span(),
+      .hint = "reductions operate on the bits of an integer/bool; an enum, string, tuple, or array has no bit reduction",
   });
   return true;
 }
@@ -6239,12 +6171,12 @@ upass::Vote uPass_constprop::process_get_mask(std::string_view dst_name, Bundle&
   if (operand_value(src[0]).is_string()) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "string-bit-selection",
+        .code = "string-bit-selection",
         .category = "type",
-        .pass     = "upass.constprop",
-        .message  = "strings are opaque and have no bit vector",
-        .span     = lm->current_span(),
-        .hint     = "bit selection and reductions require a numeric value or an ordered packed aggregate",
+        .pass = "upass.constprop",
+        .message = "strings are opaque and have no bit vector",
+        .span = lm->current_span(),
+        .hint = "bit selection and reductions require a numeric value or an ordered packed aggregate",
     });
     return classify_vote();
   }
@@ -6273,7 +6205,7 @@ upass::Vote uPass_constprop::process_get_mask(std::string_view dst_name, Bundle&
     const Dlop rs = src[0].bundle->get_attr("rng_s");
     const Dlop re = src[0].bundle->get_attr("rng_e");
     if (rs.is_integer() && !rs.has_unknowns() && !rs.is_negative() && re.is_integer() && !re.has_unknowns() && !re.is_negative()) {
-      auto one   = Dlop::create_integer(1);
+      auto one = Dlop::create_integer(1);
       auto width = re.sub_op(rs)->add_op(*one);  // hi - lo + 1
       if (!width->is_negative()) {
         value = *one->shl_op(*width)->sub_op(*one)->shl_op(rs);  // ((1<<w)-1)<<lo
@@ -6289,13 +6221,12 @@ upass::Vote uPass_constprop::process_get_mask(std::string_view dst_name, Bundle&
   }
 
   const Dlop lo = operand_value(src[1]);
-  Dlop       hi = src.size() >= 3 ? operand_value(src[2]) : *lo.add_op(*Dlop::create_integer(1));
+  Dlop hi = src.size() >= 3 ? operand_value(src[2]) : *lo.add_op(*Dlop::create_integer(1));
   if (hi.is_nil() && is_numeric(value)) {
     hi = *Dlop::create_integer(value.get_signed_bits());
   }
-  if (!is_numeric(value) || !lo.is_integer() || !hi.is_integer() || !lo.is_just_i64() || !hi.is_just_i64() || lo.has_unknowns()
-      || hi.has_unknowns() || lo.to_just_i64() < 0 || hi.to_just_i64() < lo.to_just_i64()
-      || hi.to_just_i64() > std::numeric_limits<int>::max()) {
+  if (!is_numeric(value) || !lo.is_integer() || !hi.is_integer() || !lo.is_just_i64() || !hi.is_just_i64() || lo.has_unknowns() || hi.has_unknowns()
+      || lo.to_just_i64() < 0 || hi.to_just_i64() < lo.to_just_i64() || hi.to_just_i64() > std::numeric_limits<int>::max()) {
     return classify_vote();
   }
   store_trivial(var, livehd::eval_get_mask(value, static_cast<int>(lo.to_just_i64()), static_cast<int>(hi.to_just_i64())));
@@ -6310,7 +6241,7 @@ upass::Vote uPass_constprop::process_set_mask(std::string_view dst_name, Bundle&
     return classify_vote();
   }
   const std::string var{dst_name};
-  Dlop              input_val;
+  Dlop input_val;
   if (auto packed = positional_array_bitview(src[0])) {
     input_val = *packed;
   } else {
@@ -6321,8 +6252,7 @@ upass::Vote uPass_constprop::process_set_mask(std::string_view dst_name, Bundle&
   // Start with unknown bits, never zero-fill unwritten lanes. Once all lanes
   // are written the value becomes a concrete constant for subsequent casserts.
   const auto base_type = upass::decl_facts::lookup_operand(st(), lm->get_lnast().get(), src[0].name);
-  if (input_val.is_nil() && base_type && base_type->bits > 0
-      && base_type->bits <= static_cast<uint32_t>(std::numeric_limits<int>::max())) {
+  if (input_val.is_nil() && base_type && base_type->bits > 0 && base_type->bits <= static_cast<uint32_t>(std::numeric_limits<int>::max())) {
     input_val = *Dlop::unknown_positive(static_cast<int>(base_type->bits));
   }
 
@@ -6344,11 +6274,10 @@ upass::Vote uPass_constprop::process_set_mask(std::string_view dst_name, Bundle&
   };
 
   const Dlop new_val = operand_value(src[1]);
-  const Dlop lo      = operand_value(src[2]);
-  const Dlop hi      = src.size() >= 4 ? operand_value(src[3]) : *lo.add_op(*Dlop::create_integer(1));
-  if (!is_numeric(input_val) || !is_numeric(new_val) || !lo.is_integer() || !hi.is_integer() || !lo.is_just_i64()
-      || !hi.is_just_i64() || lo.has_unknowns() || hi.has_unknowns() || lo.to_just_i64() < 0 || hi.to_just_i64() < lo.to_just_i64()
-      || hi.to_just_i64() > std::numeric_limits<int>::max()) {
+  const Dlop lo = operand_value(src[2]);
+  const Dlop hi = src.size() >= 4 ? operand_value(src[3]) : *lo.add_op(*Dlop::create_integer(1));
+  if (!is_numeric(input_val) || !is_numeric(new_val) || !lo.is_integer() || !hi.is_integer() || !lo.is_just_i64() || !hi.is_just_i64() || lo.has_unknowns()
+      || hi.has_unknowns() || lo.to_just_i64() < 0 || hi.to_just_i64() < lo.to_just_i64() || hi.to_just_i64() > std::numeric_limits<int>::max()) {
     return decline_runtime_redefine();
   }
   Dlop result = livehd::eval_set_mask(input_val, new_val, static_cast<int>(lo.to_just_i64()), static_cast<int>(hi.to_just_i64()));
@@ -6414,7 +6343,7 @@ upass::Vote uPass_constprop::process_concat(std::string_view dst_name, Bundle& d
 
   struct Fold_lane {
     Dlop value;
-    int  bits{0};
+    int bits{0};
   };
   std::vector<Fold_lane> lanes;
   lanes.reserve(src.size() / 2);
@@ -6439,8 +6368,8 @@ upass::Vote uPass_constprop::process_concat(std::string_view dst_name, Bundle& d
     const auto& vo = src[i];      // lane value
     const auto& wo = src[i + 1];  // that lane's window width
 
-    std::shared_ptr<const Bundle> b        = vo.name.empty() ? vo.bundle : st().get_bundle(vo.name);
-    const bool                    is_tuple = b && (b->has_named_top() || b->unnamed_top_count() > 1);
+    std::shared_ptr<const Bundle> b = vo.name.empty() ? vo.bundle : st().get_bundle(vo.name);
+    const bool is_tuple = b && (b->has_named_top() || b->unnamed_top_count() > 1);
     if (is_tuple) {
       // A tuple occupies no single window, so its own width operand must still
       // be the unbound `nil`; a bound one would state a layout the fields do
@@ -6456,13 +6385,12 @@ upass::Vote uPass_constprop::process_concat(std::string_view dst_name, Bundle& d
       if (b->has_named_top() && b->named_top_count() + b->unnamed_top_count() > 1) {
         return classify_vote();
       }
-      uint32_t    array_elem_bits = 0;
-      const auto& elem_max        = b->get_attr("__elem_max");
-      const auto& elem_min        = b->get_attr("__elem_min");
+      uint32_t array_elem_bits = 0;
+      const auto& elem_max = b->get_attr("__elem_max");
+      const auto& elem_min = b->get_attr("__elem_min");
       if (elem_max.is_integer() && elem_min.is_integer()) {
-        array_elem_bits = elem_min.is_negative()
-                              ? static_cast<uint32_t>(std::max<int64_t>(elem_max.get_signed_bits(), elem_min.get_signed_bits()))
-                              : (static_cast<uint32_t>(elem_max.get_payload_bits()));
+        array_elem_bits = elem_min.is_negative() ? static_cast<uint32_t>(std::max<int64_t>(elem_max.get_signed_bits(), elem_min.get_signed_bits()))
+                                                 : (static_cast<uint32_t>(elem_max.get_payload_bits()));
       }
       // Collected separately so the whole lane can be appended REVERSED: the
       // enclosing lane list is MSB-first (Verilog `{a,b}` order, which is what
@@ -6476,9 +6404,9 @@ upass::Vote uPass_constprop::process_concat(std::string_view dst_name, Bundle& d
         }
         // Same rule as a scalar lane: the window is the field's DECLARED
         // width, never its value's magnitude.
-        const std::string key        = tl.pos >= 0 ? std::to_string(tl.pos) : std::string(tl.name);
-        const auto        f          = upass::decl_facts::lookup(st(), lm->get_lnast().get(), absl::StrCat(vo.name, ".", key));
-        const uint32_t    field_bits = f ? f->bits : array_elem_bits;
+        const std::string key = tl.pos >= 0 ? std::to_string(tl.pos) : std::string(tl.name);
+        const auto f = upass::decl_facts::lookup(st(), lm->get_lnast().get(), absl::StrCat(vo.name, ".", key));
+        const uint32_t field_bits = f ? f->bits : array_elem_bits;
         if (field_bits == 0 || field_bits > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
           return classify_vote();  // undeclared field: nothing here may guess a width
         }

@@ -9,7 +9,7 @@
 namespace {
 // Restore the caller's environment even when an assertion fails.
 struct Env_guard {
-  const char*                name;
+  const char* name;
   std::optional<std::string> previous;
   explicit Env_guard(const char* key) : name(key) {
     if (const char* value = std::getenv(key)) {

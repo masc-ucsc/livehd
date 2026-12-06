@@ -25,8 +25,8 @@
 
 namespace livehd::placement {
 namespace {
-namespace ph          = physical;
-namespace gu          = graph_util;
+namespace ph = physical;
+namespace gu = graph_util;
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
 double chain_delay(const std::vector<Delay_cell>& cells, const std::vector<size_t>& chain) {
@@ -54,10 +54,10 @@ double chain_area(const std::vector<Delay_cell>& cells, const std::vector<size_t
 }  // namespace
 
 std::vector<size_t> choose_delay_chain(const std::vector<Delay_cell>& cells, double need_ps, double room_ps, unsigned max_chain) {
-  constexpr double    eps = 1e-9;
+  constexpr double eps = 1e-9;
   std::vector<size_t> best_cover, best_fit;
-  double              cover_area = kInf, fit_delay = -1, fit_area = kInf;
-  const auto          consider = [&](std::vector<size_t> chain) {
+  double cover_area = kInf, fit_delay = -1, fit_area = kInf;
+  const auto consider = [&](std::vector<size_t> chain) {
     const double d = chain_delay(cells, chain), a = chain_area(cells, chain);
     if (chain.empty() || chain_setup_delay(cells, chain) > room_ps + eps) {
       return;
@@ -69,8 +69,8 @@ std::vector<size_t> choose_delay_chain(const std::vector<Delay_cell>& cells, dou
       }
     } else if (d > fit_delay + eps || (std::abs(d - fit_delay) <= eps && a < fit_area - eps)) {
       fit_delay = d;
-      fit_area  = a;
-      best_fit  = std::move(chain);
+      fit_area = a;
+      best_fit = std::move(chain);
     }
   };
   // Chains of one master, and of one master with its last cell of another (finer steps).
@@ -92,12 +92,12 @@ std::vector<size_t> choose_delay_chain(const std::vector<Delay_cell>& cells, dou
   return best_cover.empty() ? best_fit : best_cover;
 }
 
-std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, const std::vector<Hold_end>& ends,
-                                           const std::vector<Delay_cell>& cells, const Hold_plan_options& options) {
+std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, const std::vector<Hold_end>& ends, const std::vector<Delay_cell>& cells,
+                                           const Hold_plan_options& options) {
   std::vector<Hold_fix> fixes;
-  std::vector<char>     covered(ends.size(), 0), net_used(nets.size(), 0), start_tried(nets.size(), 0);
-  const auto            need_of = [&](const Hold_end& e) { return options.target_ps - e.hold_ps; };
-  const auto            room_of = [&](size_t net) {
+  std::vector<char> covered(ends.size(), 0), net_used(nets.size(), 0), start_tried(nets.size(), 0);
+  const auto need_of = [&](const Hold_end& e) { return options.target_ps - e.hold_ps; };
+  const auto room_of = [&](size_t net) {
     double room = kInf;
     for (const auto s : nets[net].sink_setup_ps) {
       room = std::min(room, s);
@@ -106,7 +106,7 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
   };
   // Shared chains: the start net that serves the most uncovered failing endpoints.
   std::vector<std::vector<size_t>> served(nets.size());
-  std::vector<size_t>              uncovered(nets.size(), 0);
+  std::vector<size_t> uncovered(nets.size(), 0);
   for (size_t e = 0; e < ends.size(); ++e) {
     for (const auto s : ends[e].starts) {
       if (s < nets.size()) {
@@ -132,8 +132,8 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
     for (const auto e : served[best]) {
       need = std::max(need, need_of(ends[e]));
     }
-    const double room  = room_of(best);
-    auto         chain = room > 0 ? choose_delay_chain(cells, need, room, options.max_chain) : std::vector<size_t>{};
+    const double room = room_of(best);
+    auto chain = room > 0 ? choose_delay_chain(cells, need, room, options.max_chain) : std::vector<size_t>{};
     if (chain.empty()) {
       continue;
     }
@@ -170,7 +170,7 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
   }
   std::vector<Hold_fix> local;
   for (const auto& [net, list] : by_net) {
-    double   need = 0, room = kInf;
+    double need = 0, room = kInf;
     Hold_fix fix{net, {}, {}, 0, 0, 0, {}, false};
     for (const auto e : list) {
       double setup = ends[e].setup_ps;
@@ -195,8 +195,8 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
     if (fix.chain.empty()) {
       continue;
     }
-    fix.need_ps  = need;
-    fix.room_ps  = room;
+    fix.need_ps = need;
+    fix.room_ps = room;
     fix.delay_ps = chain_delay(cells, fix.chain);
     local.push_back(std::move(fix));
   }
@@ -205,7 +205,7 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
   fixes.insert(fixes.end(), std::make_move_iterator(local.begin()), std::make_move_iterator(local.end()));
   if (options.max_cells) {
     std::vector<Hold_fix> capped;
-    size_t                used = 0;
+    size_t used = 0;
     for (auto& f : fixes) {
       if (used + f.chain.size() > options.max_cells) {
         continue;
@@ -229,7 +229,7 @@ size_t unrouted_nets(const ph::Floorplan& fp) {
 // Findings a route introduces: per (kind, sorted nets), more than the baseline had (as post_route_size counts them).
 std::pair<std::string, std::vector<std::string>> finding_key(const Verify_record& f) {
   std::vector<std::string> names;
-  std::istringstream       in(f.nets);
+  std::istringstream in(f.nets);
   for (std::string t; in >> t;) {
     if (t.front() == '(') {
       break;
@@ -244,17 +244,16 @@ std::pair<std::string, std::vector<std::string>> finding_key(const Verify_record
   return {key, names};
 }
 struct Applied {  // one inserted cell in the graph, to undo it
-  hhds::Node_class                     cell;
-  std::vector<hhds::Node_class>        helpers;
+  hhds::Node_class cell;
+  std::vector<hhds::Node_class> helpers;
   std::vector<detail::Physical_rewire> moved;
 };
 }  // namespace
 
 size_t hold_failing_pins(const Timing_feedback& timing, double target_ps) {
   size_t n = 0;
-  timing.for_each_pin([&](const std::string&, const Timing_feedback::Pin& p) {
-    n += p.hold_slack && !p.clock && *p.hold_slack * timing.time_unit_ps < target_ps;
-  });
+  timing.for_each_pin(
+      [&](const std::string&, const Timing_feedback::Pin& p) { n += p.hold_slack && !p.clock && *p.hold_slack * timing.time_unit_ps < target_ps; });
   return n;
 }
 
@@ -262,8 +261,7 @@ bool hold_deficit_unfixable(double hold_wns_ps, double target_ps, unsigned max_c
   return delay_ps > 0 && target_ps - hold_wns_ps > double(std::max(1u, max_chain)) * delay_ps;
 }
 
-bool hold_round_stalled(double wns_before_ps, double wns_after_ps, size_t failing_before, size_t failing_after, double min_gain_ps,
-                        double min_gain_frac) {
+bool hold_round_stalled(double wns_before_ps, double wns_after_ps, size_t failing_before, size_t failing_after, double min_gain_ps, double min_gain_frac) {
   if (!(min_gain_ps > 0) && !(min_gain_frac > 0)) {
     return false;
   }
@@ -272,8 +270,7 @@ bool hold_round_stalled(double wns_before_ps, double wns_after_ps, size_t failin
 }
 
 Post_route_hold_result post_route_hold(Result& placed, const Options& options, const Evaluate& evaluate, ph::Floorplan routed,
-                                       const std::vector<Verify_record>& baseline, const Timing_feedback& before,
-                                       const Post_route_hold_io& io) {
+                                       const std::vector<Verify_record>& baseline, const Timing_feedback& before, const Post_route_hold_io& io) {
   Post_route_hold_result out;
   out.timing = before;
   // A route that left nets unrouted fails anyway: its hold repair costs router calls (Sky130 Ternip, 13 unrouted: 293 s
@@ -284,17 +281,15 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       return out;
     }
   }
-  const auto&           tech   = options.technology().lef;
-  const auto            cells  = detail::inventory(options, tech);
+  const auto& tech = options.technology().lef;
+  const auto cells = detail::inventory(options, tech);
   // The delay cell: the named master, else the smallest-area single-input buffer the Liberty and the LEF both have.
   const detail::Buffer* buffer = nullptr;
   for (const auto& [name, cell] : cells) {
-    if (cell.inputs.size() != 1 || !detail::identity(cell) || !tech.macros.contains(name)
-        || detail::matches_dont_use(name, options)) {
+    if (cell.inputs.size() != 1 || !detail::identity(cell) || !tech.macros.contains(name) || detail::matches_dont_use(name, options)) {
       continue;
     }
-    if (io.buffer != "auto" ? name == io.buffer
-                            : (!buffer || std::tie(cell.area, cell.name) < std::tie(buffer->area, buffer->name))) {
+    if (io.buffer != "auto" ? name == io.buffer : (!buffer || std::tie(cell.area, cell.name) < std::tie(buffer->area, buffer->name))) {
       buffer = &cell;
     }
   }
@@ -310,17 +305,17 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   // A chain cell drives the next one and a short wire: its estimated delay (the timer decides after the route). Against
   // setup a chain is charged 1.3 times that: the routed chains of ASAP7 sha3 take 15 to 19 ps a BUFx2 on the setup
   // corner against an estimate of 14.8 ps.
-  const double                  estimate = buffer->intrinsic_ps + buffer->resistance_ohm * (cin + 0.5) * 1e-3;
+  const double estimate = buffer->intrinsic_ps + buffer->resistance_ohm * (cin + 0.5) * 1e-3;
   const std::vector<Delay_cell> delay_cells{
       {buffer->name, estimate, buffer->area, 1.3 * estimate}
   };
   pcrs::Clock_driver driver;
-  driver.master  = buffer->name;
-  driver.input   = buffer->inputs.front();
-  driver.output  = buffer->output;
-  report        += std::format(R"("buffer":"{}","delay_estimate_ps":{:.2f},)", buffer->name, delay_cells.front().delay_ps);
+  driver.master = buffer->name;
+  driver.input = buffer->inputs.front();
+  driver.output = buffer->output;
+  report += std::format(R"("buffer":"{}","delay_estimate_ps":{:.2f},)", buffer->name, delay_cells.front().delay_ps);
 
-  const auto ps       = [](const Timing_feedback& t, double v) { return v * t.time_unit_ps; };
+  const auto ps = [](const Timing_feedback& t, double v) { return v * t.time_unit_ps; };
   const auto hold_tns = [&](const Timing_feedback& t) {
     double s = 0;
     t.for_each_pin([&](const std::string&, const Timing_feedback::Pin& p) {
@@ -332,8 +327,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   };
   const auto hold_fails = [&](const Timing_feedback& t, double below) {
     size_t n = 0;
-    t.for_each_pin(
-        [&](const std::string&, const Timing_feedback::Pin& p) { n += p.hold_slack && !p.clock && ps(t, *p.hold_slack) < below; });
+    t.for_each_pin([&](const std::string&, const Timing_feedback::Pin& p) { n += p.hold_slack && !p.clock && ps(t, *p.hold_slack) < below; });
     return n;
   };
   std::unordered_map<std::string, hhds::Node_class> nodes;
@@ -342,23 +336,20 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       nodes.emplace(std::string(n.get_name()), n);
     }
   }
-  unsigned        padding = options.terminal_legalize_options.padding_sites;
-  int64_t         halo_x = 0, halo_y = 0;
+  unsigned padding = options.terminal_legalize_options.padding_sites;
+  int64_t halo_x = 0, halo_y = 0;
   // synth.route.hold_skip_unfixable: a deficit beyond the longest chain is a clock-latency problem (Sky130 liteeth and
   // NVDLA a, -1.7 to -2.5 ns: 507 and 682 s of hold rounds); decided on the routed timing, before any re-timing.
-  if (io.skip_unfixable && before.hold_wns
-      && hold_deficit_unfixable(ps(before, *before.hold_wns), io.plan.target_ps, io.plan.max_chain, estimate)) {
-    out.report = std::format(R"({{"stop":"unfixable","hold_wns_ps":{:.2f},"target_ps":{:g},"max_chain_ps":{:.2f}}})",
-                             ps(before, *before.hold_wns),
-                             io.plan.target_ps,
-                             double(std::max(1u, io.plan.max_chain)) * estimate);
+  if (io.skip_unfixable && before.hold_wns && hold_deficit_unfixable(ps(before, *before.hold_wns), io.plan.target_ps, io.plan.max_chain, estimate)) {
+    out.report = std::format(R"({{"stop":"unfixable","hold_wns_ps":{:.2f},"target_ps":{:g},"max_chain_ps":{:.2f}}})", ps(before, *before.hold_wns),
+                             io.plan.target_ps, double(std::max(1u, io.plan.max_chain)) * estimate);
     return out;
   }
   // Timed again here: the start nets come from the engine state of the last evaluation, which must be this one.
   Timing_feedback score = io.starts ? evaluate(placed) : before;
   // synth.route.hold_keep_wns: a delayed pin keeps at least the design's setup WNS of before the repair (the clock period
   // the design reaches does not change), and never less than the margin.
-  auto            plan  = io.plan;
+  auto plan = io.plan;
   if (io.keep_wns && score.wns) {
     plan.setup_margin_ps = std::max(plan.setup_margin_ps, ps(score, *score.wns));
   }
@@ -369,21 +360,19 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       cell_area_um2 += m->second.width * m->second.height;
     }
   }
-  const double area_budget  = io.max_area_frac > 0 ? io.max_area_frac * cell_area_um2 : kInf;
-  report                   += std::format(R"("setup_floor_ps":{:.2f},"cell_area_um2":{:.1f},"area_budget_um2":{:.1f},"rounds":[)",
-                        plan.setup_margin_ps,
-                        cell_area_um2,
+  const double area_budget = io.max_area_frac > 0 ? io.max_area_frac * cell_area_um2 : kInf;
+  report += std::format(R"("setup_floor_ps":{:.2f},"cell_area_um2":{:.1f},"area_budget_um2":{:.1f},"rounds":[)", plan.setup_margin_ps, cell_area_um2,
                         std::isfinite(area_budget) ? area_budget : -1.);
-  size_t                added_cells = 0;
-  double                added_area  = 0;
-  bool                  first_round = true;
+  size_t added_cells = 0;
+  double added_area = 0;
+  bool first_round = true;
   std::set<std::string> blocked;  // nets a fix that cost setup was planned on: not planned on again
   std::set<std::string> shared_delay_endpoints;
   // After rollback the timer still describes the rejected graph. Keep the original fixes
   // whose delayed pins met the setup floor, using net indices from the restored frame.
   std::vector<Hold_fix> retry_fixes;
-  unsigned              retries_left = io.rounds;  // at most twice io.rounds timed batches, including retries
-  size_t                entries = 0;  // objects in the report's rounds array
+  unsigned retries_left = io.rounds;  // at most twice io.rounds timed batches, including retries
+  size_t entries = 0;                 // objects in the report's rounds array
   for (unsigned round = 0; round < io.rounds; ++round) {
     // --- the failing endpoints on the current routed RC, and the physical net of every pin
     const ph::Route_components components_before(routed);
@@ -430,13 +419,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         failing.push_back(label);
       }
     });
-    report += std::format(R"({}{{"round":{},"failing":{},"hold_wns_ps":{:.2f},"hold_tns_ps":{:.1f},"setup_wns_ps":{:.2f})",
-                          entries++ ? "," : "",
-                          round,
-                          failing.size(),
-                          ps(score, score.hold_wns.value_or(0)),
-                          hold_tns(score),
-                          ps(score, score.wns.value_or(0)));
+    report += std::format(R"({}{{"round":{},"failing":{},"hold_wns_ps":{:.2f},"hold_tns_ps":{:.1f},"setup_wns_ps":{:.2f})", entries++ ? "," : "", round,
+                          failing.size(), ps(score, score.hold_wns.value_or(0)), hold_tns(score), ps(score, score.wns.value_or(0)));
     if (io.protect_fanout) {
       report += std::format(R"(,"protected_broadcasts":{})", kept_metal.size());
     }
@@ -445,10 +429,10 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       break;
     }
     // --- planner view: endpoint nets and start nets, every sink with its setup slack
-    std::vector<Hold_net>              pnets;
-    std::vector<size_t>                frame_net;
+    std::vector<Hold_net> pnets;
+    std::vector<size_t> frame_net;
     std::unordered_map<size_t, size_t> pnet_of;  // floorplan net -> planner net
-    const auto                         view = [&](size_t fp_net) {
+    const auto view = [&](size_t fp_net) {
       if (const auto it = pnet_of.find(fp_net); it != pnet_of.end()) {
         return it->second;
       }
@@ -458,8 +442,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         if (is_driver(components_before, c)) {
           continue;
         }
-        const auto  label = ph::connection_label(c);
-        const auto* p     = score.find_label(label);
+        const auto label = ph::connection_label(c);
+        const auto* p = score.find_label(label);
         hn.sinks.push_back(label);
         hn.sink_setup_ps.push_back(p && p->slack ? ps(score, *p->slack) : kInf);
       }
@@ -470,7 +454,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     };
     std::vector<Hold_end> ends;
     std::vector<Hold_fix> fixes;
-    const bool            retrying = !retry_fixes.empty();
+    const bool retrying = !retry_fixes.empty();
     if (retrying) {
       fixes.swap(retry_fixes);
       for (auto& fix : fixes) {
@@ -494,8 +478,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         ends.push_back(std::move(e));
       }
       if (std::isfinite(area_budget)) {
-        const auto left
-            = static_cast<size_t>(std::max(0., (area_budget - added_area) / std::max(1e-9, delay_cells.front().area_um2)));
+        const auto left = static_cast<size_t>(std::max(0., (area_budget - added_area) / std::max(1e-9, delay_cells.front().area_um2)));
         plan.max_cells = plan.max_cells ? std::min(plan.max_cells, left) : left;
         if (left == 0) {
           report += R"(,"stop":"area budget"})";
@@ -522,19 +505,19 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         d << "net\t" << n.name << '\t' << n.sinks.size() << '\t' << room << '\n';
       }
       for (const auto& f : fixes) {
-        d << "fix\t" << pnets[f.net].name << '\t' << f.shared << '\t' << f.sinks.size() << '\t' << f.endpoints.size() << '\t'
-          << f.chain.size() << '\t' << f.need_ps << '\t' << f.room_ps << '\n';
+        d << "fix\t" << pnets[f.net].name << '\t' << f.shared << '\t' << f.sinks.size() << '\t' << f.endpoints.size() << '\t' << f.chain.size() << '\t'
+          << f.need_ps << '\t' << f.room_ps << '\n';
       }
     }
     // --- resolve each fix in the graph: single-bit sinks with one driver
     std::vector<std::vector<detail::Physical_sink>> fix_sinks(fixes.size());
-    std::vector<std::string>                        fix_source(fixes.size());
+    std::vector<std::string> fix_source(fixes.size());
     for (size_t f = 0; f < fixes.size(); ++f) {
       bool ok = true;
       for (const auto& label : fixes[f].sinks) {
         try {
           const auto s = detail::physical_pin(*placed.graph, label, nodes, false);
-          ok           = ok && (s.width == 1 || s.indexed) && !s.pin.get_driver_pin().is_invalid();
+          ok = ok && (s.width == 1 || s.indexed) && !s.pin.get_driver_pin().is_invalid();
           fix_sinks[f].push_back(s);
         } catch (const std::exception&) {
           ok = false;
@@ -554,7 +537,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     for (size_t f = 0; f < fixes.size(); ++f) {
       if (!fix_sinks[f].empty()) {
         planned_cells += fixes[f].chain.size();
-        shared        += fixes[f].shared;
+        shared += fixes[f].shared;
       }
     }
     report += std::format(R"(,"fixes":{},"shared":{},"cells":{})", fixes.size(), shared, planned_cells);
@@ -564,7 +547,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     }
     if (first_round && !routed.rows.empty()) {
       std::tie(halo_x, halo_y) = placement_cell_halo(options, tech.sites.at(routed.rows.front().site), routed.dbu);
-      first_round              = false;
+      first_round = false;
     }
     // --- build and route a candidate; fixes blamed by a new finding are dropped and the batch routed once more
     std::vector<char> active(fixes.size(), 0);
@@ -572,12 +555,12 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       active[f] = !fix_sinks[f].empty();
     }
     std::vector<std::vector<Hold_delay>> edits;
-    std::vector<std::set<std::string>>   fix_nets;
-    std::set<std::string>                only;
-    ph::Floorplan                        result;
-    std::vector<Verify_record>           fresh;
-    size_t                               route_calls = 0;
-    const auto                           base_count  = [&] {
+    std::vector<std::set<std::string>> fix_nets;
+    std::set<std::string> only;
+    ph::Floorplan result;
+    std::vector<Verify_record> fresh;
+    size_t route_calls = 0;
+    const auto base_count = [&] {
       std::map<std::string, int64_t> m;
       for (const auto& f : baseline) {
         ++m[finding_key(f).first];
@@ -599,8 +582,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     }
     for (const auto& [label, idx] : driver_net) {
       const auto* p = score.find_label(label);
-      if (p && p->slack && ps(score, *p->slack) < plan.setup_margin_ps + 30
-          && !fix_net_names.contains(routed.nets[idx].name.str())) {
+      if (p && p->slack && ps(score, *p->slack) < plan.setup_margin_ps + 30 && !fix_net_names.contains(routed.nets[idx].name.str())) {
         kept_metal.insert(routed.nets[idx].name.str());
       }
     }
@@ -625,8 +607,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
     }
     const auto unrouted_before = unrouted_nets(routed);
-    size_t     unrouted_after  = unrouted_before;
-    bool       routed_ok       = false;
+    size_t unrouted_after = unrouted_before;
+    bool routed_ok = false;
     while (!routed_ok && route_calls < io.route_attempts) {
       auto cand = routed;
       edits.assign(fixes.size(), {});
@@ -637,7 +619,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         reserve_gaps(rows, r);
       }
       Hold_fp_index cand_index(cand);  // every chain of this candidate goes into cand: its lookups are built once
-      bool          rebuild = false;
+      bool rebuild = false;
       for (size_t f = 0; f < fixes.size() && !rebuild; ++f) {
         if (!active[f]) {
           continue;
@@ -655,7 +637,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         edits[f] = insert_hold_chain(cand, tech, target, rows, padding, &cand_index);
         if (edits[f].size() != fixes[f].chain.size()) {
           active[f] = 0;  // a chain cut short (no free site): built again without it
-          rebuild   = true;
+          rebuild = true;
           continue;
         }
         fix_nets[f].insert(cand.nets[idx].name.str());
@@ -671,14 +653,14 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
       // Nets with metal over a new cell (its footprint, one pitch around it) on the layers of its pins and obstructions
       // and the routing layer above them (where its pins are reached) are routed again with the fixes.
-      std::map<std::string, double>                 margin;
+      std::map<std::string, double> margin;
       std::vector<std::pair<std::string, ph::Rect>> zone;
-      std::vector<size_t>                           zone_fix;
+      std::vector<size_t> zone_fix;
       for (size_t f = 0; f < fixes.size(); ++f) {
         for (const auto& e : edits[f]) {
-          const auto&           m = tech.macros.at(e.cell.macro.str());
+          const auto& m = tech.macros.at(e.cell.macro.str());
           std::set<std::string> layers;
-          const auto            add_layer = [&](const std::string& layer) {
+          const auto add_layer = [&](const std::string& layer) {
             const auto it = std::ranges::find(tech.routing_layers, layer);
             if (it == tech.routing_layers.end()) {
               return;
@@ -696,16 +678,13 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
           for (const auto& sh : m.obstructions) {
             add_layer(sh.layer);
           }
-          const ph::Rect box{double(e.cell.place.x),
-                             double(e.cell.place.y),
-                             e.cell.place.x + m.width * cand.dbu,
-                             e.cell.place.y + m.height * cand.dbu};
+          const ph::Rect box{double(e.cell.place.x), double(e.cell.place.y), e.cell.place.x + m.width * cand.dbu, e.cell.place.y + m.height * cand.dbu};
           for (const auto& layer : layers) {
             zone.emplace_back(layer, box);
             zone_fix.push_back(f);
             if (!margin.contains(layer)) {
               const auto& ly = tech.layers.at(layer);
-              margin[layer]  = std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}) * cand.dbu;
+              margin[layer] = std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}) * cand.dbu;
             }
           }
         }
@@ -715,18 +694,21 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       // test on the same rectangles as a scan of the whole zone; the hits are a set).
       struct Zone_rect {
         ph::Rect rect;
-        size_t   fix;
+        size_t fix;
       };
       struct Zone_layer {
         std::vector<Zone_rect> rects;
-        double                 widest = 0;
+        double widest = 0;
       };
       std::unordered_map<std::string, Zone_layer> zone_layers;
       for (size_t z = 0; z < zone.size(); ++z) {
-        const auto  mg = margin.at(zone[z].first);
-        const auto& r  = zone[z].second;
-        auto&       zl = zone_layers[zone[z].first];
-        zl.rects.push_back({ph::Rect{r.xl - mg, r.yl - mg, r.xh + mg, r.yh + mg}, zone_fix[z]});
+        const auto mg = margin.at(zone[z].first);
+        const auto& r = zone[z].second;
+        auto& zl = zone_layers[zone[z].first];
+        zl.rects.push_back({
+            ph::Rect{r.xl - mg, r.yl - mg, r.xh + mg, r.yh + mg},
+            zone_fix[z]
+        });
         zl.widest = std::max(zl.widest, zl.rects.back().rect.xh - zl.rects.back().rect.xl);
       }
       for (auto& [layer, zl] : zone_layers) {
@@ -747,9 +729,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
             }
             const auto& rects = zl->second.rects;
             // every rectangle with xl in [s.xl - widest - 1, s.xh + 1] (a superset of those that can overlap the shape)
-            auto it = std::ranges::lower_bound(rects, s.rect.xl - zl->second.widest - 1, {}, [](const Zone_rect& z) {
-              return z.rect.xl;
-            });
+            auto it = std::ranges::lower_bound(rects, s.rect.xl - zl->second.widest - 1, {}, [](const Zone_rect& z) { return z.rect.xl; });
             for (; it != rects.end() && it->rect.xl <= s.rect.xh + 1; ++it) {
               if (it->rect.overlaps(s.rect)) {
                 hit.insert(it->fix);
@@ -772,7 +752,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
       std::filesystem::create_directories(io.dir);
       const auto list = io.dir + std::format("/post_hold_{}.nets", round);
-      const auto def  = io.dir + std::format("/post_hold_{}.def", round);
+      const auto def = io.dir + std::format("/post_hold_{}.def", round);
       {
         std::ofstream lf(list);
         for (const auto& n : only) {
@@ -785,8 +765,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         ++route_calls;
         result = check.take_floorplan(def);
       } catch (const std::exception& e) {
-        report     += std::format(R"(,"stop":"route: {}"}})", e.what());
-        out.report  = report + "]}";
+        report += std::format(R"(,"stop":"route: {}"}})", e.what());
+        out.report = report + "]}";
         return out;
       }
       if (!debug::env<"LHD_HOLD_DUMP">()) {
@@ -825,12 +805,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
     }
     const auto kept_fixes = static_cast<size_t>(std::ranges::count(active, 1));
-    report += std::format(R"(,"route_calls":{},"kept_fixes":{},"new_findings":{},"unrouted_before":{},"unrouted_after":{})",
-                          route_calls,
-                          kept_fixes,
-                          fresh.size(),
-                          unrouted_before,
-                          unrouted_after);
+    report += std::format(R"(,"route_calls":{},"kept_fixes":{},"new_findings":{},"unrouted_before":{},"unrouted_after":{})", route_calls, kept_fixes,
+                          fresh.size(), unrouted_before, unrouted_after);
     if (!routed_ok || kept_fixes == 0) {
       report += R"(,"findings":[)";
       for (size_t i = 0; i < std::min<size_t>(fresh.size(), 8); ++i) {
@@ -838,31 +814,25 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         for (const char ch : fresh[i].nets) {
           nets_text += ch == '"' || ch == '\\' ? ' ' : ch;
         }
-        report += std::format(R"({}{{"kind":"{}","nets":"{}","box":[{},{},{},{}]}})",
-                              i ? "," : "",
-                              fresh[i].kind,
-                              nets_text,
-                              fresh[i].xl,
-                              fresh[i].yl,
-                              fresh[i].xh,
-                              fresh[i].yh);
+        report += std::format(R"({}{{"kind":"{}","nets":"{}","box":[{},{},{},{}]}})", i ? "," : "", fresh[i].kind, nets_text, fresh[i].xl, fresh[i].yl,
+                              fresh[i].xh, fresh[i].yh);
       }
       report += R"(],"kept":false,"stop":"route"})";
       break;
     }
     // --- the netlist: each chain cell between the sinks and their driver
     std::vector<Applied> applied;
-    size_t               round_cells = 0;
-    double               round_area  = 0;
+    size_t round_cells = 0;
+    double round_area = 0;
     for (size_t f = 0; f < fixes.size(); ++f) {
       if (!active[f]) {
         continue;
       }
-      hhds::Pin_class               root;
+      hhds::Pin_class root;
       std::vector<hhds::Node_class> helpers;
       {
         const auto source = detail::physical_pin(*placed.graph, fix_source[f], nodes, true);
-        root              = source.pin;
+        root = source.pin;
         if (source.width > 1) {
           auto mask = gu::create_get_mask(*placed.graph, root, static_cast<int>(source.bit));
           helpers.push_back(mask);
@@ -877,8 +847,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         }
       }
       for (size_t k = 0; k < edits[f].size(); ++k) {
-        const auto& e    = edits[f][k];
-        auto        cell = gu::create_typed_node(*placed.graph, Ntype_op::Sub);
+        const auto& e = edits[f][k];
+        auto cell = gu::create_typed_node(*placed.graph, Ntype_op::Sub);
         cell.set_subnode(detail::buffer_io(*placed.graph, *buffer));
         cell.set_name(e.cell.name.str());
         if (owner) {
@@ -907,15 +877,15 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       }
     }
     // --- RC of the nets routed again (and of the new ones) from their wires
-    auto                                    saved_rc = placed.parasitics;
-    auto                                    rc       = std::make_shared<ph::Parasitics>(*placed.parasitics);
+    auto saved_rc = placed.parasitics;
+    auto rc = std::make_shared<ph::Parasitics>(*placed.parasitics);
     std::unordered_map<std::string, size_t> net_of_driver;
     for (size_t i = 0; i < rc->nets.size(); ++i) {
       net_of_driver.emplace(rc->nets[i].driver.str(), i);
     }
     std::string extract_error;
-    size_t      star_nets = 0;
-    double      r_um = 0, c_um = 0;  // mean characterized layer RC, ohm/um and fF/um
+    size_t star_nets = 0;
+    double r_um = 0, c_um = 0;  // mean characterized layer RC, ohm/um and fF/um
     {
       size_t n = 0;
       for (const auto& [layer, lrc] : io.model.layers) {
@@ -946,8 +916,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
           return std::nullopt;
         }
         const auto* comp = it->second;
-        const auto [dx, dy]
-            = placement_pin_offset(tech.macros.at(comp->macro.str()), c.pin.str(), comp->place.orientation, result.dbu);
+        const auto [dx, dy] = placement_pin_offset(tech.macros.at(comp->macro.str()), c.pin.str(), comp->place.orientation, result.dbu);
         return std::pair<double, double>{double(comp->place.x) + dx, double(comp->place.y) + dy};
       };
       std::optional<std::pair<double, double>> root;
@@ -966,7 +935,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         if (label == drv) {
           continue;
         }
-        const auto   at = where(c);
+        const auto at = where(c);
         const double um = at ? (std::abs(at->first - root->first) + std::abs(at->second - root->second)) / double(result.dbu) : 0;
         star.nodes.front().capacitance_ff += .5 * um * c_um;
         star.nodes.push_back({Pin_label(label), .5 * um * c_um});
@@ -998,7 +967,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         ph::Rc_net rc_net;
         try {
           const auto pins = derive_route_pins(tech, result, net, &components_after);
-          rc_net          = routed_rc(tech, result, net, drv, pins, io.model, &components_after, nullptr, tracks ? &*tracks : nullptr);
+          rc_net = routed_rc(tech, result, net, drv, pins, io.model, &components_after, nullptr, tracks ? &*tracks : nullptr);
           ph::validate_rc_tree(rc_net);
         } catch (const std::exception& e) {
           // As the route's own extraction does, a net the routed RC cannot read is timed on an estimate: a star from the
@@ -1023,23 +992,19 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     if (extract_error.empty()) {
       after = evaluate(placed);
     }
-    constexpr double eps        = 1e-3;  // ps
-    const double     wns_before = ps(score, score.wns.value_or(0)), wns_after = ps(after, after.wns.value_or(0));
+    constexpr double eps = 1e-3;  // ps
+    const double wns_before = ps(score, score.wns.value_or(0)), wns_after = ps(after, after.wns.value_or(0));
     // A reroute of the neighbours moves setup by a fraction of a ps; more than io.setup_tolerance_ps is a loss.
-    const double     floor    = std::min(wns_before, plan.setup_margin_ps) - io.setup_tolerance_ps;
-    const double     h_before = hold_tns(score), h_after = extract_error.empty() ? hold_tns(after) : 0;
-    const bool       hold_up = extract_error.empty() && after.hold_wns
-                         && (ps(after, *after.hold_wns) > ps(score, score.hold_wns.value_or(0)) + eps || h_after > h_before + eps);
+    const double floor = std::min(wns_before, plan.setup_margin_ps) - io.setup_tolerance_ps;
+    const double h_before = hold_tns(score), h_after = extract_error.empty() ? hold_tns(after) : 0;
+    const bool hold_up
+        = extract_error.empty() && after.hold_wns && (ps(after, *after.hold_wns) > ps(score, score.hold_wns.value_or(0)) + eps || h_after > h_before + eps);
     const bool setup_ok = extract_error.empty() && (!score.wns || (after.wns && wns_after >= floor));
-    const bool keep     = hold_up && setup_ok;
+    const bool keep = hold_up && setup_ok;
     report += std::format(R"(,"added_cells":{},"added_area_um2":{:.3f},"star_rc_nets":{})", round_cells, round_area, star_nets);
     if (extract_error.empty()) {
-      report
-          += std::format(R"(,"hold_wns_after_ps":{:.2f},"hold_tns_after_ps":{:.1f},"setup_wns_after_ps":{:.2f},"failing_after":{})",
-                         ps(after, after.hold_wns.value_or(0)),
-                         h_after,
-                         wns_after,
-                         hold_fails(after, plan.target_ps));
+      report += std::format(R"(,"hold_wns_after_ps":{:.2f},"hold_tns_after_ps":{:.1f},"setup_wns_after_ps":{:.2f},"failing_after":{})",
+                            ps(after, after.hold_wns.value_or(0)), h_after, wns_after, hold_fails(after, plan.target_ps));
     } else {
       report += std::format(R"(,"extract_error":"{}")", extract_error);
     }
@@ -1096,8 +1061,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         shared_delay_endpoints.insert(fixes[f].endpoints.begin(), fixes[f].endpoints.end());
       }
       for (const auto& e : edits[f]) {
-        auto       edit = e;
-        const auto it   = std::ranges::find(placed.floorplan.nets, Name(edit.source_net), &ph::Net::name);
+        auto edit = e;
+        const auto it = std::ranges::find(placed.floorplan.nets, Name(edit.source_net), &ph::Net::name);
         if (it == placed.floorplan.nets.end()) {
           continue;
         }
@@ -1108,18 +1073,14 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         }
       }
     }
-    const bool stalled  = hold_round_stalled(ps(score, score.hold_wns.value_or(0)),
-                                            ps(after, after.hold_wns.value_or(0)),
-                                            hold_fails(score, plan.target_ps),
-                                            hold_fails(after, plan.target_ps),
-                                            io.min_gain_ps,
-                                            io.min_gain_frac);
-    routed              = std::move(result);
-    score               = std::move(after);
-    added_cells        += round_cells;
-    added_area         += round_area;
-    out.changed         = true;
-    out.routed_def      = io.dir + "/post_hold_kept.def";
+    const bool stalled = hold_round_stalled(ps(score, score.hold_wns.value_or(0)), ps(after, after.hold_wns.value_or(0)), hold_fails(score, plan.target_ps),
+                                            hold_fails(after, plan.target_ps), io.min_gain_ps, io.min_gain_frac);
+    routed = std::move(result);
+    score = std::move(after);
+    added_cells += round_cells;
+    added_area += round_area;
+    out.changed = true;
+    out.routed_def = io.dir + "/post_hold_kept.def";
     if (stalled && round + 1 < io.rounds) {
       report += R"(,{"stop":"min gain"})";
       break;
@@ -1129,13 +1090,8 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     ph::write_def(routed, out.routed_def);
     placed.graph->get_input_node().attr(attrs::placement_rc).set(ph::serialize_parasitics(*placed.parasitics));
   }
-  report += std::format(
-      R"(],"added_cells":{},"added_area_um2":{:.3f},"hold_wns_ps":{:.2f},"hold_tns_ps":{:.1f},"setup_wns_ps":{:.2f}}})",
-      added_cells,
-      added_area,
-      ps(score, score.hold_wns.value_or(0)),
-      hold_tns(score),
-      ps(score, score.wns.value_or(0)));
+  report += std::format(R"(],"added_cells":{},"added_area_um2":{:.3f},"hold_wns_ps":{:.2f},"hold_tns_ps":{:.1f},"setup_wns_ps":{:.2f}}})", added_cells,
+                        added_area, ps(score, score.hold_wns.value_or(0)), hold_tns(score), ps(score, score.wns.value_or(0)));
   out.report = report;
   out.routed = std::move(routed);
   out.timing = std::move(score);

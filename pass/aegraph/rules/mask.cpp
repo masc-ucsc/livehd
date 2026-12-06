@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Hand-written rules, milestone G: window reads through the persistent lane layout
 // (runtime/analyses.hpp) and the n-ary Concat clean-ups. The fixed-shape window rules
@@ -32,19 +32,23 @@ namespace {
   if (!l || !h || *l < 0 || *h <= *l) {
     return false;
   }
-  x  = ops[0].cls;
+  x = ops[0].cls;
   lo = *l;
   hi = *h;
   return true;
 }
 
 Class_id make_get_mask(Ctx& ctx, Class_id x, int64_t lo, int64_t hi) {
-  return ctx.make(Ntype_op::Get_mask, {Operand{0, x}, Operand{2, ctx.konst(lo)}, Operand{3, ctx.konst(hi)}});
+  return ctx.make(Ntype_op::Get_mask, {
+                                          Operand{0,             x},
+                                          Operand{2, ctx.konst(lo)},
+                                          Operand{3, ctx.konst(hi)}
+  });
 }
 
 struct Lane_in {
   Class_id value;
-  int64_t  width;
+  int64_t width;
 };
 
 [[nodiscard]] bool concat_lanes(Ctx& ctx, const Root& root, std::vector<Lane_in>& lanes) {
@@ -67,8 +71,8 @@ struct Lane_in {
 // (source, lo, hi) when the lane value is a Get_mask(source, lo, hi) member with a constant window.
 struct Slice {
   Class_id source = kNoClass;
-  int64_t  lo     = 0;
-  int64_t  hi     = 0;
+  int64_t lo = 0;
+  int64_t hi = 0;
 };
 [[nodiscard]] std::optional<Slice> slice_of(Ctx& ctx, Class_id value) {
   std::optional<Slice> found;
@@ -78,7 +82,7 @@ struct Slice {
       return false;
     }
     const auto ops = ctx.operands_of(*n);
-    Slice      slice;
+    Slice slice;
     if (!get_mask_window(ctx, ops, slice.source, slice.lo, slice.hi)) {
       return false;
     }
@@ -95,12 +99,12 @@ struct Slice {
 // lane. The persistent layout is built once per class, so a window read of a deep packed word is a lookup.
 AEG_NATIVE_BIT_RULE(getmask_lane, simplify, 40, Ntype_op::Get_mask) {
   Class_id x = kNoClass;
-  int64_t  lo = 0, hi = 0;
+  int64_t lo = 0, hi = 0;
   if (!get_mask_window(ctx, root.ops, x, lo, hi)) {
     return;
   }
-  const auto  layout = layout_of(ctx.eg(), x);
-  const Lane* lane   = find_lane(*layout, lo, hi);
+  const auto layout = layout_of(ctx.eg(), x);
+  const Lane* lane = find_lane(*layout, lo, hi);
   if (lane == nullptr) {
     return;
   }
@@ -113,7 +117,7 @@ AEG_NATIVE_BIT_RULE(getmask_lane, simplify, 40, Ntype_op::Get_mask) {
   }
   const int64_t s_lo = lane->off + (lo - lane->lo);
   const int64_t s_hi = s_lo + (hi - lo);
-  const auto    storage_bits = s_lo == 0 ? storage_unsigned_bits(ctx.eg(), lane->src) : int64_t{-1};
+  const auto storage_bits = s_lo == 0 ? storage_unsigned_bits(ctx.eg(), lane->src) : int64_t{-1};
   if (s_lo == 0 && storage_bits >= 0 && storage_bits <= s_hi) {
     const auto f = facts_of(ctx.eg(), lane->src);
     if (f.nonneg() && f.hi < kInf && f.hi <= ((Wide{1} << std::min<int64_t>(s_hi, 99)) - 1)) {
@@ -138,7 +142,7 @@ AEG_NATIVE_BIT_RULE(getmask_lane, simplify, 40, Ntype_op::Get_mask) {
 // sum (loop_ref_arg: +26% pred_aig when the chain was flattened first).
 AEG_NATIVE_BIT_RULE(getmask_fits, simplify, 30, Ntype_op::Get_mask) {
   Class_id y = kNoClass;
-  int64_t  lo = 0, hi = 0;
+  int64_t lo = 0, hi = 0;
   if (!get_mask_window(ctx, root.ops, y, lo, hi) || lo != 0) {
     return;
   }
@@ -158,7 +162,7 @@ AEG_NATIVE_BIT_RULE(getmask_fits, simplify, 30, Ntype_op::Get_mask) {
   bool arith = false;
   ctx.each_member(y, [&](Class_id member) {
     const Enode* n = ctx.node_of(member);
-    arith          = arith || (n != nullptr && n->op == Ntype_op::Sum);
+    arith = arith || (n != nullptr && n->op == Ntype_op::Sum);
     return arith;
   });
   if (arith) {
@@ -176,7 +180,7 @@ AEG_NATIVE_BIT_RULE(getmask_fits, simplify, 30, Ntype_op::Get_mask) {
 // the terms, replace the read (simplify); otherwise the narrower Or is an alternative the extraction prices.
 AEG_NATIVE_BIT_RULE(getmask_drop_terms, simplify, 36, Ntype_op::Get_mask) {
   Class_id x = kNoClass;
-  int64_t  lo = 0, hi = 0;
+  int64_t lo = 0, hi = 0;
   if (!get_mask_window(ctx, root.ops, x, lo, hi) || hi > kMaxLaneBit) {
     return;
   }
@@ -193,7 +197,7 @@ AEG_NATIVE_BIT_RULE(getmask_drop_terms, simplify, 36, Ntype_op::Get_mask) {
     return;
   }
   const Ntype_op op = bank->op;
-  const auto     all = ctx.operands_of(*bank);
+  const auto all = ctx.operands_of(*bank);
   if (all.size() < 2 || all.size() > 4096) {
     return;
   }
@@ -211,14 +215,14 @@ AEG_NATIVE_BIT_RULE(getmask_drop_terms, simplify, 36, Ntype_op::Get_mask) {
         return false;
       }
       const auto k = ctx.small_int(ops[1].cls);
-      zero         = k && *k >= hi;
+      zero = k && *k >= hi;
       return zero;
     });
     if (zero) {
       return true;
     }
     if (hi <= 64) {
-      const auto f    = facts_of(ctx.eg(), t);
+      const auto f = facts_of(ctx.eg(), t);
       const auto want = hi == 64 ? ~uint64_t{0} : (uint64_t{1} << hi) - 1;
       return (f.kz & want) == want;
     }
@@ -236,7 +240,7 @@ AEG_NATIVE_BIT_RULE(getmask_drop_terms, simplify, 36, Ntype_op::Get_mask) {
     return bits >= 0 && bits <= lo;
   };
   std::vector<Operand> rest;
-  bool                 dropped = false;
+  bool dropped = false;
   for (const auto& t : terms) {
     const bool dead = low_zero(t.cls) || (op != Ntype_op::Sum && below_window(t.cls));
     if (!dead) {
@@ -252,9 +256,9 @@ AEG_NATIVE_BIT_RULE(getmask_drop_terms, simplify, 36, Ntype_op::Get_mask) {
   if (!dropped || op == Ntype_op::And) {
     return;
   }
-  const size_t   kept     = rest.size();
+  const size_t kept = rest.size();
   const Class_id narrowed = rest.empty() ? ctx.konst(0) : ctx.make_bank(op, std::move(rest));
-  const Class_id window   = make_get_mask(ctx, narrowed, lo, hi);
+  const Class_id window = make_get_mask(ctx, narrowed, lo, hi);
   if (ctx.single_use(x) || kept <= 1 || 2 * kept <= terms.size()) {
     out.subsume(window);
   } else {
@@ -273,7 +277,7 @@ AEG_NATIVE_BIT_RULE(getmask_drop_terms, simplify, 36, Ntype_op::Get_mask) {
 // reductions even though only the final low bits are observed.
 AEG_NATIVE_BIT_RULE(getmask_sum_chain, simplify, 37, Ntype_op::Get_mask) {
   Class_id x = kNoClass;
-  int64_t  lo = 0, hi = 0;
+  int64_t lo = 0, hi = 0;
   if (!get_mask_window(ctx, root.ops, x, lo, hi) || lo != 0 || hi <= 0 || hi > 4096) {
     return;
   }
@@ -294,16 +298,16 @@ AEG_NATIVE_BIT_RULE(getmask_sum_chain, simplify, 37, Ntype_op::Get_mask) {
     return;
   }
   ctx.grant_fuel(terms.size() * 8);
-  std::vector<Operand>  merged;
-  std::vector<Operand>  pending = terms;
+  std::vector<Operand> merged;
+  std::vector<Operand> pending = terms;
   std::vector<Class_id> expanded{x};
-  bool                  peeled        = false;
-  bool                  private_inner = true;  // every merged window is read by this Sum only
+  bool peeled = false;
+  bool private_inner = true;  // every merged window is read by this Sum only
   while (!pending.empty()) {
     const auto t = pending.back();
     pending.pop_back();
     const Enode* inner = nullptr;
-    Class_id     y     = kNoClass;
+    Class_id y = kNoClass;
     if (const auto s = slice_of(ctx, t.cls); s && s->lo == 0 && s->hi >= hi) {
       y = s->source;
     } else {
@@ -339,13 +343,13 @@ AEG_NATIVE_BIT_RULE(getmask_sum_chain, simplify, 37, Ntype_op::Get_mask) {
       continue;
     }
     const std::vector<Operand> ys(ctx.operands_of(*inner).begin(), ctx.operands_of(*inner).end());
-    bool                       narrow = ys.size() <= 16;
+    bool narrow = ys.size() <= 16;
     for (const auto& o : ys) {
-      const int64_t bits        = unsigned_bits(ctx.eg(), o.cls);
-      const auto    facts       = facts_of(ctx.eg(), o.cls);
-      const auto    sign_limit  = Wide{1} << std::min<int64_t>(hi - 1, 99);
-      const bool    signed_fits = facts.bounded() && facts.lo >= -sign_limit && facts.hi < sign_limit;
-      narrow                    = narrow && ((bits >= 0 && bits <= hi) || signed_fits);
+      const int64_t bits = unsigned_bits(ctx.eg(), o.cls);
+      const auto facts = facts_of(ctx.eg(), o.cls);
+      const auto sign_limit = Wide{1} << std::min<int64_t>(hi - 1, 99);
+      const bool signed_fits = facts.bounded() && facts.lo >= -sign_limit && facts.hi < sign_limit;
+      narrow = narrow && ((bits >= 0 && bits <= hi) || signed_fits);
     }
     if (!narrow) {
       merged.push_back(t);
@@ -357,7 +361,7 @@ AEG_NATIVE_BIT_RULE(getmask_sum_chain, simplify, 37, Ntype_op::Get_mask) {
       // a subtracted Sum operand under a subtracted slot adds back: flip the bank when the slot is subtracted
       pending.push_back(Operand{t.bank == 0 ? o.bank : (o.bank == 0 ? uint32_t{1} : uint32_t{0}), o.cls});
     }
-    peeled        = true;
+    peeled = true;
     private_inner = private_inner && ctx.single_use(t.cls) && ctx.single_use(y);  // the window AND the sum under it
   }
   if (!peeled) {
@@ -382,7 +386,7 @@ AEG_NATIVE_BIT_RULE(getmask_sum_chain, simplify, 37, Ntype_op::Get_mask) {
 // alternative: other readers keep the original alive and extraction must price the duplicated lane assembly.
 AEG_NATIVE_RULE(getmask_concat_straddle, simplify, 35, Ntype_op::Get_mask) {
   Class_id x = kNoClass;
-  int64_t  lo = 0, hi = 0;
+  int64_t lo = 0, hi = 0;
   if (!get_mask_window(ctx, root.ops, x, lo, hi)) {
     return;
   }
@@ -406,7 +410,7 @@ AEG_NATIVE_RULE(getmask_concat_straddle, simplify, 35, Ntype_op::Get_mask) {
     return;
   }
   std::vector<Lane_in> lanes;
-  int64_t              total = 0;
+  int64_t total = 0;
   for (size_t i = 0; i < ops.size(); i += 2) {
     if (ops[i].bank != i || ops[i + 1].bank != i + 1) {
       return;
@@ -419,8 +423,8 @@ AEG_NATIVE_RULE(getmask_concat_straddle, simplify, 35, Ntype_op::Get_mask) {
     total += *w;
   }
   std::vector<Operand> pieces;
-  int64_t              off     = total;  // the lane's lowest bit within the Concat
-  int64_t              touched = 0;
+  int64_t off = total;  // the lane's lowest bit within the Concat
+  int64_t touched = 0;
   for (const auto& lane : lanes) {
     off -= lane.width;
     const int64_t a = std::max(lo, off), b = std::min(hi, off + lane.width);
@@ -438,7 +442,7 @@ AEG_NATIVE_RULE(getmask_concat_straddle, simplify, 35, Ntype_op::Get_mask) {
   if (touched < 2 || hi > total) {
     return;
   }
-  const auto       narrowed        = ctx.make(Ntype_op::Concat, std::span<const Operand>(pieces.data(), pieces.size()));
+  const auto narrowed = ctx.make(Ntype_op::Concat, std::span<const Operand>(pieces.data(), pieces.size()));
   // Keep small shared packs available to their readers. For a large fan-in, reading a minority of the lanes
   // directly avoids retaining every unrelated lane as a dependency (as in classic indexed_get_mask).
   constexpr size_t kSmallPackLanes = 64;
@@ -462,11 +466,11 @@ AEG_NATIVE_RULE(bit_run_reduction, alt, 20, Ntype_op::And, Ntype_op::Or) {
     return;
   }
   struct Bit {
-    size_t   index;  // operand index
-    int64_t  pos;
+    size_t index;  // operand index
+    int64_t pos;
   };
   absl::flat_hash_map<Class_id, std::vector<Bit>> by_source;
-  std::vector<Class_id>                           order;  // first-seen: deterministic
+  std::vector<Class_id> order;  // first-seen: deterministic
   for (size_t i = 0; i < root.ops.size(); ++i) {
     if (root.ops[i].bank != 0) {
       return;
@@ -495,16 +499,21 @@ AEG_NATIVE_RULE(bit_run_reduction, alt, 20, Ntype_op::And, Ntype_op::Or) {
         ++end;
       }
       if (end - start >= kMinTerms && end - start <= 62) {
-        const int64_t        lo = bits[start].pos, n = static_cast<int64_t>(end - start);
-        std::vector<bool>    taken(root.ops.size(), false);
+        const int64_t lo = bits[start].pos, n = static_cast<int64_t>(end - start);
+        std::vector<bool> taken(root.ops.size(), false);
         for (size_t k = start; k < end; ++k) {
           taken[bits[k].index] = true;
         }
         const Class_id window = make_get_mask(ctx, source, lo, lo + n);
-        const Class_id test   = root.op == Ntype_op::And
-                                    ? ctx.make(Ntype_op::EQ, {Operand{0, window}, Operand{0, ctx.konst((int64_t{1} << n) - 1)}})
-                                    : ctx.make(Ntype_op::Ror, {Operand{0, window}});
-        std::vector<Operand> rest{Operand{0, test}};
+        const Class_id test = root.op == Ntype_op::And ? ctx.make(Ntype_op::EQ,
+                                                                  {
+                                                                      Operand{0,                           window},
+                                                                      Operand{0, ctx.konst((int64_t{1} << n) - 1)}
+        })
+                                                       : ctx.make(Ntype_op::Ror, {Operand{0, window}});
+        std::vector<Operand> rest{
+            Operand{0, test}
+        };
         for (size_t i = 0; i < root.ops.size(); ++i) {
           if (!taken[i]) {
             rest.push_back(Operand{0, root.ops[i].cls});
@@ -535,9 +544,9 @@ AEG_NATIVE_RULE(or_shifted_windows, alt, 21, Ntype_op::Or) {
   // its own arity (a 1392-bit gather would otherwise stop being read after its first 40 terms).
   ctx.grant_fuel(root.ops.size() * 12);
   struct Term {
-    size_t   index;
+    size_t index;
     Class_id source;
-    int64_t  lo, hi, shift;
+    int64_t lo, hi, shift;
     [[nodiscard]] int64_t delta() const { return lo - shift; }
   };
   std::vector<Term> terms;
@@ -546,7 +555,7 @@ AEG_NATIVE_RULE(or_shifted_windows, alt, 21, Ntype_op::Or) {
       return;
     }
     const Class_id cls = root.ops[i].cls;
-    bool           got = false;
+    bool got = false;
     ctx.each_member(cls, [&](Class_id member) {
       const Enode* n = ctx.node_of(member);
       if (n == nullptr || n->op != Ntype_op::SHL) {
@@ -557,7 +566,7 @@ AEG_NATIVE_RULE(or_shifted_windows, alt, 21, Ntype_op::Or) {
         return false;
       }
       const auto amount = ctx.small_int(ops[1].cls);
-      const auto slice  = slice_of(ctx, ops[0].cls);
+      const auto slice = slice_of(ctx, ops[0].cls);
       if (!amount || *amount < 0 || *amount > kMaxLaneBit || !slice) {
         return false;
       }
@@ -577,26 +586,28 @@ AEG_NATIVE_RULE(or_shifted_windows, alt, 21, Ntype_op::Or) {
   std::ranges::sort(terms, [](const Term& a, const Term& b) {
     return std::tuple{a.source, a.delta(), a.shift, a.index} < std::tuple{b.source, b.delta(), b.shift, b.index};
   });
-  std::vector<bool>    taken(root.ops.size(), false);
+  std::vector<bool> taken(root.ops.size(), false);
   std::vector<Operand> merged;  // the rebuilt terms
-  size_t               start = 0;
+  size_t start = 0;
   while (start < terms.size()) {
-    size_t  end  = start + 1;
+    size_t end = start + 1;
     int64_t next = terms[start].shift + (terms[start].hi - terms[start].lo);
-    while (end < terms.size() && terms[end].source == terms[start].source && terms[end].delta() == terms[start].delta()
-           && terms[end].shift == next) {
+    while (end < terms.size() && terms[end].source == terms[start].source && terms[end].delta() == terms[start].delta() && terms[end].shift == next) {
       next += terms[end].hi - terms[end].lo;
       ++end;
     }
     if (end - start >= 2) {
-      const Term&    first  = terms[start];
-      const int64_t  lo     = first.lo;
-      const int64_t  hi     = lo + (next - first.shift);
+      const Term& first = terms[start];
+      const int64_t lo = first.lo;
+      const int64_t hi = lo + (next - first.shift);
       const Class_id window = make_get_mask(ctx, first.source, lo, hi);
       for (size_t k = start; k < end; ++k) {
         taken[terms[k].index] = true;
       }
-      merged.push_back(Operand{0, first.shift == 0 ? window : ctx.make(Ntype_op::SHL, {Operand{0, window}, Operand{1, ctx.konst(first.shift)}})});
+      merged.push_back(Operand{
+          0, first.shift == 0 ? window : ctx.make(Ntype_op::SHL, {Operand{0, window}, Operand{1, ctx.konst(first.shift)}}
+                  )
+      });
     }
     start = end;
   }
@@ -627,7 +638,7 @@ AEG_NATIVE_BIT_RULE(or_pack_to_concat, alt, 19, Ntype_op::Or) {
   ctx.grant_fuel(root.ops.size() * 8);
   struct Field {
     Class_id value;
-    int64_t  lo, width;
+    int64_t lo, width;
   };
   std::vector<Field> fields;
   for (const auto& o : root.ops) {
@@ -635,7 +646,7 @@ AEG_NATIVE_BIT_RULE(or_pack_to_concat, alt, 19, Ntype_op::Or) {
       return;
     }
     Class_id value = o.cls;
-    int64_t  shift = 0;
+    int64_t shift = 0;
     ctx.each_member(o.cls, [&](Class_id member) {
       const Enode* n = ctx.node_of(member);
       if (n == nullptr || n->op != Ntype_op::SHL) {
@@ -697,8 +708,8 @@ AEG_NATIVE_BIT_RULE(or_pack_to_concat, alt, 19, Ntype_op::Or) {
 // One lane of a pack being rebuilt: value, bit offset and width.
 struct Pack_lane {
   Class_id value;
-  int64_t  lo;
-  int64_t  width;
+  int64_t lo;
+  int64_t width;
 };
 
 // The lanes (least significant first) a Set_mask base can be read as, or false: constant zero (no lanes), a Concat,
@@ -762,8 +773,8 @@ AEG_NATIVE_BIT_RULE(setmask_to_concat, simplify, 20, Ntype_op::Set_mask) {
     return;
   }
   std::vector<Pack_lane> lanes;  // least significant first
-  bool                   placed   = false;
-  int64_t                kept_top = 0;  // the end of the kept lanes below the window
+  bool placed = false;
+  int64_t kept_top = 0;  // the end of the kept lanes below the window
   for (const auto& lane : base) {
     const int64_t end = lane.lo + lane.width;
     if (end <= *l) {
@@ -817,8 +828,8 @@ AEG_NATIVE_BIT_RULE(sra_lane, simplify, 40, Ntype_op::SRA) {
     return;
   }
   const Class_id x = root.ops[0].cls;
-  const auto     f = facts_of(ctx.eg(), x);
-  int64_t        n = 0;
+  const auto f = facts_of(ctx.eg(), x);
+  int64_t n = 0;
   if (f.nonneg() && f.hi < kInf) {
     while (n < 120 && (Wide{1} << n) <= f.hi) {
       ++n;
@@ -833,8 +844,8 @@ AEG_NATIVE_BIT_RULE(sra_lane, simplify, 40, Ntype_op::SRA) {
     out.subsume(ctx.konst(0));
     return;
   }
-  const auto  layout = layout_of(ctx.eg(), x);
-  const Lane* lane   = find_lane(*layout, *k, n);
+  const auto layout = layout_of(ctx.eg(), x);
+  const Lane* lane = find_lane(*layout, *k, n);
   if (lane == nullptr || (!lane->zero && lane->src == x)) {
     return;
   }
@@ -858,17 +869,17 @@ AEG_NATIVE_BIT_RULE(concat_lanes, simplify, 30, Ntype_op::Concat) {
   // Concat its full declared width, even when its leading value occupies fewer bits, so retain that agreement
   // structurally by removing the redundant leading window bits. Never narrow a negative/sign-extending lane.
   if (const auto bits = unsigned_bits(ctx.eg(), lanes.front().value); bits >= 0 && bits < lanes.front().width) {
-    const auto width        = std::max<int64_t>(1, bits);
+    const auto width = std::max<int64_t>(1, bits);
     const auto storage_bits = storage_unsigned_bits(ctx.eg(), lanes.front().value);
     if (storage_bits >= 0 && storage_bits <= width) {
       lanes.front().width = width;
-      changed             = true;
+      changed = true;
     }
   }
   for (size_t i = 0; i + 1 < lanes.size();) {
-    Lane_in&       hi_lane = lanes[i];
+    Lane_in& hi_lane = lanes[i];
     const Lane_in& lo_lane = lanes[i + 1];
-    const auto     ch = ctx.small_int(hi_lane.value), cl = ctx.small_int(lo_lane.value);
+    const auto ch = ctx.small_int(hi_lane.value), cl = ctx.small_int(lo_lane.value);
     if (ch && cl && hi_lane.width + lo_lane.width <= 62) {
       const int64_t mh = *ch & ((int64_t{1} << hi_lane.width) - 1), ml = *cl & ((int64_t{1} << lo_lane.width) - 1);
       hi_lane.value = ctx.konst((mh << lo_lane.width) | ml);
@@ -878,8 +889,7 @@ AEG_NATIVE_BIT_RULE(concat_lanes, simplify, 30, Ntype_op::Concat) {
       continue;
     }
     const auto sh = slice_of(ctx, hi_lane.value), sl = slice_of(ctx, lo_lane.value);
-    if (sh && sl && sh->source == sl->source && sh->lo == sl->hi && sh->hi - sh->lo == hi_lane.width
-        && sl->hi - sl->lo == lo_lane.width) {
+    if (sh && sl && sh->source == sl->source && sh->lo == sl->hi && sh->hi - sh->lo == hi_lane.width && sl->hi - sl->lo == lo_lane.width) {
       hi_lane.value = make_get_mask(ctx, sh->source, sl->lo, sh->hi);
       hi_lane.width += lo_lane.width;
       lanes.erase(lanes.begin() + static_cast<std::ptrdiff_t>(i) + 1);

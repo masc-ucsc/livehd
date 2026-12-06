@@ -33,7 +33,7 @@
 #include "tools/timer.h"
 
 // typedef graph_access graph_type;
-typedef mutable_graph               graph_type;
+typedef mutable_graph graph_type;
 typedef std::shared_ptr<graph_type> GraphPtr;
 
 int main(int argn, char** argv) {
@@ -77,7 +77,7 @@ int main(int argn, char** argv) {
 
 #else
   size_t num_iterations = 1;
-  auto   cfg            = configuration::getConfig();
+  auto cfg = configuration::getConfig();
 #endif
 
   if (cfg->find_lowest_conductance) {
@@ -86,8 +86,8 @@ int main(int argn, char** argv) {
   }
 
   std::vector<int> numthreads;
-  timer            t;
-  GraphPtr         G = graph_io::readGraphWeighted<graph_type>(configuration::getConfig()->graph_filename);
+  timer t;
+  GraphPtr G = graph_io::readGraphWeighted<graph_type>(configuration::getConfig()->graph_filename);
 
   // ***************************** perform cut *****************************
 #ifdef PARALLEL
@@ -131,7 +131,7 @@ int main(int argn, char** argv) {
       }
 
       std::string graphname = string::basename(cfg->graph_filename);
-      std::string algprint  = cfg->algorithm;
+      std::string algprint = cfg->algorithm;
 #ifdef PARALLEL
       algprint += "par";
 #endif
@@ -141,9 +141,8 @@ int main(int argn, char** argv) {
         algprint += "unlimited";
       }
 
-      std::cout << "RESULT algo=" << algprint << " graph=" << graphname << " time=" << t.elapsed() << " cut=" << cut << " n=" << n
-                << " m=" << m / 2 << " processes=" << numthread << " edge_select=" << cfg->edge_selection << " seed=" << cfg->seed
-                << std::endl;
+      std::cout << "RESULT algo=" << algprint << " graph=" << graphname << " time=" << t.elapsed() << " cut=" << cut << " n=" << n << " m=" << m / 2
+                << " processes=" << numthread << " edge_select=" << cfg->edge_selection << " seed=" << cfg->seed << std::endl;
     }
   }
 }

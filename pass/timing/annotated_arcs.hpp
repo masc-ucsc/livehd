@@ -14,14 +14,14 @@ namespace livehd::timing::fast {
 // feasible arcs, checkpoint comparisons and worst-path reports all refer to the same transitions.
 using Transition_delays = std::array<std::array<std::optional<double>, 2>, 2>;
 struct Arc_predecessor {
-  size_t   pin        = 0;
+  size_t pin = 0;
   unsigned transition = 0;
 };
 
 template <class Edges, class State, class Enable, class Missing>
-size_t propagate_annotated_arrivals(std::span<const size_t> order, const Edges& edges,
-                                    const std::vector<std::vector<size_t>>& outgoing, std::span<const Transition_delays> delays,
-                                    std::span<Transition_delays> reached, State state, Enable enabled, Missing missing) {
+size_t propagate_annotated_arrivals(std::span<const size_t> order, const Edges& edges, const std::vector<std::vector<size_t>>& outgoing,
+                                    std::span<const Transition_delays> delays, std::span<Transition_delays> reached, State state, Enable enabled,
+                                    Missing missing) {
   size_t evaluated = 0;
   for (auto from : order) {
     for (auto id : outgoing[from]) {
@@ -38,9 +38,9 @@ size_t propagate_annotated_arrivals(std::span<const size_t> order, const Edges& 
             continue;
           }
           reached[id][in][out] = delay;
-          auto& target         = state(to, out);
+          auto& target = state(to, out);
           if (!target.arrival_ps || *arrival + *delay > *target.arrival_ps) {
-            target.arrival_ps  = *arrival + *delay;
+            target.arrival_ps = *arrival + *delay;
             target.predecessor = Arc_predecessor{from, in};
           }
           ++evaluated;
@@ -52,9 +52,8 @@ size_t propagate_annotated_arrivals(std::span<const size_t> order, const Edges& 
 }
 
 template <class Edges, class State>
-void propagate_annotated_requirements(std::span<const size_t> order, const Edges& edges,
-                                      const std::vector<std::vector<size_t>>& outgoing, std::span<const Transition_delays> delays,
-                                      State state) {
+void propagate_annotated_requirements(std::span<const size_t> order, const Edges& edges, const std::vector<std::vector<size_t>>& outgoing,
+                                      std::span<const Transition_delays> delays, State state) {
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
     for (auto id : outgoing[*it]) {
       const auto to = edges[id].to;

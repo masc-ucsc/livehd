@@ -36,14 +36,13 @@ inline Integer_bound integer_bound(const Lnast& ln, const Lnast_nid& nid) {
 }
 
 struct Bounded_integer {
-  Dlop     min;
-  Dlop     max;
+  Dlop min;
+  Dlop max;
   uint32_t bits;
-  bool     is_signed;
+  bool is_signed;
 
   bool has_full_range() const {
-    return min.eq_op(min_from_bits(bits, is_signed))->is_known_true()
-           && max.eq_op(max_from_bits(bits, is_signed))->is_known_true();
+    return min.eq_op(min_from_bits(bits, is_signed))->is_known_true() && max.eq_op(max_from_bits(bits, is_signed))->is_known_true();
   }
 };
 
@@ -53,12 +52,10 @@ struct Integer_range {
   Integer_bound min, max;
 
   std::optional<Bounded_integer> bounded() const {
-    if (min.kind != Integer_bound::Kind::constant || max.kind != Integer_bound::Kind::constant
-        || max.value.lt_op(min.value)->is_known_true()) {
+    if (min.kind != Integer_bound::Kind::constant || max.kind != Integer_bound::Kind::constant || max.value.lt_op(min.value)->is_known_true()) {
       return std::nullopt;
     }
-    return Bounded_integer{min.value, max.value, static_cast<uint32_t>(std::max<int64_t>(1, range_bits(max.value, min.value))),
-                           min.value.is_negative()};
+    return Bounded_integer{min.value, max.value, static_cast<uint32_t>(std::max<int64_t>(1, range_bits(max.value, min.value))), min.value.is_negative()};
   }
 };
 
@@ -80,8 +77,7 @@ enum class Selection_error { symbolic, invalid };
 
 // Decode the constant half-open window shared by get_mask and set_mask. The
 // writer may also receive a lone index from an IR form that permits it.
-inline std::expected<Selection_window, Selection_error> selection_window(const Lnast& ln, Lnast_nid lo, Lnast_nid hi,
-                                                                          bool single_index = false) {
+inline std::expected<Selection_window, Selection_error> selection_window(const Lnast& ln, Lnast_nid lo, Lnast_nid hi, bool single_index = false) {
   const auto low = integer_bound(ln, lo);
   const auto high = integer_bound(ln, hi);
   if (low.kind == Integer_bound::Kind::symbolic || high.kind == Integer_bound::Kind::symbolic) {

@@ -38,13 +38,13 @@ using livehd::synth::Wiring_blaster;
 constexpr uint64_t kMaxProofNodes = 1000000;
 
 class Cone {
-  Wiring_blaster<Lid>                          wiring_;
-  Lnet_ops&                                    ops_;
+  Wiring_blaster<Lid> wiring_;
+  Lnet_ops& ops_;
   absl::node_hash_map<Pin, std::map<int, Lid>> bits_;
-  absl::flat_hash_set<Pin>                     visiting_;
-  absl::flat_hash_set<Node>                    region_;
-  partition::Region_body                       rb_;
-  Blast_options                                options_;
+  absl::flat_hash_set<Pin> visiting_;
+  absl::flat_hash_set<Node> region_;
+  partition::Region_body rb_;
+  Blast_options options_;
 
   bool reject_unstamped_ = false;
 
@@ -79,53 +79,33 @@ public:
     if (bits_.size() > 50000 || width(p) > 65536 || !visiting_.insert(p).second) {
       throw Unsupported{};
     }
-    auto n  = p.get_master_node();
+    auto n = p.get_master_node();
     auto op = gu::type_op_of(n);
     if (op == Ntype_op::Concat || op == Ntype_op::Set_mask) {
       // Wiring detects cycles per bit, so disjoint slices of a packed state
       // bus remain usable even when the source node has another active bit.
       visiting_.erase(p);
-      slots[b] = wiring_.bit(
-          p,
-          b,
-          [&](const Pin& q, int i) { return bit(q, i); },
-          [&] { return ops_.zero(); },
-          [](std::string_view) { throw Unsupported{}; });
+      slots[b] = wiring_.bit(p, b, [&](const Pin& q, int i) { return bit(q, i); }, [&] { return ops_.zero(); }, [](std::string_view) { throw Unsupported{}; });
     } else {
       // The proof uses priority Hotmux semantics. It never assumes exclusivity
       // of unconstrained state, so every resulting theorem is whole-design safe.
       if (op == Ntype_op::Hotmux) {
-        auto a     = arms_of(n);
-        Lid  value = ops_.zero();
+        auto a = arms_of(n);
+        Lid value = ops_.zero();
         for (int i = static_cast<int>(a.values.size()) - 1; i >= 0; --i) {
           if (a.controls[i].is_invalid()) {
             value = bit(a.values[i], b);
           } else {
             const Lid c = condition(a.controls[i]);
-            value       = ops_.or_(ops_.and_(c, bit(a.values[i], b)), ops_.and_(ops_.inv(c), value));
+            value = ops_.or_(ops_.and_(c, bit(a.values[i], b)), ops_.and_(ops_.inv(c), value));
           }
         }
         slots[b] = value;
       } else {
-        const auto fail       = [](const Node&,
-                                   std::string_view,
-                                   std::string_view,
-                                   std::string_view,
-                                   std::string_view = {},
-                                   const Pin&       = Pin{},
-                                   std::string_view = {}) { throw Unsupported{}; };
+        const auto fail = [](const Node&, std::string_view, std::string_view, std::string_view, std::string_view = {}, const Pin& = Pin{},
+                             std::string_view = {}) { throw Unsupported{}; };
         const auto fail_shift = [](const Node&, std::string_view, const Dlop&, const Pin&) { throw Unsupported{}; };
-        livehd::synth::blast_comb(
-            n,
-            width(p),
-            slots,
-            ops_,
-            [&](const Pin& q, int i) { return bit(q, i); },
-            options_,
-            rb_,
-            region_,
-            fail,
-            fail_shift);
+        livehd::synth::blast_comb(n, width(p), slots, ops_, [&](const Pin& q, int i) { return bit(q, i); }, options_, rb_, region_, fail, fail_shift);
       }
     }
     visiting_.erase(p);
@@ -160,16 +140,15 @@ public:
 // candidate (nonzero exactly when its claim fails), or Lnet::kNone for an
 // unsupported one; the prover proves which are constant zero. nullopt when
 // the prover attempted nothing.
-std::optional<std::vector<bool>> prove_zero(const Prove_const0&                                      prove,
-                                            const std::function<std::vector<Lid>(Lnet_ops&, Cone&)>& build, bool reject_unstamped,
+std::optional<std::vector<bool>> prove_zero(const Prove_const0& prove, const std::function<std::vector<Lid>(Lnet_ops&, Cone&)>& build, bool reject_unstamped,
                                             uint64_t& nodes) {
-  Lnet       net;
-  Lnet_ops   ops(net, Lnet_ops::Constants::lazy, kMaxProofNodes);
-  Cone       cone(ops, reject_unstamped);
+  Lnet net;
+  Lnet_ops ops(net, Lnet_ops::Constants::lazy, kMaxProofNodes);
+  Cone cone(ops, reject_unstamped);
   const auto refutes = build(ops, cone);
-  nodes              = net.size();
+  nodes = net.size();
   std::vector<size_t> outputs;
-  std::vector<bool>   proven(refutes.size(), false);
+  std::vector<bool> proven(refutes.size(), false);
   for (size_t i = 0; i < refutes.size(); ++i) {
     if (refutes[i] == Lnet::kNone) {
       continue;
@@ -226,7 +205,7 @@ bool crosses_walk(const Node& n, const Arms& arms, absl::flat_hash_set<Pin>& see
 // counts the pins walked.
 bool crosses(const Node& n, const Arms& arms, uint64_t* steps = nullptr) {
   absl::flat_hash_set<Pin> seen;
-  const bool               result = crosses_walk(n, arms, seen);
+  const bool result = crosses_walk(n, arms, seen);
   if (steps) {
     *steps += seen.size();
   }
@@ -236,42 +215,41 @@ bool crosses(const Node& n, const Arms& arms, uint64_t* steps = nullptr) {
 // search (`complete=false`) never stands in for a full one.
 constexpr int kMuxCacheVersion = 3;
 struct Cached {
-  std::string                    source, colors, options;
-  bool                           all      = false;
-  bool                           complete = false;
-  uint64_t                       work = 0, queries = 0;  // what the search cost (Meter::replay)
+  std::string source, colors, options;
+  bool all = false;
+  bool complete = false;
+  uint64_t work = 0, queries = 0;  // what the search cost (Meter::replay)
   std::shared_ptr<Satopt_result> result;
 };
 std::map<std::string, Cached> saved;
-std::mutex                    saved_mutex;
-Cached                        read_cache(const std::string& path) {
+std::mutex saved_mutex;
+Cached read_cache(const std::string& path) {
   Cached row;
   if (path.empty()) {
     return row;
   }
-  std::ifstream       input(path);
-  std::string         text((std::istreambuf_iterator<char>(input)), {});
+  std::ifstream input(path);
+  std::string text((std::istreambuf_iterator<char>(input)), {});
   rapidjson::Document doc;
   doc.Parse(text.c_str());
-  if (!doc.IsObject() || !doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt() != kMuxCacheVersion
-      || !doc.HasMember("source") || !doc["source"].IsString() || !doc.HasMember("colors") || !doc["colors"].IsString()
-      || !doc.HasMember("options") || !doc["options"].IsString() || !doc.HasMember("all") || !doc["all"].IsBool()
-      || !doc.HasMember("complete") || !doc["complete"].IsBool() || !doc.HasMember("work") || !doc["work"].IsUint64()
-      || !doc.HasMember("queries") || !doc["queries"].IsUint64() || !doc.HasMember("facts") || !doc["facts"].IsArray()) {
+  if (!doc.IsObject() || !doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt() != kMuxCacheVersion || !doc.HasMember("source")
+      || !doc["source"].IsString() || !doc.HasMember("colors") || !doc["colors"].IsString() || !doc.HasMember("options") || !doc["options"].IsString()
+      || !doc.HasMember("all") || !doc["all"].IsBool() || !doc.HasMember("complete") || !doc["complete"].IsBool() || !doc.HasMember("work")
+      || !doc["work"].IsUint64() || !doc.HasMember("queries") || !doc["queries"].IsUint64() || !doc.HasMember("facts") || !doc["facts"].IsArray()) {
     return row;
   }
-  row.work             = doc["work"].GetUint64();
-  row.queries          = doc["queries"].GetUint64();
-  row.source           = doc["source"].GetString();
-  row.colors           = doc["colors"].GetString();
-  row.options          = doc["options"].GetString();
-  row.all              = doc["all"].GetBool();
-  row.complete         = doc["complete"].GetBool();
-  row.result           = std::make_shared<Satopt_result>();
+  row.work = doc["work"].GetUint64();
+  row.queries = doc["queries"].GetUint64();
+  row.source = doc["source"].GetString();
+  row.colors = doc["colors"].GetString();
+  row.options = doc["options"].GetString();
+  row.all = doc["all"].GetBool();
+  row.complete = doc["complete"].GetBool();
+  row.result = std::make_shared<Satopt_result>();
   row.result->complete = row.complete;
   for (const auto& f : doc["facts"].GetArray()) {
-    if (!f.IsArray() || f.Size() != 5 || !f[0].IsUint64() || !f[1].IsInt() || !f[2].IsInt() || !f[3].IsInt() || !f[4].IsInt()
-        || f[1].GetInt() < 0 || f[2].GetInt() < 0 || f[3].GetInt() < 0 || f[3].GetInt() > 3) {
+    if (!f.IsArray() || f.Size() != 5 || !f[0].IsUint64() || !f[1].IsInt() || !f[2].IsInt() || !f[3].IsInt() || !f[4].IsInt() || f[1].GetInt() < 0
+        || f[2].GetInt() < 0 || f[3].GetInt() < 0 || f[3].GetInt() > 3) {
       return {};
     }
     Mux_fact fact{f[0].GetUint64(), f[1].GetInt(), f[2].GetInt(), static_cast<Mux_fact::Kind>(f[3].GetInt()), f[4].GetInt()};
@@ -287,19 +265,13 @@ void write_cache(const std::string& path, const Cached& row) {
   auto text = std::format(
       "{{\"version\":{},\"source\":\"{}\",\"colors\":\"{}\",\"options\":\"{}\",\"all\":{},\"complete\":{},\"work\":{},"
       "\"queries\":{},\"facts\":[",
-      kMuxCacheVersion,
-      json_util::escape(row.source),
-      json_util::escape(row.colors),
-      json_util::escape(row.options),
-      row.all ? "true" : "false",
-      row.complete ? "true" : "false",
-      row.work,
-      row.queries);
+      kMuxCacheVersion, json_util::escape(row.source), json_util::escape(row.colors), json_util::escape(row.options), row.all ? "true" : "false",
+      row.complete ? "true" : "false", row.work, row.queries);
   bool comma = false;
   for (const auto& [node, facts] : row.result->mux) {
     for (const auto& f : facts) {
-      text  += std::format("{}[{},{},{},{},{}]", comma ? "," : "", node, f.arm, f.bit, static_cast<int>(f.kind), f.other);
-      comma  = true;
+      text += std::format("{}[{},{},{},{},{}]", comma ? "," : "", node, f.arm, f.bit, static_cast<int>(f.kind), f.other);
+      comma = true;
     }
   }
   write_atomic(path, text + "]}\n");
@@ -335,8 +307,7 @@ bool survives(Word_sim& sim, const Arms& arms, const Mux_fact& f) {
     }
     const bool bit = get(arms.values[f.arm])[j].bit_test(f.bit);
     const bool expected
-        = f.kind == Mux_fact::Kind::one
-          || (f.other >= 0 && (get(arms.values[f.other])[j].bit_test(f.bit) != (f.kind == Mux_fact::Kind::complement)));
+        = f.kind == Mux_fact::Kind::one || (f.other >= 0 && (get(arms.values[f.other])[j].bit_test(f.bit) != (f.kind == Mux_fact::Kind::complement)));
     if (bit != expected) {
       return false;
     }
@@ -352,9 +323,9 @@ bool survives(Word_sim& sim, const Arms& arms, const Mux_fact& f) {
 // structural there (an arm computed as ~x in another region) is still new to
 // the mux's region, which sees two unrelated inputs.
 struct Local_bit {
-  Pin                 pin{};
-  int                 bit      = 0;
-  bool                inverted = false;
+  Pin pin{};
+  int bit = 0;
+  bool inverted = false;
   std::optional<bool> value;
 };
 // `uncolored`: the shared profile's graphs carry no colors, so an uncolored
@@ -370,32 +341,31 @@ Local_bit local_bit(Pin pin, int bit, const Node& mux, bool uncolored) {
       }
       return {.value = v.bit_test(bit) != inverted};
     }
-    const int  w           = gu::bits_of(pin);
-    const auto n           = pin.get_master_node();
-    const bool same_region = uncolored && !gu::has_color(mux)
-                                 ? !gu::has_color(n)
-                                 : gu::has_color(mux) && gu::has_color(n) && gu::color_of(n) == gu::color_of(mux);
+    const int w = gu::bits_of(pin);
+    const auto n = pin.get_master_node();
+    const bool same_region
+        = uncolored && !gu::has_color(mux) ? !gu::has_color(n) : gu::has_color(mux) && gu::has_color(n) && gu::color_of(n) == gu::color_of(mux);
     if ((w > 0 && bit >= w) || !same_region) {
       break;
     }
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Get_mask) {
-      const auto mask   = livehd::graph_util::bit_range(n);
+      const auto mask = livehd::graph_util::bit_range(n);
       const auto window = mask.has_value() ? mask : std::nullopt;
       if (!window) {
         break;
       }
-      pin  = gu::get_driver_of_sink_name(n, "a");
+      pin = gu::get_driver_of_sink_name(n, "a");
       bit += window->first;
       continue;
     }
     if (op == Ntype_op::Concat) {
       const auto lanes = gu::concat_lanes(n);
-      const auto lane  = std::ranges::find_if(lanes, [&](const auto& l) { return bit >= l.offset && bit < l.offset + l.width; });
+      const auto lane = std::ranges::find_if(lanes, [&](const auto& l) { return bit >= l.offset && bit < l.offset + l.width; });
       if (lane == lanes.end()) {
         break;
       }
-      pin  = lane->value;
+      pin = lane->value;
       bit -= lane->offset;
       continue;
     }
@@ -406,7 +376,7 @@ Local_bit local_bit(Pin pin, int bit, const Node& mux, bool uncolored) {
       }
     }
     if (op == Ntype_op::Not && ins.size() == 1) {
-      pin      = ins.front();
+      pin = ins.front();
       inverted = !inverted;
       continue;
     }
@@ -416,7 +386,7 @@ Local_bit local_bit(Pin pin, int bit, const Node& mux, bool uncolored) {
         break;
       }
       inverted ^= k.bit_test(bit);
-      pin       = ins[0].is_const() ? ins[1] : ins[0];
+      pin = ins[0].is_const() ? ins[1] : ins[0];
       continue;
     }
     break;
@@ -430,7 +400,7 @@ bool applied(const Mux_fact& f, const Arms& arms, const Node& mux, bool uncolore
   if (f.other < 0) {
     return self.value && *self.value == (f.kind == Mux_fact::Kind::one);
   }
-  const auto other      = local_bit(arms.values[f.other], f.bit, mux, uncolored);
+  const auto other = local_bit(arms.values[f.other], f.bit, mux, uncolored);
   const bool complement = f.kind == Mux_fact::Kind::complement;
   if (self.value || other.value) {
     return self.value && other.value && (*self.value != *other.value) == complement;
@@ -455,10 +425,10 @@ bool applied(const Mux_fact& f, const Arms& arms, const Node& mux, bool uncolore
 void apply_mux_facts(Select_rewrite& rw, const Node& n, const std::vector<Mux_fact>& facts, Mux_satopt& stats, Profile profile,
                      const std::function<bool(const Node&)>& exclusive) {
   const bool shared = profile == Profile::shared;
-  const auto arms   = arms_of(n);
-  const int  count  = static_cast<int>(arms.values.size());
-  const auto out    = n.create_driver_pin(0);
-  const int  width  = gu::bits_of(out);
+  const auto arms = arms_of(n);
+  const int count = static_cast<int>(arms.values.size());
+  const auto out = n.create_driver_pin(0);
+  const int width = gu::bits_of(out);
   if (count == 0 || width <= 0) {
     return;  // an unstamped output has no bit range to rewrite
   }
@@ -467,7 +437,7 @@ void apply_mux_facts(Select_rewrite& rw, const Node& n, const std::vector<Mux_fa
   std::vector<bool> latch(count, false);
   for (int a = 0; a < count; ++a) {
     const auto& v = arms.values[a];
-    latch[a]      = shared && !v.is_const() && gu::type_op_of(v.get_master_node()) == Ntype_op::Latch;
+    latch[a] = shared && !v.is_const() && gu::type_op_of(v.get_master_node()) == Ntype_op::Latch;
   }
   // First fact per (arm, bit) wins, as the blaster applied them.
   std::vector<std::vector<int>> choice(count, std::vector<int>(width, -1));
@@ -499,11 +469,11 @@ void apply_mux_facts(Select_rewrite& rw, const Node& n, const std::vector<Mux_fa
       }
     }
   }
-  const int   explicit_arms = arms.hot && !arms.controls.empty() && arms.controls.back().is_invalid() ? count - 1 : count;
+  const int explicit_arms = arms.hot && !arms.controls.empty() && arms.controls.back().is_invalid() ? count - 1 : count;
   Arm_builder build{rw.g, n};
   // The replacement of each rewritten arm, applied once every arm is planned.
   std::vector<std::pair<int, Pin>> plan;
-  uint64_t                         planned_bits = 0;
+  uint64_t planned_bits = 0;
   for (int a = 0; a < count; ++a) {
     // A constant arm is rewritten too: reading the other arm's bit makes that
     // mux bit independent of the select.
@@ -512,12 +482,12 @@ void apply_mux_facts(Select_rewrite& rw, const Node& n, const std::vector<Mux_fa
       int lo, hi, kind, other;
     };
     std::vector<Run> runs;
-    int              rewritten = 0;
+    int rewritten = 0;
     for (int b = 0; b < width; ++b) {
-      const int c      = choice[a][b];
-      const int kind   = c < 0 ? -1 : static_cast<int>(facts[c].kind);
-      const int other  = c < 0 ? -1 : facts[c].other;
-      rewritten       += c >= 0;
+      const int c = choice[a][b];
+      const int kind = c < 0 ? -1 : static_cast<int>(facts[c].kind);
+      const int other = c < 0 ? -1 : facts[c].other;
+      rewritten += c >= 0;
       if (!runs.empty() && runs.back().kind == kind && runs.back().other == other && runs.back().hi == b) {
         runs.back().hi = b + 1;
       } else {
@@ -529,10 +499,9 @@ void apply_mux_facts(Select_rewrite& rw, const Node& n, const std::vector<Mux_fa
     }
     const auto run_pin = [&](const Run& r) -> Pin {
       switch (static_cast<Mux_fact::Kind>(r.kind)) {
-        case Mux_fact::Kind::zero: return gu::create_const(rw.g, *Dlop::create_integer(0));
-        case Mux_fact::Kind::one : return build.ones(r.hi - r.lo);
-        case Mux_fact::Kind::equal:
-          return r.lo == 0 && r.hi == width ? arms.values[r.other] : build.slice(arms.values[r.other], r.lo, r.hi);
+        case Mux_fact::Kind::zero      : return gu::create_const(rw.g, *Dlop::create_integer(0));
+        case Mux_fact::Kind::one       : return build.ones(r.hi - r.lo);
+        case Mux_fact::Kind::equal     : return r.lo == 0 && r.hi == width ? arms.values[r.other] : build.slice(arms.values[r.other], r.lo, r.hi);
         case Mux_fact::Kind::complement: return build.complement(arms.values[r.other], r.lo, r.hi);
       }
       return {};
@@ -597,9 +566,7 @@ void apply_mux_facts(Select_rewrite& rw, const Node& n, const std::vector<Mux_fa
     for (const auto& [a, pin] : plan) {
       final_values[a] = pin;
     }
-    const auto same = [](const Pin& x, const Pin& y) {
-      return x == y || (x.is_const() && y.is_const() && gu::const_of(x).is_known_eq(gu::const_of(y)));
-    };
+    const auto same = [](const Pin& x, const Pin& y) { return x == y || (x.is_const() && y.is_const() && gu::const_of(x).is_known_eq(gu::const_of(y))); };
     bool identical = true;
     for (const auto& v : final_values) {
       identical = identical && same(v, final_values.front());
@@ -623,45 +590,43 @@ void apply_mux_facts(Select_rewrite& rw, const Node& n, const std::vector<Mux_fa
 }
 }  // namespace
 
-std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_prover& prover, std::string_view cache_dir,
-                                                bool all_regions, Profile profile, Meter* meter) {
+std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_prover& prover, std::string_view cache_dir, bool all_regions, Profile profile,
+                                                Meter* meter) {
   std::lock_guard lock(saved_mutex);
-  Meter           unlimited;
-  auto&           m       = meter ? *meter : unlimited;
-  const bool      shared  = profile == Profile::shared;
-  const auto      source  = source_key(graph, false, prover.salt);
-  const auto      colors  = source_key(graph, true, prover.salt);
-  const auto      options = m.budget().proof_key();
+  Meter unlimited;
+  auto& m = meter ? *meter : unlimited;
+  const bool shared = profile == Profile::shared;
+  const auto source = source_key(graph, false, prover.salt);
+  const auto colors = source_key(graph, true, prover.salt);
+  const auto options = m.budget().proof_key();
   // A shared proof also rejects unstamped widths: its own row.
-  const auto      path    = cache_path(cache_dir, graph->get_name(), shared ? "-shared" : "");
-  auto&           row     = saved[std::string(graph->get_name()) + (shared ? "\x01shared" : "")];
-  const auto      usable  = [&] {
-    return row.result && row.complete && row.source == source && row.options == options
-           && (row.all || (!all_regions && row.colors == colors));
-  };
+  const auto path = cache_path(cache_dir, graph->get_name(), shared ? "-shared" : "");
+  auto& row = saved[std::string(graph->get_name()) + (shared ? "\x01shared" : "")];
+  const auto usable
+      = [&] { return row.result && row.complete && row.source == source && row.options == options && (row.all || (!all_regions && row.colors == colors)); };
   if (!usable()) {
     row = read_cache(path);
   }
   const bool had_complete = usable();
   if (had_complete && m.replay(row.work, row.queries)) {
-    auto reused    = std::make_shared<Satopt_result>(*row.result);
+    auto reused = std::make_shared<Satopt_result>(*row.result);
     reused->reused = true;
     std::print("[pass.satopt] {}: reused {} proven mux facts (exact definition match)\n", graph->get_name(), reused->proven);
     return reused;
   }
   // A complete row this budget cannot replay stays for a later, larger run:
   // a partial search never replaces it.
-  const auto                                                    prior  = had_complete ? row : Cached{};
-  const auto                                                    work0  = m.work_done();
-  const auto                                                    query0 = m.queries_done();
-  auto                                                          result = std::make_shared<Satopt_result>();
-  Word_sim                                                      sim(sim_options(m.budget()));
+  const auto prior = had_complete ? row : Cached{};
+  const auto work0 = m.work_done();
+  const auto query0 = m.queries_done();
+  auto result = std::make_shared<Satopt_result>();
+  Word_sim sim(sim_options(m.budget()));
   std::vector<std::pair<Mux_fact, std::shared_ptr<const Arms>>> candidates;
   // Work: the walks, one unit per candidate and eight word-level samples per
   // evaluated value. The candidate caps and the budget make the search
   // partial, never wrong.
-  bool                                                          afford = true;
-  const auto                                                    capped = [&] {
+  bool afford = true;
+  const auto capped = [&] {
     if (result->candidates >= 1000000 || candidates.size() >= 100000) {
       result->complete = false;
       return true;
@@ -679,10 +644,10 @@ std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_pr
     if (capped()) {
       break;
     }
-    const auto arms  = arms_of(n);
-    uint64_t   walk  = 0;
+    const auto arms = arms_of(n);
+    uint64_t walk = 0;
     const bool cross = !arms.values.empty() && (all_regions || crosses(n, arms, &walk));
-    afford           = m.work(1 + walk);
+    afford = m.work(1 + walk);
     if (!cross) {
       continue;
     }
@@ -692,7 +657,7 @@ std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_pr
       break;
     }
     const auto shared_arms = std::make_shared<const Arms>(arms);
-    const auto add         = [&](int arm, int bit, Mux_fact::Kind kind, int other) {
+    const auto add = [&](int arm, int bit, Mux_fact::Kind kind, int other) {
       if (capped()) {
         return;
       }
@@ -726,7 +691,7 @@ std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_pr
     result->complete = false;  // the last charge failed: whatever it paid for is unsearched
   }
   result->survivors = candidates.size();
-  const auto save   = [&] {
+  const auto save = [&] {
     if (m.exhausted()) {
       result->complete = false;  // some charge failed: whatever it paid for went unsearched
     }
@@ -744,12 +709,12 @@ std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_pr
   // One solver query proves the whole batch.
   if (!m.query()) {
     result->budget_skips += candidates.size();
-    result->complete      = false;
+    result->complete = false;
     save();
     return result;
   }
   ++result->queries;
-  uint64_t   nodes  = 0;
+  uint64_t nodes = 0;
   const auto proven = prove_zero(
       prover.prove_const0,
       [&](Lnet_ops& ops, Cone& cone) {
@@ -757,9 +722,9 @@ std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_pr
         for (const auto& [fact, shared_arms] : candidates) {
           const auto& arms = *shared_arms;
           try {
-            const Lid c        = cone.condition(arms, fact.arm);
-            const Lid a        = cone.bit(arms.values[fact.arm], fact.bit);
-            Lid       expected = fact.kind == Mux_fact::Kind::one ? ops.one() : ops.zero();
+            const Lid c = cone.condition(arms, fact.arm);
+            const Lid a = cone.bit(arms.values[fact.arm], fact.bit);
+            Lid expected = fact.kind == Mux_fact::Kind::one ? ops.one() : ops.zero();
             if (fact.other >= 0) {
               expected = cone.bit(arms.values[fact.other], fact.bit);
               if (fact.kind == Mux_fact::Kind::complement) {
@@ -778,8 +743,7 @@ std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_pr
         }
         return refutes;
       },
-      shared,
-      nodes);
+      shared, nodes);
   m.work(nodes);
   if (!proven) {
     return result;
@@ -790,28 +754,23 @@ std::shared_ptr<const Satopt_result> mux_satopt(hhds::Graph* graph, const Mux_pr
       ++result->proven;
     }
   }
-  std::print("[pass.satopt] {}: {} candidates, {} seed survivors, {} proven mux facts{}\n",
-             graph->get_name(),
-             result->candidates,
-             result->survivors,
-             result->proven,
-             result->complete ? "" : " (partial search)");
+  std::print("[pass.satopt] {}: {} candidates, {} seed survivors, {} proven mux facts{}\n", graph->get_name(), result->candidates, result->survivors,
+             result->proven, result->complete ? "" : " (partial search)");
   save();
   return result;
 }
-Mux_satopt optimize_muxes(hhds::Graph* graph, const Mux_prover& prover, std::string_view cache_dir, bool all_regions,
-                          Profile profile, Meter* meter) {
-  Meter      unlimited;
-  auto&      m = meter ? *meter : unlimited;
+Mux_satopt optimize_muxes(hhds::Graph* graph, const Mux_prover& prover, std::string_view cache_dir, bool all_regions, Profile profile, Meter* meter) {
+  Meter unlimited;
+  auto& m = meter ? *meter : unlimited;
   Mux_satopt stats;
-  const auto result  = mux_satopt(graph, prover, cache_dir, all_regions, profile, &m);
-  stats.candidates   = result->candidates;
-  stats.survivors    = result->survivors;
-  stats.proven       = result->proven;
-  stats.reused       = result->reused;
-  stats.queries      = result->queries;
+  const auto result = mux_satopt(graph, prover, cache_dir, all_regions, profile, &m);
+  stats.candidates = result->candidates;
+  stats.survivors = result->survivors;
+  stats.proven = result->proven;
+  stats.reused = result->reused;
+  stats.queries = result->queries;
   stats.budget_skips = result->budget_skips;
-  stats.complete     = result->complete;
+  stats.complete = result->complete;
   if (result->mux.empty()) {
     return stats;
   }
@@ -827,10 +786,10 @@ Mux_satopt optimize_muxes(hhds::Graph* graph, const Mux_prover& prover, std::str
       subjects.emplace(static_cast<uint64_t>(n.get_debug_nid()), n);
     }
   }
-  const bool                    shared = profile == Profile::shared;
-  Select_rewrite                rw{*graph, {}, shared};
+  const bool shared = profile == Profile::shared;
+  Select_rewrite rw{*graph, {}, shared};
   std::optional<formal::Prover> onehot;  // built on first use, before any rewrite of this graph
-  const auto                    exclusive = [&](const Node& n) {
+  const auto exclusive = [&](const Node& n) {
     if (gu::proven_of(n) == gu::kFormalOnehot && !gu::has_runtime_check(n)) {
       return true;
     }
@@ -863,25 +822,20 @@ Mux_satopt optimize_muxes(hhds::Graph* graph, const Mux_prover& prover, std::str
   }
   rw.sweep();
   stats.nodes_removed = rw.removed;
-  std::print("[pass.satopt] {}: rewrote {} arm(s) of {} mux(es), {} bit(s) from proven mux facts\n",
-             graph->get_name(),
-             stats.arms,
-             stats.muxes,
-             stats.bits);
+  std::print("[pass.satopt] {}: rewrote {} arm(s) of {} mux(es), {} bit(s) from proven mux facts\n", graph->get_name(), stats.arms, stats.muxes, stats.bits);
   return stats;
 }
 Collapse_satopt collapse_hotmuxes(hhds::Graph* graph, Profile profile, Meter* meter) {
-  Meter           unlimited;
-  auto&           m = meter ? *meter : unlimited;
+  Meter unlimited;
+  auto& m = meter ? *meter : unlimited;
   Collapse_satopt stats;
   if (graph == nullptr) {
     return stats;
   }
   std::optional<formal::Prover> prover;  // built on first use
-  uint64_t                      charged = 0;
+  uint64_t charged = 0;
   for (const auto n : graph->body().nodes()) {
-    if (gu::type_op_of(n) != Ntype_op::Hotmux || !n.has_out_edges() || gu::proven_of(n) == gu::kFormalOnehot
-        || gu::has_runtime_check(n) || gu::has_color(n)) {
+    if (gu::type_op_of(n) != Ntype_op::Hotmux || !n.has_out_edges() || gu::proven_of(n) == gu::kFormalOnehot || gu::has_runtime_check(n) || gu::has_color(n)) {
       continue;
     }
     std::vector<Pin> controls;
@@ -927,10 +881,7 @@ Collapse_satopt collapse_hotmuxes(hhds::Graph* graph, Profile profile, Meter* me
     }
     stats.nodes_removed = before > after ? before - after : 0;
   }
-  std::print("[pass.satopt] {}: {} Hotmux(es) proven exclusive of {} candidate(s)\n",
-             graph->get_name(),
-             stats.proven,
-             stats.candidates);
+  std::print("[pass.satopt] {}: {} Hotmux(es) proven exclusive of {} candidate(s)\n", graph->get_name(), stats.proven, stats.candidates);
   return stats;
 }
 
@@ -940,6 +891,6 @@ std::optional<Mux_prover>& mux_prover_slot() {
   return slot;
 }
 }  // namespace
-void              register_mux_prover(const Mux_prover& prover) { mux_prover_slot() = prover; }
+void register_mux_prover(const Mux_prover& prover) { mux_prover_slot() = prover; }
 const Mux_prover* registered_mux_prover() { return mux_prover_slot() ? &*mux_prover_slot() : nullptr; }
 }  // namespace livehd::satopt

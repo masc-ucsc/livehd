@@ -78,7 +78,7 @@ TEST(LibertyClockPath, ReadsInternalMacroLatencyByEdgeAndAnalysis) {
     } }
   })lib");
   using namespace livehd::liberty::timing;
-  const auto& ck=lib.cells.at("ram").pins.at("CK");
+  const auto& ck = lib.cells.at("ram").pins.at("CK");
   ASSERT_NE(clock_tree_path(ck, Transition::rise, true), nullptr);
   EXPECT_DOUBLE_EQ(clock_tree_path(ck, Transition::rise, true)->lookup({}), 20);
   EXPECT_EQ(clock_tree_path(ck, Transition::fall, true), nullptr);
@@ -89,9 +89,9 @@ TEST(LibertyClockPath, ReadsInternalMacroLatencyByEdgeAndAnalysis) {
 }
 
 TEST(TimingModel, UnitsAxisOrderAndInterpolation) {
-  const auto  library = nldm::parse(model);
-  const auto& cell    = library.cells.at("INV");
-  const auto& arc     = cell.pins.at("Y").arcs.at(0);
+  const auto library = nldm::parse(model);
+  const auto& cell = library.cells.at("INV");
+  const auto& arc = cell.pins.at("Y").arcs.at(0);
   ASSERT_TRUE(arc.unsupported.empty());
   EXPECT_EQ(arc.sense, nldm::Sense::negative);
   EXPECT_EQ(arc.when, "EN");
@@ -110,16 +110,16 @@ TEST(TimingModel, UnitsAxisOrderAndInterpolation) {
   EXPECT_EQ(cell.thresholds.slew_derate, .8);
 }
 TEST(TimingModel, ExtrapolatesUsingBoundaryIntervals) {
-  const auto  library = nldm::parse(model);
-  const auto& table   = *library.cells.at("INV").pins.at("Y").arcs.at(0).delay[0];
+  const auto library = nldm::parse(model);
+  const auto& table = *library.cells.at("INV").pins.at("Y").arcs.at(0).delay[0];
   EXPECT_NEAR(table.lookup({.input_slew_ps = 0, .output_load_ff = 0}), -10, 1e-12);
   EXPECT_NEAR(table.lookup({.input_slew_ps = 50, .output_load_ff = 10}), 90, 1e-12);
   EXPECT_THROW(table.lookup({.input_slew_ps = -1}), std::invalid_argument);
   EXPECT_THROW(table.lookup({.input_slew_ps = std::numeric_limits<double>::infinity()}), std::invalid_argument);
 }
 TEST(TimingModel, OutputLoadProjectionPreservesBothAxisOrdersAndBoundaryExtrapolation) {
-  const auto  library = nldm::parse(model);
-  const auto& arc     = library.cells.at("INV").pins.at("Y").arcs.at(0);
+  const auto library = nldm::parse(model);
+  const auto& arc = library.cells.at("INV").pins.at("Y").arcs.at(0);
   for (const auto* table : {&*arc.delay[0], &*arc.delay[1]}) {
     for (double input : {0., 10., 20., 30., 50.}) {
       const auto slice = table->output_load_slice({.input_slew_ps = input});
@@ -133,17 +133,15 @@ TEST(TimingModel, OutputLoadProjectionPreservesBothAxisOrdersAndBoundaryExtrapol
   const auto& scalar = *library.cells.at("FF").pins.at("Q").arcs[0].delay[0];
   EXPECT_EQ(scalar.output_load_slice({}).lookup({.output_load_ff = 100}), 30);
   nldm::Table input_only{
-      nldm::Variable::input_slew,
-      nldm::Variable::none,
-      {1, 3},
-      {},
-      {2, 6}
+      nldm::Variable::input_slew, nldm::Variable::none, {1, 3},
+        {},
+        {2, 6}
   };
   EXPECT_EQ(input_only.output_load_slice({.input_slew_ps = 2}).lookup({.output_load_ff = 100}), 4);
 }
 TEST(TimingModel, ConstraintAxesAndClockToQRemainDistinct) {
-  const auto  library = nldm::parse(model);
-  const auto& cell    = library.cells.at("FF");
+  const auto library = nldm::parse(model);
+  const auto& cell = library.cells.at("FF");
   EXPECT_TRUE(cell.sequential);
   EXPECT_FALSE(cell.latch);
   EXPECT_TRUE(cell.pins.at("CLK").clock);
@@ -156,19 +154,19 @@ TEST(TimingModel, ConstraintAxesAndClockToQRemainDistinct) {
   EXPECT_EQ(clock.delay[1]->lookup({}), 40);
 }
 TEST(TimingModel, IndependentLibraryUnitsAndTemplates) {
-  const auto  library = nldm::parse(model + R"(
+  const auto library = nldm::parse(model + R"(
     library(other) {time_unit:"10ps"; capacitive_load_unit(2,ff);
       lu_table_template(normal) {variable_1:total_output_net_capacitance;index_1("1,3");}
       cell(BUF) {pin(Y) {direction:output;timing(){related_pin:A;
         cell_rise(normal) {values("2,6");}
       }}}
     })");
-  const auto& table   = *library.cells.at("BUF").pins.at("Y").arcs[0].delay[0];
+  const auto& table = *library.cells.at("BUF").pins.at("Y").arcs[0].delay[0];
   EXPECT_EQ(table.lookup({.output_load_ff = 4}), 40);
   EXPECT_EQ(library.cells.at("INV").pins.at("Y").arcs[0].delay[0]->lookup({.input_slew_ps = 20, .output_load_ff = 4}), 30);
 }
 TEST(TimingModel, BusTimingAndPerBitPinLoadAreExpanded) {
-  const auto  library = nldm::parse(R"(
+  const auto library = nldm::parse(R"(
     library(ram) {time_unit:"1ns"; capacitive_load_unit(1,pf);
       type(DATA) {bit_width:4;bit_from:3;bit_to:0;}
       lu_table_template(load) {variable_1:total_output_net_capacitance;index_1(".001,.003");}
@@ -181,7 +179,7 @@ TEST(TimingModel, BusTimingAndPerBitPinLoadAreExpanded) {
         }
       }
     })");
-  const auto& cell    = library.cells.at("RAM");
+  const auto& cell = library.cells.at("RAM");
   EXPECT_TRUE(cell.memory);
   EXPECT_TRUE(cell.sequential);
   ASSERT_EQ(cell.pins.size(), 8);
@@ -190,7 +188,7 @@ TEST(TimingModel, BusTimingAndPerBitPinLoadAreExpanded) {
   EXPECT_NEAR(cell.pins.at("Q[0]").arcs[0].delay[0]->lookup({.output_load_ff = 2}), 20, 1e-12);
 }
 TEST(TimingModel, CommentsQuotedPunctuationAndLineContinuations) {
-  const auto  library = nldm::parse(R"(
+  const auto library = nldm::parse(R"(
     /* library(fake) { */ library("real") {
       comment:"/* not a comment */ and } and \"quoted\"";
       time_unit:"1ps"; // not ns
@@ -203,7 +201,7 @@ TEST(TimingModel, CommentsQuotedPunctuationAndLineContinuations) {
         }
       }}
     })");
-  const auto& arcs    = library.cells.at("X").pins.at("Y").arcs;
+  const auto& arcs = library.cells.at("X").pins.at("Y").arcs;
   ASSERT_EQ(arcs.size(), 2);
   EXPECT_EQ(arcs[0].related_pin, "A");
   EXPECT_EQ(arcs[1].related_pin, "B");
@@ -211,13 +209,10 @@ TEST(TimingModel, CommentsQuotedPunctuationAndLineContinuations) {
   EXPECT_EQ(arcs[0].delay[0]->lookup({.input_slew_ps = 1.5}), 3);
 }
 TEST(TimingModel, InvalidSyntaxUnitsAndDimensionsAreRejected) {
-  for (const auto& text : {"library(x){",
-                           "library(x){/* open",
-                           "library(x){time_unit:\"bad\";}",
-                           "library(x){capacitive_load_unit(1,unknown);}",
-                           "library(x){slew_lower_threshold_pct_rise:90;slew_upper_threshold_pct_rise:10;}",
-                           "library(x){cell(X){pin(A){direction:input;capacitance:-1;}}}",
-                           "library(x){cell(X){pin(Y){timing(){cell_rise(scalar){values(\"1,2\");}}}}}"}) {
+  for (const auto& text :
+       {"library(x){", "library(x){/* open", "library(x){time_unit:\"bad\";}", "library(x){capacitive_load_unit(1,unknown);}",
+        "library(x){slew_lower_threshold_pct_rise:90;slew_upper_threshold_pct_rise:10;}", "library(x){cell(X){pin(A){direction:input;capacitance:-1;}}}",
+        "library(x){cell(X){pin(Y){timing(){cell_rise(scalar){values(\"1,2\");}}}}}"}) {
     EXPECT_THROW(nldm::parse(text), std::invalid_argument) << text;
   }
   EXPECT_THROW(nldm::parse("library(a){cell(X){area:1;}} library(b){cell(X){area:2;}}"), std::invalid_argument);
@@ -232,8 +227,7 @@ TEST(TimingModel, IdenticalDuplicateCellIsKeptOnceAndAConflictNamesTheCell) {
   ASSERT_EQ(library.cells.count("RAM"), 1);
   EXPECT_EQ(library.cells.at("RAM").pins.at("Q").arcs[0].delay[0]->lookup({}), 100);
   // Same model under another library name (a merged file renames its group): still one cell.
-  EXPECT_NO_THROW(nldm::parse(macro + "library(merged) {time_unit:\"1ns\"; capacitive_load_unit(1,pf);"
-                  + macro.substr(macro.find("cell(RAM)"))));
+  EXPECT_NO_THROW(nldm::parse(macro + "library(merged) {time_unit:\"1ns\"; capacitive_load_unit(1,pf);" + macro.substr(macro.find("cell(RAM)"))));
   // The same name with another unit scale is a different model: rejected, and the message says which cell and libraries.
   auto other = macro;
   other.replace(other.find("library(sram)"), 13, "library(slow)");
@@ -262,20 +256,20 @@ TEST(TimingModel, UnsupportedTablesStayExplicitAndDoNotBecomeZeroDelay) {
   }
 }
 TEST(TimingModel, SinglePointAxesAreConstantAndUncharacterizedCapsStayMissing) {
-  const auto  library = nldm::parse(R"(
+  const auto library = nldm::parse(R"(
     library(x) {time_unit:"1ps";
       lu_table_template(t){variable_1:input_net_transition;index_1("1");}
       cell(X){pin(A){direction:input;} pin(Y){direction:output;
         timing(){cell_rise(t){values("9");}}
       }}
     })");
-  const auto& cell    = library.cells.at("X");
+  const auto& cell = library.cells.at("X");
   EXPECT_FALSE(cell.pins.at("A").capacitance_ff[0]);
   EXPECT_EQ(cell.pins.at("Y").arcs[0].delay[0]->lookup({.input_slew_ps = 500}), 9);
 }
 
 TEST(TimingModel, OmittedScalarSemicolonDoesNotConsumeTheFollowingGroup) {
-  const auto  library = nldm::parse(R"(
+  const auto library = nldm::parse(R"(
     library(x) {time_unit:"1ps";
       cell(BUF) {area:0.25
         pg_pin(VDD){pg_type:primary_power;}
@@ -285,14 +279,14 @@ TEST(TimingModel, OmittedScalarSemicolonDoesNotConsumeTheFollowingGroup) {
         }}
       }
     })");
-  const auto& cell    = library.cells.at("BUF");
+  const auto& cell = library.cells.at("BUF");
   EXPECT_EQ(cell.area, .25);
   EXPECT_EQ(cell.pins.at("A").capacitance_ff[0], 2000);
   EXPECT_EQ(cell.pins.at("Y").arcs[0].delay[0]->lookup({}), 9);
 }
 
 TEST(TimingModel, ExplicitBusMembersInheritAndOverrideWithoutInventingExtraBits) {
-  const auto  library = nldm::parse(R"(
+  const auto library = nldm::parse(R"(
     library(x){time_unit:"1ps";capacitive_load_unit(1,ff);
       type(wide){bit_width:128;bit_from:127;bit_to:0;}
       cell(PHY){
@@ -309,7 +303,7 @@ TEST(TimingModel, ExplicitBusMembersInheritAndOverrideWithoutInventingExtraBits)
         }
       }
     })");
-  const auto& cell    = library.cells.at("PHY");
+  const auto& cell = library.cells.at("PHY");
   EXPECT_TRUE(cell.unsupported.empty());
   ASSERT_EQ(cell.pins.size(), 4);
   EXPECT_EQ(cell.pins.at("D[0]").capacitance_ff[0], 3);

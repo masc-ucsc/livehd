@@ -43,7 +43,7 @@ Chunk_measure::Chunk_measure(const rapidjson::Value& plan) {
     Chunk_box b = rows[*lo].box;
     for (auto it = lo + 1; it != hi; ++it) {
       for (int k = 0; k < 2; ++k) {
-        b[k]     = std::min(b[k], rows[*it].box[k]);
+        b[k] = std::min(b[k], rows[*it].box[k]);
         b[k + 2] = std::max(b[k + 2], rows[*it].box[k + 2]);
       }
     }
@@ -52,11 +52,9 @@ Chunk_measure::Chunk_measure(const rapidjson::Value& plan) {
     if (hi - lo == 1) {
       tree[i].chunk = *lo;
     } else {
-      int  k   = b[2] - b[0] >= b[3] - b[1] ? 0 : 1;
+      int k = b[2] - b[0] >= b[3] - b[1] ? 0 : 1;
       auto mid = lo + (hi - lo) / 2;
-      std::nth_element(lo, mid, hi, [&](int a, int d) {
-        return rows[a].box[k] + rows[a].box[k + 2] < rows[d].box[k] + rows[d].box[k + 2];
-      });
+      std::nth_element(lo, mid, hi, [&](int a, int d) { return rows[a].box[k] + rows[a].box[k + 2] < rows[d].box[k] + rows[d].box[k + 2]; });
       tree[i].a = self(self, lo, mid);
       tree[i].b = self(self, mid, hi);
     }
@@ -68,13 +66,13 @@ Chunk_measure::Chunk_measure(const rapidjson::Value& plan) {
 }
 void Chunk_measure::cell(const Chunk_box& b, bool macro, std::string_view color) {
   auto visit = [&](auto&& self, int i) -> void {
-    auto&        node = tree[i];
-    const double cut  = overlap(b, node.box);
+    auto& node = tree[i];
+    const double cut = overlap(b, node.box);
     if (cut <= 0) {
       return;
     }
     if (node.chunk >= 0) {
-      auto&  r        = rows[node.chunk];
+      auto& r = rows[node.chunk];
       double occupied = cut;
       for (const auto& strip : r.shared) {
         occupied -= .5 * overlap(b, strip);
@@ -90,8 +88,8 @@ void Chunk_measure::cell(const Chunk_box& b, bool macro, std::string_view color)
   }
   if (!macro) {
     if (auto it = colors.find(color); it != colors.end()) {
-      auto& c    = it->second;
-      c.area    += area(b);
+      auto& c = it->second;
+      c.area += area(b);
       c.in_slot += overlap(c.slot, b);
       c.in_home += overlap(rows[c.home].box, b);
     }
@@ -99,8 +97,8 @@ void Chunk_measure::cell(const Chunk_box& b, bool macro, std::string_view color)
 }
 rapidjson::Document Chunk_measure::record(const std::string& design) const {
   rapidjson::Document d(rapidjson::kObjectType);
-  auto&               a   = d.GetAllocator();
-  auto                str = [&](const std::string& s) { return rapidjson::Value(s.data(), s.size(), a); };
+  auto& a = d.GetAllocator();
+  auto str = [&](const std::string& s) { return rapidjson::Value(s.data(), s.size(), a); };
   d.AddMember("class", "livehd.placement.chunk_results", a).AddMember("design", str(design), a).AddMember("id", "occupancy", a);
   rapidjson::Value chunks(rapidjson::kArrayType), members(rapidjson::kArrayType);
   for (const auto& c : rows) {
@@ -113,9 +111,7 @@ rapidjson::Document Chunk_measure::record(const std::string& design) const {
   }
   for (const auto& [id, c] : colors) {
     rapidjson::Value v(rapidjson::kObjectType);
-    v.AddMember("id", str(id), a)
-        .AddMember("outside_home_dbu2", c.area - c.in_home, a)
-        .AddMember("slot_fill", c.in_slot / area(c.slot), a);
+    v.AddMember("id", str(id), a).AddMember("outside_home_dbu2", c.area - c.in_home, a).AddMember("slot_fill", c.in_slot / area(c.slot), a);
     members.PushBack(v, a);
   }
   d.AddMember("chunks", chunks, a).AddMember("colors", members, a);

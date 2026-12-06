@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The `sim.*` option grammar shared by `lhd sim` and `lhd compile --emit-dir sim:` (what is left of the old

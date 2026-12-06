@@ -25,6 +25,6 @@ void read_session(Placement_session& session, const std::string& path);
 // The IO-resynthesis flow's own state after construction (samples, counters, the occurrence timing of the last
 // measured stage). The store it shares is persisted by the store itself (Io_store::save).
 std::string io_flow_state(const Io_timing_flow& flow);
-void        restore_io_flow(Io_timing_flow& flow, const std::string& state);
+void restore_io_flow(Io_timing_flow& flow, const std::string& state);
 }  // namespace checkpoint
 }  // namespace livehd::placement

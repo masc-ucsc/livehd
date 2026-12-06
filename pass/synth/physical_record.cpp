@@ -42,8 +42,8 @@ std::optional<uint32_t> cell_index(std::string_view leaf) {
   if (leaf.size() < 3 || leaf.front() != 'g') {
     return std::nullopt;
   }
-  uint32_t   index = 0;
-  const auto end   = std::from_chars(leaf.data() + 1, leaf.data() + leaf.size(), index);
+  uint32_t index = 0;
+  const auto end = std::from_chars(leaf.data() + 1, leaf.data() + leaf.size(), index);
   if (end.ec != std::errc{} || end.ptr == leaf.data() + 1 || end.ptr == leaf.data() + leaf.size() || *end.ptr != '_') {
     return std::nullopt;
   }
@@ -70,18 +70,18 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     }
     timing = sample.timing;
   }
-  const double ps  = fb.time_unit_ps;
-  const auto   um  = [&](int64_t dbu) { return static_cast<float>(static_cast<double>(dbu) / sample.dbu_per_um); };
-  const auto   per = [&](const timing::Feedback::Pin& pin) { return (pin.period > 0 ? pin.period : fb.clock_period) * ps; };
+  const double ps = fb.time_unit_ps;
+  const auto um = [&](int64_t dbu) { return static_cast<float>(static_cast<double>(dbu) / sample.dbu_per_um); };
+  const auto per = [&](const timing::Feedback::Pin& pin) { return (pin.period > 0 ? pin.period : fb.clock_period) * ps; };
 
   // One row per timing relation: its period and the least slack of the pins on it.
   std::map<float, float> relation;
-  const auto             relate = [&](const timing::Feedback::Pin& pin) {
+  const auto relate = [&](const timing::Feedback::Pin& pin) {
     if (pin.clock || !pin.slack || !std::isfinite(*pin.slack)) {
       return;
     }
-    const auto period      = static_cast<float>(per(pin));
-    const auto slack       = static_cast<float>(*pin.slack * ps);
+    const auto period = static_cast<float>(per(pin));
+    const auto slack = static_cast<float>(*pin.slack * ps);
     const auto [it, novel] = relation.try_emplace(period, slack);
     if (!novel) {
       it->second = std::min(it->second, slack);
@@ -126,25 +126,23 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
       cell.net = n;
     }
     for (const auto& node : net.nodes) {
-      if (!node.pin.empty() && !node.pin.bare() && node.pin != net.driver
-          && sample.region_of(node.pin.instance().view()).module.empty()) {
+      if (!node.pin.empty() && !node.pin.bare() && node.pin != net.driver && sample.region_of(node.pin.instance().view()).module.empty()) {
         ++added[node.pin.instance().view()].inputs;
       }
     }
   }
   // The wire length of a net with the trees of added cells behind it.
   const auto tree = [&](const physical::Rc_net& first) {
-    float                                total = 0;
+    float total = 0;
     std::vector<const physical::Rc_net*> pending{&first};
     for (size_t visited = 0; visited < pending.size() && visited < 4096; ++visited) {
-      const auto& net  = *pending[visited];
-      total           += static_cast<float>(net.wire_length_um);
+      const auto& net = *pending[visited];
+      total += static_cast<float>(net.wire_length_um);
       for (const auto& node : net.nodes) {
         if (node.pin.empty() || node.pin.bare() || node.pin == net.driver) {
           continue;
         }
-        if (const auto cell = added.find(node.pin.instance().view());
-            cell != added.end() && cell->second.inputs == 1 && cell->second.driven == 1) {
+        if (const auto cell = added.find(node.pin.instance().view()); cell != added.end() && cell->second.inputs == 1 && cell->second.driven == 1) {
           pending.push_back(&rc.nets[cell->second.net]);
         }
       }
@@ -155,14 +153,14 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
   absl::flat_hash_map<std::string_view, uint32_t> driven_net;  // by driver instance: one net it drives
 
   struct Occurrence {
-    std::vector<Root>                                        roots;
+    std::vector<Root> roots;
     std::map<std::string, std::array<float, 3>, std::less<>> state;
-    float                                                    slack = std::numeric_limits<float>::infinity();
+    float slack = std::numeric_limits<float>::infinity();
   };
-  timing::fast::Elmore                 wire_solver;
-  std::vector<float>                   caps;
+  timing::fast::Elmore wire_solver;
+  std::vector<float> caps;
   std::vector<timing::fast::Wire_edge> edges;
-  const auto                           worst_wire = [&](const physical::Rc_net& net) {
+  const auto worst_wire = [&](const physical::Rc_net& net) {
     uint32_t driver = UINT32_MAX;
     caps.clear();
     edges.clear();
@@ -196,7 +194,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
   // Resolve a port's cell using that occurrence and its original body name.
   std::map<std::pair<std::string_view, std::string_view>, absl::flat_hash_map<std::string_view, std::string_view>> physical_cells;
   for (const auto& cell : rc.cells) {
-    const auto name  = cell.name.view();
+    const auto name = cell.name.view();
     const auto owner = sample.region_of(name);
     if (owner.occurrence) {
       physical_cells[{owner.module, *owner.occurrence}].emplace(owner.cell, name);
@@ -208,14 +206,13 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     }
     const auto instance = net.driver.instance().view();
     driven_net.try_emplace(instance, static_cast<uint32_t>(&net - rc.nets.data()));
-    const auto owner  = sample.region_of(instance);
+    const auto owner = sample.region_of(instance);
     const auto region = owner.module.empty() ? regions.end() : regions.find(owner.module);
     if (region == regions.end() || (!owner.occurrence && !instance.ends_with(owner.cell))) {
       continue;
     }
-    const auto path = owner.occurrence ? *owner.occurrence
-                                       : instance.substr(0, instance.size() - owner.cell.size());  // of the instance of the region
-    float      wire = 0;
+    const auto path = owner.occurrence ? *owner.occurrence : instance.substr(0, instance.size() - owner.cell.size());  // of the instance of the region
+    float wire = 0;
     for (const auto& node : net.nodes) {
       wire += static_cast<float>(node.capacitance_ff);
     }
@@ -228,21 +225,21 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
       continue;
     }
     const auto index = cell_index(owner.cell);
-    const auto at    = cell_at.find(instance);
+    const auto at = cell_at.find(instance);
     if (!index || *index >= region->second.cover.size() || region->second.cover[*index] == kNoRoot || at == cell_at.end()) {
       continue;
     }
     Root root;
     root.literal = region->second.cover[*index];
-    root.x_um    = um(rc.cells[at->second].x);
-    root.y_um    = um(rc.cells[at->second].y);
-    root.net_um  = length;
+    root.x_um = um(rc.cells[at->second].x);
+    root.y_um = um(rc.cells[at->second].y);
+    root.net_um = length;
     root.wire_ff = wire;
     root.wire_delay_ps = worst_wire(net);
     root.tree_um = tree(net);
     if (const auto* pin = fb.find_label(net.driver)) {
-      root.load_ff   = static_cast<float>(pin->load_ff.value_or(0));
-      root.slew_ps   = static_cast<float>(pin->slew.value_or(0) * ps);
+      root.load_ff = static_cast<float>(pin->load_ff.value_or(0));
+      root.slew_ps = static_cast<float>(pin->slew.value_or(0) * ps);
       root.period_ps = static_cast<float>(per(*pin));
       if (pin->slack && std::isfinite(*pin->slack)) {
         root.slack_ps = static_cast<float>(*pin->slack * ps);
@@ -262,32 +259,31 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     if (!time || !std::isfinite(*time)) {
       return;
     }
-    port.time_ps   = static_cast<float>(*time * ps);
-    port.slack_ps  = static_cast<float>(*pin->slack * ps);
+    port.time_ps = static_cast<float>(*time * ps);
+    port.slack_ps = static_cast<float>(*pin->slack * ps);
     port.period_ps = static_cast<float>(per(*pin));
   };
   // The kept instance of every region, and the pins its input ports are looked up by.
   struct Wanted {
-    Region*          region;
+    Region* region;
     std::string_view port;
   };
   absl::flat_hash_map<std::string, std::vector<Wanted>> wanted;  // by the label of a cell pin an input port enters by
   for (auto& [module, occurrences] : seen) {
-    auto&      region   = regions.find(module)->second;
-    const auto kept     = std::min_element(occurrences.begin(), occurrences.end(), [](const auto& a, const auto& b) {
+    auto& region = regions.find(module)->second;
+    const auto kept = std::min_element(occurrences.begin(), occurrences.end(), [](const auto& a, const auto& b) {
       return a.second.slack < b.second.slack;  // the map order breaks a tie
     });
-    region.stage        = sample.stage;
-    region.occurrences  = static_cast<uint32_t>(occurrences.size());
-    region.roots        = std::move(kept->second.roots);
-    region.state        = std::move(kept->second.state);
-    harvest.state      += static_cast<uint32_t>(region.state.size());
+    region.stage = sample.stage;
+    region.occurrences = static_cast<uint32_t>(occurrences.size());
+    region.roots = std::move(kept->second.roots);
+    region.state = std::move(kept->second.state);
+    harvest.state += static_cast<uint32_t>(region.state.size());
     region.ports.clear();
     std::sort(region.roots.begin(), region.roots.end(), [](const Root& a, const Root& b) { return a.literal < b.literal; });
     // Two cells on one literal (a cell the flow added under a mapped name): the first one stands.
-    region.roots.erase(
-        std::unique(region.roots.begin(), region.roots.end(), [](const Root& a, const Root& b) { return a.literal == b.literal; }),
-        region.roots.end());
+    region.roots.erase(std::unique(region.roots.begin(), region.roots.end(), [](const Root& a, const Root& b) { return a.literal == b.literal; }),
+                       region.roots.end());
     double wire = 0;
     for (const auto& root : region.roots) {
       wire += root.wire_ff;
@@ -295,7 +291,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     region.wire_ff = region.roots.empty() ? 0 : static_cast<float>(wire / static_cast<double>(region.roots.size()));
     ++harvest.regions;
     harvest.occurrences += region.occurrences;
-    harvest.roots       += static_cast<uint32_t>(region.roots.size());
+    harvest.roots += static_cast<uint32_t>(region.roots.size());
     if (const auto ports = sample.ports.find(module); ports != sample.ports.end()) {
       for (const auto& port : ports->second) {
         std::string cell;
@@ -312,7 +308,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
           wanted[cell + ":" + port.pin].push_back({&region, port.name});
         } else if (const auto at = cell_at.find(cell); at != cell_at.end()) {
           auto& bit = region.ports[port.name];
-          bit       = {um(rc.cells[at->second].x), um(rc.cells[at->second].y)};
+          bit = {um(rc.cells[at->second].x), um(rc.cells[at->second].y)};
           if (const auto net = driven_net.find(cell); net != driven_net.end()) {
             timed(bit, fb.find_label(rc.nets[net->second].driver), true);
           }
@@ -370,14 +366,14 @@ bool Physical_record::mapped(const std::string& module, std::string structure, s
     region.roots.clear();  // named by the literals of the other structure
   }
   region.structure = std::move(structure);
-  region.cover     = std::move(cover);
+  region.cover = std::move(cover);
   return true;
 }
 
 float Physical_record::score(float slack_ps, float period_ps, double window_percent) const {
   // The relation of the root, and the worst normalized violation of the design (Engine::criticality_pass).
   const Relation* relation = nullptr;
-  float           worst    = 0;
+  float worst = 0;
   for (const auto& row : relations) {
     if (row.period_ps <= 0) {
       continue;
@@ -400,13 +396,12 @@ const Physical_record::Root* Physical_record::find(std::string_view module, std:
     return nullptr;
   }
   const auto& roots = found->second.roots;
-  const auto  at
-      = std::lower_bound(roots.begin(), roots.end(), literal, [](const Root& root, uint32_t l) { return root.literal < l; });
+  const auto at = std::lower_bound(roots.begin(), roots.end(), literal, [](const Root& root, uint32_t l) { return root.literal < l; });
   return at != roots.end() && at->literal == literal ? &*at : nullptr;
 }
 
 std::string Physical_record::text() const {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.SetMaxDecimalPlaces(3);
   w.StartObject();
@@ -448,8 +443,7 @@ std::string Physical_record::text() const {
     for (const auto& root : region.roots) {
       w.StartArray();
       w.Uint(root.literal);
-      for (const auto value :
-           {root.x_um, root.y_um, root.load_ff, root.slew_ps, root.period_ps, root.net_um, root.wire_ff, root.tree_um}) {
+      for (const auto value : {root.x_um, root.y_um, root.load_ff, root.slew_ps, root.period_ps, root.net_um, root.wire_ff, root.tree_um}) {
         w.Double(value);
       }
       if (std::isfinite(root.slack_ps)) {
@@ -503,8 +497,8 @@ Physical_record Physical_record::parse(std::string_view text) {
   rapidjson::Document d;
   d.Parse(text.data(), text.size());
   require(!d.HasParseError() && d.IsObject() && d.HasMember("schema") && d["schema"].IsInt() && d["schema"].GetInt() == 1);
-  require(d.HasMember("timing") && d["timing"].IsString() && d.HasMember("relations") && d["relations"].IsArray()
-          && d.HasMember("regions") && d["regions"].IsObject());
+  require(d.HasMember("timing") && d["timing"].IsString() && d.HasMember("relations") && d["relations"].IsArray() && d.HasMember("regions")
+          && d["regions"].IsObject());
   Physical_record record;
   record.timing = d["timing"].GetString();
   for (const auto& row : d["relations"].GetArray()) {
@@ -513,12 +507,12 @@ Physical_record Physical_record::parse(std::string_view text) {
   }
   for (const auto& member : d["regions"].GetObject()) {
     const auto& v = member.value;
-    require(v.IsObject() && v.HasMember("structure") && v["structure"].IsString() && v.HasMember("cover") && v["cover"].IsArray()
-            && v.HasMember("stage") && v["stage"].IsString() && v.HasMember("occurrences") && v["occurrences"].IsUint()
-            && v.HasMember("roots") && v["roots"].IsArray() && v.HasMember("ports") && v["ports"].IsObject());
-    auto& region       = record.regions[member.name.GetString()];
-    region.structure   = v["structure"].GetString();
-    region.stage       = v["stage"].GetString();
+    require(v.IsObject() && v.HasMember("structure") && v["structure"].IsString() && v.HasMember("cover") && v["cover"].IsArray() && v.HasMember("stage")
+            && v["stage"].IsString() && v.HasMember("occurrences") && v["occurrences"].IsUint() && v.HasMember("roots") && v["roots"].IsArray()
+            && v.HasMember("ports") && v["ports"].IsObject());
+    auto& region = record.regions[member.name.GetString()];
+    region.structure = v["structure"].GetString();
+    region.stage = v["stage"].GetString();
     region.occurrences = v["occurrences"].GetUint();
     require(v.HasMember("wire") && v["wire"].IsNumber());
     region.wire_ff = number(v["wire"]);
@@ -529,15 +523,15 @@ Physical_record Physical_record::parse(std::string_view text) {
     for (const auto& row : v["roots"].GetArray()) {
       require(row.IsArray() && (row.Size() == 9 || row.Size() == 10) && row[0].IsUint());
       Root root;
-      root.literal   = row[0].GetUint();
-      root.x_um      = number(row[1]);
-      root.y_um      = number(row[2]);
-      root.load_ff   = number(row[3]);
-      root.slew_ps   = number(row[4]);
+      root.literal = row[0].GetUint();
+      root.x_um = number(row[1]);
+      root.y_um = number(row[2]);
+      root.load_ff = number(row[3]);
+      root.slew_ps = number(row[4]);
       root.period_ps = number(row[5]);
-      root.net_um    = number(row[6]);
-      root.wire_ff   = number(row[7]);
-      root.tree_um   = number(row[8]);
+      root.net_um = number(row[6]);
+      root.wire_ff = number(row[7]);
+      root.tree_um = number(row[8]);
       if (row.Size() == 10) {
         root.slack_ps = number(row[9]);
       }
@@ -555,11 +549,11 @@ Physical_record Physical_record::parse(std::string_view text) {
     for (const auto& port : v["ports"].GetObject()) {
       require(port.value.IsArray() && (port.value.Size() == 2 || port.value.Size() == 5));
       auto& at = region.ports[port.name.GetString()];
-      at       = {number(port.value[0]), number(port.value[1])};
+      at = {number(port.value[0]), number(port.value[1])};
       if (port.value.Size() == 5) {
         at.period_ps = number(port.value[2]);
-        at.time_ps   = number(port.value[3]);
-        at.slack_ps  = number(port.value[4]);
+        at.time_ps = number(port.value[3]);
+        at.slack_ps = number(port.value[4]);
       }
     }
     require(v.HasMember("state") && v["state"].IsObject());
@@ -627,7 +621,7 @@ std::optional<std::string> input_bit(const hhds::Pin_class& driver) {
 
 std::vector<Physical_sample::Port> region_ports(hhds::Graph& body) {
   std::vector<Physical_sample::Port> ports;
-  const auto                         driven = [&](const hhds::Pin_class& driver, std::string name) {
+  const auto driven = [&](const hhds::Pin_class& driver, std::string name) {
     if (!driver.is_invalid() && !driver.is_const() && is_cell(driver.get_master_node())) {
       ports.push_back({std::move(name), true, std::string(driver.get_master_node().get_name()), {}});
     }
@@ -668,8 +662,7 @@ std::vector<Physical_sample::Port> region_ports(hhds::Graph& body) {
       if (sink.is_invalid() || sink.get_driver_pins().empty() || sink.get_driver_pins().front().is_const()) {
         continue;
       }
-      if (auto name = input_bit(sink.get_driver_pins().front());
-          name && entered.insert(*name).second) {  // one cell stands for the bit
+      if (auto name = input_bit(sink.get_driver_pins().front()); name && entered.insert(*name).second) {  // one cell stands for the bit
         ports.push_back({std::move(*name), false, std::string(node.get_name()), std::string(decl.name)});
       }
     }

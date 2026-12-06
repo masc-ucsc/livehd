@@ -19,10 +19,10 @@ TEST(IoResynth, StageIdentityAndColdMapRules) {
   const auto directory = std::string(std::getenv("TEST_TMPDIR")) + "/io_store";
   std::filesystem::remove_all(directory);
   Io_environment env;
-  env.inputs["a[0]"]         = 120;
-  env.required["y[0]"]       = 800;
+  env.inputs["a[0]"] = 120;
+  env.required["y[0]"] = 800;
   env.wire.capacitance_ff_um = .2;
-  env.wire.length_um         = {
+  env.wire.length_um = {
       {1, 10},
       {3, 40}
   };
@@ -61,10 +61,10 @@ TEST(IoResynth, TimerChangeInvalidatesMeasuredTimingButPreservesMappingConstrain
   const auto directory = std::string(std::getenv("TEST_TMPDIR")) + "/io_timer_identity";
   std::filesystem::remove_all(directory);
   Io_environment env;
-  env.inputs["a[0]"]         = 120;
-  env.required["y[0]"]       = 800;
+  env.inputs["a[0]"] = 120;
+  env.required["y[0]"] = 800;
   env.wire.capacitance_ff_um = .2;
-  env.wire.length_um[1]      = 10;
+  env.wire.length_um[1] = 10;
   {
     Io_store old(directory, 1000, true, "timer-A");
     old.record("c1", "body", "final", env);
@@ -76,7 +76,7 @@ TEST(IoResynth, TimerChangeInvalidatesMeasuredTimingButPreservesMappingConstrain
     EXPECT_EQ(same.rows.at("c1").stage, "final");
   }
   {
-    Io_store    next(directory, 1000, true, "timer-B");
+    Io_store next(directory, 1000, true, "timer-B");
     const auto& row = next.rows.at("c1");
     EXPECT_EQ(row.used.inputs.at("a[0]"), 120);
     EXPECT_TRUE(row.placed.inputs.empty());
@@ -97,7 +97,7 @@ TEST(IoResynth, EnvironmentIncludesWireLoadAndPortIdentity) {
   b = a;
   EXPECT_EQ(environment_identity(a), environment_identity(b));
   b.wire.capacitance_ff_um = 1;
-  b.wire.length_um[1]      = 10;
+  b.wire.length_um[1] = 10;
   EXPECT_NE(environment_identity(a), environment_identity(b));
 }
 TEST(IoResynth, FailedTargetsSurvivePlacementAndReloadButNotNewBodies) {
@@ -146,7 +146,7 @@ TEST(IoResynth, DisabledPersistenceNeitherReadsNorWrites) {
   transient.record("c", "body", "final", env);
   transient.save();
   std::ifstream input(path);
-  std::string   contents;
+  std::string contents;
   input >> contents;
   EXPECT_EQ(contents, "corrupt");
   EXPECT_FALSE(std::filesystem::exists(directory + "/wire_load.json"));
@@ -155,7 +155,7 @@ TEST(IoResynth, TargetMarginAbsorbsSmallTimingChangesAcrossRuns) {
   const auto directory = std::string(std::getenv("TEST_TMPDIR")) + "/io_target_margin";
   std::filesystem::remove_all(directory);
   Io_environment env;
-  env.inputs["a[0]"]   = 200;
+  env.inputs["a[0]"] = 200;
   env.required["y[0]"] = 800;
   {
     Io_store store(directory, 1000, true, "timer-A");
@@ -166,13 +166,13 @@ TEST(IoResynth, TargetMarginAbsorbsSmallTimingChangesAcrossRuns) {
   }
   Io_store warm(directory, 1000, true, "timer-A");
   EXPECT_TRUE(warm.target_covered("c1", "body", 1000, env));
-  auto shifted              = env;
-  shifted.inputs["a[0]"]   += 20;
+  auto shifted = env;
+  shifted.inputs["a[0]"] += 20;
   shifted.required["y[0]"] -= 20;
   EXPECT_TRUE(warm.target_covered("c1", "body", 1000, shifted));
   shifted.inputs["a[0]"] += 70;
   EXPECT_FALSE(warm.target_covered("c1", "body", 1000, shifted));
-  shifted                   = env;
+  shifted = env;
   shifted.required["y[0]"] -= 20;
   EXPECT_TRUE(warm.target_covered("c1", "body", 980, shifted));
   shifted.required["y[0]"] -= 90;

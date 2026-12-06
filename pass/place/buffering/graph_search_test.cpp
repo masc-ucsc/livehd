@@ -13,27 +13,21 @@ namespace m = livehd::liberty::timing;
 namespace {
 m::Table table(double base, double slew, double cap) {
   return {
-      m::Variable::input_slew,
-      m::Variable::output_load,
-      {0, 128},
-      {0, 128},
-      {base, base + 128 * cap, base + 128 * slew, base + 128 * (slew + cap)}
+      m::Variable::input_slew, m::Variable::output_load, {0, 128},
+        {0, 128},
+        {base, base + 128 * cap, base + 128 * slew, base + 128 * (slew + cap)}
   };
 }
 void cell(m::Library& lib, std::string name, double cin, double d, double cap, double slew) {
-  lib.cells.emplace(name,
-                    b::test_fixture::buffer_cell(name,
-                                                 {cin, cin + 1},
-                                                 100,
-                                                 {table(d, .125, cap), table(d + 1, .125, cap)},
-                                                 {table(slew, .0625, cap), table(slew + 1, .0625, cap)}));
+  lib.cells.emplace(name, b::test_fixture::buffer_cell(name, {cin, cin + 1}, 100, {table(d, .125, cap), table(d + 1, .125, cap)},
+                                                       {table(slew, .0625, cap), table(slew + 1, .0625, cap)}));
 }
 struct Fixture {
-  m::Library                               lib;
-  b::Context                               context;
-  b::Visibility_graph                      graph;
+  m::Library lib;
+  b::Context context;
+  b::Visibility_graph graph;
   std::vector<std::vector<b::Tree_option>> options;
-  b::Site_reservations                     sites{
+  b::Site_reservations sites{
       b::build_legal_sites({{"lo", {0, 0, 100, 10}, 1}, {"hi", {0, 10, 100, 20}, 1}},
       {}
       )
@@ -72,57 +66,48 @@ struct Fixture {
       graph.terminals.push_back(v);
     }
     context.driver = {
-        "d",
-        {"D", "A", "Y"},
-        {1, .5},
-        {10, 20},
-        {3, 7}
+        "d", {"D", "A", "Y"},
+         {1, .5},
+         {10, 20},
+         {3, 7}
     };
-    context.core                    = {0, 0, 10, 2};
-    context.capacity["gap"]         = 10;
+    context.core = {0, 0, 10, 2};
+    context.capacity["gap"] = 10;
     context.normalization_period_ps = 128;
     for (size_t s = 1; s < graph.terminals.size(); ++s) {
       auto p = graph.vertices[graph.terminals[s]];
       context.sinks.push_back({
-          "s" + std::to_string(s),
-          "S",
-          "A",
-          {double(p.x) / 10, double(p.y) / 10},
-          {             100,              120},
-          {     .5 / fanout,      .5 / fanout}
+          "s" + std::to_string(s), "S", "A", {double(p.x) / 10, double(p.y) / 10},
+               {             100,              120},
+               {     .5 / fanout,      .5 / fanout}
       });
     }
     options.resize(graph.vertices.size());
     for (size_t v : std::vector<size_t>{1, 3}) {
-      auto         p = graph.vertices[v];
+      auto p = graph.vertices[v];
       const double x = double(p.x) / 10, y = double(p.y) / 10;
       for (size_t type = 1; type <= 2; ++type) {
         b::Buffer buffer{
-            "b" + std::to_string(v),
-            {"B" + std::to_string(type), "A", "Y"},
-            {x, y},
-            {x, y},
-            {x, y - .1, x + .1, y + .1},
-            true,
-            {{"gap", type}}
+            "b" + std::to_string(v), {"B" + std::to_string(type), "A", "Y"},
+               {x, y},
+               {x, y},
+               {x, y - .1, x + .1, y + .1},
+               true, {{"gap", type}}
         };
         options[v].push_back({
-            buffer,
-            {p.y == 5 ? "lo" : "hi", uint64_t(p.x), 1},
-            true
+            buffer, {p.y == 5 ? "lo" : "hi", uint64_t(p.x), 1},
+             true
         });
       }
     }
-    settings.tree.dbu_per_um          = 10;
-    settings.tree.max_seconds         = 10;
-    settings.max_seconds              = 10;
-    settings.max_states               = 100000;
+    settings.tree.dbu_per_um = 10;
+    settings.tree.max_seconds = 10;
+    settings.max_seconds = 10;
+    settings.max_states = 100000;
     settings.max_state_vertex_entries = 1000000;
-    settings.max_transitions          = 1000000;
+    settings.max_transitions = 1000000;
   }
-  b::Graph_search_result search() const {
-    return b::search_graph(lib, context, graph, options, {0, 0, 0, 0}, sites, "net", settings);
-  }
+  b::Graph_search_result search() const { return b::search_graph(lib, context, graph, options, {0, 0, 0, 0}, sites, "net", settings); }
 };
 // Independent exhaustive EDGE-SUBSET oracle, not extension/merge recurrence.
 std::set<std::vector<size_t>> oracle_topologies(const b::Visibility_graph& graph) {
@@ -136,7 +121,7 @@ std::set<std::vector<size_t>> oracle_topologies(const b::Visibility_graph& graph
       }
       return v;
     };
-    bool                cycle = false;
+    bool cycle = false;
     std::vector<size_t> edges;
     for (size_t e = 0; e < graph.edges.size(); ++e) {
       if (mask & (uint64_t{1} << e)) {
@@ -155,7 +140,7 @@ std::set<std::vector<size_t>> oracle_topologies(const b::Visibility_graph& graph
     if (cycle) {
       continue;
     }
-    const auto root      = graph.terminals[0];
+    const auto root = graph.terminals[0];
     const auto component = find(root);
     if (std::any_of(graph.terminals.begin(), graph.terminals.end(), [&](size_t v) { return find(v) != component; })) {
       continue;
@@ -176,14 +161,14 @@ std::set<std::vector<size_t>> oracle_topologies(const b::Visibility_graph& graph
   return out;
 }
 b::Routing_tree oracle_tree(const Fixture& fixture, const std::vector<size_t>& edges) {
-  const auto&                      graph = fixture.graph;
+  const auto& graph = fixture.graph;
   std::vector<std::vector<size_t>> adj(graph.vertices.size());
   for (auto e : edges) {
     auto x = graph.edges[e];
     adj[x.a].push_back(x.b);
     adj[x.b].push_back(x.a);
   }
-  b::Routing_tree     tree;
+  b::Routing_tree tree;
   std::vector<size_t> order{graph.terminals[0]}, index(graph.vertices.size(), 10000);
   index[order[0]] = 0;
   for (size_t i = 0; i < order.size(); ++i) {
@@ -210,11 +195,11 @@ b::Routing_tree oracle_tree(const Fixture& fixture, const std::vector<size_t>& e
 std::vector<b::Tree_solution> exhaustive_candidates(const Fixture& fixture, const std::set<std::vector<size_t>>& topologies) {
   std::vector<b::Tree_solution> all;
   for (const auto& edges : topologies) {
-    auto                tree = oracle_tree(fixture, edges);
+    auto tree = oracle_tree(fixture, edges);
     std::vector<size_t> choices(tree.vertices.size());
     for (;;) {
       auto candidate = b::expand_tree(fixture.context, tree, choices);
-      auto timing    = b::evaluate(fixture.lib, fixture.context, candidate);
+      auto timing = b::evaluate(fixture.lib, fixture.context, candidate);
       if (timing.feasible()) {
         b::Tree_solution solution{choices, std::move(candidate), std::move(timing), {}, {}};
         for (size_t v = 0; v < choices.size(); ++v) {
@@ -222,12 +207,10 @@ std::vector<b::Tree_solution> exhaustive_candidates(const Fixture& fixture, cons
             solution.sites.push_back(tree.vertices[v].options[choices[v] - 1].site);
           }
         }
-        std::sort(solution.sites.begin(), solution.sites.end(), [](auto a, auto b) {
-          return a.row == b.row ? a.first < b.first : a.row < b.row;
-        });
+        std::sort(solution.sites.begin(), solution.sites.end(), [](auto a, auto b) { return a.row == b.row ? a.first < b.first : a.row < b.row; });
         for (unsigned t = 0; t < 2; ++t) {
           if (solution.timing.root_required_ps[t]) {
-            double margin                  = *solution.timing.root_required_ps[t] - fixture.context.driver.input_arrival_ps[t];
+            double margin = *solution.timing.root_required_ps[t] - fixture.context.driver.input_arrival_ps[t];
             solution.worst_input_margin_ps = std::min(solution.worst_input_margin_ps.value_or(margin), margin);
           }
         }
@@ -257,7 +240,7 @@ bool equivalent(const b::Tree_solution& a, const b::Tree_solution& b, const b::C
 TEST(BufferGraphSearch, FanoutOneThroughFourEnumeratesEveryOracleTree) {
   for (size_t fanout = 1; fanout <= 4; ++fanout) {
     Fixture f(fanout);
-    auto    result = f.search();
+    auto result = f.search();
     ASSERT_EQ(result.status, b::Graph_search_status::complete) << fanout;
     EXPECT_TRUE(result.topology_space_exhausted);
     std::set<std::vector<size_t>> actual;
@@ -274,14 +257,12 @@ TEST(BufferGraphSearch, FanoutOneThroughFourEnumeratesEveryOracleTree) {
 TEST(BufferGraphSearch, CompleteElectricalFrontierMatchesAllTreesAndCellChoices) {
   for (size_t fanout = 1; fanout <= 4; ++fanout) {
     Fixture f(fanout);
-    auto    result = f.search();
+    auto result = f.search();
     ASSERT_EQ(result.status, b::Graph_search_status::complete);
-    auto                          all = exhaustive_candidates(f, oracle_topologies(f.graph));
+    auto all = exhaustive_candidates(f, oracle_topologies(f.graph));
     std::vector<b::Tree_solution> oracle;
     for (auto& candidate : all) {
-      if (std::any_of(oracle.begin(), oracle.end(), [&](const auto& old) {
-            return b::dominates_tree_solution(old, candidate, f.context);
-          })) {
+      if (std::any_of(oracle.begin(), oracle.end(), [&](const auto& old) { return b::dominates_tree_solution(old, candidate, f.context); })) {
         continue;
       }
       std::erase_if(oracle, [&](const auto& old) { return b::dominates_tree_solution(candidate, old, f.context); });
@@ -323,7 +304,7 @@ TEST(BufferGraphSearch, StateAndTopologyBudgetsKeepSeedWithoutClaimingOptimum) {
   }
   Fixture f;
   f.settings.max_topologies = 0;
-  auto result               = f.search();
+  auto result = f.search();
   EXPECT_EQ(result.status, b::Graph_search_status::budget_exhausted);
   EXPECT_FALSE(result.best);
 }
@@ -357,7 +338,7 @@ TEST(BufferGraphSearch, MissingModelsCannotProveInfeasibility) {
   EXPECT_FALSE(result.best);
   EXPECT_GT(result.unsupported, 0);
   f.settings.max_states = 0;
-  result                = f.search();
+  result = f.search();
   EXPECT_EQ(result.status, b::Graph_search_status::budget_exhausted);
   EXPECT_FALSE(result.topology_space_exhausted);
 }
@@ -373,11 +354,11 @@ TEST(BufferGraphSearch, DisconnectedGeometryIsSeparateFromSearchExhaustion) {
 }
 TEST(BufferGraphSearch, CoincidentOriginalSinksAndDriverKeepTheirLoads) {
   Fixture f(3);
-  f.graph.terminals           = {0, 0, 5, 5};
+  f.graph.terminals = {0, 0, 5, 5};
   f.context.sinks[0].position = f.context.driver.output;
   f.context.sinks[1].position = {3, 1.5};
   f.context.sinks[2].position = {3, 1.5};
-  auto result                 = f.search();
+  auto result = f.search();
   ASSERT_EQ(result.status, b::Graph_search_status::complete);
   ASSERT_TRUE(result.best);
   std::set<std::vector<size_t>> actual;
@@ -392,13 +373,13 @@ TEST(BufferGraphSearch, CoincidentOriginalSinksAndDriverKeepTheirLoads) {
 TEST(BufferGraphSearch, ShortNetPolicyOnlyRetainsAnElectricallyFeasibleUnbufferedTree) {
   Fixture f;
   f.settings.tree.prefer_unbuffered_if_feasible = true;
-  auto result                                   = f.search();
+  auto result = f.search();
   EXPECT_EQ(result.status, b::Graph_search_status::unbuffered_retained);
   ASSERT_TRUE(result.best);
   EXPECT_TRUE(result.best->solution.candidate.buffers.empty());
   EXPECT_FALSE(result.topology_space_exhausted);
   f.lib.cells.at("D").pins.at("Y").max_capacitance_ff = 2;
-  result                                              = f.search();
+  result = f.search();
   EXPECT_NE(result.status, b::Graph_search_status::unbuffered_retained);
   ASSERT_TRUE(result.best);
   EXPECT_FALSE(result.best->solution.candidate.buffers.empty());
@@ -436,7 +417,7 @@ TEST(BufferGraphSearch, InvalidIdentityGraphAndFanoutBoundsAreRejected) {
   f = Fixture{};
   f.graph.edges.push_back(f.graph.edges[0]);
   EXPECT_THROW(f.search(), std::invalid_argument);
-  f                     = Fixture{};
+  f = Fixture{};
   f.settings.max_fanout = 0;
   EXPECT_THROW(f.search(), std::invalid_argument);
   f = Fixture{};
@@ -466,15 +447,14 @@ TEST(BufferGraphSearch, NativeTimingCanImproveOnTheShortestPathSeedBySharingWire
   }
   f.graph.terminals = {0, 5, 7};
   f.options.assign(9, {});
-  f.context.core.yh           = 3;
+  f.context.core.yh = 3;
   f.context.sinks[0].position = {3, 1.5};
   f.context.sinks[1].position = {2, 2.5};
   const std::array<double, 4> rc{0, 1, 0, 1};
-  auto                        seed = b::shortest_path_tree(f.graph, 10, rc);
+  auto seed = b::shortest_path_tree(f.graph, 10, rc);
   ASSERT_TRUE(seed.tree);
   EXPECT_EQ(seed.length_dbu, 50);
-  auto direct
-      = b::evaluate(f.lib, f.context, b::expand_tree(f.context, *seed.tree, std::vector<size_t>(seed.tree->vertices.size())));
+  auto direct = b::evaluate(f.lib, f.context, b::expand_tree(f.context, *seed.tree, std::vector<size_t>(seed.tree->vertices.size())));
   ASSERT_TRUE(direct.feasible());
   auto result = b::search_graph(f.lib, f.context, f.graph, f.options, rc, f.sites, "net", f.settings);
   ASSERT_EQ(result.status, b::Graph_search_status::complete);
@@ -500,7 +480,7 @@ TEST(BufferGraphSearch, ActualInputSlewChangesThePreferredDiscreteLibraryChoice)
   std::vector<std::vector<std::string>> choices;
   for (double slew : std::vector<double>{0, 128}) {
     f.context.driver.input_slew_ps = {slew, slew};
-    auto result                    = f.search();
+    auto result = f.search();
     ASSERT_EQ(result.status, b::Graph_search_status::complete);
     ASSERT_TRUE(result.best);
     std::vector<std::string> cells;

@@ -41,10 +41,10 @@
 namespace livehd::lec {
 
 enum class Phase : uint8_t {
-  Close_low  = 0,
-  Rise       = 1,
+  Close_low = 0,
+  Rise = 1,
   Close_high = 2,
-  Fall       = 3,
+  Fall = 3,
 };
 
 inline constexpr int kMicrosteps = 4;
@@ -62,35 +62,35 @@ inline constexpr int kMicrosteps = 4;
 // `steps` / `obs_a` / `obs_b`.
 
 struct Phase_endpoint {
-  Phase       phase            = Phase::Rise;
+  Phase phase = Phase::Rise;
   // A LATCH whose window is controlled by the root clock. Its gate is TIMING,
   // not data: the encoder must ABSORB it (commit unconditionally in the close
   // microstep, din = the transparent arm of tolg's hold mux) rather than AND it
   // into the enable. AND-ing it evaluates the clock as a free data input once
   // per microstep, which is the measured `always @(posedge 'hx)` failure M8 hit.
-  bool        clock_role_latch = false;
+  bool clock_role_latch = false;
   // A low-window preview latch behind an ordinary ICG can stay transparent
   // while the gate is off. When every reader is an ungated falling-edge flop,
   // forward its settled live data at that edge iff the held clock guard is
   // false, after any high-window latches have closed. This does not admit
   // primary or same-edge readers.
-  bool        forward_off_at_fall = false;
+  bool forward_off_at_fall = false;
   // A clock-role latch can also have an ordinary DATA enable in its window
   // (`if !clk && held_en`). Unlike an ICG guard, that value is consumed LIVE at
   // the same close microstep; sampling it into another state cut would insert
   // a full-period delay because sample and consume happen together.
-  bool        live_guard       = false;
+  bool live_guard = false;
   // An ALWAYS-TRANSPARENT latch: no enable pin at all (tolg wires none when the
   // reg is written on every path) or a constant-true one. Its window never
   // closes, so it stores nothing -- it is a COMBINATIONAL BUFFER, and cgen
   // already emits it as `always_comb` with a blocking assign. Encoding it as a
   // flop-with-enable would insert a full period of delay that the hardware does
   // not have.
-  bool        transparent      = false;
+  bool transparent = false;
   // Microstep the endpoint's clock guard is SAMPLED in (parity of the CELL, not
   // of the consumer): an ordinary gate samples before the root rise, an inverted
   // one before the root fall. One sample serves every consumer in the period.
-  Phase       guard_sample     = Phase::Close_low;
+  Phase guard_sample = Phase::Close_low;
   // Key of the guard cone, shared by every consumer of the same cell. Empty
   // when the endpoint's clock is ungated. Ordinary clock-gate consumers read a
   // sampled state cut; `live_guard` latch endpoints read the cone directly.
@@ -103,7 +103,7 @@ struct Phase_endpoint {
 struct Phase_plan {
   // A NAMED REFUSAL (`ok == false`) decides nothing: formal must fail closed,
   // unconditionally, exactly like an encoder refusal.
-  bool        ok = true;
+  bool ok = true;
   std::string error;
 
   // The 4-microstep schedule is REQUIRED. False means every endpoint commits at
@@ -121,24 +121,24 @@ struct Phase_plan {
   // Counts, for diagnostics and the schedule SIGNATURE that rides the verdict
   // cache key (a cached verdict computed under a different schedule is not a
   // verdict for this one).
-  int         n_flop_rise         = 0;
-  int         n_flop_fall         = 0;
-  int         n_latch_low         = 0;  // clock-role, closes before the rise
-  int         n_latch_high        = 0;  // clock-role, closes before the fall
-  int         n_latch_off_read      = 0;  // conditional live reads at fall while an ICG is off
-  int         n_latch_window_guards = 0;  // live data qualifiers alongside sampled clock guards
-  int         n_latch_data        = 0;  // data-gated: ordinary tick semantics, rise batch
-  int         n_latch_transparent = 0;  // always-open: a combinational buffer, not state
-  int         n_mem_rise          = 0;
-  int         n_mem_fall          = 0;
-  int         n_guards            = 0;  // distinct sampled clock guards
-  int         n_guard_low         = 0;  // ...of those, sampled before the RISE (ordinary gate)
-  int         n_guard_high        = 0;  // ...sampled before the FALL (the active-low gate flavour)
-  int         n_roots             = 0;  // distinct clock roots any endpoint commits on
-  std::string root_clock;               // the resolved root clock net name ("" = implicit)
+  int n_flop_rise = 0;
+  int n_flop_fall = 0;
+  int n_latch_low = 0;            // clock-role, closes before the rise
+  int n_latch_high = 0;           // clock-role, closes before the fall
+  int n_latch_off_read = 0;       // conditional live reads at fall while an ICG is off
+  int n_latch_window_guards = 0;  // live data qualifiers alongside sampled clock guards
+  int n_latch_data = 0;           // data-gated: ordinary tick semantics, rise batch
+  int n_latch_transparent = 0;    // always-open: a combinational buffer, not state
+  int n_mem_rise = 0;
+  int n_mem_fall = 0;
+  int n_guards = 0;        // distinct sampled clock guards
+  int n_guard_low = 0;     // ...of those, sampled before the RISE (ordinary gate)
+  int n_guard_high = 0;    // ...sampled before the FALL (the active-low gate flavour)
+  int n_roots = 0;         // distinct clock roots any endpoint commits on
+  std::string root_clock;  // the resolved root clock net name ("" = implicit)
   // With ONE root that is a bit of a multi-bit input: which bit (root_clock is
   // then `bus` for bit 0, `bus[b]` otherwise). -1 = a scalar / implicit root.
-  int         root_bus_bit        = -1;
+  int root_bus_bit = -1;
 
   // The encoder needs the plan (latch cells it otherwise refuses, or a gate
   // chain it otherwise cannot canonicalize) even when there is no SUB-PERIOD

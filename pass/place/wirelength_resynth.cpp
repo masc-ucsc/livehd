@@ -7,8 +7,8 @@
 #include <unordered_map>
 
 #include "attrs.hpp"
-#include "memory_proxy.hpp"
 #include "graph_library_singleton.hpp"
+#include "memory_proxy.hpp"
 #include "node_util.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/stringbuffer.h"
@@ -25,17 +25,17 @@ namespace fs = std::filesystem;
 namespace gu = graph_util;
 struct Box {
   Point lo{INFINITY, INFINITY}, hi{-INFINITY, -INFINITY};
-  void  add(Point p) {
-    lo.first  = std::min(lo.first, p.first);
+  void add(Point p) {
+    lo.first = std::min(lo.first, p.first);
     lo.second = std::min(lo.second, p.second);
-    hi.first  = std::max(hi.first, p.first);
+    hi.first = std::max(hi.first, p.first);
     hi.second = std::max(hi.second, p.second);
   }
   double length() const { return hi.first < lo.first ? 0 : hi.first - lo.first + hi.second - lo.second; }
 };
 struct Geometry {
-  Box                                        bounds;
-  bool                                       complete = true;
+  Box bounds;
+  bool complete = true;
   std::vector<std::pair<std::string, Point>> pins;
 };
 using Nets = std::map<std::string, Geometry>;
@@ -50,7 +50,7 @@ Nets geometry(const Result& state, bool keep_pins = true) {
       const auto it = state.pin_locations.find(node.pin);
       if (it == state.pin_locations.end()) {
         g.complete = false;
-        g.bounds   = {};
+        g.bounds = {};
         g.pins.clear();
         break;
       }
@@ -83,21 +83,21 @@ Node_index named_nodes(hhds::Graph& graph) {
 }
 struct Local_cluster {
   std::vector<unsigned> members;
-  Box                   box;
-  Point                 center{};
+  Box box;
+  Point center{};
 };
 std::vector<Local_cluster> local_clusters(const std::vector<Point>& loads, unsigned fanout) {
   std::vector<unsigned> all(loads.size());
   std::iota(all.begin(), all.end(), 0);
   std::vector<std::vector<unsigned>> work{std::move(all)};
-  std::vector<Local_cluster>         clusters;
+  std::vector<Local_cluster> clusters;
   while (!work.empty()) {
     auto group = std::move(work.back());
     work.pop_back();
     Local_cluster c;
     for (auto i : group) {
       c.box.add(loads[i]);
-      c.center.first  += loads[i].first;
+      c.center.first += loads[i].first;
       c.center.second += loads[i].second;
     }
     if (group.size() > std::max(2U, fanout)) {
@@ -107,44 +107,44 @@ std::vector<Local_cluster> local_clusters(const std::vector<Point>& loads, unsig
       work.emplace_back(group.begin(), mid);
       continue;
     }
-    c.center.first  /= group.size();
+    c.center.first /= group.size();
     c.center.second /= group.size();
-    c.members        = std::move(group);
+    c.members = std::move(group);
     clusters.push_back(std::move(c));
   }
   return clusters;
 }
 struct Copy_branch {
-  Point                    center;
+  Point center;
   std::vector<std::string> sinks;
 };
 struct Candidate {
-  std::vector<Copy_branch>   branches;
-  std::string                driver;
-  bool                       duplicate = false;
+  std::vector<Copy_branch> branches;
+  std::string driver;
+  bool duplicate = false;
   std::optional<Wire_factor> factor;
-  std::optional<Wire_push>   push;
-  std::vector<std::string>   successor_names, copied_inputs;
-  Point                      divisor_center{}, intermediate_center{};
-  Point                      center{};
-  std::vector<std::string>   selected, boundary;
-  std::set<std::string>      touched;
-  double                     gain = 0, area = 0;
+  std::optional<Wire_push> push;
+  std::vector<std::string> successor_names, copied_inputs;
+  Point divisor_center{}, intermediate_center{};
+  Point center{};
+  std::vector<std::string> selected, boundary;
+  std::set<std::string> touched;
+  double gain = 0, area = 0;
 };
 // An ordinary combinational gate or the single observable output of a
 // recognized mapped register. Sequential functions never enter USYN's
 // combinational inventory. A copy must bind every control and data pin.
 Inventory root_types(const Inventory& combinational_cells, const liberty::Cell_library& tech) {
-  auto       roots = combinational_cells;
-  const auto add   = [&](const auto& dff) {
+  auto roots = combinational_cells;
+  const auto add = [&](const auto& dff) {
     if (dff.n_out != 1) {
       return;
     }
     Buffer type;
-    type.name   = dff.name;
+    type.name = dff.name;
     type.inputs = {dff.d_pin, dff.clk_pin};
     type.output = dff.q_pin;
-    type.area   = dff.area;
+    type.area = dff.area;
     for (const auto& p : {dff.reset0_pin, dff.reset1_pin}) {
       if (!p.empty()) {
         type.inputs.push_back(p);
@@ -161,47 +161,41 @@ Inventory root_types(const Inventory& combinational_cells, const liberty::Cell_l
   return roots;
 }
 using Writer = rapidjson::Writer<rapidjson::StringBuffer>;
-void measure(const Result& initial, const Options& options, const Timing_feedback& fb, const Nets& nets, const Nets& buffered,
-             const Result& baseline, std::vector<Candidate>& candidates, Writer& report) {
-  auto&       graph           = *initial.graph;
-  const auto& tech            = options.technology();
-  const auto  cells           = inventory(options, tech.lef);
-  const auto  roots           = root_types(cells, tech.cells);
-  const auto  controls        = scan_special_pins(tech.cells, true);
-  auto        protected_names = protected_buffers(graph, cells, controls, true);
+void measure(const Result& initial, const Options& options, const Timing_feedback& fb, const Nets& nets, const Nets& buffered, const Result& baseline,
+             std::vector<Candidate>& candidates, Writer& report) {
+  auto& graph = *initial.graph;
+  const auto& tech = options.technology();
+  const auto cells = inventory(options, tech.lef);
+  const auto roots = root_types(cells, tech.cells);
+  const auto controls = scan_special_pins(tech.cells, true);
+  auto protected_names = protected_buffers(graph, cells, controls, true);
   if (!options.control_ports.empty()) {
     protected_names.merge(protected_buffers(graph, cells, controls, true, options.control_ports));
   }
-  const auto                         nodes = named_nodes(graph);
-  const auto                         dbu   = initial.floorplan.dbu;
+  const auto nodes = named_nodes(graph);
+  const auto dbu = initial.floorplan.dbu;
   std::map<std::string, std::string> drivers;
   for (const auto& [name, g] : nets) {
     for (const auto& [pin, p] : g.pins) {
       drivers.emplace(pin, name);
     }
   }
-  const auto rc = technology_wire_rc(tech.lef,
-                                     options.liberty,
-                                     options.tech_rc_file,
-                                     options.resistance_ohm_um,
-                                     options.capacitance_ff_um,
-                                     options.rc_pessimism,
-                                     tech.cells.contents);
-  Layer_rc   layer{std::max(rc.horizontal_r, rc.vertical_r), std::max(rc.horizontal_c, rc.vertical_c)};
-  const auto long_wire
-      = (layer.r > 0 && layer.c > 0) ? Repeater_proposer(options, tech.lef).length_limit_um(layer) * dbu : INFINITY;
-  std::map<std::string, std::vector<Wire_factor>>                                    factors;
+  const auto rc = technology_wire_rc(tech.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
+                                     options.rc_pessimism, tech.cells.contents);
+  Layer_rc layer{std::max(rc.horizontal_r, rc.vertical_r), std::max(rc.horizontal_c, rc.vertical_c)};
+  const auto long_wire = (layer.r > 0 && layer.c > 0) ? Repeater_proposer(options, tech.lef).length_limit_um(layer) * dbu : INFINITY;
+  std::map<std::string, std::vector<Wire_factor>> factors;
   std::map<std::tuple<std::string, std::string, unsigned>, std::optional<Wire_push>> push_cache;
-  auto                                                                               mappable = cells;
+  auto mappable = cells;
   std::erase_if(mappable, [&](const auto& entry) { return matches_dont_use(entry.first, options); });
   struct Target {
-    std::string           driver;
-    bool                  virt;
+    std::string driver;
+    bool virt;
     std::vector<unsigned> order;
-    double                baseline_length, upper;
+    double baseline_length, upper;
   };
   std::vector<Target> targets;
-  const auto          expanded_nodes = named_nodes(*baseline.graph);
+  const auto expanded_nodes = named_nodes(*baseline.graph);
   for (const auto& [driver, g] : nets) {
     if (g.pins.size() < 2) {
       continue;
@@ -210,17 +204,17 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
     if (!virt && (g.pins.size() - 1 > options.virtual_buffer_fanout || g.bounds.length() < long_wire)) {
       continue;
     }
-    Target                   t{driver, virt, {}, 0, 0};
+    Target t{driver, virt, {}, 0, 0};
     // Measure exactly the branches expansion actually built from this root.
     std::vector<std::string> pending{driver};
-    std::set<std::string>    visited;
+    std::set<std::string> visited;
     while (!pending.empty()) {
       auto current = std::move(pending.back());
       pending.pop_back();
       if (!visited.insert(current).second || !buffered.contains(current)) {
         continue;
       }
-      const auto& net    = buffered.at(current);
+      const auto& net = buffered.at(current);
       t.baseline_length += net.bounds.length();
       for (const auto& [pin, xy] : net.pins) {
         const auto at = pin.rfind(':');
@@ -228,7 +222,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
           continue;
         }
         const auto name = pin.substr(0, at);
-        const auto n    = expanded_nodes.find(name);
+        const auto n = expanded_nodes.find(name);
         if (nodes.contains(name) || n == expanded_nodes.end()) {
           continue;
         }
@@ -238,7 +232,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
       }
     }
     std::vector<Point> loads;
-    Box                spread;
+    Box spread;
     for (const auto& [pin, xy] : g.pins) {
       if (pin != driver) {
         loads.push_back(xy);
@@ -261,14 +255,14 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
   std::stable_sort(targets.begin(), targets.end(), [](const auto& a, const auto& b) { return a.upper > b.upper; });
   for (const auto& target : targets) {
     const auto& driver = target.driver;
-    const auto& g      = nets.at(driver);
-    const bool  virt   = target.virt;
-    const auto  colon  = driver.rfind(':');
+    const auto& g = nets.at(driver);
+    const bool virt = target.virt;
+    const auto colon = driver.rfind(':');
     if (colon == std::string::npos) {
       continue;
     }
     const auto owner = driver.substr(0, colon);
-    const auto it    = nodes.find(owner);
+    const auto it = nodes.find(owner);
     if (it == nodes.end() || protected_names.contains(owner)) {
       continue;
     }
@@ -277,18 +271,18 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
       continue;
     }
     auto cell = combinational(root, roots);
-    if (!cell || cell->inputs.size() != root.get_subnode_io()->get_input_pin_decls().size()
-        || root.get_subnode_io()->get_output_pin_decls().size() != 1 || driver.substr(colon + 1) != cell->output) {
+    if (!cell || cell->inputs.size() != root.get_subnode_io()->get_input_pin_decls().size() || root.get_subnode_io()->get_output_pin_decls().size() != 1
+        || driver.substr(colon + 1) != cell->output) {
       continue;
     }
     // Every pin and wire used by the edit must have an unambiguous scalar binding.
     std::map<std::string, std::set<std::string>> input_pins;
-    bool                                         complete = true;
+    bool complete = true;
     for (auto& input : cell->inputs) {
       auto sink = root.get_sink_pin(input);
-      auto pin  = owner + ":" + input;
-      if (sink.is_invalid() || sink.get_driver_pins().size() != 1 || !drivers.contains(pin)
-          || !initial.pin_locations.contains(drivers.at(pin)) || gu::bits_of(sink.get_driver_pin()) > 1) {
+      auto pin = owner + ":" + input;
+      if (sink.is_invalid() || sink.get_driver_pins().size() != 1 || !drivers.contains(pin) || !initial.pin_locations.contains(drivers.at(pin))
+          || gu::bits_of(sink.get_driver_pin()) > 1) {
         complete = false;
         break;
       }
@@ -297,13 +291,13 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
     if (!complete || input_pins.empty()) {
       continue;
     }
-    Point                    source;
-    std::vector<Point>       loads;
+    Point source;
+    std::vector<Point> loads;
     std::vector<std::string> labels;
-    bool                     found_driver = false;
+    bool found_driver = false;
     for (const auto& [pin, p] : g.pins) {
       if (pin == driver) {
-        source       = p;
+        source = p;
         found_driver = true;
         continue;
       }
@@ -326,13 +320,12 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
       }
       direct.emplace(physical_label(sink), sink);
     }
-    if (!complete || !std::ranges::all_of(labels, [&](const auto& s) { return direct.contains(s); })
-        || direct.size() != labels.size()) {
+    if (!complete || !std::ranges::all_of(labels, [&](const auto& s) { return direct.contains(s); }) || direct.size() != labels.size()) {
       continue;
     }
     // Record the complete combinational fan-in up to state and primary inputs.
     std::set<uint64_t> seen;
-    std::vector<Node>  pending{root};
+    std::vector<Node> pending{root};
     while (!pending.empty()) {
       auto n = pending.back();
       pending.pop_back();
@@ -350,25 +343,24 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
     // Stop forward extraction at state or where the path leaves the area
     // spanned by this net. A boundary gate's input is a timed load.
     std::set<std::string> cone_outputs;
-    std::set<uint64_t>    successors_seen;
-    std::vector<Pin>      frontier;
+    std::set<uint64_t> successors_seen;
+    std::vector<Pin> frontier;
     for (const auto& [label, pin] : direct) {
       frontier.push_back(pin);
     }
     while (!frontier.empty()) {
       auto pin = frontier.back();
       frontier.pop_back();
-      auto       n     = pin.get_master_node();
+      auto n = pin.get_master_node();
       const auto label = physical_label(pin);
-      const auto at    = initial.pin_locations.find(label);
+      const auto at = initial.pin_locations.find(label);
       if (at == initial.pin_locations.end()) {
         continue;
       }
-      const auto  p    = at->second;
+      const auto p = at->second;
       const auto* gate = combinational(n, cells);
-      if (!gate || n.attr(attrs::user_cell).has() || protected_names.contains(std::string(n.get_name()))
-          || p.first < g.bounds.lo.first || p.first > g.bounds.hi.first || p.second < g.bounds.lo.second
-          || p.second > g.bounds.hi.second) {
+      if (!gate || n.attr(attrs::user_cell).has() || protected_names.contains(std::string(n.get_name())) || p.first < g.bounds.lo.first
+          || p.first > g.bounds.hi.first || p.second < g.bounds.lo.second || p.second > g.bounds.hi.second) {
         cone_outputs.insert(label);
         continue;
       }
@@ -380,8 +372,8 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
       }
     }
     const auto& indexes = target.order;
-    const auto  middle  = indexes.size() / 2;
-    Box         spread;
+    const auto middle = indexes.size() / 2;
+    Box spread;
     for (auto p : loads) {
       spread.add(p);
     }
@@ -423,7 +415,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
       report.EndArray();
       report.Key(input ? "arrival_ps" : "required_ps");
       const auto* timing = fb.find_label(label);
-      const auto  time   = timing ? (input ? timing->arrival : timing->required) : std::nullopt;
+      const auto time = timing ? (input ? timing->arrival : timing->required) : std::nullopt;
       if (time && std::isfinite(*time)) {
         report.Double(*time * fb.time_unit_ps);
       } else {
@@ -448,19 +440,19 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
     report.EndObject();
     const auto propose = [&](size_t begin, size_t end, bool duplicate) {
       Candidate c;
-      c.driver    = driver;
+      c.driver = driver;
       c.duplicate = duplicate;
-      c.area      = duplicate ? cell->area : 0;
-      c.boundary  = labels;
+      c.area = duplicate ? cell->area : 0;
+      c.boundary = labels;
       c.boundary.insert(c.boundary.end(), cone_outputs.begin(), cone_outputs.end());
       c.touched.insert(driver);
       for (size_t i = begin; i < end; ++i) {
-        auto k           = indexes[i];
-        c.center.first  += loads[k].first;
+        auto k = indexes[i];
+        c.center.first += loads[k].first;
         c.center.second += loads[k].second;
         c.selected.push_back(labels[k]);
       }
-      c.center.first  /= end - begin;
+      c.center.first /= end - begin;
       c.center.second /= end - begin;
       Box local, retained;
       local.add(c.center);
@@ -470,14 +462,13 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
       }
       // Moving the root keeps the distribution tree. Credit the old
       // tree's removal only if both new branches fit the fanout target.
-      const bool resolves_tree
-          = duplicate && std::max(end - begin, indexes.size() - (end - begin)) <= options.virtual_buffer_fanout;
+      const bool resolves_tree = duplicate && std::max(end - begin, indexes.size() - (end - begin)) <= options.virtual_buffer_fanout;
       const double old_output = resolves_tree ? target.baseline_length : g.bounds.length();
-      c.gain                  = old_output - local.length() - (duplicate ? retained.length() : 0);
+      c.gain = old_output - local.length() - (duplicate ? retained.length() : 0);
       // Include each input net once, including other fanouts and tied pins.
       for (const auto& [name, pins] : input_pins) {
         const auto& old = nets.at(name);
-        Box         next;
+        Box next;
         for (const auto& [pin, p] : old.pins) {
           if (!pins.contains(pin) || duplicate) {
             next.add(p);
@@ -501,28 +492,27 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
         // Extend the copy backward while another local gate saves more of
         // its old output wire than its own inputs would add. Reconvergent
         // branches stay shared. A color boundary is immaterial.
-        Candidate                cone = c;
+        Candidate cone = c;
         std::vector<std::string> upstream_nets;
         for (const auto& [net, pins] : input_pins) {
           upstream_nets.push_back(net);
         }
         for (size_t i = 0; i < upstream_nets.size(); ++i) {
           const auto& net = upstream_nets[i];
-          const auto  at  = net.rfind(':');
+          const auto at = net.rfind(':');
           if (at == std::string::npos) {
             continue;
           }
           const auto parent_name = net.substr(0, at);
-          auto       node        = nodes.find(parent_name);
-          if (node == nodes.end() || protected_names.contains(parent_name) || node->second.attr(attrs::user_cell).has()
-              || fixed(node->second)) {
+          auto node = nodes.find(parent_name);
+          if (node == nodes.end() || protected_names.contains(parent_name) || node->second.attr(attrs::user_cell).has() || fixed(node->second)) {
             continue;
           }
           const auto* type = combinational(node->second, cells);
           if (!type || node->second.get_subnode_io()->get_output_pin_decls().size() != 1 || type->output != net.substr(at + 1)) {
             continue;
           }
-          auto old  = nets.at(net).bounds;
+          auto old = nets.at(net).bounds;
           auto next = old;
           next.add(c.center);
           const auto saving = next.length() - old.length();
@@ -530,12 +520,11 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
             continue;
           }
           std::set<std::string> extra;
-          bool                  independent = true;
+          bool independent = true;
           for (const auto& arg : type->inputs) {
             const auto port = parent_name + ":" + arg;
             const auto sink = node->second.get_sink_pin(arg);
-            if (!drivers.contains(port) || sink.is_invalid() || sink.get_driver_pins().size() != 1
-                || gu::bits_of(sink.get_driver_pin()) != 1) {
+            if (!drivers.contains(port) || sink.is_invalid() || sink.get_driver_pins().size() != 1 || gu::bits_of(sink.get_driver_pin()) != 1) {
               independent = false;
               break;
             }
@@ -551,7 +540,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
           }
           double cost = 0;
           for (const auto& name : extra) {
-            auto       box    = nets.at(name).bounds;
+            auto box = nets.at(name).bounds;
             const auto before = box.length();
             box.add(c.center);
             cost += box.length() - before;
@@ -575,31 +564,30 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
         }
       }
       if (!duplicate && cells.contains(cell->name)) {
-        Candidate                                       pushed = c;
+        Candidate pushed = c;
         std::optional<std::pair<std::string, unsigned>> role;
-        double                                          saved = 0;
-        Box                                             combined;
+        double saved = 0;
+        Box combined;
         combined.add(c.center);
-        bool                  uniform = true;
+        bool uniform = true;
         std::set<std::string> successors;
         for (const auto& label : labels) {
-          auto        sink      = direct.at(label);
-          auto        successor = sink.get_master_node();
-          const auto  name      = std::string(successor.get_name());
-          const auto* type      = combinational(successor, cells);
+          auto sink = direct.at(label);
+          auto successor = sink.get_master_node();
+          const auto name = std::string(successor.get_name());
+          const auto* type = combinational(successor, cells);
           if (!type || !successors.insert(name).second || fixed(successor)
               || std::ranges::any_of(sinks(output(successor, *type)),
                                      [&](const auto& downstream) {
                                        auto dest = downstream.get_master_node();
-                                       return dest.attr(attrs::user_cell).has()
-                                              || protected_names.contains(std::string(dest.get_name()));
+                                       return dest.attr(attrs::user_cell).has() || protected_names.contains(std::string(dest.get_name()));
                                      })
               || successor.get_subnode_io()->get_output_pin_decls().size() != 1) {
             uniform = false;
             break;
           }
           const auto arg = label.substr(label.rfind(':') + 1);
-          const auto at  = std::ranges::find(type->inputs, arg);
+          const auto at = std::ranges::find(type->inputs, arg);
           if (at == type->inputs.end()) {
             uniform = false;
             break;
@@ -609,7 +597,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
             uniform = false;
             break;
           }
-          role           = this_role;
+          role = this_role;
           const auto key = std::tuple{cell->name, type->name, role->second};
           if (!push_cache.contains(key)) {
             push_cache.emplace(key, wire_push(*cell, *type, role->second, mappable));
@@ -671,50 +659,47 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
         factors.emplace(cell->name, wire_factors(*cell, mappable));
       }
       for (const auto& f : factors.at(cell->name)) {
-        auto split   = c;
+        auto split = c;
         split.factor = f;
-        split.area   = std::max(0., mappable.at(f.divisor).area + mappable.at(f.top).area - (duplicate ? 0 : cell->area));
+        split.area = std::max(0., mappable.at(f.divisor).area + mappable.at(f.top).area - (duplicate ? 0 : cell->area));
         Point part{};
         for (auto i : f.bound) {
           const auto& input = drivers.at(owner + ":" + cell->inputs[i]);
-          const auto  loc   = initial.pin_locations.find(input);
+          const auto loc = initial.pin_locations.find(input);
           if (loc == initial.pin_locations.end()) {
             complete = false;
             break;
           }
-          part.first  += loc->second.first;
+          part.first += loc->second.first;
           part.second += loc->second.second;
         }
         if (!complete) {
           break;
         }
-        part.first           /= f.bound.size();
-        part.second          /= f.bound.size();
-        split.divisor_center  = part;
+        part.first /= f.bound.size();
+        part.second /= f.bound.size();
+        split.divisor_center = part;
         Point mid{};
         if (!f.intermediate.empty()) {
           for (auto i : f.intermediate_args) {
-            const auto src  = i == cell->inputs.size() ? part : initial.pin_locations.at(drivers.at(owner + ":" + cell->inputs[i]));
-            mid.first      += src.first;
-            mid.second     += src.second;
+            const auto src = i == cell->inputs.size() ? part : initial.pin_locations.at(drivers.at(owner + ":" + cell->inputs[i]));
+            mid.first += src.first;
+            mid.second += src.second;
           }
-          mid.first                 /= f.intermediate_args.size();
-          mid.second                /= f.intermediate_args.size();
-          split.intermediate_center  = mid;
-          split.area                 = std::max(0.,
-                                mappable.at(f.divisor).area + mappable.at(f.intermediate).area + mappable.at(f.top).area
-                                    - (duplicate ? 0 : cell->area));
+          mid.first /= f.intermediate_args.size();
+          mid.second /= f.intermediate_args.size();
+          split.intermediate_center = mid;
+          split.area = std::max(0., mappable.at(f.divisor).area + mappable.at(f.intermediate).area + mappable.at(f.top).area - (duplicate ? 0 : cell->area));
         }
         split.gain = old_output - local.length() - (duplicate ? retained.length() : 0) - std::abs(part.first - c.center.first)
                      - std::abs(part.second - c.center.second);
         if (!f.intermediate.empty()) {
-          split.gain += std::abs(part.first - c.center.first) + std::abs(part.second - c.center.second)
-                        - std::abs(part.first - mid.first) - std::abs(part.second - mid.second)
-                        - std::abs(mid.first - c.center.first) - std::abs(mid.second - c.center.second);
+          split.gain += std::abs(part.first - c.center.first) + std::abs(part.second - c.center.second) - std::abs(part.first - mid.first)
+                        - std::abs(part.second - mid.second) - std::abs(mid.first - c.center.first) - std::abs(mid.second - c.center.second);
         }
         for (const auto& [name, pins] : input_pins) {
           const auto& old = nets.at(name);
-          Box         next;
+          Box next;
           for (const auto& [pin, p] : old.pins) {
             if (duplicate || !pins.contains(pin)) {
               next.add(p);
@@ -755,11 +740,11 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
       auto clusters = local_clusters(loads, options.virtual_buffer_fanout);
       if (clusters.size() > 2) {
         Candidate group;
-        group.driver    = driver;
+        group.driver = driver;
         group.duplicate = true;
-        group.gain      = target.baseline_length;
-        group.area      = (clusters.size() - 1) * cell->area;
-        group.boundary  = labels;
+        group.gain = target.baseline_length;
+        group.area = (clusters.size() - 1) * cell->area;
+        group.boundary = labels;
         group.boundary.insert(group.boundary.end(), cone_outputs.begin(), cone_outputs.end());
         group.touched.insert(driver);
         const auto distance = [&](const auto& cluster) {
@@ -767,9 +752,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
           box.add(source);
           return box.length() - cluster.box.length();
         };
-        const auto keep = std::min_element(clusters.begin(), clusters.end(), [&](const auto& x, const auto& y) {
-          return distance(x) < distance(y);
-        });
+        const auto keep = std::min_element(clusters.begin(), clusters.end(), [&](const auto& x, const auto& y) { return distance(x) < distance(y); });
         for (auto cluster = clusters.begin(); cluster != clusters.end(); ++cluster) {
           group.gain -= cluster->box.length();
           if (cluster == keep) {
@@ -783,7 +766,7 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
           group.branches.push_back(std::move(branch));
         }
         for (const auto& [name, pins] : input_pins) {
-          auto       box    = nets.at(name).bounds;
+          auto box = nets.at(name).bounds;
           const auto before = box.length();
           for (const auto& b : group.branches) {
             for (const auto& pin : pins) {
@@ -809,10 +792,9 @@ void measure(const Result& initial, const Options& options, const Timing_feedbac
 double free_area(const Result& state, const Options& options) {
   auto tech = options.technology().lef;
   memory_proxies(*state.graph, tech, options.liberty);
-  const auto  occupied
-      = row_occupancy(tech, state.floorplan, occupancy_controls(options.terminal_legalize_options), "wirelength resynthesis", true);
-  double       area = 0;
-  const double dbu  = state.floorplan.dbu;
+  const auto occupied = row_occupancy(tech, state.floorplan, occupancy_controls(options.terminal_legalize_options), "wirelength resynthesis", true);
+  double area = 0;
+  const double dbu = state.floorplan.dbu;
   for (const auto& row : occupied.rows) {
     for (const auto& [first, last] : row.free) {
       area += (last - first) * double(row.step) * row.height / (dbu * dbu);
@@ -822,22 +804,21 @@ double free_area(const Result& state, const Options& options) {
     if (occupied.roles[i] != Frame_role::movable) {
       continue;
     }
-    const auto& master  = tech.macros.at(std::string(state.floorplan.components[i].macro));
-    area               -= master.width * master.height;
+    const auto& master = tech.macros.at(std::string(state.floorplan.components[i].macro));
+    area -= master.width * master.height;
   }
   return std::max(0., area);
 }
-bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, const Inventory& cells, const Inventory& roots,
-                     physical::Floorplan& previous, const std::unordered_map<std::string_view, size_t>& component_index,
-                     std::vector<std::string>& changed,
+bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, const Inventory& cells, const Inventory& roots, physical::Floorplan& previous,
+                     const std::unordered_map<std::string_view, size_t>& component_index, std::vector<std::string>& changed,
                      std::map<std::string, Options::Virtual_buffer>& trees) {
   if (!c.branches.empty()) {
     for (const auto& branch : c.branches) {
       Candidate piece;
-      piece.driver    = c.driver;
+      piece.driver = c.driver;
       piece.duplicate = true;
-      piece.center    = branch.center;
-      piece.selected  = branch.sinks;
+      piece.center = branch.center;
+      piece.selected = branch.sinks;
       if (!apply_candidate(graph, nodes, piece, cells, roots, previous, component_index, changed, trees)) {
         throw std::runtime_error("incomplete spatial cluster rewrite");
       }
@@ -869,10 +850,10 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
       trees.erase(at);
     }
   };
-  auto seed   = root.attr(attrs::place).get();
+  auto seed = root.attr(attrs::place).get();
   seed.status = Ann_place::Status::PLACED;
-  seed.x      = std::llround(c.center.first);
-  seed.y      = std::llround(c.center.second);
+  seed.x = std::llround(c.center.first);
+  seed.y = std::llround(c.center.second);
   const auto move_root = [&] {
     root.attr(attrs::place).set(seed);
     if (const auto it = component_index.find(root.get_name()); it != component_index.end()) {
@@ -884,7 +865,7 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
     changed.emplace_back(root.get_name());
     return true;
   }
-  auto                       old = output(root, *cell);
+  auto old = output(root, *cell);
   std::map<std::string, Pin> loads;
   for (auto p : sinks(old)) {
     loads.emplace(physical_label(p), p);
@@ -917,15 +898,15 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
     return copy;
   };
   if (c.push) {
-    const auto& push    = *c.push;
-    const auto  replace = [&](Node node, const Buffer& from, const Buffer& to, const std::vector<unsigned>& permutation) {
+    const auto& push = *c.push;
+    const auto replace = [&](Node node, const Buffer& from, const Buffer& to, const std::vector<unsigned>& permutation) {
       std::vector<Pin> args;
       for (const auto& i : from.inputs) {
         args.push_back(node.get_sink_pin(i).get_driver_pin());
       }
-      auto       prev    = output(node, from);
+      auto prev = output(node, from);
       const auto outputs = sinks(prev);
-      const auto roles   = gu::signal_roles_of(prev);
+      const auto roles = gu::signal_roles_of(prev);
       for (auto p : outputs) {
         p.del_sink(prev);
       }
@@ -948,8 +929,8 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
     branch(c.driver, new_root, false);
     move_root();
     for (const auto& name : c.successor_names) {
-      auto        child = nodes.at(name);
-      const auto& type  = *combinational(child, cells);
+      auto child = nodes.at(name);
+      const auto& type = *combinational(child, cells);
       if (push.bypass) {
         auto prev = output(child, type);
         for (auto p : sinks(prev)) {
@@ -975,24 +956,23 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
       inputs.push_back(root.get_sink_pin(p).get_driver_pin());
     }
     auto part_seed = seed;
-    part_seed.x    = std::llround(c.divisor_center.first);
-    part_seed.y    = std::llround(c.divisor_center.second);
-    const auto make
-        = [&](const std::string& master, const std::vector<unsigned>& args, const Ann_place& pose, const std::string& name) {
-            const auto& type = cells.at(master);
-            auto        gate = new_gate(root, name, buffer_io(graph, type), pose);
-            for (size_t i = 0; i < args.size(); ++i) {
-              gate.create_sink_pin(type.inputs[i]).connect_driver(inputs.at(args[i]));
-            }
-            auto pin = gate.create_driver_pin(type.output);
-            gu::set_bits(pin, 1);
-            return pin;
-          };
+    part_seed.x = std::llround(c.divisor_center.first);
+    part_seed.y = std::llround(c.divisor_center.second);
+    const auto make = [&](const std::string& master, const std::vector<unsigned>& args, const Ann_place& pose, const std::string& name) {
+      const auto& type = cells.at(master);
+      auto gate = new_gate(root, name, buffer_io(graph, type), pose);
+      for (size_t i = 0; i < args.size(); ++i) {
+        gate.create_sink_pin(type.inputs[i]).connect_driver(inputs.at(args[i]));
+      }
+      auto pin = gate.create_driver_pin(type.output);
+      gu::set_bits(pin, 1);
+      return pin;
+    };
     inputs.push_back(make(f.divisor, f.bound, part_seed, "__wl_part_" + original_name));
     if (!f.intermediate.empty()) {
       auto mid = seed;
-      mid.x    = std::llround(c.intermediate_center.first);
-      mid.y    = std::llround(c.intermediate_center.second);
+      mid.x = std::llround(c.intermediate_center.first);
+      mid.y = std::llround(c.intermediate_center.second);
       inputs.push_back(make(f.intermediate, f.intermediate_args, mid, "__wl_mid_" + original_name));
     }
     const auto out = make(f.top, f.free, seed, "__wl_top_" + original_name);
@@ -1022,7 +1002,7 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
     cone_members.emplace_back(binding->second, type);
   }
   std::map<std::string, Pin> local_inputs;
-  const auto                 local_driver = [&](Pin old_input) {
+  const auto local_driver = [&](Pin old_input) {
     if (old_input.is_const()) {
       return old_input;
     }
@@ -1052,7 +1032,7 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
   if (!cells.contains(cell->name)) {
     // One logical state bit. Equal initial/reset value is the base case;
     // identical master, inputs and clock below establish the induction step.
-    const auto        origin       = root.attr(attrs::aggregate_origin);
+    const auto origin = root.attr(attrs::aggregate_origin);
     const std::string logical_name = origin.has() ? origin.get() : original_name;
     root.attr(attrs::aggregate_origin).set(logical_name);
     copy.attr(attrs::aggregate_origin).set(logical_name);
@@ -1086,21 +1066,21 @@ std::optional<double> worst(const Timing_feedback& fb, const std::vector<std::st
   return value;
 }
 }  // namespace
-Repair_result wirelength_resynthesize(Result initial, const Options& options, const Evaluate& evaluate,
-                                      const Evaluate& trial_evaluate, Virtual_expansion& stats) {
-  namespace fs         = std::filesystem;
+Repair_result wirelength_resynthesize(Result initial, const Options& options, const Evaluate& evaluate, const Evaluate& trial_evaluate,
+                                      Virtual_expansion& stats) {
+  namespace fs = std::filesystem;
   const auto directory = fs::path(options.output_dir) / "wl_resynth";
   fs::create_directories(directory);
   if (!initial.graph || !initial.parasitics || initial.floorplan.rows.empty()
       || (options.mutation_policy().no_buffer_edits || options.mutation_policy().no_resynthesis)) {
     return expand_virtual_buffers(std::move(initial), options, evaluate, &stats);
   }
-  auto                    baseline = expand_virtual_buffers(initial, options, evaluate, &stats);
-  const auto              nets     = geometry(initial);
-  auto                    before   = trial_evaluate(initial);
-  const auto              buffered = geometry(baseline.placed);
+  auto baseline = expand_virtual_buffers(initial, options, evaluate, &stats);
+  const auto nets = geometry(initial);
+  auto before = trial_evaluate(initial);
+  const auto buffered = geometry(baseline.placed);
   rapidjson::StringBuffer doc;
-  Writer                  report(doc);
+  Writer report(doc);
   report.StartObject();
   report.Key("targets");
   report.StartArray();
@@ -1114,11 +1094,10 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     if (c.push && c.push->bypass) {
       return -static_cast<int>(c.successor_names.size());
     }
-    return static_cast<int>(c.copied_inputs.size() + c.branches.size()) + (c.duplicate && c.branches.empty())
-           + c.factor.has_value();
+    return static_cast<int>(c.copied_inputs.size() + c.branches.size()) + (c.duplicate && c.branches.empty()) + c.factor.has_value();
   };
   const auto& site = options.technology().lef.sites.at(initial.floorplan.rows.front().site);
-  const auto  rank = [&](const Candidate& c) { return c.gain / std::max(c.area, site.width * site.height); };
+  const auto rank = [&](const Candidate& c) { return c.gain / std::max(c.area, site.width * site.height); };
   std::stable_sort(choices.begin(), choices.end(), [&](const auto& a, const auto& b) {
     if (rank(a) != rank(b)) {
       return rank(a) > rank(b);
@@ -1131,9 +1110,9 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     }
     return a.driver < b.driver;
   });
-  const auto&            tech = options.technology().lef;
-  auto                   room = choices.empty() ? 0. : free_area(initial, options);
-  std::set<std::string>  touched;
+  const auto& tech = options.technology().lef;
+  auto room = choices.empty() ? 0. : free_area(initial, options);
+  std::set<std::string> touched;
   std::vector<Candidate> batch;
   for (auto& c : choices) {
     if (c.area > room || std::ranges::any_of(c.touched, [&](const auto& n) { return touched.contains(n); })) {
@@ -1143,19 +1122,19 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     room -= c.area;
     batch.push_back(std::move(c));
   }
-  auto       reference     = baseline.timing ? *baseline.timing : (stats.expanded ? evaluate(baseline.placed) : std::move(before));
+  auto reference = baseline.timing ? *baseline.timing : (stats.expanded ? evaluate(baseline.placed) : std::move(before));
   const auto baseline_hpwl = hpwl(buffered);
   const bool baseline_complete = complete_geometry(buffered);
-  bool       accepted          = false;
-  double     trial_hpwl        = baseline_hpwl;
-  std::optional<double>               trial_wns;
-  std::optional<Repair_result>        winner;
-  std::set<std::string>               local_failures;
-  unsigned                            attempts = 0;
-  std::string                         refusal;
-  std::string                         rejected_by;
+  bool accepted = false;
+  double trial_hpwl = baseline_hpwl;
+  std::optional<double> trial_wns;
+  std::optional<Repair_result> winner;
+  std::set<std::string> local_failures;
+  unsigned attempts = 0;
+  std::string refusal;
+  std::string rejected_by;
   std::vector<std::vector<Candidate>> pending;
-  const unsigned                      max_trials = 2U * std::bit_width(batch.size()) + 1U;
+  const unsigned max_trials = 2U * std::bit_width(batch.size()) + 1U;
   // Each trial starts from a copy of the same component array. Only the trial poses change.
   std::unordered_map<std::string_view, size_t> component_index;
   if (!batch.empty()) {
@@ -1164,7 +1143,7 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
       component_index.emplace(initial.floorplan.components[i].name.view(), i);
     }
   }
-  bool       wrote_floorplan = false;
+  bool wrote_floorplan = false;
   const auto trial_batch = [&]() {
     local_failures.clear();
     refusal.clear();
@@ -1181,16 +1160,16 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     // retained layout that a routability-driven area retry will resume.
     trial_options.placement_session.reset();
     trial_options.gui.reset();
-    trial_options.after_stage   = {};
-    trial_options.gp_observer   = {};
-    trial_options.gp_rank       = {};
+    trial_options.after_stage = {};
+    trial_options.gp_observer = {};
+    trial_options.gp_rank = {};
     trial_options.gp_rank_trees = {};
-    trial_options.whatif        = nullptr;
-    auto       previous         = std::make_shared<physical::Floorplan>(initial.floorplan);
-    auto       nodes            = named_nodes(*graph);
-    auto       cells            = inventory(options, tech);
-    const auto roots            = root_types(cells, options.technology().cells);
-    auto       trees            = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
+    trial_options.whatif = nullptr;
+    auto previous = std::make_shared<physical::Floorplan>(initial.floorplan);
+    auto nodes = named_nodes(*graph);
+    auto cells = inventory(options, tech);
+    const auto roots = root_types(cells, options.technology().cells);
+    auto trees = std::make_shared<std::map<std::string, Options::Virtual_buffer>>();
     if (options.virtual_buffer_trees) {
       *trees = *options.virtual_buffer_trees;
     }
@@ -1210,15 +1189,15 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
           return !combinational(root, cells);
         })) {
       hhds::GraphLibrary proof_library;
-      auto               normalized = wire_register_proof_view(*graph, proof_library, options.technology().cells, true);
+      auto normalized = wire_register_proof_view(*graph, proof_library, options.technology().cells, true);
       if (!normalized || has_wire_register_replicas(*normalized)) {
         throw std::runtime_error("unable to undo duplicated state for proof");
       }
     }
     trial_options.output_dir = directory.string();
-    trial_options.previous   = previous;
+    trial_options.previous = previous;
     trial_options.cache_dir.clear();
-    trial_options.net_weights    = initial.net_weights;
+    trial_options.net_weights = initial.net_weights;
     trial_options.legalize_cells = true;
     if (options.optimization_multirow_eco) {
       trial_options.multirow_eco = options.optimization_multirow_eco;
@@ -1230,22 +1209,20 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
       wrote_floorplan = true;
     }
     if (!batch.empty()) {
-      auto owner              = std::make_unique<hhds::GraphLibrary>();
-      auto trial              = place(*graph, *owner, trial_options);
+      auto owner = std::make_unique<hhds::GraphLibrary>();
+      auto trial = place(*graph, *owner, trial_options);
       trial.gp_density_weight = initial.gp_density_weight;
       Virtual_expansion trial_stats;
       // Keep electrical expansion available on any remaining overloaded branches.
-      auto              alternative = expand_virtual_buffers(std::move(trial), trial_options, trial_evaluate, &trial_stats);
-      auto              measured = alternative.timing ? *alternative.timing : trial_evaluate(alternative.placed);
-      const auto        trial_geometry = geometry(alternative.placed, false);
-      const bool        trial_complete = complete_geometry(trial_geometry);
-      trial_hpwl                       = hpwl(trial_geometry);
-      trial_wns                        = measured.wns;
-      accepted = baseline_complete && trial_complete && !measured.ranking_only && measured.wns
-                 && *measured.wns >= *reference.wns
+      auto alternative = expand_virtual_buffers(std::move(trial), trial_options, trial_evaluate, &trial_stats);
+      auto measured = alternative.timing ? *alternative.timing : trial_evaluate(alternative.placed);
+      const auto trial_geometry = geometry(alternative.placed, false);
+      const bool trial_complete = complete_geometry(trial_geometry);
+      trial_hpwl = hpwl(trial_geometry);
+      trial_wns = measured.wns;
+      accepted = baseline_complete && trial_complete && !measured.ranking_only && measured.wns && *measured.wns >= *reference.wns
                  && (trial_hpwl < baseline_hpwl
-                     || (trial_hpwl == baseline_hpwl
-                         && alternative.placed.floorplan.components.size() < baseline.placed.floorplan.components.size()))
+                     || (trial_hpwl == baseline_hpwl && alternative.placed.floorplan.components.size() < baseline.placed.floorplan.components.size()))
                  && measured.violations <= reference.violations && measured.electrical_excess <= reference.electrical_excess
                  && (!reference.tns || (measured.tns && *measured.tns >= *reference.tns));
       if (!baseline_complete || !trial_complete) {
@@ -1277,11 +1254,10 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
             continue;
           }
           const auto* t = measured.find_label(pin);
-          const auto  margin = options.timing_margin * (b->period > 0 ? b->period : reference.clock_period);
-          const bool  loses_slack
-              = reference.critical_targets
-                    ? b->criticality >= 0 ? !t || !t->slack || (b->slack && *t->slack < *b->slack) : t && t->criticality >= 0
-                    : b->slack && (!t || !t->slack || *t->slack < std::min(*b->slack, margin));
+          const auto margin = options.timing_margin * (b->period > 0 ? b->period : reference.clock_period);
+          const bool loses_slack = reference.critical_targets
+                                       ? b->criticality >= 0 ? !t || !t->slack || (b->slack && *t->slack < *b->slack) : t && t->criticality >= 0
+                                       : b->slack && (!t || !t->slack || *t->slack < std::min(*b->slack, margin));
           if (!t || loses_slack || t->violations > b->violations || t->electrical_excess > b->electrical_excess) {
             accepted = false;
             local_failures.insert(c.driver);
@@ -1305,7 +1281,7 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     try {
       trial_batch();
     } catch (const std::runtime_error& error) {
-      refusal  = error.what();
+      refusal = error.what();
       accepted = false;
     }
     report.StartObject();
@@ -1328,9 +1304,7 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
       break;
     }
     if (batch.size() > 1) {
-      const auto first_failure = std::stable_partition(batch.begin(), batch.end(), [&](const auto& c) {
-        return !local_failures.contains(c.driver);
-      });
+      const auto first_failure = std::stable_partition(batch.begin(), batch.end(), [&](const auto& c) { return !local_failures.contains(c.driver); });
       auto mid = batch.begin() + (batch.size() + 1) / 2;
       // Test the surviving candidates together before retrying edits that already failed local timing.
       if (first_failure != batch.begin() && first_failure < mid) {
@@ -1396,12 +1370,8 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
   // The driver may restart at a larger routability point in this workdir.
   // Preserve each decision; report.json describes the current placement.
   std::ofstream(directory / "history.jsonl", std::ios::app)
-      << std::format("{{\"accepted\":{},\"roots\":{},\"attempts\":{},\"baseline_hpwl_um\":{},\"trial_hpwl_um\":{}}}\n",
-                     accepted,
-                     accepted ? batch.size() : 0,
-                     attempts,
-                     baseline_hpwl / initial.floorplan.dbu,
-                     trial_hpwl / initial.floorplan.dbu);
+      << std::format("{{\"accepted\":{},\"roots\":{},\"attempts\":{},\"baseline_hpwl_um\":{},\"trial_hpwl_um\":{}}}\n", accepted, accepted ? batch.size() : 0,
+                     attempts, baseline_hpwl / initial.floorplan.dbu, trial_hpwl / initial.floorplan.dbu);
   if (winner) {
     const auto expansion = directory / "virtual_buffers/report.json";
     if (stats.expanded && fs::is_regular_file(expansion)) {

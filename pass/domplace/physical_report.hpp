@@ -14,13 +14,13 @@ namespace livehd::domplace {
 
 struct Physical_report_inputs {
   const Domino_reference* reference = nullptr;
-  const Select_options*   options   = nullptr;
-  std::string             cmos_register;  // the CMOS map's register pick
-  double                  cmos_register_area = 0;
-  uint64_t                      model_work         = 0;  // Liberty cost-model read charged to the profile
+  const Select_options* options = nullptr;
+  std::string cmos_register;  // the CMOS map's register pick
+  double cmos_register_area = 0;
+  uint64_t model_work = 0;  // Liberty cost-model read charged to the profile
   // The published model bundle (directory name beside the report), if any.
-  std::string              bundle;
-  uint64_t                 bundle_macros = 0;
+  std::string bundle;
+  uint64_t bundle_macros = 0;
   std::vector<std::string> bundle_diagnostics;
   std::map<std::string, double> footprints;  // the bundle's rounded footprint (um^2) by cell
 };

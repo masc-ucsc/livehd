@@ -20,7 +20,7 @@ namespace gu = graph_util;
 // read and `inst` the Sub that instantiates it in the previous level's graph
 // (invalid at level 0, the flat design top).
 struct Scope {
-  hhds::Graph*     graph = nullptr;
+  hhds::Graph* graph = nullptr;
   hhds::Node_class inst;
 };
 using Chain = std::vector<Scope>;
@@ -28,16 +28,16 @@ using Chain = std::vector<Scope>;
 // A pin read at some level of a chain.
 struct Ref {
   hhds::Pin_class pin;
-  size_t          level = 0;
+  size_t level = 0;
 };
 
 struct Trace {
-  std::string        refusal;   // a reason code; empty on success
-  std::string        kind;      // the gate kind, empty for an ungated clock
-  Ref                root;      // a graph input of its level (ungated) or the gate's reference clock
-  std::optional<Ref> enable;    // the gate's cycle-level enable (absent: ungated)
-  Chain              chain;     // the scopes the refs point into
-  hhds::Node_class   boundary;  // the level-0 gate instance or enable latch (droppable once unread)
+  std::string refusal;        // a reason code; empty on success
+  std::string kind;           // the gate kind, empty for an ungated clock
+  Ref root;                   // a graph input of its level (ungated) or the gate's reference clock
+  std::optional<Ref> enable;  // the gate's cycle-level enable (absent: ungated)
+  Chain chain;                // the scopes the refs point into
+  hhds::Node_class boundary;  // the level-0 gate instance or enable latch (droppable once unread)
 };
 
 bool has_body(const std::shared_ptr<hhds::Graph>& def) {
@@ -102,7 +102,7 @@ private:
       return t;
     }
     const size_t level = chain.size() - 1;
-    p                  = peel(p);
+    p = peel(p);
     if (p.is_invalid() || p.is_const()) {
       t.refusal = "constant-clock";
       return t;
@@ -121,11 +121,11 @@ private:
       t.root = {p, level};
       return t;  // ungated at this level
     }
-    auto       node = p.get_master_node();
-    const auto op   = gu::type_op_of(node);
+    auto node = p.get_master_node();
+    const auto op = gu::type_op_of(node);
     if (op == Ntype_op::Sub) {
       const auto def = node.get_subnode_graph();
-      const auto io  = node.get_subnode_io();
+      const auto io = node.get_subnode_io();
       if (!io) {
         t.refusal = "derived-clock";
         return t;
@@ -192,12 +192,11 @@ private:
   }
 
   Trace liberty_icg(const hhds::Node_class& inst, const Chain& chain, int depth) {
-    Trace      t;
+    Trace t;
     const auto name = instance_cell_name(inst);
-    const auto cell
-        = std::find_if(options_.icg_cells.begin(), options_.icg_cells.end(), [&](const auto& c) { return c.name == name; });
+    const auto cell = std::find_if(options_.icg_cells.begin(), options_.icg_cells.end(), [&](const auto& c) { return c.name == name; });
     if (cell == options_.icg_cells.end()) {
-      t.chain   = chain;
+      t.chain = chain;
       t.refusal = "derived-clock";
       return t;
     }
@@ -214,7 +213,7 @@ private:
       t.refusal = "derived-clock";
       return t;
     }
-    t.kind   = "icg-cell";
+    t.kind = "icg-cell";
     t.enable = Ref{en, chain.size() - 1};
     if (chain.size() == 1) {
       t.boundary = inst;
@@ -253,22 +252,21 @@ private:
     for (int s = 0; s < 2; ++s) {
       // The enable storage through identities and inversions (Not, x == 0):
       // AND reads it true, OR reads it complemented.
-      const auto sr          = latch_contract::control_root(live[s], /*stop_at_clock_cell=*/true);
+      const auto sr = latch_contract::control_root(live[s], /*stop_at_clock_cell=*/true);
       const auto storage_pin = sr.net;
-      if (storage_pin.is_invalid() || storage_pin.is_const() || gu::is_graph_input_pin(storage_pin)
-          || storage_pin.get_port_id() != 0 || sr.inverted != is_or) {
+      if (storage_pin.is_invalid() || storage_pin.is_const() || gu::is_graph_input_pin(storage_pin) || storage_pin.get_port_id() != 0 || sr.inverted != is_or) {
         continue;
       }
       const auto storage = storage_pin.get_master_node();
-      const auto sop     = gu::type_op_of(storage);
+      const auto sop = gu::type_op_of(storage);
       if (sop != Ntype_op::Latch && sop != Ntype_op::Flop) {
         continue;
       }
-      const auto other   = live[1 - s];
+      const auto other = live[1 - s];
       // The storage samples on the opposite phase of the gate's own clock.
       const auto control = gu::get_driver_of_sink_name(storage, sop == Ntype_op::Latch ? "enable" : "clock_pin");
-      const auto cr      = latch_contract::control_root(control, /*stop_at_clock_cell=*/true);
-      const auto gr      = latch_contract::control_root(other, /*stop_at_clock_cell=*/true);
+      const auto cr = latch_contract::control_root(control, /*stop_at_clock_cell=*/true);
+      const auto gr = latch_contract::control_root(other, /*stop_at_clock_cell=*/true);
       if (cr.net.is_invalid() || gr.net.is_invalid() || !(cr.net == gr.net)) {
         t.refusal = "gated-mixed";  // the enable storage is not sampled by the gate's own clock
         return t;
@@ -284,7 +282,7 @@ private:
       const auto posclk = gu::get_driver_of_sink_name(storage, "posclk");
       // Transparent while the clock is low (a latch) or a negative edge (a flop),
       // with the control's own inversion folded in.
-      const bool low    = (posclk.is_const() && gu::const_of(posclk).is_known_false()) != cr.inverted;
+      const bool low = (posclk.is_const() && gu::const_of(posclk).is_known_false()) != cr.inverted;
       for (std::string_view pin : {"reset_pin", "initial"}) {
         if (!gu::get_driver_of_sink_name(storage, pin).is_invalid()) {
           t.refusal = "gated-unsafe";  // an enable latch with a reset or power-on value is not a plain gate
@@ -308,7 +306,7 @@ private:
           t.refusal = "gated-unsafe";  // only a negative-edge flop ANDed with its clock is glitch-safe
           return t;
         }
-        en     = gu::get_driver_of_sink_name(storage, "din");
+        en = gu::get_driver_of_sink_name(storage, "din");
         t.kind = "negedge-and";
       }
       if (en.is_invalid()) {
@@ -323,7 +321,7 @@ private:
         ref.refusal = "gated-chain";
         return ref;
       }
-      t.root   = ref.root;
+      t.root = ref.root;
       t.enable = Ref{en, chain.size() - 1};
       if (chain.size() == 1 && sop == Ntype_op::Latch) {
         t.boundary = storage;
@@ -334,7 +332,7 @@ private:
     return t;
   }
 
-  hhds::Graph*              top_;
+  hhds::Graph* top_;
   const Gated_fold_options& options_;
 };
 
@@ -344,8 +342,7 @@ private:
 // so a refused gate leaves the top untouched; clone() then cannot fail.
 class Cloner {
 public:
-  Cloner(hhds::Graph* top, const Chain& chain, int32_t color, uint32_t limit)
-      : top_(top), chain_(chain), color_(color), limit_(limit) {}
+  Cloner(hhds::Graph* top, const Chain& chain, int32_t color, uint32_t limit) : top_(top), chain_(chain), color_(color), limit_(limit) {}
 
   // Whether `d` (read at `level`) can be cloned, sharing the node limit with
   // every cone admitted before it.
@@ -360,7 +357,7 @@ public:
       const auto drv = instance_driver(chain_[level].inst, gu::pin_name_of(d));
       return !drv.is_invalid() && admit(drv, level - 1, depth + 1);
     }
-    const auto n  = d.get_master_node();
+    const auto n = d.get_master_node();
     const auto op = gu::type_op_of(n);
     if (Ntype::is_loop_last(op) || op == Ntype_op::IO || op == Ntype_op::Sub || ++nodes_ > limit_) {
       return false;
@@ -389,16 +386,16 @@ public:
       return it->second;
     }
     if (gu::is_graph_input_pin(d)) {
-      auto res    = clone(instance_driver(chain_[level].inst, gu::pin_name_of(d)), level - 1);
+      auto res = clone(instance_driver(chain_[level].inst, gu::pin_name_of(d)), level - 1);
       cache_[key] = res;
       return res;
     }
-    const auto n   = d.get_master_node();
-    auto       neo = gu::create_typed_node(*top_, gu::type_op_of(n));
+    const auto n = d.get_master_node();
+    auto neo = gu::create_typed_node(*top_, gu::type_op_of(n));
     gu::carry_node_attrs(n, neo);
     neo.attr(hhds::attrs::name).del();
     gu::set_color(neo, color_);
-    auto res    = neo.create_driver_pin(d.get_port_id());
+    auto res = neo.create_driver_pin(d.get_port_id());
     cache_[key] = res;
     gu::carry_pin_attrs(d, res);
     res.attr(livehd::attrs::pin_name).del();
@@ -415,12 +412,12 @@ public:
   }
 
 private:
-  hhds::Graph*                                                             top_;
-  Chain                                                                    chain_;
-  int32_t                                                                  color_;
-  uint32_t                                                                 limit_;
-  uint32_t                                                                 nodes_ = 0;
-  absl::flat_hash_set<std::pair<size_t, hhds::Pin_class>>                  seen_;
+  hhds::Graph* top_;
+  Chain chain_;
+  int32_t color_;
+  uint32_t limit_;
+  uint32_t nodes_ = 0;
+  absl::flat_hash_set<std::pair<size_t, hhds::Pin_class>> seen_;
   absl::flat_hash_map<std::pair<size_t, hhds::Pin_class>, hhds::Pin_class> cache_;
 };
 
@@ -463,7 +460,7 @@ Gated_fold_result fold_gated_clocks(hhds::Graph* flat, const Gated_fold_options&
     return result;
   }
   std::vector<hhds::Node_class> flops;
-  int32_t                       fresh = 0;
+  int32_t fresh = 0;
   for (auto n : flat->body().nodes()) {
     fresh = std::max(fresh, gu::node_color_of(n));
     if (gu::type_op_of(n) == Ntype_op::Flop) {
@@ -474,8 +471,8 @@ Gated_fold_result fold_gated_clocks(hhds::Graph* flat, const Gated_fold_options&
   // partitions apart and reaches every consumer region as one input, the
   // stage's single enable rail, computed once for all of them.
   absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> enables;
-  absl::flat_hash_map<hhds::Pin_class, std::string>     failures;  // gates whose enable cannot be cloned
-  Tracer                                                tracer(flat, options);
+  absl::flat_hash_map<hhds::Pin_class, std::string> failures;  // gates whose enable cannot be cloned
+  Tracer tracer(flat, options);
   for (const auto& flop : flops) {
     const auto clock = gu::get_driver_of_sink_name(flop, "clock_pin");
     if (clock.is_invalid() || clock.is_const()) {
@@ -485,9 +482,9 @@ Gated_fold_result fold_gated_clocks(hhds::Graph* flat, const Gated_fold_options&
     if (gu::is_graph_input_pin(direct)) {
       continue;  // an ungated design clock: nothing to fold
     }
-    auto& hint        = result.registers[flop];
-    tracer.icg_test_  = {};
-    auto       t      = tracer.trace(clock);
+    auto& hint = result.registers[flop];
+    tracer.icg_test_ = {};
+    auto t = tracer.trace(clock);
     const auto refuse = [&](std::string code) {
       ++result.refused[code];
       hint.code = std::move(code);
@@ -525,7 +522,7 @@ Gated_fold_result fold_gated_clocks(hhds::Graph* flat, const Gated_fold_options&
       refuse("negative-edge");
       continue;
     }
-    const auto reset   = gu::get_driver_of_sink_name(flop, "reset_pin");
+    const auto reset = gu::get_driver_of_sink_name(flop, "reset_pin");
     const auto initial = gu::get_driver_of_sink_name(flop, "initial");
     if (!initial.is_invalid() && reset.is_invalid()) {
       refuse("initial-value");
@@ -543,16 +540,16 @@ Gated_fold_result fold_gated_clocks(hhds::Graph* flat, const Gated_fold_options&
       }
     }
     const auto color = gu::node_color_of(flop);
-    const auto key   = peel(clock);
+    const auto key = peel(clock);
     if (const auto failed = failures.find(key); failed != failures.end()) {
       refuse(failed->second);  // the gate's enable was already refused for another register
       continue;
     }
     auto en_it = enables.find(key);
     if (en_it == enables.end()) {
-      const auto own  = fresh + 1;
+      const auto own = fresh + 1;
       const bool test = !tracer.icg_test_.is_invalid() && !const_value(tracer.icg_test_, false);
-      Cloner     cloner(flat, t.chain, own, options.max_enable_nodes);
+      Cloner cloner(flat, t.chain, own, options.max_enable_nodes);
       if (!cloner.admit(t.enable->pin, t.enable->level) || (test && !cloner.admit(tracer.icg_test_, t.enable->level))) {
         failures.emplace(key, "gated-enable-state");
         refuse("gated-enable-state");
@@ -573,7 +570,7 @@ Gated_fold_result fold_gated_clocks(hhds::Graph* flat, const Gated_fold_options&
       }
       en_it = enables.emplace(key, en).first;
     }
-    auto       enable = en_it->second;
+    auto enable = en_it->second;
     const auto old_en = gu::get_driver_of_sink_name(flop, "enable");
     if (!old_en.is_invalid() && !const_value(old_en, true)) {
       enable = and2(*flat, old_en, enable, color);
@@ -584,15 +581,15 @@ Gated_fold_result fold_gated_clocks(hhds::Graph* flat, const Gated_fold_options&
     // The root stays visible on the clock pin without changing it: an AND
     // gate's output is root & en (so root & gclk == gclk), an OR gate's is
     // root | ~en (so root | gclk == gclk).
-    const auto gclk     = t.kind == "latch-or" ? or2(*flat, t.root.pin, clock, color) : and2(*flat, t.root.pin, clock, color);
-    auto       clk_sink = gu::setup_sink_by_name(flop, "clock_pin");
+    const auto gclk = t.kind == "latch-or" ? or2(*flat, t.root.pin, clock, color) : and2(*flat, t.root.pin, clock, color);
+    auto clk_sink = gu::setup_sink_by_name(flop, "clock_pin");
     clk_sink.del_sink();
     clk_sink.connect_driver(gclk);
-    hint.code   = "fold";
-    hint.root   = t.root.pin;
-    hint.gclk   = clock;
+    hint.code = "fold";
+    hint.root = t.root.pin;
+    hint.gclk = clock;
     hint.enable = en_it->second;
-    hint.gate   = t.boundary;
+    hint.gate = t.boundary;
     ++result.gates[t.kind];
   }
   return result;

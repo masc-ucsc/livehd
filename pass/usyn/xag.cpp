@@ -15,7 +15,7 @@ namespace livehd::usyn {
 Xag::Xag() : nodes(1) {}
 
 size_t Xag::Hash::operator()(const Key& k) const {
-  size_t     h   = static_cast<size_t>(k.kind);
+  size_t h = static_cast<size_t>(k.kind);
   const auto mix = [&](size_t v) { h ^= v + 0x9e3779b9U + (h << 6) + (h >> 2); };
   mix(k.a.id);
   mix(k.a.inverted);
@@ -35,8 +35,8 @@ Xsignal Xag::input(std::string name) {
     throw std::length_error("XAG node limit");
   }
   const auto id = static_cast<Id>(nodes.size());
-  Node       n;
-  n.kind         = Kind::source;
+  Node n;
+  n.kind = Kind::source;
   n.source_index = static_cast<uint32_t>(names.size());
   nodes.push_back(n);
   names.push_back(std::move(name));
@@ -55,10 +55,10 @@ Xsignal Xag::intern(Kind kind, Xsignal a, Xsignal b) {
     throw std::length_error("XAG node limit");
   }
   const auto id = static_cast<Id>(nodes.size());
-  Node       n;
-  n.kind   = kind;
+  Node n;
+  n.kind = kind;
   n.inputs = {a, b};
-  n.level  = 1 + std::max(nodes[a.id].level, nodes[b.id].level);
+  n.level = 1 + std::max(nodes[a.id].level, nodes[b.id].level);
   nodes.push_back(n);
   ++nodes[a.id].fanouts;
   ++nodes[b.id].fanouts;
@@ -92,7 +92,7 @@ Xsignal Xag::lxor(Xsignal a, Xsignal b) {
   if (a.id == 0 || b.id == 0) {
     return {a.id ? a.id : b.id, inverted};
   }
-  auto s     = intern(Kind::xor_gate, a, b);
+  auto s = intern(Kind::xor_gate, a, b);
   s.inverted = inverted;
   return s;
 }
@@ -121,9 +121,7 @@ Xsignal Xag::mux(Xsignal s, Xsignal t, Xsignal f) {
 }
 
 namespace {
-bool valid_limits(const Window_limits& limits) {
-  return limits.inputs > 0 && limits.inputs <= max_logical_inputs && limits.nodes > 0;
-}
+bool valid_limits(const Window_limits& limits) { return limits.inputs > 0 && limits.inputs <= max_logical_inputs && limits.nodes > 0; }
 
 Xag_window collect(const Xag& g, Xsignal root, std::span<const Id> leaves, const Window_limits& limits, Budget& work, bool whole) {
   Xag_window out;
@@ -141,7 +139,7 @@ Xag_window collect(const Xag& g, Xsignal root, std::span<const Id> leaves, const
   }
   out.leaves.assign(leaves.begin(), leaves.end());
   std::unordered_set<Id> visited;
-  std::vector<Id>        todo{root.id};
+  std::vector<Id> todo{root.id};
   out.status = Status::search_exhausted;
   while (!todo.empty()) {
     if (!work.spend()) {
@@ -188,8 +186,7 @@ Xag_window collect(const Xag& g, Xsignal root, std::span<const Id> leaves, const
     std::sort(out.leaves.begin(), out.leaves.end());
   }
   std::sort(out.interior.begin(), out.interior.end());
-  out.whole_cone
-      = whole || std::all_of(out.leaves.begin(), out.leaves.end(), [&](auto id) { return g.node(id).kind == Xag::Kind::source; });
+  out.whole_cone = whole || std::all_of(out.leaves.begin(), out.leaves.end(), [&](auto id) { return g.node(id).kind == Xag::Kind::source; });
   out.status = Status::feasible;
   return out;
 }
@@ -199,9 +196,7 @@ Xag_window collect_window(const Xag& g, Xsignal root, std::span<const Id> leaves
   return collect(g, root, leaves, limits, work, false);
 }
 
-Xag_window whole_cone(const Xag& g, Xsignal root, const Window_limits& limits, Budget& work) {
-  return collect(g, root, {}, limits, work, true);
-}
+Xag_window whole_cone(const Xag& g, Xsignal root, const Window_limits& limits, Budget& work) { return collect(g, root, {}, limits, work, true); }
 
 Xag_window collect_subwindow(const Xag& g, Xsignal root, std::span<const Id> basis, const Window_limits& limits, Budget& work) {
   Xag_window out;
@@ -218,7 +213,7 @@ Xag_window collect_subwindow(const Xag& g, Xsignal root, std::span<const Id> bas
     }
   }
   std::unordered_set<Id> visited;
-  std::vector<Id>        todo{root.id}, leaves;
+  std::vector<Id> todo{root.id}, leaves;
   while (!todo.empty()) {
     if (!work.spend()) {
       out.status = Status::search_exhausted;
@@ -277,8 +272,8 @@ Window_function lift_function(const Truth_table& table, std::span<const Id> inpu
   for (size_t j = 1; j < basis.size(); ++j) {
     carry_mask[j] |= carry_mask[j - 1];
   }
-  out.status     = Status::search_exhausted;
-  out.table      = Truth_table(static_cast<uint32_t>(basis.size()));
+  out.status = Status::search_exhausted;
+  out.table = Truth_table(static_cast<uint32_t>(basis.size()));
   uint32_t input = 0;
   for (uint32_t x = 0; x < (1U << basis.size()); ++x) {
     if (!work.spend(inputs.size() + 1)) {
@@ -317,10 +312,10 @@ Xag_window grow_window(const Xag& g, Xsignal root, const Window_limits& limits, 
   if (root.id == 0) {
     return collect_window(g, root, {}, limits, work);
   }
-  std::vector<Id>        leaves{root.id};
+  std::vector<Id> leaves{root.id};
   std::unordered_set<Id> seen{root.id};
   while (true) {
-    size_t   best      = leaves.size();
+    size_t best = leaves.size();
     uint32_t best_cost = 3;
     for (size_t i = 0; i < leaves.size(); ++i) {
       if (!work.spend()) {
@@ -340,7 +335,7 @@ Xag_window grow_window(const Xag& g, Xsignal root, const Window_limits& limits, 
         continue;
       }
       if (cost < best_cost || (cost == best_cost && leaves[i] > leaves[best])) {
-        best      = i;
+        best = i;
         best_cost = cost;
       }
     }
@@ -366,7 +361,7 @@ Priority_windows priority_windows(const Xag& g, Xsignal root, const Window_limit
   }
   auto seed = grow_window(g, root, limits, work);
   if (seed.status != Status::feasible) {
-    result.status    = seed.status;
+    result.status = seed.status;
     result.exhausted = seed.status == Status::search_exhausted;
     return result;
   }
@@ -384,8 +379,8 @@ Priority_windows priority_windows(const Xag& g, Xsignal root, const Window_limit
   std::sort(initial.begin(), initial.end());
   initial.erase(std::unique(initial.begin(), initial.end()), initial.end());
   std::vector<std::vector<Id>> frontiers{initial};
-  std::set<std::vector<Id>>    seen{initial};
-  std::vector<Xag_window>      alternatives;
+  std::set<std::vector<Id>> seen{initial};
+  std::vector<Xag_window> alternatives;
   for (size_t cursor = 0; cursor < frontiers.size(); ++cursor) {
     if (!work.spend(frontiers[cursor].size() + 1)) {
       result.exhausted = true;
@@ -449,14 +444,12 @@ Priority_windows priority_windows(const Xag& g, Xsignal root, const Window_limit
 
 Window_function window_function(const Xag& g, const Xag_window& w, Budget& work) {
   Window_function out;
-  if (w.status != Status::feasible || w.leaves.size() > max_logical_inputs
-      || w.interior.size() + w.leaves.size() >= std::numeric_limits<uint32_t>::max()) {
+  if (w.status != Status::feasible || w.leaves.size() > max_logical_inputs || w.interior.size() + w.leaves.size() >= std::numeric_limits<uint32_t>::max()) {
     return out;
   }
   // Validate instead of indexing arbitrary serialized node/leaf vectors.
-  const Window_limits limits{std::max(1U, static_cast<uint32_t>(w.leaves.size())),
-                             std::max(1U, static_cast<uint32_t>(w.interior.size() + w.leaves.size()))};
-  const auto          checked = collect_window(g, w.root, w.leaves, limits, work);
+  const Window_limits limits{std::max(1U, static_cast<uint32_t>(w.leaves.size())), std::max(1U, static_cast<uint32_t>(w.interior.size() + w.leaves.size()))};
+  const auto checked = collect_window(g, w.root, w.leaves, limits, work);
   if (checked.status != Status::feasible || checked.interior != w.interior) {
     out.status = checked.status == Status::search_exhausted ? checked.status : Status::invalid;
     return out;
@@ -465,7 +458,7 @@ Window_function window_function(const Xag& g, const Xag_window& w, Budget& work)
   // Translate graph IDs once. Every word of a wide truth table executes the
   // same topologically ordered gates against these local slots.
   struct Step {
-    Xsignal   a, b;
+    Xsignal a, b;
     Xag::Kind kind;
   };
   std::unordered_map<Id, uint32_t> position;
@@ -474,7 +467,7 @@ Window_function window_function(const Xag& g, const Xag_window& w, Budget& work)
   for (auto id : w.leaves) {
     position.emplace(id, static_cast<uint32_t>(position.size()));
   }
-  const auto        local = [&](Xsignal signal) -> Xsignal { return {position.at(signal.id), signal.inverted}; };
+  const auto local = [&](Xsignal signal) -> Xsignal { return {position.at(signal.id), signal.inverted}; };
   std::vector<Step> steps;
   steps.reserve(w.interior.size());
   for (auto id : w.interior) {
@@ -482,14 +475,10 @@ Window_function window_function(const Xag& g, const Xag_window& w, Budget& work)
     steps.push_back({local(n.inputs[0]), local(n.inputs[1]), n.kind});
     position.emplace(id, static_cast<uint32_t>(position.size()));
   }
-  const auto                        root = local(w.root);
-  std::vector<uint64_t>             values(position.size());
-  constexpr std::array<uint64_t, 6> variable{0xaaaaaaaaaaaaaaaaULL,
-                                             0xccccccccccccccccULL,
-                                             0xf0f0f0f0f0f0f0f0ULL,
-                                             0xff00ff00ff00ff00ULL,
-                                             0xffff0000ffff0000ULL,
-                                             0xffffffff00000000ULL};
+  const auto root = local(w.root);
+  std::vector<uint64_t> values(position.size());
+  constexpr std::array<uint64_t, 6> variable{0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL,
+                                             0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
   for (size_t word = 0; word < out.table.words.size(); ++word) {
     if (!work.spend(values.size())) {
       out.status = Status::search_exhausted;

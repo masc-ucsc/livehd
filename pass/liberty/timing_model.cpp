@@ -22,23 +22,23 @@ struct Unsupported : std::invalid_argument {
 };
 struct Token {
   std::string text;
-  bool        quoted = false;
+  bool quoted = false;
 };
 class Lexer {
   std::string_view text;
-  size_t           position = 0;
+  size_t position = 0;
 
 public:
   explicit Lexer(std::string_view source) : text(source) {}
   size_t offset() const { return position; }
-  Token  next() {
+  Token next() {
     while (position < text.size()) {
       const auto c = text[position];
       if (std::isspace(static_cast<unsigned char>(c)) || (c == '\\' && position + 1 < text.size() && text[position + 1] == '\n')) {
         ++position;
       } else if (text.substr(position, 2) == "//") {
         const auto end = text.find('\n', position + 2);
-        position       = end == text.npos ? text.size() : end;
+        position = end == text.npos ? text.size() : end;
       } else if (text.substr(position, 2) == "/*") {
         const auto end = text.find("*/", position + 2);
         if (end == text.npos) {
@@ -53,22 +53,22 @@ public:
       return {};
     }
     const auto begin = position++;
-    const char c     = text[begin];
+    const char c = text[begin];
     if (c == '"') {
       const auto end = quoted_end(text, begin);
       if (end == text.npos) {
         throw std::invalid_argument("unterminated Liberty string");
       }
       const auto payload = text.substr(position, end - position);
-      position           = end + 1;
+      position = end + 1;
       if (payload.find('\\') == payload.npos) {
         return {std::string(payload), true};
       }
       std::string value;
       for (size_t i = 0; i < payload.size(); ++i) {
-        const bool escape  = payload[i] == '\\';
-        const char ch      = payload[i + escape];
-        i                 += escape;
+        const bool escape = payload[i] == '\\';
+        const char ch = payload[i + escape];
+        i += escape;
         if (!escape || ch != '\n') {
           value.push_back(ch);
         }
@@ -89,17 +89,17 @@ public:
   }
 };
 struct Group {
-  std::string                                     kind;
-  std::vector<std::string>                        arguments;
+  std::string kind;
+  std::vector<std::string> arguments;
   std::map<std::string, std::vector<std::string>> attributes;
-  std::vector<Group>                              groups;
+  std::vector<Group> groups;
 };
 class Parser {
   Lexer lexer;
   Token token;
-  void  advance() { token = lexer.next(); }
-  bool  is(std::string_view value) const { return !token.quoted && token.text == value; }
-  void  require(std::string_view value) {
+  void advance() { token = lexer.next(); }
+  bool is(std::string_view value) const { return !token.quoted && token.text == value; }
+  void require(std::string_view value) {
     if (!is(value)) {
       throw std::invalid_argument("Liberty expected '" + std::string(value) + "', got '" + token.text + "'");
     }
@@ -108,8 +108,8 @@ class Parser {
   std::vector<std::string> arguments() {
     require("(");
     std::vector<std::string> result;
-    std::string              value;
-    int                      depth = 0;
+    std::string value;
+    int depth = 0;
     while (!token.text.empty() || token.quoted) {
       if (depth == 0 && (is(",") || is(")"))) {
         if (!value.empty()) {
@@ -222,7 +222,7 @@ double numeric(std::string_view text) {
   if (text.starts_with('+')) {
     text.remove_prefix(1);
   }
-  double value            = 0;
+  double value = 0;
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
   if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value)) {
     throw std::invalid_argument("invalid Liberty number: " + std::string(text));
@@ -244,7 +244,7 @@ std::vector<double> numbers(const std::vector<std::string>& arguments) {
   for (auto argument : arguments) {
     std::replace(argument.begin(), argument.end(), ',', ' ');
     std::istringstream input(argument);
-    std::string        token;
+    std::string token;
     while (input >> token) {
       result.push_back(numeric(token));
     }
@@ -296,11 +296,11 @@ Variable variable(const std::string& name) {
   throw Unsupported("unsupported NLDM axis variable: " + name);
 }
 struct Units {
-  double                              time = 1000, cap = 1000;
+  double time = 1000, cap = 1000;
   std::map<std::string, const Group*> templates, types;
 };
 Table table(const Group& group, const Units& units) {
-  const auto name  = group_name(group);
+  const auto name = group_name(group);
   const auto found = units.templates.find(name);
   if (found == units.templates.end() && name != "scalar") {
     throw Unsupported("missing NLDM template: " + name);
@@ -310,9 +310,9 @@ Table table(const Group& group, const Units& units) {
   if (model.attributes.contains("variable_3") || group.attributes.contains("index_3")) {
     throw Unsupported("three-dimensional NLDM tables are unsupported");
   }
-  Table      result;
+  Table result;
   const auto axis = [&](const char* v, const char* indices, Variable& kind, std::vector<double>& coordinates) {
-    kind               = variable(attr(model, v));
+    kind = variable(attr(model, v));
     const auto& source = group.attributes.contains(indices) ? group : model;
     if (const auto it = source.attributes.find(indices); it != source.attributes.end()) {
       coordinates = numbers(it->second);
@@ -339,10 +339,10 @@ Thresholds thresholds(const Group& library) {
   Thresholds result;
   for (size_t i = 0; i < 2; ++i) {
     const std::string transition = i == 0 ? "rise" : "fall";
-    result.input[i]              = number(library, "input_threshold_pct_" + transition, .01).value_or(.5);
-    result.output[i]             = number(library, "output_threshold_pct_" + transition, .01).value_or(.5);
-    result.lower[i]              = number(library, "slew_lower_threshold_pct_" + transition, .01).value_or(.2);
-    result.upper[i]              = number(library, "slew_upper_threshold_pct_" + transition, .01).value_or(.8);
+    result.input[i] = number(library, "input_threshold_pct_" + transition, .01).value_or(.5);
+    result.output[i] = number(library, "output_threshold_pct_" + transition, .01).value_or(.5);
+    result.lower[i] = number(library, "slew_lower_threshold_pct_" + transition, .01).value_or(.2);
+    result.upper[i] = number(library, "slew_upper_threshold_pct_" + transition, .01).value_or(.8);
   }
   result.slew_derate = number(library, "slew_derate_from_library").value_or(1);
   result.validate();
@@ -351,9 +351,9 @@ Thresholds thresholds(const Group& library) {
 Arc arc(const Group& group, const Units& units) {
   Arc result;
   result.related_pin = attr(group, "related_pin", attr(group, "related_bus_pins"));
-  result.type        = attr(group, "timing_type", "combinational");
-  result.when        = attr(group, "when");
-  const auto sense   = attr(group, "timing_sense");
+  result.type = attr(group, "timing_type", "combinational");
+  result.when = attr(group, "when");
+  const auto sense = attr(group, "timing_sense");
   if (sense == "positive_unate") {
     result.sense = Sense::positive;
   } else if (sense == "negative_unate") {
@@ -395,9 +395,9 @@ Arc arc(const Group& group, const Units& units) {
 // it (OpenSTA's bitSubExpr: `bundle (Q) { function : "IQ & EN"; }` with EN a bundle is Q0 = IQ & EN0, ...).
 using Wide = std::map<std::string, std::vector<std::string>, std::less<>>;
 struct Scope {
-  const Wide*           wide = nullptr;
-  std::optional<size_t> position;   // of this pin in its own bus or bundle
-  size_t                width = 1;  // of that bus or bundle
+  const Wide* wide = nullptr;
+  std::optional<size_t> position;  // of this pin in its own bus or bundle
+  size_t width = 1;                // of that bus or bundle
 };
 bool name_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
 // `expr` (function, when) as it reads at one pin. `A[3]` already names its bit; a name of another width stays as
@@ -416,7 +416,7 @@ std::string at_position(std::string_view expr, const Scope& scope) {
     while (end < expr.size() && name_char(expr[end])) {
       ++end;
     }
-    const auto word  = expr.substr(i, end - i);
+    const auto word = expr.substr(i, end - i);
     const auto found = end < expr.size() && expr[end] == '[' ? scope.wide->end() : scope.wide->find(word);
     if (found == scope.wide->end()) {
       out.append(word);
@@ -438,7 +438,7 @@ std::vector<std::string> related_pins(const Group& timing, const Scope& scope) {
   std::vector<std::string> result;
   for (const bool every : {false, true}) {
     std::istringstream names(attr(timing, every ? "related_bus_pins" : "related_pin"));
-    std::string        name;
+    std::string name;
     while (names >> name) {
       const auto found = scope.wide ? scope.wide->find(name) : Wide::const_iterator{};
       if (!scope.wide || found == scope.wide->end()) {
@@ -456,12 +456,12 @@ std::vector<std::string> related_pins(const Group& timing, const Scope& scope) {
 }
 Pin pin(const Group& group, const Group& library, const Units& units, const Scope& scope = {}) {
   Pin result;
-  result.name         = group_name(group);
-  result.direction    = attr(group, "direction");
-  result.function     = at_position(attr(group, "function"), scope);
-  result.clock        = attr(group, "clock") == "true" || attr(group, "clock_gate_clock_pin") == "true";
-  result.three_state  = group.attributes.contains("three_state");
-  const auto common   = number(group, "capacitance", units.cap);
+  result.name = group_name(group);
+  result.direction = attr(group, "direction");
+  result.function = at_position(attr(group, "function"), scope);
+  result.clock = attr(group, "clock") == "true" || attr(group, "clock_gate_clock_pin") == "true";
+  result.three_state = group.attributes.contains("three_state");
+  const auto common = number(group, "capacitance", units.cap);
   const auto fallback = number(library, "default_" + result.direction + "_pin_cap", units.cap);
   for (size_t i = 0; i < 2; ++i) {
     const auto range_key = i == 0 ? "rise_capacitance_range" : "fall_capacitance_range";
@@ -481,12 +481,11 @@ Pin pin(const Group& group, const Group& library, const Units& units, const Scop
     }
   }
   result.max_capacitance_ff = number(group, "max_capacitance", units.cap);
-  result.max_transition_ps  = number(group, "max_transition", units.time);
+  result.max_transition_ps = number(group, "max_transition", units.time);
   if (!result.max_transition_ps) {
     result.max_transition_ps = number(library, "default_max_transition", units.time);
   }
-  if ((result.max_capacitance_ff && *result.max_capacitance_ff < 0)
-      || (result.max_transition_ps && *result.max_transition_ps < 0)) {
+  if ((result.max_capacitance_ff && *result.max_capacitance_ff < 0) || (result.max_transition_ps && *result.max_transition_ps < 0)) {
     throw std::invalid_argument("negative Liberty electrical limit");
   }
   for (const auto& child : group.groups) {
@@ -495,7 +494,7 @@ Pin pin(const Group& group, const Group& library, const Units& units, const Scop
       model.when = at_position(model.when, scope);
       const auto related = related_pins(child, scope);
       for (const auto& name : related) {
-        auto copy        = model;
+        auto copy = model;
         copy.related_pin = name;
         result.arcs.push_back(std::move(copy));
       }
@@ -528,7 +527,7 @@ std::vector<std::string> name_list(const Group& group, const std::string& key) {
     for (auto argument : found->second) {
       std::replace(argument.begin(), argument.end(), ',', ' ');
       std::istringstream input(argument);
-      std::string        name;
+      std::string name;
       while (input >> name) {
         result.push_back(name);
       }
@@ -539,8 +538,8 @@ std::vector<std::string> name_list(const Group& group, const std::string& key) {
 // The pin group of ONE member of a bus or bundle (or one name of a several-name pin group): the parent's attributes
 // and groups, overridden by the member's own. A member timing group replaces the parent's for the same arc.
 Group inherit(const Group& parent, const Group* member, const std::string& name) {
-  Group inherited     = parent;
-  inherited.kind      = "pin";
+  Group inherited = parent;
+  inherited.kind = "pin";
   inherited.arguments = {name};
   inherited.attributes.erase("members");
   std::erase_if(inherited.groups, [](const auto& g) { return g.kind == "pin"; });
@@ -554,8 +553,7 @@ Group inherit(const Group& parent, const Group* member, const std::string& name)
     if (local.kind == "timing") {
       std::erase_if(inherited.groups, [&](const auto& g) {
         return g.kind == "timing" && attr(g, "related_pin") == attr(local, "related_pin")
-               && attr(g, "timing_type", "combinational") == attr(local, "timing_type", "combinational")
-               && attr(g, "when") == attr(local, "when");
+               && attr(g, "timing_type", "combinational") == attr(local, "timing_type", "combinational") && attr(g, "when") == attr(local, "when");
       });
     }
     inherited.groups.push_back(local);
@@ -585,9 +583,8 @@ bool position_dependent(const Group& bus, const Wide& wide) {
   if (names_wide(attr(bus, "function"))) {
     return true;
   }
-  return std::ranges::any_of(bus.groups, [&](const auto& g) {
-    return g.kind == "timing" && (names_wide(attr(g, "related_pin")) || names_wide(attr(g, "when")));
-  });
+  return std::ranges::any_of(bus.groups,
+                             [&](const auto& g) { return g.kind == "timing" && (names_wide(attr(g, "related_pin")) || names_wide(attr(g, "when"))); });
 }
 std::pair<int, int> bus_range(const Group& group, const Units& units) {
   const auto type = units.types.find(attr(group, "bus_type"));
@@ -595,10 +592,10 @@ std::pair<int, int> bus_range(const Group& group, const Units& units) {
     throw std::invalid_argument("missing bus type: " + attr(group, "bus_type"));
   }
   const auto& model = *type->second;
-  const auto  width = number(model, "bit_width").value_or(0);
-  const auto  from = number(model, "bit_from").value_or(width - 1), to = number(model, "bit_to").value_or(0);
-  if (width < 1 || width > 100000 || from != std::floor(from) || to != std::floor(to) || std::abs(from - to) + 1 != width
-      || from < 0 || to < 0 || from > 1000000 || to > 1000000) {
+  const auto width = number(model, "bit_width").value_or(0);
+  const auto from = number(model, "bit_from").value_or(width - 1), to = number(model, "bit_to").value_or(0);
+  if (width < 1 || width > 100000 || from != std::floor(from) || to != std::floor(to) || std::abs(from - to) + 1 != width || from < 0 || to < 0
+      || from > 1000000 || to > 1000000) {
     throw std::invalid_argument("invalid Liberty bus range");
   }
   return {static_cast<int>(from), static_cast<int>(to)};
@@ -666,7 +663,7 @@ Table Table::output_load_slice(const Query& fixed) const {
     return result;
   }
   result.x_variable = Variable::output_load;
-  auto query        = fixed;
+  auto query = fixed;
   for (double cap : result.x) {
     query.output_load_ff = cap;
     result.values.push_back(lookup(query));
@@ -719,21 +716,21 @@ Clock_structure clock_structure(const Group& cell) {
 }
 Library parse_library(std::string_view text, Clock_structures* clocks) {
   const auto resolved = Liberty_expressions{}.rewrite(text);
-  const auto syntax   = Parser(resolved ? std::string_view{*resolved} : text).parse();
-  Library    result;
-  bool       first = true;
+  const auto syntax = Parser(resolved ? std::string_view{*resolved} : text).parse();
+  Library result;
+  bool first = true;
   for (const auto& library : syntax.groups) {
     if (library.kind != "library") {
       throw std::invalid_argument("top-level Liberty group is not a library");
     }
     const auto library_name = group_name(library);
-    Units      units{time_scale(library), cap_scale(library)};
+    Units units{time_scale(library), cap_scale(library)};
     const auto levels = thresholds(library);
     if (first) {
       result.default_thresholds = levels;
-      result.time_unit_ps       = units.time;
+      result.time_unit_ps = units.time;
       result.capacitance_unit_ff = units.cap;
-      first                     = false;
+      first = false;
     }
     for (const auto& group : library.groups) {
       if (group.kind == "lu_table_template") {
@@ -751,12 +748,13 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
         continue;
       }
       Cell cell;
-      cell.name       = group_name(group);
-      cell.library    = library_name;
+      cell.name = group_name(group);
+      cell.library = library_name;
       cell.thresholds = levels;
-      cell.area       = number(group, "area").value_or(0);
+      cell.area = number(group, "area").value_or(0);
+      cell.sequential = cell.memory = attr(group, "is_memory_cell") == "true";
       cell.clock_gate = !attr(group, "clock_gating_integrated_cell").empty();
-      auto clock_desc   = clock_structure(group);
+      auto clock_desc = clock_structure(group);
       cell.state_clocks = clock_desc.state_clocks;
       if (clocks) {
         const auto [it, inserted] = clocks->try_emplace(cell.name, std::move(clock_desc));
@@ -773,9 +771,9 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
           cell.sequential = true;
           if (child.kind == "ff" && child.arguments.size() == 2 && attr(child, "clear").empty() && attr(child, "preset").empty()
               && attr(child, "clocked_on_also").empty()) {
-            cell.storage_data      = attr(child, "next_state");
-            cell.storage_clock     = attr(child, "clocked_on");
-            cell.storage_state     = child.arguments.front();
+            cell.storage_data = attr(child, "next_state");
+            cell.storage_clock = attr(child, "clocked_on");
+            cell.storage_state = child.arguments.front();
             cell.storage_state_inv = child.arguments.back();
           }
         }
@@ -783,9 +781,9 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
           cell.sequential = cell.latch = true;
           if (child.kind == "latch" && child.arguments.size() == 2 && attr(child, "clear").empty() && attr(child, "preset").empty()
               && attr(child, "enable_also").empty()) {
-            cell.storage_data      = attr(child, "data_in");
-            cell.storage_clock     = attr(child, "enable");
-            cell.storage_state     = child.arguments.front();
+            cell.storage_data = attr(child, "data_in");
+            cell.storage_clock = attr(child, "enable");
+            cell.storage_state = child.arguments.front();
             cell.storage_state_inv = child.arguments.back();
           }
         }
@@ -838,7 +836,7 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
         } else if (child.kind == "bundle") {
           // One scalar pin per member, in `members` order. A member takes every attribute and timing group of the
           // bundle unless its own pin group inside the bundle states it.
-          const auto bundle  = group_name(child);
+          const auto bundle = group_name(child);
           const auto members = name_list(child, "members");
           if (members.empty()) {
             cell.unsupported.push_back("Liberty bundle has no members: " + bundle);
@@ -854,10 +852,7 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
           }
           for (size_t i = 0; i < members.size(); ++i) {
             const auto mine = std::ranges::find(own, members[i], [](const auto& o) -> const std::string& { return o.first; });
-            add_pin(pin(inherit(child, mine == own.end() ? nullptr : mine->second, members[i]),
-                        library,
-                        local_units,
-                        Scope{&wide, i, members.size()}));
+            add_pin(pin(inherit(child, mine == own.end() ? nullptr : mine->second, members[i]), library, local_units, Scope{&wide, i, members.size()}));
           }
           for (const auto& [name, stray] : own) {  // a pin group that is no member is a pin of its own
             if (std::ranges::find(members, name) == members.end()) {
@@ -871,9 +866,9 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
             const auto base = pin(inherit(child, nullptr, bus), library, local_units, Scope{&wide});
             try {
               const auto [from, to] = bus_range(child, local_units);
-              const auto width      = static_cast<size_t>(std::abs(from - to)) + 1;
-              const auto scope      = [&](int bit) { return Scope{&wide, static_cast<size_t>(std::abs(bit - from)), width}; };
-              bool       explicit_members = false;
+              const auto width = static_cast<size_t>(std::abs(from - to)) + 1;
+              const auto scope = [&](int bit) { return Scope{&wide, static_cast<size_t>(std::abs(bit - from)), width}; };
+              bool explicit_members = false;
               for (const auto& member_group : child.groups) {
                 if (member_group.kind != "pin") {
                   continue;
@@ -888,7 +883,7 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
                   const auto index = std::string_view(name).substr(prefix.size(), name.size() - prefix.size() - 1);
                   const auto colon = index.find(':');
                   const auto begin_bit = numeric(index.substr(0, colon));
-                  const auto end_bit  = colon == index.npos ? begin_bit : numeric(index.substr(colon + 1));
+                  const auto end_bit = colon == index.npos ? begin_bit : numeric(index.substr(colon + 1));
                   for (const auto bit : {begin_bit, end_bit}) {
                     if (bit != std::floor(bit) || bit < std::min(from, to) || bit > std::max(from, to)) {
                       throw std::invalid_argument("Liberty bus member outside declared type");
@@ -909,9 +904,9 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
                 // Every bit is the same model unless the bus pairs its bits with another bus or bundle.
                 const bool per_bit = position_dependent(child, wide);
                 for (int bit = std::min(from, to); bit <= std::max(from, to); ++bit) {
-                  const auto name   = bus + "[" + std::to_string(bit) + "]";
-                  auto       member = per_bit ? pin(inherit(child, nullptr, name), library, local_units, scope(bit)) : base;
-                  member.name       = name;
+                  const auto name = bus + "[" + std::to_string(bit) + "]";
+                  auto member = per_bit ? pin(inherit(child, nullptr, name), library, local_units, scope(bit)) : base;
+                  member.name = name;
                   if (!cell.pins.emplace(name, std::move(member)).second) {
                     throw std::invalid_argument("duplicate Liberty bus bit");
                   }
@@ -927,15 +922,13 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
       if (const auto [it, inserted] = result.cells.try_emplace(cell_name, std::move(cell)); !inserted) {
         // try_emplace leaves `cell` intact when the name exists. The same model loaded twice is harmless;
         // only the owning library name may differ (a merged file renames its library group).
-        auto same    = cell;
+        auto same = cell;
         same.library = it->second.library;
         if (!(same == it->second)) {
-          throw std::invalid_argument(std::format(
-              "duplicate Liberty cell name across libraries/corners: cell '{}' is defined in library '{}' and again, with a "
-              "different model, in library '{}'",
-              cell_name,
-              it->second.library,
-              library_name));
+          throw std::invalid_argument(
+              std::format("duplicate Liberty cell name across libraries/corners: cell '{}' is defined in library '{}' and again, with a "
+                          "different model, in library '{}'",
+                          cell_name, it->second.library, library_name));
         }
       }
     }
@@ -949,15 +942,17 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
 Library parse(std::string_view text) { return parse_library(text, nullptr); }
 Library parse(std::string_view text, Clock_structures& clocks) {
   Clock_structures result;
-  auto             library = parse_library(text, &result);
-  clocks                   = std::move(result);
+  auto library = parse_library(text, &result);
+  clocks = std::move(result);
   return library;
 }
 const Table* clock_tree_path(const Pin& pin, Transition edge, bool early) {
   const auto type = early ? "min_clock_tree_path" : "max_clock_tree_path";
   for (const auto& arc : pin.arcs) {
     const auto& delay = arc.delay[static_cast<unsigned>(edge)];
-    if (arc.type == type && arc.sense != Sense::negative && arc.when.empty() && delay) return &*delay;
+    if (arc.type == type && arc.sense != Sense::negative && arc.when.empty() && delay) {
+      return &*delay;
+    }
   }
   return nullptr;
 }

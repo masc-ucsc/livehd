@@ -47,13 +47,13 @@ uint32_t Netlist::pin(uint32_t cell, std::string_view name) const {
 
 void Netlist::retype(uint32_t cell, uint32_t type) {
   const auto& from = types_->type(cell_type_[cell]);
-  const auto& to   = types_->type(type);
-  bool        same = from.pin_count == to.pin_count && from.sequential == to.sequential && from.latch == to.latch
-              && from.memory == to.memory && from.clock_gate == to.clock_gate && from.clock_shape == to.clock_shape;
+  const auto& to = types_->type(type);
+  bool same = from.pin_count == to.pin_count && from.sequential == to.sequential && from.latch == to.latch && from.memory == to.memory
+              && from.clock_gate == to.clock_gate && from.clock_shape == to.clock_shape;
   for (uint32_t local = 0; same && local < from.pin_count; ++local) {
     const auto& a = types_->pin(cell_type_[cell], local);
     const auto& b = types_->pin(type, local);
-    same          = a.name == b.name && a.direction == b.direction && a.clock == b.clock;
+    same = a.name == b.name && a.direction == b.direction && a.clock == b.clock;
   }
   const auto arcs_from = types_->arcs(cell_type_[cell]), arcs_to = types_->arcs(type);
   same = same && arcs_from.size() == arcs_to.size();
@@ -69,7 +69,7 @@ void Netlist::retype(uint32_t cell, uint32_t type) {
 
 uint32_t Netlist::append_cell(uint32_t type) {
   const auto cell = add_cell(type);
-  const auto& t   = types_->type(type);
+  const auto& t = types_->type(type);
   untimed_.insert(untimed_.end(), t.pin_count, t.untimed());
   pin_net_.insert(pin_net_.end(), t.pin_count, no_index);
   Edit e{Edit::Kind::append_cell, cell, 0, false, {}};
@@ -84,7 +84,7 @@ void Netlist::set_pin_net(uint32_t pin, uint32_t net) {
 
 void Netlist::set_edited_sinks(uint32_t net, std::vector<uint32_t> sinks) {
   const auto it = edited_.find(net);
-  Edit       e{Edit::Kind::net_sinks, net, 0, it != edited_.end(), {}};
+  Edit e{Edit::Kind::net_sinks, net, 0, it != edited_.end(), {}};
   if (it != edited_.end()) {
     e.sinks = it->second;
   }
@@ -163,7 +163,7 @@ void Netlist::edit_rollback(size_t mark) {
         edited_.erase(e.a);
         break;
       case Edit::Kind::constant: constants_[e.a] = e.had; break;
-      case Edit::Kind::pin_net: pin_net_[e.a] = e.b; break;
+      case Edit::Kind::pin_net : pin_net_[e.a] = e.b; break;
       case Edit::Kind::net_sinks:
         if (e.had) {
           edited_[e.a] = std::move(e.sinks);
@@ -186,11 +186,11 @@ void Netlist::find_discrete_clock_gates() {
   using Kind = liberty::Clock_cell_kind;
   discrete_gates_.clear();
   gate_enable_storage_.clear();
-  const auto shape   = [&](uint32_t cell) -> const Clock_shape& { return types_->type(type_of(cell)).clock_shape; };
-  bool       storage = false, combinational_gate = false;
+  const auto shape = [&](uint32_t cell) -> const Clock_shape& { return types_->type(type_of(cell)).clock_shape; };
+  bool storage = false, combinational_gate = false;
   for (auto id : cell_type_) {
-    const auto kind     = types_->type(id).clock_shape.kind;
-    storage            |= kind == Kind::latch || kind == Kind::flip_flop;
+    const auto kind = types_->type(id).clock_shape.kind;
+    storage |= kind == Kind::latch || kind == Kind::flip_flop;
     combinational_gate |= kind == Kind::gate;
     if (storage && combinational_gate) {
       break;
@@ -227,20 +227,14 @@ void Netlist::find_discrete_clock_gates() {
         const auto p = driver_of(n), c = cell_of(p);
         return shape(c).output == local_of(p) ? c : no_index;
       },
-      [&](uint32_t c) { return shape(c).kind; },
-      [&](uint32_t c) { return shape(c).inputs.size(); },
-      [&](uint32_t c, uint32_t i) { return net_of(pin(c, shape(c).inputs[i])); },
-      [&](uint32_t c) { return shape(c).polarity; },
+      [&](uint32_t c) { return shape(c).kind; }, [&](uint32_t c) { return shape(c).inputs.size(); },
+      [&](uint32_t c, uint32_t i) { return net_of(pin(c, shape(c).inputs[i])); }, [&](uint32_t c) { return shape(c).polarity; },
       [&](uint32_t c, uint32_t i) { return bool(shape(c).levels[i]); },
       [&](uint32_t n, uint32_t c, uint32_t ck, uint32_t ctl, const auto& en, const auto&, const auto&) {
-        const auto& gate  = shape(c);
+        const auto& gate = shape(c);
         const auto& latch = shape(en.driver);
-        discrete_gates_.try_emplace(driver_of(n),
-                                    pin(c, gate.inputs[ck]),
-                                    pin(c, gate.inputs[ctl]),
-                                    pin(en.driver, latch.inputs[0]),
-                                    pin(en.driver, latch.inputs[1]),
-                                    gate.polarity != gate.levels[ck],
+        discrete_gates_.try_emplace(driver_of(n), pin(c, gate.inputs[ck]), pin(c, gate.inputs[ctl]), pin(en.driver, latch.inputs[0]),
+                                    pin(en.driver, latch.inputs[1]), gate.polarity != gate.levels[ck],
                                     gate.levels[ctl] != (en.steps.back().inverted != latch.inverted_data));
         gate_enable_storage_.insert(en.driver);
       });
@@ -300,17 +294,16 @@ void Netlist::finalize() {
   // element even when the output-to-clock association is already known.
   for (const auto cell : gate_enable_storage_) {
     const auto& inputs = types_->type(type_of(cell)).clock_shape.inputs;
-    const auto  clock = inputs[0], data = inputs[1];
-    bool        setup = false, hold = false;
+    const auto clock = inputs[0], data = inputs[1];
+    bool setup = false, hold = false;
     for (const auto& arc : types_->arcs_into(type_of(cell), data)) {
-      if (arc.from != clock
-          || (types_->type(type_of(cell)).latch && arc.falling == types_->type(type_of(cell)).clock_shape.polarity)) {
+      if (arc.from != clock || (types_->type(type_of(cell)).latch && arc.falling == types_->type(type_of(cell)).clock_shape.polarity)) {
         continue;
       }
       setup |= arc.kind == Arc_kind::setup;
-      hold  |= arc.kind == Arc_kind::hold;
+      hold |= arc.kind == Arc_kind::hold;
     }
-    unchecked_clock_gate_     |= !setup || !hold;
+    unchecked_clock_gate_ |= !setup || !hold;
     untimed_[pin(cell, data)] = untimed_[pin(cell, clock)] = 0;
   }
   if (unchecked_clock_gate_) {
@@ -322,17 +315,16 @@ void Netlist::finalize() {
 
   levelize();
   if (!loop_pins_.empty()) {
-    diagnostics_.push_back(
-        std::format("{} combinational loops were cut, at one pin each: the timing through them is approximate", loop_pins_.size()));
+    diagnostics_.push_back(std::format("{} combinational loops were cut, at one pin each: the timing through them is approximate", loop_pins_.size()));
   }
 }
 
 void Netlist::levelize() {
-  const size_t          pin_count  = pins();
+  const size_t pin_count = pins();
   // Levelization (Kahn): the edges are net edges (driver -> sink) and the delay arcs inside a cell. The arcs of a cell
   // the engine does not time (above) are no edges: the engine never propagates through it (its pins keep their seed),
   // so a latch-based register file is no combinational loop, and no cut through it can move with the cell order.
-  const auto timed_arc  = [](const Arc& arc) { return arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch; };
+  const auto timed_arc = [](const Arc& arc) { return arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch; };
   const auto timed_cell = [&](uint32_t cell) { return !types_->type(type_of(cell)).untimed() && !gating_latch(cell); };
   std::vector<uint32_t> waiting(pin_count, 0);
   for (uint32_t p = 0; p < pin_count; ++p) {
@@ -384,7 +376,7 @@ void Netlist::levelize() {
       }
       loop_pins_.push_back(best);
       waiting[best] = 0;
-      queued[best]  = 1;
+      queued[best] = 1;
       order_.push_back(best);
     }
     const uint32_t p = order_[head++];
@@ -396,7 +388,7 @@ void Netlist::levelize() {
         }
       }
     }
-    const uint32_t cell  = pin_cell_[p];
+    const uint32_t cell = pin_cell_[p];
     const uint32_t local = p - first_pin_[cell];
     if (!timed_cell(cell)) {
       continue;
@@ -428,17 +420,15 @@ void Netlist::commit_edits() {
   }
   start.push_back(static_cast<uint32_t>(sinks.size()));
   net_sink_start_ = std::move(start);
-  net_sinks_      = std::move(sinks);
+  net_sinks_ = std::move(sinks);
   edited_.clear();
   edit_log_.clear();
   levelize();
 }
 
 size_t Netlist::bytes() const {
-  const auto of
-      = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
-  return of(cell_type_) + of(first_pin_) + of(pin_cell_) + of(pin_net_) + of(net_driver_) + of(net_sink_start_) + of(net_sinks_)
-         + of(order_) + of(untimed_);
+  const auto of = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
+  return of(cell_type_) + of(first_pin_) + of(pin_cell_) + of(pin_net_) + of(net_driver_) + of(net_sink_start_) + of(net_sinks_) + of(order_) + of(untimed_);
 }
 
 }  // namespace livehd::timing::fast

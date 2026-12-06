@@ -24,7 +24,7 @@ std::filesystem::path fixture_root() {
 }
 
 std::string read_file(const std::filesystem::path& path) {
-  std::ifstream      file(path);
+  std::ifstream file(path);
   std::ostringstream text;
   text << file.rdbuf();
   return text.str();
@@ -34,7 +34,7 @@ TEST(IsabelleEmission, SignedShiftPreservesSignWhenWidening) {
   const auto root = fixture_root();
   std::filesystem::create_directories(root);
   auto& library = livehd::Hhds_graph_library::instance((root / "shift_graph").string());
-  auto  io      = library.create_io("restore_shift");
+  auto io = library.create_io("restore_shift");
   io->add_input("a", 1);
   io->set_bits("a", 4);
   io->add_output("y", 1);
@@ -104,10 +104,8 @@ TEST(IsabelleEmission, BridgeScaffoldingCoversCombinationalAndSequentialConstant
       auto flop = create_typed_node(*graph, Ntype_op::Flop);
       set_bits(flop.create_driver_pin(0), 8);
       graph->get_input_pin("rst_n").connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "reset_pin")));
-      create_const(*graph, *Dlop::create_integer(1))
-          .connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "negreset")));
-      create_const(*graph, *Dlop::create_integer(9))
-          .connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "initial")));
+      create_const(*graph, *Dlop::create_integer(1)).connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "negreset")));
+      create_const(*graph, *Dlop::create_integer(9)).connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "initial")));
       node.create_driver_pin(0).connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "din")));
       flop.create_driver_pin(0).connect_sink(graph->get_output_pin("q"));
       field = "st_flop_" + std::to_string(flop.get_debug_nid());
@@ -139,8 +137,7 @@ TEST(IsabelleEmission, BridgeScaffoldingCoversCombinationalAndSequentialConstant
       EXPECT_NE(cert.find("(9 :: 8 word)"), std::string::npos);
       const std::string reset_args = " \\<lparr>in_a = 4, in_rst_n = 0\\<rparr> \\<lparr>" + field + " = 5\\<rparr>";
       oracle << "lemma reset_value: \"" << field << " (" << name << "_next" << reset_args << ") = (9 :: 8 word)\" by eval\n";
-      oracle << "lemma reset_bridge: \"" << name << "_step" << reset_args << " = " << name << "_cert_step" << reset_args
-             << "\" by eval\n";
+      oracle << "lemma reset_bridge: \"" << name << "_step" << reset_args << " = " << name << "_cert_step" << reset_args << "\" by eval\n";
       oracle << "lemma comb_value: \"out_y (" << name << "_comb" << args << ") = (7 :: 8 word)\" by eval\n";
       oracle << "lemma old_state: \"out_q (" << name << "_comb" << args << ") = (5 :: 8 word)\" by eval\n";
       oracle << "lemma next_value: \"" << field << " (" << name << "_next" << args << ") = (7 :: 8 word)\" by eval\n";
@@ -155,9 +152,9 @@ TEST(IsabelleEmission, BridgeScaffoldingCoversCombinationalAndSequentialConstant
 
 TEST(IsabelleEmission, CertificatePrintsMinimumSignedInteger) {
   using namespace livehd::graph_util;
-  const auto root    = fixture_root();
-  auto&      library = livehd::Hhds_graph_library::instance((root / "min_integer_graph").string());
-  auto       io      = library.create_io("min_integer");
+  const auto root = fixture_root();
+  auto& library = livehd::Hhds_graph_library::instance((root / "min_integer_graph").string());
+  auto io = library.create_io("min_integer");
   io->add_output("y", 1);
   io->set_bits("y", 64);
   auto graph = io->create_graph();
@@ -181,8 +178,7 @@ TEST(IsabelleEmission, BridgeScaffoldingRefusesMemoryCertificateStubs) {
   auto memory = create_typed_node(*graph, Ntype_op::Memory);
   set_bits(memory.create_driver_pin(0), 8);
   const auto policy = [&](std::string_view name, int64_t value) {
-    create_const(*graph, *Dlop::create_integer(value))
-        .connect_sink(memory.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name)));
+    create_const(*graph, *Dlop::create_integer(value)).connect_sink(memory.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name)));
   };
   policy("bits", 8);
   policy("size", 2);
@@ -206,14 +202,14 @@ TEST(IsabelleEmission, BridgeScaffoldingRefusesMemoryCertificateStubs) {
 }
 TEST(IsabelleEmission, AsyncReadCanFeedNextWriteButRequiresRisingWriteClock) {
   using namespace livehd::graph_util;
-  const auto root    = fixture_root();
-  auto&      library = livehd::Hhds_graph_library::instance((root / "feedback_graph").string());
-  auto       io      = library.create_io("feedback");
+  const auto root = fixture_root();
+  auto& library = livehd::Hhds_graph_library::instance((root / "feedback_graph").string());
+  auto io = library.create_io("feedback");
   io->add_output("y", 1);
   io->set_bits("y", 8);
-  auto       graph  = io->create_graph();
-  auto       memory = create_typed_node(*graph, Ntype_op::Memory);
-  const auto sink   = [&](std::string_view name, int port = 0) {
+  auto graph = io->create_graph();
+  auto memory = create_typed_node(*graph, Ntype_op::Memory);
+  const auto sink = [&](std::string_view name, int port = 0) {
     return memory.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name) + port * Ntype::Memory_port_stride);
   };
   const auto constant = [&](int value) { return create_const(*graph, *Dlop::create_integer(value)); };

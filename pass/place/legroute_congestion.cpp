@@ -7,19 +7,17 @@
 
 namespace livehd::placement {
 namespace lr {
-Legroute_congestion route_congestion(const Design& d, const Grid& g, const Global_routes& routes,
-                                     const std::vector<Global_net>& nets, const std::vector<int>& cap_h,
-                                     const std::vector<int>& cap_v) {
+Legroute_congestion route_congestion(const Design& d, const Grid& g, const Global_routes& routes, const std::vector<Global_net>& nets,
+                                     const std::vector<int>& cap_h, const std::vector<int>& cap_v) {
   Legroute_congestion out;
-  out.bounds          = {double(g.x0), double(g.y0), double(g.left(g.cols)), double(g.bottom(g.rows))};
-  out.cols            = g.cols;
-  out.rows            = g.rows;
+  out.bounds = {double(g.x0), double(g.y0), double(g.left(g.cols)), double(g.bottom(g.rows))};
+  out.cols = g.cols;
+  out.rows = g.rows;
   out.admission_share = d.opt.capacity_share;
-  out.signals         = nets.size();
-  out.unrouted        = routes.unrouted;
-  out.search_limited  = routes.search_limited;
-  for (auto* values :
-       {&out.horizontal, &out.vertical, &out.pin_utilization, &out.unresolved_horizontal, &out.unresolved_vertical}) {
+  out.signals = nets.size();
+  out.unrouted = routes.unrouted;
+  out.search_limited = routes.search_limited;
+  for (auto* values : {&out.horizontal, &out.vertical, &out.pin_utilization, &out.unresolved_horizontal, &out.unresolved_vertical}) {
     values->assign(g.size(), 0);
   }
   out.demand_h.assign(g.size(), 0);
@@ -43,7 +41,7 @@ Legroute_congestion route_congestion(const Design& d, const Grid& g, const Globa
   }
   for (size_t n = 0; n < nets.size(); ++n) {
     const auto& request = nets[n];
-    const auto& tree    = routes.trees.at(n);
+    const auto& tree = routes.trees.at(n);
     for (const auto& [a, b] : tree.edges) {
       ++(g.row(a) == g.row(b) ? out.demand_h : out.demand_v)[index(std::min(a, b))];
     }
@@ -64,20 +62,20 @@ Legroute_congestion route_congestion(const Design& d, const Grid& g, const Globa
     const double area = double(xh - xl + 1) * (yh - yl + 1);
     for (int x = xl; x <= xh; ++x) {
       for (int y = yl; y <= yh; ++y) {
-        const int  t                  = g.tile(x, y);
-        const auto k                  = index(t);
+        const int t = g.tile(x, y);
+        const auto k = index(t);
         out.unresolved_horizontal[k] += ratio(std::max(1, xh - xl) / area, int(std::floor(out.admission_share * cap_h[t])));
-        out.unresolved_vertical[k]   += ratio(std::max(1, yh - yl) / area, int(std::floor(out.admission_share * cap_v[t])));
+        out.unresolved_vertical[k] += ratio(std::max(1, yh - yl) / area, int(std::floor(out.admission_share * cap_v[t])));
       }
     }
   }
   for (int t = 0; size_t(t) < g.size(); ++t) {
-    const auto k   = index(t);
+    const auto k = index(t);
     const auto add = [&](bool h, int q) {
-      auto&        values = h ? out.horizontal : out.vertical;
-      const double value  = ratio((h ? out.demand_h : out.demand_v)[k], (h ? out.limit_h : out.limit_v)[k]);
-      values[k]           = std::max(values[k], value);
-      values[index(q)]    = std::max(values[index(q)], value);
+      auto& values = h ? out.horizontal : out.vertical;
+      const double value = ratio((h ? out.demand_h : out.demand_v)[k], (h ? out.limit_h : out.limit_v)[k]);
+      values[k] = std::max(values[k], value);
+      values[index(q)] = std::max(values[index(q)], value);
     };
     if (g.col(t) + 1 < g.cols) {
       add(true, t + 1);
@@ -88,13 +86,12 @@ Legroute_congestion route_congestion(const Design& d, const Grid& g, const Globa
   }
   return out;
 }
-Legroute_cut_check box_cuts(const std::vector<long>& column_tracks, const std::vector<long>& row_tracks,
-                            const std::vector<std::array<int, 4>>& net_boxes) {
+Legroute_cut_check box_cuts(const std::vector<long>& column_tracks, const std::vector<long>& row_tracks, const std::vector<std::array<int, 4>>& net_boxes) {
   Legroute_cut_check out;
   const int cols = int(column_tracks.size()), rows = int(row_tracks.size());
   // nets crossing each boundary: a difference array over the box spans
   std::vector<long> cross_col(size_t(cols) + 1, 0), cross_row(size_t(rows) + 1, 0);
-  double            span_h = 0, span_v = 0;
+  double span_h = 0, span_v = 0;
   for (const auto& b : net_boxes) {
     const int xl = std::clamp(b[0], 0, cols - 1), xh = std::clamp(b[2], 0, cols - 1);
     const int yl = std::clamp(b[1], 0, rows - 1), yh = std::clamp(b[3], 0, rows - 1);
@@ -111,8 +108,8 @@ Legroute_cut_check box_cuts(const std::vector<long>& column_tracks, const std::v
   }
   const double cap_h = std::accumulate(column_tracks.begin(), column_tracks.end(), 0.);
   const double cap_v = std::accumulate(row_tracks.begin(), row_tracks.end(), 0.);
-  out.span_ratio_h    = cap_h > 0 ? span_h / cap_h : 0;
-  out.span_ratio_v    = cap_v > 0 ? span_v / cap_v : 0;
+  out.span_ratio_h = cap_h > 0 ? span_h / cap_h : 0;
+  out.span_ratio_v = cap_v > 0 ? span_v / cap_v : 0;
   const auto consider = [&](bool vertical, int index, long nets, long tracks) {
     if (nets <= 0) {
       return;
@@ -120,52 +117,50 @@ Legroute_cut_check box_cuts(const std::vector<long>& column_tracks, const std::v
     out.minimum_overflow += size_t(std::max(0L, nets - tracks));
     const double ratio = double(nets) / double(std::max(1L, tracks));
     if (ratio > out.cut_ratio) {
-      out.cut_ratio    = ratio;
+      out.cut_ratio = ratio;
       out.cut_vertical = vertical;
-      out.cut_index    = index;
-      out.cut_nets     = size_t(nets);
-      out.cut_tracks   = size_t(std::max(0L, tracks));
+      out.cut_index = index;
+      out.cut_nets = size_t(nets);
+      out.cut_tracks = size_t(std::max(0L, tracks));
     }
   };
   long nets = 0;
   for (int c = 0; c + 1 < cols; ++c) {  // the boundary between column c and c + 1: edge (c, y) -> (c + 1, y)
-    nets        += cross_col[size_t(c)];
+    nets += cross_col[size_t(c)];
     consider(true, c, nets, column_tracks[c]);
   }
   nets = 0;
   for (int r = 0; r + 1 < rows; ++r) {  // the boundary between row r and r + 1: edge (x, r) -> (x, r + 1)
-    nets        += cross_row[size_t(r)];
+    nets += cross_row[size_t(r)];
     consider(false, r, nets, row_tracks[r]);
   }
   return out;
 }
 }  // namespace lr
 
-Legroute_shortage legroute_shortage(const Legroute_plan_report& plan, const Legroute_cut_check* cut, double short_demand,
-                                    double short_edges, int64_t dbu) {
+Legroute_shortage legroute_shortage(const Legroute_plan_report& plan, const Legroute_cut_check* cut, double short_demand, double short_edges, int64_t dbu) {
   Legroute_shortage out;
-  const double      edges = double(std::max(1, plan.cols)) * double(std::max(1, plan.rows));
-  out.edges_h             = double(plan.overflow_edges_h) / edges;
-  out.edges_v             = double(plan.overflow_edges_v) / edges;
-  out.demand_h            = cut ? cut->demand_ratio_h : 1.0;
-  out.demand_v            = cut ? cut->demand_ratio_v : 1.0;
-  out.short_h             = out.edges_h >= short_edges && out.demand_h >= short_demand;
-  out.short_v             = out.edges_v >= short_edges && out.demand_v >= short_demand;
-  out.short_nets          = plan.unrouted * 10 > plan.signals;
-  out.plan_short          = (out.short_h && out.short_v) || out.short_nets;
-  const double d          = double(std::max<int64_t>(1, dbu));
-  out.grid_um2      = double(plan.cols) * double(plan.tile_width_dbu) * double(plan.rows) * double(plan.tile_height_dbu) / (d * d);
+  const double edges = double(std::max(1, plan.cols)) * double(std::max(1, plan.rows));
+  out.edges_h = double(plan.overflow_edges_h) / edges;
+  out.edges_v = double(plan.overflow_edges_v) / edges;
+  out.demand_h = cut ? cut->demand_ratio_h : 1.0;
+  out.demand_v = cut ? cut->demand_ratio_v : 1.0;
+  out.short_h = out.edges_h >= short_edges && out.demand_h >= short_demand;
+  out.short_v = out.edges_v >= short_edges && out.demand_v >= short_demand;
+  out.short_nets = plan.unrouted * 10 > plan.signals;
+  out.plan_short = (out.short_h && out.short_v) || out.short_nets;
+  const double d = double(std::max<int64_t>(1, dbu));
+  out.grid_um2 = double(plan.cols) * double(plan.tile_width_dbu) * double(plan.rows) * double(plan.tile_height_dbu) / (d * d);
   const double grow = cut ? std::max({1.0, out.demand_h / short_demand, out.demand_v / short_demand, cut->cut_ratio}) : 1.0;
-  out.fit_um2       = out.plan_short ? out.grid_um2 * grow * grow : out.grid_um2;
+  out.fit_um2 = out.plan_short ? out.grid_um2 * grow * grow : out.grid_um2;
   return out;
 }
 
 Legroute_cut_check legroute_cut_check(const Legroute_congestion& map, const std::vector<std::array<int, 4>>& net_boxes) {
   Legroute_cut_check out;
-  const int          cols = map.cols, rows = map.rows;
-  const size_t       n = size_t(std::max(0, cols)) * size_t(std::max(0, rows));
-  if (cols <= 0 || rows <= 0 || map.demand_h.size() != n || map.demand_v.size() != n || map.limit_h.size() != n
-      || map.limit_v.size() != n) {
+  const int cols = map.cols, rows = map.rows;
+  const size_t n = size_t(std::max(0, cols)) * size_t(std::max(0, rows));
+  if (cols <= 0 || rows <= 0 || map.demand_h.size() != n || map.demand_v.size() != n || map.limit_h.size() != n || map.limit_v.size() != n) {
     return out;  // not an original-grid map: no edge demand to check
   }
   double demand_h = 0, demand_v = 0, cap_h = 0, cap_v = 0;
@@ -186,17 +181,15 @@ Legroute_cut_check legroute_cut_check(const Legroute_congestion& map, const std:
   out.demand_ratio_v = cap_v > 0 ? demand_v / cap_v : 0;
   size_t hot = 0;
   for (size_t k = 0; k < n; ++k) {
-    const double use  = std::max({k < map.horizontal.size() ? map.horizontal[k] : 0.0,
-                                 k < map.vertical.size() ? map.vertical[k] : 0.0,
+    const double use = std::max({k < map.horizontal.size() ? map.horizontal[k] : 0.0, k < map.vertical.size() ? map.vertical[k] : 0.0,
                                  k < map.hard_pin_use.size() ? map.hard_pin_use[k] : 0.0});
-    hot              += use >= 1;
+    hot += use >= 1;
   }
   out.hot_share = double(hot) / double(n);
   return out;
 }
 
-Legroute_congestion resample_legroute_congestion(const Legroute_congestion& source, const physical::Rect& bounds, int cols,
-                                                 int rows) {
+Legroute_congestion resample_legroute_congestion(const Legroute_congestion& source, const physical::Rect& bounds, int cols, int rows) {
   const auto valid_bounds = [](const physical::Rect& r) {
     return std::isfinite(r.xl) && std::isfinite(r.yl) && std::isfinite(r.xh) && std::isfinite(r.yh) && r.xh > r.xl && r.yh > r.yl;
   };
@@ -204,15 +197,15 @@ Legroute_congestion resample_legroute_congestion(const Legroute_congestion& sour
     throw std::invalid_argument("invalid coarse congestion resampling grid");
   }
   Legroute_congestion out;
-  out.bounds          = bounds;
-  out.cols            = cols;
-  out.rows            = rows;
+  out.bounds = bounds;
+  out.cols = cols;
+  out.rows = rows;
   out.admission_share = source.admission_share;
-  out.signals         = source.signals;
-  out.unrouted        = source.unrouted;
-  out.search_limited  = source.search_limited;
-  const double sx     = (source.bounds.xh - source.bounds.xl) / source.cols;
-  const double sy     = (source.bounds.yh - source.bounds.yl) / source.rows;
+  out.signals = source.signals;
+  out.unrouted = source.unrouted;
+  out.search_limited = source.search_limited;
+  const double sx = (source.bounds.xh - source.bounds.xl) / source.cols;
+  const double sy = (source.bounds.yh - source.bounds.yl) / source.rows;
   const double dx = (bounds.xh - bounds.xl) / cols, dy = (bounds.yh - bounds.yl) / rows;
   for (double step : {sx, sy, dx, dy}) {
     if (!std::isfinite(step) || step <= 0) {
@@ -220,8 +213,7 @@ Legroute_congestion resample_legroute_congestion(const Legroute_congestion& sour
     }
   }
   const auto sample = [&](const auto& input, auto& output, bool peak, std::vector<double>* means = nullptr) {
-    if (input.size() != size_t(source.cols) * source.rows
-        || std::ranges::any_of(input, [](double v) { return !std::isfinite(v) || v < 0; })) {
+    if (input.size() != size_t(source.cols) * source.rows || std::ranges::any_of(input, [](double v) { return !std::isfinite(v) || v < 0; })) {
       throw std::invalid_argument("invalid coarse congestion map");
     }
     output.assign(size_t(cols) * rows, 0);
@@ -230,21 +222,19 @@ Legroute_congestion resample_legroute_congestion(const Legroute_congestion& sour
     }
     for (int x = 0; x < cols; ++x) {
       const double xl = bounds.xl + x * dx, xh = xl + dx;
-      const int    first_x = int(std::clamp(std::floor((xl - source.bounds.xl) / sx), 0., double(source.cols)));
-      const int    last_x  = int(std::clamp(std::ceil((xh - source.bounds.xl) / sx), 0., double(source.cols)));
+      const int first_x = int(std::clamp(std::floor((xl - source.bounds.xl) / sx), 0., double(source.cols)));
+      const int last_x = int(std::clamp(std::ceil((xh - source.bounds.xl) / sx), 0., double(source.cols)));
       for (int y = 0; y < rows; ++y) {
         const double yl = bounds.yl + y * dy, yh = yl + dy;
-        const int    first_y = int(std::clamp(std::floor((yl - source.bounds.yl) / sy), 0., double(source.rows)));
-        const int    last_y  = int(std::clamp(std::ceil((yh - source.bounds.yl) / sy), 0., double(source.rows)));
-        double       sum = 0, maximum = 0;
+        const int first_y = int(std::clamp(std::floor((yl - source.bounds.yl) / sy), 0., double(source.rows)));
+        const int last_y = int(std::clamp(std::ceil((yh - source.bounds.yl) / sy), 0., double(source.rows)));
+        double sum = 0, maximum = 0;
         for (int xx = first_x; xx < last_x; ++xx) {
-          const double overlap_x
-              = std::max(0., std::min(xh, source.bounds.xl + (xx + 1) * sx) - std::max(xl, source.bounds.xl + xx * sx));
+          const double overlap_x = std::max(0., std::min(xh, source.bounds.xl + (xx + 1) * sx) - std::max(xl, source.bounds.xl + xx * sx));
           for (int yy = first_y; yy < last_y; ++yy) {
-            const double overlap_y
-                = std::max(0., std::min(yh, source.bounds.yl + (yy + 1) * sy) - std::max(yl, source.bounds.yl + yy * sy));
-            const double value  = input[size_t(xx) * source.rows + yy];
-            sum                += overlap_x * overlap_y * value;
+            const double overlap_y = std::max(0., std::min(yh, source.bounds.yl + (yy + 1) * sy) - std::max(yl, source.bounds.yl + yy * sy));
+            const double value = input[size_t(xx) * source.rows + yy];
+            sum += overlap_x * overlap_y * value;
             if (overlap_x > 0 && overlap_y > 0) {
               maximum = std::max(maximum, value);
             }

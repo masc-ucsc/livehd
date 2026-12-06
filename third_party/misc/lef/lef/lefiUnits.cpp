@@ -69,61 +69,61 @@ void lefiUnits::Destroy() { clear(); }
 lefiUnits::~lefiUnits() { Destroy(); }
 
 void lefiUnits::setDatabase(const char* name, double num) {
-  int len       = strlen(name) + 1;
+  int len = strlen(name) + 1;
   databaseName_ = (char*)lefMalloc(len);
   strcpy(databaseName_, CASE(name));
   databaseNumber_ = num;
-  hasDatabase_    = 1;
+  hasDatabase_ = 1;
 }
 
 void lefiUnits::clear() {
   if (databaseName_) {
     lefFree(databaseName_);
   }
-  hasTime_        = 0;
+  hasTime_ = 0;
   hasCapacitance_ = 0;
-  hasResistance_  = 0;
-  hasPower_       = 0;
-  hasCurrent_     = 0;
-  hasVoltage_     = 0;
-  hasDatabase_    = 0;
-  hasFrequency_   = 0;
-  databaseName_   = 0;
+  hasResistance_ = 0;
+  hasPower_ = 0;
+  hasCurrent_ = 0;
+  hasVoltage_ = 0;
+  hasDatabase_ = 0;
+  hasFrequency_ = 0;
+  databaseName_ = 0;
 }
 
 void lefiUnits::setTime(double num) {
   hasTime_ = 1;
-  time_    = num;
+  time_ = num;
 }
 
 void lefiUnits::setCapacitance(double num) {
   hasCapacitance_ = 1;
-  capacitance_    = num;
+  capacitance_ = num;
 }
 
 void lefiUnits::setResistance(double num) {
   hasResistance_ = 1;
-  resistance_    = num;
+  resistance_ = num;
 }
 
 void lefiUnits::setPower(double num) {
   hasPower_ = 1;
-  power_    = num;
+  power_ = num;
 }
 
 void lefiUnits::setCurrent(double num) {
   hasCurrent_ = 1;
-  current_    = num;
+  current_ = num;
 }
 
 void lefiUnits::setVoltage(double num) {
   hasVoltage_ = 1;
-  voltage_    = num;
+  voltage_ = num;
 }
 
 void lefiUnits::setFrequency(double num) {
   hasFrequency_ = 1;
-  frequency_    = num;
+  frequency_ = num;
 }
 
 int lefiUnits::hasDatabase() const { return hasDatabase_; }

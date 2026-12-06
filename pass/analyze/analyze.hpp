@@ -49,9 +49,9 @@ namespace livehd::analyze {
 // Color_acyclic on a scratch copy of the colour attribute, so it is the only
 // one that writes anything, and it writes only `attrs::color`.
 struct Opts {
-  bool loops   = true;
-  bool clocks  = true;
-  bool colors  = true;
+  bool loops = true;
+  bool clocks = true;
+  bool colors = true;
   bool verbose = false;  // per-element rows, not just the offenders
 };
 
@@ -71,18 +71,18 @@ enum class Loop_kind : uint8_t {
 };
 
 struct Loop_finding {
-  std::string def;          // definition name
-  std::string node;         // debug name of a representative on-cycle node
-  Loop_kind   kind = Loop_kind::other;
-  int         n_on_cycle = 0;  // comb nodes on ANY word-level cycle in this def
-  int         n_comb     = 0;  // comb nodes in the def, for scale
+  std::string def;   // definition name
+  std::string node;  // debug name of a representative on-cycle node
+  Loop_kind kind = Loop_kind::other;
+  int n_on_cycle = 0;  // comb nodes on ANY word-level cycle in this def
+  int n_comb = 0;      // comb nodes in the def, for scale
   // Does the cycle survive when a Memory read and a Sub call are treated as the
   // boundaries they are? TRUE means the design really has a settle loop (an
   // event-driven simulator would iterate it, and verilator would say
   // UNOPTFLAT). FALSE means the design is fine and the SINGLE-PASS SCHEDULE is
   // what cannot order it — a false positive, and the single most useful bit in
   // this whole report.
-  bool        real = false;
+  bool real = false;
   // Every distinct kind present on this def's cycles, most specific first. A def
   // whose cycle passes through both a Memory and a Sub needs both repairs.
   std::vector<Loop_kind> kinds;
@@ -94,32 +94,32 @@ struct Loop_finding {
 // How a state element's clock arrives. Ordered by how much machinery it needs:
 // everything up to `gated_inline` is what `inou.cgen.sim` folds today.
 enum class Clock_kind : uint8_t {
-  implicit,       // no clock_pin: the module's own clock
-  plain_input,    // a graph input, ungated
-  plain_internal, // an internal net that is a clock root (an alias, `clock = clk_i`)
-  gated_inline,   // `<clock> & <enables>` visible in THIS definition
-  gated_chain,    // a chain of such gates, still all in this definition
-  gate_cell,      // the clock is a Sub OUTPUT whose def IS a recognized ICG cell.
-                  // cgen_sim inlines those before scheduling, so this is FINE —
-                  // measured on minion, all 372 such sites emit clean.
-  from_sub,       // a Sub OUTPUT whose def is NOT a recognized gate: opaque
+  implicit,          // no clock_pin: the module's own clock
+  plain_input,       // a graph input, ungated
+  plain_internal,    // an internal net that is a clock root (an alias, `clock = clk_i`)
+  gated_inline,      // `<clock> & <enables>` visible in THIS definition
+  gated_chain,       // a chain of such gates, still all in this definition
+  gate_cell,         // the clock is a Sub OUTPUT whose def IS a recognized ICG cell.
+                     // cgen_sim inlines those before scheduling, so this is FINE —
+                     // measured on minion, all 372 such sites emit clean.
+  from_sub,          // a Sub OUTPUT whose def is NOT a recognized gate: opaque
   gates_child_port,  // THIS def gates a clock and feeds it into a CHILD's clock
-                  // port. The child sees a plain input and commits every tick,
-                  // so the gate becomes dead code — a SILENT miscompile, not a
-                  // refusal, and the one this survey exists to surface.
-  inverted,       // resolves to a clock but with inverted parity (negedge domain)
-  divided,        // a Clock_cell with div != 1
-  unresolved,     // nothing above: a derived clock this analysis cannot name
+                     // port. The child sees a plain input and commits every tick,
+                     // so the gate becomes dead code — a SILENT miscompile, not a
+                     // refusal, and the one this survey exists to surface.
+  inverted,          // resolves to a clock but with inverted parity (negedge domain)
+  divided,           // a Clock_cell with div != 1
+  unresolved,        // nothing above: a derived clock this analysis cannot name
 };
 
 struct Clock_finding {
   std::string def;
-  std::string element;      // debug name of the flop/latch/memory
-  std::string op;           // "Flop" | "Latch" | "Memory" | ...
-  Clock_kind  kind = Clock_kind::unresolved;
-  int         n_guards   = 0;  // enables folded out of the gate cone
-  int         chain_depth = 0;  // gate cells walked (1 == a single gate)
-  std::string root;         // resolved clock root, when there is one
+  std::string element;  // debug name of the flop/latch/memory
+  std::string op;       // "Flop" | "Latch" | "Memory" | ...
+  Clock_kind kind = Clock_kind::unresolved;
+  int n_guards = 0;     // enables folded out of the gate cone
+  int chain_depth = 0;  // gate cells walked (1 == a single gate)
+  std::string root;     // resolved clock root, when there is one
 };
 
 // ---------------------------------------------------------------------------
@@ -127,21 +127,21 @@ struct Clock_finding {
 
 // Which invariant of Color_acyclic broke. See the header of check_colors().
 enum class Color_defect : uint8_t {
-  uncolored,       // a partitionable node left at NO_COLOR
-  cyclic_dag,      // the quotient graph over colours has a directed cycle
-  state_spans,     // one partition holds a state element AND its own consumer
+  uncolored,    // a partitionable node left at NO_COLOR
+  cyclic_dag,   // the quotient graph over colours has a directed cycle
+  state_spans,  // one partition holds a state element AND its own consumer
 };
 
 struct Color_finding {
-  std::string  def;
+  std::string def;
   Color_defect defect = Color_defect::uncolored;
-  std::string  detail;      // the offending node / the colour pair on the cycle
-  int          n_parts = 0;
-  int          n_nodes = 0;
+  std::string detail;  // the offending node / the colour pair on the cycle
+  int n_parts = 0;
+  int n_nodes = 0;
 };
 
 struct Report {
-  std::vector<Loop_finding>  loops;
+  std::vector<Loop_finding> loops;
   std::vector<Clock_finding> clocks;
   std::vector<Color_finding> colors;
   int n_defs = 0;

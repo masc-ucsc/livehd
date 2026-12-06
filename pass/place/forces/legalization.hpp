@@ -10,25 +10,25 @@
 namespace livehd::placement::timeclosure {
 struct Legalization_pin {
   std::string name;
-  size_t      node = 0, net = 0;
+  size_t node = 0, net = 0;
 };
 struct Legalization_binding {
-  size_t                        nodes = 0, movable = 0;
+  size_t nodes = 0, movable = 0;
   std::vector<Legalization_pin> pins;
   // A physical pin index for each net's unique driver.
-  std::vector<size_t>           drivers;
+  std::vector<size_t> drivers;
   // Empty denotes unit costs; zero strength preserves that empty representation.
-  std::vector<double>           node_weights, net_weights;
+  std::vector<double> node_weights, net_weights;
 };
 struct Legalization_strength {
   double displacement = 0, net = 0;
-  void   validate() const;
-  bool   enabled() const { return displacement > 0 || net > 0; }
+  void validate() const;
+  bool enabled() const { return displacement > 0 || net > 0; }
 };
 struct Legalization_priorities {
   std::vector<double> node_weights, net_weights;
   std::vector<double> node_criticality, net_criticality;
-  size_t              weighted_pins = 0, protected_movable = 0, protected_nets = 0;
+  size_t weighted_pins = 0, protected_movable = 0, protected_nets = 0;
 };
 // Map freshly evaluated native LR/path RAW weights to bounded relative costs.
 // Normalize by their common maximum; never reuse the GP smoothing history.

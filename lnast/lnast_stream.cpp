@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "lnast_stream.hpp"
 
 #include <format>
@@ -36,8 +36,8 @@ Sink& Chain::link(Sink& final_sink) {
 bool parse_chain(std::string_view names, Chain& chain, std::string& error) {
   while (!names.empty()) {
     const auto comma = names.find(',');
-    const auto name  = names.substr(0, comma);
-    names            = comma == std::string_view::npos ? std::string_view{} : names.substr(comma + 1);
+    const auto name = names.substr(0, comma);
+    names = comma == std::string_view::npos ? std::string_view{} : names.substr(comma + 1);
     if (name.empty()) {
       continue;
     }

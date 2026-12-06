@@ -7,7 +7,7 @@ namespace livehd::timing::fast {
 
 bool Elmore::solve(std::span<const float> cap_ff, std::span<const Wire_edge> edges, uint32_t root) {
   const size_t n = cap_ff.size();
-  root_          = root;
+  root_ = root;
   load_.assign(n, 0.0f);
   delay_.assign(n, 0.0f);
   ldelay_.assign(n, 0.0f);
@@ -37,7 +37,7 @@ bool Elmore::solve(std::span<const float> cap_ff, std::span<const Wire_edge> edg
     order_.assign(start_.begin(), start_.end() - 1);
     for (uint32_t i = 0; i < edges.size(); ++i) {
       adjacent_edge_[order_[edges[i].from]++] = i;
-      adjacent_edge_[order_[edges[i].to]++]   = i;
+      adjacent_edge_[order_[edges[i].to]++] = i;
     }
   }
   // Breadth-first from the root: parents come before children in order_. The edge a node was reached
@@ -56,13 +56,13 @@ bool Elmore::solve(std::span<const float> cap_ff, std::span<const Wire_edge> edg
       if (index == parent_edge_[node]) {
         continue;
       }
-      const auto&    e     = edges[index];
+      const auto& e = edges[index];
       const uint32_t other = e.from == node ? e.to : e.from;
       if (parent_[other] != unseen) {
         return false;  // reached twice: a cycle
       }
-      parent_[other]      = node;
-      parent_res_[other]  = e.resistance_ohm;
+      parent_[other] = node;
+      parent_res_[other] = e.resistance_ohm;
       parent_edge_[other] = index;
       order_.push_back(other);
     }
@@ -73,8 +73,8 @@ bool Elmore::solve(std::span<const float> cap_ff, std::span<const Wire_edge> edg
   constexpr float to_kohm = 1e-3f;  // Ω * fF -> ps needs the resistance in kΩ
   // Upstream to downstream: loads, bottom-up.
   for (size_t i = n; i-- > 0;) {
-    const uint32_t node  = order_[i];
-    load_[node]         += cap_ff[node];
+    const uint32_t node = order_[i];
+    load_[node] += cap_ff[node];
     if (node != root) {
       load_[parent_[node]] += load_[node];
     }
@@ -82,18 +82,18 @@ bool Elmore::solve(std::span<const float> cap_ff, std::span<const Wire_edge> edg
   // Top-down: delay; then the load-weighted delay bottom-up; then beta top-down.
   for (size_t i = 1; i < n; ++i) {
     const uint32_t node = order_[i];
-    delay_[node]        = delay_[parent_[node]] + parent_res_[node] * to_kohm * load_[node];
+    delay_[node] = delay_[parent_[node]] + parent_res_[node] * to_kohm * load_[node];
   }
   for (size_t i = n; i-- > 0;) {
-    const uint32_t node  = order_[i];
-    ldelay_[node]       += cap_ff[node] * delay_[node];
+    const uint32_t node = order_[i];
+    ldelay_[node] += cap_ff[node] * delay_[node];
     if (node != root) {
       ldelay_[parent_[node]] += ldelay_[node];
     }
   }
   for (size_t i = 1; i < n; ++i) {
     const uint32_t node = order_[i];
-    beta_[node]         = beta_[parent_[node]] + parent_res_[node] * to_kohm * ldelay_[node];
+    beta_[node] = beta_[parent_[node]] + parent_res_[node] * to_kohm * ldelay_[node];
   }
   for (size_t i = 0; i < n; ++i) {
     impulse_[i] = std::max(0.0f, 2.0f * beta_[i] - delay_[i] * delay_[i]);

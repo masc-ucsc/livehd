@@ -33,7 +33,7 @@ std::shared_ptr<hhds::Graph> realize_rolled_loops_copy(const std::shared_ptr<hhd
   if (!graph || loop_subs_of(*graph).empty()) {
     return graph;
   }
-  const auto  io  = graph->get_io();
+  const auto io = graph->get_io();
   const auto* lib = io ? io->get_library() : nullptr;
   if (lib == nullptr) {
     refuse("graph '" + std::string(graph->get_name()) + "' holds a rolled loop but has no graph library to copy it from");
@@ -44,8 +44,7 @@ std::shared_ptr<hhds::Graph> realize_rolled_loops_copy(const std::shared_ptr<hhd
   // so a copied parent's Sub still names the copied child.
   for (const auto& def : graph->definitions().graphs()) {
     if (!scratch.copy_from(*lib, def->get_name())) {
-      refuse("could not copy definition '" + std::string(def->get_name()) + "' to realize the rolled loops of '"
-             + std::string(graph->get_name()) + "'");
+      refuse("could not copy definition '" + std::string(def->get_name()) + "' to realize the rolled loops of '" + std::string(graph->get_name()) + "'");
     }
   }
   auto top = scratch.find_graph_rw(graph->get_name());
@@ -60,15 +59,14 @@ std::shared_ptr<hhds::Graph> realize_rolled_loops_copy(const std::shared_ptr<hhd
     // namer counts the loop sites stored before this one, so they must still be
     // compact when it runs.
     for (auto it = loops.rbegin(); it != loops.rend(); ++it) {
-      const auto                    site = livehd::graph_util::debug_name(*it);
+      const auto site = livehd::graph_util::debug_name(*it);
       std::vector<hhds::Node_class> replicas;
       if (!livehd::graph_util::materialize_occurrence(top.get(), *it, kPass, &replicas)) {
         refuse("could not expand the rolled loop " + site + " into one instance per iteration (see the error above)");
       }
       for (const auto& replica : replicas) {
         if (!livehd::graph_util::inline_sub_instance(top.get(), replica, kPass)) {
-          refuse("could not inline iteration " + livehd::graph_util::debug_name(replica) + " of the rolled loop " + site
-                 + " (see the error above)");
+          refuse("could not inline iteration " + livehd::graph_util::debug_name(replica) + " of the rolled loop " + site + " (see the error above)");
         }
       }
     }

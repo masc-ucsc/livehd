@@ -15,8 +15,7 @@ namespace livehd::graph_util {
 // Consumers establishing semantic equality must additionally prove state
 // initialization and the transition function in their technology/model.
 inline bool is_placed_replica(hhds::Node_class node) {
-  return node.get_name().starts_with("__wl_copy_") && node.attr(attrs::aggregate_origin).has()
-         && !node.attr(attrs::user_cell).has();
+  return node.get_name().starts_with("__wl_copy_") && node.attr(attrs::aggregate_origin).has() && !node.attr(attrs::user_cell).has();
 }
 inline std::map<uint64_t, hhds::Node_class> placed_replica_sources(hhds::Graph& graph) {
   std::map<uint64_t, hhds::Node_class> sources;
@@ -24,7 +23,7 @@ inline std::map<uint64_t, hhds::Node_class> placed_replica_sources(hhds::Graph& 
     return sources;
   }
   std::map<std::string, std::vector<hhds::Node_class>> by_origin;
-  std::vector<hhds::Node_class>                        copies;
+  std::vector<hhds::Node_class> copies;
   for (auto node : graph.body().nodes()) {
     auto origin = node.attr(attrs::aggregate_origin);
     if (!origin.has()) {
@@ -68,8 +67,8 @@ inline std::map<uint64_t, hhds::Node_class> placed_replica_sources(hhds::Graph& 
 // value establish the base case. Match every transition operand, allowing
 // the one self-feedback mux produced by lowering a clock enable.
 inline std::map<uint64_t, hhds::Node_class> reset_replica_sources(hhds::Graph& graph) {
-  using Node        = hhds::Node_class;
-  using Pin         = hhds::Pin_class;
+  using Node = hhds::Node_class;
+  using Pin = hhds::Pin_class;
   // The common case has no placement copies. Scan only stored names before
   // allocating an index of registers or visiting their pins.
   const auto marked = [&](const auto& tag) {
@@ -86,14 +85,14 @@ inline std::map<uint64_t, hhds::Node_class> reset_replica_sources(hhds::Graph& g
   if (!marked(hhds::attrs::name) && !marked(attrs::pin_name)) {
     return {};
   }
-  std::map<std::string, Node>               originals;
+  std::map<std::string, Node> originals;
   std::vector<std::pair<std::string, Node>> copies;
-  std::set<std::string>                     ambiguous;
+  std::set<std::string> ambiguous;
   for (auto n : graph.body().nodes()) {
     if (type_op_of(n) != Ntype_op::Flop) {
       continue;
     }
-    auto q    = n.get_driver_pin(0);
+    auto q = n.get_driver_pin(0);
     auto name = std::string(pin_name_of(q));
     if (name.empty()) {
       name = node_name_of(n);

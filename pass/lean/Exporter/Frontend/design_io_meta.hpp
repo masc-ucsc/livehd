@@ -23,21 +23,21 @@ namespace lean_export {
 // show at runtime.
 struct IoPortMeta {
   std::string name;
-  uint32_t    ordinal = 0;   // index into RuntimeInput / the output array
-  uint32_t    width   = 0;
+  uint32_t ordinal = 0;  // index into RuntimeInput / the output array
+  uint32_t width = 0;
   // Does the emitted model reference this ordinal -- as an `.input` source, or
   // as a `flopQAsync` reset ordinal? An input the design ignores still occupies
   // its ordinal; dropping it would renumber every later port.
-  bool        used_by_model = false;
+  bool used_by_model = false;
   // Not a port of the RTL (decision #8): the free value of an
   // `ordering="none"` read's undefined window. Written only when true.
-  bool        free_value    = false;
+  bool free_value = false;
 };
 
 struct ClockMeta {
   std::string name;
-  uint32_t    ordinal  = 0;  // index into ClockEdges
-  bool        implicit = false;
+  uint32_t ordinal = 0;  // index into ClockEdges
+  bool implicit = false;
 };
 
 // A certificate flop by its RUNTIME ordinal (the index into `StateM.flops` /
@@ -47,8 +47,8 @@ struct ClockMeta {
 // no names. A synthetic memory read register is `<memory>.rd<port>`.
 struct FlopMeta {
   std::string name;
-  uint32_t    ordinal = 0;
-  uint32_t    width   = 0;
+  uint32_t ordinal = 0;
+  uint32_t width = 0;
 };
 
 // A certificate memory by its RUNTIME ordinal (the index into `DesignCert.memories`),
@@ -61,28 +61,28 @@ struct FlopMeta {
 struct MemoryMeta {
   std::string name;
   std::string inst;  // the cell's instance name, cgen's name for the array
-  uint32_t    ordinal = 0;
-  uint32_t    aw      = 0;
-  uint32_t    dw      = 0;
-  uint64_t    depth   = 0;
+  uint32_t ordinal = 0;
+  uint32_t aw = 0;
+  uint32_t dw = 0;
+  uint64_t depth = 0;
 };
 
 struct DesignIoMeta {
-  std::string             top;
+  std::string top;
   // `Direct.inputArity`: one past the highest ordinal any source references,
   // taking the max over `.input` sources AND `flopQAsync`'s reset ordinal --
   // which is what Direct.inputArity itself does. A certificate may reference a
   // reset ordinal only through `flopQAsync`; an arity computed from `.input`
   // alone would be too small for it.
-  uint32_t                runtime_input_arity = 0;
+  uint32_t runtime_input_arity = 0;
   std::vector<IoPortMeta> inputs;   // declaration order, ordinals and GAPS kept
   std::vector<IoPortMeta> outputs;  // emission order
-  std::vector<ClockMeta>  clocks;
-  std::vector<FlopMeta>   flops;    // certificate (runtime) order
-  std::vector<MemoryMeta> memories; // certificate (runtime) order
+  std::vector<ClockMeta> clocks;
+  std::vector<FlopMeta> flops;       // certificate (runtime) order
+  std::vector<MemoryMeta> memories;  // certificate (runtime) order
 };
 
 DesignIoMeta build_io_meta(const DesignScan& design, const CertificateIR& cert);
-std::string  io_meta_json(const DesignIoMeta& meta);
+std::string io_meta_json(const DesignIoMeta& meta);
 
 }  // namespace lean_export

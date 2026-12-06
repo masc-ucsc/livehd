@@ -40,11 +40,11 @@ namespace livehd::usyn {
 // input (choice/2, in input order without the controls), complemented when
 // choice&1; 2r / 2r+1: constant 0 / 1. inputs are native XAG signals.
 struct Literal_rewrite {
-  uint32_t                           state = 0;
-  std::vector<Xsignal>               inputs;
-  std::vector<uint32_t>              ctrl;
-  std::vector<uint32_t>              slots;
-  Gate_formula                       tmpl;
+  uint32_t state = 0;
+  std::vector<Xsignal> inputs;
+  std::vector<uint32_t> ctrl;
+  std::vector<uint32_t> slots;
+  Gate_formula tmpl;
   std::vector<std::vector<uint32_t>> per;
 };
 
@@ -52,9 +52,8 @@ struct Literal_rewrite {
 // With `tmap`, the improved cells of the reg/stat scenarios are also emitted
 // twice as standalone combinational networks (selected cells vs literal network
 // + template) and technology-mapped; extra "kind":"tmap" JSON lines follow.
-std::string literal_stats_region(const partition::Region_body& rb, const synth::Region_blast& blast,
-                                 const Logical_region& selected, const Endpoint_options& options,
-                                 const synth::Tmap_options* tmap = nullptr, std::string_view provider = {},
+std::string literal_stats_region(const partition::Region_body& rb, const synth::Region_blast& blast, const Logical_region& selected,
+                                 const Endpoint_options& options, const synth::Tmap_options* tmap = nullptr, std::string_view provider = {},
                                  std::vector<Literal_rewrite>* plan = nullptr, uint32_t plan_depth = 0);
 
 // Rebuild each planned state's next state in `graph` as literal network +

@@ -18,9 +18,9 @@ using livehd::Name;
 
 TEST(InternedName, OneCopyPerText) {
   const std::string text = "top/core/u_alu/add_17_a_very_long_hierarchical_instance_name";
-  const Name        a(text);
-  const Name        b(std::string_view{text});
-  const Name        c(text.c_str());
+  const Name a(text);
+  const Name b(std::string_view{text});
+  const Name c(text.c_str());
   EXPECT_EQ(&a.str(), &b.str());
   EXPECT_EQ(&a.str(), &c.str());
   EXPECT_EQ(a, b);
@@ -55,8 +55,8 @@ TEST(InternedName, ReadsLikeAString) {
   std::ostringstream os;
   os << name;
   EXPECT_EQ(os.str(), "u1/reg[3]");
-  const std::string&     as_string = name;
-  const std::string_view as_view   = name;
+  const std::string& as_string = name;
+  const std::string_view as_view = name;
   EXPECT_EQ(as_string, as_view);
 }
 
@@ -64,9 +64,9 @@ TEST(InternedName, ReadsLikeAString) {
 // because nets and cells are visited in name order.
 TEST(InternedName, OrdersAndHashesByText) {
   const std::vector<std::string> texts = {"b", "a", "ab", "", "B", "a/b", "a[10]", "a[2]", "PIN"};
-  std::map<std::string, int>     by_string;
-  std::map<Name, int>            by_name;
-  std::set<Name>                 names;
+  std::map<std::string, int> by_string;
+  std::map<Name, int> by_name;
+  std::set<Name> names;
   for (size_t i = 0; i < texts.size(); ++i) {
     by_string.emplace(texts[i], i);
     by_name.emplace(texts[i], i);
@@ -86,7 +86,9 @@ TEST(InternedName, OrdersAndHashesByText) {
     EXPECT_EQ(std::hash<Name>{}(Name(text)), std::hash<std::string>{}(text));
   }
   // Lookups by text in containers keyed by std::string keep working.
-  std::unordered_map<std::string, int> table{{"a", 1}};
+  std::unordered_map<std::string, int> table{
+      {"a", 1}
+  };
   EXPECT_EQ(table.at(Name("a")), 1);
   EXPECT_NE(std::ranges::find(texts, Name("a[2]")), texts.end());
 }
@@ -166,7 +168,7 @@ TEST(PinLabel, OrdersLikeTheJoinedText) {
     }
   }
   std::map<std::string, int> by_text;
-  std::map<Pin_label, int>   by_label;
+  std::map<Pin_label, int> by_label;
   for (size_t i = 0; i < texts.size(); ++i) {
     by_text.emplace(texts[i], i);
     by_label.emplace(texts[i], i);

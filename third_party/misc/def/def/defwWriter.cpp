@@ -162,25 +162,25 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 // *****************************************************************************
 //        Global Variables
 // *****************************************************************************
-FILE*         defwFile            = 0;            // File to write to.
-int           defwLines           = 0;            // number of lines written
-int           defwState           = DEFW_UNINIT;  // Current state of writer
-int           defwFunc            = DEFW_UNINIT;  // Current function of writer
-int           defwDidNets         = 0;            // required section
-int           defwDidComponents   = 0;            // required section
-int           defwDidInit         = 0;            // required section
-int           defwCounter         = 0;            // number of nets, components in section
-int           defwLineItemCounter = 0;            // number of items on current line
-int           defwFPC             = 0;            // Current number of items in constraints/operand/sum
-int           defwHasInit         = 0;            // for defwInit has called
-int           defwHasInitCbk      = 0;            // for defwInitCbk has called
-int           defwSpNetShield     = 0;            // for special net shieldNetName
-static double defVersionNum       = 5.7;          // default to 5.7
-static int    defwObsoleteNum     = -1;           // keep track the obsolete syntax for error
-static int    defwViaHasVal       = 0;            // keep track only ViaRule|Pattern
-static int    defwBlockageHasSD   = 0;            // keep track only Spacing|Designrulewidth
-static int    defwBlockageHasSF   = 0;            // keep track only SLOTS|FILLS
-static int    defwBlockageHasSP   = 0;            // keep track only SOFT|PARTIAL
+FILE* defwFile = 0;                 // File to write to.
+int defwLines = 0;                  // number of lines written
+int defwState = DEFW_UNINIT;        // Current state of writer
+int defwFunc = DEFW_UNINIT;         // Current function of writer
+int defwDidNets = 0;                // required section
+int defwDidComponents = 0;          // required section
+int defwDidInit = 0;                // required section
+int defwCounter = 0;                // number of nets, components in section
+int defwLineItemCounter = 0;        // number of items on current line
+int defwFPC = 0;                    // Current number of items in constraints/operand/sum
+int defwHasInit = 0;                // for defwInit has called
+int defwHasInitCbk = 0;             // for defwInitCbk has called
+int defwSpNetShield = 0;            // for special net shieldNetName
+static double defVersionNum = 5.7;  // default to 5.7
+static int defwObsoleteNum = -1;    // keep track the obsolete syntax for error
+static int defwViaHasVal = 0;       // keep track only ViaRule|Pattern
+static int defwBlockageHasSD = 0;   // keep track only Spacing|Designrulewidth
+static int defwBlockageHasSF = 0;   // keep track only SLOTS|FILLS
+static int defwBlockageHasSP = 0;   // keep track only SOFT|PARTIAL
 
 char defwStateStr[MAXSYN][80] = {
     "UNINITIALIZE",         //  0
@@ -289,7 +289,7 @@ char defwStateStr[MAXSYN][80] = {
 
 };
 
-static int  printPointsNum = 0;
+static int printPointsNum = 0;
 static void printPoints(FILE* file, double x, double y, const char* prefix, const char* suffix) {
   static double x_old = 0;
   static double y_old = 0;
@@ -327,12 +327,11 @@ int defwNewLine() {
 // this function is required to be called first to initialize the required
 // sections.
 // Either this function or defwInitCbk can be called, cannot be both
-int defwInit(FILE* f, int vers1, int vers2, const char* caseSensitive, const char* dividerChar, const char* busBitChars,
-             const char* designName,
+int defwInit(FILE* f, int vers1, int vers2, const char* caseSensitive, const char* dividerChar, const char* busBitChars, const char* designName,
              const char* technology,  // optional
              const char* array,       // optional
              const char* floorplan,   // optional
-             double      units        // optional  (set to -1 to ignore)
+             double units             // optional  (set to -1 to ignore)
 ) {
   // if (defwFile) return DEFW_BAD_ORDER;
   defwFile = f;
@@ -345,11 +344,11 @@ int defwInit(FILE* f, int vers1, int vers2, const char* caseSensitive, const cha
     exit(DEFW_BAD_ORDER);
   }
 
-  defwState         = DEFW_UNINIT;  // Current state of writer
-  defwFunc          = DEFW_UNINIT;  // Current function of writer
-  defwDidNets       = 0;            // required section
-  defwDidComponents = 0;            // required section
-  defwDidInit       = 0;            // required section
+  defwState = DEFW_UNINIT;  // Current state of writer
+  defwFunc = DEFW_UNINIT;   // Current function of writer
+  defwDidNets = 0;          // required section
+  defwDidComponents = 0;    // required section
+  defwDidInit = 0;          // required section
 
   if (vers1) {  // optional in 5.6 on
     fprintf(defwFile, "VERSION %d.%d ;\n", vers1, vers2);
@@ -397,12 +396,12 @@ int defwInit(FILE* f, int vers1, int vers2, const char* caseSensitive, const cha
   if (units != -1.0) {
     int unitsVal = (int)units;
     switch (unitsVal) {
-      case 100:
-      case 200:
-      case 1000:
-      case 2000:
-      case 4000:
-      case 8000:
+      case 100  :
+      case 200  :
+      case 1000 :
+      case 2000 :
+      case 4000 :
+      case 8000 :
       case 10000:
       case 16000:
       case 20000:
@@ -414,7 +413,7 @@ int defwInit(FILE* f, int vers1, int vers2, const char* caseSensitive, const cha
   }
 
   defwDidInit = 1;
-  defwState   = DEFW_DESIGN;
+  defwState = DEFW_DESIGN;
   defwHasInit = 1;
   return DEFW_OK;
 }
@@ -432,14 +431,14 @@ int defwInitCbk(FILE* f) {
     exit(DEFW_BAD_ORDER);
   }
 
-  defwState         = DEFW_UNINIT;  // Current state of writer
-  defwFunc          = DEFW_UNINIT;  // Current function of writer
-  defwDidNets       = 0;            // required section
-  defwDidComponents = 0;            // required section
-  defwDidInit       = 0;            // required section
+  defwState = DEFW_UNINIT;  // Current state of writer
+  defwFunc = DEFW_UNINIT;   // Current function of writer
+  defwDidNets = 0;          // required section
+  defwDidComponents = 0;    // required section
+  defwDidInit = 0;          // required section
 
-  defwDidInit    = 1;
-  defwState      = DEFW_INIT;
+  defwDidInit = 1;
+  defwState = DEFW_INIT;
   defwHasInitCbk = 1;
   return DEFW_OK;
 }
@@ -469,7 +468,7 @@ int defwVersion(int vers1, int vers2) {
 
 int defwCaseSensitive(const char* caseSensitive) {
   defwObsoleteNum = DEFW_CASESENSITIVE;
-  defwFunc        = DEFW_CASESENSITIVE;  // Current function of writer
+  defwFunc = DEFW_CASESENSITIVE;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
@@ -626,10 +625,10 @@ int defwUnits(int units) {
   }
   if (units != 0) {
     switch (units) {
-      case 100:
-      case 200:
-      case 1000:
-      case 2000:
+      case 100  :
+      case 200  :
+      case 1000 :
+      case 2000 :
       case 10000:
       case 20000:
         fprintf(defwFile, "UNITS DISTANCE MICRONS %d ;\n", units);
@@ -688,9 +687,8 @@ int defwStartPropDef() {
 }
 
 int defwIsPropObjType(const char* objType) {
-  if (strcmp(objType, "DESIGN") && strcmp(objType, "COMPONENT") && strcmp(objType, "NET") && strcmp(objType, "SPECIALNET")
-      && strcmp(objType, "GROUP") && strcmp(objType, "ROW") && strcmp(objType, "COMPONENTPIN") && strcmp(objType, "REGION")
-      && strcmp(objType, "NONDEFAULTRULE")) {
+  if (strcmp(objType, "DESIGN") && strcmp(objType, "COMPONENT") && strcmp(objType, "NET") && strcmp(objType, "SPECIALNET") && strcmp(objType, "GROUP")
+      && strcmp(objType, "ROW") && strcmp(objType, "COMPONENTPIN") && strcmp(objType, "REGION") && strcmp(objType, "NONDEFAULTRULE")) {
     return 0;
   }
   return 1;
@@ -698,7 +696,7 @@ int defwIsPropObjType(const char* objType) {
 
 int defwIntPropDef(const char* objType, const char* propName, double leftRange,
                    double rightRange,  // optional
-                   int    propValue    // optional
+                   int propValue       // optional
 ) {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
@@ -765,8 +763,8 @@ int defwRealPropDef(const char* objType, const char* propName, double leftRange,
 }
 
 int defwStringPropDef(const char* objType, const char* propName, double leftRange,
-                      double      rightRange,  // optional
-                      const char* propValue    // optional
+                      double rightRange,     // optional
+                      const char* propValue  // optional
 ) {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
@@ -815,10 +813,9 @@ int defwEndPropDef() {
 }
 
 int defwIsPropState() {
-  if ((defwState != DEFW_ROW) && (defwState != DEFW_REGION) && (defwState != DEFW_COMPONENT) && (defwState != DEFW_PIN)
-      && (defwState != DEFW_SNET) && (defwState != DEFW_NET) && (defwState != DEFW_GROUP) && (defwState != DEFW_PINPROP)
-      && (defwState != DEFW_SNET_OPTIONS) && (defwState != DEFW_NET_OPTIONS) && (defwState != DEFW_NDR)
-      && (defwState != DEFW_BEGINEXT)) {
+  if ((defwState != DEFW_ROW) && (defwState != DEFW_REGION) && (defwState != DEFW_COMPONENT) && (defwState != DEFW_PIN) && (defwState != DEFW_SNET)
+      && (defwState != DEFW_NET) && (defwState != DEFW_GROUP) && (defwState != DEFW_PINPROP) && (defwState != DEFW_SNET_OPTIONS)
+      && (defwState != DEFW_NET_OPTIONS) && (defwState != DEFW_NDR) && (defwState != DEFW_BEGINEXT)) {
     return 0;
   }
   return 1;
@@ -938,8 +935,7 @@ char* defwOrient(int num) {
   return defwAddr("BOGUS ");
 }
 
-int defwRow(const char* rowName, const char* rowType, int x_orig, int y_orig, int orient, int do_count, int do_increment, int do_x,
-            int do_y) {
+int defwRow(const char* rowName, const char* rowType, int x_orig, int y_orig, int orient, int do_count, int do_increment, int do_x, int do_y) {
   defwFunc = DEFW_ROW;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
@@ -972,8 +968,7 @@ int defwRow(const char* rowName, const char* rowType, int x_orig, int y_orig, in
   return DEFW_OK;
 }
 
-int defwRowStr(const char* rowName, const char* rowType, int x_orig, int y_orig, const char* orient, int do_count, int do_increment,
-               int do_x, int do_y) {
+int defwRowStr(const char* rowName, const char* rowType, int x_orig, int y_orig, const char* orient, int do_count, int do_increment, int do_x, int do_y) {
   defwFunc = DEFW_ROW;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
@@ -1005,8 +1000,7 @@ int defwRowStr(const char* rowName, const char* rowType, int x_orig, int y_orig,
   return DEFW_OK;
 }
 
-int defwTracks(const char* master, int do_start, int do_cnt, int do_step, int num_layers, const char** layers, int mask,
-               int sameMask) {
+int defwTracks(const char* master, int do_start, int do_cnt, int do_step, int num_layers, const char** layers, int mask, int sameMask) {
   int i;
 
   defwFunc = DEFW_TRACKS;  // Current function of writer
@@ -1081,7 +1075,7 @@ int defwGcellGrid(const char* master, int do_start, int do_cnt, int do_step) {
 
 int defwStartDefaultCap(int count) {
   defwObsoleteNum = DEFW_DEFAULTCAP_START;
-  defwFunc        = DEFW_DEFAULTCAP_START;  // Current function of writer
+  defwFunc = DEFW_DEFAULTCAP_START;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
@@ -1103,7 +1097,7 @@ int defwStartDefaultCap(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_DEFAULTCAP_START;
+  defwState = DEFW_DEFAULTCAP_START;
   return DEFW_OK;
 }
 
@@ -1161,16 +1155,7 @@ int defwCanPlace(const char* master, int xOrig, int yOrig, int orient, int doCnt
   if ((master == 0) || (*master == 0)) {  // required
     return DEFW_BAD_DATA;
   }
-  fprintf(defwFile,
-          "CANPLACE %s %d %d %s DO %d BY %d STEP %d %d ;\n",
-          master,
-          xOrig,
-          yOrig,
-          defwOrient(orient),
-          doCnt,
-          doInc,
-          xStep,
-          yStep);
+  fprintf(defwFile, "CANPLACE %s %d %d %s DO %d BY %d STEP %d %d ;\n", master, xOrig, yOrig, defwOrient(orient), doCnt, doInc, xStep, yStep);
   defwLines++;
 
   defwState = DEFW_CANPLACE;
@@ -1212,16 +1197,7 @@ int defwCannotOccupy(const char* master, int xOrig, int yOrig, int orient, int d
   if ((master == 0) || (*master == 0)) {  // required
     return DEFW_BAD_DATA;
   }
-  fprintf(defwFile,
-          "CANNOTOCCUPY %s %d %d %s DO %d BY %d STEP %d %d ;\n",
-          master,
-          xOrig,
-          yOrig,
-          defwOrient(orient),
-          doCnt,
-          doInc,
-          xStep,
-          yStep);
+  fprintf(defwFile, "CANNOTOCCUPY %s %d %d %s DO %d BY %d STEP %d %d ;\n", master, xOrig, yOrig, defwOrient(orient), doCnt, doInc, xStep, yStep);
   defwLines++;
 
   defwState = DEFW_CANNOTOCCUPY;
@@ -1240,16 +1216,7 @@ int defwCannotOccupyStr(const char* master, int xOrig, int yOrig, const char* or
   if (!master || !*master) {  // required
     return DEFW_BAD_DATA;
   }
-  fprintf(defwFile,
-          "CANNOTOCCUPY %s %d %d %s DO %d BY %d STEP %d %d ;\n",
-          master,
-          xOrig,
-          yOrig,
-          orient,
-          doCnt,
-          doInc,
-          xStep,
-          yStep);
+  fprintf(defwFile, "CANNOTOCCUPY %s %d %d %s DO %d BY %d STEP %d %d ;\n", master, xOrig, yOrig, orient, doCnt, doInc, xStep, yStep);
   defwLines++;
 
   defwState = DEFW_CANNOTOCCUPY;
@@ -1276,7 +1243,7 @@ int defwStartVias(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_VIA_START;
+  defwState = DEFW_VIA_START;
   return DEFW_OK;
 }
 
@@ -1295,7 +1262,7 @@ int defwViaName(const char* name) {
   }
   fprintf(defwFile, "   - %s", name);
 
-  defwState     = DEFW_VIA;
+  defwState = DEFW_VIA;
   defwViaHasVal = 0;
   return DEFW_OK;
 }
@@ -1318,7 +1285,7 @@ int defwViaPattern(const char* pattern) {
   }
   fprintf(defwFile, " + PATTERNNAME %s", pattern);
 
-  defwState     = DEFW_VIA;
+  defwState = DEFW_VIA;
   defwViaHasVal = 1;
   return DEFW_OK;
 }
@@ -1388,9 +1355,8 @@ int defwViaPolygon(const char* layerName, int num_polys, double* xl, double* yl,
   return DEFW_OK;
 }
 
-int defwViaViarule(const char* viaRuleName, double xCutSize, double yCutSize, const char* botMetalLayer, const char* cutLayer,
-                   const char* topMetalLayer, double xCutSpacing, double yCutSpacing, double xBotEnc, double yBotEnc,
-                   double xTopEnc, double yTopEnc) {
+int defwViaViarule(const char* viaRuleName, double xCutSize, double yCutSize, const char* botMetalLayer, const char* cutLayer, const char* topMetalLayer,
+                   double xCutSpacing, double yCutSpacing, double xBotEnc, double yBotEnc, double xTopEnc, double yTopEnc) {
   defwFunc = DEFW_VIA;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
@@ -1412,7 +1378,7 @@ int defwViaViarule(const char* viaRuleName, double xCutSize, double yCutSize, co
   fprintf(defwFile, "      + CUTSPACING %.11g %.11g\n", xCutSpacing, yCutSpacing);
   fprintf(defwFile, "      + ENCLOSURE %.11g %.11g %.11g %.11g", xBotEnc, yBotEnc, xTopEnc, yTopEnc);
   defwLines += 5;
-  defwState     = DEFW_VIAVIARULE;
+  defwState = DEFW_VIAVIARULE;
   defwViaHasVal = 1;
   return DEFW_OK;
 }
@@ -1526,7 +1492,7 @@ int defwStartRegions(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_REGION_START;
+  defwState = DEFW_REGION_START;
   return DEFW_OK;
 }
 
@@ -1665,14 +1631,13 @@ int defwStartComponents(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_COMPONENT_START;
+  defwState = DEFW_COMPONENT_START;
   return DEFW_OK;
 }
 
-int defwComponent(const char* instance, const char* master, int numNetName, const char** netNames, const char* eeq,
-                  const char* genName, const char* genParemeters, const char* source, int numForeign, const char** foreigns,
-                  int* foreignX, int* foreignY, int* foreignOrients, const char* status, int statusX, int statusY, int statusOrient,
-                  double weight, const char* region, int xl, int yl, int xh, int yh) {
+int defwComponent(const char* instance, const char* master, int numNetName, const char** netNames, const char* eeq, const char* genName,
+                  const char* genParemeters, const char* source, int numForeign, const char** foreigns, int* foreignX, int* foreignY, int* foreignOrients,
+                  const char* status, int statusX, int statusY, int statusOrient, double weight, const char* region, int xl, int yl, int xh, int yh) {
   int i;
   int uplace = 0;
 
@@ -1764,10 +1729,10 @@ int defwComponent(const char* instance, const char* master, int numNetName, cons
   return DEFW_OK;
 }
 
-int defwComponentStr(const char* instance, const char* master, int numNetName, const char** netNames, const char* eeq,
-                     const char* genName, const char* genParemeters, const char* source, int numForeign, const char** foreigns,
-                     int* foreignX, int* foreignY, const char** foreignOrients, const char* status, int statusX, int statusY,
-                     const char* statusOrient, double weight, const char* region, int xl, int yl, int xh, int yh) {
+int defwComponentStr(const char* instance, const char* master, int numNetName, const char** netNames, const char* eeq, const char* genName,
+                     const char* genParemeters, const char* source, int numForeign, const char** foreigns, int* foreignX, int* foreignY,
+                     const char** foreignOrients, const char* status, int statusX, int statusY, const char* statusOrient, double weight, const char* region,
+                     int xl, int yl, int xh, int yh) {
   int i;
   int uplace = 0;
 
@@ -1972,16 +1937,16 @@ int defwStartPins(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_PIN_START;
+  defwState = DEFW_PIN_START;
   return DEFW_OK;
 }
 
 int defwPin(const char* name, const char* net,
-            int         special,    // optional 0-ignore 1-special
+            int special,            // optional 0-ignore 1-special
             const char* direction,  // optional
             const char* use,        // optional
             const char* status, int xo, int yo,
-            int         orient,  // optional
+            int orient,  // optional
             const char* layer, int xl, int yl, int xh,
             int yh  // optional
 ) {
@@ -2008,8 +1973,8 @@ int defwPin(const char* name, const char* net,
     fprintf(defwFile, "\n      + DIRECTION %s", direction);
   }
   if (use) {
-    if (strcmp(use, "SIGNAL") && strcmp(use, "POWER") && strcmp(use, "GROUND") && strcmp(use, "CLOCK") && strcmp(use, "TIEOFF")
-        && strcmp(use, "ANALOG") && strcmp(use, "SCAN") && strcmp(use, "RESET")) {
+    if (strcmp(use, "SIGNAL") && strcmp(use, "POWER") && strcmp(use, "GROUND") && strcmp(use, "CLOCK") && strcmp(use, "TIEOFF") && strcmp(use, "ANALOG")
+        && strcmp(use, "SCAN") && strcmp(use, "RESET")) {
       return DEFW_BAD_DATA;
     }
     fprintf(defwFile, "\n      + USE %s", use);
@@ -2033,7 +1998,7 @@ int defwPin(const char* name, const char* net,
 }
 
 int defwPinStr(const char* name, const char* net,
-               int         special,    // optional 0-ignore 1-special
+               int special,            // optional 0-ignore 1-special
                const char* direction,  // optional
                const char* use,        // optional
                const char* status, int xo, int yo,
@@ -2064,8 +2029,8 @@ int defwPinStr(const char* name, const char* net,
     fprintf(defwFile, "\n      + DIRECTION %s", direction);
   }
   if (use) {
-    if (strcmp(use, "SIGNAL") && strcmp(use, "POWER") && strcmp(use, "GROUND") && strcmp(use, "CLOCK") && strcmp(use, "TIEOFF")
-        && strcmp(use, "ANALOG") && strcmp(use, "SCAN") && strcmp(use, "RESET")) {
+    if (strcmp(use, "SIGNAL") && strcmp(use, "POWER") && strcmp(use, "GROUND") && strcmp(use, "CLOCK") && strcmp(use, "TIEOFF") && strcmp(use, "ANALOG")
+        && strcmp(use, "SCAN") && strcmp(use, "RESET")) {
       return DEFW_BAD_DATA;
     }
     fprintf(defwFile, "\n      + USE %s", use);
@@ -2627,7 +2592,7 @@ int defwStartPinProperties(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_PINPROP_START;
+  defwState = DEFW_PINPROP_START;
   return DEFW_OK;
 }
 
@@ -2695,7 +2660,7 @@ int defwStartSpecialNets(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_SNET_START;
+  defwState = DEFW_SNET_START;
   return DEFW_OK;
 }
 
@@ -2861,8 +2826,8 @@ int defwSpecialNetUse(const char* name) {
     return DEFW_BAD_ORDER;
   }
 
-  if (strcmp(name, "SIGNAL") && strcmp(name, "POWER") && strcmp(name, "GROUND") && strcmp(name, "CLOCK") && strcmp(name, "TIEOFF")
-      && strcmp(name, "ANALOG") && strcmp(name, "SCAN") && strcmp(name, "RESET")) {
+  if (strcmp(name, "SIGNAL") && strcmp(name, "POWER") && strcmp(name, "GROUND") && strcmp(name, "CLOCK") && strcmp(name, "TIEOFF") && strcmp(name, "ANALOG")
+      && strcmp(name, "SCAN") && strcmp(name, "RESET")) {
     return DEFW_BAD_DATA;
   }
 
@@ -2929,7 +2894,7 @@ int defwSpecialNetPathStart(const char* typ) {
     fprintf(defwFile, "\n      + %s", typ);
   }
 
-  defwState           = DEFW_PATH_START;
+  defwState = DEFW_PATH_START;
   defwLineItemCounter = 0;
   return DEFW_OK;
 }
@@ -3001,7 +2966,7 @@ int defwSpecialNetPathStyle(int styleNum) {
     defwLines++;
   }
   fprintf(defwFile, "\n      + STYLE %d", styleNum);
-  defwState           = DEFW_PATH;
+  defwState = DEFW_PATH;
   defwLineItemCounter = 0;
   return DEFW_OK;
 }
@@ -3015,9 +2980,9 @@ int defwSpecialNetPathShape(const char* typ) {
     return DEFW_BAD_ORDER;
   }
 
-  if (strcmp(typ, "RING") && strcmp(typ, "STRIPE") && strcmp(typ, "FOLLOWPIN") && strcmp(typ, "IOWIRE") && strcmp(typ, "COREWIRE")
-      && strcmp(typ, "BLOCKWIRE") && strcmp(typ, "FILLWIRE") && strcmp(typ, "BLOCKAGEWIRE") && strcmp(typ, "PADRING")
-      && strcmp(typ, "BLOCKRING") && strcmp(typ, "DRCFILL") && strcmp(typ, "FILLWIREOPC")) {  // 5.7
+  if (strcmp(typ, "RING") && strcmp(typ, "STRIPE") && strcmp(typ, "FOLLOWPIN") && strcmp(typ, "IOWIRE") && strcmp(typ, "COREWIRE") && strcmp(typ, "BLOCKWIRE")
+      && strcmp(typ, "FILLWIRE") && strcmp(typ, "BLOCKAGEWIRE") && strcmp(typ, "PADRING") && strcmp(typ, "BLOCKRING") && strcmp(typ, "DRCFILL")
+      && strcmp(typ, "FILLWIREOPC")) {  // 5.7
     return DEFW_BAD_DATA;
   }
 
@@ -3027,7 +2992,7 @@ int defwSpecialNetPathShape(const char* typ) {
   }
   fprintf(defwFile, "\n      + SHAPE %s", typ);
 
-  defwState           = DEFW_PATH;
+  defwState = DEFW_PATH;
   defwLineItemCounter = 0;
   return DEFW_OK;
 }
@@ -3260,7 +3225,7 @@ int defwSpecialNetShieldStart(const char* name) {
     fprintf(defwFile, "\n      + SHIELD %s", name);
   }
 
-  defwState           = DEFW_SHIELD;
+  defwState = DEFW_SHIELD;
   defwLineItemCounter = 0;
   return DEFW_OK;
 }
@@ -3306,8 +3271,8 @@ int defwSpecialNetShieldShape(const char* typ) {
     return DEFW_BAD_ORDER;
   }
 
-  if (strcmp(typ, "RING") && strcmp(typ, "STRIPE") && strcmp(typ, "FOLLOWPIN") && strcmp(typ, "IOWIRE") && strcmp(typ, "COREWIRE")
-      && strcmp(typ, "BLOCKWIRE") && strcmp(typ, "FILLWIRE") && strcmp(typ, "BLOCKAGEWIRE") && strcmp(typ, "DRCFILL")) {
+  if (strcmp(typ, "RING") && strcmp(typ, "STRIPE") && strcmp(typ, "FOLLOWPIN") && strcmp(typ, "IOWIRE") && strcmp(typ, "COREWIRE") && strcmp(typ, "BLOCKWIRE")
+      && strcmp(typ, "FILLWIRE") && strcmp(typ, "BLOCKAGEWIRE") && strcmp(typ, "DRCFILL")) {
     return DEFW_BAD_DATA;
   }
 
@@ -3317,7 +3282,7 @@ int defwSpecialNetShieldShape(const char* typ) {
   }
   fprintf(defwFile, "\n      + SHAPE %s", typ);
 
-  defwState           = DEFW_SHIELD;
+  defwState = DEFW_SHIELD;
   defwLineItemCounter = 0;
   return DEFW_OK;
 }
@@ -3409,8 +3374,7 @@ int defwEndSpecialNets() {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SNET_START && defwState != DEFW_SNET_OPTIONS && defwState != DEFW_SNET_ENDNET
-      &&  // last state is special net
+  if (defwState != DEFW_SNET_START && defwState != DEFW_SNET_OPTIONS && defwState != DEFW_SNET_ENDNET &&  // last state is special net
       defwState != DEFW_SNET) {
     return DEFW_BAD_ORDER;
   }
@@ -3440,7 +3404,7 @@ int defwStartNets(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_NET_START;
+  defwState = DEFW_NET_START;
   return DEFW_OK;
 }
 
@@ -3573,8 +3537,8 @@ int defwNetXtalk(int xtalk) {
   return DEFW_OK;
 }
 
-int defwNetVpin(const char* vpinName, const char* layerName, int layerXl, int layerYl, int layerXh, int layerYh, const char* status,
-                int statusX, int statusY, int orient) {
+int defwNetVpin(const char* vpinName, const char* layerName, int layerXl, int layerYl, int layerXh, int layerYh, const char* status, int statusX, int statusY,
+                int orient) {
   defwFunc = DEFW_NET;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
@@ -3607,8 +3571,8 @@ int defwNetVpin(const char* vpinName, const char* layerName, int layerXl, int la
   return DEFW_OK;
 }
 
-int defwNetVpinStr(const char* vpinName, const char* layerName, int layerXl, int layerYl, int layerXh, int layerYh,
-                   const char* status, int statusX, int statusY, const char* orient) {
+int defwNetVpinStr(const char* vpinName, const char* layerName, int layerXl, int layerYl, int layerXh, int layerYh, const char* status, int statusX,
+                   int statusY, const char* orient) {
   defwFunc = DEFW_NET;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
@@ -3678,8 +3642,8 @@ int defwNetUse(const char* name) {
     return DEFW_BAD_ORDER;
   }
 
-  if (strcmp(name, "SIGNAL") && strcmp(name, "POWER") && strcmp(name, "GROUND") && strcmp(name, "CLOCK") && strcmp(name, "TIEOFF")
-      && strcmp(name, "ANALOG") && strcmp(name, "SCAN") && strcmp(name, "RESET")) {
+  if (strcmp(name, "SIGNAL") && strcmp(name, "POWER") && strcmp(name, "GROUND") && strcmp(name, "CLOCK") && strcmp(name, "TIEOFF") && strcmp(name, "ANALOG")
+      && strcmp(name, "SCAN") && strcmp(name, "RESET")) {
     return DEFW_BAD_DATA;
   }
 
@@ -3758,7 +3722,7 @@ int defwNetNoshieldStart(const char* name) {
   }
   fprintf(defwFile, "\n      + NOSHIELD %s", name);
 
-  defwState           = DEFW_NOSHIELD;
+  defwState = DEFW_NOSHIELD;
   defwLineItemCounter = 0;
   return DEFW_OK;
 }
@@ -3825,7 +3789,7 @@ int defwNetSubnetStart(const char* name) {
 
   fprintf(defwFile, "\n      + SUBNET %s", name);
   defwLines++;
-  defwState           = DEFW_SUBNET;
+  defwState = DEFW_SUBNET;
   defwLineItemCounter = 0;
   return DEFW_OK;
 }
@@ -3892,7 +3856,7 @@ int defwNetPathStart(const char* typ) {
     }
   }
 
-  defwState           = DEFW_PATH_START;
+  defwState = DEFW_PATH_START;
   defwLineItemCounter = 0;
   return DEFW_OK;
 }
@@ -4161,8 +4125,7 @@ int defwEndNets() {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_NET_START && defwState != DEFW_NET_OPTIONS && defwState != DEFW_NET
-      && defwState != DEFW_NET_ENDNET) {  // last state is a net
+  if (defwState != DEFW_NET_START && defwState != DEFW_NET_OPTIONS && defwState != DEFW_NET && defwState != DEFW_NET_ENDNET) {  // last state is a net
     return DEFW_BAD_ORDER;
   }
   if (defwCounter > 0) {
@@ -4174,14 +4137,14 @@ int defwEndNets() {
   fprintf(defwFile, "END NETS\n\n");
   defwLines++;
 
-  defwState   = DEFW_NET_END;
+  defwState = DEFW_NET_END;
   defwDidNets = 1;
   return DEFW_OK;
 }
 
 int defwStartIOTimings(int count) {
   defwObsoleteNum = DEFW_IOTIMING_START;
-  defwFunc        = DEFW_IOTIMING_START;  // Current function of writer
+  defwFunc = DEFW_IOTIMING_START;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
@@ -4199,7 +4162,7 @@ int defwStartIOTimings(int count) {
   defwLines++;
 
   defwCounter = count;
-  defwState   = DEFW_IOTIMING_START;
+  defwState = DEFW_IOTIMING_START;
   return DEFW_OK;
 }
 
@@ -4345,7 +4308,7 @@ int defwStartScanchains(int count) {
   fprintf(defwFile, "SCANCHAINS %d ;\n", count);
   defwLines++;
 
-  defwState   = DEFW_SCANCHAIN_START;
+  defwState = DEFW_SCANCHAIN_START;
   defwCounter = count;
   return DEFW_OK;
 }
@@ -4355,13 +4318,11 @@ int defwScanchain(const char* name) {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
-  if (defwState == DEFW_SCANCHAIN || defwState == DEFW_SCAN_FLOATING
-      || defwState == DEFW_SCAN_ORDERED) {  // put a ; for the previous scanchain
+  if (defwState == DEFW_SCANCHAIN || defwState == DEFW_SCAN_FLOATING || defwState == DEFW_SCAN_ORDERED) {  // put a ; for the previous scanchain
     fprintf(defwFile, " ;\n");
   }
 
@@ -4378,8 +4339,7 @@ int defwScanchainCommonscanpins(const char* inst1, const char* pin1, const char*
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4421,8 +4381,7 @@ int defwScanchainPartition(const char* name, int maxBits) {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4445,8 +4404,7 @@ int defwScanchainStart(const char* inst, const char* pin) {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4469,8 +4427,7 @@ int defwScanchainStop(const char* inst, const char* pin) {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4493,8 +4450,7 @@ int defwScanchainFloating(const char* name, const char* inst1, const char* pin1,
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4534,14 +4490,12 @@ int defwScanchainFloating(const char* name, const char* inst1, const char* pin1,
   return DEFW_OK;
 }
 
-int defwScanchainFloatingBits(const char* name, const char* inst1, const char* pin1, const char* inst2, const char* pin2,
-                              int bits) {
+int defwScanchainFloatingBits(const char* name, const char* inst1, const char* pin1, const char* inst2, const char* pin2, int bits) {
   defwFunc = DEFW_SCAN_FLOATING;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4583,14 +4537,13 @@ int defwScanchainFloatingBits(const char* name, const char* inst1, const char* p
 
   return DEFW_OK;
 }
-int defwScanchainOrdered(const char* name1, const char* inst1, const char* pin1, const char* inst2, const char* pin2,
-                         const char* name2, const char* inst3, const char* pin3, const char* inst4, const char* pin4) {
+int defwScanchainOrdered(const char* name1, const char* inst1, const char* pin1, const char* inst2, const char* pin2, const char* name2, const char* inst3,
+                         const char* pin3, const char* inst4, const char* pin4) {
   defwFunc = DEFW_SCAN_ORDERED;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4658,15 +4611,13 @@ int defwScanchainOrdered(const char* name1, const char* inst1, const char* pin1,
   return DEFW_OK;
 }
 
-int defwScanchainOrderedBits(const char* name1, const char* inst1, const char* pin1, const char* inst2, const char* pin2, int bits1,
-                             const char* name2, const char* inst3, const char* pin3, const char* inst4, const char* pin4,
-                             int bits2) {
+int defwScanchainOrderedBits(const char* name1, const char* inst1, const char* pin1, const char* inst2, const char* pin2, int bits1, const char* name2,
+                             const char* inst3, const char* pin3, const char* inst4, const char* pin4, int bits2) {
   defwFunc = DEFW_SCAN_ORDERED;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCAN_ORDERED) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCANCHAIN && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCAN_ORDERED) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4745,8 +4696,7 @@ int defwEndScanchain() {
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
-  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCAN_ORDERED && defwState != DEFW_SCAN_FLOATING
-      && defwState != DEFW_SCANCHAIN) {
+  if (defwState != DEFW_SCANCHAIN_START && defwState != DEFW_SCAN_ORDERED && defwState != DEFW_SCAN_FLOATING && defwState != DEFW_SCANCHAIN) {
     return DEFW_BAD_ORDER;
   }
 
@@ -4769,7 +4719,7 @@ int defwEndScanchain() {
 
 int defwStartConstraints(int count) {
   defwObsoleteNum = DEFW_FPC_START;
-  defwFunc        = DEFW_FPC_START;  // Current function of writer
+  defwFunc = DEFW_FPC_START;  // Current function of writer
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
   }
@@ -4783,7 +4733,7 @@ int defwStartConstraints(int count) {
   fprintf(defwFile, "CONSTRAINTS %d ;\n", count);
   defwLines++;
 
-  defwState   = DEFW_FPC_START;
+  defwState = DEFW_FPC_START;
   defwCounter = count;
   return DEFW_OK;
 }
@@ -4799,7 +4749,7 @@ int defwConstraintOperand() {
 
   fprintf(defwFile, "   -");
   defwCounter--;
-  defwFPC   = 0;
+  defwFPC = 0;
   defwState = DEFW_FPC_OPER;
   return DEFW_OK;
 }
@@ -4835,8 +4785,7 @@ int defwConstraintOperandPath(const char* comp1, const char* fromPin, const char
     return DEFW_BAD_ORDER;  // path can be within SUM
   }
 
-  if ((comp1 == 0) || (*comp1 == 0) || (fromPin == 0) || (*fromPin == 0) || (comp2 == 0) || (*comp2 == 0) || (toPin == 0)
-      || (*toPin == 0)) {  // require
+  if ((comp1 == 0) || (*comp1 == 0) || (fromPin == 0) || (*fromPin == 0) || (comp2 == 0) || (*comp2 == 0) || (toPin == 0) || (*toPin == 0)) {  // require
     return DEFW_BAD_DATA;
   }
   if (defwFPC > 0) {
@@ -4860,7 +4809,7 @@ int defwConstraintOperandSum() {
 
   fprintf(defwFile, " SUM (");
   defwState = DEFW_FPC_OPER_SUM;
-  defwFPC   = 0;
+  defwFPC = 0;
   return DEFW_OK;
 }
 
@@ -4874,7 +4823,7 @@ int defwConstraintOperandSumEnd() {
   }
   fprintf(defwFile, " )");
   defwState = DEFW_FPC_OPER;
-  defwFPC   = 0;
+  defwFPC = 0;
   return DEFW_OK;
 }
 
@@ -4886,8 +4835,7 @@ int defwConstraintOperandTime(const char* timeType, int time) {
   if (defwState != DEFW_FPC_OPER) {
     return DEFW_BAD_ORDER;
   }
-  if (timeType && strcmp(timeType, "RISEMAX") && strcmp(timeType, "FALLMAX") && strcmp(timeType, "RISEMIN")
-      && strcmp(timeType, "FALLMIN")) {
+  if (timeType && strcmp(timeType, "RISEMAX") && strcmp(timeType, "FALLMAX") && strcmp(timeType, "RISEMIN") && strcmp(timeType, "FALLMIN")) {
     return DEFW_BAD_DATA;
   }
   fprintf(defwFile, " + %s %d", timeType, time);
@@ -4959,7 +4907,7 @@ int defwStartGroups(int count) {
   fprintf(defwFile, "GROUPS %d ;\n", count);
   defwLines++;
 
-  defwState   = DEFW_GROUP_START;
+  defwState = DEFW_GROUP_START;
   defwCounter = count;
   return DEFW_OK;
 }
@@ -5086,7 +5034,7 @@ int defwStartBlockages(int count) {
   fprintf(defwFile, "BLOCKAGES %d ;\n", count);
   defwLines++;
 
-  defwState   = DEFW_BLOCKAGE_START;
+  defwState = DEFW_BLOCKAGE_START;
   defwCounter = count;
   return DEFW_OK;
 }
@@ -5113,7 +5061,7 @@ int defwBlockagesLayer(const char* layerName) {
   fprintf(defwFile, "\n");
   defwCounter--;
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   defwBlockageHasSD = 0;
   defwBlockageHasSF = 0;
   return DEFW_OK;
@@ -5138,7 +5086,7 @@ int defwBlockagesLayerSlots() {
   }
   fprintf(defwFile, "      + SLOTS\n");
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   defwBlockageHasSF = 1;
   return DEFW_OK;
 }
@@ -5163,7 +5111,7 @@ int defwBlockagesLayerFills() {
 
   fprintf(defwFile, "     + FILLS\n");
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   defwBlockageHasSF = 1;
   return DEFW_OK;
 }
@@ -5248,7 +5196,7 @@ int defwBlockagesLayerSpacing(int minSpacing) {
   fprintf(defwFile, "     + SPACING %d\n", minSpacing);
   defwLines++;
   defwBlockageHasSD = 1;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   return DEFW_OK;
 }
 
@@ -5268,7 +5216,7 @@ int defwBlockagesLayerDesignRuleWidth(int effectiveWidth) {
   fprintf(defwFile, "     + DESIGNRULEWIDTH %d\n", effectiveWidth);
   defwLines++;
   defwBlockageHasSD = 1;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   return DEFW_OK;
 }
 
@@ -5321,7 +5269,7 @@ int defwBlockageLayer(const char* layerName,
   fprintf(defwFile, "\n");
   defwCounter--;
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   defwBlockageHasSD = 0;
   return DEFW_OK;
 }
@@ -5346,7 +5294,7 @@ int defwBlockageLayerSlots(const char* layerName) {
   fprintf(defwFile, "   - LAYER %s + SLOTS\n", layerName);
   defwCounter--;
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   defwBlockageHasSD = 0;
   return DEFW_OK;
 }
@@ -5371,7 +5319,7 @@ int defwBlockageLayerFills(const char* layerName) {
   fprintf(defwFile, "   - LAYER %s + FILLS\n", layerName);
   defwCounter--;
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   defwBlockageHasSD = 0;
   return DEFW_OK;
 }
@@ -5396,7 +5344,7 @@ int defwBlockageLayerPushdown(const char* layerName) {
   fprintf(defwFile, "   - LAYER %s + PUSHDOWN\n", layerName);
   defwCounter--;
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   defwBlockageHasSD = 0;
   return DEFW_OK;
 }
@@ -5421,7 +5369,7 @@ int defwBlockageLayerExceptpgnet(const char* layerName) {
   fprintf(defwFile, "   - LAYER %s + EXCEPTPGNET\n", layerName);
   defwCounter--;
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   defwBlockageHasSD = 0;
   return DEFW_OK;
 }
@@ -5443,7 +5391,7 @@ int defwBlockageSpacing(int minSpacing) {
   fprintf(defwFile, "     + SPACING %d\n", minSpacing);
   defwLines++;
   defwBlockageHasSD = 1;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   return DEFW_OK;
 }
 
@@ -5464,7 +5412,7 @@ int defwBlockageDesignRuleWidth(int effectiveWidth) {
   fprintf(defwFile, "     + DESIGNRULEWIDTH %d\n", effectiveWidth);
   defwLines++;
   defwBlockageHasSD = 1;
-  defwState         = DEFW_BLOCKAGE_LAYER;
+  defwState = DEFW_BLOCKAGE_LAYER;
   return DEFW_OK;
 }
 
@@ -5485,7 +5433,7 @@ int defwBlockagesPlacement() {
   fprintf(defwFile, "   - PLACEMENT\n");
   defwCounter--;
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_PLACE;
+  defwState = DEFW_BLOCKAGE_PLACE;
   defwBlockageHasSP = 0;
   return DEFW_OK;
 }
@@ -5551,7 +5499,7 @@ int defwBlockagesPlacementSoft() {
   }
   fprintf(defwFile, "     + SOFT\n");
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_PLACE;
+  defwState = DEFW_BLOCKAGE_PLACE;
   defwBlockageHasSP = 1;
   return DEFW_OK;
 }
@@ -5576,7 +5524,7 @@ int defwBlockagesPlacementPartial(double maxDensity) {
   }
   fprintf(defwFile, "     + PARTIAL %.11g\n", maxDensity);
   defwLines++;
-  defwState         = DEFW_BLOCKAGE_PLACE;
+  defwState = DEFW_BLOCKAGE_PLACE;
   defwBlockageHasSP = 1;
   return DEFW_OK;
 }
@@ -5770,8 +5718,7 @@ int defwBlockageRect(int xl, int yl, int xh, int yh) {
     return DEFW_UNINITIALIZED;
   }
   // May be user already define layer
-  if (defwState != DEFW_BLOCKAGE_PLACE && defwState != DEFW_BLOCKAGE_LAYER && defwState != DEFW_BLOCKAGE_RECT
-      && defwState != DEFW_BLOCKAGE_MASK) {
+  if (defwState != DEFW_BLOCKAGE_PLACE && defwState != DEFW_BLOCKAGE_LAYER && defwState != DEFW_BLOCKAGE_RECT && defwState != DEFW_BLOCKAGE_MASK) {
     return DEFW_BAD_DATA;
   }
 
@@ -5854,7 +5801,7 @@ int defwStartSlots(int count) {
   fprintf(defwFile, "SLOTS %d ;\n", count);
   defwLines++;
 
-  defwState   = DEFW_SLOT_START;
+  defwState = DEFW_SLOT_START;
   defwCounter = count;
   return DEFW_OK;
 }
@@ -5972,7 +5919,7 @@ int defwStartFills(int count) {
   fprintf(defwFile, "FILLS %d ;\n", count);
   defwLines++;
 
-  defwState   = DEFW_FILL_START;
+  defwState = DEFW_FILL_START;
   defwCounter = count;
   return DEFW_OK;
 }
@@ -6043,8 +5990,7 @@ int defwFillRect(int xl, int yl, int xh, int yh) {
     return DEFW_UNINITIALIZED;
   }
   // May be user already define layer
-  if (defwState != DEFW_FILL_LAYER && defwState != DEFW_FILL_RECT && defwState != DEFW_FILL_OPC
-      && defwState != DEFW_FILL_LAYERMASK) {
+  if (defwState != DEFW_FILL_LAYER && defwState != DEFW_FILL_RECT && defwState != DEFW_FILL_OPC && defwState != DEFW_FILL_LAYERMASK) {
     return DEFW_BAD_DATA;
   }
 
@@ -6066,8 +6012,7 @@ int defwFillPolygon(int num_polys, double* xl, double* yl) {
     return DEFW_UNINITIALIZED;
   }
   // May be user already define layer
-  if (defwState != DEFW_FILL_LAYER && defwState != DEFW_FILL_RECT && defwState != DEFW_FILL_OPC
-      && defwState != DEFW_FILL_LAYERMASK) {
+  if (defwState != DEFW_FILL_LAYER && defwState != DEFW_FILL_RECT && defwState != DEFW_FILL_OPC && defwState != DEFW_FILL_LAYERMASK) {
     return DEFW_BAD_DATA;
   }
 
@@ -6222,7 +6167,7 @@ int defwStartNonDefaultRules(int count) {
   fprintf(defwFile, "NONDEFAULTRULES %d ;\n", count);
   defwLines++;
 
-  defwState   = DEFW_NDR_START;
+  defwState = DEFW_NDR_START;
   defwCounter = count;
   return DEFW_OK;
 }
@@ -6375,7 +6320,7 @@ int defwStartStyles(int count) {
   fprintf(defwFile, "STYLES %d ;\n", count);
   defwLines++;
 
-  defwState   = DEFW_STYLES_START;
+  defwState = DEFW_STYLES_START;
   defwCounter = count;
   return DEFW_OK;
 }
@@ -6477,7 +6422,7 @@ int defwBeginextCreator(const char* creatorName) {
 
 int defwBeginextDate() {
   time_t todayTime;
-  char*  rettime;
+  char* rettime;
 
   if (!defwFile) {
     return DEFW_UNINITIALIZED;
@@ -6489,9 +6434,9 @@ int defwBeginextDate() {
     return DEFW_BAD_ORDER;
   }
 
-  todayTime                    = time(NULL);         // time in UTC
-  rettime                      = ctime(&todayTime);  // convert to string
-  rettime[strlen(rettime) - 1] = '\0';               // replace \n with \0
+  todayTime = time(NULL);               // time in UTC
+  rettime = ctime(&todayTime);          // convert to string
+  rettime[strlen(rettime) - 1] = '\0';  // replace \n with \0
   fprintf(defwFile, "   DATE \"%s\"", rettime);
 
   defwState = DEFW_BEGINEXT;
@@ -6571,15 +6516,13 @@ int defwCurrentLineNumber() { return defwLines; }
 
 void defwPrintError(int status) {
   switch (status) {
-    case DEFW_OK: fprintf(defwFile, "No Error.\n"); break;
-    case DEFW_UNINITIALIZED: printf("Need to call defwInit first.\n"); break;
-    case DEFW_BAD_ORDER: fprintf(defwFile, "%s - Incorrect order of data.\n", defwStateStr[defwFunc]); break;
-    case DEFW_BAD_DATA: fprintf(defwFile, "%s - Invalid data.\n", defwStateStr[defwFunc]); break;
+    case DEFW_OK             : fprintf(defwFile, "No Error.\n"); break;
+    case DEFW_UNINITIALIZED  : printf("Need to call defwInit first.\n"); break;
+    case DEFW_BAD_ORDER      : fprintf(defwFile, "%s - Incorrect order of data.\n", defwStateStr[defwFunc]); break;
+    case DEFW_BAD_DATA       : fprintf(defwFile, "%s - Invalid data.\n", defwStateStr[defwFunc]); break;
     case DEFW_ALREADY_DEFINED: fprintf(defwFile, "%s - Section is allowed to define only once.\n", defwStateStr[defwFunc]); break;
-    case DEFW_WRONG_VERSION:
-      fprintf(defwFile, "%s - Version number is set before 5.6, but 5.6 API is used.\n", defwStateStr[defwFunc]);
-      break;
-    case DEFW_OBSOLETE: fprintf(defwFile, "%s - is no longer valid in 5.6.\n", defwStateStr[defwObsoleteNum]); break;
+    case DEFW_WRONG_VERSION  : fprintf(defwFile, "%s - Version number is set before 5.6, but 5.6 API is used.\n", defwStateStr[defwFunc]); break;
+    case DEFW_OBSOLETE       : fprintf(defwFile, "%s - is no longer valid in 5.6.\n", defwStateStr[defwObsoleteNum]); break;
   }
   return;
 }

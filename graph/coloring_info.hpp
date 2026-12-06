@@ -50,8 +50,8 @@ inline bool seeded(const rapidjson::Value& doc) { return algorithm(doc, "block-a
 
 inline std::string group_name(const rapidjson::Value& doc, int color) {
   const auto* groups = member(doc, "synth_groups");
-  const auto* group  = groups ? member(*groups, std::to_string(color).c_str()) : nullptr;
-  const auto* name   = group ? member(*group, "name") : nullptr;
+  const auto* group = groups ? member(*groups, std::to_string(color).c_str()) : nullptr;
+  const auto* name = group ? member(*group, "name") : nullptr;
   return name && name->IsString() ? std::string{name->GetString(), name->GetStringLength()} : std::string{};
 }
 

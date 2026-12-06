@@ -14,12 +14,12 @@ int main(int argc, char** argv) {
   namespace ph = livehd::physical;
   try {
     const bool all_layers = argc > 1 && std::string_view(argv[1]) == "--all-layers";
-    const int  first      = all_layers ? 2 : 1;
+    const int first = all_layers ? 2 : 1;
     if (argc < first + 4) {
       throw std::invalid_argument("usage: retained_metal [--all-layers] layout.def metal.tsv tech.lef cells.lef ...");
     }
-    const auto    tech  = ph::read_lef({argv + first + 2, argv + argc});
-    const auto    frame = ph::read_def_snapshot(argv[first], &tech);
+    const auto tech = ph::read_lef({argv + first + 2, argv + argc});
+    const auto frame = ph::read_def_snapshot(argv[first], &tech);
     std::ofstream out(argv[first + 1]);
     out << std::setprecision(std::numeric_limits<double>::max_digits10);
     for (const auto& net : frame.nets) {

@@ -32,9 +32,7 @@ std::map<std::string, std::shared_ptr<hhds::Graph>> regions(hhds::Graph& source)
   }
   return result;
 }
-std::string stage_name(Placement_stage stage) {
-  return stage == Placement_stage::floorplan ? "fp" : stage == Placement_stage::macro ? "macro" : "final";
-}
+std::string stage_name(Placement_stage stage) { return stage == Placement_stage::floorplan ? "fp" : stage == Placement_stage::macro ? "macro" : "final"; }
 std::string instance(const std::string& pin) {
   const auto colon = pin.rfind(':');
   return colon == std::string::npos ? std::string{} : pin.substr(0, colon);
@@ -51,9 +49,8 @@ Io_timing_flow::Io_timing_flow(std::shared_ptr<hhds::Graph> source, const Option
   if (options_.growth_budget) {
     // Keep the source and technology alive without capturing this flow or the
     // store itself. The query sees already accepted rewrites of other colors.
-    store_->admit_physical_rewrite = [source = source_, options = options_](auto& candidate, const auto& masters) {
-      return growth_admissible(*source, options, &candidate, masters);
-    };
+    store_->admit_physical_rewrite
+        = [source = source_, options = options_](auto& candidate, const auto& masters) { return growth_admissible(*source, options, &candidate, masters); };
   }
   if (mapper_.attach_store) {
     mapper_.attach_store(store_);
@@ -62,30 +59,25 @@ Io_timing_flow::Io_timing_flow(std::shared_ptr<hhds::Graph> source, const Option
 
 std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Result& placed, const Timing_feedback& timing) {
   std::map<std::string, synth::Io_environment> result;
-  const auto                                   modules = regions(*source_);
-  const auto&                                  tech    = options_.technology().lef;
-  const auto                                   rc      = technology_wire_rc(tech,
-                                                                            options_.liberty,
-                                                                            options_.tech_rc_file,
-                                                                            options_.resistance_ohm_um,
-                                                                            options_.capacitance_ff_um,
-                                                                            options_.rc_pessimism,
-                                                                            options_.technology().cells.contents);
-  const auto                    controls = detail::scan_special_pins(options_.technology().cells, /*protect_reset=*/true);
+  const auto modules = regions(*source_);
+  const auto& tech = options_.technology().lef;
+  const auto rc = technology_wire_rc(tech, options_.liberty, options_.tech_rc_file, options_.resistance_ohm_um, options_.capacitance_ff_um,
+                                     options_.rc_pessimism, options_.technology().cells.contents);
+  const auto controls = detail::scan_special_pins(options_.technology().cells, /*protect_reset=*/true);
   // Instance paths are used only for matching the measured physical pins. The
   // persisted key is the stable region module + port bit, never a flat net name.
   occurrence_environments_.clear();
   struct Physical_pin_owner {
-    std::string            name;
+    std::string name;
     synth::Io_environment* occurrence;  // Stable map element throughout harvest.
   };
   std::map<std::pair<std::string, std::string>, std::vector<Physical_pin_owner>> occurrences;
   struct Driver_owner {
-    std::string            module;
+    std::string module;
     synth::Io_environment* occurrence = nullptr;
   };
   std::map<std::string, Driver_owner> owners;
-  std::map<std::string, std::string>  masters;
+  std::map<std::string, std::string> masters;
   std::set<std::string_view, std::less<>> placed_names;
   for (auto node : placed.graph->body().nodes()) {
     if (const auto io = node.get_subnode_io()) {
@@ -96,16 +88,15 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
     }
   }
   auto policy = [&](const hhds::Instance_site& site) {
-    return tech.macros.contains(std::string(site.target_io().get_name())) ? hhds::Instance_action::opaque
-                                                                        : hhds::Instance_action::descend;
+    return tech.macros.contains(std::string(site.target_io().get_name())) ? hhds::Instance_action::opaque : hhds::Instance_action::descend;
   };
   const auto hierarchy = source_->grouped_hierarchy(hhds::Hierarchy_policy{policy});
   auto* const source_library = source_->get_io()->get_library();
   struct Source_cell {
     hhds::Node_class node;
-    std::string      prefix;
-    bool             exact;
-    bool             ambiguous = false;
+    std::string prefix;
+    bool exact;
+    bool ambiguous = false;
   };
   std::map<std::string, Source_cell, std::less<>> sources;
   for (const auto& occurrence : hierarchy.nodes()) {
@@ -160,7 +151,7 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
   }
   for (auto node : placed.graph->body().nodes()) {
     if (const auto id = node.attr(attrs::synth_region_id); id.has() && module_ids.contains(id.get())) {
-      auto&       owner  = owners[std::string(node.get_name())];
+      auto& owner = owners[std::string(node.get_name())];
       const auto& module = module_ids.at(id.get());
       if (owner.module != module) {
         owner = {module, nullptr};  // A region ID alone cannot identify a physical occurrence.
@@ -171,21 +162,21 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
   for (const auto& net : placed.parasitics->nets) {
     bool protected_net = false, clock_net = false;
     for (const auto& node : net.nodes) {
-      const auto pin   = timing.find_label(node.pin);
+      const auto pin = timing.find_label(node.pin);
       const auto colon = node.pin.rfind(':');
       if (pin != nullptr && pin->clock) {
         protected_net = true;
-        clock_net     = true;
+        clock_net = true;
       }
       // A net into the native clock tree is a clock net even where the timer labels the buffer input as data: on
       // Sky130HD NVDLA partition_a a gated clock feeding the tree was taken for data, its region was resynthesized
       // and a clkbuf_1 came to drive 4,353 clock sinks (clock latency median 5.6 ns against 3.3 ns without).
       if (colon != std::string::npos) {
         const std::string instance = node.pin.substr(0, colon);
-        const auto        dot      = instance.rfind('.');
+        const auto dot = instance.rfind('.');
         if (std::string_view(instance).substr(dot == std::string::npos ? 0 : dot + 1).starts_with("__pcrs_clk")) {
           protected_net = true;
-          clock_net     = true;
+          clock_net = true;
         }
       }
       if (colon != std::string::npos) {
@@ -194,7 +185,6 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
         if (control != controls.end() && control->second.contains(node.pin.substr(colon + 1))) {
           protected_net = true;
         }
-
       }
     }
     if (protected_net) {
@@ -209,8 +199,8 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
     }
   }
   for (const auto& [module, graph] : modules) {
-    auto& env           = result[module];
-    env.wire            = store_->wire(module);
+    auto& env = result[module];
+    env.wire = store_->wire(module);
     const auto bindings = mapper_.bindings(*graph);
     std::set<std::string> clock_outputs, data_outputs;
     for (const auto& binding : bindings) {
@@ -231,8 +221,8 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
         if (!value || !std::isfinite(*value)) {
           continue;
         }
-        const auto ps     = *value * timing.time_unit_ps;
-        auto       record = [&](synth::Io_environment& destination) {
+        const auto ps = *value * timing.time_unit_ps;
+        auto record = [&](synth::Io_environment& destination) {
           if (timing.critical_targets) {
             if (!destination.critical_ports) {
               destination.critical_ports.emplace();
@@ -242,7 +232,7 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
               ports.insert(binding.port);
             }
           }
-          auto& times      = binding.input ? destination.inputs : destination.required;
+          auto& times = binding.input ? destination.inputs : destination.required;
           auto [it, added] = times.try_emplace(binding.port, ps);
           if (!added) {
             it->second = binding.input ? std::max(it->second, ps) : std::min(it->second, ps);
@@ -254,11 +244,9 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
     }
     // Clock network: every output the region has is on a clock net (a clock gate, a clock buffer or mux). A region
     // with data outputs as well keeps its feedback; the remap protects the clock cells it can see.
-    env.drives_clock = !clock_outputs.empty() && std::ranges::none_of(data_outputs, [&](const auto& port) {
-      return !clock_outputs.contains(port);
-    });
+    env.drives_clock = !clock_outputs.empty() && std::ranges::none_of(data_outputs, [&](const auto& port) { return !clock_outputs.contains(port); });
     // Fresh measurements replace the previous stage's connectivity histogram.
-    env.wire                   = {};
+    env.wire = {};
     env.wire.capacitance_ff_um = (rc.horizontal_c + rc.vertical_c) / 2;
     env.wire.resistance_ohm_um = (rc.horizontal_r + rc.vertical_r) / 2;
   }
@@ -352,10 +340,9 @@ int Io_timing_flow::target_history(uint32_t region_id) {
   }
   return 0;
 }
-bool Io_timing_flow::check(const std::string& stage, const std::map<std::string, synth::Io_environment>* measurements,
-                           bool automatic) {
+bool Io_timing_flow::check(const std::string& stage, const std::map<std::string, synth::Io_environment>* measurements, bool automatic) {
   const auto modules = regions(*source_);
-  bool       fired = false, accepted = false;
+  bool fired = false, accepted = false;
   for (const auto& [module, graph] : modules) {
     const auto identity = synth::mapped_identity(*graph);
     if (measurements) {
@@ -382,27 +369,22 @@ bool Io_timing_flow::check(const std::string& stage, const std::map<std::string,
       }
       environment.critical_ports = current->second.critical_ports;
     }
-    const auto used         = row->second.used;
+    const auto used = row->second.used;
     if (environment.drives_clock) {
       continue;  // clock network (a discrete clock gate): placement feedback does not remap it
     }
-    auto       decision     = mapper_(*graph, environment, used, store_->period_ps, percent_, automatic && !automatic_used_);
-    fired                  |= decision.fired;
-    accepted               |= decision.accepted;
+    auto decision = mapper_(*graph, environment, used, store_->period_ps, percent_, automatic && !automatic_used_);
+    fired |= decision.fired;
+    accepted |= decision.accepted;
     if (decision.accepted) {
       store_->used(module, synth::mapped_identity(*graph), environment);
     }
     if (decision.fired && !automatic) {
       // With synth.timing.targets a rerun cannot replay this measurement: its critical ports are not saved.
       diag::warn("synth", "io-resynth-pending", "time")
-          .msg("color '{}' would resynthesize after {} (slack {} ps, tightening {} ps); {}",
-               module,
-               stage,
-               decision.slack_before_ps,
-               decision.delta_ps,
-               options_.shared_timing_targets
-                   ? "not applied: synth.timing.targets resynthesizes only at a run's first placement stage"
-                   : "rerun lhd synth on the same workdir")
+          .msg("color '{}' would resynthesize after {} (slack {} ps, tightening {} ps); {}", module, stage, decision.slack_before_ps, decision.delta_ps,
+               options_.shared_timing_targets ? "not applied: synth.timing.targets resynthesizes only at a run's first placement stage"
+                                              : "rerun lhd synth on the same workdir")
           .emit();
     }
     samples_.push_back({stage, std::move(decision), environment, used, automatic});
@@ -417,9 +399,9 @@ bool Io_timing_flow::check(const std::string& stage, const std::map<std::string,
     // Boundary refinement can resize neighbouring colors. Publish those bodies
     // too, retaining every pre-body and recipe gate verbatim.
     for (const auto& [module, graph] : modules) {
-      const auto found    = store_->rows.find(module);
-      const auto env      = found == store_->rows.end() ? synth::Io_environment{} : found->second.used;
-      auto       measured = mapper_(*graph, env, env, store_->period_ps, percent_, false);
+      const auto found = store_->rows.find(module);
+      const auto env = found == store_->rows.end() ? synth::Io_environment{} : found->second.used;
+      auto measured = mapper_(*graph, env, env, store_->period_ps, percent_, false);
       if (found != store_->rows.end()) {
         const auto identity = synth::mapped_identity(*graph);
         if (found->second.netlist != identity) {
@@ -431,10 +413,10 @@ bool Io_timing_flow::check(const std::string& stage, const std::map<std::string,
       }
       if (store_->cache && measured.checked) {
         synth::Region_qor q;
-        q.module   = module;
-        q.area     = measured.area;
-        q.gates    = measured.gates;
-        q.delay    = measured.wire_delay_ps;
+        q.module = module;
+        q.area = measured.area;
+        q.gates = measured.gates;
+        q.delay = measured.wire_delay_ps;
         q.delay_ps = true;
         store_->cache->update_mapped(module, *source_->get_io()->get_library(), q, synth::environment_identity(env));
       }
@@ -455,7 +437,7 @@ bool Io_timing_flow::before_placement() { return check("before_placement", nullp
 bool Io_timing_flow::after_stage(Placement_stage stage, const Result& placed, std::optional<Timing_feedback> prior) {
   final_timing_.reset();
   const bool automatic = first_stage_ && !automatic_used_;
-  first_stage_         = false;
+  first_stage_ = false;
   std::map<std::string, synth::Io_environment> values;
   if (stage == Placement_stage::macro && !options_.macro_legalize_cells) {
     if (!placed.macro_gp_timing || !placed.macro_gp_timing->parasitics) {
@@ -464,13 +446,13 @@ bool Io_timing_flow::after_stage(Placement_stage stage, const Result& placed, st
     // harvest reads graph connectivity/identities, not graph placement. Use
     // both timing and RC from the same pre-snap GP frame, never a mixed frame.
     Result measurement;
-    measurement.graph         = placed.graph;
-    measurement.parasitics    = placed.macro_gp_timing->parasitics;
+    measurement.graph = placed.graph;
+    measurement.parasitics = placed.macro_gp_timing->parasitics;
     measurement.pin_locations = placed.macro_gp_timing->pin_locations;
-    measurement.floorplan     = placed.floorplan;
-    measurement.prects        = placed.prects;
+    measurement.floorplan = placed.floorplan;
+    measurement.prects = placed.prects;
     const auto timing = placed.macro_gp_timing->timing.ranking_only ? evaluate_(measurement) : placed.macro_gp_timing->timing;
-    values            = harvest(measurement, timing);
+    values = harvest(measurement, timing);
   } else {
     auto timing = prior && !prior->ranking_only ? std::move(*prior) : evaluate_(placed);
     // A synthesis-internal color budget must not restart a physical stage
@@ -492,7 +474,7 @@ bool Io_timing_flow::after_stage(Placement_stage stage, const Result& placed, st
       final_timing_ = std::move(timing);
     }
   }
-  measured_stage_    = stage_name(stage);
+  measured_stage_ = stage_name(stage);
   const bool restart = check(stage_name(stage), &values, automatic);
   if (restart) {
     final_timing_.reset();
@@ -502,7 +484,7 @@ bool Io_timing_flow::after_stage(Placement_stage stage, const Result& placed, st
   return restart;
 }
 std::string Io_timing_flow::report() const {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartObject();
   w.Key("schema");
@@ -516,14 +498,14 @@ std::string Io_timing_flow::report() const {
   w.Key("restarted_stage");
   w.String(restarted_stage_.c_str());
   unsigned checked = 0, fired = 0, accepted = 0, rejected = 0, warnings = 0;
-  double   seconds = 0;
+  double seconds = 0;
   for (const auto& sample : samples_) {
-    checked  += sample.decision.checked;
-    fired    += sample.decision.fired;
+    checked += sample.decision.checked;
+    fired += sample.decision.fired;
     accepted += sample.decision.accepted;
     rejected += sample.automatic && sample.decision.fired && !sample.decision.accepted;
     warnings += !sample.automatic && sample.decision.fired;
-    seconds  += sample.decision.seconds;
+    seconds += sample.decision.seconds;
   }
   w.Key("checked");
   w.Uint(checked);

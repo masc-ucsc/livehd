@@ -11,7 +11,7 @@
 #include "node_util.hpp"
 #include "query.hpp"
 
-namespace gu  = livehd::graph_util;
+namespace gu = livehd::graph_util;
 namespace lec = livehd::lec;
 
 namespace {
@@ -20,7 +20,7 @@ enum class Reader { Fall, Rise, GatedRise, GatedHighLatch, Output, OtherClock, C
 
 lec::Phase_plan preview_plan(const std::string& tag, Reader reader, bool data_enable = false, bool high_window = false) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_phase_preview_" + tag);
-  auto  io  = lib.create_io("top");
+  auto io = lib.create_io("top");
   io->add_input("clk", 1);
   io->add_input("en", 2);
   io->add_input("d", 3);
@@ -31,7 +31,7 @@ lec::Phase_plan preview_plan(const std::string& tag, Reader reader, bool data_en
     io->set_unsign(name, true);
   }
   auto graph = io->create_graph();
-  auto gate  = gu::create_typed_node(*graph, Ntype_op::Clock_cell);
+  auto gate = gu::create_typed_node(*graph, Ntype_op::Clock_cell);
   graph->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(gate, "clk_ref"));
   graph->get_input_pin("en").connect_sink(gu::setup_sink_by_name(gate, "en"));
   gu::create_const(*graph, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(gate, "div"));
@@ -60,7 +60,7 @@ lec::Phase_plan preview_plan(const std::string& tag, Reader reader, bool data_en
   if (reader == Reader::Output) {
     value.connect_sink(graph->get_output_pin("q"));
   } else if (reader == Reader::DataLatch || reader == Reader::GatedHighLatch) {
-    auto       sink   = gu::create_typed_node(*graph, Ntype_op::Latch);
+    auto sink = gu::create_typed_node(*graph, Ntype_op::Latch);
     const auto enable = reader == Reader::GatedHighLatch ? gated : graph->get_input_pin("en");
     enable.connect_sink(gu::setup_sink_by_name(sink, "enable"));
     value.connect_sink(gu::setup_sink_by_name(sink, "din"));
@@ -68,7 +68,7 @@ lec::Phase_plan preview_plan(const std::string& tag, Reader reader, bool data_en
     gu::set_ubits(out, 1);
     out.connect_sink(graph->get_output_pin("q"));
   } else {
-    auto       sink  = gu::create_typed_node(*graph, Ntype_op::Flop);
+    auto sink = gu::create_typed_node(*graph, Ntype_op::Flop);
     const auto clock = reader == Reader::OtherClock   ? graph->get_input_pin("other_clk")
                        : reader == Reader::ClockInput ? value
                        : reader == Reader::GatedRise  ? gated
@@ -87,7 +87,7 @@ lec::Phase_plan preview_plan(const std::string& tag, Reader reader, bool data_en
 
 lec::Phase_plan memory_plan(const std::string& tag, bool clocked, bool other_clock = false, bool comb = false) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_phase_memory_" + tag);
-  auto  io  = lib.create_io("top");
+  auto io = lib.create_io("top");
   io->add_input("clk", 1);
   io->add_input("other_clk", 2);
   io->add_input("d", 3);
@@ -98,9 +98,8 @@ lec::Phase_plan memory_plan(const std::string& tag, bool clocked, bool other_clo
     io->set_unsign(name, true);
   }
   auto graph = io->create_graph();
-  auto mem   = gu::create_typed_node(*graph, Ntype_op::Memory);
-  gu::create_const(*graph, *Dlop::create_integer(comb ? Ntype::Memory_type_array : Ntype::Memory_type_async))
-      .connect_sink(gu::setup_sink_by_name(mem, "type"));
+  auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+  gu::create_const(*graph, *Dlop::create_integer(comb ? Ntype::Memory_type_array : Ntype::Memory_type_async)).connect_sink(gu::setup_sink_by_name(mem, "type"));
   const auto ck_pid = Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin");
   if (clocked) {
     // Port zero is an asynchronous read; the first write is port one.
@@ -239,10 +238,9 @@ TEST(PhaseSchedule, DataQualifiedHighWindowKeepsBothGuards) {
 
 namespace {
 
-std::shared_ptr<hhds::Graph> deep_guard_design(hhds::GraphLibrary& lib, const std::string& name, bool clock_gates,
-                                               bool wrong_enable = false) {
-  auto io   = lib.create_io(name);
-  int  port = 1;
+std::shared_ptr<hhds::Graph> deep_guard_design(hhds::GraphLibrary& lib, const std::string& name, bool clock_gates, bool wrong_enable = false) {
+  auto io = lib.create_io(name);
+  int port = 1;
   for (const char* input : {"clk", "en0", "en1", "data"}) {
     io->add_input(input, port++);
     io->set_bits(input, 1);
@@ -293,8 +291,8 @@ std::shared_ptr<hhds::Graph> deep_guard_design(hhds::GraphLibrary& lib, const st
 
 TEST(PhaseSchedule, DeepIndependentEnablesKeepDistinctGuards) {
   hhds::GraphLibrary lib;
-  auto               graph = deep_guard_design(lib, "deep_guards", true);
-  const auto         plan  = lec::plan_phases(graph.get());
+  auto graph = deep_guard_design(lib, "deep_guards", true);
+  const auto plan = lec::plan_phases(graph.get());
   ASSERT_TRUE(plan.ok) << plan.error;
   EXPECT_EQ(plan.n_guards, 2);
   EXPECT_EQ(plan.guard_cones.size(), 2);
@@ -302,13 +300,13 @@ TEST(PhaseSchedule, DeepIndependentEnablesKeepDistinctGuards) {
 
 TEST(PhaseSchedule, DeepClockGatesMatchIndependentRegisterEnables) {
   hhds::GraphLibrary lib;
-  auto               ref  = deep_guard_design(lib, "reference", false);
-  auto               same = deep_guard_design(lib, "gated", true);
-  auto               bad  = deep_guard_design(lib, "wrong_gate", true, true);
-  lec::Lec_options   options;
-  options.engine  = "bmc";
-  options.phase   = "free_toreset";
-  options.bound   = 3;
+  auto ref = deep_guard_design(lib, "reference", false);
+  auto same = deep_guard_design(lib, "gated", true);
+  auto bad = deep_guard_design(lib, "wrong_gate", true, true);
+  lec::Lec_options options;
+  options.engine = "bmc";
+  options.phase = "free_toreset";
+  options.bound = 3;
   const auto good = lec::prove_equal(ref.get(), same.get(), options);
   EXPECT_EQ(good.verdict, lec::Verdict::Proven) << good.detail << " " << good.witness;
   const auto wrong = lec::prove_equal(ref.get(), bad.get(), options);

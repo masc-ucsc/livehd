@@ -10,13 +10,13 @@
 int main(int argc, char** argv) {
   size_t clean = 0;
   for (int i = 1; i < argc; ++i) {
-    std::ifstream     in(argv[i]);
+    std::ifstream in(argv[i]);
     std::stringstream text;
     text << in.rdbuf();
     const auto sdc = livehd::timing::fast::read_sdc(text.str());
-    std::cout << argv[i] << ": " << sdc.clocks.size() << " clocks, " << sdc.delays.size() << " delays, " << sdc.loads.size() << " loads, "
-              << sdc.drives.size() << " driving cells, " << sdc.false_paths.size() << " false paths, " << sdc.clock_groups.size()
-              << " clock groups" << (sdc.max_fanout ? ", max fanout" : "") << "\n";
+    std::cout << argv[i] << ": " << sdc.clocks.size() << " clocks, " << sdc.delays.size() << " delays, " << sdc.loads.size() << " loads, " << sdc.drives.size()
+              << " driving cells, " << sdc.false_paths.size() << " false paths, " << sdc.clock_groups.size() << " clock groups"
+              << (sdc.max_fanout ? ", max fanout" : "") << "\n";
     for (const auto& u : sdc.unsupported) {
       std::cout << "    unsupported: " << u << "\n";
     }

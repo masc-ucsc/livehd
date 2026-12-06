@@ -70,14 +70,14 @@ using livehd::graph_util::type_op_of;
 // (INPUT_NODE / OUTPUT_NODE / CONST_NODE) occupy 0..3; user nodes start at 4.
 [[nodiscard]] inline uint32_t idx_of(const hhds::Node_class& n) { return static_cast<uint32_t>(n.get_debug_nid() >> 2); }
 
-constexpr uint8_t kPresent      = 1;    // a live node of this def's body
-constexpr uint8_t kPart         = 2;    // is_partitionable
-constexpr uint8_t kSeeded       = 4;    // a source-seeded (block-attr) node: a wall
-constexpr uint8_t kLoopBreak    = 8;    // flop / memory / latch / stateful sub
-constexpr uint8_t kArithCut     = 16;   // Mult/Div, Sum wider than 8: its own color
-constexpr uint8_t kConstMaskGet = 32;   // Get_mask with a CONSTANT mask
-constexpr uint8_t kRuntimeSra   = 64;   // SRA with a runtime amount (barrel)
-constexpr uint8_t kDead         = 128;  // combinational, observed by no output/state/instance
+constexpr uint8_t kPresent = 1;        // a live node of this def's body
+constexpr uint8_t kPart = 2;           // is_partitionable
+constexpr uint8_t kSeeded = 4;         // a source-seeded (block-attr) node: a wall
+constexpr uint8_t kLoopBreak = 8;      // flop / memory / latch / stateful sub
+constexpr uint8_t kArithCut = 16;      // Mult/Div, Sum wider than 8: its own color
+constexpr uint8_t kConstMaskGet = 32;  // Get_mask with a CONSTANT mask
+constexpr uint8_t kRuntimeSra = 64;    // SRA with a runtime amount (barrel)
+constexpr uint8_t kDead = 128;         // combinational, observed by no output/state/instance
 
 // The register / memory sink pids this file decodes, spelled ONCE. Not asked of
 // Ntype::get_sink_pid: that lookup's fast path derives the pid from the leading
@@ -86,12 +86,12 @@ constexpr uint8_t kDead         = 128;  // combinational, observed by no output/
 // debug assert instead of returning invalid (the same reason
 // graph/predict_abc_size.hpp's `ctrl_pids` spells them out). Keep the two in
 // lockstep with graph/cell.cpp.
-constexpr uint32_t kPidDin      = 3;  // Flop/Latch/Fflop din, and a Memory port's din
-constexpr uint32_t kPidEnable   = 4;  // Flop/Latch enable, and a Memory port's enable (Fflop has none)
-constexpr uint32_t kPidAddr     = 0;  // a Memory port's addr
+constexpr uint32_t kPidDin = 3;     // Flop/Latch/Fflop din, and a Memory port's din
+constexpr uint32_t kPidEnable = 4;  // Flop/Latch enable, and a Memory port's enable (Fflop has none)
+constexpr uint32_t kPidAddr = 0;    // a Memory port's addr
 // Memory whole-array write: `update` / `update_enable`, offsets inside one
 // Memory_port_stride block rather than a per-port pin.
-constexpr uint32_t kPidUpdate   = 12;
+constexpr uint32_t kPidUpdate = 12;
 constexpr uint32_t kPidUpdateEn = 13;
 
 [[nodiscard]] constexpr bool is_mem_port_off(uint32_t off) { return off == kPidAddr || off == kPidDin || off == kPidEnable; }
@@ -114,7 +114,7 @@ constexpr uint32_t kPidUpdateEn = 13;
   if (pred == 0) {
     return 0;  // wiring, constants, blackboxes: no gate, no level
   }
-  const auto     sh    = graph_util::predict_detail::fanin_shape(node, op);
+  const auto sh = graph_util::predict_detail::fanin_shape(node, op);
   const uint64_t width = std::max<uint64_t>({1, sh.widest, graph_util::ge_detail::out_width(node)});
   const uint32_t terms = std::max<uint32_t>(1, clog2(sh.terms));
   switch (op) {
@@ -147,72 +147,70 @@ constexpr uint32_t kPidUpdateEn = 13;
 enum class Forward_mode : uint8_t { off, pair, all };
 
 struct Cone_stats {
-  uint64_t              roots = 0, r_din = 0, r_en = 0, r_mem = 0, r_sub = 0, r_cut = 0, r_out = 0, r_sweep = 0;
-  uint64_t              truncated = 0;  // roots whose walk hit the max_gate budget
-  uint64_t              merges = 0, refused = 0;
-  uint64_t              max_pred = 0, over_max = 0;
-  uint64_t              fwd_merges = 0, fwd_refused = 0, fwd_max_chain = 0;
-  uint64_t              dead       = 0;                                  // dead combinational nodes (shape no region)
-  uint64_t              ctrl_small = 0;                                  // control groups under min_nodes left to data
-  uint64_t              absorbed = 0, absorb_left = 0, absorb_ctrl = 0;  // small data colors folded / left alone / into control
-  uint64_t              memory_rounds = 0, memory_merges = 0;
+  uint64_t roots = 0, r_din = 0, r_en = 0, r_mem = 0, r_sub = 0, r_cut = 0, r_out = 0, r_sweep = 0;
+  uint64_t truncated = 0;  // roots whose walk hit the max_gate budget
+  uint64_t merges = 0, refused = 0;
+  uint64_t max_pred = 0, over_max = 0;
+  uint64_t fwd_merges = 0, fwd_refused = 0, fwd_max_chain = 0;
+  uint64_t dead = 0;                                        // dead combinational nodes (shape no region)
+  uint64_t ctrl_small = 0;                                  // control groups under min_nodes left to data
+  uint64_t absorbed = 0, absorb_left = 0, absorb_ctrl = 0;  // small data colors folded / left alone / into control
+  uint64_t memory_rounds = 0, memory_merges = 0;
   std::vector<uint64_t> memory_merges_per_round;
   // Data colors on a combinational cycle of the color graph (a path leaves the
   // color and re-enters it): how many, in how many groups, the largest group's
   // predicted AIG, and how many colors the convex join folded away.
-  uint64_t              cyc_colors = 0, cyc_groups = 0, cyc_max_pred = 0, cyc_joined = 0;
+  uint64_t cyc_colors = 0, cyc_groups = 0, cyc_max_pred = 0, cyc_joined = 0;
   // The soft cap's own joins and refusals: colors folded across a cut that sat
   // mid-way on a deep path, colors folded because they fed each other before
   // any merge, and capped merges refused because they would have made a cycle.
-  uint64_t              deep_joined = 0, pre_joined = 0, cyc_refused = 0, max_levels = 0;
+  uint64_t deep_joined = 0, pre_joined = 0, cyc_refused = 0, max_levels = 0;
 };
 
 // One def's cone state. Every array is indexed by idx_of(); every phase after
 // prepare() reads only these arrays.
 struct Cones {
-  hhds::Graph* g            = nullptr;
-  uint64_t     max_gate     = 0;
-  uint64_t     min_gate     = 0;
-  bool         flop_to_flop = false;  // walks and the overlap merge ignore max_gate
-  bool         convex       = false;  // max_gate is a soft bound: no cut that costs efficiency
-  uint32_t     deep_path    = 0;      // percent of the deepest path a cut may sit on ...
-  uint32_t     deep_side    = 0;      // ... once both of its sides are at least this deep
-  Forward_mode forward      = Forward_mode::off;
+  hhds::Graph* g = nullptr;
+  uint64_t max_gate = 0;
+  uint64_t min_gate = 0;
+  bool flop_to_flop = false;  // walks and the overlap merge ignore max_gate
+  bool convex = false;        // max_gate is a soft bound: no cut that costs efficiency
+  uint32_t deep_path = 0;     // percent of the deepest path a cut may sit on ...
+  uint32_t deep_side = 0;     // ... once both of its sides are at least this deep
+  Forward_mode forward = Forward_mode::off;
 
-  bool                                                 ctrl_cones         = false;
-  bool                                                 memory_color_first = false;
-  bool                                                 isolate_divergence = false;
-  bool                                                 divergence_active  = false;
-  std::vector<uint8_t>                                 shared_cone;
-  std::vector<uint64_t>                                cone_sig;
-  bool                                                 mux_in_data = false;
+  bool ctrl_cones = false;
+  bool memory_color_first = false;
+  bool isolate_divergence = false;
+  bool divergence_active = false;
+  std::vector<uint8_t> shared_cone;
+  std::vector<uint64_t> cone_sig;
+  bool mux_in_data = false;
   // Per-cell overrides from `synth.stop_*` source attributes: -1 = the global
   // option applies. ov_mux: 1 = mux stays in the data cone (stop_mux=false),
   // 0 = mux is control-grouped (stop_mux=true). ov_arith: 1 = a wall, 0 = not.
-  std::vector<int8_t>                                  ov_mux;
-  std::vector<int8_t>                                  ov_arith;
-  bool                                                 any_mux_ctrl  = false;  // some mux is control-grouped (global or per cell)
-  bool                                                 stop_arith    = true;
-  uint64_t                                             ctrl_max_gate = 0, ctrl_min_gate = 0;
-  uint32_t                                             min_nodes  = 0;  // no emitted color below this many nodes (0: no floor)
-  uint32_t                                             ctrl_count = 0, ctrl_mux_groups = 0, ctrl_enable_groups = 0;
-  uint32_t                                             infrastructure_count = 0, clock_groups = 0, reset_groups = 0;
-  uint32_t                                             memory_last = 0;
-  std::vector<uint32_t>                                memory_colors;
-  std::vector<uint8_t>                                 memory_node, clock_node;
+  std::vector<int8_t> ov_mux;
+  std::vector<int8_t> ov_arith;
+  bool any_mux_ctrl = false;  // some mux is control-grouped (global or per cell)
+  bool stop_arith = true;
+  uint64_t ctrl_max_gate = 0, ctrl_min_gate = 0;
+  uint32_t min_nodes = 0;  // no emitted color below this many nodes (0: no floor)
+  uint32_t ctrl_count = 0, ctrl_mux_groups = 0, ctrl_enable_groups = 0;
+  uint32_t infrastructure_count = 0, clock_groups = 0, reset_groups = 0;
+  uint32_t memory_last = 0;
+  std::vector<uint32_t> memory_colors;
+  std::vector<uint8_t> memory_node, clock_node;
   absl::flat_hash_map<uint32_t, std::vector<uint32_t>> memory_pids, clock_pids;
-  uint64_t                                             ctrl_roots = 0, ctrl_empty = 0, ctrl_nodes = 0;
-  uint64_t                                             ctrl_largest = 0, ctrl_pred = 0;
+  uint64_t ctrl_roots = 0, ctrl_empty = 0, ctrl_nodes = 0;
+  uint64_t ctrl_largest = 0, ctrl_pred = 0;
   // The control color a node belongs to, 0 when it belongs to none. A node has
   // at most one: the mint loop claims each index exactly once.
-  std::vector<uint32_t>                                ctrl_member;
+  std::vector<uint32_t> ctrl_member;
 
   bool is_ctrl(uint32_t c) const { return c != 0 && c <= ctrl_count; }
   bool is_infrastructure(uint32_t c) const { return c != 0 && c <= infrastructure_count; }
   bool is_memory_color(uint32_t c) const { return memory_color_first && c > ctrl_count && c <= memory_last; }
-  bool same_tier(uint32_t a, uint32_t b) const {
-    return !divergence_active || is_ctrl(a) || is_ctrl(b) || shared_cone[a] == shared_cone[b];
-  }
+  bool same_tier(uint32_t a, uint32_t b) const { return !divergence_active || is_ctrl(a) || is_ctrl(b) || shared_cone[a] == shared_cone[b]; }
   bool memory_data_pin(uint32_t n, uint32_t pid) const {
     if (static_cast<Ntype_op>(op[n]) == Ntype_op::Memory) {
       const auto off = pid % Ntype::Memory_port_stride;
@@ -227,11 +225,9 @@ struct Cones {
   // several of them together would build a monster.
   // Raw cones (max_gate=0, no merge at all) keep every color: nothing is small.
   uint64_t small_limit() const { return max_gate / 64; }
-  bool     is_mux(uint32_t n) const {
-    return n < op.size() && (static_cast<Ntype_op>(op[n]) == Ntype_op::Mux || static_cast<Ntype_op>(op[n]) == Ntype_op::Hotmux);
-  }
+  bool is_mux(uint32_t n) const { return n < op.size() && (static_cast<Ntype_op>(op[n]) == Ntype_op::Mux || static_cast<Ntype_op>(op[n]) == Ntype_op::Hotmux); }
   [[nodiscard]] bool mux_data(uint32_t n) const { return n < ov_mux.size() && ov_mux[n] >= 0 ? ov_mux[n] == 1 : mux_in_data; }
-  bool               control_cut(uint32_t n) const {
+  bool control_cut(uint32_t n) const {
     const bool stop = n < ov_arith.size() && ov_arith[n] >= 0 ? ov_arith[n] == 1 : stop_arith;
     if (!stop) {
       return false;
@@ -260,22 +256,22 @@ struct Cones {
     return false;
   }
 
-  std::vector<uint8_t>  flag;
-  std::vector<uint8_t>  op;  // Ntype_op, so no phase after prepare() needs a node handle
+  std::vector<uint8_t> flag;
+  std::vector<uint8_t> op;  // Ntype_op, so no phase after prepare() needs a node handle
   std::vector<uint64_t> pred;
   std::vector<uint32_t> lvl;  // predicted logic levels of the node (convex only)
   // Depth in predicted levels (convex only): the deepest path from a register
   // up to and including the node, and from the node on to a register.
   std::vector<uint32_t> arr, req;
-  uint32_t              deepest = 0;
+  uint32_t deepest = 0;
   std::vector<uint32_t> owner;  // color id, 0 = unowned
   std::vector<uint32_t> epoch;  // per-root visited stamp
 
   // Fan-in CSR, materialized from ONE inp_edges() call per node.
   std::vector<uint32_t> fin_start, fin_cnt, fin_drv, fin_pid;
   std::vector<uint64_t> fin_dpid;
-  std::vector<uint8_t>  fin_const;
-  std::vector<uint8_t>  fin_primary;
+  std::vector<uint8_t> fin_const;
+  std::vector<uint8_t> fin_primary;
   // Fan-out CSR, derived from the fan-in by counting sort -- so the walk's
   // "does this node still have an uncolored consumer?" and the SRA group's
   // one forward hop never call out_edges() either.
@@ -305,20 +301,18 @@ struct Cones {
   // Presence records shared logic, including zero-cost wiring; the weight only
   // ranks merges. Absence means the cones never meet. A shared inversion or
   // slice still exposes correlated inputs to ABC when its cones are combined.
-  absl::flat_hash_map<uint64_t, uint64_t>                      pair_w;
+  absl::flat_hash_map<uint64_t, uint64_t> pair_w;
   // A primary-input pin is a shared zero-cost leaf, even when its consumers
   // have independent expression trees. Keep a star and a chain of contacts:
   // the chain lets later colors merge after the first fills its budget,
   // without materializing a quadratic clique for a high-fanout input.
   absl::flat_hash_map<uint64_t, std::pair<uint32_t, uint32_t>> input_roots;
 
-  uint32_t              cur_epoch = 0;
+  uint32_t cur_epoch = 0;
   std::vector<uint32_t> work;  // walk worklist, reused across roots
-  Cone_stats            st;
+  Cone_stats st;
 
-  [[nodiscard]] bool traversable(uint32_t i) const {
-    return i < flag.size() && (flag[i] & (kPresent | kPart | kSeeded | kDead)) == (kPresent | kPart);
-  }
+  [[nodiscard]] bool traversable(uint32_t i) const { return i < flag.size() && (flag[i] & (kPresent | kPart | kSeeded | kDead)) == (kPresent | kPart); }
 
   // ---- roots -------------------------------------------------------------
   uint32_t begin_root(uint64_t init) {
@@ -340,8 +334,8 @@ struct Cones {
       return;
     }
     const uint64_t key = (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
-    auto&          acc = pair_w[key];
-    acc                = graph_util::sat_add(acc, w);
+    auto& acc = pair_w[key];
+    acc = graph_util::sat_add(acc, w);
   }
 
   // ---- A3: one root's backward walk --------------------------------------
@@ -503,11 +497,11 @@ void collect_infrastructure_roots(Cones& cn) {
   // Clock/reset roles come from state/control pin semantics, not signal names.
   // Walk backward only: driven registers and memories never enter a group.
   std::vector<uint32_t> member(cn.flag.size(), 0), parent{0};
-  std::vector<uint8_t>  kind{0};
-  const auto            find = [&](uint32_t c) {
+  std::vector<uint8_t> kind{0};
+  const auto find = [&](uint32_t c) {
     while (parent[c] != c) {
       parent[c] = parent[parent[c]];
-      c         = parent[c];
+      c = parent[c];
     }
     return c;
   };
@@ -541,7 +535,7 @@ void collect_infrastructure_roots(Cones& cn) {
       if (member[i]) {
         const auto other = find(member[i]);
         if (kind[other] == role) {
-          const auto self               = find(c);
+          const auto self = find(c);
           parent[std::max(self, other)] = std::min(self, other);
         }
         continue;
@@ -573,20 +567,20 @@ void collect_infrastructure_roots(Cones& cn) {
       continue;
     }
     const auto component = find(member[i]);
-    auto&      c         = colors[component];
-    auto&      weight    = weights[component];
+    auto& c = colors[component];
+    auto& weight = weights[component];
     const auto limit = cn.ctrl_max_gate ? (cn.max_gate ? std::min(cn.ctrl_max_gate, cn.max_gate) : cn.ctrl_max_gate) : cn.max_gate;
     if (!c || (limit && weight && graph_util::sat_add(weight, cn.pred[i]) > limit)) {
-      c      = cn.begin_root(0);
+      c = cn.begin_root(0);
       weight = 0;
       ++cn.ctrl_count;
       ++(kind[component] == 1 ? cn.clock_groups : cn.reset_groups);
     }
-    weight             = graph_util::sat_add(weight, cn.pred[i]);
-    cn.ctrl_largest    = std::max(cn.ctrl_largest, weight);
-    cn.ctrl_member[i]  = c;
-    cn.owner[i]        = c;
-    cn.flag[i]        &= ~kArithCut;
+    weight = graph_util::sat_add(weight, cn.pred[i]);
+    cn.ctrl_largest = std::max(cn.ctrl_largest, weight);
+    cn.ctrl_member[i] = c;
+    cn.owner[i] = c;
+    cn.flag[i] &= ~kArithCut;
     ++cn.ctrl_nodes;
     cn.ctrl_pred = graph_util::sat_add(cn.ctrl_pred, cn.pred[i]);
   }
@@ -597,31 +591,30 @@ void collect_control_roots(Cones& cn) {
   if (!cn.ctrl_cones) {
     return;
   }
-  std::vector<uint32_t>                      member(cn.flag.size(), 0), parent{0};
-  std::vector<uint8_t>                       enable_walked(cn.flag.size(), 0);
+  std::vector<uint32_t> member(cn.flag.size(), 0), parent{0};
+  std::vector<uint8_t> enable_walked(cn.flag.size(), 0);
   std::vector<std::pair<uint32_t, uint32_t>> select_contacts;
-  const auto                                 find = [&](uint32_t c) {
+  const auto find = [&](uint32_t c) {
     while (parent[c] != c) {
       parent[c] = parent[parent[c]];
-      c         = parent[c];
+      c = parent[c];
     }
     return c;
   };
   const auto join = [&](uint32_t a, uint32_t b) {
-    a                      = find(a);
-    b                      = find(b);
+    a = find(a);
+    b = find(b);
     parent[std::max(a, b)] = std::min(a, b);
   };
   absl::flat_hash_map<uint64_t, uint32_t> select_roots;
   absl::flat_hash_map<uint64_t, uint32_t> control_inputs;
-  std::vector<uint8_t>                    enable_seen(cn.flag.size(), 0);
-  const auto                              walk = [&](uint32_t root, uint32_t component, bool enable_family) {
+  std::vector<uint8_t> enable_seen(cn.flag.size(), 0);
+  const auto walk = [&](uint32_t root, uint32_t component, bool enable_family) {
     cn.work.assign(1, root);
     while (!cn.work.empty()) {
       const auto i = cn.work.back();
       cn.work.pop_back();
-      if (!cn.traversable(i) || cn.is_ctrl(cn.owner[i]) || (cn.flag[i] & kLoopBreak) || cn.control_cut(i)
-          || (cn.is_mux(i) && cn.mux_data(i))) {
+      if (!cn.traversable(i) || cn.is_ctrl(cn.owner[i]) || (cn.flag[i] & kLoopBreak) || cn.control_cut(i) || (cn.is_mux(i) && cn.mux_data(i))) {
         continue;
       }
       if (member[i]) {
@@ -668,7 +661,7 @@ void collect_control_roots(Cones& cn) {
       for (uint32_t k = cn.fin_start[sink]; k < cn.fin_start[sink] + cn.fin_cnt[sink]; ++k) {
         if (cn.control_pin(sink, cn.fin_pid[k])) {
           const uint64_t key = cn.fin_dpid[k];
-          auto [it, added]   = select_roots.try_emplace(key, sink);
+          auto [it, added] = select_roots.try_emplace(key, sink);
           if (!added && it->second != sink) {
             join(c, member[it->second]);
             select_contacts.emplace_back(sink, it->second);
@@ -708,17 +701,17 @@ void collect_control_roots(Cones& cn) {
       if (member[i] || cn.is_infrastructure(cn.owner[i]) || !cn.traversable(i) || (cn.flag[i] & kLoopBreak)) {
         continue;
       }
-      const auto op      = static_cast<Ntype_op>(cn.op[i]);
+      const auto op = static_cast<Ntype_op>(cn.op[i]);
       const bool bitwise = op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Not;
       const bool wiring = cn.pred[i] == 0
-                          && (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask || op == Ntype_op::Concat || op == Ntype_op::Sext
-                              || op == Ntype_op::SHL || op == Ntype_op::SRA);
+                          && (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask || op == Ntype_op::Concat || op == Ntype_op::Sext || op == Ntype_op::SHL
+                              || op == Ntype_op::SRA);
       if (!bitwise && !wiring) {
         continue;
       }
-      uint32_t group      = 0;
-      uint32_t variables  = 0;
-      bool     compatible = true;
+      uint32_t group = 0;
+      uint32_t variables = 0;
+      bool compatible = true;
       for (uint32_t k = cn.fin_start[i]; k < cn.fin_start[i] + cn.fin_cnt[i]; ++k) {
         if (cn.fin_const[k]) {
           continue;
@@ -758,7 +751,7 @@ void collect_control_roots(Cones& cn) {
   std::vector<uint64_t> sizes(parent.size(), 0);
   for (auto i : cn.forward_idx) {
     if (member[i]) {
-      member[i]        = find(member[i]);
+      member[i] = find(member[i]);
       sizes[member[i]] = graph_util::sat_add(sizes[member[i]], cn.pred[i]);
     }
   }
@@ -769,10 +762,8 @@ void collect_control_roots(Cones& cn) {
   // Largest shared producers merge first. A refused union can never fit later
   // because weights only grow, so one sorted pass leaves no fitting contact
   // between different colors. Zero-cost wiring is contact too.
-  const uint64_t limit = cn.ctrl_max_gate == 0 ? cn.max_gate
-                         : cn.max_gate == 0    ? cn.ctrl_max_gate
-                                               : std::min(cn.max_gate, cn.ctrl_max_gate);
-  const auto     split = [&](uint32_t i) { return member[i] && limit && sizes[member[i]] > limit; };
+  const uint64_t limit = cn.ctrl_max_gate == 0 ? cn.max_gate : cn.max_gate == 0 ? cn.ctrl_max_gate : std::min(cn.max_gate, cn.ctrl_max_gate);
+  const auto split = [&](uint32_t i) { return member[i] && limit && sizes[member[i]] > limit; };
 
   // "Most groups fit intact" is the common case, so the two node-table-sized
   // side arrays below are built ONLY when something actually has to be cut --
@@ -785,10 +776,7 @@ void collect_control_roots(Cones& cn) {
     }
     if (cn.ctrl_max_gate && cn.pred[i] > cn.ctrl_max_gate) {
       livehd::diag::err("pass.color", "ctrl-cone-oversize", "unsupported")
-          .msg("indivisible control node in '{}' exceeds ctrl_max_gate={} (predicted AIG {})",
-               cn.g->get_name(),
-               cn.ctrl_max_gate,
-               cn.pred[i])
+          .msg("indivisible control node in '{}' exceeds ctrl_max_gate={} (predicted AIG {})", cn.g->get_name(), cn.ctrl_max_gate, cn.pred[i])
           .fatal();
       return;
     }
@@ -800,14 +788,14 @@ void collect_control_roots(Cones& cn) {
     parts.resize(cn.flag.size());
     weights.resize(cn.flag.size());
     for (auto i : cn.forward_idx) {
-      parts[i]   = i;
+      parts[i] = i;
       weights[i] = cn.pred[i];
     }
   }
   const auto part = [&](uint32_t i) {
     while (parts[i] != i) {
       parts[i] = parts[parts[i]];
-      i        = parts[i];
+      i = parts[i];
     }
     return i;
   };
@@ -839,13 +827,13 @@ void collect_control_roots(Cones& cn) {
     return a.a != b.a ? a.a < b.a : a.b < b.b;
   });
   for (auto edge : contacts) {
-    auto       a = part(edge.a), b = part(edge.b);
+    auto a = part(edge.a), b = part(edge.b);
     const auto combined = graph_util::sat_add(weights[a], weights[b]);
     if (a != b && combined <= limit) {
       if (a > b) {
         std::swap(a, b);
       }
-      parts[b]   = a;
+      parts[b] = a;
       weights[a] = combined;
     }
   }
@@ -860,7 +848,7 @@ void collect_control_roots(Cones& cn) {
   // one 30k component.
   const auto emitted_size = [&](uint32_t i) { return split(i) ? weights[part(i)] : sizes[member[i]]; };
   std::vector<uint32_t> colors(parent.size() + parts.size(), 0);
-  std::vector<uint8_t>  has_mux(colors.size(), 0);
+  std::vector<uint8_t> has_mux(colors.size(), 0);
   std::vector<uint32_t> nodes(colors.size(), 0);
   for (auto i : cn.forward_idx) {
     if (member[i]) {
@@ -890,10 +878,10 @@ void collect_control_roots(Cones& cn) {
       ++(has_mux[component] ? cn.ctrl_mux_groups : cn.ctrl_enable_groups);
       cn.ctrl_largest = std::max(cn.ctrl_largest, emitted_size(i));
     }
-    const auto c       = colors[component];
-    cn.ctrl_member[i]  = c;
-    cn.flag[i]        &= ~kArithCut;
-    cn.owner[i]        = c;
+    const auto c = colors[component];
+    cn.ctrl_member[i] = c;
+    cn.flag[i] &= ~kArithCut;
+    cn.owner[i] = c;
     ++cn.ctrl_nodes;
     cn.ctrl_pred = graph_util::sat_add(cn.ctrl_pred, cn.pred[i]);
   }
@@ -925,7 +913,7 @@ void collect_memory_roots(Cones& cn) {
       }
     }
     const auto c = cn.begin_root(0);
-    cn.owner[i]  = c;
+    cn.owner[i] = c;
     cn.memory_colors.push_back(c);
     ++cn.st.r_mem;
     if (!signature.empty()) {
@@ -978,7 +966,7 @@ void collect_roots(Cones& cn) {
       ++cn.st.r_din;
       cn.din_color[i] = cdin;
       uint32_t en_drv = 0;
-      bool     has_en = false;
+      bool has_en = false;
       for (uint32_t k = cn.fin_start[i]; k < cn.fin_start[i] + cn.fin_cnt[i]; ++k) {
         if (cn.fin_pid[k] == kPidDin) {
           cn.push_seed(cn.fin_drv[k]);
@@ -1007,7 +995,7 @@ void collect_roots(Cones& cn) {
 
       // Ascending raw port index, so ids are a function of the cell layout.
       std::vector<uint32_t> ports;
-      bool                  whole_array = false;
+      bool whole_array = false;
       for (uint32_t k = cn.fin_start[i]; k < cn.fin_start[i] + cn.fin_cnt[i]; ++k) {
         const uint32_t off = cn.fin_pid[k] % stride;
         if (is_mem_whole_array_off(off)) {  // update / update_enable: the whole-array write
@@ -1124,7 +1112,7 @@ void place_state_and_sweep(Cones& cn) {
       placed = cn.begin_root(0);
       color_weight.resize(cn.root_start.size() + 1, 0);
     }
-    cn.owner[i]          = placed;
+    cn.owner[i] = placed;
     color_weight[placed] = graph_util::sat_add(color_weight[placed], cn.pred[i]);
   }
 
@@ -1214,19 +1202,19 @@ struct Heap_cmp {
 // the color graph of a flat CPU is thousands of vertices deep). comp[v] is a
 // component id; two vertices share one iff each reaches the other.
 [[nodiscard]] std::vector<uint32_t> strong_components(const std::vector<std::vector<uint32_t>>& succ) {
-  const uint32_t                             k = static_cast<uint32_t>(succ.size());
-  std::vector<uint32_t>                      index(k, UINT32_MAX), low(k, 0), comp(k, UINT32_MAX);
-  std::vector<uint8_t>                       on_stack(k, 0);
-  std::vector<uint32_t>                      stack;
+  const uint32_t k = static_cast<uint32_t>(succ.size());
+  std::vector<uint32_t> index(k, UINT32_MAX), low(k, 0), comp(k, UINT32_MAX);
+  std::vector<uint8_t> on_stack(k, 0);
+  std::vector<uint32_t> stack;
   std::vector<std::pair<uint32_t, uint32_t>> call;  // (vertex, next successor)
-  uint32_t                                   next = 0, n_comp = 0;
+  uint32_t next = 0, n_comp = 0;
   for (uint32_t root = 0; root < k; ++root) {
     if (index[root] != UINT32_MAX) {
       continue;
     }
     call.emplace_back(root, 0);
     while (!call.empty()) {
-      const uint32_t v  = call.back().first;
+      const uint32_t v = call.back().first;
       const uint32_t at = call.back().second;
       if (at == 0) {
         index[v] = low[v] = next++;
@@ -1254,7 +1242,7 @@ struct Heap_cmp {
         const uint32_t w = stack.back();
         stack.pop_back();
         on_stack[w] = 0;
-        comp[w]     = n_comp;
+        comp[w] = n_comp;
         if (w == v) {
           break;
         }
@@ -1270,9 +1258,9 @@ struct Heap_cmp {
 // whether a merge would close a cycle.
 struct Color_deps {
   std::vector<absl::flat_hash_set<int>> succ;
-  std::vector<uint32_t>                 seen;
-  uint32_t                              epoch = 0;
-  std::vector<int>                      work;
+  std::vector<uint32_t> seen;
+  uint32_t epoch = 0;
+  std::vector<int> work;
 
   void fold(int survivor, int dissolved) {
     for (int t : succ[dissolved]) {
@@ -1322,7 +1310,7 @@ void merge_forward(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps*
   struct Cand {
     uint64_t key;  // combined predicted size if this candidate fires
     uint32_t reg;  // the register node index
-    int      tgt;  // pair mode: the one consumer color; all mode: -1
+    int tgt;       // pair mode: the one consumer color; all mode: -1
   };
   struct Cmp {
     bool operator()(const Cand& x, const Cand& y) const {
@@ -1353,8 +1341,7 @@ void merge_forward(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps*
       if (cn.is_memory_color(static_cast<uint32_t>(cuf.find(static_cast<int>(cn.owner[m]))))) {
         continue;
       }
-      if (!cn.same_tier(static_cast<uint32_t>(cuf.find(static_cast<int>(cn.owner[reg]))),
-                        static_cast<uint32_t>(cuf.find(static_cast<int>(cn.owner[m]))))) {
+      if (!cn.same_tier(static_cast<uint32_t>(cuf.find(static_cast<int>(cn.owner[reg]))), static_cast<uint32_t>(cuf.find(static_cast<int>(cn.owner[m]))))) {
         continue;
       }
       if (c != self && std::find(out.begin(), out.end(), c) == out.end()) {
@@ -1376,12 +1363,10 @@ void merge_forward(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps*
     }
     return w;
   };
-  const auto pair_cost = [&](uint32_t reg, int c) {
-    return graph_util::sat_add(rg.weight(rg.find(static_cast<int>(cn.owner[reg]) - 1)), rg.weight(c));
-  };
+  const auto pair_cost = [&](uint32_t reg, int c) { return graph_util::sat_add(rg.weight(rg.find(static_cast<int>(cn.owner[reg]) - 1)), rg.weight(c)); };
 
   std::priority_queue<Cand, std::vector<Cand>, Cmp> heap;
-  std::vector<int>                                  tg;
+  std::vector<int> tg;
   for (uint32_t i : cn.forward_idx) {
     if (!cn.traversable(i) || cn.owner[i] == 0 || !cn.is_register(i)) {
       continue;
@@ -1413,7 +1398,7 @@ void merge_forward(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps*
     // new key instead of acting on a stale order. Weights only grow and are
     // bounded by max_gate, so this terminates.
     std::vector<int> now;
-    uint64_t         key = 0;
+    uint64_t key = 0;
     if (e.tgt < 0) {
       targets(e.reg, now);
       if (now.empty()) {
@@ -1441,7 +1426,7 @@ void merge_forward(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps*
       continue;  // sizes only grow: this candidate can never fit later
     }
 
-    int  survivor   = self;
+    int survivor = self;
     bool folded_any = false;
     for (int t : now) {
       const int tt = rg.find(t);
@@ -1452,22 +1437,22 @@ void merge_forward(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps*
         ++cn.st.cyc_refused;
         continue;  // a third color sits between the register's cone and this consumer
       }
-      const int      a      = survivor;  // capture BEFORE merge: rg.merge picks the survivor
+      const int a = survivor;  // capture BEFORE merge: rg.merge picks the survivor
       // Two LOOKUPS, never two `operator[]`s inside one expression: `chain[a]`
       // and `chain[tt]` both INSERT, the operands of `+` are unsequenced, and a
       // rehash from the second call dangles the reference the first returned.
-      const auto     ia     = chain.find(a);
-      const auto     itt    = chain.find(tt);
+      const auto ia = chain.find(a);
+      const auto itt = chain.find(tt);
       const uint64_t folded = (ia == chain.end() ? 0 : ia->second) + (itt == chain.end() ? 0 : itt->second) + 1;
       chain.erase(a);
       chain.erase(tt);
       const int gone = rg.dissolved_side(a, tt);
-      survivor       = rg.merge(a, tt);
+      survivor = rg.merge(a, tt);
       if (deps != nullptr) {
         deps->fold(survivor, gone);
       }
       chain[survivor] = folded;
-      folded_any      = true;
+      folded_any = true;
       cuf.merge(a + 1, tt + 1);  // union the two ORIGINAL cone-id classes
       ++cn.st.fwd_merges;
       cn.st.fwd_max_chain = std::max(cn.st.fwd_max_chain, folded);
@@ -1504,7 +1489,7 @@ void merge_forward(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps*
 //          word-level loop; the deep joins above add more.
 void join_required(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps& deps) {
   const uint32_t n_colors = static_cast<uint32_t>(rg.size());
-  const auto     data     = [&](uint32_t i) {
+  const auto data = [&](uint32_t i) {
     return cn.traversable(i) && cn.owner[i] != 0 && !cn.is_ctrl(cn.owner[i])
            && !cn.is_memory_color(static_cast<uint32_t>(cuf.find(static_cast<int>(cn.owner[i]))));
   };
@@ -1541,8 +1526,8 @@ void join_required(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps&
   // register (or output), the node included. forward_idx is a topological
   // schedule; a word-level loop only makes the estimate a little shallow.
   {
-    auto&    arr     = cn.arr;
-    auto&    req     = cn.req;
+    auto& arr = cn.arr;
+    auto& req = cn.req;
     uint32_t deepest = 0;
     arr.assign(cn.owner.size(), 0);
     req.assign(cn.owner.size(), 0);
@@ -1557,7 +1542,7 @@ void join_required(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps&
           in = std::max(in, arr[d]);
         }
       }
-      arr[i]  = in + cn.lvl[i];
+      arr[i] = in + cn.lvl[i];
       deepest = std::max(deepest, arr[i]);
     }
     for (auto it = cn.forward_idx.rbegin(); it != cn.forward_idx.rend(); ++it) {
@@ -1574,8 +1559,8 @@ void join_required(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps&
       }
       req[i] = out + cn.lvl[i];
     }
-    cn.st.max_levels    = deepest;
-    cn.deepest          = deepest;
+    cn.st.max_levels = deepest;
+    cn.deepest = deepest;
     const uint64_t path = (static_cast<uint64_t>(deepest) * cn.deep_path + 99) / 100;
     const uint64_t side = std::max<uint64_t>(1, (static_cast<uint64_t>(deepest) * cn.deep_side + 99) / 100);
     for (uint32_t i : cn.forward_idx) {
@@ -1587,8 +1572,7 @@ void join_required(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps&
         if (!data(d) || (cn.flag[d] & kLoopBreak) != 0 || cn.owner[d] == cn.owner[i]) {
           continue;
         }
-        if (arr[d] >= side && static_cast<uint64_t>(arr[d]) + req[i] >= path
-            && join(static_cast<int>(cn.owner[d]) - 1, static_cast<int>(cn.owner[i]) - 1)) {
+        if (arr[d] >= side && static_cast<uint64_t>(arr[d]) + req[i] >= path && join(static_cast<int>(cn.owner[d]) - 1, static_cast<int>(cn.owner[i]) - 1)) {
           ++cn.st.deep_joined;
         }
       }
@@ -1597,7 +1581,7 @@ void join_required(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps&
 
   // Whatever now feeds itself is one color.
   std::vector<uint32_t> dense(n_colors, UINT32_MAX);
-  std::vector<int>      root_of;
+  std::vector<int> root_of;
   for (uint32_t c = 0; c < n_colors; ++c) {
     if (rg.alive(static_cast<int>(c)) && rg.find(static_cast<int>(c)) == static_cast<int>(c)) {
       dense[c] = static_cast<uint32_t>(root_of.size());
@@ -1615,7 +1599,7 @@ void join_required(Cones& cn, Region_graph& rg, Int_union_find& cuf, Color_deps&
     std::sort(succ[v].begin(), succ[v].end());
     succ[v].erase(std::unique(succ[v].begin(), succ[v].end()), succ[v].end());
   }
-  const auto            comp = strong_components(succ);
+  const auto comp = strong_components(succ);
   std::vector<uint32_t> head(root_of.size(), UINT32_MAX);
   for (uint32_t v = 0; v < root_of.size(); ++v) {
     auto& h = head[comp[v]];
@@ -1640,25 +1624,25 @@ void merge_colors(Cones& cn, uint32_t n_colors, Int_union_find& cuf) {
   for (uint32_t i = 0; i < cn.owner.size(); ++i) {
     if (cn.owner[i] != 0) {
       auto& w = weight[cn.owner[i] - 1];
-      w       = graph_util::sat_add(w, cn.pred[i]);
+      w = graph_util::sat_add(w, cn.pred[i]);
     }
   }
   std::vector<absl::flat_hash_map<int, uint64_t>> adj(n_colors);
   for (const auto& [key, ov] : cn.pair_w) {
     const int a = static_cast<int>(key >> 32) - 1;
     const int b = static_cast<int>(key & 0xffffffffU) - 1;
-    adj[a][b]   = ov;
-    adj[b][a]   = ov;
+    adj[a][b] = ov;
+    adj[b][a] = ov;
   }
   Region_graph rg(std::move(weight), {}, std::move(adj));
-  Color_deps   deps;
+  Color_deps deps;
   if (cn.convex) {
     join_required(cn, rg, cuf, deps);
   }
 
   if (cn.memory_color_first) {
     std::vector<uint64_t> served(n_colors, 0);
-    bool                  changed = true;
+    bool changed = true;
     while (changed) {
       changed = false;
       ++cn.st.memory_rounds;
@@ -1668,8 +1652,8 @@ void merge_colors(Cones& cn, uint32_t n_colors, Int_union_find& cuf) {
         if (served[a] == cn.st.memory_rounds) {
           continue;
         }
-        served[a]        = cn.st.memory_rounds;
-        int      best    = -1;
+        served[a] = cn.st.memory_rounds;
+        int best = -1;
         uint64_t overlap = 0, best_size = 0;
         for (const auto& [b, ov] : rg.neighbours(a)) {
           if (!ov || served[b] == cn.st.memory_rounds) {
@@ -1680,8 +1664,8 @@ void merge_colors(Cones& cn, uint32_t n_colors, Int_union_find& cuf) {
             continue;
           }
           if (best < 0 || ov > overlap || (ov == overlap && std::pair(size, b) < std::pair(best_size, best))) {
-            best      = b;
-            overlap   = ov;
+            best = b;
+            overlap = ov;
             best_size = size;
           }
         }
@@ -1700,14 +1684,13 @@ void merge_colors(Cones& cn, uint32_t n_colors, Int_union_find& cuf) {
   }
 
   std::priority_queue<Heap_entry, std::vector<Heap_entry>, Heap_cmp> heap;
-  absl::flat_hash_map<uint64_t, uint32_t>                            ver;
+  absl::flat_hash_map<uint64_t, uint32_t> ver;
   const auto pair_key = [](uint32_t a, uint32_t b) { return (static_cast<uint64_t>(a) << 32) | b; };
   if (cn.memory_color_first || cn.convex) {
     // The required joins and the memory rounds already folded colors: seed
     // from what is left, not from the raw pair map.
     for (uint32_t a = 0; a < n_colors; ++a) {
-      if (!rg.alive(a) || rg.find(static_cast<int>(a)) != static_cast<int>(a)
-          || cn.is_memory_color(static_cast<uint32_t>(cuf.find(a + 1)))) {
+      if (!rg.alive(a) || rg.find(static_cast<int>(a)) != static_cast<int>(a) || cn.is_memory_color(static_cast<uint32_t>(cuf.find(a + 1)))) {
         continue;
       }
       for (const auto& [b, ov] : rg.neighbours(a)) {
@@ -1789,7 +1772,7 @@ void merge_colors(Cones& cn, uint32_t n_colors, Int_union_find& cuf) {
       }
       const uint32_t lo = static_cast<uint32_t>(std::min(s, nb));
       const uint32_t hi = static_cast<uint32_t>(std::max(s, nb));
-      const uint32_t v  = ++ver[pair_key(lo, hi)];
+      const uint32_t v = ++ver[pair_key(lo, hi)];
       heap.push({it->second, lo, hi, v});
     }
   }
@@ -1836,7 +1819,7 @@ void absorb_small(Cones& cn, Int_union_find& cuf) {
     }
     return false;
   };
-  const auto cls  = [&](uint32_t root) { return static_cast<uint32_t>(cuf.find(static_cast<int>(root))); };
+  const auto cls = [&](uint32_t root) { return static_cast<uint32_t>(cuf.find(static_cast<int>(root))); };
   const auto data = [&](uint32_t c) { return c > cn.ctrl_count; };
 
   std::vector<uint32_t> nodes(n_roots + 1, 0);
@@ -1848,10 +1831,8 @@ void absorb_small(Cones& cn, Int_union_find& cuf) {
       pred[c] = graph_util::sat_add(pred[c], cn.pred[i]);
     }
   }
-  const auto small = [&](uint32_t c) {
-    return nodes[c] != 0
-           && ((cn.min_gate != 0 && pred[c] < cn.min_gate) || (nodes[c] < cn.min_nodes && pred[c] <= cn.small_limit()));
-  };
+  const auto small
+      = [&](uint32_t c) { return nodes[c] != 0 && ((cn.min_gate != 0 && pred[c] < cn.min_gate) || (nodes[c] < cn.min_nodes && pred[c] <= cn.small_limit())); };
   // Contact between classes: (shared sub-cone weight, connecting edges). Keyed
   // by the class ids of the moment; a later merge is resolved through cuf.
   struct Contact {
@@ -1877,8 +1858,7 @@ void absorb_small(Cones& cn, Int_union_find& cuf) {
         continue;
       }
       const auto b = cls(cn.owner[d]);
-      if (a != b && !cn.is_infrastructure(a) && !cn.is_infrastructure(b) && !cn.is_memory_color(a) && !cn.is_memory_color(b)
-          && (data(a) || data(b))) {
+      if (a != b && !cn.is_infrastructure(a) && !cn.is_infrastructure(b) && !cn.is_memory_color(a) && !cn.is_memory_color(b) && (data(a) || data(b))) {
         ++adj[a][b].edges;
         ++adj[b][a].edges;
       }
@@ -1893,9 +1873,7 @@ void absorb_small(Cones& cn, Int_union_find& cuf) {
   if (cn.convex) {
     deps.succ.assign(n_roots + 1, {});
     deps.seen.assign(n_roots + 1, 0);
-    const auto plain = [&](uint32_t i) {
-      return cn.traversable(i) && cn.owner[i] != 0 && data(cls(cn.owner[i])) && !cn.is_memory_color(cls(cn.owner[i]));
-    };
+    const auto plain = [&](uint32_t i) { return cn.traversable(i) && cn.owner[i] != 0 && data(cls(cn.owner[i])) && !cn.is_memory_color(cls(cn.owner[i])); };
     for (uint32_t i : cn.forward_idx) {
       if (!plain(i)) {
         continue;
@@ -1927,17 +1905,17 @@ void absorb_small(Cones& cn, Int_union_find& cuf) {
     for (const auto& [nb, contact] : adj[c]) {
       const auto t = cls(nb);
       if (t != c) {
-        auto& m   = merged[t];
+        auto& m = merged[t];
         m.overlap = graph_util::sat_add(m.overlap, contact.overlap);
-        m.edges   = graph_util::sat_add(m.edges, contact.edges);
+        m.edges = graph_util::sat_add(m.edges, contact.edges);
       }
     }
     // A data neighbour first; a control color only when there is none (a
     // register between two control muxes). The absorbed nodes join it as
     // plain members: their ctrl_member stays 0.
     const bool any_data = std::ranges::any_of(merged, [&](const auto& kv) { return data(kv.first) && cn.same_tier(c, kv.first); });
-    uint32_t   best     = 0;
-    Contact    best_contact;
+    uint32_t best = 0;
+    Contact best_contact;
     for (const auto& [t, contact] : merged) {
       if (data(t) && !cn.same_tier(c, t)) {
         continue;
@@ -1957,7 +1935,7 @@ void absorb_small(Cones& cn, Int_union_find& cuf) {
       // Ties: the smaller target, then the lower id -- a total order, so the
       // hash-map iteration cannot pick.
       if (best == 0 || rank > held || (rank == held && std::pair(nodes[t], t) < std::pair(nodes[best], best))) {
-        best         = t;
+        best = t;
         best_contact = contact;
       }
     }
@@ -1968,15 +1946,15 @@ void absorb_small(Cones& cn, Int_union_find& cuf) {
     cn.st.absorb_ctrl += !data(best);
     cuf.merge(static_cast<int>(c), static_cast<int>(best));
     const auto survivor = cls(c);
-    const auto gone     = survivor == c ? best : c;
-    nodes[survivor]     = nodes[c] + nodes[best];
-    pred[survivor]      = graph_util::sat_add(pred[c], pred[best]);
-    nodes[gone]         = 0;
-    pred[gone]          = 0;
+    const auto gone = survivor == c ? best : c;
+    nodes[survivor] = nodes[c] + nodes[best];
+    pred[survivor] = graph_util::sat_add(pred[c], pred[best]);
+    nodes[gone] = 0;
+    pred[gone] = 0;
     for (const auto& [nb, contact] : adj[gone]) {
-      auto& m   = adj[survivor][nb];
+      auto& m = adj[survivor][nb];
       m.overlap = graph_util::sat_add(m.overlap, contact.overlap);
-      m.edges   = graph_util::sat_add(m.edges, contact.edges);
+      m.edges = graph_util::sat_add(m.edges, contact.edges);
     }
     adj[gone].clear();
     if (cn.convex) {
@@ -2017,9 +1995,9 @@ void join_cycles(Cones& cn, Int_union_find& cuf) {
   };
 
   absl::flat_hash_map<int, uint32_t> dense;  // class -> 0..k-1
-  std::vector<int>                   cls_of;
-  std::vector<uint64_t>              weight;
-  std::vector<uint32_t>              node_cls(cn.owner.size(), UINT32_MAX);
+  std::vector<int> cls_of;
+  std::vector<uint64_t> weight;
+  std::vector<uint32_t> node_cls(cn.owner.size(), UINT32_MAX);
   for (uint32_t i : cn.forward_idx) {
     const int cls = data_class(i);
     if (cls == 0) {
@@ -2030,7 +2008,7 @@ void join_cycles(Cones& cn, Int_union_find& cuf) {
       cls_of.emplace_back(cls);
       weight.emplace_back(0);
     }
-    node_cls[i]        = it->second;
+    node_cls[i] = it->second;
     weight[it->second] = graph_util::sat_add(weight[it->second], cn.pred[i]);
   }
   const uint32_t k = static_cast<uint32_t>(cls_of.size());
@@ -2057,7 +2035,7 @@ void join_cycles(Cones& cn, Int_union_find& cuf) {
     out.erase(std::unique(out.begin(), out.end()), out.end());
   }
 
-  const auto            comp = strong_components(succ);
+  const auto comp = strong_components(succ);
   std::vector<uint32_t> head(k, UINT32_MAX), members(k, 0);
   std::vector<uint64_t> pred(k, 0);
   for (uint32_t v = 0; v < k; ++v) {
@@ -2086,8 +2064,8 @@ void join_cycles(Cones& cn, Int_union_find& cuf) {
 // either side of a cut, and their colors become one. Control and memory colors
 // take no part; a pair that no longer names two data colors is skipped.
 uint32_t join_forced(Cones& cn, Int_union_find& cuf, const std::vector<std::pair<uint32_t, uint32_t>>& pairs) {
-  uint32_t   folded = 0;
-  const auto data   = [&](uint32_t i) {
+  uint32_t folded = 0;
+  const auto data = [&](uint32_t i) {
     return cn.traversable(i) && cn.owner[i] != 0 && !cn.is_ctrl(cn.owner[i])
            && !cn.is_memory_color(static_cast<uint32_t>(cuf.find(static_cast<int>(cn.owner[i]))));
   };
@@ -2114,14 +2092,13 @@ std::vector<Undecided_cut> undecided_cuts(Cones& cn, Int_union_find& cuf, uint32
   if (limit == 0 || cn.deepest == 0 || cn.arr.empty()) {
     return out;
   }
-  const auto cls  = [&](uint32_t i) { return cuf.find(static_cast<int>(cn.owner[i])); };
+  const auto cls = [&](uint32_t i) { return cuf.find(static_cast<int>(cn.owner[i])); };
   const auto data = [&](uint32_t i) {
     return cn.traversable(i) && cn.owner[i] != 0 && !cn.is_ctrl(cn.owner[i]) && (cn.flag[i] & kLoopBreak) == 0
            && !cn.is_memory_color(static_cast<uint32_t>(cls(i)));
   };
   const uint64_t side = std::max<uint64_t>(1, (static_cast<uint64_t>(cn.deepest) * cn.deep_side + 99) / 100);
-  const uint64_t floor
-      = std::max<uint64_t>(1, (static_cast<uint64_t>(cn.deepest) * std::max<uint32_t>(cn.deep_path, 2) / 2 + 99) / 100);
+  const uint64_t floor = std::max<uint64_t>(1, (static_cast<uint64_t>(cn.deepest) * std::max<uint32_t>(cn.deep_path, 2) / 2 + 99) / 100);
 
   const auto n_roots = static_cast<uint32_t>(cn.root_start.size());
   Color_deps deps;
@@ -2143,7 +2120,7 @@ std::vector<Undecided_cut> undecided_cuts(Cones& cn, Int_union_find& cuf, uint32
         continue;
       }
       const uint64_t key = (static_cast<uint64_t>(cls(d)) << 32) | static_cast<uint32_t>(cls(i));
-      auto&          cut = best[key];
+      auto& cut = best[key];
       if (through > cut.depth || (through == cut.depth && std::pair(d, i) < std::pair(cut.a, cut.b))) {
         cut = {d, i, static_cast<uint32_t>(through)};
       }
@@ -2155,11 +2132,9 @@ std::vector<Undecided_cut> undecided_cuts(Cones& cn, Int_union_find& cuf, uint32
     (void)key;
     ranked.emplace_back(cut);
   }
-  std::sort(ranked.begin(), ranked.end(), [](const auto& x, const auto& y) {
-    return std::tuple(y.depth, x.a, x.b) < std::tuple(x.depth, y.a, y.b);
-  });
+  std::sort(ranked.begin(), ranked.end(), [](const auto& x, const auto& y) { return std::tuple(y.depth, x.a, x.b) < std::tuple(x.depth, y.a, y.b); });
   absl::flat_hash_set<int> used;
-  const auto               find = [&](int c) { return cuf.find(c); };
+  const auto find = [&](int c) { return cuf.find(c); };
   for (const auto& cut : ranked) {
     if (out.size() >= limit) {
       break;
@@ -2185,7 +2160,7 @@ void classify_cone_divergence(Cones& cn) {
     x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
     return x ^ (x >> 31);
   };
-  const uint32_t        n_roots = static_cast<uint32_t>(cn.root_start.size());
+  const uint32_t n_roots = static_cast<uint32_t>(cn.root_start.size());
   std::vector<uint64_t> node_sig(cn.flag.size(), 0);
   for (uint32_t i : cn.forward_idx) {
     if (!cn.traversable(i)) {
@@ -2200,16 +2175,15 @@ void classify_cone_divergence(Cones& cn) {
         const uint32_t d = cn.fin_drv[k];
         if (!cn.traversable(d) || (cn.flag[d] & kLoopBreak) != 0) {
           const uint64_t dop = d < cn.op.size() ? cn.op[d] : 0;
-          term               = mix(0x1111ULL ^ (dop << 16) ^ cn.fin_pid[k]);
+          term = mix(0x1111ULL ^ (dop << 16) ^ cn.fin_pid[k]);
         } else {
           term = mix(node_sig[d] ^ (static_cast<uint64_t>(cn.fin_pid[k]) << 32));
         }
       }
       sum += term;
-      xr  ^= mix(term);
+      xr ^= mix(term);
     }
-    node_sig[i]
-        = mix((static_cast<uint64_t>(cn.op[i]) << 48) ^ (static_cast<uint64_t>(cn.fin_cnt[i]) << 32) ^ cn.pred[i] ^ sum ^ xr);
+    node_sig[i] = mix((static_cast<uint64_t>(cn.op[i]) << 48) ^ (static_cast<uint64_t>(cn.fin_cnt[i]) << 32) ^ cn.pred[i] ^ sum ^ xr);
   }
 
   std::vector<uint64_t> sum_c(n_roots + 1, 0), xr_c(n_roots + 1, 0), cnt_c(n_roots + 1, 0), pred_c(n_roots + 1, 0);
@@ -2219,7 +2193,7 @@ void classify_cone_divergence(Cones& cn) {
       continue;
     }
     sum_c[c] += node_sig[i];
-    xr_c[c]  ^= mix(node_sig[i]);
+    xr_c[c] ^= mix(node_sig[i]);
     ++cnt_c[c];
     pred_c[c] = graph_util::sat_add(pred_c[c], cn.pred[i]);
   }
@@ -2242,7 +2216,7 @@ void classify_cone_divergence(Cones& cn) {
     }
     if (freq[cn.cone_sig[c]] >= 2) {
       cn.shared_cone[c] = 1;
-      any_shared        = true;
+      any_shared = true;
     } else {
       any_divergent = true;
     }
@@ -2256,22 +2230,22 @@ void classify_cone_divergence(Cones& cn) {
 
 void Color_synth::label_cones(hhds::Graph* g) {
   Cones cn;
-  cn.g                  = g;
-  cn.ctrl_cones         = opts.ctrl_cones;
+  cn.g = g;
+  cn.ctrl_cones = opts.ctrl_cones;
   cn.memory_color_first = opts.memory_color_first;
   cn.isolate_divergence = opts.isolate_divergence;
-  cn.mux_in_data        = opts.mux_in_data;
-  cn.any_mux_ctrl       = !opts.mux_in_data;
-  cn.stop_arith         = opts.stop_arith;
-  cn.ctrl_max_gate      = opts.ctrl_max_gate;
-  cn.ctrl_min_gate      = opts.ctrl_min_gate;
-  cn.min_nodes          = opts.min_nodes;
-  cn.max_gate           = opts.max_gate;
-  cn.min_gate           = opts.min_gate;
-  cn.flop_to_flop       = opts.flop_to_flop;
-  cn.convex             = opts.convex && !opts.flop_to_flop;  // one color per overlapping cone set leaves nothing to bound
-  cn.deep_path          = opts.deep_path;
-  cn.deep_side          = opts.deep_side;
+  cn.mux_in_data = opts.mux_in_data;
+  cn.any_mux_ctrl = !opts.mux_in_data;
+  cn.stop_arith = opts.stop_arith;
+  cn.ctrl_max_gate = opts.ctrl_max_gate;
+  cn.ctrl_min_gate = opts.ctrl_min_gate;
+  cn.min_nodes = opts.min_nodes;
+  cn.max_gate = opts.max_gate;
+  cn.min_gate = opts.min_gate;
+  cn.flop_to_flop = opts.flop_to_flop;
+  cn.convex = opts.convex && !opts.flop_to_flop;  // one color per overlapping cone set leaves nothing to bound
+  cn.deep_path = opts.deep_path;
+  cn.deep_side = opts.deep_side;
   cn.forward = opts.forward == "pair" ? Forward_mode::pair : (opts.forward == "all" ? Forward_mode::all : Forward_mode::off);
 
   // ---- A1: preparation, one pass over the body ----------------------------
@@ -2315,14 +2289,14 @@ void Color_synth::label_cones(hhds::Graph* g) {
       } else if (is_arith_boundary(node)) {
         f |= kArithCut;
       }
-      const auto op     = type_op_of(node);
-      cn.op[i]          = static_cast<uint8_t>(op);
+      const auto op = type_op_of(node);
+      cn.op[i] = static_cast<uint8_t>(op);
       cn.memory_node[i] = op == Ntype_op::Memory;
-      cn.clock_node[i]  = op == Ntype_op::Clock_cell;
+      cn.clock_node[i] = op == Ntype_op::Clock_cell;
       if (const auto io = node.get_subnode_io(); io) {
         if (const auto it = opts.library_ports.find(std::string(io->get_name())); it != opts.library_ports.end()) {
           cn.memory_node[i] = it->second.memory;
-          cn.clock_node[i]  = it->second.clock_gate;
+          cn.clock_node[i] = it->second.clock_gate;
           for (const auto& name : it->second.data) {
             const auto pid = io->get_input_port_id(name);
             if (pid != hhds::Port_invalid) {
@@ -2347,13 +2321,12 @@ void Color_synth::label_cones(hhds::Graph* g) {
         }
         if (op == Ntype_op::Mux || op == Ntype_op::Hotmux) {
           if (const auto v = stop_override(node, "stop_mux"); v.has_value()) {
-            cn.ov_mux[i]    = *v ? 0 : 1;
+            cn.ov_mux[i] = *v ? 0 : 1;
             cn.any_mux_ctrl = cn.any_mux_ctrl || *v;
           }
-        } else if (const auto v = stop_override(node,
-                                                (op == Ntype_op::LT || op == Ntype_op::GT)     ? "stop_cmp"
-                                                : (op == Ntype_op::SHL || op == Ntype_op::SRA) ? "stop_shift"
-                                                                                               : "stop_arith");
+        } else if (const auto v = stop_override(node, (op == Ntype_op::LT || op == Ntype_op::GT)     ? "stop_cmp"
+                                                      : (op == Ntype_op::SHL || op == Ntype_op::SRA) ? "stop_shift"
+                                                                                                     : "stop_arith");
                    v.has_value()) {
           cn.ov_arith[i] = *v ? 1 : 0;
         }
@@ -2405,7 +2378,7 @@ void Color_synth::label_cones(hhds::Graph* g) {
       continue;
     }
     std::vector<uint32_t> group{i};
-    bool                  allowed = true;
+    bool allowed = true;
     for (const auto& [link, output] : chain->links) {
       (void)output;
       const auto j = idx_of(link);
@@ -2430,8 +2403,8 @@ void Color_synth::label_cones(hhds::Graph* g) {
   {
     uint32_t acc = 0;
     for (size_t i = 0; i < n; ++i) {
-      cn.fout_start[i]  = acc;
-      acc              += cn.fout_cnt[i];
+      cn.fout_start[i] = acc;
+      acc += cn.fout_cnt[i];
     }
     cn.fout.assign(acc, 0);
     std::vector<uint32_t> fill(cn.fout_start);
@@ -2452,9 +2425,9 @@ void Color_synth::label_cones(hhds::Graph* g) {
   // color here: every such cone used to become its own tiny region. Live means
   // observed by an output, state, an instance or a Clock_cell, transitively.
   {
-    std::vector<uint8_t>  live(n, 0);
+    std::vector<uint8_t> live(n, 0);
     std::vector<uint32_t> work;
-    const auto            mark = [&](uint32_t i) {
+    const auto mark = [&](uint32_t i) {
       if (i < n && !live[i]) {
         live[i] = 1;
         work.push_back(i);
@@ -2520,8 +2493,7 @@ void Color_synth::label_cones(hhds::Graph* g) {
     }
     for (uint32_t k = cn.fout_start[shift]; k < cn.fout_start[shift] + cn.fout_cnt[shift]; ++k) {
       const auto consumer = cn.fout[k];
-      if (cn.traversable(consumer) && (cn.flag[consumer] & kConstMaskGet) != 0 && cn.owner[consumer] != 0
-          && !cn.is_infrastructure(cn.owner[consumer])
+      if (cn.traversable(consumer) && (cn.flag[consumer] & kConstMaskGet) != 0 && cn.owner[consumer] != 0 && !cn.is_infrastructure(cn.owner[consumer])
           && !cn.is_memory_color(static_cast<uint32_t>(cuf.find(static_cast<int>(cn.owner[consumer]))))
           && cn.is_ctrl(cn.owner[consumer]) == cn.is_ctrl(cn.owner[shift])) {
         cuf.merge(static_cast<int>(cn.owner[shift]), static_cast<int>(cn.owner[consumer]));
@@ -2535,8 +2507,7 @@ void Color_synth::label_cones(hhds::Graph* g) {
   if (cn.convex || opts.verbose) {
     join_cycles(cn, cuf);
   }
-  auto undecided
-      = cn.convex && opts.join_candidates != nullptr ? undecided_cuts(cn, cuf, opts.join_trials) : std::vector<Undecided_cut>{};
+  auto undecided = cn.convex && opts.join_candidates != nullptr ? undecided_cuts(cn, cuf, opts.join_trials) : std::vector<Undecided_cut>{};
   if (cn.convex && opts.join_candidates != nullptr) {
     // The pairs the caller folded come back with the color they ended in
     // (depth 0 marks them): that is how it finds the joined region again.
@@ -2569,7 +2540,7 @@ void Color_synth::label_cones(hhds::Graph* g) {
       continue;
     }
     const int cls = cuf.find(static_cast<int>(cn.owner[i]));
-    auto      it  = class2color.find(cls);
+    auto it = class2color.find(cls);
     if (it == class2color.end()) {
       it = class2color.emplace(cls, static_cast<int>(class2color.size()) + 1).first;
     }
@@ -2683,28 +2654,13 @@ void Color_synth::label_cones(hhds::Graph* g) {
     auto info = std::format(
         "\"ctrl_cones\":{},\"ctrl_colors\":[{}],\"ctrl_stats\":{{\"roots\":{},\"empty_roots\":{},\"nodes\":{},\"largest_pred_"
         "aig\":{},\"owned_pred_aig\":{},\"total_pred_aig\":{}}}",
-        cn.ctrl_cones,
-        ids,
-        cn.ctrl_roots,
-        cn.ctrl_empty,
-        cn.ctrl_nodes,
-        cn.ctrl_largest,
-        cn.ctrl_pred,
-        total_pred);
-    info += std::format(
-        ",\"ctrl_model\":\"overlap-groups\",\"stop_mux\":{},\"stop_arith\":{},\"mux_groups\":{},\"enable_groups\":{}",
-        !cn.mux_in_data,
-        cn.stop_arith,
-        cn.ctrl_mux_groups,
-        cn.ctrl_enable_groups);
+        cn.ctrl_cones, ids, cn.ctrl_roots, cn.ctrl_empty, cn.ctrl_nodes, cn.ctrl_largest, cn.ctrl_pred, total_pred);
+    info += std::format(",\"ctrl_model\":\"overlap-groups\",\"stop_mux\":{},\"stop_arith\":{},\"mux_groups\":{},\"enable_groups\":{}", !cn.mux_in_data,
+                        cn.stop_arith, cn.ctrl_mux_groups, cn.ctrl_enable_groups);
     info += std::format(",\"clock_groups\":{},\"reset_groups\":{}", cn.clock_groups, cn.reset_groups);
-    info += std::format(
-        ",\"memory_color_first\":{},\"memory_instances\":{},\"memory_input_cones\":{},\"memory_rounds\":{},\"memory_merges\":{}",
-        cn.memory_color_first,
-        std::count(cn.memory_node.begin(), cn.memory_node.end(), uint8_t{1}),
-        cn.memory_colors.size(),
-        cn.st.memory_rounds,
-        cn.st.memory_merges);
+    info += std::format(",\"memory_color_first\":{},\"memory_instances\":{},\"memory_input_cones\":{},\"memory_rounds\":{},\"memory_merges\":{}",
+                        cn.memory_color_first, std::count(cn.memory_node.begin(), cn.memory_node.end(), uint8_t{1}), cn.memory_colors.size(),
+                        cn.st.memory_rounds, cn.st.memory_merges);
     std::string merges_per_round;
     for (const auto merges : cn.st.memory_merges_per_round) {
       if (!merges_per_round.empty()) {
@@ -2753,40 +2709,10 @@ void Color_synth::label_cones(hhds::Graph* g) {
                "soft cap: {} level(s) deep, {} joined across a deep cut, {} joined before the merge, {} capped merge(s) "
                "refused for a cycle, {} color(s) in {} dependency cycle(s) (largest {} pred, {} joined), "
                "colors {}, max pred {} ({} over max_gate {})\n",
-               g->get_name(),
-               cn.st.dead,
-               cn.st.roots,
-               cn.st.r_din,
-               cn.st.r_en,
-               cn.st.r_mem,
-               cn.st.r_sub,
-               cn.st.r_cut,
-               cn.st.r_out,
-               cn.st.r_sweep,
-               cn.st.truncated,
-               cn.pair_w.size(),
-               cn.st.merges,
-               cn.st.refused,
-               cn.st.fwd_merges,
-               cn.st.fwd_refused,
-               cn.st.fwd_max_chain,
-               cn.min_nodes,
-               cn.st.ctrl_small,
-               cn.st.absorbed,
-               cn.st.absorb_ctrl,
-               cn.st.absorb_left,
-               cn.st.max_levels,
-               cn.st.deep_joined,
-               cn.st.pre_joined,
-               cn.st.cyc_refused,
-               cn.st.cyc_colors,
-               cn.st.cyc_groups,
-               cn.st.cyc_max_pred,
-               cn.st.cyc_joined,
-               n_colors,
-               cn.st.max_pred,
-               cn.st.over_max,
-               cn.max_gate);
+               g->get_name(), cn.st.dead, cn.st.roots, cn.st.r_din, cn.st.r_en, cn.st.r_mem, cn.st.r_sub, cn.st.r_cut, cn.st.r_out, cn.st.r_sweep,
+               cn.st.truncated, cn.pair_w.size(), cn.st.merges, cn.st.refused, cn.st.fwd_merges, cn.st.fwd_refused, cn.st.fwd_max_chain, cn.min_nodes,
+               cn.st.ctrl_small, cn.st.absorbed, cn.st.absorb_ctrl, cn.st.absorb_left, cn.st.max_levels, cn.st.deep_joined, cn.st.pre_joined, cn.st.cyc_refused,
+               cn.st.cyc_colors, cn.st.cyc_groups, cn.st.cyc_max_pred, cn.st.cyc_joined, n_colors, cn.st.max_pred, cn.st.over_max, cn.max_gate);
   }
 }
 

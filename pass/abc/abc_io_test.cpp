@@ -21,7 +21,7 @@ extern "C" {
 namespace livehd::abc {
 namespace {
 struct Fixture {
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> graph;
   explicit Fixture(int length = 4) {
     auto inv = library.create_io("INVx1");
@@ -52,16 +52,15 @@ struct Fixture {
   }
 };
 TEST(AbcIo, MappedBoundaryTimingAndProvedRewrite) {
-  Fixture               f;
-  auto                  mapper = synth::make_io_mapper("abc",
-                                                       {
-                                                           {   "library", "inou/prp/tests/abc/timing.lib"},
-                                                           {"max_fanout",                            "32"}
+  Fixture f;
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {   "library", "inou/prp/tests/abc/timing.lib"},
+                                                 {"max_fanout",                            "32"}
   });
   synth::Io_environment env;
-  env.inputs["a[0]"]    = 950;
-  env.required["y[0]"]  = 1000;
-  const auto original   = synth::mapped_identity(*f.graph);
+  env.inputs["a[0]"] = 950;
+  env.required["y[0]"] = 1000;
+  const auto original = synth::mapped_identity(*f.graph);
   const auto inspection = mapper(*f.graph, env, {}, 1000, 5, false);
   ASSERT_TRUE(inspection.checked);
   EXPECT_TRUE(inspection.fired);
@@ -84,9 +83,9 @@ TEST(AbcIo, MappedBoundaryTimingAndProvedRewrite) {
 // a whole-color remap cuts at it and keeps it, with its name and cell, instead of absorbing it into its own mapping.
 TEST(AbcIo, RemapKeepsDesignInstantiatedCells) {
   struct Outcome {
-    size_t gates    = 0;
-    bool   accepted = false;
-    int    kept     = 0;
+    size_t gates = 0;
+    bool accepted = false;
+    int kept = 0;
   };
   const auto remap = [](bool mark) {
     Fixture f(6);
@@ -96,19 +95,18 @@ TEST(AbcIo, RemapKeepsDesignInstantiatedCells) {
       }
     }
     f.graph->commit();
-    auto                  mapper = synth::make_io_mapper("abc",
-                                                         {
-                                            {"library", "inou/prp/tests/abc/timing.lib"}
+    auto mapper = synth::make_io_mapper("abc", {
+                                                   {"library", "inou/prp/tests/abc/timing.lib"}
     });
     synth::Io_environment env;
-    env.inputs["a[0]"]   = 950;
+    env.inputs["a[0]"] = 950;
     env.required["y[0]"] = 1000;
-    Outcome    out;
+    Outcome out;
     const auto inspection = mapper(*f.graph, env, {}, 1000, 5, false);
     EXPECT_TRUE(inspection.checked);
-    out.gates         = inspection.gates;
+    out.gates = inspection.gates;
     const auto result = mapper(*f.graph, env, {}, 1000, 5, true);
-    out.accepted      = result.accepted;
+    out.accepted = result.accepted;
     for (auto node : f.graph->body().nodes()) {
       if (node.get_name() == "inv1" && node.get_subnode_io() && node.get_subnode_io()->get_name() == "INVx1") {
         ++out.kept;
@@ -131,24 +129,23 @@ TEST(AbcIo, RemapKeepsDesignInstantiatedCells) {
 TEST(AbcIo, RemapKeepsClockConeCells) {
   const auto remap = [](std::string_view pin) {
     Fixture f(6);
-    auto    macro = f.library.create_io("MACRO");
+    auto macro = f.library.create_io("MACRO");
     macro->add_input(std::string(pin), 1);
     // An unused declared SRAM output has no instance pin in HHDS.
     macro->add_output("unused_q", 2);
     macro->set_bits("unused_q", 1);
     macro->set_bits(std::string(pin), 1);
     auto drv = f.graph->get_output_pin("y").get_driver_pin();
-    auto m   = graph_util::create_typed_node(*f.graph, Ntype_op::Sub);
+    auto m = graph_util::create_typed_node(*f.graph, Ntype_op::Sub);
     m.set_subnode(macro);
     m.set_name("mem0");
     drv.connect_sink(m.create_sink_pin(std::string(pin)));
     f.graph->commit();
-    auto                  mapper = synth::make_io_mapper("abc",
-                                                         {
-                                            {"library", "inou/prp/tests/abc/timing.lib"}
+    auto mapper = synth::make_io_mapper("abc", {
+                                                   {"library", "inou/prp/tests/abc/timing.lib"}
     });
     synth::Io_environment env;
-    env.inputs["a[0]"]   = 950;
+    env.inputs["a[0]"] = 950;
     env.required["y[0]"] = 1000;
     (void)mapper(*f.graph, env, {}, 1000, 5, true);
     int kept = 0;
@@ -164,14 +161,13 @@ TEST(AbcIo, RemapKeepsClockConeCells) {
   EXPECT_EQ(remap("clk"), 6);  // a clock pin: every cell of the chain survives with its name
 }
 TEST(AbcIo, GrowthAdmissionRejectsBeforePublishingAProvedReplacement) {
-  Fixture    f;
-  auto       mapper = synth::make_io_mapper("abc",
-                                            {
-                                                {"library", "inou/prp/tests/abc/timing.lib"}
+  Fixture f;
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {"library", "inou/prp/tests/abc/timing.lib"}
   });
-  auto       store  = std::make_shared<synth::Io_store>(std::string(std::getenv("TEST_TMPDIR")) + "/growth_admission", 1000, false);
-  const auto original           = synth::mapped_identity(*f.graph);
-  unsigned   queries            = 0;
+  auto store = std::make_shared<synth::Io_store>(std::string(std::getenv("TEST_TMPDIR")) + "/growth_admission", 1000, false);
+  const auto original = synth::mapped_identity(*f.graph);
+  unsigned queries = 0;
   store->admit_physical_rewrite = [&](auto& candidate, const auto& masters) {
     ++queries;
     EXPECT_TRUE(masters.empty());
@@ -181,9 +177,9 @@ TEST(AbcIo, GrowthAdmissionRejectsBeforePublishingAProvedReplacement) {
   };
   mapper.attach_store(store);
   synth::Io_environment env;
-  env.inputs["a[0]"]   = 950;
+  env.inputs["a[0]"] = 950;
   env.required["y[0]"] = 1000;
-  const auto result    = mapper(*f.graph, env, {}, 1000, 5, true);
+  const auto result = mapper(*f.graph, env, {}, 1000, 5, true);
   EXPECT_TRUE(result.fired);
   EXPECT_FALSE(result.accepted);
   EXPECT_EQ(result.decision, "physical growth budget exceeded");
@@ -192,7 +188,7 @@ TEST(AbcIo, GrowthAdmissionRejectsBeforePublishingAProvedReplacement) {
 }
 TEST(AbcIo, RemappedBusSelectionEmitsStructuralVerilog) {
   Fixture f;
-  auto    input = f.graph->get_input_pin("a");
+  auto input = f.graph->get_input_pin("a");
   f.graph->get_io()->set_bits("a", 2);
   graph_util::set_bits(input, 2);
   auto first = f.graph->get_output_pin("y").get_driver_pin();
@@ -206,14 +202,13 @@ TEST(AbcIo, RemappedBusSelectionEmitsStructuralVerilog) {
   graph_util::set_unsign(select);
   select.connect_sink(sink);
   f.graph->commit();
-  auto                  mapper = synth::make_io_mapper("abc",
-                                                       {
-                                                           {"library", "inou/prp/tests/abc/timing.lib"}
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {"library", "inou/prp/tests/abc/timing.lib"}
   });
   synth::Io_environment env;
-  env.inputs["a[1]"]   = 950;
+  env.inputs["a[1]"] = 950;
   env.required["y[0]"] = 1000;
-  auto result          = mapper(*f.graph, env, {}, 1000, 5, true);
+  auto result = mapper(*f.graph, env, {}, 1000, 5, true);
   ASSERT_TRUE(result.accepted) << result.decision;
   EXPECT_TRUE(mapper(*f.graph, env, env, 1000, 5, false).checked);
   const auto directory = testing::TempDir() + "/abc_io_structural";
@@ -229,39 +224,37 @@ TEST(AbcIo, RemappedBusSelectionEmitsStructuralVerilog) {
   std::filesystem::remove_all(directory);
 }
 TEST(AbcIo, WireLoadIsScopedAndChangesTiming) {
-  Fixture               f;
-  auto                  mapper = synth::make_io_mapper("abc",
-                                                       {
-                                                           {"library", "inou/prp/tests/abc/timing.lib"}
+  Fixture f;
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {"library", "inou/prp/tests/abc/timing.lib"}
   });
   synth::Io_environment env;
-  const auto            baseline = mapper(*f.graph, env, {}, 1000, 5, false);
-  env.wire.capacitance_ff_um     = .2;
-  env.wire.length_um             = {
+  const auto baseline = mapper(*f.graph, env, {}, 1000, 5, false);
+  env.wire.capacitance_ff_um = .2;
+  env.wire.length_um = {
       {1, 100},
       {4, 300}
   };
   const auto loaded = mapper(*f.graph, env, {}, 1000, 5, false);
   ASSERT_TRUE(loaded.checked);
   EXPECT_GT(loaded.wire_delay_ps, loaded.no_wire_delay_ps);
-  env.wire         = {};
+  env.wire = {};
   const auto after = mapper(*f.graph, env, {}, 1000, 5, false);
   EXPECT_DOUBLE_EQ(after.wire_delay_ps, baseline.wire_delay_ps);
 }
 TEST(AbcIo, FailedFrequencyTargetPreventsRepeatedSynthesis) {
-  Fixture    f;
+  Fixture f;
   const auto directory = std::string(std::getenv("TEST_TMPDIR")) + "/abc_failed_target";
   std::filesystem::remove_all(directory);
-  auto store  = std::make_shared<synth::Io_store>(directory, 1000);
-  auto mapper = synth::make_io_mapper("abc",
-                                      {
-                                          {"library", "inou/prp/tests/abc/timing.lib"}
+  auto store = std::make_shared<synth::Io_store>(directory, 1000);
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {"library", "inou/prp/tests/abc/timing.lib"}
   });
   mapper.attach_store(store);
   synth::Io_environment env;
-  env.inputs["a[0]"]   = 1100;
+  env.inputs["a[0]"] = 1100;
   env.required["y[0]"] = 1000;
-  const auto first     = mapper(*f.graph, env, {}, 1000, 5, true);
+  const auto first = mapper(*f.graph, env, {}, 1000, 5, true);
   ASSERT_TRUE(first.fired);
   EXPECT_DOUBLE_EQ(first.required_period_ps, 1000);
   EXPECT_DOUBLE_EQ(first.requested_period_ps, 900);
@@ -282,27 +275,26 @@ TEST(AbcIo, FailedFrequencyTargetPreventsRepeatedSynthesis) {
 }
 TEST(AbcIo, AchievedMarginAvoidsRemappingAfterSmallPlacementChanges) {
   Fixture f(24);
-  auto    store  = std::make_shared<synth::Io_store>(std::string(std::getenv("TEST_TMPDIR")) + "/abc_target_margin", 1000, false);
-  auto    mapper = synth::make_io_mapper("abc",
-                                         {
-                                             {"library", "inou/prp/tests/abc/timing.lib"}
+  auto store = std::make_shared<synth::Io_store>(std::string(std::getenv("TEST_TMPDIR")) + "/abc_target_margin", 1000, false);
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {"library", "inou/prp/tests/abc/timing.lib"}
   });
   mapper.attach_store(store);
   synth::Io_environment env;
-  env.inputs["a[0]"]   = 850;
+  env.inputs["a[0]"] = 850;
   env.required["y[0]"] = 1000;
-  const auto first     = mapper(*f.graph, env, {}, 1000, 5, true);
+  const auto first = mapper(*f.graph, env, {}, 1000, 5, true);
   ASSERT_TRUE(first.accepted) << first.decision;
   ASSERT_GE(first.slack_after_ps, 100);
   ASSERT_TRUE(store->target_covered("top__c1", synth::mapped_identity(*f.graph), 1000, env));
-  auto shifted            = env;
+  auto shifted = env;
   shifted.inputs["a[0]"] += 20;
-  const auto repeat       = mapper(*f.graph, shifted, env, 1000, 5, true);
+  const auto repeat = mapper(*f.graph, shifted, env, 1000, 5, true);
   EXPECT_FALSE(repeat.checked);
   EXPECT_FALSE(repeat.fired);
   EXPECT_EQ(repeat.decision, "within previous synthesis margin");
   shifted.inputs["a[0]"] += 90;
-  const auto outside      = mapper(*f.graph, shifted, env, 1000, 5, true);
+  const auto outside = mapper(*f.graph, shifted, env, 1000, 5, true);
   EXPECT_TRUE(outside.checked);
 }
 TEST(AbcIo, ConstantOutputsStayGraphConstants) {
@@ -314,14 +306,13 @@ TEST(AbcIo, ConstantOutputsStayGraphConstants) {
   f.graph->get_io()->set_bits("one", 1);
   graph_util::create_const(*f.graph, *Dlop::create_integer(1)).connect_sink(f.graph->get_output_pin("one"));
   f.graph->commit();
-  auto                  mapper = synth::make_io_mapper("abc",
-                                                       {
-                                                           {"library", "inou/prp/tests/abc/timing.lib"}
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {"library", "inou/prp/tests/abc/timing.lib"}
   });
   synth::Io_environment env;
-  env.inputs["a[0]"]   = 950;
+  env.inputs["a[0]"] = 950;
   env.required["y[0]"] = 1000;
-  const auto result    = mapper(*f.graph, env, {}, 1000, 5, true);
+  const auto result = mapper(*f.graph, env, {}, 1000, 5, true);
   ASSERT_TRUE(result.accepted) << result.decision;
   auto driver = f.graph->get_output_pin("zero").get_driver_pin();
   ASSERT_TRUE(driver.is_const());
@@ -353,7 +344,7 @@ TEST(AbcIo, NativeStateAndClockPinSurviveWholeColorRewrite) {
   auto state = graph_util::create_typed_node(*f.graph, Ntype_op::Sub);
   state.set_subnode(state_io);
   state.set_name("state");
-  auto y    = f.graph->get_output_pin("y");
+  auto y = f.graph->get_output_pin("y");
   auto data = y.get_driver_pin();
   y.del_sink(data);
   data.connect_sink(state.create_sink_pin("D"));
@@ -362,14 +353,13 @@ TEST(AbcIo, NativeStateAndClockPinSurviveWholeColorRewrite) {
   graph_util::set_bits(q, 1);
   q.connect_sink(y);
   f.graph->commit();
-  auto                  mapper = synth::make_io_mapper("abc",
-                                                       {
-                                                           {"library", "inou/prp/tests/abc/timing.lib"}
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {"library", "inou/prp/tests/abc/timing.lib"}
   });
   synth::Io_environment env;
-  env.inputs["a[0]"]   = 950;
+  env.inputs["a[0]"] = 950;
   env.required["y[0]"] = 1000;
-  const auto result    = mapper(*f.graph, env, {}, 1000, 5, true);
+  const auto result = mapper(*f.graph, env, {}, 1000, 5, true);
   ASSERT_TRUE(result.accepted) << result.decision;
   bool found = false;
   for (auto node : f.graph->body().nodes()) {
@@ -385,7 +375,7 @@ TEST(AbcIo, NativeStateAndClockPinSurviveWholeColorRewrite) {
 }
 TEST(AbcIo, NativeMemoryMetadataSurvivesWholeColorRewrite) {
   Fixture f;
-  auto    memory = graph_util::create_typed_node(*f.graph, Ntype_op::Memory, 1);
+  auto memory = graph_util::create_typed_node(*f.graph, Ntype_op::Memory, 1);
   memory.set_name("memory");
   f.graph->get_input_pin("a").connect_sink(memory.create_sink_pin(0));
   f.graph->get_output_pin("y").get_driver_pin().connect_sink(memory.create_sink_pin(3));
@@ -406,14 +396,13 @@ TEST(AbcIo, NativeMemoryMetadataSurvivesWholeColorRewrite) {
     graph_util::create_const(*f.graph, *Dlop::create_integer(value)).connect_sink(memory.create_sink_pin(pid));
   }
   f.graph->commit();
-  auto                  mapper = synth::make_io_mapper("abc",
-                                                       {
-                                                           {"library", "inou/prp/tests/abc/timing.lib"}
+  auto mapper = synth::make_io_mapper("abc", {
+                                                 {"library", "inou/prp/tests/abc/timing.lib"}
   });
   synth::Io_environment env;
-  env.inputs["a[0]"]   = 950;
+  env.inputs["a[0]"] = 950;
   env.required["y[0]"] = 1000;
-  const auto result    = mapper(*f.graph, env, {}, 1000, 5, true);
+  const auto result = mapper(*f.graph, env, {}, 1000, 5, true);
   ASSERT_TRUE(result.accepted) << result.decision;
   bool found = false;
   for (auto node : f.graph->body().nodes()) {
@@ -434,22 +423,22 @@ TEST(AbcIo, NativeMemoryMetadataSurvivesWholeColorRewrite) {
   EXPECT_TRUE(found);
 }
 TEST(AbcIo, WireCapInterpolationAndExtrapolationUseFf) {
-  auto* frame    = Abc_FrameCreate();
+  auto* frame = Abc_FrameCreate();
   auto* previous = Abc_FrameEnter(frame);
   EXPECT_EQ(Cmd_CommandExecute(frame, "read_lib -s inou/prp/tests/abc/timing.lib"), 0);
-  auto* library  = static_cast<SC_Lib*>(Abc_FrameReadLibScl());
+  auto* library = static_cast<SC_Lib*>(Abc_FrameReadLibScl());
   auto* original = library->default_wire_load;
   {
     synth::Wire_load wire;
     wire.capacitance_ff_um = .2;
-    wire.length_um         = {
+    wire.length_um = {
         {1, 100},
         {4, 300}
     };
     Wire_load_scope scope(wire, "fixture");
     EXPECT_STREQ(library->default_wire_load, "lhd_fixture");
     auto* model = Abc_SclFindWireLoadModel(library, 0);
-    auto* caps  = Abc_SclFindWireCaps(model, 5);
+    auto* caps = Abc_SclFindWireCaps(model, 5);
     EXPECT_NEAR(Vec_FltEntry(caps, 1), 20, 1e-4);
     EXPECT_NEAR(Vec_FltEntry(caps, 2), 100. / 3, 1e-4);
     EXPECT_NEAR(Vec_FltEntry(caps, 5), 220. / 3, 1e-4);

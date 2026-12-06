@@ -26,12 +26,12 @@ namespace livehd::placement {
 namespace {
 using namespace detail;
 namespace fs = std::filesystem;
-using Clock  = std::chrono::steady_clock;
+using Clock = std::chrono::steady_clock;
 using Writer = rapidjson::Writer<rapidjson::StringBuffer>;
 
 struct Custom_instance {
   const Custom_variant* variant = nullptr;
-  Node                  node;
+  Node node;
 };
 // Every instance of a catalog variant in the placed netlist, by name.
 std::map<std::string, Custom_instance> custom_instances(const Result& state, const Custom_catalog& catalog) {
@@ -48,17 +48,16 @@ std::map<std::string, Custom_instance> custom_instances(const Result& state, con
 enum class Move_kind { up, down, buffer };
 const char* move_name(Move_kind kind) { return kind == Move_kind::up ? "up" : kind == Move_kind::down ? "down" : "buffer"; }
 struct Move {
-  Move_kind   kind = Move_kind::up;
+  Move_kind kind = Move_kind::up;
   std::string instance, from;
   Resize_edit edit;
 };
 // The worst-slack sink keeps the instance's output; the others move behind a
 // buffer seeded at the instance's center. nullopt below two sinks.
-std::optional<Resize_edit> output_buffer(const Result& state, const Timing_feedback& score, const std::string& name,
-                                         const Custom_instance& instance, const std::string& master,
-                                         const std::set<std::string>& taken) {
-  const auto                                  io  = instance.node.get_subnode_io();
-  const auto                                  out = instance.node.get_driver_pin(io->get_output_port_id(instance.variant->output));
+std::optional<Resize_edit> output_buffer(const Result& state, const Timing_feedback& score, const std::string& name, const Custom_instance& instance,
+                                         const std::string& master, const std::set<std::string>& taken) {
+  const auto io = instance.node.get_subnode_io();
+  const auto out = instance.node.get_driver_pin(io->get_output_port_id(instance.variant->output));
   std::vector<std::pair<double, std::string>> labels;
   for (auto sink : sinks(out)) {
     auto label = physical_label(sink);
@@ -66,16 +65,13 @@ std::optional<Resize_edit> output_buffer(const Result& state, const Timing_feedb
       continue;
     }
     const auto it = score.find_label(label);
-    labels.emplace_back(it != nullptr && it->slack ? *it->slack * score.time_unit_ps : std::numeric_limits<double>::infinity(),
-                        std::move(label));
+    labels.emplace_back(it != nullptr && it->slack ? *it->slack * score.time_unit_ps : std::numeric_limits<double>::infinity(), std::move(label));
   }
   if (labels.size() < 2) {
     return std::nullopt;
   }
   std::sort(labels.begin(), labels.end());
-  const auto cell = std::find_if(state.floorplan.components.begin(), state.floorplan.components.end(), [&](const auto& c) {
-    return c.name == name;
-  });
+  const auto cell = std::find_if(state.floorplan.components.begin(), state.floorplan.components.end(), [&](const auto& c) { return c.name == name; });
   if (cell == state.floorplan.components.end()) {
     throw std::runtime_error("domino sizing lost the placed instance " + name);
   }
@@ -84,9 +80,9 @@ std::optional<Resize_edit> output_buffer(const Result& state, const Timing_feedb
   for (unsigned serial = 0; edit.instance.empty() || taken.contains(edit.instance); ++serial) {
     edit.instance = std::format("{}_obuf{}", name, serial);
   }
-  edit.master   = master;
-  edit.driver   = physical_label(out);
-  edit.owner    = name;
+  edit.master = master;
+  edit.driver = physical_label(out);
+  edit.owner = name;
   edit.position = {cell->place.x + cell->place.width / 2., cell->place.y + cell->place.height / 2.};
   for (size_t i = 1; i < labels.size(); ++i) {
     edit.sinks.push_back(labels[i].second);
@@ -123,19 +119,17 @@ std::optional<double> clock_ff(const std::map<std::string, Custom_instance>& ins
 // The two-row ECO of the accepted trials. Each trial's place() reports only
 // its own ECO (qor.multirow_eco), so the run's total is summed here.
 struct Eco_total {
-  unsigned                        accepted_trials = 0;
-  uint64_t                        cells = 0, displaced_cells = 0;
-  int64_t                         released_sites = 0, grown_sites = 0;
-  double                          max_displacement_um = 0;
+  unsigned accepted_trials = 0;
+  uint64_t cells = 0, displaced_cells = 0;
+  int64_t released_sites = 0, grown_sites = 0;
+  double max_displacement_um = 0;
   std::map<std::string, uint64_t> outcomes;
 };
-constexpr std::array kEcoOutcomes{Multirow_eco_cell::Outcome::in_place,
-                                  Multirow_eco_cell::Outcome::shifted,
-                                  Multirow_eco_cell::Outcome::displaced,
+constexpr std::array kEcoOutcomes{Multirow_eco_cell::Outcome::in_place, Multirow_eco_cell::Outcome::shifted, Multirow_eco_cell::Outcome::displaced,
                                   Multirow_eco_cell::Outcome::re_anchored};
 // Writes a trial's ECO block as "eco" (null without one) and, when `total`
 // is given, adds it there.
-void                 trial_eco(Writer& w, const std::string& qor, Eco_total* total) {
+void trial_eco(Writer& w, const std::string& qor, Eco_total* total) {
   rapidjson::Document doc;
   doc.Parse(qor.c_str());
   w.Key("eco");
@@ -153,24 +147,22 @@ void                 trial_eco(Writer& w, const std::string& qor, Eco_total* tot
     return it != block.MemberEnd() && it->value.IsInt64() ? it->value.GetInt64() : 0;
   };
   ++total->accepted_trials;
-  total->cells           += static_cast<uint64_t>(count("cells"));
+  total->cells += static_cast<uint64_t>(count("cells"));
   total->displaced_cells += static_cast<uint64_t>(count("displaced_cells"));
-  total->released_sites  += count("released_sites");
-  total->grown_sites     += count("grown_sites");
+  total->released_sites += count("released_sites");
+  total->grown_sites += count("grown_sites");
   if (const auto it = block.FindMember("max_displacement_um"); it != block.MemberEnd() && it->value.IsNumber()) {
     total->max_displacement_um = std::max(total->max_displacement_um, it->value.GetDouble());
   }
   for (const auto outcome : kEcoOutcomes) {
-    total->outcomes[std::string(multirow_eco_outcome_name(outcome))]
-        += static_cast<uint64_t>(count(multirow_eco_outcome_name(outcome)));
+    total->outcomes[std::string(multirow_eco_outcome_name(outcome))] += static_cast<uint64_t>(count(multirow_eco_outcome_name(outcome)));
   }
 }
 double period_ps(const Timing_feedback& f) { return f.delay * f.time_unit_ps; }
 // No more electrical violations, and with as many no larger an excess:
 // resize_accepts' electrical gate.
-bool   electrical_holds(const Timing_feedback& before, const Timing_feedback& after) {
-  return after.violations < before.violations
-         || (after.violations == before.violations && after.electrical_excess <= before.electrical_excess + 1e-6);
+bool electrical_holds(const Timing_feedback& before, const Timing_feedback& after) {
+  return after.violations < before.violations || (after.violations == before.violations && after.electrical_excess <= before.electrical_excess + 1e-6);
 }
 void real(Writer& w, const char* key, std::optional<double> value) {
   w.Key(key);
@@ -193,8 +185,7 @@ void feedback(Writer& w, const char* key, const Timing_feedback& f) {
 }
 }  // namespace
 
-Repair_result size_custom_placed(Result legal, const Options& requested, const Evaluate& evaluate,
-                                 const Custom_sizing_options& sizing) {
+Repair_result size_custom_placed(Result legal, const Options& requested, const Evaluate& evaluate, const Custom_sizing_options& sizing) {
   if (!requested.custom_cells) {
     throw std::invalid_argument("custom variant sizing needs the custom cell catalog");
   }
@@ -207,22 +198,22 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
   if (!std::isfinite(sizing.epsilon_ps) || sizing.epsilon_ps < 0) {
     throw std::invalid_argument("custom variant sizing needs a non-negative epsilon");
   }
-  auto options         = requested;
+  auto options = requested;
   options.multirow_eco = sizing.eco;
-  const auto& catalog  = *options.custom_cells;
-  const auto  start    = Clock::now();
-  const auto  prior    = legal.qor;
-  const auto  dir      = options.output_dir + "/domino_sizing";
+  const auto& catalog = *options.custom_cells;
+  const auto start = Clock::now();
+  const auto prior = legal.qor;
+  const auto dir = options.output_dir + "/domino_sizing";
   fs::create_directories(dir);
   Repair_result result;
   result.placed = std::move(legal);
-  auto score    = evaluate(result.placed);
+  auto score = evaluate(result.placed);
   if (!(score.delay > 0)) {
     throw std::invalid_argument("custom variant sizing needs a measured period");
   }
-  const auto first      = score;
-  const auto initial    = custom_instances(result.placed, catalog);
-  int64_t    widest_row = 0;  // the frame's rows never change in an ECO
+  const auto first = score;
+  const auto initial = custom_instances(result.placed, catalog);
+  int64_t widest_row = 0;  // the frame's rows never change in an ECO
   for (const auto& row : result.placed.floorplan.rows) {
     widest_row = std::max(widest_row, row.count * row.step);
   }
@@ -230,21 +221,21 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
   const auto buffer = sizing.buffers && !policy.no_buffer_edits ? smallest_buffer(options) : std::string{};
 
   // Per instance: the moves tried or taken, so no move repeats or undoes another.
-  std::set<std::string>           up_rejected, down_rejected, buffered, moved_up, moved_down;
+  std::set<std::string> up_rejected, down_rejected, buffered, moved_up, moved_down;
   std::map<std::string, unsigned> tally;
-  unsigned                        trials = 0;
-  Eco_total                       eco;
-  rapidjson::StringBuffer         log;
-  Writer                          w(log);
+  unsigned trials = 0;
+  Eco_total eco;
+  rapidjson::StringBuffer log;
+  Writer w(log);
   w.StartArray();
   for (unsigned round = 0; round < sizing.rounds && trials < sizing.max_trials; ++round) {
     // Plan on this state: critical instances (most negative output slack
     // first) step up, else buffer; instances with spare slack (most first)
     // step down.
-    auto                                         instances = custom_instances(result.placed, catalog);
+    auto instances = custom_instances(result.placed, catalog);
     std::vector<std::tuple<double, std::string>> critical, spare;
-    std::set<std::string>                        names;  // instance names taken, for new buffers
-    const auto                                   index = [&] {
+    std::set<std::string> names;  // instance names taken, for new buffers
+    const auto index = [&] {
       instances = custom_instances(result.placed, catalog);
       for (auto n : result.placed.graph->body().nodes()) {
         names.emplace(n.get_name());
@@ -266,15 +257,15 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
     std::vector<Move> moves;
     const auto variant_move = [&](Move_kind kind, const std::string& name, const Custom_variant& from, const Custom_variant& to) {
       Move move{kind, name, from.name, {}};
-      move.edit.kind     = Resize_edit::Kind::variant;
+      move.edit.kind = Resize_edit::Kind::variant;
       move.edit.instance = name;
-      move.edit.master   = to.name;
+      move.edit.master = to.name;
       moves.push_back(std::move(move));
     };
     for (const auto& [slack, name] : critical) {
       (void)slack;
       const auto& instance = instances.at(name);
-      const auto* up       = catalog.step(instance.variant->name, 1);
+      const auto* up = catalog.step(instance.variant->name, 1);
       if (!policy.no_sizing && up && !up_rejected.contains(name) && !moved_down.contains(name)) {
         variant_move(Move_kind::up, name, *instance.variant, *up);
       } else if (!buffer.empty() && !buffered.contains(name)) {
@@ -287,7 +278,7 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
     for (const auto& [slack, name] : spare) {
       (void)slack;
       const auto& instance = instances.at(name);
-      const auto* down     = catalog.step(instance.variant->name, -1);
+      const auto* down = catalog.step(instance.variant->name, -1);
       if (!policy.no_sizing && down && !down_rejected.contains(name) && !moved_up.contains(name)) {
         variant_move(Move_kind::down, name, *instance.variant, *down);
       }
@@ -300,28 +291,20 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
       }
       const auto move = moves[m];  // a copy: a rejected up move appends its buffer
       ++trials;
-      const auto                  t = Clock::now();
+      const auto t = Clock::now();
       std::optional<Resize_trial> trial;
-      std::string                 failure;
-      const char*                 failed_as = "rejected_packing";
+      std::string failure;
+      const char* failed_as = "rejected_packing";
       // A variant wider than every row can never be packed (placement would
       // refuse it before the two-row ECO): rejected without a trial.
-      const auto*                 to        = move.kind == Move_kind::buffer ? nullptr : catalog.find(move.edit.master);
+      const auto* to = move.kind == Move_kind::buffer ? nullptr : catalog.find(move.edit.master);
       if (to && to->width_dbu > widest_row) {
-        failure = std::format("custom variant {} ({} DBU) is wider than every row ({} DBU); no output committed",
-                              to->name,
-                              to->width_dbu,
-                              widest_row);
+        failure = std::format("custom variant {} ({} DBU) is wider than every row ({} DBU); no output committed", to->name, to->width_dbu, widest_row);
       } else {
         try {
-          trial = run_resize_trial(result.placed,
-                                   options,
-                                   {move.edit},
-                                   evaluate,
-                                   std::format("{}/trial_{}", dir, trials),
-                                   dir + "/floorplan.def");
+          trial = run_resize_trial(result.placed, options, {move.edit}, evaluate, std::format("{}/trial_{}", dir, trials), dir + "/floorplan.def");
           if (!trial->rejected.empty()) {
-            failure   = trial->rejected;
+            failure = trial->rejected;
             failed_as = "rejected_growth";
             trial.reset();
           }
@@ -331,7 +314,7 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
           // Any other failure of one trial (an unmeasured period, say a
           // variant without a characterized register, or a failed legality
           // check) rejects that trial: the clone is dropped, the state stays.
-          failure   = error.what();
+          failure = error.what();
           failed_as = "rejected_failed";
         }
       }
@@ -339,10 +322,9 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
       // strictly shorter one is kept whenever the electrical checks hold,
       // whatever WNS/TNS do (a half-cycle ps and a full-cycle ps cost
       // different period); an equal one needs resize_accepts.
-      const bool keep
-          = trial && electrical_holds(score, trial->timing)
-            && (period_ps(trial->timing) < period_ps(score) - sizing.epsilon_ps
-                || (period_ps(trial->timing) <= period_ps(score) + sizing.epsilon_ps && resize_accepts(score, trial->timing)));
+      const bool keep = trial && electrical_holds(score, trial->timing)
+                        && (period_ps(trial->timing) < period_ps(score) - sizing.epsilon_ps
+                            || (period_ps(trial->timing) <= period_ps(score) + sizing.epsilon_ps && resize_accepts(score, trial->timing)));
       const auto outcome = keep ? "accepted" : trial ? "rejected_timing" : failed_as;
       ++tally[std::string(move_name(move.kind)) + (keep ? "_accepted" : "")];
       ++tally[outcome];
@@ -403,10 +385,10 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
   }
   w.EndArray();
 
-  const auto              final_instances = custom_instances(result.placed, catalog);
-  const auto              c_before = clock_ff(initial), c_after = clock_ff(final_instances);
+  const auto final_instances = custom_instances(result.placed, catalog);
+  const auto c_before = clock_ff(initial), c_after = clock_ff(final_instances);
   rapidjson::StringBuffer report;
-  Writer                  r(report);
+  Writer r(report);
   r.StartObject();
   r.Key("engine");
   r.String("custom_sizing");
@@ -420,13 +402,7 @@ Repair_result size_custom_placed(Result legal, const Options& requested, const E
   r.StartObject();
   r.Key("trials");
   r.Uint(trials);
-  for (const auto* key : {"up_accepted",
-                          "down_accepted",
-                          "buffer_accepted",
-                          "rejected_timing",
-                          "rejected_packing",
-                          "rejected_growth",
-                          "rejected_failed"}) {
+  for (const auto* key : {"up_accepted", "down_accepted", "buffer_accepted", "rejected_timing", "rejected_packing", "rejected_growth", "rejected_failed"}) {
     r.Key(key);
     r.Uint(tally[key]);
   }

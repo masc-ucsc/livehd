@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Pins the ONE per-op constant table in graph/predict_abc_size.hpp -- the
 // predicted generic-AIG score that `pass.color synth --set synth_alg=cones`
@@ -36,13 +36,12 @@ hhds::GraphLibrary& lib_for(const char* dir) { return livehd::Hhds_graph_library
 // positional one (Sum a/b, LT, SRA).
 struct Two_in {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             n;
+  hhds::Node_class n;
 };
 
-Two_in two_in(const char* dir, const char* name, Ntype_op op, int32_t bits, hhds::Port_id pa = 0, hhds::Port_id pb = 0,
-              int32_t out_bits = 0) {
+Two_in two_in(const char* dir, const char* name, Ntype_op op, int32_t bits, hhds::Port_id pa = 0, hhds::Port_id pb = 0, int32_t out_bits = 0) {
   auto& lib = lib_for(dir);
-  auto  gio = lib.create_io(name);
+  auto gio = lib.create_io(name);
   gio->add_input("a", bits);
   gio->add_input("b", bits);
   gio->add_output("y", out_bits == 0 ? bits : out_bits);
@@ -71,12 +70,9 @@ Two_in two_in(const char* dir, const char* name, Ntype_op op, int32_t bits, hhds
 // is three (it is two ANDs and an OR in an AND-inverter graph).
 TEST(PredictAbcSize, BitwiseScalesWithWidthAndOperands) {
   for (int32_t bits : {8, 16, 32, 64}) {
-    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_and", ("and" + std::to_string(bits)).c_str(), Ntype_op::And, bits).n),
-              static_cast<uint64_t>(bits));
-    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_or", ("or" + std::to_string(bits)).c_str(), Ntype_op::Or, bits).n),
-              static_cast<uint64_t>(bits));
-    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_xor", ("xor" + std::to_string(bits)).c_str(), Ntype_op::Xor, bits).n),
-              static_cast<uint64_t>(3 * bits));
+    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_and", ("and" + std::to_string(bits)).c_str(), Ntype_op::And, bits).n), static_cast<uint64_t>(bits));
+    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_or", ("or" + std::to_string(bits)).c_str(), Ntype_op::Or, bits).n), static_cast<uint64_t>(bits));
+    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_xor", ("xor" + std::to_string(bits)).c_str(), Ntype_op::Xor, bits).n), static_cast<uint64_t>(3 * bits));
   }
 }
 
@@ -85,8 +81,7 @@ TEST(PredictAbcSize, BitwiseScalesWithWidthAndOperands) {
 // under-counts ~5x, which is why cones has its own table.
 TEST(PredictAbcSize, SumIsEightPerBit) {
   for (int32_t bits : {8, 16, 32, 64}) {
-    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_sum", ("sum" + std::to_string(bits)).c_str(), Ntype_op::Sum, bits, 0, 1).n),
-              static_cast<uint64_t>(8 * bits));
+    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_sum", ("sum" + std::to_string(bits)).c_str(), Ntype_op::Sum, bits, 0, 1).n), static_cast<uint64_t>(8 * bits));
   }
 }
 
@@ -95,10 +90,8 @@ TEST(PredictAbcSize, SumIsEightPerBit) {
 // tree that reduces it, ~4/bit.
 TEST(PredictAbcSize, ComparesScaleWithOperandWidth) {
   for (int32_t bits : {8, 16, 32, 64}) {
-    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_lt", ("lt" + std::to_string(bits)).c_str(), Ntype_op::LT, bits, 0, 1, 1).n),
-              static_cast<uint64_t>(5 * bits));
-    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_eq", ("eq" + std::to_string(bits)).c_str(), Ntype_op::EQ, bits, 0, 0, 1).n),
-              static_cast<uint64_t>(4 * bits));
+    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_lt", ("lt" + std::to_string(bits)).c_str(), Ntype_op::LT, bits, 0, 1, 1).n), static_cast<uint64_t>(5 * bits));
+    EXPECT_EQ(predict_abc_size(two_in("lgdb_pred_eq", ("eq" + std::to_string(bits)).c_str(), Ntype_op::EQ, bits, 0, 0, 1).n), static_cast<uint64_t>(4 * bits));
   }
 }
 
@@ -106,7 +99,7 @@ TEST(PredictAbcSize, ComparesScaleWithOperandWidth) {
 // keyed off the operand rather than its single-bit result.
 TEST(PredictAbcSize, RorIsOperandWidth) {
   auto& lib = lib_for("lgdb_pred_ror");
-  auto  gio = lib.create_io("ror32");
+  auto gio = lib.create_io("ror32");
   gio->add_input("a", 32);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -124,7 +117,7 @@ TEST(PredictAbcSize, RorIsOperandWidth) {
 // A one-hot mux has no chain discount: an AND per arm plus the collapsing OR.
 TEST(PredictAbcSize, MuxChainsAndHotmuxDoesNot) {
   auto& lib = lib_for("lgdb_pred_mux");
-  auto  gio = lib.create_io("mux4");
+  auto gio = lib.create_io("mux4");
   gio->add_input("s", 2);
   gio->add_input("a", 16);
   gio->add_output("y", 16);
@@ -155,7 +148,7 @@ TEST(PredictAbcSize, MuxChainsAndHotmuxDoesNot) {
 // 8x16 mult is 9*8*16, and squaring the 24-bit result would be 4x that.
 TEST(PredictAbcSize, MultUsesOperandWidths) {
   auto& lib = lib_for("lgdb_pred_mult");
-  auto  gio = lib.create_io("mult8x16");
+  auto gio = lib.create_io("mult8x16");
   gio->add_input("a", 8);
   gio->add_input("b", 16);
   gio->add_output("y", 24);
@@ -178,7 +171,7 @@ TEST(PredictAbcSize, MultUsesOperandWidths) {
 // cone walk's max_gate budget.
 TEST(PredictAbcSize, WiringIsFree) {
   auto& lib = lib_for("lgdb_pred_wire");
-  auto  gio = lib.create_io("wiring");
+  auto gio = lib.create_io("wiring");
   gio->add_input("a", 32);
   gio->add_output("y", 32);
   auto g = gio->create_graph();
@@ -217,7 +210,7 @@ TEST(PredictAbcSize, WiringIsFree) {
 // x6 carries an extra ABC-TIME safety factor that a SIZE prediction must not.
 TEST(PredictAbcSize, ShiftsFollowTheStructuralMuxCount) {
   auto& lib = lib_for("lgdb_pred_shift");
-  auto  gio = lib.create_io("shifts");
+  auto gio = lib.create_io("shifts");
   gio->add_input("a", 32);
   gio->add_input("amt", 5);
   gio->add_output("y", 32);
@@ -252,7 +245,7 @@ TEST(PredictAbcSize, ShiftsFollowTheStructuralMuxCount) {
 // on its own and a register file must lower to Memory to be seen at all.
 TEST(PredictAbcSize, FlopIsFreeUntilItHasControl) {
   auto& lib = lib_for("lgdb_pred_flop");
-  auto  gio = lib.create_io("flops");
+  auto gio = lib.create_io("flops");
   gio->add_input("d", 16);
   gio->add_input("e", 1);
   gio->add_input("r", 1);
@@ -305,7 +298,7 @@ TEST(PredictAbcSize, FlopIsFreeUntilItHasControl) {
 // cones, and a native Memory is a macro. A divider now contributes its quadratic network.
 TEST(PredictAbcSize, BlackboxesAreZero) {
   auto& lib = lib_for("lgdb_pred_black");
-  auto  gio = lib.create_io("black");
+  auto gio = lib.create_io("black");
   gio->add_input("a", 32);
   gio->add_input("b", 32);
   gio->add_output("y", 32);
@@ -341,7 +334,7 @@ TEST(PredictAbcSize, BlackboxesAreZero) {
 // dividend or a non-power-of-two divisor is charged as a full divider.
 TEST(PredictAbcSize, PowerOfTwoRemIsAnAnd) {
   auto& lib = lib_for("lgdb_pred_rem");
-  auto  gio = lib.create_io("rems");
+  auto gio = lib.create_io("rems");
   gio->add_input("a", 32);
   gio->add_input("b", 32);
   gio->add_input("s", 32);

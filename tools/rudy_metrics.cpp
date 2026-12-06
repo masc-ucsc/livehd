@@ -24,8 +24,8 @@ int main(int argc, char** argv) {
     if (argc != 3 && argc != 4) {
       throw std::invalid_argument("usage: rudy_metrics physical_snapshot.txt output_prefix [rudy|rsmt]");
     }
-    std::ifstream   input(argv[1]);
-    dp::Design      d;
+    std::ifstream input(argv[1]);
+    dp::Design d;
     dp::RudyOptions options;
     if (argc == 4) {
       const std::string model = argv[3];
@@ -37,8 +37,8 @@ int main(int argc, char** argv) {
       }
     }
     options.initialize = livehd::placement::initialize_flute_tables;
-    input >> d.layout.xl >> d.layout.yl >> d.layout.xh >> d.layout.yh >> d.layout.site_width >> d.layout.row_height
-        >> options.horizontal_capacity >> options.vertical_capacity >> options.bins_x;
+    input >> d.layout.xl >> d.layout.yl >> d.layout.xh >> d.layout.yh >> d.layout.site_width >> d.layout.row_height >> options.horizontal_capacity
+        >> options.vertical_capacity >> options.bins_x;
     options.bins_y = options.bins_x;
     int nodes = 0, nets = 0;
     input >> nodes;
@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     }
     for (int i = 0; i < nodes; ++i) {
       double x, y, w, h, blocked_h, blocked_v;
-      int    macro;
+      int macro;
       input >> x >> y >> w >> h >> macro >> blocked_h >> blocked_v;
       d.node_x.push_back(x);
       d.node_y.push_back(y);
@@ -68,7 +68,7 @@ int main(int argc, char** argv) {
         throw std::invalid_argument("invalid physical hypernet");
       }
       for (int k = 0; k < pins; ++k) {
-        int    node;
+        int node;
         double x, y;
         input >> node >> x >> y;
         if (!input || node < 0 || node >= nodes) {
@@ -88,9 +88,8 @@ int main(int argc, char** argv) {
     d.build_maps();
     d.validate();
     std::ofstream out(std::string(argv[2]) + ".json");
-    out << std::setprecision(17) << "{\"bins\":" << options.bins_x << ",\"hpwl_dbu\":" << dp::hpwl(d) << ",\"nodes\":" << nodes
-        << ",\"nets\":" << nets << ",\"pins\":" << d.pin2node.size()
-        << ",\"capacity_h_tracks_per_dbu\":" << options.horizontal_capacity
+    out << std::setprecision(17) << "{\"bins\":" << options.bins_x << ",\"hpwl_dbu\":" << dp::hpwl(d) << ",\"nodes\":" << nodes << ",\"nets\":" << nets
+        << ",\"pins\":" << d.pin2node.size() << ",\"capacity_h_tracks_per_dbu\":" << options.horizontal_capacity
         << ",\"capacity_v_tracks_per_dbu\":" << options.vertical_capacity;
     out << ",\"route_model\":\"" << (options.model == dp::RudyModel::rsmt ? "rsmt" : "rudy") << '"';
     out << ",\"degree_histogram\":{";
@@ -109,19 +108,19 @@ int main(int argc, char** argv) {
     out << '}';
     for (bool enhanced : {false, true}) {
       options.macro_blockages = options.pin_access = enhanced;
-      const auto          started                  = std::chrono::steady_clock::now();
-      const auto          r                        = dp::rudy(d, options);
-      const double        seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+      const auto started = std::chrono::steady_clock::now();
+      const auto r = dp::rudy(d, options);
+      const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
       std::vector<double> utilization;
-      size_t              congested = 0;
-      std::ofstream       map(std::string(argv[2]) + (enhanced ? "_enhanced.tsv" : "_base.tsv"));
+      size_t congested = 0;
+      std::ofstream map(std::string(argv[2]) + (enhanced ? "_enhanced.tsv" : "_base.tsv"));
       map << "x\ty\thorizontal\tvertical\tpin_access\tmaximum\tblocked_fraction\n" << std::setprecision(17);
       for (size_t i = 0; i < r.horizontal.size(); ++i) {
         const double u = std::max({r.horizontal[i], r.vertical[i], r.pin_utilization[i]});
         utilization.push_back(u);
         congested += u > 1;
-        map << i / options.bins_y << '\t' << i % options.bins_y << '\t' << r.horizontal[i] << '\t' << r.vertical[i] << '\t'
-            << r.pin_utilization[i] << '\t' << u << '\t' << (r.blocked_fraction.empty() ? 0 : r.blocked_fraction[i]) << '\n';
+        map << i / options.bins_y << '\t' << i % options.bins_y << '\t' << r.horizontal[i] << '\t' << r.vertical[i] << '\t' << r.pin_utilization[i] << '\t' << u
+            << '\t' << (r.blocked_fraction.empty() ? 0 : r.blocked_fraction[i]) << '\n';
       }
       std::sort(utilization.begin(), utilization.end());
       out << (enhanced ? ",\"enhanced\":{" : ",\"base\":{") << "\"overflow\":" << r.overflow << ",\"seconds\":" << seconds
@@ -131,9 +130,8 @@ int main(int argc, char** argv) {
           << ",\"p99_utilization\":" << utilization[(utilization.size() - 1) * 99 / 100]
           << ",\"peak_horizontal\":" << *std::max_element(r.horizontal.begin(), r.horizontal.end())
           << ",\"peak_vertical\":" << *std::max_element(r.vertical.begin(), r.vertical.end())
-          << ",\"peak_pin_access\":" << *std::max_element(r.pin_utilization.begin(), r.pin_utilization.end())
-          << ",\"measured_nets\":" << r.measured_nets << ",\"degenerate_nets\":" << r.degenerate_nets
-          << ",\"unroutable_nets\":" << r.unroutable_nets << ",\"blocked_pins\":" << r.blocked_pins
+          << ",\"peak_pin_access\":" << *std::max_element(r.pin_utilization.begin(), r.pin_utilization.end()) << ",\"measured_nets\":" << r.measured_nets
+          << ",\"degenerate_nets\":" << r.degenerate_nets << ",\"unroutable_nets\":" << r.unroutable_nets << ",\"blocked_pins\":" << r.blocked_pins
           << ",\"detour_wirelength_dbu\":" << r.detour_wirelength << '}';
     }
     out << "}\n";

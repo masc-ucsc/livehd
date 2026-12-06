@@ -18,7 +18,7 @@ const model::Library& base() {
 }
 Domino_timing_view view(const test::Sidecar& sidecar, const std::string& name) {
   std::string why;
-  auto        read = read_domino_timing(sidecar.write(name), &why);
+  auto read = read_domino_timing(sidecar.write(name), &why);
   EXPECT_TRUE(read) << why;
   return read.value_or(Domino_timing_view{});
 }
@@ -67,10 +67,10 @@ TEST(DominoTimingModel, ReadsTheTimingViewOfASchemaThreeBundle) {
   EXPECT_EQ(v.digest.size(), 16U);
   std::string why;
   // A sidecar of the previous schema is refused by name, not misread.
-  const auto  old_dir = sidecar.write("model_schema3");
+  const auto old_dir = sidecar.write("model_schema3");
   {
-    std::ifstream     in(old_dir / kBundleSidecar);
-    std::string       text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    std::ifstream in(old_dir / kBundleSidecar);
+    std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
     const std::string key = "\"schema\":6";
     ASSERT_NE(text.find(key), std::string::npos);
     text.replace(text.find(key), key.size(), "\"schema\":5");
@@ -83,10 +83,10 @@ TEST(DominoTimingModel, ReadsTheTimingViewOfASchemaThreeBundle) {
 }
 
 TEST(DominoTimingModel, OneSequentialCellPerVariantWithTheRegisterArcsUnswapped) {
-  const auto               v          = view(test::Sidecar{}, "model_shape");
-  uint64_t                 generation = 0;
+  const auto v = view(test::Sidecar{}, "model_shape");
+  uint64_t generation = 0;
   std::vector<std::string> notes;
-  const auto               cells = domino_timing_cells(v, base(), &generation, &notes);
+  const auto cells = domino_timing_cells(v, base(), &generation, &notes);
   ASSERT_EQ(cells->library.cells.size(), 2U);
   const auto& cell = cells->library.cells.at(test::kDomino);
   EXPECT_TRUE(cell.sequential);
@@ -126,8 +126,8 @@ TEST(DominoTimingModel, OneSequentialCellPerVariantWithTheRegisterArcsUnswapped)
   EXPECT_TRUE(contains(notes, "labeled estimate"));
   // Bound to a graph, the cell launches like its register and is a T/2 endpoint.
   livehd::placement::test_fixture::Timing_circuit circuit(test::kLiberty, "shape", {"clk"}, {});
-  auto                                            domino = circuit.cell("d", test::kDomino, &cells->library);
-  auto                                            ff     = circuit.cell("ff", "FF");
+  auto domino = circuit.cell("d", test::kDomino, &cells->library);
+  auto ff = circuit.cell("ff", "FF");
   domino.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   ff.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   domino.create_sink_pin("R0").connect_driver(ff.create_driver_pin("Q"));
@@ -135,8 +135,8 @@ TEST(DominoTimingModel, OneSequentialCellPerVariantWithTheRegisterArcsUnswapped)
   ff.create_sink_pin("D").connect_driver(domino.create_driver_pin("Q"));
   late::Constraints constraints;
   constraints.clocks["clk"] = {.period_ps = 100, .roots = {"clk"}};
-  constraints.complete      = true;
-  const auto result         = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, generation, cells).evaluate();
+  constraints.complete = true;
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, generation, cells).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(result.model_generation, generation);
   EXPECT_EQ(result.fractional_endpoints, 2U);
@@ -149,22 +149,22 @@ TEST(DominoTimingModel, NullCoefficientsAreUnsupportedAndNullCapacitancesStayAbs
   test::Sidecar sidecar;
   sidecar.stage["setup_eval_ps"].reset();
   sidecar.clock_ff.reset();
-  const auto               v = view(sidecar, "model_nulls");
+  const auto v = view(sidecar, "model_nulls");
   std::vector<std::string> notes;
-  const auto               cells = domino_timing_cells(v, base(), nullptr, &notes);
-  const auto&              cell  = cells->library.cells.at(test::kDomino);
+  const auto cells = domino_timing_cells(v, base(), nullptr, &notes);
+  const auto& cell = cells->library.cells.at(test::kDomino);
   EXPECT_TRUE(contains(cell.unsupported, "setup_eval_ps is null"));
   EXPECT_FALSE(cell.pins.at("R0").arcs.at(0).constraint[0]);
   EXPECT_FALSE(cell.pins.at("CLK").capacitance_ff[0]);
   EXPECT_TRUE(contains(notes, "rail capture is unmeasured: setup_eval_ps null"));
   livehd::placement::test_fixture::Timing_circuit circuit(test::kLiberty, "nulls", {"clk"}, {});
-  auto                                            domino = circuit.cell("d", test::kDomino, &cells->library);
+  auto domino = circuit.cell("d", test::kDomino, &cells->library);
   domino.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   domino.create_sink_pin("R0").connect_driver(domino.create_driver_pin("Q"));
   late::Constraints constraints;
   constraints.clocks["clk"] = {.period_ps = 100, .roots = {"clk"}};
-  constraints.complete      = true;
-  const auto result         = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  constraints.complete = true;
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   EXPECT_FALSE(result.certified);
   EXPECT_TRUE(contains(result.unsupported, "d: domino setup_eval_ps is null (unmeasured)"));
   EXPECT_TRUE(contains(result.unsupported, "missing Liberty input capacitance: d:CLK"));
@@ -180,7 +180,7 @@ TEST(DominoTimingModel, NullCoefficientsAreUnsupportedAndNullCapacitancesStayAbs
 TEST(DominoTimingModel, LibertyUnitsNormalizeAndCoefficientsStayInPicoseconds) {
   // A 1 ns Liberty: the register's 0.01/0.02 ns clock-to-Q is 10/20 ps, while
   // the sidecar coefficients are already ps.
-  const auto  nanoseconds = model::parse(R"(
+  const auto nanoseconds = model::parse(R"(
 library(ns) {time_unit:"1ns";capacitive_load_unit(1,pf);
   cell(FF) {area:10; ff(IQ,IQN){clocked_on:CLK;next_state:D;}
     pin(CLK){direction:input;clock:true;capacitance:0.003;}
@@ -190,9 +190,9 @@ library(ns) {time_unit:"1ns";capacitive_load_unit(1,pf);
       cell_rise(scalar){values("0.01");}cell_fall(scalar){values("0.02");}
       rise_transition(scalar){values("0.002");}fall_transition(scalar){values("0.003");}}}}
 })");
-  const auto  v           = view(test::Sidecar{}, "model_units");
-  const auto  cells       = domino_timing_cells(v, nanoseconds, nullptr, nullptr);
-  const auto& cell        = cells->library.cells.at(test::kDomino);
+  const auto v = view(test::Sidecar{}, "model_units");
+  const auto cells = domino_timing_cells(v, nanoseconds, nullptr, nullptr);
+  const auto& cell = cells->library.cells.at(test::kDomino);
   EXPECT_NEAR(cell.pins.at("Q").arcs.at(0).delay[0]->lookup({}), 10, 1e-9);
   EXPECT_NEAR(cell.pins.at("Q").arcs.at(0).delay[1]->lookup({}), 20, 1e-9);
   EXPECT_NEAR(*cell.pins.at("Q").max_capacitance_ff, 50, 1e-9);
@@ -203,17 +203,17 @@ library(ns) {time_unit:"1ns";capacitive_load_unit(1,pf);
 TEST(DominoTimingModel, EachRailPinTakesItsOwnCapacitance) {
   // U26: a rail gating three PDN devices loads 3x one gating a single device.
   test::Sidecar sidecar;
-  sidecar.r1_ff     = 6;
-  const auto  v     = view(sidecar, "model_rail_caps");
-  const auto  cells = domino_timing_cells(v, base(), nullptr, nullptr);
-  const auto& cell  = cells->library.cells.at(test::kDomino);
+  sidecar.r1_ff = 6;
+  const auto v = view(sidecar, "model_rail_caps");
+  const auto cells = domino_timing_cells(v, base(), nullptr, nullptr);
+  const auto& cell = cells->library.cells.at(test::kDomino);
   EXPECT_EQ(cell.pins.at("R0").capacitance_ff[0], 2);
   EXPECT_EQ(cell.pins.at("R1").capacitance_ff[0], 6);
   EXPECT_EQ(cell.pins.at("R1").capacitance_ff[1], 6);
 }
 
 TEST(DominoTimingModel, OverridesAreRecordedAndMoveTheGeneration) {
-  auto     v       = view(test::Sidecar{}, "model_overrides");
+  auto v = view(test::Sidecar{}, "model_overrides");
   uint64_t initial = 0, again = 0, moved = 0;
   (void)domino_timing_cells(v, base(), &initial, nullptr);
   (void)domino_timing_cells(v, base(), &again, nullptr);

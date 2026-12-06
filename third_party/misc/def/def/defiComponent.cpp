@@ -47,8 +47,8 @@ defiComponentMaskShiftLayer::~defiComponentMaskShiftLayer() { Destroy(); }
 
 void defiComponentMaskShiftLayer::Init() {
   layersAllocated_ = 0;
-  numLayers_       = 0;
-  layers_          = 0;
+  numLayers_ = 0;
+  layers_ = 0;
 
   bumpLayers(16);
 }
@@ -67,8 +67,8 @@ void defiComponentMaskShiftLayer::Destroy() {
     }
   }
   layersAllocated_ = 0;
-  numLayers_       = 0;
-  layers_          = 0;
+  numLayers_ = 0;
+  layers_ = 0;
 }
 
 void defiComponentMaskShiftLayer::addMaskShiftLayer(const char* layer) {
@@ -82,7 +82,7 @@ void defiComponentMaskShiftLayer::addMaskShiftLayer(const char* layer) {
 }
 
 void defiComponentMaskShiftLayer::bumpLayers(int size) {
-  int    i;
+  int i;
   char** newLayers = (char**)malloc(sizeof(char*) * size);
   for (i = 0; i < numLayers_; i++) {
     newLayers[i] = layers_[i];
@@ -90,7 +90,7 @@ void defiComponentMaskShiftLayer::bumpLayers(int size) {
   if (layers_) {
     free((char*)(layers_));
   }
-  layers_          = newLayers;
+  layers_ = newLayers;
   layersAllocated_ = size;
 }
 
@@ -117,25 +117,25 @@ const char* defiComponentMaskShiftLayer::maskShiftLayer(int index) const {
 defiComponent::defiComponent(defrData* data) : defData(data) { Init(); }
 
 void defiComponent::Init() {
-  id_               = 0;
-  name_             = 0;
-  regionName_       = 0;
-  foreignName_      = 0;
-  Fori_             = 0;
-  EEQ_              = 0;
-  generateName_     = 0;
-  macroName_        = 0;
+  id_ = 0;
+  name_ = 0;
+  regionName_ = 0;
+  foreignName_ = 0;
+  Fori_ = 0;
+  EEQ_ = 0;
+  generateName_ = 0;
+  macroName_ = 0;
   generateNameSize_ = 0;
-  maskShiftSize_    = 0;
-  maskShift_        = 0;
-  macroNameSize_    = 0;
-  minLayerSize_     = 0;
-  maxLayerSize_     = 0;
-  minLayer_         = 0;
-  maxLayer_         = 0;
-  nets_             = 0;
-  source_           = 0;
-  numNets_          = 0;
+  maskShiftSize_ = 0;
+  maskShift_ = 0;
+  macroNameSize_ = 0;
+  minLayerSize_ = 0;
+  maxLayerSize_ = 0;
+  minLayer_ = 0;
+  maxLayer_ = 0;
+  nets_ = 0;
+  source_ = 0;
+  numNets_ = 0;
   bumpName(16);
   bumpId(16);
   bumpRegionName(16);
@@ -144,20 +144,20 @@ void defiComponent::Init() {
   bumpForeignName(16);
   bumpMinLayer(16);
   bumpMaxLayer(16);
-  numProps_       = 0;
+  numProps_ = 0;
   propsAllocated_ = 2;
-  names_          = (char**)malloc(sizeof(char*) * 2);
-  values_         = (char**)malloc(sizeof(char*) * 2);
-  dvalues_        = (double*)malloc(sizeof(double) * 2);
-  types_          = (char*)malloc(sizeof(char) * 2);
+  names_ = (char**)malloc(sizeof(char*) * 2);
+  values_ = (char**)malloc(sizeof(char*) * 2);
+  dvalues_ = (double*)malloc(sizeof(double) * 2);
+  types_ = (char*)malloc(sizeof(char) * 2);
   clear();
 
-  numRects_       = 0;
+  numRects_ = 0;
   rectsAllocated_ = 1;
-  rectXl_         = (int*)malloc(sizeof(int) * 1);
-  rectYl_         = (int*)malloc(sizeof(int) * 1);
-  rectXh_         = (int*)malloc(sizeof(int) * 1);
-  rectYh_         = (int*)malloc(sizeof(int) * 1);
+  rectXl_ = (int*)malloc(sizeof(int) * 1);
+  rectYl_ = (int*)malloc(sizeof(int) * 1);
+  rectXh_ = (int*)malloc(sizeof(int) * 1);
+  rectYh_ = (int*)malloc(sizeof(int) * 1);
 }
 
 void defiComponent::Destroy() {
@@ -218,7 +218,7 @@ const char* defiComponent::source() const { return source_; }
 int defiComponent::weight() const { return weight_; }
 
 void defiComponent::setWeight(int w) {
-  weight_    = w;
+  weight_ = w;
   hasWeight_ = 1;
 }
 
@@ -234,7 +234,7 @@ int defiComponent::maskShift(int index) const {
 void defiComponent::setMaskShift(const char* shiftMask) {
   int shiftMaskLength = strlen(shiftMask);
 
-  maskShift_     = (int*)malloc(sizeof(int) * shiftMaskLength);
+  maskShift_ = (int*)malloc(sizeof(int) * shiftMaskLength);
   maskShiftSize_ = shiftMaskLength;
 
   for (int i = 0; i < shiftMaskLength; i++) {
@@ -256,7 +256,7 @@ void defiComponent::setGenerate(const char* newName, const char* macroName) {
     if (generateName_) {
       free(generateName_);
     }
-    generateName_     = (char*)malloc(len);
+    generateName_ = (char*)malloc(len);
     generateNameSize_ = len;
   }
   strcpy(generateName_, defData->DEFCASE(newName));
@@ -266,7 +266,7 @@ void defiComponent::setGenerate(const char* newName, const char* macroName) {
     if (macroName_) {
       free(macroName_);
     }
-    macroName_     = (char*)malloc(len);
+    macroName_ = (char*)malloc(len);
     macroNameSize_ = len;
   }
   strcpy(macroName_, defData->DEFCASE(macroName));
@@ -303,8 +303,8 @@ void defiComponent::setEEQ(const char* name) {
 void defiComponent::setPlacementStatus(int n) { status_ = n; }
 
 void defiComponent::setPlacementLocation(int x, int y, int orient) {
-  x_      = x;
-  y_      = y;
+  x_ = x;
+  y_ = y;
   orient_ = orient;
 }
 
@@ -312,7 +312,7 @@ void defiComponent::setRegionBounds(int xl, int yl, int xh, int yh) {
   int i;
   i = numRects_;
   if (i == rectsAllocated_) {
-    int  max = rectsAllocated_ * 2;
+    int max = rectsAllocated_ * 2;
     int* nxl = (int*)malloc(sizeof(int) * max);
     int* nyl = (int*)malloc(sizeof(int) * max);
     int* nxh = (int*)malloc(sizeof(int) * max);
@@ -327,10 +327,10 @@ void defiComponent::setRegionBounds(int xl, int yl, int xh, int yh) {
     free((char*)(rectYl_));
     free((char*)(rectXh_));
     free((char*)(rectYh_));
-    rectXl_         = nxl;
-    rectYl_         = nyl;
-    rectXh_         = nxh;
-    rectYh_         = nyh;
+    rectXl_ = nxl;
+    rectYl_ = nyl;
+    rectXh_ = nxh;
+    rectYh_ = nyh;
     rectsAllocated_ = max;
   }
   rectXl_[i] = xl;
@@ -342,11 +342,11 @@ void defiComponent::setRegionBounds(int xl, int yl, int xh, int yh) {
 
 // 5.6
 void defiComponent::setHalo(int left, int bottom, int right, int top) {
-  hasHalo_    = 1;
-  leftHalo_   = left;
+  hasHalo_ = 1;
+  leftHalo_ = left;
   bottomHalo_ = bottom;
-  rightHalo_  = right;
-  topHalo_    = top;
+  rightHalo_ = right;
+  topHalo_ = top;
 }
 
 // 5.7
@@ -405,64 +405,64 @@ const char* defiComponent::macroName() const { return macroName_; }
 
 void defiComponent::regionBounds(int* size, int** xl, int** yl, int** xh, int** yh) const {
   *size = numRects_;
-  *xl   = rectXl_;
-  *yl   = rectYl_;
-  *xh   = rectXh_;
-  *yh   = rectYh_;
+  *xl = rectXl_;
+  *yl = rectYl_;
+  *xh = rectXh_;
+  *yh = rectYh_;
 }
 
 void defiComponent::bumpId(int size) {
   if (id_) {
     free(id_);
   }
-  id_     = (char*)malloc(size);
+  id_ = (char*)malloc(size);
   idSize_ = size;
-  *(id_)  = '\0';
+  *(id_) = '\0';
 }
 
 void defiComponent::bumpName(int size) {
   if (name_) {
     free(name_);
   }
-  name_     = (char*)malloc(size);
+  name_ = (char*)malloc(size);
   nameSize_ = size;
-  *(name_)  = '\0';
+  *(name_) = '\0';
 }
 
 void defiComponent::bumpRegionName(int size) {
   if (regionName_) {
     free(regionName_);
   }
-  regionName_     = (char*)malloc(size);
+  regionName_ = (char*)malloc(size);
   regionNameSize_ = size;
-  *(regionName_)  = '\0';
+  *(regionName_) = '\0';
 }
 
 void defiComponent::bumpEEQ(int size) {
   if (EEQ_) {
     free(EEQ_);
   }
-  EEQ_     = (char*)malloc(size);
+  EEQ_ = (char*)malloc(size);
   EEQSize_ = size;
-  *(EEQ_)  = '\0';
+  *(EEQ_) = '\0';
 }
 
 void defiComponent::bumpMinLayer(int size) {
   if (minLayer_) {
     free(minLayer_);
   }
-  minLayer_     = (char*)malloc(size);
+  minLayer_ = (char*)malloc(size);
   minLayerSize_ = size;
-  *(minLayer_)  = '\0';
+  *(minLayer_) = '\0';
 }
 
 void defiComponent::bumpMaxLayer(int size) {
   if (maxLayer_) {
     free(maxLayer_);
   }
-  maxLayer_     = (char*)malloc(size);
+  maxLayer_ = (char*)malloc(size);
   maxLayerSize_ = size;
-  *(maxLayer_)  = '\0';
+  *(maxLayer_) = '\0';
 }
 
 void defiComponent::clear() {
@@ -489,35 +489,35 @@ void defiComponent::clear() {
   if (maxLayer_) {
     *(maxLayer_) = '\0';
   }
-  Fori_           = 0;
-  status_         = 0;
-  hasRegionName_  = 0;
+  Fori_ = 0;
+  status_ = 0;
+  hasRegionName_ = 0;
   hasForeignName_ = 0;
-  hasFori_        = 0;
-  hasEEQ_         = 0;
-  hasWeight_      = 0;
-  hasGenerate_    = 0;
+  hasFori_ = 0;
+  hasEEQ_ = 0;
+  hasWeight_ = 0;
+  hasGenerate_ = 0;
   if (maskShiftSize_) {
     free((int*)(maskShift_));
   }
-  maskShift_     = 0;
+  maskShift_ = 0;
   maskShiftSize_ = 0;
-  weight_        = 0;
+  weight_ = 0;
   if (source_) {
     free(source_);
   }
   for (i = 0; i < numNets_; i++) {
     free(nets_[i]);
   }
-  numNets_     = 0;
-  source_      = 0;
-  hasHalo_     = 0;
+  numNets_ = 0;
+  source_ = 0;
+  hasHalo_ = 0;
   hasHaloSoft_ = 0;
-  haloDist_    = 0;
-  leftHalo_    = 0;
-  bottomHalo_  = 0;
-  rightHalo_   = 0;
-  topHalo_     = 0;
+  haloDist_ = 0;
+  leftHalo_ = 0;
+  bottomHalo_ = 0;
+  rightHalo_ = 0;
+  topHalo_ = 0;
   for (i = 0; i < numProps_; i++) {
     free(names_[i]);
     free(values_[i]);
@@ -573,9 +573,9 @@ void defiComponent::print(FILE* fout) const {
     fprintf(fout, "  Region '%s'\n", regionName());
   }
   if (hasRegionBounds()) {
-    int  size;
+    int size;
     int *xl, *yl, *xh, *yh;
-    int  j;
+    int j;
     regionBounds(&size, &xl, &yl, &xh, &yh);
     for (j = 0; j < size; j++) {
       fprintf(fout, "  Region bounds %d,%d %d,%d\n", xl[j], yl[j], xh[j], yh[j]);
@@ -627,19 +627,19 @@ const char* defiComponent::minLayer() const { return minLayer_; }
 const char* defiComponent::maxLayer() const { return maxLayer_; }
 
 void defiComponent::haloEdges(int* left, int* bottom, int* right, int* top) {
-  *left   = leftHalo_;
+  *left = leftHalo_;
   *bottom = bottomHalo_;
-  *right  = rightHalo_;
-  *top    = topHalo_;
+  *right = rightHalo_;
+  *top = topHalo_;
 }
 
 void defiComponent::reverseNetOrder() {
   // Reverse the order of the items in the nets array.
-  int   one = 0;
-  int   two = numNets_ - 1;
+  int one = 0;
+  int two = numNets_ - 1;
   char* t;
   while (one < two) {
-    t          = nets_[one];
+    t = nets_[one];
     nets_[one] = nets_[two];
     nets_[two] = t;
     one++;
@@ -700,11 +700,11 @@ int defiComponent::numProps() const { return numProps_; }
 void defiComponent::addProperty(const char* name, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -721,29 +721,29 @@ void defiComponent::addProperty(const char* name, const char* value, const char 
     free((char*)(values_));
     free((char*)(dvalues_));
     free((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nd;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)malloc(len);
   strcpy(names_[numProps_], defData->DEFCASE(name));
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)malloc(len);
   strcpy(values_[numProps_], defData->DEFCASE(value));
   dvalues_[numProps_] = 0;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
 void defiComponent::addNumProperty(const char* name, const double d, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -760,18 +760,18 @@ void defiComponent::addNumProperty(const char* name, const double d, const char*
     free((char*)(values_));
     free((char*)(dvalues_));
     free((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nd;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)malloc(len);
   strcpy(names_[numProps_], defData->DEFCASE(name));
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)malloc(len);
   strcpy(values_[numProps_], defData->DEFCASE(value));
   dvalues_[numProps_] = d;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
@@ -786,13 +786,13 @@ void defiComponent::addNet(const char* net) {
 }
 
 void defiComponent::bumpNets(int size) {
-  int    i;
+  int i;
   char** newNets = (char**)malloc(sizeof(char*) * size);
   for (i = 0; i < numNets_; i++) {
     newNets[i] = nets_[i];
   }
   free((char*)(nets_));
-  nets_          = newNets;
+  nets_ = newNets;
   netsAllocated_ = size;
 }
 
@@ -807,9 +807,9 @@ void defiComponent::bumpForeignName(int size) {
   if (foreignName_) {
     free(foreignName_);
   }
-  foreignName_     = (char*)malloc(sizeof(char) * size);
+  foreignName_ = (char*)malloc(sizeof(char) * size);
   foreignNameSize_ = size;
-  *(foreignName_)  = '\0';
+  *(foreignName_) = '\0';
 }
 
 void defiComponent::setForeignName(const char* name) {
@@ -826,9 +826,9 @@ void defiComponent::setForeignName(const char* name) {
 }
 
 void defiComponent::setForeignLocation(int x, int y, int orient) {
-  Fx_      = x;
-  Fy_      = y;
-  Fori_    = orient;
+  Fx_ = x;
+  Fy_ = y;
+  Fori_ = orient;
   hasFori_ = 1;
 }
 

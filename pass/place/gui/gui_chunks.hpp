@@ -18,10 +18,10 @@ namespace livehd::placement::gui {
 // home does not depend on where that home sits on the die.
 struct Chunk_frame {
   struct Chunk {
-    std::string           id;
+    std::string id;
     std::array<double, 4> box{};  // xl, yl, xh, yh, DBU
   };
-  std::vector<Chunk>                  chunks;
+  std::vector<Chunk> chunks;
   std::unordered_map<std::string, int> home;  // member id -> index into chunks
 
   const Chunk* find(std::string_view id) const {
@@ -58,7 +58,7 @@ struct Chunk_frame {
       }
       Chunk chunk;
       chunk.id = row["id"].GetString();
-      bool ok  = true;
+      bool ok = true;
       for (rapidjson::SizeType i = 0; i < 4; ++i) {
         ok &= row["box_dbu"][i].IsNumber();
         chunk.box[i] = ok ? row["box_dbu"][i].GetDouble() : 0;

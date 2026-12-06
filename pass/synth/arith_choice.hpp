@@ -16,25 +16,19 @@
 
 namespace livehd::synth {
 
-inline constexpr arith::Adder_kind kAdderKinds[] = {arith::Adder_kind::rca,
-                                                    arith::Adder_kind::cla,
-                                                    arith::Adder_kind::cska,
-                                                    arith::Adder_kind::prefix,
-                                                    arith::Adder_kind::brent};
+inline constexpr arith::Adder_kind kAdderKinds[]
+    = {arith::Adder_kind::rca, arith::Adder_kind::cla, arith::Adder_kind::cska, arith::Adder_kind::prefix, arith::Adder_kind::brent};
 
 // tdm first: it is the strongest default candidate for wide non-constant products.
-inline constexpr arith::Mult_kind kMultiplierKinds[] = {arith::Mult_kind::tdm,
-                                                        arith::Mult_kind::csa,
-                                                        arith::Mult_kind::tree,
-                                                        arith::Mult_kind::array};
+inline constexpr arith::Mult_kind kMultiplierKinds[] = {arith::Mult_kind::tdm, arith::Mult_kind::csa, arith::Mult_kind::tree, arith::Mult_kind::array};
 
 [[nodiscard]] inline std::string_view adder_name(arith::Adder_kind kind) {
   switch (kind) {
-    case arith::Adder_kind::rca: return "rca";
-    case arith::Adder_kind::cla: return "cla";
-    case arith::Adder_kind::cska: return "cska";
+    case arith::Adder_kind::rca   : return "rca";
+    case arith::Adder_kind::cla   : return "cla";
+    case arith::Adder_kind::cska  : return "cska";
     case arith::Adder_kind::prefix: return "prefix";
-    case arith::Adder_kind::brent: return "brent";
+    case arith::Adder_kind::brent : return "brent";
   }
   return "rca";
 }
@@ -42,9 +36,9 @@ inline constexpr arith::Mult_kind kMultiplierKinds[] = {arith::Mult_kind::tdm,
 [[nodiscard]] inline std::string_view multiplier_name(arith::Mult_kind kind) {
   switch (kind) {
     case arith::Mult_kind::array: return "array";
-    case arith::Mult_kind::tree: return "tree";
-    case arith::Mult_kind::csa: return "csa";
-    case arith::Mult_kind::tdm: return "tdm";
+    case arith::Mult_kind::tree : return "tree";
+    case arith::Mult_kind::csa  : return "csa";
+    case arith::Mult_kind::tdm  : return "tdm";
   }
   return "array";
 }
@@ -56,12 +50,8 @@ inline constexpr arith::Mult_kind kMultiplierKinds[] = {arith::Mult_kind::tdm,
 // `extra` is raw trailing JSON members (",\"heuristic\":true").
 template <class O>
 [[nodiscard]] inline std::string arith_choice_json(const O& o, std::string_view extra = {}) {
-  return std::format("{{\"adder\":\"{}\",\"multiplier\":\"{}\",\"barrel\":\"{}\",\"block_size\":{}{}}}",
-                     adder_name(o.adder),
-                     multiplier_name(o.multiplier),
-                     barrel_name(o.reverse_barrel),
-                     o.block_size,
-                     extra);
+  return std::format("{{\"adder\":\"{}\",\"multiplier\":\"{}\",\"barrel\":\"{}\",\"block_size\":{}{}}}", adder_name(o.adder), multiplier_name(o.multiplier),
+                     barrel_name(o.reverse_barrel), o.block_size, extra);
 }
 
 }  // namespace livehd::synth

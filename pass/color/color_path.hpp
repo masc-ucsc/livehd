@@ -25,15 +25,15 @@ public:
   static std::vector<std::string> parse_instance_names(std::string_view instance_csv);
 
 private:
-  Color_opts                     opts;
+  Color_opts opts;
   const std::vector<std::string> instance_names;
-  int                            last_free_id = 0;
+  int last_free_id = 0;
 
   absl::flat_hash_map<hhds::Node_class, std::vector<int>> node2colors;
-  absl::flat_hash_map<int, std::string>                   color2instance;
-  absl::flat_hash_map<std::string, int>                   instance2color;
+  absl::flat_hash_map<int, std::string> color2instance;
+  absl::flat_hash_map<std::string, int> instance2color;
 
-  int  get_free_id() { return ++last_free_id; }
+  int get_free_id() { return ++last_free_id; }
   bool should_stop_fwd(const hhds::Node_class& node, int color) const;
   void propagate_fwd(const hhds::Node_class& node, int color);
   void propagate_bwd(const hhds::Node_class& node, int color);

@@ -48,41 +48,41 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiIOTiming::defiIOTiming(defrData* data) : defData(data) { Init(); }
 
 void defiIOTiming::Init() {
-  inst_            = 0;
-  instLength_      = 0;
-  pin_             = 0;
-  pinLength_       = 0;
-  from_            = 0;
-  fromLength_      = 0;
-  to_              = 0;
-  toLength_        = 0;
-  driveCell_       = 0;
+  inst_ = 0;
+  instLength_ = 0;
+  pin_ = 0;
+  pinLength_ = 0;
+  from_ = 0;
+  fromLength_ = 0;
+  to_ = 0;
+  toLength_ = 0;
+  driveCell_ = 0;
   driveCellLength_ = 0;
   hasVariableRise_ = 0;
   hasVariableFall_ = 0;
-  hasSlewRise_     = 0;
-  hasSlewFall_     = 0;
-  hasCapacitance_  = 0;
-  hasDriveCell_    = 0;
-  hasFrom_         = 0;
+  hasSlewRise_ = 0;
+  hasSlewFall_ = 0;
+  hasCapacitance_ = 0;
+  hasDriveCell_ = 0;
+  hasFrom_ = 0;
   if (pin_) {
     free(pin_);
   }
-  pin_       = 0;
+  pin_ = 0;
   pinLength_ = 0;
 
-  hasTo_           = 0;
-  hasParallel_     = 0;
+  hasTo_ = 0;
+  hasParallel_ = 0;
   variableFallMin_ = 0.0;
   variableRiseMin_ = 0.0;
   variableFallMax_ = 0.0;
   variableRiseMax_ = 0.0;
-  slewFallMin_     = 0.0;
-  slewRiseMin_     = 0.0;
-  slewFallMax_     = 0.0;
-  slewRiseMax_     = 0.0;
-  capacitance_     = 0.0;
-  parallel_        = 0.0;
+  slewFallMin_ = 0.0;
+  slewRiseMin_ = 0.0;
+  slewFallMax_ = 0.0;
+  slewRiseMax_ = 0.0;
+  capacitance_ = 0.0;
+  parallel_ = 0.0;
 }
 
 defiIOTiming::~defiIOTiming() { Destroy(); }
@@ -91,31 +91,31 @@ void defiIOTiming::Destroy() {
   if (inst_) {
     free(inst_);
   }
-  inst_       = 0;
+  inst_ = 0;
   instLength_ = 0;
 
   if (pin_) {
     free(pin_);
   }
-  pin_       = 0;
+  pin_ = 0;
   pinLength_ = 0;
 
   if (from_) {
     free(from_);
   }
-  from_       = 0;
+  from_ = 0;
   fromLength_ = 0;
 
   if (to_) {
     free(to_);
   }
-  to_       = 0;
+  to_ = 0;
   toLength_ = 0;
 
   if (driveCell_) {
     free(driveCell_);
   }
-  driveCell_       = 0;
+  driveCell_ = 0;
   driveCellLength_ = 0;
 
   clear();
@@ -124,23 +124,23 @@ void defiIOTiming::Destroy() {
 void defiIOTiming::clear() {
   hasVariableRise_ = 0;
   hasVariableFall_ = 0;
-  hasSlewRise_     = 0;
-  hasSlewFall_     = 0;
-  hasCapacitance_  = 0;
-  hasDriveCell_    = 0;
-  hasFrom_         = 0;
-  hasTo_           = 0;
-  hasParallel_     = 0;
+  hasSlewRise_ = 0;
+  hasSlewFall_ = 0;
+  hasCapacitance_ = 0;
+  hasDriveCell_ = 0;
+  hasFrom_ = 0;
+  hasTo_ = 0;
+  hasParallel_ = 0;
   variableFallMin_ = 0.0;
   variableRiseMin_ = 0.0;
   variableFallMax_ = 0.0;
   variableRiseMax_ = 0.0;
-  slewFallMin_     = 0.0;
-  slewRiseMin_     = 0.0;
-  slewFallMax_     = 0.0;
-  slewRiseMax_     = 0.0;
-  capacitance_     = 0.0;
-  parallel_        = 0.0;
+  slewFallMin_ = 0.0;
+  slewRiseMin_ = 0.0;
+  slewFallMax_ = 0.0;
+  slewRiseMax_ = 0.0;
+  capacitance_ = 0.0;
+  parallel_ = 0.0;
 }
 
 void defiIOTiming::setName(const char* inst, const char* pin) {
@@ -154,7 +154,7 @@ void defiIOTiming::setName(const char* inst, const char* pin) {
       free(inst_);
     }
     instLength_ = len;
-    inst_       = (char*)malloc(len);
+    inst_ = (char*)malloc(len);
   }
   strcpy(inst_, defData->DEFCASE(inst));
 
@@ -164,7 +164,7 @@ void defiIOTiming::setName(const char* inst, const char* pin) {
       free(pin_);
     }
     pinLength_ = len;
-    pin_       = (char*)malloc(len);
+    pin_ = (char*)malloc(len);
   }
   strcpy(pin_, defData->DEFCASE(pin));
 }
@@ -221,8 +221,7 @@ void defiIOTiming::setVariable(const char* riseFall, double min, double max) {
     variableFallMax_ = max;
 
   } else {
-    defiError(0,
-              6060,
+    defiError(0, 6060,
               "ERROR (DEFPARS-6060): Invalid value specified for IOTIMING rise/fall. The valid value for rise is 'R' and for fall "
               "is 'F'. Specify a valid value and then try again.",
               defData);
@@ -241,8 +240,7 @@ void defiIOTiming::setSlewRate(const char* riseFall, double min, double max) {
     slewFallMax_ = max;
 
   } else {
-    defiError(0,
-              6060,
+    defiError(0, 6060,
               "ERROR (DEFPARS-6060): Invalid value specified for IOTIMING rise/fall. The valid value for rise is 'R' and for fall "
               "is 'F'. Specify a valid value and then try again.",
               defData);
@@ -251,7 +249,7 @@ void defiIOTiming::setSlewRate(const char* riseFall, double min, double max) {
 
 void defiIOTiming::setCapacitance(double num) {
   hasCapacitance_ = 1;
-  capacitance_    = num;
+  capacitance_ = num;
 }
 
 void defiIOTiming::setDriveCell(const char* name) {
@@ -261,7 +259,7 @@ void defiIOTiming::setDriveCell(const char* name) {
     if (driveCell_) {
       free(driveCell_);
     }
-    driveCell_       = (char*)malloc(len);
+    driveCell_ = (char*)malloc(len);
     driveCellLength_ = len;
   }
 
@@ -276,7 +274,7 @@ void defiIOTiming::setFrom(const char* name) {
     if (from_) {
       free(from_);
     }
-    from_       = (char*)malloc(len);
+    from_ = (char*)malloc(len);
     fromLength_ = len;
   }
 
@@ -291,7 +289,7 @@ void defiIOTiming::setTo(const char* name) {
     if (to_) {
       free(to_);
     }
-    to_       = (char*)malloc(len);
+    to_ = (char*)malloc(len);
     toLength_ = len;
   }
 
@@ -301,7 +299,7 @@ void defiIOTiming::setTo(const char* name) {
 
 void defiIOTiming::setParallel(double num) {
   hasParallel_ = 1;
-  parallel_    = num;
+  parallel_ = num;
 }
 
 int defiIOTiming::hasVariableRise() const { return hasVariableRise_; }

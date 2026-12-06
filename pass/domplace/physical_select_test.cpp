@@ -14,12 +14,12 @@ using usyn::Xsignal;
 using Kind = Gate_formula::Kind;
 using Node = Gate_formula::Node;
 
-Node         lit(uint32_t variable, bool negative = false) { return {Kind::literal, 0, 0, variable, negative}; }
-Node         series(uint32_t left, uint32_t right) { return {Kind::series, left, right}; }
-Node         parallel(uint32_t left, uint32_t right) { return {Kind::parallel, left, right}; }
+Node lit(uint32_t variable, bool negative = false) { return {Kind::literal, 0, 0, variable, negative}; }
+Node series(uint32_t left, uint32_t right) { return {Kind::series, left, right}; }
+Node parallel(uint32_t left, uint32_t right) { return {Kind::parallel, left, right}; }
 Gate_formula formula(std::vector<Node> nodes, bool output_inverted = false) {
   Gate_formula f;
-  f.nodes           = std::move(nodes);
+  f.nodes = std::move(nodes);
   f.output_inverted = output_inverted;
   return f;
 }
@@ -28,18 +28,18 @@ Gate_formula formula(std::vector<Node> nodes, bool output_inverted = false) {
 // every state is a clk-clocked register whose DominoLatch formula, expanded
 // with land/lor over its inputs, is the canonical reference D.
 struct Builder {
-  usyn::Stateful_region    region;
+  usyn::Stateful_region region;
   std::vector<std::string> names;
-  Xsignal                  clk;
+  Xsignal clk;
 
   Builder() {
     region.frozen.emplace();
     net().clock_phases = 1;
-    clk                = input("clk");
+    clk = input("clk");
     net().outputs.push_back({"clk_control", clk});
   }
   usyn::Endpoint_netlist& net() { return *region.frozen; }
-  Xsignal                 input(const std::string& name) {
+  Xsignal input(const std::string& name) {
     const auto signal = net().native.input(name + "_b0");
     net().inputs.push_back(signal);
     names.push_back(name);
@@ -48,15 +48,15 @@ struct Builder {
   // A register row without its next state yet; returns its Q.
   Xsignal state(const std::string& name) {
     const auto index = static_cast<uint32_t>(net().state.size());
-    const auto q     = net().native.input(name);
+    const auto q = net().native.input(name);
     net().state.push_back({name, 'x', q, q, usyn::unknown_clock_domain, {}});
     synth::Source_state s;
-    s.name          = name;
-    s.role          = synth::State_role::register_candidate;
-    s.bits          = 1;
-    s.stages        = 1;
+    s.name = name;
+    s.role = synth::State_role::register_candidate;
+    s.bits = 1;
+    s.stages = 1;
     s.clock.present = true;
-    s.clock.bits    = 1;
+    s.clock.bits = 1;
     region.source.sources.push_back(s);
     region.source.bits.push_back({index, 0, 0, index, name, {}, {}});
     region.source.controls.push_back({index, synth::State_control_kind::clock, {0}});
@@ -74,24 +74,24 @@ struct Builder {
         case Kind::parallel: values.push_back(net().native.lor(values[node.left], values[node.right])); break;
       }
     }
-    const auto        d = f.output_inverted ? ~values.back() : values.back();
+    const auto d = f.output_inverted ? ~values.back() : values.back();
     usyn::Frozen_cell cell;
-    cell.kind    = usyn::Endpoint_kind::DominoLatch;
-    cell.state   = index;
-    cell.name    = net().state[index].name;
+    cell.kind = usyn::Endpoint_kind::DominoLatch;
+    cell.state = index;
+    cell.name = net().state[index].name;
     cell.formula = f;
     cell.metrics = *f.metrics();
     for (const auto input : inputs) {
       cell.inputs.push_back({usyn::Endpoint_ref::Space::native, input.id, input.inverted});
     }
     for (const auto rail : usyn::gate_rails(cell.metrics, static_cast<uint32_t>(inputs.size()))) {
-      auto producer      = cell.inputs[rail.input];
+      auto producer = cell.inputs[rail.input];
       producer.inverted ^= rail.negative;
       cell.rails.push_back({rail.input, producer});
     }
     usyn::Budget work{1000000};
-    cell.function                   = *f.evaluate_table(static_cast<uint32_t>(inputs.size()), work);
-    net().state[index].reference_d  = d;
+    cell.function = *f.evaluate_table(static_cast<uint32_t>(inputs.size()), work);
+    net().state[index].reference_d = d;
     net().state[index].domino_latch = static_cast<uint32_t>(net().cells.size());
     net().cells.push_back(std::move(cell));
     return d;
@@ -100,7 +100,7 @@ struct Builder {
 
 usyn::Native_cost_model cmos_model() {
   usyn::Budget work{10000000};
-  auto         model = usyn::read_native_cost_text_model(R"LIB(library(t) {
+  auto model = usyn::read_native_cost_text_model(R"LIB(library(t) {
     cell(INV) {area:1; pin(A) {direction:input;} pin(Y) {direction:output; function:"!A";} }
     cell(NAND) {area:2; pin(A) {direction:input;} pin(B) {direction:input;} pin(Y) {direction:output; function:"!(A B)";} }
     cell(NOR) {area:2; pin(A) {direction:input;} pin(B) {direction:input;} pin(Y) {direction:output; function:"!(A+B)";} }
@@ -121,7 +121,7 @@ Domino_reference reference() {
 
 struct Run {
   std::optional<usyn::Physical_emission> emission;
-  std::vector<std::string>               reasons() const {
+  std::vector<std::string> reasons() const {
     std::vector<std::string> result;
     for (const auto& s : emission->states) {
       result.push_back(s.reason);
@@ -132,8 +132,8 @@ struct Run {
 Run select(const Builder& b, Select_options options, double cmos_register_area = 10, uint64_t work = 100000000,
            std::span<const usyn::Physical_hint> gating = {}) {
   static const auto model = cmos_model();
-  static const auto ref   = reference();
-  options.clock           = "clk";
+  static const auto ref = reference();
+  options.clock = "clk";
   usyn::Budget budget{work};
   return {select_physical(b.region, b.names, options, {&ref, &model, cmos_register_area}, budget, gating)};
 }
@@ -149,7 +149,7 @@ TEST(PhysicalSelect, SynchronousResetsLeaveThePdnOrRetainWithTheirReason) {
   // 0 while rst is asserted and rst is a direct input of D; a D that loads
   // something else is reset-shape, one whose cone does not read rst at all
   // (the cut folded it upstream) is reset-absorbed.
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c"), rst = b.input("rst");
   b.state("loads");
   b.state("shape");
@@ -159,12 +159,12 @@ TEST(PhysicalSelect, SynchronousResetsLeaveThePdnOrRetainWithTheirReason) {
   b.next(2, formula({lit(0), lit(1), series(0, 1)}), {a, c});                                     // a & c
   std::vector<usyn::Physical_hint> hints(3);
   for (uint32_t i = 0; i < 3; ++i) {
-    auto& s              = b.region.source.sources[i];
-    s.reset.present      = true;
-    s.reset.bits         = 1;
-    s.initial.present    = true;
-    s.initial.constant   = true;
-    s.initial.value      = *Dlop::create_integer(0);
+    auto& s = b.region.source.sources[i];
+    s.reset.present = true;
+    s.reset.bits = 1;
+    s.initial.present = true;
+    s.initial.constant = true;
+    s.initial.value = *Dlop::create_integer(0);
     hints[i].reset_input = 3;  // frozen inputs: clk, a, c, rst
   }
   const auto run = select(b, all(), 10, 100000000, hints);
@@ -177,7 +177,7 @@ TEST(PhysicalSelect, SynchronousResetsLeaveThePdnOrRetainWithTheirReason) {
 }
 
 TEST(PhysicalSelect, AndOrEndpointConvertsWithRecheckedMetrics) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c"), d = b.input("d"), e = b.input("e");
   b.state("q");
   // (a & c) | (d & e): four devices, stack 2, two branches.
@@ -209,7 +209,7 @@ TEST(PhysicalSelect, AndOrEndpointConvertsWithRecheckedMetrics) {
 }
 
 TEST(PhysicalSelect, OutputInvertedFormulaIsResynthesizedPositive) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c");
   b.state("q");
   // a & c through the logical !Q port: parallel(!a, !c) with output_inverted.
@@ -229,23 +229,14 @@ TEST(PhysicalSelect, OutputInvertedFormulaIsResynthesizedPositive) {
 }
 
 TEST(PhysicalSelect, And5IsPolarityIllegal) {
-  Builder              b;
+  Builder b;
   std::vector<Xsignal> inputs;
   for (const auto* name : {"a", "c", "d", "e", "f"}) {
     inputs.push_back(b.input(name));
   }
   b.state("q");
   b.next(0,
-         formula({lit(0, true),
-                  lit(1, true),
-                  parallel(0, 1),
-                  lit(2, true),
-                  parallel(2, 3),
-                  lit(3, true),
-                  parallel(4, 5),
-                  lit(4, true),
-                  parallel(6, 7)},
-                 true),
+         formula({lit(0, true), lit(1, true), parallel(0, 1), lit(2, true), parallel(2, 3), lit(3, true), parallel(4, 5), lit(4, true), parallel(6, 7)}, true),
          inputs);
   const auto run = select(b, all());
   ASSERT_TRUE(run.emission);
@@ -255,26 +246,24 @@ TEST(PhysicalSelect, And5IsPolarityIllegal) {
 }
 
 TEST(PhysicalSelect, ACappedPositiveSearchIsNotAnIllegalityProof) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c"), d = b.input("d"), e = b.input("e");
   b.state("q");
   // (a & c) | (d & e) through the logical !Q port: (!a | !c) & (!d | !e) with
   // output_inverted, so the physical choice resynthesizes it positive.
-  b.next(0,
-         formula({lit(0, true), lit(1, true), parallel(0, 1), lit(2, true), lit(3, true), parallel(3, 4), series(2, 5)}, true),
-         {a, c, d, e});
+  b.next(0, formula({lit(0, true), lit(1, true), parallel(0, 1), lit(2, true), lit(3, true), parallel(3, 4), series(2, 5)}, true), {a, c, d, e});
   EXPECT_EQ(select(b, all()).reasons(), std::vector<std::string>{"domino-all"});
   // One cube covers neither polarity: the search stops at its own cap.
-  auto capped                = all();
+  auto capped = all();
   capped.functions.max_cubes = 1;
-  const auto run             = select(b, capped);
+  const auto run = select(b, capped);
   ASSERT_TRUE(run.emission);
   EXPECT_EQ(run.reasons(), std::vector<std::string>{"polarity-search"});
   EXPECT_EQ(run.emission->states[0].decision, usyn::Physical_decision::retained_cmos);
 }
 
 TEST(PhysicalSelect, IdentityAndConstantEndpointsAreRetained) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c");
   b.state("identity");
   b.state("constant");
@@ -295,16 +284,14 @@ TEST(PhysicalSelect, IdentityAndConstantEndpointsAreRetained) {
   b.next(4, formula({lit(0), lit(1), series(0, 1)}), {a, ~a});
   const auto run = select(b, all());
   ASSERT_TRUE(run.emission);
-  EXPECT_EQ(
-      run.reasons(),
-      (std::vector<std::string>{"identity-endpoint", "constant-endpoint", "identity-endpoint", "domino-all", "constant-endpoint"}));
+  EXPECT_EQ(run.reasons(), (std::vector<std::string>{"identity-endpoint", "constant-endpoint", "identity-endpoint", "domino-all", "constant-endpoint"}));
   const auto& merged = run.emission->states[3];
   ASSERT_EQ(merged.rails.size(), 2U);  // a | c
   EXPECT_EQ(merged.rails[0].producer, a);
   EXPECT_EQ(merged.rails[1].producer, c);
   EXPECT_EQ(merged.metrics.transistors, 2U);
 
-  auto identity     = all();
+  auto identity = all();
   identity.identity = true;
   const auto forced = select(b, identity);
   ASSERT_TRUE(forced.emission);
@@ -313,7 +300,7 @@ TEST(PhysicalSelect, IdentityAndConstantEndpointsAreRetained) {
 }
 
 TEST(PhysicalSelect, BothPolarityPinsKeepTheirOrderAndComplementsAreCharged) {
-  Builder    b;
+  Builder b;
   const auto x = b.input("x"), y = b.input("y"), en = b.input("en");
   b.state("parity");
   const auto q = b.state("hold");
@@ -341,7 +328,7 @@ TEST(PhysicalSelect, BothPolarityPinsKeepTheirOrderAndComplementsAreCharged) {
 }
 
 TEST(PhysicalSelect, InvertedConvertedQIsNotFree) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c");
   const auto q0 = b.state("first");
   b.state("second");
@@ -360,7 +347,7 @@ TEST(PhysicalSelect, InvertedConvertedQIsNotFree) {
 }
 
 TEST(PhysicalSelect, EqualFormulasShareOneMasterWithTheirOwnProducers) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c"), d = b.input("d"), e = b.input("e");
   b.state("q0");
   b.state("q1");
@@ -376,7 +363,7 @@ TEST(PhysicalSelect, EqualFormulasShareOneMasterWithTheirOwnProducers) {
 }
 
 TEST(PhysicalSelect, AreaPolicyComparesBothSidesAndATieConverts) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c"), d = b.input("d"), e = b.input("e");
   b.state("shared");
   b.state("cone");
@@ -387,8 +374,8 @@ TEST(PhysicalSelect, AreaPolicyComparesBothSidesAndATieConverts) {
   b.next(1, formula({lit(0), lit(1), series(0, 1), lit(2), lit(3), series(3, 4), parallel(2, 5)}), {a, c, d, e});
   Select_options area;
   // a_domino(shared) = (2 * 2 + 3 * 4) / 6 * 1 + 10 = 12.667: equal to the CMOS register.
-  const double   even = (2 * 2 + 3 * 4) / 6.0 * 1 + 10;
-  const auto     tie  = select(b, area, even);
+  const double even = (2 * 2 + 3 * 4) / 6.0 * 1 + 10;
+  const auto tie = select(b, area, even);
   ASSERT_TRUE(tie.emission);
   const auto& s = tie.emission->states[0];
   EXPECT_DOUBLE_EQ(s.a_domino, even);
@@ -417,7 +404,7 @@ TEST(PhysicalSelect, AreaPolicyComparesBothSidesAndATieConverts) {
 }
 
 TEST(PhysicalSelect, AreaMarginConvertsWithinItsShareOnTopOfTheTie) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c");
   b.state("q");
   // a & c is also an output, so only the 12-unit register is saved; the
@@ -430,7 +417,7 @@ TEST(PhysicalSelect, AreaMarginConvertsWithinItsShareOnTopOfTheTie) {
            {6U, "domino-area"}  // 12.72
   }) {
     options.area_margin_pct = margin;
-    const auto run          = select(b, options, 12);
+    const auto run = select(b, options, 12);
     ASSERT_TRUE(run.emission);
     EXPECT_EQ(run.emission->states[0].reason, reason) << margin;
     EXPECT_EQ(*run.emission->states[0].a_cmos, 12.0) << margin;  // the reported estimate is unscaled
@@ -438,7 +425,7 @@ TEST(PhysicalSelect, AreaMarginConvertsWithinItsShareOnTopOfTheTie) {
   // The margin is a share of CMOS on top of the U25 tie: at margin 0 a tie
   // converts as domino-tie, and a margin that makes the domino strictly
   // smaller than the raised threshold converts as domino-area.
-  const double even       = (2 * 2 + 3 * 4) / 6.0 * 1 + 10;
+  const double even = (2 * 2 + 3 * 4) / 6.0 * 1 + 10;
   options.area_margin_pct = 0;
   EXPECT_EQ(select(b, options, even).emission->states[0].reason, "domino-tie");
   options.area_margin_pct = 1;
@@ -446,7 +433,7 @@ TEST(PhysicalSelect, AreaMarginConvertsWithinItsShareOnTopOfTheTie) {
 }
 
 TEST(PhysicalSelect, LogicARailProducerStillNeedsIsNotSaved) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c"), d = b.input("d");
   b.state("q");
   // D = (a & c) | n with the rail n = (a & c) ^ d: structural hashing shares
@@ -457,17 +444,17 @@ TEST(PhysicalSelect, LogicARailProducerStillNeedsIsNotSaved) {
   ASSERT_TRUE(run.emission);
   const auto& s = run.emission->states[0];
   ASSERT_TRUE(s.a_cmos);
-  usyn::Xag    alone;
-  const auto   x = alone.input("x"), y = alone.input("y");
-  const auto   outputs = std::array{alone.lor(x, y)};
+  usyn::Xag alone;
+  const auto x = alone.input("x"), y = alone.input("y");
+  const auto outputs = std::array{alone.lor(x, y)};
   usyn::Budget work{1000000};
-  const auto   price = usyn::estimate_native_cost(alone, outputs, cmos_model(), work, false);
+  const auto price = usyn::estimate_native_cost(alone, outputs, cmos_model(), work, false);
   ASSERT_EQ(price.status, usyn::Status::feasible);
   EXPECT_EQ(*s.a_cmos, 10 + price.area);
 }
 
 TEST(PhysicalSelect, AnUnpricedConeRetainsCmosWithoutAnAreaClaim) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c"), d = b.input("d"), e = b.input("e");
   b.state("cone");
   // (a & c) | (d & e): three AND nodes only this state reaches.
@@ -475,9 +462,9 @@ TEST(PhysicalSelect, AnUnpricedConeRetainsCmosWithoutAnAreaClaim) {
   Select_options area;
   area.clock = "clk";
   const usyn::Native_cost_model unpriced;  // no inverter area: the estimate is invalid
-  const auto                    ref = reference();
-  usyn::Budget                  work{100000000};
-  const auto                    run = select_physical(b.region, b.names, area, {&ref, &unpriced, 10}, work);
+  const auto ref = reference();
+  usyn::Budget work{100000000};
+  const auto run = select_physical(b.region, b.names, area, {&ref, &unpriced, 10}, work);
   ASSERT_TRUE(run);
   const auto& s = run->states[0];
   EXPECT_TRUE(s.eligible);
@@ -488,7 +475,7 @@ TEST(PhysicalSelect, AnUnpricedConeRetainsCmosWithoutAnAreaClaim) {
 }
 
 TEST(PhysicalSelect, BudgetExhaustionIsDeterministicAndSticky) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c"), d = b.input("d");
   for (uint32_t i = 0; i < 6; ++i) {
     b.state("q" + std::to_string(i));
@@ -497,7 +484,7 @@ TEST(PhysicalSelect, BudgetExhaustionIsDeterministicAndSticky) {
     b.next(i, formula({lit(0), lit(1), series(0, 1), lit(2), parallel(2, 3)}, false), {i % 2 ? a : c, d, i % 3 ? a : d});
   }
   Select_options area;
-  bool           partial = false;
+  bool partial = false;
   for (uint64_t work = 0; work < 3000; work += 50) {
     const auto first = select(b, area, 1000, work), second = select(b, area, 1000, work);
     ASSERT_TRUE(first.emission && second.emission);
@@ -520,22 +507,22 @@ TEST(PhysicalSelect, BudgetExhaustionIsDeterministicAndSticky) {
 }
 
 TEST(PhysicalSelect, TwoPhaseResultsAndPhaseOneCellsAreRefused) {
-  Builder    b;
+  Builder b;
   const auto a = b.input("a"), c = b.input("c");
   b.state("q");
   b.next(0, formula({lit(0), lit(1), series(0, 1)}), {a, c});
   ASSERT_TRUE(select(b, all()).emission);
-  auto two_phase               = b;
+  auto two_phase = b;
   two_phase.net().clock_phases = 2;
   EXPECT_FALSE(select(two_phase, all()).emission);
-  auto domino                = b;
+  auto domino = b;
   domino.net().cells[0].kind = usyn::Endpoint_kind::Domino;
   EXPECT_FALSE(select(domino, all()).emission);
   auto unfrozen = b;
   unfrozen.region.frozen.reset();
   EXPECT_FALSE(select(unfrozen, all()).emission);
   // Eligibility comes first: another clock domain retains with its reason.
-  auto other     = b;
+  auto other = b;
   other.names[0] = "other_clk";
   const auto run = select(other, all());
   ASSERT_TRUE(run.emission);

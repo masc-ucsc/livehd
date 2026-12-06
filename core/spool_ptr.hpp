@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #pragma once
 
 #include <memory>
@@ -12,9 +14,9 @@ private:
 
 public:
   explicit spool_ptr_pool() {
-    T* raw_ptr            = new T();
+    T* raw_ptr = new T();
     raw_ptr->shared_count = 1;
-    bool something        = _pointer_queue.enqueue(raw_ptr);
+    bool something = _pointer_queue.enqueue(raw_ptr);
     I(something);
   }
 

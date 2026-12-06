@@ -20,8 +20,8 @@ TEST(Evidence, PackedDecisionValidatesAgainstItsRegion) {
 TEST(Evidence, RejectsADecisionWithoutARegion) { EXPECT_THROW(pack_evidence(R"({"status":"abc_opt"})"), std::runtime_error); }
 
 TEST(Evidence, ReplayLabelsTheCachedDecisionHistorical) {
-  const auto          evidence = pack_evidence(R"({"region":"old__c1","status":"abc_tmap"})");
-  const auto          row      = replay_evidence("new__c1", "old__c1", evidence);
+  const auto evidence = pack_evidence(R"({"region":"old__c1","status":"abc_tmap"})");
+  const auto row = replay_evidence("new__c1", "old__c1", evidence);
   rapidjson::Document doc;
   doc.Parse(row.c_str());
   ASSERT_FALSE(doc.HasParseError());

@@ -43,13 +43,13 @@ inline std::int64_t nearest_on_lattice(const std::vector<std::int64_t>& phases, 
     return std::llround(value);
   }
   std::int64_t best = 0;
-  double       gap  = INFINITY;
+  double gap = INFINITY;
   for (const auto phase : phases) {
     const auto center = std::llround((value - double(phase)) / double(period));
     for (auto k = center - 1; k <= center + 1; ++k) {
       const auto candidate = phase + k * period;
       if (std::abs(double(candidate) - value) < gap) {
-        gap  = std::abs(double(candidate) - value);
+        gap = std::abs(double(candidate) - value);
         best = candidate;
       }
     }
@@ -79,7 +79,8 @@ inline std::array<double, 2> track_nearest(const Scene& scene, size_t node, cons
   if (!lattice) {
     return {std::round(x), std::round(y)};
   }
-  return {double(detail::nearest_on_lattice(lattice->phases_x, lattice->period_x, x)), double(detail::nearest_on_lattice(lattice->phases_y, lattice->period_y, y))};
+  return {double(detail::nearest_on_lattice(lattice->phases_x, lattice->period_x, x)),
+          double(detail::nearest_on_lattice(lattice->phases_y, lattice->period_y, y))};
 }
 
 // What is known of the constraint, for a person or an agent.

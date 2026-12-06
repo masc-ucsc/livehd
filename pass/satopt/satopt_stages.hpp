@@ -34,18 +34,9 @@ enum class Stage : uint8_t {
   share,       // arithmetic under proven exclusive complete activations
   boundary,    // bits of a value that crosses a color proven constant for the colors that read it
 };
-inline constexpr size_t                         kStageCount = 11;
-inline constexpr std::array<Stage, kStageCount> kStageOrder{Stage::constants,
-                                                            Stage::equiv,
-                                                            Stage::complement,
-                                                            Stage::odc,
-                                                            Stage::muxtree,
-                                                            Stage::share,
-                                                            Stage::hotmux,
-                                                            Stage::memory,
-                                                            Stage::resub,
-                                                            Stage::simp_ctrl,
-                                                            Stage::boundary};
+inline constexpr size_t kStageCount = 11;
+inline constexpr std::array<Stage, kStageCount> kStageOrder{Stage::constants, Stage::equiv,  Stage::complement, Stage::odc,       Stage::muxtree, Stage::share,
+                                                            Stage::hotmux,    Stage::memory, Stage::resub,      Stage::simp_ctrl, Stage::boundary};
 [[nodiscard]] std::string_view stage_name(Stage s);
 
 class Stage_set {
@@ -56,10 +47,10 @@ public:
       add(s);
     }
   }
-  [[nodiscard]] constexpr bool     has(Stage s) const { return (bits_ >> static_cast<uint32_t>(s)) & 1U; }
-  constexpr void                   add(Stage s) { bits_ |= 1U << static_cast<uint32_t>(s); }
-  constexpr void                   remove(Stage s) { bits_ &= ~(1U << static_cast<uint32_t>(s)); }
-  [[nodiscard]] constexpr bool     empty() const { return bits_ == 0; }
+  [[nodiscard]] constexpr bool has(Stage s) const { return (bits_ >> static_cast<uint32_t>(s)) & 1U; }
+  constexpr void add(Stage s) { bits_ |= 1U << static_cast<uint32_t>(s); }
+  constexpr void remove(Stage s) { bits_ &= ~(1U << static_cast<uint32_t>(s)); }
+  [[nodiscard]] constexpr bool empty() const { return bits_ == 0; }
   [[nodiscard]] constexpr uint32_t raw() const { return bits_; }
   [[nodiscard]] constexpr Stage_set intersect(Stage_set other) const {
     Stage_set r;
@@ -68,7 +59,7 @@ public:
   }
   // "none", or the stage names in execution order joined by ','.
   [[nodiscard]] std::string text() const;
-  constexpr bool            operator==(const Stage_set&) const = default;
+  constexpr bool operator==(const Stage_set&) const = default;
 
 private:
   uint32_t bits_ = 0;
@@ -101,12 +92,12 @@ enum class Profile : uint8_t {
 // past the total, stops searching, keeps every rewrite it already proved and
 // reports itself `exhausted`.
 struct Budget {
-  uint64_t work     = 200'000'000;  // the whole run
-  uint64_t queries  = 200'000;      // solver queries, the whole run
-  int      budget_k = 256;          // per-query solver resource factor (formal::Prove_options)
-  int      cone_max = 50'000;       // per-query cone size (formal::Prove_options)
-  uint32_t samples  = 64;           // simulation patterns per value (C)
-  uint64_t time_ms  = 0;            // wall-clock backstop for the run, 0 = none (not deterministic)
+  uint64_t work = 200'000'000;  // the whole run
+  uint64_t queries = 200'000;   // solver queries, the whole run
+  int budget_k = 256;           // per-query solver resource factor (formal::Prove_options)
+  int cone_max = 50'000;        // per-query cone size (formal::Prove_options)
+  uint32_t samples = 64;        // simulation patterns per value (C)
+  uint64_t time_ms = 0;         // wall-clock backstop for the run, 0 = none (not deterministic)
 
   // What a proof's verdict depends on besides the graph and the code: the
   // part of a cache key the options contribute. The totals are not in it: a
@@ -140,40 +131,40 @@ public:
   // Charge `units` of work done or one solver query about to be asked; false
   // once over a limit. Work always counts; a refused query is not asked and
   // does not count. An exhausted stage refuses every later charge.
-  bool                          work(uint64_t units);
-  bool                          query();
+  bool work(uint64_t units);
+  bool query();
   // A cached search reused: charges what it cost when it ran, when the stage
   // can still afford all of it (false: nothing charged, search again). Warm
   // and cold runs then leave the same budget to what follows.
-  bool                          replay(uint64_t work, uint64_t queries);
-  [[nodiscard]] uint64_t        work_done() const { return work_; }
-  [[nodiscard]] uint64_t        queries_done() const { return queries_; }
-  [[nodiscard]] bool            exhausted() const { return exhausted_; }
-  [[nodiscard]] uint64_t        stage_work() const { return stage_work_; }
-  [[nodiscard]] uint64_t        stage_queries() const { return stage_queries_; }
-  [[nodiscard]] const Budget&   budget() const { return budget_; }
+  bool replay(uint64_t work, uint64_t queries);
+  [[nodiscard]] uint64_t work_done() const { return work_; }
+  [[nodiscard]] uint64_t queries_done() const { return queries_; }
+  [[nodiscard]] bool exhausted() const { return exhausted_; }
+  [[nodiscard]] uint64_t stage_work() const { return stage_work_; }
+  [[nodiscard]] uint64_t stage_queries() const { return stage_queries_; }
+  [[nodiscard]] const Budget& budget() const { return budget_; }
 
 private:
-  bool     over(bool clock);
-  Budget   budget_;
+  bool over(bool clock);
+  Budget budget_;
   uint64_t work_ = 0, queries_ = 0;  // the run so far
   uint64_t stage_work_ = 0, stage_queries_ = 0, stage_work_cap_ = 0, stage_query_cap_ = 0;
-  uint64_t charges_   = 0;
-  bool     exhausted_ = false;  // this stage (a stage past its share leaves the next one its own)
-  bool     timed_out_ = false;  // the run
-  int64_t  start_ns_  = 0;
+  uint64_t charges_ = 0;
+  bool exhausted_ = false;  // this stage (a stage past its share leaves the next one its own)
+  bool timed_out_ = false;  // the run
+  int64_t start_ns_ = 0;
 };
 
 struct Options {
-  Stage_set         stages  = default_stages(Profile::shared);
-  Profile           profile = Profile::shared;
-  Budget            budget;
-  std::string       cache_dir;             // persistent proof cache; empty = none
-  const Mux_prover* mux_prover  = nullptr;  // hotmux arm facts; null = registered_mux_prover()
-  bool              all_regions = true;     // hotmux arm facts on every mux (false: only across colors)
+  Stage_set stages = default_stages(Profile::shared);
+  Profile profile = Profile::shared;
+  Budget budget;
+  std::string cache_dir;                   // persistent proof cache; empty = none
+  const Mux_prover* mux_prover = nullptr;  // hotmux arm facts; null = registered_mux_prover()
+  bool all_regions = true;                 // hotmux arm facts on every mux (false: only across colors)
   // Stages a later run() on the same Meter still charges: they count as
   // waiting, so this run's stages leave them their share.
-  int               later_stages = 0;
+  int later_stages = 0;
 };
 
 enum class Stage_state : uint8_t { disabled, inapplicable, exhausted, completed };
@@ -181,25 +172,25 @@ enum class Stage_state : uint8_t { disabled, inapplicable, exhausted, completed 
 
 struct Stage_report {
   Stage_state state = Stage_state::disabled;
-  double      ms    = 0;
-  uint64_t    work  = 0;
-  uint64_t    candidates = 0, sim_rejects = 0, queries = 0, proven = 0, refuted = 0, unknown = 0, reused = 0;
-  uint64_t    applied = 0, bits = 0, nodes_removed = 0, budget_skips = 0;
+  double ms = 0;
+  uint64_t work = 0;
+  uint64_t candidates = 0, sim_rejects = 0, queries = 0, proven = 0, refuted = 0, unknown = 0, reused = 0;
+  uint64_t applied = 0, bits = 0, nodes_removed = 0, budget_skips = 0;
 };
 
 struct Report {
   std::array<Stage_report, kStageCount> stages{};
-  uint64_t                              graphs = 0, changed_graphs = 0;
-  double                                ms     = 0;
-  [[nodiscard]] Stage_report&                at(Stage s) { return stages.at(static_cast<size_t>(s)); }
-  [[nodiscard]] const Stage_report&          at(Stage s) const { return stages.at(static_cast<size_t>(s)); }
-  [[nodiscard]] std::string             json() const;
+  uint64_t graphs = 0, changed_graphs = 0;
+  double ms = 0;
+  [[nodiscard]] Stage_report& at(Stage s) { return stages.at(static_cast<size_t>(s)); }
+  [[nodiscard]] const Stage_report& at(Stage s) const { return stages.at(static_cast<size_t>(s)); }
+  [[nodiscard]] std::string json() const;
   // The inverse of json(); nullopt for anything json() cannot have written.
   [[nodiscard]] static std::optional<Report> parse(std::string_view text);
   // Adds `other` (a later run over the same design): counters and times add
   // up, `graphs` counts graph visits, and a stage keeps its most telling
   // state (exhausted, then completed, then inapplicable, then disabled).
-  void                                  merge(const Report& other);
+  void merge(const Report& other);
 };
 
 // Optimizes `graphs` in place: every enabled stage in kStageOrder over every

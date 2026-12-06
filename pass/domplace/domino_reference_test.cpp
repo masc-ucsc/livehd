@@ -13,16 +13,14 @@ std::string inv(std::string_view name, std::string_view area) {
   return std::format(
       "  cell({}) {{ {} pin(A) {{direction : input; capacitance : 0.002;}}\n"
       "    pin(Y) {{direction : output; function : \"!A\";}} }}\n",
-      name,
-      area);
+      name, area);
 }
 std::string dff(std::string_view name, std::string_view area) {
   return std::format(
       "  cell({}) {{ {} ff(IQ, IQN) {{clocked_on : \"CLK\"; next_state : \"D\";}}\n"
       "    pin(CLK) {{direction : input; clock : true;}} pin(D) {{direction : input;}}\n"
       "    pin(Q) {{direction : output; function : \"IQ\";}} }}\n",
-      name,
-      area);
+      name, area);
 }
 std::string library(std::string_view name, const std::string& cells) { return std::format("library({}) {{\n{}}}\n", name, cells); }
 std::string write(std::string_view file, const std::string& text) {
@@ -33,12 +31,10 @@ std::string write(std::string_view file, const std::string& text) {
 // A cheaper buffer that must never be taken for the inverter, two inverters
 // and a three-rung register family. Areas are binary-exact.
 std::string reference_library() {
-  return write("reference.lib",
-               library("ref",
-                       inv("INV_X2", "area : 2.0;") + inv("INV_X1", "area : 1.25;")
-                           + "  cell(BUF_X1) { area : 1.0; pin(A) {direction : input;}\n"
-                             "    pin(Y) {direction : output; function : \"A\";} }\n"
-                           + dff("DFF_X4", "area : 23.5;") + dff("DFF_X1", "area : 20;") + dff("DFF_X2", "area : 21.25;")));
+  return write("reference.lib", library("ref", inv("INV_X2", "area : 2.0;") + inv("INV_X1", "area : 1.25;")
+                                                   + "  cell(BUF_X1) { area : 1.0; pin(A) {direction : input;}\n"
+                                                     "    pin(Y) {direction : output; function : \"A\";} }\n"
+                                                   + dff("DFF_X4", "area : 23.5;") + dff("DFF_X1", "area : 20;") + dff("DFF_X2", "area : 21.25;")));
 }
 usyn::Gate_formula::Metrics devices(uint32_t transistors) {
   usyn::Gate_formula::Metrics metrics;
@@ -49,7 +45,7 @@ usyn::Gate_formula::Metrics devices(uint32_t transistors) {
 
 TEST(DominoReference, FunctionPickRecordsNamesAndChargesTheRegisterOnce) {
   std::string why;
-  const auto  reference = resolve_domino_reference(reference_library(), "", "", 4, 3, &why);
+  const auto reference = resolve_domino_reference(reference_library(), "", "", 4, 3, &why);
   ASSERT_TRUE(reference) << why;
   EXPECT_EQ(reference->inverter.name, "INV_X1");
   EXPECT_EQ(reference->inverter_source, "liberty-function");
@@ -85,7 +81,7 @@ TEST(DominoReference, FunctionPickRecordsNamesAndChargesTheRegisterOnce) {
 
 TEST(DominoReference, ExplicitNamesStartTheLadderAtTheNamedDrive) {
   std::string why;
-  const auto  reference = resolve_domino_reference(reference_library(), "INV_X2", "DFF_X2", 0, 3, &why);
+  const auto reference = resolve_domino_reference(reference_library(), "INV_X2", "DFF_X2", 0, 3, &why);
   ASSERT_TRUE(reference) << why;
   EXPECT_EQ(reference->inverter.name, "INV_X2");
   EXPECT_EQ(reference->inverter_source, "explicit");
@@ -102,15 +98,13 @@ TEST(DominoReference, ExplicitNamesStartTheLadderAtTheNamedDrive) {
 
 TEST(DominoReference, RegistersRecordPinNamesAndTheirClockLoad) {
   // capacitive_load_unit defaults to 1 pF: the larger CK edge is 1.8 fF.
-  const auto  lib = write("clocked.lib",
-                         library("c",
-                                 inv("INV", "area : 1;")
-                                     + "  cell(DFF) { area : 20; ff(IQ, IQN) {clocked_on : \"CK\"; next_state : \"DIN\";}\n"
-                                        "    pin(CK) {direction : input; clock : true; rise_capacitance : 0.0015; "
-                                        "fall_capacitance : 0.0018;}\n"
-                                        "    pin(DIN) {direction : input;} pin(QO) {direction : output; function : \"IQ\";} }\n"));
+  const auto lib = write("clocked.lib", library("c", inv("INV", "area : 1;")
+                                                         + "  cell(DFF) { area : 20; ff(IQ, IQN) {clocked_on : \"CK\"; next_state : \"DIN\";}\n"
+                                                           "    pin(CK) {direction : input; clock : true; rise_capacitance : 0.0015; "
+                                                           "fall_capacitance : 0.0018;}\n"
+                                                           "    pin(DIN) {direction : input;} pin(QO) {direction : output; function : \"IQ\";} }\n"));
   std::string why;
-  const auto  reference = resolve_domino_reference(lib, "", "", 4, 1, &why);
+  const auto reference = resolve_domino_reference(lib, "", "", 4, 1, &why);
   ASSERT_TRUE(reference) << why;
   const auto& r = reference->registers.at(0);
   EXPECT_EQ(r.d_pin, "DIN");
@@ -127,7 +121,7 @@ TEST(DominoReference, RegistersRecordPinNamesAndTheirClockLoad) {
 
 TEST(DominoReference, PairAreaPercentScalesOnlyThePdnTerm) {
   std::string why;
-  auto        reference = resolve_domino_reference(reference_library(), "", "", 4, 3, &why);
+  auto reference = resolve_domino_reference(reference_library(), "", "", 4, 3, &why);
   ASSERT_TRUE(reference) << why;
   // The default is exactly the unscaled x * A_NOT + A_register.
   EXPECT_EQ(reference->pair_area_pct, 100U);
@@ -135,7 +129,7 @@ TEST(DominoReference, PairAreaPercentScalesOnlyThePdnTerm) {
   EXPECT_DOUBLE_EQ(domino_area(devices(5), *reference, 2).a_domino, 22 / 6.0 * 1.25 + 23.5);
   for (const unsigned pct : {75U, 125U, 400U}) {
     reference->pair_area_pct = pct;
-    const auto area          = domino_area(devices(4), *reference, 1);
+    const auto area = domino_area(devices(4), *reference, 1);
     EXPECT_DOUBLE_EQ(area.x, 20 / 6.0) << pct;
     EXPECT_EQ(area.a_not, 1.25) << pct;
     EXPECT_DOUBLE_EQ(area.a_domino, 20 / 6.0 * 1.25 * (pct / 100.0) + 21.25) << pct;  // the register is never scaled
@@ -144,13 +138,12 @@ TEST(DominoReference, PairAreaPercentScalesOnlyThePdnTerm) {
 
 TEST(DominoReference, MissingCellsAreasAndCornersAreDiagnosedNeverZero) {
   const auto lib = reference_library();
-  const auto refused
-      = [](const std::string& files, std::string_view inverter, std::string_view reg, uint32_t aux, uint32_t variants) {
-          std::string why;
-          EXPECT_FALSE(resolve_domino_reference(files, inverter, reg, aux, variants, &why));
-          EXPECT_FALSE(why.empty());
-          return why;
-        };
+  const auto refused = [](const std::string& files, std::string_view inverter, std::string_view reg, uint32_t aux, uint32_t variants) {
+    std::string why;
+    EXPECT_FALSE(resolve_domino_reference(files, inverter, reg, aux, variants, &why));
+    EXPECT_FALSE(why.empty());
+    return why;
+  };
   EXPECT_NE(refused(lib, "NOPE", "", 4, 3).find("NOPE"), std::string::npos);
   EXPECT_NE(refused(lib, "BUF_X1", "", 4, 3).find("BUF_X1"), std::string::npos);
   EXPECT_NE(refused(lib, "", "INV_X1", 4, 3).find("INV_X1"), std::string::npos);

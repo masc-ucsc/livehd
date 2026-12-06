@@ -19,8 +19,8 @@
 #include "repair.hpp"
 namespace livehd::placement {
 namespace {
-std::map<std::string, double> data_timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight,
-                                                  double max_weight, double margin, double exponent, const Prects_networks* controls) {
+std::map<std::string, double> data_timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight, double max_weight,
+                                                  double margin, double exponent, const Prects_networks* controls) {
   if (!std::isfinite(max_weight) || max_weight < 1 || max_weight > max_net_weight) {
     throw std::invalid_argument("maximum timing weight must be finite and in [1, 100]");
   }
@@ -36,16 +36,16 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   if (timing.critical_targets) {
     std::map<std::string, double> weights;
     for (const auto& net : nets.nets) {
-      float    score = -1.f;
-      bool     clock = false;
-      bool     timed = false;
+      float score = -1.f;
+      bool clock = false;
+      bool timed = false;
       unsigned sinks = 0;
       for (const auto& node : net.nodes) {
         if (node.pin.empty() || (controls && controls->pins.contains(node.pin))) {
           continue;
         }
-        const bool sink  = node.pin != net.driver;
-        sinks           += sink;
+        const bool sink = node.pin != net.driver;
+        sinks += sink;
         if (const auto pin = timing.find_rank(node.pin)) {
           clock |= pin->clock;
           timed |= std::isfinite(pin->slack);
@@ -62,12 +62,12 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
     return weights;
   }
   struct Timed_net {
-    double    slack, period;
+    double slack, period;
     Pin_label driver;
   };
   std::vector<Timed_net> timed;
   timed.reserve(nets.nets.size());
-  const auto*       indexed = timing.ranking() && timing.ranking()->parasitics.get() == &nets ? &*timing.ranking() : nullptr;
+  const auto* indexed = timing.ranking() && timing.ranking()->parasitics.get() == &nets ? &*timing.ranking() : nullptr;
   // Borrow feedback: filtering controls must not duplicate all detailed pin
   // records or ranking values. Indexed rankings need only one exclusion bit
   // per pin; a different RC snapshot retains the label-based fallback below.
@@ -83,13 +83,13 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   }
   bool any_period = false;
   for (size_t net_index = 0; net_index < nets.nets.size(); ++net_index) {
-    const auto& net    = nets.nets[net_index];
-    double      slack  = std::numeric_limits<double>::infinity();
-    double      period = 0;  // of the pin that gives the net its slack
-    bool        clock  = false;
-    const auto  take   = [&](double pin_slack, double pin_period) {
+    const auto& net = nets.nets[net_index];
+    double slack = std::numeric_limits<double>::infinity();
+    double period = 0;  // of the pin that gives the net its slack
+    bool clock = false;
+    const auto take = [&](double pin_slack, double pin_period) {
       if (pin_slack < slack) {
-        slack  = pin_slack;
+        slack = pin_slack;
         period = pin_period;
       }
     };
@@ -100,8 +100,8 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
         if (!excluded.empty() && excluded.at(index)) {
           continue;
         }
-        const auto& pin  = indexed->values.at(index);
-        clock           |= pin.clock;
+        const auto& pin = indexed->values.at(index);
+        clock |= pin.clock;
         take(pin.slack, pin.period);
       }
     } else {
@@ -116,7 +116,7 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
       }
     }
     if (!clock && std::isfinite(slack)) {
-      period      = period > 0 ? period : timing.clock_period;
+      period = period > 0 ? period : timing.clock_period;
       any_period |= period > 0;
       timed.push_back({slack, period, net.driver});
     }
@@ -180,7 +180,7 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
       double w = 1;
       if (net.period > 0) {
         const double x = net.slack / net.period;
-        double       c = 0;
+        double c = 0;
         if (x < 0) {
           c = zero_slack_share + (1 - zero_slack_share) * (x / worst);
         } else if (x < margin) {
@@ -199,9 +199,7 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   // from its slack RANK, never from the sign or scale of the slack. Piecewise linear in the rank percentile p (0 =
   // worst slack, 1 = best): the worst net weighs max_weight, the median exactly 1, the best min_weight. Nets with
   // equal slack share their mean rank, so ties never split.
-  std::sort(timed.begin(), timed.end(), [](const Timed_net& a, const Timed_net& b) {
-    return a.slack != b.slack ? a.slack < b.slack : a.driver < b.driver;
-  });
+  std::sort(timed.begin(), timed.end(), [](const Timed_net& a, const Timed_net& b) { return a.slack != b.slack ? a.slack < b.slack : a.driver < b.driver; });
   const size_t n = timed.size();
   for (size_t begin = 0; begin < n;) {
     size_t end = begin + 1;
@@ -218,8 +216,8 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   return target;
 }
 }  // namespace
-std::map<std::string, double> timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight,
-                                             double max_weight, double margin, double exponent) {
+std::map<std::string, double> timing_weights(const physical::Parasitics& nets, const Timing_feedback& timing, double min_weight, double max_weight,
+                                             double margin, double exponent) {
   return data_timing_weights(nets, timing, min_weight, max_weight, margin, exponent, nullptr);
 }
 void refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing) {
@@ -227,13 +225,11 @@ void refresh_timing_weights(Result& state, const Options& options, const Timing_
   roles.reset_is_data = pcrs_active(options);
   refresh_timing_weights(state, options, timing, roles);
 }
-void refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing,
-                            const Prects_library& library_roles) {
+void refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing, const Prects_library& library_roles) {
   const auto controls = timing_weight_controls(state, options, timing, library_roles);
   state.net_weights = smoothed_timing_weights(*state.parasitics, options, timing, state.net_weights, &controls);
 }
-Prects_networks timing_weight_controls(const Result& state, const Options& options, const Timing_feedback& timing,
-                                       const Prects_library& library_roles) {
+Prects_networks timing_weight_controls(const Result& state, const Options& options, const Timing_feedback& timing, const Prects_library& library_roles) {
   if (state.floorplan.nets.empty()) {
     return {};
   }
@@ -244,11 +240,10 @@ Prects_networks timing_weight_controls(const Result& state, const Options& optio
   }
   return prects_networks(options.technology().lef, state.floorplan, roles, timing);
 }
-std::map<std::string, double> smoothed_timing_weights(const physical::Parasitics& nets, const Options& options,
-                                                      const Timing_feedback& timing, const std::map<std::string, double>& previous,
-                                                      const Prects_networks* controls) {
-  auto target = data_timing_weights(nets, timing, options.timing_min_weight, options.timing_max_weight,
-                                    options.timing_margin, options.timing_exponent, controls);
+std::map<std::string, double> smoothed_timing_weights(const physical::Parasitics& nets, const Options& options, const Timing_feedback& timing,
+                                                      const std::map<std::string, double>& previous, const Prects_networks* controls) {
+  auto target
+      = data_timing_weights(nets, timing, options.timing_min_weight, options.timing_max_weight, options.timing_margin, options.timing_exponent, controls);
   auto old = previous.begin();
   for (auto& [driver, weight] : target) {
     while (old != previous.end() && old->first < driver) {
@@ -264,20 +259,19 @@ std::map<std::string, double> smoothed_timing_weights(const physical::Parasitics
   }
   return target;
 }
-void inherit_buffer_weights(std::map<std::string, double>& weights, const std::string& driver,
-                            const std::vector<std::string>& outputs) {
+void inherit_buffer_weights(std::map<std::string, double>& weights, const std::string& driver, const std::vector<std::string>& outputs) {
   if (outputs.empty()) {
     return;
   }
-  const auto   old     = weights.find(driver);
+  const auto old = weights.find(driver);
   const double reduced = 1 + .5 * ((old == weights.end() ? 1 : old->second) - 1);
-  weights[driver]      = reduced;
+  weights[driver] = reduced;
   for (const auto& output : outputs) {
     weights[output] = reduced;
   }
 }
-Repair_result timing_place(Result initial, const Options& requested, const Evaluate& evaluate, unsigned rounds,
-                           std::optional<Timing_feedback> prior, const Trial_admission& admit_trial) {
+Repair_result timing_place(Result initial, const Options& requested, const Evaluate& evaluate, unsigned rounds, std::optional<Timing_feedback> prior,
+                           const Trial_admission& admit_trial) {
   std::optional<Options> resolved_options;
   if (requested.cell_halo) {
     resolved_options = final_cell_options(requested);
@@ -290,10 +284,10 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
     throw std::invalid_argument("timing placement requires full mode and 1..8 rounds");
   }
   Repair_result result;
-  result.placed             = std::move(initial);
-  auto         best         = prior && !prior->ranking_only ? std::move(*prior) : evaluate(result.placed);
+  result.placed = std::move(initial);
+  auto best = prior && !prior->ranking_only ? std::move(*prior) : evaluate(result.placed);
   const double initial_area = best.area;
-  const auto   hpwl         = [](const Result& placed) {
+  const auto hpwl = [](const Result& placed) {
     rapidjson::Document report;
     report.Parse(placed.qor.c_str());
     if (!report.IsObject() || !report.HasMember("hpwl_um") || !report["hpwl_um"].IsNumber()) {
@@ -301,10 +295,10 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
     }
     return report["hpwl_um"].GetDouble();
   };
-  const double        initial_hpwl = hpwl(result.placed);
+  const double initial_hpwl = hpwl(result.placed);
   rapidjson::Document initial_qor;
   initial_qor.Parse(result.placed.qor.c_str());
-  unsigned                total_gp_iterations = initial_qor.HasMember("gp_iterations") ? initial_qor["gp_iterations"].GetUint() : 0;
+  unsigned total_gp_iterations = initial_qor.HasMember("gp_iterations") ? initial_qor["gp_iterations"].GetUint() : 0;
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartObject();
@@ -335,10 +329,10 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
   w.Double(best.delay);
   w.Key("rounds");
   w.StartArray();
-  std::map<std::string, double> weights   = result.placed.net_weights;
-  unsigned                      accepted  = 0;
-  bool                          unconverged_refusal = false;
-  const auto                    directory = options.output_dir + "/timing_place";
+  std::map<std::string, double> weights = result.placed.net_weights;
+  unsigned accepted = 0;
+  bool unconverged_refusal = false;
+  const auto directory = options.output_dir + "/timing_place";
   std::filesystem::create_directories(directory);
   // An accepted round already refreshed toward the new best; smoothing again
   // at the next round start would apply the step twice.
@@ -349,14 +343,14 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
     if (admit_trial && !admit_trial()) {
       break;
     }
-    auto target = timing_weights(*result.placed.parasitics, best, options.timing_min_weight, options.timing_max_weight,
-                                 options.timing_margin, options.timing_exponent);
+    auto target
+        = timing_weights(*result.placed.parasitics, best, options.timing_min_weight, options.timing_max_weight, options.timing_margin, options.timing_exponent);
     if (target.empty()) {
       break;
     }
     // pass.pcrs: a reset path on the worst setup path is fixed by a deeper reset tree, so the round's placement
     // starts from it. The last round may instead take a level away from a domain with slack to spare.
-    std::string              pcrs_grew;
+    std::string pcrs_grew;
     std::vector<std::string> pcrs_shrunk;
     // The depth decisions describe the placement that is kept: a round that is not accepted takes its decisions
     // (and its one-time regroup) back, or a later zero-GP call would rebuild the trees to match them, unplaced.
@@ -370,32 +364,31 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
               const auto* pin = best.find_label(label);
               return pin ? pcrs::Pin_timing{pin->slack, pin->arrival} : pcrs::Pin_timing{};
             },
-            0.0,
-            *options.pcrs_depth);
+            0.0, *options.pcrs_depth);
       }
     }
     if (!refreshed) {
       refresh_timing_weights(result.placed, options, best);
     }
-    refreshed  = false;
-    weights    = result.placed.net_weights;
+    refreshed = false;
+    weights = result.placed.net_weights;
     auto trial = options;
     trial.cache_dir.clear();
     trial.previous.reset();
     trial.changed_cells.clear();
-    trial.net_weights      = weights;
-    trial.iterations       = std::clamp(options.iterations / static_cast<int>(rounds), 1, 100);
-    trial.min_iterations   = std::min(trial.iterations, 20);
+    trial.net_weights = weights;
+    trial.iterations = std::clamp(options.iterations / static_cast<int>(rounds), 1, 100);
+    trial.min_iterations = std::min(trial.iterations, 20);
     trial.final_iterations = trial.iterations;
     trial.fp_place = trial.final_cells = trial.fp_auto = false;
-    trial.cell_stage                   = true;
-    trial.fp_evaluate                  = {};
-    trial.gp_rank                      = {};
-    trial.warm_refinement              = true;
-    trial.density_weight_seed          = result.placed.gp_density_weight;
-    trial.output_dir                   = directory + "/round_" + std::to_string(round);
-    trial.floorplan                    = directory + "/floorplan.def";
-    auto frame                         = result.placed.floorplan;
+    trial.cell_stage = true;
+    trial.fp_evaluate = {};
+    trial.gp_rank = {};
+    trial.warm_refinement = true;
+    trial.density_weight_seed = result.placed.gp_density_weight;
+    trial.output_dir = directory + "/round_" + std::to_string(round);
+    trial.floorplan = directory + "/floorplan.def";
+    auto frame = result.placed.floorplan;
     for (auto& terminal : frame.terminals) {
       terminal.status = Ann_place::Status::FIXED;
     }
@@ -424,16 +417,16 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
       w.Double(weight);
     }
     w.EndObject();
-    bool keep      = false;
+    bool keep = false;
     bool exhausted = false;
     try {
-      auto                owner          = std::make_unique<hhds::GraphLibrary>();
-      auto                candidate      = place(*result.placed.graph, *owner, trial);
-      const double        candidate_hpwl = hpwl(candidate);
-      bool                bounded        = candidate_hpwl <= initial_hpwl * 1.03 + 1e-9;
+      auto owner = std::make_unique<hhds::GraphLibrary>();
+      auto candidate = place(*result.placed.graph, *owner, trial);
+      const double candidate_hpwl = hpwl(candidate);
+      bool bounded = candidate_hpwl <= initial_hpwl * 1.03 + 1e-9;
       rapidjson::Document geometry;
       geometry.Parse(candidate.qor.c_str());
-      const bool converged     = geometry.HasMember("gp_converged") && geometry["gp_converged"].GetBool();
+      const bool converged = geometry.HasMember("gp_converged") && geometry["gp_converged"].GetBool();
       // A short warm solve need not reach a stationary objective before STA
       // can judge its legal result. Require density feasibility; routability
       // flows retain the solver's complete convergence gate.
@@ -441,8 +434,8 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
                                  || (!options.routability && geometry.HasMember("gp_overflow") && geometry["gp_overflow"].IsNumber()
                                      && geometry["gp_overflow"].GetDouble() <= options.stop_overflow);
       // A rejected geometric retry would restart from the same accepted state.
-      exhausted                = !density_ready || !bounded;
-      unconverged_refusal      = unconverged_refusal || !density_ready;
+      exhausted = !density_ready || !bounded;
+      unconverged_refusal = unconverged_refusal || !density_ready;
       w.Key("density_ready_for_timing");
       w.Bool(density_ready);
       for (const auto& member : geometry.GetObject()) {
@@ -460,7 +453,7 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
       // update for a placement that cannot pass the acceptance guard.
       std::optional<Timing_feedback> score;
       if (density_ready && bounded) {
-        score   = evaluate(candidate);
+        score = evaluate(candidate);
         bounded = score->area <= initial_area * 1.03 + 1e-9;
         w.Key("delay");
         w.Double(score->delay);
@@ -510,7 +503,7 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
   w.Key("after_delay");
   w.Double(best.delay);
   w.EndObject();
-  result.report         = buffer.GetString();
+  result.report = buffer.GetString();
   result.gp_unconverged = unconverged_refusal && accepted == 0;
   rapidjson::Document q;
   q.Parse(result.placed.qor.c_str());
@@ -519,16 +512,14 @@ Repair_result timing_place(Result initial, const Options& requested, const Evalu
   for (const auto& member : initial_qor.GetObject()) {
     if (std::string_view(member.name.GetString()).starts_with("gp_")) {
       q.RemoveMember(member.name.GetString());
-      q.AddMember(rapidjson::Value(member.name, q.GetAllocator()),
-                  rapidjson::Value(member.value, q.GetAllocator()),
-                  q.GetAllocator());
+      q.AddMember(rapidjson::Value(member.name, q.GetAllocator()), rapidjson::Value(member.value, q.GetAllocator()), q.GetAllocator());
     }
   }
   q.AddMember("gp_total_iterations", total_gp_iterations, q.GetAllocator());
   rapidjson::Document report;
   report.Parse(result.report.c_str());
   q.AddMember("timing_driven", rapidjson::Value(report, q.GetAllocator()), q.GetAllocator());
-  rapidjson::StringBuffer                    out;
+  rapidjson::StringBuffer out;
   rapidjson::Writer<rapidjson::StringBuffer> writer(out);
   q.Accept(writer);
   result.placed.qor = out.GetString();

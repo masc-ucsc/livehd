@@ -9,8 +9,8 @@ enum class Driver_error_kind { usage, missing_file, unsupported, config, interna
 
 struct Driver_error {
   Driver_error_kind kind;
-  std::string       message;
-  std::string       hint;
+  std::string message;
+  std::string hint;
 };
 
 }  // namespace livehd::sim

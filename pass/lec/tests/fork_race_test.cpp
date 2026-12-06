@@ -32,7 +32,7 @@ using livehd::lec::race_deadline_ms;
 
 // The wire codec of a trivial R: the payload is the int in decimal.
 std::string ser(const int& v) { return std::to_string(v); }
-bool        deser(std::string_view b, int& v) {
+bool deser(std::string_view b, int& v) {
   if (b.empty()) {
     return false;
   }
@@ -46,8 +46,8 @@ long long ms_since(std::chrono::steady_clock::time_point t0) {
 
 // No child of this process may be left behind: waitpid(-1) must report ECHILD.
 void expect_no_children() {
-  int         st = 0;
-  const pid_t p  = ::waitpid(-1, &st, WNOHANG);
+  int st = 0;
+  const pid_t p = ::waitpid(-1, &st, WNOHANG);
   EXPECT_EQ(p, -1) << "a racer was left unreaped (pid " << p << ")";
   EXPECT_EQ(errno, ECHILD);
 }
@@ -57,21 +57,29 @@ void expect_no_children() {
 class ForkRace : public testing::Test {
   livehd::Job_manager::Probe previous_;
   void SetUp() override {
-    auto& manager=livehd::Job_manager::global();
-    previous_=manager.exchange_probe([] {
-      auto h=livehd::host_resources();h.cpus=4;h.load=0;h.ram=64ull<<30;h.available=32ull<<30;return h;
+    auto& manager = livehd::Job_manager::global();
+    previous_ = manager.exchange_probe([] {
+      auto h = livehd::host_resources();
+      h.cpus = 4;
+      h.load = 0;
+      h.ram = 64ull << 30;
+      h.available = 32ull << 30;
+      return h;
     });
     manager.configure(4);
   }
   void TearDown() override {
-    auto& manager=livehd::Job_manager::global();manager.exchange_probe(std::move(previous_));manager.configure(0);
+    auto& manager = livehd::Job_manager::global();
+    manager.exchange_probe(std::move(previous_));
+    manager.configure(0);
   }
 };
 
 TEST_F(ForkRace, OneSlotRunsQueuedMethodsWithoutDeadlock) {
   livehd::Job_manager::global().configure(1);
-  auto race=fork_race<int>(3,[](int i){ return i; },ser,deser,[](int i,const int&){return i==2;},2000);
-  EXPECT_EQ(race.winner,2);EXPECT_TRUE(race.started[0] && race.started[1] && race.started[2]);
+  auto race = fork_race<int>(3, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 2; }, 2000);
+  EXPECT_EQ(race.winner, 2);
+  EXPECT_TRUE(race.started[0] && race.started[1] && race.started[2]);
   expect_no_children();
 }
 // The winner never depends on which racer is quicker on this host.
@@ -102,7 +110,7 @@ TEST_F(ForkRace, ResolveSeesOnlyTheRevealedPrefix) {
     return 60 + i;
   };
   std::vector<int> seen;
-  auto             resolve = [&seen](const livehd::lec::Race_result<int>& view) {
+  auto resolve = [&seen](const livehd::lec::Race_result<int>& view) {
     int n = 0;
     for (size_t j = 0; j < view.done.size(); ++j) {
       n += view.done[j] ? 1 : 0;
@@ -123,12 +131,12 @@ TEST_F(ForkRace, RevealedRacersWorkIsChargedToTheParent) {
     livehd::work_clock::charge(int64_t{1000} * (i + 1));
     return i;
   };
-  const auto w0   = livehd::work_clock::units();
-  auto       race = fork_race<int>(3, run, ser, deser, [](int, const int&) { return false; });
+  const auto w0 = livehd::work_clock::units();
+  auto race = fork_race<int>(3, run, ser, deser, [](int, const int&) { return false; });
   EXPECT_EQ(race.work_charged, 1000 + 2000 + 3000);
   EXPECT_EQ(livehd::work_clock::units() - w0, 6000);
-  const auto w1    = livehd::work_clock::units();
-  auto       race2 = fork_race<int>(3, run, ser, deser, [](int i, const int&) { return i == 1; });
+  const auto w1 = livehd::work_clock::units();
+  auto race2 = fork_race<int>(3, run, ser, deser, [](int i, const int&) { return i == 1; });
   EXPECT_EQ(race2.winner, 1);
   EXPECT_EQ(race2.work_charged, 1000 + 2000) << "racer 2 lost: its work never reaches the parent";
   EXPECT_EQ(livehd::work_clock::units() - w1, 3000);
@@ -138,12 +146,10 @@ TEST_F(ForkRace, RevealedRacersWorkIsChargedToTheParent) {
 // A deferred method is a fallback: it starts only when the earlier ones finished untrusted.
 TEST_F(ForkRace, DeferredMethodStartsOnlyAfterTheEarlierOnesFinish) {
   auto defer = [](int i) -> long long { return i == 1 ? 1 : 0; };
-  auto race  = fork_race<
-       int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 0; }, 0, 0, 1, {}, {}, {}, defer);
+  auto race = fork_race<int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 0; }, 0, 0, 1, {}, {}, {}, defer);
   EXPECT_EQ(race.winner, 0);
   EXPECT_FALSE(race.started[1]) << "the fallback leg ran although the first one settled";
-  auto race2 = fork_race<
-      int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 1; }, 0, 0, 1, {}, {}, {}, defer);
+  auto race2 = fork_race<int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 1; }, 0, 0, 1, {}, {}, {}, defer);
   EXPECT_EQ(race2.winner, 1);
   EXPECT_TRUE(race2.started[1]);
   expect_no_children();
@@ -161,9 +167,9 @@ TEST_F(ForkRace, NestedRaceRunsOnItsBlockedCallersCapacity) {
   const pid_t helper = ::fork();
   ASSERT_GE(helper, 0);
   if (helper == 0) {
-    const auto t0   = std::chrono::steady_clock::now();
-    auto       race = fork_race<int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 1; }, 10000);
-    const bool ok   = race.forked && race.winner == 1 && ms_since(t0) < 5000;
+    const auto t0 = std::chrono::steady_clock::now();
+    auto race = fork_race<int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 1; }, 10000);
+    const bool ok = race.forked && race.winner == 1 && ms_since(t0) < 5000;
     ::_exit(ok ? 0 : 1);
   }
   int st = 0;
@@ -183,8 +189,8 @@ TEST_F(ForkRace, TrustedWinnerCancelsStalledLoser) {
     return 40 + i;
   };
   auto trust = [](int i, const int& r) { return i == 0 && r == 40; };
-  auto t0    = std::chrono::steady_clock::now();
-  auto race  = fork_race<int>(2, run, ser, deser, trust);
+  auto t0 = std::chrono::steady_clock::now();
+  auto race = fork_race<int>(2, run, ser, deser, trust);
   EXPECT_LT(ms_since(t0), 5000);
   EXPECT_EQ(race.winner, 0);
   EXPECT_EQ(race.results[0], 40);
@@ -193,9 +199,9 @@ TEST_F(ForkRace, TrustedWinnerCancelsStalledLoser) {
 }
 
 TEST_F(ForkRace, NormalRaceCollectsEveryResult) {
-  auto run   = [](int i) -> int { return 10 * (i + 1); };
+  auto run = [](int i) -> int { return 10 * (i + 1); };
   auto trust = [](int, const int&) { return false; };
-  auto race  = fork_race<int>(3, run, ser, deser, trust);
+  auto race = fork_race<int>(3, run, ser, deser, trust);
   for (int i = 0; i < 3; ++i) {
     EXPECT_TRUE(race.done[i]);
     EXPECT_EQ(race.results[i], 10 * (i + 1));
@@ -248,7 +254,7 @@ TEST_F(ForkRace, LoserKillTakesTheRacersGrandchildren) {
     return 100 + i;
   };
   auto trust = [](int i, const int&) { return i == 0; };
-  auto race  = fork_race<int>(2, run, ser, deser, trust);
+  auto race = fork_race<int>(2, run, ser, deser, trust);
   ::close(p[1]);
   EXPECT_EQ(race.winner, 0);
   const pid_t g = read_pid(p[0]);
@@ -304,7 +310,7 @@ TEST_F(ForkRace, RaceDeadlinesAreRetired) {
   livehd::lec::Lec_options o;
   for (const int budget : {0, 2, 60, 300}) {
     o.work_budget = budget;
-    o.min_work    = 20;
+    o.min_work = 20;
     EXPECT_EQ(race_deadline_ms(o), 0);
     EXPECT_EQ(verify_race_deadline_ms(o, 24), 0);
   }
@@ -352,7 +358,7 @@ TEST(ChildDeath, DecodesMemoryKillsAndCrashes) {
       ::kill(::getpid(), sig);
       ::_exit(3);
     }
-    int           status = 0;
+    int status = 0;
     struct rusage usage{};
     while (::wait4(c, &status, 0, &usage) < 0 && errno == EINTR) {
     }
@@ -361,12 +367,12 @@ TEST(ChildDeath, DecodesMemoryKillsAndCrashes) {
   const auto [oom_st, oom_ru] = die(0);
   EXPECT_NE(livehd::lec::child_death_cause(oom_st, oom_ru, 1, false).find("out of memory"), std::string::npos);
   const auto [kill_st, kill_ru] = die(1);
-  const auto killed             = livehd::lec::child_death_cause(kill_st, kill_ru, 1, false);
+  const auto killed = livehd::lec::child_death_cause(kill_st, kill_ru, 1, false);
   EXPECT_NE(killed.find("out of memory"), std::string::npos) << killed;
   EXPECT_EQ(livehd::lec::child_death_cause(kill_st, kill_ru, 1, true).find("out of memory"), std::string::npos)
       << "the parent's own wall-backstop SIGKILL is a timeout, never memory";
   const auto [segv_st, segv_ru] = die(2);
-  const auto crash              = livehd::lec::child_death_cause(segv_st, segv_ru, 1, false);
+  const auto crash = livehd::lec::child_death_cause(segv_st, segv_ru, 1, false);
   EXPECT_NE(crash.find("engine crash"), std::string::npos) << crash;
   EXPECT_EQ(livehd::lec::undecided_outcome(crash, false, false), livehd::lec::Outcome::Refuted_unexplained) << crash;
   expect_no_children();

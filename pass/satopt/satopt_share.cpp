@@ -9,24 +9,23 @@ namespace {
 using namespace detail;
 struct Candidate {
   Node node;
-  Pin  control;
+  Pin control;
   bool active;
-  int  operand_width;
+  int operand_width;
 };
 
 std::optional<Candidate> candidate(Node node, Meter& meter) {
-  const auto op    = gu::type_op_of(node);
+  const auto op = gu::type_op_of(node);
   const bool shift = op == Ntype_op::SHL || op == Ntype_op::SRA;
   if (op != Ntype_op::Mult && op != Ntype_op::Div && op != Ntype_op::Rem && !shift) {
     return {};
   }
   const auto pin = node.get_driver_pin(0);
-  if (gu::bits_of(pin) < (shift ? 8 : 4) || gu::has_color(node) || gu::has_runtime_check(node) || gu::has_name(node)
-      || !gu::pin_name_of(pin).empty()) {
+  if (gu::bits_of(pin) < (shift ? 8 : 4) || gu::has_color(node) || gu::has_runtime_check(node) || gu::has_name(node) || !gu::pin_name_of(pin).empty()) {
     return {};
   }
   auto edges = node.out_edges();
-  auto it    = edges.begin();
+  auto it = edges.begin();
   if (it == edges.end()) {
     return {};
   }
@@ -41,7 +40,7 @@ std::optional<Candidate> candidate(Node node, Meter& meter) {
     return {};
   }
   size_t count = 0;
-  Pin    control;
+  Pin control;
   for (auto s : parent.inp_sorted_pins()) {
     if (!meter.work(1) || s.get_port_id() != count++) {
       return {};
@@ -79,7 +78,7 @@ std::optional<Candidate> candidate(Node node, Meter& meter) {
 }
 
 bool independent(const Candidate& a, const Candidate& b, Meter& meter) {
-  const auto       ap = a.node.get_driver_pin(0), bp = b.node.get_driver_pin(0);
+  const auto ap = a.node.get_driver_pin(0), bp = b.node.get_driver_pin(0);
   std::vector<Pin> pending{a.control, b.control};
   for (auto node : {a.node, b.node}) {
     for (auto s : node.inp_sorted_pins()) {
@@ -114,9 +113,9 @@ bool independent(const Candidate& a, const Candidate& b, Meter& meter) {
 }
 
 bool no_sample_overlap(Word_sim& sim, const Candidate& a, const Candidate& b, Meter& meter) {
-  const auto  before = sim.work();
-  const auto* av     = sim.values(a.control);
-  const auto* bv     = sim.values(b.control);
+  const auto before = sim.work();
+  const auto* av = sim.values(a.control);
+  const auto* bv = sim.values(b.control);
   if (!meter.work(sim.work() - before) || !av || !bv) {
     return false;
   }
@@ -151,7 +150,7 @@ void share_operators(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, St
         buckets[{gu::type_op_of(node), gu::bits_of(p), gu::is_unsign(p)}].push_back(*c);
       }
     }
-    auto                      sim = std::make_unique<Word_sim>(sim_options(meter.budget(), true, true));
+    auto sim = std::make_unique<Word_sim>(sim_options(meter.budget(), true, true));
     absl::flat_hash_set<Node> consumed;
     for (const auto& [key, bucket] : buckets) {
       (void)key;
@@ -169,14 +168,13 @@ void share_operators(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, St
           const auto& a = bucket[j];
           const auto& b = bucket[i];
           ++report.candidates;
-          if (std::max(a.operand_width, b.operand_width) > 2 * std::min(a.operand_width, b.operand_width)
-              || !independent(a, b, meter)) {
+          if (std::max(a.operand_width, b.operand_width) > 2 * std::min(a.operand_width, b.operand_width) || !independent(a, b, meter)) {
             ++report.sim_rejects;
             continue;
           }
           // Use the exact cprop descriptor, guards, matching and width policy
           // before spending a proof query; the dry run performs no mutation.
-          size_t     work       = 4096;
+          size_t work = 4096;
           const bool compatible = livehd::share_exclusive_operators(*graph, a.node, b.node, a.control, a.active, work, false);
           if (!meter.work(4096 - work)) {
             break;
@@ -190,12 +188,11 @@ void share_operators(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, St
             break;
           }
           formal::Prover prover(graph.get(), prove_options(meter.budget(), true, true));
-          const auto     result = prover.truth_when(b.control,
-                                                    !b.active,
-                                                    {
-                                                        {a.control, a.active}
+          const auto result = prover.truth_when(b.control, !b.active,
+                                                {
+                                                    {a.control, a.active}
           });
-          const bool     within = meter.work(prover.work());
+          const bool within = meter.work(prover.work());
           ++report.queries;
           if (result.verdict == formal::Verdict::Proven) {
             ++report.proven;

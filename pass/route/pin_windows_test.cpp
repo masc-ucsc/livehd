@@ -1,7 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass/route/pin_windows.hpp"
-#include "pass/route/window_choices.hpp"
-#include "pass/route/window_choices_solver.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -12,6 +10,8 @@
 
 #include "gtest/gtest.h"
 #include "inou/lefdef/physical.hpp"
+#include "pass/route/window_choices.hpp"
+#include "pass/route/window_choices_solver.hpp"
 
 namespace {
 namespace ph = livehd::physical;
@@ -33,8 +33,8 @@ void write_rows_and_tracks(std::ostream& out) {
            {"met5", 1700, 3400}
   }) {
     for (char axis : {'X', 'Y'}) {
-      out << "TRACKS " << axis << ' ' << offset << " DO " << ((axis == 'X' ? 30360 : 10880) - offset) / pitch + 1 << " STEP "
-          << pitch << " LAYER " << layer << " ;\n";
+      out << "TRACKS " << axis << ' ' << offset << " DO " << ((axis == 'X' ? 30360 : 10880) - offset) / pitch + 1 << " STEP " << pitch << " LAYER " << layer
+          << " ;\n";
     }
   }
 }
@@ -42,17 +42,26 @@ void write_rows_and_tracks(std::ostream& out) {
 TEST(WindowChoiceSolver, LearnsExactMultiRouteNogoods) {
   struct Option {
     livehd::routing::detail::Window_score score;
-    std::set<size_t>                     conflicts;
-    bool                                  disabled = false;
+    std::set<size_t> conflicts;
+    bool disabled = false;
   };
   using Domain = std::vector<size_t>;
   std::vector<Option> options{
-      {{{1, 0, 0, 0}}, {}, false}, {{{0, 0, 0, 0}}, {}, false},
-      {{{1, 0, 0, 0}}, {}, false}, {{{0, 0, 0, 0}}, {}, false},
-      {{{1, 0, 0, 0}}, {}, false}, {{{0, 0, 0, 0}}, {}, false},
-      {{{1, 0, 0, 0}}, {}, false}, {{{0, 0, 0, 0}}, {}, false},
+      {{{1, 0, 0, 0}}, {}, false},
+      {{{0, 0, 0, 0}}, {}, false},
+      {{{1, 0, 0, 0}}, {}, false},
+      {{{0, 0, 0, 0}}, {}, false},
+      {{{1, 0, 0, 0}}, {}, false},
+      {{{0, 0, 0, 0}}, {}, false},
+      {{{1, 0, 0, 0}}, {}, false},
+      {{{0, 0, 0, 0}}, {}, false},
   };
-  const std::vector<Domain> domains{{0, 1}, {2, 3}, {4, 5}, {6, 7}};
+  const std::vector<Domain> domains{
+      {0, 1},
+      {2, 3},
+      {4, 5},
+      {6, 7}
+  };
   const std::vector<livehd::routing::detail::Window_nogood> nogoods{{{1, 3, 5}}};
   size_t states = 0;
   const auto picked = livehd::routing::detail::assign_window_choices(domains, options, nogoods, states);
@@ -65,17 +74,21 @@ TEST(WindowChoiceSolver, LearnsExactMultiRouteNogoods) {
 
 TEST(WindowChoiceSolver, RanksSetupAndHoldUrgencyByWorstPinSlack) {
   struct Slack {
-    std::string          pin;
-    double               slack_ps;
+    std::string pin;
+    double slack_ps;
     std::optional<double> hold_slack_ps;
   };
   const std::vector<std::string> pins{"a:Y", "b:A"};
-  const std::vector<Slack>      slacks{{"a:Y", -2.4, 8.0}, {"b:A", 6.0, -18.1}};
-  const auto                        risks = livehd::routing::detail::make_window_pin_timing_risks(slacks);
+  const std::vector<Slack> slacks{
+      {"a:Y", -2.4,   8.0},
+      {"b:A",  6.0, -18.1}
+  };
+  const auto risks = livehd::routing::detail::make_window_pin_timing_risks(slacks);
   EXPECT_EQ(livehd::routing::detail::window_timing_risk(pins, risks, false), 19);
   EXPECT_EQ(livehd::routing::detail::window_timing_risk(pins, risks, true), 19);
-  const auto noncritical_risks = livehd::routing::detail::make_window_pin_timing_risks(
-      std::vector<Slack>{{"a:Y", 3.0, 1.0}});
+  const auto noncritical_risks = livehd::routing::detail::make_window_pin_timing_risks(std::vector<Slack>{
+      {"a:Y", 3.0, 1.0}
+  });
   EXPECT_EQ(livehd::routing::detail::window_timing_risk(std::vector<std::string>{"a:Y"}, noncritical_risks, false), 0);
   EXPECT_EQ(livehd::routing::detail::window_timing_risk(std::vector<std::string>{"a:Y"}, noncritical_risks, true), 1);
 
@@ -85,18 +98,20 @@ TEST(WindowChoiceSolver, RanksSetupAndHoldUrgencyByWorstPinSlack) {
   });
   EXPECT_GT(extreme_risks.at("a:Y"), 19);
   EXPECT_EQ(extreme_risks.at("a:Y"), extreme_risks.at("b:A"));
-  EXPECT_LE(extreme_risks.at("a:Y"),
-            std::numeric_limits<int64_t>::max() / static_cast<int64_t>(livehd::routing::detail::window_choice_state_limit));
+  EXPECT_LE(extreme_risks.at("a:Y"), std::numeric_limits<int64_t>::max() / static_cast<int64_t>(livehd::routing::detail::window_choice_state_limit));
 }
 
 TEST(WindowChoiceSolver, RanksPassingPinsInsideTimingMargin) {
   struct Slack {
-    std::string          pin;
-    double               slack_ps;
+    std::string pin;
+    double slack_ps;
     std::optional<double> hold_slack_ps;
   };
-  const auto urgency = livehd::routing::detail::make_window_pin_timing_urgencies(
-      std::vector<Slack>{{"critical:Q", 20.0, 40.0}, {"near:Q", 65.0, 85.0}, {"safe:Q", 140.0, 180.0}});
+  const auto urgency = livehd::routing::detail::make_window_pin_timing_urgencies(std::vector<Slack>{
+      {"critical:Q",  20.0,  40.0},
+      {    "near:Q",  65.0,  85.0},
+      {    "safe:Q", 140.0, 180.0}
+  });
   EXPECT_EQ(urgency.at("critical:Q").setup, 100);
   EXPECT_EQ(urgency.at("near:Q").setup, 55);
   EXPECT_EQ(urgency.at("safe:Q").setup, 0);
@@ -105,7 +120,10 @@ TEST(WindowChoiceSolver, RanksPassingPinsInsideTimingMargin) {
   EXPECT_EQ(urgency.at("safe:Q").hold, 0);
 
   EXPECT_TRUE(livehd::routing::detail::make_window_pin_timing_urgencies(
-                  std::vector<Slack>{{"critical:Q", -10.0, std::nullopt}}, 0)
+                  std::vector<Slack>{
+                      {"critical:Q", -10.0, std::nullopt}
+  },
+                  0)
                   .empty());
 }
 
@@ -113,8 +131,8 @@ TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / "joint";
   fs::create_directories(dir);
   rt::Frame frame;
-  frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
-  frame.input_def  = (dir / "input.def").string();
+  frame.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  frame.input_def = (dir / "input.def").string();
   frame.output_def = (dir / "complete.def").string();
   {
     std::ofstream out(frame.input_def);
@@ -126,14 +144,14 @@ TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
         << "NETS 2 ;\n- lower ( a Y ) ( b A ) ;\n- upper ( c Y ) ( d A ) ;\nEND NETS\nEND DESIGN\n";
   }
   rt::Settings settings;
-  settings.verify   = true;
+  settings.verify = true;
   const auto routed = rt::route_frame(frame, settings);
   ASSERT_TRUE(routed.findings.empty());
   ASSERT_EQ(routed.access.size(), 2u);
   const auto complete = ph::read_def(frame.output_def);
-  auto       base     = complete;
+  auto base = complete;
   base.nets[0].wires.clear();
-  auto wrong          = complete;
+  auto wrong = complete;
   wrong.nets[0].wires = {complete.nets[1].wires.front()};
   wrong.nets[0].wires.front().paths.resize(1);
   rt::Window_choices choices;
@@ -142,7 +160,7 @@ TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
   const std::vector<rt::Blocked_pin> opens{
       {"lower", "b", "b/A", 20240, 2720}
   };
-  frame.output_def   = (dir / "candidate.def").string();
+  frame.output_def = (dir / "candidate.def").string();
   const auto limited = rt::combine_window_choices(choices, base, frame, settings, opens, 1);
   EXPECT_EQ(limited.checks, 1);
   EXPECT_TRUE(limited.changed.empty());
@@ -155,7 +173,7 @@ TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
   EXPECT_EQ(ph::read_def(frame.output_def).nets, complete.nets);
 
   // Removing a redundant copy lowers the wire proxy on a net with negative setup slack.
-  auto       longer    = complete;
+  auto longer = complete;
   const auto duplicate = longer.nets[0].wires.front();
   longer.nets[0].wires.push_back(duplicate);
   frame.pin_slack = {
@@ -174,7 +192,7 @@ TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
 
   rt::Frame inspect;
   inspect.input_def = frame.output_def;
-  inspect.lefs      = frame.lefs;
+  inspect.lefs = frame.lefs;
   auto verify = rt::fixed_route_verifier(inspect, settings);
   EXPECT_TRUE(verify().findings.empty());
   ph::write_def(wrong, inspect.input_def);
@@ -194,9 +212,9 @@ TEST_P(PinWindowTerminalLimit, AClosedWindowPreservesSitesAndFixedWires) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / std::to_string(GetParam());
   fs::create_directories(dir);
   rt::Frame frame;
-  frame.input_def  = (dir / "frame.def").string();
+  frame.input_def = (dir / "frame.def").string();
   frame.output_def = (dir / "routed.def").string();
-  frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  frame.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
   {
     std::ofstream out(frame.input_def);
     write_rows_and_tracks(out);
@@ -217,23 +235,23 @@ TEST_P(PinWindowTerminalLimit, AClosedWindowPreservesSitesAndFixedWires) {
   rt::Settings settings;
   settings.verify = true;
   rt::Outcome outcome;
-  outcome.stats                                 = R"({"expansions":0})";
+  outcome.stats = R"({"expansions":0})";
   outcome.findings["verify_nets_without_wires"] = 1;
-  outcome.blocked_pins                          = {
+  outcome.blocked_pins = {
       {"open", "b", "b/A", 20240, 2720}
   };
   const auto tech = ph::read_lef(frame.lefs);
   rt::repair_pin_windows(frame, settings, tech, 0, outcome);
   EXPECT_EQ(outcome.blocked_pins.size(), 1u);
   settings.work_limit = 1;
-  outcome.stats       = R"({"expansions":1})";
+  outcome.stats = R"({"expansions":1})";
   rt::repair_pin_windows(frame, settings, tech, 1, outcome);
   EXPECT_EQ(outcome.blocked_pins.size(), 1u);
   EXPECT_FALSE(fs::exists(dir / "post_window.json"));
-  settings.work_limit    = 0;
+  settings.work_limit = 0;
   settings.verify_report = (dir / "findings.tsv").string();
   rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, GetParam());
-  std::ifstream     report(dir / "post_window.json");
+  std::ifstream report(dir / "post_window.json");
   const std::string summary{std::istreambuf_iterator<char>(report), {}};
   EXPECT_EQ(summary.find("\"terminal_window_sites\":1") != std::string::npos, GetParam() >= 2);
   EXPECT_TRUE(fs::is_regular_file(settings.verify_report));
@@ -253,7 +271,7 @@ TEST_P(PinWindowBatch, AVerifiedPartialBatchRetainsTheOtherOpen) {
   fs::create_directories(dir);
   rt::Frame frame;
   frame.output_def = (dir / "routed.def").string();
-  frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  frame.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
   {
     std::ofstream out(frame.output_def);
     write_rows_and_tracks(out);
@@ -270,7 +288,10 @@ TEST_P(PinWindowBatch, AVerifiedPartialBatchRetainsTheOtherOpen) {
   rt::Outcome outcome;
   outcome.stats = R"({"expansions":0})";
   outcome.findings["verify_nets_without_wires"] = 2;
-  outcome.blocked_pins = {{"second", "c", "c/A", 4600, 8160}, {"first", "b", "b/A", 20240, 2720}};
+  outcome.blocked_pins = {
+      {"second", "c", "c/A",  4600, 8160},
+      { "first", "b", "b/A", 20240, 2720}
+  };
   rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 2, 4, GetParam() ? 1 : 0);
   ASSERT_EQ(outcome.blocked_pins.size(), 1u);
   EXPECT_EQ(outcome.blocked_pins.front().net, "second");
@@ -320,10 +341,12 @@ TEST(PinWindows, TimingTrialsRunWhenEveryNetIsAlreadyRouted) {
   ASSERT_TRUE(outcome.findings.empty());
   ASSERT_TRUE(outcome.blocked_pins.empty());
   const auto original = ph::read_def(frame.output_def);
-  auto       handoff    = ph::read_def(frame.input_def);
+  auto handoff = ph::read_def(frame.input_def);
   handoff.nets[1].wires = original.nets[1].wires;
-  frame.floorplan       = std::make_shared<const ph::Floorplan>(std::move(handoff));
-  frame.pin_slack = {{"b:A", 40.0, 70.0}};
+  frame.floorplan = std::make_shared<const ph::Floorplan>(std::move(handoff));
+  frame.pin_slack = {
+      {"b:A", 40.0, 70.0}
+  };
   const auto tech = ph::read_lef(frame.lefs);
   rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 0, 4, 1, 100.0);
   std::ifstream report(dir / "post_window.json");
@@ -336,9 +359,9 @@ TEST(PinWindows, TimingTrialsRunWhenEveryNetIsAlreadyRouted) {
 
 TEST(PinWindows, APartialProbeCannotReplaceTheCompleteNet) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR"));
-  rt::Frame  frame;
+  rt::Frame frame;
   frame.output_def = (dir / "broadcast.def").string();
-  frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  frame.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
   {
     std::ofstream out(frame.output_def);
     write_rows_and_tracks(out);
@@ -354,17 +377,17 @@ TEST(PinWindows, APartialProbeCannotReplaceTheCompleteNet) {
   }
   frame.floorplan = std::make_shared<const ph::Floorplan>(ph::read_def(frame.output_def));
   rt::Settings settings;
-  settings.verify     = true;
+  settings.verify = true;
   settings.work_limit = 1;
   rt::Outcome outcome;
-  outcome.stats                                 = R"({"expansions":0})";
+  outcome.stats = R"({"expansions":0})";
   outcome.findings["verify_nets_without_wires"] = 1;
-  outcome.blocked_pins                          = {
+  outcome.blocked_pins = {
       {"bus", "c1", "c1/A", 2300, 2720}
   };
   const auto tech = ph::read_lef(frame.lefs);
   rt::repair_pin_windows(frame, settings, tech, 2, outcome, 1);
-  std::ifstream     report(dir / "post_window.json");
+  std::ifstream report(dir / "post_window.json");
   const std::string summary{std::istreambuf_iterator<char>(report), {}};
   EXPECT_NE(summary.find("\"probes\":1"), std::string::npos);
   EXPECT_NE(summary.find("\"trials\":0"), std::string::npos);

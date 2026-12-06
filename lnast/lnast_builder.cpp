@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "lnast_builder.hpp"
 
@@ -31,7 +31,7 @@ void Lnast_builder::set_tmp_scope(std::string_view dest) {
   // start with one), which also guarantees the no-collision property above.
   size_t i = 0;
   while (i < dest.size()) {
-    const char c  = dest[i];
+    const char c = dest[i];
     const bool ok = c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (i > 0 && c >= '0' && c <= '9');
     if (!ok) {
       break;
@@ -57,8 +57,8 @@ void Lnast_builder::stabilize_fallback_tmps() {
     return true;
   };
 
-  absl::flat_hash_map<std::string, std::string> renamed;     // old fallback id -> hash id
-  absl::flat_hash_map<uint32_t, int>            occurrence;  // per-hash repeat counter (this lnast)
+  absl::flat_hash_map<std::string, std::string> renamed;  // old fallback id -> hash id
+  absl::flat_hash_map<uint32_t, int> occurrence;          // per-hash repeat counter (this lnast)
 
   for (const Lnast_nid& it : lnast->depth_preorder()) {
     if (!Lnast_ntype::is_ref(lnast->get_type(it))) {
@@ -75,19 +75,15 @@ void Lnast_builder::stabilize_fallback_tmps() {
       // whose siblings are earlier fallback tmps anchored to their *stable*
       // new names, so stability propagates through chained expressions.
       const auto h = lnast->tmp_site_hash(it, &renamed);
-      found        = renamed.emplace(std::string(name), absl::StrCat("%", h, "_", occurrence[h]++)).first;
+      found = renamed.emplace(std::string(name), absl::StrCat("%", h, "_", occurrence[h]++)).first;
     }
     lnast->set_name(it, found->second);
   }
 }
 
-Lnast_nid Lnast_builder::add_ref_child(const Lnast_nid& parent, std::string_view name) {
-  return lnast->add_child(parent, Lnast_node::create_ref(name));
-}
+Lnast_nid Lnast_builder::add_ref_child(const Lnast_nid& parent, std::string_view name) { return lnast->add_child(parent, Lnast_node::create_ref(name)); }
 
-Lnast_nid Lnast_builder::add_const_child(const Lnast_nid& parent, std::string_view value) {
-  return lnast->add_child(parent, Lnast_node::create_const(value));
-}
+Lnast_nid Lnast_builder::add_const_child(const Lnast_nid& parent, std::string_view value) { return lnast->add_child(parent, Lnast_node::create_const(value)); }
 
 Lnast_nid Lnast_builder::add_value_child(const Lnast_nid& parent, std::string_view value) {
   return str_tools::is_string(value) ? add_ref_child(parent, value) : add_const_child(parent, value);
@@ -97,7 +93,7 @@ std::string Lnast_builder::emit_unary_result(Lnast_ntype::Lnast_ntype_int op_typ
   I(!operand.empty());
 
   auto res_var = create_lnast_tmp();
-  auto op_idx  = lnast->add_child(idx_stmts, op_type);
+  auto op_idx = lnast->add_child(idx_stmts, op_type);
   add_ref_child(op_idx, res_var);
   add_value_child(op_idx, operand);
 
@@ -109,7 +105,7 @@ std::string Lnast_builder::emit_binary_result(Lnast_ntype::Lnast_ntype_int op_ty
   I(!rhs.empty());
 
   auto res_var = create_lnast_tmp();
-  auto op_idx  = lnast->add_child(idx_stmts, op_type);
+  auto op_idx = lnast->add_child(idx_stmts, op_type);
   add_ref_child(op_idx, res_var);
   add_value_child(op_idx, lhs);
   add_value_child(op_idx, rhs);
@@ -118,9 +114,9 @@ std::string Lnast_builder::emit_binary_result(Lnast_ntype::Lnast_ntype_int op_ty
 }
 
 void Lnast_builder::new_lnast(std::string_view name) {
-  lnast         = std::make_unique<Lnast>(name);
+  lnast = std::make_unique<Lnast>(name);
   auto root_nid = lnast->set_root(Lnast_ntype::create_top());
-  idx_stmts     = lnast->add_child(root_nid, Lnast_ntype::create_stmts());
+  idx_stmts = lnast->add_child(root_nid, Lnast_ntype::create_stmts());
 
   tmp_var_cnt = 0;
   tmp_scope_.clear();
@@ -248,7 +244,7 @@ std::string Lnast_builder::create_concat_stmts(const std::vector<Concat_lane>& l
   I(!lanes.empty());
 
   auto res_var = create_lnast_tmp();
-  auto op_idx  = lnast->add_child(idx_stmts, Lnast_ntype::create_concat());
+  auto op_idx = lnast->add_child(idx_stmts, Lnast_ntype::create_concat());
   add_ref_child(op_idx, res_var);
   int total_bits = 0;
   for (const auto& l : lanes) {
@@ -310,7 +306,7 @@ void Lnast_builder::create_assign_stmts(std::string_view lhs_var, std::string_vi
       add_value_child(idx_assign, rhs_dest);
     } else {
       auto idx_dot = lnast->add_child(idx_stmts, Lnast_ntype::create_store());
-      lhs_dest     = create_lnast_tmp();
+      lhs_dest = create_lnast_tmp();
       add_ref_child(idx_dot, lhs_dest);
 
       for (const auto& f : absl::StrSplit(lhs_var, '.')) {
@@ -402,7 +398,7 @@ std::string Lnast_builder::create_div_stmts(std::string_view a_var, std::string_
   }
 
   auto res_var = create_lnast_tmp();
-  auto idx     = lnast->add_child(idx_stmts, Lnast_ntype::create_div());
+  auto idx = lnast->add_child(idx_stmts, Lnast_ntype::create_div());
   add_ref_child(idx, res_var);
 
   if (a_var.empty()) {
@@ -428,7 +424,7 @@ std::string Lnast_builder::create_mod_stmts(std::string_view a_var, std::string_
   }
 
   auto res_var = create_lnast_tmp();
-  auto idx     = lnast->add_child(idx_stmts, Lnast_ntype::create_mod());
+  auto idx = lnast->add_child(idx_stmts, Lnast_ntype::create_mod());
   add_ref_child(idx, res_var);
 
   if (a_var.empty()) {
@@ -490,15 +486,15 @@ std::string Lnast_builder::create_log_or_stmts(std::string_view a_var, std::stri
 std::string Lnast_builder::create_settled_read_stmts(std::string_view var) {
   I(!var.empty());
   auto idx_delay = lnast->add_child(idx_stmts, Lnast_ntype::create_delay_assign());
-  auto tmp_var   = create_lnast_tmp();
+  auto tmp_var = create_lnast_tmp();
   add_ref_child(idx_delay, tmp_var);
   add_ref_child(idx_delay, var);
   add_const_child(idx_delay, "1");
   return tmp_var;
 }
 
-void Lnast_builder::create_declare_stmts(std::string_view var, std::string_view mode, std::string_view max_txt,
-                                         std::string_view min_txt, std::string_view init) {
+void Lnast_builder::create_declare_stmts(std::string_view var, std::string_view mode, std::string_view max_txt, std::string_view min_txt,
+                                         std::string_view init) {
   I(!var.empty() && !mode.empty());
   auto idx = lnast->add_child(idx_stmts, Lnast_ntype::create_declare());
   add_ref_child(idx, var);
@@ -523,7 +519,7 @@ void Lnast_builder::add_value_child_pub(const Lnast_nid& parent, std::string_vie
 
 std::string Lnast_builder::create_get_mask_stmts(std::string_view sel_var, std::string_view lo, std::string_view hi) {
   auto res_var = create_lnast_tmp();
-  auto idx     = lnast->add_child(idx_stmts, Lnast_ntype::create_get_mask());
+  auto idx = lnast->add_child(idx_stmts, Lnast_ntype::create_get_mask());
   add_ref_child(idx, res_var);
   add_value_child(idx, sel_var);
   add_value_child(idx, lo);
@@ -536,8 +532,7 @@ std::string Lnast_builder::create_get_mask_stmts(std::string_view sel_var, std::
   return res_var;
 }
 
-void Lnast_builder::create_set_mask_stmts(std::string_view sel_var, std::string_view value, std::string_view lo,
-                                          std::string_view hi) {
+void Lnast_builder::create_set_mask_stmts(std::string_view sel_var, std::string_view value, std::string_view lo, std::string_view hi) {
   auto idx = lnast->add_child(idx_stmts, Lnast_ntype::create_set_mask());
   add_ref_child(idx, sel_var);
   add_ref_child(idx, sel_var);

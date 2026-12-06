@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "pass_prp_writer.hpp"
 
@@ -69,8 +69,8 @@ void order_callees_first(std::vector<std::shared_ptr<Lnast>>& units, std::string
     return out;
   };
   std::vector<std::shared_ptr<Lnast>> ordered;
-  std::vector<uint8_t>                seen(units.size(), 0);
-  std::function<void(size_t)>         visit = [&](size_t i) {
+  std::vector<uint8_t> seen(units.size(), 0);
+  std::function<void(size_t)> visit = [&](size_t i) {
     if (seen[i] != 0) {
       return;  // emitted, or a call cycle (recursion keeps its name order)
     }
@@ -102,7 +102,7 @@ std::string shell_quote(std::string_view s) {
 // escapes decoded (`\n` becomes a space: the value lands in a one-line message).
 std::string json_field(std::string_view rec, std::string_view key) {
   const auto k = std::format("\"{}\":\"", key);
-  auto       p = rec.find(k);
+  auto p = rec.find(k);
   if (p == std::string_view::npos) {
     return {};
   }
@@ -145,14 +145,14 @@ std::string recompile_error(const std::vector<std::string>& files) {
     std::filesystem::remove_all(dir, ec);
     std::filesystem::create_directories(dir, ec);
   }
-  const auto  diag = (dir / "diag.jsonl").string();
-  std::string cmd  = shell_quote(lhd) + " compile";
+  const auto diag = (dir / "diag.jsonl").string();
+  std::string cmd = shell_quote(lhd) + " compile";
   for (const auto& f : files) {
     cmd += " " + shell_quote(f);
   }
-  cmd += " -q --set upass.tolg=false --set lhd.incremental=false --workdir " + shell_quote((dir / "w").string())
-         + " --emit " + shell_quote("diagnostics:" + diag) + " > " + shell_quote((dir / "log").string()) + " 2>&1";
-  const int   st  = std::system(cmd.c_str());
+  cmd += " -q --set upass.tolg=false --set lhd.incremental=false --workdir " + shell_quote((dir / "w").string()) + " --emit "
+         + shell_quote("diagnostics:" + diag) + " > " + shell_quote((dir / "log").string()) + " 2>&1";
+  const int st = std::system(cmd.c_str());
   std::string err;
   if (st != 0) {
     // An import of a unit the writer did NOT emit is an external (blackbox,
@@ -168,7 +168,7 @@ std::string recompile_error(const std::vector<std::string>& files) {
         return false;
       }
       const auto msg = json_field(rec, "message");
-      const auto c   = msg.find(':');
+      const auto c = msg.find(':');
       if (c == std::string::npos) {
         return false;
       }
@@ -183,16 +183,16 @@ std::string recompile_error(const std::vector<std::string>& files) {
           return false;
         }
         any = true;
-        q   = e;
+        q = e;
       }
       return any;
     };
-    bool       blamed = false;
-    const auto jsonl  = livehd::file_utils::read_file(diag);
+    bool blamed = false;
+    const auto jsonl = livehd::file_utils::read_file(diag);
     for (std::string_view rest = jsonl ? std::string_view(*jsonl) : std::string_view{}; !rest.empty();) {
-      const auto nl  = rest.find('\n');
+      const auto nl = rest.find('\n');
       const auto rec = rest.substr(0, nl);
-      rest           = nl == std::string_view::npos ? std::string_view{} : rest.substr(nl + 1);
+      rest = nl == std::string_view::npos ? std::string_view{} : rest.substr(nl + 1);
       if (rec.find("\"severity\":\"error\"") == std::string_view::npos) {
         continue;
       }
@@ -222,9 +222,7 @@ void Pass_prp_writer::setup() {
   Eprp_method m1("pass.prp_writer", "emit LNAST as Pyrope 3.0 source files", &Pass_prp_writer::work);
   m1.add_label_optional("odir", "output directory for .prp files", ".");
   m1.add_label_optional("debug", "emit /* TODO */ for unimplemented constructs instead of failing the compile", "false");
-  m1.add_label_optional("selfcheck",
-                        "recompile the written Pyrope (parse + type check, no graphs) and fail when it does not re-read",
-                        "true");
+  m1.add_label_optional("selfcheck", "recompile the written Pyrope (parse + type check, no graphs) and fail when it does not re-read", "true");
   register_pass(m1);
 }
 
@@ -250,8 +248,8 @@ void Pass_prp_writer::work(Eprp_var& var) {
   // emission).  Default false: any unimplemented construct fails the compile so
   // it cannot silently succeed with a non-reparsable / lossy stub.
   auto debug_opt = std::string(var.get("debug", "false"));
-  bool debug_on  = debug_opt == "true" || debug_opt == "1";
-  auto self_opt  = std::string(var.get("selfcheck", "true"));
+  bool debug_on = debug_opt == "true" || debug_opt == "1";
+  auto self_opt = std::string(var.get("selfcheck", "true"));
   bool selfcheck = !debug_on && self_opt != "false" && self_opt != "0";
 
   if (!p.setup_directory(out_dir)) {
@@ -271,7 +269,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
   std::unordered_map<std::string, std::string> lone_tuple_outputs;
   for (const auto& ln : var.lnasts) {
     std::string wrapper;
-    bool        lone = !ln->io_meta().outputs.empty();
+    bool lone = !ln->io_meta().outputs.empty();
     for (const auto& oe : ln->io_meta().outputs) {
       std::string_view n = oe.name;
       if (n.size() >= 2 && n.front() == '`') {
@@ -306,8 +304,8 @@ void Pass_prp_writer::work(Eprp_var& var) {
       continue;
     }
     std::string_view full = ln->get_top_module_name();
-    auto             dot  = full.rfind('.');
-    auto             tail = std::string(dot == std::string_view::npos ? full : full.substr(dot + 1));
+    auto dot = full.rfind('.');
+    auto tail = std::string(dot == std::string_view::npos ? full : full.substr(dot + 1));
     instantiated_modules.emplace(tail);
     if (ln->io_meta().outputs.empty()) {
       sink_modules.emplace(std::move(tail));
@@ -361,7 +359,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
   }
 
   std::map<std::string, std::vector<std::shared_ptr<Lnast>>> by_file;
-  std::unordered_set<std::string>                            unemitted_modules;  // the templates dropped below
+  std::unordered_set<std::string> unemitted_modules;  // the templates dropped below
   for (const auto& ln : var.lnasts) {
     if (loop_implementations.contains(std::string(ln->get_top_module_name()))) {
       continue;
@@ -389,14 +387,14 @@ void Pass_prp_writer::work(Eprp_var& var) {
       // same unit. Dropping it silently truncated a v2prp artifact to a ZERO-BYTE
       // .prp on re-emit (exit 0, 0 diagnostics, still listed in manifest.json) --
       // and destroyed the input when the emit dir was the input dir.
-      const auto& gens            = ln->get_generics();
-      const auto& defs            = ln->get_generic_defaults();
-      const bool  fully_defaulted = !gens.empty() && defs.size() >= gens.size()
-                                    && std::none_of(defs.begin(), defs.end(), [](const auto& d) { return d.empty(); });
+      const auto& gens = ln->get_generics();
+      const auto& defs = ln->get_generic_defaults();
+      const bool fully_defaulted
+          = !gens.empty() && defs.size() >= gens.size() && std::none_of(defs.begin(), defs.end(), [](const auto& d) { return d.empty(); });
       // An untyped comb can be a compile-time helper called by a retained
       // generic module. It needs no concrete graph: preserve its source body
       // so the caller can specialize/fold it on the next compile.
-      const bool  source_comb     = ln->get_lambda_kind() == "comb" && gens.empty();
+      const bool source_comb = ln->get_lambda_kind() == "comb" && gens.empty();
       if (!fully_defaulted && !source_comb) {
         // Genuinely unelaborated (untyped param, `...args`, an unbound `<T>`).
         // Say so: a skipped unit must never be reported as a successful emit.
@@ -413,16 +411,16 @@ void Pass_prp_writer::work(Eprp_var& var) {
   }
 
   struct File_job {
-    const std::string*                   file_name;
+    const std::string* file_name;
     std::vector<std::shared_ptr<Lnast>>* units;
-    std::string                          relative_path;
+    std::string relative_path;
   };
   struct File_result {
-    std::string                                      path;  // the written .prp
-    std::string                                      write_error;
+    std::string path;  // the written .prp
+    std::string write_error;
     std::vector<std::pair<std::string, std::string>> unimplemented;
     std::vector<std::pair<std::string, std::string>> clock_as_data;
-    std::exception_ptr                               error;
+    std::exception_ptr error;
   };
 
   // Clock ports every connected net agrees on (Lnast_prp_writer::clock_data_ports).
@@ -442,18 +440,16 @@ void Pass_prp_writer::work(Eprp_var& var) {
     // File-level unit (name == file) first, then the lambdas in name order, so
     // the emission is deterministic and the file scope precedes its users;
     // a lambda follows the same-file lambdas it calls.
-    std::sort(units.begin(), units.end(), [](const auto& a, const auto& b) {
-      return a->get_top_module_name() < b->get_top_module_name();
-    });
+    std::sort(units.begin(), units.end(), [](const auto& a, const auto& b) { return a->get_top_module_name() < b->get_top_module_name(); });
     order_callees_first(units, file_name);
     jobs.push_back(File_job{.file_name = &file_name, .units = &units, .relative_path = std::move(path)});
   }
 
   std::vector<File_result> results(jobs.size());
-  auto                     emit_file = [&](size_t job_idx) {
+  auto emit_file = [&](size_t job_idx) {
     const auto& file_name = *jobs[job_idx].file_name;
-    auto&       units     = *jobs[job_idx].units;
-    auto&       result    = results[job_idx];
+    auto& units = *jobs[job_idx].units;
+    auto& result = results[job_idx];
 
     try {
       LHD_BENCH("pass", "prp_writer.file", file_name);
@@ -461,9 +457,9 @@ void Pass_prp_writer::work(Eprp_var& var) {
 
       // Two phases: collect the (deduped) file-scope import header from every
       // unit, then render the bodies below it.
-      std::vector<std::string>                       header;
+      std::vector<std::string> header;
       std::vector<std::unique_ptr<Lnast_prp_writer>> writers;
-      std::vector<std::ostringstream>                bodies(units.size());
+      std::vector<std::ostringstream> bodies(units.size());
       writers.reserve(units.size());
       for (size_t i = 0; i < units.size(); ++i) {
         auto w = std::make_unique<Lnast_prp_writer>(bodies[i], units[i]);
@@ -545,8 +541,8 @@ void Pass_prp_writer::work(Eprp_var& var) {
   // macOS) held only ~34 such levels at -O0 -- CVA6's unrolled packed-array
   // write chains died there with `Bus error: 10`.
   std::atomic<size_t> next{0};
-  const size_t        hw = std::max<size_t>(1, std::thread::hardware_concurrency());
-  const size_t        nw = std::min({jobs.size(), hw, size_t{16}});
+  const size_t hw = std::max<size_t>(1, std::thread::hardware_concurrency());
+  const size_t nw = std::min({jobs.size(), hw, size_t{16}});
   livehd::run_workers(nw, [&](size_t) {
     while (true) {
       const size_t i = next.fetch_add(1, std::memory_order_relaxed);
@@ -558,7 +554,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
   });
 
   // Publish failures in stable file order even though rendering was parallel.
-  bool                     failed = false;
+  bool failed = false;
   std::vector<std::string> written;
   for (size_t i = 0; i < results.size(); ++i) {
     const auto& result = results[i];

@@ -48,24 +48,24 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiGroup::defiGroup(defrData* data) : defData(data) { Init(); }
 
 void defiGroup::Init() {
-  name_         = 0;
-  nameLength_   = 0;
-  region_       = 0;
+  name_ = 0;
+  nameLength_ = 0;
+  region_ = 0;
   regionLength_ = 0;
 
-  numRects_       = 0;
+  numRects_ = 0;
   rectsAllocated_ = 2;
-  xl_             = (int*)malloc(sizeof(int) * 2);
-  yl_             = (int*)malloc(sizeof(int) * 2);
-  xh_             = (int*)malloc(sizeof(int) * 2);
-  yh_             = (int*)malloc(sizeof(int) * 2);
+  xl_ = (int*)malloc(sizeof(int) * 2);
+  yl_ = (int*)malloc(sizeof(int) * 2);
+  xh_ = (int*)malloc(sizeof(int) * 2);
+  yh_ = (int*)malloc(sizeof(int) * 2);
 
-  numProps_       = 0;
+  numProps_ = 0;
   propsAllocated_ = 2;
-  propNames_      = (char**)malloc(sizeof(char*) * 2);
-  propValues_     = (char**)malloc(sizeof(char*) * 2);
-  propDValues_    = (double*)malloc(sizeof(double) * 2);
-  propTypes_      = (char*)malloc(sizeof(char) * 2);
+  propNames_ = (char**)malloc(sizeof(char*) * 2);
+  propValues_ = (char**)malloc(sizeof(char*) * 2);
+  propDValues_ = (double*)malloc(sizeof(double) * 2);
+  propTypes_ = (char*)malloc(sizeof(char) * 2);
 }
 
 defiGroup::~defiGroup() { Destroy(); }
@@ -77,9 +77,9 @@ void defiGroup::Destroy() {
   if (region_) {
     free(region_);
   }
-  name_         = 0;
-  nameLength_   = 0;
-  region_       = 0;
+  name_ = 0;
+  nameLength_ = 0;
+  region_ = 0;
   regionLength_ = 0;
 
   clear();
@@ -96,9 +96,9 @@ void defiGroup::Destroy() {
 void defiGroup::clear() {
   int i;
   hasRegionName_ = 0;
-  hasPerim_      = 0;
-  hasMaxX_       = 0;
-  hasMaxY_       = 0;
+  hasPerim_ = 0;
+  hasMaxX_ = 0;
+  hasMaxY_ = 0;
   for (i = 0; i < numProps_; i++) {
     free(propNames_[i]);
     free(propValues_[i]);
@@ -115,7 +115,7 @@ void defiGroup::setup(const char* name) {
       free(name_);
     }
     nameLength_ = len;
-    name_       = (char*)malloc(len);
+    name_ = (char*)malloc(len);
   }
   strcpy(name_, defData->DEFCASE(name));
   clear();
@@ -124,12 +124,12 @@ void defiGroup::setup(const char* name) {
 void defiGroup::addRegionRect(int xl, int yl, int xh, int yh) {
   int i;
   if (numRects_ == rectsAllocated_) {
-    int  max = numRects_ * 2;
+    int max = numRects_ * 2;
     int* nxl = (int*)malloc(sizeof(int) * max);
     int* nyl = (int*)malloc(sizeof(int) * max);
     int* nxh = (int*)malloc(sizeof(int) * max);
     int* nyh = (int*)malloc(sizeof(int) * max);
-    max      = numRects_;
+    max = numRects_;
     for (i = 0; i < max; i++) {
       nxl[i] = xl_[i];
       nyl[i] = yl_[i];
@@ -147,7 +147,7 @@ void defiGroup::addRegionRect(int xl, int yl, int xh, int yh) {
     rectsAllocated_ *= 2;
   }
 
-  i      = numRects_;
+  i = numRects_;
   xl_[i] = xl;
   yl_[i] = yl;
   xh_[i] = xh;
@@ -157,10 +157,10 @@ void defiGroup::addRegionRect(int xl, int yl, int xh, int yh) {
 
 void defiGroup::regionRects(int* size, int** xl, int** yl, int** xh, int** yh) const {
   *size = numRects_;
-  *xl   = xl_;
-  *yl   = yl_;
-  *xh   = xh_;
-  *yh   = yh_;
+  *xl = xl_;
+  *yl = yl_;
+  *xh = xh_;
+  *yh = yh_;
 }
 
 void defiGroup::setRegionName(const char* region) {
@@ -170,7 +170,7 @@ void defiGroup::setRegionName(const char* region) {
       free(region_);
     }
     regionLength_ = len;
-    region_       = (char*)malloc(len);
+    region_ = (char*)malloc(len);
   }
   strcpy(region_, defData->DEFCASE(region));
   hasRegionName_ = 1;
@@ -178,27 +178,27 @@ void defiGroup::setRegionName(const char* region) {
 
 void defiGroup::setMaxX(int x) {
   hasMaxX_ = 1;
-  maxX_    = x;
+  maxX_ = x;
 }
 
 void defiGroup::setMaxY(int y) {
   hasMaxY_ = 1;
-  maxY_    = y;
+  maxY_ = y;
 }
 
 void defiGroup::setPerim(int p) {
   hasPerim_ = 1;
-  perim_    = p;
+  perim_ = p;
 }
 
 void defiGroup::addProperty(const char* name, const char* value, const char type) {
   int len;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -215,30 +215,30 @@ void defiGroup::addProperty(const char* name, const char* value, const char type
     free((char*)(propValues_));
     free((char*)(propDValues_));
     free((char*)(propTypes_));
-    propNames_   = nn;
-    propValues_  = nv;
+    propNames_ = nn;
+    propValues_ = nv;
     propDValues_ = nd;
-    propTypes_   = nt;
+    propTypes_ = nt;
   }
-  len                   = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProps_] = (char*)malloc(len);
   strcpy(propNames_[numProps_], defData->DEFCASE(name));
-  len                    = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProps_] = (char*)malloc(len);
   strcpy(propValues_[numProps_], defData->DEFCASE(value));
   propDValues_[numProps_] = 0;
-  propTypes_[numProps_]   = type;
+  propTypes_[numProps_] = type;
   numProps_ += 1;
 }
 
 void defiGroup::addNumProperty(const char* name, const double d, const char* value, const char type) {
   int len;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -255,19 +255,19 @@ void defiGroup::addNumProperty(const char* name, const double d, const char* val
     free((char*)(propValues_));
     free((char*)(propDValues_));
     free((char*)(propTypes_));
-    propNames_   = nn;
-    propValues_  = nv;
+    propNames_ = nn;
+    propValues_ = nv;
     propDValues_ = nd;
-    propTypes_   = nt;
+    propTypes_ = nt;
   }
-  len                   = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProps_] = (char*)malloc(len);
   strcpy(propNames_[numProps_], defData->DEFCASE(name));
-  len                    = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProps_] = (char*)malloc(len);
   strcpy(propValues_[numProps_], defData->DEFCASE(value));
   propDValues_[numProps_] = d;
-  propTypes_[numProps_]   = type;
+  propTypes_[numProps_] = type;
   numProps_ += 1;
 }
 
@@ -276,10 +276,7 @@ int defiGroup::numProps() const { return numProps_; }
 const char* defiGroup::propName(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     defiError(0, 6050, msg, defData);
     return 0;
   }
@@ -289,10 +286,7 @@ const char* defiGroup::propName(int index) const {
 const char* defiGroup::propValue(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     defiError(0, 6050, msg, defData);
     return 0;
   }
@@ -302,10 +296,7 @@ const char* defiGroup::propValue(int index) const {
 double defiGroup::propNumber(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     defiError(0, 6050, msg, defData);
     return 0;
   }
@@ -315,10 +306,7 @@ double defiGroup::propNumber(int index) const {
 char defiGroup::propType(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     defiError(0, 6050, msg, defData);
     return 0;
   }
@@ -328,10 +316,7 @@ char defiGroup::propType(int index) const {
 int defiGroup::propIsNumber(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     defiError(0, 6050, msg, defData);
     return 0;
   }
@@ -341,10 +326,7 @@ int defiGroup::propIsNumber(int index) const {
 int defiGroup::propIsString(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d",
-            index,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-6050): The index number %d given for the GROUP PROPERTY is invalid.\nValid index is from 0 to %d", index, numProps_);
     defiError(0, 6050, msg, defData);
     return 0;
   }
@@ -381,11 +363,11 @@ void defiGroup::print(FILE* f) const {
   }
 
   if (hasRegionBox()) {
-    int  size = numRects_;
-    int* xl   = xl_;
-    int* yl   = yl_;
-    int* xh   = xh_;
-    int* yh   = yh_;
+    int size = numRects_;
+    int* xl = xl_;
+    int* yl = yl_;
+    int* xh = xh_;
+    int* yh = yh_;
     for (i = 0; i < size; i++) {
       fprintf(f, "  region box %d,%d %d,%d\n", xl[i], yl[i], xh[i], yh[i]);
     }

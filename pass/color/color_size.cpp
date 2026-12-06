@@ -43,9 +43,9 @@ constexpr size_t kActor_degree_cap = 4096;
 // neighbours whose union with `r` still fits under `cap` (0 = uncapped).
 // Deterministic tie-break on the smaller region id.
 [[nodiscard]] int best_partner(Region_graph& rg, int r, uint64_t cap) {
-  int      best     = NO_REGION;
+  int best = NO_REGION;
   uint64_t best_cut = 0;
-  uint64_t best_w   = 0;
+  uint64_t best_w = 0;
   for (const auto& [nb_raw, cut] : rg.neighbours(r)) {
     const int nb = rg.find(nb_raw);
     if (nb == r || !rg.alive(nb)) {
@@ -56,9 +56,9 @@ constexpr size_t kActor_degree_cap = 4096;
       continue;
     }
     if (best == NO_REGION || better_score(cut, w, best_cut, best_w) || (!better_score(best_cut, best_w, cut, w) && nb < best)) {
-      best     = nb;
+      best = nb;
       best_cut = cut;
-      best_w   = w;
+      best_w = w;
     }
   }
   return best;
@@ -131,7 +131,7 @@ void agglomerate_to_cap(Region_graph& rg, uint64_t cap, Size_window_stats& st) {
   // ~half-million mid-size bins (measured on XSCore) because adjacent under-cap
   // bins never re-acted.
   std::vector<char> done(rg.size(), 0);
-  bool              merged = true;
+  bool merged = true;
   while (merged) {
     merged = false;
     for (int r = 0; r < static_cast<int>(rg.size()); ++r) {
@@ -188,8 +188,8 @@ void agglomerate_to_cap(Region_graph& rg, uint64_t cap, Size_window_stats& st) {
 //
 // Returns one cluster id per member, dense from 0.
 [[nodiscard]] absl::flat_hash_map<hhds::Node_class, int> mffc_clusters(Region_graph& rg, int r) {
-  const auto&                                in_region = rg.members(r);
-  absl::flat_hash_set<hhds::Node_class>      member(in_region.begin(), in_region.end());
+  const auto& in_region = rg.members(r);
+  absl::flat_hash_set<hhds::Node_class> member(in_region.begin(), in_region.end());
   absl::flat_hash_map<hhds::Node_class, int> cluster;
 
   auto is_root = [&](const hhds::Node_class& n) {
@@ -251,10 +251,9 @@ void agglomerate_to_cap(Region_graph& rg, uint64_t cap, Size_window_stats& st) {
 // The guaranteed-terminating fallback (Kernighan'71-style): whatever the cone
 // structure, filling chunks in topological order always makes progress. The one
 // thing it cannot fix is a single node heavier than max.
-void topo_chunk(const std::vector<hhds::Node_class>& nodes, uint64_t max_ge, int& next_id,
-                absl::flat_hash_map<hhds::Node_class, int>& out) {
+void topo_chunk(const std::vector<hhds::Node_class>& nodes, uint64_t max_ge, int& next_id, absl::flat_hash_map<hhds::Node_class, int>& out) {
   uint64_t acc = 0;
-  int      id  = next_id++;
+  int id = next_id++;
   for (const auto& n : nodes) {  // members are already in forward_class order
     const uint64_t w = synthesis_ge_weight(n);
     // A WEIGHTLESS node never starts a new chunk. Pure wiring (a constant
@@ -267,17 +266,17 @@ void topo_chunk(const std::vector<hhds::Node_class>& nodes, uint64_t max_ge, int
     // discount is only valid while the two share a region -- see
     // graph/synthesis_cost.hpp and ColorSize.WideSraUsesNarrowSliceDemand).
     if (w != 0 && acc != 0 && acc + w > max_ge) {
-      id  = next_id++;
+      id = next_id++;
       acc = 0;
     }
-    out[n]  = id;
-    acc    += w;
+    out[n] = id;
+    acc += w;
   }
 }
 
 // Split every region over `max_ge`. Returns the new per-node ids (fresh space).
-void split_large(hhds::Graph* g, Region_graph& rg, uint64_t max_ge, absl::flat_hash_map<hhds::Node_class, int>& out, int& next_id,
-                 Size_window_stats& st, int name_weight) {
+void split_large(hhds::Graph* g, Region_graph& rg, uint64_t max_ge, absl::flat_hash_map<hhds::Node_class, int>& out, int& next_id, Size_window_stats& st,
+                 int name_weight) {
   if (max_ge == 0) {
     return;
   }
@@ -288,8 +287,8 @@ void split_large(hhds::Graph* g, Region_graph& rg, uint64_t max_ge, absl::flat_h
     ++st.splits;
 
     // 1. MFFC micro-clusters over this region's nodes.
-    const auto cl  = mffc_clusters(rg, r);
-    int        ncl = 0;
+    const auto cl = mffc_clusters(rg, r);
+    int ncl = 0;
     for (const auto& [n, c] : cl) {
       (void)n;
       ncl = std::max(ncl, c + 1);
@@ -303,7 +302,7 @@ void split_large(hhds::Graph* g, Region_graph& rg, uint64_t max_ge, absl::flat_h
     //    not size-bounded, so this is the case that fallback exists for.
     //    Everything else keeps its cone intact.
     Node2Id sub;
-    int     next_cluster = 1;
+    int next_cluster = 1;
     for (auto& b : bucket) {
       if (b.empty()) {
         continue;
@@ -320,10 +319,10 @@ void split_large(hhds::Graph* g, Region_graph& rg, uint64_t max_ge, absl::flat_h
         continue;
       }
       absl::flat_hash_map<hhds::Node_class, int> chopped;
-      int                                        chop_next = 0;
+      int chop_next = 0;
       topo_chunk(b, max_ge, chop_next, chopped);
-      const int base  = next_cluster;
-      next_cluster   += chop_next;
+      const int base = next_cluster;
+      next_cluster += chop_next;
       for (const auto& n : b) {
         sub[n] = base + chopped.at(n);
       }
@@ -342,7 +341,7 @@ void split_large(hhds::Graph* g, Region_graph& rg, uint64_t max_ge, absl::flat_h
     //    agglomerate_to_cap is "merge anything below the cap into its
     //    best-connected neighbour, so long as the union still fits" -- one
     //    actor pass; leftovers under min are folded by the outer merge_small.
-    Region_graph      rg_sub(g, sub, name_weight);
+    Region_graph rg_sub(g, sub, name_weight);
     Size_window_stats sub_st;
     agglomerate_to_cap(rg_sub, max_ge, sub_st);
 
@@ -363,9 +362,8 @@ void split_large(hhds::Graph* g, Region_graph& rg, uint64_t max_ge, absl::flat_h
 
 }  // namespace
 
-Node2Id apply_size_window(hhds::Graph* g, const Node2Id& node2id, uint64_t min_ge, uint64_t max_ge, Size_window_stats* st,
-                          int name_weight) {
-  Size_window_stats  local;
+Node2Id apply_size_window(hhds::Graph* g, const Node2Id& node2id, uint64_t min_ge, uint64_t max_ge, Size_window_stats* st, int name_weight) {
+  Size_window_stats local;
   Size_window_stats& s = st == nullptr ? local : *st;
 
   Region_graph rg(g, node2id, name_weight);
@@ -376,7 +374,7 @@ Node2Id apply_size_window(hhds::Graph* g, const Node2Id& node2id, uint64_t min_g
   // window satisfied at once; the other order would have to split, then re-merge,
   // then re-split.
   absl::flat_hash_map<hhds::Node_class, int> split_id;
-  int                                        next_split = 0;
+  int next_split = 0;
   split_large(g, rg, max_ge, split_id, next_split, s, name_weight);
 
   // When nothing was over max -- the common case, and every def on a design with
@@ -449,7 +447,7 @@ Node2Id apply_size_window(hhds::Graph* g, const Node2Id& node2id, uint64_t min_g
   // Final renumber: 1..k in forward_class first-encounter order. This is the
   // whole reason the engine owns the component split rather than leaving it to
   // apply_coloring's `continuous` -- deterministic ids the caller can pin.
-  Node2Id                       out;
+  Node2Id out;
   absl::flat_hash_map<int, int> region2color;
   out.reserve(node2id.size());
   for (auto n : g->body().nodes(hhds::Node_order::forward)) {

@@ -6,8 +6,8 @@
 #include "gtest/gtest.h"
 #include "pass/place/timing_circuit_fixture.hpp"
 
-namespace tc    = livehd::placement::timeclosure;
-namespace late  = livehd::placement::late;
+namespace tc = livehd::placement::timeclosure;
+namespace late = livehd::placement::late;
 namespace model = livehd::liberty::timing;
 namespace {
 std::string library_text(bool tied) {
@@ -19,25 +19,24 @@ cell_rise(scalar){values("5");}cell_fall(scalar){values(")"
 rise_transition(scalar){values("1");}fall_transition(scalar){values("1");}}}}})";
 }
 struct Circuit : livehd::placement::test_fixture::Timing_circuit {
-  tc::Gp_timing_settings                           settings;
-  livehd::physical::Parasitics                     rc;
-  livehd::physical::Pin_locations                  locations{
-                       {  "a",    {0, 0}},
-                       {"u:A", {1000, 0}},
-                       {"u:Y", {2000, 0}},
-                       {  "z", {3000, 0}}
+  tc::Gp_timing_settings settings;
+  livehd::physical::Parasitics rc;
+  livehd::physical::Pin_locations locations{
+      {  "a",    {0, 0}},
+      {"u:A", {1000, 0}},
+      {"u:Y", {2000, 0}},
+      {  "z", {3000, 0}}
   };
   Circuit(bool tied = false) : Timing_circuit(library_text(tied), "gp_session", {"a", "clk"}, {"z"}) {
     settings.models = library;
-    auto node       = cell("u", "BUF");
+    auto node = cell("u", "BUF");
     node.create_sink_pin("A").connect_driver(graph->get_input_pin("a"));
     graph->get_output_pin("z").connect_driver(node.create_driver_pin("Y"));
     settings.constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
-    settings.constraints.inputs["a"]    = {
+    settings.constraints.inputs["a"] = {
         {10, 10},
         { 1,  1},
-        std::nullopt,
-        "main"
+        std::nullopt, "main"
     };
     settings.constraints.outputs["z"] = {
         {100, 100},
@@ -45,7 +44,7 @@ struct Circuit : livehd::placement::test_fixture::Timing_circuit {
         "main"
     };
     settings.constraints.complete = true;
-    rc.nets                       = {
+    rc.nets = {
         {  "a", {{"a", 0}, {"u:A", 12}}, {{0, 1, 1000}}},
         {"u:Y", {{"u:Y", 0}, {"z", 14}}, {{0, 1, 1000}}}
     };
@@ -53,16 +52,15 @@ struct Circuit : livehd::placement::test_fixture::Timing_circuit {
   livehd::placement::Rc_policy policy() {
     return {
         {1000, 12, 1000, 12},
-        1000,
-        "analytic_test"
+        1000, "analytic_test"
     };
   }
 };
 }  // namespace
 TEST(GpTiming, NativeContinuousWeightsMatchReferenceAndReuseUnchangedGeometry) {
-  Circuit               c;
+  Circuit c;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const auto            first = session.update(c.rc, c.locations, 1, .5);
+  const auto first = session.update(c.rc, c.locations, 1, .5);
   EXPECT_FALSE(first.weights.pins.empty());
   EXPECT_GT(first.reference_period_ps.value(), 20);
   EXPECT_NEAR(first.reference_period_ps.value(), first.continuous_period_ps.value(), 1e-9);
@@ -75,28 +73,26 @@ TEST(GpTiming, NativeContinuousWeightsMatchReferenceAndReuseUnchangedGeometry) {
 
 TEST(GpTiming, CharacterizedBoundaryPolicyIsExplicitAndSharedByEveryTimingGate) {
   Circuit c;
-  auto    models = std::make_shared<model::Library>(*c.settings.models);
-  auto&   arc    = models->cells.at("BUF").pins.at("Y").arcs[0];
+  auto models = std::make_shared<model::Library>(*c.settings.models);
+  auto& arc = models->cells.at("BUF").pins.at("Y").arcs[0];
   for (unsigned t = 0; t < 2; ++t) {
     const double intercept = t == 0 ? 5 : 7;
-    arc.delay[t]           = model::Table{
-        model::Variable::output_load,
-        model::Variable::none,
-                  {0, 20},
-                  {},
-                  {intercept, intercept + 40}
+    arc.delay[t] = model::Table{
+        model::Variable::output_load, model::Variable::none, {0, 20},
+          {},
+          {intercept, intercept + 40}
     };
     arc.slew[t] = model::Table{model::Variable::none, model::Variable::none, {}, {}, {0}};
   }
-  c.settings.models                    = models;
+  c.settings.models = models;
   c.rc.nets[1].nodes[0].capacitance_ff = 2;
   tc::Gp_timing_session strict(*c.graph, c.settings, c.policy());
   EXPECT_THROW(strict.set_legal_reference(c.rc, true), std::invalid_argument);
   EXPECT_THROW(strict.update(c.rc, c.locations, 10, .05), std::invalid_argument);
   c.settings.driver.characterized_boundary = true;
   tc::Gp_timing_session boundary(*c.graph, c.settings, c.policy());
-  const double          reference = boundary.set_legal_reference(c.rc, true);
-  const auto            first     = boundary.update(c.rc, c.locations, 10, .05);
+  const double reference = boundary.set_legal_reference(c.rc, true);
+  const auto first = boundary.update(c.rc, c.locations, 10, .05);
   EXPECT_EQ(first.reference_period_ps, reference);
   EXPECT_NEAR(first.continuous_period_ps.value(), reference, 1e-8);
   EXPECT_FALSE(first.weights.pins.empty());
@@ -131,7 +127,7 @@ TEST(GpTiming, MissingConstraintCoverageAndUnrankedTimingCannotEnableForces) {
   c.settings.constraints.complete = true;
   c.settings.models.reset();
   EXPECT_THROW(tc::Gp_timing_session(*c.graph, c.settings, c.policy()), std::invalid_argument);
-  Circuit               ties(true);
+  Circuit ties(true);
   tc::Gp_timing_session tied(*ties.graph, ties.settings, ties.policy());
   EXPECT_THROW(tied.update(ties.rc, ties.locations, 1, .5), std::invalid_argument);
 }
@@ -144,10 +140,10 @@ TEST(GpTiming, ComparisonRejectionObserverCannotAcceptOrCommitTheProposedState) 
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy()), control(*c.graph, c.settings, c.policy());
   session.update(c.rc, c.locations, 1, .5);
   control.update(c.rc, c.locations, 1, .5);
-  auto moved             = c.locations;
+  auto moved = c.locations;
   moved.at("u:A").first += 1000;
-  unsigned   calls       = 0;
-  const auto observer    = [&](const tc::Gp_timing_rejection& rejected) {
+  unsigned calls = 0;
+  const auto observer = [&](const tc::Gp_timing_rejection& rejected) {
     ++calls;
     EXPECT_TRUE(rejected.reference.certified);
     EXPECT_TRUE(rejected.continuous.certified);
@@ -168,10 +164,10 @@ TEST(GpTiming, ComparisonRejectionObserverCannotAcceptOrCommitTheProposedState) 
 }
 
 TEST(GpTiming, UnavailableRankingIsObservedWithoutInventingAPassingRank) {
-  Circuit               c(true);
+  Circuit c(true);
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  unsigned              calls    = 0;
-  const auto            observer = [&](const tc::Gp_timing_rejection& rejected) {
+  unsigned calls = 0;
+  const auto observer = [&](const tc::Gp_timing_rejection& rejected) {
     ++calls;
     EXPECT_TRUE(rejected.comparison.numerical_gates_pass);
     EXPECT_FALSE(rejected.comparison.ranking_gates_pass);
@@ -189,13 +185,13 @@ TEST(GpTiming, OptInRecalibrationRetriesOnceAndRechecksTheOriginalGates) {
   c.settings.correction_max_age = 1000;
   c.settings.wire.max_pin_displacement_fraction.reset();
   c.settings.wire.branch_relative_displacement = false;
-  c.settings.recalibrate_on_mismatch           = true;
+  c.settings.recalibrate_on_mismatch = true;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const auto            first  = session.update(c.rc, c.locations, 1, .5);
-  auto                  moved  = c.locations;
-  moved.at("u:A").first       += 1000;
-  unsigned   calls             = 0;
-  const auto next              = session.update(c.rc, moved, 2, .5, [&](const auto& rejected) {
+  const auto first = session.update(c.rc, c.locations, 1, .5);
+  auto moved = c.locations;
+  moved.at("u:A").first += 1000;
+  unsigned calls = 0;
+  const auto next = session.update(c.rc, moved, 2, .5, [&](const auto& rejected) {
     ++calls;
     EXPECT_FALSE(rejected.comparison.numerical_gates_pass);
     EXPECT_TRUE(rejected.retry_planned);
@@ -215,7 +211,7 @@ TEST(GpTiming, RecalibrationCannotWaiveUnrankedTimingAndDoesNotAdvanceAFailedIte
   c.settings.recalibrate_on_mismatch = true;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
   std::vector<unsigned> attempts;
-  const auto            observer = [&](const auto& rejected) {
+  const auto observer = [&](const auto& rejected) {
     attempts.push_back(rejected.attempt);
     EXPECT_FALSE(rejected.comparison.ranking_gates_pass);
     EXPECT_EQ(rejected.retry_planned, rejected.attempt == 0);
@@ -232,19 +228,19 @@ TEST(GpTiming, ARecalibratedComparisonCannotWaiveTheHardPeriodGuardOrCommitARoll
   c.settings.correction_max_age = 1000;
   c.settings.wire.max_pin_displacement_fraction.reset();
   c.settings.wire.branch_relative_displacement = false;
-  c.settings.recalibrate_on_mismatch           = true;
-  c.settings.continuing_rollback               = true;
+  c.settings.recalibrate_on_mismatch = true;
+  c.settings.continuing_rollback = true;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const auto            first = session.update(c.rc, c.locations, 1, .5);
-  auto                  worse = c.rc;
+  const auto first = session.update(c.rc, c.locations, 1, .5);
+  auto worse = c.rc;
   for (auto& net : worse.nets) {
     for (auto& edge : net.edges) {
       edge.resistance_ohm *= 2;
     }
   }
-  auto moved             = c.locations;
+  auto moved = c.locations;
   moved.at("u:A").first += 1000;
-  const auto rejected    = session.update(worse, moved, 2, .5);
+  const auto rejected = session.update(worse, moved, 2, .5);
   EXPECT_TRUE(rejected.recalibrated_after_mismatch);
   EXPECT_TRUE(rejected.rollback);
   EXPECT_GT(rejected.reference_period_ps, first.reference_period_ps);
@@ -257,11 +253,11 @@ TEST(GpTiming, ARecalibratedComparisonCannotWaiveTheHardPeriodGuardOrCommitARoll
 
 TEST(GpTiming, ContinuingRegressionRetainsTimingHistoryAndSpendsIteration) {
   Circuit c;
-  c.settings.correction_max_age  = 1;
+  c.settings.correction_max_age = 1;
   c.settings.continuing_rollback = true;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const auto            accepted = session.update(c.rc, c.locations, 1, .5);
-  auto                  worse    = c.rc;
+  const auto accepted = session.update(c.rc, c.locations, 1, .5);
+  auto worse = c.rc;
   for (auto& net : worse.nets) {
     for (auto& edge : net.edges) {
       edge.resistance_ohm *= 2;
@@ -286,17 +282,17 @@ TEST(GpTiming, ContinuingRegressionRetainsTimingHistoryAndSpendsIteration) {
 
 TEST(GpTiming, DensityDefersBeforeTimingAndCannotRetainAnIncompatibleImprovement) {
   Circuit c;
-  c.settings.continuing_rollback      = true;
+  c.settings.continuing_rollback = true;
   c.settings.maximum_density_overflow = .1;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const auto            deferred = session.update(c.rc, c.locations, 1, .3);
+  const auto deferred = session.update(c.rc, c.locations, 1, .3);
   EXPECT_TRUE(deferred.deferred);
   EXPECT_FALSE(deferred.rollback);
   EXPECT_FALSE(deferred.reference_period_ps);
   EXPECT_TRUE(deferred.weights.pins.empty());
   EXPECT_THROW(session.update(c.rc, c.locations, 1, .05), std::invalid_argument);
   const auto accepted = session.update(c.rc, c.locations, 2, .08);
-  auto       better   = c.rc;
+  auto better = c.rc;
   for (auto& net : better.nets) {
     for (auto& edge : net.edges) {
       edge.resistance_ohm *= .5;
@@ -324,9 +320,9 @@ TEST(GpTiming, DensityBoundAbortAndValidationAreExplicit) {
   EXPECT_FALSE(session.update(c.rc, c.locations, 2, .05).rollback);
 }
 TEST(GpTiming, LegalOutputUsesFixedLegalReferenceRatherThanTheOverlappingGpGuard) {
-  Circuit               c;
+  Circuit c;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const auto            baseline = session.set_legal_reference(c.rc, true);
+  const auto baseline = session.set_legal_reference(c.rc, true);
   EXPECT_THROW(session.set_legal_reference(c.rc, true), std::invalid_argument);
   auto worse = c.rc;
   for (auto& net : worse.nets) {
@@ -349,7 +345,7 @@ TEST(GpTiming, LegalOutputUsesFixedLegalReferenceRatherThanTheOverlappingGpGuard
   EXPECT_EQ(session.check_legal_output(worse, true).reference_period_ps.value(), baseline);
 }
 TEST(GpTiming, LegalReferenceAndResponseCoverageCannotBeInventedAtDelivery) {
-  Circuit               c;
+  Circuit c;
   tc::Gp_timing_session missing(*c.graph, c.settings, c.policy());
   EXPECT_FALSE(missing.check_legal_output(c.rc, true).passed());
   EXPECT_THROW(missing.set_legal_reference(c.rc, false), std::invalid_argument);
@@ -367,13 +363,13 @@ TEST(GpTiming, BoundedDriverPolicyIsSharedByReferenceContinuousAndFinalGuards) {
   Circuit c;
   c.settings.driver.bounded_boundary = true;
   late::Waveform_session proxy(*c.graph, c.settings.models, c.settings.constraints);
-  const auto  observed = proxy.evaluate(&c.rc, nullptr, {.driver = c.settings.driver});
+  const auto observed = proxy.evaluate(&c.rc, nullptr, {.driver = c.settings.driver});
   EXPECT_TRUE(observed.bounded_boundary_policy);
   EXPECT_FALSE(observed.characterized_boundary_policy);
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const double          reference = session.set_legal_reference(c.rc, true);
-  const auto            first     = session.update(c.rc, c.locations, 10, .5);
-  const auto            next      = session.update(c.rc, c.locations, 20, .4);
+  const double reference = session.set_legal_reference(c.rc, true);
+  const auto first = session.update(c.rc, c.locations, 10, .5);
+  const auto next = session.update(c.rc, c.locations, 20, .4);
   EXPECT_EQ(first.reference_period_ps, next.reference_period_ps);
   EXPECT_EQ(next.decision, tc::Period_decision::within_noise);
   const auto legal = session.check_legal_output(c.rc, true);
@@ -391,12 +387,12 @@ TEST(GpTiming, FreshLegalizationWeightsDoNotChangeHistoryCalibrationOrResponseBu
   EXPECT_FALSE(original.weights.pins.empty());
   session.update(c.rc, c.locations, 10, .5);
   control.update(c.rc, c.locations, 10, .5);
-  auto displaced                             = c.rc;
+  auto displaced = c.rc;
   displaced.nets[1].nodes[1].capacitance_ff *= 2;
-  const auto fresh                           = session.legalization_weights(displaced);
+  const auto fresh = session.legalization_weights(displaced);
   EXPECT_GT(fresh.period_ps, original.period_ps);
   EXPECT_FALSE(session.check_legal_output(c.rc, true).response_interval_complete);
-  auto invalid                 = c.rc;
+  auto invalid = c.rc;
   invalid.nets[0].nodes[1].pin = "alien";
   EXPECT_THROW(session.legalization_weights(invalid), std::invalid_argument);
   const auto observed = session.update(c.rc, c.locations, 20, .4);
@@ -414,7 +410,7 @@ TEST(GpTiming, LegalizationPrioritiesAndObservationRequireFinalGuardAndBoundedCo
   Circuit c;
   c.settings.legalize_observe = true;
   EXPECT_THROW(c.settings.validate(), std::invalid_argument);
-  c.settings.legalize_observe          = false;
+  c.settings.legalize_observe = false;
   c.settings.legalization.displacement = 9;
   EXPECT_THROW(c.settings.validate(), std::invalid_argument);
   c.settings.legal_output_guard = true;
@@ -426,11 +422,11 @@ TEST(GpTiming, LegalizationPrioritiesAndObservationRequireFinalGuardAndBoundedCo
 }
 
 TEST(GpTiming, PhysicalPreparationFailureDoesNotCommitTimingPolicyOrSpentIteration) {
-  Circuit               c;
+  Circuit c;
   tc::Gp_timing_session actual(*c.graph, c.settings, c.policy()), control(*c.graph, c.settings, c.policy());
   actual.update(c.rc, c.locations, 1, .05);
   control.update(c.rc, c.locations, 1, .05);
-  unsigned   calls  = 0;
+  unsigned calls = 0;
   const auto reject = [&](const late::Result& timing, const tc::Pin_weights& weights) {
     ++calls;
     EXPECT_TRUE(timing.certified);
@@ -451,12 +447,12 @@ TEST(GpTiming, PhysicalPreparationFailureDoesNotCommitTimingPolicyOrSpentIterati
 }
 TEST(GpTiming, PreparationIsSkippedForDeferredOrRolledBackFrames) {
   Circuit c;
-  c.settings.correction_max_age       = 1;
+  c.settings.correction_max_age = 1;
   c.settings.maximum_density_overflow = .1;
-  c.settings.continuing_rollback      = true;
+  c.settings.continuing_rollback = true;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  unsigned              calls   = 0;
-  const auto            prepare = [&](const late::Result&, const tc::Pin_weights&) { ++calls; };
+  unsigned calls = 0;
+  const auto prepare = [&](const late::Result&, const tc::Pin_weights&) { ++calls; };
   EXPECT_TRUE(session.update(c.rc, c.locations, 1, .2, {}, prepare).deferred);
   EXPECT_EQ(calls, 0u);
   EXPECT_FALSE(session.update(c.rc, c.locations, 2, .05, {}, prepare).rollback);
@@ -477,10 +473,10 @@ TEST(GpTiming, PreparationIsSkippedForDeferredOrRolledBackFrames) {
 
 TEST(GpTiming, StartupHintDoesNotAdvanceFeedbackHistoryOrGuard) {
   Circuit c;
-  c.settings.startup_coefficient     = .025;
+  c.settings.startup_coefficient = .025;
   c.settings.startup_average_wire_um = 0;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const auto            initial = session.startup_weights(c.rc);
+  const auto initial = session.startup_weights(c.rc);
   EXPECT_TRUE(initial.supported);
   EXPECT_GT(initial.selected, 0u);
   EXPECT_FALSE(initial.weights.pins.empty());
@@ -495,12 +491,12 @@ TEST(GpTiming, StartupHintDoesNotAdvanceFeedbackHistoryOrGuard) {
 
 TEST(GpTiming, UnsupportedStartupAppliesNoWeightsAndCannotWaiveLaterCoverage) {
   Circuit c;
-  auto    models = std::make_shared<model::Library>(*c.settings.models);
+  auto models = std::make_shared<model::Library>(*c.settings.models);
   models->cells.at("BUF").pins.at("Y").arcs[0].delay[1].reset();
-  c.settings.models              = models;
+  c.settings.models = models;
   c.settings.startup_coefficient = .025;
   tc::Gp_timing_session session(*c.graph, c.settings, c.policy());
-  const auto            hint = session.startup_weights(c.rc);
+  const auto hint = session.startup_weights(c.rc);
   EXPECT_FALSE(hint.supported);
   EXPECT_TRUE(hint.weights.pins.empty());
   EXPECT_FALSE(hint.reason.empty());

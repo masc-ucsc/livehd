@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Assignment-target lowering (todo/ 2s subtask B). Targets decompose the
 // yosys-slang LValue::analyze way - variable, element/range select (through
@@ -36,8 +36,8 @@ const slang::ast::Expression& pattern_lvalue_target(const slang::ast::Expression
 // reads a sibling must be emitted after that sibling's driver; otherwise the
 // early read of a `mut` leaf resolves to nil before the later store exists.
 struct Self_field_read_collector : public slang::ast::ASTVisitor<Self_field_read_collector, slang::ast::VisitFlags::AllGood> {
-  const slang::ast::ValueSymbol*    target = nullptr;
-  absl::flat_hash_set<std::string>* reads  = nullptr;
+  const slang::ast::ValueSymbol* target = nullptr;
+  absl::flat_hash_set<std::string>* reads = nullptr;
 
   void handle(const slang::ast::MemberAccessExpression& ma) {
     const slang::ast::Expression* cur = &ma;
@@ -76,17 +76,16 @@ public:
       b_.pop_stmts();
     }
   }
-  If_in_range(const If_in_range&)            = delete;
+  If_in_range(const If_in_range&) = delete;
   If_in_range& operator=(const If_in_range&) = delete;
 
 private:
   Lnast_builder& b_;
-  bool           open_;
+  bool open_;
 };
 
 // `bounds` of `v` mapped through `bias + sign * v` (sign = +1 or -1).
-std::optional<std::pair<int64_t, int64_t>> affine_bounds(const std::optional<std::pair<int64_t, int64_t>>& bounds, int64_t bias,
-                                                         int sign) {
+std::optional<std::pair<int64_t, int64_t>> affine_bounds(const std::optional<std::pair<int64_t, int64_t>>& bounds, int64_t bias, int sign) {
   if (!bounds) {
     return std::nullopt;
   }
@@ -96,8 +95,7 @@ std::optional<std::pair<int64_t, int64_t>> affine_bounds(const std::optional<std
 // `bounds` scaled by a positive `stride` (nullopt on overflow).
 std::optional<std::pair<int64_t, int64_t>> scaled_bounds(const std::optional<std::pair<int64_t, int64_t>>& bounds, int64_t stride) {
   std::pair<int64_t, int64_t> out;
-  if (!bounds || __builtin_mul_overflow(bounds->first, stride, &out.first)
-      || __builtin_mul_overflow(bounds->second, stride, &out.second)) {
+  if (!bounds || __builtin_mul_overflow(bounds->first, stride, &out.first) || __builtin_mul_overflow(bounds->second, stride, &out.second)) {
     return std::nullopt;
   }
   return out;
@@ -111,14 +109,13 @@ std::optional<std::pair<int64_t, int64_t>> scaled_bounds(const std::optional<std
 // type range).
 std::optional<std::pair<int64_t, int64_t>> Slang_context::selector_bounds(const slang::ast::Expression& e) {
   using slang::ast::BinaryOperator;
-  using Bounds    = std::pair<__int128, __int128>;
+  using Bounds = std::pair<__int128, __int128>;
   const auto bits = static_cast<int64_t>(e.type->getBitWidth());
   if (!e.type->isIntegral() || bits <= 0 || bits >= 62) {
     return std::nullopt;
   }
-  const Bounds full = e.type->isSigned() ? Bounds{-(__int128{1} << (bits - 1)), (__int128{1} << (bits - 1)) - 1}
-                                         : Bounds{0, (__int128{1} << bits) - 1};
-  const auto   sub  = [&](const slang::ast::Expression& x) -> std::optional<Bounds> {
+  const Bounds full = e.type->isSigned() ? Bounds{-(__int128{1} << (bits - 1)), (__int128{1} << (bits - 1)) - 1} : Bounds{0, (__int128{1} << bits) - 1};
+  const auto sub = [&](const slang::ast::Expression& x) -> std::optional<Bounds> {
     if (auto b = selector_bounds(x)) {
       return Bounds{b->first, b->second};
     }
@@ -132,8 +129,8 @@ std::optional<std::pair<int64_t, int64_t>> Slang_context::selector_bounds(const 
       case ExpressionKind::Conversion   : return sub(e.as<slang::ast::ConversionExpression>().operand());
       case ExpressionKind::ConditionalOp: {
         const auto& ce = e.as<slang::ast::ConditionalExpression>();
-        const auto  l  = sub(ce.left());
-        const auto  r  = sub(ce.right());
+        const auto l = sub(ce.left());
+        const auto r = sub(ce.right());
         if (!l || !r) {
           return std::nullopt;
         }
@@ -144,7 +141,7 @@ std::optional<std::pair<int64_t, int64_t>> Slang_context::selector_bounds(const 
         Bounds acc{0, 0};
         for (const auto* op : e.as<slang::ast::ConcatenationExpression>().operands()) {
           const auto w = static_cast<int64_t>(op->type->getBitWidth());
-          auto       b = sub(*op);
+          auto b = sub(*op);
           if (!b || b->first < 0) {
             b = Bounds{0, (__int128{1} << w) - 1};
           }
@@ -154,8 +151,8 @@ std::optional<std::pair<int64_t, int64_t>> Slang_context::selector_bounds(const 
       }
       case ExpressionKind::BinaryOp: {
         const auto& bo = e.as<slang::ast::BinaryExpression>();
-        const auto  l  = sub(bo.left());
-        const auto  r  = sub(bo.right());
+        const auto l = sub(bo.left());
+        const auto r = sub(bo.right());
         if (!l || !r) {
           return std::nullopt;
         }
@@ -196,9 +193,7 @@ void Slang_context::note_write(const slang::ast::Symbol& sym, bool nonblocking, 
   auto [it, inserted] = proc_assign_style_.try_emplace(&sym, nonblocking);
   if (!inserted && it->second != nonblocking) {
     // yosys-slang's per-variable per-process style rule (procedural.cc).
-    emit_error(slang::SourceRange(loc, loc),
-               nonblocking ? "nonblocking-after-blocking" : "blocking-after-nonblocking",
-               "type",
+    emit_error(slang::SourceRange(loc, loc), nonblocking ? "nonblocking-after-blocking" : "blocking-after-nonblocking", "type",
                std::string("variable '") + std::string(sym.name) + "' mixes blocking and non-blocking assignments",
                "use one assignment style per variable per process");
   }
@@ -209,10 +204,7 @@ void Slang_context::note_write(const slang::ast::Symbol& sym, bool nonblocking, 
 
 void Slang_context::lower_assign(const slang::ast::AssignmentExpression& expr) {
   if (expr.timingControl != nullptr) {
-    emit_warning(expr.timingControl->sourceRange,
-                 "intra-assign-timing",
-                 "unsupported",
-                 "intra-assignment timing control is ignored (synthesis semantics)");
+    emit_warning(expr.timingControl->sourceRange, "intra-assign-timing", "unsupported", "intra-assignment timing control is ignored (synthesis semantics)");
   }
 
   const auto& lhs = expr.left();
@@ -279,16 +271,10 @@ bool Slang_context::is_zero_fill_pattern(const slang::ast::Expression& raw) {
 
   std::span<const slang::ast::Expression* const> elems;
   switch (expr->kind) {
-    case ExpressionKind::SimpleAssignmentPattern:
-      elems = expr->as<slang::ast::SimpleAssignmentPatternExpression>().elements();
-      break;
-    case ExpressionKind::StructuredAssignmentPattern:
-      elems = expr->as<slang::ast::StructuredAssignmentPatternExpression>().elements();
-      break;
-    case ExpressionKind::ReplicatedAssignmentPattern:
-      elems = expr->as<slang::ast::ReplicatedAssignmentPatternExpression>().elements();
-      break;
-    default: return false;  // plain scalar zero already follows the normal path
+    case ExpressionKind::SimpleAssignmentPattern    : elems = expr->as<slang::ast::SimpleAssignmentPatternExpression>().elements(); break;
+    case ExpressionKind::StructuredAssignmentPattern: elems = expr->as<slang::ast::StructuredAssignmentPatternExpression>().elements(); break;
+    case ExpressionKind::ReplicatedAssignmentPattern: elems = expr->as<slang::ast::ReplicatedAssignmentPatternExpression>().elements(); break;
+    default                                         : return false;  // plain scalar zero already follows the normal path
   }
   if (elems.empty()) {
     return false;
@@ -316,8 +302,8 @@ bool Slang_context::lower_unpacked_zero_fill(const slang::ast::Expression& raw_l
   }
 
   std::vector<const slang::ast::Expression*> sels;
-  const slang::ast::Expression*              base  = lhs;
-  bool                                       whole = false;
+  const slang::ast::Expression* base = lhs;
+  bool whole = false;
   if (lhs->kind == ExpressionKind::ElementSelect) {
     base = peel_unpacked_chain(*lhs, sels);
   } else if (lhs->kind == ExpressionKind::NamedValue || lhs->kind == ExpressionKind::HierarchicalValue) {
@@ -327,11 +313,11 @@ bool Slang_context::lower_unpacked_zero_fill(const slang::ast::Expression& raw_l
     // one-dimensional unpacked array. Accept only a full-range slice here;
     // partial aggregate slices need their own index-order lowering.
     const auto& rs = lhs->as<slang::ast::RangeSelectExpression>();
-    base           = &rs.value();
+    base = &rs.value();
     const auto* bs = resolve_base_symbol(*base);
-    auto        mi = bs == nullptr ? mem_info_.end() : mem_info_.find(bs);
-    auto        l  = try_eval_int(rs.left());
-    auto        r  = try_eval_int(rs.right());
+    auto mi = bs == nullptr ? mem_info_.end() : mem_info_.find(bs);
+    auto l = try_eval_int(rs.left());
+    auto r = try_eval_int(rs.right());
     if (mi == mem_info_.end() || mi->second.rank() != 1 || !l || !r) {
       return false;
     }
@@ -346,11 +332,11 @@ bool Slang_context::lower_unpacked_zero_fill(const slang::ast::Expression& raw_l
   }
 
   const auto* base_sym = resolve_base_symbol(*base);
-  auto        mit      = base_sym == nullptr ? mem_info_.end() : mem_info_.find(base_sym);
+  auto mit = base_sym == nullptr ? mem_info_.end() : mem_info_.find(base_sym);
   if (mit == mem_info_.end()) {
     return false;
   }
-  const auto mi   = mit->second;  // builder calls below may rehash mem_info_
+  const auto mi = mit->second;  // builder calls below may rehash mem_info_
   const auto rank = mi.rank();
   if ((!whole && sels.empty()) || sels.size() > rank) {
     return false;
@@ -379,11 +365,8 @@ bool Slang_context::lower_unpacked_zero_fill(const slang::ast::Expression& raw_l
     suffix_count = mi.size;
   }
   if (suffix_count <= 0 || suffix_count > options_.unroll_limit) {
-    emit_error(
-        lhs->sourceRange,
-        "unroll-limit",
-        "comptime",
-        std::format("zero-fill expansion needs {} element stores, exceeding the limit of {}", suffix_count, options_.unroll_limit));
+    emit_error(lhs->sourceRange, "unroll-limit", "comptime",
+               std::format("zero-fill expansion needs {} element stores, exceeding the limit of {}", suffix_count, options_.unroll_limit));
     return true;
   }
 
@@ -397,7 +380,7 @@ bool Slang_context::lower_unpacked_zero_fill(const slang::ast::Expression& raw_l
   }
 
   const auto name = write_target_of(*base_sym);
-  auto&      ln   = *builder_.lnast;
+  auto& ln = *builder_.lnast;
   emit_if_in_range(addr, [&]() {
     for (int64_t off = 0; off < suffix_count; ++off) {
       std::string idx = addr.index;
@@ -508,18 +491,18 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
   // `logic [W-1:0] d [N]; d = q; d[i] = x; q <= d;` updates N-1-i after a
   // Slang -> Pyrope round trip.
   if (!lmi.is_tuple) {
-    const int  total_bits   = static_cast<int>(lmi.size * lmi.elem_bits);
-    const bool lhs_flat     = flat_port_syms_.contains(&lsym);
-    const bool rhs_flat     = flat_port_syms_.contains(&rsym);
+    const int total_bits = static_cast<int>(lmi.size * lmi.elem_bits);
+    const bool lhs_flat = flat_port_syms_.contains(&lsym);
+    const bool rhs_flat = flat_port_syms_.contains(&rsym);
     const bool lhs_reversed = !lhs_flat && !lmi.descending;
     const bool rhs_reversed = !rhs_flat && !rmi.descending;
-    auto       packed_rhs   = to_pattern(read_symbol(rsym, rhs->sourceRange), total_bits, false);
+    auto packed_rhs = to_pattern(read_symbol(rsym, rhs->sourceRange), total_bits, false);
 
     if (lhs_reversed != rhs_reversed) {
       std::string reordered;
       for (int64_t dst = 0; dst < lmi.size; ++dst) {
-        const int64_t src  = lmi.size - 1 - dst;
-        auto          lane = extract_field(packed_rhs, src * lmi.elem_bits, lmi.elem_bits);
+        const int64_t src = lmi.size - 1 - dst;
+        auto lane = extract_field(packed_rhs, src * lmi.elem_bits, lmi.elem_bits);
         if (dst != 0) {
           lane = builder_.create_shl_stmts(lane, std::to_string(dst * lmi.elem_bits));
         }
@@ -561,8 +544,8 @@ bool Slang_context::lower_unpacked_whole_copy(const slang::ast::Expression& raw_
   for (int64_t idx = 0; idx < lmi.size; ++idx) {
     const auto index = std::to_string(idx);
     for (const auto& field : lmi.fields) {
-      const auto lane  = lmi.descending ? idx : lmi.size - 1 - idx;
-      auto       value = extract_field(packed_rhs, lane * lmi.elem_bits + field.off, field.bits);
+      const auto lane = lmi.descending ? idx : lmi.size - 1 - idx;
+      auto value = extract_field(packed_rhs, lane * lmi.elem_bits + field.off, field.bits);
       emit_field_store(lname, index, field.name, value);
     }
   }
@@ -586,12 +569,12 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
     // rvalue side already reads both alike).
     case ExpressionKind::NamedValue       :
     case ExpressionKind::HierarchicalValue: {
-      const auto& nv  = lhs.as<slang::ast::ValueExpressionBase>();
+      const auto& nv = lhs.as<slang::ast::ValueExpressionBase>();
       const auto& sym = interface_signal(nv.symbol);
       if (!declared_.contains(&sym) && !input_syms_.contains(&sym)) {
         declare_value_symbol(sym, /*force_reg=*/false);
       }
-      auto name  = lname_of(sym);
+      auto name = lname_of(sym);
       // A partially-registered var writes its FLOP from an edge process while
       // reads (including `rhs`) resolve to the combinational composite, so the
       // two names differ and the hold shortcut below must not fire on them.
@@ -606,9 +589,7 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
         } else {
           // Never fall through to the flat store: that would drive the READ-ONLY
           // packed view and silently lose the write to every bit flop.
-          emit_unsupported(lhs.sourceRange,
-                           "unsupported-bit-clock-write",
-                           "independently clocked vector bits require a packed destination");
+          emit_unsupported(lhs.sourceRange, "unsupported-bit-clock-write", "independently clocked vector bits require a packed destination");
         }
         return;
       }
@@ -650,12 +631,12 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
     case ExpressionKind::Concatenation: {
       // {a, b} = rhs: first operand gets the MSBs.
       const auto& concat = lhs.as<slang::ast::ConcatenationExpression>();
-      auto        ops    = concat.operands();
-      int64_t     offset = 0;
+      auto ops = concat.operands();
+      int64_t offset = 0;
       // walk LSB-first (reverse source order)
       for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
-        const auto& e  = **it;
-        auto        oi = tinfo(*e.type);
+        const auto& e = **it;
+        auto oi = tinfo(*e.type);
         std::string part;
         if (offset == 0) {
           part = trunc_to(rhs, oi.bits);
@@ -673,8 +654,8 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
 
     case ExpressionKind::ElementSelect:
     case ExpressionKind::RangeSelect  : {
-      const auto& base    = lhs.kind == ExpressionKind::ElementSelect ? lhs.as<slang::ast::ElementSelectExpression>().value()
-                                                                      : lhs.as<slang::ast::RangeSelectExpression>().value();
+      const auto& base = lhs.kind == ExpressionKind::ElementSelect ? lhs.as<slang::ast::ElementSelectExpression>().value()
+                                                                   : lhs.as<slang::ast::RangeSelectExpression>().value();
       const auto& base_ty = base.type->getCanonicalType();
 
       // An element/range select on an unpacked array is a memory/flat-port
@@ -688,11 +669,9 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
       // whole-ELEMENT write routes to the memory write path even though the base
       // is a packed array. Only a single-element select (`regs[idx]`, not a
       // sub-bit/range select of an element) — those keep the bit-slice RMW path.
-      if (lhs.kind == ExpressionKind::ElementSelect && base.kind != ExpressionKind::ElementSelect
-          && base.kind != ExpressionKind::RangeSelect) {
+      if (lhs.kind == ExpressionKind::ElementSelect && base.kind != ExpressionKind::ElementSelect && base.kind != ExpressionKind::RangeSelect) {
         const auto* base_sym = resolve_base_symbol(base);
-        if (base_sym != nullptr && !flat_port_syms_.contains(base_sym) && mem_info_.contains(base_sym)
-            && packed_mem_regs_.contains(base_sym)) {
+        if (base_sym != nullptr && !flat_port_syms_.contains(base_sym) && mem_info_.contains(base_sym) && packed_mem_regs_.contains(base_sym)) {
           lower_unpacked_write(lhs, rhs);
           return;
         }
@@ -724,12 +703,11 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
         if (!base.type->isIntegral() || !base.type->hasFixedRange()) {
           return std::nullopt;
         }
-        const int64_t stride
-            = base_ty.isPackedArray() ? static_cast<int64_t>(base_ty.getArrayElementType()->getBitWidth()) : int64_t{1};
+        const int64_t stride = base_ty.isPackedArray() ? static_cast<int64_t>(base_ty.getArrayElementType()->getBitWidth()) : int64_t{1};
         if (stride <= 0) {
           return std::nullopt;
         }
-        const auto    rng  = base.type->getFixedRange();
+        const auto rng = base.type->getFixedRange();
         const int64_t nsel = sel_bits / stride;  // selected ELEMENTS (1 for an element select)
         if (lhs.kind == ExpressionKind::ElementSelect) {
           auto ci = try_eval_int(lhs.as<slang::ast::ElementSelectExpression>().selector());
@@ -738,8 +716,8 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
           }
           return (rng.isDescending() ? (*ci - rng.lower()) : (rng.upper() - *ci)) * stride;
         }
-        const auto& rs   = lhs.as<slang::ast::RangeSelectExpression>();
-        const auto  kind = rs.getSelectionKind();
+        const auto& rs = lhs.as<slang::ast::RangeSelectExpression>();
+        const auto kind = rs.getSelectionKind();
         if (kind == slang::ast::RangeSelectionKind::Simple) {
           auto l = try_eval_int(rs.left());
           auto r = try_eval_int(rs.right());
@@ -775,15 +753,12 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
             if (auto it = struct_var_info_.find(&bsym); it != struct_var_info_.end()) {
               const auto* f = find_struct_field(it->second, field.name);
               if (f != nullptr && !it->second.is_tuple && base.type->isIntegral() && base.type->hasFixedRange()) {
-                auto                   ti = tinfo(*lhs.type);
+                auto ti = tinfo(*lhs.type);
                 std::optional<int64_t> lo = const_lane_lo(ti.bits);
                 if (lo && *lo >= 0 && *lo + ti.bits <= f->bits) {
                   auto val = to_pattern(to_int_value(rhs), ti.bits, ti.is_signed);
                   note_write(bsym, current_assign_nonblocking_, lhs.sourceRange.start());
-                  builder_.create_set_mask_stmts(absl::StrCat(lname_of(bsym), ".", f->name),
-                                                 val,
-                                                 std::to_string(*lo),
-                                                 std::to_string(*lo + ti.bits));
+                  builder_.create_set_mask_stmts(absl::StrCat(lname_of(bsym), ".", f->name), val, std::to_string(*lo), std::to_string(*lo + ti.bits));
                   return;
                 }
               }
@@ -805,9 +780,9 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
             declare_value_symbol(bsym, /*force_reg=*/false);
           }
           if (auto it = struct_var_info_.find(&bsym); it != struct_var_info_.end() && !it->second.is_tuple) {
-            auto                   ti    = tinfo(*lhs.type);
-            const int64_t          width = ti.bits;
-            std::optional<int64_t> lo    = const_lane_lo(width);
+            auto ti = tinfo(*lhs.type);
+            const int64_t width = ti.bits;
+            std::optional<int64_t> lo = const_lane_lo(width);
             if (lo && *lo >= 0 && width > 0) {
               const int64_t hi = *lo + width - 1;
               note_write(bsym, current_assign_nonblocking_, lhs.sourceRange.start());
@@ -818,9 +793,9 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
                 if (ov_lo > ov_hi) {
                   continue;  // field outside the written slice
                 }
-                const int   ov_bits = static_cast<int>(ov_hi - ov_lo + 1);
-                std::string part  = ov_lo == *lo ? val : to_int_value(builder_.create_sra_stmts(val, std::to_string(ov_lo - *lo)));
-                part              = to_pattern(part, ov_bits, false);
+                const int ov_bits = static_cast<int>(ov_hi - ov_lo + 1);
+                std::string part = ov_lo == *lo ? val : to_int_value(builder_.create_sra_stmts(val, std::to_string(ov_lo - *lo)));
+                part = to_pattern(part, ov_bits, false);
                 if (width > ov_bits) {
                   // The field takes the LOW ov_bits of its shifted piece (1800 11.5.1): state that
                   // precision boundary (as emit_packed_rmw does) so the ov_bits wide set_mask lane
@@ -828,10 +803,7 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
                   part = trunc_to(part, ov_bits);
                 }
                 const int64_t rel = ov_lo - f.off;  // LSB position within the field leaf
-                builder_.create_set_mask_stmts(absl::StrCat(lname_of(bsym), ".", f.name),
-                                               part,
-                                               std::to_string(rel),
-                                               std::to_string(rel + ov_bits));
+                builder_.create_set_mask_stmts(absl::StrCat(lname_of(bsym), ".", f.name), part, std::to_string(rel), std::to_string(rel + ov_bits));
               }
               return;
             }
@@ -867,12 +839,12 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
       // nested-lvalue diagnostic (resolve_packed_lvalue rejects a memory base).
       if (ma.value().kind == ExpressionKind::ElementSelect) {
         std::vector<const slang::ast::Expression*> sels;
-        const auto&                                mbase    = *peel_unpacked_chain(ma.value(), sels);
-        const auto*                                base_sym = resolve_base_symbol(mbase);
+        const auto& mbase = *peel_unpacked_chain(ma.value(), sels);
+        const auto* base_sym = resolve_base_symbol(mbase);
         if (base_sym != nullptr && !flat_port_syms_.contains(base_sym)) {
           auto mit = mem_info_.find(base_sym);
           if (mit != mem_info_.end() && mit->second.is_tuple && sels.size() == mit->second.rank()) {
-            const auto  mi    = mit->second;  // a COPY: lowering a selector can rehash mem_info_
+            const auto mi = mit->second;  // a COPY: lowering a selector can rehash mem_info_
             const auto& field = ma.member.as<slang::ast::FieldSymbol>();
             if (const auto* f = find_tuple_field(mi, field.name)) {
               const auto addr = build_unpacked_address(mi, sels);
@@ -927,10 +899,8 @@ void Slang_context::assign_to(const slang::ast::Expression& lhs, const std::stri
       return;
 
     default:
-      emit_unsupported(lhs.sourceRange,
-                       "unsupported-lhs",
-                       std::string("assignment-target kind '") + std::string(slang::ast::toString(lhs.kind))
-                           + "' is not supported by --reader slang yet");
+      emit_unsupported(lhs.sourceRange, "unsupported-lhs",
+                       std::string("assignment-target kind '") + std::string(slang::ast::toString(lhs.kind)) + "' is not supported by --reader slang yet");
   }
 }
 
@@ -961,11 +931,11 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
   // we need up front. (Same flat_hash_map rehash-invalidation class as the
   // tuple_slot_ref bug.)
   const bool is_tuple = it->second.is_tuple;
-  const auto fields   = it->second.fields;  // copy
-  auto       base     = lname_of(sym);
+  const auto fields = it->second.fields;  // copy
+  auto base = lname_of(sym);
   // Write field `f` of this struct: a wire struct is a real tuple (field-store
   // op, detuple-split); a mut struct is flat leaves.
-  auto       put      = [&](const std::string& field, const std::string& value) {
+  auto put = [&](const std::string& field, const std::string& value) {
     if (is_tuple) {
       emit_struct_field_set(base, field, value);
     } else {
@@ -984,9 +954,9 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
   // has already expanded into one per-field element, each re-bound at that
   // field's type. Write each leaf from its element directly.
   std::span<const slang::ast::Expression* const> elems;
-  bool                                           is_pattern = true;
+  bool is_pattern = true;
   switch (r->kind) {
-    case ExpressionKind::SimpleAssignmentPattern: elems = r->as<slang::ast::SimpleAssignmentPatternExpression>().elements(); break;
+    case ExpressionKind::SimpleAssignmentPattern    : elems = r->as<slang::ast::SimpleAssignmentPatternExpression>().elements(); break;
     case ExpressionKind::StructuredAssignmentPattern: {
       // One exception to "element[i] is field[i]": an `index:` key, which only a
       // packed-ARRAY pattern can carry and which slang orders ascending, not
@@ -1001,10 +971,8 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
       }
       break;
     }
-    case ExpressionKind::ReplicatedAssignmentPattern:
-      elems = r->as<slang::ast::ReplicatedAssignmentPatternExpression>().elements();
-      break;
-    default: is_pattern = false; break;
+    case ExpressionKind::ReplicatedAssignmentPattern: elems = r->as<slang::ast::ReplicatedAssignmentPatternExpression>().elements(); break;
+    default                                         : is_pattern = false; break;
   }
   if (is_pattern && elems.size() == fields.size()) {
     note_write(sym, current_assign_nonblocking_, rhs.sourceRange.start());
@@ -1020,12 +988,12 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
     // existing wire/cycle machinery rather than being silently broken here.
     if (proc_kind_ == Proc_kind::none) {
       std::vector<std::vector<size_t>> users(fields.size());
-      std::vector<size_t>              indegree(fields.size(), 0);
+      std::vector<size_t> indegree(fields.size(), 0);
       for (size_t i = 0; i < fields.size(); ++i) {
         absl::flat_hash_set<std::string> reads;
-        Self_field_read_collector        collector;
+        Self_field_read_collector collector;
         collector.target = &sym;
-        collector.reads  = &reads;
+        collector.reads = &reads;
         elems[i]->visit(collector);
         for (const auto& name : reads) {
           for (size_t j = 0; j < fields.size(); ++j) {
@@ -1070,7 +1038,7 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
       const auto& f = fields[i];
       // fit_wrap (not to_pattern): land each value in the leaf's declared
       // width/sign — a signed field must stay in its signed range.
-      auto        v = fit_wrap(to_int_value(lower_rvalue(*elems[i])), f.bits, f.is_signed);
+      auto v = fit_wrap(to_int_value(lower_rvalue(*elems[i])), f.bits, f.is_signed);
       put(f.name, v);
     }
     return true;
@@ -1097,8 +1065,8 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
         // (`ret = csr_sip_t'(mip)` with `mip : csr_mip_t` — the Conversion was
         // peeled above) must NOT read dest-named leaves off the source (they
         // do not exist); it falls through to the whole-value slice below.
-        const auto& of         = oit->second.fields;
-        bool        same_shape = of.size() == fields.size();
+        const auto& of = oit->second.fields;
+        bool same_shape = of.size() == fields.size();
         for (size_t i = 0; same_shape && i < fields.size(); ++i) {
           same_shape = of[i].name == fields[i].name && of[i].off == fields[i].off && of[i].bits == fields[i].bits;
         }
@@ -1107,8 +1075,7 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
           note_write(sym, current_assign_nonblocking_, rhs.sourceRange.start());
           for (const auto& f : fields) {
             // Read the source field per the SOURCE struct's representation.
-            auto src
-                = o_is_tuple ? read_struct_field_get(lname_of(osym), f.name) : read_leaf(absl::StrCat(lname_of(osym), ".", f.name));
+            auto src = o_is_tuple ? read_struct_field_get(lname_of(osym), f.name) : read_leaf(absl::StrCat(lname_of(osym), ".", f.name));
             put(f.name, src);
           }
           return true;
@@ -1123,8 +1090,7 @@ bool Slang_context::assign_struct_whole(const slang::ast::ValueSymbol& sym, cons
   return assign_struct_whole_value(sym, to_int_value(lower_rvalue(rhs)), rhs.sourceRange.start());
 }
 
-bool Slang_context::assign_struct_whole_value(const slang::ast::ValueSymbol& sym, const std::string& value,
-                                              slang::SourceLocation loc) {
+bool Slang_context::assign_struct_whole_value(const slang::ast::ValueSymbol& sym, const std::string& value, slang::SourceLocation loc) {
   auto it = struct_var_info_.find(&sym);
   if (it == struct_var_info_.end()) {
     return false;
@@ -1132,10 +1098,10 @@ bool Slang_context::assign_struct_whole_value(const slang::ast::ValueSymbol& sym
   // Copy up front: builder calls below can insert into struct_var_info_ and
   // rehash it (same invalidation class as the assign_struct_whole snapshot).
   const bool is_tuple = it->second.is_tuple;
-  const auto fields   = it->second.fields;
-  auto       base     = lname_of(sym);
-  auto       bi       = tinfo(sym.getType());
-  auto       p        = to_pattern(to_int_value(value), bi.bits, false);
+  const auto fields = it->second.fields;
+  auto base = lname_of(sym);
+  auto bi = tinfo(sym.getType());
+  auto p = to_pattern(to_int_value(value), bi.bits, false);
   note_write(sym, current_assign_nonblocking_, loc);
   for (const auto& f : fields) {
     auto fv = extract_field(p, f.off, f.bits);
@@ -1153,16 +1119,15 @@ bool Slang_context::assign_struct_whole_value(const slang::ast::ValueSymbol& sym
 
 // M7: whole write to a BUNDLE port — slice the flat value onto the field
 // leaves (mirror assign_struct_whole_value; the tuple port has no flat net).
-bool Slang_context::assign_bundle_port_whole_value(const slang::ast::ValueSymbol& sym, const std::string& value,
-                                                   slang::SourceLocation loc) {
+bool Slang_context::assign_bundle_port_whole_value(const slang::ast::ValueSymbol& sym, const std::string& value, slang::SourceLocation loc) {
   auto it = bundle_port_info_.find(&sym);
   if (it == bundle_port_info_.end()) {
     return false;
   }
   const auto fields = it->second.fields;  // copy: builder calls can rehash the map
-  auto       base   = bundle_port_body_base(sym);
-  auto       bi     = tinfo(sym.getType());
-  auto       p      = to_pattern(to_int_value(value), bi.bits, false);
+  auto base = bundle_port_body_base(sym);
+  auto bi = tinfo(sym.getType());
+  auto p = to_pattern(to_int_value(value), bi.bits, false);
   note_write(sym, current_assign_nonblocking_, loc);
   for (const auto& f : fields) {
     auto fv = extract_field(p, f.off, f.bits);
@@ -1184,22 +1149,21 @@ bool Slang_context::assign_bundle_port_whole_value(const slang::ast::ValueSymbol
 // a copy of the fields the write can reach and writes those fields back:
 // rewriting the others too would give them another driver.
 void Slang_context::emit_leaf_split_rmw(const Packed_lv& lv, const std::string& rhs, slang::SourceRange sr) {
-  const auto& sym  = *lv.base;
+  const auto& sym = *lv.base;
   const auto* port = bundle_port_of(sym);
-  const auto  sit  = struct_var_info_.find(&sym);
+  const auto sit = struct_var_info_.find(&sym);
   if (port == nullptr && sit == struct_var_info_.end()) {
     return;  // caller guards; defensive
   }
   // Copies: builder calls below can rehash both maps.
-  const bool is_port    = port != nullptr;
-  const auto fields     = is_port ? port->fields : sit->second.fields;
-  const bool is_tuple   = !is_port && sit->second.is_tuple;
-  const auto base       = is_port ? bundle_port_body_base(sym) : lname_of(sym);
-  const auto rbase      = is_port ? bundle_port_read_base(sym) : base;
-  auto       val        = to_pattern(rhs, static_cast<int>(lv.width), lv.is_signed);
-  const auto read_field = [&](const Struct_info::Field& f) {
-    return is_tuple ? read_struct_field_get(rbase, f.name) : read_leaf(absl::StrCat(rbase, ".", f.name));
-  };
+  const bool is_port = port != nullptr;
+  const auto fields = is_port ? port->fields : sit->second.fields;
+  const bool is_tuple = !is_port && sit->second.is_tuple;
+  const auto base = is_port ? bundle_port_body_base(sym) : lname_of(sym);
+  const auto rbase = is_port ? bundle_port_read_base(sym) : base;
+  auto val = to_pattern(rhs, static_cast<int>(lv.width), lv.is_signed);
+  const auto read_field
+      = [&](const Struct_info::Field& f) { return is_tuple ? read_struct_field_get(rbase, f.name) : read_leaf(absl::StrCat(rbase, ".", f.name)); };
   const auto store_field = [&](const Struct_info::Field& f, const std::string& v) {
     if (is_tuple) {
       emit_struct_field_set(base, f.name, v);  // tuple field store
@@ -1210,7 +1174,7 @@ void Slang_context::emit_leaf_split_rmw(const Packed_lv& lv, const std::string& 
 
   if (!lv.dyn_off.empty()) {
     std::vector<Struct_info::Field> reached;
-    std::string                     cur;  // the reached fields, at their root offsets
+    std::string cur;  // the reached fields, at their root offsets
     for (const auto& f : fields) {
       if (f.off > lv.reach_hi || f.off + f.bits - 1 < lv.reach_lo) {
         continue;
@@ -1228,7 +1192,7 @@ void Slang_context::emit_leaf_split_rmw(const Packed_lv& lv, const std::string& 
     const auto dr = dynamic_write_range(lv, val);
     note_write(sym, current_assign_nonblocking_, sr.start());
     If_in_range lands(builder_, dr.in_range);
-    const auto  next = splice_range(cur, dr.lo, dr.hi, dr.piece);
+    const auto next = splice_range(cur, dr.lo, dr.hi, dr.piece);
     for (const auto& f : reached) {
       auto fv = extract_field(next, f.off, f.bits);
       store_field(f, f.is_signed ? builder_.create_sext_stmts(fv, std::to_string(f.bits - 1)) : fv);
@@ -1251,9 +1215,9 @@ void Slang_context::emit_leaf_split_rmw(const Packed_lv& lv, const std::string& 
     if (ov_lo > ov_hi) {
       continue;  // field outside the written slice
     }
-    const int   ov_bits = static_cast<int>(ov_hi - ov_lo + 1);
-    std::string part    = ov_lo == lo ? val : to_int_value(builder_.create_sra_stmts(val, std::to_string(ov_lo - lo)));
-    part                = to_pattern(part, ov_bits, false);
+    const int ov_bits = static_cast<int>(ov_hi - ov_lo + 1);
+    std::string part = ov_lo == lo ? val : to_int_value(builder_.create_sra_stmts(val, std::to_string(ov_lo - lo)));
+    part = to_pattern(part, ov_bits, false);
     if (lv.width > ov_bits) {
       // The slice takes the LOW ov_bits of the value (1800 11.5.1). When splitting a wider packed value, select
       // them as the explicit precision-changing part of that split (as emit_packed_rmw does): a leaf store keeps
@@ -1269,33 +1233,27 @@ void Slang_context::emit_leaf_split_rmw(const Packed_lv& lv, const std::string& 
     }
     if (is_tuple) {
       // A tuple field has no in-place bit write: splice a copy of it.
-      store_field(f,
-                  fit_wrap(splice_range(to_pattern(read_field(f), f.bits, f.is_signed),
-                                        std::to_string(rel),
-                                        std::to_string(rel + ov_bits - 1),
-                                        part),
-                           f.bits,
-                           f.is_signed));
+      store_field(f, fit_wrap(splice_range(to_pattern(read_field(f), f.bits, f.is_signed), std::to_string(rel), std::to_string(rel + ov_bits - 1), part),
+                              f.bits, f.is_signed));
     } else {
       builder_.create_set_mask_stmts(absl::StrCat(base, ".", f.name), part, std::to_string(rel), std::to_string(rel + ov_bits));
     }
   }
 }
 
-void Slang_context::assign_to_pattern(const slang::ast::Expression& lhs, std::span<const slang::ast::Expression* const> elems,
-                                      const std::string& rhs) {
+void Slang_context::assign_to_pattern(const slang::ast::Expression& lhs, std::span<const slang::ast::Expression* const> elems, const std::string& rhs) {
   const auto& ct = lhs.type->getCanonicalType();
 
   if (!ct.isIntegral() && ct.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
-    const auto&   arr  = ct.as<slang::ast::FixedSizeUnpackedArrayType>();
-    const int     eb   = tinfo(arr.elementType).bits;
-    const int     flat = eb * static_cast<int>(arr.range.width());
+    const auto& arr = ct.as<slang::ast::FixedSizeUnpackedArrayType>();
+    const int eb = tinfo(arr.elementType).bits;
+    const int flat = eb * static_cast<int>(arr.range.width());
     const int64_t left = arr.range.left;
     const int64_t step = arr.range.right >= arr.range.left ? 1 : -1;
-    auto          p    = to_pattern(to_int_value(rhs), flat, false);
-    int64_t       k    = 0;
+    auto p = to_pattern(to_int_value(rhs), flat, false);
+    int64_t k = 0;
     for (const auto* e : elems) {
-      const int64_t idx    = left + k * step;
+      const int64_t idx = left + k * step;
       const int64_t lo_bit = (arr.range.isDescending() ? idx - arr.range.lower() : arr.range.upper() - idx) * eb;
       assign_to(pattern_lvalue_target(*e), extract_field(p, lo_bit, eb));
       ++k;
@@ -1304,12 +1262,12 @@ void Slang_context::assign_to_pattern(const slang::ast::Expression& lhs, std::sp
   }
 
   // Packed target: MSB-first concatenation of the elements (element 0 highest).
-  auto    ti     = tinfo(*lhs.type);
-  auto    p      = to_pattern(to_int_value(rhs), ti.bits, false);
+  auto ti = tinfo(*lhs.type);
+  auto p = to_pattern(to_int_value(rhs), ti.bits, false);
   int64_t offset = ti.bits;
   for (const auto* e : elems) {
-    auto oi  = tinfo(*e->type);
-    offset  -= oi.bits;
+    auto oi = tinfo(*e->type);
+    offset -= oi.bits;
     assign_to(pattern_lvalue_target(*e), extract_field(p, offset < 0 ? 0 : offset, oi.bits));
   }
 }
@@ -1325,10 +1283,9 @@ const Slang_context::Mem_info::Field* Slang_context::find_tuple_field(const Mem_
 
 // store(ref 'mem', idx, const 'field', val): the PRE-detuple field-write shape
 // (detuple rewrites it to the 3-child store('mem.field', idx, val)).
-void Slang_context::emit_field_store(const std::string& mem_name, const std::string& idx, const std::string& field_name,
-                                     const std::string& val) {
+void Slang_context::emit_field_store(const std::string& mem_name, const std::string& idx, const std::string& field_name, const std::string& val) {
   auto& ln = *builder_.lnast;
-  auto  st = builder_.add_child(Lnast_ntype::create_store());
+  auto st = builder_.add_child(Lnast_ntype::create_store());
   ln.add_child(st, Lnast_node::create_ref(mem_name));
   builder_.add_value_child_pub(st, idx);
   ln.add_child(st, Lnast_node::create_const(field_name));
@@ -1338,16 +1295,15 @@ void Slang_context::emit_field_store(const std::string& mem_name, const std::str
 // tuple_get(t, mem, idx); tuple_get(d, t, const 'field'): the PRE-detuple
 // field-read chain (detuple fuses it to tuple_get(d, 'mem.field', idx)).
 // Returns the unsigned field-width temp `d`.
-std::string Slang_context::emit_field_read_chain(const std::string& mem_name, const std::string& idx,
-                                                 const std::string& field_name) {
-  auto& ln  = *builder_.lnast;
-  auto  tg1 = builder_.add_child(Lnast_ntype::create_tuple_get());
-  auto  t1  = builder_.create_lnast_tmp();
+std::string Slang_context::emit_field_read_chain(const std::string& mem_name, const std::string& idx, const std::string& field_name) {
+  auto& ln = *builder_.lnast;
+  auto tg1 = builder_.add_child(Lnast_ntype::create_tuple_get());
+  auto t1 = builder_.create_lnast_tmp();
   ln.add_child(tg1, Lnast_node::create_ref(t1));
   ln.add_child(tg1, Lnast_node::create_ref(mem_name));
   builder_.add_value_child_pub(tg1, idx);
   auto tg2 = builder_.add_child(Lnast_ntype::create_tuple_get());
-  auto t2  = builder_.create_lnast_tmp();
+  auto t2 = builder_.create_lnast_tmp();
   ln.add_child(tg2, Lnast_node::create_ref(t2));
   ln.add_child(tg2, Lnast_node::create_ref(t1));
   ln.add_child(tg2, Lnast_node::create_const(field_name));
@@ -1359,8 +1315,7 @@ std::string Slang_context::emit_field_read_chain(const std::string& mem_name, co
 // the innermost dim) and return the expression below it. The loop also accepts
 // the single select on a memory-ized packed 2-D reg base (packed base ends the
 // walk after one selector).
-const slang::ast::Expression* Slang_context::peel_unpacked_chain(const slang::ast::Expression&               expr,
-                                                                 std::vector<const slang::ast::Expression*>& sels) {
+const slang::ast::Expression* Slang_context::peel_unpacked_chain(const slang::ast::Expression& expr, std::vector<const slang::ast::Expression*>& sels) {
   const auto* e = &expr;
   while (e->kind == ExpressionKind::ElementSelect) {
     const auto& es = e->as<slang::ast::ElementSelectExpression>();
@@ -1387,21 +1342,19 @@ const slang::ast::Expression* Slang_context::peel_unpacked_chain(const slang::as
 // the LNAST: the lowered memory cannot see it (it keeps the low address bits,
 // so an unguarded `mem[10] <= x` of `mem [2:9]` would overwrite mem[2]), and
 // the Pyrope regenerated from this LNAST states it as a guard.
-Slang_context::Unpacked_address Slang_context::build_unpacked_address(const Mem_info&                                   mi,
-                                                                      const std::vector<const slang::ast::Expression*>& sels) {
+Slang_context::Unpacked_address Slang_context::build_unpacked_address(const Mem_info& mi, const std::vector<const slang::ast::Expression*>& sels) {
   Unpacked_address addr;
   if (!sels.empty() && sels.front() != nullptr) {
     addr.range = sels.front()->sourceRange;
   }
-  bool             never = false;  // a constant selector outside its dim
-  auto             check = [&](const std::string& condition) {
-    addr.in_range = addr.in_range.empty() ? condition : builder_.create_log_and_stmts(addr.in_range, condition);
-  };
+  bool never = false;  // a constant selector outside its dim
+  auto check
+      = [&](const std::string& condition) { addr.in_range = addr.in_range.empty() ? condition : builder_.create_log_and_stmts(addr.in_range, condition); };
   std::optional<int64_t> cacc = 0;  // constant accumulator while it stays foldable
-  std::string            dacc;      // otherwise the accumulated expression
+  std::string dacc;                 // otherwise the accumulated expression
   for (size_t k = 0; k < sels.size(); ++k) {
-    const auto d  = mi.dims.empty() ? Mem_info::Dim{mi.lower, mi.size} : mi.dims[k];
-    addr.span    *= d.width;
+    const auto d = mi.dims.empty() ? Mem_info::Dim{mi.lower, mi.size} : mi.dims[k];
+    addr.span *= d.width;
     if (k > 0) {
       if (cacc) {
         *cacc *= d.width;
@@ -1417,13 +1370,12 @@ Slang_context::Unpacked_address Slang_context::build_unpacked_address(const Mem_
         dacc = builder_.create_plus_stmts(dacc, std::to_string(*ci - d.lower));
       }
     } else {
-      auto       v     = to_int_value(lower_rvalue(*sels[k]));
-      const auto ti    = tinfo(*sels[k]->type);
+      auto v = to_int_value(lower_rvalue(*sels[k]));
+      const auto ti = tinfo(*sels[k]->type);
       // The selector's own type bounds its value; only a bound it can cross
       // needs a compare (an exact-width `[0:2^k-1]` index needs none).
       const bool below = ti.is_signed ? d.lower > -(int64_t{1} << std::min(ti.bits - 1, 62)) : d.lower > 0;
-      const bool above = ti.bits - (ti.is_signed ? 1 : 0) >= 63
-                         || d.lower + d.width - 1 < (int64_t{1} << (ti.bits - (ti.is_signed ? 1 : 0))) - 1;
+      const bool above = ti.bits - (ti.is_signed ? 1 : 0) >= 63 || d.lower + d.width - 1 < (int64_t{1} << (ti.bits - (ti.is_signed ? 1 : 0))) - 1;
       if (below) {
         check(builder_.create_ge_stmts(v, std::to_string(d.lower)));
       }
@@ -1452,16 +1404,16 @@ Slang_context::Unpacked_address Slang_context::build_unpacked_address(const Mem_
   }
   if (cacc) {
     const int64_t low = *cacc & ((int64_t{1} << abits) - 1);  // two's complement: the low bits of a negative offset
-    addr.index        = std::to_string(low);
-    addr.past_span    = low >= addr.span;
-    addr.constant     = true;
+    addr.index = std::to_string(low);
+    addr.past_span = low >= addr.span;
+    addr.constant = true;
     return addr;
   }
   if (addr.in_range.empty()) {
     addr.index = dacc;  // provably inside the declared bounds
     return addr;
   }
-  addr.index     = abits == 0 ? std::string("0") : trunc_to(dacc, abits);
+  addr.index = abits == 0 ? std::string("0") : trunc_to(dacc, abits);
   addr.past_span = (int64_t{1} << abits) != addr.span;
   return addr;
 }
@@ -1503,8 +1455,7 @@ void Slang_context::emit_if_in_range(const Unpacked_address& addr, const std::fu
 // Verilog; the refinement is the element the low address bits select (what
 // the memory hardware and yosys' memory_map return, so every engine agrees),
 // and 0 when those bits land past a span that is not a power of two.
-std::string Slang_context::emit_guarded_read(const Unpacked_address& addr, int bits,
-                                             const std::function<std::string(const std::string&)>& read) {
+std::string Slang_context::emit_guarded_read(const Unpacked_address& addr, int bits, const std::function<std::string(const std::string&)>& read) {
   note_out_of_range(addr, "memory read outside the array");
   if (!addr.past_span) {
     return read(addr.index);
@@ -1530,14 +1481,12 @@ std::string Slang_context::emit_guarded_read(const Unpacked_address& addr, int b
 // a multi-dim array folds its full selector chain to one linear index.
 std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& expr) {
   if (expr.kind != ExpressionKind::ElementSelect) {
-    emit_unsupported(expr.sourceRange,
-                     "unsupported-array-read",
-                     "only single-element reads of unpacked arrays are supported by --reader slang");
+    emit_unsupported(expr.sourceRange, "unsupported-array-read", "only single-element reads of unpacked arrays are supported by --reader slang");
     return "0";
   }
   std::vector<const slang::ast::Expression*> sels;
-  const auto&                                base     = *peel_unpacked_chain(expr, sels);
-  const auto*                                base_sym = resolve_base_symbol(base);
+  const auto& base = *peel_unpacked_chain(expr, sels);
+  const auto* base_sym = resolve_base_symbol(base);
   if (base_sym != nullptr && flat_port_syms_.contains(base_sym) && sels.size() == 1) {
     return flat_port_read(expr.as<slang::ast::ElementSelectExpression>(), mem_info_.at(base_sym));
   }
@@ -1546,14 +1495,14 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
     emit_unsupported(expr.sourceRange, "unsupported-array-read", "unpacked array read on an unsupported base");
     return "0";
   }
-  const auto mi           = mit->second;
-  const auto addr         = build_unpacked_address(mi, sels);
-  const auto mem_name     = write_target_of(*base_sym);
-  auto       read_element = [&](const std::string& index) {
+  const auto mi = mit->second;
+  const auto addr = build_unpacked_address(mi, sels);
+  const auto mem_name = write_target_of(*base_sym);
+  auto read_element = [&](const std::string& index) {
     if (mi.is_tuple) {
       std::string acc;
       for (const auto& f : mi.fields) {
-        auto fv     = emit_field_read_chain(mem_name, index, f.name);
+        auto fv = emit_field_read_chain(mem_name, index, f.name);
         auto placed = to_pattern(fv, mi.elem_bits, false);
         if (f.off != 0) {
           placed = builder_.create_shl_stmts(placed, std::to_string(f.off));
@@ -1562,9 +1511,9 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
       }
       return acc.empty() ? std::string("0") : acc;
     }
-    auto& ln  = *builder_.lnast;
-    auto  tg  = builder_.add_child(Lnast_ntype::create_tuple_get());
-    auto  tmp = builder_.create_lnast_tmp();
+    auto& ln = *builder_.lnast;
+    auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
+    auto tmp = builder_.create_lnast_tmp();
     ln.add_child(tg, Lnast_node::create_ref(tmp));
     ln.add_child(tg, Lnast_node::create_ref(mem_name));
     builder_.add_value_child_pub(tg, index);
@@ -1589,13 +1538,13 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
     return "0";
   }
   auto gather_value = [&]() {
-    const auto                              idx = builder_.create_mult_stmts(addr.index, std::to_string(count));
+    const auto idx = builder_.create_mult_stmts(addr.index, std::to_string(count));
     std::vector<Lnast_builder::Concat_lane> lanes;
     std::function<void(const slang::ast::Type&, int64_t, int64_t)> gather = [&](const auto& type, int64_t offset, int64_t stride) {
       const auto& ct = type.getCanonicalType();
       if (ct.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
-        const auto& arr  = ct.template as<slang::ast::FixedSizeUnpackedArrayType>();
-        stride          /= arr.range.width();
+        const auto& arr = ct.template as<slang::ast::FixedSizeUnpackedArrayType>();
+        stride /= arr.range.width();
         for (int64_t k = 0; k < arr.range.width(); ++k) {
           auto lane = arr.range.isDescending() ? arr.range.width() - 1 - k : k;
           gather(arr.elementType, offset + lane * stride, stride);
@@ -1625,14 +1574,12 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
 
 void Slang_context::lower_unpacked_write(const slang::ast::Expression& lhs, const std::string& rhs) {
   if (lhs.kind != ExpressionKind::ElementSelect) {
-    emit_unsupported(lhs.sourceRange,
-                     "unsupported-array-write",
-                     "only single-element writes of unpacked arrays are supported by --reader slang");
+    emit_unsupported(lhs.sourceRange, "unsupported-array-write", "only single-element writes of unpacked arrays are supported by --reader slang");
     return;
   }
   std::vector<const slang::ast::Expression*> sels;
-  const auto&                                base     = *peel_unpacked_chain(lhs, sels);
-  const auto*                                base_sym = resolve_base_symbol(base);
+  const auto& base = *peel_unpacked_chain(lhs, sels);
+  const auto* base_sym = resolve_base_symbol(base);
   if (base_sym != nullptr && flat_port_syms_.contains(base_sym) && sels.size() == 1) {
     flat_port_write(lhs.as<slang::ast::ElementSelectExpression>(), mem_info_.at(base_sym), rhs);
     return;
@@ -1652,7 +1599,7 @@ void Slang_context::lower_unpacked_write(const slang::ast::Expression& lhs, cons
   // field's value is the matching bit-slice. detuple routes each to mem.field.
   if (mi.is_tuple) {
     note_write(*base_sym, current_assign_nonblocking_, lhs.sourceRange.start());
-    auto p        = to_pattern(to_int_value(rhs), mi.elem_bits, false);
+    auto p = to_pattern(to_int_value(rhs), mi.elem_bits, false);
     auto mem_name = write_target_of(*base_sym);
     emit_if_in_range(addr, [&]() {
       for (const auto& f : mi.fields) {
@@ -1668,7 +1615,7 @@ void Slang_context::lower_unpacked_write(const slang::ast::Expression& lhs, cons
 
   emit_if_in_range(addr, [&]() {
     auto& ln = *builder_.lnast;
-    auto  st = builder_.add_child(Lnast_ntype::create_store());
+    auto st = builder_.add_child(Lnast_ntype::create_store());
     ln.add_child(st, Lnast_node::create_ref(write_target_of(*base_sym)));
     builder_.add_value_child_pub(st, addr.index);
     builder_.add_value_child_pub(st, val);
@@ -1681,13 +1628,12 @@ void Slang_context::lower_unpacked_write(const slang::ast::Expression& lhs, cons
 // linearizing index math lives in build_unpacked_address and is emitted by the
 // caller (this function is on paths that still return false, so it must not
 // emit LNAST).
-const slang::ast::ValueSymbol* Slang_context::resolve_mem_element_base(const slang::ast::Expression&               base,
-                                                                       std::vector<const slang::ast::Expression*>& sels,
-                                                                       Mem_info&                                   mi_out) {
+const slang::ast::ValueSymbol* Slang_context::resolve_mem_element_base(const slang::ast::Expression& base, std::vector<const slang::ast::Expression*>& sels,
+                                                                       Mem_info& mi_out) {
   if (base.kind != ExpressionKind::ElementSelect) {
     return nullptr;
   }
-  const auto& root    = *peel_unpacked_chain(base, sels);
+  const auto& root = *peel_unpacked_chain(base, sels);
   const auto* mem_sym = resolve_base_symbol(root);
   if (mem_sym == nullptr || flat_port_syms_.contains(mem_sym)) {
     return nullptr;  // flat-port arrays are bit-slices of a packed bus, not memories
@@ -1721,11 +1667,11 @@ bool Slang_context::lower_mem_element_bitslice_write(const slang::ast::Expressio
 
   // The slice base must select one memory element: `mem[addr]`, or a full
   // selector chain of a multi-dimensional array (`mem[r][c]`).
-  const auto& base = lhs.kind == ExpressionKind::ElementSelect ? lhs.as<slang::ast::ElementSelectExpression>().value()
-                                                               : lhs.as<slang::ast::RangeSelectExpression>().value();
+  const auto& base
+      = lhs.kind == ExpressionKind::ElementSelect ? lhs.as<slang::ast::ElementSelectExpression>().value() : lhs.as<slang::ast::RangeSelectExpression>().value();
   std::vector<const slang::ast::Expression*> sels;
-  Mem_info                                   mi;
-  const auto*                                mem_sym = resolve_mem_element_base(base, sels, mi);
+  Mem_info mi;
+  const auto* mem_sym = resolve_mem_element_base(base, sels, mi);
   if (mem_sym == nullptr) {
     return false;
   }
@@ -1747,14 +1693,14 @@ bool Slang_context::lower_mem_element_bitslice_write(const slang::ast::Expressio
   if (!elem_ty.isIntegral() || !elem_ty.hasFixedRange()) {
     return false;
   }
-  auto          range  = elem_ty.getFixedRange();
-  auto          ti     = tinfo(*lhs.type);
-  const int64_t width  = ti.bits;
+  auto range = elem_ty.getFixedRange();
+  auto ti = tinfo(*lhs.type);
+  const int64_t width = ti.bits;
   // A packed element word (`[3:0][1:0]`) indexes ELEMENTS, each spanning `stride`
   // bits; the index/range below is in element units and is scaled to a bit offset
   // after.  A flat word (`[31:0]`) has stride 1, so the register-file lowering is
   // unchanged.  Mirrors the read path (slang_expr.cpp lower_rvalue).
-  const int     stride = elem_ty.isPackedArray() ? static_cast<int>(elem_ty.getArrayElementType()->getBitWidth()) : 1;
+  const int stride = elem_ty.isPackedArray() ? static_cast<int>(elem_ty.getArrayElementType()->getBitWidth()) : 1;
 
   // Constant low bit of the slice within the word; a dynamic in-word offset
   // returns false (the caller then diagnoses it as nested-lvalue).
@@ -1764,8 +1710,8 @@ bool Slang_context::lower_mem_element_bitslice_write(const slang::ast::Expressio
       lo_bit = range.isDescending() ? (*ci - range.lower()) : (range.upper() - *ci);
     }
   } else {
-    const auto& rs   = lhs.as<slang::ast::RangeSelectExpression>();
-    auto        kind = rs.getSelectionKind();
+    const auto& rs = lhs.as<slang::ast::RangeSelectExpression>();
+    auto kind = rs.getSelectionKind();
     if (kind == RangeSelectionKind::Simple) {
       auto l = try_eval_int(rs.left());
       auto r = try_eval_int(rs.right());
@@ -1797,7 +1743,7 @@ bool Slang_context::lower_mem_element_bitslice_write(const slang::ast::Expressio
     return false;
   }
   const int64_t wensize = word_bits / width;  // number of write-enable chunks
-  const int64_t chunk   = *lo_bit / width;    // which chunk this write targets
+  const int64_t chunk = *lo_bit / width;      // which chunk this write targets
 
   // ONE granularity per memory: the wensize attr is emitted once and every
   // chunk index counts in units of the first chunked write's width, so a slice
@@ -1815,14 +1761,14 @@ bool Slang_context::lower_mem_element_bitslice_write(const slang::ast::Expressio
 
   // Position the chunk data within the full word (the other chunks are
   // don't-care — their write-enable bit is 0). din is the full element width.
-  auto        val = to_pattern(rhs, static_cast<int>(width), ti.is_signed);
+  auto val = to_pattern(rhs, static_cast<int>(width), ti.is_signed);
   std::string din = *lo_bit == 0 ? val : builder_.create_shl_stmts(val, std::to_string(*lo_bit));
-  din             = to_pattern(to_int_value(din), word_bits, false);
+  din = to_pattern(to_int_value(din), word_bits, false);
 
   // Emit the per-memory wensize attr once (consumed by tolg's finalize_mems).
   if (first_chunked) {
-    auto& ln   = *builder_.lnast;
-    auto  aidx = builder_.add_child(Lnast_ntype::create_attr_set());
+    auto& ln = *builder_.lnast;
+    auto aidx = builder_.add_child(Lnast_ntype::create_attr_set());
     ln.add_child(aidx, Lnast_node::create_ref(write_target_of(*mem_sym)));
     ln.add_child(aidx, Lnast_node::create_const("wensize"));
     ln.add_child(aidx, Lnast_node::create_const(std::to_string(wensize)));
@@ -1834,7 +1780,7 @@ bool Slang_context::lower_mem_element_bitslice_write(const slang::ast::Expressio
   note_write(*mem_sym, current_assign_nonblocking_, lhs.sourceRange.start());
   emit_if_in_range(addr, [&]() {
     auto& ln = *builder_.lnast;
-    auto  st = builder_.add_child(Lnast_ntype::create_store());
+    auto st = builder_.add_child(Lnast_ntype::create_store());
     ln.add_child(st, Lnast_node::create_ref(write_target_of(*mem_sym)));
     builder_.add_value_child_pub(st, addr.index);
     builder_.add_value_child_pub(st, din);
@@ -1871,11 +1817,11 @@ bool Slang_context::lower_mem_element_bitslice_write(const slang::ast::Expressio
 bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression& lhs, const std::string& rhs) {
   using slang::ast::RangeSelectionKind;
 
-  const auto& base = lhs.kind == ExpressionKind::ElementSelect ? lhs.as<slang::ast::ElementSelectExpression>().value()
-                                                               : lhs.as<slang::ast::RangeSelectExpression>().value();
+  const auto& base
+      = lhs.kind == ExpressionKind::ElementSelect ? lhs.as<slang::ast::ElementSelectExpression>().value() : lhs.as<slang::ast::RangeSelectExpression>().value();
   std::vector<const slang::ast::Expression*> sels;
-  Mem_info                                   mi;
-  const auto*                                mem_sym = resolve_mem_element_base(base, sels, mi);
+  Mem_info mi;
+  const auto* mem_sym = resolve_mem_element_base(base, sels, mi);
   if (mem_sym == nullptr) {
     return false;
   }
@@ -1883,8 +1829,8 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
   if (!elem_ty.isIntegral() || !elem_ty.hasFixedRange()) {
     return false;
   }
-  auto      range = elem_ty.getFixedRange();
-  auto      ti    = tinfo(*lhs.type);
+  auto range = elem_ty.getFixedRange();
+  auto ti = tinfo(*lhs.type);
   const int width = ti.bits;
   if (width <= 0 || width > mi.elem_bits) {
     return false;
@@ -1900,9 +1846,9 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
       lo_bit = range.isDescending() ? (*ci - range.lower()) : (range.upper() - *ci);
     }
   } else {
-    const auto&   rs   = lhs.as<slang::ast::RangeSelectExpression>();
-    auto          kind = rs.getSelectionKind();
-    const int64_t w    = width / stride;  // selected ELEMENTS of the packed word
+    const auto& rs = lhs.as<slang::ast::RangeSelectExpression>();
+    auto kind = rs.getSelectionKind();
+    const int64_t w = width / stride;  // selected ELEMENTS of the packed word
     if (kind == RangeSelectionKind::Simple) {
       auto l = try_eval_int(rs.left());
       auto r = try_eval_int(rs.right());
@@ -1945,11 +1891,11 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
     auto v = to_int_value(lower_rvalue(sel));
     if (range.isDescending()) {
       int64_t bias = range.lower() + (wdown - 1);
-      lo_bounds    = affine_bounds(selector_bounds(sel), -bias, 1);
+      lo_bounds = affine_bounds(selector_bounds(sel), -bias, 1);
       return bias == 0 ? v : builder_.create_minus_stmts(v, std::to_string(bias));
     }
     int64_t bias = range.upper() - (wup - 1);
-    lo_bounds    = affine_bounds(selector_bounds(sel), bias, -1);
+    lo_bounds = affine_bounds(selector_bounds(sel), bias, -1);
     return builder_.create_minus_stmts(std::to_string(bias), v);
   };
   std::string dyn_lo;
@@ -1957,9 +1903,9 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
     if (lhs.kind == ExpressionKind::ElementSelect) {
       dyn_lo = offset_of(lhs.as<slang::ast::ElementSelectExpression>().selector(), 1, 1);
     } else {
-      const auto&   rs   = lhs.as<slang::ast::RangeSelectExpression>();
-      auto          kind = rs.getSelectionKind();
-      const int64_t w    = width / stride;  // ELEMENTS, like the constant branch above
+      const auto& rs = lhs.as<slang::ast::RangeSelectExpression>();
+      auto kind = rs.getSelectionKind();
+      const int64_t w = width / stride;  // ELEMENTS, like the constant branch above
       if (kind == RangeSelectionKind::IndexedUp) {
         dyn_lo = offset_of(rs.left(), 1, w);
       } else if (kind == RangeSelectionKind::IndexedDown) {
@@ -1969,18 +1915,18 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
       }
     }
     if (stride != 1) {
-      dyn_lo    = builder_.create_mult_stmts(dyn_lo, std::to_string(stride));
+      dyn_lo = builder_.create_mult_stmts(dyn_lo, std::to_string(stride));
       lo_bounds = scaled_bounds(lo_bounds, stride);
     }
   }
 
   // Linear element index, computed once for the read(s) and the store(s). Every
   // early return is behind us, so emitting LNAST is safe from here on.
-  const auto addr     = build_unpacked_address(mi, sels);
-  const auto idx      = addr.index;
-  auto       val      = to_pattern(rhs, width, ti.is_signed);
-  auto&      ln       = *builder_.lnast;
-  auto       mem_name = write_target_of(*mem_sym);
+  const auto addr = build_unpacked_address(mi, sels);
+  const auto idx = addr.index;
+  auto val = to_pattern(rhs, width, ti.is_signed);
+  auto& ln = *builder_.lnast;
+  auto mem_name = write_target_of(*mem_sym);
 
   // set_mask(%new, src, mask, value) — the copy-temp shape (dst != src) tolg
   // lowers without rebinding `src`, which here is a read temp, not a variable.
@@ -2010,9 +1956,9 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
       if (ov_lo > ov_hi) {
         continue;  // field outside the written slice
       }
-      const int     ov_bits = static_cast<int>(ov_hi - ov_lo + 1);
-      const int64_t rel     = ov_lo - f.off;  // LSB position within the field leaf
-      auto          piece   = extract_field(val, ov_lo - *lo_bit, ov_bits);
+      const int ov_bits = static_cast<int>(ov_hi - ov_lo + 1);
+      const int64_t rel = ov_lo - f.off;  // LSB position within the field leaf
+      auto piece = extract_field(val, ov_lo - *lo_bit, ov_bits);
       if (ov_bits == f.bits) {
         emit_field_store(mem_name, idx, f.name, piece);  // full cover: no read-back
         continue;
@@ -2031,7 +1977,7 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
   };
   // The entry's current word, the read-back of a splice.
   auto read_entry = [&]() {
-    auto tg  = builder_.add_child(Lnast_ntype::create_tuple_get());
+    auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
     auto cur = builder_.create_lnast_tmp();
     ln.add_child(tg, Lnast_node::create_ref(cur));
     ln.add_child(tg, Lnast_node::create_ref(mem_name));
@@ -2054,7 +2000,7 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
   };
   // Verilog writes only the bits of the part select inside the word (see
   // clip_window): the emitted range is inside the word by construction.
-  const auto  win = clip_window(dyn_lo, width, mi.elem_bits, val, lo_bounds);
+  const auto win = clip_window(dyn_lo, width, mi.elem_bits, val, lo_bounds);
   If_in_range meets(builder_, win.meets);
   range_splice(win.lo, win.hi, win.piece);
   return true;
@@ -2066,9 +2012,9 @@ bool Slang_context::lower_mem_element_splice_write(const slang::ast::Expression&
 // `(upper-idx)*elem_bits` for ascending ranges. It is NOT a memory
 // store/tuple_get.
 std::string Slang_context::flat_port_read(const slang::ast::ElementSelectExpression& es, const Mem_info& mi) {
-  const auto* base_sym  = resolve_base_symbol(es.value());
-  const int   flat_bits = mi.elem_bits * static_cast<int>(mi.size);
-  auto        p         = to_pattern(to_int_value(read_symbol(*base_sym, es.value().sourceRange)), flat_bits, false);
+  const auto* base_sym = resolve_base_symbol(es.value());
+  const int flat_bits = mi.elem_bits * static_cast<int>(mi.size);
+  auto p = to_pattern(to_int_value(read_symbol(*base_sym, es.value().sourceRange)), flat_bits, false);
 
   if (auto ci = try_eval_int(es.selector())) {
     int64_t lo_bit = (mi.descending ? *ci - mi.lower : mi.upper - *ci) * mi.elem_bits;
@@ -2090,29 +2036,29 @@ std::string Slang_context::flat_port_read(const slang::ast::ElementSelectExpress
   } else {
     idx = builder_.create_minus_stmts(std::to_string(mi.upper), idx);
   }
-  std::string shamt    = mi.elem_bits != 1 ? builder_.create_mult_stmts(idx, std::to_string(mi.elem_bits)) : idx;
-  const int   bias     = mi.elem_bits;
+  std::string shamt = mi.elem_bits != 1 ? builder_.create_mult_stmts(idx, std::to_string(mi.elem_bits)) : idx;
+  const int bias = mi.elem_bits;
   // Widen the shift amount so `+ bias` cannot drop its carry when cgen inlines it
   // into the Verilog shift operand (self-determined width = max(operand widths)).
   // Mirrors lower_select in slang_expr.cpp: a clog2(size)-bit idx makes `idx + 1`
   // wrap to 0 at the top index, silently returning the wrong element. Hold
   // flat_bits + bias, plus one headroom bit for the carry.
-  int         amt_bits = 0;
+  int amt_bits = 0;
   for (int t = flat_bits + bias; t > 0; t >>= 1) {
     ++amt_bits;
   }
   ++amt_bits;
-  shamt        = builder_.create_plus_stmts(trunc_to(shamt, amt_bits), std::to_string(bias));
+  shamt = builder_.create_plus_stmts(trunc_to(shamt, amt_bits), std::to_string(bias));
   auto shifted = builder_.create_sra_stmts(builder_.create_shl_stmts(p, std::to_string(bias)), shamt);
-  auto r       = trunc_to(shifted, mi.elem_bits);
+  auto r = trunc_to(shifted, mi.elem_bits);
   return mi.elem_signed ? builder_.create_sext_stmts(r, std::to_string(mi.elem_bits - 1)) : r;
 }
 
 void Slang_context::flat_port_write(const slang::ast::ElementSelectExpression& es, const Mem_info& mi, const std::string& rhs) {
-  const auto* base_sym  = resolve_base_symbol(es.value());
-  const int   flat_bits = mi.elem_bits * static_cast<int>(mi.size);
-  auto        base_name = write_target_of(*base_sym);
-  auto        val       = to_pattern(to_int_value(rhs), mi.elem_bits, mi.elem_signed);
+  const auto* base_sym = resolve_base_symbol(es.value());
+  const int flat_bits = mi.elem_bits * static_cast<int>(mi.size);
+  auto base_name = write_target_of(*base_sym);
+  auto val = to_pattern(to_int_value(rhs), mi.elem_bits, mi.elem_signed);
 
   if (auto ci = try_eval_int(es.selector())) {
     int64_t lo_bit = (mi.descending ? *ci - mi.lower : mi.upper - *ci) * mi.elem_bits;
@@ -2128,20 +2074,20 @@ void Slang_context::flat_port_write(const slang::ast::ElementSelectExpression& e
 
   // Dynamic element index: a range write of the element's lane, blocking or
   // not. An index past the array writes nothing.
-  const auto& sel    = es.selector();
-  auto        idx    = to_int_value(lower_rvalue(sel));
-  auto        bounds = selector_bounds(sel);
+  const auto& sel = es.selector();
+  auto idx = to_int_value(lower_rvalue(sel));
+  auto bounds = selector_bounds(sel);
   if (mi.descending) {
     if (mi.lower != 0) {
       idx = builder_.create_minus_stmts(idx, std::to_string(mi.lower));
     }
     bounds = affine_bounds(bounds, -mi.lower, 1);
   } else {
-    idx    = builder_.create_minus_stmts(std::to_string(mi.upper), idx);
+    idx = builder_.create_minus_stmts(std::to_string(mi.upper), idx);
     bounds = affine_bounds(bounds, mi.upper, -1);
   }
   std::string in_range;
-  idx     = guard_element_index(idx, bounds, mi.size, /*at_root=*/true, in_range);
+  idx = guard_element_index(idx, bounds, mi.size, /*at_root=*/true, in_range);
   auto lo = mi.elem_bits != 1 ? builder_.create_mult_stmts(idx, std::to_string(mi.elem_bits)) : idx;
   auto hi = mi.elem_bits != 1 ? builder_.create_plus_stmts(lo, std::to_string(mi.elem_bits - 1)) : lo;
   note_write(*base_sym, current_assign_nonblocking_, es.sourceRange.start());
@@ -2177,23 +2123,23 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
     case ExpressionKind::NamedValue       :
     case ExpressionKind::HierarchicalValue: {
       const auto& sym = interface_signal(lhs.as<slang::ast::ValueExpressionBase>().symbol);
-      const auto& ct  = sym.getType().getCanonicalType();
+      const auto& ct = sym.getType().getCanonicalType();
       if ((!ct.isIntegral() || !ct.hasFixedRange()) && !(ct.isStruct() && bit_layout_type(ct))) {
         return false;  // unpacked / non-packed root: not a packed slice
       }
       if (!static_only && !declared_.contains(&sym) && !input_syms_.contains(&sym)) {
         declare_value_symbol(sym, /*force_reg=*/false);
       }
-      auto ti       = tinfo(sym.getType());
-      out.base      = &sym;
+      auto ti = tinfo(sym.getType());
+      out.base = &sym;
       out.const_off = 0;
       out.dyn_off.clear();
       out.in_range.clear();
       out.window.reset();
-      out.width     = ti.bits;
+      out.width = ti.bits;
       out.is_signed = ti.is_signed;
-      out.reach_lo  = 0;
-      out.reach_hi  = ti.bits - 1;
+      out.reach_lo = 0;
+      out.reach_hi = ti.bits - 1;
       return true;
     }
 
@@ -2210,11 +2156,11 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
       if (!resolve_packed_lvalue(ma.value(), out, static_only) || out.window) {
         return false;
       }
-      const auto& field  = ma.member.as<slang::ast::FieldSymbol>();
-      auto        ti     = tinfo(*lhs.type);
-      out.const_off     += field_bit_offset(*ma.value().type, field);  // field offset within its struct
-      out.width          = ti.bits;
-      out.is_signed      = ti.is_signed;
+      const auto& field = ma.member.as<slang::ast::FieldSymbol>();
+      auto ti = tinfo(*lhs.type);
+      out.const_off += field_bit_offset(*ma.value().type, field);  // field offset within its struct
+      out.width = ti.bits;
+      out.is_signed = ti.is_signed;
       if (out.dyn_off.empty()) {
         out.reach_lo = std::max(out.reach_lo, out.const_off);
         out.reach_hi = std::min(out.reach_hi, out.const_off + ti.bits - 1);
@@ -2224,8 +2170,8 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
 
     case ExpressionKind::ElementSelect:
     case ExpressionKind::RangeSelect  : {
-      const auto& base    = lhs.kind == ExpressionKind::ElementSelect ? lhs.as<slang::ast::ElementSelectExpression>().value()
-                                                                      : lhs.as<slang::ast::RangeSelectExpression>().value();
+      const auto& base = lhs.kind == ExpressionKind::ElementSelect ? lhs.as<slang::ast::ElementSelectExpression>().value()
+                                                                   : lhs.as<slang::ast::RangeSelectExpression>().value();
       const auto& base_ty = base.type->getCanonicalType();
 
       // Flattened array element: `arr[idx]` is a bit-slice of the packed bus
@@ -2240,22 +2186,22 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
         const auto* fsym = resolve_base_symbol(base);
         if (fsym != nullptr && flat_port_syms_.contains(fsym)) {
           const auto& mi = mem_info_.at(fsym);
-          out.base       = fsym;
-          out.const_off  = 0;
+          out.base = fsym;
+          out.const_off = 0;
           out.dyn_off.clear();
           out.in_range.clear();
           out.window.reset();
-          out.width       = mi.elem_bits;
-          out.is_signed   = mi.elem_signed;
-          out.reach_lo    = 0;
-          out.reach_hi    = mi.size * mi.elem_bits - 1;
+          out.width = mi.elem_bits;
+          out.is_signed = mi.elem_signed;
+          out.reach_lo = 0;
+          out.reach_hi = mi.size * mi.elem_bits - 1;
           const auto& sel = lhs.as<slang::ast::ElementSelectExpression>().selector();
           if (auto ci = try_eval_int(sel)) {
             out.const_off = (mi.descending ? *ci - mi.lower : mi.upper - *ci) * mi.elem_bits;
-            out.reach_lo  = out.const_off;
-            out.reach_hi  = out.const_off + mi.elem_bits - 1;
+            out.reach_lo = out.const_off;
+            out.reach_hi = out.const_off + mi.elem_bits - 1;
           } else {
-            auto idx    = to_int_value(lower_rvalue(sel));
+            auto idx = to_int_value(lower_rvalue(sel));
             auto bounds = selector_bounds(sel);
             if (mi.descending) {
               if (mi.lower != 0) {
@@ -2263,10 +2209,10 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
               }
               bounds = affine_bounds(bounds, -mi.lower, 1);
             } else {
-              idx    = builder_.create_minus_stmts(std::to_string(mi.upper), idx);
+              idx = builder_.create_minus_stmts(std::to_string(mi.upper), idx);
               bounds = affine_bounds(bounds, mi.upper, -1);
             }
-            idx         = guard_element_index(idx, bounds, mi.size, /*at_root=*/true, out.in_range);
+            idx = guard_element_index(idx, bounds, mi.size, /*at_root=*/true, out.in_range);
             out.dyn_off = mi.elem_bits != 1 ? builder_.create_mult_stmts(idx, std::to_string(mi.elem_bits)) : idx;
           }
           return true;
@@ -2293,31 +2239,31 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
         return false;
       }
 
-      auto range  = base_ty.getFixedRange();
-      int  stride = base_ty.isArray() ? tinfo(*base_ty.getArrayElementType()).bits : 1;
-      auto ti     = tinfo(*lhs.type);
+      auto range = base_ty.getFixedRange();
+      int stride = base_ty.isArray() ? tinfo(*base_ty.getArrayElementType()).bits : 1;
+      auto ti = tinfo(*lhs.type);
 
       // local low-bit offset within `base`, in element units (const and/or
       // dynamic), and the static range of a dynamic one
-      std::optional<int64_t>                     const_low;
-      std::string                                dyn_low;
+      std::optional<int64_t> const_low;
+      std::string dyn_low;
       std::optional<std::pair<int64_t, int64_t>> low_bounds;
       auto normalize = [&](const slang::ast::Expression& idx, int64_t width_down, int64_t width_up) {
         if (auto ci = try_eval_int(idx)) {
           int64_t bottom = range.isDescending() ? (*ci - range.lower() - (width_down - 1)) : (range.upper() - *ci - (width_up - 1));
-          const_low      = bottom;
+          const_low = bottom;
           return;
         }
         auto v = to_int_value(lower_rvalue(idx));  // settle the selector to an int (match the rvalue select path)
         if (range.isDescending()) {
           int64_t bias = range.lower() + (width_down - 1);
-          dyn_low      = bias == 0 ? v : builder_.create_minus_stmts(v, std::to_string(bias));
-          low_bounds   = affine_bounds(selector_bounds(idx), -bias, 1);
+          dyn_low = bias == 0 ? v : builder_.create_minus_stmts(v, std::to_string(bias));
+          low_bounds = affine_bounds(selector_bounds(idx), -bias, 1);
           return;
         }
         int64_t bias = range.upper() - (width_up - 1);
-        dyn_low      = builder_.create_minus_stmts(std::to_string(bias), v);
-        low_bounds   = affine_bounds(selector_bounds(idx), bias, -1);
+        dyn_low = builder_.create_minus_stmts(std::to_string(bias), v);
+        low_bounds = affine_bounds(selector_bounds(idx), bias, -1);
       };
 
       // `base` is the root variable itself (not a member or an element of it)
@@ -2325,8 +2271,8 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
       while (root->kind == ExpressionKind::Conversion) {
         root = &root->as<slang::ast::ConversionExpression>().operand();
       }
-      const bool    whole_root = root->kind == ExpressionKind::NamedValue || root->kind == ExpressionKind::HierarchicalValue;
-      const int64_t count      = static_cast<int64_t>(range.width());  // elements of `base`
+      const bool whole_root = root->kind == ExpressionKind::NamedValue || root->kind == ExpressionKind::HierarchicalValue;
+      const int64_t count = static_cast<int64_t>(range.width());  // elements of `base`
       if (lhs.kind == ExpressionKind::ElementSelect) {
         normalize(lhs.as<slang::ast::ElementSelectExpression>().selector(), 1, 1);
         if (!dyn_low.empty()) {
@@ -2334,8 +2280,8 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
           dyn_low = guard_element_index(dyn_low, low_bounds, count, whole_root, out.in_range);
         }
       } else {
-        const auto& rs   = lhs.as<slang::ast::RangeSelectExpression>();
-        auto        kind = rs.getSelectionKind();
+        const auto& rs = lhs.as<slang::ast::RangeSelectExpression>();
+        auto kind = rs.getSelectionKind();
         if (kind == RangeSelectionKind::Simple) {
           auto l = try_eval_int(rs.left());
           auto r = try_eval_int(rs.right());
@@ -2361,25 +2307,21 @@ bool Slang_context::resolve_packed_lvalue(const slang::ast::Expression& lhs, Pac
         out.const_off += (*const_low) * stride;
       }
       if (!dyn_low.empty()) {
-        std::string term            = stride == 1 ? dyn_low : builder_.create_mult_stmts(dyn_low, std::to_string(stride));
+        std::string term = stride == 1 ? dyn_low : builder_.create_mult_stmts(dyn_low, std::to_string(stride));
         // A runtime part select that may leave `base` keeps the container, so
         // the writer can clip the window to it. When `base` is the root
         // itself, only a window that can start below bit 0 needs that: the
         // write already stops at the root's declared width.
-        const auto  term_bounds     = scaled_bounds(low_bounds, stride);
-        const bool  may_be_negative = !term_bounds || term_bounds->first < 0;
-        const bool  may_pass_top    = !term_bounds || term_bounds->second + ti.bits > count * stride;
+        const auto term_bounds = scaled_bounds(low_bounds, stride);
+        const bool may_be_negative = !term_bounds || term_bounds->first < 0;
+        const bool may_pass_top = !term_bounds || term_bounds->second + ti.bits > count * stride;
         if (lhs.kind == ExpressionKind::RangeSelect && (may_be_negative || (may_pass_top && !whole_root))) {
-          out.window = Packed_window{.cont_const = out.const_off,
-                                     .cont_dyn   = out.dyn_off,
-                                     .cont_bits  = count * stride,
-                                     .clip_top   = !whole_root,
-                                     .lo         = term,
-                                     .lo_bounds  = term_bounds};
+          out.window = Packed_window{
+              .cont_const = out.const_off, .cont_dyn = out.dyn_off, .cont_bits = count * stride, .clip_top = !whole_root, .lo = term, .lo_bounds = term_bounds};
         }
         out.dyn_off = out.dyn_off.empty() ? term : builder_.create_plus_stmts(out.dyn_off, term);
       }
-      out.width     = ti.bits;
+      out.width = ti.bits;
       out.is_signed = ti.is_signed;
       if (out.dyn_off.empty()) {
         out.reach_lo = std::max(out.reach_lo, out.const_off);
@@ -2409,9 +2351,7 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   if (auto it = bit_regs_.find(lv.base); it != bit_regs_.end()) {
     if (!current_assign_nonblocking_ || proc_kind_ != Proc_kind::seq || !lv.dyn_off.empty() || lv.const_off < 0
         || lv.const_off + lv.width > static_cast<int64_t>(it->second.size())) {
-      emit_unsupported(sr,
-                       "unsupported-bit-clock-write",
-                       "independently clocked vector bits require constant nonblocking destinations");
+      emit_unsupported(sr, "unsupported-bit-clock-write", "independently clocked vector bits require constant nonblocking destinations");
       return;
     }
     note_write(*lv.base, true, sr.start());
@@ -2437,7 +2377,7 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   // the selected width. Make that precision boundary explicit here: LNAST
   // integers are otherwise unbounded, so an arithmetic RHS can reach the
   // bitwidth verifier one carry bit wider than the destination slice.
-  auto val       = trunc_to(rhs, static_cast<int>(lv.width));
+  auto val = trunc_to(rhs, static_cast<int>(lv.width));
   // The net this RMW modifies. For a partially-registered var an edge-process
   // write lands on the FLOP, not on the combinational composite the symbol's
   // own name now denotes -- and it must also READ the flop here, because the
@@ -2460,9 +2400,9 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   // not 3). A flop target is excluded -- its declared range already wraps the
   // stored value -- but a blocking local, a latch, and a combinational
   // nonblocking target are not (random Verilog fuzz + review).
-  const bool resign_target = packed_root && bi.is_signed && !flat_port_syms_.contains(lv.base)
-                             && (!reg_syms_.contains(lv.base) || latch_syms_.contains(lv.base));
-  const auto resign        = [&]() { builder_.create_assign_stmts(base_name, fit_wrap(base_name, bi.bits, true)); };
+  const bool resign_target
+      = packed_root && bi.is_signed && !flat_port_syms_.contains(lv.base) && (!reg_syms_.contains(lv.base) || latch_syms_.contains(lv.base));
+  const auto resign = [&]() { builder_.create_assign_stmts(base_name, fit_wrap(base_name, bi.bits, true)); };
 
   if (lv.dyn_off.empty()) {
     // Only the part of the slice inside [0, bits) is written (IEEE 1800
@@ -2479,7 +2419,7 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
       if (in_lo > lo_bit) {
         val = to_int_value(builder_.create_sra_stmts(val, std::to_string(in_lo - lo_bit)));
       }
-      val    = trunc_to(val, static_cast<int>(in_hi - in_lo));
+      val = trunc_to(val, static_cast<int>(in_hi - in_lo));
       lo_bit = in_lo;
       hi_bit = in_hi;
     }
@@ -2499,7 +2439,7 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
     // A signed local declares no range (declare_value_symbol) and every store
     // to it is fit_wrap'd, so the write splices a copy of its bit pattern and
     // stores the sign-extended word back.
-    auto        cur_p = to_pattern(read_symbol(*lv.base, sr), bi.bits, true);
+    auto cur_p = to_pattern(read_symbol(*lv.base, sr), bi.bits, true);
     If_in_range lands(builder_, dr.in_range);
     builder_.create_assign_stmts(base_name, fit_wrap(splice_range(cur_p, dr.lo, dr.hi, dr.piece), bi.bits, true));
     return;
@@ -2519,12 +2459,11 @@ void Slang_context::emit_packed_rmw(const Packed_lv& lv, const std::string& rhs,
   }
 }
 
-std::string Slang_context::splice_range(const std::string& src, const std::string& lo, const std::string& hi,
-                                        const std::string& piece) {
-  auto  upper = builder_.create_plus_stmts(hi, "1");
-  auto& ln    = *builder_.lnast;
-  auto  dst   = builder_.create_lnast_tmp();
-  auto  sm    = builder_.add_child(Lnast_ntype::create_set_mask());
+std::string Slang_context::splice_range(const std::string& src, const std::string& lo, const std::string& hi, const std::string& piece) {
+  auto upper = builder_.create_plus_stmts(hi, "1");
+  auto& ln = *builder_.lnast;
+  auto dst = builder_.create_lnast_tmp();
+  auto sm = builder_.add_child(Lnast_ntype::create_set_mask());
   ln.add_child(sm, Lnast_node::create_ref(dst));
   builder_.add_value_child_pub(sm, src);
   builder_.add_value_child_pub(sm, piece);
@@ -2546,10 +2485,10 @@ Slang_context::Dynamic_range Slang_context::dynamic_write_range(const Packed_lv&
     auto hi = width == 1 ? lo : builder_.create_plus_stmts(lo, std::to_string(width - 1));
     return {.lo = lo, .hi = hi, .piece = val, .in_range = lv.in_range};
   }
-  const auto& w    = *lv.window;
-  const auto  win  = clip_window(w.lo, width, w.cont_bits, val, w.lo_bounds, w.clip_top);
-  const auto  cont = offset(w.cont_const, w.cont_dyn);
-  auto        in   = lv.in_range;
+  const auto& w = *lv.window;
+  const auto win = clip_window(w.lo, width, w.cont_bits, val, w.lo_bounds, w.clip_top);
+  const auto cont = offset(w.cont_const, w.cont_dyn);
+  auto in = lv.in_range;
   if (!win.meets.empty()) {
     in = in.empty() ? win.meets : builder_.create_log_and_stmts(in, win.meets);
   }
@@ -2561,14 +2500,12 @@ Slang_context::Dynamic_range Slang_context::dynamic_write_range(const Packed_lv&
   return {.lo = lo, .hi = hi, .piece = win.piece, .in_range = in};
 }
 
-Slang_context::Clipped_window Slang_context::clip_window(const std::string& lo, int width, int64_t cont_bits,
-                                                         const std::string&                                val,
-                                                         const std::optional<std::pair<int64_t, int64_t>>& lo_bounds,
-                                                         bool                                              clip_top) {
-  auto       hi              = width == 1 ? lo : builder_.create_plus_stmts(lo, std::to_string(width - 1));
-  const auto top             = cont_bits - 1;
+Slang_context::Clipped_window Slang_context::clip_window(const std::string& lo, int width, int64_t cont_bits, const std::string& val,
+                                                         const std::optional<std::pair<int64_t, int64_t>>& lo_bounds, bool clip_top) {
+  auto hi = width == 1 ? lo : builder_.create_plus_stmts(lo, std::to_string(width - 1));
+  const auto top = cont_bits - 1;
   const bool may_be_negative = !lo_bounds || lo_bounds->first < 0;
-  const bool may_pass_top    = clip_top ? !lo_bounds || lo_bounds->second + width - 1 > top : !lo_bounds || lo_bounds->second > top;
+  const bool may_pass_top = clip_top ? !lo_bounds || lo_bounds->second + width - 1 > top : !lo_bounds || lo_bounds->second > top;
   if (!may_be_negative && !may_pass_top) {
     return {.meets = "", .lo = lo, .hi = hi, .piece = val};
   }
@@ -2581,7 +2518,7 @@ Slang_context::Clipped_window Slang_context::clip_window(const std::string& lo, 
   // which the writer emits, has no out-of-range write). Without `clip_top`
   // only `lo` is kept inside: the destination's width drops the rest.
   const int pos_bits = std::max(1, static_cast<int>(std::bit_width(static_cast<uint64_t>(top))));
-  const int hi_bits  = clip_top ? pos_bits : std::max(1, static_cast<int>(std::bit_width(static_cast<uint64_t>(top + width - 1))));
+  const int hi_bits = clip_top ? pos_bits : std::max(1, static_cast<int>(std::bit_width(static_cast<uint64_t>(top + width - 1))));
 
   // `mut t:u<bits> = seed; if cond { t = alt }`: a typed mux temp, the
   // lower_conditional_expr shape.
@@ -2602,18 +2539,18 @@ Slang_context::Clipped_window Slang_context::clip_window(const std::string& lo, 
   }
   if (!lo_bounds || lo_bounds->second > top) {
     auto below_top = builder_.create_le_stmts(lo, std::to_string(top));
-    meets          = meets.empty() ? below_top : builder_.create_log_and_stmts(meets, below_top);
+    meets = meets.empty() ? below_top : builder_.create_log_and_stmts(meets, below_top);
   }
-  auto lo_c  = trunc_to(lo, pos_bits);
-  auto hi_c  = width == 1 ? lo_c : trunc_to(hi, hi_bits);
+  auto lo_c = trunc_to(lo, pos_bits);
+  auto hi_c = width == 1 ? lo_c : trunc_to(hi, hi_bits);
   auto piece = val;
   if (width > 1 && may_be_negative) {
     // -lo is in [1, width - 1] when the window starts below bit 0 and meets
     // the container: keep just those bits, so the shift amount is non-negative.
     auto below = builder_.create_lt_stmts(lo, "0");
-    auto drop  = trunc_to(builder_.create_minus_stmts("0", lo), std::max(1, std::bit_width(static_cast<unsigned>(width - 1))));
-    lo_c       = clip(lo_c, pos_bits, below, "0");
-    piece      = clip(val, width, below, builder_.create_sra_stmts(val, drop));
+    auto drop = trunc_to(builder_.create_minus_stmts("0", lo), std::max(1, std::bit_width(static_cast<unsigned>(width - 1))));
+    lo_c = clip(lo_c, pos_bits, below, "0");
+    piece = clip(val, width, below, builder_.create_sra_stmts(val, drop));
   }
   if (width > 1 && may_pass_top && clip_top) {
     hi_c = clip(hi_c, pos_bits, builder_.create_gt_stmts(hi, std::to_string(top)), std::to_string(top));
@@ -2621,10 +2558,10 @@ Slang_context::Clipped_window Slang_context::clip_window(const std::string& lo, 
   return {.meets = meets, .lo = lo_c, .hi = hi_c, .piece = piece};
 }
 
-std::string Slang_context::guard_element_index(const std::string& idx, const std::optional<std::pair<int64_t, int64_t>>& bounds,
-                                               int64_t count, bool at_root, std::string& in_range) {
+std::string Slang_context::guard_element_index(const std::string& idx, const std::optional<std::pair<int64_t, int64_t>>& bounds, int64_t count, bool at_root,
+                                               std::string& in_range) {
   const bool may_be_negative = !bounds || bounds->first < 0;
-  const bool may_pass_top    = !bounds || bounds->second > count - 1;
+  const bool may_pass_top = !bounds || bounds->second > count - 1;
   if (!may_be_negative && (!may_pass_top || at_root)) {
     return idx;
   }
@@ -2634,7 +2571,7 @@ std::string Slang_context::guard_element_index(const std::string& idx, const std
   }
   if (may_pass_top) {
     auto le = builder_.create_le_stmts(idx, std::to_string(count - 1));
-    ok      = ok.empty() ? le : builder_.create_log_and_stmts(ok, le);
+    ok = ok.empty() ? le : builder_.create_log_and_stmts(ok, le);
   }
   // "false" (a constant element already past its array) stays the bare
   // sentinel: readers and writers test for it and emit nothing.
@@ -2646,7 +2583,6 @@ std::string Slang_context::guard_element_index(const std::string& idx, const std
   return trunc_to(idx, std::max(1, static_cast<int>(std::bit_width(static_cast<uint64_t>(count - 1)))));
 }
 
-void Slang_context::emit_dynamic_slice_write(const std::string& base, const std::string& lo, const std::string& hi,
-                                             const std::string& value) {
+void Slang_context::emit_dynamic_slice_write(const std::string& base, const std::string& lo, const std::string& hi, const std::string& value) {
   builder_.create_set_mask_stmts(base, value, lo, builder_.create_plus_stmts(hi, "1"));
 }

@@ -9,9 +9,8 @@
 namespace livehd::placement {
 namespace dp = DreamPlace::native;
 
-Cell_criticality Cell_criticality::from(const timing::Feedback& feedback, const physical::Floorplan& fp,
-                                        const std::vector<bool>* ignored) {
-  const size_t     count = fp.components.size();
+Cell_criticality Cell_criticality::from(const timing::Feedback& feedback, const physical::Floorplan& fp, const std::vector<bool>* ignored) {
+  const size_t count = fp.components.size();
   Cell_criticality result;
   result.timed_units = std::isfinite(feedback.time_unit_ps) && feedback.time_unit_ps > 0;
   result.shared_targets = bool(feedback.critical_targets);
@@ -28,27 +27,25 @@ Cell_criticality Cell_criticality::from(const timing::Feedback& feedback, const 
     if (ignored && (*ignored)[n]) {
       continue;
     }
-    const auto& net   = fp.nets[n];
-    const bool  clock = std::any_of(net.connections.begin(), net.connections.end(), [&](const auto& c) {
-      return feedback.is_clock_pin(c.instance, c.pin);
-    });
+    const auto& net = fp.nets[n];
+    const bool clock = std::any_of(net.connections.begin(), net.connections.end(), [&](const auto& c) { return feedback.is_clock_pin(c.instance, c.pin); });
     for (const auto& c : net.connections) {
       const auto found = cells.find(c.instance);
       if (found == cells.end()) {
         continue;
       }
-      const auto i              = found->second;
-      const auto pin            = feedback.pin_rank(c.instance, c.pin);
-      result.in_window[i]       = result.in_window[i] || pin.criticality >= 0;
-      result.connected[i]       = true;
+      const auto i = found->second;
+      const auto pin = feedback.pin_rank(c.instance, c.pin);
+      result.in_window[i] = result.in_window[i] || pin.criticality >= 0;
+      result.connected[i] = true;
       result.clock_connected[i] = result.clock_connected[i] || clock;
-      const double slack        = pin.slack * feedback.time_unit_ps;
+      const double slack = pin.slack * feedback.time_unit_ps;
       if (!std::isfinite(pin.slack) || !std::isfinite(slack)) {
         result.untimed[i] = true;
         continue;
       }
       auto& minimum = result.slack_ps[i];
-      minimum       = minimum ? std::min(*minimum, slack) : slack;
+      minimum = minimum ? std::min(*minimum, slack) : slack;
     }
   }
   return result;
@@ -59,7 +56,7 @@ std::vector<double> node_weight_criticality(const dp::Design& d) {
   for (size_t net = 0; net < d.net_weights.size(); ++net) {
     if (d.net_mask.empty() || d.net_mask[net]) {
       for (int k = d.flat_net2pin_start[net]; k < d.flat_net2pin_start[net + 1]; ++k) {
-        const int node    = d.pin2node[d.flat_net2pin[k]];
+        const int node = d.pin2node[d.flat_net2pin[k]];
         criticality[node] = std::max(criticality[node], d.net_weights[net]);
       }
     }
@@ -73,11 +70,11 @@ void limit_displacement(dp::Design& work, const std::vector<double>& criticality
   }
   for (int i = 0; i < work.num_movable; ++i) {
     const double limit = reach / std::sqrt(criticality[i]);
-    auto&        box   = work.node_boxes[i];
-    box.xl             = std::max(box.xl, work.node_x[i] - limit);
-    box.xh             = std::min(box.xh, work.node_x[i] + limit);
-    box.yl             = std::max(box.yl, work.node_y[i] - limit);
-    box.yh             = std::min(box.yh, work.node_y[i] + limit);
+    auto& box = work.node_boxes[i];
+    box.xl = std::max(box.xl, work.node_x[i] - limit);
+    box.xh = std::min(box.xh, work.node_x[i] + limit);
+    box.yl = std::max(box.yl, work.node_y[i] - limit);
+    box.yh = std::min(box.yh, work.node_y[i] + limit);
   }
 }
 }  // namespace livehd::placement

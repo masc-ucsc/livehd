@@ -5,11 +5,11 @@
 
 namespace livehd::usyn {
 struct Sop_result {
-  Status               status = Status::invalid;
-  Xag                  graph;
+  Status status = Status::invalid;
+  Xag graph;
   std::vector<Xsignal> outputs;
-  uint64_t             roots = 0, cofactors = 0;
-  bool                 limited = false;
+  uint64_t roots = 0, cofactors = 0;
+  bool limited = false;
 };
 
 // Experimental complete alternative for CMOS selection. Recognize bounded

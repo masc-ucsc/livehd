@@ -16,27 +16,26 @@
 namespace livehd::placement {
 struct Resize_edit {
   enum class Kind { resize, buffer, rewire, variant };
-  Kind                     kind = Kind::resize;
+  Kind kind = Kind::resize;
   // resize: instance -> master; buffer: new instance of master; variant:
   // instance -> master, a same-family variant of Options::custom_cells
-  std::string              instance, master;
-  std::string              driver;            // buffer: driver label of the net it cuts; rewire: the sinks' new driver
-  std::vector<std::string> sinks;             // buffer: sink labels moved behind the buffer; rewire: moved sinks
-  Point                    position{};        // buffer: seeded center, DBU
-  std::string              owner;             // buffer: instance whose color/region/block it inherits
-  unsigned                 group = 0;         // edits of one accepted move; plans are committed by group prefix
+  std::string instance, master;
+  std::string driver;              // buffer: driver label of the net it cuts; rewire: the sinks' new driver
+  std::vector<std::string> sinks;  // buffer: sink labels moved behind the buffer; rewire: moved sinks
+  Point position{};                // buffer: seeded center, DBU
+  std::string owner;               // buffer: instance whose color/region/block it inherits
+  unsigned group = 0;              // edits of one accepted move; plans are committed by group prefix
 };
 struct Resize_plan {
   std::vector<Resize_edit> edits;
-  unsigned                 groups = 0, buffers = 0, upsized = 0, downsized = 0;
-  double                   wns_before = 0, tns_before = 0, wns_after = 0, tns_after = 0;  // what-if ps
-  std::string              report;                                                        // JSON object
+  unsigned groups = 0, buffers = 0, upsized = 0, downsized = 0;
+  double wns_before = 0, tns_before = 0, wns_after = 0, tns_after = 0;  // what-if ps
+  std::string report;                                                   // JSON object
 };
 enum class Resize_stage { floorplan, placed };
 // Plan on state, which must be the state the what-if timer evaluated last.
 // The timer is left without pending edits.
-Resize_plan plan_resize(const Result& state, const Options& options, const Timing_feedback& timing, livehd::timing::Whatif& whatif,
-                        Resize_stage stage);
+Resize_plan plan_resize(const Result& state, const Options& options, const Timing_feedback& timing, livehd::timing::Whatif& whatif, Resize_stage stage);
 // Materialize the edits (in order) in graph; origins maps each new buffer to its owner.
 void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::vector<Resize_edit>& edits,
                         std::map<std::string, std::string>* origins = nullptr, std::map<std::string, double>* weights = nullptr);
@@ -48,23 +47,23 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
 // over the physical growth budget is not placed: `rejected` names why.
 struct Resize_trial {
   std::unique_ptr<hhds::GraphLibrary> owner;  // owns placed.graph
-  Result                              placed;
-  Timing_feedback                     timing;
-  std::string                         rejected;
+  Result placed;
+  Timing_feedback timing;
+  std::string rejected;
 };
-Resize_trial     run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits,
-                                  const Evaluate& evaluate, const std::string& output_dir, const std::string& floorplan);
+Resize_trial run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits, const Evaluate& evaluate,
+                              const std::string& output_dir, const std::string& floorplan);
 // The engine's smallest repeater buffer (its inventory order); empty without one.
-std::string      smallest_buffer(const Options& options);
+std::string smallest_buffer(const Options& options);
 // Full-evaluation acceptance: setup WNS/TNS and electrical violations never worse
 // (hold is reported, not gated, as pre-CTS), and some improvement (timing,
 // electrical or area).
 bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after);
 // Post-legal-placement engine: plan, materialize, ECO-legalize, confirm; repeat
 // while it improves. Writes resize.json in options.output_dir.
-Repair_result    resize_placed(Result initial, const Options& options, const Evaluate& evaluate);
+Repair_result resize_placed(Result initial, const Options& options, const Evaluate& evaluate);
 // Floorplan checkpoint engine at GP coordinates (no legalization); refresh
 // rebuilds geometry/RC after topology or master changes.
-Floorplan_resize resize_floorplan_engine(Result& state, const Options& options, const Timing_feedback& before,
-                                         const Evaluate& evaluate, const std::function<void(Result&)>& refresh);
+Floorplan_resize resize_floorplan_engine(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
+                                         const std::function<void(Result&)>& refresh);
 }  // namespace livehd::placement

@@ -19,26 +19,26 @@ void Color_stats::add(std::string_view def, const Def_color_sizes& sizes, uint64
   }
 
   Def_row row;
-  row.def       = std::string{def};
-  row.nodes     = sizes.partitionable;
+  row.def = std::string{def};
+  row.nodes = sizes.partitionable;
   row.uncolored = sizes.uncolored;
-  row.colors    = sizes.color_nodes.size();
+  row.colors = sizes.color_nodes.size();
   row.instances = instances;
-  row.ge        = def_ge;
+  row.ge = def_ge;
   defs_.emplace_back(std::move(row));
 
-  total_nodes_     += sizes.partitionable;
+  total_nodes_ += sizes.partitionable;
   total_uncolored_ += sizes.uncolored;
-  flat_nodes_      += sizes.partitionable * instances;
-  total_ge_        += def_ge;
+  flat_nodes_ += sizes.partitionable * instances;
+  total_ge_ += def_ge;
 
   for (const auto& [color, nodes] : sizes.color_nodes) {
-    auto      it = sizes.color_ge.find(color);
+    auto it = sizes.color_ge.find(color);
     Partition p;
-    p.def   = std::string{def};
+    p.def = std::string{def};
     p.color = color;
     p.nodes = nodes;
-    p.ge    = it == sizes.color_ge.end() ? 0 : it->second;
+    p.ge = it == sizes.color_ge.end() ? 0 : it->second;
     if (auto n = sizes.color_max_node_ge.find(color); n != sizes.color_max_node_ge.end()) {
       p.max_node_ge = n->second;
     }
@@ -84,7 +84,7 @@ std::vector<uint64_t> Color_stats::sizes_desc(bool by_ge) const {
 // the 200k-GE memory-fit ceiling (2c-color-size R2).
 void Color_stats::print_histogram(const std::vector<uint64_t>& ge_desc) {
   struct Bucket {
-    uint64_t    lo, hi;
+    uint64_t lo, hi;
     const char* label;
   };
   static constexpr Bucket buckets[] = {
@@ -117,39 +117,23 @@ void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, ui
   }
 
   const uint64_t total = std::accumulate(sizes.begin(), sizes.end(), uint64_t{0});
-  const uint64_t max   = sizes.front();
-  const uint64_t min   = sizes.back();
-  const double   avg   = static_cast<double>(total) / static_cast<double>(sizes.size());
-  const uint64_t med   = sizes[sizes.size() / 2];
-  const auto     singl = std::count(sizes.begin(), sizes.end(), uint64_t{1});
+  const uint64_t max = sizes.front();
+  const uint64_t min = sizes.back();
+  const double avg = static_cast<double>(total) / static_cast<double>(sizes.size());
+  const uint64_t med = sizes[sizes.size() / 2];
+  const auto singl = std::count(sizes.begin(), sizes.end(), uint64_t{1});
   // The 2opt-incr sweet spot: synthesis time is super-linear above it, tool
   // overhead dominates below it (todo/livehd/2opt-incr.html).
-  const auto     band  = std::count_if(sizes.begin(), sizes.end(), [](uint64_t n) { return n >= 1000 && n <= 5000; });
+  const auto band = std::count_if(sizes.begin(), sizes.end(), [](uint64_t n) { return n >= 1000 && n <= 5000; });
   // "% of design" is against the INSTANCE-WEIGHTED total, not the per-def sum. A
   // 100-node partition in a top that also holds a 10-node def instantiated 1000
   // times is 1% of the design, not 91% of it -- and against the per-def sum the
   // "degenerate" verdict below would fire on a perfectly good coloring.
-  const auto     pct
-      = [&](uint64_t n) { return flat_nodes_ == 0 ? 0.0 : 100.0 * static_cast<double>(n) / static_cast<double>(flat_nodes_); };
+  const auto pct = [&](uint64_t n) { return flat_nodes_ == 0 ? 0.0 : 100.0 * static_cast<double>(n) / static_cast<double>(flat_nodes_); };
 
-  std::print(stderr,
-             "color[stats]: alg {} -- {} partition(s) over {} def(s), {} partitionable node(s)\n",
-             alg,
-             sizes.size(),
-             defs_.size(),
-             total_nodes_);
-  std::print(stderr,
-             "color[stats]: size      max {} ({:.1f}% of design), min {}, avg {:.1f}, median {}\n",
-             max,
-             pct(max),
-             min,
-             avg,
-             med);
-  std::print(stderr,
-             "color[stats]: shape     {} singleton(s), {} in the 1k-5k band, {} uncolored node(s) ({:.1f}%)\n",
-             singl,
-             band,
-             total_uncolored_,
+  std::print(stderr, "color[stats]: alg {} -- {} partition(s) over {} def(s), {} partitionable node(s)\n", alg, sizes.size(), defs_.size(), total_nodes_);
+  std::print(stderr, "color[stats]: size      max {} ({:.1f}% of design), min {}, avg {:.1f}, median {}\n", max, pct(max), min, avg, med);
+  std::print(stderr, "color[stats]: shape     {} singleton(s), {} in the 1k-5k band, {} uncolored node(s) ({:.1f}%)\n", singl, band, total_uncolored_,
              pct(total_uncolored_));
 
   // Gate equivalents: the unit the size window bounds and the one that predicts
@@ -157,29 +141,18 @@ void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, ui
   // the gap between the two IS the finding on a wide-datapath design.
   const auto ge = sizes_desc(true);
   if (!ge.empty() && total_ge_ != 0) {
-    const double   ge_avg     = static_cast<double>(total_ge_) / static_cast<double>(ge.size());
+    const double ge_avg = static_cast<double>(total_ge_) / static_cast<double>(ge.size());
     const uint64_t ge_pct_den = total_ge_;
-    std::print(stderr,
-               "color[stats]: GE        max {} ({:.1f}% of GE), min {}, avg {:.1f}, median {}, total {}\n",
-               ge.front(),
-               100.0 * static_cast<double>(ge.front()) / static_cast<double>(ge_pct_den),
-               ge.back(),
-               ge_avg,
-               ge[ge.size() / 2],
-               total_ge_);
+    std::print(stderr, "color[stats]: GE        max {} ({:.1f}% of GE), min {}, avg {:.1f}, median {}, total {}\n", ge.front(),
+               100.0 * static_cast<double>(ge.front()) / static_cast<double>(ge_pct_den), ge.back(), ge_avg, ge[ge.size() / 2], total_ge_);
     print_histogram(ge);
 
     // Did the window actually hold? A leftover here is not noise: pass.abc's
     // admission FATALs the whole run on the first over-max region it meets.
     if (min_ge != 0 || max_ge != 0) {
       const auto under = min_ge == 0 ? 0 : std::count_if(ge.begin(), ge.end(), [&](uint64_t g) { return g < min_ge; });
-      const auto over  = max_ge == 0 ? 0 : std::count_if(ge.begin(), ge.end(), [&](uint64_t g) { return g > max_ge; });
-      std::print(stderr,
-                 "color[stats]: window    min {} / max {} GE -- {} region(s) under min, {} over max\n",
-                 min_ge,
-                 max_ge,
-                 under,
-                 over);
+      const auto over = max_ge == 0 ? 0 : std::count_if(ge.begin(), ge.end(), [&](uint64_t g) { return g > max_ge; });
+      std::print(stderr, "color[stats]: window    min {} / max {} GE -- {} region(s) under min, {} over max\n", min_ge, max_ge, under, over);
       if (under != 0) {
         std::print(stderr,
                    "color[stats]:           under-min leftovers are def-bound: a def whose whole body is "
@@ -191,22 +164,12 @@ void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, ui
                    "design; an indivisible single node (a wide Mult) can exceed max on its own\n");
         auto offenders = partitions_;
         std::erase_if(offenders, [&](const Partition& p) { return p.ge <= max_ge; });
-        std::ranges::sort(offenders, [](const Partition& a, const Partition& b) {
-          return std::tie(b.ge, a.def, a.color) < std::tie(a.ge, b.def, b.color);
-        });
+        std::ranges::sort(offenders, [](const Partition& a, const Partition& b) { return std::tie(b.ge, a.def, a.color) < std::tie(a.ge, b.def, b.color); });
         const size_t detail_limit = per_def ? offenders.size() : std::min<size_t>(offenders.size(), 12);
         for (const auto& p : offenders | std::views::take(detail_limit)) {
           const bool shift = p.max_node_op == "shl" || p.max_node_op == "sra";
-          std::print(stderr,
-                     "color[stats]:           {} c{}: {} GE; largest node n{} {} bits={} GE={}{}\n",
-                     p.def,
-                     p.color,
-                     p.ge,
-                     p.max_node_id,
-                     p.max_node_op,
-                     p.max_node_bits,
-                     p.max_node_ge,
-                     shift ? (p.max_node_const_shift ? " amount=constant" : " amount=runtime") : "");
+          std::print(stderr, "color[stats]:           {} c{}: {} GE; largest node n{} {} bits={} GE={}{}\n", p.def, p.color, p.ge, p.max_node_id, p.max_node_op,
+                     p.max_node_bits, p.max_node_ge, shift ? (p.max_node_const_shift ? " amount=constant" : " amount=runtime") : "");
         }
         if (offenders.size() > detail_limit) {
           std::print(stderr, "color[stats]:           ... {} more over-max region(s)\n", offenders.size() - detail_limit);
@@ -218,29 +181,22 @@ void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, ui
   // are a separate line -- the GE report above still describes the same regions
   // in the unit pass.abc's tiers and Region_qor::input_ge use.
   if (max_gate != 0) {
-    uint64_t  pmax = 0, ptotal = 0;
+    uint64_t pmax = 0, ptotal = 0;
     ptrdiff_t over = 0;
     for (const auto& p : partitions_) {
-      pmax    = std::max(pmax, p.pred);
+      pmax = std::max(pmax, p.pred);
       ptotal += p.pred;
       if (p.pred > max_gate) {
         ++over;
       }
     }
-    std::print(stderr,
-               "color[stats]: cones     max_gate {} -- {} color(s) over; predicted AIG max {}, avg {:.1f}, total {}\n",
-               max_gate,
-               over,
-               pmax,
-               partitions_.empty() ? 0.0 : static_cast<double>(ptotal) / static_cast<double>(partitions_.size()),
-               ptotal);
+    std::print(stderr, "color[stats]: cones     max_gate {} -- {} color(s) over; predicted AIG max {}, avg {:.1f}, total {}\n", max_gate, over, pmax,
+               partitions_.empty() ? 0.0 : static_cast<double>(ptotal) / static_cast<double>(partitions_.size()), ptotal);
   }
 
   if (per_def) {
     auto rows = defs_;
-    std::sort(rows.begin(), rows.end(), [](const Def_row& a, const Def_row& b) {
-      return std::tie(b.nodes, a.def) < std::tie(a.nodes, b.def);
-    });
+    std::sort(rows.begin(), rows.end(), [](const Def_row& a, const Def_row& b) { return std::tie(b.nodes, a.def) < std::tie(a.nodes, b.def); });
     std::print(stderr, "color[stats]: {:<52}{:>8}{:>10}{:>9}{:>10}\n", "def", "nodes", "GE", "colors", "uncolored");
     for (const auto& r : rows) {
       std::print(stderr, "color[stats]: {:<52}{:>8}{:>10}{:>9}{:>10}\n", r.def, r.nodes, r.ge, r.colors, r.uncolored);
@@ -257,8 +213,7 @@ void Color_stats::report(std::string_view alg, bool per_def, uint64_t min_ge, ui
     std::print(stderr,
                "color[stats]: FLATTENED pass.abc inlines the hierarchy into ONE region: {} node(s) "
                "({} def(s) x their instance counts)\n",
-               flat_nodes_,
-               defs_.size());
+               flat_nodes_, defs_.size());
     return;
   }
 

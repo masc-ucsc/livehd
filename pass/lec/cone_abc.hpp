@@ -23,13 +23,13 @@
 
 #pragma once
 
+#include <cvc5/cvc5.h>
+
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
-
-#include <cvc5/cvc5.h>
 
 namespace livehd::lec {
 
@@ -41,9 +41,9 @@ enum class Cone_verdict {
 };
 
 struct Cone_stats {
-  int         ands = 0;   // AIG and-gates built
-  int         pis  = 0;   // boundary inputs (the cone's support)
-  std::string why;        // Unsupported: the term kind that stopped the blast
+  int ands = 0;     // AIG and-gates built
+  int pis = 0;      // boundary inputs (the cone's support)
+  std::string why;  // Unsupported: the term kind that stopped the blast
 };
 
 // Try to prove `diff` (a Boolean term) UNSAT. `backtrack_limit` caps ABC's SAT
@@ -77,9 +77,8 @@ Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Co
 // it is NOT free. Every entry must already have been discharged by its own proof
 // (see mergeable_dout_pairs); an undischarged merge would be a false PROVEN.
 using Cone_merge_map = std::unordered_map<cvc5::Term, cvc5::Term>;
-std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit,
-                                                int64_t deadline_ms, std::vector<Cone_stats>* st = nullptr,
-                                                const Cone_merge_map* merge = nullptr);
+std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t deadline_ms,
+                                                std::vector<Cone_stats>* st = nullptr, const Cone_merge_map* merge = nullptr);
 
 // Canonical structural digest of a cone obligation (32 hex chars / 128 bits).
 //
@@ -114,10 +113,10 @@ std::string_view cone_verdict_name(Cone_verdict v);
 // fresh inputs every cycle, and abstracted subterms only add behaviors, so both
 // answers stay sound.
 struct Seq_reg {
-  cvc5::Term cur;                    // the frame's free state symbol
-  cvc5::Term next;                   // next-state term over the frame
-  cvc5::Term init;                   // cycle-0 value: a bit-vector constant, or null = free
-  bool       hold_in_reset = false;  // keeps its value during the reset prologue
+  cvc5::Term cur;              // the frame's free state symbol
+  cvc5::Term next;             // next-state term over the frame
+  cvc5::Term init;             // cycle-0 value: a bit-vector constant, or null = free
+  bool hold_in_reset = false;  // keeps its value during the reset prologue
 };
 struct Seq_pin {  // an input driven by the reset prologue
   cvc5::Term sym;
@@ -125,54 +124,54 @@ struct Seq_pin {  // an input driven by the reset prologue
   cvc5::Term after_reset;  // constant afterwards
 };
 struct Seq_prop {
-  cvc5::Term       holds;           // Boolean
-  std::vector<int> envs;            // indices into Seq_model::envs in force for it
-  bool             always = false;  // also checked during the reset prologue
+  cvc5::Term holds;       // Boolean
+  std::vector<int> envs;  // indices into Seq_model::envs in force for it
+  bool always = false;    // also checked during the reset prologue
   // 0: first cycle where `holds` can fail (env held so far).
   // 1: is there a trace whose envs hold in EVERY cycle (assume consistency)?
   // 2: is there a trace failing `holds` at cycle `at` whose envs hold in every
   //    cycle? If so it is returned as a witness.
   int mode = 0;
-  int at   = -1;
+  int at = -1;
   // Cross-version reuse (mode 0; mode 2 saves the trace). `store` is this
   // property's directory, kept from run to run; "" = none.
   std::string store;
-  unsigned    reuse = 0;      // kReuseEquiv | kReuseCex | kReuseInv
-  bool        pdr   = false;  // also try an all-cycles proof (PDR)
-  std::string name;           // the property's label (debug replay)
+  unsigned reuse = 0;  // kReuseEquiv | kReuseCex | kReuseInv
+  bool pdr = false;    // also try an all-cycles proof (PDR)
+  std::string name;    // the property's label (debug replay)
 };
 constexpr unsigned kReuseEquiv = 1;  // old model sequentially equivalent: keep its answer
-constexpr unsigned kReuseCex   = 2;  // old counterexample still fails: refuted
-constexpr unsigned kReuseInv   = 4;  // old PDR invariant, still inductive: proven / seeds PDR
-struct Seq_mem {  // a small memory, blasted into one register per entry bit
-  cvc5::Term cur;   // the frame's array symbol (free initial contents)
-  cvc5::Term next;  // next-state array term over the frame
+constexpr unsigned kReuseCex = 2;    // old counterexample still fails: refuted
+constexpr unsigned kReuseInv = 4;    // old PDR invariant, still inductive: proven / seeds PDR
+struct Seq_mem {                     // a small memory, blasted into one register per entry bit
+  cvc5::Term cur;                    // the frame's array symbol (free initial contents)
+  cvc5::Term next;                   // next-state array term over the frame
 };
 struct Seq_model {
-  std::vector<Seq_reg>    regs;
-  std::vector<Seq_mem>    mems;
+  std::vector<Seq_reg> regs;
+  std::vector<Seq_mem> mems;
   std::vector<std::pair<cvc5::Term, cvc5::Term>> binds;  // symbol := term (asynchronous memory reads)
-  std::vector<Seq_pin>    pins;
+  std::vector<Seq_pin> pins;
   std::vector<cvc5::Term> envs;  // Boolean, assumed every cycle
-  std::vector<Seq_prop>   props;
+  std::vector<Seq_prop> props;
   std::vector<cvc5::Term> watch;  // input symbols reported in a mode-2 witness
-  int                     reset_hold = 0;
-  int                     frames     = 0;
-  bool                    inexact    = false;  // some state is left free (memories): traces are not real
-  std::string             run_id;              // answers stored by this same run are not reused
-  int pdr_conflicts = 1'000'000;                                      // per-property PDR total SAT conflicts (formal.pdr_conflicts)
-  int sec_conflicts = 150'000;                                        // per-property dsec global conflicts (formal.sec_conflicts)
+  int reset_hold = 0;
+  int frames = 0;
+  bool inexact = false;           // some state is left free (memories): traces are not real
+  std::string run_id;             // answers stored by this same run are not reused
+  int pdr_conflicts = 1'000'000;  // per-property PDR total SAT conflicts (formal.pdr_conflicts)
+  int sec_conflicts = 150'000;    // per-property dsec global conflicts (formal.sec_conflicts)
 };
 struct Seq_answer {
-  int  frame = -2;     // kSeqUnknown; mode 0: first failing cycle or kSeqClean; modes 1/2: >= 0 found, kSeqClean none
+  int frame = -2;      // kSeqUnknown; mode 0: first failing cycle or kSeqClean; modes 1/2: >= 0 found, kSeqClean none
   bool exact = false;  // no abstracted subterm: a found trace is a real one
   // mode 2: per cycle 0..at, per watch symbol, its value as MSB-first binary
   std::vector<std::vector<std::string>> values;
-  bool        unbounded = false;  // mode 0 clean for every cycle (PDR, or reused)
-  std::string how;                // "" | equiv | cex | inv | pdr: what settled it
+  bool unbounded = false;  // mode 0 clean for every cycle (PDR, or reused)
+  std::string how;         // "" | equiv | cex | inv | pdr: what settled it
 };
-constexpr int kSeqClean   = -1;  // no failure in any of the frames
-constexpr int           kSeqUnknown = -2;  // unsupported term or an ABC conflict limit
+constexpr int kSeqClean = -1;    // no failure in any of the frames
+constexpr int kSeqUnknown = -2;  // unsupported term or an ABC conflict limit
 // One answer per property (see Seq_prop::mode).
 // Runs in a forked child; each bmc3 SAT call is capped at `conflicts`
 // (formal.abc_conflicts; 0 = ABC's own default). No wall clock.

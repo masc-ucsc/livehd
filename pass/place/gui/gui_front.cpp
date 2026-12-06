@@ -32,7 +32,7 @@ using Val = rapidjson::Value;
 
 // Insertion order, so a reply reads top-down: ok, then what was asked.
 std::string dump(const Val& value) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   value.Accept(writer);
   return {buffer.GetString(), buffer.GetSize()};
@@ -50,9 +50,7 @@ Doc parse(const std::string& json) {
 }
 bool ok(const Val& reply) { return reply.IsObject() && (!reply.HasMember("ok") || (reply["ok"].IsBool() && reply["ok"].GetBool())); }
 std::string string_of(const Val& object, const char* key, std::string fallback = {}) {
-  return object.IsObject() && object.HasMember(key) && object[key].IsString()
-             ? std::string(object[key].GetString(), object[key].GetStringLength())
-             : fallback;
+  return object.IsObject() && object.HasMember(key) && object[key].IsString() ? std::string(object[key].GetString(), object[key].GetStringLength()) : fallback;
 }
 std::string_view trimmed(std::string_view s) {
   const auto first = s.find_first_not_of(" \t"), last = s.find_last_not_of(" \t");
@@ -93,7 +91,7 @@ const Val* walk(const Val& root, std::string_view path) {
   while (!path.empty()) {
     const auto dot = path.find('.');
     const auto key = path.substr(0, dot);
-    path           = dot == std::string_view::npos ? std::string_view{} : path.substr(dot + 1);
+    path = dot == std::string_view::npos ? std::string_view{} : path.substr(dot + 1);
     if (at->IsObject()) {
       const auto member = at->FindMember(Val(rapidjson::StringRef(key.data(), rapidjson::SizeType(key.size()))));
       if (member == at->MemberEnd()) {
@@ -120,7 +118,7 @@ std::string project(const std::string& reply, const std::vector<Field>& fields, 
   if (in.HasParseError() || !in.IsObject() || !ok(in)) {
     return reply;
   }
-  Doc   out(rapidjson::kObjectType);
+  Doc out(rapidjson::kObjectType);
   auto& a = out.GetAllocator();
   out.AddMember("ok", true, a);
   Val unknown(rapidjson::kArrayType);
@@ -146,10 +144,16 @@ constexpr const char* kBriefState
 struct Metric {
   const char* name;  // in keep_if
   const char* key;   // in the verdict
-  bool        higher_is_better;
+  bool higher_is_better;
 };
-constexpr Metric kMetrics[] = {{"wns", "wns_ps", true},       {"tns", "tns_ps", true},   {"frequency", "frequency_mhz", true},
-                               {"hpwl", "hpwl_um", false},    {"failing", "failing", false}, {"area", "area_um2", false}};
+constexpr Metric kMetrics[] = {
+    {      "wns",        "wns_ps",  true},
+    {      "tns",        "tns_ps",  true},
+    {"frequency", "frequency_mhz",  true},
+    {     "hpwl",       "hpwl_um", false},
+    {  "failing",       "failing", false},
+    {     "area",      "area_um2", false}
+};
 using Metrics = std::map<std::string, double>;  // by Metric::name; absent: not measured
 
 void take(Metrics& out, const char* name, const Val* value) {
@@ -198,23 +202,23 @@ Metrics delta(const Metrics& control, const Metrics& candidate) {
 // keep_if="wns>=5, tns>=0, hpwl<=1%": each term bounds candidate minus control (a % is of the control's value).
 struct Criterion {
   std::string metric, op, text;
-  double      bound   = 0;
-  bool        percent = false;
+  double bound = 0;
+  bool percent = false;
 };
 bool parse_criteria(std::string_view spec, std::vector<Criterion>& out, std::string& error) {
   while (!spec.empty()) {
     const auto comma = spec.find(',');
-    auto       item  = trimmed(spec.substr(0, comma));
-    spec             = comma == std::string_view::npos ? std::string_view{} : spec.substr(comma + 1);
-    Criterion  c;
-    c.text           = std::string(item);
-    const auto at    = item.find_first_of("<>");
+    auto item = trimmed(spec.substr(0, comma));
+    spec = comma == std::string_view::npos ? std::string_view{} : spec.substr(comma + 1);
+    Criterion c;
+    c.text = std::string(item);
+    const auto at = item.find_first_of("<>");
     if (at == std::string_view::npos || at == 0) {
       error = std::format("criterion '{}' is not METRIC OP VALUE (wns>=5, hpwl<=1%)", c.text);
       return false;
     }
     c.metric = std::string(trimmed(item.substr(0, at)));
-    c.op     = std::string(item.substr(at, at + 1 < item.size() && item[at + 1] == '=' ? 2 : 1));
+    c.op = std::string(item.substr(at, at + 1 < item.size() && item[at + 1] == '=' ? 2 : 1));
     auto number = trimmed(item.substr(at + c.op.size()));
     if (number.ends_with('%')) {
       c.percent = true;
@@ -249,8 +253,8 @@ std::vector<std::string> missed(const std::vector<Criterion>& criteria, const Me
       out.push_back(c.text + " (not measured)");
       continue;
     }
-    const double v    = c.percent ? 100.0 * d->second / std::abs(r->second) : d->second;
-    const bool   pass = c.op == ">" ? v > c.bound : c.op == ">=" ? v >= c.bound : c.op == "<" ? v < c.bound : v <= c.bound;
+    const double v = c.percent ? 100.0 * d->second / std::abs(r->second) : d->second;
+    const bool pass = c.op == ">" ? v > c.bound : c.op == ">=" ? v >= c.bound : c.op == "<" ? v < c.bound : v <= c.bound;
     if (!pass) {
       out.push_back(c.text);
     }
@@ -260,19 +264,19 @@ std::vector<std::string> missed(const std::vector<Criterion>& criteria, const Me
 
 struct Candidate {
   std::string name, state = "done", error;  // state: done, running, refused
-  Metrics     metrics;
+  Metrics metrics;
 };
 }  // namespace
 
 Target_nodes Session::target_nodes(const rapidjson::Value& target) const {
-  Target_nodes             out;
+  Target_nodes out;
   std::vector<std::string> selection, path;
   {
     std::lock_guard lock(m_);
     out.scene = scene_;
     out.frame = frame_;
     selection = selection_;
-    path      = worst_path_;
+    path = worst_path_;
   }
   if (!out.scene) {
     out.error = "no design yet";
@@ -303,8 +307,8 @@ Target_nodes Session::target_nodes(const rapidjson::Value& target) const {
     view.y = out.frame->y;
   }
   view.selection = &selection;
-  view.path      = &path;
-  out.nodes      = resolve_target(view, terms, out.error);
+  view.path = &path;
+  out.nodes = resolve_target(view, terms, out.error);
   return out;
 }
 
@@ -316,7 +320,7 @@ std::string Session::help_call(const rapidjson::Value& request) {
   if (request.HasMember("all") && request["all"].IsBool() && request["all"].GetBool()) {
     return dump(full);
   }
-  Doc   out(rapidjson::kObjectType);
+  Doc out(rapidjson::kObjectType);
   auto& a = out.GetAllocator();
   out.AddMember("ok", true, a);
   const auto topic = string_of(request, "topic");
@@ -334,7 +338,7 @@ std::string Session::help_call(const rapidjson::Value& request) {
     out.AddMember("target", Val(parse(target_help()), a), a);
     return dump(out);
   }
-  Val        found(rapidjson::kObjectType);
+  Val found(rapidjson::kObjectType);
   const auto add = [&](std::string_view name) {  // a reference key may document several commands: "adder_a,adder_b"
     for (const auto& entry : full["commands"].GetObject()) {
       std::string_view names(entry.name.GetString(), entry.name.GetStringLength());
@@ -375,9 +379,9 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
   if (d.HasParseError() || !d.IsObject() || !d.HasMember("cmd") || !d["cmd"].IsString()) {
     return agent_dispatch(json, timeout_ms);  // it words the refusal
   }
-  const std::string  cmd(d["cmd"].GetString(), d["cmd"].GetStringLength());
+  const std::string cmd(d["cmd"].GetString(), d["cmd"].GetStringLength());
   std::vector<Field> fields;
-  const bool         asked = d.HasMember("fields");
+  const bool asked = d.HasMember("fields");
   if (asked) {
     if (!parse_fields(d["fields"], fields)) {
       return refusal("fields is a comma-separated string or an array of dotted paths; name=path renames one");
@@ -391,7 +395,7 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
     reply = try_call(d, cmd);
   } else {
     const bool brief = cmd == "state" && !asked && !(d.HasMember("full") && d["full"].IsBool() && d["full"].GetBool());
-    reply            = agent_dispatch(asked ? dump(d) : json, timeout_ms);
+    reply = agent_dispatch(asked ? dump(d) : json, timeout_ms);
     if (brief) {
       Val spec(kBriefState, d.GetAllocator());
       parse_fields(spec, fields);
@@ -405,12 +409,12 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
 namespace {
 // What one action contributes: an engine and the candidate it hands to that engine.
 struct Action_context {
-  Session&                     session;
-  const Val&                   request;    // the try (or one entry of its candidates)
-  const Target_nodes* target;     // resolved, or null when the try has no target
-  Doc::AllocatorType&          a;
-  std::string_view             tier;       // of a placement try
-  std::string*                 note;       // what the action adjusted, for the verdict
+  Session& session;
+  const Val& request;          // the try (or one entry of its candidates)
+  const Target_nodes* target;  // resolved, or null when the try has no target
+  Doc::AllocatorType& a;
+  std::string_view tier;  // of a placement try
+  std::string* note;      // what the action adjusted, for the verdict
 };
 struct Action {
   const char* name;
@@ -423,76 +427,77 @@ double number_of(const Val& object, const char* key, double fallback) {
   return object.HasMember(key) && object[key].IsNumber() ? object[key].GetDouble() : fallback;
 }
 const Action kActions[] = {
-    {"move", "trial", "dx_um?, dy_um? (a translation) or to_um:[x,y] (the lower-left corner of the target's bounding box). With tier=T2 the translation snaps to whole sites and row pairs",
-     [](const Action_context& c, std::string& error) {
-       Val branch(rapidjson::kObjectType), moves(rapidjson::kArrayType);
-       if (!c.target || c.target->nodes.empty() || !c.target->frame || c.target->frame->x.size() != c.target->scene->nodes.size()) {
-         error = "move needs where=TARGET with at least one object on a published frame";
-         return branch;
-       }
-       const auto&  scene = *c.target->scene;
-       const auto&  frame = *c.target->frame;
-       const double um    = scene.dbu_per_um > 0 ? scene.dbu_per_um : 1;
-       double       dx = number_of(c.request, "dx_um", 0) * um, dy = number_of(c.request, "dy_um", 0) * um;
-       if (c.request.HasMember("to_um")) {
-         const auto& to = c.request["to_um"];
-         if (!to.IsArray() || to.Size() != 2 || !to[0].IsNumber() || !to[1].IsNumber() || c.request.HasMember("dx_um") || c.request.HasMember("dy_um")) {
-           error = "to_um is [x,y] in um, instead of dx_um/dy_um";
-           return branch;
-         }
-         double xl = std::numeric_limits<double>::infinity(), yl = xl;
-         for (const int i : c.target->nodes) {
-           xl = std::min(xl, frame.x[size_t(i)]);
-           yl = std::min(yl, frame.y[size_t(i)]);
-         }
-         dx = to[0].GetDouble() * um - xl;
-         dy = to[1].GetDouble() * um - yl;
-       } else if (dx == 0 && dy == 0) {
-         error = "move needs dx_um, dy_um or to_um";
-         return branch;
-       }
-       if (c.tier != "T0" && c.tier != "T1") {
-         // A re-placement starts from legal poses: the translation is a whole number of sites and of row pairs (a row
-         // pair keeps every cell's orientation). At least one step in each requested direction.
-         const auto snap = [](double v, double pitch) {
-           const double steps = std::round(v / pitch);
-           return pitch <= 0 || v == 0 ? v : (steps == 0 ? std::copysign(1.0, v) : steps) * pitch;
-         };
-         const double sx = snap(dx, scene.site_width), sy = snap(dy, 2 * scene.row_height);
-         if ((sx != dx || sy != dy) && c.note) {
-           *c.note += std::format("{}move snapped to the placement lattice: dx {} um, dy {} um", c.note->empty() ? "" : "; ", sx / um, sy / um);
-         }
-         dx = sx;
-         dy = sy;
-       }
-       for (const int i : c.target->nodes) {
-         Val move(rapidjson::kObjectType);
-         move.AddMember("name", text(scene.nodes[size_t(i)].name, c.a), c.a)
-             .AddMember("x_dbu", int64_t(std::llround(frame.x[size_t(i)] + dx)), c.a)
-             .AddMember("y_dbu", int64_t(std::llround(frame.y[size_t(i)] + dy)), c.a);
-         moves.PushBack(move, c.a);
-       }
-       branch.AddMember("moves", moves, c.a);
-       return branch;
-     }},
+    {  "move", "trial",
+     "dx_um?, dy_um? (a translation) or to_um:[x,y] (the lower-left corner of the target's bounding box). With tier=T2 the "
+     "translation snaps to whole sites and row pairs",[](const Action_context& c, std::string& error) {
+ Val branch(rapidjson::kObjectType), moves(rapidjson::kArrayType);
+ if (!c.target || c.target->nodes.empty() || !c.target->frame || c.target->frame->x.size() != c.target->scene->nodes.size()) {
+ error = "move needs where=TARGET with at least one object on a published frame";
+ return branch;
+ }
+ const auto& scene = *c.target->scene;
+ const auto& frame = *c.target->frame;
+ const double um = scene.dbu_per_um > 0 ? scene.dbu_per_um : 1;
+ double dx = number_of(c.request, "dx_um", 0) * um, dy = number_of(c.request, "dy_um", 0) * um;
+ if (c.request.HasMember("to_um")) {
+ const auto& to = c.request["to_um"];
+ if (!to.IsArray() || to.Size() != 2 || !to[0].IsNumber() || !to[1].IsNumber() || c.request.HasMember("dx_um") || c.request.HasMember("dy_um")) {
+ error = "to_um is [x,y] in um, instead of dx_um/dy_um";
+ return branch;
+ }
+ double xl = std::numeric_limits<double>::infinity(), yl = xl;
+ for (const int i : c.target->nodes) {
+ xl = std::min(xl, frame.x[size_t(i)]);
+ yl = std::min(yl, frame.y[size_t(i)]);
+ }
+ dx = to[0].GetDouble() * um - xl;
+ dy = to[1].GetDouble() * um - yl;
+ } else if (dx == 0 && dy == 0) {
+ error = "move needs dx_um, dy_um or to_um";
+ return branch;
+ }
+ if (c.tier != "T0" && c.tier != "T1") {
+ // A re-placement starts from legal poses: the translation is a whole number of sites and of row pairs (a row
+ // pair keeps every cell's orientation). At least one step in each requested direction.
+ const auto snap = [](double v, double pitch) {
+ const double steps = std::round(v / pitch);
+ return pitch <= 0 || v == 0 ? v : (steps == 0 ? std::copysign(1.0, v) : steps) * pitch;
+ };
+ const double sx = snap(dx, scene.site_width), sy = snap(dy, 2 * scene.row_height);
+ if ((sx != dx || sy != dy) && c.note) {
+ *c.note += std::format("{}move snapped to the placement lattice: dx {} um, dy {} um", c.note->empty() ? "" : "; ", sx / um, sy / um);
+ }
+ dx = sx;
+ dy = sy;
+ }
+ for (const int i : c.target->nodes) {
+ Val move(rapidjson::kObjectType);
+ move.AddMember("name", text(scene.nodes[size_t(i)].name, c.a), c.a)
+ .AddMember("x_dbu", int64_t(std::llround(frame.x[size_t(i)] + dx)), c.a)
+ .AddMember("y_dbu", int64_t(std::llround(frame.y[size_t(i)] + dy)), c.a);
+ moves.PushBack(move, c.a);
+ }
+ branch.AddMember("moves", moves, c.a);
+ return branch;
+ }    },
     {"branch", "trial", "branch:{moves|mesh|copy|clock} exactly as the trial command takes it: any edit the fork engine knows",
      [](const Action_context& c, std::string& error) {
-       if (!c.request.HasMember("branch") || !c.request["branch"].IsObject()) {
-         error = "action branch needs a branch object (help topic=trial)";
-         return Val(rapidjson::kObjectType);
-       }
-       return Val(c.request["branch"], c.a);
-     }},
-    {"adder", "adder", "adder:rca|cska|cla|prefix|brent, with where=src:FILE:LINE (or scope=ID of state.adder_trial.scopes)",
+ if (!c.request.HasMember("branch") || !c.request["branch"].IsObject()) {
+ error = "action branch needs a branch object (help topic=trial)";
+ return Val(rapidjson::kObjectType);
+ }
+ return Val(c.request["branch"], c.a);
+ }},
+    { "adder", "adder",  "adder:rca|cska|cla|prefix|brent, with where=src:FILE:LINE (or scope=ID of state.adder_trial.scopes)",
      [](const Action_context& c, std::string& error) {
-       Val out(rapidjson::kObjectType);
-       if (string_of(c.request, "adder").empty()) {
-         error = "action adder needs adder=rca|cska|cla|prefix|brent";
-       } else {
-         out.AddMember("adder", Val(c.request["adder"], c.a), c.a);
-       }
-       return out;
-     }},
+ Val out(rapidjson::kObjectType);
+ if (string_of(c.request, "adder").empty()) {
+ error = "action adder needs adder=rca|cska|cla|prefix|brent";
+ } else {
+ out.AddMember("adder", Val(c.request["adder"], c.a), c.a);
+ }
+ return out;
+ }},
 };
 const Action* action_named(std::string_view name) {
   const auto found = std::ranges::find_if(kActions, [&](const auto& row) { return name == row.name; });
@@ -529,7 +534,7 @@ std::string Session::wait_command(uint64_t sequence, int wait_ms) const {
 
 std::string Session::try_call(const rapidjson::Value& request, std::string_view command) {
   const auto started = std::chrono::steady_clock::now();
-  const auto run     = [&](const Val& query) { return parse(agent_dispatch(dump(query), 65000)); };
+  const auto run = [&](const Val& query) { return parse(agent_dispatch(dump(query), 65000)); };
   const auto submit_wait = [&](const std::string& json, int wait_ms, std::string& error) {  // a queued command, to its result
     uint64_t sequence = 0;
     if (error = submit(json, &sequence); !error.empty()) {
@@ -551,7 +556,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
     return true;
   };
   std::string bad;
-  int         wait_ms = 60000;
+  int wait_ms = 60000;
   if (request.HasMember("wait_ms")) {
     if (!request["wait_ms"].IsInt() || request["wait_ms"].GetInt() < 0 || request["wait_ms"].GetInt() > 600000) {
       return refusal("wait_ms must be an integer in [0,600000]");
@@ -563,7 +568,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
   // ---- keep / drop / view: act on a try ----
   if (command != "try") {
     std::string id = string_of(request, "try");
-    Try_record  record;
+    Try_record record;
     {
       std::lock_guard lock(tries_.mutex);
       if (id.empty()) {
@@ -582,7 +587,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
       std::lock_guard lock(tries_.mutex);
       tries_.records[id].closed = true;
     };
-    Doc   out(rapidjson::kObjectType);
+    Doc out(rapidjson::kObjectType);
     auto& a = out.GetAllocator();
     out.AddMember("ok", true, a).AddMember("try", text(id, a), a);
     std::string error;
@@ -590,7 +595,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
       const auto side = string_of(request, "side");
       if (record.engine != "adder" || (side != "a" && side != "b")) {
         return refusal(record.engine == "adder" ? "view needs side=a (the reference) or side=b (the candidate)"
-                                             : "a placement try is shown by its trial: explore_begin, or keep it and undo");
+                                                : "a placement try is shown by its trial: explore_begin, or keep it and undo");
       }
       if (!submit_wait(side == "a" ? R"({"cmd":"adder_a"})" : R"({"cmd":"adder_b"})", wait_ms, error)) {
         return refusal(error);
@@ -621,8 +626,8 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
     }
     if (const auto passed = record.passed.find(candidate); passed != record.passed.end() && !passed->second) {
       // The criteria were fixed before the measurement. The agent channel cannot waive them afterwards.
-      return refusal(std::format("{} does not meet the criteria fixed when the try was submitted ({}); a person can accept it in the page",
-                              candidate, record.criteria));
+      return refusal(
+          std::format("{} does not meet the criteria fixed when the try was submitted ({}); a person can accept it in the page", candidate, record.criteria));
     }
     if (record.engine == "adder") {
       if (!submit_wait(R"({"cmd":"adder_apply"})", wait_ms, error)) {
@@ -633,9 +638,12 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
         return refusal("a " + record.tier + " try measures the edit without re-placing around it: run it with tier=T2 to keep the result");
       }
       Doc query(rapidjson::kObjectType);
-      query.AddMember("cmd", "apply", a).AddMember("trial", text(record.trial, a), a).AddMember("branch", text(candidate, a), a)
-          .AddMember("tier", text(record.tier, a), a).AddMember("wait_ms", std::clamp(wait_ms, 1000, 60000), a);
-      const Doc  reply  = run(query);
+      query.AddMember("cmd", "apply", a)
+          .AddMember("trial", text(record.trial, a), a)
+          .AddMember("branch", text(candidate, a), a)
+          .AddMember("tier", text(record.tier, a), a)
+          .AddMember("wait_ms", std::clamp(wait_ms, 1000, 60000), a);
+      const Doc reply = run(query);
       const auto status = string_of(reply, "status");
       if (!ok(reply) || (status != "applied" && status != "unchanged" && status != "restarting")) {  // post_cts re-runs
         return refusal(string_of(reply, "error", string_of(reply, "reason", status.empty() ? "still applying after wait_ms" : "apply was " + status)));
@@ -648,10 +656,10 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
   }
 
   // ---- try: read the request ----
-  Doc   work(rapidjson::kObjectType);  // owns what is built here
+  Doc work(rapidjson::kObjectType);  // owns what is built here
   auto& a = work.GetAllocator();
   std::vector<Criterion> criteria;
-  const auto             criteria_text = string_of(request, "keep_if");
+  const auto criteria_text = string_of(request, "keep_if");
   if (request.HasMember("keep_if") && (!request["keep_if"].IsString() || !parse_criteria(criteria_text, criteria, bad))) {
     return refusal(bad.empty() ? "keep_if is a string such as \"wns>=5, hpwl<=1%\"" : bad);
   }
@@ -682,9 +690,9 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
     entries.emplace_back("b", &request);
   }
   const Action* first = nullptr;
-  Val           built(rapidjson::kObjectType);
-  std::string   note;
-  const auto    tier_text = string_of(request, "tier", "T1");
+  Val built(rapidjson::kObjectType);
+  std::string note;
+  const auto tier_text = string_of(request, "tier", "T1");
   for (const auto& [name, entry] : entries) {
     const auto* action = action_named(string_of(*entry, "action"));
     if (!action) {
@@ -699,7 +707,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
     }
     first = action;
     std::string error;
-    auto        candidate = action->build(Action_context{*this, *entry, target ? &*target : nullptr, a, tier_text, &note}, error);
+    auto candidate = action->build(Action_context{*this, *entry, target ? &*target : nullptr, a, tier_text, &note}, error);
     if (!error.empty()) {
       return refusal(name == "b" && entries.size() == 1 ? error : name + ": " + error);
     }
@@ -711,10 +719,10 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
   }
 
   Try_record record;
-  record.engine     = engine;
-  record.criteria   = criteria_text;
+  record.engine = engine;
+  record.criteria = criteria_text;
   record.hypothesis = string_of(request, "hypothesis");
-  record.target     = request.HasMember("where") && request["where"].IsString() ? string_of(request, "where") : std::string{};
+  record.target = request.HasMember("where") && request["where"].IsString() ? string_of(request, "where") : std::string{};
   for (const auto& [name, entry] : entries) {
     record.candidates.push_back(name);
   }
@@ -723,10 +731,10 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
     std::lock_guard lock(tries_.mutex);
     id = std::format("y{}", tries_.next++);
   }
-  Metrics                control;
+  Metrics control;
   std::vector<Candidate> measured;
-  std::string            estimator;
-  uint64_t               frame = 0;
+  std::string estimator;
+  uint64_t frame = 0;
 
   if (engine == "adder") {
     // ---- the placed adder A/B: needs the accepted placement of a finished flow ----
@@ -740,15 +748,15 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
         return refusal("an adder preview is open: keep or drop it first");
       }
       scopes = parse(adder_scopes_);
-      frame  = frame_->id;
+      frame = frame_->id;
     }
     // The occurrences to try: scope=ID, or every occurrence of the target's source line.
     std::vector<std::pair<std::string, std::string>> chosen;  // id, description
-    std::string                                      wanted = string_of(request, "scope"), listing;
+    std::string wanted = string_of(request, "scope"), listing;
     if (request.HasMember("scope") && request["scope"].IsUint64()) {  // scope=2 on a command line is a number
       wanted = std::to_string(request["scope"].GetUint64());
     }
-    std::string                                      source;
+    std::string source;
     if (wanted.empty() && !record.target.empty()) {
       std::string ignored;
       for (const auto& term : parse_target(record.target, ignored)) {
@@ -771,17 +779,17 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
       return refusal("action adder needs where=src:FILE:LINE of an adder, or scope=ID. Adders here: " + (listing.empty() ? "none" : listing));
     }
     const auto adder = string_of(built["b"], "adder");
-    Candidate  candidate{.name = "b", .state = "refused"};
+    Candidate candidate{.name = "b", .state = "refused"};
     for (const auto& [scope, where] : chosen) {
       std::string error;
-      const auto  json = std::format(R"({{"cmd":"adder_preview","scope":"{}","adder":"{}","expect":{{"frame":{}}}}})", scope, adder, frame);
-      const auto  left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+      const auto json = std::format(R"({{"cmd":"adder_preview","scope":"{}","adder":"{}","expect":{{"frame":{}}}}})", scope, adder, frame);
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
       if (submit_wait(json, int(std::max<long long>(left, 1000)), error)) {
         std::lock_guard lock(m_);
         if (adder_trial_) {
           const Doc comparison = parse(adder_trial_->comparison);
           if (comparison.IsObject() && comparison.HasMember("a") && comparison.HasMember("b")) {
-            control           = adder_metrics(comparison["a"]);
+            control = adder_metrics(comparison["a"]);
             candidate.metrics = adder_metrics(comparison["b"]);
           }
           candidate.state = "done";
@@ -793,7 +801,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
       }
       candidate.error += std::format("{}{}: {}", candidate.error.empty() ? "" : "; ", where, error);
     }
-    estimator   = candidate.state == "done" ? "placement_rc" : "";
+    estimator = candidate.state == "done" ? "placement_rc" : "";
     record.tier = "adder";
     measured.push_back(std::move(candidate));
   } else {
@@ -801,7 +809,9 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
     Doc query(rapidjson::kObjectType);
     auto& qa = query.GetAllocator();
     record.tier = string_of(request, "tier", "T1");
-    query.AddMember("cmd", "trial", qa).AddMember("tier", text(record.tier, qa), qa).AddMember("branches", Val(built, qa), qa)
+    query.AddMember("cmd", "trial", qa)
+        .AddMember("tier", text(record.tier, qa), qa)
+        .AddMember("branches", Val(built, qa), qa)
         .AddMember("wait_ms", std::min(wait_ms, 60000), qa);
     for (const auto* key : {"scope", "budget", "capture", "maps", "policy", "set", "until", "worker", "replay_reference", "hypothesis", "expect"}) {
       if (request.HasMember(key)) {
@@ -817,13 +827,13 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
       const auto state = string_of(row, "state", "rejected");
       return state != "queued" && state != "starting" && state != "configuring" && state != "running" && state != "ready";
     };
-    const auto complete = [&](const Doc& status) {
-      return std::ranges::all_of(status["branches"].GetObject(), [&](const auto& branch) { return terminal(branch.value); });
-    };
+    const auto complete
+        = [&](const Doc& status) { return std::ranges::all_of(status["branches"].GetObject(), [&](const auto& branch) { return terminal(branch.value); }); };
     while (!complete(reply) && std::chrono::steady_clock::now() < until) {
       const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
-      Doc        watch(rapidjson::kObjectType);
-      watch.AddMember("cmd", "trials", watch.GetAllocator()).AddMember("trial", text(record.trial, watch.GetAllocator()), watch.GetAllocator())
+      Doc watch(rapidjson::kObjectType);
+      watch.AddMember("cmd", "trials", watch.GetAllocator())
+          .AddMember("trial", text(record.trial, watch.GetAllocator()), watch.GetAllocator())
           .AddMember("tier", text(record.tier, watch.GetAllocator()), watch.GetAllocator())
           .AddMember("wait_ms", int(std::clamp<long long>(left, 1, 60000)), watch.GetAllocator());
       Doc next = run(watch);
@@ -835,7 +845,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
     frame = reply.HasMember("frame") && reply["frame"].IsUint64() ? reply["frame"].GetUint64() : 0;
     const auto& branches = reply["branches"];
     if (branches.HasMember("control")) {
-      control   = trial_metrics(branches["control"]);
+      control = trial_metrics(branches["control"]);
       estimator = string_of(branches["control"], "estimator");
     }
     for (const auto& name : record.candidates) {
@@ -845,10 +855,10 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
         candidate.error = "the trial did not admit this branch";
       } else {
         const auto& row = branches[name.c_str()];
-        const auto  state = string_of(row, "state", "rejected");
+        const auto state = string_of(row, "state", "rejected");
         candidate.metrics = trial_metrics(row);
-        candidate.error   = string_of(row, "error", string_of(row, "reason"));
-        candidate.state   = !terminal(row) ? "running" : state == "done" ? "done" : "refused";
+        candidate.error = string_of(row, "error", string_of(row, "reason"));
+        candidate.state = !terminal(row) ? "running" : state == "done" ? "done" : "refused";
         if (candidate.state == "refused" && candidate.error.empty()) {
           candidate.error = state;
         }
@@ -858,11 +868,11 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
   }
 
   // ---- the verdict: the same shape whatever the engine ----
-  Doc   out(rapidjson::kObjectType);
+  Doc out(rapidjson::kObjectType);
   auto& oa = out.GetAllocator();
   out.AddMember("ok", true, oa).AddMember("try", text(id, oa), oa).AddMember("engine", text(engine, oa), oa);
   const bool running = std::ranges::any_of(measured, [](const auto& c) { return c.state == "running"; });
-  const bool any     = std::ranges::any_of(measured, [](const auto& c) { return c.state == "done"; });
+  const bool any = std::ranges::any_of(measured, [](const auto& c) { return c.state == "done"; });
   out.AddMember("state", text(running ? "running" : any ? "done" : "refused", oa), oa).AddMember("frame", frame, oa);
   if (target) {
     Val t(rapidjson::kObjectType);
@@ -876,9 +886,9 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
     out.AddMember("hypothesis", text(record.hypothesis, oa), oa);
   }
   out.AddMember("control", metrics_json(control, oa), oa);
-  Val         rows(rapidjson::kObjectType);
+  Val rows(rapidjson::kObjectType);
   std::string best;
-  double      best_gain = 0;
+  double best_gain = 0;
   for (const auto& candidate : measured) {
     Val row(rapidjson::kObjectType);
     row.AddMember("state", text(candidate.state, oa), oa);
@@ -891,7 +901,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
       bool pass = true;
       if (!criteria.empty()) {
         const auto misses = missed(criteria, control, change);
-        pass              = misses.empty();
+        pass = misses.empty();
         record.passed[candidate.name] = pass;
         row.AddMember("pass", pass, oa);
         if (!pass) {
@@ -905,7 +915,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
       // Best: the largest worst-slack gain among those the criteria admit (all of them when there are none).
       const auto gain = change.find("wns");
       if (pass && gain != change.end() && (best.empty() ? gain->second > 0 || !criteria.empty() : gain->second > best_gain)) {
-        best      = candidate.name;
+        best = candidate.name;
         best_gain = gain->second;
       } else if (pass && best.empty() && !criteria.empty()) {
         best = candidate.name;
@@ -932,7 +942,7 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
   {
     std::lock_guard lock(tries_.mutex);
     tries_.records[id] = record;
-    tries_.last        = id;
+    tries_.last = id;
   }
   // auto: the criteria decide, as they were written before the run.
   if (automatic && !running && any) {
@@ -947,9 +957,12 @@ std::string Session::try_call(const rapidjson::Value& request, std::string_view 
       out.AddMember("decision_error", text(string_of(done, "error"), oa), oa);
     }
   } else if (any || running) {
-    out.AddMember("next", text(running ? "try again later: trials trial=" + record.trial
-                                       : engine == "adder" ? std::string("keep | drop | view side=a|b") : std::string("keep candidate=NAME (a T2 try) | drop"),
-                               oa), oa);
+    out.AddMember("next",
+                  text(running             ? "try again later: trials trial=" + record.trial
+                       : engine == "adder" ? std::string("keep | drop | view side=a|b")
+                                           : std::string("keep candidate=NAME (a T2 try) | drop"),
+                       oa),
+                  oa);
   }
   if (!record.trial.empty()) {
     out.AddMember("trial", text(record.trial, oa), oa);

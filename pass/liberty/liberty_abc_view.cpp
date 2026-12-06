@@ -107,9 +107,9 @@ size_t skip_entry(std::string_view text, size_t at) {
 
 // Scl_LibertyFindMatch: the closing symbol of the one at `open`, counting only that pair (quotes are not read).
 size_t find_match(std::string_view text, size_t open) {
-  const char        up = text[open], down = up == '(' ? ')' : '}';
-  const char* const data  = text.data();
-  size_t            depth = 1;
+  const char up = text[open], down = up == '(' ? ')' : '}';
+  const char* const data = text.data();
+  size_t depth = 1;
   for (size_t at = open + 1; at < text.size(); ++at) {  // most of a library goes through this loop
     if (const char c = data[at]; c == down) {
       if (--depth == 0) {
@@ -138,7 +138,7 @@ void filter(std::string_view text, std::string& out) {
       return rejected();
     }
     const auto key = text.substr(item, key_end - item);
-    at             = skip_spaces(text, key_end, false);
+    at = skip_spaces(text, key_end, false);
     if (at >= text.size()) {
       return rejected();
     }
@@ -148,12 +148,12 @@ void filter(std::string_view text, std::string& out) {
         return rejected();
       }
       const size_t head = at;
-      at                = skip_entry(text, at);
+      at = skip_entry(text, at);
       if (at >= text.size()) {
         return rejected();
       }
       size_t head_end = at;
-      at              = skip_spaces(text, at, true);
+      at = skip_spaces(text, at, true);
       if (at >= text.size()) {
         return rejected();
       }
@@ -167,7 +167,7 @@ void filter(std::string_view text, std::string& out) {
           return rejected();
         }
         head_end = at;
-        at       = skip_spaces(text, at, true);
+        at = skip_spaces(text, at, true);
         if (at >= text.size()) {
           return rejected();
         }
@@ -186,8 +186,8 @@ void filter(std::string_view text, std::string& out) {
       if (close == npos) {
         return rejected();
       }
-      const auto head  = text.substr(at + 1, close - at - 1);
-      size_t     after = skip_spaces(text, close + 1, false);
+      const auto head = text.substr(at + 1, close - at - 1);
+      size_t after = skip_spaces(text, close + 1, false);
       if (after < text.size() && text[after] == '{') {
         const size_t end = find_match(text, after);
         if (end == npos) {
@@ -260,10 +260,10 @@ private:
     }
   }
 
-  std::FILE*   file_;
+  std::FILE* file_;
   std::string* text_;
-  std::string  chunk_;
-  bool         opened_ = false, closed_ = false, written_ = true;
+  std::string chunk_;
+  bool opened_ = false, closed_ = false, written_ = true;
 };
 
 bool scan(Liberty_input& input, View_visitor& visitor, std::string* why) {
@@ -300,9 +300,9 @@ bool write_abc_view(const std::string& path, std::FILE* out, std::string* why) {
 }
 
 std::optional<std::string> abc_view(std::string_view liberty) {
-  std::string   text;
+  std::string text;
   Liberty_input input(liberty);
-  View_visitor  visitor(nullptr, &text);
+  View_visitor visitor(nullptr, &text);
   if (!scan(input, visitor, nullptr)) {
     return std::nullopt;
   }

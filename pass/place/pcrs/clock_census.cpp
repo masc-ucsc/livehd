@@ -25,18 +25,18 @@ using Writer = rapidjson::Writer<rapidjson::StringBuffer>;
 struct Sink {
   uint32_t local;
   unsigned edges;
-  double   cap_ff;
-  bool     has_cap;
+  double cap_ff;
+  bool has_cap;
 };
 struct Master {
   enum class Kind { logic, flop, latch, memory, gate } kind = Kind::logic;
-  std::vector<Sink>                             sinks;
+  std::vector<Sink> sinks;
   // For every output that only distributes the clock, the input and polarity.
   std::map<uint32_t, std::pair<uint32_t, bool>> links;
-  std::map<uint32_t, bool>                      ties;
-  std::map<uint32_t, std::vector<uint32_t>>     positive_and;
-  std::string                                   gate_style;
-  uint32_t                                      enable = no_index, test = no_index;
+  std::map<uint32_t, bool> ties;
+  std::map<uint32_t, std::vector<uint32_t>> positive_and;
+  std::string gate_style;
+  uint32_t enable = no_index, test = no_index;
 };
 
 // Recognize a single Liberty literal, including parenthesized forms. All other
@@ -60,23 +60,22 @@ std::pair<std::string, bool> literal(std::string expr) {
   return {expr, inverted};
 }
 
-std::vector<Master> classify(const fast::Cell_types& types, const liberty::timing::Library& lib,
-                             const liberty::timing::Clock_structures& clocks_by_master) {
+std::vector<Master> classify(const fast::Cell_types& types, const liberty::timing::Library& lib, const liberty::timing::Clock_structures& clocks_by_master) {
   std::vector<Master> result(types.types());
   for (const auto& [name, cell] : lib.cells) {
-    const auto type       = types.find(name);
-    auto&      role       = result.at(type);
-    role.kind             = cell.clock_gate   ? Master::Kind::gate
-                            : cell.memory     ? Master::Kind::memory
-                            : cell.latch      ? Master::Kind::latch
-                            : cell.sequential ? Master::Kind::flop
-                                              : Master::Kind::logic;
+    const auto type = types.find(name);
+    auto& role = result.at(type);
+    role.kind = cell.clock_gate   ? Master::Kind::gate
+                : cell.memory     ? Master::Kind::memory
+                : cell.latch      ? Master::Kind::latch
+                : cell.sequential ? Master::Kind::flop
+                                  : Master::Kind::logic;
     const auto& structure = clocks_by_master.at(name);
-    role.gate_style       = structure.gate_style;
+    role.gate_style = structure.gate_style;
     std::map<std::string, unsigned> edges;
     for (const auto& expression : structure.state_clocks) {
-      const auto [pin, inv]  = literal(expression);
-      edges[pin]            |= inv ? 2u : 1u;
+      const auto [pin, inv] = literal(expression);
+      edges[pin] |= inv ? 2u : 1u;
     }
     // Macros may only describe their clock through timing arcs.
     for (const auto& [pin_name, pin] : cell.pins) {
@@ -87,7 +86,7 @@ std::vector<Master> classify(const fast::Cell_types& types, const liberty::timin
       }
     }
     std::vector<uint32_t> clocks, enables, tests;
-    liberty::Comb_cell    comb;
+    liberty::Comb_cell comb;
     for (const auto& [pin_name, pin] : cell.pins) {
       if (pin.direction != "input") {
         continue;
@@ -108,9 +107,7 @@ std::vector<Master> classify(const fast::Cell_types& types, const liberty::timin
       if (role.kind == Master::Kind::logic || role.kind == Master::Kind::gate) {
         continue;
       }
-      role.sinks.push_back({local,
-                            it == edges.end() ? 0u : it->second,
-                            std::max(pin.capacitance_ff[0].value_or(0), pin.capacitance_ff[1].value_or(0)),
+      role.sinks.push_back({local, it == edges.end() ? 0u : it->second, std::max(pin.capacitance_ff[0].value_or(0), pin.capacitance_ff[1].value_or(0)),
                             pin.capacitance_ff[0].has_value() || pin.capacitance_ff[1].has_value()});
     }
     for (const auto& [pin_name, pin] : cell.pins) {
@@ -118,10 +115,10 @@ std::vector<Master> classify(const fast::Cell_types& types, const liberty::timin
         continue;
       }
       const auto local = types.find_pin(type, pin_name);
-      if (role.kind == Master::Kind::gate && std::ranges::contains(structure.gate_outputs, pin_name) && clocks.size() == 1
-          && enables.size() == 1 && tests.size() <= 1) {
+      if (role.kind == Master::Kind::gate && std::ranges::contains(structure.gate_outputs, pin_name) && clocks.size() == 1 && enables.size() == 1
+          && tests.size() <= 1) {
         role.links[local] = {clocks.front(), false};
-        role.enable       = enables.front();
+        role.enable = enables.front();
         if (!tests.empty()) {
           role.test = tests.front();
         }
@@ -132,7 +129,7 @@ std::vector<Master> classify(const fast::Cell_types& types, const liberty::timin
           role.ties[local] = (input == "1") != inv;
         }
         if (comb.inputs.size() >= 2) {
-          comb.function   = pin.function;
+          comb.function = pin.function;
           const auto form = liberty::clock_gate_form(comb);
           if (form && form->active_output && std::ranges::all_of(form->levels, [](bool high) { return high; })) {
             for (const auto& name_in : comb.inputs) {
@@ -151,21 +148,21 @@ std::vector<Master> classify(const fast::Cell_types& types, const liberty::timin
 
 struct Path {
   uint32_t root = no_index, function = 0, depth = 0;
-  bool     inverted                                 = false;
+  bool inverted = false;
   enum class Stop { unbound, zero, one, loop } stop = Stop::unbound;
 };
 struct Load {
   uint32_t sinks = 0, flops = 0, latches = 0, memories = 0, cap_missing = 0, depth = 0, witness = no_index;
-  double   cap = 0;
+  double cap = 0;
 
   void add(const Sink& sink, Master::Kind kind, Path path, uint32_t pin) {
     ++sinks;
-    flops       += kind == Master::Kind::flop;
-    latches     += kind == Master::Kind::latch;
-    memories    += kind == Master::Kind::memory;
-    cap         += sink.cap_ff;
+    flops += kind == Master::Kind::flop;
+    latches += kind == Master::Kind::latch;
+    memories += kind == Master::Kind::memory;
+    cap += sink.cap_ff;
     cap_missing += !sink.has_cap;
-    depth        = std::max(depth, path.depth);
+    depth = std::max(depth, path.depth);
 
     if (witness == no_index) {
       witness = pin;
@@ -175,34 +172,34 @@ struct Load {
 
 using Signal = std::pair<std::string, uint32_t>;  // wire / literal / unresolved sink
 struct Function {
-  uint32_t            parent = 0, root = no_index;
-  bool                inverted = false;
-  std::string         style;
+  uint32_t parent = 0, root = no_index;
+  bool inverted = false;
+  std::string style;
   std::vector<Signal> terms;
-  Signal              test;
-  auto                operator<=>(const Function&) const = default;
+  Signal test;
+  auto operator<=>(const Function&) const = default;
 };
 struct Gate_group {
-  Function           key;
-  Signal             enable;
+  Function key;
+  Signal enable;
   std::set<uint32_t> gates;
-  Load               load;
+  Load load;
 };
 
 class Census {
-  const fast::Bound_graph&                   bound;
-  const fast::Netlist&                       net;
-  const std::vector<Master>&                 masters;
+  const fast::Bound_graph& bound;
+  const fast::Netlist& net;
+  const std::vector<Master>& masters;
   const absl::flat_hash_map<uint32_t, bool>& constants;
-  std::map<uint32_t, Path>                   paths;
-  std::map<Function, uint32_t>               ids;
-  std::map<uint32_t, Gate_group>             groups;
-  std::map<uint32_t, Load>                   domains;
-  std::map<uint32_t, std::array<Load, 2>>    edge_load;
-  std::map<uint32_t, Load>                   latch_load;
-  std::map<Path::Stop, Load>                 stops;
-  std::map<uint32_t, std::string>            ports;
-  uint32_t                                   flops = 0, unresolved = 0, unclassified_state = 0;
+  std::map<uint32_t, Path> paths;
+  std::map<Function, uint32_t> ids;
+  std::map<uint32_t, Gate_group> groups;
+  std::map<uint32_t, Load> domains;
+  std::map<uint32_t, std::array<Load, 2>> edge_load;
+  std::map<uint32_t, Load> latch_load;
+  std::map<Path::Stop, Load> stops;
+  std::map<uint32_t, std::string> ports;
+  uint32_t flops = 0, unresolved = 0, unclassified_state = 0;
 
   uint32_t driver(uint32_t pin) const {
     const auto n = net.net_of(pin);
@@ -231,9 +228,9 @@ class Census {
     if (en.first != "wire") {
       return {en};
     }
-    const auto  pin = en.second, cell = net.cell_of(pin);
+    const auto pin = en.second, cell = net.cell_of(pin);
     const auto& products = masters[net.type_of(cell)].positive_and;
-    const auto  product  = products.find(net.local_of(pin));
+    const auto product = products.find(net.local_of(pin));
     if (product == products.end()) {
       return {en};
     }
@@ -257,18 +254,18 @@ class Census {
     return {inputs.begin(), inputs.end()};
   }
   Path trace(uint32_t input) {
-    auto                  output = driver(input);
+    auto output = driver(input);
     std::vector<uint32_t> chain;
-    std::set<uint32_t>    seen;
-    Path                  path;
+    std::set<uint32_t> seen;
+    Path path;
     while (output != no_index) {
       if (const auto it = paths.find(output); it != paths.end()) {
         path = it->second;
         break;
       }
-      const auto  cell = net.cell_of(output);
+      const auto cell = net.cell_of(output);
       const auto& role = masters[net.type_of(cell)];
-      const auto  it   = role.links.find(net.local_of(output));
+      const auto it = role.links.find(net.local_of(output));
       if (net.has_published_clock() && !net.published_clock_driver(output)) {
         path.root = output;
         paths.emplace(output, path);
@@ -290,7 +287,7 @@ class Census {
         break;
       }
       chain.push_back(output);
-      input  = discrete != net.discrete_clock_gates().end() ? discrete->second.clock : net.pin(cell, it->second.first);
+      input = discrete != net.discrete_clock_gates().end() ? discrete->second.clock : net.pin(cell, it->second.first);
       output = driver(input);
     }
     if (output == no_index) {
@@ -299,30 +296,29 @@ class Census {
       }
     }
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-      const auto  pin = *it, cell = net.cell_of(pin);
-      const auto& role  = masters[net.type_of(cell)];
-      const auto  found = net.discrete_clock_gates().find(pin);
-      const auto* gate  = found == net.discrete_clock_gates().end() ? nullptr : &found->second;
+      const auto pin = *it, cell = net.cell_of(pin);
+      const auto& role = masters[net.type_of(cell)];
+      const auto found = net.discrete_clock_gates().find(pin);
+      const auto* gate = found == net.discrete_clock_gates().end() ? nullptr : &found->second;
       if (path.root != no_index && (gate || role.kind == Master::Kind::gate)) {
         const auto en = gate ? signal(net.cell_of(gate->latch_data), net.local_of(gate->latch_data)) : signal(cell, role.enable);
-        Function   key{path.function, path.root, path.inverted, role.gate_style, terms(en), signal(cell, role.test)};
+        Function key{path.function, path.root, path.inverted, role.gate_style, terms(en), signal(cell, role.test)};
         if (gate) {
           const auto& shape = net.types().type(net.type_of(cell)).clock_shape;
-          key.style         = shape.polarity != gate->inverted ? "discrete_and" : "discrete_or";
-          if (net.types().type(net.type_of(net.cell_of(gate->latch_data))).clock_shape.kind
-              == liberty::Clock_cell_kind::flip_flop) {
+          key.style = shape.polarity != gate->inverted ? "discrete_and" : "discrete_or";
+          if (net.types().type(net.type_of(net.cell_of(gate->latch_data))).clock_shape.kind == liberty::Clock_cell_kind::flip_flop) {
             key.style += "_edge_enable";
           }
           if (!gate->enabled_high) {
             key.style += "_low_enable";
-            key.terms  = {en};
+            key.terms = {en};
           }
           for (size_t i = 0; i < shape.inputs.size(); ++i) {
             const auto input_pin = net.pin(cell, shape.inputs[i]);
             if (input_pin == gate->clock || input_pin == gate->control) {
               continue;
             }
-            auto term  = signal(cell, shape.inputs[i]);
+            auto term = signal(cell, shape.inputs[i]);
             // Distinguish unlatched inputs from the data sampled by the latch.
             term.first = (shape.levels[i] ? "positive_" : "negative_") + term.first;
             key.terms.push_back(std::move(term));
@@ -330,10 +326,10 @@ class Census {
           std::ranges::sort(key.terms);
         }
         const auto [id, inserted] = ids.try_emplace(key, ids.size() + 1);
-        path.function             = id->second;
-        auto& group               = groups[path.function];
+        path.function = id->second;
+        auto& group = groups[path.function];
         if (inserted) {
-          group.key    = std::move(key);
+          group.key = std::move(key);
           group.enable = en;
         }
         group.gates.insert(pin);
@@ -422,9 +418,9 @@ public:
         ++unclassified_state;
       }
       for (const auto& sink : role.sinks) {
-        const auto pin   = net.pin(cell, sink.local);
-        flops           += role.kind == Master::Kind::flop;
-        const auto path  = trace(pin);
+        const auto pin = net.pin(cell, sink.local);
+        flops += role.kind == Master::Kind::flop;
+        const auto path = trace(pin);
         if (path.root == no_index) {
           unresolved += path.stop == Path::Stop::unbound || path.stop == Path::Stop::loop;
           add(stops[path.stop], sink, role.kind, path, pin);
@@ -449,12 +445,12 @@ public:
 
   std::string json(std::string_view top, size_t gate_masters, size_t dont_use, const std::vector<liberty::Icg_cell>& usable) const {
     rapidjson::StringBuffer buf;
-    Writer                  w(buf);
+    Writer w(buf);
     struct Item {
       std::string kind, action;
-      uint32_t    pin;
+      uint32_t pin;
       const Load* load;
-      uint32_t    related = no_index;
+      uint32_t related = no_index;
     };
     std::vector<Item> items;
     w.StartObject();
@@ -517,7 +513,7 @@ public:
       w.Key("root");
       w.String(label(root).c_str());
       if (!port) {
-        const auto  type   = net.type_of(cell);
+        const auto type = net.type_of(cell);
         const auto& master = net.types().type(type);
         w.Key("driver_master");
         w.String(master.name.c_str());
@@ -544,16 +540,13 @@ public:
       }
       w.EndObject();
       if (!port) {
-        const auto& role  = masters[net.type_of(cell)];
-        const bool  state = role.kind == Master::Kind::flop || role.kind == Master::Kind::latch;
-        items.push_back(
-            {state ? "state_driven_clock" : "logic_driven_clock",
-             state ? "Review using the existing clock with a periodic enable."
-             : usable.empty()
-                 ? "Review a synchronous enable or a root clock mux. The mapping library has no eligible integrated gate."
-                 : "Review the clock logic and use a recognized clock gate or a root clock mux.",
-             root,
-             &load});
+        const auto& role = masters[net.type_of(cell)];
+        const bool state = role.kind == Master::Kind::flop || role.kind == Master::Kind::latch;
+        items.push_back({state ? "state_driven_clock" : "logic_driven_clock",
+                         state            ? "Review using the existing clock with a periodic enable."
+                         : usable.empty() ? "Review a synchronous enable or a root clock mux. The mapping library has no eligible integrated gate."
+                                          : "Review the clock logic and use a recognized clock gate or a root clock mux.",
+                         root, &load});
       }
       if (load.sinks < 6) {
         items.push_back({"small_domain", "Review sharing a clock and using a local enable.", root, &load});
@@ -569,7 +562,7 @@ public:
     w.EndArray();
     w.Key("gating_functions");
     w.StartArray();
-    uint32_t                                          small = 0, large = 0;
+    uint32_t small = 0, large = 0;
     // Look up peers with one term removed in the same occurrence. A shared
     // primary clock alone does not make unrelated blocks candidates.
     std::map<std::pair<uint32_t, Function>, uint32_t> peers;
@@ -614,11 +607,10 @@ public:
       w.EndObject();
       if (group.load.flops > 0 && group.load.flops < 6) {
         small += group.load.flops;
-        items.push_back(
-            {"small_gating_function", "Review sharing this enable with neighboring registers.", *group.gates.begin(), &group.load});
+        items.push_back({"small_gating_function", "Review sharing this enable with neighboring registers.", *group.gates.begin(), &group.load});
       }
       if (group.load.flops && key.terms.size() > 1) {
-        auto base  = key;
+        auto base = key;
         bool found = false;
         for (size_t i = 0; i < key.terms.size() && !found; ++i) {
           base.terms = key.terms;
@@ -626,11 +618,8 @@ public:
           for (auto gate : group.gates) {
             const auto peer = peers.find({bound.cell_prefix[net.cell_of(gate)], base});
             if (peer != peers.end()) {
-              items.push_back({"related_gating_functions",
-                               "Review sharing the simpler enable if the extra condition is redundant.",
-                               gate,
-                               &group.load,
-                               peer->second});
+              items.push_back(
+                  {"related_gating_functions", "Review sharing the simpler enable if the extra condition is redundant.", gate, &group.load, peer->second});
               found = true;
               break;
             }
@@ -664,11 +653,11 @@ public:
         w.Key("related_gate");
         w.String(label(item.related).c_str());
       }
-      auto     src     = source(item.pin);
+      auto src = source(item.pin);
       uint32_t src_pin = item.pin;
       if (src.empty()) {
         src_pin = item.load->witness;
-        src     = source(src_pin);
+        src = source(src_pin);
       }
       w.Key("source");
       if (src.empty()) {
@@ -695,15 +684,15 @@ public:
 }  // namespace
 
 std::string clock_census(hhds::Graph& top, const std::string& text) {
-  liberty::timing::Clock_structures   clocks;
-  const auto                          lib     = liberty::timing::parse(text, clocks);
-  const liberty::timing::Library*     libs[]  = {&lib};
-  const std::string                   names[] = {"synthesis"};
-  const auto                          types   = fast::Cell_types::build(libs, names);
-  const auto                          roles   = classify(types, lib, clocks);
+  liberty::timing::Clock_structures clocks;
+  const auto lib = liberty::timing::parse(text, clocks);
+  const liberty::timing::Library* libs[] = {&lib};
+  const std::string names[] = {"synthesis"};
+  const auto types = fast::Cell_types::build(libs, names);
+  const auto roles = classify(types, lib, clocks);
   absl::flat_hash_map<uint32_t, bool> constants;
-  const auto                          graph        = fast::bind_hier(top, types, &constants);
-  size_t                              gate_masters = 0, dont_use = 0;
+  const auto graph = fast::bind_hier(top, types, &constants);
+  size_t gate_masters = 0, dont_use = 0;
   for (const auto& [name, structure] : clocks) {
     if (!structure.gate_style.empty()) {
       ++gate_masters;

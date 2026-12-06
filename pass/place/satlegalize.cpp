@@ -20,59 +20,57 @@
 
 namespace livehd::placement {
 namespace {
-namespace ph      = physical;
+namespace ph = physical;
 using Orientation = ph::Orientation;
-using Status      = ph::Status;
+using Status = ph::Status;
 struct Candidate {
   Ann_place place;
-  int       literal    = 0;
-  unsigned  recipient  = 0;
-  bool      source_gap = false;
+  int literal = 0;
+  unsigned recipient = 0;
+  bool source_gap = false;
 };
 struct Cell {
-  size_t                 index;
+  size_t index;
   std::vector<Candidate> candidates;
-  Ann_place              before;
+  Ann_place before;
 };
 struct Pair {
   Satlegalize_alignment alignment;
-  double                slack, distance;
+  double slack, distance;
 };
 ph::Rect bounds(const Ann_place& p) { return {double(p.x), double(p.y), double(p.x + p.width), double(p.y + p.height)}; }
-bool     movable(const ph::Technology& tech, const ph::Component& cell) {
+bool movable(const ph::Technology& tech, const ph::Component& cell) {
   const auto found = tech.macros.find(cell.macro);
-  if (cell.place.status == Status::FIXED || cell.place.status == Status::LOCKED || !cell.place.is_valid()
-      || found == tech.macros.end() || !found->second.klass.starts_with("CORE")) {
+  if (cell.place.status == Status::FIXED || cell.place.status == Status::LOCKED || !cell.place.is_valid() || found == tech.macros.end()
+      || !found->second.klass.starts_with("CORE")) {
     return false;
   }
   const auto site = tech.sites.find(found->second.site);
   // Multi-height cells need a row-stack model; leave them immutable obstacles.
   return site != tech.sites.end() && std::abs(found->second.height - site->second.height) < 1e-9;
 }
-std::optional<ph::Rect> pin_access_rect(const ph::Macro& macro, const ph::Shape& shape, const Ann_place& place, int64_t dbu,
-                                        const ph::Layer& layer) {
+std::optional<ph::Rect> pin_access_rect(const ph::Macro& macro, const ph::Shape& shape, const Ann_place& place, int64_t dbu, const ph::Layer& layer) {
   if (layer.width <= 0 || (layer.direction != "HORIZONTAL" && layer.direction != "VERTICAL")) {
     return {};
   }
-  auto         rect   = ph::placed_rect(macro, place, dbu, shape.rect);
-  const double half  = layer.width * dbu / 2;
-  rect.xl           += half;
-  rect.yl           += half;
-  rect.xh           -= half;
-  rect.yh           -= half;
+  auto rect = ph::placed_rect(macro, place, dbu, shape.rect);
+  const double half = layer.width * dbu / 2;
+  rect.xl += half;
+  rect.yl += half;
+  rect.xh -= half;
+  rect.yh -= half;
   return rect.xl <= rect.xh && rect.yl <= rect.yh ? std::optional{rect} : std::nullopt;
 }
 // Require an actual imported DEF track or explicit LEF OFFSET. A guessed zero
 // track origin and coincident pin centers are deliberately insufficient.
-std::vector<double> tracks(const ph::Floorplan& fp, const ph::Layer& layer, const std::string& name, bool horizontal, double low,
-                           double high) {
+std::vector<double> tracks(const ph::Floorplan& fp, const ph::Layer& layer, const std::string& name, bool horizontal, double low, double high) {
   std::vector<double> result;
-  const auto          add = [&](double start, double step, int64_t count) {
+  const auto add = [&](double start, double step, int64_t count) {
     if (step <= 0 || low > high || count <= 0) {
       return;
     }
     auto first = std::max<int64_t>(0, static_cast<int64_t>(std::ceil((low - start) / step - 1e-9)));
-    auto last  = std::min<int64_t>(count - 1, static_cast<int64_t>(std::floor((high - start) / step + 1e-9)));
+    auto last = std::min<int64_t>(count - 1, static_cast<int64_t>(std::floor((high - start) / step + 1e-9)));
     // Access candidates are bounded independently of the width of the pin.
     for (auto i = first; i <= last && result.size() < 32; ++i) {
       result.push_back(start + i * step);
@@ -86,20 +84,17 @@ std::vector<double> tracks(const ph::Floorplan& fp, const ph::Layer& layer, cons
     }
   }
   if (!explicit_tracks && layer.has_offset) {
-    add((horizontal ? layer.offset_y : layer.offset_x) * fp.dbu,
-        (horizontal ? layer.pitch_y : layer.pitch_x) * fp.dbu,
-        std::numeric_limits<int32_t>::max());
+    add((horizontal ? layer.offset_y : layer.offset_x) * fp.dbu, (horizontal ? layer.pitch_y : layer.pitch_x) * fp.dbu, std::numeric_limits<int32_t>::max());
   }
   return result;
 }
-bool aligned(const ph::Technology& tech, const ph::Floorplan& fp, const Satlegalize_alignment& pair, const Ann_place& a,
-             const Ann_place& b, const std::vector<size_t>* obstruction_indexes = nullptr, ph::Shape* witness = nullptr,
-             const ph::Signal_metal_rules* route_rules = nullptr) {
-  const auto& first  = fp.components.at(pair.first);
+bool aligned(const ph::Technology& tech, const ph::Floorplan& fp, const Satlegalize_alignment& pair, const Ann_place& a, const Ann_place& b,
+             const std::vector<size_t>* obstruction_indexes = nullptr, ph::Shape* witness = nullptr, const ph::Signal_metal_rules* route_rules = nullptr) {
+  const auto& first = fp.components.at(pair.first);
   const auto& second = fp.components.at(pair.second);
-  const auto& ma     = tech.macros.at(first.macro);
-  const auto& mb     = tech.macros.at(second.macro);
-  const auto  pa = ma.pins.find(pair.first_pin), pb = mb.pins.find(pair.second_pin);
+  const auto& ma = tech.macros.at(first.macro);
+  const auto& mb = tech.macros.at(second.macro);
+  const auto pa = ma.pins.find(pair.first_pin), pb = mb.pins.find(pair.second_pin);
   if (pa == ma.pins.end() || pb == mb.pins.end()) {
     return false;
   }
@@ -124,35 +119,26 @@ bool aligned(const ph::Technology& tech, const ph::Floorplan& fp, const Satlegal
       if (!access_a || !access_b) {
         continue;
       }
-      const auto&  ra   = *access_a;
-      const auto&  rb   = *access_b;
+      const auto& ra = *access_a;
+      const auto& rb = *access_b;
       const double half = layer.width * fp.dbu / 2;
-      const double low  = horizontal ? std::max(ra.yl, rb.yl) : std::max(ra.xl, rb.xl);
+      const double low = horizontal ? std::max(ra.yl, rb.yl) : std::max(ra.xl, rb.xl);
       const double high = horizontal ? std::min(ra.yh, rb.yh) : std::min(ra.xh, rb.xh);
       for (const double track : tracks(fp, layer, sa.layer, horizontal, low, high)) {
-        ph::Rect corridor = horizontal ? ph::Rect{std::min((ra.xl + ra.xh) / 2, (rb.xl + rb.xh) / 2) - half,
-                                                  track - half,
-                                                  std::max((ra.xl + ra.xh) / 2, (rb.xl + rb.xh) / 2) + half,
-                                                  track + half}
-                                       : ph::Rect{track - half,
-                                                  std::min((ra.yl + ra.yh) / 2, (rb.yl + rb.yh) / 2) - half,
-                                                  track + half,
+        ph::Rect corridor = horizontal ? ph::Rect{std::min((ra.xl + ra.xh) / 2, (rb.xl + rb.xh) / 2) - half, track - half,
+                                                  std::max((ra.xl + ra.xh) / 2, (rb.xl + rb.xh) / 2) + half, track + half}
+                                       : ph::Rect{track - half, std::min((ra.yl + ra.yh) / 2, (rb.yl + rb.yh) / 2) - half, track + half,
                                                   std::max((ra.yl + ra.yh) / 2, (rb.yl + rb.yh) / 2) + half};
         if (route_rules && !route_rules->rectangle({sa.layer, corridor}).legal) {
           continue;
         }
         bool blocked = false;
         for (size_t oi = 0; oi < (obstruction_indexes ? obstruction_indexes->size() : fp.components.size()); ++oi) {
-          const size_t k         = obstruction_indexes ? (*obstruction_indexes)[oi] : oi;
-          const auto&  c         = fp.components[k];
-          const auto&  placement = k == pair.first ? a : k == pair.second ? b : c.place;
+          const size_t k = obstruction_indexes ? (*obstruction_indexes)[oi] : oi;
+          const auto& c = fp.components[k];
+          const auto& placement = k == pair.first ? a : k == pair.second ? b : c.place;
           if (tech.macros.contains(c.macro)
-              && satlegalize_obstructs(tech,
-                                       c,
-                                       placement,
-                                       {sa.layer, corridor},
-                                       fp.dbu,
-                                       route_rules,
+              && satlegalize_obstructs(tech, c, placement, {sa.layer, corridor}, fp.dbu, route_rules,
                                        k == pair.first    ? pair.first_pin
                                        : k == pair.second ? pair.second_pin
                                                           : std::string_view{})) {
@@ -172,16 +158,15 @@ bool aligned(const ph::Technology& tech, const ph::Floorplan& fp, const Satlegal
   return false;
 }
 struct Hpwl_endpoint {
-  size_t           component;
-  double           x, y;
+  size_t component;
+  double x, y;
   const ph::Macro* macro;
 };
 struct Hpwl_index {
   std::vector<std::vector<Hpwl_endpoint>> nets;
-  std::vector<std::vector<size_t>>        incident;
-  Hpwl_index(const ph::Technology& tech, const ph::Floorplan& fp, const std::vector<bool>& ignored)
-      : incident(fp.components.size()) {
-    std::map<std::string, size_t>              cells;
+  std::vector<std::vector<size_t>> incident;
+  Hpwl_index(const ph::Technology& tech, const ph::Floorplan& fp, const std::vector<bool>& ignored) : incident(fp.components.size()) {
+    std::map<std::string, size_t> cells;
     std::map<std::string, const ph::Terminal*> terminals;
     for (size_t i = 0; i < fp.components.size(); ++i) {
       cells[fp.components[i].name] = i;
@@ -207,16 +192,16 @@ struct Hpwl_index {
         if (found == cells.end()) {
           continue;
         }
-        const auto&   c = fp.components[found->second];
-        const auto    m = tech.macros.find(c.macro);
+        const auto& c = fp.components[found->second];
+        const auto m = tech.macros.find(c.macro);
         Hpwl_endpoint endpoint{found->second, c.place.width / 2.0, c.place.height / 2.0, nullptr};
         if (m != tech.macros.end()) {
           const auto p = m->second.pins.find(connection.pin);
           if (p != m->second.pins.end() && !p->second.shapes.empty()) {
             const auto& rect = p->second.shapes.front().rect;
-            endpoint.x       = (rect.xl + rect.xh) / 2 + m->second.origin_x;
-            endpoint.y       = (rect.yl + rect.yh) / 2 + m->second.origin_y;
-            endpoint.macro   = &m->second;
+            endpoint.x = (rect.xl + rect.xh) / 2 + m->second.origin_x;
+            endpoint.y = (rect.yl + rect.yh) / 2 + m->second.origin_y;
+            endpoint.macro = &m->second;
           }
         }
         nets.back().push_back(endpoint);
@@ -226,7 +211,7 @@ struct Hpwl_index {
   }
 };
 double hpwl(const ph::Floorplan& fp, const Hpwl_index& index, const std::set<size_t>* selected_nets = nullptr) {
-  double     total   = 0;
+  double total = 0;
   const auto measure = [&](size_t n) {
     double xl = INFINITY, yl = INFINITY, xh = -INFINITY, yh = -INFINITY;
     for (const auto& endpoint : index.nets[n]) {
@@ -235,8 +220,8 @@ double hpwl(const ph::Floorplan& fp, const Hpwl_index& index, const std::set<siz
         const auto& c = fp.components[endpoint.component];
         if (endpoint.macro) {
           const auto xy = ph::orient_point(x, y, endpoint.macro->width, endpoint.macro->height, c.place.orientation);
-          x             = xy.first * fp.dbu;
-          y             = xy.second * fp.dbu;
+          x = xy.first * fp.dbu;
+          y = xy.second * fp.dbu;
         }
         x += c.place.x;
         y += c.place.y;
@@ -259,8 +244,7 @@ double hpwl(const ph::Floorplan& fp, const Hpwl_index& index, const std::set<siz
   }
   return total;
 }
-std::vector<Pair> pairs(const ph::Technology& tech, const ph::Floorplan& fp, const timing::Feedback& timing,
-                        const std::vector<bool>& ignored) {
+std::vector<Pair> pairs(const ph::Technology& tech, const ph::Floorplan& fp, const timing::Feedback& timing, const std::vector<bool>& ignored) {
   std::map<std::string, size_t> indexes;
   for (size_t i = 0; i < fp.components.size(); ++i) {
     indexes[fp.components[i].name] = i;
@@ -270,10 +254,9 @@ std::vector<Pair> pairs(const ph::Technology& tech, const ph::Floorplan& fp, con
     if (ignored[n]) {
       continue;
     }
-    const auto& net       = fp.nets[n];
-    const bool  clock_net = std::any_of(net.connections.begin(), net.connections.end(), [&](const auto& connection) {
-      return timing.is_clock_pin(connection.instance, connection.pin);
-    });
+    const auto& net = fp.nets[n];
+    const bool clock_net = std::any_of(net.connections.begin(), net.connections.end(),
+                                       [&](const auto& connection) { return timing.is_clock_pin(connection.instance, connection.pin); });
     if (clock_net) {
       continue;
     }
@@ -312,26 +295,22 @@ std::vector<Pair> pairs(const ph::Technology& tech, const ph::Floorplan& fp, con
         continue;
       }
       if (timing.critical_targets
-          && (t.criticality < 0
-              || (!timing.critical_targets->find(driver->instance) && !timing.critical_targets->find(sink.instance)))) {
+          && (t.criticality < 0 || (!timing.critical_targets->find(driver->instance) && !timing.critical_targets->find(sink.instance)))) {
         continue;
       }
       const auto& pa = fp.components[a].place;
       const auto& pb = fp.components[b].place;
       result.push_back({
           {a, b, driver->pin, sink.pin},
-          t.slack,
-          double(std::abs(pa.x - pb.x) + std::abs(pa.y - pb.y))
+          t.slack, double(std::abs(pa.x - pb.x) + std::abs(pa.y - pb.y))
       });
     }
   }
-  std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
-    return std::tie(a.slack, a.distance) < std::tie(b.slack, b.distance);
-  });
+  std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return std::tie(a.slack, a.distance) < std::tie(b.slack, b.distance); });
   return result;
 }
 using Interval = std::pair<double, double>;
-double                area(const ph::Rect& r) { return std::max(0., r.xh - r.xl) * std::max(0., r.yh - r.yl); }
+double area(const ph::Rect& r) { return std::max(0., r.xh - r.xl) * std::max(0., r.yh - r.yl); }
 // Nonempty intervals only; touching intervals merge.
 std::vector<Interval> merged(std::vector<Interval> intervals) {
   std::erase_if(intervals, [](const Interval& interval) { return interval.second <= interval.first; });
@@ -364,7 +343,7 @@ ph::Rect obstacle_bounds(const ph::Technology& tech, const ph::Component& cell, 
   if (mask == ph::Placement_mask::soft) {
     return {};
   }
-  auto       box   = bounds(cell.place);
+  auto box = bounds(cell.place);
   const auto macro = tech.macros.find(cell.macro);
   if (mask == ph::Placement_mask::none && (macro == tech.macros.end() || !macro->second.klass.starts_with("CORE"))) {
     box.xl -= options.macro_halo_x_dbu;
@@ -376,19 +355,17 @@ ph::Rect obstacle_bounds(const ph::Technology& tech, const ph::Component& cell, 
 }
 struct Route_grid_view {
   const Satlegalize_route_grid& grid;
-  std::vector<double>           x, y;
+  std::vector<double> x, y;
   Route_grid_view(const Satlegalize_route_grid& input, const ph::Rect& die) : grid(input) {
     const auto& b = grid.bounds;
-    const auto  valid_coordinate
-        = [](double value) { return std::isfinite(value) && std::abs(value) < double(std::numeric_limits<int64_t>::max()) / 4; };
-    if (!grid.bins_x || grid.bins_x > 1024 || !grid.bins_y || grid.bins_y > 1024 || !valid_coordinate(b.xl)
-        || !valid_coordinate(b.xh) || !valid_coordinate(b.yl) || !valid_coordinate(b.yh) || b.xh <= b.xl || b.yh <= b.yl) {
+    const auto valid_coordinate = [](double value) { return std::isfinite(value) && std::abs(value) < double(std::numeric_limits<int64_t>::max()) / 4; };
+    if (!grid.bins_x || grid.bins_x > 1024 || !grid.bins_y || grid.bins_y > 1024 || !valid_coordinate(b.xl) || !valid_coordinate(b.xh)
+        || !valid_coordinate(b.yl) || !valid_coordinate(b.yh) || b.xh <= b.xl || b.yh <= b.yl) {
       throw std::invalid_argument("invalid satlegalize route grid bounds or counts");
     }
     const size_t count = size_t(grid.bins_x) * grid.bins_y;
     for (const auto* values : {&grid.horizontal, &grid.vertical, &grid.pin_utilization}) {
-      if (values->size() != count
-          || !std::all_of(values->begin(), values->end(), [](double value) { return std::isfinite(value) && value >= 0; })) {
+      if (values->size() != count || !std::all_of(values->begin(), values->end(), [](double value) { return std::isfinite(value) && value >= 0; })) {
         throw std::invalid_argument("invalid satlegalize route grid utilization");
       }
     }
@@ -413,8 +390,7 @@ struct Route_grid_view {
     if (px < x.front() || px >= x.back() || py < y.front() || py >= y.back()) {
       return {};
     }
-    return std::pair{int(std::upper_bound(x.begin(), x.end(), px) - x.begin()) - 1,
-                     int(std::upper_bound(y.begin(), y.end(), py) - y.begin()) - 1};
+    return std::pair{int(std::upper_bound(x.begin(), x.end(), px) - x.begin()) - 1, int(std::upper_bound(y.begin(), y.end(), py) - y.begin()) - 1};
   }
   ph::Rect tile(int ix, int iy) const {
     if (ix < 0 || iy < 0 || ix >= int(grid.bins_x) || iy >= int(grid.bins_y)) {
@@ -436,9 +412,9 @@ struct Route_grid_view {
 };
 
 struct Density_model {
-  const ph::Floorplan&                                         fp;
-  std::vector<ph::Rect>                                        rows, obstacles;
-  std::vector<size_t>                                          movable_cells;
+  const ph::Floorplan& fp;
+  std::vector<ph::Rect> rows, obstacles;
+  std::vector<size_t> movable_cells;
   std::map<std::tuple<double, double, double, double>, double> capacities;
   Density_model(const ph::Technology& tech, const ph::Floorplan& floorplan, const Satlegalize_options& options) : fp(floorplan) {
     for (const auto& row : fp.rows) {
@@ -461,7 +437,7 @@ struct Density_model {
       return found->second;
     }
     std::vector<ph::Rect> available, blocked;
-    std::vector<double>   boundaries;
+    std::vector<double> boundaries;
     for (const auto& row : rows) {
       if (row.overlaps(tile)) {
         available.push_back(row.intersection(tile));
@@ -481,7 +457,7 @@ struct Density_model {
     double result = 0;
     for (size_t y = 1; y < boundaries.size(); ++y) {
       std::vector<Interval> a, b;
-      const auto            low = boundaries[y - 1], high = boundaries[y];
+      const auto low = boundaries[y - 1], high = boundaries[y];
       for (const auto& row : available) {
         if (row.yl < high && low < row.yh) {
           a.emplace_back(row.xl, row.xh);
@@ -509,8 +485,7 @@ struct Density_model {
 };
 // Noncritical cells only: fresh positive slack above the margin on every own
 // pin, no clock net, and a timed connection.
-std::vector<bool> spillable(const ph::Technology& tech, const ph::Floorplan& fp, const Cell_criticality& criticality,
-                            const Satlegalize_options& options) {
+std::vector<bool> spillable(const ph::Technology& tech, const ph::Floorplan& fp, const Cell_criticality& criticality, const Satlegalize_options& options) {
   std::vector<bool> safe(fp.components.size());
   for (size_t i = 0; i < safe.size(); ++i) {
     safe[i] = criticality.fully_timed(i) && !criticality.clock_connected[i]
@@ -519,29 +494,27 @@ std::vector<bool> spillable(const ph::Technology& tech, const ph::Floorplan& fp,
   }
   return safe;
 }
-std::pair<std::string, std::optional<double>> spill_evidence(const Cell_criticality&    criticality,
-                                                             const Satlegalize_options& options, size_t cell,
+std::pair<std::string, std::optional<double>> spill_evidence(const Cell_criticality& criticality, const Satlegalize_options& options, size_t cell,
                                                              bool protected_endpoint) {
-  const auto  minimum = criticality.timed_units ? criticality.slack_ps[cell] : std::nullopt;
-  std::string reason  = !options.spill_neighbors                                    ? "disabled"
-                        : protected_endpoint                                        ? "protected alignment endpoint"
-                        : criticality.clock_connected[cell]                         ? "clock"
-                        : !criticality.fully_timed(cell)                            ? "missing-or-nonfinite timing"
-                        : criticality.shared_targets && criticality.in_window[cell] ? "setup window"
-                        : !criticality.shared_targets && minimum && *minimum <= options.spill_slack_margin_ps ? "slack margin"
-                                                                                                              : "eligible";
+  const auto minimum = criticality.timed_units ? criticality.slack_ps[cell] : std::nullopt;
+  std::string reason = !options.spill_neighbors                                                              ? "disabled"
+                       : protected_endpoint                                                                  ? "protected alignment endpoint"
+                       : criticality.clock_connected[cell]                                                   ? "clock"
+                       : !criticality.fully_timed(cell)                                                      ? "missing-or-nonfinite timing"
+                       : criticality.shared_targets && criticality.in_window[cell]                           ? "setup window"
+                       : !criticality.shared_targets && minimum && *minimum <= options.spill_slack_margin_ps ? "slack margin"
+                                                                                                             : "eligible";
   return {reason, minimum};
 }
 
 struct Row_space {
-  const ph::Row*        row;
-  double                height;
+  const ph::Row* row;
+  double height;
   std::vector<Interval> gaps;
 };
-std::vector<Row_space> row_spaces(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Rect& domain,
-                                  const std::vector<ph::Rect>& obstacles) {
+std::vector<Row_space> row_spaces(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Rect& domain, const std::vector<ph::Rect>& obstacles) {
   std::vector<Row_space> result;
-  double                 max_height = 0;
+  double max_height = 0;
   for (const auto& row : fp.rows) {
     const auto site = tech.sites.find(row.site);
     if (site == tech.sites.end() || row.step <= 0 || row.count <= 0) {
@@ -556,9 +529,7 @@ std::vector<Row_space> row_spaces(const ph::Technology& tech, const ph::Floorpla
   std::stable_sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return a.row->y < b.row->y; });
   std::vector<std::vector<Interval>> blocked(result.size());
   for (const auto& obstacle : obstacles) {
-    auto first = std::lower_bound(result.begin(), result.end(), obstacle.yl - max_height, [](const auto& row, double y) {
-      return row.row->y < y;
-    });
+    auto first = std::lower_bound(result.begin(), result.end(), obstacle.yl - max_height, [](const auto& row, double y) { return row.row->y < y; });
     for (auto row = first; row != result.end() && row->row->y < obstacle.yh; ++row) {
       if (row->row->y + row->height > obstacle.yl) {
         blocked[row - result.begin()].emplace_back(obstacle.xl, obstacle.xh);
@@ -567,7 +538,7 @@ std::vector<Row_space> row_spaces(const ph::Technology& tech, const ph::Floorpla
   }
   for (size_t i = 0; i < result.size(); ++i) {
     const auto& row = *result[i].row;
-    result[i].gaps  = subtract(
+    result[i].gaps = subtract(
         {
             {std::max(double(row.x), domain.xl), std::min(double(row.x + row.count * row.step), domain.xh)}
     },
@@ -577,7 +548,7 @@ std::vector<Row_space> row_spaces(const ph::Technology& tech, const ph::Floorpla
 }
 void overlap_clauses(Sat_solver& solver, const std::vector<Cell>& cells) {
   struct Choice {
-    size_t           cell;
+    size_t cell;
     const Candidate* candidate;
   };
   std::vector<Choice> choices;
@@ -586,13 +557,11 @@ void overlap_clauses(Sat_solver& solver, const std::vector<Cell>& cells) {
       choices.push_back({i, &candidate});
     }
   }
-  std::stable_sort(choices.begin(), choices.end(), [](const auto& a, const auto& b) {
-    return a.candidate->place.x < b.candidate->place.x;
-  });
+  std::stable_sort(choices.begin(), choices.end(), [](const auto& a, const auto& b) { return a.candidate->place.x < b.candidate->place.x; });
   using Active = std::multimap<int64_t, Choice>;
-  Active                                   active;
+  Active active;
   std::multimap<int64_t, Active::iterator> endings;
-  int64_t                                  max_height = 0;
+  int64_t max_height = 0;
   for (const auto& choice : choices) {
     max_height = std::max(max_height, choice.candidate->place.height);
   }
@@ -602,9 +571,7 @@ void overlap_clauses(Sat_solver& solver, const std::vector<Cell>& cells) {
       active.erase(endings.begin()->second);
       endings.erase(endings.begin());
     }
-    for (auto previous = active.lower_bound(choice.candidate->place.y - max_height);
-         previous != active.end() && previous->first < box.yh;
-         ++previous) {
+    for (auto previous = active.lower_bound(choice.candidate->place.y - max_height); previous != active.end() && previous->first < box.yh; ++previous) {
       if (choice.cell != previous->second.cell && box.overlaps(bounds(previous->second.candidate->place))) {
         solver.clause({-choice.candidate->literal, -previous->second.candidate->literal});
       }
@@ -621,10 +588,9 @@ void limit_movement(Sat_solver& solver, const std::vector<Cell>& cells, unsigned
   }
   std::vector<int> previous;
   for (const auto& cell : cells) {
-    const auto stay  = std::find_if(cell.candidates.begin(), cell.candidates.end(), [&](const auto& candidate) {
-      return same_pose(candidate.place, cell.before);
-    });
-    int        moved = 0;
+    const auto stay
+        = std::find_if(cell.candidates.begin(), cell.candidates.end(), [&](const auto& candidate) { return same_pose(candidate.place, cell.before); });
+    int moved = 0;
     if (stay == cell.candidates.end()) {
       moved = solver.new_variable();
       solver.clause({moved});
@@ -670,7 +636,7 @@ void encode_choices(Sat_solver& solver, std::vector<Candidate>& choices, const s
       ymax = std::max(ymax, candidate.place.y);
     }
     std::vector<int> xbits, ybits, obits;
-    const auto       make_bits = [&](std::vector<int>& bits, uint64_t maximum) {
+    const auto make_bits = [&](std::vector<int>& bits, uint64_t maximum) {
       for (; maximum; maximum >>= 1) {
         bits.push_back(solver.new_variable());
       }
@@ -680,7 +646,7 @@ void encode_choices(Sat_solver& solver, std::vector<Candidate>& choices, const s
     make_bits(obits, 7);
     for (const auto& candidate : choices) {
       std::vector<int> clause = {candidate.literal};
-      const auto       bind   = [&](const std::vector<int>& bits, uint64_t coordinate) {
+      const auto bind = [&](const std::vector<int>& bits, uint64_t coordinate) {
         for (size_t b = 0; b < bits.size(); ++b) {
           const int bit = coordinate & (uint64_t(1) << b) ? bits[b] : -bits[b];
           solver.clause({-candidate.literal, bit});
@@ -704,23 +670,19 @@ void encode_choices(Sat_solver& solver, std::vector<Candidate>& choices, const s
   }
 }
 }  // namespace
-Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, const timing::Feedback& timing,
-                               const Satlegalize_options& options) {
-  if (!options.max_cells || options.max_cells > 65536 || !options.max_candidates || options.max_candidates > 128
-      || !options.max_pairs || options.max_pairs > 1024 || options.max_pairs_per_window > 1024 || options.max_moved_cells > 128
-      || !options.max_windows || options.max_windows > 1024 || options.move_sites > 128 || options.move_rows > 16
-      || !std::isfinite(options.boundary_growth) || options.boundary_growth < 0 || options.boundary_growth > 1
-      || !std::isfinite(options.region_width_um) || !std::isfinite(options.region_height_um) || options.region_width_um < 0
-      || options.region_height_um < 0 || (options.region_width_um == 0) != (options.region_height_um == 0)
-      || !std::isfinite(options.spill_slack_margin_ps) || options.spill_slack_margin_ps < 0
-      || !std::isfinite(options.route_peak_floor) || options.route_peak_floor < 0 || options.route_peak_floor > 1
-      || options.macro_halo_x_dbu < 0 || options.macro_halo_y_dbu < 0
-      || (options.encoding != "candidate" && options.encoding != "binary")) {
+Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, const timing::Feedback& timing, const Satlegalize_options& options) {
+  if (!options.max_cells || options.max_cells > 65536 || !options.max_candidates || options.max_candidates > 128 || !options.max_pairs
+      || options.max_pairs > 1024 || options.max_pairs_per_window > 1024 || options.max_moved_cells > 128 || !options.max_windows || options.max_windows > 1024
+      || options.move_sites > 128 || options.move_rows > 16 || !std::isfinite(options.boundary_growth) || options.boundary_growth < 0
+      || options.boundary_growth > 1 || !std::isfinite(options.region_width_um) || !std::isfinite(options.region_height_um) || options.region_width_um < 0
+      || options.region_height_um < 0 || (options.region_width_um == 0) != (options.region_height_um == 0) || !std::isfinite(options.spill_slack_margin_ps)
+      || options.spill_slack_margin_ps < 0 || !std::isfinite(options.route_peak_floor) || options.route_peak_floor < 0 || options.route_peak_floor > 1
+      || options.macro_halo_x_dbu < 0 || options.macro_halo_y_dbu < 0 || (options.encoding != "candidate" && options.encoding != "binary")) {
     throw std::invalid_argument("invalid satlegalize limits");
   }
-  const bool                     region       = options.region_width_um > 0;
-  const bool                     fixed_region = region || options.route_grid;
-  const bool                     advanced     = fixed_region || options.spill_neighbors;
+  const bool region = options.region_width_um > 0;
+  const bool fixed_region = region || options.route_grid;
+  const bool advanced = fixed_region || options.spill_neighbors;
   std::optional<Route_grid_view> routing;
   if (options.route_grid) {
     if (!options.routing || region) {
@@ -728,18 +690,18 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
     }
     routing.emplace(*options.routing, fp.die);
   }
-  const auto         backend = sat_backend(options.backend);
-  const auto         start   = std::chrono::steady_clock::now();
+  const auto backend = sat_backend(options.backend);
+  const auto start = std::chrono::steady_clock::now();
   Satlegalize_report report;
   for (const auto& cell : fp.components) {
     report.before.push_back(cell.place);
   }
-  const auto                      obstruction_margins = satlegalize_obstruction_margins(tech, fp);
-  const auto                   excluded    = prects_networks(tech, fp, options.prects, timing);
-  const auto                   data_timing = prects_data_timing(timing, excluded);
-  const Hpwl_index             hpwl_index(tech, fp, excluded.ignored);
-  std::optional<Density_model>    density;
-  std::vector<bool>               safe_spill;
+  const auto obstruction_margins = satlegalize_obstruction_margins(tech, fp);
+  const auto excluded = prects_networks(tech, fp, options.prects, timing);
+  const auto data_timing = prects_data_timing(timing, excluded);
+  const Hpwl_index hpwl_index(tech, fp, excluded.ignored);
+  std::optional<Density_model> density;
+  std::vector<bool> safe_spill;
   std::optional<Cell_criticality> evidence_timing;  // unfiltered, diagnostic only
   if (advanced) {
     for (const auto& row : fp.rows) {
@@ -753,13 +715,13 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       safe_spill = spillable(tech, fp, Cell_criticality::from(data_timing, fp), options);
     }
   }
-  report.hpwl_before    = hpwl(fp, hpwl_index);
-  const auto targets    = pairs(tech, fp, data_timing, excluded.ignored);
+  report.hpwl_before = hpwl(fp, hpwl_index);
+  const auto targets = pairs(tech, fp, data_timing, excluded.ignored);
   const auto window_for = [&](size_t target) -> std::optional<std::pair<ph::Rect, ph::Rect>> {
-    const auto& pair   = targets[target].alignment;
-    const auto& first  = fp.components[pair.first];
+    const auto& pair = targets[target].alignment;
+    const auto& first = fp.components[pair.first];
     const auto& second = fp.components[pair.second];
-    const auto  site   = tech.sites.find(tech.macros.at(first.macro).site);
+    const auto site = tech.sites.find(tech.macros.at(first.macro).site);
     if (site == tech.sites.end()) {
       return {};
     }
@@ -782,7 +744,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       }
       const double x = fp.die.xl + std::floor((first.place.x - fp.die.xl) / width) * width;
       const double y = fp.die.yl + std::floor((first.place.y - fp.die.yl) / height) * height;
-      raw            = {x, y, x + width, y + height};
+      raw = {x, y, x + width, y + height};
     } else {
       raw = {double(std::min(first.place.x, second.place.x)) - options.move_sites * sx,
              double(std::min(first.place.y, second.place.y)) - options.move_rows * sy,
@@ -810,9 +772,8 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
     report.sampled_windows = seeds.size();
   }
   std::set<size_t> tried, visited;
-  const size_t     seed_count = advanced ? seeds.size() : targets.size();
-  for (size_t cursor = 0; cursor < seed_count && report.windows < options.max_windows && report.trials < options.max_pairs;
-       ++cursor) {
+  const size_t seed_count = advanced ? seeds.size() : targets.size();
+  for (size_t cursor = 0; cursor < seed_count && report.windows < options.max_windows && report.trials < options.max_pairs; ++cursor) {
     size_t target = cursor;
     if (advanced) {
       double densest = -1, hottest = -1;
@@ -825,13 +786,13 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
         if (!geometry) {
           continue;
         }
-        const auto   capacity    = density->capacity(geometry->second);
-        const double ratio       = capacity > 0 ? density->load(geometry->second) / capacity : 0;
+        const auto capacity = density->capacity(geometry->second);
+        const double ratio = capacity > 0 ? density->load(geometry->second) / capacity : 0;
         const double utilization = routing && options.route_guidance ? routing->utilization(geometry->second) : 0;
         if (utilization > hottest || (utilization == hottest && ratio > densest)) {
           hottest = utilization;
           densest = ratio;
-          target  = seed;
+          target = seed;
         }
       }
       if (target == targets.size()) {
@@ -846,28 +807,28 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
     if (!geometry) {
       continue;
     }
-    const auto   raw = geometry->first, window = geometry->second;
-    const auto   pair = targets[target].alignment;
-    const auto&  site = tech.sites.at(tech.macros.at(fp.components[pair.first].macro).site);
+    const auto raw = geometry->first, window = geometry->second;
+    const auto pair = targets[target].alignment;
+    const auto& site = tech.sites.at(tech.macros.at(fp.components[pair.first].macro).site);
     const double sx = site.width * fp.dbu, sy = site.height * fp.dbu;
     ++report.windows;
     Satlegalize_window stats;
-    stats.bounds              = window;
-    stats.route_utilization   = routing ? routing->utilization(window) : 0;
-    stats.usable_area         = advanced ? density->capacity(window) : 0;
+    stats.bounds = window;
+    stats.route_utilization = routing ? routing->utilization(window) : 0;
+    stats.usable_area = advanced ? density->capacity(window) : 0;
     stats.movable_area_before = advanced ? density->load(window) : 0;
-    stats.movable_area_after  = stats.movable_area_before;
-    stats.density_before      = stats.usable_area > 0 ? stats.movable_area_before / stats.usable_area : 0;
-    stats.density_after       = stats.density_before;
+    stats.movable_area_after = stats.movable_area_before;
+    stats.density_before = stats.usable_area > 0 ? stats.movable_area_before / stats.usable_area : 0;
+    stats.density_after = stats.density_before;
     report.window_stats.push_back(stats);
-    auto&            window_stats = report.window_stats.back();
+    auto& window_stats = report.window_stats.back();
     std::set<size_t> protected_cells{pair.first, pair.second};
     for (const auto& accepted : report.accepted) {
       protected_cells.insert(accepted.first);
       protected_cells.insert(accepted.second);
     }
     std::vector<Cell> cells;
-    std::set<size_t>  selected, source_contained;
+    std::set<size_t> selected, source_contained;
     for (size_t i = 0; i < fp.components.size(); ++i) {
       if (movable(tech, fp.components[i]) && bounds(fp.components[i].place).overlaps(window)) {
         ++window_stats.movable_cells;
@@ -892,14 +853,14 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       continue;
     }
     std::array<ph::Rect, 9> tiles;
-    tiles[0]                = window;
-    unsigned     tile_count = 1;
+    tiles[0] = window;
+    unsigned tile_count = 1;
     const double width = raw.xh - raw.xl, height = raw.yh - raw.yl;
     for (int dy = -1; dy <= 1; ++dy) {
       for (int dx = -1; dx <= 1; ++dx) {
         if (dx || dy) {
           if (routing) {
-            const auto at       = routing->index(raw.xl, raw.yl);
+            const auto at = routing->index(raw.xl, raw.yl);
             tiles[tile_count++] = routing->tile(at->first + dx, at->second + dy);
           } else {
             const ph::Rect shifted{raw.xl + dx * width, raw.yl + dy * height, raw.xh + dx * width, raw.yh + dy * height};
@@ -910,13 +871,13 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
     }
     std::array<double, 9> capacities{}, initial_loads{};
     for (size_t i = 0; i < tiles.size(); ++i) {
-      capacities[i]    = advanced ? density->capacity(tiles[i]) : 0;
+      capacities[i] = advanced ? density->capacity(tiles[i]) : 0;
       initial_loads[i] = advanced ? density->load(tiles[i]) : 0;
       if (advanced && i) {
         Satlegalize_density_tile neighbor;
-        neighbor.bounds              = tiles[i];
-        neighbor.route_utilization   = routing ? routing->utilization(tiles[i]) : 0;
-        neighbor.usable_area         = capacities[i];
+        neighbor.bounds = tiles[i];
+        neighbor.route_utilization = routing ? routing->utilization(tiles[i]) : 0;
+        neighbor.usable_area = capacities[i];
         neighbor.movable_area_before = neighbor.movable_area_after = initial_loads[i];
         neighbor.density_before = neighbor.density_after = capacities[i] > 0 ? initial_loads[i] / capacities[i] : 0;
         for (size_t c : density->movable_cells) {
@@ -940,8 +901,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       }
     }
     // Every outside cell is immutable throughout the enlarged search domain.
-    auto domain
-        = advanced ? ph::Rect{raw.xl - width, raw.yl - height, raw.xh + width, raw.yh + height}.intersection(fp.die) : window;
+    auto domain = advanced ? ph::Rect{raw.xl - width, raw.yl - height, raw.xh + width, raw.yh + height}.intersection(fp.die) : window;
     if (routing) {
       domain = window;
       for (const auto& tile : tiles) {
@@ -951,7 +911,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       }
     }
     std::vector<ph::Rect> obstacles;
-    std::vector<size_t>   obstruction_indexes;
+    std::vector<size_t> obstruction_indexes;
     for (size_t i = 0; i < fp.components.size(); ++i) {
       if (ph::placement_mask(fp.components[i], tech) == ph::Placement_mask::soft) {
         continue;
@@ -964,38 +924,35 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
         obstacles.push_back(box);
       }
     }
-    const auto spaces     = advanced ? row_spaces(tech, fp, domain, obstacles) : std::vector<Row_space>{};
-    bool       impossible = false;
+    const auto spaces = advanced ? row_spaces(tech, fp, domain, obstacles) : std::vector<Row_space>{};
+    bool impossible = false;
     Sat_solver solver(backend);
     for (auto& cell : cells) {
       ++window_stats.candidate_cells;
       const auto& original = fp.components[cell.index];
-      const auto& macro    = tech.macros.at(original.macro);
-      const auto  distance = [&](const Candidate& candidate) {
-        return std::abs(candidate.place.x - original.place.x) + std::abs(candidate.place.y - original.place.y);
-      };
+      const auto& macro = tech.macros.at(original.macro);
+      const auto distance
+          = [&](const Candidate& candidate) { return std::abs(candidate.place.x - original.place.x) + std::abs(candidate.place.y - original.place.y); };
       if (!advanced) {
         // Deliberately retain the legacy enumeration and truncation ordering.
         for (const auto& row : fp.rows) {
           if (row.site != macro.site || row.step <= 0 || row.count <= 0 || !ph::orientation_allowed(macro, row.orientation)
-              || std::abs(row.y - original.place.y) > options.move_rows * sy + sy / 2 || row.y < window.yl
-              || row.y + original.place.height > window.yh) {
+              || std::abs(row.y - original.place.y) > options.move_rows * sy + sy / 2 || row.y < window.yl || row.y + original.place.height > window.yh) {
             continue;
           }
           const int64_t nearest = std::llround(double(original.place.x - row.x) / row.step);
-          for (int64_t offset = -static_cast<int64_t>(options.move_sites); offset <= static_cast<int64_t>(options.move_sites);
-               ++offset) {
+          for (int64_t offset = -static_cast<int64_t>(options.move_sites); offset <= static_cast<int64_t>(options.move_sites); ++offset) {
             const auto slot = nearest + offset;
             if (slot < 0 || slot >= row.count) {
               continue;
             }
-            auto place        = original.place;
-            place.x           = row.x + slot * row.step;
-            place.y           = row.y;
+            auto place = original.place;
+            place.x = row.x + slot * row.step;
+            place.y = row.y;
             place.orientation = row.orientation;
-            place.status      = Status::PLACED;
-            if (std::abs(place.x - original.place.x) > (options.move_sites + .5) * sx || place.x < window.xl
-                || place.x + place.width > window.xh || place.x + place.width > row.x + row.count * row.step) {
+            place.status = Status::PLACED;
+            if (std::abs(place.x - original.place.x) > (options.move_sites + .5) * sx || place.x < window.xl || place.x + place.width > window.xh
+                || place.x + place.width > row.x + row.count * row.step) {
               continue;
             }
             const auto box = bounds(place);
@@ -1005,33 +962,28 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
             cell.candidates.push_back({place, 0});
           }
         }
-        std::stable_sort(cell.candidates.begin(), cell.candidates.end(), [&](const auto& a, const auto& b) {
-          return distance(a) < distance(b);
-        });
+        std::stable_sort(cell.candidates.begin(), cell.candidates.end(), [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
         if (cell.candidates.size() > options.max_candidates) {
           cell.candidates.resize(options.max_candidates);
         }
       } else {
         std::array<std::vector<Candidate>, 9> choices;
-        const auto                            add = [&](Candidate candidate, unsigned recipient) {
+        const auto add = [&](Candidate candidate, unsigned recipient) {
           candidate.recipient = recipient;
-          auto& list          = choices[recipient];
+          auto& list = choices[recipient];
           if (std::any_of(list.begin(), list.end(), [&](const auto& entry) {
-                return entry.place.x == candidate.place.x && entry.place.y == candidate.place.y
-                       && entry.place.orientation == candidate.place.orientation;
+                return entry.place.x == candidate.place.x && entry.place.y == candidate.place.y && entry.place.orientation == candidate.place.orientation;
               })) {
             return;
           }
-          const auto found = std::upper_bound(list.begin(), list.end(), distance(candidate), [&](auto cost, const auto& entry) {
-            return cost < distance(entry);
-          });
+          const auto found
+              = std::upper_bound(list.begin(), list.end(), distance(candidate), [&](auto cost, const auto& entry) { return cost < distance(entry); });
           list.insert(found, candidate);
           if (list.size() > options.max_candidates) {
             list.pop_back();
           }
         };
-        const size_t original_owner
-            = owner(original.place.x + original.place.width / 2., original.place.y + original.place.height / 2.);
+        const size_t original_owner = owner(original.place.x + original.place.width / 2., original.place.y + original.place.height / 2.);
         const bool straddles = !window.contains(bounds(original.place));
         const bool may_spill = options.spill_neighbors && safe_spill[cell.index] && !protected_cells.contains(cell.index);
         for (const auto& space : spaces) {
@@ -1042,22 +994,19 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
           const bool local_row = std::abs(row.y - original.place.y) <= options.move_rows * sy + sy / 2;
           if (local_row) {
             const int64_t nearest = std::llround(double(original.place.x - row.x) / row.step);
-            for (int64_t offset = -static_cast<int64_t>(options.move_sites); offset <= static_cast<int64_t>(options.move_sites);
-                 ++offset) {
-              const auto slot       = nearest + offset;
-              auto       place      = original.place;
-              place.x               = row.x + slot * row.step;
-              place.y               = row.y;
-              place.orientation     = row.orientation;
-              place.status          = Status::PLACED;
-              const auto box        = bounds(place);
-              const bool same_owner = straddles && original_owner < tiles.size()
-                                      && owner(place.x + place.width / 2., place.y + place.height / 2.) == original_owner;
+            for (int64_t offset = -static_cast<int64_t>(options.move_sites); offset <= static_cast<int64_t>(options.move_sites); ++offset) {
+              const auto slot = nearest + offset;
+              auto place = original.place;
+              place.x = row.x + slot * row.step;
+              place.y = row.y;
+              place.orientation = row.orientation;
+              place.status = Status::PLACED;
+              const auto box = bounds(place);
+              const bool same_owner
+                  = straddles && original_owner < tiles.size() && owner(place.x + place.width / 2., place.y + place.height / 2.) == original_owner;
               if (slot < 0 || slot >= row.count || !fp.die.contains(box) || (!window.contains(box) && !same_owner)
                   || std::abs(place.x - original.place.x) > (options.move_sites + .5) * sx
-                  || !std::any_of(space.gaps.begin(), space.gaps.end(), [&](const auto& gap) {
-                       return box.xl >= gap.first && box.xh <= gap.second;
-                     })) {
+                  || !std::any_of(space.gaps.begin(), space.gaps.end(), [&](const auto& gap) { return box.xl >= gap.first && box.xh <= gap.second; })) {
                 continue;
               }
               add({place, 0}, 0);
@@ -1068,22 +1017,20 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
           }
           for (unsigned recipient = 1; recipient < tiles.size(); ++recipient) {
             const auto& tile = tiles[recipient];
-            if (capacities[0] <= 0 || capacities[recipient] <= 0
-                || initial_loads[recipient] / capacities[recipient] >= initial_loads[0] / capacities[0]
-                || (routing && options.route_guidance && routing->utilization(tile) >= routing->utilization(window))
-                || row.y < tile.yl || row.y + original.place.height > tile.yh) {
+            if (capacities[0] <= 0 || capacities[recipient] <= 0 || initial_loads[recipient] / capacities[recipient] >= initial_loads[0] / capacities[0]
+                || (routing && options.route_guidance && routing->utilization(tile) >= routing->utilization(window)) || row.y < tile.yl
+                || row.y + original.place.height > tile.yh) {
               continue;
             }
             // Free intervals provide bounded escape choices, never a site-by-row radius scan.
             for (const auto& gap : space.gaps) {
               const double low = std::max(gap.first, tile.xl), high = std::min(gap.second, tile.xh) - original.place.width;
-              const auto   first_slot = static_cast<int64_t>(std::ceil((low - row.x) / row.step - 1e-9));
-              const auto   last_slot  = static_cast<int64_t>(std::floor((high - row.x) / row.step + 1e-9));
+              const auto first_slot = static_cast<int64_t>(std::ceil((low - row.x) / row.step - 1e-9));
+              const auto last_slot = static_cast<int64_t>(std::floor((high - row.x) / row.step + 1e-9));
               if (low > high || first_slot > last_slot) {
                 continue;
               }
-              const auto closest
-                  = std::clamp<int64_t>(std::llround(double(original.place.x - row.x) / row.step), first_slot, last_slot);
+              const auto closest = std::clamp<int64_t>(std::llround(double(original.place.x - row.x) / row.step), first_slot, last_slot);
               const auto stride = std::max<int64_t>(1, (original.place.width + row.step - 1) / row.step);
               for (unsigned step = 0; step < options.max_candidates; ++step) {
                 bool competitive = false;
@@ -1095,14 +1042,13 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
                   if (slot < first_slot || slot > last_slot) {
                     continue;
                   }
-                  auto place        = original.place;
-                  place.x           = row.x + slot * row.step;
-                  place.y           = row.y;
+                  auto place = original.place;
+                  place.x = row.x + slot * row.step;
+                  place.y = row.y;
                   place.orientation = row.orientation;
-                  place.status      = Status::PLACED;
+                  place.status = Status::PLACED;
                   Candidate candidate{place, 0, recipient};
-                  if (choices[recipient].size() < options.max_candidates
-                      || distance(candidate) <= distance(choices[recipient].back())) {
+                  if (choices[recipient].size() < options.max_candidates || distance(candidate) <= distance(choices[recipient].back())) {
                     add(candidate, recipient);
                     competitive = true;
                   }
@@ -1124,8 +1070,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
           }
           for (const auto& space : spaces) {
             const auto& row = *space.row;
-            if (row.site != macro.site || !ph::orientation_allowed(macro, row.orientation) || row.y < window.yl
-                || row.y + original.place.height > window.yh) {
+            if (row.site != macro.site || !ph::orientation_allowed(macro, row.orientation) || row.y < window.yl || row.y + original.place.height > window.yh) {
               continue;
             }
             for (const auto& gap : space.gaps) {
@@ -1134,12 +1079,11 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
                 continue;
               }
               const auto first_slot = static_cast<int64_t>(std::ceil((low - row.x) / row.step - 1e-9));
-              const auto last_slot  = static_cast<int64_t>(std::floor((high - row.x) / row.step + 1e-9));
+              const auto last_slot = static_cast<int64_t>(std::floor((high - row.x) / row.step + 1e-9));
               if (first_slot > last_slot) {
                 continue;
               }
-              const auto nearest
-                  = std::clamp<int64_t>(std::llround(double(original.place.x - row.x) / row.step), first_slot, last_slot);
+              const auto nearest = std::clamp<int64_t>(std::llround(double(original.place.x - row.x) / row.step), first_slot, last_slot);
               const auto stride = std::max<int64_t>(1, (original.place.width + row.step - 1) / row.step);
               for (unsigned step = 0; step < options.max_candidates; ++step) {
                 for (int direction : {-1, 1}) {
@@ -1150,11 +1094,11 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
                   if (slot < first_slot || slot > last_slot) {
                     continue;
                   }
-                  auto place        = original.place;
-                  place.x           = row.x + slot * row.step;
-                  place.y           = row.y;
+                  auto place = original.place;
+                  place.x = row.x + slot * row.step;
+                  place.y = row.y;
                   place.orientation = row.orientation;
-                  place.status      = Status::PLACED;
+                  place.status = Status::PLACED;
                   if (!local_positions.contains({place.x, place.y, place.orientation})) {
                     add({place, 0, 0, true}, 0);
                   }
@@ -1163,15 +1107,13 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
             }
           }
           source_choices = std::move(choices[0]);
-          choices[0]     = std::move(local_choices);
+          choices[0] = std::move(local_choices);
         }
         if (options.route_grid) {
           const auto reserve = [&](const Candidate& candidate) {
-            if (cell.candidates.size() < options.max_candidates
-                && std::none_of(cell.candidates.begin(), cell.candidates.end(), [&](const auto& entry) {
-                     return entry.place.x == candidate.place.x && entry.place.y == candidate.place.y
-                            && entry.place.orientation == candidate.place.orientation;
-                   })) {
+            if (cell.candidates.size() < options.max_candidates && std::none_of(cell.candidates.begin(), cell.candidates.end(), [&](const auto& entry) {
+                  return entry.place.x == candidate.place.x && entry.place.y == candidate.place.y && entry.place.orientation == candidate.place.orientation;
+                })) {
               cell.candidates.push_back(candidate);
             }
           };
@@ -1199,9 +1141,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
           for (const auto& list : choices) {
             remaining.insert(remaining.end(), list.begin(), list.end());
           }
-          std::stable_sort(remaining.begin(), remaining.end(), [&](const auto& a, const auto& b) {
-            return distance(a) < distance(b);
-          });
+          std::stable_sort(remaining.begin(), remaining.end(), [&](const auto& a, const auto& b) { return distance(a) < distance(b); });
           for (const auto& candidate : remaining) {
             reserve(candidate);
           }
@@ -1240,16 +1180,16 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       }
       window_stats.retained_candidates += cell.candidates.size();
       if (cell.candidates.empty()) {
-        window_stats.first_no_candidate_cell   = original.name;
+        window_stats.first_no_candidate_cell = original.name;
         window_stats.first_no_candidate_master = original.macro;
-        window_stats.first_no_candidate_place  = original.place;
+        window_stats.first_no_candidate_place = original.place;
         if (options.spill_neighbors) {
           if (!evidence_timing) {
             evidence_timing = Cell_criticality::from(timing, fp);
           }
           auto evidence = spill_evidence(*evidence_timing, options, cell.index, protected_cells.contains(cell.index));
           window_stats.first_no_candidate_spill_reason = std::move(evidence.first);
-          window_stats.first_no_candidate_slack_ps     = evidence.second;
+          window_stats.first_no_candidate_slack_ps = evidence.second;
         } else {
           window_stats.first_no_candidate_spill_reason = "disabled";
         }
@@ -1281,18 +1221,16 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       // This checks only the enumerated legal sites and non-overlap clauses.
       // Do not install its model: spill density, pin access, retained
       // alignments and the caller's timing guards still require validation.
-      const auto status           = solver.solve_counted({}, options.conflicts, "satlegalize window SAT");
-      window_stats.packing_status = status == Sat_status::satisfiable     ? "sat"
-                                    : status == Sat_status::unsatisfiable ? "unsat"
-                                                                          : "unknown";
+      const auto status = solver.solve_counted({}, options.conflicts, "satlegalize window SAT");
+      window_stats.packing_status = status == Sat_status::satisfiable ? "sat" : status == Sat_status::unsatisfiable ? "unsat" : "unknown";
       if (status != Sat_status::satisfiable) {
         // An exhausted probe budget is unknown, never a proof of infeasibility.
         continue;
       }
     }
     std::vector<int> accepted;
-    for (size_t p = advanced ? 0 : target; p < targets.size() && report.trials < options.max_pairs
-                                           && (!options.max_pairs_per_window || window_stats.trials < options.max_pairs_per_window);
+    for (size_t p = advanced ? 0 : target;
+         p < targets.size() && report.trials < options.max_pairs && (!options.max_pairs_per_window || window_stats.trials < options.max_pairs_per_window);
          ++p) {
       const auto& proposed = targets[p].alignment;
       if (tried.contains(p) || !selected.contains(proposed.first) || !selected.contains(proposed.second)
@@ -1302,14 +1240,13 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       // Classify the complete geometry at this trial's entry. Earlier accepted
       // trials may already have created this corridor; do not count that as a
       // new alignment caused by this proposal.
-      const bool already_aligned
-          = aligned(tech, fp, proposed, fp.components[proposed.first].place, fp.components[proposed.second].place);
+      const bool already_aligned = aligned(tech, fp, proposed, fp.components[proposed.first].place, fp.components[proposed.second].place);
       tried.insert(p);
       ++report.trials;
       ++window_stats.trials;
-      const auto ia         = std::find_if(cells.begin(), cells.end(), [&](const auto& c) { return c.index == proposed.first; });
-      const auto ib         = std::find_if(cells.begin(), cells.end(), [&](const auto& c) { return c.index == proposed.second; });
-      const int  activation = solver.new_variable();
+      const auto ia = std::find_if(cells.begin(), cells.end(), [&](const auto& c) { return c.index == proposed.first; });
+      const auto ib = std::find_if(cells.begin(), cells.end(), [&](const auto& c) { return c.index == proposed.second; });
+      const int activation = solver.new_variable();
       for (const auto* cell : {&*ia, &*ib}) {
         for (const auto& candidate : cell->candidates) {
           if (candidate.recipient || (options.route_grid && !window.contains(bounds(candidate.place)))) {
@@ -1348,9 +1285,9 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
           break;
         }
         Satlegalize_checkpoint checkpoint;
-        std::vector<int>       block       = {-activation};
-        bool                   uses_escape = false;
-        std::array<bool, 9>    used_recipients{};
+        std::vector<int> block = {-activation};
+        bool uses_escape = false;
+        std::array<bool, 9> used_recipients{};
         for (const auto& cell : cells) {
           for (const auto& candidate : cell.candidates) {
             if (solver.value(candidate.literal)) {
@@ -1364,7 +1301,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
             }
           }
         }
-        const double          old_hpwl = hpwl(fp, hpwl_index, &incident_nets);
+        const double old_hpwl = hpwl(fp, hpwl_index, &incident_nets);
         std::array<double, 9> before_loads{}, after_loads{};
         if (options.spill_neighbors) {
           for (size_t i = 0; i < tiles.size(); ++i) {
@@ -1372,7 +1309,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
           }
         }
         std::vector<std::pair<size_t, Ann_place>> saved;
-        unsigned                                  transfers = 0;
+        unsigned transfers = 0;
         for (const auto& [i, place] : checkpoint.positions) {
           saved.emplace_back(i, fp.components[i].place);
           if (bounds(fp.components[i].place).overlaps(window) && !bounds(place).overlaps(window)) {
@@ -1389,8 +1326,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
               receiving = true;
               if (capacities[i] <= 0 || capacities[0] <= 0
                   || (routing && options.route_guidance && routing->utilization(tiles[i]) >= routing->utilization(window))
-                  || after_loads[i] > capacities[i] + 1e-6
-                  || after_loads[i] / capacities[i] >= before_loads[0] / capacities[0] - 1e-12) {
+                  || after_loads[i] > capacities[i] + 1e-6 || after_loads[i] / capacities[i] >= before_loads[0] / capacities[0] - 1e-12) {
                 density_valid = false;
               }
             }
@@ -1400,7 +1336,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
           }
         }
         const double new_hpwl = hpwl(fp, hpwl_index, &incident_nets);
-        const bool   valid    = density_valid && new_hpwl <= old_hpwl * (1 + options.boundary_growth) + 1
+        const bool valid = density_valid && new_hpwl <= old_hpwl * (1 + options.boundary_growth) + 1
                            && aligned(tech, fp, proposed, fp.components[proposed.first].place, fp.components[proposed.second].place)
                            && satlegalize_preserved(tech, fp, report);
         if (!valid) {
@@ -1418,10 +1354,10 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
         report.accepted.push_back(proposed);
         ++window_stats.accepted;
         window_stats.already_aligned += already_aligned;
-        report.already_aligned       += already_aligned;
+        report.already_aligned += already_aligned;
         report.checkpoints.push_back(std::move(checkpoint));
         report.spilled_cells += options.spill_neighbors ? transfers : 0;
-        installed             = true;
+        installed = true;
         break;
       }
       if (!installed) {
@@ -1433,17 +1369,17 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
     }
     for (auto& neighbor : window_stats.neighbors) {
       neighbor.movable_area_after = density->load(neighbor.bounds);
-      neighbor.density_after      = neighbor.usable_area > 0 ? neighbor.movable_area_after / neighbor.usable_area : 0;
+      neighbor.density_after = neighbor.usable_area > 0 ? neighbor.movable_area_after / neighbor.usable_area : 0;
     }
     window_stats.movable_area_after = advanced ? density->load(window) : 0;
-    window_stats.density_after      = window_stats.usable_area > 0 ? window_stats.movable_area_after / window_stats.usable_area : 0;
+    window_stats.density_after = window_stats.usable_area > 0 ? window_stats.movable_area_after / window_stats.usable_area : 0;
     for (const auto& cell : cells) {
       const auto& place = fp.components[cell.index].place;
       if (!same_pose(place, cell.before)) {
         ++window_stats.moved_cells;
-        const double distance              = std::abs(double(place.x) - cell.before.x) + std::abs(double(place.y) - cell.before.y);
-        window_stats.displacement_dbu     += distance;
-        window_stats.max_displacement_dbu  = std::max(window_stats.max_displacement_dbu, distance);
+        const double distance = std::abs(double(place.x) - cell.before.x) + std::abs(double(place.y) - cell.before.y);
+        window_stats.displacement_dbu += distance;
+        window_stats.max_displacement_dbu = std::max(window_stats.max_displacement_dbu, distance);
       }
       if (!bounds(fp.components[cell.index].place).overlaps(window)) {
         ++window_stats.spilled_cells;
@@ -1451,23 +1387,20 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
     }
   }
   report.hpwl_after = hpwl(fp, hpwl_index);
-  report.seconds    = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  report.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   return report;
 }
 
-bool satlegalize_route_preserved(const Satlegalize_route_quality& candidate, const Satlegalize_route_quality& baseline,
-                                 double peak_floor) {
-  return candidate.overflow <= baseline.overflow + 1e-9
-         && std::max(candidate.peak, peak_floor) <= std::max(baseline.peak, peak_floor) + 1e-9
+bool satlegalize_route_preserved(const Satlegalize_route_quality& candidate, const Satlegalize_route_quality& baseline, double peak_floor) {
+  return candidate.overflow <= baseline.overflow + 1e-9 && std::max(candidate.peak, peak_floor) <= std::max(baseline.peak, peak_floor) + 1e-9
          && candidate.blocked_pins <= baseline.blocked_pins && candidate.unroutable_nets <= baseline.unroutable_nets;
 }
 
-std::vector<physical::Shape> satlegalize_pin_access_bounds(const physical::Technology& tech, const physical::Component& cell,
-                                                           const Ann_place& place, const std::string& pin, int64_t dbu,
-                                                           const physical::Tech_profile* via_profile) {
+std::vector<physical::Shape> satlegalize_pin_access_bounds(const physical::Technology& tech, const physical::Component& cell, const Ann_place& place,
+                                                           const std::string& pin, int64_t dbu, const physical::Tech_profile* via_profile) {
   std::vector<physical::Shape> result;
-  const auto&                  macro = tech.macros.at(cell.macro);
-  const auto                   found = macro.pins.find(pin);
+  const auto& macro = tech.macros.at(cell.macro);
+  const auto found = macro.pins.find(pin);
   if (found == macro.pins.end()) {
     return result;
   }
@@ -1489,9 +1422,9 @@ std::vector<physical::Shape> satlegalize_pin_access_bounds(const physical::Techn
   return result;
 }
 
-bool satlegalize_aligned(const physical::Technology& tech, const physical::Floorplan& fp, const Satlegalize_alignment& pair,
-                         const Ann_place& a, const Ann_place& b, const std::vector<size_t>& obstacles, physical::Shape* witness,
-                         const physical::Signal_metal_rules* route_rules, const physical::Tech_profile* via_profile) {
+bool satlegalize_aligned(const physical::Technology& tech, const physical::Floorplan& fp, const Satlegalize_alignment& pair, const Ann_place& a,
+                         const Ann_place& b, const std::vector<size_t>& obstacles, physical::Shape* witness, const physical::Signal_metal_rules* route_rules,
+                         const physical::Tech_profile* via_profile) {
   if (via_profile && !route_rules) {
     throw std::invalid_argument("SAT via access requires the routing rule oracle");
   }
@@ -1504,10 +1437,9 @@ bool satlegalize_aligned(const physical::Technology& tech, const physical::Floor
   // Reject impossible common-track candidates before copying the floorplan
   // and indexing its obstructions. Use the whole pin union's bounds, without
   // an enclosure inset: adjacent rectangles can jointly cover a via pad.
-  const auto pin_y_bounds
-      = [&](size_t index, const std::string& name, const Ann_place& place) -> std::optional<std::pair<double, double>> {
+  const auto pin_y_bounds = [&](size_t index, const std::string& name, const Ann_place& place) -> std::optional<std::pair<double, double>> {
     const auto& macro = tech.macros.at(fp.components.at(index).macro);
-    const auto  pin   = macro.pins.find(name);
+    const auto pin = macro.pins.find(name);
     if (pin == macro.pins.end()) {
       return {};
     }
@@ -1525,27 +1457,27 @@ bool satlegalize_aligned(const physical::Technology& tech, const physical::Floor
       if (!result) {
         result = {low, high};
       } else {
-        result->first  = std::min(result->first, low);
+        result->first = std::min(result->first, low);
         result->second = std::max(result->second, high);
       }
     }
     return result;
   };
-  const auto first_y  = pin_y_bounds(pair.first, pair.first_pin, a);
+  const auto first_y = pin_y_bounds(pair.first, pair.first_pin, a);
   const auto second_y = pin_y_bounds(pair.second, pair.second_pin, b);
   if (!first_y || !second_y || first_y->first > second_y->second || second_y->first > first_y->second) {
     return false;
   }
   ph::Floorplan probe;
-  probe.dbu              = fp.dbu;
-  probe.die              = fp.die;
-  probe.tracks           = fp.tracks;
-  probe.vias             = fp.vias;
-  probe.special_nets     = fp.special_nets;
-  probe.terminals        = fp.terminals;
+  probe.dbu = fp.dbu;
+  probe.die = fp.die;
+  probe.tracks = fp.tracks;
+  probe.vias = fp.vias;
+  probe.special_nets = fp.special_nets;
+  probe.terminals = fp.terminals;
   probe.nondefault_rules = fp.nondefault_rules;
   std::set<size_t> included;
-  const auto       add = [&](size_t index) {
+  const auto add = [&](size_t index) {
     if (included.insert(index).second) {
       auto cell = fp.components.at(index);
       if (index == pair.first) {
@@ -1577,7 +1509,7 @@ bool satlegalize_aligned(const physical::Technology& tech, const physical::Floor
     // inputs often have LEF USE SIGNAL, so inspecting USE alone misses them.
     ph::Net pending;
     pending.name = net.name;
-    pending.use  = net.use;
+    pending.use = net.use;
     for (const auto& connection : net.connections) {
       if (!nearby_cells.contains(connection.instance)) {
         continue;
@@ -1597,17 +1529,16 @@ bool satlegalize_aligned(const physical::Technology& tech, const physical::Floor
     name += '_';
   }
   ph::Net net{
-      name,
-      {{fp.components.at(pair.first).name, pair.first_pin}, {fp.components.at(pair.second).name, pair.second_pin}},
-      {},
-      "SIGNAL"
+      name, {{fp.components.at(pair.first).name, pair.first_pin}, {fp.components.at(pair.second).name, pair.second_pin}},
+       {},
+       "SIGNAL"
   };
   probe.nets.push_back(net);
-  const auto                occupancy = ph::routing_occupancy(tech, probe, fp.dbu);
-  const Signal_router       router(tech, probe, occupancy, *route_rules, signal_route_profile(*via_profile, tech));
+  const auto occupancy = ph::routing_occupancy(tech, probe, fp.dbu);
+  const Signal_router router(tech, probe, occupancy, *route_rules, signal_route_profile(*via_profile, tech));
   // Bound this optional geometric predicate independently of solver fanout.
   const Signal_route_limits limits{1024, 256, Work_budget("SAT route probe", kSignalProbeWork)};
-  const auto                result = router.probe_route(net, {limits, {}, false, true});
+  const auto result = router.probe_route(net, {limits, {}, false, true});
   if (!result.routable || !result.corridor) {
     return false;
   }
@@ -1619,18 +1550,18 @@ bool satlegalize_aligned(const physical::Technology& tech, const physical::Floor
 
 std::vector<double> satlegalize_obstruction_margins(const physical::Technology& tech, const physical::Floorplan& fp) {
   std::map<std::string, double> by_master;
-  std::vector<double>           margins;
+  std::vector<double> margins;
   margins.reserve(fp.components.size());
   for (const auto& cell : fp.components) {
     auto [it, inserted] = by_master.try_emplace(cell.macro, 0.);
     if (inserted && tech.macros.contains(cell.macro)) {
       const auto& macro = tech.macros.at(cell.macro);
-      const auto  add   = [&](const ph::Shape& shape) {
-        const auto& rule   = shape.obstruction_rule;
-        const auto  margin = rule.has_spacing() ? rule.spacing_dbu(fp.dbu) : 0.;
-        const auto  r      = shape.rect.translated(macro.origin_x, macro.origin_y);
-        const auto  reach  = std::max({-r.xl, -r.yl, r.xh - macro.width, r.yh - macro.height}) * fp.dbu + margin;
-        it->second         = std::max(it->second, std::ceil(reach - 1e-9));
+      const auto add = [&](const ph::Shape& shape) {
+        const auto& rule = shape.obstruction_rule;
+        const auto margin = rule.has_spacing() ? rule.spacing_dbu(fp.dbu) : 0.;
+        const auto r = shape.rect.translated(macro.origin_x, macro.origin_y);
+        const auto reach = std::max({-r.xl, -r.yl, r.xh - macro.width, r.yh - macro.height}) * fp.dbu + margin;
+        it->second = std::max(it->second, std::ceil(reach - 1e-9));
       };
       for (const auto& shape : macro.obstructions) {
         add(shape);
@@ -1650,22 +1581,19 @@ std::vector<double> satlegalize_obstruction_margins(const physical::Technology& 
   return margins;
 }
 
-bool satlegalize_obstructs(const physical::Technology& tech, const physical::Component& cell, const Ann_place& place,
-                           const physical::Shape& corridor, int64_t dbu, const physical::Signal_metal_rules* route_rules,
-                           std::string_view allowed_pin) {
-  const auto& macro     = tech.macros.at(cell.macro);
-  const auto  conflicts = [&](const ph::Shape& shape, bool obs) {
+bool satlegalize_obstructs(const physical::Technology& tech, const physical::Component& cell, const Ann_place& place, const physical::Shape& corridor,
+                           int64_t dbu, const physical::Signal_metal_rules* route_rules, std::string_view allowed_pin) {
+  const auto& macro = tech.macros.at(cell.macro);
+  const auto conflicts = [&](const ph::Shape& shape, bool obs) {
     if (shape.layer != corridor.layer) {
       return false;
     }
-    const ph::Shape placed{shape.layer,
-                           ph::placed_rect(macro, place, dbu, shape.rect),
-                           obs ? ph::effective_obs_rule(tech, shape) : shape.obstruction_rule};
+    const ph::Shape placed{shape.layer, ph::placed_rect(macro, place, dbu, shape.rect), obs ? ph::effective_obs_rule(tech, shape) : shape.obstruction_rule};
     if (route_rules) {
       return !route_rules->spacing(corridor, placed).legal;
     }
-    const auto& rule   = shape.obstruction_rule;
-    const auto  margin = rule.has_spacing() ? rule.spacing_dbu(dbu) : 0.;
+    const auto& rule = shape.obstruction_rule;
+    const auto margin = rule.has_spacing() ? rule.spacing_dbu(dbu) : 0.;
     return ph::spacing_conflict(placed.rect, corridor.rect, margin, tech.clearance_measure);
   };
   // Supply pins are immutable metal, even when LEF does not list them in OBS.
@@ -1686,9 +1614,7 @@ bool satlegalize_obstructs(const physical::Technology& tech, const physical::Com
   }
   if (macro.conservative_obstructions.contains(corridor.layer)
       || (macro.blocked_layers.contains(corridor.layer)
-          && std::none_of(macro.obstructions.begin(), macro.obstructions.end(), [&](const auto& shape) {
-               return shape.layer == corridor.layer;
-             }))) {
+          && std::none_of(macro.obstructions.begin(), macro.obstructions.end(), [&](const auto& shape) { return shape.layer == corridor.layer; }))) {
     const ph::Shape body{corridor.layer, bounds(place)};
     return route_rules ? !route_rules->spacing(corridor, body).legal : corridor.rect.overlaps(body.rect);
   }
@@ -1722,8 +1648,8 @@ void satlegalize_restore(ph::Floorplan& fp, const Satlegalize_report& report, si
 void sat_window_statistics(rapidjson::Value& json, const Satlegalize_report& report, const Satlegalize_options& options,
                            rapidjson::Document::AllocatorType& allocator) {
   rapidjson::Value windows(rapidjson::kArrayType);
-  uint64_t         total = 0, minimum = std::numeric_limits<uint64_t>::max(), maximum = 0;
-  const auto       density = [&](rapidjson::Value& entry, const auto& tile) {
+  uint64_t total = 0, minimum = std::numeric_limits<uint64_t>::max(), maximum = 0;
+  const auto density = [&](rapidjson::Value& entry, const auto& tile) {
     const auto number = [](double v) { return std::isfinite(v) ? rapidjson::Value(v) : rapidjson::Value(rapidjson::kNullType); };
     entry.AddMember("usable_area_dbu2", tile.usable_area, allocator);
     entry.AddMember("movable_area_before_dbu2", tile.movable_area_before, allocator);
@@ -1770,8 +1696,7 @@ void sat_window_statistics(rapidjson::Value& json, const Satlegalize_report& rep
         blocker.AddMember("xywh_dbu", pose, allocator);
         blocker.AddMember("orientation", rapidjson::Value(ph::orientation_name(place.orientation).c_str(), allocator), allocator);
         blocker.AddMember("minimum_connected_slack_ps",
-                          window.first_no_candidate_slack_ps ? rapidjson::Value(*window.first_no_candidate_slack_ps)
-                                                             : rapidjson::Value(rapidjson::kNullType),
+                          window.first_no_candidate_slack_ps ? rapidjson::Value(*window.first_no_candidate_slack_ps) : rapidjson::Value(rapidjson::kNullType),
                           allocator);
         entry.AddMember("first_no_candidate", blocker, allocator);
       }
@@ -1795,9 +1720,9 @@ void sat_window_statistics(rapidjson::Value& json, const Satlegalize_report& rep
       entry.AddMember("neighbors", neighbors, allocator);
     }
     windows.PushBack(entry, allocator);
-    total   += window.movable_cells;
-    minimum  = std::min(minimum, static_cast<uint64_t>(window.movable_cells));
-    maximum  = std::max(maximum, static_cast<uint64_t>(window.movable_cells));
+    total += window.movable_cells;
+    minimum = std::min(minimum, static_cast<uint64_t>(window.movable_cells));
+    maximum = std::max(maximum, static_cast<uint64_t>(window.movable_cells));
   }
   rapidjson::Value counts(rapidjson::kObjectType);
   counts.AddMember("regions", static_cast<uint64_t>(report.window_stats.size()), allocator);
@@ -1812,9 +1737,7 @@ void sat_window_statistics(rapidjson::Value& json, const Satlegalize_report& rep
   json.AddMember("route_peak_floor", options.route_peak_floor, allocator);
   json.AddMember("max_moved_cells", options.max_moved_cells, allocator);
   json.AddMember("accepted_already_aligned_at_trial_start", report.already_aligned, allocator);
-  json.AddMember("accepted_newly_aligned_at_trial_start",
-                 static_cast<uint64_t>(report.accepted.size() - report.already_aligned),
-                 allocator);
+  json.AddMember("accepted_newly_aligned_at_trial_start", static_cast<uint64_t>(report.accepted.size() - report.already_aligned), allocator);
   if (options.region_width_um > 0 || options.route_grid) {
     rapidjson::Value region(rapidjson::kObjectType);
     region.AddMember("width_um", options.region_width_um, allocator);
@@ -1826,9 +1749,8 @@ void sat_window_statistics(rapidjson::Value& json, const Satlegalize_report& rep
     region.AddMember("routing_guidance", options.route_grid && options.route_guidance, allocator);
     region.AddMember("cross_grid_pairs", report.cross_grid_pairs, allocator);
     region.AddMember("ordering",
-                     rapidjson::Value(options.route_grid && options.route_guidance
-                                          ? "initial route utilization descending, current cell density tie-break"
-                                          : "current density descending within sampled timing-selected regions",
+                     rapidjson::Value(options.route_grid && options.route_guidance ? "initial route utilization descending, current cell density tie-break"
+                                                                                   : "current density descending within sampled timing-selected regions",
                                       allocator),
                      allocator);
     region.AddMember("spill_candidates", report.spill_candidates, allocator);

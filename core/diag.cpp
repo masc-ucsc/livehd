@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "diag.hpp"
 
@@ -16,7 +16,7 @@
 namespace livehd::diag {
 
 namespace {
-thread_local std::optional<Diagnostic>   tls_staged;
+thread_local std::optional<Diagnostic> tls_staged;
 thread_local const hhds::Source_locator* tls_locator = nullptr;
 }  // namespace
 
@@ -46,9 +46,9 @@ void append_span(std::string& out, const Span& sp) {
     out += "null";
     return;
   }
-  out        += '{';
-  bool first  = true;
-  auto comma  = [&] {
+  out += '{';
+  bool first = true;
+  auto comma = [&] {
     if (!first) {
       out += ',';
     }
@@ -229,7 +229,7 @@ std::string loc_string(const Span& sp) {
 std::string to_text(const Diagnostic& d, const hhds::Source_locator* sl) {
   // Prefix shared by the message line + its help/see continuations.
   std::string prefix = "livehd:";
-  auto        loc    = loc_string(d.span);
+  auto loc = loc_string(d.span);
   if (!loc.empty()) {
     prefix += loc;
     prefix += ':';
@@ -249,9 +249,9 @@ std::string to_text(const Diagnostic& d, const hhds::Source_locator* sl) {
   out += d.message;
   // Compact human suffix for a progress/info record: ` [verdict=… engine=… …ms]`.
   if (!d.verdict.empty() || !d.engine.empty() || d.duration_ms >= 0) {
-    out        += " [";
-    bool first  = true;
-    auto sep    = [&] {
+    out += " [";
+    bool first = true;
+    auto sep = [&] {
       if (!first) {
         out += ' ';
       }
@@ -291,8 +291,8 @@ std::string to_text(const Diagnostic& d, const hhds::Source_locator* sl) {
     out += s;
   }
   for (const auto& n : d.notes) {
-    out       += "\nlivehd:";
-    auto nloc  = loc_string(n.span);
+    out += "\nlivehd:";
+    auto nloc = loc_string(n.span);
     if (!nloc.empty()) {
       out += nloc;
       out += ':';
@@ -321,26 +321,26 @@ void Sink::init_output() {
   //   "stderr" / "-"  -> human to stderr only (no file)
   //   "off" / "none"  -> silent
   //   <path>          -> human to stderr AND JSONL to <path>
-  const char*      env = std::getenv("LHD_DIAG");
-  std::string_view v   = (env && env[0]) ? env : "both";
+  const char* env = std::getenv("LHD_DIAG");
+  std::string_view v = (env && env[0]) ? env : "both";
   if (v == "off" || v == "none") {
     human_stderr_ = false;
-    json_out_     = Json::none;
+    json_out_ = Json::none;
   } else if (v == "jsonl") {
     human_stderr_ = false;
-    json_out_     = Json::file;
-    json_path_    = "diag.jsonl";
+    json_out_ = Json::file;
+    json_path_ = "diag.jsonl";
   } else if (v == "stderr" || v == "-") {
     human_stderr_ = true;
-    json_out_     = Json::none;
+    json_out_ = Json::none;
   } else if (v == "both") {
     human_stderr_ = true;
-    json_out_     = Json::file;
-    json_path_    = "diag.jsonl";
+    json_out_ = Json::file;
+    json_path_ = "diag.jsonl";
   } else {
     human_stderr_ = true;
-    json_out_     = Json::file;
-    json_path_    = v;
+    json_out_ = Json::file;
+    json_path_ = v;
   }
 }
 
@@ -411,8 +411,7 @@ void Sink::emit(Diagnostic d) {
   records_.push_back(std::move(d));
 }
 
-void Sink::progress(std::string_view pass, std::string_view message,
-                    std::initializer_list<std::pair<std::string_view, std::string>> attrs) {
+void Sink::progress(std::string_view pass, std::string_view message, std::initializer_list<std::pair<std::string_view, std::string>> attrs) {
   const std::lock_guard lock(mutex_);
   init_output();
   if (!human_stderr_ || muted_ > 0) {
@@ -426,8 +425,8 @@ void Sink::progress(std::string_view pass, std::string_view message,
     out += std::to_string(progress_seq);
     out += ',';
     append_kv_str(out, "message", message);
-    out        += ",\"attrs\":{";
-    bool first  = true;
+    out += ",\"attrs\":{";
+    bool first = true;
     for (const auto& [key, value] : attrs) {
       if (!first) {
         out += ',';
@@ -445,7 +444,7 @@ void Sink::progress(std::string_view pass, std::string_view message,
 }
 
 void Sink::fatal(Diagnostic d) {
-  d.severity   = Severity::error;
+  d.severity = Severity::error;
   auto message = d.message;
   emit(std::move(d));
   throw std::runtime_error(message);
@@ -466,13 +465,13 @@ void Sink::clear() {
   records_.clear();
   seen_.clear();
   step_.clear();
-  seq_                  = 0;
-  progress_seq_         = 0;
-  error_count_          = 0;
+  seq_ = 0;
+  progress_seq_ = 0;
+  error_count_ = 0;
   deferred_error_count_ = 0;
-  warn_count_           = 0;
-  note_count_           = 0;
-  info_count_           = 0;
+  warn_count_ = 0;
+  note_count_ = 0;
+  info_count_ = 0;
   tls_staged.reset();
   if (json_fp_ != nullptr) {
     std::fclose(json_fp_);
@@ -539,14 +538,14 @@ void Sink::set_jsonl_path(std::string_view path) {
   } else if (path == "stderr" || path == "-") {
     json_out_ = Json::stderr_;
   } else {
-    json_out_  = Json::file;
+    json_out_ = Json::file;
     json_path_ = path;
   }
 }
 
 void Sink::set_human_stderr(bool on) {
   const std::lock_guard lock(mutex_);
-  configured_   = true;
+  configured_ = true;
   human_stderr_ = on;
 }
 
@@ -562,11 +561,8 @@ void Sink::flush(Severity sev, std::string_view text) {
     emit(std::move(*tls_staged));
     tls_staged.reset();
   } else {
-    emit(Diagnostic{.severity = sev,
-                    .code     = (sev == Severity::warning ? "warning" : "error"),
-                    .category = "internal",
-                    .pass     = "parser",
-                    .message  = std::string(text)});
+    emit(Diagnostic{
+        .severity = sev, .code = (sev == Severity::warning ? "warning" : "error"), .category = "internal", .pass = "parser", .message = std::string(text)});
   }
 }
 
@@ -585,7 +581,7 @@ std::atomic<bool> g_debug_any{false};
 std::atomic<bool> g_stats{false};
 
 namespace {
-std::shared_mutex        g_debug_mutex;
+std::shared_mutex g_debug_mutex;
 std::vector<std::string> g_debug_words;  // guarded by g_debug_mutex
 
 // `word` equals `pass` or whole dotted segments of it.
@@ -594,7 +590,7 @@ bool word_matches(std::string_view word, std::string_view pass) {
     return true;
   }
   for (size_t at = pass.find(word); at != std::string_view::npos; at = pass.find(word, at + 1)) {
-    const bool left  = at == 0 || pass[at - 1] == '.';
+    const bool left = at == 0 || pass[at - 1] == '.';
     const bool right = at + word.size() == pass.size() || pass[at + word.size()] == '.';
     if (left && right) {
       return true;
@@ -617,7 +613,7 @@ bool debug_match(std::string_view pass) {
 
 void add_debug(std::string_view words) {
   std::unique_lock lock(detail::g_debug_mutex);
-  size_t           at = 0;
+  size_t at = 0;
   while (at <= words.size()) {
     auto end = words.find_first_of(", \t", at);
     if (end == std::string_view::npos) {
@@ -649,7 +645,7 @@ void Builder::emit() {
 }
 
 void Builder::fatal() {
-  on_         = true;  // a disabled builder was never an error; fatal() on one is a call-site bug, so report it
+  on_ = true;  // a disabled builder was never an error; fatal() on one is a call-site bug, so report it
   d_.severity = Severity::error;
   sink().fatal(std::move(d_));
 }

@@ -25,17 +25,17 @@ int64_t ceil_div(int64_t a, int64_t b) { return a >= 0 ? (a + b - 1) / b : -((-a
 
 // The classified raster. `dead` holds 1 + Dead_kind for dead cells, 0 otherwise.
 struct Raster {
-  int                  w = 0, h = 0;
-  int64_t              p = 1;
+  int w = 0, h = 0;
+  int64_t p = 1;
   std::vector<uint8_t> free, dead;
   std::vector<uint8_t> main;  // open cells of the largest region
-  int64_t              free_cells = 0, dead_cells = 0;
-  int64_t              stranded_cells = 0;  // dead cells plus non-channel cells of kept regions other than the largest
+  int64_t free_cells = 0, dead_cells = 0;
+  int64_t stranded_cells = 0;  // dead cells plus non-channel cells of kept regions other than the largest
 };
 
 void check(const Dead_space_limits& l) {
-  if (l.pitch <= 0 || l.core_xh <= l.core_xl || l.core_yh <= l.core_yl || l.channel_x < 0 || l.channel_y < 0 || l.narrow_x < 0
-      || l.narrow_y < 0 || l.min_area < 0 || !(l.pocket_fraction >= 0 && l.pocket_fraction <= 1)) {
+  if (l.pitch <= 0 || l.core_xh <= l.core_xl || l.core_yh <= l.core_yl || l.channel_x < 0 || l.channel_y < 0 || l.narrow_x < 0 || l.narrow_y < 0
+      || l.min_area < 0 || !(l.pocket_fraction >= 0 && l.pocket_fraction <= 1)) {
     throw std::invalid_argument("invalid macro dead-space limits");
   }
   // The raster is one byte per cell several times over: refuse a pitch that would ask for more memory than a machine
@@ -81,16 +81,16 @@ int label(const Raster& r, const std::vector<uint8_t>& mask, std::vector<int>& l
 
 Raster classify(const std::vector<Dead_space_rect>& obstacles, const Dead_space_limits& l) {
   Raster r;
-  r.p              = l.pitch;
-  const auto p     = l.pitch;
+  r.p = l.pitch;
+  const auto p = l.pitch;
   const auto width = l.core_xh - l.core_xl, height = l.core_yh - l.core_yl;
-  r.w          = static_cast<int>(ceil_div(width, p));
-  r.h          = static_cast<int>(ceil_div(height, p));
+  r.w = static_cast<int>(ceil_div(width, p));
+  r.h = static_cast<int>(ceil_div(height, p));
   const auto n = static_cast<size_t>(r.w) * r.h;
   r.free.assign(n, 1);
   // Cell centers past the core edge are outside.
   const auto first_out = [&](int64_t lo, int64_t hi) { return static_cast<int>(ceil_div(hi - lo - p / 2, p)); };
-  const int  wx = first_out(l.core_xl, l.core_xh), wy = first_out(l.core_yl, l.core_yh);
+  const int wx = first_out(l.core_xl, l.core_xh), wy = first_out(l.core_yl, l.core_yh);
   for (int y = 0; y < r.h; ++y) {
     for (int x = 0; x < r.w; ++x) {
       if (x >= wx || y >= wy) {
@@ -151,7 +151,7 @@ Raster classify(const std::vector<Dead_space_rect>& obstacles, const Dead_space_
     open[i] = !chan[i] && hx >= l.narrow_x && vy >= l.narrow_y;
   }
   std::vector<int> queue, region;
-  const int        regions = label(r, open, region, queue);
+  const int regions = label(r, open, region, queue);
   // Every other free cell joins the nearest open region through free cells (breadth first).
   queue.clear();
   for (size_t i = 0; i < n; ++i) {
@@ -182,7 +182,7 @@ Raster classify(const std::vector<Dead_space_rect>& obstacles, const Dead_space_
     }
   }
   std::vector<uint8_t> kept(regions, 0);
-  int                  largest = -1;
+  int largest = -1;
   for (int k = 0; k < regions; ++k) {
     kept[k] = double(area[k]) >= l.pocket_fraction * double(r.free_cells);
     if (largest < 0 || area[k] > area[largest]) {
@@ -193,8 +193,8 @@ Raster classify(const std::vector<Dead_space_rect>& obstacles, const Dead_space_
     kept[largest] = 1;
   }
   // Islands: connected free components (channels included) below min_area.
-  std::vector<int>     island;
-  const int            islands = label(r, r.free, island, queue);
+  std::vector<int> island;
+  const int islands = label(r, r.free, island, queue);
   std::vector<int64_t> island_area(islands, 0);
   for (size_t i = 0; i < n; ++i) {
     if (island[i] >= 0) {
@@ -219,30 +219,30 @@ Raster classify(const std::vector<Dead_space_rect>& obstacles, const Dead_space_
   }
   r.main.assign(n, 0);
   for (size_t i = 0; i < n; ++i) {
-    r.dead_cells     += r.dead[i] != 0;
+    r.dead_cells += r.dead[i] != 0;
     r.stranded_cells += r.dead[i] != 0 || (r.free[i] && !chan[i] && region[i] >= 0 && region[i] != largest);
-    r.main[i]         = open[i] && region[i] == largest;
+    r.main[i] = open[i] && region[i] == largest;
   }
   return r;
 }
 
 Dead_space_report report_of(const Raster& r, const Dead_space_limits& l, bool outlines, std::vector<int>* component_of = nullptr) {
   Dead_space_report out;
-  out.pitch              = r.p;
-  out.grid_x             = r.w;
-  out.grid_y             = r.h;
-  const auto ca          = r.p * r.p;
-  out.free_area          = r.free_cells * ca;
-  const auto           n = r.dead.size();
-  std::vector<int>     lab, queue;
+  out.pitch = r.p;
+  out.grid_x = r.w;
+  out.grid_y = r.h;
+  const auto ca = r.p * r.p;
+  out.free_area = r.free_cells * ca;
+  const auto n = r.dead.size();
+  std::vector<int> lab, queue;
   std::vector<uint8_t> mask(n);
   for (size_t i = 0; i < n; ++i) {
     mask[i] = r.dead[i] != 0;
   }
   const int count = label(r, mask, lab, queue);
   struct Acc {
-    int64_t                cells = 0;
-    int                    x0 = std::numeric_limits<int>::max(), y0 = std::numeric_limits<int>::max(), x1 = -1, y1 = -1;
+    int64_t cells = 0;
+    int x0 = std::numeric_limits<int>::max(), y0 = std::numeric_limits<int>::max(), x1 = -1, y1 = -1;
     std::array<int64_t, 3> kinds{};
   };
   std::vector<Acc> acc(count);
@@ -250,7 +250,7 @@ Dead_space_report report_of(const Raster& r, const Dead_space_limits& l, bool ou
     if (lab[i] < 0) {
       continue;
     }
-    auto&     a = acc[lab[i]];
+    auto& a = acc[lab[i]];
     const int x = static_cast<int>(i % r.w), y = static_cast<int>(i / r.w);
     ++a.cells;
     a.x0 = std::min(a.x0, x);
@@ -261,7 +261,7 @@ Dead_space_report report_of(const Raster& r, const Dead_space_limits& l, bool ou
     const auto kind = static_cast<Dead_kind>(r.dead[i] - 1);
     (kind == Dead_kind::notch ? out.notch_area : kind == Dead_kind::pocket ? out.pocket_area : out.island_area) += ca;
   }
-  out.dead_area     = out.notch_area + out.pocket_area + out.island_area;
+  out.dead_area = out.notch_area + out.pocket_area + out.island_area;
   out.stranded_area = r.stranded_cells * ca;
   std::vector<int> order(count);
   for (int k = 0; k < count; ++k) {
@@ -274,13 +274,11 @@ Dead_space_report report_of(const Raster& r, const Dead_space_limits& l, bool ou
   }
   const auto clip = [&](int64_t v, int64_t lo, int64_t hi) { return std::clamp(v, lo, hi); };
   for (const int k : order) {
-    const auto&          a = acc[k];
+    const auto& a = acc[k];
     Dead_space_component c;
     c.area = a.cells * ca;
-    c.bbox = {clip(l.core_xl + int64_t(a.x0) * r.p, l.core_xl, l.core_xh),
-              clip(l.core_yl + int64_t(a.y0) * r.p, l.core_yl, l.core_yh),
-              clip(l.core_xl + int64_t(a.x1 + 1) * r.p, l.core_xl, l.core_xh),
-              clip(l.core_yl + int64_t(a.y1 + 1) * r.p, l.core_yl, l.core_yh)};
+    c.bbox = {clip(l.core_xl + int64_t(a.x0) * r.p, l.core_xl, l.core_xh), clip(l.core_yl + int64_t(a.y0) * r.p, l.core_yl, l.core_yh),
+              clip(l.core_xl + int64_t(a.x1 + 1) * r.p, l.core_xl, l.core_xh), clip(l.core_yl + int64_t(a.y1 + 1) * r.p, l.core_yl, l.core_yh)};
     c.kind = static_cast<Dead_kind>(std::max_element(a.kinds.begin(), a.kinds.end()) - a.kinds.begin());
     out.components.push_back(c);
   }
@@ -299,20 +297,16 @@ Dead_space_report report_of(const Raster& r, const Dead_space_limits& l, bool ou
         while (e < r.w && lab[static_cast<size_t>(y) * r.w + e] == k) {
           ++e;
         }
-        auto&      rects = out.components[rank[k]].rects;
-        const auto prev  = std::find_if(open_runs[k].begin(), open_runs[k].end(), [&](const auto& t) {
-          return std::get<0>(t) == x && std::get<1>(t) == e;
-        });
-        size_t     idx;
+        auto& rects = out.components[rank[k]].rects;
+        const auto prev = std::find_if(open_runs[k].begin(), open_runs[k].end(), [&](const auto& t) { return std::get<0>(t) == x && std::get<1>(t) == e; });
+        size_t idx;
         if (prev != open_runs[k].end()) {
-          idx           = std::get<2>(*prev);
+          idx = std::get<2>(*prev);
           rects[idx].yh = clip(l.core_yl + int64_t(y + 1) * r.p, l.core_yl, l.core_yh);
         } else {
           idx = rects.size();
-          rects.push_back({clip(l.core_xl + int64_t(x) * r.p, l.core_xl, l.core_xh),
-                           clip(l.core_yl + int64_t(y) * r.p, l.core_yl, l.core_yh),
-                           clip(l.core_xl + int64_t(e) * r.p, l.core_xl, l.core_xh),
-                           clip(l.core_yl + int64_t(y + 1) * r.p, l.core_yl, l.core_yh)});
+          rects.push_back({clip(l.core_xl + int64_t(x) * r.p, l.core_xl, l.core_xh), clip(l.core_yl + int64_t(y) * r.p, l.core_yl, l.core_yh),
+                           clip(l.core_xl + int64_t(e) * r.p, l.core_xl, l.core_xh), clip(l.core_yl + int64_t(y + 1) * r.p, l.core_yl, l.core_yh)});
         }
         next[k].emplace_back(x, e, idx);
         x = e;
@@ -335,8 +329,8 @@ Dead_space_report report_of(const Raster& r, const Dead_space_limits& l, bool ou
 using Key = std::tuple<std::vector<size_t>, int64_t, int64_t>;  // members, dx, dy
 struct Mover {
   std::vector<size_t> members;
-  bool                x_axis;
-  int                 sign;
+  bool x_axis;
+  int sign;
 };
 
 std::vector<Dead_space_rect> obstacles_of(const std::vector<Dead_space_object>& objects, const Dead_space_collapse_limits& l) {
@@ -360,26 +354,23 @@ int64_t stranded_area_of(const std::vector<Dead_space_object>& objects, const De
 struct Span {
   int64_t lo, hi, a, b;
 };
-Span span_of(const Dead_space_object& o, bool x_axis) {
-  return x_axis ? Span{o.xl, o.xh, o.yl, o.yh} : Span{o.yl, o.yh, o.xl, o.xh};
-}
+Span span_of(const Dead_space_object& o, bool x_axis) { return x_axis ? Span{o.xl, o.xh, o.yl, o.yh} : Span{o.yl, o.yh, o.xl, o.xh}; }
 
 // Largest legal translation (>= 0, a multiple of grid) of the members along the axis.
-int64_t max_slide(const std::vector<Dead_space_object>& objects, const std::vector<uint8_t>& in_group, const Mover& m,
-                  const Dead_space_collapse_limits& l) {
+int64_t max_slide(const std::vector<Dead_space_object>& objects, const std::vector<uint8_t>& in_group, const Mover& m, const Dead_space_collapse_limits& l) {
   const auto core_lo = m.x_axis ? l.metric.core_xl : l.metric.core_yl;
   const auto core_hi = m.x_axis ? l.metric.core_xh : l.metric.core_yh;
   const auto halo = m.x_axis ? l.halo_x : l.halo_y, cross_h = m.x_axis ? l.halo_y : l.halo_x;
   const auto space = m.x_axis ? l.space_x : l.space_y, cross = m.x_axis ? l.space_y : l.space_x;
-  int64_t    limit = std::numeric_limits<int64_t>::max();
+  int64_t limit = std::numeric_limits<int64_t>::max();
   for (const auto i : m.members) {
     const auto s = span_of(objects[i], m.x_axis);
-    limit        = std::min(limit, m.sign > 0 ? core_hi - halo - s.hi : s.lo - (core_lo + halo));
+    limit = std::min(limit, m.sign > 0 ? core_hi - halo - s.hi : s.lo - (core_lo + halo));
     for (size_t j = 0; j < objects.size(); ++j) {
       if (in_group[j]) {
         continue;
       }
-      const auto o   = span_of(objects[j], m.x_axis);
+      const auto o = span_of(objects[j], m.x_axis);
       const auto gap = objects[j].macro ? cross : cross_h;
       if (!(o.a < s.b + gap && s.a < o.b + gap)) {
         continue;
@@ -395,20 +386,19 @@ int64_t max_slide(const std::vector<Dead_space_object>& objects, const std::vect
   return limit <= 0 ? 0 : limit / l.grid * l.grid;
 }
 
-bool legal_after(const std::vector<Dead_space_object>& objects, const std::vector<uint8_t>& in_group,
-                 const std::vector<size_t>& members, const Dead_space_collapse_limits& l) {
+bool legal_after(const std::vector<Dead_space_object>& objects, const std::vector<uint8_t>& in_group, const std::vector<size_t>& members,
+                 const Dead_space_collapse_limits& l) {
   for (const auto i : members) {
     const auto& a = objects[i];
-    if (a.xl - l.halo_x < l.metric.core_xl || a.yl - l.halo_y < l.metric.core_yl || a.xh + l.halo_x > l.metric.core_xh
-        || a.yh + l.halo_y > l.metric.core_yh) {
+    if (a.xl - l.halo_x < l.metric.core_xl || a.yl - l.halo_y < l.metric.core_yl || a.xh + l.halo_x > l.metric.core_xh || a.yh + l.halo_y > l.metric.core_yh) {
       return false;
     }
     for (size_t j = 0; j < objects.size(); ++j) {
       if (in_group[j]) {
         continue;
       }
-      const auto& b  = objects[j];
-      const auto  sx = b.macro ? l.space_x : l.halo_x, sy = b.macro ? l.space_y : l.halo_y;
+      const auto& b = objects[j];
+      const auto sx = b.macro ? l.space_x : l.halo_x, sy = b.macro ? l.space_y : l.halo_y;
       if (!(a.xh + sx <= b.xl || b.xh + sx <= a.xl || a.yh + sy <= b.yl || b.yh + sy <= a.yl)) {
         return false;
       }
@@ -457,15 +447,15 @@ std::vector<size_t> close_group(const std::vector<Dead_space_object>& objects, s
 // (column for x moves, row for y moves) and the block slice behind the line.
 std::vector<std::vector<size_t>> groups_for(const std::vector<Dead_space_object>& objects, size_t seed, bool x_axis, int sign,
                                             const Dead_space_collapse_limits& l) {
-  const auto                       tol    = l.metric.pitch;
-  const auto                       link_a = (x_axis ? l.space_y : l.space_x) + 2 * l.metric.pitch;  // array spacing across the axis
-  const auto                       link_l = (x_axis ? l.space_x : l.space_y) + 2 * l.metric.pitch;  // array spacing along the axis
+  const auto tol = l.metric.pitch;
+  const auto link_a = (x_axis ? l.space_y : l.space_x) + 2 * l.metric.pitch;  // array spacing across the axis
+  const auto link_l = (x_axis ? l.space_x : l.space_y) + 2 * l.metric.pitch;  // array spacing along the axis
   std::vector<std::vector<size_t>> out;
   out.push_back({seed});
   // The line: same along-axis extent, chained across the axis.
-  std::vector<size_t>  line{seed};
+  std::vector<size_t> line{seed};
   std::vector<uint8_t> in(objects.size(), 0);
-  in[seed]      = 1;
+  in[seed] = 1;
   const auto s0 = span_of(objects[seed], x_axis);
   for (size_t k = 0; k < line.size(); ++k) {
     const auto s = span_of(objects[line[k]], x_axis);
@@ -474,8 +464,7 @@ std::vector<std::vector<size_t>> groups_for(const std::vector<Dead_space_object>
         continue;
       }
       const auto o = span_of(objects[j], x_axis);
-      if (std::abs(o.lo - s0.lo) <= tol && std::abs(o.hi - s0.hi) <= tol && (o.a >= s.b ? o.a - s.b : s.a - o.b) <= link_a
-          && !(o.a < s.b && s.a < o.b)) {
+      if (std::abs(o.lo - s0.lo) <= tol && std::abs(o.hi - s0.hi) <= tol && (o.a >= s.b ? o.a - s.b : s.a - o.b) <= link_a && !(o.a < s.b && s.a < o.b)) {
         in[j] = 1;
         line.push_back(j);
       }
@@ -488,8 +477,8 @@ std::vector<std::vector<size_t>> groups_for(const std::vector<Dead_space_object>
   int64_t a0 = std::numeric_limits<int64_t>::max(), b0 = std::numeric_limits<int64_t>::min();
   for (const auto i : line) {
     const auto s = span_of(objects[i], x_axis);
-    a0           = std::min(a0, s.a);
-    b0           = std::max(b0, s.b);
+    a0 = std::min(a0, s.a);
+    b0 = std::max(b0, s.b);
   }
   auto slice = line;
   for (size_t k = 0; k < slice.size(); ++k) {
@@ -498,7 +487,7 @@ std::vector<std::vector<size_t>> groups_for(const std::vector<Dead_space_object>
       if (in[j] || !objects[j].macro) {
         continue;
       }
-      const auto o      = span_of(objects[j], x_axis);
+      const auto o = span_of(objects[j], x_axis);
       const bool behind = sign > 0 ? o.hi <= s.lo && s.lo - o.hi <= link_l : o.lo >= s.hi && o.lo - s.hi <= link_l;
       if (behind && o.a >= a0 - tol && o.b <= b0 + tol && o.a < s.b + link_a && s.a < o.b + link_a) {
         in[j] = 1;
@@ -519,31 +508,29 @@ std::vector<std::vector<size_t>> groups_for(const std::vector<Dead_space_object>
 }
 }  // namespace
 
-Dead_space_report measure_dead_space(const std::vector<Dead_space_rect>& obstacles, const Dead_space_limits& limits,
-                                     bool outlines) {
+Dead_space_report measure_dead_space(const std::vector<Dead_space_rect>& obstacles, const Dead_space_limits& limits, bool outlines) {
   check(limits);
   return report_of(classify(obstacles, limits), limits, outlines);
 }
 
-Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& objects, const Dead_space_collapse_limits& l,
-                                               const Dead_space_cost& cost) {
+Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& objects, const Dead_space_collapse_limits& l, const Dead_space_cost& cost) {
   check(l.metric);
-  if (l.grid <= 0 || l.halo_x < 0 || l.halo_y < 0 || l.space_x < 0 || l.space_y < 0 || l.metric_halo_x < 0 || l.metric_halo_y < 0
-      || l.max_moves < 0 || l.max_components < 0 || l.min_gain < 0 || l.wl_move_budget < 0 || l.wl_total_budget < 0) {
+  if (l.grid <= 0 || l.halo_x < 0 || l.halo_y < 0 || l.space_x < 0 || l.space_y < 0 || l.metric_halo_x < 0 || l.metric_halo_y < 0 || l.max_moves < 0
+      || l.max_components < 0 || l.min_gain < 0 || l.wl_move_budget < 0 || l.wl_total_budget < 0) {
     throw std::invalid_argument("invalid macro dead-space collapse limits");
   }
   Dead_space_collapse_report report;
   report.before = measure_dead_space(obstacles_of(objects, l), l.metric);
-  std::vector<uint8_t>   touched(objects.size(), 0);
-  const auto             p    = l.metric.pitch;
-  const auto             snap = [&](int64_t v, int64_t origin) { return origin + (v - origin) / l.grid * l.grid; };
+  std::vector<uint8_t> touched(objects.size(), 0);
+  const auto p = l.metric.pitch;
+  const auto snap = [&](int64_t v, int64_t origin) { return origin + (v - origin) / l.grid * l.grid; };
   std::map<Key, int64_t> gains;  // last evaluated gain per candidate (-1: illegal)
   for (int round = 0; round < l.max_moves; ++round) {
-    const auto       raster = classify(obstacles_of(objects, l), l.metric);
+    const auto raster = classify(obstacles_of(objects, l), l.metric);
     std::vector<int> comp;
-    const auto       now  = report_of(raster, l.metric, false, &comp);
-    const auto       base = now.stranded_area;
-    const auto       at   = [&](int64_t x, int64_t y) -> int64_t {
+    const auto now = report_of(raster, l.metric, false, &comp);
+    const auto base = now.stranded_area;
+    const auto at = [&](int64_t x, int64_t y) -> int64_t {
       if (x < l.metric.core_xl || y < l.metric.core_yl) {
         return -1;
       }
@@ -560,9 +547,9 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
     };
     // Dead depth of the examined components right ahead of a face (DBU), sampling across it.
     const auto depth = [&](const Dead_space_object& o, bool x_axis, int sign) {
-      const auto s     = span_of(o, x_axis);
+      const auto s = span_of(o, x_axis);
       const auto reach = (x_axis ? l.space_x : l.space_y) + 2 * p;
-      int64_t    best  = 0;
+      int64_t best = 0;
       for (auto a = s.a + p / 2; a < s.b; a += p) {
         int64_t d = 0;
         for (auto t = sign > 0 ? s.hi + p / 2 : s.lo - p / 2;; t += sign * p) {
@@ -582,7 +569,7 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
     // A macro on the rim of the main region: one of its faces sees main open cells within a channel.
     const auto on_rim = [&](const Dead_space_object& o) {
       for (const bool x_axis : {true, false}) {
-        const auto s     = span_of(o, x_axis);
+        const auto s = span_of(o, x_axis);
         const auto reach = (x_axis ? l.space_x : l.space_y) + 2 * p;
         for (const int sign : {1, -1}) {
           for (auto a = s.a + p / 2; a < s.b; a += p) {
@@ -598,29 +585,28 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
       return false;
     };
     struct Best {
-      int64_t             gain    = 0;
-      bool                outward = false;
-      double              wl      = 0;
+      int64_t gain = 0;
+      bool outward = false;
+      double wl = 0;
       std::vector<size_t> members;
-      int64_t             dx = 0, dy = 0;
+      int64_t dx = 0, dy = 0;
     } best;
     // Candidates are enumerated first, then evaluated lazily (below).
     struct Candidate {
-      Key  key;
+      Key key;
       bool outward;
     };
     std::vector<Candidate> candidates;
-    std::set<Key>          seen;
-    const auto             consider
-        = [&](const std::vector<size_t>& members, const std::vector<uint8_t>&, int64_t dx, int64_t dy, bool outward) {
-            if (dx == 0 && dy == 0) {
-              return;
-            }
-            Key key{members, dx, dy};
-            if (seen.insert(key).second) {
-              candidates.push_back({std::move(key), outward});
-            }
-          };
+    std::set<Key> seen;
+    const auto consider = [&](const std::vector<size_t>& members, const std::vector<uint8_t>&, int64_t dx, int64_t dy, bool outward) {
+      if (dx == 0 && dy == 0) {
+        return;
+      }
+      Key key{members, dx, dy};
+      if (seen.insert(key).second) {
+        candidates.push_back({std::move(key), outward});
+      }
+    };
     const auto members_mask = [&](const std::vector<size_t>& members) {
       std::vector<uint8_t> in(objects.size(), 0);
       for (const auto m : members) {
@@ -640,7 +626,7 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
             continue;
           }
           for (const auto& members : groups_for(objects, i, x_axis, sign, l)) {
-            const auto in    = members_mask(members);
+            const auto in = members_mask(members);
             const auto slide = max_slide(objects, in, Mover{members, x_axis, sign}, l);
             if (slide <= 0) {
               continue;
@@ -648,10 +634,10 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
             int64_t lo = std::numeric_limits<int64_t>::max(), hi = std::numeric_limits<int64_t>::min();
             for (const auto m : members) {
               const auto s = span_of(objects[m], x_axis);
-              lo           = std::min(lo, s.lo);
-              hi           = std::max(hi, s.hi);
+              lo = std::min(lo, s.lo);
+              hi = std::max(hi, s.hi);
             }
-            const auto mid     = x_axis ? (l.metric.core_xl + l.metric.core_xh) / 2 : (l.metric.core_yl + l.metric.core_yh) / 2;
+            const auto mid = x_axis ? (l.metric.core_xl + l.metric.core_xh) / 2 : (l.metric.core_yl + l.metric.core_yh) / 2;
             const bool outward = (lo + hi) / 2 < mid ? sign < 0 : sign > 0;
             for (const auto dist : {slide, std::min(slide, d / l.grid * l.grid)}) {
               consider(members, in, x_axis ? sign * dist : 0, x_axis ? 0 : sign * dist, outward);
@@ -676,12 +662,12 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
           continue;
         }
         const std::vector<size_t> members{i};
-        const auto                in = members_mask(members);
+        const auto in = members_mask(members);
         for (const int corner : {0, 1, 2, 3}) {
           const bool right = corner & 1, top = corner & 2;
           // Start at the corner, step inward by whole pitches until legal, then slide back against the walls.
           const auto ox = objects[i].xl, oy = objects[i].yl;
-          bool       placed = false;
+          bool placed = false;
           for (int k = 0; k <= 3 && !placed; ++k) {
             const auto x = snap(right ? box.xh - w - k * p : box.xl + k * p, l.metric.core_xl);
             const auto y = snap(top ? box.yh - h - k * p : box.yl + k * p, l.metric.core_yl);
@@ -695,7 +681,7 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
             continue;
           }
           for (const bool x_axis : {true, false}) {
-            const int  sign  = x_axis ? (right ? 1 : -1) : (top ? 1 : -1);
+            const int sign = x_axis ? (right ? 1 : -1) : (top ? 1 : -1);
             const auto slide = max_slide(objects, in, Mover{members, x_axis, sign}, l);
             shift(objects, members, x_axis ? sign * slide : 0, x_axis ? 0 : sign * slide);
           }
@@ -708,11 +694,11 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
     // Lazy greedy: a candidate's gain from an earlier round (kept while nothing moved near it) bounds it; evaluate in
     // decreasing bound order and stop once no remaining bound can beat the best evaluated gain.
     std::vector<int64_t> bound(candidates.size());
-    std::vector<size_t>  order(candidates.size());
+    std::vector<size_t> order(candidates.size());
     for (size_t k = 0; k < candidates.size(); ++k) {
       const auto it = gains.find(candidates[k].key);
-      bound[k]      = it == gains.end() ? std::numeric_limits<int64_t>::max() : it->second;
-      order[k]      = k;
+      bound[k] = it == gains.end() ? std::numeric_limits<int64_t>::max() : it->second;
+      order[k] = k;
     }
     std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return bound[a] > bound[b]; });
     // The raster measurement of a candidate dominates the run time. Candidates are measured ahead in parallel
@@ -725,14 +711,14 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
         in[m] = 1;
       }
       shift(frame, members, dx, dy);
-      const bool ok   = legal_after(frame, in, members, l);
+      const bool ok = legal_after(frame, in, members, l);
       const auto gain = ok ? base - stranded_area_of(frame, l) : -1;
       shift(frame, members, -dx, -dy);
       return gain;
     };
-    const size_t         threads = static_cast<size_t>(std::max(1, l.threads));
+    const size_t threads = static_cast<size_t>(std::max(1, l.threads));
     std::vector<int64_t> measured(order.size(), 0);
-    size_t               ready = 0;  // order positions [0, ready) are measured
+    size_t ready = 0;  // order positions [0, ready) are measured
     for (size_t pos = 0; pos < order.size(); ++pos) {
       const auto k = order[pos];
       if (bound[k] < std::max<int64_t>(1, l.min_gain) || (!best.members.empty() && bound[k] < best.gain)) {
@@ -743,12 +729,12 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
         if (threads == 1 || end - pos == 1) {
           measured[pos] = measure(k, objects);
         } else {
-          std::vector<std::thread>        workers;
+          std::vector<std::thread> workers;
           std::vector<std::exception_ptr> failures(end - pos);
           for (size_t q = pos; q < end; ++q) {
             workers.emplace_back([&, q] {
               try {
-                auto frame  = objects;
+                auto frame = objects;
                 measured[q] = measure(order[q], frame);
               } catch (...) {
                 failures[q - pos] = std::current_exception();  // rethrown below, as the serial scan would
@@ -768,7 +754,7 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
       }
       const auto& [members, dx, dy] = candidates[k].key;
       ++report.candidates;
-      const auto gain          = measured[pos];
+      const auto gain = measured[pos];
       gains[candidates[k].key] = gain;
       if (gain < std::max<int64_t>(1, l.min_gain) || gain < best.gain) {
         continue;
@@ -778,8 +764,7 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
         continue;
       }
       const bool outward = candidates[k].outward;
-      if (std::tie(gain, outward) > std::tie(best.gain, best.outward)
-          || (gain == best.gain && outward == best.outward && wl < best.wl)) {
+      if (std::tie(gain, outward) > std::tie(best.gain, best.outward) || (gain == best.gain && outward == best.outward && wl < best.wl)) {
         best = {gain, outward, wl, members, dx, dy};
       }
     }
@@ -788,12 +773,10 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
     }
     // Forget the gains of candidates near the applied move (or moving one of its members).
     {
-      const auto      reach = std::max(l.metric.narrow_x, l.metric.narrow_y) + std::max(l.space_x, l.space_y) + 2 * p;
-      Dead_space_rect area{std::numeric_limits<int64_t>::max(),
-                           std::numeric_limits<int64_t>::max(),
-                           std::numeric_limits<int64_t>::min(),
+      const auto reach = std::max(l.metric.narrow_x, l.metric.narrow_y) + std::max(l.space_x, l.space_y) + 2 * p;
+      Dead_space_rect area{std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::min(),
                            std::numeric_limits<int64_t>::min()};
-      const auto      grow = [](Dead_space_rect& r, const Dead_space_object& o, int64_t dx, int64_t dy) {
+      const auto grow = [](Dead_space_rect& r, const Dead_space_object& o, int64_t dx, int64_t dy) {
         r.xl = std::min({r.xl, o.xl, o.xl + dx});
         r.yl = std::min({r.yl, o.yl, o.yl + dy});
         r.xh = std::max({r.xh, o.xh, o.xh + dx});
@@ -808,17 +791,15 @@ Dead_space_collapse_report collapse_dead_space(std::vector<Dead_space_object>& o
       }
       for (auto it = gains.begin(); it != gains.end();) {
         const auto& [members, dx, dy] = it->first;
-        Dead_space_rect r{std::numeric_limits<int64_t>::max(),
-                          std::numeric_limits<int64_t>::max(),
-                          std::numeric_limits<int64_t>::min(),
+        Dead_space_rect r{std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::min(),
                           std::numeric_limits<int64_t>::min()};
-        bool            stale = false;
+        bool stale = false;
         for (const auto m : members) {
           stale |= moved[m] != 0;
           grow(r, objects[m], dx, dy);
         }
         stale |= r.xl < area.xh + reach && area.xl - reach < r.xh && r.yl < area.yh + reach && area.yl - reach < r.yh;
-        it     = stale ? gains.erase(it) : std::next(it);
+        it = stale ? gains.erase(it) : std::next(it);
       }
     }
     shift(objects, best.members, best.dx, best.dy);
@@ -854,8 +835,8 @@ std::optional<Dead_space_options> parse_dead_space_options(std::string_view text
   }
   const auto number = [&](std::string_view key, std::string_view value) {
     const std::string s(value);
-    size_t            used = 0;
-    double            v    = 0;
+    size_t used = 0;
+    double v = 0;
     try {
       v = std::stod(s, &used);
     } catch (const std::exception&) {
@@ -869,17 +850,16 @@ std::optional<Dead_space_options> parse_dead_space_options(std::string_view text
   const auto integer = [&](std::string_view key, std::string_view value) {
     const double v = number(key, value);
     if (v > std::numeric_limits<int>::max() || std::floor(v) != v) {
-      throw std::invalid_argument(std::string("macro dead_space: ") + std::string(key)
-                                  + " requires a nonnegative integer in range");
+      throw std::invalid_argument(std::string("macro dead_space: ") + std::string(key) + " requires a nonnegative integer in range");
     }
     return static_cast<int>(v);
   };
   while (!text.empty()) {
     const auto comma = text.find(',');
     const auto token = trim(text.substr(0, comma));
-    text             = comma == std::string_view::npos ? std::string_view{} : text.substr(comma + 1);
-    const auto eq    = token.find('=');
-    const auto key   = trim(token.substr(0, eq));
+    text = comma == std::string_view::npos ? std::string_view{} : text.substr(comma + 1);
+    const auto eq = token.find('=');
+    const auto key = trim(token.substr(0, eq));
     const auto value = eq == std::string_view::npos ? std::string_view{} : trim(token.substr(eq + 1));
     if (eq == std::string_view::npos && key == "metric") {
       o.collapse = false;
@@ -912,32 +892,32 @@ std::optional<Dead_space_options> parse_dead_space_options(std::string_view text
   }
   return o;
 }
-Dead_space_cost dead_space_hpwl_cost(const DreamPlace::native::Design& design, const std::vector<size_t>& nodes,
-                                     const std::vector<Dead_space_object>& objects, double* initial) {
+Dead_space_cost dead_space_hpwl_cost(const DreamPlace::native::Design& design, const std::vector<size_t>& nodes, const std::vector<Dead_space_object>& objects,
+                                     double* initial) {
   const auto num_nodes = design.node_x.size();
-  auto       object_of = std::make_shared<std::vector<int>>(num_nodes, -1);
-  auto       origin    = std::make_shared<std::vector<std::pair<int64_t, int64_t>>>();
+  auto object_of = std::make_shared<std::vector<int>>(num_nodes, -1);
+  auto origin = std::make_shared<std::vector<std::pair<int64_t, int64_t>>>();
   for (size_t j = 0; j < objects.size(); ++j) {
     (*object_of)[nodes[j]] = static_cast<int>(j);
     origin->emplace_back(objects[j].xl, objects[j].yl);
   }
-  const auto active   = [&design](int net) { return design.net_mask.empty() || design.net_mask[net] != 0; };
+  const auto active = [&design](int net) { return design.net_mask.empty() || design.net_mask[net] != 0; };
   // HPWL of `net` at the committed pose, with the `moved` nodes shifted by (dx, dy).
   const auto net_hpwl = [&design, &objects, object_of, origin](int net, const std::vector<uint8_t>* moved, int64_t dx, int64_t dy) {
     double xl = std::numeric_limits<double>::infinity(), yl = xl, xh = -xl, yh = -xl;
     for (int j = design.flat_net2pin_start[net]; j < design.flat_net2pin_start[net + 1]; ++j) {
-      const int  pin   = design.flat_net2pin[j];
-      const int  node  = design.pin2node[pin];
+      const int pin = design.flat_net2pin[j];
+      const int node = design.pin2node[pin];
       const bool shift = moved && (*moved)[node];
-      const int  obj   = (*object_of)[node];
-      const auto ox    = obj < 0 ? 0 : objects[obj].xl - (*origin)[obj].first;
-      const auto oy    = obj < 0 ? 0 : objects[obj].yl - (*origin)[obj].second;
-      const auto x     = design.node_x[node] + static_cast<double>(ox) + design.pin_offset_x[pin] + (shift ? dx : 0);
-      const auto y     = design.node_y[node] + static_cast<double>(oy) + design.pin_offset_y[pin] + (shift ? dy : 0);
-      xl               = std::min(xl, x);
-      xh               = std::max(xh, x);
-      yl               = std::min(yl, y);
-      yh               = std::max(yh, y);
+      const int obj = (*object_of)[node];
+      const auto ox = obj < 0 ? 0 : objects[obj].xl - (*origin)[obj].first;
+      const auto oy = obj < 0 ? 0 : objects[obj].yl - (*origin)[obj].second;
+      const auto x = design.node_x[node] + static_cast<double>(ox) + design.pin_offset_x[pin] + (shift ? dx : 0);
+      const auto y = design.node_y[node] + static_cast<double>(oy) + design.pin_offset_y[pin] + (shift ? dy : 0);
+      xl = std::min(xl, x);
+      xh = std::max(xh, x);
+      yl = std::min(yl, y);
+      yh = std::max(yh, y);
     }
     return xh >= xl ? (xh - xl) + (yh - yl) : 0.0;
   };
@@ -964,7 +944,7 @@ Dead_space_cost dead_space_hpwl_cost(const DreamPlace::native::Design& design, c
     std::vector<int> nets;
     for (const auto m : members) {
       const auto node = static_cast<int>(nodes[m]);
-      (*moved)[node]  = 1;
+      (*moved)[node] = 1;
       for (int k = design.flat_node2pin_start[node]; k < design.flat_node2pin_start[node + 1]; ++k) {
         nets.push_back(design.pin2net[design.flat_node2pin[k]]);
       }

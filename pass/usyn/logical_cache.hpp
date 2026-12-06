@@ -8,12 +8,12 @@
 namespace livehd::usyn {
 struct Logical_cache_options {
   std::filesystem::path directory{};  // empty disables both reads and writes
-  std::string           context{};    // additional invocation resource policy, never ABC/Liberty
-  uint64_t              entry_work = 1000000000;
-  Artifact_limits       limits;
+  std::string context{};              // additional invocation resource policy, never ABC/Liberty
+  uint64_t entry_work = 1000000000;
+  Artifact_limits limits;
 };
 struct Logical_cache_stats {
-  bool     enabled = false;
+  bool enabled = false;
   // credit_misses (a subset of misses): a valid record whose credit floor the
   // region's current credits do not reproduce; the region is re-searched.
   // kept (a subset of credit_misses): the re-search was not stored because the
@@ -25,11 +25,11 @@ struct Logical_cache_stats {
 };
 enum class Cache_lookup { hit, miss, invalid, refused, credit_miss };
 struct Logical_cache_probe {
-  Cache_lookup                    outcome = Cache_lookup::miss;
-  std::string                     key, reason;
+  Cache_lookup outcome = Cache_lookup::miss;
+  std::string key, reason;
   std::optional<Selection_record> record;
   // On a credit miss: the stored record's credit floor.
-  std::optional<Credit_floor>     stored{};
+  std::optional<Credit_floor> stored{};
 };
 
 // Each region gets a separate bounded I/O budget carrying the invocation's
@@ -47,8 +47,8 @@ struct Logical_cache_probe {
 // (rebind_selection), so a renamed definition or boundary net reuses its
 // decisions while a renamed register, memory or top-level IO misses.
 Logical_cache_probe probe_logical_cache(const Logical_cache_options& options, std::string_view module, const synth::Lnet& raw,
-                                        const synth::Source_state_table& source, const Identity_names& names,
-                                        const Logical_options& logical, uint64_t credits, Budget& io);
+                                        const synth::Source_state_table& source, const Identity_names& names, const Logical_options& logical, uint64_t credits,
+                                        Budget& io);
 // Whether a fresh search's record should replace the one `probe` found. An
 // unbound record reproduces at every credit level from its floor up, a bound
 // one only at its exact credits, so an unbound record is never replaced by a
@@ -58,10 +58,9 @@ Logical_cache_probe probe_logical_cache(const Logical_cache_options& options, st
 // stored; so bound records under one key overwrite each other, latest wins.
 // A credit miss below an unbound floor always yields a bound search (an
 // unbound run's floor never exceeds its credits).
-bool                replaces_stored_record(const Logical_cache_probe& probe, const Credit_floor& fresh);
+bool replaces_stored_record(const Logical_cache_probe& probe, const Credit_floor& fresh);
 // `search` is Budget::credit_floor() of the finished search (never one that
 // observed a process/time refusal); `structural` its structural-allowance work.
-bool                store_logical_cache(const Logical_cache_options& options, std::string_view key, std::string_view module,
-                                        const Stateful_region& selected, const Logical_report& report, const Credit_floor& search,
-                                        uint64_t structural, Budget& io);
+bool store_logical_cache(const Logical_cache_options& options, std::string_view key, std::string_view module, const Stateful_region& selected,
+                         const Logical_report& report, const Credit_floor& search, uint64_t structural, Budget& io);
 }  // namespace livehd::usyn

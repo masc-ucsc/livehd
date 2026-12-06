@@ -22,7 +22,7 @@ hhds::Pin_class constant(hhds::Graph& g, int64_t v) { return gu::create_const(g,
 // A depth-1 flop of `bits` bits: clock `clk`, async active-low reset `rst` to `reset`, and `din`.
 hhds::Node_class make_flop(hhds::Graph& g, int bits, int64_t reset, const hhds::Pin_class& din, const hhds::Pin_class& enable = {}) {
   auto flop = gu::create_typed_node(g, Ntype_op::Flop);
-  auto q    = flop.create_driver_pin(0);
+  auto q = flop.create_driver_pin(0);
   gu::set_ubits(q, bits);
   gu::setup_sink_by_name(flop, "clock_pin").connect_driver(g.get_input_pin("clk"));
   gu::setup_sink_by_name(flop, "reset_pin").connect_driver(g.get_input_pin("rst"));
@@ -38,7 +38,7 @@ hhds::Node_class make_flop(hhds::Graph& g, int bits, int64_t reset, const hhds::
 
 std::shared_ptr<hhds::Graph> make_graph(const char* lib_name, const char* name, int out_bits) {
   auto& lib = livehd::Hhds_graph_library::instance(lib_name);
-  auto  io  = lib.create_io(name);
+  auto io = lib.create_io(name);
   io->add_input("clk", 1);
   io->add_input("rst", 2);
   io->add_input("d", 3);
@@ -61,8 +61,8 @@ size_t count_op(const hhds::Graph& g, Ntype_op op) {
 
 TEST(SweepUnknown, ClearsUnknownBitsInLogicButKeepsFlopInitial) {
   auto graph = make_graph("lgdb_sweep_unknown", "unknown", 4);
-  auto x     = gu::create_const(*graph, *Dlop::from_binary("1?0?", true));
-  auto andn  = gu::create_typed_node(*graph, Ntype_op::And);
+  auto x = gu::create_const(*graph, *Dlop::from_binary("1?0?", true));
+  auto andn = gu::create_typed_node(*graph, Ntype_op::And);
   gu::setup_sink_by_name(andn, "as").connect_driver(graph->get_input_pin("d"));
   gu::setup_sink_by_name(andn, "as").connect_driver(x);
   auto out = andn.create_driver_pin(0);
@@ -91,14 +91,14 @@ TEST(SweepUnknown, ClearsUnknownBitsInLogicButKeepsFlopInitial) {
 }
 
 TEST(SweepFlatten, SplicesTheCalleeBodyAndKeepsBlackBoxes) {
-  auto& lib      = livehd::Hhds_graph_library::instance("lgdb_sweep_flatten");
-  auto  child_io = lib.create_io("child");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_sweep_flatten");
+  auto child_io = lib.create_io("child");
   child_io->add_input("a", 1);
   child_io->set_bits("a", 8);
   child_io->add_output("y", 2);
   child_io->set_bits("y", 8);
   auto child = child_io->create_graph();
-  auto mask  = gu::create_typed_node(*child, Ntype_op::And);
+  auto mask = gu::create_typed_node(*child, Ntype_op::And);
   gu::setup_sink_by_name(mask, "as").connect_driver(child->get_input_pin("a"));
   gu::setup_sink_by_name(mask, "as").connect_driver(constant(*child, 0x0f));
   auto masked = mask.create_driver_pin(0);
@@ -110,7 +110,7 @@ TEST(SweepFlatten, SplicesTheCalleeBodyAndKeepsBlackBoxes) {
   top_io->set_bits("a", 8);
   top_io->add_output("y", 2);
   top_io->set_bits("y", 8);
-  auto top  = top_io->create_graph();
+  auto top = top_io->create_graph();
   auto inst = gu::create_typed_node(*top, Ntype_op::Sub);
   inst.set_subnode(child_io);
   top->get_input_pin("a").connect_sink(inst.create_sink_pin(child_io->get_input_port_id("a")));
@@ -129,8 +129,8 @@ TEST(SweepFlatten, SplicesTheCalleeBodyAndKeepsBlackBoxes) {
 }
 
 TEST(SweepFlatten, RecordsWhereEveryFlatFlopCameFrom) {
-  auto& lib      = livehd::Hhds_graph_library::instance("lgdb_sweep_flatten_origin");
-  auto  child_io = lib.create_io("leaf");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_sweep_flatten_origin");
+  auto child_io = lib.create_io("leaf");
   child_io->add_input("clk", 1);
   child_io->add_input("rst", 2);
   child_io->add_input("d", 3);
@@ -139,7 +139,7 @@ TEST(SweepFlatten, RecordsWhereEveryFlatFlopCameFrom) {
   child_io->add_output("q", 5);
   child_io->set_bits("q", 2);
   auto child = child_io->create_graph();
-  auto flop  = make_flop(*child, 2, 0, child->get_input_pin("d"), child->get_input_pin("en"));
+  auto flop = make_flop(*child, 2, 0, child->get_input_pin("d"), child->get_input_pin("en"));
   flop.get_driver_pin(0).connect_sink(child->get_output_pin("q"));
 
   auto top_io = lib.create_io("top2");
@@ -151,7 +151,7 @@ TEST(SweepFlatten, RecordsWhereEveryFlatFlopCameFrom) {
   top_io->set_bits("q0", 2);
   top_io->add_output("q1", 11);
   top_io->set_bits("q1", 2);
-  auto                   top = top_io->create_graph();
+  auto top = top_io->create_graph();
   std::vector<hhds::Nid> subs;
   for (const char* out : {"q0", "q1"}) {
     auto inst = gu::create_typed_node(*top, Ntype_op::Sub);
@@ -166,7 +166,7 @@ TEST(SweepFlatten, RecordsWhereEveryFlatFlopCameFrom) {
   }
 
   livehd::sweep::Flat_origin origin;
-  const auto                 stats = livehd::sweep::flatten({top}, &origin);
+  const auto stats = livehd::sweep::flatten({top}, &origin);
   EXPECT_EQ(stats.inlined, 2u);
   ASSERT_EQ(origin.contexts.size(), 3u);
   EXPECT_EQ(origin.contexts[0].parent, -1);
@@ -190,8 +190,8 @@ TEST(SweepFlatten, RecordsWhereEveryFlatFlopCameFrom) {
 }
 
 TEST(SweepFlatten, KeepsAClockGateLeafAsAnInstance) {
-  auto& lib      = livehd::Hhds_graph_library::instance("lgdb_sweep_flatten_cg");
-  auto  child_io = lib.create_io("cg");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_sweep_flatten_cg");
+  auto child_io = lib.create_io("cg");
   child_io->add_input("CP", 1);
   child_io->set_bits("CP", 1);
   child_io->add_input("E", 2);
@@ -201,7 +201,7 @@ TEST(SweepFlatten, KeepsAClockGateLeafAsAnInstance) {
   auto child = child_io->create_graph();
   // qd <= E @(CP); Q = CP & qd  (the NVDLA CKLNQD12 shape)
   auto flop = gu::create_typed_node(*child, Ntype_op::Flop);
-  auto qd   = flop.create_driver_pin(0);
+  auto qd = flop.create_driver_pin(0);
   gu::set_ubits(qd, 1);
   gu::setup_sink_by_name(flop, "clock_pin").connect_driver(child->get_input_pin("CP"));
   gu::setup_sink_by_name(flop, "din").connect_driver(child->get_input_pin("E"));
@@ -216,7 +216,7 @@ TEST(SweepFlatten, KeepsAClockGateLeafAsAnInstance) {
   top_io->add_input("CP", 1);
   top_io->add_input("E", 2);
   top_io->add_output("Q", 3);
-  auto top  = top_io->create_graph();
+  auto top = top_io->create_graph();
   auto inst = gu::create_typed_node(*top, Ntype_op::Sub);
   inst.set_subnode(child_io);
   top->get_input_pin("CP").connect_sink(inst.create_sink_pin(child_io->get_input_port_id("CP")));
@@ -234,10 +234,10 @@ TEST(SweepFlatten, KeepsAClockGateLeafAsAnInstance) {
 
 TEST(SweepState, HoldRegisterAtItsResetValueBecomesAConstant) {
   auto graph = make_graph("lgdb_sweep_hold", "hold", 4);
-  auto flop  = gu::create_typed_node(*graph, Ntype_op::Flop);  // placeholder to get Q before din exists
+  auto flop = gu::create_typed_node(*graph, Ntype_op::Flop);  // placeholder to get Q before din exists
   flop.del_node();
   auto probe = make_flop(*graph, 4, 0, constant(*graph, 0));  // din placeholder, rewired below
-  auto q     = probe.get_driver_pin(0);
+  auto q = probe.get_driver_pin(0);
   gu::setup_sink_by_name(probe, "din").del_sink();
   gu::setup_sink_by_name(probe, "din").connect_driver(q);  // Q <= Q: it only ever holds the reset value
   q.connect_sink(graph->get_output_pin("q"));
@@ -254,7 +254,7 @@ TEST(SweepState, HoldRegisterAtItsResetValueBecomesAConstant) {
 TEST(SweepState, PartiallyConstantRegisterKeepsOnlyItsLiveBits) {
   auto graph = make_graph("lgdb_sweep_partial", "partial", 4);
   // din = {d[1:0], 2'b00}: the low two bits only ever load 0, which is their reset value
-  auto low  = gu::create_get_mask(*graph, graph->get_input_pin("d"), 0, 2);
+  auto low = gu::create_get_mask(*graph, graph->get_input_pin("d"), 0, 2);
   auto lowp = low.create_driver_pin(0);
   gu::set_ubits(lowp, 2);
   auto cat = gu::create_typed_node(*graph, Ntype_op::Concat);
@@ -281,8 +281,8 @@ TEST(SweepState, PartiallyConstantRegisterKeepsOnlyItsLiveBits) {
 
 TEST(SweepState, RebuildHooksReportTheCutBitsAndTheKeptRuns) {
   auto graph = make_graph("lgdb_sweep_hooks", "hooks", 4);
-  auto low   = gu::create_get_mask(*graph, graph->get_input_pin("d"), 0, 2);
-  auto lowp  = low.create_driver_pin(0);
+  auto low = gu::create_get_mask(*graph, graph->get_input_pin("d"), 0, 2);
+  auto lowp = low.create_driver_pin(0);
   gu::set_ubits(lowp, 2);
   auto cat = gu::create_typed_node(*graph, Ntype_op::Concat);
   lowp.connect_sink(cat.create_sink_pin(0));
@@ -296,8 +296,8 @@ TEST(SweepState, RebuildHooksReportTheCutBitsAndTheKeptRuns) {
   constant(*graph, 0).connect_sink(graph->get_output_pin("r"));
 
   std::vector<std::pair<int, int8_t>> folded;
-  std::vector<std::pair<int, int>>    runs;
-  livehd::sweep::State_options        options;
+  std::vector<std::pair<int, int>> runs;
+  livehd::sweep::State_options options;
   options.on_fold = [&](const hhds::Node_class& old, int bit, int8_t value) {
     EXPECT_EQ(old, flop);
     folded.emplace_back(bit, value);
@@ -308,20 +308,18 @@ TEST(SweepState, RebuildHooksReportTheCutBitsAndTheKeptRuns) {
     runs.emplace_back(lo, hi);
   };
   (void)livehd::sweep::sweep_state(*graph, options);
-  EXPECT_EQ(folded,
-            (std::vector<std::pair<int, int8_t>>{
-                {0, 0},
-                {1, 0}
+  EXPECT_EQ(folded, (std::vector<std::pair<int, int8_t>>{
+                        {0, 0},
+                        {1, 0}
   }));
-  EXPECT_EQ(runs,
-            (std::vector<std::pair<int, int>>{
-                {2, 4}
+  EXPECT_EQ(runs, (std::vector<std::pair<int, int>>{
+                      {2, 4}
   }));
 }
 
 TEST(SweepState, FoldFlopBitsCutsTheGivenBitsOnly) {
   auto graph = make_graph("lgdb_sweep_fold_bits", "fold_bits", 4);
-  auto flop  = make_flop(*graph, 4, 0, graph->get_input_pin("d"), graph->get_input_pin("en"));
+  auto flop = make_flop(*graph, 4, 0, graph->get_input_pin("d"), graph->get_input_pin("en"));
   flop.get_driver_pin(0).connect_sink(graph->get_output_pin("q"));
   constant(*graph, 0).connect_sink(graph->get_output_pin("r"));
   flop.attr(hhds::attrs::name).set("acc");
@@ -341,7 +339,7 @@ TEST(SweepState, FoldFlopBitsCutsTheGivenBitsOnly) {
 
 TEST(SweepState, FoldFlopBitsKeepsTheNameOfANarrowedPrefix) {
   auto graph = make_graph("lgdb_sweep_fold_prefix", "fold_prefix", 4);
-  auto flop  = make_flop(*graph, 4, 0, graph->get_input_pin("d"), graph->get_input_pin("en"));
+  auto flop = make_flop(*graph, 4, 0, graph->get_input_pin("d"), graph->get_input_pin("en"));
   flop.get_driver_pin(0).connect_sink(graph->get_output_pin("q"));
   constant(*graph, 0).connect_sink(graph->get_output_pin("r"));
   flop.attr(hhds::attrs::name).set("acc");
@@ -387,7 +385,7 @@ TEST(SweepState, TwoRegistersThatOnlyKeepEachOtherAtZeroAreProvenByInduction) {
 
 TEST(SweepState, RegisterThatLoadsAnInputIsLeftAlone) {
   auto graph = make_graph("lgdb_sweep_live", "live", 4);
-  auto flop  = make_flop(*graph, 4, 0, graph->get_input_pin("d"));
+  auto flop = make_flop(*graph, 4, 0, graph->get_input_pin("d"));
   flop.get_driver_pin(0).connect_sink(graph->get_output_pin("q"));
   constant(*graph, 0).connect_sink(graph->get_output_pin("r"));
   const auto stats = livehd::sweep::sweep_state(*graph);
@@ -443,7 +441,7 @@ TEST(SweepState, StateNothingObservesIsRemovedAndObservedStateKept) {
   auto graph = make_graph("lgdb_sweep_dead", "dead", 4);
   // dead: Q feeds only its own hold mux; live: Q reaches an output
   auto dead = gu::create_typed_node(*graph, Ntype_op::Flop);
-  auto dq   = dead.create_driver_pin(0);
+  auto dq = dead.create_driver_pin(0);
   gu::set_ubits(dq, 4);
   auto hold = gu::create_typed_node(*graph, Ntype_op::Mux);
   graph->get_input_pin("en").connect_sink(hold.create_sink_pin(0));

@@ -30,9 +30,11 @@ std::vector<size_t> equal_delay_groups(const std::vector<double>& budgets, const
   }
 
   // Every vertex is reachable from zero. Use explicit stacks for large clocks.
-  std::vector<bool>                      seen(budgets.size());
-  std::vector<size_t>                    finished;
-  std::vector<std::pair<size_t, size_t>> stack{{0, 0}};
+  std::vector<bool> seen(budgets.size());
+  std::vector<size_t> finished;
+  std::vector<std::pair<size_t, size_t>> stack{
+      {0, 0}
+  };
   seen[0] = true;
   while (!stack.empty()) {
     auto& [pin, next] = stack.back();
@@ -85,7 +87,7 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
   auto root = [&](size_t i) {
     while (i != parent[i]) {
       parent[i] = parent[parent[i]];
-      i         = parent[i];
+      i = parent[i];
     }
     return i;
   };
@@ -118,7 +120,7 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
         {0, 0}
     };
     std::vector<size_t> global{0};
-    auto                local = [&](size_t v) {
+    auto local = [&](size_t v) {
       const auto [it, added] = index.try_emplace(v, global.size());
       if (added) {
         global.push_back(v);
@@ -128,7 +130,7 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
     auto constraints = group;
     for (auto& e : constraints) {
       e.from = local(e.from);
-      e.to   = local(e.to);
+      e.to = local(e.to);
     }
     // Longest-path relaxation gives the least nonnegative delays satisfying
     // x[to] >= x[from] + required gain. A positive cycle is infeasible.
@@ -137,7 +139,7 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
       for (size_t iteration = 0; iteration < global.size(); ++iteration) {
         bool changed = false;
         for (const auto& e : constraints) {
-          const double gap     = e.margin_ps - e.slack_ps;
+          const double gap = e.margin_ps - e.slack_ps;
           const double arrival = x[e.from] + (gap > 0 ? fraction * gap : gap);
           if (arrival <= x[e.to] + 1e-7) {
             continue;
@@ -186,8 +188,8 @@ std::vector<double> window_leaf_delays(const std::vector<double>& budgets, const
       continue;
     }
     const double gap = e.margin_ps - e.slack_ps;
-    need[e.to]       = std::max(need[e.to], gap);
-    cap[e.from]      = std::min(cap[e.from], std::max(0., -gap));
+    need[e.to] = std::max(need[e.to], gap);
+    cap[e.from] = std::min(cap[e.from], std::max(0., -gap));
   }
   std::vector<double> delay(budgets.size(), 0);
   for (size_t i = 1; i < budgets.size(); ++i) {
@@ -196,8 +198,8 @@ std::vector<double> window_leaf_delays(const std::vector<double>& budgets, const
   return delay;
 }
 
-std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, const std::map<Pin_label, Schedule_leaf>& captures,
-                                                 const Endpoint_hold& before, const Endpoint_hold& after, double hold_margin_ps) {
+std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, const std::map<Pin_label, Schedule_leaf>& captures, const Endpoint_hold& before,
+                                                 const Endpoint_hold& after, double hold_margin_ps) {
   std::map<uint64_t, unsigned> drives;
   if (target.parent.empty() || target.fixed || before.size() != after.size()) {
     return drives;
@@ -223,8 +225,7 @@ std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, co
   return drives;
 }
 
-static void record_violation(std::optional<Clock_bound_violation>& worst, const Pin_label& pin, double reference, double trial,
-                             double limit, double excess) {
+static void record_violation(std::optional<Clock_bound_violation>& worst, const Pin_label& pin, double reference, double trial, double limit, double excess) {
   if (!worst || excess > worst->excess_ps) {
     worst = Clock_bound_violation{pin, reference, trial, limit, excess};
   }
@@ -232,9 +233,8 @@ static void record_violation(std::optional<Clock_bound_violation>& worst, const 
 
 // The timing graph is rebuilt for every trial. Compare the same physical pins,
 // domains and corners. Global WNS and TNS cannot detect one hold failure replacing another.
-Clock_bound_check check_clock_bounds(const Endpoint_hold& current_hold, const Endpoint_hold& trial_hold,
-                                     const Sink_arrivals& original, const Sink_arrivals& arrivals, double period_fraction,
-                                     double hold_margin_ps) {
+Clock_bound_check check_clock_bounds(const Endpoint_hold& current_hold, const Endpoint_hold& trial_hold, const Sink_arrivals& original,
+                                     const Sink_arrivals& arrivals, double period_fraction, double hold_margin_ps) {
   Clock_bound_check check;
   if (current_hold.size() != trial_hold.size() || original.size() != arrivals.size()) {
     return check;
@@ -244,7 +244,7 @@ Clock_bound_check check_clock_bounds(const Endpoint_hold& current_hold, const En
     if (it == trial_hold.end()) {
       return check;
     }
-    const auto floor     = std::min<double>(prior, hold_margin_ps);
+    const auto floor = std::min<double>(prior, hold_margin_ps);
     const auto shortfall = floor - it->second;
     if (shortfall > slack_epsilon_ps) {
       record_violation(check.hold, pin, prior, it->second, floor, shortfall);

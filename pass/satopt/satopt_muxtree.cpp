@@ -11,9 +11,7 @@ namespace {
 using namespace detail;
 using Path = std::vector<std::pair<Pin, bool>>;
 
-bool boundary(Node n) {
-  return gu::has_color(n) || gu::has_runtime_check(n) || gu::has_name(n) || !gu::pin_name_of(n.get_driver_pin(0)).empty();
-}
+bool boundary(Node n) { return gu::has_color(n) || gu::has_runtime_check(n) || gu::has_name(n) || !gu::pin_name_of(n.get_driver_pin(0)).empty(); }
 
 std::vector<Pin> inputs(Node node, Meter& meter) {
   std::vector<Pin> pins;
@@ -22,7 +20,7 @@ std::vector<Pin> inputs(Node node, Meter& meter) {
       return {};
     }
     const auto pin = sink.get_driver_pin();
-    const auto op  = gu::type_op_of(pin.get_master_node());
+    const auto op = gu::type_op_of(pin.get_master_node());
     if (op == Ntype_op::Latch || op == Ntype_op::Flop || (pin.is_const() && gu::const_of(pin).has_unknowns())) {
       return {};
     }
@@ -32,7 +30,7 @@ std::vector<Pin> inputs(Node node, Meter& meter) {
 }
 
 Path context(Node node, Meter& meter) {
-  Path                      path;
+  Path path;
   absl::flat_hash_set<Node> seen;
   // Each step has one parent; four facts and four ancestors bound both work
   // and premise size. A dropped conjunct weakens the premise conservatively.
@@ -41,7 +39,7 @@ Path context(Node node, Meter& meter) {
       break;
     }
     auto edges = node.out_edges();
-    auto it    = edges.begin();
+    auto it = edges.begin();
     if (it == edges.end()) {
       break;
     }
@@ -49,13 +47,13 @@ Path context(Node node, Meter& meter) {
     if (++it != edges.end()) {
       break;
     }
-    auto       parent = sink.get_master_node();
-    const auto op     = gu::type_op_of(parent);
+    auto parent = sink.get_master_node();
+    const auto op = gu::type_op_of(parent);
     if (gu::has_color(parent) || gu::has_runtime_check(parent) || (op != Ntype_op::Mux && op != Ntype_op::Hotmux)) {
       break;
     }
-    const auto   pins = inputs(parent, meter);
-    const size_t pid  = sink.get_port_id();
+    const auto pins = inputs(parent, meter);
+    const size_t pid = sink.get_port_id();
     if (op == Ntype_op::Mux) {
       if (pins.size() != 3 || pid == 0) {
         break;
@@ -81,15 +79,14 @@ Path context(Node node, Meter& meter) {
 }
 
 std::optional<bool> nominate(Word_sim& sim, Pin target, const Path& path, Meter& meter) {
-  const auto                            before = sim.work();
-  const auto*                           values = sim.values(target);
+  const auto before = sim.work();
+  const auto* values = sim.values(target);
   std::vector<const std::vector<Dlop>*> conditions;
   for (const auto& [pin, active] : path) {
     (void)active;
     conditions.push_back(sim.values(pin));
   }
-  if (!meter.work(sim.work() - before) || !values
-      || std::any_of(conditions.begin(), conditions.end(), [](auto p) { return p == nullptr; })) {
+  if (!meter.work(sim.work() - before) || !values || std::any_of(conditions.begin(), conditions.end(), [](auto p) { return p == nullptr; })) {
     return {};
   }
   std::optional<bool> candidate;
@@ -99,8 +96,8 @@ std::optional<bool> nominate(Word_sim& sim, Pin target, const Path& path, Meter&
     }
     bool matches = true;
     for (size_t i = 0; i < path.size(); ++i) {
-      const auto& v  = (*conditions[i])[column];
-      matches       &= !v.has_unknowns() && (!v.is_known_zero() == path[i].second);
+      const auto& v = (*conditions[i])[column];
+      matches &= !v.has_unknowns() && (!v.is_known_zero() == path[i].second);
     }
     if (!matches) {
       continue;
@@ -145,8 +142,7 @@ void simplify_mux_contexts(const std::vector<std::shared_ptr<hhds::Graph>>& grap
         }
       }
     }
-    auto sim = std::make_unique<Word_sim>(
-        Word_sim::Options{.samples = meter.budget().samples, .descend = true, .reject_unstamped = true});
+    auto sim = std::make_unique<Word_sim>(Word_sim::Options{.samples = meter.budget().samples, .descend = true, .reject_unstamped = true});
     for (auto [node, pid] : targets) {
       if (!meter.work(1)) {
         break;
@@ -182,8 +178,8 @@ void simplify_mux_contexts(const std::vector<std::shared_ptr<hhds::Graph>>& grap
       // A fresh prover after every mutation: neither terms nor contextual
       // premises can survive a graph edit or leak to a sibling context.
       formal::Prover prover(graph.get(), prove_options(meter.budget(), true, true));
-      const auto     result = prover.truth_when(pins[pid], *candidate, path);
-      const bool     within = meter.work(prover.work());
+      const auto result = prover.truth_when(pins[pid], *candidate, path);
+      const bool within = meter.work(prover.work());
       ++report.queries;
       if (result.verdict == formal::Verdict::Proven) {
         ++report.proven;
@@ -213,8 +209,7 @@ void simplify_mux_contexts(const std::vector<std::shared_ptr<hhds::Graph>>& grap
             }
           }
         }
-        sim = std::make_unique<Word_sim>(
-            Word_sim::Options{.samples = meter.budget().samples, .descend = true, .reject_unstamped = true});
+        sim = std::make_unique<Word_sim>(Word_sim::Options{.samples = meter.budget().samples, .descend = true, .reject_unstamped = true});
       } else if (result.verdict == formal::Verdict::Refuted) {
         ++report.refuted;
         const auto before = sim->work();

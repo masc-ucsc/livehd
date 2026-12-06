@@ -1,9 +1,8 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Source declaration lookup for lhd sim --list-tests.
 
 #include "prp_sim.hpp"
-#include "json_util.hpp"
 
 #include <fstream>
 #include <functional>
@@ -13,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "json_util.hpp"
 #include "prp_ast_facade.hpp"
 #include "prpparse/lexer.hpp"
 #include "prpparse/parser.hpp"
@@ -36,7 +36,7 @@ std::string text_of(const std::string& src, TSNode n) {
 }
 
 std::string slurp(const std::string& path) {
-  std::ifstream      ifs(path, std::ios::binary);
+  std::ifstream ifs(path, std::ios::binary);
   std::ostringstream ss;
   ss << ifs.rdbuf();
   return ss.str();
@@ -52,8 +52,8 @@ int for_each_test(const std::string& file, const std::string& test_sel, std::str
     return -1;
   }
   prpparse::Source_buffer buf(file, src_out);
-  prpparse::Parser        parser(buf);
-  prpparse::Ast*          root = nullptr;
+  prpparse::Parser parser(buf);
+  prpparse::Ast* root = nullptr;
   try {
     root = parser.parse_ast();
   } catch (...) {
@@ -61,7 +61,7 @@ int for_each_test(const std::string& file, const std::string& test_sel, std::str
     return -1;
   }
   TSNode root_node{root, &buf};
-  int    matched = 0;
+  int matched = 0;
   for (TSNode c : ts_node_named_children(root_node)) {
     if (ntype(c) != "test_statement") {
       continue;
@@ -103,20 +103,20 @@ std::vector<Param_info> list_parameters(const std::string& source, TSNode test) 
 }  // namespace
 
 std::string tests_to_json(const std::string& file, const std::vector<Test_info>& tests) {
-  std::string j  = "{\"file\":\"";
-  j              += livehd::json_util::escape(file);
-  j             += "\",\"tests\":[";
+  std::string j = "{\"file\":\"";
+  j += livehd::json_util::escape(file);
+  j += "\",\"tests\":[";
   for (size_t ti = 0; ti < tests.size(); ++ti) {
-    const auto& t  = tests[ti];
-    j             += (ti != 0 ? ",{\"name\":\"" : "{\"name\":\"");
-    j              += livehd::json_util::escape(t.name);
-    j             += "\",\"params\":[";
+    const auto& t = tests[ti];
+    j += (ti != 0 ? ",{\"name\":\"" : "{\"name\":\"");
+    j += livehd::json_util::escape(t.name);
+    j += "\",\"params\":[";
     for (size_t pi = 0; pi < t.params.size(); ++pi) {
-      const auto& p  = t.params[pi];
-      j             += (pi != 0 ? ",{\"name\":\"" : "{\"name\":\"");
-      j              += livehd::json_util::escape(p.name);
-      j             += "\",\"required\":";
-      j             += (p.required ? "true" : "false");
+      const auto& p = t.params[pi];
+      j += (pi != 0 ? ",{\"name\":\"" : "{\"name\":\"");
+      j += livehd::json_util::escape(p.name);
+      j += "\",\"required\":";
+      j += (p.required ? "true" : "false");
       if (!p.required) {
         j += ",\"default\":\"";
         j += livehd::json_util::escape(p.default_text);
@@ -132,9 +132,8 @@ std::string tests_to_json(const std::string& file, const std::vector<Test_info>&
 
 int list_tests(const std::string& file, const std::string& test_sel, std::vector<Test_info>& tests, std::string& err) {
   std::string src;
-  const int   matched = for_each_test(file, test_sel, src, err, [&](TSNode test, const std::string& name) {
-    tests.push_back({name, list_parameters(src, test)});
-  });
+  const int matched
+      = for_each_test(file, test_sel, src, err, [&](TSNode test, const std::string& name) { tests.push_back({name, list_parameters(src, test)}); });
   if (matched < 0) {
     return 1;  // err set
   }

@@ -7,19 +7,19 @@ namespace livehd::placement {
 // Two Liberty HOLD_BUF delays at the platform's explicit nominal slew/load.
 // Query only: does not instantiate a cell or change the timing session. The
 // host resolves the buffer and nominal operating point; missing models fail.
-double preroute_hold_margin(timing::Whatif&, const std::string& master, const std::string& input, const std::string& output,
-                            double nominal_slew_ps, double nominal_load_ff);
+double preroute_hold_margin(timing::Whatif&, const std::string& master, const std::string& input, const std::string& output, double nominal_slew_ps,
+                            double nominal_load_ff);
 struct Preroute_timing_limits {
-  double      setup_margin_ps = 20;
+  double setup_margin_ps = 20;
   // Must be supplied from platform HOLD_BUF characterization or an explicit
   // option; absent characterization must never become a zero hold margin.
-  double      hold_margin_ps  = -1;
+  double hold_margin_ps = -1;
   // Work steps (each timing check spends one); unlimited by default. Replaces the wall-clock deadline.
   Work_budget work;
 };
 struct Preroute_timing_trial {
-  bool                  legal = false, work_exhausted = false;
-  std::string           reason, pin;
+  bool legal = false, work_exhausted = false;
+  std::string reason, pin;
   std::optional<double> setup_slack_ps, hold_slack_ps;
   // Candidate net only, excluding previously locked pins, for layer ranking.
   std::optional<double> net_setup_slack_ps, net_hold_slack_ps;
@@ -44,8 +44,7 @@ struct Preroute_repeater {
 // endpoint once, connect every new buffer once, reject cycles/disconnected trees.
 // Checks original margins before adding cells, then margins/electrical checks on
 // all new and original pins with actual routed branch RC. Never publishes edits.
-Preroute_timing_trial check_preroute_repeater_timing(timing::Whatif&, const physical::Rc_net& original,
-                                                     const std::vector<physical::Rc_net>& branches,
-                                                     const std::vector<Preroute_repeater>&,
-                                                     const std::vector<std::string>& locked_pins, const Preroute_timing_limits&);
+Preroute_timing_trial check_preroute_repeater_timing(timing::Whatif&, const physical::Rc_net& original, const std::vector<physical::Rc_net>& branches,
+                                                     const std::vector<Preroute_repeater>&, const std::vector<std::string>& locked_pins,
+                                                     const Preroute_timing_limits&);
 }  // namespace livehd::placement

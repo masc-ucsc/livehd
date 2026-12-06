@@ -9,36 +9,40 @@ namespace livehd::placement {
 namespace {
 namespace dp = DreamPlace::native;
 struct Fixture {
-  dp::Design          design;
-  dp::RudyOptions     options;
-  Route_capacity_grid grid{{0, 0, 100, 100}, 2, 2, {"M2", "M3"}, .3};
+  dp::Design design;
+  dp::RudyOptions options;
+  Route_capacity_grid grid{
+      {0, 0, 100, 100},
+      2, 2, {"M2", "M3"},
+      .3
+  };
   Fixture() {
-    design.layout      = {0, 0, 100, 100, 1, 1};
-    design.node_x      = {10, 30, 60, 80, 10, 80};
-    design.node_y      = {10, 30, 60, 80, 80, 10};
+    design.layout = {0, 0, 100, 100, 1, 1};
+    design.node_x = {10, 30, 60, 80, 10, 80};
+    design.node_y = {10, 30, 60, 80, 80, 10};
     design.node_size_x = design.node_size_y = std::vector<double>(6, 1);
     design.pin_offset_x = design.pin_offset_y = std::vector<double>(6, 0);
-    design.pin2node                           = {0, 1, 2, 3, 4, 5};
-    design.flat_net2pin                       = design.pin2node;
-    design.flat_net2pin_start                 = {0, 2, 4, 6};
-    design.net_weights                        = {1, 1, 1};
+    design.pin2node = {0, 1, 2, 3, 4, 5};
+    design.flat_net2pin = design.pin2node;
+    design.flat_net2pin_start = {0, 2, 4, 6};
+    design.net_weights = {1, 1, 1};
     design.build_maps();
     design.net_mask = {1, 1, 0};
     options.bins_x = options.bins_y = 2;
     options.horizontal_capacity = options.vertical_capacity = .1;
-    options.model                                           = dp::RudyModel::rsmt;
+    options.model = dp::RudyModel::rsmt;
     options.macro_blockages = options.pin_access = true;
   }
 };
 }  // namespace
 TEST(PrerouteDemand, MatchesFreshRsmtWithoutCandidateAndPreservesInput) {
-  Fixture         f;
+  Fixture f;
   Preroute_demand state(f.design, f.options, f.grid);
   ASSERT_TRUE(state.prepare());
-  auto trial            = state.without(0);
-  auto reference        = f.design;
+  auto trial = state.without(0);
+  auto reference = f.design;
   reference.net_mask[0] = 0;
-  const auto expected   = dp::rudy(reference, f.options);
+  const auto expected = dp::rudy(reference, f.options);
   EXPECT_EQ(trial.remaining.horizontal, expected.horizontal);
   EXPECT_EQ(trial.remaining.vertical, expected.vertical);
   EXPECT_EQ(trial.remaining.pin_utilization, expected.pin_utilization);
@@ -64,10 +68,10 @@ TEST(PrerouteDemand, ExistingWiresDoNotAlsoConsumeEstimatedDemand) {
     if (cached) {
       ASSERT_TRUE(state.prepare());
     }
-    const auto trial     = state.without(0);
-    auto       reference = f.design;
-    reference.net_mask   = {0, 0, 0};
-    const auto expected  = dp::rudy(reference, f.options);
+    const auto trial = state.without(0);
+    auto reference = f.design;
+    reference.net_mask = {0, 0, 0};
+    const auto expected = dp::rudy(reference, f.options);
     EXPECT_EQ(trial.remaining.horizontal, expected.horizontal);
     EXPECT_EQ(trial.remaining.vertical, expected.vertical);
     EXPECT_EQ(trial.remaining.pin_utilization, expected.pin_utilization);
@@ -77,9 +81,9 @@ TEST(PrerouteDemand, ExistingWiresDoNotAlsoConsumeEstimatedDemand) {
   EXPECT_THROW(Preroute_demand(f.design, f.options, f.grid, {3}), std::invalid_argument);
 }
 TEST(PrerouteDemand, RejectsForeignTrialsAndMismatchedGrid) {
-  Fixture         f;
+  Fixture f;
   Preroute_demand a(f.design, f.options, f.grid), b(f.design, f.options, f.grid);
-  auto            trial = a.without(0);
+  auto trial = a.without(0);
   EXPECT_THROW(b.commit(trial), std::invalid_argument);
   f.grid.bins_x = 3;
   EXPECT_THROW(Preroute_demand(f.design, f.options, f.grid), std::invalid_argument);
@@ -88,10 +92,10 @@ TEST(PrerouteDemand, RestoresMaskWhenRsmtThrows) {
   Fixture f;
   // Net 1 has four distinct pins and requires FLUTE's LUT initializer.
   f.design.flat_net2pin_start = {0, 2, 6};
-  f.design.net_weights        = {1, 1};
+  f.design.net_weights = {1, 1};
   f.design.net_mask.clear();
   f.design.build_maps();
-  int calls            = 0;
+  int calls = 0;
   f.options.initialize = [&] {
     ++calls;
     throw std::runtime_error("test LUT failure");
@@ -109,18 +113,18 @@ TEST(PrerouteDemand, DoesNotDiscountPhysicalDemandWithSmallTimingWeight) {
   Fixture f;
   f.design.net_weights[1] = 0;
   Preroute_demand state(f.design, f.options, f.grid);
-  const auto      trial = state.without(0);
+  const auto trial = state.without(0);
   EXPECT_GT(std::accumulate(trial.remaining.horizontal.begin(), trial.remaining.horizontal.end(), 0.), 0);
 }
 TEST(PrerouteDemand, CarriesBlockedAccessAndUnreachableDiagnostics) {
   Fixture f;
-  f.design.node_macro     = {0, 0, 0, 0, 1, 0};
-  f.design.node_x[4]      = 40;
-  f.design.node_y[4]      = 40;
+  f.design.node_macro = {0, 0, 0, 0, 1, 0};
+  f.design.node_x[4] = 40;
+  f.design.node_y[4] = 40;
   f.design.node_size_x[4] = 50;
   f.design.node_size_y[4] = 50;
   Preroute_demand state(f.design, f.options, f.grid);
-  const auto      trial = state.without(0);
+  const auto trial = state.without(0);
   EXPECT_GT(trial.remaining.blocked_pins, 0);
   EXPECT_GT(trial.remaining.unroutable_nets, 0);
 }

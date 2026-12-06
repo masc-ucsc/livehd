@@ -41,19 +41,13 @@ double lefiNoiseVictim_length(const ::lefiNoiseVictim* obj) { return ((LefDefPar
 
 int lefiNoiseVictim_numNoises(const ::lefiNoiseVictim* obj) { return ((LefDefParser::lefiNoiseVictim*)obj)->numNoises(); }
 
-double lefiNoiseVictim_noise(const ::lefiNoiseVictim* obj, int index) {
-  return ((LefDefParser::lefiNoiseVictim*)obj)->noise(index);
-}
+double lefiNoiseVictim_noise(const ::lefiNoiseVictim* obj, int index) { return ((LefDefParser::lefiNoiseVictim*)obj)->noise(index); }
 
 int lefiNoiseResistance_numNums(const ::lefiNoiseResistance* obj) { return ((LefDefParser::lefiNoiseResistance*)obj)->numNums(); }
 
-double lefiNoiseResistance_num(const ::lefiNoiseResistance* obj, int index) {
-  return ((LefDefParser::lefiNoiseResistance*)obj)->num(index);
-}
+double lefiNoiseResistance_num(const ::lefiNoiseResistance* obj, int index) { return ((LefDefParser::lefiNoiseResistance*)obj)->num(index); }
 
-int lefiNoiseResistance_numVictims(const ::lefiNoiseResistance* obj) {
-  return ((LefDefParser::lefiNoiseResistance*)obj)->numVictims();
-}
+int lefiNoiseResistance_numVictims(const ::lefiNoiseResistance* obj) { return ((LefDefParser::lefiNoiseResistance*)obj)->numVictims(); }
 
 const ::lefiNoiseVictim* lefiNoiseResistance_victim(const ::lefiNoiseResistance* obj, int index) {
   return (const ::lefiNoiseVictim*)((LefDefParser::lefiNoiseResistance*)obj)->victim(index);

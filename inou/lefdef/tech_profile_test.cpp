@@ -36,7 +36,7 @@ TEST(TechProfile, AutoDetectionRequiresAProfileSiteOrMacro) {
   tech.macros["INVx1"];
   EXPECT_THROW(resolve_tech_profile(tech), std::invalid_argument);
   for (const auto& profile : tech_profiles()) {
-    const bool routes     = profile.provides(Tech_policy::route);
+    const bool routes = profile.provides(Tech_policy::route);
     const bool power_grid = profile.provides(Tech_policy::power_grid);
     for (const auto& site : profile.detect_sites) {
       auto with_site = tech;
@@ -98,18 +98,10 @@ TEST(TechProfile, EveryRegistryEntryIsSelfConsistent) {
       EXPECT_NE(lower, upper);
     }
     // Every orientation has exactly one macro grid.
-    for (auto o : {Orientation::N,
-                   Orientation::S,
-                   Orientation::FN,
-                   Orientation::FS,
-                   Orientation::E,
-                   Orientation::W,
-                   Orientation::FE,
-                   Orientation::FW}) {
+    for (auto o : {Orientation::N, Orientation::S, Orientation::FN, Orientation::FS, Orientation::E, Orientation::W, Orientation::FE, Orientation::FW}) {
       unsigned matches = 0;
       for (const auto& grid : pg.macro_grids) {
-        matches += grid.orientations.empty()
-                   || std::find(grid.orientations.begin(), grid.orientations.end(), o) != grid.orientations.end();
+        matches += grid.orientations.empty() || std::find(grid.orientations.begin(), grid.orientations.end(), o) != grid.orientations.end();
       }
       EXPECT_EQ(matches, 1u);
       EXPECT_NE(pg.macro_grid(o), nullptr);
@@ -152,9 +144,8 @@ TEST(TechProfile, Asap7StrategyMatchesOrfsScript) {
   for (const auto& grid : pg.macro_grids) {
     EXPECT_DOUBLE_EQ(grid.halo, 2);
     EXPECT_TRUE(grid.stripes.empty());
-    EXPECT_EQ(grid.connect,
-              (std::vector<std::array<std::string, 2>>{
-                  {"M4", "M5"}
+    EXPECT_EQ(grid.connect, (std::vector<std::array<std::string, 2>>{
+                                {"M4", "M5"}
     }));
   }
   EXPECT_TRUE(tech_profile("asap7").provides(Tech_policy::route));
@@ -170,8 +161,7 @@ TEST(TechProfile, Nangate45StrategyMatchesOrfsScript) {
   EXPECT_EQ(p.route.access.escape, "metal2");
   EXPECT_EQ(p.route.access.cut, "via1");
   EXPECT_EQ(p.route.branch_layer, "metal3");
-  EXPECT_EQ(p.route.signal_layers,
-            (std::vector<std::string>{"metal2", "metal3", "metal4", "metal5", "metal6", "metal7", "metal8", "metal9"}));
+  EXPECT_EQ(p.route.signal_layers, (std::vector<std::string>{"metal2", "metal3", "metal4", "metal5", "metal6", "metal7", "metal8", "metal9"}));
   EXPECT_DOUBLE_EQ(p.route_layer_adjustment, 0.25);
   const auto& pg = p.pg;
   EXPECT_EQ(pg.followpin_layers, (std::vector<std::string>{"metal1"}));
@@ -183,10 +173,9 @@ TEST(TechProfile, Nangate45StrategyMatchesOrfsScript) {
   EXPECT_EQ(pg.stripes[1].layer, "metal7");
   EXPECT_DOUBLE_EQ(pg.stripes[1].pitch, 30);
   EXPECT_DOUBLE_EQ(pg.stripes[1].width + pg.stripes[1].spacing, 15);
-  EXPECT_EQ(pg.connect,
-            (std::vector<std::array<std::string, 2>>{
-                {"metal1", "metal4"},
-                {"metal4", "metal7"}
+  EXPECT_EQ(pg.connect, (std::vector<std::array<std::string, 2>>{
+                            {"metal1", "metal4"},
+                            {"metal4", "metal7"}
   }));
   EXPECT_FALSE(pg.stripes_start_with_power);  // pdngen -starts_with GROUND
   const auto* upright = pg.macro_grid(Orientation::FS);

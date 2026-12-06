@@ -2,9 +2,9 @@
 
 #include "bitwidth.hpp"
 #include "cprop.hpp"
-#include "pass_aegraph.hpp"
 #include "gtest/gtest.h"
 #include "node_util.hpp"
+#include "pass_aegraph.hpp"
 #include "query.hpp"
 
 namespace {
@@ -15,7 +15,7 @@ TEST(CpropOpSharingProof, SignedEqualityComparesIntegerValues) {
     for (bool outside : {false, true}) {
       SCOPED_TRACE("bits=" + std::to_string(bits) + " outside=" + std::to_string(outside));
       hhds::GraphLibrary reference_library, implementation_library;
-      const auto         build = [&](hhds::GraphLibrary& library, bool constant_result) {
+      const auto build = [&](hhds::GraphLibrary& library, bool constant_result) {
         auto io = library.create_io("signed_eq");
         io->add_input("a", 1);
         io->set_bits("a", bits);
@@ -37,34 +37,24 @@ TEST(CpropOpSharingProof, SignedEqualityComparesIntegerValues) {
         output.connect_sink(graph->get_output_pin("out"));
         return graph;
       };
-      auto                     reference      = build(reference_library, false);
-      auto                     implementation = build(implementation_library, true);
+      auto reference = build(reference_library, false);
+      auto implementation = build(implementation_library, true);
       livehd::lec::Lec_options options;
-      options.cones   = "false";
+      options.cones = "false";
       options.work_budget = 5;
-      auto result     = livehd::lec::prove_equal(reference.get(), implementation.get(), options);
+      auto result = livehd::lec::prove_equal(reference.get(), implementation.get(), options);
       EXPECT_EQ(result.verdict, outside ? livehd::lec::Verdict::Proven : livehd::lec::Verdict::Refuted) << result.detail;
     }
   }
 }
 
 TEST(CpropOpSharingProof, MixedSignsAndNarrowObservation) {
-  for (auto op : {Ntype_op::Sum,
-                  Ntype_op::Mult,
-                  Ntype_op::LT,
-                  Ntype_op::GT,
-                  Ntype_op::EQ,
-                  Ntype_op::SRA,
-                  Ntype_op::Div,
-                  Ntype_op::Rem,
-                  Ntype_op::Sext,
-                  Ntype_op::Rxor,
-                  Ntype_op::Popcount,
-                  Ntype_op::Get_mask}) {
+  for (auto op : {Ntype_op::Sum, Ntype_op::Mult, Ntype_op::LT, Ntype_op::GT, Ntype_op::EQ, Ntype_op::SRA, Ntype_op::Div, Ntype_op::Rem, Ntype_op::Sext,
+                  Ntype_op::Rxor, Ntype_op::Popcount, Ntype_op::Get_mask}) {
     for (int output_bits : {3, 12}) {
       SCOPED_TRACE(std::string{Ntype::get_name(op)} + " output=" + std::to_string(output_bits));
       hhds::GraphLibrary reference_library, implementation_library;
-      auto               io = reference_library.create_io("opshare");
+      auto io = reference_library.create_io("opshare");
       io->add_input("s", 1);
       io->set_bits("s", 8);
       io->set_unsign("s", false);
@@ -83,7 +73,7 @@ TEST(CpropOpSharingProof, MixedSignsAndNarrowObservation) {
       gu::set_sbits(ref->get_input_pin("s"), 8);
       gu::set_sbits(ref->get_input_pin("a"), 4);
       gu::set_ubits(ref->get_input_pin("b"), 6);
-      const auto constant   = [&](int value) { return gu::create_const(*ref, *Dlop::create_integer(value)); };
+      const auto constant = [&](int value) { return gu::create_const(*ref, *Dlop::create_integer(value)); };
       const auto expression = [&](const char* name) {
         auto n = gu::create_typed_node(*ref, op);
         if (op == Ntype_op::Rem) {
@@ -92,14 +82,11 @@ TEST(CpropOpSharingProof, MixedSignsAndNarrowObservation) {
           gu::set_sbits(n.create_driver_pin(0), 3);
         }
         if (op == Ntype_op::Get_mask) {
-          gu::connect_mask_operands(n,
-                                    ref->get_input_pin(name),
-                                    livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(7))).first,
+          gu::connect_mask_operands(n, ref->get_input_pin(name), livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(7))).first,
                                     livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(7))).second);
         } else {
           gu::setup_sink_pid(n, 0).connect_driver(ref->get_input_pin(name));
-          gu::setup_sink_pid(n, Ntype::sink_bank_count(op) == 1 || op == Ntype_op::Sum ? 0 : 1)
-              .connect_driver(constant(op == Ntype_op::EQ ? 15 : 3));
+          gu::setup_sink_pid(n, Ntype::sink_bank_count(op) == 1 || op == Ntype_op::Sum ? 0 : 1).connect_driver(constant(op == Ntype_op::EQ ? 15 : 3));
         }
         return n.create_driver_pin(0);
       };
@@ -119,8 +106,8 @@ TEST(CpropOpSharingProof, MixedSignsAndNarrowObservation) {
       }
       EXPECT_EQ(operators, 1);
       livehd::lec::Lec_options options;
-      options.cones     = "false";
-      options.work_budget   = 5;
+      options.cones = "false";
+      options.work_budget = 5;
       const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << '\n' << result.witness;
     }
@@ -131,8 +118,8 @@ TEST(CpropMuxTreeProof, TwoGroupSelectionAndExclusiveDefaults) {
   for (bool hotmux : {false, true}) {
     for (bool default_is_b : {false, true}) {
       hhds::GraphLibrary reference_library, implementation_library;
-      auto               io   = reference_library.create_io("select_tree");
-      int                port = 0;
+      auto io = reference_library.create_io("select_tree");
+      int port = 0;
       for (auto name : {"s", "c", "d", "e", "f", "a", "b"}) {
         io->add_input(name, ++port);
         io->set_bits(name, 8);
@@ -152,9 +139,9 @@ TEST(CpropMuxTreeProof, TwoGroupSelectionAndExclusiveDefaults) {
         n.create_sink_pin(2).connect_driver(t);
         return n.create_driver_pin(0);
       };
-      auto            a = ref->get_input_pin("a"), b = ref->get_input_pin("b");
-      auto            left  = mux(ref->get_input_pin("c"), a, b);
-      auto            right = mux(ref->get_input_pin("d"), a, b);
+      auto a = ref->get_input_pin("a"), b = ref->get_input_pin("b");
+      auto left = mux(ref->get_input_pin("c"), a, b);
+      auto right = mux(ref->get_input_pin("d"), a, b);
       hhds::Pin_class output;
       if (hotmux) {
         auto n = gu::create_typed_node(*ref, Ntype_op::Hotmux);
@@ -187,9 +174,9 @@ TEST(CpropMuxTreeProof, TwoGroupSelectionAndExclusiveDefaults) {
       }
       EXPECT_EQ(muxes, !hotmux && default_is_b ? 3 : 2);
       livehd::lec::Lec_options options;
-      options.cones   = "false";
+      options.cones = "false";
       options.work_budget = 5;
-      auto result     = livehd::lec::prove_equal(ref.get(), impl.get(), options);
+      auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << '\n' << result.witness;
     }
   }
@@ -202,7 +189,7 @@ TEST(CpropMuxTreeProof, TwoGroupSelectionAndExclusiveDefaults) {
 // its own slice and no Hotmux is wider than the result.
 TEST(CpropHotmuxOpSharing, NarrowingSliceIsNotLiftedAboveTheHotmux) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("hotmux_slice");
+  auto io = library.create_io("hotmux_slice");
   io->add_input("s", 1);
   io->set_bits("s", 2);
   io->add_input("a", 2);
@@ -244,7 +231,7 @@ TEST(CpropHotmuxOpSharingProof, GroupsPreserveExplicitAndImplicitDefaults) {
     for (int default_kind = 0; default_kind < 3; ++default_kind) {
       SCOPED_TRACE(std::string{Ntype::get_name(op)} + " default=" + std::to_string(default_kind));
       hhds::GraphLibrary reference_library, implementation_library;
-      auto               io = reference_library.create_io("hotmux_opshare");
+      auto io = reference_library.create_io("hotmux_opshare");
       for (const auto& [name, pid] : {
                std::pair{"s", 1},
                {"a", 2},
@@ -261,7 +248,7 @@ TEST(CpropHotmuxOpSharingProof, GroupsPreserveExplicitAndImplicitDefaults) {
       for (auto name : {"s", "a", "b"}) {
         gu::set_sbits(ref->get_input_pin(name), 8);
       }
-      const auto constant   = [&](int n) { return gu::create_const(*ref, *Dlop::create_integer(n)); };
+      const auto constant = [&](int n) { return gu::create_const(*ref, *Dlop::create_integer(n)); };
       const auto expression = [&](const char* input, int operand) {
         auto n = gu::create_typed_node(*ref, op);
         gu::setup_sink_pid(n, 0).connect_driver(ref->get_input_pin(input));
@@ -294,8 +281,8 @@ TEST(CpropHotmuxOpSharingProof, GroupsPreserveExplicitAndImplicitDefaults) {
       }
       EXPECT_EQ(operators, 1);
       livehd::lec::Lec_options options;
-      options.cones     = "false";
-      options.work_budget   = 5;
+      options.cones = "false";
+      options.work_budget = 5;
       const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << '\n' << result.witness;
     }

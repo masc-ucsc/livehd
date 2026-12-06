@@ -10,7 +10,7 @@
 namespace livehd::graph_util {
 
 struct Io_port_clash {
-  hhds::Port_id    id;
+  hhds::Port_id id;
   std::string_view first, second;
 };
 

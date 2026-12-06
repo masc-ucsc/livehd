@@ -21,7 +21,7 @@ uint32_t state(Xag_region& r, std::string name, Xsignal d, char init) {
 
 std::vector<bool> evaluate(const Xag_region& r, uint32_t assignment) {
   std::vector<bool> values(r.graph.size());
-  const auto        read = [&](Xsignal s) { return values[s.id] != s.inverted; };
+  const auto read = [&](Xsignal s) { return values[s.id] != s.inverted; };
   for (Id i = 1; i < r.graph.size(); ++i) {
     const auto& n = r.graph.node(i);
     switch (n.kind) {
@@ -42,7 +42,7 @@ std::vector<bool> evaluate(const Xag_region& r, uint32_t assignment) {
 }
 
 void check_expansion(const Xag_region& source, const Endpoint_netlist& n) {
-  Budget     work{100000000};
+  Budget work{100000000};
   const auto expanded = expand_endpoint_netlist(n, work);
   ASSERT_EQ(expanded.status, Status::feasible) << expanded.reason;
   ASSERT_EQ(expanded.state.size(), source.state.size());
@@ -74,8 +74,8 @@ void check_expansion(const Xag_region& source, const Endpoint_netlist& n) {
 // original endpoint has an ordinary register after its DominoLatch owner.
 Endpoint_netlist shared_netlist() {
   Endpoint_netlist n;
-  const auto       a = n.native.input("a"), b = n.native.input("b"), c = n.native.input("c"), d = n.native.input("d");
-  n.inputs      = {a, b, c, d};
+  const auto a = n.native.input("a"), b = n.native.input("b"), c = n.native.input("c"), d = n.native.input("d");
+  n.inputs = {a, b, c, d};
   const auto ab = n.native.land(a, b);
   const auto r0 = n.native.input("pipe.r0"), r1 = n.native.input("pipe.r1");
   n.state = {
@@ -90,17 +90,17 @@ Endpoint_netlist shared_netlist() {
   };
   const auto append = [&](Endpoint_kind kind, uint32_t state_index, std::vector<Endpoint_ref> inputs, bool parallel) {
     Frozen_cell cell;
-    cell.kind          = kind;
-    cell.state         = state_index;
-    cell.phase         = kind == Endpoint_kind::Domino ? 1 : 2;
-    cell.name          = kind == Endpoint_kind::Domino ? "" : n.state[state_index].name;
-    cell.inputs        = std::move(inputs);
+    cell.kind = kind;
+    cell.state = state_index;
+    cell.phase = kind == Endpoint_kind::Domino ? 1 : 2;
+    cell.name = kind == Endpoint_kind::Domino ? "" : n.state[state_index].name;
+    cell.inputs = std::move(inputs);
     cell.formula.nodes = {
         {Gate_formula::Kind::literal, 0, 0, 0, false},
         {Gate_formula::Kind::literal, 0, 0, 1, false},
         {parallel ? Gate_formula::Kind::parallel : Gate_formula::Kind::series, 0, 1}
     };
-    cell.metrics  = *cell.formula.metrics();
+    cell.metrics = *cell.formula.metrics();
     cell.function = Truth_table(2);
     for (uint32_t x = 0; x < 4; ++x) {
       cell.function.set(x, parallel ? bool(x & 1) || bool(x & 2) : (x & 3) == 3);
@@ -113,22 +113,19 @@ Endpoint_netlist shared_netlist() {
     n.cells.push_back(std::move(cell));
   };
   using Space = Endpoint_ref::Space;
-  append(Endpoint_kind::Domino,
-         0,
+  append(Endpoint_kind::Domino, 0,
          {
              {Space::native, a.id},
              {Space::native, b.id}
   },
          false);
-  append(Endpoint_kind::DominoLatch,
-         0,
+  append(Endpoint_kind::DominoLatch, 0,
          {
              {  Space::cell,    0},
              {Space::native, c.id}
   },
          true);
-  append(Endpoint_kind::DominoLatch,
-         1,
+  append(Endpoint_kind::DominoLatch, 1,
          {
              {Space::cell, 0, true},
              {Space::native, d.id}
@@ -142,20 +139,20 @@ TEST(EndpointNetlist, FreezeSelectedOneAndTwoPhaseNetworksPreservesBehaviorAndSt
   for (uint32_t phases : {1U, 2U}) {
     Xag_region source;
     const auto a = input(source, "a"), b = input(source, "b"), c = input(source, "c"), d = input(source, "d");
-    const auto root     = source.graph.land(source.graph.land(a, b), source.graph.land(c, d));
-    const auto chosen   = state(source, "pipe.r[0]", root, '1');
+    const auto root = source.graph.land(source.graph.land(a, b), source.graph.land(c, d));
+    const auto chosen = state(source, "pipe.r[0]", root, '1');
     const auto ordinary = state(source, "negative_edge", ~a, '0');
-    source.outputs      = {
+    source.outputs = {
         {       "q",   source.state[chosen].q},
         {      "nq",  ~source.state[chosen].q},
         {"ordinary", source.state[ordinary].q}
     };
     source.status = Status::feasible;
     Logical_options options;
-    options.endpoint.clock_phases    = phases;
-    options.endpoint.gates           = {2, 2, 2};
+    options.endpoint.clock_phases = phases;
+    options.endpoint.gates = {2, 2, 2};
     options.endpoint.cost.static_and = 20;
-    Budget     work{100000000};
+    Budget work{100000000};
     const auto selected = synthesize_logical_region(source, std::array{chosen}, options, work);
     ASSERT_TRUE(selected.region) << selected.reason;
     const auto frozen = freeze_endpoint_netlist(*selected.region, options, work, std::array{0U, 1U});
@@ -173,8 +170,8 @@ TEST(EndpointNetlist, FreezeSelectedOneAndTwoPhaseNetworksPreservesBehaviorAndSt
 TEST(EndpointNetlist, SharedPhaseOneSupportsMixedRailsWithoutExtraStateOrInverters) {
   const auto n = shared_netlist();
   Xag_region source;
-  source.graph   = n.native;
-  source.inputs  = n.inputs;
+  source.graph = n.native;
+  source.inputs = n.inputs;
   source.outputs = n.outputs;
   for (const auto& s : n.state) {
     source.state.push_back({s.name, s.init, s.q, s.reference_d});
@@ -189,23 +186,23 @@ TEST(EndpointNetlist, PairSelectionAndFreezingChargeSharedFirstPhaseOnce) {
   Xag_region source;
   const auto a = input(source, "a"), b = input(source, "b"), c = input(source, "c"), d = input(source, "d");
   const auto shared = source.graph.land(a, b);
-  const auto s0     = state(source, "left", source.graph.lor(shared, c), '0');
-  const auto s1     = state(source, "right", source.graph.land(shared, d), '1');
-  source.outputs    = {
+  const auto s0 = state(source, "left", source.graph.lor(shared, c), '0');
+  const auto s1 = state(source, "right", source.graph.land(shared, d), '1');
+  source.outputs = {
       { "left", source.state[s0].q},
       {"right", source.state[s1].q}
   };
   source.status = Status::feasible;
   Logical_options options;
-  options.endpoint.gates           = {2, 2, 2};
+  options.endpoint.gates = {2, 2, 2};
   options.endpoint.cost.static_and = 20;
   for (bool outside : {false, true}) {
     if (outside) {
       source.outputs.push_back({"static_reader", ~shared});
     }
-    Budget           work{100000000};
+    Budget work{100000000};
     const std::array domains{7U, 7U};
-    const auto       selected = synthesize_logical_region(source, std::array{s0, s1}, options, work, domains);
+    const auto selected = synthesize_logical_region(source, std::array{s0, s1}, options, work, domains);
     ASSERT_TRUE(selected.region) << selected.reason;
     ASSERT_EQ(selected.region->endpoints.size(), 2U);
     for (const auto& endpoint : selected.region->endpoints) {
@@ -224,26 +221,26 @@ TEST(EndpointNetlist, PairSelectionAndFreezingChargeSharedFirstPhaseOnce) {
 }
 
 TEST(EndpointNetlist, FreezingMergesOppositeOutputPolaritiesThroughFreeRails) {
-  const auto     original = shared_netlist();
+  const auto original = shared_netlist();
   Logical_region region;
-  region.logic.graph   = original.native;
-  region.logic.inputs  = original.inputs;
+  region.logic.graph = original.native;
+  region.logic.inputs = original.inputs;
   region.logic.outputs = original.outputs;
-  region.logic.status  = Status::feasible;
-  region.cost          = original.estimated_cost;
+  region.logic.status = Status::feasible;
+  region.cost = original.estimated_cost;
   for (uint32_t i = 0; i < original.state.size(); ++i) {
     const auto& s = original.state[i];
     region.logic.state.push_back({s.name, s.init, s.q, s.reference_d});
     Logical_endpoint endpoint;
     endpoint.state_index = i;
-    endpoint.name        = s.name;
+    endpoint.name = s.name;
     for (size_t j : {size_t{0}, size_t{i + 1}}) {
-      const auto&  source = original.cells[j];
+      const auto& source = original.cells[j];
       Logical_cell cell;
       cell.formula = source.formula;
       cell.metrics = source.metrics;
-      cell.phase   = source.phase;
-      cell.latch   = j != 0;
+      cell.phase = source.phase;
+      cell.latch = j != 0;
       for (const auto& input : source.inputs) {
         cell.inputs.push_back(input.space == Endpoint_ref::Space::native ? Xsignal{input.index, input.inverted} : Xsignal{});
         cell.producers.push_back(input.space == Endpoint_ref::Space::native ? -1 : 0);
@@ -257,7 +254,7 @@ TEST(EndpointNetlist, FreezingMergesOppositeOutputPolaritiesThroughFreeRails) {
     }
     region.endpoints.push_back(std::move(endpoint));
   }
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto frozen = freeze_endpoint_netlist(region, {}, work, std::array{7U, 7U});
   ASSERT_TRUE(frozen.netlist) << frozen.reason;
   ASSERT_EQ(frozen.netlist->cells.size(), 3U);
@@ -288,7 +285,7 @@ TEST(EndpointNetlist, FreezingMergesOppositeOutputPolaritiesThroughFreeRails) {
   }
   region.cost = original.estimated_cost;
   for (uint64_t limit : {0U, 20U, 50U, 100U}) {
-    Budget     limited{limit};
+    Budget limited{limit};
     const auto refused = freeze_endpoint_netlist(region, {}, limited, std::array{7U, 7U});
     EXPECT_EQ(refused.status, Status::search_exhausted);
     EXPECT_FALSE(refused.netlist);
@@ -296,7 +293,7 @@ TEST(EndpointNetlist, FreezingMergesOppositeOutputPolaritiesThroughFreeRails) {
 }
 
 TEST(EndpointNetlist, MultiwordExactFunctionsRetainBothInputRailsAndOutputPolarity) {
-  Xag_region           source;
+  Xag_region source;
   std::vector<Xsignal> inputs;
   for (uint32_t i = 0; i < 8; ++i) {
     inputs.push_back(input(source, "x" + std::to_string(i)));
@@ -308,11 +305,11 @@ TEST(EndpointNetlist, MultiwordExactFunctionsRetainBothInputRailsAndOutputPolari
   const auto si = state(source, "r", ~d, 'x');
   source.status = Status::feasible;
   Logical_options options;
-  options.endpoint.clock_phases    = 1;
-  options.endpoint.gates           = {8, 8, 10};
+  options.endpoint.clock_phases = 1;
+  options.endpoint.gates = {8, 8, 10};
   options.endpoint.cost.static_and = 20;
   options.endpoint.cost.static_xor = 20;
-  Budget     work{100000000};
+  Budget work{100000000};
   const auto selected = synthesize_logical_region(source, std::array{si}, options, work);
   ASSERT_TRUE(selected.region) << selected.reason;
   const auto frozen = freeze_endpoint_netlist(*selected.region, options, work);
@@ -324,11 +321,11 @@ TEST(EndpointNetlist, MultiwordExactFunctionsRetainBothInputRailsAndOutputPolari
   EXPECT_NE(cell.metrics.positive & cell.metrics.negative, 0U);
   check_expansion(source, *frozen.netlist);
   // The output port polarity is part of both the truth table and canonical D.
-  auto opposite                             = *frozen.netlist;
+  auto opposite = *frozen.netlist;
   opposite.cells[0].formula.output_inverted = !opposite.cells[0].formula.output_inverted;
-  opposite.cells[0].function                = opposite.cells[0].function.complement();
-  opposite.state[0].reference_d             = ~opposite.state[0].reference_d;
-  source.state[0].d                         = ~source.state[0].d;
+  opposite.cells[0].function = opposite.cells[0].function.complement();
+  opposite.state[0].reference_d = ~opposite.state[0].reference_d;
+  source.state[0].d = ~source.state[0].d;
   check_expansion(source, opposite);
 }
 
@@ -359,15 +356,15 @@ TEST(EndpointNetlist, RejectsCorruptedFunctionsRailsPhasesDomainsAndOwnershipAto
       [](auto& n) { n.clock_phases = 1; },
       [](auto& n) { ++n.estimated_cost.domino; },
       [](auto& n) {
-        n.cells[1].inputs[0].index   = 2;  // forward reference
+        n.cells[1].inputs[0].index = 2;  // forward reference
         n.cells[1].rails[0].producer = n.cells[1].inputs[0];
       },
       [](auto& n) {
-        n.cells[2].inputs[0].index   = 1;  // latch/same-phase dependency
+        n.cells[2].inputs[0].index = 1;  // latch/same-phase dependency
         n.cells[2].rails[0].producer = n.cells[2].inputs[0];
       },
       [](auto& n) {
-        n.cells[0].inputs[0].index   = n.native.size();
+        n.cells[0].inputs[0].index = n.native.size();
         n.cells[0].rails[0].producer = n.cells[0].inputs[0];
       },
       [](auto& n) { n.cells.push_back(n.cells[0]); },
@@ -376,7 +373,7 @@ TEST(EndpointNetlist, RejectsCorruptedFunctionsRailsPhasesDomainsAndOwnershipAto
     SCOPED_TRACE(i);
     auto n = shared_netlist();
     corruptions[i](n);
-    Budget     work{1000000};
+    Budget work{1000000};
     const auto result = expand_endpoint_netlist(n, work);
     EXPECT_EQ(result.status, Status::invalid) << result.reason;
     EXPECT_TRUE(result.state.empty());
@@ -387,28 +384,27 @@ TEST(EndpointNetlist, RejectsCorruptedFunctionsRailsPhasesDomainsAndOwnershipAto
 }
 
 TEST(EndpointNetlist, ConstantsIdentitySignedInputsAndOutputOnlyResidual) {
-  Xag_region       source;
-  const auto       a = input(source, "a"), b = input(source, "b");
-  const std::array eligible{state(source, "zero", source.graph.constant(false), '0'),
-                            state(source, "one", source.graph.constant(true), '1'),
+  Xag_region source;
+  const auto a = input(source, "a"), b = input(source, "b");
+  const std::array eligible{state(source, "zero", source.graph.constant(false), '0'), state(source, "one", source.graph.constant(true), '1'),
                             state(source, "inverted", ~a, 'x')};
   source.outputs = {
       {"residual", source.graph.lxor(a, b)}
   };
   source.status = Status::feasible;
-  Budget     work{100000000};
+  Budget work{100000000};
   const auto selected = synthesize_logical_region(source, eligible, {}, work);
   ASSERT_TRUE(selected.region) << selected.reason;
   const auto frozen = freeze_endpoint_netlist(*selected.region, {}, work);
   ASSERT_TRUE(frozen.netlist) << frozen.reason;
   check_expansion(source, *frozen.netlist);
   // Rebuild a source inventory without the discarded state sources.
-  source       = {};
+  source = {};
   const auto x = input(source, "x"), y = input(source, "y");
   source.outputs = {
       {"xor", source.graph.lxor(x, y)}
   };
-  source.status          = Status::feasible;
+  source.status = Status::feasible;
   const auto output_only = synthesize_logical_region(source, {}, {}, work);
   ASSERT_TRUE(output_only.region);
   const auto output_frozen = freeze_endpoint_netlist(*output_only.region, {}, work);
@@ -419,15 +415,15 @@ TEST(EndpointNetlist, ConstantsIdentitySignedInputsAndOutputOnlyResidual) {
 
 TEST(EndpointNetlist, RefusesWorkAndStorageLimitsWithoutPartialPublication) {
   const auto n = shared_netlist();
-  Budget     none{0};
+  Budget none{0};
   EXPECT_EQ(expand_endpoint_netlist(n, none).status, Status::search_exhausted);
   Budget work{1000000};
   EXPECT_EQ(expand_endpoint_netlist(n, work, 2).status, Status::search_exhausted);
   EXPECT_EQ(expand_endpoint_netlist(n, work, 2000000, 2).status, Status::search_exhausted);
   Xag_region source;
-  const auto a        = input(source, "a");
-  const auto si       = state(source, "r", a, 'x');
-  source.status       = Status::feasible;
+  const auto a = input(source, "a");
+  const auto si = state(source, "r", a, 'x');
+  source.status = Status::feasible;
   const auto selected = synthesize_logical_region(source, std::array{si}, {}, work);
   ASSERT_TRUE(selected.region);
   const auto frozen = freeze_endpoint_netlist(*selected.region, {}, none);

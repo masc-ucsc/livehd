@@ -9,17 +9,9 @@ namespace livehd::lec {
 const std::vector<Solver_profile>& solver_profiles() {
   static const std::vector<Solver_profile> profiles = {
       {"internal", {}, false, false, false, true},
-      {"lazy",
-       {{"bv-solver", "bitblast"},
-        {"bitblast", "lazy"},
-        {"bv-sat-solver", "cadical"},
-        {"bv-abstraction", "true"},
-        {"bv-abstraction-size", "8"}}},
+      {"lazy", {{"bv-solver", "bitblast"}, {"bitblast", "lazy"}, {"bv-sat-solver", "cadical"}, {"bv-abstraction", "true"}, {"bv-abstraction-size", "8"}}},
       {"eager-kissat", {{"bv-solver", "bitblast"}, {"bitblast", "eager"}, {"bv-sat-solver", "kissat"}}, false, true, true, false},
-      {"eager-cms",
-       {{"bv-solver", "bitblast"}, {"bitblast", "eager"}, {"bv-sat-solver", "cryptominisat"}},
-       false, true,
-       true, false},
+      {"eager-cms", {{"bv-solver", "bitblast"}, {"bitblast", "eager"}, {"bv-sat-solver", "cryptominisat"}}, false, true, true, false},
       {"intblast", {{"bv-solver", "bitblast"}, {"bitblast", "lazy"}, {"solve-bv-as-int", "iand"}}},
       {"witness", {{"produce-models", "true"}}},
       {"verify", {}, true, false, false, true},
@@ -68,8 +60,7 @@ std::vector<Solver_arm> parse_portfolio(std::string_view text) {
   return arms;
 }
 bool profile_eligible(const Solver_profile& p, const Solver_query_ctx& c) {
-  return !(p.needs_models_off && c.witness) && !(p.pure_bv_only && (c.has_mem || c.has_boxes || c.int_blast))
-         && (p.arrays_ok || !c.has_mem);
+  return !(p.needs_models_off && c.witness) && !(p.pure_bv_only && (c.has_mem || c.has_boxes || c.int_blast)) && (p.arrays_ok || !c.has_mem);
 }
 void configure_solver(cvc5::Solver& solver, const Solver_profile& p, const Solver_query_ctx& c) {
 #ifndef LIVEHD_CVC5_SOURCE_BUILD

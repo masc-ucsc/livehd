@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <memory>
@@ -16,29 +16,29 @@ namespace livehd::lnast_llvm {
 
 struct Sim_request {
   std::vector<std::shared_ptr<hhds::Graph>> graphs;  // the compiled design (never modified: lowered from a private copy)
-  std::string                               top;     // full graph name of the DUT root, or empty: see `duts`
+  std::string top;                                   // full graph name of the DUT root, or empty: see `duts`
   // Names the testbench imports (`import("lg:Top")` -> "Top"). Not empty: only the un-instantiated
   // definitions one of them names are simulated; a library usually also holds definitions nothing
   // instantiates any more (inlined or specialized away), and those need no simulator.
-  std::vector<std::string>                  duts;
-  std::string                               odir;    // the simulator directory (`<workdir>/sim`)
-  std::string                               passes;  // LNAST stream passes (pass.lg2lnast.passes)
-  bool                                      dump_bitcode = false;
-  bool                                      incremental  = true;
-  bool                                      unknown_zero = false;  // sim.unknown_zero: `?` bits are 0, else drawn once per run
-  std::string                               dirty        = "auto";  // sim.tune.dirty: on | off | auto (activity gating of the kernels)
-  std::string                               region       = "auto";  // sim.tune.region: off | on | auto (3f-fluid TG2)
-  std::vector<std::string>                  observed_cells;  // paths relative to each DUT
-  bool                                      prune_dead   = false;   // drop registers no output can see (nothing observes internal state)
+  std::vector<std::string> duts;
+  std::string odir;    // the simulator directory (`<workdir>/sim`)
+  std::string passes;  // LNAST stream passes (pass.lg2lnast.passes)
+  bool dump_bitcode = false;
+  bool incremental = true;
+  bool unknown_zero = false;                // sim.unknown_zero: `?` bits are 0, else drawn once per run
+  std::string dirty = "auto";               // sim.tune.dirty: on | off | auto (activity gating of the kernels)
+  std::string region = "auto";              // sim.tune.region: off | on | auto (3f-fluid TG2)
+  std::vector<std::string> observed_cells;  // paths relative to each DUT
+  bool prune_dead = false;                  // drop registers no output can see (nothing observes internal state)
 };
 
 struct Sim_emitted {
-  bool                     ok = false;
-  std::string              why;    // ok == false: what the flow does not cover (first reason)
-  std::vector<sim::Dut>     duts;   // native DUT descriptors written (`<stem>.dut.json`)
-  size_t                   words        = 0;
-  size_t                   instructions = 0;
-  size_t                   invalid_checks = 0;  // 3f-fluid C: residual invalid-read checks the kernels evaluate
+  bool ok = false;
+  std::string why;             // ok == false: what the flow does not cover (first reason)
+  std::vector<sim::Dut> duts;  // native DUT descriptors written (`<stem>.dut.json`)
+  size_t words = 0;
+  size_t instructions = 0;
+  size_t invalid_checks = 0;  // 3f-fluid C: residual invalid-read checks the kernels evaluate
 };
 
 Sim_emitted emit_sim(const Sim_request& request);

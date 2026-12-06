@@ -36,7 +36,7 @@ namespace {
 // y = (a & b) | c, built in library `dir` under module `mod`.
 std::shared_ptr<hhds::Graph> build_and_or(const std::string& dir, const std::string& mod) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io(mod);
+  auto gio = lib.create_io(mod);
   gio->add_input("a", 1);
   gio->add_input("b", 1);
   gio->add_input("c", 1);
@@ -56,7 +56,7 @@ std::shared_ptr<hhds::Graph> build_and_or(const std::string& dir, const std::str
 
 std::shared_ptr<hhds::Graph> build_feedback(const std::string& dir, bool swap_op = false, bool swap_data = false) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("feedback");
+  auto gio = lib.create_io("feedback");
   gio->add_input("sel", 0);
   gio->add_input("d", 1);
   gio->add_output("y", 1);
@@ -73,7 +73,7 @@ std::shared_ptr<hhds::Graph> build_feedback(const std::string& dir, bool swap_op
 
 std::shared_ptr<hhds::Graph> build_ambiguous_state_cuts(const std::string& dir, bool changed = false) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("ambiguous_state");
+  auto gio = lib.create_io("ambiguous_state");
   gio->add_input("d", 0);
   gio->add_output("q", 1);
   auto g = gio->create_graph();
@@ -113,18 +113,17 @@ std::shared_ptr<hhds::Graph> build_compact_loop(const std::string& dir, uint64_t
   top_io->set_bits("y", 9);
   top_io->set_unsign("x", true);
   top_io->set_unsign("y", true);
-  auto top  = top_io->create_graph();
+  auto top = top_io->create_graph();
   auto loop = create_typed_node(*top, Ntype_op::Sub);
   loop.set_name("loop_site");
-  loop.set_subnode(body_io,
-                   hhds::Subnode_loop{
-                       .first              = 0,
-                       .step               = 1,
-                       .count              = count,
-                       .index_input        = std::nullopt,
-                       .activation_input   = std::nullopt,
-                       .next_active_output = std::nullopt,
-                   });
+  loop.set_subnode(body_io, hhds::Subnode_loop{
+                                .first = 0,
+                                .step = 1,
+                                .count = count,
+                                .index_input = std::nullopt,
+                                .activation_input = std::nullopt,
+                                .next_active_output = std::nullopt,
+                            });
   top->get_input_pin("x").connect_sink(setup_sink_pid(loop, 0));
   auto out = loop.create_driver_pin(1);
   livehd::graph_util::set_bits(out, 9);
@@ -136,10 +135,9 @@ std::shared_ptr<hhds::Graph> build_compact_loop(const std::string& dir, uint64_t
 
 // y = ~x, optionally with a Get_mask boundary between x and Not. `mask ==
 // nullopt` is the direct form.
-std::shared_ptr<hhds::Graph> build_mask_boundary(const std::string& dir, std::optional<std::pair<int, int>> range,
-                                                 int mask_bits = 8) {
+std::shared_ptr<hhds::Graph> build_mask_boundary(const std::string& dir, std::optional<std::pair<int, int>> range, int mask_bits = 8) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("mask_boundary");
+  auto gio = lib.create_io("mask_boundary");
   gio->add_input("x", 0);
   gio->add_output("y", 1);
   gio->set_bits("x", 8);
@@ -165,14 +163,13 @@ std::shared_ptr<hhds::Graph> build_mask_boundary(const std::string& dir, std::op
 
 std::shared_ptr<hhds::Graph> build_memory_kind(const std::string& dir, int64_t type) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("memory_kind");
+  auto gio = lib.create_io("memory_kind");
   gio->add_output("q", 0);
   gio->set_bits("q", 8);
-  auto g   = gio->create_graph();
+  auto g = gio->create_graph();
   auto mem = create_typed_node(*g, Ntype_op::Memory);
   mem.set_name("m");
-  livehd::graph_util::create_const(*g, *Dlop::create_integer(type))
-      .connect_sink(livehd::graph_util::setup_sink_by_name(mem, "type"));
+  livehd::graph_util::create_const(*g, *Dlop::create_integer(type)).connect_sink(livehd::graph_util::setup_sink_by_name(mem, "type"));
   livehd::graph_util::create_const(*g, *Dlop::create_integer(8)).connect_sink(livehd::graph_util::setup_sink_by_name(mem, "bits"));
   livehd::graph_util::create_const(*g, *Dlop::create_integer(4)).connect_sink(livehd::graph_util::setup_sink_by_name(mem, "size"));
   auto q = mem.create_driver_pin(0);
@@ -267,14 +264,14 @@ TEST(Semdiff, StructuralIdenticalFastPath) {
 // structural_identical: a swapped operation (functionally different) is refused
 // even though the node COUNT matches.
 TEST(Semdiff, StructuralIdenticalOpSwap) {
-  auto  a   = build_and_or("lgdb_semdiff_so_a", "m");  // y = (a & b) | c
+  auto a = build_and_or("lgdb_semdiff_so_a", "m");  // y = (a & b) | c
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_semdiff_so_b");
-  auto  gio = lib.create_io("m");
+  auto gio = lib.create_io("m");
   gio->add_input("a", 1);
   gio->add_input("b", 1);
   gio->add_input("c", 1);
   gio->add_output("y", 1);
-  auto b    = gio->create_graph();
+  auto b = gio->create_graph();
   auto a_or = create_typed_node(*b, Ntype_op::Or);  // swapped: y = (a | b) & c
   b->get_input_pin("a").connect_sink(setup_sink_pid(a_or, 0));
   b->get_input_pin("b").connect_sink(setup_sink_pid(a_or, 0));
@@ -296,8 +293,8 @@ TEST(Semdiff, StructuralIdenticalResolvesCombinationalFeedback) {
 }
 
 TEST(Semdiff, SnapshotDigestChecksFeedbackWiringAcrossReload) {
-  const std::string dir   = "lgdb_semdiff_snapshot";
-  auto              graph = build_feedback(dir);
+  const std::string dir = "lgdb_semdiff_snapshot";
+  auto graph = build_feedback(dir);
   EXPECT_FALSE(livehd::semdiff::canonical_digest(graph.get()).valid);
   const auto digest = livehd::semdiff::snapshot_digest(graph.get());
   ASSERT_TRUE(digest.valid);
@@ -306,7 +303,7 @@ TEST(Semdiff, SnapshotDigestChecksFeedbackWiringAcrossReload) {
   saved.load(dir);
   EXPECT_EQ(digest, livehd::semdiff::snapshot_digest(saved.get_graph(graph->get_gid()).get()));
 
-  auto       rewired = build_feedback(dir + "_rewired", false, true);
+  auto rewired = build_feedback(dir + "_rewired", false, true);
   const auto changed = livehd::semdiff::snapshot_digest(rewired.get());
   ASSERT_TRUE(changed.valid);
   EXPECT_NE(digest, changed);
@@ -326,8 +323,8 @@ TEST(Semdiff, ExactArtifactFallbackResolvesAmbiguousStateCuts) {
 
 TEST(Semdiff, IdentityGetMaskIsTransparent) {
   auto direct = build_mask_boundary("lgdb_semdiff_gm_direct", std::nullopt);
-  auto exact  = build_mask_boundary("lgdb_semdiff_gm_exact", std::pair{0, 8});
-  auto all    = build_mask_boundary("lgdb_semdiff_gm_all", std::pair{0, 8});
+  auto exact = build_mask_boundary("lgdb_semdiff_gm_exact", std::pair{0, 8});
+  auto all = build_mask_boundary("lgdb_semdiff_gm_all", std::pair{0, 8});
 
   EXPECT_TRUE(livehd::semdiff::structural_identical(direct.get(), exact.get()));
   EXPECT_TRUE(livehd::semdiff::structural_identical(direct.get(), all.get()));
@@ -343,7 +340,7 @@ TEST(Semdiff, NonIdentityGetMaskNeverDisappears) {
   auto direct = build_mask_boundary("lgdb_semdiff_gm_bad_direct", std::nullopt);
   auto narrow = build_mask_boundary("lgdb_semdiff_gm_narrow", std::pair{0, 7});
   auto offset = build_mask_boundary("lgdb_semdiff_gm_offset", std::pair{1, 8});  // bits [1,8): a slice, not a wrapper
-  auto wider  = build_mask_boundary("lgdb_semdiff_gm_wider", std::pair{0, 9});
+  auto wider = build_mask_boundary("lgdb_semdiff_gm_wider", std::pair{0, 9});
   auto fit_lo = build_mask_boundary("lgdb_semdiff_gm_fit_lo", std::pair{0, 8}, 7);
   auto fit_hi = build_mask_boundary("lgdb_semdiff_gm_fit_hi", std::pair{0, 8}, 9);
 
@@ -357,13 +354,13 @@ TEST(Semdiff, NonIdentityGetMaskNeverDisappears) {
 TEST(Semdiff, CombinationalArrayMemoryIsNotStateCorrespondence) {
   auto comb_a = build_memory_kind("lgdb_semdiff_mem_comb_a", 2);
   auto comb_b = build_memory_kind("lgdb_semdiff_mem_comb_b", 2);
-  auto seq_a  = build_memory_kind("lgdb_semdiff_mem_seq_a", 0);
-  auto seq_b  = build_memory_kind("lgdb_semdiff_mem_seq_b", 0);
+  auto seq_a = build_memory_kind("lgdb_semdiff_mem_seq_a", 0);
+  auto seq_b = build_memory_kind("lgdb_semdiff_mem_seq_b", 0);
 
   livehd::semdiff::Semdiff_options options;
   options.matching_names = true;
-  auto comb              = livehd::semdiff::structural_match(comb_a.get(), comb_b.get(), options);
-  auto seq               = livehd::semdiff::structural_match(seq_a.get(), seq_b.get(), options);
+  auto comb = livehd::semdiff::structural_match(comb_a.get(), comb_b.get(), options);
+  auto seq = livehd::semdiff::structural_match(seq_a.get(), seq_b.get(), options);
   EXPECT_EQ(0U, comb.state.a_total);
   EXPECT_EQ(0U, comb.state.b_total);
   EXPECT_EQ(1U, seq.state.a_total);
@@ -398,17 +395,17 @@ TEST(Semdiff, CombinationalMemoryContentsParticipateInIdentityAndDigest) {
 }
 
 TEST(Semdiff, MemoryToRegisterCoverageUsesEachSidesRepresentation) {
-  auto  ref  = build_memory_kind("lgdb_semdiff_mem_to_reg_ref", 0);
-  auto& lib  = livehd::Hhds_graph_library::instance("lgdb_semdiff_mem_to_reg_impl");
-  auto  impl = lib.create_io("memory_kind")->create_graph();
-  auto  flop = create_typed_node(*impl, Ntype_op::Flop);
+  auto ref = build_memory_kind("lgdb_semdiff_mem_to_reg_ref", 0);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_semdiff_mem_to_reg_impl");
+  auto impl = lib.create_io("memory_kind")->create_graph();
+  auto flop = create_typed_node(*impl, Ntype_op::Flop);
   flop.set_name("m");
   auto q = flop.create_driver_pin(0);
   livehd::graph_util::set_bits(q, 8);
   livehd::graph_util::set_pin_name(q, "m");
   livehd::semdiff::Semdiff_options options;
   options.matching_names = true;
-  const auto r           = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
+  const auto r = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
   EXPECT_EQ(1U, r.state.name_pairs);
   EXPECT_EQ(1U, r.state.a_paired);
   EXPECT_EQ(1U, r.state.b_paired);
@@ -455,7 +452,7 @@ TEST(Semdiff, DigestConstructionOrderIndependent) {
   auto a = build_and_or("lgdb_semdiff_do_a", "m");
 
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_semdiff_do_b");
-  auto  gio = lib.create_io("m");
+  auto gio = lib.create_io("m");
   gio->add_input("a", 1);
   gio->add_input("b", 1);
   gio->add_input("c", 1);
@@ -486,12 +483,12 @@ TEST(Semdiff, DigestSensitiveToWidthAndIoName) {
   livehd::graph_util::set_bits(wg->get_input_pin("a"), 2);  // widened input
 
   auto& ln = livehd::Hhds_graph_library::instance("lgdb_semdiff_dw_n");
-  auto  gn = ln.create_io("m");
+  auto gn = ln.create_io("m");
   gn->add_input("a", 1);
   gn->add_input("b", 2);
   gn->add_input("c", 3);
   gn->add_output("z", 4);  // renamed output (y -> z)
-  auto ng    = gn->create_graph();
+  auto ng = gn->create_graph();
   auto n_and = create_typed_node(*ng, Ntype_op::And);
   ng->get_input_pin("a").connect_sink(setup_sink_pid(n_and, 0));
   ng->get_input_pin("b").connect_sink(setup_sink_pid(n_and, 0));
@@ -514,10 +511,10 @@ TEST(Semdiff, DigestSensitiveToWidthAndIoName) {
 TEST(Semdiff, DigestAnonymousStateCellInvalid) {
   auto named = [&](const std::string& dir, bool name_it) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
+    auto gio = lib.create_io("m");
     gio->add_input("d", 1);
     gio->add_output("q", 1);
-    auto g    = gio->create_graph();
+    auto g = gio->create_graph();
     auto flop = create_typed_node(*g, Ntype_op::Flop);
     g->get_input_pin("d").connect_sink(setup_sink_pid(flop, 0));
     auto qpin = flop.create_driver_pin(0);
@@ -529,7 +526,7 @@ TEST(Semdiff, DigestAnonymousStateCellInvalid) {
   };
 
   auto dg_named = livehd::semdiff::canonical_digest(named("lgdb_semdiff_df_n", true).get());
-  auto dg_anon  = livehd::semdiff::canonical_digest(named("lgdb_semdiff_df_a", false).get());
+  auto dg_anon = livehd::semdiff::canonical_digest(named("lgdb_semdiff_df_a", false).get());
   EXPECT_TRUE(dg_named.valid);
   EXPECT_FALSE(dg_anon.valid);
 }
@@ -556,7 +553,7 @@ TEST(Semdiff, DigestHierarchicalMerkle) {
     pio->add_input("a", 1);
     pio->add_input("b", 1);
     pio->add_output("z", 1);
-    auto pg  = pio->create_graph();
+    auto pg = pio->create_graph();
     auto sub = create_typed_node(*pg, Ntype_op::Sub);
     sub.set_subnode(cio);
     pg->get_input_pin("a").connect_sink(setup_sink_pid(sub, 0));
@@ -567,12 +564,11 @@ TEST(Semdiff, DigestHierarchicalMerkle) {
       auto g = lib.get_graph(gid);
       return g ? g.get() : nullptr;
     };
-    return std::pair{livehd::semdiff::canonical_digest(pg.get(), resolve),
-                     livehd::semdiff::canonical_digest(pg.get())};  // no resolver: blackbox
+    return std::pair{livehd::semdiff::canonical_digest(pg.get(), resolve), livehd::semdiff::canonical_digest(pg.get())};  // no resolver: blackbox
   };
 
   auto [and_deep, and_bb] = build("lgdb_semdiff_hm_and", false);
-  auto [or_deep, or_bb]   = build("lgdb_semdiff_hm_or", true);
+  auto [or_deep, or_bb] = build("lgdb_semdiff_hm_or", true);
 
   EXPECT_TRUE(and_deep.valid && or_deep.valid && and_bb.valid && or_bb.valid);
   EXPECT_NE(and_deep, or_deep);  // Merkle: child edit changes the parent digest
@@ -602,7 +598,7 @@ TEST(Semdiff, DigestInterfaceModeIgnoresChildBody) {
     pio->add_input("a", 1);
     pio->add_input("b", 1);
     pio->add_output("z", 1);
-    auto pg  = pio->create_graph();
+    auto pg = pio->create_graph();
     auto sub = create_typed_node(*pg, Ntype_op::Sub);
     sub.set_subnode(cio);
     pg->get_input_pin("a").connect_sink(setup_sink_pid(sub, 0));
@@ -619,7 +615,7 @@ TEST(Semdiff, DigestInterfaceModeIgnoresChildBody) {
   };
 
   auto [and_if, and_mk, and_bb] = build("lgdb_semdiff_ifm_and", false);
-  auto [or_if, or_mk, or_bb]    = build("lgdb_semdiff_ifm_or", true);
+  auto [or_if, or_mk, or_bb] = build("lgdb_semdiff_ifm_or", true);
 
   EXPECT_TRUE(and_if.valid && or_if.valid);
   EXPECT_EQ(and_if, or_if);   // interface: child body invisible
@@ -632,7 +628,7 @@ TEST(Semdiff, DigestInterfaceModeIgnoresChildBody) {
 // in d -> [flop r0] -> Not -> [flop r1] -> out q, with per-side flop names.
 std::shared_ptr<hhds::Graph> build_pipe2(const std::string& dir, const std::string& n0, const std::string& n1) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("m");
+  auto gio = lib.create_io("m");
   gio->add_input("d", 1);
   gio->add_output("q", 1);
   auto g = gio->create_graph();
@@ -663,8 +659,8 @@ TEST(Semdiff, StatePairingRenamedPipeline) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
-  auto r           = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  o.state_pairing = true;
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
   EXPECT_EQ(2U, r.state.a_total);
   EXPECT_EQ(2U, r.state.b_total);
@@ -698,7 +694,7 @@ TEST(Semdiff, EscapedVerilogStateNameUsesCanonicalIdentity) {
 
   livehd::semdiff::Semdiff_options options;
   options.matching_names = true;
-  auto r                 = livehd::semdiff::structural_match(a.get(), b.get(), options);
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), options);
   EXPECT_EQ(2U, r.state.name_pairs);
   EXPECT_EQ(0U, r.state.full_pairs);
   EXPECT_EQ(0U, r.state.a_unpaired);
@@ -714,7 +710,7 @@ TEST(Semdiff, CgenMemoryStorageNamePairsWithItsSource) {
 
   livehd::semdiff::Semdiff_options options;
   options.matching_names = true;
-  auto r                 = livehd::semdiff::structural_match(a.get(), b.get(), options);
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), options);
   EXPECT_EQ(2U, r.state.name_pairs);
   EXPECT_EQ(0U, r.state.a_unpaired);
   EXPECT_EQ(0U, r.state.b_unpaired);
@@ -725,8 +721,8 @@ TEST(Semdiff, CgenMemoryStorageNamePairsWithItsSource) {
 // ordinary `region` level is a different name.
 TEST(Semdiff, TransparentInstanceComponentsNormalizeStateNames) {
   auto flat = build_pipe2("lgdb_semdiff_tr_flat", "foo.bar.x", "foo.bar.y");
-  auto tr   = build_pipe2("lgdb_semdiff_tr_tr", "foo.__flat___region.bar.x", "foo.__flat___region.bar.y");
-  auto ord  = build_pipe2("lgdb_semdiff_tr_ord", "foo.region.bar.x", "foo.region.bar.y");
+  auto tr = build_pipe2("lgdb_semdiff_tr_tr", "foo.__flat___region.bar.x", "foo.__flat___region.bar.y");
+  auto ord = build_pipe2("lgdb_semdiff_tr_ord", "foo.region.bar.x", "foo.region.bar.y");
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
@@ -740,10 +736,10 @@ TEST(Semdiff, TransparentInstanceComponentsNormalizeStateNames) {
 // `swap`). `n0`/`n1` name the instances ("" leaves one anonymous).
 std::shared_ptr<hhds::Graph> build_two_lanes(const std::string& dir, const std::string& n0, const std::string& n1, bool swap) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  cio = lib.create_io("lane");
+  auto cio = lib.create_io("lane");
   cio->add_input("a", 0);
   cio->add_output("s", 1);
-  auto cg  = cio->create_graph();
+  auto cg = cio->create_graph();
   auto inv = create_typed_node(*cg, Ntype_op::Not);
   cg->get_input_pin("a").connect_sink(setup_sink_pid(inv, 0));
   inv.create_driver_pin(0).connect_sink(cg->get_output_pin("s"));
@@ -752,7 +748,7 @@ std::shared_ptr<hhds::Graph> build_two_lanes(const std::string& dir, const std::
   pio->add_input("d0", 0);
   pio->add_input("d1", 1);
   pio->add_output("q", 2);
-  auto            pg = pio->create_graph();
+  auto pg = pio->create_graph();
   hhds::Pin_class s[2];
   for (int i = 0; i < 2; ++i) {
     auto sub = create_typed_node(*pg, Ntype_op::Sub);
@@ -777,15 +773,15 @@ std::shared_ptr<hhds::Graph> build_two_lanes(const std::string& dir, const std::
 TEST(Semdiff, TransparentSiblingInstancesKeepDistinctCutKeys) {
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.blackbox_subs  = true;
+  o.blackbox_subs = true;
 
-  auto a  = build_two_lanes("lgdb_semdiff_tsib_a", "__flat___a", "__flat___b", false);
+  auto a = build_two_lanes("lgdb_semdiff_tsib_a", "__flat___a", "__flat___b", false);
   auto a2 = build_two_lanes("lgdb_semdiff_tsib_a2", "__flat___a", "__flat___b", false);
-  auto b  = build_two_lanes("lgdb_semdiff_tsib_b", "__flat___a", "__flat___b", true);
+  auto b = build_two_lanes("lgdb_semdiff_tsib_b", "__flat___a", "__flat___b", true);
   EXPECT_TRUE(livehd::semdiff::structural_identical(a.get(), a2.get(), o));
   EXPECT_FALSE(livehd::semdiff::structural_identical(a.get(), b.get(), o));
 
-  auto anon  = build_two_lanes("lgdb_semdiff_tsib_anon", "", "", false);
+  auto anon = build_two_lanes("lgdb_semdiff_tsib_anon", "", "", false);
   auto anonb = build_two_lanes("lgdb_semdiff_tsib_anonb", "", "", true);
   EXPECT_FALSE(livehd::semdiff::structural_identical(anon.get(), anonb.get(), o));
   // ...but an UNCHANGED copy with two anonymous instances of one def (extracted
@@ -804,13 +800,13 @@ TEST(Semdiff, DigestBreaksLoopsThroughInstances) {
   using livehd::semdiff::Sub_fold;
   auto build = [](const std::string& dir, Ntype_op op, const std::string& inst) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  cio = lib.create_io("cell");
+    auto cio = lib.create_io("cell");
     cio->add_input("a", 1);
     cio->add_output("y", 2);  // bodyless: a Liberty leaf cell
     auto pio = lib.create_io("top");
     pio->add_input("d", 1);
     pio->add_output("q", 2);
-    auto pg  = pio->create_graph();
+    auto pg = pio->create_graph();
     auto sub = create_typed_node(*pg, Ntype_op::Sub);
     sub.set_subnode(cio);
     if (!inst.empty()) {
@@ -829,9 +825,9 @@ TEST(Semdiff, DigestBreaksLoopsThroughInstances) {
     livehd::semdiff::Digest_resolver none = [](hhds::Gid) -> hhds::Graph* { return nullptr; };
     return livehd::semdiff::canonical_digest(pg.get(), none, Sub_fold::merkle);
   };
-  const auto a  = build("lgdb_semdiff_loopi_a", Ntype_op::And, "u0");
+  const auto a = build("lgdb_semdiff_loopi_a", Ntype_op::And, "u0");
   const auto a2 = build("lgdb_semdiff_loopi_a2", Ntype_op::And, "u0");
-  const auto o  = build("lgdb_semdiff_loopi_o", Ntype_op::Or, "u0");
+  const auto o = build("lgdb_semdiff_loopi_o", Ntype_op::Or, "u0");
   const auto an = build("lgdb_semdiff_loopi_an", Ntype_op::And, "");
   EXPECT_TRUE(a.valid && a2.valid && o.valid && an.valid);
   EXPECT_EQ(a, a2);
@@ -846,14 +842,14 @@ TEST(Semdiff, DigestBreaksLoopsThroughInstances) {
 TEST(Semdiff, TraversalPairsUnseededSubsInLoops) {
   auto build = [](const std::string& dir, bool swap, Ntype_op op) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  cio = lib.create_io("cell");
+    auto cio = lib.create_io("cell");
     cio->add_input("a", 1);
     cio->add_output("y", 2);
     auto pio = lib.create_io("top");
     pio->add_input("d0", 0);
     pio->add_input("d1", 1);
     pio->add_output("q", 2);
-    auto             pg = pio->create_graph();
+    auto pg = pio->create_graph();
     hhds::Node_class sub[2], gate[2];
     for (int i = 0; i < 2; ++i) {
       sub[i] = create_typed_node(*pg, Ntype_op::Sub);
@@ -875,9 +871,9 @@ TEST(Semdiff, TraversalPairsUnseededSubsInLoops) {
   };
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.blackbox_subs  = true;
+  o.blackbox_subs = true;
 
-  auto a  = build("lgdb_semdiff_subloop_a", false, Ntype_op::And);
+  auto a = build("lgdb_semdiff_subloop_a", false, Ntype_op::And);
   auto a2 = build("lgdb_semdiff_subloop_a2", false, Ntype_op::And);
   auto op = build("lgdb_semdiff_subloop_op", false, Ntype_op::Or);
   EXPECT_TRUE(livehd::semdiff::structural_equivalent_traversal(a.get(), a2.get(), o));
@@ -890,13 +886,13 @@ TEST(Semdiff, TraversalPairsUnseededSubsInLoops) {
 TEST(Semdiff, TraversalPairsConstantOnlySubs) {
   auto build = [](const std::string& dir, uint32_t k1) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  cio = lib.create_io("cell");
+    auto cio = lib.create_io("cell");
     cio->add_input("a", 1);
     cio->add_output("y", 2);
     auto pio = lib.create_io("top");
     pio->add_input("d", 0);
     pio->add_output("q", 1);
-    auto pg  = pio->create_graph();
+    auto pg = pio->create_graph();
     auto sum = create_typed_node(*pg, Ntype_op::Sum);
     for (int i = 0; i < 3; ++i) {
       auto sub = create_typed_node(*pg, Ntype_op::Sub);
@@ -911,11 +907,11 @@ TEST(Semdiff, TraversalPairsConstantOnlySubs) {
   };
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.blackbox_subs  = true;
+  o.blackbox_subs = true;
 
-  auto a  = build("lgdb_semdiff_tie_a", 1);
+  auto a = build("lgdb_semdiff_tie_a", 1);
   auto a2 = build("lgdb_semdiff_tie_a2", 1);
-  auto b  = build("lgdb_semdiff_tie_b", 0);
+  auto b = build("lgdb_semdiff_tie_b", 0);
   EXPECT_TRUE(livehd::semdiff::structural_equivalent_traversal(a.get(), a2.get(), o));
   EXPECT_TRUE(livehd::semdiff::structural_identical(a.get(), a2.get(), o));
   EXPECT_FALSE(livehd::semdiff::structural_equivalent_traversal(a.get(), b.get(), o));
@@ -926,10 +922,10 @@ TEST(Semdiff, TraversalPairsConstantOnlySubs) {
 TEST(Semdiff, TraversalPairsDuplicateConstantGates) {
   auto build = [](const std::string& dir, uint32_t k) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  pio = lib.create_io("top");
+    auto pio = lib.create_io("top");
     pio->add_input("d", 0);
     pio->add_output("q", 1);
-    auto pg  = pio->create_graph();
+    auto pg = pio->create_graph();
     auto sum = create_typed_node(*pg, Ntype_op::Sum);
     for (int i = 0; i < 3; ++i) {
       auto gate = create_typed_node(*pg, Ntype_op::And);
@@ -944,9 +940,9 @@ TEST(Semdiff, TraversalPairsDuplicateConstantGates) {
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
 
-  auto a  = build("lgdb_semdiff_dupc_a", 3);
+  auto a = build("lgdb_semdiff_dupc_a", 3);
   auto a2 = build("lgdb_semdiff_dupc_a2", 3);
-  auto b  = build("lgdb_semdiff_dupc_b", 7);
+  auto b = build("lgdb_semdiff_dupc_b", 7);
   EXPECT_TRUE(livehd::semdiff::structural_equivalent_traversal(a.get(), a2.get(), o));
   EXPECT_FALSE(livehd::semdiff::structural_equivalent_traversal(a.get(), b.get(), o));
 }
@@ -954,11 +950,11 @@ TEST(Semdiff, TraversalPairsDuplicateConstantGates) {
 TEST(Semdiff, AggregateProvenanceLossKeepsPhysicalLeafIdentity) {
   auto make = [](const std::string& dir, bool keep_provenance) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
-    auto  g   = gio->create_graph();
+    auto gio = lib.create_io("m");
+    auto g = gio->create_graph();
     for (int lane = 0; lane < 4; ++lane) {
       const auto canonical = std::format("bank.e{}", lane);
-      auto       flop      = create_typed_node(*g, Ntype_op::Flop);
+      auto flop = create_typed_node(*g, Ntype_op::Flop);
       flop.set_name(keep_provenance ? canonical : std::format("`{}`", canonical));
       auto q = flop.create_driver_pin(0);
       livehd::graph_util::set_bits(q, 8);
@@ -975,12 +971,12 @@ TEST(Semdiff, AggregateProvenanceLossKeepsPhysicalLeafIdentity) {
     return g;
   };
 
-  auto ref  = make("lgdb_semdiff_aggregate_provenance_ref", true);
+  auto ref = make("lgdb_semdiff_aggregate_provenance_ref", true);
   auto impl = make("lgdb_semdiff_aggregate_provenance_impl", false);
 
   livehd::semdiff::Semdiff_options options;
   options.matching_names = true;
-  auto r                 = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
+  auto r = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
   EXPECT_EQ(1U, r.state.a_total);
   EXPECT_EQ(4U, r.state.b_total);
   EXPECT_EQ(1U, r.state.a_paired);
@@ -996,18 +992,18 @@ TEST(Semdiff, AggregateProvenanceLossKeepsPhysicalLeafIdentity) {
 TEST(Semdiff, SroaRegisterLeavesReaggregateForNamePairing) {
   auto make = [](const std::string& dir, bool split) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
-    auto  g   = gio->create_graph();
+    auto gio = lib.create_io("m");
+    auto g = gio->create_graph();
     if (!split) {
       auto flop = create_typed_node(*g, Ntype_op::Flop);
-      auto q    = flop.create_driver_pin(0);
+      auto q = flop.create_driver_pin(0);
       livehd::graph_util::set_bits(q, 32);
       livehd::graph_util::set_pin_name(q, "bank");
       return g;
     }
     for (int lane = 0; lane < 4; ++lane) {
       auto flop = create_typed_node(*g, Ntype_op::Flop);
-      auto q    = flop.create_driver_pin(0);
+      auto q = flop.create_driver_pin(0);
       livehd::graph_util::set_bits(q, 8);
       livehd::graph_util::set_pin_name(q, std::format("bank.e{}", lane));
       flop.attr(livehd::attrs::aggregate_origin).set("bank");
@@ -1020,12 +1016,12 @@ TEST(Semdiff, SroaRegisterLeavesReaggregateForNamePairing) {
     return g;
   };
 
-  auto ref  = make("lgdb_semdiff_sroa_ref", false);
+  auto ref = make("lgdb_semdiff_sroa_ref", false);
   auto impl = make("lgdb_semdiff_sroa_impl", true);
 
   livehd::semdiff::Semdiff_options options;
   options.matching_names = true;
-  auto r                 = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
+  auto r = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
   EXPECT_EQ(1U, r.state.a_total);
   EXPECT_EQ(1U, r.state.b_total);
   EXPECT_EQ(1U, r.state.name_pairs);
@@ -1041,17 +1037,17 @@ TEST(Semdiff, SroaRegisterLeavesReaggregateForNamePairing) {
 TEST(Semdiff, BusBitNamesReaggregateWithoutProvenance) {
   auto make = [](const std::string& dir, int wide_bits, const std::vector<std::string>& bit_names) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
-    auto  g   = gio->create_graph();
+    auto gio = lib.create_io("m");
+    auto g = gio->create_graph();
     if (wide_bits > 0) {
       auto flop = create_typed_node(*g, Ntype_op::Flop);
-      auto q    = flop.create_driver_pin(0);
+      auto q = flop.create_driver_pin(0);
       livehd::graph_util::set_bits(q, wide_bits);
       livehd::graph_util::set_pin_name(q, "bank");
     }
     for (const auto& nm : bit_names) {
       auto flop = create_typed_node(*g, Ntype_op::Flop);
-      auto q    = flop.create_driver_pin(0);
+      auto q = flop.create_driver_pin(0);
       livehd::graph_util::set_bits(q, 1);
       livehd::graph_util::set_pin_name(q, nm);
     }
@@ -1067,15 +1063,15 @@ TEST(Semdiff, BusBitNamesReaggregateWithoutProvenance) {
   auto run = [](hhds::Graph* ref, hhds::Graph* impl) {
     livehd::semdiff::Semdiff_options o;
     o.matching_names = true;
-    o.state_pairing  = true;
+    o.state_pairing = true;
     return livehd::semdiff::structural_match(ref, impl, o);
   };
 
   {  // standard names and the inlined-model spelling both regroup
     for (std::string_view suffix : {"", ".flop_16"}) {
-      auto ref  = make(std::format("lgdb_semdiff_busbit_ref{}", suffix.size()), 4, {});
+      auto ref = make(std::format("lgdb_semdiff_busbit_ref{}", suffix.size()), 4, {});
       auto impl = make(std::format("lgdb_semdiff_busbit_impl{}", suffix.size()), 0, bits(4, suffix));
-      auto r    = run(ref.get(), impl.get());
+      auto r = run(ref.get(), impl.get());
       EXPECT_EQ(1U, r.state.b_total) << suffix;
       EXPECT_EQ(1U, r.state.name_pairs) << suffix;
       EXPECT_EQ(0U, r.state.a_unpaired) << suffix;
@@ -1083,9 +1079,9 @@ TEST(Semdiff, BusBitNamesReaggregateWithoutProvenance) {
     }
   }
   {  // width-inconsistent: 3 bit cells against a 4-bit register stay unpaired
-    auto ref  = make("lgdb_semdiff_busbit_w_ref", 4, {});
+    auto ref = make("lgdb_semdiff_busbit_w_ref", 4, {});
     auto impl = make("lgdb_semdiff_busbit_w_impl", 0, bits(3, ""));
-    auto r    = run(ref.get(), impl.get());
+    auto r = run(ref.get(), impl.get());
     EXPECT_EQ(0U, r.state.name_pairs);
     EXPECT_EQ(1U, r.state.a_unpaired);
     EXPECT_EQ(3U, r.state.b_unpaired);
@@ -1093,9 +1089,9 @@ TEST(Semdiff, BusBitNamesReaggregateWithoutProvenance) {
   {  // ambiguous: bit 1 appears twice (two state elements in one bit's cell)
     auto names = bits(4, ".flop_16");
     names.push_back("bank[1].flop_17");
-    auto ref  = make("lgdb_semdiff_busbit_d_ref", 4, {});
+    auto ref = make("lgdb_semdiff_busbit_d_ref", 4, {});
     auto impl = make("lgdb_semdiff_busbit_d_impl", 0, names);
-    auto r    = run(ref.get(), impl.get());
+    auto r = run(ref.get(), impl.get());
     EXPECT_EQ(0U, r.state.name_pairs);
     EXPECT_EQ(1U, r.state.a_unpaired);
     EXPECT_EQ(5U, r.state.b_unpaired);
@@ -1103,16 +1099,16 @@ TEST(Semdiff, BusBitNamesReaggregateWithoutProvenance) {
   {  // a gap (bit 2 missing, bit 4 present) is no regroup either
     auto names = bits(5, "");
     names.erase(names.begin() + 2);
-    auto ref  = make("lgdb_semdiff_busbit_g_ref", 4, {});
+    auto ref = make("lgdb_semdiff_busbit_g_ref", 4, {});
     auto impl = make("lgdb_semdiff_busbit_g_impl", 0, names);
-    auto r    = run(ref.get(), impl.get());
+    auto r = run(ref.get(), impl.get());
     EXPECT_EQ(0U, r.state.name_pairs);
     EXPECT_EQ(4U, r.state.b_unpaired);
   }
   {  // per-bit names on BOTH sides keep their exact 1:1 pairs
-    auto ref  = make("lgdb_semdiff_busbit_s_ref", 0, bits(4, ""));
+    auto ref = make("lgdb_semdiff_busbit_s_ref", 0, bits(4, ""));
     auto impl = make("lgdb_semdiff_busbit_s_impl", 0, bits(4, ""));
-    auto r    = run(ref.get(), impl.get());
+    auto r = run(ref.get(), impl.get());
     EXPECT_EQ(4U, r.state.name_pairs);
     EXPECT_EQ(0U, r.state.b_unpaired);
   }
@@ -1120,21 +1116,21 @@ TEST(Semdiff, BusBitNamesReaggregateWithoutProvenance) {
      // behind cgen's `_cgen<N>` collision uniquifier
     int k = 0;
     for (const char* impl_name : {"bank.flop_16", "bank_cgen1.IQ"}) {
-      auto ref  = make(std::format("lgdb_semdiff_busbit_l_ref{}", k), 1, {});
+      auto ref = make(std::format("lgdb_semdiff_busbit_l_ref{}", k), 1, {});
       auto impl = make(std::format("lgdb_semdiff_busbit_l_impl{}", k++), 0, {impl_name});
-      auto r    = run(ref.get(), impl.get());
+      auto r = run(ref.get(), impl.get());
       EXPECT_EQ(1U, r.state.name_pairs) << impl_name;
       EXPECT_EQ(0U, r.state.b_unpaired) << impl_name;
     }
   }
   {  // ...but not two state elements under one owner, nor a wider register
-    auto ref  = make("lgdb_semdiff_busbit_l2_ref", 1, {});
+    auto ref = make("lgdb_semdiff_busbit_l2_ref", 1, {});
     auto impl = make("lgdb_semdiff_busbit_l2_impl", 0, {"bank.flop_16", "bank.flop_17"});
-    auto r    = run(ref.get(), impl.get());
+    auto r = run(ref.get(), impl.get());
     EXPECT_EQ(0U, r.state.name_pairs);
-    auto ref4  = make("lgdb_semdiff_busbit_l4_ref", 4, {});
+    auto ref4 = make("lgdb_semdiff_busbit_l4_ref", 4, {});
     auto impl4 = make("lgdb_semdiff_busbit_l4_impl", 0, {"bank.flop_16"});
-    auto r4    = run(ref4.get(), impl4.get());
+    auto r4 = run(ref4.get(), impl4.get());
     EXPECT_EQ(0U, r4.state.name_pairs);
   }
 }
@@ -1146,12 +1142,12 @@ TEST(Semdiff, BusBitNamesReaggregateWithoutProvenance) {
 std::shared_ptr<hhds::Graph> build_named_regs(const std::string& dir, const std::string& gname, const std::string& hname, bool swap,
                                               std::optional<int64_t> g_init = std::nullopt) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("t");
+  auto gio = lib.create_io("t");
   gio->add_input("a", 1);
   gio->add_input("b", 2);
   gio->add_output("q1", 3);
   gio->add_output("q2", 4);
-  auto g  = gio->create_graph();
+  auto g = gio->create_graph();
   auto mk = [&](const std::string& nm, const char* din, const char* out, std::optional<int64_t> init) {
     auto f = create_typed_node(*g, Ntype_op::Flop);
     f.set_name(nm);
@@ -1178,15 +1174,15 @@ std::shared_ptr<hhds::Graph> build_named_regs(const std::string& dir, const std:
 TEST(Semdiff, ReconstructedStateNameKeepsItsObligation) {
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  int k            = 0;
+  int k = 0;
   for (const auto& [gl, hl] : std::initializer_list<std::pair<const char*, const char*>>{
            {      "g.l",       "h.l"},
            {"g_cgen1.l", "h_cgen2.l"}
   }) {
     const auto dir = [&](std::string_view tag) { return std::format("lgdb_semdiff_recon_{}_{}", tag, k); };
-    auto       ref = build_named_regs(dir("ref"), "g", "h", false);
-    auto       ok  = build_named_regs(dir("ok"), gl, hl, false);
-    auto       sw  = build_named_regs(dir("sw"), gl, hl, true);
+    auto ref = build_named_regs(dir("ref"), "g", "h", false);
+    auto ok = build_named_regs(dir("ok"), gl, hl, false);
+    auto sw = build_named_regs(dir("sw"), gl, hl, true);
     ++k;
 
     auto rok = livehd::semdiff::structural_match(ref.get(), ok.get(), o);
@@ -1212,7 +1208,7 @@ TEST(Semdiff, ReconstructedStateNameKeepsItsObligation) {
 
   // Same structure, same names, only the reset constant differs.
   auto ref0 = build_named_regs("lgdb_semdiff_recon_init_ref", "g", "h", false, 0);
-  auto ok0  = build_named_regs("lgdb_semdiff_recon_init_ok", "g.l", "h.l", false, 0);
+  auto ok0 = build_named_regs("lgdb_semdiff_recon_init_ok", "g.l", "h.l", false, 0);
   auto bad1 = build_named_regs("lgdb_semdiff_recon_init_bad", "g.l", "h.l", false, 1);
   EXPECT_TRUE(livehd::semdiff::structural_identical(ref0.get(), ok0.get(), o));
   auto rb = livehd::semdiff::structural_match(ref0.get(), bad1.get(), o);
@@ -1230,7 +1226,7 @@ TEST(Semdiff, ReconstructedStateNameKeepsItsObligation) {
 TEST(Semdiff, PhysicalBridgePairKeepsItsObligation) {
   auto make = [](const std::string& dir, bool keep_provenance, bool swap) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
+    auto gio = lib.create_io("m");
     gio->add_input("d0", 1);
     gio->add_input("d1", 2);
     gio->add_output("q0", 3);
@@ -1238,8 +1234,8 @@ TEST(Semdiff, PhysicalBridgePairKeepsItsObligation) {
     auto g = gio->create_graph();
     for (int lane = 0; lane < 2; ++lane) {
       const auto canonical = std::format("bank.e{}", lane);
-      const auto spelled   = keep_provenance ? canonical : std::format("`{}`", canonical);
-      auto       flop      = create_typed_node(*g, Ntype_op::Flop);
+      const auto spelled = keep_provenance ? canonical : std::format("`{}`", canonical);
+      auto flop = create_typed_node(*g, Ntype_op::Flop);
       flop.set_name(spelled);
       g->get_input_pin((lane == 0) != swap ? "d0" : "d1").connect_sink(setup_sink_pid(flop, 3));
       auto q = flop.create_driver_pin(0);
@@ -1258,12 +1254,12 @@ TEST(Semdiff, PhysicalBridgePairKeepsItsObligation) {
     return g;
   };
   auto ref = make("lgdb_semdiff_physob_ref", true, false);
-  auto ok  = make("lgdb_semdiff_physob_ok", false, false);
-  auto sw  = make("lgdb_semdiff_physob_sw", false, true);
+  auto ok = make("lgdb_semdiff_physob_ok", false, false);
+  auto sw = make("lgdb_semdiff_physob_sw", false, true);
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  auto rok         = livehd::semdiff::structural_match(ref.get(), ok.get(), o);
+  auto rok = livehd::semdiff::structural_match(ref.get(), ok.get(), o);
   EXPECT_EQ(1U, rok.state.name_pairs);  // the bridged aggregate
   EXPECT_EQ(0U, rok.state.name_reconstructed);
   EXPECT_EQ(0U, rok.cut_violated);
@@ -1281,11 +1277,11 @@ TEST(Semdiff, PhysicalBridgePairKeepsItsObligation) {
 TEST(Semdiff, SroaStructArrayLeavesReaggregateForNamePairing) {
   auto make = [](const std::string& dir, bool split) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
-    auto  g   = gio->create_graph();
+    auto gio = lib.create_io("m");
+    auto g = gio->create_graph();
     if (!split) {
       auto flop = create_typed_node(*g, Ntype_op::Flop);
-      auto q    = flop.create_driver_pin(0);
+      auto q = flop.create_driver_pin(0);
       livehd::graph_util::set_bits(q, 36);
       livehd::graph_util::set_pin_name(q, "entries");
       return g;
@@ -1296,7 +1292,7 @@ TEST(Semdiff, SroaStructArrayLeavesReaggregateForNamePairing) {
                {"valid", 8, 1}
       }) {
         auto flop = create_typed_node(*g, Ntype_op::Flop);
-        auto q    = flop.create_driver_pin(0);
+        auto q = flop.create_driver_pin(0);
         livehd::graph_util::set_bits(q, field_width);
         livehd::graph_util::set_pin_name(q, std::format("entries.e{}.{}", lane, field));
         flop.attr(livehd::attrs::aggregate_origin).set("entries");
@@ -1310,12 +1306,12 @@ TEST(Semdiff, SroaStructArrayLeavesReaggregateForNamePairing) {
     return g;
   };
 
-  auto ref  = make("lgdb_semdiff_sroa_struct_ref", false);
+  auto ref = make("lgdb_semdiff_sroa_struct_ref", false);
   auto impl = make("lgdb_semdiff_sroa_struct_impl", true);
 
   livehd::semdiff::Semdiff_options options;
   options.matching_names = true;
-  auto r                 = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
+  auto r = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
   EXPECT_EQ(1U, r.state.a_total);
   EXPECT_EQ(1U, r.state.b_total);
   EXPECT_EQ(1U, r.state.name_pairs);
@@ -1331,7 +1327,7 @@ TEST(Semdiff, RenamedFlopsUnpairedWithoutStatePairing) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  auto r           = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
   EXPECT_EQ(0U, r.state.name_pairs);
   EXPECT_EQ(0U, r.state.full_pairs);
@@ -1347,8 +1343,8 @@ TEST(Semdiff, StatePairingMixedTiers) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
-  auto r           = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  o.state_pairing = true;
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
   EXPECT_EQ(1U, r.state.name_pairs);
   EXPECT_EQ(1U, r.state.full_pairs);
@@ -1362,7 +1358,7 @@ TEST(Semdiff, StatePairingMixedTiers) {
 TEST(Semdiff, StatePairingAmbiguousTwinsStayUnpaired) {
   auto twins = [](const std::string& dir, const std::string& n0, const std::string& n1) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
+    auto gio = lib.create_io("m");
     gio->add_input("d", 1);
     gio->add_output("q", 1);
     auto g = gio->create_graph();
@@ -1383,8 +1379,8 @@ TEST(Semdiff, StatePairingAmbiguousTwinsStayUnpaired) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
-  auto r           = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  o.state_pairing = true;
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
   EXPECT_EQ(0U, r.state.full_pairs);
   EXPECT_EQ(2U, r.state.a_unpaired);
@@ -1404,14 +1400,14 @@ TEST(Semdiff, StatePairingAmbiguousTwinsStayUnpaired) {
 TEST(Semdiff, StatePairingInitMismatchRefuses) {
   auto with_init = [](const std::string& dir, const std::string& nm, int64_t init) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
+    auto gio = lib.create_io("m");
     gio->add_input("d", 1);
     gio->add_output("q", 1);
     auto g = gio->create_graph();
     auto f = create_typed_node(*g, Ntype_op::Flop);
     g->get_input_pin("d").connect_sink(setup_sink_pid(f, 3));
     auto cval = Dlop::create_integer(init);
-    auto c    = livehd::graph_util::create_const(*g, *cval);
+    auto c = livehd::graph_util::create_const(*g, *cval);
     c.connect_sink(setup_sink_pid(f, 1));  // initial
     auto q = f.create_driver_pin(0);
     livehd::graph_util::set_pin_name(q, nm);
@@ -1423,8 +1419,8 @@ TEST(Semdiff, StatePairingInitMismatchRefuses) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
-  auto r           = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  o.state_pairing = true;
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
   EXPECT_EQ(0U, r.state.full_pairs);
   EXPECT_EQ(1U, r.state.a_unpaired);
@@ -1449,7 +1445,7 @@ TEST(Semdiff, StatePairingInitMismatchRefuses) {
 TEST(Semdiff, StatePairingWidthMismatchPairs) {
   auto with_bits = [](const std::string& dir, const std::string& nm, int bits) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
+    auto gio = lib.create_io("m");
     gio->add_input("d", bits);
     gio->add_output("q", bits);
     auto g = gio->create_graph();
@@ -1466,8 +1462,8 @@ TEST(Semdiff, StatePairingWidthMismatchPairs) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
-  auto r           = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  o.state_pairing = true;
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
   EXPECT_EQ(1U, r.state.full_pairs);
   EXPECT_EQ(0U, r.state.a_unpaired);
@@ -1481,7 +1477,7 @@ TEST(Semdiff, StatePairingWidthMismatchPairs) {
 TEST(Semdiff, StatePairingMemoryWidthMismatchRefuses) {
   auto with_bits = [](const std::string& dir, const std::string& nm, int bits) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
+    auto gio = lib.create_io("m");
     gio->add_input("d", bits);
     gio->add_output("q", bits);
     auto g = gio->create_graph();
@@ -1498,8 +1494,8 @@ TEST(Semdiff, StatePairingMemoryWidthMismatchRefuses) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
-  auto r           = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  o.state_pairing = true;
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
   EXPECT_EQ(0U, r.state.full_pairs);
 }
@@ -1511,7 +1507,7 @@ TEST(Semdiff, StatePairingMemoryWidthMismatchRefuses) {
 TEST(Semdiff, StatePairingMemorySecondPortCounts) {
   auto two_port = [](const std::string& dir, const std::string& nm, const std::string& port1_din) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
+    auto gio = lib.create_io("m");
     gio->add_input("d0", 1);
     gio->add_input("d1", 2);
     gio->add_output("q", 3);
@@ -1527,14 +1523,14 @@ TEST(Semdiff, StatePairingMemorySecondPortCounts) {
   };
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
+  o.state_pairing = true;
 
-  auto a      = two_port("lgdb_semdiff_mp_a", "ma", "d1");
-  auto same   = two_port("lgdb_semdiff_mp_b", "mx", "d1");
+  auto a = two_port("lgdb_semdiff_mp_a", "ma", "d1");
+  auto same = two_port("lgdb_semdiff_mp_b", "mx", "d1");
   auto paired = livehd::semdiff::structural_match(a.get(), same.get(), o);
   EXPECT_EQ(1U, paired.state.full_pairs);
 
-  auto differ   = two_port("lgdb_semdiff_mp_c", "mx", "d0");
+  auto differ = two_port("lgdb_semdiff_mp_c", "mx", "d0");
   auto unpaired = livehd::semdiff::structural_match(a.get(), differ.get(), o);
   EXPECT_EQ(0U, unpaired.state.full_pairs);
   EXPECT_EQ(1U, unpaired.state.a_unpaired);
@@ -1550,7 +1546,7 @@ TEST(Semdiff, StatePairingSeedPairsAnchor) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
+  o.state_pairing = true;
   o.seed_pairs.emplace_back("ra", "xa");
   auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
@@ -1571,9 +1567,9 @@ TEST(Semdiff, StatePairingNoiseRecoveryScored) {
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names = true;
-  o.state_pairing  = true;
-  o.name_noise     = 1.0;
-  auto r           = livehd::semdiff::structural_match(a.get(), b.get(), o);
+  o.state_pairing = true;
+  o.name_noise = 1.0;
+  auto r = livehd::semdiff::structural_match(a.get(), b.get(), o);
 
   EXPECT_EQ(2U, r.state.noised);
   EXPECT_EQ(0U, r.state.name_pairs);
@@ -1585,23 +1581,23 @@ TEST(Semdiff, StatePairingNoiseRecoveryScored) {
 // A diverging op (And vs Or at the same spot) is the gap: neither side's node
 // matches, surrounding primary IO is the anchored boundary.
 TEST(Semdiff, DivergentOpIsGap) {
-  auto& la   = livehd::Hhds_graph_library::instance("lgdb_semdiff_dv_a");
-  auto  gioa = la.create_io("m");
+  auto& la = livehd::Hhds_graph_library::instance("lgdb_semdiff_dv_a");
+  auto gioa = la.create_io("m");
   gioa->add_input("a", 1);
   gioa->add_input("b", 1);
   gioa->add_output("y", 1);
-  auto a    = gioa->create_graph();
+  auto a = gioa->create_graph();
   auto a_op = create_typed_node(*a, Ntype_op::And);
   a->get_input_pin("a").connect_sink(setup_sink_pid(a_op, 0));
   a->get_input_pin("b").connect_sink(setup_sink_pid(a_op, 0));
   a_op.create_driver_pin(0).connect_sink(a->get_output_pin("y"));
 
-  auto& lb   = livehd::Hhds_graph_library::instance("lgdb_semdiff_dv_b");
-  auto  giob = lb.create_io("m");
+  auto& lb = livehd::Hhds_graph_library::instance("lgdb_semdiff_dv_b");
+  auto giob = lb.create_io("m");
   giob->add_input("a", 1);
   giob->add_input("b", 1);
   giob->add_output("y", 1);
-  auto b    = giob->create_graph();
+  auto b = giob->create_graph();
   auto b_op = create_typed_node(*b, Ntype_op::Or);
   b->get_input_pin("a").connect_sink(setup_sink_pid(b_op, 0));
   b->get_input_pin("b").connect_sink(setup_sink_pid(b_op, 0));
@@ -1621,8 +1617,8 @@ TEST(Semdiff, DivergentOpIsGap) {
 TEST(Semdiff, ProjectedRegisterNamesRequireARealProof) {
   auto make = [](const std::string& dir, const std::vector<std::string>& names, bool wide) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("m");
-    auto  g   = gio->create_graph();
+    auto gio = lib.create_io("m");
+    auto g = gio->create_graph();
     for (const auto& name : names) {
       auto f = create_typed_node(*g, Ntype_op::Flop);
       f.set_name(name);
@@ -1632,17 +1628,17 @@ TEST(Semdiff, ProjectedRegisterNamesRequireARealProof) {
     }
     return g;
   };
-  auto                             ref = make("lgdb_semdiff_projection_ref", {"lane.state"}, true);
+  auto ref = make("lgdb_semdiff_projection_ref", {"lane.state"}, true);
   livehd::semdiff::Semdiff_options opts;
-  opts.matching_names     = true;
+  opts.matching_names = true;
   opts.project_state_bits = true;
-  int id                  = 0;
+  int id = 0;
   for (const auto& names : std::vector<std::vector<std::string>>{
            {"lane.state[1].flop_16", "lane.state[3].flop_16"},
            {"lane.state[3].flop_16"}
   }) {
     auto impl = make(std::format("lgdb_semdiff_projection_impl{}", id++), names, false);
-    auto r    = livehd::semdiff::structural_match(ref.get(), impl.get(), opts);
+    auto r = livehd::semdiff::structural_match(ref.get(), impl.get(), opts);
     EXPECT_EQ(1U, r.state.name_pairs);
     EXPECT_EQ(1U, r.state.projected_name_pairs);
     EXPECT_EQ(1U, r.state.a_total);
@@ -1652,13 +1648,12 @@ TEST(Semdiff, ProjectedRegisterNamesRequireARealProof) {
     EXPECT_FALSE(livehd::semdiff::is_structural_identity(r));
     EXPECT_FALSE(livehd::semdiff::structural_identical(ref.get(), impl.get(), opts));
   }
-  auto       renamed   = make("lgdb_semdiff_projection_renamed", {"other.state[1].flop_16", "other.state[3].flop_16"}, false);
+  auto renamed = make("lgdb_semdiff_projection_renamed", {"other.state[1].flop_16", "other.state[3].flop_16"}, false);
   const auto candidate = livehd::semdiff::structural_match(ref.get(), renamed.get(), opts);
   ASSERT_EQ(1U, candidate.state_projections.size());
   EXPECT_EQ(1U, candidate.state.projection_candidates);
   EXPECT_EQ("lane.state", candidate.state_projections.front().wide_key);
-  EXPECT_EQ((std::vector<std::string>{"", "other.state[1].flop_16", "", "other.state[3].flop_16"}),
-            candidate.state_projections.front().bit_keys);
+  EXPECT_EQ((std::vector<std::string>{"", "other.state[1].flop_16", "", "other.state[3].flop_16"}), candidate.state_projections.front().bit_keys);
   EXPECT_FALSE(livehd::semdiff::is_structural_identity(candidate));
   auto ambiguous = make("lgdb_semdiff_projection_ambiguous", {"lane.state", "other.wide"}, true);
   EXPECT_TRUE(livehd::semdiff::structural_match(ambiguous.get(), renamed.get(), opts).state_projections.empty());
@@ -1670,7 +1665,7 @@ TEST(Semdiff, ProjectedRegisterNamesRequireARealProof) {
            {"other.state[1].flop_16"}
   }) {
     auto impl = make(std::format("lgdb_semdiff_projection_bad{}", id++), names, false);
-    auto r    = livehd::semdiff::structural_match(ref.get(), impl.get(), opts);
+    auto r = livehd::semdiff::structural_match(ref.get(), impl.get(), opts);
     EXPECT_EQ(0U, r.state.name_pairs);
     EXPECT_EQ(0U, r.state.projected_name_pairs);
     EXPECT_EQ(1U, r.state.a_unpaired);
@@ -1678,16 +1673,16 @@ TEST(Semdiff, ProjectedRegisterNamesRequireARealProof) {
 }
 
 TEST(Semdiff, MemoryBankCandidatesAreSharedAndRequireProof) {
-  const auto ref  = build_memory_kind("lgdb_semdiff_mem_bank_ref", 0);
+  const auto ref = build_memory_kind("lgdb_semdiff_mem_bank_ref", 0);
   const auto make = [](const std::string& directory, bool incomplete) {
     auto& lib = livehd::Hhds_graph_library::instance(directory);
-    auto  g   = lib.create_io("memory_kind")->create_graph();
+    auto g = lib.create_io("memory_kind")->create_graph();
     for (int entry = 0; entry < 4; ++entry) {
       for (int bit = 0; bit < 8; ++bit) {
         if (incomplete && entry == 3 && bit == 7) {
           continue;
         }
-        auto       flop = create_typed_node(*g, Ntype_op::Flop);
+        auto flop = create_typed_node(*g, Ntype_op::Flop);
         const auto name = std::format("m._mem[{}][{}].flop_16", entry, bit);
         flop.set_name(name);
         auto q = flop.create_driver_pin(0);
@@ -1698,10 +1693,10 @@ TEST(Semdiff, MemoryBankCandidatesAreSharedAndRequireProof) {
     return g;
   };
   livehd::semdiff::Semdiff_options options;
-  options.matching_names     = true;
+  options.matching_names = true;
   options.project_state_bits = true;
-  auto       complete        = make("lgdb_semdiff_mem_bank_complete", false);
-  const auto result          = livehd::semdiff::structural_match(ref.get(), complete.get(), options);
+  auto complete = make("lgdb_semdiff_mem_bank_complete", false);
+  const auto result = livehd::semdiff::structural_match(ref.get(), complete.get(), options);
   ASSERT_EQ(result.memory_projections.size(), 1U);
   EXPECT_EQ(result.state.memory_projection_candidates, 1U);
   const auto& projection = result.memory_projections.front();
@@ -1725,11 +1720,11 @@ TEST(Semdiff, MemoryBankCandidatesAreSharedAndRequireProof) {
 // the same total bank. With unread bits removed it is a partial bank: the name relation, kept apart from the proof
 // candidates. A key outside the memory's shape is no relation at all.
 TEST(Semdiff, LoweredMemoryStorageSpellingsFormItsBank) {
-  const auto ref  = build_memory_kind("lgdb_semdiff_mem_spell_ref", 0);
-  int        dirs = 0;
+  const auto ref = build_memory_kind("lgdb_semdiff_mem_spell_ref", 0);
+  int dirs = 0;
   const auto make = [&](const std::function<std::string(int, int)>& spell, bool drop_last, bool stray) {
-    auto&      lib = livehd::Hhds_graph_library::instance(std::format("lgdb_semdiff_mem_spell_{}", dirs++));
-    auto       g   = lib.create_io("memory_kind")->create_graph();
+    auto& lib = livehd::Hhds_graph_library::instance(std::format("lgdb_semdiff_mem_spell_{}", dirs++));
+    auto g = lib.create_io("memory_kind")->create_graph();
     const auto add = [&](const std::string& name) {
       auto flop = create_typed_node(*g, Ntype_op::Flop);
       flop.set_name(name);
@@ -1750,7 +1745,7 @@ TEST(Semdiff, LoweredMemoryStorageSpellingsFormItsBank) {
     return g;
   };
   livehd::semdiff::Semdiff_options options;
-  options.matching_names     = true;
+  options.matching_names = true;
   options.project_state_bits = true;
   const std::vector<std::function<std::string(int, int)>> spellings{
       [](int i, int b) { return std::format("m._mem[{}][{}]", i, b); },
@@ -1761,7 +1756,7 @@ TEST(Semdiff, LoweredMemoryStorageSpellingsFormItsBank) {
   };
   for (size_t s = 0; s < spellings.size(); ++s) {
     SCOPED_TRACE(spellings[s](3, 7));
-    auto       total = make(spellings[s], false, false);
+    auto total = make(spellings[s], false, false);
     const auto whole = livehd::semdiff::structural_match(ref.get(), total.get(), options);
     ASSERT_EQ(whole.memory_projections.size(), 1U);
     EXPECT_TRUE(whole.memory_partial_projections.empty());
@@ -1769,8 +1764,8 @@ TEST(Semdiff, LoweredMemoryStorageSpellingsFormItsBank) {
     EXPECT_EQ(whole.memory_projections.front().bank.bit_keys[3][7], spellings[s](3, 7));
     EXPECT_EQ(whole.state.b_bank_bits, 32U);
 
-    auto       partial = make(spellings[s], true, false);
-    const auto part    = livehd::semdiff::structural_match(ref.get(), partial.get(), options);
+    auto partial = make(spellings[s], true, false);
+    const auto part = livehd::semdiff::structural_match(ref.get(), partial.get(), options);
     EXPECT_TRUE(part.memory_projections.empty());
     ASSERT_EQ(part.memory_partial_projections.size(), 1U);
     EXPECT_EQ(part.memory_partial_projections.front().removed_bits, 1);
@@ -1782,7 +1777,7 @@ TEST(Semdiff, LoweredMemoryStorageSpellingsFormItsBank) {
     EXPECT_FALSE(livehd::semdiff::is_structural_identity(part));
   }
   // A key outside the shape: not this memory's bank, total or partial.
-  auto       odd = make(spellings[0], true, true);
+  auto odd = make(spellings[0], true, true);
   const auto bad = livehd::semdiff::structural_match(ref.get(), odd.get(), options);
   EXPECT_TRUE(bad.memory_projections.empty());
   EXPECT_TRUE(bad.memory_partial_projections.empty());
@@ -1794,34 +1789,31 @@ TEST(Semdiff, LoweredMemoryStorageSpellingsFormItsBank) {
 TEST(Semdiff, SingleEntryAndInlineArrayStorageNamesPairWithTheMemory) {
   const auto memory = [](const std::string& dir, const std::string& name, int size) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  g   = lib.create_io("memory_kind")->create_graph();
-    auto  mem = create_typed_node(*g, Ntype_op::Memory);
+    auto g = lib.create_io("memory_kind")->create_graph();
+    auto mem = create_typed_node(*g, Ntype_op::Memory);
     mem.set_name(name);
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(0))
-        .connect_sink(livehd::graph_util::setup_sink_by_name(mem, "type"));
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(8))
-        .connect_sink(livehd::graph_util::setup_sink_by_name(mem, "bits"));
-    livehd::graph_util::create_const(*g, *Dlop::create_integer(size))
-        .connect_sink(livehd::graph_util::setup_sink_by_name(mem, "size"));
+    livehd::graph_util::create_const(*g, *Dlop::create_integer(0)).connect_sink(livehd::graph_util::setup_sink_by_name(mem, "type"));
+    livehd::graph_util::create_const(*g, *Dlop::create_integer(8)).connect_sink(livehd::graph_util::setup_sink_by_name(mem, "bits"));
+    livehd::graph_util::create_const(*g, *Dlop::create_integer(size)).connect_sink(livehd::graph_util::setup_sink_by_name(mem, "size"));
     auto q = mem.create_driver_pin(0);
     livehd::graph_util::set_bits(q, 8);
     livehd::graph_util::set_pin_name(q, name);
     return g;
   };
   livehd::semdiff::Semdiff_options options;
-  options.matching_names     = true;
+  options.matching_names = true;
   options.project_state_bits = true;
   // Kept whole: memory to memory, by name.
-  const auto ref             = memory("lgdb_semdiff_inline_ref", "m", 4);
-  const auto inline_         = memory("lgdb_semdiff_inline_impl", "m.data", 4);
-  const auto pair            = livehd::semdiff::structural_match(ref.get(), inline_.get(), options);
+  const auto ref = memory("lgdb_semdiff_inline_ref", "m", 4);
+  const auto inline_ = memory("lgdb_semdiff_inline_impl", "m.data", 4);
+  const auto pair = livehd::semdiff::structural_match(ref.get(), inline_.get(), options);
   EXPECT_EQ(pair.state.a_paired_mems, 1U);
   EXPECT_EQ(pair.state.b_paired_mems, 1U);
   // One entry lowered to one 8-bit register.
-  const auto one  = memory("lgdb_semdiff_single_ref", "m", 1);
-  auto&      lib  = livehd::Hhds_graph_library::instance("lgdb_semdiff_single_impl");
-  auto       impl = lib.create_io("memory_kind")->create_graph();
-  auto       flop = create_typed_node(*impl, Ntype_op::Flop);
+  const auto one = memory("lgdb_semdiff_single_ref", "m", 1);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_semdiff_single_impl");
+  auto impl = lib.create_io("memory_kind")->create_graph();
+  auto flop = create_typed_node(*impl, Ntype_op::Flop);
   flop.set_name("m.data");
   auto q = flop.create_driver_pin(0);
   livehd::graph_util::set_ubits(q, 8);
@@ -1837,7 +1829,7 @@ TEST(Semdiff, SingleEntryAndInlineArrayStorageNamesPairWithTheMemory) {
 TEST(Semdiff, ClockGateCellsKeyAsTheLatchTheyRealize) {
   const auto latches = [](const std::string& dir, const std::vector<std::string>& names) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  g   = lib.create_io("gate")->create_graph();
+    auto g = lib.create_io("gate")->create_graph();
     for (const auto& name : names) {
       auto latch = create_typed_node(*g, Ntype_op::Latch);
       latch.set_name(name);
@@ -1849,9 +1841,9 @@ TEST(Semdiff, ClockGateCellsKeyAsTheLatchTheyRealize) {
   };
   livehd::semdiff::Semdiff_options options;
   options.matching_names = true;
-  const auto ref         = latches("lgdb_semdiff_icg_ref", {"cg.en_latch"});
-  const auto impl        = latches("lgdb_semdiff_icg_impl", {"cg.en_latch__icg.IQ", "latch_16__icg.IQ"});
-  const auto r           = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
+  const auto ref = latches("lgdb_semdiff_icg_ref", {"cg.en_latch"});
+  const auto impl = latches("lgdb_semdiff_icg_impl", {"cg.en_latch__icg.IQ", "latch_16__icg.IQ"});
+  const auto r = livehd::semdiff::structural_match(ref.get(), impl.get(), options);
   EXPECT_EQ(r.state.name_pairs, 1U);
   EXPECT_EQ(r.state.a_unpaired, 0U);
   EXPECT_EQ(r.state.b_unpaired, 1U);

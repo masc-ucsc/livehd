@@ -7,7 +7,7 @@ namespace livehd::usyn {
 namespace {
 bool evaluate(const Xag& graph, Xsignal output, uint32_t pattern) {
   std::vector<bool> values(graph.size());
-  const auto        read = [&](Xsignal s) { return values[s.id] != s.inverted; };
+  const auto read = [&](Xsignal s) { return values[s.id] != s.inverted; };
   for (Id id = 1; id < graph.size(); ++id) {
     const auto& n = graph.node(id);
     if (n.kind == Xag::Kind::source) {
@@ -23,14 +23,14 @@ bool evaluate(const Xag& graph, Xsignal output, uint32_t pattern) {
   return read(output);
 }
 TEST(XagChoice, TotalBasisPhaseAndOwnershipSurviveSharedOutputExtraction) {
-  Xag  graph;
+  Xag graph;
   auto a = graph.input("a"), b = graph.input("b"), c = graph.input("c");
   graph.input("unused");
-  const auto       root        = graph.land(graph.lor(a, b), graph.lor(a, c));
-  const auto       alternative = graph.lor(a, graph.land(b, c));
+  const auto root = graph.land(graph.lor(a, b), graph.lor(a, c));
+  const auto alternative = graph.lor(a, graph.land(b, c));
   const std::array basis{a.id, b.id, c.id};
-  Budget           work{1000000};
-  auto             choice = make_choice(graph, root, basis, work);
+  Budget work{1000000};
+  auto choice = make_choice(graph, root, basis, work);
   ASSERT_TRUE(choice);
   ASSERT_EQ(retain_choice(graph, *choice, alternative, work), Status::feasible);
   EXPECT_EQ(retain_choice(graph, *choice, ~alternative, work), Status::invalid);
@@ -39,7 +39,7 @@ TEST(XagChoice, TotalBasisPhaseAndOwnershipSurviveSharedOutputExtraction) {
   const std::array outputs{root, ~root, graph.land(root, b)};
   const std::array choices{*choice};
   const std::array selected{1U};
-  auto             result = extract_choices(graph, choices, selected, outputs, work);
+  auto result = extract_choices(graph, choices, selected, outputs, work);
   ASSERT_EQ(result.status, Status::feasible);
   EXPECT_EQ(result.graph.input_names(), graph.input_names());
   EXPECT_LT(result.graph.size(), graph.size());
@@ -51,12 +51,12 @@ TEST(XagChoice, TotalBasisPhaseAndOwnershipSurviveSharedOutputExtraction) {
   EXPECT_EQ(choice->members().size(), 2U);
 }
 TEST(XagChoice, ComputedLeavesAreIndependentAndRootDependenciesAreRejected) {
-  Xag              graph;
-  auto             a = graph.input("a"), b = graph.input("b");
-  auto             computed = graph.lxor(a, b), root = graph.land(a, computed);
-  Budget           work{1000000};
+  Xag graph;
+  auto a = graph.input("a"), b = graph.input("b");
+  auto computed = graph.lxor(a, b), root = graph.land(a, computed);
+  Budget work{1000000};
   const std::array basis{a.id, computed.id};
-  auto             choice = make_choice(graph, root, basis, work);
+  auto choice = make_choice(graph, root, basis, work);
   ASSERT_TRUE(choice);
   // Equal only on reachable correlated assignments, not on the total basis.
   EXPECT_EQ(retain_choice(graph, *choice, graph.land(a, ~b), work), Status::invalid);
@@ -66,13 +66,13 @@ TEST(XagChoice, ComputedLeavesAreIndependentAndRootDependenciesAreRejected) {
   EXPECT_FALSE(make_choice(graph, root, bad_basis, work));
 }
 TEST(XagChoice, OverlappingEquivalentClassesCannotPublishAnExtractionCycle) {
-  Xag              graph;
-  auto             a = graph.input("a"), b = graph.input("b"), c = graph.input("c");
-  auto             x = graph.land(graph.lor(a, b), graph.lor(a, c));
-  auto             y = graph.lor(a, graph.land(b, c));
+  Xag graph;
+  auto a = graph.input("a"), b = graph.input("b"), c = graph.input("c");
+  auto x = graph.land(graph.lor(a, b), graph.lor(a, c));
+  auto y = graph.lor(a, graph.land(b, c));
   const std::array basis{a.id, b.id, c.id};
-  Budget           work{1000000};
-  auto             first = make_choice(graph, x, basis, work), second = make_choice(graph, y, basis, work);
+  Budget work{1000000};
+  auto first = make_choice(graph, x, basis, work), second = make_choice(graph, y, basis, work);
   ASSERT_TRUE(first);
   ASSERT_TRUE(second);
   ASSERT_EQ(retain_choice(graph, *first, y, work), Status::feasible);
@@ -80,15 +80,15 @@ TEST(XagChoice, OverlappingEquivalentClassesCannotPublishAnExtractionCycle) {
   const std::array choices{*first, *second};
   const std::array selected{1U, 1U};
   const std::array outputs{a, x};
-  auto             failed = extract_choices(graph, choices, selected, outputs, work);
+  auto failed = extract_choices(graph, choices, selected, outputs, work);
   EXPECT_EQ(failed.status, Status::invalid);
   EXPECT_TRUE(failed.outputs.empty());
   const std::array incumbent{0U, 0U};
   EXPECT_EQ(extract_choices(graph, choices, incumbent, outputs, work).status, Status::feasible);
   Budget cancelled{1000000};
-  cancelled.admission          = [] { return false; };
+  cancelled.admission = [] { return false; };
   cancelled.admission_interval = 1;
-  auto refused                 = extract_choices(graph, choices, incumbent, outputs, cancelled);
+  auto refused = extract_choices(graph, choices, incumbent, outputs, cancelled);
   EXPECT_EQ(refused.status, Status::search_exhausted);
   EXPECT_TRUE(refused.outputs.empty());
   EXPECT_TRUE(cancelled.resource_exhausted);

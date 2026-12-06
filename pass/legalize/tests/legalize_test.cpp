@@ -10,12 +10,12 @@
 // alike. It is the same gate pass/lec trusts for its no-solver skip.
 
 #include "legalize.hpp"
-#include "acyclic.hpp"
 
 #include <array>
 #include <string>
 #include <vector>
 
+#include "acyclic.hpp"
 #include "attrs.hpp"
 #include "cell.hpp"
 #include "graph_library_singleton.hpp"
@@ -59,11 +59,11 @@ std::shared_ptr<hhds::Graph> build_design(hhds::GraphLibrary& lib, const std::st
   gio->set_bits("o", 8);
   auto g = gio->create_graph();
 
-  auto in  = g->get_input_node();
+  auto in = g->get_input_node();
   auto out = g->get_output_node();
-  auto pa  = in.create_driver_pin(1);
-  auto pb  = in.create_driver_pin(2);
-  auto pc  = in.create_driver_pin(3);
+  auto pa = in.create_driver_pin(1);
+  auto pb = in.create_driver_pin(2);
+  auto pc = in.create_driver_pin(3);
   auto clk = in.create_driver_pin(4);
   for (const auto& p : {pa, pb, pc}) {
     gu::set_ubits(p, 8);
@@ -107,7 +107,7 @@ std::size_t live_nodes(hhds::Graph* g) {
 TEST(Legalize, RebuiltDefIsStructurallyIdentical) {
   auto& src_lib = livehd::Hhds_graph_library::instance("lgdb_legalize_src");
   auto& dst_lib = livehd::Hhds_graph_library::instance("lgdb_legalize_dst");
-  auto  src     = build_design(src_lib, "ident");
+  auto src = build_design(src_lib, "ident");
 
   auto dst_gio = livehd::legalize::clone_io_decls(src.get(), dst_lib);
   ASSERT_TRUE(dst_gio);
@@ -115,8 +115,7 @@ TEST(Legalize, RebuiltDefIsStructurallyIdentical) {
   ASSERT_TRUE(dst);
 
   EXPECT_EQ(live_nodes(dst.get()), live_nodes(src.get()));
-  EXPECT_TRUE(livehd::semdiff::structural_identical(src.get(), dst.get(), match_opts()))
-      << "a rebuilt def must be a total-bijection isomorphism of its source";
+  EXPECT_TRUE(livehd::semdiff::structural_identical(src.get(), dst.get(), match_opts())) << "a rebuilt def must be a total-bijection isomorphism of its source";
 }
 
 // CONTROL: two independently built copies of the SAME design. If this fails,
@@ -124,16 +123,15 @@ TEST(Legalize, RebuiltDefIsStructurallyIdentical) {
 TEST(Legalize, ControlTwoIdenticalBuildsMatch) {
   auto& l1 = livehd::Hhds_graph_library::instance("lgdb_legalize_ctl1");
   auto& l2 = livehd::Hhds_graph_library::instance("lgdb_legalize_ctl2");
-  auto  a  = build_design(l1, "ctl");
-  auto  b  = build_design(l2, "ctl");
-  EXPECT_TRUE(livehd::semdiff::structural_identical(a.get(), b.get(), match_opts()))
-      << "the harness itself is wrong if two identical builds do not match";
+  auto a = build_design(l1, "ctl");
+  auto b = build_design(l2, "ctl");
+  EXPECT_TRUE(livehd::semdiff::structural_identical(a.get(), b.get(), match_opts())) << "the harness itself is wrong if two identical builds do not match";
 }
 
 TEST(Legalize, RebuildCompactsAwayTombstones) {
   auto& src_lib = livehd::Hhds_graph_library::instance("lgdb_legalize_tomb_src");
   auto& dst_lib = livehd::Hhds_graph_library::instance("lgdb_legalize_tomb_dst");
-  auto  src     = build_design(src_lib, "tomb");
+  auto src = build_design(src_lib, "tomb");
 
   // Leave the shape of an in-place pass behind: dead nodes created and deleted,
   // which is exactly the tombstone litter tolg + cprop hand downstream.
@@ -156,7 +154,7 @@ TEST(Legalize, RebuildCompactsAwayTombstones) {
 TEST(Legalize, IoDeclarationsRoundTrip) {
   auto& src_lib = livehd::Hhds_graph_library::instance("lgdb_legalize_io_src");
   auto& dst_lib = livehd::Hhds_graph_library::instance("lgdb_legalize_io_dst");
-  auto  src     = build_design(src_lib, "iodecl");
+  auto src = build_design(src_lib, "iodecl");
 
   auto dst_gio = livehd::legalize::clone_io_decls(src.get(), dst_lib);
   ASSERT_TRUE(dst_gio);
@@ -186,7 +184,7 @@ TEST(Legalize, IoDeclarationsRoundTrip) {
 
 TEST(LegalizeFreeze, AttributeWritesAreLegal) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_freeze_attr");
-  auto  g   = build_design(lib, "attr_ok");
+  auto g = build_design(lib, "attr_ok");
   livehd::legalize::freeze(g.get());
 
   // Everything a downstream pass legitimately records.
@@ -205,7 +203,7 @@ TEST(LegalizeFreeze, AttributeWritesAreLegal) {
 
 TEST(LegalizeFreeze, AddingANodeIsCaught) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_freeze_add");
-  auto  g   = build_design(lib, "add_bad");
+  auto g = build_design(lib, "add_bad");
   livehd::legalize::freeze(g.get());
   ASSERT_TRUE(livehd::legalize::verify_frozen(g.get(), "control"));
 
@@ -218,7 +216,7 @@ TEST(LegalizeFreeze, AddingANodeIsCaught) {
 
 TEST(LegalizeFreeze, RewiringIsCaught) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_freeze_wire");
-  auto  g   = build_design(lib, "wire_bad");
+  auto g = build_design(lib, "wire_bad");
   livehd::legalize::freeze(g.get());
 
   // Same node count, same ops, same widths -- only the edge relation moves. A
@@ -234,10 +232,10 @@ TEST(LegalizeFreeze, RewiringIsCaught) {
 }
 
 TEST(LegalizeFreeze, AnUnfrozenGraphIsNotClaimed) {
-  auto& lib   = livehd::Hhds_graph_library::instance("lgdb_legalize_freeze_none");
-  auto  g     = build_design(lib, "never_frozen");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_freeze_none");
+  auto g = build_design(lib, "never_frozen");
   // Never frozen: the checker claims nothing about it, so mutating is not an error.
-  auto  extra = gu::create_typed_node(*g, Ntype_op::Or, 8);
+  auto extra = gu::create_typed_node(*g, Ntype_op::Or, 8);
   (void)extra;
   EXPECT_TRUE(livehd::legalize::verify_frozen(g.get(), "pass.whoever"));
 }
@@ -245,7 +243,7 @@ TEST(LegalizeFreeze, AnUnfrozenGraphIsNotClaimed) {
 TEST(LegalizeFreeze, RebuildOutputCanBeFrozen) {
   auto& src_lib = livehd::Hhds_graph_library::instance("lgdb_legalize_freeze_rb_src");
   auto& dst_lib = livehd::Hhds_graph_library::instance("lgdb_legalize_freeze_rb_dst");
-  auto  src     = build_design(src_lib, "rb");
+  auto src = build_design(src_lib, "rb");
 
   auto dst_gio = livehd::legalize::clone_io_decls(src.get(), dst_lib);
   ASSERT_TRUE(dst_gio);
@@ -267,11 +265,11 @@ TEST(LegalizeFreeze, RebuildOutputCanBeFrozen) {
 
 namespace {
 
-constexpr hhds::Port_id kLIdx  = 1;
-constexpr hhds::Port_id kLInv  = 2;
-constexpr hhds::Port_id kLPin  = 3;  // parallel carry in / out
+constexpr hhds::Port_id kLIdx = 1;
+constexpr hhds::Port_id kLInv = 2;
+constexpr hhds::Port_id kLPin = 3;  // parallel carry in / out
 constexpr hhds::Port_id kLPout = 4;
-constexpr hhds::Port_id kLIin  = 5;  // induction carry in / out
+constexpr hhds::Port_id kLIin = 5;  // induction carry in / out
 constexpr hhds::Port_id kLIout = 6;
 
 // Body with TWO independent carries: a per-lane slice write (parallel) and a
@@ -292,8 +290,8 @@ std::shared_ptr<hhds::Graph> two_carry_body(hhds::GraphLibrary& lib, const std::
     gio->set_bits(p, 32);
     gio->set_unsign(p, true);
   }
-  auto g   = gio->create_graph();
-  auto in  = g->get_input_node();
+  auto g = gio->create_graph();
+  auto in = g->get_input_node();
   auto idx = in.create_driver_pin(kLIdx);
   auto inv = in.create_driver_pin(kLInv);
   auto pin = in.create_driver_pin(kLPin);
@@ -334,11 +332,11 @@ hhds::Node_class instantiate_loop(hhds::Graph& host, const std::shared_ptr<hhds:
   hio->set_bits("pout", 32);
   hio->set_bits("iout", 32);
 
-  auto               sub = gu::create_typed_node(host, Ntype_op::Sub);
+  auto sub = gu::create_typed_node(host, Ntype_op::Sub);
   hhds::Subnode_loop loop;
-  loop.first       = 0;
-  loop.step        = 1;
-  loop.count       = count;
+  loop.first = 0;
+  loop.step = 1;
+  loop.count = count;
   loop.index_input = kLIdx;
   sub.set_subnode(body->get_io(), loop);
 
@@ -373,11 +371,11 @@ std::size_t loop_subs(hhds::Graph* g) {
 }  // namespace
 
 TEST(LoopSplit, IndependentCarriesSplitIntoTwoLoops) {
-  auto& lib  = livehd::Hhds_graph_library::instance("lgdb_legalize_split_ok");
-  auto  body = two_carry_body(lib, "sp_body");
-  auto  hio  = lib.create_io("sp_host");
-  auto  host = hio->create_graph();
-  auto  sub  = instantiate_loop(*host, body, 4);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_split_ok");
+  auto body = two_carry_body(lib, "sp_body");
+  auto hio = lib.create_io("sp_host");
+  auto host = hio->create_graph();
+  auto sub = instantiate_loop(*host, body, 4);
   (void)sub;
 
   ASSERT_EQ(loop_subs(host.get()), 1u);
@@ -406,9 +404,9 @@ TEST(LoopSplit, IndependentCarriesSplitIntoTwoLoops) {
 // Splitting removes the only instance the original body had; legalize_design
 // must not leave it behind.
 TEST(LoopSplit, DesignSweepDropsTheOrphanedBody) {
-  auto& lib  = livehd::Hhds_graph_library::instance("lgdb_legalize_orphan");
-  auto  body = two_carry_body(lib, "orph_body");
-  auto  host = lib.create_io("orph_host")->create_graph();
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_orphan");
+  auto body = two_carry_body(lib, "orph_body");
+  auto host = lib.create_io("orph_host")->create_graph();
   (void)instantiate_loop(*host, body, 4);
   const auto body_gid = body->get_gid();
   body.reset();
@@ -431,7 +429,7 @@ TEST(LoopSplit, DesignSweepDropsTheOrphanedBody) {
 // read the seed. The loop stays whole.
 TEST(LoopSplit, AHalfThatReadsTheOtherHalfsCarryIsRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_split_cross");
-  auto  gio = lib.create_io("cross_body");
+  auto gio = lib.create_io("cross_body");
   gio->add_input("idx", kLIdx);
   gio->add_input("inv", kLInv);
   gio->add_input("pin", kLPin);
@@ -446,8 +444,8 @@ TEST(LoopSplit, AHalfThatReadsTheOtherHalfsCarryIsRefused) {
     gio->set_bits(p, 32);
     gio->set_unsign(p, true);
   }
-  auto g   = gio->create_graph();
-  auto in  = g->get_input_node();
+  auto g = gio->create_graph();
+  auto in = g->get_input_node();
   auto inv = in.create_driver_pin(kLInv);
   auto pin = in.create_driver_pin(kLPin);
   auto iin = in.create_driver_pin(kLIin);
@@ -472,7 +470,7 @@ TEST(LoopSplit, AHalfThatReadsTheOtherHalfsCarryIsRefused) {
   acc.create_driver_pin(0).connect_sink(g->get_output_node().create_sink_pin(kLIout));
 
   auto host = lib.create_io("cross_host")->create_graph();
-  auto sub  = instantiate_loop(*host, g, 4);
+  auto sub = instantiate_loop(*host, g, 4);
 
   auto cls = gu::classify_loop(sub);
   ASSERT_TRUE(cls.valid);
@@ -488,7 +486,7 @@ TEST(LoopSplit, AHalfThatReadsTheOtherHalfsCarryIsRefused) {
 // reads) has no half to live in; the loop stays whole rather than losing it.
 TEST(LoopSplit, ABodyWithANonCarryOutputIsLeftWhole) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_split_final");
-  auto  gio = lib.create_io("final_body");
+  auto gio = lib.create_io("final_body");
   gio->add_input("idx", kLIdx);
   gio->add_input("inv", kLInv);
   gio->add_input("pin", kLPin);
@@ -505,8 +503,8 @@ TEST(LoopSplit, ABodyWithANonCarryOutputIsLeftWhole) {
     gio->set_unsign(p, true);
   }
   gio->set_bits("last", 8);
-  auto g   = gio->create_graph();
-  auto in  = g->get_input_node();
+  auto g = gio->create_graph();
+  auto in = g->get_input_node();
   auto idx = in.create_driver_pin(kLIdx);
   auto inv = in.create_driver_pin(kLInv);
   auto pin = in.create_driver_pin(kLPin);
@@ -541,7 +539,7 @@ TEST(LoopSplit, ABodyWithANonCarryOutputIsLeftWhole) {
 // must not be mistaken for a split.
 TEST(LoopSplit, OneSidedLoopsAreLeftWhole) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_split_onesided");
-  auto  gio = lib.create_io("os_body");
+  auto gio = lib.create_io("os_body");
   gio->add_input("idx", kLIdx);
   gio->add_input("inv", kLInv);
   gio->add_input("iin", kLIin);
@@ -550,8 +548,8 @@ TEST(LoopSplit, OneSidedLoopsAreLeftWhole) {
   gio->set_bits("inv", 8);
   gio->set_bits("iin", 32);
   gio->set_bits("iout", 32);
-  auto g   = gio->create_graph();
-  auto in  = g->get_input_node();
+  auto g = gio->create_graph();
+  auto in = g->get_input_node();
   auto inv = in.create_driver_pin(kLInv);
   auto iin = in.create_driver_pin(kLIin);
   gu::set_ubits(inv, 8);
@@ -561,13 +559,13 @@ TEST(LoopSplit, OneSidedLoopsAreLeftWhole) {
   inv.connect_sink(gu::setup_sink_by_name(acc, "as"));
   acc.create_driver_pin(0).connect_sink(g->get_output_node().create_sink_pin(kLIout));
 
-  auto               hio  = lib.create_io("os_host");
-  auto               host = hio->create_graph();
-  auto               sub  = gu::create_typed_node(*host, Ntype_op::Sub);
+  auto hio = lib.create_io("os_host");
+  auto host = hio->create_graph();
+  auto sub = gu::create_typed_node(*host, Ntype_op::Sub);
   hhds::Subnode_loop loop;
-  loop.first       = 0;
-  loop.step        = 1;
-  loop.count       = 4;
+  loop.first = 0;
+  loop.step = 1;
+  loop.count = 4;
   loop.index_input = kLIdx;
   sub.set_subnode(g->get_io(), loop);
   sub.create_driver_pin(kLIout).connect_sink(sub.create_sink_pin(kLIin));
@@ -600,7 +598,7 @@ TEST(LoopSplit, SplitLoopIsEquivalentToTheOriginal) {
   // Every def on each side has to be visible to the encoder: the split created
   // two new callee bodies that the miter must be able to descend into.
   absl::flat_hash_map<hhds::Gid, hhds::Graph*> sub_lib;
-  std::vector<std::shared_ptr<hhds::Graph>>    keep;
+  std::vector<std::shared_ptr<hhds::Graph>> keep;
   for (auto* lib : {&ref_lib, &imp_lib}) {
     for (const auto gid : lib->all_gids()) {
       if (auto g = lib->get_graph(gid)) {
@@ -611,11 +609,10 @@ TEST(LoopSplit, SplitLoopIsEquivalentToTheOriginal) {
   }
 
   livehd::lec::Lec_options o;
-  o.engine  = "ind";
+  o.engine = "ind";
   o.work_budget = 43;  // 30 s of the retired wall-clock budget at ~0.7 s per work unit
-  auto r    = livehd::lec::prove_equal(ref_host.get(), imp_host.get(), o, &sub_lib);
-  EXPECT_EQ(r.verdict, livehd::lec::Verdict::Proven)
-      << "splitting a loop into a parallel half and a recurrence half must preserve behavior; got " << r.detail;
+  auto r = livehd::lec::prove_equal(ref_host.get(), imp_host.get(), o, &sub_lib);
+  EXPECT_EQ(r.verdict, livehd::lec::Verdict::Proven) << "splitting a loop into a parallel half and a recurrence half must preserve behavior; got " << r.detail;
 }
 
 namespace {
@@ -630,9 +627,9 @@ std::shared_ptr<hhds::Graph> build_packed_feedback(hhds::GraphLibrary& lib, bool
   cio->add_output("y", 2);
   cio->set_bits("y", 1);
   cio->set_unsign("y", true);
-  auto cg  = cio->create_graph();
+  auto cg = cio->create_graph();
   auto sel = gu::create_typed_node(*cg, Ntype_op::Get_mask, 1);
-  auto ca  = cg->get_input_pin("a");
+  auto ca = cg->get_input_pin("a");
   gu::set_ubits(ca, 2);
   gu::connect_mask_operands(sel, ca, 0, 1);
   sel.create_driver_pin(0).connect_sink(cg->get_output_pin("y"));
@@ -653,8 +650,8 @@ std::shared_ptr<hhds::Graph> build_packed_feedback(hhds::GraphLibrary& lib, bool
   pio->set_unsign("d", true);
   pio->add_output("q", 2);
   pio->set_bits("q", 1);
-  auto pg  = pio->create_graph();
-  auto d   = pg->get_input_pin("d");
+  auto pg = pio->create_graph();
+  auto d = pg->get_input_pin("d");
   gu::set_ubits(d, 1);
   auto sub = gu::create_typed_node(*pg, Ntype_op::Sub);
   sub.set_subnode(cio);
@@ -693,7 +690,7 @@ int count_subs(hhds::Graph* g) {
 // buses cascaded CSR into ExuBlock and broke hierarchical LEC).
 TEST(LegalizeAcyclic, PackedBusFalseLoopKeepsTheInstance) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_packed_false");
-  auto  top = build_packed_feedback(lib, /*feedback_in_msb=*/true);
+  auto top = build_packed_feedback(lib, /*feedback_in_msb=*/true);
   livehd::legalize::Split_state state;
   const auto r = livehd::legalize::make_acyclic({lib.find_io("lane")->get_graph(), top}, state);
   EXPECT_EQ(r.instances_inlined, 0);
@@ -705,7 +702,7 @@ TEST(LegalizeAcyclic, PackedBusFalseLoopKeepsTheInstance) {
 // loop through the instance: it must still be broken (inlined) or reported.
 TEST(LegalizeAcyclic, PackedBusRealLoopIsStillCaught) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_packed_real");
-  auto  top = build_packed_feedback(lib, /*feedback_in_msb=*/false);
+  auto top = build_packed_feedback(lib, /*feedback_in_msb=*/false);
   livehd::legalize::Split_state state;
   const auto r = livehd::legalize::make_acyclic({lib.find_io("lane")->get_graph(), top}, state);
   EXPECT_TRUE(r.instances_inlined > 0 || r.loops > 0);
@@ -715,15 +712,15 @@ TEST(LegalizeAcyclic, PackedBusRealLoopIsStillCaught) {
 // atom when composing the middle definition would conceal the outer feedback.
 TEST(LegalizeAcyclic, NestedWholePortRetainsFeedback) {
   hhds::GraphLibrary lib;
-  auto               top     = build_packed_feedback(lib, /*feedback_in_msb=*/false);
-  auto               lane    = lib.find_io("lane")->get_graph();
-  auto               leaf_io = lib.create_io("leaf");
+  auto top = build_packed_feedback(lib, /*feedback_in_msb=*/false);
+  auto lane = lib.find_io("lane")->get_graph();
+  auto leaf_io = lib.create_io("leaf");
   leaf_io->add_input("d", 1);
   leaf_io->add_output("q", 2);
   auto leaf = leaf_io->create_graph();
   leaf->get_input_pin("d").connect_sink(leaf->get_output_pin("q"));
 
-  auto y        = lane->get_output_pin("y");
+  auto y = lane->get_output_pin("y");
   auto selected = y.get_driver_pin();
   y.del_sink();
   auto inst = gu::create_typed_node(*lane, Ntype_op::Sub);
@@ -734,20 +731,20 @@ TEST(LegalizeAcyclic, NestedWholePortRetainsFeedback) {
   q.connect_sink(y);
 
   livehd::legalize::Split_state state;
-  const auto                    result = livehd::legalize::make_acyclic({leaf, lane, top}, state);
+  const auto result = livehd::legalize::make_acyclic({leaf, lane, top}, state);
   EXPECT_TRUE(result.instances_inlined > 0 || result.loops > 0);
 }
 
 TEST(LegalizeAcyclic, NestedMemoriesWithTheSameLocalNodeIdKeepTheirOwnAddress) {
   hhds::GraphLibrary lib;
-  auto               top      = build_packed_feedback(lib, /*feedback_in_msb=*/false);
-  auto               lane     = lib.find_io("lane")->get_graph();
-  auto               y        = lane->get_output_pin("y");
-  auto               selected = y.get_driver_pin();
+  auto top = build_packed_feedback(lib, /*feedback_in_msb=*/false);
+  auto lane = lib.find_io("lane")->get_graph();
+  auto y = lane->get_output_pin("y");
+  auto selected = y.get_driver_pin();
   y.del_sink();
   auto join = gu::create_typed_node(*lane, Ntype_op::Or, 1);
   join.create_driver_pin(0).connect_sink(y);
-  auto                            zero = gu::create_const(*lane, *Dlop::create_integer(0));
+  auto zero = gu::create_const(*lane, *Dlop::create_integer(0));
   std::array<hhds::Node_class, 2> instances;
   for (unsigned i = 0; i < instances.size(); ++i) {
     auto io = lib.create_io("rom" + std::to_string(i));
@@ -784,10 +781,10 @@ TEST(LegalizeAcyclic, NestedMemoriesWithTheSameLocalNodeIdKeepTheirOwnAddress) {
 // combinational loop through it -- its result fed back into its own invariant
 // input -- is reported as an error and the instance is left alone.
 TEST(LegalizeAcyclic, RolledLoopIsNeverSplitOrInlinedAndATrueLoopIsReported) {
-  auto& lib  = livehd::Hhds_graph_library::instance("lgdb_legalize_loop_true");
-  auto  body = two_carry_body(lib, "body");
-  auto  host = lib.create_io("host")->create_graph();
-  auto  sub  = instantiate_loop(*host, body, 4);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_loop_true");
+  auto body = two_carry_body(lib, "body");
+  auto host = lib.create_io("host")->create_graph();
+  auto sub = instantiate_loop(*host, body, 4);
   // inv := iout[0..8): replace the graph-input binding with the loop's own result.
   auto inv_sink = sub.create_sink_pin(kLInv);
   gu::drop_drivers(inv_sink);
@@ -840,8 +837,7 @@ std::shared_ptr<hhds::GraphIO> regc_io(hhds::GraphLibrary& lib) {
 //   packed, !real_loop      lane = word[2,4) -- the `a` lane: a cycle per WORD
 //                           only (the br_amba_axi_shrinker struct-field shape)
 //   packed, real_loop       lane = word[0,2) -- high reads itself: a real loop
-std::shared_ptr<hhds::Graph> build_packed_beside_state(hhds::GraphLibrary& lib, const std::string& name, bool packed,
-                                                       bool real_loop) {
+std::shared_ptr<hhds::Graph> build_packed_beside_state(hhds::GraphLibrary& lib, const std::string& name, bool packed, bool real_loop) {
   auto cio = regc_io(lib);
   auto pio = lib.create_io(name);
   pio->add_input("a", 1);
@@ -852,8 +848,8 @@ std::shared_ptr<hhds::Graph> build_packed_beside_state(hhds::GraphLibrary& lib, 
   pio->add_output("o", 3);
   pio->set_bits("o", 4);
   pio->set_unsign("o", true);
-  auto g   = pio->create_graph();
-  auto a   = g->get_input_pin("a");
+  auto g = pio->create_graph();
+  auto a = g->get_input_pin("a");
   auto clk = g->get_input_pin("clk");
   gu::set_ubits(a, 2);
   gu::set_ubits(clk, 1);
@@ -865,7 +861,7 @@ std::shared_ptr<hhds::Graph> build_packed_beside_state(hhds::GraphLibrary& lib, 
   clk.connect_sink(sub.create_sink_pin(2));
 
   auto concat = gu::create_typed_node(*g, Ntype_op::Concat, 4);
-  auto word   = concat.create_driver_pin(0);
+  auto word = concat.create_driver_pin(0);
   gu::set_ubits(word, 4);
   auto lane = a;
   if (packed) {
@@ -902,14 +898,14 @@ std::shared_ptr<hhds::Graph> build_packed_beside_state(hhds::GraphLibrary& lib, 
 // in one component with a stateful flow register. Legalize must split it like
 // any other packed body loop, and must still report a real one.
 TEST(LegalizeAcyclic, PackedSliceLoopBesideAStatefulInstanceIsSplit) {
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_legalize_packed_beside_state");
-  auto  ref    = build_packed_beside_state(lib, "ref", /*packed=*/false, /*real_loop=*/false);
-  auto  packed = build_packed_beside_state(lib, "packed", /*packed=*/true, /*real_loop=*/false);
-  auto  cycle  = build_packed_beside_state(lib, "cycle", /*packed=*/true, /*real_loop=*/true);
-  auto  regc   = lib.find_io("regc")->get_graph();
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_legalize_packed_beside_state");
+  auto ref = build_packed_beside_state(lib, "ref", /*packed=*/false, /*real_loop=*/false);
+  auto packed = build_packed_beside_state(lib, "packed", /*packed=*/true, /*real_loop=*/false);
+  auto cycle = build_packed_beside_state(lib, "cycle", /*packed=*/true, /*real_loop=*/true);
+  auto regc = lib.find_io("regc")->get_graph();
 
   livehd::lec::Lec_options o;
-  o.engine  = "ind";
+  o.engine = "ind";
   o.work_budget = 43;  // 30 s of the retired wall-clock budget at ~0.7 s per work unit
   // Unrepaired, the encoder refuses the word-level cycle (never a verdict).
   {
@@ -919,7 +915,7 @@ TEST(LegalizeAcyclic, PackedSliceLoopBesideAStatefulInstanceIsSplit) {
   }
 
   livehd::legalize::Split_state state;
-  const auto                    r = livehd::legalize::make_acyclic({regc, packed}, state);
+  const auto r = livehd::legalize::make_acyclic({regc, packed}, state);
   EXPECT_EQ(r.loops, 0);
   EXPECT_EQ(r.instances_inlined, 0) << "a stateful instance keeps its boundary";
   EXPECT_GT(r.slices_rewired, 0) << "the packed-slice loop beside the instance must be split";
@@ -929,7 +925,7 @@ TEST(LegalizeAcyclic, PackedSliceLoopBesideAStatefulInstanceIsSplit) {
 
   // The real loop in the same place is reported, and LEC fails CLOSED on it.
   livehd::legalize::Split_state cycle_state;
-  const auto                    rc = livehd::legalize::make_acyclic({regc, cycle}, cycle_state);
+  const auto rc = livehd::legalize::make_acyclic({regc, cycle}, cycle_state);
   EXPECT_GT(rc.loops, 0) << "a real loop beside the instance must still be an error";
   const auto unresolved = livehd::lec::prove_equal(ref.get(), cycle.get(), o);
   EXPECT_EQ(unresolved.verdict, livehd::lec::Verdict::Undecided) << unresolved.detail;

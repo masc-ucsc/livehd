@@ -25,9 +25,9 @@ using Point = Busorder_point;
 using Clock = std::chrono::steady_clock;
 double elapsed(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
 struct Pin {
-  int    node;
+  int node;
   double x, y;
-  int    original = -1;
+  int original = -1;
 };
 int append_anchor(dp::Design& d, Point p) {
   const int node = d.node_x.size();
@@ -78,8 +78,7 @@ void validate_boundary_pin_options(const Boundary_pin_options& o) {
   if (!std::isfinite(o.align_near) || o.align_near < 0) {
     throw std::invalid_argument("invalid pinalign near distance");
   }
-  if (!o.iterations || o.iterations > 2000 || !std::isfinite(o.max_displacement_um)
-      || (o.max_displacement_um <= 0 && o.max_displacement_um != -1)
+  if (!o.iterations || o.iterations > 2000 || !std::isfinite(o.max_displacement_um) || (o.max_displacement_um <= 0 && o.max_displacement_um != -1)
       || o.settle_iterations > 2000 || !std::isfinite(o.pitch_um) || o.pitch_um < 0) {
     throw std::invalid_argument("invalid boundary-pin iteration/displacement/pitch controls");
   }
@@ -97,13 +96,13 @@ unsigned move_dipping_cells(dp::Design& d, const Region_mesh& mesh, double max_m
       continue;
     }
     const double w = d.node_size_x[c], h = d.node_size_y[c], x = d.node_x[c] + w / 2, y = d.node_y[c] + h / 2;
-    const auto   home = mesh.rect_of(x, y);
+    const auto home = mesh.rect_of(x, y);
     if (!home) {
       continue;
     }
-    const auto& r     = mesh.rects[*home];
-    unsigned    sides = 0b1111;  // the sides every other pin is beyond: left, right, below, above
-    bool        any   = false;
+    const auto& r = mesh.rects[*home];
+    unsigned sides = 0b1111;  // the sides every other pin is beyond: left, right, below, above
+    bool any = false;
     for (int k = d.flat_node2pin_start[c]; k < d.flat_node2pin_start[c + 1] && sides; ++k) {
       const int net = d.pin2net[d.flat_node2pin[k]], begin = d.flat_net2pin_start[net], end = d.flat_net2pin_start[net + 1];
       if ((!d.net_mask.empty() && !d.net_mask[net]) || end - begin < 2 || end - begin > 1000) {
@@ -114,7 +113,7 @@ unsigned move_dipping_cells(dp::Design& d, const Region_mesh& mesh, double max_m
         if (node == c) {
           continue;
         }
-        any             = true;
+        any = true;
         const double px = d.node_x[node] + d.pin_offset_x[pin], py = d.node_y[node] + d.pin_offset_y[pin];
         sides &= unsigned(px < r.xl) | unsigned(px >= r.xh) << 1 | unsigned(py < r.yl) << 2 | unsigned(py >= r.yh) << 3;
       }
@@ -124,7 +123,7 @@ unsigned move_dipping_cells(dp::Design& d, const Region_mesh& mesh, double max_m
     }
     // across the nearest such side, just outside the rectangle
     const double gap[] = {x - r.xl, r.xh - x, y - r.yl, r.yh - y};
-    int          side  = -1;
+    int side = -1;
     for (int s = 0; s < 4; ++s) {
       if (sides >> s & 1 && (side < 0 || gap[s] < gap[side])) {
         side = s;
@@ -132,7 +131,7 @@ unsigned move_dipping_cells(dp::Design& d, const Region_mesh& mesh, double max_m
     }
     const double nx = side == 0 ? r.xl - w / 2 - 1 : side == 1 ? r.xh + w / 2 : x;
     const double ny = side == 2 ? r.yl - h / 2 - 1 : side == 3 ? r.yh + h / 2 : y;
-    const auto   to = mesh.rect_of(nx, ny);
+    const auto to = mesh.rect_of(nx, ny);
     if (!to || *to == *home || std::abs(nx - x) + std::abs(ny - y) > max_move || load[*to] >= mesh.options.max_cells) {
       continue;
     }
@@ -148,15 +147,14 @@ unsigned move_dipping_cells(dp::Design& d, const Region_mesh& mesh, double max_m
   return moved;
 }
 
-Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_mesh& mesh, const Busorder_route& router,
-                                       bool remove_dips) {
+Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_mesh& mesh, const Busorder_route& router, bool remove_dips) {
   original.validate();
   if (mesh.rects.empty() || !router) {
     throw std::invalid_argument("boundary pins require a mesh and RSMT router");
   }
   Boundary_pin_model result;
   result.design = original;
-  auto& d       = result.design;
+  auto& d = result.design;
   d.pin_timing.reset();  // Physical pin indices do not name pins in the temporary split topology.
   d.pin2node.clear();
   d.pin2net.clear();
@@ -174,10 +172,9 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
     cuts[1].insert({r.yl, r.yh});
   }
   // Exterior (-1) pieces retain original fixed IO terminals.
-  const auto region  = [&](Point p) { return mesh.rect_of(p.first, p.second).value_or(-1); };
+  const auto region = [&](Point p) { return mesh.rect_of(p.first, p.second).value_or(-1); };
   const auto enabled = [&](int net) { return original.net_mask.empty() || original.net_mask[net]; };
-  const auto real_pin
-      = [&](int pin) { return Pin{original.pin2node[pin], original.pin_offset_x[pin], original.pin_offset_y[pin], pin}; };
+  const auto real_pin = [&](int pin) { return Pin{original.pin2node[pin], original.pin_offset_x[pin], original.pin_offset_y[pin], pin}; };
   const auto emit = [&](int net, const std::vector<Pin>& pins, int box = -1) {
     if (pins.empty()) {
       return;
@@ -198,7 +195,7 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
   };
   const int nets = original.flat_net2pin_start.size() - 1;
   for (int net = 0; net < nets; ++net) {
-    const int        begin = original.flat_net2pin_start[net], end = original.flat_net2pin_start[net + 1];
+    const int begin = original.flat_net2pin_start[net], end = original.flat_net2pin_start[net + 1];
     std::vector<int> real;
     for (int k = begin; k < end; ++k) {
       real.push_back(original.flat_net2pin[k]);
@@ -219,10 +216,10 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
       const auto p = real_pin(pin);
       terminals.emplace_back(original.node_x[p.node] + p.x, original.node_y[p.node] + p.y);
     }
-    std::map<Point, int>       points;
-    std::vector<Point>         coordinates;
+    std::map<Point, int> points;
+    std::vector<Point> coordinates;
     std::vector<std::set<int>> regions;
-    const auto                 point = [&](Point p) {
+    const auto point = [&](Point p) {
       auto [it, added] = points.emplace(p, points.size());
       if (added) {
         coordinates.push_back(p);
@@ -231,8 +228,8 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
       return it->second;
     };
     std::map<std::pair<int, int>, int> vertices;
-    physical::Index_union_find         sets;
-    const auto                         vertex = [&](int box, int p) {
+    physical::Index_union_find sets;
+    const auto vertex = [&](int box, int p) {
       auto [it, added] = vertices.emplace(std::pair{box, p}, vertices.size());
       if (added) {
         sets.add();
@@ -251,11 +248,11 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
       if (b < a) {
         std::swap(a, b);
       }
-      const int    axis = horizontal ? 0 : 1;
+      const int axis = horizontal ? 0 : 1;
       const double lo = horizontal ? a.first : a.second, hi = horizontal ? b.first : b.second;
-      Point        prior = a;
-      const auto   join  = [&](Point next) {
-        const int box  = region({(prior.first + next.first) / 2, (prior.second + next.second) / 2});
+      Point prior = a;
+      const auto join = [&](Point next) {
+        const int box = region({(prior.first + next.first) / 2, (prior.second + next.second) / 2});
         const int from = vertex(box, point(prior)), to = vertex(box, point(next));
         sets.merge(to, from);
         prior = next;
@@ -276,8 +273,8 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
     std::vector<int> real_vertex;
     for (size_t i = 0; i < real.size(); ++i) {
       const Point p{double(std::llround(terminals[i].first)), double(std::llround(terminals[i].second))};
-      const int   index = point(p);
-      int         box   = region(p);
+      const int index = point(p);
+      int box = region(p);
       if (!regions[index].empty() && !regions[index].contains(box)) {
         box = *regions[index].begin();
       }
@@ -298,7 +295,7 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
           const size_t c = sets.find(vertices.at({box, int(i)}));
           if (box >= 0 && !with_pins.contains(c)) {
             auto& [where, at] = crossings[c];
-            where             = box;
+            where = box;
             at.push_back(int(i));
           }
         }
@@ -306,14 +303,14 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
       for (const auto& [c, entry] : crossings) {
         const auto& [box, at] = entry;
         bool line_x = true, line_y = true, ok = true, same = true;
-        int  other = -2;
+        int other = -2;
         for (int i : at) {
-          line_x      &= coordinates[i].first == coordinates[at[0]].first;
-          line_y      &= coordinates[i].second == coordinates[at[0]].second;
-          const int q  = regions[i].size() == 2 ? *regions[i].begin() == box ? *regions[i].rbegin() : *regions[i].begin() : -2;
-          ok          &= !dropped[i] && q != -2;
-          same        &= other == -2 || q == other;
-          other        = q;
+          line_x &= coordinates[i].first == coordinates[at[0]].first;
+          line_y &= coordinates[i].second == coordinates[at[0]].second;
+          const int q = regions[i].size() == 2 ? *regions[i].begin() == box ? *regions[i].rbegin() : *regions[i].begin() : -2;
+          ok &= !dropped[i] && q != -2;
+          same &= other == -2 || q == other;
+          other = q;
         }
         if (!ok || !(line_x || line_y)) {
           continue;
@@ -367,11 +364,10 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
   return result;
 }
 
-Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Region_mesh& mesh,
-                                             const std::vector<Bus_bit>& identities, const std::vector<int>& macros,
-                                             double requested_pitch) {
-  const auto               start = Clock::now();
-  auto&                    d     = model.design;
+Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Region_mesh& mesh, const std::vector<Bus_bit>& identities,
+                                             const std::vector<int>& macros, double requested_pitch) {
+  const auto start = Clock::now();
+  auto& d = model.design;
   Boundary_pin_order_stats stats;
   for (int node : macros) {
     if (node < d.num_movable || node >= int(d.node_x.size())) {
@@ -379,22 +375,21 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
     }
   }
   const auto inside_macro = [&](double x, double y) {
-    return std::any_of(macros.begin(), macros.end(), [&](int n) {
-      return d.node_x[n] < x && x < d.node_x[n] + d.node_size_x[n] && d.node_y[n] < y && y < d.node_y[n] + d.node_size_y[n];
-    });
+    return std::any_of(macros.begin(), macros.end(),
+                       [&](int n) { return d.node_x[n] < x && x < d.node_x[n] + d.node_size_x[n] && d.node_y[n] < y && y < d.node_y[n] + d.node_size_y[n]; });
   };
   for (const auto& pin : model.anchors) {
     stats.macro_pins_before += inside_macro(pin.x, pin.y);
   }
   stats.before = dp::hpwl(d);
-  model.edges  = mesh.edges;
+  model.edges = mesh.edges;
   std::map<int, std::vector<int>> by_edge;
   for (size_t i = 0; i < model.anchors.size(); ++i) {
     auto& pin = model.anchors[i];
-    pin.edge  = -1;
+    pin.edge = -1;
     for (size_t k = 0; k < model.edges.size(); ++k) {
-      const auto& e      = model.edges[k];
-      double      normal = e.axis == 0 ? pin.x : pin.y, t = e.axis == 0 ? pin.y : pin.x;
+      const auto& e = model.edges[k];
+      double normal = e.axis == 0 ? pin.x : pin.y, t = e.axis == 0 ? pin.y : pin.x;
       if (normal == e.position && t > e.low && t < e.high) {
         if (pin.edge >= 0) {
           pin.edge = -1;
@@ -409,15 +404,15 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
       by_edge[pin.edge].push_back(i);
     }
   }
-  const double site     = std::max(1., std::ceil(d.layout.site_width));
-  const double wanted   = std::max(site, std::round(requested_pitch / site) * site);  // a whole number of sites
-  const auto   identity = [&](int anchor) {
+  const double site = std::max(1., std::ceil(d.layout.site_width));
+  const double wanted = std::max(site, std::round(requested_pitch / site) * site);  // a whole number of sites
+  const auto identity = [&](int anchor) {
     int net = model.anchors[anchor].original_net;
     return net < int(identities.size()) ? identities[net] : Bus_bit{};
   };
   for (const auto& [edge_id, anchors] : by_edge) {
-    const auto& edge       = model.edges[edge_id];
-    const auto  coordinate = [&](int anchor) {
+    const auto& edge = model.edges[edge_id];
+    const auto coordinate = [&](int anchor) {
       const auto& p = model.anchors[anchor];
       return edge.axis == 0 ? p.y : p.x;
     };
@@ -442,7 +437,7 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
     const auto ordered = [&](const std::vector<int>& group) {
       bool up = true, down = true;
       for (size_t k = 1; k < group.size(); ++k) {
-        up   &= coordinate(group[k - 1]) < coordinate(group[k]);
+        up &= coordinate(group[k - 1]) < coordinate(group[k]);
         down &= coordinate(group[k - 1]) > coordinate(group[k]);
       }
       return up || down;
@@ -480,7 +475,7 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
       }
       const auto reserve = [&](double t) {
         auto begin = std::upper_bound(slots.begin(), slots.end(), t - pitch + .1);
-        auto end   = std::lower_bound(slots.begin(), slots.end(), t + pitch - .1);
+        auto end = std::lower_bound(slots.begin(), slots.end(), t + pitch - .1);
         for (auto it = begin; it != end; ++it) {
           blocked[it - slots.begin()] = true;
         }
@@ -503,7 +498,7 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
         };
         std::map<int, std::vector<Interval>> bounds;
         for (int a : group) {
-          const int     node = model.anchors[a].node;
+          const int node = model.anchors[a].node;
           std::set<int> nets;
           for (int k = d.flat_node2pin_start[node]; k < d.flat_node2pin_start[node + 1]; ++k) {
             nets.insert(d.pin2net[d.flat_node2pin[k]]);
@@ -519,8 +514,8 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
                 continue;
               }
               double t = edge.axis == 0 ? d.node_y[n] + d.pin_offset_y[pin] : d.node_x[n] + d.pin_offset_x[pin];
-              lo       = std::min(lo, t);
-              hi       = std::max(hi, t);
+              lo = std::min(lo, t);
+              hi = std::max(hi, t);
             }
             if (std::isfinite(lo)) {
               bounds[a].push_back({lo, hi, d.net_weights[net]});
@@ -539,15 +534,14 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
           }
           return value;
         };
-        double           best = INFINITY;
+        double best = INFINITY;
         std::vector<int> chosen, sequence;
         for (bool reverse : {false, true}) {
           auto order = group;
           if (reverse) {
             std::reverse(order.begin(), order.end());
           }
-          auto assignment
-              = ordered_pin_slots(order.size(), slots.size(), [&](size_t k, size_t slot) { return cost(order[k], slot); });
+          auto assignment = ordered_pin_slots(order.size(), slots.size(), [&](size_t k, size_t slot) { return cost(order[k], slot); });
           if (assignment.empty()) {
             continue;
           }
@@ -556,8 +550,8 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
             value += cost(order[k], assignment[k]);
           }
           if (value < best) {
-            best     = value;
-            chosen   = std::move(assignment);
+            best = value;
+            chosen = std::move(assignment);
             sequence = std::move(order);
           }
         }
@@ -578,16 +572,16 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
       return feasible;
     };
     double pitch = wanted;
-    bool   fits  = assign(pitch);
+    bool fits = assign(pitch);
     while (!fits && pitch > site) {  // a crowded edge keeps the order at a tighter pitch
       pitch = std::max(site, std::round(pitch / 2 / site) * site);
-      fits  = assign(pitch);
+      fits = assign(pitch);
     }
     if (!fits) {
       ++stats.capacity_edges;
     } else {
       stats.narrowed_edges += pitch < wanted;
-      stats.min_pitch       = stats.min_pitch > 0 ? std::min(stats.min_pitch, pitch) : pitch;
+      stats.min_pitch = stats.min_pitch > 0 ? std::min(stats.min_pitch, pitch) : pitch;
     }
     for (const auto& [name, group] : groups) {
       if (!ambiguous.contains(name) && group.size() > 1) {
@@ -601,15 +595,14 @@ Boundary_pin_order_stats order_boundary_pins(Boundary_pin_model& model, const Re
   for (const auto& pin : model.anchors) {
     stats.macro_pins_after += inside_macro(pin.x, pin.y);
   }
-  stats.after   = dp::hpwl(d);
+  stats.after = dp::hpwl(d);
   stats.seconds = elapsed(start);
   d.validate();
   return stats;
 }
 
-Boundary_pins::Boundary_pins(const Region_mesh& regions, Busorder_route router, double units, Boundary_pin_options policy,
-                             std::string directory, std::vector<Bus_bit> bus_bits, std::vector<int> macro_nodes,
-                             std::vector<std::string> net_drivers)
+Boundary_pins::Boundary_pins(const Region_mesh& regions, Busorder_route router, double units, Boundary_pin_options policy, std::string directory,
+                             std::vector<Bus_bit> bus_bits, std::vector<int> macro_nodes, std::vector<std::string> net_drivers)
     : options(policy)
     , mesh(regions)
     , route(std::move(router))
@@ -636,7 +629,7 @@ dp::PinTiming split_pin_timing(const Boundary_pin_model& model, const dp::PinTim
   const auto& design = model.design;
   for (size_t net = 0; net < model.parent_net.size(); ++net) {
     const int begin = design.flat_net2pin_start[net], end = design.flat_net2pin_start[net + 1];
-    int       source = -1, anchor = -1;
+    int source = -1, anchor = -1;
     for (int i = begin; i < end; ++i) {
       const int pin = design.flat_net2pin[i];
       if (model.pin_is_driver[pin]) {
@@ -662,13 +655,12 @@ dp::PinTiming split_pin_timing(const Boundary_pin_model& model, const dp::PinTim
 }
 }  // namespace
 
-void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placement_session* session,
-                           const std::vector<std::string>& node_names) {
+void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placement_session* session, const std::vector<std::string>& node_names) {
   const auto start = Clock::now();
-  measure_options  = base;
-  original_nodes   = physical.node_x.size();
-  original_pins    = physical.pin2node.size();
-  original_nets    = physical.flat_net2pin_start.size() - 1;
+  measure_options = base;
+  original_nodes = physical.node_x.size();
+  original_pins = physical.pin2node.size();
+  original_nets = physical.flat_net2pin_start.size() - 1;
   observe(physical, "before");
   if (options.split && options.clean_cuts) {
     moved_cells = move_dipping_cells(physical, mesh, options.max_displacement_um * dbu);
@@ -679,33 +671,33 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
     model.design = physical;
   }
   original_anchors = model.anchors;
-  auto& work       = model.design;
+  auto& work = model.design;
   limit_displacement(work, node_weight_criticality(physical), options.max_displacement_um * dbu);
-  auto control           = base;
+  auto control = base;
   // Settle a converged placement so that only the pins move cells: fillers start in its free space (random fillers
   // push cells around: real HPWL +20-30% in 50 iterations) and the seeded density weight follows the starting
   // overflow (GP stopped while still spreading, so no fixed weight holds it).
-  control.fillers_in_whitespace  = true;
-  control.hold_overflow          = true;
-  control.post_density_factor    = 0;
+  control.fillers_in_whitespace = true;
+  control.hold_overflow = true;
+  control.post_density_factor = 0;
   control.wirelength_gamma_start = control.wirelength_gamma_end;
-  control.max_step               = std::min(control.max_step, .05);
+  control.max_step = std::min(control.max_step, .05);
   control.legalize = control.detailed_place = control.macro_only_legalize = false;
-  control.before_legalize                   = {};
-  control.after_macro_legalize              = {};
-  control.progress_observer                 = {};
-  control.checkpoint                        = {};
-  control.checkpoint_interval               = 0;
-  control.checkpoint_final                  = false;
-  control.checkpoint_after_density          = false;
-  control.terminal_update                   = {};
-  control.terminal_interval                 = 0;
-  control.macro_pull_update                 = {};
-  control.macro_pull_interval               = 0;
-  auto        actual                        = physical;
-  std::string phase                         = "iteration";
-  control.observer_interval                 = 10;
-  control.observer                          = [&](const dp::Design& snapshot, dp::PlacementStage stage, int iteration) {
+  control.before_legalize = {};
+  control.after_macro_legalize = {};
+  control.progress_observer = {};
+  control.checkpoint = {};
+  control.checkpoint_interval = 0;
+  control.checkpoint_final = false;
+  control.checkpoint_after_density = false;
+  control.terminal_update = {};
+  control.terminal_interval = 0;
+  control.macro_pull_update = {};
+  control.macro_pull_interval = 0;
+  auto actual = physical;
+  std::string phase = "iteration";
+  control.observer_interval = 10;
+  control.observer = [&](const dp::Design& snapshot, dp::PlacementStage stage, int iteration) {
     if (stage != dp::PlacementStage::global_placement) {
       return;
     }
@@ -713,11 +705,8 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
       actual.node_x[i] = snapshot.node_x[i];
       actual.node_y[i] = snapshot.node_y[i];
     }
-    history.push_back({phase,
-                       unsigned(iteration),
-                       dp::hpwl(actual),
-                       dp::density_overflow(actual, base.bins_x, base.bins_y, base.target_density, base.scale_macro_density),
-                       dp::hpwl(snapshot),
+    history.push_back({phase, unsigned(iteration), dp::hpwl(actual),
+                       dp::density_overflow(actual, base.bins_x, base.bins_y, base.target_density, base.scale_macro_density), dp::hpwl(snapshot),
                        elapsed(start)});
   };
   std::vector<std::string> temporary_names;  // the session's identities plus the virtual pins; unused without one
@@ -734,14 +723,13 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
       control.checkpoint_overflow_milestones.clear();
       control.checkpoint_start = 0;
       control.checkpoint_final = true;
-      control.checkpoint       = [&](const dp::Design& snapshot, int iteration) {
+      control.checkpoint = [&](const dp::Design& snapshot, int iteration) {
         for (int i = 0; i < actual.num_movable; ++i) {
           actual.node_x[i] = snapshot.node_x[i];
           actual.node_y[i] = snapshot.node_y[i];
         }
         auto update = base.checkpoint(actual, iteration);
-        if (update.replacement || !update.node_size_x.empty() || !update.node_size_y.empty() || !update.pin_offset_x.empty()
-            || !update.pin_offset_y.empty()) {
+        if (update.replacement || !update.node_size_x.empty() || !update.node_size_y.empty() || !update.pin_offset_x.empty() || !update.pin_offset_y.empty()) {
           throw std::runtime_error("boundary session timing requires weight updates without topology edits");
         }
         if (update.pin_timing) {
@@ -771,8 +759,7 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
   const auto settle = [&](unsigned iterations) {
     control.max_iterations = control.min_iterations = control.schedule_iterations = iterations;
     dp::GpState state;
-    const auto  result = session ? session->advance(work, control, temporary_names, "boundary_" + phase, iterations)
-                                 : dp::place(work, control, &state);
+    const auto result = session ? session->advance(work, control, temporary_names, "boundary_" + phase, iterations) : dp::place(work, control, &state);
     for (const auto& pin : model.anchors) {
       if (work.node_x[pin.node] != pin.x || work.node_y[pin.node] != pin.y) {
         throw std::runtime_error("virtual boundary pin moved");
@@ -793,7 +780,7 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
   if (options.split && options.align) {
     alignment = align_boundary_pins(model, mesh, identities, macros, options.align_near * options.pitch_um * dbu);
   }
-  build_seconds     = elapsed(start);
+  build_seconds = elapsed(start);
   // Keep the last settled candidate, even if its metrics regress: this
   // experiment measures the overhead of pins, without an ordering selector.
   const auto result = settle(options.iterations);
@@ -803,27 +790,21 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
   }
   if (session) {
     physical.net_weights = actual.net_weights;
-    physical.pin_timing  = actual.pin_timing;
+    physical.pin_timing = actual.pin_timing;
     session->synchronize(physical, base, node_names, "boundary_release");
   }
   observe(physical, "after_gp");
-  history.back().iteration  = result.iterations;
-  history.back().seconds    = elapsed(start);
+  history.back().iteration = result.iterations;
+  history.back().seconds = elapsed(start);
   history.back().split_hpwl = dp::hpwl(work);
   write();
 }
 
 void Boundary_pins::observe(const dp::Design& physical, const std::string& stage) {
-  history.push_back({stage,
-                     0,
-                     dp::hpwl(physical),
-                     dp::density_overflow(physical,
-                                          measure_options.bins_x,
-                                          measure_options.bins_y,
-                                          measure_options.target_density,
-                                          measure_options.scale_macro_density),
-                     0,
-                     0});
+  history.push_back(
+      {stage, 0, dp::hpwl(physical),
+       dp::density_overflow(physical, measure_options.bins_x, measure_options.bins_y, measure_options.target_density, measure_options.scale_macro_density), 0,
+       0});
   // The original design is the only object passed to legalization and export.
   if (stage != "before") {
     write();
@@ -835,7 +816,7 @@ void Boundary_pins::write() const {
     return;
   }
   std::filesystem::create_directories(output);
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> j(buffer);
   j.StartObject();
   j.Key("split");
@@ -967,9 +948,8 @@ void Boundary_pins::write() const {
   j.Key("skipped_high_degree_nets");
   j.Uint(model.skipped_high_degree);
   j.Key("model");
-  j.String(options.order
-               ? "Fixed transparent pins optimized and bus-ordered on their original edge; connected per-rectangle placement nets"
-               : "Fixed transparent RSMT boundary pins; connected per-rectangle placement nets; no reordering");
+  j.String(options.order ? "Fixed transparent pins optimized and bus-ordered on their original edge; connected per-rectangle placement nets"
+                         : "Fixed transparent RSMT boundary pins; connected per-rectangle placement nets; no reordering");
   j.Key("rectangles");
   j.StartArray();
   for (const auto& r : mesh.rects) {
@@ -1007,16 +987,16 @@ void Boundary_pins::write() const {
   std::ofstream pins(output + "/pins.tsv");
   pins << "node\toriginal_net\tx_dbu\ty_dbu\tedge\toriginal_x_dbu\toriginal_y_dbu\tdriver\tbus\tbit\taxis\trect_low\trect_high\n";
   for (const auto& p : model.anchors) {
-    const auto& old  = original_anchors[&p - model.anchors.data()];
-    const auto  side = [&](double delta) {
-      const int  axis = p.edge >= 0 ? model.edges[p.edge].axis : -1;
+    const auto& old = original_anchors[&p - model.anchors.data()];
+    const auto side = [&](double delta) {
+      const int axis = p.edge >= 0 ? model.edges[p.edge].axis : -1;
       const auto rect = axis == 0 ? mesh.rect_of(p.x + delta, p.y) : axis == 1 ? mesh.rect_of(p.x, p.y + delta) : std::nullopt;
       return rect.value_or(-1);
     };
     const auto& bit = p.original_net < int(identities.size()) ? identities[p.original_net] : Bus_bit{};
-    pins << p.node << '\t' << p.original_net << '\t' << p.x << '\t' << p.y << '\t' << p.edge << '\t' << old.x << '\t' << old.y
-         << '\t' << (p.original_net < int(drivers.size()) ? drivers[p.original_net] : "") << '\t' << bit.bus << '\t' << bit.bit
-         << '\t' << (p.edge >= 0 ? model.edges[p.edge].axis : -1) << '\t' << side(-1) << '\t' << side(1) << '\n';
+    pins << p.node << '\t' << p.original_net << '\t' << p.x << '\t' << p.y << '\t' << p.edge << '\t' << old.x << '\t' << old.y << '\t'
+         << (p.original_net < int(drivers.size()) ? drivers[p.original_net] : "") << '\t' << bit.bus << '\t' << bit.bit << '\t'
+         << (p.edge >= 0 ? model.edges[p.edge].axis : -1) << '\t' << side(-1) << '\t' << side(1) << '\n';
   }
   if (!report || !pins) {
     throw std::runtime_error("cannot write boundary-pin report");

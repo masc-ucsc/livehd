@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 /* cgen_memory_generate.cpp
  * Script written for use with MASC LiveHD/Pyrope
  * Given a number of read ports and write ports, automatically generates
@@ -44,10 +46,9 @@ int main(int argc, char* argv[]) {
     exit(EXIT_FAILURE);
   }
 
-  if ((args[1] == "read") && ((read_ports = std::stoi(args[2])) > 0) && (args[3] == "write")
-      && ((write_ports = std::stoi(args[4])) > 0)) {
+  if ((args[1] == "read") && ((read_ports = std::stoi(args[2])) > 0) && (args[3] == "write") && ((write_ports = std::stoi(args[4])) > 0)) {
     // Generate Verilog memory module
-    std::string   filename = "cgen_memory_" + std::to_string(read_ports) + "rd_" + std::to_string(write_ports) + "wr";
+    std::string filename = "cgen_memory_" + std::to_string(read_ports) + "rd_" + std::to_string(write_ports) + "wr";
     std::ofstream outfile(filename + ".v");
     outfile << "`define log2(n)   ((n) <= (1<<0) ? 0 : (n) <= (1<<1) ? 1 :\\\n"
             << "                   (n) <= (1<<2) ? 2 : (n) <= (1<<3) ? 3 :\\\n"
@@ -144,8 +145,7 @@ int main(int argc, char* argv[]) {
 
     for (i = 0; i < read_ports; i++) {
       for (j = 0; j < write_ports; j++) {
-        outfile << "      fwd_decision_cmp_" << i << "rd_" << j << "wr[j] = rd_addr_" << i << " == wr_addr_" << j << ";"
-                << std::endl;
+        outfile << "      fwd_decision_cmp_" << i << "rd_" << j << "wr[j] = rd_addr_" << i << " == wr_addr_" << j << ";" << std::endl;
       }
     }
 

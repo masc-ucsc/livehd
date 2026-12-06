@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_bitwidth.hpp"
 
@@ -12,21 +12,19 @@
 #include "array_dim.hpp"
 #include "bundle_key.hpp"
 #include "decl_facts.hpp"
-#include "ssa_demote.hpp"
 #include "diag.hpp"
 #include "lnast.hpp"
 #include "lnast_ntype.hpp"
 #include "range_bits.hpp"
 #include "singleton_range.hpp"
+#include "ssa_demote.hpp"
 
 // ── Plugin registration ───────────────────────────────────────────────────────
 static upass::uPass_plugin plugin_bitwidth("bitwidth", upass::uPass_wrapper<uPass_bitwidth>::get_upass, {"constprop"});
 
 static constexpr std::string_view call_ref_arg_marker = "__ref_arg";
 
-std::string_view uPass_bitwidth::ssa_base_name(std::string_view name) const {
-  return upass::ssa_base_name(lm ? lm->get_lnast().get() : nullptr, name);
-}
+std::string_view uPass_bitwidth::ssa_base_name(std::string_view name) const { return upass::ssa_base_name(lm ? lm->get_lnast().get() : nullptr, name); }
 
 namespace {
 
@@ -55,8 +53,7 @@ std::optional<int64_t> uPass_bitwidth::const_to_i64(const Dlop& v) {
   // bit cut read back any u62 range with bit 61 set (and the `1 << 61` mask
   // that sets it) as unbounded, so a bit-set chain on a u62 failed its own
   // declared type. An s63's min stays out, so an s63 is still wide.
-  if (v.is_invalid() || !v.is_integer() || v.has_unknowns()
-      || (v.is_negative() ? v.get_signed_bits() > 62 : v.get_payload_bits() > 62)) {
+  if (v.is_invalid() || !v.is_integer() || v.has_unknowns() || (v.is_negative() ? v.get_signed_bits() > 62 : v.get_payload_bits() > 62)) {
     return std::nullopt;
   }
   // A u62 needs 63 signed bits, so `to_just_i64()` (<= 62 signed bits) would
@@ -71,8 +68,8 @@ Lnast_range uPass_bitwidth::range_from_entry(const Dlop& maxc, const Dlop& minc)
     return Lnast_range::make_unbounded();
   }
   Lnast_range r;
-  r.min       = *mn;
-  r.max       = *mx;
+  r.min = *mn;
+  r.max = *mx;
   r.unbounded = false;
   return r;
 }
@@ -105,12 +102,11 @@ Lnast_range uPass_bitwidth::range_of_operand(const upass::Operand& o) const {
       value = const_to_i64(*v);
     }
   }
-  const auto current = [&](const Lnast_range& derived) {
-    return !value || derived.contains(Lnast_range::constant(*value)) ? derived : Lnast_range::constant(*value);
-  };
+  const auto current
+      = [&](const Lnast_range& derived) { return !value || derived.contains(Lnast_range::constant(*value)) ? derived : Lnast_range::constant(*value); };
   // The bundle's derived range facts.
   const auto& e = o.bundle->get_entry(bundle_path::of_string("0"));
-  auto        r = range_from_entry(e.bw_max, e.bw_min);
+  auto r = range_from_entry(e.bw_max, e.bw_min);
   if (!r.is_unbounded()) {
     return current(r);
   }
@@ -144,8 +140,7 @@ Lnast_range uPass_bitwidth::range_of_operand(const upass::Operand& o) const {
   // range -- unless some write could not be judged (unchecked_typed). An
   // untyped name's envelope only rode in on some earlier value and bounds
   // nothing.
-  if (auto env = declared_type_of(o.name);
-      env && (runner_st == nullptr || !runner_st->unchecked_typed.contains(ssa_base_name(o.name)))) {
+  if (auto env = declared_type_of(o.name); env && (runner_st == nullptr || !runner_st->unchecked_typed.contains(ssa_base_name(o.name)))) {
     return *env;
   }
   // A compiler temp has ONE definition, and the envelope its producer stamped
@@ -207,9 +202,7 @@ int64_t uPass_bitwidth::declared_bits_of(const upass::Operand& o) const {
   return f && (f->kind == upass::decl_facts::Num::unsigned_int || f->kind == upass::decl_facts::Num::signed_int) ? f->bits : 0;
 }
 
-bool uPass_bitwidth::is_known_operand(const upass::Operand& o) const {
-  return !range_of_operand(o).is_unbounded() || why_unbounded(o) == Unbounded::wide;
-}
+bool uPass_bitwidth::is_known_operand(const upass::Operand& o) const { return !range_of_operand(o).is_unbounded() || why_unbounded(o) == Unbounded::wide; }
 
 Lnast_range uPass_bitwidth::read_range(std::string_view name) const {
   if (name.empty()) {
@@ -218,7 +211,7 @@ Lnast_range uPass_bitwidth::read_range(std::string_view name) const {
   if (runner_st != nullptr) {
     if (auto b = runner_st->get_bundle(name); b) {
       const auto& e = b->get_entry(bundle_path::of_string("0"));
-      auto        r = range_from_entry(e.bw_max, e.bw_min);
+      auto r = range_from_entry(e.bw_max, e.bw_min);
       if (!r.is_unbounded()) {
         return r;
       }
@@ -227,8 +220,8 @@ Lnast_range uPass_bitwidth::read_range(std::string_view name) const {
   const auto& meta = lm->get_lnast()->bw_meta();
   if (auto it = meta.ranges.find(std::string(name)); it != meta.ranges.end()) {
     Lnast_range r;
-    r.min       = it->second.min;
-    r.max       = it->second.max;
+    r.min = it->second.min;
+    r.max = it->second.max;
     r.unbounded = it->second.unbounded;
     return r;
   }
@@ -251,8 +244,8 @@ void uPass_bitwidth::write_bw(std::string_view name, Bundle& dst, Lnast_range r,
   retire_guards(name);  // a guard spoke of the value `name` held before
 
   // Narrow-vs-replace against what the bundle already holds.
-  const auto& e0  = dst.get_entry(bundle_path::of_string("0"));
-  const auto  cur = range_from_entry(e0.bw_max, e0.bw_min);
+  const auto& e0 = dst.get_entry(bundle_path::of_string("0"));
+  const auto cur = range_from_entry(e0.bw_max, e0.bw_min);
   if (!replace && !cur.is_unbounded() && !r.is_narrower_than(cur)) {
     return;
   }
@@ -260,7 +253,7 @@ void uPass_bitwidth::write_bw(std::string_view name, Bundle& dst, Lnast_range r,
     // bw fields unchanged; still write through to bw_meta below on first sight.
   } else if (dst.is_empty() || dst.has_trivial(bundle_path::of_string("0"))) {
     Bundle::Entry e = dst.get_entry(bundle_path::of_string("0"));
-    e.immutable     = false;
+    e.immutable = false;
     if (r.is_unbounded()) {
       e.bw_max = Bundle::invalid_lconst;
       e.bw_min = Bundle::invalid_lconst;
@@ -298,11 +291,11 @@ void uPass_bitwidth::publish_range(std::string_view name, const Lnast_range& r, 
       runner_st->wide_values.erase(std::string(name));
     }
   }
-  auto&         meta = lm->get_lnast()->bw_meta();
+  auto& meta = lm->get_lnast()->bw_meta();
   BitwidthEntry me;
-  me.min                         = r.min;
-  me.max                         = r.max;
-  me.unbounded                   = r.is_unbounded();
+  me.min = r.min;
+  me.max = r.max;
+  me.unbounded = r.is_unbounded();
   meta.ranges[std::string(name)] = me;
 }
 
@@ -332,9 +325,9 @@ void uPass_bitwidth::clear_range(std::string_view name) {
   if (runner_st != nullptr) {
     if (auto b = runner_st->get_bundle_for_write(name); b && (b->is_empty() || b->has_trivial(bundle_path::of_string("0")))) {
       Bundle::Entry e = b->get_entry(bundle_path::of_string("0"));
-      e.immutable     = false;
-      e.bw_max        = Bundle::invalid_lconst;
-      e.bw_min        = Bundle::invalid_lconst;
+      e.immutable = false;
+      e.bw_max = Bundle::invalid_lconst;
+      e.bw_min = Bundle::invalid_lconst;
       b->set(bundle_path::of_string("0"), std::move(e));
     }
   }
@@ -365,22 +358,22 @@ void uPass_bitwidth::note_pre_if_range(std::string_view name) {
   // bw_meta still holds the last committed range from before every open if
   // that has not seen `name` written yet; one capture serves them all.
   const auto& inner = if_merge_stack_.back();
-  auto        it    = pre_caps_.find(name);
+  auto it = pre_caps_.find(name);
   if (it != pre_caps_.end() && !it->second.empty() && it->second.back().stamp >= inner.serial) {
     return;  // the innermost if (and so every open one) has it already
   }
   Pre_cap c;
-  c.stamp          = inner.serial;
-  c.pre            = Lnast_range::make_unbounded();
+  c.stamp = inner.serial;
+  c.pre = Lnast_range::make_unbounded();
   const auto& meta = lm->get_lnast()->bw_meta();
-  const auto  m    = meta.ranges.find(std::string(name));
+  const auto m = meta.ranges.find(std::string(name));
   if (m != meta.ranges.end() && !m->second.unbounded) {
-    c.pre.min       = m->second.min;
-    c.pre.max       = m->second.max;
+    c.pre.min = m->second.min;
+    c.pre.max = m->second.max;
     c.pre.unbounded = false;
   }
   c.fresh = Lnast::is_tmp(name) && !cleared_tmps_.contains(name) && m == meta.ranges.end();
-  c.wide  = c.pre.is_unbounded() && name_is_wide(name);
+  c.wide = c.pre.is_unbounded() && name_is_wide(name);
   if (it == pre_caps_.end()) {
     it = pre_caps_.try_emplace(std::string(name)).first;
   }
@@ -393,7 +386,7 @@ const uPass_bitwidth::Pre_cap* uPass_bitwidth::pre_cap(std::string_view name, co
     return nullptr;
   }
   const auto& caps = it->second;
-  const auto  at   = std::ranges::lower_bound(caps, f.serial, {}, &Pre_cap::stamp);
+  const auto at = std::ranges::lower_bound(caps, f.serial, {}, &Pre_cap::stamp);
   return at == caps.end() ? nullptr : &*at;
 }
 
@@ -413,7 +406,7 @@ void uPass_bitwidth::set_range(std::string_view name, const Lnast_range& r, bool
   // reads first (bw_meta is only the fallback).
   if (auto b = (runner_st != nullptr) ? runner_st->get_bundle_for_write(name) : nullptr; b) {
     Bundle::Entry e = b->get_entry(bundle_path::of_string("0"));
-    e.immutable     = false;
+    e.immutable = false;
     if (multiple_defs && Lnast::is_tmp(name)) {
       // An if/match expression is not a typed alias (docs 04, bitwise not).
       // The arm stores share a result temp. Its copied type can describe just
@@ -436,8 +429,8 @@ void uPass_bitwidth::set_range(std::string_view name, const Lnast_range& r, bool
 }
 
 void uPass_bitwidth::notify_if_merge_begin() {
-  auto& f      = if_merge_stack_.emplace_back();
-  f.serial     = ++frame_serial_;
+  auto& f = if_merge_stack_.emplace_back();
+  f.serial = ++frame_serial_;
   f.trail_mark = trail_.size();
 }
 
@@ -494,10 +487,10 @@ void uPass_bitwidth::notify_arm_guard(std::string_view cond, bool negated) {
 void uPass_bitwidth::push_guard(If_merge_frame& f, const Order_fact& g, bool own) {
   std::string key = g.big;
   key.push_back('\0');
-  key      += g.small;
-  auto& st  = guards_[key];
+  key += g.small;
+  auto& st = guards_[key];
   if (st.all.empty()) {
-    st.big   = g.big;
+    st.big = g.big;
     st.small = g.small;
   }
   const Guard_entry e{static_cast<size_t>(&f - if_merge_stack_.data()), g.strict};
@@ -532,10 +525,9 @@ void uPass_bitwidth::note_order_fact(std::string_view dst, upass::Src_span src, 
   if (dst.empty() || src.size() != 2 || src[0].name.empty() || src[1].name.empty()) {
     return;  // only an ordering between two named values narrows anything
   }
-  const auto& big   = swap ? src[1] : src[0];
+  const auto& big = swap ? src[1] : src[0];
   const auto& small = swap ? src[0] : src[1];
-  cmp_facts_.insert_or_assign(std::string(dst),
-                              Order_fact{.big = std::string(big.name), .small = std::string(small.name), .strict = strict});
+  cmp_facts_.insert_or_assign(std::string(dst), Order_fact{.big = std::string(big.name), .small = std::string(small.name), .strict = strict});
 }
 
 std::optional<bool> uPass_bitwidth::guard_orders(std::string_view big, std::string_view small) const {
@@ -544,8 +536,8 @@ std::optional<bool> uPass_bitwidth::guard_orders(std::string_view big, std::stri
   }
   std::string key{big};
   key.push_back('\0');
-  key           += small;
-  const auto it  = guards_.find(key);
+  key += small;
+  const auto it = guards_.find(key);
   if (it == guards_.end()) {
     return std::nullopt;
   }
@@ -557,7 +549,7 @@ std::optional<bool> uPass_bitwidth::guard_orders(std::string_view big, std::stri
   // The top of a stack started latest (inner frames push last, and a frame's
   // own and negated facts share its arm start): if it is retired, so is
   // every older entry.
-  const auto     live = [&](const Guard_entry& e) { return if_merge_stack_[e.frame].arm_start > last; };
+  const auto live = [&](const Guard_entry& e) { return if_merge_stack_[e.frame].arm_start > last; };
   if (!live(it->second.all.back())) {
     return std::nullopt;
   }
@@ -579,7 +571,7 @@ void uPass_bitwidth::notify_uncertain_arm_end() {
   auto& f = if_merge_stack_.back();
   pop_guards(f.own_pairs);
   for (const auto& [var, r] : arm) {
-    const auto it    = f.arm_union.find(var);
+    const auto it = f.arm_union.find(var);
     f.arm_union[var] = (it == f.arm_union.end()) ? r : it->second.join(r);  // join = [min,max] over paths
     ++f.arm_writes[var];
     if (r.is_unbounded() && name_is_wide(var)) {
@@ -605,16 +597,14 @@ void uPass_bitwidth::notify_if_merge_end(bool all_paths_covered) {
     // A fresh result temp (a `match` expression has no `else`) is covered
     // too: no path keeps a pre-if value it never had (suggestions6 1.8: the
     // match EXPRESSION used to skip the overflow check its arms deserve).
-    const auto* cap      = pre_cap(var, f);
-    const bool  all_arms = f.arm_writes.at(var) == f.uncertain_arms;
-    const bool  covered  = all_arms && (all_paths_covered || (cap != nullptr && cap->fresh));
+    const auto* cap = pre_cap(var, f);
+    const bool all_arms = f.arm_writes.at(var) == f.uncertain_arms;
+    const bool covered = all_arms && (all_paths_covered || (cap != nullptr && cap->fresh));
     if (covered) {
       commit_merged(var, arm_union, f.arm_wide.contains(var), f.arm_writes.at(var) > 1);
       continue;
     }
-    commit_merged(var,
-                  cap == nullptr ? Lnast_range::make_unbounded() : arm_union.join(cap->pre),
-                  f.arm_wide.contains(var) || (cap != nullptr && cap->wide),
+    commit_merged(var, cap == nullptr ? Lnast_range::make_unbounded() : arm_union.join(cap->pre), f.arm_wide.contains(var) || (cap != nullptr && cap->wide),
                   f.arm_writes.at(var) > 1 || (cap != nullptr && !cap->fresh));
   }
   if_merge_stack_.pop_back();
@@ -635,8 +625,8 @@ std::optional<Lnast_range> uPass_bitwidth::port_envelope_of(std::string_view bas
   // `int(0,99)` admits [0,99], not the [0,127] bits window (cat 1).
   if (io->has_range) {
     Lnast_range r;
-    r.min       = io->range_min;
-    r.max       = io->range_max;
+    r.min = io->range_min;
+    r.max = io->range_max;
     r.unbounded = false;
     return r;
   }
@@ -647,8 +637,8 @@ std::optional<Lnast_range> uPass_bitwidth::port_envelope_of(std::string_view bas
     return Lnast_range::sext_to(io->bits - 1);
   }
   Lnast_range r;
-  r.min       = 0;
-  r.max       = (int64_t{1} << io->bits) - 1;
+  r.min = 0;
+  r.max = (int64_t{1} << io->bits) - 1;
   r.unbounded = false;
   return r;
 }
@@ -668,7 +658,7 @@ std::optional<Lnast_range> uPass_bitwidth::decl_envelope_of(std::string_view nam
     return std::nullopt;
   }
   const auto& e = b->get_entry(bundle_path::of_string("0"));
-  auto        r = range_from_entry(e.decl_max, e.decl_min);
+  auto r = range_from_entry(e.decl_max, e.decl_min);
   if (r.is_unbounded()) {
     return std::nullopt;
   }
@@ -676,7 +666,7 @@ std::optional<Lnast_range> uPass_bitwidth::decl_envelope_of(std::string_view nam
 }
 
 std::string_view uPass_bitwidth::display_name(std::string_view name) const {
-  const auto user  = lm->user_name(name);
+  const auto user = lm->user_name(name);
   const auto param = Lnast_io_entry::default_value_param(user);
   return param.empty() ? user : param;
 }
@@ -696,7 +686,7 @@ std::optional<Lnast_range> uPass_bitwidth::declared_type_of(std::string_view nam
       return std::nullopt;
     }
     const auto& ios = lm->get_lnast()->io_meta();
-    const auto* io  = ios.find(param);
+    const auto* io = ios.find(param);
     return io != nullptr && io->has_default ? port_envelope_of(param, ios) : std::nullopt;
   }
   if (!typed_names_.contains(base) && lm->unit_lnast()->io_meta().find(base) == nullptr) {
@@ -717,8 +707,8 @@ std::optional<int64_t> uPass_bitwidth::declared_floor_of(std::string_view base) 
   // A port: an integer with no width and no exact range that is unsigned is the
   // bare `Unsigned` (floor 0).
   if (const auto* io = lm->unit_lnast()->io_meta().find(base); io != nullptr) {
-    if (io->kind == Io_kind::integer && io->array_size == 0 && !io->is_signed && io->bits <= 0 && !io->has_range
-        && !io->wide_range_min && !io->has_deferred_bound()) {
+    if (io->kind == Io_kind::integer && io->array_size == 0 && !io->is_signed && io->bits <= 0 && !io->has_range && !io->wide_range_min
+        && !io->has_deferred_bound()) {
       return 0;
     }
     return std::nullopt;
@@ -751,21 +741,18 @@ std::optional<Lnast_range> uPass_bitwidth::check_declared_fit(std::string_view n
     // No two-sided envelope; a one-sided floor (`Unsigned` == `Signed(min=0)`,
     // `Signed(min=-5)`) is still a promise: "above `max` or below `min`" is a
     // compile error (docs 07-typesystem "Bitwidth").
-    if (const auto floor = bundle_key::is_single_level(base) ? declared_floor_of(base) : std::nullopt;
-        floor && !r.is_unbounded() && r.min < *floor) {
+    if (const auto floor = bundle_key::is_single_level(base) ? declared_floor_of(base) : std::nullopt; floor && !r.is_unbounded() && r.min < *floor) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "bitwidth-overflow",
+          .code = "bitwidth-overflow",
           .category = "bitwidth",
-          .pass     = "upass.bitwidth",
-          .message  = std::format("`{}` ({}) {} not fit its declared range [{}, +inf)",
-                                  display_name(base),
-                                  r.is_constant() ? std::format("value {}", r.min) : std::format("range [{}, {}]", r.min, r.max),
-                                  r.max < *floor ? "does" : "may",
-                                  *floor),
-          .span     = lm->current_span(),
-          .hint     = "widen the declared type, force the bits with a bit-select (e.g. `x#[0..]`), or "
-                      "apply a wrap/saturate policy",
+          .pass = "upass.bitwidth",
+          .message = std::format("`{}` ({}) {} not fit its declared range [{}, +inf)", display_name(base),
+                                 r.is_constant() ? std::format("value {}", r.min) : std::format("range [{}, {}]", r.min, r.max),
+                                 r.max < *floor ? "does" : "may", *floor),
+          .span = lm->current_span(),
+          .hint = "widen the declared type, force the bits with a bit-select (e.g. `x#[0..]`), or "
+                  "apply a wrap/saturate policy",
       });
     }
     return std::nullopt;
@@ -841,8 +828,8 @@ std::optional<Lnast_range> uPass_bitwidth::array_elem_envelope_of(std::string_vi
       return Lnast_range::sext_to(bits - 1);
     }
     Lnast_range r;
-    r.min       = 0;
-    r.max       = (int64_t{1} << bits) - 1;
+    r.min = 0;
+    r.max = (int64_t{1} << bits) - 1;
     r.unbounded = false;
     return r;
   }
@@ -927,35 +914,30 @@ void uPass_bitwidth::record_overflow(std::string_view name, const Lnast_range& v
   // the store/op during dispatch, so its SourceId (resolved through the
   // owning Lnast's locator) is the span. An error-severity diag
   // fails the compile; no end_run throw, no deferral.
-  livehd::diag::Span              span = lm->current_span();
+  livehd::diag::Span span = lm->current_span();
   std::vector<livehd::diag::Note> notes;
   if (const auto& ln = lm->get_lnast()) {
     notes = ln->notes_of(lm->get_current_nid(), "reached via this site");
   }
   // A single value either fits or not; a range that only partly leaves the
   // envelope (or that nothing bounds) MAY overflow.
-  const bool        disjoint = !value.is_unbounded() && (value.min > env.max || value.max < env.min);
-  const std::string what     = value.is_unbounded()  ? std::string("unbounded range")
-                               : value.is_constant() ? std::format("value {}", value.min)
-                                                     : std::format("range [{}, {}]", value.min, value.max);
+  const bool disjoint = !value.is_unbounded() && (value.min > env.max || value.max < env.min);
+  const std::string what = value.is_unbounded()  ? std::string("unbounded range")
+                           : value.is_constant() ? std::format("value {}", value.min)
+                                                 : std::format("range [{}, {}]", value.min, value.max);
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "bitwidth-overflow",
+      .code = "bitwidth-overflow",
       .category = "bitwidth",
-      .pass     = "upass.bitwidth",
-      .message  = std::format("{}`{}` ({}) {} not fit its declared range [{}, {}]",
-                              element ? "element of " : "",
-                              display_name(name),
-                              what,
-                              disjoint ? "does" : "may",
-                              env.min,
-                              env.max),
-      .span     = std::move(span),
-      .hint     = element ? "widen the declared type of the elements, force the bits with a bit-select (e.g. `x#[0..]`), "
-                            "or apply a wrap/saturate policy through a typed variable first (`wrap v = …` then store `v`): "
-                            "an entry picked with an index cannot carry `wrap`/`sat`"
-                          : "widen the declared type, force the bits with a bit-select (e.g. `x#[0..]`), or "
-                            "apply a wrap/saturate policy",
+      .pass = "upass.bitwidth",
+      .message = std::format("{}`{}` ({}) {} not fit its declared range [{}, {}]", element ? "element of " : "", display_name(name), what,
+                             disjoint ? "does" : "may", env.min, env.max),
+      .span = std::move(span),
+      .hint = element ? "widen the declared type of the elements, force the bits with a bit-select (e.g. `x#[0..]`), "
+                        "or apply a wrap/saturate policy through a typed variable first (`wrap v = …` then store `v`): "
+                        "an entry picked with an index cannot carry `wrap`/`sat`"
+                      : "widen the declared type, force the bits with a bit-select (e.g. `x#[0..]`), or "
+                        "apply a wrap/saturate policy",
   });
 }
 
@@ -990,8 +972,8 @@ Lnast_range uPass_bitwidth::count_pattern(const Lnast_range& amt, const upass::O
     return amt;
   }
   Lnast_range pattern;
-  pattern.min       = 0;
-  pattern.max       = (int64_t{1} << bits) - 1;
+  pattern.min = 0;
+  pattern.max = (int64_t{1} << bits) - 1;
   pattern.unbounded = false;
   return pattern;
 }
@@ -1006,17 +988,17 @@ void uPass_bitwidth::check_shift_amount(const Lnast_range& amt) {
   if (const auto& ln = lm->get_lnast(); ln && ln->is_template()) {
     return;
   }
-  const bool         always_negative = amt.max < 0;
-  livehd::diag::Span span            = lm->current_span();
+  const bool always_negative = amt.max < 0;
+  livehd::diag::Span span = lm->current_span();
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = always_negative ? livehd::diag::Severity::error : livehd::diag::Severity::warning,
-      .code     = "negative-shift",
+      .code = "negative-shift",
       .category = "bitwidth",
-      .pass     = "upass.bitwidth",
-      .message  = always_negative ? std::format("shift amount is always negative (range [{}, {}])", amt.min, amt.max)
-                                  : std::format("shift amount may be negative (range [{}, {}])", amt.min, amt.max),
-      .span     = std::move(span),
-      .hint     = "a shift / bit-select count must be >= 0",
+      .pass = "upass.bitwidth",
+      .message = always_negative ? std::format("shift amount is always negative (range [{}, {}])", amt.min, amt.max)
+                                 : std::format("shift amount may be negative (range [{}, {}])", amt.min, amt.max),
+      .span = std::move(span),
+      .hint = "a shift / bit-select count must be >= 0",
   });
 }
 
@@ -1031,21 +1013,19 @@ void uPass_bitwidth::check_index_nonneg(const Lnast_range& idx, std::string_view
   if (const auto& ln = lm->get_lnast(); ln && ln->is_template()) {
     return;
   }
-  livehd::diag::Span span    = lm->current_span();
-  const bool         rebased = idx_name.starts_with(upass::kRebasedIndexPrefix);
+  livehd::diag::Span span = lm->current_span();
+  const bool rebased = idx_name.starts_with(upass::kRebasedIndexPrefix);
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "negative-index",
+      .code = "negative-index",
       .category = "bitwidth",
-      .pass     = "upass.bitwidth",
-      .message  = rebased ? std::format("array index may be below the first index of the array's index range (index minus "
-                                        "the first index has range [{}, {}])",
-                                        idx.min,
-                                        idx.max)
-                          : std::format("array index is negative (range [{}, {}])", idx.min, idx.max),
-      .span     = std::move(span),
-      .hint     = rebased ? "an index into an array declared `[lo..<hi]` must be >= lo: narrow the index's type"
-                          : "an array index must be >= 0",
+      .pass = "upass.bitwidth",
+      .message = rebased ? std::format("array index may be below the first index of the array's index range (index minus "
+                                       "the first index has range [{}, {}])",
+                                       idx.min, idx.max)
+                         : std::format("array index is negative (range [{}, {}])", idx.min, idx.max),
+      .span = std::move(span),
+      .hint = rebased ? "an index into an array declared `[lo..<hi]` must be >= lo: narrow the index's type" : "an array index must be >= 0",
   });
 }
 
@@ -1067,13 +1047,12 @@ void uPass_bitwidth::check_index_in_size(std::string_view array_name, const Lnas
     return;
   }
   const std::string_view base = ssa_base_name(array_name);
-  int64_t                size = 0;
+  int64_t size = 0;
   if (lm->unit_lnast()->io_meta().find(base) != nullptr) {
     return;  // a port array is not a memory
   }
-  if (const auto b = runner_st->get_bundle(base); b && b->get_mode() == upass::Mode::reg_kind
-                                                  && b->get_attr("__array_dim_pending").is_invalid()
-                                                  && b->get_attr("__array_size").is_just_i64()) {
+  if (const auto b = runner_st->get_bundle(base);
+      b && b->get_mode() == upass::Mode::reg_kind && b->get_attr("__array_dim_pending").is_invalid() && b->get_attr("__array_size").is_just_i64()) {
     size = b->get_attr("__array_size").to_just_i64();
   }
   if (size <= 0 || idx.max < size) {
@@ -1082,8 +1061,8 @@ void uPass_bitwidth::check_index_in_size(std::string_view array_name, const Lnas
   // No branch refinement here: an access under an `if` may be guarded by it
   // (`if ri < 126 { mem[ri] }`) and keeps the runtime bounds check instead.
   {
-    const auto& ln  = lm->get_lnast();
-    auto        nid = lm->get_current_nid();
+    const auto& ln = lm->get_lnast();
+    auto nid = lm->get_current_nid();
     for (int hops = 0; hops < 4096 && !nid.is_invalid(); ++hops) {
       if (Lnast_ntype::is_if_like(ln->get_type(nid))) {
         return;
@@ -1095,27 +1074,20 @@ void uPass_bitwidth::check_index_in_size(std::string_view array_name, const Lnas
     }
   }
   auto span = lm->current_span();
-  if (!index_range_reported_
-           .insert(std::format("{}@{}:{}:{}", base, span.file, span.start_line.value_or(0), span.start_col.value_or(0)))
-           .second) {
+  if (!index_range_reported_.insert(std::format("{}@{}:{}:{}", base, span.file, span.start_line.value_or(0), span.start_col.value_or(0))).second) {
     return;  // the pass revisits a statement; one report per access
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "index-out-of-range",
+      .code = "index-out-of-range",
       .category = "bitwidth",
-      .pass     = "upass.bitwidth",
-      .message  = std::format("array `{}` has {} entries but its index may reach {} (range [{}, {}])",
-                             upass::Lnast_manager::user_name(std::string(base)),
-                             size,
-                             idx.max,
-                             idx.min,
-                             idx.max),
-      .span     = std::move(span),
-      .hint     = std::format("narrow the index's range so it stays below {} (any range, not only a power of two: `i % {}`), or "
-                              "size the array to cover it",
-                              size,
-                              size),
+      .pass = "upass.bitwidth",
+      .message = std::format("array `{}` has {} entries but its index may reach {} (range [{}, {}])", upass::Lnast_manager::user_name(std::string(base)), size,
+                             idx.max, idx.min, idx.max),
+      .span = std::move(span),
+      .hint = std::format("narrow the index's range so it stays below {} (any range, not only a power of two: `i % {}`), or "
+                          "size the array to cover it",
+                          size, size),
   });
 }
 
@@ -1160,9 +1132,9 @@ upass::Vote uPass_bitwidth::process_store(std::string_view dst_name, Bundle& dst
   }
   // (Never on an array: lane 0 of `r:[2]s8` is an element, judged above, not
   // the packed port.)
-  const auto& sel   = src.front();
-  const bool  slot0 = sel.name.empty() && sel.bundle && !sel.bundle->lone_trivial().is_invalid()
-                      && sel.bundle->lone_trivial().is_known_zero() && !is_array_name(dst_name);
+  const auto& sel = src.front();
+  const bool slot0
+      = sel.name.empty() && sel.bundle && !sel.bundle->lone_trivial().is_invalid() && sel.bundle->lone_trivial().is_known_zero() && !is_array_name(dst_name);
   if (src.size() == 2 && slot0) {
     write_bw(dst_name, dst, range_of_operand(src.back()), /*replace=*/true, why_unbounded(src.back()));
   } else {
@@ -1179,11 +1151,11 @@ void uPass_bitwidth::note_affine(std::string_view dst_name, upass::Src_span src,
   }
   for (int var = 0; var < 2; ++var) {
     const auto& x = src[var];
-    const auto  c = range_of_operand(src[1 - var]);
+    const auto c = range_of_operand(src[1 - var]);
     if (x.name.empty() || !src[1 - var].name.empty() || !c.is_constant() || (sign < 0 && var != 0)) {
       continue;
     }
-    auto a    = affine_of(x.name);
+    auto a = affine_of(x.name);
     a.offset += sign * c.min;
     affine_temps_.insert_or_assign(std::string(dst_name), std::move(a));
     return;
@@ -1202,7 +1174,7 @@ void uPass_bitwidth::process_range() {
     return;
   }
   const std::string dst{current_text()};
-  std::string       ends[2];
+  std::string ends[2];
   for (auto& end : ends) {
     if (!move_to_sibling() || !Lnast_ntype::is_ref(get_raw_ntype())) {
       move_to_parent();
@@ -1392,8 +1364,8 @@ upass::Vote uPass_bitwidth::process_popcount(std::string_view dst_name, Bundle& 
     // A wide input still has its declared width.
     if (const auto bits = declared_bits_of(src[0]); bits > 0) {
       Lnast_range r;
-      r.min       = 0;
-      r.max       = bits;
+      r.min = 0;
+      r.max = bits;
       r.unbounded = false;
       return stamp(dst_name, dst, r);
     }
@@ -1402,8 +1374,8 @@ upass::Vote uPass_bitwidth::process_popcount(std::string_view dst_name, Bundle& 
   // A non-negative input has at most bit_width(max) set bits; a possibly
   // negative one counts its sign-extended width.
   Lnast_range result;
-  result.min       = 0;
-  result.max       = in.min >= 0 ? static_cast<int64_t>(std::bit_width(static_cast<uint64_t>(in.max))) : in.get_sbits();
+  result.min = 0;
+  result.max = in.min >= 0 ? static_cast<int64_t>(std::bit_width(static_cast<uint64_t>(in.max))) : in.get_sbits();
   result.unbounded = false;
   return stamp(dst_name, dst, result);
 }
@@ -1437,13 +1409,13 @@ upass::Vote uPass_bitwidth::process_get_mask(std::string_view dst_name, Bundle& 
   if (src.size() < 2) {
     return stamp(dst_name, dst, Lnast_range::make_unbounded());
   }
-  const auto low  = range_of_operand(src[1]);
+  const auto low = range_of_operand(src[1]);
   const auto high = src.size() > 2 ? range_of_operand(src[2]) : low.add(Lnast_range::constant(1));
   if (!low.is_constant() || !high.is_constant() || low.min < 0 || high.min < low.min) {
     return stamp(dst_name, dst, Lnast_range::make_unbounded());
   }
   const int64_t lo = low.min;
-  const int64_t w  = high.min - lo;
+  const int64_t w = high.min - lo;
   if (w == 0) {
     return stamp(dst_name, dst, Lnast_range::constant(0));
   }
@@ -1451,8 +1423,8 @@ upass::Vote uPass_bitwidth::process_get_mask(std::string_view dst_name, Bundle& 
     return stamp(dst_name, dst, Lnast_range::make_unbounded());
   }
   Lnast_range r;
-  r.min       = 0;
-  r.max       = (int64_t{1} << w) - 1;
+  r.min = 0;
+  r.max = (int64_t{1} << w) - 1;
   r.unbounded = false;
   if (const auto base = range_of_operand(src[0]); !base.is_unbounded() && base.min >= 0) {
     r.max = std::min(r.max, lo >= 63 ? int64_t{0} : base.max >> lo);
@@ -1467,18 +1439,17 @@ upass::Vote uPass_bitwidth::process_set_mask(std::string_view dst_name, Bundle& 
   if (src.size() < 3) {
     return stamp_carry(dst_name, dst, Lnast_range::make_unbounded(), src);
   }
-  const auto low  = range_of_operand(src[2]);
+  const auto low = range_of_operand(src[2]);
   const auto high = src.size() > 3 ? range_of_operand(src[3]) : low.add(Lnast_range::constant(1));
   if (!src[0].name.empty() && high.is_constant()) {
     const auto base = ssa_base_name(src[0].name);
     if (auto env = decl_envelope_of(base); env && high.min > storage_bits_for_env(*env)) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "bit-range-overflow",
+          .code = "bit-range-overflow",
           .category = "bitwidth",
-          .pass     = "upass.bitwidth",
-          .message
-          = std::format("bit range ending at {} does not fit the {}-bit destination", high.min, storage_bits_for_env(*env)),
+          .pass = "upass.bitwidth",
+          .message = std::format("bit range ending at {} does not fit the {}-bit destination", high.min, storage_bits_for_env(*env)),
           .span = lm->current_span(),
           .hint = "keep the selection within the destination storage",
       });
@@ -1511,11 +1482,11 @@ upass::Vote uPass_bitwidth::process_set_mask(std::string_view dst_name, Bundle& 
         if (value_bits > *lane_bits) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
-              .code     = "bit-range-overflow",
+              .code = "bit-range-overflow",
               .category = "bitwidth",
-              .pass     = "upass.bitwidth",
-              .message  = std::format("{}-bit value does not fit the {}-bit destination slice", value_bits, *lane_bits),
-              .span     = lm->current_span(),
+              .pass = "upass.bitwidth",
+              .message = std::format("{}-bit value does not fit the {}-bit destination slice", value_bits, *lane_bits),
+              .span = lm->current_span(),
               .hint = std::format("select {} bits on the right-hand side, or apply an explicit wrap/saturate policy", *lane_bits),
           });
         }
@@ -1542,8 +1513,8 @@ upass::Vote uPass_bitwidth::process_set_mask(std::string_view dst_name, Bundle& 
     }
     if (const auto base = range_of_operand(src[0]); mask_bits && !base.is_unbounded() && base.min >= 0) {
       Lnast_range r;
-      r.min       = 0;
-      r.max       = Lnast_range::ones_cover(std::max(base.max, *mask_bits));
+      r.min = 0;
+      r.max = Lnast_range::ones_cover(std::max(base.max, *mask_bits));
       r.unbounded = false;
       return stamp_carry(dst_name, dst, r, src);
     }
@@ -1590,8 +1561,8 @@ upass::Vote uPass_bitwidth::process_concat(std::string_view dst_name, Bundle& ds
     return Vote::keep;
   }
   Lnast_range r;
-  r.min       = 0;
-  r.max       = (int64_t{1} << total) - 1;
+  r.min = 0;
+  r.max = (int64_t{1} << total) - 1;
   r.unbounded = false;
   return stamp(dst_name, dst, r);
 }
@@ -1613,7 +1584,7 @@ void uPass_bitwidth::process_func_call() {
   // A `wrap`/`sat` narrowing call. The `type=` arg names the target
   // var whose declared envelope is intentionally overflowed; exempt it from
   // the does-not-fit check at its next write.
-  const auto callee      = current_text();
+  const auto callee = current_text();
   const bool is_wrap_sat = callee == "wrap" || callee == "sat";
   if (is_wrap_sat && runner_st != nullptr) {
     // Attributes/constprop already computed a constant narrowing result.
@@ -1635,7 +1606,7 @@ void uPass_bitwidth::process_func_call() {
     if (!move_to_child()) {
       continue;
     }
-    const bool is_ref_arg  = current_text() == call_ref_arg_marker;
+    const bool is_ref_arg = current_text() == call_ref_arg_marker;
     const bool is_type_arg = is_wrap_sat && current_text() == "type";
     if (is_ref_arg && move_to_sibling() && is_type(Lnast_ntype::Lnast_ntype_ref)) {
       clear_range(current_text());
@@ -1652,11 +1623,11 @@ void uPass_bitwidth::process_tuple_get() {
   if (runner_st == nullptr || !move_to_child()) {
     return;
   }
-  const std::string           dst{current_text()};
-  std::string                 src;
+  const std::string dst{current_text()};
+  std::string src;
   // The positions read (an inferred array is sized by them); the names are
   // owned here, the operands view them.
-  std::vector<std::string>    idx_names;
+  std::vector<std::string> idx_names;
   std::vector<upass::Operand> idx;
   std::optional<upass::Operand> first_index;  // a declared array's outer selector
   if (move_to_sibling()) {
@@ -1670,8 +1641,8 @@ void uPass_bitwidth::process_tuple_get() {
           }
         } else {
           const std::string nm{current_text()};
-          const auto        b = runner_st->get_bundle(nm);
-          first_index         = upass::Operand{.name = nm, .bundle = b ? b : std::make_shared<Bundle>()};
+          const auto b = runner_st->get_bundle(nm);
+          first_index = upass::Operand{.name = nm, .bundle = b ? b : std::make_shared<Bundle>()};
         }
       }
       lm->restore_cursor(saved);
@@ -1698,8 +1669,8 @@ void uPass_bitwidth::process_tuple_get() {
   for (size_t i = 0, n = 0; i < idx.size(); ++i) {
     if (idx[i].bundle == nullptr) {  // a ref: bind it now that idx_names is stable
       const auto& nm = idx_names[n++];
-      const auto  b  = runner_st->get_bundle(nm);
-      idx[i]         = upass::Operand{.name = nm, .bundle = b ? b : std::make_shared<Bundle>()};
+      const auto b = runner_st->get_bundle(nm);
+      idx[i] = upass::Operand{.name = nm, .bundle = b ? b : std::make_shared<Bundle>()};
     }
   }
   if (!idx.empty()) {
@@ -1749,7 +1720,7 @@ void uPass_bitwidth::process_declare() {
     return;
   }
   const std::string var{current_text()};
-  const bool        typed = move_to_sibling() && !Lnast_ntype::is_prim_type_none(get_raw_ntype());
+  const bool typed = move_to_sibling() && !Lnast_ntype::is_prim_type_none(get_raw_ntype());
   // The runner bakes integer bounds before this callback. A remaining bound
   // reference in a template is resolved when its generic is specialized.
   // Until then the initializer's range is a value fact, not a declared bound.
@@ -1805,8 +1776,8 @@ namespace {
 // child is the dimension).
 struct Array_decl_shape {
   std::vector<Lnast_nid> levels;
-  std::vector<bool>      open_dim;
-  bool                   open_elem = false;
+  std::vector<bool> open_dim;
+  bool open_elem = false;
 
   [[nodiscard]] bool open() const {
     return open_elem || std::any_of(open_dim.begin(), open_dim.end(), [](bool o) { return o; });
@@ -1837,9 +1808,9 @@ constexpr int64_t kMaxInferredLanes = int64_t{1} << 16;
 
 void uPass_bitwidth::note_inferred_declare(const std::string& var) {
   // Cursor on the declare's comp_type_array.
-  const auto& ln    = *lm->get_lnast();
-  const auto  type  = lm->get_current_nid();
-  const auto  shape = array_decl_shape(ln, type);
+  const auto& ln = *lm->get_lnast();
+  const auto type = lm->get_current_nid();
+  const auto shape = array_decl_shape(ln, type);
   if (!shape.open()) {
     inferred_live_.erase(var);  // a sized `[8]U8`: its accesses size nothing
     return;
@@ -1848,9 +1819,9 @@ void uPass_bitwidth::note_inferred_declare(const std::string& var) {
   // larger extent or a wider element is always sound), unless the shapes
   // they leave open differ.
   const auto [it, fresh] = inferred_arrays_.try_emplace(var);
-  auto& a                = it->second;
+  auto& a = it->second;
   if (fresh) {
-    a.open_dim  = shape.open_dim;
+    a.open_dim = shape.open_dim;
     a.open_elem = shape.open_elem;
     a.extent.assign(a.open_dim.size(), 0);
     a.init_extent.assign(a.open_dim.size(), 0);
@@ -1870,7 +1841,7 @@ void uPass_bitwidth::note_inferred_declare(const std::string& var) {
     note_inferred_whole(var, upass::Operand{.name = {}, .bundle = Bundle::make_const(v ? *v : Dlop{}, upass::Kind::integer)});
   } else if (Lnast_ntype::is_ref(ln.get_type(init))) {
     const std::string name(ln.get_name(init));
-    const auto        b = runner_st == nullptr ? nullptr : runner_st->get_bundle(name);
+    const auto b = runner_st == nullptr ? nullptr : runner_st->get_bundle(name);
     note_inferred_whole(var, upass::Operand{.name = name, .bundle = b ? b : std::make_shared<Bundle>()});
   }
 }
@@ -1961,7 +1932,7 @@ void uPass_bitwidth::note_inferred_whole(std::string_view name, const upass::Ope
     }
   }
   for (size_t l = 0; l < listed.size(); ++l) {
-    a->extent[l]      = std::max(a->extent[l], listed[l]);
+    a->extent[l] = std::max(a->extent[l], listed[l]);
     a->init_extent[l] = a->init_extent[l] == 0 ? listed[l] : std::min(a->init_extent[l], listed[l]);
   }
 }
@@ -1970,8 +1941,8 @@ void uPass_bitwidth::walk_dest(const std::shared_ptr<Lnast>& dest) {
   if (inferred_arrays_.empty() || dest == nullptr) {
     return;
   }
-  std::vector<Lnast_nid>           decls;
-  std::vector<Lnast_nid>           whole_stores;  // `store(a, v)`
+  std::vector<Lnast_nid> decls;
+  std::vector<Lnast_nid> whole_stores;            // `store(a, v)`
   absl::flat_hash_set<std::string> empty_tuples;  // `tuple_add(t)` with no entries
   for (const auto& nid : dest->depth_preorder(dest->get_root())) {
     const auto t = dest->get_type(nid);
@@ -1998,18 +1969,18 @@ void uPass_bitwidth::walk_dest(const std::shared_ptr<Lnast>& dest) {
       continue;
     }
     const std::string var(dest->get_name(name));
-    const auto        it = inferred_arrays_.find(var);
+    const auto it = inferred_arrays_.find(var);
     if (it == inferred_arrays_.end() || it->second.conflict) {
       continue;
     }
-    auto&      a     = it->second;
+    auto& a = it->second;
     // Only a declaration that leaves exactly the recorded shape open takes the
     // facts: a sized `[8]U8` of the same name in another scope keeps its own.
     const auto shape = array_decl_shape(*dest, type);
     if (shape.open_dim != a.open_dim || shape.open_elem != a.open_elem) {
       continue;
     }
-    bool    sized = !a.unsized && (!a.open_elem || (!a.untyped && a.elem));
+    bool sized = !a.unsized && (!a.open_elem || (!a.untyped && a.elem));
     int64_t lanes = 1;  // every dimension together, saturated past the limit
     for (size_t l = 0; l < a.open_dim.size() && sized; ++l) {
       const auto dim = upass::array_level_dim(*dest, shape.levels[l]);
@@ -2020,8 +1991,8 @@ void uPass_bitwidth::walk_dest(const std::shared_ptr<Lnast>& dest) {
       const auto n = a.open_dim[l] ? a.extent[l] : upass::array_dim_lanes(dest->get_name(dim)).value_or(1);
       // An index past a positional tuple initializer's entries would read an
       // entry the initializer never wrote.
-      sized        = n > 0 && (!a.open_dim[l] || a.init_extent[l] == 0 || n <= a.init_extent[l]);
-      lanes        = n > 0 && lanes <= kMaxInferredLanes / n ? lanes * n : kMaxInferredLanes + 1;
+      sized = n > 0 && (!a.open_dim[l] || a.init_extent[l] == 0 || n <= a.init_extent[l]);
+      lanes = n > 0 && lanes <= kMaxInferredLanes / n ? lanes * n : kMaxInferredLanes + 1;
     }
     if (!sized) {
       continue;  // nothing settles its shape: lnast.tolg reports it
@@ -2031,15 +2002,13 @@ void uPass_bitwidth::walk_dest(const std::shared_ptr<Lnast>& dest) {
         a.reported = true;
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
-            .code     = "array-infer-too-large",
+            .code = "array-infer-too-large",
             .category = "bitwidth",
-            .pass     = "upass.bitwidth",
-            .message  = std::format("array `{}` would infer more than {} entries from its uses{}",
-                                    upass::Lnast_manager::user_name(var),
-                                    kMaxInferredLanes,
-                                    a.big_index.empty() ? std::string{} : std::format(" ({})", a.big_index)),
-            .span     = a.span,
-            .hint     = "declare its size (`[N]T`) or narrow the index type",
+            .pass = "upass.bitwidth",
+            .message = std::format("array `{}` would infer more than {} entries from its uses{}", upass::Lnast_manager::user_name(var), kMaxInferredLanes,
+                                   a.big_index.empty() ? std::string{} : std::format(" ({})", a.big_index)),
+            .span = a.span,
+            .hint = "declare its size (`[N]T`) or narrow the index type",
         });
       }
       continue;
@@ -2047,14 +2016,14 @@ void uPass_bitwidth::walk_dest(const std::shared_ptr<Lnast>& dest) {
     patched.emplace(var);
     for (size_t l = 0; l < shape.levels.size(); ++l) {
       const auto level = shape.levels[l];
-      const auto dim   = upass::array_level_dim(*dest, level);
-      const auto text  = a.open_dim[l] ? std::format("[{}]", a.extent[l]) : std::string(dest->get_name(dim));
+      const auto dim = upass::array_level_dim(*dest, level);
+      const auto text = a.open_dim[l] ? std::format("[{}]", a.extent[l]) : std::string(dest->get_name(dim));
       if (a.open_elem && l + 1 == shape.levels.size()) {
         // An element-less level: its lone dimension child becomes the element
         // type, and the dimension moves behind it (`comp_type_array(elem, [N])`).
         const bool is_signed = a.elem->min < 0;
-        const auto bits      = static_cast<uint32_t>(
-            std::max<int64_t>(1, upass::range_bits(*Dlop::create_integer(a.elem->max), *Dlop::create_integer(a.elem->min))));
+        const auto bits
+            = static_cast<uint32_t>(std::max<int64_t>(1, upass::range_bits(*Dlop::create_integer(a.elem->max), *Dlop::create_integer(a.elem->min))));
         dest->set_type(dim, Lnast_ntype::create_prim_type_int());
         dest->set_name(dim, "");
         dest->add_child(dim, Lnast_node::create_const(upass::max_from_bits(bits, is_signed).to_pyrope()));
@@ -2071,8 +2040,7 @@ void uPass_bitwidth::walk_dest(const std::shared_ptr<Lnast>& dest) {
   for (const auto& st : whole_stores) {
     const auto dst = dest->get_first_child(st);
     const auto val = dest->get_sibling_next(dst);
-    if (patched.contains(dest->get_name(dst)) && Lnast_ntype::is_ref(dest->get_type(val))
-        && empty_tuples.contains(dest->get_name(val))) {
+    if (patched.contains(dest->get_name(dst)) && Lnast_ntype::is_ref(dest->get_type(val)) && empty_tuples.contains(dest->get_name(val))) {
       dest->set_type(val, Lnast_ntype::create_const());
       dest->set_name(val, "nil");
     }
@@ -2120,8 +2088,8 @@ void uPass_bitwidth::check_reg_init_fit(std::string_view var) {
     return;
   }
   const auto decl = lm->get_current_nid();
-  const auto vn   = ln->get_first_child(decl);
-  const auto ty   = vn.is_invalid() ? vn : ln->get_sibling_next(vn);
+  const auto vn = ln->get_first_child(decl);
+  const auto ty = vn.is_invalid() ? vn : ln->get_sibling_next(vn);
   const auto mode = ty.is_invalid() ? ty : ln->get_sibling_next(ty);
   const auto init = mode.is_invalid() ? mode : ln->get_sibling_next(mode);
   if (init.is_invalid() || !Lnast_ntype::is_const(ln->get_type(mode)) || ln->get_name(mode).find("reg") == std::string_view::npos) {
@@ -2141,7 +2109,7 @@ void uPass_bitwidth::check_reg_init_fit(std::string_view var) {
     }
   }
   const bool array = Lnast_ntype::is_comp_type_array(ln->get_type(ty));
-  const auto env   = array ? array_elem_envelope_of(var) : declared_type_of(var);
+  const auto env = array ? array_elem_envelope_of(var) : declared_type_of(var);
   if (!env) {
     return;
   }
@@ -2197,14 +2165,14 @@ void uPass_bitwidth::process_type_spec() {
     return;
   }
   Bundle::Entry e = b->get_entry(bundle_path::of_string("0"));
-  e.immutable     = false;
+  e.immutable = false;
   // WIDEN-ONLY against an existing declared envelope: a per-version inline
   // typespec (the `x = v#[lo..=hi]` bit-select force stamps the SSA version's
   // width) must not NARROW an explicitly declared/init envelope — `mut x =
   // 0ub????` is [0,15]; one if-arm writing `x = v#[0..=2]` would otherwise
   // restamp [0,7] and a sibling arm's legal wider write then fails the
   // declared-fit check.
-  const auto old  = range_from_entry(e.decl_max, e.decl_min);
+  const auto old = range_from_entry(e.decl_max, e.decl_min);
   if (!old.is_unbounded()) {
     if (auto nmax = const_to_i64(*dmax); nmax && old.max > *nmax) {
       dmax = *Dlop::from_pyrope(std::to_string(old.max));

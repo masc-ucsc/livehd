@@ -63,8 +63,8 @@ Truth sop(const std::vector<uint32_t>& cubes, int n) {
 // ---------------------------------------------------------------------------
 
 TEST(Truth, VarCofactorDual) {
-  const int n  = 3;
-  Truth     ab = truth_and(v(0, n), v(1, n));
+  const int n = 3;
+  Truth ab = truth_and(v(0, n), v(1, n));
   EXPECT_TRUE(ab.get(0b011));
   EXPECT_FALSE(ab.get(0b101));
   EXPECT_EQ(support_mask(ab, n), 0b011u);
@@ -80,9 +80,9 @@ TEST(Truth, VarCofactorDual) {
 }
 
 TEST(Truth, Unateness) {
-  const int n    = 3;
-  auto      and3 = truth_and(truth_and(v(0, n), v(1, n)), v(2, n));
-  auto      u    = unateness(and3, n);
+  const int n = 3;
+  auto and3 = truth_and(truth_and(v(0, n), v(1, n)), v(2, n));
+  auto u = unateness(and3, n);
   EXPECT_EQ(u[0], Unate::positive);
   EXPECT_EQ(u[2], Unate::positive);
   u = unateness(truth_not(and3, n), n);  // NAND: negative in all
@@ -94,16 +94,16 @@ TEST(Truth, Unateness) {
   EXPECT_EQ(u[2], Unate::independent);
   // MUX: s ? a : b  == s*a + !s*b ; binate in s, positive in a and b
   auto mux = truth_or(truth_and(v(2, n), v(0, n)), truth_and(truth_not(v(2, n), n), v(1, n)));
-  u        = unateness(mux, n);
+  u = unateness(mux, n);
   EXPECT_EQ(u[0], Unate::positive);
   EXPECT_EQ(u[1], Unate::positive);
   EXPECT_EQ(u[2], Unate::binate);
 }
 
 TEST(Truth, PrimeImplicants) {
-  const int n   = 3;
-  auto      maj = sop({0b011, 0b101, 0b110}, n);
-  auto      p   = prime_implicants(maj, n);
+  const int n = 3;
+  auto maj = sop({0b011, 0b101, 0b110}, n);
+  auto p = prime_implicants(maj, n);
   ASSERT_EQ(p.size(), 3u);
   EXPECT_EQ(p[0], 0b011u);
   EXPECT_EQ(p[1], 0b101u);
@@ -112,7 +112,7 @@ TEST(Truth, PrimeImplicants) {
   EXPECT_EQ(prime_implicants(dual(maj, n), n), p);
   // OR3 has one implicate of size 3
   auto or3 = sop({0b001, 0b010, 0b100}, n);
-  auto q   = prime_implicants(dual(or3, n), n);
+  auto q = prime_implicants(dual(or3, n), n);
   ASSERT_EQ(q.size(), 1u);
   EXPECT_EQ(q[0], 0b111u);
 }
@@ -121,9 +121,9 @@ TEST(Truth, PrimeImplicants) {
 
 TEST(Factor, BasicGates) {
   Sp_factorer F;
-  const int   n    = 3;
-  auto        and2 = sop({0b011}, n);
-  auto        f    = F.factor(and2, n, 4);
+  const int n = 3;
+  auto and2 = sop({0b011}, n);
+  auto f = F.factor(and2, n, 4);
   ASSERT_TRUE(f.has_value());
   EXPECT_EQ(f->transistors, 2);
   EXPECT_EQ(f->stack, 2);
@@ -132,7 +132,7 @@ TEST(Factor, BasicGates) {
   expect_formula_matches(*f, and2, n);
 
   auto or2 = sop({0b001, 0b010}, n);
-  f        = F.factor(or2, n, 4);
+  f = F.factor(or2, n, 4);
   ASSERT_TRUE(f.has_value());
   EXPECT_EQ(f->transistors, 2);
   EXPECT_EQ(f->stack, 1);
@@ -141,7 +141,7 @@ TEST(Factor, BasicGates) {
 
   // AO21: ab + c
   auto ao21 = sop({0b011, 0b100}, n);
-  f         = F.factor(ao21, n, 4);
+  f = F.factor(ao21, n, 4);
   ASSERT_TRUE(f.has_value());
   EXPECT_EQ(f->transistors, 3);
   EXPECT_EQ(f->stack, 2);
@@ -150,7 +150,7 @@ TEST(Factor, BasicGates) {
 
   // majority: 5 transistors, a(b+c)+bc or a permutation of it, stack 2
   auto maj = sop({0b011, 0b101, 0b110}, n);
-  f        = F.factor(maj, n, 4);
+  f = F.factor(maj, n, 4);
   ASSERT_TRUE(f.has_value());
   EXPECT_EQ(f->transistors, 5);
   EXPECT_EQ(f->stack, 2);
@@ -163,16 +163,16 @@ TEST(Factor, BasicGates) {
 TEST(Factor, StackBoundChangesShape) {
   // f = a b c + d: stack 3 needs the SOP (4 transistors); stack 2 is impossible.
   Sp_factorer F;
-  const int   n = 4;
-  auto        f = sop({0b0111, 0b1000}, n);
-  auto        r = F.factor(f, n, 3);
+  const int n = 4;
+  auto f = sop({0b0111, 0b1000}, n);
+  auto r = F.factor(f, n, 3);
   ASSERT_TRUE(r.has_value());
   EXPECT_EQ(r->transistors, 4);
   EXPECT_EQ(r->stack, 3);
   EXPECT_FALSE(F.factor(f, n, 2).has_value());
   // g = (a+b)(c+d): stack 2, 4 transistors; its SOP would be 8.
   auto g = sop({0b0101, 0b0110, 0b1001, 0b1010}, n);
-  r      = F.factor(g, n, 2);
+  r = F.factor(g, n, 2);
   ASSERT_TRUE(r.has_value());
   EXPECT_EQ(r->transistors, 4);
   EXPECT_EQ(r->stack, 2);
@@ -183,16 +183,16 @@ TEST(Factor, StackBoundChangesShape) {
 TEST(Factor, PathAndSharing) {
   // ab + bc + cd: 5 transistors (b(a+c)+cd or ab+c(b+d)), stack 2.
   Sp_factorer F;
-  const int   n = 4;
-  auto        f = sop({0b0011, 0b0110, 0b1100}, n);
-  auto        r = F.factor(f, n, 4);
+  const int n = 4;
+  auto f = sop({0b0011, 0b0110, 0b1100}, n);
+  auto r = F.factor(f, n, 4);
   ASSERT_TRUE(r.has_value());
   EXPECT_EQ(r->transistors, 5);
   EXPECT_EQ(r->stack, 2);
   expect_formula_matches(*r, f, n);
   // threshold-2 of 4 (any two of a,b,c,d): (a+b)(c+d)+ab+cd = 8
   auto t2 = sop({0b0011, 0b0101, 0b1001, 0b0110, 0b1010, 0b1100}, n);
-  r       = F.factor(t2, n, 4);
+  r = F.factor(t2, n, 4);
   ASSERT_TRUE(r.has_value());
   EXPECT_EQ(r->transistors, 8);
   EXPECT_EQ(r->stack, 2);
@@ -205,18 +205,18 @@ TEST(Factor, PathAndSharing) {
 // literals under AND (stacks add) and OR (stacks max). The DP must match.
 
 struct Exact {
-  int                                     n;
+  int n;
   std::map<std::pair<uint32_t, int>, int> best;  // (table, stack<=d) -> min literals
 
   explicit Exact(int n_) : n(n_) {
-    const int      pts = 1 << n;
+    const int pts = 1 << n;
     const uint32_t all = pts == 32 ? 0xffffffffu : ((1u << pts) - 1);
-    auto           put = [&](uint32_t t, int d, int c) {
+    auto put = [&](uint32_t t, int d, int c) {
       if (t == 0 || t == all) {
         return;  // constants are not gates
       }
       auto key = std::make_pair(t, d);
-      auto it  = best.find(key);
+      auto it = best.find(key);
       if (it == best.end() || c < it->second) {
         best[key] = c;
       }
@@ -234,7 +234,7 @@ struct Exact {
     }
     // Relax until no state improves. Costs are >= 1, so the fixpoint is the exact minimum.
     for (bool changed = true; changed;) {
-      changed   = false;
+      changed = false;
       auto snap = best;  // iterate over a snapshot; insert into best
       for (const auto& [ka, ca] : snap) {
         for (const auto& [kb, cb] : snap) {
@@ -245,10 +245,10 @@ struct Exact {
             const uint32_t t = ta & tb;
             for (int d = da + db; d <= n; ++d) {
               auto key = std::make_pair(t, d);
-              auto it  = best.find(key);
+              auto it = best.find(key);
               if (t != 0 && t != all && (it == best.end() || ca + cb < it->second)) {
                 best[key] = ca + cb;
-                changed   = true;
+                changed = true;
               }
             }
           }
@@ -257,10 +257,10 @@ struct Exact {
             const uint32_t t = ta | tb;
             for (int d = std::max(da, db); d <= n; ++d) {
               auto key = std::make_pair(t, d);
-              auto it  = best.find(key);
+              auto it = best.find(key);
               if (t != 0 && t != all && (it == best.end() || ca + cb < it->second)) {
                 best[key] = ca + cb;
-                changed   = true;
+                changed = true;
               }
             }
           }
@@ -286,7 +286,7 @@ Truth from_u32(uint32_t t, int n) {
 // differs from the brute force. `exact_small` false runs the heuristic search
 // on these small functions too, which measures the heuristic itself.
 int check_exact(int n, bool exact_small) {
-  Exact       ex(n);
+  Exact ex(n);
   Sp_factorer F;
   F.set_exact_small(exact_small);
   int count = 0, mismatches = 0;
@@ -301,15 +301,9 @@ int check_exact(int n, bool exact_small) {
       const int ours = F.cost(f, n, dd);
       if (ours != ex.cost(t, dd)) {
         ++mismatches;
-        std::println("heuristic mismatch: n={} f={} stack<={} ours={} exact={}",
-                     n,
-                     livehd::domino::to_bits(f, n),
-                     dd,
-                     ours,
-                     ex.cost(t, dd));
+        std::println("heuristic mismatch: n={} f={} stack<={} ours={} exact={}", n, livehd::domino::to_bits(f, n), dd, ours, ex.cost(t, dd));
         if (exact_small) {
-          ADD_FAILURE() << "n=" << n << " f=" << livehd::domino::to_bits(f, n) << " stack<=" << dd << " ours=" << ours
-                        << " exact=" << ex.cost(t, dd);
+          ADD_FAILURE() << "n=" << n << " f=" << livehd::domino::to_bits(f, n) << " stack<=" << dd << " ours=" << ours << " exact=" << ex.cost(t, dd);
         }
       }
       EXPECT_GE(ours, ex.cost(t, dd)) << "cheaper than the exact minimum: the formula must be wrong";
@@ -349,16 +343,16 @@ TEST(Factor, HeuristicMatchesBruteForceOnSmallFunctions) {
 // ---------------------------------------------------------------------------
 
 TEST(Factor, RandomLargeFunctionsEvaluate) {
-  Sp_factorer  F;
+  Sp_factorer F;
   std::mt19937 rng(12345);
-  const auto   t0     = std::chrono::steady_clock::now();
-  int          fitted = 0;
+  const auto t0 = std::chrono::steady_clock::now();
+  int fitted = 0;
   for (int iter = 0; iter < 200; ++iter) {
-    const int             n = 6 + static_cast<int>(rng() % 3);  // 6..8
+    const int n = 6 + static_cast<int>(rng() % 3);  // 6..8
     std::vector<uint32_t> cubes;
-    const int             ncubes = 2 + static_cast<int>(rng() % 5);
+    const int ncubes = 2 + static_cast<int>(rng() % 5);
     for (int i = 0; i < ncubes; ++i) {
-      uint32_t  c    = 0;
+      uint32_t c = 0;
       const int size = 1 + static_cast<int>(rng() % 4);
       for (int k = 0; k < size; ++k) {
         c |= 1u << (rng() % static_cast<uint32_t>(n));
@@ -402,11 +396,11 @@ TEST(Factor, RandomLargeFunctionsEvaluate) {
 TEST(Fit, RailsAndReasons) {
   Sp_factorer F;
   Gate_limits lim{.k = 8, .stack = 4, .budget = 16};
-  const int   n = 3;
+  const int n = 3;
 
   // AND2 positive rail
   auto and2 = truth_and(v(0, n), v(1, n));
-  auto g    = F.fit(and2, n, lim, Rail::pos);
+  auto g = F.fit(and2, n, lim, Rail::pos);
   EXPECT_TRUE(g.ok());
   EXPECT_EQ(g.support, 0b011u);
   EXPECT_EQ(g.leaf_rail[0], Rail::pos);
@@ -427,7 +421,7 @@ TEST(Fit, RailsAndReasons) {
 
   // AOI21 = !(ab + c): all negative, network (a+b)c over the negated rails
   auto aoi = truth_not(sop({0b011, 0b100}, n), n);
-  g        = F.fit(aoi, n, lim, Rail::pos);
+  g = F.fit(aoi, n, lim, Rail::pos);
   EXPECT_TRUE(g.ok());
   EXPECT_EQ(g.formula->transistors, 3);
   EXPECT_EQ(g.formula->stack, 2);
@@ -436,14 +430,14 @@ TEST(Fit, RailsAndReasons) {
 
   // XOR: binate, no single gate in either rail
   auto x = truth_xor(v(0, n), v(1, n));
-  g      = F.fit(x, n, lim, Rail::pos);
+  g = F.fit(x, n, lim, Rail::pos);
   EXPECT_EQ(g.reason, Fit_reason::binate);
   EXPECT_EQ(g.binate_mask, 0b011u);
   EXPECT_EQ(F.fit(x, n, lim, Rail::neg).reason, Fit_reason::binate);
 
   // MUX: binate in the select only
   auto mux = truth_or(truth_and(v(2, n), v(0, n)), truth_and(truth_not(v(2, n), n), v(1, n)));
-  g        = F.fit(mux, n, lim, Rail::pos);
+  g = F.fit(mux, n, lim, Rail::pos);
   EXPECT_EQ(g.reason, Fit_reason::binate);
   EXPECT_EQ(g.binate_mask, 0b100u);
 
@@ -455,11 +449,11 @@ TEST(Fit, RailsAndReasons) {
 TEST(Fit, WideGatesAndTheDualStackRule) {
   Sp_factorer F;
   Gate_limits lim{.k = 8, .stack = 4, .budget = 16};
-  const int   n    = 8;
-  Truth       or8  = truth_const(false, n);
-  Truth       and8 = truth_const(true, n);
+  const int n = 8;
+  Truth or8 = truth_const(false, n);
+  Truth and8 = truth_const(true, n);
   for (int j = 0; j < n; ++j) {
-    or8  = truth_or(or8, v(j, n));
+    or8 = truth_or(or8, v(j, n));
     and8 = truth_and(and8, v(j, n));
   }
   // OR8 positive: 8 parallel transistors, stack 1
@@ -482,12 +476,12 @@ TEST(Fit, WideGatesAndTheDualStackRule) {
   EXPECT_EQ(F.fit(or8, n, k4, Rail::pos).reason, Fit_reason::fanin);
   // budget limit: majority needs 5, give it 4 (then 5)
   Gate_limits tight{.k = 8, .stack = 4, .budget = 4};
-  auto        maj = sop({0b011, 0b101, 0b110}, 3);
-  g               = F.fit(maj, 3, tight, Rail::pos);
+  auto maj = sop({0b011, 0b101, 0b110}, 3);
+  g = F.fit(maj, 3, tight, Rail::pos);
   EXPECT_EQ(g.reason, Fit_reason::budget);
   EXPECT_FALSE(g.formula.has_value());
   tight.budget = 5;
-  g            = F.fit(maj, 3, tight, Rail::pos);
+  g = F.fit(maj, 3, tight, Rail::pos);
   ASSERT_TRUE(g.ok());
   EXPECT_EQ(g.formula->transistors, 5);
 }
@@ -496,10 +490,10 @@ TEST(Fit, StudyDesignPointExamples) {
   // The worked examples of pass/domino/README.md section 1.5.
   Sp_factorer F;
   Gate_limits lim;  // k=8, D=4, B=16
-  const int   n = 4;
+  const int n = 4;
   // q = (a & b) | (c & ~d): negative in d only, network ab + cd' , 4 transistors
-  auto        q = truth_or(truth_and(v(0, n), v(1, n)), truth_and(v(2, n), truth_not(v(3, n), n)));
-  auto        g = F.fit(q, n, lim, Rail::pos);
+  auto q = truth_or(truth_and(v(0, n), v(1, n)), truth_and(v(2, n), truth_not(v(3, n), n)));
+  auto g = F.fit(q, n, lim, Rail::pos);
   ASSERT_TRUE(g.ok());
   EXPECT_EQ(g.leaf_rail[3], Rail::neg);
   EXPECT_EQ(g.leaf_rail[0], Rail::pos);
@@ -524,11 +518,14 @@ namespace {
 // the mapper pays per distinct cut function.
 TEST(Factor, EightVariableThresholdsUnderBudgetAreFast) {
   Sp_factorer F;
-  const int   n = 8;
+  const int n = 8;
   // Deterministic bound on explored factoring states (the memo), not wall
   // time: a loaded test machine must not turn this into a flake. Measured
   // cumulative memo: 799 after budget 16 and 17145 after budget 24.
-  for (const auto& [budget, memo_limit] : {std::pair{16, size_t{1600}}, std::pair{24, size_t{34000}}}) {
+  for (const auto& [budget, memo_limit] : {
+           std::pair{16,  size_t{1600}},
+           std::pair{24, size_t{34000}}
+  }) {
     for (int th = 1; th <= n; ++th) {
       Truth f;
       for (int x = 0; x < (1 << n); ++x) {
@@ -536,15 +533,9 @@ TEST(Factor, EightVariableThresholdsUnderBudgetAreFast) {
       }
       for (int d : {4, 8}) {
         const auto t1 = std::chrono::steady_clock::now();
-        auto       r  = F.factor(f, n, d, budget);
+        auto r = F.factor(f, n, d, budget);
         const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t1).count();
-        std::println("  T{}(8) stack<={} budget {}: {} ms, memo {}, cost {}",
-                     th,
-                     d,
-                     budget,
-                     ms,
-                     F.memo_size(),
-                     r ? r->transistors : -1);
+        std::println("  T{}(8) stack<={} budget {}: {} ms, memo {}, cost {}", th, d, budget, ms, F.memo_size(), r ? r->transistors : -1);
         if (th > d) {
           EXPECT_FALSE(r.has_value());  // the smallest prime has th literals
           continue;

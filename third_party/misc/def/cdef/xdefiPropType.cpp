@@ -37,6 +37,4 @@
 #include "defiPropType.hpp"
 
 // Wrappers definitions.
-const char defiPropType_propType(const ::defiPropType* obj, char* name) {
-  return ((const LefDefParser::defiPropType*)obj)->propType(name);
-}
+const char defiPropType_propType(const ::defiPropType* obj, char* name) { return ((const LefDefParser::defiPropType*)obj)->propType(name); }

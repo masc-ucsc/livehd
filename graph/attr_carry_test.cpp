@@ -31,14 +31,14 @@ namespace {
 // eyeball: a tag added to LIVEHD_FOR_EACH_ATTR_TAG moves one of these and the
 // static_assert below says which value is missing here.
 constexpr std::size_t kNodeTagsStamped = gu::kNodeAttrTagCount;
-constexpr std::size_t kPinTagsStamped  = gu::kPinAttrTagCount;
+constexpr std::size_t kPinTagsStamped = gu::kPinAttrTagCount;
 
 }  // namespace
 
 TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_attr_carry_node");
-  auto  gio = lib.create_io("carry_node");
-  auto  g   = gio->create_graph();
+  auto gio = lib.create_io("carry_node");
+  auto g = gio->create_graph();
 
   auto src = gu::create_typed_node(*g, Ntype_op::Or);
   auto dst = gu::create_typed_node(*g, Ntype_op::Or);
@@ -137,8 +137,8 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
 
 TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_attr_carry_pin");
-  auto  gio = lib.create_io("carry_pin");
-  auto  g   = gio->create_graph();
+  auto gio = lib.create_io("carry_pin");
+  auto g = gio->create_graph();
 
   auto src = gu::create_typed_node(*g, Ntype_op::Or).create_driver_pin(0);
   auto dst = gu::create_typed_node(*g, Ntype_op::Or).create_driver_pin(0);
@@ -179,9 +179,9 @@ TEST(AttrCarry, EveryPinAttributeSurvivesARebuild) {
 // the sink must preserve the new driver's own width and signal role.
 TEST(AttrCarry, SinkCopyLeavesTheDestinationDriverIntact) {
   hhds::GraphLibrary lib;
-  auto               graph = lib.create_io("sink_copy")->create_graph();
-  auto               src   = gu::create_typed_node(*graph, Ntype_op::Not, 8);
-  auto               dst   = gu::create_typed_node(*graph, Ntype_op::Not, 1);
+  auto graph = lib.create_io("sink_copy")->create_graph();
+  auto src = gu::create_typed_node(*graph, Ntype_op::Not, 8);
+  auto dst = gu::create_typed_node(*graph, Ntype_op::Not, 1);
   src.create_driver_pin(0).attr(la::signal_roles).set(la::signal_reset);
   auto from = src.create_sink_pin(0);
   from.attr(la::pin_offset).set(3);
@@ -197,8 +197,8 @@ TEST(AttrCarry, SinkCopyLeavesTheDestinationDriverIntact) {
 // turn "no color" into "color 0", which pass.partition reads as a real region.
 TEST(AttrCarry, AbsentAttributesAreNotMaterialized) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_attr_carry_absent");
-  auto  gio = lib.create_io("carry_absent");
-  auto  g   = gio->create_graph();
+  auto gio = lib.create_io("carry_absent");
+  auto g = gio->create_graph();
 
   auto src = gu::create_typed_node(*g, Ntype_op::Or);
   auto dst = gu::create_typed_node(*g, Ntype_op::Or);

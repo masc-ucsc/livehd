@@ -7,24 +7,24 @@ namespace {
 // Driver -> left boundary -> middle rectangle -> right boundary -> sink.
 // A middle cell optionally replaces the direct local wire with two nets.
 struct Fixture {
-  Boundary_pin_model         m;
-  std::vector<Region_rect>   mesh{
-        { 0, 0,  30, 100, 0},
-        {30, 0,  70, 100, 0},
-        {70, 0, 100, 100, 0}
+  Boundary_pin_model m;
+  std::vector<Region_rect> mesh{
+      { 0, 0,  30, 100, 0},
+      {30, 0,  70, 100, 0},
+      {70, 0, 100, 100, 0}
   };
   std::vector<Bus_bit> bits{
       {  "data", 0},
       {"result", 0}
   };
   explicit Fixture(bool cell = false, bool trunk = false) {
-    auto& d              = m.design;
-    d.layout             = {0, 0, 100, 100, 1, 1};
-    d.num_movable        = 3;
-    d.node_x             = {10, 50, 90};
-    d.node_y             = {20, 50, 60};
-    d.node_size_x        = {1, 1, 1};
-    d.node_size_y        = {1, 1, 1};
+    auto& d = m.design;
+    d.layout = {0, 0, 100, 100, 1, 1};
+    d.num_movable = 3;
+    d.node_x = {10, 50, 90};
+    d.node_y = {20, 50, 60};
+    d.node_size_x = {1, 1, 1};
+    d.node_size_y = {1, 1, 1};
     d.flat_net2pin_start = {0};
     anchor(30, 20, 0);
     anchor(70, 60, cell ? 1 : 0);
@@ -41,8 +41,8 @@ struct Fixture {
     d.build_maps();
   }
   int anchor(double x, double y, int original) {
-    auto& d    = m.design;
-    int   node = d.node_x.size();
+    auto& d = m.design;
+    int node = d.node_x.size();
     d.node_x.push_back(x);
     d.node_y.push_back(y);
     d.node_size_x.push_back(0);
@@ -72,9 +72,9 @@ struct Fixture {
 }  // namespace
 TEST(Pinalign, DirectWireKeepsInputWhileOneCellMovesBothVirtualPins) {
   for (bool cell : {false, true}) {
-    Fixture    f(cell);
+    Fixture f(cell);
     const auto old = f.m.design;
-    auto       s   = f.run();
+    auto s = f.run();
     EXPECT_EQ(s.direct, cell ? 0u : 1u);
     EXPECT_EQ(s.one_cell, cell ? 1u : 0u);
     ASSERT_EQ(s.aligned, 1u);
@@ -100,7 +100,7 @@ TEST(Pinalign, NearTrunkThroughCellsAlignsWithinTheDistance) {
     EXPECT_TRUE(f.run({}, 39).pairs.empty());
   }
   Fixture f(false, true);
-  auto    s = f.run({}, 40);
+  auto s = f.run({}, 40);
   EXPECT_EQ(s.near, 1u);
   EXPECT_EQ(s.direct, 0u);
   ASSERT_EQ(s.aligned, 1u);
@@ -168,15 +168,15 @@ TEST(Pinalign, SpacingRangeAndMacroConflictsLeavePinsUnchanged) {
   }
   {
     Fixture f;
-    f.m.anchors[0].y     = .5;
+    f.m.anchors[0].y = .5;
     f.m.design.node_y[3] = .5;
     EXPECT_EQ(f.run().range_conflicts, 1u);
     EXPECT_EQ(f.m.anchors[1].y, 60);
   }
   {
     Fixture f;
-    auto&   d     = f.m.design;
-    int     macro = d.node_x.size();
+    auto& d = f.m.design;
+    int macro = d.node_x.size();
     d.node_x.push_back(65);
     d.node_y.push_back(15);
     d.node_size_x.push_back(10);
@@ -193,7 +193,7 @@ TEST(Pinalign, ConnectedChainIsAlignedAtomically) {
       {70, 0,  80, 100, 0},
       {80, 0, 100, 100, 0}
   };
-  int last                   = f.anchor(80, 80, 0);
+  int last = f.anchor(80, 80, 0);
   f.m.design.net_mask.back() = 0;
   f.net({4, last}, 2, 0, -1);
   f.net({last, 2}, 3, 0, -1);
@@ -202,8 +202,8 @@ TEST(Pinalign, ConnectedChainIsAlignedAtomically) {
   EXPECT_EQ(f.m.anchors[1].y, 20);
   EXPECT_EQ(f.m.anchors[2].y, 20);
   Fixture blocked;
-  blocked.mesh                     = f.mesh;
-  last                             = blocked.anchor(80, 80, 0);
+  blocked.mesh = f.mesh;
+  last = blocked.anchor(80, 80, 0);
   blocked.m.design.net_mask.back() = 0;
   blocked.net({4, last}, 2, 0, -1);
   blocked.net({last, 2}, 3, 0, -1);
@@ -219,7 +219,7 @@ TEST(Pinalign, ConflictingTargetsForSharedCellInputSkipTheWholeGroup) {
   // The same boundary pin fans into two distinct cell pins with different Y.
   f.net({3, 1}, 1, 0, -1);
   f.m.design.pin_offset_y.back() = .5;
-  auto s                         = f.run();
+  auto s = f.run();
   EXPECT_EQ(s.one_cell, 2u);
   EXPECT_EQ(s.ambiguous, 2u);
   EXPECT_EQ(s.aligned, 0u);
@@ -230,7 +230,7 @@ TEST(Pinalign, OneCellUsesDistinctOrientedPhysicalPinCoordinatesOnBothAxes) {
   for (bool vertical : {false, true}) {
     for (bool mirrored : {false, true}) {
       Fixture f(true);
-      auto&   d        = f.m.design;
+      auto& d = f.m.design;
       d.node_size_x[1] = d.node_size_y[1] = 10;
       d.node_orientation.assign(d.node_x.size(), DreamPlace::native::Orientation::N);
       d.node_orientation[1] = mirrored ? DreamPlace::native::Orientation::FN : DreamPlace::native::Orientation::N;
@@ -250,7 +250,7 @@ TEST(Pinalign, OneCellUsesDistinctOrientedPhysicalPinCoordinatesOnBothAxes) {
         std::swap(d.pin_offset_x, d.pin_offset_y);
       }
       const auto old_x = d.node_x, old_y = d.node_y;
-      auto       s = f.run();
+      auto s = f.run();
       ASSERT_EQ(s.aligned, 1u);
       EXPECT_EQ(s.moved, 2u);
       EXPECT_EQ(vertical ? f.m.anchors[0].x : f.m.anchors[0].y, 50 + input);
@@ -288,7 +288,7 @@ TEST(Pinalign, CellOutputCoordinatePropagatesThroughADirectWireChain) {
   };
   f.m.design.pin_offset_y[3] = .25;
   f.m.design.pin_offset_y[4] = .75;
-  int last                   = f.anchor(80, 80, 1);
+  int last = f.anchor(80, 80, 1);
   f.m.design.net_mask.back() = 0;
   f.net({4, last}, 2, 1, -1);
   f.net({last, 2}, 3, 1, -1);
@@ -300,18 +300,18 @@ TEST(Pinalign, CellOutputCoordinatePropagatesThroughADirectWireChain) {
 }
 TEST(Pinalign, SplitMetadataRetainsOriginalDriverAndLocalRegions) {
   DreamPlace::native::Design d;
-  d.layout             = {0, 0, 100, 100, 1, 1};
-  d.num_movable        = 2;
-  d.node_x             = {10, 90};
-  d.node_y             = {20, 60};
-  d.node_size_x        = {1, 1};
-  d.node_size_y        = {1, 1};
-  d.pin2node           = {0, 1};
-  d.pin_offset_x       = {0, 0};
-  d.pin_offset_y       = {0, 0};
-  d.flat_net2pin       = {0, 1};
+  d.layout = {0, 0, 100, 100, 1, 1};
+  d.num_movable = 2;
+  d.node_x = {10, 90};
+  d.node_y = {20, 60};
+  d.node_size_x = {1, 1};
+  d.node_size_y = {1, 1};
+  d.pin2node = {0, 1};
+  d.pin_offset_x = {0, 0};
+  d.pin_offset_y = {0, 0};
+  d.flat_net2pin = {0, 1};
   d.flat_net2pin_start = {0, 2};
-  d.net_weights        = {1};
+  d.net_weights = {1};
   d.build_maps();
   Fixture f;
   f.m = split_boundary_nets(d, Region_mesh::from_rects(f.mesh), [](const std::vector<Busorder_point>&) {

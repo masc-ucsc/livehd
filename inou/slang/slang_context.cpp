@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Shared Slang_context plumbing: root walk, naming, constant evaluation,
 // provenance and diagnostics. The per-concern lowering code lives in
@@ -55,14 +55,14 @@ void Slang_context::process_root(const slang::ast::RootSymbol& root) {
 void Slang_context::emit_package_units() {
   // ── closure: pull in params referenced by kept defining expressions ─────────
   struct Pinfo {
-    std::string              value;      // folded literal (pyrope text)
-    std::string              expr;       // defining expression text ("" → print the value)
-    std::string              type;       // "u5"-style type text ("" → none)
+    std::string value;                   // folded literal (pyrope text)
+    std::string expr;                    // defining expression text ("" → print the value)
+    std::string type;                    // "u5"-style type text ("" → none)
     std::vector<std::string> same_refs;  // same-package names the expr reads
   };
   std::map<std::string, std::map<std::string, Pinfo>> needed;
-  std::map<std::string, std::set<std::string>>        unit_imports;  // pkg → cross-pkg imports
-  std::deque<std::pair<std::string, std::string>>     work;
+  std::map<std::string, std::set<std::string>> unit_imports;  // pkg → cross-pkg imports
+  std::deque<std::pair<std::string, std::string>> work;
   for (const auto& [pkg_name, params] : referenced_pkg_params_) {
     for (const auto& [param_name, value] : params) {
       needed[pkg_name][param_name].value = value;
@@ -72,7 +72,7 @@ void Slang_context::emit_package_units() {
   // Would importing `to` from `from` create an import cycle among the units?
   auto creates_cycle = [&](const std::string& from, const std::string& to) {
     std::vector<std::string> stack{to};
-    std::set<std::string>    seen;
+    std::set<std::string> seen;
     while (!stack.empty()) {
       auto cur = stack.back();
       stack.pop_back();
@@ -99,7 +99,7 @@ void Slang_context::emit_package_units() {
     if (sit == referenced_pkg_syms_.end()) {
       continue;
     }
-    const auto* pkg  = sit->second;
+    const auto* pkg = sit->second;
     const auto* msym = pkg->find(param_name);
     if (msym == nullptr) {
       continue;
@@ -150,14 +150,14 @@ void Slang_context::emit_package_units() {
         continue;
       }
     }
-    std::set<std::string>                                                 imps;
+    std::set<std::string> imps;
     std::vector<std::pair<const slang::ast::PackageSymbol*, std::string>> refs;
-    auto                                                                  r = render_const_expr(*init, pkg, imps, refs);
+    auto r = render_const_expr(*init, pkg, imps, refs);
     if (!r) {
       continue;
     }
-    const auto* cv  = package_const_value(*msym);
-    auto        v64 = (cv != nullptr && cv->isInteger()) ? cv->integer().as<int64_t>() : std::optional<int64_t>{};
+    const auto* cv = package_const_value(*msym);
+    auto v64 = (cv != nullptr && cv->isInteger()) ? cv->integer().as<int64_t>() : std::optional<int64_t>{};
     if (!v64 || *v64 != r->second) {
       continue;  // render not value-faithful — keep the literal
     }
@@ -197,11 +197,11 @@ void Slang_context::emit_package_units() {
       continue;
     }
     auto saved_builder = std::move(builder_);
-    builder_           = Lnast_builder();
-    builder_.lnast     = std::make_shared<Lnast>(pkg_name);  // no lambda_kind → a namespace unit
+    builder_ = Lnast_builder();
+    builder_.lnast = std::make_shared<Lnast>(pkg_name);  // no lambda_kind → a namespace unit
     builder_.lnast->set_package_unit();
     builder_.lnast->set_pending_srcid(hhds::SourceId_invalid);
-    auto root          = builder_.lnast->set_root(Lnast_ntype::create_top());
+    auto root = builder_.lnast->set_root(Lnast_ntype::create_top());
     builder_.idx_stmts = builder_.lnast->add_child(root, Lnast_ntype::create_stmts());
     if (auto uit = unit_imports.find(pkg_name); uit != unit_imports.end()) {
       for (const auto& ip : uit->second) {
@@ -209,10 +209,10 @@ void Slang_context::emit_package_units() {
       }
     }
     std::vector<std::pair<std::string, std::string>> pub_vals;
-    absl::flat_hash_map<std::string, std::string>    expr_m;
-    absl::flat_hash_map<std::string, std::string>    type_m;
-    std::set<std::string>                            emitted;
-    auto                                             emit_one = [&](const std::string& param_name, const Pinfo& pi) {
+    absl::flat_hash_map<std::string, std::string> expr_m;
+    absl::flat_hash_map<std::string, std::string> type_m;
+    std::set<std::string> emitted;
+    auto emit_one = [&](const std::string& param_name, const Pinfo& pi) {
       // `const` binds its value from a SEPARATE store, not the declare init
       // (only `reg` folds the init into the declare — prp2lnast). A declare-init
       // const does not bind as a known comptime value, so harvest_pub_values
@@ -222,8 +222,7 @@ void Slang_context::emit_package_units() {
       builder_.lnast->add_pub(param_name, "value");
       pub_vals.emplace_back(param_name, pi.value);
       // a defining expr may only read names DECLARED ABOVE it in this file
-      const bool refs_ok
-          = std::all_of(pi.same_refs.begin(), pi.same_refs.end(), [&](const std::string& n) { return emitted.count(n) != 0; });
+      const bool refs_ok = std::all_of(pi.same_refs.begin(), pi.same_refs.end(), [&](const std::string& n) { return emitted.count(n) != 0; });
       if (!pi.expr.empty() && refs_ok) {
         expr_m.emplace(param_name, pi.expr);
       }
@@ -276,15 +275,15 @@ void Slang_context::emit_package_units() {
 
 void Slang_context::fill_unknown_stubs() {
   for (auto& [callee, itf] : unknown_interfaces_) {
-    auto& stub    = *itf.stub;
-    auto  root    = stub.set_root(Lnast_ntype::create_top());
-    auto  io      = stub.add_child(root, Lnast_ntype::create_io());
-    auto  inputs  = stub.add_child(io, Lnast_ntype::create_tuple_add());
-    auto  outputs = stub.add_child(io, Lnast_ntype::create_tuple_add());
+    auto& stub = *itf.stub;
+    auto root = stub.set_root(Lnast_ntype::create_top());
+    auto io = stub.add_child(root, Lnast_ntype::create_io());
+    auto inputs = stub.add_child(io, Lnast_ntype::create_tuple_add());
+    auto outputs = stub.add_child(io, Lnast_ntype::create_tuple_add());
     stub.add_child(root, Lnast_ntype::create_stmts());
     for (const auto& name : itf.order) {
-      const auto& p     = itf.ports.at(name);
-      auto        entry = stub.add_child(p.is_out ? outputs : inputs, Lnast_ntype::create_store());
+      const auto& p = itf.ports.at(name);
+      auto entry = stub.add_child(p.is_out ? outputs : inputs, Lnast_ntype::create_store());
       stub.add_child(entry, Lnast_node::create_ref(ref_name_of_raw(name)));
       stub.add_child(entry, Lnast_node::create_const("nil"));
       auto ty = stub.add_child(entry, Lnast_ntype::create_prim_type_int());
@@ -363,8 +362,7 @@ std::string Slang_context::lname_of(const slang::ast::Symbol& sym) {
   if (body_ != nullptr && (sym.kind == slang::ast::SymbolKind::Variable || sym.kind == slang::ast::SymbolKind::Net)) {
     const auto hops = xmr_hops(sym.as<slang::ast::ValueSymbol>(), *body_);
     if (!hops || !hops->empty()) {
-      emit_unsupported(sym.location,
-                       "unsupported-hierarchical-reference",
+      emit_unsupported(sym.location, "unsupported-hierarchical-reference",
                        "'" + sym.getHierarchicalPath() + "' is accessed from another module in a form --reader slang cannot lower",
                        "only whole reads of a child instance's signal are supported");
     }
@@ -390,7 +388,7 @@ std::string Slang_context::lname_of(const slang::ast::Symbol& sym) {
     base.insert(0, "usr");  // "%x" -> "usr%x"
   }
   std::string name = base;
-  int         n    = 0;
+  int n = 0;
   while (used_names_.contains(name) || Lnast::is_tmp(name)) {
     name = absl::StrCat(base, "_s", ++n);
   }
@@ -481,9 +479,9 @@ namespace {
 // contributes only its port connections: its body lowers on its own.
 struct Const_variable_refs : public slang::ast::ASTVisitor<Const_variable_refs, slang::ast::VisitFlags::AllGood> {
   std::vector<std::pair<const slang::ast::ValueSymbol*, slang::SourceRange>> refs;
-  absl::flat_hash_set<const slang::ast::Symbol*>                             seen;
-  absl::flat_hash_set<const slang::ast::SubroutineSymbol*>                   subs;
-  bool                                                                       follow_calls = false;
+  absl::flat_hash_set<const slang::ast::Symbol*> seen;
+  absl::flat_hash_set<const slang::ast::SubroutineSymbol*> subs;
+  bool follow_calls = false;
 
   void handle(const slang::ast::ValueExpressionBase& e) {
     if (is_scope_const_variable(e.symbol) && seen.insert(&e.symbol).second) {
@@ -519,7 +517,7 @@ std::optional<slang::SVInt> Slang_context::const_variable_value(const slang::ast
     return std::nullopt;  // a cyclic initializer (slang reports it)
   }
   auto fold = [&]() -> std::optional<slang::SVInt> {
-    const auto& var  = sym.as<slang::ast::VariableSymbol>();
+    const auto& var = sym.as<slang::ast::VariableSymbol>();
     const auto* init = var.getInitializer();
     const auto& type = var.getType();
     if (init == nullptr || !type.isIntegral()) {
@@ -570,11 +568,8 @@ void Slang_context::bind_const_variables(const slang::ast::InstanceBodySymbol& b
       continue;
     }
     if (is_package_const_variable(*sym)) {
-      emit_unsupported(range,
-                       "package-const-not-folded",
-                       absl::StrCat("the package `const` variable `",
-                                    sym->name,
-                                    "` has no value the slang reader can fold (it would read as `?`)"),
+      emit_unsupported(range, "package-const-not-folded",
+                       absl::StrCat("the package `const` variable `", sym->name, "` has no value the slang reader can fold (it would read as `?`)"),
                        "only an integral `const` whose initializer is a constant expression of literals, parameters and other "
                        "such constants folds (a constant function reading one does not); use a `localparam` instead");
     }
@@ -604,7 +599,7 @@ std::string Slang_context::const_text(const slang::SVInt& svint) {
   if (svint.hasUnknown()) {
     // x/z bits ride as `?` in an explicitly-signed binary literal (bare 0b is
     // invalid pyrope; hlop enforces 0ub/0sb).
-    auto        buffer = svint.toString(slang::LiteralBase::Binary, false);
+    auto buffer = svint.toString(slang::LiteralBase::Binary, false);
     std::string body(buffer.data(), buffer.size());
     for (auto& c : body) {
       if (c == 'x' || c == 'X' || c == 'z' || c == 'Z') {
@@ -656,56 +651,53 @@ void Slang_context::emit_unsupported(slang::SourceRange range, std::string_view 
     span = livehd::slang_loc::span_of(*sm_, range);
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                     .code     = std::string(code),
+                                                     .code = std::string(code),
                                                      .category = "unsupported",
-                                                     .pass     = "inou.slang",
-                                                     .message  = std::move(message),
-                                                     .span     = std::move(span),
-                                                     .hint     = std::string(hint)});
+                                                     .pass = "inou.slang",
+                                                     .message = std::move(message),
+                                                     .span = std::move(span),
+                                                     .hint = std::string(hint)});
 }
 
-void Slang_context::emit_error(slang::SourceRange range, std::string_view code, std::string_view category, std::string message,
-                               std::string_view hint) {
+void Slang_context::emit_error(slang::SourceRange range, std::string_view code, std::string_view category, std::string message, std::string_view hint) {
   module_failed_ = true;
   livehd::diag::Span span;
   if (sm_ != nullptr) {
     span = livehd::slang_loc::span_of(*sm_, range);
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                     .code     = std::string(code),
+                                                     .code = std::string(code),
                                                      .category = std::string(category),
-                                                     .pass     = "inou.slang",
-                                                     .message  = std::move(message),
-                                                     .span     = std::move(span),
-                                                     .hint     = std::string(hint)});
+                                                     .pass = "inou.slang",
+                                                     .message = std::move(message),
+                                                     .span = std::move(span),
+                                                     .hint = std::string(hint)});
 }
 
-void Slang_context::emit_note(slang::SourceRange range, std::string_view code, std::string_view category, std::string message,
-                              std::string_view hint) {
+void Slang_context::emit_note(slang::SourceRange range, std::string_view code, std::string_view category, std::string message, std::string_view hint) {
   livehd::diag::Span span;
   if (sm_ != nullptr) {
     span = livehd::slang_loc::span_of(*sm_, range);
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::note,
-                                                     .code     = std::string(code),
+                                                     .code = std::string(code),
                                                      .category = std::string(category),
-                                                     .pass     = "inou.slang",
-                                                     .message  = std::move(message),
-                                                     .span     = std::move(span),
-                                                     .hint     = std::string(hint)});
+                                                     .pass = "inou.slang",
+                                                     .message = std::move(message),
+                                                     .span = std::move(span),
+                                                     .hint = std::string(hint)});
 }
 
-void Slang_context::emit_warning(slang::SourceRange range, std::string_view code, std::string_view category, std::string message,
-                                 std::string_view hint) {
+void Slang_context::emit_warning(slang::SourceRange range, std::string_view code, std::string_view category, std::string message, std::string_view hint) {
   livehd::diag::Span span;
   if (sm_ != nullptr) {
     span = livehd::slang_loc::span_of(*sm_, range);
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::warning,
-                                                     .code     = std::string(code),
+                                                     .code = std::string(code),
                                                      .category = std::string(category),
-                                                     .pass     = "inou.slang",
-                                                     .message  = std::move(message),
-                                                     .span     = std::move(span),
-                                                     .hint     = std::string(hint)});
+                                                     .pass = "inou.slang",
+                                                     .message = std::move(message),
+                                                     .span = std::move(span),
+                                                     .hint = std::string(hint)});
 }

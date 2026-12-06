@@ -13,10 +13,10 @@ enum class Pattern_route_status { complete, unresolved, work_limit };
 enum class Pattern_route_mode { exhaustive, l_first };
 
 struct Pattern_route {
-  Pattern_route_status             status = Pattern_route_status::unresolved;
-  std::vector<std::pair<int, int>> edges;     // Sorted, unique adjacent tile pairs, lower ID first.
-  double                           cost = 0;  // Sum over unique edges, only valid for complete.
-  size_t                           work = 0;
+  Pattern_route_status status = Pattern_route_status::unresolved;
+  std::vector<std::pair<int, int>> edges;  // Sorted, unique adjacent tile pairs, lower ID first.
+  double cost = 0;                         // Sum over unique edges, only valid for complete.
+  size_t work = 0;
 };
 
 // Native L/Z pattern routing adapted from OpenROAD FastRoute; see the implementation
@@ -44,9 +44,7 @@ struct Pattern_route {
 // callers may fall back to maze routing without undoing reservations. Unresolved
 // means these patterns/topology did not connect, not that the grid is disconnected.
 // Invalid dimensions, vertex/branch indices, callback or negative cost throw.
-Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertices,
-                                 std::span<const std::pair<size_t, size_t>> branches,
-                                 const std::function<double(int, int)>& edge_cost, size_t work_limit,
-                                 Pattern_route_mode mode = Pattern_route_mode::exhaustive);
+Pattern_route fast_route_pattern(int cols, int rows, std::span<const int> vertices, std::span<const std::pair<size_t, size_t>> branches,
+                                 const std::function<double(int, int)>& edge_cost, size_t work_limit, Pattern_route_mode mode = Pattern_route_mode::exhaustive);
 
 }  // namespace livehd::placement

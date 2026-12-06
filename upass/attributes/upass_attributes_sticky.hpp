@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <set>
@@ -75,14 +75,14 @@ private:
   // runner's shared table (set in begin_iteration) plus a monotonic
   // any-sticky-seen flag for the is_inert fast path.
   Symbol_table* st_{nullptr};
-  bool          any_marked_{false};
+  bool any_marked_{false};
 
   // Per-arm control taint stack: each entry is the set of sticky bucket
   // names the current arm carries because its condition referenced sticky
   // state. Pushed by on_if_arm_enter, popped by on_if_arm_exit.
   std::vector<std::set<std::string>> control_taint_stack;
 
-  void                  merge_from(std::string_view dst, std::string_view src);
+  void merge_from(std::string_view dst, std::string_view src);
   std::set<std::string> active_control_taint() const;  // OR of stack entries
   // Sticky bucket names currently on `var`'s binding (last-level attr names).
   std::set<std::string> buckets_of(std::string_view var) const;

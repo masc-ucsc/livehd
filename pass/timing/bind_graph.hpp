@@ -31,32 +31,30 @@
 namespace livehd::timing::fast {
 
 struct Bound_graph {
-  std::unique_ptr<Netlist>      netlist;
+  std::unique_ptr<Netlist> netlist;
   // Per netlist cell; an invalid node for a port cell. After bind_hier it is the DEFINITION node the occurrence is an
   // instance of (its graph is the module the cell belongs to; class attributes such as srcid read from it).
   std::vector<hhds::Node_class> cell_node;
   // bind_hier only (empty after bind_graph): per cell, the dotted instance path of the occurrence (`a.b.`, empty at the
   // top), the full hierarchical name (prefix + node name, the name a flattened copy would give the cell), and the color of
   // the occurrence (its hier_color, else the definition color).
-  hhds::Gid                                      root = hhds::Gid_invalid;
-  std::vector<uint32_t>                          cell_context;
+  hhds::Gid root = hhds::Gid_invalid;
+  std::vector<uint32_t> cell_context;
   std::vector<std::vector<hhds::Hier_attr_step>> context_paths;
-  std::vector<uint32_t>         cell_prefix;
-  std::vector<std::string>      prefixes;
-  std::vector<std::string>      cell_name;
-  std::vector<int32_t>          cell_color;
-  std::vector<std::string>      unsupported;
-  size_t                        mapped_cells = 0, opaque_cells = 0, unmapped_nodes = 0, memory_nodes = 0;
-  size_t                        constant_sinks = 0, undriven_sinks = 0, multiple_driver_sinks = 0, unresolved_sinks = 0;
+  std::vector<uint32_t> cell_prefix;
+  std::vector<std::string> prefixes;
+  std::vector<std::string> cell_name;
+  std::vector<int32_t> cell_color;
+  std::vector<std::string> unsupported;
+  size_t mapped_cells = 0, opaque_cells = 0, unmapped_nodes = 0, memory_nodes = 0;
+  size_t constant_sinks = 0, undriven_sinks = 0, multiple_driver_sinks = 0, unresolved_sinks = 0;
 
   std::vector<uint8_t> frozen_editable;
-  [[nodiscard]] bool   target_editable(uint32_t cell) const;
+  [[nodiscard]] bool target_editable(uint32_t cell) const;
 
-  [[nodiscard]] bool             hierarchical() const { return !cell_name.empty(); }
+  [[nodiscard]] bool hierarchical() const { return !cell_name.empty(); }
   // The name of a cell: its hierarchical name after bind_hier, the graph node name after bind_graph.
-  [[nodiscard]] std::string_view name(uint32_t cell) const {
-    return hierarchical() ? std::string_view{cell_name[cell]} : cell_node[cell].get_name();
-  }
+  [[nodiscard]] std::string_view name(uint32_t cell) const { return hierarchical() ? std::string_view{cell_name[cell]} : cell_node[cell].get_name(); }
 };
 
 Bound_graph bind_graph(const hhds::Graph& flat, const Cell_types& types);
@@ -77,17 +75,17 @@ class Bound_names final : public Design_names {
 public:
   explicit Bound_names(const Bound_graph& bound);
   [[nodiscard]] uint32_t cell(std::string_view instance) const override;
-  void                   cells(const std::function<void(std::string_view, uint32_t)>& visit) const override;
+  void cells(const std::function<void(std::string_view, uint32_t)>& visit) const override;
   [[nodiscard]] uint32_t net_driver(std::string_view net) const override;
-  void                   nets(const std::function<void(std::string_view, uint32_t)>& visit) const override;
+  void nets(const std::function<void(std::string_view, uint32_t)>& visit) const override;
 
 private:
-  void                                                    gather_nets() const;
-  [[nodiscard]] std::string_view                          cell_name(uint32_t cell) const { return bound_.name(cell); }
-  const Bound_graph&                                      bound_;
-  absl::flat_hash_map<std::string_view, uint32_t>         cells_;
-  mutable bool                                            nets_ready_ = false;
-  mutable absl::flat_hash_map<std::string, uint32_t>      nets_;
+  void gather_nets() const;
+  [[nodiscard]] std::string_view cell_name(uint32_t cell) const { return bound_.name(cell); }
+  const Bound_graph& bound_;
+  absl::flat_hash_map<std::string_view, uint32_t> cells_;
+  mutable bool nets_ready_ = false;
+  mutable absl::flat_hash_map<std::string, uint32_t> nets_;
 };
 
 }  // namespace livehd::timing::fast

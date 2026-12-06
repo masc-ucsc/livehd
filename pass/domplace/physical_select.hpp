@@ -14,15 +14,15 @@ namespace livehd::domplace {
 
 struct Select_options {
   enum class Policy : uint8_t { area, all };
-  Policy                       policy   = Policy::area;
-  bool                         identity = false;   // also convert one-literal endpoints
-  std::string                  clock;              // the selected domain's design input (port name)
-  uint64_t                     work = 50'000'000;  // the selection's own slice of the caller's budget
-  usyn::Function_search_limits functions;          // the logical search's limits; the output is forced positive
+  Policy policy = Policy::area;
+  bool identity = false;                   // also convert one-literal endpoints
+  std::string clock;                       // the selected domain's design input (port name)
+  uint64_t work = 50'000'000;              // the selection's own slice of the caller's budget
+  usyn::Function_search_limits functions;  // the logical search's limits; the output is forced positive
   // Policy::area converts when A_domino + A_rails <= (100 + margin)% of the
   // CMOS estimate; 0 is the plain comparison. Equality within kAreaTieUm2
   // converts as domino-tie (U25), a strict win as domino-area.
-  uint32_t                     area_margin_pct = 0;
+  uint32_t area_margin_pct = 0;
 };
 
 // The area tie tolerance of Policy::area, in um^2: it absorbs only floating
@@ -31,9 +31,9 @@ struct Select_options {
 inline constexpr double kAreaTieUm2 = 1e-6;
 
 struct Select_context {
-  const Domino_reference*        reference          = nullptr;
-  const usyn::Native_cost_model* cmos               = nullptr;  // required by Policy::area
-  double                         cmos_register_area = 0;        // the register the CMOS map would use
+  const Domino_reference* reference = nullptr;
+  const usyn::Native_cost_model* cmos = nullptr;  // required by Policy::area
+  double cmos_register_area = 0;                  // the register the CMOS map would use
 };
 
 // Post-freeze choice between each eligible state's provisional domino stage
@@ -58,9 +58,8 @@ struct Select_context {
 // converts only when the hold stays in the PDN (Q a direct input under one
 // enable rail that makes the function Q), else it retains CMOS with
 // `enable-stack`. Its stage's CLK is the root clock.
-std::optional<usyn::Physical_emission> select_physical(const usyn::Stateful_region& region,
-                                                       std::span<const std::string> input_names, const Select_options& options,
-                                                       const Select_context& context, usyn::Budget& work,
+std::optional<usyn::Physical_emission> select_physical(const usyn::Stateful_region& region, std::span<const std::string> input_names,
+                                                       const Select_options& options, const Select_context& context, usyn::Budget& work,
                                                        std::span<const usyn::Physical_hint> gating = {});
 
 }  // namespace livehd::domplace

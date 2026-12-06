@@ -29,8 +29,7 @@ namespace livehd::color {
 
 using GraphPtr = std::shared_ptr<mutable_graph>;
 
-Color_mincut::Color_mincut(Color_opts opts_, int iters_, int seed_, std::string_view alg_)
-    : opts(opts_), iters(iters_), seed(seed_), alg(alg_) {}
+Color_mincut::Color_mincut(Color_opts opts_, int iters_, int seed_, std::string_view alg_) : opts(opts_), iters(iters_), seed(seed_), alg(alg_) {}
 
 void Color_mincut::gather_ids(hhds::Graph* g) {
   int next = 0;
@@ -38,7 +37,7 @@ void Color_mincut::gather_ids(hhds::Graph* g) {
     if (!is_partitionable(n)) {
       continue;
     }
-    node2id[n]    = next;
+    node2id[n] = next;
     id2node[next] = n;
     next++;
   }
@@ -121,14 +120,14 @@ void Color_mincut::lg_to_metis(hhds::Graph* g, const std::string& metis_path) {
 // Borrowed from VieCut/app/mincut.cpp (file-based, decoupled from the graph).
 void Color_mincut::viecut_cut(const std::string& metis_path, const std::string& out_path) {
   size_t num_iterations = static_cast<size_t>(iters <= 0 ? 1 : iters);
-  auto   cfg            = configuration::getConfig();
+  auto cfg = configuration::getConfig();
 
-  cfg->graph_filename          = metis_path;
-  cfg->algorithm               = alg;
-  cfg->output_path             = out_path;
-  cfg->save_cut                = true;
+  cfg->graph_filename = metis_path;
+  cfg->algorithm = alg;
+  cfg->output_path = out_path;
+  cfg->save_cut = true;
   cfg->find_lowest_conductance = true;
-  cfg->seed                    = seed;
+  cfg->seed = seed;
   if (cfg->find_lowest_conductance) {
     cfg->find_most_balanced_cut = true;
   }
@@ -137,7 +136,7 @@ void Color_mincut::viecut_cut(const std::string& metis_path, const std::string& 
 
   for (size_t i = 0; i < num_iterations; ++i) {
     random_functions::setSeed(cfg->seed);
-    auto mc      = selectMincutAlgorithm<GraphPtr>(cfg->algorithm);
+    auto mc = selectMincutAlgorithm<GraphPtr>(cfg->algorithm);
     cfg->threads = 1;
     mc->perform_minimum_cut(G);
     if (!cfg->output_path.empty() && cfg->save_cut) {
@@ -152,8 +151,8 @@ void Color_mincut::viecut_label(const std::string& result_path) {
     return;  // no result file (e.g. trivial graph) -> leave uncolored
   }
   std::ifstream in_file(result_path);
-  std::string   one_line;
-  int           line_tracker = 0;
+  std::string one_line;
+  int line_tracker = 0;
   if (in_file.is_open()) {
     while (std::getline(in_file, one_line)) {
       if (one_line.empty()) {
@@ -163,7 +162,7 @@ void Color_mincut::viecut_label(const std::string& result_path) {
       if (it == id2node.end()) {
         continue;
       }
-      auto t_col             = str_tools::to_i(one_line);
+      auto t_col = str_tools::to_i(one_line);
       node2color[it->second] = (t_col == NO_COLOR) ? (t_col + 1) : t_col;  // +1 keeps 0 out of the coloring
     }
   }
@@ -178,10 +177,10 @@ void Color_mincut::label(hhds::Graph* g) {
   num_nodes = 0;
   num_edges = 0;
 
-  namespace fs       = std::filesystem;
-  auto        tmpdir = fs::temp_directory_path();
-  std::string base   = std::string{g->get_name()};
-  std::string metis  = (tmpdir / (base + ".mincut.metis")).string();
+  namespace fs = std::filesystem;
+  auto tmpdir = fs::temp_directory_path();
+  std::string base = std::string{g->get_name()};
+  std::string metis = (tmpdir / (base + ".mincut.metis")).string();
   std::string result = (tmpdir / (base + ".mincut.result")).string();
 
   lg_to_metis(g, metis);

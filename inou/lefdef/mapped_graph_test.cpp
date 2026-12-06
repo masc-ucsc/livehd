@@ -21,17 +21,17 @@ TEST(MappedGraph, ImportPreservesSignalConnectivityAndUnusedCells) {
   fp.components.push_back({"inv", "INV", {}});
   fp.components.push_back({"unused", "INV", {}});
   Terminal input, output;
-  input.name       = "a";
-  input.direction  = "INPUT";
-  output.name      = "y";
+  input.name = "a";
+  input.direction = "INPUT";
+  output.name = "y";
   output.direction = "OUTPUT";
-  fp.terminals     = {input, output};
-  fp.nets          = {
+  fp.terminals = {input, output};
+  fp.nets = {
       { "in", {{"PIN", "a"}, {"inv", "A"}}},
       {"out", {{"inv", "Y"}, {"PIN", "y"}}}
   };
-  hhds::GraphLibrary    library;
-  const auto            graph = mapped_graph(library, fp, tech);
+  hhds::GraphLibrary library;
+  const auto graph = mapped_graph(library, fp, tech);
   std::set<std::string> cells;
   for (auto node : graph->body().nodes()) {
     if (node.get_debug_nid() != hhds::Graph::INPUT_NODE && node.get_debug_nid() != hhds::Graph::OUTPUT_NODE) {
@@ -79,10 +79,10 @@ TEST(MappedGraph, UndrivenSignalNetIsRejectedInsteadOfDropped) {
   Floorplan fp;
   fp.design = "undriven";
   Terminal output;
-  output.name      = "y";
+  output.name = "y";
   output.direction = "OUTPUT";
-  fp.terminals     = {output};
-  fp.nets          = {
+  fp.terminals = {output};
+  fp.nets = {
       {"missing_driver", {{"PIN", "y"}}}
   };
   hhds::GraphLibrary library;
@@ -93,7 +93,7 @@ TEST(MappedGraph, MultiplePhysicalDriversAreRejected) {
   fp.design = "multiple";
   for (const auto* name : {"a", "b"}) {
     Terminal input;
-    input.name      = name;
+    input.name = name;
     input.direction = "INPUT";
     fp.terminals.push_back(input);
   }
@@ -108,7 +108,7 @@ TEST(MappedGraph, PhysicalOwnerRetainsAmbiguousNets) {
   fp.design = "physical_only";
   for (const auto* name : {"a", "b", "y", "z"}) {
     Terminal port;
-    port.name      = name;
+    port.name = name;
     port.direction = (port.name == "a" || port.name == "b") ? "INPUT" : "OUTPUT";
     fp.terminals.push_back(port);
   }
@@ -117,7 +117,7 @@ TEST(MappedGraph, PhysicalOwnerRetainsAmbiguousNets) {
       {"multiple", {{"PIN", "a"}, {"PIN", "b"}, {"PIN", "z"}}}
   };
   hhds::GraphLibrary library;
-  std::vector<Net>   unresolved;
+  std::vector<Net> unresolved;
   auto graph = mapped_graph(library, fp, {}, &unresolved);
   ASSERT_TRUE(graph);
   EXPECT_TRUE(graph->get_output_pin("z").get_driver_pins().empty());

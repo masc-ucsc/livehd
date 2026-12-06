@@ -39,8 +39,8 @@ struct Fixture : test::Multirow_frame {
   // x and y in sites and rows; a cell takes its row's orientation.
   std::string cell(double x, double y, const std::string& master = "cell", Status status = Status::PLACED) {
     const auto& m = tech.macros.at(master);
-    Ann_place   p(x * 100, y * 100, m.width * 100, m.height * 100);
-    p.status      = status;
+    Ann_place p(x * 100, y * 100, m.width * 100, m.height * 100);
+    p.status = status;
     p.orientation = fp.rows.at(size_t(y)).orientation;
     fp.components.push_back({"c" + std::to_string(fp.components.size()), master, p});
     return fp.components.back().name;
@@ -57,7 +57,7 @@ struct Fixture : test::Multirow_frame {
   ph::Floorplan edit(const std::map<std::string, std::string>& masters) {
     const auto reference = fp;
     for (const auto& [name, master] : masters) {
-      at(name).macro       = master;
+      at(name).macro = master;
       at(name).place.width = std::llround(tech.macros.at(master).width * 100);
     }
     return reference;
@@ -90,13 +90,13 @@ std::string failure(Fixture& f, const ph::Floorplan& reference, const std::vecto
 // free, and every bin holds its logic within the cap.
 void expect_accepted(Fixture& f, const Multirow_eco_report& report) {
   const std::set<std::string> displaced(report.displaced.begin(), report.displaced.end());
-  auto                        frame = f.fp;
+  auto frame = f.fp;
   std::erase_if(frame.components, [&](const auto& c) { return displaced.contains(c.name); });
   EXPECT_NO_THROW(check_legality(f.tech, frame));
   const auto pad = f.options.anchor.occupancy.padding_sites;
   for (const auto& entry : report.cells) {
-    const auto& c   = f.at(entry.name);
-    const auto  row = size_t(c.place.y / 100);
+    const auto& c = f.at(entry.name);
+    const auto row = size_t(c.place.y / 100);
     EXPECT_EQ(c.place.orientation, f.fp.rows.at(row).orientation) << c.name;
     EXPECT_TRUE(multirow_start_allowed(f.tech, f.fp, row, c.macro, f.options.anchor)) << c.name;
     const auto padded = padded_rect(f.tech, c, pad);
@@ -112,7 +112,7 @@ void expect_accepted(Fixture& f, const Multirow_eco_report& report) {
       c.place.status = Status::FIXED;
     }
   }
-  auto controls          = f.options.anchor.occupancy;
+  auto controls = f.options.anchor.occupancy;
   controls.padding_sites = 0;
   EXPECT_TRUE(row_occupancy(f.tech, logic, controls, "test", false).grid.within_cap(controls.max_density + 1e-9));
 }
@@ -120,13 +120,13 @@ void expect_accepted(Fixture& f, const Multirow_eco_report& report) {
 
 TEST(MultirowEco, ADownSizeReleasesExactlyTheRoundedSitesInBothRows) {
   for (const auto* master : {"dom", "dom_2p5"}) {
-    Fixture    f;
+    Fixture f;
     const auto d = f.cell(2, 0, "dom5"), left = f.cell(1, 0), right = f.cell(7, 1);
-    const auto pose      = f.at(d).place;
+    const auto pose = f.at(d).place;
     const auto reference = f.edit({
         {d, master}
     });
-    const auto report    = f.run(reference, {d});
+    const auto report = f.run(reference, {d});
     ASSERT_EQ(report.cells.size(), 1);
     EXPECT_EQ(report.cells[0].outcome, Outcome::in_place);
     EXPECT_EQ(report.cells[0].released_sites, 4) << master;  // two sites in each row, 2.5 rounded up to 3
@@ -144,12 +144,12 @@ TEST(MultirowEco, ADownSizeReleasesExactlyTheRoundedSitesInBothRows) {
 }
 
 TEST(MultirowEco, EqualWidthVariantsKeepThePoseAndReleaseNothing) {
-  Fixture    f;
-  const auto d         = f.cell(4, 0, "dom");
+  Fixture f;
+  const auto d = f.cell(4, 0, "dom");
   const auto reference = f.edit({
       {d, "dom_b"}
   });
-  const auto report    = f.run(reference, {d});
+  const auto report = f.run(reference, {d});
   EXPECT_EQ(report.cells.at(0).outcome, Outcome::in_place);
   EXPECT_EQ(report.cells[0].released_sites, 0);
   EXPECT_EQ(report.cells[0].grown_sites, 0);
@@ -158,14 +158,14 @@ TEST(MultirowEco, EqualWidthVariantsKeepThePoseAndReleaseNothing) {
 }
 
 TEST(MultirowEco, GrowthIntoFreeSpaceKeepsThePose) {
-  Fixture    f;
+  Fixture f;
   const auto d = f.cell(2, 0, "dom");
   f.cell(1, 0);
   f.cell(9, 1);
   const auto reference = f.edit({
       {d, "dom5"}
   });
-  const auto report    = f.run(reference, {d});
+  const auto report = f.run(reference, {d});
   EXPECT_EQ(report.cells.at(0).outcome, Outcome::in_place);
   EXPECT_EQ(report.cells[0].grown_sites, 4);
   EXPECT_EQ(f.at(d).place.x, 200);
@@ -185,12 +185,12 @@ TEST(MultirowEco, GrowthShiftsBeforeItDisplacesAndDisplacesInBothRows) {
     f.cell(6, 1);
     return d;
   };
-  Fixture    shift(16, 2);
-  const auto d         = setup(shift);
-  auto       reference = shift.edit({
+  Fixture shift(16, 2);
+  const auto d = setup(shift);
+  auto reference = shift.edit({
       {d, "dom5"}
   });
-  auto       report    = shift.run(reference, {d});
+  auto report = shift.run(reference, {d});
   EXPECT_EQ(report.cells.at(0).outcome, Outcome::shifted);
   EXPECT_EQ(shift.at(d).place.x, 700);  // nearest x free in both rows
   EXPECT_NEAR(report.cells[0].displacement_um, 5, 1e-9);
@@ -200,11 +200,11 @@ TEST(MultirowEco, GrowthShiftsBeforeItDisplacesAndDisplacesInBothRows) {
   for (const unsigned bound : {0u, 4u}) {
     Fixture f(16, 2);
     f.options.bounds.shift_sites = bound;
-    const auto e                 = setup(f);
-    reference                    = f.edit({
+    const auto e = setup(f);
+    reference = f.edit({
         {e, "dom5"}
     });
-    report                       = f.run(reference, {e});
+    report = f.run(reference, {e});
     EXPECT_EQ(report.cells.at(0).outcome, Outcome::displaced) << bound;
     EXPECT_EQ(f.at(e).place.x, 200) << bound;  // in place, the nearest
     EXPECT_EQ(report.cells[0].displaced_cells, 2);
@@ -218,13 +218,13 @@ TEST(MultirowEco, PaddingIsKeptFreeBesideTheNewFootprint) {
   for (const unsigned padding : {0u, 1u}) {
     Fixture f(16, 2);
     f.options.anchor.occupancy.padding_sites = padding;
-    f.options.bounds.shift_sites             = 0;
-    const auto d                             = f.cell(2, 0, "dom");
+    f.options.bounds.shift_sites = 0;
+    const auto d = f.cell(2, 0, "dom");
     f.cell(8, 1);  // beside the grown footprint, inside its padding
     const auto reference = f.edit({
         {d, "dom6"}
     });
-    const auto report    = f.run(reference, {d});
+    const auto report = f.run(reference, {d});
     EXPECT_EQ(report.cells.at(0).outcome, padding ? Outcome::displaced : Outcome::in_place) << padding;
     EXPECT_EQ(report.displaced.size(), padding) << padding;
     EXPECT_EQ(f.at(d).place.x, 200);
@@ -238,11 +238,11 @@ TEST(MultirowEco, AGapInTheUpperRowAloneIsRefusedAtomically) {
   f.cell(0, 0, "cell", Status::FIXED);
   f.cell(1, 0, "cell", Status::FIXED);
   f.cell(5, 0, "cell", Status::FIXED);
-  const auto d         = f.cell(2, 0, "dom");
+  const auto d = f.cell(2, 0, "dom");
   const auto reference = f.edit({
       {d, "dom5"}
   });
-  const auto message   = failure(f, reference, {d});
+  const auto message = failure(f, reference, {d});
   EXPECT_TRUE(contains(message, "two-row ECO cannot place c3 (dom5)")) << message;
   EXPECT_TRUE(contains(message, "no free interval of 500 DBU")) << message;
 }
@@ -261,7 +261,7 @@ TEST(MultirowEco, ARejectedGrowthLeavesEveryEditUnapplied) {
 }
 
 TEST(MultirowEco, TheStartRowOrientationAndTemplateAreKeptAtEvenAndOddStarts) {
-  Fixture    f(12, 6);
+  Fixture f(12, 6);
   const auto even = f.cell(4, 0, "dom"), odd = f.cell(4, 3, "dom");
   f.cell(7, 0, "cell", Status::FIXED);  // each grows left: the right side is taken
   f.cell(7, 4, "cell", Status::FIXED);
@@ -269,7 +269,7 @@ TEST(MultirowEco, TheStartRowOrientationAndTemplateAreKeptAtEvenAndOddStarts) {
       {even, "dom5"},
       { odd, "dom5"}
   });
-  const auto report    = f.run(reference, {even, odd});
+  const auto report = f.run(reference, {even, odd});
   ASSERT_EQ(report.cells.size(), 2);
   for (const auto& entry : report.cells) {
     EXPECT_EQ(entry.outcome, Outcome::shifted) << entry.name;
@@ -284,8 +284,8 @@ TEST(MultirowEco, TheStartRowOrientationAndTemplateAreKeptAtEvenAndOddStarts) {
 
   // All-N rows: the template admits even starts only; an odd start is
   // re-anchored on the nearest even one.
-  Fixture    plain(12, 6, false);
-  const auto c        = plain.cell(4, 2, "dom");
+  Fixture plain(12, 6, false);
+  const auto c = plain.cell(4, 2, "dom");
   plain.at(c).place.y = 300;  // an odd start the template refuses
   const auto previous = plain.edit({
       {c, "dom5"}
@@ -310,8 +310,8 @@ TEST(MultirowEco, EveryPoseTakesTheRailTemplateOfItsStart) {
   });
   // A variant edit that names the other template at an unchanged pose (wrong
   // sits on an N start as t1) keeps the pose and takes the twin.
-  f.at(wrong).macro    = "pd_t1";
-  const auto report    = f.run(reference, {odd, wrong});
+  f.at(wrong).macro = "pd_t1";
+  const auto report = f.run(reference, {odd, wrong});
   ASSERT_EQ(report.cells.size(), 2);
   EXPECT_EQ(f.at(odd).macro, "pd5_t1");
   EXPECT_EQ(f.at(odd).place.y, 300);
@@ -350,7 +350,7 @@ TEST(MultirowEco, TheDisplacementBudgetIsHonored) {
   // displaced, past it the packer re-anchors the cell where it displaces none.
   const auto setup = [](Fixture& f) {
     f.options.bounds.shift_sites = 0;
-    const auto d                 = f.cell(2, 0, "dom");
+    const auto d = f.cell(2, 0, "dom");
     f.cell(5, 0);
     f.cell(6, 0);
     f.cell(5, 1);
@@ -359,11 +359,11 @@ TEST(MultirowEco, TheDisplacementBudgetIsHonored) {
   for (const unsigned budget : {3u, 2u}) {
     Fixture f(10, 4);
     f.options.bounds.max_displaced = budget;
-    const auto d                   = setup(f);
-    const auto reference           = f.edit({
+    const auto d = setup(f);
+    const auto reference = f.edit({
         {d, "dom5"}
     });
-    const auto report              = f.run(reference, {d});
+    const auto report = f.run(reference, {d});
     EXPECT_EQ(report.cells.at(0).outcome, budget == 3 ? Outcome::displaced : Outcome::re_anchored);
     EXPECT_EQ(report.displaced.size(), budget == 3 ? 3 : 0);
     EXPECT_EQ(f.at(d).place.x, budget == 3 ? 200 : 0);
@@ -372,12 +372,12 @@ TEST(MultirowEco, TheDisplacementBudgetIsHonored) {
   }
   Fixture tight(10, 2);
   tight.options.bounds.max_displaced = 2;
-  const auto d                       = setup(tight);
+  const auto d = setup(tight);
   tight.cell(0, 0, "cell", Status::FIXED);  // no free five-site pose remains
   const auto reference = tight.edit({
       {d, "dom5"}
   });
-  const auto message   = failure(tight, reference, {d});
+  const auto message = failure(tight, reference, {d});
   EXPECT_TRUE(contains(message, "no pose within 0 sites of its start row displaces at most 2 single-row cells")) << message;
   EXPECT_TRUE(contains(message, "no free interval of 500 DBU")) << message;
 }
@@ -386,18 +386,18 @@ TEST(MultirowEco, TheDensityCapMovesAGrowthToAnotherBin) {
   // Two bins of ten sites by two rows; the left one holds eight fixed sites
   // and, under the 0.6 cap, at most four more.
   Fixture f(20, 2);
-  f.options.anchor.occupancy.bins_x      = 2;
+  f.options.anchor.occupancy.bins_x = 2;
   f.options.anchor.occupancy.max_density = .6;
   for (int y = 0; y < 2; ++y) {
     for (int x = 0; x < 4; ++x) {
       f.cell(x, y, "cell", Status::FIXED);
     }
   }
-  const auto d         = f.cell(6, 0, "dom");
+  const auto d = f.cell(6, 0, "dom");
   const auto reference = f.edit({
       {d, "dom5"}
   });
-  const auto report    = f.run(reference, {d});
+  const auto report = f.run(reference, {d});
   EXPECT_EQ(report.cells.at(0).outcome, Outcome::shifted);
   EXPECT_EQ(f.at(d).place.x, 800);  // the nearest pose with at most two columns in the left bin
   expect_accepted(f, report);
@@ -413,7 +413,7 @@ TEST(MultirowEco, EditsAreProcessedWidestFirstAgainstTheReferenceFootprints) {
       {"c0", "dom5"},
       {"c1", "dom5"}
   });
-  const auto report    = f.run(reference, {"c1", "c0", "c1"});
+  const auto report = f.run(reference, {"c1", "c0", "c1"});
   ASSERT_EQ(report.cells.size(), 2);
   EXPECT_EQ(report.cells[0].name, "c0");
   EXPECT_EQ(report.cells[0].outcome, Outcome::shifted);
@@ -424,7 +424,7 @@ TEST(MultirowEco, EditsAreProcessedWidestFirstAgainstTheReferenceFootprints) {
 }
 
 TEST(MultirowEco, UsageErrorsAreRefused) {
-  Fixture    f;
+  Fixture f;
   const auto d = f.cell(2, 0, "dom"), single = f.cell(8, 0), fixed = f.cell(8, 0, "dom", Status::FIXED);
   const auto reference = f.fp;
   EXPECT_THROW(f.run(reference, {"absent"}), std::invalid_argument);

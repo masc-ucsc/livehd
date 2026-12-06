@@ -99,9 +99,7 @@ bool for_each_inp_operand(const hhds::Node_class& node, Fn&& fn) {
 
 // State cells are cut points (their data input is not followed): structure does
 // not flow through them unless matching_names seeds them by hierarchical name.
-bool is_state(Ntype_op op) {
-  return op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch || op == Ntype_op::Memory;
-}
+bool is_state(Ntype_op op) { return op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch || op == Ntype_op::Memory; }
 
 // A Sub whose body holds state is a cut point TOO. hhds owns bit 0 of the stored
 // node type as its own is_loop_break flag (LiveHD writes `(op << 1) | loop_last`;
@@ -122,9 +120,7 @@ bool is_state(Ntype_op op) {
 // DEF name, so two instances of one def in a region shared one cut key and
 // their obligations collided (cut_unknown on an unchanged region). It is signed
 // structurally instead -- def + interface + operands, like any comb node.
-bool is_anonymous_sub(const hhds::Node_class& node) {
-  return gu::type_op_of(node) == Ntype_op::Sub && node.get_name().empty() && !node.is_loop_break();
-}
+bool is_anonymous_sub(const hhds::Node_class& node) { return gu::type_op_of(node) == Ntype_op::Sub && node.get_name().empty() && !node.is_loop_break(); }
 
 bool is_cut(const hhds::Node_class& node, bool blackbox_subs = false) {
   auto op = gu::type_op_of(node);  // set_subnode rewrites only bit 0, so the op survives it
@@ -160,7 +156,7 @@ std::string normalize_reg_name(std::string_view raw) {
   // `.data[i]` a whole entry) or the inline packed bus `..._e_data[k]` (k = i * bits + b, flattened; the memory's
   // width is needed to split k, so it is spelled `._flat[k]` and the memory-bank correspondence splits it).
   {
-    std::string_view              base = name;
+    std::string_view base = name;
     std::vector<std::string_view> indices;
     while (base.size() > 2 && base.back() == ']') {
       const auto open = base.rfind('[');
@@ -224,7 +220,7 @@ std::string state_key(hhds::Graph* g, const hhds::Node_class& node) {
   std::string gate_source;  // owns the shortened name pn may point at
   if (gu::type_op_of(node) == Ntype_op::Latch) {
     gate_source = clock_gate_source(std::string(pn));
-    pn          = gate_source;
+    pn = gate_source;
   }
   if (auto nm = normalize_reg_name(pn); !nm.empty()) {
     // A memory synthesis kept whole inside an instance named after it stores into `<mem>.data` (an inline array):
@@ -286,14 +282,14 @@ uint64_t sub_iface_key(const hhds::Node_class& node) {
   if (!io) {
     return 0;
   }
-  uint64_t h    = hcombine(hstr("\x01subif"), hstr(io->get_name()));
-  uint64_t acc  = 0;
-  auto     fold = [&](const auto& decls, uint64_t tag) {
+  uint64_t h = hcombine(hstr("\x01subif"), hstr(io->get_name()));
+  uint64_t acc = 0;
+  auto fold = [&](const auto& decls, uint64_t tag) {
     for (const auto& p : decls) {
-      uint64_t ph  = hcombine(tag, hstr(p.name));
-      ph           = hcombine(ph, static_cast<uint64_t>(p.bits));
-      ph           = hcombine(ph, p.unsign ? 1ULL : 2ULL);
-      acc         ^= ph;
+      uint64_t ph = hcombine(tag, hstr(p.name));
+      ph = hcombine(ph, static_cast<uint64_t>(p.bits));
+      ph = hcombine(ph, p.unsign ? 1ULL : 2ULL);
+      acc ^= ph;
     }
   };
   fold(io->get_input_pin_decls(), hstr("\x01i"));
@@ -308,7 +304,7 @@ uint64_t sub_iface_key(const hhds::Node_class& node) {
 // must never hit the no-solver semdiff shortcut or a warm verdict-cache entry.
 uint64_t loop_descriptor_key(const hhds::Node_class& node) {
   auto loop = node.subnode_loop();
-  auto io   = node.get_subnode_io();
+  auto io = node.get_subnode_io();
   if (!loop || !io) {
     return 0;
   }
@@ -320,7 +316,7 @@ uint64_t loop_descriptor_key(const hhds::Node_class& node) {
         continue;
       }
       uint64_t h = hcombine(hstr(input ? "\x01li" : "\x01lo"), hstr(p.name));
-      h          = hcombine(h, static_cast<uint64_t>(p.bits));
+      h = hcombine(h, static_cast<uint64_t>(p.bits));
       return hcombine(h, p.unsign ? 1ULL : 2ULL);
     }
     // Malformed descriptors are rejected by HHDS validation / occurrence
@@ -331,12 +327,12 @@ uint64_t loop_descriptor_key(const hhds::Node_class& node) {
   };
 
   uint64_t h = hstr("\x01subnode-loop-v1");
-  h          = hcombine(h, static_cast<uint64_t>(loop->first));
-  h          = hcombine(h, static_cast<uint64_t>(loop->step));
-  h          = hcombine(h, loop->count);
-  h          = hcombine(h, loop->index_input ? port_key(*loop->index_input, true) : hstr("\x01no-index"));
-  h          = hcombine(h, loop->activation_input ? port_key(*loop->activation_input, true) : hstr("\x01no-active"));
-  h          = hcombine(h, loop->next_active_output ? port_key(*loop->next_active_output, false) : hstr("\x01no-next-active"));
+  h = hcombine(h, static_cast<uint64_t>(loop->first));
+  h = hcombine(h, static_cast<uint64_t>(loop->step));
+  h = hcombine(h, loop->count);
+  h = hcombine(h, loop->index_input ? port_key(*loop->index_input, true) : hstr("\x01no-index"));
+  h = hcombine(h, loop->activation_input ? port_key(*loop->activation_input, true) : hstr("\x01no-active"));
+  h = hcombine(h, loop->next_active_output ? port_key(*loop->next_active_output, false) : hstr("\x01no-next-active"));
 
   // The carries are a MULTISET of (input port, output port) pairs; order is
   // the group's storage order, not a contract.
@@ -352,7 +348,7 @@ uint64_t loop_descriptor_key(const hhds::Node_class& node) {
 // instances of different modules never match).
 uint64_t node_kind_key(const hhds::Node_class& node) {
   uint64_t h = hcombine(0x5e3d1ff0ULL, static_cast<uint64_t>(gu::type_op_of(node)));
-  h          = hcombine(h, static_cast<uint64_t>(static_cast<uint32_t>(node_out_bits(node))));
+  h = hcombine(h, static_cast<uint64_t>(static_cast<uint32_t>(node_out_bits(node))));
   if (auto gid = node.get_subnode_gid(); gid != hhds::Gid_invalid) {
     h = hcombine(h, static_cast<uint64_t>(gid));
   }
@@ -378,9 +374,7 @@ uint64_t node_kind_key(const hhds::Node_class& node) {
 // would make `a+b` and `b+a` two DIFFERENT signatures and every structural
 // match across an operand reordering would fail. Ntype::sink_bank folds those
 // consecutive pids back to the role and is the identity everywhere else.
-uint64_t fold_operands(uint64_t base, absl::flat_hash_map<int, std::vector<uint64_t>>& by_port) {
-  return hhds::group_fold(base, by_port);
-}
+uint64_t fold_operands(uint64_t base, absl::flat_hash_map<int, std::vector<uint64_t>>& by_port) { return hhds::group_fold(base, by_port); }
 
 // ---- tier-2 state pairing (full-match, the simplified SynAlign scheme) ------
 // Pair the state cells tier-1 name matching left unmatched, by structural
@@ -400,7 +394,7 @@ uint64_t fold_operands(uint64_t base, absl::flat_hash_map<int, std::vector<uint6
 bool data_sink_port(Ntype_op op, int pid) {
   switch (op) {
     case Ntype_op::Flop  :
-    case Ntype_op::Latch : return pid == 3 || pid == 4;              // din, enable
+    case Ntype_op::Latch : return pid == 3 || pid == 4;                          // din, enable
     case Ntype_op::Fflop : return pid == 0 || pid == 3 || pid == 5 || pid == 6;  // valid, din, flush, stop
     case Ntype_op::Memory: {
       // Port k's pins sit at k*Memory_port_stride + role (graph/cell.hpp), so
@@ -413,21 +407,21 @@ bool data_sink_port(Ntype_op op, int pid) {
 }
 
 struct State_cell {
-  hhds::Node_class                           node;
-  std::string                                key;            // state_key (tier-1 identity; mangled under name_noise)
-  std::string                                physical_key;   // canonical node hier name, independent of aggregate provenance
-  std::string                                truth;          // name_noise only: the original key (empty = key is original)
-  std::string                                aggregate_key;  // empty unless this is an SROA leaf
-  bool                                       is_mem = false;
+  hhds::Node_class node;
+  std::string key;            // state_key (tier-1 identity; mangled under name_noise)
+  std::string physical_key;   // canonical node hier name, independent of aggregate provenance
+  std::string truth;          // name_noise only: the original key (empty = key is original)
+  std::string aggregate_key;  // empty unless this is an SROA leaf
+  bool is_mem = false;
   // Explained without a counterpart of its own (dump_state and the stats name them; the pairing is unchanged): a
   // storage bit of a memory the other side keeps whole (a total or partial bank), or a clock-gate latch synthesis
   // inserted.
-  bool                                               bank_bit = false, clock_gate = false;
-  uint64_t                                   kind   = 0;   // op + bits + init fold (local identity)
-  std::vector<uint32_t>                      preds;        // state cells feeding a data pin through comb
-  std::vector<uint32_t>                      succs;        // state cells fed from a driver pin through comb
-  std::vector<uint64_t>                      in_anchors;   // graph-input tokens feeding a data pin
-  std::vector<uint64_t>                      out_anchors;  // graph-output tokens reached from a driver pin
+  bool bank_bit = false, clock_gate = false;
+  uint64_t kind = 0;                  // op + bits + init fold (local identity)
+  std::vector<uint32_t> preds;        // state cells feeding a data pin through comb
+  std::vector<uint32_t> succs;        // state cells fed from a driver pin through comb
+  std::vector<uint64_t> in_anchors;   // graph-input tokens feeding a data pin
+  std::vector<uint64_t> out_anchors;  // graph-output tokens reached from a driver pin
   // Transitive closure over the state graph, with the min HOP DISTANCE (BFS
   // level). Distance-annotated resolved points are a deliberate refinement over
   // the paper's plain sets: a linear chain (in -> A -> B -> out) is permanently
@@ -437,34 +431,34 @@ struct State_cell {
   // a memory lowered to registers makes the all-cells closure quadratic.
   mutable std::vector<std::pair<uint32_t, uint32_t>> reach_b;  // (index, dist>=1)
   mutable std::vector<std::pair<uint32_t, uint32_t>> reach_f;
-  mutable bool                                       reach_done         = false;
-  uint64_t                                   token              = 0;  // nonzero = resolved (tier-1 seed or tier-2 pair)
+  mutable bool reach_done = false;
+  uint64_t token = 0;  // nonzero = resolved (tier-1 seed or tier-2 pair)
   // Aggregate provenance reconstructed from a bus-expansion NAME (`x[i]`,
   // core/bus_name.hpp) when the aggregate_* attributes did not survive (a
   // netlist read back from Verilog). name_lane < 0 = not reconstructed.
-  int32_t                                    name_lane          = -1;
-  int32_t                                    name_extent        = 0;
+  int32_t name_lane = -1;
+  int32_t name_extent = 0;
   // `key` was rewritten by reconstruct_bus_groups (a regrouped `x[i]` bit or a
   // lone `x.flop_16` / `x_cgen1.l` renamed to `x`). The pairing is a
   // bus_name HINT; the compare-point obligations below re-verify it.
-  bool                                       name_reconstructed = false;
-  bool                                       name_partial       = false;
-  bool        t1_pair = false, t1_group = false, t2_pair = false, physical_bridge = false, ambiguous = false;
-  uint64_t    kind_nw  = 0;        // `kind` WITHOUT the width term (see collect_state)
-  uint64_t    kind_ni  = 0;        // op + commit edge only: no init, no width (the reset-agnostic phase)
-  bool        has_init = false;    // a constant reset/initial value is attached
-  std::string init;                // its serialization ("" when none)
-  bool        kind_clash = false;  // unpaired: cross-side SRP/ERP match refused by the
-                                   // kind fold (op/init — the pair precondition)
+  bool name_reconstructed = false;
+  bool name_partial = false;
+  bool t1_pair = false, t1_group = false, t2_pair = false, physical_bridge = false, ambiguous = false;
+  uint64_t kind_nw = 0;     // `kind` WITHOUT the width term (see collect_state)
+  uint64_t kind_ni = 0;     // op + commit edge only: no init, no width (the reset-agnostic phase)
+  bool has_init = false;    // a constant reset/initial value is attached
+  std::string init;         // its serialization ("" when none)
+  bool kind_clash = false;  // unpaired: cross-side SRP/ERP match refused by the
+                            // kind fold (op/init — the pair precondition)
 };
 
 struct State_side {
-  std::vector<State_cell>                          cells;
+  std::vector<State_cell> cells;
   absl::flat_hash_map<hhds::Class_index, uint32_t> index;  // node -> cells[] slot
-  absl::flat_hash_map<uint64_t, std::string>       label;  // explain only: RP token -> name
+  absl::flat_hash_map<uint64_t, std::string> label;        // explain only: RP token -> name
   // ensure_reach scratch: a cell is visited in the current walk when its mark equals `walk`.
-  mutable std::vector<uint32_t>                    mark;
-  mutable uint32_t                                 walk = 0;
+  mutable std::vector<uint32_t> mark;
+  mutable uint32_t walk = 0;
 };
 
 State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
@@ -477,7 +471,7 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
     }
     State_cell c;
     c.node = node;
-    c.key  = state_key(g, node);
+    c.key = state_key(g, node);
     if (auto physical = normalize_reg_name(node.get_hier_name()); !physical.empty()) {
       c.physical_key = "n:" + physical;
     }
@@ -497,7 +491,7 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
         c.clock_gate = end == name.size() || name[end] == '.';
       }
     }
-    c.kind   = hcombine(hstr("\x01skind"), static_cast<uint64_t>(op));
+    c.kind = hcombine(hstr("\x01skind"), static_cast<uint64_t>(op));
     // COMMIT CLASS folds into the identity for Flop AND Latch (2f-latch M2),
     // mirroring the initial-value fold below. `posclk` means posedge-vs-negedge
     // on a flop and enable-active-high-vs-low on a latch; either way two cells
@@ -522,8 +516,8 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
       // state with differing reset values must never pair.
       if (auto init_d = gu::get_driver_of_sink_name(node, "initial"); init_d.is_const()) {
         c.has_init = true;
-        c.init     = gu::const_of(init_d).serialize();
-        c.kind     = hcombine(c.kind, hstr(c.init));
+        c.init = gu::const_of(init_d).serialize();
+        c.kind = hcombine(c.kind, hstr(c.init));
       }
     } else if (op == Ntype_op::Memory) {
       if (auto size_d = gu::get_driver_of_sink_name(node, "size"); size_d.is_const()) {
@@ -574,16 +568,16 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
     std::vector<uint32_t> cells;
     std::vector<uint64_t> ins;
   };
-  constexpr size_t                                 memo_budget = size_t{1} << 27;  // cell + input entries
-  size_t                                           memo_used   = 0;
-  absl::flat_hash_map<hhds::Class_index, Support>  memo;
+  constexpr size_t memo_budget = size_t{1} << 27;  // cell + input entries
+  size_t memo_used = 0;
+  absl::flat_hash_map<hhds::Class_index, Support> memo;
   absl::flat_hash_map<hhds::Class_index, uint32_t> hits;
   // Per-walk membership of a cell: marked when its stamp is the walk's. The
   // outer walk and the memo walk it starts each have their own.
   struct Marks {
     std::vector<uint32_t> cell;
-    uint32_t              stamp = 0;
-    void                  next(size_t n) {
+    uint32_t stamp = 0;
+    void next(size_t n) {
       if (cell.size() != n) {
         cell.assign(n, 0);
         stamp = 0;
@@ -605,8 +599,8 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
     Marks& marks = memoize ? outer_marks : memo_marks;
     marks.next(ss.cells.size());
     absl::flat_hash_set<hhds::Class_index> seen;
-    absl::flat_hash_set<uint64_t>          ins;
-    auto                                   add_cell = [&](uint32_t i) {
+    absl::flat_hash_set<uint64_t> ins;
+    auto add_cell = [&](uint32_t i) {
       if (marks.cell[i] != marks.stamp) {
         marks.cell[i] = marks.stamp;
         out.cells.push_back(i);
@@ -631,7 +625,7 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
         add_in(t);
         continue;
       }
-      auto       m  = drv.get_master_node();
+      auto m = drv.get_master_node();
       const auto ci = m.get_class_index();
       if (auto it = ss.index.find(ci); it != ss.index.end()) {
         add_cell(it->second);
@@ -642,12 +636,12 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
       }
       auto mit = memo.find(ci);
       if (mit == memo.end() && memoize && memo_used < memo_budget && ++hits[ci] >= 2) {
-        Support                      sup;
+        Support sup;
         std::vector<hhds::Pin_class> sub;
         push_operands(m, sub);
         self(self, sub, sup, false);
         memo_used += sup.cells.size() + sup.ins.size();
-        mit        = memo.emplace(ci, std::move(sup)).first;
+        mit = memo.emplace(ci, std::move(sup)).first;
       }
       if (mit != memo.end()) {
         for (uint32_t i : mit->second.cells) {
@@ -674,7 +668,7 @@ State_side collect_state(hhds::Graph* g, const Semdiff_options& opts) {
     });
     Support sup;
     walk(walk, work, sup, true);
-    c.preds      = std::move(sup.cells);
+    c.preds = std::move(sup.cells);
     c.in_anchors = std::move(sup.ins);
     std::sort(c.preds.begin(), c.preds.end());
     std::sort(c.in_anchors.begin(), c.in_anchors.end());
@@ -770,9 +764,9 @@ void ensure_reach(const State_side& ss, const State_cell& c) {
 std::vector<std::pair<uint64_t, uint32_t>> rp_items(const State_side& ss, const State_cell& c, bool backward,
                                                     const absl::flat_hash_set<uint64_t>* drop = nullptr) {
   ensure_reach(ss, c);
-  const auto&                                reach = backward ? c.reach_b : c.reach_f;
-  const auto&                                own   = backward ? c.in_anchors : c.out_anchors;
-  auto                                       kept  = [&](uint64_t t) { return drop == nullptr || !drop->contains(t); };
+  const auto& reach = backward ? c.reach_b : c.reach_f;
+  const auto& own = backward ? c.in_anchors : c.out_anchors;
+  auto kept = [&](uint64_t t) { return drop == nullptr || !drop->contains(t); };
   std::vector<std::pair<uint64_t, uint32_t>> items;
   items.reserve(own.size() + reach.size() * 2);
   for (uint64_t t : own) {
@@ -799,8 +793,7 @@ std::vector<std::pair<uint64_t, uint32_t>> rp_items(const State_side& ss, const 
   return items;
 }
 
-uint64_t rp_signature(const State_side& ss, const State_cell& c, bool backward,
-                      const absl::flat_hash_set<uint64_t>* drop = nullptr) {
+uint64_t rp_signature(const State_side& ss, const State_cell& c, bool backward, const absl::flat_hash_set<uint64_t>* drop = nullptr) {
   uint64_t h = hstr("\x01rp");
   for (auto [t, d] : rp_items(ss, c, backward, drop)) {
     h = hcombine(h, hcombine(t, d));
@@ -834,7 +827,7 @@ uint64_t rp_signature(const State_side& ss, const State_cell& c, bool backward,
 void reconstruct_bus_groups(State_side& side, const State_side& other, bool project_bits) {
   auto name_of = [](const State_cell& c) { return normalize_reg_name(c.node.get_hier_name()); };
   // The DECLARED Q width (node_out_bits only sees connected driver pins).
-  auto q_bits  = [](const State_cell& c) {
+  auto q_bits = [](const State_cell& c) {
     auto b = gu::bits_of(c.node.get_driver_pin(0));
     return b != 0 ? b : node_out_bits(c.node);
   };
@@ -859,9 +852,9 @@ void reconstruct_bus_groups(State_side& side, const State_side& other, bool proj
   }
   struct Member {
     uint32_t cell;
-    int64_t  index;
+    int64_t index;
   };
-  absl::flat_hash_map<std::string, std::vector<Member>>   groups;
+  absl::flat_hash_map<std::string, std::vector<Member>> groups;
   absl::flat_hash_map<std::string, std::vector<uint32_t>> lone;  // `r.<model state>` of an unsplit register
   for (uint32_t i = 0; i < side.cells.size(); ++i) {
     const auto& c = side.cells[i];
@@ -872,8 +865,8 @@ void reconstruct_bus_groups(State_side& side, const State_side& other, bool proj
     // flattened cell model's state keys by its own local pin name).
     // A name that already has an exact counterpart is not reconstructed.
     const std::string key_name = c.key.starts_with("n:") ? c.key.substr(2) : std::string{};
-    const std::string hier     = name_of(c);
-    bool              placed   = false;
+    const std::string hier = name_of(c);
+    bool placed = false;
     for (const auto& name : {key_name, hier}) {
       if (auto p = livehd::bus_name::parse_bus_piece(name, /*allow_model_suffix=*/true)) {
         if (!other_by_name.contains(name)) {
@@ -906,12 +899,12 @@ void reconstruct_bus_groups(State_side& side, const State_side& other, bool proj
     }
     const auto& wide = other.cells[oit->second];
     // Tier-1 pairs on the key, so the wide cell must carry exactly that key.
-    const auto  width = q_bits(wide);
+    const auto width = q_bits(wide);
     if (wide.is_mem || !wide.aggregate_key.empty() || wide.key != "n:" + base || width < n || (!project_bits && width != n)) {
       continue;
     }
     std::vector<uint8_t> seen(static_cast<size_t>(width), 0);
-    bool                 ok = true;
+    bool ok = true;
     for (const auto& m : members) {
       if (m.index >= width || seen[static_cast<size_t>(m.index)] != 0) {
         ok = false;
@@ -923,12 +916,12 @@ void reconstruct_bus_groups(State_side& side, const State_side& other, bool proj
       continue;
     }
     for (const auto& m : members) {
-      auto& c              = side.cells[m.cell];
-      c.aggregate_key      = base;
-      c.key                = "n:" + base;
-      c.name_lane          = static_cast<int32_t>(m.index);
-      c.name_extent        = static_cast<int32_t>(width);
-      c.name_partial       = n != width;
+      auto& c = side.cells[m.cell];
+      c.aggregate_key = base;
+      c.key = "n:" + base;
+      c.name_lane = static_cast<int32_t>(m.index);
+      c.name_extent = static_cast<int32_t>(width);
+      c.name_partial = n != width;
       c.name_reconstructed = true;
     }
   }
@@ -947,7 +940,7 @@ void reconstruct_bus_groups(State_side& side, const State_side& other, bool proj
     if (wide.is_mem || !wide.aggregate_key.empty() || wide.key != "n:" + owner || q_bits(wide) != 1) {
       continue;
     }
-    side.cells[cells.front()].key                = "n:" + owner;
+    side.cells[cells.front()].key = "n:" + owner;
     side.cells[cells.front()].name_reconstructed = true;
   }
 }
@@ -959,13 +952,12 @@ void reconstruct_bus_groups(State_side& side, const State_side& other, bool proj
 // `<mem>.data._mem[i][b]`, `<mem>.data._mem[i]`, `<mem>.data._flat[k]`. Re-key them as the bank spelling
 // `<mem>._mem[i]` / `<mem>._mem[i][b]` the memory-bank correspondence reads, now that the memory's shape is known. A
 // key that does not fit the shape is left as it is (the bank then fails or reports the stray key).
-void alias_storage(std::map<std::string, std::pair<std::string, int>>& candidates, const std::string& name, int entries,
-                   int width) {
+void alias_storage(std::map<std::string, std::pair<std::string, int>>& candidates, const std::string& name, int entries, int width) {
   if (entries <= 0 || width <= 0) {
     return;
   }
   std::vector<std::pair<std::string, std::string>> moves;  // from, to
-  const auto                                       parse = [](std::string_view rest, std::vector<int64_t>& out) {
+  const auto parse = [](std::string_view rest, std::vector<int64_t>& out) {
     out.clear();
     while (!rest.empty()) {
       if (rest.front() != '[') {
@@ -975,7 +967,7 @@ void alias_storage(std::map<std::string, std::pair<std::string, int>>& candidate
       if (close == std::string_view::npos || close == 1) {
         return false;
       }
-      int64_t    v = 0;
+      int64_t v = 0;
       const auto r = std::from_chars(rest.data() + 1, rest.data() + close, v);
       if (r.ec != std::errc() || r.ptr != rest.data() + close) {
         return false;
@@ -993,9 +985,9 @@ void alias_storage(std::map<std::string, std::pair<std::string, int>>& candidate
       if (!parse(rest, idx)) {
         continue;
       }
-      const int              bits = it->second.second;
+      const int bits = it->second.second;
       const std::string_view kind(stem);
-      std::string            to;
+      std::string to;
       if (kind == ".data._mem") {
         if (idx.size() == 2 && bits == 1 && idx[0] < entries && idx[1] < width) {
           to = std::format("{}._mem[{}][{}]", name, idx[0], idx[1]);
@@ -1025,7 +1017,7 @@ void alias_storage(std::map<std::string, std::pair<std::string, int>>& candidate
     }
   }
   for (auto& [from, to] : moves) {
-    auto node  = candidates.extract(from);
+    auto node = candidates.extract(from);
     node.key() = std::move(to);
     candidates.insert(std::move(node));  // a key already there wins: the bank sees the clash as it would without us
   }
@@ -1052,18 +1044,16 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           continue;
         }
         const auto width = gu::bits_of(c.node.get_driver_pin(0));
-        names.push_back({std::string(c.node.get_hier_name()),
-                         normalize_reg_name(c.node.get_hier_name()),
-                         width != 0 ? width : node_out_bits(c.node)});
+        names.push_back({std::string(c.node.get_hier_name()), normalize_reg_name(c.node.get_hier_name()), width != 0 ? width : node_out_bits(c.node)});
       }
       return names;
     };
-    res.state_projections    = livehd::state_match::renamed_register_projections(registers(sa), registers(sb));
+    res.state_projections = livehd::state_match::renamed_register_projections(registers(sa), registers(sb));
     st.projection_candidates = static_cast<uint32_t>(res.state_projections.size());
-    auto memory_candidates   = [&](const State_side& memories, State_side& bank_side, bool memory_in_impl) {
+    auto memory_candidates = [&](const State_side& memories, State_side& bank_side, bool memory_in_impl) {
       std::map<std::string, std::pair<std::string, int>> candidates;
-      std::set<std::string>                              matched, other_memories;
-      std::map<std::string, uint32_t>                    bank_cells;  // a candidate's hier name -> its cell
+      std::set<std::string> matched, other_memories;
+      std::map<std::string, uint32_t> bank_cells;  // a candidate's hier name -> its cell
       for (const auto& c : memories.cells) {
         if (!c.is_mem) {
           matched.insert(normalize_reg_name(c.node.get_hier_name()));
@@ -1078,9 +1068,9 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         if (gu::type_op_of(c.node) != Ntype_op::Flop) {
           continue;
         }
-        const int width  = gu::real_width(c.node.get_driver_pin(0));
+        const int width = gu::real_width(c.node.get_driver_pin(0));
         bank_cells.emplace(std::string(c.node.get_hier_name()), static_cast<uint32_t>(&c - bank_side.cells.data()));
-        name             = livehd::state_match::memory_bank_name(name);
+        name = livehd::state_match::memory_bank_name(name);
         auto [it, fresh] = candidates.emplace(name, std::pair{std::string(c.node.get_hier_name()), width != 0 ? width : 1});
         if (!fresh && it->second.first != c.node.get_hier_name()) {
           it->second.second = -1;
@@ -1106,25 +1096,19 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           continue;
         }
         const int64_t entries = gu::const_of(size).to_just_i64(), width = gu::const_of(bits).to_just_i64();
-        if (entries <= 0 || width <= 0 || entries > static_cast<int64_t>(candidates.size())
-            || width > std::numeric_limits<int>::max()) {
+        if (entries <= 0 || width <= 0 || entries > static_cast<int64_t>(candidates.size()) || width > std::numeric_limits<int>::max()) {
           continue;
         }
         alias_storage(candidates, name, static_cast<int>(entries), static_cast<int>(width));
         auto bank = livehd::state_match::memory_bank(name, static_cast<int>(entries), static_cast<int>(width), candidates, matched);
-        int  removed = 0;
+        int removed = 0;
         if (!bank) {
           // A memory lowered to registers whose unread bits synthesis removed: the surviving storage keeps its names.
           // Every candidate key below `<mem>._mem` must be a storage bit the coverage accounted for; a stray one (an
           // index out of the memory's range) means the names describe something else.
-          bank = livehd::state_match::memory_bank_coverage(name,
-                                                           static_cast<int>(entries),
-                                                           static_cast<int>(width),
-                                                           candidates,
-                                                           matched,
-                                                           removed);
+          bank = livehd::state_match::memory_bank_coverage(name, static_cast<int>(entries), static_cast<int>(width), candidates, matched, removed);
           if (bank) {
-            size_t     keys   = 0;
+            size_t keys = 0;
             const auto prefix = name + "._mem[";
             for (auto it = candidates.lower_bound(prefix); it != candidates.end() && it->first.starts_with(prefix); ++it) {
               ++keys;
@@ -1162,17 +1146,13 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           }
         }
         (memory_in_impl ? st.a_bank_bits : st.b_bank_bits) += storage;
-        livehd::state_match::Memory_projection projection{std::string(c.node.get_hier_name()),
-                                                          static_cast<int>(entries),
-                                                          static_cast<int>(width),
-                                                          memory_in_impl,
-                                                          std::move(*bank),
-                                                          removed};
+        livehd::state_match::Memory_projection projection{
+            std::string(c.node.get_hier_name()), static_cast<int>(entries), static_cast<int>(width), memory_in_impl, std::move(*bank), removed};
         if (removed == 0) {
           res.memory_projections.push_back(std::move(projection));
         } else {
           ++st.memory_partial_candidates;
-          st.memory_partial_kept_bits    += storage;
+          st.memory_partial_kept_bits += storage;
           st.memory_partial_removed_bits += static_cast<uint64_t>(removed);
           res.memory_partial_projections.push_back(std::move(projection));
         }
@@ -1183,18 +1163,12 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     st.memory_projection_candidates = static_cast<uint32_t>(res.memory_projections.size());
     if (opts.dump_state) {
       for (const auto& projection : res.memory_projections) {
-        std::print("semdiff[state]: memory bank candidate '{}' ({}x{}, requires initial-state and transition proof)\n",
-                   projection.memory_key,
-                   projection.entries,
-                   projection.bits);
+        std::print("semdiff[state]: memory bank candidate '{}' ({}x{}, requires initial-state and transition proof)\n", projection.memory_key,
+                   projection.entries, projection.bits);
       }
       for (const auto& projection : res.memory_partial_projections) {
-        std::print("semdiff[state]: memory partial bank '{}' ({}x{}: {} of {} storage bits keep their names, {} removed)\n",
-                   projection.memory_key,
-                   projection.entries,
-                   projection.bits,
-                   projection.entries * projection.bits - projection.removed_bits,
-                   projection.entries * projection.bits,
+        std::print("semdiff[state]: memory partial bank '{}' ({}x{}: {} of {} storage bits keep their names, {} removed)\n", projection.memory_key,
+                   projection.entries, projection.bits, projection.entries * projection.bits - projection.removed_bits, projection.entries * projection.bits,
                    projection.removed_bits);
       }
     }
@@ -1213,8 +1187,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
   auto logical_total = [](const State_side& ss) {
     absl::flat_hash_set<std::string> groups;
     for (const auto& c : ss.cells) {
-      groups.insert(c.aggregate_key.empty() ? std::format("physical:{}", c.node.get_debug_nid())
-                                            : std::format("aggregate:{}", c.aggregate_key));
+      groups.insert(c.aggregate_key.empty() ? std::format("physical:{}", c.node.get_debug_nid()) : std::format("aggregate:{}", c.aggregate_key));
     }
     return static_cast<uint32_t>(groups.size());
   };
@@ -1236,8 +1209,8 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     const auto threshold = static_cast<uint64_t>(opts.name_noise * 1e6);
     for (auto& c : sb.cells) {
       if (mix64(hstr(c.key) ^ mix64(opts.noise_seed)) % 1000000 < threshold) {
-        c.truth  = c.key;
-        c.key   += "\x01!noise";
+        c.truth = c.key;
+        c.key += "\x01!noise";
         ++st.noised;
       }
     }
@@ -1278,11 +1251,11 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         continue;
       }
       const uint64_t tok = hcombine(hstr("\x01physical-state"), hstr(key));
-      ca.token           = tok;
-      ca.t1_pair         = true;
+      ca.token = tok;
+      ca.t1_pair = true;
       ca.physical_bridge = true;
-      cb.token           = tok;
-      cb.t1_pair         = true;
+      cb.token = tok;
+      cb.t1_pair = true;
       cb.physical_bridge = true;
       if (!ca.aggregate_key.empty()) {
         bridged_aggregate_groups.insert("a:" + ca.aggregate_key);
@@ -1307,11 +1280,11 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
       if (group.size() <= 1) {
         return true;  // the opposite side may be the unexpanded aggregate
       }
-      absl::flat_hash_set<int32_t>             ordinals;
-      absl::flat_hash_map<int32_t, int32_t>    ordinal_to_source;
+      absl::flat_hash_set<int32_t> ordinals;
+      absl::flat_hash_map<int32_t, int32_t> ordinal_to_source;
       std::vector<std::pair<int32_t, int32_t>> packed_ranges;
-      int32_t                                  declared_extent = 0;
-      bool                                     projected       = false;
+      int32_t declared_extent = 0;
+      bool projected = false;
       for (uint32_t i : group) {
         const auto& c = ss.cells[i];
         if (c.aggregate_key.empty()) {
@@ -1333,13 +1306,12 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           continue;
         }
         auto extent = c.node.attr(livehd::attrs::aggregate_extent);
-        auto lane   = c.node.attr(livehd::attrs::aggregate_lane_ordinal);
+        auto lane = c.node.attr(livehd::attrs::aggregate_lane_ordinal);
         auto source = c.node.attr(livehd::attrs::aggregate_source_index);
         auto offset = c.node.attr(livehd::attrs::aggregate_bit_offset);
-        auto width  = c.node.attr(livehd::attrs::aggregate_bit_width);
-        if (!extent.has() || !lane.has() || !source.has() || !offset.has() || !width.has() || extent.get() <= 0 || lane.get() < 0
-            || lane.get() >= extent.get() || offset.get() < 0 || width.get() <= 0
-            || offset.get() > std::numeric_limits<int32_t>::max() - width.get()) {
+        auto width = c.node.attr(livehd::attrs::aggregate_bit_width);
+        if (!extent.has() || !lane.has() || !source.has() || !offset.has() || !width.has() || extent.get() <= 0 || lane.get() < 0 || lane.get() >= extent.get()
+            || offset.get() < 0 || width.get() <= 0 || offset.get() > std::numeric_limits<int32_t>::max() - width.get()) {
           return false;
         }
         if (declared_extent == 0) {
@@ -1381,12 +1353,9 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         sb.label.try_emplace(tok, "st:" + key);
       }
       const bool one = av.size() == 1 && it->second.size() == 1;
-      const bool aggregate_pair
-          = !one && valid_aggregate_group(sa, av) && valid_aggregate_group(sb, it->second)
-            && (std::any_of(av.begin(), av.end(), [&](uint32_t i) { return !sa.cells[i].aggregate_key.empty(); })
-                || std::any_of(it->second.begin(), it->second.end(), [&](uint32_t i) {
-                     return !sb.cells[i].aggregate_key.empty();
-                   }));
+      const bool aggregate_pair = !one && valid_aggregate_group(sa, av) && valid_aggregate_group(sb, it->second)
+                                  && (std::any_of(av.begin(), av.end(), [&](uint32_t i) { return !sa.cells[i].aggregate_key.empty(); })
+                                      || std::any_of(it->second.begin(), it->second.end(), [&](uint32_t i) { return !sb.cells[i].aggregate_key.empty(); }));
       if (!one && !aggregate_pair) {
         // A colliding name that is not a complete reconstructed aggregate gets
         // no tier-1 token; tier-2 can still decide it conservatively.
@@ -1405,15 +1374,15 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         ++st.projected_name_pairs;
       }
       for (uint32_t i : av) {
-        sa.cells[i].token           = tok;
-        sa.cells[i].t1_pair         = true;
-        sa.cells[i].t1_group        = false;
+        sa.cells[i].token = tok;
+        sa.cells[i].t1_pair = true;
+        sa.cells[i].t1_group = false;
         sa.cells[i].physical_bridge = false;
       }
       for (uint32_t i : it->second) {
-        sb.cells[i].token           = tok;
-        sb.cells[i].t1_pair         = true;
-        sb.cells[i].t1_group        = false;
+        sb.cells[i].token = tok;
+        sb.cells[i].t1_pair = true;
+        sb.cells[i].t1_group = false;
         sb.cells[i].physical_bridge = false;
       }
       ++st.name_pairs;
@@ -1426,15 +1395,15 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     // ownership of the group. A partial bridge still seeds its certain leaf
     // pairs but does not claim the logical aggregate was fully paired.
     for (const auto& group : bridged_aggregate_groups) {
-      const bool        on_a     = group.starts_with("a:");
-      const std::string key      = group.substr(2);
-      const auto&       side     = on_a ? sa : sb;
-      bool              complete = true;
-      bool              is_mem   = false;
+      const bool on_a = group.starts_with("a:");
+      const std::string key = group.substr(2);
+      const auto& side = on_a ? sa : sb;
+      bool complete = true;
+      bool is_mem = false;
       for (const auto& c : side.cells) {
         if (c.aggregate_key == key) {
           complete &= c.physical_bridge;
-          is_mem   |= c.is_mem;
+          is_mem |= c.is_mem;
         }
       }
       if (complete) {
@@ -1451,10 +1420,10 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
   // (the consumer owns the validity of its explicit pairs, and lec re-verifies
   // every downstream tier-2 pair anyway).
   if (!opts.seed_pairs.empty()) {
-    constexpr uint32_t kDup         = UINT32_MAX;
-    auto               build_lookup = [](State_side& ss) {
+    constexpr uint32_t kDup = UINT32_MAX;
+    auto build_lookup = [](State_side& ss) {
       absl::flat_hash_map<std::string, uint32_t> m;
-      auto                                       add = [&](std::string n, uint32_t i) {
+      auto add = [&](std::string n, uint32_t i) {
         if (n.empty()) {
           return;
         }
@@ -1485,10 +1454,10 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
         continue;  // already resolved by tier-1
       }
       uint64_t tok = hcombine(hstr("\x01seed"), hstr(normalize_reg_name(an)));
-      ca.token     = tok;
-      ca.t1_pair   = true;
-      cb.token     = tok;
-      cb.t1_pair   = true;
+      ca.token = tok;
+      ca.t1_pair = true;
+      cb.token = tok;
+      cb.t1_pair = true;
       ++st.seed_pairs;
     }
   }
@@ -1508,7 +1477,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     return false;
   };
   if (opts.state_pairing && has_unresolved(sa) && has_unresolved(sb)) {
-    const uint32_t                maxiter = std::max<uint32_t>(1, opts.synalign_maxiter);
+    const uint32_t maxiter = std::max<uint32_t>(1, opts.synalign_maxiter);
     // TWO PHASES. The strict phase keeps the declared width in the identity, so
     // when both a same-width and a different-width candidate exist the
     // same-width one is taken first and nothing that pairs today changes. Only
@@ -1529,8 +1498,8 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     // pair's relation is initially true by choosing it equal to the impl's
     // (validate_uncertain_pairs applies the same rule), and lec re-verifies
     // the pair like any tier-2 pair.
-    int                           phase   = 0;  // 0 strict, 1 width-blind, 2 reset-agnostic
-    absl::flat_hash_set<uint64_t> reset_in;     // graph-input anchors that reach a reset pin
+    int phase = 0;                           // 0 strict, 1 width-blind, 2 reset-agnostic
+    absl::flat_hash_set<uint64_t> reset_in;  // graph-input anchors that reach a reset pin
     for (auto* g : {ga, gb}) {
       for (auto node : g->body().nodes(hhds::Node_order::forward)) {
         if (!is_persistent_state(node)) {
@@ -1545,7 +1514,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           continue;
         }
         // The reset condition's own (small) comb cone: `rst`, `!rst_n`, `rst == 1`.
-        std::vector<hhds::Pin_class>           work{rst};
+        std::vector<hhds::Pin_class> work{rst};
         absl::flat_hash_set<hhds::Class_index> seen;
         while (!work.empty() && seen.size() < 32) {
           auto drv = work.back();
@@ -1570,8 +1539,8 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     }
     for (uint32_t round = 1; round <= maxiter; ++round) {
       absl::flat_hash_map<uint64_t, std::vector<uint32_t>> asig, bsig;
-      const bool                                           relaxed = phase >= 1;
-      auto                                                 sig_of  = [&](const State_side& ss, const State_cell& c) {
+      const bool relaxed = phase >= 1;
+      auto sig_of = [&](const State_side& ss, const State_cell& c) {
         if (phase == 2) {
           uint64_t h = hcombine(hcombine(hstr("\x01noreset"), c.kind_ni), rp_signature(ss, c, /*backward=*/true, &reset_in));
           return hcombine(h, rp_signature(ss, c, /*backward=*/false, &reset_in));
@@ -1607,40 +1576,33 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           continue;
         }
         // Reset-agnostic phase: the init-less-REFERENCE precondition above.
-        const bool init_ok
-            = phase < 2 || av.size() != 1 || it->second.size() != 1 || !sa.cells[av.front()].has_init
-              || (sb.cells[it->second.front()].has_init && sa.cells[av.front()].init == sb.cells[it->second.front()].init);
+        const bool init_ok = phase < 2 || av.size() != 1 || it->second.size() != 1 || !sa.cells[av.front()].has_init
+                             || (sb.cells[it->second.front()].has_init && sa.cells[av.front()].init == sb.cells[it->second.front()].init);
         if (av.size() == 1 && it->second.size() == 1 && init_ok) {
           uint64_t tok = hcombine(hstr("\x02pair"), sig);
           if (opts.explain_noise > 0) {
             sa.label.try_emplace(tok, "pair:" + sa.cells[av.front()].key);
             sb.label.try_emplace(tok, "pair:" + sa.cells[av.front()].key);
           }
-          sa.cells[av.front()].token           = tok;
-          sa.cells[av.front()].t2_pair         = true;
-          sb.cells[it->second.front()].token   = tok;
+          sa.cells[av.front()].token = tok;
+          sa.cells[av.front()].t2_pair = true;
+          sb.cells[it->second.front()].token = tok;
           sb.cells[it->second.front()].t2_pair = true;
           ++st.full_pairs;
           st.full_pairs_mem += sa.cells[av.front()].is_mem ? 1 : 0;
           // Export the concrete pair for the LEC consumer: raw hier names (the
           // node name attr lec keys flops by — NOT the driver-pin-based
           // state_key, which a reader may stamp differently).
-          res.state_pairs.push_back(State_pair{sa.cells[av.front()].node.get_hier_name(),
-                                               sb.cells[it->second.front()].node.get_hier_name(),
-                                               sa.cells[av.front()].is_mem,
-                                               round});
+          res.state_pairs.push_back(
+              State_pair{sa.cells[av.front()].node.get_hier_name(), sb.cells[it->second.front()].node.get_hier_name(), sa.cells[av.front()].is_mem, round});
           progress = true;
           if (const auto& bt = sb.cells[it->second.front()].truth; !bt.empty()) {
             ++st.noised_recovered;
             st.noised_correct += bt == sa.cells[av.front()].key ? 1 : 0;
           }
           if (opts.dump_state) {
-            std::print("semdiff[state]: full-match '{}' ({}) <-> '{}' ({}) round {}\n",
-                       sa.cells[av.front()].key,
-                       ga->get_name(),
-                       sb.cells[it->second.front()].key,
-                       gb->get_name(),
-                       round);
+            std::print("semdiff[state]: full-match '{}' ({}) <-> '{}' ({}) round {}\n", sa.cells[av.front()].key, ga->get_name(),
+                       sb.cells[it->second.front()].key, gb->get_name(), round);
           }
         }
       }
@@ -1724,7 +1686,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           };
           auto items_str = [&](const State_side& ss, const std::vector<std::pair<uint64_t, uint32_t>>& items) {
             std::string s;
-            size_t      shown = 0;
+            size_t shown = 0;
             for (auto [t, d] : items) {
               if (shown++ == 24) {
                 s += std::format(" …(+{} more)", items.size() - 24);
@@ -1735,8 +1697,8 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
             return s;
           };
           auto print_diff = [&](std::string_view what, const State_cell& cr, const State_cell& ci, bool backward) {
-            auto                                       ri = rp_items(sa, cr, backward);
-            auto                                       ii = rp_items(sb, ci, backward);
+            auto ri = rp_items(sa, cr, backward);
+            auto ii = rp_items(sb, ci, backward);
             std::vector<std::pair<uint64_t, uint32_t>> only_r, only_i;
             std::set_difference(ri.begin(), ri.end(), ii.begin(), ii.end(), std::back_inserter(only_r));
             std::set_difference(ii.begin(), ii.end(), ri.begin(), ri.end(), std::back_inserter(only_i));
@@ -1753,29 +1715,21 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
             }
             ++st.explained;
             uint64_t isig = sig_of(sb, ci);
-            size_t   ibkt = bsig.contains(isig) ? bsig[isig].size() : 0;
-            size_t   abkt = asig.contains(isig) ? asig[isig].size() : 0;
-            std::print(
-                "semdiff[explain] def '{}': impl '{}' ({} bits {}) noised, UNRECOVERED — same-sig candidates ref/impl {}/{}\n",
-                gb->get_name(),
-                ci.truth,
-                Ntype::get_name(gu::type_op_of(ci.node)),
-                node_out_bits(ci.node),
-                abkt,
-                ibkt);
+            size_t ibkt = bsig.contains(isig) ? bsig[isig].size() : 0;
+            size_t abkt = asig.contains(isig) ? asig[isig].size() : 0;
+            std::print("semdiff[explain] def '{}': impl '{}' ({} bits {}) noised, UNRECOVERED — same-sig candidates ref/impl {}/{}\n", gb->get_name(), ci.truth,
+                       Ntype::get_name(gu::type_op_of(ci.node)), node_out_bits(ci.node), abkt, ibkt);
             std::print("    impl SRP:{}\n", items_str(sb, rp_items(sb, ci, true)));
             std::print("    impl ERP:{}\n", items_str(sb, rp_items(sb, ci, false)));
             auto tw = akeys.find(ci.truth);
             if (tw == akeys.end() || tw->second.size() != 1) {
-              std::print("    ref ground-truth twin '{}': not present 1:1 on ref side ({} candidates) — defs differ\n",
-                         ci.truth,
+              std::print("    ref ground-truth twin '{}': not present 1:1 on ref side ({} candidates) — defs differ\n", ci.truth,
                          tw == akeys.end() ? 0 : tw->second.size());
               continue;
             }
             const auto& cr = sa.cells[tw->second.front()];
             if (cr.token != 0) {
-              std::print("    ref twin resolved elsewhere as {} — impl cell lost it (twin paired before this cell disambiguated)\n",
-                         lbl(sa, cr.token));
+              std::print("    ref twin resolved elsewhere as {} — impl cell lost it (twin paired before this cell disambiguated)\n", lbl(sa, cr.token));
               continue;
             }
             if (cr.kind != ci.kind) {
@@ -1783,7 +1737,7 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
             }
             if (sig_of(sa, cr) == isig) {
               std::string mem_r, mem_i;
-              size_t      shown = 0;
+              size_t shown = 0;
               for (uint32_t i2 : asig[isig]) {
                 if (shown++ == 8) {
                   mem_r += " …";
@@ -1813,13 +1767,8 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     }
   }
 
-  auto finish = [&](hhds::Graph*              g,
-                    State_side&               ss,
-                    uint32_t&                 unpaired,
-                    uint32_t&                 ambiguous,
-                    std::vector<std::string>& names,
-                    std::vector<std::string>& mem_diverged,
-                    std::string_view          side) {
+  auto finish = [&](hhds::Graph* g, State_side& ss, uint32_t& unpaired, uint32_t& ambiguous, std::vector<std::string>& names,
+                    std::vector<std::string>& mem_diverged, std::string_view side) {
     for (auto& c : ss.cells) {
       if (c.token == 0 && c.clock_gate) {
         ++(side == "ref" ? st.a_clock_gates : st.b_clock_gates);
@@ -1834,18 +1783,11 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
           mem_diverged.push_back(std::string(c.node.get_hier_name()));
         }
         if (opts.state_pairing) {
-          names.push_back(c.node.get_hier_name()
-                          + (c.ambiguous    ? " (ambiguous)"
-                             : c.kind_clash ? " (kind/init mismatch)"
-                                            : " (no full match)"));
+          names.push_back(c.node.get_hier_name() + (c.ambiguous ? " (ambiguous)" : c.kind_clash ? " (kind/init mismatch)" : " (no full match)"));
         }
       }
       if (opts.dump_state) {
-        std::print("semdiff[state]: {} '{}' {}{} {}\n",
-                   side,
-                   g->get_name(),
-                   c.truth.empty() ? c.key : c.truth,
-                   c.truth.empty() ? "" : " (noised)",
+        std::print("semdiff[state]: {} '{}' {}{} {}\n", side, g->get_name(), c.truth.empty() ? c.key : c.truth, c.truth.empty() ? "" : " (noised)",
                    c.t1_pair && c.name_partial         ? "name(projected)"
                    : c.t1_pair && c.name_reconstructed ? "name(reconstructed)"
                    : c.t1_pair                         ? "name"
@@ -1871,16 +1813,15 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
     };
     absl::flat_hash_map<std::string, Group> groups;
     for (const auto& c : ss.cells) {
-      const auto key    = c.aggregate_key.empty() ? std::format("physical:{}", c.node.get_debug_nid())
-                                                  : std::format("aggregate:{}", c.aggregate_key);
-      auto&      group  = groups[key];
-      group.memory     |= c.is_mem;
-      group.paired     &= c.token != 0;
+      const auto key = c.aggregate_key.empty() ? std::format("physical:{}", c.node.get_debug_nid()) : std::format("aggregate:{}", c.aggregate_key);
+      auto& group = groups[key];
+      group.memory |= c.is_mem;
+      group.paired &= c.token != 0;
     }
     mems = 0;
     for (const auto& [key, group] : groups) {
-      mems        += group.memory;
-      paired      += group.paired;
+      mems += group.memory;
+      paired += group.paired;
       paired_mems += group.paired && group.memory;
     }
   };
@@ -1890,17 +1831,17 @@ void pair_state(hhds::Graph* ga, hhds::Graph* gb, State_side& sa, State_side& sb
 
 // Per-side analysis: forward/backward signatures + node order.
 struct Side {
-  hhds::Graph*                                     g                 = nullptr;
-  bool                                             matching_io_names = true;
-  bool                                             blackbox_subs     = false;
-  std::vector<hhds::Node_class>                    order;  // forward_class order
+  hhds::Graph* g = nullptr;
+  bool matching_io_names = true;
+  bool blackbox_subs = false;
+  std::vector<hhds::Node_class> order;  // forward_class order
   // Identity Get_mask nodes are representation-only boundaries. They are not
   // members of the structural node bijection; signatures walk through them.
-  std::vector<hhds::Node_class>                    transparent;
-  absl::flat_hash_map<hhds::Class_index, uint64_t> fsig;   // forward signature
-  absl::flat_hash_map<hhds::Class_index, uint64_t> bsig;   // backward signature
-  absl::flat_hash_set<uint64_t>                    fvals;  // fsig value set
-  absl::flat_hash_set<uint64_t>                    bvals;  // bsig value set
+  std::vector<hhds::Node_class> transparent;
+  absl::flat_hash_map<hhds::Class_index, uint64_t> fsig;  // forward signature
+  absl::flat_hash_map<hhds::Class_index, uint64_t> bsig;  // backward signature
+  absl::flat_hash_set<uint64_t> fvals;                    // fsig value set
+  absl::flat_hash_set<uint64_t> bvals;                    // bsig value set
 };
 
 // A Get_mask is transparent only when its CONSTANT mask selects exactly every
@@ -1913,9 +1854,9 @@ std::optional<hhds::Pin_class> identity_get_mask_input(const hhds::Node_class& n
   if (gu::type_op_of(node) != Ntype_op::Get_mask) {
     return std::nullopt;
   }
-  const auto a      = gu::get_driver_of_sink_name(node, "a");
+  const auto a = gu::get_driver_of_sink_name(node, "a");
   const auto window = gu::bit_range(node);
-  const int  bits   = gu::bits_of(a);
+  const int bits = gu::bits_of(a);
   if (a.is_invalid() || bits <= 0 || node_out_bits(node) != bits || !window || window->first != 0 || window->second != bits) {
     return std::nullopt;
   }
@@ -1942,7 +1883,7 @@ void collect_structural_sinks(const hhds::Pin_class& sink, std::vector<hhds::Pin
     out.push_back(sink);
     return;
   }
-  auto node  = sink.get_master_node();
+  auto node = sink.get_master_node();
   auto input = identity_get_mask_input(node);
   if (!input || sink.get_port_id() != Ntype::get_sink_pid(Ntype_op::Get_mask, "a")) {
     out.push_back(sink);
@@ -1969,8 +1910,7 @@ bool resolve_driver(const Side& s, const hhds::Pin_class& drv, uint64_t& out) {
   auto structural_drv = skip_identity_get_masks(drv);
   if (gu::is_graph_input_pin(structural_drv)) {
     out = hcombine(hstr("\x01in"),
-                   s.matching_io_names ? hstr(structural_drv.get_pin_name())
-                                       : static_cast<uint64_t>(static_cast<uint32_t>(structural_drv.get_port_id())));
+                   s.matching_io_names ? hstr(structural_drv.get_pin_name()) : static_cast<uint64_t>(static_cast<uint32_t>(structural_drv.get_port_id())));
     return true;
   }
   if (structural_drv.is_const()) {
@@ -2019,12 +1959,11 @@ uint64_t forward_kind_key(const Side& s, const hhds::Node_class& node) {
   return s.blackbox_subs && is_anonymous_sub(node) ? hcombine(k, sub_iface_key(node)) : k;
 }
 
-Side analyze(hhds::Graph* g, const Semdiff_options& opts,
-             const absl::flat_hash_map<hhds::Class_index, uint64_t>* state_seeds = nullptr) {
+Side analyze(hhds::Graph* g, const Semdiff_options& opts, const absl::flat_hash_map<hhds::Class_index, uint64_t>* state_seeds = nullptr) {
   Side s;
-  s.g                 = g;
+  s.g = g;
   s.matching_io_names = opts.matching_io_names;
-  s.blackbox_subs     = opts.blackbox_subs;
+  s.blackbox_subs = opts.blackbox_subs;
 
   // Seed persistent state cells (cut points). Type-2 Memory is a combinational
   // array read/update: state pairing does not seed it, so it must propagate
@@ -2042,7 +1981,7 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts,
   } else if (opts.matching_names) {
     for (auto node : g->body().nodes(hhds::Node_order::forward)) {
       if (is_persistent_state(node)) {
-        uint64_t seed                  = hcombine(hstr("\x01state"), hstr(state_key(g, node)));
+        uint64_t seed = hcombine(hstr("\x01state"), hstr(state_key(g, node)));
         s.fsig[node.get_class_index()] = seed;
         s.bsig[node.get_class_index()] = seed;
       }
@@ -2135,7 +2074,7 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts,
   // when every fanout signal already has a backward signature.
   for (auto it = s.order.rbegin(); it != s.order.rend(); ++it) {
     auto node = *it;
-    auto ci   = node.get_class_index();
+    auto ci = node.get_class_index();
 
     if (s.bsig.contains(ci)) {  // pre-seeded state cell
       s.bvals.insert(s.bsig[ci]);
@@ -2145,10 +2084,10 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts,
       continue;  // unseeded state cell => backward frontier
     }
 
-    bool                                            ready = true;
-    bool                                            any   = false;
+    bool ready = true;
+    bool any = false;
     absl::flat_hash_map<int, std::vector<uint64_t>> by_port;
-    std::vector<hhds::Pin_class>                    structural_sinks;
+    std::vector<hhds::Pin_class> structural_sinks;
     for (const auto& e : node.out_edges()) {
       collect_structural_sinks(e.sink, structural_sinks);
     }
@@ -2163,9 +2102,7 @@ Side analyze(hhds::Graph* g, const Semdiff_options& opts,
           ready = false;
           break;
         }
-        usig = hcombine(it2->second,
-                        static_cast<uint64_t>(
-                            static_cast<uint32_t>(Ntype::sink_bank(gu::type_op_of(snk.get_master_node()), snk.get_port_id()))));
+        usig = hcombine(it2->second, static_cast<uint64_t>(static_cast<uint32_t>(Ntype::sink_bank(gu::type_op_of(snk.get_master_node()), snk.get_port_id()))));
       }
       by_port[Ntype::sink_bank(gu::type_op_of(snk.get_master_node()), snk.get_port_id())].push_back(usig);
     }
@@ -2247,7 +2184,7 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
     pair_state(a, b, ssa, ssb, opts, res);
     using Seed_map = absl::flat_hash_map<hhds::Class_index, uint64_t>;
     Seed_map seeds_a, seeds_b;
-    auto     build_seeds = [&](State_side& ss, Seed_map& seeds, Cut_id_map& cut_ids) {
+    auto build_seeds = [&](State_side& ss, Seed_map& seeds, Cut_id_map& cut_ids) {
       for (auto& c : ss.cells) {
         uint64_t s = c.token;
         if (s == 0 && opts.matching_names) {
@@ -2298,9 +2235,9 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
               // name is content-stable. IO folded order-INDEPENDENTLY (XOR): decl
               // iteration order is not guaranteed stable and each port already
               // carries its own port_id, so the XOR is a faithful set signature.
-              seed                = hcombine(seed, hstr(io->get_name()));
-              uint64_t io_acc     = 0;
-              auto     fold_decls = [&](const auto& decls, uint64_t tag) {
+              seed = hcombine(seed, hstr(io->get_name()));
+              uint64_t io_acc = 0;
+              auto fold_decls = [&](const auto& decls, uint64_t tag) {
                 for (const auto& p : decls) {
                   // Key each port by its declared NAME, never its port_id: a
                   // port_id is a node-id-like handle the cache round-trip
@@ -2308,10 +2245,10 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
                   // pre-bodies would disagree on an unchanged region. The name is
                   // content-stable and already unique, so it is the faithful (and
                   // round-trip-safe) port identity. XOR => order-independent.
-                  uint64_t ph  = hcombine(tag, hstr(p.name));
-                  ph           = hcombine(ph, static_cast<uint64_t>(p.bits));
-                  ph           = hcombine(ph, p.unsign ? 1ULL : 2ULL);
-                  io_acc      ^= ph;
+                  uint64_t ph = hcombine(tag, hstr(p.name));
+                  ph = hcombine(ph, static_cast<uint64_t>(p.bits));
+                  ph = hcombine(ph, p.unsign ? 1ULL : 2ULL);
+                  io_acc ^= ph;
                 }
               };
               fold_decls(io->get_input_pin_decls(), hstr("\x01i"));
@@ -2347,13 +2284,13 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
   // (a Sub, a combinational-array Memory, state with no name identity) keeps
   // cut_point_key.
   {
-    using Csig_map  = absl::flat_hash_map<std::string, uint64_t>;
-    using Key_set   = absl::flat_hash_set<std::string>;
+    using Csig_map = absl::flat_hash_map<std::string, uint64_t>;
+    using Key_set = absl::flat_hash_set<std::string>;
     using Label_map = absl::flat_hash_map<std::string, std::string>;
-    Csig_map  ka, kb;  // compare point -> csig
-    Key_set   ua, ub;  // ... or "undecidable"
+    Csig_map ka, kb;   // compare point -> csig
+    Key_set ua, ub;    // ... or "undecidable"
     Label_map la, lb;  // seed key -> state label (diagnostics)
-    auto      collect_cuts = [&](const Side& s, const Cut_id_map& cut_ids, Csig_map& k, Key_set& u, Label_map& labels) {
+    auto collect_cuts = [&](const Side& s, const Cut_id_map& cut_ids, Csig_map& k, Key_set& u, Label_map& labels) {
       // A key seen twice on one side (two state cells normalizing to one
       // logical name, two anonymous instances of one def, ...) cannot be paired
       // by name: keeping only the first obligation would silently drop the
@@ -2369,7 +2306,7 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
         if (!is_cut(node, opts.blackbox_subs)) {
           continue;
         }
-        uint64_t    csig = 0;
+        uint64_t csig = 0;
         std::string key;
         if (auto id = cut_ids.find(node.get_class_index()); id != cut_ids.end()) {
           key = id->second.key;
@@ -2387,10 +2324,9 @@ void build_sides(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, Si
         // The body's OUTPUT node -- never a compact-loop Sub -- so the pin walk
         // is exact: one output port, one sink pin, one driver.
         for (const auto& sink : onode.inp_sorted_pins()) {
-          auto     key   = s.matching_io_names ? "o:" + std::string(gu::pin_name_of(sink))
-                                               : "p:" + std::to_string(static_cast<uint32_t>(sink.get_port_id()));
-          uint64_t dsig  = 0;
-          bool     known = resolve_driver(s, sink.get_driver_pin(), dsig);
+          auto key = s.matching_io_names ? "o:" + std::string(gu::pin_name_of(sink)) : "p:" + std::to_string(static_cast<uint32_t>(sink.get_port_id()));
+          uint64_t dsig = 0;
+          bool known = resolve_driver(s, sink.get_driver_pin(), dsig);
           add(key, known, dsig);
         }
       }
@@ -2478,13 +2414,12 @@ Match_result structural_match(hhds::Graph* a, hhds::Graph* b, const Semdiff_opti
   // Assign ids in a's forward_class order (deterministic); b reuses the map, so
   // a class shared across the two graphs lands on the same id on both sides.
   absl::flat_hash_map<Classkey, uint32_t> class2id;
-  uint32_t                                next_id = 1;
-  auto                                    assign  = [&](Side& side, uint32_t& matched, uint32_t& unmatched) {
+  uint32_t next_id = 1;
+  auto assign = [&](Side& side, uint32_t& matched, uint32_t& unmatched) {
     const auto replicas = gu::placed_replica_sources(*side.g);
     for (const auto& node : side.order) {
       const auto source = replicas.find(node.get_debug_nid());
-      const auto ck
-          = class_of(side, source == replicas.end() ? node.get_class_index() : source->second.get_class_index(), fcommon, bcommon);
+      const auto ck = class_of(side, source == replicas.end() ? node.get_class_index() : source->second.get_class_index(), fcommon, bcommon);
       uint32_t id = 0;
       if (ck) {
         auto [it, inserted] = class2id.try_emplace(*ck, next_id);
@@ -2547,7 +2482,7 @@ Match_result structural_match(hhds::Graph* a, hhds::Graph* b, const Semdiff_opti
     std::function<uint32_t(uint32_t)> find = [&](uint32_t x) {
       while (uf[x] != x) {
         uf[x] = uf[uf[x]];
-        x     = uf[x];
+        x = uf[x];
       }
       return x;
     };
@@ -2574,9 +2509,9 @@ Match_result structural_match(hhds::Graph* a, hhds::Graph* b, const Semdiff_opti
       }
     }
     absl::flat_hash_map<uint32_t, uint32_t> root2region;
-    uint32_t                                next_region = 1;
-    auto                                    region_of   = [&](uint32_t id) -> uint32_t {
-      uint32_t r          = find(id);
+    uint32_t next_region = 1;
+    auto region_of = [&](uint32_t id) -> uint32_t {
+      uint32_t r = find(id);
       auto [it, inserted] = root2region.try_emplace(r, next_region);
       if (inserted) {
         ++next_region;
@@ -2598,13 +2533,8 @@ Match_result structural_match(hhds::Graph* a, hhds::Graph* b, const Semdiff_opti
   res.similarity = total == 0 ? 1.0 : static_cast<double>(res.a_matched + res.b_matched) / static_cast<double>(total);
 
   if (opts.verbose) {
-    std::print("semdiff: ref {}/{} matched, impl {}/{} matched, {} regions, similarity {:.3f}\n",
-               res.a_matched,
-               res.a_matched + res.a_unmatched,
-               res.b_matched,
-               res.b_matched + res.b_unmatched,
-               res.regions,
-               res.similarity);
+    std::print("semdiff: ref {}/{} matched, impl {}/{} matched, {} regions, similarity {:.3f}\n", res.a_matched, res.a_matched + res.a_unmatched, res.b_matched,
+               res.b_matched + res.b_unmatched, res.regions, res.similarity);
   }
   return res;
 }
@@ -2613,7 +2543,7 @@ bool structural_identical(hhds::Graph* a, hhds::Graph* b, const Semdiff_options&
   if (a == nullptr || b == nullptr) {
     return false;
   }
-  Side         sa, sb;
+  Side sa, sb;
   Match_result res;
   build_sides(a, b, opts, sa, sb, res);  // fills cut_* and the state pair counts
 
@@ -2626,10 +2556,9 @@ bool structural_identical(hhds::Graph* a, hhds::Graph* b, const Semdiff_options&
   // bijection), so use it only for this cut_unknown case. Real violated cuts,
   // ordinary orphan nodes, and empty graphs retain the fast path's refusal.
   auto resolve_unknown = [&]() {
-    const bool inconclusive        = res.cut_unknown != 0 || opts.exact_fallback;
+    const bool inconclusive = res.cut_unknown != 0 || opts.exact_fallback;
     const bool has_fast_obligation = !sa.order.empty() && !sb.order.empty();
-    return inconclusive && res.cut_violated == 0 && (has_fast_obligation || opts.exact_fallback)
-           && structural_equivalent_traversal(a, b, opts);
+    return inconclusive && res.cut_violated == 0 && (has_fast_obligation || opts.exact_fallback) && structural_equivalent_traversal(a, b, opts);
   };
 
   // Node-set bijection: every node on BOTH sides must have a cross-side class.
@@ -2716,7 +2645,7 @@ uint64_t driver_desc(const hhds::Pin_class& drv, bool a_side, const Bimap& ab, c
   if (drv.is_const()) {
     return hcombine(hstr("\x01C"), hstr(gu::const_of(drv).serialize()));
   }
-  auto     dm = drv.get_master_node();
+  auto dm = drv.get_master_node();
   uint64_t pid;
   if (!traversal_pairid(dm, a_side, ab, ba, pid)) {
     resolved = false;
@@ -2737,20 +2666,19 @@ uint64_t driver_desc(const hhds::Pin_class& drv, bool a_side, const Bimap& ab, c
 // every caller now walks sorted sink pins and the drivers of each, so the
 // (sink, driver) pair IS the operand, one-driver sink and two-driver compact
 // loop carry-in alike.
-uint64_t operand_desc(const hhds::Pin_class& sink, const hhds::Pin_class& driver, bool sink_is_sub, bool a_side, const Bimap& ab,
-                      const Bimap& ba, bool& ok) {
+uint64_t operand_desc(const hhds::Pin_class& sink, const hhds::Pin_class& driver, bool sink_is_sub, bool a_side, const Bimap& ab, const Bimap& ba, bool& ok) {
   uint64_t sink_port = sink_is_sub ? hstr(sink.get_pin_name()) : static_cast<uint64_t>(static_cast<uint32_t>(sink.get_port_id()));
-  bool     resolved;
+  bool resolved;
   uint64_t d = driver_desc(driver, a_side, ab, ba, resolved);
-  ok         = resolved;
+  ok = resolved;
   return hcombine(sink_port, d);
 }
 
 // The multiset of a node's input-edge descriptors (sorted), a-space canonical.
 // `ok` is cleared if any driver is unresolved.
 std::vector<uint64_t> input_descs(const hhds::Node_class& node, bool a_side, const Bimap& ab, const Bimap& ba, bool& ok) {
-  ok                             = true;
-  bool                  sink_sub = gu::type_op_of(node) == Ntype_op::Sub;
+  ok = true;
+  bool sink_sub = gu::type_op_of(node) == Ntype_op::Sub;
   std::vector<uint64_t> v;
   for_each_inp_operand(node, [&](const hhds::Pin_class& sink, const hhds::Pin_class& driver) {
     bool eok;
@@ -2812,21 +2740,21 @@ enum class Term_kind : uint8_t { Const, Input, Node, SumMod, Fit };
 using Term_id = uint32_t;
 
 struct Term {
-  Term_kind                                kind  = Term_kind::Const;
-  uint32_t                                 op    = 0;   // Ntype_op, for Node
-  int32_t                                  width = 0;   // compare modulus / native width
-  int32_t                                  port  = 0;   // driver port_id (Node); unsign flag (Input)
-  std::string                              text  = {};  // Dlop::serialize() bytes, or the input pin NAME
-  std::vector<std::pair<int32_t, Term_id>> kids  = {};  // (sink_bank role, child id), canonicalized
+  Term_kind kind = Term_kind::Const;
+  uint32_t op = 0;                                     // Ntype_op, for Node
+  int32_t width = 0;                                   // compare modulus / native width
+  int32_t port = 0;                                    // driver port_id (Node); unsign flag (Input)
+  std::string text = {};                               // Dlop::serialize() bytes, or the input pin NAME
+  std::vector<std::pair<int32_t, Term_id>> kids = {};  // (sink_bank role, child id), canonicalized
 
   bool operator==(const Term&) const = default;  // <== THE CONFIRMATION
 
   template <typename H>
   friend H AbslHashValue(H h, const Term& t) {  // <== the 64-bit FILTER, hhds facility
     uint64_t acc = hhds::hash_mu2(static_cast<uint64_t>(t.kind), static_cast<uint64_t>(t.op));
-    acc          = hhds::hash_mu2(acc, static_cast<uint64_t>(static_cast<uint32_t>(t.width)));
-    acc          = hhds::hash_mu2(acc, static_cast<uint64_t>(static_cast<uint32_t>(t.port)));
-    acc          = hhds::hash_mu2(acc, hash_util::fnv1a64(t.text));
+    acc = hhds::hash_mu2(acc, static_cast<uint64_t>(static_cast<uint32_t>(t.width)));
+    acc = hhds::hash_mu2(acc, static_cast<uint64_t>(static_cast<uint32_t>(t.port)));
+    acc = hhds::hash_mu2(acc, hash_util::fnv1a64(t.text));
     // Kids are already canonicalized (bank-bucketed, ids sorted within a bank,
     // banks in ascending role order), so a positional fold is exact here.
     for (const auto& [role, id] : t.kids) {
@@ -2854,7 +2782,7 @@ public:
 
 private:
   absl::flat_hash_map<Term, Term_id> intern_;
-  std::vector<Term>                  terms_;
+  std::vector<Term> terms_;
 };
 
 int occurrence_width(const hhds::Occurrence_pin& pin) {
@@ -2871,7 +2799,7 @@ int occurrence_width(const hhds::Occurrence_pin& pin) {
 }
 
 std::optional<hhds::Occurrence_pin> occurrence_value_input(const hhds::Occurrence_node& node, std::string_view name) {
-  const auto           pid = Ntype::get_sink_pid(gu::type_op_of(node), name);
+  const auto pid = Ntype::get_sink_pid(gu::type_op_of(node), name);
   hhds::Occurrence_pin found;
   // Occurrence_node::inp_sorted_pins() is the hier-resolving pin walk: the
   // node-as-pin (port 0, where a banked cell's FIRST operand lives) first, then
@@ -2912,7 +2840,7 @@ bool occurrence_all_bits_mask(const hhds::Occurrence_node& node) {
 // cone the FIRST cone's fold key and two different functions fold alike.
 struct Memo_key {
   hhds::Occurrence_index pin;
-  int                    width = 0;
+  int width = 0;
 
   bool operator==(const Memo_key&) const = default;
 
@@ -2941,7 +2869,7 @@ public:
       return std::nullopt;
     }
     std::vector<std::pair<std::string, Term_id>> result;
-    auto                                         out = view_.lift(graph_->get_output_node());
+    auto out = view_.lift(graph_->get_output_node());
     // Occurrence_node (view_.lift): the hier-resolving SORTED pin walk, then the
     // PLURAL driver reader per sink -- one iteration per in-edge, in the same
     // order, which is all the edge walk ever was. The name/width lookup stays
@@ -2950,7 +2878,7 @@ public:
     for (const auto& sink : out.inp_sorted_pins()) {
       for (const auto& driver : sink.get_driver_pins()) {
         const std::string name{sink.get_pin_name()};
-        const int         width = static_cast<int>(graph_->get_io()->get_bits(name));
+        const int width = static_cast<int>(graph_->get_io()->get_bits(name));
         if (width <= 0) {
           return std::nullopt;
         }
@@ -2991,7 +2919,7 @@ private:
     if (!step.ordinal) {
       return std::nullopt;
     }
-    const auto sub  = graph_->get_io()->get_library()->get_node(step.subnode);
+    const auto sub = graph_->get_io()->get_library()->get_node(step.subnode);
     const auto loop = sub.subnode_loop();
     if (!loop || !loop->index_input || pin.get_port_id() != *loop->index_input) {
       return std::nullopt;
@@ -3017,8 +2945,7 @@ private:
         continue;
       }
       for (const auto& binding : occurrence.input_bindings()) {
-        if (binding.input_port() != pin.get_port_id() || binding.kind() != hhds::Input_binding_kind::carry_initial
-            || binding.stored_edges().size() != 1) {
+        if (binding.input_port() != pin.get_port_id() || binding.kind() != hhds::Input_binding_kind::carry_initial || binding.stored_edges().size() != 1) {
           continue;
         }
         return view_.lift(binding.stored_edges().front().driver);
@@ -3052,10 +2979,7 @@ private:
         result = at_width(*initial, width);
       } else {
         // The pin NAME is compared as bytes, not hashed into an identity.
-        result = pool_->intern(Term{.kind  = Term_kind::Input,
-                                    .width = width,
-                                    .port  = gu::is_unsign(pin) ? 1 : 2,
-                                    .text  = std::string{pin.get_pin_name()}});
+        result = pool_->intern(Term{.kind = Term_kind::Input, .width = width, .port = gu::is_unsign(pin) ? 1 : 2, .text = std::string{pin.get_pin_name()}});
       }
     } else {
       const auto node = pin.get_master_node();
@@ -3067,11 +2991,10 @@ private:
       // Get_mask globally transparent; outside an additive reduction it stays
       // a normal node with its own width and operand.
       if (occurrence_all_bits_mask(node)) {
-        auto       input = occurrence_value_input(node, "a");
+        auto input = occurrence_value_input(node, "a");
         const bool input_preserves
             = input
-              && ((input->is_const() && !gu::const_of(*input).has_unknowns() && !gu::const_of(*input).is_negative())
-                  || occurrence_width(*input) >= width);
+              && ((input->is_const() && !gu::const_of(*input).has_unknowns() && !gu::const_of(*input).is_negative()) || occurrence_width(*input) >= width);
         if (input && native_width >= width && input_preserves) {
           result = at_width(*input, width);
         }
@@ -3096,9 +3019,7 @@ private:
       if (!result) {
         auto key = native(pin);
         if (key) {
-          result = occurrence_width(pin) == width
-                       ? *key
-                       : pool_->intern(Term{.kind = Term_kind::Fit, .width = width, .kids = {{0, *key}}});
+          result = occurrence_width(pin) == width ? *key : pool_->intern(Term{.kind = Term_kind::Fit, .width = width, .kids = {{0, *key}}});
         }
       }
     }
@@ -3118,11 +3039,10 @@ private:
       const auto node = pin.get_master_node();
       visited_.insert(node.get_occurrence_index());
       if (occurrence_all_bits_mask(node)) {
-        auto       input = occurrence_value_input(node, "a");
+        auto input = occurrence_value_input(node, "a");
         const bool input_preserves
             = input
-              && ((input->is_const() && !gu::const_of(*input).has_unknowns() && !gu::const_of(*input).is_negative())
-                  || occurrence_width(*input) >= width);
+              && ((input->is_const() && !gu::const_of(*input).has_unknowns() && !gu::const_of(*input).is_negative()) || occurrence_width(*input) >= width);
         if (input && occurrence_width(pin) >= width && input_preserves) {
           return collect_sum(*input, width, terms);
         }
@@ -3140,26 +3060,26 @@ private:
         // operands to the unsignedness question instead of only drivers.front().
         // `stop` is load-bearing: the edge walk's `break` left the WHOLE walk,
         // and an inner `break` would only leave one sink's drivers.
-        bool stop               = false;
+        bool stop = false;
         for (const auto& sink : node.inp_sorted_pins()) {
           for (const auto& driver : sink.get_driver_pins()) {
             // Added operands only. Bank parity, not the raw pid: every Sum
             // operand owns a pid, EVEN adds and ODD subtracts (graph/cell.hpp).
             if (Ntype::sink_bank(Ntype_op::Sum, sink.get_port_id()) != 0) {
               exact_unsigned_sum = false;
-              stop               = true;
+              stop = true;
               break;
             }
             if (driver.is_const()) {
               const auto& value = gu::const_of(driver);
               if (value.has_unknowns() || value.is_negative()) {
                 exact_unsigned_sum = false;
-                stop               = true;
+                stop = true;
                 break;
               }
             } else if (!gu::is_unsign(driver)) {
               exact_unsigned_sum = false;
-              stop               = true;
+              stop = true;
               break;
             }
           }
@@ -3217,15 +3137,15 @@ private:
       return at_width(pin, std::max(1, occurrence_width(pin)));
     }
     const auto node = pin.get_master_node();
-    const auto op   = gu::type_op_of(node);
+    const auto op = gu::type_op_of(node);
     if (op == Ntype_op::Sub || is_state(op) || op == Ntype_op::Invalid) {
       failed_ = true;
       return std::nullopt;
     }
-    Term t{.kind  = Term_kind::Node,
-           .op    = static_cast<uint32_t>(op),
+    Term t{.kind = Term_kind::Node,
+           .op = static_cast<uint32_t>(op),
            .width = std::max(0, occurrence_width(pin)),
-           .port  = static_cast<int32_t>(static_cast<uint32_t>(pin.get_port_id()))};
+           .port = static_cast<int32_t>(static_cast<uint32_t>(pin.get_port_id()))};
 
     absl::flat_hash_map<int, std::vector<Term_id>> by_port;
     // Occurrence_node: the hier-resolving SORTED pin walk -- node-as-pin (port
@@ -3239,7 +3159,7 @@ private:
     for (const auto& sink : node.inp_sorted_pins()) {
       for (const auto& driver : sink.get_driver_pins()) {
         const int child_width = std::max(1, occurrence_width(driver));
-        auto      child       = at_width(driver, child_width);
+        auto child = at_width(driver, child_width);
         if (!child) {
           return std::nullopt;
         }
@@ -3266,13 +3186,13 @@ private:
     return pool_->intern(std::move(t));
   }
 
-  hhds::Graph*                                graph_ = nullptr;
-  hhds::Occurrences_view                      view_;
-  absl::flat_hash_map<Memo_key, Term_id>      memo_;
-  Term_pool*                                  pool_ = nullptr;
-  absl::flat_hash_set<Memo_key>               active_;
+  hhds::Graph* graph_ = nullptr;
+  hhds::Occurrences_view view_;
+  absl::flat_hash_map<Memo_key, Term_id> memo_;
+  Term_pool* pool_ = nullptr;
+  absl::flat_hash_set<Memo_key> active_;
   absl::flat_hash_set<hhds::Occurrence_index> visited_;
-  bool                                        failed_ = false;
+  bool failed_ = false;
 };
 
 bool same_io_contract(hhds::Graph* a, hhds::Graph* b) {
@@ -3305,7 +3225,7 @@ int graph_input_uses(const hhds::Pin_class& root, const hhds::Pin_class& wanted,
   if (!active.insert(node.get_class_index()).second) {
     return -1;
   }
-  int  uses     = 0;
+  int uses = 0;
   bool recursed = true;
   for_each_inp_operand(node, [&](const hhds::Pin_class&, const hhds::Pin_class& driver) {
     const int n = graph_input_uses(driver, wanted, active);
@@ -3351,9 +3271,9 @@ bool folded_loop_identical(hhds::Graph* compact, hhds::Graph* unrolled, bool sta
   }
 
   const auto descriptor = loop.subnode_loop();
-  const auto body       = loop.get_subnode_graph();
-  if (!descriptor || !body || descriptor->count < 2 || descriptor->count > (1u << 20) || !descriptor->index_input
-      || descriptor->activation_input || descriptor->next_active_output) {
+  const auto body = loop.get_subnode_graph();
+  if (!descriptor || !body || descriptor->count < 2 || descriptor->count > (1u << 20) || !descriptor->index_input || descriptor->activation_input
+      || descriptor->next_active_output) {
     return false;
   }
   const auto carries = loop.subnode_group().carries();
@@ -3382,11 +3302,11 @@ bool folded_loop_identical(hhds::Graph* compact, hhds::Graph* unrolled, bool sta
     }
     return nullptr;
   };
-  const auto* index_decl  = input_decl(*descriptor->index_input);
+  const auto* index_decl = input_decl(*descriptor->index_input);
   const auto* carry_idecl = input_decl(carries.front().input_port());
   const auto* carry_odecl = output_decl(carries.front().output_port());
-  if (index_decl == nullptr || carry_idecl == nullptr || carry_odecl == nullptr || carry_idecl->bits == 0
-      || carry_idecl->bits != carry_odecl->bits || !carry_idecl->unsign || !carry_odecl->unsign) {
+  if (index_decl == nullptr || carry_idecl == nullptr || carry_odecl == nullptr || carry_idecl->bits == 0 || carry_idecl->bits != carry_odecl->bits
+      || !carry_idecl->unsign || !carry_odecl->unsign) {
     return false;
   }
   const auto index_pin = body->get_input_pin(index_decl->name);
@@ -3399,7 +3319,7 @@ bool folded_loop_identical(hhds::Graph* compact, hhds::Graph* unrolled, bool sta
   // and one lane operand. The lane must abstract exactly one index use and no
   // carry use; the carry operand must contain exactly one carry and no index.
   hhds::Pin_class carry_driver;
-  size_t          output_edges = 0;
+  size_t output_edges = 0;
   // The loop BODY's output node: one port, one sink pin, one driver -- never a
   // compact-loop Sub, so the pin walk counts exactly what the edge walk did.
   for (const auto& sink : body->get_output_node().inp_sorted_pins()) {
@@ -3413,18 +3333,18 @@ bool folded_loop_identical(hhds::Graph* compact, hhds::Graph* unrolled, bool sta
     return false;
   }
   int carry_operands = 0;
-  int lane_operands  = 0;
+  int lane_operands = 0;
   // `carry_driver`'s master is a Sum (checked just above), never a compact-loop
   // Sub: every operand owns a sink pid, so the pin walk IS the operand walk.
   for (const auto& sink : carry_driver.get_master_node().inp_sorted_pins()) {
     if (Ntype::sink_bank(Ntype_op::Sum, sink.get_port_id()) != 0) {
       return false;  // a subtracted operand: not the carry shape this matches
     }
-    const auto                             operand = sink.get_driver_pin();
+    const auto operand = sink.get_driver_pin();
     absl::flat_hash_set<hhds::Class_index> active_index;
     absl::flat_hash_set<hhds::Class_index> active_carry;
-    const int                              index_uses = graph_input_uses(operand, index_pin, active_index);
-    const int                              carry_uses = graph_input_uses(operand, carry_pin, active_carry);
+    const int index_uses = graph_input_uses(operand, index_pin, active_index);
+    const int carry_uses = graph_input_uses(operand, carry_pin, active_carry);
     if (index_uses < 0 || carry_uses < 0) {
       return false;
     }
@@ -3440,13 +3360,13 @@ bool folded_loop_identical(hhds::Graph* compact, hhds::Graph* unrolled, bool sta
     return false;
   }
 
-  Term_pool    term_pool;  // ONE pool: see the Virtual_expr ctor
+  Term_pool term_pool;  // ONE pool: see the Virtual_expr ctor
   Virtual_expr compact_expr(compact, term_pool);
   Virtual_expr unrolled_expr(unrolled, term_pool);
-  const auto   compact_outputs  = compact_expr.outputs();
-  const auto   unrolled_outputs = unrolled_expr.outputs();
-  const bool   compact_live     = compact_outputs && compact_expr.every_live_node_consumed();
-  const bool   unrolled_live    = unrolled_outputs && unrolled_expr.every_live_node_consumed();
+  const auto compact_outputs = compact_expr.outputs();
+  const auto unrolled_outputs = unrolled_expr.outputs();
+  const bool compact_live = compact_outputs && compact_expr.every_live_node_consumed();
+  const bool unrolled_live = unrolled_outputs && unrolled_expr.every_live_node_consumed();
   if (!compact_outputs || !unrolled_outputs || *compact_outputs != *unrolled_outputs || !compact_live || !unrolled_live) {
     return false;
   }
@@ -3465,8 +3385,7 @@ bool folded_loop_identical(hhds::Graph* compact, hhds::Graph* unrolled, bool sta
   return true;
 }
 
-bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts,
-                                     const Node_pair_check& node_check) {
+bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts, const Node_pair_check& node_check) {
   if (a == nullptr || b == nullptr) {
     return false;
   }
@@ -3481,7 +3400,7 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
   // the traversal only has to resolve the cycle cores. build_sides seeds cut
   // points (state + blackbox Subs) exactly as the signature path, so the two
   // agree on what a source is.
-  Side         sa, sb;
+  Side sa, sb;
   Match_result scratch;
   build_sides(a, b, opts, sa, sb, scratch);
   // A proven rewiring between compare points is a real difference -- never a
@@ -3491,11 +3410,11 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
   }
 
   Bimap ab, ba;  // a<->b node bijection
-  auto  try_pair = [&](const hhds::Node_class& na, const hhds::Node_class& nb) -> bool {
+  auto try_pair = [&](const hhds::Node_class& na, const hhds::Node_class& nb) -> bool {
     auto ci_a = na.get_class_index();
     auto ci_b = nb.get_class_index();
-    auto ia   = ab.find(ci_a);
-    auto ib   = ba.find(ci_b);
+    auto ia = ab.find(ci_a);
+    auto ib = ba.find(ci_b);
     if (ia != ab.end() || ib != ba.end()) {
       return ia != ab.end() && ia->second == ci_b && ib != ba.end() && ib->second == ci_a;  // consistent?
     }
@@ -3509,7 +3428,7 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
   // any inconsistent edge, so it can only cost a false miss, never a false hit.
   {
     absl::flat_hash_map<uint64_t, hhds::Node_class> fa, fb;
-    absl::flat_hash_set<uint64_t>                   fa_dup, fb_dup;
+    absl::flat_hash_set<uint64_t> fa_dup, fb_dup;
     auto bucket = [](Side& s, absl::flat_hash_map<uint64_t, hhds::Node_class>& m, absl::flat_hash_set<uint64_t>& dup) {
       for (const auto& node : s.order) {
         auto it = s.fsig.find(node.get_class_index());
@@ -3562,12 +3481,11 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
   // Worklist of matched driver pins (a signal correspondence); a visited set on
   // the a-side pin keeps each processed once. mismatch=true aborts the rescue.
   std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> work;
-  absl::flat_hash_set<std::pair<uint64_t, uint32_t>>       seen_pin;
-  bool                                                     mismatch = false;
+  absl::flat_hash_set<std::pair<uint64_t, uint32_t>> seen_pin;
+  bool mismatch = false;
 
   auto enqueue = [&](const hhds::Pin_class& pa, const hhds::Pin_class& pb) {
-    auto key = std::make_pair(static_cast<uint64_t>(pa.get_master_node().get_class_index().value),
-                              static_cast<uint32_t>(pa.get_port_id()));
+    auto key = std::make_pair(static_cast<uint64_t>(pa.get_master_node().get_class_index().value), static_cast<uint32_t>(pa.get_port_id()));
     if (seen_pin.insert(key).second) {
       work.emplace_back(pa, pb);
     }
@@ -3580,9 +3498,9 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
   // Sub key is a NAME, and two pins are still allowed to share one; for the
   // port_id key they are now provably redundant (distinct pins, distinct pids).
   auto enqueue_node_outputs = [&](const hhds::Node_class& na, const hhds::Node_class& nb) {
-    bool                                           sub = gu::type_op_of(na) == Ntype_op::Sub;
+    bool sub = gu::type_op_of(na) == Ntype_op::Sub;
     absl::flat_hash_map<uint64_t, hhds::Pin_class> bmap;
-    absl::flat_hash_set<uint64_t>                  bseen;
+    absl::flat_hash_set<uint64_t> bseen;
     for (const auto& drv : nb.out_sorted_pins()) {
       uint64_t k = sub ? hstr(drv.get_pin_name()) : static_cast<uint64_t>(static_cast<uint32_t>(drv.get_port_id()));
       if (bseen.insert(k).second) {
@@ -3606,7 +3524,7 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
   // renamable enclosing region boundary.
   {
     absl::flat_hash_map<std::string, hhds::Pin_class> bin;
-    auto                                              input_key = [&](const hhds::Pin_class& pin) {
+    auto input_key = [&](const hhds::Pin_class& pin) {
       return opts.matching_io_names ? std::string{pin.get_pin_name()} : std::to_string(static_cast<uint32_t>(pin.get_port_id()));
     };
     // Driver pins of the INPUT node -- one per graph input port. Same reason as
@@ -3636,10 +3554,10 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
   // unresolved fanin folds a "?" placeholder), which tells mux(sel,a,self) from
   // mux(sel,b,self) even before the self edge is closed.
   auto canon = [&](const hhds::Node_class& node, bool a_side) -> uint64_t {
-    uint64_t                                        h = node_kind_key(node);
+    uint64_t h = node_kind_key(node);
     absl::flat_hash_map<int, std::vector<uint64_t>> by_port;
     for_each_inp_operand(node, [&](const hhds::Pin_class& sink, const hhds::Pin_class& driver) {
-      bool     resolved;
+      bool resolved;
       uint64_t d = driver_desc(driver, a_side, ab, ba, resolved);
       by_port[Ntype::sink_bank(gu::type_op_of(node), sink.get_port_id())].push_back(resolved ? d : hstr("\x01?"));
       return true;
@@ -3656,8 +3574,7 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
     auto source_only_nodes = [&](hhds::Graph* g, bool a_side) {
       std::vector<hhds::Node_class> out;
       for (auto node : g->body().nodes(hhds::Node_order::forward)) {
-        if (is_state(gu::type_op_of(node))
-            || (a_side ? ab.contains(node.get_class_index()) : ba.contains(node.get_class_index()))) {
+        if (is_state(gu::type_op_of(node)) || (a_side ? ab.contains(node.get_class_index()) : ba.contains(node.get_class_index()))) {
           continue;
         }
         bool source_only = true;
@@ -3676,8 +3593,8 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
       });
       return out;
     };
-    auto   nodes_a = source_only_nodes(a, true);
-    auto   nodes_b = source_only_nodes(b, false);
+    auto nodes_a = source_only_nodes(a, true);
+    auto nodes_b = source_only_nodes(b, false);
     size_t i = 0, j = 0;
     while (i < nodes_a.size() && j < nodes_b.size() && !mismatch) {
       const auto ka = canon(nodes_a[i], true);
@@ -3790,17 +3707,14 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
           } else if (driver.is_const()) {
             why += " [const]";
           } else {
-            auto dm  = driver.get_master_node();
-            why     += std::format(" [{}#{}{}]",
-                               Ntype::get_name(gu::type_op_of(dm)),
-                               dm.get_debug_nid(),
+            auto dm = driver.get_master_node();
+            why += std::format(" [{}#{}{}]", Ntype::get_name(gu::type_op_of(dm)), dm.get_debug_nid(),
                                ab.contains(dm.get_class_index()) ? " paired" : " UNPAIRED");
           }
           return true;
         });
       }
-      return fail(
-          std::format("unpaired ref node {} ({}) drivers:{}", node.get_debug_nid(), Ntype::get_name(gu::type_op_of(node)), why));
+      return fail(std::format("unpaired ref node {} ({}) drivers:{}", node.get_debug_nid(), Ntype::get_name(gu::type_op_of(node)), why));
     }
   }
   size_t b_nodes = 0;
@@ -3835,8 +3749,7 @@ bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdi
       return fail(std::format("input-edge mismatch at ref node {}", na.get_debug_nid()));
     }
   }
-  if (node_check && (!node_check(a->get_input_node(), b->get_input_node())
-                     || !node_check(a->get_output_node(), b->get_output_node()))) {
+  if (node_check && (!node_check(a->get_input_node(), b->get_input_node()) || !node_check(a->get_output_node(), b->get_output_node()))) {
     return fail("graph IO annotation mismatch");
   }
   // Graph outputs are compare points too (not forward_class nodes): the output
@@ -3859,8 +3772,7 @@ namespace {
 // `visiting` are shared across the whole canonical_digest() call so shared
 // children in the instance DAG are digested once and a cycle is caught.
 Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl::flat_hash_map<hhds::Gid, Canonical_digest>& memo,
-                            absl::flat_hash_set<hhds::Gid>& visiting, Sub_fold sub_fold, bool matching_io_names,
-                            bool snapshot = false) {
+                            absl::flat_hash_set<hhds::Gid>& visiting, Sub_fold sub_fold, bool matching_io_names, bool snapshot = false) {
   Canonical_digest d;
   if (g == nullptr) {
     return d;
@@ -3876,7 +3788,7 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
   }
 
   Semdiff_options opts;
-  opts.matching_names    = true;  // state cells keyed by hierarchical name — lec's
+  opts.matching_names = true;  // state cells keyed by hierarchical name — lec's
   opts.matching_io_names = matching_io_names;
   // correspondence basis, so digest-equal transfers
   //
@@ -3901,8 +3813,8 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
   // the loop descriptor (count, index, carries), the operands are folded as
   // the instance's obligation and the body digest by the Merkle step.
   absl::flat_hash_map<hhds::Class_index, uint64_t> seeds;
-  absl::flat_hash_set<hhds::Class_index>           named_cuts;
-  absl::flat_hash_map<hhds::Gid, int>              anonymous_uses;
+  absl::flat_hash_set<hhds::Class_index> named_cuts;
+  absl::flat_hash_map<hhds::Gid, int> anonymous_uses;
   for (auto node : g->body().nodes(hhds::Node_order::forward)) {
     if (gu::type_op_of(node) == Ntype_op::Sub && node.get_name().empty() && !node.is_loop_subnode()) {
       ++anonymous_uses[node.get_subnode_gid()];
@@ -3951,9 +3863,9 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
   std::vector<uint64_t> toks;
   toks.reserve(s.order.size() + 16);
   for (const auto& node : s.order) {
-    auto     ci = node.get_class_index();
-    uint64_t f  = 0;
-    uint64_t b  = 0;
+    auto ci = node.get_class_index();
+    uint64_t f = 0;
+    uint64_t b = 0;
     if (auto it = s.fsig.find(ci); it != s.fsig.end()) {
       f = it->second;
     }
@@ -4026,8 +3938,8 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
   auto gio = g->get_io();
   for (const auto& dio : gio->get_input_pin_decls()) {
     uint64_t t = hcombine(hstr("\x01idecl"), matching_io_names ? hstr(dio.name) : static_cast<uint64_t>(dio.port_id));
-    t          = hcombine(t, static_cast<uint64_t>(static_cast<uint32_t>(gu::bits_of(g->get_input_pin(dio.name), *gio, dio.name))));
-    t          = hcombine(t, static_cast<uint64_t>(dio.port_id) | (static_cast<uint64_t>(dio.unsign) << 32U));
+    t = hcombine(t, static_cast<uint64_t>(static_cast<uint32_t>(gu::bits_of(g->get_input_pin(dio.name), *gio, dio.name))));
+    t = hcombine(t, static_cast<uint64_t>(dio.port_id) | (static_cast<uint64_t>(dio.unsign) << 32U));
     toks.push_back(t);
   }
   for (const auto& dio : gio->get_output_pin_decls()) {
@@ -4055,8 +3967,8 @@ Canonical_digest digest_one(hhds::Graph* g, const Digest_resolver& resolve, absl
     h0 = hcombine(h0, t);
     h1 = hcombine(h1, mix64(t ^ 0x9e3779b97f4a7c15ULL));
   }
-  d.h0    = h0;
-  d.h1    = h1;
+  d.h0 = h0;
+  d.h1 = h1;
   d.valid = true;
   return d;
 }
@@ -4068,8 +3980,7 @@ Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve
   return canonical_digest(g, resolve, memo, sub_fold, matching_io_names);
 }
 
-Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve,
-                                  absl::flat_hash_map<hhds::Gid, Canonical_digest>& memo, Sub_fold sub_fold,
+Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve, absl::flat_hash_map<hhds::Gid, Canonical_digest>& memo, Sub_fold sub_fold,
                                   bool matching_io_names) {
   if (g == nullptr) {
     return {};
@@ -4097,7 +4008,7 @@ Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve
 
 Canonical_digest snapshot_digest(hhds::Graph* g) {
   absl::flat_hash_map<hhds::Gid, Canonical_digest> memo;
-  absl::flat_hash_set<hhds::Gid>                   visiting;
+  absl::flat_hash_set<hhds::Gid> visiting;
   return digest_one(g, {}, memo, visiting, Sub_fold::interface, true, /*snapshot=*/true);
 }
 

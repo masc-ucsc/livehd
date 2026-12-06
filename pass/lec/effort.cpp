@@ -108,43 +108,39 @@ void Input_sampler::add_state_diff(const std::string& key, int cycle, const cvc5
 namespace {
 // STATS: wall microseconds (reported, never deciding).
 using Clock = std::chrono::steady_clock;
-uint64_t micros(Clock::time_point start) {
-  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
-}
+uint64_t micros(Clock::time_point start) { return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count()); }
 // DECISIONS: counted work since `start` (livehd::work_clock), in work
 // microseconds (1/1000 of a tick), so the existing thresholds keep their scale.
 using Work = livehd::work_clock;
-uint64_t work_us(Work::time_point start) {
-  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Work::now() - start).count());
-}
+uint64_t work_us(Work::time_point start) { return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Work::now() - start).count()); }
 }  // namespace
 
 template <class Solver>
 Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Term& bad, Effort effort, const Check& check,
                                                  const std::function<bool()>& expired) {
   Outcome out;
-  auto&   report                     = out.report;
-  report.requested                   = effort;
-  const uint64_t      target         = effort_vectors(effort);
+  auto& report = out.report;
+  report.requested = effort;
+  const uint64_t target = effort_vectors(effort);
   // Pin-probability schedule (percent of input symbols fixed), cycled per
   // query. 100 = simulation of random traces; lower = the solver searches the
   // free symbols for ANY mismatching assignment, i.e. many traces at once.
-  constexpr int       kSchedule[]    = {100, 90, 100, 75, 100, 50};
+  constexpr int kSchedule[] = {100, 90, 100, 75, 100, 50};
   // A fully pinned query costs about one propagation pass (~55 ms on dino
   // PipelinedDualIssueCPU, mostly per-checkSat overhead). Do NOT batch traces
   // as a disjunction of cubes: cvc5 then case-splits instead of propagating
   // (8 cubes: >4 s per query on dino).
   // Partial queries are bimodal: either propagation-cheap or a real search.
   // Give up on the expensive ones quickly; a stuck one says nothing.
-  constexpr long long kFullCapMs     = 4000;
-  constexpr long long kPartialCapMs  = 250;
+  constexpr long long kFullCapMs = 4000;
+  constexpr long long kPartialCapMs = 250;
   // Consecutive capped queries before giving up (the design does not admit
   // cheap traces at this depth; whatever was counted still stands).
-  constexpr uint64_t  kUnknownStreak = 32;
+  constexpr uint64_t kUnknownStreak = 32;
 
   std::mt19937_64 rng(0x6c68645f74657374ULL);  // fixed seed: reproducible samples
   // One random cube over the inputs: pin_pct percent of the symbols pinned.
-  auto            cube = [&](int pin_pct, uint64_t& free_symbols) {
+  auto cube = [&](int pin_pct, uint64_t& free_symbols) {
     std::vector<cvc5::Term> pins;
     pins.reserve(inputs_.size());
     for (const auto& input : inputs_) {
@@ -154,8 +150,8 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
       }
       // Biased draws: all-zero / all-one words exercise enables and wide
       // compares that uniform bits almost never hit.
-      const auto  width = input.getSort().getBitVectorSize();
-      const auto  mode  = rng() % 8;
+      const auto width = input.getSort().getBitVectorSize();
+      const auto mode = rng() % 8;
       std::string bits(width, '0');
       for (uint32_t i = 0; i < width; ++i) {
         bits[i] = mode == 0 ? '0' : mode == 1 ? '1' : ((rng() & 1) ? '1' : '0');
@@ -166,7 +162,7 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
   };
   // Paired-register leads: OR over the registers not yet excluded.
   std::set<std::pair<std::string, int>> excluded;  // diverged there without reaching an output
-  auto                                  state_any = [&]() {
+  auto state_any = [&]() {
     std::vector<cvc5::Term> terms;
     for (const auto& d : state_diffs_) {
       if (!excluded.contains({d.key, d.cycle})) {
@@ -175,8 +171,8 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
     }
     return terms.empty() ? cvc5::Term{} : terms.size() == 1 ? terms.front() : tm_.mkTerm(cvc5::Kind::OR, terms);
   };
-  auto watch                        = state_any();
-  report.watched                    = state_diffs_.size();
+  auto watch = state_any();
+  report.watched = state_diffs_.size();
   constexpr long long kConfirmCapMs = 2000;
 
   uint64_t streak = 0;
@@ -185,11 +181,11 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
       out.reason = "work_budget exhausted";
       break;
     }
-    const int  pin_pct      = kSchedule[q % std::size(kSchedule)];
-    uint64_t   free_symbols = 0;
-    const auto miter        = watch.isNull() ? bad : tm_.mkTerm(cvc5::Kind::OR, {bad, watch});
-    const auto goal         = tm_.mkTerm(cvc5::Kind::AND, {miter, cube(pin_pct, free_symbols)});
-    const auto start        = Clock::now();
+    const int pin_pct = kSchedule[q % std::size(kSchedule)];
+    uint64_t free_symbols = 0;
+    const auto miter = watch.isNull() ? bad : tm_.mkTerm(cvc5::Kind::OR, {bad, watch});
+    const auto goal = tm_.mkTerm(cvc5::Kind::AND, {miter, cube(pin_pct, free_symbols)});
+    const auto start = Clock::now();
     solver.push();
     solver.assertFormula(goal);
     // The first query pays for bit-blasting: only the total timeout caps it.
@@ -197,8 +193,8 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
     ++report.queries;
     if (result.isSat() && solver.getValue(bad).getBooleanValue()) {
       report.solve_us += micros(start);
-      out.mismatch     = true;
-      out.result       = result;  // push and model stay live for the witness
+      out.mismatch = true;
+      out.result = result;  // push and model stay live for the witness
       return out;
     }
     if (result.isSat()) {
@@ -207,7 +203,7 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
       // that trace's inputs up to that cycle and search the remaining cycles
       // for an OUTPUT mismatch.
       ++report.leads;
-      int                      first = INT32_MAX;
+      int first = INT32_MAX;
       std::vector<std::string> keys;
       for (const auto& d : state_diffs_) {
         if (!excluded.contains({d.key, d.cycle}) && d.cycle <= first && solver.getValue(d.diff).getBooleanValue()) {
@@ -227,7 +223,7 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
       solver.pop();
       if (expired && expired()) {
         report.solve_us += micros(start);
-        out.reason       = "work_budget exhausted";
+        out.reason = "work_budget exhausted";
         break;
       }
       prefix.push_back(bad);
@@ -237,8 +233,8 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
       ++report.queries;
       if (confirm.isSat()) {
         report.solve_us += micros(start);
-        out.mismatch     = true;
-        out.result       = confirm;
+        out.mismatch = true;
+        out.result = confirm;
         return out;
       }
       solver.pop();
@@ -297,11 +293,10 @@ std::vector<cvc5::Term> base_assertions(Fresh_solver& solver) { return solver.as
 // unrolling solve is (a fresh non-incremental solver per query re-bit-blasted
 // all 26 cycles of dino every time: ~19 s per step).
 template <class Solver>
-Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad, Effort effort, const Check& check,
-                                          const std::function<bool()>& expired) {
-  const auto              build_work  = Work::now();
-  Term_sim                sim(tm_);
-  const auto              base = base_assertions(solver);
+Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad, Effort effort, const Check& check, const std::function<bool()>& expired) {
+  const auto build_work = Work::now();
+  Term_sim sim(tm_);
+  const auto base = base_assertions(solver);
   std::vector<cvc5::Term> roots{bad};
   roots.reserve(1 + state_diffs_.size() + out_diffs_.size() + base.size());
   for (const auto& d : state_diffs_) {
@@ -341,29 +336,29 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     livehd::work_clock::charge(1 + static_cast<int64_t>(red.terms) / 4);
     return red;
   };
-  const size_t   state_root = 1;                        // roots [1, 1+S): paired-register diffs
-  const size_t   out_root   = 1 + state_diffs_.size();  // roots [1+S, 1+S+O): per-cycle output diffs
-  const bool     windowed   = !out_diffs_.empty();
+  const size_t state_root = 1;                      // roots [1, 1+S): paired-register diffs
+  const size_t out_root = 1 + state_diffs_.size();  // roots [1+S, 1+S+O): per-cycle output diffs
+  const bool windowed = !out_diffs_.empty();
 
   Outcome out;
-  auto&   report                      = out.report;
-  report.requested                    = effort;
-  report.watched                      = state_diffs_.size();
-  const uint64_t      target          = effort_vectors(effort);
+  auto& report = out.report;
+  report.requested = effort;
+  report.watched = state_diffs_.size();
+  const uint64_t target = effort_vectors(effort);
   // Partial pin rates of the unwindowed search, cycled per search.
-  constexpr int       kSchedule[]     = {90, 75, 50};
-  constexpr long long kSearchCapMs    = 250;
-  constexpr long long kConfirmCapMs   = 2000;
-  constexpr uint64_t  kUnknownStreak  = 32;        // capped searches in a row: stop searching, keep simulating
-  constexpr uint64_t  kRejectStreak   = 256;       // steps in a row no assumption admits: stop
-  constexpr size_t    kMaxSearchTerms = 25000;     // a reduced cone this large is not a cheap search: narrow or skip it
-  std::mt19937_64     rng(0x6c68645f74657374ULL);  // fixed seed: reproducible samples
-  const bool          trace_steps = livehd::debug::env<"LHD_LEC_SAMPLE_TRACE">() != nullptr;  // debug: one stderr line per search
+  constexpr int kSchedule[] = {90, 75, 50};
+  constexpr long long kSearchCapMs = 250;
+  constexpr long long kConfirmCapMs = 2000;
+  constexpr uint64_t kUnknownStreak = 32;                                            // capped searches in a row: stop searching, keep simulating
+  constexpr uint64_t kRejectStreak = 256;                                            // steps in a row no assumption admits: stop
+  constexpr size_t kMaxSearchTerms = 25000;                                          // a reduced cone this large is not a cheap search: narrow or skip it
+  std::mt19937_64 rng(0x6c68645f74657374ULL);                                        // fixed seed: reproducible samples
+  const bool trace_steps = livehd::debug::env<"LHD_LEC_SAMPLE_TRACE">() != nullptr;  // debug: one stderr line per search
 
-  const auto&      leaves = sim.leaves();
+  const auto& leaves = sim.leaves();
   std::vector<int> leaf_cycle(leaves.size(), -1);  // an input leaf's cycle; -1 for every other free symbol
   std::vector<int> input_leaf(inputs_.size(), -1);
-  int              last_cycle = 0;
+  int last_cycle = 0;
   for (size_t k = 0; k < inputs_.size(); ++k) {
     input_leaf[k] = sim.leaf_index(inputs_[k]);
     if (input_leaf[k] >= 0) {
@@ -374,7 +369,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   int first_checked = INT32_MAX;
   for (const auto& d : out_diffs_) {
     first_checked = std::min(first_checked, d.cycle);
-    last_cycle    = std::max(last_cycle, d.cycle);
+    last_cycle = std::max(last_cycle, d.cycle);
   }
   // Decoded input fields (Term_sim::fields): an opcode the design compares
   // against is drawn from those constants instead of uniformly, so a random
@@ -386,7 +381,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
       leaf_port[static_cast<size_t>(input_leaf[k])] = input_ports_[k] >= 0 ? input_ports_[k] : (1 << 20) + static_cast<int>(k);
     }
   }
-  const auto                                         fields = sim.fields(leaf_port);
+  const auto fields = sim.fields(leaf_port);
   std::map<int, std::vector<const Term_sim::Field*>> port_fields;
   for (const auto& f : fields) {
     port_fields[f.port].push_back(&f);
@@ -413,7 +408,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
         continue;
       }
       const auto mode = rng() % 8;
-      uint64_t*  w    = sim.leaf_words(i);
+      uint64_t* w = sim.leaf_words(i);
       for (uint32_t k = 0; k < sim.leaf_nwords(i); ++k) {
         w[k] = mode == 0 ? 0 : mode == 1 ? ~uint64_t{0} : rng();
       }
@@ -432,7 +427,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
             break;
           }
           const uint64_t m = uint64_t{1} << (pos & 63);
-          w[pos >> 6]      = ((v >> b) & 1) != 0 ? (w[pos >> 6] | m) : (w[pos >> 6] & ~m);
+          w[pos >> 6] = ((v >> b) & 1) != 0 ? (w[pos >> 6] | m) : (w[pos >> 6] & ~m);
         }
       }
     }
@@ -446,16 +441,13 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   };
   auto budget_spent = [&]() { return (expired && expired()) || left_ms() <= 0; };
   // One search on a private solver over the reduced formula only.
-  auto solve     = [&](const Term_sim::Reduced&       red,
-                   const cvc5::Term&              goal,
-                   long long                      cap_ms,
-                   std::unique_ptr<cvc5::Solver>& s) -> cvc5::Result {
+  auto solve = [&](const Term_sim::Reduced& red, const cvc5::Term& goal, long long cap_ms, std::unique_ptr<cvc5::Solver>& s) -> cvc5::Result {
     const auto t0 = Clock::now();
-    s             = std::make_unique<cvc5::Solver>(tm_);
+    s = std::make_unique<cvc5::Solver>(tm_);
     s->setLogic(red.has_arrays ? "QF_ABV" : "QF_BV");
     Solver_query_ctx ctx;
-    ctx.has_mem    = red.has_arrays;
-    ctx.witness    = true;
+    ctx.has_mem = red.has_arrays;
+    ctx.witness = true;
     ctx.work_ticks = std::max<long long>(1, std::min(cap_ms, left_ms()));
     configure_solver(*s, solver_profile("internal"), ctx);
     Solver_work_meter meter(*s);
@@ -469,14 +461,10 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     ++report.queries;
     report.solve_us += micros(t0);
     if (trace_steps) {
-      std::fprintf(stderr,
-                   "[LEC_SAMPLE] search: %zu rebuilt term(s), %zu assertion(s), cap %lldms -> %s in %llums\n",
-                   red.terms,
-                   red.assertions.size(),
-                   cap_ms,
+      std::fprintf(stderr, "[LEC_SAMPLE] search: %zu rebuilt term(s), %zu assertion(s), cap %lldms -> %s in %llums\n", red.terms, red.assertions.size(), cap_ms,
                    r.isSat()     ? "sat"
-                       : r.isUnsat() ? "unsat"
-                                     : "unknown",
+                   : r.isUnsat() ? "unsat"
+                                 : "unknown",
                    static_cast<unsigned long long>(micros(t0) / 1000));
     }
     return r;
@@ -488,15 +476,15 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   // CONFIRMS the simulated trace -- every base assertion and `bad`, with the
   // trace substituted, must rewrite to true -- and the witness model comes
   // from the pins alone (Fresh_solver::check_scope).
-  auto       confirms = [&]() {
+  auto confirms = [&]() {
     if constexpr (!std::is_same_v<Solver, Fresh_solver>) {
       return false;
     } else {
-      const auto              sub = sim.substitution();
+      const auto sub = sim.substitution();
       std::vector<cvc5::Term> all(base);
       all.push_back(bad);
       cvc5::Solver simp(tm_);
-      auto         t = simp.simplify(substitute_all(tm_, tm_.mkTerm(cvc5::Kind::AND, all), sub.from, sub.to));
+      auto t = simp.simplify(substitute_all(tm_, tm_.mkTerm(cvc5::Kind::AND, all), sub.from, sub.to));
       if (!t.isBooleanValue() && !sub.read_from.empty()) {
         t = simp.simplify(substitute_all(tm_, t, sub.read_from, sub.read_to));
       }
@@ -504,13 +492,13 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     }
   };
   uint64_t replay_failed = 0;
-  auto     replay        = [&](std::vector<cvc5::Term> pins) {
+  auto replay = [&](std::vector<cvc5::Term> pins) {
     pins.push_back(bad);
-    const auto t0         = Clock::now();
-    bool       scope_only = false;
+    const auto t0 = Clock::now();
+    bool scope_only = false;
     if constexpr (std::is_same_v<Solver, Fresh_solver>) {
       if (confirms()) {
-        const auto                    sub = sim.substitution();
+        const auto sub = sim.substitution();
         absl::flat_hash_set<uint64_t> pinned;
         for (size_t i = 0; i < sub.from.size(); ++i) {
           pinned.insert(sub.from[i].getId());
@@ -539,18 +527,15 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     ++report.queries;
     report.solve_us += micros(t0);
     if (trace_steps) {
-      std::fprintf(stderr,
-                   "[LEC_SAMPLE] replay of %zu pin(s)%s: %s in %llums\n",
-                   pins.size(),
-                   scope_only ? " (confirmed by substitution)" : "",
+      std::fprintf(stderr, "[LEC_SAMPLE] replay of %zu pin(s)%s: %s in %llums\n", pins.size(), scope_only ? " (confirmed by substitution)" : "",
                    r.isSat()     ? "sat"
-                              : r.isUnsat() ? "unsat"
-                                            : "unknown",
+                   : r.isUnsat() ? "unsat"
+                                 : "unknown",
                    static_cast<unsigned long long>(micros(t0) / 1000));
     }
     if (r.isSat()) {
       out.mismatch = true;
-      out.result   = r;
+      out.result = r;
       return true;
     }
     solver.pop();
@@ -581,7 +566,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   };
 
   std::set<std::pair<std::string, int>> excluded;  // diverged there without reaching an output
-  auto live_diff    = [&](size_t k) { return !excluded.contains({state_diffs_[k].key, state_diffs_[k].cycle}); };
+  auto live_diff = [&](size_t k) { return !excluded.contains({state_diffs_[k].key, state_diffs_[k].cycle}); };
   // Roots a search asks for: every output compare and live paired-register
   // diff in cycles [lo, hi] (the whole `bad` when unwindowed).
   auto search_roots = [&](int lo, int hi) {
@@ -601,12 +586,12 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     }
     return ids;
   };
-  int       horizon      = std::max(1, horizon_);  // halves while a window's cone is too large for a cheap search
+  int horizon = std::max(1, horizon_);             // halves while a window's cone is too large for a cheap search
   const int lead_horizon = std::max(2, horizon_);  // a lead's confirmation looks this far (it has a larger cap)
   // A paired register diverged on an admitted trace whose outputs agree: pin
   // that trace up to the divergence and search the following cycles for an
   // OUTPUT mismatch. 1 = mismatch (out is set), 2 = timeout, 0 = not confirmed.
-  auto      chase_lead   = [&](int first, const std::vector<std::string>& keys) {
+  auto chase_lead = [&](int first, const std::vector<std::string>& keys) {
     ++report.leads;
     if (trace_steps) {
       std::fprintf(stderr, "[LEC_SAMPLE] lead at cycle %d on %s (+%zu)\n", first, keys.front().c_str(), keys.size() - 1);
@@ -630,7 +615,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     }
     sim_eval(true);
     if (!ids.empty()) {
-      const auto              red = sim_reduce(symbolic, ids);
+      const auto red = sim_reduce(symbolic, ids);
       std::vector<cvc5::Term> goals;
       for (const auto& t : red.roots) {
         if (!(t.isBooleanValue() && !t.getBooleanValue())) {
@@ -678,17 +663,17 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     all_state_ids.push_back(state_root + k);
   }
 
-  uint64_t           sims = 0, rejected = 0, searches = 0, skipped = 0, unknown_streak = 0, reject_streak = 0;
-  bool               searching      = true;
+  uint64_t sims = 0, rejected = 0, searches = 0, skipped = 0, unknown_streak = 0, reject_streak = 0;
+  bool searching = true;
   // Searches share the run with simulation: they may spend as much time as
   // building and simulating did (plus a small floor), so a design whose
   // search queries are expensive still finishes its vector count at
   // simulation speed instead of at one capped solve per step.
   constexpr uint64_t kSearchFloorUs = 500000;
-  uint64_t           search_us      = 0;
-  uint64_t           prefix_queries = 0;
-  bool               prefix_tried   = false;
-  const auto         run_start      = build_work;
+  uint64_t search_us = 0;
+  uint64_t prefix_queries = 0;
+  bool prefix_tried = false;
+  const auto run_start = build_work;
   for (uint64_t q = 0; report.vectors < target; ++q) {
     if (budget_spent()) {
       out.reason = "work_budget exhausted";
@@ -714,7 +699,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
       continue;
     }
     std::vector<std::string> keys;
-    const int                first = first_lead(all_state_ids, [&](size_t id) { return sim.root(id); }, keys);
+    const int first = first_lead(all_state_ids, [&](size_t id) { return sim.root(id); }, keys);
     if (first != INT32_MAX) {
       const int rc = chase_lead(first, keys);
       if (rc == 1) {
@@ -735,9 +720,9 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     // through a checked cycle, and ask only for its output difference. This
     // remains sampling: an UNSAT prefix is not a whole-design proof.
     if (!prefix_tried && windowed && report.vectors < target) {
-      prefix_tried            = true;
+      prefix_tried = true;
       const auto prefix_start = Work::now();
-      const int  last_prefix  = std::min(last_cycle, first_checked + std::max(1, horizon_));
+      const int last_prefix = std::min(last_cycle, first_checked + std::max(1, horizon_));
       for (int cycle = first_checked; cycle <= last_prefix; ++cycle) {
         if (budget_spent() || work_us(prefix_start) >= kSearchFloorUs) {
           break;
@@ -792,13 +777,12 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     }
 
     // 2) Every other step, a search around the same trace.
-    if (!searching || q % 2 == 0 || report.vectors >= target
-        || search_us > std::max(kSearchFloorUs, work_us(run_start) - search_us)) {
+    if (!searching || q % 2 == 0 || report.vectors >= target || search_us > std::max(kSearchFloorUs, work_us(run_start) - search_us)) {
       continue;
     }
     const auto search_start = Work::now();
     struct Search_clock {
-      uint64_t&        acc;
+      uint64_t& acc;
       Work::time_point t0;
       ~Search_clock() { acc += work_us(t0); }
     } search_clock{search_us, search_start};
@@ -808,17 +792,16 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     }
     ++searches;
     std::vector<bool> symbolic(leaves.size(), false);
-    uint64_t          free_symbols = 0;
-    uint64_t          span         = cycles_;  // cycles a search UNSAT covers per free symbol
-    int               lo = 0, hi = last_cycle;
+    uint64_t free_symbols = 0;
+    uint64_t span = cycles_;  // cycles a search UNSAT covers per free symbol
+    int lo = 0, hi = last_cycle;
     if (windowed) {
       // A window of one or two cycles inside the checked range, and the
       // horizon after it.
       const int width = 1 + static_cast<int>(rng() % 2);
-      const int start
-          = first_checked + static_cast<int>(rng() % static_cast<uint64_t>(std::max(1, last_cycle - first_checked + 1)));
-      lo   = start;
-      hi   = std::min(last_cycle, start + width - 1 + horizon);
+      const int start = first_checked + static_cast<int>(rng() % static_cast<uint64_t>(std::max(1, last_cycle - first_checked + 1)));
+      lo = start;
+      hi = std::min(last_cycle, start + width - 1 + horizon);
       span = static_cast<uint64_t>(hi - lo + 1);
       for (size_t i = 0; i < leaves.size(); ++i) {
         if (leaf_cycle[i] >= start && leaf_cycle[i] < start + width) {
@@ -837,18 +820,13 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
         }
       }
     }
-    const auto ids    = search_roots(lo, hi);
+    const auto ids = search_roots(lo, hi);
     const auto red_t0 = Clock::now();
     sim_eval(true);  // the concrete memory reads reduce() pins
     const auto red = sim_reduce(symbolic, ids);
     if (trace_steps) {
-      std::fprintf(stderr,
-                   "[LEC_SAMPLE] search %llu: cycles [%d,%d], %llu free symbol(s), %zu root(s), reduce %llums\n",
-                   static_cast<unsigned long long>(searches),
-                   lo,
-                   hi,
-                   static_cast<unsigned long long>(free_symbols),
-                   ids.size(),
+      std::fprintf(stderr, "[LEC_SAMPLE] search %llu: cycles [%d,%d], %llu free symbol(s), %zu root(s), reduce %llums\n",
+                   static_cast<unsigned long long>(searches), lo, hi, static_cast<unsigned long long>(free_symbols), ids.size(),
                    static_cast<unsigned long long>(micros(red_t0) / 1000));
     }
     if (red.vacuous || free_symbols == 0) {
@@ -870,8 +848,8 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
       continue;
     }
     std::unique_ptr<cvc5::Solver> s;
-    cvc5::Result                  r;
-    const bool                    folded = goals.empty();  // no admitted assignment can mismatch
+    cvc5::Result r;
+    const bool folded = goals.empty();  // no admitted assignment can mismatch
     if (!folded) {
       r = solve(red, goals.size() == 1 ? goals.front() : tm_.mkTerm(cvc5::Kind::OR, goals), kSearchCapMs, s);
     }
@@ -937,16 +915,9 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   out.note = std::format(
       "{} trace(s) simulated over {} term node(s) ({} free symbol(s), {} decoded input field(s), built in {} work tick(s)){}, {} "
       "{}search(es){}{}{}",
-      sims,
-      sim.nodes(),
-      leaves.size(),
-      fields.size(),
-      build_ticks,
-      rejected ? std::format(", {} trace(s) the assumptions rejected", rejected) : std::string{},
-      searches,
-      windowed ? std::format("{}-cycle-horizon ", horizon) : std::string{},
-      skipped ? std::format(" ({} skipped as too large)", skipped) : std::string{},
-      searching ? "" : " (searching stopped: per-query cap)",
+      sims, sim.nodes(), leaves.size(), fields.size(), build_ticks, rejected ? std::format(", {} trace(s) the assumptions rejected", rejected) : std::string{},
+      searches, windowed ? std::format("{}-cycle-horizon ", horizon) : std::string{},
+      skipped ? std::format(" ({} skipped as too large)", skipped) : std::string{}, searching ? "" : " (searching stopped: per-query cap)",
       replay_failed ? std::format(", {} mismatch replay(s) the solver did not confirm", replay_failed) : std::string{});
   if (prefix_queries != 0) {
     out.note += std::format(", {} output-prefix query(s)", prefix_queries);
@@ -954,9 +925,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   return out;
 }
 
-template Input_sampler::Outcome Input_sampler::run(cvc5::Solver&, const cvc5::Term&, Effort, const Check&,
-                                                   const std::function<bool()>&);
-template Input_sampler::Outcome Input_sampler::run(Fresh_solver&, const cvc5::Term&, Effort, const Check&,
-                                                   const std::function<bool()>&);
+template Input_sampler::Outcome Input_sampler::run(cvc5::Solver&, const cvc5::Term&, Effort, const Check&, const std::function<bool()>&);
+template Input_sampler::Outcome Input_sampler::run(Fresh_solver&, const cvc5::Term&, Effort, const Check&, const std::function<bool()>&);
 
 }  // namespace livehd::lec

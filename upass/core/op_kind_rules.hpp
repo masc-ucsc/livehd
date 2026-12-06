@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <optional>
@@ -16,8 +16,8 @@ namespace upass::op_kind {
 // eq_class instead of one required kind.
 struct Rule {
   std::string_view sym;
-  Kind             required;
-  Kind             result;
+  Kind required;
+  Kind result;
   std::string_view code;
 };
 

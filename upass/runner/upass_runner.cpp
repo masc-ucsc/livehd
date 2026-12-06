@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // ── Design note: dead-code elimination & (future) demand-driven emit ─────────
 //
@@ -73,17 +73,17 @@
 #include "call_resolver.hpp"
 #include "debug_env.hpp"
 #include "decl_facts.hpp"
-#include "literal_kind.hpp"
 #include "default_prologue.hpp"
 #include "diag.hpp"
 #include "hash_util.hpp"
 #include "io_port_rules.hpp"
+#include "literal_kind.hpp"
 #include "lnast_range.hpp"
 #include "loop_index_ports.hpp"
-#include "singleton_range.hpp"
 #include "lsp_index.hpp"
 #include "op_kind_rules.hpp"
 #include "range_bits.hpp"
+#include "singleton_range.hpp"
 #include "ssa_demote.hpp"
 #include "synth_policy.hpp"
 
@@ -97,15 +97,15 @@ std::string_view detuple_file_name(std::string_view unit) { return unit.substr(0
 // and abort the walk. The record is flushed to the JSONL sink crash-safe before
 // the throw unwinds up to main's top-level catch, so the error-test harness sees
 // it even though the throw aborts the remaining pipeline stages.
-[[noreturn]] void fcall_arg_fail(const livehd::diag::Span& span, std::string_view code, const std::string& msg,
-                                 std::string_view hint, std::string_view category = "name") {
+[[noreturn]] void fcall_arg_fail(const livehd::diag::Span& span, std::string_view code, const std::string& msg, std::string_view hint,
+                                 std::string_view category = "name") {
   livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                     .code     = std::string{code},
+                                                     .code = std::string{code},
                                                      .category = std::string{category},
-                                                     .pass     = "upass.runner",
-                                                     .message  = msg,
-                                                     .span     = span,
-                                                     .hint     = std::string{hint}});
+                                                     .pass = "upass.runner",
+                                                     .message = msg,
+                                                     .span = span,
+                                                     .hint = std::string{hint}});
   throw std::runtime_error(msg);
 }
 
@@ -115,12 +115,12 @@ std::string_view detuple_file_name(std::string_view unit) { return unit.substr(0
 // unfixable shape/type problem must be a hard error — never a silent nil.
 [[noreturn]] void in_op_fail(const livehd::diag::Span& span, std::string_view code, const std::string& msg, std::string_view hint) {
   livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                     .code     = std::string{code},
+                                                     .code = std::string{code},
                                                      .category = "type",
-                                                     .pass     = "upass.runner",
-                                                     .message  = msg,
-                                                     .span     = span,
-                                                     .hint     = std::string{hint}});
+                                                     .pass = "upass.runner",
+                                                     .message = msg,
+                                                     .span = span,
+                                                     .hint = std::string{hint}});
   throw std::runtime_error(msg);
 }
 
@@ -160,9 +160,9 @@ std::optional<std::string> bundle_enum_type(const std::shared_ptr<const Bundle>&
       continue;
     }
     std::string_view rest = Bundle::get_all_but_last_level(k);
-    bool             own  = true;
+    bool own = true;
     while (!rest.empty() && own) {
-      own  = (Bundle::get_first_level(rest) == "0");
+      own = (Bundle::get_first_level(rest) == "0");
       rest = Bundle::get_all_but_first_level(rest);
     }
     if (!own || ep.trivial.is_invalid()) {
@@ -210,7 +210,7 @@ In_type classify_in_bundle(const std::shared_ptr<const Bundle>& b) {
     return t;
   }
   if (auto et = bundle_enum_type(b)) {
-    t.k         = In_type::K::enumv;
+    t.k = In_type::K::enumv;
     t.enum_type = std::move(*et);
     return t;
   }
@@ -290,11 +290,11 @@ constexpr std::string_view call_generic_arg_marker = "__generic_arg";
 // prp2lnast wraps a call-argument spread (`f(..., ...rest)`) in a
 // `store(__spread_arg, rest)` marker; the runner expands rest's bundle fields
 // into named (non-numeric key) / positional (numeric key) actuals at gather.
-constexpr std::string_view call_spread_arg_marker  = "__spread_arg";
+constexpr std::string_view call_spread_arg_marker = "__spread_arg";
 // prp2lnast emits a call-site instance name (`alu::[name=X](…)`) as a reserved
 // `store(__inst_name, const "X")` actual; gather_actuals consumes it (never an
 // argument) and try_inline uses it as the hierarchical-prefix level.
-constexpr std::string_view call_inst_name_marker   = "__inst_name";
+constexpr std::string_view call_inst_name_marker = "__inst_name";
 // Loop-iteration tag the unroller stamps on every call it emits from inside an
 // unrolled body (`store(__inst_suffix, const "__li3")`, one `__li<ordinal>` per
 // enclosing loop). tolg appends it to whatever instance name it derives, so the
@@ -316,8 +316,7 @@ constexpr std::string_view call_inst_suffix_marker = "__inst_suffix";
 // (`while c != 0 { d += 1 }`), and (2) it never folds an accumulator at the loop
 // boundary — folding a built-up accumulator there perturbs constprop's deferred
 // writes and can drop the real loop-carried update.
-void collect_cond_vars(const Lnast& ln, const Lnast_nid& while_nid, std::string_view cond_ref, bool cond_is_ref,
-                       absl::flat_hash_set<std::string>& out) {
+void collect_cond_vars(const Lnast& ln, const Lnast_nid& while_nid, std::string_view cond_ref, bool cond_is_ref, absl::flat_hash_set<std::string>& out) {
   if (!cond_is_ref || cond_ref.empty()) {
     return;  // literal condition (`while true`/`false`) — no input vars to track
   }
@@ -333,7 +332,7 @@ void collect_cond_vars(const Lnast& ln, const Lnast_nid& while_nid, std::string_
       continue;  // this statement does not define a temp the condition (transitively) needs
     }
     const bool is_call = Lnast_ntype::is_func_call(ln.get_type(s));
-    int        idx     = 0;
+    int idx = 0;
     for (auto c : ln.children(s)) {
       // operands are children after the def (child 0); skip a func_call callee (child 1)
       if (idx >= 1 && !(is_call && idx == 1) && Lnast_ntype::is_ref(ln.get_type(c))) {
@@ -386,29 +385,27 @@ void collect_body_assigned_vars(const Lnast& ln, const Lnast_nid& nid, absl::fla
 // what the run's error class reports (lhd map_diag_category): `type` for a loop
 // the source got wrong (it can never exit), `unsupported` for a valid loop
 // LiveHD cannot lower yet — never the `internal` of an unmapped category.
-[[noreturn]] void loop_fail(const livehd::diag::Span& span, std::string_view category, std::string_view code,
-                            const std::string& msg, std::string_view hint) {
+[[noreturn]] void loop_fail(const livehd::diag::Span& span, std::string_view category, std::string_view code, const std::string& msg, std::string_view hint) {
   livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                     .code     = std::string{code},
+                                                     .code = std::string{code},
                                                      .category = std::string{category},
-                                                     .pass     = "upass.runner",
-                                                     .message  = msg,
-                                                     .span     = span,
-                                                     .hint     = std::string{hint}});
+                                                     .pass = "upass.runner",
+                                                     .message = msg,
+                                                     .span = span,
+                                                     .hint = std::string{hint}});
   throw std::runtime_error(msg);
 }
 
 }  // namespace
 
-uPass_runner::uPass_runner(std::shared_ptr<upass::Lnast_manager>& _lm, const std::vector<std::string>& upass_names,
-                           upass::Options_map options)
+uPass_runner::uPass_runner(std::shared_ptr<upass::Lnast_manager>& _lm, const std::vector<std::string>& upass_names, upass::Options_map options)
     : uPass_struct(_lm) {
-  root_lnast_                = _lm->get_lnast();  // no inline frame is active at construction
-  auto        upass_registry = upass::uPass_plugin::get_registry();
+  root_lnast_ = _lm->get_lnast();  // no inline frame is active at construction
+  auto upass_registry = upass::uPass_plugin::get_registry();
   std::string order_error;
-  auto        resolved = resolve_order(upass_names, &order_error);
+  auto resolved = resolve_order(upass_names, &order_error);
   if (!order_error.empty()) {
-    configuration_error     = true;
+    configuration_error = true;
     configuration_error_msg = order_error;
   }
   quiet_ = [&]() {
@@ -437,14 +434,14 @@ uPass_runner::uPass_runner(std::shared_ptr<upass::Lnast_manager>& _lm, const std
   // compile.upass.inline=false: keep fully-defined combs as Sub instances
   // (set_function_registry consults this when populating inlinable_callees_).
   if (auto it = options.find("inline"); it != options.end()) {
-    const auto& v     = it->second;
+    const auto& v = it->second;
     inlining_enabled_ = !(v == "false" || v == "0" || v == "no" || v == "off");
   }
 
   // The kernel and standalone runners share the same default: preserve loops.
   // Source expansion is explicitly requested only for benchmarking.
   if (auto it = options.find("unroll"); it != options.end()) {
-    const auto& v     = it->second;
+    const auto& v = it->second;
     unroll_requested_ = v == "true" || v == "1" || v == "on";
   }
 
@@ -484,13 +481,12 @@ uPass_runner::uPass_runner(std::shared_ptr<upass::Lnast_manager>& _lm, const std
   }
 }
 
-std::vector<std::string> uPass_runner::resolve_order(const std::vector<std::string>& requested_names,
-                                                     std::string*                    error_msg) const {
+std::vector<std::string> uPass_runner::resolve_order(const std::vector<std::string>& requested_names, std::string* error_msg) const {
   const auto& upass_registry = upass::uPass_plugin::get_registry();
 
   enum class Mark { kUnseen, kVisiting, kDone };
   std::unordered_map<std::string, Mark> marks;
-  std::vector<std::string>              ordered;
+  std::vector<std::string> ordered;
 
   std::function<bool(const std::string&)> dfs = [&](const std::string& name) {
     const auto it = upass_registry.find(name);
@@ -541,8 +537,8 @@ std::vector<std::string> uPass_runner::resolve_order(const std::vector<std::stri
 
 void uPass_runner::carry_srcid(const Lnast_nid& staged) {
   const auto& src_ln = lm->get_lnast();
-  auto        nid    = lm->get_current_nid();
-  auto        id     = src_ln->get_srcid(nid);
+  auto nid = lm->get_current_nid();
+  auto id = src_ln->get_srcid(nid);
   // The read cursor's node may be a child of the id-bearing statement (and a
   // scratch tree carries its id on the ROOT only) — walk up so synthesized
   // nodes really inherit the enclosing statement's id, as documented.
@@ -576,8 +572,8 @@ void uPass_runner::carry_srcid(const Lnast_nid& staged) {
 
 void uPass_runner::stamp_scratch_srcid(const std::shared_ptr<Lnast>& scratch, const Lnast_nid& root) {
   const auto& src_ln = lm->get_lnast();
-  auto        nid    = lm->get_current_nid();
-  auto        id     = src_ln->get_srcid(nid);
+  auto nid = lm->get_current_nid();
+  auto id = src_ln->get_srcid(nid);
   while (id == hhds::SourceId_invalid && nid.is_valid()) {
     nid = src_ln->get_parent(nid);
     if (!nid.is_valid()) {
@@ -651,7 +647,7 @@ void uPass_runner::emit_current_leaf() {
   }
   const auto type = lm->current_type();
   if (Lnast_ntype::is_ref(type)) {
-    const auto raw     = lm->current_raw_text();
+    const auto raw = lm->current_raw_text();
     const auto renamed = lm->current_text();
     if (renamed != raw) {
       // push_source() virtually walks an extracted function body in place.
@@ -690,7 +686,7 @@ void uPass_runner::emit_rolled_for_verbatim(bool parent_is_stmts) {
   const bool scalar_store = Lnast_ntype::is_store(type) && lm->current_num_children() == 2;
   emit_push(type);
   lm->move_to_child();
-  size_t      pos = 0;
+  size_t pos = 0;
   std::string dst;
   do {
     const auto ct = lm->current_type();
@@ -835,9 +831,9 @@ std::optional<std::vector<std::pair<std::string, bool>>> uPass_runner::try_tuple
   // slots (tuple_slot_ref), dedup, positional (numeric asc) before named
   // (alpha) so `for x in t` iterates a stable, source-like order.
   std::vector<std::pair<std::string, bool>> out;
-  std::set<std::string>                     seen;
+  std::set<std::string> seen;
   auto is_positional = [](const std::string& k) { return !k.empty() && k.find_first_not_of("0123456789") == std::string::npos; };
-  const auto                                slots         = symbol_table_.tuple_slot_ref.find(name);
+  const auto slots = symbol_table_.tuple_slot_ref.find(name);
   if (auto b = symbol_table_.get_bundle(name); b) {
     // A runtime tuple split into per-field leaves (split_runtime_tuple_store)
     // has exactly those fields: every slot reads a split leaf, its own or the
@@ -853,10 +849,9 @@ std::optional<std::vector<std::pair<std::string, bool>>> uPass_runner::try_tuple
       const auto split = split_tuple_leaves_.find(ref.substr(0, ref.size() - slot.size() - 1));
       return split != split_tuple_leaves_.end() && split->second.contains(slot);
     };
-    const bool scalar_marker
-        = slots != symbol_table_.tuple_slot_ref.end() && !slots->second.empty() && !slots->second.contains("0")
-          && b->get_trivial(bundle_path::of_string("0")).is_invalid()
-          && std::ranges::all_of(slots->second, [&](const auto& s) { return reads_split_leaf(s.first, s.second); });
+    const bool scalar_marker = slots != symbol_table_.tuple_slot_ref.end() && !slots->second.empty() && !slots->second.contains("0")
+                               && b->get_trivial(bundle_path::of_string("0")).is_invalid()
+                               && std::ranges::all_of(slots->second, [&](const auto& s) { return reads_split_leaf(s.first, s.second); });
     for (const auto& tl : b->top_levels()) {
       std::string key = tl.pos >= 0 ? std::to_string(tl.pos) : std::string(tl.name);
       if (scalar_marker && key == "0") {
@@ -903,7 +898,7 @@ void uPass_runner::record_runtime_tuple_slot_refs() {
     return;
   }
   const std::string dvar(lm->current_text());
-  auto              consider = [&](const std::string& slot, std::string_view txt) {
+  auto consider = [&](const std::string& slot, std::string_view txt) {
     if (auto it = symbol_table_.tuple_slot_ref.find(dvar); it != symbol_table_.tuple_slot_ref.end() && it->second.count(slot)) {
       return;  // constprop already recorded this carrier
     }
@@ -986,7 +981,7 @@ std::optional<upass::uPass::Field_decl_type> uPass_runner::try_field_type(std::s
     return std::nullopt;
   }
   upass::uPass::Field_decl_type ft;
-  ft.kind      = upass::decl_facts::io_kind_from_num(f->kind, f->range_max || f->range_min);
+  ft.kind = upass::decl_facts::io_kind_from_num(f->kind, f->range_max || f->range_min);
   ft.range_max = f->range_max;
   ft.range_min = f->range_min;
   return ft;
@@ -1061,8 +1056,7 @@ upass::uPass::Decl_storage uPass_runner::try_decl_storage(std::string_view name)
   }
 }
 
-void uPass_runner::check_self_does(const livehd::diag::Span& span, std::string_view callee_name, std::string_view decl_tn,
-                                   const Lnast_node& receiver) {
+void uPass_runner::check_self_does(const livehd::diag::Span& span, std::string_view callee_name, std::string_view decl_tn, const Lnast_node& receiver) {
   // Structural `does`-check (07b-structtype.md): every field of the
   // declared self type must exist on the receiver with a matching scalar kind;
   // integer fields additionally need receiver-range ⊆ declared-range. Checks
@@ -1074,8 +1068,8 @@ void uPass_runner::check_self_does(const livehd::diag::Span& span, std::string_v
     return;  // unknown / scalar named type — nothing structural to check
   }
 
-  const std::string                                        recv_name(receiver.is_ref() ? receiver.get_name() : std::string_view{});
-  const std::string                                        recv_tn = recv_name.empty() ? std::string{} : try_typename(recv_name);
+  const std::string recv_name(receiver.is_ref() ? receiver.get_name() : std::string_view{});
+  const std::string recv_tn = recv_name.empty() ? std::string{} : try_typename(recv_name);
   std::optional<std::vector<std::pair<std::string, Dlop>>> recv_fields;
   if (!recv_name.empty()) {
     recv_fields = try_bundle_fields(recv_name);
@@ -1091,20 +1085,14 @@ void uPass_runner::check_self_does(const livehd::diag::Span& span, std::string_v
 
   auto fail = [&](const std::string& why) {
     const std::string recv_disp = recv_name.empty() ? std::string{"<expression>"} : recv_name;
-    fcall_arg_fail(span,
-                   "fcall-self-does",
-                   std::format("receiver `{}`{} does not satisfy `self:{}` in call to `{}`: {}",
-                               recv_disp,
-                               recv_tn.empty() ? std::string{} : std::format(" (type `{}`)", recv_tn),
-                               decl_tn,
-                               callee_name,
-                               why),
+    fcall_arg_fail(span, "fcall-self-does",
+                   std::format("receiver `{}`{} does not satisfy `self:{}` in call to `{}`: {}", recv_disp,
+                               recv_tn.empty() ? std::string{} : std::format(" (type `{}`)", recv_tn), decl_tn, callee_name, why),
                    "the receiver must structurally provide every field of the declared self type (`does`: same field "
                    "names, matching kinds, integer ranges within the declared bounds)");
   };
 
-  auto find_field
-      = [](const std::optional<std::vector<std::pair<std::string, Dlop>>>& fields, std::string_view key) -> const Dlop* {
+  auto find_field = [](const std::optional<std::vector<std::pair<std::string, Dlop>>>& fields, std::string_view key) -> const Dlop* {
     if (!fields) {
       return nullptr;
     }
@@ -1165,16 +1153,10 @@ void uPass_runner::check_self_does(const livehd::diag::Span& span, std::string_v
     // unknown receiver range is lenient (no declared type to compare).
     if (dft->kind == Io_kind::integer && rft && rft->kind == Io_kind::integer) {
       if (dft->range_max && rft->range_max && rft->range_max->gt_op(*dft->range_max)->is_known_true()) {
-        fail(std::format("field `{}` range exceeds declared (max {} > {})",
-                         fld,
-                         rft->range_max->to_pyrope(),
-                         dft->range_max->to_pyrope()));
+        fail(std::format("field `{}` range exceeds declared (max {} > {})", fld, rft->range_max->to_pyrope(), dft->range_max->to_pyrope()));
       }
       if (dft->range_min && rft->range_min && rft->range_min->lt_op(*dft->range_min)->is_known_true()) {
-        fail(std::format("field `{}` range exceeds declared (min {} < {})",
-                         fld,
-                         rft->range_min->to_pyrope(),
-                         dft->range_min->to_pyrope()));
+        fail(std::format("field `{}` range exceeds declared (min {} < {})", fld, rft->range_min->to_pyrope(), dft->range_min->to_pyrope()));
       }
     }
   }
@@ -1195,8 +1177,7 @@ void uPass_runner::emit_ref_or_folded(std::string_view name) {
   if (!materialize_) {
     return;
   }
-  auto folded
-      = !preserved_param_names_.empty() && preserved_param_names_.contains(name) ? std::optional<Dlop>{} : try_fold_ref(name);
+  auto folded = !preserved_param_names_.empty() && preserved_param_names_.contains(name) ? std::optional<Dlop>{} : try_fold_ref(name);
   // Substitute only a genuine folded constant. A `nil` value is an
   // unset/poison marker (not is_invalid, so it slips past the check below, but
   // its to_pyrope() is the placeholder `0`); emitting it would replace a live
@@ -1237,7 +1218,7 @@ std::string uPass_runner::pkg_origin_of(std::string_view name) const {
     return {};
   }
   const std::string& key = it->second;  // "<base>.<field>[.<field>…]"
-  const auto         dot = key.find('.');
+  const auto dot = key.find('.');
   if (dot == std::string::npos) {
     return {};
   }
@@ -1245,7 +1226,7 @@ std::string uPass_runner::pkg_origin_of(std::string_view name) const {
   // Only an IMPORT NAMESPACE qualifies — call_resolver stamps `pub_unit` on the
   // bundle it builds for `const pkg = import("pkg")`. An ordinary struct read
   // (`sigs.ldst`) has no such marker and keeps folding to its value.
-  const auto        bun  = symbol_table_.get_bundle(base);
+  const auto bun = symbol_table_.get_bundle(base);
   if (!bun || !bun->has_attr(battr::pub_unit)) {
     return {};
   }
@@ -1270,7 +1251,7 @@ bool uPass_runner::imported_alias_range(std::string_view type_name, Dlop& max_ou
   }
   const std::string unit(type_name.substr(0, dot));
   const std::string member(type_name.substr(dot + 1));
-  auto              uit = reg().function_registry.find(unit);
+  auto uit = reg().function_registry.find(unit);
   if (uit == reg().function_registry.end() || !uit->second->get_lambda_kind().empty()) {
     return false;
   }
@@ -1311,14 +1292,13 @@ void uPass_runner::emit_io_with_type_slots() {
         }
         emit_push(lm->current_type());
         lm->move_to_child();
-        int         cidx = 0;
+        int cidx = 0;
         std::string port_name;
         do {
           if (cidx == 0 && lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref) {
             port_name = lm->current_text();
           }
-          if (cidx >= 2 && lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref
-              && emit_scalar_named_type_slot(lm->current_text(), port_name)) {
+          if (cidx >= 2 && lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref && emit_scalar_named_type_slot(lm->current_text(), port_name)) {
             // concretized imported alias — nothing else to emit for this child
           } else {
             emit_subtree_verbatim();
@@ -1361,8 +1341,7 @@ std::pair<std::shared_ptr<Lnast>, Lnast_nid> uPass_runner::lookup_file_type(std:
       const auto type_n = name_n.is_invalid() ? name_n : shell.get_sibling_next(name_n);
       const auto mode_n = type_n.is_invalid() ? type_n : shell.get_sibling_next(type_n);
       if (!name_n.is_invalid() && !type_n.is_invalid() && !mode_n.is_invalid() && Lnast_ntype::is_ref(shell.get_type(name_n))
-          && shell.get_name(name_n) == type_name && Lnast_ntype::is_const(shell.get_type(mode_n))
-          && shell.get_name(mode_n) == "type") {
+          && shell.get_name(name_n) == type_name && Lnast_ntype::is_const(shell.get_type(mode_n)) && shell.get_name(mode_n) == "type") {
         return {fit->second, type_n};
       }
     }
@@ -1516,7 +1495,7 @@ static uint64_t concat_array_lane_bits(const Bundle& b) {
   if (!flat.is_integer() || !flat.is_just_i64()) {
     return 0;
   }
-  const int64_t  n  = flat.to_just_i64();
+  const int64_t n = flat.to_just_i64();
   const uint32_t eb = array_elem_declared_bits(b);
   if (n <= 0 || eb == 0) {
     return 0;
@@ -1581,13 +1560,13 @@ void uPass_runner::check_bitsel_named_bundle() {
     if (lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref && named_bundle_without_bit_order(src_name)) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "concat-named-bundle-lane",
+          .code = "concat-named-bundle-lane",
           .category = "type",
-          .pass     = "upass.runner",
-          .message  = std::format("`{}` is a named bundle with multiple fields, which has no bit order", src_name),
-          .span     = lm->current_span(),
-          .hint     = "select the fields explicitly in the order you want (for example, `(x.lo, x.hi)#[..]`, entry 0 "
-                      "at bit 0); positional tuples and arrays already have an order",
+          .pass = "upass.runner",
+          .message = std::format("`{}` is a named bundle with multiple fields, which has no bit order", src_name),
+          .span = lm->current_span(),
+          .hint = "select the fields explicitly in the order you want (for example, `(x.lo, x.hi)#[..]`, entry 0 "
+                  "at bit 0); positional tuples and arrays already have an order",
       });
     }
   }
@@ -1613,13 +1592,13 @@ void uPass_runner::check_concat_lanes() {
   const auto saved = lm->save_cursor();
   lm->move_to_child();  // child 0 = dst ref
   const std::string dst(lm->current_text());
-  uint64_t          total = 0;
-  bool              bad   = false;
+  uint64_t total = 0;
+  bool bad = false;
   while (lm->move_to_sibling()) {
-    const std::string  lane_name(lm->current_text());
-    const auto         raw_name    = lm->current_raw_text();
-    const bool         lane_is_ref = lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref;
-    livehd::diag::Span span        = lm->current_span();
+    const std::string lane_name(lm->current_text());
+    const auto raw_name = lm->current_raw_text();
+    const bool lane_is_ref = lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref;
+    livehd::diag::Span span = lm->current_span();
     if (!lm->move_to_sibling()) {
       break;  // trailing lane with no width operand: malformed shape, tolg reports it
     }
@@ -1642,18 +1621,17 @@ void uPass_runner::check_concat_lanes() {
         lane_bundle = symbol_table_.get_bundle(logical);
       }
     }
-    const size_t lane_field_count
-        = lane_bundle ? lane_bundle->named_top_count() + lane_bundle->unnamed_top_count() : static_cast<size_t>(0);
+    const size_t lane_field_count = lane_bundle ? lane_bundle->named_top_count() + lane_bundle->unnamed_top_count() : static_cast<size_t>(0);
     if (lane_bundle && lane_bundle->has_named_top() && lane_field_count > 1) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "concat-named-bundle-lane",
+          .code = "concat-named-bundle-lane",
           .category = "type",
-          .pass     = "upass.runner",
-          .message  = std::format("concat lane `{}` is a named bundle with multiple fields, which has no bit order", lane_name),
-          .span     = std::move(span),
-          .hint     = "select the fields explicitly in the order you want (for example, `(x.lo, x.hi)#[..]`, entry 0 "
-                      "at bit 0); positional tuples and arrays already have an order",
+          .pass = "upass.runner",
+          .message = std::format("concat lane `{}` is a named bundle with multiple fields, which has no bit order", lane_name),
+          .span = std::move(span),
+          .hint = "select the fields explicitly in the order you want (for example, `(x.lo, x.hi)#[..]`, entry 0 "
+                  "at bit 0); positional tuples and arrays already have an order",
       });
       bad = true;
       continue;
@@ -1665,19 +1643,18 @@ void uPass_runner::check_concat_lanes() {
     // stays structural unless a later pass can materialize it; no width is
     // guessed from field values.
     if (lane_bundle && (lane_field_count > 1 || lane_bundle->has_named_top())) {
-      const auto     logical         = concat_logical_name(lane_name);
-      const auto     root            = logical.empty() ? std::string_view(lane_name) : logical;
+      const auto logical = concat_logical_name(lane_name);
+      const auto root = logical.empty() ? std::string_view(lane_name) : logical;
       const uint32_t array_elem_bits = array_elem_declared_bits(*lane_bundle);
-      uint64_t       tuple_total     = 0;
-      bool           complete        = true;
+      uint64_t tuple_total = 0;
+      bool complete = true;
       for (const auto& field : lane_bundle->top_levels()) {
         if (field.has_leafs || (field.pos < 0 && field.name.empty())) {
           complete = false;
           break;
         }
         const std::string key = field.pos >= 0 ? std::to_string(field.pos) : std::string(field.name);
-        const auto        facts
-            = upass::decl_facts::lookup(symbol_table_, lm ? lm->get_lnast().get() : nullptr, absl::StrCat(root, ".", key));
+        const auto facts = upass::decl_facts::lookup(symbol_table_, lm ? lm->get_lnast().get() : nullptr, absl::StrCat(root, ".", key));
         const uint32_t field_bits = (facts && facts->has_type_spec) ? facts->bits : array_elem_bits;
         if (field_bits == 0) {
           complete = false;
@@ -1723,7 +1700,7 @@ void uPass_runner::check_concat_lanes() {
         if (const auto it = sites.find(std::string(raw_name)); it != sites.end()) {
           for (const auto& site : it->second) {
             const auto name_nid = tree->get_first_child(site);
-            const auto type    = name_nid.is_invalid() ? name_nid : tree->get_sibling_next(name_nid);
+            const auto type = name_nid.is_invalid() ? name_nid : tree->get_sibling_next(name_nid);
             if (!type.is_invalid() && Lnast_ntype::is_prim_type_int(tree->get_type(type))) {
               for (const auto bound : tree->children(type)) {
                 deferred |= Lnast_ntype::is_ref(tree->get_type(bound));
@@ -1739,15 +1716,15 @@ void uPass_runner::check_concat_lanes() {
     }
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "concat-untyped-lane",
+        .code = "concat-untyped-lane",
         .category = "type",
-        .pass     = "upass.runner",
-        .message  = lane_is_ref ? std::format("concat lane `{}` has no declared bit width", lane_name)
-                                : std::format("concat lane `{}` is a literal, which has no declared bit width", lane_name),
-        .span     = std::move(span),
-        .hint     = "a concat window is sized by the lane's DECLARED type -- never by its value, an inferred range, "
-                    "or a literal's spelling -- because narrowing one lane would shift every lane above it; bind it to "
-                    "a typed name first (`const w:U4 = <expr>` then `(..., w, ...)#[..]`)",
+        .pass = "upass.runner",
+        .message = lane_is_ref ? std::format("concat lane `{}` has no declared bit width", lane_name)
+                               : std::format("concat lane `{}` is a literal, which has no declared bit width", lane_name),
+        .span = std::move(span),
+        .hint = "a concat window is sized by the lane's DECLARED type -- never by its value, an inferred range, "
+                "or a literal's spelling -- because narrowing one lane would shift every lane above it; bind it to "
+                "a typed name first (`const w:U4 = <expr>` then `(..., w, ...)#[..]`)",
     });
     bad = true;
   }
@@ -1811,34 +1788,29 @@ void uPass_runner::check_concat_dest(std::string_view dest_name, std::string_vie
   if (!concat_dest_checked_.insert(nid).second) {
     return;
   }
-  const uint32_t     declared = concat_lane_declared_bits(dest_name);
-  livehd::diag::Span span     = lm->current_span();
+  const uint32_t declared = concat_lane_declared_bits(dest_name);
+  livehd::diag::Span span = lm->current_span();
   if (declared == 0) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "concat-untyped-dest",
+        .code = "concat-untyped-dest",
         .category = "type",
-        .pass     = "upass.runner",
-        .message  = std::format("`{}` is assigned a concat but has no declared type", dest_name),
-        .span     = std::move(span),
-        .hint     = std::format("a concat's destination must declare the {}-bit width its lanes add up to "
-                                "(e.g. `{}:U{}` or `{}:S{}`)",
-                            cit->second,
-                            dest_name,
-                            cit->second,
-                            dest_name,
-                            cit->second),
+        .pass = "upass.runner",
+        .message = std::format("`{}` is assigned a concat but has no declared type", dest_name),
+        .span = std::move(span),
+        .hint = std::format("a concat's destination must declare the {}-bit width its lanes add up to "
+                            "(e.g. `{}:U{}` or `{}:S{}`)",
+                            cit->second, dest_name, cit->second, dest_name, cit->second),
     });
     return;
   }
   if (declared != cit->second) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "concat-width-mismatch",
+        .code = "concat-width-mismatch",
         .category = "type",
-        .pass     = "upass.runner",
-        .message
-        = std::format("`{}` is declared {} bits but the concat assigned to it is {} bits", dest_name, declared, cit->second),
+        .pass = "upass.runner",
+        .message = std::format("`{}` is declared {} bits but the concat assigned to it is {} bits", dest_name, declared, cit->second),
         .span = std::move(span),
         .hint = "a concat's destination must match the lane sum EXACTLY, so the bit layout the source states is "
                 "the layout the destination has -- widen or narrow the lanes, not the destination",
@@ -1892,11 +1864,11 @@ uint32_t uPass_runner::concat_lane_declared_bits(std::string_view lane_name, std
   // `tuple_get(lane_name, base, field...)`. prp2lnast emits dotted argument
   // reads immediately before their consuming concat; limiting the search to
   // the enclosing statement list also avoids cross-function temp collisions.
-  const auto tree_name     = raw_name.empty() ? lane_name : raw_name;
+  const auto tree_name = raw_name.empty() ? lane_name : raw_name;
   const bool compiler_temp = lane_name.front() == '%' || lane_name.starts_with("___");
   if (compiler_temp && lm && lm->get_lnast()) {
-    const auto& ln         = *lm->get_lnast();
-    auto        concat_nid = lm->get_current_nid();
+    const auto& ln = *lm->get_lnast();
+    auto concat_nid = lm->get_current_nid();
     while (!concat_nid.is_invalid() && !Lnast_ntype::is_concat(ln.get_type(concat_nid))) {
       concat_nid = ln.get_parent(concat_nid);
     }
@@ -1969,8 +1941,7 @@ uint32_t uPass_runner::concat_lane_declared_bits(std::string_view lane_name, std
       }
     }
   }
-  if (const auto f = upass::decl_facts::lookup(symbol_table_, lm ? lm->get_lnast().get() : nullptr, base);
-      f && f->has_type_spec && f->bits != 0) {
+  if (const auto f = upass::decl_facts::lookup(symbol_table_, lm ? lm->get_lnast().get() : nullptr, base); f && f->has_type_spec && f->bits != 0) {
     return f->bits;
   }
   // Last: the lane's OWN name, even when it is a compiler temp. `base` is empty
@@ -2026,12 +1997,12 @@ std::vector<std::string> uPass_runner::resolve_concat_widths(std::string& dst_na
   lm->move_to_child();
   dst_name = std::string(lm->current_text());  // child 0 is the dst ref
 
-  uint64_t total     = 0;
-  bool     all_bound = true;
+  uint64_t total = 0;
+  bool all_bound = true;
   while (lm->move_to_sibling()) {
     const std::string lane_name(lm->current_text());
-    const auto        raw_name    = lm->current_raw_text();
-    const bool        lane_is_ref = lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref;
+    const auto raw_name = lm->current_raw_text();
+    const bool lane_is_ref = lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref;
     if (!lm->move_to_sibling()) {
       all_bound = false;  // trailing lane with no width operand: malformed, tolg reports it
       break;
@@ -2040,7 +2011,7 @@ std::vector<std::string> uPass_runner::resolve_concat_widths(std::string& dst_na
     // it off the operand type) has better information than anything derivable
     // from a name, and re-deriving it could disagree.
     const auto bound_txt = std::string(lm->current_text());
-    const bool is_nil    = bound_txt.empty() || bound_txt == "nil";
+    const bool is_nil = bound_txt.empty() || bound_txt == "nil";
     if (!is_nil) {
       widths.emplace_back();  // keep whatever is there
       auto v = Dlop::from_pyrope(bound_txt);
@@ -2111,18 +2082,18 @@ std::string uPass_runner::resolve_x_fill() {
   if (!lm->has_child()) {
     return {};
   }
-  const auto  saved = lm->save_cursor();
+  const auto saved = lm->save_cursor();
   std::string out;
   lm->move_to_child();
   const std::string dst(lm->current_text());  // child 0 is the dst ref
   // Exactly two children: a plain scalar store. An indexed / multi-level write
   // targets part of the destination, which is not the whole declared envelope.
   if (!dst.empty() && lm->move_to_sibling() && Lnast_ntype::is_const(lm->get_raw_ntype())) {
-    const auto txt      = std::string(lm->current_text());
+    const auto txt = std::string(lm->current_text());
     const bool last_kid = !lm->move_to_sibling();  // a third child = an indexed write, not a whole store
     // An SSA version holds a value OF the declared variable, so it answers to
     // the base name's envelope (the poison store lands on `x___ssa_1`).
-    auto       f        = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), dst);
+    auto f = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), dst);
     // An SSA version answers to the base name's envelope, and it reaches here
     // under EITHER of the two spellings a version can carry:
     //
@@ -2165,8 +2136,8 @@ std::string uPass_runner::resolve_x_fill() {
     // direct, `65'sb1?…?` after the round trip. Only `has_type_spec` facts
     // qualify (an io port or an explicit `[bits=N]`), never an inferred width.
     std::optional<Dlop> envelope;
-    if (f && f->range_max && f->range_min && f->range_max->is_integer() && !f->range_max->is_negative()
-        && !f->range_min->is_negative() && !f->range_max->has_unknowns()) {
+    if (f && f->range_max && f->range_min && f->range_max->is_integer() && !f->range_max->is_negative() && !f->range_min->is_negative()
+        && !f->range_max->has_unknowns()) {
       envelope = *f->range_max;
     } else if (f && f->has_type_spec && f->kind == upass::decl_facts::Num::unsigned_int && f->bits > 0) {
       envelope = *Dlop::get_mask_value(static_cast<int>(f->bits));
@@ -2198,8 +2169,8 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
     emit_io_with_type_slots();  // port type slots need the named-alias concretization
     return;
   }
-  const auto op_ntype         = lm->current_type();
-  const bool is_call          = Lnast_ntype::is_func_call(op_ntype);
+  const auto op_ntype = lm->current_type();
+  const bool is_call = Lnast_ntype::is_func_call(op_ntype);
   const auto saved_active_def = stream_ssa_active_def_;
   if (stream_ssa_enabled_ && lm->get_lnast().get() == root_lnast_.get()) {
     const uint64_t node_id = lm->get_current_nid().get_class_index().value;
@@ -2223,7 +2194,7 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
   // lane ABOVE it -- a silent miscompile, not a lost bound. An unresolvable
   // lane keeps its `nil` and upass.tolg reports it with a span.
   std::vector<std::string> concat_widths;  // one per lane, "" = leave the nil
-  std::string              concat_dst;
+  std::string concat_dst;
   if (Lnast_ntype::is_concat(op_ntype)) {
     concat_widths = resolve_concat_widths(concat_dst);
   }
@@ -2237,7 +2208,7 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
   // `ref` must NOT be folded: the ref names a TYPE, not a value, so folding it
   // through the symbol table (e.g. `const a = …; const x:a = …`) would replace
   // the type with `a`'s value. Keep child 1 verbatim for these op-nodes.
-  const bool type_slot_at_1  = Lnast_ntype::is_declare(op_ntype) || Lnast_ntype::is_type_spec(op_ntype);
+  const bool type_slot_at_1 = Lnast_ntype::is_declare(op_ntype) || Lnast_ntype::is_type_spec(op_ntype);
   // A tuple/array element store (`store(w, 0, v)`) mutates the aggregate's
   // CURRENT stream-SSA version in place, as the established SSA transformer
   // does (`store(w___ssa_1, 0, v)`). The raw name would update a version that
@@ -2255,7 +2226,7 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
     lm->move_to_sibling();
     lm->move_to_sibling();
     const auto attr = lm->current_raw_text();
-    valid_base      = attr == "valid" || attr == "retry" || attr == "fire";
+    valid_base = attr == "valid" || attr == "retry" || attr == "fire";
     lm->restore_cursor(peek);
   }
 
@@ -2264,7 +2235,7 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
     int idx = 0;
     do {
       const bool is_type_slot = (idx == 1 && type_slot_at_1);
-      const bool is_lhs       = ((idx == 0) && !fold_all) || is_type_slot;
+      const bool is_lhs = ((idx == 0) && !fold_all) || is_type_slot;
       if (is_call && idx == 1) {
         call_callee = std::string(lm->current_raw_text());  // callee id — never frame-renamed
       }
@@ -2273,8 +2244,7 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
         // to primitive types — nothing else to emit
       } else if (idx == 0 && is_lhs && stream_ssa_active_def_.has_value() && Lnast_ntype::is_ref(lm->get_raw_ntype())) {
         emit_leaf(Lnast_node::create_ref(stream_ssa_active_def_->output));
-      } else if (idx == 0 && stream_mutation && Lnast_ntype::is_ref(lm->get_raw_ntype())
-                 && stream_ssa_ref_name(lm->current_text()) != lm->current_text()) {
+      } else if (idx == 0 && stream_mutation && Lnast_ntype::is_ref(lm->get_raw_ntype()) && stream_ssa_ref_name(lm->current_text()) != lm->current_text()) {
         emit_leaf(Lnast_node::create_ref(stream_ssa_ref_name(lm->current_text())));
       } else if (valid_base && idx == 1 && lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref) {
         if (const auto renamed = stream_ssa_enabled_ ? stream_ssa_ref_name(lm->current_text()) : std::string(lm->current_text());
@@ -2342,8 +2312,8 @@ void uPass_runner::stamp_loop_inst_suffix(std::string_view callee) {
   }
   bool becomes_instance = name.starts_with("lg:");
   if (!becomes_instance) {
-    auto       c     = lookup_callee(name);
-    const auto k     = c ? c->get_lambda_kind() : std::string_view{};
+    auto c = lookup_callee(name);
+    const auto k = c ? c->get_lambda_kind() : std::string_view{};
     becomes_instance = (k == "mod" || k == "pipe" || k == "fluid" || k == "comb");
   }
   if (!becomes_instance) {
@@ -2442,8 +2412,8 @@ bool uPass_runner::track_param_provenance() {
     return false;
   }
   const std::string dst(lm->current_text());
-  bool              derived = preserved_param_names_.contains(dst);
-  auto              scan    = [&](auto&& self) -> void {
+  bool derived = preserved_param_names_.contains(dst);
+  auto scan = [&](auto&& self) -> void {
     if (Lnast_ntype::is_ref(lm->get_raw_ntype()) && preserved_param_names_.contains(std::string(lm->current_text()))) {
       derived = true;
     }
@@ -2496,7 +2466,7 @@ void uPass_runner::process_drop_candidate(Pass_method fn, bool fold_all) {
     lm->move_to_child();
     if (Lnast_ntype::is_ref(lm->get_raw_ntype())) {
       const auto name = lm->current_text();
-      const auto b    = symbol_table_.get_bundle(name);
+      const auto b = symbol_table_.get_bundle(name);
       const auto mode = b ? b->get_mode() : upass::Mode::unknown;
       if (mode != upass::Mode::reg_kind && mode != upass::Mode::mut_kind && mode != upass::Mode::wire_kind) {
         drop = symbol_table_.known_const_scalar(name).has_value() && !is_inline_output_driver(name);
@@ -2529,10 +2499,10 @@ bool uPass_runner::resolve_node_operands(Resolved_node& out) {
   // src per the store contract.
   const auto root = std::string(Bundle::get_first_level(out.dst_name));
   if (auto b = symbol_table_.get_bundle_for_write(root); b) {
-    out.dst           = std::move(b);
+    out.dst = std::move(b);
     out.dst_was_bound = true;
   } else {
-    out.dst           = std::make_shared<Bundle>(root);
+    out.dst = std::make_shared<Bundle>(root);
     out.dst_was_bound = false;
   }
 
@@ -2544,7 +2514,7 @@ bool uPass_runner::resolve_node_operands(Resolved_node& out) {
       // itself is owned by the Lnast (get_const_value, memoized there); this layer
       // additionally caches the upass Kind/pattern derivation and the
       // unparseable-literal fallback so neither is recomputed per dispatched node.
-      auto       cit = const_parse_cache_.find(txt);
+      auto cit = const_parse_cache_.find(txt);
       if (cit == const_parse_cache_.end()) {
         Dlop v;
         try {
@@ -2552,9 +2522,9 @@ bool uPass_runner::resolve_node_operands(Resolved_node& out) {
         } catch (...) {
           v = *Dlop::from_string(txt);
         }
-        const auto k       = upass::literal_kind(txt, v);
+        const auto k = upass::literal_kind(txt, v);
         const bool pattern = txt.size() >= 3 && txt[0] == '0' && (txt[1] == 's' || txt[1] == 'u') && txt[2] == 'b';
-        cit                = const_parse_cache_.emplace(std::string(txt), Parsed_const{std::move(v), k, pattern}).first;
+        cit = const_parse_cache_.emplace(std::string(txt), Parsed_const{std::move(v), k, pattern}).first;
       }
       const auto& pc = cit->second;
       out.src.push_back(upass::Operand{std::string_view{}, Bundle::make_const(pc.value, pc.kind), pc.pattern});
@@ -2594,7 +2564,7 @@ bool uPass_runner::dispatch_push(upass::Push_method fn, Resolved_node& rn) {
     // mid-descent has also PUSHED parents, and leaving those on the stack makes
     // every later move_to_parent() return the wrong node.
     const auto here = lm->save_cursor();
-    const auto t0   = dispatch_stats_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    const auto t0 = dispatch_stats_ ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
     try {
       if ((entry.pass.get()->*fn)(rn.dst_name, *rn.dst, upass::Src_span{rn.src}) == upass::Vote::drop) {
         any_drop = true;
@@ -2628,7 +2598,7 @@ bool uPass_runner::dispatch_push(upass::Push_method fn, Resolved_node& rn) {
     // resolve_node_operands already unshared this dst before dispatch. A
     // second writable lookup would see rn.dst's reference and clone it again,
     // forcing a whole-array fact merge even when no pass replaced the slot.
-    auto       now  = symbol_table_.peek_writable_bundle(root) == rn.dst.get() ? rn.dst : symbol_table_.get_bundle_for_write(root);
+    auto now = symbol_table_.peek_writable_bundle(root) == rn.dst.get() ? rn.dst : symbol_table_.get_bundle_for_write(root);
     if (now) {
       if (now.get() != rn.dst.get()) {
         merge_fact_fields(*now, *rn.dst);
@@ -2641,31 +2611,27 @@ bool uPass_runner::dispatch_push(upass::Push_method fn, Resolved_node& rn) {
       // fail cleanly instead of tripping a hard invariant abort.
       {
         const Bundle::Entry& e0 = now->get_entry(bundle_path::of_string("0"));
-        if (!Lnast::is_tmp(rn.dst_name) && !e0.trivial.is_invalid() && e0.trivial.is_integer() && !e0.trivial.has_unknowns()
-            && !e0.bw_max.is_invalid() && !e0.bw_min.is_invalid()) {
-          const bool over  = e0.trivial.gt_op(e0.bw_max)->is_known_true();
+        if (!Lnast::is_tmp(rn.dst_name) && !e0.trivial.is_invalid() && e0.trivial.is_integer() && !e0.trivial.has_unknowns() && !e0.bw_max.is_invalid()
+            && !e0.bw_min.is_invalid()) {
+          const bool over = e0.trivial.gt_op(e0.bw_max)->is_known_true();
           const bool under = e0.trivial.lt_op(e0.bw_min)->is_known_true();
           if ((over || under) && !livehd::diag::sink().has_errors()) {
             auto user = upass::Lnast_manager::user_name(Bundle::get_first_level(rn.dst_name));
-            user      = user.substr(0, user.find("___ssa_"));  // the variable, not its SSA version
+            user = user.substr(0, user.find("___ssa_"));  // the variable, not its SSA version
             livehd::diag::sink().emit(livehd::diag::Diagnostic{
                 .severity = livehd::diag::Severity::error,
-                .code     = "bitwidth-overflow",
+                .code = "bitwidth-overflow",
                 .category = "bitwidth",
-                .pass     = "upass.runner",
-                .message  = std::format("`{}` (value {}) does not fit its declared range [{}, {}]",
-                                       user,
-                                       e0.trivial.to_decimal_string(),
-                                       e0.bw_min.to_decimal_string(),
-                                       e0.bw_max.to_decimal_string()),
-                .span     = lm->current_span(),
-                .hint     = "widen the declared type, force fewer bits with a bit-select, or adjust the value",
+                .pass = "upass.runner",
+                .message = std::format("`{}` (value {}) does not fit its declared range [{}, {}]", user, e0.trivial.to_decimal_string(),
+                                       e0.bw_min.to_decimal_string(), e0.bw_max.to_decimal_string()),
+                .span = lm->current_span(),
+                .hint = "widen the declared type, force fewer bits with a bit-select, or adjust the value",
             });
           }
         }
       }
-    } else if (!rn.dst_was_bound
-               && (!rn.dst->is_empty() || rn.dst->get_mode() != upass::Mode::unknown || !rn.dst->get_type_name().empty())) {
+    } else if (!rn.dst_was_bound && (!rn.dst->is_empty() || rn.dst->get_mode() != upass::Mode::unknown || !rn.dst->get_type_name().empty())) {
       // set() anchors ___ tmps at the function scope and records the
       // uncertain-arm modification.
       (void)symbol_table_.set(root, rn.dst);
@@ -2689,14 +2655,14 @@ void uPass_runner::apply_pending_field_facts(std::string_view root) {
   }
 
   auto& pending = symbol_table_.pending_decl_facts;
-  auto& keys    = root_it->second;
-  auto  out     = keys.begin();
+  auto& keys = root_it->second;
+  auto out = keys.begin();
   for (const auto& key : keys) {
     auto it = pending.find(key);
     if (it == pending.end()) {
       continue;
     }
-    const auto    fpath = Bundle::get_all_but_first_level(key);
+    const auto fpath = Bundle::get_all_but_first_level(key);
     // READ-ONLY probe first: never clone just to poll. This stash is drained
     // once per dispatched node, and the COW unshare inside get_bundle_for_write
     // (the old probe) cloned the whole root bundle on every poll — O(N^2) on a
@@ -2709,10 +2675,10 @@ void uPass_runner::apply_pending_field_facts(std::string_view root) {
       continue;
     }
     // Field materialized → apply. Unshare for the write only now (rare path).
-    auto          rb = symbol_table_.get_bundle_for_write(root);
-    const auto&   pf = it->second;
+    auto rb = symbol_table_.get_bundle_for_write(root);
+    const auto& pf = it->second;
     Bundle::Entry fe = rb->get_entry(bundle_path::of_string(fpath));
-    fe.immutable     = false;
+    fe.immutable = false;
     if (pf.kind != upass::Kind::unknown) {
       fe.kind = pf.kind;
     }
@@ -2761,34 +2727,34 @@ void uPass_runner::merge_fact_fields(Bundle& bound, const Bundle& from) {
     if (key == "0" && !bound_scalar) {
       continue;
     }
-    Bundle::Entry e   = bound.get_entry(bundle_path::of_string(key));
-    bool          dif = false;
+    Bundle::Entry e = bound.get_entry(bundle_path::of_string(key));
+    bool dif = false;
     if (e.kind == upass::Kind::unknown && fe.kind != upass::Kind::unknown) {
       e.kind = fe.kind;
-      dif    = true;
+      dif = true;
     }
     if (e.decl_max.is_invalid() && !fe.decl_max.is_invalid()) {
       e.decl_max = fe.decl_max;
-      dif        = true;
+      dif = true;
     }
     if (e.decl_min.is_invalid() && !fe.decl_min.is_invalid()) {
       e.decl_min = fe.decl_min;
-      dif        = true;
+      dif = true;
     }
     // bw is VALUE-derived: the throwaway carries THIS node's fresh
     // derivation — it replaces any pair the slot still holds (a stale pair
     // would no longer contain the new value).
     if (!fe.bw_max.is_invalid() && (e.bw_max.is_invalid() || !e.bw_max.is_known_eq(fe.bw_max))) {
       e.bw_max = fe.bw_max;
-      dif      = true;
+      dif = true;
     }
     if (!fe.bw_min.is_invalid() && (e.bw_min.is_invalid() || !e.bw_min.is_known_eq(fe.bw_min))) {
       e.bw_min = fe.bw_min;
-      dif      = true;
+      dif = true;
     }
     if (!e.comptime && fe.comptime) {
       e.comptime = true;
-      dif        = true;
+      dif = true;
     }
     if (dif) {
       bound.set(bundle_path::of_string(key), std::move(e));
@@ -2797,7 +2763,7 @@ void uPass_runner::merge_fact_fields(Bundle& bound, const Bundle& from) {
 }
 
 void uPass_runner::process_drop_candidate_push(upass::Push_method fn, bool fold_all) {
-  const bool    parameter_expr = !fold_all && track_param_provenance();
+  const bool parameter_expr = !fold_all && track_param_provenance();
   Resolved_node rn;
   if (!resolve_node_operands(rn)) {
     // No leading dst ref: still push-dispatch with a throwaway dst (hooks
@@ -2846,7 +2812,7 @@ void uPass_runner::process_drop_candidate_push(upass::Push_method fn, bool fold_
   // the input), but a later inliner of this materialized body binds the param
   // from it at every call that omits the arg, so a constant default must
   // survive as a store instead of folding away with its (absent) readers.
-  const bool output_driver        = io_output_names_.contains(rn.dst_name) || default_value_names_.contains(rn.dst_name);
+  const bool output_driver = io_output_names_.contains(rn.dst_name) || default_value_names_.contains(rn.dst_name);
   const bool inline_output_driver = !output_driver && vote_drop && is_inline_output_driver(rn.dst_name);
   if ((!vote_drop || output_driver || inline_output_driver || parameter_expr) && !any_pass_drops()) {
     emit_op_with_fold(fold_all);
@@ -2884,8 +2850,7 @@ std::string lsp_render_leaf_type(const Bundle::Entry& fe) {
   const auto ubits = [](int64_t hi) -> int { return hi <= 0 ? 0 : static_cast<int>(std::bit_width(static_cast<uint64_t>(hi))); };
   const auto sbits = [](int64_t lo, int64_t hi) -> int {
     const auto sb = [](int64_t v) {
-      return v >= 0 ? static_cast<int>(std::bit_width(static_cast<uint64_t>(v))) + 1
-                    : static_cast<int>(std::bit_width(static_cast<uint64_t>(-v - 1))) + 1;
+      return v >= 0 ? static_cast<int>(std::bit_width(static_cast<uint64_t>(v))) + 1 : static_cast<int>(std::bit_width(static_cast<uint64_t>(-v - 1))) + 1;
     };
     return std::max(sb(lo), sb(hi));
   };
@@ -2894,22 +2859,22 @@ std::string lsp_render_leaf_type(const Bundle::Entry& fe) {
   // width; an unsigned envelope (min >= 0) drops the sign bit. Unlike to_i64
   // this handles >62-bit types (u64/u128) whose bounds don't fit int64, so the
   // width still renders instead of collapsing to `int`.
-  bool       dsgn  = false;
+  bool dsgn = false;
   const auto dbits = [&]() -> std::optional<int> {
     const auto& dmax = fe.decl_max;
     const auto& dmin = fe.decl_min;
     if ((dmax.is_invalid() || !dmax.is_integer()) && (dmin.is_invalid() || !dmin.is_integer())) {
       return std::nullopt;
     }
-    dsgn          = !dmin.is_invalid() && dmin.is_integer() && dmin.is_negative();
+    dsgn = !dmin.is_invalid() && dmin.is_integer() && dmin.is_negative();
     const auto bw = [](const Dlop& v) -> int { return (v.is_invalid() || !v.is_integer()) ? 0 : v.get_signed_bits(); };
-    const int  b  = dsgn ? std::max(bw(dmax), bw(dmin)) : (dmax.is_known_zero() ? 0 : bw(dmax) - 1);
+    const int b = dsgn ? std::max(bw(dmax), bw(dmin)) : (dmax.is_known_zero() ? 0 : bw(dmax) - 1);
     return b > 0 ? std::optional<int>(b) : std::nullopt;
   }();
   const auto dlo = to_i64(fe.decl_min);
   const auto dhi = to_i64(fe.decl_max);
-  auto       lo  = to_i64(fe.bw_min);
-  auto       hi  = to_i64(fe.bw_max);
+  auto lo = to_i64(fe.bw_min);
+  auto hi = to_i64(fe.bw_max);
   if (!lo || !hi) {  // no derived range: a comptime value is its own point range
     if (const auto v = to_i64(fe.trivial); v) {
       lo = v;
@@ -2924,15 +2889,15 @@ std::string lsp_render_leaf_type(const Bundle::Entry& fe) {
     return unsigned_decl ? "Unsigned" : "Signed";
   }
   bool sgn;
-  int  bits;
+  int bits;
   if (dbits) {
-    sgn  = dsgn;
+    sgn = dsgn;
     bits = *dbits;
   } else if (have_decl_i64) {
-    sgn  = *dlo < 0;
+    sgn = *dlo < 0;
     bits = sgn ? sbits(*dlo, *dhi) : ubits(*dhi);
   } else {
-    sgn  = *lo < 0;
+    sgn = *lo < 0;
     bits = sgn ? sbits(*lo, *hi) : ubits(*hi);
   }
   std::string r(1, sgn ? 'S' : 'U');
@@ -2994,9 +2959,9 @@ Bundle::Entry lsp_overlay_pending(Bundle::Entry fe, const Symbol_table& st, cons
 // the pending-facts overlay lookup.
 std::string lsp_render_tuple(const Bundle& b, const Symbol_table& st, std::string_view root) {
   constexpr size_t kMaxFields = 8;
-  const auto       leaves     = b.non_attr_entries();
-  std::string      r          = "tuple(";
-  size_t           shown      = 0;
+  const auto leaves = b.non_attr_entries();
+  std::string r = "tuple(";
+  size_t shown = 0;
   for (const auto& [key, fe] : leaves) {
     if (shown == kMaxFields) {
       r += ", …+";
@@ -3009,9 +2974,9 @@ std::string lsp_render_tuple(const Bundle& b, const Symbol_table& st, std::strin
     std::string pkey(root);
     pkey += '.';
     pkey += key;
-    r    += key;
-    r    += ": ";
-    r    += lsp_render_leaf_type(lsp_overlay_pending(fe, st, pkey));
+    r += key;
+    r += ": ";
+    r += lsp_render_leaf_type(lsp_overlay_pending(fe, st, pkey));
     ++shown;
   }
   r += ')';
@@ -3027,7 +2992,7 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
     return;  // throwaway dst or a compiler temporary: no user-visible name
   }
   const auto nid = lm->get_current_nid();
-  const auto sp  = lm->get_lnast()->span_of(nid);
+  const auto sp = lm->get_lnast()->span_of(nid);
   if (!sp.start_line) {
     return;  // synthesized / inlined node with no resolvable source location
   }
@@ -3052,8 +3017,7 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
   const auto ubits = [](int64_t hi) -> int { return hi <= 0 ? 0 : static_cast<int>(std::bit_width(static_cast<uint64_t>(hi))); };
   const auto sbits = [](int64_t lo, int64_t hi) -> int {
     const auto sb = [](int64_t v) {
-      return v >= 0 ? static_cast<int>(std::bit_width(static_cast<uint64_t>(v))) + 1
-                    : static_cast<int>(std::bit_width(static_cast<uint64_t>(-v - 1))) + 1;
+      return v >= 0 ? static_cast<int>(std::bit_width(static_cast<uint64_t>(v))) + 1 : static_cast<int>(std::bit_width(static_cast<uint64_t>(-v - 1))) + 1;
     };
     return std::max(sb(lo), sb(hi));
   };
@@ -3067,23 +3031,23 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
   // side-channel (harvested by the SSA upass): the authoritative declared bits +
   // sign + value range. For an internal (non-IO) declared var, fall back to the
   // live bundle's declared envelope (decl_min/decl_max).
-  std::optional<int>     dbits;                // declared bit width (prefix)
-  bool                   dsigned     = false;  // declared sign
-  bool                   dsign_known = false;  // dsigned comes from a declared integer type
-  std::optional<int64_t> dlo;                  // declared value envelope
+  std::optional<int> dbits;    // declared bit width (prefix)
+  bool dsigned = false;        // declared sign
+  bool dsign_known = false;    // dsigned comes from a declared integer type
+  std::optional<int64_t> dlo;  // declared value envelope
   std::optional<int64_t> dhi;
-  Io_kind                io_kind    = Io_kind::none;  // declared bool/string on an IO leaf
+  Io_kind io_kind = Io_kind::none;  // declared bool/string on an IO leaf
   // Derive the declared width + i64 envelope from a type's (max, min) Consts.
   // get_signed_bits() handles >62-bit types (u64/u128) whose bounds don't fit int64,
   // so dbits is set even when to_i64 (dlo/dhi) cannot represent the bound.
-  const auto             apply_decl = [&](const Dlop& dmax, const Dlop& dmin) {
+  const auto apply_decl = [&](const Dlop& dmax, const Dlop& dmin) {
     if ((dmax.is_invalid() || !dmax.is_integer()) && (dmin.is_invalid() || !dmin.is_integer())) {
       return;
     }
-    dsigned       = !dmin.is_invalid() && dmin.is_integer() && dmin.is_negative();
-    dsign_known   = !dmin.is_invalid() && dmin.is_integer();
+    dsigned = !dmin.is_invalid() && dmin.is_integer() && dmin.is_negative();
+    dsign_known = !dmin.is_invalid() && dmin.is_integer();
     const auto bw = [](const Dlop& v) -> int { return (v.is_invalid() || !v.is_integer()) ? 0 : v.get_signed_bits(); };
-    const int  b  = dsigned ? std::max(bw(dmax), bw(dmin)) : (dmax.is_known_zero() ? 0 : bw(dmax) - 1);
+    const int b = dsigned ? std::max(bw(dmax), bw(dmin)) : (dmax.is_known_zero() ? 0 : bw(dmax) - 1);
     if (b > 0) {
       dbits = b;
     }
@@ -3091,7 +3055,7 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
     dhi = to_i64(dmax);
   };
   {
-    const auto&           io    = lm->get_lnast()->io_meta();
+    const auto& io = lm->get_lnast()->io_meta();
     const Lnast_io_entry* found = nullptr;
     for (const auto& e : io.outputs) {
       if (std::string_view(e.name) == base) {
@@ -3108,9 +3072,9 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
       }
     }
     if (found != nullptr) {
-      dsigned     = found->is_signed;
+      dsigned = found->is_signed;
       dsign_known = found->kind == Io_kind::integer;
-      io_kind     = found->kind;
+      io_kind = found->kind;
       if (found->bits > 0) {
         dbits = found->bits;
       }
@@ -3162,7 +3126,7 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
   // value (e.g. a raw input), in which case the declared envelope is shown.
   std::optional<int64_t> ilo;
   std::optional<int64_t> ihi;
-  const auto&            ranges = lm->get_lnast()->bw_meta().ranges;
+  const auto& ranges = lm->get_lnast()->bw_meta().ranges;
   if (const auto it = ranges.find(std::string(dst_name)); it != ranges.end() && !it->second.unbounded) {
     ilo = it->second.min;
     ihi = it->second.max;
@@ -3233,12 +3197,12 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
   const auto emit = [&](std::string_view nm, std::string rend) {
     livehd::lsp_index::Entry e;
     e.start_line = sp.start_line ? *sp.start_line : 0;
-    e.start_col  = sp.start_col ? *sp.start_col : 0;
-    e.end_line   = sp.end_line ? *sp.end_line : e.start_line;
-    e.end_col    = sp.end_col ? *sp.end_col : e.start_col;
-    e.file       = sp.file;
-    e.name       = std::string(nm);
-    e.render     = std::move(rend);
+    e.start_col = sp.start_col ? *sp.start_col : 0;
+    e.end_line = sp.end_line ? *sp.end_line : e.start_line;
+    e.end_col = sp.end_col ? *sp.end_col : e.start_col;
+    e.file = sp.file;
+    e.name = std::string(nm);
+    e.render = std::move(rend);
     livehd::lsp_index::index().record(std::move(e));
   };
 
@@ -3259,9 +3223,9 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
       }
     }
     std::string render(base);
-    render        += " : ";
-    render        += reg_pfx;
-    bool rendered  = false;
+    render += " : ";
+    render += reg_pfx;
+    bool rendered = false;
     if (const auto sb = bun->get_bundle(bundle_path::of_string(sub)); sb) {
       const auto leaves = sb->non_attr_entries();
       // An empty sub-bundle is only a structural placeholder.  Its scalar
@@ -3280,7 +3244,7 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
       render += lsp_render_leaf_type(lsp_overlay_pending(bun->get_entry(bundle_path::of_string(sub)), symbol_table_, base_s));
     }
     emit(base, std::move(render));
-    const auto  first = Bundle::get_first_level(base);
+    const auto first = Bundle::get_first_level(base);
     std::string crend(first);
     crend += " : ";
     crend += reg_pfx;
@@ -3318,20 +3282,19 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
     }
     bool callee_shape = txt.find('.') != std::string::npos;
     for (const char c : txt) {
-      callee_shape
-          = callee_shape && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.');
+      callee_shape = callee_shape && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.');
     }
     if (const auto fn = callee_shape ? lookup_callee(txt) : nullptr; fn) {
-      const auto lk  = fn->get_lambda_kind();
-      render        += lk.empty() ? std::string_view("fun") : lk;
-      render        += ' ';
-      render        += txt;
+      const auto lk = fn->get_lambda_kind();
+      render += lk.empty() ? std::string_view("fun") : lk;
+      render += ' ';
+      render += txt;
     } else {
       render += "String";
     }
   } else {
     const bool have_decl = dlo && dhi;  // declared envelope fits int64
-    const bool have_inf  = ilo && ihi;  // inferred range known
+    const bool have_inf = ilo && ihi;   // inferred range known
     if (!have_decl && !have_inf && !dbits) {
       // no declared width and no derived range: a width-less `x:Unsigned` keeps its sign
       render += (dsign_known && !dsigned) ? "Unsigned" : "Signed";
@@ -3339,7 +3302,7 @@ void uPass_runner::record_lsp_def(std::string_view dst_name) {
       // Width prefix = the DECLARED width when known (dbits — handles u64/u128
       // whose bounds don't fit int64), else derived from the i64 envelope/range.
       const bool sgn = dbits ? dsigned : (have_decl ? dsigned : (*ilo < 0));
-      int        bits;
+      int bits;
       if (dbits) {
         bits = *dbits;
       } else if (have_decl) {
@@ -3453,8 +3416,8 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
     // recursion is allowed (gated at the call site on constant args). The dead
     // tuple_dsts/tuple_param/ref_aliases bookkeeping the old code computed then
     // `(void)`'d is dropped here — it also shed a pile of get_name calls.
-    const auto& io        = ln->io_meta();
-    auto        reg_stmts = ln->get_first_child(ln->get_root());
+    const auto& io = ln->io_meta();
+    auto reg_stmts = ln->get_first_child(ln->get_root());
     if (reg_stmts.is_valid() && ln->get_type(reg_stmts) == Lnast_ntype::Lnast_ntype_io) {
       reg_stmts = ln->get_sibling_next(reg_stmts);
     }
@@ -3536,14 +3499,14 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
       }
     }
     if (all_outputs_written) {
-      f.inlinable        = true;
+      f.inlinable = true;
       // sub-convertible candidate (subset of inlinable): a fully-typed,
       // pure-dataflow comb with its own standalone GraphIO. Excludes templates,
       // var-arg / `ref` params, zero-output side-effect combs. The recursion
       // exclusion is applied in phase 2.
-      const auto lk      = ln->get_lambda_kind();
+      const auto lk = ln->get_lambda_kind();
       const bool is_comb = lk.empty() || lk == "comb";
-      bool       special = false;
+      bool special = false;
       for (const auto& e : io.inputs) {
         // A defaulted input (todo 3g E) has no standalone-module form — its
         // body-prologue default binding is only correct on the inline path (the
@@ -3556,8 +3519,7 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
         // An unsized integer input (`a:Unsigned`, `a:Int`) has no port width:
         // as a standalone module it became a 1-bit port that truncated every
         // actual. Inline it, where the actual's own width flows in.
-        if (e.kind == Io_kind::integer && e.bits == 0 && !e.has_range && !e.wide_range_max && e.type_name.empty()
-            && e.array_size == 0) {
+        if (e.kind == Io_kind::integer && e.bits == 0 && !e.has_range && !e.wide_range_max && e.type_name.empty() && e.array_size == 0) {
           special = true;
           break;
         }
@@ -3583,7 +3545,7 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
   }
   for (const auto& [name, _] : function_registry) {
     absl::flat_hash_set<std::string> seen;
-    std::vector<std::string>         stack;
+    std::vector<std::string> stack;
     if (auto it = edges.find(name); it != edges.end()) {
       stack = it->second;
     }
@@ -3657,7 +3619,7 @@ std::string uPass_runner::frame_portable_callee_name(const std::string& name, co
     return name;
   }
   const auto root_unit = root_lnast_->get_top_module_name();
-  const auto pinned    = std::string(callee->get_top_module_name());
+  const auto pinned = std::string(callee->get_top_module_name());
   if (upass::call_resolver::lookup_callee(reg().function_registry, name, root_unit) != callee) {
     return pinned;
   }
@@ -3724,7 +3686,7 @@ void uPass_runner::emit_inline_binding(const std::string& lhs, const Lnast_node&
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-bind");
-  auto s    = std::make_shared<Lnast>(body, "inl-bind");
+  auto s = std::make_shared<Lnast>(body, "inl-bind");
   auto root = s->set_root(Lnast_ntype::create_store());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(lhs));
@@ -3741,7 +3703,7 @@ void uPass_runner::emit_inline_attr(const std::string& target, std::string_view 
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-attr");
-  auto s    = std::make_shared<Lnast>(body, "inl-attr");
+  auto s = std::make_shared<Lnast>(body, "inl-attr");
   auto root = s->set_root(Lnast_ntype::create_attr_set());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(target));  // literal — already frame-renamed
@@ -3758,14 +3720,13 @@ namespace {
 
 // Reconstruct the aggregate before the template body runs. Inner tuples must
 // precede their users so forwarding a complete record works across files.
-void append_record_tuple(Lnast& ln, Lnast_nid body, const std::string& dst, const Bundle& record,
-                         const std::string& prefix, size_t& seq) {
+void append_record_tuple(Lnast& ln, Lnast_nid body, const std::string& dst, const Bundle& record, const std::string& prefix, size_t& seq) {
   std::vector<std::pair<std::string, Lnast_node>> fields;
   for (const auto& field : record.top_levels()) {
     const bool named = field.pos < 0;
-    const auto key   = named ? std::string(field.name) : std::to_string(field.pos);
+    const auto key = named ? std::string(field.name) : std::to_string(field.pos);
     if (field.has_leafs) {
-      auto       sub = record.get_bundle(bundle_path::of_string(key));
+      auto sub = record.get_bundle(bundle_path::of_string(key));
       const auto tmp = std::format("%config_{}_{}", prefix, seq++);
       append_record_tuple(ln, body, tmp, *sub, prefix, seq);
       fields.emplace_back(named ? key : "", Lnast_node::create_ref(tmp));
@@ -3787,7 +3748,7 @@ void append_record_tuple(Lnast& ln, Lnast_nid body, const std::string& dst, cons
 }
 
 void append_record_literal(Lnast& ln, Lnast_nid body, const std::string& name, const Bundle& record) {
-  size_t     seq = 0;
+  size_t seq = 0;
   const auto tmp = std::format("%config_{}_{}", name, seq++);
   append_record_tuple(ln, body, tmp, record, name, seq);
   auto decl = ln.add_child(body, Lnast_ntype::create_declare());
@@ -3826,7 +3787,7 @@ std::shared_ptr<Bundle> eval_lnast_record(const std::shared_ptr<Lnast>& ln, std:
       continue;
     }
     Lnast_nid writer{};
-    int       count  = 0;
+    int count = 0;
     for (auto stmt : ln->children(top)) {
       const auto t = ln->get_type(stmt);
       if (N::is_declare(t) || N::is_attr_set(t) || N::is_type_spec(t)) {
@@ -3870,7 +3831,7 @@ std::shared_ptr<Bundle> eval_lnast_record(const std::shared_ptr<Lnast>& ln, std:
     if (count != 1 || writer.is_invalid()) {
       return nullptr;
     }
-    const auto wt  = ln->get_type(writer);
+    const auto wt = ln->get_type(writer);
     const auto dst = ln->get_first_child(writer);
     if (N::is_store(wt)) {
       const auto rhs = ln->get_sibling_next(dst);
@@ -3887,13 +3848,7 @@ std::shared_ptr<Bundle> eval_lnast_record(const std::shared_ptr<Lnast>& ln, std:
         Symbol_table values;
         values.function_scope(ln->get_top_module_name());
         upass::call_resolver::process_import_call(
-            cursor,
-            values,
-            registry->function_registry,
-            {},
-            [](const std::string&) {},
-            [](std::string_view, const Dlop&) {},
-            std::string(target));
+            cursor, values, registry->function_registry, {}, [](const std::string&) {}, [](std::string_view, const Dlop&) {}, std::string(target));
         return values.get_bundle(target);
       }
     }
@@ -3919,10 +3874,10 @@ std::shared_ptr<Bundle> eval_lnast_record(const std::shared_ptr<Lnast>& ln, std:
       for (auto entry = ln->get_sibling_next(dst); !entry.is_invalid(); entry = ln->get_sibling_next(entry)) {
         const auto et = ln->get_type(entry);
         std::string key;
-        Lnast_nid   val = entry;
+        Lnast_nid val = entry;
         if (N::is_store(et)) {
           const auto k = ln->get_first_child(entry);
-          val          = k.is_invalid() ? k : ln->get_sibling_next(k);
+          val = k.is_invalid() ? k : ln->get_sibling_next(k);
           if (k.is_invalid() || val.is_invalid() || !N::is_ref(ln->get_type(k))) {
             return nullptr;
           }
@@ -3973,7 +3928,7 @@ void uPass_runner::emit_inline_tuple(const std::string& dst, const std::vector<s
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-tup");
-  auto s    = std::make_shared<Lnast>(body, "inl-tup");
+  auto s = std::make_shared<Lnast>(body, "inl-tup");
   auto root = s->set_root(Lnast_ntype::create_tuple_add());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
@@ -4000,13 +3955,13 @@ void uPass_runner::emit_inline_typespec(const std::string& name, int bits, bool 
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-type");
-  auto s    = std::make_shared<Lnast>(body, "inl-type");
+  auto s = std::make_shared<Lnast>(body, "inl-type");
   auto root = s->set_root(Lnast_ntype::create_type_spec());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(name));
   // Emit the canonical prim_type_int(max,min) from (bits, signed). bits>0 here
   // (early return above), so just split on signedness via the shared helpers.
-  auto       pt = s->add_child(root, Lnast_ntype::create_prim_type_int());
+  auto pt = s->add_child(root, Lnast_ntype::create_prim_type_int());
   const auto ub = static_cast<uint32_t>(bits);
   // The (max, min) texts of a width are a pure function of (bits, signedness) and bit selections ask for the
   // same few dozen over and over: build each pair once (thread-local, keyed by value, nothing to invalidate).
@@ -4015,8 +3970,7 @@ void uPass_runner::emit_inline_typespec(const std::string& name, int bits, bool 
   if (bt == bound_text.end()) {
     bt = bound_text
              .emplace((static_cast<uint64_t>(ub) << 1) | (is_signed ? 1U : 0U),
-                      std::pair{std::string(upass::max_from_bits(ub, is_signed).to_pyrope()),
-                                std::string(upass::min_from_bits(ub, is_signed).to_pyrope())})
+                      std::pair{std::string(upass::max_from_bits(ub, is_signed).to_pyrope()), std::string(upass::min_from_bits(ub, is_signed).to_pyrope())})
              .first;
   }
   s->add_child(pt, Lnast_node::create_const(bt->second.first));
@@ -4028,8 +3982,7 @@ void uPass_runner::emit_inline_typespec(const std::string& name, int bits, bool 
   lm->pop_source();
 }
 
-void uPass_runner::emit_inline_typespec_range(const std::string& name, const std::optional<Dlop>& range_max,
-                                              const std::optional<Dlop>& range_min) {
+void uPass_runner::emit_inline_typespec_range(const std::string& name, const std::optional<Dlop>& range_max, const std::optional<Dlop>& range_min) {
   if (!range_max && !range_min) {
     return;  // fully unbounded — nothing concrete to declare
   }
@@ -4037,7 +3990,7 @@ void uPass_runner::emit_inline_typespec_range(const std::string& name, const std
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-type");
-  auto s    = std::make_shared<Lnast>(body, "inl-type");
+  auto s = std::make_shared<Lnast>(body, "inl-type");
   auto root = s->set_root(Lnast_ntype::create_type_spec());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(name));
@@ -4062,7 +4015,7 @@ void uPass_runner::emit_inline_typespec_bool(const std::string& name) {
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-type");
-  auto s    = std::make_shared<Lnast>(body, "inl-type");
+  auto s = std::make_shared<Lnast>(body, "inl-type");
   auto root = s->set_root(Lnast_ntype::create_type_spec());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(name));
@@ -4082,7 +4035,7 @@ void uPass_runner::emit_inline_sext(const std::string& dst, const std::string& s
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-sext");
-  auto s    = std::make_shared<Lnast>(body, "inl-sext");
+  auto s = std::make_shared<Lnast>(body, "inl-sext");
   auto root = s->set_root(Lnast_ntype::create_sext());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
@@ -4104,10 +4057,9 @@ void uPass_runner::process_bit_selection() {
     if (!symbol_table_.has_known(dst)) {
       (void)symbol_table_.set(dst, std::make_shared<Bundle>(dst));
     }
-    if (const auto b = symbol_table_.get_bundle_for_write(dst);
-        b && (b->is_empty() || b->has_trivial(bundle_path::of_string("0")))) {
+    if (const auto b = symbol_table_.get_bundle_for_write(dst); b && (b->is_empty() || b->has_trivial(bundle_path::of_string("0")))) {
       Bundle::Entry e = b->get_entry(bundle_path::of_string("0"));
-      e.immutable     = false;
+      e.immutable = false;
       if (e.decl_max.is_invalid()) {
         e.decl_max = upass::max_from_bits(w, false);
       }
@@ -4118,7 +4070,7 @@ void uPass_runner::process_bit_selection() {
       declared_typed_.insert(dst);
     }
   };
-  const auto              saved = lm->save_cursor();
+  const auto saved = lm->save_cursor();
   std::vector<Lnast_node> kids;
   if (lm->move_to_child()) {
     do {
@@ -4131,21 +4083,20 @@ void uPass_runner::process_bit_selection() {
     return;
   }
   const std::string dst(kids[0].get_name());
-  auto              value = kids[1];
-  const auto        fold  = [&](const Lnast_node& n) -> std::optional<Dlop> {
+  auto value = kids[1];
+  const auto fold = [&](const Lnast_node& n) -> std::optional<Dlop> {
     return n.is_const() ? std::optional<Dlop>(*Dlop::from_pyrope(n.get_name())) : try_fold_ref(n.get_name());
   };
   if (!scratch_forest_) {
     scratch_forest_ = hhds::Forest::create();
   }
-  const auto bundle    = value.is_const() ? nullptr : symbol_table_.get_bundle(value.get_name());
-  const bool aggregate = bundle && !lm->get_lnast()->is_verilog_origin() && bundle->get_attr("rng_s").is_invalid()
-                         && bundle->get_attr("enumentry").is_invalid() && bundle->get_attr("enumval").is_invalid()
-                         && (bundle->has_named_top() || bundle->unnamed_top_count() > 1
-                             || (!bundle->is_scalar() && concat_array_lane_bits(*bundle) != 0));
+  const auto bundle = value.is_const() ? nullptr : symbol_table_.get_bundle(value.get_name());
+  const bool aggregate = bundle && !lm->get_lnast()->is_verilog_origin() && bundle->get_attr("rng_s").is_invalid() && bundle->get_attr("enumentry").is_invalid()
+                         && bundle->get_attr("enumval").is_invalid()
+                         && (bundle->has_named_top() || bundle->unnamed_top_count() > 1 || (!bundle->is_scalar() && concat_array_lane_bits(*bundle) != 0));
   if (aggregate) {
     auto packed = std::make_shared<Lnast>(scratch_forest_->create_tree_temp("bitsel-pack"), "bitsel-pack");
-    auto root   = packed->set_root(Lnast_ntype::create_concat());
+    auto root = packed->set_root(Lnast_ntype::create_concat());
     stamp_scratch_srcid(packed, root);
     const std::string name = dst + "_packed";
     packed->add_child(root, Lnast_node::create_ref(name));
@@ -4159,9 +4110,9 @@ void uPass_runner::process_bit_selection() {
     lm->pop_source();
     kids[1] = value = Lnast_node::create_ref(name);
   }
-  bool       rewritten = aggregate;
-  const auto lo        = fold(kids[2]);
-  auto       hi        = kids.size() == 4 ? fold(kids[3]) : std::optional<Dlop>{};
+  bool rewritten = aggregate;
+  const auto lo = fold(kids[2]);
+  auto hi = kids.size() == 4 ? fold(kids[3]) : std::optional<Dlop>{};
   if (kids.size() == 4 && hi && hi->is_nil()) {
     uint32_t bits = value.is_const() ? 0 : concat_lane_declared_bits(value.get_name());
     if (bits == 0) {
@@ -4171,13 +4122,13 @@ void uPass_runner::process_bit_selection() {
     }
     if (bits > 0) {
       rewritten = true;
-      kids[3]   = Lnast_node::create_const(static_cast<int64_t>(bits));
-      hi        = *Dlop::create_integer(bits);
+      kids[3] = Lnast_node::create_const(static_cast<int64_t>(bits));
+      hi = *Dlop::create_integer(bits);
     }
   }
   if (rewritten) {
     auto selected = std::make_shared<Lnast>(scratch_forest_->create_tree_temp("bitsel"), "bitsel");
-    auto root     = selected->set_root(Lnast_ntype::create_get_mask());
+    auto root = selected->set_root(Lnast_ntype::create_get_mask());
     stamp_scratch_srcid(selected, root);
     for (const auto& k : kids) {
       selected->add_child(root, k);
@@ -4197,9 +4148,8 @@ void uPass_runner::process_bit_selection() {
   if (width > 0 && width <= std::numeric_limits<int>::max()) {
     if (const auto b = symbol_table_.get_bundle_for_write(dst);
         b && !b->is_empty() && !b->has_trivial(bundle_path::of_string("0")) && !b->has_named_top() && b->unnamed_top_count() == 0
-        && std::all_of(b->get_attrs().begin(), b->get_attrs().end(), [](const auto& a) {
-             return a.first.starts_with("__array_") || a.first.starts_with("__elem_");
-           })) {
+        && std::all_of(b->get_attrs().begin(), b->get_attrs().end(),
+                       [](const auto& a) { return a.first.starts_with("__array_") || a.first.starts_with("__elem_"); })) {
       std::vector<std::string> attrs;
       for (const auto& a : b->get_attrs()) {
         attrs.emplace_back(a.first);
@@ -4216,9 +4166,7 @@ void uPass_runner::process_bit_selection() {
   }
 }
 
-void uPass_runner::process_bit_update() {
-  process_drop_candidate_push(static_cast<upass::Push_method>(&upass::uPass::process_set_mask), false);
-}
+void uPass_runner::process_bit_update() { process_drop_candidate_push(static_cast<upass::Push_method>(&upass::uPass::process_set_mask), false); }
 
 // The integer type of a TYPED value (user rulings 26, 38, 44), or nullopt.
 // Typed means the value states its type: a name declared `uN`/`sN` /
@@ -4235,9 +4183,9 @@ std::optional<uPass_runner::Int_type> uPass_runner::typed_int_of(std::string_vie
   if (const auto it = typed_expr_types_.find(name); it != typed_expr_types_.end()) {
     return it->second;
   }
-  const auto* ln       = lm ? lm->get_lnast().get() : nullptr;
-  const auto  declared = [&](std::string_view n) -> std::optional<Int_type> {
-    using Num    = upass::decl_facts::Num;
+  const auto* ln = lm ? lm->get_lnast().get() : nullptr;
+  const auto declared = [&](std::string_view n) -> std::optional<Int_type> {
+    using Num = upass::decl_facts::Num;
     const auto f = upass::decl_facts::lookup(symbol_table_, ln, n);
     if (!f || !f->has_type_spec) {
       return std::nullopt;
@@ -4298,8 +4246,7 @@ void uPass_runner::inherit_alias_type(const std::string& dst, const std::string&
   // variable, not an alias, and a Verilog-read unit keeps Verilog widths. The
   // temp of an `if`/`match` expression is written once per arm: one typed arm
   // does not type it (`if c { a } else { a + 1 }` is untyped).
-  if (dst == src || declared_typed_.contains(dst) || (lm->get_lnast() && lm->get_lnast()->is_verilog_origin())
-      || symbol_table_.is_conditional_write(dst)) {
+  if (dst == src || declared_typed_.contains(dst) || (lm->get_lnast() && lm->get_lnast()->is_verilog_origin()) || symbol_table_.is_conditional_write(dst)) {
     return;
   }
   if (bundle_key::find_top_dot(dst) != std::string_view::npos) {
@@ -4322,7 +4269,7 @@ void uPass_runner::inherit_alias_type(const std::string& dst, const std::string&
     return;  // a tuple alias carries its fields' own types
   }
   Bundle::Entry e = b->get_entry(bundle_path::of_string("0"));
-  e.immutable     = false;
+  e.immutable = false;
   if (ty->bits == 0 && ty->max.is_invalid()) {
     e.kind = upass::Kind::integer;  // an unbounded `signed`: typed, with no range (`.[max]` is nil)
   } else {
@@ -4341,10 +4288,10 @@ std::pair<std::string, uint32_t> uPass_runner::array_elem_read_bits() const {
   if (!lm->has_child() || (lm->get_lnast() && lm->get_lnast()->is_verilog_origin())) {
     return {};
   }
-  const auto  saved = lm->save_cursor();
+  const auto saved = lm->save_cursor();
   std::string dst;
   std::string src;
-  int         n_idx = 0;
+  int n_idx = 0;
   lm->move_to_child();
   if (Lnast_ntype::is_ref(lm->get_raw_ntype())) {
     dst = std::string(lm->current_text());
@@ -4361,13 +4308,12 @@ std::pair<std::string, uint32_t> uPass_runner::array_elem_read_bits() const {
   }
   const auto base = std::string_view(src).substr(0, std::string_view(src).find("___ssa_"));
   if (const auto b = symbol_table_.get_bundle(base); b && !b->get_attr("__array_size").is_invalid()) {
-    const auto& size    = b->get_attr("__array_size");
-    const auto& flat    = b->get_attr("__array_flat_size");
-    const auto& kind    = b->get_attr("__elem_kind");
-    const auto& emin    = b->get_attr("__elem_min");
-    const bool  one_dim = flat.is_invalid() || flat.same_repr(size);
-    const bool  integer
-        = kind.is_invalid() || (kind.is_just_i64() && kind.to_just_i64() == static_cast<int64_t>(upass::Kind::integer));
+    const auto& size = b->get_attr("__array_size");
+    const auto& flat = b->get_attr("__array_flat_size");
+    const auto& kind = b->get_attr("__elem_kind");
+    const auto& emin = b->get_attr("__elem_min");
+    const bool one_dim = flat.is_invalid() || flat.same_repr(size);
+    const bool integer = kind.is_invalid() || (kind.is_just_i64() && kind.to_just_i64() == static_cast<int64_t>(upass::Kind::integer));
     if (!one_dim || !integer || !emin.is_integer() || emin.is_negative()) {
       return {dst, 0};
     }
@@ -4399,20 +4345,19 @@ std::pair<std::string, uint32_t> uPass_runner::array_elem_read_bits() const {
 // unsigned result, the bare `-x - 1` for a signed one), so re-typing an
 // operand's declared width there would change the Verilog meaning.
 void uPass_runner::dispatch_bit_not() {
-  const auto  saved = lm->save_cursor();
+  const auto saved = lm->save_cursor();
   std::string dst;
-  Lnast_node  operand;
+  Lnast_node operand;
   std::string operand_src;  // the operand as the source spelled it (no inline tag)
-  uint32_t    stated = 0;   // the width of an already-typed node
-  bool        simple = false;
+  uint32_t stated = 0;      // the width of an already-typed node
+  bool simple = false;
   if (lm->move_to_child()) {
     dst = std::string(lm->current_text());
     if (lm->move_to_sibling()) {
       const auto t = lm->get_raw_ntype();
-      simple       = Lnast_ntype::is_ref(t) || Lnast_ntype::is_const(t);
-      operand      = Lnast_ntype::is_ref(t) ? Lnast_node::create_ref(std::string(lm->current_text()))
-                                            : Lnast_node::create_const(std::string(lm->current_text()));
-      operand_src  = std::string(lm->current_raw_text());
+      simple = Lnast_ntype::is_ref(t) || Lnast_ntype::is_const(t);
+      operand = Lnast_ntype::is_ref(t) ? Lnast_node::create_ref(std::string(lm->current_text())) : Lnast_node::create_const(std::string(lm->current_text()));
+      operand_src = std::string(lm->current_raw_text());
       if (lm->move_to_sibling()) {
         simple = false;
         if (Lnast_ntype::is_const(lm->get_raw_ntype())) {
@@ -4426,15 +4371,15 @@ void uPass_runner::dispatch_bit_not() {
   }
   lm->restore_cursor(saved);
 
-  const bool     verilog = lm->get_lnast() && lm->get_lnast()->is_verilog_origin();
-  const auto     type    = (simple && !verilog && operand.is_ref()) ? typed_int_of(operand.get_name()) : std::nullopt;
-  const uint32_t bits    = type && !type->is_signed ? type->bits : 0;
+  const bool verilog = lm->get_lnast() && lm->get_lnast()->is_verilog_origin();
+  const auto type = (simple && !verilog && operand.is_ref()) ? typed_int_of(operand.get_name()) : std::nullopt;
+  const uint32_t bits = type && !type->is_signed ? type->bits : 0;
 
   // A `bool` operand is typed, just not an integer (the typecheck rule of
   // `~`, reported here for a template input too: an inlined body reads the
   // caller's bool through the unit's io, which typecheck does not see).
   const std::string_view src_name = std::string_view(operand_src).substr(0, operand_src.find("___ssa_"));
-  const auto             is_bool  = [&](std::string_view name) {
+  const auto is_bool = [&](std::string_view name) {
     if (const auto b = symbol_table_.get_bundle(name); b && upass::decl_facts::bundle_kind(*b) == upass::Kind::boolean) {
       return true;
     }
@@ -4442,12 +4387,10 @@ void uPass_runner::dispatch_bit_not() {
            || upass::decl_facts::operand_kind(symbol_table_, root_lnast_.get(), name) == upass::Kind::boolean;
   };
   if (!verilog && operand.is_ref() && is_bool(operand.get_name())) {
-    fcall_arg_fail(lm->current_span(),
-                   "type-mismatch-arith",
+    fcall_arg_fail(lm->current_span(), "type-mismatch-arith",
                    std::format("operator `~` requires integer operands ({}:Bool)", Lnast::is_tmp(src_name) ? "<value>" : src_name),
                    std::format("`!{}` is the logical not of a bool; no implicit conversion — cast explicitly: {}",
-                               Lnast::is_tmp(src_name) ? std::string_view{"b"} : src_name,
-                               upass::kBoolIntCastHint),
+                               Lnast::is_tmp(src_name) ? std::string_view{"b"} : src_name, upass::kBoolIntCastHint),
                    "type");
   }
   // A template's own walk has no types for its untyped inputs yet: each
@@ -4455,11 +4398,9 @@ void uPass_runner::dispatch_bit_not() {
   if (!verilog && stated == 0 && !type && operand.is_ref() && !root_lnast_->is_template()) {
     const auto folded = try_fold_ref(operand.get_name());
     if (!folded || folded->is_invalid()) {
-      fcall_arg_fail(lm->current_span(),
-                     "bitnot-untyped",
-                     Lnast::is_tmp(src_name)
-                         ? std::string{"`~` needs an operand of known type: this expression is an untyped runtime value"}
-                         : std::format("`~` needs an operand of known type: `{}` is an untyped runtime value", src_name),
+      fcall_arg_fail(lm->current_span(), "bitnot-untyped",
+                     Lnast::is_tmp(src_name) ? std::string{"`~` needs an operand of known type: this expression is an untyped runtime value"}
+                                             : std::format("`~` needs an operand of known type: `{}` is an untyped runtime value", src_name),
                      "give it a type (`const t:U8 = …`) or slice it (`(x)#[0..<N]`): a bitwise not flips the bits of a declared "
                      "width, and an arithmetic result has none",
                      "type");
@@ -4471,7 +4412,7 @@ void uPass_runner::dispatch_bit_not() {
     if (!scratch_forest_) {
       scratch_forest_ = hhds::Forest::create();
     }
-    auto s    = std::make_shared<Lnast>(scratch_forest_->create_tree_temp("bitnot"), "bitnot");
+    auto s = std::make_shared<Lnast>(scratch_forest_->create_tree_temp("bitnot"), "bitnot");
     auto root = s->set_root(Lnast_ntype::create_bit_not());
     stamp_scratch_srcid(s, root);
     s->add_child(root, Lnast_node::create_ref(dst));
@@ -4511,17 +4452,17 @@ std::optional<std::pair<std::string, uPass_runner::Int_type>> uPass_runner::type
   if (!lm->has_child() || (lm->get_lnast() && lm->get_lnast()->is_verilog_origin())) {
     return std::nullopt;
   }
-  const auto  saved = lm->save_cursor();
+  const auto saved = lm->save_cursor();
   std::string dst;
   std::string callee;
   std::string callee_var;  // frame-tagged spelling: generic_cast_binds_ key
   std::string arg;
-  bool        simple = false;
+  bool simple = false;
   lm->move_to_child();
   if (Lnast_ntype::is_ref(lm->get_raw_ntype())) {
     dst = std::string(lm->current_text());
     if (lm->move_to_sibling()) {
-      callee     = std::string(lm->current_raw_text());  // an inlined body tag-prefixes it; the builtin name is raw
+      callee = std::string(lm->current_raw_text());  // an inlined body tag-prefixes it; the builtin name is raw
       callee_var = std::string(lm->current_text());
       if (lm->move_to_sibling() && (Lnast_ntype::is_ref(lm->get_raw_ntype()) || Lnast_ntype::is_const(lm->get_raw_ntype()))) {
         if (Lnast_ntype::is_ref(lm->get_raw_ntype())) {
@@ -4546,8 +4487,7 @@ std::optional<std::pair<std::string, uPass_runner::Int_type>> uPass_runner::type
   }
   if (tc->kind == upass::Typecast_kind::to_sized && tc->sized_bits > 0) {
     return std::pair{
-        dst,
-        Int_type{.is_signed = tc->sized_signed, .bits = static_cast<uint32_t>(tc->sized_bits)}
+        dst, Int_type{.is_signed = tc->sized_signed, .bits = static_cast<uint32_t>(tc->sized_bits)}
     };
   }
   if (tc->kind != upass::Typecast_kind::to_uint && tc->kind != upass::Typecast_kind::to_signed) {
@@ -4564,8 +4504,7 @@ std::optional<std::pair<std::string, uPass_runner::Int_type>> uPass_runner::type
     return std::nullopt;
   }
   return std::pair{
-      dst,
-      Int_type{.is_signed = tc->kind == upass::Typecast_kind::to_signed, .bits = bits}
+      dst, Int_type{.is_signed = tc->kind == upass::Typecast_kind::to_signed, .bits = bits}
   };
 }
 
@@ -4576,9 +4515,9 @@ std::optional<std::pair<std::string, uPass_runner::Int_type>> uPass_runner::type
 // `~(a & b)`, nor, xnor -- follows the same rule as a plain `~x` (rulings 26,
 // 44).
 void uPass_runner::dispatch_bitwise(upass::Push_method fn) {
-  std::string             dst;
+  std::string dst;
   std::optional<Int_type> type;
-  std::vector<Int_type>   operands;
+  std::vector<Int_type> operands;
   if (!lm->get_lnast() || !lm->get_lnast()->is_verilog_origin()) {
     const auto saved = lm->save_cursor();
     if (lm->move_to_child()) {
@@ -4599,7 +4538,7 @@ void uPass_runner::dispatch_bitwise(upass::Push_method fn) {
   // it unbounded.
   if (!operands.empty()) {
     const bool is_signed = std::any_of(operands.begin(), operands.end(), [](const Int_type& t) { return t.is_signed; });
-    uint32_t   bits      = 0;
+    uint32_t bits = 0;
     for (const auto& t : operands) {
       if (t.is_signed && t.bits == 0) {
         bits = 0;
@@ -4626,7 +4565,7 @@ std::optional<int64_t> uPass_runner::runtime_range_width(const Lnast_nid& stmt) 
   // Compiler temps have ONE definition, emitted by the front end just before
   // the statement that consumes them; a short backward window finds it.
   constexpr int kDefWindow = 16;
-  const auto    def_of     = [&](std::string_view name) -> Lnast_nid {
+  const auto def_of = [&](std::string_view name) -> Lnast_nid {
     if (!Lnast::is_tmp(name)) {
       return Lnast_nid{};
     }
@@ -4655,16 +4594,15 @@ std::optional<int64_t> uPass_runner::runtime_range_width(const Lnast_nid& stmt) 
       v = try_fold_ref(name);
     }
     constexpr int64_t kMaxStep = int64_t{1} << 40;  // keeps the offset sums far from int64 overflow
-    if (!v || !v->is_integer() || v->has_unknowns() || !v->is_just_i64() || v->to_just_i64() >= kMaxStep
-        || v->to_just_i64() <= -kMaxStep) {
+    if (!v || !v->is_integer() || v->has_unknowns() || !v->is_just_i64() || v->to_just_i64() >= kMaxStep || v->to_just_i64() <= -kMaxStep) {
       return std::nullopt;
     }
     return v->to_just_i64();
   };
 
   const auto src = ln->get_sibling_next(ln->get_first_child(stmt));
-  const auto lo  = ln->get_sibling_next(src);
-  const auto hi  = ln->get_sibling_next(lo);
+  const auto lo = ln->get_sibling_next(src);
+  const auto hi = ln->get_sibling_next(lo);
   if (hi.is_invalid()) {
     return 1;
   }
@@ -4674,8 +4612,7 @@ std::optional<int64_t> uPass_runner::runtime_range_width(const Lnast_nid& stmt) 
   // The front end lowers each spelling of a bound on its own: in
   // `a#[(b*4)..=((b*4)+3)]` hi reads a second `b*4` temp. Two temps with the
   // same operation over the same operands hold the same value.
-  std::function<bool(const Lnast_nid&, const Lnast_nid&, int)> same_value
-      = [&](const Lnast_nid& x, const Lnast_nid& y, int depth) -> bool {
+  std::function<bool(const Lnast_nid&, const Lnast_nid&, int)> same_value = [&](const Lnast_nid& x, const Lnast_nid& y, int depth) -> bool {
     const auto tx = ln->get_type(x);
     if (tx != ln->get_type(y)) {
       return false;
@@ -4692,8 +4629,8 @@ std::optional<int64_t> uPass_runner::runtime_range_width(const Lnast_nid& stmt) 
     const auto dx = depth < 4 ? def_of(ln->get_name(x)) : Lnast_nid{};
     const auto dy = depth < 4 ? def_of(ln->get_name(y)) : Lnast_nid{};
     if (dx.is_invalid() || dy.is_invalid() || ln->get_type(dx) != ln->get_type(dy)
-        || !(Lnast_ntype::is_plus(ln->get_type(dx)) || Lnast_ntype::is_minus(ln->get_type(dx))
-             || Lnast_ntype::is_mult(ln->get_type(dx)) || Lnast_ntype::is_shl(ln->get_type(dx)))) {
+        || !(Lnast_ntype::is_plus(ln->get_type(dx)) || Lnast_ntype::is_minus(ln->get_type(dx)) || Lnast_ntype::is_mult(ln->get_type(dx))
+             || Lnast_ntype::is_shl(ln->get_type(dx)))) {
       return false;
     }
     auto a = ln->get_sibling_next(ln->get_first_child(dx));
@@ -4707,8 +4644,7 @@ std::optional<int64_t> uPass_runner::runtime_range_width(const Lnast_nid& stmt) 
   };
 
   // hi == lo + offset, through plus/minus by comptime amounts.
-  std::function<std::optional<int64_t>(const Lnast_nid&, int)> offset
-      = [&](const Lnast_nid& n, int depth) -> std::optional<int64_t> {
+  std::function<std::optional<int64_t>(const Lnast_nid&, int)> offset = [&](const Lnast_nid& n, int depth) -> std::optional<int64_t> {
     if (!Lnast_ntype::is_ref(ln->get_type(n))) {
       return std::nullopt;
     }
@@ -4757,7 +4693,7 @@ void uPass_runner::emit_inline_get_mask(const std::string& dst, const Lnast_node
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-getmask");
-  auto s    = std::make_shared<Lnast>(body, "inl-getmask");
+  auto s = std::make_shared<Lnast>(body, "inl-getmask");
   auto root = s->set_root(Lnast_ntype::create_get_mask());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));  // dst
@@ -4776,7 +4712,7 @@ void uPass_runner::emit_inline_to_bool(const std::string& dst, const Lnast_node&
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-tobool");
-  auto s    = std::make_shared<Lnast>(body, "inl-tobool");
+  auto s = std::make_shared<Lnast>(body, "inl-tobool");
   auto root = s->set_root(Lnast_ntype::create_ne());  // dst = (value != 0)
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
@@ -4789,8 +4725,7 @@ void uPass_runner::emit_inline_to_bool(const std::string& dst, const Lnast_node&
   lm->pop_source();
 }
 
-void uPass_runner::emit_staging_op(Lnast_ntype::Lnast_ntype_int op, const std::string& dst,
-                                   const std::vector<Lnast_node>& operands) {
+void uPass_runner::emit_staging_op(Lnast_ntype::Lnast_ntype_int op, const std::string& dst, const std::vector<Lnast_node>& operands) {
   emit_push(op);
   emit_leaf(Lnast_node::create_ref(dst));  // dst
   for (const auto& o : operands) {
@@ -4819,7 +4754,7 @@ void uPass_runner::emit_inline_positional_tuple(const std::string& dst, const st
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-ptup");
-  auto s    = std::make_shared<Lnast>(body, "inl-ptup");
+  auto s = std::make_shared<Lnast>(body, "inl-ptup");
   auto root = s->set_root(Lnast_ntype::create_tuple_add());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
@@ -4833,8 +4768,7 @@ void uPass_runner::emit_inline_positional_tuple(const std::string& dst, const st
   lm->pop_source();
 }
 
-std::string uPass_runner::materialize_array_literal(const std::vector<int64_t>& dims, size_t level, const std::vector<Dlop>& flat,
-                                                    size_t start) {
+std::string uPass_runner::materialize_array_literal(const std::vector<int64_t>& dims, size_t level, const std::vector<Dlop>& flat, size_t start) {
   // Outer dim first (dims[0]); inner tuples are emitted BEFORE the outer so
   // they are recorded (tuple_recs_) and staged ahead of the reference to them.
   const std::string name = "%marrayinit_" + std::to_string(inline_seq_) + "_" + std::to_string(level) + "_" + std::to_string(start);
@@ -4874,10 +4808,10 @@ bool uPass_runner::try_materialize_array_init() {
     lm->restore_cursor(saved);
     return false;
   }
-  const auto type_ntype    = lm->get_raw_ntype();
+  const auto type_ntype = lm->get_raw_ntype();
   const bool type_is_array = Lnast_ntype::is_comp_type_array(type_ntype);
-  const bool type_is_none  = Lnast_ntype::is_prim_type_none(type_ntype);
-  const auto type_nid      = lm->get_current_nid();
+  const bool type_is_none = Lnast_ntype::is_prim_type_none(type_ntype);
+  const auto type_nid = lm->get_current_nid();
   if (!lm->move_to_sibling() || !Lnast_ntype::is_const(lm->get_raw_ntype())) {  // child2 = mode
     lm->restore_cursor(saved);
     return false;
@@ -4926,10 +4860,9 @@ bool uPass_runner::try_materialize_array_init() {
   // keeps today's behavior; an all-nil typeless bundle is a scalar reg and
   // already declines below. A MIXED bundle (`(1,nil,3)`) also keeps today's
   // behavior: a don't-care entry in an otherwise-initialized memory.
-  const bool init_is_nil
-      = type_is_array && std::all_of(km.begin(), km.end(), [](const auto& kv) { return kv.second.trivial.is_nil(); });
+  const bool init_is_nil = type_is_array && std::all_of(km.begin(), km.end(), [](const auto& kv) { return kv.second.trivial.is_nil(); });
   std::vector<int64_t> dims;
-  std::vector<Dlop>    flat;
+  std::vector<Dlop> flat;
   for (const auto& [k, e] : km) {
     if (e.trivial.is_invalid()) {
       return false;  // a runtime field — not a comptime literal
@@ -4939,8 +4872,8 @@ bool uPass_runner::try_materialize_array_init() {
     // array), else this is a named tuple/struct, not an array.
     size_t seg = 0, pos = 0;
     while (true) {
-      const size_t dot  = k.find('.', pos);
-      const auto   part = k.substr(pos, dot == std::string::npos ? std::string::npos : dot - pos);
+      const size_t dot = k.find('.', pos);
+      const auto part = k.substr(pos, dot == std::string::npos ? std::string::npos : dot - pos);
       if (part.empty() || part.find_first_not_of("0123456789") != std::string::npos) {
         return false;
       }
@@ -4995,7 +4928,7 @@ bool uPass_runner::try_materialize_array_init() {
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-memdecl");
-  auto s    = std::make_shared<Lnast>(body, "inl-memdecl");
+  auto s = std::make_shared<Lnast>(body, "inl-memdecl");
   auto root = s->set_root(Lnast_ntype::create_declare());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(name));
@@ -5029,10 +4962,10 @@ bool uPass_runner::try_materialize_array_init() {
 }
 
 bool uPass_runner::try_lower_wrap_sat() {
-  using N          = Lnast_ntype;
+  using N = Lnast_ntype;
   // Cursor is on the func_call. Walk children read-only; restore on every exit.
   const auto saved = lm->save_cursor();
-  auto       bail  = [&]() {
+  auto bail = [&]() {
     lm->restore_cursor(saved);
     return false;
   };
@@ -5050,17 +4983,17 @@ bool uPass_runner::try_lower_wrap_sat() {
     return bail();
   }
   // Read RAW: an inlined body tag-prefixes the fname (`wrap` → `inlN_wrap`).
-  const auto callee  = lm->current_raw_text();
+  const auto callee = lm->current_raw_text();
   const bool is_wrap = callee == "wrap";
-  const bool is_sat  = callee == "sat";
+  const bool is_sat = callee == "sat";
   if (!is_wrap && !is_sat) {
     return bail();
   }
 
   // Gather the `v=` value operand and the `type=` lhs ref.
   std::optional<Lnast_node> value;
-  std::string               value_name;  // ref name (empty when the value is a const)
-  std::string               type_src;    // the lhs whose declared type we narrow to
+  std::string value_name;  // ref name (empty when the value is a const)
+  std::string type_src;    // the lhs whose declared type we narrow to
   while (lm->move_to_sibling()) {
     if (lm->get_raw_ntype() != N::Lnast_ntype_store || !lm->has_child()) {
       continue;
@@ -5076,7 +5009,7 @@ bool uPass_runner::try_lower_wrap_sat() {
           value = lm->current_node();
         } else if (N::is_ref(vt)) {
           value_name = std::string(lm->current_text());
-          value      = Lnast_node::create_ref(value_name);
+          value = Lnast_node::create_ref(value_name);
         }
       } else if (key == "type" && N::is_ref(vt)) {
         type_src = std::string(lm->current_text());
@@ -5108,8 +5041,8 @@ bool uPass_runner::try_lower_wrap_sat() {
   if (const auto split = detuple_splits_.find(detuple_split_name(type_src));
       split != detuple_splits_.end() && !split->second.memory && !value_name.empty() && !split->second.fields.empty()
       && std::ranges::none_of(split->second.fields, [](const auto& f) { return f.name.find('.') != std::string::npos; })) {
-    const std::string                               base = split->first;
-    const auto                                      leaves = split->second.fields;  // a copy: the walk below may rehash the map
+    const std::string base = split->first;
+    const auto leaves = split->second.fields;  // a copy: the walk below may rehash the map
     std::vector<std::pair<std::string, Lnast_node>> fields;
     for (const auto& f : leaves) {
       Lnast_node leaf;
@@ -5125,7 +5058,7 @@ bool uPass_runner::try_lower_wrap_sat() {
         scratch_forest_ = hhds::Forest::create();
       }
       auto body = scratch_forest_->create_tree_temp("inl-wrap");
-      auto s    = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
+      auto s = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
       auto root = s->set_root(N::create_func_call());
       stamp_scratch_srcid(s, root);
       s->add_child(root, Lnast_node::create_ref(out));
@@ -5152,16 +5085,15 @@ bool uPass_runner::try_lower_wrap_sat() {
   // it can fold itself), or an integer type of width 0. Checked for comptime
   // values too, which otherwise fold silently below.
   if (const auto target = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), type_src);
-      target && target->range_max && target->range_min && target->range_max->is_known_zero()
-      && target->range_min->is_known_zero()) {
+      target && target->range_max && target->range_min && target->range_max->is_known_zero() && target->range_min->is_known_zero()) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "overflow-policy-zero-width",
+        .code = "overflow-policy-zero-width",
         .category = "type",
-        .pass     = "upass.runner",
-        .message  = std::format("`{}` into a destination that holds no bits (its width folds to 0)", is_wrap ? "wrap" : "sat"),
-        .span     = lm->current_span(),
-        .hint     = "a bit range must select at least one bit (`x#[lo..+n]` with n >= 1), and an integer type needs bits >= 1",
+        .pass = "upass.runner",
+        .message = std::format("`{}` into a destination that holds no bits (its width folds to 0)", is_wrap ? "wrap" : "sat"),
+        .span = lm->current_span(),
+        .hint = "a bit range must select at least one bit (`x#[lo..+n]` with n >= 1), and an integer type needs bits >= 1",
     });
     emit_inline_binding(dst, Lnast_node::create_const("0"));
     return true;
@@ -5180,23 +5112,23 @@ bool uPass_runner::try_lower_wrap_sat() {
   if (!facts || facts->bits == 0) {
     return false;  // unknown width → cannot lower (decline; old behavior diagnoses)
   }
-  const auto ub        = facts->bits;
+  const auto ub = facts->bits;
   const bool is_signed = facts->kind == upass::decl_facts::Num::signed_int || (facts->range_min && facts->range_min->is_negative());
-  const Dlop tmax      = facts->range_max ? *facts->range_max : upass::max_from_bits(ub, is_signed);
-  const Dlop tmin      = facts->range_min ? *facts->range_min : upass::min_from_bits(ub, is_signed);
+  const Dlop tmax = facts->range_max ? *facts->range_max : upass::max_from_bits(ub, is_signed);
+  const Dlop tmin = facts->range_min ? *facts->range_min : upass::min_from_bits(ub, is_signed);
 
   // Value range: the bitwidth-stamped binding (tightest), falling back to the
   // value's DECLARED envelope (e.g. a module input never gets a per-write
   // bw_*). Both are sound over-approximations — needed both to gate the clamps
   // and to prove a no-op for the unnecessary-wrap/sat warning.
-  const auto          vr      = value_range_of(Lnast_node::create_ref(value_name));
-  std::optional<Dlop> vmax    = vr.max;
-  std::optional<Dlop> vmin    = vr.min;
+  const auto vr = value_range_of(Lnast_node::create_ref(value_name));
+  std::optional<Dlop> vmax = vr.max;
+  std::optional<Dlop> vmin = vr.min;
   // Need the upper clamp/mask unless the value provably stays ≤ max; the lower
   // unless it provably stays ≥ min. (For an unsigned target min==0, so this is
   // the "value may be negative → clamp to 0" case of saturate_unsigned.)
-  const bool          need_hi = !(vmax && !vmax->gt_op(tmax)->is_known_true());
-  const bool          need_lo = !(vmin && !vmin->lt_op(tmin)->is_known_true());
+  const bool need_hi = !(vmax && !vmax->gt_op(tmax)->is_known_true());
+  const bool need_lo = !(vmin && !vmin->lt_op(tmin)->is_known_true());
 
   // Preserve the per-pass func_call side effects (bitwidth's wrap_sat_exempt_
   // handshake in particular), mirroring process_drop_candidate's step 1, so
@@ -5213,12 +5145,12 @@ bool uPass_runner::try_lower_wrap_sat() {
       livehd::diag::Span span = lm->current_span();
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::warning,
-          .code     = is_wrap ? "unnecessary-wrap" : "unnecessary-sat",
+          .code = is_wrap ? "unnecessary-wrap" : "unnecessary-sat",
           .category = "bitwidth",
-          .pass     = "upass.runner",
-          .message  = std::format("unnecessary `{}`: the value already fits the target type", is_wrap ? "wrap" : "sat"),
-          .span     = std::move(span),
-          .hint     = "the value's range is within the target type, so the wrap/saturate has no effect",
+          .pass = "upass.runner",
+          .message = std::format("unnecessary `{}`: the value already fits the target type", is_wrap ? "wrap" : "sat"),
+          .span = std::move(span),
+          .hint = "the value's range is within the target type, so the wrap/saturate has no effect",
       });
     }
     emit_inline_binding(dst, *value);  // alias
@@ -5248,23 +5180,21 @@ bool uPass_runner::try_lower_wrap_sat() {
   emit_staging_op(N::create_store(), clamp, {*value});  // seed: clamp = value
   if (need_hi) {
     const std::string cond = dst + "_sgt";
-    const Lnast_node  hi   = Lnast_node::create_const(std::string(tmax.to_pyrope()));
+    const Lnast_node hi = Lnast_node::create_const(std::string(tmax.to_pyrope()));
     emit_staging_op(N::create_gt(), cond, {*value, hi});  // cond = value > max
     emit_staging_guarded_store(cond, clamp, hi);          // if (cond) clamp = max
   }
   if (need_lo) {
     const std::string cond = dst + "_slt";
-    const Lnast_node  lo   = Lnast_node::create_const(std::string(tmin.to_pyrope()));
+    const Lnast_node lo = Lnast_node::create_const(std::string(tmin.to_pyrope()));
     emit_staging_op(N::create_lt(), cond, {*value, lo});  // cond = value < min
     emit_staging_guarded_store(cond, clamp, lo);          // if (cond) clamp = min
   }
   if (is_signed) {
     emit_staging_op(N::create_sext(), dst, {Lnast_node::create_ref(clamp), Lnast_node::create_const(static_cast<int64_t>(ub) - 1)});
   } else {
-    emit_staging_op(
-        N::create_get_mask(),
-        dst,
-        {Lnast_node::create_ref(clamp), Lnast_node::create_const("0"), Lnast_node::create_const(static_cast<int64_t>(ub))});
+    emit_staging_op(N::create_get_mask(), dst,
+                    {Lnast_node::create_ref(clamp), Lnast_node::create_const("0"), Lnast_node::create_const(static_cast<int64_t>(ub))});
   }
   return true;
 }
@@ -5274,7 +5204,7 @@ bool uPass_runner::try_lower_tuple_spread() {
     return false;
   }
   const auto saved = lm->save_cursor();
-  auto       bail  = [&]() {
+  auto bail = [&]() {
     lm->restore_cursor(saved);
     return false;
   };
@@ -5285,20 +5215,20 @@ bool uPass_runner::try_lower_tuple_spread() {
   if (!lm->move_to_sibling() || lm->current_raw_text() != "__fkind__tuple_spread" || !lm->move_to_sibling()) {
     return bail();
   }
-  const bool        literal = Lnast_ntype::is_const(lm->get_raw_ntype());
+  const bool literal = Lnast_ntype::is_const(lm->get_raw_ntype());
   const std::string name(lm->current_text());
-  const auto        value  = literal ? std::optional<Dlop>(*Dlop::from_pyrope(name)) : symbol_table_.comptime_scalar(name);
-  const auto        source = literal ? Lnast_node::create_const(name) : Lnast_node::create_ref(name);
+  const auto value = literal ? std::optional<Dlop>(*Dlop::from_pyrope(name)) : symbol_table_.comptime_scalar(name);
+  const auto source = literal ? Lnast_node::create_const(name) : Lnast_node::create_ref(name);
   lm->restore_cursor(saved);
   if (value && value->is_string()) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "string-spread",
+        .code = "string-spread",
         .category = "type",
-        .pass     = "upass.runner",
-        .message  = "strings are opaque and cannot be spread into tuple entries",
-        .span     = lm->current_span(),
-        .hint     = "use string concatenation to join strings, or explicitly construct a tuple",
+        .pass = "upass.runner",
+        .message = "strings are opaque and cannot be spread into tuple entries",
+        .span = lm->current_span(),
+        .hint = "use string concatenation to join strings, or explicitly construct a tuple",
     });
   } else {
     emit_inline_binding(dst, source);
@@ -5312,10 +5242,10 @@ bool uPass_runner::try_lower_typecast() {
   if (std::none_of(upasses.begin(), upasses.end(), [](const auto& pass) { return pass.name == "constprop"; })) {
     return false;
   }
-  using N          = Lnast_ntype;
+  using N = Lnast_ntype;
   // Cursor on the func_call. Walk children read-only; restore on every decline.
   const auto saved = lm->save_cursor();
-  auto       bail  = [&]() {
+  auto bail = [&]() {
     lm->restore_cursor(saved);
     return false;
   };
@@ -5355,7 +5285,7 @@ bool uPass_runner::try_lower_typecast() {
     return bail();
   }
   std::string arg_name;  // empty ⇒ const operand
-  Lnast_node  arg_node;
+  Lnast_node arg_node;
   if (N::is_ref(lm->get_raw_ntype())) {
     arg_name = std::string(lm->current_text());
     arg_node = Lnast_node::create_ref(arg_name);
@@ -5370,17 +5300,16 @@ bool uPass_runner::try_lower_typecast() {
   lm->restore_cursor(saved);  // back on the func_call
 
   if (callee == "Signed" || callee == "Unsigned") {
-    const auto value
-        = arg_name.empty() ? std::optional<Dlop>(*Dlop::from_pyrope(arg_node.get_name())) : symbol_table_.comptime_scalar(arg_name);
+    const auto value = arg_name.empty() ? std::optional<Dlop>(*Dlop::from_pyrope(arg_node.get_name())) : symbol_table_.comptime_scalar(arg_name);
     if (value && value->is_string()) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "string-reinterpret",
+          .code = "string-reinterpret",
           .category = "type",
-          .pass     = "upass.runner",
-          .message  = "strings are opaque and cannot be reinterpreted as integers",
-          .span     = lm->current_span(),
-          .hint     = "signed/unsigned require a numeric bit vector; strings have no character-bit layout",
+          .pass = "upass.runner",
+          .message = "strings are opaque and cannot be reinterpreted as integers",
+          .span = lm->current_span(),
+          .hint = "signed/unsigned require a numeric bit vector; strings have no character-bit layout",
       });
       return true;
     }
@@ -5398,13 +5327,13 @@ bool uPass_runner::try_lower_typecast() {
     if (const auto* pe = lm->get_lnast()->io_meta().find(arg_name); pe != nullptr && pe->is_clock()) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "clock-as-data",
+          .code = "clock-as-data",
           .category = "type",
-          .pass     = "upass.runner",
-          .message  = std::format("`{}({})`: `{}` is a `Clock`, and a Clock is not data", callee, arg_name, arg_name),
-          .span     = lm->current_span(),
-          .hint     = "a Clock only drives register clock pins (`clock_pin=clk`) or a child's `Clock` input; use an "
-                      "enable for clock-dependent logic",
+          .pass = "upass.runner",
+          .message = std::format("`{}({})`: `{}` is a `Clock`, and a Clock is not data", callee, arg_name, arg_name),
+          .span = lm->current_span(),
+          .hint = "a Clock only drives register clock pins (`clock_pin=clk`) or a child's `Clock` input; use an "
+                  "enable for clock-dependent logic",
       });
       return true;
     }
@@ -5428,19 +5357,19 @@ bool uPass_runner::try_lower_typecast() {
   // (typecheck's set_value_kind — a runtime `a<b` stamps value_kind=boolean
   // there, NOT on entry "0", whose range reads as a signed int(-1,0)); mirror
   // uPass_typecheck::kind_of_bundle. Enums carry the `enumentry` attr.
-  bool                operand_is_bool       = false;
-  bool                operand_is_enum       = false;
-  bool                operand_decl_unsigned = false;  // declared `:uN` => provably >= 0
-  upass::Kind         operand_kind          = upass::Kind::unknown;
+  bool operand_is_bool = false;
+  bool operand_is_enum = false;
+  bool operand_decl_unsigned = false;  // declared `:uN` => provably >= 0
+  upass::Kind operand_kind = upass::Kind::unknown;
   std::optional<Dlop> vmax;
   std::optional<Dlop> vmin;
   if (handshake_bool_.contains(arg_name)) {
-    operand_kind    = upass::Kind::boolean;  // a `.[valid]`/`.[retry]`/`.[fire]` read (3f-fluid G cleanup)
+    operand_kind = upass::Kind::boolean;  // a `.[valid]`/`.[retry]`/`.[fire]` read (3f-fluid G cleanup)
     operand_is_bool = true;
   } else if (auto b = symbol_table_.get_bundle(arg_name); b) {
-    const auto  vk  = b->get_value_kind();
-    const auto& e   = b->get_entry(bundle_path::of_string("0"));
-    operand_kind    = (vk != upass::Kind::unknown) ? vk : e.kind;
+    const auto vk = b->get_value_kind();
+    const auto& e = b->get_entry(bundle_path::of_string("0"));
+    operand_kind = (vk != upass::Kind::unknown) ? vk : e.kind;
     operand_is_bool = (operand_kind == upass::Kind::boolean);
     for (const auto& attr : b->get_attrs()) {
       if (Bundle::get_last_level(attr.first) == battr::enumentry) {
@@ -5467,9 +5396,8 @@ bool uPass_runner::try_lower_typecast() {
     if (auto vf = operand_decl_facts(arg_name)) {
       if (vf->kind == upass::decl_facts::Num::boolean) {
         operand_is_bool = true;
-        operand_kind    = upass::Kind::boolean;
-      } else if (operand_kind == upass::Kind::unknown
-                 && (vf->kind == upass::decl_facts::Num::unsigned_int || vf->kind == upass::decl_facts::Num::signed_int)) {
+        operand_kind = upass::Kind::boolean;
+      } else if (operand_kind == upass::Kind::unknown && (vf->kind == upass::decl_facts::Num::unsigned_int || vf->kind == upass::decl_facts::Num::signed_int)) {
         operand_kind = upass::Kind::integer;
       }
       // A declared type bounds the value unless a write into it could not be
@@ -5523,12 +5451,12 @@ bool uPass_runner::try_lower_typecast() {
   auto cast_error = [&](std::string_view code, std::string msg, std::string_view hint) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = std::string(code),
+        .code = std::string(code),
         .category = "type",
-        .pass     = "upass.runner",
-        .message  = std::move(msg),
-        .span     = lm->current_span(),
-        .hint     = std::string(hint),
+        .pass = "upass.runner",
+        .message = std::move(msg),
+        .span = lm->current_span(),
+        .hint = std::string(hint),
     });
   };
 
@@ -5537,8 +5465,7 @@ bool uPass_runner::try_lower_typecast() {
   switch (tc->kind) {
     case upass::Typecast_kind::to_string:
       // A runtime value has no string form (strings are comptime-only).
-      cast_error("runtime-string-cast",
-                 "`String(...)` needs a compile-time value — a runtime signal has no string form",
+      cast_error("runtime-string-cast", "`String(...)` needs a compile-time value — a runtime signal has no string form",
                  "build the string from comptime data, or print it via a debug statement");
       return true;
 
@@ -5551,8 +5478,7 @@ bool uPass_runner::try_lower_typecast() {
         emit_inline_typespec(dst, 1, true);
       } else {
         if (reinterpret_W == 0) {
-          cast_error("cast-not-typed",
-                     std::format("`{}(...)` reinterpret needs a fully-typed input (a known bit width)", callee),
+          cast_error("cast-not-typed", std::format("`{}(...)` reinterpret needs a fully-typed input (a known bit width)", callee),
                      "give the operand a sized type (`:U<N>`/`:S<N>`, e.g. a typed local or a bit-select `x#[0..<N]`) "
                      "before reinterpreting its sign");
           return true;
@@ -5594,8 +5520,7 @@ bool uPass_runner::try_lower_typecast() {
         return true;
       }
       if (reinterpret_W == 0) {
-        cast_error("cast-not-typed",
-                   std::format("`{}(...)` reinterpret needs a fully-typed input (a known bit width)", callee),
+        cast_error("cast-not-typed", std::format("`{}(...)` reinterpret needs a fully-typed input (a known bit width)", callee),
                    "give the operand a sized type (`:U<N>`/`:S<N>`) before reinterpreting its sign, "
                    "or drop the cast if it is already unsigned");
         return true;
@@ -5606,7 +5531,7 @@ bool uPass_runner::try_lower_typecast() {
       return true;
 
     case upass::Typecast_kind::to_sized: {
-      const auto ub  = static_cast<uint32_t>(tc->sized_bits);
+      const auto ub = static_cast<uint32_t>(tc->sized_bits);
       const bool sgn = tc->sized_signed;
       if (operand_is_bool) {
         if (sgn) {
@@ -5621,12 +5546,8 @@ bool uPass_runner::try_lower_typecast() {
       const Dlop tmin = upass::min_from_bits(ub, sgn);
       if (vmax->gt_op(tmax)->is_known_true() || vmin->lt_op(tmin)->is_known_true()) {
         cast_error("cast-overflow",
-                   std::format("value range [{}, {}] does not fit the `{}` cast range [{}, {}]",
-                               vmin->to_decimal_string(),
-                               vmax->to_decimal_string(),
-                               callee,
-                               tmin.to_decimal_string(),
-                               tmax.to_decimal_string()),
+                   std::format("value range [{}, {}] does not fit the `{}` cast range [{}, {}]", vmin->to_decimal_string(), vmax->to_decimal_string(), callee,
+                               tmin.to_decimal_string(), tmax.to_decimal_string()),
                    "a sized cast (`U<N>`/`S<N>`) is checked, not truncating; use a `wrap` or `sat` prefix to drop bits");
         return true;
       }
@@ -5639,12 +5560,12 @@ bool uPass_runner::try_lower_typecast() {
 }
 
 bool uPass_runner::lower_in() {
-  using N          = Lnast_ntype;
+  using N = Lnast_ntype;
   // func_in(dst, a, b): dst (child 0), a (subject, child 1), b (rhs, child 2).
   // Read children read-only; we never move the main cursor off the func_in (the
   // inline emits below ride scratch sources), matching try_lower_wrap_sat.
   const auto saved = lm->save_cursor();
-  auto       bail  = [&]() {
+  auto bail = [&]() {
     lm->restore_cursor(saved);
     return false;
   };
@@ -5663,23 +5584,23 @@ bool uPass_runner::lower_in() {
   if (!lm->move_to_sibling()) {  // a (subject)
     return bail();
   }
-  const bool a_is_ref   = N::is_ref(lm->get_raw_ntype());
+  const bool a_is_ref = N::is_ref(lm->get_raw_ntype());
   const bool a_is_const = N::is_const(lm->get_raw_ntype());
   if (!a_is_ref && !a_is_const) {
     return bail();
   }
-  const Lnast_node  a_node = lm->current_node();
+  const Lnast_node a_node = lm->current_node();
   const std::string a_name = a_is_ref ? std::string(lm->current_text()) : std::string{};
   const std::string a_text = a_is_const ? std::string(lm->current_text()) : std::string{};
 
   if (!lm->move_to_sibling()) {  // b (rhs)
     return bail();
   }
-  const bool        b_is_ref   = N::is_ref(lm->get_raw_ntype());
-  const bool        b_is_const = N::is_const(lm->get_raw_ntype());
-  const Lnast_node  b_node     = lm->current_node();
-  const std::string b_name     = b_is_ref ? std::string(lm->current_text()) : std::string{};
-  const std::string b_text     = b_is_const ? std::string(lm->current_text()) : std::string{};
+  const bool b_is_ref = N::is_ref(lm->get_raw_ntype());
+  const bool b_is_const = N::is_const(lm->get_raw_ntype());
+  const Lnast_node b_node = lm->current_node();
+  const std::string b_name = b_is_ref ? std::string(lm->current_text()) : std::string{};
+  const std::string b_text = b_is_const ? std::string(lm->current_text()) : std::string{};
   if (!b_is_ref && !b_is_const) {
     return bail();
   }
@@ -5687,19 +5608,15 @@ bool uPass_runner::lower_in() {
 
   const In_type a_type = a_is_const ? classify_in_const(a_text) : classify_in_bundle(symbol_table_.get_bundle(a_name));
   if (a_type.k == In_type::K::tuple) {
-    in_op_fail(span,
-               "in-lhs-tuple",
-               "the left operand of `in` must be a scalar, not a tuple",
+    in_op_fail(span, "in-lhs-tuple", "the left operand of `in` must be a scalar, not a tuple",
                "test each scalar separately; `in` is membership, not a tuple subset test");
   }
 
   // A bare const rhs (`a in 5`) is a one-element membership: `dst = (a == 5)`.
   if (b_is_const) {
     if (!in_types_compatible(a_type, classify_in_const(b_text))) {
-      in_op_fail(span,
-                 "in-type-mismatch",
-                 std::format("`in` compares values of different types: the left operand is {}, but the right is {}",
-                             in_kind_name(a_type.k),
+      in_op_fail(span, "in-type-mismatch",
+                 std::format("`in` compares values of different types: the left operand is {}, but the right is {}", in_kind_name(a_type.k),
                              in_kind_name(classify_in_const(b_text).k)),
                  "the right operand of `in` must have the same type as the left operand");
     }
@@ -5757,26 +5674,23 @@ bool uPass_runner::lower_in() {
   // against `a`, then compared; the comparisons OR together. All emits go through
   // the inline path so constprop folds the constant cases.
   std::vector<Lnast_node> or_terms;
-  size_t                  idx = 0;
+  size_t idx = 0;
   for (const auto& tl : b_bundle->top_levels()) {
     // Classify the element from b's STRUCTURE (the sub-bundle), not from the
     // picked value: comptime folding strips a value's enum-identity attr, so a
     // picked enum element would misread as a bare integer. The sub-bundle keeps
     // the `enumentry` tag, so hierarchical/flat enums classify correctly.
-    const std::string key    = tl.pos >= 0 ? std::to_string(tl.pos) : std::string(tl.name);
-    const In_type     e_type = classify_in_bundle(b_bundle->get_bundle(bundle_path::of_string(key)));
+    const std::string key = tl.pos >= 0 ? std::to_string(tl.pos) : std::string(tl.name);
+    const In_type e_type = classify_in_bundle(b_bundle->get_bundle(bundle_path::of_string(key)));
     if (!in_types_compatible(a_type, e_type)) {
-      in_op_fail(span,
-                 "in-type-mismatch",
-                 std::format("`in` compares values of different types: the left operand is {}, but element {} is {}",
-                             in_kind_name(a_type.k),
-                             idx,
+      in_op_fail(span, "in-type-mismatch",
+                 std::format("`in` compares values of different types: the left operand is {}, but element {} is {}", in_kind_name(a_type.k), idx,
                              in_kind_name(e_type.k)),
                  "every element on the right of `in` must have the same type as the left operand (integer "
                  "width/signedness may differ; bool, integer, enum and tuple may not be mixed)");
     }
 
-    const std::string pick     = std::format("{}_in{}", dst, idx);
+    const std::string pick = std::format("{}_in{}", dst, idx);
     const std::string selector = tl.pos >= 0 ? key : std::string(Dlop::from_string(key)->to_pyrope());
     emit_inline_tuple_pick(pick, b_name, selector);  // b[key] → runtime copy or const fold
     const std::string cmp = std::format("{}_ic{}", dst, idx);
@@ -5795,20 +5709,19 @@ bool uPass_runner::lower_in() {
     // binary `log_or`, and tolg lowers the chain to the same OR-reduction.
     for (size_t i = 1; i < or_terms.size(); ++i) {
       const std::string out = (i + 1 == or_terms.size()) ? dst : std::format("{}_or{}", dst, i);
-      const Lnast_node  lhs = (i == 1) ? or_terms[0] : Lnast_node::create_ref(std::format("{}_or{}", dst, i - 1));
+      const Lnast_node lhs = (i == 1) ? or_terms[0] : Lnast_node::create_ref(std::format("{}_or{}", dst, i - 1));
       emit_inline_op(N::create_log_or(), out, {lhs, or_terms[i]});
     }
   }
   return true;
 }
 
-void uPass_runner::emit_inline_op(Lnast_ntype::Lnast_ntype_int op, const std::string& dst,
-                                  const std::vector<Lnast_node>& operands) {
+void uPass_runner::emit_inline_op(Lnast_ntype::Lnast_ntype_int op, const std::string& dst, const std::vector<Lnast_node>& operands) {
   if (!scratch_forest_) {
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-op");
-  auto s    = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
+  auto s = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
   auto root = s->set_root(op);
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
@@ -5822,18 +5735,17 @@ void uPass_runner::emit_inline_op(Lnast_ntype::Lnast_ntype_int op, const std::st
   lm->pop_source();
 }
 
-bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<Actual>& actuals, bool commit,
-                                     std::string_view callee_name, const livehd::diag::Span& call_span,
-                                     std::vector<Lnast_node>& param_val, std::vector<bool>& param_set,
+bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<Actual>& actuals, bool commit, std::string_view callee_name,
+                                     const livehd::diag::Span& call_span, std::vector<Lnast_node>& param_val, std::vector<bool>& param_set,
                                      std::vector<std::string>& param_func, std::vector<Lnast_node>& vararg_pos,
                                      std::vector<std::pair<std::string, Lnast_node>>& vararg_named, bool* out_tuple_expanded) {
-  const std::size_t nparams    = io.inputs.size();
+  const std::size_t nparams = io.inputs.size();
   // A trailing `...args` var-arg param (always the LAST input) gathers every
   // actual not consumed by a fixed leading param into one synthesized tuple:
   // only named leftovers become fields (`args.NAME`). Positional values must
   // bind an ordinary parameter under the normal naming exceptions.
-  const bool        has_vararg = nparams > 0 && io.inputs[nparams - 1].is_varargs;
-  const std::size_t nbind      = has_vararg ? nparams - 1 : nparams;  // bindable fixed params (vararg excluded)
+  const bool has_vararg = nparams > 0 && io.inputs[nparams - 1].is_varargs;
+  const std::size_t nbind = has_vararg ? nparams - 1 : nparams;  // bindable fixed params (vararg excluded)
 
   param_val.assign(nparams, Lnast_node::create_invalid());
   param_set.assign(nparams, false);
@@ -5853,7 +5765,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
   // in canon_io_name).
   const auto canonical_port_name = [](std::string_view name) {
     if (name.size() >= 2 && name.front() == '`' && name.back() == '`') {
-      const auto inner  = name.substr(1, name.size() - 2);
+      const auto inner = name.substr(1, name.size() - 2);
       const bool has_ws = std::any_of(inner.begin(), inner.end(), [](unsigned char c) { return std::isspace(c) != 0; });
       if (!has_ws) {
         return inner;
@@ -5899,7 +5811,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     // During an inline splice the caller's ABI leaves have frame-qualified
     // names. A record of arrays has no scalar slot refs to forward.
     if (auto port = resolve_stream_port_path(tup); port && stream_port_prefix_.contains(*port)) {
-      const auto                                       prefix_path = *port + ".";
+      const auto prefix_path = *port + ".";
       std::vector<std::pair<std::size_t, std::string>> inputs;
       for (const auto& input : stream_port_in_leaf_) {
         if (!input.starts_with(prefix_path)) {
@@ -5926,10 +5838,10 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     if (!shape_opt || shape_opt->empty()) {
       return false;
     }
-    const auto& shape   = *shape_opt;
+    const auto& shape = *shape_opt;
     // A genuine tuple has >1 field or a NAMED (non-positional) field; a 1-entry
     // positional bundle is a scalar carrier, not a tuple worth expanding.
-    bool        genuine = shape.size() > 1;
+    bool genuine = shape.size() > 1;
     for (const auto& [fld, is_pos] : shape) {
       if (!is_pos) {
         genuine = true;
@@ -5939,7 +5851,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     if (!genuine) {
       return false;
     }
-    const auto                                              comptime = try_bundle_fields(tup);
+    const auto comptime = try_bundle_fields(tup);
     // Pre-resolve every field before committing (no partial bind on mismatch).
     std::vector<std::tuple<std::size_t, bool, std::string>> binds;  // (leaf idx, is_const, payload)
     binds.reserve(shape.size());
@@ -6011,7 +5923,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       }
     }
     // Bind each parameter leaf to the instance output leaf it names.
-    const auto                                      pre = std::string(prefix) + ".";
+    const auto pre = std::string(prefix) + ".";
     std::vector<std::pair<std::size_t, std::string>> binds;
     for (std::size_t i = 0; i < nbind; ++i) {
       const auto pn = std::string(canonical_port_name(io.inputs[i].name));
@@ -6029,7 +5941,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     }
     // Read each leaf into a temp (`%t = p.r.v`), as a field read of the instance does.
     static uint64_t value_bind_seq = 0;
-    const auto      seq            = value_bind_seq++;
+    const auto seq = value_bind_seq++;
     for (const auto& [i, leaf] : binds) {
       const auto tmp = std::format("%{}__vbind{}_{}", tup, seq, i);
       emit_inline_tuple_pick(tmp, std::string(tup), leaf);
@@ -6052,13 +5964,13 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       vararg_pos.push_back(a.node);
       return true;
     }
-    const auto tup       = std::string(a.node.get_name());
+    const auto tup = std::string(a.node.get_name());
     const auto shape_opt = try_tuple_shape(tup);
     if (!shape_opt || shape_opt->empty()) {
       vararg_pos.push_back(a.node);  // a runtime scalar variable
       return true;
     }
-    const auto                                      comptime = try_bundle_fields(tup);
+    const auto comptime = try_bundle_fields(tup);
     std::vector<std::pair<std::string, Lnast_node>> fields;  // (key, value), declaration order
     for (const auto& [fld, is_pos] : *shape_opt) {
       bool resolved = false;
@@ -6090,10 +6002,10 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     }
     return true;
   };
-  const bool        has_self       = nbind > 0 && io.inputs[0].name == "self";
-  const std::size_t first_param    = has_self ? 1 : 0;     // first non-self fixed param
+  const bool has_self = nbind > 0 && io.inputs[0].name == "self";
+  const std::size_t first_param = has_self ? 1 : 0;        // first non-self fixed param
   const std::size_t n_named_params = nbind - first_param;  // fixed, non-self (var-arg excluded)
-  auto              actual_kind    = [&](const Lnast_node& node) { return actual_node_kind(node); };
+  auto actual_kind = [&](const Lnast_node& node) { return actual_node_kind(node); };
 
   // Exception 2: a positional bare variable whose name matches a parameter
   // binds to it. Match the SOURCE spelling (Actual::src_name), exact name
@@ -6171,7 +6083,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
   // The leaf paths of the tuple parameter `group` (below its name).
   const auto param_leaves = [&](std::string_view group) {
     std::vector<std::string> out;
-    const auto               prefix = std::string(canonical_port_name(group)) + ".";
+    const auto prefix = std::string(canonical_port_name(group)) + ".";
     for (std::size_t i = 0; i < nbind; ++i) {
       if (const auto pn = canonical_port_name(io.inputs[i].name); pn.starts_with(prefix)) {
         out.emplace_back(pn.substr(prefix.size()));
@@ -6205,25 +6117,23 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
   // fit: name what differs. False when no shape of the actual is known.
   const auto report_shape = [&](std::string_view key, const std::string& src, const std::string& shown) {
     const auto want = param_leaves(key);
-    bool       full = false;
+    bool full = false;
     const auto have = actual_fields(src, full);
     if (want.empty() || have.empty()) {
       return false;
     }
     const auto want_top = tops_of(want);
-    auto       have_top = full ? tops_of(have) : have;
+    auto have_top = full ? tops_of(have) : have;
     // A call bound to one name whose lone tuple output wraps the parameter's
     // fields (`p` has `r` beside `r`'s own `v`, `flags`): the value is that
     // tuple (owner ruling 2026-12-02), so the wrapper name is not a field of it.
     if (!same_set(want_top, have_top) && have_top.size() == want_top.size() + 1
         && std::ranges::all_of(want_top, [&](const auto& w) { return std::ranges::find(have_top, w) != have_top.end(); })) {
       const auto extra = *std::ranges::find_if(have_top, [&](const auto& h) { return std::ranges::find(want_top, h) == want_top.end(); });
-      if (const auto on = symbol_table_.sub_output_names.find(src); on != symbol_table_.sub_output_names.end()
-          && std::ranges::all_of(want_top, [&](const auto& w) {
-               return std::ranges::any_of(on->second, [&](const std::string& o) {
-                 return o == extra + "." + w || o.starts_with(extra + "." + w + ".");
-               });
-             })) {
+      if (const auto on = symbol_table_.sub_output_names.find(src);
+          on != symbol_table_.sub_output_names.end() && std::ranges::all_of(want_top, [&](const auto& w) {
+            return std::ranges::any_of(on->second, [&](const std::string& o) { return o == extra + "." + w || o.starts_with(extra + "." + w + "."); });
+          })) {
         std::erase(have_top, extra);
       }
     }
@@ -6231,25 +6141,13 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       // A value that is not a typed tuple and whose first field is none of
       // the parameter's: likely a call bound to one name (the instance).
       const bool instance = !full && std::ranges::find(want_top, have_top.front()) == want_top.end();
-      fcall_arg_fail(call_span,
-                     "fcall-arg-shape",
-                     std::format("argument `{}` of `{}` is a tuple with fields ({}), but `{}` has fields ({})",
-                                 key,
-                                 callee_name,
-                                 join_fields(want_top),
-                                 shown,
+      fcall_arg_fail(call_span, "fcall-arg-shape",
+                     std::format("argument `{}` of `{}` is a tuple with fields ({}), but `{}` has fields ({})", key, callee_name, join_fields(want_top), shown,
                                  join_fields(have_top)),
                      instance ? std::format("if `{}` is a call bound to one name, it is the instance and its fields are the "
                                             "callee's outputs: pass the output (`{}={}.{}`) or bind it by name "
                                             "(`const ({}={}) = …`, `fluid ({}={}) = …`)",
-                                            shown,
-                                            key,
-                                            shown,
-                                            have_top.front(),
-                                            shown,
-                                            have_top.front(),
-                                            shown,
-                                            have_top.front())
+                                            shown, key, shown, have_top.front(), shown, have_top.front(), shown, have_top.front())
                               : std::string{"pass a tuple with the parameter's fields"});
     }
     if (full && !same_set(want, have)) {
@@ -6265,17 +6163,13 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
           extra.push_back(h);
         }
       }
-      fcall_arg_fail(call_span,
-                     "fcall-arg-shape",
-                     std::format("argument `{}` of `{}` is a tuple with fields ({}), and so is `{}`, but its nested "
-                                 "leaves differ{}{}",
-                                 key,
-                                 callee_name,
-                                 join_fields(want_top),
-                                 shown,
-                                 missing.empty() ? std::string{} : std::format(": it lacks {}", join_fields(missing)),
-                                 extra.empty() ? std::string{} : std::format("{} has {} too", missing.empty() ? ":" : ";", join_fields(extra))),
-                     "pass a tuple of the parameter's type");
+      fcall_arg_fail(
+          call_span, "fcall-arg-shape",
+          std::format("argument `{}` of `{}` is a tuple with fields ({}), and so is `{}`, but its nested "
+                      "leaves differ{}{}",
+                      key, callee_name, join_fields(want_top), shown, missing.empty() ? std::string{} : std::format(": it lacks {}", join_fields(missing)),
+                      extra.empty() ? std::string{} : std::format("{} has {} too", missing.empty() ? ":" : ";", join_fields(extra))),
+          "pass a tuple of the parameter's type");
     }
     return false;
   };
@@ -6287,9 +6181,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
         if (!commit) {
           return false;  // self is never named
         }
-        fcall_arg_fail(call_span,
-                       "fcall-self-named",
-                       std::format("`self` cannot be passed as a named argument to `{}`", callee_name),
+        fcall_arg_fail(call_span, "fcall-self-named", std::format("`self` cannot be passed as a named argument to `{}`", callee_name),
                        "self is bound positionally by the UFCS receiver (`value.method(...)`)");
       }
       const auto idx = param_index(a.key);
@@ -6298,9 +6190,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
           if (!commit) {
             return false;  // duplicate
           }
-          fcall_arg_fail(call_span,
-                         "fcall-duplicate-arg",
-                         std::format("duplicate argument `{}` in call to `{}`", a.key, callee_name),
+          fcall_arg_fail(call_span, "fcall-duplicate-arg", std::format("duplicate argument `{}` in call to `{}`", a.key, callee_name),
                          "each parameter may be bound only once");
         }
         vararg_bound = true;
@@ -6308,8 +6198,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
           if (!commit) {
             return false;
           }
-          fcall_arg_fail(call_span,
-                         "fcall-vararg-unresolved",
+          fcall_arg_fail(call_span, "fcall-vararg-unresolved",
                          std::format("var-arg `{}` of `{}` is bound to a tuple with a field that has no value", a.key, callee_name),
                          "every field of the var-arg tuple must be a known value");
         }
@@ -6350,32 +6239,23 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
           // is the instance (its fields are the callee's outputs).
           if (a.node.is_ref() && !param_leaves(a.key).empty()) {
             const std::string actual_name(a.node.get_name());
-            std::string       shown = actual_name;
+            std::string shown = actual_name;
             if (!lm->in_inline_frame()) {
               shown = shown.substr(0, shown.find("___ssa_"));
             }
             report_shape(a.key, actual_name, shown);
-            bool       full = false;
+            bool full = false;
             const auto have = actual_fields(actual_name, full);
-            fcall_arg_fail(call_span,
-                           "fcall-arg-shape",
+            fcall_arg_fail(call_span, "fcall-arg-shape",
                            have.empty() ? std::format("argument `{}` of `{}` is a tuple with fields ({}), but `{}` has no known "
                                                       "fields",
-                                                      a.key,
-                                                      callee_name,
-                                                      join_fields(tops_of(param_leaves(a.key))),
-                                                      shown)
+                                                      a.key, callee_name, join_fields(tops_of(param_leaves(a.key))), shown)
                                         : std::format("argument `{}` of `{}` is a tuple with fields ({}), and so is `{}`, but "
                                                       "its leaves could not be bound here",
-                                                      a.key,
-                                                      callee_name,
-                                                      join_fields(tops_of(param_leaves(a.key))),
-                                                      shown),
+                                                      a.key, callee_name, join_fields(tops_of(param_leaves(a.key))), shown),
                            "pass a tuple with the parameter's fields (a typed tuple variable or a tuple literal)");
           }
-          fcall_arg_fail(call_span,
-                         "fcall-unknown-arg",
-                         std::format("unknown argument `{}` in call to `{}`", a.key, callee_name),
+          fcall_arg_fail(call_span, "fcall-unknown-arg", std::format("unknown argument `{}` in call to `{}`", a.key, callee_name),
                          "remove it or rename it to a declared parameter");
         }
         continue;
@@ -6384,19 +6264,17 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
         if (!commit) {
           return false;  // duplicate
         }
-        fcall_arg_fail(call_span,
-                       "fcall-duplicate-arg",
-                       std::format("duplicate argument `{}` in call to `{}`", a.key, callee_name),
+        fcall_arg_fail(call_span, "fcall-duplicate-arg", std::format("duplicate argument `{}` in call to `{}`", a.key, callee_name),
                        "each parameter may be bound only once");
       }
-      param_val[idx]  = a.node;
-      param_set[idx]  = true;
+      param_val[idx] = a.node;
+      param_set[idx] = true;
       param_func[idx] = a.func_name;
     } else {
       // Positional actual. Bind it, honoring the naming exceptions.
       auto bind = [&](std::size_t i) {
-        param_val[i]  = a.node;
-        param_set[i]  = true;
+        param_val[i] = a.node;
+        param_set[i] = true;
         param_func[i] = a.func_name;
       };
       const auto next_unset = [&](std::size_t from) -> std::size_t {
@@ -6421,7 +6299,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       // flattened tuple-param GROUP: a tuple-typed param `p:(x,y)` is flattened
       // to the leaves `p.x`,`p.y`, and the actual's fields EXPAND into them.
       std::optional<std::vector<std::pair<std::string, bool>>> shape_opt;
-      bool                                                     is_tuple_actual = false;
+      bool is_tuple_actual = false;
       if (a.node.is_ref()) {
         shape_opt = try_tuple_shape(a.node.get_name());
         if (shape_opt) {
@@ -6456,11 +6334,11 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       // parameter left unset, it binds that parameter's leaves.
       if (!is_tuple_actual && a.node.is_ref()) {
         const std::string nm(a.node.get_name());
-        const auto        split = detuple_splits_.find(detuple_split_name(nm));
-        const auto        port  = resolve_stream_port_path(nm);
+        const auto split = detuple_splits_.find(detuple_split_name(nm));
+        const auto port = resolve_stream_port_path(nm);
         if ((split != detuple_splits_.end() && !split->second.memory) || (port && stream_port_prefix_.contains(*port))) {
           std::string group;
-          bool        unique = true;
+          bool unique = true;
           for (std::size_t i = first_param; i < nbind && unique; ++i) {
             if (param_set[i]) {
               continue;
@@ -6472,13 +6350,13 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
               continue;
             }
             const auto root = std::string(pn.substr(0, dp));
-            unique          = group.empty() || group == root;
-            group           = root;
+            unique = group.empty() || group == root;
+            group = root;
           }
           if (unique && !group.empty()) {
             // Only an exact fit binds: an actual with other (or extra) leaves
             // is a shape error, never a partial bind.
-            bool       full = false;
+            bool full = false;
             const auto have = actual_fields(nm, full);
             if (full && !same_set(have, param_leaves(group))) {
               if (!commit) {
@@ -6499,21 +6377,21 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
         std::vector<std::pair<std::string, std::size_t>> groups;  // (prefix, unset leaf count)
         for (std::size_t i = first_param; i < nbind; ++i) {
           const auto& pn = io.inputs[i].name;
-          const auto  dp = pn.rfind('.');
+          const auto dp = pn.rfind('.');
           if (param_set[i] || dp == std::string::npos) {
             continue;
           }
           const auto prefix = pn.substr(0, dp);
-          auto       it     = std::find_if(groups.begin(), groups.end(), [&](const auto& g) { return g.first == prefix; });
+          auto it = std::find_if(groups.begin(), groups.end(), [&](const auto& g) { return g.first == prefix; });
           if (it == groups.end()) {
             groups.emplace_back(prefix, 1);
           } else {
             ++it->second;
           }
         }
-        const std::string* match  = nullptr;
-        std::size_t        nmatch = 0;
-        const auto&        fields = *shape_opt;
+        const std::string* match = nullptr;
+        std::size_t nmatch = 0;
+        const auto& fields = *shape_opt;
         for (const auto& [prefix, cnt] : groups) {
           const bool fits = cnt == fields.size() && std::all_of(fields.begin(), fields.end(), [&](const auto& f) {
                               const auto lidx = param_index(prefix + "." + f.first);
@@ -6530,8 +6408,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
         // A tuple actual that matched no group must NOT bind a lone scalar
         // param in the overload probe; the real bind falls through to
         // exception 1 (whole tuple into the only param) or the naming error.
-        if (!commit
-            && !(n_named_params == 1 && (io.inputs[first_param].kind == Io_kind::none || io.inputs[first_param].array_size > 0))) {
+        if (!commit && !(n_named_params == 1 && (io.inputs[first_param].kind == Io_kind::none || io.inputs[first_param].array_size > 0))) {
           return false;
         }
       }
@@ -6552,16 +6429,16 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       // which also let an overload set dispatch to the wrong lambda. Untyped
       // params (kind=none) never match.
       if (const auto k = actual_kind(a.node); k != Io_kind::none) {
-        std::size_t match   = nparams;
-        std::size_t count   = 0;
-        bool        untyped = false;  // an untyped param could accept the value too: not unique
+        std::size_t match = nparams;
+        std::size_t count = 0;
+        bool untyped = false;  // an untyped param could accept the value too: not unique
         for (std::size_t i = (has_self ? 1u : 0u); i < nbind; ++i) {
           const auto& e = io.inputs[i];
           if (e.kind == k) {
             match = i;
             ++count;
-          } else if (e.kind == Io_kind::none && e.type_name.empty() && e.bits == 0 && !e.has_range && e.array_size == 0
-                     && !e.wide_range_min && !e.has_deferred_bound()) {
+          } else if (e.kind == Io_kind::none && e.type_name.empty() && e.bits == 0 && !e.has_range && e.array_size == 0 && !e.wide_range_min
+                     && !e.has_deferred_bound()) {
             untyped = true;
           }
         }
@@ -6593,21 +6470,17 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
         return false;  // ambiguous / unbindable positional — must be named
       }
       // Otherwise the positional argument is ambiguous and must be named.
-      const auto  slot  = next_unset(has_self ? 1 : 0);
+      const auto slot = next_unset(has_self ? 1 : 0);
       std::string pname = slot < nparams ? io.inputs[slot].name : std::string{"argument"};
       // A flattened tuple-param leaf (`p.x`) is named as its parameter (`p=`).
       if (const auto dp = pname.find('.'); dp != std::string::npos && !pname.starts_with('`')) {
         pname.resize(dp);
       }
       if (slot >= nparams) {
-        fcall_arg_fail(call_span,
-                       "fcall-too-many-args",
-                       std::format("too many positional arguments in call to `{}`", callee_name),
+        fcall_arg_fail(call_span, "fcall-too-many-args", std::format("too many positional arguments in call to `{}`", callee_name),
                        "remove the extra argument(s) or pass them by name");
       }
-      fcall_arg_fail(call_span,
-                     "fcall-unnamed-arg",
-                     std::format("argument `{}` must be named (`{}=...`) in call to `{}`", pname, pname, callee_name),
+      fcall_arg_fail(call_span, "fcall-unnamed-arg", std::format("argument `{}` must be named (`{}=...`) in call to `{}`", pname, pname, callee_name),
                      "name the argument, or pass a variable whose name matches the parameter");
     }
   }
@@ -6625,7 +6498,7 @@ Lnast_nid unsized_array_port(const Lnast& tmpl, const Lnast_io_entry& e, bool ou
     return {};  // a sized port (a `[4]u8` array is too)
   }
   const auto name = std::string_view(e.name);
-  const auto io   = tmpl.get_first_child(tmpl.get_root());
+  const auto io = tmpl.get_first_child(tmpl.get_root());
   if (io.is_invalid() || !Lnast_ntype::is_io(tmpl.get_type(io))) {
     return {};
   }
@@ -6652,9 +6525,7 @@ Lnast_nid unsized_array_port(const Lnast& tmpl, const Lnast_io_entry& e, bool ou
 }
 
 // An ARRAY port: a sized one (`v:[4]u8`) or an unsized one (see above).
-bool is_array_port(const Lnast& tmpl, const Lnast_io_entry& e, bool output) {
-  return e.array_size > 0 || !unsized_array_port(tmpl, e, output).is_invalid();
-}
+bool is_array_port(const Lnast& tmpl, const Lnast_io_entry& e, bool output) { return e.array_size > 0 || !unsized_array_port(tmpl, e, output).is_invalid(); }
 }  // namespace
 
 // A call that DECLINES the comb splice lowers to a Sub INSTANCE, and the handle's
@@ -6667,8 +6538,7 @@ bool is_array_port(const Lnast& tmpl, const Lnast_io_entry& e, bool output) {
 // facts for a dotted path whose field entry does not exist yet" side slot that
 // upass::decl_facts::lookup already consults -- so every existing consumer picks
 // them up with no new plumbing.
-void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const std::shared_ptr<Lnast>& callee,
-                                                 const std::vector<Spec_port>* out_inject) {
+void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const std::shared_ptr<Lnast>& callee, const std::vector<Spec_port>* out_inject) {
   if (handle.empty() || !callee) {
     return;
   }
@@ -6682,11 +6552,10 @@ void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const 
       for (const auto d : ae.inner_dims) {
         row *= d;
       }
-      const int64_t           bits = row > 0 && ae.elem_bits % row == 0 ? ae.elem_bits / row : 0;
+      const int64_t bits = row > 0 && ae.elem_bits % row == 0 ? ae.elem_bits / row : 0;
       Symbol_table::Port_range elem;  // invalid bounds: the element is not a known integer
       if (bits > 0 && ae.kind != Io_kind::boolean) {
-        elem = {upass::min_from_bits(static_cast<uint32_t>(bits), ae.elem_signed),
-                upass::max_from_bits(static_cast<uint32_t>(bits), ae.elem_signed)};
+        elem = {upass::min_from_bits(static_cast<uint32_t>(bits), ae.elem_signed), upass::max_from_bits(static_cast<uint32_t>(bits), ae.elem_signed)};
       }
       symbol_table_.sub_array_output_elems.insert_or_assign(std::string(handle), std::move(elem));
     } else {
@@ -6695,14 +6564,12 @@ void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const 
     if (Lnast::is_tmp(handle)) {
       const auto cn = callee->get_top_module_name();
       symbol_table_.call_result_label.insert_or_assign(
-          std::string(handle),
-          absl::StrCat(cn.substr(cn.rfind('.') == std::string_view::npos ? 0 : cn.rfind('.') + 1), "(…).", outs.front().name));
+          std::string(handle), absl::StrCat(cn.substr(cn.rfind('.') == std::string_view::npos ? 0 : cn.rfind('.') + 1), "(…).", outs.front().name));
     }
   }
   if (Lnast::is_tmp(handle)) {  // an absent-field read names the call (upass.constprop)
     const auto cn = callee->get_top_module_name();
-    symbol_table_.call_result_callee.insert_or_assign(std::string(handle),
-                                                      cn.substr(cn.rfind('.') == std::string_view::npos ? 0 : cn.rfind('.') + 1));
+    symbol_table_.call_result_callee.insert_or_assign(std::string(handle), cn.substr(cn.rfind('.') == std::string_view::npos ? 0 : cn.rfind('.') + 1));
   }
   const auto& outs = callee->io_meta().outputs;
   if (std::ranges::any_of(outs, [](const auto& e) { return e.array_size > 0; })) {
@@ -6719,17 +6586,15 @@ void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const 
   {
     for (const auto& oe : outs) {
       const auto dot = oe.name.find('.');
-      if (dot == std::string::npos || dot == 0 || oe.name.front() == '`'
-          || (!unwrap.empty() && std::string_view(oe.name).substr(0, dot) != unwrap)) {
+      if (dot == std::string::npos || dot == 0 || oe.name.front() == '`' || (!unwrap.empty() && std::string_view(oe.name).substr(0, dot) != unwrap)) {
         unwrap.clear();
         break;
       }
       unwrap = oe.name.substr(0, dot);
     }
   }
-  const auto unwrapped = [&](const std::string& oname) {
-    return unwrap.empty() || oname.size() <= unwrap.size() + 1 ? std::string{} : oname.substr(unwrap.size() + 1);
-  };
+  const auto unwrapped
+      = [&](const std::string& oname) { return unwrap.empty() || oname.size() <= unwrap.size() + 1 ? std::string{} : oname.substr(unwrap.size() + 1); };
   auto& names = symbol_table_.sub_output_names[std::string(handle)];
   names.clear();
   for (const auto& oe : outs) {
@@ -6748,18 +6613,17 @@ void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const 
     // A generic-width output (`o:unsigned(bits=N)`) of a specialized template:
     // its width is this call's folded bound, not the template's unbounded port.
     // An array output's folded bound is its ELEMENT's, never the port's.
-    if (out_inject != nullptr && oi < out_inject->size() && (*out_inject)[oi].inject
-        && unsized_array_port(*callee, oe, true).is_invalid()) {
+    if (out_inject != nullptr && oi < out_inject->size() && (*out_inject)[oi].inject && unsized_array_port(*callee, oe, true).is_invalid()) {
       const auto& sp = (*out_inject)[oi];
       if (sp.kind == Io_kind::boolean) {
         oe.kind = Io_kind::boolean;
       } else if (sp.type_name.empty() && sp.array_size == 0 && sp.max && sp.min && sp.max->is_just_i64() && sp.min->is_just_i64()) {
-        oe.kind      = Io_kind::integer;
+        oe.kind = Io_kind::integer;
         oe.has_range = true;
         oe.range_max = sp.max->to_just_i64();
         oe.range_min = sp.min->to_just_i64();
       } else if (sp.type_name.empty() && sp.array_size == 0 && sp.max && sp.min) {
-        oe.kind           = Io_kind::integer;
+        oe.kind = Io_kind::integer;
         oe.wide_range_max = *sp.max;
         oe.wide_range_min = *sp.min;
       }
@@ -6772,9 +6636,8 @@ void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const 
     // is inlined unless `compile.upass.inline=false` keeps it a Sub, and the
     // inlined body derives the output's range: marking the Sub's output
     // unknown would make the knob decide whether the program compiles.
-    if (callee->get_lambda_kind() != "comb" && (oe.kind == Io_kind::none || oe.kind == Io_kind::integer) && oe.array_size == 0
-        && oe.bits == 0 && !oe.has_range && !oe.wide_range_min && !oe.has_deferred_bound() && oe.type_name.empty()
-        && unsized_array_port(*callee, oe, true).is_invalid()) {
+    if (callee->get_lambda_kind() != "comb" && (oe.kind == Io_kind::none || oe.kind == Io_kind::integer) && oe.array_size == 0 && oe.bits == 0 && !oe.has_range
+        && !oe.wide_range_min && !oe.has_deferred_bound() && oe.type_name.empty() && unsized_array_port(*callee, oe, true).is_invalid()) {
       symbol_table_.opaque_sub_outputs[handle].insert(oe.name);
     }
     if (oe.kind == Io_kind::integer && oe.array_size == 0) {
@@ -6785,7 +6648,7 @@ void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const 
         range = std::pair{*oe.wide_range_min, *oe.wide_range_max};
       } else if (oe.bits > 0) {
         const auto w = static_cast<uint32_t>(oe.bits);
-        range        = std::pair{upass::min_from_bits(w, oe.is_signed), upass::max_from_bits(w, oe.is_signed)};
+        range = std::pair{upass::min_from_bits(w, oe.is_signed), upass::max_from_bits(w, oe.is_signed)};
       }
       // A typed `comb` is a pure function of its typed inputs, and every
       // argument is held to its parameter's type, so the range its OWN walk
@@ -6820,15 +6683,15 @@ void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const 
     }
     Symbol_table::Pending_decl pd;
     if (oe.kind == Io_kind::boolean) {
-      pd.kind     = upass::Kind::boolean;
+      pd.kind = upass::Kind::boolean;
       pd.decl_max = *Dlop::create_integer(1);
       pd.decl_min = *Dlop::create_integer(0);
     } else if (oe.has_range && oe.range_min >= 0) {
-      pd.kind     = upass::Kind::integer;
+      pd.kind = upass::Kind::integer;
       pd.decl_max = *Dlop::create_integer(oe.range_max);
       pd.decl_min = *Dlop::create_integer(oe.range_min);
     } else if (oe.bits > 0 && !oe.is_signed) {
-      pd.kind     = upass::Kind::integer;
+      pd.kind = upass::Kind::integer;
       pd.decl_max = upass::max_from_bits(static_cast<uint32_t>(oe.bits), false);
       pd.decl_min = upass::min_from_bits(static_cast<uint32_t>(oe.bits), false);
     } else {
@@ -6870,10 +6733,10 @@ void uPass_runner::note_opaque_output_read() {
       return;
     }
     handle = std::string_view(origin->second).substr(0, dot);
-    port   = std::string_view(origin->second).substr(dot + 1);
+    port = std::string_view(origin->second).substr(dot + 1);
   } else if (const auto so = symbol_table_.single_output_port.find(dst); so != symbol_table_.single_output_port.end()) {
     handle = dst;
-    port   = so->second;
+    port = so->second;
   } else {
     return;
   }
@@ -6901,8 +6764,8 @@ uPass_runner::Value_range uPass_runner::value_range_of(const Lnast_node& v) cons
       return r;
     }
     r.integer = true;
-    r.min     = c;
-    r.max     = c;
+    r.min = c;
+    r.max = c;
     return r;
   }
   if (!v.is_ref()) {
@@ -6911,13 +6774,13 @@ uPass_runner::Value_range uPass_runner::value_range_of(const Lnast_node& v) cons
   // A ref reads the RANGE upass.bitwidth derived, never the folded value, so a
   // pattern-derived constant keeps its force semantics here too.
   const auto name = v.get_name();
-  const auto b    = symbol_table_.get_bundle(name);
+  const auto b = symbol_table_.get_bundle(name);
   if (b) {
     const auto& e = b->get_entry(bundle_path::of_string("0"));
     if (!e.bw_max.is_invalid() && e.bw_max.is_integer() && !e.bw_min.is_invalid() && e.bw_min.is_integer()) {
       r.integer = true;
-      r.min     = e.bw_min;
-      r.max     = e.bw_max;
+      r.min = e.bw_min;
+      r.max = e.bw_max;
       return r;
     }
     // An enum entry (`Dir.W`) is its integer encoding (user ruling 2026-09-28
@@ -6926,8 +6789,8 @@ uPass_runner::Value_range uPass_runner::value_range_of(const Lnast_node& v) cons
     if (bundle_enum_type(b)) {
       if (const auto ev = b->scalar(); ev && ev->is_integer() && !ev->has_unknowns()) {
         r.integer = true;
-        r.min     = *ev;
-        r.max     = *ev;
+        r.min = *ev;
+        r.max = *ev;
         return r;
       }
     }
@@ -6937,8 +6800,8 @@ uPass_runner::Value_range uPass_runner::value_range_of(const Lnast_node& v) cons
   const auto& ranges = lm->get_lnast()->bw_meta().ranges;
   if (auto it = ranges.find(std::string(name)); it != ranges.end() && !it->second.unbounded) {
     r.integer = true;
-    r.min     = *Dlop::create_integer(it->second.min);
-    r.max     = *Dlop::create_integer(it->second.max);
+    r.min = *Dlop::create_integer(it->second.min);
+    r.max = *Dlop::create_integer(it->second.max);
     return r;
   }
   // A read of a Sub instance's output (`child.o`) is a tuple_get temp with no
@@ -6947,14 +6810,13 @@ uPass_runner::Value_range uPass_runner::value_range_of(const Lnast_node& v) cons
   const Symbol_table::Port_range* port = nullptr;
   if (const auto origin = symbol_table_.tget_origin.find(name); origin != symbol_table_.tget_origin.end()) {
     port = symbol_table_.sub_output_range(origin->second);
-  } else if (const auto h = symbol_table_.sub_output_ranges.find(name);
-             h != symbol_table_.sub_output_ranges.end() && h->second.size() == 1) {
+  } else if (const auto h = symbol_table_.sub_output_ranges.find(name); h != symbol_table_.sub_output_ranges.end() && h->second.size() == 1) {
     port = &h->second.begin()->second;
   }
   if (port != nullptr) {
     r.integer = true;
-    r.min     = port->first;
-    r.max     = port->second;
+    r.min = port->first;
+    r.max = port->second;
     return r;
   }
   // Its declared type, unless a write into it was one upass.bitwidth could not
@@ -6964,11 +6826,10 @@ uPass_runner::Value_range uPass_runner::value_range_of(const Lnast_node& v) cons
       return r;
     }
     const auto base = name.substr(0, name.find("___ssa_"));
-    if (vf->range_max && vf->range_max->is_integer() && vf->range_min && vf->range_min->is_integer()
-        && !symbol_table_.unchecked_typed.contains(base)) {
+    if (vf->range_max && vf->range_max->is_integer() && vf->range_min && vf->range_min->is_integer() && !symbol_table_.unchecked_typed.contains(base)) {
       r.integer = true;
-      r.min     = vf->range_min;
-      r.max     = vf->range_max;
+      r.min = vf->range_min;
+      r.max = vf->range_max;
       return r;
     }
   }
@@ -6988,7 +6849,7 @@ namespace {
 // statement): it runs for every inlined call, so it must not rescan the rest
 // of the scope.
 bool feeds_comptime_decl(const Lnast& ln, const Lnast_nid& call_nid, std::string_view dst) {
-  std::string_view                      flow = dst;
+  std::string_view flow = dst;
   absl::flat_hash_set<std::string_view> comptime_decls;
   for (auto s = ln.get_sibling_next(call_nid); !s.is_invalid(); s = ln.get_sibling_next(s)) {
     const auto t = ln.get_type(s);
@@ -7002,8 +6863,7 @@ bool feeds_comptime_decl(const Lnast& ln, const Lnast_nid& call_nid, std::string
     }
     if (Lnast_ntype::is_declare(t)) {
       const auto mode = ln.get_sibling_next(b);
-      if (!mode.is_invalid() && Lnast_ntype::is_const(ln.get_type(mode))
-          && ln.get_name(mode).find("comptime") != std::string_view::npos) {
+      if (!mode.is_invalid() && Lnast_ntype::is_const(ln.get_type(mode)) && ln.get_name(mode).find("comptime") != std::string_view::npos) {
         if (ln.get_name(a) == flow) {
           return true;
         }
@@ -7011,8 +6871,7 @@ bool feeds_comptime_decl(const Lnast& ln, const Lnast_nid& call_nid, std::string
       }
       continue;
     }
-    if (Lnast_ntype::is_store(t) && Lnast_ntype::is_ref(ln.get_type(b)) && ln.get_sibling_next(b).is_invalid()
-        && ln.get_name(b) == flow) {
+    if (Lnast_ntype::is_store(t) && Lnast_ntype::is_ref(ln.get_type(b)) && ln.get_sibling_next(b).is_invalid() && ln.get_name(b) == flow) {
       if (comptime_decls.contains(ln.get_name(a))) {
         return true;
       }
@@ -7033,9 +6892,9 @@ bool feeds_comptime_decl(const Lnast& ln, const Lnast_nid& call_nid, std::string
 
 }  // namespace
 
-std::optional<uPass_runner::Array_port_shape> uPass_runner::array_port_shape(
-    const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e, bool output,
-    const absl::flat_hash_map<std::string, Generic_bind>& gbinds, const Lnast_node* actual) {
+std::optional<uPass_runner::Array_port_shape> uPass_runner::array_port_shape(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e, bool output,
+                                                                             const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
+                                                                             const Lnast_node* actual) {
   if (e.array_size > 0 && e.elem_bits > 0) {
     // A multi-dimensional port's elem_bits is one packed row: the leaf is that
     // row split over the inner dims.
@@ -7047,10 +6906,10 @@ std::optional<uPass_runner::Array_port_shape> uPass_runner::array_port_shape(
       return std::nullopt;
     }
     const auto w = static_cast<uint32_t>(e.elem_bits / row);
-    return Array_port_shape{.lanes      = e.array_size,
-                            .elem_min   = upass::min_from_bits(w, e.elem_signed),
-                            .elem_max   = upass::max_from_bits(w, e.elem_signed),
-                            .elem_bool  = e.elem_bool,
+    return Array_port_shape{.lanes = e.array_size,
+                            .elem_min = upass::min_from_bits(w, e.elem_signed),
+                            .elem_max = upass::max_from_bits(w, e.elem_signed),
+                            .elem_bool = e.elem_bool,
                             .inner_dims = e.inner_dims};
   }
   if (!callee || e.bits > 0 || e.array_size > 0) {
@@ -7063,13 +6922,13 @@ std::optional<uPass_runner::Array_port_shape> uPass_runner::array_port_shape(
   // `comp_type_array(elem, dim)`, outer dim first: a multi-dimensional port's
   // elem is itself the array of the next dimension (`[N][M]T`).
   std::vector<int64_t> dims;
-  auto                 elem = callee->get_first_child(at);
+  auto elem = callee->get_first_child(at);
   for (;;) {
-    const auto dim     = elem.is_invalid() ? elem : callee->get_sibling_next(elem);
+    const auto dim = elem.is_invalid() ? elem : callee->get_sibling_next(elem);
     // Missing/empty dimensions are filled from the actual below; retain
     // the declared element envelope independently of the extent.
     // The dim rides as `const '[N]'` (the written name) or `ref %t` (`[N+1]`).
-    auto       dim_txt = dim.is_invalid() ? std::string_view{} : callee->get_name(dim);
+    auto dim_txt = dim.is_invalid() ? std::string_view{} : callee->get_name(dim);
     if (dim_txt.size() >= 2 && dim_txt.front() == '[' && dim_txt.back() == ']') {
       dim_txt = dim_txt.substr(1, dim_txt.size() - 2);
     }
@@ -7087,9 +6946,7 @@ std::optional<uPass_runner::Array_port_shape> uPass_runner::array_port_shape(
     }
     elem = callee->get_first_child(elem);
   }
-  Array_port_shape shape{.lanes       = dims.front(),
-                         .infer_lanes = dims.front() == 0,
-                         .inner_dims  = std::vector<int64_t>(dims.begin() + 1, dims.end())};
+  Array_port_shape shape{.lanes = dims.front(), .infer_lanes = dims.front() == 0, .inner_dims = std::vector<int64_t>(dims.begin() + 1, dims.end())};
   if (shape.infer_lanes && output) {
     return std::nullopt;  // This inference rule applies to input arguments.
   }
@@ -7098,7 +6955,7 @@ std::optional<uPass_runner::Array_port_shape> uPass_runner::array_port_shape(
       shape.lanes = 1;
     } else if (actual->is_ref()) {
       const auto name = actual->get_name();
-      const auto b    = symbol_table_.get_bundle(name);
+      const auto b = symbol_table_.get_bundle(name);
       if (b && !b->get_attr("__array_size").is_invalid() && b->get_attr("__array_size").is_just_i64()) {
         shape.lanes = b->get_attr("__array_size").to_just_i64();
       } else if (const auto* port = array_actual_port(name)) {
@@ -7112,12 +6969,12 @@ std::optional<uPass_runner::Array_port_shape> uPass_runner::array_port_shape(
   }
   if (Lnast_ntype::is_prim_type_bool(callee->get_type(elem))) {
     shape.elem_bool = true;
-    shape.elem_min  = *Dlop::create_integer(0);
-    shape.elem_max  = *Dlop::create_integer(1);
+    shape.elem_min = *Dlop::create_integer(0);
+    shape.elem_max = *Dlop::create_integer(1);
     return shape;
   }
-  const auto mx   = Lnast_ntype::is_prim_type_int(callee->get_type(elem)) ? callee->get_first_child(elem) : Lnast_nid{};
-  const auto mn   = mx.is_invalid() ? mx : callee->get_sibling_next(mx);
+  const auto mx = Lnast_ntype::is_prim_type_int(callee->get_type(elem)) ? callee->get_first_child(elem) : Lnast_nid{};
+  const auto mn = mx.is_invalid() ? mx : callee->get_sibling_next(mx);
   const auto vmax = mn.is_invalid() ? std::nullopt : fold_template_bound(callee, callee->get_name(mx), gbinds);
   const auto vmin = mn.is_invalid() ? std::nullopt : fold_template_bound(callee, callee->get_name(mn), gbinds);
   if (!vmax || !vmin) {
@@ -7128,9 +6985,8 @@ std::optional<uPass_runner::Array_port_shape> uPass_runner::array_port_shape(
   return shape;
 }
 
-std::optional<std::pair<Dlop, Dlop>> uPass_runner::declared_param_range(
-    const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e,
-    const absl::flat_hash_map<std::string, Generic_bind>& gbinds) const {
+std::optional<std::pair<Dlop, Dlop>> uPass_runner::declared_param_range(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e,
+                                                                        const absl::flat_hash_map<std::string, Generic_bind>& gbinds) const {
   if (e.array_size > 0 || (callee && is_array_port(*callee, e, false))) {
     return std::nullopt;  // an array port: its shape is checked lane by lane (check_call_args_fit)
   }
@@ -7207,9 +7063,8 @@ upass::Kind uPass_runner::value_kind_of(const Lnast_node& v) const {
   return upass::decl_facts::operand_kind(symbol_table_, lm ? lm->get_lnast().get() : nullptr, name);
 }
 
-void uPass_runner::check_call_arg_kind(const Lnast_io_entry& e, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
-                                       const Lnast_node& actual, std::string_view callee,
-                                       const livehd::diag::Span& call_span) const {
+void uPass_runner::check_call_arg_kind(const Lnast_io_entry& e, const absl::flat_hash_map<std::string, Generic_bind>& gbinds, const Lnast_node& actual,
+                                       std::string_view callee, const livehd::diag::Span& call_span) const {
   if (e.array_size != 0) {
     return;
   }
@@ -7258,58 +7113,45 @@ void uPass_runner::warn_reset_clear_int(Io_sig sig, std::string_view port, const
   if (value_kind_of(actual) != upass::Kind::integer || (lm && lm->get_lnast()->is_verilog_origin())) {
     return;
   }
-  const bool             is_clear = sig == Io_sig::clear;
-  const std::string_view type     = is_clear ? "Clear" : "Reset";
-  const bool             lit      = actual.is_const();
-  const auto             an       = actual.get_name();
-  const bool             internal = !lit && (an.starts_with("%") || an.find("__w") != std::string_view::npos || Lnast::is_tmp(an));
+  const bool is_clear = sig == Io_sig::clear;
+  const std::string_view type = is_clear ? "Clear" : "Reset";
+  const bool lit = actual.is_const();
+  const auto an = actual.get_name();
+  const bool internal = !lit && (an.starts_with("%") || an.find("__w") != std::string_view::npos || Lnast::is_tmp(an));
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::warning,
-      .code     = is_clear ? "clear-bind-int" : "reset-bind-int",
+      .code = is_clear ? "clear-bind-int" : "reset-bind-int",
       .category = "type",
-      .pass     = "upass.runner",
-      .message  = std::format("the `{}` input `{}` of `{}` is bound to the integer {}: a {} is Bool-like and takes a Bool "
-                              "(an integer will be an error)",
-                              type,
-                              port,
-                              callee,
-                              lit        ? std::format("`{}`", an)
-                              : internal ? std::string{"value"}
-                                         : std::format("value `{}`", an),
-                              type),
-      .span     = call_span,
-      .hint = lit ? std::format("write `{}` (`false` means never {})", an == "0" ? "false" : "true", is_clear ? "cleared" : "reset")
+      .pass = "upass.runner",
+      .message = std::format("the `{}` input `{}` of `{}` is bound to the integer {}: a {} is Bool-like and takes a Bool "
+                             "(an integer will be an error)",
+                             type, port, callee,
+                             lit        ? std::format("`{}`", an)
+                             : internal ? std::string{"value"}
+                                        : std::format("value `{}`", an),
+                             type),
+      .span = call_span,
+      .hint = lit        ? std::format("write `{}` (`false` means never {})", an == "0" ? "false" : "true", is_clear ? "cleared" : "reset")
               : internal ? std::string{"compare it (`x != 0`) or cast it (`Bool(x)`)"}
                          : std::format("write `Bool({})` or `{} != 0`, or declare it `:{}`", an, an, type),
   });
 }
 
-void uPass_runner::check_bind_kind(const Lnast_io_entry& e, Io_kind want, upass::Kind got, std::string_view callee,
-                                   const livehd::diag::Span& call_span) {
+void uPass_runner::check_bind_kind(const Lnast_io_entry& e, Io_kind want, upass::Kind got, std::string_view callee, const livehd::diag::Span& call_span) {
   if (want == Io_kind::boolean && got == upass::Kind::integer) {
-    fcall_arg_fail(call_span,
-                   "fcall-arg-kind",
-                   std::format("cannot bind integer value to input `{}` of `{}` (it is boolean)", e.name, callee),
+    fcall_arg_fail(call_span, "fcall-arg-kind", std::format("cannot bind integer value to input `{}` of `{}` (it is boolean)", e.name, callee),
                    "an integer never turns into a `Bool` implicitly: pass `Bool(x)` (true when non-zero, i.e. `x != 0`), "
                    "pick one bit with `Bool(x#[i])`, or write `true`/`false` for a constant",
                    "type");
   }
   if (want == Io_kind::integer && got == upass::Kind::boolean) {
-    fcall_arg_fail(call_span,
-                   "fcall-arg-kind",
-                   std::format("cannot bind boolean value to input `{}` of `{}` (it is integer)", e.name, callee),
-                   "a `Bool` never turns into an integer implicitly: pass `U1(x)` (true == 1)",
-                   "type");
+    fcall_arg_fail(call_span, "fcall-arg-kind", std::format("cannot bind boolean value to input `{}` of `{}` (it is integer)", e.name, callee),
+                   "a `Bool` never turns into an integer implicitly: pass `U1(x)` (true == 1)", "type");
   }
   if ((want == Io_kind::integer || want == Io_kind::boolean) && got == upass::Kind::string) {
-    fcall_arg_fail(call_span,
-                   "fcall-arg-kind",
-                   std::format("cannot bind string value to input `{}` of `{}` (it is {})",
-                               e.name,
-                               callee,
-                               want == Io_kind::boolean ? "boolean" : "integer"),
-                   "a string never turns into an integer or a `Bool`",
-                   "type");
+    fcall_arg_fail(call_span, "fcall-arg-kind",
+                   std::format("cannot bind string value to input `{}` of `{}` (it is {})", e.name, callee, want == Io_kind::boolean ? "boolean" : "integer"),
+                   "a string never turns into an integer or a `Bool`", "type");
   }
 }
 
@@ -7331,19 +7173,19 @@ void uPass_runner::warn_auto_wire_to_minted(const std::shared_ptr<Lnast>& callee
   if (!caller || caller->is_verilog_origin() || lm->in_inline_frame()) {
     return;
   }
-  const auto  want = is_clock ? Io_sig::clock : Io_sig::reset;
-  const auto& ins  = caller->io_meta().inputs;
+  const auto want = is_clock ? Io_sig::clock : Io_sig::reset;
+  const auto& ins = caller->io_meta().inputs;
   if (std::any_of(ins.begin(), ins.end(), [&](const Lnast_io_entry& i) { return i.sig == want; })) {
     return;  // the caller's own declared Clock/Reset is what auto-wires: no mint
   }
   static const absl::flat_hash_set<std::string_view> clock_names{"clk", "clock", "clk_i", "clk_in"};
-  static const absl::flat_hash_set<std::string_view>
-      reset_names{"rst", "reset", "rst_n", "reset_n", "rstn", "resetn", "rst_i", "rst_ni", "arst", "arst_n", "srst", "srst_n"};
-  const auto&       conventional = is_clock ? clock_names : reset_names;
-  const std::string minted       = is_clock ? "clock" : "reset";
+  static const absl::flat_hash_set<std::string_view> reset_names{"rst",   "reset",  "rst_n", "reset_n", "rstn", "resetn",
+                                                                 "rst_i", "rst_ni", "arst",  "arst_n",  "srst", "srst_n"};
+  const auto& conventional = is_clock ? clock_names : reset_names;
+  const std::string minted = is_clock ? "clock" : "reset";
   // A data input spelled exactly `clock`/`reset` collides with the mint itself:
   // that is its own compile error, not this warning.
-  const auto        data         = std::find_if(ins.begin(), ins.end(), [&](const Lnast_io_entry& i) {
+  const auto data = std::find_if(ins.begin(), ins.end(), [&](const Lnast_io_entry& i) {
     return i.sig == Io_sig::none && i.name != minted && (i.name == e.name || conventional.contains(i.name));
   });
   if (data == ins.end()) {
@@ -7353,34 +7195,21 @@ void uPass_runner::warn_auto_wire_to_minted(const std::shared_ptr<Lnast>& callee
   const auto caller_bare = caller_name.substr(caller_name.rfind('.') + 1);
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::warning,
-      .code     = is_clock ? "clock-auto-wire-minted" : "reset-auto-wire-minted",
+      .code = is_clock ? "clock-auto-wire-minted" : "reset-auto-wire-minted",
       .category = "time",
-      .pass     = "upass.runner",
-      .message  = std::format("the `{}` input `{}` of `{}` is auto-wired to the minted `{}` of `{}`, not to its data input `{}`; "
-                              "nothing drives `{}` unless the caller of `{}` sets it",
-                             is_clock ? "Clock" : "Reset",
-                             e.name,
-                             bare,
-                             minted,
-                             caller_bare,
-                             data->name,
-                             minted,
-                             caller_bare),
-      .span     = call_span,
-      .hint     = is_clock
-                      ? std::format("bind it explicitly, or declare `{}:Clock` in `{}` so it is the clock", data->name, caller_bare)
-                      : std::format("bind it explicitly (`{}=Bool({})` for an integer `{}`), or declare `{}:Reset` in `{}`",
-                                e.name,
-                                data->name,
-                                data->name,
-                                data->name,
-                                caller_bare),
+      .pass = "upass.runner",
+      .message = std::format("the `{}` input `{}` of `{}` is auto-wired to the minted `{}` of `{}`, not to its data input `{}`; "
+                             "nothing drives `{}` unless the caller of `{}` sets it",
+                             is_clock ? "Clock" : "Reset", e.name, bare, minted, caller_bare, data->name, minted, caller_bare),
+      .span = call_span,
+      .hint = is_clock ? std::format("bind it explicitly, or declare `{}:Clock` in `{}` so it is the clock", data->name, caller_bare)
+                       : std::format("bind it explicitly (`{}=Bool({})` for an integer `{}`), or declare `{}:Reset` in `{}`", e.name, data->name, data->name,
+                                     data->name, caller_bare),
   });
 }
 
-void uPass_runner::check_call_args_fit(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io,
-                                       const std::vector<Lnast_node>& param_val, const std::vector<bool>& param_set,
-                                       std::size_t nbind, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
+void uPass_runner::check_call_args_fit(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Lnast_node>& param_val,
+                                       const std::vector<bool>& param_set, std::size_t nbind, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
                                        std::string_view callee_name, const livehd::diag::Span& call_span) {
   // Diagnostics name the callee as the user spells it, never import-qualified.
   const auto bare = callee_name.substr(callee_name.rfind('.') == std::string_view::npos ? 0 : callee_name.rfind('.') + 1);
@@ -7404,43 +7233,34 @@ void uPass_runner::check_call_args_fit(const std::shared_ptr<Lnast>& callee, con
       continue;  // untyped: the parameter takes the actual's type
     }
     const auto& [dmin, dmax] = *declared;
-    const auto actual        = value_range_of(param_val[i]);
+    const auto actual = value_range_of(param_val[i]);
     if (!actual.may_exceed(dmin, dmax)) {
       continue;  // not an integer (a kind mismatch is typecheck's), or every value it may take fits
     }
     const auto gbi = e.type_name.empty() ? gbinds.end() : gbinds.find(e.type_name);
     if (e.kind == Io_kind::boolean
-        || (gbi != gbinds.end() && gbi->second.type_name.empty() && !gbi->second.is_value()
-            && gbi->second.kind == Io_kind::boolean)) {
-      fcall_arg_fail(call_span,
-                     "fcall-arg-overflow",
-                     std::format("cannot bind integer value to input `{}` of `{}` (it is boolean)", e.name, bare),
+        || (gbi != gbinds.end() && gbi->second.type_name.empty() && !gbi->second.is_value() && gbi->second.kind == Io_kind::boolean)) {
+      fcall_arg_fail(call_span, "fcall-arg-overflow", std::format("cannot bind integer value to input `{}` of `{}` (it is boolean)", e.name, bare),
                      "an integer never narrows into a `Bool` implicitly: pass `Bool(x)` (true when non-zero, i.e. "
                      "`x != 0`), or pick one bit with `Bool(x#[i])`",
                      "type");
     }
-    std::string what     = "unbounded range";
-    bool        disjoint = false;
+    std::string what = "unbounded range";
+    bool disjoint = false;
     if (actual.bounded()) {
       const auto& amin = *actual.min;
       const auto& amax = *actual.max;
-      disjoint         = amin.gt_op(dmax)->is_known_true() || amax.lt_op(dmin)->is_known_true();
-      what             = amin.same_repr(amax) ? std::format("value {}", amin.to_decimal_string())
-                                              : std::format("range [{}, {}]", amin.to_decimal_string(), amax.to_decimal_string());
+      disjoint = amin.gt_op(dmax)->is_known_true() || amax.lt_op(dmin)->is_known_true();
+      what = amin.same_repr(amax) ? std::format("value {}", amin.to_decimal_string())
+                                  : std::format("range [{}, {}]", amin.to_decimal_string(), amax.to_decimal_string());
     }
     std::string example;
     if (!dmin.is_negative() && dmax.add_op(*Dlop::create_integer(1))->is_power2()) {
       example = std::format(" (e.g. `{}=x#[0..<{}]`)", e.name, dmax.get_payload_bits());
     }
-    fcall_arg_fail(call_span,
-                   "fcall-arg-overflow",
-                   std::format("argument `{}` ({}) in call to `{}` {} not fit its declared range [{}, {}]",
-                               e.name,
-                               what,
-                               bare,
-                               disjoint ? "does" : "may",
-                               dmin.to_decimal_string(),
-                               dmax.to_decimal_string()),
+    fcall_arg_fail(call_span, "fcall-arg-overflow",
+                   std::format("argument `{}` ({}) in call to `{}` {} not fit its declared range [{}, {}]", e.name, what, bare, disjoint ? "does" : "may",
+                               dmin.to_decimal_string(), dmax.to_decimal_string()),
                    std::format("an argument never narrows implicitly: slice it at the call site{} or narrow it into a "
                                "typed local with a `wrap`/`sat` assignment first",
                                example),
@@ -7473,33 +7293,25 @@ void uPass_runner::check_omitted_default_fit(const std::shared_ptr<Lnast>& calle
   if (!declared || !(dv->lt_op(declared->first)->is_known_true() || dv->gt_op(declared->second)->is_known_true())) {
     return;
   }
-  fcall_arg_fail(call_span,
-                 "fcall-arg-overflow",
-                 std::format("the default of input `{}` of `{}` (value {}) does not fit its declared range [{}, {}]",
-                             e.name,
-                             bare,
-                             dv->to_decimal_string(),
-                             declared->first.to_decimal_string(),
-                             declared->second.to_decimal_string()),
-                 "a default binds like an argument and never narrows implicitly: change the default, or widen the input's type",
-                 "type");
+  fcall_arg_fail(call_span, "fcall-arg-overflow",
+                 std::format("the default of input `{}` of `{}` (value {}) does not fit its declared range [{}, {}]", e.name, bare, dv->to_decimal_string(),
+                             declared->first.to_decimal_string(), declared->second.to_decimal_string()),
+                 "a default binds like an argument and never narrows implicitly: change the default, or widen the input's type", "type");
 }
 
 std::optional<uPass_runner::Array_prefill> uPass_runner::array_init_prefill() const {
   const auto& ln = lm->get_lnast();
-  if (lm->current_num_children() != 2 || !lm->has_child() || (ln->is_template() && !lm->in_inline_frame())
-      || ln->is_verilog_origin()) {
+  if (lm->current_num_children() != 2 || !lm->has_child() || (ln->is_template() && !lm->in_inline_frame()) || ln->is_verilog_origin()) {
     return std::nullopt;
   }
   const auto stmt = lm->get_current_nid();
-  const auto dst  = ln->get_first_child(stmt);
-  const auto val  = dst.is_invalid() ? dst : ln->get_sibling_next(dst);
+  const auto dst = ln->get_first_child(stmt);
+  const auto val = dst.is_invalid() ? dst : ln->get_sibling_next(dst);
   if (val.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(dst)) || !Lnast_ntype::is_const(ln->get_type(val))) {
     return std::nullopt;
   }
   // A known value only (the front end's pre-fill skips `nil` the same way).
-  if (const auto& v = Dlop::from_pyrope_cached(ln->get_name(val));
-      v.is_invalid() || !(v.is_integer() || v.is_bool()) || v.has_unknowns()) {
+  if (const auto& v = Dlop::from_pyrope_cached(ln->get_name(val)); v.is_invalid() || !(v.is_integer() || v.is_bool()) || v.has_unknowns()) {
     return std::nullopt;
   }
   // The initializer right after its array declare, `declare(m, comp_type_array
@@ -7507,21 +7319,21 @@ std::optional<uPass_runner::Array_prefill> uPass_runner::array_init_prefill() co
   // own per-lane pre-fill (an extent it could fold, `[4]`): that one starts at
   // lane `0…0` with the initializer's value, a user's first element write
   // (`m[1][101] = 3` into a `[2][100..<102]` it could not size) does not.
-  const auto var  = ln->get_name(dst);
+  const auto var = ln->get_name(dst);
   const auto decl = ln->get_sibling_prev(stmt);
   if (decl.is_invalid() || !Lnast_ntype::is_declare(ln->get_type(decl))) {
     return std::nullopt;
   }
   const auto dvar = ln->get_first_child(decl);
-  auto       ty   = dvar.is_invalid() ? dvar : ln->get_sibling_next(dvar);
+  auto ty = dvar.is_invalid() ? dvar : ln->get_sibling_next(dvar);
   if (ty.is_invalid() || ln->get_name(dvar) != var || !Lnast_ntype::is_comp_type_array(ln->get_type(ty))) {
     return std::nullopt;
   }
   if (const auto next = ln->get_sibling_next(stmt); !next.is_invalid() && Lnast_ntype::is_store(ln->get_type(next))) {
-    const auto ndst    = ln->get_first_child(next);
-    bool       prefill = !ndst.is_invalid() && ln->get_name(ndst) == var;
-    size_t     nsel    = 0;
-    auto       k       = ndst.is_invalid() ? ndst : ln->get_sibling_next(ndst);
+    const auto ndst = ln->get_first_child(next);
+    bool prefill = !ndst.is_invalid() && ln->get_name(ndst) == var;
+    size_t nsel = 0;
+    auto k = ndst.is_invalid() ? ndst : ln->get_sibling_next(ndst);
     for (; prefill && !k.is_invalid() && !ln->get_sibling_next(k).is_invalid(); k = ln->get_sibling_next(k), ++nsel) {
       prefill = Lnast_ntype::is_const(ln->get_type(k)) && ln->get_name(k) == "0";
     }
@@ -7542,7 +7354,7 @@ std::optional<uPass_runner::Array_prefill> uPass_runner::array_init_prefill() co
   }
   int64_t lanes = 1;
   for (size_t k = 0; !ty.is_invalid() && Lnast_ntype::is_comp_type_array(ln->get_type(ty)); ty = ln->get_first_child(ty), ++k) {
-    const auto             dim = upass::array_level_dim(*ln, ty);
+    const auto dim = upass::array_level_dim(*ln, ty);
     std::optional<int64_t> n;
     if (!dim.is_invalid() && Lnast_ntype::is_const(ln->get_type(dim))) {
       n = upass::array_dim_lanes(ln->get_name(dim));
@@ -7566,7 +7378,7 @@ void uPass_runner::emit_array_prefill(const Array_prefill& fill) {
   // read-modify-write (`m[i]#[j] = b`) finds each lane. The lanes are
   // physical: an index-range array is not rebased again.
   std::vector<int64_t> idx(fill.dims.size(), 0);
-  const bool           outer_physical = std::exchange(physical_indices_, true);
+  const bool outer_physical = std::exchange(physical_indices_, true);
   while (true) {
     std::vector<Lnast_node> ops;
     ops.reserve(idx.size() + 1);
@@ -7593,9 +7405,9 @@ void uPass_runner::track_open_fill_array() {
   // Cursor at a whole store `store(a, v)`: it replaces any contents a tracked
   // `a` had. It is the fill of an inferred-extent array only as the
   // initializer right after `declare(a, comp_type_array([]…), mut)`.
-  const auto& ln  = lm->get_lnast();
-  const auto  dst = ln->get_first_child(lm->get_current_nid());
-  const auto  val = dst.is_invalid() ? dst : ln->get_sibling_next(dst);
+  const auto& ln = lm->get_lnast();
+  const auto dst = ln->get_first_child(lm->get_current_nid());
+  const auto val = dst.is_invalid() ? dst : ln->get_sibling_next(dst);
   if (val.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(dst))) {
     return;
   }
@@ -7615,8 +7427,7 @@ void uPass_runner::track_open_fill_array() {
   const auto dvar = ln->get_first_child(decl);
   const auto type = dvar.is_invalid() ? dvar : ln->get_sibling_next(dvar);
   const auto mode = type.is_invalid() ? type : ln->get_sibling_next(type);
-  if (mode.is_invalid() || ln->get_name(dvar) != ln->get_name(dst) || ln->get_name(mode) != "mut"
-      || !Lnast_ntype::is_comp_type_array(ln->get_type(type))) {
+  if (mode.is_invalid() || ln->get_name(dvar) != ln->get_name(dst) || ln->get_name(mode) != "mut" || !Lnast_ntype::is_comp_type_array(ln->get_type(type))) {
     return;
   }
   for (auto level = type; Lnast_ntype::is_comp_type_array(ln->get_type(level)); level = ln->get_first_child(level)) {
@@ -7625,8 +7436,7 @@ void uPass_runner::track_open_fill_array() {
       return;  // a sized dimension: array_init_prefill fills every lane up front
     }
   }
-  if (const auto& v = Dlop::from_pyrope_cached(ln->get_name(val));
-      v.is_invalid() || !(v.is_integer() || v.is_bool()) || v.has_unknowns()) {
+  if (const auto& v = Dlop::from_pyrope_cached(ln->get_name(val)); v.is_invalid() || !(v.is_integer() || v.is_bool()) || v.has_unknowns()) {
     return;  // `nil` / `0sb?`: no known fill
   }
   open_fill_arrays_.insert_or_assign(std::move(var), std::string(ln->get_name(val)));
@@ -7637,7 +7447,7 @@ bool uPass_runner::try_open_fill_access() {
     return false;
   }
   // store(a, i…, v) / tuple_get(d, a, i…), every operand a leaf.
-  const bool              is_store = Lnast_ntype::is_store(lm->get_raw_ntype());
+  const bool is_store = Lnast_ntype::is_store(lm->get_raw_ntype());
   std::vector<Lnast_node> kids;
   {
     const auto here = lm->save_cursor();
@@ -7659,7 +7469,7 @@ bool uPass_runner::try_open_fill_access() {
     return false;
   }
   const size_t last = is_store ? kids.size() - 1 : kids.size();  // one past the last index
-  std::string  path;
+  std::string path;
   for (size_t k = base + 1; k < last; ++k) {
     std::optional<int64_t> v;
     if (kids[k].is_const()) {
@@ -7715,9 +7525,7 @@ std::optional<uPass_runner::Array_index_dim> uPass_runner::array_index_dim(std::
     return std::nullopt;
   }
   const auto& attrs = b->get_attrs();
-  if (std::none_of(attrs.begin(), attrs.end(), [](const auto& kv) {
-        return Bundle::get_last_level(kv.first) == battr::enumentry;
-      })) {
+  if (std::none_of(attrs.begin(), attrs.end(), [](const auto& kv) { return Bundle::get_last_level(kv.first) == battr::enumentry; })) {
     return std::nullopt;
   }
   std::vector<int64_t> values;
@@ -7745,8 +7553,8 @@ std::optional<uPass_runner::Array_index_dim> uPass_runner::range_value_dim(std::
     return std::nullopt;
   }
   const auto& start = b->get_attr("rng_s");
-  const auto& end   = b->get_attr("rng_e");
-  const auto& step  = b->get_attr("rng_step");
+  const auto& end = b->get_attr("rng_e");
+  const auto& step = b->get_attr("rng_step");
   if (!start.is_just_i64() || !end.is_just_i64() || (b->has_attr("rng_step") && !(step.is_just_i64() && step.to_just_i64() == 1))
       || end.to_just_i64() < start.to_just_i64()) {
     return std::nullopt;
@@ -7759,21 +7567,20 @@ uPass_runner::Index_dims_scope::Index_dims_scope(uPass_runner& r) : r_(r) {
   if (!lm->has_child()) {
     return;
   }
-  const auto& ln   = lm->get_lnast();
-  const auto  name = ln->get_first_child(lm->get_current_nid());
-  const auto  type = name.is_invalid() ? name : ln->get_sibling_next(name);
+  const auto& ln = lm->get_lnast();
+  const auto name = ln->get_first_child(lm->get_current_nid());
+  const auto type = name.is_invalid() ? name : ln->get_sibling_next(name);
   if (type.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(name)) || !Lnast_ntype::is_comp_type_array(ln->get_type(type))) {
     return;
   }
-  for (auto level = type; !level.is_invalid() && Lnast_ntype::is_comp_type_array(ln->get_type(level));
-       level      = ln->get_first_child(level)) {
+  for (auto level = type; !level.is_invalid() && Lnast_ntype::is_comp_type_array(ln->get_type(level)); level = ln->get_first_child(level)) {
     Level lv{.dim = upass::array_level_dim(*ln, level), .text = {}, .map = {}, .is_ref = false};
     if (!lv.dim.is_invalid() && Lnast_ntype::is_const(ln->get_type(lv.dim))) {
       lv.text = std::string(ln->get_name(lv.dim));
       std::string why;
       if (lv.text != "[]" && !upass::array_dim_lanes(lv.text)) {
         if (const auto m = r_.array_index_dim(lv.text, &why)) {
-          lv.map  = *m;
+          lv.map = *m;
           mapped_ = true;
         }
       }
@@ -7781,13 +7588,13 @@ uPass_runner::Index_dims_scope::Index_dims_scope(uPass_runner& r) : r_(r) {
         r_.index_dim_reported_ = true;  // the bake does not report the dim again
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
-            .code     = "array-dim-enum",
+            .code = "array-dim-enum",
             .category = "type",
-            .pass     = "upass.runner",
-            .message  = std::format("array dimension `{}` is an enum that {}, so it has no dense index", lv.text, why),
-            .span     = lm->current_span(),
-            .hint     = "an enum dimension needs a flat enum numbered consecutively: give its first entry a value "
-                        "(`enum X = (a = 0, b, c)`)",
+            .pass = "upass.runner",
+            .message = std::format("array dimension `{}` is an enum that {}, so it has no dense index", lv.text, why),
+            .span = lm->current_span(),
+            .hint = "an enum dimension needs a flat enum numbered consecutively: give its first entry a value "
+                    "(`enum X = (a = 0, b, c)`)",
         });
       }
     } else if (!lv.dim.is_invalid() && Lnast_ntype::is_ref(ln->get_type(lv.dim))) {
@@ -7798,15 +7605,15 @@ uPass_runner::Index_dims_scope::Index_dims_scope(uPass_runner& r) : r_(r) {
       const std::string value(lm->current_text());
       lm->restore_cursor(here);
       if (const auto m = r_.range_value_dim(value)) {
-        lv.text   = std::string(ln->get_name(lv.dim));
-        lv.map    = *m;
+        lv.text = std::string(ln->get_name(lv.dim));
+        lv.map = *m;
         lv.is_ref = true;
-        mapped_   = true;
+        mapped_ = true;
       }
     }
     levels_.push_back(std::move(lv));
   }
-  ln_             = ln;
+  ln_ = ln;
   const auto here = lm->save_cursor();
   (void)lm->move_to_child();
   var_ = std::string(lm->current_text());
@@ -7837,7 +7644,7 @@ uPass_runner::Index_dims_scope::~Index_dims_scope() {
   // The index map rides the array's binding (and so every copy of it, a comb
   // argument included). A plain array declaration drops any map an earlier
   // binding of the same name left behind.
-  const auto rb    = r_.symbol_table_.get_bundle(var_);
+  const auto rb = r_.symbol_table_.get_bundle(var_);
   const auto stale = [&] {
     for (size_t k = 0; k < levels_.size(); ++k) {
       if (rb->has_attr(std::format("__array_n{}", k))) {
@@ -7851,10 +7658,10 @@ uPass_runner::Index_dims_scope::~Index_dims_scope() {
   }
   const auto b = r_.symbol_table_.get_bundle_for_write(var_);
   for (size_t k = 0; k < levels_.size(); ++k) {
-    const auto& m  = levels_[k].map;
-    const auto  nk = std::format("__array_n{}", k);
-    const auto  lk = std::format("__array_lo{}", k);
-    const auto  ek = std::format("__array_enum{}", k);
+    const auto& m = levels_[k].map;
+    const auto nk = std::format("__array_n{}", k);
+    const auto lk = std::format("__array_lo{}", k);
+    const auto ek = std::format("__array_enum{}", k);
     if (m.lanes <= 0) {
       b->clear_attr(nk);
       b->clear_attr(lk);
@@ -7876,8 +7683,8 @@ bool uPass_runner::try_lower_array_index() {
   if (physical_indices_ || !any_index_mapped_ || !lm->has_child()) {
     return false;
   }
-  const bool               is_store = Lnast_ntype::is_store(lm->get_raw_ntype());
-  std::vector<Lnast_node>  kids;
+  const bool is_store = Lnast_ntype::is_store(lm->get_raw_ntype());
+  std::vector<Lnast_node> kids;
   std::vector<std::string> raw;  // each operand as written in the tree being walked
   {
     const auto here = lm->save_cursor();
@@ -7896,12 +7703,12 @@ bool uPass_runner::try_lower_array_index() {
   if (kids.size() < 3 || !kids[base].is_ref()) {
     return false;
   }
-  const size_t last         = is_store ? kids.size() - 1 : kids.size();  // one past the last index
+  const size_t last = is_store ? kids.size() - 1 : kids.size();  // one past the last index
   // The operator that computed temp `tmp` a few statements up (`ia + 0`), if
   // any: an arithmetic result is an integer, never an enum entry.
-  const auto   integer_expr = [&](std::string_view tmp) {
+  const auto integer_expr = [&](std::string_view tmp) {
     const auto& ln = lm->get_lnast();
-    auto        at = ln->get_sibling_prev(lm->get_current_nid());
+    auto at = ln->get_sibling_prev(lm->get_current_nid());
     for (int n = 0; n < 32 && !at.is_invalid(); ++n, at = ln->get_sibling_prev(at)) {
       const auto def = ln->get_first_child(at);
       if (!def.is_invalid() && Lnast_ntype::is_ref(ln->get_type(def)) && ln->get_name(def) == tmp) {
@@ -7913,22 +7720,20 @@ bool uPass_runner::try_lower_array_index() {
   };
   // The index map rides the binding (a copy or a comb argument keeps it).
   const std::string array(kids[base].get_name());
-  const auto        b = symbol_table_.get_bundle(array);
-  if (!b || std::none_of(b->get_attrs().begin(), b->get_attrs().end(), [](const auto& kv) {
-        return std::string_view(kv.first).starts_with("__array_n");
-      })) {
+  const auto b = symbol_table_.get_bundle(array);
+  if (!b || std::none_of(b->get_attrs().begin(), b->get_attrs().end(), [](const auto& kv) { return std::string_view(kv.first).starts_with("__array_n"); })) {
     return false;
   }
   const auto shown_array = upass::Lnast_manager::user_name(array);
-  const auto fail        = [&](std::string_view code, std::string msg, std::string hint) {
+  const auto fail = [&](std::string_view code, std::string msg, std::string hint) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
-               .severity = livehd::diag::Severity::error,
-               .code     = std::string(code),
-               .category = "type",
-               .pass     = "upass.runner",
-               .message  = std::move(msg),
-               .span     = lm->current_span(),
-               .hint     = std::move(hint),
+        .severity = livehd::diag::Severity::error,
+        .code = std::string(code),
+        .category = "type",
+        .pass = "upass.runner",
+        .message = std::move(msg),
+        .span = lm->current_span(),
+        .hint = std::move(hint),
     });
     return false;
   };
@@ -7938,12 +7743,12 @@ bool uPass_runner::try_lower_array_index() {
     if (!b->has_attr(nk)) {
       continue;  // a plain zero-based dimension
     }
-    const int64_t              n       = b->get_attr(nk).to_just_i64();
-    const int64_t              lo      = b->get_attr(std::format("__array_lo{}", k)).to_just_i64();
-    const auto&                en_attr = b->get_attr(std::format("__array_enum{}", k));
-    const auto                 en      = en_attr.is_string() ? en_attr.to_string() : std::string{};
-    auto&                      idx     = kids[base + 1 + k];
-    std::optional<int64_t>     v;
+    const int64_t n = b->get_attr(nk).to_just_i64();
+    const int64_t lo = b->get_attr(std::format("__array_lo{}", k)).to_just_i64();
+    const auto& en_attr = b->get_attr(std::format("__array_enum{}", k));
+    const auto en = en_attr.is_string() ? en_attr.to_string() : std::string{};
+    auto& idx = kids[base + 1 + k];
+    std::optional<int64_t> v;
     std::optional<std::string> idx_type;  // the index's enum/named type, "" = an integer, nullopt = unknown
     if (idx.is_const()) {
       v = upass::int_literal(idx.get_name());
@@ -7952,17 +7757,16 @@ bool uPass_runner::try_lower_array_index() {
       }
       idx_type = std::string{};
     } else {
-      const auto  ib   = symbol_table_.get_bundle(idx.get_name());
+      const auto ib = symbol_table_.get_bundle(idx.get_name());
       const auto& name = raw[base + 1 + k];
       if (ib && (ib->has_attr("rng_s") || ib->has_named_top() || ib->unnamed_top_count() > 1)) {
-        return fail("array-index-not-scalar",
-                    std::format("array `{}` is declared over an index range or enum: index one entry at a time", shown_array),
+        return fail("array-index-not-scalar", std::format("array `{}` is declared over an index range or enum: index one entry at a time", shown_array),
                     "a range or tuple index (a slice) is not supported on an array with an index map");
       }
       // An input of the unit or of the inlined comb being walked: its declared
       // type (an untyped comb input takes whatever the caller passes).
       const auto* port = lm->get_lnast()->io_meta().find(name);
-      idx_type         = bundle_enum_type(ib);  // an enum entry (`X.t1`) carries its enum
+      idx_type = bundle_enum_type(ib);  // an enum entry (`X.t1`) carries its enum
       if (const auto fv = symbol_table_.known_const_scalar(idx.get_name()); fv && fv->is_just_i64()) {
         v = fv->to_just_i64();
         if (!idx_type) {
@@ -7988,21 +7792,19 @@ bool uPass_runner::try_lower_array_index() {
     if (!en.empty() && idx_type && *idx_type != en && *idx_type != Lnast::enum_encoding_type(en)) {
       // A compiler temp (`ia + 0`, `Z.z2`) has no source spelling to show.
       const bool named = idx.is_const() || !Lnast::is_tmp(idx.get_name());
-      const auto kind  = idx_type->empty() ? std::string("an integer") : std::format("a `{}`", *idx_type);
-      const auto what  = named ? std::format("`{}` ({})", upass::Lnast_manager::user_name(idx.get_name()), kind) : kind;
-      return fail("array-index-not-enum",
-                  std::format("array `{}` is indexed by the entries of enum `{}`, not by {}", shown_array, en, what),
+      const auto kind = idx_type->empty() ? std::string("an integer") : std::format("a `{}`", *idx_type);
+      const auto what = named ? std::format("`{}` ({})", upass::Lnast_manager::user_name(idx.get_name()), kind) : kind;
+      return fail("array-index-not-enum", std::format("array `{}` is indexed by the entries of enum `{}`, not by {}", shown_array, en, what),
                   std::format("index it with an entry of `{}` (`{}[{}.<entry>]`) or a value typed `{}`", en, shown_array, en, en));
     }
     if (v) {
       if (*v < lo || *v - lo >= n) {
-        (void)fail("array-index-out-of-range",
-                   std::format("index {} is outside the index range [{}, {}) of array `{}`", *v, lo, lo + n, shown_array),
+        (void)fail("array-index-out-of-range", std::format("index {} is outside the index range [{}, {}) of array `{}`", *v, lo, lo + n, shown_array),
                    "use an index within the array's declared index range");
         v = lo;  // the compile already failed: the first entry keeps every later check quiet
       }
       rebased = rebased || lo != 0 || idx.is_ref();
-      idx     = Lnast_node::create_const(*v - lo);
+      idx = Lnast_node::create_const(*v - lo);
     } else if (lo != 0) {
       auto tmp = std::format("{}{}_{}", upass::kRebasedIndexPrefix, ++inline_seq_, k);
       emit_inline_op(Lnast_ntype::create_minus(), tmp, {idx, Lnast_node::create_const(lo)});
@@ -8011,13 +7813,11 @@ bool uPass_runner::try_lower_array_index() {
         // c)` is a U3), not its entries': keep the lane bits only, so the
         // rebased index is non-negative (an entry is always a lane).
         const auto bits = std::max<int64_t>(1, std::bit_width(static_cast<uint64_t>(n - 1)));
-        auto       mask = std::format("{}m{}_{}", upass::kRebasedIndexPrefix, inline_seq_, k);
-        emit_inline_op(Lnast_ntype::create_bit_and(),
-                       mask,
-                       {Lnast_node::create_ref(tmp), Lnast_node::create_const((int64_t{1} << bits) - 1)});
+        auto mask = std::format("{}m{}_{}", upass::kRebasedIndexPrefix, inline_seq_, k);
+        emit_inline_op(Lnast_ntype::create_bit_and(), mask, {Lnast_node::create_ref(tmp), Lnast_node::create_const((int64_t{1} << bits) - 1)});
         tmp = std::move(mask);
       }
-      idx     = Lnast_node::create_ref(tmp);
+      idx = Lnast_node::create_ref(tmp);
       rebased = true;
     }
   }
@@ -8028,7 +7828,7 @@ bool uPass_runner::try_lower_array_index() {
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-aidx");
-  auto s    = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
+  auto s = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
   auto root = s->set_root(is_store ? Lnast_ntype::create_store() : Lnast_ntype::create_tuple_get());
   stamp_scratch_srcid(s, root);
   for (const auto& kid : kids) {
@@ -8060,7 +7860,7 @@ bool uPass_runner::has_in_place_type_folds(const Lnast& tmpl) {
       }
     } else if (Lnast_ntype::is_comp_type_array(t)) {
       const auto elem = tmpl.get_first_child(n);
-      const auto dim  = elem.is_invalid() ? elem : tmpl.get_sibling_next(elem);
+      const auto dim = elem.is_invalid() ? elem : tmpl.get_sibling_next(elem);
       if (!dim.is_invalid() && !(Lnast_ntype::is_const(tmpl.get_type(dim)) && upass::array_dim_lanes(tmpl.get_name(dim)))) {
         it->second = true;  // `[N]T`, `[N+1]T`
         return true;
@@ -8076,13 +7876,12 @@ void uPass_runner::check_array_port_dims(const std::shared_ptr<Lnast>& callee, c
   if (!callee || !callee->is_template()) {
     return;  // a concrete callee's ports were sized by upass.ssa
   }
-  const auto bare  = callee_name.substr(callee_name.rfind('.') == std::string_view::npos ? 0 : callee_name.rfind('.') + 1);
+  const auto bare = callee_name.substr(callee_name.rfind('.') == std::string_view::npos ? 0 : callee_name.rfind('.') + 1);
   const auto check = [&](const Lnast_io_entry& e, bool output) {
-    for (auto lvl = unsized_array_port(*callee, e, output);
-         !lvl.is_invalid() && Lnast_ntype::is_comp_type_array(callee->get_type(lvl));
+    for (auto lvl = unsized_array_port(*callee, e, output); !lvl.is_invalid() && Lnast_ntype::is_comp_type_array(callee->get_type(lvl));
          lvl = callee->get_first_child(lvl)) {
       const auto elem = callee->get_first_child(lvl);
-      const auto dim  = elem.is_invalid() ? elem : callee->get_sibling_next(elem);
+      const auto dim = elem.is_invalid() ? elem : callee->get_sibling_next(elem);
       if (dim.is_invalid()) {
         return;  // an open `[]`
       }
@@ -8096,21 +7895,15 @@ void uPass_runner::check_array_port_dims(const std::shared_ptr<Lnast>& callee, c
       std::string unbound;
       if (const auto n = fold_template_bound(callee, txt, gbinds, 0, &unbound); !n || !n->is_just_i64() || n->to_just_i64() <= 0) {
         if (!unbound.empty()) {
-          fcall_arg_fail(call_span,
-                         "fcall-generic-arity",
-                         std::format("generic `{}` of `{}` is unbound and has no default (it sets the shape of port `{}`)",
-                                     unbound,
-                                     bare,
-                                     e.name),
+          fcall_arg_fail(call_span, "fcall-generic-arity",
+                         std::format("generic `{}` of `{}` is unbound and has no default (it sets the shape of port `{}`)", unbound, bare, e.name),
                          std::format("bind it in the `<…>` list or declare a default `<{}=…>`", unbound));
         }
         // The specialization would harvest a width-less port (one bit).
-        fcall_arg_fail(call_span,
-                       "array-port-dim-not-comptime",
+        fcall_arg_fail(call_span, "array-port-dim-not-comptime",
                        std::format("the dimension of array port `{}` of `{}` is not a compile-time constant once its "
                                    "generics are bound",
-                                   e.name,
-                                   bare),
+                                   e.name, bare),
                        "size a port with a literal, a `comptime const`, or an expression over the lambda's generic "
                        "parameters (`[N+1]`)",
                        "type");
@@ -8134,20 +7927,18 @@ const Lnast_io_entry* uPass_runner::array_actual_port(std::string_view name) con
     name = origin->second;
   }
   const auto dot = name.find('.');
-  const auto it  = array_result_types_.find(name.substr(0, dot));
+  const auto it = array_result_types_.find(name.substr(0, dot));
   if (it == array_result_types_.end()) {
     return nullptr;
   }
   const auto& outputs = it->second->io_meta().outputs;
-  const auto* port    = dot != std::string_view::npos ? it->second->io_meta().find(name.substr(dot + 1))
-                        : outputs.size() == 1         ? &outputs.front()
-                                                      : nullptr;
+  const auto* port = dot != std::string_view::npos ? it->second->io_meta().find(name.substr(dot + 1)) : outputs.size() == 1 ? &outputs.front() : nullptr;
   return port && port->array_size > 0 ? port : nullptr;
 }
 
 bool uPass_runner::check_call_array_arg(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e,
-                                        const absl::flat_hash_map<std::string, Generic_bind>& gbinds, const Lnast_node& actual,
-                                        std::string_view callee_name, const livehd::diag::Span& call_span, bool probe) {
+                                        const absl::flat_hash_map<std::string, Generic_bind>& gbinds, const Lnast_node& actual, std::string_view callee_name,
+                                        const livehd::diag::Span& call_span, bool probe) {
   if (lm->get_lnast()->is_verilog_origin()) {
     return true;  // the Verilog reader binds by the language's own (packed) rules
   }
@@ -8158,11 +7949,8 @@ bool uPass_runner::check_call_array_arg(const std::shared_ptr<Lnast>& callee, co
   if (shape->infer_lanes) {
     const auto fail = [&](std::string_view code, std::string_view why) {
       if (!probe) {
-        fcall_arg_fail(call_span,
-                       code,
-                       std::format("argument `{}` in call to `{}` {}", e.name, callee_name, why),
-                       "every element must fit the declared array element type",
-                       "type");
+        fcall_arg_fail(call_span, code, std::format("argument `{}` in call to `{}` {}", e.name, callee_name, why),
+                       "every element must fit the declared array element type", "type");
       }
       return false;
     };
@@ -8186,14 +7974,14 @@ bool uPass_runner::check_call_array_arg(const std::shared_ptr<Lnast>& callee, co
       return fits(actual);  // a scalar is a one-entry tuple
     }
     const auto name = actual.get_name();
-    const auto b    = symbol_table_.get_bundle(name);
+    const auto b = symbol_table_.get_bundle(name);
     if (b && !b->get_attr("__array_size").is_invalid() && b->get_attr("__array_size").is_just_i64()) {
       const auto& flat = b->get_attr("__array_flat_size");
       if (!flat.is_invalid() && !flat.same_repr(b->get_attr("__array_size"))) {
         return fail("fcall-arg-shape", "has array-valued elements where scalar elements are required");
       }
       const auto& kind = b->get_attr("__elem_kind");
-      const auto  want = shape->elem_bool ? upass::Kind::boolean : upass::Kind::integer;
+      const auto want = shape->elem_bool ? upass::Kind::boolean : upass::Kind::integer;
       if (!kind.is_invalid() && kind.is_just_i64() && kind.to_just_i64() != static_cast<int64_t>(want)) {
         return fail("fcall-arg-kind", "has elements of the wrong kind");
       }
@@ -8256,34 +8044,29 @@ bool uPass_runner::check_call_array_arg(const std::shared_ptr<Lnast>& callee, co
     }
     return true;
   }
-  const auto declared   = std::format("[{}] with elements in [{}, {}]",
-                                    shape->lanes,
-                                    shape->elem_min.to_decimal_string(),
-                                    shape->elem_max.to_decimal_string());
+  const auto declared = std::format("[{}] with elements in [{}, {}]", shape->lanes, shape->elem_min.to_decimal_string(), shape->elem_max.to_decimal_string());
   const auto shape_fail = [&](std::string_view what) {
     if (probe) {
       return;
     }
-    fcall_arg_fail(call_span,
-                   "fcall-arg-shape",
-                   std::format("argument `{}` in call to `{}` {}: the port is declared {}", e.name, callee_name, what, declared),
+    fcall_arg_fail(call_span, "fcall-arg-shape", std::format("argument `{}` in call to `{}` {}: the port is declared {}", e.name, callee_name, what, declared),
                    "pass an array of the declared length; build it lane by lane (`mut t:[N]T = 0; t[i] = …`) when the "
                    "value has another shape",
                    "type");
   };
   // What the actual is known to be: a declared array (a body `[N]T`, or an
   // array input port of the caller) or a scalar integer.
-  int64_t             lanes = 0;
+  int64_t lanes = 0;
   std::optional<Dlop> amin;
   std::optional<Dlop> amax;
-  bool                scalar = false;
+  bool scalar = false;
   if (actual.is_const()) {
     const auto& c = Dlop::from_pyrope_cached(actual.get_name());
-    scalar        = !c.is_invalid() && (c.is_integer() || c.is_bool());
+    scalar = !c.is_invalid() && (c.is_integer() || c.is_bool());
   } else if (actual.is_ref()) {
     const auto name = actual.get_name();
     const auto base = name.substr(0, name.find("___ssa_"));
-    const auto b    = symbol_table_.get_bundle(base);
+    const auto b = symbol_table_.get_bundle(base);
     if (b && !b->get_attr("__array_size").is_invalid() && b->get_attr("__array_size").is_just_i64()) {
       const auto& flat = b->get_attr("__array_flat_size");
       if (!flat.is_invalid() && !flat.same_repr(b->get_attr("__array_size"))) {
@@ -8298,14 +8081,13 @@ bool uPass_runner::check_call_array_arg(const std::shared_ptr<Lnast>& callee, co
       if (!ce->inner_dims.empty()) {
         return true;  // a multi-dimensional actual binds packed rows (elem_signed is the leaf's sign)
       }
-      lanes        = ce->array_size;
+      lanes = ce->array_size;
       const auto w = static_cast<uint32_t>(ce->elem_bits);
-      amin         = upass::min_from_bits(w, ce->elem_signed);
-      amax         = upass::max_from_bits(w, ce->elem_signed);
-    } else if (const auto f = operand_decl_facts(name);
-               f && f->has_type_spec
-               && (f->kind == upass::decl_facts::Num::unsigned_int || f->kind == upass::decl_facts::Num::signed_int)
-               && !(b && (b->has_named_top() || b->unnamed_top_count() > 1))) {
+      amin = upass::min_from_bits(w, ce->elem_signed);
+      amax = upass::max_from_bits(w, ce->elem_signed);
+    } else if (const auto f = operand_decl_facts(name); f && f->has_type_spec
+                                                        && (f->kind == upass::decl_facts::Num::unsigned_int || f->kind == upass::decl_facts::Num::signed_int)
+                                                        && !(b && (b->has_named_top() || b->unnamed_top_count() > 1))) {
       scalar = true;
     }
   }
@@ -8317,20 +8099,14 @@ bool uPass_runner::check_call_array_arg(const std::shared_ptr<Lnast>& callee, co
     shape_fail(std::format("has {} lane{}", lanes, lanes == 1 ? "" : "s"));
     return false;
   }
-  if (amin && amax && !shape->elem_bool
-      && (amax->gt_op(shape->elem_max)->is_known_true() || amin->lt_op(shape->elem_min)->is_known_true())) {
+  if (amin && amax && !shape->elem_bool && (amax->gt_op(shape->elem_max)->is_known_true() || amin->lt_op(shape->elem_min)->is_known_true())) {
     if (probe) {
       return false;
     }
-    fcall_arg_fail(call_span,
-                   "fcall-arg-overflow",
+    fcall_arg_fail(call_span, "fcall-arg-overflow",
                    std::format("argument `{}` (elements in [{}, {}]) in call to `{}` may not fit its declared element range "
                                "[{}, {}]",
-                               e.name,
-                               amin->to_decimal_string(),
-                               amax->to_decimal_string(),
-                               callee_name,
-                               shape->elem_min.to_decimal_string(),
+                               e.name, amin->to_decimal_string(), amax->to_decimal_string(), callee_name, shape->elem_min.to_decimal_string(),
                                shape->elem_max.to_decimal_string()),
                    "an argument never narrows implicitly: copy it lane by lane into an array of the declared element type "
                    "first, narrowing each lane with a bit-select or a `wrap`/`sat` variable",
@@ -8356,8 +8132,8 @@ bool uPass_runner::try_inline_func_call() {
   // synthesized constructor call itself, never for calls nested inside the
   // spliced init body.
   const bool is_ctor_call = ctor_call_pending_;
-  ctor_call_pending_      = false;
-  const auto ctor_args    = std::move(ctor_call_args_);
+  ctor_call_pending_ = false;
+  const auto ctor_args = std::move(ctor_call_args_);
   ctor_call_args_.clear();
   // Cursor at the func_call node. Layout: [dst(ref), callee(ref), actual...].
   if (!lm->has_child()) {
@@ -8370,15 +8146,14 @@ bool uPass_runner::try_inline_func_call() {
   // Snapshot the call-site source span (cursor is on the func_call node) so the
   // argument-naming diagnostics below can point at the call line. The SourceId
   // resolves through the tree that owns the node.
-  const auto         call_nid  = lm->get_current_nid();  // func_call node in the source tree
+  const auto call_nid = lm->get_current_nid();  // func_call node in the source tree
   livehd::diag::Span call_span = lm->get_lnast()->span_of(call_nid);
   // User ruling 2026-09-28 (39): a call in this `comb` unit's own default-only
   // prologue (`b:u8 = g(a=a)`) stays a call. The comb's module never uses the
   // default (lnast.tolg skips that prologue), a caller that omits `b` inlines
   // the call from this body, and the Pyrope writer re-emits it as the
   // default's expression.
-  if (!lm->in_inline_frame() && lm->get_lnast().get() == root_lnast_.get()
-      && default_prologue_calls_.contains(call_nid.get_class_index().value)) {
+  if (!lm->in_inline_frame() && lm->get_lnast().get() == root_lnast_.get() && default_prologue_calls_.contains(call_nid.get_class_index().value)) {
     return false;
   }
 
@@ -8394,7 +8169,7 @@ bool uPass_runner::try_inline_func_call() {
     lm->restore_cursor(saved);
     return false;
   }
-  std::string       callee_name(lm->current_raw_text());  // function id — never renamed
+  std::string callee_name(lm->current_raw_text());  // function id — never renamed
   // The same identifier as a VARIABLE in the current scope: inside an inline
   // frame it carries the frame tag (`inl<N>_lf`). A callee spelled through a
   // value binding — a lambda-ref/import alias (`const lf = import("leaf.leaf")`,
@@ -8415,7 +8190,7 @@ bool uPass_runner::try_inline_func_call() {
   // alias, or a file-local `comb f`) was hijacked by the outer param.
   bool via_param_binding = false;
   if (auto fb = func_param_bindings_.find(callee_var); fb != func_param_bindings_.end()) {
-    callee_name       = fb->second;
+    callee_name = fb->second;
     via_param_binding = true;
   }
   // The callee identifier as written at the call site (method dispatch and
@@ -8439,7 +8214,7 @@ bool uPass_runner::try_inline_func_call() {
         fn = fn.substr(3);
       }
       if (auto m = lookup_callee(fn); m && m != callee) {
-        callee      = m;
+        callee = m;
         callee_name = fn;
       }
     }
@@ -8492,8 +8267,7 @@ bool uPass_runner::try_inline_func_call() {
     //   y   = t.ex.aa             -> "instance result has no output named 'ex.aa'"
     // for a callee whose shape matched the destination exactly. The cliff sat
     // precisely at the SECOND dot: one-dot tuple outputs already worked.
-    return !inlining_enabled_ && c && !via_param_binding
-           && reg().sub_convertible_combs.contains(std::string(c->get_top_module_name()));
+    return !inlining_enabled_ && c && !via_param_binding && reg().sub_convertible_combs.contains(std::string(c->get_top_module_name()));
   };
   bool consider_sub_instance = sub_instance_eligible(callee);
 
@@ -8514,8 +8288,8 @@ bool uPass_runner::try_inline_func_call() {
         fn = fn.substr(3);
       }
       if (auto m = lookup_callee(fn)) {
-        callee                = m;
-        callee_name           = fn;
+        callee = m;
+        callee_name = fn;
         // A lambda-ref const binding (`const F = import("file.F")`) names a REAL
         // registered module — unlike a closure/method/overload fallback, it has a
         // standalone Sub form, so it is still eligible for inline=false. Generated
@@ -8530,19 +8304,17 @@ bool uPass_runner::try_inline_func_call() {
   // Dotted calls have two independent candidates: a callable member, and an
   // external function declaring `self`. Generic bindings and other metadata
   // may precede the receiver, so locate its marker by name, not child index.
-  const auto declares_self = [](const std::shared_ptr<Lnast>& fn) {
-    return fn && !fn->io_meta().inputs.empty() && fn->io_meta().inputs.front().name == "self";
-  };
-  bool        explicit_receiver = false;
-  bool        member_access     = false;
+  const auto declares_self
+      = [](const std::shared_ptr<Lnast>& fn) { return fn && !fn->io_meta().inputs.empty() && fn->io_meta().inputs.front().name == "self"; };
+  bool explicit_receiver = false;
+  bool member_access = false;
   std::string recv_name;
   std::string recv_source;
   {
     const auto here = lm->save_cursor();
     while (lm->move_to_sibling()) {
       const auto arg = lm->save_cursor();
-      if (Lnast_ntype::is_store(lm->get_raw_ntype()) && lm->move_to_child() && lm->current_raw_text() == call_ufcs_arg_marker
-          && lm->move_to_sibling()) {
+      if (Lnast_ntype::is_store(lm->get_raw_ntype()) && lm->move_to_child() && lm->current_raw_text() == call_ufcs_arg_marker && lm->move_to_sibling()) {
         explicit_receiver = true;
         if (Lnast_ntype::is_ref(lm->get_raw_ntype())) {
           recv_name = std::string(lm->current_text());
@@ -8562,11 +8334,11 @@ bool uPass_runner::try_inline_func_call() {
     lm->restore_cursor(here);
   }
   if (!recv_name.empty()) {
-    const auto             external = callee;
+    const auto external = callee;
     std::shared_ptr<Lnast> member;
-    std::string            member_name;
+    std::string member_name;
     // Value fields take precedence over their declared type's field defaults.
-    const auto             tn = try_typename(recv_name);
+    const auto tn = try_typename(recv_name);
     for (const auto& bundle_name : {recv_name, std::string(tn)}) {
       if (bundle_name.empty() || member) {
         continue;
@@ -8581,7 +8353,7 @@ bool uPass_runner::try_inline_func_call() {
             fn = fn.substr(1, fn.size() - 2);
           }
           if (auto m = lookup_callee(fn)) {
-            member      = m;
+            member = m;
             member_name = fn;
           }
           break;
@@ -8590,16 +8362,13 @@ bool uPass_runner::try_inline_func_call() {
     }
     if (member) {
       if (explicit_receiver && declares_self(external)) {
-        fcall_arg_fail(
-            call_span,
-            "fcall-ambiguous-member-ufcs",
-            std::format("ambiguous dotted call `{}`: both a callable member and an external function declaring `self` exist",
-                        source_callee_name),
-            "rename the member or external function, or call the intended function explicitly");
+        fcall_arg_fail(call_span, "fcall-ambiguous-member-ufcs",
+                       std::format("ambiguous dotted call `{}`: both a callable member and an external function declaring `self` exist", source_callee_name),
+                       "rename the member or external function, or call the intended function explicitly");
       }
-      callee                = member;
-      callee_name           = member_name;
-      member_access         = true;
+      callee = member;
+      callee_name = member_name;
+      member_access = true;
       consider_sub_instance = false;
     } else {
       // An unbound template receiver has no member table yet. Defer until it
@@ -8608,8 +8377,7 @@ bool uPass_runner::try_inline_func_call() {
       // The import-defer walk can visit a consumer before the exporting file
       // publishes its constants. Its namespace has no fields in that round.
       // Leave the call intact for the retry, just like a deferred field read.
-      if (explicit_receiver && (!receiver || receiver->non_attr_entries().empty())
-          && lm->get_lnast()->top_level_import_bindings().contains(recv_source)) {
+      if (explicit_receiver && (!receiver || receiver->non_attr_entries().empty()) && lm->get_lnast()->top_level_import_bindings().contains(recv_source)) {
         lm->restore_cursor(saved);
         return false;
       }
@@ -8628,26 +8396,24 @@ bool uPass_runner::try_inline_func_call() {
   // probe and the selected call see the same real tuple (including runtime
   // values) without mutating state inside bind_call_actuals(commit=false).
   std::map<std::size_t, Actual> packed_call_tuples;
-  const auto                    pack_single_tuple = [&](const Lnast_tree_io& io, std::vector<Actual>& args) {
+  const auto pack_single_tuple = [&](const Lnast_tree_io& io, std::vector<Actual>& args) {
     if (io.inputs.empty() || io.inputs.back().is_varargs || is_ctor_call) {
       return;
     }
-    const std::size_t first           = io.inputs.front().name == "self" ? 1 : 0;
+    const std::size_t first = io.inputs.front().name == "self" ? 1 : 0;
     // The sole parameter is ONE input, or a positional tuple port
     // `v:(_:U4, _:U8)` flattened to the leaves `v.0`, `v.1`, ... (digit-only
     // suffixes of one prefix; a named-tuple group keeps its named-argument rule).
-    const auto        sole_anon_group = [&]() {
+    const auto sole_anon_group = [&]() {
       if (io.inputs.size() < first + 2) {
         return false;
       }
       std::string prefix;
       for (std::size_t i = first; i < io.inputs.size(); ++i) {
-        const auto& nm  = io.inputs[i].name;
-        const auto  dot = nm.find('.');
+        const auto& nm = io.inputs[i].name;
+        const auto dot = nm.find('.');
         if (dot == std::string::npos || dot == 0 || dot + 1 >= nm.size() || io.inputs[i].is_ref || io.inputs[i].is_varargs
-            || !std::all_of(nm.begin() + static_cast<std::ptrdiff_t>(dot) + 1, nm.end(), [](char c) {
-                 return c >= '0' && c <= '9';
-               })) {
+            || !std::all_of(nm.begin() + static_cast<std::ptrdiff_t>(dot) + 1, nm.end(), [](char c) { return c >= '0' && c <= '9'; })) {
           return false;
         }
         const auto pre = nm.substr(0, dot);
@@ -8659,8 +8425,8 @@ bool uPass_runner::try_inline_func_call() {
       }
       return true;
     };
-    const bool single_entry = io.inputs.size() == first + 1 && !io.inputs[first].is_ref
-                              && !(io.inputs[first].kind != Io_kind::none && io.inputs[first].array_size == 0);
+    const bool single_entry
+        = io.inputs.size() == first + 1 && !io.inputs[first].is_ref && !(io.inputs[first].kind != Io_kind::none && io.inputs[first].array_size == 0);
     if (!(single_entry || sole_anon_group()) || args.size() <= first + 1
         || std::any_of(args.begin(), args.end(), [](const Actual& a) { return a.is_named || a.is_ref_pass; })) {
       return;
@@ -8675,7 +8441,7 @@ bool uPass_runner::try_inline_func_call() {
       emit_inline_positional_tuple(name, values);
       Actual tuple;
       tuple.node = Lnast_node::create_ref(name);
-      it         = packed_call_tuples.emplace(first, std::move(tuple)).first;
+      it = packed_call_tuples.emplace(first, std::move(tuple)).first;
     }
     args.resize(first);
     args.push_back(it->second);
@@ -8692,7 +8458,7 @@ bool uPass_runner::try_inline_func_call() {
   if (!callee) {
     auto cands = overload_candidates_of(via_param_binding ? callee_name : callee_var);
     if (!cands.empty()) {
-      std::vector<Actual>         ov_actuals;
+      std::vector<Actual> ov_actuals;
       std::vector<Generic_actual> ov_generics;
       if (gather_actuals(/*drop_ufcs_receiver=*/false, ov_actuals, ov_generics)) {
         std::string chosen;
@@ -8705,30 +8471,27 @@ bool uPass_runner::try_inline_func_call() {
           // side). Without the return check an input-compatible candidate whose
           // outputs do not fit the destructure is silently picked.
           absl::flat_hash_set<std::string> req_fields;
-          bool                             whole_used         = false;
-          bool                             scalar_destination = false;
+          bool whole_used = false;
+          bool scalar_destination = false;
           collect_return_consumption(saved, dst_name, req_fields, whole_used, &scalar_destination);
           for (const auto& fn : cands) {
-            auto c                 = lookup_callee(fn);
+            auto c = lookup_callee(fn);
             auto candidate_actuals = ov_actuals;
             if (c) {
               pack_single_tuple(c->io_meta(), candidate_actuals);
             }
-            if (c && signature_matches(c->io_meta(), candidate_actuals, c)
-                && return_matches(c->io_meta(), req_fields, whole_used, scalar_destination)) {
+            if (c && signature_matches(c->io_meta(), candidate_actuals, c) && return_matches(c->io_meta(), req_fields, whole_used, scalar_destination)) {
               chosen = fn;
               break;
             }
           }
           if (chosen.empty()) {
-            fcall_arg_fail(call_span,
-                           "fcall-no-overload",
-                           std::format("no overload of `{}` matches the call", source_callee_name),
+            fcall_arg_fail(call_span, "fcall-no-overload", std::format("no overload of `{}` matches the call", source_callee_name),
                            std::format("none of the {} gathered lambdas accepts these arguments", cands.size()));
           }
         }
         callee_name = chosen;
-        callee      = lookup_callee(chosen);
+        callee = lookup_callee(chosen);
       }
     }
   }
@@ -8751,9 +8514,7 @@ bool uPass_runner::try_inline_func_call() {
   bool drop_ufcs_receiver = false;
   if (explicit_receiver && !declares_self(callee)) {
     if (!member_access) {
-      fcall_arg_fail(call_span,
-                     "fcall-ufcs-no-self",
-                     std::format("`{}` does not declare `self`; it cannot be called as a method", callee_name),
+      fcall_arg_fail(call_span, "fcall-ufcs-no-self", std::format("`{}` does not declare `self`; it cannot be called as a method", callee_name),
                      "use the direct call form `f(args...)`, or declare `self` as the first parameter");
     }
     drop_ufcs_receiver = true;
@@ -8788,8 +8549,7 @@ bool uPass_runner::try_inline_func_call() {
     // deliberately retains the source io tree, so recognize that sentinel
     // here just as the rebuilding path recognizes an empty harvested vector.
     return first.is_invalid()
-           || (Lnast_ntype::is_ref(callee->get_type(first)) && callee->get_name(first) == "__empty_tuple"
-               && callee->get_sibling_next(first).is_invalid());
+           || (Lnast_ntype::is_ref(callee->get_type(first)) && callee->get_name(first) == "__empty_tuple" && callee->get_sibling_next(first).is_invalid());
   };
   // An HDL-origin (verilog→pyrope) module is INSTANTIATED, not value-called:
   // `mut inst = Mod(...)` binds an instance handle, and a zero-output sink
@@ -8798,8 +8558,8 @@ bool uPass_runner::try_inline_func_call() {
   // native-pyrope implicit-return sugar, so only native (`!verilog_origin`)
   // callees are checked; an HDL sink lowers to a Sub instance in tolg.
   if (!is_ctor_call && !callee->is_verilog_origin() && callee_has_no_outputs()) {
-    const auto& src_ln  = lm->get_lnast();
-    const auto  dst_raw = src_ln->get_name(src_ln->get_first_child(call_nid));
+    const auto& src_ln = lm->get_lnast();
+    const auto dst_raw = src_ln->get_name(src_ln->get_first_child(call_nid));
     if (prp_is_tmp_name(dst_raw)) {
       bool consumed = false;
       for (auto sib = src_ln->get_sibling_next(call_nid); sib.is_valid() && !consumed; sib = src_ln->get_sibling_next(sib)) {
@@ -8814,9 +8574,7 @@ bool uPass_runner::try_inline_func_call() {
         }
       }
       if (consumed) {
-        fcall_arg_fail(call_span,
-                       "fcall-no-output",
-                       std::format("`{}` declares no outputs (`-> ()`); its call returns nothing to bind", callee_name),
+        fcall_arg_fail(call_span, "fcall-no-output", std::format("`{}` declares no outputs (`-> ()`); its call returns nothing to bind", callee_name),
                        "drop the result binding, or declare outputs in the callee: `-> (res)`");
       }
     }
@@ -8831,10 +8589,10 @@ bool uPass_runner::try_inline_func_call() {
   // derived output range and bool kind its instance handle carries) run
   // exactly as for a source callee, then it declines below.
   const auto reused_instance = [&]() {
-    const auto  kind = callee->get_lambda_kind();
-    const auto& cio  = callee->io_meta();
-    return (callee->is_pre_elaborated() || callee->is_graph_restored()) && !callee->is_template()
-           && (kind == "mod" || kind == "pipe") && (cio.inputs.empty() || cio.inputs[0].name != "self");
+    const auto kind = callee->get_lambda_kind();
+    const auto& cio = callee->io_meta();
+    return (callee->is_pre_elaborated() || callee->is_graph_restored()) && !callee->is_template() && (kind == "mod" || kind == "pipe")
+           && (cio.inputs.empty() || cio.inputs[0].name != "self");
   };
   if (!reg().inlinable_callees.contains(std::string(callee->get_top_module_name())) && !reused_instance()) {
     lm->restore_cursor(saved);
@@ -8857,7 +8615,7 @@ bool uPass_runner::try_inline_func_call() {
   }
   --inline_budget_;
 
-  std::vector<Actual>         actuals;
+  std::vector<Actual> actuals;
   std::vector<Generic_actual> explicit_generics;  // `f<int,string>(…)` binds, in order (named or positional)
   if (!gather_actuals(drop_ufcs_receiver, actuals, explicit_generics)) {
     return false;
@@ -8868,13 +8626,13 @@ bool uPass_runner::try_inline_func_call() {
   // receiver). A construction VALUE (`mut x:T = (..)`) carries none.
   if (is_ctor_call) {
     for (std::size_t i = 1; i < actuals.size(); ++i) {
-      const bool known    = i - 1 < ctor_args.size();
+      const bool known = i - 1 < ctor_args.size();
       actuals[i].src_name = known ? ctor_args[i - 1].src_name : std::string{};
       actuals[i].src_base = known ? ctor_args[i - 1].src_base : std::string{};
     }
   }
   lm->restore_cursor(saved);  // back on the func_call node (gather left it on the callee ref)
-  const std::string call_synth     = gathered_synth_call_;
+  const std::string call_synth = gathered_synth_call_;
   const std::string call_inst_name = gathered_inst_name_;  // call-site name= (if any); stable past later gathers
 
   const auto& io = callee->io_meta();
@@ -8893,38 +8651,29 @@ bool uPass_runner::try_inline_func_call() {
   // The full binding ladder (06-functions.md §"Argument naming") lives in the
   // shared bind_call_actuals so the overload probe (signature_matches) cannot
   // drift from the real bind. commit=true → fatal diagnostics + whole-tuple→scalar.
-  std::vector<Lnast_node>                         vararg_pos;
+  std::vector<Lnast_node> vararg_pos;
   std::vector<std::pair<std::string, Lnast_node>> vararg_named;
-  std::vector<Lnast_node>                         param_val;
-  std::vector<bool>                               param_set;
-  std::vector<std::string>                        param_func;
+  std::vector<Lnast_node> param_val;
+  std::vector<bool> param_set;
+  std::vector<std::string> param_func;
   // tuple_actual_expanded: this COMMIT bind expanded a tuple actual into
   // flattened `<prefix>.<leaf>` params (the probe's expansion in
   // signature_matches is a separate, discarded bind). A Sub-bound callee must
   // then re-emit the call with the dotted NAMED binding below.
-  bool                                            tuple_actual_expanded = false;
+  bool tuple_actual_expanded = false;
   bind_minted_ok_ = callee->get_lambda_kind() == "mod" || callee->get_lambda_kind() == "pipe";
   bind_minted_actuals_.clear();
-  bind_call_actuals(io,
-                    actuals,
-                    /*commit=*/true,
-                    callee_name,
-                    call_span,
-                    param_val,
-                    param_set,
-                    param_func,
-                    vararg_pos,
-                    vararg_named,
-                    &tuple_actual_expanded);
-  bind_minted_ok_           = false;
+  bind_call_actuals(io, actuals,
+                    /*commit=*/true, callee_name, call_span, param_val, param_set, param_func, vararg_pos, vararg_named, &tuple_actual_expanded);
+  bind_minted_ok_ = false;
   // A named actual of the child's minted clock/reset: carried into a re-emitted
   // Sub call below (an all-named call reaches tolg verbatim with it).
   const auto minted_actuals = std::move(bind_minted_actuals_);
   bind_minted_actuals_.clear();
-  const std::size_t nparams    = io.inputs.size();
-  const bool        has_vararg = nparams > 0 && io.inputs[nparams - 1].is_varargs;
-  const std::size_t nbind      = has_vararg ? nparams - 1 : nparams;
-  const bool        has_self   = nbind > 0 && io.inputs[0].name == "self";
+  const std::size_t nparams = io.inputs.size();
+  const bool has_vararg = nparams > 0 && io.inputs[nparams - 1].is_varargs;
+  const std::size_t nbind = has_vararg ? nparams - 1 : nparams;
+  const bool has_self = nbind > 0 && io.inputs[0].name == "self";
 
   // ── pipe/mod declines ─────────────────────────────────────────────────────
   // These run AFTER the argument-naming validation above (06-functions.md
@@ -8953,7 +8702,7 @@ bool uPass_runner::try_inline_func_call() {
   // specialize it again, forever. Decline instead and take the ordinary
   // mod/pipe Sub-instance path below — which is what the clone now is.
   if (callee->is_template() && !in_identity_respecialize_) {
-    const auto k         = callee->get_lambda_kind();
+    const auto k = callee->get_lambda_kind();
     const bool is_method = !io.inputs.empty() && io.inputs[0].name == "self";
     if ((k == "mod" || k == "pipe" || k == "fluid") && !is_method) {
       // Template mod/pipe/fluid specialization returns true unconditionally, so
@@ -8963,25 +8712,12 @@ bool uPass_runner::try_inline_func_call() {
       // here, so there is no self slot to skip).
       for (std::size_t i = 0; i < nbind; ++i) {
         if (!param_set[i] && !sub_input_may_be_omitted(callee, io.inputs[i])) {
-          fcall_arg_fail(call_span,
-                         "fcall-missing-arg",
-                         std::format("missing required argument `{}` in call to `{}`", io.inputs[i].name, callee_name),
+          fcall_arg_fail(call_span, "fcall-missing-arg", std::format("missing required argument `{}` in call to `{}`", io.inputs[i].name, callee_name),
                          "provide the argument by name");
         }
       }
-      if (maybe_specialize_template_call(callee,
-                                         io,
-                                         param_val,
-                                         param_set,
-                                         nbind,
-                                         has_vararg,
-                                         vararg_pos,
-                                         vararg_named,
-                                         dst_name,
-                                         callee_name,
-                                         call_span,
-                                         gbinds,
-                                         minted_actuals)) {
+      if (maybe_specialize_template_call(callee, io, param_val, param_set, nbind, has_vararg, vararg_pos, vararg_named, dst_name, callee_name, call_span,
+                                         gbinds, minted_actuals)) {
         return true;
       }
     }
@@ -9022,8 +8758,7 @@ bool uPass_runner::try_inline_func_call() {
     // bind (the identity clone reuses the template's name, so the re-walk
     // resolves here): its kind alone makes it a pipe (3f-fluid P).
     const bool is_pipe
-        = callee->get_lambda_kind() == "pipe"
-          || std::any_of(io.outputs.begin(), io.outputs.end(), [](const Lnast_io_entry& oe) { return oe.stages_min > 0; });
+        = callee->get_lambda_kind() == "pipe" || std::any_of(io.outputs.begin(), io.outputs.end(), [](const Lnast_io_entry& oe) { return oe.stages_min > 0; });
     const bool becomes_sub = is_pipe || (callee->get_lambda_kind() == "mod" && !has_self);
     const bool any_unnamed = std::any_of(actuals.begin(), actuals.end(), [](const Actual& a) { return !a.is_named; });
     // A tuple actual (even a NAMED one, `req=t`) was expanded field-by-field
@@ -9034,7 +8769,7 @@ bool uPass_runner::try_inline_func_call() {
     // re-emitted by name too: a plain decline copies the call through the frame
     // rename and tags the callee ref `inl1_f`, a function tolg cannot find.
     const bool any_ref_pass = std::any_of(actuals.begin(), actuals.end(), [](const Actual& a) { return a.is_ref_pass; });
-    const bool framed_sub   = synth_framed && lm->in_inline_frame() && !any_ref_pass && !has_self;
+    const bool framed_sub = synth_framed && lm->in_inline_frame() && !any_ref_pass && !has_self;
     if (becomes_sub && (any_unnamed || tuple_actual_expanded || framed_sub)) {
       std::vector<std::pair<std::string, Lnast_node>> named;
       named.reserve(nbind);
@@ -9096,9 +8831,7 @@ bool uPass_runner::try_inline_func_call() {
       if (upass::io_port::comb_port_is_dead(*callee, io.inputs[i])) {
         continue;
       }
-      fcall_arg_fail(call_span,
-                     "fcall-missing-arg",
-                     std::format("missing required argument `{}` in call to `{}`", io.inputs[i].name, callee_name),
+      fcall_arg_fail(call_span, "fcall-missing-arg", std::format("missing required argument `{}` in call to `{}`", io.inputs[i].name, callee_name),
                      "provide the argument by name");
     }
   }
@@ -9127,15 +8860,10 @@ bool uPass_runner::try_inline_func_call() {
       continue;
     }
     const std::string_view what = storage == upass::uPass::Decl_storage::type_storage ? "type binding" : "const";
-    fcall_arg_fail(call_span,
-                   "fcall-ref-const",
+    fcall_arg_fail(call_span, "fcall-ref-const",
                    is_self_param
                        ? std::format("cannot call `ref self` method `{}` on {} `{}`", callee_name, what, param_val[i].get_name())
-                       : std::format("cannot pass {} `{}` to `ref` parameter `{}` of `{}`",
-                                     what,
-                                     param_val[i].get_name(),
-                                     io.inputs[i].name,
-                                     callee_name),
+                       : std::format("cannot pass {} `{}` to `ref` parameter `{}` of `{}`", what, param_val[i].get_name(), io.inputs[i].name, callee_name),
                    "a `ref` parameter writes back into the caller's variable; use a `mut` value");
   }
 
@@ -9171,7 +8899,7 @@ bool uPass_runner::try_inline_func_call() {
     return false;
   };
   const bool is_recursive_callee = reg().recursive_callees.contains(std::string(callee->get_top_module_name()));
-  bool       all_actuals_const   = true;
+  bool all_actuals_const = true;
   if (is_recursive_callee || consider_sub_instance) {
     for (std::size_t i = 0; i < nparams; ++i) {
       if (!actual_is_const(i)) {
@@ -9214,7 +8942,7 @@ bool uPass_runner::try_inline_func_call() {
     // silently swapped the ports. Calls never bind by position
     // (06-functions.md §"Argument naming"). A `ref` actual keeps the decline.
     const bool any_unnamed = std::any_of(actuals.begin(), actuals.end(), [](const Actual& a) { return !a.is_named; });
-    const bool any_ref     = std::any_of(actuals.begin(), actuals.end(), [](const Actual& a) { return a.is_ref_pass; });
+    const bool any_ref = std::any_of(actuals.begin(), actuals.end(), [](const Actual& a) { return a.is_ref_pass; });
     // Also re-emit inside an inline frame (a call in a spliced generic/closure
     // body): the plain decline copies the func_call through the frame rename,
     // which tags the CALLEE ref too (`inc` -> `inl1_inc`, or a generic lambda
@@ -9251,7 +8979,7 @@ bool uPass_runner::try_inline_func_call() {
         continue;
       }
       const auto name = unit->get_name(n);
-      uint32_t   k    = 0;
+      uint32_t k = 0;
       if (name.size() > 4 && name.starts_with("inl")) {
         const auto [p, ec] = std::from_chars(name.data() + 3, name.data() + name.size(), k);
         if (ec == std::errc{} && p != name.data() + 3 && p < name.data() + name.size() && *p == '_') {
@@ -9288,7 +9016,7 @@ bool uPass_runner::try_inline_func_call() {
 
   // Prologue: declare param + output widths (so `<tag>x.[bits]` folds), then
   // bind param values. Ref-param actuals are remembered for write-back.
-  std::vector<std::pair<std::string, Lnast_node>>                 writebacks;
+  std::vector<std::pair<std::string, Lnast_node>> writebacks;
   // Function-valued params: record the body-local name → bound function so the
   // body's `f(x)` resolves; restored after the body walk. No value is emitted.
   std::vector<std::pair<std::string, std::optional<std::string>>> saved_func_bindings;
@@ -9304,8 +9032,8 @@ bool uPass_runner::try_inline_func_call() {
     // emitted: each access is rewritten to a direct copy during the body walk,
     // so tolg never sees a runtime tuple_add/tuple_get it cannot lower.
     if (has_vararg && i == nbind) {
-      const auto pname   = upass::Lnast_manager::make_inlined_name(tag, e.name);
-      auto&      entries = vararg_bindings_[pname];
+      const auto pname = upass::Lnast_manager::make_inlined_name(tag, e.name);
+      auto& entries = vararg_bindings_[pname];
       entries.clear();
       entries.reserve(vararg_pos.size() + vararg_named.size());
       for (std::size_t p = 0; p < vararg_pos.size(); ++p) {
@@ -9320,9 +9048,8 @@ bool uPass_runner::try_inline_func_call() {
       // Keyed by the frame-tagged name (see try_inline_func_call): a nested
       // frame tags its own `f` differently, so the binding never leaks there.
       const auto fname = upass::Lnast_manager::make_inlined_name(tag, e.name);
-      auto       it    = func_param_bindings_.find(fname);
-      saved_func_bindings.emplace_back(fname,
-                                       it == func_param_bindings_.end() ? std::nullopt : std::optional<std::string>(it->second));
+      auto it = func_param_bindings_.find(fname);
+      saved_func_bindings.emplace_back(fname, it == func_param_bindings_.end() ? std::nullopt : std::optional<std::string>(it->second));
       func_param_bindings_[fname] = frame_portable_func_name(param_func[i], callee->get_top_module_name());
       // The body can also return the callback in a configuration record.
       // Bind its lexical identity as a constant for tuple construction.
@@ -9332,13 +9059,12 @@ bool uPass_runner::try_inline_func_call() {
       continue;
     }
     const auto pname = upass::Lnast_manager::make_inlined_name(tag, e.name);
-    const auto gbit  = e.type_name.empty() ? gbinds.end() : gbinds.find(e.type_name);
+    const auto gbit = e.type_name.empty() ? gbinds.end() : gbinds.find(e.type_name);
     if (is_array_port(*callee, e, false)) {
       // `v:[4]u8`, `v:[N]unsigned(bits=N)`: the declared array, never its
       // packed width nor its element's bound (a multi-dimensional unsized one
       // takes the actual's shape).
-      if (const auto shape = array_port_shape(callee, e, false, gbinds, param_set[i] ? &param_val[i] : nullptr);
-          shape && shape->lanes > 0) {
+      if (const auto shape = array_port_shape(callee, e, false, gbinds, param_set[i] ? &param_val[i] : nullptr); shape && shape->lanes > 0) {
         emit_inline_declare_array(pname, *shape);
       }
     } else if (e.kind == Io_kind::boolean) {
@@ -9378,7 +9104,7 @@ bool uPass_runner::try_inline_func_call() {
       if (param_val[i].is_ref()) {
         if (const auto port = resolve_stream_port_path(param_val[i].get_name());
             port && stream_port_prefix_.contains(*port) && !stream_port_in_leaf_.contains(*port)) {
-          const auto                                      prefix = *port + ".";
+          const auto prefix = *port + ".";
           std::vector<std::pair<std::string, Lnast_node>> fields;
           for (const auto& leaf : stream_port_in_leaf_) {
             if (leaf.starts_with(prefix)) {
@@ -9416,9 +9142,7 @@ bool uPass_runner::try_inline_func_call() {
   for (const auto& [g, gb] : gbinds) {
     if (!gb.func_name.empty()) {
       const auto gname = upass::Lnast_manager::make_inlined_name(tag, g);
-      saved_func_bindings.emplace_back(
-          gname,
-          func_param_bindings_.count(gname) != 0u ? std::optional<std::string>(func_param_bindings_[gname]) : std::nullopt);
+      saved_func_bindings.emplace_back(gname, func_param_bindings_.count(gname) != 0u ? std::optional<std::string>(func_param_bindings_[gname]) : std::nullopt);
       func_param_bindings_[gname] = frame_portable_func_name(gb.func_name, callee->get_top_module_name());
       if (const auto target = lookup_callee(gb.func_name)) {
         symbol_table_.set(gname, *Dlop::from_string(target->get_top_module_name()));
@@ -9449,9 +9173,7 @@ bool uPass_runner::try_inline_func_call() {
       // Frame-tagged key, like func_param_bindings_: a nested frame's own `T`
       // is tagged differently and never reads this frame's bind.
       const auto gname = upass::Lnast_manager::make_inlined_name(tag, g);
-      saved_cast_binds.emplace_back(
-          gname,
-          generic_cast_binds_.count(gname) != 0u ? std::optional<std::string>(generic_cast_binds_[gname]) : std::nullopt);
+      saved_cast_binds.emplace_back(gname, generic_cast_binds_.count(gname) != 0u ? std::optional<std::string>(generic_cast_binds_[gname]) : std::nullopt);
       generic_cast_binds_[gname] = cast_token;
     }
   }
@@ -9536,7 +9258,7 @@ bool uPass_runner::try_inline_func_call() {
       d.resize(p);
     }
     const bool is_tmp = Lnast::is_tmp(d);
-    inline_level      = (!is_tmp && !d.empty()) ? d : ("u_" + callee_name + "_" + std::to_string(tag_n));
+    inline_level = (!is_tmp && !d.empty()) ? d : ("u_" + callee_name + "_" + std::to_string(tag_n));
   }
 
   // Body: walk the callee stmts in place (names rewritten by the frame tag)
@@ -9547,16 +9269,15 @@ bool uPass_runner::try_inline_func_call() {
   flush_deferred_emits();  // flush caller-tree parked writes before entering
   if (synth_framed) {
     // The call-site policy (empty when only the callee's module scope applies).
-    emit_inline_attr(std::format("%__synth_push_{}", salt),
-                     "__synth_scope",
+    emit_inline_attr(std::format("%__synth_push_{}", salt), "__synth_scope",
                      call_synth.empty() ? std::string("'") + livehd::synth_attr::encode({}) + "'" : call_synth);
   }
   // Call-site id, re-minted into the root locator (the calling
   // tree may itself be a callee in nested inlining), anchors every node
   // spliced from this body via combine(callee_def, call_site) in carry_srcid.
   {
-    const auto& call_ln      = lm->get_lnast();
-    auto        call_site_id = call_ln->get_srcid(call_nid);
+    const auto& call_ln = lm->get_lnast();
+    auto call_site_id = call_ln->get_srcid(call_nid);
     if (call_site_id != hhds::SourceId_invalid && call_ln.get() != root_lnast_.get()) {
       call_site_id = root_lnast_->source_locator().import_from(call_ln->source_locator(), call_site_id);
     }
@@ -9592,7 +9313,7 @@ bool uPass_runner::try_inline_func_call() {
         return;  // scalar port — no field store/get to rewrite
       }
       const auto tagged = upass::Lnast_manager::make_inlined_name(tag, raw_name);
-      auto&      leaves = is_input ? stream_port_in_leaf_ : stream_port_out_leaf_;
+      auto& leaves = is_input ? stream_port_in_leaf_ : stream_port_out_leaf_;
       if (leaves.insert(tagged).second) {
         frame_port_leaves.push_back(tagged);
       }
@@ -9615,10 +9336,9 @@ bool uPass_runner::try_inline_func_call() {
   // one (`mut t:unsigned(bits=x.[bits])` sized by each call's actual):
   // specialize a private body so one call cannot freeze the shared template's
   // type/array bounds.
-  const auto inline_source
-      = gbinds.empty() && !has_in_place_type_folds(*callee)
-            ? callee
-            : clone_template_specialized(callee, std::string(callee->get_top_module_name()), inject, {}, {}, out_inject, gbinds);
+  const auto inline_source = gbinds.empty() && !has_in_place_type_folds(*callee)
+                                 ? callee
+                                 : clone_template_specialized(callee, std::string(callee->get_top_module_name()), inject, {}, {}, out_inject, gbinds);
   // The private comb body bypasses SSA, which normally indexes port
   // declarations. Keep the folded scalar bounds available for dotted reads.
   if (inline_source != callee) {
@@ -9631,12 +9351,12 @@ bool uPass_runner::try_inline_func_call() {
     }
     const auto specialize_bounds = [](auto& ports, const auto& specs) {
       for (std::size_t i = 0; i < ports.size() && i < specs.size(); ++i) {
-        auto&       port = ports[i];
+        auto& port = ports[i];
         const auto& spec = specs[i];
         if (!port.has_deferred_bound() || !spec.max || !spec.min || port.array_size > 0) {
           continue;
         }
-        port.bits      = upass::range_bits(*spec.max, *spec.min);
+        port.bits = upass::range_bits(*spec.max, *spec.min);
         port.is_signed = spec.min->is_negative();
         port.bound_max_text.clear();
         port.bound_min_text.clear();
@@ -9683,7 +9403,7 @@ bool uPass_runner::try_inline_func_call() {
           continue;
         }
         if (!default_stores.empty() && lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_store) {
-          const auto                 sc = lm->save_cursor();
+          const auto sc = lm->save_cursor();
           std::optional<std::size_t> dflt;
           if (lm->move_to_child() && Lnast_ntype::is_ref(lm->get_raw_ntype())) {
             if (auto it = default_stores.find(lm->current_raw_text()); it != default_stores.end()) {
@@ -9698,9 +9418,8 @@ bool uPass_runner::try_inline_func_call() {
             }
             process_lnast();
             const auto& pname = io.inputs[*dflt].name;
-            emit_inline_binding(
-                upass::Lnast_manager::make_inlined_name(tag, pname),
-                Lnast_node::create_ref(upass::Lnast_manager::make_inlined_name(tag, Lnast_io_entry::default_value_name(pname))));
+            emit_inline_binding(upass::Lnast_manager::make_inlined_name(tag, pname),
+                                Lnast_node::create_ref(upass::Lnast_manager::make_inlined_name(tag, Lnast_io_entry::default_value_name(pname))));
             continue;
           }
         }
@@ -9764,9 +9483,9 @@ bool uPass_runner::try_inline_func_call() {
   // yields the raw bits 0b1110 = 14, which as s4 must read back as -2.
   // A generic-width output's signed width comes from its folded bound.
   auto output_ref = [&](std::size_t oi) -> Lnast_node {
-    const auto& o         = io.outputs[oi];
-    const auto& sp        = out_inject[oi];
-    int         sign_bits = o.is_signed ? o.bits : 0;
+    const auto& o = io.outputs[oi];
+    const auto& sp = out_inject[oi];
+    int sign_bits = o.is_signed ? o.bits : 0;
     if (sp.inject && sp.max && sp.min && sp.min->is_negative()) {
       sign_bits = static_cast<int>(std::max(sp.max->get_signed_bits(), sp.min->get_signed_bits()));
     }
@@ -9786,13 +9505,13 @@ bool uPass_runner::try_inline_func_call() {
   //   - one TUPLE output         → dst = (sub=val, …)    (name dropped; dst IS the tuple)
   //   - N logical outputs        → dst = (lname=…, …)    (splat, picked by destructure)
   // (2f-arg_naming_tuple: the symmetric of the call-arg tuple regroup.)
-  std::vector<std::string>                                                          logical_order;
+  std::vector<std::string> logical_order;
   absl::flat_hash_map<std::string, std::vector<std::pair<std::string, Lnast_node>>> logical;
   for (std::size_t oi = 0; oi < io.outputs.size(); ++oi) {
-    const auto& o     = io.outputs[oi];
-    const auto  dp    = o.name.find('.');
+    const auto& o = io.outputs[oi];
+    const auto dp = o.name.find('.');
     std::string lname = dp == std::string::npos ? o.name : o.name.substr(0, dp);
-    std::string sub   = dp == std::string::npos ? std::string{} : o.name.substr(dp + 1);
+    std::string sub = dp == std::string::npos ? std::string{} : o.name.substr(dp + 1);
     if (!logical.contains(lname)) {
       logical_order.push_back(lname);
     }
@@ -9801,7 +9520,7 @@ bool uPass_runner::try_inline_func_call() {
   bool named_result = false;
   if (logical_order.size() == 1) {
     absl::flat_hash_set<std::string> consumed_fields;
-    bool                             whole_result_used = false;
+    bool whole_result_used = false;
     named_result = collect_return_consumption(saved, dst_name, consumed_fields, whole_result_used, nullptr, logical_order.front());
   }
   if (logical_order.empty()) {
@@ -9816,7 +9535,7 @@ bool uPass_runner::try_inline_func_call() {
   } else {
     // Multiple logical outputs form a named bundle, available both to a
     // whole-result binding and to a destructuring field pick.
-    std::vector<std::pair<std::string, Lnast_node>>  fields;
+    std::vector<std::pair<std::string, Lnast_node>> fields;
     std::vector<std::pair<std::string, std::string>> output_slot_refs;  // recorded AFTER emit
     fields.reserve(logical_order.size());
     for (const auto& lname : logical_order) {
@@ -9927,14 +9646,14 @@ void uPass_runner::note_stream_ssa_definition() {
   }
   auto [current_it, first] = stream_ssa_current_.try_emplace(source, source);
   Stream_ssa_def def;
-  def.source   = source;
+  def.source = source;
   def.previous = current_it->second;
   if (first) {
     def.output = source;
     stream_ssa_count_.try_emplace(source, 0);
   } else {
-    int next           = ++stream_ssa_count_[source];
-    def.output         = std::format("{}___ssa_{}", source, next);
+    int next = ++stream_ssa_count_[source];
+    def.output = std::format("{}___ssa_{}", source, next);
     current_it->second = def.output;
   }
   stream_ssa_defs_.emplace(node_id, std::move(def));
@@ -9979,8 +9698,7 @@ bool uPass_runner::try_stream_tuple_port_copy_store() {
     return false;
   }
   const std::string dst(lm->current_text());
-  if (Lnast::is_tmp(dst) || stream_port_prefix_.contains(dst) || !lm->move_to_sibling()
-      || !Lnast_ntype::is_ref(lm->get_raw_ntype())) {
+  if (Lnast::is_tmp(dst) || stream_port_prefix_.contains(dst) || !lm->move_to_sibling() || !Lnast_ntype::is_ref(lm->get_raw_ntype())) {
     lm->restore_cursor(saved);
     return false;
   }
@@ -9989,7 +9707,7 @@ bool uPass_runner::try_stream_tuple_port_copy_store() {
   if (!source || !stream_port_prefix_.contains(*source) || stream_port_in_leaf_.contains(*source)) {
     return false;
   }
-  const auto                                      prefix = *source + ".";
+  const auto prefix = *source + ".";
   std::vector<std::pair<std::string, Lnast_node>> fields;
   for (const auto& leaf : stream_port_in_leaf_) {
     if (leaf.starts_with(prefix)) {
@@ -10054,7 +9772,7 @@ std::optional<std::vector<std::string>> uPass_runner::runtime_tuple_prior_fields
   }
   const auto saved = lm->save_cursor();
   lm->move_to_child();
-  const bool        is_ref = Lnast_ntype::is_ref(lm->get_raw_ntype());
+  const bool is_ref = Lnast_ntype::is_ref(lm->get_raw_ntype());
   const std::string lhs(lm->current_text());
   lm->restore_cursor(saved);
   const auto b = is_ref ? symbol_table_.get_bundle(lhs) : nullptr;
@@ -10097,7 +9815,7 @@ void uPass_runner::split_runtime_tuple_store(const std::optional<std::vector<std
   }
   const auto saved = lm->save_cursor();
   lm->move_to_child();
-  const bool        is_ref = Lnast_ntype::is_ref(lm->get_raw_ntype());
+  const bool is_ref = Lnast_ntype::is_ref(lm->get_raw_ntype());
   const std::string lhs(lm->current_text());
   lm->restore_cursor(saved);
   if (!is_ref || lhs.find('.') != std::string::npos) {
@@ -10116,12 +9834,11 @@ void uPass_runner::split_runtime_tuple_store(const std::optional<std::vector<std
     slots = it->second;
   }
   std::map<std::string, Lnast_node> consts;
-  std::string                       unsplit;  // a field that gets no leaf
+  std::string unsplit;  // a field that gets no leaf
   // A tuple by SHAPE: a one-field `(a=1)` is one too (is_scalar() says
   // otherwise for any single-entry bundle).
-  if (const auto b = symbol_table_.get_bundle(lhs); b && (b->has_named_top() || b->unnamed_top_count() > 1)
-                                                    && b->get_attr("__array_size").is_invalid()
-                                                    && b->get_attr("__elem_max").is_invalid()) {
+  if (const auto b = symbol_table_.get_bundle(lhs);
+      b && (b->has_named_top() || b->unnamed_top_count() > 1) && b->get_attr("__array_size").is_invalid() && b->get_attr("__elem_max").is_invalid()) {
     for (const auto& [key, e] : b->non_attr_entries()) {
       if (slots.contains(key)) {
         continue;
@@ -10156,15 +9873,14 @@ void uPass_runner::split_runtime_tuple_store(const std::optional<std::vector<std
     if (!missing.empty()) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::error,
-          .code     = "tuple-cond-write-unsplit",
+          .code = "tuple-cond-write-unsplit",
           .category = "unsupported",
-          .pass     = "upass",
-          .message  = std::format("conditional write of tuple `{}`: field `{}` cannot be merged across the `if` (a "
-                                  "compile-time POSITIONAL field, or a field that is not a scalar)",
-                                 base,
-                                 missing),
-          .span     = lm->current_span(),
-          .hint     = std::format("name the fields (`mut {} = (a=…, b=…)`) or declare the tuple's type", base),
+          .pass = "upass",
+          .message = std::format("conditional write of tuple `{}`: field `{}` cannot be merged across the `if` (a "
+                                 "compile-time POSITIONAL field, or a field that is not a scalar)",
+                                 base, missing),
+          .span = lm->current_span(),
+          .hint = std::format("name the fields (`mut {} = (a=…, b=…)`) or declare the tuple's type", base),
       });
       return;
     }
@@ -10222,8 +9938,8 @@ bool uPass_runner::try_stream_tuple_port_store() {
   }
 
   std::string path = std::move(*base);
-  Lnast_node  value;
-  bool        have_value = false;
+  Lnast_node value;
+  bool have_value = false;
   while (lm->move_to_sibling()) {
     if (lm->is_last_child()) {
       if (Lnast_ntype::is_ref(lm->get_raw_ntype())) {
@@ -10291,21 +10007,21 @@ bool uPass_runner::try_split_leaf_field_store() {
     return false;
   }
   const std::string var(lm->current_text());
-  const auto        base = std::string_view(var).substr(0, var.find("___ssa_"));
+  const auto base = std::string_view(var).substr(0, var.find("___ssa_"));
   if (!split_tuple_leaves_.contains(base)) {
     lm->restore_cursor(saved);
     return false;
   }
   std::string path;
-  Lnast_node  value;
-  bool        have_value = false;
+  Lnast_node value;
+  bool have_value = false;
   while (lm->move_to_sibling()) {
     if (lm->is_last_child()) {
       if (Lnast_ntype::is_ref(lm->get_raw_ntype())) {
-        value      = Lnast_node::create_ref(lm->current_text());
+        value = Lnast_node::create_ref(lm->current_text());
         have_value = true;
       } else if (Lnast_ntype::is_const(lm->get_raw_ntype())) {
-        value      = Lnast_node::create_const(lm->current_text());
+        value = Lnast_node::create_const(lm->current_text());
         have_value = true;
       }
       break;
@@ -10332,8 +10048,8 @@ bool uPass_runner::try_split_leaf_field_store() {
   if (!have_value || path.empty()) {
     return false;
   }
-  const auto leaf   = absl::StrCat(base, ".", path);
-  const auto slots  = symbol_table_.tuple_slot_ref.find(var);
+  const auto leaf = absl::StrCat(base, ".", path);
+  const auto slots = symbol_table_.tuple_slot_ref.find(var);
   const bool routed = slots != symbol_table_.tuple_slot_ref.end() && slots->second.contains(path) && slots->second.at(path) == leaf;
   if (!routed && !split_tuple_leaves_.at(base).contains(path)) {
     return false;  // a field the split gave no leaf (a positional comptime entry)
@@ -10390,8 +10106,8 @@ bool uPass_runner::try_resolve_tuple_get() {
   // handled for the single-segment dynamic-index (Hotmux) case below.
   std::string key;      // dotted comptime path
   std::string idx_ref;  // runtime index name (single-segment dynamic only)
-  size_t      n_seg        = 0;
-  bool        all_comptime = true;
+  size_t n_seg = 0;
+  bool all_comptime = true;
   do {
     ++n_seg;
     if (Lnast_ntype::is_const(lm->get_raw_ntype())) {
@@ -10405,7 +10121,7 @@ bool uPass_runner::try_resolve_tuple_get() {
       if (auto fv = try_fold_ref(lm->current_text()); fv && fv->is_integer() && !fv->has_unknowns()) {
         absl::StrAppend(&key, key.empty() ? "" : ".", fv->to_field());  // decimal at any width
       } else {
-        idx_ref      = std::string(lm->current_text());  // genuinely runtime — candidate for a dynamic mux
+        idx_ref = std::string(lm->current_text());  // genuinely runtime — candidate for a dynamic mux
         all_comptime = false;
       }
     } else {
@@ -10463,7 +10179,7 @@ bool uPass_runner::try_resolve_tuple_get() {
   // port names give the complete shape even for signed or unbounded fields
   // and after constprop has consumed a field's pending type facts.
   if (const auto ports = symbol_table_.sub_output_names.find(src); ports != symbol_table_.sub_output_names.end()) {
-    const std::string        prefix = key + ".";
+    const std::string prefix = key + ".";
     std::vector<std::string> leaves;
     for (const auto& candidate : ports->second) {
       if (candidate.starts_with(prefix)) {
@@ -10497,7 +10213,7 @@ bool uPass_runner::try_resolve_tuple_get() {
   // `p.x`, `p.y`): rebuild it as a tuple of those leaves, so a whole copy
   // or a later field read of dst resolves like any tuple value.
   if (const auto slots = symbol_table_.tuple_slot_ref.find(src); slots != symbol_table_.tuple_slot_ref.end()) {
-    const std::string                                prefix = key + ".";
+    const std::string prefix = key + ".";
     std::vector<std::pair<std::string, std::string>> leaves;  // (path below key, ref)
     for (const auto& [slot, ref] : slots->second) {
       if (slot.starts_with(prefix)) {
@@ -10515,9 +10231,9 @@ bool uPass_runner::try_resolve_tuple_get() {
 // Build `dst` from (dotted path, ref) leaves: one tuple level per path
 // segment (a nested level is a tuple temp of its own).
 void uPass_runner::emit_nested_tuple(const std::string& dst, const std::vector<std::pair<std::string, std::string>>& leaves) {
-  std::vector<std::string>                                                           order;
+  std::vector<std::string> order;
   absl::flat_hash_map<std::string, std::vector<std::pair<std::string, std::string>>> groups;
-  std::vector<std::pair<std::string, Lnast_node>>                                    fields;
+  std::vector<std::pair<std::string, Lnast_node>> fields;
   for (const auto& [path, ref] : leaves) {
     const auto dot = path.find('.');
     if (dot == std::string::npos) {
@@ -10539,7 +10255,7 @@ void uPass_runner::emit_nested_tuple(const std::string& dst, const std::vector<s
 }
 
 bool uPass_runner::try_lower_dynamic_tuple_index(const std::string& dst, const std::string& src, const std::string& idx_ref) {
-  using N    = Lnast_ntype;
+  using N = Lnast_ntype;
   // The source must be a comptime fixed-size tuple of scalar elements at
   // contiguous positional slots 0..n-1. Each element resolves to either a
   // runtime-wire ref (tuple_slot_ref) or a comptime constant (bundle trivial);
@@ -10548,8 +10264,8 @@ bool uPass_runner::try_lower_dynamic_tuple_index(const std::string& dst, const s
   if (!shape || shape->size() < 2) {
     return false;
   }
-  const size_t            n      = shape->size();
-  const auto              bundle = symbol_table_.get_bundle(src);
+  const size_t n = shape->size();
+  const auto bundle = symbol_table_.get_bundle(src);
   std::vector<Lnast_node> elems;
   elems.reserve(n);
   bool any_runtime = false;
@@ -10598,13 +10314,13 @@ bool uPass_runner::try_lower_dynamic_tuple_index(const std::string& dst, const s
     // present for every valid array — int and bool are the only legal element
     // types); its absence is what tells a plain tuple value from a Memory/ROM.
     const bool is_array_typed = bundle && !bundle->get_attr("__elem_max").is_invalid();
-    const auto facts          = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), src);
+    const auto facts = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), src);
     // A frontend-created `%tmp = tuple_add(...)` has no declaration facts but
     // is itself the plain tuple value; all-constant SROA reads commonly take
     // this shape. Named values still require an explicit non-reg mode so a
     // registered/typed array cannot be mistaken for a constant ROM tuple.
-    const bool muxable_mode   = (!facts && std::string_view(src).starts_with("%"))
-                              || (facts && (facts->mode == upass::Mode::const_kind || facts->mode == upass::Mode::mut_kind));
+    const bool muxable_mode
+        = (!facts && std::string_view(src).starts_with("%")) || (facts && (facts->mode == upass::Mode::const_kind || facts->mode == upass::Mode::mut_kind));
     if (is_array_typed || !muxable_mode) {
       return false;
     }
@@ -10618,7 +10334,7 @@ bool uPass_runner::try_lower_dynamic_tuple_index(const std::string& dst, const s
   // Emit `cmp_k = (idx == k)` for k in 0..n-2, then a unique_if whose arms bind
   // `dst` to each element with the last element as the mandatory else — the
   // exact match-chain shape tolg lowers to a single per-variable Hotmux.
-  const uint32_t           seq = ++inline_seq_;
+  const uint32_t seq = ++inline_seq_;
   std::vector<std::string> conds;
   conds.reserve(n - 1);
   for (size_t k = 0; k + 1 < n; ++k) {
@@ -10662,14 +10378,14 @@ std::string uPass_runner::generic_cast_token(const Generic_bind& gb) {
     return {};
   }
   const bool is_signed = !(gb.min && !gb.min->is_negative());
-  int        bits      = 0;
+  int bits = 0;
   if (gb.max && gb.max->is_integer()) {
     if (!is_signed) {
       bits = static_cast<int>(gb.max->get_payload_bits());
     } else {
       const int mb = static_cast<int>(gb.max->get_signed_bits());
       const int nb = (gb.min && gb.min->is_integer()) ? static_cast<int>(gb.min->get_signed_bits()) : mb;
-      bits         = std::max(mb, nb);
+      bits = std::max(mb, nb);
     }
   }
   if (bits <= 0) {
@@ -10683,10 +10399,9 @@ std::string uPass_runner::generic_cast_token(const Generic_bind& gb) {
 // ── pipe/mod/fluid template specialization ──────────────────────────
 
 void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_nid, const std::shared_ptr<Lnast>& dst,
-                                     const Lnast_nid&                                      dst_parent,
-                                     const absl::flat_hash_map<std::string, Generic_bind>* type_subst) const {
+                                     const Lnast_nid& dst_parent, const absl::flat_hash_map<std::string, Generic_bind>* type_subst) const {
   const auto type = src->get_type(src_nid);
-  Lnast_nid  newn;
+  Lnast_nid newn;
   // A bare generic actual still participates in name-based argument binding
   // after specialization. Keep a named local for it, so both punning and the
   // positional fallback see the same argument as they would before cloning.
@@ -10694,17 +10409,16 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
     const auto result = src->get_first_child(src_nid);
     const auto callee = result.is_invalid() ? result : src->get_sibling_next(result);
     absl::flat_hash_map<std::string, std::string> locals;
-    for (auto arg = callee.is_invalid() ? callee : src->get_sibling_next(callee); !arg.is_invalid();
-         arg = src->get_sibling_next(arg)) {
+    for (auto arg = callee.is_invalid() ? callee : src->get_sibling_next(callee); !arg.is_invalid(); arg = src->get_sibling_next(arg)) {
       if (!Lnast_ntype::is_ref(src->get_type(arg))) {
         continue;
       }
       const auto name = src->get_name(arg);
-      const auto it   = type_subst->find(name);
+      const auto it = type_subst->find(name);
       if (it == type_subst->end() || it->second.const_text.empty() || locals.contains(name)) {
         continue;
       }
-      const auto st    = dst->add_child(dst_parent, Lnast_ntype::create_store());
+      const auto st = dst->add_child(dst_parent, Lnast_ntype::create_store());
       const auto local = absl::StrCat("__generic_actual_", st.get_class_index().value);
       dst->add_child(st, Lnast_node::create_ref(local));
       dst->add_child(st, Lnast_node::create_const(it->second.const_text));
@@ -10729,8 +10443,8 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
   // qualified name. A tuple_get spells that same read with two operands.
   if (type_subst != nullptr && Lnast_ntype::is_tuple_get(type)) {
     const auto result = src->get_first_child(src_nid);
-    const auto base   = result.is_invalid() ? result : src->get_sibling_next(result);
-    const auto field  = base.is_invalid() ? base : src->get_sibling_next(base);
+    const auto base = result.is_invalid() ? result : src->get_sibling_next(result);
+    const auto field = base.is_invalid() ? base : src->get_sibling_next(base);
     if (!field.is_invalid() && Lnast_ntype::is_ref(src->get_type(base)) && Lnast_ntype::is_const(src->get_type(field))
         && src->get_sibling_next(field).is_invalid()) {
       const auto it = type_subst->find(absl::StrCat(src->get_name(base), ".", src->get_name(field)));
@@ -10749,15 +10463,15 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
   // reads that constant's declared type (Generic_bind::decl_typed): the literal
   // the base `ref N` becomes below would report its value width instead.
   if (type_subst != nullptr && Lnast_ntype::is_attr_get(type)) {
-    const auto res  = src->get_first_child(src_nid);
+    const auto res = src->get_first_child(src_nid);
     const auto base = res.is_invalid() ? res : src->get_sibling_next(res);
     const auto attr = base.is_invalid() ? base : src->get_sibling_next(base);
-    const auto it   = attr.is_invalid() || !Lnast_ntype::is_ref(src->get_type(base)) || !Lnast_ntype::is_const(src->get_type(attr))
-                          ? type_subst->end()
-                          : type_subst->find(std::string(src->get_name(base)));
+    const auto it = attr.is_invalid() || !Lnast_ntype::is_ref(src->get_type(base)) || !Lnast_ntype::is_const(src->get_type(attr))
+                        ? type_subst->end()
+                        : type_subst->find(std::string(src->get_name(base)));
     if (it != type_subst->end() && it->second.decl_typed && src->get_sibling_next(attr).is_invalid()) {
-      const auto&         gb = it->second;
-      const auto          an = src->get_name(attr);
+      const auto& gb = it->second;
+      const auto an = src->get_name(attr);
       std::optional<Dlop> v;
       if (an == "max") {
         v = gb.decl_max;
@@ -10837,8 +10551,7 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
         // its text: it needs the type's spelling, never a type node (a
         // `prim_type_int` there has none, so a scalar `T=U8` reached the
         // nested lambda unbound and its ports untyped, CL2 g).
-        if (const auto ap = src->get_parent(src_nid); !ap.is_invalid() && Lnast_ntype::is_store(src->get_type(ap))
-                                                      && src->get_first_child(ap) != src_nid
+        if (const auto ap = src->get_parent(src_nid); !ap.is_invalid() && Lnast_ntype::is_store(src->get_type(ap)) && src->get_first_child(ap) != src_nid
                                                       && src->get_name(src->get_first_child(ap)) == call_generic_arg_marker) {
           if (const auto token = generic_cast_token(gb); !token.empty()) {
             dst->add_child(dst_parent, Lnast_node::create_ref(token));
@@ -10903,7 +10616,7 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
     bool first = true;
     for (auto c : src->children(src_nid)) {
       const bool is_dim = !first;
-      first             = false;
+      first = false;
       if (is_dim && (Lnast_ntype::is_ref(src->get_type(c)) || Lnast_ntype::is_const(src->get_type(c)))) {
         // The dim rides as `ref N` or as `const '[N]'` (prp2lnast keeps the
         // written text); a digit string is already folded.
@@ -10938,13 +10651,11 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
             // bake_decl_pre_step folds it. A caller-scope temp of the same name
             // is unrelated either way.
             auto owner = src->get_parent(src_nid);
-            while (!owner.is_invalid() && !Lnast_ntype::is_io(src->get_type(owner))
-                   && !Lnast_ntype::is_stmts(src->get_type(owner))) {
+            while (!owner.is_invalid() && !Lnast_ntype::is_io(src->get_type(owner)) && !Lnast_ntype::is_stmts(src->get_type(owner))) {
               owner = src->get_parent(owner);
             }
             if (type_subst != nullptr && !owner.is_invalid() && Lnast_ntype::is_io(src->get_type(owner))) {
-              if (auto fv = fold_template_bound(src, txt, *type_subst, 0, nullptr);
-                  fv && fv->is_just_i64() && fv->to_just_i64() > 0) {
+              if (auto fv = fold_template_bound(src, txt, *type_subst, 0, nullptr); fv && fv->is_just_i64() && fv->to_just_i64() > 0) {
                 dst->add_child(newn, Lnast_node::create_const("[" + std::to_string(fv->to_just_i64()) + "]"));
                 continue;
               }
@@ -10978,8 +10689,7 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
 // `.[bits]`/`.[max]`/`.[min]` read of a bound type generic (`T.[bits]`) or of
 // an input's declared type (`a.[bits]`).
 std::optional<Dlop> uPass_runner::fold_template_bound(const std::shared_ptr<Lnast>& tmpl, std::string_view text,
-                                                      const absl::flat_hash_map<std::string, Generic_bind>& binds, int depth,
-                                                      std::string* unbound) const {
+                                                      const absl::flat_hash_map<std::string, Generic_bind>& binds, int depth, std::string* unbound) const {
   if (text.empty() || text == "nil" || depth > 64) {
     return std::nullopt;
   }
@@ -11053,7 +10763,7 @@ std::optional<Dlop> uPass_runner::fold_template_bound(const std::shared_ptr<Lnas
       if (!Lnast::is_tmp(text)) {
         writers = 0;
         for (auto n : tmpl->depth_preorder(top)) {
-          using N      = Lnast_ntype;
+          using N = Lnast_ntype;
           const auto t = tmpl->get_type(n);
           if (N::is_stmts(t) || !N::is_stmts(tmpl->get_type(tmpl->get_parent(n)))) {
             continue;  // only statements write
@@ -11067,12 +10777,10 @@ std::optional<Dlop> uPass_runner::fold_template_bound(const std::shared_ptr<Lnas
             }
             continue;
           }
-          if (N::is_declare(t) || N::is_attr_set(t) || N::is_type_spec(t) || N::is_if_like(t) || N::is_while(t)
-              || N::is_cassert(t)) {
+          if (N::is_declare(t) || N::is_attr_set(t) || N::is_type_spec(t) || N::is_if_like(t) || N::is_while(t) || N::is_cassert(t)) {
             continue;  // no destination
           }
-          if (const auto dst = tmpl->get_first_child(n);
-              !dst.is_invalid() && N::is_ref(tmpl->get_type(dst)) && tmpl->get_name(dst) == text) {
+          if (const auto dst = tmpl->get_first_child(n); !dst.is_invalid() && N::is_ref(tmpl->get_type(dst)) && tmpl->get_name(dst) == text) {
             ++writers;
           }
         }
@@ -11086,7 +10794,7 @@ std::optional<Dlop> uPass_runner::fold_template_bound(const std::shared_ptr<Lnas
           continue;
         }
         const auto t = tmpl->get_type(stmt);
-        using N      = Lnast_ntype;
+        using N = Lnast_ntype;
         if (N::is_declare(t) || N::is_attr_set(t) || N::is_type_spec(t)) {
           continue;  // a captured `comptime const`'s declaration; its value is the store
         }
@@ -11195,7 +10903,7 @@ std::optional<Dlop> uPass_runner::fold_template_bound(const std::shared_ptr<Lnas
             return std::nullopt;
           }
           const auto& [mx, mn] = *env;
-          const auto an        = tmpl->get_name(attr);
+          const auto an = tmpl->get_name(attr);
           if (an == "max") {
             return mx;
           }
@@ -11210,7 +10918,7 @@ std::optional<Dlop> uPass_runner::fold_template_bound(const std::shared_ptr<Lnas
         if (N::is_func_call(t)) {
           // `std.clog2(N)`, the one call a comptime width may use (docs 13-stdlib).
           const auto callee = tmpl->get_sibling_next(dst);
-          const auto arg    = callee.is_invalid() ? callee : tmpl->get_sibling_next(callee);
+          const auto arg = callee.is_invalid() ? callee : tmpl->get_sibling_next(callee);
           if (arg.is_invalid() || !tmpl->get_sibling_next(arg).is_invalid() || !N::is_ref(tmpl->get_type(callee))
               || tmpl->get_name(callee) != upass::std_clog2_callee || N::is_store(tmpl->get_type(arg))) {
             return std::nullopt;
@@ -11290,8 +10998,7 @@ std::optional<Dlop> uPass_runner::fold_template_bound(const std::shared_ptr<Lnas
 }
 
 std::optional<Dlop> uPass_runner::eval_template_bound_comptime(const std::shared_ptr<Lnast>& tmpl, std::string_view text,
-                                                               const absl::flat_hash_map<std::string, Generic_bind>& binds,
-                                                               std::string* unbound) const {
+                                                               const absl::flat_hash_map<std::string, Generic_bind>& binds, std::string* unbound) const {
   static thread_local int eval_depth = 0;
   if (!tmpl || text.empty() || registry_ == nullptr || eval_depth >= 8) {
     return std::nullopt;
@@ -11394,7 +11101,7 @@ std::optional<Dlop> uPass_runner::eval_template_bound_comptime(const std::shared
 
   // Backward dependency slice over `stmts[0..end_idx]` so unrelated runtime
   // module statements (registers, mod calls, outputs) are never evaluated.
-  std::vector<bool>                keep(end_idx + 1, false);
+  std::vector<bool> keep(end_idx + 1, false);
   absl::flat_hash_set<std::string> needed;
   needed.emplace(text);
   for (size_t i = end_idx + 1; i-- > 0;) {
@@ -11436,13 +11143,13 @@ std::optional<Dlop> uPass_runner::eval_template_bound_comptime(const std::shared
   }
   auto scratch = std::make_shared<Lnast>(unit + ".__bound_eval");
   scratch->set_lambda_kind("comb");
-  auto        sroot = scratch->set_root(N::create_top());
-  auto        sio   = scratch->add_child(sroot, N::create_io());
-  auto        sin   = scratch->add_child(sio, N::create_tuple_add());
+  auto sroot = scratch->set_root(N::create_top());
+  auto sio = scratch->add_child(sroot, N::create_io());
+  auto sin = scratch->add_child(sio, N::create_tuple_add());
   // Mirror concrete input port declarations so attribute queries like `a.[bits]`
   // work inside comptime helpers (while reading `a`'s runtime value still fails
   // to fold).
-  const auto& tio   = tmpl->io_meta();
+  const auto& tio = tmpl->io_meta();
   for (auto c : tmpl->children(tmpl->get_root())) {
     if (!N::is_io(tmpl->get_type(c))) {
       continue;
@@ -11485,15 +11192,15 @@ std::optional<Dlop> uPass_runner::eval_template_bound_comptime(const std::shared
   scratch->add_child(finish, Lnast_node::create_ref("__bound_out"));
   scratch->add_child(finish, Lnast_node::create_ref(text));
 
-  auto               scratch_lm = std::make_shared<upass::Lnast_manager>(scratch);
+  auto scratch_lm = std::make_shared<upass::Lnast_manager>(scratch);
   upass::Options_map opts{
       { "quiet",    "1"},
       {"inline", "true"},
       {"unroll", "true"},
       {   "dce", "mark"}
   };
-  auto&               sink = livehd::diag::sink();
-  const auto          mark = sink.mark();
+  auto& sink = livehd::diag::sink();
+  const auto mark = sink.mark();
   std::optional<Dlop> result;
   {
     // The trial is retracted below; rollback() alone cannot unprint a line
@@ -11507,8 +11214,8 @@ std::optional<Dlop> uPass_runner::eval_template_bound_comptime(const std::shared
       }
       sub->set_materialize(false);
       sub->run();
-      bool        has_error = false;
-      const auto& recs      = sink.records();
+      bool has_error = false;
+      const auto& recs = sink.records();
       for (size_t i = mark.records; i < recs.size(); ++i) {
         if (recs[i].severity == livehd::diag::Severity::error) {
           has_error = true;
@@ -11529,10 +11236,10 @@ std::optional<Dlop> uPass_runner::eval_template_bound_comptime(const std::shared
 }
 
 uPass_runner::Spec_port uPass_runner::deferred_port_type(const std::shared_ptr<Lnast>& tmpl, const Lnast_io_entry& e,
-                                                         const absl::flat_hash_map<std::string, Generic_bind>& binds,
-                                                         const std::string& callee_name, const livehd::diag::Span& span) {
+                                                         const absl::flat_hash_map<std::string, Generic_bind>& binds, const std::string& callee_name,
+                                                         const livehd::diag::Span& span) {
   Spec_port sp;
-  sp.inject       = true;
+  sp.inject = true;
   const auto side = [&](const std::string& text, std::string_view which) -> std::optional<Dlop> {
     if (text.empty() || text == "nil") {
       return std::nullopt;  // an unbounded side stays unbounded
@@ -11544,28 +11251,21 @@ uPass_runner::Spec_port uPass_runner::deferred_port_type(const std::shared_ptr<L
     if (!unbound.empty()) {
       // Same wording as resolve_generic_binds' explicit-list miss: nothing
       // bound, defaulted or inferred the generic this port's width needs.
-      fcall_arg_fail(span,
-                     "fcall-generic-arity",
-                     std::format("generic `{}` of `{}` is unbound and has no default (it sets the width of port `{}`)",
-                                 unbound,
-                                 callee_name,
-                                 e.name),
+      fcall_arg_fail(span, "fcall-generic-arity",
+                     std::format("generic `{}` of `{}` is unbound and has no default (it sets the width of port `{}`)", unbound, callee_name, e.name),
                      std::format("bind it in the `<…>` list or declare a default `<{}=…>`", unbound));
     }
     const std::string msg
-        = std::format("integer type bound `{}` of port `{}` of `{}` is not a compile-time value once its generics are bound",
-                      which,
-                      e.name,
-                      callee_name);
+        = std::format("integer type bound `{}` of port `{}` of `{}` is not a compile-time value once its generics are bound", which, e.name, callee_name);
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "type-bound-not-comptime",
+        .code = "type-bound-not-comptime",
         .category = "type",
-        .pass     = "upass.runner",
-        .message  = msg,
-        .span     = span,
-        .hint     = "a port bound may use literals, the lambda's own generic parameters, comptime records, `comptime const`s, "
-                    "and comptime-foldable expressions or `comb` calls over them",
+        .pass = "upass.runner",
+        .message = msg,
+        .span = span,
+        .hint = "a port bound may use literals, the lambda's own generic parameters, comptime records, `comptime const`s, "
+                "and comptime-foldable expressions or `comb` calls over them",
     });
     throw std::runtime_error(msg);
   };
@@ -11575,15 +11275,13 @@ uPass_runner::Spec_port uPass_runner::deferred_port_type(const std::shared_ptr<L
 }
 
 std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::shared_ptr<Lnast>& tmpl, const std::string& mangled,
-                                                                const std::vector<Spec_port>& inject,
-                                                                const std::vector<Spec_port>& vports, const std::string& vname,
-                                                                const std::vector<Spec_port>&                         out_inject,
+                                                                const std::vector<Spec_port>& inject, const std::vector<Spec_port>& vports,
+                                                                const std::string& vname, const std::vector<Spec_port>& out_inject,
                                                                 const absl::flat_hash_map<std::string, Generic_bind>& type_subst) {
   for (const auto& [generic, binding] : type_subst) {
     (void)generic;
     if (!binding.tuple_fields.empty()) {
-      detuple_registry_->named_types.insert_or_assign(std::string(detuple_file_name(mangled)) + "\n" + binding.type_name,
-                                                      binding.tuple_fields);
+      detuple_registry_->named_types.insert_or_assign(std::string(detuple_file_name(mangled)) + "\n" + binding.type_name, binding.tuple_fields);
     }
   }
   // A LAMBDA-valued generic (`apply<inc>`) is captured by its raw spelling
@@ -11596,7 +11294,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
   // runs before the clone is pushed as a source, so lookup_callee still
   // resolves in the caller's scope.
   absl::flat_hash_map<std::string, Generic_bind> portable_subst;
-  const auto*                                    subst_src = &type_subst;
+  const auto* subst_src = &type_subst;
   for (const auto& [generic, binding] : type_subst) {
     if (binding.func_name.empty()) {
       continue;
@@ -11610,14 +11308,14 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
     }
     if (subst_src != &portable_subst) {
       portable_subst = type_subst;
-      subst_src      = &portable_subst;
+      subst_src = &portable_subst;
     }
     portable_subst[generic].func_name = std::move(pinned);
   }
-  auto        clone    = std::make_shared<Lnast>(mangled);
-  const auto* subst    = subst_src->empty() ? nullptr : subst_src;
-  auto        src_root = tmpl->get_root();
-  auto        dst_root = clone->set_root(tmpl->get_type(src_root));  // top
+  auto clone = std::make_shared<Lnast>(mangled);
+  const auto* subst = subst_src->empty() ? nullptr : subst_src;
+  auto src_root = tmpl->get_root();
+  auto dst_root = clone->set_root(tmpl->get_type(src_root));  // top
   // Module anchor: the clone keeps pointing at the template's
   // definition (set_root bypasses copy_subtree_into's carry).
   if (const auto id = tmpl->get_srcid(src_root); id != hhds::SourceId_invalid) {
@@ -11648,8 +11346,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
       }
     }
   };
-  const bool has_records
-      = std::any_of(type_subst.begin(), type_subst.end(), [](const auto& bind) { return bool(bind.second.const_record); });
+  const bool has_records = std::any_of(type_subst.begin(), type_subst.end(), [](const auto& bind) { return bool(bind.second.const_record); });
   if (vname.empty()) {
     for (auto c : tmpl->children(src_root)) {
       if (has_records && Lnast_ntype::is_stmts(tmpl->get_type(c))) {
@@ -11672,7 +11369,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
     for (auto c : tmpl->children(src_root)) {
       const auto ct = tmpl->get_type(c);
       if (Lnast_ntype::is_io(ct) && !io_done) {
-        io_done     = true;
+        io_done = true;
         auto io_dst = clone->add_child(dst_root, ct);
         auto src_in = tmpl->get_first_child(c);
         if (src_in.is_invalid()) {
@@ -11693,10 +11390,10 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
           copy_subtree_into(tmpl, out, clone, io_dst, subst);  // output tuple (+ any further io children) verbatim
         }
       } else if (Lnast_ntype::is_stmts(ct) && !body_done) {
-        body_done     = true;
+        body_done = true;
         auto body_dst = clone->add_child(dst_root, ct);
         bind_records(body_dst);
-        auto recon    = clone->add_child(body_dst, Lnast_ntype::create_tuple_add());
+        auto recon = clone->add_child(body_dst, Lnast_ntype::create_tuple_add());
         clone->add_child(recon, Lnast_node::create_ref(vname));
         for (const auto& vp : vports) {
           if (vp.is_named) {
@@ -11720,7 +11417,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
   clone->set_verilog_origin(tmpl->is_verilog_origin());
   clone->set_skip_timecheck(tmpl->get_skip_timecheck());
   clone->set_skip_validcheck(tmpl->get_skip_validcheck());
-  clone->set_fluid(tmpl->is_fluid());  // 3f-fluid E: a specialized fluid template stays fluid
+  clone->set_fluid(tmpl->is_fluid());                       // 3f-fluid E: a specialized fluid template stays fluid
   clone->set_skip_fluidcheck(tmpl->get_skip_fluidcheck());  // 3f-fluid L: ... and raw
   // The body keeps the template's demoted SSA versions (`w__w1`, a template
   // restored from `ln:` is re-SSA'd before it is cloned): keep what they are
@@ -11758,9 +11455,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
         // An unsized integer port (`a:Unsigned` = (nil, 0), `a:Int` = (nil, nil))
         // takes the actual's bounds in place; a declared lower bound stays (an
         // `Unsigned` port keeps 0, so a signed actual still fails the range check).
-        const auto is_nil = [&](const Lnast_nid& n) {
-          return Lnast_ntype::is_const(clone->get_type(n)) && clone->get_name(n) == "nil";
-        };
+        const auto is_nil = [&](const Lnast_nid& n) { return Lnast_ntype::is_const(clone->get_type(n)) && clone->get_name(n) == "nil"; };
         if (!is_nil(mx) || !p.max) {
           return false;
         }
@@ -11825,7 +11520,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
             continue;
           }
           const auto elem = clone->get_first_child(type);
-          const auto dim  = elem.is_invalid() ? elem : clone->get_sibling_next(elem);
+          const auto dim = elem.is_invalid() ? elem : clone->get_sibling_next(elem);
           if (dim.is_invalid()) {
             clone->add_child(type, Lnast_node::create_const(std::format("[{}]", sp.array_size)));
           } else if (clone->get_name(dim) == "[]") {
@@ -11846,15 +11541,15 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
       // A port the substitution already typed (its `ref T` became the bound
       // type) takes no second type child.
       {
-        bool   typed = false;
-        size_t pos   = 0;
+        bool typed = false;
+        size_t pos = 0;
         for (auto c : clone->children(entry)) {
           if (pos++ < 2) {
             continue;  // name, default
           }
           const auto ct = clone->get_type(c);
-          typed = typed || Lnast_ntype::is_prim_type_int(ct) || Lnast_ntype::is_prim_type_bool(ct) || Lnast_ntype::is_ref(ct)
-                  || Lnast_ntype::is_tuple_add(ct) || Lnast_ntype::is_comp_type_array(ct);
+          typed = typed || Lnast_ntype::is_prim_type_int(ct) || Lnast_ntype::is_prim_type_bool(ct) || Lnast_ntype::is_ref(ct) || Lnast_ntype::is_tuple_add(ct)
+                  || Lnast_ntype::is_comp_type_array(ct);
         }
         if (typed) {
           continue;
@@ -11900,8 +11595,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
       if (dv.is_invalid() || !Lnast_ntype::is_const(clone->get_type(dv)) || clone->get_name(dv) != "__default") {
         continue;
       }
-      if (const auto v
-          = fold_template_bound(tmpl, Lnast_io_entry::default_value_name(clone->get_name(nm)), type_subst, 0, nullptr)) {
+      if (const auto v = fold_template_bound(tmpl, Lnast_io_entry::default_value_name(clone->get_name(nm)), type_subst, 0, nullptr)) {
         clone->set_name(dv, std::string(v->to_pyrope()));
       }
     }
@@ -11947,23 +11641,21 @@ void collect_body_vars(const Lnast& ln, const Lnast_nid& nid, bool parent_makes_
   if (Lnast_ntype::is_func_def(t)) {
     return;  // a nested lambda has its own scope
   }
-  const bool is_call    = Lnast_ntype::is_func_call(t);
-  const bool is_store   = Lnast_ntype::is_store(t);
+  const bool is_call = Lnast_ntype::is_func_call(t);
+  const bool is_store = Lnast_ntype::is_store(t);
   const bool is_declare = Lnast_ntype::is_declare(t);
-  const bool is_for     = Lnast_ntype::is_for(t);
+  const bool is_for = Lnast_ntype::is_for(t);
   // Child 0 of a defining statement names its target, not a read. Every
   // value-producing primitive op defines its child 0 too (`set_mask(x, x, r,
   // v)` WRITES x: the slang bit-write lowering updates a function-local vector
   // in place).
-  const bool value_op   = Lnast_ntype::is_primitive_op(t) && !Lnast_ntype::is_attr_set(t) && !is_store && !is_declare
-                        && !Lnast_ntype::is_stages(t) && !Lnast_ntype::is_timecheck(t) && !Lnast_ntype::is_ref(t)
-                        && !Lnast_ntype::is_const(t);
-  const bool defines = is_store || is_declare || is_call || is_for || Lnast_ntype::is_tuple_add(t) || Lnast_ntype::is_attr_set(t)
-                       || Lnast_ntype::is_tuple_get(t) || value_op;
+  const bool value_op = Lnast_ntype::is_primitive_op(t) && !Lnast_ntype::is_attr_set(t) && !is_store && !is_declare && !Lnast_ntype::is_stages(t)
+                        && !Lnast_ntype::is_timecheck(t) && !Lnast_ntype::is_ref(t) && !Lnast_ntype::is_const(t);
+  const bool defines
+      = is_store || is_declare || is_call || is_for || Lnast_ntype::is_tuple_add(t) || Lnast_ntype::is_attr_set(t) || Lnast_ntype::is_tuple_get(t) || value_op;
 
   const auto target = ln.get_first_child(nid);
-  const auto target_name
-      = (!target.is_invalid() && Lnast_ntype::is_ref(ln.get_type(target))) ? ln.get_name(target) : std::string_view{};
+  const auto target_name = (!target.is_invalid() && Lnast_ntype::is_ref(ln.get_type(target))) ? ln.get_name(target) : std::string_view{};
   if (!target_name.empty() && !prp_is_tmp_name(target_name)) {
     if (is_declare || is_for) {
       out.declared.emplace(target_name);
@@ -11973,7 +11665,7 @@ void collect_body_vars(const Lnast& ln, const Lnast_nid& nid, bool parent_makes_
   }
 
   const bool child_keys = makes_store_keys(ln, nid);
-  int        idx        = 0;
+  int idx = 0;
   for (auto c : ln.children(nid)) {
     const bool skip = (defines && idx == 0) || (is_call && idx == 1);  // target, callee
     if (!skip && Lnast_ntype::is_ref(ln.get_type(c))) {
@@ -12007,13 +11699,13 @@ void collect_body_vars(const Lnast& ln, const Lnast_nid& nid, bool parent_makes_
 // for the usual first one), never a walk of the definition per loop.
 absl::flat_hash_set<std::string> written_before(const Lnast& ln, const Loop_tree_order& o, const Lnast_nid& loop,
                                                 const absl::flat_hash_set<std::string>& names) {
-  constexpr auto                   kNone = std::numeric_limits<uint32_t>::max();
+  constexpr auto kNone = std::numeric_limits<uint32_t>::max();
   absl::flat_hash_set<std::string> out;
-  const auto                       lit = o.pre.find(loop);
+  const auto lit = o.pre.find(loop);
   if (lit == o.pre.end()) {
     return out;
   }
-  const uint32_t l   = lit->second;
+  const uint32_t l = lit->second;
   const uint32_t reg = o.region[l];
   for (const auto& n : names) {
     const auto sit = o.stores.find(n);
@@ -12086,8 +11778,8 @@ absl::flat_hash_set<std::string> body_must_write(const Lnast& ln, const Lnast_ni
   }
   if (Lnast_ntype::is_if(type) || Lnast_ntype::is_unique_if(type)) {
     std::vector<Lnast_nid> arms;
-    int                    children      = 0;
-    bool                   last_is_stmts = false;
+    int children = 0;
+    bool last_is_stmts = false;
     for (auto c : ln.children(nid)) {
       ++children;
       last_is_stmts = Lnast_ntype::is_stmts(ln.get_type(c));
@@ -12160,8 +11852,7 @@ void subtree_handshake_bases(const Lnast& ln, const Lnast_nid& nid, absl::flat_h
       base = ln.get_sibling_next(base);
     }
     if (base.is_valid() && ln.get_type(base) == Lnast_ntype::Lnast_ntype_ref) {
-      if (auto key = ln.get_sibling_next(base);
-          key.is_valid() && ln.get_type(key) == Lnast_ntype::Lnast_ntype_const && is_hs(ln.get_name(key))) {
+      if (auto key = ln.get_sibling_next(base); key.is_valid() && ln.get_type(key) == Lnast_ntype::Lnast_ntype_const && is_hs(ln.get_name(key))) {
         out.insert(std::string(ln.get_name(base)));
       }
     }
@@ -12198,7 +11889,7 @@ bool subtree_has_call(const Lnast& ln, const Lnast_nid& nid) {
 // while `stop#[i]` reaches the unresolved input `stop` and is runtime.
 bool subtree_has_runtime_loop_control(const Lnast& ln, const Lnast_nid& body_stmts, std::string_view ivar) {
   absl::flat_hash_map<std::string, Lnast_nid> temp_defs;
-  std::function<void(const Lnast_nid&)>       collect_defs = [&](const Lnast_nid& nid) {
+  std::function<void(const Lnast_nid&)> collect_defs = [&](const Lnast_nid& nid) {
     if (nid.is_invalid() || Lnast_ntype::is_func_def(ln.get_type(nid))) {
       return;
     }
@@ -12221,7 +11912,7 @@ bool subtree_has_runtime_loop_control(const Lnast& ln, const Lnast_nid& body_stm
   };
   collect_defs(body_stmts);
 
-  absl::flat_hash_set<std::string>      visiting;
+  absl::flat_hash_set<std::string> visiting;
   std::function<bool(const Lnast_nid&)> is_iteration_static = [&](const Lnast_nid& nid) -> bool {
     if (nid.is_invalid()) {
       return true;
@@ -12243,8 +11934,8 @@ bool subtree_has_runtime_loop_control(const Lnast& ln, const Lnast_nid& body_stm
       visiting.erase(std::string(name));
       return result;
     }
-    int  child_index = 0;
-    bool result      = true;
+    int child_index = 0;
+    bool result = true;
     for (auto c : ln.children(nid)) {
       // A three-address statement's first child is its destination, not an
       // operand. The condition itself may be a leaf, handled above.
@@ -12273,7 +11964,7 @@ bool subtree_has_runtime_loop_control(const Lnast& ln, const Lnast_nid& body_stm
     if (nid != body_stmts && Lnast_ntype::is_for(type)) {
       Lnast_nid nested_ivar;
       Lnast_nid nested_body;
-      int       child_index = 0;
+      int child_index = 0;
       for (auto c : ln.children(nid)) {
         if (child_index == 0) {
           nested_ivar = c;
@@ -12333,7 +12024,7 @@ bool nested_loop_domain_reads_any(const Lnast& ln, const Lnast_nid& body_stmts, 
   // ref -- a `range` node by itself is NOT evidence of anything (a bit-select
   // with non-literal endpoints is spelled with one too).
   absl::flat_hash_set<std::string> tainted(names.begin(), names.end());
-  const auto                       any_read_tainted = [&](const Lnast_nid& stmt, bool skip_first) {
+  const auto any_read_tainted = [&](const Lnast_nid& stmt, bool skip_first) {
     bool first = true;
     for (auto c : ln.children(stmt)) {
       if (first && skip_first) {
@@ -12384,9 +12075,9 @@ bool nested_loop_domain_reads_any(const Lnast& ln, const Lnast_nid& body_stmts, 
         // lifted body a tainted `x` is a runtime port and the call would fail
         // "not a compile-time value" on source that unrolls fine
         // (`for k in 1..=8 { acc += std.clog2(k) }`).
-        if (const auto callee = ln.get_sibling_next(ln.get_first_child(stmt));
-            !callee.is_invalid() && Lnast_ntype::is_ref(ln.get_type(callee)) && ln.get_name(callee) == upass::std_clog2_callee
-            && any_read_tainted(stmt, /*skip_first=*/true)) {
+        if (const auto callee = ln.get_sibling_next(ln.get_first_child(stmt)); !callee.is_invalid() && Lnast_ntype::is_ref(ln.get_type(callee))
+                                                                               && ln.get_name(callee) == upass::std_clog2_callee
+                                                                               && any_read_tainted(stmt, /*skip_first=*/true)) {
           return true;
         }
         for (auto arg : ln.children(stmt)) {
@@ -12409,7 +12100,7 @@ bool nested_loop_domain_reads_any(const Lnast& ln, const Lnast_nid& body_stmts, 
       // (child 1: `prim_type_int(max, min)`, an array's dims), out of
       // any_read_tainted's reach.
       if (Lnast_ntype::is_declare(t) || Lnast_ntype::is_type_spec(t)) {
-        const auto                            first = ln.get_first_child(stmt);
+        const auto first = ln.get_first_child(stmt);
         std::function<bool(const Lnast_nid&)> reads = [&](const Lnast_nid& nid) {
           if (Lnast_ntype::is_ref(ln.get_type(nid)) && tainted.contains(std::string(ln.get_name(nid)))) {
             return true;
@@ -12421,8 +12112,7 @@ bool nested_loop_domain_reads_any(const Lnast& ln, const Lnast_nid& body_stmts, 
           }
           return false;
         };
-        if (const auto type_nid = first.is_invalid() ? first : ln.get_sibling_next(first);
-            !type_nid.is_invalid() && reads(type_nid)) {
+        if (const auto type_nid = first.is_invalid() ? first : ln.get_sibling_next(first); !type_nid.is_invalid() && reads(type_nid)) {
           return true;
         }
       }
@@ -12464,7 +12154,7 @@ bool nested_loop_domain_reads_any(const Lnast& ln, const Lnast_nid& body_stmts, 
 // a cassert -- keeps it a captured constant.
 bool unrolled_index_promotable(const Lnast& ln, const Lnast_nid& body_stmts, const std::string& name) {
   absl::flat_hash_set<std::string> tainted{name};
-  const auto                       reads_tainted = [&](const Lnast_nid& nid) {
+  const auto reads_tainted = [&](const Lnast_nid& nid) {
     std::function<bool(const Lnast_nid&)> reads = [&](const Lnast_nid& n) {
       if (Lnast_ntype::is_ref(ln.get_type(n)) && tainted.contains(std::string(ln.get_name(n)))) {
         return true;
@@ -12509,8 +12199,8 @@ bool unrolled_index_promotable(const Lnast& ln, const Lnast_nid& body_stmts, con
         }
         continue;
       }
-      const auto dst     = ln.get_first_child(stmt);
-      bool       operand = false;  // a tainted operand (children after the destination)
+      const auto dst = ln.get_first_child(stmt);
+      bool operand = false;  // a tainted operand (children after the destination)
       for (auto c = dst.is_invalid() ? dst : ln.get_sibling_next(dst); !c.is_invalid(); c = ln.get_sibling_next(c)) {
         if (!Lnast_ntype::is_stmts(ln.get_type(c)) && reads_tainted(c)) {
           operand = true;
@@ -12531,19 +12221,17 @@ bool unrolled_index_promotable(const Lnast& ln, const Lnast_nid& body_stmts, con
       if (compound) {
         return false;  // a loop domain or another compound reads it
       }
-      const bool value_op = Lnast_ntype::is_plus(t) || Lnast_ntype::is_minus(t) || Lnast_ntype::is_mult(t)
-                            || Lnast_ntype::is_shl(t) || Lnast_ntype::is_sra(t) || Lnast_ntype::is_bit_and(t)
-                            || Lnast_ntype::is_bit_or(t) || Lnast_ntype::is_bit_xor(t) || Lnast_ntype::is_bit_not(t)
-                            || Lnast_ntype::is_log_and(t) || Lnast_ntype::is_log_or(t) || Lnast_ntype::is_log_not(t)
-                            || Lnast_ntype::is_eq(t) || Lnast_ntype::is_ne(t) || Lnast_ntype::is_lt(t) || Lnast_ntype::is_le(t)
-                            || Lnast_ntype::is_gt(t) || Lnast_ntype::is_ge(t) || Lnast_ntype::is_get_mask(t)
-                            || Lnast_ntype::is_set_mask(t) || Lnast_ntype::is_sext(t)
+      const bool value_op = Lnast_ntype::is_plus(t) || Lnast_ntype::is_minus(t) || Lnast_ntype::is_mult(t) || Lnast_ntype::is_shl(t) || Lnast_ntype::is_sra(t)
+                            || Lnast_ntype::is_bit_and(t) || Lnast_ntype::is_bit_or(t) || Lnast_ntype::is_bit_xor(t) || Lnast_ntype::is_bit_not(t)
+                            || Lnast_ntype::is_log_and(t) || Lnast_ntype::is_log_or(t) || Lnast_ntype::is_log_not(t) || Lnast_ntype::is_eq(t)
+                            || Lnast_ntype::is_ne(t) || Lnast_ntype::is_lt(t) || Lnast_ntype::is_le(t) || Lnast_ntype::is_gt(t) || Lnast_ntype::is_ge(t)
+                            || Lnast_ntype::is_get_mask(t) || Lnast_ntype::is_set_mask(t)
+                            || Lnast_ntype::is_sext(t)
                             // a bit-select's non-literal window; a loop domain or a tuple slice
                             // that reads the range result is rejected where it is used
                             || Lnast_ntype::is_range(t);
       // A whole-value store into a name (`k = i*N + j`): the name is runtime too.
-      const bool plain_store = Lnast_ntype::is_store(t) && !dst.is_invalid() && Lnast_ntype::is_ref(ln.get_type(dst))
-                               && !ln.get_sibling_next(dst).is_invalid()
+      const bool plain_store = Lnast_ntype::is_store(t) && !dst.is_invalid() && Lnast_ntype::is_ref(ln.get_type(dst)) && !ln.get_sibling_next(dst).is_invalid()
                                && ln.get_sibling_next(ln.get_sibling_next(dst)).is_invalid();
       if ((!value_op && !plain_store) || dst.is_invalid() || !Lnast_ntype::is_ref(ln.get_type(dst))) {
         return false;
@@ -12567,12 +12255,11 @@ bool unrolled_index_promotable(const Lnast& ln, const Lnast_nid& body_stmts, con
 // tuple/array, and one scalar port cannot carry it. ONE walk over the body for
 // every candidate (each ref looks up the names it spells, itself and each
 // dotted prefix), so the cost is O(body), not O(candidates x body).
-absl::flat_hash_map<std::string, std::map<std::string, bool>> constant_field_reads(const Lnast&                    ln,
-                                                                                   const Lnast_nid&                body_stmts,
+absl::flat_hash_map<std::string, std::map<std::string, bool>> constant_field_reads(const Lnast& ln, const Lnast_nid& body_stmts,
                                                                                    const std::vector<std::string>& names) {
   struct Reads {
     std::map<std::string, bool> fields;
-    bool                        ok = true;
+    bool ok = true;
   };
   absl::flat_hash_map<std::string, Reads> cand;
   for (const auto& n : names) {
@@ -12647,9 +12334,8 @@ absl::flat_hash_map<std::string, std::map<std::string, bool>> constant_field_rea
             // Only as the base of `tuple_get(dst, base, const field)`.
             const auto dst = ln.get_first_child(nid);
             const auto fld = ln.get_sibling_next(c);
-            if (!Lnast_ntype::is_tuple_get(ln.get_type(nid)) || ln.get_sibling_next(dst) != c || fld.is_invalid()
-                || !Lnast_ntype::is_const(ln.get_type(fld)) || !ln.get_sibling_next(fld).is_invalid()
-                || !is_ident(ln.get_name(fld))) {
+            if (!Lnast_ntype::is_tuple_get(ln.get_type(nid)) || ln.get_sibling_next(dst) != c || fld.is_invalid() || !Lnast_ntype::is_const(ln.get_type(fld))
+                || !ln.get_sibling_next(fld).is_invalid() || !is_ident(ln.get_name(fld))) {
               r.ok = false;
               return;
             }
@@ -12698,19 +12384,18 @@ absl::flat_hash_map<std::string, std::map<std::string, bool>> constant_field_rea
 // are matched too; that costs at most a declined roll, never a wrong compile.
 // The domains come from Loop_tree_order (one walk per tree), not a walk of
 // everything after the loop per loop.
-bool later_loop_domain_reads_any(const Lnast& ln, const Loop_tree_order& o, const Lnast_nid& body_stmts,
-                                 const std::vector<std::string>& names) {
+bool later_loop_domain_reads_any(const Lnast& ln, const Loop_tree_order& o, const Lnast_nid& body_stmts, const std::vector<std::string>& names) {
   if (names.empty()) {
     return false;
   }
   const auto loop = ln.get_parent(body_stmts);
-  const auto lit  = loop.is_invalid() ? o.pre.end() : o.pre.find(loop);
+  const auto lit = loop.is_invalid() ? o.pre.end() : o.pre.find(loop);
   if (lit == o.pre.end()) {
     return false;
   }
-  const uint32_t reg   = o.region[lit->second];
+  const uint32_t reg = o.region[lit->second];
   const uint32_t after = o.last[lit->second];  // the loop's own subtree is not "later"
-  const uint32_t end   = o.last[reg];
+  const uint32_t end = o.last[reg];
   for (const auto& n : names) {
     const auto dit = o.domains.find(n);
     if (dit == o.domains.end()) {
@@ -12742,11 +12427,10 @@ Lnast_nid enclosing_definition(const Lnast& ln, const Lnast_nid& nid) {
 // its own scope): every name declared as a `wire`, as a `reg`, and with an
 // array type (`reg r:[4]u8`, also through a `type M = [4]u8` alias, itself a
 // `type` declare). Shape: declare( ref(name), <type>, const(<class>) [, init] ).
-void gather_loop_decls(const Lnast& ln, const Lnast_nid& definition, absl::flat_hash_set<std::string>& wires,
-                       absl::flat_hash_set<std::string>& regs, absl::flat_hash_set<std::string>& arrays,
-                       absl::flat_hash_set<std::string>& comptimes) {
+void gather_loop_decls(const Lnast& ln, const Lnast_nid& definition, absl::flat_hash_set<std::string>& wires, absl::flat_hash_set<std::string>& regs,
+                       absl::flat_hash_set<std::string>& arrays, absl::flat_hash_set<std::string>& comptimes) {
   absl::flat_hash_map<std::string, std::vector<std::string>> typed_as;  // type alias -> names declared with it
-  std::function<void(const Lnast_nid&)>                      walk = [&](const Lnast_nid& nid) {
+  std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
     for (auto c : ln.children(nid)) {
       if (Lnast_ntype::is_func_def(ln.get_type(c))) {
         continue;
@@ -12755,7 +12439,7 @@ void gather_loop_decls(const Lnast& ln, const Lnast_nid& definition, absl::flat_
         const auto target = ln.get_first_child(c);
         if (!target.is_invalid() && Lnast_ntype::is_ref(ln.get_type(target))) {
           const std::string name(ln.get_name(target));
-          const auto        type = ln.get_sibling_next(target);
+          const auto type = ln.get_sibling_next(target);
           for (auto k = type; !k.is_invalid(); k = ln.get_sibling_next(k)) {
             if (Lnast_ntype::is_const(ln.get_type(k))) {
               const auto cls = ln.get_name(k);
@@ -12805,12 +12489,12 @@ void gather_loop_decls(const Lnast& ln, const Lnast_nid& definition, absl::flat_
 void gather_maybe_invalid(const Lnast& ln, const Lnast_nid& definition, const absl::flat_hash_set<std::string>& wires,
                           const absl::flat_hash_set<std::string>& arrays, absl::flat_hash_set<std::string>& out) {
   absl::flat_hash_map<std::string, std::vector<std::string>> readers;  // source -> statement targets that read it
-  std::vector<std::string>                                   seeds;
-  const auto                                                 root_of = [](std::string_view n) {
+  std::vector<std::string> seeds;
+  const auto root_of = [](std::string_view n) {
     const auto dot = n.find('.');
     return dot == std::string_view::npos ? n : n.substr(0, dot);
   };
-  std::vector<std::string_view>         srcs;
+  std::vector<std::string_view> srcs;
   std::function<void(const Lnast_nid&)> refs = [&](const Lnast_nid& nid) {
     if (Lnast_ntype::is_ref(ln.get_type(nid))) {
       srcs.push_back(ln.get_name(nid));
@@ -12826,12 +12510,11 @@ void gather_maybe_invalid(const Lnast& ln, const Lnast_nid& definition, const ab
         continue;  // a port declaration (an untyped one is `store(ref, nil)`) is no value
       }
       const auto target = ln.get_first_child(c);
-      if (Lnast_ntype::is_primitive_op(t) && !Lnast_ntype::is_attr_get(t) && !target.is_invalid()
-          && Lnast_ntype::is_ref(ln.get_type(target))) {
+      if (Lnast_ntype::is_primitive_op(t) && !Lnast_ntype::is_attr_get(t) && !target.is_invalid() && Lnast_ntype::is_ref(ln.get_type(target))) {
         const std::string name(ln.get_name(target));
-        const auto        v0 = ln.get_sibling_next(target);
-        if (Lnast_ntype::is_store(t) && !v0.is_invalid() && ln.get_sibling_next(v0).is_invalid()
-            && Lnast_ntype::is_const(ln.get_type(v0)) && ln.get_name(v0) == "nil") {
+        const auto v0 = ln.get_sibling_next(target);
+        if (Lnast_ntype::is_store(t) && !v0.is_invalid() && ln.get_sibling_next(v0).is_invalid() && Lnast_ntype::is_const(ln.get_type(v0))
+            && ln.get_name(v0) == "nil") {
           if (!wires.contains(name) && !arrays.contains(name) && !arrays.contains(std::string(root_of(name)))) {
             seeds.push_back(name);
           }
@@ -12898,16 +12581,14 @@ bool subtree_reads_any(const Lnast& ln, const Lnast_nid& nid, const absl::flat_h
 // `while`, or a body that reads a wire), whose body is straight-line again.
 // The bodies of the loops that enclose the one being planned are unrolled
 // too; they are gathered as scopes of their own.
-void gather_straight_line_deps(const Lnast& ln, const Lnast_nid& scope, const absl::flat_hash_set<std::string>& wires,
-                               Def_use& deps) {
+void gather_straight_line_deps(const Lnast& ln, const Lnast_nid& scope, const absl::flat_hash_set<std::string>& wires, Def_use& deps) {
   std::function<void(const Lnast_nid&, bool, bool, absl::flat_hash_set<std::string>&)> reads_of
       = [&](const Lnast_nid& nid, bool is_stmt, bool parent_keys, absl::flat_hash_set<std::string>& out) {
-          const auto t     = ln.get_type(nid);
-          const bool keys  = makes_store_keys(ln, nid);
-          int        index = 0;
+          const auto t = ln.get_type(nid);
+          const bool keys = makes_store_keys(ln, nid);
+          int index = 0;
           for (auto c : ln.children(nid)) {
-            const bool label = (index == 0 && (is_stmt || (parent_keys && Lnast_ntype::is_store(t))))
-                               || (index == 1 && Lnast_ntype::is_func_call(t));
+            const bool label = (index == 0 && (is_stmt || (parent_keys && Lnast_ntype::is_store(t)))) || (index == 1 && Lnast_ntype::is_func_call(t));
             if (!label && Lnast_ntype::is_ref(ln.get_type(c))) {
               out.emplace(ln.get_name(c));
             }
@@ -12921,7 +12602,7 @@ void gather_straight_line_deps(const Lnast& ln, const Lnast_nid& scope, const ab
       if (Lnast_ntype::is_func_def(t)) {
         continue;
       }
-      const bool is_loop  = Lnast_ntype::is_for(t) || Lnast_ntype::is_while(t) || Lnast_ntype::is_rolled_for(t);
+      const bool is_loop = Lnast_ntype::is_for(t) || Lnast_ntype::is_while(t) || Lnast_ntype::is_rolled_for(t);
       const bool unrolled = Lnast_ntype::is_while(t) || (Lnast_ntype::is_for(t) && subtree_reads_any(ln, stmt, wires));
       if (Lnast_ntype::is_stmts(t) || Lnast_ntype::is_if_like(t) || unrolled) {
         walk(stmt);  // conditions are refs, not statements: only the nested blocks count
@@ -12952,11 +12633,11 @@ void gather_straight_line_deps(const Lnast& ln, const Lnast_nid& scope, const ab
 // flow-insensitive, so over-reporting only costs an unrolled loop. A ring the
 // maps cannot see (through a later loop that declines to roll, or through the
 // caller of an inlined comb) still compiles rolled.
-bool loop_output_rings_back(const std::vector<const Def_use*>& deps, const absl::flat_hash_set<std::string>& wires,
-                            const std::vector<std::string>& seeds, const std::vector<std::string>& produced) {
-  const absl::flat_hash_set<std::string_view>     out(produced.begin(), produced.end());
+bool loop_output_rings_back(const std::vector<const Def_use*>& deps, const absl::flat_hash_set<std::string>& wires, const std::vector<std::string>& seeds,
+                            const std::vector<std::string>& produced) {
+  const absl::flat_hash_set<std::string_view> out(produced.begin(), produced.end());
   std::array<absl::flat_hash_set<std::string>, 2> seen;  // [crossed a wire]
-  std::vector<std::pair<std::string, bool>>       work;
+  std::vector<std::pair<std::string, bool>> work;
   for (const auto& n : seeds) {
     work.emplace_back(n, false);
   }
@@ -12995,9 +12676,8 @@ bool carry_feeds_range_check(const Lnast& ln, const Lnast_nid& body_stmts, const
   }
   absl::flat_hash_set<std::string> tainted(carries_read.begin(), carries_read.end());
   absl::flat_hash_set<std::string> narrowed;  // wrap/sat results: their store is the explicit narrowing
-  const auto                       ref_name = [&](const Lnast_nid& n) -> std::string_view {
-    return !n.is_invalid() && Lnast_ntype::is_ref(ln.get_type(n)) ? ln.get_name(n) : std::string_view{};
-  };
+  const auto ref_name
+      = [&](const Lnast_nid& n) -> std::string_view { return !n.is_invalid() && Lnast_ntype::is_ref(ln.get_type(n)) ? ln.get_name(n) : std::string_view{}; };
   std::function<bool(const Lnast_nid&)> walk = [&](const Lnast_nid& stmts) -> bool {
     for (auto stmt : ln.children(stmts)) {
       const auto t = ln.get_type(stmt);
@@ -13023,11 +12703,10 @@ bool carry_feeds_range_check(const Lnast& ln, const Lnast_nid& body_stmts, const
         continue;
       }
       const auto dst_nid = ln.get_first_child(stmt);
-      const auto dst     = ref_name(dst_nid);
+      const auto dst = ref_name(dst_nid);
       if (Lnast_ntype::is_declare(t)) {
         const auto ty = dst_nid.is_invalid() ? dst_nid : ln.get_sibling_next(dst_nid);
-        if (!dst.empty() && !ty.is_invalid()
-            && (Lnast_ntype::is_prim_type_int(ln.get_type(ty)) || Lnast_ntype::is_ref(ln.get_type(ty)))) {
+        if (!dst.empty() && !ty.is_invalid() && (Lnast_ntype::is_prim_type_int(ln.get_type(ty)) || Lnast_ntype::is_ref(ln.get_type(ty)))) {
           typed.emplace(dst);
         }
         continue;
@@ -13036,13 +12715,12 @@ bool carry_feeds_range_check(const Lnast& ln, const Lnast_nid& body_stmts, const
         // A call's result carries the taint of its arguments; a wrap/sat
         // result is the explicit narrowing of its store.
         const auto callee = dst_nid.is_invalid() ? dst_nid : ln.get_sibling_next(dst_nid);
-        const auto name   = ref_name(callee);
-        bool       reads  = false;
-        for (auto arg = callee.is_invalid() ? callee : ln.get_sibling_next(callee); !arg.is_invalid();
-             arg      = ln.get_sibling_next(arg)) {
+        const auto name = ref_name(callee);
+        bool reads = false;
+        for (auto arg = callee.is_invalid() ? callee : ln.get_sibling_next(callee); !arg.is_invalid(); arg = ln.get_sibling_next(arg)) {
           const auto key = Lnast_ntype::is_store(ln.get_type(arg)) ? ln.get_first_child(arg) : Lnast_nid{};
           const auto val = ref_name(key.is_invalid() ? arg : ln.get_sibling_next(key));
-          reads          = reads || (!val.empty() && tainted.contains(val));
+          reads = reads || (!val.empty() && tainted.contains(val));
         }
         if (!dst.empty()) {
           if (reads) {
@@ -13060,7 +12738,7 @@ bool carry_feeds_range_check(const Lnast& ln, const Lnast_nid& body_stmts, const
       bool reads = false;
       for (auto c = ln.get_sibling_next(dst_nid); !c.is_invalid(); c = ln.get_sibling_next(c)) {
         const auto r = ref_name(c);
-        reads        = reads || (!r.empty() && tainted.contains(r));
+        reads = reads || (!r.empty() && tainted.contains(r));
       }
       if (!reads) {
         continue;
@@ -13069,7 +12747,7 @@ bool carry_feeds_range_check(const Lnast& ln, const Lnast_nid& body_stmts, const
       // A whole-value store (`store(dst, v)`) or an op writing its result
       // straight into the name; a field / element store is not a scalar write.
       const bool scalar_store = !Lnast_ntype::is_store(t) || ln.get_sibling_next(ln.get_sibling_next(dst_nid)).is_invalid();
-      const auto value        = Lnast_ntype::is_store(t) ? ref_name(ln.get_sibling_next(dst_nid)) : std::string_view{};
+      const auto value = Lnast_ntype::is_store(t) ? ref_name(ln.get_sibling_next(dst_nid)) : std::string_view{};
       if (scalar_store && typed.contains(dst) && !narrowed.contains(value)) {
         return true;
       }
@@ -13094,7 +12772,7 @@ bool carry_feeds_range_check(const Lnast& ln, const Lnast_nid& body_stmts, const
 // is simply not seeded.
 class Loop_range_eval {
 public:
-  using Env        = absl::flat_hash_map<std::string, Lnast_range>;
+  using Env = absl::flat_hash_map<std::string, Lnast_range>;
   using Callee_out = std::function<std::optional<Lnast_range>(std::string_view)>;
 
   // `elem_typed`: the ELEMENT type of each typed array (an element store is
@@ -13126,12 +12804,12 @@ public:
   // it guards an exit -- a missed report, never a false one. The probe only
   // records; it never changes a range or the evaluation itself.
   struct Oob_access {
-    Lnast_nid   stmt;
-    std::string name;   // the array or the written variable
-    int64_t     index;  // the element index, or the bit range's end (exclusive)
-    int64_t     size;   // the array's entries, or the variable's storage bits
-    int64_t     iter;   // the loop index value of that iteration
-    bool        bits;   // a bit-range write past the storage, else an element access
+    Lnast_nid stmt;
+    std::string name;  // the array or the written variable
+    int64_t index;     // the element index, or the bit range's end (exclusive)
+    int64_t size;      // the array's entries, or the variable's storage bits
+    int64_t iter;      // the loop index value of that iteration
+    bool bits;         // a bit-range write past the storage, else an element access
   };
   std::vector<Oob_access> oob;
   // `array_size`: the extent of each zero-based one-dimension array the body
@@ -13140,18 +12818,17 @@ public:
   // `opaque`: names whose value may be comptime where the loop unrolls
   // although this evaluator does not know it (promoted indices, enclosing
   // loop-index ports).
-  void enable_probe(absl::flat_hash_map<std::string, int64_t> array_size, absl::flat_hash_set<std::string> runtime,
-                    absl::flat_hash_set<std::string> opaque) {
-    probe_      = true;
+  void enable_probe(absl::flat_hash_map<std::string, int64_t> array_size, absl::flat_hash_set<std::string> runtime, absl::flat_hash_set<std::string> opaque) {
+    probe_ = true;
     array_size_ = std::move(array_size);
-    runtime_    = std::move(runtime);
-    opaque_     = std::move(opaque);
+    runtime_ = std::move(runtime);
+    opaque_ = std::move(opaque);
   }
   // One iteration of the probed loop: `iter` is its index value.
   void begin_iteration(int64_t iter) {
-    iter_         = iter;
-    live_exit_    = false;
-    dead_         = false;
+    iter_ = iter;
+    live_exit_ = false;
+    dead_ = false;
     cond_unknown_ = 0;
     loop_unknown_ = 0;
   }
@@ -13174,41 +12851,37 @@ public:
   }
 
 private:
-  const Lnast&                                                          ln_;
-  Env                                                                   typed_;
-  Env                                                                   elem_typed_;
-  absl::flat_hash_set<std::string>                                      multi_dim_;  // body arrays of 2+ dimensions
-  Callee_out                                                            callee_out_;
-  absl::flat_hash_set<std::string>                                      narrowed_;  // wrap/sat results
-  absl::flat_hash_map<std::string, std::pair<Lnast_range, Lnast_range>> ranges_;    // `range` temps: lo, hi
-  absl::flat_hash_map<std::string, Lnast_nid>                           bound_defs_;
-  std::vector<Env>                                                      exits_;
-  int64_t                                                               budget_ = 1 << 19;  // statement evaluations
+  const Lnast& ln_;
+  Env typed_;
+  Env elem_typed_;
+  absl::flat_hash_set<std::string> multi_dim_;  // body arrays of 2+ dimensions
+  Callee_out callee_out_;
+  absl::flat_hash_set<std::string> narrowed_;                                     // wrap/sat results
+  absl::flat_hash_map<std::string, std::pair<Lnast_range, Lnast_range>> ranges_;  // `range` temps: lo, hi
+  absl::flat_hash_map<std::string, Lnast_nid> bound_defs_;
+  std::vector<Env> exits_;
+  int64_t budget_ = 1 << 19;  // statement evaluations
 
   // Out-of-range probe state (enable_probe; see Oob_access).
-  bool                                     probe_ = false;
+  bool probe_ = false;
   absl::flat_hash_map<std::string, int64_t> array_size_;
-  absl::flat_hash_set<std::string>         runtime_;             // names holding a runtime-dependent value
-  absl::flat_hash_set<std::string>         opaque_;              // names this evaluator may not know are comptime
-  absl::flat_hash_map<std::string, bool>   truth_;               // compiler temps: a comparison decided here
-  absl::flat_hash_set<Lnast_nid>           oob_seen_;            // one report per statement
-  int64_t                                  iter_         = 0;
-  bool                                     dead_         = false;  // under a comptime-false arm
-  bool                                     live_exit_    = false;  // a comptime-taken exit ended this iteration
-  bool                                     loop_done_    = false;  // a comptime-taken break/return ended the loop
-  bool                                     returned_     = false;  // ... by a return (it leaves enclosing loops too)
-  bool                                     undecided_    = false;  // an exit under an undecidable condition: stop
-  int                                      cond_unknown_ = 0;      // runtime-condition arms around this statement
-  int                                      cond_undecidable_ = 0;  // undecidable-condition arms around it
-  int                                      loop_unknown_ = 0;      // cond_unknown_ where the innermost loop starts
+  absl::flat_hash_set<std::string> runtime_;      // names holding a runtime-dependent value
+  absl::flat_hash_set<std::string> opaque_;       // names this evaluator may not know are comptime
+  absl::flat_hash_map<std::string, bool> truth_;  // compiler temps: a comparison decided here
+  absl::flat_hash_set<Lnast_nid> oob_seen_;       // one report per statement
+  int64_t iter_ = 0;
+  bool dead_ = false;         // under a comptime-false arm
+  bool live_exit_ = false;    // a comptime-taken exit ended this iteration
+  bool loop_done_ = false;    // a comptime-taken break/return ended the loop
+  bool returned_ = false;     // ... by a return (it leaves enclosing loops too)
+  bool undecided_ = false;    // an exit under an undecidable condition: stop
+  int cond_unknown_ = 0;      // runtime-condition arms around this statement
+  int cond_undecidable_ = 0;  // undecidable-condition arms around it
+  int loop_unknown_ = 0;      // cond_unknown_ where the innermost loop starts
 
-  [[nodiscard]] bool probe_live() const {
-    return probe_ && !dead_ && !live_exit_ && !loop_done_ && !undecided_ && cond_undecidable_ == 0;
-  }
+  [[nodiscard]] bool probe_live() const { return probe_ && !dead_ && !live_exit_ && !loop_done_ && !undecided_ && cond_undecidable_ == 0; }
   // A write that happens whenever this iteration runs (decided arms only).
-  [[nodiscard]] bool definite_write() const {
-    return probe_ && !dead_ && !live_exit_ && !loop_done_ && cond_unknown_ == 0 && cond_undecidable_ == 0;
-  }
+  [[nodiscard]] bool definite_write() const { return probe_ && !dead_ && !live_exit_ && !loop_done_ && cond_unknown_ == 0 && cond_undecidable_ == 0; }
 
   enum class Cond { is_false, is_true, runtime, undecidable };
 
@@ -13255,10 +12928,9 @@ private:
       return;  // this write does not happen
     }
     const bool definite = !partial && definite_write();
-    const bool opaque   = Lnast_ntype::is_func_call(t) || Lnast_ntype::is_tuple_get(t) || cond_undecidable_ > 0
+    const bool opaque = Lnast_ntype::is_func_call(t) || Lnast_ntype::is_tuple_get(t) || cond_undecidable_ > 0
                         || std::ranges::any_of(ops, [&](const Lnast_nid& o) { return opaque_.contains(ref_name(o)); });
-    const bool runtime
-        = cond_unknown_ > 0 || std::ranges::any_of(ops, [&](const Lnast_nid& o) { return runtime_.contains(ref_name(o)); });
+    const bool runtime = cond_unknown_ > 0 || std::ranges::any_of(ops, [&](const Lnast_nid& o) { return runtime_.contains(ref_name(o)); });
     if (opaque) {
       opaque_.insert(dst);
     } else if (definite) {
@@ -13280,7 +12952,7 @@ private:
     }
     if (N::is_log_and(t) || N::is_log_or(t)) {
       const bool is_and = N::is_log_and(t);
-      bool       all    = !ops.empty();
+      bool all = !ops.empty();
       for (const auto& o : ops) {
         const auto v = truth_of(o, env);
         if (v && *v != is_and) {
@@ -13364,7 +13036,7 @@ private:
       return;
     }
     const auto base = ref_name(ops[0]);
-    const auto it   = typed_.find(base);
+    const auto it = typed_.find(base);
     if (base.empty() || it == typed_.end() || it->second.is_unbounded()) {
       return;
     }
@@ -13379,9 +13051,8 @@ private:
         end = hi.min;
       }
     }
-    const auto&   decl = it->second;
-    const int64_t bits = decl.min >= 0 ? (decl.max == 0 ? 0 : static_cast<int64_t>(std::bit_width(static_cast<uint64_t>(decl.max))))
-                                       : decl.get_sbits();
+    const auto& decl = it->second;
+    const int64_t bits = decl.min >= 0 ? (decl.max == 0 ? 0 : static_cast<int64_t>(std::bit_width(static_cast<uint64_t>(decl.max)))) : decl.get_sbits();
     if (end && *end > bits) {
       note_oob(stmt, base, *end, bits, true);
     }
@@ -13404,9 +13075,7 @@ private:
     }
   }
 
-  std::string_view ref_name(const Lnast_nid& n) const {
-    return !n.is_invalid() && Lnast_ntype::is_ref(ln_.get_type(n)) ? ln_.get_name(n) : std::string_view{};
-  }
+  std::string_view ref_name(const Lnast_nid& n) const { return !n.is_invalid() && Lnast_ntype::is_ref(ln_.get_type(n)) ? ln_.get_name(n) : std::string_view{}; }
 
   Lnast_range val(const Lnast_nid& n, const Env& env) const {
     if (n.is_invalid()) {
@@ -13453,8 +13122,8 @@ private:
     if (it == bound_defs_.end()) {
       return std::nullopt;
     }
-    const auto stmt  = it->second;
-    const auto left  = ln_.get_sibling_next(ln_.get_first_child(stmt));
+    const auto stmt = it->second;
+    const auto left = ln_.get_sibling_next(ln_.get_first_child(stmt));
     const auto right = ln_.get_sibling_next(left);
     if (right.is_invalid() || !ln_.get_sibling_next(right).is_invalid()) {
       return std::nullopt;
@@ -13474,7 +13143,7 @@ private:
   }
 
   Lnast_range eval_op(Lnast_ntype::Lnast_ntype_int t, const std::vector<Lnast_nid>& ops, const Env& env) const {
-    using N         = Lnast_ntype;
+    using N = Lnast_ntype;
     const auto fold = [&](auto&& f) {
       if (ops.empty()) {
         return Lnast_range::make_unbounded();
@@ -13510,8 +13179,8 @@ private:
       }
       return val(ops[0], env).bnot();
     }
-    if (N::is_log_and(t) || N::is_log_or(t) || N::is_log_not(t) || N::is_red_or(t) || N::is_red_and(t) || N::is_red_xor(t)
-        || N::is_eq(t) || N::is_ne(t) || N::is_lt(t) || N::is_le(t) || N::is_gt(t) || N::is_ge(t)) {
+    if (N::is_log_and(t) || N::is_log_or(t) || N::is_log_not(t) || N::is_red_or(t) || N::is_red_and(t) || N::is_red_xor(t) || N::is_eq(t) || N::is_ne(t)
+        || N::is_lt(t) || N::is_le(t) || N::is_gt(t) || N::is_ge(t)) {
       return Lnast_range::boolean();
     }
     if (ops.size() < 2) {
@@ -13557,8 +13226,7 @@ private:
       return r;
     }
     if (N::is_set_mask(t)) {
-      if (const auto w = ops.size() >= 4 ? window(ops[2], ops[3], env) : std::nullopt;
-          w && !a.is_unbounded() && a.min >= 0 && w->first + w->second < 62) {
+      if (const auto w = ops.size() >= 4 ? window(ops[2], ops[3], env) : std::nullopt; w && !a.is_unbounded() && a.min >= 0 && w->first + w->second < 62) {
         const int64_t m = ((int64_t{1} << w->second) - 1) << w->first;
         return Lnast_range::constant(0).join(Lnast_range::constant(Lnast_range::ones_cover(std::max(a.max, m))));
       }
@@ -13573,7 +13241,7 @@ private:
   // judge it the way upass.bitwidth will.
   void judge(const Lnast_nid& stmt, std::string_view dst, const Lnast_range& r, std::string_view value, bool element = false) {
     const auto& types = element ? elem_typed_ : typed_;
-    const auto  it    = types.find(dst);
+    const auto it = types.find(dst);
     if (it == types.end() || narrowed_.contains(value)) {
       return;
     }
@@ -13590,8 +13258,7 @@ private:
         return false;
       }
       const auto t = ln_.get_type(stmt);
-      if (Lnast_ntype::is_func_def(t) || Lnast_ntype::is_cassert(t) || Lnast_ntype::is_attr_set(t)
-          || Lnast_ntype::is_type_spec(t)) {
+      if (Lnast_ntype::is_func_def(t) || Lnast_ntype::is_cassert(t) || Lnast_ntype::is_attr_set(t) || Lnast_ntype::is_type_spec(t)) {
         continue;
       }
       if (Lnast_ntype::is_stmts(t)) {
@@ -13610,7 +13277,7 @@ private:
           } else if (cond_unknown_ == loop_unknown_) {
             live_exit_ = true;  // taken whenever this loop's iteration reaches this point
             loop_done_ = !Lnast_ntype::is_func_continue(t);
-            returned_  = Lnast_ntype::is_func_return(t);
+            returned_ = Lnast_ntype::is_func_return(t);
           }
         }
         continue;
@@ -13619,11 +13286,11 @@ private:
         // for(value, iterable, stmts, mode, …) over a comptime `range`: its body
         // once per index value. Any other domain (a tuple, a runtime bound, a
         // `ref` slot walk) is not modeled.
-        const auto var  = ln_.get_first_child(stmt);
+        const auto var = ln_.get_first_child(stmt);
         const auto iter = var.is_invalid() ? var : ln_.get_sibling_next(var);
         const auto body = iter.is_invalid() ? iter : ln_.get_sibling_next(iter);
         const auto mode = body.is_invalid() ? body : ln_.get_sibling_next(body);
-        const auto rit  = ranges_.find(ref_name(iter));
+        const auto rit = ranges_.find(ref_name(iter));
         if (ref_name(var).empty() || rit == ranges_.end() || body.is_invalid() || !Lnast_ntype::is_stmts(ln_.get_type(body))
             || (!mode.is_invalid() && ln_.get_name(mode) == "ref")) {
           return false;
@@ -13638,21 +13305,21 @@ private:
         // reaches it when no runtime condition opened INSIDE that loop guards
         // it. The runtime conditions around the nested loop still guard every
         // write in it.
-        const bool saved_dead      = dead_;
-        const bool saved_exit      = live_exit_;
-        const bool saved_done      = loop_done_;
-        const bool saved_ret       = returned_;
-        const int  saved_loop_unkn = loop_unknown_;
-        dead_                      = dead_ || live_exit_ || loop_done_;
-        loop_done_                 = false;
-        returned_                  = false;
-        loop_unknown_              = cond_unknown_;
+        const bool saved_dead = dead_;
+        const bool saved_exit = live_exit_;
+        const bool saved_done = loop_done_;
+        const bool saved_ret = returned_;
+        const int saved_loop_unkn = loop_unknown_;
+        dead_ = dead_ || live_exit_ || loop_done_;
+        loop_done_ = false;
+        returned_ = false;
+        loop_unknown_ = cond_unknown_;
         for (int64_t x = lo.min; x <= hi.min; ++x) {
           if (--budget_ < 0) {
             return false;
           }
           env.insert_or_assign(index, Lnast_range::constant(x));
-          live_exit_      = false;
+          live_exit_ = false;
           const auto mark = exits_.size();
           if (!eval_block(body, env)) {
             return false;
@@ -13667,11 +13334,11 @@ private:
           exits_.resize(mark);
         }
         const bool nested_ret = returned_;
-        dead_                 = saved_dead;
-        live_exit_            = saved_exit;
-        loop_done_            = saved_done;
-        returned_             = saved_ret;
-        loop_unknown_         = saved_loop_unkn;
+        dead_ = saved_dead;
+        live_exit_ = saved_exit;
+        loop_done_ = saved_done;
+        returned_ = saved_ret;
+        loop_unknown_ = saved_loop_unkn;
         if (nested_ret && probe_live() && cond_unknown_ == loop_unknown_) {
           live_exit_ = loop_done_ = returned_ = true;
         }
@@ -13683,17 +13350,17 @@ private:
       if (Lnast_ntype::is_if(t) || Lnast_ntype::is_unique_if(t)) {
         // (cond, stmts, cond, stmts, …, [stmts]): every arm may run; without a
         // trailing else the pre-if values survive too.
-        int       conds = 0;
-        int       arms  = 0;
-        Env       merged;
-        bool      first = true;
+        int conds = 0;
+        int arms = 0;
+        Env merged;
+        bool first = true;
         Lnast_nid cond;
         // Probe: an arm after a comptime-true one, or under a comptime-false
         // condition, is dead. An arm is reached only when every condition
         // before it is false, so it is no more decided than they are (an
         // `else` is the arm whose own condition is true).
         bool taken = false;
-        auto rest  = Cond::is_false;  // the least decided live condition before this arm
+        auto rest = Cond::is_false;  // the least decided live condition before this arm
         for (auto c : ln_.children(stmt)) {
           if (!Lnast_ntype::is_stmts(ln_.get_type(c))) {
             ++conds;
@@ -13705,22 +13372,22 @@ private:
           // reaching its body takes, `own` and every live condition before it
           // false. A comptime-true `own` shadows every later arm, whatever
           // the earlier conditions are.
-          const Cond own   = !probe_ || conds < arms ? Cond::is_true : cond_of(cond, env);
-          Cond       guard = own;
+          const Cond own = !probe_ || conds < arms ? Cond::is_true : cond_of(cond, env);
+          Cond guard = own;
           if (own == Cond::is_true || own == Cond::runtime) {
             guard = rest == Cond::undecidable ? Cond::undecidable : (rest == Cond::runtime ? Cond::runtime : own);
           }
           const bool saved_dead = dead_;
-          const int  saved_unk  = cond_unknown_;
-          const int  saved_und  = cond_undecidable_;
-          const bool arm_dead   = taken || own == Cond::is_false;
-          dead_                 = dead_ || arm_dead;
+          const int saved_unk = cond_unknown_;
+          const int saved_und = cond_undecidable_;
+          const bool arm_dead = taken || own == Cond::is_false;
+          dead_ = dead_ || arm_dead;
           cond_unknown_ += guard == Cond::runtime ? 1 : 0;
           cond_undecidable_ += guard == Cond::undecidable ? 1 : 0;
-          Env        arm = env;
-          const bool ok  = eval_block(c, arm);
-          dead_             = saved_dead;
-          cond_unknown_     = saved_unk;
+          Env arm = env;
+          const bool ok = eval_block(c, arm);
+          dead_ = saved_dead;
+          cond_unknown_ = saved_unk;
           cond_undecidable_ = saved_und;
           if (!ok) {
             return false;
@@ -13733,7 +13400,7 @@ private:
           }
           if (first) {
             merged = std::move(arm);
-            first  = false;
+            first = false;
           } else {
             join_into(merged, arm, &env);
           }
@@ -13747,7 +13414,7 @@ private:
         continue;
       }
       const auto dst_nid = ln_.get_first_child(stmt);
-      const auto dst     = std::string(ref_name(dst_nid));
+      const auto dst = std::string(ref_name(dst_nid));
       if (dst.empty()) {
         continue;
       }
@@ -13763,9 +13430,8 @@ private:
       if (Lnast_ntype::is_declare(t) && probe_ && !ops.empty() && Lnast_ntype::is_comp_type_array(ln_.get_type(ops[0]))) {
         // A body-local `[N]T` array (zero-based, one dimension): its extent.
         const auto elem = ln_.get_first_child(ops[0]);
-        const auto dim  = elem.is_invalid() ? elem : ln_.get_sibling_next(elem);
-        if (!elem.is_invalid() && !Lnast_ntype::is_comp_type_array(ln_.get_type(elem)) && !dim.is_invalid()
-            && Lnast_ntype::is_const(ln_.get_type(dim))) {
+        const auto dim = elem.is_invalid() ? elem : ln_.get_sibling_next(elem);
+        if (!elem.is_invalid() && !Lnast_ntype::is_comp_type_array(ln_.get_type(elem)) && !dim.is_invalid() && Lnast_ntype::is_const(ln_.get_type(dim))) {
           if (const auto lanes = upass::array_dim_lanes(ln_.get_name(dim))) {
             array_size_.insert_or_assign(dst, *lanes);
           } else {
@@ -13780,7 +13446,7 @@ private:
         // later write is judged against.
         // An array declare, `comp_type_array(…(prim_type_int(max, min)), dim)`,
         // types its elements.
-        auto       ty    = ops.empty() ? Lnast_nid{} : ops[0];
+        auto ty = ops.empty() ? Lnast_nid{} : ops[0];
         const bool array = !ty.is_invalid() && Lnast_ntype::is_comp_type_array(ln_.get_type(ty));
         while (!ty.is_invalid() && Lnast_ntype::is_comp_type_array(ln_.get_type(ty))) {
           ty = ln_.get_first_child(ty);
@@ -13790,8 +13456,7 @@ private:
         }
         if (!ty.is_invalid() && Lnast_ntype::is_prim_type_int(ln_.get_type(ty))) {
           const auto mx = val(ln_.get_first_child(ty), env);
-          const auto mn = ln_.get_first_child(ty).is_invalid() ? Lnast_range::make_unbounded()
-                                                               : val(ln_.get_sibling_next(ln_.get_first_child(ty)), env);
+          const auto mn = ln_.get_first_child(ty).is_invalid() ? Lnast_range::make_unbounded() : val(ln_.get_sibling_next(ln_.get_first_child(ty)), env);
           if (mx.is_constant() && mn.is_constant() && mn.min <= mx.min) {
             const auto declared = Lnast_range::constant(mn.min).join(Lnast_range::constant(mx.min));
             (array ? elem_typed_ : typed_).insert_or_assign(dst, declared);
@@ -13799,9 +13464,7 @@ private:
               // A selection's type annotation refines its envelope; it must
               // not overwrite the value just inferred for this temporary.
               const auto current = env.find(dst);
-              env.insert_or_assign(
-                  dst,
-                  current == env.end() || current->second.is_unbounded() ? declared : current->second.meet(declared));
+              env.insert_or_assign(dst, current == env.end() || current->second.is_unbounded() ? declared : current->second.meet(declared));
             }
           }
         }
@@ -13837,7 +13500,7 @@ private:
       }
       if (Lnast_ntype::is_func_call(t)) {
         const auto callee = ops.empty() ? std::string_view{} : ref_name(ops[0]);
-        auto       r      = Lnast_range::make_unbounded();
+        auto r = Lnast_range::make_unbounded();
         if (callee == "wrap" || callee == "sat") {
           // wrap/sat(v=…, type=<target>): the target's declared range.
           for (std::size_t i = 1; i < ops.size(); ++i) {
@@ -13891,10 +13554,10 @@ private:
 };
 
 struct Carry_ranges {
-  bool                                          ok = false;  // every carry evaluated (possibly to unbounded)
-  absl::flat_hash_map<std::string, Lnast_range> carry_in;    // the union of the values entering an iteration
-  absl::flat_hash_map<std::string, Lnast_range> carry_out;   // every value the loop's result can take
-  bool rolled_stricter = false;  // one walk over carry_in rejects a typed write no single iteration does
+  bool ok = false;                                          // every carry evaluated (possibly to unbounded)
+  absl::flat_hash_map<std::string, Lnast_range> carry_in;   // the union of the values entering an iteration
+  absl::flat_hash_map<std::string, Lnast_range> carry_out;  // every value the loop's result can take
+  bool rolled_stricter = false;                             // one walk over carry_in rejects a typed write no single iteration does
   // Out-of-range accesses an unrolled iteration would reject (exact mode only;
   // Loop_range_eval::Oob_access). Valid even when `ok` is false: each was seen
   // on a reachable path at an exact index before the evaluation gave up.
@@ -13904,8 +13567,8 @@ struct Carry_ranges {
 // What the out-of-range probe needs from the plan (Loop_range_eval::enable_probe).
 struct Loop_probe_seeds {
   absl::flat_hash_map<std::string, int64_t> array_size;
-  absl::flat_hash_set<std::string>         runtime;
-  absl::flat_hash_set<std::string>         opaque;
+  absl::flat_hash_set<std::string> runtime;
+  absl::flat_hash_set<std::string> opaque;
 };
 
 // Iterate the body over its carries: exactly, one index value per iteration,
@@ -13913,24 +13576,23 @@ struct Loop_probe_seeds {
 // carry unions stop growing (or give up). `early_exit`: the body has a
 // break/continue/return, so the loop may leave after ANY iteration (at any
 // exit point in it), not only after the last one.
-Carry_ranges eval_carry_ranges(const Lnast& ln, const Lnast_nid& body, const std::string& ivar, int64_t first, int64_t step,
-                               uint64_t count, const Loop_range_eval::Env& base, const Loop_range_eval::Env& carry_init,
-                               const Loop_range_eval::Env& typed, const Loop_range_eval::Env& elem_typed,
-                               const Loop_range_eval::Callee_out& callee_out, bool early_exit,
+Carry_ranges eval_carry_ranges(const Lnast& ln, const Lnast_nid& body, const std::string& ivar, int64_t first, int64_t step, uint64_t count,
+                               const Loop_range_eval::Env& base, const Loop_range_eval::Env& carry_init, const Loop_range_eval::Env& typed,
+                               const Loop_range_eval::Env& elem_typed, const Loop_range_eval::Callee_out& callee_out, bool early_exit,
                                const Loop_probe_seeds* probe = nullptr) {
-  Carry_ranges       out;
-  Loop_range_eval    per_iter(ln, typed, elem_typed, callee_out);
-  const int64_t      last    = static_cast<int64_t>(static_cast<__int128>(first) + static_cast<__int128>(count - 1) * step);
-  const auto         domain  = Lnast_range::constant(std::min(first, last)).join(Lnast_range::constant(std::max(first, last)));
-  auto               current = carry_init;  // what enters the next iteration
-  auto&              u       = out.carry_in;
+  Carry_ranges out;
+  Loop_range_eval per_iter(ln, typed, elem_typed, callee_out);
+  const int64_t last = static_cast<int64_t>(static_cast<__int128>(first) + static_cast<__int128>(count - 1) * step);
+  const auto domain = Lnast_range::constant(std::min(first, last)).join(Lnast_range::constant(std::max(first, last)));
+  auto current = carry_init;  // what enters the next iteration
+  auto& u = out.carry_in;
   constexpr uint64_t kExactIterations = 4096;
-  const auto         join_in          = [&](const Loop_range_eval::Env& in) {
+  const auto join_in = [&](const Loop_range_eval::Env& in) {
     bool grew = false;
     for (auto& [c, r] : u) {
       const auto joined = Loop_range_eval::join(r, in.at(c));
-      grew              = grew || joined.is_unbounded() != r.is_unbounded() || joined.min != r.min || joined.max != r.max;
-      r                 = joined;
+      grew = grew || joined.is_unbounded() != r.is_unbounded() || joined.min != r.min || joined.max != r.max;
+      r = joined;
     }
     return grew;
   };
@@ -13953,7 +13615,7 @@ Carry_ranges eval_carry_ranges(const Lnast& ln, const Lnast_nid& body, const std
     }
     for (uint64_t k = 0; k < count; ++k) {
       join_in(current);
-      auto          env   = base;
+      auto env = base;
       const int64_t index = static_cast<int64_t>(static_cast<__int128>(first) + static_cast<__int128>(k) * step);
       env.insert_or_assign(ivar, Lnast_range::constant(index));
       for (const auto& [c, r] : current) {
@@ -13996,7 +13658,7 @@ Carry_ranges eval_carry_ranges(const Lnast& ln, const Lnast_nid& body, const std
   out.oob = std::move(per_iter.oob);
   // One walk over the unions, as the lifted body will judge it.
   Loop_range_eval rolled(ln, typed, elem_typed, callee_out);
-  auto            env = base;
+  auto env = base;
   env.insert_or_assign(ivar, domain);
   for (const auto& [c, r] : u) {
     const auto t = typed.find(c);
@@ -14010,7 +13672,7 @@ Carry_ranges eval_carry_ranges(const Lnast& ln, const Lnast_nid& body, const std
   // every iteration's (all_out). Converged: one walk over every iteration's
   // carry-in (exit points joined), which covers every iteration's carry-out.
   out.carry_out = early_exit && count <= kExactIterations ? std::move(all_out) : current;
-  out.ok        = true;
+  out.ok = true;
   return out;
 }
 
@@ -14022,7 +13684,7 @@ bool uPass_runner::subtree_writes_through_ref(const Lnast& ln, const Lnast_nid& 
   }
   if (Lnast_ntype::is_func_call(ln.get_type(nid))) {
     const auto dst = ln.get_first_child(nid);
-    const auto fn  = dst.is_invalid() ? dst : ln.get_sibling_next(dst);
+    const auto fn = dst.is_invalid() ? dst : ln.get_sibling_next(dst);
     for (auto a = fn.is_invalid() ? fn : ln.get_sibling_next(fn); !a.is_invalid(); a = ln.get_sibling_next(a)) {
       const auto key = Lnast_ntype::is_store(ln.get_type(a)) ? ln.get_first_child(a) : Lnast_nid{};
       if (key.is_invalid()) {
@@ -14048,8 +13710,8 @@ bool uPass_runner::subtree_writes_through_ref(const Lnast& ln, const Lnast_nid& 
 }
 
 uPass_runner::Loop_scope_facts& uPass_runner::loop_scope_facts(const Lnast_nid& definition) {
-  const auto& tree     = lm->get_lnast();
-  auto&       per_tree = loop_tree_facts_[tree.get()];
+  const auto& tree = lm->get_lnast();
+  auto& per_tree = loop_tree_facts_[tree.get()];
   if (per_tree.tree != tree) {
     per_tree = Loop_tree_facts{.tree = tree, .definitions = {}};
   }
@@ -14066,19 +13728,19 @@ const uPass_runner::Decl_sites::Map& uPass_runner::decl_sites_of(const std::shar
   if (slot && slot->tree == tree) {
     return slot->by_name;
   }
-  slot        = std::make_unique<Decl_sites>(Decl_sites{.tree = tree, .by_name = {}});
+  slot = std::make_unique<Decl_sites>(Decl_sites{.tree = tree, .by_name = {}});
   auto& sites = *slot;
-  const auto&            t = *tree;
+  const auto& t = *tree;
   std::vector<Lnast_nid> stack{t.get_root()};
   std::vector<Lnast_nid> kids;
   while (!stack.empty()) {  // preorder, outside nested lambdas
     const auto nid = stack.back();
     stack.pop_back();
-    const auto type   = t.get_type(nid);
-    bool       is_site = Lnast_ntype::is_declare(type);
+    const auto type = t.get_type(nid);
+    bool is_site = Lnast_ntype::is_declare(type);
     if (!is_site && Lnast_ntype::is_store(type)) {  // an io port: io -> tuple_add -> store
       const auto parent = t.get_parent(nid);
-      const auto grand  = parent.is_invalid() ? parent : t.get_parent(parent);
+      const auto grand = parent.is_invalid() ? parent : t.get_parent(parent);
       is_site = !grand.is_invalid() && Lnast_ntype::is_tuple_add(t.get_type(parent)) && Lnast_ntype::is_io(t.get_type(grand));
     }
     if (is_site) {
@@ -14102,9 +13764,9 @@ const Loop_tree_order& uPass_runner::loop_tree_order(const std::shared_ptr<Lnast
   if (slot && slot->tree == tree && slot->pre.contains(node)) {
     return *slot;
   }
-  slot       = std::make_unique<Loop_tree_order>();
-  auto& o    = *slot;
-  o.tree     = tree;
+  slot = std::make_unique<Loop_tree_order>();
+  auto& o = *slot;
+  o.tree = tree;
   const auto& t = *tree;
   constexpr auto kNone = std::numeric_limits<uint32_t>::max();
   absl::flat_hash_set<std::string_view> read;  // the names one domain reads
@@ -14121,8 +13783,10 @@ const Loop_tree_order& uPass_runner::loop_tree_order(const std::shared_ptr<Lnast
       }
     }
   };
-  std::vector<std::pair<Lnast_nid, uint32_t>> stack{{t.get_root(), kNone}};
-  std::vector<Lnast_nid>                      kids;
+  std::vector<std::pair<Lnast_nid, uint32_t>> stack{
+      {t.get_root(), kNone}
+  };
+  std::vector<Lnast_nid> kids;
   while (!stack.empty()) {  // preorder
     const auto [nid, par] = stack.back();
     stack.pop_back();
@@ -14169,8 +13833,7 @@ const Loop_tree_order& uPass_runner::loop_tree_order(const std::shared_ptr<Lnast
   return o;
 }
 
-bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string& ivar, int64_t lo, int64_t hi, int64_t step,
-                                  Loop_roll_plan& out) {
+bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string& ivar, int64_t lo, int64_t hi, int64_t step, Loop_roll_plan& out) {
   const auto refuse = [&](std::string_view why) {
     std::print("uPass - roll declined for `for {}`: {}\n", ivar, why);
     return false;
@@ -14185,8 +13848,8 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // negative bound to a positive one and `hi - lo` is not representable in
   // int64_t even though both endpoints are. Check descriptor representability
   // before narrowing; trip count is not an unrolling policy.
-  using i128            = __int128;
-  const i128 span       = static_cast<i128>(hi) - static_cast<i128>(lo);
+  using i128 = __int128;
+  const i128 span = static_cast<i128>(hi) - static_cast<i128>(lo);
   const i128 count_wide = span / static_cast<i128>(step) + 1;
   if (count_wide > static_cast<i128>(std::numeric_limits<uint64_t>::max())) {
     return refuse("trip count exceeds the loop descriptor range");
@@ -14198,18 +13861,18 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     return refuse("a call writes a variable back through `ref`");
   }
   out.has_loop_control = subtree_has_loop_control(ln, body_stmts);
-  const auto loop_nid  = ln.get_parent(body_stmts);  // the `for` node: the order anchor for written_before
+  const auto loop_nid = ln.get_parent(body_stmts);  // the `for` node: the order anchor for written_before
 
   Body_vars vars;
   collect_body_vars(ln, body_stmts, /*parent_is_call=*/false, vars);
-  const auto& written  = vars.written;
-  const auto& read     = vars.read;
+  const auto& written = vars.written;
+  const auto& read = vars.read;
   const auto& declared = vars.declared;
 
   out.first = lo;
-  out.step  = step;
+  out.step = step;
   out.count = count;
-  out.ivar  = ivar;
+  out.ivar = ivar;
   for (const auto& name : read) {
     out.actual_names[name] = lm->frame_variable(name);
   }
@@ -14218,14 +13881,14 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   }
 
   // Declared-in-body names are local; the iteration variable is the index.
-  const auto is_local   = [&](const std::string& n) { return declared.contains(n) || n == ivar; };
+  const auto is_local = [&](const std::string& n) { return declared.contains(n) || n == ivar; };
   const auto definition = enclosing_definition(ln, loop_nid);
-  auto&      facts      = loop_scope_facts(definition);
+  auto& facts = loop_scope_facts(definition);
 
   // Every written name at once: the tree's preorder index (built once per
   // tree) and one walk of the body (see written_before/body_must_write).
   const auto written_in_front = written_before(ln, loop_tree_order(lm->get_lnast(), loop_nid), loop_nid, written);
-  const auto must_written     = out.has_loop_control ? absl::flat_hash_set<std::string>{} : body_must_write(ln, body_stmts);
+  const auto must_written = out.has_loop_control ? absl::flat_hash_set<std::string>{} : body_must_write(ln, body_stmts);
   for (const auto& n : written) {
     if (is_local(n)) {
       continue;
@@ -14259,8 +13922,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     for (const auto* names : {&out.carries, &out.finals, &out.invariants}) {
       for (const auto& n : *names) {
         if (facts.maybe_invalid.contains(n)) {
-          return refuse(std::format("`{}` may be invalid (`nil`) and its valid does not cross the lifted body's ports",
-                                    upass::Lnast_manager::user_name(n)));
+          return refuse(std::format("`{}` may be invalid (`nil`) and its valid does not cross the lifted body's ports", upass::Lnast_manager::user_name(n)));
         }
       }
     }
@@ -14274,8 +13936,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     subtree_handshake_bases(ln, body_stmts, hs);
     for (const auto& n : hs) {
       if (!is_local(n)) {
-        return refuse(std::format("the body uses the handshake of `{}`, which does not cross the lifted body's ports",
-                                  upass::Lnast_manager::user_name(n)));
+        return refuse(std::format("the body uses the handshake of `{}`, which does not cross the lifted body's ports", upass::Lnast_manager::user_name(n)));
       }
     }
   }
@@ -14287,10 +13948,10 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // invariant port, or a captured constant, exactly as if the source hoisted
   // `const s_sel = s.sel` in front of the loop (Loop_roll_plan::Tuple_field).
   absl::flat_hash_map<std::string, std::string> field_paths;  // field port -> "<actual>.<field>"
-  std::vector<std::string>                      tuple_bases;  // still runtime in the body (domain/ring checks)
+  std::vector<std::string> tuple_bases;                       // still runtime in the body (domain/ring checks)
   {
     std::vector<std::string> kept;
-    const auto               field_reads = constant_field_reads(ln, body_stmts, out.invariants);
+    const auto field_reads = constant_field_reads(ln, body_stmts, out.invariants);
     for (auto& n : out.invariants) {
       const auto fields = field_reads.find(n);
       if (fields == field_reads.end()) {
@@ -14302,9 +13963,9 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       // reference left dangling read the moved-from (empty) string in dbg, so
       // the field path became ".out", had no type, and the loop unrolled only
       // there (opt happened to read the stale bytes back intact).
-      const std::string                        actual = out.actual_names.at(n);
+      const std::string actual = out.actual_names.at(n);
       std::vector<Loop_roll_plan::Tuple_field> entries;
-      bool                                     clash = false;
+      bool clash = false;
       for (const auto& [field, dotted] : fields->second) {
         const auto path = absl::StrCat(actual, ".", field);
         if (auto value = symbol_table_.known_const_scalar(path)) {
@@ -14312,8 +13973,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
           continue;
         }
         auto port = absl::StrCat(n, "__", field);
-        if (read.contains(port) || written.contains(port) || declared.contains(port) || port == ivar
-            || out.actual_names.contains(port)) {
+        if (read.contains(port) || written.contains(port) || declared.contains(port) || port == ivar || out.actual_names.contains(port)) {
           clash = true;
           break;
         }
@@ -14354,7 +14014,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     std::vector<std::pair<std::string, Dlop>> kept;
     for (auto& [n, value] : out.constants) {
       const auto& actual = out.actual_names.at(n);
-      const auto  it = std::find_if(unroll_indices_.rbegin(), unroll_indices_.rend(), [&](const Unroll_index& u) { return u.name == actual; });
+      const auto it = std::find_if(unroll_indices_.rbegin(), unroll_indices_.rend(), [&](const Unroll_index& u) { return u.name == actual; });
       if (it == unroll_indices_.rend() || !value.is_integer() || value.has_unknowns() || !value.is_just_i64()
           || !unrolled_index_promotable(ln, body_stmts, n)) {
         kept.emplace_back(n, std::move(value));
@@ -14416,9 +14076,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     const auto bundle = symbol_table_.get_bundle(out.actual_names.at(n));
     if ((bundle && bundle->get_attr("__array_size").is_integer()) || facts.arrays.contains(n)) {
       if (must_roll) {
-        loop_fail(ln.span_of_nearest(loop_nid),
-                  "unsupported",
-                  "loop-runtime-break-memory",
+        loop_fail(ln.span_of_nearest(loop_nid), "unsupported", "loop-runtime-break-memory",
                   std::format("a loop with a runtime `break`/`continue` may not write memory `{}` (a `reg` array)", n),
                   "such a loop stays rolled, and a rolled body cannot write a memory; write it after the loop, or make the "
                   "exit condition comptime so the loop unrolls");
@@ -14476,16 +14134,15 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // source-unrolled: upass.bitwidth observes successive values and emits the
   // range/overflow diagnostics that compiling the lifted body once cannot see.
   // Calls make the boundary runtime even with constant-looking actuals.
-  const auto known_before_loop
-      = [&](const std::string& name) { return symbol_table_.known_const_scalar(out.actual_names.at(name)).has_value(); };
-  const bool constant_arithmetic = std::ranges::all_of(out.invariants, known_before_loop)
-                                   && std::ranges::all_of(out.carries, known_before_loop) && !subtree_has_call(ln, body_stmts);
+  const auto known_before_loop = [&](const std::string& name) { return symbol_table_.known_const_scalar(out.actual_names.at(name)).has_value(); };
+  const bool constant_arithmetic
+      = std::ranges::all_of(out.invariants, known_before_loop) && std::ranges::all_of(out.carries, known_before_loop) && !subtree_has_call(ln, body_stmts);
 
   // Boundary types. These io declarations establish the loop's width contract
   // before graph bitwidth inference (set_subgraph_boundary_bw re-reads outputs),
   // so a name with no declared type cannot roll.
-  const auto& encl_io    = lm->get_lnast()->io_meta();
-  const auto  encl_input = [&](const std::string& nm) -> const Lnast_io_entry* {
+  const auto& encl_io = lm->get_lnast()->io_meta();
+  const auto encl_input = [&](const std::string& nm) -> const Lnast_io_entry* {
     for (const auto& ce : encl_io.inputs) {
       if (ce.name == nm) {
         return &ce;
@@ -14557,8 +14214,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       loop_path.insert(p);
     }
     const auto hidden_arm = [&](const Lnast& tree, const Lnast_nid& parent, const Lnast_nid& child) {
-      return &tree == &ln && Lnast_ntype::is_if_like(tree.get_type(parent)) && Lnast_ntype::is_stmts(tree.get_type(child))
-             && !loop_path.contains(child);
+      return &tree == &ln && Lnast_ntype::is_if_like(tree.get_type(parent)) && Lnast_ntype::is_stmts(tree.get_type(child)) && !loop_path.contains(child);
     };
     // A declaration site the loop can see: no `if` arm on its path is hidden.
     const auto visible = [&](const Lnast& tree, const Lnast_nid& site) {
@@ -14581,27 +14237,25 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     // (decl_sites_of), visited in source order exactly as a scan from the root
     // would reach them: one root scan per typed name was O(names x tree).
     const auto resolve_decl_in = [&](const std::shared_ptr<Lnast>& tree_ptr, std::string_view first_name) {
-      const Lnast&                          tree       = *tree_ptr;
-      const auto&                           decl_sites = decl_sites_of(tree_ptr);
-      absl::flat_hash_set<std::string>      resolving;
+      const Lnast& tree = *tree_ptr;
+      const auto& decl_sites = decl_sites_of(tree_ptr);
+      absl::flat_hash_set<std::string> resolving;
       std::function<bool(std::string_view)> resolve_decl = [&](std::string_view wanted) {
         if (!resolving.emplace(wanted).second) {
           return false;
         }
         const auto match = [&](const Lnast_nid& nid) -> bool {
-          const auto parent      = tree.get_parent(nid);
+          const auto parent = tree.get_parent(nid);
           const auto grandparent = parent.is_invalid() ? parent : tree.get_parent(parent);
-          const bool io_port     = Lnast_ntype::is_store(tree.get_type(nid)) && !parent.is_invalid()
-                               && Lnast_ntype::is_tuple_add(tree.get_type(parent)) && !grandparent.is_invalid()
-                               && Lnast_ntype::is_io(tree.get_type(grandparent));
+          const bool io_port = Lnast_ntype::is_store(tree.get_type(nid)) && !parent.is_invalid() && Lnast_ntype::is_tuple_add(tree.get_type(parent))
+                               && !grandparent.is_invalid() && Lnast_ntype::is_io(tree.get_type(grandparent));
           if (Lnast_ntype::is_declare(tree.get_type(nid)) || io_port) {
             auto target = tree.get_first_child(nid);
             auto type_n = target.is_invalid() ? target : tree.get_sibling_next(target);
             if (io_port && !type_n.is_invalid()) {
               type_n = tree.get_sibling_next(type_n);  // skip the port default
             }
-            if (!target.is_invalid() && !type_n.is_invalid() && Lnast_ntype::is_ref(tree.get_type(target))
-                && tree.get_name(target) == wanted) {
+            if (!target.is_invalid() && !type_n.is_invalid() && Lnast_ntype::is_ref(tree.get_type(target)) && tree.get_name(target) == wanted) {
               const auto tt = tree.get_type(type_n);
               if (Lnast_ntype::is_prim_type_bool(tt)) {
                 sp = Spec_port{.inject = true, .kind = Io_kind::boolean};
@@ -14621,10 +14275,9 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
                     sp = Spec_port{.inject = true, .kind = Io_kind::boolean, .array_size = ci->array_size};
                     return true;
                   }
-                  const auto elem_max
-                      = ci->elem_signed ? upass::signed_max_from_bits(ci->elem_bits) : upass::unsigned_max_from_bits(ci->elem_bits);
+                  const auto elem_max = ci->elem_signed ? upass::signed_max_from_bits(ci->elem_bits) : upass::unsigned_max_from_bits(ci->elem_bits);
                   const auto elem_min = ci->elem_signed ? upass::signed_min_from_bits(ci->elem_bits) : *Dlop::from_pyrope("0");
-                  sp                  = Spec_port{.inject = true, .max = elem_max, .min = elem_min, .array_size = ci->array_size};
+                  sp = Spec_port{.inject = true, .max = elem_max, .min = elem_min, .array_size = ci->array_size};
                   return true;
                 }
               }
@@ -14634,8 +14287,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
                 // A REF bound leaf is a generic-width port bound only the call's
                 // binds can fold (a template io `prim_type_int(ref %t, 0)`): it
                 // is not this variable's type, so let the fallbacks below decide.
-                if ((!max_n.is_invalid() && Lnast_ntype::is_ref(tree.get_type(max_n)))
-                    || (!min_n.is_invalid() && Lnast_ntype::is_ref(tree.get_type(min_n)))) {
+                if ((!max_n.is_invalid() && Lnast_ntype::is_ref(tree.get_type(max_n))) || (!min_n.is_invalid() && Lnast_ntype::is_ref(tree.get_type(min_n)))) {
                   return false;
                 }
                 std::optional<Dlop> max;
@@ -14660,7 +14312,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
                 // `[N]T` port (element range + size). A nested element type
                 // (2-D) is not a packed lane array and does not roll.
                 auto elem_n = tree.get_first_child(type_n);
-                auto len_n  = elem_n.is_invalid() ? elem_n : tree.get_sibling_next(elem_n);
+                auto len_n = elem_n.is_invalid() ? elem_n : tree.get_sibling_next(elem_n);
                 if (elem_n.is_invalid() || len_n.is_invalid() || !Lnast_ntype::is_const(tree.get_type(len_n))) {
                   return false;
                 }
@@ -14675,9 +14327,9 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
                 if (!Lnast_ntype::is_prim_type_int(tree.get_type(elem_n))) {
                   return false;
                 }
-                const int64_t       count_i = *lanes;
-                auto                max_n   = tree.get_first_child(elem_n);
-                auto                min_n   = max_n.is_invalid() ? max_n : tree.get_sibling_next(max_n);
+                const int64_t count_i = *lanes;
+                auto max_n = tree.get_first_child(elem_n);
+                auto min_n = max_n.is_invalid() ? max_n : tree.get_sibling_next(max_n);
                 std::optional<Dlop> max;
                 std::optional<Dlop> min;
                 if (!max_n.is_invalid() && Lnast_ntype::is_const(tree.get_type(max_n))) {
@@ -14777,8 +14429,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // needs BOTH bounds: with one side open SSA derives no width for the port and
   // it lowers as a single bit (a bare `unsigned` declaration, or a generic
   // bound nothing folded).
-  const auto half_open
-      = [](const Spec_port& sp) { return sp.kind != Io_kind::boolean && sp.type_name.empty() && (!sp.max || !sp.min); };
+  const auto half_open = [](const Spec_port& sp) { return sp.kind != Io_kind::boolean && sp.type_name.empty() && (!sp.max || !sp.min); };
   for (const auto& n : out.carries) {
     // The flop stays in the enclosing definition. Q is an invariant input;
     // only the pending D value participates in the ordinal carry chain.
@@ -14837,7 +14488,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     if (const auto fit = field_paths.find(n); fit != field_paths.end()) {
       // A field port: the declared facts of that field (an instance output's
       // port type), else its value envelope where the loop starts.
-      Spec_port  sp;
+      Spec_port sp;
       const auto f = upass::decl_facts::lookup_operand(symbol_table_, lm->get_lnast().get(), fit->second);
       if (f && f->kind == upass::decl_facts::Num::boolean) {
         sp = Spec_port{.inject = true, .kind = Io_kind::boolean};
@@ -14868,7 +14519,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     if (!type_of(n, sp) || half_open(sp)) {
       // Unlike a carry, an invariant cannot widen while this loop executes.
       // Its inferred value envelope is therefore a valid boundary contract.
-      sp                 = Spec_port{};
+      sp = Spec_port{};
       const auto& actual = out.actual_names.at(n);
       if (auto bundle = symbol_table_.get_bundle(actual)) {
         const auto& value = bundle->get_entry(bundle_path::of_string("0"));
@@ -14879,9 +14530,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       if (!sp.inject) {
         const auto& ranges = ln.bw_meta().ranges;
         if (auto it = ranges.find(actual); it != ranges.end() && !it->second.unbounded) {
-          sp = Spec_port{.inject = true,
-                         .max    = *Dlop::create_integer(it->second.max),
-                         .min    = *Dlop::create_integer(it->second.min)};
+          sp = Spec_port{.inject = true, .max = *Dlop::create_integer(it->second.max), .min = *Dlop::create_integer(it->second.min)};
         }
       }
       if (!sp.inject) {
@@ -14890,8 +14539,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
     }
     out.types[n] = sp;
   }
-  if (constant_arithmetic
-      && std::ranges::any_of(out.carries, [&](const std::string& n) { return out.types.at(n).kind != Io_kind::boolean; })) {
+  if (constant_arithmetic && std::ranges::any_of(out.carries, [&](const std::string& n) { return out.types.at(n).kind != Io_kind::boolean; })) {
     return refuse("rolling would hide per-iteration range/overflow diagnostics on a bounded carry");
   }
   std::vector<Loop_range_eval::Oob_access> oob_found;  // reported once the roll is decided (below)
@@ -14913,8 +14561,8 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       if (sp.kind == Io_kind::boolean && sp.array_size == 0) {
         return Lnast_range::boolean();
       }
-      if (sp.array_size != 0 || !sp.max || !sp.min || !sp.max->is_integer() || !sp.min->is_integer()
-          || sp.max->get_signed_bits() > 62 || sp.min->get_signed_bits() > 62) {
+      if (sp.array_size != 0 || !sp.max || !sp.min || !sp.max->is_integer() || !sp.min->is_integer() || sp.max->get_signed_bits() > 62
+          || sp.min->get_signed_bits() > 62) {
         return std::nullopt;
       }
       return Lnast_range::constant(sp.min->to_just_i64()).join(Lnast_range::constant(sp.max->to_just_i64()));
@@ -14927,8 +14575,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
         if (const auto v = symbol_table_.known_const_scalar(actual); v && v->is_integer() && v->get_signed_bits() <= 62) {
           return Lnast_range::constant(v->to_just_i64());
         }
-        if (const auto r = value_range_of(Lnast_node::create_ref(actual));
-            r.bounded() && r.min->get_signed_bits() <= 62 && r.max->get_signed_bits() <= 62) {
+        if (const auto r = value_range_of(Lnast_node::create_ref(actual)); r.bounded() && r.min->get_signed_bits() <= 62 && r.max->get_signed_bits() <= 62) {
           return Lnast_range::constant(r.min->to_just_i64()).join(Lnast_range::constant(r.max->to_just_i64()));
         }
       }
@@ -14936,15 +14583,15 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       const auto r = t == out.types.end() ? std::nullopt : spec_range(t->second);
       return r ? *r : Lnast_range::make_unbounded();
     };
-    Loop_range_eval::Env             typed;
-    Loop_range_eval::Env             elem_typed;  // an array carry's element type
+    Loop_range_eval::Env typed;
+    Loop_range_eval::Env elem_typed;  // an array carry's element type
     absl::flat_hash_set<std::string> typed_names;
     for (const auto& [n, sp] : out.types) {
       if (const auto r = spec_range(sp); r && sp.kind != Io_kind::boolean) {
         typed.emplace(n, *r);
         typed_names.emplace(n);
-      } else if (sp.array_size != 0 && sp.kind != Io_kind::boolean && sp.max && sp.min && sp.max->is_integer()
-                 && sp.min->is_integer() && sp.max->get_signed_bits() <= 62 && sp.min->get_signed_bits() <= 62) {
+      } else if (sp.array_size != 0 && sp.kind != Io_kind::boolean && sp.max && sp.min && sp.max->is_integer() && sp.min->is_integer()
+                 && sp.max->get_signed_bits() <= 62 && sp.min->get_signed_bits() <= 62) {
         elem_typed.emplace(n, Lnast_range::constant(sp.min->to_just_i64()).join(Lnast_range::constant(sp.max->to_just_i64())));
       }
     }
@@ -14958,9 +14605,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       // A promoted unrolled index takes every value of its loop's domain in
       // the definition the copies share, not just this copy's.
       const auto pit = promoted.find(n);
-      const auto r   = pit != promoted.end()
-                           ? Lnast_range::constant(pit->second.first).join(Lnast_range::constant(pit->second.second))
-                           : entry_range(n);
+      const auto r = pit != promoted.end() ? Lnast_range::constant(pit->second.first).join(Lnast_range::constant(pit->second.second)) : entry_range(n);
       base.emplace(n, r);
       if (!r.is_unbounded()) {
         out.invariant_ranges.emplace(n, std::pair{r.min, r.max});
@@ -15005,8 +14650,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
         return Lnast_range::constant(o.range_min).join(Lnast_range::constant(o.range_max));
       }
       if (o.bits > 0 && o.bits <= 62) {
-        return o.is_signed ? Lnast_range::sext_to(o.bits - 1)
-                           : Lnast_range::constant(0).join(Lnast_range::constant((int64_t{1} << o.bits) - 1));
+        return o.is_signed ? Lnast_range::sext_to(o.bits - 1) : Lnast_range::constant(0).join(Lnast_range::constant((int64_t{1} << o.bits) - 1));
       }
       return std::nullopt;
     };
@@ -15022,10 +14666,8 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
         continue;
       }
       const auto act = out.actual_names.find(n);
-      const auto b   = act == out.actual_names.end() ? nullptr : symbol_table_.get_bundle(act->second);
-      if (b && std::ranges::none_of(b->get_attrs(), [](const auto& kv) {
-            return std::string_view(kv.first).starts_with("__array_n");
-          })) {
+      const auto b = act == out.actual_names.end() ? nullptr : symbol_table_.get_bundle(act->second);
+      if (b && std::ranges::none_of(b->get_attrs(), [](const auto& kv) { return std::string_view(kv.first).starts_with("__array_n"); })) {
         probe.array_size.emplace(n, sp.array_size);
       }
     }
@@ -15041,18 +14683,7 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
         probe.runtime.emplace(n);
       }
     }
-    auto cr = eval_carry_ranges(ln,
-                                body_stmts,
-                                ivar,
-                                lo,
-                                step,
-                                count,
-                                base,
-                                carry_init,
-                                typed,
-                                elem_typed,
-                                callee_out,
-                                out.has_loop_control,
+    auto cr = eval_carry_ranges(ln, body_stmts, ivar, lo, step, count, base, carry_init, typed, elem_typed, callee_out, out.has_loop_control,
                                 // Verilog keeps its own out-of-range rules (a
                                 // write dropped, a read X), and a template's
                                 // dims fold in its specializations.
@@ -15110,10 +14741,9 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       }
       return b;
     };
-    const int w     = std::max(sbits(lo), sbits(last));
-    out.types[ivar] = lo >= 0 && last >= lo
-                          ? Spec_port{.inject = true, .max = *Dlop::create_integer(last), .min = *Dlop::create_integer(lo)}
-                          : Spec_port{.inject = true, .max = upass::signed_max_from_bits(w), .min = upass::signed_min_from_bits(w)};
+    const int w = std::max(sbits(lo), sbits(last));
+    out.types[ivar] = lo >= 0 && last >= lo ? Spec_port{.inject = true, .max = *Dlop::create_integer(last), .min = *Dlop::create_integer(lo)}
+                                            : Spec_port{.inject = true, .max = upass::signed_max_from_bits(w), .min = upass::signed_min_from_bits(w)};
   }
 
   // A compiler-owned port name must not collide with a source variable. EVERY
@@ -15137,35 +14767,33 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
   // with the unrolled diagnostics (upass.constprop's element index,
   // upass.bitwidth's bit range), once per access.
   for (const auto& a : oob_found) {
-    auto       where = ln.span_of_nearest(a.stmt);
+    auto where = ln.span_of_nearest(a.stmt);
     const auto shown = upass::Lnast_manager::user_name(a.name);
-    const auto at    = std::format("rolled loop `for {}`, iteration {} = {}", upass::Lnast_manager::user_name(ivar),
-                                upass::Lnast_manager::user_name(ivar), a.iter);
-    const auto msg   = a.bits ? std::format("bit range ending at {} does not fit the {}-bit destination", a.index, a.size)
-                              : std::format("Pyrope array index {} is outside [0, {}) for `{}`", a.index, a.size, shown);
-    if (!loop_oob_reported_
-             .insert(std::format("{}@{}:{}:{}", msg, where.file, where.start_line.value_or(0), where.start_col.value_or(0)))
-             .second) {
+    const auto at
+        = std::format("rolled loop `for {}`, iteration {} = {}", upass::Lnast_manager::user_name(ivar), upass::Lnast_manager::user_name(ivar), a.iter);
+    const auto msg = a.bits ? std::format("bit range ending at {} does not fit the {}-bit destination", a.index, a.size)
+                            : std::format("Pyrope array index {} is outside [0, {}) for `{}`", a.index, a.size, shown);
+    if (!loop_oob_reported_.insert(std::format("{}@{}:{}:{}", msg, where.file, where.start_line.value_or(0), where.start_col.value_or(0))).second) {
       continue;
     }
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = a.bits ? "bit-range-overflow" : "array-index-out-of-range",
+        .code = a.bits ? "bit-range-overflow" : "array-index-out-of-range",
         .category = a.bits ? "bitwidth" : "type",
-        .pass     = "upass.runner",
-        .message  = msg,
-        .span     = std::move(where),
-        .hint     = a.bits ? std::format("keep the selection within the destination storage ({})", at)
-                           : std::format("use an index within the array's declared extent ({})", at),
+        .pass = "upass.runner",
+        .message = msg,
+        .span = std::move(where),
+        .hint = a.bits ? std::format("keep the selection within the destination storage ({})", at)
+                       : std::format("use an index within the array's declared extent ({})", at),
     });
   }
   return true;
 }
 
 std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts, Loop_roll_plan& plan) {
-  const auto& src  = lm->get_lnast();
-  auto        body = std::make_shared<Lnast>(plan.mangled);
-  auto        root = body->set_root(Lnast_ntype::create_top());
+  const auto& src = lm->get_lnast();
+  auto body = std::make_shared<Lnast>(plan.mangled);
+  auto root = body->set_root(Lnast_ntype::create_top());
   if (const auto id = src->get_srcid(body_stmts); id != hhds::SourceId_invalid) {
     body->set_srcid(root, body->source_locator().import_from(src->source_locator(), id));
   }
@@ -15217,10 +14845,8 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   body->set_skip_validcheck(src->get_skip_validcheck() || (src->is_fluid() && !src->get_skip_fluidcheck()));
   // The storage type has a sign bit, but the index only takes values in this
   // elaborated domain. Preserve that tighter fact for shift/range analysis.
-  const auto last_index
-      = static_cast<int64_t>(static_cast<__int128>(plan.first) + static_cast<__int128>(plan.count - 1) * plan.step);
-  body->bw_meta().ranges[plan.ivar]
-      = BitwidthEntry{.min = std::min(plan.first, last_index), .max = std::max(plan.first, last_index), .unbounded = false};
+  const auto last_index = static_cast<int64_t>(static_cast<__int128>(plan.first) + static_cast<__int128>(plan.count - 1) * plan.step);
+  body->bw_meta().ranges[plan.ivar] = BitwidthEntry{.min = std::min(plan.first, last_index), .max = std::max(plan.first, last_index), .unbounded = false};
   // A one-trip body's physical index pin still has at least one bit. Keep
   // its exact value even when a consumer has expanded away the parent loop.
   if (plan.count == 1) {
@@ -15295,7 +14921,7 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   };
 
   auto io_n = body->add_child(root, Lnast_ntype::create_io());
-  auto ins  = body->add_child(io_n, Lnast_ntype::create_tuple_add());
+  auto ins = body->add_child(io_n, Lnast_ntype::create_tuple_add());
   add_port(ins, plan.ivar, plan.types.at(plan.ivar), false);
   const Spec_port bool_port{.inject = true, .max = *Dlop::from_pyrope("1"), .min = *Dlop::from_pyrope("0")};
   // Every compiler-generated loop definition has the local activation ABI.
@@ -15352,8 +14978,8 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   // Prologue: seed each carry as an ordinary `mut` local from its input port,
   // so the copied body's reads and writes of that name need no substitution.
   for (const auto& n : plan.carries) {
-    const auto& p   = plan.types.at(n);
-    auto        dcl = body->add_child(stmts, Lnast_ntype::create_declare());
+    const auto& p = plan.types.at(n);
+    auto dcl = body->add_child(stmts, Lnast_ntype::create_declare());
     body->add_child(dcl, Lnast_node::create_ref(plan.registers.contains(n) ? n + std::string(kCarryNextSuffix) : n));
     add_value_type(dcl, p);
     body->add_child(dcl, Lnast_node::create_const("mut"));
@@ -15404,8 +15030,8 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
     return f == b->second.end() ? nullptr : f->second;
   };
   const auto field_of_get = [&](const Lnast_nid& n) -> const Loop_roll_plan::Tuple_field* {
-    const auto dst   = src->get_first_child(n);
-    const auto base  = dst.is_invalid() ? dst : src->get_sibling_next(dst);
+    const auto dst = src->get_first_child(n);
+    const auto base = dst.is_invalid() ? dst : src->get_sibling_next(dst);
     const auto field = base.is_invalid() ? base : src->get_sibling_next(base);
     if (field.is_invalid() || !Lnast_ntype::is_ref(src->get_type(base)) || !Lnast_ntype::is_const(src->get_type(field))
         || !src->get_sibling_next(field).is_invalid()) {
@@ -15418,16 +15044,14 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
     const auto f = b->second.find(src->get_name(field));
     return f == b->second.end() ? nullptr : f->second;
   };
-  const auto field_value = [](const Loop_roll_plan::Tuple_field& f) {
-    return f.value ? Lnast_node::create_const(f.value->to_pyrope()) : Lnast_node::create_ref(f.port);
-  };
+  const auto field_value
+      = [](const Loop_roll_plan::Tuple_field& f) { return f.value ? Lnast_node::create_const(f.value->to_pyrope()) : Lnast_node::create_ref(f.port); };
   absl::flat_hash_set<Lnast_nid> field_dirty;  // a field read at or below
   if (!tuple_fields.empty()) {
     for (const auto& node : src->depth_preorder(body_stmts)) {
       const auto n = Lnast_nid(node);
       const auto t = src->get_type(n);
-      if ((Lnast_ntype::is_ref(t) && field_of_ref(src->get_name(n)) != nullptr)
-          || (Lnast_ntype::is_tuple_get(t) && field_of_get(n) != nullptr)) {
+      if ((Lnast_ntype::is_ref(t) && field_of_ref(src->get_name(n)) != nullptr) || (Lnast_ntype::is_tuple_get(t) && field_of_get(n) != nullptr)) {
         for (auto p = n; !p.is_invalid() && p != body_stmts && field_dirty.insert(p).second; p = src->get_parent(p)) {
         }
       }
@@ -15475,16 +15099,15 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
     }
   };
   copy_controlled_stmt = [&](const Lnast_nid& source_stmt, const Lnast_nid& target_stmts) {
-    const auto type        = src->get_type(source_stmt);
+    const auto type = src->get_type(source_stmt);
     // Pure three-address computations and declarations are safe to evaluate
     // while inactive and must remain outside the runtime predicate. Besides
     // avoiding useless muxes, this preserves COMPTIME structure: a nested
     // range's `4-1` and `range(0,3)` producers cannot sit under `if __valid`, or
     // the inner `for` sees an uncertain iterable and is rejected as runtime.
     // Observable writes/calls/properties and control nodes stay guarded.
-    const bool needs_guard = Lnast_ntype::is_store(type) || Lnast_ntype::is_func_call(type) || Lnast_ntype::is_cassert(type)
-                             || Lnast_ntype::is_if(type) || Lnast_ntype::is_unique_if(type) || Lnast_ntype::is_for(type)
-                             || Lnast_ntype::is_while(type) || Lnast_ntype::is_func_break(type)
+    const bool needs_guard = Lnast_ntype::is_store(type) || Lnast_ntype::is_func_call(type) || Lnast_ntype::is_cassert(type) || Lnast_ntype::is_if(type)
+                             || Lnast_ntype::is_unique_if(type) || Lnast_ntype::is_for(type) || Lnast_ntype::is_while(type) || Lnast_ntype::is_func_break(type)
                              || Lnast_ntype::is_func_continue(type) || Lnast_ntype::is_func_return(type);
     if (!needs_guard) {
       copy_body(source_stmt, target_stmts);
@@ -15538,12 +15161,11 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   // the loop. Explicit reads see Q; stores and partial-write bases update D.
   if (!plan.registers.empty()) {
     absl::flat_hash_map<std::string, std::string> register_writes;
-    std::function<void(const Lnast_nid&)>         collect_register_writes = [&](const Lnast_nid& nid) {
+    std::function<void(const Lnast_nid&)> collect_register_writes = [&](const Lnast_nid& nid) {
       if (Lnast_ntype::is_store(body->get_type(nid))) {
-        auto dst   = body->get_first_child(nid);
+        auto dst = body->get_first_child(nid);
         auto value = dst.is_invalid() ? dst : body->get_sibling_next(dst);
-        if (!value.is_invalid() && plan.registers.contains(std::string(body->get_name(dst)))
-            && Lnast_ntype::is_ref(body->get_type(value))) {
+        if (!value.is_invalid() && plan.registers.contains(std::string(body->get_name(dst))) && Lnast_ntype::is_ref(body->get_type(value))) {
           register_writes[std::string(body->get_name(value))] = body->get_name(dst);
         }
       }
@@ -15553,8 +15175,8 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
     };
     collect_register_writes(stmts);
     std::function<void(const Lnast_nid&, bool)> rewrite_registers = [&](const Lnast_nid& nid, bool keys) {
-      const auto type   = body->get_type(nid);
-      auto       target = body->get_first_child(nid);
+      const auto type = body->get_type(nid);
+      auto target = body->get_first_child(nid);
       if (Lnast_ntype::is_store(type) && !keys && !target.is_invalid()) {
         const std::string name{body->get_name(target)};
         if (plan.registers.contains(name)) {
@@ -15596,7 +15218,7 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
       }
       if (Lnast_ntype::is_func_call(body->get_type(nid))) {
         auto dst = body->get_first_child(nid);
-        auto fn  = dst.is_invalid() ? dst : body->get_sibling_next(dst);
+        auto fn = dst.is_invalid() ? dst : body->get_sibling_next(dst);
         if (!fn.is_invalid() && Lnast_ntype::is_ref(body->get_type(fn))) {
           const std::string callee{body->get_name(fn)};
           if (auto fv = try_fold_ref(lm->frame_variable(callee)); fv && fv->is_string()) {
@@ -15635,7 +15257,7 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   // there no longer matches the name the rolled call binds. Demote here, by
   // the same rule, and have the call use the recorded port names.
   const auto demoted = upass::demote_stale_ssa(*body, root);
-  auto&      ranges  = body->bw_meta().ranges;
+  auto& ranges = body->bw_meta().ranges;
   for (const auto& [from, to] : demoted) {
     if (plan.actual_names.contains(from)) {
       plan.port_names.emplace(from, to);
@@ -15685,14 +15307,8 @@ void uPass_runner::lift_or_share_loop(const Lnast_nid& body_stmts, Loop_roll_pla
         return std::format("{}:?", n);
       }
       const auto& t = it->second;
-      return std::format("{}:{}/{}/{}/{}/{}/{}",
-                         n,
-                         t.inject,
-                         static_cast<int>(t.kind),
-                         t.max ? t.max->to_pyrope() : std::string("-"),
-                         t.min ? t.min->to_pyrope() : std::string("-"),
-                         t.type_name,
-                         t.array_size);
+      return std::format("{}:{}/{}/{}/{}/{}/{}", n, t.inject, static_cast<int>(t.kind), t.max ? t.max->to_pyrope() : std::string("-"),
+                         t.min ? t.min->to_pyrope() : std::string("-"), t.type_name, t.array_size);
     };
     std::string sig = std::format("{}|{}|{}", p.ivar, p.step, p.has_loop_control);
     for (const auto& [n, v] : p.constants) {
@@ -15723,13 +15339,9 @@ void uPass_runner::lift_or_share_loop(const Lnast_nid& body_stmts, Loop_roll_pla
   const auto sig = signature_of(plan);
 
   const auto last = static_cast<int64_t>(static_cast<__int128>(plan.first) + static_cast<__int128>(plan.count - 1) * plan.step);
-  const auto lo   = std::min(plan.first, last);
-  const auto hi   = std::max(plan.first, last);
-  const auto key  = std::format("{}|{}|{}|{}",
-                               lm->outlining_owner(),
-                               static_cast<const void*>(lm->get_lnast().get()),
-                               body_stmts.get_debug_nid(),
-                               sig);
+  const auto lo = std::min(plan.first, last);
+  const auto hi = std::max(plan.first, last);
+  const auto key = std::format("{}|{}|{}|{}", lm->outlining_owner(), static_cast<const void*>(lm->get_lnast().get()), body_stmts.get_debug_nid(), sig);
   plan.inst = std::format("u_loop_{}", roll_seq_);
   // The lifted body's index port and range cover the domain it was lifted for
   // and the carry/invariant ranges seed its analysis: an occurrence whose
@@ -15737,8 +15349,8 @@ void uPass_runner::lift_or_share_loop(const Lnast_nid& body_stmts, Loop_roll_pla
   // its own definition would, so it instantiates that definition (with its
   // own first/count descriptor).
   if (const auto it = rolled_loop_defs_.find(key); it != rolled_loop_defs_.end()) {
-    auto&      def   = it->second;
-    const bool fits  = lo >= def.lo && hi <= def.hi && ranges_within(plan.carry_in_ranges, def.plan.carry_in_ranges)
+    auto& def = it->second;
+    const bool fits = lo >= def.lo && hi <= def.hi && ranges_within(plan.carry_in_ranges, def.plan.carry_in_ranges)
                       && ranges_within(plan.invariant_ranges, def.plan.invariant_ranges);
     // A domain outside the definition's (`for j in 0..<i` grows with `i`):
     // widen the definition to the hull of both when the hull is a domain this
@@ -15748,24 +15360,23 @@ void uPass_runner::lift_or_share_loop(const Lnast_nid& body_stmts, Loop_roll_pla
     // index port and published ranges can change in place.
     bool widened = false;
     if (!fits && def.body && plan.step > 0 && ((lo - def.lo) % plan.step) == 0) {
-      const auto     hull_lo = std::min(lo, def.lo);
-      const auto     hull_hi = std::max(hi, def.hi);
+      const auto hull_lo = std::min(lo, def.lo);
+      const auto hull_hi = std::max(hi, def.hi);
       Loop_roll_plan wide;
       // The hull may hold indices neither occurrence runs: each occurrence's
       // own plan already probed its accesses (Loop_range_eval::Oob_access).
       loop_oob_probe_off_ = true;
-      const bool wide_ok  = plan_loop_roll(body_stmts, plan.ivar, hull_lo, hull_hi, plan.step, wide);
+      const bool wide_ok = plan_loop_roll(body_stmts, plan.ivar, hull_lo, hull_hi, plan.step, wide);
       loop_oob_probe_off_ = false;
-      if (wide_ok && signature_of(wide) == sig
-          && ranges_within(def.plan.carry_in_ranges, wide.carry_in_ranges) && ranges_within(plan.carry_in_ranges, wide.carry_in_ranges)
-          && ranges_within(def.plan.invariant_ranges, wide.invariant_ranges)
+      if (wide_ok && signature_of(wide) == sig && ranges_within(def.plan.carry_in_ranges, wide.carry_in_ranges)
+          && ranges_within(plan.carry_in_ranges, wide.carry_in_ranges) && ranges_within(def.plan.invariant_ranges, wide.invariant_ranges)
           && ranges_within(plan.invariant_ranges, wide.invariant_ranges)) {
         widen_lifted_loop(def, wide, hull_lo, hull_hi);
         widened = true;
       }
     }
     if (fits || widened) {
-      plan.mangled    = def.plan.mangled;
+      plan.mangled = def.plan.mangled;
       plan.port_names = def.plan.port_names;
       ++roll_seq_;
       return;
@@ -15781,8 +15392,8 @@ void uPass_runner::lift_or_share_loop(const Lnast_nid& body_stmts, Loop_roll_pla
 }
 
 void uPass_runner::widen_lifted_loop(Rolled_loop_def& def, const Loop_roll_plan& wide, int64_t lo, int64_t hi) {
-  auto&      body    = *def.body;
-  auto&      ranges  = body.bw_meta().ranges;
+  auto& body = *def.body;
+  auto& ranges = body.bw_meta().ranges;
   const auto in_body = [&](const std::string& n) {
     const auto it = def.plan.port_names.find(n);
     return it == def.plan.port_names.end() ? n : it->second;
@@ -15793,15 +15404,14 @@ void uPass_runner::widen_lifted_loop(Rolled_loop_def& def, const Loop_roll_plan&
     if (!Lnast_ntype::is_io(body.get_type(io))) {
       continue;
     }
-    const auto ins   = body.get_first_child(io);
-    const auto port  = ins.is_invalid() ? ins : body.get_first_child(ins);
-    const auto name  = port.is_invalid() ? port : body.get_first_child(port);
-    const auto dflt  = name.is_invalid() ? name : body.get_sibling_next(name);
-    const auto type  = dflt.is_invalid() ? dflt : body.get_sibling_next(dflt);
+    const auto ins = body.get_first_child(io);
+    const auto port = ins.is_invalid() ? ins : body.get_first_child(ins);
+    const auto name = port.is_invalid() ? port : body.get_first_child(port);
+    const auto dflt = name.is_invalid() ? name : body.get_sibling_next(name);
+    const auto type = dflt.is_invalid() ? dflt : body.get_sibling_next(dflt);
     const auto max_n = type.is_invalid() ? type : body.get_first_child(type);
     const auto min_n = max_n.is_invalid() ? max_n : body.get_sibling_next(max_n);
-    if (!min_n.is_invalid() && body.get_name(name) == wide.ivar && Lnast_ntype::is_prim_type_int(body.get_type(type))
-        && index_type.max && index_type.min) {
+    if (!min_n.is_invalid() && body.get_name(name) == wide.ivar && Lnast_ntype::is_prim_type_int(body.get_type(type)) && index_type.max && index_type.min) {
       body.set_name(max_n, index_type.max->to_pyrope());
       body.set_name(min_n, index_type.min->to_pyrope());
     }
@@ -15827,10 +15437,10 @@ void uPass_runner::widen_lifted_loop(Rolled_loop_def& def, const Loop_roll_plan&
       upass::set_singleton_range(body, in_body(n), r.first);
     }
   }
-  def.lo                    = lo;
-  def.hi                    = hi;
+  def.lo = lo;
+  def.hi = hi;
   def.plan.types[wide.ivar] = index_type;
-  def.plan.carry_in_ranges  = wide.carry_in_ranges;
+  def.plan.carry_in_ranges = wide.carry_in_ranges;
   def.plan.invariant_ranges = wide.invariant_ranges;
 }
 
@@ -15872,8 +15482,8 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
   // .. { acc = acc + i }`) is flushed AFTER the call, so the loop's carry-in
   // actual reads the pre-seed value while the unrolled build reads the seed.
   flush_deferred_emits();
-  const auto& src    = lm->get_lnast();
-  auto        rolled = staging->add_child(staging_parent, Lnast_ntype::create_rolled_for());
+  const auto& src = lm->get_lnast();
+  auto rolled = staging->add_child(staging_parent, Lnast_ntype::create_rolled_for());
   if (const auto id = src->get_srcid(source_body); id != hhds::SourceId_invalid) {
     staging->set_srcid(rolled, staging->source_locator().import_from(src->source_locator(), id));
   }
@@ -15950,7 +15560,7 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
   // Compiler temporaries are local to this retained loop, too. Multiple
   // inline calls can retain identically named parser temps in sibling loops.
   for (const auto& node : src->depth_preorder(source_body)) {
-    const auto n    = Lnast_nid(node);
+    const auto n = Lnast_nid(node);
     const auto name = src->get_name(n);
     if (Lnast_ntype::is_ref(src->get_type(n)) && Lnast::is_tmp(name)) {
       captured[std::string(name)].func_name = "%" + plan.inst + "_" + std::string(name.substr(1));
@@ -15963,7 +15573,7 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
     const auto it = plan.port_names.find(n);
     return it == plan.port_names.end() ? n : it->second;
   };
-  auto                                            lowered = staging->add_child(rolled, Lnast_ntype::create_stmts());
+  auto lowered = staging->add_child(rolled, Lnast_ntype::create_stmts());
   std::vector<std::pair<std::string, Lnast_node>> actuals;
   // A tuple field port reads its field in front of the call, spelled as the
   // body read it: `tuple_get(tmp, s, 'sel')` (an instance output), or the
@@ -15987,7 +15597,7 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
       // and stage results: the port was left undriven ("unresolved reference
       // '%u_loop_0_t__b'"). The pick lands in the hidden payload, in front of
       // the call.
-      const auto tmp   = absl::StrCat("%", plan.inst, "_", n);
+      const auto tmp = absl::StrCat("%", plan.inst, "_", n);
       const auto outer = std::exchange(staging_parent, lowered);
       emit_inline_tuple_pick(tmp, plan.actual_names.at(fit->second.first), fit->second.second->field);
       staging_parent = outer;
@@ -15995,9 +15605,7 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
       continue;
     }
     const auto pit = std::ranges::find(plan.promoted, n, &std::pair<std::string, Dlop>::first);
-    actuals.emplace_back(port_of(n),
-                         pit != plan.promoted.end() ? Lnast_node::create_const(pit->second.to_pyrope())
-                                                    : Lnast_node::create_ref(bound_actual(n)));
+    actuals.emplace_back(port_of(n), pit != plan.promoted.end() ? Lnast_node::create_const(pit->second.to_pyrope()) : Lnast_node::create_ref(bound_actual(n)));
   }
   for (const auto& n : plan.carries) {
     // See bound_actual: upass_ssa keeps a stream-SSA name written in a loop
@@ -16013,8 +15621,8 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
   }
   actuals.emplace_back(std::string(kLoopValid), Lnast_node::create_const("true"));
 
-  const auto dst  = std::string("%") + plan.inst + "_r";
-  auto       call = staging->add_child(lowered, Lnast_ntype::create_func_call());
+  const auto dst = std::string("%") + plan.inst + "_r";
+  auto call = staging->add_child(lowered, Lnast_ntype::create_func_call());
   staging->add_child(call, Lnast_node::create_ref(dst));
   staging->add_child(call, Lnast_node::create_ref(plan.mangled));
   auto inst = staging->add_child(call, Lnast_ntype::create_store());
@@ -16041,8 +15649,7 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
     if (const auto it = plan.carry_out_ranges.find(raw_name); it != plan.carry_out_ranges.end()) {
       lo = *Dlop::create_integer(it->second.first);
       hi = *Dlop::create_integer(it->second.second);
-    } else if (const auto t = plan.types.find(raw_name); t != plan.types.end() && t->second.array_size == 0
-               && t->second.type_name.empty()) {
+    } else if (const auto t = plan.types.find(raw_name); t != plan.types.end() && t->second.array_size == 0 && t->second.type_name.empty()) {
       lo = t->second.min;
       hi = t->second.max;
       if (t->second.kind == Io_kind::boolean && !lo && !hi) {
@@ -16055,9 +15662,9 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
     // arbitrary-width declaration when available.
     if (auto b = symbol_table_.get_bundle_for_write(name); b && (b->is_empty() || b->has_trivial(bundle_path::of_string("0")))) {
       Bundle::Entry e = b->get_entry(bundle_path::of_string("0"));
-      e.immutable     = false;
-      e.bw_min        = lo.value_or(Bundle::invalid_lconst);
-      e.bw_max        = hi.value_or(Bundle::invalid_lconst);
+      e.immutable = false;
+      e.bw_min = lo.value_or(Bundle::invalid_lconst);
+      e.bw_max = hi.value_or(Bundle::invalid_lconst);
       b->set(bundle_path::of_string("0"), std::move(e));
     }
     auto& ranges = lm->get_lnast()->bw_meta().ranges;
@@ -16077,9 +15684,9 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
   }
   const size_t callee_outputs = results.size() + (plan.has_loop_control ? 1u : 0u);
   for (const auto& [raw_name, port] : results) {
-    const auto& name      = plan.actual_names.at(raw_name);
-    const auto  range     = plan.carry_out_ranges.find(raw_name);
-    const auto  singleton = upass::singleton_range(*lm->get_lnast(), name);
+    const auto& name = plan.actual_names.at(raw_name);
+    const auto range = plan.carry_out_ranges.find(raw_name);
+    const auto singleton = upass::singleton_range(*lm->get_lnast(), name);
     // The range describes the exit of THIS occurrence, even if several
     // occurrences share a wider lifted body. Preserve a proven scalar value.
     if (singleton && !plan.registers.contains(raw_name) && range != plan.carry_out_ranges.end() && range->second.first == *singleton
@@ -16091,8 +15698,7 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
       auto bind = staging->add_child(lowered, Lnast_ntype::create_store());
       staging->add_child(bind, Lnast_node::create_ref(name));
       staging->add_child(bind, Lnast_node::create_ref(dst));
-    } else if (const auto at = plan.types.find(raw_name);
-               plan.registers.contains(raw_name) || (at != plan.types.end() && at->second.array_size > 0)) {
+    } else if (const auto at = plan.types.find(raw_name); plan.registers.contains(raw_name) || (at != plan.types.end() && at->second.array_size > 0)) {
       // A register carry returns the flop's NEXT value, so it must reach the
       // register through a STORE (tolg's next-state write). A tuple_get
       // straight into the register name rebinds the name instead: the flop
@@ -16101,7 +15707,7 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
       // form emits (a tuple_get into the array name lowered no write, so a
       // later `d[i] = v` desynced tolg's write-site count, CL2 a).
       const auto next = "%" + plan.inst + "_" + raw_name + "_next";
-      auto       pick = staging->add_child(lowered, Lnast_ntype::create_tuple_get());
+      auto pick = staging->add_child(lowered, Lnast_ntype::create_tuple_get());
       staging->add_child(pick, Lnast_node::create_ref(next));
       staging->add_child(pick, Lnast_node::create_ref(dst));
       staging->add_child(pick, Lnast_node::create_const(port));
@@ -16144,7 +15750,7 @@ void uPass_runner::emit_named_instance_call(const std::string& dst, const std::s
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-spec");
-  auto s    = std::make_shared<Lnast>(body, "inl-spec");
+  auto s = std::make_shared<Lnast>(body, "inl-spec");
   auto root = s->set_root(Lnast_ntype::create_func_call());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
@@ -16181,18 +15787,15 @@ void uPass_runner::emit_named_instance_call(const std::string& dst, const std::s
 }
 
 absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resolve_generic_binds(
-    const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Lnast_node>& param_val,
-    const std::vector<bool>& param_set, std::size_t nbind, const std::vector<Generic_actual>& explicit_generics,
-    const std::string& callee_name, const livehd::diag::Span& call_span) {
+    const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Lnast_node>& param_val, const std::vector<bool>& param_set,
+    std::size_t nbind, const std::vector<Generic_actual>& explicit_generics, const std::string& callee_name, const livehd::diag::Span& call_span) {
   absl::flat_hash_map<std::string, Generic_bind> binds;
-  const auto&                                    gens = callee->get_generics();
+  const auto& gens = callee->get_generics();
   if (gens.empty()) {
     if (!explicit_generics.empty()) {
-      fcall_arg_fail(
-          call_span,
-          "fcall-generic-arity",
-          std::format("`{}` declares no generic parameters but the call binds {}", callee_name, explicit_generics.size()),
-          "drop the `<…>` binding list");
+      fcall_arg_fail(call_span, "fcall-generic-arity",
+                     std::format("`{}` declares no generic parameters but the call binds {}", callee_name, explicit_generics.size()),
+                     "drop the `<…>` binding list");
     }
     return binds;
   }
@@ -16207,9 +15810,7 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       case Io_kind::string : return "String";
       case Io_kind::integer:
         if (gb.max || gb.min) {
-          return std::format("Signed(max={}, min={})",
-                             gb.max ? std::string(gb.max->to_pyrope()) : "nil",
-                             gb.min ? std::string(gb.min->to_pyrope()) : "nil");
+          return std::format("Signed(max={}, min={})", gb.max ? std::string(gb.max->to_pyrope()) : "nil", gb.min ? std::string(gb.min->to_pyrope()) : "nil");
         }
         return "Signed";
       default: return "untyped";
@@ -16227,8 +15828,8 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     // the front end already rejected).
     if (tn == "Bool") {
       gb.kind = Io_kind::boolean;
-      gb.max  = *Dlop::create_integer(1);
-      gb.min  = *Dlop::create_integer(0);
+      gb.max = *Dlop::create_integer(1);
+      gb.min = *Dlop::create_integer(0);
       return gb;
     }
     if (tn == "String") {
@@ -16237,7 +15838,7 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     }
     if (tn == "Unsigned") {
       gb.kind = Io_kind::integer;
-      gb.min  = *Dlop::create_integer(0);
+      gb.min = *Dlop::create_integer(0);
       return gb;
     }
     if (tn == "Signed") {
@@ -16260,7 +15861,7 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     // seeded here (a call site is unaffected: bind_of_explicit_arg folds the ref
     // first). Compile-time error, never wrong hardware.
     if (tn.size() > 1 && (tn.front() == 'U' || tn.front() == 'S')) {
-      int64_t    width  = 0;
+      int64_t width = 0;
       const auto parsed = std::from_chars(tn.data() + 1, tn.data() + tn.size(), width);
       if ((parsed.ec == std::errc{} || parsed.ec == std::errc::result_out_of_range) && parsed.ptr == tn.data() + tn.size()
           && (width > 0 || parsed.ec == std::errc::result_out_of_range)) {
@@ -16268,15 +15869,13 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
         // LNAST const it is stringified into is what exhausts memory. Both
         // explicit spellings (`(a:uN)`, `f<uN>(…)`) already refuse above this.
         if (parsed.ec == std::errc::result_out_of_range || width > upass::kMaxIntTypeWidth) {
-          fcall_arg_fail(
-              call_span,
-              "width-too-large",
-              std::format("integer type width '{}' in {} is out of range (0..{} bits)", tn, gb.from, upass::kMaxIntTypeWidth),
-              "use a smaller bit width");
+          fcall_arg_fail(call_span, "width-too-large",
+                         std::format("integer type width '{}' in {} is out of range (0..{} bits)", tn, gb.from, upass::kMaxIntTypeWidth),
+                         "use a smaller bit width");
         }
         gb.kind = Io_kind::integer;
-        gb.max  = upass::max_from_bits(static_cast<uint32_t>(width), tn.front() == 'S');
-        gb.min  = upass::min_from_bits(static_cast<uint32_t>(width), tn.front() == 'S');
+        gb.max = upass::max_from_bits(static_cast<uint32_t>(width), tn.front() == 'S');
+        gb.min = upass::min_from_bits(static_cast<uint32_t>(width), tn.front() == 'S');
         return gb;
       }
     }
@@ -16285,13 +15884,13 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
         case upass::decl_facts::Num::unsigned_int:
         case upass::decl_facts::Num::signed_int:
           gb.kind = Io_kind::integer;
-          gb.max  = f->range_max;
-          gb.min  = f->range_min;
+          gb.max = f->range_max;
+          gb.min = f->range_min;
           return gb;
         case upass::decl_facts::Num::boolean:
           gb.kind = Io_kind::boolean;
-          gb.max  = *Dlop::from_pyrope("1");
-          gb.min  = *Dlop::from_pyrope("0");
+          gb.max = *Dlop::from_pyrope("1");
+          gb.min = *Dlop::from_pyrope("0");
           return gb;
         case upass::decl_facts::Num::string: gb.kind = Io_kind::string; return gb;
         case upass::decl_facts::Num::none  : break;
@@ -16326,16 +15925,11 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       }
     }
     if (detuple_registry_ != nullptr) {
-      if (const auto it = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(tn)));
-          it != detuple_registry_->named_types.end()) {
-        gb.tuple_fields       = it->second;
+      if (const auto it = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(tn))); it != detuple_registry_->named_types.end()) {
+        gb.tuple_fields = it->second;
         std::string signature = detuple_resolve_alias(detuple_registry_key(tn));
         for (const auto& field : gb.tuple_fields) {
-          signature += std::format("\n{}:{}:{}:{}",
-                                   field.name,
-                                   static_cast<int>(field.type.kind),
-                                   field.type.max.to_pyrope(),
-                                   field.type.min.to_pyrope());
+          signature += std::format("\n{}:{}:{}:{}", field.name, static_cast<int>(field.type.kind), field.type.max.to_pyrope(), field.type.min.to_pyrope());
           for (const auto& dim : field.type.dimensions) {
             signature += std::format("[{}]", dim);
           }
@@ -16365,17 +15959,17 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     const char c0 = s.empty() ? '\0' : s.front();
     if (c0 == '\'' || c0 == '"') {
       Generic_bind gb;
-      gb.from       = std::move(from);
-      gb.kind       = Io_kind::string;
+      gb.from = std::move(from);
+      gb.kind = Io_kind::string;
       gb.const_text = s;
       return gb;
     }
     if (s == "true" || s == "false") {
       Generic_bind gb;
-      gb.from       = std::move(from);
-      gb.kind       = Io_kind::boolean;
-      gb.max        = *Dlop::from_pyrope("1");
-      gb.min        = *Dlop::from_pyrope("0");
+      gb.from = std::move(from);
+      gb.kind = Io_kind::boolean;
+      gb.max = *Dlop::from_pyrope("1");
+      gb.min = *Dlop::from_pyrope("0");
       gb.const_text = s;
       return gb;
     }
@@ -16402,7 +15996,7 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     if (const auto member = s.rfind('.'); member != std::string::npos && detuple_registry_ != nullptr) {
       // The namespace is this file's import binding (`const ta = import("lib")`).
       std::string target = s.substr(0, member);
-      const auto  file   = detuple_registry_->file_imports.find(detuple_file_name(lm->get_lnast()->get_top_module_name()));
+      const auto file = detuple_registry_->file_imports.find(detuple_file_name(lm->get_lnast()->get_top_module_name()));
       if (file != detuple_registry_->file_imports.end()) {
         if (const auto binding = file->second.find(target); binding != file->second.end()) {
           target = binding->second;
@@ -16414,8 +16008,8 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
         Generic_bind gb;
         gb.from = std::move(from);
         gb.kind = Io_kind::integer;
-        gb.max  = imax;
-        gb.min  = imin;
+        gb.max = imax;
+        gb.min = imin;
         return gb;
       }
     }
@@ -16427,7 +16021,7 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     // a call to an undefined `inlM_inlN_f`.
     if (const auto fb = func_param_bindings_.find(s); fb != func_param_bindings_.end()) {
       Generic_bind gb;
-      gb.from      = std::move(from);
+      gb.from = std::move(from);
       gb.func_name = fb->second;
       return gb;
     }
@@ -16439,16 +16033,15 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       auto aliased = value_bound_func_name(s, source_name);
       if (!aliased.empty()) {
         Generic_bind gb;
-        gb.from      = std::move(from);
+        gb.from = std::move(from);
         gb.func_name = std::move(aliased);
         return gb;
       }
       const auto fv = try_fold_ref(s);
-      const bool shadowed
-          = (fv && !fv->is_invalid()) || upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), s).has_value();
+      const bool shadowed = (fv && !fv->is_invalid()) || upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), s).has_value();
       if (!shadowed || (fv && fv->is_string() && lm->get_lnast()->top_level_import_bindings().contains(source_name))) {
         Generic_bind gb;
-        gb.from      = std::move(from);
+        gb.from = std::move(from);
         gb.func_name = source_name;
         return gb;
       }
@@ -16462,10 +16055,9 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     // body read of it reached tolg as an undriven `inl<n>_<G>`. A type name
     // never folds (only a trivial known scalar does), so a real `f<u8>` /
     // `f<Byte>` still takes the type path below.
-    if (auto fv = try_fold_ref(s);
-        fv && !fv->is_invalid() && !fv->has_unknowns() && (fv->is_string() || fv->is_bool() || fv->is_integer())) {
+    if (auto fv = try_fold_ref(s); fv && !fv->is_invalid() && !fv->has_unknowns() && (fv->is_string() || fv->is_bool() || fv->is_integer())) {
       Generic_bind gb;
-      gb.from       = std::move(from);
+      gb.from = std::move(from);
       gb.const_text = std::string(fv->to_pyrope());
       if (fv->is_string()) {
         gb.kind = Io_kind::string;
@@ -16476,18 +16068,18 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
         // kind with a 0..1 envelope, NOT an integer pinned to its own value --
         // `Io_kind::integer` here would make a `:B` slot a 1-valued int type.
         gb.kind = Io_kind::boolean;
-        gb.max  = *Dlop::from_pyrope("1");
-        gb.min  = *Dlop::from_pyrope("0");
+        gb.max = *Dlop::from_pyrope("1");
+        gb.min = *Dlop::from_pyrope("0");
         return gb;
       }
       gb.kind = Io_kind::integer;
-      gb.max  = *fv;  // a constant pins its own value as the type envelope (D)
-      gb.min  = *fv;
+      gb.max = *fv;  // a constant pins its own value as the type envelope (D)
+      gb.min = *fv;
       if (!Lnast::is_tmp(s)) {
         if (const auto df = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), s); df && df->has_type_spec) {
           gb.decl_typed = true;
-          gb.decl_max   = df->range_max;
-          gb.decl_min   = df->range_min;
+          gb.decl_max = df->range_max;
+          gb.decl_min = df->range_min;
         }
       }
       return gb;
@@ -16510,29 +16102,26 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       };
       if (is_comptime_record_bundle(*record) && !has_runtime_slot()) {
         Generic_bind gb;
-        gb.from         = std::move(from);
+        gb.from = std::move(from);
         gb.const_record = std::move(record);
         return gb;
       }
-      fcall_arg_fail(call_span,
-                     "fcall-generic-runtime",
+      fcall_arg_fail(call_span, "fcall-generic-runtime",
                      std::format("{} of `{}` is `{}`, a runtime value: a generic is bound at compile time", from, callee_name, s),
                      "bind a constant, a type or a lambda; pass a runtime value as a call argument");
     }
     // A variable or an input/output of the caller that does not fold is a
     // runtime value: bound as a type name it would read as nil in the callee.
-    const auto  df    = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), s);
-    const auto& cio   = lm->get_lnast()->io_meta();
-    const auto  is_io = [&](const std::vector<Lnast_io_entry>& es) {
-      return std::any_of(es.begin(), es.end(), [&](const Lnast_io_entry& e) { return e.name == s; });
-    };
+    const auto df = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), s);
+    const auto& cio = lm->get_lnast()->io_meta();
+    const auto is_io
+        = [&](const std::vector<Lnast_io_entry>& es) { return std::any_of(es.begin(), es.end(), [&](const Lnast_io_entry& e) { return e.name == s; }); };
     const bool runtime = (df
-                          && (df->mode == upass::Mode::mut_kind || df->mode == upass::Mode::const_kind
-                              || df->mode == upass::Mode::reg_kind || df->mode == upass::Mode::wire_kind))
+                          && (df->mode == upass::Mode::mut_kind || df->mode == upass::Mode::const_kind || df->mode == upass::Mode::reg_kind
+                              || df->mode == upass::Mode::wire_kind))
                          || is_io(cio.inputs) || is_io(cio.outputs);
     if (runtime && !Lnast::is_tmp(s)) {
-      fcall_arg_fail(call_span,
-                     "fcall-generic-runtime",
+      fcall_arg_fail(call_span, "fcall-generic-runtime",
                      std::format("{} of `{}` is `{}`, a runtime value: a generic is bound at compile time", from, callee_name, s),
                      "bind a constant, a type or a lambda; pass a runtime value as a call argument");
     }
@@ -16559,7 +16148,7 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     if (fit == reg().function_registry.end() || !fit->second->get_lambda_kind().empty()) {
       return nullptr;
     }
-    const auto&       shell  = fit->second;
+    const auto& shell = fit->second;
     const std::string prefix = std::string(def_name) + ".";
     std::shared_ptr<Bundle> from_pub;
     for (const auto& [path, val_text] : shell->get_pub_values()) {
@@ -16580,8 +16169,8 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     }
     return eval_lnast_record(shell, def_name, 0, registry_);
   };
-  const auto& gdefaults      = callee->get_generic_defaults();
-  const auto  apply_defaults = [&]() {
+  const auto& gdefaults = callee->get_generic_defaults();
+  const auto apply_defaults = [&]() {
     for (std::size_t i = 0; i < gens.size(); ++i) {
       if (binds.count(gens[i]) != 0u) {
         continue;
@@ -16591,25 +16180,25 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
         std::string from = std::format("the default for generic `{}`", gens[i]);
         // An earlier parameter is in the declaration's scope. Carry its
         // specialized entity, including type bounds or record fields.
-        const auto  earlier_end = gens.begin() + i;
+        const auto earlier_end = gens.begin() + i;
         if (auto earlier = binds.find(def); earlier != binds.end() && std::find(gens.begin(), earlier_end, def) != earlier_end) {
-          auto gb         = earlier->second;
-          gb.from         = std::move(from);
+          auto gb = earlier->second;
+          gb.from = std::move(from);
           gb.from_default = true;
-          binds[gens[i]]  = std::move(gb);
+          binds[gens[i]] = std::move(gb);
           continue;
         }
         if (auto rec = lookup_callee_default_record(def)) {
           Generic_bind gb;
-          gb.from         = std::move(from);
+          gb.from = std::move(from);
           gb.const_record = std::move(rec);
           gb.from_default = true;
-          binds[gens[i]]  = std::move(gb);
+          binds[gens[i]] = std::move(gb);
           continue;
         }
-        auto gb         = bind_of_explicit_arg(def, std::move(from));
+        auto gb = bind_of_explicit_arg(def, std::move(from));
         gb.from_default = true;  // identity-specialization test (see maybe_specialize_template_call)
-        binds[gens[i]]  = std::move(gb);
+        binds[gens[i]] = std::move(gb);
       }
     }
   };
@@ -16624,30 +16213,22 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       if (!gb.is_value() && gb.func_name.empty()) {
         continue;  // a type bind is fine in a type slot
       }
-      const auto in_type_slot = [&](const std::vector<Lnast_io_entry>& es) {
-        return std::any_of(es.begin(), es.end(), [&](const Lnast_io_entry& e) { return e.type_name == g; });
-      };
+      const auto in_type_slot
+          = [&](const std::vector<Lnast_io_entry>& es) { return std::any_of(es.begin(), es.end(), [&](const Lnast_io_entry& e) { return e.type_name == g; }); };
       if (in_type_slot(io.inputs) || in_type_slot(io.outputs)) {
         const std::string what = gb.func_name.empty() ? "constant" : "lambda";
-        fcall_arg_fail(
-            call_span,
-            "fcall-generic-kind",
-            std::format("generic `{}` of `{}` is bound to a {} but is used as a type (a `:{}` param/output) — a {} is not a type",
-                        g,
-                        callee_name,
-                        what,
-                        g,
-                        what),
-            "bind a type there (e.g. `f<U8>`), or use the generic only as a value/lambda in the body");
+        fcall_arg_fail(call_span, "fcall-generic-kind",
+                       std::format("generic `{}` of `{}` is bound to a {} but is used as a type (a `:{}` param/output) — a {} is not a type", g, callee_name,
+                                   what, g, what),
+                       "bind a type there (e.g. `f<U8>`), or use the generic only as a value/lambda in the body");
       }
     }
   };
 
   // A generic that types a param/output (`:G`), vs one used as a value.
   const auto is_type_generic = [&](const std::string& g) {
-    const auto in_slot = [&](const std::vector<Lnast_io_entry>& es) {
-      return std::any_of(es.begin(), es.end(), [&](const Lnast_io_entry& e) { return e.type_name == g; });
-    };
+    const auto in_slot
+        = [&](const std::vector<Lnast_io_entry>& es) { return std::any_of(es.begin(), es.end(), [&](const Lnast_io_entry& e) { return e.type_name == g; }); };
     return in_slot(io.inputs) || in_slot(io.outputs);
   };
 
@@ -16658,12 +16239,8 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
   // declaration defaults (todo 3g B). Binding MORE than declared is an error.
   if (!explicit_generics.empty()) {
     if (explicit_generics.size() > gens.size()) {
-      fcall_arg_fail(call_span,
-                     "fcall-generic-arity",
-                     std::format("`{}` declares {} generic parameter(s) but the call binds {}",
-                                 callee_name,
-                                 gens.size(),
-                                 explicit_generics.size()),
+      fcall_arg_fail(call_span, "fcall-generic-arity",
+                     std::format("`{}` declares {} generic parameter(s) but the call binds {}", callee_name, gens.size(), explicit_generics.size()),
                      "bind at most one type per generic name");
     }
     // Named binds first: validate the name is a generic and not already bound.
@@ -16672,15 +16249,11 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
         continue;
       }
       if (std::find(gens.begin(), gens.end(), ga.name) == gens.end()) {
-        fcall_arg_fail(call_span,
-                       "fcall-generic-name",
-                       std::format("`{}` has no generic parameter `{}`", callee_name, ga.name),
+        fcall_arg_fail(call_span, "fcall-generic-name", std::format("`{}` has no generic parameter `{}`", callee_name, ga.name),
                        "name one of the declared generics, or bind positionally");
       }
       if (binds.count(ga.name) != 0u) {
-        fcall_arg_fail(call_span,
-                       "fcall-generic-name",
-                       std::format("generic `{}` of `{}` is bound more than once", ga.name, callee_name),
+        fcall_arg_fail(call_span, "fcall-generic-name", std::format("generic `{}` of `{}` is bound more than once", ga.name, callee_name),
                        "bind each generic at most once");
       }
       binds[ga.name] = bind_of_explicit_arg(ga.value, std::format("the named bind `{}=…`", ga.name), ga.src_name);
@@ -16696,10 +16269,9 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       if (!ga.name.empty()) {
         continue;  // named binds already applied above
       }
-      const Generic_bind cand
-          = bind_of_explicit_arg(ga.value, std::format("the explicit `<…>` argument `{}`", ga.value), ga.src_name);
-      const bool  cand_is_type = !cand.is_value() && cand.func_name.empty();  // type bind vs value/lambda
-      std::size_t target       = gens.size();
+      const Generic_bind cand = bind_of_explicit_arg(ga.value, std::format("the explicit `<…>` argument `{}`", ga.value), ga.src_name);
+      const bool cand_is_type = !cand.is_value() && cand.func_name.empty();  // type bind vs value/lambda
+      std::size_t target = gens.size();
       // Exception 2: a bare identifier whose SOURCE name matches an unbound
       // generic name (`ga.value` is frame-renamed inside an inlined body),
       // the exact name first (see Actual::src_name).
@@ -16737,11 +16309,8 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       if (target >= gens.size()) {
         // ga.value is a lowered temp/const by now, not the source text, so name
         // the ambiguity by role rather than by the (unhelpful) internal ref.
-        fcall_arg_fail(call_span,
-                       "fcall-generic-unnamed",
-                       std::format("a positional {} generic argument to `{}` is ambiguous and must be named",
-                                   cand_is_type ? "type" : "value",
-                                   callee_name),
+        fcall_arg_fail(call_span, "fcall-generic-unnamed",
+                       std::format("a positional {} generic argument to `{}` is ambiguous and must be named", cand_is_type ? "type" : "value", callee_name),
                        "name it (`<GenericName=…>`) — a positional generic bind resolves only when a single generic, a "
                        "matching name, or a unique role (type vs value) selects the target");
       }
@@ -16752,9 +16321,7 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     // hard miss (we do not fall back to actual-type inference here).
     for (const auto& g : gens) {
       if (binds.count(g) == 0u) {
-        fcall_arg_fail(call_span,
-                       "fcall-generic-arity",
-                       std::format("generic `{}` of `{}` is unbound and has no default", g, callee_name),
+        fcall_arg_fail(call_span, "fcall-generic-arity", std::format("generic `{}` of `{}` is unbound and has no default", g, callee_name),
                        std::format("bind it in the `<…>` list or declare a default `<{}=…>`", g));
       }
     }
@@ -16766,23 +16333,23 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
   // literals contribute their KIND only (an integer literal leaves T's range
   // open — `triadd(a=1,b=2,c=3)` is T = int).
   const auto& caller_io = lm->get_lnast()->io_meta();
-  const auto  unify     = [&](const std::string& g, Generic_bind cand) {
+  const auto unify = [&](const std::string& g, Generic_bind cand) {
     auto [it, inserted] = binds.emplace(g, cand);
     if (inserted) {
       return;
     }
-    auto&      prev       = it->second;
-    const auto kind_of    = [](const Generic_bind& b) { return b.type_name.empty() ? b.kind : Io_kind::none; };
+    auto& prev = it->second;
+    const auto kind_of = [](const Generic_bind& b) { return b.type_name.empty() ? b.kind : Io_kind::none; };
     const bool same_named = !prev.type_name.empty() && prev.type_name == cand.type_name;
-    bool       compatible = same_named;
+    bool compatible = same_named;
     if (prev.type_name.empty() && cand.type_name.empty() && kind_of(prev) == kind_of(cand)) {
       // Same kind. Integer ranges must agree when BOTH are pinned; a
       // kind-only candidate (literal) folds into the pinned one.
       const bool prev_pinned = prev.max.has_value() || prev.min.has_value();
       const bool cand_pinned = cand.max.has_value() || cand.min.has_value();
       if (!prev_pinned && cand_pinned) {
-        prev.max  = cand.max;
-        prev.min  = cand.min;
+        prev.max = cand.max;
+        prev.min = cand.min;
         prev.from = cand.from;
         return;
       }
@@ -16799,17 +16366,10 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       }
     }
     if (!compatible) {
-      fcall_arg_fail(
-          call_span,
-          "fcall-generic-mismatch",
-          std::format("generic `{}` of `{}` does not unify: {} binds `{}` but {} binds `{}`",
-                      g,
-                      callee_name,
-                      prev.from,
-                      describe(prev),
-                      cand.from,
-                      describe(cand)),
-          "every actual typed with the same generic must share one type; bind it explicitly with `f<type>(…)` if intended");
+      fcall_arg_fail(call_span, "fcall-generic-mismatch",
+                     std::format("generic `{}` of `{}` does not unify: {} binds `{}` but {} binds `{}`", g, callee_name, prev.from, describe(prev), cand.from,
+                                 describe(cand)),
+                     "every actual typed with the same generic must share one type; bind it explicitly with `f<type>(…)` if intended");
     }
   };
   for (std::size_t i = 0; i < nbind && i < io.inputs.size(); ++i) {
@@ -16820,16 +16380,16 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     if (std::find(gens.begin(), gens.end(), e.type_name) == gens.end()) {
       continue;  // a real named type (x:Point), not a generic
     }
-    const auto&  av   = param_val[i];
-    const auto   from = std::format("argument `{}`", e.name);
+    const auto& av = param_val[i];
+    const auto from = std::format("argument `{}`", e.name);
     Generic_bind cand;
     cand.from = from;
     if (av.is_const()) {
       const auto t = av.get_name();
       if (t == "true" || t == "false") {
         cand.kind = Io_kind::boolean;
-        cand.max  = *Dlop::from_pyrope("1");
-        cand.min  = *Dlop::from_pyrope("0");
+        cand.max = *Dlop::from_pyrope("1");
+        cand.min = *Dlop::from_pyrope("0");
       } else if (!t.empty() && (t.front() == '\'' || t.front() == '"')) {
         cand.kind = Io_kind::string;
       } else if (t == "nil") {
@@ -16846,11 +16406,10 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
     const auto an = std::string(av.get_name());
     if (auto tn = try_typename(an); !tn.empty()) {
       cand.type_name = std::string(tn);
-    } else if (const auto f = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), an);
-               f && f->has_type_spec && (f->range_max || f->range_min)) {
+    } else if (const auto f = upass::decl_facts::lookup(symbol_table_, lm->get_lnast().get(), an); f && f->has_type_spec && (f->range_max || f->range_min)) {
       cand.kind = (f->kind == upass::decl_facts::Num::boolean) ? Io_kind::boolean : Io_kind::integer;
-      cand.max  = f->range_max;
-      cand.min  = f->range_min;
+      cand.max = f->range_max;
+      cand.min = f->range_min;
     } else {
       const Lnast_io_entry* ci = nullptr;
       for (const auto& ce : caller_io.inputs) {
@@ -16861,16 +16420,16 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       }
       if (ci != nullptr && ci->kind == Io_kind::boolean) {
         cand.kind = Io_kind::boolean;
-        cand.max  = *Dlop::from_pyrope("1");
-        cand.min  = *Dlop::from_pyrope("0");
+        cand.max = *Dlop::from_pyrope("1");
+        cand.min = *Dlop::from_pyrope("0");
       } else if (ci != nullptr && ci->bits > 0) {
         cand.kind = Io_kind::integer;
-        cand.max  = upass::max_from_bits(ci->bits, ci->is_signed);
-        cand.min  = upass::min_from_bits(ci->bits, ci->is_signed);
+        cand.max = upass::max_from_bits(ci->bits, ci->is_signed);
+        cand.min = upass::min_from_bits(ci->bits, ci->is_signed);
       } else if (try_scalar_kind(an) == Io_kind::boolean) {
         cand.kind = Io_kind::boolean;
-        cand.max  = *Dlop::from_pyrope("1");
-        cand.min  = *Dlop::from_pyrope("0");
+        cand.max = *Dlop::from_pyrope("1");
+        cand.min = *Dlop::from_pyrope("0");
       } else {
         continue;  // untyped ref — contributes nothing
       }
@@ -16894,20 +16453,15 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       for (const auto& e : *es) {
         for (const auto* text : {&e.bound_max_text, &e.bound_min_text}) {
           std::string unbound;
-          if (port.empty() && !text->empty() && *text != "nil" && !fold_template_bound(callee, *text, binds, 0, &unbound)
-              && unbound == g) {
+          if (port.empty() && !text->empty() && *text != "nil" && !fold_template_bound(callee, *text, binds, 0, &unbound) && unbound == g) {
             port = e.name;
           }
         }
       }
     }
-    fcall_arg_fail(call_span,
-                   "fcall-generic-arity",
+    fcall_arg_fail(call_span, "fcall-generic-arity",
                    port.empty() ? std::format("generic `{}` of `{}` is unbound and has no default", g, callee_name)
-                                : std::format("generic `{}` of `{}` is unbound and has no default (it sets the width of port `{}`)",
-                                              g,
-                                              callee_name,
-                                              port),
+                                : std::format("generic `{}` of `{}` is unbound and has no default (it sets the width of port `{}`)", g, callee_name, port),
                    std::format("bind it in the `<…>` list or declare a default `<{}=…>`", g));
   }
   validate_kinds();
@@ -16915,15 +16469,13 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
 }
 
 std::shared_ptr<Lnast> uPass_runner::specialize_top_defaults() {
-  const auto  callee   = lm->get_lnast();
-  const auto  name     = std::string(callee->get_top_module_name());
-  const auto& gens     = callee->get_generics();
+  const auto callee = lm->get_lnast();
+  const auto name = std::string(callee->get_top_module_name());
+  const auto& gens = callee->get_generics();
   const auto& defaults = callee->get_generic_defaults();
   for (std::size_t i = 0; i < gens.size(); ++i) {
     if (i >= defaults.size() || defaults[i].empty()) {
-      fcall_arg_fail(lm->current_span(),
-                     "top-generic-default",
-                     std::format("generic `{}` of top `{}` has no default", gens[i], name),
+      fcall_arg_fail(lm->current_span(), "top-generic-default", std::format("generic `{}` of top `{}` has no default", gens[i], name),
                      "declare a default or select a concrete caller as the top");
     }
   }
@@ -16935,8 +16487,7 @@ std::shared_ptr<Lnast> uPass_runner::specialize_top_defaults() {
   // `input signed a` and reported "pass", while the same module WITHOUT the
   // generic is refused outright. Outputs are legitimately inferred from the body.
   for (const auto& e : callee->io_meta().inputs) {
-    if (e.bits > 0 || e.has_range || e.kind != Io_kind::none || e.array_size > 0 || e.is_varargs
-        || !unsized_array_port(*callee, e, false).is_invalid()) {
+    if (e.bits > 0 || e.has_range || e.kind != Io_kind::none || e.array_size > 0 || e.is_varargs || !unsized_array_port(*callee, e, false).is_invalid()) {
       continue;  // already concrete (an array folds under the defaults while cloning)
     }
     bool resolved = false;
@@ -16950,18 +16501,15 @@ std::shared_ptr<Lnast> uPass_runner::specialize_top_defaults() {
       }
     }
     if (!resolved) {
-      fcall_arg_fail(lm->current_span(),
-                     "top-untyped-port",
-                     std::format("input `{}` of top `{}` has no declared type — a `{}` boundary needs an explicit width",
-                                 e.name,
-                                 name,
-                                 callee->get_lambda_kind()),
-                     "annotate the port (e.g. `a:U8`), or give the generic it is typed by a resolvable default");
+      fcall_arg_fail(
+          lm->current_span(), "top-untyped-port",
+          std::format("input `{}` of top `{}` has no declared type — a `{}` boundary needs an explicit width", e.name, name, callee->get_lambda_kind()),
+          "annotate the port (e.g. `a:U8`), or give the generic it is typed by a resolvable default");
     }
   }
   // Generic-WIDTH ports (`a12:unsigned(bits=LANES * 4)`) are folded under the
   // defaults exactly like a call-site specialization does.
-  const auto&            io = callee->io_meta();
+  const auto& io = callee->io_meta();
   std::vector<Spec_port> inject(io.inputs.size());
   std::vector<Spec_port> out_inject(io.outputs.size());
   for (std::size_t i = 0; i < io.inputs.size(); ++i) {
@@ -16977,13 +16525,12 @@ std::shared_ptr<Lnast> uPass_runner::specialize_top_defaults() {
   return clone_template_specialized(callee, name, inject, {}, {}, out_inject, binds);
 }
 
-bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io,
-                                                  const std::vector<Lnast_node>& param_val, const std::vector<bool>& param_set,
-                                                  std::size_t nbind, bool has_vararg, const std::vector<Lnast_node>& vararg_pos,
-                                                  const std::vector<std::pair<std::string, Lnast_node>>& vararg_named,
-                                                  const std::string& dst_name, const std::string& callee_name,
-                                                  const livehd::diag::Span&                              call_span,
-                                                  const absl::flat_hash_map<std::string, Generic_bind>&  gbinds,
+bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& callee, const Lnast_tree_io& io, const std::vector<Lnast_node>& param_val,
+                                                  const std::vector<bool>& param_set, std::size_t nbind, bool has_vararg,
+                                                  const std::vector<Lnast_node>& vararg_pos,
+                                                  const std::vector<std::pair<std::string, Lnast_node>>& vararg_named, const std::string& dst_name,
+                                                  const std::string& callee_name, const livehd::diag::Span& call_span,
+                                                  const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
                                                   const std::vector<std::pair<std::string, Lnast_node>>& minted_actuals) {
   const auto kind = std::string(callee->get_lambda_kind());
 
@@ -16991,14 +16538,14 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   // upass_ssa type_info_from so the name matches the lowered width.
   auto suffix_for = [](const std::optional<Dlop>& max, const std::optional<Dlop>& min) -> std::string {
     const bool is_signed = !(min && !min->is_negative());
-    int        bits      = 0;
+    int bits = 0;
     if (max && max->is_integer()) {
       if (!is_signed) {
         bits = static_cast<int>(max->get_payload_bits());
       } else {
         const int mb = static_cast<int>(max->get_signed_bits());
         const int nb = (min && min->is_integer()) ? static_cast<int>(min->get_signed_bits()) : mb;
-        bits         = std::max(mb, nb);
+        bits = std::max(mb, nb);
       }
     }
     return (is_signed ? "S" : "U") + std::to_string(bits);
@@ -17009,8 +16556,8 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   // the tree holding the call site — from that tree's io_meta. Build a (bits,
   // signed) → (max,min) prim_type_int range for the latter (mirrors SSA's
   // emit_section).
-  const auto& caller_io    = lm->get_lnast()->io_meta();
-  auto        caller_input = [&](const std::string& nm) -> const Lnast_io_entry* {
+  const auto& caller_io = lm->get_lnast()->io_meta();
+  auto caller_input = [&](const std::string& nm) -> const Lnast_io_entry* {
     for (const auto& ce : caller_io.inputs) {
       if (ce.name == nm) {
         return &ce;
@@ -17027,20 +16574,16 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   // for the diagnostic.
   auto type_from_actual = [&](const Lnast_node& av, bool av_set, std::string_view label) -> Spec_port {
     const auto fail = [&]() {
-      fcall_arg_fail(call_span,
-                     "fcall-untyped-actual",
-                     std::format("argument `{}` to template `{}` has no declared type — a `{}` boundary needs an explicit width",
-                                 label,
-                                 callee_name,
-                                 kind),
+      fcall_arg_fail(call_span, "fcall-untyped-actual",
+                     std::format("argument `{}` to template `{}` has no declared type — a `{}` boundary needs an explicit width", label, callee_name, kind),
                      "annotate the actual, e.g. `x:U8`; a stored value takes the type of its declaration "
                      "(`stage[1] t:U8 = …`, `fluid stage[1] t:U8 = …`)");
     };
     if (!av_set || !av.is_ref()) {
       fail();
     }
-    Spec_port   sp;
-    const auto  an = std::string(av.get_name());
+    Spec_port sp;
+    const auto an = std::string(av.get_name());
     const auto* ci = caller_input(an);
     if (auto tn = try_typename(an); !tn.empty()) {
       sp = {true, std::nullopt, std::nullopt, std::string(tn)};
@@ -17070,8 +16613,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   // A port typed with a GENERIC name is not "already typed": the binding
   // substitutes the concrete type (macro expansion).
   const auto& gens = callee->get_generics();
-  auto        is_generic_name
-      = [&](const std::string& tn) { return !tn.empty() && std::find(gens.begin(), gens.end(), tn) != gens.end(); };
+  auto is_generic_name = [&](const std::string& tn) { return !tn.empty() && std::find(gens.begin(), gens.end(), tn) != gens.end(); };
   auto spec_port_of_bind = [&](const std::string& g, const Generic_bind& gb) -> std::optional<Spec_port> {
     if (!gb.type_name.empty()) {
       suffix.push_back(gb.type_name);
@@ -17086,15 +16628,11 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       // hardware port: it minted a 1-bit `U0` port that silently truncated
       // the actual.
       if (!gb.max || !gb.max->is_integer()) {
-        fcall_arg_fail(call_span,
-                       "fcall-untyped-actual",
+        fcall_arg_fail(call_span, "fcall-untyped-actual",
                        std::format("generic `{}` of template `{}` is bound to an integer type with no width, but it types a "
                                    "port and a `{}` boundary needs an explicit width",
-                                   g,
-                                   callee_name,
-                                   kind),
-                       std::format("bind a sized type, e.g. `{}<{}=U8>(…)`", callee_name, g),
-                       "type");
+                                   g, callee_name, kind),
+                       std::format("bind a sized type, e.g. `{}<{}=U8>(…)`", callee_name, g), "type");
       }
       suffix.push_back(suffix_for(gb.max, gb.min));
       return Spec_port{true, gb.max, gb.min, {}};
@@ -17115,7 +16653,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       cached.first = callee;
       cached.second.clear();
       const auto io_root = callee->get_first_child(callee->get_root());
-      const auto in_io   = [&](Lnast_nid n) {
+      const auto in_io = [&](Lnast_nid n) {
         for (; !n.is_invalid(); n = callee->get_parent(n)) {
           if (n == io_root) {
             return Lnast_ntype::is_io(callee->get_type(io_root));
@@ -17140,13 +16678,12 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       walk(walk, callee->get_root());
     }
     for (const auto& [g, depth] : cached.second) {
-      const auto             it = gbinds.find(g);
+      const auto it = gbinds.find(g);
       std::optional<int64_t> v;
-      std::string            shown = "a non-constant";
+      std::string shown = "a non-constant";
       if (it != gbinds.end() && !it->second.const_text.empty()) {
         shown = it->second.const_text;
-        if (auto d = Dlop::from_pyrope(it->second.const_text);
-            d && !d->is_invalid() && d->is_integer() && !d->has_unknowns() && d->get_signed_bits() <= 62) {
+        if (auto d = Dlop::from_pyrope(it->second.const_text); d && !d->is_invalid() && d->is_integer() && !d->has_unknowns() && d->get_signed_bits() <= 62) {
           v = d->to_just_i64();
         }
       } else if (it != gbinds.end() && !it->second.type_name.empty()) {
@@ -17159,21 +16696,13 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       if (v && *v >= 1 && *v <= std::numeric_limits<int32_t>::max()) {
         continue;
       }
-      const std::string why
-          = !v       ? "it must be a compile-time integer"
-            : *v < 1 ? (depth ? "a pipe has at least one stage" : "a stage delivers its value at least one cycle later")
-                     : std::format("it exceeds the maximum of {}", std::numeric_limits<int32_t>::max());
-      fcall_arg_fail(call_span,
-                     depth ? "invalid-pipe-depth" : "invalid-stage-count",
-                     std::format("invalid {} {} in `{}`: the generic `{}` is bound to {}, but {}",
-                                 depth ? "pipe depth" : "stage count",
-                                 depth ? std::format("`pipe[{}]`", g) : std::format("`stage[{}]`", g),
-                                 callee_name,
-                                 g,
-                                 shown,
-                                 why),
-                     std::format("bind `{}` to an integer of at least 1, e.g. `{}<{}=1>(…)`", g, callee_name, g),
-                     "type");
+      const std::string why = !v       ? "it must be a compile-time integer"
+                              : *v < 1 ? (depth ? "a pipe has at least one stage" : "a stage delivers its value at least one cycle later")
+                                       : std::format("it exceeds the maximum of {}", std::numeric_limits<int32_t>::max());
+      fcall_arg_fail(call_span, depth ? "invalid-pipe-depth" : "invalid-stage-count",
+                     std::format("invalid {} {} in `{}`: the generic `{}` is bound to {}, but {}", depth ? "pipe depth" : "stage count",
+                                 depth ? std::format("`pipe[{}]`", g) : std::format("`stage[{}]`", g), callee_name, g, shown, why),
+                     std::format("bind `{}` to an integer of at least 1, e.g. `{}<{}=1>(…)`", g, callee_name, g), "type");
     }
   }
 
@@ -17193,9 +16722,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
     const auto array_type = unsized_array_port(*callee, e, false);
     // A half-open `int(max=99)` param carries a range but bits==0; treat it as
     // already-typed too so the actual's type isn't injected over it (cat 1).
-    const bool already_typed
-        = !is_generic
-          && (e.bits > 0 || e.has_range || !e.type_name.empty() || e.kind == Io_kind::boolean || !array_type.is_invalid());
+    const bool already_typed = !is_generic && (e.bits > 0 || e.has_range || !e.type_name.empty() || e.kind == Io_kind::boolean || !array_type.is_invalid());
     if (already_typed) {
       inject[i].inject = false;
       if (!e.type_name.empty()) {
@@ -17203,8 +16730,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       } else if (e.kind == Io_kind::boolean) {
         suffix.emplace_back("Bool");
       } else if (!array_type.is_invalid()) {
-        if (const auto shape = array_port_shape(callee, e, false, gbinds, param_set[i] ? &param_val[i] : nullptr);
-            shape && shape->infer_lanes) {
+        if (const auto shape = array_port_shape(callee, e, false, gbinds, param_set[i] ? &param_val[i] : nullptr); shape && shape->infer_lanes) {
           inject[i].array_size = shape->lanes;
           suffix.push_back("a" + std::to_string(shape->lanes));
         }
@@ -17215,8 +16741,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
         }
         std::optional<Dlop> emax;
         std::optional<Dlop> emin;
-        if (const auto mx = callee->get_first_child(elem);
-            Lnast_ntype::is_prim_type_int(callee->get_type(elem)) && !mx.is_invalid()) {
+        if (const auto mx = callee->get_first_child(elem); Lnast_ntype::is_prim_type_int(callee->get_type(elem)) && !mx.is_invalid()) {
           if (auto v = Dlop::from_pyrope(callee->get_name(mx)); v->is_integer()) {
             emax = *v;
           }
@@ -17274,22 +16799,22 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   // these, and prefixes the body with `vname = (port…)` so args[i]/args.NAME/
   // for-a-in-args lower via the normal tuple/for machinery.
   std::vector<Spec_port> vports;
-  std::string            vname;
+  std::string vname;
   if (has_vararg) {
-    vname         = io.inputs[nbind].name;
+    vname = io.inputs[nbind].name;
     std::size_t k = 0;
     for (const auto& a : vararg_pos) {
       Spec_port vp = type_from_actual(a, true, std::format("{}[{}]", vname, k));
       vp.port_name = std::format("{}__{}", vname, k);
-      vp.is_named  = false;
+      vp.is_named = false;
       vports.push_back(std::move(vp));
       ++k;
     }
     for (const auto& [key, a] : vararg_named) {
       Spec_port vp = type_from_actual(a, true, std::format("{}.{}", vname, key));
       vp.port_name = std::format("{}__{}", vname, key);
-      vp.is_named  = true;
-      vp.field     = key;
+      vp.is_named = true;
+      vp.field = key;
       vports.push_back(std::move(vp));
     }
   }
@@ -17311,9 +16836,8 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
     // into the body (clone_template_specialized).
     const std::string tok = it->second.const_record          ? record_specialization_key(*it->second.const_record)
                             : !it->second.const_text.empty() ? it->second.const_text
-                            : it->second.func_name.empty()
-                                ? std::string{}
-                                : frame_portable_func_name(it->second.func_name, callee->get_top_module_name());
+                            : it->second.func_name.empty()   ? std::string{}
+                                                             : frame_portable_func_name(it->second.func_name, callee->get_top_module_name());
     if (tok.empty()) {
       continue;  // a type bind already contributed its width/name token
     }
@@ -17377,14 +16901,13 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   // and the runner's own callee registry keeps the FIRST body under a name
   // (uPass_function_registry::ensure), so the template — not this clone — stays
   // the resolution target for any LATER call site that binds non-defaults.
-  const bool identity_spec
-      = !has_vararg && vports.empty()
-        && std::none_of(inject.begin(), inject.end(), [](const Spec_port& p) { return p.inject || p.array_size > 0; })
-        && std::none_of(out_inject.begin(), out_inject.end(), [](const Spec_port& p) { return p.inject; })
-        && std::all_of(gens.begin(), gens.end(), [&](const std::string& g) {
-             const auto it = gbinds.find(g);
-             return it != gbinds.end() && it->second.from_default;
-           });
+  const bool identity_spec = !has_vararg && vports.empty()
+                             && std::none_of(inject.begin(), inject.end(), [](const Spec_port& p) { return p.inject || p.array_size > 0; })
+                             && std::none_of(out_inject.begin(), out_inject.end(), [](const Spec_port& p) { return p.inject; })
+                             && std::all_of(gens.begin(), gens.end(), [&](const std::string& g) {
+                                  const auto it = gbinds.find(g);
+                                  return it != gbinds.end() && it->second.from_default;
+                                });
 
   std::string mangled = std::string(callee->get_top_module_name());
   if (!identity_spec) {
@@ -17397,11 +16920,11 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
     }
     if (ambiguous) {
       namespace hu = livehd::hash_util;
-      uint64_t h   = hu::kFnv1a64_offset;
+      uint64_t h = hu::kFnv1a64_offset;
       for (const auto& s : suffix) {
         h ^= 0x01;  // component separator (never in an identifier/width token)
         h *= hu::kFnv1a64_prime;
-        h  = hu::fnv1a64(s, h);
+        h = hu::fnv1a64(s, h);
       }
       mangled += std::format("_h{:08x}", static_cast<uint32_t>(h & 0xffffffffu));
     }
@@ -17429,7 +16952,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       actuals.emplace_back(io.inputs[i].name, param_val[i]);
       continue;
     }
-    const std::string                               source{param_val[i].get_name()};
+    const std::string source{param_val[i].get_name()};
     std::vector<std::pair<std::string, Lnast_node>> values;
     detuple_flatten_tuple_value(source, "", values);
     for (const auto& field : binding->second.tuple_fields) {
@@ -17444,14 +16967,10 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
         actuals.emplace_back(io.inputs[i].name + "." + field.name, Lnast_node::create_const(constant->to_pyrope()));
       } else if (const auto split = detuple_splits_.find(source);
                  split != detuple_splits_.end()
-                 && std::any_of(split->second.fields.begin(), split->second.fields.end(), [&](const auto& leaf) {
-                      return leaf.name == field.name;
-                    })) {
+                 && std::any_of(split->second.fields.begin(), split->second.fields.end(), [&](const auto& leaf) { return leaf.name == field.name; })) {
         actuals.emplace_back(io.inputs[i].name + "." + field.name, Lnast_node::create_ref(source + "." + field.name));
       } else {
-        fcall_arg_fail(call_span,
-                       "fcall-tuple-field",
-                       std::format("tuple argument `{}` has no field `{}`", source, field.name),
+        fcall_arg_fail(call_span, "fcall-tuple-field", std::format("tuple argument `{}` has no field `{}`", source, field.name),
                        "provide every field of the bound tuple type");
       }
     }
@@ -17477,9 +16996,9 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
     }
     for (const auto& field : binding->second.tuple_fields) {
       Symbol_table::Pending_decl pd;
-      pd.kind        = field.type.kind;
-      pd.decl_max    = field.type.max;
-      pd.decl_min    = field.type.min;
+      pd.kind = field.type.kind;
+      pd.decl_max = field.type.max;
+      pd.decl_min = field.type.min;
       const auto port = output.name + "." + field.name;
       symbol_table_.sub_output_names[dst_name].push_back(port);
       // The one output bound to a tuple type IS the call's value (owner ruling
@@ -17498,7 +17017,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   {
     // See in_identity_respecialize_: only the identity clone reuses the
     // template's name, so only its re-walk needs the guard.
-    const bool saved          = in_identity_respecialize_;
+    const bool saved = in_identity_respecialize_;
     in_identity_respecialize_ = identity_spec;
     emit_named_instance_call(dst_name, mangled, /*inst_name=*/"", actuals);
     in_identity_respecialize_ = saved;
@@ -17519,8 +17038,7 @@ std::pair<std::string, std::string> uPass_runner::source_var_at_cursor() const {
   return {std::string(raw), base == raw ? std::string{} : std::string(base)};
 }
 
-bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& actuals,
-                                  std::vector<Generic_actual>& explicit_generics) {
+bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& actuals, std::vector<Generic_actual>& explicit_generics) {
   // Cursor MUST be on the callee ref (the func_call's 2nd child); the actuals
   // are its following siblings. The cursor is saved/restored here so this can
   // be called twice (overload probe + real bind) without disturbing the caller.
@@ -17549,8 +17067,7 @@ bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& 
       // An ordinary runtime scalar in the caller shadows a library function
       // of the same spelling. Bind the value so inline expansion emits the
       // formal's driver, including for a call inside a conditional.
-      if (lm->unit_lnast()->io_meta().find(lm->current_raw_text())
-          || declared_typed_.contains(std::string(lm->current_text()))) {
+      if (lm->unit_lnast()->io_meta().find(lm->current_raw_text()) || declared_typed_.contains(std::string(lm->current_text()))) {
         return {};
       }
       if (const auto k = value_kind_of(lm->current_node()); k == upass::Kind::integer || k == upass::Kind::boolean) {
@@ -17565,15 +17082,15 @@ bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& 
     const auto t = lm->get_raw_ntype();
     if (Lnast_ntype::is_ref(t) || Lnast_ntype::is_const(t)) {
       auto [src_name, src_base] = source_var_at_cursor();
-      actuals.push_back(Actual{.is_named  = false,
-                               .key       = {},
-                               .node      = lm->current_node(),
+      actuals.push_back(Actual{.is_named = false,
+                               .key = {},
+                               .node = lm->current_node(),
                                .func_name = func_actual_name(),
-                               .src_name  = std::move(src_name),
-                               .src_base  = std::move(src_base)});
+                               .src_name = std::move(src_name),
+                               .src_base = std::move(src_base)});
     } else if (Lnast_ntype::is_store(t)) {
       Actual a;
-      a.is_named      = true;
+      a.is_named = true;
       const auto here = lm->save_cursor();
       if (!lm->move_to_child()) {
         shape_ok = false;
@@ -17598,7 +17115,7 @@ bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& 
       // actual, not a named one. Strip the marker so it binds by position and
       // the `ref` param's write-back fires (see the io.is_ref check at bind).
       if (a.key == "__ref_arg") {
-        a.is_named    = false;
+        a.is_named = false;
         a.is_ref_pass = true;
         a.key.clear();
       }
@@ -17650,7 +17167,7 @@ bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& 
           break;
         }
         Generic_actual ga;
-        ga.value                           = std::string(lm->current_text());
+        ga.value = std::string(lm->current_text());
         std::tie(ga.src_name, ga.src_base) = source_var_at_cursor();
         if (lm->move_to_sibling()) {
           ga.name = std::string(lm->current_raw_text());
@@ -17678,7 +17195,7 @@ bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& 
               continue;
             }
             const bool numeric = !fld.empty() && fld.find_first_not_of("0123456789") == std::string::npos;
-            Actual     sa;
+            Actual sa;
             sa.is_named = !numeric;
             if (sa.is_named) {
               sa.key = fld;
@@ -17696,7 +17213,7 @@ bool uPass_runner::gather_actuals(bool drop_ufcs_receiver, std::vector<Actual>& 
         break;
       }
       a.func_name = func_actual_name();
-      a.node      = lm->current_node();
+      a.node = lm->current_node();
       if (a.is_ref_pass) {
         // `f(ref x)`: the variable's source spelling drives name-match binding.
         std::tie(a.src_name, a.src_base) = source_var_at_cursor();
@@ -17790,8 +17307,7 @@ std::vector<std::string> uPass_runner::overload_candidates_of(std::string_view n
   return out;
 }
 
-bool uPass_runner::signature_matches(const Lnast_tree_io& io, const std::vector<Actual>& actuals,
-                                     const std::shared_ptr<Lnast>& callee) {
+bool uPass_runner::signature_matches(const Lnast_tree_io& io, const std::vector<Actual>& actuals, const std::shared_ptr<Lnast>& callee) {
   // CONTRACT: an overloaded and a non-overloaded call decide "can this lambda be
   // called with these actuals?" by the SAME rules — a gathered overload only
   // adds "try the candidates first-to-last, take the first that can be called,
@@ -17806,30 +17322,23 @@ bool uPass_runner::signature_matches(const Lnast_tree_io& io, const std::vector<
   // → returns false / leaves them to the chosen candidate's full bind path, which
   // stays the authority for diagnostics. A too-strict skip thus surfaces as a
   // clean no-overload, never a silently-wrong dispatch.
-  const std::size_t nparams    = io.inputs.size();
-  const bool        has_vararg = nparams > 0 && io.inputs[nparams - 1].is_varargs;
-  const std::size_t nbind      = has_vararg ? nparams - 1 : nparams;
-  const bool        has_self   = nbind > 0 && io.inputs[0].name == "self";
+  const std::size_t nparams = io.inputs.size();
+  const bool has_vararg = nparams > 0 && io.inputs[nparams - 1].is_varargs;
+  const std::size_t nbind = has_vararg ? nparams - 1 : nparams;
+  const bool has_self = nbind > 0 && io.inputs[0].name == "self";
 
   // Run the SHARED binding ladder in probe mode: commit=false returns false on
   // any rejection (no fatal diag) and forbids a tuple actual from binding a lone
   // scalar param. Same code as the real bind, so the two cannot drift;
   // callee_name/call_span are unused on the non-fatal path.
-  std::vector<Lnast_node>                         param_val;
-  std::vector<bool>                               param_set;
-  std::vector<std::string>                        param_func;
-  std::vector<Lnast_node>                         vararg_pos;
+  std::vector<Lnast_node> param_val;
+  std::vector<bool> param_set;
+  std::vector<std::string> param_func;
+  std::vector<Lnast_node> vararg_pos;
   std::vector<std::pair<std::string, Lnast_node>> vararg_named;
-  if (!bind_call_actuals(io,
-                         actuals,
+  if (!bind_call_actuals(io, actuals,
                          /*commit=*/false,
-                         /*callee_name=*/{},
-                         livehd::diag::Span{},
-                         param_val,
-                         param_set,
-                         param_func,
-                         vararg_pos,
-                         vararg_named)) {
+                         /*callee_name=*/{}, livehd::diag::Span{}, param_val, param_set, param_func, vararg_pos, vararg_named)) {
     return false;
   }
 
@@ -17875,8 +17384,7 @@ bool uPass_runner::signature_matches(const Lnast_tree_io& io, const std::vector<
     if (pe.kind != Io_kind::integer) {
       continue;
     }
-    if (const auto declared = declared_param_range(nullptr, pe, {});
-        declared && value_range_of(param_val[i]).may_exceed(declared->first, declared->second)) {
+    if (const auto declared = declared_param_range(nullptr, pe, {}); declared && value_range_of(param_val[i]).may_exceed(declared->first, declared->second)) {
       return false;  // the argument may not fit this overload's declared range
     }
   }
@@ -17885,8 +17393,8 @@ bool uPass_runner::signature_matches(const Lnast_tree_io& io, const std::vector<
 }
 
 bool uPass_runner::collect_return_consumption(const upass::Lnast_manager::Cursor_state& fcall_cursor, std::string_view dst_name,
-                                              absl::flat_hash_set<std::string>& req_fields, bool& whole_used,
-                                              bool* scalar_destination, std::string_view stop_field) {
+                                              absl::flat_hash_set<std::string>& req_fields, bool& whole_used, bool* scalar_destination,
+                                              std::string_view stop_field) {
   // The destructure `(p1,p2) = f()` lowers to `fcall(dst, …)` followed by
   // sibling `tuple_get(tmp, dst, 'p1')` / `tuple_get(tmp, dst, 'p2')` picks
   // (see the parse dump); a whole bind `c = f()` lowers to `store(c, dst)` and
@@ -17909,26 +17417,25 @@ bool uPass_runner::collect_return_consumption(const upass::Lnast_manager::Cursor
   // quadratic term. Use the tree's node API directly; all references in this
   // source frame receive the same inline renaming, so raw-name equality is the
   // same relation as current_text() equality.
-  const auto&                      ln        = *lm->get_lnast();
-  const auto                       fcall_dst = ln.get_first_child(fcall_cursor.current);
-  absl::flat_hash_set<std::string> result_aliases{fcall_dst.is_invalid() ? std::string(dst_name)
-                                                                         : std::string(ln.get_name(fcall_dst))};
-  bool                             target_found = false;
+  const auto& ln = *lm->get_lnast();
+  const auto fcall_dst = ln.get_first_child(fcall_cursor.current);
+  absl::flat_hash_set<std::string> result_aliases{fcall_dst.is_invalid() ? std::string(dst_name) : std::string(ln.get_name(fcall_dst))};
+  bool target_found = false;
 
   // One statement. `self` recurses into the statement's nested blocks.
   const auto scan_stmt = [&](const auto& self, Lnast_nid node) -> bool {
-    const auto raw     = ln.get_type(node);
+    const auto raw = ln.get_type(node);
     const bool is_tget = Lnast_ntype::is_tuple_get(raw);
-    const auto first   = ln.get_first_child(node);
+    const auto first = ln.get_first_child(node);
     if (first.is_invalid()) {
       return false;
     }
-    const auto        second      = ln.get_sibling_next(first);
-    const bool        is_alias    = Lnast_ntype::is_store(raw) && !second.is_invalid() && ln.get_sibling_next(second).is_invalid();
+    const auto second = ln.get_sibling_next(first);
+    const bool is_alias = Lnast_ntype::is_store(raw) && !second.is_invalid() && ln.get_sibling_next(second).is_invalid();
     // children in order: [dst, src/operand, field/operand, …]
-    std::size_t       idx         = 0;
-    bool              names_dst   = false;  // dst_name appears as a non-leading child
-    std::size_t       dst_at_idx  = std::string::npos;
+    std::size_t idx = 0;
+    bool names_dst = false;  // dst_name appears as a non-leading child
+    std::size_t dst_at_idx = std::string::npos;
     // Only an alias store can extend the set, so only it needs the dst COPIED
     // (the walk has moved on by the time it is inserted below).
     const std::string destination = is_alias ? std::string(ln.get_name(first)) : std::string{};
@@ -17936,7 +17443,7 @@ bool uPass_runner::collect_return_consumption(const upass::Lnast_manager::Cursor
       // Heterogeneous lookup: no std::string per child, per sibling. Raw names
       // are intentional; every ref in this source frame has the same tag/salt.
       if (idx > 0 && Lnast_ntype::is_ref(ln.get_type(child)) && result_aliases.contains(ln.get_name(child))) {
-        names_dst  = true;
+        names_dst = true;
         dst_at_idx = idx;
       }
       ++idx;
@@ -17964,8 +17471,7 @@ bool uPass_runner::collect_return_consumption(const upass::Lnast_manager::Cursor
           // scalar destinations for overload selection.
           const auto fact_name = Lnast::is_tmp(destination) ? std::string{} : lm->frame_variable(destination);
           if (!fact_name.empty()) {
-            if (const auto facts = upass::decl_facts::lookup(symbol_table_, &ln, fact_name);
-                facts && facts->kind != upass::decl_facts::Num::none) {
+            if (const auto facts = upass::decl_facts::lookup(symbol_table_, &ln, fact_name); facts && facts->kind != upass::decl_facts::Num::none) {
               *scalar_destination = true;
             }
           }
@@ -17985,8 +17491,7 @@ bool uPass_runner::collect_return_consumption(const upass::Lnast_manager::Cursor
               return true;
             }
           }
-        } else if (Lnast_ntype::is_if_like(raw) && !Lnast_ntype::is_ref(craw) && !Lnast_ntype::is_const(craw)
-                   && !Lnast_ntype::is_type(craw)) {
+        } else if (Lnast_ntype::is_if_like(raw) && !Lnast_ntype::is_ref(craw) && !Lnast_ntype::is_const(craw) && !Lnast_ntype::is_type(craw)) {
           if (self(self, child)) {  // flat when/unless: body statements are direct children
             return true;
           }
@@ -18004,16 +17509,15 @@ bool uPass_runner::collect_return_consumption(const upass::Lnast_manager::Cursor
   return target_found;
 }
 
-bool uPass_runner::return_matches(const Lnast_tree_io& io, const absl::flat_hash_set<std::string>& req_fields, bool whole_used,
-                                  bool scalar_destination) {
+bool uPass_runner::return_matches(const Lnast_tree_io& io, const absl::flat_hash_set<std::string>& req_fields, bool whole_used, bool scalar_destination) {
   // Regroup the FLATTENED output leaves into LOGICAL outputs exactly as the real
   // epilogue does (see the output-binding code: a tuple output `p:(first,
   // second)` is io.outputs leaves `p.first`,`p.second`, one logical output `p`).
   absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>> logical;  // lname → top-level sub-field names (case-sensitive)
   for (const auto& o : io.outputs) {
-    const auto  dp    = o.name.find('.');
+    const auto dp = o.name.find('.');
     std::string lname = dp == std::string::npos ? o.name : o.name.substr(0, dp);
-    auto&       subs  = logical[lname];
+    auto& subs = logical[lname];
     if (dp != std::string::npos) {
       const auto rest = o.name.substr(dp + 1);
       subs.insert(rest.substr(0, rest.find('.')));  // first sub-segment (one level)
@@ -18061,7 +17565,7 @@ const uPass_runner::Result_use_index& uPass_runner::result_use_index(const Lnast
   if (slot) {
     return *slot;
   }
-  slot        = std::make_unique<Result_use_index>();
+  slot = std::make_unique<Result_use_index>();
   auto& index = *slot;
 
   const auto base_of = [](std::string_view name) {
@@ -18071,8 +17575,7 @@ const uPass_runner::Result_use_index& uPass_runner::result_use_index(const Lnast
     return std::string(name);
   };
   const auto is_ref = [&](Lnast_nid n) { return !n.is_invalid() && Lnast_ntype::is_ref(ln.get_type(n)); };
-  const auto is_leaf
-      = [&](Lnast_nid n) { return n.is_invalid() || Lnast_ntype::is_ref(ln.get_type(n)) || Lnast_ntype::is_const(ln.get_type(n)); };
+  const auto is_leaf = [&](Lnast_nid n) { return n.is_invalid() || Lnast_ntype::is_ref(ln.get_type(n)) || Lnast_ntype::is_const(ln.get_type(n)); };
   const auto note_write = [&](Lnast_nid n) {
     if (is_ref(n)) {
       ++index[base_of(ln.get_name(n))].writes;
@@ -18110,7 +17613,7 @@ const uPass_runner::Result_use_index& uPass_runner::result_use_index(const Lnast
   while (!stack.empty()) {
     const auto node = stack.back();
     stack.pop_back();
-    const auto t  = ln.get_type(node);
+    const auto t = ln.get_type(node);
     const auto c0 = ln.get_first_child(node);
     if (c0.is_invalid() || Lnast_ntype::is_func_def(t) || Lnast_ntype::is_comp_type_lambda(t)) {
       continue;  // a leaf, or a nested lambda (its own name scope)
@@ -18139,12 +17642,12 @@ const uPass_runner::Result_use_index& uPass_runner::result_use_index(const Lnast
       if (!is_ref(c0)) {
         continue;
       }
-      const auto ty   = ln.get_sibling_next(c0);
+      const auto ty = ln.get_sibling_next(c0);
       const auto mode = ty.is_invalid() ? ty : ln.get_sibling_next(ty);
-      bool       own  = !ty.is_invalid() && !Lnast_ntype::is_prim_type_none(ln.get_type(ty));
+      bool own = !ty.is_invalid() && !Lnast_ntype::is_prim_type_none(ln.get_type(ty));
       if (!mode.is_invalid() && Lnast_ntype::is_const(ln.get_type(mode))) {
         const auto m = ln.get_name(mode);
-        own          = own || (!m.empty() && m != "mut" && m != "const");
+        own = own || (!m.empty() && m != "mut" && m != "const");
       }
       if (own) {
         note_bound(ln.get_name(c0));  // a detupled `declare(c.addr, …)` types `c`
@@ -18165,7 +17668,7 @@ const uPass_runner::Result_use_index& uPass_runner::result_use_index(const Lnast
         continue;
       }
       std::string path;
-      bool        const_path = true;
+      bool const_path = true;
       for (auto ix = ln.get_sibling_next(src); !ix.is_invalid(); ix = ln.get_sibling_next(ix)) {
         if (!Lnast_ntype::is_const(ln.get_type(ix))) {
           const_path = false;
@@ -18218,13 +17721,12 @@ const uPass_runner::Result_use_index& uPass_runner::result_use_index(const Lnast
       }
       continue;
     }
-    const bool writes_dst = Lnast_ntype::is_primitive_op(t) && !Lnast_ntype::is_attr_set(t) && !Lnast_ntype::is_range(t)
-                            && !Lnast_ntype::is_stages(t) && !Lnast_ntype::is_timecheck(t);
+    const bool writes_dst = Lnast_ntype::is_primitive_op(t) && !Lnast_ntype::is_attr_set(t) && !Lnast_ntype::is_range(t) && !Lnast_ntype::is_stages(t)
+                            && !Lnast_ntype::is_timecheck(t);
     if (writes_dst) {
       note_write(c0);
     }
-    for (auto c = writes_dst || Lnast_ntype::is_attr_set(t) ? ln.get_sibling_next(c0) : c0; !c.is_invalid();
-         c = ln.get_sibling_next(c)) {
+    for (auto c = writes_dst || Lnast_ntype::is_attr_set(t) ? ln.get_sibling_next(c0) : c0; !c.is_invalid(); c = ln.get_sibling_next(c)) {
       value_child(c);
     }
   }
@@ -18235,7 +17737,7 @@ bool uPass_runner::comb_call_needs_splice(Lnast_nid call_nid, const Lnast_tree_i
   // A scalar result (one output, no tuple leaves) is a plain value on either
   // side of the boundary: any use of it is carried by the instance.
   std::vector<std::string_view> leaves;
-  bool                          tuple_shaped = callee_io.outputs.size() > 1;
+  bool tuple_shaped = callee_io.outputs.size() > 1;
   for (const auto& o : callee_io.outputs) {
     std::string_view n = o.name;
     if (n.size() >= 2 && n.front() == '`' && n.back() == '`') {
@@ -18283,8 +17785,8 @@ bool uPass_runner::comb_call_needs_splice(Lnast_nid call_nid, const Lnast_tree_i
     return false;  // no such output: upass.constprop reports the unknown field
   };
 
-  const auto& ln  = *lm->get_lnast();
-  const auto  dst = ln.get_first_child(call_nid);
+  const auto& ln = *lm->get_lnast();
+  const auto dst = ln.get_first_child(call_nid);
   if (dst.is_invalid() || !Lnast_ntype::is_ref(ln.get_type(dst))) {
     return false;
   }
@@ -18292,10 +17794,9 @@ bool uPass_runner::comb_call_needs_splice(Lnast_nid call_nid, const Lnast_tree_i
   // A port of this unit (also once upass.ssa dropped the io node: io_meta keeps
   // the flattened leaves `o.a`): a copy into one is a whole output write.
   const auto is_port = [&](std::string_view name) {
-    const auto& io  = ln.io_meta();
-    const auto  hit = [&](const Lnast_io_entry& e) {
-      return e.name == name || (e.name.size() > name.size() && e.name.starts_with(name) && e.name[name.size()] == '.');
-    };
+    const auto& io = ln.io_meta();
+    const auto hit
+        = [&](const Lnast_io_entry& e) { return e.name == name || (e.name.size() > name.size() && e.name.starts_with(name) && e.name[name.size()] == '.'); };
     return std::any_of(io.inputs.begin(), io.inputs.end(), hit) || std::any_of(io.outputs.begin(), io.outputs.end(), hit);
   };
   std::string root(ln.get_name(dst));
@@ -18307,7 +17808,7 @@ bool uPass_runner::comb_call_needs_splice(Lnast_nid call_nid, const Lnast_tree_i
   // later whole reassign) or a typed/storage/port destination needs the tuple
   // VALUE, which only the spliced body has.
   absl::flat_hash_set<std::string> seen;
-  std::vector<std::string>         work{root};
+  std::vector<std::string> work{root};
   while (!work.empty()) {
     auto name = std::move(work.back());
     work.pop_back();
@@ -18372,8 +17873,8 @@ std::vector<std::string> uPass_runner::init_candidates_of(std::string_view tn) {
   return out;
 }
 
-std::string uPass_runner::select_init_overload(const std::vector<std::string>& candidates, const std::vector<Ctor_arg>& args,
-                                               const livehd::diag::Span* span, std::string_view label) {
+std::string uPass_runner::select_init_overload(const std::vector<std::string>& candidates, const std::vector<Ctor_arg>& args, const livehd::diag::Span* span,
+                                               std::string_view label) {
   // Tuple-order priority (07b-structtype.md "Lambda overloading"): first
   // candidate whose non-self formals fit the args wins. Delegates to
   // signature_matches (is_ctor_call=true) so per-arg KIND/RANGE fit — not just
@@ -18393,16 +17894,10 @@ std::string uPass_runner::select_init_overload(const std::vector<std::string>& c
     // non-invalid node serves) followed by the constructor args in tuple order.
     std::vector<Actual> actuals;
     actuals.reserve(args.size() + 1);
-    actuals.push_back(
-        Actual{.is_named = false, .is_ref_pass = false, .key = {}, .node = Lnast_node::create_const("0"), .func_name = {}});
+    actuals.push_back(Actual{.is_named = false, .is_ref_pass = false, .key = {}, .node = Lnast_node::create_const("0"), .func_name = {}});
     for (const auto& a : args) {
-      actuals.push_back(Actual{.is_named    = !a.key.empty(),
-                               .is_ref_pass = false,
-                               .key         = a.key,
-                               .node        = a.node,
-                               .func_name   = {},
-                               .src_name    = a.src_name,
-                               .src_base    = a.src_base});
+      actuals.push_back(Actual{
+          .is_named = !a.key.empty(), .is_ref_pass = false, .key = a.key, .node = a.node, .func_name = {}, .src_name = a.src_name, .src_base = a.src_base});
     }
     if (signature_matches(cio, actuals)) {
       return fn;
@@ -18414,42 +17909,26 @@ std::string uPass_runner::select_init_overload(const std::vector<std::string>& c
   // and a bind that succeeds (the probe rejected on kind/range) keeps the
   // structural fallback.
   if (span != nullptr && candidates.size() == 1) {
-    if (auto callee = lookup_callee(candidates.front());
-        callee && !callee->io_meta().inputs.empty() && callee->io_meta().inputs[0].name == "self") {
+    if (auto callee = lookup_callee(candidates.front()); callee && !callee->io_meta().inputs.empty() && callee->io_meta().inputs[0].name == "self") {
       std::vector<Actual> actuals;
-      actuals.push_back(
-          Actual{.is_named = false, .is_ref_pass = false, .key = {}, .node = Lnast_node::create_const("0"), .func_name = {}});
+      actuals.push_back(Actual{.is_named = false, .is_ref_pass = false, .key = {}, .node = Lnast_node::create_const("0"), .func_name = {}});
       for (const auto& a : args) {
-        actuals.push_back(Actual{.is_named    = !a.key.empty(),
-                                 .is_ref_pass = false,
-                                 .key         = a.key,
-                                 .node        = a.node,
-                                 .func_name   = {},
-                                 .src_name    = a.src_name,
-                                 .src_base    = a.src_base});
+        actuals.push_back(Actual{
+            .is_named = !a.key.empty(), .is_ref_pass = false, .key = a.key, .node = a.node, .func_name = {}, .src_name = a.src_name, .src_base = a.src_base});
       }
-      std::vector<Lnast_node>                         param_val;
-      std::vector<bool>                               param_set;
-      std::vector<std::string>                        param_func;
-      std::vector<Lnast_node>                         vararg_pos;
+      std::vector<Lnast_node> param_val;
+      std::vector<bool> param_set;
+      std::vector<std::string> param_func;
+      std::vector<Lnast_node> vararg_pos;
       std::vector<std::pair<std::string, Lnast_node>> vararg_named;
-      bind_call_actuals(callee->io_meta(),
-                        actuals,
-                        /*commit=*/true,
-                        label,
-                        *span,
-                        param_val,
-                        param_set,
-                        param_func,
-                        vararg_pos,
-                        vararg_named);
+      bind_call_actuals(callee->io_meta(), actuals,
+                        /*commit=*/true, label, *span, param_val, param_set, param_func, vararg_pos, vararg_named);
     }
   }
   return {};
 }
 
-void uPass_runner::splice_init_call(const std::string& receiver, const std::string& tn, const std::string& init_fn,
-                                    const std::vector<Ctor_arg>& args) {
+void uPass_runner::splice_init_call(const std::string& receiver, const std::string& tn, const std::string& init_fn, const std::vector<Ctor_arg>& args) {
   ++init_construction_depth_;
   constructing_vars_.insert(receiver);
   dispatch_to_passes(&upass::uPass::notify_init_construction_begin);
@@ -18469,7 +17948,7 @@ void uPass_runner::splice_init_call(const std::string& receiver, const std::stri
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("init-call");
-  auto s    = std::make_shared<Lnast>(body, "init-call");
+  auto s = std::make_shared<Lnast>(body, "init-call");
   auto root = s->set_root(Lnast_ntype::create_func_call());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(std::format("%ctor{}", ++inline_seq_)));
@@ -18489,7 +17968,7 @@ void uPass_runner::splice_init_call(const std::string& receiver, const std::stri
   flush_deferred_emits();
   lm->push_source(s, "", 0);
   ctor_call_pending_ = true;  // the next try_inline entry is the ctor call
-  ctor_call_args_    = args;
+  ctor_call_args_ = args;
   process_lnast();
   ctor_call_pending_ = false;
   ctor_call_args_.clear();
@@ -18505,7 +17984,7 @@ bool uPass_runner::try_init_construction() {
   // Cursor on a 2-child `store(x, V)`. Only the DECLARATION store may
   // construct (init runs once); pending_ctor_store_ was armed by the
   // preceding `declare`.
-  const auto saved     = lm->save_cursor();
+  const auto saved = lm->save_cursor();
   const auto ctor_span = lm->current_span();
   if (!lm->move_to_child() || !Lnast_ntype::is_ref(lm->get_raw_ntype())) {
     lm->restore_cursor(saved);
@@ -18516,8 +17995,8 @@ bool uPass_runner::try_init_construction() {
     lm->restore_cursor(saved);
     return false;
   }
-  const bool        v_is_ref   = Lnast_ntype::is_ref(lm->get_raw_ntype());
-  const bool        v_is_const = Lnast_ntype::is_const(lm->get_raw_ntype());
+  const bool v_is_ref = Lnast_ntype::is_ref(lm->get_raw_ntype());
+  const bool v_is_const = Lnast_ntype::is_const(lm->get_raw_ntype());
   const std::string v_text(lm->current_text());
   const std::string v_raw(v_is_ref ? std::string(lm->current_raw_text()) : std::string{});
   lm->restore_cursor(saved);
@@ -18553,22 +18032,20 @@ bool uPass_runner::try_init_construction() {
   // reference does not match the declared type. The old "the named `ref self`
   // mod IS the constructor" sugar is gone — construct with a `T(...)` call or
   // an `init` method inside the type instead.
-  if (v_is_ref && !v_raw.empty() && !declared_typed_.contains(v_text) && !lm->unit_lnast()->io_meta().find(v_raw)
-      && lookup_callee(v_raw)) {
+  if (v_is_ref && !v_raw.empty() && !declared_typed_.contains(v_text) && !lm->unit_lnast()->io_meta().find(v_raw) && lookup_callee(v_raw)) {
     if (tn.empty()) {
       return false;  // untyped binding — a plain function-value alias, allowed
     }
     livehd::diag::Span span = lm->current_span();
-    const auto         msg  = std::format("cannot assign function reference `{}` to typed variable `{}`:{}", v_raw, x, tn);
-    livehd::diag::sink().emit(
-        livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                 .code     = "ctor-func-ref",
-                                 .category = "type",
-                                 .pass     = "upass.runner",
-                                 .message  = msg,
-                                 .span     = span,
-                                 .hint     = "call it (`x = T(...)`) or give the type an `init` method; a bare function "
-                                             "reference may only bind to an untyped variable"});
+    const auto msg = std::format("cannot assign function reference `{}` to typed variable `{}`:{}", v_raw, x, tn);
+    livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                       .code = "ctor-func-ref",
+                                                       .category = "type",
+                                                       .pass = "upass.runner",
+                                                       .message = msg,
+                                                       .span = span,
+                                                       .hint = "call it (`x = T(...)`) or give the type an `init` method; a bare function "
+                                                               "reference may only bind to an untyped variable"});
     throw std::runtime_error(msg);
   }
 
@@ -18632,7 +18109,7 @@ bool uPass_runner::try_construct_call() {
   // declined. When NAME is a type bundle carrying `init`, this is the
   // explicit construction form `x = T(args…)` (07-typesystem.md): bind dst
   // to T's defaults and splice init with dst as the receiver.
-  const auto saved     = lm->save_cursor();
+  const auto saved = lm->save_cursor();
   const auto ctor_span = lm->current_span();
   if (!lm->move_to_child() || !Lnast_ntype::is_ref(lm->get_raw_ntype())) {
     lm->restore_cursor(saved);
@@ -18658,13 +18135,12 @@ bool uPass_runner::try_construct_call() {
   // call follows naming exception 2, so `T(c, b, a)` binds init's `a`/`b`/`c`
   // by name.
   std::vector<Ctor_arg> args;
-  bool                  shape_ok = true;
+  bool shape_ok = true;
   while (lm->move_to_sibling()) {
     const auto t = lm->get_raw_ntype();
     if (Lnast_ntype::is_ref(t) || Lnast_ntype::is_const(t)) {
       auto [src_name, src_base] = source_var_at_cursor();
-      args.push_back(
-          Ctor_arg{.key = {}, .node = lm->current_node(), .src_name = std::move(src_name), .src_base = std::move(src_base)});
+      args.push_back(Ctor_arg{.key = {}, .node = lm->current_node(), .src_name = std::move(src_name), .src_base = std::move(src_base)});
     } else if (Lnast_ntype::is_store(t)) {
       const auto here = lm->save_cursor();
       if (!lm->move_to_child()) {
@@ -18703,7 +18179,7 @@ void uPass_runner::emit_inline_tuple_pick(const std::string& dst, const std::str
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-pick");
-  auto s    = std::make_shared<Lnast>(body, "inl-pick");
+  auto s = std::make_shared<Lnast>(body, "inl-pick");
   auto root = s->set_root(Lnast_ntype::create_tuple_get());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
@@ -18725,7 +18201,7 @@ void uPass_runner::emit_inline_tuple_store(const std::string& dst, const std::st
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-tset");
-  auto s    = std::make_shared<Lnast>(body, "inl-tset");
+  auto s = std::make_shared<Lnast>(body, "inl-tset");
   auto root = s->set_root(Lnast_ntype::create_store());  // 3-child store == tuple_set
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(dst));
@@ -18740,13 +18216,12 @@ void uPass_runner::emit_inline_tuple_store(const std::string& dst, const std::st
   physical_indices_ = outer_physical;
 }
 
-void uPass_runner::emit_inline_declare_typed(const std::string& name, const std::optional<Dlop>& max,
-                                             const std::optional<Dlop>& min) {
+void uPass_runner::emit_inline_declare_typed(const std::string& name, const std::optional<Dlop>& max, const std::optional<Dlop>& min) {
   if (!scratch_forest_) {
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-decl");
-  auto s    = std::make_shared<Lnast>(body, "inl-decl");
+  auto s = std::make_shared<Lnast>(body, "inl-decl");
   auto root = s->set_root(Lnast_ntype::create_declare());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(name));
@@ -18766,7 +18241,7 @@ void uPass_runner::emit_inline_declare_array(const std::string& name, const Arra
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("inl-decl");
-  auto s    = std::make_shared<Lnast>(body, "inl-decl");
+  auto s = std::make_shared<Lnast>(body, "inl-decl");
   auto root = s->set_root(Lnast_ntype::create_declare());
   stamp_scratch_srcid(s, root);
   s->add_child(root, Lnast_node::create_ref(name));
@@ -18775,7 +18250,7 @@ void uPass_runner::emit_inline_declare_array(const std::string& name, const Arra
   std::vector<int64_t> dims{shape.lanes};
   dims.insert(dims.end(), shape.inner_dims.begin(), shape.inner_dims.end());
   std::vector<Lnast_nid> levels;
-  auto                   parent = root;
+  auto parent = root;
   for (size_t l = 0; l < dims.size(); ++l) {
     parent = s->add_child(parent, Lnast_ntype::create_comp_type_array());
     levels.push_back(parent);
@@ -18816,8 +18291,8 @@ bool uPass_runner::walk_loop_iteration(const std::function<void()>& emit_binds, 
     return false;  // fuel / depth guard — a non-terminating comptime loop bails (like recursion)
   }
   --inline_budget_;
-  const uint32_t iter_salt  = ++inline_seq_;
-  const auto     baked_mark = loop_baked_refs_.size();
+  const uint32_t iter_salt = ++inline_seq_;
+  const auto baked_mark = loop_baked_refs_.size();
 
   flush_deferred_emits();                            // flush outer parked writes before the iteration frame
   lm->push_iteration(iter_salt);                     // fresh salt → fresh tmp namespace + block-scope id; cursor + tag kept
@@ -18828,12 +18303,12 @@ bool uPass_runner::walk_loop_iteration(const std::function<void()>& emit_binds, 
   // Bind the iteration variable(s) into this scope so the body's reads fold.
   emit_binds();
 
-  loop_continue_hit_              = false;  // fresh per iteration (a `continue` skips only this one)
+  loop_continue_hit_ = false;  // fresh per iteration (a `continue` skips only this one)
   // Uncertainty the BODY introduces is what makes a `break` data dependent;
   // uncertainty the loop is merely nested inside does not. Snapshot the base so
   // the break check below compares against scopes entered since this point.
   const auto saved_uncertain_base = loop_uncertain_base_;
-  loop_uncertain_base_            = symbol_table_.uncertain_scope_count();
+  loop_uncertain_base_ = symbol_table_.uncertain_scope_count();
   if (lm->move_to_child()) {
     do {
       process_lnast();
@@ -18892,7 +18367,7 @@ void uPass_runner::unroll_for() {
     return;
   }
   // Trailing metadata: child3 mode ("ref"/"val"), child4 idx, child5 key.
-  bool        is_ref = false;
+  bool is_ref = false;
   std::string idx_var;
   std::string key_var;
   if (lm->move_to_sibling()) {  // child3: mode
@@ -18911,9 +18386,9 @@ void uPass_runner::unroll_for() {
   // Bind it directly each iteration — do NOT re-tag (that would double-prefix).
   // idx_var/key_var are likewise already frame-renamed.
   const std::string& tagged_i = ivar;
-  const auto         for_bm   = lm->save_cursor();  // on the for-node
+  const auto for_bm = lm->save_cursor();  // on the for-node
   // Re-position the cursor on the body stmts (child2) before each iteration.
-  auto               to_body  = [&]() {
+  auto to_body = [&]() {
     lm->restore_cursor(for_bm);
     lm->move_to_child();    // child0 value
     lm->move_to_sibling();  // child1 iterable
@@ -18922,9 +18397,9 @@ void uPass_runner::unroll_for() {
 
   // (a) Range iterable: `for i in lo..hi [step n]` — bind a Dlop each iteration.
   if (auto rng = try_range(iterable); rng && std::get<0>(*rng).is_just_i64() && std::get<1>(*rng).is_just_i64()) {
-    const int64_t lo   = std::get<0>(*rng).to_just_i64();
-    const int64_t hi   = std::get<1>(*rng).to_just_i64();  // inclusive
-    int64_t       step = std::get<2>(*rng).is_just_i64() ? std::get<2>(*rng).to_just_i64() : 1;
+    const int64_t lo = std::get<0>(*rng).to_just_i64();
+    const int64_t hi = std::get<1>(*rng).to_just_i64();  // inclusive
+    int64_t step = std::get<2>(*rng).is_just_i64() ? std::get<2>(*rng).to_just_i64() : 1;
     if (step < 1) {
       step = 1;  // non-positive step is a comptime error (process_func_call); avoid a hang here
     }
@@ -18960,7 +18435,7 @@ void uPass_runner::unroll_for() {
     }
 
     const bool saved_break = loop_break_hit_;
-    loop_break_hit_        = false;
+    loop_break_hit_ = false;
     Unroll_scope unroll(*this);  // ++loop_depth_ + iteration-ordinal level, both undone on return
     Unroll_index_scope index_scope(*this, tagged_i, lo, hi);
     for (int64_t v = lo; v <= hi; v += step) {
@@ -18974,7 +18449,7 @@ void uPass_runner::unroll_for() {
       }
       unroll.next_iteration();
     }
-    loop_break_hit_    = saved_break;
+    loop_break_hit_ = saved_break;
     loop_continue_hit_ = false;  // a `continue` never escapes the loop
     lm->restore_cursor(for_bm);
     return;
@@ -18987,10 +18462,10 @@ void uPass_runner::unroll_for() {
   // accumulation drop, since walk_loop_iteration handles outer-`mut` writes.
   // The shape comes from constprop's tuple, or — for `for x in args` inside a
   // comb — from the gathered var-arg entries (which aren't a constprop tuple).
-  std::optional<std::vector<std::pair<std::string, bool>>> shape      = try_tuple_shape(iterable);
+  std::optional<std::vector<std::pair<std::string, bool>>> shape = try_tuple_shape(iterable);
   // A specialized array input has a concrete extent in io_meta, but no
   // constprop tuple: its elements are slices of the packed runtime port.
-  const auto*                                              array_port = lm->get_lnast()->io_meta().find(iterable);
+  const auto* array_port = lm->get_lnast()->io_meta().find(iterable);
   if (!shape && array_port && array_port->array_size > 0) {
     shape.emplace();
     for (int64_t i = 0; i < array_port->array_size; ++i) {
@@ -19009,14 +18484,14 @@ void uPass_runner::unroll_for() {
   }
   if (shape) {
     const bool saved_break = loop_break_hit_;
-    loop_break_hit_        = false;
+    loop_break_hit_ = false;
     Unroll_scope unroll(*this);  // ++loop_depth_ + iteration-ordinal level, both undone on return
-    int64_t      pos = 0;
+    int64_t pos = 0;
     for (const auto& [key, is_pos] : *shape) {
       to_body();
       const std::string index_text = is_pos ? key : ("'" + key + "'");
-      const std::string key_text   = is_pos ? std::string("''") : ("'" + key + "'");  // positional slots have no name
-      const int64_t     cur_pos    = pos;
+      const std::string key_text = is_pos ? std::string("''") : ("'" + key + "'");  // positional slots have no name
+      const int64_t cur_pos = pos;
       // If the element is a typed runtime ref (a var-arg port, or any typed tuple
       // slot), give the iteration variable that declared type — so a nested
       // template specialization called with it (mod_varargs_csa: `for a in args`
@@ -19037,7 +18512,7 @@ void uPass_runner::unroll_for() {
             upass::uPass::Decl_scalar_type dt;
             dt.range_max = upass::max_from_bits(ie.bits, ie.is_signed);
             dt.range_min = upass::min_from_bits(ie.bits, ie.is_signed);
-            elem_dt      = dt;
+            elem_dt = dt;
             break;
           }
         }
@@ -19046,7 +18521,7 @@ void uPass_runner::unroll_for() {
         upass::uPass::Decl_scalar_type dt;
         dt.range_max = upass::max_from_bits(array_port->elem_bits, array_port->elem_signed);
         dt.range_min = upass::min_from_bits(array_port->elem_bits, array_port->elem_signed);
-        elem_dt      = dt;
+        elem_dt = dt;
       }
       const bool ok = walk_loop_iteration(
           [&]() {
@@ -19064,8 +18539,7 @@ void uPass_runner::unroll_for() {
           // `for i in ref d`: after the body, write the (possibly mutated) value
           // back into d's slot (d is enclosing — relies on the Phase-3 fix to
           // lower a runtime mutation across the iteration block).
-          is_ref ? std::function<void()>([&]() { emit_inline_tuple_store(iterable, index_text, tagged_i); })
-                 : std::function<void()>{});
+          is_ref ? std::function<void()>([&]() { emit_inline_tuple_store(iterable, index_text, tagged_i); }) : std::function<void()>{});
       if (!ok) {
         break;
       }
@@ -19076,7 +18550,7 @@ void uPass_runner::unroll_for() {
       unroll.next_iteration();
       ++pos;
     }
-    loop_break_hit_    = saved_break;
+    loop_break_hit_ = saved_break;
     loop_continue_hit_ = false;  // a `continue` never escapes the loop
     lm->restore_cursor(for_bm);
     return;
@@ -19102,8 +18576,8 @@ void uPass_runner::unroll_while() {
   }
   const auto while_bm = lm->save_cursor();
   lm->move_to_child();  // condition
-  const auto          cond_type = lm->get_raw_ntype();
-  const std::string   cond_text = std::string(lm->current_text());
+  const auto cond_type = lm->get_raw_ntype();
+  const std::string cond_text = std::string(lm->current_text());
   std::optional<Dlop> cval;
   if (Lnast_ntype::is_ref(cond_type)) {
     cval = try_fold_ref(cond_text);
@@ -19121,10 +18595,9 @@ void uPass_runner::unroll_while() {
     return;
   }
 
-  const bool cond_is_true_literal  = (cond_type == Lnast_ntype::Lnast_ntype_const && cond_text == "true");
+  const bool cond_is_true_literal = (cond_type == Lnast_ntype::Lnast_ntype_const && cond_text == "true");
   const bool cond_is_false_literal = (cond_type == Lnast_ntype::Lnast_ntype_const && cond_text == "false");
-  const bool cond_folds_false
-      = cond_is_false_literal || (cval && !cval->is_invalid() && !cval->has_unknowns() && cval->is_known_false());
+  const bool cond_folds_false = cond_is_false_literal || (cval && !cval->is_invalid() && !cval->has_unknowns() && cval->is_known_false());
   // A data-dependent `while cond { … }` is lowered by prp2lnast to
   // `while cond { if cond { … } else { break } }`, so the body always carries
   // a per-iteration termination guard. The outer condition here is just the
@@ -19133,8 +18606,7 @@ void uPass_runner::unroll_while() {
   // with c known at entry). The inner `if cond … else break` then ends the
   // unroll when the condition turns false. A non-folding (genuinely runtime)
   // condition stays verbatim — typecheck rejects it (loops must be comptime).
-  const bool cond_folds_true
-      = cond_is_true_literal || (cval && !cval->is_invalid() && !cval->has_unknowns() && cval->is_known_true());
+  const bool cond_folds_true = cond_is_true_literal || (cval && !cval->is_invalid() && !cval->has_unknowns() && cval->is_known_true());
 
   if (have_body && cond_folds_false) {
     return;  // `while false` — loop never runs; emit nothing
@@ -19157,20 +18629,20 @@ void uPass_runner::unroll_while() {
   // late-flipping exit flag is not mistaken for "no progress" (BUG C): a real
   // progress var advancing keeps the signature changing until the loop exits.
   {
-    const auto& ln_  = *lm->get_lnast();
-    const auto  cnid = ln_.get_first_child(lm->get_current_nid());             // condition
-    const auto  bnid = cnid.is_invalid() ? cnid : ln_.get_sibling_next(cnid);  // body stmts
+    const auto& ln_ = *lm->get_lnast();
+    const auto cnid = ln_.get_first_child(lm->get_current_nid());             // condition
+    const auto bnid = cnid.is_invalid() ? cnid : ln_.get_sibling_next(cnid);  // body stmts
     collect_body_assigned_vars(ln_, bnid, cond_var_set);
   }
-  const std::vector<std::string>   loop_vars(cond_var_set.begin(), cond_var_set.end());
+  const std::vector<std::string> loop_vars(cond_var_set.begin(), cond_var_set.end());
   absl::flat_hash_set<std::string> seen_states;
 
   // Span for any loop diagnostic below — the `while` node carries the SourceId.
   auto while_span = [&]() { return lm->current_span(); };
 
   const bool saved_break = loop_break_hit_;
-  loop_break_hit_        = false;
-  Unroll_scope          unroll(*this);  // ++loop_depth_ + iteration-ordinal level, undone on return AND on loop_fail's throw
+  loop_break_hit_ = false;
+  Unroll_scope unroll(*this);  // ++loop_depth_ + iteration-ordinal level, undone on return AND on loop_fail's throw
   // Per-loop unroll cap. State-repeat (below) catches a frozen/cyclic condition
   // in O(1) iterations, but a DIVERGENT loop whose condition variable keeps
   // changing yet never reaches the exit (`while c != 10 { c -= 1 }` from below)
@@ -19180,16 +18652,13 @@ void uPass_runner::unroll_while() {
   // hits it — and a tiny runaway source now errors in seconds instead of taking
   // >60s to fold 100k trivial iterations first (a DoS-y footgun).
   constexpr std::size_t kMaxLoopUnroll = 32768;
-  std::size_t           loop_iters     = 0;
+  std::size_t loop_iters = 0;
   while (true) {
     lm->restore_cursor(while_bm);  // cursor on the while node — the scope where the condition folds
 
     if (++loop_iters > kMaxLoopUnroll) {
       loop_break_hit_ = saved_break;
-      loop_fail(while_span(),
-                "type",
-                "loop-unbounded",
-                "comptime loop did not terminate within the unroll limit (it may never converge)",
+      loop_fail(while_span(), "type", "loop-unbounded", "comptime loop did not terminate within the unroll limit (it may never converge)",
                 "ensure the loop is comptime-bounded and its exit condition is eventually reached");
     }
 
@@ -19200,7 +18669,7 @@ void uPass_runner::unroll_while() {
     // rely on the body's `break` (and the fuel cap) instead.
     if (!loop_vars.empty()) {
       std::string sig;
-      bool        all_known = true;
+      bool all_known = true;
       for (const auto& v : loop_vars) {
         auto cv = try_fold_ref(v);
         if (!cv || cv->is_invalid() || cv->has_unknowns()) {
@@ -19215,10 +18684,7 @@ void uPass_runner::unroll_while() {
       if (all_known && !seen_states.insert(sig).second) {
         loop_break_hit_ = saved_break;
         lm->restore_cursor(while_bm);  // try_fold_ref above may have moved the cursor; reset for the span
-        loop_fail(while_span(),
-                  "type",
-                  "loop-no-progress",
-                  "comptime loop cannot terminate: its condition variables repeat with no progress toward the exit",
+        loop_fail(while_span(), "type", "loop-no-progress", "comptime loop cannot terminate: its condition variables repeat with no progress toward the exit",
                   "update a condition variable each iteration so the loop can exit (e.g. add `c -= 1`)");
       }
     }
@@ -19233,10 +18699,7 @@ void uPass_runner::unroll_while() {
       // partial unroll.
       loop_break_hit_ = saved_break;
       lm->restore_cursor(while_bm);
-      loop_fail(while_span(),
-                "type",
-                "loop-unbounded",
-                "comptime loop did not terminate within the unroll budget (it may never converge)",
+      loop_fail(while_span(), "type", "loop-unbounded", "comptime loop did not terminate within the unroll budget (it may never converge)",
                 "ensure the loop is comptime-bounded and its exit condition is eventually reached");
     }
     unroll.complete_iteration();
@@ -19245,7 +18708,7 @@ void uPass_runner::unroll_while() {
     }
     unroll.next_iteration();
   }
-  loop_break_hit_    = saved_break;
+  loop_break_hit_ = saved_break;
   loop_continue_hit_ = false;    // a `continue` never escapes the loop
   lm->restore_cursor(while_bm);  // leave cursor on the while-node
 }
@@ -19254,9 +18717,7 @@ void uPass_runner::unroll_while() {
 
 void uPass_runner::run() {
   if (configuration_error) {
-    livehd::diag::err("pass.upass", "bad-configuration", "io")
-        .msg("uPass invalid configuration: {}", configuration_error_msg)
-        .emit();
+    livehd::diag::err("pass.upass", "bad-configuration", "io").msg("uPass invalid configuration: {}", configuration_error_msg).emit();
     return;
   }
 
@@ -19273,9 +18734,9 @@ void uPass_runner::run() {
   }
   const_parse_cache_.clear();
   in_place_fold_cache_.clear();
-  any_index_mapped_   = false;
+  any_index_mapped_ = false;
   index_dim_reported_ = false;
-  physical_indices_   = false;
+  physical_indices_ = false;
   open_fill_arrays_.clear();
   split_tuple_leaves_.clear();
   symbol_table_.tget_origin.clear();
@@ -19319,10 +18780,10 @@ void uPass_runner::run() {
   detuple_predecl_fields_.clear();
   detuple_splits_.clear();
   detuple_index_aliases_.clear();
-  detuple_replay_    = false;
+  detuple_replay_ = false;
   detuple_synthetic_ = false;
-  inline_tags_unit_  = nullptr;  // rescan: a new tree may reuse a freed address
-  reads_valid_cache_.clear();    // keyed by Lnast*: a freed clone may reuse an address
+  inline_tags_unit_ = nullptr;  // rescan: a new tree may reuse a freed address
+  reads_valid_cache_.clear();   // keyed by Lnast*: a freed clone may reuse an address
   handshake_bool_.clear();
   detuple_raw_regs_.clear();
   generic_stage_refs_.clear();
@@ -19334,8 +18795,7 @@ void uPass_runner::run() {
       const auto name = root_lnast_->get_first_child(nid);
       const auto type = name.is_invalid() ? name : root_lnast_->get_sibling_next(name);
       const auto mode = type.is_invalid() ? type : root_lnast_->get_sibling_next(type);
-      if (name.is_invalid() || mode.is_invalid() || !Lnast_ntype::is_ref(root_lnast_->get_type(name))
-          || !Lnast_ntype::is_const(root_lnast_->get_type(mode))) {
+      if (name.is_invalid() || mode.is_invalid() || !Lnast_ntype::is_ref(root_lnast_->get_type(name)) || !Lnast_ntype::is_const(root_lnast_->get_type(mode))) {
         continue;
       }
       const auto mode_text = root_lnast_->get_name(mode);
@@ -19356,9 +18816,9 @@ void uPass_runner::run() {
     dest_forest_ = hhds::Forest::create();
   }
   auto fresh_staging = [&]() {
-    auto body            = dest_forest_->create_tree_temp(std::format("optimized-{}", lm->get_top_module_name()));
-    staging              = std::make_shared<Lnast>(body, lm->get_top_module_name());
-    staging_parent       = staging->set_root(Lnast_ntype::create_top());
+    auto body = dest_forest_->create_tree_temp(std::format("optimized-{}", lm->get_top_module_name()));
+    staging = std::make_shared<Lnast>(body, lm->get_top_module_name());
+    staging_parent = staging->set_root(Lnast_ntype::create_top());
     staging_parent_stack = {};
     // Module anchor: replace_body swaps the WHOLE tree — re-stamp the
     // unit-declaration id (func_extract put it on the source root) onto the
@@ -19395,19 +18855,13 @@ void uPass_runner::run() {
   if (dispatch_stats_) {
     // LHD_UPASS_STATS breakdown. stderr, not stdout: run_step redirects
     // stdout into the per-step log; stats should land on the terminal.
-    const auto walk_s
-        = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - walk_t0).count() / 1e3;
+    const auto walk_s = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - walk_t0).count() / 1e3;
     double dispatched_s = 0;
     for (const auto& entry : upasses) {
       dispatched_s += static_cast<double>(entry.stat_ns) / 1e9;
     }
-    std::print(stderr,
-               "uPass stats [{}]: walk {:.1f}s, dispatched {:.1f}s ({:.0f}%), runner-core {:.1f}s\n",
-               lm->get_top_module_name(),
-               walk_s,
-               dispatched_s,
-               walk_s > 0 ? 100.0 * dispatched_s / walk_s : 0.0,
-               walk_s - dispatched_s);
+    std::print(stderr, "uPass stats [{}]: walk {:.1f}s, dispatched {:.1f}s ({:.0f}%), runner-core {:.1f}s\n", lm->get_top_module_name(), walk_s, dispatched_s,
+               walk_s > 0 ? 100.0 * dispatched_s / walk_s : 0.0, walk_s - dispatched_s);
     std::vector<const Pass_entry*> sorted;
     sorted.reserve(upasses.size());
     for (const auto& entry : upasses) {
@@ -19415,13 +18869,8 @@ void uPass_runner::run() {
     }
     std::sort(sorted.begin(), sorted.end(), [](const Pass_entry* a, const Pass_entry* b) { return a->stat_ns > b->stat_ns; });
     for (const auto* entry : sorted) {
-      std::print(stderr,
-                 "uPass stats [{}]:   {:<12} {:9.1f}s  ({:4.1f}% of walk, {} dispatches)\n",
-                 lm->get_top_module_name(),
-                 entry->name,
-                 static_cast<double>(entry->stat_ns) / 1e9,
-                 walk_s > 0 ? 100.0 * (static_cast<double>(entry->stat_ns) / 1e9) / walk_s : 0.0,
-                 entry->stat_calls);
+      std::print(stderr, "uPass stats [{}]:   {:<12} {:9.1f}s  ({:4.1f}% of walk, {} dispatches)\n", lm->get_top_module_name(), entry->name,
+                 static_cast<double>(entry->stat_ns) / 1e9, walk_s > 0 ? 100.0 * (static_cast<double>(entry->stat_ns) / 1e9) / walk_s : 0.0, entry->stat_calls);
     }
   }
 
@@ -19446,24 +18895,16 @@ void uPass_runner::run() {
   // lowering (below), so a value-false structural loop (`w = x + (w - w)`)
   // is accepted in a comb exactly as in a mod.
   const auto lambda_kind = lm->get_lnast()->get_lambda_kind();
-  const bool tolg_only   = lambda_kind == "mod" || lambda_kind == "pipe";
-  const bool aeg_gate    = materialize_ && staging && staging_rewrite_ != nullptr && has_constprop() && !preserve_param_provenance_;
+  const bool tolg_only = lambda_kind == "mod" || lambda_kind == "pipe";
+  const bool aeg_gate = materialize_ && staging && staging_rewrite_ != nullptr && has_constprop() && !preserve_param_provenance_;
   staging_rewrite_stats_ = {};
   lowering_staging_.reset();
   const auto run_aeg = [&](bool pipe, std::string_view what) {
-    const auto st = staging_rewrite_(
-        {*staging, lm->get_lnast()->io_meta(), lm->get_top_module_name(), !lm->get_lnast()->get_skip_timecheck(), pipe});
+    const auto st = staging_rewrite_({*staging, lm->get_lnast()->io_meta(), lm->get_top_module_name(), !lm->get_lnast()->get_skip_timecheck(), pipe});
     staging_rewrite_stats_ += st;
     if (dispatch_stats_) {
-      std::print(stderr,
-                 "uPass stats [{}]:   tree-aeg{}    {:9.1f}s  ({} stmts, {} forwarded, {} respelled, {} budget hit)\n",
-                 lm->get_top_module_name(),
-                 what,
-                 static_cast<double>(st.ns) / 1e9,
-                 st.stmts,
-                 st.forwarded,
-                 st.respelled,
-                 st.budget_hit);
+      std::print(stderr, "uPass stats [{}]:   tree-aeg{}    {:9.1f}s  ({} stmts, {} forwarded, {} respelled, {} budget hit)\n", lm->get_top_module_name(), what,
+                 static_cast<double>(st.ns) / 1e9, st.stmts, st.forwarded, st.respelled, st.budget_hit);
     }
   };
   std::shared_ptr<Lnast> lowering;
@@ -19486,9 +18927,7 @@ void uPass_runner::run() {
     const auto dce_t0 = std::chrono::steady_clock::now();
     dead_code_eliminate_staging();
     if (dispatch_stats_) {
-      std::print(stderr,
-                 "uPass stats [{}]:   staging-DCE {:9.1f}s\n",
-                 lm->get_top_module_name(),
+      std::print(stderr, "uPass stats [{}]:   staging-DCE {:9.1f}s\n", lm->get_top_module_name(),
                  std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - dce_t0).count() / 1e3);
     }
   }
@@ -19626,8 +19065,8 @@ void uPass_runner::dead_code_eliminate_staging() {
   // without SSA. When the IO set is unknown, fall back to the conservative
   // "keep every named var" behaviour (only temps are swept) so an output
   // we can't see is never deleted.
-  const auto& io               = lm->get_lnast()->io_meta();
-  const bool  io_known         = !io.inputs.empty() || !io.outputs.empty();
+  const auto& io = lm->get_lnast()->io_meta();
+  const bool io_known = !io.inputs.empty() || !io.outputs.empty();
   // Every output name plus its dotted prefixes (`r`, `r.x` for `r.x.y`): one lookup per `x.[valid]` store.
   absl::flat_hash_set<std::string> out_roots;
   for (const auto& e : io.outputs) {
@@ -19642,7 +19081,7 @@ void uPass_runner::dead_code_eliminate_staging() {
   // symbolic `const LOCAL = pkg.PARAM + ...` declaration.  This mode is never
   // used by the graph-producing compile path, so retaining its named source
   // definitions has no synthesis cost.
-  const bool  allow_named_drop = is_function_body_ && io_known && !preserve_param_provenance_;
+  const bool allow_named_drop = is_function_body_ && io_known && !preserve_param_provenance_;
 
   // string_view keys throughout: ref names resolve into the staging name pool
   // and io_meta entry strings, both stable for the whole DCE — no per-ref
@@ -19679,9 +19118,9 @@ void uPass_runner::dead_code_eliminate_staging() {
 
   // Set of statement nids in the staging tree that should be dropped.
   absl::flat_hash_set<int64_t> dead_stmts;
-  const auto                   dce_t_scan = std::chrono::steady_clock::now();
+  const auto dce_t_scan = std::chrono::steady_clock::now();
   {
-    absl::flat_hash_map<std::string_view, int>                  use_count;   // refs in non-LHS positions, per name
+    absl::flat_hash_map<std::string_view, int> use_count;                    // refs in non-LHS positions, per name
     absl::flat_hash_map<std::string_view, std::vector<int64_t>> defs_of;     // name -> candidate stmt-level def nids
     absl::flat_hash_map<int64_t, std::vector<std::string_view>> stmt_reads;  // candidate def nid -> subtree read names
     // `wire` declares on the spine, and every def-producing write of each name
@@ -19692,11 +19131,11 @@ void uPass_runner::dead_code_eliminate_staging() {
     // driven"), e.g. a wire whose only reader was an argument the inlined
     // callee ignores.
     absl::flat_hash_map<std::string_view, std::vector<int64_t>> wire_decls;
-    absl::flat_hash_map<std::string_view, int>                  write_count;
+    absl::flat_hash_map<std::string_view, int> write_count;
     // Tuple roots whose `.[valid]` is read (`attr_get(tmp, tok, 'valid')`):
     // that valid is the AND of the fields' (decision Q7), so a field write
     // (`tok.a = row.a`, of a typed `const tok:Row = row` too) is a use.
-    absl::flat_hash_set<std::string_view>                       valid_roots;
+    absl::flat_hash_set<std::string_view> valid_roots;
 
     // One recursive scan. A statement-level def is a def-producing node whose
     // direct parent is a `stmts` block — nested `assign` nodes living inside a
@@ -19728,7 +19167,7 @@ void uPass_runner::dead_code_eliminate_staging() {
     // the statement — a spine def whose only reader was that kept payload
     // could then be dropped out from under it.
     std::function<void(const Lnast_nid&, int64_t, bool)> scan = [&](const Lnast_nid& n, int64_t active, bool on_spine) {
-      const auto nt       = staging->get_type(n);
+      const auto nt = staging->get_type(n);
       const bool is_stmts = nt == N::Lnast_ntype_stmts;
       for (auto c = n.first_child(); c.is_valid(); c = c.next_sibling()) {
         const auto ct = staging->get_type(c);
@@ -19778,8 +19217,8 @@ void uPass_runner::dead_code_eliminate_staging() {
             }
           }
         }
-        const bool child_structural = ct == N::Lnast_ntype_top || ct == N::Lnast_ntype_stmts || ct == N::Lnast_ntype_if
-                                      || ct == N::Lnast_ntype_while || ct == N::Lnast_ntype_for || ct == N::Lnast_ntype_tick;
+        const bool child_structural = ct == N::Lnast_ntype_top || ct == N::Lnast_ntype_stmts || ct == N::Lnast_ntype_if || ct == N::Lnast_ntype_while
+                                      || ct == N::Lnast_ntype_for || ct == N::Lnast_ntype_tick;
         scan(c, next_active, on_spine && child_structural);
       }
     };
@@ -19793,9 +19232,8 @@ void uPass_runner::dead_code_eliminate_staging() {
       }
       return false;
     };
-    const auto droppable = [&](std::string_view name) {
-      return Lnast::is_tmp(name) || (allow_named_drop && !protected_names.contains(name) && !valid_field(name));
-    };
+    const auto droppable
+        = [&](std::string_view name) { return Lnast::is_tmp(name) || (allow_named_drop && !protected_names.contains(name) && !valid_field(name)); };
     std::vector<int64_t> work;
     for (const auto& [name, ids] : defs_of) {
       if (!droppable(name)) {
@@ -19870,8 +19308,8 @@ void uPass_runner::dead_code_eliminate_staging() {
     // the rebuild's is_structural (unique_if is payload there, and nothing
     // under it is a kill candidate anyway).
     const auto structural = [](Lnast_ntype::Lnast_ntype_int t) {
-      return t == N::Lnast_ntype_top || t == N::Lnast_ntype_stmts || t == N::Lnast_ntype_if || t == N::Lnast_ntype_while
-             || t == N::Lnast_ntype_for || t == N::Lnast_ntype_tick;
+      return t == N::Lnast_ntype_top || t == N::Lnast_ntype_stmts || t == N::Lnast_ntype_if || t == N::Lnast_ntype_while || t == N::Lnast_ntype_for
+             || t == N::Lnast_ntype_tick;
     };
     std::function<void(const Lnast_nid&)> sweep_wrappers = [&](const Lnast_nid& n) {
       const bool n_is_stmts = staging->get_type(n) == N::Lnast_ntype_stmts;
@@ -19910,10 +19348,7 @@ void uPass_runner::dead_code_eliminate_staging() {
   // rebuild so prp_writer / ln: / dumps see a clean tree.
   if (dce_mark_only_) {
     if (dispatch_stats_) {
-      std::print(stderr,
-                 "uPass stats [{}]:   DCE mark {} dead stmts in {:.2f}s (no rebuild)\n",
-                 lm->get_top_module_name(),
-                 dead_stmts.size(),
+      std::print(stderr, "uPass stats [{}]:   DCE mark {} dead stmts in {:.2f}s (no rebuild)\n", lm->get_top_module_name(), dead_stmts.size(),
                  std::chrono::duration_cast<std::chrono::milliseconds>(dce_t_marked - dce_t_scan).count() / 1e3);
     }
     staging->set_dce_dead_stmts(std::move(dead_stmts));
@@ -19925,7 +19360,7 @@ void uPass_runner::dead_code_eliminate_staging() {
   // with thousands of roots). Build the clean final body until Tree provides a
   // stable bulk-prune operation. lg-only flows already avoid this copy through
   // dce:mark above, which is the common compile path.
-  auto fresh_body  = dest_forest_->create_tree_temp(std::format("optimized-{}", lm->get_top_module_name()));
+  auto fresh_body = dest_forest_->create_tree_temp(std::format("optimized-{}", lm->get_top_module_name()));
   auto new_staging = std::make_shared<Lnast>(fresh_body, lm->get_top_module_name());
 
   auto src_root = staging->get_root();
@@ -19935,8 +19370,8 @@ void uPass_runner::dead_code_eliminate_staging() {
   }
 
   auto is_structural = [](Lnast_ntype::Lnast_ntype_int t) {
-    return t == N::Lnast_ntype_top || t == N::Lnast_ntype_stmts || t == N::Lnast_ntype_if || t == N::Lnast_ntype_while
-           || t == N::Lnast_ntype_for || t == N::Lnast_ntype_tick;
+    return t == N::Lnast_ntype_top || t == N::Lnast_ntype_stmts || t == N::Lnast_ntype_if || t == N::Lnast_ntype_while || t == N::Lnast_ntype_for
+           || t == N::Lnast_ntype_tick;
   };
   std::function<void(const Lnast_nid&, const Lnast_nid&, bool)> copy_live;
   copy_live = [&](const Lnast_nid& src, const Lnast_nid& dst, bool inside_payload) {
@@ -19945,7 +19380,7 @@ void uPass_runner::dead_code_eliminate_staging() {
         continue;
       }
       const auto type = staging->get_type(child);
-      Lnast_nid  copied;
+      Lnast_nid copied;
       if (Lnast_ntype::is_ref(type)) {
         copied = new_staging->add_child(dst, Lnast_node::create_ref(staging->get_name(child)));
       } else if (Lnast_ntype::is_const(type)) {
@@ -19962,13 +19397,9 @@ void uPass_runner::dead_code_eliminate_staging() {
   copy_live(src_root, dst_root, false);
 
   if (dispatch_stats_) {
-    std::print(
-        stderr,
-        "uPass stats [{}]:   DCE mark {} dead stmts in {:.2f}s, rebuild {:.2f}s\n",
-        lm->get_top_module_name(),
-        dead_stmts.size(),
-        std::chrono::duration_cast<std::chrono::milliseconds>(dce_t_marked - dce_t_scan).count() / 1e3,
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - dce_t_marked).count() / 1e3);
+    std::print(stderr, "uPass stats [{}]:   DCE mark {} dead stmts in {:.2f}s, rebuild {:.2f}s\n", lm->get_top_module_name(), dead_stmts.size(),
+               std::chrono::duration_cast<std::chrono::milliseconds>(dce_t_marked - dce_t_scan).count() / 1e3,
+               std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - dce_t_marked).count() / 1e3);
   }
   staging = new_staging;
 }
@@ -20017,7 +19448,7 @@ std::optional<uPass_detuple_registry::Scalar_type> uPass_runner::detuple_scalar_
   if (entries.size() != 1) {
     return std::nullopt;
   }
-  const auto&                         entry = entries.begin()->second;
+  const auto& entry = entries.begin()->second;
   uPass_detuple_registry::Scalar_type type{.kind = entry.kind, .max = entry.decl_max, .min = entry.decl_min};
   if (!type.valid()) {
     return std::nullopt;
@@ -20027,12 +19458,12 @@ std::optional<uPass_detuple_registry::Scalar_type> uPass_runner::detuple_scalar_
 
 void uPass_runner::detuple_error(std::string code, std::string message, std::string hint) {
   livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                     .code     = std::move(code),
+                                                     .code = std::move(code),
                                                      .category = "type",
-                                                     .pass     = "upass.detuple",
-                                                     .message  = std::move(message),
-                                                     .span     = lm->current_span(),
-                                                     .hint     = std::move(hint)});
+                                                     .pass = "upass.detuple",
+                                                     .message = std::move(message),
+                                                     .span = lm->current_span(),
+                                                     .hint = std::move(hint)});
 }
 
 void uPass_detuple_registry::Scalar_type::emit(Lnast& ln, Lnast_nid parent) const {
@@ -20055,14 +19486,13 @@ void uPass_detuple_registry::Scalar_type::emit(Lnast& ln, Lnast_nid parent) cons
   }
 }
 
-void uPass_runner::detuple_emit_declare(std::string_view name, const uPass_detuple_registry::Scalar_type& type,
-                                        std::string_view mode, const Lnast_node* init, const Lnast_node* dimension,
-                                        const std::pair<std::string, std::string>* stages) {
+void uPass_runner::detuple_emit_declare(std::string_view name, const uPass_detuple_registry::Scalar_type& type, std::string_view mode, const Lnast_node* init,
+                                        const Lnast_node* dimension, const std::pair<std::string, std::string>* stages) {
   if (!scratch_forest_) {
     scratch_forest_ = hhds::Forest::create();
   }
   auto body = scratch_forest_->create_tree_temp("detuple-decl");
-  auto ln   = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
+  auto ln = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
   // Unbound template extents must still be deferred in each synthesized leaf.
   ln->set_template(lm->get_lnast()->is_template() && !lm->in_inline_frame());
   auto root = ln->set_root(Lnast_ntype::create_declare());
@@ -20099,14 +19529,13 @@ void uPass_runner::detuple_emit_store(std::string_view name, const std::vector<L
   detuple_synthetic_ = false;
 }
 
-bool uPass_runner::detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type,
-                                                 const Lnast_node& value) {
+bool uPass_runner::detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type, const Lnast_node& value) {
   if (!value.is_const() || value.get_name() == "nil" || value.get_name() == "0sb?" || value.get_name() == "0ub?") {
     return true;
   }
-  const std::string_view text    = value.get_name();
-  const bool             is_bool = text == "true" || text == "false";
-  spool_ptr<Dlop>        parsed;
+  const std::string_view text = value.get_name();
+  const bool is_bool = text == "true" || text == "false";
+  spool_ptr<Dlop> parsed;
   try {
     parsed = Dlop::from_pyrope(text);
   } catch (...) {
@@ -20115,9 +19544,8 @@ bool uPass_runner::detuple_validate_scalar_store(std::string_view name, const uP
   const bool is_string = parsed && !parsed->is_invalid() && parsed->is_string();
   if ((type.kind == upass::Kind::integer && (is_string || is_bool)) || (type.kind == upass::Kind::boolean && !is_bool)) {
     const auto expected = type.kind == upass::Kind::boolean ? "boolean" : "integer";
-    const auto actual   = is_string ? "string" : (is_bool ? "boolean" : "integer");
-    detuple_error("field-kind-mismatch",
-                  std::format("`{}` is {} but the assigned value is {}; a variable's type cannot change", name, expected, actual));
+    const auto actual = is_string ? "string" : (is_bool ? "boolean" : "integer");
+    detuple_error("field-kind-mismatch", std::format("`{}` is {} but the assigned value is {}; a variable's type cannot change", name, expected, actual));
     return false;
   }
   if (type.kind != upass::Kind::integer) {
@@ -20126,15 +19554,12 @@ bool uPass_runner::detuple_validate_scalar_store(std::string_view name, const uP
   if (!parsed || parsed->is_invalid() || !parsed->is_integer() || parsed->has_unknowns()) {
     return true;
   }
-  const bool over  = !type.max.is_invalid() && parsed->gt_op(type.max)->is_known_true();
+  const bool over = !type.max.is_invalid() && parsed->gt_op(type.max)->is_known_true();
   const bool under = !type.min.is_invalid() && parsed->lt_op(type.min)->is_known_true();
   if (over || under) {
     detuple_error("field-overflow",
-                  std::format("`{}` value {} does not fit its declared range [{}, {}]",
-                              name,
-                              parsed->to_decimal_string(),
-                              type.min.is_invalid() ? "-inf" : type.min.to_decimal_string(),
-                              type.max.is_invalid() ? "+inf" : type.max.to_decimal_string()));
+                  std::format("`{}` value {} does not fit its declared range [{}, {}]", name, parsed->to_decimal_string(),
+                              type.min.is_invalid() ? "-inf" : type.min.to_decimal_string(), type.max.is_invalid() ? "+inf" : type.max.to_decimal_string()));
     return false;
   }
   return true;
@@ -20215,14 +19640,13 @@ bool uPass_runner::try_detuple_declare() {
   if (detuple_registry_ == nullptr || detuple_replay_ || detuple_synthetic_ || !lm->has_child()) {
     return false;
   }
-  const auto& ln   = lm->get_lnast();
-  const auto  node = lm->get_current_nid();
-  auto        name = ln->get_first_child(node);
-  auto        type = name.is_invalid() ? name : ln->get_sibling_next(name);
-  auto        mode = type.is_invalid() ? type : ln->get_sibling_next(type);
-  auto        init = mode.is_invalid() ? mode : ln->get_sibling_next(mode);
-  if (name.is_invalid() || type.is_invalid() || mode.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(name))
-      || !Lnast_ntype::is_const(ln->get_type(mode))) {
+  const auto& ln = lm->get_lnast();
+  const auto node = lm->get_current_nid();
+  auto name = ln->get_first_child(node);
+  auto type = name.is_invalid() ? name : ln->get_sibling_next(name);
+  auto mode = type.is_invalid() ? type : ln->get_sibling_next(type);
+  auto init = mode.is_invalid() ? mode : ln->get_sibling_next(mode);
+  if (name.is_invalid() || type.is_invalid() || mode.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(name)) || !Lnast_ntype::is_const(ln->get_type(mode))) {
     return false;
   }
   const std::string var{detuple_text(name)};
@@ -20279,12 +19703,12 @@ bool uPass_runner::try_detuple_declare() {
   // publishes no layout, and an unknown/cross-file type misses the unit-qualified
   // key, so both keep their existing fall-through.
   if (detuple_registry_ != nullptr) {
-    Lnast_nid  elem{};
-    Lnast_nid  dim{};
+    Lnast_nid elem{};
+    Lnast_nid dim{};
     const bool is_array = Lnast_ntype::is_comp_type_array(ln->get_type(type));
     if (is_array) {
       elem = ln->get_first_child(type);
-      dim  = elem.is_invalid() ? elem : ln->get_sibling_next(elem);
+      dim = elem.is_invalid() ? elem : ln->get_sibling_next(elem);
       if (elem.is_invalid() || dim.is_invalid() || ln->get_sibling_next(dim).is_valid()) {
         elem = Lnast_nid{};
       }
@@ -20301,7 +19725,7 @@ bool uPass_runner::try_detuple_declare() {
         // literal cannot be projected here, so decline the split and let the
         // ordinary aggregate machinery own (and loudly reject) it.
         std::vector<std::optional<Lnast_node>> field_inits(it->second.size());
-        std::optional<Lnast_node>              broadcast_init;
+        std::optional<Lnast_node> broadcast_init;
         if (!init.is_invalid()) {
           if (Lnast_ntype::is_ref(ln->get_type(init))) {
             const auto vit = detuple_tuple_values_.find(std::string(detuple_text(init)));
@@ -20321,7 +19745,7 @@ bool uPass_runner::try_detuple_declare() {
           for (std::size_t i = 0; i < it->second.size(); ++i) {
             const auto& leaf_type = it->second[i].type;
             // A scalar fill (`= 0`) resets every leaf; only its range matters.
-            const auto& value     = broadcast_init && leaf_type.kind == upass::Kind::integer ? broadcast_init : field_inits[i];
+            const auto& value = broadcast_init && leaf_type.kind == upass::Kind::integer ? broadcast_init : field_inits[i];
             if (value && !detuple_validate_scalar_store(var + "." + it->second[i].name, leaf_type, *value)) {
               return true;  // reported
             }
@@ -20335,24 +19759,18 @@ bool uPass_runner::try_detuple_declare() {
         bake_decl_pre_step(/*is_declare=*/true);
         Lnast_node dim_node;
         if (is_array) {
-          dim_node = Lnast_ntype::is_ref(ln->get_type(dim)) ? Lnast_node::create_ref(detuple_text(dim))
-                                                            : Lnast_node::create_const(detuple_text(dim));
+          dim_node = Lnast_ntype::is_ref(ln->get_type(dim)) ? Lnast_node::create_ref(detuple_text(dim)) : Lnast_node::create_const(detuple_text(dim));
         }
         Detuple_split split{.fields = it->second, .mode = mode_text, .memory = is_array, .dimension = dim_node};
         split.whole_bound = !init.is_invalid();  // the declaration's own initializer is the construction
         const bool nil_fill = broadcast_init && broadcast_init->get_name() == "nil" && !is_array;
-        split.init_nil      = nil_fill && (mode_text == "reg" || mode_text.starts_with("reg "));  // an empty tuple register (3f-fluid A)
+        split.init_nil = nil_fill && (mode_text == "reg" || mode_text.starts_with("reg "));  // an empty tuple register (3f-fluid A)
         detuple_splits_.insert_or_assign(var, split);
         for (std::size_t i = 0; i < split.fields.size(); ++i) {
-          const auto&               field      = split.fields[i];
-          const auto                leaf       = var + "." + field.name;
+          const auto& field = split.fields[i];
+          const auto leaf = var + "." + field.name;
           std::optional<Lnast_node> field_init = broadcast_init ? broadcast_init : field_inits[i];
-          detuple_emit_declare(leaf,
-                               field.type,
-                               mode_text,
-                               field_init ? &*field_init : nullptr,
-                               is_array ? &split.dimension : nullptr,
-                               stages_ptr);
+          detuple_emit_declare(leaf, field.type, mode_text, field_init ? &*field_init : nullptr, is_array ? &split.dimension : nullptr, stages_ptr);
         }
         if (nil_fill && (mode_text == "mut" || mode_text.starts_with("mut "))) {
           detuple_emit_mut_nil_valid(var, split.fields);
@@ -20378,11 +19796,9 @@ bool uPass_runner::try_detuple_declare() {
     const auto target = ln->get_first_child(next);
     return !target.is_invalid() && Lnast_ntype::is_ref(ln->get_type(target)) && detuple_text(target).starts_with(var + ".");
   };
-  const bool hardware_mode = mode_text == "wire" || mode_text.starts_with("wire ") || mode_text == "reg"
-                             || mode_text.starts_with("reg ") || mode_text == "mut"
+  const bool hardware_mode = mode_text == "wire" || mode_text.starts_with("wire ") || mode_text == "reg" || mode_text.starts_with("reg ") || mode_text == "mut"
                              || (mode_text == "const" && typed_tuple_follows());
-  const bool maybe_tuple
-      = Lnast_ntype::is_prim_type_none(ln->get_type(type)) || Lnast_ntype::is_comp_type_array(ln->get_type(type));
+  const bool maybe_tuple = Lnast_ntype::is_prim_type_none(ln->get_type(type)) || Lnast_ntype::is_comp_type_array(ln->get_type(type));
   if (!hardware_mode || !maybe_tuple) {
     return false;
   }
@@ -20411,17 +19827,17 @@ bool uPass_runner::try_detuple_declare() {
   }
   detuple_flush_pending_decl();
   Detuple_pending_decl pending;
-  pending.nid    = node;
-  pending.name   = var;
-  pending.mode   = mode_text;
+  pending.nid = node;
+  pending.name = var;
+  pending.mode = mode_text;
   pending.stages = stages;
   if (!init.is_invalid() && Lnast_ntype::is_ref(ln->get_type(init))) {
     pending.init_ref = std::string(detuple_text(init));
   }
-  pending.init_nil = (mode_text == "reg" || mode_text.starts_with("reg ")) && !init.is_invalid()
-                     && Lnast_ntype::is_const(ln->get_type(init)) && detuple_text(init) == "nil";
-  pending.mut_nil  = (mode_text == "mut" || mode_text.starts_with("mut ")) && !init.is_invalid()
-                    && Lnast_ntype::is_const(ln->get_type(init)) && detuple_text(init) == "nil";
+  pending.init_nil
+      = (mode_text == "reg" || mode_text.starts_with("reg ")) && !init.is_invalid() && Lnast_ntype::is_const(ln->get_type(init)) && detuple_text(init) == "nil";
+  pending.mut_nil
+      = (mode_text == "mut" || mode_text.starts_with("mut ")) && !init.is_invalid() && Lnast_ntype::is_const(ln->get_type(init)) && detuple_text(init) == "nil";
   // Untyped struct reg `reg V = (x=20, y=40)`: the named all-const init
   // literal was already recorded (it precedes the declare). Seed one UNTYPED
   // leaf per entry — like an untyped scalar `reg foo = 20`, bitwidth infers
@@ -20432,9 +19848,7 @@ bool uPass_runner::try_detuple_declare() {
     if (const auto vit = detuple_tuple_values_.find(*pending.init_ref); vit != detuple_tuple_values_.end()) {
       const auto& recorded = vit->second;
       if (recorded.named && recorded.positional.empty()
-          && std::all_of(recorded.fields.begin(), recorded.fields.end(), [](const auto& entry) {
-               return entry.second.is_const();
-             })) {
+          && std::all_of(recorded.fields.begin(), recorded.fields.end(), [](const auto& entry) { return entry.second.is_const(); })) {
         for (const auto& [field_name, value] : recorded.fields) {
           (void)value;
           pending.fields.push_back({field_name, uPass_detuple_registry::Scalar_type{}});
@@ -20454,29 +19868,29 @@ bool uPass_runner::try_detuple_tuple_add() {
   if (detuple_registry_ == nullptr || detuple_synthetic_ || !lm->has_child()) {
     return false;
   }
-  const auto& ln   = lm->get_lnast();
-  const auto  node = lm->get_current_nid();
-  auto        dst  = ln->get_first_child(node);
+  const auto& ln = lm->get_lnast();
+  const auto node = lm->get_current_nid();
+  auto dst = ln->get_first_child(node);
   if (dst.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(dst))) {
     return false;
   }
-  const std::string              tmp{detuple_text(dst)};
-  Detuple_tuple_value            tuple;
-  bool                           all_typed_refs = true;
+  const std::string tmp{detuple_text(dst)};
+  Detuple_tuple_value tuple;
+  bool all_typed_refs = true;
   uPass_detuple_registry::Layout shape;
-  uPass_detuple_registry::Layout named_layout;              // 2f-defaulted_tuple, see detuple_named_layout_
-  bool                           saw_named_field  = false;  // at least one DEFAULTED (store) child
+  uPass_detuple_registry::Layout named_layout;  // 2f-defaulted_tuple, see detuple_named_layout_
+  bool saw_named_field = false;                 // at least one DEFAULTED (store) child
   // Every child must contribute exactly one named_layout entry, or the layout is
   // SHORT and `reg r:T` would split into too few flops (the field that could not
   // be described silently disappears). Any child shape that cannot be named +
   // typed here (a positional const, a ref whose type does not resolve -- e.g.
   // `payload:Inner` -- or a malformed store) disqualifies the whole layout, which
   // falls back to the pre-2f-defaulted_tuple behavior instead of mis-splitting.
-  bool                           layout_complete  = true;
+  bool layout_complete = true;
   // 2f-nested_type — every child is a BARE ref that resolved NO scalar type:
   // the shape seed of a NESTED tuple type (`tuple_add %ctl_0, ref 'ex', ref 'wb'`).
-  bool                           all_untyped_refs = true;
-  int                            child_count      = 0;
+  bool all_untyped_refs = true;
+  int child_count = 0;
   for (auto child = ln->get_sibling_next(dst); child.is_valid(); child = ln->get_sibling_next(child)) {
     const auto ct = ln->get_type(child);
     ++child_count;
@@ -20498,34 +19912,33 @@ bool uPass_runner::try_detuple_tuple_add() {
         // defaulted ones would split a register into too few flops.
         named_layout.push_back({std::string(ln->get_name(child)), *type});
       } else {
-        all_typed_refs  = false;
+        all_typed_refs = false;
         layout_complete = false;
       }
     } else if (Lnast_ntype::is_const(ct)) {
       tuple.positional.emplace_back(Lnast_node::create_const(detuple_text(child)));
       tuple.positional_src.emplace_back();
-      all_typed_refs  = false;
+      all_typed_refs = false;
       layout_complete = false;
     } else if (Lnast_ntype::is_store(ct)) {
       auto key = ln->get_first_child(child);
       auto val = key.is_invalid() ? key : ln->get_sibling_next(key);
       if (key.is_invalid() || val.is_invalid() || ln->get_sibling_next(val).is_valid() || !Lnast_ntype::is_ref(ln->get_type(key))
           || (!Lnast_ntype::is_ref(ln->get_type(val)) && !Lnast_ntype::is_const(ln->get_type(val)))) {
-        all_typed_refs  = false;
+        all_typed_refs = false;
         layout_complete = false;
         continue;
       }
       tuple.named = true;
-      tuple.fields.emplace_back(std::string(detuple_text(key)),
-                                Lnast_ntype::is_ref(ln->get_type(val)) ? Lnast_node::create_ref(detuple_text(val))
-                                                                       : Lnast_node::create_const(detuple_text(val)));
+      tuple.fields.emplace_back(std::string(detuple_text(key)), Lnast_ntype::is_ref(ln->get_type(val)) ? Lnast_node::create_ref(detuple_text(val))
+                                                                                                       : Lnast_node::create_const(detuple_text(val)));
       // 2f-defaulted_tuple: remember the field and its SOURCE ORDER. The type
       // is unknown here and arrives later, through detuple_field_alias_.
       named_layout.push_back({std::string(detuple_text(key)), uPass_detuple_registry::Scalar_type{}});
       saw_named_field = true;
-      all_typed_refs  = false;
+      all_typed_refs = false;
     } else {
-      all_typed_refs  = false;
+      all_typed_refs = false;
       layout_complete = false;
     }
   }
@@ -20545,8 +19958,7 @@ bool uPass_runner::try_detuple_tuple_add() {
   // (width inferred from reset + writes); reproduce that so the declaration
   // finalizes with per-field resets instead of replaying the aggregate into a
   // tolg hard error. Positional untyped `(20,40)` stays array-like, untouched.
-  if (detuple_pending_decl_->fields.empty() && !detuple_pending_decl_->shape_tmp && detuple_pending_decl_->init_ref
-      && *detuple_pending_decl_->init_ref == tmp
+  if (detuple_pending_decl_->fields.empty() && !detuple_pending_decl_->shape_tmp && detuple_pending_decl_->init_ref && *detuple_pending_decl_->init_ref == tmp
       && (detuple_pending_decl_->mode == "reg" || detuple_pending_decl_->mode.starts_with("reg "))) {
     const auto& recorded = detuple_tuple_values_.at(tmp);
     if (recorded.named && recorded.positional.empty()
@@ -20561,23 +19973,17 @@ bool uPass_runner::try_detuple_tuple_add() {
   // A declaration's dotted type_specs already describe its shape. Match
   // those labels directly, without consulting same-named local variables.
   // This also covers a mix of scalar and nested fields in one declaration.
-  const auto& declared    = detuple_pending_decl_->fields;
-  const auto& recorded    = detuple_tuple_values_.at(tmp);
-  auto        names_field = [](const Lnast_node& label, const auto& field) {
+  const auto& declared = detuple_pending_decl_->fields;
+  const auto& recorded = detuple_tuple_values_.at(tmp);
+  auto names_field = [](const Lnast_node& label, const auto& field) {
     return label.is_ref() && (field.name == label.get_name() || field.name.starts_with(std::string(label.get_name()) + "."));
   };
   if (!declared.empty() && !recorded.named && recorded.positional.size() == static_cast<std::size_t>(child_count)
-      && std::all_of(recorded.positional.begin(),
-                     recorded.positional.end(),
-                     [&](const auto& label) {
-                       return std::any_of(declared.begin(), declared.end(), [&](const auto& field) {
-                         return names_field(label, field);
-                       });
-                     })
+      && std::all_of(
+          recorded.positional.begin(), recorded.positional.end(),
+          [&](const auto& label) { return std::any_of(declared.begin(), declared.end(), [&](const auto& field) { return names_field(label, field); }); })
       && std::all_of(declared.begin(), declared.end(), [&](const auto& field) {
-           return std::any_of(recorded.positional.begin(), recorded.positional.end(), [&](const auto& label) {
-             return names_field(label, field);
-           });
+           return std::any_of(recorded.positional.begin(), recorded.positional.end(), [&](const auto& label) { return names_field(label, field); });
          })) {
     detuple_pending_decl_->shape_tmp = tmp;
     return true;
@@ -20607,9 +20013,7 @@ bool uPass_runner::try_detuple_tuple_add() {
   if (!detuple_pending_decl_->fields.empty()) {
     const auto& collected = detuple_pending_decl_->fields;
     const bool same_set = collected.size() == shape.size() && std::all_of(shape.begin(), shape.end(), [&](const auto& shape_field) {
-                            return std::any_of(collected.begin(), collected.end(), [&](const auto& field) {
-                              return field.name == shape_field.name;
-                            });
+                            return std::any_of(collected.begin(), collected.end(), [&](const auto& field) { return field.name == shape_field.name; });
                           });
     if (!same_set) {
       detuple_flush_pending_decl();
@@ -20617,12 +20021,12 @@ bool uPass_runner::try_detuple_tuple_add() {
     }
   }
   detuple_pending_decl_->shape_tmp = tmp;
-  detuple_pending_decl_->fields    = std::move(shape);
+  detuple_pending_decl_->fields = std::move(shape);
   return true;  // virtual shape: do not dispatch or materialize it
 }
 
-void uPass_runner::detuple_flatten_tuple_value(const std::string& rhs, const std::string& prefix,
-                                               std::vector<std::pair<std::string, Lnast_node>>& out, int depth) {
+void uPass_runner::detuple_flatten_tuple_value(const std::string& rhs, const std::string& prefix, std::vector<std::pair<std::string, Lnast_node>>& out,
+                                               int depth) {
   if (depth > 8) {
     return;  // pathological nesting: bail rather than recurse without bound
   }
@@ -20641,8 +20045,7 @@ void uPass_runner::detuple_flatten_tuple_value(const std::string& rhs, const std
 }
 
 bool uPass_runner::detuple_layout_is_flat(const uPass_detuple_registry::Layout& fields) {
-  return !fields.empty()
-         && std::all_of(fields.begin(), fields.end(), [](const auto& f) { return f.name.find('.') == std::string::npos; });
+  return !fields.empty() && std::all_of(fields.begin(), fields.end(), [](const auto& f) { return f.name.find('.') == std::string::npos; });
 }
 
 // A typed tuple constructed with UNNAMED values binds them like the arguments of
@@ -20651,8 +20054,7 @@ bool uPass_runner::detuple_layout_is_flat(const uPass_detuple_registry::Layout& 
 // fields; anything else must be named. `out` holds the fields already bound by
 // name; the unnamed values fill the rest. False when reported.
 bool uPass_runner::detuple_bind_unnamed_values(std::string_view var, std::string_view type_name, const Detuple_tuple_value& value,
-                                               const uPass_detuple_registry::Layout&   fields,
-                                               std::vector<std::optional<Lnast_node>>& out) {
+                                               const uPass_detuple_registry::Layout& fields, std::vector<std::optional<Lnast_node>>& out) {
   if (value.positional_src.size() != value.positional.size()) {
     return true;
   }
@@ -20706,20 +20108,18 @@ bool uPass_runner::detuple_bind_unnamed_values(std::string_view var, std::string
       return false;
     }
     taken[*slot] = true;
-    out[*slot]   = value.positional[k];
+    out[*slot] = value.positional[k];
   }
   return true;
 }
 
-bool uPass_runner::detuple_project_init(std::string_view var, const Detuple_tuple_value& init,
-                                        const uPass_detuple_registry::Layout& fields, std::vector<std::optional<Lnast_node>>& out,
-                                        std::string_view type_name) {
+bool uPass_runner::detuple_project_init(std::string_view var, const Detuple_tuple_value& init, const uPass_detuple_registry::Layout& fields,
+                                        std::vector<std::optional<Lnast_node>>& out, std::string_view type_name) {
   out.assign(fields.size(), std::nullopt);
   // Does `path` name a leaf, or a nested field with leaves below it?
   auto names_field = [&](const std::string& path) {
     return std::any_of(fields.begin(), fields.end(), [&](const auto& field) {
-      return field.name == path
-             || (field.name.starts_with(path) && field.name.size() > path.size() && field.name[path.size()] == '.');
+      return field.name == path || (field.name.starts_with(path) && field.name.size() > path.size() && field.name[path.size()] == '.');
     });
   };
   // One tuple level: `prefix` is the dotted path of the (sub)tuple `value`
@@ -20734,8 +20134,8 @@ bool uPass_runner::detuple_project_init(std::string_view var, const Detuple_tupl
         continue;
       }
       leaves.push_back(i);
-      const auto rest  = std::string_view(fields[i].name).substr(prefix.size());
-      auto       child = std::string(rest.substr(0, rest.find('.')));
+      const auto rest = std::string_view(fields[i].name).substr(prefix.size());
+      auto child = std::string(rest.substr(0, rest.find('.')));
       if (std::find(children.begin(), children.end(), child) == children.end()) {
         children.push_back(std::move(child));
       }
@@ -20758,9 +20158,9 @@ bool uPass_runner::detuple_project_init(std::string_view var, const Detuple_tupl
         if (const auto sit = detuple_splits_.find(src); sit != detuple_splits_.end() && !sit->second.memory) {
           // The variable must have exactly the nested field's leaves: a
           // missing one would leave a leaf silently without a value.
-          const auto  sub_prefix = path + ".";
-          std::size_t bound      = 0;
-          bool        all_found  = true;
+          const auto sub_prefix = path + ".";
+          std::size_t bound = 0;
+          bool all_found = true;
           for (std::size_t i = 0; i < fields.size(); ++i) {
             if (!fields[i].name.starts_with(sub_prefix)) {
               continue;
@@ -20776,16 +20176,14 @@ bool uPass_runner::detuple_project_init(std::string_view var, const Detuple_tupl
           if (all_found && bound == sit->second.fields.size()) {
             return true;
           }
-          detuple_error(
-              "tuple-assignment-shape",
-              std::format("`{}` initializer gives nested tuple field `{}` the tuple `{}` of another shape", var, path, src));
+          detuple_error("tuple-assignment-shape",
+                        std::format("`{}` initializer gives nested tuple field `{}` the tuple `{}` of another shape", var, path, src));
           return false;
         }
       }
       const auto nested = entry.is_ref() ? detuple_tuple_values_.find(std::string(entry.get_name())) : detuple_tuple_values_.end();
       if (nested == detuple_tuple_values_.end() || depth > 8) {
-        detuple_error("tuple-assignment-shape",
-                      std::format("`{}` initializer gives nested tuple field `{}` a value that is not a tuple literal", var, path));
+        detuple_error("tuple-assignment-shape", std::format("`{}` initializer gives nested tuple field `{}` a value that is not a tuple literal", var, path));
         return false;
       }
       return project(nested->second, path + ".", depth + 1);
@@ -20820,8 +20218,7 @@ bool uPass_runner::detuple_project_init(std::string_view var, const Detuple_tupl
     // read flat, as they did before nested initializers existed.
     const bool all_scalar = std::none_of(value.positional.begin(), value.positional.end(), [&](const Lnast_node& entry) {
       return entry.is_ref()
-             && (detuple_tuple_values_.contains(std::string(entry.get_name()))
-                 || detuple_splits_.contains(detuple_split_name(entry.get_name())));
+             && (detuple_tuple_values_.contains(std::string(entry.get_name())) || detuple_splits_.contains(detuple_split_name(entry.get_name())));
     });
     if (all_scalar && value.positional.size() == leaves.size()) {
       for (std::size_t i = 0; i < leaves.size(); ++i) {
@@ -20845,9 +20242,8 @@ bool uPass_runner::detuple_project_init(std::string_view var, const Detuple_tupl
     } else {
       what = "the tuple";
     }
-    detuple_error(
-        "tuple-assignment-shape",
-        std::format("`{}` initializer has {} entries but {} has {} fields", var, value.positional.size(), what, children.size()));
+    detuple_error("tuple-assignment-shape",
+                  std::format("`{}` initializer has {} entries but {} has {} fields", var, value.positional.size(), what, children.size()));
     return false;
   };
   return project(init, "", 0);
@@ -20872,9 +20268,8 @@ void uPass_runner::detuple_publish_named_type(std::string_view name, std::string
                return false;
              }
              const std::string field{entry.get_name()};
-             return std::any_of(layout->second.begin(), layout->second.end(), [&](const auto& leaf) {
-               return leaf.name == field || leaf.name.starts_with(field + ".");
-             });
+             return std::any_of(layout->second.begin(), layout->second.end(),
+                                [&](const auto& leaf) { return leaf.name == field || leaf.name.starts_with(field + "."); });
            })) {
       detuple_registry_->named_types.insert_or_assign(detuple_registry_key(name), layout->second);
       return;
@@ -20921,8 +20316,8 @@ std::string uPass_runner::detuple_registry_key(std::string_view type_name) const
   // body "file.entity[...]" shares its file wrapper's prefix.
   std::string key(detuple_file_name(lm->get_lnast()->get_top_module_name()));
   if (const auto member = type_name.rfind('.'); registry_ && member != std::string_view::npos) {
-    const auto ns     = type_name.substr(0, member);
-    auto       target = ns;
+    const auto ns = type_name.substr(0, member);
+    auto target = ns;
     if (const auto file = detuple_registry_->file_imports.find(key); file != detuple_registry_->file_imports.end()) {
       if (const auto binding = file->second.find(ns); binding != file->second.end()) {
         target = binding->second;
@@ -20930,9 +20325,8 @@ std::string uPass_runner::detuple_registry_key(std::string_view type_name) const
     }
     if (const auto it = reg().function_registry.find(target); it != reg().function_registry.end()) {
       const auto exported = type_name.substr(member + 1);
-      if (std::ranges::any_of(it->second->get_pub_list(),
-                              [&](const Lnast_pub_entry& p) { return p.kind == "type" && p.name == exported; })) {
-        key       = it->second->get_top_module_name();
+      if (std::ranges::any_of(it->second->get_pub_list(), [&](const Lnast_pub_entry& p) { return p.kind == "type" && p.name == exported; })) {
+        key = it->second->get_top_module_name();
         type_name = exported;
       }
     }
@@ -20945,7 +20339,7 @@ std::string uPass_runner::detuple_registry_key(std::string_view type_name) const
 void uPass_runner::detuple_commit_pending_split(const Detuple_pending_decl& pending) {
   Detuple_split split{.fields = pending.fields, .mode = pending.mode, .memory = false};
   split.whole_bound = pending.init_ref.has_value();  // the declaration's own initializer is the construction
-  split.init_nil    = pending.init_nil;
+  split.init_nil = pending.init_nil;
   detuple_splits_.insert_or_assign(pending.name, split);
 
   // The initializer's SHAPE must match the declared layout. Extra entries used
@@ -20976,14 +20370,10 @@ void uPass_runner::detuple_commit_pending_split(const Detuple_pending_decl& pend
     }
   }
   for (std::size_t i = 0; i < split.fields.size(); ++i) {
-    const auto&                      field = split.fields[i];
-    const std::optional<Lnast_node>& init  = inits[i];
-    const auto                       leaf  = pending.name + "." + field.name;
-    detuple_emit_declare(leaf,
-                         field.type,
-                         pending.mode,
-                         is_reg && init ? &*init : (is_reg && pending.init_nil ? &nil_init : nullptr),
-                         nullptr,
+    const auto& field = split.fields[i];
+    const std::optional<Lnast_node>& init = inits[i];
+    const auto leaf = pending.name + "." + field.name;
+    detuple_emit_declare(leaf, field.type, pending.mode, is_reg && init ? &*init : (is_reg && pending.init_nil ? &nil_init : nullptr), nullptr,
                          pending.stages ? &*pending.stages : nullptr);
     // A mut tuple's initializer is an ordinary scalar assignment, not a
     // register reset. Running it through the shared pass dispatch creates
@@ -21009,8 +20399,8 @@ bool uPass_runner::unit_reads_valid() {
     if (!fresh) {
       return it->second;
     }
-    bool                                  found = false;
-    std::function<void(const Lnast_nid&)> walk  = [&](const Lnast_nid& nid) {
+    bool found = false;
+    std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
       if (found) {
         return;
       }
@@ -21018,7 +20408,7 @@ bool uPass_runner::unit_reads_valid() {
         const auto c0 = ln->get_first_child(nid);
         const auto c1 = c0.is_invalid() ? c0 : ln->get_sibling_next(c0);
         const auto c2 = c1.is_invalid() ? c1 : ln->get_sibling_next(c1);
-        found         = !c2.is_invalid() && ln->get_name(c2) == "valid";
+        found = !c2.is_invalid() && ln->get_name(c2) == "valid";
         return;
       }
       for (auto c = ln->get_first_child(nid); !c.is_invalid(); c = ln->get_sibling_next(c)) {
@@ -21040,12 +20430,10 @@ void uPass_runner::detuple_emit_mut_nil_valid(std::string_view var, const uPass_
   if (lm->get_lnast()->is_verilog_origin() || !unit_reads_valid()) {
     return;
   }
-  const bool saved   = detuple_synthetic_;
+  const bool saved = detuple_synthetic_;
   detuple_synthetic_ = true;
   for (const auto& field : fields) {
-    emit_inline_op(Lnast_ntype::create_attr_set(),
-                   std::string(var) + "." + field.name,
-                   {Lnast_node::create_const("valid"), Lnast_node::create_const("false")});
+    emit_inline_op(Lnast_ntype::create_attr_set(), std::string(var) + "." + field.name, {Lnast_node::create_const("valid"), Lnast_node::create_const("false")});
   }
   detuple_synthetic_ = saved;
 }
@@ -21066,24 +20454,24 @@ bool uPass_runner::try_detuple_store() {
   // declaration (`reg t:T = nil` followed directly by `if c { t = x }`).
   std::string lhs_text;
   std::string rhs_text;
-  bool        rhs_ref = false;
-  bool        whole   = false;  // `t = v`: one value, no field keys
-  bool        binds   = false;  // the declaration's own shape/init bind, not a write
-  std::string nil_var;          // `t = nil`
+  bool rhs_ref = false;
+  bool whole = false;   // `t = v`: one value, no field keys
+  bool binds = false;   // the declaration's own shape/init bind, not a write
+  std::string nil_var;  // `t = nil`
   {
-    const auto& ln  = lm->get_lnast();
-    const auto  lhs = ln->get_first_child(lm->get_current_nid());
-    const auto  rhs = lhs.is_invalid() ? lhs : ln->get_sibling_next(lhs);
-    if (!rhs.is_invalid() && Lnast_ntype::is_ref(ln->get_type(lhs)) && ln->get_sibling_next(rhs).is_invalid()
-        && Lnast_ntype::is_const(ln->get_type(rhs)) && detuple_text(rhs) == "nil") {
+    const auto& ln = lm->get_lnast();
+    const auto lhs = ln->get_first_child(lm->get_current_nid());
+    const auto rhs = lhs.is_invalid() ? lhs : ln->get_sibling_next(lhs);
+    if (!rhs.is_invalid() && Lnast_ntype::is_ref(ln->get_type(lhs)) && ln->get_sibling_next(rhs).is_invalid() && Lnast_ntype::is_const(ln->get_type(rhs))
+        && detuple_text(rhs) == "nil") {
       nil_var = detuple_split_name(detuple_text(lhs));
     }
     if (!rhs.is_invalid() && Lnast_ntype::is_ref(ln->get_type(lhs)) && ln->get_sibling_next(rhs).is_invalid()
         && !(Lnast_ntype::is_const(ln->get_type(rhs)) && detuple_text(rhs) == "nil")) {
-      whole    = true;
+      whole = true;
       lhs_text = std::string(detuple_text(lhs));
       rhs_text = std::string(detuple_text(rhs));
-      rhs_ref  = Lnast_ntype::is_ref(ln->get_type(rhs));
+      rhs_ref = Lnast_ntype::is_ref(ln->get_type(rhs));
       if (detuple_pending_decl_ && detuple_split_name(lhs_text) == detuple_pending_decl_->name && rhs_ref
           && (rhs_text == detuple_pending_decl_->shape_tmp || rhs_text == detuple_pending_decl_->init_ref)) {
         binds = true;
@@ -21101,8 +20489,8 @@ bool uPass_runner::try_detuple_store() {
     // `m = nil` on a mut tuple empties every field (its leaves get no nil
     // store a later pass keeps). An empty tuple register needs nothing: its
     // per-leaf nil stores reach tolg.
-    if (const auto it = detuple_splits_.find(nil_var); it != detuple_splits_.end() && !it->second.memory
-        && (it->second.mode == "mut" || it->second.mode.starts_with("mut "))) {
+    if (const auto it = detuple_splits_.find(nil_var);
+        it != detuple_splits_.end() && !it->second.memory && (it->second.mode == "mut" || it->second.mode.starts_with("mut "))) {
       detuple_emit_mut_nil_valid(nil_var, it->second.fields);
     }
     return true;
@@ -21119,9 +20507,9 @@ bool uPass_runner::try_detuple_store() {
   // hardware. (A whole `t = nil` needs no marker: its per-leaf nil stores
   // empty the register.)
   const auto var = detuple_split_name(lhs_text);
-  const auto it  = detuple_splits_.find(var);
-  if (it == detuple_splits_.end() || !it->second.init_nil || it->second.memory || lm->get_lnast()->is_verilog_origin()
-      || !unit_reads_valid() || detuple_raw_regs_.contains(var)) {
+  const auto it = detuple_splits_.find(var);
+  if (it == detuple_splits_.end() || !it->second.init_nil || it->second.memory || lm->get_lnast()->is_verilog_origin() || !unit_reads_valid()
+      || detuple_raw_regs_.contains(var)) {
     return true;  // (Verilog has no `.[valid]`: a struct register there is never empty)
   }
   const auto src = rhs_ref ? detuple_split_name(rhs_text) : std::string{};
@@ -21147,9 +20535,9 @@ bool uPass_runner::try_detuple_store_impl() {
   if (!detuple_pending_decl_ && detuple_splits_.empty()) {
     return false;  // nothing this store could bind to — skip the operand walk
   }
-  const auto& ln   = lm->get_lnast();
-  const auto  node = lm->get_current_nid();
-  auto        lhs  = ln->get_first_child(node);
+  const auto& ln = lm->get_lnast();
+  const auto node = lm->get_current_nid();
+  auto lhs = ln->get_first_child(node);
   if (lhs.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(lhs))) {
     return false;
   }
@@ -21160,7 +20548,7 @@ bool uPass_runner::try_detuple_store_impl() {
   // valid=…, extra=…)` silently accepted the unknown field -- and equally
   // silently accepted a MISSING one -- while the byte-identical program at FILE
   // scope, where nothing re-versions, reported both correctly.
-  std::string             var = detuple_split_name(detuple_text(lhs));
+  std::string var = detuple_split_name(detuple_text(lhs));
   std::vector<Lnast_node> rest;
   for (auto child = ln->get_sibling_next(lhs); child.is_valid(); child = ln->get_sibling_next(child)) {
     if (Lnast_ntype::is_ref(ln->get_type(child))) {
@@ -21177,10 +20565,10 @@ bool uPass_runner::try_detuple_store_impl() {
     // (untyped `reg V = (x=…, y=…)`, whose fields were seeded from the named
     // const literal) commits the split; either way the store is the bind, not
     // a body write.
-    const bool binds_shape = detuple_pending_decl_->shape_tmp && rest.size() == 1 && rest[0].is_ref()
-                             && rest[0].get_name() == *detuple_pending_decl_->shape_tmp;
-    const bool binds_init = !detuple_pending_decl_->shape_tmp && detuple_pending_decl_->init_ref && rest.size() == 1
-                            && rest[0].is_ref() && rest[0].get_name() == *detuple_pending_decl_->init_ref;
+    const bool binds_shape
+        = detuple_pending_decl_->shape_tmp && rest.size() == 1 && rest[0].is_ref() && rest[0].get_name() == *detuple_pending_decl_->shape_tmp;
+    const bool binds_init = !detuple_pending_decl_->shape_tmp && detuple_pending_decl_->init_ref && rest.size() == 1 && rest[0].is_ref()
+                            && rest[0].get_name() == *detuple_pending_decl_->init_ref;
     if ((binds_shape || binds_init) && !detuple_pending_decl_->fields.empty()) {
       auto pending = std::move(*detuple_pending_decl_);
       detuple_pending_decl_.reset();
@@ -21198,7 +20586,7 @@ bool uPass_runner::try_detuple_store_impl() {
     // store so branch merging, type checks and SSA see the same tuple as
     // they would for an explicit named tuple literal.
     if (rest.size() == 1 && rest.front().is_ref()) {
-      const auto                                      rhs = detuple_split_name(rest.front().get_name());
+      const auto rhs = detuple_split_name(rest.front().get_name());
       std::vector<std::pair<std::string, Lnast_node>> fields;
       if (const auto source = detuple_splits_.find(rhs); source != detuple_splits_.end() && !source->second.memory) {
         for (const auto& field : source->second.fields) {
@@ -21226,13 +20614,11 @@ bool uPass_runner::try_detuple_store_impl() {
     }
     return false;
   }
-  const auto& split        = split_it->second;
-  auto        field_exists = [&](std::string_view name) {
-    return std::any_of(split.fields.begin(), split.fields.end(), [&](const auto& field) { return field.name == name; });
-  };
+  const auto& split = split_it->second;
+  auto field_exists
+      = [&](std::string_view name) { return std::any_of(split.fields.begin(), split.fields.end(), [&](const auto& field) { return field.name == name; }); };
 
-  if (rest.size() == 1 && rest[0].is_const()
-      && (rest[0].get_name() == "nil" || rest[0].get_name() == "0sb?" || rest[0].get_name() == "0ub?")) {
+  if (rest.size() == 1 && rest[0].is_const() && (rest[0].get_name() == "nil" || rest[0].get_name() == "0sb?" || rest[0].get_name() == "0ub?")) {
     if (!(split.mode == "wire" || split.mode.starts_with("wire "))) {
       for (const auto& field : split.fields) {
         detuple_emit_store(var + "." + field.name, {rest[0]});
@@ -21251,7 +20637,7 @@ bool uPass_runner::try_detuple_store_impl() {
   // The longest path is the only unambiguous reading, so it has to win.
   if (rest.size() >= 3) {
     std::string joined;
-    bool        all_const = true;
+    bool all_const = true;
     for (int i = 0; i + 1 < static_cast<int>(rest.size()); ++i) {
       if (!rest[i].is_const()) {
         all_const = false;
@@ -21276,9 +20662,7 @@ bool uPass_runner::try_detuple_store_impl() {
   // A field may itself be an array. Preserve the selectors after its
   // name so the leaf receives an element write (or a nested element write).
   if (!split.memory && rest.size() >= 3 && rest.front().is_const()) {
-    const auto field = std::ranges::find_if(split.fields, [&](const auto& f) {
-      return !f.type.dimensions.empty() && f.name == rest.front().get_name();
-    });
+    const auto field = std::ranges::find_if(split.fields, [&](const auto& f) { return !f.type.dimensions.empty() && f.name == rest.front().get_name(); });
     if (field != split.fields.end()) {
       detuple_emit_store(var + "." + field->name, {rest.begin() + 1, rest.end()});
       return true;
@@ -21292,9 +20676,7 @@ bool uPass_runner::try_detuple_store_impl() {
     }
   }
   if (field_pos >= 0 && field_pos == static_cast<int>(rest.size()) - 2) {
-    const auto field_it  = std::find_if(split.fields.begin(), split.fields.end(), [&](const auto& field) {
-      return field.name == rest[field_pos].get_name();
-    });
+    const auto field_it = std::find_if(split.fields.begin(), split.fields.end(), [&](const auto& field) { return field.name == rest[field_pos].get_name(); });
     const auto leaf_name = var + "." + std::string(rest[field_pos].get_name());
     if (field_it != split.fields.end()) {
       (void)detuple_validate_scalar_store(leaf_name, field_it->type, rest.back());
@@ -21329,11 +20711,8 @@ bool uPass_runner::try_detuple_store_impl() {
       // entries were silently discarded (netlist-proven truncation), and an
       // unknown named field was silently ignored.
       if (!values->second.named && values->second.positional.size() != split.fields.size()) {
-        detuple_error("tuple-assignment-shape",
-                      std::format("tuple assignment to `{}` has {} entries but the tuple has {} fields",
-                                  var,
-                                  values->second.positional.size(),
-                                  split.fields.size()));
+        detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` has {} entries but the tuple has {} fields", var,
+                                                            values->second.positional.size(), split.fields.size()));
         return true;
       }
       // 2f-nested_type — the destination's field names are dotted LEAF paths
@@ -21369,7 +20748,7 @@ bool uPass_runner::try_detuple_store_impl() {
       }
       // The first whole-tuple store of a flat typed tuple is its CONSTRUCTION:
       // the unnamed values bind like call arguments (qa.md Q35).
-      const bool constructing      = !split_it->second.whole_bound;
+      const bool constructing = !split_it->second.whole_bound;
       split_it->second.whole_bound = true;
       if (constructing && !values->second.positional.empty() && detuple_layout_is_flat(split.fields)
           && !(values->second.named && values->second.positional.size() + values->second.fields.size() > split.fields.size())) {
@@ -21386,8 +20765,7 @@ bool uPass_runner::try_detuple_store_impl() {
         }
         for (std::size_t i = 0; i < split.fields.size(); ++i) {
           if (!bound[i]) {
-            detuple_error("tuple-assignment-shape",
-                          std::format("tuple assignment to `{}` does not provide field `{}`", var, split.fields[i].name));
+            detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` does not provide field `{}`", var, split.fields[i].name));
             return true;
           }
           const auto leaf_name = var + "." + split.fields[i].name;
@@ -21397,7 +20775,7 @@ bool uPass_runner::try_detuple_store_impl() {
         return true;
       }
       for (std::size_t i = 0; i < split.fields.size(); ++i) {
-        const auto&               field = split.fields[i];
+        const auto& field = split.fields[i];
         std::optional<Lnast_node> value;
         if (values->second.named) {
           for (const auto& [key, node_value] : rhs_fields) {
@@ -21410,8 +20788,7 @@ bool uPass_runner::try_detuple_store_impl() {
           value = values->second.positional[i];
         }
         if (!value) {
-          detuple_error("tuple-assignment-shape",
-                        std::format("tuple assignment to `{}` does not provide field `{}`", var, field.name));
+          detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` does not provide field `{}`", var, field.name));
           return true;
         }
         const auto leaf_name = var + "." + field.name;
@@ -21428,11 +20805,9 @@ bool uPass_runner::try_detuple_store_impl() {
         return true;
       }
       for (const auto& field : split.fields) {
-        if (!std::any_of(rhs_split->second.fields.begin(), rhs_split->second.fields.end(), [&](const auto& rhs_field) {
-              return rhs_field.name == field.name;
-            })) {
-          detuple_error("tuple-assignment-shape",
-                        std::format("tuple `{}` has no field `{}` required by `{}`", rhs, field.name, var));
+        if (!std::any_of(rhs_split->second.fields.begin(), rhs_split->second.fields.end(),
+                         [&](const auto& rhs_field) { return rhs_field.name == field.name; })) {
+          detuple_error("tuple-assignment-shape", std::format("tuple `{}` has no field `{}` required by `{}`", rhs, field.name, var));
           return true;
         }
         write_leaf(var + "." + field.name, Lnast_node::create_ref(rhs + "." + field.name));
@@ -21442,8 +20817,8 @@ bool uPass_runner::try_detuple_store_impl() {
     // A runtime if-expression merges record arms into scalar leaves too.
     // These leaves belong to the SSA base shared by the conditional writes.
     const std::string base = rhs.substr(0, rhs.find("___ssa_"));
-    if (const auto merged = split_tuple_leaves_.find(base); merged != split_tuple_leaves_.end()
-        && merged->second.size() == split.fields.size()
+    if (const auto merged = split_tuple_leaves_.find(base);
+        merged != split_tuple_leaves_.end() && merged->second.size() == split.fields.size()
         && std::ranges::all_of(split.fields, [&](const auto& f) { return merged->second.contains(f.name); })) {
       for (const auto& field : split.fields) {
         write_leaf(var + "." + field.name, Lnast_node::create_ref(base + "." + field.name));
@@ -21452,9 +20827,7 @@ bool uPass_runner::try_detuple_store_impl() {
     }
     // A composite input port is represented only by ABI leaves. Copy those
     // leaves directly when the whole port is assigned to typed tuple storage.
-    if (std::all_of(split.fields.begin(), split.fields.end(), [&](const auto& field) {
-          return stream_port_in_leaf_.contains(rhs + "." + field.name);
-        })) {
+    if (std::all_of(split.fields.begin(), split.fields.end(), [&](const auto& field) { return stream_port_in_leaf_.contains(rhs + "." + field.name); })) {
       for (const auto& field : split.fields) {
         write_leaf(var + "." + field.name, Lnast_node::create_ref(rhs + "." + field.name));
       }
@@ -21489,13 +20862,12 @@ bool uPass_runner::try_detuple_store_impl() {
   // val:Signed = 0)`, `mut t:Tone = 5`) names no field: the single-field
   // exception of the call naming rules (06-functions.md "Argument naming")
   // binds it to that field. A function reference stays an error (below).
-  const bool rhs_is_function = rest.size() == 1 && rest[0].is_ref()
-                               && !declared_typed_.contains(std::string(rest[0].get_name()))
+  const bool rhs_is_function = rest.size() == 1 && rest[0].is_ref() && !declared_typed_.contains(std::string(rest[0].get_name()))
                                && !lm->unit_lnast()->io_meta().find(rest[0].get_name()) && lookup_callee(rest[0].get_name());
   if (rest.size() == 1 && split.fields.size() == 1 && split.fields.front().name.find('.') == std::string::npos
       && (rest[0].is_const() || (rest[0].is_ref() && !rhs_is_function))) {
-    const auto& only      = split.fields.front();
-    const auto  leaf_name = var + "." + only.name;
+    const auto& only = split.fields.front();
+    const auto leaf_name = var + "." + only.name;
     (void)detuple_validate_scalar_store(leaf_name, only.type, rest[0]);
     write_leaf(leaf_name, rest[0]);
     return true;
@@ -21508,16 +20880,14 @@ bool uPass_runner::try_detuple_store_impl() {
   // check reads the store as an untyped (legal) function-value alias. Report
   // the same thing here. (errors/mix_tup.prp)
   if (rhs_is_function) {
-    detuple_error("ctor-func-ref",
-                  std::format("cannot assign function reference `{}` to typed variable `{}`", rest[0].get_name(), var),
+    detuple_error("ctor-func-ref", std::format("cannot assign function reference `{}` to typed variable `{}`", rest[0].get_name(), var),
                   "call it (`x = T(...)`) or give the type an `init` method; a bare function reference may only bind to an "
                   "untyped variable");
     return true;
   }
   // A call inside an unspecialized template or a pending import has no
   // output layout yet. The concrete walk checks the original assignment.
-  if (rest.size() == 1 && rest[0].is_ref()
-      && ((ln->is_template() && !lm->in_inline_frame()) || symbol_table_.import_pending)) {
+  if (rest.size() == 1 && rest[0].is_ref() && ((ln->is_template() && !lm->in_inline_frame()) || symbol_table_.import_pending)) {
     const auto unit = lm->unit_lnast()->get_top_module_name();
     for (const auto& field : split.fields) {
       symbol_table_.field_touched.insert(Symbol_table::field_touch_key(unit, var + "." + field.name));
@@ -21530,20 +20900,17 @@ bool uPass_runner::try_detuple_store_impl() {
   // source with a known tuple shape takes this path (a scalar keeps the
   // unsupported-whole-tuple error below); a named field the destination lacks
   // is a shape error, as for a tuple literal.
-  const auto src_shape = rest.size() == 1 && rest[0].is_ref() && !split.memory
-                             ? try_tuple_shape(rest[0].get_name())
-                             : std::optional<std::vector<std::pair<std::string, bool>>>{};
-  const bool src_tuple = src_shape && !src_shape->empty()
-                         && !(src_shape->size() == 1 && src_shape->front().first == "0");  // "0": a scalar's carrier
+  const auto src_shape = rest.size() == 1 && rest[0].is_ref() && !split.memory ? try_tuple_shape(rest[0].get_name())
+                                                                               : std::optional<std::vector<std::pair<std::string, bool>>>{};
+  const bool src_tuple = src_shape && !src_shape->empty() && !(src_shape->size() == 1 && src_shape->front().first == "0");  // "0": a scalar's carrier
   if (src_tuple) {
     const std::string src(rest[0].get_name());
-    const auto        bundle = symbol_table_.get_bundle(src);
-    const bool        named  = std::ranges::none_of(*src_shape, [](const auto& s) { return s.second; });
+    const auto bundle = symbol_table_.get_bundle(src);
+    const bool named = std::ranges::none_of(*src_shape, [](const auto& s) { return s.second; });
     for (const auto& [key, positional] : *src_shape) {
       (void)positional;
-      const bool known = std::ranges::any_of(split.fields, [&](const auto& f) {
-        return f.name == key || (f.name.size() > key.size() && f.name.starts_with(key) && f.name[key.size()] == '.');
-      });
+      const bool known = std::ranges::any_of(
+          split.fields, [&](const auto& f) { return f.name == key || (f.name.size() > key.size() && f.name.starts_with(key) && f.name[key.size()] == '.'); });
       if (named && !known) {
         detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, key));
         return true;
@@ -21615,16 +20982,11 @@ bool uPass_runner::try_detuple_store_impl() {
         return true;
       }
       detuple_error("tuple-assignment-shape",
-                    std::format("tuple assignment to `{}` leaves field `{}` unset: the call has no output `{}`",
-                                var,
-                                missing->name,
-                                missing->name));
+                    std::format("tuple assignment to `{}` leaves field `{}` unset: the call has no output `{}`", var, missing->name, missing->name));
       return true;
     }
   }
-  detuple_error("unsupported-whole-tuple",
-                std::format("whole-tuple operation on `{}` cannot be scalarized", var),
-                "select or assign scalar fields explicitly");
+  detuple_error("unsupported-whole-tuple", std::format("whole-tuple operation on `{}` cannot be scalarized", var), "select or assign scalar fields explicitly");
   return true;
 }
 
@@ -21632,13 +20994,12 @@ bool uPass_runner::try_detuple_tuple_get() {
   if (detuple_registry_ == nullptr || detuple_synthetic_ || !lm->has_child()) {
     return false;
   }
-  const auto& ln   = lm->get_lnast();
-  const auto  node = lm->get_current_nid();
-  auto        dst  = ln->get_first_child(node);
-  auto        src  = dst.is_invalid() ? dst : ln->get_sibling_next(dst);
-  auto        key  = src.is_invalid() ? src : ln->get_sibling_next(src);
-  if (dst.is_invalid() || src.is_invalid() || key.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(dst))
-      || !Lnast_ntype::is_ref(ln->get_type(src))
+  const auto& ln = lm->get_lnast();
+  const auto node = lm->get_current_nid();
+  auto dst = ln->get_first_child(node);
+  auto src = dst.is_invalid() ? dst : ln->get_sibling_next(dst);
+  auto key = src.is_invalid() ? src : ln->get_sibling_next(src);
+  if (dst.is_invalid() || src.is_invalid() || key.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(dst)) || !Lnast_ntype::is_ref(ln->get_type(src))
       || (!Lnast_ntype::is_ref(ln->get_type(key)) && !Lnast_ntype::is_const(ln->get_type(key)))) {
     return false;
   }
@@ -21663,9 +21024,9 @@ bool uPass_runner::try_detuple_tuple_get() {
   }
   const std::string dst_name{detuple_text(dst)};
   const std::string src_name = detuple_split_name(detuple_text(src));
-  const Lnast_node  key_node = !joined_key.empty()                      ? Lnast_node::create_const(joined_key)
-                               : Lnast_ntype::is_ref(ln->get_type(key)) ? Lnast_node::create_ref(detuple_text(key))
-                                                                        : Lnast_node::create_const(detuple_text(key));
+  const Lnast_node key_node = !joined_key.empty()                      ? Lnast_node::create_const(joined_key)
+                              : Lnast_ntype::is_ref(ln->get_type(key)) ? Lnast_node::create_ref(detuple_text(key))
+                                                                       : Lnast_node::create_const(detuple_text(key));
 
   // 2f-defaulted_tuple — `tuple_get %t = %T.'a'` off a DEFAULTED tuple type
   // literal is prp2lnast's handle for stamping that field's type. Remember
@@ -21689,7 +21050,7 @@ bool uPass_runner::try_detuple_tuple_get() {
       }
     }
     if (!split.memory && key_node.is_const()) {
-      const std::string                               prefix = std::string(key_node.get_name()) + ".";
+      const std::string prefix = std::string(key_node.get_name()) + ".";
       std::vector<std::pair<std::string, Lnast_node>> fields;
       for (const auto& field : split.fields) {
         if (field.name.starts_with(prefix)) {
@@ -21707,7 +21068,7 @@ bool uPass_runner::try_detuple_tuple_get() {
       // field pick. An assignment or a mux can consume the entire row.
       std::vector<std::pair<std::string, Lnast_node>> fields;
       for (const auto& field : split.fields) {
-        const auto leaf    = std::format("%row{}", ++inline_seq_);
+        const auto leaf = std::format("%row{}", ++inline_seq_);
         detuple_synthetic_ = true;
         emit_inline_op(Lnast_ntype::create_tuple_get(), leaf, {Lnast_node::create_ref(src_name + "." + field.name), key_node});
         detuple_synthetic_ = false;
@@ -21722,24 +21083,18 @@ bool uPass_runner::try_detuple_tuple_get() {
 
   if (const auto alias_it = detuple_index_aliases_.find(src_name); alias_it != detuple_index_aliases_.end()) {
     if (!key_node.is_const()) {
-      detuple_error("dynamic-tuple-field",
-                    std::format("tuple-memory field selection on `{}` must be static", alias_it->second.memory));
+      detuple_error("dynamic-tuple-field", std::format("tuple-memory field selection on `{}` must be static", alias_it->second.memory));
       return true;
     }
     const auto split_it = detuple_splits_.find(alias_it->second.memory);
     if (split_it == detuple_splits_.end()
-        || !std::any_of(split_it->second.fields.begin(), split_it->second.fields.end(), [&](const auto& f) {
-             return f.name == key_node.get_name();
-           })) {
-      detuple_error("tuple-field",
-                    std::format("tuple memory `{}` has no field `{}`", alias_it->second.memory, key_node.get_name()));
+        || !std::any_of(split_it->second.fields.begin(), split_it->second.fields.end(), [&](const auto& f) { return f.name == key_node.get_name(); })) {
+      detuple_error("tuple-field", std::format("tuple memory `{}` has no field `{}`", alias_it->second.memory, key_node.get_name()));
       return true;
     }
     detuple_synthetic_ = true;
-    emit_inline_op(
-        Lnast_ntype::create_tuple_get(),
-        dst_name,
-        {Lnast_node::create_ref(alias_it->second.memory + "." + std::string(key_node.get_name())), alias_it->second.index});
+    emit_inline_op(Lnast_ntype::create_tuple_get(), dst_name,
+                   {Lnast_node::create_ref(alias_it->second.memory + "." + std::string(key_node.get_name())), alias_it->second.index});
     detuple_synthetic_ = false;
     detuple_index_aliases_.erase(alias_it);
     return true;
@@ -21751,13 +21106,13 @@ bool uPass_runner::try_detuple_typespec() {
   if (detuple_registry_ == nullptr || detuple_synthetic_ || !lm->has_child()) {
     return false;
   }
-  const auto& ln   = lm->get_lnast();
-  const auto  name = ln->get_first_child(lm->get_current_nid());
+  const auto& ln = lm->get_lnast();
+  const auto name = ln->get_first_child(lm->get_current_nid());
   if (name.is_invalid() || !Lnast_ntype::is_ref(ln->get_type(name))) {
     return false;
   }
-  const auto text          = detuple_text(name);
-  const auto dot           = text.find('.');
+  const auto text = detuple_text(name);
+  const auto dot = text.find('.');
   // 2f-defaulted_tuple — a DOTLESS target is normally not a field, but it is
   // exactly the shape prp2lnast uses to type a defaulted tuple field: the
   // `tuple_get` above aliased this temp to (tuple literal, field), so decode
@@ -21791,9 +21146,9 @@ bool uPass_runner::try_detuple_typespec() {
   if (Lnast_ntype::is_prim_type_bool(ln->get_type(type))) {
     scalar.kind = upass::Kind::boolean;
   } else if (Lnast_ntype::is_prim_type_int(ln->get_type(type))) {
-    scalar.kind      = upass::Kind::integer;
-    auto       max   = ln->get_first_child(type);
-    auto       min   = max.is_invalid() ? max : ln->get_sibling_next(max);
+    scalar.kind = upass::Kind::integer;
+    auto max = ln->get_first_child(type);
+    auto min = max.is_invalid() ? max : ln->get_sibling_next(max);
     const auto saved = lm->save_cursor();
     if (max.is_valid()) {
       lm->move_to_nid(max);
@@ -21815,8 +21170,7 @@ bool uPass_runner::try_detuple_typespec() {
       // Inner's leaves under its own name (`inner.d`, `inner.v`).
       const auto field = std::string(text.substr(dot + 1));
       if (Lnast_ntype::is_ref(ln->get_type(type))) {
-        if (const auto nested
-            = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(detuple_text(type))));
+        if (const auto nested = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(detuple_text(type))));
             nested != detuple_registry_->named_types.end()) {
           for (const auto& leaf : nested->second) {
             detuple_predecl_fields_[root].push_back({field + "." + leaf.name, leaf.type});
@@ -21843,11 +21197,11 @@ bool uPass_runner::try_detuple_typespec() {
     return false;  // record only: the type_spec itself still lowers normally
   }
   const auto field_name = std::string(text.substr(dot + 1));
-  auto*      fields_ptr = &detuple_predecl_fields_[root];
+  auto* fields_ptr = &detuple_predecl_fields_[root];
   if (detuple_pending_decl_ && detuple_pending_decl_->name == root) {
     fields_ptr = &detuple_pending_decl_->fields;
   }
-  auto&      fields   = *fields_ptr;
+  auto& fields = *fields_ptr;
   const auto existing = std::find_if(fields.begin(), fields.end(), [&](const auto& field) { return field.name == field_name; });
   if (existing == fields.end()) {
     fields.push_back({field_name, std::move(scalar)});
@@ -22717,8 +22071,7 @@ void uPass_runner::bake_integer_bound(std::string_view var, Dlop& out) {
   if (auto fv = try_fold_ref(bound_ref); fv && fv->is_integer() && !fv->has_unknowns()) {
     out = *fv;
     if (loop_depth_ > 0) {
-      loop_baked_refs_.push_back(
-          {lm->get_lnast(), lm->get_current_nid(), std::string(lm->get_lnast()->get_name(lm->get_current_nid()))});
+      loop_baked_refs_.push_back({lm->get_lnast(), lm->get_current_nid(), std::string(lm->get_lnast()->get_name(lm->get_current_nid()))});
     }
     lm->get_lnast()->set_name(lm->get_current_nid(), std::string(fv->to_pyrope()));
     lm->get_lnast()->set_type(lm->get_current_nid(), Lnast_ntype::create_const());
@@ -22733,7 +22086,7 @@ void uPass_runner::bake_integer_bound(std::string_view var, Dlop& out) {
     // Compiler temps name nothing the user wrote: a `bits=E` bound lowers to
     // a `(1 << E) - 1` temp, and a temp DECLARATION with a deferred bound is
     // the lane of a `wrap`/`sat` into a bit range (prp2lnast's only one).
-    const bool  lane = Lnast::is_tmp(var);
+    const bool lane = Lnast::is_tmp(var);
     std::string msg;
     if (lane) {
       msg = "the lane width of this `wrap`/`sat` bit-range write is not a compile-time value";
@@ -22744,14 +22097,14 @@ void uPass_runner::bake_integer_bound(std::string_view var, Dlop& out) {
     }
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "type-bound-not-comptime",
+        .code = "type-bound-not-comptime",
         .category = "type",
-        .pass     = "upass.runner",
-        .message  = std::move(msg),
-        .span     = lm->current_span(),
-        .hint     = lane ? "the bounds that set the width must fold at compile time: literals, `comptime const`s, generic "
-                           "parameters, attribute reads or the index of a loop that unrolls"
-                         : "an integer type bound must be a literal, a `comptime const`, or a generic parameter",
+        .pass = "upass.runner",
+        .message = std::move(msg),
+        .span = lm->current_span(),
+        .hint = lane ? "the bounds that set the width must fold at compile time: literals, `comptime const`s, generic "
+                       "parameters, attribute reads or the index of a loop that unrolls"
+                     : "an integer type bound must be a literal, a `comptime const`, or a generic parameter",
     });
   }
 }
@@ -22768,15 +22121,15 @@ void uPass_runner::borrow_scalar_alias(const std::string& alias_type, Dlop& out_
   // An integer-encoded enum (`reg st:Color`) borrows the range of its hidden
   // encoding alias (user ruling 2026-09-28 (29)): in this unit, or in the
   // file shell for a file-scope `const Color = enum(…)`.
-  const auto  enc   = Lnast::enum_encoding_type(alias_type);
+  const auto enc = Lnast::enum_encoding_type(alias_type);
   const auto& alias = symbol_table_.has_bundle(enc) ? enc : alias_type;
   if (alias != enc) {
     if (const auto [owner, type_n] = lookup_file_type(enc); owner && Lnast_ntype::is_prim_type_int(owner->get_type(type_n))) {
       const auto max_n = owner->get_first_child(type_n);
       const auto min_n = max_n.is_invalid() ? max_n : owner->get_sibling_next(max_n);
       if (!min_n.is_invalid()) {
-        out_max  = Dlop::from_pyrope_cached(owner->get_name(max_n));
-        out_min  = Dlop::from_pyrope_cached(owner->get_name(min_n));
+        out_max = Dlop::from_pyrope_cached(owner->get_name(max_n));
+        out_min = Dlop::from_pyrope_cached(owner->get_name(min_n));
         out_kind = upass::Kind::integer;
         return;
       }
@@ -22793,8 +22146,8 @@ void uPass_runner::borrow_scalar_alias(const std::string& alias_type, Dlop& out_
         const auto max_n = owner->get_first_child(type_n);
         const auto min_n = max_n.is_invalid() ? max_n : owner->get_sibling_next(max_n);
         if (!min_n.is_invalid()) {
-          out_max  = Dlop::from_pyrope_cached(owner->get_name(max_n));
-          out_min  = Dlop::from_pyrope_cached(owner->get_name(min_n));
+          out_max = Dlop::from_pyrope_cached(owner->get_name(max_n));
+          out_min = Dlop::from_pyrope_cached(owner->get_name(min_n));
           out_kind = upass::Kind::integer;
           return;
         }
@@ -22810,22 +22163,21 @@ void uPass_runner::borrow_scalar_alias(const std::string& alias_type, Dlop& out_
     // list/values instead (the lambda unit has no import statement).
     Dlop imax, imin;
     if (imported_alias_range(alias, imax, imin)) {
-      out_max  = imax;
-      out_min  = imin;
+      out_max = imax;
+      out_min = imin;
       out_kind = upass::Kind::integer;
       return;
     }
   }
-  if (auto tb = symbol_table_.get_bundle(alias);
-      tb && !tb->has_named_top() && tb->unnamed_top_count() <= 1 && tb->get_value_kind() != upass::Kind::tuple) {
+  if (auto tb = symbol_table_.get_bundle(alias); tb && !tb->has_named_top() && tb->unnamed_top_count() <= 1 && tb->get_value_kind() != upass::Kind::tuple) {
     // A genuinely SCALAR named type (not a tuple/struct — those carry
     // fields and are materialized by constprop's named-type default path;
     // borrowing their leaked "0"-entry kind would mis-type the var as a
     // bare scalar, breaking `mut x:Complex = (…)`).
     const auto& te = tb->get_entry(bundle_path::of_string("0"));
     if (!te.decl_max.is_invalid() || !te.decl_min.is_invalid()) {
-      out_max  = te.decl_max;
-      out_min  = te.decl_min;
+      out_max = te.decl_max;
+      out_min = te.decl_min;
       out_kind = te.kind == upass::Kind::unknown ? upass::Kind::integer : te.kind;
     } else if (te.kind == upass::Kind::boolean || te.kind == upass::Kind::string) {
       out_kind = te.kind;  // `type B = bool` / `type S = string`
@@ -22866,27 +22218,25 @@ void uPass_runner::fold_stage_count_refs(const Lnast_nid& decl_nid) {
         if (!(ln->is_template() && !lm->in_inline_frame()) && !symbol_table_.import_pending) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
-              .code     = "invalid-stage-count",
+              .code = "invalid-stage-count",
               .category = "type",
-              .pass     = "upass.runner",
-              .message  = "the stage count is not a compile-time integer",
-              .span     = lm->current_span(),
-              .hint     = "write `stage[N]` with a literal, a `comptime const` or an expression over generic parameters",
+              .pass = "upass.runner",
+              .message = "the stage count is not a compile-time integer",
+              .span = lm->current_span(),
+              .hint = "write `stage[N]` with a literal, a `comptime const` or an expression over generic parameters",
           });
         }
         continue;
       }
-      if (!v->is_integer() || !v->is_just_i64() || v->to_just_i64() < 1
-          || v->to_just_i64() > std::numeric_limits<int32_t>::max()) {
+      if (!v->is_integer() || !v->is_just_i64() || v->to_just_i64() < 1 || v->to_just_i64() > std::numeric_limits<int32_t>::max()) {
         livehd::diag::sink().emit(livehd::diag::Diagnostic{
             .severity = livehd::diag::Severity::error,
-            .code     = "invalid-stage-count",
+            .code = "invalid-stage-count",
             .category = "type",
-            .pass     = "upass.runner",
-            .message  = std::format("invalid stage count {}: a stage delivers its value at least one cycle later",
-                                   std::string(v->to_pyrope())),
-            .span     = lm->current_span(),
-            .hint     = "use a count of at least 1, or a plain assignment for a same-cycle value",
+            .pass = "upass.runner",
+            .message = std::format("invalid stage count {}: a stage delivers its value at least one cycle later", std::string(v->to_pyrope())),
+            .span = lm->current_span(),
+            .hint = "use a count of at least 1, or a plain assignment for a same-cycle value",
         });
         continue;
       }
@@ -22919,20 +22269,20 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
   // field of a root that does not exist, so its `mut` mode never landed on the
   // binding and the runner's dst-drop rule below then deleted its comptime
   // whole-array seed store (tolg: "written before it has an initializer").
-  const bool        dotted = !bundle_key::is_single_level(var);
+  const bool dotted = !bundle_key::is_single_level(var);
 
   upass::Kind kind = upass::Kind::unknown;
-  Dlop        decl_max;  // invalid = unbounded/unset
-  Dlop        decl_min;
-  Dlop        elem_max;  // array declares: the ELEMENT envelope ([4][8]u8 → u8)
-  Dlop        elem_min;
-  Dlop        array_size;                        // outer declared extent (for static bounds checks)
-  bool        array_dim_pending = false;         // outer dim written but not folded yet (`[N]` before N is bound)
-  Dlop        array_flat_size;                   // ALL dims multiplied ([4][8]u8 -> 32); invalid when any dim is unresolved
+  Dlop decl_max;  // invalid = unbounded/unset
+  Dlop decl_min;
+  Dlop elem_max;  // array declares: the ELEMENT envelope ([4][8]u8 → u8)
+  Dlop elem_min;
+  Dlop array_size;                               // outer declared extent (for static bounds checks)
+  bool array_dim_pending = false;                // outer dim written but not folded yet (`[N]` before N is bound)
+  Dlop array_flat_size;                          // ALL dims multiplied ([4][8]u8 -> 32); invalid when any dim is unresolved
   upass::Kind elem_kind = upass::Kind::unknown;  // array declares: the element KIND (integer vs boolean)
   std::string type_name;
-  upass::Mode mode       = upass::Mode::unknown;
-  bool        comptime   = false;
+  upass::Mode mode = upass::Mode::unknown;
+  bool comptime = false;
   // A `()` COMPOSITE-TUPLE type slot — POSITIVE evidence that the name holds a
   // tuple, stamped onto the bundle below as value_kind.  An empty `()` bakes no
   // scalar "0" leaf, so it is shape-indistinguishable from an untyped runtime
@@ -22942,34 +22292,32 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
   // ELEMENTS are scalars (`mut buf:[4]u8 = 0`; `buf[i] = 3` would be rejected as
   // int-into-tuple).  An array only needs the flag when EMPTY, which is handled by
   // the tuple-literal stamp in typecheck (`mut a:[] = nil` carries no entries).
-  bool        tuple_type = false;
+  bool tuple_type = false;
 
   if (lm->move_to_sibling()) {  // TYPE slot
     const auto t = lm->get_raw_ntype();
-    tuple_type   = Lnast_ntype::is_comp_type_tuple(t);
+    tuple_type = Lnast_ntype::is_comp_type_tuple(t);
     if (Lnast_ntype::is_comp_type_array(t)) {
       // Array declare — bake the innermost element's envelope as INTERNAL
       // bundle attrs (__elem_max/__elem_min; bitwidth checks element stores
       // against them). Entry-0 decl_max/min stay untouched: stamping them
       // would make the array read as a scalar of the element type
       // (decl_facts/try_decl_type consumers).
-      int     depth   = 0;
-      int64_t flat    = 1;     // running product of EVERY dim, for __array_flat_size
-      bool    flat_ok = true;  // one unresolved dim poisons the whole product
+      int depth = 0;
+      int64_t flat = 1;     // running product of EVERY dim, for __array_flat_size
+      bool flat_ok = true;  // one unresolved dim poisons the whole product
       while (Lnast_ntype::is_comp_type_array(lm->get_raw_ntype()) && lm->has_child()) {
         const auto arr_nid = lm->get_current_nid();
-        const auto dim_n   = upass::array_level_dim(*lm->get_lnast(), arr_nid);
-        int64_t    n       = -1;
-        if (!dim_n.is_invalid()
-            && (Lnast_ntype::is_const(lm->get_lnast()->get_type(dim_n)) || Lnast_ntype::is_ref(lm->get_lnast()->get_type(dim_n)))) {
+        const auto dim_n = upass::array_level_dim(*lm->get_lnast(), arr_nid);
+        int64_t n = -1;
+        if (!dim_n.is_invalid() && (Lnast_ntype::is_const(lm->get_lnast()->get_type(dim_n)) || Lnast_ntype::is_ref(lm->get_lnast()->get_type(dim_n)))) {
           std::string_view dim = lm->get_lnast()->get_name(dim_n);
           if (dim.size() >= 2 && dim.front() == '[' && dim.back() == ']') {
             dim.remove_prefix(1);
             dim.remove_suffix(1);
           }
           int64_t parsed = 0;
-          if (auto [ptr, ec] = std::from_chars(dim.data(), dim.data() + dim.size(), parsed);
-              ec == std::errc{} && ptr == dim.end() && parsed >= 0) {
+          if (auto [ptr, ec] = std::from_chars(dim.data(), dim.data() + dim.size(), parsed); ec == std::errc{} && ptr == dim.end() && parsed >= 0) {
             n = parsed;
           } else if (auto fv = fold_frame_ref(dim); fv && fv->is_integer() && fv->is_just_i64() && fv->to_just_i64() > 0) {
             // `mut v:[N]T` / `[N][N]T` with a comptime-named dim (`const
@@ -22988,32 +22336,30 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
             // compiler temp the expression was lowered to.
             livehd::diag::sink().emit(livehd::diag::Diagnostic{
                 .severity = livehd::diag::Severity::error,
-                .code     = "array-dim-not-comptime",
+                .code = "array-dim-not-comptime",
                 .category = "type",
-                .pass     = "upass.runner",
-                .message  = std::format("the dimension of array `{}` is not a compile-time value", var),
-                .span     = lm->current_span(),
-                .hint     = "size an array with a literal, a `comptime const`, or an expression over generic parameters",
+                .pass = "upass.runner",
+                .message = std::format("the dimension of array `{}` is not a compile-time value", var),
+                .span = lm->current_span(),
+                .hint = "size an array with a literal, a `comptime const`, or an expression over generic parameters",
             });
           } else if (const auto lit = upass::array_dim_lanes(dim)) {
             n = *lit;  // `[0x100]`, `[1_024]`
-          } else if (is_declare && !dim.empty() && !index_dim_reported_
-                     && !(lm->get_lnast()->is_template() && !lm->in_inline_frame())) {
+          } else if (is_declare && !dim.empty() && !index_dim_reported_ && !(lm->get_lnast()->is_template() && !lm->in_inline_frame())) {
             // Neither a compile-time integer, an index range nor an enum type
             // (Index_dims_scope lowered those to their extent): the array would
             // silently have no size at all.
             livehd::diag::sink().emit(livehd::diag::Diagnostic{
                 .severity = livehd::diag::Severity::error,
-                .code     = "array-dim-not-comptime",
+                .code = "array-dim-not-comptime",
                 .category = "type",
-                .pass     = "upass.runner",
-                .message  = std::format("the dimension `[{}]` of array `{}` is not a compile-time integer, an index range or "
-                                        "an enum type",
-                                       dim,
-                                       upass::Lnast_manager::user_name(var)),
-                .span     = lm->current_span(),
-                .hint     = "size an array with a literal or a `comptime const` (`[16]`), an index range (`[100..<132]`) or "
-                            "an enum type (`[State]`)",
+                .pass = "upass.runner",
+                .message = std::format("the dimension `[{}]` of array `{}` is not a compile-time integer, an index range or "
+                                       "an enum type",
+                                       dim, upass::Lnast_manager::user_name(var)),
+                .span = lm->current_span(),
+                .hint = "size an array with a literal or a `comptime const` (`[16]`), an index range (`[100..<132]`) or "
+                        "an enum type (`[State]`)",
             });
           }
           if (depth == 0 && n >= 0) {
@@ -23053,8 +22399,8 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
           elem_min = *Dlop::create_integer(0);
         } else if (elem_kind != upass::Kind::integer) {
           elem_kind = upass::Kind::unknown;
-          elem_max  = Dlop{};
-          elem_min  = Dlop{};
+          elem_max = Dlop{};
+          elem_min = Dlop{};
         }
       } else if (Lnast_ntype::is_prim_type_bool(lm->get_raw_ntype())) {
         // A bool array element has a fixed [0,1] envelope (the type node carries
@@ -23065,8 +22411,8 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
         // The KIND distinguishes `[]bool` from `[]u1` (both envelope [0,1]) so
         // an element store can reject a bool↔int kind mismatch (review cat 3).
         elem_kind = upass::Kind::boolean;
-        elem_max  = *Dlop::create_integer(1);
-        elem_min  = *Dlop::create_integer(0);
+        elem_max = *Dlop::create_integer(1);
+        elem_min = *Dlop::create_integer(0);
       }
       for (; depth > 0; --depth) {
         lm->move_to_parent();
@@ -23093,11 +22439,11 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
 
     if (is_declare && lm->move_to_sibling() && Lnast_ntype::is_const(lm->get_raw_ntype())) {
       // mode: space-joined tokens, storage first, optional "comptime".
-      const auto txt   = lm->current_text();
-      size_t     start = 0;
+      const auto txt = lm->current_text();
+      size_t start = 0;
       while (start <= txt.size()) {
-        const size_t sp  = txt.find(' ', start);
-        const auto   tok = txt.substr(start, sp == std::string_view::npos ? std::string_view::npos : sp - start);
+        const size_t sp = txt.find(' ', start);
+        const auto tok = txt.substr(start, sp == std::string_view::npos ? std::string_view::npos : sp - start);
         if (tok == "mut") {
           mode = upass::Mode::mut_kind;
         } else if (tok == "const") {
@@ -23125,8 +22471,8 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
       // merge ITS narrower stamp in as the declared envelope — failing a
       // sibling arm's legal wider write against a range the source never
       // declared.
-      if (decl_max.is_invalid() && decl_min.is_invalid() && (mode == upass::Mode::mut_kind || mode == upass::Mode::wire_kind)
-          && lm->move_to_sibling() && Lnast_ntype::is_const(lm->get_raw_ntype())) {
+      if (decl_max.is_invalid() && decl_min.is_invalid() && (mode == upass::Mode::mut_kind || mode == upass::Mode::wire_kind) && lm->move_to_sibling()
+          && Lnast_ntype::is_const(lm->get_raw_ntype())) {
         const auto vt = lm->current_text();
         if (vt.find('?') != std::string_view::npos) {
           if (auto v = Dlop::from_pyrope(vt); v && v->has_unknowns() && v->get_signed_bits() > 1) {
@@ -23135,9 +22481,9 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
             // Dlop bounds every such value at 65 bits (see resolve_x_fill), so stamping that as the
             // declared envelope would make an untyped signed accumulator a fake 65-bit signed
             // variable, which upass.bitwidth then judges as a too-WIDE value at every merge.
-            const auto first_digit  = vt.find_first_not_of('_', 3);
+            const auto first_digit = vt.find_first_not_of('_', 3);
             const bool sign_unknown = sgn && first_digit != std::string_view::npos && vt[first_digit] == '?';
-            const auto bits         = static_cast<uint32_t>(sign_unknown ? 0 : sgn ? v->get_signed_bits() : v->get_payload_bits());
+            const auto bits = static_cast<uint32_t>(sign_unknown ? 0 : sgn ? v->get_signed_bits() : v->get_payload_bits());
             if (bits > 0) {
               decl_max = upass::max_from_bits(bits, sgn);
               decl_min = upass::min_from_bits(bits, sgn);
@@ -23182,12 +22528,11 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
   // binding's field entry when it already holds a value; otherwise stash
   // them as pending (applied by dispatch_push at the field's first write).
   if (dotted) {
-    const bool any_fact = kind != upass::Kind::unknown || mode != upass::Mode::unknown || !decl_max.is_invalid()
-                          || !decl_min.is_invalid() || comptime;
+    const bool any_fact = kind != upass::Kind::unknown || mode != upass::Mode::unknown || !decl_max.is_invalid() || !decl_min.is_invalid() || comptime;
     if (!any_fact && array_size.is_invalid() && !array_dim_pending) {
       return;
     }
-    const auto root  = Bundle::get_first_level(var);
+    const auto root = Bundle::get_first_level(var);
     const auto fpath = Bundle::get_all_but_first_level(var);
     if (!decl_max.is_invalid() || !decl_min.is_invalid()) {
       symbol_table_.typed_fields[root].emplace(fpath);  // a field declared with a type (`mut p:Pkt` splits into these)
@@ -23198,7 +22543,7 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
     }
     if (rb && rb->has_trivial(bundle_path::of_string(fpath))) {
       Bundle::Entry fe = rb->get_entry(bundle_path::of_string(fpath));
-      fe.immutable     = false;
+      fe.immutable = false;
       if (kind != upass::Kind::unknown) {
         fe.kind = kind;
       }
@@ -23218,9 +22563,9 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
       // apply it at the field's first write (or drop it when the root's
       // write-scope exits, via leave_scope). Indexed under the root so that
       // drop is O(scope vars), keeping apply_pending_field_facts O(N) total.
-      auto& pf    = symbol_table_.pending_decl_facts[var];
-      pf.kind     = kind;
-      pf.mode     = mode;
+      auto& pf = symbol_table_.pending_decl_facts[var];
+      pf.kind = kind;
+      pf.mode = mode;
       pf.decl_max = decl_max;
       pf.decl_min = decl_min;
       pf.comptime = comptime;
@@ -23292,7 +22637,7 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
   }
   if (has_scalar_slot && has_entry_facts) {
     Bundle::Entry e = bundle->get_entry(bundle_path::of_string("0"));
-    e.immutable     = false;  // get_entry's missing-key sentinel is immutable; a decl entry is writable
+    e.immutable = false;  // get_entry's missing-key sentinel is immutable; a decl entry is writable
     if (kind != upass::Kind::unknown) {
       e.kind = kind;
     }
@@ -23316,17 +22661,16 @@ void uPass_runner::bake_decl_pre_step(bool is_declare) {
   // through extraction. Deliberately OUTSIDE the entry-facts gate: a
   // mode-only per-field declare must back-flow even though it bakes no
   // entry on the tmp itself.
-  if (kind != upass::Kind::unknown || mode != upass::Mode::unknown || !decl_max.is_invalid() || !decl_min.is_invalid()
-      || comptime) {
+  if (kind != upass::Kind::unknown || mode != upass::Mode::unknown || !decl_max.is_invalid() || !decl_min.is_invalid() || comptime) {
     if (const auto oit = symbol_table_.tget_origin.find(var); oit != symbol_table_.tget_origin.end()) {
-      const std::string& path  = oit->second;
-      const auto         root  = Bundle::get_first_level(path);
-      const auto         fpath = Bundle::get_all_but_first_level(path);
+      const std::string& path = oit->second;
+      const auto root = Bundle::get_first_level(path);
+      const auto fpath = Bundle::get_all_but_first_level(path);
       if (!fpath.empty()) {
         if (auto src_b = symbol_table_.get_bundle_for_write(root); src_b) {
           if (src_b->has_trivial(bundle_path::of_string(fpath))) {
             Bundle::Entry fe = src_b->get_entry(bundle_path::of_string(fpath));
-            fe.immutable     = false;
+            fe.immutable = false;
             if (kind != upass::Kind::unknown) {
               fe.kind = kind;
             }
@@ -23376,9 +22720,7 @@ void uPass_runner::process_top() {
   }
 }
 
-void uPass_runner::process_stmts() {
-  walk_stmts(nullptr);
-}
+void uPass_runner::process_stmts() { walk_stmts(nullptr); }
 
 void uPass_runner::walk_stmts(const Dlop* tick_index_max) {
   // The runner owns the scope transition: push the block scope (keyed
@@ -23691,14 +23033,13 @@ bool uPass_runner::try_instance_handle_store() {
   }
   const auto saved = lm->save_cursor();
   lm->move_to_child();
-  const auto hit = Lnast_ntype::is_ref(lm->current_type()) ? symbol_table_.instance_handles.find(lm->current_text())
-                                                           : symbol_table_.instance_handles.end();
+  const auto hit = Lnast_ntype::is_ref(lm->current_type()) ? symbol_table_.instance_handles.find(lm->current_text()) : symbol_table_.instance_handles.end();
   if (hit == symbol_table_.instance_handles.end()) {
     lm->restore_cursor(saved);
     return false;
   }
   const auto [port, got] = instance_poke_operands([this] { return value_kind_of(lm->current_node()); });
-  const auto value       = lm->current_node();
+  const auto value = lm->current_node();
   lm->restore_cursor(saved);
   const bool cycle = value.is_ref() && !tick_cycle_name_.empty() && value.get_name() == tick_cycle_name_;
   check_instance_clock_poke(hit->second, port, got, value, cycle, lm->current_span());
@@ -23713,7 +23054,7 @@ std::pair<std::string, upass::Kind> uPass_runner::instance_poke_operands(const s
   // or a tuple port's flattened leaf `d.cmd.op` ("cmd.op"). A computed field
   // names no leaf ("").
   std::string port;
-  bool        named = true;
+  bool named = true;
   lm->move_to_sibling();
   while (true) {
     const auto saved = lm->save_cursor();
@@ -23729,8 +23070,8 @@ std::pair<std::string, upass::Kind> uPass_runner::instance_poke_operands(const s
   return {named ? port : std::string{}, value_kind()};
 }
 
-void uPass_runner::check_instance_poke(const std::shared_ptr<Lnast>& unit, std::string_view port, upass::Kind got,
-                                       const Lnast_node& value, const livehd::diag::Span& span) const {
+void uPass_runner::check_instance_poke(const std::shared_ptr<Lnast>& unit, std::string_view port, upass::Kind got, const Lnast_node& value,
+                                       const livehd::diag::Span& span) const {
   if (!unit || port.empty()) {
     return;
   }
@@ -23747,31 +23088,24 @@ void uPass_runner::check_instance_poke(const std::shared_ptr<Lnast>& unit, std::
     // A poke binds like a call argument (ruling 1): a value whose derived
     // range may not fit the input never narrows implicitly.
     const auto declared = (e.kind == Io_kind::boolean || value.is_invalid()) ? std::nullopt : declared_param_range(unit, e, {});
-    const auto actual   = declared ? value_range_of(value) : Value_range{};
+    const auto actual = declared ? value_range_of(value) : Value_range{};
     if (!actual.bounded() || !actual.may_exceed(declared->first, declared->second)) {
       return;
     }
-    const auto& amin     = *actual.min;
-    const auto& amax     = *actual.max;
-    const bool  disjoint = amin.gt_op(declared->second)->is_known_true() || amax.lt_op(declared->first)->is_known_true();
-    fcall_arg_fail(
-        span,
-        "fcall-arg-overflow",
-        std::format("poke of input `{}` of `{}` ({}) {} not fit its declared range [{}, {}]",
-                    e.name,
-                    bare,
-                    amin.same_repr(amax) ? std::format("value {}", amin.to_decimal_string())
-                                         : std::format("range [{}, {}]", amin.to_decimal_string(), amax.to_decimal_string()),
-                    disjoint ? "does" : "may",
-                    declared->first.to_decimal_string(),
-                    declared->second.to_decimal_string()),
-        "a poke never narrows implicitly: slice the value (`x#[0..<N]`) or `wrap` it into a typed local first",
-        "type");
+    const auto& amin = *actual.min;
+    const auto& amax = *actual.max;
+    const bool disjoint = amin.gt_op(declared->second)->is_known_true() || amax.lt_op(declared->first)->is_known_true();
+    fcall_arg_fail(span, "fcall-arg-overflow",
+                   std::format("poke of input `{}` of `{}` ({}) {} not fit its declared range [{}, {}]", e.name, bare,
+                               amin.same_repr(amax) ? std::format("value {}", amin.to_decimal_string())
+                                                    : std::format("range [{}, {}]", amin.to_decimal_string(), amax.to_decimal_string()),
+                               disjoint ? "does" : "may", declared->first.to_decimal_string(), declared->second.to_decimal_string()),
+                   "a poke never narrows implicitly: slice the value (`x#[0..<N]`) or `wrap` it into a typed local first", "type");
   }
 }
 
-void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit, std::string_view port, upass::Kind got,
-                                             const Lnast_node& value, bool value_is_clock, const livehd::diag::Span& span) const {
+void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit, std::string_view port, upass::Kind got, const Lnast_node& value,
+                                             bool value_is_clock, const livehd::diag::Span& span) const {
   if (!unit || port.empty()) {
     return;
   }
@@ -23790,8 +23124,8 @@ void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit,
   Io_sig sig = e != nullptr ? e->sig : Io_sig::none;
   if (e == nullptr && (port == "clock" || port == "reset" || port == "clear") && !unit->is_verilog_origin()
       && (unit->get_lambda_kind() == "mod" || unit->get_lambda_kind() == "pipe")) {
-    const auto  want = port == "clock" ? Io_sig::clock : (port == "reset" ? Io_sig::reset : Io_sig::clear);
-    const auto& ins  = unit->io_meta().inputs;
+    const auto want = port == "clock" ? Io_sig::clock : (port == "reset" ? Io_sig::reset : Io_sig::clear);
+    const auto& ins = unit->io_meta().inputs;
     if (std::none_of(ins.begin(), ins.end(), [&](const Lnast_io_entry& i) { return i.sig == want; })) {
       sig = want;
     }
@@ -23806,25 +23140,18 @@ void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit,
       // whose every drive is the same constant (tb_llvm `clk_tied`).
       livehd::diag::sink().emit(livehd::diag::Diagnostic{
           .severity = livehd::diag::Severity::warning,
-          .code     = "clock-bound-to-constant",
+          .code = "clock-bound-to-constant",
           .category = "time",
-          .pass     = "upass.runner",
-          .message  = std::format(
-              "the `Clock` input `{}` of `{}` is driven by a constant: a level that does not change between steps never ticks",
-              port,
-              bare),
+          .pass = "upass.runner",
+          .message = std::format("the `Clock` input `{}` of `{}` is driven by a constant: a level that does not change between steps never ticks", port, bare),
           .span = span,
           .hint = "pass the tick's `clock` (or another Clock), or leave the input unbound to auto-wire it, if it should tick",
       });
     } else if (got == upass::Kind::integer && !value_is_clock) {
       // An integer is not a Bool waveform (no implicit conversion, as for a Bool input).
-      fcall_arg_fail(span,
-                     "fcall-arg-kind",
-                     std::format("cannot drive the `Clock` input `{}` of `{}` with an integer (a clock waveform is a Bool)",
-                                 port,
-                                 bare),
-                     "drive a Bool waveform such as `(clock & 1) == 0`, or pass a Clock such as the tick's `clock`",
-                     "type");
+      fcall_arg_fail(span, "fcall-arg-kind",
+                     std::format("cannot drive the `Clock` input `{}` of `{}` with an integer (a clock waveform is a Bool)", port, bare),
+                     "drive a Bool waveform such as `(clock & 1) == 0`, or pass a Clock such as the tick's `clock`", "type");
     }
     // A Bool poke (`acc.clk = (clock & 1) == 0`, or literals that change from
     // one step to the next) is the test's EXPLICIT clock waveform: each `step` is then one clock event (the rise
@@ -23835,60 +23162,45 @@ void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit,
   }
   if (sig == Io_sig::clear) {
     if (e == nullptr && got == upass::Kind::integer) {  // a declared Clear is kind-checked as a Bool input
-      fcall_arg_fail(span,
-                     "fcall-arg-kind",
-                     std::format("cannot bind integer value to the `Clear` input `{}` of `{}` (a Clear is Bool-like)", port, bare),
-                     "an integer never turns into a `Bool` implicitly: write `true`/`false`, `Bool(x)` or `x != 0`",
-                     "type");
+      fcall_arg_fail(span, "fcall-arg-kind", std::format("cannot bind integer value to the `Clear` input `{}` of `{}` (a Clear is Bool-like)", port, bare),
+                     "an integer never turns into a `Bool` implicitly: write `true`/`false`, `Bool(x)` or `x != 0`", "type");
     }
     if (value_is_clock) {
-      fcall_arg_fail(span,
-                     "clear-bind-clock",
-                     std::format("cannot bind a Clock to the `Clear` input `{}` of `{}`", port, bare),
-                     "a Clear takes a Bool expression such as `flush or kill`",
-                     "type");
+      fcall_arg_fail(span, "clear-bind-clock", std::format("cannot bind a Clock to the `Clear` input `{}` of `{}`", port, bare),
+                     "a Clear takes a Bool expression such as `flush or kill`", "type");
     }
     return;
   }
   if (sig == Io_sig::reset) {
     if (e == nullptr && got == upass::Kind::integer) {  // a declared Reset is kind-checked as a Bool input
-      fcall_arg_fail(span,
-                     "fcall-arg-kind",
-                     std::format("cannot bind integer value to the `Reset` input `{}` of `{}` (a Reset is Bool-like)", port, bare),
-                     "an integer never turns into a `Bool` implicitly: write `true`/`false`, `Bool(x)` or `x != 0`",
-                     "type");
+      fcall_arg_fail(span, "fcall-arg-kind", std::format("cannot bind integer value to the `Reset` input `{}` of `{}` (a Reset is Bool-like)", port, bare),
+                     "an integer never turns into a `Bool` implicitly: write `true`/`false`, `Bool(x)` or `x != 0`", "type");
     }
     if (value_is_clock) {
-      fcall_arg_fail(span,
-                     "reset-bound-to-clock",
-                     std::format("cannot bind a Clock to the `Reset` input `{}` of `{}`", port, bare),
-                     "a Reset takes a Bool expression such as `clock < 2`",
-                     "type");
+      fcall_arg_fail(span, "reset-bound-to-clock", std::format("cannot bind a Clock to the `Reset` input `{}` of `{}`", port, bare),
+                     "a Reset takes a Bool expression such as `clock < 2`", "type");
     }
     return;
   }
   if (value_is_clock && e != nullptr && e->kind == Io_kind::boolean) {
-    fcall_arg_fail(span,
-                   "fcall-arg-kind",
-                   std::format("cannot bind a Clock to the Bool input `{}` of `{}` (a Clock is not a Bool)", port, bare),
-                   "write a Bool expression such as `clock > 0`",
-                   "type");
+    fcall_arg_fail(span, "fcall-arg-kind", std::format("cannot bind a Clock to the Bool input `{}` of `{}` (a Clock is not a Bool)", port, bare),
+                   "write a Bool expression such as `clock > 0`", "type");
   }
 }
 
 void uPass_runner::check_tick_body_kinds() {
   const auto saved = lm->save_cursor();
-  using K          = upass::Kind;
+  using K = upass::Kind;
   // Kinds of the names the body defines so far (statement order), and how a
   // diagnostic names a handle read (`%t` -> `d.f`).
-  absl::flat_hash_map<std::string, K>           kinds;
+  absl::flat_hash_map<std::string, K> kinds;
   absl::flat_hash_map<std::string, std::string> labels;
   // Names that hold a Clock (the tick's minted `clock`, and plain copies of it):
   // its numeric view is a debug cycle count (kind unknown, so `clock < 2` and
   // `0x10 + clock` stay legal) but it is never a Bool or an integer condition.
-  absl::flat_hash_set<std::string>              clock_names;
+  absl::flat_hash_set<std::string> clock_names;
   // Declared scalar kind of a typed test local (`const n:U8 = ...`).
-  absl::flat_hash_map<std::string, K>           declared;
+  absl::flat_hash_map<std::string, K> declared;
   {
     // The tick body's first statement declares its minted loop variable.
     const auto s0 = lm->save_cursor();
@@ -23909,32 +23221,31 @@ void uPass_runner::check_tick_body_kinds() {
       return {value_kind_of(lm->current_node()), "<const>"};
     }
     const std::string nm(lm->current_text());
-    const auto        lb = labels.find(nm);
+    const auto lb = labels.find(nm);
     const std::string label(lb != labels.end() ? std::string_view(lb->second) : upass::Lnast_manager::user_name(nm));
     if (const auto it = kinds.find(nm); it != kinds.end()) {
       return {it->second, label};
     }
     return {value_kind_of(lm->current_node()), label};
   };
-  const auto operand_is_clock
-      = [&]() { return lm->current_node().is_ref() && clock_names.contains(std::string(lm->current_text())); };
+  const auto operand_is_clock = [&]() { return lm->current_node().is_ref() && clock_names.contains(std::string(lm->current_text())); };
   const auto type_error = [&](std::string_view code, const std::string& msg, const std::string& hint) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                       .code     = std::string{code},
+                                                       .code = std::string{code},
                                                        .category = "type",
-                                                       .pass     = "upass.runner",
-                                                       .message  = msg,
-                                                       .span     = lm->current_span(),
-                                                       .hint     = hint});
+                                                       .pass = "upass.runner",
+                                                       .message = msg,
+                                                       .span = lm->current_span(),
+                                                       .hint = hint});
   };
   // An operator node, by typecheck's own rule table: every operand must be
   // the required kind (unknown unifies), or for `==`/`!=` share one eq_class.
   const auto check_op = [&](const upass::op_kind::Rule& rule) {
     lm->move_to_child();
-    const std::string        dst(lm->current_text());
+    const std::string dst(lm->current_text());
     std::vector<std::string> ops;
-    bool                     bad  = false;
-    int                      seen = -1;
+    bool bad = false;
+    int seen = -1;
     while (lm->move_to_sibling()) {
       const auto [k, label] = operand();
       ops.push_back(std::format("{}:{}", label, upass::op_kind::kind_annot(k)));
@@ -23956,19 +23267,16 @@ void uPass_runner::check_tick_body_kinds() {
     }
     const auto joined = absl::StrJoin(ops, rule.required == K::unknown ? " vs " : ", ");
     if (rule.required == K::unknown) {
-      type_error(rule.code,
-                 std::format("`{}` requires both operands to be the same type ({})", rule.sym, joined),
+      type_error(rule.code, std::format("`{}` requires both operands to be the same type ({})", rule.sym, joined),
                  std::format("no implicit conversion — cast explicitly: {}", upass::kBoolIntCastHint));
     } else {
-      type_error(rule.code,
-                 std::format("operator `{}` requires {} operands ({})", rule.sym, kind_name(rule.required), joined),
-                 rule.required == K::boolean
-                     ? std::string(upass::op_kind::kLogicalOperandHint)
-                     : std::format("no implicit conversion — cast explicitly: {}", upass::kBoolIntCastHint));
+      type_error(rule.code, std::format("operator `{}` requires {} operands ({})", rule.sym, kind_name(rule.required), joined),
+                 rule.required == K::boolean ? std::string(upass::op_kind::kLogicalOperandHint)
+                                             : std::format("no implicit conversion — cast explicitly: {}", upass::kBoolIntCastHint));
     }
   };
 
-  using N                     = Lnast_ntype;
+  using N = Lnast_ntype;
   std::function<void()> visit = [&]() {
     const auto t = lm->current_type();
     if (N::is_stmts(t) || N::is_if_like(t)) {
@@ -23980,16 +23288,13 @@ void uPass_runner::check_tick_body_kinds() {
         if (N::is_if_like(t) && !N::is_stmts(lm->current_type())) {
           // An if/elif condition must be boolean, as typecheck's process_if.
           if (operand_is_clock()) {
-            type_error("cond-not-bool",
-                       "condition must be boolean, got a Clock (a Clock is not a Bool)",
+            type_error("cond-not-bool", "condition must be boolean, got a Clock (a Clock is not a Bool)",
                        "a Clock's numeric view is a cycle count: compare it, e.g. `if clock > 3`");
             continue;
           }
           if (const auto [k, label] = operand(); k != K::unknown && k != K::nil && k != K::boolean) {
-            type_error("cond-not-bool",
-                       std::format("condition must be boolean, got {}", kind_name(k)),
-                       k == K::integer ? "an integer is a value, not a condition — did you mean `!= 0`?"
-                                       : "compare explicitly, e.g. `if x != 0`");
+            type_error("cond-not-bool", std::format("condition must be boolean, got {}", kind_name(k)),
+                       k == K::integer ? "an integer is a value, not a condition — did you mean `!= 0`?" : "compare explicitly, e.g. `if x != 0`");
           }
           continue;
         }
@@ -24011,7 +23316,7 @@ void uPass_runner::check_tick_body_kinds() {
     if (N::is_store(t) && nkids >= 3) {
       // A poke `store(d, field..., v)` (the check try_instance_handle_store makes).
       if (const auto hit = symbol_table_.instance_handles.find(dst); hit != symbol_table_.instance_handles.end()) {
-        bool value_is_clock    = false;
+        bool value_is_clock = false;
         const auto [port, got] = instance_poke_operands([&] {
           value_is_clock = operand_is_clock();
           return operand().first;
@@ -24019,11 +23324,7 @@ void uPass_runner::check_tick_body_kinds() {
         // The value node itself: a name that folds to a constant is a constant clock.
         check_instance_clock_poke(hit->second, port, got, lm->current_node(), value_is_clock, lm->current_span());
         // A tick body's own names carry no derived range: only a literal's is known.
-        check_instance_poke(hit->second,
-                            port,
-                            got,
-                            Lnast_ntype::is_const(lm->current_type()) ? lm->current_node() : Lnast_node{},
-                            lm->current_span());
+        check_instance_poke(hit->second, port, got, Lnast_ntype::is_const(lm->current_type()) ? lm->current_node() : Lnast_node{}, lm->current_span());
       }
     } else if (N::is_store(t) && nkids == 2 && lm->move_to_sibling()) {
       if (operand_is_clock()) {
@@ -24034,10 +23335,7 @@ void uPass_runner::check_tick_body_kinds() {
         // A typed local binds like a call argument: a Bool never turns into an integer or the reverse.
         if ((d->second == K::integer && k == K::boolean) || (d->second == K::boolean && k == K::integer)) {
           type_error("type-mismatch-assign",
-                     std::format("cannot assign {} value to `{}` (it is {})",
-                                 kind_name(k),
-                                 upass::Lnast_manager::user_name(dst),
-                                 kind_name(d->second)),
+                     std::format("cannot assign {} value to `{}` (it is {})", kind_name(k), upass::Lnast_manager::user_name(dst), kind_name(d->second)),
                      d->second == K::integer ? "a `Bool` never turns into an integer implicitly: write `U1(x)` (true == 1)"
                                              : "an integer never turns into a `Bool` implicitly: write `x != 0` or `Bool(x)`");
         }
@@ -24073,19 +23371,14 @@ void uPass_runner::check_tick_body_kinds() {
       if (operand_is_clock()) {
         type_error("cond-not-bool", "assert condition must be boolean, got a Clock", "compare the Clock, e.g. `clock > 3`");
       } else if (const auto [k, label] = operand(); k == K::integer) {
-        type_error("cond-not-bool",
-                   std::format("assert condition must be boolean, got {} (`{}`)", kind_name(k), label),
+        type_error("cond-not-bool", std::format("assert condition must be boolean, got {} (`{}`)", kind_name(k), label),
                    "an integer is a value, not a condition — did you mean `!= 0`?");
       }
     } else if (N::is_func_call(t) && lm->move_to_sibling()) {
-      if (const auto cast = upass::decl_facts::resolve_typecast(symbol_table_,
-                                                                 lm->get_lnast().get(),
-                                                                 lm->current_raw_text(),
-                                                                 lm->current_text())) {
-        kinds.insert_or_assign(dst,
-                               cast->kind == upass::Typecast_kind::to_bool     ? K::boolean
-                               : cast->kind == upass::Typecast_kind::to_string ? K::string
-                                                                               : K::integer);
+      if (const auto cast = upass::decl_facts::resolve_typecast(symbol_table_, lm->get_lnast().get(), lm->current_raw_text(), lm->current_text())) {
+        kinds.insert_or_assign(dst, cast->kind == upass::Typecast_kind::to_bool     ? K::boolean
+                                    : cast->kind == upass::Typecast_kind::to_string ? K::string
+                                                                                    : K::integer);
       }
     } else if (N::is_shl(t) || N::is_get_mask(t) || N::is_set_mask(t) || N::is_sext(t) || N::is_concat(t)) {
       kinds.insert_or_assign(dst, K::integer);
@@ -24104,12 +23397,12 @@ void uPass_runner::report_cond_nil(std::string_view which) {
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "nil-condition",
+      .code = "nil-condition",
       .category = "type",
-      .pass     = "upass.runner",
-      .message  = std::format("a nil value is used as the `{}` condition", which),
-      .span     = lm->current_span(),
-      .hint     = "the condition folds to nil (a nil/uninitialized operand or an illegal operation)",
+      .pass = "upass.runner",
+      .message = std::format("a nil value is used as the `{}` condition", which),
+      .span = lm->current_span(),
+      .hint = "the condition folds to nil (a nil/uninitialized operand or an illegal operation)",
   });
 }
 
@@ -24133,7 +23426,7 @@ void uPass_runner::process_if() {
   //     fold here fails, downstream verifier flags it as a build error.
   if (lm->has_child()) {
     lm->move_to_child();
-    using Ntype    = Lnast_ntype;
+    using Ntype = Lnast_ntype;
     const auto raw = lm->get_raw_ntype();
 
     if (raw != Ntype::Lnast_ntype_stmts) {
@@ -24240,7 +23533,7 @@ void uPass_runner::process_if() {
                 return;
               }
               std::optional<Dlop> aval;
-              const auto          arm_here = lm->save_cursor();
+              const auto arm_here = lm->save_cursor();
               if (arm_t == Ntype::Lnast_ntype_const) {
                 aval = *Dlop::from_pyrope(lm->current_text());  // same deref as the first cond above
               } else if (Lnast_ntype::is_ref(arm_t)) {
@@ -24287,7 +23580,7 @@ void uPass_runner::process_if() {
   for (auto& e : upasses) {
     e.pass->notify_if_merge_begin();
   }
-  bool saw_else           = false;
+  bool saw_else = false;
   bool all_arms_uncertain = true;
   if (lm->has_child()) {
     lm->move_to_child();
@@ -24305,15 +23598,15 @@ void uPass_runner::process_if() {
     //   - matched-already (previous arm was known-true): emit verbatim.
     //   - unknown / partially-known: process normally (conservative —
     //     the symbol table merges values across both branches today).
-    bool                     last_cond_false     = false;
-    bool                     last_cond_true      = false;
-    bool                     last_was_cond       = false;
-    bool                     already_matched     = false;  // a *previous* arm already fired
-    bool                     any_prior_uncertain = false;  // some earlier cond folded to neither true nor false
+    bool last_cond_false = false;
+    bool last_cond_true = false;
+    bool last_was_cond = false;
+    bool already_matched = false;      // a *previous* arm already fired
+    bool any_prior_uncertain = false;  // some earlier cond folded to neither true nor false
     // The ref of every condition seen so far (the last one is the current
     // arm's): what holds on an arm's path, for notify_arm_guard.
     std::vector<std::string> cond_refs;
-    std::size_t              negated_sent = 0;  // cond_refs[0..negated_sent) went out negated (notify_arm_guard)
+    std::size_t negated_sent = 0;  // cond_refs[0..negated_sent) went out negated (notify_arm_guard)
 
     auto cond_value = [this]() -> std::optional<Dlop> {
       if (lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_const) {
@@ -24335,7 +23628,7 @@ void uPass_runner::process_if() {
         // Body for the prior cond, or the trailing else (no prior cond
         // this round). Dead iff a prior arm has already fired, or the
         // immediate cond just folded to false.
-        const bool dead             = already_matched || (last_was_cond && last_cond_false);
+        const bool dead = already_matched || (last_was_cond && last_cond_false);
         // `just_matched` only fires when no earlier arm was uncertain — if
         // a prior cond was undecided at comptime (nil/unknown) the runtime
         // ordering may still pick *that* arm, so a later concrete-true
@@ -24345,17 +23638,17 @@ void uPass_runner::process_if() {
         // to nil and `case (a=2,…)` folds to true would still concretely
         // apply case-2's body, leaving the var "definitely 1052" even
         // though case-1 might actually fire at runtime.
-        const bool just_matched     = last_was_cond && last_cond_true && !any_prior_uncertain;
+        const bool just_matched = last_was_cond && last_cond_true && !any_prior_uncertain;
         // Uncertain := body executes but isn't *guaranteed* to. After a
         // cond: !just_matched (dead is handled separately, so the cond
         // wasn't known-false). Trailing else with no preceding cond: only
         // uncertain when some prior arm's cond didn't fold either way; if
         // every prior cond folded to known-false the else *is* guaranteed.
-        const bool uncertain        = last_was_cond ? !just_matched : any_prior_uncertain;
+        const bool uncertain = last_was_cond ? !just_matched : any_prior_uncertain;
         // A trailing else (a body-stmts with no cond of its own this round)
         // is the only stmts reached with last_was_cond == false.
         const bool is_trailing_else = !last_was_cond;
-        last_was_cond               = false;
+        last_was_cond = false;
         if (dead) {
           all_arms_uncertain = false;  // a comptime-decided/dead path exists — not a clean mux
           // Emit NOTHING. emit_subtree_verbatim() used to copy the body in without
@@ -24410,15 +23703,15 @@ void uPass_runner::process_if() {
       }
 
       // Non-stmts child — must be a cond (ref/const).
-      auto       val        = cond_value();
+      auto val = cond_value();
       // nil cond models "comptime can't decide" (e.g. a `case` whose values
       // didn't match but whose runtime predicate might still fire). Treat
       // it the same as has_unknowns(): not known-true and not known-false,
       // so the arm body is visited as uncertain rather than dead-pruned.
       const bool val_is_nil = val.has_value() && !val->is_invalid() && val->is_nil();
-      last_cond_true        = val.has_value() && !val->is_invalid() && !val_is_nil && val->is_known_true();
-      last_cond_false       = val.has_value() && !val->is_invalid() && !val_is_nil && val->is_known_false();
-      last_was_cond         = true;
+      last_cond_true = val.has_value() && !val->is_invalid() && !val_is_nil && val->is_known_true();
+      last_cond_false = val.has_value() && !val->is_invalid() && !val_is_nil && val->is_known_false();
+      last_was_cond = true;
       cond_refs.emplace_back(lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref ? std::string(lm->current_text()) : std::string{});
       if (!last_cond_true && !last_cond_false) {
         any_prior_uncertain = true;

@@ -11,10 +11,10 @@
 
 namespace livehd::domplace {
 namespace {
-namespace ph                = physical;
+namespace ph = physical;
 constexpr const char* kTlef = "inou/lefdef/tests/data/sky130hd.tlef";
-constexpr const char* kLef  = "inou/lefdef/tests/data/sky130hd.lef";
-constexpr const char* kInv  = "sky130_fd_sc_hd__inv_1";
+constexpr const char* kLef = "inou/lefdef/tests/data/sky130hd.lef";
+constexpr const char* kInv = "sky130_fd_sc_hd__inv_1";
 constexpr const char* kDff1 = "sky130_fd_sc_hd__dfxtp_1";
 // The fixture has one register drive; the X2/X4 ladder steps are synthetic
 // copies with the sky130 dfxtp_2/dfxtp_4 widths.
@@ -22,9 +22,9 @@ constexpr const char* kDff2 = "test_dfxtp_2";
 constexpr const char* kDff4 = "test_dfxtp_4";
 const ph::Technology& sky130() {
   static const auto tech = [] {
-    auto t                = ph::read_lef({kTlef, kLef});
-    t.macros[kDff2]       = t.macros.at(kDff1);
-    t.macros[kDff4]       = t.macros.at(kDff1);
+    auto t = ph::read_lef({kTlef, kLef});
+    t.macros[kDff2] = t.macros.at(kDff1);
+    t.macros[kDff4] = t.macros.at(kDff1);
     t.macros[kDff2].width = 8.28;
     t.macros[kDff4].width = 9.2;
     return t;
@@ -41,19 +41,19 @@ const ph::Route_policy kSky130Route{
 ph::Technology synthetic() {
   ph::Technology t;
   t.manufacturing_grid = .001;
-  t.sites["core"]      = {.054, .270, true};
-  t.routing_layers     = {"M1", "M2", "M3"};
+  t.sites["core"] = {.054, .270, true};
+  t.routing_layers = {"M1", "M2", "M3"};
   for (const auto& name : t.routing_layers) {
-    auto&      layer  = t.layers[name];
+    auto& layer = t.layers[name];
     const bool across = name == "M2";
-    layer.width       = .018;
-    layer.direction   = across ? "HORIZONTAL" : "VERTICAL";
+    layer.width = .018;
+    layer.direction = across ? "HORIZONTAL" : "VERTICAL";
     layer.pitch_x = layer.pitch_y = across ? .030 : .036;
     layer.offset_x = layer.offset_y = across ? .015 : .018;
-    layer.has_offset                = true;
-    layer.rules.loaded              = true;
-    layer.rules.area                = .000666;
-    layer.rules.spacing             = {
+    layer.has_offset = true;
+    layer.rules.loaded = true;
+    layer.rules.area = .000666;
+    layer.rules.spacing = {
         {.018, {}, {}}
     };
   }
@@ -61,9 +61,9 @@ ph::Technology synthetic() {
       {.037, .018}
   };
   t.layers["M2"].rules.properties["LEF58_RIGHTWAYONGRIDONLY"] = {"RIGHTWAYONGRIDONLY ;"};
-  t.cut_layers["V1"].width                                    = .018;
-  t.cut_layers["V1"].spacing                                  = {.018};
-  t.vias["VIA12"].shapes                                      = {
+  t.cut_layers["V1"].width = .018;
+  t.cut_layers["V1"].spacing = {.018};
+  t.vias["VIA12"].shapes = {
       {"M1", {-.009, -.011, .009, .011}},
       {"M2", {-.014, -.009, .014, .009}},
       {"V1", {-.009, -.009, .009, .009}}
@@ -74,15 +74,15 @@ ph::Technology synthetic() {
            {"DFFx2",  .918},
            {"DFFx4", 1.026}
   }) {
-    auto& m      = t.macros[name];
-    m.klass      = "CORE";
-    m.site       = "core";
-    m.width      = width;
-    m.height     = .270;
+    auto& m = t.macros[name];
+    m.klass = "CORE";
+    m.site = "core";
+    m.width = width;
+    m.height = .270;
     m.symmetry_x = m.symmetry_y = true;
-    m.pins["VDD"]               = {"INOUT", "POWER", {{"M1", {0, .261, width, .279}}}};
-    m.pins["VSS"]               = {"INOUT", "GROUND", {{"M1", {0, -.009, width, .009}}}};
-    m.pins["A"]                 = {"INPUT", "SIGNAL", {{"M1", {.018, .036, .036, .234}}}};
+    m.pins["VDD"] = {"INOUT", "POWER", {{"M1", {0, .261, width, .279}}}};
+    m.pins["VSS"] = {"INOUT", "GROUND", {{"M1", {0, -.009, width, .009}}}};
+    m.pins["A"] = {"INPUT", "SIGNAL", {{"M1", {.018, .036, .036, .234}}}};
   }
   return t;
 }
@@ -99,7 +99,7 @@ usyn::Physical_cell_interface pins(const std::string& base, size_t rails, int va
 }
 constexpr uint32_t kAux = 4;
 // The named cells: the inverter and the register ladder, by LEF macro name.
-Domino_reference   cells(const char* inverter, std::vector<std::string> registers, uint32_t aux = kAux) {
+Domino_reference cells(const char* inverter, std::vector<std::string> registers, uint32_t aux = kAux) {
   Domino_reference r;
   r.inverter.name = inverter;
   for (auto& name : registers) {
@@ -108,8 +108,8 @@ Domino_reference   cells(const char* inverter, std::vector<std::string> register
   r.aux_nonregister = aux;
   return r;
 }
-const Domino_reference      kSky130Cells    = cells(kInv, {kDff1, kDff2, kDff4});
-const Domino_reference      kSyntheticCells = cells("INVx1", {"DFFx1", "DFFx2", "DFFx4"});
+const Domino_reference kSky130Cells = cells(kInv, {kDff1, kDff2, kDff4});
+const Domino_reference kSyntheticCells = cells("INVx1", {"DFFx1", "DFFx2", "DFFx4"});
 usyn::Gate_formula::Metrics pdn(uint32_t transistors) {
   usyn::Gate_formula::Metrics m;
   m.transistors = transistors;
@@ -120,8 +120,8 @@ usyn::Gate_formula::Metrics pdn(uint32_t transistors) {
 // rails of each input, and AND3.
 struct Master {
   const char* base;
-  size_t      rails;
-  uint32_t    n_pdn;
+  size_t rails;
+  uint32_t n_pdn;
 };
 constexpr std::array kMasters{
     Master{"__lhd_domino_00000000000a0b0c", 4, 4},
@@ -140,9 +140,7 @@ Access_check check(const Geometry_inputs& in, const ph::Macro& m, const std::arr
   return check_domino_access(in, m, halves, scratch);
 }
 bool has_failure(const Access_check& c, const std::string& prefix, const std::string& text) {
-  return std::any_of(c.failures.begin(), c.failures.end(), [&](const auto& f) {
-    return f.starts_with(prefix) && f.find(text) != std::string::npos;
-  });
+  return std::any_of(c.failures.begin(), c.failures.end(), [&](const auto& f) { return f.starts_with(prefix) && f.find(text) != std::string::npos; });
 }
 }  // namespace
 TEST(DominoGeometry, AreaWidthIsExactWholeSitesAndDriveChangesOnlyTheRegister) {
@@ -176,11 +174,11 @@ TEST(DominoGeometry, AreaWidthIsExactWholeSitesAndDriveChangesOnlyTheRegister) {
   EXPECT_EQ(odd.w_area, 13 * 460);
 }
 TEST(DominoGeometry, PairAreaPercentKeepsExactSitesAndTheDefaultBytes) {
-  const auto in        = geometry_inputs(sky130(), kInv, kSky130Route);
-  const auto baseline  = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in);
-  auto       scaled    = kSky130Cells;
+  const auto in = geometry_inputs(sky130(), kInv, kSky130Route);
+  const auto baseline = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in);
+  auto scaled = kSky130Cells;
   scaled.pair_area_pct = 100;
-  const auto same      = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), scaled, 0, in);
+  const auto same = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), scaled, 0, in);
   EXPECT_EQ(same.w_area, baseline.w_area);
   EXPECT_EQ(same.width, baseline.width);
   EXPECT_EQ(same.a_estimate_um2, baseline.a_estimate_um2);  // bit-identical, not merely near
@@ -197,7 +195,7 @@ TEST(DominoGeometry, PairAreaPercentKeepsExactSitesAndTheDefaultBytes) {
            {125U, 35.6592, 15}
   }) {
     scaled.pair_area_pct = pct;
-    const auto g         = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), scaled, 0, in);
+    const auto g = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), scaled, 0, in);
     EXPECT_NEAR(g.a_estimate_um2, estimate, 1e-9) << pct;
     EXPECT_EQ(g.w_area, sites * 460) << pct;
     EXPECT_EQ(g.width, sites * 460) << pct;
@@ -209,7 +207,7 @@ TEST(DominoGeometry, PairAreaPercentKeepsExactSitesAndTheDefaultBytes) {
 }
 TEST(DominoGeometry, RoutePolicyFallsBackToTheLefStackWithoutAProfile) {
   std::string source;
-  const auto  route = domino_route_policy(sky130(), &source);
+  const auto route = domino_route_policy(sky130(), &source);
   EXPECT_EQ(source, "lef-stack");
   EXPECT_EQ(route.access.pin, kSky130Route.access.pin);
   EXPECT_EQ(route.access.escape, kSky130Route.access.escape);
@@ -231,16 +229,16 @@ TEST(DominoGeometry, RoutePolicyFallsBackToTheLefStackWithoutAProfile) {
 }
 TEST(DominoGeometry, PinTermWidensWideInputMasters) {
   const auto in = geometry_inputs(sky130(), kInv, kSky130Route);
-  const auto g  = generate_domino_macro(pins("__lhd_domino_wide", 14), pdn(4), kSky130Cells, 0, in);
+  const auto g = generate_domino_macro(pins("__lhd_domino_wide", 14), pdn(4), kSky130Cells, 0, in);
   EXPECT_EQ(g.w_area, 13 * 460);
   EXPECT_EQ(g.w_pin, 17 * 460);
   EXPECT_EQ(g.width, 17 * 460);
   EXPECT_GT(g.a_footprint_um2, g.a_estimate_um2);
 }
 TEST(DominoGeometry, TwoRowCoreAbstractWithEdgeRailsAndTrackStrips) {
-  const auto  in = geometry_inputs(sky130(), kInv, kSky130Route);
-  const auto  g  = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in);
-  const auto& m  = g.macro;
+  const auto in = geometry_inputs(sky130(), kInv, kSky130Route);
+  const auto g = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in);
+  const auto& m = g.macro;
   EXPECT_EQ(m.klass, "CORE");
   EXPECT_EQ(m.site, "unithd");
   EXPECT_TRUE(m.symmetry_x);
@@ -316,18 +314,13 @@ TEST(DominoGeometry, TwoRowCoreAbstractWithEdgeRailsAndTrackStrips) {
   EXPECT_THROW(generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in, {}, 2), std::invalid_argument);
 }
 TEST(DominoGeometry, RegenerationIsByteIdenticalAndRoundTripsThroughTheLefReader) {
-  const auto in       = geometry_inputs(sky130(), kInv, kSky130Route);
+  const auto in = geometry_inputs(sky130(), kInv, kSky130Route);
   const auto generate = [&] {
     std::map<std::string, ph::Macro> macros;
     for (const auto& master : kMasters) {
       for (int variant = 0; variant < 3; ++variant) {
         for (int rail_template = 0; rail_template < 2; ++rail_template) {
-          auto g = generate_domino_macro(pins(master.base, master.rails, variant, rail_template),
-                                         pdn(master.n_pdn),
-                                         kSky130Cells,
-                                         variant,
-                                         in,
-                                         {},
+          auto g = generate_domino_macro(pins(master.base, master.rails, variant, rail_template), pdn(master.n_pdn), kSky130Cells, variant, in, {},
                                          uint32_t(rail_template));
           macros.emplace(g.name, std::move(g.macro));
         }
@@ -356,16 +349,11 @@ TEST(DominoGeometry, RegenerationIsByteIdenticalAndRoundTripsThroughTheLefReader
 }
 TEST(DominoGeometry, SyntheticAccessHoldsForBothParitiesFlipsPhasesAndDrives) {
   const auto tech = synthetic();
-  const auto in   = geometry_inputs(tech, "INVx1", kSyntheticRoute);
+  const auto in = geometry_inputs(tech, "INVx1", kSyntheticRoute);
   for (const auto& master : kMasters) {
     for (int variant = 0; variant < 3; ++variant) {
       for (uint32_t rail_template = 0; rail_template < 2; ++rail_template) {
-        const auto g = generate_domino_macro(pins(master.base, master.rails, variant, int(rail_template)),
-                                             pdn(master.n_pdn),
-                                             kSyntheticCells,
-                                             variant,
-                                             in,
-                                             {},
+        const auto g = generate_domino_macro(pins(master.base, master.rails, variant, int(rail_template)), pdn(master.n_pdn), kSyntheticCells, variant, in, {},
                                              rail_template);
         SCOPED_TRACE(g.name);
         const auto c = check(in, g.macro, g.halves);
@@ -375,7 +363,7 @@ TEST(DominoGeometry, SyntheticAccessHoldsForBothParitiesFlipsPhasesAndDrives) {
         EXPECT_EQ(c.x_phases, 2u);
         ASSERT_EQ(c.cases.size(), 8u);  // start rows 0 and 1 x N, FS, FN, S
         for (const auto& k : c.cases) {
-          const bool even    = k.start_row % 2 == 0;
+          const bool even = k.start_row % 2 == 0;
           const bool flipped = k.orientation == ph::Orientation::FS || k.orientation == ph::Orientation::S;
           EXPECT_EQ(k.compatible, even != flipped) << k.start_row << ph::orientation_name(k.orientation);
           // On alternating N/FS rows t0 (VSS outside) fits the N (even)
@@ -398,41 +386,34 @@ TEST(DominoGeometry, MirroredStartsKeepVerticalAccessOnAnUnevenTrackOffset) {
   // M3 tracks 6 nm off the site grid: neither 0 nor half of gcd(54, 36), so a
   // mirrored (FN, S) placement sees other track phases than N and FS. The
   // strips must cover both.
-  auto tech                     = synthetic();
+  auto tech = synthetic();
   tech.layers.at("M3").offset_x = .006;
   tech.layers.at("M3").offset_y = .006;
-  const auto in                 = geometry_inputs(tech, "INVx1", kSyntheticRoute);
+  const auto in = geometry_inputs(tech, "INVx1", kSyntheticRoute);
   for (uint32_t rail_template = 0; rail_template < 2; ++rail_template) {
-    const auto g = generate_domino_macro(pins("__lhd_domino_ab", 4, 0, int(rail_template)),
-                                         pdn(4),
-                                         kSyntheticCells,
-                                         0,
-                                         in,
-                                         {},
-                                         rail_template);
+    const auto g = generate_domino_macro(pins("__lhd_domino_ab", 4, 0, int(rail_template)), pdn(4), kSyntheticCells, 0, in, {}, rail_template);
     const auto c = check(in, g.macro, g.halves);
     EXPECT_TRUE(c.failures.empty()) << c.failures.front();
     EXPECT_TRUE(c.ok);
     ASSERT_EQ(c.cases.size(), 8u);
     for (const auto& k : c.cases) {
-      EXPECT_EQ(k.ok, k.compatible && (k.start_row % 2 == 0) == (rail_template == 0))
-          << k.start_row << ph::orientation_name(k.orientation);
+      EXPECT_EQ(k.ok, k.compatible && (k.start_row % 2 == 0) == (rail_template == 0)) << k.start_row << ph::orientation_name(k.orientation);
     }
   }
 }
 TEST(DominoGeometry, MissingSymmetryXIsRefused) {
-  const auto tech    = synthetic();
-  const auto in      = geometry_inputs(tech, "INVx1", kSyntheticRoute);
-  auto       g       = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in);
+  const auto tech = synthetic();
+  const auto in = geometry_inputs(tech, "INVx1", kSyntheticRoute);
+  auto g = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in);
   g.macro.symmetry_x = false;
-  const auto c       = check(in, g.macro, g.halves);
+  const auto c = check(in, g.macro, g.halves);
   EXPECT_FALSE(c.ok);
   EXPECT_TRUE(has_failure(c, "macro:", "SYMMETRY X"));
 }
 TEST(DominoGeometry, TooNarrowLayoutIsRefusedNamingThePin) {
   const auto tech = synthetic();
-  const auto in   = geometry_inputs(tech, "INVx1", kSyntheticRoute);
-  const auto fit  = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in);
+  const auto in = geometry_inputs(tech, "INVx1", kSyntheticRoute);
+  const auto fit = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in);
   EXPECT_EQ(fit.width, 13 * 54);
   const auto narrow = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in, 6 * 54);
   EXPECT_EQ(narrow.width, 6 * 54);
@@ -444,13 +425,13 @@ TEST(DominoGeometry, TooNarrowLayoutIsRefusedNamingThePin) {
 }
 TEST(DominoGeometry, AccessFailuresNameThePinRowOrientationAndPhase) {
   const auto tech = synthetic();
-  const auto in   = geometry_inputs(tech, "INVx1", kSyntheticRoute);
-  const auto g    = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in);
+  const auto in = geometry_inputs(tech, "INVx1", kSyntheticRoute);
+  const auto g = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in);
   {
     // Off one x-phase's vertical track in the vertical-access row.
-    auto m                         = g.macro;
+    auto m = g.macro;
     m.pins.at("R1").shapes[1].rect = m.pins.at("R1").shapes[1].rect.translated(.009, 0);
-    const auto c                   = check(in, m, g.halves);
+    const auto c = check(in, m, g.halves);
     EXPECT_TRUE(has_failure(c, "R1:", "no vertical access"));
     EXPECT_TRUE(has_failure(c, "R1: start row 0 N x-phase 1:", "core row 1"));
     EXPECT_FALSE(has_failure(c, "R1: start row 0 N x-phase 0:", ""));
@@ -458,20 +439,19 @@ TEST(DominoGeometry, AccessFailuresNameThePinRowOrientationAndPhase) {
   }
   {
     // Escape metal blocked over the horizontal-access row of CLK.
-    auto        m   = g.macro;
+    auto m = g.macro;
     const auto& clk = m.pins.at("CLK").shapes[0].rect;
     m.obstructions.push_back({
-        "M2",
-        {clk.xl - .05, 0, clk.xh + .05, .27}
+        "M2", {clk.xl - .05, 0, clk.xh + .05, .27}
     });
     const auto c = check(in, m, g.halves);
     EXPECT_TRUE(has_failure(c, "CLK: start row 0 N x-phase 0:", "no horizontal access in core row 0"));
     EXPECT_FALSE(has_failure(c, "CLK: start row 1 FS", ""));  // t0 does not start on FS rows
     EXPECT_FALSE(has_failure(c, "R0:", ""));
     // The t1 template, with the same signal geometry, serves the FS starts.
-    auto t1         = generate_domino_macro(pins("__lhd_domino_ab", 4, 0, 1), pdn(4), kSyntheticCells, 0, in, {}, 1).macro;
+    auto t1 = generate_domino_macro(pins("__lhd_domino_ab", 4, 0, 1), pdn(4), kSyntheticCells, 0, in, {}, 1).macro;
     t1.obstructions = m.obstructions;
-    const auto c1   = check(in, t1, g.halves);
+    const auto c1 = check(in, t1, g.halves);
     EXPECT_TRUE(has_failure(c1, "CLK: start row 1 FS", "no horizontal access in core row 2"));
     EXPECT_FALSE(has_failure(c1, "CLK: start row 0 N", ""));
   }
@@ -480,8 +460,7 @@ TEST(DominoGeometry, AccessFailuresNameThePinRowOrientationAndPhase) {
     auto m = g.macro;
     m.pins.at("VDD").shapes.clear();
     m.pins.at("VDD").shapes.push_back({
-        "M1",
-        {0, .1, .1, .12}
+        "M1", {0, .1, .1, .12}
     });
     const auto c = check(in, m, g.halves);
     EXPECT_TRUE(has_failure(c, "PG: start row 0 N", "no rail on core row edge 1"));
@@ -489,23 +468,23 @@ TEST(DominoGeometry, AccessFailuresNameThePinRowOrientationAndPhase) {
   }
 }
 TEST(DominoGeometry, OwnerConventionSelectsTheTemplateRows) {
-  const auto                tech = synthetic();
+  const auto tech = synthetic();
   ph::Row_access_convention owner;
-  owner.name    = "owner";
-  owner.even    = ph::Row_access::vertical;
-  owner.odd     = ph::Row_access::horizontal;
+  owner.name = "owner";
+  owner.even = ph::Row_access::vertical;
+  owner.odd = ph::Row_access::horizontal;
   const auto in = geometry_inputs(tech, "INVx1", kSyntheticRoute, owner);
-  const auto g  = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in);
+  const auto g = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSyntheticCells, 0, in);
   EXPECT_EQ(g.halves, (std::array{ph::Row_access::vertical, ph::Row_access::horizontal}));
   // Shape 0 (the RC point) moves to the horizontal-access local row 1.
   EXPECT_GE(g.macro.pins.at("R0").shapes[0].rect.yl, .27);
   EXPECT_TRUE(check(in, g.macro, g.halves).ok);
 }
 TEST(DominoGeometry, Sky130MconEnclosuresAreCheckedAndUnknownCutRulesRemainUnverified) {
-  auto       tech = sky130();
-  const auto in   = geometry_inputs(tech, kInv, kSky130Route);
-  const auto g    = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in);
-  const auto c    = check(in, g.macro, g.halves);
+  auto tech = sky130();
+  const auto in = geometry_inputs(tech, kInv, kSky130Route);
+  const auto g = generate_domino_macro(pins("__lhd_domino_ab", 4), pdn(4), kSky130Cells, 0, in);
+  const auto c = check(in, g.macro, g.halves);
   EXPECT_TRUE(c.ok);
   EXPECT_TRUE(c.unsupported.empty());
   EXPECT_EQ(c.x_phases, 1u);
@@ -519,7 +498,7 @@ TEST(DominoGeometry, Sky130MconEnclosuresAreCheckedAndUnknownCutRulesRemainUnver
 }
 TEST(DominoGeometry, InvalidInputsThrow) {
   const auto tech = synthetic();
-  const auto in   = geometry_inputs(tech, "INVx1", kSyntheticRoute);
+  const auto in = geometry_inputs(tech, "INVx1", kSyntheticRoute);
   EXPECT_THROW(generate_domino_macro(pins("m", 2), pdn(2), cells("INVx1", {"DFFx9"}), 0, in), std::invalid_argument);
   EXPECT_THROW(generate_domino_macro(pins("m", 2), pdn(0), cells("INVx1", {"DFFx1"}, 0), 0, in), std::invalid_argument);
   EXPECT_THROW(generate_domino_macro(pins("m", 0), pdn(2), kSyntheticCells, 0, in), std::invalid_argument);
@@ -527,13 +506,13 @@ TEST(DominoGeometry, InvalidInputsThrow) {
   EXPECT_THROW(generate_domino_macro(pins("m", 2), pdn(2), cells("INVx2", {"DFFx1"}), 0, in), std::invalid_argument);
   // The footprint is resolved once: a missing or non-CORE inverter is refused there.
   EXPECT_THROW(geometry_inputs(tech, "DFFx9", kSyntheticRoute), std::invalid_argument);
-  auto block                     = tech;
+  auto block = tech;
   block.macros.at("INVx1").klass = "BLOCK";
   EXPECT_THROW(geometry_inputs(block, "INVx1", kSyntheticRoute), std::invalid_argument);
-  auto bad           = in;
+  auto bad = in;
   bad.vertical_layer = "M9";
   EXPECT_THROW(generate_domino_macro(pins("m", 2), pdn(2), kSyntheticCells, 0, bad), std::invalid_argument);
-  auto clash     = pins("m", 2);
+  auto clash = pins("m", 2);
   clash.rails[1] = "VDD";
   EXPECT_THROW(generate_domino_macro(clash, pdn(2), kSyntheticCells, 0, in), std::invalid_argument);
 }

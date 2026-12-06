@@ -18,14 +18,14 @@ namespace {
 namespace gu = livehd::graph_util;
 
 struct Instance {
-  hhds::Graph*     parent;
+  hhds::Graph* parent;
   hhds::Node_class node;
 };
 
 struct Body {
   std::shared_ptr<hhds::Graph> graph;
-  std::vector<Instance>        instances;
-  bool                         plain_call = false;  // also an ordinary Sub somewhere: every input may vary there
+  std::vector<Instance> instances;
+  bool plain_call = false;  // also an ordinary Sub somewhere: every input may vary there
 };
 
 // A computation the body may lose: a single-output combinational cell with no
@@ -41,8 +41,7 @@ bool hoistable_op(const hhds::Node_class& n) {
 // replace it. A cone made only of these gains nothing from moving, while the
 // new port it would need costs every instance a bound, change-tested value.
 bool wiring_op(Ntype_op op) {
-  return op == Ntype_op::Get_mask || op == Ntype_op::Set_mask || op == Ntype_op::Sext || op == Ntype_op::Concat
-         || op == Ntype_op::SHL || op == Ntype_op::SRA;
+  return op == Ntype_op::Get_mask || op == Ntype_op::Set_mask || op == Ntype_op::Sext || op == Ntype_op::Concat || op == Ntype_op::SHL || op == Ntype_op::SRA;
 }
 
 class Hoister {
@@ -70,22 +69,21 @@ private:
   // `root`'s value reaches, through the body's combinational cells, a memory address sink.
   bool reaches_memory_address(const hhds::Node_class& root);
   absl::flat_hash_set<hhds::Class_index> addr_cone_;  // reaches_memory_address: built once per body
-  bool                                   addr_cone_built_ = false;
+  bool addr_cone_built_ = false;
 
   // The cone of `pin` rebuilt in an instance's parent, fed from what the parent
   // drives into the instance's invariant inputs. `memo` is per instance and
   // shared by every hoisted value of this body, so a node two cones share is
   // cloned once.
-  hhds::Pin_class clone(const hhds::Pin_class& pin, const Instance& inst,
-                        absl::flat_hash_map<hhds::Node_class, hhds::Node_class>& memo);
+  hhds::Pin_class clone(const hhds::Pin_class& pin, const Instance& inst, absl::flat_hash_map<hhds::Node_class, hhds::Node_class>& memo);
 
-  Body&             body_;
+  Body& body_;
   Loop_hoist_stats& stats_;
-  bool              debug_;
+  bool debug_;
 
-  absl::flat_hash_set<uint32_t>                  variant_ports_;
+  absl::flat_hash_set<uint32_t> variant_ports_;
   absl::flat_hash_map<hhds::Node_class, int8_t> invariant_memo_;  // -1 in progress (a cycle is not invariant)
-  absl::flat_hash_set<hhds::Node_class>         wiring_only_;     // cone_computes: cones already found pure wiring
+  absl::flat_hash_set<hhds::Node_class> wiring_only_;             // cone_computes: cones already found pure wiring
 };
 
 void Hoister::collect_variant_ports() {
@@ -117,7 +115,7 @@ bool Hoister::invariant(const hhds::Node_class& n) {
   }
   invariant_memo_[n] = -1;
   bool result = hoistable_op(n);
-  bool reads  = false;  // a cell with no input at all is a constant cprop owns, not a hoist
+  bool reads = false;  // a cell with no input at all is a constant cprop owns, not a hoist
   if (result) {
     for (auto spin : n.inp_sorted_pins()) {
       for (auto drv : spin.get_driver_pins()) {
@@ -140,14 +138,14 @@ bool Hoister::invariant(const hhds::Node_class& n) {
       }
     }
   }
-  result            = result && reads;
+  result = result && reads;
   invariant_memo_[n] = result ? 1 : 0;
   return result;
 }
 
 bool Hoister::cone_inputs_bound(const hhds::Node_class& root, absl::flat_hash_set<uint32_t>& ports) {
   absl::flat_hash_set<hhds::Node_class> seen;
-  std::vector<hhds::Node_class>         work{root};
+  std::vector<hhds::Node_class> work{root};
   while (!work.empty()) {
     auto n = work.back();
     work.pop_back();
@@ -188,7 +186,7 @@ bool Hoister::cone_inputs_bound(const hhds::Node_class& root, absl::flat_hash_se
 
 bool Hoister::cone_computes(const hhds::Node_class& root) {
   absl::flat_hash_set<hhds::Node_class> seen;
-  std::vector<hhds::Node_class>         work{root};
+  std::vector<hhds::Node_class> work{root};
   while (!work.empty()) {
     auto n = work.back();
     work.pop_back();
@@ -211,8 +209,7 @@ bool Hoister::cone_computes(const hhds::Node_class& root) {
   return false;
 }
 
-hhds::Pin_class Hoister::clone(const hhds::Pin_class& pin, const Instance& inst,
-                               absl::flat_hash_map<hhds::Node_class, hhds::Node_class>& memo) {
+hhds::Pin_class Hoister::clone(const hhds::Pin_class& pin, const Instance& inst, absl::flat_hash_map<hhds::Node_class, hhds::Node_class>& memo) {
   if (pin.is_const()) {
     return gu::create_const(*inst.parent, gu::const_of(pin));
   }
@@ -245,7 +242,7 @@ bool Hoister::reaches_memory_address(const hhds::Node_class& root) {
     // Each candidate then asks a set (a forward walk per candidate was O(candidates x body)).
     addr_cone_built_ = true;
     std::vector<hhds::Node_class> work;
-    const auto                    enqueue = [&](const hhds::Pin_class& driver) {
+    const auto enqueue = [&](const hhds::Pin_class& driver) {
       if (driver.is_invalid() || driver.is_const() || gu::is_graph_input_pin(driver)) {
         return;
       }
@@ -317,7 +314,7 @@ bool Hoister::run() {
   }
 
   absl::flat_hash_set<std::string> names;
-  hhds::Port_id                    next_pid = 0;
+  hhds::Port_id next_pid = 0;
   for (const auto& d : io->get_input_pin_decls()) {
     names.insert(d.name);
     next_pid = std::max<hhds::Port_id>(next_pid, d.port_id + 1);
@@ -350,9 +347,9 @@ bool Hoister::run() {
       }
     }
     names.insert(name);
-    const auto pid   = next_pid++;
-    auto       fdrv  = f.create_driver_pin(0);
-    const auto bits  = gu::bits_of(fdrv);
+    const auto pid = next_pid++;
+    auto fdrv = f.create_driver_pin(0);
+    const auto bits = gu::bits_of(fdrv);
     const bool unsign = gu::is_unsign(fdrv);
     io->add_input(name, pid);
     if (bits > 0) {
@@ -373,8 +370,8 @@ bool Hoister::run() {
     }
 
     for (size_t i = 0; i < body_.instances.size(); ++i) {
-      const auto& inst  = body_.instances[i];
-      auto        value = clone(fdrv, inst, memos[i]);
+      const auto& inst = body_.instances[i];
+      auto value = clone(fdrv, inst, memos[i]);
       inst.node.create_sink_pin(pid).connect_driver(value);
     }
     // Snapshot: the fan-out view is live and every step below rewires through it.
@@ -391,8 +388,8 @@ bool Hoister::run() {
     }
     ++hoisted;
     if (debug_) {
-      std::println(stderr, "loop_hoist: {}: {} <- {} ({} input(s), {} instance(s))", body_.graph->get_name(), name,
-                   Ntype::get_name(gu::type_op_of(f)), ports.size(), body_.instances.size());
+      std::println(stderr, "loop_hoist: {}: {} <- {} ({} input(s), {} instance(s))", body_.graph->get_name(), name, Ntype::get_name(gu::type_op_of(f)),
+                   ports.size(), body_.instances.size());
     }
   }
   if (hoisted == 0) {
@@ -428,7 +425,7 @@ bool Hoister::run() {
 
 Loop_hoist_stats hoist_loop_invariants(const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
   Loop_hoist_stats stats;
-  const bool       debug = livehd::debug::env<"LHD_LOOP_HOIST_DEBUG">() != nullptr;
+  const bool debug = livehd::debug::env<"LHD_LOOP_HOIST_DEBUG">() != nullptr;
   // A body's new port must be driven by EVERY parent, and the body itself
   // must be in scope (a graph outside it -- a compile-cache restored FINAL
   // body, an unloaded unit -- is never rewritten). With the whole library in
@@ -444,7 +441,7 @@ Loop_hoist_stats hoist_loop_invariants(const std::vector<std::shared_ptr<hhds::G
   absl::flat_hash_set<const hhds::Graph*> blocked;
   {
     absl::flat_hash_map<hhds::GraphLibrary*, size_t> seen;
-    bool                                             any_loop = false;
+    bool any_loop = false;
     for (const auto& g : graphs) {
       if (!g) {
         continue;
@@ -494,7 +491,7 @@ Loop_hoist_stats hoist_loop_invariants(const std::vector<std::shared_ptr<hhds::G
     // Discovery order, not hash order: which body moves first decides whether
     // a parent body sees its child's clones this round or the next, and so the
     // `__hoist<k>` numbering -- it must not depend on pointer values (ASLR).
-    std::vector<Body>                         bodies;
+    std::vector<Body> bodies;
     absl::flat_hash_map<hhds::Graph*, size_t> body_ix;
     for (const auto& g : graphs) {
       if (!g) {

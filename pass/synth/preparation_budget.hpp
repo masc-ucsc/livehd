@@ -14,10 +14,10 @@ namespace livehd::synth {
 // so callers can force a process/time sample. This does not predict bytes or
 // interrupt an individual HHDS copy or occurrence-materialization operation.
 struct Preparation_budget {
-  uint64_t                                        max_source_nodes = std::numeric_limits<uint64_t>::max();
-  uint64_t                                        source_nodes     = 0;
+  uint64_t max_source_nodes = std::numeric_limits<uint64_t>::max();
+  uint64_t source_nodes = 0;
   std::function<bool(std::string_view, uint64_t)> admission;
-  bool                                            refused = false;
+  bool refused = false;
 
   bool check(std::string_view stage, uint64_t work = 1) {
     if (refused) {
@@ -40,8 +40,6 @@ struct Preparation_budget {
   }
 };
 
-inline bool admit_preparation(Preparation_budget* budget, std::string_view stage, uint64_t work = 1) {
-  return !budget || budget->check(stage, work);
-}
+inline bool admit_preparation(Preparation_budget* budget, std::string_view stage, uint64_t work = 1) { return !budget || budget->check(stage, work); }
 
 }  // namespace livehd::synth

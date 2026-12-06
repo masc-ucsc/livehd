@@ -29,7 +29,7 @@ using livehd::graph_util::set_bits;
 namespace {
 
 struct Chain {
-  std::shared_ptr<hhds::Graph>  g;
+  std::shared_ptr<hhds::Graph> g;
   std::vector<hhds::Node_class> nodes;
 };
 
@@ -37,7 +37,7 @@ struct Chain {
 // exactly `bits` GE, so a test can state its expectations in round numbers.
 Chain make_chain(const char* dir, const char* name, int n, int bits) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io(name);
+  auto gio = lib.create_io(name);
   gio->add_input("a", 0);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -46,7 +46,7 @@ Chain make_chain(const char* dir, const char* name, int n, int bits) {
   set_bits(in, bits);
 
   Chain c;
-  c.g       = g;
+  c.g = g;
   auto prev = in;
   for (int i = 0; i < n; ++i) {
     auto node = create_typed_node(*g, Ntype_op::And);
@@ -64,7 +64,7 @@ Chain make_chain(const char* dir, const char* name, int n, int bits) {
 // Every node its own region: the singleton shape the merge half exists for.
 Node2Id all_singletons(const Chain& c) {
   Node2Id m;
-  int     id = 1;
+  int id = 1;
   for (const auto& n : c.nodes) {
     m[n] = id++;
   }
@@ -98,7 +98,7 @@ TEST(ColorSize, DisabledWindowOnlySplitsComponents) {
   auto m = all_singletons(c);
 
   Size_window_stats st;
-  auto              out = apply_size_window(c.g.get(), m, 0, 0, &st);
+  auto out = apply_size_window(c.g.get(), m, 0, 0, &st);
 
   EXPECT_EQ(out.size(), c.nodes.size()) << "every node keeps a region";
   EXPECT_EQ(st.merges, 0u);
@@ -113,7 +113,7 @@ TEST(ColorSize, MergesSingletonsUpToMin) {
   auto m = all_singletons(c);
 
   Size_window_stats st;
-  auto              out = apply_size_window(c.g.get(), m, 40, 0, &st);
+  auto out = apply_size_window(c.g.get(), m, 40, 0, &st);
 
   const auto ge = region_ge(out);
   EXPECT_GT(st.merges, 0u);
@@ -131,7 +131,7 @@ TEST(ColorSize, SplitsMonsterUnderMax) {
   auto m = one_region(c);
 
   Size_window_stats st;
-  auto              out = apply_size_window(c.g.get(), m, 0, 100, &st);
+  auto out = apply_size_window(c.g.get(), m, 0, 100, &st);
 
   const auto ge = region_ge(out);
   EXPECT_EQ(st.splits, 1u);
@@ -149,7 +149,7 @@ TEST(ColorSize, BothEndsSatisfiedTogether) {
   auto m = all_singletons(c);
 
   Size_window_stats st;
-  auto              out = apply_size_window(c.g.get(), m, 50, 120, &st);
+  auto out = apply_size_window(c.g.get(), m, 50, 120, &st);
 
   const auto ge = region_ge(out);
   ASSERT_FALSE(ge.empty());
@@ -169,7 +169,7 @@ TEST(ColorSize, MergeNeverBreachesMax) {
   auto m = all_singletons(c);
 
   Size_window_stats st;
-  auto              out = apply_size_window(c.g.get(), m, 30, 40, &st);
+  auto out = apply_size_window(c.g.get(), m, 30, 40, &st);
 
   for (const auto& [id, w] : region_ge(out)) {
     EXPECT_LE(w, 40u) << "region " << id << " was merged past max";
@@ -230,7 +230,7 @@ TEST(ColorSize, DefBoundRegionIsReportedNotHidden) {
   auto m = all_singletons(c);
 
   Size_window_stats st;
-  auto              out = apply_size_window(c.g.get(), m, 1000, 200000, &st);
+  auto out = apply_size_window(c.g.get(), m, 1000, 200000, &st);
 
   EXPECT_EQ(region_ge(out).size(), 1u) << "the whole def merges into one region";
   EXPECT_EQ(st.left_under, 1u) << "and that region is still under min -- say so";
@@ -240,7 +240,7 @@ TEST(ColorSize, DefBoundRegionIsReportedNotHidden) {
 // counted, not dropped and not looped on forever.
 TEST(ColorSize, IndivisibleOversizeNodeIsCountedNotDropped) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cs_huge");
-  auto  gio = lib.create_io("huge");
+  auto gio = lib.create_io("huge");
   gio->add_input("a", 0);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -259,7 +259,7 @@ TEST(ColorSize, IndivisibleOversizeNodeIsCountedNotDropped) {
   ASSERT_EQ(ge_weight(mult), 4096u);
 
   Size_window_stats st;
-  auto              out = apply_size_window(g.get(), m, 0, 100, &st);
+  auto out = apply_size_window(g.get(), m, 0, 100, &st);
 
   EXPECT_EQ(out.size(), 1u) << "the node survives";
   EXPECT_EQ(st.left_over, 1u) << "an unsplittable region must be reported";
@@ -272,14 +272,14 @@ TEST(ColorSize, IndivisibleOversizeNodeIsCountedNotDropped) {
 // shifter it was trying to bound (ROB c819 took over ten minutes that way).
 TEST(ColorSize, WideSraUsesNarrowSliceDemand) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cs_sra_demand");
-  auto  gio = lib.create_io("sra_demand");
+  auto gio = lib.create_io("sra_demand");
   gio->add_input("a", 0);
   gio->add_input("amount", 1);
   gio->add_output("y", 2);
   gio->add_output("full", 3);
   auto g = gio->create_graph();
 
-  auto a      = g->get_input_pin("a");
+  auto a = g->get_input_pin("a");
   auto amount = g->get_input_pin("amount");
   set_bits(a, 1024);
   set_bits(amount, 10);
@@ -304,7 +304,7 @@ TEST(ColorSize, WideSraUsesNarrowSliceDemand) {
   // a color at its ceiling and hand ABC an order of magnitude more gates.
   EXPECT_EQ(synthesis_ge_weight(sra), 50064u);
   Node2Id m;
-  m[sra]   = 1;
+  m[sra] = 1;
   m[slice] = 1;
   Size_window_stats st;
   (void)apply_size_window(g.get(), m, 0, 55000, &st);
@@ -317,7 +317,7 @@ TEST(ColorSize, WideSraUsesNarrowSliceDemand) {
   // pass.abc would lose the in-region precondition for the demand slice and
   // build the FULL 10240-mux barrel instead of 8344.
   Size_window_stats sd;
-  const auto        dflt = apply_size_window(g.get(), m, 500, 5000, &sd);
+  const auto dflt = apply_size_window(g.get(), m, 500, 5000, &sd);
   EXPECT_EQ(dflt.at(sra), dflt.at(slice)) << "the shift and its constant slice must stay in one region under the default window";
   EXPECT_EQ(sd.left_over, 1u) << "one node heavier than max is honestly reported, not chopped around";
 
@@ -329,11 +329,11 @@ TEST(ColorSize, WideSraUsesNarrowSliceDemand) {
 // A complemented shift mask must stay together until its finite slice.
 TEST(ColorSize, WideShlAndNotKeepTheirNarrowMask) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cs_shl_mask");
-  auto  io  = lib.create_io("shl_mask");
+  auto io = lib.create_io("shl_mask");
   io->add_input("amount", 0);
   io->add_output("y", 1);
   io->add_output("full", 2);
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto amount = g->get_input_pin("amount");
   livehd::graph_util::set_ubits(amount, 16);
   auto shift = create_typed_node(*g, Ntype_op::SHL);
@@ -360,7 +360,7 @@ TEST(ColorSize, WideShlAndNotKeepTheirNarrowMask) {
       { slice, 1}
   };
   Size_window_stats stats;
-  const auto        grouped = apply_size_window(g.get(), m, 1000, 25000, &stats);
+  const auto grouped = apply_size_window(g.get(), m, 1000, 25000, &stats);
   EXPECT_EQ(grouped.at(shift), grouped.at(slice));
   EXPECT_EQ(grouped.at(invert), grouped.at(slice));
   EXPECT_EQ(stats.splits, 0u);
@@ -377,16 +377,16 @@ TEST(ColorSize, WideShlAndNotKeepTheirNarrowMask) {
 // deliberately multi-component bin once their sum clears the floor.
 TEST(ColorSize, PacksIsolatedLeftoversIntoBins) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cs_pack");
-  auto  gio = lib.create_io("pack");
+  auto gio = lib.create_io("pack");
   gio->add_input("a", 0);
   gio->add_output("y1", 1);
   gio->add_output("y2", 2);
-  auto g  = gio->create_graph();
+  auto g = gio->create_graph();
   auto in = g->get_input_pin("a");
   set_bits(in, 8);
 
   Node2Id m;
-  int     id = 1;
+  int id = 1;
   for (const char* out_name : {"y1", "y2"}) {  // two disconnected 3-node clouds, 24 GE each
     auto prev = in;
     for (int i = 0; i < 3; ++i) {
@@ -396,14 +396,14 @@ TEST(ColorSize, PacksIsolatedLeftoversIntoBins) {
       auto d = node.create_driver_pin(0);
       set_bits(d, 8);
       m[node] = id;
-      prev    = d;
+      prev = d;
     }
     prev.connect_sink(g->get_output_pin(out_name));
     ++id;
   }
 
   Size_window_stats st;
-  auto              out = apply_size_window(g.get(), m, 40, 0, &st);
+  auto out = apply_size_window(g.get(), m, 40, 0, &st);
 
   EXPECT_EQ(st.merges, 0u) << "no adjacency: merge_small must not have been able to act";
   EXPECT_EQ(st.packed, 1u) << "the two 24-GE clouds pack into one 48-GE bin";
@@ -418,7 +418,7 @@ TEST(ColorSize, DefBoundLeftoverStaysReported) {
   auto m = all_singletons(c);
 
   Size_window_stats st;
-  auto              out = apply_size_window(c.g.get(), m, 100, 0, &st);
+  auto out = apply_size_window(c.g.get(), m, 100, 0, &st);
 
   EXPECT_EQ(region_ge(out).size(), 1u) << "the chain still fuses into one region";
   EXPECT_EQ(st.left_under, 1u) << "the def's whole body is under min: report it";
@@ -429,7 +429,7 @@ TEST(ColorSize, DefBoundLeftoverStaysReported) {
 // instance look like an oversize region.
 TEST(ColorSize, SubWeighsMappableNotPortBits) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cs_subw");
-  auto  cio = lib.create_io("subw_child");
+  auto cio = lib.create_io("subw_child");
   cio->add_input("x", 0);
   cio->add_output("o", 1);
   cio->set_bits("x", 100);
@@ -456,7 +456,7 @@ TEST(ColorSize, SubWeighsMappableNotPortBits) {
   m[sub] = 1;
 
   Size_window_stats st;
-  auto              out = apply_size_window(pg.get(), m, 0, 50, &st);
+  auto out = apply_size_window(pg.get(), m, 0, 50, &st);
 
   EXPECT_EQ(region_ge(out).size(), 1u);
   EXPECT_EQ(st.splits, 0u) << "1 mappable GE is nowhere near the 50-GE ceiling";

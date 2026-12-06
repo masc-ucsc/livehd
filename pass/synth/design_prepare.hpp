@@ -20,15 +20,15 @@ namespace livehd::synth {
 // the caller's order (including null entries); resolve_graphs starts with those
 // roots so implicit top selection never depends on library hash order.
 struct Prepared_design {
-  hhds::GraphLibrary                        library;
+  hhds::GraphLibrary library;
   std::vector<std::shared_ptr<hhds::Graph>> roots;
   std::vector<std::shared_ptr<hhds::Graph>> definitions;
   std::vector<std::shared_ptr<hhds::Graph>> resolve_graphs;
-  Loop_preparation                          loops;
-  Reassoc_stats                             reassoc;  // what `reassociate_loops` merged
-  Register_merge_stats                      merged;   // what `merge_registers` merged
-  State_sweep_stats                         sweep;    // what `state_sweep` removed
-  clock_gate::Clock_gate_stats              gating;   // what `clock_gate` collapsed and inferred
+  Loop_preparation loops;
+  Reassoc_stats reassoc;                // what `reassociate_loops` merged
+  Register_merge_stats merged;          // what `merge_registers` merged
+  State_sweep_stats sweep;              // what `state_sweep` removed
+  clock_gate::Clock_gate_stats gating;  // what `clock_gate` collapsed and inferred
 };
 
 // What prepare_design reassociates among the cells a loop expansion minted.
@@ -57,21 +57,20 @@ enum class Loop_reassoc {
 // (synth.state_sweep, on under `lhd synth`) deletes the registers and cells nothing observes and
 // narrows registers to their highest observed bit (state_sweep.hpp).
 struct State_options {
-  bool             state_sweep     = false;
-  bool             merge_registers = false;
+  bool state_sweep = false;
+  bool merge_registers = false;
   // synth.flat_sweep: flatten the private copy of `top` (the compiled graphs stay hierarchical and incremental) and fold the
   // registers that are constant, jointly across the instance boundaries (pass/sweep sweep_state), before they are mapped.
-  bool             flat_sweep          = false;
+  bool flat_sweep = false;
   // synth.clock_gate: collapse the existing Clock_cells and gate registers that share enable conjuncts (clock_gate.hpp). The
   // minimum bits a gate must cover and the chain depth are synth.clock_gate_min_bits / synth.clock_gate_depth.
-  bool             clock_gate          = false;
-  uint32_t         clock_gate_min_bits = 16;
-  uint32_t         clock_gate_depth    = 1;
+  bool clock_gate = false;
+  uint32_t clock_gate_min_bits = 16;
+  uint32_t clock_gate_depth = 1;
   std::string_view top;  // the definition whose outputs the sweep must keep in full
 };
-std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry,
-                                                std::string_view from_pass, Preparation_budget* budget = nullptr,
-                                                bool specialize = true, Loop_reassoc reassociate_loops = Loop_reassoc::none,
-                                                const State_options& state = {});
+std::unique_ptr<Prepared_design> prepare_design(std::span<const std::shared_ptr<hhds::Graph>> sources, bool unroll_carry, std::string_view from_pass,
+                                                Preparation_budget* budget = nullptr, bool specialize = true,
+                                                Loop_reassoc reassociate_loops = Loop_reassoc::none, const State_options& state = {});
 
 }  // namespace livehd::synth

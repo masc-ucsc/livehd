@@ -47,29 +47,19 @@ double lefiLayerDensity_oneEntry(const ::lefiLayerDensity* obj) { return ((LefDe
 
 int lefiLayerDensity_numFrequency(const ::lefiLayerDensity* obj) { return ((LefDefParser::lefiLayerDensity*)obj)->numFrequency(); }
 
-double lefiLayerDensity_frequency(const ::lefiLayerDensity* obj, int index) {
-  return ((LefDefParser::lefiLayerDensity*)obj)->frequency(index);
-}
+double lefiLayerDensity_frequency(const ::lefiLayerDensity* obj, int index) { return ((LefDefParser::lefiLayerDensity*)obj)->frequency(index); }
 
 int lefiLayerDensity_numWidths(const ::lefiLayerDensity* obj) { return ((LefDefParser::lefiLayerDensity*)obj)->numWidths(); }
 
-double lefiLayerDensity_width(const ::lefiLayerDensity* obj, int index) {
-  return ((LefDefParser::lefiLayerDensity*)obj)->width(index);
-}
+double lefiLayerDensity_width(const ::lefiLayerDensity* obj, int index) { return ((LefDefParser::lefiLayerDensity*)obj)->width(index); }
 
-int lefiLayerDensity_numTableEntries(const ::lefiLayerDensity* obj) {
-  return ((LefDefParser::lefiLayerDensity*)obj)->numTableEntries();
-}
+int lefiLayerDensity_numTableEntries(const ::lefiLayerDensity* obj) { return ((LefDefParser::lefiLayerDensity*)obj)->numTableEntries(); }
 
-double lefiLayerDensity_tableEntry(const ::lefiLayerDensity* obj, int index) {
-  return ((LefDefParser::lefiLayerDensity*)obj)->tableEntry(index);
-}
+double lefiLayerDensity_tableEntry(const ::lefiLayerDensity* obj, int index) { return ((LefDefParser::lefiLayerDensity*)obj)->tableEntry(index); }
 
 int lefiLayerDensity_numCutareas(const ::lefiLayerDensity* obj) { return ((LefDefParser::lefiLayerDensity*)obj)->numCutareas(); }
 
-double lefiLayerDensity_cutArea(const ::lefiLayerDensity* obj, int index) {
-  return ((LefDefParser::lefiLayerDensity*)obj)->cutArea(index);
-}
+double lefiLayerDensity_cutArea(const ::lefiLayerDensity* obj, int index) { return ((LefDefParser::lefiLayerDensity*)obj)->cutArea(index); }
 
 int lefiParallel_numLength(const ::lefiParallel* obj) { return ((LefDefParser::lefiParallel*)obj)->numLength(); }
 
@@ -87,9 +77,7 @@ int lefiInfluence_numInfluenceEntry(const ::lefiInfluence* obj) { return ((LefDe
 
 double lefiInfluence_width(const ::lefiInfluence* obj, int index) { return ((LefDefParser::lefiInfluence*)obj)->width(index); }
 
-double lefiInfluence_distance(const ::lefiInfluence* obj, int index) {
-  return ((LefDefParser::lefiInfluence*)obj)->distance(index);
-}
+double lefiInfluence_distance(const ::lefiInfluence* obj, int index) { return ((LefDefParser::lefiInfluence*)obj)->distance(index); }
 
 double lefiInfluence_spacing(const ::lefiInfluence* obj, int index) { return ((LefDefParser::lefiInfluence*)obj)->spacing(index); }
 
@@ -97,17 +85,11 @@ int lefiTwoWidths_numWidth(const ::lefiTwoWidths* obj) { return ((LefDefParser::
 
 double lefiTwoWidths_width(const ::lefiTwoWidths* obj, int iWidth) { return ((LefDefParser::lefiTwoWidths*)obj)->width(iWidth); }
 
-int lefiTwoWidths_hasWidthPRL(const ::lefiTwoWidths* obj, int iWidth) {
-  return ((LefDefParser::lefiTwoWidths*)obj)->hasWidthPRL(iWidth);
-}
+int lefiTwoWidths_hasWidthPRL(const ::lefiTwoWidths* obj, int iWidth) { return ((LefDefParser::lefiTwoWidths*)obj)->hasWidthPRL(iWidth); }
 
-double lefiTwoWidths_widthPRL(const ::lefiTwoWidths* obj, int iWidth) {
-  return ((LefDefParser::lefiTwoWidths*)obj)->widthPRL(iWidth);
-}
+double lefiTwoWidths_widthPRL(const ::lefiTwoWidths* obj, int iWidth) { return ((LefDefParser::lefiTwoWidths*)obj)->widthPRL(iWidth); }
 
-int lefiTwoWidths_numWidthSpacing(const ::lefiTwoWidths* obj, int iWidth) {
-  return ((LefDefParser::lefiTwoWidths*)obj)->numWidthSpacing(iWidth);
-}
+int lefiTwoWidths_numWidthSpacing(const ::lefiTwoWidths* obj, int iWidth) { return ((LefDefParser::lefiTwoWidths*)obj)->numWidthSpacing(iWidth); }
 
 double lefiTwoWidths_widthSpacing(const ::lefiTwoWidths* obj, int iWidth, int iWidthSpacing) {
   return ((LefDefParser::lefiTwoWidths*)obj)->widthSpacing(iWidth, iWidthSpacing);
@@ -131,49 +113,29 @@ const ::lefiTwoWidths* lefiSpacingTable_twoWidths(const ::lefiSpacingTable* obj)
 
 int lefiOrthogonal_numOrthogonal(const ::lefiOrthogonal* obj) { return ((LefDefParser::lefiOrthogonal*)obj)->numOrthogonal(); }
 
-double lefiOrthogonal_cutWithin(const ::lefiOrthogonal* obj, int index) {
-  return ((LefDefParser::lefiOrthogonal*)obj)->cutWithin(index);
-}
+double lefiOrthogonal_cutWithin(const ::lefiOrthogonal* obj, int index) { return ((LefDefParser::lefiOrthogonal*)obj)->cutWithin(index); }
 
-double lefiOrthogonal_orthoSpacing(const ::lefiOrthogonal* obj, int index) {
-  return ((LefDefParser::lefiOrthogonal*)obj)->orthoSpacing(index);
-}
+double lefiOrthogonal_orthoSpacing(const ::lefiOrthogonal* obj, int index) { return ((LefDefParser::lefiOrthogonal*)obj)->orthoSpacing(index); }
 
-int lefiAntennaModel_hasAntennaAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaRatio();
-}
+int lefiAntennaModel_hasAntennaAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaRatio(); }
 
-int lefiAntennaModel_hasAntennaDiffAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaDiffAreaRatio();
-}
+int lefiAntennaModel_hasAntennaDiffAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaDiffAreaRatio(); }
 
-int lefiAntennaModel_hasAntennaDiffAreaRatioPWL(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaDiffAreaRatioPWL();
-}
+int lefiAntennaModel_hasAntennaDiffAreaRatioPWL(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaDiffAreaRatioPWL(); }
 
-int lefiAntennaModel_hasAntennaCumAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumAreaRatio();
-}
+int lefiAntennaModel_hasAntennaCumAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumAreaRatio(); }
 
-int lefiAntennaModel_hasAntennaCumDiffAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumDiffAreaRatio();
-}
+int lefiAntennaModel_hasAntennaCumDiffAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumDiffAreaRatio(); }
 
 int lefiAntennaModel_hasAntennaCumDiffAreaRatioPWL(const ::lefiAntennaModel* obj) {
   return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumDiffAreaRatioPWL();
 }
 
-int lefiAntennaModel_hasAntennaAreaFactor(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaFactor();
-}
+int lefiAntennaModel_hasAntennaAreaFactor(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaFactor(); }
 
-int lefiAntennaModel_hasAntennaAreaFactorDUO(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaFactorDUO();
-}
+int lefiAntennaModel_hasAntennaAreaFactorDUO(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaFactorDUO(); }
 
-int lefiAntennaModel_hasAntennaSideAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaSideAreaRatio();
-}
+int lefiAntennaModel_hasAntennaSideAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaSideAreaRatio(); }
 
 int lefiAntennaModel_hasAntennaDiffSideAreaRatio(const ::lefiAntennaModel* obj) {
   return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaDiffSideAreaRatio();
@@ -183,9 +145,7 @@ int lefiAntennaModel_hasAntennaDiffSideAreaRatioPWL(const ::lefiAntennaModel* ob
   return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaDiffSideAreaRatioPWL();
 }
 
-int lefiAntennaModel_hasAntennaCumSideAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumSideAreaRatio();
-}
+int lefiAntennaModel_hasAntennaCumSideAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumSideAreaRatio(); }
 
 int lefiAntennaModel_hasAntennaCumDiffSideAreaRatio(const ::lefiAntennaModel* obj) {
   return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumDiffSideAreaRatio();
@@ -195,9 +155,7 @@ int lefiAntennaModel_hasAntennaCumDiffSideAreaRatioPWL(const ::lefiAntennaModel*
   return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumDiffSideAreaRatioPWL();
 }
 
-int lefiAntennaModel_hasAntennaSideAreaFactor(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaSideAreaFactor();
-}
+int lefiAntennaModel_hasAntennaSideAreaFactor(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaSideAreaFactor(); }
 
 int lefiAntennaModel_hasAntennaSideAreaFactorDUO(const ::lefiAntennaModel* obj) {
   return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaSideAreaFactorDUO();
@@ -207,65 +165,43 @@ int lefiAntennaModel_hasAntennaCumRoutingPlusCut(const ::lefiAntennaModel* obj) 
   return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaCumRoutingPlusCut();
 }
 
-int lefiAntennaModel_hasAntennaGatePlusDiff(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaGatePlusDiff();
-}
+int lefiAntennaModel_hasAntennaGatePlusDiff(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaGatePlusDiff(); }
 
-int lefiAntennaModel_hasAntennaAreaMinusDiff(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaMinusDiff();
-}
+int lefiAntennaModel_hasAntennaAreaMinusDiff(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaMinusDiff(); }
 
 int lefiAntennaModel_hasAntennaAreaDiffReducePWL(const ::lefiAntennaModel* obj) {
   return ((LefDefParser::lefiAntennaModel*)obj)->hasAntennaAreaDiffReducePWL();
 }
 
-char* lefiAntennaModel_antennaOxide(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaOxide();
-}
+char* lefiAntennaModel_antennaOxide(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaOxide(); }
 
-double lefiAntennaModel_antennaAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaAreaRatio();
-}
+double lefiAntennaModel_antennaAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaAreaRatio(); }
 
-double lefiAntennaModel_antennaDiffAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaDiffAreaRatio();
-}
+double lefiAntennaModel_antennaDiffAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaDiffAreaRatio(); }
 
 const ::lefiAntennaPWL* lefiAntennaModel_antennaDiffAreaRatioPWL(const ::lefiAntennaModel* obj) {
   return (const ::lefiAntennaPWL*)((LefDefParser::lefiAntennaModel*)obj)->antennaDiffAreaRatioPWL();
 }
 
-double lefiAntennaModel_antennaCumAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaCumAreaRatio();
-}
+double lefiAntennaModel_antennaCumAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaCumAreaRatio(); }
 
-double lefiAntennaModel_antennaCumDiffAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaCumDiffAreaRatio();
-}
+double lefiAntennaModel_antennaCumDiffAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaCumDiffAreaRatio(); }
 
 const ::lefiAntennaPWL* lefiAntennaModel_antennaCumDiffAreaRatioPWL(const ::lefiAntennaModel* obj) {
   return (const ::lefiAntennaPWL*)((LefDefParser::lefiAntennaModel*)obj)->antennaCumDiffAreaRatioPWL();
 }
 
-double lefiAntennaModel_antennaAreaFactor(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaAreaFactor();
-}
+double lefiAntennaModel_antennaAreaFactor(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaAreaFactor(); }
 
-double lefiAntennaModel_antennaSideAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaSideAreaRatio();
-}
+double lefiAntennaModel_antennaSideAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaSideAreaRatio(); }
 
-double lefiAntennaModel_antennaDiffSideAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaDiffSideAreaRatio();
-}
+double lefiAntennaModel_antennaDiffSideAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaDiffSideAreaRatio(); }
 
 const ::lefiAntennaPWL* lefiAntennaModel_antennaDiffSideAreaRatioPWL(const ::lefiAntennaModel* obj) {
   return (const ::lefiAntennaPWL*)((LefDefParser::lefiAntennaModel*)obj)->antennaDiffSideAreaRatioPWL();
 }
 
-double lefiAntennaModel_antennaCumSideAreaRatio(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaCumSideAreaRatio();
-}
+double lefiAntennaModel_antennaCumSideAreaRatio(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaCumSideAreaRatio(); }
 
 double lefiAntennaModel_antennaCumDiffSideAreaRatio(const ::lefiAntennaModel* obj) {
   return ((LefDefParser::lefiAntennaModel*)obj)->antennaCumDiffSideAreaRatio();
@@ -275,17 +211,11 @@ const ::lefiAntennaPWL* lefiAntennaModel_antennaCumDiffSideAreaRatioPWL(const ::
   return (const ::lefiAntennaPWL*)((LefDefParser::lefiAntennaModel*)obj)->antennaCumDiffSideAreaRatioPWL();
 }
 
-double lefiAntennaModel_antennaSideAreaFactor(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaSideAreaFactor();
-}
+double lefiAntennaModel_antennaSideAreaFactor(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaSideAreaFactor(); }
 
-double lefiAntennaModel_antennaGatePlusDiff(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaGatePlusDiff();
-}
+double lefiAntennaModel_antennaGatePlusDiff(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaGatePlusDiff(); }
 
-double lefiAntennaModel_antennaAreaMinusDiff(const ::lefiAntennaModel* obj) {
-  return ((LefDefParser::lefiAntennaModel*)obj)->antennaAreaMinusDiff();
-}
+double lefiAntennaModel_antennaAreaMinusDiff(const ::lefiAntennaModel* obj) { return ((LefDefParser::lefiAntennaModel*)obj)->antennaAreaMinusDiff(); }
 
 const ::lefiAntennaPWL* lefiAntennaModel_antennaAreaDiffReducePWL(const ::lefiAntennaModel* obj) {
   return (const ::lefiAntennaPWL*)((LefDefParser::lefiAntennaModel*)obj)->antennaAreaDiffReducePWL();
@@ -321,17 +251,11 @@ int lefiLayer_hasSpacingNumber(const ::lefiLayer* obj) { return ((LefDefParser::
 
 int lefiLayer_hasSpacingName(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingName(index); }
 
-int lefiLayer_hasSpacingLayerStack(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingLayerStack(index);
-}
+int lefiLayer_hasSpacingLayerStack(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingLayerStack(index); }
 
-int lefiLayer_hasSpacingAdjacent(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingAdjacent(index);
-}
+int lefiLayer_hasSpacingAdjacent(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingAdjacent(index); }
 
-int lefiLayer_hasSpacingCenterToCenter(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingCenterToCenter(index);
-}
+int lefiLayer_hasSpacingCenterToCenter(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingCenterToCenter(index); }
 
 int lefiLayer_hasSpacingRange(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingRange(index); }
 
@@ -339,63 +263,37 @@ int lefiLayer_hasSpacingRangeUseLengthThreshold(const ::lefiLayer* obj, int inde
   return ((LefDefParser::lefiLayer*)obj)->hasSpacingRangeUseLengthThreshold(index);
 }
 
-int lefiLayer_hasSpacingRangeInfluence(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingRangeInfluence(index);
-}
+int lefiLayer_hasSpacingRangeInfluence(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingRangeInfluence(index); }
 
-int lefiLayer_hasSpacingRangeInfluenceRange(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingRangeInfluenceRange(index);
-}
+int lefiLayer_hasSpacingRangeInfluenceRange(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingRangeInfluenceRange(index); }
 
-int lefiLayer_hasSpacingRangeRange(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingRangeRange(index);
-}
+int lefiLayer_hasSpacingRangeRange(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingRangeRange(index); }
 
-int lefiLayer_hasSpacingLengthThreshold(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingLengthThreshold(index);
-}
+int lefiLayer_hasSpacingLengthThreshold(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingLengthThreshold(index); }
 
 int lefiLayer_hasSpacingLengthThresholdRange(const ::lefiLayer* obj, int index) {
   return ((LefDefParser::lefiLayer*)obj)->hasSpacingLengthThresholdRange(index);
 }
 
-int lefiLayer_hasSpacingParallelOverlap(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingParallelOverlap(index);
-}
+int lefiLayer_hasSpacingParallelOverlap(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingParallelOverlap(index); }
 
 int lefiLayer_hasSpacingArea(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingArea(index); }
 
-int lefiLayer_hasSpacingEndOfLine(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingEndOfLine(index);
-}
+int lefiLayer_hasSpacingEndOfLine(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingEndOfLine(index); }
 
-int lefiLayer_hasSpacingParellelEdge(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingParellelEdge(index);
-}
+int lefiLayer_hasSpacingParellelEdge(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingParellelEdge(index); }
 
-int lefiLayer_hasSpacingTwoEdges(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingTwoEdges(index);
-}
+int lefiLayer_hasSpacingTwoEdges(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingTwoEdges(index); }
 
-int lefiLayer_hasSpacingAdjacentExcept(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingAdjacentExcept(index);
-}
+int lefiLayer_hasSpacingAdjacentExcept(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingAdjacentExcept(index); }
 
-int lefiLayer_hasSpacingSamenet(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingSamenet(index);
-}
+int lefiLayer_hasSpacingSamenet(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingSamenet(index); }
 
-int lefiLayer_hasSpacingSamenetPGonly(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingSamenetPGonly(index);
-}
+int lefiLayer_hasSpacingSamenetPGonly(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingSamenetPGonly(index); }
 
-int lefiLayer_hasSpacingNotchLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingNotchLength(index);
-}
+int lefiLayer_hasSpacingNotchLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingNotchLength(index); }
 
-int lefiLayer_hasSpacingEndOfNotchWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasSpacingEndOfNotchWidth(index);
-}
+int lefiLayer_hasSpacingEndOfNotchWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingEndOfNotchWidth(index); }
 
 int lefiLayer_hasDirection(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->hasDirection(); }
 
@@ -435,9 +333,7 @@ int lefiLayer_numProps(const ::lefiLayer* obj) { return ((LefDefParser::lefiLaye
 
 const char* lefiLayer_propName(const ::lefiLayer* obj, int index) { return ((const LefDefParser::lefiLayer*)obj)->propName(index); }
 
-const char* lefiLayer_propValue(const ::lefiLayer* obj, int index) {
-  return ((const LefDefParser::lefiLayer*)obj)->propValue(index);
-}
+const char* lefiLayer_propValue(const ::lefiLayer* obj, int index) { return ((const LefDefParser::lefiLayer*)obj)->propValue(index); }
 
 double lefiLayer_propNumber(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->propNumber(index); }
 
@@ -487,47 +383,27 @@ double lefiLayer_spacing(const ::lefiLayer* obj, int index) { return ((LefDefPar
 
 char* lefiLayer_spacingName(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingName(index); }
 
-int lefiLayer_spacingAdjacentCuts(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingAdjacentCuts(index);
-}
+int lefiLayer_spacingAdjacentCuts(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingAdjacentCuts(index); }
 
-double lefiLayer_spacingAdjacentWithin(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingAdjacentWithin(index);
-}
+double lefiLayer_spacingAdjacentWithin(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingAdjacentWithin(index); }
 
 double lefiLayer_spacingArea(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingArea(index); }
 
-double lefiLayer_spacingRangeMin(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingRangeMin(index);
-}
+double lefiLayer_spacingRangeMin(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingRangeMin(index); }
 
-double lefiLayer_spacingRangeMax(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingRangeMax(index);
-}
+double lefiLayer_spacingRangeMax(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingRangeMax(index); }
 
-double lefiLayer_spacingRangeInfluence(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingRangeInfluence(index);
-}
+double lefiLayer_spacingRangeInfluence(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingRangeInfluence(index); }
 
-double lefiLayer_spacingRangeInfluenceMin(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingRangeInfluenceMin(index);
-}
+double lefiLayer_spacingRangeInfluenceMin(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingRangeInfluenceMin(index); }
 
-double lefiLayer_spacingRangeInfluenceMax(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingRangeInfluenceMax(index);
-}
+double lefiLayer_spacingRangeInfluenceMax(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingRangeInfluenceMax(index); }
 
-double lefiLayer_spacingRangeRangeMin(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingRangeRangeMin(index);
-}
+double lefiLayer_spacingRangeRangeMin(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingRangeRangeMin(index); }
 
-double lefiLayer_spacingRangeRangeMax(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingRangeRangeMax(index);
-}
+double lefiLayer_spacingRangeRangeMax(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingRangeRangeMax(index); }
 
-double lefiLayer_spacingLengthThreshold(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingLengthThreshold(index);
-}
+double lefiLayer_spacingLengthThreshold(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingLengthThreshold(index); }
 
 double lefiLayer_spacingLengthThresholdRangeMin(const ::lefiLayer* obj, int index) {
   return ((LefDefParser::lefiLayer*)obj)->spacingLengthThresholdRangeMin(index);
@@ -537,73 +413,41 @@ double lefiLayer_spacingLengthThresholdRangeMax(const ::lefiLayer* obj, int inde
   return ((LefDefParser::lefiLayer*)obj)->spacingLengthThresholdRangeMax(index);
 }
 
-double lefiLayer_spacingEolWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingEolWidth(index);
-}
+double lefiLayer_spacingEolWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingEolWidth(index); }
 
-double lefiLayer_spacingEolWithin(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingEolWithin(index);
-}
+double lefiLayer_spacingEolWithin(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingEolWithin(index); }
 
-double lefiLayer_spacingParSpace(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingParSpace(index);
-}
+double lefiLayer_spacingParSpace(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingParSpace(index); }
 
-double lefiLayer_spacingParWithin(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingParWithin(index);
-}
+double lefiLayer_spacingParWithin(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingParWithin(index); }
 
-double lefiLayer_spacingNotchLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingNotchLength(index);
-}
+double lefiLayer_spacingNotchLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingNotchLength(index); }
 
-double lefiLayer_spacingEndOfNotchWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingEndOfNotchWidth(index);
-}
+double lefiLayer_spacingEndOfNotchWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingEndOfNotchWidth(index); }
 
-double lefiLayer_spacingEndOfNotchSpacing(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingEndOfNotchSpacing(index);
-}
+double lefiLayer_spacingEndOfNotchSpacing(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingEndOfNotchSpacing(index); }
 
-double lefiLayer_spacingEndOfNotchLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->spacingEndOfNotchLength(index);
-}
+double lefiLayer_spacingEndOfNotchLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->spacingEndOfNotchLength(index); }
 
 int lefiLayer_numMinimumcut(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->numMinimumcut(); }
 
 int lefiLayer_minimumcut(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minimumcut(index); }
 
-double lefiLayer_minimumcutWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minimumcutWidth(index);
-}
+double lefiLayer_minimumcutWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minimumcutWidth(index); }
 
-int lefiLayer_hasMinimumcutWithin(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinimumcutWithin(index);
-}
+int lefiLayer_hasMinimumcutWithin(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinimumcutWithin(index); }
 
-double lefiLayer_minimumcutWithin(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minimumcutWithin(index);
-}
+double lefiLayer_minimumcutWithin(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minimumcutWithin(index); }
 
-int lefiLayer_hasMinimumcutConnection(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinimumcutConnection(index);
-}
+int lefiLayer_hasMinimumcutConnection(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinimumcutConnection(index); }
 
-const char* lefiLayer_minimumcutConnection(const ::lefiLayer* obj, int index) {
-  return ((const LefDefParser::lefiLayer*)obj)->minimumcutConnection(index);
-}
+const char* lefiLayer_minimumcutConnection(const ::lefiLayer* obj, int index) { return ((const LefDefParser::lefiLayer*)obj)->minimumcutConnection(index); }
 
-int lefiLayer_hasMinimumcutNumCuts(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinimumcutNumCuts(index);
-}
+int lefiLayer_hasMinimumcutNumCuts(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinimumcutNumCuts(index); }
 
-double lefiLayer_minimumcutLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minimumcutLength(index);
-}
+double lefiLayer_minimumcutLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minimumcutLength(index); }
 
-double lefiLayer_minimumcutDistance(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minimumcutDistance(index);
-}
+double lefiLayer_minimumcutDistance(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minimumcutDistance(index); }
 
 const char* lefiLayer_direction(const ::lefiLayer* obj) { return ((const LefDefParser::lefiLayer*)obj)->direction(); }
 
@@ -667,13 +511,9 @@ int lefiLayer_hasSlotWidth(const ::lefiLayer* obj) { return ((LefDefParser::lefi
 
 int lefiLayer_hasSlotLength(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->hasSlotLength(); }
 
-int lefiLayer_hasMaxAdjacentSlotSpacing(const ::lefiLayer* obj) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMaxAdjacentSlotSpacing();
-}
+int lefiLayer_hasMaxAdjacentSlotSpacing(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->hasMaxAdjacentSlotSpacing(); }
 
-int lefiLayer_hasMaxCoaxialSlotSpacing(const ::lefiLayer* obj) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMaxCoaxialSlotSpacing();
-}
+int lefiLayer_hasMaxCoaxialSlotSpacing(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->hasMaxCoaxialSlotSpacing(); }
 
 int lefiLayer_hasMaxEdgeSlotSpacing(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->hasMaxEdgeSlotSpacing(); }
 
@@ -705,9 +545,7 @@ double lefiLayer_slotWidth(const ::lefiLayer* obj) { return ((LefDefParser::lefi
 
 double lefiLayer_slotLength(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->slotLength(); }
 
-double lefiLayer_maxAdjacentSlotSpacing(const ::lefiLayer* obj) {
-  return ((LefDefParser::lefiLayer*)obj)->maxAdjacentSlotSpacing();
-}
+double lefiLayer_maxAdjacentSlotSpacing(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->maxAdjacentSlotSpacing(); }
 
 double lefiLayer_maxCoaxialSlotSpacing(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->maxCoaxialSlotSpacing(); }
 
@@ -719,13 +557,9 @@ double lefiLayer_minimumDensity(const ::lefiLayer* obj) { return ((LefDefParser:
 
 double lefiLayer_maximumDensity(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->maximumDensity(); }
 
-double lefiLayer_densityCheckWindowLength(const ::lefiLayer* obj) {
-  return ((LefDefParser::lefiLayer*)obj)->densityCheckWindowLength();
-}
+double lefiLayer_densityCheckWindowLength(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->densityCheckWindowLength(); }
 
-double lefiLayer_densityCheckWindowWidth(const ::lefiLayer* obj) {
-  return ((LefDefParser::lefiLayer*)obj)->densityCheckWindowWidth();
-}
+double lefiLayer_densityCheckWindowWidth(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->densityCheckWindowWidth(); }
 
 double lefiLayer_densityCheckStep(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->densityCheckStep(); }
 
@@ -749,113 +583,63 @@ int lefiLayer_hasMinstepType(const ::lefiLayer* obj, int index) { return ((LefDe
 
 char* lefiLayer_minstepType(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minstepType(index); }
 
-int lefiLayer_hasMinstepLengthsum(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinstepLengthsum(index);
-}
+int lefiLayer_hasMinstepLengthsum(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinstepLengthsum(index); }
 
-double lefiLayer_minstepLengthsum(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minstepLengthsum(index);
-}
+double lefiLayer_minstepLengthsum(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minstepLengthsum(index); }
 
-int lefiLayer_hasMinstepMaxedges(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinstepMaxedges(index);
-}
+int lefiLayer_hasMinstepMaxedges(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinstepMaxedges(index); }
 
 int lefiLayer_minstepMaxedges(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minstepMaxedges(index); }
 
-int lefiLayer_hasMinstepMinAdjLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinstepMinAdjLength(index);
-}
+int lefiLayer_hasMinstepMinAdjLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinstepMinAdjLength(index); }
 
-double lefiLayer_minstepMinAdjLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minstepMinAdjLength(index);
-}
+double lefiLayer_minstepMinAdjLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minstepMinAdjLength(index); }
 
-int lefiLayer_hasMinstepMinBetLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinstepMinBetLength(index);
-}
+int lefiLayer_hasMinstepMinBetLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinstepMinBetLength(index); }
 
-double lefiLayer_minstepMinBetLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minstepMinBetLength(index);
-}
+double lefiLayer_minstepMinBetLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minstepMinBetLength(index); }
 
-int lefiLayer_hasMinstepXSameCorners(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinstepXSameCorners(index);
-}
+int lefiLayer_hasMinstepXSameCorners(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinstepXSameCorners(index); }
 
 int lefiLayer_numMinenclosedarea(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->numMinenclosedarea(); }
 
-double lefiLayer_minenclosedarea(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minenclosedarea(index);
-}
+double lefiLayer_minenclosedarea(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minenclosedarea(index); }
 
-int lefiLayer_hasMinenclosedareaWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasMinenclosedareaWidth(index);
-}
+int lefiLayer_hasMinenclosedareaWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasMinenclosedareaWidth(index); }
 
-double lefiLayer_minenclosedareaWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->minenclosedareaWidth(index);
-}
+double lefiLayer_minenclosedareaWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->minenclosedareaWidth(index); }
 
 int lefiLayer_numEnclosure(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->numEnclosure(); }
 
-int lefiLayer_hasEnclosureRule(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasEnclosureRule(index);
-}
+int lefiLayer_hasEnclosureRule(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasEnclosureRule(index); }
 
-double lefiLayer_enclosureOverhang1(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->enclosureOverhang1(index);
-}
+double lefiLayer_enclosureOverhang1(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->enclosureOverhang1(index); }
 
-double lefiLayer_enclosureOverhang2(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->enclosureOverhang2(index);
-}
+double lefiLayer_enclosureOverhang2(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->enclosureOverhang2(index); }
 
-int lefiLayer_hasEnclosureWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasEnclosureWidth(index);
-}
+int lefiLayer_hasEnclosureWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasEnclosureWidth(index); }
 
-double lefiLayer_enclosureMinWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->enclosureMinWidth(index);
-}
+double lefiLayer_enclosureMinWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->enclosureMinWidth(index); }
 
-int lefiLayer_hasEnclosureExceptExtraCut(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasEnclosureExceptExtraCut(index);
-}
+int lefiLayer_hasEnclosureExceptExtraCut(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasEnclosureExceptExtraCut(index); }
 
-double lefiLayer_enclosureExceptExtraCut(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->enclosureExceptExtraCut(index);
-}
+double lefiLayer_enclosureExceptExtraCut(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->enclosureExceptExtraCut(index); }
 
-int lefiLayer_hasEnclosureMinLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasEnclosureMinLength(index);
-}
+int lefiLayer_hasEnclosureMinLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasEnclosureMinLength(index); }
 
-double lefiLayer_enclosureMinLength(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->enclosureMinLength(index);
-}
+double lefiLayer_enclosureMinLength(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->enclosureMinLength(index); }
 
 int lefiLayer_numPreferEnclosure(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->numPreferEnclosure(); }
 
-int lefiLayer_hasPreferEnclosureRule(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasPreferEnclosureRule(index);
-}
+int lefiLayer_hasPreferEnclosureRule(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasPreferEnclosureRule(index); }
 
-double lefiLayer_preferEnclosureOverhang1(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->preferEnclosureOverhang1(index);
-}
+double lefiLayer_preferEnclosureOverhang1(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->preferEnclosureOverhang1(index); }
 
-double lefiLayer_preferEnclosureOverhang2(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->preferEnclosureOverhang2(index);
-}
+double lefiLayer_preferEnclosureOverhang2(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->preferEnclosureOverhang2(index); }
 
-int lefiLayer_hasPreferEnclosureWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->hasPreferEnclosureWidth(index);
-}
+int lefiLayer_hasPreferEnclosureWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->hasPreferEnclosureWidth(index); }
 
-double lefiLayer_preferEnclosureMinWidth(const ::lefiLayer* obj, int index) {
-  return ((LefDefParser::lefiLayer*)obj)->preferEnclosureMinWidth(index);
-}
+double lefiLayer_preferEnclosureMinWidth(const ::lefiLayer* obj, int index) { return ((LefDefParser::lefiLayer*)obj)->preferEnclosureMinWidth(index); }
 
 int lefiLayer_hasResistancePerCut(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->hasResistancePerCut(); }
 
@@ -893,9 +677,7 @@ double lefiLayer_arraySpacing(const ::lefiLayer* obj, int index) { return ((LefD
 
 int lefiLayer_hasSpacingTableOrtho(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->hasSpacingTableOrtho(); }
 
-const ::lefiOrthogonal* lefiLayer_orthogonal(const ::lefiLayer* obj) {
-  return (const ::lefiOrthogonal*)((LefDefParser::lefiLayer*)obj)->orthogonal();
-}
+const ::lefiOrthogonal* lefiLayer_orthogonal(const ::lefiLayer* obj) { return (const ::lefiOrthogonal*)((LefDefParser::lefiLayer*)obj)->orthogonal(); }
 
 int lefiLayer_need58PropsProcessing(const ::lefiLayer* obj) { return ((LefDefParser::lefiLayer*)obj)->need58PropsProcessing(); }
 

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "pass_upass.hpp"
 
@@ -41,9 +41,9 @@ static Pass_plugin sample("pass.upass", Pass_upass::setup);
 
 namespace {
 std::vector<std::string> parse_order_csv(std::string_view txt_view) {
-  std::string              txt(txt_view);
+  std::string txt(txt_view);
   std::vector<std::string> out;
-  std::size_t              pos = 0;
+  std::size_t pos = 0;
 
   while (pos <= txt.size()) {
     auto next = txt.find(',', pos);
@@ -84,12 +84,10 @@ std::vector<std::string> parse_order_csv(std::string_view txt_view) {
 // Scope it to the pass, including exceptional exits.
 class Constprop_registry_scope {
 public:
-  explicit Constprop_registry_scope(const std::vector<std::shared_ptr<Lnast>>& lnasts) {
-    uPass_constprop::set_function_registry(lnasts);
-  }
+  explicit Constprop_registry_scope(const std::vector<std::shared_ptr<Lnast>>& lnasts) { uPass_constprop::set_function_registry(lnasts); }
   ~Constprop_registry_scope() { uPass_constprop::clear_function_registry(); }
 
-  Constprop_registry_scope(const Constprop_registry_scope&)            = delete;
+  Constprop_registry_scope(const Constprop_registry_scope&) = delete;
   Constprop_registry_scope& operator=(const Constprop_registry_scope&) = delete;
 };
 
@@ -100,10 +98,10 @@ int parse_expected_count(const upass::Options_map& opts, std::string_view key) {
   if (it == opts.end() || it->second.empty()) {
     return -1;
   }
-  int         value = -1;
+  int value = -1;
   const auto* begin = it->second.data();
-  const auto* end   = begin + it->second.size();
-  auto        r     = std::from_chars(begin, end, value);
+  const auto* end = begin + it->second.size();
+  auto r = std::from_chars(begin, end, value);
   if (r.ec != std::errc() || r.ptr != end) {
     return -1;
   }
@@ -127,8 +125,8 @@ void export_derived_output_ranges(Lnast& ln, const uPass_runner& runner) {
   }
   const auto& ranges = ln.bw_meta().ranges;
   for (auto& e : ln.io_meta().outputs) {
-    if ((e.kind != Io_kind::none && e.kind != Io_kind::integer) || e.bits != 0 || e.has_range || e.wide_range_min
-        || e.has_deferred_bound() || !e.type_name.empty() || e.array_size != 0 || e.elem_bits != 0) {
+    if ((e.kind != Io_kind::none && e.kind != Io_kind::integer) || e.bits != 0 || e.has_range || e.wide_range_min || e.has_deferred_bound()
+        || !e.type_name.empty() || e.array_size != 0 || e.elem_bits != 0) {
       continue;  // typed, or not a scalar
     }
     const auto vk = runner.value_kind(e.name);
@@ -141,13 +139,12 @@ void export_derived_output_ranges(Lnast& ln, const uPass_runner& runner) {
       continue;
     }
     const auto& r = it->second;
-    e.kind        = Io_kind::integer;
-    e.has_range   = true;
-    e.range_min   = r.min;
-    e.range_max   = r.max;
-    e.is_signed   = r.min < 0;
-    e.bits
-        = static_cast<int32_t>(std::max<int64_t>(1, upass::range_bits(*Dlop::create_integer(r.max), *Dlop::create_integer(r.min))));
+    e.kind = Io_kind::integer;
+    e.has_range = true;
+    e.range_min = r.min;
+    e.range_max = r.max;
+    e.is_signed = r.min < 0;
+    e.bits = static_cast<int32_t>(std::max<int64_t>(1, upass::range_bits(*Dlop::create_integer(r.max), *Dlop::create_integer(r.min))));
   }
 }
 
@@ -165,7 +162,7 @@ void export_folded_input_defaults(Lnast& ln, const uPass_runner& runner) {
     return;
   }
   const auto name = ln.get_top_module_name();
-  auto       bare = name.substr(name.rfind('.') == std::string_view::npos ? 0 : name.rfind('.') + 1);
+  auto bare = name.substr(name.rfind('.') == std::string_view::npos ? 0 : name.rfind('.') + 1);
   if (const auto mark = bare.find("__"); !ln.get_minters().empty() && mark != std::string_view::npos && mark > 0) {
     bare = bare.substr(0, mark);  // a specialization: the lambda as the user wrote it (`m`, not `m__u8_N_3`)
   }
@@ -192,17 +189,13 @@ void export_folded_input_defaults(Lnast& ln, const uPass_runner& runner) {
       declared = std::pair{*Dlop::create_integer(e.range_min), *Dlop::create_integer(e.range_max)};
     } else if (e.kind == Io_kind::integer && e.array_size == 0 && e.bits > 0) {
       const auto w = static_cast<uint32_t>(e.bits);
-      declared     = std::pair{upass::min_from_bits(w, e.is_signed), upass::max_from_bits(w, e.is_signed)};
+      declared = std::pair{upass::min_from_bits(w, e.is_signed), upass::max_from_bits(w, e.is_signed)};
     }
     if (declared && (v->lt_op(declared->first)->is_known_true() || v->gt_op(declared->second)->is_known_true())) {
       livehd::diag::err("pass.upass", "fcall-arg-overflow", "type")
           .at(ln.span_of_nearest(slot))
-          .msg("the default of input `{}` of `{}` (value {}) does not fit its declared range [{}, {}]",
-               e.name,
-               bare,
-               v->to_decimal_string(),
-               declared->first.to_decimal_string(),
-               declared->second.to_decimal_string())
+          .msg("the default of input `{}` of `{}` (value {}) does not fit its declared range [{}, {}]", e.name, bare, v->to_decimal_string(),
+               declared->first.to_decimal_string(), declared->second.to_decimal_string())
           .hint("a default binds like an argument and never narrows implicitly: change the default, or widen the input's type")
           .fatal();
     }
@@ -220,9 +213,7 @@ void Pass_upass::setup() {
                         "verilog-origin units where DSE never fires)",
                         "auto");
   m1.add_label_optional("attributes", "enable Pyrope attribute upass (sticky propagation, comptime checks)", "true");
-  m1.add_label_optional("bitwidth",
-                        "enable LNAST bitwidth range inference (publishes max/min for lnast_to_lgraph; see upass/upass.md §2)",
-                        "true");
+  m1.add_label_optional("bitwidth", "enable LNAST bitwidth range inference (publishes max/min for lnast_to_lgraph; see upass/upass.md §2)", "true");
   m1.add_label_optional("ssa",
                         "enable SSA normalisation: harvest I/O metadata into tree_io, expand I/O tuple nodes, "
                         "rename multi-assigned user variables to SSA-unique names",
@@ -264,22 +255,11 @@ void Pass_upass::setup() {
                         "elaboration flag: sync|async reset wiring for implicit-reset flops (default sync — "
                         "target-dependent, FPGA-typical). A per-reg `:[sync=…]` attr beats the flag.",
                         "sync");
-  m1.add_label_optional(
-      "order",
-      "comma-separated upass names; overrides verifier/constprop/assert toggles (example: verifier,constprop,verifier)",
-      "");
-  m1.add_label_optional("inherit",
-                        "inherit labels from prior pipeline stages (default true); false resets sticky upass options",
-                        "true");
-  m1.add_label_optional("verifier_pass",
-                        "verifier: expected count of comptime-known-true casserts (omit or -1 to disable check)",
-                        "");
-  m1.add_label_optional("verifier_fail",
-                        "verifier: expected count of comptime-known-false casserts (omit or -1 to disable check)",
-                        "");
-  m1.add_label_optional("verifier_include_funcs",
-                        "verifier: also tally casserts inside func_extract-spawned function bodies (default false)",
-                        "false");
+  m1.add_label_optional("order", "comma-separated upass names; overrides verifier/constprop/assert toggles (example: verifier,constprop,verifier)", "");
+  m1.add_label_optional("inherit", "inherit labels from prior pipeline stages (default true); false resets sticky upass options", "true");
+  m1.add_label_optional("verifier_pass", "verifier: expected count of comptime-known-true casserts (omit or -1 to disable check)", "");
+  m1.add_label_optional("verifier_fail", "verifier: expected count of comptime-known-false casserts (omit or -1 to disable check)", "");
+  m1.add_label_optional("verifier_include_funcs", "verifier: also tally casserts inside func_extract-spawned function bodies (default false)", "false");
   m1.add_label_optional("import_defer",
                         "task 1m: surface unresolved live imports on the pass var (kernel iterate loop) instead of "
                         "hard-erroring (default false)",
@@ -291,9 +271,7 @@ void Pass_upass::setup() {
                         "O2 compile recipe sets it true to flatten. (stateful `mod`/`pipe`, recursive, `ref`/var-arg, "
                         "and template combs always stay as instances/inline regardless.)",
                         "false");
-  m1.add_label_optional("unroll",
-                        "INTERNAL true|false: benchmark source-loop expansion; seeded only by compile.unroll (default false)",
-                        "false");
+  m1.add_label_optional("unroll", "INTERNAL true|false: benchmark source-loop expansion; seeded only by compile.unroll (default false)", "false");
   register_pass(m1);
 }
 
@@ -332,46 +310,46 @@ Pass_upass::Pass_upass(const Eprp_var& var) : Pass("pass.upass", var) {
   capture_opt("unroll");  // compile.unroll: one representation switch, false by default
 
   auto verifier_txt = get_label("verifier");
-  bool do_verifier  = verifier_txt != "false" && verifier_txt != "0";
+  bool do_verifier = verifier_txt != "false" && verifier_txt != "0";
 
   auto assert_txt = get_label("assert");
-  bool do_assert  = assert_txt != "false" && assert_txt != "0";
+  bool do_assert = assert_txt != "false" && assert_txt != "0";
 
-  auto constp_txt   = get_label("constprop");
+  auto constp_txt = get_label("constprop");
   bool do_constprop = constp_txt != "false" && constp_txt != "0";
 
   auto coalescer_txt = get_label("coalescer");
-  bool do_coalescer  = coalescer_txt != "false" && coalescer_txt != "0";
+  bool do_coalescer = coalescer_txt != "false" && coalescer_txt != "0";
 
   auto attrs_txt = get_label("attributes");
-  bool do_attrs  = attrs_txt != "false" && attrs_txt != "0";
+  bool do_attrs = attrs_txt != "false" && attrs_txt != "0";
 
-  auto bw_txt      = get_label("bitwidth");
+  auto bw_txt = get_label("bitwidth");
   bool do_bitwidth = bw_txt != "false" && bw_txt != "0";
 
-  auto ssa_txt        = get_label("ssa");
-  bool do_ssa         = ssa_txt != "false" && ssa_txt != "0";
-  run_ssa             = do_ssa;
+  auto ssa_txt = get_label("ssa");
+  bool do_ssa = ssa_txt != "false" && ssa_txt != "0";
+  run_ssa = do_ssa;
   auto ssa_stream_txt = get_label("ssa_stream", "true");
-  stream_ssa          = ssa_stream_txt != "false" && ssa_stream_txt != "0";
+  stream_ssa = ssa_stream_txt != "false" && ssa_stream_txt != "0";
 
   // tolg is a terminal LNAST->LGraph step, not part of the runner
   // order. Default off; enabled with tolg:1. Runs after the main walk so
   // ssa (io_meta) and bitwidth (bw_meta) have populated their side-channels.
   auto tolg_txt = get_label("tolg");
-  run_tolg      = tolg_txt != "false" && tolg_txt != "0";
+  run_tolg = tolg_txt != "false" && tolg_txt != "0";
 
   // toln gates materializing the rewritten LNAST (the staging→replace_body
   // swap after each tree's walk). toln:0 skips it for diagnostics-only runs
   // (the LSP passes tolg:0 toln:0); the tolg sub-pass reads the post-upass
   // tree, so tolg:1 forces the swap regardless. Default on.
   auto toln_txt = get_label("toln");
-  run_toln      = (toln_txt != "false" && toln_txt != "0") || run_tolg;
+  run_toln = (toln_txt != "false" && toln_txt != "0") || run_tolg;
 
   // Named-constant provenance: a folded `pkg.PARAM` materializes as the
   // symbolic ref, for `--emit-dir pyrope:`. tolg cannot wire one, so refuse the
   // combination loudly instead of silently nil-wiring the design.
-  auto prov_txt             = get_label("preserve_param_provenance");
+  auto prov_txt = get_label("preserve_param_provenance");
   preserve_param_provenance = prov_txt == "true" || prov_txt == "1";
   if (preserve_param_provenance && run_tolg) {
     livehd::diag::err("pass.upass", "provenance-needs-lnast", "unsupported")
@@ -385,10 +363,10 @@ Pass_upass::Pass_upass(const Eprp_var& var) : Pass("pass.upass", var) {
   reset_style = std::string(get_label("reset_style", "sync"));
 
   auto semacheck_txt = get_label("semacheck");
-  bool do_semacheck  = semacheck_txt != "false" && semacheck_txt != "0";
+  bool do_semacheck = semacheck_txt != "false" && semacheck_txt != "0";
 
   auto typecheck_txt = get_label("typecheck");
-  bool do_typecheck  = typecheck_txt != "false" && typecheck_txt != "0";
+  bool do_typecheck = typecheck_txt != "false" && typecheck_txt != "0";
 
   // An explicit dispatch order still needs structural option initialization:
   // lambda extraction always runs, and call binding consumes SSA I/O metadata.
@@ -411,9 +389,9 @@ Pass_upass::Pass_upass(const Eprp_var& var) : Pass("pass.upass", var) {
     }
     struct Dep_edge {
       const char* pass;
-      bool*       flag;
+      bool* flag;
       const char* dep;
-      bool*       dep_flag;
+      bool* dep_flag;
     };
     const Dep_edge edges[] = {
         {"typecheck", &do_typecheck, "attributes",     &do_attrs},
@@ -429,9 +407,7 @@ Pass_upass::Pass_upass(const Eprp_var& var) : Pass("pass.upass", var) {
       changed = false;
       for (const auto& e : edges) {
         if (*e.flag && !*e.dep_flag) {
-          livehd::diag::warn("pass.upass", "option-forced", "io")
-              .msg("{}:0 forces {}:0 ({} depends on {})", e.dep, e.pass, e.pass, e.dep)
-              .emit();
+          livehd::diag::warn("pass.upass", "option-forced", "io").msg("{}:0 forces {}:0 ({} depends on {})", e.dep, e.pass, e.pass, e.dep).emit();
           *e.flag = false;
           changed = true;
         }
@@ -517,8 +493,7 @@ void Pass_upass::work(Eprp_var& var) {
   // and checked once via uPass_verifier::finalize_aggregate after the
   // last lnast has been processed.
   uPass_verifier::reset_aggregate();
-  uPass_verifier::set_aggregate_expected(parse_expected_count(up.pass_options, "verifier_pass"),
-                                         parse_expected_count(up.pass_options, "verifier_fail"));
+  uPass_verifier::set_aggregate_expected(parse_expected_count(up.pass_options, "verifier_pass"), parse_expected_count(up.pass_options, "verifier_fail"));
 
   // Fresh unresolved-import slate for this invocation.
   uPass_constprop::reset_pending_imports();
@@ -554,7 +529,7 @@ void Pass_upass::work(Eprp_var& var) {
   // loop does not revisit trees it appends. Track those spawned trees by
   // identity below: an incremental order restoration may move them away from
   // the tail before the runner reaches them.
-  const auto                        original_lnast_count = var.lnasts.size();
+  const auto original_lnast_count = var.lnasts.size();
   absl::flat_hash_set<const Lnast*> function_bodies;
 
   // prp2lnast already streams named lambdas into their final per-function
@@ -715,13 +690,12 @@ void Pass_upass::work(Eprp_var& var) {
     // again mints a SECOND unit with the same name; tolg then lowers both into
     // one GraphIO, the second lowering deletes the first graph, and every holder
     // of the first handle (lowered / Eprp_var::graphs) walks released storage.
-    if (ln->is_template() && ln->get_top_module_name() == var.get("default_top")
-        && !seen_module_names.contains(std::string(ln->get_top_module_name()))) {
-      auto         manager = std::make_shared<upass::Lnast_manager>(ln);
+    if (ln->is_template() && ln->get_top_module_name() == var.get("default_top") && !seen_module_names.contains(std::string(ln->get_top_module_name()))) {
+      auto manager = std::make_shared<upass::Lnast_manager>(ln);
       uPass_runner specializer(manager, {}, up.pass_options);
       specializer.set_function_registry(function_registry);
       specializer.set_detuple_registry(detuple_registry);
-      ln              = specializer.specialize_top_defaults();
+      ln = specializer.specialize_top_defaults();
       var.lnasts[idx] = ln;
       // Minted by the design itself (minter ""), not by a call site, and it
       // REPLACED its template: the compile cache must not restore this unit
@@ -786,12 +760,12 @@ void Pass_upass::work(Eprp_var& var) {
     // specializations are likewise spurious (real ones happen at call sites), so
     // its take_new_lnasts() is dropped. tolg/timecheck/pipe also skip templates.
     const bool is_template = ln->is_template();
-    auto       lm          = std::make_shared<upass::Lnast_manager>(ln);
+    auto lm = std::make_shared<upass::Lnast_manager>(ln);
 
     // For func_extract-spawned lnasts, strip the verifier unless the test opted in
     // via verifier_include_funcs:true — dropping the verifier here avoids
     // double-walking unproven function bodies into the aggregate.
-    auto       order            = up.upass_order;
+    auto order = up.upass_order;
     const bool is_function_body = function_bodies.contains(ln.get()) || !ln->get_lambda_kind().empty();
     if (is_function_body && !up.verifier_include_funcs) {
       order.erase(std::remove(order.begin(), order.end(), "verifier"), order.end());
@@ -805,8 +779,8 @@ void Pass_upass::work(Eprp_var& var) {
     // The "auto" test must match uPass_coalescer::set_options, which lowercases
     // the value before comparing — otherwise `coalescer=AUTO` reads as explicit
     // here and as auto there.
-    const auto coalescer_opt  = up.pass_options.find("coalescer");
-    bool       coalescer_auto = coalescer_opt == up.pass_options.end();
+    const auto coalescer_opt = up.pass_options.find("coalescer");
+    bool coalescer_auto = coalescer_opt == up.pass_options.end();
     if (!coalescer_auto) {
       coalescer_auto = str_tools::ascii_fold(coalescer_opt->second) == "auto";
     }
@@ -826,9 +800,7 @@ void Pass_upass::work(Eprp_var& var) {
     runner.set_detuple_registry(detuple_registry);
     runner.set_staging_rewrite(&upass::aeg::rewrite_staging);  // the tree aegraph: no switch, gated by the runner
     if (runner.has_configuration_error()) {
-      fail_upass_runtime("bad-configuration",
-                         "io",
-                         std::format("pass.upass invalid pass configuration: {}", runner.get_configuration_error()));
+      fail_upass_runtime("bad-configuration", "io", std::format("pass.upass invalid pass configuration: {}", runner.get_configuration_error()));
     }
     runner.run();
     aeg_total += runner.staging_rewrite_stats();
@@ -936,9 +908,7 @@ void Pass_upass::work(Eprp_var& var) {
       if (g) {
         // Same rule as lhd's lower_lnasts: tolg replaces a same-named body and
         // tombstones the older handle, which must not stay in either list.
-        const auto replaced = [&g](const std::shared_ptr<hhds::Graph>& old) {
-          return old && old != g && old->get_name() == g->get_name();
-        };
+        const auto replaced = [&g](const std::shared_ptr<hhds::Graph>& old) { return old && old != g && old->get_name() == g->get_name(); };
         std::erase_if(var.graphs, replaced);
         std::erase_if(lowered, replaced);
         var.add(g);
@@ -968,7 +938,7 @@ void Pass_upass::work(Eprp_var& var) {
       return;
     } else {
       std::set<std::pair<std::string, std::string>> seen;
-      std::string                                   searched;
+      std::string searched;
       for (const auto& ln : var.lnasts) {
         const auto name = std::string(ln->get_top_module_name());
         if (name.find('.') != std::string::npos) {
@@ -983,13 +953,12 @@ void Pass_upass::work(Eprp_var& var) {
         if (!seen.emplace(p.unit, p.text).second) {
           continue;
         }
-        livehd::diag::sink().emit(
-            livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                     .code     = "import-unresolved",
-                                     .category = "name",
-                                     .pass     = "pass.upass",
-                                     .message  = std::format("unit `{}`: unresolved import \"{}\"", p.unit, p.text),
-                                     .hint     = std::format("searched inputs: {}", searched.empty() ? "(none)" : searched)});
+        livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                           .code = "import-unresolved",
+                                                           .category = "name",
+                                                           .pass = "pass.upass",
+                                                           .message = std::format("unit `{}`: unresolved import \"{}\"", p.unit, p.text),
+                                                           .hint = std::format("searched inputs: {}", searched.empty() ? "(none)" : searched)});
       }
       abort_upass_runtime(std::format("{} unresolved import(s)", seen.size()));
     }

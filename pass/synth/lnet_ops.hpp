@@ -28,8 +28,7 @@ public:
     Too_large() : std::runtime_error("lnet node limit") {}
   };
 
-  explicit Lnet_ops(Lnet& net, Constants style = Constants::eager, uint64_t max_nodes = 0)
-      : net_(net), style_(style), max_nodes_(max_nodes) {}
+  explicit Lnet_ops(Lnet& net, Constants style = Constants::eager, uint64_t max_nodes = 0) : net_(net), style_(style), max_nodes_(max_nodes) {}
 
   [[nodiscard]] Lnet& net() { return net_; }
 
@@ -132,11 +131,11 @@ public:
   }
 
 private:
-  Lnet&     net_;
+  Lnet& net_;
   Constants style_;
-  uint64_t  max_nodes_;
-  Lid       const0_ = Lnet::kNone;
-  Lid       const1_ = Lnet::kNone;
+  uint64_t max_nodes_;
+  Lid const0_ = Lnet::kNone;
+  Lid const1_ = Lnet::kNone;
 
   void materialize() {
     (void)zero();

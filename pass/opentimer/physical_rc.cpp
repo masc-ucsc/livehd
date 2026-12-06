@@ -54,7 +54,7 @@ void Pass_opentimer::validate_physical_rc(const std::shared_ptr<hhds::Graph>& gr
   for (const auto& net : physical_rc_->nets) {
     livehd::physical::validate_rc_tree(net);
   }
-  std::map<std::string, Ann_place>   positions;
+  std::map<std::string, Ann_place> positions;
   std::map<std::string, std::string> masters;
   for (auto node : graph->body().nodes()) {
     if (!node.get_subnode_io() && livehd::graph_util::type_op_of(node) != Ntype_op::Memory) {
@@ -63,8 +63,7 @@ void Pass_opentimer::validate_physical_rc(const std::shared_ptr<hhds::Graph>& gr
     // Every physical cell was placed; one without a position was added later.
     auto p = node.attr(livehd::attrs::place);
     if (!p.has()) {
-      throw std::runtime_error("placement geometry changed; regenerate parasitics before STA: unplaced "
-                               + std::string(node.get_name()));
+      throw std::runtime_error("placement geometry changed; regenerate parasitics before STA: unplaced " + std::string(node.get_name()));
     }
     positions.emplace(std::string(node.get_name()), p.get());
     if (const auto io = node.get_subnode_io()) {
@@ -73,8 +72,7 @@ void Pass_opentimer::validate_physical_rc(const std::shared_ptr<hhds::Graph>& gr
   }
   for (const auto& cell : physical_rc_->cells) {
     auto it = positions.find(cell.name);
-    if (it == positions.end() || it->second.x != cell.x || it->second.y != cell.y
-        || static_cast<unsigned>(it->second.orientation) != cell.orientation
+    if (it == positions.end() || it->second.x != cell.x || it->second.y != cell.y || static_cast<unsigned>(it->second.orientation) != cell.orientation
         || (cell.width && (it->second.width != cell.width || it->second.height != cell.height))
         || (masters.contains(cell.name) && !cell.master.empty() && masters.at(cell.name) != cell.master)) {
       throw std::runtime_error("placement geometry changed; regenerate parasitics before STA: " + cell.name);
@@ -121,7 +119,7 @@ void Pass_opentimer::apply_physical_rc(const std::shared_ptr<hhds::Graph>& graph
   std::map<std::string, std::string> ports;
   std::map<std::string, std::string> instances = physical_instances_;
   std::vector<std::pair<livehd::Pin_label, const ot::Pin*>> bindings;
-  size_t                                                   binding_count = physical_rc_->nets.size();
+  size_t binding_count = physical_rc_->nets.size();
   for (const auto& net : physical_rc_->nets) {
     binding_count += std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& node) { return !node.pin.empty(); });
   }
@@ -131,9 +129,7 @@ void Pass_opentimer::apply_physical_rc(const std::shared_ptr<hhds::Graph>& graph
       continue;
     }
     const auto name = std::string(node.get_name());
-    instances.emplace(
-        name,
-        hier_mode_ ? name : std::format("{}__n{}", livehd::graph_util::default_instance_name(node), node.get_debug_nid()));
+    instances.emplace(name, hier_mode_ ? name : std::format("{}__n{}", livehd::graph_util::default_instance_name(node), node.get_debug_nid()));
   }
   const auto add_ports = [&](const auto& decls) {
     for (const auto& d : decls) {
@@ -167,27 +163,27 @@ void Pass_opentimer::apply_physical_rc(const std::shared_ptr<hhds::Graph>& graph
   }
   livehd::opentimer::Rc_batch batch(timer);
   for (const auto& net : physical_rc_->nets) {
-    const auto old                    = previous.find(net.driver);
-    const bool unchanged              = old != previous.end() && *old->second == net;
-    const auto root                   = timer_pin(net.driver);
-    const auto driver                 = timer.pins().find(root);
+    const auto old = previous.find(net.driver);
+    const bool unchanged = old != previous.end() && *old->second == net;
+    const auto root = timer_pin(net.driver);
+    const auto driver = timer.pins().find(root);
     if (driver == timer.pins().end() || !driver->second.net()) {
       throw std::runtime_error("placement RC driver missing from STA: " + root);
     }
     bindings.emplace_back(net.driver, &driver->second);
-    const auto               name = driver->second.net()->name();
-    ot::BoundRc              mapped;
+    const auto name = driver->second.net()->name();
+    ot::BoundRc mapped;
     mapped.driver = driver->second.idx();
     if (!unchanged) {
       mapped.nodes.reserve(net.nodes.size());
       mapped.edges.reserve(net.edges.size());
     }
     for (size_t i = 0; i < net.nodes.size(); ++i) {
-      const auto& node  = net.nodes[i];
-      size_t      pin_index = ot::BoundRc::no_pin;
+      const auto& node = net.nodes[i];
+      size_t pin_index = ot::BoundRc::no_pin;
       if (!node.pin.empty()) {
-        const auto label                = timer_pin(node.pin);
-        const auto pin                  = timer.pins().find(label);
+        const auto label = timer_pin(node.pin);
+        const auto pin = timer.pins().find(label);
         if (pin == timer.pins().end() || !pin->second.net() || pin->second.net()->name() != name) {
           throw std::runtime_error("placement RC endpoint differs from STA connectivity: " + label + " on " + name + ", actual "
                                    + (pin == timer.pins().end() ? std::string("missing pin")
@@ -208,8 +204,7 @@ void Pass_opentimer::apply_physical_rc(const std::shared_ptr<hhds::Graph>& graph
       continue;
     }
     for (const auto& edge : net.edges) {
-      if (edge.from >= mapped.nodes.size() || edge.to >= mapped.nodes.size() || !std::isfinite(edge.resistance_ohm)
-          || edge.resistance_ohm < 0) {
+      if (edge.from >= mapped.nodes.size() || edge.to >= mapped.nodes.size() || !std::isfinite(edge.resistance_ohm) || edge.resistance_ohm < 0) {
         throw std::invalid_argument("invalid placement RC edge");
       }
       mapped.edges.push_back({edge.from, edge.to, static_cast<float>(edge.resistance_ohm)});
@@ -221,12 +216,9 @@ void Pass_opentimer::apply_physical_rc(const std::shared_ptr<hhds::Graph>& graph
   // Borrow labels only during this call; the RC snapshot can be released on
   // the next evaluation. Identical physical labels resolve to the same pin.
   std::sort(bindings.begin(), bindings.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-  bindings.erase(std::unique(bindings.begin(), bindings.end(), [](const auto& a, const auto& b) { return a.first == b.first; }),
-                 bindings.end());
+  bindings.erase(std::unique(bindings.begin(), bindings.end(), [](const auto& a, const auto& b) { return a.first == b.first; }), bindings.end());
   if (!physical_feedback_index_ || physical_feedback_index_->labels.size() != bindings.size()
-      || !std::equal(physical_feedback_index_->labels.begin(),
-                     physical_feedback_index_->labels.end(),
-                     bindings.begin(),
+      || !std::equal(physical_feedback_index_->labels.begin(), physical_feedback_index_->labels.end(), bindings.begin(),
                      [](const auto& label, const auto& entry) { return label == entry.first; })) {
     auto index = std::make_shared<livehd::timing::Feedback::Pin_index>();
     index->labels.reserve(bindings.size());

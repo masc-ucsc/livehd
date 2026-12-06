@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // lhd_comb_latch: a combinational block that leaves a variable unassigned on some path builds a LATCH.
 //
@@ -113,7 +113,7 @@ int latch_holds(RTLIL::Module* module) {
   std::function<void(RTLIL::CaseRule*)> reads_of = [&](RTLIL::CaseRule* cs) {
     for (auto& action : cs->actions) {
       for (int i = 0; i < GetSize(action.second); ++i) {
-        const auto v  = sigmap(action.second[i]);
+        const auto v = sigmap(action.second[i]);
         const auto it = temp_of.find(v);
         if (it != temp_of.end() && it->second == sigmap(action.first[i])) {
           continue;  // the hold of v's own block
@@ -148,7 +148,7 @@ int latch_holds(RTLIL::Module* module) {
       }
     }
   }
-  int                 moved_bits = 0;
+  int moved_bits = 0;
   pool<RTLIL::SigBit> moved;  // variable bits now updated by a process's `sync always`
   for (auto& [name, proc] : module->processes) {
     if (!proc->syncs.empty()) {
@@ -161,13 +161,12 @@ int latch_holds(RTLIL::Module* module) {
       // Read only: the action itself is never rewritten (a rebuilt SigSpec, even with the same bits, can
       // change the order later passes create cells in, and so the netlist of a design with no latch).
       for (int i = 0; i < GetSize(action->first); ++i) {
-        const auto t  = sigmap(action->first[i]);
-        const auto v  = sigmap(action->second[i]);
+        const auto t = sigmap(action->first[i]);
+        const auto v = sigmap(action->second[i]);
         const auto it = temp_of.find(v);
         // Only a bit that some path leaves unassigned needs a latch; every other bit keeps today's form, so a
         // block without a latch produces the same netlist as before.
-        if (it != temp_of.end() && it->second == t && !moved.count(v) && read.count(v)
-            && !assigned_on_all_paths(&proc->root_case, sigmap, t, v)) {
+        if (it != temp_of.end() && it->second == t && !moved.count(v) && read.count(v) && !assigned_on_all_paths(&proc->root_case, sigmap, t, v)) {
           // `assign T v` where `$buf T -> v`: the hold. Keep it, and let the process update v from T in a
           // `sync always` instead of the $buf: read_verilog's form for `always @*`, which proc_dlatch turns
           // into a latch where the mux tree of T still reaches v (a path that leaves v unassigned).
@@ -193,8 +192,8 @@ int latch_holds(RTLIL::Module* module) {
     }
   }
   for (auto* cell : bufs) {
-    auto           a = cell->getPort(ID::A);
-    auto           y = cell->getPort(ID::Y);
+    auto a = cell->getPort(ID::A);
+    auto y = cell->getPort(ID::Y);
     RTLIL::SigSpec ka, ky;
     for (int i = 0; i < GetSize(y) && i < GetSize(a); ++i) {
       if (!moved.count(sigmap(y[i]))) {

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // The tree aegraph on hand-built staging trees (top -> stmts): the rule
 // allowlist, the prescan, tolg's scope model, the in-place write-back and its
@@ -31,7 +31,7 @@
 
 namespace {
 
-using N     = Lnast_ntype;
+using N = Lnast_ntype;
 using Ltype = Lnast_ntype::Lnast_ntype_int;
 using upass::aeg::Kind;
 
@@ -49,28 +49,28 @@ bool is_const_text(std::string_view s) {
 
 struct Tree {
   std::shared_ptr<Lnast> ln;
-  Lnast_nid              body;
+  Lnast_nid body;
 
   explicit Tree(std::string_view name = "aeg") {
-    ln        = std::make_shared<Lnast>(name);
+    ln = std::make_shared<Lnast>(name);
     auto root = ln->set_root(N::create_top());
-    body      = ln->add_child(root, N::create_stmts());
+    body = ln->add_child(root, N::create_stmts());
   }
 
   void in(std::string_view n, Io_kind k = Io_kind::integer, Io_sig sig = Io_sig::none, bool has_default = false) {
     Lnast_io_entry e;
-    e.name        = std::string(n);
-    e.bits        = 8;
-    e.kind        = k;
-    e.sig         = sig;
+    e.name = std::string(n);
+    e.bits = 8;
+    e.kind = k;
+    e.sig = sig;
     e.has_default = has_default;
     ln->io_meta().inputs.push_back(e);
   }
   void out(std::string_view n, Io_kind k = Io_kind::integer, int32_t bits = 8, int32_t stages = 0) {
     Lnast_io_entry e;
-    e.name       = std::string(n);
-    e.bits       = bits;
-    e.kind       = k;
+    e.name = std::string(n);
+    e.bits = bits;
+    e.kind = k;
     e.stages_min = stages;
     e.stages_max = stages;
     ln->io_meta().outputs.push_back(e);
@@ -99,13 +99,10 @@ struct Tree {
     }
     return s;
   }
-  Lnast_nid store(std::string_view dst, std::string_view rhs, const Lnast_nid& parent = {}) {
-    return op(N::Lnast_ntype_store, dst, {rhs}, parent);
-  }
+  Lnast_nid store(std::string_view dst, std::string_view rhs, const Lnast_nid& parent = {}) { return op(N::Lnast_ntype_store, dst, {rhs}, parent); }
   // if-like(cond, then[, else]): the node and its arm bodies.
-  std::tuple<Lnast_nid, Lnast_nid, Lnast_nid> branch(std::string_view cond, bool with_else, const Lnast_nid& parent = {},
-                                                     Ltype t = N::Lnast_ntype_if) {
-    auto node  = ln->add_child(parent.is_invalid() ? body : parent, t);
+  std::tuple<Lnast_nid, Lnast_nid, Lnast_nid> branch(std::string_view cond, bool with_else, const Lnast_nid& parent = {}, Ltype t = N::Lnast_ntype_if) {
+    auto node = ln->add_child(parent.is_invalid() ? body : parent, t);
     leaf(node, cond);
     auto then_ = ln->add_child(node, N::create_stmts());
     auto else_ = with_else ? ln->add_child(node, N::create_stmts()) : Lnast_nid{};
@@ -119,9 +116,7 @@ struct Tree {
   }
   upass::Staging_rewrite_stats run() { return upass::aeg::rewrite_staging({*ln, ln->io_meta(), "aeg"}); }
   // A mod (or pipe) whose cycle checks run on the step's output.
-  upass::Staging_rewrite_stats run_timed(bool pipe = false) {
-    return upass::aeg::rewrite_staging({*ln, ln->io_meta(), "aeg", true, pipe});
-  }
+  upass::Staging_rewrite_stats run_timed(bool pipe = false) { return upass::aeg::rewrite_staging({*ln, ln->io_meta(), "aeg", true, pipe}); }
 };
 
 // How often `rule` applied in a run.
@@ -173,7 +168,7 @@ bool every_ref_bound(const Lnast& ln, std::string* bad = nullptr) {
   };
   collect(ln.get_root());
   absl::flat_hash_set<std::string> live;
-  std::vector<std::string>         undo;
+  std::vector<std::string> undo;
   for (const auto& e : ln.io_meta().inputs) {
     live.insert(e.name);
   }
@@ -243,7 +238,7 @@ bool every_ref_bound(const Lnast& ln, std::string* bad = nullptr) {
 
 TEST(TreeAegRules, AllowAndExcludePartitionTheRegistry) {
   namespace rt = livehd::aegraph::rt;
-  auto&                 reg = rt::Registry::instance();
+  auto& reg = rt::Registry::instance();
   std::set<std::string> listed;
   for (const auto name : upass::aeg::allowed_rules()) {
     const auto id = reg.find(name);
@@ -306,7 +301,7 @@ TEST(TreeAegPrescan, RolledForCarryAndConstTempTextAreReads) {
     t.ln->add_child(loop, Lnast_node::create_const(k));
   }
   auto carries = t.ln->add_child(loop, N::create_tuple_add());
-  auto carry   = t.ln->add_child(carries, N::create_store());
+  auto carry = t.ln->add_child(carries, N::create_store());
   t.ln->add_child(carry, Lnast_node::create_ref("%t"));
   t.ln->add_child(carry, Lnast_node::create_const("%u"));
   t.ln->add_child(loop, N::create_stmts());
@@ -449,7 +444,7 @@ TEST(TreeAegPrescan, ChainInnerHoldsUnderAPinnedReader) {
 
 TEST(TreeAegScope, ArmLocalTempIsNotLookedThroughAfterTheIf) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   t.in("c", Io_kind::boolean);
@@ -463,7 +458,7 @@ TEST(TreeAegScope, ArmLocalTempIsNotLookedThroughAfterTheIf) {
 
 TEST(TreeAegScope, UserNameWrittenInOneArmGetsAFreshValueAfterTheIf) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("c", Io_kind::boolean);
   t.op(N::Lnast_ntype_plus, "%a", {"u", "1"});
@@ -483,13 +478,13 @@ TEST(TreeAegScope, UserNameWrittenInOneArmGetsAFreshValueAfterTheIf) {
 // `x + y` must not start reading %t.
 TEST(TreeAegScope, RetiredArmNameIsNeverReadAgain) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   t.in("z");
   t.in("c", Io_kind::boolean);
   t.op(N::Lnast_ntype_plus, "%t", {"x", "y"});
-  auto p              = t.store("p", "%t");
+  auto p = t.store("p", "%t");
   auto [node, th, el] = t.branch("c", false);
   t.store("%t", "z", th);
   t.op(N::Lnast_ntype_plus, "%u", {"x", "y"});
@@ -501,7 +496,7 @@ TEST(TreeAegScope, RetiredArmNameIsNeverReadAgain) {
 
 TEST(TreeAegScope, OuterExpressionIsSharedInsideAnArm) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   t.in("c", Io_kind::boolean);
@@ -519,7 +514,7 @@ TEST(TreeAegScope, OuterExpressionIsSharedInsideAnArm) {
 TEST(TreeAegScope, NoHolderSurvivesABarrier) {
   for (const auto kind : {N::Lnast_ntype_unique_if, N::Lnast_ntype_rolled_for, N::Lnast_ntype_tick}) {
     Rules_off off;
-    Tree      t;
+    Tree t;
     t.in("x");
     t.in("y");
     t.in("c", Io_kind::boolean);
@@ -542,7 +537,7 @@ TEST(TreeAegScope, NoHolderSurvivesABarrier) {
 
 TEST(TreeAegScope, BacktickedSpellingIsTheSameName) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.op(N::Lnast_ntype_plus, "%a", {"`u`", "1"});
   t.store("u", "x");  // tolg's canon_io_name: one binding under both spellings
@@ -556,7 +551,7 @@ TEST(TreeAegScope, RenameKeepsTheHoldersSpelling) {
   // The runner's DCE keys reads by spelling: a reader renamed to `` `x` `` must
   // spell it as the read that bound it, or the definitions of that spelling die.
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.store("%c", "`x`");
   auto o = t.store("o", "%c");
@@ -566,7 +561,7 @@ TEST(TreeAegScope, RenameKeepsTheHoldersSpelling) {
 
 TEST(TreeAegScope, RegionMarkerStopsSharing) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   t.op(N::Lnast_ntype_plus, "%a", {"x", "y"});
@@ -585,7 +580,7 @@ TEST(TreeAegScope, SynthAttributeKeepsItsDriverApart) {
   // the attr_set follows the value statement, and tolg anchors it on n1's
   // driver. Sharing the earlier cell would put the prefix adder on n0's logic.
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   t.op(N::Lnast_ntype_plus, "%a", {"x", "y"});
@@ -606,14 +601,14 @@ TEST(TreeAegScope, SynthAttributeColorsItsWholeCone) {
   // tolg spreads a declaration attribute over n's whole fan-in cone: the
   // inner `x + y` of `n = (x + y) + z` must not be shared with m's `x + y`.
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   t.in("z");
   t.op(N::Lnast_ntype_plus, "%a", {"x", "y"});
   t.store("m", "%a");
   t.op(N::Lnast_ntype_plus, "%b", {"x", "y"});
-  auto c    = t.op(N::Lnast_ntype_plus, "%c", {"%b", "z"});
+  auto c = t.op(N::Lnast_ntype_plus, "%c", {"%b", "z"});
   auto attr = t.ln->add_child(t.body, N::create_attr_set());
   t.ln->add_child(attr, Lnast_node::create_ref("n"));
   t.ln->add_child(attr, Lnast_node::create_const("synth.adder"));
@@ -629,7 +624,7 @@ TEST(TreeAegScope, SynthAttributeCoversStreamSsaVersions) {
   // A later write of an attributed name is the SSA version n___ssa_1, an
   // anchor root to tolg too: an unannotated twin after it must not read it.
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   auto attr = t.ln->add_child(t.body, N::create_attr_set());
@@ -717,7 +712,7 @@ TEST(TreeAegScope, RefusedRespellNeverHoldsTheValue) {
 
 TEST(TreeAegScope, NoReaderAfterTheDefaultPrologueReadsAPrologueTemp) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("b", Io_kind::integer, Io_sig::none, /*has_default=*/true);
   t.op(N::Lnast_ntype_plus, "%p", {"x", "1"});
@@ -734,14 +729,14 @@ TEST(TreeAegScope, NoReaderAfterTheDefaultPrologueReadsAPrologueTemp) {
 
 TEST(TreeAegRulesOff, SharedExpressionReadersReadTheFirstName) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   t.op(N::Lnast_ntype_plus, "%a", {"x", "y"});
   t.op(N::Lnast_ntype_plus, "%b", {"y", "x"});
   auto o1 = t.store("o1", "%a");
   auto o2 = t.store("o2", "%b");
-  auto u  = t.op(N::Lnast_ntype_mult, "%m", {"%b", "3"});
+  auto u = t.op(N::Lnast_ntype_mult, "%m", {"%b", "3"});
   t.store("o3", "%m");
   const auto st = t.run();
   EXPECT_EQ(rhs(*t.ln, o1), "%a");
@@ -757,12 +752,12 @@ TEST(TreeAegRulesOff, SharedExpressionReadersReadTheFirstName) {
 // compile walks must simplify alike.
 TEST(TreeAegRulesOff, DeadDefinitionNeverHoldsAValue) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.in("y");
   t.op(N::Lnast_ntype_plus, "%d", {"x", "y"});
   t.op(N::Lnast_ntype_plus, "%l", {"x", "y"});
-  auto       o  = t.store("o", "%l");
+  auto o = t.store("o", "%l");
   const auto st = t.run();
   EXPECT_EQ(rhs(*t.ln, o), "%l");
   EXPECT_EQ(st.forwarded, 0U);
@@ -771,7 +766,7 @@ TEST(TreeAegRulesOff, DeadDefinitionNeverHoldsAValue) {
 
 TEST(TreeAegRulesOff, StoreCopyOfAnInputIsLookedThrough) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.store("%c", "x");
   auto o = t.store("o", "%c");
@@ -781,7 +776,7 @@ TEST(TreeAegRulesOff, StoreCopyOfAnInputIsLookedThrough) {
 
 TEST(TreeAegRulesOff, StoreNeverReadsAnAggregateOrOpaqueName) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.op(N::Lnast_ntype_func_call, "%f", {"callee", "x"});
   t.store("%c", "%f");
@@ -795,7 +790,7 @@ TEST(TreeAegRulesOff, StoreNeverReadsAnAggregateOrOpaqueName) {
 
 TEST(TreeAegRulesOff, UnknownLiteralIsNeverCopied) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.in("x");
   t.op(N::Lnast_ntype_plus, "%l", {"x", "0ub1?"});
   t.op(N::Lnast_ntype_plus, "%k", {"x", "0ub1?"});
@@ -811,7 +806,7 @@ TEST(TreeAegRulesOff, UnknownLiteralIsNeverCopied) {
 
 TEST(TreeAegRulesOff, ConstantOfUnknownKindIsNotSubstituted) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.op(N::Lnast_ntype_bit_and, "%t", {"u", "0"});
   auto o = t.store("o", "%t");
   t.run();
@@ -820,7 +815,7 @@ TEST(TreeAegRulesOff, ConstantOfUnknownKindIsNotSubstituted) {
 
 TEST(TreeAegRulesOff, BoolConstantIsSpelledAsBool) {
   Rules_off off;
-  Tree      t;
+  Tree t;
   t.op(N::Lnast_ntype_log_not, "%e", {"true"});
   auto o = t.store("o", "%e");
   const auto st = t.run();
@@ -851,7 +846,7 @@ TEST(TreeAegRulesOn, ProductCancellationRequiresANonzeroDivisor) {
   t.op(N::Lnast_ntype_div, "%q", {"%p", "-3"});
   t.op(N::Lnast_ntype_mult, "%u", {"x", "d"});
   t.op(N::Lnast_ntype_div, "%v", {"%u", "d"});
-  auto known   = t.store("known", "%q");
+  auto known = t.store("known", "%q");
   auto unknown = t.store("unknown", "%v");
   EXPECT_GT(applied(t.run(), "div_cancel_product"), 0U);
   EXPECT_EQ(rhs(*t.ln, known), "x");
@@ -935,7 +930,7 @@ TEST(TreeAegRulesOn, NegatedComparesRoundTrip) {
   t.store("o2", "%le");
   t.store("o3", "%ge");
   const auto before = t.dump();
-  const auto st     = t.run();
+  const auto st = t.run();
   EXPECT_EQ(t.dump(), before);
   EXPECT_EQ(st.respelled, 0U);
   EXPECT_EQ(t.ln->get_type(ne), N::Lnast_ntype_ne);
@@ -1060,7 +1055,7 @@ TEST(TreeAegRulesOn, ClockOperandStaysOpaque) {
   t.op(N::Lnast_ntype_bit_and, "%g2", {"clk", "en"});
   auto o = t.store("o", "%g2");
   const auto before = kids(*t.ln, g1);
-  const auto st     = t.run();
+  const auto st = t.run();
   EXPECT_EQ(kids(*t.ln, g1), before);
   EXPECT_EQ(rhs(*t.ln, o), "%g2");
   EXPECT_EQ(st.imported, 0U);
@@ -1157,7 +1152,7 @@ TEST(TreeAegRulesOn, UnboundedOutputConeKeepsItsSpelling) {
   auto m = t.op(N::Lnast_ntype_minus, "%u", {"%t", "1"});
   auto o = t.store("o", "%u");
   t.op(N::Lnast_ntype_plus, "%v", {"a", "b"});
-  auto w        = t.store("w", "%v");
+  auto w = t.store("w", "%v");
   const auto st = t.run();
   EXPECT_EQ(rhs(*t.ln, o), "%u");
   EXPECT_EQ(t.ln->get_type(m), N::Lnast_ntype_minus);
@@ -1200,9 +1195,9 @@ TEST(TreeAegTiming, StageValueIsNeverFoldedAway) {
     t.out("o");
     t.declare("r", "reg", 3);
     t.store("r", "a");
-    auto       d  = t.op(N::Lnast_ntype_minus, "%d", {"r", "r"});
-    auto       s  = t.op(N::Lnast_ntype_plus, "%s", {"%d", "b"});
-    auto       o  = t.store("o", "%s");
+    auto d = t.op(N::Lnast_ntype_minus, "%d", {"r", "r"});
+    auto s = t.op(N::Lnast_ntype_plus, "%s", {"%d", "b"});
+    auto o = t.store("o", "%s");
     const auto st = timed ? t.run_timed() : t.run();
     if (!timed) {
       EXPECT_EQ(rhs(*t.ln, o), "b");  // the fold a timed unit must not make
@@ -1222,7 +1217,7 @@ TEST(TreeAegTiming, CycleCheckConeKeepsItsSpelling) {
   t.in("a");
   t.out("o");
   t.op(N::Lnast_ntype_minus, "%d", {"a", "a"});
-  auto z  = t.store("z", "%d");
+  auto z = t.store("z", "%d");
   auto tc = t.ln->add_child(t.body, N::create_timecheck());
   t.ln->add_child(tc, Lnast_node::create_ref("z"));
   t.ln->add_child(tc, Lnast_node::create_const("2"));
@@ -1355,8 +1350,8 @@ std::shared_ptr<Tree> mixed_tree() {
 }  // namespace
 
 TEST(TreeAegValidity, EveryRefStaysBoundIdempotentAndDeterministic) {
-  auto       a = mixed_tree();
-  auto       b = mixed_tree();
+  auto a = mixed_tree();
+  auto b = mixed_tree();
   const auto s = a->run();
   b->run();
   EXPECT_GT(s.forwarded + s.respelled + s.consts, 0U);
@@ -1383,7 +1378,7 @@ double time_chain(int n, upass::Staging_rewrite_stats& st) {
     t.store(std::format("q{}", i), std::format("%p{}", i));
   }
   const auto t0 = std::chrono::steady_clock::now();
-  st            = t.run();
+  st = t.run();
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 }  // namespace
@@ -1417,13 +1412,11 @@ double time_plus_minus(int n, upass::Staging_rewrite_stats& st) {
   t.out("o");
   t.op(N::Lnast_ntype_plus, "%s1", {"a0", "a1"});
   for (int i = 2; i < n; ++i) {
-    t.op(i % 2 == 0 ? N::Lnast_ntype_minus : N::Lnast_ntype_plus,
-         std::format("%s{}", i),
-         {std::format("%s{}", i - 1), std::format("a{}", i)});
+    t.op(i % 2 == 0 ? N::Lnast_ntype_minus : N::Lnast_ntype_plus, std::format("%s{}", i), {std::format("%s{}", i - 1), std::format("a{}", i)});
   }
   t.store("o", std::format("%s{}", n - 1));
   const auto t0 = std::chrono::steady_clock::now();
-  st            = t.run();
+  st = t.run();
   return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
 }
 }  // namespace
@@ -1455,7 +1448,7 @@ TEST(TreeAegScale, LinearInTheTree) {
   // load, not the growth.
   double t10 = time_chain(10000, s10), t100 = time_chain(100000, s100);
   for (int rep = 0; rep < 2; ++rep) {
-    t10  = std::min(t10, time_chain(10000, s10));
+    t10 = std::min(t10, time_chain(10000, s10));
     t100 = std::min(t100, time_chain(100000, s100));
   }
   EXPECT_EQ(s10.budget_hit, 0U);
@@ -1479,7 +1472,7 @@ double time_nested_ifs(int depth) {
     const auto c = std::format("%c{}", i);
     t.op(N::Lnast_ntype_eq, c, {"s", std::to_string(i)}, at);
     auto [node, th, el] = t.branch(c, true, at);
-    std::string prev    = "x";
+    std::string prev = "x";
     for (int k = 0; k < 8; ++k) {
       const auto v = std::format("%v{}_{}", i, k);
       t.op(N::Lnast_ntype_plus, v, {prev, k % 2 == 0 ? std::string_view{"y"} : std::string_view{"3"}}, th);
@@ -1532,8 +1525,8 @@ std::shared_ptr<Lnast> cse_unit() {
 bool defines(const Lnast& ln, std::string_view name, bool skip_dead) {
   for (const auto& nid : ln.depth_preorder(ln.get_root())) {
     const auto p = nid.parent();
-    if (N::is_ref(ln.get_type(nid)) && nid.is_first_child() && ln.get_name(nid) == name && !p.is_invalid()
-        && !N::is_store(ln.get_type(p)) && !(skip_dead && ln.is_dce_dead(p))) {
+    if (N::is_ref(ln.get_type(nid)) && nid.is_first_child() && ln.get_name(nid) == name && !p.is_invalid() && !N::is_store(ln.get_type(p))
+        && !(skip_dead && ln.is_dce_dead(p))) {
       return true;
     }
   }
@@ -1584,12 +1577,12 @@ TEST(TreeAegRunner, OnlyABodyTolgAloneReadsIsRewritten) {
   for (const std::string_view kind : {"mod", "pipe", "comb", ""}) {
     auto ln = cse_unit();
     ln->set_lambda_kind(kind);
-    auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+    auto lm = std::make_shared<upass::Lnast_manager>(ln);
     uPass_runner runner(lm, {"constprop"});
     runner.set_staging_rewrite(&upass::aeg::rewrite_staging);
     runner.run();
     const bool tolg_only = kind == "mod" || kind == "pipe";
-    const bool comb      = kind == "comb";
+    const bool comb = kind == "comb";
     EXPECT_EQ(runner.staging_rewrite_stats().units, tolg_only || comb ? 1U : 0U) << kind;
     auto lowering = runner.take_lowering_staging();
     EXPECT_EQ(lowering != nullptr, comb) << kind;
@@ -1605,8 +1598,8 @@ TEST(TreeAegRunner, OnlyABodyTolgAloneReadsIsRewritten) {
 }
 
 TEST(TreeAegRunner, WithoutTheHookStagingIsUnchanged) {
-  auto         ln = cse_unit();
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto ln = cse_unit();
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();

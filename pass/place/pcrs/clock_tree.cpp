@@ -31,8 +31,7 @@ void characterize_clock_driver(Clock_driver& driver, const liberty::timing::Cell
   using liberty::timing::Arc;
   std::array<std::vector<const Arc*>, 2> edges;
   for (const auto& arc : out->second.arcs) {
-    if (arc.related_pin != driver.input
-        || (!arc.type.starts_with("combinational") && arc.type != "rising_edge" && arc.type != "falling_edge")
+    if (arc.related_pin != driver.input || (!arc.type.starts_with("combinational") && arc.type != "rising_edge" && arc.type != "falling_edge")
         || !arc.unsupported.empty()) {
       continue;
     }
@@ -45,7 +44,7 @@ void characterize_clock_driver(Clock_driver& driver, const liberty::timing::Cell
   if (edges[0].empty() || edges[1].empty()) {
     return;
   }
-  const auto&            thresholds = cell.thresholds;
+  const auto& thresholds = cell.thresholds;
   // A FO4 buffer driven by another FO4 buffer gives a library-scaled reference
   // before the parent's size is known. Final STA propagates its actual input waveform.
   liberty::timing::Query query{0, 4 * driver.input_ff};
@@ -58,12 +57,11 @@ void characterize_clock_driver(Clock_driver& driver, const liberty::timing::Cell
     }
     query.input_slew_ps = slew;
   }
-  query.input_slew_ps      = input_slew_ps.value_or(query.input_slew_ps);
+  query.input_slew_ps = input_slew_ps.value_or(query.input_slew_ps);
   driver.reference_slew_ps = query.input_slew_ps;
   for (size_t t = 0; t < edges.size(); ++t) {
     const auto factor
-        = std::log(t == 0 ? (1 - thresholds.lower[t]) / (1 - thresholds.upper[t]) : thresholds.upper[t] / thresholds.lower[t])
-          / thresholds.slew_derate;
+        = std::log(t == 0 ? (1 - thresholds.lower[t]) / (1 - thresholds.upper[t]) : thresholds.upper[t] / thresholds.lower[t]) / thresholds.slew_derate;
     for (const auto* arc : edges[t]) {
       driver.arcs.push_back({arc->delay[t]->output_load_slice(query), arc->slew[t]->output_load_slice(query), factor});
     }
@@ -83,15 +81,15 @@ struct Bounds {
 
 }  // namespace
 struct Clock_plan_cache::State {
-  const std::vector<Clock_driver>*                           library = nullptr;
-  Clock_limits                                               limits{};
-  bool                                                       reuse_regions = false;
-  std::vector<Clock_sink>                                    membership;
-  Clock_tree                                                 groups;
-  std::map<std::string, double, std::less<>>                 leaf_wire_skew_ps;
-  std::vector<Load>                                          top;
-  size_t                                                     first_leaf = 0;
-  bool                                                       has_flops  = false;
+  const std::vector<Clock_driver>* library = nullptr;
+  Clock_limits limits{};
+  bool reuse_regions = false;
+  std::vector<Clock_sink> membership;
+  Clock_tree groups;
+  std::map<std::string, double, std::less<>> leaf_wire_skew_ps;
+  std::vector<Load> top;
+  size_t first_leaf = 0;
+  bool has_flops = false;
   std::map<std::vector<double>, std::optional<Clock_branch>> fits;
 };
 namespace {
@@ -103,31 +101,21 @@ public:
       : sinks(s), drivers(d), limits(l), cache(session) {}
 
   Clock_tree run(const std::optional<Clock_source>& source, Plan_depth depth, bool reuse_regions = false) {
-    std::vector<Load>             ordinary, top;
+    std::vector<Load> ordinary, top;
     std::unordered_set<Pin_label> names;
-    std::map<Pin_label, Name>     fork_homes;
+    std::map<Pin_label, Name> fork_homes;
     for (size_t i = 0; i < sinks.size(); ++i) {
       const auto& s = sinks[i];
-      if (s.name.empty() || !names.insert(s.name).second || !std::isfinite(s.x_um) || !std::isfinite(s.y_um)
-          || !nonnegative(s.cap_ff) || !nonnegative(s.max_slew_ps) || !s.valid_downstream()
-          || !nonnegative(s.insertion_ps) || !std::isfinite(s.wanted_ps) || !nonnegative(s.leaf_delay_ps)) {
+      if (s.name.empty() || !names.insert(s.name).second || !std::isfinite(s.x_um) || !std::isfinite(s.y_um) || !nonnegative(s.cap_ff)
+          || !nonnegative(s.max_slew_ps) || !s.valid_downstream() || !nonnegative(s.insertion_ps) || !std::isfinite(s.wanted_ps)
+          || !nonnegative(s.leaf_delay_ps)) {
         throw std::invalid_argument(
             std::format("invalid or duplicate clock sink {} (at {} um, {} {} fF, max slew {} ps, "
                         "downstream {}/{} ps, insertion {} ps, wanted {} ps, leaf delay {} ps)",
-                        s.name.str(),
-                        s.x_um,
-                        s.y_um,
-                        s.cap_ff,
-                        s.max_slew_ps,
-                        s.downstream_ps,
-                        s.downstream_min_ps.value_or(s.downstream_ps),
-                        s.insertion_ps,
-                        s.wanted_ps,
-                        s.leaf_delay_ps));
+                        s.name.str(), s.x_um, s.y_um, s.cap_ff, s.max_slew_ps, s.downstream_ps, s.downstream_min_ps.value_or(s.downstream_ps), s.insertion_ps,
+                        s.wanted_ps, s.leaf_delay_ps));
       }
-      if (s.previous_position
-          && (!std::isfinite(s.previous_position->first) || !std::isfinite(s.previous_position->second)
-              || s.coupled_group.empty())) {
+      if (s.previous_position && (!std::isfinite(s.previous_position->first) || !std::isfinite(s.previous_position->second) || s.coupled_group.empty())) {
         throw std::invalid_argument("invalid previous position for clock-gate fork " + s.name);
       }
       if (!s.coupled_group.empty()) {
@@ -139,17 +127,17 @@ public:
           throw std::invalid_argument("a macro cannot belong to a discrete clock-gate fork");
         }
         auto [it, created] = groups.try_emplace(s.coupled_group, Bounds{s.x_um, s.y_um, s.x_um, s.y_um});
-        auto& b            = it->second;
-        b.xl               = std::min(b.xl, s.x_um);
-        b.xh               = std::max(b.xh, s.x_um);
-        b.yl               = std::min(b.yl, s.y_um);
-        b.yh               = std::max(b.yh, s.y_um);
+        auto& b = it->second;
+        b.xl = std::min(b.xl, s.x_um);
+        b.xh = std::max(b.xh, s.x_um);
+        b.yl = std::min(b.yl, s.y_um);
+        b.yh = std::max(b.yh, s.y_um);
         ++group_sizes[s.coupled_group];
       }
       ordinary.push_back({i, i, s.x_um, s.y_um, s.cap_ff, s.max_slew_ps});
     }
-    size_t                  first_leaf = 0;
-    bool                    has_flops  = false;
+    size_t first_leaf = 0;
+    bool has_flops = false;
     std::vector<Clock_sink> membership;
     if (cache) {
       membership = sinks;
@@ -157,27 +145,27 @@ public:
         sink.drive_steps.reset();
         sink.leaf_delay_ps = 0;
       }
-      if (!cache->state || cache->state->library != &drivers || cache->state->limits != limits
-          || cache->state->membership != membership || cache->state->reuse_regions != reuse_regions) {
-        cache->state                = std::make_shared<Clock_plan_cache::State>();
-        cache->state->library       = &drivers;
-        cache->state->limits        = limits;
+      if (!cache->state || cache->state->library != &drivers || cache->state->limits != limits || cache->state->membership != membership
+          || cache->state->reuse_regions != reuse_regions) {
+        cache->state = std::make_shared<Clock_plan_cache::State>();
+        cache->state->library = &drivers;
+        cache->state->limits = limits;
         cache->state->reuse_regions = reuse_regions;
-        cache->state->membership    = std::move(membership);
+        cache->state->membership = std::move(membership);
       }
     }
     if (cache && !cache->state->top.empty()) {
-      tree              = cache->state->groups;
-      top               = cache->state->top;
-      first_leaf        = cache->state->first_leaf;
-      has_flops         = cache->state->has_flops;
+      tree = cache->state->groups;
+      top = cache->state->top;
+      first_leaf = cache->state->first_leaf;
+      has_flops = cache->state->has_flops;
       leaf_wire_skew_ps = cache->state->leaf_wire_skew_ps;
       ++cache->grouping_hits;
     } else {
       std::ranges::sort(ordinary, [&](const Load& a, const Load& b) { return sinks[a.id].name < sinks[b.id].name; });
       // A hard macro has its own insertion delay and arrival target. Never share its leaf driver with a flop.
       using Home = std::tuple<std::string_view, double, std::string_view>;  // chunk, band, leaf class
-      std::map<Home, std::vector<Load>>                    flop_groups;
+      std::map<Home, std::vector<Load>> flop_groups;
       // The band starts at the earliest effective arrival in it. Comparing
       // against that start bounds the full spread even for a chain of near ties.
       std::map<std::string_view, std::map<double, double>> bands;
@@ -212,12 +200,12 @@ public:
       }
       for (const auto& load : ordinary) {
         const auto& sink = sinks[load.id];
-        double      band = 0;
+        double band = 0;
         if (limits.balance && !sink.macro) {
-          const auto&  targets = bands.at(sink.chunk);
-          const double first   = targets.begin()->first;
+          const auto& targets = bands.at(sink.chunk);
+          const double first = targets.begin()->first;
           // Keep all pins of a discrete gate fork together.
-          band                 = sink.coupled_group.empty() ? targets.at(tail(sink)) : first;
+          band = sink.coupled_group.empty() ? targets.at(tail(sink)) : first;
         }
         if (sink.macro || (sink.separate_leaf && sink.coupled_group.empty())) {
           std::vector<Load> singleton{load};
@@ -245,18 +233,18 @@ public:
       }
       has_flops = !flop_groups.empty();
       if (cache) {
-        cache->state->groups            = tree;
-        cache->state->top               = top;
-        cache->state->first_leaf        = first_leaf;
-        cache->state->has_flops         = has_flops;
+        cache->state->groups = tree;
+        cache->state->top = top;
+        cache->state->first_leaf = first_leaf;
+        cache->state->has_flops = has_flops;
         cache->state->leaf_wire_skew_ps = leaf_wire_skew_ps;
       }
     }
     // Refit the scheduled leaves and pass their actual input loads into trunk sizing.
     for (size_t i = 0; i < top.size();) {
-      const auto&             leaf = tree.branches[top[i].id];
+      const auto& leaf = tree.branches[top[i].id];
       std::optional<unsigned> steps;
-      bool                    conflict = false;
+      bool conflict = false;
       for (const auto id : leaf.children) {
         const auto& sink = sinks[id];
         if (sink.drive_steps) {
@@ -279,7 +267,7 @@ public:
         continue;
       }
       auto members = leaf_loads(leaf);
-      auto fit     = fit_at(members, leaf.x_um, leaf.y_um, true, {}, nullptr, steps);
+      auto fit = fit_at(members, leaf.x_um, leaf.y_um, true, {}, nullptr, steps);
       if (!fit || fit->drive_steps != *steps) {
         throw Clock_drive_unavailable("unavailable clock leaf drive step at " + sinks[load.first].name);
       }
@@ -305,9 +293,9 @@ public:
       // Each stage drives the actual input capacitance of the preceding stage.
       // Stop at the closest realizable arrival without consuming a site for zero gain.
       while (requested > 1e-6 && tree.schedule_buffers < limits.repeater_sites) {
-        const auto                  member = std::span(&load, 1);
+        const auto member = std::span(&load, 1);
         std::optional<Clock_branch> best;
-        double                      error = requested;
+        double error = requested;
         for (size_t driver = 0; driver < drivers.size(); ++driver) {
           auto stage = fit_at(member, load.x, load.y, false, driver);
           if (!stage || stage->delay_ps <= 1e-6) {
@@ -316,14 +304,14 @@ public:
           const auto residual = std::abs(requested - stage->delay_ps);
           if (residual + 1e-6 < error) {
             error = residual;
-            best  = std::move(stage);
+            best = std::move(stage);
           }
         }
         if (!best) {
           break;
         }
         requested -= best->delay_ps;
-        load       = store_branch(member, std::move(*best), tree.branches.size());
+        load = store_branch(member, std::move(*best), tree.branches.size());
         ++tree.schedule_buffers;
       }
     }
@@ -350,15 +338,14 @@ public:
       }
     }
     while (top.size() > 1) {
-      if (limits.allow_source_fork && source && source->direct.empty() && top.size() <= limits.stage_fanout(false)
-          && faster_direct_fork(top, *source)) {
+      if (limits.allow_source_fork && source && source->direct.empty() && top.size() <= limits.stage_fanout(false) && faster_direct_fork(top, *source)) {
         break;
       }
       combine(top);
     }
     if (source && limits.allow_source_fork && source->direct.empty() && top.size() == 1) {
-      const auto& root        = tree.branches.at(top.front().id);
-      const bool  chunk_entry = tree.chunk_entries.size() == 1 && tree.chunk_entries.front().second == top.front().id;
+      const auto& root = tree.branches.at(top.front().id);
+      const bool chunk_entry = tree.chunk_entries.size() == 1 && tree.chunk_entries.front().second == top.front().id;
       // Within a home, a unary stage can implement a requested leaf delay.
       if (!root.leaf && (root.children.size() > 1 || chunk_entry)) {
         size_shared_root(top.front(), *source);
@@ -366,9 +353,8 @@ public:
     }
     if (source && (!top.empty() || !source->direct.empty())) {
       for (const auto& s : source->direct) {
-        if (s.name.empty() || !names.insert(s.name).second || !std::isfinite(s.x_um) || !std::isfinite(s.y_um)
-            || !nonnegative(s.cap_ff) || !nonnegative(s.max_slew_ps) || !s.valid_downstream()
-            || !nonnegative(s.insertion_ps) || !std::isfinite(s.wanted_ps)) {
+        if (s.name.empty() || !names.insert(s.name).second || !std::isfinite(s.x_um) || !std::isfinite(s.y_um) || !nonnegative(s.cap_ff)
+            || !nonnegative(s.max_slew_ps) || !s.valid_downstream() || !nonnegative(s.insertion_ps) || !std::isfinite(s.wanted_ps)) {
           throw std::invalid_argument("invalid direct clock sink " + s.name);
         }
         direct_loads.push_back({0, 0, s.x_um - source->x_um, s.y_um - source->y_um, s.cap_ff, s.max_slew_ps});
@@ -384,35 +370,33 @@ public:
         if (std::abs(head.x_um - source->x_um) + std::abs(head.y_um - source->y_um) > limits.source_root_um) {
           const size_t base_branches = tree.branches.size(), base_intervals = intervals.size();
           const size_t base_repeaters = tree.wire_repeaters;
-          const auto   original       = top.front();
+          const auto original = top.front();
           try {
-            top.front()      = bridge(top, source->x_um, source->y_um);
+            top.front() = bridge(top, source->x_um, source->y_um);
             tree.source_root = top.front().id;
           } catch (const Clock_infeasible&) {
             tree.branches.resize(base_branches);
             intervals.resize(base_intervals);
             tree.wire_repeaters = base_repeaters;
-            top.front()         = original;
+            top.front() = original;
           }
         }
       }
       const auto source_fit = [&] { return fit_at(top, source->x_um, source->y_um, false, {}, &source->driver); };
-      auto       trunk      = source_fit();
+      auto trunk = source_fit();
       if (!trunk && top.empty()) {
-        throw Clock_infeasible("existing source exceeds electrical limits on retained clock path to "
-                               + source->direct.front().name);
+        throw Clock_infeasible("existing source exceeds electrical limits on retained clock path to " + source->direct.front().name);
       }
       if (!trunk) {
-        const auto   original       = top.front();
-        const auto   original_stage = tree.branches.at(original.id);
+        const auto original = top.front();
+        const auto original_stage = tree.branches.at(original.id);
         const size_t base_branches = tree.branches.size(), base_intervals = intervals.size();
         const size_t base_repeaters = tree.wire_repeaters;
-        top.front()                 = bridge(top, source->x_um, source->y_um, &source->driver);
-        tree.source_repeaters       = tree.wire_repeaters - base_repeaters;
-        const auto& head            = tree.branches.at(top.front().id);
-        const auto& next            = tree.branches.at(head.children.front());
-        tree.source_pair_available
-            = source->direct.empty() && !next.leaf && (tree.source_repeaters > 1 || next.children.size() > 1);
+        top.front() = bridge(top, source->x_um, source->y_um, &source->driver);
+        tree.source_repeaters = tree.wire_repeaters - base_repeaters;
+        const auto& head = tree.branches.at(top.front().id);
+        const auto& next = tree.branches.at(head.children.front());
+        tree.source_pair_available = source->direct.empty() && !next.leaf && (tree.source_repeaters > 1 || next.children.size() > 1);
         if (tree.source_pair_available && (limits.balance || limits.source_drive_stages)) {
           size_source_pair(top.front(), *source, limits.balance || limits.source_drive_stages > 1);
         }
@@ -431,18 +415,18 @@ public:
                 throw std::logic_error("PCRS source chain does not reach its root");
               }
               sum += tree.branches.at(id).delay_ps;
-              id   = tree.branches.at(id).children.front();
+              id = tree.branches.at(id).children.front();
             }
             return sum;
           };
-          const double              from_source = trunk->delay_ps + chain_delay(top.front().id);
+          const double from_source = trunk->delay_ps + chain_delay(top.front().id);
           std::vector<Clock_branch> kept(tree.branches.begin() + base_branches, tree.branches.end());
-          std::vector<Interval>     kept_intervals(intervals.begin() + base_intervals, intervals.end());
-          const auto                kept_top       = top.front();
-          const auto                kept_original  = tree.branches.at(original.id);
-          const auto                kept_repeaters = tree.wire_repeaters;
-          const auto                kept_trunk     = trunk;
-          const auto                restore        = [&](std::vector<Clock_branch> branches, std::vector<Interval> ranges) {
+          std::vector<Interval> kept_intervals(intervals.begin() + base_intervals, intervals.end());
+          const auto kept_top = top.front();
+          const auto kept_original = tree.branches.at(original.id);
+          const auto kept_repeaters = tree.wire_repeaters;
+          const auto kept_trunk = trunk;
+          const auto restore = [&](std::vector<Clock_branch> branches, std::vector<Interval> ranges) {
             tree.branches.resize(base_branches);
             intervals.resize(base_intervals);
             tree.branches.insert(tree.branches.end(), branches.begin(), branches.end());
@@ -450,15 +434,15 @@ public:
           };
           restore({}, {});
           tree.branches.at(original.id) = original_stage;  // the pair sizing above may have resized it
-          tree.wire_repeaters           = base_repeaters;
-          top.front()                   = original;
-          bool buffered                 = false;
+          tree.wire_repeaters = base_repeaters;
+          top.front() = original;
+          bool buffered = false;
           try {
-            top.front()     = bridge(top, source->x_um, source->y_um);
+            top.front() = bridge(top, source->x_um, source->y_um);
             const auto near = source_fit();
-            buffered        = near && near->delay_ps + chain_delay(top.front().id) + 1 < from_source;
+            buffered = near && near->delay_ps + chain_delay(top.front().id) + 1 < from_source;
             if (buffered) {
-              trunk                      = near;
+              trunk = near;
               tree.source_pair_available = false;
             }
           } catch (const Clock_infeasible&) {
@@ -466,14 +450,13 @@ public:
           if (!buffered) {
             restore(std::move(kept), std::move(kept_intervals));
             tree.branches.at(original.id) = kept_original;
-            tree.wire_repeaters           = kept_repeaters;
-            top.front()                   = kept_top;
-            trunk                         = kept_trunk;
+            tree.wire_repeaters = kept_repeaters;
+            top.front() = kept_top;
+            trunk = kept_trunk;
           }
           tree.source_repeaters = tree.wire_repeaters - base_repeaters;
         }
-      } else if (limits.source_buffer && top.size() == 1
-                 && tree.wire_repeaters + tree.balance_buffers + tree.schedule_buffers < limits.repeater_sites) {
+      } else if (limits.source_buffer && top.size() == 1 && tree.wire_repeaters + tree.balance_buffers + tree.schedule_buffers < limits.repeater_sites) {
         // A weak existing driver (a discrete gate, an integrated gate, a small buffer from logic synthesis) on the wire to
         // the root is the slowest stage of its domain, and every sink below it pays that delay and its slew. When a buffer
         // beside the source is faster, the source drives that one input and the buffer drives the wire. An ideal port has
@@ -482,16 +465,16 @@ public:
           top.front() = store_branch(top, std::move(near->branch), tree.branches.size());
           ++tree.wire_repeaters;
           tree.source_repeaters = 1;
-          trunk                 = source_fit();
+          trunk = source_fit();
           if (!trunk) {
             throw std::logic_error("PCRS source buffer lost its fitted source stage");
           }
         }
       }
       tree.source_cell_delay_ps = trunk->cell_delay_ps;
-      tree.source_wire_um       = trunk->wire_um;
-      tree.source_load_ff       = trunk->load_ff;
-      tree.source_far_slew_ps   = trunk->far_slew_ps;
+      tree.source_wire_um = trunk->wire_um;
+      tree.source_load_ff = trunk->load_ff;
+      tree.source_far_slew_ps = trunk->far_slew_ps;
     }
     for (const auto& root : top) {
       tree.roots.push_back(root.id);
@@ -501,8 +484,8 @@ public:
     const auto include = [&](const auto& pins, const auto& arrivals) {
       for (size_t i = 0; i < pins.size(); ++i) {
         const auto& pin = pins[i];
-        effective.lo    = std::min(effective.lo, arrivals.at(i) + pin.tail_lo_ps());
-        effective.hi    = std::max(effective.hi, arrivals.at(i) + pin.tail_hi_ps());
+        effective.lo = std::min(effective.lo, arrivals.at(i) + pin.tail_lo_ps());
+        effective.hi = std::max(effective.hi, arrivals.at(i) + pin.tail_hi_ps());
       }
     };
     include(sinks, tree.arrival_ps);
@@ -518,14 +501,14 @@ public:
   static bool nonnegative(double x) { return std::isfinite(x) && x >= 0; }
 
 private:
-  const std::vector<Clock_sink>&             sinks;
-  const std::vector<Clock_driver>&           drivers;
-  const Clock_limits&                        limits;
-  Clock_tree                                 tree;
-  Clock_plan_cache*                          cache;
-  std::map<Pin_label, Bounds>                groups;
-  std::map<Pin_label, size_t>                group_sizes;  // pins in each discrete gate fork
-  std::set<Pin_label>                        cut_fork_names;  // forks already in tree.cut_forks
+  const std::vector<Clock_sink>& sinks;
+  const std::vector<Clock_driver>& drivers;
+  const Clock_limits& limits;
+  Clock_tree tree;
+  Clock_plan_cache* cache;
+  std::map<Pin_label, Bounds> groups;
+  std::map<Pin_label, size_t> group_sizes;  // pins in each discrete gate fork
+  std::set<Pin_label> cut_fork_names;       // forks already in tree.cut_forks
   std::map<std::string, double, std::less<>> leaf_wire_skew_ps;
   struct Interval {
     double lo = std::numeric_limits<double>::infinity(), hi = -std::numeric_limits<double>::infinity();
@@ -533,9 +516,9 @@ private:
   };
   mutable timing::fast::Elmore wire_solver;
   std::vector<Interval> intervals;
-  std::optional<double>        quantum_ps;
-  std::vector<Load>     direct_loads;
-  double                direct_slew = std::numeric_limits<double>::infinity();
+  std::optional<double> quantum_ps;
+  std::vector<Load> direct_loads;
+  double direct_slew = std::numeric_limits<double>::infinity();
 
   // The delay of the smallest stage the library can build into one input. Subtrees closer than half of it in
   // effective arrival are one band: padding below a stage's resolution costs a buffer for no gain.
@@ -561,14 +544,13 @@ private:
   // fork separately.
   void combine(std::vector<Load>& top) {
     if (limits.balance && top.size() > 1 && intervals.size() >= tree.branches.size()) {
-      const double        quantum = std::max(stage_quantum() / 2, limits.skew_bound_ps);
+      const double quantum = std::max(stage_quantum() / 2, limits.skew_bound_ps);
       std::vector<size_t> order(top.size());
       std::iota(order.begin(), order.end(), 0);
-      std::ranges::sort(order, [&](size_t a, size_t b) {
-        return std::tuple{intervals[top[a].id].hi, top[a].id} < std::tuple{intervals[top[b].id].hi, top[b].id};
-      });
+      std::ranges::sort(order,
+                        [&](size_t a, size_t b) { return std::tuple{intervals[top[a].id].hi, top[a].id} < std::tuple{intervals[top[b].id].hi, top[b].id}; });
       std::vector<std::vector<Load>> bands;
-      double                         start = 0;
+      double start = 0;
       for (const auto i : order) {
         const double hi = intervals[top[i].id].hi;
         if (bands.empty() || hi - start > quantum) {
@@ -608,14 +590,14 @@ private:
 
   struct Root_fit {
     Clock_branch branch;
-    double       delay_ps;
+    double delay_ps;
   };
 
   // The first repeater and the stage it drives are shared by every buffered sink.
   // Price the two together: speeding up the second stage also loads the first.
   void size_source_pair(Load& entry, const Clock_source& source, bool size_next) {
-    auto&             head = tree.branches.at(entry.id);
-    auto&             next = tree.branches.at(head.children.at(0));
+    auto& head = tree.branches.at(entry.id);
+    auto& next = tree.branches.at(head.children.at(0));
     std::vector<Load> loads;
     for (auto id : next.children) {
       const auto& branch = tree.branches.at(id);
@@ -623,8 +605,8 @@ private:
       loads.push_back({id, entry.first, branch.x_um, branch.y_um, driver.input_ff, driver.input_max_slew_ps});
     }
     const auto candidates = [&](size_t current) {
-      const double area  = drivers[current].area_um2;
-      double       upper = std::numeric_limits<double>::infinity();
+      const double area = drivers[current].area_um2;
+      double upper = std::numeric_limits<double>::infinity();
       for (const auto& driver : drivers) {
         if (driver.area_um2 > area) {
           upper = std::min(upper, driver.area_um2);
@@ -638,12 +620,12 @@ private:
       }
       return choices;
     };
-    const auto   heads     = candidates(head.driver);
+    const auto heads = candidates(head.driver);
     Clock_branch best_head = head, best_next = next;
-    const auto   input = [&](const Clock_branch& b, size_t id) {
+    const auto input = [&](const Clock_branch& b, size_t id) {
       return Load{id, entry.first, b.x_um, b.y_um, drivers[b.driver].input_ff, drivers[b.driver].input_max_slew_ps};
     };
-    std::pair  best_cost{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+    std::pair best_cost{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
     const auto children = size_next ? candidates(next.driver) : std::vector<size_t>{next.driver};
     for (auto j : children) {
       const auto child = fit_at(loads, next.x_um, next.y_um, false, j);
@@ -657,7 +639,7 @@ private:
           continue;
         }
         const std::array parent_input{input(*parent, entry.id)};
-        const auto       upstream = fit_at(parent_input, source.x_um, source.y_um, false, {}, &source.driver);
+        const auto upstream = fit_at(parent_input, source.x_um, source.y_um, false, {}, &source.driver);
         if (!upstream || (limits.source_fork_cap_ff && upstream->load_ff > *limits.source_fork_cap_ff)) {
           continue;
         }
@@ -671,9 +653,9 @@ private:
     }
     best_head.children = std::move(head.children);
     best_next.children = std::move(next.children);
-    head               = std::move(best_head);
-    next               = std::move(best_next);
-    entry              = input(head, entry.id);
+    head = std::move(best_head);
+    next = std::move(best_next);
+    entry = input(head, entry.id);
   }
 
   std::optional<Root_fit> fit_shared_root(std::span<const Load> children, double x, double y, const Clock_source& source) const {
@@ -684,15 +666,14 @@ private:
         continue;
       }
       const auto& d = drivers[size];
-      const Load  input{0, children.front().first, x, y, d.input_ff, d.input_max_slew_ps};
-      const auto  upstream = fit_at(std::span(&input, 1), source.x_um, source.y_um, false, {}, &source.driver);
+      const Load input{0, children.front().first, x, y, d.input_ff, d.input_max_slew_ps};
+      const auto upstream = fit_at(std::span(&input, 1), source.x_um, source.y_um, false, {}, &source.driver);
       if (!upstream || (limits.source_fork_cap_ff && upstream->load_ff > *limits.source_fork_cap_ff)) {
         continue;
       }
       const double delay = upstream->delay_ps + stage->delay_ps;
       if (!best
-          || std::tie(delay, d.area_um2, d.master)
-                 < std::tie(best->delay_ps, drivers[best->branch.driver].area_um2, drivers[best->branch.driver].master)) {
+          || std::tie(delay, d.area_um2, d.master) < std::tie(best->delay_ps, drivers[best->branch.driver].area_um2, drivers[best->branch.driver].master)) {
         best = Root_fit{*stage, delay};
       }
     }
@@ -700,7 +681,7 @@ private:
   }
 
   void size_shared_root(Load& entry, const Clock_source& source) {
-    auto&             root = tree.branches.at(entry.id);
+    auto& root = tree.branches.at(entry.id);
     std::vector<Load> children;
     for (auto child : root.children) {
       const auto& b = tree.branches.at(child);
@@ -709,11 +690,11 @@ private:
     }
     if (auto best = fit_shared_root(children, root.x_um, root.y_um, source)) {
       best->branch.children = std::move(root.children);
-      root                  = std::move(best->branch);
+      root = std::move(best->branch);
       if (limits.balance) {
         intervals[entry.id] = arrival_interval(root, children);
       }
-      entry.cap      = drivers[root.driver].input_ff;
+      entry.cap = drivers[root.driver].input_ff;
       entry.max_slew = drivers[root.driver].input_max_slew_ps;
     }
   }
@@ -733,7 +714,7 @@ private:
 
   void measure_arrivals(const std::optional<Clock_source>& source) {
     std::vector<double> inputs(tree.branches.size());
-    const auto          branch_input = [&](size_t id) {
+    const auto branch_input = [&](size_t id) {
       const auto& b = tree.branches[id];
       const auto& d = drivers[b.driver];
       return Load{id, 0, b.x_um, b.y_um, d.input_ff, d.input_max_slew_ps};
@@ -751,7 +732,7 @@ private:
     }
     tree.arrival_ps.resize(sinks.size());
     for (size_t i = tree.branches.size(); i-- > 0;) {
-      auto& b            = tree.branches[i];
+      auto& b = tree.branches[i];
       b.input_arrival_ps = inputs[i];
       std::vector<Load> loads;
       if (b.leaf) {
@@ -761,7 +742,7 @@ private:
           loads.push_back(branch_input(child));
         }
       }
-      const auto   wire   = solve_wire(loads, b.x_um, b.y_um, false, b.leaf);
+      const auto wire = solve_wire(loads, b.x_um, b.y_um, false, b.leaf);
       const double output = inputs[i] + b.cell_delay_ps;
       for (size_t j = 0; j < loads.size(); ++j) {
         (b.leaf ? tree.arrival_ps : inputs)[loads[j].id] = output + wire.delays[j];
@@ -773,15 +754,14 @@ private:
   }
 
   struct Wire_load {
-    double              length = 0, cap = 0, max_delay = 0, max_wire_slew = 0;
+    double length = 0, cap = 0, max_delay = 0, max_wire_slew = 0;
     std::vector<double> delays;
   };
 
   Wire_load solve_wire(std::span<const Load> loads, double x, double y, bool existing, bool leaf) const {
     const auto dbu = limits.dbu_per_um;
-    const auto base
-        = limits.directional_rc.value_or(std::array{limits.wire_ohm_um, limits.wire_ff_um, limits.wire_ohm_um, limits.wire_ff_um});
-    const auto                             rc = existing ? base : (leaf ? limits.leaf_rc : limits.trunk_rc).value_or(base);
+    const auto base = limits.directional_rc.value_or(std::array{limits.wire_ohm_um, limits.wire_ff_um, limits.wire_ohm_um, limits.wire_ff_um});
+    const auto rc = existing ? base : (leaf ? limits.leaf_rc : limits.trunk_rc).value_or(base);
     const size_t pin_count = 1 + loads.size() + (existing ? direct_loads.size() : 0);
     std::vector<std::pair<double, double>> pins;
     std::vector<float> cap;
@@ -815,27 +795,26 @@ private:
     }
     Wire_load wire;
     wire.length = net.wire_length_um;
-    wire.cap    = wire_solver.total_cap_ff();
+    wire.cap = wire_solver.total_cap_ff();
     wire.delays.reserve(pins.size() - 1);
     float max_impulse_ps2 = 0;
     for (size_t i = 1; i < pins.size(); ++i) {
       const double delay = wire_solver.delay_ps(i);
       wire.delays.push_back(delay);
-      wire.max_delay     = std::max(wire.max_delay, delay);
+      wire.max_delay = std::max(wire.max_delay, delay);
       max_impulse_ps2 = std::max(max_impulse_ps2, wire_solver.impulse_ps2(i));
     }
     wire.max_wire_slew = std::sqrt(double(max_impulse_ps2));
     return wire;
   }
 
-  Interval arrival_interval(const Clock_branch& branch, std::span<const Load> loads,
-                            std::optional<std::pair<size_t, Interval>> substitute = {}) const {
+  Interval arrival_interval(const Clock_branch& branch, std::span<const Load> loads, std::optional<std::pair<size_t, Interval>> substitute = {}) const {
     const auto wire = solve_wire(loads, branch.x_um, branch.y_um, false, branch.leaf);
-    Interval   result;
+    Interval result;
     for (size_t i = 0; i < loads.size(); ++i) {
-      const auto   id    = loads[i].id;
+      const auto id = loads[i].id;
       const double delay = branch.cell_delay_ps + wire.delays[i];
-      Interval     tail;
+      Interval tail;
       if (branch.leaf) {
         tail.lo = sinks[id].tail_lo_ps();
         tail.hi = sinks[id].tail_hi_ps();
@@ -859,10 +838,10 @@ private:
       return;
     }
     const double target = before.hi;
-    const auto   error  = [&](const Clock_branch& stage, const Wire_load& net, std::optional<std::pair<size_t, Interval>> changed) {
+    const auto error = [&](const Clock_branch& stage, const Wire_load& net, std::optional<std::pair<size_t, Interval>> changed) {
       double sum = 0;
       for (size_t i = 0; i < loads.size(); ++i) {
-        const auto   range = changed && changed->first == i ? changed->second : intervals[loads[i].id];
+        const auto range = changed && changed->first == i ? changed->second : intervals[loads[i].id];
         const double delay = stage.cell_delay_ps + net.delays[i];
         const double lo = target - delay - range.lo, hi = target - delay - range.hi;
         sum += lo * lo + hi * hi;
@@ -871,48 +850,46 @@ private:
     };
     // A long downstream gate path can take several stages to match. Each accepted
     // stage reduces the error and consumes a site from the common placement budget.
-    std::vector<bool>   used(loads.size());
+    std::vector<bool> used(loads.size());
     std::vector<double> padded(loads.size());  // delay added to each arm so far
     while (tree.wire_repeaters + tree.balance_buffers + tree.schedule_buffers < limits.repeater_sites
            && before.spread() > std::max(1e-6, limits.skew_bound_ps)) {
       struct Choice {
         Clock_branch stub, parent;
-        Interval     range;
-        double       error;
+        Interval range;
+        double error;
       };
       std::optional<Choice> best;
-      const auto            wire     = solve_wire(loads, parent.x_um, parent.y_um, false, false);
-      const auto            baseline = error(parent, wire, {});
-      size_t                side     = loads.size();
+      const auto wire = solve_wire(loads, parent.x_um, parent.y_um, false, false);
+      const auto baseline = error(parent, wire, {});
+      size_t side = loads.size();
       for (size_t i = 0; i < loads.size(); ++i) {
-        if (!used[i]
-            && (side == loads.size()
-                || intervals[loads[i].id].lo + wire.delays[i] < intervals[loads[side].id].lo + wire.delays[side])) {
+        if (!used[i] && (side == loads.size() || intervals[loads[i].id].lo + wire.delays[i] < intervals[loads[side].id].lo + wire.delays[side])) {
           side = i;
         }
       }
       if (side == loads.size()) {
         break;
       }
-      used[side]         = true;
-      const auto child   = loads[side];
-      auto       members = std::span(&loads[side], 1);
+      used[side] = true;
+      const auto child = loads[side];
+      auto members = std::span(&loads[side], 1);
       for (size_t d = 0; d < drivers.size(); ++d) {
         auto stub = fit_at(members, child.x, child.y, false, d);
         if (!stub || stub->delay_ps <= 0 || stub->delay_ps >= 2 * before.spread()
             || (limits.pad_limit_ps >= 0 && padded[side] + stub->delay_ps > limits.pad_limit_ps)) {
           continue;
         }
-        auto tail             = intervals[child.id];
-        tail.lo              += stub->delay_ps;
-        tail.hi              += stub->delay_ps;
-        loads[side].cap       = drivers[d].input_ff;
-        loads[side].max_slew  = drivers[d].input_max_slew_ps;
-        auto fork             = fit_at(loads, parent.x_um, parent.y_um, false);
+        auto tail = intervals[child.id];
+        tail.lo += stub->delay_ps;
+        tail.hi += stub->delay_ps;
+        loads[side].cap = drivers[d].input_ff;
+        loads[side].max_slew = drivers[d].input_max_slew_ps;
+        auto fork = fit_at(loads, parent.x_um, parent.y_um, false);
         if (fork) {
-          const auto range      = arrival_interval(*fork, loads, std::pair{side, tail});
+          const auto range = arrival_interval(*fork, loads, std::pair{side, tail});
           const auto trial_wire = solve_wire(loads, fork->x_um, fork->y_um, false, false);
-          const auto cost       = error(*fork, trial_wire, std::pair{side, tail});
+          const auto cost = error(*fork, trial_wire, std::pair{side, tail});
           if (range.spread() <= before.spread() + 1e-6 && range.hi <= before.hi + 1e-6 && cost + 1e-6 < baseline
               && (!best
                   || std::tuple{cost, drivers[d].area_um2, drivers[d].master}
@@ -926,35 +903,35 @@ private:
         continue;
       }
       padded[side] += best->stub.delay_ps;
-      loads[side]   = store_branch(members, std::move(best->stub), tree.branches.size());
-      parent        = std::move(best->parent);
-      before        = best->range;
+      loads[side] = store_branch(members, std::move(best->stub), tree.branches.size());
+      parent = std::move(best->parent);
+      before = best->range;
       ++tree.balance_buffers;
       std::fill(used.begin(), used.end(), false);
     }
   }
 
   Clock_tree::Leaf_metrics leaf_metrics(size_t begin) const {
-    const auto               leaves = std::span(tree.branches).subspan(begin);
+    const auto leaves = std::span(tree.branches).subspan(begin);
     Clock_tree::Leaf_metrics metrics{leaves.front().delay_ps, leaves.front().delay_ps};
-    double                   sum = 0;
+    double sum = 0;
     for (const auto& leaf : leaves) {
-      metrics.min_delay_ps  = std::min(metrics.min_delay_ps, leaf.delay_ps);
-      metrics.max_delay_ps  = std::max(metrics.max_delay_ps, leaf.delay_ps);
-      metrics.wire_um      += leaf.wire_um;
+      metrics.min_delay_ps = std::min(metrics.min_delay_ps, leaf.delay_ps);
+      metrics.max_delay_ps = std::max(metrics.max_delay_ps, leaf.delay_ps);
+      metrics.wire_um += leaf.wire_um;
       ++metrics.size_histogram[leaf.children.size()];
       ++metrics.driver_histogram[drivers[leaf.driver].master];
       for (auto child : leaf.children) {
-        const double distance           = leaf.member_distance_um(sinks[child]);
-        metrics.star_wire_um           += distance;
-        metrics.max_member_distance_um  = std::max(metrics.max_member_distance_um, distance);
+        const double distance = leaf.member_distance_um(sinks[child]);
+        metrics.star_wire_um += distance;
+        metrics.max_member_distance_um = std::max(metrics.max_member_distance_um, distance);
         ++metrics.members;
       }
       sum += leaf.delay_ps;
     }
     const auto mean = sum / leaves.size();
     for (const auto& leaf : leaves) {
-      const double deviation   = leaf.delay_ps - mean;
+      const double deviation = leaf.delay_ps - mean;
       metrics.delay_stddev_ps += deviation * deviation;
     }
     metrics.delay_stddev_ps = std::sqrt(metrics.delay_stddev_ps / leaves.size());
@@ -984,15 +961,15 @@ private:
       return middle;
     }
     std::vector<std::pair<double, double>> sites;
-    std::vector<double>                    xs, ys;
-    double                                 weight = 0, cx = 0, cy = 0;
+    std::vector<double> xs, ys;
+    double weight = 0, cx = 0, cy = 0;
     for (const auto& p : loads) {
       xs.push_back(p.x);
       ys.push_back(p.y);
-      const double w  = p.cap > 0 ? p.cap : 1;
-      weight         += w;
-      cx             += w * p.x;
-      cy             += w * p.y;
+      const double w = p.cap > 0 ? p.cap : 1;
+      weight += w;
+      cx += w * p.x;
+      cy += w * p.y;
     }
     const auto median = [](std::vector<double>& v) {
       std::ranges::sort(v);
@@ -1014,21 +991,17 @@ private:
     return best;
   }
 
-  std::optional<Clock_branch> fit_at(std::span<const Load> loads, double x, double y, bool leaf,
-                                     std::optional<size_t> only_driver = {}, const Clock_driver* existing = nullptr,
-                                     std::optional<unsigned> requested_steps = {}) const {
+  std::optional<Clock_branch> fit_at(std::span<const Load> loads, double x, double y, bool leaf, std::optional<size_t> only_driver = {},
+                                     const Clock_driver* existing = nullptr, std::optional<unsigned> requested_steps = {}) const {
     if (!cache || existing || leaf) {
       return fit_uncached(loads, x, y, leaf, only_driver, existing, requested_steps);
     }
-    std::vector<double> key{x,
-                            y,
-                            only_driver ? double(*only_driver) : -1.,
-                            double(requested_steps.value_or(limits.trunk_drive_steps))};
+    std::vector<double> key{x, y, only_driver ? double(*only_driver) : -1., double(requested_steps.value_or(limits.trunk_drive_steps))};
     key.reserve(4 + 4 * loads.size());
     for (const auto& p : loads) {
       key.insert(key.end(), {p.x, p.y, p.cap, p.max_slew});
     }
-    auto& fits       = cache->state->fits;
+    auto& fits = cache->state->fits;
     auto [it, added] = fits.try_emplace(std::move(key));
     if (added) {
       it->second = fit_uncached(loads, x, y, leaf, only_driver, existing, requested_steps);
@@ -1038,11 +1011,10 @@ private:
     }
     return it->second;
   }
-  std::optional<Clock_branch> fit_uncached(std::span<const Load> loads, double x, double y, bool leaf,
-                                           std::optional<size_t> only_driver, const Clock_driver* existing,
-                                           std::optional<unsigned> requested_steps) const {
-    const unsigned steps  = requested_steps.value_or(leaf ? limits.leaf_drive_steps : existing ? 0 : limits.trunk_drive_steps);
-    const auto     fanout = loads.size() + (existing ? direct_loads.size() : 0);
+  std::optional<Clock_branch> fit_uncached(std::span<const Load> loads, double x, double y, bool leaf, std::optional<size_t> only_driver,
+                                           const Clock_driver* existing, std::optional<unsigned> requested_steps) const {
+    const unsigned steps = requested_steps.value_or(leaf ? limits.leaf_drive_steps : existing ? 0 : limits.trunk_drive_steps);
+    const auto fanout = loads.size() + (existing ? direct_loads.size() : 0);
     // The grouping limit bounds what a planned stage fans out to. Pins the existing source keeps (a discrete gate's
     // fork, a retained phase pin) were on it before the tree: they count against its own Liberty limit below, and a
     // source with more of them than the leaf knob is not a reason to fail the build.
@@ -1058,9 +1030,8 @@ private:
     }
     // The radius bounds what grouping may choose: one discrete gate fork, which must share a leaf, is never refused by it.
     if (leaf && limits.radius_um && radius > limits.radius_um
-        && (sinks[loads.front().id].coupled_group.empty() || std::ranges::any_of(loads, [&](const Load& p) {
-              return sinks[p.id].coupled_group != sinks[loads.front().id].coupled_group;
-            }))) {
+        && (sinks[loads.front().id].coupled_group.empty()
+            || std::ranges::any_of(loads, [&](const Load& p) { return sinks[p.id].coupled_group != sinks[loads.front().id].coupled_group; }))) {
       return {};
     }
     // The stages PCRS inserts honour the clock transition target. The existing source keeps its library limit: its
@@ -1068,46 +1039,44 @@ private:
     if (!existing && limits.target_slew_ps > 0) {
       sink_limit = std::min(sink_limit, limits.target_slew_ps);
     }
-    const auto                  wire = solve_wire(loads, x, y, existing != nullptr, leaf);
+    const auto wire = solve_wire(loads, x, y, existing != nullptr, leaf);
     // A buffer before a leaf cannot correct differences in wire delay between
     // its pins. Keep that spread within the arrival band when fitting a chunk
     // with competing targets. A phase fork must stay physically connected.
     if (leaf && loads.size() > 1 && !leaf_wire_skew_ps.empty()) {
-      const auto& first  = sinks[loads.front().id];
-      const auto  budget = leaf_wire_skew_ps.find(first.chunk);
+      const auto& first = sinks[loads.front().id];
+      const auto budget = leaf_wire_skew_ps.find(first.chunk);
       if (budget != leaf_wire_skew_ps.end()) {
         const auto [lo, hi] = std::ranges::minmax(wire.delays);
-        if (hi - lo > budget->second && (first.coupled_group.empty() || !std::ranges::all_of(loads, [&](const Load& p) {
-                                           return sinks[p.id].coupled_group == first.coupled_group;
-                                         }))) {
+        if (hi - lo > budget->second
+            && (first.coupled_group.empty() || !std::ranges::all_of(loads, [&](const Load& p) { return sinks[p.id].coupled_group == first.coupled_group; }))) {
           return {};
         }
       }
     }
-    const double                cap = wire.cap;
+    const double cap = wire.cap;
     std::optional<Clock_branch> best;
-    std::vector<Clock_branch>   candidates;
-    const size_t                end = existing ? 1 : only_driver ? *only_driver + 1 : drivers.size();
+    std::vector<Clock_branch> candidates;
+    const size_t end = existing ? 1 : only_driver ? *only_driver + 1 : drivers.size();
     for (size_t i = only_driver.value_or(0); i < end; ++i) {
       const auto& d = existing ? *existing : drivers[i];
       if ((d.max_load_ff && cap > d.max_load_ff) || (d.max_fanout && fanout > d.max_fanout)) {
         continue;
       }
       // Without a requested drive step, only a smaller legal cell can replace the best fit.
-      if (best && !steps
-          && std::tie(d.area_um2, d.master) >= std::tie(drivers[best->driver].area_um2, drivers[best->driver].master)) {
+      if (best && !steps && std::tie(d.area_um2, d.master) >= std::tie(drivers[best->driver].area_um2, drivers[best->driver].master)) {
         continue;
       }
       const liberty::timing::Query query{d.reference_slew_ps, cap};
-      double                       delay = 0, slew = 0;
+      double delay = 0, slew = 0;
       if (d.arcs.empty()) {
         delay = d.intrinsic_ps + 1e-3 * d.resistance_ohm * cap;
-        slew  = std::hypot(d.reference_slew_ps, 2.2 * (1e-3 * d.resistance_ohm * cap + wire.max_wire_slew));
+        slew = std::hypot(d.reference_slew_ps, 2.2 * (1e-3 * d.resistance_ohm * cap + wire.max_wire_slew));
       } else {
         for (const auto& arc : d.arcs) {
-          delay                   = std::max(delay, arc.delay.lookup(query));
+          delay = std::max(delay, arc.delay.lookup(query));
           const double transition = std::max(0., arc.slew.lookup(query));
-          slew                    = std::max(slew, std::hypot(transition, arc.wire_slew_factor * wire.max_wire_slew));
+          slew = std::max(slew, std::hypot(transition, arc.wire_slew_factor * wire.max_wire_slew));
         }
       }
       if ((d.max_slew_ps && slew > d.max_slew_ps) || slew > sink_limit) {
@@ -1128,8 +1097,7 @@ private:
     std::ranges::sort(candidates, [&](const Clock_branch& a, const Clock_branch& b) {
       const auto& da = drivers[a.driver];
       const auto& db = drivers[b.driver];
-      return std::tie(da.area_um2, a.delay_ps, a.far_slew_ps, da.master)
-             < std::tie(db.area_um2, b.delay_ps, b.far_slew_ps, db.master);
+      return std::tie(da.area_um2, a.delay_ps, a.far_slew_ps, da.master) < std::tie(db.area_um2, b.delay_ps, b.far_slew_ps, db.master);
     });
     for (auto& candidate : candidates) {
       if (best->drive_steps == steps) {
@@ -1137,7 +1105,7 @@ private:
       }
       if (candidate.delay_ps < best->delay_ps && candidate.far_slew_ps <= best->far_slew_ps) {
         candidate.drive_steps = best->drive_steps + 1;
-        best                  = std::move(candidate);
+        best = std::move(candidate);
       }
     }
     return best;
@@ -1149,7 +1117,7 @@ private:
       branch.children.push_back(p.id);
     }
     const auto& driver = drivers[branch.driver];
-    Load        parent{id, loads.front().first, branch.x_um, branch.y_um, driver.input_ff, driver.input_max_slew_ps};
+    Load parent{id, loads.front().first, branch.x_um, branch.y_um, driver.input_ff, driver.input_max_slew_ps};
     if (!branch.leaf && limits.balance) {
       intervals.push_back(arrival_interval(branch, loads));
     }
@@ -1175,14 +1143,14 @@ private:
   // also supplies adjacent leaves when irregular placement leaves empty bins.
   std::vector<std::vector<size_t>> neighbours(std::span<const Load> leaves) const {
     std::vector<std::vector<size_t>> result(leaves.size());
-    const auto                       box = bounds(leaves);
-    const double                     w = box.xh - box.xl, h = box.yh - box.yl;
+    const auto box = bounds(leaves);
+    const double w = box.xh - box.xl, h = box.yh - box.yl;
     const double pitch = std::max({1. / limits.dbu_per_um, (w + h) / leaves.size(), std::sqrt(w * h / leaves.size())});
-    using Bin          = std::pair<int64_t, int64_t>;
+    using Bin = std::pair<int64_t, int64_t>;
     const auto bin = [&](const Load& p) -> Bin { return {std::floor((p.x - box.xl) / pitch), std::floor((p.y - box.yl) / pitch)}; };
     std::map<Bin, std::vector<size_t>> grid;
-    const auto                         key = [&](size_t i) { return std::tuple{leaves[i].x, leaves[i].y, leaves[i].id}; };
-    std::vector<size_t>                order(leaves.size());
+    const auto key = [&](size_t i) { return std::tuple{leaves[i].x, leaves[i].y, leaves[i].id}; };
+    std::vector<size_t> order(leaves.size());
     std::iota(order.begin(), order.end(), 0);
     std::erase_if(order, [&](size_t i) { return tree.branches[leaves[i].id].children.empty(); });
     std::ranges::sort(order, {}, key);
@@ -1190,8 +1158,8 @@ private:
       grid[bin(leaves[id])].push_back(id);
     }
     for (size_t offset = 0; offset < order.size(); ++offset) {
-      const auto i    = order[offset];
-      auto&      near = result[i];
+      const auto i = order[offset];
+      auto& near = result[i];
       if (offset) {
         near.push_back(order[offset - 1]);
       }
@@ -1205,8 +1173,8 @@ private:
           if (at == grid.end()) {
             continue;
           }
-          const auto& ids   = at->second;
-          const auto  pivot = std::ranges::lower_bound(ids, key(i), {}, key) - ids.begin();
+          const auto& ids = at->second;
+          const auto pivot = std::ranges::lower_bound(ids, key(i), {}, key) - ids.begin();
           for (auto j = std::max<ptrdiff_t>(0, pivot - 6); j < std::min<ptrdiff_t>(ids.size(), pivot + 7); ++j) {
             if (ids[j] != i) {
               near.push_back(ids[j]);
@@ -1214,9 +1182,7 @@ private:
           }
         }
       }
-      const auto distance = [&](size_t j) {
-        return std::tuple{std::abs(leaves[j].x - leaves[i].x) + std::abs(leaves[j].y - leaves[i].y), leaves[j].id};
-      };
+      const auto distance = [&](size_t j) { return std::tuple{std::abs(leaves[j].x - leaves[i].x) + std::abs(leaves[j].y - leaves[i].y), leaves[j].id}; };
       std::ranges::sort(near, {}, distance);
       near.erase(std::unique(near.begin(), near.end()), near.end());
       if (near.size() > 6) {
@@ -1229,19 +1195,19 @@ private:
   void refine_homes(std::vector<Load>& top, size_t first, std::span<const size_t> group_ends) {
     size_t start = first;
     for (const size_t end : group_ends) {
-      auto   leaves     = std::span(top).subspan(start, end - start);
+      auto leaves = std::span(top).subspan(start, end - start);
       double mean_delay = 0, mean_cap = 0;
       for (const auto& p : leaves) {
         mean_delay += tree.branches[p.id].delay_ps;
-        mean_cap   += tree.branches[p.id].load_ff;
+        mean_cap += tree.branches[p.id].load_ff;
       }
       mean_delay /= leaves.size();
-      mean_cap   /= leaves.size();
-      std::vector<size_t>                                            revisions(leaves.size(), 1);
+      mean_cap /= leaves.size();
+      std::vector<size_t> revisions(leaves.size(), 1);
       std::map<std::pair<size_t, size_t>, std::pair<size_t, size_t>> tested;
-      bool                                                           changed;
+      bool changed;
       do {
-        changed             = false;
+        changed = false;
         const auto adjacent = neighbours(leaves);
         for (size_t i = 0; i < leaves.size(); ++i) {
           auto& from = tree.branches[leaves[i].id];
@@ -1254,8 +1220,8 @@ private:
               if (to.children.empty() || from.children.size() + to.children.size() > limits.fanout) {
                 continue;
               }
-              auto       combined = leaf_loads(to);
-              const auto extra    = leaf_loads(from);
+              auto combined = leaf_loads(to);
+              const auto extra = leaf_loads(from);
               combined.insert(combined.end(), extra.begin(), extra.end());
               if (auto legal = fit(combined, bounds(combined), true)) {
                 leaves[j] = store_branch(combined, std::move(*legal), leaves[j].id);
@@ -1274,8 +1240,8 @@ private:
             if (tree.branches[leaves[j].id].children.empty()) {
               continue;
             }
-            const auto [a, b]   = std::minmax(i, j);
-            auto&      last     = tested[{a, b}];
+            const auto [a, b] = std::minmax(i, j);
+            auto& last = tested[{a, b}];
             const auto versions = std::pair{revisions[a], revisions[b]};
             if (last == versions) {
               continue;
@@ -1303,36 +1269,35 @@ private:
   }
 
   bool refine(Load& a, Load& b, double mean_delay, double mean_cap) {
-    const auto& left  = tree.branches[a.id];
+    const auto& left = tree.branches[a.id];
     const auto& right = tree.branches[b.id];
     if (left.delay_ps == right.delay_ps) {
       return false;
     }
-    auto&       sender   = left.delay_ps > right.delay_ps ? a : b;
-    auto&       receiver = left.delay_ps > right.delay_ps ? b : a;
-    const auto& slow     = tree.branches[sender.id];
-    const auto& fast     = tree.branches[receiver.id];
+    auto& sender = left.delay_ps > right.delay_ps ? a : b;
+    auto& receiver = left.delay_ps > right.delay_ps ? b : a;
+    const auto& slow = tree.branches[sender.id];
+    const auto& fast = tree.branches[receiver.id];
     if (slow.children.size() <= 6 || fast.children.size() >= limits.fanout) {
       return false;
     }
-    auto       from = leaf_loads(slow), to = leaf_loads(fast);
+    auto from = leaf_loads(slow), to = leaf_loads(fast);
     // Rank border candidates by difference in distance to the two centres.
     // The fanout cap bounds each trial and the four nearest keep refinement linear in leaf count.
-    const auto distance_delta = [&](const Load& p) {
-      return std::abs(p.x - fast.x_um) + std::abs(p.y - fast.y_um) - std::abs(p.x - slow.x_um) - std::abs(p.y - slow.y_um);
-    };
+    const auto distance_delta
+        = [&](const Load& p) { return std::abs(p.x - fast.x_um) + std::abs(p.y - fast.y_um) - std::abs(p.x - slow.x_um) - std::abs(p.y - slow.y_um); };
     const size_t candidates = std::min<size_t>(4, from.size());
     std::partial_sort(from.begin(), from.begin() + candidates, from.end(), [&](const Load& x, const Load& y) {
       return std::tuple{distance_delta(x), sinks[x.id].name} < std::tuple{distance_delta(y), sinks[y.id].name};
     });
     const auto cost = [&](const Clock_branch& branch) {
       const double delay = mean_delay ? (branch.delay_ps - mean_delay) / mean_delay : 0;
-      const double load  = mean_cap ? (branch.load_ff - mean_cap) / mean_cap : 0;
+      const double load = mean_cap ? (branch.load_ff - mean_cap) / mean_cap : 0;
       return delay * delay + load * load;
     };
-    double                spread = cost(slow) + cost(fast);
+    double spread = cost(slow) + cost(fast);
     std::optional<size_t> best;
-    Clock_branch          new_from, new_to;
+    Clock_branch new_from, new_to;
     for (size_t i = 0; i < candidates; ++i) {
       if (!sinks[from[i].id].coupled_group.empty()) {
         continue;
@@ -1343,13 +1308,13 @@ private:
       const auto from_box = bounds(remaining), to_box = bounds(to);
       const auto radius = [](std::span<const Load> pins, Bounds box) {
         const double x = std::midpoint(box.xl, box.xh), y = std::midpoint(box.yl, box.yh);
-        double       far = 0;
+        double far = 0;
         for (const auto& pin : pins) {
           far = std::max(far, std::abs(pin.x - x) + std::abs(pin.y - y));
         }
         return far;
       };
-      const auto                  max_radius = std::max(slow.radius_um, fast.radius_um);
+      const auto max_radius = std::max(slow.radius_um, fast.radius_um);
       std::optional<Clock_branch> x, y;
       if (radius(remaining, from_box) <= max_radius && radius(to, to_box) <= max_radius) {
         x = fit(remaining, from_box, true);
@@ -1359,22 +1324,21 @@ private:
       std::swap(from[i], from.back());
       if (!x || !y || x->wire_um + y->wire_um > slow.wire_um + fast.wire_um || std::max(x->delay_ps, y->delay_ps) > slow.delay_ps
           || std::max(x->radius_um, y->radius_um) > std::max(slow.radius_um, fast.radius_um)
-          || drivers[x->driver].area_um2 + drivers[y->driver].area_um2
-                 > drivers[slow.driver].area_um2 + drivers[fast.driver].area_um2) {
+          || drivers[x->driver].area_um2 + drivers[y->driver].area_um2 > drivers[slow.driver].area_um2 + drivers[fast.driver].area_um2) {
         continue;
       }
       const double delta = cost(*x) + cost(*y);
       if (delta + 1e-12 < spread) {
-        spread   = delta;
-        best     = i;
+        spread = delta;
+        best = i;
         new_from = *x;
-        new_to   = *y;
+        new_to = *y;
       }
     }
     if (best) {
       to.push_back(from[*best]);
       from.erase(from.begin() + *best);
-      sender   = store_branch(from, std::move(new_from), sender.id);
+      sender = store_branch(from, std::move(new_from), sender.id);
       receiver = store_branch(to, std::move(new_to), receiver.id);
       ++tree.border_moves;
       return true;
@@ -1404,29 +1368,27 @@ private:
   // drives the actual child. Subsequent stages drive a repeater input. The fork
   // drives both arms, so it has a separate electrical reach.
   Load bridge(std::span<Load> children, double x, double y, const Clock_driver* source = nullptr) {
-    const auto   b      = bounds(children);
+    const auto b = bounds(children);
     const double length = std::abs(children[0].x - x) + std::abs(children[0].y - y);
-    const double margin = std::max(
-        2.0 / limits.dbu_per_um,
-        32 * std::numeric_limits<double>::epsilon()
-            * std::max({1., std::abs(b.xl), std::abs(b.xh), std::abs(b.yl), std::abs(b.yh), std::abs(x), std::abs(y), length}));
+    const double margin = std::max(2.0 / limits.dbu_per_um,
+                                   32 * std::numeric_limits<double>::epsilon()
+                                       * std::max({1., std::abs(b.xl), std::abs(b.xh), std::abs(b.yl), std::abs(b.yh), std::abs(x), std::abs(y), length}));
     struct Chain {
-      size_t                driver, depth;
-      double                root_span, internal_span, area, insertion_ps;
+      size_t driver, depth;
+      double root_span, internal_span, area, insertion_ps;
       std::array<double, 2> end_span;
     };
     std::optional<Chain> best;
-    const auto           remaining
-        = (limits.repeater_sites - tree.wire_repeaters - tree.balance_buffers - tree.schedule_buffers) / children.size();
+    const auto remaining = (limits.repeater_sites - tree.wire_repeaters - tree.balance_buffers - tree.schedule_buffers) / children.size();
     for (size_t i = 0; i < drivers.size(); ++i) {
       const auto& driver = drivers[i];
-      Load        input{0, 0, 0, 0, driver.input_ff, driver.input_max_slew_ps};
+      Load input{0, 0, 0, 0, driver.input_ff, driver.input_max_slew_ps};
       // Both arms use the same axis proportions (their fork is the midpoint).
       // Probe in that direction so anisotropic layers give the same reach at placement.
-      const auto  tip = [&](Load load, size_t side, double span) {
+      const auto tip = [&](Load load, size_t side, double span) {
         const double fraction = length ? span / length : 0;
-        load.x                = std::lerp(x, children[side].x, fraction);
-        load.y                = std::lerp(y, children[side].y, fraction);
+        load.x = std::lerp(x, children[side].x, fraction);
+        load.y = std::lerp(y, children[side].y, fraction);
         return load;
       };
       const auto fork = [&](double span) {
@@ -1474,9 +1436,9 @@ private:
         // the wire lengths they will actually see, including their load on the
         // existing port/gate. A limit-of-reach delay is not the placed delay.
         const double capacity = chain.end_span[0] + (chain.depth - 1) * chain.internal_span + chain.root_span;
-        const double scale    = capacity ? length / capacity : 0.;
-        const auto   upstream = fork(chain.root_span * scale);
-        const auto   end      = arm(children.front(), chain.end_span[0] * scale);
+        const double scale = capacity ? length / capacity : 0.;
+        const auto upstream = fork(chain.root_span * scale);
+        const auto end = arm(children.front(), chain.end_span[0] * scale);
         if (!upstream || !end) {
           continue;
         }
@@ -1496,31 +1458,30 @@ private:
       }
     }
     if (!best) {
-      throw Clock_infeasible(
-          "no legal clock repeater chain "
-          + (source ? "from source to " + sinks[children.front().first].name
-                    : "between " + sinks[children.front().first].name + " and " + sinks[children.back().first].name)
-          + std::format(" ({:.0f} um", length)
-          // The usual cause from a source: its retained pins alone already use its drive, so no first stage fits.
-          + (source
-                     && std::ranges::none_of(drivers,
-                                             [&](const Clock_driver& d) {
-                                               Load input{0, 0, x, y, d.input_ff, d.input_max_slew_ps};
-                                               return fit_at(std::span(&input, 1), x, y, false, {}, source).has_value();
-                                             })
-                 ? std::format("; the source drives no buffer input beside it with its {} retained pins)", direct_loads.size())
-                 : std::string(")")));
+      throw Clock_infeasible("no legal clock repeater chain "
+                             + (source ? "from source to " + sinks[children.front().first].name
+                                       : "between " + sinks[children.front().first].name + " and " + sinks[children.back().first].name)
+                             + std::format(" ({:.0f} um", length)
+                             // The usual cause from a source: its retained pins alone already use its drive, so no first stage fits.
+                             + (source
+                                        && std::ranges::none_of(drivers,
+                                                                [&](const Clock_driver& d) {
+                                                                  Load input{0, 0, x, y, d.input_ff, d.input_max_slew_ps};
+                                                                  return fit_at(std::span(&input, 1), x, y, false, {}, source).has_value();
+                                                                })
+                                    ? std::format("; the source drives no buffer input beside it with its {} retained pins)", direct_loads.size())
+                                    : std::string(")")));
     }
     std::array storage{children.front(), children.back()};
-    auto       tips = std::span(storage).first(children.size());
+    auto tips = std::span(storage).first(children.size());
     for (size_t side = 0; side < tips.size(); ++side) {
       // Distribute the available wire in proportion to each stage's legal reach.
       const double capacity = best->end_span[side] + (best->depth - 1) * best->internal_span + best->root_span;
       for (size_t k = 0; k < best->depth; ++k) {
         const double fraction = capacity ? (best->end_span[side] + k * best->internal_span) / capacity : 0;
         const double bx = std::lerp(children[side].x, x, fraction), by = std::lerp(children[side].y, y, fraction);
-        auto         load  = std::span(&tips[side], 1);
-        auto         stage = fit_at(load, bx, by, false, best->driver);
+        auto load = std::span(&tips[side], 1);
+        auto stage = fit_at(load, bx, by, false, best->driver);
         if (!stage) {
           throw Clock_infeasible("unrealizable clock wire repeater at " + sinks[tips[side].first].name);
         }
@@ -1549,20 +1510,19 @@ private:
         std::tie(load.x, load.y) = *previous;
       }
     }
-    Planner           seed(sinks, drivers, limits, nullptr);
+    Planner seed(sinks, drivers, limits, nullptr);
     std::vector<Load> seed_roots;
     seed.partition(seed_loads, 0, seed_loads.size(), true, seed_roots);
     std::unordered_map<size_t, size_t> region;
-    std::map<Pin_label, size_t>        anchors;
+    std::map<Pin_label, size_t> anchors;
     for (size_t i = 0; i < seed.tree.branches.size(); ++i) {
       for (const auto pin : seed.tree.branches[i].children) {
-        region[pin]   = i;
+        region[pin] = i;
         const auto& s = sinks[pin];
         if (!s.coupled_group.empty()) {
           const auto [it, inserted] = anchors.try_emplace(s.coupled_group, pin);
-          const auto& old           = sinks[it->second];
-          if (!inserted
-              && std::pair{s.previous_position.has_value(), s.name} < std::pair{old.previous_position.has_value(), old.name}) {
+          const auto& old = sinks[it->second];
+          if (!inserted && std::pair{s.previous_position.has_value(), s.name} < std::pair{old.previous_position.has_value(), old.name}) {
             it->second = pin;
           }
         }
@@ -1581,8 +1541,8 @@ private:
   }
 
   void split_scheduled_leaf(std::vector<Load>& top, size_t index) {
-    const size_t                  id      = top[index].id;
-    auto                          members = leaf_loads(tree.branches[id]);
+    const size_t id = top[index].id;
+    auto members = leaf_loads(tree.branches[id]);
     std::map<Pin_label, unsigned> fork_steps;
     for (const auto& load : members) {
       const auto& s = sinks[load.id];
@@ -1595,9 +1555,9 @@ private:
     }
     std::map<unsigned, std::vector<Load>> groups_by_drive;
     for (const auto& load : members) {
-      const auto& s     = sinks[load.id];
-      const auto  fork  = fork_steps.find(s.coupled_group);
-      const auto  drive = fork == fork_steps.end() ? s.drive_steps.value_or(tree.branches[id].drive_steps) : fork->second;
+      const auto& s = sinks[load.id];
+      const auto fork = fork_steps.find(s.coupled_group);
+      const auto drive = fork == fork_steps.end() ? s.drive_steps.value_or(tree.branches[id].drive_steps) : fork->second;
       groups_by_drive[drive].push_back(load);
     }
     std::vector<Load> replacements;
@@ -1608,11 +1568,10 @@ private:
     top.insert(top.end(), replacements.begin() + 1, replacements.end());
   }
 
-  void partition(std::vector<Load>& loads, size_t lo, size_t hi, bool leaf, std::vector<Load>& parents,
-                 std::optional<size_t> replace = {}) {
-    const size_t n     = hi - lo;
-    auto         group = std::span(loads).subspan(lo, n);
-    const auto   b     = bounds(group);
+  void partition(std::vector<Load>& loads, size_t lo, size_t hi, bool leaf, std::vector<Load>& parents, std::optional<size_t> replace = {}) {
+    const size_t n = hi - lo;
+    auto group = std::span(loads).subspan(lo, n);
+    const auto b = bounds(group);
     if (auto branch = fit(group, b, leaf)) {
       if (!leaf) {
         balance_arms(group, *branch);
@@ -1628,18 +1587,18 @@ private:
       return;
     }
     const bool horizontal = b.xh - b.xl >= b.yh - b.yl;
-    size_t     mid        = lo + n / 2;
+    size_t mid = lo + n / 2;
     if (const size_t cap = limits.stage_fanout(leaf); n > cap) {
       // More than a group's worth: cut whole groups' worth off, so the pieces fill to the limit. Halving by count
       // alone leaves 25 pins as 12 and 13, and 51,677 as 4,096 leaves of about 12 instead of 2,154 of 24.
       const size_t g = (n + cap - 1) / cap;
-      mid            = lo + n * (g / 2) / g;
+      mid = lo + n * (g / 2) / g;
     }
     // A discrete gate fork with more pins than a leaf may drive has no common leaf at any site (NVDLA partition_o: 45
     // latches and their gate on one synthesis buffer, 50 pins across the die). Its pins are cut by position like
     // flops, each piece on its own leaf, and the balanced tree above bounds the skew between them.
-    const auto& fork          = sinks[group.front().id].coupled_group;
-    const bool  oversize_fork = leaf && !fork.empty() && group_sizes.contains(fork) && group_sizes.at(fork) > limits.fanout
+    const auto& fork = sinks[group.front().id].coupled_group;
+    const bool oversize_fork = leaf && !fork.empty() && group_sizes.contains(fork) && group_sizes.at(fork) > limits.fanout
                                && std::ranges::all_of(group, [&](const Load& p) { return sinks[p.id].coupled_group == fork; });
     const auto by_position = [&] {
       const auto order = [&](const Load& a, const Load& c) {
@@ -1662,16 +1621,13 @@ private:
     if (leaf && !groups.empty() && !oversize_fork) {
       const auto key = [&](const Load& p) {
         const auto& sink = sinks[p.id];
-        double      x = p.x, y = p.y;
+        double x = p.x, y = p.y;
         if (!sink.coupled_group.empty()) {
           const auto& box = groups.at(sink.coupled_group);
-          x               = std::midpoint(box.xl, box.xh);
-          y               = std::midpoint(box.yl, box.yh);
+          x = std::midpoint(box.xl, box.xh);
+          y = std::midpoint(box.yl, box.yh);
         }
-        return std::tuple{horizontal ? x : y,
-                          horizontal ? y : x,
-                          !sink.coupled_group.empty(),
-                          sink.coupled_group.empty() ? sink.name : sink.coupled_group,
+        return std::tuple{horizontal ? x : y, horizontal ? y : x, !sink.coupled_group.empty(), sink.coupled_group.empty() ? sink.name : sink.coupled_group,
                           sink.name};
       };
       std::ranges::sort(group, {}, key);
@@ -1710,18 +1666,17 @@ private:
 
 Clock_tree plan(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers, const Clock_limits& limits,
                 const std::optional<Clock_source>& source, Clock_plan_cache* cache, Plan_depth depth) {
-  if (limits.fanout < 2 || limits.fanout > 30 || !Planner::nonnegative(limits.wire_ff_um)
-      || !Planner::nonnegative(limits.wire_ohm_um) || !Planner::nonnegative(limits.skew_bound_ps) || !Planner::nonnegative(limits.radius_um) || !std::isfinite(limits.dbu_per_um)
-      || limits.dbu_per_um <= 0 || (limits.directional_rc && !std::ranges::all_of(*limits.directional_rc, Planner::nonnegative))
+  if (limits.fanout < 2 || limits.fanout > 30 || !Planner::nonnegative(limits.wire_ff_um) || !Planner::nonnegative(limits.wire_ohm_um)
+      || !Planner::nonnegative(limits.skew_bound_ps) || !Planner::nonnegative(limits.radius_um) || !std::isfinite(limits.dbu_per_um) || limits.dbu_per_um <= 0
+      || (limits.directional_rc && !std::ranges::all_of(*limits.directional_rc, Planner::nonnegative))
       || (limits.leaf_rc && !std::ranges::all_of(*limits.leaf_rc, Planner::nonnegative))
       || (limits.trunk_rc && !std::ranges::all_of(*limits.trunk_rc, Planner::nonnegative))
       || (limits.source_fork_cap_ff && !Planner::nonnegative(*limits.source_fork_cap_ff)) || limits.source_drive_stages > 2) {
     throw std::invalid_argument("invalid PCRS clock limits");
   }
   for (const auto& d : drivers) {
-    if (d.master.empty() || d.input.empty() || d.output.empty() || !Planner::nonnegative(d.input_ff)
-        || !Planner::nonnegative(d.max_load_ff) || !Planner::nonnegative(d.area_um2) || !Planner::nonnegative(d.resistance_ohm)
-        || !Planner::nonnegative(d.max_slew_ps)) {
+    if (d.master.empty() || d.input.empty() || d.output.empty() || !Planner::nonnegative(d.input_ff) || !Planner::nonnegative(d.max_load_ff)
+        || !Planner::nonnegative(d.area_um2) || !Planner::nonnegative(d.resistance_ohm) || !Planner::nonnegative(d.max_slew_ps)) {
       throw std::invalid_argument("invalid PCRS clock buffer " + d.master);
     }
   }
@@ -1730,7 +1685,7 @@ Clock_tree plan(const std::vector<Clock_sink>& sinks, const std::vector<Clock_dr
           || !Planner::nonnegative(source->driver.max_slew_ps) || !Planner::nonnegative(source->driver.resistance_ohm))) {
     throw std::invalid_argument("invalid PCRS clock source");
   }
-  auto trial             = limits;
+  auto trial = limits;
   trial.leaf_drive_steps = std::min<size_t>(trial.leaf_drive_steps, drivers.size());
   for (;;) {
     try {
@@ -1752,13 +1707,12 @@ Clock_tree plan(const std::vector<Clock_sink>& sinks, const std::vector<Clock_dr
 }
 }  // namespace
 
-Clock_tree plan_clock_tree(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers,
-                           const Clock_limits& limits, const std::optional<Clock_source>& source, Clock_plan_cache* cache) {
+Clock_tree plan_clock_tree(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers, const Clock_limits& limits,
+                           const std::optional<Clock_source>& source, Clock_plan_cache* cache) {
   return plan(sinks, drivers, limits, source, cache, Plan_depth::tree);
 }
 
-std::vector<Clock_branch> plan_clock_leaves(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers,
-                                            const Clock_limits& limits) {
+std::vector<Clock_branch> plan_clock_leaves(const std::vector<Clock_sink>& sinks, const std::vector<Clock_driver>& drivers, const Clock_limits& limits) {
   return plan(sinks, drivers, limits, {}, nullptr, Plan_depth::leaves).branches;
 }
 }  // namespace livehd::pcrs

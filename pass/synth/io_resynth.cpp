@@ -1,5 +1,4 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "fnv1a.hpp"
 #include "io_resynth.hpp"
 
 #include <algorithm>
@@ -12,6 +11,7 @@
 #include <stdexcept>
 
 #include "file_utils.hpp"
+#include "fnv1a.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -92,15 +92,15 @@ std::map<std::string, double> read_times(const rapidjson::Value& object) {
 }
 Wire_load read_wire(const rapidjson::Value& v) {
   Wire_load result;
-  require_state(v.IsObject() && v.HasMember("capacitance_ff_um") && v["capacitance_ff_um"].IsNumber()
-                && v.HasMember("resistance_ohm_um") && v["resistance_ohm_um"].IsNumber() && v.HasMember("fanout_length_um"));
+  require_state(v.IsObject() && v.HasMember("capacitance_ff_um") && v["capacitance_ff_um"].IsNumber() && v.HasMember("resistance_ohm_um")
+                && v["resistance_ohm_um"].IsNumber() && v.HasMember("fanout_length_um"));
   result.capacitance_ff_um = v["capacitance_ff_um"].GetDouble();
   result.resistance_ohm_um = v["resistance_ohm_um"].GetDouble();
   require_state(std::isfinite(result.capacitance_ff_um) && result.capacitance_ff_um >= 0 && std::isfinite(result.resistance_ohm_um)
                 && result.resistance_ohm_um >= 0);
   for (const auto& [name, length] : read_times(v["fanout_length_um"])) {
-    size_t     end = 0;
-    const auto n   = std::stoul(name, &end);
+    size_t end = 0;
+    const auto n = std::stoul(name, &end);
     require_state(end == name.size() && n > 0 && n <= 100000000 && length >= 0);
     result.length_um[n] = length;
   }
@@ -116,7 +116,7 @@ Wire_load read_wire(const rapidjson::Value& v) {
 Io_environment read_env(const rapidjson::Value& v) {
   Io_environment result;
   require_state(v.IsObject() && v.HasMember("in") && v.HasMember("required"));
-  result.inputs   = read_times(v["in"]);
+  result.inputs = read_times(v["in"]);
   result.required = read_times(v["required"]);
   if (v.HasMember("wire")) {
     result.wire = read_wire(v["wire"]);
@@ -158,7 +158,7 @@ Io_mapper make_io_mapper(const std::string& name, const std::map<std::string, st
   Io_mapper_factory factory;
   {
     std::lock_guard lock(factory_mutex());
-    const auto      found = factories().find(name);
+    const auto found = factories().find(name);
     if (found == factories().end()) {
       throw std::runtime_error("no placement synthesis backend: " + name);
     }
@@ -166,7 +166,7 @@ Io_mapper make_io_mapper(const std::string& name, const std::map<std::string, st
   }
   return factory(options);
 }
-int  io_stage_rank(const std::string& stage) { return stage == "final" ? 3 : stage == "macro" ? 2 : stage == "fp" ? 1 : 0; }
+int io_stage_rank(const std::string& stage) { return stage == "final" ? 3 : stage == "macro" ? 2 : stage == "fp" ? 1 : 0; }
 bool io_trigger(double slack, double tightening, double period, double percent) {
   return percent > 0 && period > 0 && std::isfinite(slack) && std::isfinite(tightening) && slack <= period * percent / 100
          && tightening > period * percent / 100;
@@ -180,13 +180,11 @@ std::string mapped_identity(hhds::Graph& graph) {
 }
 std::string describe_environment(const Io_environment& env) {
   rapidjson::StringBuffer buffer;
-  Writer                  w(buffer);
+  Writer w(buffer);
   env_json(w, env);
   return std::string(buffer.GetString(), buffer.GetSize());
 }
-std::string environment_identity(const Io_environment& env) {
-  return std::format("{:016x}", livehd::hash_util::fnv1a64(describe_environment(env)));
-}
+std::string environment_identity(const Io_environment& env) { return std::format("{:016x}", livehd::hash_util::fnv1a64(describe_environment(env))); }
 Io_store::Io_store(std::string dir, double period, bool persistent, std::string timing_identity)
     : directory(std::move(dir)), period_ps(period), persistent_(persistent), timing_identity_(std::move(timing_identity)) {
   run_id = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
@@ -200,35 +198,30 @@ Io_store::Io_store(std::string dir, double period, bool persistent, std::string 
 }
 void Io_store::load_state(const rapidjson::Document& timing, const rapidjson::Document& wire) {
   if (!timing.IsNull()) {
-    require_state(timing.HasMember("period_ps") && timing["period_ps"].IsNumber() && timing.HasMember("regions")
-                  && timing["regions"].IsObject());
+    require_state(timing.HasMember("period_ps") && timing["period_ps"].IsNumber() && timing.HasMember("regions") && timing["regions"].IsObject());
   }
   if (!timing.IsNull() && timing["period_ps"].GetDouble() == period_ps) {
     if (timing.HasMember("timing_engine")) {
       require_state(timing["timing_engine"].IsString());
     }
-    const bool compatible = timing_identity_.empty()
-                            || (timing.HasMember("timing_engine") && timing["timing_engine"].GetString() == timing_identity_);
+    const bool compatible = timing_identity_.empty() || (timing.HasMember("timing_engine") && timing["timing_engine"].GetString() == timing_identity_);
     for (const auto& m : timing["regions"].GetObject()) {
       const auto& v = m.value;
-      require_state(v.IsObject() && v.HasMember("netlist") && v["netlist"].IsString() && v.HasMember("stage")
-                    && v["stage"].IsString() && v.HasMember("run") && v["run"].IsString() && v.HasMember("used")
-                    && v.HasMember("placed"));
-      rows[m.name.GetString()]
-          = {v["netlist"].GetString(), v["stage"].GetString(), v["run"].GetString(), read_env(v["used"]), read_env(v["placed"])};
+      require_state(v.IsObject() && v.HasMember("netlist") && v["netlist"].IsString() && v.HasMember("stage") && v["stage"].IsString() && v.HasMember("run")
+                    && v["run"].IsString() && v.HasMember("used") && v.HasMember("placed"));
+      rows[m.name.GetString()] = {v["netlist"].GetString(), v["stage"].GetString(), v["run"].GetString(), read_env(v["used"]), read_env(v["placed"])};
       if (compatible && v.HasMember("failed_budget_ps")) {
-        require_state(v["failed_budget_ps"].IsNumber() && std::isfinite(v["failed_budget_ps"].GetDouble())
-                      && v["failed_budget_ps"].GetDouble() >= 0);
+        require_state(v["failed_budget_ps"].IsNumber() && std::isfinite(v["failed_budget_ps"].GetDouble()) && v["failed_budget_ps"].GetDouble() >= 0);
         rows.at(m.name.GetString()).failed_budget_ps = v["failed_budget_ps"].GetDouble();
       }
       if (compatible && v.HasMember("requested_period_ps")) {
         require_state(v["requested_period_ps"].IsNumber() && v.HasMember("required_period_ps") && v["required_period_ps"].IsNumber()
                       && v.HasMember("target_environment"));
-        auto& row               = rows.at(m.name.GetString());
+        auto& row = rows.at(m.name.GetString());
         row.requested_period_ps = v["requested_period_ps"].GetDouble();
-        row.required_period_ps  = v["required_period_ps"].GetDouble();
-        require_state(std::isfinite(row.requested_period_ps) && row.requested_period_ps >= 0
-                      && std::isfinite(row.required_period_ps) && row.required_period_ps >= row.requested_period_ps);
+        row.required_period_ps = v["required_period_ps"].GetDouble();
+        require_state(std::isfinite(row.requested_period_ps) && row.requested_period_ps >= 0 && std::isfinite(row.required_period_ps)
+                      && row.required_period_ps >= row.requested_period_ps);
         row.target_environment = read_env(v["target_environment"]);
       }
       if (!compatible) {
@@ -265,9 +258,9 @@ bool Io_store::record(const std::string& module, std::string identity, std::stri
     return false;
   }
   row.netlist = std::move(identity);
-  row.stage   = std::move(stage);
-  row.run     = run_id;
-  row.placed  = std::move(env);
+  row.stage = std::move(stage);
+  row.run = run_id;
+  row.placed = std::move(env);
   if (!row.placed.wire.empty()) {
     wires[module] = row.placed.wire;
   }
@@ -278,17 +271,17 @@ void Io_store::used(const std::string& module, std::string identity, const Io_en
   if (row.netlist != identity) {
     row.stage.clear();
     row.placed = {};
-    row.failed_budget_ps   = 0;
+    row.failed_budget_ps = 0;
     row.required_period_ps = row.requested_period_ps = 0;
-    row.target_environment                           = {};
+    row.target_environment = {};
   }
   row.netlist = std::move(identity);
-  row.used    = env;
+  row.used = env;
 }
 void Io_store::refined(const std::string& module, std::string identity) {
   const auto found = rows.find(module);
   if (found != rows.end() && found->second.netlist != identity) {
-    auto& row   = found->second;
+    auto& row = found->second;
     row.netlist = std::move(identity);
     row.stage.clear();
     row.placed = {};
@@ -299,9 +292,9 @@ void Io_store::failed_target(const std::string& module, std::string identity, do
     throw std::invalid_argument("failed synthesis target must be a positive finite period");
   }
   std::lock_guard lock(mapping_mutex_);
-  auto&           row = rows[module];
+  auto& row = rows[module];
   if (row.netlist != identity) {
-    row         = {};
+    row = {};
     row.netlist = std::move(identity);
   }
   // Missing an easier (longer-period) target also rules out tighter targets.
@@ -311,36 +304,34 @@ bool Io_store::target_failed(const std::string& module, const std::string& ident
   const auto found = rows.find(module);
   return budget > 0 && found != rows.end() && found->second.netlist == identity && budget <= found->second.failed_budget_ps;
 }
-void Io_store::covered_target(const std::string& module, std::string identity, double period, double request,
-                              const Io_environment& env) {
+void Io_store::covered_target(const std::string& module, std::string identity, double period, double request, const Io_environment& env) {
   if (!std::isfinite(period) || !std::isfinite(request) || request <= 0 || request > period) {
     throw std::invalid_argument("invalid synthesis target margin");
   }
   auto& row = rows[module];
   if (row.netlist != identity) {
-    row         = {};
+    row = {};
     row.netlist = std::move(identity);
   }
-  row.required_period_ps  = period;
+  row.required_period_ps = period;
   row.requested_period_ps = request;
-  row.target_environment  = env;
+  row.target_environment = env;
 }
-bool Io_store::target_covered(const std::string& module, const std::string& identity, double period,
-                              const Io_environment& env) const {
+bool Io_store::target_covered(const std::string& module, const std::string& identity, double period, const Io_environment& env) const {
   const auto found = rows.find(module);
   if (found == rows.end() || found->second.netlist != identity || found->second.requested_period_ps <= 0) {
     return false;
   }
-  const auto& row           = found->second;
-  double      arrival_delta = 0, departure_delta = 0;
+  const auto& row = found->second;
+  double arrival_delta = 0, departure_delta = 0;
   for (const auto& [pin, arrival] : env.inputs) {
     const auto old = row.target_environment.inputs.find(pin);
-    arrival_delta  = std::max(arrival_delta, arrival - (old == row.target_environment.inputs.end() ? 0 : old->second));
+    arrival_delta = std::max(arrival_delta, arrival - (old == row.target_environment.inputs.end() ? 0 : old->second));
   }
   for (const auto& [pin, required] : env.required) {
-    const auto   old           = row.target_environment.required.find(pin);
+    const auto old = row.target_environment.required.find(pin);
     const double old_departure = old == row.target_environment.required.end() ? 0 : row.required_period_ps - old->second;
-    departure_delta            = std::max(departure_delta, period - required - old_departure);
+    departure_delta = std::max(departure_delta, period - required - old_departure);
   }
   return period - arrival_delta - departure_delta >= row.requested_period_ps;
 }
@@ -359,7 +350,7 @@ void Io_store::save() const {
 }
 std::pair<std::string, std::string> Io_store::documents() const {
   rapidjson::StringBuffer timing;
-  Writer                  t(timing);
+  Writer t(timing);
   t.StartObject();
   t.Key("schema");
   t.Int(1);
@@ -395,7 +386,7 @@ std::pair<std::string, std::string> Io_store::documents() const {
   t.EndObject();
   t.EndObject();
   rapidjson::StringBuffer wire;
-  Writer                  w(wire);
+  Writer w(wire);
   w.StartObject();
   w.Key("schema");
   w.Int(1);
@@ -414,7 +405,7 @@ std::pair<std::string, std::string> Io_store::documents() const {
 std::string Io_store::snapshot() const {
   const auto [timing, wire] = documents();
   rapidjson::StringBuffer buffer;
-  Writer                  w(buffer);
+  Writer w(buffer);
   w.StartObject();
   w.Key("schema");
   w.Int(1);
@@ -440,8 +431,8 @@ std::string Io_store::snapshot() const {
 }
 void Io_store::restore(const std::string& text) {
   const auto doc = parse_state(text, "snapshot", true);
-  require_state(doc.HasMember("run_id") && doc["run_id"].IsString() && doc.HasMember("timing") && doc["timing"].IsObject()
-                && doc.HasMember("wire") && doc["wire"].IsObject() && doc.HasMember("mappings") && doc["mappings"].IsArray());
+  require_state(doc.HasMember("run_id") && doc["run_id"].IsString() && doc.HasMember("timing") && doc["timing"].IsObject() && doc.HasMember("wire")
+                && doc["wire"].IsObject() && doc.HasMember("mappings") && doc["mappings"].IsArray());
   rapidjson::Document timing, wire;
   timing.CopyFrom(doc["timing"], timing.GetAllocator());
   wire.CopyFrom(doc["wire"], wire.GetAllocator());

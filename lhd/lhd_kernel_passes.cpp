@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Standalone graph-pass command plumbing, including semdiff.
 
 #include <algorithm>
@@ -6,29 +6,29 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <sstream>
 #include <functional>
 #include <iterator>
+#include <sstream>
 
-#include "nest_regions.hpp"
 #include "color_common.hpp"
-#include "graph_library_singleton.hpp"
+#include "core/hash_util.hpp"
 #include "diag.hpp"
 #include "fflop.hpp"
 #include "fflop_verify.hpp"
-#include "core/hash_util.hpp"
 #include "file_utils.hpp"
-#include "synth_policy.hpp"
+#include "graph_library_singleton.hpp"
 #include "hhds/graph.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lnast_llvm.hpp"
+#include "nest_regions.hpp"
 #include "node_util.hpp"
 #include "pass.hpp"
 #include "proof_prep.hpp"
-#include "rapidjson/document.h"
 #include "query.hpp"
+#include "rapidjson/document.h"
 #include "semdiff.hpp"
 #include "str_tools.hpp"
+#include "synth_policy.hpp"
 
 namespace lhd {
 
@@ -46,13 +46,10 @@ namespace lhd {
 void semdiff_command(Options& opts, Result& res) {
   setup_diag(opts, "semdiff");
   if (opts.impl_path.empty() || opts.ref_path.empty()) {
-    throw Lhd_error{"usage",
-                    "pass semdiff requires --ref lg:DIR and --impl lg:DIR",
-                    "e.g. `lhd pass semdiff --ref lg:gold --impl lg:opt --top adder`"};
+    throw Lhd_error{"usage", "pass semdiff requires --ref lg:DIR and --impl lg:DIR", "e.g. `lhd pass semdiff --ref lg:gold --impl lg:opt --top adder`"};
   }
   if (opts.ref_kind != "lg" || opts.impl_kind != "lg") {
-    throw Lhd_error{"usage",
-                    "v1 semdiff marks lg: libraries in place, so both --ref and --impl must be lg:DIR",
+    throw Lhd_error{"usage", "v1 semdiff marks lg: libraries in place, so both --ref and --impl must be lg:DIR",
                     "compile sources to lg: first (e.g. `lhd compile a.v --emit-dir lg:gold`)"};
   }
   if (fs::weakly_canonical(opts.ref_path) == fs::weakly_canonical(opts.impl_path)) {
@@ -88,7 +85,7 @@ void semdiff_command(Options& opts, Result& res) {
   // (like every hier option): sweep the whole def DAG; hier=false compares one
   // top pair.
   const bool stats = opts.stats;
-  const bool hier  = truthy("hier", "1");
+  const bool hier = truthy("hier", "1");
   // --set pass.semdiff.fflop=true: every instance of a fluid-flop module (the
   // Verilog fflop of ware/fluid, its translation, a Pyrope fluid stage's
   // generated lambda) becomes one Fflop cell on both sides first, so the two
@@ -97,8 +94,7 @@ void semdiff_command(Options& opts, Result& res) {
   const bool saving = truthy("save", stats ? "0" : "1");
   if (truthy("fflop", saving ? "false" : "true")) {
     if (saving) {
-      throw Lhd_error{"usage",
-                      "pass semdiff: fflop=true collapses fluid flops in the loaded libraries, which a saving run would write back",
+      throw Lhd_error{"usage", "pass semdiff: fflop=true collapses fluid flops in the loaded libraries, which a saving run would write back",
                       "pass --set pass.semdiff.save=0 (the --stats default), or use `lhd pass fflop` to write a collapsed copy"};
     }
     int collapsed = 0;
@@ -115,7 +111,7 @@ void semdiff_command(Options& opts, Result& res) {
   }
 
   livehd::semdiff::Semdiff_options o;
-  o.matching_names     = truthy("matching_names", stats ? "true" : "false");
+  o.matching_names = truthy("matching_names", stats ? "true" : "false");
   // --set pass.semdiff.match=ref=impl,... or @FILE: explicit state pairs (the
   // formal.lec.match spelling), tier-1 anchors like a name match.
   if (auto spec = label("match", ""); !spec.empty()) {
@@ -125,23 +121,23 @@ void semdiff_command(Options& opts, Result& res) {
       if (!fs::is_regular_file(path)) {
         throw Lhd_error{"missing_file", std::format("pass.semdiff.match file not found: {}", path), ""};
       }
-      std::ifstream     f(path);
+      std::ifstream f(path);
       std::stringstream ss;
       ss << f.rdbuf();
       text = ss.str();
     }
     o.seed_pairs = livehd::lec::parse_match_pairs(text);
   }
-  o.state_pairing      = truthy("state_pairing", stats ? "true" : "false");
+  o.state_pairing = truthy("state_pairing", stats ? "true" : "false");
   o.project_state_bits = stats;
-  o.dump_state         = truthy("dump_state", "false");
-  o.id_granularity     = label("id_granularity", "pair");
-  o.verbose            = false;  // the command prints its own summary below
+  o.dump_state = truthy("dump_state", "false");
+  o.id_granularity = label("id_granularity", "pair");
+  o.verbose = false;  // the command prints its own summary below
   if (o.id_granularity != "pair" && o.id_granularity != "region") {
     throw Lhd_error{"usage", std::format("--set pass.semdiff.id_granularity expects pair|region, got '{}'", o.id_granularity), ""};
   }
   if (auto v = label("name_noise", "0"); !v.empty() && v != "0") {
-    char*  end  = nullptr;
+    char* end = nullptr;
     double frac = std::strtod(v.c_str(), &end);
     if (end == v.c_str() || frac < 0.0 || frac > 1.0) {
       throw Lhd_error{"usage", std::format("--set pass.semdiff.name_noise expects a fraction in [0,1], got '{}'", v), ""};
@@ -176,8 +172,7 @@ void semdiff_command(Options& opts, Result& res) {
   // libraries, so it never meets a run that saves them (mark in place).
   const bool inline_absent = truthy("inline_absent", stats ? "1" : "0");
   if (inline_absent && save) {
-    throw Lhd_error{"usage",
-                    "pass semdiff: inline_absent dissolves hierarchy in the loaded libraries, which a saving run would write back",
+    throw Lhd_error{"usage", "pass semdiff: inline_absent dissolves hierarchy in the loaded libraries, which a saving run would write back",
                     "pass --set pass.semdiff.save=0 (the --stats default), or --set pass.semdiff.inline_absent=0"};
   }
   absl::flat_hash_set<std::string> absorbed;  // definitions dissolved into their callers
@@ -207,18 +202,17 @@ void semdiff_command(Options& opts, Result& res) {
       }
       return nullptr;
     };
-    auto* const ref_top  = top_of(ref_var, !opts.ref_top.empty() ? opts.ref_top : opts.top, "ref");
+    auto* const ref_top = top_of(ref_var, !opts.ref_top.empty() ? opts.ref_top : opts.top, "ref");
     auto* const impl_top = !opts.impl_top.empty() ? top_of(impl_var, opts.impl_top, "impl") : top_of(impl_var, opts.top, "");
     // --lib lg:DIR cell-model libraries, exactly as in lec: a mapped netlist keeps its registers inside body-less
     // Liberty cell instances, and without the models (`lhd pass liberty gensim`) the splice below has no body to
     // dissolve -- the report then reads `registers impl 0/0` for a netlist full of flops. With them every mapped
     // flop is a state cell named by its instance (`x[i].flop_16`, regrouped to `x` by its bus name).
     absl::flat_hash_map<hhds::Gid, hhds::Graph*> sub_lib;
-    std::vector<std::shared_ptr<hhds::Graph>>    sub_lib_keep;
+    std::vector<std::shared_ptr<hhds::Graph>> sub_lib_keep;
     for (const auto& lp : opts.libs) {
       if (lp.kind != "lg") {
-        throw Lhd_error{"usage",
-                        std::format("pass semdiff --lib expects lg:DIR, got '{}:'", lp.kind),
+        throw Lhd_error{"usage", std::format("pass semdiff --lib expects lg:DIR, got '{}:'", lp.kind),
                         "the cell-model library, e.g. --lib lg:models (`lhd pass liberty gensim cells.lib --emit-dir lg:models`)"};
       }
       if (!fs::is_directory(lp.path)) {
@@ -232,22 +226,12 @@ void semdiff_command(Options& opts, Result& res) {
         }
       }
     }
-    const auto ref_flat  = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib,
-                                                                                        ref_var.graphs,
-                                                                                        impl_var.graphs,
-                                                                                        ref_top,
-                                                                                        &absorbed,
-                                                                                         {},
-                                                                                        nullptr,
-                                                                                        /*keep_clock_gates=*/false);
-    const auto impl_flat = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib,
-                                                                                         impl_var.graphs,
-                                                                                         ref_var.graphs,
-                                                                                         impl_top,
-                                                                                         &absorbed,
-                                                                                         {},
-                                                                                         nullptr,
-                                                                                         /*keep_clock_gates=*/false);
+    const auto ref_flat
+        = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib, ref_var.graphs, impl_var.graphs, ref_top, &absorbed, {}, nullptr,
+                                                                        /*keep_clock_gates=*/false);
+    const auto impl_flat
+        = livehd::single_edge::inline_instances_missing_from_other_side(sub_lib, impl_var.graphs, ref_var.graphs, impl_top, &absorbed, {}, nullptr,
+                                                                        /*keep_clock_gates=*/false);
     if (ref_flat + impl_flat > 0 && !opts.quiet) {
       std::print("semdiff: inlined {} ref and {} impl instance(s) absent from the other hierarchy\n", ref_flat, impl_flat);
     }
@@ -261,8 +245,7 @@ void semdiff_command(Options& opts, Result& res) {
             continue;
           }
           if (auto why = livehd::single_edge::inline_stateful_lib_cells(sub_lib, g.get()); !why.empty()) {
-            throw Lhd_error{"unsupported",
-                            std::format("pass semdiff: a --lib cell model does not bind to its instance in '{}': {}", g->get_name(), why),
+            throw Lhd_error{"unsupported", std::format("pass semdiff: a --lib cell model does not bind to its instance in '{}': {}", g->get_name(), why),
                             "regenerate the models from the Liberty the netlist was mapped with"};
           }
         }
@@ -270,12 +253,8 @@ void semdiff_command(Options& opts, Result& res) {
     }
   }
 
-  res.recipe_steps.emplace_back(std::format("pass.semdiff matching_names:{} state_pairing:{} hier:{} id_granularity:{}{}",
-                                            o.matching_names,
-                                            o.state_pairing,
-                                            hier,
-                                            o.id_granularity,
-                                            inline_absent ? " inline_absent:true" : ""));
+  res.recipe_steps.emplace_back(std::format("pass.semdiff matching_names:{} state_pairing:{} hier:{} id_granularity:{}{}", o.matching_names, o.state_pairing,
+                                            hier, o.id_granularity, inline_absent ? " inline_absent:true" : ""));
 
   // The state-correspondence stats line — the per-def and aggregate instrument
   // for iterating on the tier-2 matcher (2f-lec two-tier correspondence).
@@ -283,26 +262,10 @@ void semdiff_command(Options& opts, Result& res) {
     std::print(
         "semdiff[state]{}: state ref/impl {}/{} (mems {}/{}), name-paired {} (grouped {}/{}), full-paired {} ({} rounds), "
         "unpaired ref {} (ambiguous {}) impl {} (ambiguous {})\n",
-        tag,
-        st.a_total,
-        st.b_total,
-        st.a_mems,
-        st.b_mems,
-        st.name_pairs,
-        st.a_name_grouped,
-        st.b_name_grouped,
-        st.full_pairs,
-        st.rounds,
-        st.a_unpaired,
-        st.a_ambiguous,
-        st.b_unpaired,
-        st.b_ambiguous);
+        tag, st.a_total, st.b_total, st.a_mems, st.b_mems, st.name_pairs, st.a_name_grouped, st.b_name_grouped, st.full_pairs, st.rounds, st.a_unpaired,
+        st.a_ambiguous, st.b_unpaired, st.b_ambiguous);
     if (st.noised != 0) {
-      std::print("semdiff[noise]{}: noised {} recovered {} (correct {}, wrong {})\n",
-                 tag,
-                 st.noised,
-                 st.noised_recovered,
-                 st.noised_correct,
+      std::print("semdiff[noise]{}: noised {} recovered {} (correct {}, wrong {})\n", tag, st.noised, st.noised_recovered, st.noised_correct,
                  st.noised_recovered - st.noised_correct);
     }
   };
@@ -311,72 +274,38 @@ void semdiff_command(Options& opts, Result& res) {
   // Deliberately reports BOTH sides — a ref-side-only view hides impl-side extra
   // logic (the flatten/inline asymmetry that makes a diff look clean from one
   // end). `pct` guards div-by-zero on empty designs.
-  auto print_stats = [](uint32_t                            def_pairs,
-                        uint32_t                            ref_only,
-                        uint64_t                            a_matched,
-                        uint64_t                            a_total,
-                        uint64_t                            b_matched,
-                        uint64_t                            b_total,
-                        uint64_t                            regions,
+  auto print_stats = [](uint32_t def_pairs, uint32_t ref_only, uint64_t a_matched, uint64_t a_total, uint64_t b_matched, uint64_t b_total, uint64_t regions,
                         const livehd::semdiff::State_stats& st) {
     auto pct = [](uint64_t n, uint64_t d) { return d == 0 ? 100.0 : 100.0 * static_cast<double>(n) / static_cast<double>(d); };
     // Registers = every state cell that is not a Memory; the pair counts carry
     // their own Memory subset so both rows are exact rather than inferred.
-    const uint32_t a_regs        = st.a_total - st.a_mems;
-    const uint32_t b_regs        = st.b_total - st.b_mems;
+    const uint32_t a_regs = st.a_total - st.a_mems;
+    const uint32_t b_regs = st.b_total - st.b_mems;
     const uint32_t a_paired_regs = st.a_paired - st.a_paired_mems;
     const uint32_t b_paired_regs = st.b_paired - st.b_paired_mems;
     std::print("semdiff[stats]: defs      {} paired, {} ref-only\n", def_pairs, ref_only);
-    std::print("semdiff[stats]: nodes     ref {}/{} matched ({:.1f}%), impl {}/{} matched ({:.1f}%), {} region(s)\n",
-               a_matched,
-               a_total,
-               pct(a_matched, a_total),
-               b_matched,
-               b_total,
-               pct(b_matched, b_total),
-               regions);
-    std::print("semdiff[stats]: registers ref {}/{} paired ({:.1f}%), impl {}/{} — ref pairs by name {}, by structure {}\n",
-               a_paired_regs,
-               a_regs,
-               pct(a_paired_regs, a_regs),
-               b_paired_regs,
-               b_regs,
-               st.name_pairs - st.name_pairs_mem,
-               st.full_pairs - st.full_pairs_mem);
-    std::print("semdiff[stats]: memories  ref {}/{} paired ({:.1f}%), impl {}/{} — ref pairs by name {}, by structure {}\n",
-               st.a_paired_mems,
-               st.a_mems,
-               pct(st.a_paired_mems, st.a_mems),
-               st.b_paired_mems,
-               st.b_mems,
-               st.name_pairs_mem,
-               st.full_pairs_mem);
-    std::print("semdiff[stats]: UNMATCHED ref {} node(s) / {} state ({} ambiguous), impl {} node(s) / {} state ({} ambiguous)\n",
-               a_total - a_matched,
-               st.a_unpaired,
-               st.a_ambiguous,
-               b_total - b_matched,
-               st.b_unpaired,
-               st.b_ambiguous);
+    std::print("semdiff[stats]: nodes     ref {}/{} matched ({:.1f}%), impl {}/{} matched ({:.1f}%), {} region(s)\n", a_matched, a_total,
+               pct(a_matched, a_total), b_matched, b_total, pct(b_matched, b_total), regions);
+    std::print("semdiff[stats]: registers ref {}/{} paired ({:.1f}%), impl {}/{} — ref pairs by name {}, by structure {}\n", a_paired_regs, a_regs,
+               pct(a_paired_regs, a_regs), b_paired_regs, b_regs, st.name_pairs - st.name_pairs_mem, st.full_pairs - st.full_pairs_mem);
+    std::print("semdiff[stats]: memories  ref {}/{} paired ({:.1f}%), impl {}/{} — ref pairs by name {}, by structure {}\n", st.a_paired_mems, st.a_mems,
+               pct(st.a_paired_mems, st.a_mems), st.b_paired_mems, st.b_mems, st.name_pairs_mem, st.full_pairs_mem);
+    std::print("semdiff[stats]: UNMATCHED ref {} node(s) / {} state ({} ambiguous), impl {} node(s) / {} state ({} ambiguous)\n", a_total - a_matched,
+               st.a_unpaired, st.a_ambiguous, b_total - b_matched, st.b_unpaired, st.b_ambiguous);
     if (st.projected_name_pairs != 0) {
-      std::print("semdiff[stats]: projected {} register name pair(s) with eliminated bits; requires retained-state proof\n",
-                 st.projected_name_pairs);
+      std::print("semdiff[stats]: projected {} register name pair(s) with eliminated bits; requires retained-state proof\n", st.projected_name_pairs);
     }
     if (st.projection_candidates != 0) {
-      std::print("semdiff[stats]: {} renamed register projection candidate(s); requires initial-state and transition proof\n",
-                 st.projection_candidates);
+      std::print("semdiff[stats]: {} renamed register projection candidate(s); requires initial-state and transition proof\n", st.projection_candidates);
     }
     if (st.memory_projection_candidates != 0) {
-      std::print("semdiff[stats]: {} memory storage-bank candidate(s); requires initial-state and transition proof\n",
-                 st.memory_projection_candidates);
+      std::print("semdiff[stats]: {} memory storage-bank candidate(s); requires initial-state and transition proof\n", st.memory_projection_candidates);
     }
     if (st.memory_partial_candidates != 0) {
       std::print(
           "semdiff[stats]: {} memory partial bank(s): {} storage bits keep their memory names, {} removed (unread); "
           "a name relation, not a correspondence\n",
-          st.memory_partial_candidates,
-          st.memory_partial_kept_bits,
-          st.memory_partial_removed_bits);
+          st.memory_partial_candidates, st.memory_partial_kept_bits, st.memory_partial_removed_bits);
     }
     // What the unpaired state of each side is: storage bits of a memory the other side keeps (a lowered memory, named
     // after it), clock-gate latches synthesis inserted, and the rest -- the state whose name was lost or that has no
@@ -386,20 +315,14 @@ void semdiff_command(Options& opts, Result& res) {
         return;
       }
       const uint64_t rest = unpaired > bank_bits + gates ? unpaired - bank_bits - gates : 0;
-      std::print("semdiff[stats]: {} unpaired state: {} lowered-memory bit(s) in banks, {} inserted clock gate(s), {} other\n",
-                 side,
-                 bank_bits,
-                 gates,
-                 rest);
+      std::print("semdiff[stats]: {} unpaired state: {} lowered-memory bit(s) in banks, {} inserted clock gate(s), {} other\n", side, bank_bits, gates, rest);
     };
     explain("ref ", st.a_unpaired, st.a_bank_bits, st.a_clock_gates);
     explain("impl", st.b_unpaired, st.b_bank_bits, st.b_clock_gates);
-    const bool clean = a_matched == a_total && b_matched == b_total && st.a_unpaired == 0 && st.b_unpaired == 0
-                       && st.projected_name_pairs == 0 && st.projection_candidates == 0 && st.memory_projection_candidates == 0
-                       && st.memory_partial_candidates == 0 && ref_only == 0;
-    std::print(
-        "semdiff[stats]: => {}\n",
-        clean ? "designs fully correspond" : "DIFFERENCES present (grep the `match=0` nodes: `lhd tool grep match=0 lg:<impl>`)");
+    const bool clean = a_matched == a_total && b_matched == b_total && st.a_unpaired == 0 && st.b_unpaired == 0 && st.projected_name_pairs == 0
+                       && st.projection_candidates == 0 && st.memory_projection_candidates == 0 && st.memory_partial_candidates == 0 && ref_only == 0;
+    std::print("semdiff[stats]: => {}\n",
+               clean ? "designs fully correspond" : "DIFFERENCES present (grep the `match=0` nodes: `lhd tool grep match=0 lg:<impl>`)");
   };
 
   if (hier) {
@@ -411,8 +334,8 @@ void semdiff_command(Options& opts, Result& res) {
     // entity is side-unique, else full name; scoped to --top's transitive
     // ref-side subtree when a top is given, else every shared def.
     namespace gu = livehd::graph_util;
-    Entity_canonicalizer                           canon_ref(ref_var);
-    Entity_canonicalizer                           canon_impl(impl_var);
+    Entity_canonicalizer canon_ref(ref_var);
+    Entity_canonicalizer canon_impl(impl_var);
     absl::flat_hash_map<std::string, hhds::Graph*> ref_by_name, impl_by_name;
     for (auto& g : ref_var.graphs) {
       if (g) {
@@ -427,7 +350,7 @@ void semdiff_command(Options& opts, Result& res) {
 
     // Scope: --top's ref-side transitive subtree (over ALL ref defs, so
     // one-sided children are still visited and reported), else every ref def.
-    std::vector<std::string>                                   scope;  // ref canon keys, leaves-first
+    std::vector<std::string> scope;  // ref canon keys, leaves-first
     absl::flat_hash_map<std::string, std::vector<std::string>> children;
     for (auto& [name, g] : ref_by_name) {
       absl::flat_hash_set<std::string> seen;
@@ -504,13 +427,13 @@ void semdiff_command(Options& opts, Result& res) {
     }
 
     livehd::semdiff::State_stats agg;
-    uint32_t                     def_pairs = 0, ref_only = 0;
+    uint32_t def_pairs = 0, ref_only = 0;
     // NODE totals across the sweep (the state agg above covers state cells only).
     // A ref-only def's nodes are unmatched by construction and are counted below,
     // so `nodes ref X/Y` stays honest about one-sided defs.
-    uint64_t                     agg_a_matched = 0, agg_a_total = 0, agg_b_matched = 0, agg_b_total = 0, agg_regions = 0;
-    uint32_t                     explain_left = o.explain_noise;  // budget shared across defs
-    auto                         count_state  = [](hhds::Graph* g, uint32_t& total, uint32_t& mems) {
+    uint64_t agg_a_matched = 0, agg_a_total = 0, agg_b_matched = 0, agg_b_total = 0, agg_regions = 0;
+    uint32_t explain_left = o.explain_noise;  // budget shared across defs
+    auto count_state = [](hhds::Graph* g, uint32_t& total, uint32_t& mems) {
       for (auto node : g->body().nodes(hhds::Node_order::forward)) {
         auto op = gu::type_op_of(node);
         if (livehd::semdiff::is_persistent_state(node)) {
@@ -527,8 +450,7 @@ void semdiff_command(Options& opts, Result& res) {
         // only ever push names that are ref keys. When that assumption broke
         // (see the dfs `mark` note above) the symptom was an absl end()-deref
         // ABORT with no message, which is far harder to chase than a diagnostic.
-        throw Lhd_error{"internal",
-                        std::format("pass semdiff: scoped def '{}' has no ref graph", name),
+        throw Lhd_error{"internal", std::format("pass semdiff: scoped def '{}' has no ref graph", name),
                         "the --top/--ref-top name resolved to a def the sweep cannot address"};
       }
       if (iit == impl_by_name.end()) {
@@ -541,8 +463,8 @@ void semdiff_command(Options& opts, Result& res) {
           (void)node;
           ++agg_a_total;  // one-sided def: every node is unmatched by construction
         }
-        agg.a_total    += t;
-        agg.a_mems     += m;
+        agg.a_total += t;
+        agg.a_mems += m;
         agg.a_unpaired += t;
         if (!opts.quiet && t != 0) {
           std::print("semdiff[hier]: '{}' REF-ONLY, {} state cell(s) unpairable\n", name, t);
@@ -550,17 +472,17 @@ void semdiff_command(Options& opts, Result& res) {
         continue;
       }
       ++def_pairs;
-      auto o2           = o;
-      o2.explain_noise  = explain_left;
-      auto r            = livehd::semdiff::structural_match(rit->second, iit->second, o2);
-      explain_left     -= std::min(explain_left, r.state.explained);
-      agg              += r.state;
-      agg_a_matched    += r.a_matched;
-      agg_a_total      += r.a_matched + r.a_unmatched;
-      agg_b_matched    += r.b_matched;
-      agg_b_total      += r.b_matched + r.b_unmatched;
-      agg_regions      += r.regions;
-      const auto& st    = r.state;
+      auto o2 = o;
+      o2.explain_noise = explain_left;
+      auto r = livehd::semdiff::structural_match(rit->second, iit->second, o2);
+      explain_left -= std::min(explain_left, r.state.explained);
+      agg += r.state;
+      agg_a_matched += r.a_matched;
+      agg_a_total += r.a_matched + r.a_unmatched;
+      agg_b_matched += r.b_matched;
+      agg_b_total += r.b_matched + r.b_unmatched;
+      agg_regions += r.regions;
+      const auto& st = r.state;
       if (!opts.quiet && (st.a_unpaired != 0 || st.b_unpaired != 0 || st.full_pairs != 0)) {
         print_state(std::format(" '{}'", name), st);
       }
@@ -568,34 +490,24 @@ void semdiff_command(Options& opts, Result& res) {
     if (def_pairs == 0) {
       // A sweep that paired NOTHING compared nothing — never a silent "pass"
       // (differently-named tops land here; the sweep pairs defs by name).
-      throw Lhd_error{
-          "config",
-          std::format("pass semdiff: 0 def pairs ({} ref-only def(s)) — no impl def pairs any ref def by name", ref_only),
-          "tops named differently? pass --ref-top/--impl-top for the renamed top pair, or "
-          "--set pass.semdiff.hier=0 for a single top-pair compare"};
+      throw Lhd_error{"config", std::format("pass semdiff: 0 def pairs ({} ref-only def(s)) — no impl def pairs any ref def by name", ref_only),
+                      "tops named differently? pass --ref-top/--impl-top for the renamed top pair, or "
+                      "--set pass.semdiff.hier=0 for a single top-pair compare"};
     }
     if (!opts.quiet) {
-      std::print("semdiff[hier]: {} def pair(s), {} ref-only def(s){}\n",
-                 def_pairs,
-                 ref_only,
+      std::print("semdiff[hier]: {} def pair(s), {} ref-only def(s){}\n", def_pairs, ref_only,
                  want_top.empty() ? std::string{} : std::format(", scope top '{}'", want_top));
       print_state("[total]", agg);
       if (stats) {
         print_stats(def_pairs, ref_only, agg_a_matched, agg_a_total, agg_b_matched, agg_b_total, agg_regions, agg);
       }
     }
-    res.recipe_steps.emplace_back(std::format(
-        "pass.semdiff hier defs:{} state:{}/{} name:{} full:{} unpaired:{}/{}{}",
-        def_pairs,
-        agg.a_total,
-        agg.b_total,
-        agg.name_pairs,
-        agg.full_pairs,
-        agg.a_unpaired,
-        agg.b_unpaired,
-        // Node totals ride the machine-readable line only under stats (they cost
-        // an extra aggregate the plain hier sweep does not promise).
-        stats ? std::format(" nodes:{}/{}/{}/{}", agg_a_matched, agg_a_total, agg_b_matched, agg_b_total) : std::string{}));
+    res.recipe_steps.emplace_back(
+        std::format("pass.semdiff hier defs:{} state:{}/{} name:{} full:{} unpaired:{}/{}{}", def_pairs, agg.a_total, agg.b_total, agg.name_pairs,
+                    agg.full_pairs, agg.a_unpaired, agg.b_unpaired,
+                    // Node totals ride the machine-readable line only under stats (they cost
+                    // an extra aggregate the plain hier sweep does not promise).
+                    stats ? std::format(" nodes:{}/{}/{}/{}", agg_a_matched, agg_a_total, agg_b_matched, agg_b_total) : std::string{}));
     if (save) {
       livehd::Hhds_graph_library::save(opts.ref_path);
       livehd::Hhds_graph_library::save(opts.impl_path);
@@ -608,20 +520,13 @@ void semdiff_command(Options& opts, Result& res) {
   // Pick the top module on each side (same rule as lec): explicit
   // --{ref,impl}-top, else --top, else the sole module (pick_top_graph: exact
   // name or unambiguous entity fallback with a diag warning).
-  auto ref_g  = pick_top_graph(ref_var, opts.ref_top, opts.top, "ref", "pass semdiff", "pass.semdiff");
+  auto ref_g = pick_top_graph(ref_var, opts.ref_top, opts.top, "ref", "pass semdiff", "pass.semdiff");
   auto impl_g = pick_top_graph(impl_var, opts.impl_top, opts.top, "impl", "pass semdiff", "pass.semdiff");
-  auto r      = livehd::semdiff::structural_match(ref_g.get(), impl_g.get(), o);
+  auto r = livehd::semdiff::structural_match(ref_g.get(), impl_g.get(), o);
 
   if (!opts.quiet) {
-    std::print("semdiff: ref '{}' {}/{} matched, impl '{}' {}/{} matched, {} regions, similarity {:.3f}\n",
-               ref_g->get_name(),
-               r.a_matched,
-               r.a_matched + r.a_unmatched,
-               impl_g->get_name(),
-               r.b_matched,
-               r.b_matched + r.b_unmatched,
-               r.regions,
-               r.similarity);
+    std::print("semdiff: ref '{}' {}/{} matched, impl '{}' {}/{} matched, {} regions, similarity {:.3f}\n", ref_g->get_name(), r.a_matched,
+               r.a_matched + r.a_unmatched, impl_g->get_name(), r.b_matched, r.b_matched + r.b_unmatched, r.regions, r.similarity);
     if (o.matching_names || o.state_pairing) {
       print_state("", r.state);
     }
@@ -631,10 +536,7 @@ void semdiff_command(Options& opts, Result& res) {
       // (0 ref-only: a single pair has no one-sided defs by construction).
       print_stats(1, 0, r.a_matched, r.a_matched + r.a_unmatched, r.b_matched, r.b_matched + r.b_unmatched, r.regions, r.state);
     }
-    std::print("  inspect: `lhd tool diff lg:{} lg:{} --match`  |  `lhd tool grep match=0 lg:{}`\n",
-               opts.ref_path,
-               opts.impl_path,
-               opts.impl_path);
+    std::print("  inspect: `lhd tool diff lg:{} lg:{} --match`  |  `lhd tool grep match=0 lg:{}`\n", opts.ref_path, opts.impl_path, opts.impl_path);
   }
 
   // v1 persistence: mark-in-place. Save both libraries back so the `match`
@@ -652,7 +554,7 @@ void semdiff_command(Options& opts, Result& res) {
 
 // Load every graph of an lg: library into `var` (mirrors synth's lg branch).
 std::vector<livehd::partition::Region_entry> apply_region_nesting(const std::string& lib_path) {
-  auto&                                     lib = livehd::Hhds_graph_library::instance(lib_path);
+  auto& lib = livehd::Hhds_graph_library::instance(lib_path);
   std::vector<std::shared_ptr<hhds::Graph>> wrappers;
   for (const hhds::Gid id : lib.all_gids()) {
     if (auto g = lib.get_graph(id); g && g->get_input_node().attr(livehd::attrs::region_nesting).has()) {
@@ -671,7 +573,7 @@ std::vector<livehd::partition::Region_entry> apply_region_nesting(const std::str
 
 void write_color_index(const std::vector<livehd::partition::Region_entry>& regions, const std::string& path) {
   // Previous run: file -> content hash, and region -> its files.
-  absl::flat_hash_map<std::string, uint64_t>                 old_hash;
+  absl::flat_hash_map<std::string, uint64_t> old_hash;
   absl::flat_hash_map<std::string, std::vector<std::string>> old_files;
   if (const auto text = livehd::file_utils::read_file(path)) {
     rapidjson::Document doc;
@@ -725,10 +627,7 @@ void write_color_index(const std::vector<livehd::partition::Region_entry>& regio
   out += "},\"regions\":[";
   for (size_t i = 0; i < regions.size(); ++i) {
     const auto& r = regions[i];
-    out += std::format("{}{{\"module\":{},\"color\":{},\"parent\":{},\"path\":[",
-                       i ? "," : "",
-                       livehd::synth_attr::quote(r.module),
-                       r.color,
+    out += std::format("{}{{\"module\":{},\"color\":{},\"parent\":{},\"path\":[", i ? "," : "", livehd::synth_attr::quote(r.module), r.color,
                        livehd::synth_attr::quote(r.parent));
     for (size_t j = 0; j < r.path.size(); ++j) {
       out += (j ? "," : "") + r.path[j];  // each path element is already JSON
@@ -777,7 +676,7 @@ void set_top_label(const Options& opts, const Eprp_var& var, Eprp_var::Eprp_dict
     }
   }
   const std::string resolved = resolve_top_name(names, opts.top, diag_pass);
-  labels["top"]              = resolved.empty() ? opts.top : resolved;
+  labels["top"] = resolved.empty() ? opts.top : resolved;
 }
 
 // Slurp a pass's "qor" sidecar label into the envelope's "qor" member so an
@@ -788,7 +687,7 @@ void embed_qor_sidecar(const Eprp_var::Eprp_dict& labels, Result& res) {
     return;
   }
   std::ifstream ifs(qit->second, std::ios::binary);
-  std::string   j((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+  std::string j((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
   while (!j.empty() && (j.back() == '\n' || j.back() == '\r' || j.back() == ' ')) {
     j.pop_back();  // RawValue must embed exactly one JSON value
   }
@@ -808,8 +707,7 @@ void harvest_abc_incremental(Result& res) {
     return;
   }
   const rapidjson::Value* abc = &d;
-  if (auto k = d.FindMember("kind");
-      k != d.MemberEnd() && k->value.IsString() && std::string_view{k->value.GetString()} == "synth") {
+  if (auto k = d.FindMember("kind"); k != d.MemberEnd() && k->value.IsString() && std::string_view{k->value.GetString()} == "synth") {
     auto a = d.FindMember("abc");
     if (a == d.MemberEnd() || !a->value.IsObject()) {
       return;
@@ -828,8 +726,8 @@ void harvest_abc_incremental(Result& res) {
     res.abc_incr.present = true;
     res.abc_incr.regions = r->value.Size();
     for (const auto& region : r->value.GetArray()) {
-      if (auto c = region.FindMember("cache"); region.IsObject() && c != region.MemberEnd() && c->value.IsString()
-                                               && std::string_view{c->value.GetString()} == "store-failed") {
+      if (auto c = region.FindMember("cache");
+          region.IsObject() && c != region.MemberEnd() && c->value.IsString() && std::string_view{c->value.GetString()} == "store-failed") {
         ++res.abc_incr.store_failed;
       }
     }
@@ -867,7 +765,7 @@ void export_pass_reports(const Options& opts, const std::vector<std::string>& fi
     if (src.empty() || !fs::exists(src)) {
       continue;
     }
-    const auto      dst = fs::path(slot->path) / fs::path(src).filename();
+    const auto dst = fs::path(slot->path) / fs::path(src).filename();
     std::error_code ec;
     if (fs::is_directory(src)) {
       fs::remove_all(dst, ec);
@@ -893,8 +791,7 @@ void harvest_sta_incremental(Result& res, std::string_view sta_json) {
   }
   const rapidjson::Value* sta = &d;
   // A fused `lhd synth` envelope wraps it; `lhd pass opentimer` emits it bare.
-  if (auto k = d.FindMember("kind");
-      k != d.MemberEnd() && k->value.IsString() && std::string_view{k->value.GetString()} == "synth") {
+  if (auto k = d.FindMember("kind"); k != d.MemberEnd() && k->value.IsString() && std::string_view{k->value.GetString()} == "synth") {
     auto a = d.FindMember("sta");
     if (a == d.MemberEnd() || !a->value.IsObject()) {
       return;
@@ -933,14 +830,12 @@ void harvest_sta_incremental(Result& res, std::string_view sta_json) {
 void pass_command(Options& opts, Result& res) {
   setup_diag(opts, "pass");
   if (opts.files.empty()) {
-    throw Lhd_error{"usage",
-                    std::format("pass requires a subcommand: {}", kPassSubcommands),
+    throw Lhd_error{"usage", std::format("pass requires a subcommand: {}", kPassSubcommands),
                     "e.g. `lhd pass color acyclic --top m lg:dir` or `lhd pass abc --top m lg:dir --emit-dir lg:net`"};
   }
   const std::string sub = opts.files[0];
   if (sub == "synth") {
-    throw Lhd_error{"usage",
-                    "`lhd pass synth` was renamed to `lhd pass usyn` (unate synthesis)",
+    throw Lhd_error{"usage", "`lhd pass synth` was renamed to `lhd pass usyn` (unate synthesis)",
                     "run `lhd pass usyn ...`; its options are `--set pass.usyn.<flag>`"};
   }
 
@@ -958,8 +853,7 @@ void pass_command(Options& opts, Result& res) {
     if (!graph_out) {
       return;
     }
-    if (find_slot(opts.emit_dirs, "lg") == nullptr
-        && std::find(res.inputs.begin(), res.inputs.end(), graph_out->path) == res.inputs.end()) {
+    if (find_slot(opts.emit_dirs, "lg") == nullptr && std::find(res.inputs.begin(), res.inputs.end(), graph_out->path) == res.inputs.end()) {
       std::erase(res.outputs, graph_out->path);  // internal scratch is not a declared output
     }
     if (wants_verilog) {
@@ -1001,7 +895,7 @@ void pass_command(Options& opts, Result& res) {
     fs::remove_all(lg_out->path, ec);
     ensure_dir(lg_out->path);
     res.inputs.push_back(lib_file);
-    Eprp_var            var;
+    Eprp_var var;
     Eprp_var::Eprp_dict labels{
         {"files",     lib_file},
         {  "out", lg_out->path}
@@ -1042,7 +936,7 @@ void pass_command(Options& opts, Result& res) {
     if (var.graphs.empty()) {
       throw Lhd_error{"config", std::format("lg: input {} holds no graphs", lg_in), ""};
     }
-    const auto*         lg_out = graph_out ? &*graph_out : nullptr;
+    const auto* lg_out = graph_out ? &*graph_out : nullptr;
     Eprp_var::Eprp_dict labels;
     set_top_label(opts, var, labels, "pass.satopt");
     if (lg_out != nullptr) {
@@ -1072,8 +966,7 @@ void pass_command(Options& opts, Result& res) {
       // pattern defs + instance splices), so fusing pass.partition over its
       // leftover colors would shred the reduced defs into modules. Refuse
       // BEFORE the pass runs -- after it, the library is already rewritten.
-      throw Lhd_error{"usage",
-                      "color reduce rewrites the input lg: in place; --emit-dir lg: is not supported",
+      throw Lhd_error{"usage", "color reduce rewrites the input lg: in place; --emit-dir lg: is not supported",
                       "copy the lg: dir first if you need the original; run `lhd pass partition` separately for region modules"};
     }
     Eprp_var var;
@@ -1082,7 +975,7 @@ void pass_command(Options& opts, Result& res) {
       throw Lhd_error{"config", std::format("lg: input {} holds no graphs", lg_in), ""};
     }
     Eprp_var::Eprp_dict labels;
-    labels["alg"]  = alg;
+    labels["alg"] = alg;
     labels["seed"] = opts.seed;  // the shared `lhd.seed` (mincut RNG); no per-pass seed option
     set_top_label(opts, var, labels, "pass.color");
     merge_color_sets(opts, labels);
@@ -1116,7 +1009,7 @@ void pass_command(Options& opts, Result& res) {
       ensure_dir(lg_out->path);
       Eprp_var::Eprp_dict plabels;
       set_top_label(opts, var, plabels, "pass.partition");
-      plabels["out"]     = lg_out->path;
+      plabels["out"] = lg_out->path;
       plabels["flatten"] = flatten_label(opts);
       merge_sets(opts, "pass.partition", plabels);
       run_step("pass.partition", var, plabels, opts, res);
@@ -1133,7 +1026,7 @@ void pass_command(Options& opts, Result& res) {
     if (var.graphs.empty()) {
       throw Lhd_error{"config", std::format("lg: input {} holds no graphs", lg_in), ""};
     }
-    const auto*         lg_out = graph_out ? &*graph_out : nullptr;
+    const auto* lg_out = graph_out ? &*graph_out : nullptr;
     Eprp_var::Eprp_dict labels;
     set_top_label(opts, var, labels, "pass.partition");
     if (lg_out != nullptr) {
@@ -1158,12 +1051,12 @@ void pass_command(Options& opts, Result& res) {
     }
   } else if (const auto* mapper = find_mapper(sub)) {
     const auto method = std::string{mapper->method};
-    Eprp_var   var;
+    Eprp_var var;
     load_lg_into_var(lg_in, var);
     if (var.graphs.empty()) {
       throw Lhd_error{"config", std::format("lg: input {} holds no graphs", lg_in), ""};
     }
-    const auto*         lg_out = graph_out ? &*graph_out : nullptr;
+    const auto* lg_out = graph_out ? &*graph_out : nullptr;
     Eprp_var::Eprp_dict labels;
     set_top_label(opts, var, labels, method);
     if (lg_out != nullptr) {
@@ -1180,11 +1073,10 @@ void pass_command(Options& opts, Result& res) {
     // is written even without --stats: qor.json is embedded in the result (for
     // mapped USYN output that is the technology-map report), while the native
     // decision report and its artifacts survive only under a user --workdir.
-    const bool        user_workdir  = !opts.workdir.empty() && !opts.workdir_scratch;
-    const bool        report_dir    = find_slot(opts.emit_dirs, "report") != nullptr;
-    const std::string ephemeral_qor = (opts.stats || !mapper->report.empty() || report_dir) && !user_workdir
-                                          ? (fs::path(workdir(opts)) / "qor.json").string()
-                                          : std::string{};
+    const bool user_workdir = !opts.workdir.empty() && !opts.workdir_scratch;
+    const bool report_dir = find_slot(opts.emit_dirs, "report") != nullptr;
+    const std::string ephemeral_qor
+        = (opts.stats || !mapper->report.empty() || report_dir) && !user_workdir ? (fs::path(workdir(opts)) / "qor.json").string() : std::string{};
     if (user_workdir || !ephemeral_qor.empty()) {
       labels["qor"] = ephemeral_qor.empty() ? (fs::path(opts.workdir) / "qor.json").string() : ephemeral_qor;
     }
@@ -1197,14 +1089,14 @@ void pass_command(Options& opts, Result& res) {
     // The domino profile reads it for logical output too (its reference
     // cells and CMOS estimate).
     const bool mapped_output = mapper_maps_cells(opts, method);
-    const bool domino        = method == "pass.usyn" && domino_profile(labels);
-    labels["library"]        = mapped_output || domino ? resolve_liberty(opts) : std::string{};
+    const bool domino = method == "pass.usyn" && domino_profile(labels);
+    labels["library"] = mapped_output || domino ? resolve_liberty(opts) : std::string{};
     if (domino) {
       domino_profile_labels(opts, synth_set(opts, "lef", ""), labels);
     }
     if (mapper->timing_files) {
-      const auto sdc         = synth_set(opts, "sdc", "");
-      const auto spef        = synth_set(opts, "spef", "");
+      const auto sdc = synth_set(opts, "sdc", "");
+      const auto spef = synth_set(opts, "spef", "");
       labels["timing_files"] = labels["library"] + (sdc.empty() ? "" : "," + sdc) + (spef.empty() ? "" : "," + spef);
     }
     if (!labels.contains("threads")) {
@@ -1232,10 +1124,8 @@ void pass_command(Options& opts, Result& res) {
       // content-addressed region artifacts -- mapped or logical-only alike
       // (the report references the artifacts either way), as `lhd synth`
       // declares them. Only what the mapper actually wrote is listed.
-      const std::vector<std::string> sidecars{labels["qor"] + ".provenance",
-                                              labels["qor"] + "." + std::string{mapper->report} + ".json",
-                                              labels["qor"] + "." + std::string{mapper->report} + ".artifacts",
-                                              labels["qor"] + ".domino"};
+      const std::vector<std::string> sidecars{labels["qor"] + ".provenance", labels["qor"] + "." + std::string{mapper->report} + ".json",
+                                              labels["qor"] + "." + std::string{mapper->report} + ".artifacts", labels["qor"] + ".domino"};
       for (const auto& sidecar : sidecars) {
         if (fs::exists(sidecar)) {
           res.outputs.push_back(sidecar);
@@ -1278,8 +1168,7 @@ void pass_command(Options& opts, Result& res) {
     // (pass_opentimer.cpp), so a name this kernel accepted as "a Liberty was
     // given" can never be one the pass then ignores -- which would leave it
     // timing with no library at all.
-    const bool               has_lib
-        = std::any_of(tfiles.begin(), tfiles.end(), [](const std::string& f) { return str_tools::ends_with(f, ".lib"); });
+    const bool has_lib = std::any_of(tfiles.begin(), tfiles.end(), [](const std::string& f) { return str_tools::ends_with(f, ".lib"); });
     size_t from_option = 0;  // the leading libraries resolved from synth.liberty
     if (!has_lib) {
       // A synth.liberty list of several corners times setup with the slowest and hold with the fastest.
@@ -1320,7 +1209,7 @@ void pass_command(Options& opts, Result& res) {
     // pretty/jsonl report always has timing data to render. merge_sets runs
     // (The path is not an option: --emit-dir report:DIR keeps a copy.)
     const std::string ephemeral_qor = opts.workdir.empty() ? (fs::path(workdir(opts)) / "timing.json").string() : std::string{};
-    labels["qor"]                   = ephemeral_qor.empty() ? (fs::path(opts.workdir) / "timing.json").string() : ephemeral_qor;
+    labels["qor"] = ephemeral_qor.empty() ? (fs::path(opts.workdir) / "timing.json").string() : ephemeral_qor;
     {
       std::string first_lib;
       for (const auto& f : tfiles) {
@@ -1351,15 +1240,13 @@ void pass_command(Options& opts, Result& res) {
       // The output is wiped first: it must not contain the input library.
       const auto out_dir = fs::weakly_canonical(graph_out->path).string() + "/";
       if (fs::weakly_canonical(lg_in).string().starts_with(out_dir)) {
-        throw Lhd_error{"usage",
-                        std::format("--emit-dir lg:{} contains the input lg:{}", graph_out->path, lg_in),
-                        "pick a separate directory"};
+        throw Lhd_error{"usage", std::format("--emit-dir lg:{} contains the input lg:{}", graph_out->path, lg_in), "pick a separate directory"};
       }
       std::error_code ec;
       fs::remove_all(graph_out->path, ec);
       ensure_dir(graph_out->path);
       auto& output = livehd::Hhds_graph_library::instance(graph_out->path);
-      auto& input  = livehd::Hhds_graph_library::instance(lg_in);
+      auto& input = livehd::Hhds_graph_library::instance(lg_in);
       for (const auto& graph : var.graphs) {
         if (graph && !livehd::copy_with_callees(output, input, graph->get_name())) {
           throw Lhd_error{"config", "could not export the STA annotated graph", ""};
@@ -1383,8 +1270,7 @@ void pass_command(Options& opts, Result& res) {
     }
   } else if (sub == "formal") {
     if (const auto* lg_out = graph_out ? &*graph_out : nullptr; lg_out != nullptr) {
-      throw Lhd_error{"usage",
-                      std::format("pass formal does not emit an lg: library; --emit-dir lg:{} is unused", lg_out->path),
+      throw Lhd_error{"usage", std::format("pass formal does not emit an lg: library; --emit-dir lg:{} is unused", lg_out->path),
                       "formal produces a verdict (and marks proven/runtime_check in place), not a graph library"};
     }
     Eprp_var var;
@@ -1407,7 +1293,7 @@ void pass_command(Options& opts, Result& res) {
     if (var.graphs.empty()) {
       throw Lhd_error{"config", std::format("lg: input {} holds no graphs", lg_in), ""};
     }
-    const auto*         lg_out = graph_out ? &*graph_out : nullptr;
+    const auto* lg_out = graph_out ? &*graph_out : nullptr;
     Eprp_var::Eprp_dict labels;
     set_top_label(opts, var, labels, "pass.single_edge");
     if (lg_out != nullptr) {
@@ -1440,7 +1326,7 @@ void pass_command(Options& opts, Result& res) {
     if (fs::weakly_canonical(graph_out->path) == fs::weakly_canonical(lg_in)) {
       throw Lhd_error{"usage", "fflop --emit-dir lg: must differ from the input lg:", ""};
     }
-    auto&                                    srclib = livehd::Hhds_graph_library::instance(lg_in);
+    auto& srclib = livehd::Hhds_graph_library::instance(lg_in);
     std::vector<std::shared_ptr<hhds::Graph>> graphs;
     for (const hhds::Gid id : srclib.all_gids()) {
       if (auto g = srclib.get_graph(id)) {
@@ -1537,9 +1423,7 @@ void pass_command(Options& opts, Result& res) {
     }
     const auto* sim_out = find_slot(opts.emit_dirs, "sim");
     if (sim_out == nullptr) {
-      throw Lhd_error{"usage",
-                      "pass lnast-llvm needs --emit-dir sim:DIR",
-                      "the directory receives the kernel objects and kernel.json"};
+      throw Lhd_error{"usage", "pass lnast-llvm needs --emit-dir sim:DIR", "the directory receives the kernel objects and kernel.json"};
     }
     std::shared_ptr<Lnast> pick;
     for (const auto& ln : var.lnasts) {
@@ -1555,12 +1439,7 @@ void pass_command(Options& opts, Result& res) {
     if (!gen.ok) {
       throw Lhd_error{"unsupported", std::format("pass lnast-llvm: {}", gen.why), "the typed LNAST uses a construct the prototype generator does not cover"};
     }
-    std::print(stderr,
-               "lnast-llvm: {} words, {} instructions, {} kernels -> {}/kernel.json\n",
-               gen.words,
-               gen.instructions,
-               gen.objects.size(),
-               sim_out->path);
+    std::print(stderr, "lnast-llvm: {} words, {} instructions, {} kernels -> {}/kernel.json\n", gen.words, gen.instructions, gen.objects.size(), sim_out->path);
     res.outputs.push_back(sim_out->path);
   } else if (sub == "analyze") {
     // READ-ONLY diagnosis. Deliberately emits no lg: — it exists to survey a
@@ -1572,8 +1451,7 @@ void pass_command(Options& opts, Result& res) {
       throw Lhd_error{"config", std::format("lg: input {} holds no graphs", lg_in), ""};
     }
     if (const auto* lg_out = graph_out ? &*graph_out : nullptr; lg_out != nullptr) {
-      throw Lhd_error{"usage",
-                      std::format("pass analyze does not emit an lg: library; --emit-dir lg:{} is unused", lg_out->path),
+      throw Lhd_error{"usage", std::format("pass analyze does not emit an lg: library; --emit-dir lg:{} is unused", lg_out->path),
                       "analyze reports findings as JSONL on stdout; it transforms nothing"};
     }
     Eprp_var::Eprp_dict labels;

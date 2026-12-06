@@ -1,5 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for
-//  details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "bundle.hpp"
 
@@ -41,8 +40,8 @@ bool Bundle::Canonical_less::operator()(std::string_view a, std::string_view b) 
     auto b_dot = b.find('.');
     auto a_seg = a.substr(0, a_dot);
     auto b_seg = b.substr(0, b_dot);
-    int  ca    = segment_category(a_seg);
-    int  cb    = segment_category(b_seg);
+    int ca = segment_category(a_seg);
+    int cb = segment_category(b_seg);
     if (ca != cb) {
       return ca < cb;
     }
@@ -160,19 +159,19 @@ void Bundle::spill_scalar() {
 }
 
 std::shared_ptr<Bundle> Bundle::clone() const {
-  auto b         = std::make_shared<Bundle>();
-  b->scalar_     = scalar_;
+  auto b = std::make_shared<Bundle>();
+  b->scalar_ = scalar_;
   b->has_scalar_ = has_scalar_;
   b->fields_.reserve(fields_.size());
   for (const auto& f : fields_) {
     b->append_field(Field{f.seg, f.leaf, f.sub ? f.sub->clone() : nullptr});
   }
-  b->attr_map      = attr_map;
-  b->mode_         = mode_;
+  b->attr_map = attr_map;
+  b->mode_ = mode_;
   b->type_name_id_ = type_name_id_;
-  b->value_kind_   = value_kind_;
-  b->correct       = correct;
-  b->immutable     = immutable;
+  b->value_kind_ = value_kind_;
+  b->correct = correct;
+  b->immutable = immutable;
   return b;
 }
 
@@ -205,11 +204,11 @@ Bundle* Bundle::descend_or_create(Path path, Seg* last) {
       f = &cur->fields_.back();
     } else if (!f->sub) {
       // promote a scalar leaf to a sub-bundle holding the old value at pos-0
-      auto sub         = std::make_shared<Bundle>();
-      sub->scalar_     = f->leaf;
+      auto sub = std::make_shared<Bundle>();
+      sub->scalar_ = f->leaf;
       sub->has_scalar_ = true;
-      f->sub           = std::move(sub);
-      f->leaf          = Entry();
+      f->sub = std::move(sub);
+      f->leaf = Entry();
     }
     cur = f->sub.get();
   }
@@ -227,7 +226,7 @@ bool Bundle::has_trivial(Path path) const {
   if (has_scalar_) {
     return path.size() == 1 && path[0] == make_unnamed(0);
   }
-  Seg           last  = 0;
+  Seg last = 0;
   const Bundle* owner = descend(path, &last);
   if (owner == nullptr) {
     return false;
@@ -244,7 +243,7 @@ const Bundle::Entry& Bundle::get_entry(Path path) const {
   if (has_scalar_) {
     return (path.size() == 1 && path[0] == make_unnamed(0)) ? scalar_ : invalid;
   }
-  Seg           last  = 0;
+  Seg last = 0;
   const Bundle* owner = descend(path, &last);
   if (owner == nullptr) {
     return invalid;
@@ -282,14 +281,14 @@ bool Bundle::has_bundle(Path path) const {
   if (has_scalar_) {
     return path.size() == 1 && path[0] == make_unnamed(0);
   }
-  Seg           last  = 0;
+  Seg last = 0;
   const Bundle* owner = descend(path, &last);
   if (owner != nullptr && owner->find_field(last) != nullptr) {
     return true;
   }
   // A field that carries only attributes (no data leaf) still "has" a bundle.
   const std::string dotted = path_to_string(path);
-  auto              it     = attr_map.lower_bound(dotted);
+  auto it = attr_map.lower_bound(dotted);
   if (it != attr_map.end() && it->first == dotted) {
     ++it;  // exact = whole-bundle attr, not a field
   }
@@ -309,12 +308,12 @@ std::shared_ptr<Bundle> Bundle::get_bundle(Path path) const {
   std::shared_ptr<Bundle> result;
   if (has_scalar_) {
     if (path.size() == 1 && path[0] == make_unnamed(0)) {
-      result              = std::make_shared<Bundle>();
-      result->scalar_     = scalar_;
+      result = std::make_shared<Bundle>();
+      result->scalar_ = scalar_;
       result->has_scalar_ = true;
     }
   } else {
-    Seg           last  = 0;
+    Seg last = 0;
     const Bundle* owner = descend(path, &last);
     if (owner != nullptr) {
       const Field* f = owner->find_field(last);
@@ -322,8 +321,8 @@ std::shared_ptr<Bundle> Bundle::get_bundle(Path path) const {
         if (f->sub) {
           result = f->sub->clone();
         } else {
-          result              = std::make_shared<Bundle>();
-          result->scalar_     = f->leaf;
+          result = std::make_shared<Bundle>();
+          result->scalar_ = f->leaf;
           result->has_scalar_ = true;
         }
       }
@@ -361,18 +360,18 @@ void Bundle::set(Path path, Entry entry) {
   I(!path.empty());
   // Bare-scalar fast path: a single unnamed-pos-0 write into a leaf-less bundle.
   if (path.size() == 1 && path[0] == make_unnamed(0) && fields_.empty()) {
-    scalar_     = std::move(entry);
+    scalar_ = std::move(entry);
     has_scalar_ = true;
     return;
   }
   spill_scalar();
-  Seg     last  = 0;
+  Seg last = 0;
   Bundle* owner = descend_or_create(path, &last);
   owner->spill_scalar();
   Field* f = owner->find_field(last);
   if (f != nullptr) {
     f->leaf = std::move(entry);
-    f->sub  = nullptr;  // set replaces any existing subtree
+    f->sub = nullptr;  // set replaces any existing subtree
   } else {
     owner->append_field(Field{last, std::move(entry), nullptr});
   }
@@ -392,8 +391,7 @@ void Bundle::set(Path path, const std::shared_ptr<Bundle const>& tup) {
   // a leaf at `path` — the implicit "0" is dropped. A single NAMED field (e.g.
   // `(zero=0)`) is NOT a bare scalar: it must stay a sub-bundle so the field name
   // survives (else `a ++ b` over `lane=(zero=0)` would lose `zero`).
-  const bool bare_scalar
-      = tup->has_scalar_ || (tup->fields_.size() == 1 && tup->fields_.front().seg == make_unnamed(0) && !tup->fields_.front().sub);
+  const bool bare_scalar = tup->has_scalar_ || (tup->fields_.size() == 1 && tup->fields_.front().seg == make_unnamed(0) && !tup->fields_.front().sub);
 
   if (bare_scalar) {
     Entry e;
@@ -406,12 +404,12 @@ void Bundle::set(Path path, const std::shared_ptr<Bundle const>& tup) {
   } else {
     // Non-scalar tup → the field at `path` becomes a deep copy of tup.
     spill_scalar();
-    Seg     last  = 0;
+    Seg last = 0;
     Bundle* owner = descend_or_create(path, &last);
     owner->spill_scalar();
     if (Field* f = owner->find_field(last); f != nullptr) {
       f->leaf = Entry();
-      f->sub  = tup->clone();
+      f->sub = tup->clone();
     } else {
       owner->append_field(Field{last, Entry(), tup->clone()});
     }
@@ -475,7 +473,7 @@ bool Bundle::concat(const std::shared_ptr<Bundle const>& tup, std::string* confl
       const bool lhs_scalar = !lf->sub;
       if (lhs_scalar && lf->leaf.trivial.is_nil()) {
         lf->leaf = g.leaf;
-        lf->sub  = g.sub ? g.sub->clone() : nullptr;
+        lf->sub = g.sub ? g.sub->clone() : nullptr;
         seg_landed.emplace(seg_text(g.seg), seg_text(g.seg));
         continue;
       }
@@ -525,8 +523,8 @@ bool Bundle::concat(const std::shared_ptr<Bundle const>& tup, std::string* confl
       continue;
     }
     const auto first = first_segment_view(k);
-    const auto rest  = std::string_view(k).substr(first.size());  // incl. leading '.'
-    const auto it    = seg_landed.find(std::string(first));
+    const auto rest = std::string_view(k).substr(first.size());  // incl. leading '.'
+    const auto it = seg_landed.find(std::string(first));
     if (it == seg_landed.end()) {
       attr_map.insert_or_assign(k, e);
     } else {
@@ -673,9 +671,9 @@ Bundle::Top_levels_view Bundle::top_levels() const {
   Top_levels_view tv;
   if (has_scalar_) {
     Top_level_entry tl;
-    tl.pos        = 0;
+    tl.pos = 0;
     tl.leaf_count = 1;
-    tl.scalar     = scalar_.trivial;
+    tl.scalar = scalar_.trivial;
     tv.items_.push_back(std::move(tl));
     return tv;
   }
@@ -700,7 +698,7 @@ Bundle::Top_levels_view Bundle::top_levels() const {
       }
     } else {
       tl.leaf_count = 1;
-      tl.scalar     = f->leaf.trivial;
+      tl.scalar = f->leaf.trivial;
     }
     tv.items_.push_back(std::move(tl));
   }

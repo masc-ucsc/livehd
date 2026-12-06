@@ -21,9 +21,9 @@ void expect_equivalent(cvc5::TermManager& tm, const Definitions& definitions, co
 
 TEST(ConeExpand, DynamicMemoryReadMatchesBankAndExposesARealFault) {
   cvc5::TermManager tm;
-  const auto        address = tm.mkConst(tm.mkBitVectorSort(2), "address");
-  const auto        read    = tm.mkConst(tm.mkBitVectorSort(8), "read");
-  auto              array   = tm.mkConst(tm.mkArraySort(address.getSort(), read.getSort()), "base");
+  const auto address = tm.mkConst(tm.mkBitVectorSort(2), "address");
+  const auto read = tm.mkConst(tm.mkBitVectorSort(8), "read");
+  auto array = tm.mkConst(tm.mkArraySort(address.getSort(), read.getSort()), "base");
   std::vector<Term> data;
   for (unsigned i = 0; i < 4; ++i) {
     data.push_back(tm.mkConst(read.getSort(), "word" + std::to_string(i)));
@@ -36,8 +36,8 @@ TEST(ConeExpand, DynamicMemoryReadMatchesBankAndExposesARealFault) {
   const Definitions definitions{
       {read, tm.mkTerm(Kind::SELECT, {array, address})}
   };
-  const auto correct  = tm.mkTerm(Kind::DISTINCT, {read, bank});
-  const auto fault    = tm.mkTerm(Kind::DISTINCT, {read, tm.mkTerm(Kind::BITVECTOR_XOR, {bank, tm.mkBitVector(8, 1)})});
+  const auto correct = tm.mkTerm(Kind::DISTINCT, {read, bank});
+  const auto fault = tm.mkTerm(Kind::DISTINCT, {read, tm.mkTerm(Kind::BITVECTOR_XOR, {bank, tm.mkBitVector(8, 1)})});
   const auto expanded = livehd::lec::expand_cone_definitions(tm, definitions, {correct, fault});
   expect_equivalent(tm, definitions, correct, expanded[0]);
   expect_equivalent(tm, definitions, fault, expanded[1]);
@@ -53,10 +53,10 @@ TEST(ConeExpand, DynamicMemoryReadMatchesBankAndExposesARealFault) {
 
 TEST(ConeExpand, CyclicAndConflictingDefinitionsRemainSound) {
   cvc5::TermManager tm;
-  const auto        a    = tm.mkConst(tm.mkBitVectorSort(4), "a");
-  const auto        b    = tm.mkConst(a.getSort(), "b");
-  const auto        c    = tm.mkConst(a.getSort(), "c");
-  const auto        root = tm.mkTerm(Kind::DISTINCT, {a, c});
+  const auto a = tm.mkConst(tm.mkBitVectorSort(4), "a");
+  const auto b = tm.mkConst(a.getSort(), "b");
+  const auto c = tm.mkConst(a.getSort(), "c");
+  const auto root = tm.mkTerm(Kind::DISTINCT, {a, c});
   const Definitions cycle{
       {a, tm.mkTerm(Kind::BITVECTOR_NOT, {b})},
       {b, tm.mkTerm(Kind::BITVECTOR_NOT, {a})}
@@ -72,19 +72,19 @@ TEST(ConeExpand, CyclicAndConflictingDefinitionsRemainSound) {
 
 TEST(ConeExpand, DefinitionChangesParticipateInProofCacheKeys) {
   cvc5::TermManager tm;
-  const auto        a      = tm.mkConst(tm.mkBitVectorSort(4), "a");
-  const auto        read   = tm.mkConst(a.getSort(), "read");
-  const auto        root   = tm.mkTerm(Kind::DISTINCT, {read, a});
-  const auto        before = livehd::lec::expand_cone_definitions(tm,
-                                                                  {
+  const auto a = tm.mkConst(tm.mkBitVectorSort(4), "a");
+  const auto read = tm.mkConst(a.getSort(), "read");
+  const auto root = tm.mkTerm(Kind::DISTINCT, {read, a});
+  const auto before = livehd::lec::expand_cone_definitions(tm,
+                                                           {
                                                                {read, a}
   },
-                                                                  {root})[0];
-  const auto        after  = livehd::lec::expand_cone_definitions(tm,
-                                                                  {
+                                                           {root})[0];
+  const auto after = livehd::lec::expand_cone_definitions(tm,
+                                                          {
                                                               {read, tm.mkTerm(Kind::BITVECTOR_NOT, {a})}
   },
-                                                                  {root})[0];
+                                                          {root})[0];
   EXPECT_NE(livehd::lec::cone_digest(before), livehd::lec::cone_digest(after));
 }
 }  // namespace

@@ -41,10 +41,10 @@ inline constexpr uint64_t kAutoFoldPortsAbove = 3;
 // value is not one of the three).
 [[nodiscard]] constexpr std::string_view memory_fold_name(Memory_fold mode) {
   switch (mode) {
-    case Memory_fold::Never: return "false";
-    case Memory_fold::Always: return "true";
-    case Memory_fold::Auto: return "auto";
-    case Memory_fold::Sram: return "sram";
+    case Memory_fold::Never  : return "false";
+    case Memory_fold::Always : return "true";
+    case Memory_fold::Auto   : return "auto";
+    case Memory_fold::Sram   : return "sram";
     case Memory_fold::SramFit: return "sram_fit";
   }
   return "auto";
@@ -77,10 +77,10 @@ inline constexpr uint64_t kAutoFoldPortsAbove = 3;
 struct Memory_row {
   std::string graph;
   std::string name;
-  uint64_t    bits   = 0;  // element width
-  uint64_t    size   = 0;  // entries
-  uint64_t    ports  = 0;
-  uint64_t    clocks = 0;  // distinct write clocks
+  uint64_t bits = 0;  // element width
+  uint64_t size = 0;  // entries
+  uint64_t ports = 0;
+  uint64_t clocks = 0;  // distinct write clocks
   std::string realization;
   std::string reason;
 };
@@ -93,10 +93,8 @@ struct Memory_row {
 // readers all take constant Get_mask windows of its word has every bit outside
 // those windows cleared at the module output, so the mapper drops the read mux
 // logic of the bits nobody observes. Off by default.
-std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                                               Memory_fold mode, uint64_t max_bits,
-                                                               std::vector<Memory_row>* report = nullptr,
-                                                               bool                     prune_reads = false);
+std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold mode, uint64_t max_bits,
+                                                               std::vector<Memory_row>* report = nullptr, bool prune_reads = false);
 
 // Enclose one Memory node of `parent` in its native instance module (the `cgen_memory_*` shape an
 // inline-array memory gets from build_memory_modules): the node becomes a Sub of a new module in

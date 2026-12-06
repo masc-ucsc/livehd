@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // todo/livehd/2f-latch M8 steps 0b + 0c — the commit-class analysis and the
 // edge-normalization TRIGGER, tested on hand-built graphs.
@@ -76,17 +76,17 @@ hhds::Node_class add_flop(hhds::Graph& g, const std::string& name, const hhds::P
 
 TEST(LatchContract, ClockIdentifiedByItsGateLatchWindowWithoutPortNames) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_unnamed_gate");
-  auto  gio = lib.create_io("top");
+  auto gio = lib.create_io("top");
   gio->add_input("p0", 0);
   gio->add_input("p1", 1);
   gio->set_bits("p0", 1);
   gio->set_bits("p1", 1);
-  auto       g      = gio->create_graph();
-  auto       clock  = g->get_input_pin("p0");
+  auto g = gio->create_graph();
+  auto clock = g->get_input_pin("p0");
   const auto enable = g->get_input_pin("p1");
   auto latch = add_latch(*g, "held", clock, true);
-  auto gate  = gu::create_typed_node(*g, Ntype_op::And);
-  auto held  = latch.get_driver_pin(0);
+  auto gate = gu::create_typed_node(*g, Ntype_op::And);
+  auto held = latch.get_driver_pin(0);
   gu::set_bits(held, 1);
   held.connect_sink(gate.create_sink_pin(0));
   clock.connect_sink(gate.create_sink_pin(1));
@@ -105,7 +105,7 @@ TEST(LatchContract, ClockIdentifiedByItsGateLatchWindowWithoutPortNames) {
 // the design also has a real clock net for its flops.
 TEST(LatchContract, DataGatedLatchIsRoleData) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_data");
-  auto  gio = lib.create_io("data_gated");
+  auto gio = lib.create_io("data_gated");
   gio->add_input("clk", 1);
   gio->add_input("a", 1);
   gio->add_input("b", 1);
@@ -123,7 +123,7 @@ TEST(LatchContract, DataGatedLatchIsRoleData) {
   add_flop(*g, "f", g->get_input_pin("clk"), /*negedge=*/false);
 
   const Design_clocks clocks(g.get());
-  auto                cc = commit_class_of(l, &clocks);
+  auto cc = commit_class_of(l, &clocks);
   ASSERT_TRUE(cc.has_value()) << "a latch with a resolvable enable must have a commit class";
   EXPECT_EQ(cc->role, Net_role::Data) << "a computed enable is DATA, not a gate clock";
   EXPECT_FALSE(cc->rising) << "active-HIGH enable commits on the enable's FALL";
@@ -136,7 +136,7 @@ TEST(LatchContract, DataGatedLatchIsRoleData) {
 // conventional-spelling fallback is what carries it.
 TEST(LatchContract, MasterSlaveIsOneClockNetOppositeParity) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_ms");
-  auto  gio = lib.create_io("ms");
+  auto gio = lib.create_io("ms");
   gio->add_input("clk", 1);
   gio->add_output("q", 8);
   auto g = gio->create_graph();
@@ -169,7 +169,7 @@ TEST(LatchContract, MasterSlaveIsOneClockNetOppositeParity) {
 // miter (never a nid).
 TEST(LatchContract, ImplicitlyClockedFlopHasACommitClass) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_implicit");
-  auto  gio = lib.create_io("implicit");
+  auto gio = lib.create_io("implicit");
   gio->add_input("d", 8);
   gio->add_output("q", 8);
   auto g = gio->create_graph();
@@ -192,7 +192,7 @@ TEST(LatchContract, ImplicitlyClockedFlopHasACommitClass) {
 // Same pin, opposite direction — this is the double-negation hazard.
 TEST(LatchContract, PosclkFalseMeansFallForFlopAndRiseForLatch) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_posclk");
-  auto  gio = lib.create_io("posclk");
+  auto gio = lib.create_io("posclk");
   gio->add_input("clk", 1);
   gio->add_output("q", 8);
   auto g = gio->create_graph();
@@ -201,8 +201,8 @@ TEST(LatchContract, PosclkFalseMeansFallForFlopAndRiseForLatch) {
   auto llow = add_latch(*g, "ll", g->get_input_pin("clk"), /*active_low=*/true);
 
   const Design_clocks clocks(g.get());
-  auto                cf = commit_class_of(fneg, &clocks);
-  auto                cl = commit_class_of(llow, &clocks);
+  auto cf = commit_class_of(fneg, &clocks);
+  auto cl = commit_class_of(llow, &clocks);
   ASSERT_TRUE(cf.has_value());
   ASSERT_TRUE(cl.has_value());
   EXPECT_FALSE(cf->rising) << "negedge flop commits on the clock's FALL";
@@ -217,7 +217,7 @@ TEST(LatchContract, PosclkFalseMeansFallForFlopAndRiseForLatch) {
 // the corpus.
 TEST(LatchContract, TriggerQuietOnPlainPosedgeDesign) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_quiet");
-  auto  gio = lib.create_io("quiet");
+  auto gio = lib.create_io("quiet");
   gio->add_input("clk", 1);
   gio->add_output("q", 8);
   auto g = gio->create_graph();
@@ -233,7 +233,7 @@ TEST(LatchContract, TriggerQuietOnPlainPosedgeDesign) {
 TEST(LatchContract, TriggerFiresOnLatchNegedgeAndTwoClocks) {
   {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_trig_latch");
-    auto  gio = lib.create_io("trig_latch");
+    auto gio = lib.create_io("trig_latch");
     gio->add_input("clk", 1);
     gio->add_input("en", 1);
     gio->add_output("q", 8);
@@ -246,7 +246,7 @@ TEST(LatchContract, TriggerFiresOnLatchNegedgeAndTwoClocks) {
   }
   {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_trig_neg");
-    auto  gio = lib.create_io("trig_neg");
+    auto gio = lib.create_io("trig_neg");
     gio->add_input("clk", 1);
     gio->add_output("q", 8);
     auto g = gio->create_graph();
@@ -258,7 +258,7 @@ TEST(LatchContract, TriggerFiresOnLatchNegedgeAndTwoClocks) {
   }
   {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_trig_2clk");
-    auto  gio = lib.create_io("trig_2clk");
+    auto gio = lib.create_io("trig_2clk");
     gio->add_input("clk", 1);
     gio->add_input("clk2", 1);
     gio->add_output("q", 8);
@@ -304,15 +304,14 @@ namespace {
 // enable = !clk (open while clk == 0); din = Mux(clk, arm0, arm1).
 // `x_on_true_arm` puts the don't-care on the sel==1 arm, i.e. on clk == 1 --
 // the phase the latch is CLOSED, which is the real ICG shape.
-hhds::Node_class build_xhold(hhds::Graph& g, bool x_on_true_arm, hhds::Pin_class& d_out,
-                             const char* hold_const = "0ub?") {
+hhds::Node_class build_xhold(hhds::Graph& g, bool x_on_true_arm, hhds::Pin_class& d_out, const char* hold_const = "0ub?") {
   auto notn = gu::create_typed_node(g, Ntype_op::Not);
   g.get_input_pin("clk").connect_sink(notn.create_sink_pin(0));
   auto nclk = notn.create_driver_pin(0);
   gu::set_bits(nclk, 1);
   gu::set_unsign(nclk);
 
-  auto l   = add_latch(g, "l", nclk, /*active_low=*/false);
+  auto l = add_latch(g, "l", nclk, /*active_low=*/false);
   auto mux = gu::create_typed_node(g, Ntype_op::Mux);
   g.get_input_pin("clk").connect_sink(gu::setup_sink_pid(mux, 0));  // selector
   auto xk = gu::create_const(g, *Dlop::from_pyrope(hold_const));
@@ -331,74 +330,70 @@ hhds::Node_class build_xhold(hhds::Graph& g, bool x_on_true_arm, hhds::Pin_class
 
 TEST(LatchContract, DontCareOnTheClosedPhaseIsAHoldArm) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_xhold_ok");
-  auto  gio = lib.create_io("xhold_ok");
+  auto gio = lib.create_io("xhold_ok");
   gio->add_input("clk", 1);
   gio->add_input("d", 2);
   gio->set_bits("d", 1);
   auto g = gio->create_graph();
 
   hhds::Pin_class dv;
-  auto            l = build_xhold(*g, /*x_on_true_arm=*/true, dv);
-  const auto      arm = livehd::latch_contract::latch_transparent_arm(l);
+  auto l = build_xhold(*g, /*x_on_true_arm=*/true, dv);
+  const auto arm = livehd::latch_contract::latch_transparent_arm(l);
   ASSERT_FALSE(arm.is_invalid()) << "the hold mux must be peeled";
-  EXPECT_EQ(arm.get_class_index(), dv.get_class_index())
-      << "enable !clk with the don't-care on the clk==1 arm is the real ICG shape: "
-         "the latch passes `d` while open, so the arm is `d`";
+  EXPECT_EQ(arm.get_class_index(), dv.get_class_index()) << "enable !clk with the don't-care on the clk==1 arm is the real ICG shape: "
+                                                            "the latch passes `d` while open, so the arm is `d`";
 }
 
 // The setundef=zero spelling: the reader's don't-care arrives as a KNOWN 0.
 // Selected only while the latch is shut, it is still the hold arm.
 TEST(LatchContract, KnownZeroOnTheClosedPhaseIsAHoldArm) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_khold_ok");
-  auto  gio = lib.create_io("khold_ok");
+  auto gio = lib.create_io("khold_ok");
   gio->add_input("clk", 1);
   gio->add_input("d", 2);
   gio->set_bits("d", 1);
   auto g = gio->create_graph();
 
   hhds::Pin_class dv;
-  auto            l   = build_xhold(*g, /*x_on_true_arm=*/true, dv, "0");
-  const auto      arm = livehd::latch_contract::latch_transparent_arm(l);
+  auto l = build_xhold(*g, /*x_on_true_arm=*/true, dv, "0");
+  const auto arm = livehd::latch_contract::latch_transparent_arm(l);
   ASSERT_FALSE(arm.is_invalid()) << "the setundef=zero hold mux must be peeled";
-  EXPECT_EQ(arm.get_class_index(), dv.get_class_index())
-      << "`Mux(clk, d, 0)` under enable !clk: the 0 is reached only while the latch is shut, so the "
-         "latch passes `d` -- leaving the mux makes every gate bypass read the CLOCK as data";
+  EXPECT_EQ(arm.get_class_index(), dv.get_class_index()) << "`Mux(clk, d, 0)` under enable !clk: the 0 is reached only while the latch is shut, so the "
+                                                            "latch passes `d` -- leaving the mux makes every gate bypass read the CLOCK as data";
 }
 
 // ...and a known constant reached while the latch is OPEN is a value it passes.
 TEST(LatchContract, KnownZeroOnTheOpenPhaseIsNotAHoldArm) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_khold_bad");
-  auto  gio = lib.create_io("khold_bad");
+  auto gio = lib.create_io("khold_bad");
   gio->add_input("clk", 1);
   gio->add_input("d", 2);
   gio->set_bits("d", 1);
   auto g = gio->create_graph();
 
   hhds::Pin_class dv;
-  auto            l   = build_xhold(*g, /*x_on_true_arm=*/false, dv, "0");
-  const auto      arm = livehd::latch_contract::latch_transparent_arm(l);
-  EXPECT_NE(arm.get_class_index(), dv.get_class_index())
-      << "a constant selected while the latch is OPEN is a value the latch passes; peeling it to `d` "
-         "would invent a value the design never passes";
+  auto l = build_xhold(*g, /*x_on_true_arm=*/false, dv, "0");
+  const auto arm = livehd::latch_contract::latch_transparent_arm(l);
+  EXPECT_NE(arm.get_class_index(), dv.get_class_index()) << "a constant selected while the latch is OPEN is a value the latch passes; peeling it to `d` "
+                                                            "would invent a value the design never passes";
 }
 
 TEST(LatchContract, DontCareOnTheOpenPhaseIsNotAHoldArm) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_xhold_bad");
-  auto  gio = lib.create_io("xhold_bad");
+  auto gio = lib.create_io("xhold_bad");
   gio->add_input("clk", 1);
   gio->add_input("d", 2);
   gio->set_bits("d", 1);
   auto g = gio->create_graph();
 
   hhds::Pin_class dv;
-  auto            l   = build_xhold(*g, /*x_on_true_arm=*/false, dv);
-  const auto      arm = livehd::latch_contract::latch_transparent_arm(l);
+  auto l = build_xhold(*g, /*x_on_true_arm=*/false, dv);
+  const auto arm = livehd::latch_contract::latch_transparent_arm(l);
   // The don't-care sits on clk == 0, which is when this latch is OPEN, so the
   // value it passes through IS the don't-care. Returning `d` would invent a
   // defined value the design never passes.
-  EXPECT_NE(arm.get_class_index(), dv.get_class_index())
-      << "a don't-care reached while the latch is OPEN is not a hold arm; peeling it "
-         "hands back a value the latch never passes";
+  EXPECT_NE(arm.get_class_index(), dv.get_class_index()) << "a don't-care reached while the latch is OPEN is not a hold arm; peeling it "
+                                                            "hands back a value the latch never passes";
 }
 
 // The REAL shape is wrapped: the yosys reader hands the latch
@@ -414,7 +409,7 @@ hhds::Node_class build_xhold_wrapped(hhds::Graph& g, bool x_on_true_arm, hhds::P
   gu::set_bits(nclk, 1);
   gu::set_unsign(nclk);
 
-  auto l   = add_latch(g, "lw", nclk, /*active_low=*/false);
+  auto l = add_latch(g, "lw", nclk, /*active_low=*/false);
   auto mux = gu::create_typed_node(g, Ntype_op::Mux);
   g.get_input_pin("clk").connect_sink(gu::setup_sink_pid(mux, 0));
   auto xk = gu::create_const(g, *Dlop::from_pyrope("0ub?"));
@@ -438,33 +433,31 @@ hhds::Node_class build_xhold_wrapped(hhds::Graph& g, bool x_on_true_arm, hhds::P
 
 TEST(LatchContract, WrappedDontCareOnTheClosedPhaseIsStillAHoldArm) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_xwrap_ok");
-  auto  gio = lib.create_io("xwrap_ok");
+  auto gio = lib.create_io("xwrap_ok");
   gio->add_input("clk", 1);
   gio->add_input("d", 2);
   gio->set_bits("d", 1);
   auto g = gio->create_graph();
 
   hhds::Pin_class dv;
-  auto            l   = build_xhold_wrapped(*g, /*x_on_true_arm=*/true, dv);
-  const auto      arm = livehd::latch_contract::latch_transparent_arm(l);
+  auto l = build_xhold_wrapped(*g, /*x_on_true_arm=*/true, dv);
+  const auto arm = livehd::latch_contract::latch_transparent_arm(l);
   ASSERT_FALSE(arm.is_invalid());
-  EXPECT_EQ(arm.get_class_index(), dv.get_class_index())
-      << "a Get_mask between the latch and its hold mux is identity for a one-bit window at bit 0";
+  EXPECT_EQ(arm.get_class_index(), dv.get_class_index()) << "a Get_mask between the latch and its hold mux is identity for a one-bit window at bit 0";
 }
 
 TEST(LatchContract, WrappedDontCareOnTheOpenPhaseIsStillRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_xwrap_bad");
-  auto  gio = lib.create_io("xwrap_bad");
+  auto gio = lib.create_io("xwrap_bad");
   gio->add_input("clk", 1);
   gio->add_input("d", 2);
   gio->set_bits("d", 1);
   auto g = gio->create_graph();
 
   hhds::Pin_class dv;
-  auto            l   = build_xhold_wrapped(*g, /*x_on_true_arm=*/false, dv);
-  const auto      arm = livehd::latch_contract::latch_transparent_arm(l);
-  EXPECT_NE(arm.get_class_index(), dv.get_class_index())
-      << "the wrapper must not launder an open-phase don't-care into a hold arm";
+  auto l = build_xhold_wrapped(*g, /*x_on_true_arm=*/false, dv);
+  const auto arm = livehd::latch_contract::latch_transparent_arm(l);
+  EXPECT_NE(arm.get_class_index(), dv.get_class_index()) << "the wrapper must not launder an open-phase don't-care into a hold arm";
 }
 
 // NOTE on the window-offset guard. `latch_transparent_arm` also refuses a
@@ -527,27 +520,26 @@ hhds::Node_class latch1(hhds::Graph& g, const std::string& name, const hhds::Pin
 
 void build_gate_pair(hhds::Graph& g, Leak leak) {
   auto clk = g.get_input_pin("clk");
-  auto en  = g.get_input_pin("en");
-  auto d2  = g.get_input_pin("d2");
+  auto en = g.get_input_pin("en");
+  auto d2 = g.get_input_pin("d2");
   for (auto p : {clk, en, d2}) {
     gu::set_ubits(p, 1);
   }
 
   auto nclk = bit(g, Ntype_op::Not, clk, {});
-  auto el   = latch1(g, "el", nclk);  // open while clk == 0
+  auto el = latch1(g, "el", nclk);  // open while clk == 0
   en.connect_sink(gu::setup_sink_by_name(el, "din"));
   auto elq = el.get_driver_pin(0);
 
-  auto gated  = bit(g, Ntype_op::And, clk, elq);  // the ICG cone
+  auto gated = bit(g, Ntype_op::And, clk, elq);  // the ICG cone
   auto ngated = bit(g, Ntype_op::Not, gated, {});
 
   auto pv = latch1(g, "pv", leak == Leak::kUngatedWindow ? nclk : ngated);
 
   // A control that mixes the gated clock with data -- `proc -ifx`'s shape for a
   // case statement inside a gated always block.
-  auto ctl = bit(g, Ntype_op::Or, bit(g, Ntype_op::Ror, gated, {}),
-                 leak == Leak::kControl ? bit(g, Ntype_op::And, d2, elq) : d2);
-  auto hot  = leak == Leak::kHotValue ? bit(g, Ntype_op::And, d2, elq) : d2;
+  auto ctl = bit(g, Ntype_op::Or, bit(g, Ntype_op::Ror, gated, {}), leak == Leak::kControl ? bit(g, Ntype_op::And, d2, elq) : d2);
+  auto hot = leak == Leak::kHotValue ? bit(g, Ntype_op::And, d2, elq) : d2;
   auto dflt = leak == Leak::kDefault ? bit(g, Ntype_op::And, d2, elq) : d2;
 
   auto hm = gu::create_typed_node(g, Ntype_op::Hotmux);
@@ -562,8 +554,8 @@ void build_gate_pair(hhds::Graph& g, Leak leak) {
 
 bool contract_ok(const std::string& tag, Leak leak) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_" + tag);
-  auto  gio = lib.create_io(tag);
-  int   pos = 0;
+  auto gio = lib.create_io(tag);
+  int pos = 0;
   for (const char* n : {"clk", "en", "d2"}) {
     gio->add_input(n, pos++);
     gio->set_bits(n, 1);
@@ -587,22 +579,19 @@ TEST(LatchContract, GatedPreviewPairIsDischargedByItsOwnWindowRoot) {
 // A CONTROL that selects on the other latch directly. The selection can change
 // inside the window, so which data pv passes depends on el: real borrowing.
 TEST(LatchContract, HotmuxControlReadingTheOtherLatchIsRefused) {
-  EXPECT_FALSE(contract_ok("gatepair_ctl", Leak::kControl))
-      << "a hotmux control that reads el.q around the gated clock is a live selection change inside "
-         "pv's window";
+  EXPECT_FALSE(contract_ok("gatepair_ctl", Leak::kControl)) << "a hotmux control that reads el.q around the gated clock is a live selection change inside "
+                                                               "pv's window";
 }
 
 // ...and the same for the VALUE the control selects.
 TEST(LatchContract, HotmuxValueArmReadingTheOtherLatchIsRefused) {
-  EXPECT_FALSE(contract_ok("gatepair_val", Leak::kHotValue))
-      << "the selected arm itself carries el.q, so pv passes a value el can move while pv is open";
+  EXPECT_FALSE(contract_ok("gatepair_val", Leak::kHotValue)) << "the selected arm itself carries el.q, so pv passes a value el can move while pv is open";
 }
 
 // ...and for the DEFAULT arm, which carries the value whenever no control is
 // hot and is easy to drop from an arm-by-arm analysis.
 TEST(LatchContract, HotmuxDefaultArmReadingTheOtherLatchIsRefused) {
-  EXPECT_FALSE(contract_ok("gatepair_dflt", Leak::kDefault))
-      << "the trailing default is a value arm like any other";
+  EXPECT_FALSE(contract_ok("gatepair_dflt", Leak::kDefault)) << "the trailing default is a value arm like any other";
 }
 
 // THE PHASE RELATION ITSELF. Here pv's window is the UNGATED clock, so pinning
@@ -622,15 +611,15 @@ TEST(LatchContract, UngatedWindowDoesNotPinTheGatedClock) {
 // cell's own enable `a` was dropped: the flop came out gated by `b` alone.
 TEST(LatchContract, AndOverAClockCellKeepsTheCellsEnable) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_and_over_cell");
-  auto  gio = lib.create_io("and_over_cell");
+  auto gio = lib.create_io("and_over_cell");
   gio->add_input("clk", 1);
   gio->add_input("a", 2);
   gio->add_input("b", 3);
   gio->add_output("y", 4);
-  auto g   = gio->create_graph();
+  auto g = gio->create_graph();
   auto clk = g->get_input_pin("clk");
-  auto a   = g->get_input_pin("a");
-  auto b   = g->get_input_pin("b");
+  auto a = g->get_input_pin("a");
+  auto b = g->get_input_pin("b");
   for (auto p : {clk, a, b}) {
     gu::set_bits(p, 1);
     gu::set_unsign(p);
@@ -653,8 +642,7 @@ TEST(LatchContract, AndOverAClockCellKeepsTheCellsEnable) {
 
   const Design_clocks clocks(g.get());
   for (const bool shared : {false, true}) {
-    const auto cone
-        = shared ? livehd::latch_contract::clock_op_of(gclk, clocks) : livehd::latch_contract::resolve_icg(gclk, clocks);
+    const auto cone = shared ? livehd::latch_contract::clock_op_of(gclk, clocks) : livehd::latch_contract::resolve_icg(gclk, clocks);
     ASSERT_TRUE(cone.has_value()) << (shared ? "clock_op_of" : "resolve_icg") << " did not see the gate";
     EXPECT_EQ(cone->clock.get_class_index(), clk.get_class_index()) << "the chain's clock is the cell's root";
     bool has_a = false;
@@ -692,36 +680,36 @@ hhds::Pin_class pin_of(hhds::Graph& g, Ntype_op op, const std::vector<hhds::Pin_
 
 hhds::Node_class build_open_shape(hhds::Graph& g, Open_shape shape, hhds::Pin_class& f_out) {
   auto clk = g.get_input_pin("clk");
-  auto f   = g.get_input_pin("f");
-  auto x   = g.get_input_pin("x");
-  auto en  = g.get_input_pin("en");
+  auto f = g.get_input_pin("f");
+  auto x = g.get_input_pin("x");
+  auto en = g.get_input_pin("en");
   for (auto p : {clk, f, x, en}) {
     gu::set_ubits(p, 1);
   }
-  auto k    = [&](int64_t v) { return gu::create_const(g, *Dlop::create_integer(v)); };
+  auto k = [&](int64_t v) { return gu::create_const(g, *Dlop::create_integer(v)); };
   // the gate's enable latch, open while clk == 0, and the gated clock
   auto nclk = pin_of(g, Ntype_op::Not, {clk}, 1);
   auto en_l = add_latch(g, "en_l", nclk, /*active_low=*/false);
   en.connect_sink(gu::setup_sink_by_name(en_l, "din"));
   auto en_q = en_l.get_driver_pin(0);
   gu::set_bits(en_q, 1);
-  auto       gated    = pin_of(g, Ntype_op::And, {clk, en_q}, 1);
+  auto gated = pin_of(g, Ntype_op::And, {clk, en_q}, 1);
   // the latch: open while gated == 0 (`Mux(gated, 1, 0)`), or, for the
   // polarity control, while gated == 1 (`Mux(gated, 0, 1)`)
   const bool open_low = shape != Open_shape::WrongPolarity;
-  auto       win      = pin_of(g, Ntype_op::Mux, {gated, k(open_low ? 1 : 0), k(open_low ? 0 : 1)}, 1);
-  auto       l        = add_latch(g, "l", win, /*active_low=*/false);
+  auto win = pin_of(g, Ntype_op::Mux, {gated, k(open_low ? 1 : 0), k(open_low ? 0 : 1)}, 1);
+  auto l = add_latch(g, "l", win, /*active_low=*/false);
   gu::set_bits(l.get_driver_pin(0), 1);
-  auto            is_closed = pin_of(g, Ntype_op::EQ, {gated, k(0)}, 1);
+  auto is_closed = pin_of(g, Ntype_op::EQ, {gated, k(0)}, 1);
   hhds::Pin_class din;
   if (shape == Open_shape::TwoPins) {
     din = pin_of(g, Ntype_op::And, {is_closed, f, x}, 1);
   } else {
     auto hold = pin_of(g, Ntype_op::Mux, {gated, x, k(0)}, 1);
-    auto hi   = pin_of(g, Ntype_op::SHL, {hold, k(1)}, 2);
-    auto lo   = pin_of(g, Ntype_op::And, {is_closed, f}, 1);
+    auto hi = pin_of(g, Ntype_op::SHL, {hold, k(1)}, 2);
+    auto lo = pin_of(g, Ntype_op::And, {is_closed, f}, 1);
     auto both = pin_of(g, Ntype_op::Or, {hi, lo}, 2);
-    din       = pin_of(g, Ntype_op::Sext, {both, k(1)}, 1);
+    din = pin_of(g, Ntype_op::Sext, {both, k(1)}, 1);
   }
   din.connect_sink(gu::setup_sink_by_name(l, "din"));
   f_out = f;
@@ -732,16 +720,16 @@ hhds::Node_class build_open_shape(hhds::Graph& g, Open_shape shape, hhds::Pin_cl
 TEST(LatchContract, OpenValueIsFoundByEvaluation) {
   for (const auto shape : {Open_shape::B08, Open_shape::WrongPolarity, Open_shape::TwoPins}) {
     const auto tag = std::to_string(static_cast<int>(shape));
-    auto&      lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_open_eval" + tag);
-    auto       gio = lib.create_io("open_eval" + tag);
+    auto& lib = livehd::Hhds_graph_library::instance("lgdb_lcontract_open_eval" + tag);
+    auto gio = lib.create_io("open_eval" + tag);
     for (const char* in : {"clk", "f", "x", "en"}) {
       gio->add_input(in, 1);
     }
-    auto            g = gio->create_graph();
+    auto g = gio->create_graph();
     hhds::Pin_class f;
-    auto            l   = build_open_shape(*g, shape, f);
-    const auto      din = gu::get_driver_of_sink_name(l, "din");
-    const auto      arm = livehd::latch_contract::latch_transparent_arm(l);
+    auto l = build_open_shape(*g, shape, f);
+    const auto din = gu::get_driver_of_sink_name(l, "din");
+    const auto arm = livehd::latch_contract::latch_transparent_arm(l);
     if (shape == Open_shape::B08) {
       ASSERT_FALSE(arm.is_invalid());
       EXPECT_EQ(arm.get_class_index(), f.get_class_index()) << "`(gated == 0) & f`, open while gated == 0: the latch passes f";

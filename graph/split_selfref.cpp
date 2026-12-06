@@ -54,8 +54,8 @@ namespace livehd::graph_util {
 // is not one the pass can descend into" (shape).
 enum Stop_reason : unsigned {
   kStopBudget = 1u,  // per-reader or global node-creation allowance
-  kStopDepth  = 2u,  // deeper than the `max_depth` recursion guard
-  kStopShape  = 4u,  // invalid pin or a degenerate slice range
+  kStopDepth = 2u,   // deeper than the `max_depth` recursion guard
+  kStopShape = 4u,   // invalid pin or a degenerate slice range
 };
 
 // The recursion guard is a STACK budget, so the numbers below have to be read
@@ -64,18 +64,17 @@ enum Stop_reason : unsigned {
 //
 // MEASURED on XiangShan `Rob`: the walk crashed at depth 1024 on an
 // 8 MB stack, i.e. ~8 KB per frame for this 470-line lambda.
-inline constexpr size_t kSplitFrameBytes  = 8u * 1024;
+inline constexpr size_t kSplitFrameBytes = 8u * 1024;
 // The stack the ESCALATED local wire walk gets. Reserved
 // address space only: pages commit as deep as the walk actually goes.
-inline constexpr size_t kSplitStackBytes  = 512UL * 1024 * 1024;
+inline constexpr size_t kSplitStackBytes = 512UL * 1024 * 1024;
 // Depth guard for the escalated walk, backstopping a runaway well inside the
 // stack above.
-inline constexpr int    kSplitWorkerDepth = 16384;
+inline constexpr int kSplitWorkerDepth = 16384;
 // Depth guard when the walk runs on the CALLER's stack. Keep the inline attempt
 // conservative; deep packed structures escalate to the private stack above.
-inline constexpr int    kSplitInlineDepth = 64;
-static_assert(static_cast<size_t>(kSplitWorkerDepth) * kSplitFrameBytes <= kSplitStackBytes,
-              "the escalated depth guard must fit inside the escalated stack");
+inline constexpr int kSplitInlineDepth = 64;
+static_assert(static_cast<size_t>(kSplitWorkerDepth) * kSplitFrameBytes <= kSplitStackBytes, "the escalated depth guard must fit inside the escalated stack");
 static_assert(kSplitInlineDepth < kSplitWorkerDepth, "the inline guard is the conservative one");
 
 // `unresolved_out` reports the on-cycle reads this pass could not dissolve;
@@ -86,18 +85,16 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
                               const absl::flat_hash_set<hhds::Node_class>* scoped_cycle) {
   namespace gu = livehd::graph_util;
 
-  unresolved_out   = 0;
+  unresolved_out = 0;
   stop_reasons_out = 0;
 
   I(scoped_cycle != nullptr);
   // A REFERENCE, not a copy: this set is read-only here, it can hold every comb
   // node of a large module, and the body's fixpoint re-enters this function
   // once per round.
-  const auto&                   in_cycle = *scoped_cycle;
+  const auto& in_cycle = *scoped_cycle;
   std::vector<hhds::Node_class> comb_nodes(in_cycle.begin(), in_cycle.end());
-  std::sort(comb_nodes.begin(), comb_nodes.end(), [](const auto& a, const auto& b) {
-    return a.get_debug_nid() < b.get_debug_nid();
-  });
+  std::sort(comb_nodes.begin(), comb_nodes.end(), [](const auto& a, const auto& b) { return a.get_debug_nid() < b.get_debug_nid(); });
   if (livehd::debug::env<"LHD_SIM_SPLIT_DEBUG">() != nullptr) {
     std::print(stderr, "split[dbg]: {} comb node(s), {} on a word-level cycle\n", comb_nodes.size(), in_cycle.size());
     for (auto& n : in_cycle) {
@@ -142,7 +139,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       }
       return {lo, hi + 1};
     }
-    auto m  = p.get_master_node();
+    auto m = p.get_master_node();
     auto op = gu::type_op_of(m);
     if (op == Ntype_op::SHL) {
       auto kd = drv_at(m, 1);
@@ -153,7 +150,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       if (kc.has_unknowns() || kc.is_negative() || !kc.is_just_i64()) {
         return kBail;
       }
-      int  k  = static_cast<int>(kc.to_just_i64());
+      int k = static_cast<int>(kc.to_just_i64());
       auto fx = self(self, drv_at(m, 0), depth + 1);
       if (fx.first < 0) {
         return kBail;
@@ -205,12 +202,11 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
     if (op == Ntype_op::Mux || op == Ntype_op::Hotmux) {
       // the result is always one of the DATA operands (port 0 is the
       // selector; an out-of-range selector yields 0) -> union of their bounds
-      const auto          control_end = op == Ntype_op::Hotmux ? gu::hotmux_control_end(m) : 0;
+      const auto control_end = op == Ntype_op::Hotmux ? gu::hotmux_control_end(m) : 0;
       std::pair<int, int> u{0, 0};
-      bool                any = false;
+      bool any = false;
       for (auto sink : m.inp_sorted_pins()) {
-        if ((op == Ntype_op::Mux && sink.get_port_id() == 0)
-            || (op == Ntype_op::Hotmux && gu::is_hotmux_control(sink.get_port_id(), control_end))) {
+        if ((op == Ntype_op::Mux && sink.get_port_id() == 0) || (op == Ntype_op::Hotmux && gu::is_hotmux_control(sink.get_port_id(), control_end))) {
           continue;  // selector
         }
         auto f = self(self, sink.get_driver_pin(), depth + 1);
@@ -218,7 +214,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           return kBail;
         }
         if (f.second > f.first) {
-          u   = any ? std::pair<int, int>{std::min(u.first, f.first), std::max(u.second, f.second)} : f;
+          u = any ? std::pair<int, int>{std::min(u.first, f.first), std::max(u.second, f.second)} : f;
           any = true;
         }
       }
@@ -244,8 +240,8 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       if (bc.has_unknowns() || bc.is_negative() || !bc.is_just_i64() || bc.to_just_i64() < 1 || bc.to_just_i64() > (1 << 28)) {
         return kBail;
       }
-      const int b  = static_cast<int>(bc.to_just_i64());
-      auto      fx = self(self, drv_at(m, 0), depth + 1);
+      const int b = static_cast<int>(bc.to_just_i64());
+      auto fx = self(self, drv_at(m, 0), depth + 1);
       if (fx.first < 0) {
         return kBail;
       }
@@ -302,12 +298,12 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
   // conflated every refusal into one bit -- see `Stop_reason` below, which now
   // says which of the three actually fired.
   constexpr int per_reader_cap = 16384;
-  const int     global_cap     = 16384 + 8 * static_cast<int>(comb_nodes.size());
-  int           created        = 0;  // per-reader (reset at each reader below)
-  int           total_created  = 0;  // global (never reset)
+  const int global_cap = 16384 + 8 * static_cast<int>(comb_nodes.size());
+  int created = 0;        // per-reader (reset at each reader below)
+  int total_created = 0;  // global (never reset)
   // LHD_SIM_SPLIT_DEBUG=1 traces every reader attempt + the deepest resolve
   // refusal (op, slice) -- the fast way to see WHY a pack did not split.
-  const bool    split_dbg      = livehd::debug::env<"LHD_SIM_SPLIT_DEBUG">() != nullptr;
+  const bool split_dbg = livehd::debug::env<"LHD_SIM_SPLIT_DEBUG">() != nullptr;
   absl::flat_hash_map<std::tuple<hhds::Class_index, int, int>, hhds::Pin_class> memo;
   // A (pin,slice) already on the RESOLUTION STACK means this slice depends on
   // itself -- a GENUINE bit-level cycle: fail it permanently. That makes the
@@ -315,7 +311,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
   // and a failure caused ONLY by the caps must NOT be memoized -- an earlier
   // capped frame would otherwise poison every later resolution through that
   // slice (the BlockCipherModule 21-bit sbox hit exactly this).
-  absl::flat_hash_set<std::tuple<hhds::Class_index, int, int>>                  on_stack;
+  absl::flat_hash_set<std::tuple<hhds::Class_index, int, int>> on_stack;
   // The recursion guard arrives as `max_depth`. `on_stack` above already catches
   // a genuine bit-level self-dependency EXACTLY, so this is purely a
   // stack-exhaustion net and never a semantic limit — which means the right
@@ -329,34 +325,28 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
   // the failing descents go far deeper — and 1024 died with a stack overflow on
   // an 8 MB stack. Making `resolve` ITERATIVE would remove the guard entirely
   // and is still the eventual answer.
-  bool                                                                          cap_hit      = false;
+  bool cap_hit = false;
   // WHICH limit stopped a descent, not merely THAT one did. These were a single
   // bool, and the resulting diagnostic blamed the node budget for every one of
   // the six refusal conditions -- which sent an investigation into raising a
   // budget that turned out to change nothing (see the comment on per_reader_cap
   // above). Depth and an unhandled operand shape are entirely different problems
   // with different fixes.
-  unsigned                                                                      stop_reasons = 0;
+  unsigned stop_reasons = 0;
   auto resolve = [&](auto&& self, const hhds::Pin_class& v, int lo, int hi, int depth) -> hhds::Pin_class {
     const bool over_budget = created > per_reader_cap || total_created > global_cap;
-    const bool too_deep    = depth > max_depth;
-    const bool bad_shape   = v.is_invalid() || lo < 0 || hi <= lo;
+    const bool too_deep = depth > max_depth;
+    const bool bad_shape = v.is_invalid() || lo < 0 || hi <= lo;
     if (too_deep || bad_shape || over_budget) {
       if (split_dbg) {
-        std::print(stderr, "split[dbg]: refuse depth={} lo={} hi={} created={} total={} invalid={}\n",
-                   depth,
-                   lo,
-                   hi,
-                   created,
-                   total_created,
-                   v.is_invalid());
+        std::print(stderr, "split[dbg]: refuse depth={} lo={} hi={} created={} total={} invalid={}\n", depth, lo, hi, created, total_created, v.is_invalid());
       }
       stop_reasons |= (over_budget ? kStopBudget : 0u) | (too_deep ? kStopDepth : 0u) | (bad_shape ? kStopShape : 0u);
-      cap_hit       = true;
+      cap_hit = true;
       return {};
     }
-    const int w          = hi - lo;
-    auto      slice_node = [&](const hhds::Pin_class& val) -> hhds::Pin_class {
+    const int w = hi - lo;
+    auto slice_node = [&](const hhds::Pin_class& val) -> hhds::Pin_class {
       auto n = gu::create_get_mask(*g, val, lo, hi);
       ++created;
       ++total_created;
@@ -382,7 +372,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
     }
     struct Stack_pop {
       absl::flat_hash_set<std::tuple<hhds::Class_index, int, int>>* s;
-      std::tuple<hhds::Class_index, int, int>                       k;
+      std::tuple<hhds::Class_index, int, int> k;
       ~Stack_pop() { s->erase(k); }
     } stack_pop{&on_stack, key};
     auto m = v.get_master_node();
@@ -391,12 +381,12 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       memo.emplace(key, r);
       return r;
     }
-    const bool      cap_before = cap_hit;
-    auto            op         = gu::type_op_of(m);
+    const bool cap_before = cap_hit;
+    auto op = gu::type_op_of(m);
     hhds::Pin_class res{};
     if (op == Ntype_op::Or || op == Ntype_op::And || op == Ntype_op::Xor || op == Ntype_op::Sum) {
       std::vector<hhds::Pin_class> operands;
-      bool                         has_sub = false;
+      bool has_sub = false;
       for (auto sink : m.inp_sorted_pins()) {  // read-only walk
         // BANK, not the raw sink pid. All four of these ops are BANKED
         // (graph/cell.hpp's ONE DRIVER PER SINK PIN block), so each operand of
@@ -429,9 +419,9 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
             continue;
           }
           const auto window = gu::mask_window_const(lo, hi);
-          const auto bits   = value.and_op(window);
+          const auto bits = value.and_op(window);
           if ((op == Ntype_op::Or && bits->eq_op(window)->is_known_true()) || (op == Ntype_op::And && bits->is_known_zero())) {
-            res    = gu::create_const(*g, op == Ntype_op::Or ? gu::mask_window_const(0, w) : *Dlop::create_integer(0));
+            res = gu::create_const(*g, op == Ntype_op::Or ? gu::mask_window_const(0, w) : *Dlop::create_integer(0));
             usable = false;
             break;
           }
@@ -443,7 +433,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       // always distribute (bit-parallel).
       if (usable && (op == Ntype_op::Or || op == Ntype_op::Sum)) {
         std::vector<std::pair<int, int>> fps;
-        bool                             bounded = true;
+        bool bounded = true;
         for (auto& d : operands) {
           auto f = footprint(footprint, d, 0);
           if (f.first < 0) {
@@ -455,8 +445,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
         bool disjoint = bounded;
         for (size_t i = 0; bounded && i + 1 < fps.size() && disjoint; ++i) {
           for (size_t j = i + 1; j < fps.size() && disjoint; ++j) {
-            if (fps[i].second > fps[i].first && fps[j].second > fps[j].first
-                && !(fps[i].second <= fps[j].first || fps[j].second <= fps[i].first)) {
+            if (fps[i].second > fps[i].first && fps[j].second > fps[j].first && !(fps[i].second <= fps[j].first || fps[j].second <= fps[i].first)) {
               disjoint = false;
             }
           }
@@ -472,7 +461,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           // A narrower signed operand would be sign-extended before addition;
           // resolving it as a packed low slice would instead zero-extend it, so
           // retain the conservative refusal for that case.
-          bool                         low_ok = true;
+          bool low_ok = true;
           std::vector<hhds::Pin_class> lows;
           lows.reserve(operands.size());
           for (auto& d : operands) {
@@ -486,7 +475,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
                 std::print(stderr, "split[dbg]:   Sum low-slice refused: signed addend bits={} < hi={}\n", dbits, hi);
               }
               stop_reasons |= kStopShape;  // diagnostic only: this refusal is PERMANENT,
-              low_ok        = false;       // so it must stay memoizable (cap_hit untouched)
+              low_ok = false;              // so it must stay memoizable (cap_hit untouched)
               break;
             }
             auto low = self(self, d, 0, hi, depth + 1);
@@ -511,11 +500,11 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
         }
         if (usable && bounded && disjoint) {
           hhds::Pin_class cover;
-          int             covers = 0;
-          bool            clean  = true;
+          int covers = 0;
+          bool clean = true;
           for (size_t i = 0; i < operands.size(); ++i) {
             bool covers_slice = lo >= fps[i].first && hi <= fps[i].second;
-            bool overlaps     = !(hi <= fps[i].first || lo >= fps[i].second);
+            bool overlaps = !(hi <= fps[i].first || lo >= fps[i].second);
             if (covers_slice) {
               cover = operands[i];
               ++covers;
@@ -534,7 +523,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
         // distribute the slice over every operand; a Sum only reaches here
         // when proven disjoint (rebuilt as Or).
         std::vector<hhds::Pin_class> parts;
-        bool                         ok = true;
+        bool ok = true;
         for (auto& d : operands) {
           if (op == Ntype_op::Or) {
             // Global pack disjointness is unnecessary for a local OR slice:
@@ -603,7 +592,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           // the operand -- exact for ANY sign (Get_mask reads the conceptual
           // two's-complement value, whose sign replication matches sra's fill).
           int k = static_cast<int>(kc.to_just_i64());
-          res   = self(self, drv_at(m, 0), lo + k, hi + k, depth + 1);
+          res = self(self, drv_at(m, 0), lo + k, hi + k, depth + 1);
         } else if (split_dbg) {
           std::print(stderr, "split[dbg]:   sra amount const but unknowns/neg/wide\n");
         }
@@ -622,9 +611,8 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       auto bd = drv_at(m, 1);
       if (bd.is_const()) {
         const auto& bc = gu::const_of(bd);
-        if (!bc.has_unknowns() && !bc.is_negative() && bc.is_just_i64() && bc.to_just_i64() >= 1
-            && bc.to_just_i64() <= (1 << 28)) {
-          const int  b   = static_cast<int>(bc.to_just_i64());
+        if (!bc.has_unknowns() && !bc.is_negative() && bc.is_just_i64() && bc.to_just_i64() >= 1 && bc.to_just_i64() <= (1 << 28)) {
+          const int b = static_cast<int>(bc.to_just_i64());
           const auto src = drv_at(m, 0);
           // The operand's OWN width also bounds the pass-through. `b` is the
           // kept bit COUNT and may exceed bits(a): Op_Sext with n > a.width is
@@ -685,19 +673,19 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       // selector is NOT sliced (it picks the same arm either way); an on-cycle
       // selector resolves as its own full-width slice (sound for an unsigned
       // pin: Get_mask[0, sig) of an unsigned value is the value).
-      auto            sel = drv_at(m, 0);
+      auto sel = drv_at(m, 0);
       hhds::Pin_class rsel;
       if (!sel.is_invalid()) {
         if (sel.is_const() || !in_cycle.contains(sel.get_master_node())) {
           rsel = sel;
         } else if (gu::is_unsign(sel)) {
           int sb = gu::bits_of(sel);
-          rsel   = self(self, sel, 0, std::max(1, sb), depth + 1);
+          rsel = self(self, sel, 0, std::max(1, sb), depth + 1);
         }
       }
       if (!rsel.is_invalid()) {
         std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> arms;
-        bool                                                   ok = true;
+        bool ok = true;
         // SNAPSHOT: `self` RECURSES and creates nodes/edges in `g` -- the very
         // graph `m` lives in -- so a lazy view over live pin storage would be
         // invalidated mid-walk. inp_edges() materialized, and this must too.
@@ -754,7 +742,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
         res = livehd::graph_util::create_const(*g, *Dlop::create_integer(0));
       } else {
         std::vector<hhds::Pin_class> operands;
-        bool                         ok = true;
+        bool ok = true;
         // SNAPSHOT: `self` recurses and creates nodes in `g` below.
         for (auto sink : m.inp_pins_snapshot()) {
           // BANK, not the raw sink pid -- the same defect this file already
@@ -768,8 +756,8 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           }
           auto d = sink.get_driver_pin();
           if (!d.is_const() && in_cycle.contains(d.get_master_node())) {
-            const int db      = gu::bits_of(d);
-            int       whole_w = 0;
+            const int db = gu::bits_of(d);
+            int whole_w = 0;
             if (gu::is_unsign(d) && db > 0) {
               whole_w = std::max(1, db);
             } else {
@@ -783,9 +771,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
             if (whole_w == 0) {
               if (split_dbg) {
                 std::print(stderr, "split[dbg]:   control operand {} bits={} unsigned={} has no complete bound\n",
-                           Ntype::get_name(gu::type_op_of(d.get_master_node())),
-                           db,
-                           gu::is_unsign(d));
+                           Ntype::get_name(gu::type_op_of(d.get_master_node())), db, gu::is_unsign(d));
               }
               ok = false;
               break;
@@ -824,8 +810,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
         auto n2 = gu::create_typed_node(*g, Ntype_op::And);
         ++created;
         np.connect_sink(livehd::graph_util::setup_sink_pid(n2, static_cast<hhds::Port_id>(0)));
-        livehd::graph_util::create_const(*g, gu::mask_window_const(0, w))
-            .connect_sink(livehd::graph_util::setup_sink_pid(n2, static_cast<hhds::Port_id>(0)));
+        livehd::graph_util::create_const(*g, gu::mask_window_const(0, w)).connect_sink(livehd::graph_util::setup_sink_pid(n2, static_cast<hhds::Port_id>(0)));
         auto dp = n2.create_driver_pin(0);
         gu::set_ubits(dp, w);
         res = dp;
@@ -837,7 +822,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       // extractions all the time).
       if (const auto window = gu::bit_range(m)) {
         const auto [a, b] = *window;
-        const int width   = b - a;
+        const int width = b - a;
         if (lo >= width) {
           res = gu::create_const(*g, *Dlop::create_integer(0));
         } else {
@@ -893,9 +878,9 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       // over-wide lane. A straddling read is handled (not refused) so that a
       // frontend emitting Concat is never WEAKER than the hand-spelled Or/SHL
       // pack, whose straddles the SHL arm already splits.
-      auto                         lanes = gu::concat_lanes(m);
-      std::vector<hhds::Pin_class> parts;                // resolved pieces, each already shifted into [lo,hi)
-      bool                         ok = !lanes.empty();  // empty == malformed cell: fail closed
+      auto lanes = gu::concat_lanes(m);
+      std::vector<hhds::Pin_class> parts;  // resolved pieces, each already shifted into [lo,hi)
+      bool ok = !lanes.empty();            // empty == malformed cell: fail closed
       for (const auto& l : lanes) {
         const int l_lo = static_cast<int>(l.offset);
         const int l_hi = l_lo + static_cast<int>(l.width);
@@ -904,7 +889,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
         }
         const int a = std::max(lo, l_lo);
         const int b = std::min(hi, l_hi);
-        auto      r = self(self, l.value, a - l_lo, b - l_lo, depth + 1);
+        auto r = self(self, l.value, a - l_lo, b - l_lo, depth + 1);
         if (r.is_invalid()) {
           ok = false;
           break;
@@ -954,28 +939,28 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
   // And(SRA(w, const k), const 2^j-1) -- the other reader form the slang->prp
   // regeneration emits. Mutation is deferred so the analysis sees a stable
   // graph (created helper nodes are new and never on the cycle).
-  std::vector<std::tuple<hhds::Node_class, hhds::Pin_class, int>>             gm_rewires;   // (reader, resolved, new mask)
-  std::vector<std::tuple<hhds::Node_class, hhds::Pin_class, hhds::Pin_class>> and_rewires;  // (And, old SRA driver, resolved)
+  std::vector<std::tuple<hhds::Node_class, hhds::Pin_class, int>> gm_rewires;                // (reader, resolved, new mask)
+  std::vector<std::tuple<hhds::Node_class, hhds::Pin_class, hhds::Pin_class>> and_rewires;   // (And, old SRA driver, resolved)
   std::vector<std::tuple<hhds::Node_class, hhds::Pin_class, hhds::Pin_class>> sext_rewires;  // (Sext, old operand, resolved)
-  int      unresolved_on_cycle = 0;  // on-cycle bit-field reads we could not dissolve (diagnostic)
-  unsigned any_stop_reasons    = 0;  // ... and WHICH limit stopped them (kStop* bits)
-  for (auto& R : comb_nodes) {       // == in_cycle, sorted for a deterministic visit order
-    created      = 0;                // per-reader budget: this read pays only for its own subtree
-    cap_hit      = false;            // per-reader cap-taint detection (the memoization guard in resolve)
+  int unresolved_on_cycle = 0;                                                               // on-cycle bit-field reads we could not dissolve (diagnostic)
+  unsigned any_stop_reasons = 0;                                                             // ... and WHICH limit stopped them (kStop* bits)
+  for (auto& R : comb_nodes) {                                                               // == in_cycle, sorted for a deterministic visit order
+    created = 0;                                                                             // per-reader budget: this read pays only for its own subtree
+    cap_hit = false;  // per-reader cap-taint detection (the memoization guard in resolve)
     // Per-reader too, and for the same reason `cap_hit` is: a descent that was
     // refused once and then succeeded from a shallower frame still set its bit,
     // so carrying the bits across readers would attribute an EARLIER read's
     // recovered refusal to whichever later read actually failed -- reintroducing
     // by accumulation exactly the conflation this enum exists to remove.
     stop_reasons = 0;
-    auto rop     = gu::type_op_of(R);
+    auto rop = gu::type_op_of(R);
     if (rop == Ntype_op::Get_mask) {
       const auto window = gu::bit_range(R);
       if (!window || window->second > (1 << 28)) {
         continue;  // not a bit-field slice
       }
       const auto [rlo, rhi] = *window;
-      auto vd               = drv_at(R, 0);
+      auto vd = drv_at(R, 0);
       if (vd.is_invalid() || vd.is_const()) {
         continue;
       }
@@ -989,8 +974,8 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
     } else if (rop == Ntype_op::And) {
       // exactly two operands: a const 2^j-1 mask and an SRA(word, const k)
       hhds::Pin_class cpin, other;
-      int             nins = 0;
-      bool            bad  = false;
+      int nins = 0;
+      bool bad = false;
       for (auto sink : R.inp_sorted_pins()) {  // read-only walk
         auto drv = sink.get_driver_pin();
         ++nins;
@@ -1018,9 +1003,9 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       if (cl != 0 || ch < 0 || cc.popcount() != ch - cl + 1) {
         continue;  // need a contiguous-from-0 mask
       }
-      int  j  = ch + 1;
+      int j = ch + 1;
       auto sm = other.get_master_node();
-      int  k  = 0;
+      int k = 0;
       auto wd = other;  // direct `w & m` read of the packed word (no shift)
       if (gu::type_op_of(sm) == Ntype_op::SRA) {
         auto kd = drv_at(sm, 1);
@@ -1031,7 +1016,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
         if (kc.has_unknowns() || kc.is_negative() || !kc.is_just_i64()) {
           continue;
         }
-        k  = static_cast<int>(kc.to_just_i64());
+        k = static_cast<int>(kc.to_just_i64());
         wd = drv_at(sm, 0);
         if (wd.is_invalid()) {
           continue;
@@ -1039,11 +1024,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       }
       auto res = resolve(resolve, wd, k, k + j, 0);
       if (split_dbg) {
-        std::print(stderr, "split[dbg]: And-reader j={} k={} sra={} -> {}\n",
-                   j,
-                   k,
-                   gu::type_op_of(sm) == Ntype_op::SRA,
-                   res.is_invalid() ? "FAIL" : "ok");
+        std::print(stderr, "split[dbg]: And-reader j={} k={} sra={} -> {}\n", j, k, gu::type_op_of(sm) == Ntype_op::SRA, res.is_invalid() ? "FAIL" : "ok");
       }
       if (res.is_invalid()) {
         ++unresolved_on_cycle;
@@ -1072,13 +1053,13 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
       // `k + n` can overflow before any range test sees it. Both are silent,
       // and both would hand `resolve` a slice that is not the field.
       const int64_t n64 = nc.to_just_i64();
-      auto          vd  = drv_at(R, 0);
+      auto vd = drv_at(R, 0);
       if (vd.is_invalid() || vd.is_const()) {
         continue;
       }
       int64_t k64 = 0;
-      auto    wd  = vd;  // direct `$signed(w[0 +: n])` with no shift
-      auto    sm  = vd.get_master_node();
+      auto wd = vd;  // direct `$signed(w[0 +: n])` with no shift
+      auto sm = vd.get_master_node();
       if (gu::type_op_of(sm) == Ntype_op::SRA) {
         auto kd = drv_at(sm, 1);
         if (kd.is_invalid() || !kd.is_const()) {
@@ -1089,7 +1070,7 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
           continue;
         }
         k64 = kc.to_just_i64();
-        wd  = drv_at(sm, 0);
+        wd = drv_at(sm, 0);
         if (wd.is_invalid() || wd.is_const()) {
           continue;
         }
@@ -1109,16 +1090,12 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
         }
         continue;
       }
-      const int n   = static_cast<int>(n64);  // both now proved to lie in [1, wb]
-      const int k   = static_cast<int>(k64);
-      const int wb  = static_cast<int>(wb64);
-      auto      res = resolve(resolve, wd, k, k + n, 0);
+      const int n = static_cast<int>(n64);  // both now proved to lie in [1, wb]
+      const int k = static_cast<int>(k64);
+      const int wb = static_cast<int>(wb64);
+      auto res = resolve(resolve, wd, k, k + n, 0);
       if (split_dbg) {
-        std::print(stderr, "split[dbg]: Sext-reader n={} k={} sra={} word_bits={} -> {}\n",
-                   n,
-                   k,
-                   gu::type_op_of(sm) == Ntype_op::SRA,
-                   wb,
+        std::print(stderr, "split[dbg]: Sext-reader n={} k={} sra={} word_bits={} -> {}\n", n, k, gu::type_op_of(sm) == Ntype_op::SRA, wb,
                    res.is_invalid() ? "FAIL" : "ok");
       }
       if (res.is_invalid()) {
@@ -1168,11 +1145,11 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
     // be resolved.
     res.connect_sink(livehd::graph_util::setup_sink_pid(S, static_cast<hhds::Port_id>(0)));
   }
-  const int nrew   = static_cast<int>(gm_rewires.size() + and_rewires.size() + sext_rewires.size());
+  const int nrew = static_cast<int>(gm_rewires.size() + and_rewires.size() + sext_rewires.size());
   // Report the survivors to the caller (the iterating wrapper decides whether to
   // warn -- an intermediate round leaves nested reads unresolved only because the
   // next round's rewrites are not applied yet, so warning per pass would spam).
-  unresolved_out   = unresolved_on_cycle;
+  unresolved_out = unresolved_on_cycle;
   stop_reasons_out = any_stop_reasons;
   if (nrew > 0) {
     // The edge rewires above only INCREMENTALLY patch forward_class's in-edge
@@ -1198,12 +1175,12 @@ static int split_selfref_pass(hhds::Graph* g, int& unresolved_out, unsigned& sto
 // the caller's stack, then a deep one on a big-stack worker), and one call must
 // not turn into two contradictory warnings.
 struct Split_result {
-  int      total        = 0;  // reads rewired
-  int      unresolved   = 0;  // on-cycle reads the last pass could not dissolve
+  int total = 0;              // reads rewired
+  int unresolved = 0;         // on-cycle reads the last pass could not dissolve
   unsigned stop_reasons = 0;  // OR of the kStop* bits
-  int      rounds       = 0;  // fixpoint rounds ACTUALLY run
-  bool     fixpoint     = false;
-  bool     cycle_gone   = false;  // the scoped stop check (comb_pin_depends_on) proved the wire no longer depends on itself
+  int rounds = 0;             // fixpoint rounds ACTUALLY run
+  bool fixpoint = false;
+  bool cycle_gone = false;  // the scoped stop check (comb_pin_depends_on) proved the wire no longer depends on itself
 };
 
 // Is this `Sub` instance a PURE-COMB call -- is its whole callee CLOSURE
@@ -1243,7 +1220,7 @@ static bool sub_is_pure_comb(const hhds::Node_class& n, Sub_comb_cache& cache) {
   // transparent comb call, and the seed doubles as the recursion guard.
   cache.emplace(gid, false);
   const bool ok = sub_closure_is_comb(n.get_subnode_graph(), cache);
-  cache[gid]    = ok;
+  cache[gid] = ok;
   return ok;
 }
 
@@ -1282,7 +1259,7 @@ static bool sub_closure_is_comb(const std::shared_ptr<hhds::Graph>& cg, Sub_comb
 // replicas, so its internal cones do not describe the caller's schedule. A
 // body-less black box yields an empty set, i.e. a boundary -- which is exactly
 // how every Sub used to be treated.
-using Sub_dep_key   = std::pair<hhds::Gid, uint32_t>;
+using Sub_dep_key = std::pair<hhds::Gid, uint32_t>;
 using Sub_dep_cache = Comb_dependency_cache;
 
 // The drivers of the inputs of Sub `n` that `deps` names, appended to `out` in
@@ -1373,7 +1350,7 @@ static absl::flat_hash_set<uint32_t> sub_output_deps(const hhds::Node_class& ins
   // outputs of one large module): a backward walk per output walked the whole cone each time. Here a
   // dependency set (a bitset over the callee's input ports) is computed per driver pin, once, and the
   // cache is filled for every output port.
-  std::vector<uint32_t>                   index_to_pid;
+  std::vector<uint32_t> index_to_pid;
   absl::flat_hash_map<std::string, uint32_t> name_to_index;
   for (const auto& [nm, pid] : in_name2pid) {
     name_to_index.emplace(nm, static_cast<uint32_t>(index_to_pid.size()));
@@ -1387,21 +1364,21 @@ static absl::flat_hash_set<uint32_t> sub_output_deps(const hhds::Node_class& ins
   // one pass, a combinational cycle sharing one set. (A post-order walk with a
   // per-output exact re-walk once a cycle showed up was quadratic on a large
   // cyclic callee: XiangShan Backend.)
-  constexpr uint32_t                             kOpen = UINT32_MAX;
-  Sub_input_drivers                              sub_inputs;  // push_sub_input_drivers, for this callee walk
+  constexpr uint32_t kOpen = UINT32_MAX;
+  Sub_input_drivers sub_inputs;  // push_sub_input_drivers, for this callee walk
   absl::flat_hash_map<hhds::Pin_class, uint32_t> id_of;
-  std::vector<uint32_t>                          order;    // Tarjan index
-  std::vector<uint32_t>                          low;      // Tarjan lowlink
-  std::vector<uint32_t>                          comp_of;  // kOpen until its component closes
-  std::vector<int64_t>                           leaf;     // input index, or -1
-  std::vector<std::vector<uint32_t>>             kid_ids;
-  std::vector<uint32_t>                          tarjan;   // the Tarjan stack
-  std::vector<uint64_t>                          bits;     // W words per component
-  uint32_t                                       n_comps = 0;
+  std::vector<uint32_t> order;    // Tarjan index
+  std::vector<uint32_t> low;      // Tarjan lowlink
+  std::vector<uint32_t> comp_of;  // kOpen until its component closes
+  std::vector<int64_t> leaf;      // input index, or -1
+  std::vector<std::vector<uint32_t>> kid_ids;
+  std::vector<uint32_t> tarjan;  // the Tarjan stack
+  std::vector<uint64_t> bits;    // W words per component
+  uint32_t n_comps = 0;
   struct Frame {
-    uint32_t                     id = 0;
+    uint32_t id = 0;
     std::vector<hhds::Pin_class> kids;
-    size_t                       next = 0;
+    size_t next = 0;
   };
   std::vector<Frame> stack;
   // A new node for pin d (not yet known), pushed as an open frame.
@@ -1502,7 +1479,7 @@ static absl::flat_hash_set<uint32_t> sub_output_deps(const hhds::Node_class& ins
     return comp_of[root];
   };
   for (const auto& od : gio->get_output_pin_decls()) {
-    auto                          opn = cg->get_output_pin(od.name);
+    auto opn = cg->get_output_pin(od.name);
     absl::flat_hash_set<uint32_t> deps;
     if (!opn.is_invalid()) {
       const auto c = walk(opn.get_driver_pin());  // a graph output pin is a sink: at most one driver
@@ -1573,10 +1550,10 @@ bool comb_pin_depends_on(const hhds::Pin_class& driver, const hhds::Node_class& 
   // A PIN worklist, not a node one: crossing a Sub depends on WHICH output pin
   // the walk arrived through, and dedup must therefore be per pin.
   absl::flat_hash_set<hhds::Pin_class> seen;
-  Sub_dep_cache                        local_dependencies;
-  auto&                                dep_cache = dependencies ? *dependencies : local_dependencies;
-  std::vector<hhds::Pin_class>         work{driver};
-  Sub_input_drivers                    sub_inputs;  // push_sub_input_drivers, for this walk
+  Sub_dep_cache local_dependencies;
+  auto& dep_cache = dependencies ? *dependencies : local_dependencies;
+  std::vector<hhds::Pin_class> work{driver};
+  Sub_input_drivers sub_inputs;  // push_sub_input_drivers, for this walk
   while (!work.empty()) {
     auto d = work.back();
     work.pop_back();
@@ -1615,22 +1592,20 @@ bool comb_pin_depends_on(const hhds::Pin_class& driver, const hhds::Node_class& 
 // long after the cycle is gone and leaves a chain of identity Get_masks behind.
 // Every caller today is scoped (the whole-graph entry point that needed the
 // one-round budget was deleted), so this only pins the contract.
-static Split_result split_packed_selfref_wires_body(hhds::Graph* g, int max_depth,
-                                                    const absl::flat_hash_set<hhds::Node_class>* scoped_cycle,
-                                                    const hhds::Node_class* scoped_buffer, const hhds::Pin_class* scoped_driver,
-                                                    int max_rounds = 16, Comb_dependency_cache* dependencies = nullptr) {
+static Split_result split_packed_selfref_wires_body(hhds::Graph* g, int max_depth, const absl::flat_hash_set<hhds::Node_class>* scoped_cycle,
+                                                    const hhds::Node_class* scoped_buffer, const hhds::Pin_class* scoped_driver, int max_rounds = 16,
+                                                    Comb_dependency_cache* dependencies = nullptr) {
   // Iterate to a fixpoint. Each pass defers its rewrites to the end, so a reader
   // whose value depends on ANOTHER reader (nested slice-of-slice packing, e.g.
   // Phr's io bundle read as `io#[..]#[..]`) can only resolve one nesting level per
   // pass. Loop until a pass rewrites nothing; a hard round cap is the safety net.
   Split_result r;
   for (; r.rounds < max_rounds; ++r.rounds) {
-    const int n  = split_selfref_pass(g, r.unresolved, r.stop_reasons, max_depth, scoped_cycle);
-    r.total     += n;
-    if (scoped_buffer != nullptr && scoped_driver != nullptr && n > 0
-        && !comb_pin_depends_on(*scoped_driver, *scoped_buffer, dependencies)) {
+    const int n = split_selfref_pass(g, r.unresolved, r.stop_reasons, max_depth, scoped_cycle);
+    r.total += n;
+    if (scoped_buffer != nullptr && scoped_driver != nullptr && n > 0 && !comb_pin_depends_on(*scoped_driver, *scoped_buffer, dependencies)) {
       ++r.rounds;
-      r.fixpoint   = true;
+      r.fixpoint = true;
       r.cycle_gone = true;
       break;
     }
@@ -1643,10 +1618,9 @@ static Split_result split_packed_selfref_wires_body(hhds::Graph* g, int max_dept
   return r;
 }
 
-void word_level_cycle_nodes(hhds::Graph* g, bool strict, absl::flat_hash_set<hhds::Node_class>& out,
-                            const absl::flat_hash_set<hhds::Class_index>* allowed) {
+void word_level_cycle_nodes(hhds::Graph* g, bool strict, absl::flat_hash_set<hhds::Node_class>& out, const absl::flat_hash_set<hhds::Class_index>* allowed) {
   namespace gu = livehd::graph_util;
-  auto comb    = [strict](const hhds::Node_class& n) {
+  auto comb = [strict](const hhds::Node_class& n) {
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::IO) {
       return false;
@@ -1659,8 +1633,8 @@ void word_level_cycle_nodes(hhds::Graph* g, bool strict, absl::flat_hash_set<hhd
     }
     return true;
   };
-  std::vector<hhds::Node_class>                                        nodes;
-  absl::flat_hash_map<hhds::Node_class, int>                           indeg;
+  std::vector<hhds::Node_class> nodes;
+  absl::flat_hash_map<hhds::Node_class, int> indeg;
   absl::flat_hash_map<hhds::Node_class, std::vector<hhds::Node_class>> succ;
   for (auto n : g->body().nodes()) {
     if ((allowed == nullptr || allowed->contains(n.get_class_index())) && comb(n)) {
@@ -1733,7 +1707,7 @@ void comb_emit_order(hhds::Graph* g, std::vector<hhds::Node_class>& order, absl:
     return op != Ntype_op::IO && op != Ntype_op::Clock_cell && !is_type_register(n);
   };
 
-  std::vector<hhds::Node_class>              nodes;
+  std::vector<hhds::Node_class> nodes;
   absl::flat_hash_map<hhds::Node_class, int> idx;
   for (auto n : g->body().nodes()) {
     if (placeable(n)) {
@@ -1746,7 +1720,7 @@ void comb_emit_order(hhds::Graph* g, std::vector<hhds::Node_class>& order, absl:
     return;
   }
 
-  std::vector<int>              indeg(total, 0);
+  std::vector<int> indeg(total, 0);
   std::vector<std::vector<int>> succ(total);
   for (int i = 0; i < total; ++i) {
     for (auto sink : nodes[i].inp_sorted_pins()) {  // read-only walk
@@ -1772,7 +1746,7 @@ void comb_emit_order(hhds::Graph* g, std::vector<hhds::Node_class>& order, absl:
     }
   }
   std::vector<char> emitted(total, 0);
-  int               done = 0;
+  int done = 0;
   while (done < total) {
     if (ready.empty()) {
       // Stalled on a word-level cycle. Force the lowest-index unemitted `Sub`
@@ -1828,8 +1802,7 @@ void comb_emit_order(hhds::Graph* g, std::vector<hhds::Node_class>& order, absl:
   }
 }
 
-static int flatten_false_loop_subs_body(hhds::Graph* g, std::vector<std::string>* inlined_callees,
-                                        bool include_multiinstance_cycles) {
+static int flatten_false_loop_subs_body(hhds::Graph* g, std::vector<std::string>* inlined_callees, bool include_multiinstance_cycles) {
   // A replicated Sub is never a false-loop target: dissolving one keeps a
   // single body copy and drops count-1 replicas (see graph/replica_desc.hpp).
   // Physical backends materialize it only in their private output state.
@@ -1865,7 +1838,7 @@ static int flatten_false_loop_subs_body(hhds::Graph* g, std::vector<std::string>
   // hierarchical boundaries hier-LEC pairing and semdiff's sub-cutpoints key on.
   auto on_false_loop = [&](const hhds::Node_class& s) {
     absl::flat_hash_set<hhds::Node_class> seen;
-    std::vector<hhds::Pin_class>          stk;
+    std::vector<hhds::Pin_class> stk;
     for (auto sink : s.inp_sorted_pins()) {  // read-only walk
       stk.push_back(sink.get_driver_pin());
     }
@@ -1931,7 +1904,7 @@ static int flatten_false_loop_subs_body(hhds::Graph* g, std::vector<std::string>
     }
 
     for (auto& sub : targets) {
-      auto cg  = sub.get_subnode_graph();
+      auto cg = sub.get_subnode_graph();
       auto sio = sub.get_subnode_io();
       if (!cg || !sio) {
         continue;  // malformed instance: nothing was inlined, so it does not count
@@ -1984,7 +1957,7 @@ static int flatten_false_loop_subs_body(hhds::Graph* g, std::vector<std::string>
           return {};  // an uncopied node (should not happen for a pure-comb callee)
         }
         auto neo = mit->second;
-        auto np  = neo.create_driver_pin(cdrv.get_port_id());
+        auto np = neo.create_driver_pin(cdrv.get_port_id());
         if (auto b = gu::bits_of(cdrv); b != 0) {
           gu::set_bits(np, b);
         }
@@ -2083,14 +2056,14 @@ int flatten_false_loop_subs(hhds::Graph* g, std::vector<std::string>* inlined_ca
 // and std::thread cannot set it.
 namespace {
 struct Split_job {
-  hhds::Graph*                                 g             = nullptr;
-  const absl::flat_hash_set<hhds::Node_class>* scoped_cycle  = nullptr;
-  const hhds::Node_class*                      scoped_buffer = nullptr;
-  const hhds::Pin_class*                       scoped_driver = nullptr;
-  int                                          max_rounds    = 16;
-  Comb_dependency_cache*                       dependencies  = nullptr;
-  Split_result                                 result;
-  std::exception_ptr                           error;  // rethrown on the CALLER's thread after the join
+  hhds::Graph* g = nullptr;
+  const absl::flat_hash_set<hhds::Node_class>* scoped_cycle = nullptr;
+  const hhds::Node_class* scoped_buffer = nullptr;
+  const hhds::Pin_class* scoped_driver = nullptr;
+  int max_rounds = 16;
+  Comb_dependency_cache* dependencies = nullptr;
+  Split_result result;
+  std::exception_ptr error;  // rethrown on the CALLER's thread after the join
 };
 
 void* split_worker(void* arg) {
@@ -2098,12 +2071,7 @@ void* split_worker(void* arg) {
   // An exception must never escape a pthread start routine: that would call
   // std::terminate instead of returning the lowering error on the caller.
   try {
-    job->result = split_packed_selfref_wires_body(job->g,
-                                                  kSplitWorkerDepth,
-                                                  job->scoped_cycle,
-                                                  job->scoped_buffer,
-                                                  job->scoped_driver,
-                                                  job->max_rounds,
+    job->result = split_packed_selfref_wires_body(job->g, kSplitWorkerDepth, job->scoped_cycle, job->scoped_buffer, job->scoped_driver, job->max_rounds,
                                                   job->dependencies);
   } catch (...) {
     job->error = std::current_exception();
@@ -2115,23 +2083,22 @@ void* split_worker(void* arg) {
 // could be had (an unusual rlimit, thread exhaustion); the caller then keeps the
 // shallow result rather than running the deep guard on a stack too small to hold
 // it.
-bool run_deep_on_big_stack(hhds::Graph* g, Split_result& out, const absl::flat_hash_set<hhds::Node_class>* scoped_cycle,
-                           const hhds::Node_class* scoped_buffer, const hhds::Pin_class* scoped_driver, int max_rounds = 16,
-                           Comb_dependency_cache* dependencies = nullptr) {
+bool run_deep_on_big_stack(hhds::Graph* g, Split_result& out, const absl::flat_hash_set<hhds::Node_class>* scoped_cycle, const hhds::Node_class* scoped_buffer,
+                           const hhds::Pin_class* scoped_driver, int max_rounds = 16, Comb_dependency_cache* dependencies = nullptr) {
   pthread_attr_t attr;
   if (pthread_attr_init(&attr) != 0) {
     return false;
   }
-  Split_job job{.g             = g,
-                .scoped_cycle  = scoped_cycle,
+  Split_job job{.g = g,
+                .scoped_cycle = scoped_cycle,
                 .scoped_buffer = scoped_buffer,
                 .scoped_driver = scoped_driver,
-                .max_rounds    = max_rounds,
-                .dependencies  = dependencies,
-                .result        = {},
-                .error         = {}};
+                .max_rounds = max_rounds,
+                .dependencies = dependencies,
+                .result = {},
+                .error = {}};
   pthread_t tid{};
-  int       rc = pthread_attr_setstacksize(&attr, kSplitStackBytes);
+  int rc = pthread_attr_setstacksize(&attr, kSplitStackBytes);
   if (rc == 0) {
     rc = pthread_create(&tid, &attr, split_worker, &job);
   }
@@ -2147,7 +2114,6 @@ bool run_deep_on_big_stack(hhds::Graph* g, Split_result& out, const absl::flat_h
   return true;
 }
 }  // namespace
-
 
 int repair_simulator_packed_cycles(hhds::Graph* g) { return repair_private_packed_cycles(g); }
 
@@ -2192,13 +2158,11 @@ int split_packed_cycle_slices(hhds::Graph* g) {
       break;
     }
 
-    auto result  = split_packed_selfref_wires_body(g,
-                                                   kSplitInlineDepth,
-                                                   &cycle,
-                                                   /*scoped_buffer=*/nullptr,
-                                                   /*scoped_driver=*/nullptr,
-                                                   /*max_rounds=*/1);
-    repaired    += result.total;
+    auto result = split_packed_selfref_wires_body(g, kSplitInlineDepth, &cycle,
+                                                  /*scoped_buffer=*/nullptr,
+                                                  /*scoped_driver=*/nullptr,
+                                                  /*max_rounds=*/1);
+    repaired += result.total;
 
     if ((result.stop_reasons & kStopDepth) != 0) {
       cycle.clear();
@@ -2206,7 +2170,7 @@ int split_packed_cycle_slices(hhds::Graph* g) {
       if (!cycle.empty()) {
         Split_result deep;
         if (run_deep_on_big_stack(g, deep, &cycle, nullptr, nullptr, /*max_rounds=*/1)) {
-          repaired     += deep.total;
+          repaired += deep.total;
           result.total += deep.total;
         }
       }
@@ -2218,9 +2182,8 @@ int split_packed_cycle_slices(hhds::Graph* g) {
   return repaired;
 }
 
-int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, const hhds::Pin_class& driver,
-                              const std::vector<hhds::Node_class>& early_readers, Comb_dependency_cache* dependencies,
-                              bool* cycle_gone) {
+int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, const hhds::Pin_class& driver, const std::vector<hhds::Node_class>& early_readers,
+                              Comb_dependency_cache* dependencies, bool* cycle_gone) {
   // Guard BEFORE the trace: debug_name() dereferences the handle, so tracing an
   // invalid buffer/driver would crash exactly the runs that turned tracing on.
   if (g == nullptr || buffer.is_invalid() || driver.is_invalid() || early_readers.empty()) {
@@ -2228,10 +2191,7 @@ int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, co
   }
   const bool debug = livehd::debug::env<"LHD_SIM_SPLIT_DEBUG">() != nullptr;
   if (debug) {
-    std::print("split[wire]: buffer={} driver={} early={}\n",
-               debug_name(buffer),
-               debug_name(driver.get_master_node()),
-               early_readers.size());
+    std::print("split[wire]: buffer={} driver={} early={}\n", debug_name(buffer), debug_name(driver.get_master_node()), early_readers.size());
   }
 
   // The defining edge is already present. Find only nodes in the driver's
@@ -2239,8 +2199,8 @@ int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, co
   // before the wire write. Their intersection is precisely the local cycle
   // candidate closed by this one edge. Later readers never enter the seed set.
   absl::flat_hash_set<hhds::Node_class> ancestors;
-  std::vector<hhds::Node_class>         work;
-  Sub_comb_cache                        sub_cache;
+  std::vector<hhds::Node_class> work;
+  Sub_comb_cache sub_cache;
   // A pure-comb Sub joins the walk. Note WHICH model that is: `inp_edges()` /
   // `out_edges()` on an instance are the PARENT-level connections and never
   // enter the callee, so admitting the node models it as a CROSSBAR (every
@@ -2249,7 +2209,7 @@ int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, co
   // over-approximation just widens the candidate set the splitter is handed. It
   // would NOT be safe in comb_pin_depends_on, which backs an ERROR and therefore
   // pays for the pin-accurate `sub_output_deps` walk instead.
-  const auto                            is_comb = [&sub_cache](const hhds::Node_class& n) {
+  const auto is_comb = [&sub_cache](const hhds::Node_class& n) {
     const auto op = livehd::graph_util::type_op_of(n);
     if (op == Ntype_op::IO || op == Ntype_op::Memory || livehd::graph_util::is_type_register(n)) {
       return false;
@@ -2323,9 +2283,9 @@ int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, co
   if ((r.stop_reasons & kStopDepth) != 0) {
     Split_result deep;
     if (run_deep_on_big_stack(g, deep, &scoped_cycle, &buffer, &driver, 16, dependencies)) {
-      deep.total   += r.total;
-      deep.rounds  += r.rounds;
-      r            = deep;
+      deep.total += r.total;
+      deep.rounds += r.rounds;
+      r = deep;
     }
   }
   // The TolG caller owns the source-located diagnostic when a genuine cycle

@@ -23,7 +23,7 @@ class Compile_workers {
 public:
   explicit Compile_workers(unsigned jobs = 0)
       : limit_(jobs == 0 ? livehd::Job_manager::global().ceiling() : std::min(jobs, livehd::Job_manager::global().ceiling())) {}
-  Compile_workers(const Compile_workers&)            = delete;
+  Compile_workers(const Compile_workers&) = delete;
   Compile_workers& operator=(const Compile_workers&) = delete;
 
   ~Compile_workers() {
@@ -42,7 +42,7 @@ public:
     std::unique_lock lock(mutex_);
     space_.wait(lock, [&] { return outstanding_ < limit_; });
     livehd::Job_slot reservation;
-    bool             queued = false;
+    bool queued = false;
     while (!(reservation = livehd::Job_manager::global().try_acquire(livehd::Job_class::sim_compile, units, 0, !queued))) {
       queued = true;
       // Local completions wake admission immediately. Other job classes and
@@ -58,7 +58,7 @@ public:
       auto work = std::move(fn);
       return work();
     });
-    auto                                           result = job.get_future();
+    auto result = job.get_future();
     // Start threads on demand: a one-object module need not launch hundreds.
     // Big-stack workers (livehd::Async_worker): LLVM's SelectionDAG legalization
     // of a very wide value recurses deeply, and a Darwin secondary thread gets
@@ -96,12 +96,12 @@ private:
     }
   }
 
-  const size_t                                       limit_;
-  std::mutex                                         mutex_;
-  std::condition_variable                            ready_, space_;
-  std::deque<std::packaged_task<void()>>             jobs_;
+  const size_t limit_;
+  std::mutex mutex_;
+  std::condition_variable ready_, space_;
+  std::deque<std::packaged_task<void()>> jobs_;
   std::vector<std::unique_ptr<livehd::Async_worker>> workers_;
-  size_t                                             outstanding_ = 0;
-  bool                                               stopping_    = false;
+  size_t outstanding_ = 0;
+  bool stopping_ = false;
 };
 }  // namespace livehd::sim

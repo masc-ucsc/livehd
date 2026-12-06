@@ -1,4 +1,6 @@
 
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "eprp_var.hpp"
 
 #include <algorithm>
@@ -26,11 +28,11 @@ void Eprp_var::add(std::string_view name, std::string_view value) {
       std::string v_str(v);
       if (access(v_str.c_str(), R_OK) == -1) {
         livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                           .code     = "missing-file",
+                                                           .code = "missing-file",
                                                            .category = "io",
-                                                           .pass     = "cli",
-                                                           .message  = std::format("input file `{}` is not accessible", v_str),
-                                                           .hint     = "check the path and the `files:` argument"});
+                                                           .pass = "cli",
+                                                           .message = std::format("input file `{}` is not accessible", v_str),
+                                                           .hint = "check the path and the `files:` argument"});
         throw std::runtime_error("not valid file");
       }
     }
@@ -39,13 +41,12 @@ void Eprp_var::add(std::string_view name, std::string_view value) {
     if (access(path.c_str(), R_OK) == -1) {
       mkdir(path.c_str(), 0755);
       if (access(path.c_str(), R_OK) == -1) {
-        livehd::diag::sink().emit(
-            livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                     .code     = "missing-path",
-                                     .category = "io",
-                                     .pass     = "cli",
-                                     .message  = std::format("path `{}` is not accessible and could not be created", path),
-                                     .hint     = "check the `path:`/`src_path:` argument and permissions"});
+        livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                           .code = "missing-path",
+                                                           .category = "io",
+                                                           .pass = "cli",
+                                                           .message = std::format("path `{}` is not accessible and could not be created", path),
+                                                           .hint = "check the `path:`/`src_path:` argument and permissions"});
         // The diagnostic above IS the report. A second copy on stdout would only
         // land in the step log (the kernel captures fd 1 per pass), unseen.
         throw std::runtime_error("not valid file");

@@ -19,61 +19,61 @@ struct Query {
 // nearest boundary points, matching ordinary NLDM interpolation. No allocation
 // or unit conversion is performed by lookup(). Scalar/one-point axes are valid.
 struct Table {
-  Variable            x_variable = Variable::none, y_variable = Variable::none;
+  Variable x_variable = Variable::none, y_variable = Variable::none;
   std::vector<double> x, y, values;  // row-major: x then y
-  void                validate() const;
-  double              lookup(const Query& query) const;
+  void validate() const;
+  double lookup(const Query& query) const;
   // Fix every coordinate except output load. This owned scalar/1D projection
   // preserves interpolation and extrapolation for repeated load queries.
-  Table               output_load_slice(const Query& fixed) const;
-  bool                operator==(const Table&) const = default;
+  Table output_load_slice(const Query& fixed) const;
+  bool operator==(const Table&) const = default;
 };
 struct Thresholds {
   std::array<double, 2> input{.5, .5}, output{.5, .5}, lower{.2, .2}, upper{.8, .8};
-  double                slew_derate = 1;
-  void                  validate() const;
-  bool                  operator==(const Thresholds&) const = default;
+  double slew_derate = 1;
+  void validate() const;
+  bool operator==(const Thresholds&) const = default;
 };
 struct Arc {
-  std::string                         related_pin, type, when;
-  Sense                               sense = Sense::unknown;
+  std::string related_pin, type, when;
+  Sense sense = Sense::unknown;
   std::array<std::optional<Table>, 2> delay, slew, constraint;
-  std::vector<std::string>            unsupported;
-  bool                                operator==(const Arc&) const = default;
+  std::vector<std::string> unsupported;
+  bool operator==(const Arc&) const = default;
 };
 struct Pin {
-  std::string                          name, direction, function;
-  bool                                 clock = false, three_state = false;
+  std::string name, direction, function;
+  bool clock = false, three_state = false;
   std::array<std::optional<double>, 2> capacitance_ff;
   std::array<std::optional<std::array<double, 2>>, 2> capacitance_range_ff;  // rise/fall, min/max
-  std::optional<double>                max_capacitance_ff, max_transition_ps;
-  std::vector<Arc>                     arcs;
-  bool                                 operator==(const Pin&) const = default;
+  std::optional<double> max_capacitance_ff, max_transition_ps;
+  std::vector<Arc> arcs;
+  bool operator==(const Pin&) const = default;
 };
 // Internal clock insertion of an abstracted macro for the same input and output edge.
 const Table* clock_tree_path(const Pin& pin, Transition edge, bool early);
 struct Cell {
-  std::string                name, library;
-  double                     area = 0;
-  Thresholds                 thresholds;
-  bool                       sequential = false, latch = false, memory = false;
+  std::string name, library;
+  double area = 0;
+  Thresholds thresholds;
+  bool sequential = false, latch = false, memory = false;
   // An integrated clock gate (`clock_gating_integrated_cell`): its gated-clock
   // output follows the clock pin through a combinational arc.
-  bool                       clock_gate = false;
+  bool clock_gate = false;
   // Scalar storage without asynchronous controls, described by its data function, sampling clock and internal state.
-  std::string                storage_data, storage_clock, storage_state, storage_state_inv;
-  std::vector<std::string>   state_clocks;
+  std::string storage_data, storage_clock, storage_state, storage_state_inv;
+  std::vector<std::string> state_clocks;
   // By the name an instance connects: a scalar pin, one bit `N[i]` of a bus, or one member of a bundle (the bundle
   // name itself is no pin). A bus or bundle named in a function, a `when` or a related pin is already resolved to
   // the member at this pin's position.
   std::map<std::string, Pin> pins;
-  std::vector<std::string>   unsupported;
-  bool                       operator==(const Cell&) const = default;
+  std::vector<std::string> unsupported;
+  bool operator==(const Cell&) const = default;
 };
 struct Library {
-  Thresholds                  default_thresholds;
+  Thresholds default_thresholds;
   // The units of the first library group, in ps and fF: what a unit-less number of an SDC beside it means.
-  double                      time_unit_ps = 1000, capacitance_unit_ff = 1000;
+  double time_unit_ps = 1000, capacitance_unit_ff = 1000;
   std::map<std::string, Cell> cells;
 };
 // Parse one owned snapshot containing one or more library groups. No timer,

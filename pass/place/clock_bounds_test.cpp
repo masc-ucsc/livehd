@@ -11,11 +11,7 @@ namespace {
 TEST(ClockBounds, JointLeafArrivalsRespectHoldingEdgesPeriodAndBlockedComponents) {
   auto x = solve_leaf_arrivals(
       {
-          0,
-          50,
-          50,
-          50,
-          40
+          0, 50, 50, 50, 40
   },
       {{0, 1, -30, 0}, {1, 2, -20, 0}, {2, 0, 47, 2}, {3, 0, -9, 0}, {0, 3, 0, 0}, {0, 4, -35, 0}, {4, 4, -200, 0}});
   // The two communicating leaves consume 45 ps of hold headroom together.
@@ -28,7 +24,12 @@ TEST(ClockBounds, JointLeafArrivalsRespectHoldingEdgesPeriodAndBlockedComponents
 TEST(ClockBounds, ImprovesReachableLeavesBesideATightCycle) {
   // Leaves 1 and 2 must move together to preserve the two failing paths.
   // Delaying both by 10 ps and leaf 3 by 30 ps fixes the other two paths.
-  std::vector<Leaf_slack_edge> paths{{1, 2, -15, 0}, {2, 1, -2, 4}, {0, 1, -10, 0}, {2, 3, -20, 0}};
+  std::vector<Leaf_slack_edge> paths{
+      {1, 2, -15, 0},
+      {2, 1,  -2, 4},
+      {0, 1, -10, 0},
+      {2, 3, -20, 0}
+  };
   EXPECT_EQ(solve_leaf_arrivals({0, 40, 40, 40}, paths), (std::vector<double>{0, 10, 10, 30}));
   std::reverse(paths.begin(), paths.end());
   EXPECT_EQ(solve_leaf_arrivals({0, 40, 40, 40}, paths), (std::vector<double>{0, 10, 10, 30}));
@@ -37,7 +38,11 @@ TEST(ClockBounds, ImprovesReachableLeavesBesideATightCycle) {
 TEST(ClockBounds, FixedLaunchAndExhaustedBudgetStillProtectTheirPaths) {
   // Leaf 1 cannot shift without hurting a path to the fixed port. Leaf 2
   // has also consumed its budget. Both can launch into a later leaf.
-  const auto x = solve_leaf_arrivals({0, 50, 0, 50}, {{1, 0, -8, 0}, {0, 2, -4, 0}, {1, 3, -14, 0}, {2, 3, -20, 0}});
+  const auto x = solve_leaf_arrivals(
+      {
+          0, 50, 0, 50
+  },
+      {{1, 0, -8, 0}, {0, 2, -4, 0}, {1, 3, -14, 0}, {2, 3, -20, 0}});
   EXPECT_EQ(x, (std::vector<double>{0, 0, 0, 20}));
 }
 
@@ -58,13 +63,35 @@ TEST(ClockBounds, RetriesOnlyRegressingSiblingCapturesOnceEach) {
   const Schedule_leaf first{10, 0, false, 10, 100, "parent"};
   const Schedule_leaf second{20, 2, false, 21, 100, "parent"};
   const Schedule_leaf third{30, 1, false, 31, 100, "parent"};
-  std::map<Pin_label, Schedule_leaf> captures{{"A:D", first}, {"B:D", second}, {"C:D", second}, {"D:D", third}};
-  Endpoint_hold before{{"A:D", -20}, {"B:D", -4}, {"C:D", -3}, {"D:D", 5}, {"E:D", 10}};
-  Endpoint_hold after{{"A:D", -12}, {"B:D", -4.1f}, {"C:D", -3.07f}, {"D:D", 1.9f}, {"E:D", 2}};
+  std::map<Pin_label, Schedule_leaf> captures{
+      {"A:D",  first},
+      {"B:D", second},
+      {"C:D", second},
+      {"D:D",  third}
+  };
+  Endpoint_hold before{
+      {"A:D", -20},
+      {"B:D",  -4},
+      {"C:D",  -3},
+      {"D:D",   5},
+      {"E:D",  10}
+  };
+  Endpoint_hold after{
+      {"A:D",    -12},
+      {"B:D",  -4.1f},
+      {"C:D", -3.07f},
+      {"D:D",   1.9f},
+      {"E:D",      2}
+  };
   const auto retry = [&] { return sibling_hold_drives(first, captures, before, after, 2); };
-  EXPECT_EQ(retry(), (std::map<uint64_t, unsigned>{{20, 3}, {30, 2}}));
+  EXPECT_EQ(retry(), (std::map<uint64_t, unsigned>{
+                         {20, 3},
+                         {30, 2}
+  }));
   after["D:D"] = 1.99999f;
-  EXPECT_EQ(retry(), (std::map<uint64_t, unsigned>{{20, 3}}));
+  EXPECT_EQ(retry(), (std::map<uint64_t, unsigned>{
+                         {20, 3}
+  }));
   captures.at("B:D").parent = "unrelated";
   EXPECT_TRUE(retry().empty());
   captures.at("B:D") = first;
@@ -87,7 +114,7 @@ TEST(ClockBounds, ProtectsTheExistingMarginAtEachPin) {
   },
       edited{{"A:D", -1}, {"B:D", 5}, {"C:D", 12}};
   EXPECT_TRUE(check_clock_bounds(previous, edited, {}, {}, .05, 12).allowed());
-  edited["B:D"]    = 4;
+  edited["B:D"] = 4;
   const auto check = check_clock_bounds(previous, edited, {}, {}, .05, 12);
   ASSERT_TRUE(check.hold);
   EXPECT_EQ(check.hold->pin, "B:D");
@@ -98,14 +125,14 @@ TEST(ClockBounds, UsesEachDomainPeriodAndEveryTransitionRelativeToOriginalArriva
       {"A:CK", {"fast", 100, {25, 26, 32, 33, 45, 46, 53, 54}}},
       {"B:CK", {"slow", 400, {25, 26, 32, 33, 45, 46, 53, 54}}}
   };
-  auto trial                         = base;
-  trial.at("A:CK").arrivals.back()  -= 5;
+  auto trial = base;
+  trial.at("A:CK").arrivals.back() -= 5;
   trial.at("B:CK").arrivals.front() += 20;
-  const auto first                   = check_clock_bounds({}, {}, base, trial, .05, 0);
+  const auto first = check_clock_bounds({}, {}, base, trial, .05, 0);
   ASSERT_TRUE(first.allowed());
   EXPECT_DOUBLE_EQ(first.max_shift_ps, 20);
   trial.at("A:CK").arrivals.back() -= 2;
-  const auto second                 = check_clock_bounds({}, {}, base, trial, .05, 0);
+  const auto second = check_clock_bounds({}, {}, base, trial, .05, 0);
   ASSERT_TRUE(second.offset);
   EXPECT_EQ(second.offset->pin, "A:CK");
   EXPECT_DOUBLE_EQ(second.offset->excess_ps, 2);
@@ -119,11 +146,7 @@ TEST(ClockBounds, RequiresTheSameEndpointsClockWaveformsAndDomains) {
                    {
                        {"A:D", 1}
   },
-                   {{"B:D", 1}},
-                   base,
-                   base,
-                   .05,
-                   0)
+                   {{"B:D", 1}}, base, base, .05, 0)
                    .allowed());
   other.at("A:CK").clock = "other_clock";
   EXPECT_FALSE(check_clock_bounds({}, {}, base, other, .05, 0).same_coverage);
@@ -136,11 +159,11 @@ TEST(ClockBounds, WindowsDelayOnlyAsFarAsFailingEdgesNeedAndPassingEdgesAllow) {
   // Leaf 2 captures a setup path from leaf 3 that fails by 50 ps. Leaf 4 launches a failing hold path but captures a
   // passing hold path with only 20 ps of slack. Leaf 5 has nothing to fix.
   const std::vector<Leaf_slack_edge> edges{
-      {2, 1, -300, 0},  // hold: from capture 2 to launch 1
-      {1, 3,  200, 0},  // setup: launch 1, capture 3
-      {3, 2,  -50, 0},  // setup: launch 3, capture 2
-      {5, 4, -100, 0},  // hold: capture 5, launch 4
-      {4, 5,   20, 0},  // hold: capture 4, launch 5
+      {2, 1, -300, 0}, // hold: from capture 2 to launch 1
+      {1, 3,  200, 0}, // setup: launch 1, capture 3
+      {3, 2,  -50, 0}, // setup: launch 3, capture 2
+      {5, 4, -100, 0}, // hold: capture 5, launch 4
+      {4, 5,   20, 0}, // hold: capture 4, launch 5
   };
   const auto x = window_leaf_delays({0, 1000, 1000, 1000, 1000, 1000}, edges);
   EXPECT_DOUBLE_EQ(x[1], 200);  // needs 300, its setup path into leaf 3 allows 200

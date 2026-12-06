@@ -26,8 +26,7 @@ pl::Fp_rep_result run(const pl::Fp_rep_design& d, pl::Fp_rep_options o = generic
 }  // namespace
 
 TEST(FpRepetition, SplitAndArrayBase) {
-  EXPECT_EQ(pl::fp_rep_split("\\a.b/gen[0].c_reg[3][2]$_DFF_P_ "),
-            (std::vector<std::string>{"a", "b", "gen[0]", "c_reg[3][2]$_DFF_P_"}));
+  EXPECT_EQ(pl::fp_rep_split("\\a.b/gen[0].c_reg[3][2]$_DFF_P_ "), (std::vector<std::string>{"a", "b", "gen[0]", "c_reg[3][2]$_DFF_P_"}));
   EXPECT_EQ(pl::fp_rep_split("x[1.2].y"), (std::vector<std::string>{"x[1.2]", "y"}));
   EXPECT_EQ(pl::fp_rep_array_base("mem_reg[12][3]$_DFFE_PP_"), "mem_reg");
   EXPECT_EQ(pl::fp_rep_array_base("q"), "q");
@@ -76,7 +75,7 @@ TEST(FpRepetition, TwoSmallCopiesStayOff) {
   EXPECT_NEAR(r.share, .10, 1e-9);
   EXPECT_FALSE(r.enabled);
   EXPECT_EQ(r.trigger, "none");
-  auto lower  = generic();
+  auto lower = generic();
   lower.share = .1;
   EXPECT_TRUE(run(d, lower).enabled);
 }
@@ -98,7 +97,7 @@ TEST(FpRepetition, FlattenedNamesWithTolerance) {
   EXPECT_TRUE(r.groups[0].module.empty());
   EXPECT_NEAR(r.share, 599. / 999., 1e-9);
   EXPECT_TRUE(r.enabled);
-  auto strict      = generic();
+  auto strict = generic();
   strict.tolerance = 0;
   const auto exact = run(d, strict);
   ASSERT_FALSE(exact.groups.empty());
@@ -159,7 +158,7 @@ TEST(FpRepetition, TinyCopiesRejected) {
   const auto r = run(d);
   EXPECT_TRUE(r.groups.empty());
   EXPECT_FALSE(r.enabled);
-  auto loose           = generic();
+  auto loose = generic();
   loose.min_copy_share = 0;
   EXPECT_NEAR(run(d, loose).share, .4, 1e-9);
 }
@@ -170,11 +169,11 @@ TEST(FpRepetition, MinCopiesAndValidation) {
   for (int i = 0; i < 3; ++i) {
     fill(d.modules[0], std::format("u{}.", i), 30);
   }
-  auto four       = generic();
+  auto four = generic();
   four.min_copies = 4;
   EXPECT_TRUE(run(d).enabled);
   EXPECT_FALSE(run(d, four).enabled);
-  auto bad       = generic();
+  auto bad = generic();
   bad.min_copies = 1;
   EXPECT_THROW(run(d, bad), std::invalid_argument);
   EXPECT_FALSE(run(pl::Fp_rep_design{{{"empty", {}, {}}}, 0}).enabled);
@@ -193,15 +192,15 @@ TEST(FpRepetition, CandidateGate) {
     d.modules[0].children.push_back({std::format("cg_{}", i), 1});
   }
   const pl::Fp_rep_options production;
-  auto                     r = pl::detect_fp_repetition(d, production);
+  auto r = pl::detect_fp_repetition(d, production);
   ASSERT_FALSE(r.groups.empty());
   EXPECT_TRUE(r.groups[0].fp_candidate);
   EXPECT_NEAR(r.candidate_share, 240. / 340., 1e-9);
   EXPECT_TRUE(r.enabled);
   // Two macros per copy: repeated, but no floorplan centroid family.
-  auto two          = production;
+  auto two = production;
   two.fp_min_macros = 3;
-  r                 = pl::detect_fp_repetition(d, two);
+  r = pl::detect_fp_repetition(d, two);
   EXPECT_FALSE(r.groups[0].fp_candidate);
   EXPECT_NEAR(r.share, 240. / 340., 1e-9);
   EXPECT_EQ(r.candidate_share, 0);
@@ -262,7 +261,7 @@ TEST(FpRepetition, ZeroShareStillNeedsACandidate) {
     fill(logic.modules[0], std::format("u{}.", i), 50);
   }
   pl::Fp_rep_options zero;
-  zero.share   = 0;
+  zero.share = 0;
   const auto r = pl::detect_fp_repetition(logic, zero);
   ASSERT_FALSE(r.groups.empty());
   EXPECT_EQ(r.candidate_share, 0);

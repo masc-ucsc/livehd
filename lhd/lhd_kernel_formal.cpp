@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Formal verification, LEC, witness reproduction, and formal-block handling.
 
 #include <fnmatch.h>
@@ -82,7 +82,7 @@ bool formal_boolean(std::string_view value) { return value != "false" && value !
 
 struct Sub_library {
   absl::flat_hash_map<hhds::Gid, hhds::Graph*> graphs;
-  std::vector<std::shared_ptr<hhds::Graph>>    owners;
+  std::vector<std::shared_ptr<hhds::Graph>> owners;
 };
 
 Sub_library load_sub_lib(const Options& opts, std::string_view command, std::string_view hint = {}) {
@@ -106,11 +106,10 @@ Sub_library load_sub_lib(const Options& opts, std::string_view command, std::str
 }
 }  // namespace
 
-std::vector<std::string> postorder_sub_hierarchy(const absl::flat_hash_map<std::string, std::vector<std::string>>& children,
-                                                 const std::string&                                                top) {
-  std::vector<std::string>         order;
+std::vector<std::string> postorder_sub_hierarchy(const absl::flat_hash_map<std::string, std::vector<std::string>>& children, const std::string& top) {
+  std::vector<std::string> order;
   absl::flat_hash_set<std::string> seen;
-  const auto                       visit = [&](auto& self, const std::string& name) -> void {
+  const auto visit = [&](auto& self, const std::string& name) -> void {
     if (!seen.insert(name).second) {
       return;
     }
@@ -160,8 +159,8 @@ bool mixed_loop_structural_identity(hhds::Graph* compact, hhds::Graph* unrolled,
     return false;
   }
 
-  const auto compact_io  = compact->get_io();
-  auto*      compact_lib = compact_io ? compact_io->get_library() : nullptr;
+  const auto compact_io = compact->get_io();
+  auto* compact_lib = compact_io ? compact_io->get_library() : nullptr;
   if (compact_lib == nullptr) {
     return false;
   }
@@ -172,7 +171,7 @@ bool mixed_loop_structural_identity(hhds::Graph* compact, hhds::Graph* unrolled,
     }
   }
   const auto top_io = scratch.find_io(compact->get_name());
-  auto       top    = top_io ? top_io->get_graph() : std::shared_ptr<hhds::Graph>{};
+  auto top = top_io ? top_io->get_graph() : std::shared_ptr<hhds::Graph>{};
   if (!top) {
     return false;
   }
@@ -182,7 +181,7 @@ bool mixed_loop_structural_identity(hhds::Graph* compact, hhds::Graph* unrolled,
   }
 
   absl::flat_hash_set<hhds::Gid> lifted(lifted_gids.begin(), lifted_gids.end());
-  std::vector<hhds::Node_class>  instances;
+  std::vector<hhds::Node_class> instances;
   for (const auto node : top->body().nodes()) {
     if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub && lifted.contains(node.get_subnode_gid())) {
       instances.push_back(node);
@@ -199,7 +198,7 @@ bool mixed_loop_structural_identity(hhds::Graph* compact, hhds::Graph* unrolled,
   // Preflight contract (no pass.bitwidth follows): every cell the e-graph engine creates is stamped.
   livehd::Fold_options fold;
   fold.bitwidth_follows = false;
-  fold.site             = "formal.semdiff";
+  fold.site = "formal.semdiff";
   livehd::fold_body(top, fold);
   const bool identical = livehd::semdiff::structural_identical(top.get(), unrolled, options);
   if (identical) {
@@ -217,23 +216,23 @@ bool mixed_loop_structural_identity(hhds::Graph* compact, hhds::Graph* unrolled,
 // --result-json `lec.verdict`, formal_report.json's run/obligation verdicts,
 // the warning diagnostics and the exit ladder all read one Top_outcome.
 struct Top_outcome {
-  livehd::lec::Outcome kind     = livehd::lec::Outcome::Refuted_unexplained;
-  int64_t              n        = -1;  // PROVEN-bounded: design cycles; TESTED-sampled: vectors; else -1
-  std::string          word;           // "PROVEN-bounded(8)"
-  std::string          json;           // "proven-bounded"
-  int                  exit_code = livehd::lec::kExitNoAnswer;
-  bool                 warn      = false;  // exit 0, but worth a warning diagnostic
+  livehd::lec::Outcome kind = livehd::lec::Outcome::Refuted_unexplained;
+  int64_t n = -1;    // PROVEN-bounded: design cycles; TESTED-sampled: vectors; else -1
+  std::string word;  // "PROVEN-bounded(8)"
+  std::string json;  // "proven-bounded"
+  int exit_code = livehd::lec::kExitNoAnswer;
+  bool warn = false;  // exit 0, but worth a warning diagnostic
 };
 
 [[nodiscard]] static Top_outcome make_top_outcome(livehd::lec::Outcome kind, int64_t n = -1) {
-  const auto  info = livehd::lec::outcome_info(kind);
+  const auto info = livehd::lec::outcome_info(kind);
   Top_outcome t;
-  t.kind      = kind;
-  t.n         = (kind == livehd::lec::Outcome::Proven_bounded || kind == livehd::lec::Outcome::Tested_sampled) ? n : -1;
-  t.word      = livehd::lec::outcome_word(kind, t.n);
-  t.json      = std::string{info.json};
+  t.kind = kind;
+  t.n = (kind == livehd::lec::Outcome::Proven_bounded || kind == livehd::lec::Outcome::Tested_sampled) ? n : -1;
+  t.word = livehd::lec::outcome_word(kind, t.n);
+  t.json = std::string{info.json};
   t.exit_code = info.exit_code;
-  t.warn      = info.warn;
+  t.warn = info.warn;
   return t;
 }
 
@@ -252,8 +251,7 @@ struct Top_outcome {
 // engine/portfolio (anything but engine=auto), passed explicitly by the caller.
 // `fallback_steps` is the requested (scaled) bound, used only when a bounded
 // result carries no checked depth of its own (a hierarchy composition).
-[[nodiscard]] static Top_outcome lec_top_outcome(const livehd::lec::Query_result& r, bool engine_forced, int slots,
-                                                 int fallback_steps) {
+[[nodiscard]] static Top_outcome lec_top_outcome(const livehd::lec::Query_result& r, bool engine_forced, int slots, int fallback_steps) {
   auto kind = livehd::lec::query_outcome(r, engine_forced);
   if (kind == livehd::lec::Outcome::Refuted_unexplained && engine_forced && r.verdict == livehd::lec::Verdict::Undecided) {
     // Unpaired INTERNAL state / cut points are never an issue by themselves:
@@ -263,14 +261,14 @@ struct Top_outcome {
     // is REFUTED-unchecked (an induction give-up the classifier does not name
     // -- a step counterexample from an arbitrary state, an incomplete state
     // correspondence -- is the same case). "NO reason" stays a bug.
-    const std::string_view d   = r.cause_detail.empty() ? r.detail : r.cause_detail;
-    const auto             has = [&](std::string_view needle) { return d.find(needle) != std::string_view::npos; };
+    const std::string_view d = r.cause_detail.empty() ? r.detail : r.cause_detail;
+    const auto has = [&](std::string_view needle) { return d.find(needle) != std::string_view::npos; };
     // "no inductive base" is the same give-up by name: two memories with
     // different power-on contents leave the shared memory cut no base, and the
     // BMC leg that decides it is exactly the escalation the options forbade.
     if (!has("NO reason")
-        && (livehd::lec::internal_state_only(r.unmatched_ref, r.unmatched_impl) || has("single-step CEX")
-            || has("correspondence") || has("cut point") || has("no inductive base"))) {
+        && (livehd::lec::internal_state_only(r.unmatched_ref, r.unmatched_impl) || has("single-step CEX") || has("correspondence") || has("cut point")
+            || has("no inductive base"))) {
       kind = livehd::lec::Outcome::Refuted_unchecked;
     }
   }
@@ -291,21 +289,17 @@ struct Top_outcome {
 // cycle k", owner ruling 2026-10-14).
 [[nodiscard]] static int verify_last_cycle(const livehd::lec::Verify_result& r) { return r.reset_hold + r.checked_steps - 1; }
 [[nodiscard]] static bool prop_cut_short(const livehd::lec::Prop_result& p, const livehd::lec::Verify_result& r) {
-  return p.verdict == livehd::lec::Verdict::Proven && !p.unbounded && !p.vacuous_guard && p.proven_to >= 0
-         && p.proven_to < verify_last_cycle(r);
+  return p.verdict == livehd::lec::Verdict::Proven && !p.unbounded && !p.vacuous_guard && p.proven_to >= 0 && p.proven_to < verify_last_cycle(r);
 }
 
 // `lhd formal verify`: one obligation row (an assert, or a checked assume).
-[[nodiscard]] static Top_outcome prop_top_outcome(const livehd::lec::Prop_result& p, const livehd::lec::Verify_result& r,
-                                                  bool engine_forced, int slots) {
+[[nodiscard]] static Top_outcome prop_top_outcome(const livehd::lec::Prop_result& p, const livehd::lec::Verify_result& r, bool engine_forced, int slots) {
   if (prop_cut_short(p, r)) {
     return make_top_outcome(livehd::lec::Outcome::Timeout_budget);
   }
   const auto kind = livehd::lec::prop_outcome(p, engine_forced);
   return make_top_outcome(kind,
-                          kind == livehd::lec::Outcome::Proven_bounded
-                              ? design_cycles(livehd::lec::prop_bounded_depth(p, r.reset_hold), slots)
-                              : int64_t{-1});
+                          kind == livehd::lec::Outcome::Proven_bounded ? design_cycles(livehd::lec::prop_bounded_depth(p, r.reset_hold), slots) : int64_t{-1});
 }
 
 // `lhd formal verify`: the whole run, its rows folded by severity (the
@@ -329,8 +323,7 @@ struct Top_outcome {
 // (REFUTED-vacuous included: a check that proved nothing) exits 7 (class
 // unsupported). The message of a
 // failure starts with the outcome word.
-static void conclude_outcome(const Top_outcome& t, std::string_view diag_pass, std::string_view cmd, const std::string& msg,
-                             const std::string& hint) {
+static void conclude_outcome(const Top_outcome& t, std::string_view diag_pass, std::string_view cmd, const std::string& msg, const std::string& hint) {
   if (t.exit_code == livehd::lec::kExitPass) {
     if (t.warn) {
       const std::string code = std::string{cmd} + "-" + t.json;
@@ -338,9 +331,7 @@ static void conclude_outcome(const Top_outcome& t, std::string_view diag_pass, s
     }
     return;
   }
-  throw Lhd_error{t.kind == livehd::lec::Outcome::Refuted_cex ? "equiv_fail" : "unsupported",
-                  std::format("{}: {}", t.word, msg),
-                  hint};
+  throw Lhd_error{t.kind == livehd::lec::Outcome::Refuted_cex ? "equiv_fail" : "unsupported", std::format("{}: {}", t.word, msg), hint};
 }
 
 // `lhd formal verify`'s machine-readable run verdict (--result-json `formal`).
@@ -348,7 +339,7 @@ static void record_formal_verdict(Result& res, const Top_outcome& t) {
   res.formal.present = true;
   res.formal.verdict = t.json;
   res.formal.bounded = t.kind == livehd::lec::Outcome::Proven_bounded;
-  res.formal.bound   = res.formal.bounded ? t.n : int64_t{0};
+  res.formal.bound = res.formal.bounded ? t.n : int64_t{0};
 }
 
 // A result whose `detail` concatenates several attempts is classified from
@@ -363,8 +354,7 @@ static void adopt_cause(livehd::lec::Query_result& dst, const livehd::lec::Query
   if (r.verdict != livehd::lec::Verdict::Undecided || !r.witness.empty() || r.unsupported || r.nothing_compared || r.tested) {
     return false;
   }
-  return livehd::lec::undecided_outcome(r.cause_detail.empty() ? r.detail : r.cause_detail, false, false)
-         == livehd::lec::Outcome::Timeout_budget;
+  return livehd::lec::undecided_outcome(r.cause_detail.empty() ? r.detail : r.cause_detail, false, false) == livehd::lec::Outcome::Timeout_budget;
 }
 
 // Observability of a top INPUT for the interface pre-check below (owner ruling
@@ -394,10 +384,11 @@ static void adopt_cause(livehd::lec::Query_result& dst, const livehd::lec::Query
 // wall deadline (budget_spent(): the caller reports TIMEOUT-budget).
 class Lec_input_observability {
   using Sub_out_fn = std::function<void(const hhds::Node_class&, hhds::Port_id)>;
+
 public:
   struct Reach {
-    std::vector<hhds::Port_id> outs;              // outputs of the walked definition the input reaches
-    bool                       compared = false;  // reaches a compared point inside (a blackbox input)
+    std::vector<hhds::Port_id> outs;  // outputs of the walked definition the input reaches
+    bool compared = false;            // reaches a compared point inside (a blackbox input)
   };
 
   explicit Lec_input_observability(livehd::work_clock::time_point deadline) : deadline_(deadline) {
@@ -464,8 +455,7 @@ public:
   // on a wide parent (xs_exu's ExuBlock, ~400 instances: the whole 120 s
   // budget, every run).
   // false when the deadline passed (budget_spent()).
-  [[nodiscard]] bool observed_instance_outputs(hhds::Graph* g, const std::function<bool(std::string_view)>& out_observed,
-                                               const Sub_out_fn& on_sub_out) {
+  [[nodiscard]] bool observed_instance_outputs(hhds::Graph* g, const std::function<bool(std::string_view)>& out_observed, const Sub_out_fn& on_sub_out) {
     try {
       std::vector<hhds::Pin_class> seeds;
       sub_compare_seeds(g, seeds);
@@ -497,7 +487,7 @@ public:
   [[nodiscard]] std::optional<Reach> of_pin(const hhds::Pin_class& seed) {
     unbounded_ = true;
     try {
-      auto r     = walk(seed, false);
+      auto r = walk(seed, false);
       unbounded_ = false;
       return r;
     } catch (const Abort&) {
@@ -534,7 +524,7 @@ private:
       return it->second;
     }
     Reach r;
-    auto  in = input_pin(g.get(), pid);
+    auto in = input_pin(g.get(), pid);
     if (in.is_invalid() || !busy_.insert(key).second) {
       // A sink port the callee does not declare, or a definition re-entered
       // through itself: nothing to splice, so call it observable.
@@ -574,12 +564,12 @@ private:
   }
   hhds::Pin_class input_pin(hhds::Graph* g, hhds::Port_id pid) {
     const auto& ins = inputs_of(g);
-    const auto  f   = ins.find(pid);
+    const auto f = ins.find(pid);
     return f == ins.end() ? hhds::Pin_class{} : g->get_input_pin(f->second);
   }
   std::string input_name(hhds::Graph* g, hhds::Port_id pid) {
     const auto& ins = inputs_of(g);
-    const auto  f   = ins.find(pid);
+    const auto f = ins.find(pid);
     return f == ins.end() ? std::string{} : f->second;
   }
 
@@ -587,12 +577,12 @@ private:
   // the first output or compared point (the top's yes/no question); a callee
   // summary walks the whole body so every reached output is recorded.
   Reach walk(const hhds::Pin_class& seed, bool first_hit) {
-    Reach                                  r;
+    Reach r;
     absl::flat_hash_set<hhds::Class_index> seen;      // driver pins queued
     absl::flat_hash_set<hhds::Class_index> expanded;  // non-Sub cells whose outputs were queued
-    absl::flat_hash_set<hhds::Port_id>     outs;
-    std::vector<hhds::Pin_class>           stk;
-    auto                                   push = [&](const hhds::Pin_class& d) {
+    absl::flat_hash_set<hhds::Port_id> outs;
+    std::vector<hhds::Pin_class> stk;
+    auto push = [&](const hhds::Pin_class& d) {
       if (!d.is_invalid() && seen.insert(d.get_class_index()).second) {
         stk.push_back(d);
       }
@@ -686,13 +676,13 @@ private:
   // through (the instance and its output port): those are the instance outputs
   // on a path to a seed.
   std::vector<hhds::Port_id> back_walk(const std::vector<hhds::Pin_class>& seeds, const Sub_out_fn* on_sub_out = nullptr) {
-    std::vector<hhds::Port_id>             found;
-    absl::flat_hash_set<hhds::Port_id>     found_set;
+    std::vector<hhds::Port_id> found;
+    absl::flat_hash_set<hhds::Port_id> found_set;
     absl::flat_hash_set<hhds::Class_index> seen;      // driver pins queued
     absl::flat_hash_set<hhds::Class_index> expanded;  // non-Sub cells whose inputs were queued
     absl::flat_hash_map<hhds::Class_index, std::vector<hhds::Pin_class>> sinks_of;
-    std::vector<hhds::Pin_class>           stk;
-    auto                                   push = [&](const hhds::Pin_class& d) {
+    std::vector<hhds::Pin_class> stk;
+    auto push = [&](const hhds::Pin_class& d) {
       if (!d.is_invalid() && seen.insert(d.get_class_index()).second) {
         stk.push_back(d);
       }
@@ -805,18 +795,18 @@ private:
     return r;
   }
 
-  livehd::work_clock::time_point                                      deadline_;
-  uint64_t                                                            forward_budget_ = 1'000'000;  // forward steps over ALL inputs
-  uint64_t                                                            steps_          = 0;
-  uint64_t                                                            forward_steps_  = 0;
-  bool                                                                budget_spent_   = false;
-  bool                                                                unbounded_      = false;  // of_pin: no forward budget
-  absl::flat_hash_map<Key, Reach>                                     memo_;
-  absl::flat_hash_set<Key>                                            busy_;
-  absl::flat_hash_map<Key, std::vector<hhds::Port_id>>                back_memo_;
-  absl::flat_hash_set<Key>                                            back_busy_;
+  livehd::work_clock::time_point deadline_;
+  uint64_t forward_budget_ = 1'000'000;  // forward steps over ALL inputs
+  uint64_t steps_ = 0;
+  uint64_t forward_steps_ = 0;
+  bool budget_spent_ = false;
+  bool unbounded_ = false;  // of_pin: no forward budget
+  absl::flat_hash_map<Key, Reach> memo_;
+  absl::flat_hash_set<Key> busy_;
+  absl::flat_hash_map<Key, std::vector<hhds::Port_id>> back_memo_;
+  absl::flat_hash_set<Key> back_busy_;
   absl::flat_hash_map<const hhds::Graph*, std::vector<hhds::Port_id>> cmp_memo_;
-  absl::flat_hash_set<const hhds::Graph*>                             cmp_busy_;
+  absl::flat_hash_set<const hhds::Graph*> cmp_busy_;
   absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_map<hhds::Port_id, std::string>> inputs_;
   absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_map<hhds::Port_id, std::string>> outputs_;
 };
@@ -842,8 +832,8 @@ private:
 struct Lec_interface_report {
   std::vector<std::string> mismatched;  // "output 'x' only in ref", ...
   std::vector<std::string> unused;      // one-sided inputs nothing compared observes (noted, not an error)
-  bool                     budget_spent = false;
-  [[nodiscard]] bool       ok() const { return mismatched.empty(); }
+  bool budget_spent = false;
+  [[nodiscard]] bool ok() const { return mismatched.empty(); }
 };
 
 static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* impl, livehd::work_clock::time_point deadline) {
@@ -853,7 +843,7 @@ static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* imp
   }
   auto names = [](hhds::Graph* g, bool inputs) {
     absl::flat_hash_set<std::string> s;
-    auto                             gio = g->get_io();
+    auto gio = g->get_io();
     for (const auto& d : inputs ? gio->get_input_pin_decls() : gio->get_output_pin_decls()) {
       s.insert(d.name);
     }
@@ -872,9 +862,7 @@ static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* imp
   };
   // `name` pairs with the other side's port set by name, or as a leaf/base of a
   // tuple-leaf <-> flat-bus bundle.
-  auto bundle_matched = [](const std::string&                      name,
-                           const absl::flat_hash_set<std::string>& other,
-                           const absl::flat_hash_set<std::string>& other_bases) {
+  auto bundle_matched = [](const std::string& name, const absl::flat_hash_set<std::string>& other, const absl::flat_hash_set<std::string>& other_bases) {
     if (other_bases.contains(name)) {
       return true;  // `name` is the flat bus, `other` holds its leaves
     }
@@ -885,11 +873,11 @@ static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* imp
     }
     return false;
   };
-  const auto ref_in   = names(ref, true);
-  const auto impl_in  = names(impl, true);
-  const auto ref_out  = names(ref, false);
+  const auto ref_in = names(ref, true);
+  const auto impl_in = names(impl, true);
+  const auto ref_out = names(ref, false);
   const auto impl_out = names(impl, false);
-  auto       is_reset = [](const std::string& n) {
+  auto is_reset = [](const std::string& n) {
     bool neg = false;
     return str_tools::reset_name_polarity(n, neg);
   };
@@ -916,7 +904,7 @@ static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* imp
            std::tuple{ ref,  &ref_in, &impl_in,  "ref"},
            std::tuple{impl, &impl_in,  &ref_in, "impl"}
   }) {
-    const auto               other_bases = bases(*other);
+    const auto other_bases = bases(*other);
     std::vector<std::string> one_sided;
     for (const auto& n : sorted(*mine)) {
       if (!other->contains(n) && !bundle_matched(n, *other, other_bases) && !is_reset(n)) {
@@ -926,21 +914,21 @@ static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* imp
     if (one_sided.empty()) {
       continue;  // the common case: no clock census, no cone walk
     }
-    const auto                                      clocks = livehd::lec::design_clock_inputs(g, nullptr);
+    const auto clocks = livehd::lec::design_clock_inputs(g, nullptr);
     std::optional<absl::flat_hash_set<std::string>> observable;  // the backward pass, once a forward walk gives up
     for (const auto& n : one_sided) {
       if (clocks.contains(n)) {
         continue;
       }
-      bool                                          seen_obs = false;
-      std::string                                   why;
+      bool seen_obs = false;
+      std::string why;
       std::optional<Lec_input_observability::Reach> r;
       if (!observable) {
         r = obs.of_top_input(g, n);
       }
       if (r) {
         seen_obs = !r->outs.empty() || r->compared;
-        why      = !r->outs.empty() ? "it reaches an output there" : "it reaches a blackbox input there";
+        why = !r->outs.empty() ? "it reaches an output there" : "it reaches a blackbox input there";
       } else {
         if (!observable) {
           observable = obs.observable_inputs(g);
@@ -950,7 +938,7 @@ static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* imp
           return rep;
         }
         seen_obs = observable->contains(n);
-        why      = "it reaches a compared point there";
+        why = "it reaches a compared point there";
       }
       if (seen_obs) {
         rep.mismatched.push_back(std::format("input '{}' only in {} (observable: {})", n, side, why));
@@ -977,8 +965,7 @@ static void dedup_inputs(Result& res) {
 // graphs; verilog: always elaborates through native Slang (SV -> LNAST).
 // A Yosys debug comparison must compile each source to lg: explicitly first. The in-process lec engine consumes the graphs
 // directly; the lgyosys backend re-emits them through cgen (materialize_verilog).
-void load_side_graphs(Options& opts, Result& res, const std::string& kind, const std::string& path, std::string_view side,
-                      Eprp_var& var) {
+void load_side_graphs(Options& opts, Result& res, const std::string& kind, const std::string& path, std::string_view side, Eprp_var& var) {
   res.inputs.push_back(path);
   if (kind == "lg") {
     // "lec.load" times ONLY the lg: deserialization, never the file-typed sides
@@ -994,7 +981,7 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
       throw Lhd_error{"missing_file", std::format("lg: input not found: {}", path), ""};
     }
     Phase_timer load_phase(res, "lec.load");
-    auto&       lib = livehd::Hhds_graph_library::instance(path);
+    auto& lib = livehd::Hhds_graph_library::instance(path);
     for (const hhds::Gid id : lib.all_gids()) {
       auto g = lib.get_graph(id);
       if (g) {
@@ -1045,7 +1032,7 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
       // instantiates it, so unused cells never become auto-top roots and an
       // RTL side keeps the sole-module top fallback. Do not recurse through
       // --lib again while materializing those graph-only inputs.
-      auto        model_opts = library_model_opts(opts);
+      auto model_opts = library_model_opts(opts);
       std::string lib_flags;
       for (size_t i = 0; i < opts.libs.size(); ++i) {
         const auto& lp = opts.libs[i];
@@ -1053,7 +1040,7 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
           const char* cmd = opts.command == "lec" ? "lec" : "formal verify";
           throw Lhd_error{"usage", std::format("{} --lib expects lg:DIR, got '{}:'", cmd, lp.kind), ""};
         }
-        auto mv    = materialize_verilog(model_opts, res, lp.kind, lp.path, std::format("{}_models{}", side, i));
+        auto mv = materialize_verilog(model_opts, res, lp.kind, lp.path, std::format("{}_models{}", side, i));
         lib_flags += std::format("{}-v\x1f{}", lib_flags.empty() ? "" : "\x1f", mv);
       }
       Eprp_var::Eprp_dict reader_labels{
@@ -1062,7 +1049,7 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
       merge_sets(opts, "compile.slang", reader_labels);
       if (!lib_flags.empty()) {  // append: a user compile.slang.slang_flags stays in force
         auto& flags = reader_labels["slang_flags"];
-        flags       = flags.empty() ? lib_flags : flags + "\x1f" + lib_flags;
+        flags = flags.empty() ? lib_flags : flags + "\x1f" + lib_flags;
       }
       run_step("inou.slang", var, std::move(reader_labels), opts, res);
     } else {  // ln:
@@ -1080,7 +1067,7 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
     // unchecked hypothesis, an assert must hold unconditionally), so letting a
     // per-side `--ref-top`/`--impl-top` submodule reach the graph pipeline
     // fails the run on contracts the real parent discharges.
-    auto        side_opts    = opts;
+    auto side_opts = opts;
     const auto& selected_top = side == "ref" ? opts.ref_top : opts.impl_top;
     if (!selected_top.empty()) {
       side_opts.top = selected_top;
@@ -1088,9 +1075,7 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
     lower_lnasts(side_opts, res, var, lib_path, /*need_graphs=*/true);
     graph_pipeline_and_emits(opts, res, var, lib_path);
   } else {
-    throw Lhd_error{"usage",
-                    std::format("lec accepts verilog:, lg:, pyrope:, or ln: inputs, got {}:", kind),
-                    "a bare .v/.sv/.prp path infers its kind"};
+    throw Lhd_error{"usage", std::format("lec accepts verilog:, lg:, pyrope:, or ln: inputs, got {}:", kind), "a bare .v/.sv/.prp path infers its kind"};
   }
   if (var.graphs.empty()) {
     throw Lhd_error{"config", std::format("lec {} input {} holds no graphs", side, path), ""};
@@ -1103,8 +1088,7 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
                     {
                         {"top", std::string{selected->get_name()}}
     },
-                    opts,
-                    res);
+                    opts, res);
   }
 }
 
@@ -1114,34 +1098,29 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
 // the end. Reuses the diag jsonl/pretty rendering; the record carries the block
 // name, the verdict, the engine that reached it (the portfolio winner r.engine
 // when the auto engine set one, else the requested engine), and the elapsed ms.
-static void emit_lec_block_progress(std::string_view block, const livehd::lec::Query_result& r, const livehd::lec::Lec_options& o,
-                                    long long elapsed_work) {
+static void emit_lec_block_progress(std::string_view block, const livehd::lec::Query_result& r, const livehd::lec::Lec_options& o, long long elapsed_work) {
   std::string code;
   std::string verdict;
   switch (r.verdict) {
     case livehd::lec::Verdict::Proven:
-      code    = "lec-block-proven";
+      code = "lec-block-proven";
       verdict = "pass";
       break;
     case livehd::lec::Verdict::Refuted:
-      code    = "lec-block-refuted";
+      code = "lec-block-refuted";
       verdict = "fail";
       break;
     default: {
       // Named by its cause (timeout, unsupported, ...), never "inconclusive"/"unknown".
       const auto cause = livehd::lec::undecided_cause(r.detail, r.unsupported);
-      code             = "lec-block-" + std::string{cause.json};
-      verdict          = std::string{cause.json};
+      code = "lec-block-" + std::string{cause.json};
+      verdict = std::string{cause.json};
       break;
     }
   }
   const std::string eng = r.engine.empty() ? o.engine : r.engine;
-  const long long   ms  = r.elapsed_work >= 0 ? r.elapsed_work : elapsed_work;
-  auto              b   = livehd::diag::info("pass.lec", code.c_str(), "progress")
-                              .msg("lec block '{}' {}", block, verdict)
-                              .verdict(verdict)
-                              .engine(eng)
-                              .duration_ms(ms);
+  const long long ms = r.elapsed_work >= 0 ? r.elapsed_work : elapsed_work;
+  auto b = livehd::diag::info("pass.lec", code.c_str(), "progress").msg("lec block '{}' {}", block, verdict).verdict(verdict).engine(eng).duration_ms(ms);
   if (!r.detail.empty()) {
     b.attr("detail", r.detail);
   }
@@ -1209,30 +1188,9 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
   return std::format(
       "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
       "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}]",
-      dref.h0,
-      dref.h1,
-      dimpl.h0,
-      dimpl.h1,
-      o.engine,
-      o.gold_x,
-      o.bound,
-      o.decompose,
-      o.phase,
-      o.reset_cycles,
-      o.reset,
-      sorted_join(match_pairs),
-      sorted_join(um_pairs),
-      sorted_join(o.collapse),
-      o.assume_check ? 1 : 0,
-      o.design_assumes ? 1 : 0,
-      o.assumption_key,
-      o.solver,
-      sorted_join(o.ignore_memory),
-      sorted_join(o.trust),
-      sorted_join(mem_pairs),
-      o.ignore_assumes ? 1 : 0,
-      o.profile,
-      o.portfolio,
+      dref.h0, dref.h1, dimpl.h0, dimpl.h1, o.engine, o.gold_x, o.bound, o.decompose, o.phase, o.reset_cycles, o.reset, sorted_join(match_pairs),
+      sorted_join(um_pairs), sorted_join(o.collapse), o.assume_check ? 1 : 0, o.design_assumes ? 1 : 0, o.assumption_key, o.solver,
+      sorted_join(o.ignore_memory), sorted_join(o.trust), sorted_join(mem_pairs), o.ignore_assumes ? 1 : 0, o.profile, o.portfolio,
       sorted_join(o.unobserved_outputs),  // a block proven with a port left out must not replay where it is read
       o.valid_qualified ? 1 : 0,
       sorted_join(vo_pairs));  // a payload compared only under its valid is a weaker claim
@@ -1249,16 +1207,15 @@ static livehd::semdiff::Canonical_digest flat_fluid_digest(hhds::Graph* graph) {
   return livehd::semdiff::canonical_digest(graph);
 }
 
-static livehd::lec::Query_result prove_fluid_flop(std::optional<livehd::formal::Verdict_cache>& certificates,
-                                                  const std::string& workdir, hhds::Graph* ref, hhds::Graph* impl,
-                                                  const livehd::lec::Lec_options& options) {
-  const auto ref_digest  = flat_fluid_digest(ref);
+static livehd::lec::Query_result prove_fluid_flop(std::optional<livehd::formal::Verdict_cache>& certificates, const std::string& workdir, hhds::Graph* ref,
+                                                  hhds::Graph* impl, const livehd::lec::Lec_options& options) {
+  const auto ref_digest = flat_fluid_digest(ref);
   const auto impl_digest = flat_fluid_digest(impl);
   if (!ref_digest.valid || !impl_digest.valid) {
     return livehd::lec::prove_equal(ref, impl, options);
   }
   if (!certificates) {
-    const auto      dir = workdir + "/incr/fflop";
+    const auto dir = workdir + "/incr/fflop";
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     certificates.emplace(dir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
@@ -1280,11 +1237,8 @@ static livehd::lec::Query_result prove_fluid_flop(std::optional<livehd::formal::
 // before the option segment of `ckey`) so a hit is auditable: it can only
 // replay a verdict for these exact graphs.
 static std::string lec_cache_hit_detail(const std::string& ckey, const livehd::formal::Cached_verdict& hit) {
-  return std::format("verdict cache hit on ref:impl digests {} with identical options (was {} in {}ms: {})",
-                     ckey.substr(0, ckey.find('|')),
-                     hit.engine,
-                     hit.elapsed_ms,
-                     hit.detail);
+  return std::format("verdict cache hit on ref:impl digests {} with identical options (was {} in {}ms: {})", ckey.substr(0, ckey.find('|')), hit.engine,
+                     hit.elapsed_ms, hit.detail);
 }
 
 // Entity tail of a full graph name ("file.entity" -> "entity"): the pair-hint
@@ -1313,7 +1267,7 @@ static std::string lec_refute_trusted_box(const std::string& w, const absl::flat
     return "";  // the first divergence is a normal signal, not this box input
   }
   auto start = b + 5;
-  auto end   = w.find('#', start);
+  auto end = w.find('#', start);
   if (end == std::string::npos) {
     end = w.find_first_of(":( ", start);
   }
@@ -1321,7 +1275,7 @@ static std::string lec_refute_trusted_box(const std::string& w, const absl::flat
   if (trust_set.count(full) > 0) {
     return full;
   }
-  auto        d   = full.rfind('.');
+  auto d = full.rfind('.');
   std::string ent = d == std::string::npos ? full : full.substr(d + 1);
   return trust_set.count(ent) > 0 ? ent : "";
 }
@@ -1330,8 +1284,7 @@ static std::string lec_refute_trusted_box(const std::string& w, const absl::flat
 // hint: nids shift across recompiles, and hint re-validation could then bind
 // the wrong flop.
 static bool lec_dbg_nid_name(std::string_view s) {
-  return s.size() >= 2 && s.front() == 'n'
-         && std::all_of(s.begin() + 1, s.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+  return s.size() >= 2 && s.front() == 'n' && std::all_of(s.begin() + 1, s.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
 }
 
 // Persist the uncertain pairs a PASS validated as the entity-keyed pair hint
@@ -1387,8 +1340,8 @@ struct Lec_state_report {
 
 static std::vector<std::string> lec_state_name_tokens(std::string_view n) {
   std::vector<std::string> out;
-  std::string              cur;
-  auto                     flush = [&]() {
+  std::string cur;
+  auto flush = [&]() {
     // Register-naming noise carries no correspondence evidence.
     if (!cur.empty() && cur != "q" && cur != "d" && cur != "r" && cur != "reg" && cur != "ff") {
       out.push_back(cur);
@@ -1411,7 +1364,7 @@ static std::vector<std::string> lec_state_name_tokens(std::string_view n) {
 struct Lec_state_name_tokens {
   std::set<std::string> leaf, full;
   explicit Lec_state_name_tokens(std::string_view n) {
-    const auto d  = n.rfind('.');
+    const auto d = n.rfind('.');
     const auto lt = lec_state_name_tokens(d == std::string_view::npos ? n : n.substr(d + 1));
     const auto ft = lec_state_name_tokens(n);
     leaf.insert(lt.begin(), lt.end());
@@ -1434,13 +1387,12 @@ static double lec_state_name_score(const Lec_state_name_tokens& a, const Lec_sta
   return jaccard(a.leaf, b.leaf) + 0.01 * jaccard(a.full, b.full);
 }
 
-static Lec_state_report lec_unpaired_state_report(const std::string& def, hhds::Graph* ref, hhds::Graph* impl,
-                                                  const std::vector<std::string>&                         ref_unpaired,
-                                                  const std::vector<std::string>&                         impl_unpaired,
+static Lec_state_report lec_unpaired_state_report(const std::string& def, hhds::Graph* ref, hhds::Graph* impl, const std::vector<std::string>& ref_unpaired,
+                                                  const std::vector<std::string>& impl_unpaired,
                                                   const std::vector<std::pair<std::string, std::string>>& injected,
                                                   const std::vector<std::pair<std::string, std::string>>& used) {
   Lec_state_report rep;
-  auto             widths = [](hhds::Graph* g) {
+  auto widths = [](hhds::Graph* g) {
     absl::flat_hash_map<std::string, int64_t> w;
     if (g == nullptr) {
       return w;
@@ -1450,17 +1402,16 @@ static Lec_state_report lec_unpaired_state_report(const std::string& def, hhds::
       if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch || op == Ntype_op::Memory) {
         // Keyed like the engine keys state: an inlined instance's flop spells
         // its path with escaped dots, semdiff's report without.
-        w.emplace(livehd::lec::canon_flop_name(node.get_hier_name()),
-                  static_cast<int64_t>(livehd::graph_util::bits_of(node.get_driver_pin(0))));
+        w.emplace(livehd::lec::canon_flop_name(node.get_hier_name()), static_cast<int64_t>(livehd::graph_util::bits_of(node.get_driver_pin(0))));
       }
     }
     return w;
   };
-  const auto ref_w  = widths(ref);
+  const auto ref_w = widths(ref);
   const auto impl_w = widths(impl);
-  auto       add    = [&](const char* side, const std::string& name, const std::string& reason) {
+  auto add = [&](const char* side, const std::string& name, const std::string& reason) {
     const auto& wm = std::string_view{side} == "ref" ? ref_w : impl_w;
-    auto        it = wm.find(livehd::lec::canon_flop_name(name));
+    auto it = wm.find(livehd::lec::canon_flop_name(name));
     rep.cells.push_back({def, side, name, reason, it == wm.end() ? 0 : it->second});
   };
   // semdiff spells a cell "name (reason)".
@@ -1493,7 +1444,7 @@ static Lec_state_report lec_unpaired_state_report(const std::string& def, hhds::
   // discipline drops EVERY pair when any one of them fails, so a dropped pair
   // is not known to be wrong. Name guesses need equal widths.
   struct Cand {
-    double      score;
+    double score;
     std::string r, i;
   };
   std::vector<Cand> cands;
@@ -1550,15 +1501,11 @@ static void lec_publish_state_reports(Result& res, const std::map<std::string, L
     }
     std::string ref_s, impl_s;
     for (const auto& c : rep.cells) {
-      auto& s  = c.side == "ref" ? ref_s : impl_s;
-      s       += std::format("{}{}:{}", s.empty() ? "" : ", ", c.name, c.bits);
+      auto& s = c.side == "ref" ? ref_s : impl_s;
+      s += std::format("{}{}:{}", s.empty() ? "" : ", ", c.name, c.bits);
     }
-    std::print(
-        "lec: '{}' unpaired state (limits the proof): ref{{{}}} impl{{{}}}{}\n",
-        def,
-        ref_s,
-        impl_s,
-        rep.suggested.empty() ? std::string{} : std::format("; try --set formal.lec.match={}", lec_match_string(rep.suggested)));
+    std::print("lec: '{}' unpaired state (limits the proof): ref{{{}}} impl{{{}}}{}\n", def, ref_s, impl_s,
+               rep.suggested.empty() ? std::string{} : std::format("; try --set formal.lec.match={}", lec_match_string(rep.suggested)));
     res.lec.unpaired_state.insert(res.lec.unpaired_state.end(), rep.cells.begin(), rep.cells.end());
     all.insert(all.end(), rep.suggested.begin(), rep.suggested.end());
   }
@@ -1581,9 +1528,7 @@ static void disclose_lec_helpers(livehd::lec::Query_result& r, const livehd::lec
     for (const auto& [payload, valid] : o.valid_outputs) {
       pairs += (pairs.empty() ? "" : ", ") + payload + ":" + valid;
     }
-    r.detail += std::format("; {} output(s) compared only while their valid is set (formal.lec.valid_outputs={})",
-                            o.valid_outputs.size(),
-                            pairs);
+    r.detail += std::format("; {} output(s) compared only while their valid is set (formal.lec.valid_outputs={})", o.valid_outputs.size(), pairs);
   }
   if (o.proven_helpers > 0) {
     r.detail += std::format("; using {} proven impl invariant(s)", o.proven_helpers);
@@ -1597,9 +1542,8 @@ static void disclose_lec_helpers(livehd::lec::Query_result& r, const livehd::lec
                                                           : std::format("; under {} proven assume(s)", o.proven_assumes);
   }
   if (o.unchecked_assumes > 0) {
-    r.detail += r.verdict == livehd::lec::Verdict::Proven
-                    ? std::format("; PROVEN under {} unchecked assume(s)", o.unchecked_assumes)
-                    : std::format("; under {} unchecked assume(s)", o.unchecked_assumes);
+    r.detail += r.verdict == livehd::lec::Verdict::Proven ? std::format("; PROVEN under {} unchecked assume(s)", o.unchecked_assumes)
+                                                          : std::format("; under {} unchecked assume(s)", o.unchecked_assumes);
   }
 }
 
@@ -1633,7 +1577,7 @@ static void disclose_lec_helpers(livehd::lec::Query_result& r, const livehd::lec
 // assume carrying `proven` AND `runtime_check` there was an undischarged top IO
 // assume promoted to a hypothesis -- it is unchecked too, never proven.
 struct Design_assumes {
-  int proven    = 0;
+  int proven = 0;
   int unchecked = 0;
 };
 // The definitions under `top` whose whole subtree holds no node `pred`
@@ -1646,8 +1590,8 @@ static ankerl::unordered_dense::set<hhds::Gid> barren_definitions(hhds::Graph* t
   absl::flat_hash_map<hhds::Gid, bool> holds;  // done definitions -> subtree holds a match
   struct Frame {
     std::shared_ptr<hhds::Graph> keep;
-    hhds::Graph*                 g;
-    bool                         expanded;
+    hhds::Graph* g;
+    bool expanded;
   };
   std::vector<Frame> stk{
       {nullptr, top, false}
@@ -1659,7 +1603,7 @@ static ankerl::unordered_dense::set<hhds::Gid> barren_definitions(hhds::Graph* t
     }
     if (!stk.back().expanded) {
       stk.back().expanded = true;
-      hhds::Graph* g      = stk.back().g;
+      hhds::Graph* g = stk.back().g;
       for (auto n : g->body().nodes()) {
         if (livehd::graph_util::type_op_of(n) != Ntype_op::Sub || holds.contains(n.get_subnode_gid())) {
           continue;
@@ -1677,9 +1621,7 @@ static ankerl::unordered_dense::set<hhds::Gid> barren_definitions(hhds::Graph* t
     stk.pop_back();
     bool h = false;
     for (auto n : g->body().nodes()) {
-      if (pred(n)
-          || (livehd::graph_util::type_op_of(n) == Ntype_op::Sub && holds.contains(n.get_subnode_gid())
-              && holds.at(n.get_subnode_gid()))) {
+      if (pred(n) || (livehd::graph_util::type_op_of(n) == Ntype_op::Sub && holds.contains(n.get_subnode_gid()) && holds.at(n.get_subnode_gid()))) {
         h = true;
         break;
       }
@@ -1705,7 +1647,7 @@ static Design_assumes design_assume_occurrences(hhds::Graph* top) {
   // count is order-free: the streaming walk, never the forward order (a
   // topological sort resolving every sink's drivers across the hierarchy:
   // minutes and tens of GB on the cva6 netlist, before any solve).
-  bool       any    = false;
+  bool any = false;
   const auto barren = barren_definitions(
       top,
       [](const hhds::Node_class& n) {
@@ -1727,14 +1669,13 @@ static Design_assumes design_assume_occurrences(hhds::Graph* top) {
     if (sio == nullptr || sio->get_name() != livehd::graph_util::fproperty_module_name) {
       continue;
     }
-    std::string_view raw             = livehd::graph_util::node_name_of(node);
-    const bool       nocheck_by_name = raw.rfind("assume_nocheck\x1f", 0) == 0;
+    std::string_view raw = livehd::graph_util::node_name_of(node);
+    const bool nocheck_by_name = raw.rfind("assume_nocheck\x1f", 0) == 0;
     if (raw.rfind("assume\x1f", 0) != 0 && !nocheck_by_name) {
       continue;
     }
     const auto base = node.base_node();
-    const bool proven_hier
-        = livehd::graph_util::has_proven(base) && livehd::graph_util::proven_of(base) == livehd::graph_util::kFormalAssumeHier;
+    const bool proven_hier = livehd::graph_util::has_proven(base) && livehd::graph_util::proven_of(base) == livehd::graph_util::kFormalAssumeHier;
     if (!nocheck_by_name && (!livehd::graph_util::has_proven(base) || proven_hier)) {
       continue;
     }
@@ -1762,12 +1703,10 @@ static Design_assumes design_assume_occurrences(hhds::Graph* top) {
 // `cvc5_hot` (lhd.stats, optional): filled with the top few (def, conflicts)
 // pairs, hardest first — the per-def ranking the run-total report appends. The
 // summed Cvc5_stats itself rides the returned Query_result's `cvc5` member.
-static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var, Eprp_var& impl_var, const std::string& top_name,
-                                                  hhds::Graph* ref_top_g, hhds::Graph* impl_top_g,
-                                                  const livehd::lec::Lec_options&                     base,
-                                                  const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                                                  livehd::formal::Verdict_cache* vcache, bool retry_all, bool fail_fast_refute,
-                                                  bool top_down, int edge_slots,
+static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var, Eprp_var& impl_var, const std::string& top_name, hhds::Graph* ref_top_g,
+                                                  hhds::Graph* impl_top_g, const livehd::lec::Lec_options& base,
+                                                  const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, livehd::formal::Verdict_cache* vcache,
+                                                  bool retry_all, bool fail_fast_refute, bool top_down, int edge_slots,
                                                   std::vector<std::pair<std::string, int64_t>>* cvc5_hot = nullptr) {
   using livehd::lec::Verdict;
   namespace gu = livehd::graph_util;
@@ -1780,18 +1719,18 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // keeps the full name (such defs simply stay flattened into their parents).
   // pass/lec's box-correspondence builder canonicalizes the same way, so the
   // entity keys pushed into o.collapse resolve on both sides.
-  auto                                   entity_of = [](std::string_view n) -> std::string { return lec_entity_of(n); };
+  auto entity_of = [](std::string_view n) -> std::string { return lec_entity_of(n); };
   // formal.lec.trust set: def keys ASSUMED equal without a proof. Matched by the
   // canonical (entity) key the DAG uses, or by either side's full spelling.
   const absl::flat_hash_set<std::string> trust_set(base.trust.begin(), base.trust.end());
-  auto                                   is_trusted = [&](std::string_view key) -> bool {
+  auto is_trusted = [&](std::string_view key) -> bool {
     if (trust_set.empty()) {
       return false;
     }
     return trust_set.count(std::string{key}) > 0 || trust_set.count(entity_of(key)) > 0;
   };
-  Entity_canonicalizer                           canon_ref(ref_var);
-  Entity_canonicalizer                           canon_impl(impl_var);
+  Entity_canonicalizer canon_ref(ref_var);
+  Entity_canonicalizer canon_impl(impl_var);
   absl::flat_hash_map<std::string, hhds::Graph*> ref_by_name, impl_by_name;
   for (auto& g : ref_var.graphs) {
     if (g) {
@@ -1810,8 +1749,8 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // vacuous pass. Force-pair the two explicitly-picked TOP graphs under the
   // ref-top key so the driver always proves/refutes the top itself.
   const std::string top_key = canon_ref(top_name);
-  ref_by_name[top_key]      = ref_top_g;
-  impl_by_name[top_key]     = impl_top_g;
+  ref_by_name[top_key] = ref_top_g;
+  impl_by_name[top_key] = impl_top_g;
 
   // Unlike an outputless CHILD (which is structurally unobservable to its
   // parent), an outputless SELECTED TOP gives the user no comparison points at
@@ -1820,23 +1759,22 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // REFUTED-vacuous (exit 7, owner ruling 2026-10-14: a check that proved
   // nothing is a sign of a problem -- a wrong top or dropped ports) -- an empty
   // miter with no one-sided port, exactly what query_outcome() calls vacuous.
-  const auto ref_top_io  = ref_top_g == nullptr ? nullptr : ref_top_g->get_io();
+  const auto ref_top_io = ref_top_g == nullptr ? nullptr : ref_top_g->get_io();
   const auto impl_top_io = impl_top_g == nullptr ? nullptr : impl_top_g->get_io();
-  if (ref_top_io != nullptr && impl_top_io != nullptr && ref_top_io->get_output_pin_decls().empty()
-      && impl_top_io->get_output_pin_decls().empty()) {
+  if (ref_top_io != nullptr && impl_top_io != nullptr && ref_top_io->get_output_pin_decls().empty() && impl_top_io->get_output_pin_decls().empty()) {
     livehd::lec::Query_result r;
-    r.verdict          = Verdict::Undecided;
-    r.engine           = base.engine;
+    r.verdict = Verdict::Undecided;
+    r.engine = base.engine;
     r.nothing_compared = true;
-    r.detail           = "the selected top has no output port on either side";
+    r.detail = "the selected top has no output port on either side";
     return r;
   }
 
   // The LEC-able defs are those present on BOTH sides; children[def] = the child
   // def keys it instantiates (taken from the ref-side Subs, canonicalized).
-  absl::flat_hash_map<std::string, std::vector<std::string>>         children;
+  absl::flat_hash_map<std::string, std::vector<std::string>> children;
   absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>> box_children;
-  absl::flat_hash_map<std::string, std::vector<std::string>>         impl_children;
+  absl::flat_hash_map<std::string, std::vector<std::string>> impl_children;
   for (const auto& [name, g] : impl_by_name) {
     for (auto node : g->body().nodes(hhds::Node_order::forward)) {
       // A Sub with NO subnode binding has no def to pair: a mapped netlist
@@ -1858,7 +1796,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     }
     // A corresponding instance can be below a rolled-loop wrapper. Box
     // matching already handles those occurrences; direct child counts do not.
-    auto&                    reachable = box_children[name];
+    auto& reachable = box_children[name];
     std::vector<std::string> pending{name};
     while (!pending.empty()) {
       auto parent = std::move(pending.back());
@@ -1871,7 +1809,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         }
       }
     }
-    absl::flat_hash_set<std::string>  seen, wrappers;
+    absl::flat_hash_set<std::string> seen, wrappers;
     // A ROLLED loop's lifted body (`__loop<n>`, uPass `roll`) exists on THIS
     // side only, so it is never a shared child -- but the shared defs BELOW it
     // (`lane` under `u_loop_0`) must still be enumerated, or this parent is
@@ -1887,8 +1825,8 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         if (sio == nullptr) {
           continue;  // body-less marker Sub (see impl_children above): no def to pair
         }
-        std::string cn  = canon_ref(sio->get_name());
-        auto        rit = ref_by_name.find(cn);
+        std::string cn = canon_ref(sio->get_name());
+        auto rit = ref_by_name.find(cn);
         if (rit == ref_by_name.end()) {
           continue;
         }
@@ -1922,7 +1860,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // cannot tell: a loop-subnode instance, or a walk past the deadline, marks
   // every port of that def observed.
   absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>> observed_outputs;
-  absl::flat_hash_set<std::string>                                   all_outputs_observed;
+  absl::flat_hash_set<std::string> all_outputs_observed;
   {
     // Top-down over the def DAG of both libraries (canonical names): a def is
     // walked only after every def instantiating it, so its observed set is
@@ -1934,13 +1872,13 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // past the deadline marks every port of the defs involved observed.
     Lec_input_observability reach(base._work_end);
     struct Def_ports {
-      std::string                                     cn;
+      std::string cn;
       absl::flat_hash_map<hhds::Port_id, std::string> outs;
     };
     absl::flat_hash_map<std::pair<const void*, bool>, Def_ports> def_ports;
     // parent -> tracked children (canonical), from both libraries
     absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>> kids;
-    absl::flat_hash_map<std::string, int>                              indeg;
+    absl::flat_hash_map<std::string, int> indeg;
     auto add_edges = [&](const std::string& pkey, hhds::Graph* pg, bool ref_side) {
       indeg.try_emplace(pkey, 0);
       for (auto node : pg->body().nodes(hhds::Node_order::forward)) {
@@ -1992,7 +1930,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       };
       for (const bool ref_side : {true, false}) {
         auto& lib = ref_side ? ref_by_name : impl_by_name;
-        auto  it  = lib.find(pkey);
+        auto it = lib.find(pkey);
         if (it == lib.end() || it->second == nullptr) {
           continue;
         }
@@ -2104,468 +2042,467 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   //
   // Built per side (each design has its own graphs and port names) and consumed
   // by plan_phases via Lec_options::clock_forest.
-  auto build_forest = [&](const absl::flat_hash_map<std::string, hhds::Graph*>& by_name,
-                          const std::function<std::string(std::string_view)>&   canon,
-                          hhds::Graph*                                          top_g) {
-    livehd::lec::Clock_forest forest;
-    const std::string         canonical_top_name = canon(top_g->get_name());
+  auto build_forest
+      = [&](const absl::flat_hash_map<std::string, hhds::Graph*>& by_name, const std::function<std::string(std::string_view)>& canon, hhds::Graph* top_g) {
+          livehd::lec::Clock_forest forest;
+          const std::string canonical_top_name = canon(top_g->get_name());
 
-    // Resolve one driver INSIDE parent `pname` to a root name, following the
-    // derivations. Returns "" when it does not reach a known root.
-    std::function<std::string(const hhds::Pin_class&, const std::string&, int)> root_of
-        = [&](const hhds::Pin_class& d, const std::string& pname, int depth) -> std::string {
-      if (d.is_invalid() || depth > 12) {
-        return "";
-      }
-      const auto cr = livehd::latch_contract::control_root(d, /*stop_at_clock_cell=*/true);
-      if (cr.net.is_invalid()) {
-        return "";
-      }
-      if (gu::is_graph_input_pin(cr.net)) {
-        const std::string port{gu::pin_name_of(cr.net)};
-        std::string       root_name;
-        if (auto* r = forest.find(canon(cr.net.get_graph()->get_name()), port)) {
-          root_name = *r;
-        } else if (pname == canonical_top_name) {
-          root_name = port;  // a top port IS a root
-        }
-        if (root_name.empty() || gu::bits_of(cr.net) <= 1) {
-          return root_name;
-        }
-        // A BIT of a clock BUS. control_root follows the bit select to the
-        // WHOLE input, so without this `.a(clks[0]), .b(clks[1])` gave both
-        // ports root `clks`, both sides' phase plans keyed `clks`, and the
-        // root-agreement check had nothing to tell apart (a child whose flops
-        // moved from `a` to `b` was PROVEN, equiv/lec/clock_phase_root_clash_
-        // hier_bus). Key the bit the way encode.cpp's Clk_root and the phase
-        // schedule's root_key do: bare name for bit 0, `name[k]` otherwise.
-        const auto cb = livehd::lec::clock_input_bit(d);
-        if (!cb || cb->first != port) {
-          return "";  // the walk cannot tell which bit: leave the port unmapped
-        }
-        if (cb->second == 0) {
-          // Bit 0, or the bus forwarded from its LSB (a multi-bit port): the
-          // port's bit k is the root's bit k, which the phase schedule appends.
-          // A root that already names a bit cannot absorb another one.
-          return gu::bits_of(d) > 1 && root_name.back() == ']' ? std::string{} : root_name;
-        }
-        if (gu::bits_of(d) > 1 || root_name.back() == ']') {
-          return "";  // an offset multi-bit slice, or a bit of a bit: unmapped
-        }
-        return root_name + "[" + std::to_string(cb->second) + "]";
-      }
-      if (cr.net.is_const()) {
-        return "";
-      }
-      auto       n  = cr.net.get_master_node();
-      const auto op = gu::type_op_of(n);
-      if (op == Ntype_op::Clock_cell) {  // a gate DERIVES its reference clock
-        return root_of(livehd::latch_contract::sink_driver_hier(n, "clk_ref"), pname, depth + 1);
-      }
-      if (op == Ntype_op::And || op == Ntype_op::Or) {  // an inline gate, likewise
-        for (auto sink : n.inp_sorted_pins()) {
-          const auto drv = sink.get_driver_pin();
-          if (drv.is_const()) {
-            continue;
-          }
-          if (std::string r = root_of(drv, pname, depth + 1); !r.empty()) {
-            return r;
-          }
-        }
-      }
-      return "";
-    };
+          // Resolve one driver INSIDE parent `pname` to a root name, following the
+          // derivations. Returns "" when it does not reach a known root.
+          std::function<std::string(const hhds::Pin_class&, const std::string&, int)> root_of
+              = [&](const hhds::Pin_class& d, const std::string& pname, int depth) -> std::string {
+            if (d.is_invalid() || depth > 12) {
+              return "";
+            }
+            const auto cr = livehd::latch_contract::control_root(d, /*stop_at_clock_cell=*/true);
+            if (cr.net.is_invalid()) {
+              return "";
+            }
+            if (gu::is_graph_input_pin(cr.net)) {
+              const std::string port{gu::pin_name_of(cr.net)};
+              std::string root_name;
+              if (auto* r = forest.find(canon(cr.net.get_graph()->get_name()), port)) {
+                root_name = *r;
+              } else if (pname == canonical_top_name) {
+                root_name = port;  // a top port IS a root
+              }
+              if (root_name.empty() || gu::bits_of(cr.net) <= 1) {
+                return root_name;
+              }
+              // A BIT of a clock BUS. control_root follows the bit select to the
+              // WHOLE input, so without this `.a(clks[0]), .b(clks[1])` gave both
+              // ports root `clks`, both sides' phase plans keyed `clks`, and the
+              // root-agreement check had nothing to tell apart (a child whose flops
+              // moved from `a` to `b` was PROVEN, equiv/lec/clock_phase_root_clash_
+              // hier_bus). Key the bit the way encode.cpp's Clk_root and the phase
+              // schedule's root_key do: bare name for bit 0, `name[k]` otherwise.
+              const auto cb = livehd::lec::clock_input_bit(d);
+              if (!cb || cb->first != port) {
+                return "";  // the walk cannot tell which bit: leave the port unmapped
+              }
+              if (cb->second == 0) {
+                // Bit 0, or the bus forwarded from its LSB (a multi-bit port): the
+                // port's bit k is the root's bit k, which the phase schedule appends.
+                // A root that already names a bit cannot absorb another one.
+                return gu::bits_of(d) > 1 && root_name.back() == ']' ? std::string{} : root_name;
+              }
+              if (gu::bits_of(d) > 1 || root_name.back() == ']') {
+                return "";  // an offset multi-bit slice, or a bit of a bit: unmapped
+              }
+              return root_name + "[" + std::to_string(cb->second) + "]";
+            }
+            if (cr.net.is_const()) {
+              return "";
+            }
+            auto n = cr.net.get_master_node();
+            const auto op = gu::type_op_of(n);
+            if (op == Ntype_op::Clock_cell) {  // a gate DERIVES its reference clock
+              return root_of(livehd::latch_contract::sink_driver_hier(n, "clk_ref"), pname, depth + 1);
+            }
+            if (op == Ntype_op::And || op == Ntype_op::Or) {  // an inline gate, likewise
+              for (auto sink : n.inp_sorted_pins()) {
+                const auto drv = sink.get_driver_pin();
+                if (drv.is_const()) {
+                  continue;
+                }
+                if (std::string r = root_of(drv, pname, depth + 1); !r.empty()) {
+                  return r;
+                }
+              }
+            }
+            return "";
+          };
 
-    // SEED: the top's own clock input ports.
-    //
-    // "The top" here is the DEF BEING PROVEN, not the design's top — the
-    // leaves-first driver proves each def as its own top, where its ports are
-    // unbound. So before calling them roots, union the ports that EVERY
-    // instantiation site of this def, ANYWHERE in the loaded library (not just
-    // inside `order`), drives from one net. minion's `intpipe_csr_file` declares
-    // both `clk_i` and `clock` and its sites tie them together; without this it
-    // is two roots and the schedule refuses a single-clock module. Same
-    // mechanism that pairs the prim_rf_*_preview family's `preview_clk_i` +
-    // `rf_clk_i`.
-    absl::flat_hash_map<std::string, std::string> port_uf;  // port -> representative
-    // Whether the selected top is instantiated anywhere in the loaded library,
-    // and whether any such site drives its `clock` port (THE IMPLICIT-CLOCK
-    // PORT rule below needs both answers).
-    bool top_has_site     = false;
-    bool top_clock_driven = false;
-    {
-      std::function<std::string(const std::string&)> find = [&](const std::string& x) -> std::string {
-        auto it = port_uf.find(x);
-        if (it == port_uf.end() || it->second == x) {
-          port_uf[x] = x;
-          return x;
-        }
-        std::string r = find(it->second);
-        port_uf[x]    = r;
-        return r;
-      };
-      bool seen_site = false;
-      for (const auto& [pname, pg] : by_name) {
-        (void)pname;
-        for (auto node : pg->body().nodes(hhds::Node_order::forward)) {
-          if (gu::type_op_of(node) != Ntype_op::Sub) {
-            continue;
+          // SEED: the top's own clock input ports.
+          //
+          // "The top" here is the DEF BEING PROVEN, not the design's top — the
+          // leaves-first driver proves each def as its own top, where its ports are
+          // unbound. So before calling them roots, union the ports that EVERY
+          // instantiation site of this def, ANYWHERE in the loaded library (not just
+          // inside `order`), drives from one net. minion's `intpipe_csr_file` declares
+          // both `clk_i` and `clock` and its sites tie them together; without this it
+          // is two roots and the schedule refuses a single-clock module. Same
+          // mechanism that pairs the prim_rf_*_preview family's `preview_clk_i` +
+          // `rf_clk_i`.
+          absl::flat_hash_map<std::string, std::string> port_uf;  // port -> representative
+          // Whether the selected top is instantiated anywhere in the loaded library,
+          // and whether any such site drives its `clock` port (THE IMPLICIT-CLOCK
+          // PORT rule below needs both answers).
+          bool top_has_site = false;
+          bool top_clock_driven = false;
+          {
+            std::function<std::string(const std::string&)> find = [&](const std::string& x) -> std::string {
+              auto it = port_uf.find(x);
+              if (it == port_uf.end() || it->second == x) {
+                port_uf[x] = x;
+                return x;
+              }
+              std::string r = find(it->second);
+              port_uf[x] = r;
+              return r;
+            };
+            bool seen_site = false;
+            for (const auto& [pname, pg] : by_name) {
+              (void)pname;
+              for (auto node : pg->body().nodes(hhds::Node_order::forward)) {
+                if (gu::type_op_of(node) != Ntype_op::Sub) {
+                  continue;
+                }
+                auto sio = node.get_subnode_io();
+                if (sio == nullptr || canon(sio->get_name()) != canonical_top_name) {
+                  continue;
+                }
+                absl::flat_hash_map<std::string, std::vector<std::string>> by_net;
+                top_has_site = true;
+                for (auto sink : node.inp_sorted_pins()) {
+                  std::string port;
+                  for (const auto& d : sio->get_input_pin_decls()) {
+                    if (sio->get_input_port_id(d.name) == sink.get_port_id()) {
+                      port = d.name;
+                      break;
+                    }
+                  }
+                  // PLURAL: a compact loop's carry-in sink holds two drivers
+                  // (pass/legalize/legalize.cpp:301).
+                  for (const auto& drv : sink.get_driver_pins()) {
+                    const auto cr = livehd::latch_contract::control_root(drv);
+                    if (port.empty() || cr.net.is_invalid()) {
+                      continue;
+                    }
+                    if (port == "clock") {
+                      top_clock_driven = true;
+                    }
+                    // Keyed by (net, BIT): control_root follows a bit select to the
+                    // whole net, so `.a(clks[0]), .b(clks[1])` would union two
+                    // distinct clocks into one root. A bus bit the walk cannot name
+                    // keys on its own driver, so it unions only with itself.
+                    std::string key = std::to_string(static_cast<uint64_t>(cr.net.get_class_index().value));
+                    if (gu::bits_of(cr.net) > 1) {
+                      const auto cb = gu::is_graph_input_pin(cr.net) ? livehd::lec::clock_input_bit(drv) : std::nullopt;
+                      if (cb && cb->first == gu::pin_name_of(cr.net)) {
+                        key += (gu::bits_of(drv) > 1 ? "[*" : "[") + std::to_string(cb->second) + "]";
+                      } else {
+                        key = "\x02" + std::to_string(static_cast<uint64_t>(drv.get_class_index().value));
+                      }
+                    }
+                    by_net[key].push_back(port);
+                  }
+                }
+                if (!seen_site) {
+                  for (auto& [net, ports] : by_net) {
+                    (void)net;
+                    for (size_t i = 1; i < ports.size(); ++i) {
+                      port_uf[find(ports[i])] = find(ports[0]);
+                    }
+                  }
+                  seen_site = true;
+                  continue;
+                }
+                // A later site may only NARROW: keep a merge only if this site agrees.
+                absl::flat_hash_map<std::string, std::string> here;
+                std::function<std::string(const std::string&)> hfind = [&](const std::string& x) -> std::string {
+                  auto it = here.find(x);
+                  if (it == here.end() || it->second == x) {
+                    here[x] = x;
+                    return x;
+                  }
+                  std::string r = hfind(it->second);
+                  here[x] = r;
+                  return r;
+                };
+                for (auto& [net, ports] : by_net) {
+                  (void)net;
+                  for (size_t i = 1; i < ports.size(); ++i) {
+                    here[hfind(ports[i])] = hfind(ports[0]);
+                  }
+                }
+                absl::flat_hash_map<std::string, std::string> merged;
+                std::function<std::string(const std::string&)> mfind = [&](const std::string& x) -> std::string {
+                  auto it = merged.find(x);
+                  if (it == merged.end() || it->second == x) {
+                    merged[x] = x;
+                    return x;
+                  }
+                  std::string r = mfind(it->second);
+                  merged[x] = r;
+                  return r;
+                };
+                for (auto& [a, _] : port_uf) {
+                  (void)_;
+                  for (auto& [b, __] : port_uf) {
+                    (void)__;
+                    if (a < b && find(a) == find(b) && hfind(a) == hfind(b)) {
+                      merged[mfind(b)] = mfind(a);
+                    }
+                  }
+                }
+                port_uf = std::move(merged);
+              }
+            }
           }
-          auto sio = node.get_subnode_io();
-          if (sio == nullptr || canon(sio->get_name()) != canonical_top_name) {
-            continue;
-          }
-          absl::flat_hash_map<std::string, std::vector<std::string>> by_net;
-          top_has_site = true;
-          for (auto sink : node.inp_sorted_pins()) {
-            std::string port;
-            for (const auto& d : sio->get_input_pin_decls()) {
-              if (sio->get_input_port_id(d.name) == sink.get_port_id()) {
-                port = d.name;
+          auto rep = [&](const std::string& p) -> std::string {
+            auto it = port_uf.find(p);
+            if (it == port_uf.end()) {
+              return p;
+            }
+            std::string x = p;
+            for (int i = 0; i < 8; ++i) {
+              auto j = port_uf.find(x);
+              if (j == port_uf.end() || j->second == x) {
+                break;
+              }
+              x = j->second;
+            }
+            return x;
+          };
+          // Top clock roots that are multi-bit inputs: each BIT is its own clock (see
+          // root_of), so such a root is never "the one top clock" the single-root
+          // closure below may hand to every unbound clock port.
+          absl::flat_hash_set<std::string> bus_roots;
+          {
+            auto& row = forest.port_root[canonical_top_name];
+            for (auto node : top_g->grouped_hierarchy().nodes()) {
+              const auto op = gu::type_op_of(node);
+              if (op != Ntype_op::Flop && op != Ntype_op::Fflop && op != Ntype_op::Memory && op != Ntype_op::Latch) {
+                continue;
+              }
+              auto seed = [&](const auto& ctrl) {
+                const auto cr = livehd::latch_contract::control_root(ctrl);
+                if (cr.net.is_invalid() || !gu::is_graph_input_pin(cr.net) || cr.net.get_graph() != top_g) {
+                  return;
+                }
+                const std::string port{gu::pin_name_of(cr.net)};
+                row[port] = rep(port);
+                if (gu::bits_of(cr.net) > 1) {
+                  bus_roots.insert(row[port]);
+                }
+              };
+              seed(livehd::latch_contract::sink_driver_hier(node, op == Ntype_op::Latch ? "enable" : "clock_pin"));
+              // A Memory's PER-PORT clock lanes (`p*Memory_port_stride + clock_pin`,
+              // the rule encode.cpp's memory_clocks applies) are roots too. Seeding
+              // only sink 0 left a top whose second clock reaches nothing but a memory
+              // port with ONE seeded root, and the single-root closure below then
+              // mapped that independent clock input onto it (`clk_b -> clk_a`), so the
+              // phase plan scheduled the clk_b port on clk_a (false PROVEN,
+              // equiv/lec/mem_clock_cell_planroot*).
+              if (op == Ntype_op::Memory) {
+                constexpr auto stride = static_cast<int>(Ntype::Memory_port_stride);
+                const auto ck_pid = static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
+                for (const auto& sink : node.inp_sorted_pins()) {
+                  const auto raw = static_cast<int>(sink.get_port_id());
+                  if (raw == ck_pid || raw % stride != ck_pid) {
+                    continue;
+                  }
+                  for (const auto& drv : sink.get_driver_pins()) {
+                    if (!drv.is_invalid() && !drv.is_const()) {
+                      seed(drv);
+                    }
+                  }
+                }
+              }
+            }
+            // THE IMPLICIT-CLOCK PORT. tolg gives a module whose body holds a
+            // `reg x = 0` an input port named `clock` — the module's own clock — and
+            // NO instantiation site drives it explicitly, so no site union can ever
+            // tie it to the module's named clock port. Left alone it is a second
+            // "root" on a single-clock module, which is what refused minion's
+            // `intpipe_csr_file` (declares `clk_i`; its parent wires `clk_i = clock`)
+            // and, through it, `intpipe_top` and `core_top`.
+            //
+            // A module's own clock IS its clock: when exactly one OTHER clock root is
+            // present, `clock` is that root. Deliberately narrow — with two other
+            // roots there is nothing unique to attach it to and it stays its own,
+            // which keeps a genuinely multi-clock module an honest refusal.
+            //
+            // ONLY for a top the library instantiates without ever driving its
+            // `clock`: that port is then the auto-wired implicit clock no site
+            // spells. On the DESIGN top (no site at all) `clock` is a primary input
+            // like any other, and two top clock inputs are two independent clocks of
+            // the miter's environment. Merging them there scheduled both on one
+            // microstep sequence -- an undisclosed "the clocks are tied" assumption:
+            // `mod derived(clock:Clock, clk_b:Clock)` with a register moved from
+            // `clock` to `clk_b` came back PROVEN-full (the sampled run refutes it).
+            if (top_has_site && !top_clock_driven) {
+              std::string other;
+              bool unique = true;
+              for (const auto& [pn, r] : row) {
+                if (pn.empty() || pn == "clock") {
+                  continue;
+                }
+                if (other.empty()) {
+                  other = r;
+                } else if (other != r) {
+                  unique = false;
+                  break;
+                }
+              }
+              if (unique && !other.empty() && row.count("clock") != 0) {
+                row["clock"] = other;
+              }
+            }
+            // The top's implicit clock is its single clock ROOT when it has exactly one.
+            std::string only;
+            bool one = true;
+            for (const auto& [pn, r] : row) {
+              if (only.empty()) {
+                only = r;
+              } else if (only != r) {
+                one = false;
                 break;
               }
             }
-            // PLURAL: a compact loop's carry-in sink holds two drivers
-            // (pass/legalize/legalize.cpp:301).
-            for (const auto& drv : sink.get_driver_pins()) {
-              const auto cr = livehd::latch_contract::control_root(drv);
-              if (port.empty() || cr.net.is_invalid()) {
-                continue;
-              }
-              if (port == "clock") {
-                top_clock_driven = true;
-              }
-              // Keyed by (net, BIT): control_root follows a bit select to the
-              // whole net, so `.a(clks[0]), .b(clks[1])` would union two
-              // distinct clocks into one root. A bus bit the walk cannot name
-              // keys on its own driver, so it unions only with itself.
-              std::string key = std::to_string(static_cast<uint64_t>(cr.net.get_class_index().value));
-              if (gu::bits_of(cr.net) > 1) {
-                const auto cb = gu::is_graph_input_pin(cr.net) ? livehd::lec::clock_input_bit(drv) : std::nullopt;
-                if (cb && cb->first == gu::pin_name_of(cr.net)) {
-                  key += (gu::bits_of(drv) > 1 ? "[*" : "[") + std::to_string(cb->second) + "]";
-                } else {
-                  key = "\x02" + std::to_string(static_cast<uint64_t>(drv.get_class_index().value));
-                }
-              }
-              by_net[key].push_back(port);
+            if (one && !only.empty()) {
+              row[""] = only;
             }
           }
-          if (!seen_site) {
-            for (auto& [net, ports] : by_net) {
-              (void)net;
-              for (size_t i = 1; i < ports.size(); ++i) {
-                port_uf[find(ports[i])] = find(ports[0]);
-              }
-            }
-            seen_site = true;
-            continue;
-          }
-          // A later site may only NARROW: keep a merge only if this site agrees.
-          absl::flat_hash_map<std::string, std::string>  here;
-          std::function<std::string(const std::string&)> hfind = [&](const std::string& x) -> std::string {
-            auto it = here.find(x);
-            if (it == here.end() || it->second == x) {
-              here[x] = x;
-              return x;
-            }
-            std::string r = hfind(it->second);
-            here[x]       = r;
-            return r;
-          };
-          for (auto& [net, ports] : by_net) {
-            (void)net;
-            for (size_t i = 1; i < ports.size(); ++i) {
-              here[hfind(ports[i])] = hfind(ports[0]);
-            }
-          }
-          absl::flat_hash_map<std::string, std::string>  merged;
-          std::function<std::string(const std::string&)> mfind = [&](const std::string& x) -> std::string {
-            auto it = merged.find(x);
-            if (it == merged.end() || it->second == x) {
-              merged[x] = x;
-              return x;
-            }
-            std::string r = mfind(it->second);
-            merged[x]     = r;
-            return r;
-          };
-          for (auto& [a, _] : port_uf) {
-            (void)_;
-            for (auto& [b, __] : port_uf) {
-              (void)__;
-              if (a < b && find(a) == find(b) && hfind(a) == hfind(b)) {
-                merged[mfind(b)] = mfind(a);
-              }
-            }
-          }
-          port_uf = std::move(merged);
-        }
-      }
-    }
-    auto rep = [&](const std::string& p) -> std::string {
-      auto it = port_uf.find(p);
-      if (it == port_uf.end()) {
-        return p;
-      }
-      std::string x = p;
-      for (int i = 0; i < 8; ++i) {
-        auto j = port_uf.find(x);
-        if (j == port_uf.end() || j->second == x) {
-          break;
-        }
-        x = j->second;
-      }
-      return x;
-    };
-    // Top clock roots that are multi-bit inputs: each BIT is its own clock (see
-    // root_of), so such a root is never "the one top clock" the single-root
-    // closure below may hand to every unbound clock port.
-    absl::flat_hash_set<std::string> bus_roots;
-    {
-      auto& row = forest.port_root[canonical_top_name];
-      for (auto node : top_g->grouped_hierarchy().nodes()) {
-        const auto op = gu::type_op_of(node);
-        if (op != Ntype_op::Flop && op != Ntype_op::Fflop && op != Ntype_op::Memory && op != Ntype_op::Latch) {
-          continue;
-        }
-        auto seed = [&](const auto& ctrl) {
-          const auto cr = livehd::latch_contract::control_root(ctrl);
-          if (cr.net.is_invalid() || !gu::is_graph_input_pin(cr.net) || cr.net.get_graph() != top_g) {
-            return;
-          }
-          const std::string port{gu::pin_name_of(cr.net)};
-          row[port] = rep(port);
-          if (gu::bits_of(cr.net) > 1) {
-            bus_roots.insert(row[port]);
-          }
-        };
-        seed(livehd::latch_contract::sink_driver_hier(node, op == Ntype_op::Latch ? "enable" : "clock_pin"));
-        // A Memory's PER-PORT clock lanes (`p*Memory_port_stride + clock_pin`,
-        // the rule encode.cpp's memory_clocks applies) are roots too. Seeding
-        // only sink 0 left a top whose second clock reaches nothing but a memory
-        // port with ONE seeded root, and the single-root closure below then
-        // mapped that independent clock input onto it (`clk_b -> clk_a`), so the
-        // phase plan scheduled the clk_b port on clk_a (false PROVEN,
-        // equiv/lec/mem_clock_cell_planroot*).
-        if (op == Ntype_op::Memory) {
-          constexpr auto stride = static_cast<int>(Ntype::Memory_port_stride);
-          const auto     ck_pid = static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
-          for (const auto& sink : node.inp_sorted_pins()) {
-            const auto raw = static_cast<int>(sink.get_port_id());
-            if (raw == ck_pid || raw % stride != ck_pid) {
+
+          // PROPAGATE downward. `order` is leaves-first, so its reverse visits every
+          // parent before its children -- exactly what a top-down binding walk needs.
+          for (auto it = order.rbegin(); it != order.rend(); ++it) {
+            const std::string& pname = *it;
+            auto pit = by_name.find(pname);
+            if (pit == by_name.end()) {
               continue;
             }
-            for (const auto& drv : sink.get_driver_pins()) {
-              if (!drv.is_invalid() && !drv.is_const()) {
-                seed(drv);
+            for (auto node : pit->second->body().nodes(hhds::Node_order::forward)) {
+              if (gu::type_op_of(node) != Ntype_op::Sub) {
+                continue;
+              }
+              auto sio = node.get_subnode_io();
+              if (sio == nullptr) {
+                continue;
+              }
+              const std::string cn = canon(sio->get_name());
+              if (by_name.find(cn) == by_name.end()) {
+                continue;
+              }
+              for (auto sink : node.inp_sorted_pins()) {
+                std::string port;
+                for (const auto& d : sio->get_input_pin_decls()) {
+                  if (sio->get_input_port_id(d.name) == sink.get_port_id()) {
+                    port = d.name;
+                    break;
+                  }
+                }
+                if (port.empty()) {
+                  continue;
+                }
+                const std::string r = root_of(sink.get_driver_pins().front(), pname, 0);
+                if (r.empty()) {
+                  continue;  // not a clock (or not resolvable): leave it unmapped
+                }
+                auto& row = forest.port_root[cn];
+                if (auto ex = row.find(port); ex != row.end() && ex->second != r) {
+                  ex->second = "\x03ambiguous";  // sites disagree: assert nothing
+                } else {
+                  row[port] = r;
+                }
+              }
+            }
+            // (No implicit-clock rewrite here. A child's `clock` row entry exists only
+            // when a site DRIVES that port, and then the site's root is the fact:
+            // overriding it with the def's other clock root merged two independently
+            // driven clocks -- and re-merged the design top's own two clock inputs,
+            // whose row this loop also visits.)
+            // A def's IMPLICIT clock is the root reaching it -- well defined when its
+            // clock ports all carry ONE root.
+            for (auto& [dname, row] : forest.port_root) {
+              if (row.count("") != 0) {
+                continue;
+              }
+              std::string one;
+              bool uniq = true;
+              for (const auto& [pn, r] : row) {
+                if (pn.empty() || r == "\x03ambiguous") {
+                  continue;
+                }
+                if (one.empty()) {
+                  one = r;
+                } else if (one != r) {
+                  uniq = false;
+                  break;
+                }
+              }
+              if (uniq && !one.empty()) {
+                row[""] = one;
               }
             }
           }
-        }
-      }
-      // THE IMPLICIT-CLOCK PORT. tolg gives a module whose body holds a
-      // `reg x = 0` an input port named `clock` — the module's own clock — and
-      // NO instantiation site drives it explicitly, so no site union can ever
-      // tie it to the module's named clock port. Left alone it is a second
-      // "root" on a single-clock module, which is what refused minion's
-      // `intpipe_csr_file` (declares `clk_i`; its parent wires `clk_i = clock`)
-      // and, through it, `intpipe_top` and `core_top`.
-      //
-      // A module's own clock IS its clock: when exactly one OTHER clock root is
-      // present, `clock` is that root. Deliberately narrow — with two other
-      // roots there is nothing unique to attach it to and it stays its own,
-      // which keeps a genuinely multi-clock module an honest refusal.
-      //
-      // ONLY for a top the library instantiates without ever driving its
-      // `clock`: that port is then the auto-wired implicit clock no site
-      // spells. On the DESIGN top (no site at all) `clock` is a primary input
-      // like any other, and two top clock inputs are two independent clocks of
-      // the miter's environment. Merging them there scheduled both on one
-      // microstep sequence -- an undisclosed "the clocks are tied" assumption:
-      // `mod derived(clock:Clock, clk_b:Clock)` with a register moved from
-      // `clock` to `clk_b` came back PROVEN-full (the sampled run refutes it).
-      if (top_has_site && !top_clock_driven) {
-        std::string other;
-        bool        unique = true;
-        for (const auto& [pn, r] : row) {
-          if (pn.empty() || pn == "clock") {
-            continue;
-          }
-          if (other.empty()) {
-            other = r;
-          } else if (other != r) {
-            unique = false;
-            break;
-          }
-        }
-        if (unique && !other.empty() && row.count("clock") != 0) {
-          row["clock"] = other;
-        }
-      }
-      // The top's implicit clock is its single clock ROOT when it has exactly one.
-      std::string only;
-      bool        one = true;
-      for (const auto& [pn, r] : row) {
-        if (only.empty()) {
-          only = r;
-        } else if (only != r) {
-          one = false;
-          break;
-        }
-      }
-      if (one && !only.empty()) {
-        row[""] = only;
-      }
-    }
-
-    // PROPAGATE downward. `order` is leaves-first, so its reverse visits every
-    // parent before its children -- exactly what a top-down binding walk needs.
-    for (auto it = order.rbegin(); it != order.rend(); ++it) {
-      const std::string& pname = *it;
-      auto               pit   = by_name.find(pname);
-      if (pit == by_name.end()) {
-        continue;
-      }
-      for (auto node : pit->second->body().nodes(hhds::Node_order::forward)) {
-        if (gu::type_op_of(node) != Ntype_op::Sub) {
-          continue;
-        }
-        auto sio = node.get_subnode_io();
-        if (sio == nullptr) {
-          continue;
-        }
-        const std::string cn = canon(sio->get_name());
-        if (by_name.find(cn) == by_name.end()) {
-          continue;
-        }
-        for (auto sink : node.inp_sorted_pins()) {
-          std::string port;
-          for (const auto& d : sio->get_input_pin_decls()) {
-            if (sio->get_input_port_id(d.name) == sink.get_port_id()) {
-              port = d.name;
-              break;
+          // SINGLE-ROOT CLOSURE. "The normal case is a single root that propagates and
+          // splits": when the selected top has exactly ONE clock input, every
+          // clock-spelled port anywhere in its subtree carries that root, including a
+          // port no site drives explicitly. Pyrope's implicit clock becomes exactly
+          // such a port -- `reg x = 0` lowers to a def port named `clock` that the
+          // caller may never wire -- so without this the same net keeps as many roots
+          // as it has spellings (minion: `clk_i` in 85 defs, `clock` in 6).
+          //
+          // Gated on ONE top root: with two independent top clocks there is nothing to
+          // close over and an unbound port stays its own root, which is the honest
+          // refusal.
+          {
+            std::string only_root;
+            bool one = true;
+            if (auto tit = forest.port_root.find(canonical_top_name); tit != forest.port_root.end()) {
+              for (const auto& [pn, r] : tit->second) {
+                if (pn.empty()) {
+                  continue;
+                }
+                if (only_root.empty()) {
+                  only_root = r;
+                } else if (only_root != r) {
+                  one = false;
+                  break;
+                }
+              }
+            }
+            if (one && !only_root.empty() && !bus_roots.contains(only_root)) {
+              for (const auto& dname : order) {
+                auto dit = by_name.find(dname);
+                if (dit == by_name.end() || dit->second == nullptr) {
+                  continue;
+                }
+                auto gio = dit->second->get_io();
+                if (!gio) {
+                  continue;
+                }
+                auto& row = forest.port_root[dname];
+                for (const auto& d : gio->get_input_pin_decls()) {
+                  if (livehd::latch_contract::Design_clocks::name_looks_like_clock(d.name)) {
+                    row.emplace(d.name, only_root);
+                  }
+                }
+                row.emplace("", only_root);  // and its implicit clock
+              }
             }
           }
-          if (port.empty()) {
-            continue;
+
+          // Drop the ambiguous entries: no mapping is better than a wrong one.
+          for (auto& [dname, row] : forest.port_root) {
+            absl::erase_if(row, [](const auto& kv) { return kv.second == "\x03ambiguous"; });
           }
-          const std::string r = root_of(sink.get_driver_pins().front(), pname, 0);
-          if (r.empty()) {
-            continue;  // not a clock (or not resolvable): leave it unmapped
-          }
-          auto& row = forest.port_root[cn];
-          if (auto ex = row.find(port); ex != row.end() && ex->second != r) {
-            ex->second = "\x03ambiguous";  // sites disagree: assert nothing
-          } else {
-            row[port] = r;
-          }
-        }
-      }
-      // (No implicit-clock rewrite here. A child's `clock` row entry exists only
-      // when a site DRIVES that port, and then the site's root is the fact:
-      // overriding it with the def's other clock root merged two independently
-      // driven clocks -- and re-merged the design top's own two clock inputs,
-      // whose row this loop also visits.)
-      // A def's IMPLICIT clock is the root reaching it -- well defined when its
-      // clock ports all carry ONE root.
-      for (auto& [dname, row] : forest.port_root) {
-        if (row.count("") != 0) {
-          continue;
-        }
-        std::string one;
-        bool        uniq = true;
-        for (const auto& [pn, r] : row) {
-          if (pn.empty() || r == "\x03ambiguous") {
-            continue;
-          }
-          if (one.empty()) {
-            one = r;
-          } else if (one != r) {
-            uniq = false;
-            break;
-          }
-        }
-        if (uniq && !one.empty()) {
-          row[""] = one;
-        }
-      }
-    }
-    // SINGLE-ROOT CLOSURE. "The normal case is a single root that propagates and
-    // splits": when the selected top has exactly ONE clock input, every
-    // clock-spelled port anywhere in its subtree carries that root, including a
-    // port no site drives explicitly. Pyrope's implicit clock becomes exactly
-    // such a port -- `reg x = 0` lowers to a def port named `clock` that the
-    // caller may never wire -- so without this the same net keeps as many roots
-    // as it has spellings (minion: `clk_i` in 85 defs, `clock` in 6).
-    //
-    // Gated on ONE top root: with two independent top clocks there is nothing to
-    // close over and an unbound port stays its own root, which is the honest
-    // refusal.
-    {
-      std::string only_root;
-      bool        one = true;
-      if (auto tit = forest.port_root.find(canonical_top_name); tit != forest.port_root.end()) {
-        for (const auto& [pn, r] : tit->second) {
-          if (pn.empty()) {
-            continue;
-          }
-          if (only_root.empty()) {
-            only_root = r;
-          } else if (only_root != r) {
-            one = false;
-            break;
-          }
-        }
-      }
-      if (one && !only_root.empty() && !bus_roots.contains(only_root)) {
-        for (const auto& dname : order) {
-          auto dit = by_name.find(dname);
-          if (dit == by_name.end() || dit->second == nullptr) {
-            continue;
-          }
-          auto gio = dit->second->get_io();
-          if (!gio) {
-            continue;
-          }
-          auto& row = forest.port_root[dname];
-          for (const auto& d : gio->get_input_pin_decls()) {
-            if (livehd::latch_contract::Design_clocks::name_looks_like_clock(d.name)) {
-              row.emplace(d.name, only_root);
+          absl::erase_if(forest.port_root, [](const auto& kv) { return kv.second.empty(); });
+          // The forest is built under CANONICAL def keys (the post-'.' entity tail, so
+          // the two front-ends' spellings pair), but plan_phases looks a row up by the
+          // graph's FULL name -- it only has the graph in hand. Publish both, or every
+          // lookup misses and the propagation is silently inert.
+          std::vector<std::pair<std::string, absl::flat_hash_map<std::string, std::string>>> full_rows;
+          for (const auto& [cn, g] : by_name) {
+            if (g == nullptr) {
+              continue;
+            }
+            const std::string full{g->get_name()};
+            if (full == cn) {
+              continue;
+            }
+            if (auto it = forest.port_root.find(cn); it != forest.port_root.end()) {
+              full_rows.emplace_back(full, it->second);
             }
           }
-          row.emplace("", only_root);  // and its implicit clock
-        }
-      }
-    }
-
-    // Drop the ambiguous entries: no mapping is better than a wrong one.
-    for (auto& [dname, row] : forest.port_root) {
-      absl::erase_if(row, [](const auto& kv) { return kv.second == "\x03ambiguous"; });
-    }
-    absl::erase_if(forest.port_root, [](const auto& kv) { return kv.second.empty(); });
-    // The forest is built under CANONICAL def keys (the post-'.' entity tail, so
-    // the two front-ends' spellings pair), but plan_phases looks a row up by the
-    // graph's FULL name -- it only has the graph in hand. Publish both, or every
-    // lookup misses and the propagation is silently inert.
-    std::vector<std::pair<std::string, absl::flat_hash_map<std::string, std::string>>> full_rows;
-    for (const auto& [cn, g] : by_name) {
-      if (g == nullptr) {
-        continue;
-      }
-      const std::string full{g->get_name()};
-      if (full == cn) {
-        continue;
-      }
-      if (auto it = forest.port_root.find(cn); it != forest.port_root.end()) {
-        full_rows.emplace_back(full, it->second);
-      }
-    }
-    for (auto& [full, row] : full_rows) {
-      forest.port_root[full] = std::move(row);
-    }
-    return forest;
-  };
+          for (auto& [full, row] : full_rows) {
+            forest.port_root[full] = std::move(row);
+          }
+          return forest;
+        };
   auto dump_forest = [](const char* tag, const livehd::lec::Clock_forest& f) {
     if (livehd::debug::env<"LHD_LEC_PHASE_PLAN">() == nullptr) {
       return;
@@ -2583,10 +2520,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // shared build while every later miss reads the completed immutable maps.
   livehd::lec::Clock_forest ref_forest;
   livehd::lec::Clock_forest impl_forest;
-  std::once_flag            forest_once;
-  auto                      ensure_forests = [&]() {
+  std::once_flag forest_once;
+  auto ensure_forests = [&]() {
     std::call_once(forest_once, [&]() {
-      ref_forest  = build_forest(ref_by_name, canon_ref, ref_top_g);
+      ref_forest = build_forest(ref_by_name, canon_ref, ref_top_g);
       impl_forest = build_forest(impl_by_name, canon_impl, impl_top_g);
       // Forest roots are TOP input names: record the ones both tops declare so
       // the per-def root-agreement check can tell two top clocks apart
@@ -2642,10 +2579,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // Precompute digests before the parallel proof DAG. The memoized walk is fast,
   // and keeping it single-threaded avoids racing its shared Merkle memo maps.
   absl::flat_hash_map<hhds::Gid, livehd::semdiff::Canonical_digest> ref_dmemo, impl_dmemo;
-  std::vector<livehd::semdiff::Canonical_digest>                    ref_digest(order.size()), impl_digest(order.size());
+  std::vector<livehd::semdiff::Canonical_digest> ref_digest(order.size()), impl_digest(order.size());
   if (vcache != nullptr) {
     for (size_t i = 0; i < order.size(); ++i) {
-      ref_digest[i]  = livehd::semdiff::canonical_digest(ref_by_name[order[i]], ref_dres, ref_dmemo);
+      ref_digest[i] = livehd::semdiff::canonical_digest(ref_by_name[order[i]], ref_dres, ref_dmemo);
       impl_digest[i] = livehd::semdiff::canonical_digest(impl_by_name[order[i]], impl_dres, impl_dmemo);
     }
   }
@@ -2656,7 +2593,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   for (size_t i = 0; i < order.size(); ++i) {
     order_ix.emplace(order[i], i);
   }
-  std::vector<uint8_t>                         proven(order.size(), 0);  // each slot written by its owning task
+  std::vector<uint8_t> proven(order.size(), 0);  // each slot written by its owning task
   // Budget scheduler: `settled` marks a def whose verdict is DEFINITIVE (Proven or
   // Refuted), for the straggler diagnosis. When `budget_on` (timeout>0,
   // no compiler resource cap, >1 def), `base.work_budget` is a soft TOTAL wall-clock budget for
@@ -2665,34 +2602,34 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // spent gives a straggler a quick attempt. It is a HINT/target — a bit over
   // or under is fine. Off ⇒ each def
   // keeps the full base.work_budget per-query cap (pre-scheduler behavior).
-  std::vector<uint8_t>                         settled(order.size(), 0);
-  bool                                         budget_on = false;
-  const auto                                   budget_start = livehd::work_clock::now();
-  std::atomic<int>                             defs_floored{0};  // defs dispatched past the soft total, on the min_work floor
-  std::atomic<int>                             defs_solved{0};   // defs actually handed to the solver (the "units" of the report)
-  livehd::lec::Query_result                    top_result;
+  std::vector<uint8_t> settled(order.size(), 0);
+  bool budget_on = false;
+  const auto budget_start = livehd::work_clock::now();
+  std::atomic<int> defs_floored{0};  // defs dispatched past the soft total, on the min_work floor
+  std::atomic<int> defs_solved{0};   // defs actually handed to the solver (the "units" of the report)
+  livehd::lec::Query_result top_result;
   // lhd.stats: the RUN total. Every def gets its own cvc5::Solver (several,
   // under the portfolio), so no single Query_result holds the run's effort —
   // fold each def's accounting in as it resolves, under report_mutex.
-  livehd::lec::Cvc5_stats                      run_cvc5;
+  livehd::lec::Cvc5_stats run_cvc5;
   std::vector<std::pair<std::string, int64_t>> cvc5_by_def;  // (def, conflicts), for the `hot` ranking
-  bool                                         have_top = false;
-  std::atomic<int>          semdiff_count{0};                        // defs dropped structurally (no solver)
-  std::atomic<int>          cache_count{0};                          // defs settled by the verdict cache (no analysis at all)
-  std::vector<uint8_t>      by_cache(order.size(), 0);               // which def, for the closure-intersected summary
-  std::vector<uint8_t>      by_semdiff(order.size(), 0);
-  std::atomic<int>          trusted_count{0};  // defs ASSUMED equal (formal.lec.trust; never solved)
-  std::mutex                report_mutex;
+  bool have_top = false;
+  std::atomic<int> semdiff_count{0};               // defs dropped structurally (no solver)
+  std::atomic<int> cache_count{0};                 // defs settled by the verdict cache (no analysis at all)
+  std::vector<uint8_t> by_cache(order.size(), 0);  // which def, for the closure-intersected summary
+  std::vector<uint8_t> by_semdiff(order.size(), 0);
+  std::atomic<int> trusted_count{0};  // defs ASSUMED equal (formal.lec.trust; never solved)
+  std::mutex report_mutex;
   // Refuted-descendant bookkeeping (fail-fast). `refuted` marks a def the solver
   // itself refuted; `tainted` marks one skipped because a child (transitively) was
   // — kept apart so a skip is never mistaken for a verdict this def earned.
   // first_refuted is the run's headline: the DAG is leaves-first, so the earliest
   // refute is the deepest, and its counterexample is the most actionable one.
-  std::vector<uint8_t>      refuted(order.size(), 0);
-  std::vector<uint8_t>      tainted(order.size(), 0);
+  std::vector<uint8_t> refuted(order.size(), 0);
+  std::vector<uint8_t> tainted(order.size(), 0);
   livehd::lec::Query_result refuted_result;
-  std::string               refuted_def;
-  bool                      have_refuted = false;
+  std::string refuted_def;
+  bool have_refuted = false;
   // Per-def refutations, so the escalation rounds can RE-PICK the run verdict:
   // a block CEX that its parent absorbed (the parent re-proved with the block
   // INLINED) must never surface as the design's answer.
@@ -2724,14 +2661,14 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // identical output sequences"), and a k-cycle claim does not establish it. A
   // child that diverges at cycle bound+1 would otherwise compose into an
   // unbounded top proof with no caveat on the run's verdict line.
-  std::vector<uint8_t>                                       bounded_proof(order.size(), 0);
+  std::vector<uint8_t> bounded_proof(order.size(), 0);
   // The checked depth (BMC steps) of a def's OWN bounded proof, and the depth
   // its composition reaches (the minimum over itself and every bounded premise
   // below it): a composed bounded proof is only as deep as its shallowest leg,
   // and that is the n of the top's PROVEN-bounded(n). 0 = not bounded.
-  std::vector<int>                                           own_bounded_steps(order.size(), 0);
-  std::vector<int>                                           composed_bounded_steps(order.size(), 0);
-  std::vector<std::vector<std::string>>                      assumed(order.size());
+  std::vector<int> own_bounded_steps(order.size(), 0);
+  std::vector<int> composed_bounded_steps(order.size(), 0);
+  std::vector<std::vector<std::string>> assumed(order.size());
   //   descended[i] children def i DESCENDED because the implementation parent has
   //                no occurrence of them (asymmetric inlining), or because a
   //                successful flat confirmation expanded every child. Such a child was
@@ -2742,23 +2679,23 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   //                confirmation (a second, fully flat solve of the whole subtree
   //                whose Unknown DEMOTES a settled PROVEN). Written in-task and
   //                read only with no task in flight, like `assumed`.
-  std::vector<absl::flat_hash_set<std::string>>              descended(order.size());
-  std::vector<absl::flat_hash_set<std::string>>              force_flat(order.size());
-  std::vector<absl::flat_hash_set<std::string>>              force_flat_refuted(order.size());
+  std::vector<absl::flat_hash_set<std::string>> descended(order.size());
+  std::vector<absl::flat_hash_set<std::string>> force_flat(order.size());
+  std::vector<absl::flat_hash_set<std::string>> force_flat_refuted(order.size());
   // `refuted` for OTHER defs, snapshotted between rounds. run_def reads a
   // grandchild's status when deciding what to keep boxed during an escalation,
   // and two parents in the same retry round can run concurrently — reading the
   // live array would be a race on another task's slot (and would make the round
   // depend on scheduling). Written only while no task is in flight.
-  std::vector<uint8_t>                                       refuted_snapshot(order.size(), 0);
+  std::vector<uint8_t> refuted_snapshot(order.size(), 0);
   // The in-context confirmation of a refuted child came back UNDECIDED for this def (its re-proof with
   // the child inlined neither proved nor refuted within the confirm cap). The def's pass-A proof (every
   // child boxed) still stands, so its ancestors need nothing more: climbing would only re-solve a
   // strictly larger miter around the same open question.
-  std::vector<uint8_t>                                       confirm_failed(order.size(), 0);
+  std::vector<uint8_t> confirm_failed(order.size(), 0);
   // Wall ms of each def's FIRST solve (pass A, every child boxed): the yardstick for how long its
   // in-context confirmation may reasonably take. Written in-task, read in later rounds.
-  std::vector<long long>                                     pass_a_work(order.size(), 0);
+  std::vector<long long> pass_a_work(order.size(), 0);
   // Parents of a def key (reverse of `children`), for the escalation rounds.
   absl::flat_hash_map<std::string, std::vector<std::string>> parents;
   for (const auto& [p, kids] : children) {
@@ -2771,15 +2708,15 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // The def's output ports (either side) that no instance reads anywhere (see
   // observed_outputs). Empty for the top, for a def never seen instantiated, and
   // for one with a loop-subnode instance.
-  auto                                    unobserved_of = [&](const std::string& name) {
+  auto unobserved_of = [&](const std::string& name) {
     std::vector<std::string> out;
     if (name == top_key || all_outputs_observed.contains(name)) {
       return out;
     }
     static const absl::flat_hash_set<std::string> none;
-    const auto                                    ob = observed_outputs.find(name);
-    const auto&                                   obs = ob == observed_outputs.end() ? none : ob->second;
-    absl::flat_hash_set<std::string>              ports;
+    const auto ob = observed_outputs.find(name);
+    const auto& obs = ob == observed_outputs.end() ? none : ob->second;
+    absl::flat_hash_set<std::string> ports;
     for (auto* g : {ref_by_name[name], impl_by_name[name]}) {
       if (g != nullptr && g->get_io() != nullptr) {
         for (const auto& d : g->get_io()->get_output_pin_decls()) {
@@ -2795,17 +2732,17 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     std::sort(out.begin(), out.end());
     return out;
   };
-  auto                                    run_def = [&](size_t def_ix) {
+  auto run_def = [&](size_t def_ix) {
     if (settled[def_ix]) {
       return;  // definitively decided in an earlier round — do not re-solve
     }
     const auto& name = order[def_ix];
-    const auto  unobserved = unobserved_of(name);
+    const auto unobserved = unobserved_of(name);
     // When this def was dispatched: the known-timeout ledger measures an
     // attempt from here, the same point its skip check reads the clock, so the
     // seconds recorded and the seconds a later run asks with are comparable
     // (preparation/encoding before the solver's own t0 counts on both sides).
-    const auto  def_dispatch = livehd::work_clock::now();
+    const auto def_dispatch = livehd::work_clock::now();
 
     // A non-top definition with no output ports has no hardware observation at
     // its instance boundary. Its inputs may feed simulation-only DPI calls or
@@ -2815,32 +2752,30 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // Keep the selected top excluded: `lhd lec --top empty` has no observable
     // contract and must retain the normal "nothing compared" refusal instead
     // of becoming a vacuous whole-design PASS.
-    const auto ref_io  = ref_by_name[name]->get_io();
+    const auto ref_io = ref_by_name[name]->get_io();
     const auto impl_io = impl_by_name[name]->get_io();
     // Every output port unread by every instance is the same case: nothing flows back.
-    const bool all_unread
-        = name != top_key && ref_io != nullptr && impl_io != nullptr && !unobserved.empty()
-          && unobserved.size() >= std::max(ref_io->get_output_pin_decls().size(), impl_io->get_output_pin_decls().size()) && [&]() {
-               for (auto* io : {ref_io.get(), impl_io.get()}) {
-                 for (const auto& d : io->get_output_pin_decls()) {
-                   if (!std::binary_search(unobserved.begin(), unobserved.end(), d.name)) {
-                     return false;
-                   }
-                 }
-               }
-               return true;
-             }();
+    const bool all_unread = name != top_key && ref_io != nullptr && impl_io != nullptr && !unobserved.empty()
+                            && unobserved.size() >= std::max(ref_io->get_output_pin_decls().size(), impl_io->get_output_pin_decls().size()) && [&]() {
+                                 for (auto* io : {ref_io.get(), impl_io.get()}) {
+                                   for (const auto& d : io->get_output_pin_decls()) {
+                                     if (!std::binary_search(unobserved.begin(), unobserved.end(), d.name)) {
+                                       return false;
+                                     }
+                                   }
+                                 }
+                                 return true;
+                               }();
     if (all_unread
-        || (name != top_key && ref_io != nullptr && impl_io != nullptr && ref_io->get_output_pin_decls().empty()
-            && impl_io->get_output_pin_decls().empty())) {
+        || (name != top_key && ref_io != nullptr && impl_io != nullptr && ref_io->get_output_pin_decls().empty() && impl_io->get_output_pin_decls().empty())) {
       livehd::lec::Query_result r;
-      r.verdict          = Verdict::Proven;
-      r.engine           = "structural";
-      r.elapsed_work     = 0;
-      r.detail           = all_unread ? "no instance reads any output port; the definition cannot affect its parent"
-                                      : "no observable output ports; the definition cannot affect its parent";
-      proven[def_ix]     = 1;
-      settled[def_ix]    = 1;
+      r.verdict = Verdict::Proven;
+      r.engine = "structural";
+      r.elapsed_work = 0;
+      r.detail = all_unread ? "no instance reads any output port; the definition cannot affect its parent"
+                            : "no observable output ports; the definition cannot affect its parent";
+      proven[def_ix] = 1;
+      settled[def_ix] = 1;
       by_semdiff[def_ix] = 1;
       semdiff_count.fetch_add(1, std::memory_order_relaxed);
       std::lock_guard report_lock(report_mutex);
@@ -2856,7 +2791,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // verdict). The top is never trusted (refused at the CLI). A latch inside an
     // UNtrusted def still refuses — only listed defs are excused.
     if (name != top_key && is_trusted(name)) {
-      proven[def_ix]  = 1;
+      proven[def_ix] = 1;
       settled[def_ix] = 1;
       trusted_count.fetch_add(1, std::memory_order_relaxed);
       std::lock_guard report_lock(report_mutex);
@@ -2893,15 +2828,13 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       if (!bad_kid.empty()) {
         tainted[def_ix] = 1;
         std::lock_guard report_lock(report_mutex);
-        std::print("lec[hier]: '{}' SKIPPED (child '{}' REFUTED; --set formal.lec.hier_refute=escalate proves this level anyway)\n",
-                   name,
-                   bad_kid);
+        std::print("lec[hier]: '{}' SKIPPED (child '{}' REFUTED; --set formal.lec.hier_refute=escalate proves this level anyway)\n", name, bad_kid);
         return;
       }
     }
     livehd::lec::Lec_options o = base;
-    o.design_assumes           = base.design_assumes && assume_cones.contains(name);
-    o.unobserved_outputs       = unobserved;
+    o.design_assumes = base.design_assumes && assume_cones.contains(name);
+    o.unobserved_outputs = unobserved;
     if (name != top_key) {
       o.valid_outputs.clear();  // formal.lec.valid_outputs names the TOP's ports only
     }
@@ -2916,7 +2849,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       // pre-scheduler behavior a standalone --top run gives it.
       const long long spent_s = std::chrono::duration_cast<std::chrono::seconds>(livehd::work_clock::now() - budget_start).count();
       const long long remaining_s = static_cast<long long>(base.work_budget) - spent_s;
-      const long long floor_s     = std::max<long long>(1, base.min_work);
+      const long long floor_s = std::max<long long>(1, base.min_work);
       if (remaining_s < floor_s) {
         defs_floored.fetch_add(1);  // this def is running on the floor, past the soft total
       }
@@ -2942,13 +2875,13 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       // that time), never beyond a third of the run, and let the driver report the block CEX when it
       // does not settle (see `confirm_failed`).
       const long long floor_s = std::max<long long>(1, base.min_work);
-      long long       cap     = std::max<long long>(base.confirm_work, 2 * ((pass_a_work[def_ix] + 999) / 1000));
+      long long cap = std::max<long long>(base.confirm_work, 2 * ((pass_a_work[def_ix] + 999) / 1000));
       if (base.work_budget > 0) {
         cap = std::min<long long>(cap, std::max<long long>(floor_s, base.work_budget / 3));
       }
-      o.work_budget   = static_cast<int>(o.work_budget > 0 ? std::min<long long>(o.work_budget, cap) : cap);
+      o.work_budget = static_cast<int>(o.work_budget > 0 ? std::min<long long>(o.work_budget, cap) : cap);
       ledger_budget_s = o.work_budget;
-      const auto dl   = livehd::work_clock::now() + std::chrono::seconds(cap);
+      const auto dl = livehd::work_clock::now() + std::chrono::seconds(cap);
       if (o._work_end == livehd::work_clock::time_point{} || dl < o._work_end) {
         o._work_end = dl;
       }
@@ -2976,13 +2909,13 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // they cover the cell the encoder cannot model.
     o.collapse.insert(o.collapse.end(), base.trust.begin(), base.trust.end());
     std::vector<std::string> coll;  // SPECULATIVE child boxes (the retry confirms these; trust is excluded)
-    bool                     kids_proven = true;
+    bool kids_proven = true;
     // A def with no input port on either side: a constant generator (see the
     // child loop below), never boxed.
     auto constant_child = [&](const std::string& c) {
       for (const auto* side : {&ref_by_name, &impl_by_name}) {
-        if (auto it = side->find(c); it != side->end() && it->second != nullptr && it->second->get_io() != nullptr
-                                     && it->second->get_io()->get_input_pin_decls().empty()) {
+        if (auto it = side->find(c);
+            it != side->end() && it->second != nullptr && it->second->get_io() != nullptr && it->second->get_io()->get_input_pin_decls().empty()) {
           return true;
         }
       }
@@ -2995,8 +2928,8 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         if (is_trusted(c)) {
           continue;  // already force-boxed via the trust seed above; an assumption, so it never flips kids_proven
         }
-        auto       ci                  = order_ix.find(c);
-        const bool is_proven           = ci != order_ix.end() && proven[ci->second] != 0;
+        auto ci = order_ix.find(c);
+        const bool is_proven = ci != order_ix.end() && proven[ci->second] != 0;
         // A child with NO input port is a constant generator (bedrock
         // br_misc_tieoff_zero). Boxed, its exact constant outputs become free
         // symbols, and a mapped side that folded the constant into its parent
@@ -3066,13 +2999,13 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
           if (top_down && force_flat[def_ix].count(c) > 0) {
             if (auto gk = children.find(c); gk != children.end()) {
               for (const auto& g : gk->second) {
-                auto       gi               = order_ix.find(g);
+                auto gi = order_ix.find(g);
                 const auto grandchild_boxes = box_children.find(c);
                 if (grandchild_boxes == box_children.end() || !grandchild_boxes->second.contains(g)) {
                   continue;  // asymmetric inlining also applies during escalation
                 }
-                if (gi == order_ix.end() || force_flat[def_ix].count(g) > 0 || refuted_snapshot[gi->second] != 0
-                    || assume_cones.contains(g) || constant_child(g)) {
+                if (gi == order_ix.end() || force_flat[def_ix].count(g) > 0 || refuted_snapshot[gi->second] != 0 || assume_cones.contains(g)
+                    || constant_child(g)) {
                   continue;  // itself being absorbed, or known-different: descend it too
                 }
                 auto rg = ref_by_name.find(g);
@@ -3102,7 +3035,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       kids_proven = true;
       if (auto it = children.find(name); it != children.end()) {
         for (const auto& c : it->second) {
-          auto       ci    = order_ix.find(c);
+          auto ci = order_ix.find(c);
           const bool boxed = is_trusted(c) || std::find(coll.begin(), coll.end(), c) != coll.end();
           if (!boxed && !(ci != order_ix.end() && proven[ci->second] != 0)) {
             kids_proven = false;
@@ -3124,7 +3057,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         auto valid = livehd::lec::validate_uncertain_pairs(ref_by_name[name], impl_by_name[name], o, ph->pairs, &dropped);
         if (dropped.empty() && !valid.empty()) {
           o.uncertain_match = std::move(valid);
-          pairs_from_hint   = true;
+          pairs_from_hint = true;
         }
       }
     }
@@ -3143,7 +3076,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // simply skip the cache. Re-checked after fresh tier-2 pairs change the
     // key (the pair set is inside it).
     std::string ckey;
-    auto        cache_settles = [&]() -> bool {
+    auto cache_settles = [&]() -> bool {
       if (vcache == nullptr) {
         return false;
       }
@@ -3157,7 +3090,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       auto flat_options = o;
       flat_options.collapse.assign(base.trust.begin(), base.trust.end());
       const auto flat_key = lec_pair_cache_key(dr, di, flat_options);
-      auto       hit      = vcache->lookup(flat_key);
+      auto hit = vcache->lookup(flat_key);
       if (hit.has_value()) {
         ckey = flat_key;
         record_flat_result();
@@ -3166,27 +3099,25 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
       if (hit.has_value()) {
         livehd::lec::Query_result cr;
-        cr.verdict                = Verdict::Proven;
-        cr.bounded                = hit->bounded;
-        cr.checked_steps          = hit->bounded ? hit->depth : 0;
-        bounded_proof[def_ix]     = hit->bounded ? 1 : 0;
+        cr.verdict = Verdict::Proven;
+        cr.bounded = hit->bounded;
+        cr.checked_steps = hit->bounded ? hit->depth : 0;
+        bounded_proof[def_ix] = hit->bounded ? 1 : 0;
         own_bounded_steps[def_ix] = hit->bounded ? hit->depth : 0;
-        cr.engine                 = "cache";
-        cr.elapsed_work           = 0;
-        cr.detail                 = lec_cache_hit_detail(ckey, *hit);
-        proven[def_ix]            = 1;
-        by_cache[def_ix]          = 1;
+        cr.engine = "cache";
+        cr.elapsed_work = 0;
+        cr.detail = lec_cache_hit_detail(ckey, *hit);
+        proven[def_ix] = 1;
+        by_cache[def_ix] = 1;
         ++cache_count;
         std::lock_guard report_lock(report_mutex);
         emit_lec_block_progress(name, cr, o, 0);
-        std::print("lec[hier]: '{}' {} (cache)\n",
-                   name,
-                   hit->bounded ? livehd::lec::outcome_word(livehd::lec::Outcome::Proven_bounded,
-                                                            design_cycles(hit->depth, edge_slots))
+        std::print("lec[hier]: '{}' {} (cache)\n", name,
+                   hit->bounded ? livehd::lec::outcome_word(livehd::lec::Outcome::Proven_bounded, design_cycles(hit->depth, edge_slots))
                                 : livehd::lec::outcome_word(livehd::lec::Outcome::Proven_full));
         if ((name == top_key)) {
           top_result = cr;
-          have_top   = true;
+          have_top = true;
         }
         return true;  // no analysis at all for this def
       }
@@ -3214,27 +3145,24 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       // slack absorbs dispatch jitter (the 119-vs-120 case above).
       int ask_s = ledger_budget_s;
       if (ask_s > 0 && base._work_end != livehd::work_clock::time_point{}) {
-        const auto left      = base._work_end - livehd::work_clock::now();
+        const auto left = base._work_end - livehd::work_clock::now();
         const auto tolerated = std::chrono::ceil<std::chrono::seconds>((left / 11) * 10).count();
         ask_s = static_cast<int>(std::clamp<long long>(tolerated, 1, ask_s));
       }
       if (!retry_all && vcache->skip_budget_exhausted(ckey, ask_s)) {
         livehd::lec::Query_result ur;
-        ur.verdict    = Verdict::Undecided;
-        ur.engine     = "cache-skip";
+        ur.verdict = Verdict::Undecided;
+        ur.engine = "cache-skip";
         ur.elapsed_work = 0;
-        ur.detail       = std::format(
-            "known timeout at formal.work_budget<={}s with unchanged digest/options; --set formal.retry=all re-attempts",
-            o.work_budget);
+        ur.detail = std::format("known timeout at formal.work_budget<={}s with unchanged digest/options; --set formal.retry=all re-attempts", o.work_budget);
         std::lock_guard report_lock(report_mutex);
         confirm_failed[def_ix] = force_flat_refuted[def_ix].empty() ? 0 : 1;  // same meaning as a fresh undecided confirmation
         emit_lec_block_progress(name, ur, o, 0);
-        std::print("lec[hier]: '{}' {} (skipped: known timeout; formal.retry=all re-attempts)\n",
-                   name,
+        std::print("lec[hier]: '{}' {} (skipped: known timeout; formal.retry=all re-attempts)\n", name,
                    livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
         if ((name == top_key)) {
           top_result = ur;
-          have_top   = true;
+          have_top = true;
         }
         return true;
       }
@@ -3253,18 +3181,16 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     auto preparation_slot = livehd::Job_manager::global().acquire(livehd::Job_class::formal_arm, preparation_units, 0);
     if (!preparation_slot) {
       livehd::lec::Query_result queued;
-      queued.verdict     = Verdict::Undecided;
-      queued.engine      = o.engine;
+      queued.verdict = Verdict::Undecided;
+      queued.engine = o.engine;
       queued.budget_killed = true;
-      queued.detail        = "work_budget exhausted while queued for definition preparation";
+      queued.detail = "work_budget exhausted while queued for definition preparation";
       std::lock_guard report_lock(report_mutex);
       emit_lec_block_progress(name, queued, o, 0);
-      std::print("lec[hier]: '{}' {} (queued past formal.work_budget)\n",
-                 name,
-                 livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
+      std::print("lec[hier]: '{}' {} (queued past formal.work_budget)\n", name, livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
       if (name == top_key) {
         top_result = queued;
-        have_top   = true;
+        have_top = true;
       }
       return;
     }
@@ -3279,10 +3205,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // (state_pairing): its full-match signature pass pairs the state cells
     // tier-1 names left unmatched, and the surviving pairs are injected as
     // UNCERTAIN correspondence (2f-lec discipline enforced inside prove_equal).
-    const bool               want_pairing = o.state_pairing && !pairs_from_hint;
+    const bool want_pairing = o.state_pairing && !pairs_from_hint;
     // semdiff's still-unpaired state, kept past its scope for the result report.
     std::vector<std::string> state_unpaired_ref, state_unpaired_impl;
-    auto                     has_direct_loop = [](hhds::Graph* graph) {
+    auto has_direct_loop = [](hhds::Graph* graph) {
       if (graph == nullptr) {
         return false;
       }
@@ -3293,50 +3219,49 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
       return false;
     };
-    const bool ref_loop        = has_direct_loop(ref_by_name[name]);
-    const bool impl_loop       = has_direct_loop(impl_by_name[name]);
+    const bool ref_loop = has_direct_loop(ref_by_name[name]);
+    const bool impl_loop = has_direct_loop(impl_by_name[name]);
     const bool mixed_loop_repr = ref_loop != impl_loop;
     // The lifted loop body lives on ONE side only, so it never appears in
     // `children` (built from the defs present on BOTH sides) and therefore never
     // forces `kids_proven` false by itself: the normalization below can keep the
     // ordinary hierarchical-child gate.
     if ((o.semdiff != "none" && kids_proven) || want_pairing) {
-      auto                             t0 = livehd::work_clock::now();
+      auto t0 = livehd::work_clock::now();
       livehd::semdiff::Semdiff_options so;
-      so.matching_names             = true;  // anchor flops/mems by hier name (lec's correspondence basis)
-      so.state_pairing              = want_pairing;
-      so.project_state_bits         = want_pairing;
-      so.seed_pairs                 = o.match;  // explicit formal.lec.match pairs are tier-1 anchors for the signatures
+      so.matching_names = true;  // anchor flops/mems by hier name (lec's correspondence basis)
+      so.state_pairing = want_pairing;
+      so.project_state_bits = want_pairing;
+      so.seed_pairs = o.match;  // explicit formal.lec.match pairs are tier-1 anchors for the signatures
       // Defs run CONCURRENTLY (dispatch_dag below: top_down emits no edges at
       // all, and bottom_up still runs siblings in parallel) over graphs they all
       // share, and a parent's mixed-loop normalization deep-copies its children's
       // bodies out of the same library. semdiff must therefore not stamp: a
       // `match` write grows the shared graph's attr_stores_ under another
       // worker's clone_attr_stores_from. Nothing in this driver reads the mark.
-      so.stamp_matches              = false;
+      so.stamp_matches = false;
       // `kids_proven` is as load-bearing here as it is for the plain structural
       // skip below: the normalization inlines ONLY the lifted loop bodies, so
       // every other child Sub stays an opaque node matched by name/def identity
       // alone. Without it a def holding a rolled loop next to an UNKNOWN (or
       // REFUTED) child would be cached Proven on a child proof never made.
-      bool virtual_loop_fold        = false;
+      bool virtual_loop_fold = false;
       bool normalized_loop_identity = false;
       if (o.semdiff != "none" && kids_proven && !o.design_assumes && mixed_loop_repr) {
-        auto* compact            = ref_loop ? ref_by_name[name] : impl_by_name[name];
-        auto* unrolled           = ref_loop ? impl_by_name[name] : ref_by_name[name];
-        virtual_loop_fold        = livehd::semdiff::folded_loop_identical(compact, unrolled, /*stamp_matches=*/false);
+        auto* compact = ref_loop ? ref_by_name[name] : impl_by_name[name];
+        auto* unrolled = ref_loop ? impl_by_name[name] : ref_by_name[name];
+        virtual_loop_fold = livehd::semdiff::folded_loop_identical(compact, unrolled, /*stamp_matches=*/false);
         normalized_loop_identity = virtual_loop_fold || mixed_loop_structural_identity(compact, unrolled, so);
       }
       if (normalized_loop_identity) {
         const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
         livehd::lec::Query_result sr;
-        sr.verdict         = Verdict::Proven;
-        sr.engine          = "semdiff";
-        sr.elapsed_work    = ms;
-        sr.detail          = virtual_loop_fold
-                                 ? "structurally identical by compact-loop virtual-occurrence fold (no solver call)"
-                                 : "structurally identical after compact-loop materialize+inline normalization (no solver call)";
-        proven[def_ix]     = 1;
+        sr.verdict = Verdict::Proven;
+        sr.engine = "semdiff";
+        sr.elapsed_work = ms;
+        sr.detail = virtual_loop_fold ? "structurally identical by compact-loop virtual-occurrence fold (no solver call)"
+                                      : "structurally identical after compact-loop materialize+inline normalization (no solver call)";
+        proven[def_ix] = 1;
         by_semdiff[def_ix] = 1;
         ++semdiff_count;
         {
@@ -3353,14 +3278,14 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         }
         if (name == top_key) {
           top_result = sr;
-          have_top   = true;
+          have_top = true;
         }
         return;
       }
-      auto      m  = livehd::semdiff::structural_match(ref_by_name[name], impl_by_name[name], so);
+      auto m = livehd::semdiff::structural_match(ref_by_name[name], impl_by_name[name], so);
       long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
       if (want_pairing) {
-        state_unpaired_ref  = m.a_state_unpaired;
+        state_unpaired_ref = m.a_state_unpaired;
         state_unpaired_impl = m.b_state_unpaired;
       }
       // 2f-lec diverged-use guard: memories semdiff flagged as genuinely diverged
@@ -3423,18 +3348,18 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         return same(a->get_io()->get_input_pin_decls(), b->get_io()->get_input_pin_decls())
                && same(a->get_io()->get_output_pin_decls(), b->get_io()->get_output_pin_decls());
       }();
-      const bool can_skip           = o.semdiff != "none" && kids_proven && !o.design_assumes && same_interface;
+      const bool can_skip = o.semdiff != "none" && kids_proven && !o.design_assumes && same_interface;
       const bool signature_identity = livehd::semdiff::is_structural_identity(m);
       // The rich matcher leaves feedback compare points inconclusive. Its
       // result predicate alone is therefore weaker than structural_identical,
       // which also checks an exact node/edge bijection for cut_unknown. Use
       // that same proof gate before paying for a solver; keep the hierarchy,
       // assumption and interface guards above in force for either proof.
-      const bool exact_identity     = [&] {
+      const bool exact_identity = [&] {
         if (!can_skip || signature_identity || m.cut_unknown == 0 || m.cut_violated != 0) {
           return false;
         }
-        auto exact_options           = so;
+        auto exact_options = so;
         // Repeated state names can leave the traversal without an anchor too.
         // Stable node ids propose candidates only: the exact verifier still
         // checks the complete node/edge bijection, including every state input.
@@ -3444,12 +3369,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       if (can_skip && (signature_identity || exact_identity)) {
         ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
         livehd::lec::Query_result sr;
-        sr.verdict     = Verdict::Proven;
-        sr.engine      = "semdiff";
-        sr.elapsed_work    = ms;
-        sr.detail      = exact_identity
-                             ? "structurally identical (exact traversal, no solver call)"
-                             : std::format("structurally identical (structural: {} matched node(s), no solver call)", m.a_matched);
+        sr.verdict = Verdict::Proven;
+        sr.engine = "semdiff";
+        sr.elapsed_work = ms;
+        sr.detail = exact_identity ? "structurally identical (exact traversal, no solver call)"
+                                   : std::format("structurally identical (structural: {} matched node(s), no solver call)", m.a_matched);
         proven[def_ix] = 1;
         by_semdiff[def_ix] = 1;
         ++semdiff_count;
@@ -3463,11 +3387,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         }
         if ((name == top_key)) {
           top_result = sr;
-          have_top   = true;
+          have_top = true;
         }
         return;  // skip the solver for this def
       }
-      o._state_projections  = m.state_projections;
+      o._state_projections = m.state_projections;
       o._memory_projections = m.memory_projections;
       if (want_pairing && !m.state_pairs.empty()) {
         std::vector<std::pair<std::string, std::string>> fresh;
@@ -3497,16 +3421,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         };
         std::lock_guard report_lock(report_mutex);
         if (!o.uncertain_match.empty()) {
-          std::print("lec[hier]: '{}' tier-2 state pairing: {} uncertain pair(s) injected ({} round(s))\n",
-                     name,
-                     o.uncertain_match.size(),
-                     m.state.rounds);
+          std::print("lec[hier]: '{}' tier-2 state pairing: {} uncertain pair(s) injected ({} round(s))\n", name, o.uncertain_match.size(), m.state.rounds);
         }
         if (!m.a_state_unpaired.empty() || !m.b_state_unpaired.empty()) {
-          std::print("lec[hier]: '{}' tier-2 unpaired state: ref{{{}}} impl{{{}}}\n",
-                     name,
-                     capped(m.a_state_unpaired),
-                     capped(m.b_state_unpaired));
+          std::print("lec[hier]: '{}' tier-2 unpaired state: ref{{{}}} impl{{{}}}\n", name, capped(m.a_state_unpaired), capped(m.b_state_unpaired));
         }
       }
       // Freshly injected pairs are part of the obligation set — re-key and
@@ -3540,9 +3458,9 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // each side), so a merged map let one side's row decide the other side's
     // roots (see Lec_options::clock_forest_impl).
     ensure_forests();
-    o.clock_forest      = ref_forest;
+    o.clock_forest = ref_forest;
     o.clock_forest_impl = impl_forest;
-    auto              t0               = livehd::work_clock::now();
+    auto t0 = livehd::work_clock::now();
     // A Liberty-model (`--lib`) comparison pits a gate-level netlist against
     // RTL. Under proven-child collapse the boxes are an abstraction the cone
     // pass refutes on cuts the flat miter proves (dino PipelinedDualIssueCPU:
@@ -3555,16 +3473,15 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // and a debug build blew through it and lost the def with no retry. So:
     // collapsed attempt ind-only, and its Unknown is an unconditional ground
     // for the flat retry (which keeps the requested engine).
-    const bool        netlist_cmp      = sub_lib != nullptr && !sub_lib->empty();
+    const bool netlist_cmp = sub_lib != nullptr && !sub_lib->empty();
     const std::string requested_engine = o.engine;
-    const int         requested_budget = o.work_budget;
-    const bool        reserve_flat
-        = netlist_cmp && !coll.empty() && o.engine == "auto" && o.work_budget > 0 && o.compile_resource_limit == 0;
+    const int requested_budget = o.work_budget;
+    const bool reserve_flat = netlist_cmp && !coll.empty() && o.engine == "auto" && o.work_budget > 0 && o.compile_resource_limit == 0;
     const auto requested_end = o._work_end;
     if (netlist_cmp && !coll.empty() && o.engine == "auto") {
       o.engine = "ind";
       if (reserve_flat) {
-        o.work_budget        = std::max(1, o.work_budget / 2);
+        o.work_budget = std::max(1, o.work_budget / 2);
         // The induction share is a deadline too: the inherited _work_end is the
         // def's whole allowance, so without this the collapsed attempt could
         // spend the BMC reserve (the retired race deadline used to cut it).
@@ -3576,10 +3493,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     }
     // Single-definition queries also need the parent deadline: a native SAT
     // backend may not return to cvc5's cooperative timeout checks.
-    auto r                                 = livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], o, sub_lib);
-    o.engine                               = requested_engine;
-    o.work_budget                          = requested_budget;
-    o._work_end                            = requested_end;
+    auto r = livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], o, sub_lib);
+    o.engine = requested_engine;
+    o.work_budget = requested_budget;
+    o._work_end = requested_end;
     // Both a REFUTE and an UNKNOWN under proven-child collapse get ONE flat re-solve
     // (collapse cleared, children descended) — for opposite reasons:
     //
@@ -3627,11 +3544,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     //    minion `intpipe_csr_file` (16 boxed children, ALL proven inside 1.1s,
     //    nothing refuted anywhere in the design) spent 45 MINUTES and 13.7 GB there
     //    and still came back UNKNOWN, turning a 6.5s hierarchy into a 47-minute run.
-    const bool      refuted_under_collapse = r.verdict == Verdict::Refuted && !coll.empty();
+    const bool refuted_under_collapse = r.verdict == Verdict::Refuted && !coll.empty();
     // "Barely spent it": under a tenth of the per-query cap. A structural refusal
     // returns in ~0ms, so this separates it from a genuine give-up without naming
     // any single refusal reason -- and it scales with whatever formal.work_budget is.
-    const long long cheap_ms               = o.work_budget > 0 ? static_cast<long long>(o.work_budget) * 100 : 1000;
+    const long long cheap_ms = o.work_budget > 0 ? static_cast<long long>(o.work_budget) * 100 : 1000;
     // Use solver time for this retry heuristic, independently of the wall
     // budget. r.elapsed_work also carries graph
     // transforms, encoding and cvc5 term construction -- LiveHD code, ~9x
@@ -3641,11 +3558,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // leg costs 1.5s optimized and 13.1s debug against the same 12s threshold,
     // and the debug build shipped the collapsed UNKNOWN (exit 7) for a def the
     // flat retry proves.
-    const bool      cheap_unknown          = r.solve_work < cheap_ms;
+    const bool cheap_unknown = r.solve_work < cheap_ms;
     // A wall kill reports no solver accounting and is not a cheap give-up.
     // Only a deliberately shortened collapsed attempt has reserved recovery
     // time: its kill must not suppress the remaining flat/BMC attempt.
-    const bool      unknown_under_collapse = r.verdict == Verdict::Undecided && !coll.empty() && (!r.budget_killed || reserve_flat)
+    const bool unknown_under_collapse = r.verdict == Verdict::Undecided && !coll.empty() && (!r.budget_killed || reserve_flat)
                                         && (!force_flat[def_ix].empty() || cheap_unknown || netlist_cmp);
     //    (c) ABSORBING a known refutation and coming back PROVEN. This is the one
     //        place a wrong PROVEN silently converts a DEFINITE counterexample into
@@ -3663,16 +3580,15 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // partially-collapsed case.  Keying this on `coll` let the all-inlined
     // matched-filter parent accept PASS(6) even though the tap divergence
     // reaches the top after that window.
-    const bool      proven_absorbing       = r.verdict == Verdict::Proven && !force_flat_refuted[def_ix].empty();
-    bool            absorb_demoted         = false;  // set when that PROVEN is rejected: nothing may restore it
+    const bool proven_absorbing = r.verdict == Verdict::Proven && !force_flat_refuted[def_ix].empty();
+    bool absorb_demoted = false;  // set when that PROVEN is rejected: nothing may restore it
     if (refuted_under_collapse || unknown_under_collapse || proven_absorbing) {
       {
         std::lock_guard report_lock(report_mutex);
-        std::print("lec[hier]: '{}' {} under collapse ({} box def(s)) -> flat {}\n",
-                   name,
+        std::print("lec[hier]: '{}' {} under collapse ({} box def(s)) -> flat {}\n", name,
                    refuted_under_collapse ? "REFUTED"
-                   : proven_absorbing   ? "PROVEN while absorbing a refutation"
-                                        : livehd::lec::undecided_cause(r.detail, r.unsupported).word,
+                   : proven_absorbing     ? "PROVEN while absorbing a refutation"
+                                          : livehd::lec::undecided_cause(r.detail, r.unsupported).word,
                    coll.size(),
                    refuted_under_collapse ? "confirmation"
                    : proven_absorbing     ? "confirmation (a collapsed proof may not overrule a child's counterexample)"
@@ -3686,23 +3602,23 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       // trust list is empty is this the original full clear.
       oflat.collapse.assign(base.trust.begin(), base.trust.end());
       if (reserve_flat) {
-        const int       induction_share = std::max(1, requested_budget / 2);
-        const long long spent_s         = r.budget_killed ? induction_share : (r.solve_work + 999) / 1000;
+        const int induction_share = std::max(1, requested_budget / 2);
+        const long long spent_s = r.budget_killed ? induction_share : (r.solve_work + 999) / 1000;
         // The reservation hands BMC what the collapsed induction did not use.
         // A collapsed attempt that gave up early (a box it cannot encode: a
         // register clocked by a boxed clock gate is refused before any solve)
         // spent none of the induction share, so the flat retry keeps the whole
         // portfolio, flat induction included, instead of going to BMC alone.
-        oflat._bmc_reserved_work        = spent_s < induction_share ? 0 : std::max(1, requested_budget - induction_share);
-        oflat.work_budget               = static_cast<int>(std::max<long long>(std::max(1, requested_budget - induction_share),
-                                                                 static_cast<long long>(requested_budget) - spent_s));
+        oflat._bmc_reserved_work = spent_s < induction_share ? 0 : std::max(1, requested_budget - induction_share);
+        oflat.work_budget
+            = static_cast<int>(std::max<long long>(std::max(1, requested_budget - induction_share), static_cast<long long>(requested_budget) - spent_s));
       }
       // When escalation already inlined every ordinary child, `r` is the flat
       // query we are about to request.  Reuse it instead of spending the same
       // solver budget twice; deepen_if_bounded below is the additional check
       // that matters.
       const bool already_flat = proven_absorbing && coll.empty();
-      auto       rf = already_flat ? r : livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], oflat, sub_lib);
+      auto rf = already_flat ? r : livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], oflat, sub_lib);
       // The collapsed run really ran cvc5, so its effort is part of what this def
       // cost: carry it into the survivor BEFORE the move discards `r` (lhd.stats).
       // A BOUNDED flat pass ("no CEX up to bound k") cannot by itself overrule
@@ -3736,48 +3652,39 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
           return;
         }
         livehd::lec::Lec_options odeep = oflat;
-        odeep.bound                    = std::max(oflat.bound > 0 ? oflat.bound : 6, cand.checked_steps) + flush;
+        odeep.bound = std::max(oflat.bound > 0 ? oflat.bound : 6, cand.checked_steps) + flush;
         {
           std::lock_guard report_lock(report_mutex);
-          std::print("lec[hier]: '{}' flat confirmation only BOUNDED ({} step(s)) -> deepening to bound {} (+ flush depth {})\n",
-                     name,
-                     cand.checked_steps,
-                     odeep.bound,
-                     flush);
+          std::print("lec[hier]: '{}' flat confirmation only BOUNDED ({} step(s)) -> deepening to bound {} (+ flush depth {})\n", name, cand.checked_steps,
+                     odeep.bound, flush);
         }
-        auto rd      = livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], odeep, sub_lib);
-        rd.cvc5     += cand.cvc5;
+        auto rd = livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], odeep, sub_lib);
+        rd.cvc5 += cand.cvc5;
         rd.solve_work += cand.solve_work;  // the shallow flat leg really ran: the budget must see it
         if (rd.verdict == Verdict::Undecided) {
           // Keep the shallow PROVEN-bounded result; only the effort and a note
           // carry over. The deepened leg is usually the one that burned the
           // whole per-query cap; dropping its solve_work here would let every
           // remaining def draw a fresh full timeout.
-          cand.detail   += std::format("; deepened flat run (bound {} = {} + flush {}) did not settle ({}), so the "
-                                       "checked depth stands",
-                                     odeep.bound,
-                                     odeep.bound - flush,
-                                     flush,
-                                     livehd::lec::undecided_cause(rd.detail, rd.unsupported).word);
-          cand.cvc5      = rd.cvc5;
-          cand.solve_work  = rd.solve_work;
+          cand.detail += std::format(
+              "; deepened flat run (bound {} = {} + flush {}) did not settle ({}), so the "
+              "checked depth stands",
+              odeep.bound, odeep.bound - flush, flush, livehd::lec::undecided_cause(rd.detail, rd.unsupported).word);
+          cand.cvc5 = rd.cvc5;
+          cand.solve_work = rd.solve_work;
           return;
         }
-        rd.detail = std::format("deepened flat confirmation (bound {} = {} + flush {}); ", odeep.bound, odeep.bound - flush, flush)
-                    + rd.detail;
-        cand      = std::move(rd);
+        rd.detail = std::format("deepened flat confirmation (bound {} = {} + flush {}); ", odeep.bound, odeep.bound - flush, flush) + rd.detail;
+        cand = std::move(rd);
       };
       // An undecided flat leg is the escalation's last word for this def: the
       // def reports the FLAT leg's own cause. Exception: a flat miter the
       // encoder refuses (a boxed child's unmodeled cell, now flattened) does
       // not overrule the collapsed attempt's own cause -- a refusal of the
       // fallback says nothing about the attempt it fell back from.
-      auto take_flat_cause = [&](livehd::lec::Query_result& dst, const livehd::lec::Query_result& flat,
-                                 const livehd::lec::Query_result& collapsed) {
+      auto take_flat_cause = [&](livehd::lec::Query_result& dst, const livehd::lec::Query_result& flat, const livehd::lec::Query_result& collapsed) {
         const bool flat_refused = flat.unsupported
-                                  || livehd::lec::undecided_outcome(flat.cause_detail.empty() ? flat.detail : flat.cause_detail,
-                                                                    flat.unsupported,
-                                                                    false)
+                                  || livehd::lec::undecided_outcome(flat.cause_detail.empty() ? flat.detail : flat.cause_detail, flat.unsupported, false)
                                          == livehd::lec::Outcome::Refuted_unsupported;
         const auto& src = flat_refused && collapsed.verdict == Verdict::Undecided && !collapsed.unsupported ? collapsed : flat;
         adopt_cause(dst, src);
@@ -3792,15 +3699,15 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         if (rf.verdict == Verdict::Undecided) {
           absorb_demoted = true;  // see the int_blast_retry guard below
         }
-        const auto flat_leg  = rf;  // its own detail decides an undecided def
-        rf.detail            = "flat-confirm after collapsed-box REFUTE" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
-                               + (r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")");
+        const auto flat_leg = rf;  // its own detail decides an undecided def
+        rf.detail = "flat-confirm after collapsed-box REFUTE" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
+                    + (r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")");
         if (rf.verdict == Verdict::Undecided) {
           take_flat_cause(rf, flat_leg, flat_leg);
         }
-        rf.elapsed_work  = -1;  // the progress record carries the combined wall-clock below
-        rf.cvc5       += r.cvc5;
-        r              = std::move(rf);
+        rf.elapsed_work = -1;  // the progress record carries the combined wall-clock below
+        rf.cvc5 += r.cvc5;
+        r = std::move(rf);
       } else if (proven_absorbing) {
         // The flat run is the authority here. If it settles, adopt it either way;
         // if it cannot, the collapsed PROVEN must NOT stand — a child's
@@ -3810,8 +3717,8 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         // counterexample through the requested bound is PROVEN-bounded(n).
         deepen_if_bounded(rf);
         if (rf.verdict != Verdict::Undecided) {
-          rf.detail = "flat-confirm after collapsed-box PROVEN absorbing a refutation" + std::string(rf.detail.empty() ? "" : "; ")
-                      + rf.detail + (already_flat || r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")");
+          rf.detail = "flat-confirm after collapsed-box PROVEN absorbing a refutation" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
+                      + (already_flat || r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")");
           rf.elapsed_work = -1;
           if (!already_flat) {
             rf.cvc5 += r.cvc5;
@@ -3819,19 +3726,18 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
           r = std::move(rf);
         } else {
           r.verdict = Verdict::Undecided;
-          r.detail  = "flat confirmation of a collapsed proof absorbing a child's REFUTED block did not settle"
-                      + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
-                      + std::string(already_flat || r.detail.empty() ? "" : "; collapsed run: ") + r.detail;
+          r.detail = "flat confirmation of a collapsed proof absorbing a child's REFUTED block did not settle" + std::string(rf.detail.empty() ? "" : "; ")
+                     + rf.detail + std::string(already_flat || r.detail.empty() ? "" : "; collapsed run: ") + r.detail;
           adopt_cause(r, rf);
           r.unsupported = rf.unsupported;
           // When `rf` STARTED as a copy of `r` (already_flat), deepen_if_bounded
           // already folded r's own effort into it -- accumulating again would
           // double-charge the shared solver budget and starve the remaining defs.
           if (already_flat) {
-            r.cvc5     = rf.cvc5;
+            r.cvc5 = rf.cvc5;
             r.solve_work = rf.solve_work;
           } else {
-            r.cvc5     += rf.cvc5;
+            r.cvc5 += rf.cvc5;
             r.solve_work += rf.solve_work;  // same reason as the arm below: the flat leg ran
           }
           absorb_demoted = true;  // see the int_blast_retry guard below
@@ -3846,16 +3752,16 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
           deepen_if_bounded(rf);
         }
         if (rf.verdict != Verdict::Undecided) {
-          rf.detail      = "flat-retry after collapsed-box undecided result" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
-                           + (r.detail.empty() ? "" : " (collapsed run did not settle: " + r.detail + ")");
-          rf.elapsed_work  = -1;
-          rf.cvc5       += r.cvc5;
-          r              = std::move(rf);
+          rf.detail = "flat-retry after collapsed-box undecided result" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
+                      + (r.detail.empty() ? "" : " (collapsed run did not settle: " + r.detail + ")");
+          rf.elapsed_work = -1;
+          rf.cvc5 += r.cvc5;
+          r = std::move(rf);
         } else {
-          const auto collapsed  = r;
-          r.detail             += "; flat retry (collapse cleared) did not settle either: " + rf.detail;
+          const auto collapsed = r;
+          r.detail += "; flat retry (collapse cleared) did not settle either: " + rf.detail;
           take_flat_cause(r, rf, collapsed);
-          r.cvc5               += rf.cvc5;  // here `rf` is the discarded side; the effort was still spent
+          r.cvc5 += rf.cvc5;  // here `rf` is the discarded side; the effort was still spent
         }
       }
       if (r.verdict == Verdict::Proven || r.verdict == Verdict::Refuted) {
@@ -3892,8 +3798,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         r.detail = std::format(
             "refuted at trusted-box input (bbin:{}) — the boxed model is the contract (a trusted leaf may still treat "
             "that input as a don't-care); {}",
-            tb,
-            r.detail);
+            tb, r.detail);
       }
     }
     disclose_lec_helpers(r, o);
@@ -3913,8 +3818,8 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     }
     lec_store_cones(vcache, r);
     if (r.verdict == Verdict::Proven) {
-      proven[def_ix]            = 1;
-      bounded_proof[def_ix]     = r.bounded ? 1 : 0;
+      proven[def_ix] = 1;
+      bounded_proof[def_ix] = r.bounded ? 1 : 0;
       own_bounded_steps[def_ix] = r.bounded ? std::max(1, r.checked_steps > 0 ? r.checked_steps : o.bound) : 0;
       if (vcache != nullptr) {
         if (!ckey.empty()) {
@@ -3948,8 +3853,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         // again (xs_exu: 182 defs skipped, 2.9 s of a 120 s run). Within 10% of
         // the budget is scheduling jitter (see skip_budget_exhausted above): the full
         // budget. Under a second is no attempt at all: nothing is ledgered.
-        const long long spent_ms
-            = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - def_dispatch).count();
+        const long long spent_ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - def_dispatch).count();
         int had_s = ledger_budget_s;
         if (ledger_budget_s > 0 && spent_ms < 900LL * ledger_budget_s) {
           had_s = static_cast<int>(spent_ms / 1000);
@@ -3971,12 +3875,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     {
       Lec_state_report rep;
       if (r.verdict == Verdict::Undecided || (r.verdict == Verdict::Proven && r.bounded)) {
-        rep = lec_unpaired_state_report(name,
-                                        ref_by_name[name],
-                                        impl_by_name[name],
-                                        state_unpaired_ref,
-                                        state_unpaired_impl,
-                                        o.uncertain_match,
+        rep = lec_unpaired_state_report(name, ref_by_name[name], impl_by_name[name], state_unpaired_ref, state_unpaired_impl, o.uncertain_match,
                                         r.uncertain_pairs_used);
       }
       std::lock_guard report_lock(report_mutex);
@@ -3994,12 +3893,12 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       // Keep the FIRST refute (leaves-first => the deepest one): it is both the
       // fail-fast trigger for this def's parents and the run's reported verdict.
       if (r.verdict == Verdict::Refuted) {
-        refuted[def_ix]       = 1;
+        refuted[def_ix] = 1;
         refuted_by_ix[def_ix] = r;
         if (!have_refuted) {
           refuted_result = r;
-          refuted_def    = name;
-          have_refuted   = true;
+          refuted_def = name;
+          have_refuted = true;
         }
       } else {
         refuted_by_ix.erase(def_ix);  // an escalation round re-decided this def
@@ -4016,28 +3915,19 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       emit_lec_block_progress(name, r, o, ms);
       if (base.stats) {
         for (const auto& arm : r.arms) {
-          std::print("lec[arm]: {} {}:{} {} {}ms won={} killed={} queued={}\n",
-                     name,
-                     arm.engine,
-                     arm.profile,
-                     arm.verdict,
-                     arm.elapsed_work,
-                     arm.won,
-                     arm.killed,
-                     arm.queued);
+          std::print("lec[arm]: {} {}:{} {} {}ms won={} killed={} queued={}\n", name, arm.engine, arm.profile, arm.verdict, arm.elapsed_work, arm.won,
+                     arm.killed, arm.queued);
         }
       }
-      std::print("lec[hier]: '{}' {} ({} child collapse{})\n",
-                 name,
+      std::print("lec[hier]: '{}' {} ({} child collapse{})\n", name,
                  r.verdict == Verdict::Proven    ? "PROVEN"
                  : r.verdict == Verdict::Refuted ? "REFUTED"
                                                  : livehd::lec::undecided_cause(r.detail, r.unsupported).word,
-                 coll.size(),
-                 coll.size() == 1 ? "" : "s");
+                 coll.size(), coll.size() == 1 ? "" : "s");
     }
     if ((name == top_key)) {
       top_result = r;
-      have_top   = true;
+      have_top = true;
     }
   };
 
@@ -4067,23 +3957,22 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
       subset = &all;
     }
-    tf::Taskflow                          proof_dag;
+    tf::Taskflow proof_dag;
     absl::flat_hash_map<size_t, tf::Task> tasks;
     // DETERMINISTIC WORK (livehd::work_clock is per thread): every task of this
     // round starts from the driver's count at dispatch, whichever pool thread
     // runs it, so a def's allowance never depends on what that thread ran before
     // or on how the tasks interleave.
-    const int64_t                         dag_base = livehd::work_clock::units();
-    std::atomic<int64_t>                  dag_spent{0};
+    const int64_t dag_base = livehd::work_clock::units();
+    std::atomic<int64_t> dag_spent{0};
     for (size_t i : *subset) {
-      tasks.emplace(i,
-                    proof_dag
-                        .emplace([&, i] {
-                          livehd::Work_scope scope(dag_base);
-                          run_def(i);
-                          dag_spent.fetch_add(scope.spent());
-                        })
-                        .name(order[i]));
+      tasks.emplace(i, proof_dag
+                           .emplace([&, i] {
+                             livehd::Work_scope scope(dag_base);
+                             run_def(i);
+                             dag_spent.fetch_add(scope.spent());
+                           })
+                           .name(order[i]));
     }
     if (!top_down) {
       for (size_t i : *subset) {
@@ -4150,7 +4039,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // only because its OWN proof is bounded. The conditional-degradation message
   // below must not fire then: it would print "0 premise(s) never discharged ()"
   // and hide the real reason, which the bounded-pass policy states precisely.
-  auto                 open_premise_free = [&](size_t i) {
+  auto open_premise_free = [&](size_t i) {
     for (const auto& c : assumed[i]) {
       auto ci = order_ix.find(c);
       if (ci == order_ix.end() || unconditional[ci->second] == 0) {
@@ -4168,7 +4057,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         continue;
       }
       composed_bounded_steps[i] = own_bounded_steps[i];
-      bool all_kids             = true;
+      bool all_kids = true;
       for (const auto& c : assumed[i]) {
         auto ci = order_ix.find(c);
         if (ci == order_ix.end() || unconditional[ci->second] == 0) {
@@ -4184,9 +4073,9 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         // leg of the composition. The alternative, silently treating a k-cycle
         // child as an unbounded sequence-transducer contract, is the hole.
         if (bounded_proof[ci->second] != 0) {
-          bounded_proof[i]   = 1;
-          const int child    = composed_bounded_steps[ci->second];
-          int&      composed = composed_bounded_steps[i];
+          bounded_proof[i] = 1;
+          const int child = composed_bounded_steps[ci->second];
+          int& composed = composed_bounded_steps[i];
           if (child > 0 && (composed == 0 || child < composed)) {
             composed = child;
           }
@@ -4200,11 +4089,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     const size_t top_ix = order_ix.at(top_key);
     // Pass A, as it stood before any escalation: which defs proved with every child boxed. The block
     // verdict below needs "everything except the refuted blocks proved".
-    const std::vector<uint8_t> proven_pass_a  = proven;
+    const std::vector<uint8_t> proven_pass_a = proven;
     const std::vector<uint8_t> refuted_pass_a = refuted;
     // A def whose in-context confirmation of a refuted child stayed undecided: nothing above it climbs.
-    auto                       stuck_confirm
-        = [&]() { return std::any_of(confirm_failed.begin(), confirm_failed.end(), [](uint8_t c) { return c != 0; }); };
+    auto stuck_confirm = [&]() { return std::any_of(confirm_failed.begin(), confirm_failed.end(), [](uint8_t c) { return c != 0; }); };
     // Escalation rounds. Each round picks defs whose OWN proof is unresolved
     // (Refuted or Unknown), inlines exactly those into their parents, and
     // re-proves ONLY those parents. Picking only own-proof failures avoids
@@ -4214,7 +4102,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // stops. The top itself has no parent to escalate into — its own flat
     // confirm (inside run_def) is already the last word.
     for (size_t round = 0; round < order.size() && unconditional[top_ix] == 0; ++round) {
-      std::vector<size_t>         retry;
+      std::vector<size_t> retry;
       absl::flat_hash_set<size_t> retry_set;
       for (size_t i = 0; i < order.size(); ++i) {
         if (proven[i] != 0 || order[i] == top_key) {
@@ -4263,12 +4151,9 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         std::print(
             "lec[hier]: ESCALATE '{}' — re-proving with {} unresolved child(ren) INLINED "
             "({} refuted, {} undecided), every other child still boxed\n",
-            order[i],
-            force_flat[i].size(),
-            force_flat_refuted[i].size(),
-            force_flat[i].size() - force_flat_refuted[i].size());
+            order[i], force_flat[i].size(), force_flat_refuted[i].size(), force_flat[i].size() - force_flat_refuted[i].size());
         settled[i] = 0;  // re-solve this one def
-        proven[i]  = 0;
+        proven[i] = 0;
         refuted[i] = 0;
       }
       dispatch_dag(&retry);
@@ -4282,8 +4167,8 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // ruling 2026-10-14): re-prove the TOP with every undischarged premise
     // INLINED (flat), and its outcome is the answer. Each round inlines at
     // least one more def, so this is bounded by the hierarchy size.
-    for (size_t round = 0; round < order.size() && have_top && top_result.verdict == Verdict::Proven && unconditional[top_ix] == 0
-                           && !open_premise_free(top_ix) && !stuck_confirm();
+    for (size_t round = 0; round < order.size() && have_top && top_result.verdict == Verdict::Proven && unconditional[top_ix] == 0 && !open_premise_free(top_ix)
+                           && !stuck_confirm();
          ++round) {
       std::vector<std::string> inline_now;
       for (const auto& c : assumed[top_ix]) {
@@ -4295,14 +4180,12 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       if (inline_now.empty()) {
         break;
       }
-      std::print("lec[hier]: RE-PROVE '{}' — {} undischarged premise(s) INLINED ({}), every discharged child still boxed\n",
-                 top_key,
-                 inline_now.size(),
+      std::print("lec[hier]: RE-PROVE '{}' — {} undischarged premise(s) INLINED ({}), every discharged child still boxed\n", top_key, inline_now.size(),
                  absl::StrJoin(inline_now, ", "));
-      refuted_snapshot   = refuted;  // no task in flight
-      settled[top_ix]    = 0;
-      proven[top_ix]     = 0;
-      refuted[top_ix]    = 0;
+      refuted_snapshot = refuted;  // no task in flight
+      settled[top_ix] = 0;
+      proven[top_ix] = 0;
+      refuted[top_ix] = 0;
       std::vector<size_t> only_top{top_ix};
       dispatch_dag(&only_top);
       compute_closure();
@@ -4340,8 +4223,8 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
       if (!have_refuted) {
         refuted_result = it->second;
-        refuted_def    = order[i];
-        have_refuted   = true;
+        refuted_def = order[i];
+        have_refuted = true;
       }
     }
     if (absorbed > 0) {
@@ -4376,18 +4259,16 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
             "block '{}' differs at its boundary; every other def ({}) proved equal assuming it, "
             "and re-proving {} with the block inlined did not settle in context within {}s: the design is not equivalent unless "
             "this block's counterexample is unreachable",
-            refuted_def,
-            order.size() - static_cast<size_t>(std::count(refuted_pass_a.begin(), refuted_pass_a.end(), uint8_t{1})),
-            absl::StrJoin(unconfirmed, ", "),
-            base.confirm_work);
+            refuted_def, order.size() - static_cast<size_t>(std::count(refuted_pass_a.begin(), refuted_pass_a.end(), uint8_t{1})),
+            absl::StrJoin(unconfirmed, ", "), base.confirm_work);
         std::print("lec[hier]: BLOCK REFUTATION '{}' stands: {}\n", refuted_def, note);
-        top_result         = refuted_result;
+        top_result = refuted_result;
         top_result.verdict = Verdict::Refuted;
-        top_result.trace   = {};  // the witness is at the block's ports, not the top's: nothing to replay
+        top_result.trace = {};  // the witness is at the block's ports, not the top's: nothing to replay
         top_result.cause_detail.clear();
         top_result.witness = std::format("block '{}': {}", refuted_def, refuted_result.witness);
-        top_result.detail  = std::format("hierarchical: {}; block result: {}", note, refuted_result.detail);
-        have_top           = true;
+        top_result.detail = std::format("hierarchical: {}; block result: {}", note, refuted_result.detail);
+        have_top = true;
       }
     }
     // A top STILL proven only CONDITIONALLY after the flat re-prove above is not
@@ -4396,30 +4277,25 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // the top is a LiveHD bug (REFUTED-unexplained, owner ruling 2026-10-14),
     // never silently accepted as PROVEN. The premise list (with each premise's
     // own internal cause) says where to look.
-    if (have_top && top_result.verdict == Verdict::Proven && unconditional[top_ix] == 0 && !open_premise_free(top_ix)
-        && !stuck_confirm()) {
+    if (have_top && top_result.verdict == Verdict::Proven && unconditional[top_ix] == 0 && !open_premise_free(top_ix) && !stuck_confirm()) {
       std::string open_premises;
-      int         n = 0;
+      int n = 0;
       for (size_t i = 0; i < order.size(); ++i) {
         if (unconditional[i] == 0 && order[i] != top_key && !parents[order[i]].empty()) {
           const auto cause = undecided_cause_by_ix.find(i);
-          open_premises += (n++ ? ", " : "") + order[i]
-                           + (cause == undecided_cause_by_ix.end() ? std::string{} : " [" + cause->second + "]");
+          open_premises += (n++ ? ", " : "") + order[i] + (cause == undecided_cause_by_ix.end() ? std::string{} : " [" + cause->second + "]");
           if (n >= 8) {
             open_premises += ", ...";
             break;
           }
         }
       }
-      top_result.verdict      = Verdict::Undecided;
+      top_result.verdict = Verdict::Undecided;
       top_result.cause_detail = std::format(
           "UNDISCHARGED premise(s) reached the top after the flat re-prove ({}): the hierarchical driver failed to "
           "inline them, a LiveHD bug to report",
           open_premises);
-      top_result.detail = std::format("{}; '{}' proved with every child BOXED, but {} premise(s) never discharged; {}",
-                                      top_result.cause_detail,
-                                      top_key,
-                                      n,
+      top_result.detail = std::format("{}; '{}' proved with every child BOXED, but {} premise(s) never discharged; {}", top_result.cause_detail, top_key, n,
                                       top_result.detail);
     }
   }
@@ -4433,14 +4309,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // loop needs to see.
   if (budget_on) {
     const long long spent_s = std::chrono::duration_cast<std::chrono::seconds>(livehd::work_clock::now() - budget_start).count();
-    const int       floored = defs_floored.load();
+    const int floored = defs_floored.load();
     if (spent_s > base.work_budget || floored > 0) {
-      std::print("lec[hier]: work budget {} units target / {} units actual over {} def(s) solved, {} on the {} unit floor\n",
-                 base.work_budget,
-                 spent_s,
-                 defs_solved.load(),
-                 floored,
-                 std::max(1, base.min_work));
+      std::print("lec[hier]: work budget {} units target / {} units actual over {} def(s) solved, {} on the {} unit floor\n", base.work_budget, spent_s,
+                 defs_solved.load(), floored, std::max(1, base.min_work));
     }
   }
 
@@ -4450,7 +4322,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // never drawing from formal.work_budget; the straggler list is today's signal.
   if (base.spec_mining_work > 0) {
     std::string stragglers;
-    int         n = 0;
+    int n = 0;
     for (size_t i = 0; i < order.size(); ++i) {
       if (!settled[i]) {
         stragglers += (stragglers.empty() ? "" : ", ") + order[i];
@@ -4468,14 +4340,14 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // semdiff-matched, so it must not inflate any of those figures.
   // Under top-down, only an UNCONDITIONALLY proven def counts: a conditional
   // proof is a premise waiting on a child, not a settled definition.
-  const int  proven_count  = top_down ? static_cast<int>(std::count(unconditional.begin(), unconditional.end(), uint8_t{1}))
-                                      : static_cast<int>(std::count(proven.begin(), proven.end(), uint8_t{1}));
-  const int  trusted_total = trusted_count.load();
-  const int  really_proven = proven_count - trusted_total;
+  const int proven_count = top_down ? static_cast<int>(std::count(unconditional.begin(), unconditional.end(), uint8_t{1}))
+                                    : static_cast<int>(std::count(proven.begin(), proven.end(), uint8_t{1}));
+  const int trusted_total = trusted_count.load();
+  const int really_proven = proven_count - trusted_total;
   // Under top-down these are intersected with the closure, so the three
   // provenance figures always sum to `really_proven` instead of going negative
   // when a cache/semdiff hit stayed conditional.
-  const auto counted       = [&](const std::vector<uint8_t>& how) {
+  const auto counted = [&](const std::vector<uint8_t>& how) {
     int n = 0;
     for (size_t i = 0; i < order.size(); ++i) {
       if (how[i] != 0 && (!top_down || unconditional[i] != 0)) {
@@ -4484,24 +4356,15 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     }
     return n;
   };
-  const int cache_proven   = counted(by_cache);
+  const int cache_proven = counted(by_cache);
   const int semdiff_proven = counted(by_semdiff);
 
-  std::print("lec[hier]: {}/{} def(s) proven {} ({} via cache, {} via semdiff, {} via solver){}\n",
-             really_proven,
-             static_cast<int>(order.size()) - trusted_total,
-             top_down ? "top-down" : "leaves-first",
-             cache_proven,
-             semdiff_proven,
+  std::print("lec[hier]: {}/{} def(s) proven {} ({} via cache, {} via semdiff, {} via solver){}\n", really_proven,
+             static_cast<int>(order.size()) - trusted_total, top_down ? "top-down" : "leaves-first", cache_proven, semdiff_proven,
              really_proven - semdiff_proven - cache_proven,
              trusted_total > 0 ? std::format("; {} def(s) TRUSTED (assumed equal, NOT proven)", trusted_total) : std::string{});
   res.recipe_steps.emplace_back(std::format("pass.lec hierarchical order:{} defs:{} proven:{} trusted:{} cache:{} semdiff:{}",
-                                            top_down ? "top_down" : "bottom_up",
-                                            order.size(),
-                                            really_proven,
-                                            trusted_total,
-                                            cache_proven,
-                                            semdiff_proven));
+                                            top_down ? "top_down" : "bottom_up", order.size(), really_proven, trusted_total, cache_proven, semdiff_proven));
 
   // A child counterexample is a boundary obligation, not a top-level trace: a
   // refuted hierarchy BLOCK is not a refuted design. In escalate mode the
@@ -4513,17 +4376,14 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // is REFUTED-unchecked (exit 7), never REFUTED-cex.
   if (have_refuted && (!have_top || (top_result.verdict != Verdict::Proven && top_result.verdict != Verdict::Refuted))) {
     if (fail_fast_refute) {
-      const bool skipped      = !have_top;
-      top_result              = refuted_result;
-      top_result.verdict      = Verdict::Undecided;
-      top_result.cause_detail = std::format(
-          "block '{}' REFUTED at its boundary; escalation disabled (formal.lec.hier_refute=fail) so the top never confirmed it",
-          refuted_def);
-      top_result.detail = std::format("hierarchical: {}{}; block result: {}",
-                                      top_result.cause_detail,
-                                      skipped ? "" : " (the top itself did not settle)",
-                                      top_result.detail);
-      have_top          = true;
+      const bool skipped = !have_top;
+      top_result = refuted_result;
+      top_result.verdict = Verdict::Undecided;
+      top_result.cause_detail
+          = std::format("block '{}' REFUTED at its boundary; escalation disabled (formal.lec.hier_refute=fail) so the top never confirmed it", refuted_def);
+      top_result.detail
+          = std::format("hierarchical: {}{}; block result: {}", top_result.cause_detail, skipped ? "" : " (the top itself did not settle)", top_result.detail);
+      have_top = true;
     } else if (have_top) {
       adopt_cause(top_result, top_result);  // the top's own cause decides; the note below is a diagnostic
       top_result.detail += std::format("; child '{}' differs at its boundary (a block diagnostic, not the top's answer)", refuted_def);
@@ -4533,8 +4393,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     if (auto ti = order_ix.find(top_key); ti != order_ix.end() && bounded_proof[ti->second] != 0) {
       top_result.bounded = true;  // some premise in the tree was only bounded
       // PROVEN-bounded(n): n is the shallowest bounded leg of the composition.
-      if (composed_bounded_steps[ti->second] > 0
-          && (top_result.checked_steps <= 0 || composed_bounded_steps[ti->second] < top_result.checked_steps)) {
+      if (composed_bounded_steps[ti->second] > 0 && (top_result.checked_steps <= 0 || composed_bounded_steps[ti->second] < top_result.checked_steps)) {
         top_result.checked_steps = composed_bounded_steps[ti->second];
       }
     }
@@ -4543,9 +4402,9 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // top_key is force-paired above, so run_def always reaches the top: no top
     // result is a driver bug (REFUTED-unexplained), never an empty miter --
     // nothing_compared would read as REFUTED-vacuous.
-    top_result.verdict      = Verdict::Undecided;
+    top_result.verdict = Verdict::Undecided;
     top_result.cause_detail = std::format("hierarchical driver produced no result for top '{}': a LiveHD bug to report", top_name);
-    top_result.detail       = top_result.cause_detail;
+    top_result.detail = top_result.cause_detail;
   }
   // lhd.stats: the run total, ASSIGNED not accumulated — top_result is a copy
   // of some def's Query_result (the top's, or a refuted descendant's), so its
@@ -4660,7 +4519,7 @@ int lecfail_signed_width(std::string_view suffix) {
   if (p >= suffix.size() || suffix[p] != 'S') {
     return 0;
   }
-  int    n = 0;
+  int n = 0;
   size_t q = p + 1;
   for (; q < suffix.size() && std::isdigit(static_cast<unsigned char>(suffix[q])) != 0; ++q) {
     n = n * 10 + (suffix[q] - '0');
@@ -4672,11 +4531,11 @@ int lecfail_signed_width(std::string_view suffix) {
 }
 
 struct Lecfail_mod {
-  std::string                                      name;
-  std::string                                      text;       // full module source
-  std::vector<std::pair<std::string, std::string>> inputs;     // {name, ":type" suffix or ""}
-  std::vector<std::pair<std::string, std::string>> outputs;    // {name, ":type@[..]" suffix or ""}
-  std::vector<Lecfail_leaf>                        in_leaves;  // `inputs` flattened to scalars
+  std::string name;
+  std::string text;                                          // full module source
+  std::vector<std::pair<std::string, std::string>> inputs;   // {name, ":type" suffix or ""}
+  std::vector<std::pair<std::string, std::string>> outputs;  // {name, ":type@[..]" suffix or ""}
+  std::vector<Lecfail_leaf> in_leaves;                       // `inputs` flattened to scalars
 };
 
 // Simple (unqualified) module name: the tail after the last '.' (a graph named
@@ -4744,11 +4603,11 @@ void lecfail_parse_io(std::string_view list, std::vector<std::pair<std::string, 
     if (b == std::string_view::npos) {
       return;
     }
-    item         = item.substr(b, e - b + 1);
+    item = item.substr(b, e - b + 1);
     // The name/type separator is the first ':' outside a quoted name AND outside
     // any nesting (a struct field's own ':' must not split the port).
     size_t colon = std::string_view::npos;
-    int    depth = 0;
+    int depth = 0;
     for (size_t i = 0; i < item.size(); ++i) {
       const char c = item[i];
       if (c == '`') {
@@ -4772,7 +4631,7 @@ void lecfail_parse_io(std::string_view list, std::vector<std::pair<std::string, 
       out.emplace_back(std::string(item.substr(0, colon)), std::string(item.substr(colon)));
     }
   };
-  int    depth = 0;
+  int depth = 0;
   size_t start = 0;
   for (size_t i = 0; i <= list.size(); ++i) {
     if (i == list.size()) {
@@ -4805,7 +4664,7 @@ void lecfail_parse_io(std::string_view list, std::vector<std::pair<std::string, 
 // prp_writer emits for a severed struct net) correctly stays one leaf.
 void lecfail_expand_leaves(const std::string& name, const std::string& suffix, std::vector<Lecfail_leaf>& out) {
   std::string_view s(suffix);
-  size_t           p = (!s.empty() && s[0] == ':') ? 1 : 0;
+  size_t p = (!s.empty() && s[0] == ':') ? 1 : 0;
   while (p < s.size() && (s[p] == ' ' || s[p] == '\t')) {
     ++p;
   }
@@ -4841,9 +4700,9 @@ constexpr std::string_view lecfail_lambda_kws[] = {"mod", "comb", "pipe", "fluid
 size_t lecfail_header_name_pos(std::string_view text) {
   auto is_blank = [](char c) { return c == ' ' || c == '\t'; };
   for (size_t ls = 0; ls <= text.size();) {
-    const size_t nl  = text.find('\n', ls);
+    const size_t nl = text.find('\n', ls);
     const size_t end = nl == std::string_view::npos ? text.size() : nl;
-    size_t       p   = ls;
+    size_t p = ls;
     while (p < end && is_blank(text[p])) {
       ++p;
     }
@@ -4919,7 +4778,7 @@ bool lecfail_parse_header(std::string_view text, Lecfail_mod& m) {
   if (ic == std::string_view::npos) {
     return false;
   }
-  size_t body  = text.find('{', ic);
+  size_t body = text.find('{', ic);
   size_t arrow = text.find("->", ic);
   if (arrow != std::string_view::npos && (body == std::string_view::npos || arrow < body)) {
     size_t oo = text.find('(', arrow);
@@ -4970,16 +4829,16 @@ void lecfail_parse_text(const std::string& text, std::vector<Lecfail_mod>& mods)
     // on the redeclaration. Give it to the FIRST slice only — the fallback
     // concatenates whole modules of one file in order, so one copy still leads.
     const std::string prologue = text.substr(0, starts.front());
-    bool              first    = true;
+    bool first = true;
     for (size_t i = 0; i < starts.size(); ++i) {
-      const size_t      end  = (i + 1 < starts.size()) ? starts[i + 1] : text.size();
+      const size_t end = (i + 1 < starts.size()) ? starts[i + 1] : text.size();
       const std::string body = text.substr(starts[i], end - starts[i]);
-      Lecfail_mod       m;
+      Lecfail_mod m;
       if (!lecfail_parse_header(body, m)) {
         continue;
       }
       m.text = first ? prologue + body : body;
-      first  = false;
+      first = false;
       mods.push_back(std::move(m));
     }
   }
@@ -4987,12 +4846,12 @@ void lecfail_parse_text(const std::string& text, std::vector<Lecfail_mod>& mods)
 
 std::vector<Lecfail_mod> lecfail_parse_dir(const std::string& dir) {
   std::vector<Lecfail_mod> mods;
-  std::error_code          ec;
+  std::error_code ec;
   for (auto& de : fs::directory_iterator(dir, ec)) {
     if (!de.is_regular_file() || de.path().extension() != ".prp") {
       continue;
     }
-    std::ifstream     ifs(de.path());
+    std::ifstream ifs(de.path());
     std::stringstream ss;
     ss << ifs.rdbuf();
     lecfail_parse_text(ss.str(), mods);
@@ -5027,16 +4886,16 @@ std::vector<Lecfail_mod> lecfail_parse_file(const std::string& path) {
 std::string lecfail_strip_sibling_imports(std::string_view text) {
   std::string out;
   for (size_t pos = 0; pos < text.size();) {
-    const size_t nl   = text.find('\n', pos);
-    const size_t end  = nl == std::string_view::npos ? text.size() : nl;
-    const auto   line = text.substr(pos, end - pos);
-    bool         drop = false;
+    const size_t nl = text.find('\n', pos);
+    const size_t end = nl == std::string_view::npos ? text.size() : nl;
+    const auto line = text.substr(pos, end - pos);
+    bool drop = false;
     if (line.starts_with("const ")) {
       const size_t imp = line.find(" = import(\"");
-      const size_t q2  = imp == std::string_view::npos ? std::string_view::npos : line.find("\")", imp + 11);
+      const size_t q2 = imp == std::string_view::npos ? std::string_view::npos : line.find("\")", imp + 11);
       if (q2 != std::string_view::npos) {
         const auto path = line.substr(imp + 11, q2 - (imp + 11));
-        drop            = path.find('.') != std::string_view::npos;  // `file.entity` — a sibling lambda
+        drop = path.find('.') != std::string_view::npos;  // `file.entity` — a sibling lambda
       }
     }
     if (!drop) {
@@ -5090,21 +4949,21 @@ bool lecfail_is_def_site(const std::string& s, size_t i) {
 // stale `lg="side.from"` reference and any signal named like a module are
 // untouched).
 std::string lecfail_rename(const std::string& s, const std::string& from, const std::string& to) {
-  auto        is_ident = [](char c) { return (std::isalnum(static_cast<unsigned char>(c)) != 0) || c == '_'; };
+  auto is_ident = [](char c) { return (std::isalnum(static_cast<unsigned char>(c)) != 0) || c == '_'; };
   std::string out;
   out.reserve(s.size());
   size_t i = 0;
   while (i < s.size()) {
     if (s.compare(i, from.size(), from) == 0) {
-      bool   lb = i == 0 || !is_ident(s[i - 1]);
-      size_t j  = i + from.size();
-      bool   rb = j >= s.size() || !is_ident(s[j]);
+      bool lb = i == 0 || !is_ident(s[i - 1]);
+      size_t j = i + from.size();
+      bool rb = j >= s.size() || !is_ident(s[j]);
       if (lb && rb) {
-        bool def  = lecfail_is_def_site(s, i);
+        bool def = lecfail_is_def_site(s, i);
         bool inst = j < s.size() && s[j] == '(';
         if (def || inst) {
           out += to;
-          i    = j;
+          i = j;
           continue;
         }
       }
@@ -5148,12 +5007,12 @@ std::string lecfail_type_params(const std::string& text, const absl::flat_hash_m
   std::vector<std::pair<std::string, std::string>> decls;
   lecfail_parse_io(std::string_view(text).substr(io + 1, ic - io - 1), decls);
   std::string rebuilt;
-  bool        changed = false;
+  bool changed = false;
   for (const auto& [name, suffix] : decls) {
     std::string raw = name + suffix;
     if (suffix.empty()) {  // untyped
       if (auto it = width_of.find(name); it != width_of.end()) {
-        raw     = name + std::format(":U{}", it->second);
+        raw = name + std::format(":U{}", it->second);
         changed = true;
       }
     }
@@ -5169,18 +5028,18 @@ std::string lecfail_type_params(const std::string& text, const absl::flat_hash_m
 // `lhd compile ... --emit-dir pyrope:` (clean process isolation; reuses the
 // tested front-end + prp_writer flow). Returns false when the side has no LNAST
 // path (lg:/yosys-verilog) or the compile fails.
-bool lecfail_emit_side(const std::string& lhd_bin, const Options& opts, const std::string& kind, const std::string& path,
-                       const std::string& outdir, const std::string& scratch, const std::string& log) {
+bool lecfail_emit_side(const std::string& lhd_bin, const Options& opts, const std::string& kind, const std::string& path, const std::string& outdir,
+                       const std::string& scratch, const std::string& log) {
   ensure_dir(outdir);
   ensure_dir(scratch);
   std::string sidearg = kind == "lg" ? "lg:" + path : (kind == "ln" ? "ln:" + path : path);
-  std::string cmd     = shell_quote(lhd_bin) + " compile " + shell_quote(sidearg) + " --emit-dir " + shell_quote("pyrope:" + outdir)
-                        + " --workdir " + shell_quote(scratch);
+  std::string cmd
+      = shell_quote(lhd_bin) + " compile " + shell_quote(sidearg) + " --emit-dir " + shell_quote("pyrope:" + outdir) + " --workdir " + shell_quote(scratch);
   if (kind == "verilog") {
     cmd += " --reader " + shell_quote(opts.reader);
   }
-  cmd    += " >> " + shell_quote(log) + " 2>&1";
-  int st  = std::system(cmd.c_str());
+  cmd += " >> " + shell_quote(log) + " 2>&1";
+  int st = std::system(cmd.c_str());
   return WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 
@@ -5199,8 +5058,8 @@ bool lecfail_prp_top_is_pub(const std::string& path, const std::string& top) {
   for (const char* kw : {"mod", "comb", "pipe", "fluid"}) {
     const std::string needle = std::string("pub ") + kw + " " + top;
     for (size_t p = text.find(needle); p != std::string::npos; p = text.find(needle, p + 1)) {
-      const size_t e     = p + needle.size();
-      const char   after = e < text.size() ? text[e] : ' ';
+      const size_t e = p + needle.size();
+      const char after = e < text.size() ? text[e] : ' ';
       if (after == '(' || after == ':' || after == ' ' || after == '\t' || after == '\n' || after == '\r') {
         return true;
       }
@@ -5241,38 +5100,28 @@ static void emit_witness_json(const std::string& path, std::string_view kind, st
     root_file = t.root_src.substr(0, p);
     root_line = t.root_src.substr(p + 1);
   }
-  std::string j  = "{\n";
-  j             += std::format("  \"schema_version\": 1,\n  \"kind\": \"{}\",\n", esc(kind));
-  j             += std::format("  \"impl\": \"{}\",\n  \"ref\": \"{}\",\n", esc(impl), esc(ref));
-  j             += std::format("  \"reset_cycles\": {},\n  \"diverge_cycle\": {},\n", t.reset_cycles, t.diverge_cycle);
-  j             += "  \"diverge_outputs\": [";
+  std::string j = "{\n";
+  j += std::format("  \"schema_version\": 1,\n  \"kind\": \"{}\",\n", esc(kind));
+  j += std::format("  \"impl\": \"{}\",\n  \"ref\": \"{}\",\n", esc(impl), esc(ref));
+  j += std::format("  \"reset_cycles\": {},\n  \"diverge_cycle\": {},\n", t.reset_cycles, t.diverge_cycle);
+  j += "  \"diverge_outputs\": [";
   for (size_t i = 0; i < t.diverge_outputs.size(); ++i) {
     j += std::format("{}\"{}\"", i ? ", " : "", esc(t.diverge_outputs[i]));
   }
   j += "],\n";
   if (t.root_cycle >= 0) {
-    j += std::format(
-        "  \"root_cut\": {{\"key\": \"{}\", \"cycle\": {}, \"ref\": \"{}\", \"impl\": \"{}\", \"file\": \"{}\", \"line\": {}}},\n",
-        esc(t.root_key),
-        t.root_cycle,
-        esc(t.root_ref),
-        esc(t.root_impl),
-        esc(root_file),
-        root_line.empty() ? "0" : root_line);
+    j += std::format("  \"root_cut\": {{\"key\": \"{}\", \"cycle\": {}, \"ref\": \"{}\", \"impl\": \"{}\", \"file\": \"{}\", \"line\": {}}},\n",
+                     esc(t.root_key), t.root_cycle, esc(t.root_ref), esc(t.root_impl), esc(root_file), root_line.empty() ? "0" : root_line);
   } else {
     j += "  \"root_cut\": null,\n";
   }
   j += "  \"trace\": {\n    \"cycles\": [\n";
   for (size_t c = 0; c < t.cycles.size(); ++c) {
-    const auto& cy  = t.cycles[c];
-    j              += std::format("      {{\"reset_asserted\": {}, \"inputs\": [", cy.reset_asserted ? "true" : "false");
+    const auto& cy = t.cycles[c];
+    j += std::format("      {{\"reset_asserted\": {}, \"inputs\": [", cy.reset_asserted ? "true" : "false");
     for (size_t i = 0; i < cy.inputs.size(); ++i) {
-      const auto& in  = cy.inputs[i];
-      j              += std::format("{}{{\"name\": \"{}\", \"value\": \"{}\", \"width\": {}}}",
-                                    i ? ", " : "",
-                                    esc(in.name),
-                                    esc(in.value),
-                                    in.width);
+      const auto& in = cy.inputs[i];
+      j += std::format("{}{{\"name\": \"{}\", \"value\": \"{}\", \"width\": {}}}", i ? ", " : "", esc(in.name), esc(in.value), in.width);
     }
     j += std::format("]}}{}\n", c + 1 < t.cycles.size() ? "," : "");
   }
@@ -5285,11 +5134,10 @@ static void emit_witness_json(const std::string& path, std::string_view kind, st
 
 // The generator proper. `impl_top`/`ref_top` are the two designs' TOP graph names
 // (unqualified names are matched against the re-emitted modules).
-void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_result& r, const std::string& impl_top_full,
-                          const std::string& ref_top_full, const std::string& simfail, bool run_sim) {
-  auto skip = [&](std::string_view why) {
-    livehd::diag::outcome("pass.lec", "simfail-skip", "io").msg("formal.simfail testbench not generated: {}", why).emit();
-  };
+void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_result& r, const std::string& impl_top_full, const std::string& ref_top_full,
+                          const std::string& simfail, bool run_sim) {
+  auto skip
+      = [&](std::string_view why) { livehd::diag::outcome("pass.lec", "simfail-skip", "io").msg("formal.simfail testbench not generated: {}", why).emit(); };
   if (r.trace.empty()) {
     skip("the verdict carries no reproducible input trace (inductive single-step CEX, or witnesses disabled)");
     return;
@@ -5298,7 +5146,7 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   const std::string simfail_path = opts.workdir + "/" + simfail;
   // Preserve the full counterexample even when a graph-only side has no LNAST
   // and cannot be re-emitted as a Pyrope simulation testbench.
-  const std::string json_path    = simfail_path.substr(0, simfail_path.size() - 4) + ".json";
+  const std::string json_path = simfail_path.substr(0, simfail_path.size() - 4) + ".json";
   emit_witness_json(json_path, "simfail", opts.impl_path, opts.ref_path, r.trace);
   if (fs::exists(json_path)) {
     res.outputs.push_back(json_path);
@@ -5317,15 +5165,13 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   // Phase 2/3 of the lec-on-failure flow: re-emitting both sides as Pyrope shells
   // out to `lhd` twice, so announce the target up front (the write itself is quick;
   // the side re-emit is the slow part).
-  livehd::diag::outcome("pass.lec", "simfail-creating-prp", "progress")
-      .msg("lec: creating counterexample simulation test {}", simfail_path)
-      .emit();
+  livehd::diag::outcome("pass.lec", "simfail-creating-prp", "progress").msg("lec: creating counterexample simulation test {}", simfail_path).emit();
 
   const std::string lhd_bin = livehd::file_utils::get_exe_path() + "/lhd";
 
-  std::string       impl_top = lecfail_simple_name(impl_top_full);
-  std::string       ref_top  = lecfail_simple_name(ref_top_full);
-  const std::string wrapper  = "__simfail_dut_pair";
+  std::string impl_top = lecfail_simple_name(impl_top_full);
+  std::string ref_top = lecfail_simple_name(ref_top_full);
+  const std::string wrapper = "__simfail_dut_pair";
 
   // Prefer IMPORTING the original sources: the testbench then references the two
   // designs by `import("<file>.<top>")` instead of inlining renamed copies, so
@@ -5335,11 +5181,10 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   // import unit name, and two same-named units would collide. Otherwise fall
   // back to the self-contained inline form (renamed copies) built below.
   const std::string impl_stem = fs::path(opts.impl_path).stem().string();
-  const std::string ref_stem  = fs::path(opts.ref_path).stem().string();
-  const bool        prp_pair
-      = opts.impl_kind == "pyrope" && opts.ref_kind == "pyrope" && !impl_stem.empty() && !ref_stem.empty() && impl_stem != ref_stem;
-  const bool impl_pub   = prp_pair && lecfail_prp_top_is_pub(opts.impl_path, impl_top);
-  const bool ref_pub    = prp_pair && lecfail_prp_top_is_pub(opts.ref_path, ref_top);
+  const std::string ref_stem = fs::path(opts.ref_path).stem().string();
+  const bool prp_pair = opts.impl_kind == "pyrope" && opts.ref_kind == "pyrope" && !impl_stem.empty() && !ref_stem.empty() && impl_stem != ref_stem;
+  const bool impl_pub = prp_pair && lecfail_prp_top_is_pub(opts.impl_path, impl_top);
+  const bool ref_pub = prp_pair && lecfail_prp_top_is_pub(opts.ref_path, ref_top);
   const bool can_import = prp_pair && impl_pub && ref_pub;
 
   // A Pyrope pair that qualifies EXCEPT for a non-`pub` top gets the inline copy
@@ -5376,22 +5221,22 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   std::vector<Lecfail_mod> ref_mods;
   if (can_import) {
     impl_mods = lecfail_parse_file(opts.impl_path);
-    ref_mods  = lecfail_parse_file(opts.ref_path);
+    ref_mods = lecfail_parse_file(opts.ref_path);
     if (impl_mods.empty() || ref_mods.empty()) {
       skip("no lambda header could be parsed from a side's .prp");
       return;
     }
   } else {
     const std::string impl_dir = opts.workdir + "/lecfail_impl_prp";
-    const std::string ref_dir  = opts.workdir + "/lecfail_ref_prp";
-    const std::string log      = next_log_path(opts, "formal.simfail");
+    const std::string ref_dir = opts.workdir + "/lecfail_ref_prp";
+    const std::string log = next_log_path(opts, "formal.simfail");
     if (!lecfail_emit_side(lhd_bin, opts, opts.impl_kind, opts.impl_path, impl_dir, opts.workdir + "/lecfail_impl_w", log)
         || !lecfail_emit_side(lhd_bin, opts, opts.ref_kind, opts.ref_path, ref_dir, opts.workdir + "/lecfail_ref_w", log)) {
       skip(std::format("a side could not be re-emitted as Pyrope (lg:/yosys-verilog sides have no LNAST); see {}", log));
       return;
     }
     impl_mods = lecfail_parse_dir(impl_dir);
-    ref_mods  = lecfail_parse_dir(ref_dir);
+    ref_mods = lecfail_parse_dir(ref_dir);
     if (impl_mods.empty() || ref_mods.empty()) {
       skip("no Pyrope modules were re-emitted for a side");
       return;
@@ -5437,7 +5282,7 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
     return nullptr;
   };
   const Lecfail_mod* impl_m = find_mod(impl_mods, impl_top);
-  const Lecfail_mod* ref_m  = find_mod(ref_mods, ref_top);
+  const Lecfail_mod* ref_m = find_mod(ref_mods, ref_top);
   if (impl_m == nullptr || ref_m == nullptr || impl_m->outputs.empty() || ref_m->outputs.empty()) {
     skip("could not locate both TOP modules (or a side exposes no outputs) in the re-emitted Pyrope");
     return;
@@ -5485,10 +5330,10 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   };
 
   // Union of the two tops' input LEAVES (order: impl first, then ref extras).
-  std::vector<Wport>                            win;
+  std::vector<Wport> win;
   absl::flat_hash_map<std::string, std::string> flat_of;  // dotted -> wrapper port
-  absl::flat_hash_set<std::string>              flat_used;
-  auto                                          add_leaves = [&](const std::vector<Lecfail_leaf>& leaves) {
+  absl::flat_hash_set<std::string> flat_used;
+  auto add_leaves = [&](const std::vector<Lecfail_leaf>& leaves) {
     for (const auto& lf : leaves) {
       if (flat_of.contains(lf.dotted)) {
         continue;
@@ -5522,8 +5367,7 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   // Every `mod` output MUST declare a landing cycle, and a re-emitted `comb`
   // side carries only a type (`:u64`) — so a wrapper over a combinational DUT
   // needs an explicit `@[]` (the unconstrained opt-out) or it does not compile.
-  auto ocycle
-      = [](std::string_view suf) { return suf.find("@[") == std::string_view::npos ? std::string{suf} + "@[]" : std::string{suf}; };
+  auto ocycle = [](std::string_view suf) { return suf.find("@[") == std::string_view::npos ? std::string{suf} + "@[]" : std::string{suf}; };
   std::string sig_out;
   for (const auto& [n, suf] : impl_m->outputs) {
     sig_out += (sig_out.empty() ? "" : ", ") + std::format("impl_{}{}", n, ocycle(suf));
@@ -5555,8 +5399,7 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
         continue;
       }
       std::string actual = lecfail_flat_ident(lf.dotted, it->second);
-      const bool  sig    = lecfail_is_clock_type(lf.type) || lecfail_is_reset_type(lf.type) || clock_port.contains(it->second)
-                           || reset_port.contains(it->second);
+      const bool sig = lecfail_is_clock_type(lf.type) || lecfail_is_reset_type(lf.type) || clock_port.contains(it->second) || reset_port.contains(it->second);
       if (const bool want = lecfail_is_bool_type(lf.type); !sig && want != bool_port.contains(it->second)) {
         actual = std::format("{}({})", want ? "Bool" : "U1", actual);
       } else if (const int sw = lecfail_signed_width(lf.type); !sig && !want && sw > 0) {
@@ -5586,16 +5429,16 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   };
   // The wrapper calls each side by the imported const name (`implmod`/`refmod`)
   // when importing, else by the (possibly renamed) inlined module name.
-  const std::string impl_callee  = can_import ? std::string{"implmod"} : impl_top;
-  const std::string ref_callee   = can_import ? std::string{"refmod"} : ref_top;
-  std::string       wrap_text    = std::format("mod {}({}) -> ({}) {{\n", wrapper, sig_in, sig_out);
-  wrap_text                     += side_body(impl_callee, impl_m, "impl_", "_lec_impl");
-  wrap_text                     += side_body(ref_callee, ref_m, "ref_", "_lec_ref");
-  wrap_text                     += "}\n";
+  const std::string impl_callee = can_import ? std::string{"implmod"} : impl_top;
+  const std::string ref_callee = can_import ? std::string{"refmod"} : ref_top;
+  std::string wrap_text = std::format("mod {}({}) -> ({}) {{\n", wrapper, sig_in, sig_out);
+  wrap_text += side_body(impl_callee, impl_m, "impl_", "_lec_impl");
+  wrap_text += side_body(ref_callee, ref_m, "ref_", "_lec_ref");
+  wrap_text += "}\n";
 
   // ---- build the test: per-cycle stimulus arrays indexed by `clock` -------
-  const int ncyc   = static_cast<int>(r.trace.cycles.size());
-  auto      val_at = [&](const std::string& name, int c) -> std::string {
+  const int ncyc = static_cast<int>(r.trace.cycles.size());
+  auto val_at = [&](const std::string& name, int c) -> std::string {
     for (const auto& in : r.trace.cycles[static_cast<size_t>(c)].inputs) {
       if (in.name == name) {
         return in.value;
@@ -5606,8 +5449,7 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   // The implicit reset: a trace input named `reset` that is NOT a declared port
   // (Pyrope-origin designs drive their registers off it). An explicit reset PORT
   // is instead driven by name like any other input.
-  const bool reset_is_port
-      = std::any_of(win.begin(), win.end(), [](const Wport& w) { return lecfail_trace_name(w.dotted) == "reset"; });
+  const bool reset_is_port = std::any_of(win.begin(), win.end(), [](const Wport& w) { return lecfail_trace_name(w.dotted) == "reset"; });
   const bool implicit_reset = width_of.count("reset") != 0 && !reset_is_port;
 
   std::string test_text = std::format("test {} {{\n  mut _lec_dut = {}\n", test_name, wrapper);
@@ -5640,9 +5482,7 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
     if (clock_port.contains(w.flat)) {
       continue;  // a Clock is the sim clock, never poked
     }
-    test_text += std::format("    _lec_dut.{} = _drv_{}[clock]{}\n",
-                             lecfail_flat_ident(w.dotted, w.flat),
-                             w.flat,
+    test_text += std::format("    _lec_dut.{} = _drv_{}[clock]{}\n", lecfail_flat_ident(w.dotted, w.flat), w.flat,
                              bool_port.contains(w.flat) || reset_port.contains(w.flat) ? " != 0" : "");
   }
   test_text += "    step\n  }\n}\n";
@@ -5656,17 +5496,13 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   // positionally so their `import("<stem>.<top>")` resolve to the co-loaded units
   // (edit either .prp, re-run, the fix flows through); the inline form is a single
   // self-contained file.
-  const std::string rerun
-      = can_import ? std::format("lhd sim {} {} {} --set sim.vcd=true --workdir <dir>", opts.impl_path, opts.ref_path, simfail_path)
-                   : std::format("lhd sim {} --set sim.vcd=true --workdir <dir>", simfail_path);
+  const std::string rerun = can_import ? std::format("lhd sim {} {} {} --set sim.vcd=true --workdir <dir>", opts.impl_path, opts.ref_path, simfail_path)
+                                       : std::format("lhd sim {} --set sim.vcd=true --workdir <dir>", simfail_path);
   // F7: the source-mapped root cut — the first diverging STATE cut the output
   // inherits, stamped with the impl-side `file:line` of the flop's declaration.
   std::string rootcut;
   if (r.trace.root_cycle >= 0) {
-    rootcut = std::format("// Root cut: {} (ref={} impl={}){}\n",
-                          r.trace.root_key,
-                          r.trace.root_ref,
-                          r.trace.root_impl,
+    rootcut = std::format("// Root cut: {} (ref={} impl={}){}\n", r.trace.root_key, r.trace.root_ref, r.trace.root_impl,
                           r.trace.root_src.empty() ? std::string{} : std::format(" at {}", r.trace.root_src));
   }
   std::string out = std::format(
@@ -5677,15 +5513,7 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
       "// Divergence at cycle {}: {}\n"
       "{}"
       "// Re-run:  {}   (dumps {}.vcd)\n\n",
-      test_name,
-      opts.impl_path,
-      opts.ref_path,
-      ncyc,
-      r.trace.reset_cycles,
-      r.trace.diverge_cycle,
-      divtxt.empty() ? "(see verdict)" : divtxt,
-      rootcut,
-      rerun,
+      test_name, opts.impl_path, opts.ref_path, ncyc, r.trace.reset_cycles, r.trace.diverge_cycle, divtxt.empty() ? "(see verdict)" : divtxt, rootcut, rerun,
       test_name);
   if (can_import) {
     // Reference the ORIGINAL sources by their `<file-stem>.<top>` import key.
@@ -5726,12 +5554,10 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   }
   // Phase 3/3 of the lec-on-failure flow: `lhd sim` on the testbench dumps the
   // waveform; announce the target up front (the sim run is the slow part).
-  livehd::diag::outcome("pass.lec", "simfail-creating-vcd", "progress")
-      .msg("lec: creating counterexample waveform {}/{}.vcd", opts.workdir, test_name)
-      .emit();
+  livehd::diag::outcome("pass.lec", "simfail-creating-vcd", "progress").msg("lec: creating counterexample waveform {}/{}.vcd", opts.workdir, test_name).emit();
   // Run it: one instance -> one VCD at <workdir>/<test_name>.vcd.
   const std::string sim_log = next_log_path(opts, "formal.simfail_run");
-  std::string       cmd     = shell_quote(lhd_bin) + " sim ";
+  std::string cmd = shell_quote(lhd_bin) + " sim ";
   // Import form: pass both original sources positionally so the testbench's
   // `import("<stem>.<top>")` resolve to the co-loaded units.
   if (can_import) {
@@ -5750,17 +5576,15 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
       cmd += " --set " + shell_quote(k + "=" + v);
     }
   }
-  cmd             += " >> " + shell_quote(sim_log) + " 2>&1";
-  int         st   = std::system(cmd.c_str());
-  std::string vcd  = std::format("{}/{}.vcd", opts.workdir, test_name);
+  cmd += " >> " + shell_quote(sim_log) + " 2>&1";
+  int st = std::system(cmd.c_str());
+  std::string vcd = std::format("{}/{}.vcd", opts.workdir, test_name);
   if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && fs::exists(vcd)) {
     res.outputs.push_back(vcd);
     res.recipe_steps.push_back(std::format("formal.simfail_run VCD -> {}", vcd));
     std::print("lec: wrote counterexample waveform {}\n", vcd);
   } else {
-    livehd::diag::warn("pass.lec", "simfail-sim", "io")
-        .msg("formal.simfail_run: `lhd sim {}` did not produce {} (see {})", simfail_path, vcd, sim_log)
-        .emit();
+    livehd::diag::warn("pass.lec", "simfail-sim", "io").msg("formal.simfail_run: `lhd sim {}` did not produce {} (see {})", simfail_path, vcd, sim_log).emit();
   }
 }
 
@@ -5778,49 +5602,44 @@ void lec_command(Options& opts, Result& res) {
       .emit();
 #endif
   if (opts.impl_path.empty() || opts.ref_path.empty()) {
-    throw Lhd_error{"usage",
-                    "lec requires --impl KIND:PATH and --ref KIND:PATH",
-                    "sides: verilog:/pyrope:/ln:/lg: or a bare .v/.sv/.prp path"};
+    throw Lhd_error{"usage", "lec requires --impl KIND:PATH and --ref KIND:PATH", "sides: verilog:/pyrope:/ln:/lg: or a bare .v/.sv/.prp path"};
   }
 
   // lgyosys is a debug comparison request: native Slang/default LEC always
   // runs first, followed by the independent lgcheck oracle.
-  const auto        label            = formal_labels(opts);
+  const auto label = formal_labels(opts);
   // ONE loud watchdog per process (owner rule 2026-12-02): a livelock guard that FAILS the run naming the
   // stage and the work counters; it never decides a verdict.
   livehd::Work_watchdog::arm("formal.watchdog_s", std::atoll(label("watchdog_s", "86400").c_str()));
   livehd::Work_watchdog::stage("lec: loading the designs");
-  auto              o                = livehd::lec::parse_formal_options(label, formal_integer, formal_boolean);
+  auto o = livehd::lec::parse_formal_options(label, formal_integer, formal_boolean);
   const std::string requested_solver = o.solver;
   if (requested_solver != "cvc5" && requested_solver != "bitwuzla" && requested_solver != "lgyosys") {
-    throw Lhd_error{"usage",
-                    std::format("--set formal.solver expects cvc5|bitwuzla|lgyosys, got '{}'", requested_solver),
+    throw Lhd_error{"usage", std::format("--set formal.solver expects cvc5|bitwuzla|lgyosys, got '{}'", requested_solver),
                     "cvc5 (default) | bitwuzla | lgyosys (default native LEC plus lgcheck comparison)"};
   }
-  const bool        yosys_comparison = requested_solver == "lgyosys";
-  const std::string solver           = yosys_comparison ? "cvc5" : requested_solver;
+  const bool yosys_comparison = requested_solver == "lgyosys";
+  const std::string solver = yosys_comparison ? "cvc5" : requested_solver;
   livehd::lec::Effort effort;
   // DEFAULT CONTRACT (owner-approved 2026-10-13): formal.effort=test. An
   // explicit `proof` restores the proof-only defaults. An UNSET effort whose
   // other options a sampled preset cannot serve falls back to `proof` so those
   // flows keep working; an EXPLICIT sampled preset with them is a usage error.
-  const std::string   effort_label    = label("effort", "");
-  const bool          effort_explicit = !effort_label.empty();
+  const std::string effort_label = label("effort", "");
+  const bool effort_explicit = !effort_label.empty();
   try {
     effort = livehd::lec::parse_effort(effort_explicit ? effort_label : std::string{livehd::lec::kDefaultLecEffort});
   } catch (const std::invalid_argument& error) {
     throw Lhd_error{"usage", error.what(), "choose quick-check, test, long-check, verify, or proof"};
   }
   if (!effort_explicit
-      && (requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc")
-          || formal_boolean(label("cross", "false")) || label("phase", "after_reset") != "after_reset")) {
+      && (requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc") || formal_boolean(label("cross", "false"))
+          || label("phase", "after_reset") != "after_reset")) {
     effort = livehd::lec::Effort::Legacy;
   }
   const bool sampled_effort = livehd::lec::is_sampled(effort);
   if (sampled_effort && (requested_solver != "cvc5" || (label("engine", "auto") != "auto" && label("engine", "auto") != "bmc"))) {
-    throw Lhd_error{"usage",
-                    "sampled effort presets require cvc5 and engine=auto or bmc",
-                    "use formal.effort=verify for proof engines"};
+    throw Lhd_error{"usage", "sampled effort presets require cvc5 and engine=auto or bmc", "use formal.effort=verify for proof engines"};
   }
   if (sampled_effort && formal_boolean(label("cross", "false"))) {
     throw Lhd_error{"usage", "sampled effort presets do not produce a verdict for proof cross-checking", "omit formal.cross"};
@@ -5837,21 +5656,18 @@ void lec_command(Options& opts, Result& res) {
   // rather than silently ignored; re-admitting it later would be an explicit
   // opt-in flag, never a bare positional.
   if (!opts.files.empty()) {
-    throw Lhd_error{"usage",
-                    std::format("lec: unexpected positional input '{}'", opts.files.front()),
+    throw Lhd_error{"usage", std::format("lec: unexpected positional input '{}'", opts.files.front()),
                     "lec takes no formal-block sidecar: blocks are independent tests, proved by `lhd formal verify "
                     "<design> <sidecar>`. An environment constraint for lec belongs in the design itself, where it is "
                     "in force for every check"};
   }
   if (!opts.formal_filter.empty()) {
-    throw Lhd_error{"usage",
-                    "lec: --formal selects formal blocks, which lec does not consume",
-                    "use `lhd formal verify <design> <sidecar> --formal <glob>`"};
+    throw Lhd_error{"usage", "lec: --formal selects formal blocks, which lec does not consume", "use `lhd formal verify <design> <sidecar> --formal <glob>`"};
   }
 
-  const bool   assume_check = o.assume_check;
-  Eprp_var     ref_var;
-  Eprp_var     impl_var;
+  const bool assume_check = o.assume_check;
+  Eprp_var ref_var;
+  Eprp_var impl_var;
   // pass.formal is still a compile pipeline stage with compile.formal.* labels.
   // Bridge the ONE canonical public option into that load gate; no second user
   // option is registered or documented.
@@ -5875,9 +5691,9 @@ void lec_command(Options& opts, Result& res) {
   // real implementation (a negedge stage, or a mapped-cell netlist body the
   // check cannot see into): both keep what they are instead.
   if (formal_boolean(label("fflop", "true"))) {
-    Phase_timer                                  preparation(res, "lec.fflop");
+    Phase_timer preparation(res, "lec.fflop");
     std::optional<livehd::formal::Verdict_cache> certificates;
-    livehd::lec::Fluid_prover                    prove;
+    livehd::lec::Fluid_prover prove;
     if (workdir_set && opts.incremental && label("retry", "changed") != "all") {
       prove = [&](hhds::Graph* ref, hhds::Graph* impl, const livehd::lec::Lec_options& options) {
         return prove_fluid_flop(certificates, opts.workdir, ref, impl, options);
@@ -5894,7 +5710,7 @@ void lec_command(Options& opts, Result& res) {
       ~Clear_resolver() { livehd::fflop::set_cell_resolver({}); }
     } clear_resolver;
     std::set<std::string> keys[2];
-    int                   si = 0;
+    int si = 0;
     for (auto* side : {&ref_var, &impl_var}) {
       for (const auto& g : side->graphs) {
         if (g) {
@@ -5904,8 +5720,7 @@ void lec_command(Options& opts, Result& res) {
                 keys[si].insert(k);
                 return false;
               },
-              true,
-              prove);
+              true, prove);
         }
       }
       ++si;
@@ -5934,11 +5749,7 @@ void lec_command(Options& opts, Result& res) {
     for (auto* side : {&ref_var, &impl_var}) {
       for (const auto& g : side->graphs) {
         if (g && !both.empty()) {
-          const int n = livehd::lec::collapse_verified_fluid_flops(
-              *g,
-              [&](const std::string& k) { return both.contains(k); },
-              false,
-              prove);
+          const int n = livehd::lec::collapse_verified_fluid_flops(*g, [&](const std::string& k) { return both.contains(k); }, false, prove);
           if (n > 0) {
             // Expand here: expand_fflop_cells skips a graph it already scanned
             // (the compile pipeline's own expansion), and the encoder models
@@ -5950,9 +5761,7 @@ void lec_command(Options& opts, Result& res) {
       }
     }
     if (collapsed > 0) {
-      livehd::diag::info("pass.lec", "fflop-collapsed", "progress")
-          .msg("{} verified fluid flop instance(s) paired as Fflop cells", collapsed)
-          .emit();
+      livehd::diag::info("pass.lec", "fflop-collapsed", "progress").msg("{} verified fluid flop instance(s) paired as Fflop cells", collapsed).emit();
     }
     if (certificates) {
       certificates->save();
@@ -5985,7 +5794,7 @@ void lec_command(Options& opts, Result& res) {
   // Pick the top module on each side: explicit --{ref,impl}-top, else --top,
   // else the sole module (pick_top_graph: exact name or unambiguous entity
   // fallback with a diag warning).
-  auto ref_g  = pick_top_graph(ref_var, opts.ref_top, opts.top, "ref", "lec", "pass.lec");
+  auto ref_g = pick_top_graph(ref_var, opts.ref_top, opts.top, "ref", "lec", "pass.lec");
   auto impl_g = pick_top_graph(impl_var, opts.impl_top, opts.top, "impl", "lec", "pass.lec");
 
   // The options PINNED an engine (anything but engine=auto, or an explicit
@@ -6003,8 +5812,8 @@ void lec_command(Options& opts, Result& res) {
     std::print("lec: '{}' {} ({})\n", impl_g->get_name(), t.word, why);
     res.lec.present = true;
     res.lec.verdict = t.json;
-    res.lec.effort  = std::string{livehd::lec::effort_name(effort)};
-    res.lec.solver  = solver;
+    res.lec.effort = std::string{livehd::lec::effort_name(effort)};
+    res.lec.solver = solver;
     conclude_outcome(t, "pass.lec", "lec", std::format("'{}' {}", impl_g->get_name(), why), hint);
   };
 
@@ -6022,22 +5831,19 @@ void lec_command(Options& opts, Result& res) {
   // the run rather than added to it. (A file-typed side's front end, which ran
   // in between, is not charged: it is elaboration, not proof preparation, and
   // it cannot stop at a deadline anyway.)
-  const int  run_work_units = std::atoi(label("work_budget", effort == livehd::lec::Effort::Verify ? "0" : "120").c_str());
+  const int run_work_units = std::atoi(label("work_budget", effort == livehd::lec::Effort::Verify ? "0" : "120").c_str());
   // DETERMINISTIC (owner rule 2026-12-02): the allowance is counted WORK
   // (livehd::work_clock: cvc5 resource units + charged preparation steps), not
   // wall time, so the same run stops at the same point on any machine and load.
-  const auto run_work_end
-      = run_work_units > 0 ? livehd::work_clock::now() + std::chrono::seconds(run_work_units) : livehd::work_clock::time_point{};
-  auto run_budget_spent
-      = [&] { return run_work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= run_work_end; };
+  const auto run_work_end = run_work_units > 0 ? livehd::work_clock::now() + std::chrono::seconds(run_work_units) : livehd::work_clock::time_point{};
+  auto run_budget_spent = [&] { return run_work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= run_work_end; };
   // A preparation step found the budget spent: TIMEOUT-budget, nothing queried.
   // Each step below that walks a whole side (or loads a library) asks first.
   auto prep_budget_spent = [&](std::string_view stage) {
     if (!run_budget_spent()) {
       return false;
     }
-    refuse_presolve(livehd::lec::Outcome::Timeout_budget,
-                    std::format("work_budget exhausted (formal.work_budget={} units) {}", run_work_units, stage),
+    refuse_presolve(livehd::lec::Outcome::Timeout_budget, std::format("work_budget exhausted (formal.work_budget={} units) {}", run_work_units, stage),
                     "raise formal.work_budget");
     return true;
   };
@@ -6055,9 +5861,7 @@ void lec_command(Options& opts, Result& res) {
     if (iface.budget_spent) {
       refuse_presolve(
           livehd::lec::Outcome::Timeout_budget,
-          std::format(
-              "work_budget exhausted (formal.work_budget={} units) in the top-interface check (one-sided input observability)",
-              run_work_units),
+          std::format("work_budget exhausted (formal.work_budget={} units) in the top-interface check (one-sided input observability)", run_work_units),
           "raise formal.work_budget, or give both tops the same input port names");
       return;
     }
@@ -6066,8 +5870,7 @@ void lec_command(Options& opts, Result& res) {
       if (!iface.unused.empty()) {
         why += "; also " + absl::StrJoin(iface.unused, "; ");
       }
-      refuse_presolve(livehd::lec::Outcome::Refuted_interface,
-                      why,
+      refuse_presolve(livehd::lec::Outcome::Refuted_interface, why,
                       "the two tops must declare the same port names (widths may differ; an input that reaches no "
                       "output, e.g. one feeding only assertions, may be one-sided). Rename the port, add it to the other "
                       "side, or pick the matching tops with --ref-top/--impl-top");
@@ -6084,7 +5887,7 @@ void lec_command(Options& opts, Result& res) {
   // non-cross path; in cross mode we additionally run lgcheck and assert
   // agreement (the strongest encoder check).
   o.collapse = opts.collapse;
-  o.trust    = opts.trust;
+  o.trust = opts.trust;
   livehd::lec::parse_comparison_options(o, label, formal_integer, formal_boolean);
   // pass.formal has already proved every checked obligation it could. What is
   // active is a proven assume or a contract (explicit nocheck, or all
@@ -6096,26 +5899,26 @@ void lec_command(Options& opts, Result& res) {
   if (prep_budget_spent("before proof preparation began")) {
     return;
   }
-  const auto ref_assumes  = design_assume_occurrences(ref_g.get());
+  const auto ref_assumes = design_assume_occurrences(ref_g.get());
   const auto impl_assumes = design_assume_occurrences(impl_g.get());
-  o.proven_assumes        = ref_assumes.proven + impl_assumes.proven;
-  o.unchecked_assumes     = ref_assumes.unchecked + impl_assumes.unchecked;
-  o.design_assumes        = o.proven_assumes + o.unchecked_assumes > 0;
-  o.assumption_key        = std::format("design:{}:{}", o.proven_assumes + o.unchecked_assumes, assume_check ? 1 : 0);
-  o.solver                = solver;  // lgyosys compares the native cvc5 run against lgcheck
-  o.state_pairing         = formal_boolean(label("state_pairing", "true"));
-  o.jobs                = static_cast<int>(livehd::Job_manager::global().ceiling());
-  o.effort              = effort;
+  o.proven_assumes = ref_assumes.proven + impl_assumes.proven;
+  o.unchecked_assumes = ref_assumes.unchecked + impl_assumes.unchecked;
+  o.design_assumes = o.proven_assumes + o.unchecked_assumes > 0;
+  o.assumption_key = std::format("design:{}:{}", o.proven_assumes + o.unchecked_assumes, assume_check ? 1 : 0);
+  o.solver = solver;  // lgyosys compares the native cvc5 run against lgcheck
+  o.state_pairing = formal_boolean(label("state_pairing", "true"));
+  o.jobs = static_cast<int>(livehd::Job_manager::global().ceiling());
+  o.effort = effort;
   if (effort == livehd::lec::Effort::Verify) {
     o.work_budget = std::atoi(label("work_budget", "0").c_str());
   }
   // Proof scheduling retains the per-definition minimum allowance. Sampled
   // runs use timeout as a wall-clock cap without extending it to this floor.
-  o.min_work            = 1;  // per-unit floor (s) once the shared formal.work_budget total is spent (internal)
-  o.confirm_work        = std::atoi(label("confirm_work", "30").c_str());
-  o.spec_mining_work    = std::atoi(label("spec_mining_work", "0").c_str());
+  o.min_work = 1;  // per-unit floor (s) once the shared formal.work_budget total is spent (internal)
+  o.confirm_work = std::atoi(label("confirm_work", "30").c_str());
+  o.spec_mining_work = std::atoi(label("spec_mining_work", "0").c_str());
   // Statistics are selected once by --stats / lhd.stats.
-  o.stats               = opts.stats;
+  o.stats = opts.stats;
   if (label("effort", "") == "proof" && o.work_budget > 0) {
     o._work_end = run_work_end;
   }
@@ -6128,7 +5931,7 @@ void lec_command(Options& opts, Result& res) {
       if (!fs::is_regular_file(path)) {
         throw Lhd_error{"missing_file", std::format("formal.lec.match file not found: {}", path), ""};
       }
-      std::ifstream     f(path);
+      std::ifstream f(path);
       std::stringstream ss;
       ss << f.rdbuf();
       text = ss.str();
@@ -6141,10 +5944,15 @@ void lec_command(Options& opts, Result& res) {
     // Each role takes the first spelling that resolves on that side: fflop.v's
     // and the cell's (q, priv_qValidla2) or the Pyrope `___fflop_*` mod's (qr, qValid).
     const auto resolves = [](hhds::Graph* g, const std::string& n) {
-      return livehd::lec::match_names_error(g, g, {{n, n}}).empty();
+      return livehd::lec::match_names_error(g, g,
+                                            {
+                                                {n, n}
+      })
+          .empty();
     };
-    static const std::array<std::vector<std::string>, 4> kRoles{{
-        {".q", ".qr"}, {".shadowq"}, {".shadowValid"}, {".priv_qValidla2", ".qValid"}}};
+    static const std::array<std::vector<std::string>, 4> kRoles{
+        {{".q", ".qr"}, {".shadowq"}, {".shadowValid"}, {".priv_qValidla2", ".qValid"}}
+    };
     std::vector<std::pair<std::string, std::string>> pairs;
     for (const auto& [a, b] : o.match) {
       if (resolves(ref_g.get(), a) || resolves(impl_g.get(), b)) {
@@ -6208,8 +6016,8 @@ void lec_command(Options& opts, Result& res) {
   if (!opts.libs.empty() && prep_budget_spent("before loading the --lib cell models")) {
     return;
   }
-  auto        library     = load_sub_lib(opts, "lec", "the cell-model library, e.g. --lib lg:models");
-  auto&       sub_lib     = library.graphs;
+  auto library = load_sub_lib(opts, "lec", "the cell-model library, e.g. --lib lg:models");
+  auto& sub_lib = library.graphs;
   const auto* sub_lib_ptr = sub_lib.empty() ? nullptr : &sub_lib;
 
   // ── 2f-latch M8: EDGE NORMALIZATION, MITER-WIDE ───────────────────────────
@@ -6282,30 +6090,18 @@ void lec_command(Options& opts, Result& res) {
     // shared with ref_defs — mutating one would be a cross-side edit).
     // Linear in the spliced size, and under the run deadline: a netlist whose
     // top absorbs thousands of region instances (cva6) spends real time here.
-    bool       inline_budget_spent = false;
-    const auto ref_flat            = inline_instances_missing_from_other_side(sub_lib,
-                                                                   ref_var.graphs,
-                                                                   impl_var.graphs,
-                                                                   ref_g.get(),
-                                                                   nullptr,
-                                                                   run_work_end,
-                                                                   &inline_budget_spent);
-    const auto impl_flat           = inline_budget_spent ? size_t{0}
-                                                         : inline_instances_missing_from_other_side(sub_lib,
-                                                                                          impl_var.graphs,
-                                                                                          ref_var.graphs,
-                                                                                          impl_g.get(),
-                                                                                          nullptr,
-                                                                                          run_work_end,
-                                                                                          &inline_budget_spent);
+    bool inline_budget_spent = false;
+    const auto ref_flat
+        = inline_instances_missing_from_other_side(sub_lib, ref_var.graphs, impl_var.graphs, ref_g.get(), nullptr, run_work_end, &inline_budget_spent);
+    const auto impl_flat = inline_budget_spent ? size_t{0}
+                                               : inline_instances_missing_from_other_side(sub_lib, impl_var.graphs, ref_var.graphs, impl_g.get(), nullptr,
+                                                                                          run_work_end, &inline_budget_spent);
     if (inline_budget_spent) {
       refuse_presolve(livehd::lec::Outcome::Timeout_budget,
                       std::format("work_budget exhausted (formal.work_budget={} units) while inlining the instances one hierarchy "
                                   "absorbed ({} ref, {} impl "
                                   "spliced so far)",
-                                  run_work_units,
-                                  ref_flat,
-                                  impl_flat),
+                                  run_work_units, ref_flat, impl_flat),
                       "raise formal.work_budget, or compare designs that keep the same hierarchy");
       return;
     }
@@ -6326,7 +6122,7 @@ void lec_command(Options& opts, Result& res) {
         }
         return names;
       };
-      const auto ref_names  = names_of(ref_var.graphs);
+      const auto ref_names = names_of(ref_var.graphs);
       const auto impl_names = names_of(impl_var.graphs);
       auto prune = [&](std::vector<hhds::Graph*>& defs, hhds::Graph* top, const absl::flat_hash_set<std::string>& other_names) {
         std::erase_if(defs, [&](hhds::Graph* d) {
@@ -6358,7 +6154,7 @@ void lec_command(Options& opts, Result& res) {
       // Under the run deadline, checked between graphs (a cprop of one graph
       // cannot stop part-way): on cva6 this step alone ran ~7 min.
       absl::flat_hash_set<hhds::Graph*> simplified;
-      auto                              simplify_after_inline = [&](const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
+      auto simplify_after_inline = [&](const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
         for (const auto& sp : graphs) {
           auto* g = sp.get();
           if (g == nullptr || sub_lib.find(g->get_gid()) != sub_lib.end() || !simplified.insert(g).second) {
@@ -6375,7 +6171,7 @@ void lec_command(Options& opts, Result& res) {
           // e-graph engine creates is stamped; a rewrite whose cell cannot be is not applied.
           livehd::Fold_options fold;
           fold.bitwidth_follows = false;
-          fold.site             = "formal.lec.preflight";
+          fold.site = "formal.lec.preflight";
           livehd::fold_body(sp, fold);
         }
         return true;
@@ -6384,8 +6180,7 @@ void lec_command(Options& opts, Result& res) {
         refuse_presolve(livehd::lec::Outcome::Timeout_budget,
                         std::format("work_budget exhausted (formal.work_budget={} units) while simplifying the graphs the inlining "
                                     "changed ({} of them done)",
-                                    run_work_units,
-                                    simplified.size() - 1),
+                                    run_work_units, simplified.size() - 1),
                         "raise formal.work_budget, or compare designs that keep the same hierarchy");
         return;
       }
@@ -6398,23 +6193,16 @@ void lec_command(Options& opts, Result& res) {
             continue;
           }
           auto sio = hn.get_subnode_io();
-          std::fprintf(stderr,
-                       "[LEC_COLLAPSE] after-prep %s HIER-VIEW sub '%s' def '%s'\n",
-                       side == ref_g.get() ? "ref " : "impl",
-                       std::string(hn.get_hier_name()).c_str(),
-                       sio == nullptr ? "?" : std::string(sio->get_name()).c_str());
+          std::fprintf(stderr, "[LEC_COLLAPSE] after-prep %s HIER-VIEW sub '%s' def '%s'\n", side == ref_g.get() ? "ref " : "impl",
+                       std::string(hn.get_hier_name()).c_str(), sio == nullptr ? "?" : std::string(sio->get_name()).c_str());
         }
         for (auto n : side->body().nodes()) {
           if (livehd::graph_util::type_op_of(n) != Ntype_op::Sub || sub_lib.find(n.get_subnode_gid()) != sub_lib.end()) {
             continue;
           }
           auto sio = n.get_subnode_io();
-          std::fprintf(stderr,
-                       "[LEC_COLLAPSE] after-prep %s top sub '%s' def '%s' out_edges=%d body=%d\n",
-                       side == ref_g.get() ? "ref " : "impl",
-                       std::string(n.get_name()).c_str(),
-                       sio == nullptr ? "?" : std::string(sio->get_name()).c_str(),
-                       n.has_out_edges() ? 1 : 0,
+          std::fprintf(stderr, "[LEC_COLLAPSE] after-prep %s top sub '%s' def '%s' out_edges=%d body=%d\n", side == ref_g.get() ? "ref " : "impl",
+                       std::string(n.get_name()).c_str(), sio == nullptr ? "?" : std::string(sio->get_name()).c_str(), n.has_out_edges() ? 1 : 0,
                        n.get_subnode_graph() != nullptr ? 1 : 0);
         }
       }
@@ -6430,22 +6218,13 @@ void lec_command(Options& opts, Result& res) {
     // `formal.phase_sched` (the default) the encoder's READ-ONLY four-microstep
     // schedule takes the design instead, which composes across hierarchy
     // because it rewrites nothing; only without it is a decline a refusal.
-    const auto tb = livehd::single_edge::prepare_time_base(sub_lib,
-                                                           ref_g.get(),
-                                                           ref_defs,
-                                                           impl_g.get(),
-                                                           impl_defs,
-                                                           o.phase_sched,
-                                                           is_boxed,
-                                                           run_work_end);
+    const auto tb = livehd::single_edge::prepare_time_base(sub_lib, ref_g.get(), ref_defs, impl_g.get(), impl_defs, o.phase_sched, is_boxed, run_work_end);
     for (const auto& step : tb.recipe_steps) {
       res.recipe_steps.push_back(step);
     }
     if (tb.budget_spent) {
       refuse_presolve(livehd::lec::Outcome::Timeout_budget,
-                      std::format("work_budget exhausted (formal.work_budget={} units) in proof preparation ({})",
-                                  run_work_units,
-                                  tb.budget_stage),
+                      std::format("work_budget exhausted (formal.work_budget={} units) in proof preparation ({})", run_work_units, tb.budget_stage),
                       "raise formal.work_budget");
       return;
     }
@@ -6454,14 +6233,12 @@ void lec_command(Options& opts, Result& res) {
       // read-only phase schedule (formal.lec.phase_sched, on by default) is what
       // takes a declined design, and the options turned it off: REFUTED-unchecked.
       const char* which = tb.declined_ref ? "ref" : "impl";
-      auto*       g_bad = tb.declined_ref ? ref_g.get() : impl_g.get();
+      auto* g_bad = tb.declined_ref ? ref_g.get() : impl_g.get();
       livehd::single_edge::normalize(g_bad, tb.declined_ref ? ref_defs : impl_defs, {});
       refuse_presolve(livehd::lec::Outcome::Refuted_unchecked,
                       std::format("edge normalization declined on the {} side '{}' ({}) and formal.lec.phase_sched=false "
                                   "disabled the phase schedule that models it",
-                                  which,
-                                  g_bad->get_name(),
-                                  tb.decline_reason),
+                                  which, g_bad->get_name(), tb.decline_reason),
                       "drop formal.lec.phase_sched=false: a partial or one-sided lowering would compare the two designs in "
                       "different time bases");
       return;
@@ -6481,7 +6258,7 @@ void lec_command(Options& opts, Result& res) {
       // enables on both sides, symmetrically (pass/lec/lib_cell_prep.hpp).
       // A cell whose model does not bind to it by port name refuses the run:
       // leaving it opaque would schedule the two sides differently again.
-      size_t                    n_cells = 0;
+      size_t n_cells = 0;
       std::vector<hhds::Graph*> sides{ref_g.get()};
       if (impl_g.get() != ref_g.get()) {
         sides.push_back(impl_g.get());
@@ -6492,16 +6269,14 @@ void lec_command(Options& opts, Result& res) {
         }
         const auto cr = livehd::lec::inline_clock_latch_enable_cells(sub_lib, side, is_boxed);
         if (!cr.error.empty()) {
-          refuse_presolve(livehd::lec::Outcome::Refuted_unsupported,
-                          cr.error,
+          refuse_presolve(livehd::lec::Outcome::Refuted_unsupported, cr.error,
                           "a --lib model must declare every port of the instance by name and width; nothing was compared");
           return;
         }
         n_cells += cr.spliced;
       }
       if (n_cells > 0) {
-        res.recipe_steps.emplace_back(
-            std::format("pass.lec phase_sched: inlined {} clock-dependent --lib cell(s) on latch enables", n_cells));
+        res.recipe_steps.emplace_back(std::format("pass.lec phase_sched: inlined {} clock-dependent --lib cell(s) on latch enables", n_cells));
       }
     }
     if (tb.applied) {
@@ -6512,11 +6287,8 @@ void lec_command(Options& opts, Result& res) {
         o.bound *= tb.slots;
       }
       lec_single_edge_slots = tb.slots;
-      res.recipe_steps.emplace_back(std::format("pass.single_edge slots:{} ref_latches:{} impl_latches:{} bound:{}",
-                                                tb.slots,
-                                                tb.ref_latches,
-                                                tb.impl_latches,
-                                                o.bound));
+      res.recipe_steps.emplace_back(
+          std::format("pass.single_edge slots:{} ref_latches:{} impl_latches:{} bound:{}", tb.slots, tb.ref_latches, tb.impl_latches, o.bound));
     }
   }
 
@@ -6526,8 +6298,7 @@ void lec_command(Options& opts, Result& res) {
   for (auto* side : {ref_g.get(), impl_g.get()}) {
     for (auto node : side->grouped_hierarchy().nodes()) {
       if (auto error = livehd::lec::mixed_memory_edge_error(node, o.ignore_memory); !error.empty()) {
-        refuse_presolve(livehd::lec::Outcome::Refuted_unsupported,
-                        std::format("lec cannot model a mixed-edge memory: {}", error),
+        refuse_presolve(livehd::lec::Outcome::Refuted_unsupported, std::format("lec cannot model a mixed-edge memory: {}", error),
                         "exclude that memory from the comparison with --set formal.ignore_memory=<name> (disclosed), or "
                         "give each memory port a single clock edge");
         return;
@@ -6539,11 +6310,7 @@ void lec_command(Options& opts, Result& res) {
   // announce the (possibly long, quiet) SMT detection up front so a slow solve is
   // legible instead of looking like a hang.
   livehd::diag::info("pass.lec", "lec-detecting", "progress")
-      .msg("lec: detecting equivalence of '{}' vs '{}' (engine={}, solver={}, {})",
-           impl_g->get_name(),
-           ref_g->get_name(),
-           o.engine,
-           o.solver,
+      .msg("lec: detecting equivalence of '{}' vs '{}' (engine={}, solver={}, {})", impl_g->get_name(), ref_g->get_name(), o.engine, o.solver,
            o.work_budget > 0 ? std::format("timeout={}s", o.work_budget) : std::string{"no timeout"})
       .emit();
 
@@ -6573,7 +6340,7 @@ void lec_command(Options& opts, Result& res) {
     // the formal path creates --workdir, and only `save()` ever needed it to
     // already exist.
     ensure_dir(opts.workdir);
-    vcache        = std::make_unique<livehd::formal::Verdict_cache>(opts.workdir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
+    vcache = std::make_unique<livehd::formal::Verdict_cache>(opts.workdir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
     // Read side of the cone cache: hand the engine the whole PROVEN digest set
     // ONCE, by value. It rides the Lec_options copy into every forked worker,
     // so no worker ever opens this file -- it just checks membership and skips
@@ -6587,20 +6354,20 @@ void lec_command(Options& opts, Result& res) {
   livehd::graph_util::require_sized_design(*ref_g, "pass.lec");
   livehd::graph_util::require_sized_design(*impl_g, "pass.lec");
 
-  livehd::lec::Query_result                    r;
+  livehd::lec::Query_result r;
   // lhd.stats: per-def (name, conflicts) ranking, filled by the hierarchical
   // driver only (the flat path is one def, so the totals already say it all).
   std::vector<std::pair<std::string, int64_t>> cvc5_hot;
-  bool                                         sampled_verdict = false;
+  bool sampled_verdict = false;
   if (sampled_effort) {
     // Sample the requested top with concrete children. A tested child is never
     // a premise, and cached proofs must not replace the requested fresh work.
-    auto sample_opts       = o;
-    sample_opts.engine     = "bmc";
+    auto sample_opts = o;
+    sample_opts.engine = "bmc";
     sample_opts.partitions = 1;
-    sample_opts.split      = "none";
+    sample_opts.split = "none";
     res.recipe_steps.emplace_back(std::format("pass.lec effort:{} engine:bmc", livehd::lec::effort_name(effort)));
-    r               = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), sample_opts, &sub_lib);
+    r = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), sample_opts, &sub_lib);
     sampled_verdict = true;
     // The sampler is ONE engine (concrete-hierarchy BMC). When it cannot model
     // the design -- a collapsed/trusted/ignored box, a phase schedule only the
@@ -6610,18 +6377,16 @@ void lec_command(Options& opts, Result& res) {
     if (r.verdict == livehd::lec::Verdict::Undecided && r.unsupported) {
       const std::string why = r.detail;
       std::print("lec: sampled testing ({}) cannot run on this design; escalating to the proof engines (formal.effort=proof): {}\n",
-                 livehd::lec::effort_name(effort),
-                 why);
-      res.recipe_steps.emplace_back(
-          std::format("pass.lec effort:{} -> proof (sampling cannot model the design)", livehd::lec::effort_name(effort)));
-      effort   = livehd::lec::Effort::Legacy;
+                 livehd::lec::effort_name(effort), why);
+      res.recipe_steps.emplace_back(std::format("pass.lec effort:{} -> proof (sampling cannot model the design)", livehd::lec::effort_name(effort)));
+      effort = livehd::lec::Effort::Legacy;
       o.effort = effort;
       // The proof engines get what is LEFT of the run's budget, never a fresh
       // one: formal.work_budget bounds the whole run, escalation included.
       if (o.work_budget > 0) {
         o._work_end = run_work_end;
       }
-      r               = livehd::lec::Query_result{};
+      r = livehd::lec::Query_result{};
       sampled_verdict = false;
       open_verdict_cache();  // a proof run now: reuse and store verdicts like one
     }
@@ -6632,7 +6397,7 @@ void lec_command(Options& opts, Result& res) {
     // Bottom-up: LEC every def leaves-first under `auto`, collapsing proven
     // children. The driver emits a per-def progress line itself; the TOP def's
     // verdict drives the exit policy below (like the single-design path).
-    const bool        retry_all   = label("retry", "changed") == "all";
+    const bool retry_all = label("retry", "changed") == "all";
     // DEFAULT: escalate. A module boundary is NOT part of the specification --
     // functionality legitimately moves ACROSS it between the two front-ends --
     // so an intermediate def that refutes is not a disproof of the design. The
@@ -6654,8 +6419,7 @@ void lec_command(Options& opts, Result& res) {
           .emit();
     }
     if (hier_refute != "fail" && hier_refute != "escalate") {
-      throw Lhd_error{"usage",
-                      std::format("--set formal.lec.hier_refute expects fail|escalate, got '{}'", hier_refute),
+      throw Lhd_error{"usage", std::format("--set formal.lec.hier_refute expects fail|escalate, got '{}'", hier_refute),
                       "fail (debug; a refuted block fails the run, its parents are skipped) | escalate (default; prove the "
                       "parents anyway, to confirm the block-boundary counterexample is reachable at the top)"};
     }
@@ -6676,8 +6440,7 @@ void lec_command(Options& opts, Result& res) {
     // `hier_refute=fail` (a debug mode) is defined in terms of it.
     const std::string hier_order = label("hier_order", "top_down");
     if (hier_order != "top_down" && hier_order != "bottom_up") {
-      throw Lhd_error{"usage",
-                      std::format("--set formal.lec.hier_order expects top_down|bottom_up, got '{}'", hier_order),
+      throw Lhd_error{"usage", std::format("--set formal.lec.hier_order expects top_down|bottom_up, got '{}'", hier_order),
                       "top_down (default; every def proved with all children boxed, premises discharged afterwards, "
                       "a refuting block absorbed by its parent) | bottom_up (legacy leaves-first: only an "
                       "already-proven child is boxed)"};
@@ -6689,27 +6452,13 @@ void lec_command(Options& opts, Result& res) {
     if (hier_order == "top_down" && hier_refute == "fail") {
       std::print("lec[hier]: formal.lec.hier_refute=fail forces the legacy bottom_up order\n");
     }
-    r = lec_hierarchical(res,
-                         ref_var,
-                         impl_var,
-                         std::string(ref_g->get_name()),
-                         ref_g.get(),
-                         impl_g.get(),
-                         o,
-                         sub_lib_ptr,
-                         vcache.get(),
-                         retry_all,
+    r = lec_hierarchical(res, ref_var, impl_var, std::string(ref_g->get_name()), ref_g.get(), impl_g.get(), o, sub_lib_ptr, vcache.get(), retry_all,
                          /*fail_fast_refute=*/hier_refute == "fail",
-                         /*top_down=*/top_down_hier,
-                         lec_single_edge_slots,
-                         o.stats ? &cvc5_hot : nullptr);
+                         /*top_down=*/top_down_hier, lec_single_edge_slots, o.stats ? &cvc5_hot : nullptr);
     if (vcache) {
       vcache->save();
       if (vcache->hits() > 0 || vcache->stores() > 0 || vcache->skips() > 0) {
-        std::print("lec[cache]: {} hit(s), {} stored, {} skipped-timeout ({}/formal_cache.json)\n",
-                   vcache->hits(),
-                   vcache->stores(),
-                   vcache->skips(),
+        std::print("lec[cache]: {} hit(s), {} stored, {} skipped-timeout ({}/formal_cache.json)\n", vcache->hits(), vcache->stores(), vcache->skips(),
                    opts.workdir);
       }
     }
@@ -6730,29 +6479,29 @@ void lec_command(Options& opts, Result& res) {
     // scope — flattened child flops are 3a-synth territory). The uncertain
     // discipline lives inside prove_equal; this path has no digest cache, so
     // the pairs only shape the solve.
-    bool                     pairs_from_hint = false;
+    bool pairs_from_hint = false;
     std::vector<std::string> flat_unpaired_ref, flat_unpaired_impl;  // for the result's state report
     if (o.state_pairing) {
       if (vcache != nullptr) {
         if (auto ph = vcache->pair_hint(lec_entity_of(impl_g->get_name())); ph.has_value()) {
           std::vector<std::string> dropped;
-          auto                     valid = livehd::lec::validate_uncertain_pairs(ref_g.get(), impl_g.get(), o, ph->pairs, &dropped);
+          auto valid = livehd::lec::validate_uncertain_pairs(ref_g.get(), impl_g.get(), o, ph->pairs, &dropped);
           if (dropped.empty() && !valid.empty()) {
             o.uncertain_match = std::move(valid);
-            pairs_from_hint   = true;
+            pairs_from_hint = true;
           }
         }
       }
       if (!pairs_from_hint) {
         livehd::semdiff::Semdiff_options so;
-        so.matching_names  = true;
-        so.state_pairing   = true;
+        so.matching_names = true;
+        so.state_pairing = true;
         so.project_state_bits = true;
-        so.seed_pairs      = o.match;
-        auto m             = livehd::semdiff::structural_match(ref_g.get(), impl_g.get(), so);
-        o._state_projections  = m.state_projections;
+        so.seed_pairs = o.match;
+        auto m = livehd::semdiff::structural_match(ref_g.get(), impl_g.get(), so);
+        o._state_projections = m.state_projections;
         o._memory_projections = m.memory_projections;
-        flat_unpaired_ref  = m.a_state_unpaired;
+        flat_unpaired_ref = m.a_state_unpaired;
         flat_unpaired_impl = m.b_state_unpaired;
         // 2f-lec diverged-use guard: keep genuinely-diverged memories uncollapsed.
         o.mem_diverged.clear();
@@ -6773,9 +6522,7 @@ void lec_command(Options& opts, Result& res) {
           o.uncertain_match = livehd::lec::validate_uncertain_pairs(ref_g.get(), impl_g.get(), o, fresh, nullptr);
         }
         if (!o.uncertain_match.empty()) {
-          std::print("lec: '{}' tier-2 state pairing: {} uncertain pair(s) injected ({} round(s))\n",
-                     impl_g->get_name(),
-                     o.uncertain_match.size(),
+          std::print("lec: '{}' tier-2 state pairing: {} uncertain pair(s) injected ({} round(s))\n", impl_g->get_name(), o.uncertain_match.size(),
                      m.state.rounds);
         }
         if (!m.a_state_unpaired.empty() || !m.b_state_unpaired.empty()) {
@@ -6789,10 +6536,7 @@ void lec_command(Options& opts, Result& res) {
             }
             return s;
           };
-          std::print("lec: '{}' tier-2 unpaired state: ref{{{}}} impl{{{}}}\n",
-                     impl_g->get_name(),
-                     capped(m.a_state_unpaired),
-                     capped(m.b_state_unpaired));
+          std::print("lec: '{}' tier-2 unpaired state: ref{{{}}} impl{{{}}}\n", impl_g->get_name(), capped(m.a_state_unpaired), capped(m.b_state_unpaired));
         }
       }
     }
@@ -6804,11 +6548,11 @@ void lec_command(Options& opts, Result& res) {
     // encode+solve entirely; an Unknown-ledger hit skips a re-grind that cannot
     // outspend the prior budget. Anonymous-state (undigestable) defs stay
     // uncacheable, exactly as in the hier path.
-    const bool                        flat_retry_all = label("retry", "changed") == "all";
+    const bool flat_retry_all = label("retry", "changed") == "all";
     livehd::semdiff::Canonical_digest dref_flat, dimpl_flat;
-    std::string                       flat_ckey;
-    bool                              flat_cacheable   = false;
-    bool                              settled_by_cache = false;
+    std::string flat_ckey;
+    bool flat_cacheable = false;
+    bool settled_by_cache = false;
     if (vcache != nullptr) {
       absl::flat_hash_map<hhds::Gid, hhds::Graph*> ref_gid2g, impl_gid2g;
       for (auto& g : ref_var.graphs) {
@@ -6835,39 +6579,33 @@ void lec_command(Options& opts, Result& res) {
         auto it = impl_gid2g.find(gid);
         return it == impl_gid2g.end() ? nullptr : it->second;
       };
-      dref_flat  = livehd::semdiff::canonical_digest(ref_g.get(), rdres);
+      dref_flat = livehd::semdiff::canonical_digest(ref_g.get(), rdres);
       dimpl_flat = livehd::semdiff::canonical_digest(impl_g.get(), idres);
       if (dref_flat.valid && dimpl_flat.valid) {
         flat_cacheable = true;
-        flat_ckey      = lec_pair_cache_key(dref_flat, dimpl_flat, o);
+        flat_ckey = lec_pair_cache_key(dref_flat, dimpl_flat, o);
         if (auto hit = vcache->lookup(flat_ckey); hit.has_value()) {
-          r.verdict       = livehd::lec::Verdict::Proven;
-          r.bounded       = hit->bounded;
+          r.verdict = livehd::lec::Verdict::Proven;
+          r.bounded = hit->bounded;
           r.checked_steps = hit->bounded ? hit->depth : 0;
-          r.engine        = "cache";
-          r.detail        = lec_cache_hit_detail(flat_ckey, *hit);
-          r.elapsed_work  = 0;
-          std::print("lec: '{}' {} (cache)\n",
-                     impl_g->get_name(),
-                     lec_top_outcome(r, engine_forced, lec_single_edge_slots, o.bound).word);
+          r.engine = "cache";
+          r.detail = lec_cache_hit_detail(flat_ckey, *hit);
+          r.elapsed_work = 0;
+          std::print("lec: '{}' {} (cache)\n", impl_g->get_name(), lec_top_outcome(r, engine_forced, lec_single_edge_slots, o.bound).word);
           settled_by_cache = true;
         } else if (!flat_retry_all && vcache->skip_budget_exhausted(flat_ckey, o.work_budget)) {
-          r.verdict    = livehd::lec::Verdict::Undecided;
-          r.engine     = "cache-skip";
+          r.verdict = livehd::lec::Verdict::Undecided;
+          r.engine = "cache-skip";
           // The ledger records TIMEOUT-budget results only (an attempt that hit
           // its budget), so a skip reports the same outcome the attempt did.
-          r.detail     = std::format(
-              "skipped: known timeout at >= this budget (formal.work_budget={}s; --set formal.retry=all to re-attempt)",
-              o.work_budget);
+          r.detail = std::format("skipped: known timeout at >= this budget (formal.work_budget={}s; --set formal.retry=all to re-attempt)", o.work_budget);
           r.elapsed_work = 0;
-          std::print("lec: '{}' {} (skipped: known timeout)\n",
-                     impl_g->get_name(),
-                     livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
+          std::print("lec: '{}' {} (skipped: known timeout)\n", impl_g->get_name(), livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
           settled_by_cache = true;
         }
       }
     }
-    auto t0              = livehd::work_clock::now();
+    auto t0 = livehd::work_clock::now();
     bool confirm_demoted = false;  // a collapsed REFUTE whose flat confirmation could not settle even deepened
     if (!settled_by_cache) {
       r = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), o, sub_lib_ptr);
@@ -6875,15 +6613,13 @@ void lec_command(Options& opts, Result& res) {
         // Same abstraction rule as the hierarchical driver: a REFUTE under a
         // manual --collapse can be an artifact of the box over-approximation, so
         // confirm FLAT before letting the exit policy report a fail.
-        std::print("lec: '{}' REFUTED under collapse ({} box def(s)) -> flat confirmation\n",
-                   impl_g->get_name(),
-                   o.collapse.size());
+        std::print("lec: '{}' REFUTED under collapse ({} box def(s)) -> flat confirmation\n", impl_g->get_name(), o.collapse.size());
         livehd::lec::Lec_options oflat = o;
         // Keep TRUSTED boxes (unmodeled cells); drop only the manual --collapse
         // boxes being confirmed. Clearing trust would re-flatten a latch and turn
         // this real counterexample into an encoder refusal (exit 7).
         oflat.collapse.assign(o.trust.begin(), o.trust.end());
-        auto      rf    = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), oflat, sub_lib_ptr);
+        auto rf = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), oflat, sub_lib_ptr);
         // Same rule as the hierarchical driver, INCLUDING its `flush > 0` guard:
         // a bounded "no CEX up to k" cannot by itself overrule a collapsed
         // REFUTE whose witness may need up to the flush depth more cycles to
@@ -6894,28 +6630,22 @@ void lec_command(Options& opts, Result& res) {
         const int flush = std::max(rf.reset_hold, r.reset_hold);
         if (rf.verdict == livehd::lec::Verdict::Proven && rf.bounded && flush > 0) {
           livehd::lec::Lec_options odeep = oflat;
-          odeep.bound                    = std::max(oflat.bound > 0 ? oflat.bound : 6, rf.checked_steps) + flush;
-          std::print("lec: '{}' flat confirmation only BOUNDED ({} step(s)) -> deepening to bound {} (+ flush depth {})\n",
-                     impl_g->get_name(),
-                     rf.checked_steps,
-                     odeep.bound,
-                     flush);
-          auto rd      = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), odeep, sub_lib_ptr);
-          rd.cvc5     += rf.cvc5;
+          odeep.bound = std::max(oflat.bound > 0 ? oflat.bound : 6, rf.checked_steps) + flush;
+          std::print("lec: '{}' flat confirmation only BOUNDED ({} step(s)) -> deepening to bound {} (+ flush depth {})\n", impl_g->get_name(),
+                     rf.checked_steps, odeep.bound, flush);
+          auto rd = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), odeep, sub_lib_ptr);
+          rd.cvc5 += rf.cvc5;
           rd.solve_work += rf.solve_work;  // the shallow flat leg really ran
           if (rd.verdict == livehd::lec::Verdict::Undecided) {
             // The shallow flat leg checked the requested bound from reset with
             // no counterexample: PROVEN-bounded(n) stands (owner ruling
             // 2026-10-14). The deepened run only tried to look further.
-            rf.detail += std::format("; deepened flat run (bound {}) did not settle ({}), so the checked depth stands",
-                                     odeep.bound,
+            rf.detail += std::format("; deepened flat run (bound {}) did not settle ({}), so the checked depth stands", odeep.bound,
                                      livehd::lec::undecided_cause(rd.detail, rd.unsupported).word);
-            rf.cvc5     = rd.cvc5;
-            rf.solve_work  = rd.solve_work;  // the deepened leg is usually the expensive one
+            rf.cvc5 = rd.cvc5;
+            rf.solve_work = rd.solve_work;  // the deepened leg is usually the expensive one
           } else {
-            rd.detail
-                = std::format("deepened flat confirmation (bound {} = {} + flush {}); ", odeep.bound, odeep.bound - flush, flush)
-                  + rd.detail;
+            rd.detail = std::format("deepened flat confirmation (bound {} = {} + flush {}); ", odeep.bound, odeep.bound - flush, flush) + rd.detail;
             rf = std::move(rd);
           }
         }
@@ -6926,12 +6656,12 @@ void lec_command(Options& opts, Result& res) {
         if (confirm_demoted) {
           adopt_cause(rf, rf);
         }
-        rf.detail      = "flat-confirm after collapsed-box REFUTE" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
-                         + (r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")");
-        rf.elapsed_work  = -1;          // the progress record carries the combined wall-clock below
-        rf.cvc5       += r.cvc5;      // the collapsed run's cvc5 effort was still spent (lhd.stats)
-        rf.solve_work   += r.solve_work;  // and so was its solve time
-        r              = std::move(rf);
+        rf.detail = "flat-confirm after collapsed-box REFUTE" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
+                    + (r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")");
+        rf.elapsed_work = -1;           // the progress record carries the combined wall-clock below
+        rf.cvc5 += r.cvc5;              // the collapsed run's cvc5 effort was still spent (lhd.stats)
+        rf.solve_work += r.solve_work;  // and so was its solve time
+        r = std::move(rf);
       }
       // int_blast=auto second leg (same rule as the hierarchical driver): a
       // solver-give-up undecided result earns one int-blasted re-solve at
@@ -6951,8 +6681,7 @@ void lec_command(Options& opts, Result& res) {
           r.detail = std::format(
               "refuted at trusted-box input (bbin:{}) — the boxed model is the contract (a trusted leaf may still treat "
               "that input as a don't-care); {}",
-              tb,
-              r.detail);
+              tb, r.detail);
         }
       }
     }
@@ -6963,8 +6692,7 @@ void lec_command(Options& opts, Result& res) {
       if (r.verdict == livehd::lec::Verdict::Proven) {
         if (flat_cacheable && !flat_ckey.empty()) {
           // definitive Proven only (rule F); a bounded one keeps its checked depth
-          vcache->insert(flat_ckey,
-                         {r.engine, r.detail, ms, r.bounded, r.bounded ? std::max(1, r.checked_steps > 0 ? r.checked_steps : o.bound) : 0});
+          vcache->insert(flat_ckey, {r.engine, r.detail, ms, r.bounded, r.bounded ? std::max(1, r.checked_steps > 0 ? r.checked_steps : o.bound) : 0});
         }
         if (!r.bounded) {  // a bounded pass is a fallback, not a winning strategy
           vcache->set_hint(std::string{impl_g->get_name()}, {r.engine, r.split_used, ms});
@@ -6983,23 +6711,15 @@ void lec_command(Options& opts, Result& res) {
     }
     if (r.verdict == livehd::lec::Verdict::Undecided || (r.verdict == livehd::lec::Verdict::Proven && r.bounded)) {
       std::map<std::string, Lec_state_report> reports;
-      reports[std::string{impl_g->get_name()}] = lec_unpaired_state_report(std::string{impl_g->get_name()},
-                                                                           ref_g.get(),
-                                                                           impl_g.get(),
-                                                                           flat_unpaired_ref,
-                                                                           flat_unpaired_impl,
-                                                                           o.uncertain_match,
-                                                                           r.uncertain_pairs_used);
+      reports[std::string{impl_g->get_name()}] = lec_unpaired_state_report(std::string{impl_g->get_name()}, ref_g.get(), impl_g.get(), flat_unpaired_ref,
+                                                                           flat_unpaired_impl, o.uncertain_match, r.uncertain_pairs_used);
       lec_publish_state_reports(res, reports);
     }
     lec_store_cones(vcache.get(), r);
     if (vcache != nullptr) {
       vcache->save();
       if (vcache->hits() > 0 || vcache->stores() > 0 || vcache->skips() > 0) {
-        std::print("lec[cache]: {} hit(s), {} stored, {} skipped-timeout ({}/formal_cache.json)\n",
-                   vcache->hits(),
-                   vcache->stores(),
-                   vcache->skips(),
+        std::print("lec[cache]: {} hit(s), {} stored, {} skipped-timeout ({}/formal_cache.json)\n", vcache->hits(), vcache->stores(), vcache->skips(),
                    opts.workdir);
       }
     }
@@ -7019,13 +6739,7 @@ void lec_command(Options& opts, Result& res) {
   if (o.stats) {
     livehd::lec::report_cvc5_stats("lec", r.cvc5, cvc5_hot);
     for (const auto& arm : r.arms) {
-      std::print("lec[arm]: {}:{} {} {}ms won={} killed={} queued={}\n",
-                 arm.engine,
-                 arm.profile,
-                 arm.verdict,
-                 arm.elapsed_work,
-                 arm.won,
-                 arm.killed,
+      std::print("lec[arm]: {}:{} {} {}ms won={} killed={} queued={}\n", arm.engine, arm.profile, arm.verdict, arm.elapsed_work, arm.won, arm.killed,
                  arm.queued);
     }
   }
@@ -7073,36 +6787,30 @@ void lec_command(Options& opts, Result& res) {
     r.detail += std::format(
         "; PROVEN with {} memory(ies) IGNORED (blackboxed, contents NOT compared — "
         "formal.ignore_memory={})",
-        o.ignore_memory.size(),
-        names);
+        o.ignore_memory.size(), names);
   }
 
   const auto& sampling = r.sampling;
-  const auto  top      = lec_top_outcome(r, engine_forced, lec_single_edge_slots, o.bound);
+  const auto top = lec_top_outcome(r, engine_forced, lec_single_edge_slots, o.bound);
   // REFUTED-vacuous has two readings: an empty comparison, or a CONTRADICTORY
   // assume set (it can prune away a real counterexample). There is no
   // PROVEN-vacuous (final owner ruling 2026-10-14): both exit 7, and the
   // message names which one and what to fix.
   const std::string_view lec_cause = r.cause_detail.empty() ? std::string_view{r.detail} : std::string_view{r.cause_detail};
-  const bool lec_contradictory     = lec_cause.find("CONTRADICTORY") != std::string_view::npos
-                                 || lec_cause.find("contradictory") != std::string_view::npos;
+  const bool lec_contradictory = lec_cause.find("CONTRADICTORY") != std::string_view::npos || lec_cause.find("contradictory") != std::string_view::npos;
   // The short reading of each word on the headline, ahead of the engine detail.
   auto lec_phrase = [&](const Top_outcome& t) -> std::string {
     switch (t.kind) {
       case livehd::lec::Outcome::Proven_full: return {};
       case livehd::lec::Outcome::Proven_bounded:
-        return std::format("no difference for {} design cycle(s) from reset, exhaustive over inputs; deeper cycles not checked",
-                           t.n);
+        return std::format("no difference for {} design cycle(s) from reset, exhaustive over inputs; deeper cycles not checked", t.n);
       case livehd::lec::Outcome::Refuted_vacuous:
         return lec_contradictory ? "the active assume set is CONTRADICTORY, so the comparison proved nothing"
                                  : "nothing to compare; the comparison proved nothing";
       case livehd::lec::Outcome::Tested_sampled:
-        return std::format("{} reached; {} input vectors, no mismatch{}; equivalence not proven",
-                           livehd::lec::effort_name(sampling.reached),
-                           sampling.vectors,
-                           sampling.reached != sampling.requested
-                               ? std::format("; requested {}", livehd::lec::effort_name(sampling.requested))
-                               : std::string{});
+        return std::format(
+            "{} reached; {} input vectors, no mismatch{}; equivalence not proven", livehd::lec::effort_name(sampling.reached), sampling.vectors,
+            sampling.reached != sampling.requested ? std::format("; requested {}", livehd::lec::effort_name(sampling.requested)) : std::string{});
       case livehd::lec::Outcome::Timeout_budget: return "formal.work_budget reached; neither proved nor refuted";
       case livehd::lec::Outcome::Timeout_memory: return "out of memory; neither proved nor refuted";
       case livehd::lec::Outcome::Refuted_cex:
@@ -7113,21 +6821,16 @@ void lec_command(Options& opts, Result& res) {
               r.unmatched_ref.empty() ? "impl" : "ref");
         }
         return "not equivalent";
-      case livehd::lec::Outcome::Refuted_interface: return "the top port names differ";
+      case livehd::lec::Outcome::Refuted_interface  : return "the top port names differ";
       case livehd::lec::Outcome::Refuted_unsupported: return "no engine can model or check this design";
-      case livehd::lec::Outcome::Refuted_unchecked: return "the selected options cannot decide it";
+      case livehd::lec::Outcome::Refuted_unchecked  : return "the selected options cannot decide it";
       case livehd::lec::Outcome::Refuted_unexplained: return "no recognized cause: a LiveHD bug to report";
     }
     return {};
   };
   auto print_headline = [&](const Top_outcome& t, const std::string& detail) {
     const std::string phrase = lec_phrase(t);
-    std::print("lec: '{}' {} ({}{}{})\n",
-               impl_g->get_name(),
-               t.word,
-               phrase,
-               phrase.empty() || detail.empty() ? "" : "; ",
-               detail);
+    std::print("lec: '{}' {} ({}{}{})\n", impl_g->get_name(), t.word, phrase, phrase.empty() || detail.empty() ? "" : "; ", detail);
   };
   // Machine-readable verdicts: `status`/exit code alone cannot tell a proof
   // from a timeout (see Result::Lec_verdict).
@@ -7135,7 +6838,7 @@ void lec_command(Options& opts, Result& res) {
     res.lec.present = true;
     res.lec.verdict = t.json;
     res.lec.bounded = t.kind == livehd::lec::Outcome::Proven_bounded;
-    res.lec.bound   = res.lec.bounded ? t.n : int64_t{0};
+    res.lec.bound = res.lec.bounded ? t.n : int64_t{0};
     res.lec.vectors = t.kind == livehd::lec::Outcome::Tested_sampled ? static_cast<uint64_t>(t.n) : uint64_t{0};
     // The deterministic work this run counted (livehd::work_clock on the driver thread: its own work, the
     // work its racers reported, and each hierarchy round's work charged at its barrier).
@@ -7145,25 +6848,18 @@ void lec_command(Options& opts, Result& res) {
   record_verdict(top);
   res.lec.effort = std::string{livehd::lec::effort_name(effort)};
   if (sampling.ran()) {
-    res.lec.sampled         = true;
-    res.lec.effort_reached  = std::string{livehd::lec::effort_name(sampling.reached)};
-    res.lec.sample_vectors  = sampling.vectors;
-    res.lec.sample_traces   = sampling.traces;
-    res.lec.sample_partial  = sampling.partial;
-    res.lec.sample_queries  = sampling.queries;
-    res.lec.sample_capped   = sampling.unknown;
+    res.lec.sampled = true;
+    res.lec.effort_reached = std::string{livehd::lec::effort_name(sampling.reached)};
+    res.lec.sample_vectors = sampling.vectors;
+    res.lec.sample_traces = sampling.traces;
+    res.lec.sample_partial = sampling.partial;
+    res.lec.sample_queries = sampling.queries;
+    res.lec.sample_capped = sampling.unknown;
     res.lec.sample_solve_us = sampling.solve_us;
     std::print(
         "lec[effort]: {} input vectors over {} traces ({} partially pinned), {} queries ({} capped), "
         "{} register lead(s) over {} watched, {}us solving\n",
-        sampling.vectors,
-        sampling.traces,
-        sampling.partial,
-        sampling.queries,
-        sampling.unknown,
-        sampling.leads,
-        sampling.watched,
-        sampling.solve_us);
+        sampling.vectors, sampling.traces, sampling.partial, sampling.queries, sampling.unknown, sampling.leads, sampling.watched, sampling.solve_us);
   }
   res.lec.solver = o.solver;
   if (top.kind == livehd::lec::Outcome::Refuted_cex || top.kind == livehd::lec::Outcome::Proven_full) {
@@ -7177,8 +6873,9 @@ void lec_command(Options& opts, Result& res) {
     // a glance (suggestions6 1.6).
     res.lec.induction_cex = r.step_cex;
     std::print("  induction step fails from an arbitrary state (may be unreachable): {}\n", r.step_cex);
-    std::print("  hint: if that state is unreachable, state the invariant with `assume(...)` on the register(s); a proven "
-               "assume becomes an induction hypothesis\n");
+    std::print(
+        "  hint: if that state is unreachable, state the invariant with `assume(...)` on the register(s); a proven "
+        "assume becomes an induction hypothesis\n");
   }
   // The witness names the diverging COMMON outputs; print it on a refute AND on
   // an undecided run that still carries a matched-portion diff (the actionable
@@ -7190,7 +6887,7 @@ void lec_command(Options& opts, Result& res) {
   // write simfail_<resolved-top>.prp and optionally run it. Without a user
   // --workdir both actions are off; formal.witness gates the feature.
   if (top.kind == livehd::lec::Outcome::Refuted_cex) {
-    const bool simfail     = o.witness && workdir_set && setting_enabled(label("simfail", "true"));
+    const bool simfail = o.witness && workdir_set && setting_enabled(label("simfail", "true"));
     const bool simfail_run = setting_enabled(label("simfail_run", "true"));
     // A counterexample that rests on a BOX (a trusted def's free outputs, or a
     // divergence at a trusted box's inputs) is still REFUTED-cex -- the boxed
@@ -7198,8 +6895,8 @@ void lec_command(Options& opts, Result& res) {
     // which can neither drive that free output nor show a box-input difference
     // the leaf ignores. A replay that runs clean would read as "spurious".
     // A one-sided box (an undefined cell) has no source to replay at all.
-    const bool on_box = !o.trust.empty() || r.witness.find("bbin:") != std::string::npos
-                        || r.witness.find("bbox:") != std::string::npos || livehd::lec::one_sided_box_counterexample(r);
+    const bool on_box = !o.trust.empty() || r.witness.find("bbin:") != std::string::npos || r.witness.find("bbox:") != std::string::npos
+                        || livehd::lec::one_sided_box_counterexample(r);
     if (simfail && lec_single_edge_slots > 1) {
       // 2f-latch M8 step 2d, same reason as the verify half: the generator
       // re-emits the un-normalized sides and drives the trace at the reported
@@ -7220,81 +6917,72 @@ void lec_command(Options& opts, Result& res) {
           .emit();
     } else if (simfail) {
       const std::string top_name = lecfail_simple_name(impl_g->get_name());
-      emit_lecfail_witness(opts,
-                           res,
-                           r,
-                           std::string(impl_g->get_name()),
-                           std::string(ref_g->get_name()),
-                           simfail_filename(top_name),
-                           simfail_run);
+      emit_lecfail_witness(opts, res, r, std::string(impl_g->get_name()), std::string(ref_g->get_name()), simfail_filename(top_name), simfail_run);
     }
   }
 
   // The exit ladder: every outcome's message says what happened and the hint
   // what to fix. conclude_outcome() maps the outcome to the exit status.
   auto lec_conclude = [&](const Top_outcome& t, const std::string& detail) {
-    const std::string name    = std::string{impl_g->get_name()};
+    const std::string name = std::string{impl_g->get_name()};
     const std::string witness = r.witness.empty() ? std::string{} : std::format("; candidate trace: {}", r.witness);
-    std::string       msg;
-    std::string       hint;
+    std::string msg;
+    std::string hint;
     switch (t.kind) {
       case livehd::lec::Outcome::Refuted_vacuous:
         if (lec_contradictory) {
           // Name the contradictory SCOPE: lec's active assume set is the two
           // designs' own assume(...) statements (proven or contract).
-          msg  = std::format("'{}' is compared under a CONTRADICTORY assume set (the designs' active assumes: {} in ref '{}', "
-                             "{} in impl '{}'): no input satisfies it, so the comparison proved nothing and could hide a real "
-                             "counterexample ({})",
-                             name,
-                             ref_assumes.proven + ref_assumes.unchecked,
-                             ref_g->get_name(),
-                             impl_assumes.proven + impl_assumes.unchecked,
-                             impl_g->get_name(),
-                             detail);
-          hint = "fix the conflicting assume(...)/assume_nocheck(...) statements so at least one input satisfies them all: "
-                 "an unsatisfiable assume set makes any comparison hold";
+          msg = std::format(
+              "'{}' is compared under a CONTRADICTORY assume set (the designs' active assumes: {} in ref '{}', "
+              "{} in impl '{}'): no input satisfies it, so the comparison proved nothing and could hide a real "
+              "counterexample ({})",
+              name, ref_assumes.proven + ref_assumes.unchecked, ref_g->get_name(), impl_assumes.proven + impl_assumes.unchecked, impl_g->get_name(), detail);
+          hint
+              = "fix the conflicting assume(...)/assume_nocheck(...) statements so at least one input satisfies them all: "
+                "an unsatisfiable assume set makes any comparison hold";
         } else {
-          msg  = std::format("'{}' compared nothing ({}), so this run proves nothing about it", name, detail);
-          hint = "nothing to compare: select a top (--top / --ref-top / --impl-top) that drives at least one output or "
-                 "state cell on both sides, or restore the dropped output ports";
+          msg = std::format("'{}' compared nothing ({}), so this run proves nothing about it", name, detail);
+          hint
+              = "nothing to compare: select a top (--top / --ref-top / --impl-top) that drives at least one output or "
+                "state cell on both sides, or restore the dropped output ports";
         }
         break;
       case livehd::lec::Outcome::Timeout_budget:
-        msg  = std::format("'{}' hit a time limit before a verdict; equivalence is neither proved nor refuted", name);
+        msg = std::format("'{}' hit a time limit before a verdict; equivalence is neither proved nor refuted", name);
         hint = "raise --set formal.work_budget, or decompose the check (hierarchy, --collapse)";
         break;
       case livehd::lec::Outcome::Timeout_memory:
-        msg  = std::format("'{}' ran out of memory before a verdict; equivalence is neither proved nor refuted", name);
+        msg = std::format("'{}' ran out of memory before a verdict; equivalence is neither proved nor refuted", name);
         hint = "run on a host with more memory (or a larger --set lhd.ram_max_mb), or decompose the check";
         break;
       case livehd::lec::Outcome::Refuted_cex:
-        msg  = std::format("'{}' is not equivalent ({} vs {})", name, opts.impl_path, opts.ref_path);
+        msg = std::format("'{}' is not equivalent ({} vs {})", name, opts.impl_path, opts.ref_path);
         hint = r.witness.empty() ? std::string{} : std::format("counterexample: {}", r.witness);
         break;
       case livehd::lec::Outcome::Refuted_interface:
-        msg  = std::format("'{}' top ports differ by NAME ({}{})", name, detail, witness);
-        hint = "the two tops must declare the same port names (widths may differ; an input that drives nothing may be "
-               "one-sided): rename the port, add it to the other side, or select matching tops with --ref-top/--impl-top";
+        msg = std::format("'{}' top ports differ by NAME ({}{})", name, detail, witness);
+        hint
+            = "the two tops must declare the same port names (widths may differ; an input that drives nothing may be "
+              "one-sided): rename the port, add it to the other side, or select matching tops with --ref-top/--impl-top";
         break;
       case livehd::lec::Outcome::Refuted_unsupported:
-        msg  = std::format("'{}' cannot be modeled or checked by any engine", name);
+        msg = std::format("'{}' cannot be modeled or checked by any engine", name);
         hint = std::format(
             "{}{}. Nothing was decided and raising formal.work_budget cannot help: change the design feature named above, "
             "exclude it (formal.ignore_memory / formal.lec.trust, both disclosed), or report a LiveHD bug if it should be "
             "supported",
-            detail,
-            witness);
+            detail, witness);
         break;
       case livehd::lec::Outcome::Refuted_unchecked:
-        msg  = std::format("'{}' cannot be decided under the selected options", name);
+        msg = std::format("'{}' cannot be decided under the selected options", name);
         hint = std::format(
             "{}{}. Drop the pinned formal.engine/formal.portfolio (engine=auto escalates to an engine that handles "
             "this logic), raise formal.bound, or re-enable the escalation the options disabled",
-            detail,
-            witness);
+            detail, witness);
         break;
       case livehd::lec::Outcome::Refuted_unexplained:
-        msg  = std::format("'{}' was not decided and no recognized cause explains why", name);
+        msg = std::format("'{}' was not decided and no recognized cause explains why", name);
         hint = std::format("{}{}. This is a LiveHD bug: please report it with this command and its inputs", detail, witness);
         break;
       default: break;
@@ -7307,14 +6995,14 @@ void lec_command(Options& opts, Result& res) {
   }
 
   auto impl_v = fs::absolute(materialize_verilog(opts, res, opts.impl_kind, opts.impl_path, "impl")).string();
-  auto ref_v  = fs::absolute(materialize_verilog(opts, res, opts.ref_kind, opts.ref_path, "ref")).string();
+  auto ref_v = fs::absolute(materialize_verilog(opts, res, opts.ref_kind, opts.ref_path, "ref")).string();
   // cross mode re-materializes both sides (and every --lib) through
   // materialize_verilog, which re-records their input paths (load_side_graphs
   // already did above) — collapse res.inputs back to one entry per path.
   dedup_inputs(res);
-  auto      lgcheck         = locate_lgcheck();
-  auto      yosys           = locate_lgcheck_yosys();
-  auto      rundir          = fs::absolute(workdir(opts)).string();
+  auto lgcheck = locate_lgcheck();
+  auto yosys = locate_lgcheck_yosys();
+  auto rundir = fs::absolute(workdir(opts)).string();
   // lgcheck's bounded miter counts clk2fflogic GLOBAL-clock steps (the clock
   // is a free input sampled every step), and a rising edge becomes visible only
   // every second step: a divergence k edges deep needs 2k steps (measured:
@@ -7325,15 +7013,10 @@ void lec_command(Options& opts, Result& res) {
   // not o.bound: an edge-normalized design scales o.bound into sub-steps, while
   // lgcheck reads the un-normalized Verilog.
   const int requested_bound = std::atoi(label("bound", "6").c_str());
-  const int lg_cycles       = requested_bound > 0 ? requested_bound : 6;  // native BMC default (pass/lec/query.cpp)
-  const int lg_bmc_steps    = std::max(1, 2 * (lg_cycles - 1));
-  auto      cmd
-      = std::format("cd {} && LGCHECK_BMC_STEPS={} {} --implementation {} --reference {} --gold_reader slang --gate_reader slang",
-                    shell_quote(rundir),
-                    lg_bmc_steps,
-                    shell_quote(lgcheck),
-                    shell_quote(impl_v),
-                    shell_quote(ref_v));
+  const int lg_cycles = requested_bound > 0 ? requested_bound : 6;  // native BMC default (pass/lec/query.cpp)
+  const int lg_bmc_steps = std::max(1, 2 * (lg_cycles - 1));
+  auto cmd = std::format("cd {} && LGCHECK_BMC_STEPS={} {} --implementation {} --reference {} --gold_reader slang --gate_reader slang", shell_quote(rundir),
+                         lg_bmc_steps, shell_quote(lgcheck), shell_quote(impl_v), shell_quote(ref_v));
   if (!yosys.empty()) {
     cmd += std::format(" --yosys {}", shell_quote(yosys));
   }
@@ -7353,12 +7036,12 @@ void lec_command(Options& opts, Result& res) {
     cmd += " --descend_on_inconclusive";
   }
   res.recipe_steps.emplace_back("pass.lec cross-check:lgcheck");
-  auto log              = next_log_path(opts, "lec.lgcheck");
+  auto log = next_log_path(opts, "lec.lgcheck");
   // Truncate, never append: the log name repeats across runs sharing a
   // --workdir, and the marker scan below must only ever see THIS run's output.
-  cmd                  += std::format(" > {} 2>&1", shell_quote(fs::absolute(log).string()));
-  const int status      = std::system(cmd.c_str());
-  const int code        = status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+  cmd += std::format(" > {} 2>&1", shell_quote(fs::absolute(log).string()));
+  const int status = std::system(cmd.c_str());
+  const int code = status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
   // lgcheck reserves exit 0 for unbounded equivalence. Its complete BMC is a
   // bounded result over lgcheck's OWN window: zero-init (-set-init-zero), from
   // t=1 without a reset, or reset held at t=1-2 and checked from t=4. That is
@@ -7367,16 +7050,16 @@ void lec_command(Options& opts, Result& res) {
   // bounded lgcheck pass may CORROBORATE a native pass, but never contradicts
   // a native REFUTE. The marker is emitted only after every depth succeeds;
   // failures and incomplete runs retain their original verdict.
-  bool      lg_bounded  = false;
+  bool lg_bounded = false;
   // lgcheck undecided BECAUSE its shared equivalence budget ran out
   // (LGCHECK_EQUIV_TIMEOUT: it prints `TIMEOUT: ... exhausted the shared
   // equivalence budget` before INCONCLUSIVE). A resource limit, not a
   // limitation of the logic: the combined verdict is TIMEOUT-budget.
-  bool      lg_timeout  = false;
+  bool lg_timeout = false;
   if (code == 2) {
     std::ifstream proof_log(log);
-    std::string   line;
-    const auto    marker = std::format("BMC: found no counterexample within {} steps top:", lg_bmc_steps);
+    std::string line;
+    const auto marker = std::format("BMC: found no counterexample within {} steps top:", lg_bmc_steps);
     while (std::getline(proof_log, line)) {
       if (line.starts_with("INCONCLUSIVE:")) {
         break;  // later descent diagnostics concern children, not this miter
@@ -7385,27 +7068,25 @@ void lec_command(Options& opts, Result& res) {
       lg_timeout |= line.starts_with("TIMEOUT:");
     }
   }
-  res.lec.crosscheck_bounded   = lg_bounded;
-  res.lec.crosscheck_bound     = lg_bounded ? lg_cycles : 0;
+  res.lec.crosscheck_bounded = lg_bounded;
+  res.lec.crosscheck_bound = lg_bounded ? lg_cycles : 0;
   // lgcheck exits 0 for an unbounded proof, 1 for a counterexample and 2 when
   // it could not decide (its complete bounded miter is then lg_bounded); any
   // other status means the tool did not run.
-  const bool        lg_proven   = code == 0;
-  const bool        lg_refuted  = code == 1;
-  const bool        lg_failed   = code != 0 && code != 1 && code != 2;
-  res.lec.crosscheck_verdict    = lg_proven    ? "proven-full"
-                                  : lg_bounded ? "proven-bounded"
-                                  : lg_refuted ? "refuted-cex"
-                                  : lg_failed  ? "failed"
-                                  : lg_timeout ? "timeout-budget"
-                                               : "incomplete";
-  res.lec.crosscheck_exit_code  = code;
-  const std::string lg_verdict  = lg_bounded ? std::format("proven-bounded({})", lg_cycles) : res.lec.crosscheck_verdict;
+  const bool lg_proven = code == 0;
+  const bool lg_refuted = code == 1;
+  const bool lg_failed = code != 0 && code != 1 && code != 2;
+  res.lec.crosscheck_verdict = lg_proven    ? "proven-full"
+                               : lg_bounded ? "proven-bounded"
+                               : lg_refuted ? "refuted-cex"
+                               : lg_failed  ? "failed"
+                               : lg_timeout ? "timeout-budget"
+                                            : "incomplete";
+  res.lec.crosscheck_exit_code = code;
+  const std::string lg_verdict = lg_bounded ? std::format("proven-bounded({})", lg_cycles) : res.lec.crosscheck_verdict;
   // Spell the native leg's depth too: "proven" next to a bounded lgcheck line
   // read as the stronger of the two answers when it was the weaker.
-  const std::string native_word = top.n >= 0 && top.kind == livehd::lec::Outcome::Proven_bounded
-                                      ? std::format("{}({})", top.json, top.n)
-                                      : top.json;
+  const std::string native_word = top.n >= 0 && top.kind == livehd::lec::Outcome::Proven_bounded ? std::format("{}({})", top.json, top.n) : top.json;
   std::print("lec cross-check: engine={} -> {}; lgcheck -> {}\n", o.engine, native_word, lg_verdict);
 
   // Cross-check rules (owner rulings 2026-10-14). The native verdict stands
@@ -7423,24 +7104,21 @@ void lec_command(Options& opts, Result& res) {
   //  * ...unless lgcheck was undecided because its time budget ran out: any
   //    resource limit is TIMEOUT-budget (owner ruling 2026-10-15), never a
   //    REFUTED-* word whose hint sends the user after engine options.
-  const bool native_proven  = top.kind == livehd::lec::Outcome::Proven_full || top.kind == livehd::lec::Outcome::Proven_bounded;
-  const bool native_cex     = top.kind == livehd::lec::Outcome::Refuted_cex;
+  const bool native_proven = top.kind == livehd::lec::Outcome::Proven_full || top.kind == livehd::lec::Outcome::Proven_bounded;
+  const bool native_cex = top.kind == livehd::lec::Outcome::Refuted_cex;
   const bool native_timeout = livehd::lec::is_timeout(top.kind);
   if (!native_proven && !native_cex && !native_timeout) {
     lec_conclude(top, r.detail);
     return;
   }
   if (lg_failed) {
-    throw Lhd_error{"dependency",
-                    "lgcheck cross-check failed to run",
-                    std::format("lgcheck exit status {}; see {}. Fix the lgcheck/yosys installation, or drop formal.solver=lgyosys",
-                                code,
-                                log)};
+    throw Lhd_error{"dependency", "lgcheck cross-check failed to run",
+                    std::format("lgcheck exit status {}; see {}. Fix the lgcheck/yosys installation, or drop formal.solver=lgyosys", code, log)};
   }
   if (native_timeout) {
     if (lg_proven || lg_refuted) {
       const auto adopted = make_top_outcome(lg_proven ? livehd::lec::Outcome::Proven_full : livehd::lec::Outcome::Refuted_cex);
-      const auto why     = std::format("adopted from the lgcheck cross-check after the native engine's {}; see {}", top.word, log);
+      const auto why = std::format("adopted from the lgcheck cross-check after the native engine's {}; see {}", top.word, log);
       print_headline(adopted, why);
       record_verdict(adopted);
       lec_conclude(adopted, why);
@@ -7450,44 +7128,34 @@ void lec_command(Options& opts, Result& res) {
     return;
   }
   if ((native_proven && lg_refuted) || (native_cex && lg_proven)) {
-    throw Lhd_error{"internal",
-                    std::format("lec engine and lgcheck DISAGREE (engine={}, lgcheck={})", native_word, lg_verdict),
-                    std::format("see {}", log)};
+    throw Lhd_error{"internal", std::format("lec engine and lgcheck DISAGREE (engine={}, lgcheck={})", native_word, lg_verdict), std::format("see {}", log)};
   }
   if (native_cex && !lg_refuted) {
     livehd::diag::warn("pass.lec", "lec-crosscheck-undecided", "unsupported")
         .msg("lgcheck cross-check did not decide '{}' ({}); the native REFUTED-cex stands", impl_g->get_name(), lg_verdict)
-        .hint(lg_bounded ? std::format("its zero-init {}-step bounded window did not reach the native counterexample; see {}",
-                                       lg_bmc_steps,
-                                       log)
+        .hint(lg_bounded ? std::format("its zero-init {}-step bounded window did not reach the native counterexample; see {}", lg_bmc_steps, log)
                          : std::format("see {}", log))
         .emit();
   }
   if (native_proven && !lg_proven && !lg_bounded && lg_timeout) {
     const auto timed = make_top_outcome(livehd::lec::Outcome::Timeout_budget);
-    const auto why   = std::format(
+    const auto why = std::format(
         "formal.solver=lgyosys requires lgcheck's agreement and lgcheck exhausted its time budget before deciding (see {}); "
         "the native engine reported {}",
-        log,
-        top.word);
+        log, top.word);
     print_headline(timed, why);
     record_verdict(timed);
-    conclude_outcome(timed,
-                     "pass.lec",
-                     "lec",
-                     std::format("'{}' hit a time limit before a verdict: {}", impl_g->get_name(), why),
+    conclude_outcome(timed, "pass.lec", "lec", std::format("'{}' hit a time limit before a verdict: {}", impl_g->get_name(), why),
                      "raise lgcheck's budget (LGCHECK_EQUIV_TIMEOUT, seconds), or drop formal.solver=lgyosys to accept the "
                      "native verdict alone");
     return;
   }
   if (native_proven && !lg_proven && !lg_bounded) {
     const auto unchecked = make_top_outcome(livehd::lec::Outcome::Refuted_unchecked);
-    const auto why       = std::format(
+    const auto why = std::format(
         "formal.solver=lgyosys requires lgcheck's agreement and lgcheck did not decide (exit status {}; see {}); the "
         "native engine reported {}",
-        code,
-        log,
-        top.word);
+        code, log, top.word);
     print_headline(unchecked, why);
     record_verdict(unchecked);
     lec_conclude(unchecked, why);
@@ -7503,12 +7171,10 @@ void lec_command(Options& opts, Result& res) {
 // assert then FIRES during the replay (sim exiting non-zero is the expected
 // reproduction, not a failure); a formal-block obligation has no runtime
 // check, but the VCD still shows every signal the block reads.
-void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop_result& prop, const std::string& design_kind,
-                             const std::string& design_path, const std::string& top_full, const std::string& simfail, bool run_sim,
-                             const std::string& embed_assert) {
-  auto skip = [&](std::string_view why) {
-    livehd::diag::outcome("pass.formal", "simfail-skip", "io").msg("formal.simfail testbench not generated: {}", why).emit();
-  };
+void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop_result& prop, const std::string& design_kind, const std::string& design_path,
+                             const std::string& top_full, const std::string& simfail, bool run_sim, const std::string& embed_assert) {
+  auto skip
+      = [&](std::string_view why) { livehd::diag::outcome("pass.formal", "simfail-skip", "io").msg("formal.simfail testbench not generated: {}", why).emit(); };
   if (prop.trace.empty()) {
     skip("the refuted obligation carries no reproducible input trace (witnesses disabled?)");
     return;
@@ -7516,8 +7182,8 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
   const auto& tr = prop.trace;
 
   const std::string simfail_path = opts.workdir + "/" + simfail;
-  std::string       stem         = fs::path(simfail_path).stem().string();
-  std::string       test_name;
+  std::string stem = fs::path(simfail_path).stem().string();
+  std::string test_name;
   for (char c : stem) {
     test_name += (std::isalnum(static_cast<unsigned char>(c)) != 0) ? c : '_';
   }
@@ -7530,13 +7196,13 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
       .emit();
 
   const std::string lhd_bin = livehd::file_utils::get_exe_path() + "/lhd";
-  std::string       top     = lecfail_simple_name(top_full);
+  std::string top = lecfail_simple_name(top_full);
 
   // Import the ORIGINAL source when it is a Pyrope file with a `pub` top (a fix
   // to the .prp then flows into a re-run of the SAME simfail test); else
   // inline the re-emitted copy (self-contained).
   const std::string design_stem = fs::path(design_path).stem().string();
-  const bool        can_import  = design_kind == "pyrope" && !design_stem.empty() && lecfail_prp_top_is_pub(design_path, top);
+  const bool can_import = design_kind == "pyrope" && !design_stem.empty() && lecfail_prp_top_is_pub(design_path, top);
 
   // Same rule as the lec generator: the import form references the original .prp
   // verbatim, so it needs the design's HEADER and nothing else — round-tripping a
@@ -7552,7 +7218,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
     }
   } else {
     const std::string design_dir = opts.workdir + "/formalfail_prp";
-    const std::string log        = next_log_path(opts, "formal.simfail");
+    const std::string log = next_log_path(opts, "formal.simfail");
     if (!lecfail_emit_side(lhd_bin, opts, design_kind, design_path, design_dir, opts.workdir + "/formalfail_w", log)) {
       skip(std::format("the design could not be re-emitted as Pyrope (lg:/yosys-verilog has no LNAST); see {}", log));
       return;
@@ -7587,7 +7253,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
   // builds. Without it the drive came out as `_dut.io = 0`: a scalar into a
   // struct port, which fails the replay compile and silently produced no VCD.
   std::vector<Lecfail_leaf> leaves = m->in_leaves;
-  bool                      wrap   = false;
+  bool wrap = false;
   for (const auto& lf : leaves) {
     wrap = wrap || lf.dotted.find('.') != std::string::npos;
   }
@@ -7596,7 +7262,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
     std::string flat;
     std::string decl;
   };
-  std::vector<Fport>               win;
+  std::vector<Fport> win;
   absl::flat_hash_set<std::string> flat_used;
   for (const auto& lf : leaves) {
     std::string flat;
@@ -7615,8 +7281,8 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
     }
     win.push_back({lf.dotted, flat, lf.type});
   }
-  const int ncyc   = static_cast<int>(tr.cycles.size());
-  auto      val_at = [&](const std::string& name, int c) -> std::string {
+  const int ncyc = static_cast<int>(tr.cycles.size());
+  auto val_at = [&](const std::string& name, int c) -> std::string {
     for (const auto& in : tr.cycles[static_cast<size_t>(c)].inputs) {
       if (in.name == name) {
         return in.value;
@@ -7624,8 +7290,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
     }
     return "0";
   };
-  const bool reset_is_port
-      = std::any_of(win.begin(), win.end(), [](const Fport& w) { return lecfail_trace_name(w.dotted) == "reset"; });
+  const bool reset_is_port = std::any_of(win.begin(), win.end(), [](const Fport& w) { return lecfail_trace_name(w.dotted) == "reset"; });
   const bool implicit_reset = width_of.count("reset") != 0 && !reset_is_port;
   if (wrap && implicit_reset) {
     // `_dut.reset` would land on the WRAPPER's implicit reset, never reaching
@@ -7637,8 +7302,8 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
 
   const std::string dut_mod = can_import ? std::string{"dutmod"} : top;
   const std::string wrapper = "__simfail_dut_wrap";
-  const std::string inst    = "_simfail_dut";  // named so the embedded check can read into it
-  auto              wtype   = [&](const Fport& w) {
+  const std::string inst = "_simfail_dut";  // named so the embedded check can read into it
+  auto wtype = [&](const Fport& w) {
     if (lecfail_is_bool_type(w.decl)) {
       return std::string{":Bool"};  // Bool ports are strict; the trace carries it as 0/1
     }
@@ -7678,8 +7343,8 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
     wrap_text += "}\n\n";
   }
 
-  const std::string callee    = wrap ? wrapper : dut_mod;
-  std::string       test_text = std::format("test {} {{\n  mut _dut = {}\n", test_name, callee);
+  const std::string callee = wrap ? wrapper : dut_mod;
+  std::string test_text = std::format("test {} {{\n  mut _dut = {}\n", test_name, callee);
   for (const auto& w : win) {
     std::string arr;
     for (int c = 0; c < ncyc; ++c) {
@@ -7705,9 +7370,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
     if (lecfail_is_clock_type(w.decl)) {
       continue;  // a Clock is the sim clock, never poked
     }
-    test_text += std::format("    _dut.{} = _drv_{}[clock]{}\n",
-                             lecfail_flat_ident(w.dotted, w.flat),
-                             w.flat,
+    test_text += std::format("    _dut.{} = _drv_{}[clock]{}\n", lecfail_flat_ident(w.dotted, w.flat), w.flat,
                              lecfail_is_bool_type(w.decl) || lecfail_is_reset_type(w.decl) ? " != 0" : "");
   }
   if (!embed_assert.empty()) {
@@ -7728,9 +7391,9 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
       for (const auto& [n, suf] : m->outputs) {
         outs.insert(n);
       }
-      std::string       rebuilt;
+      std::string rebuilt;
       const std::string from = "_dut.";
-      size_t            i    = 0;
+      size_t i = 0;
       while (i < chk.size()) {
         if (chk.compare(i, from.size(), from) != 0) {
           rebuilt += chk[i++];
@@ -7741,7 +7404,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
           ++e;
         }
         const std::string path = chk.substr(i + from.size(), e - i - from.size());
-        std::string       flat;
+        std::string flat;
         for (const auto& w : win) {  // LONGEST input leaf first (`io` vs `io.bits`)
           if ((path == w.dotted || path.starts_with(w.dotted + ".")) && w.dotted.size() > flat.size()) {
             flat = w.dotted;
@@ -7775,7 +7438,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
   // body; the header must say which of the two files this is, because "the
   // replay FAILS on it" printed over a check-less testbench reads as "the
   // counterexample was spurious".
-  std::string       out   = std::format(
+  std::string out = std::format(
       "/*\n:name: {}\n:type: simulation\n*/\n"
       "// AUTO-GENERATED by `lhd formal verify` from a REFUTED obligation.\n"
       "// design='{}'  violated: {}\n"
@@ -7783,19 +7446,13 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
       "// the violation lands at cycle {}.\n"
       "{}"
       "// Re-run:  {}   (dumps {}.vcd)\n\n",
-      test_name,
-      design_path,
-      what,
-      ncyc,
-      tr.reset_cycles,
-      tr.diverge_cycle,
+      test_name, design_path, what, ncyc, tr.reset_cycles, tr.diverge_cycle,
       embed_assert.empty() ? "// NO runtime check is embedded (a design-body assert is not executed by sim, and a\n"
                              "// formal-block obligation could not be pinned to one statement) — read the violation\n"
                              "// off the VCD against the sibling simfail JSON.\n"
                            : "// The formal-block obligation is re-checked in the test body below, so the replay\n"
                              "// FAILS on it; a design-body assert is not yet executed by sim — read those off the VCD.\n",
-      rerun,
-      test_name);
+      rerun, test_name);
   if (can_import) {
     out += std::format("const dutmod = import(\"{}.{}\")\n\n", design_stem, top);
   } else {
@@ -7825,9 +7482,9 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
   // — the simfail JSON then carries the same signal shape on both formal paths.
   livehd::lec::Witness_trace jtr = prop.trace;
   if (jtr.root_cycle < 0) {
-    jtr.root_key   = prop.kind;
+    jtr.root_key = prop.kind;
     jtr.root_cycle = prop.refuted_at;
-    jtr.root_src   = prop.loc;
+    jtr.root_src = prop.loc;
   }
   std::string json_path = simfail_path.substr(0, simfail_path.size() - 4) + ".json";
   emit_witness_json(json_path, "simfail", design_path, design_path, jtr);
@@ -7840,7 +7497,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
       .msg("formal verify: creating counterexample waveform {}/{}.vcd", opts.workdir, test_name)
       .emit();
   const std::string sim_log = next_log_path(opts, "formal.simfail_run");
-  std::string       cmd     = shell_quote(lhd_bin) + " sim ";
+  std::string cmd = shell_quote(lhd_bin) + " sim ";
   if (can_import) {
     cmd += shell_quote(design_path) + " ";
   }
@@ -7852,18 +7509,16 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
       cmd += " --set " + shell_quote(k + "=" + v);
     }
   }
-  cmd             += " >> " + shell_quote(sim_log) + " 2>&1";
-  int         st   = std::system(cmd.c_str());
-  std::string vcd  = std::format("{}/{}.vcd", opts.workdir, test_name);
+  cmd += " >> " + shell_quote(sim_log) + " 2>&1";
+  int st = std::system(cmd.c_str());
+  std::string vcd = std::format("{}/{}.vcd", opts.workdir, test_name);
   // A design assert firing makes the replay exit non-zero — that IS the
   // reproduction; the artifact that matters is the waveform.
   if (fs::exists(vcd)) {
     res.outputs.push_back(vcd);
     res.recipe_steps.push_back(std::format("formal.simfail_run VCD -> {}", vcd));
     const bool fired = !(WIFEXITED(st) && WEXITSTATUS(st) == 0);
-    std::print("formal verify: wrote counterexample waveform {}{}\n",
-               vcd,
-               fired ? " (the replay reproduced the violation: the runtime assert fired)" : "");
+    std::print("formal verify: wrote counterexample waveform {}{}\n", vcd, fired ? " (the replay reproduced the violation: the runtime assert fired)" : "");
     if (!fired) {
       // Silence here would read as "reproduced". With NO embedded check there
       // is nothing that could have fired — do not blame free initial state for
@@ -7930,17 +7585,17 @@ struct Formal_test_info {
   std::string file;    // the .prp the block was read from (design or sidecar)
   std::string name;    // dotted block name — the selector handle
   std::string target;  // module the alias chain binds to ("" = the verified top)
-  int         line    = 0;
-  int         asserts = 0;  // assert / assert_always statements
-  int         assumes = 0;  // assume / assume_nocheck* statements
+  int line = 0;
+  int asserts = 0;  // assert / assert_always statements
+  int assumes = 0;  // assume / assume_nocheck* statements
 };
 
 static Formal_test_info formal_test_info(const std::string& file, const livehd::formal_blocks::Block& blk) {
   Formal_test_info t;
-  t.file   = file;
-  t.name   = blk.name;
+  t.file = file;
+  t.name = blk.name;
   t.target = blk.target;
-  t.line   = blk.line;
+  t.line = blk.line;
   for (const auto& st : blk.stmts) {
     // The extractor already rejected anything that is not one of these forms, so
     // the leading keyword classifies the statement.
@@ -7957,20 +7612,20 @@ static std::string formal_tests_to_json(const std::vector<std::string>& block_fi
   // "file" mirrors sim's single-source envelope: the LAST block source, which is
   // the sidecar in the canonical `verify <design> <sidecar>` call. Every entry
   // also carries its own "file", so a multi-sidecar run stays unambiguous.
-  std::string j  = "{\"file\":\"";
-  j             += json_esc(block_files.empty() ? std::string{} : block_files.back());
-  j             += "\",\"tests\":[";
+  std::string j = "{\"file\":\"";
+  j += json_esc(block_files.empty() ? std::string{} : block_files.back());
+  j += "\",\"tests\":[";
   for (size_t i = 0; i < tests.size(); ++i) {
-    const auto& t  = tests[i];
-    j             += (i != 0 ? ",{\"name\":\"" : "{\"name\":\"");
-    j             += json_esc(t.name);
-    j             += "\",\"params\":[],\"file\":\"";
-    j             += json_esc(t.file);
-    j             += "\",\"line\":" + std::to_string(t.line);
-    j             += ",\"target\":\"" + json_esc(t.target);
-    j             += "\",\"asserts\":" + std::to_string(t.asserts);
-    j             += ",\"assumes\":" + std::to_string(t.assumes);
-    j             += "}";
+    const auto& t = tests[i];
+    j += (i != 0 ? ",{\"name\":\"" : "{\"name\":\"");
+    j += json_esc(t.name);
+    j += "\",\"params\":[],\"file\":\"";
+    j += json_esc(t.file);
+    j += "\",\"line\":" + std::to_string(t.line);
+    j += ",\"target\":\"" + json_esc(t.target);
+    j += "\",\"asserts\":" + std::to_string(t.asserts);
+    j += ",\"assumes\":" + std::to_string(t.assumes);
+    j += "}";
   }
   j += "]}";
   return j;
@@ -7983,15 +7638,12 @@ static std::string prop_undecided_why(const livehd::lec::Prop_result& p, const l
   const bool scope_vacuous = std::find(r.vacuous_scopes.begin(), r.vacuous_scopes.end(), p.scope) != r.vacuous_scopes.end();
   std::string why = !p.undecided_why.empty() ? p.undecided_why  // carries its own remediation hint
                     : p.undecided_at >= 0
-                        ? std::format("solver gave up at cycle {} with no recorded reason{}",
-                                      p.undecided_at,
-                                      human ? " (a LiveHD bug: please report it)" : "")
+                        ? std::format("solver gave up at cycle {} with no recorded reason{}", p.undecided_at, human ? " (a LiveHD bug: please report it)" : "")
                     : scope_vacuous ? (p.scope.empty() ? std::string{"the design's own assume set is contradictory"}
                                                        : std::format("assume set of block '{}' is contradictory", p.scope))
                                     : std::string{"not checked, and no reason was recorded (a LiveHD bug)"};
   if (p.kind == "assume") {
-    why += human ? "; unproven assume — NOT used (make it provable, or spell assume_nocheck to impose it UNCHECKED)"
-                 : "; unproven assume — NOT used";
+    why += human ? "; unproven assume — NOT used (make it provable, or spell assume_nocheck to impose it UNCHECKED)" : "; unproven assume — NOT used";
   }
   return why;
 }
@@ -8003,10 +7655,9 @@ static std::string prop_undecided_why(const livehd::lec::Prop_result& p, const l
 // the witness artifact paths. The stdout table stays the human view; this file
 // is the contract (ids are stable: kind@file:line[block]). `run_outcome` is the
 // run's Top_outcome, the same one the headline and the exit ladder use.
-static void emit_formal_report(const std::string& path, const std::string& design_path, std::string_view top,
-                               const livehd::lec::Verify_result& r, const livehd::lec::Lec_options& o,
-                               const absl::flat_hash_map<std::string, std::string>& artifacts, const Top_outcome& run_outcome,
-                               bool engine_forced, int slots) {
+static void emit_formal_report(const std::string& path, const std::string& design_path, std::string_view top, const livehd::lec::Verify_result& r,
+                               const livehd::lec::Lec_options& o, const absl::flat_hash_map<std::string, std::string>& artifacts,
+                               const Top_outcome& run_outcome, bool engine_forced, int slots) {
   auto prop_id = [](const livehd::lec::Prop_result& p) {
     std::string id = p.kind + "@" + (p.loc.empty() ? std::string{"?"} : p.loc);
     if (!p.block.empty()) {
@@ -8037,23 +7688,15 @@ static void emit_formal_report(const std::string& path, const std::string& desig
       ++n_cu;
     }
   }
-  std::string j    = "{\n";
-  j               += "  \"schema_version\": 1,\n  \"kind\": \"formal_report\",\n";
-  j               += std::format("  \"design\": \"{}\",\n  \"top\": \"{}\",\n", json_esc(design_path), json_esc(top));
-  j               += "  \"run\": {\n";
-  j               += std::format("    \"verdict\": \"{}\",\n{}    \"detail\": \"{}\",\n",
-                                 run_outcome.json,
-                                 run_outcome.kind == livehd::lec::Outcome::Proven_bounded
-                                     ? std::format("    \"depth\": {},\n", run_outcome.n)
-                                     : std::string{},
-                                 json_esc(r.detail));
-  j                += std::format("    \"elapsed_work\": {},\n    \"checked_steps\": {},\n    \"reset_hold\": {},\n",
-                   r.elapsed_work,
-                   r.checked_steps,
-                   r.reset_hold);
-  j               += std::format("    \"reset_detected\": {},\n    \"vacuous\": {},\n",
-                                 r.reset_detected ? "true" : "false",
-                                 r.vacuous ? "true" : "false");
+  std::string j = "{\n";
+  j += "  \"schema_version\": 1,\n  \"kind\": \"formal_report\",\n";
+  j += std::format("  \"design\": \"{}\",\n  \"top\": \"{}\",\n", json_esc(design_path), json_esc(top));
+  j += "  \"run\": {\n";
+  j += std::format("    \"verdict\": \"{}\",\n{}    \"detail\": \"{}\",\n", run_outcome.json,
+                   run_outcome.kind == livehd::lec::Outcome::Proven_bounded ? std::format("    \"depth\": {},\n", run_outcome.n) : std::string{},
+                   json_esc(r.detail));
+  j += std::format("    \"elapsed_work\": {},\n    \"checked_steps\": {},\n    \"reset_hold\": {},\n", r.elapsed_work, r.checked_steps, r.reset_hold);
+  j += std::format("    \"reset_detected\": {},\n    \"vacuous\": {},\n", r.reset_detected ? "true" : "false", r.vacuous ? "true" : "false");
   {  // which assume scopes were contradictory ("" = the design tier)
     std::string vs;
     for (const auto& s : r.vacuous_scopes) {
@@ -8069,12 +7712,7 @@ static void emit_formal_report(const std::string& path, const std::string& desig
   j += std::format(
       "    \"budget\": {{\"work_budget\": {}, \"min_work\": {}, "
       "\"spec_mining_work\": {}, \"spent_work_ticks\": {}, \"units\": {}, \"floored\": {}}},\n",
-      o.work_budget,
-      o.min_work,
-      o.spec_mining_work,
-      r.budget_spent_ms,
-      r.budget_units,
-      r.budget_floored);
+      o.work_budget, o.min_work, o.spec_mining_work, r.budget_spent_ms, r.budget_units, r.budget_floored);
   // lhd.stats only: the cvc5 solve-insight object. Carries its OWN trailing
   // comma — assume_counts below is the last member of "run" and deliberately has
   // none, so this must be inserted before it, never after.
@@ -8087,36 +7725,30 @@ static void emit_formal_report(const std::string& path, const std::string& desig
   j += std::format(
       "    \"assume_counts\": {{\"unchecked\": {}, \"checked_proven\": {}, \"checked_unproven\": {}, "
       "\"checked_refuted\": {}}}\n",
-      n_unch,
-      n_cp,
-      n_cu,
-      n_cr);
+      n_unch, n_cp, n_cu, n_cr);
   j += "  },\n  \"obligations\": [\n";
   for (size_t i = 0; i < r.props.size(); ++i) {
-    const auto& p    = r.props[i];
+    const auto& p = r.props[i];
     std::string file = p.loc;
     std::string line = "0";
     if (auto colon = p.loc.rfind(':'); colon != std::string::npos) {
       file = p.loc.substr(0, colon);
       line = p.loc.substr(colon + 1);
     }
-    const bool  env_assume = p.kind == "assume" && livehd::lec::is_unchecked_assume_class(p.aclass);
+    const bool env_assume = p.kind == "assume" && livehd::lec::is_unchecked_assume_class(p.aclass);
     // An unchecked assume is a constraint in force, never an obligation, so it
     // carries no outcome; every other row reads the SAME outcome word as its
     // stdout row and the run's fold (prop_top_outcome).
-    const auto        po      = prop_top_outcome(p, r, engine_forced, slots);
+    const auto po = prop_top_outcome(p, r, engine_forced, slots);
     const std::string verdict = env_assume ? std::string{"in_force"} : po.json;
-    std::string       why;
+    std::string why;
     if (!env_assume && p.verdict != livehd::lec::Verdict::Proven && p.verdict != livehd::lec::Verdict::Refuted) {
       why = prop_undecided_why(p, r, /*human=*/false);
     } else if (!env_assume && prop_cut_short(p, r)) {
-      why = std::format(
-          "proven to cycle {}; not checked past it: the formal.work_budget budget ran out before the requested cycle {}",
-          p.proven_to,
-          verify_last_cycle(r));
+      why = std::format("proven to cycle {}; not checked past it: the formal.work_budget budget ran out before the requested cycle {}", p.proven_to,
+                        verify_last_cycle(r));
     }
-    const std::string depth
-        = !env_assume && po.kind == livehd::lec::Outcome::Proven_bounded ? std::format("\"depth\": {}, ", po.n) : std::string{};
+    const std::string depth = !env_assume && po.kind == livehd::lec::Outcome::Proven_bounded ? std::format("\"depth\": {}, ", po.n) : std::string{};
     // R1 Phase 2: `guarded` says the obligation is `guard implies cond` (written
     // inside an `if`/`match` arm), `vacuous_guard` says that antecedent is
     // unsatisfiable over the checked window — a PROVEN that checked nothing. An
@@ -8129,40 +7761,19 @@ static void emit_formal_report(const std::string& path, const std::string& desig
         "\"in_budget_core\": {}, \"guarded\": {}, \"vacuous_guard\": {}, "
         "\"cone_nodes\": {}, \"cone_state\": {}, \"cone_digest\": \"{}\", \"cone_reused\": {}, \"reuse_by\": \"{}\", \"witness\": "
         "{}}}{}\n",
-        json_esc(prop_id(p)),
-        json_esc(p.kind),
-        json_esc(file),
-        line.empty() ? "0" : line,
-        json_esc(p.msg),
-        json_esc(p.block),
-        json_esc(p.instance),
-        json_esc(p.aclass),
-        verdict,
-        depth,
-        p.unbounded ? "true" : "false",
-        p.proven_to,
-        p.refuted_at,
-        p.undecided_at,
-        why.empty() ? std::string{"null"} : "\"" + json_esc(why) + "\"",
-        p.solve_work,
-        in_core.contains(i) ? "true" : "false",
-        p.guarded ? "true" : "false",
-        p.vacuous_guard ? "true" : "false",
-        p.cone_nodes,
-        p.cone_state,
-        p.cone_digest,
-        p.cone_reused ? "true" : "false",
-        json_esc(p.reuse_by),
-        p.witness.empty() ? std::string{"null"} : "\"" + json_esc(p.witness) + "\"",
-        i + 1 < r.props.size() ? "," : "");
+        json_esc(prop_id(p)), json_esc(p.kind), json_esc(file), line.empty() ? "0" : line, json_esc(p.msg), json_esc(p.block), json_esc(p.instance),
+        json_esc(p.aclass), verdict, depth, p.unbounded ? "true" : "false", p.proven_to, p.refuted_at, p.undecided_at,
+        why.empty() ? std::string{"null"} : "\"" + json_esc(why) + "\"", p.solve_work, in_core.contains(i) ? "true" : "false", p.guarded ? "true" : "false",
+        p.vacuous_guard ? "true" : "false", p.cone_nodes, p.cone_state, p.cone_digest, p.cone_reused ? "true" : "false", json_esc(p.reuse_by),
+        p.witness.empty() ? std::string{"null"} : "\"" + json_esc(p.witness) + "\"", i + 1 < r.props.size() ? "," : "");
   }
   j += "  ],\n  \"budget_core\": [";
   {
     bool first = true;
     for (int ix : r.budget_core) {
       if (ix >= 0 && static_cast<size_t>(ix) < r.props.size()) {
-        j     += std::format("{}\"{}\"", first ? "" : ", ", json_esc(prop_id(r.props[static_cast<size_t>(ix)])));
-        first  = false;
+        j += std::format("{}\"{}\"", first ? "" : ", ", json_esc(prop_id(r.props[static_cast<size_t>(ix)])));
+        first = false;
       }
     }
   }
@@ -8170,8 +7781,8 @@ static void emit_formal_report(const std::string& path, const std::string& desig
   {
     bool first = true;
     for (const auto& [k, v] : artifacts) {
-      j     += std::format("{}\"{}\": \"{}\"", first ? "" : ", ", json_esc(k), json_esc(v));
-      first  = false;
+      j += std::format("{}\"{}\": \"{}\"", first ? "" : ", ", json_esc(k), json_esc(v));
+      first = false;
     }
   }
   j += "},\n  \"mined\": [\n";
@@ -8190,13 +7801,8 @@ static void emit_formal_report(const std::string& path, const std::string& desig
     j += std::format(
         "    {{\"pyrope\": {}, \"smt2\": \"{}\", \"provenance\": \"{}\", \"status\": \"{}\", "
         "\"keys\": [{}], \"targets\": [{}]}}{}\n",
-        m.pyrope.empty() ? std::string{"null"} : "\"" + json_esc(m.pyrope) + "\"",
-        json_esc(m.smt2),
-        json_esc(m.provenance),
-        m.inductive ? "inductive" : "speculative",
-        keys,
-        tgts,
-        i + 1 < r.mined.size() ? "," : "");
+        m.pyrope.empty() ? std::string{"null"} : "\"" + json_esc(m.pyrope) + "\"", json_esc(m.smt2), json_esc(m.provenance),
+        m.inductive ? "inductive" : "speculative", keys, tgts, i + 1 < r.mined.size() ? "," : "");
   }
   j += "  ]\n}\n";
   std::ofstream ofs(path);
@@ -8211,8 +7817,7 @@ static void emit_formal_report(const std::string& path, const std::string& desig
 // statements into its own sidecar. Every statement is an `assume` over design
 // state, so the P1 discipline re-proves it on use — a stale invariant after a
 // design edit REFUTES instead of corrupting the run.
-static void emit_mined_block(const std::string& path, const std::string& design_path, std::string_view top_full,
-                             const livehd::lec::Verify_result& r) {
+static void emit_mined_block(const std::string& path, const std::string& design_path, std::string_view top_full, const livehd::lec::Verify_result& r) {
   std::vector<const livehd::lec::Verify_result::Mined_invariant*> emit;
   for (const auto& m : r.mined) {
     if (m.inductive && !m.pyrope.empty()) {
@@ -8226,9 +7831,9 @@ static void emit_mined_block(const std::string& path, const std::string& design_
     auto d = n.rfind('.');
     return d == std::string_view::npos ? n : n.substr(d + 1);
   };
-  const std::string ent  = std::string(entity(top_full));
+  const std::string ent = std::string(entity(top_full));
   const std::string stem = fs::path(design_path).stem().string();
-  std::string       s;
+  std::string s;
   s += "// AUTO-GENERATED by `lhd formal verify` (mined invariants) — regenerated each mining run.\n";
   s += "// Each fact was proven at every checked cycle AND survived the induction step of the run\n";
   s += "// that mined it. As formal-block assumes they are RE-PROVEN on use (P1 prove-then-use),\n";
@@ -8272,8 +7877,8 @@ void formal_verify_command(Options& opts, Result& res) {
   // `verify` subcommand word (kind by extension — verilog:/pyrope: prefixed
   // positionals were stripped to plain paths by route_positional); else a
   // routed lg:DIR. V1 takes ONE design source (sidecar formal-block files: V2).
-  std::string              kind = opts.impl_kind;
-  std::string              path = opts.impl_path;
+  std::string kind = opts.impl_kind;
+  std::string path = opts.impl_path;
   std::vector<std::string> extras(opts.files.begin() + (opts.files.empty() ? 0 : 1), opts.files.end());
 
   // A LONE NON-PATH positional is the block selector — the same shape `lhd sim`
@@ -8292,8 +7897,7 @@ void formal_verify_command(Options& opts, Result& res) {
       } else if (block_sel.empty()) {
         block_sel = f;
       } else {
-        throw Lhd_error{"usage",
-                        std::format("formal verify: '{}' and '{}' both look like a formal-block selector", block_sel, f),
+        throw Lhd_error{"usage", std::format("formal verify: '{}' and '{}' both look like a formal-block selector", block_sel, f),
                         "pass at most ONE selector; use --formal '<glob>' to select a family of blocks"};
       }
     }
@@ -8302,10 +7906,8 @@ void formal_verify_command(Options& opts, Result& res) {
   if (!block_sel.empty()) {
     block_sel = str_tools::canonical_escaped_path(block_sel);  // `cnt`.`bounded` selects cnt.bounded
     if (!opts.formal_filter.empty() && opts.formal_filter != block_sel) {
-      throw Lhd_error{
-          "usage",
-          std::format("formal verify: the block selector '{}' conflicts with --formal '{}'", block_sel, opts.formal_filter),
-          "pass the selector as a positional OR as --formal, not both"};
+      throw Lhd_error{"usage", std::format("formal verify: the block selector '{}' conflicts with --formal '{}'", block_sel, opts.formal_filter),
+                      "pass the selector as a positional OR as --formal, not both"};
     }
     opts.formal_filter = block_sel;
   }
@@ -8319,8 +7921,8 @@ void formal_verify_command(Options& opts, Result& res) {
     // extras now holds only .prp/.v/.sv paths (the selector split above), so the
     // extension decides the kind outright.
     const std::string& f = extras.front();
-    kind                 = (f.size() > 4 && f.compare(f.size() - 4, 4, ".prp") == 0) ? "pyrope" : "verilog";
-    path                 = f;
+    kind = (f.size() > 4 && f.compare(f.size() - 4, 4, ".prp") == 0) ? "pyrope" : "verilog";
+    path = f;
     extras.erase(extras.begin());
   }
   if (path.empty() && !opts.ins.empty()) {
@@ -8328,8 +7930,7 @@ void formal_verify_command(Options& opts, Result& res) {
     path = opts.ins.front().path;
   }
   if (path.empty()) {
-    throw Lhd_error{"usage",
-                    "formal verify needs a design (a .prp/.v/.sv path, --impl KIND:PATH, or lg:DIR)",
+    throw Lhd_error{"usage", "formal verify needs a design (a .prp/.v/.sv path, --impl KIND:PATH, or lg:DIR)",
                     "e.g. `lhd formal verify foo.prp --top foo.top`"};
   }
   // Extra .prp positionals are formal-block sources (the sidecar files): they
@@ -8344,9 +7945,7 @@ void formal_verify_command(Options& opts, Result& res) {
     if (f.size() > 4 && f.compare(f.size() - 4, 4, ".prp") == 0) {
       block_files.push_back(f);
     } else {
-      throw Lhd_error{"usage",
-                      std::format("formal verify: unexpected extra input '{}'", f),
-                      "extra inputs must be .prp formal-block (sidecar) files"};
+      throw Lhd_error{"usage", std::format("formal verify: unexpected extra input '{}'", f), "extra inputs must be .prp formal-block (sidecar) files"};
     }
   }
   std::string block_src;  // the block sources, for the listing + selector diagnostics
@@ -8361,8 +7960,7 @@ void formal_verify_command(Options& opts, Result& res) {
   // when piped, a human listing in pretty mode.
   if (opts.list_tests) {
     if (block_files.empty()) {
-      throw Lhd_error{"usage",
-                      std::format("formal verify --list-tests: '{}' carries no formal blocks (not a Pyrope source)", path),
+      throw Lhd_error{"usage", std::format("formal verify --list-tests: '{}' carries no formal blocks (not a Pyrope source)", path),
                       "pass the sidecar holding the `formal` blocks: `lhd formal verify <design> <sidecar.prp> --list-tests`"};
     }
     std::vector<Formal_test_info> listed;
@@ -8386,13 +7984,8 @@ void formal_verify_command(Options& opts, Result& res) {
     if (opts.diag_fmt == Diag_fmt::pretty) {
       std::print("{} formal block(s) in {}:\n", listed.size(), block_src);
       for (const auto& t : listed) {
-        std::print("  {}{} [{} assert(s), {} assume(s)] at {}:{}\n",
-                   t.name,
-                   t.target.empty() ? std::string{} : std::format(" -> {}", t.target),
-                   t.asserts,
-                   t.assumes,
-                   t.file,
-                   t.line);
+        std::print("  {}{} [{} assert(s), {} assume(s)] at {}:{}\n", t.name, t.target.empty() ? std::string{} : std::format(" -> {}", t.target), t.asserts,
+                   t.assumes, t.file, t.line);
       }
     } else {
       std::print("{}\n", formal_tests_to_json(block_files, listed));
@@ -8402,7 +7995,7 @@ void formal_verify_command(Options& opts, Result& res) {
   }
 
   const auto label = formal_labels(opts);
-  auto       o     = livehd::lec::parse_formal_options(label, formal_integer, formal_boolean);
+  auto o = livehd::lec::parse_formal_options(label, formal_integer, formal_boolean);
   livehd::Work_watchdog::arm("formal.watchdog_s", std::atoll(label("watchdog_s", "86400").c_str()));
   livehd::Work_watchdog::stage("formal verify: loading the design");
 
@@ -8415,7 +8008,7 @@ void formal_verify_command(Options& opts, Result& res) {
     // requested bound. The local pass still emits the required top-IO warning.
     const size_t saved_sets = opts.sets.size();
     opts.sets.emplace_back("compile.formal.warn_vacuous", "false");
-    const bool saved_preflight    = opts.compile_formal_preflight;
+    const bool saved_preflight = opts.compile_formal_preflight;
     opts.compile_formal_preflight = false;
     if (!o.assume_check) {
       opts.sets.emplace_back("compile.formal.assume_check", "false");
@@ -8432,7 +8025,7 @@ void formal_verify_command(Options& opts, Result& res) {
 
   // The options PINNED an engine (anything but engine=auto): an engine that
   // cannot handle an obligation is then REFUTED-unchecked, not -unsupported.
-  const bool engine_forced   = livehd::lec::engine_is_forced(o);
+  const bool engine_forced = livehd::lec::engine_is_forced(o);
   // A refusal BEFORE the proof still prints the run's verdict line, in the
   // same words as a solved run: `formal verify: '<top>' WORD (...)`.
   auto refuse_presolve = [&](livehd::lec::Outcome refusal, const std::string& why, const std::string& hint) {
@@ -8442,15 +8035,14 @@ void formal_verify_command(Options& opts, Result& res) {
     conclude_outcome(t, "pass.formal", "formal", std::format("'{}' {}", g->get_name(), why), hint);
   };
 
-  o.jobs                = static_cast<int>(livehd::Job_manager::global().ceiling());
+  o.jobs = static_cast<int>(livehd::Job_manager::global().ceiling());
   try {
     o.effort = livehd::lec::parse_effort(label("effort", ""));
   } catch (const std::invalid_argument& error) {
     throw Lhd_error{"usage", error.what(), "choose quick-check, test, long-check, verify, or proof"};
   }
   if (livehd::lec::is_sampled(o.effort)) {
-    throw Lhd_error{"usage",
-                    "sampled effort presets apply to lhd lec comparisons",
+    throw Lhd_error{"usage", "sampled effort presets apply to lhd lec comparisons",
                     "omit formal.effort for property verification, or use verify for an uncapped attempt"};
   }
   if (o.effort == livehd::lec::Effort::Verify) {
@@ -8461,9 +8053,9 @@ void formal_verify_command(Options& opts, Result& res) {
   // the verify analogue of the hier-lec scheduler. rlimit>0 (deterministic tier)
   // disables it inside prove_properties. spec_mining_work (0=off): an INDEPENDENT
   // diagnosis budget that names the toxic obligation core of a timed-out run.
-  o.min_work            = 1;  // per-unit floor (s) once the shared formal.work_budget total is spent (internal)
-  o.spec_mining_work    = std::atoi(label("spec_mining_work", "0").c_str());
-  o.mine                = label("mine", "");  // P3 mining tier ("" = inductive only | speculative)
+  o.min_work = 1;  // per-unit floor (s) once the shared formal.work_budget total is spent (internal)
+  o.spec_mining_work = std::atoi(label("spec_mining_work", "0").c_str());
+  o.mine = label("mine", "");  // P3 mining tier ("" = inductive only | speculative)
   // Cross-version reuse: which techniques (hash is the cone-key verdict cache).
   bool reuse_hash = false;
   {
@@ -8487,14 +8079,14 @@ void formal_verify_command(Options& opts, Result& res) {
       }
     }
   }
-  o.abc          = label("abc", "false") == "true";
-  o.pdr          = label("pdr", "false") == "true";
-  o.abc_mem      = label("abc_mem", "false") == "true";
-  o.pdr_conflicts       = std::max(1, std::atoi(label("pdr_conflicts", "1000000").c_str()));
-  o.sec_conflicts       = std::max(1, std::atoi(label("sec_conflicts", "150000").c_str()));
-  o.abc_conflicts       = std::max<int64_t>(0, std::atoll(label("abc_conflicts", "1000000").c_str()));
+  o.abc = label("abc", "false") == "true";
+  o.pdr = label("pdr", "false") == "true";
+  o.abc_mem = label("abc_mem", "false") == "true";
+  o.pdr_conflicts = std::max(1, std::atoi(label("pdr_conflicts", "1000000").c_str()));
+  o.sec_conflicts = std::max(1, std::atoi(label("sec_conflicts", "150000").c_str()));
+  o.abc_conflicts = std::max<int64_t>(0, std::atoll(label("abc_conflicts", "1000000").c_str()));
   // Statistics are selected once by --stats / lhd.stats.
-  o.stats               = opts.stats;
+  o.stats = opts.stats;
   if (label("effort", "") == "proof" && o.work_budget > 0) {
     o._work_end = livehd::work_clock::now() + std::chrono::seconds(o.work_budget);
   }
@@ -8511,9 +8103,9 @@ void formal_verify_command(Options& opts, Result& res) {
     // already exist.
     ensure_dir(opts.workdir);
     if (reuse_hash) {
-      vcache                = std::make_unique<livehd::formal::Verdict_cache>(opts.workdir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
+      vcache = std::make_unique<livehd::formal::Verdict_cache>(opts.workdir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
       o.verify_cache_lookup = [&vcache](std::string_view key) { return vcache->lookup(std::string{key}).has_value(); };
-      o.verify_cache_store  = [&vcache](std::string key) { vcache->insert(key, {"bmc", "serialized verify obligation UNSAT", 0}); };
+      o.verify_cache_store = [&vcache](std::string key) { vcache->insert(key, {"bmc", "serialized verify obligation UNSAT", 0}); };
     }
     if (o.seq_reuse != 0 || o.pdr) {
       o.reuse_dir = (std::filesystem::path(opts.workdir) / "reuse").string();
@@ -8525,8 +8117,8 @@ void formal_verify_command(Options& opts, Result& res) {
   }
 
   // --lib lg:DIR cell-model libraries, exactly as in lec.
-  auto        library     = load_sub_lib(opts, "formal verify");
-  auto&       sub_lib     = library.graphs;
+  auto library = load_sub_lib(opts, "formal verify");
+  auto& sub_lib = library.graphs;
   const auto* sub_lib_ptr = sub_lib.empty() ? nullptr : &sub_lib;
 
   // ── 2f-latch M8: EDGE NORMALIZATION ───────────────────────────────────────
@@ -8565,8 +8157,7 @@ void formal_verify_command(Options& opts, Result& res) {
     std::erase_if(defs, [&unfolded](hhds::Graph* d) { return unfolded.contains(d); });
     auto sn = livehd::single_edge::normalize(g.get(), defs);
     if (sn.error) {
-      refuse_presolve(livehd::lec::Outcome::Refuted_unsupported,
-                      std::format("edge normalization declined ({})", sn.reason),
+      refuse_presolve(livehd::lec::Outcome::Refuted_unsupported, std::format("edge normalization declined ({})", sn.reason),
                       "the design mixes clock edges or holds latches in a shape the normalizer does not model; a "
                       "partial lowering would be a silent full-cycle error, so it declines instead. Give the design one "
                       "clock edge per register, or report a LiveHD bug with the design");
@@ -8591,8 +8182,8 @@ void formal_verify_command(Options& opts, Result& res) {
   // and compile the block's statements into a tiny comb MONITOR module through
   // the normal Pyrope pipeline — exact expression semantics, no re-implemented
   // evaluator. The engine binds the monitor inputs per cycle.
-  std::vector<livehd::lec::Monitor>             mons;
-  std::vector<Eprp_var>                         mon_keep;  // owns the monitor graphs' lifetime
+  std::vector<livehd::lec::Monitor> mons;
+  std::vector<Eprp_var> mon_keep;  // owns the monitor graphs' lifetime
   // "block\x1floc" -> the block statement re-targeted at `_dut.<path>` reads,
   // so a refuted obligation can be re-checked inside the simfail testbench.
   absl::flat_hash_map<std::string, std::string> fb_embed;
@@ -8604,7 +8195,7 @@ void formal_verify_command(Options& opts, Result& res) {
     // property to read it as one (`acc.en == true`, `not acc.en` -- bools are
     // strict, no implicit u1<->bool).
     struct Sig {
-      int  w;
+      int w;
       bool sgn;
       bool boolean = false;
     };
@@ -8618,7 +8209,7 @@ void formal_verify_command(Options& opts, Result& res) {
     // its signals stay integers.
     auto unit_lnast = [&var, &entity](std::string_view unit) -> const Lnast* {
       const Lnast* found = nullptr;
-      int          hits  = 0;
+      int hits = 0;
       for (const auto& ln : var.lnasts) {
         if (ln == nullptr) {
           continue;
@@ -8648,7 +8239,7 @@ void formal_verify_command(Options& opts, Result& res) {
           if (!Lnast_ntype::is_declare(ln->get_type(nid))) {
             continue;
           }
-          const auto var_nid  = ln->get_first_child(nid);
+          const auto var_nid = ln->get_first_child(nid);
           const auto type_nid = var_nid.is_invalid() ? var_nid : ln->get_sibling_next(var_nid);
           const auto mode_nid = type_nid.is_invalid() ? type_nid : ln->get_sibling_next(type_nid);
           if (!mode_nid.is_invalid() && Lnast_ntype::is_prim_type_bool(ln->get_type(type_nid)) && ln->get_name(mode_nid) == "reg") {
@@ -8663,11 +8254,11 @@ void formal_verify_command(Options& opts, Result& res) {
     };
     absl::flat_hash_map<std::string, Sig> in_tbl, out_tbl, flop_tbl;
     {
-      auto        gio      = g->get_io();
+      auto gio = g->get_io();
       const auto* top_unit = unit_lnast(g->get_name());
       for (const auto& d : gio->get_input_pin_decls()) {
-        auto pin       = g->get_input_pin(d.name);
-        int  w         = livehd::graph_util::real_width(pin, *gio, d.name);
+        auto pin = g->get_input_pin(d.name);
+        int w = livehd::graph_util::real_width(pin, *gio, d.name);
         // Sign comes from the IO declaration because it is authoritative at the
         // module boundary. Typing an unsigned monitor input as signed would flip
         // ordered comparisons in user properties (assume(x <= 15) could hold
@@ -8675,8 +8266,8 @@ void formal_verify_command(Options& opts, Result& res) {
         in_tbl[d.name] = Sig{w == 0 ? 1 : w, !gio->is_unsign(d.name), is_bool_port(top_unit, d.name)};
       }
       for (const auto& d : gio->get_output_pin_decls()) {
-        auto pin        = g->get_output_pin(d.name);
-        int  w          = livehd::graph_util::real_width(pin, *gio, d.name);
+        auto pin = g->get_output_pin(d.name);
+        int w = livehd::graph_util::real_width(pin, *gio, d.name);
         out_tbl[d.name] = Sig{w == 0 ? 1 : w, !gio->is_unsign(d.name), is_bool_port(top_unit, d.name)};
       }
       for (auto node : g->occurrences().nodes(hhds::Node_order::forward)) {
@@ -8689,19 +8280,16 @@ void formal_verify_command(Options& opts, Result& res) {
         }
         int w = livehd::graph_util::real_width(q);
         flop_tbl[livehd::lec::canon_flop_name(node.get_hier_name())]
-            = Sig{w == 0 ? 1 : w,
-                  !livehd::graph_util::is_unsign(q),
-                  is_bool_reg(node.get_graph(), livehd::graph_util::pin_name_of(q))};
+            = Sig{w == 0 ? 1 : w, !livehd::graph_util::is_unsign(q), is_bool_reg(node.get_graph(), livehd::graph_util::pin_name_of(q))};
       }
     }
-    int         gen_ix   = 0;
-    int         sel_hits = 0;  // blocks the selector kept (only meaningful when one was given)
-    std::string all_names;     // every block name seen, for the "no such block" diagnostic
+    int gen_ix = 0;
+    int sel_hits = 0;       // blocks the selector kept (only meaningful when one was given)
+    std::string all_names;  // every block name seen, for the "no such block" diagnostic
     for (const auto& bf : block_files) {
       for (auto& blk : livehd::formal_blocks::extract(bf, /*allow_nocheck=*/true)) {
         if (!blk.error.empty()) {
-          throw Lhd_error{"usage",
-                          std::format("formal block error: {}", blk.error),
+          throw Lhd_error{"usage", std::format("formal block error: {}", blk.error),
                           "formal blocks: alias bindings + assert/assume/assert_always/assume_nocheck over dotted signal paths"};
         }
         all_names += (all_names.empty() ? "" : ", ") + blk.name;
@@ -8735,22 +8323,15 @@ void formal_verify_command(Options& opts, Result& res) {
               std::string hname{node.get_hier_name()};
               if (hname.empty() || std::find(inst_prefixes.begin(), inst_prefixes.end(), hname) != inst_prefixes.end()) {
                 throw Lhd_error{"usage",
-                                std::format("formal block '{}': an instance of module '{}' in '{}' has {} hierarchical name",
-                                            blk.name,
-                                            blk.target,
-                                            g->get_name(),
-                                            hname.empty() ? "an empty" : std::format("a duplicate ('{}')", hname)),
+                                std::format("formal block '{}': an instance of module '{}' in '{}' has {} hierarchical name", blk.name, blk.target,
+                                            g->get_name(), hname.empty() ? "an empty" : std::format("a duplicate ('{}')", hname)),
                                 "each bound instance needs a distinct, non-empty instance name"};
               }
               inst_prefixes.emplace_back(std::move(hname));
             }
           }
           if (inst_prefixes.empty()) {
-            throw Lhd_error{"usage",
-                            std::format("formal block '{}' targets module '{}', which '{}' does not instantiate",
-                                        blk.name,
-                                        blk.target,
-                                        g->get_name()),
+            throw Lhd_error{"usage", std::format("formal block '{}' targets module '{}', which '{}' does not instantiate", blk.name, blk.target, g->get_name()),
                             "bind the block to the verified top or to a module instantiated inside it"};
           }
         }
@@ -8769,12 +8350,10 @@ void formal_verify_command(Options& opts, Result& res) {
             if (auto sio = node.get_subnode_io(); sio != nullptr) {
               const auto* sub_unit = unit_lnast(sio->get_name());
               for (const auto& d : sio->get_input_pin_decls()) {
-                sub_port_tbl[d.name]
-                    = Sig{d.bits > 0 ? static_cast<int>(d.bits) : 1, !sio->is_unsign(d.name), is_bool_port(sub_unit, d.name)};
+                sub_port_tbl[d.name] = Sig{d.bits > 0 ? static_cast<int>(d.bits) : 1, !sio->is_unsign(d.name), is_bool_port(sub_unit, d.name)};
               }
               for (const auto& d : sio->get_output_pin_decls()) {
-                sub_port_tbl[d.name]
-                    = Sig{d.bits > 0 ? static_cast<int>(d.bits) : 1, !sio->is_unsign(d.name), is_bool_port(sub_unit, d.name)};
+                sub_port_tbl[d.name] = Sig{d.bits > 0 ? static_cast<int>(d.bits) : 1, !sio->is_unsign(d.name), is_bool_port(sub_unit, d.name)};
               }
             }
             break;
@@ -8813,7 +8392,7 @@ void formal_verify_command(Options& opts, Result& res) {
         };
         auto is_bool_sig = [&](const std::string& sig_path) {
           livehd::lec::Monitor::Bind probe;
-          const Sig*                 s = resolve(sig_path, inst_prefixes.front(), probe);
+          const Sig* s = resolve(sig_path, inst_prefixes.front(), probe);
           return s != nullptr && s->boolean;
         };
         // `past(x, N)` -> a HISTORY port. The property text arrives with signal
@@ -8826,7 +8405,7 @@ void formal_verify_command(Options& opts, Result& res) {
         // unroll. Local copies: the rewritten text feeds both the generated
         // monitor and the witness-replay embedding further down.
         auto blk_inputs = blk.inputs;
-        auto blk_stmts  = blk.stmts;
+        auto blk_stmts = blk.stmts;
         {
           auto idx_of = [&](std::string_view id) -> const livehd::formal_blocks::Input* {
             for (const auto& in : blk_inputs) {
@@ -8845,7 +8424,7 @@ void formal_verify_command(Options& opts, Result& res) {
             if (idx_of(hid) == nullptr) {
               livehd::formal_blocks::Input hin;
               hin.ident = hid;
-              hin.path  = base.path;
+              hin.path = base.path;
               hin.delay = n;
               blk_inputs.push_back(std::move(hin));
             }
@@ -8880,9 +8459,9 @@ void formal_verify_command(Options& opts, Result& res) {
           // rose(ack, 1..=10)` must read `req` at the anchor, not at `c+F`.
           struct Top {
             std::string_view name;
-            int              nargs;   // 2 = takes a second argument
-            bool             window;  // second argument is a bounded range, not a count
-            bool             wneed;   // ...and it is REQUIRED
+            int nargs;    // 2 = takes a second argument
+            bool window;  // second argument is a bounded range, not a count
+            bool wneed;   // ...and it is REQUIRED
           };
           static constexpr std::array<Top, 7> kTemporal{
               {{"past", 2, false, false},
@@ -8904,18 +8483,15 @@ void formal_verify_command(Options& opts, Result& res) {
             const bool incl = dots != std::string::npos && dots + 2 < s.size() && s[dots + 2] == '=';
             const bool excl = dots != std::string::npos && dots + 2 < s.size() && s[dots + 2] == '<';
             if (dots == std::string::npos || (!incl && !excl)) {
-              throw Lhd_error{"usage",
-                              std::format("formal block '{}': `{}` window '{}' is not a bounded range", blk.name, opname, s),
+              throw Lhd_error{"usage", std::format("formal block '{}': `{}` window '{}' is not a bounded range", blk.name, opname, s),
                               "write a literal range, e.g. eventually(x, 1..=32) or rose(x, 1..<10)"};
             }
             const std::string lo_s = trim(s.substr(0, dots));
             const std::string hi_s = trim(s.substr(dots + 3));
-            auto              num  = [&](const std::string& t) {
+            auto num = [&](const std::string& t) {
               if (t.empty() || t.find_first_not_of("0123456789") != std::string::npos) {
-                throw Lhd_error{
-                    "usage",
-                    std::format("formal block '{}': `{}` window bound '{}' is not a literal cycle", blk.name, opname, t),
-                    "both ends must be compile-time numbers: rose(x, 1..=10)"};
+                throw Lhd_error{"usage", std::format("formal block '{}': `{}` window bound '{}' is not a literal cycle", blk.name, opname, t),
+                                "both ends must be compile-time numbers: rose(x, 1..=10)"};
               }
               return std::stoi(t);
             };
@@ -8923,8 +8499,7 @@ void formal_verify_command(Options& opts, Result& res) {
             w.lo = num(lo_s);
             w.hi = excl ? num(hi_s) - 1 : num(hi_s);
             if (w.hi < w.lo) {
-              throw Lhd_error{"usage",
-                              std::format("formal block '{}': `{}` window {}..{} is empty", blk.name, opname, w.lo, w.hi),
+              throw Lhd_error{"usage", std::format("formal block '{}': `{}` window {}..{} is empty", blk.name, opname, w.lo, w.hi),
                               "a window must name at least one cycle; `1..<2` is the single cycle 1"};
             }
             return w;
@@ -8934,9 +8509,9 @@ void formal_verify_command(Options& opts, Result& res) {
           // string literals (an obligation's message is part of the statement
           // text, so `assert(..., "past(x, 0) is x")` must not read as a call).
           struct Call {
-            size_t      pos   = std::string::npos;
-            size_t      close = std::string::npos;
-            const Top*  op    = nullptr;
+            size_t pos = std::string::npos;
+            size_t close = std::string::npos;
+            const Top* op = nullptr;
             std::string arg;
             std::string second;  // "" when the call has one argument
           };
@@ -8960,22 +8535,20 @@ void formal_verify_command(Options& opts, Result& res) {
               }
               const Top* op = nullptr;
               for (const auto& t : kTemporal) {
-                if (text.compare(pos, t.name.size(), t.name) == 0 && pos + t.name.size() < text.size()
-                    && text[pos + t.name.size()] == '(') {
+                if (text.compare(pos, t.name.size(), t.name) == 0 && pos + t.name.size() < text.size() && text[pos + t.name.size()] == '(') {
                   op = &t;
                   break;
                 }
               }
-              if (op == nullptr
-                  || (pos > 0 && (std::isalnum(static_cast<unsigned char>(text[pos - 1])) != 0 || text[pos - 1] == '_'))) {
+              if (op == nullptr || (pos > 0 && (std::isalnum(static_cast<unsigned char>(text[pos - 1])) != 0 || text[pos - 1] == '_'))) {
                 ++pos;
                 continue;
               }
               // Balanced scan: `past(rose(x), 1)` must not stop at rose's `)`.
               // Such a nesting is refused below (these take a SIGNAL, not an
               // expression), but the diagnosis has to name the real call.
-              const size_t open  = pos + op->name.size();
-              size_t       close = std::string::npos;
+              const size_t open = pos + op->name.size();
+              size_t close = std::string::npos;
               for (size_t i = open, depth = 0; i < text.size(); ++i) {
                 if (text[i] == '(') {
                   ++depth;
@@ -8985,17 +8558,16 @@ void formal_verify_command(Options& opts, Result& res) {
                 }
               }
               if (close == std::string::npos) {
-                throw Lhd_error{"usage",
-                                std::format("formal block '{}': unterminated `{}(` in a property", blk.name, op->name),
+                throw Lhd_error{"usage", std::format("formal block '{}': unterminated `{}(` in a property", blk.name, op->name),
                                 "temporal operators take one signal, e.g. rose(x) or past(x, 2)"};
               }
               const std::string inner = text.substr(open + 1, close - open - 1);
-              const auto        comma = inner.find(',');
-              c.pos                   = pos;
-              c.close                 = close;
-              c.op                    = op;
-              c.arg                   = trim(comma == std::string::npos ? inner : inner.substr(0, comma));
-              c.second                = comma == std::string::npos ? std::string{} : trim(inner.substr(comma + 1));
+              const auto comma = inner.find(',');
+              c.pos = pos;
+              c.close = close;
+              c.op = op;
+              c.arg = trim(comma == std::string::npos ? inner : inner.substr(0, comma));
+              c.second = comma == std::string::npos ? std::string{} : trim(inner.substr(comma + 1));
               return c;
             }
             return c;
@@ -9007,36 +8579,29 @@ void formal_verify_command(Options& opts, Result& res) {
             const std::string_view nm = c.op->name;
             if (c.second.empty()) {
               if (c.op->wneed) {
-                throw Lhd_error{"usage",
-                                std::format("formal block '{}': `{}` needs a bounded window", blk.name, nm),
+                throw Lhd_error{"usage", std::format("formal block '{}': `{}` needs a bounded window", blk.name, nm),
                                 "eventually(x, 1..=32) / always(x, 1..=10) — an unbounded deadline is out of scope"};
               }
               if (nm == "past") {
-                throw Lhd_error{"usage",
-                                std::format("formal block '{}': `past` takes 2 argument(s)", blk.name),
+                throw Lhd_error{"usage", std::format("formal block '{}': `past` takes 2 argument(s)", blk.name),
                                 "past(x, 2) samples 2 cycles back; rose/fell/stable/changed take just the signal"};
               }
               return Window{0, 0};  // the unwindowed edge/stability forms
             }
             if (nm == "past") {
               if (c.second.find("..") != std::string::npos) {
-                throw Lhd_error{"usage",
-                                std::format("formal block '{}': `past` takes a cycle count, not a window", blk.name),
+                throw Lhd_error{"usage", std::format("formal block '{}': `past` takes a cycle count, not a window", blk.name),
                                 "past(x, 2) is one sample; use eventually/always/rose(x, 1..=10) for a window"};
               }
               if (c.second.find_first_not_of("0123456789") != std::string::npos) {
-                throw Lhd_error{
-                    "usage",
-                    std::format("formal block '{}': past() depth '{}' is not a literal cycle count", blk.name, c.second),
-                    "write past(x, 2) — the depth must be a compile-time number"};
+                throw Lhd_error{"usage", std::format("formal block '{}': past() depth '{}' is not a literal cycle count", blk.name, c.second),
+                                "write past(x, 2) — the depth must be a compile-time number"};
               }
               return Window{0, 0};  // backward only
             }
             if (c.second.find("..") == std::string::npos) {
-              throw Lhd_error{
-                  "usage",
-                  std::format("formal block '{}': `{}` second argument must be a window, got '{}'", blk.name, nm, c.second),
-                  "a bare count is `past`; a window is a range, e.g. rose(x, 1..=10)"};
+              throw Lhd_error{"usage", std::format("formal block '{}': `{}` second argument must be a window, got '{}'", blk.name, nm, c.second),
+                              "a bare count is `past`; a window is a range, e.g. rose(x, 1..=10)"};
             }
             return parse_window(c.second, nm);
           };
@@ -9049,14 +8614,14 @@ void formal_verify_command(Options& opts, Result& res) {
               if (c.op == nullptr) {
                 break;
               }
-              F    = std::max(F, call_window(c).hi);
+              F = std::max(F, call_window(c).hi);
               from = c.close + 1;
             }
             // PASS 2: rewrite left to right. Temporal calls expand to history
             // ports; every OTHER read of a block signal is shifted by F so the
             // whole statement speaks about the anchor cycle.
             std::string out;
-            bool        in_str = false;
+            bool in_str = false;
             for (size_t pos = 0; pos < st.text.size();) {
               const char ch = st.text[pos];
               if (in_str) {
@@ -9073,8 +8638,8 @@ void formal_verify_command(Options& opts, Result& res) {
                 continue;
               }
               if (ch == '"') {
-                in_str  = true;
-                out    += ch;
+                in_str = true;
+                out += ch;
                 ++pos;
                 continue;
               }
@@ -9083,19 +8648,16 @@ void formal_verify_command(Options& opts, Result& res) {
                 const auto* base = idx_of(c.arg);
                 if (base == nullptr) {
                   throw Lhd_error{"usage",
-                                  std::format("formal block '{}': `{}` argument must be one signal the block names, got '{}'",
-                                              blk.name,
-                                              c.op->name,
-                                              c.arg),
+                                  std::format("formal block '{}': `{}` argument must be one signal the block names, got '{}'", blk.name, c.op->name, c.arg),
                                   "rose(acc.req) / past(acc.req, 2) are supported; an expression like rose(a and b) is not"};
                 }
                 // COPY the base first: hist_port may push a new history port
                 // into blk_inputs, and that reallocation invalidates `base`.
                 const livehd::formal_blocks::Input base_copy = *base;
-                const std::string_view             nm        = c.op->name;
+                const std::string_view nm = c.op->name;
                 // `port(d)` — the signal `d` cycles before the CURRENT unroll
                 // cycle, remembering that every term already carries the shift.
-                auto                               port      = [&](int d) {
+                auto port = [&](int d) {
                   const std::string id = hist_port(base_copy, d);
                   if (id != base_copy.ident) {
                     st.idents.push_back(id);
@@ -9106,23 +8668,23 @@ void formal_verify_command(Options& opts, Result& res) {
                 if (nm == "past") {
                   repl = port(std::stoi(c.second) + F);
                 } else {
-                  const Window w        = call_window(c);
-                  const bool   windowed = !c.second.empty();
+                  const Window w = call_window(c);
+                  const bool windowed = !c.second.empty();
                   // Unwindowed forms are the single anchor cycle: offset 0.
-                  const int    klo      = windowed ? w.lo : 0;
-                  const int    khi      = windowed ? w.hi : 0;
+                  const int klo = windowed ? w.lo : 0;
+                  const int khi = windowed ? w.hi : 0;
                   // `stable`/`always` are universal over the window, the rest
                   // existential — the doc's OR/AND split.
-                  const bool   univ     = (nm == "stable" || nm == "always");
-                  std::string  acc;
+                  const bool univ = (nm == "stable" || nm == "always");
+                  std::string acc;
 
                   // One sample's truth: a bool signal is its own value, an
                   // integer one is tested against 0.
                   const bool is_bool = is_bool_sig(base_copy.path);
-                  auto       high    = [&](int dd) { return is_bool ? port(dd) : "(" + port(dd) + " != 0)"; };
-                  auto       low     = [&](int dd) { return is_bool ? "(not " + port(dd) + ")" : "(" + port(dd) + " == 0)"; };
+                  auto high = [&](int dd) { return is_bool ? port(dd) : "(" + port(dd) + " != 0)"; };
+                  auto low = [&](int dd) { return is_bool ? "(not " + port(dd) + ")" : "(" + port(dd) + " == 0)"; };
                   for (int k = klo; k <= khi; ++k) {
-                    const int   d = F - k;  // >= 0: F is the largest hi in the statement
+                    const int d = F - k;  // >= 0: F is the largest hi in the statement
                     std::string term;
                     if (nm == "rose") {
                       term = std::format("({} and {})", low(d + 1), high(d));
@@ -9140,21 +8702,19 @@ void formal_verify_command(Options& opts, Result& res) {
                   repl = acc;
                 }
                 out += repl;
-                pos  = c.close + 1;
+                pos = c.close + 1;
                 continue;
               }
               // A bare read of a block signal: shift it to the anchor cycle.
               if (F > 0 && (std::isalpha(static_cast<unsigned char>(ch)) != 0 || ch == '_')) {
                 size_t end = pos;
-                while (end < st.text.size()
-                       && (std::isalnum(static_cast<unsigned char>(st.text[end])) != 0 || st.text[end] == '_'
-                           || st.text[end] == '.')) {
+                while (end < st.text.size() && (std::isalnum(static_cast<unsigned char>(st.text[end])) != 0 || st.text[end] == '_' || st.text[end] == '.')) {
                   ++end;
                 }
                 const std::string ident = st.text.substr(pos, end - pos);
                 if (const auto* base = idx_of(ident); base != nullptr) {
                   const livehd::formal_blocks::Input base_copy = *base;
-                  const std::string                  id        = hist_port(base_copy, F);
+                  const std::string id = hist_port(base_copy, F);
                   if (id != base_copy.ident) {
                     st.idents.push_back(id);
                   }
@@ -9175,11 +8735,11 @@ void formal_verify_command(Options& opts, Result& res) {
         // Port list + widths from the FIRST context (same module def => same
         // widths in every instance); binds built per instance below.
         livehd::lec::Monitor mon;
-        mon.block         = blk.name;
+        mon.block = blk.name;
         // Assume scope = the authored block. Every instance context below copies
         // it unchanged (only `block` gains the @instance label), so one block's
         // N instances share one assume set while a sibling block never sees it.
-        mon.scope         = blk.name;
+        mon.scope = blk.name;
         // A tuple-typed port arrives DETUPLED: `io_data:(pc:u64, ..)` is carried as
         // the leaf ports `io_data.pc`, .., and a Bind names exactly ONE signal, so
         // a block that reads the tuple PREFIX cannot bind. The generic message
@@ -9187,7 +8747,7 @@ void formal_verify_command(Options& opts, Result& res) {
         // wire, which sent every such block looking for a compile bug instead of
         // at the one-line spelling fix; so name the leaves when they exist.
         auto tuple_leaves = [&](const std::string& sig_path) {
-          const std::string        pfx = sig_path + ".";
+          const std::string pfx = sig_path + ".";
           std::vector<std::string> leaves;
           for (const auto* tbl : {&in_tbl, &out_tbl}) {
             for (const auto& [k, v] : *tbl) {
@@ -9202,11 +8762,11 @@ void formal_verify_command(Options& opts, Result& res) {
         std::string ports;
         for (const auto& in : blk_inputs) {
           livehd::lec::Monitor::Bind b;
-          b.ident      = in.ident;
-          b.delay      = in.delay;
+          b.ident = in.ident;
+          b.delay = in.delay;
           const Sig* s = resolve(in.path, inst_prefixes.front(), b);
           if (s == nullptr) {
-            const auto  leaves = tuple_leaves(in.path);
+            const auto leaves = tuple_leaves(in.path);
             std::string hint;
             if (leaves.empty()) {
               hint
@@ -9217,17 +8777,12 @@ void formal_verify_command(Options& opts, Result& res) {
               hint = std::format(
                   "'{}' is a TUPLE port, carried as its leaf ports; a block binds one signal per "
                   "read, so name a leaf: {}",
-                  in.path,
-                  absl::StrJoin(leaves, ", "));
+                  in.path, absl::StrJoin(leaves, ", "));
             }
-            throw Lhd_error{
-                "usage",
-                std::format("formal block '{}': signal path '{}' does not resolve in '{}'{}",
-                            blk.name,
-                            in.path,
-                            g->get_name(),
-                            inst_prefixes.front().empty() ? std::string{} : " instance '" + inst_prefixes.front() + "'"),
-                hint};
+            throw Lhd_error{"usage",
+                            std::format("formal block '{}': signal path '{}' does not resolve in '{}'{}", blk.name, in.path, g->get_name(),
+                                        inst_prefixes.front().empty() ? std::string{} : " instance '" + inst_prefixes.front() + "'"),
+                            hint};
           }
           mon.binds.push_back(std::move(b));
           ports += s->boolean ? std::format("{}{}:Bool", ports.empty() ? "" : ", ", in.ident)
@@ -9245,8 +8800,8 @@ void formal_verify_command(Options& opts, Result& res) {
         // spelling is the SANCTIONED way to state an environment constraint,
         // so it is disclosed but not warned. A plain `assume` is a proof
         // obligation — checked as an assert before it is ever used.
-        std::string src      = std::format("comb __fbmon({}) -> (__fb_ok:Bool) {{\n", ports);
-        int         gen_line = 2;
+        std::string src = std::format("comb __fbmon({}) -> (__fb_ok:Bool) {{\n", ports);
+        int gen_line = 2;
         for (const auto& st : blk_stmts) {
           std::string one = st.text;
           std::replace(one.begin(), one.end(), '\n', ' ');  // keep 1 stmt : 1 line for the remap
@@ -9264,21 +8819,18 @@ void formal_verify_command(Options& opts, Result& res) {
           if (callee == "assume_nocheck" || callee == "assume_nocheck_formal") {
             if (callee == "assume_nocheck_formal") {
               livehd::diag::warn("pass.formal", "formal-unchecked-assume", "comptime")
-                  .msg("formal block '{}' uses assume_nocheck_formal ({}:{}); verify verdicts are conditional and UNCHECKED",
-                       blk.name,
-                       bf,
-                       st.line)
+                  .msg("formal block '{}' uses assume_nocheck_formal ({}:{}); verify verdicts are conditional and UNCHECKED", blk.name, bf, st.line)
                   .emit();
             }
             one.replace(0, callee.size(), "assume");
             mon.nocheck_lines.insert(gen_line);
           }
-          src                    += one + "\n";
-          mon.line2loc[gen_line]  = std::format("{}:{}", bf, st.line);
+          src += one + "\n";
+          mon.line2loc[gen_line] = std::format("{}:{}", bf, st.line);
           ++gen_line;
         }
-        src             += "__fb_ok = true\n}\n";
-        const auto genp  = fs::path(workdir(opts)) / std::format("__fbmon_{}.prp", gen_ix++);
+        src += "__fb_ok = true\n}\n";
+        const auto genp = fs::path(workdir(opts)) / std::format("__fbmon_{}.prp", gen_ix++);
         {
           std::ofstream gf(genp);
           gf << src;
@@ -9300,7 +8852,7 @@ void formal_verify_command(Options& opts, Result& res) {
           // block wrote (`__p_io_valid` -> `io.valid`; longest ident first, as
           // one ident can prefix another).
           std::string where;
-          const auto  gen_name = genp.filename().string();
+          const auto gen_name = genp.filename().string();
           for (const auto& d : std::views::reverse(livehd::diag::sink().records())) {
             if (d.severity != livehd::diag::Severity::error || !d.span.file.ends_with(gen_name) || !d.span.start_line) {
               continue;
@@ -9321,16 +8873,14 @@ void formal_verify_command(Options& opts, Result& res) {
               e.msg.replace(pos, in->ident.size(), user);
             }
           }
-          e.msg  = std::format("formal block '{}'{}: {}", blk.name, where, e.msg);
+          e.msg = std::format("formal block '{}'{}: {}", blk.name, where, e.msg);
           e.hint = std::format("{} (the block compiles into the generated monitor {})", e.hint, genp.string());
           opts.sets.resize(saved_sets);
           throw;
         }
         opts.sets.resize(saved_sets);
         if (mvar.graphs.size() != 1) {
-          throw Lhd_error{"internal",
-                          std::format("formal block '{}': monitor compile yielded {} modules", blk.name, mvar.graphs.size()),
-                          genp.string()};
+          throw Lhd_error{"internal", std::format("formal block '{}': monitor compile yielded {} modules", blk.name, mvar.graphs.size()), genp.string()};
         }
         mon.graph = mvar.graphs.front().get();
         // A formal-block monitor must be STATELESS. The engine re-encodes it
@@ -9405,7 +8955,7 @@ void formal_verify_command(Options& opts, Result& res) {
               // refuted obligation — a replay that silently tests something else
               // is worse than one that tests nothing. Mark the key ambiguous
               // (empty text) so the generator falls back to no embedded check.
-              auto [it, fresh]         = fb_embed.try_emplace(blabel + "\x1f" + std::format("{}:{}", bf, st.line), t);
+              auto [it, fresh] = fb_embed.try_emplace(blabel + "\x1f" + std::format("{}:{}", bf, st.line), t);
               if (!fresh && it->second != t) {
                 it->second.clear();
               }
@@ -9416,14 +8966,12 @@ void formal_verify_command(Options& opts, Result& res) {
             im.binds.clear();
             for (const auto& in : blk_inputs) {
               livehd::lec::Monitor::Bind b;
-              b.ident      = in.ident;
-              b.delay      = in.delay;  // a history port (`past`, `rose`, a window) reads an EARLIER cycle here too
+              b.ident = in.ident;
+              b.delay = in.delay;  // a history port (`past`, `rose`, a window) reads an EARLIER cycle here too
               const Sig* s = resolve(in.path, prefix, b);
               if (s == nullptr) {
-                throw Lhd_error{
-                    "usage",
-                    std::format("formal block '{}': signal path '{}' does not resolve in instance '{}'", blk.name, in.path, prefix),
-                    "submodule-bound blocks reach the instance's registers and its input/output ports"};
+                throw Lhd_error{"usage", std::format("formal block '{}': signal path '{}' does not resolve in instance '{}'", blk.name, in.path, prefix),
+                                "submodule-bound blocks reach the instance's registers and its input/output ports"};
               }
               im.binds.push_back(std::move(b));
             }
@@ -9437,19 +8985,13 @@ void formal_verify_command(Options& opts, Result& res) {
     // user named was never checked. Same contract as `lhd sim <tb> <name>`,
     // which refuses an unknown test rather than running the others.
     if (!opts.formal_filter.empty() && sel_hits == 0) {
-      throw Lhd_error{"usage",
-                      std::format("no formal block named '{}' in {}", opts.formal_filter, block_src),
-                      all_names.empty() ? std::string{"that source declares no `formal` blocks"}
-                                        : std::format("available blocks: {}", all_names)};
+      throw Lhd_error{"usage", std::format("no formal block named '{}' in {}", opts.formal_filter, block_src),
+                      all_names.empty() ? std::string{"that source declares no `formal` blocks"} : std::format("available blocks: {}", all_names)};
     }
   }
 
   livehd::diag::info("pass.formal", "formal-proving", "progress")
-      .msg("formal verify: proving obligations of '{}' (bound={}, phase={}, {} formal block(s), {})",
-           g->get_name(),
-           o.bound,
-           o.phase,
-           mons.size(),
+      .msg("formal verify: proving obligations of '{}' (bound={}, phase={}, {} formal block(s), {})", g->get_name(), o.bound, o.phase, mons.size(),
            o.work_budget > 0 ? std::format("timeout={}s per query", o.work_budget) : std::string{"no timeout"})
       .emit();
   res.recipe_steps.emplace_back(std::format("pass.lec prove_properties bound:{} phase:{}", o.bound, o.phase));
@@ -9463,8 +9005,7 @@ void formal_verify_command(Options& opts, Result& res) {
     refuse_presolve(livehd::lec::Outcome::Refuted_unsupported,
                     std::format("needed edge normalization (P={}) and also has {} formal block monitor(s), which cannot be "
                                 "gated to the period boundary",
-                                single_edge_slots,
-                                mons.size()),
+                                single_edge_slots, mons.size()),
                     "state the property as a design-body assert (it is gated automatically), or drop the formal block");
   }
 
@@ -9476,15 +9017,12 @@ void formal_verify_command(Options& opts, Result& res) {
   // proof time); the destructor still records it if prove_properties throws.
   Phase_timer prove_phase(res, "pass.lec");
   livehd::graph_util::require_sized_design(*g, "pass.formal");
-  auto        r = livehd::lec::prove_properties(g.get(), o, sub_lib_ptr, mons.empty() ? nullptr : &mons);
+  auto r = livehd::lec::prove_properties(g.get(), o, sub_lib_ptr, mons.empty() ? nullptr : &mons);
   prove_phase.stop();
   if (vcache) {
     vcache->save();
     if (vcache->hits() > 0 || vcache->stores() > 0) {
-      std::print("formal[cache]: {} obligation hit(s), {} stored ({}/formal_cache.json)\n",
-                 vcache->hits(),
-                 vcache->stores(),
-                 opts.workdir);
+      std::print("formal[cache]: {} obligation hit(s), {} stored ({}/formal_cache.json)\n", vcache->hits(), vcache->stores(), opts.workdir);
     }
   }
 
@@ -9495,15 +9033,15 @@ void formal_verify_command(Options& opts, Result& res) {
   const auto run_outcome = verify_top_outcome(r, engine_forced, single_edge_slots);
   std::print("formal verify: '{}' {} ({}; {} ms)\n", g->get_name(), run_outcome.word, r.detail, r.elapsed_work);
   record_formal_verdict(res, run_outcome);
-  std::string first_fail;                 // the exit policy's headline: the first refuted obligation
-  bool        first_fail_assume = false;  // headline is a refuted assume-check, not a design violation
+  std::string first_fail;          // the exit policy's headline: the first refuted obligation
+  bool first_fail_assume = false;  // headline is a refuted assume-check, not a design violation
   for (const auto& p : r.props) {
     std::string where = p.loc.empty() ? std::string{} : " at " + p.loc;
-    std::string msg   = p.msg.empty() ? std::string{} : " \"" + p.msg + "\"";
+    std::string msg = p.msg.empty() ? std::string{} : " \"" + p.msg + "\"";
     // COI of this property, when the encoder measured it.
-    std::string coi = p.cone_nodes < 0 ? std::string{}
-                                       : std::format("  [COI {} node(s), {} state{}]", p.cone_nodes, p.cone_state,
-                                                     p.cone_reused ? ", reused from cone cache" : "");
+    std::string coi = p.cone_nodes < 0
+                          ? std::string{}
+                          : std::format("  [COI {} node(s), {} state{}]", p.cone_nodes, p.cone_state, p.cone_reused ? ", reused from cone cache" : "");
     if (!p.block.empty()) {
       msg += " [" + p.block + "]";  // block (+@instance) attribution
     } else if (!p.instance.empty()) {
@@ -9531,13 +9069,10 @@ void formal_verify_command(Options& opts, Result& res) {
     switch (p.verdict) {
       case livehd::lec::Verdict::Proven:
         if (p.vacuous_guard) {
-          std::print("  {}{}{}: {} (dead guard: its `if`/`match` guard can never be true, so nothing was checked; fix the "
-                     "guard condition, or drop the branch){}\n",
-                     p.kind,
-                     where,
-                     msg,
-                     po.word,
-                     coi);
+          std::print(
+              "  {}{}{}: {} (dead guard: its `if`/`match` guard can never be true, so nothing was checked; fix the "
+              "guard condition, or drop the branch){}\n",
+              p.kind, where, msg, po.word, coi);
           continue;
         }
         if (p.unbounded) {
@@ -9546,13 +9081,7 @@ void formal_verify_command(Options& opts, Result& res) {
           std::print(
               "  {}{}{}: {} (proven to cycle {}; not checked past it: the formal.work_budget budget ran out before the "
               "requested cycle {}; raise --set formal.work_budget){}\n",
-              p.kind,
-              where,
-              msg,
-              po.word,
-              p.proven_to,
-              verify_last_cycle(r),
-              coi);
+              p.kind, where, msg, po.word, p.proven_to, verify_last_cycle(r), coi);
         } else {
           std::print("  {}{}{}: {} (no violation through cycle {}){}\n", p.kind, where, msg, po.word, p.proven_to, coi);
         }
@@ -9584,7 +9113,7 @@ void formal_verify_command(Options& opts, Result& res) {
           }
         }
         if (first_fail.empty()) {
-          first_fail        = p.kind + where + msg;
+          first_fail = p.kind + where + msg;
           first_fail_assume = p.kind == "assume";
         }
         break;
@@ -9650,7 +9179,7 @@ void formal_verify_command(Options& opts, Result& res) {
       ++coi_n;
       coi_sum += p.cone_nodes;
       if (p.cone_nodes > coi_max) {
-        coi_max       = p.cone_nodes;
+        coi_max = p.cone_nodes;
         coi_state_max = p.cone_state;
       }
     }
@@ -9660,33 +9189,21 @@ void formal_verify_command(Options& opts, Result& res) {
     std::print("  failed (cex)  {:4}\n", refuted);
     std::print("  undetermined  {:4}\n", undet);
     std::print("  vacuous       {:4}  (dead guard: never true, checked nothing -- REFUTED-vacuous)\n", vacuous);
-    std::print("  assumes       {:4}  ({} unchecked, {} proven, {} refuted, {} unproven)\n",
-               assumes,
-               as_unchecked,
-               as_proven,
-               as_refuted,
-               as_unproven);
+    std::print("  assumes       {:4}  ({} unchecked, {} proven, {} refuted, {} unproven)\n", assumes, as_unchecked, as_proven, as_refuted, as_unproven);
     if (!r.vacuous_scopes.empty()) {
-      std::print("  CONTRADICTORY assume set in {} scope(s) — proofs there proved nothing (REFUTED-vacuous)\n",
-                 r.vacuous_scopes.size());
+      std::print("  CONTRADICTORY assume set in {} scope(s) — proofs there proved nothing (REFUTED-vacuous)\n", r.vacuous_scopes.size());
     }
     std::print("  depth         {:4}  checked steps after {} reset cycle(s)\n", r.checked_steps, r.reset_hold);
     // A window no deeper than the history a property reads never exercised it.
     if (r.max_history > 0 && r.checked_steps <= r.max_history) {
-      std::print("  SHALLOW: {} checked step(s) but a property reads {} cycle(s) back — it was never\n",
-                 r.checked_steps,
-                 r.max_history);
+      std::print("  SHALLOW: {} checked step(s) but a property reads {} cycle(s) back — it was never\n", r.checked_steps, r.max_history);
       std::print("           exercised. Re-run with --set formal.engine=bmc for the full bound.\n");
     }
     if (covers == 0) {
       std::print("  note: cover is not an obligation in lhd yet, so no reachability was measured\n");
     }
     if (coi_n > 0) {
-      std::print("  COI           {:4}  largest cone ({} state), {} avg over {} assert(s)\n",
-                 coi_max,
-                 coi_state_max,
-                 coi_sum / coi_n,
-                 coi_n);
+      std::print("  COI           {:4}  largest cone ({} state), {} avg over {} assert(s)\n", coi_max, coi_state_max, coi_sum / coi_n, coi_n);
     }
     if (coi_skipped > 0) {
       std::print("  note: COI not measured for {} sidecar formal-block assert(s)\n", coi_skipped);
@@ -9705,10 +9222,9 @@ void formal_verify_command(Options& opts, Result& res) {
   // named after the resolved top.
   std::vector<std::string> simfail_artifact_paths;
   if (run_outcome.kind == livehd::lec::Outcome::Refuted_cex) {
-    const bool simfail     = o.witness && workdir_set && setting_enabled(label("simfail", "true"));
+    const bool simfail = o.witness && workdir_set && setting_enabled(label("simfail", "true"));
     const bool simfail_run = setting_enabled(label("simfail_run", "true"));
-    const bool has_trace
-        = std::any_of(r.props.begin(), r.props.end(), [](const auto& p) { return p.refuted_at >= 0 && !p.trace.empty(); });
+    const bool has_trace = std::any_of(r.props.begin(), r.props.end(), [](const auto& p) { return p.refuted_at >= 0 && !p.trace.empty(); });
     if (has_trace && simfail && r.cex_free_box) {
       // REFUTED-cex all the same (the boxed model is the contract), but the
       // replay re-emits the source, where a body-less box has no output to
@@ -9754,8 +9270,7 @@ void formal_verify_command(Options& opts, Result& res) {
                 .msg(
                     "formal.simfail testbench carries no embedded check: {} holds more than one statement of block "
                     "'{}', so the refuted one cannot be identified; put one statement per line to get it back",
-                    fp.loc,
-                    fp.block)
+                    fp.loc, fp.block)
                 .emit();
           }
         }
@@ -9777,10 +9292,10 @@ void formal_verify_command(Options& opts, Result& res) {
       rv = "formal_report.json";
     }
     if (!rv.empty() && rv != "false" && rv != "0") {
-      const std::string                             rpath = rv.find('/') != std::string::npos ? rv : workdir(opts) + "/" + rv;
+      const std::string rpath = rv.find('/') != std::string::npos ? rv : workdir(opts) + "/" + rv;
       absl::flat_hash_map<std::string, std::string> artifacts;
       // Reference only artifacts that actually exist (the witness emit may skip).
-      auto                                          add_artifact = [&](std::string_view key, const std::string& p) {
+      auto add_artifact = [&](std::string_view key, const std::string& p) {
         if (!p.empty() && fs::exists(p)) {
           artifacts[std::string{key}] = p;
         }
@@ -9825,7 +9340,7 @@ void formal_verify_command(Options& opts, Result& res) {
   // worse outcome claims the run (a counterexample, a one-sided interface) it
   // is warned about here instead, so it stays visible.
   std::string vac_list;
-  int         n_vac = 0;
+  int n_vac = 0;
   for (const auto& p : r.props) {
     if (!p.vacuous_guard) {
       continue;
@@ -9838,14 +9353,14 @@ void formal_verify_command(Options& opts, Result& res) {
       continue;
     }
     ++n_vac;
-    vac_list += (vac_list.empty() ? "" : ", ") + p.kind + (p.loc.empty() ? std::string{} : " at " + p.loc)
-                + (p.msg.empty() ? std::string{} : " \"" + p.msg + "\"");
+    vac_list
+        += (vac_list.empty() ? "" : ", ") + p.kind + (p.loc.empty() ? std::string{} : " at " + p.loc) + (p.msg.empty() ? std::string{} : " \"" + p.msg + "\"");
   }
   const std::string vac_msg = n_vac == 0 ? std::string{}
-                                         : std::format("{} obligation(s) checked nothing ({}): the `if`/`match` guard "
-                                                       "can never be true (a dead guard), so the property is never exercised",
-                                                       n_vac,
-                                                       vac_list);
+                                         : std::format(
+                                               "{} obligation(s) checked nothing ({}): the `if`/`match` guard "
+                                               "can never be true (a dead guard), so the property is never exercised",
+                                               n_vac, vac_list);
   if (n_vac > 0 && run_outcome.kind != livehd::lec::Outcome::Refuted_vacuous) {
     livehd::diag::warn("pass.formal", "formal-vacuous-guard", "io")
         .msg("formal verify: {} in '{}'", vac_msg, g->get_name())
@@ -9860,10 +9375,10 @@ void formal_verify_command(Options& opts, Result& res) {
       which += (which.empty() ? "" : ", ") + (s.empty() ? std::string{"the design itself"} : "block '" + s + "'");
     }
     livehd::diag::warn("pass.formal", "formal-contradictory-assume", "io")
-        .msg("formal verify: contradictory assume set in {} of '{}': every obligation under it is REFUTED-vacuous (it "
-             "proved nothing and could hide a real counterexample)",
-             which.empty() ? std::string{"the design"} : which,
-             g->get_name())
+        .msg(
+            "formal verify: contradictory assume set in {} of '{}': every obligation under it is REFUTED-vacuous (it "
+            "proved nothing and could hide a real counterexample)",
+            which.empty() ? std::string{"the design"} : which, g->get_name())
         .hint("fix the conflicting assumes (each block is scoped independently, so only the named one needs it)")
         .emit();
   }
@@ -9872,8 +9387,8 @@ void formal_verify_command(Options& opts, Result& res) {
   // what to fix; conclude_outcome() maps the outcome to the exit status (the
   // same mapping `lhd lec` uses).
   const std::string name = std::string{g->get_name()};
-  std::string       msg;
-  std::string       hint;
+  std::string msg;
+  std::string hint;
   switch (run_outcome.kind) {
     case livehd::lec::Outcome::Refuted_vacuous:
       if (r.vacuous || !r.vacuous_scopes.empty()) {
@@ -9885,34 +9400,36 @@ void formal_verify_command(Options& opts, Result& res) {
         for (const auto& s : r.vacuous_scopes) {
           which += (which.empty() ? "" : ", ") + (s.empty() ? std::string{"the design itself"} : "block '" + s + "'");
         }
-        msg = std::format("'{}': contradictory assume set in {} -- no input satisfies it, so every obligation under it "
-                          "proved nothing and could hide a real counterexample",
-                          name,
-                          which.empty() ? std::string{"the design"} : which);
+        msg = std::format(
+            "'{}': contradictory assume set in {} -- no input satisfies it, so every obligation under it "
+            "proved nothing and could hide a real counterexample",
+            name, which.empty() ? std::string{"the design"} : which);
         if (!vac_msg.empty()) {
           msg += std::format("; also {}", vac_msg);
         }
-        hint = "fix the conflicting assume/assume_nocheck statements so at least one input satisfies them all (each block "
-               "is scoped independently, so only the named one needs it)";
+        hint
+            = "fix the conflicting assume/assume_nocheck statements so at least one input satisfies them all (each block "
+              "is scoped independently, so only the named one needs it)";
       } else if (r.nothing_to_check) {
-        msg  = std::format("'{}' has no assert obligation, so nothing was checked", name);
-        hint = "nothing to check: add an assert/assert_always to the design or a formal block, or select the block that "
-               "holds them";
+        msg = std::format("'{}' has no assert obligation, so nothing was checked", name);
+        hint
+            = "nothing to check: add an assert/assert_always to the design or a formal block, or select the block that "
+              "holds them";
       } else {
-        msg  = std::format("{} in '{}'", vac_msg.empty() ? std::string{"an obligation checked nothing (a dead guard)"} : vac_msg, name);
+        msg = std::format("{} in '{}'", vac_msg.empty() ? std::string{"an obligation checked nothing (a dead guard)"} : vac_msg, name);
         hint = "fix the `if`/`match` guard condition so it can be true, or drop the dead branch and its assert";
       }
       break;
     case livehd::lec::Outcome::Timeout_budget:
-      msg  = std::format("'{}' hit a time limit before every obligation was decided; the open ones are neither proved nor "
-                         "refuted",
-                         name);
+      msg = std::format(
+          "'{}' hit a time limit before every obligation was decided; the open ones are neither proved nor "
+          "refuted",
+          name);
       hint = std::format("{}. Raise --set formal.work_budget, or prove fewer obligations per run (--formal <block>)", r.detail);
       break;
     case livehd::lec::Outcome::Timeout_memory:
-      msg  = std::format("'{}' ran out of memory before every obligation was decided", name);
-      hint = std::format("{}. Run on a host with more memory (or a larger --set lhd.ram_max_mb), or lower formal.bound",
-                         r.detail);
+      msg = std::format("'{}' ran out of memory before every obligation was decided", name);
+      hint = std::format("{}. Run on a host with more memory (or a larger --set lhd.ram_max_mb), or lower formal.bound", r.detail);
       break;
     case livehd::lec::Outcome::Refuted_cex:
       if (first_fail_assume) {
@@ -9920,30 +9437,33 @@ void formal_verify_command(Options& opts, Result& res) {
         // violated nothing; the verification collateral asks for a constraint
         // it cannot justify. Name that, or the user reads "property violation"
         // and hunts a design bug that does not exist.
-        msg  = std::format("'{}' has an assume that fails its check ({})", name, first_fail);
-        hint = "every assume is CHECKED as an assert before it is used; if this one is an intended free environment "
-               "constraint, spell it assume_nocheck(...) — it is then assumed WITHOUT check and disclosed";
+        msg = std::format("'{}' has an assume that fails its check ({})", name, first_fail);
+        hint
+            = "every assume is CHECKED as an assert before it is used; if this one is an intended free environment "
+              "constraint, spell it assume_nocheck(...) — it is then assumed WITHOUT check and disclosed";
       } else {
-        msg  = std::format("'{}' has a reachable property violation ({})", name, first_fail);
+        msg = std::format("'{}' has a reachable property violation ({})", name, first_fail);
         hint = r.cex_free_box ? "the per-cycle input trace above reproduces it from reset; it may rely on a free blackbox "
                                 "output value (the boxed model is the contract)"
                               : "the per-cycle input trace above reproduces it from reset";
       }
       break;
     case livehd::lec::Outcome::Refuted_unsupported:
-      msg  = std::format("'{}' holds an obligation no engine can model or check", name);
-      hint = std::format("{}. Nothing more budget can change: change the design feature named above, exclude it "
-                         "(formal.ignore_memory, disclosed), or report a LiveHD bug if it should be supported",
-                         r.detail);
+      msg = std::format("'{}' holds an obligation no engine can model or check", name);
+      hint = std::format(
+          "{}. Nothing more budget can change: change the design feature named above, exclude it "
+          "(formal.ignore_memory, disclosed), or report a LiveHD bug if it should be supported",
+          r.detail);
       break;
     case livehd::lec::Outcome::Refuted_unchecked:
-      msg  = std::format("'{}' holds an obligation the selected options cannot decide", name);
-      hint = std::format("{}. Raise --set formal.bound when an obligation's window/past() history is deeper than it, or drop "
-                         "the pinned formal.engine (engine=auto runs both strategies)",
-                         r.detail);
+      msg = std::format("'{}' holds an obligation the selected options cannot decide", name);
+      hint = std::format(
+          "{}. Raise --set formal.bound when an obligation's window/past() history is deeper than it, or drop "
+          "the pinned formal.engine (engine=auto runs both strategies)",
+          r.detail);
       break;
     case livehd::lec::Outcome::Refuted_unexplained:
-      msg  = std::format("'{}' left an obligation undecided with no recognized cause", name);
+      msg = std::format("'{}' left an obligation undecided with no recognized cause", name);
       hint = std::format("{}. This is a LiveHD bug: please report it with this command and its inputs", r.detail);
       break;
     default: break;
@@ -9955,10 +9475,10 @@ void formal_verify_command(Options& opts, Result& res) {
 // parse time, so it never reaches here).
 void formal_command(Options& opts, Result& res) {
   if (opts.files.empty() || opts.files.front() != "verify") {
-    throw Lhd_error{"usage",
-                    opts.files.empty() ? std::string{"formal needs a subcommand: verify | lec"}
-                                       : std::format("unknown formal subcommand '{}'", opts.files.front()),
-                    "`lhd formal verify <design>` proves assert/assume by BMC; `lhd formal lec` is the equivalence check"};
+    throw Lhd_error{
+        "usage",
+        opts.files.empty() ? std::string{"formal needs a subcommand: verify | lec"} : std::format("unknown formal subcommand '{}'", opts.files.front()),
+        "`lhd formal verify <design>` proves assert/assume by BMC; `lhd formal lec` is the equivalence check"};
   }
   formal_verify_command(opts, res);
 }

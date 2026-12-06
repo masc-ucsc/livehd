@@ -17,8 +17,8 @@ TEST(SolverProfile, EligibleProfilesSolveAndRespectModels) {
 #endif
     try {
       cvc5::TermManager tm;
-      cvc5::Solver      solver(tm);
-      Solver_query_ctx  ctx{.witness = !profile.needs_models_off};
+      cvc5::Solver solver(tm);
+      Solver_query_ctx ctx{.witness = !profile.needs_models_off};
       solver.setLogic(profile.name == "intblast" ? "QF_AUFBVNIA" : "QF_BV");
       configure_solver(solver, profile, ctx);
       auto x = tm.mkConst(tm.mkBitVectorSort(8), "x"), y = tm.mkConst(tm.mkBitVectorSort(8), "y");
@@ -38,7 +38,7 @@ TEST(SolverProfile, ArrayGatingAndFreshAssertionScopes) {
   Solver_query_ctx memory{.has_mem = true, .witness = false};
   EXPECT_FALSE(profile_eligible(solver_profile("eager-kissat"), memory));
   cvc5::TermManager tm;
-  Fresh_solver      solver(tm);
+  Fresh_solver solver(tm);
   solver.setLogic("QF_ABV");
   solver.set_profile("internal", memory);
   auto bv = tm.mkBitVectorSort(8), arr = tm.mkArraySort(bv, bv);
@@ -55,10 +55,10 @@ TEST(SolverProfile, ArrayGatingAndFreshAssertionScopes) {
 }
 TEST(SolverProfile, SamplerUsesFreshSolversWithoutChangingCoverage) {
   cvc5::TermManager tm;
-  Fresh_solver      solver(tm);
+  Fresh_solver solver(tm);
   solver.setLogic("QF_BV");
   Input_sampler sampler(tm);
-  auto          a = tm.mkConst(tm.mkBitVectorSort(8), "a");
+  auto a = tm.mkConst(tm.mkBitVectorSort(8), "a");
   sampler.add_input(a);
   const auto out = sampler.run(solver, tm.mkTerm(Kind::DISTINCT, {a, a}), Effort::Quick);
   EXPECT_FALSE(out.mismatch);
@@ -70,22 +70,22 @@ TEST(SolverProfile, SamplerUsesFreshSolversWithoutChangingCoverage) {
 // simulated trace makes confirmation fail and reprocesses the whole unrolling in a full SMT replay.
 TEST(SolverProfile, SamplerReplayIncludesDefinitionsOutsideTheOutputCone) {
   cvc5::TermManager tm;
-  Fresh_solver      solver(tm);
+  Fresh_solver solver(tm);
   solver.setLogic("QF_BV");
   solver.setOption("produce-models", "true");
   Input_sampler sampler(tm);
-  const auto    bits = tm.mkBitVectorSort(8);
-  const auto    a = tm.mkConst(bits, "a"), b = tm.mkConst(bits, "b");
-  const auto    state = tm.mkConst(bits, "state"), next = tm.mkConst(bits, "next");
-  const auto    state_def = tm.mkTerm(Kind::EQUAL, {state, tm.mkTerm(Kind::BITVECTOR_MULT, {b, b})});
-  const auto    next_def  = tm.mkTerm(Kind::EQUAL, {next, tm.mkTerm(Kind::BITVECTOR_ADD, {state, a})});
+  const auto bits = tm.mkBitVectorSort(8);
+  const auto a = tm.mkConst(bits, "a"), b = tm.mkConst(bits, "b");
+  const auto state = tm.mkConst(bits, "state"), next = tm.mkConst(bits, "next");
+  const auto state_def = tm.mkTerm(Kind::EQUAL, {state, tm.mkTerm(Kind::BITVECTOR_MULT, {b, b})});
+  const auto next_def = tm.mkTerm(Kind::EQUAL, {next, tm.mkTerm(Kind::BITVECTOR_ADD, {state, a})});
   solver.assertFormula(state_def);
   solver.assertFormula(next_def);
   sampler.add_input(a);
   sampler.add_input(b);
-  const auto bad         = tm.mkTerm(Kind::DISTINCT, {tm.mkTerm(Kind::BITVECTOR_ADD, {a, tm.mkBitVector(8, 1)}), a});
-  size_t     full_checks = 0;
-  const auto out         = sampler.run(solver, bad, Effort::Quick, [&](long long) {
+  const auto bad = tm.mkTerm(Kind::DISTINCT, {tm.mkTerm(Kind::BITVECTOR_ADD, {a, tm.mkBitVector(8, 1)}), a});
+  size_t full_checks = 0;
+  const auto out = sampler.run(solver, bad, Effort::Quick, [&](long long) {
     ++full_checks;
     return solver.checkSat();
   });
@@ -99,7 +99,7 @@ TEST(SolverProfile, SamplerReplayIncludesDefinitionsOutsideTheOutputCone) {
 
 TEST(SolverProfile, LazyArithmeticNeverReportsFalseSat) {
   cvc5::TermManager tm;
-  cvc5::Solver      solver(tm);
+  cvc5::Solver solver(tm);
   solver.setLogic("QF_BV");
   configure_solver(solver, solver_profile("lazy"), {.witness = true, .work_ticks = 1000});
   auto bv = tm.mkBitVectorSort(16);
@@ -113,10 +113,10 @@ TEST(SolverProfile, LazyArithmeticNeverReportsFalseSat) {
 TEST(SolverProfile, CompilerPrivateBudgetsAreReproducible) {
   for (const auto backend : {"minisat", "cadical"}) {
     std::string verdict;
-    int64_t     resources = 0;
+    int64_t resources = 0;
     for (int attempt = 0; attempt < 3; ++attempt) {
       cvc5::TermManager tm;
-      cvc5::Solver      solver(tm);
+      cvc5::Solver solver(tm);
       solver.setLogic("QF_BV");
       configure_solver(solver, solver_profile("internal"), {.witness = false, .compiler_budget = true});
       solver.setOption("sat-solver", backend);
@@ -124,15 +124,14 @@ TEST(SolverProfile, CompilerPrivateBudgetsAreReproducible) {
       auto bv = tm.mkBitVectorSort(16);
       auto x = tm.mkConst(bv, "x"), y = tm.mkConst(bv, "y");
       auto product = tm.mkTerm(Kind::BITVECTOR_MULT, {x, y});
-      solver.assertFormula(tm.mkTerm(
-          Kind::AND,
-          {tm.mkTerm(Kind::EQUAL, {product, tm.mkBitVector(16, 15)}), tm.mkTerm(Kind::DISTINCT, {x, tm.mkBitVector(16, 0)})}));
+      solver.assertFormula(
+          tm.mkTerm(Kind::AND, {tm.mkTerm(Kind::EQUAL, {product, tm.mkBitVector(16, 15)}), tm.mkTerm(Kind::DISTINCT, {x, tm.mkBitVector(16, 0)})}));
       const auto result = solver.checkSat();
       Cvc5_stats stats;
       capture_cvc5_stats(solver, &stats);
       ASSERT_GT(stats.resource_units, 0) << backend;
       if (!attempt) {
-        verdict   = result.toString();
+        verdict = result.toString();
         resources = stats.resource_units;
       }
       EXPECT_EQ(result.toString(), verdict) << backend;
@@ -143,9 +142,9 @@ TEST(SolverProfile, CompilerPrivateBudgetsAreReproducible) {
 
 TEST(SolverProfile, SlicedBaseCannotRefuteWithoutFullConstraintsAndModel) {
   cvc5::TermManager tm;
-  auto              bv = tm.mkBitVectorSort(8);
-  auto              x = tm.mkConst(bv, "x"), other = tm.mkConst(bv, "other");
-  Fresh_solver      solver(tm);
+  auto bv = tm.mkBitVectorSort(8);
+  auto x = tm.mkConst(bv, "x"), other = tm.mkConst(bv, "other");
+  Fresh_solver solver(tm);
   solver.setLogic("QF_BV");
   solver.set_profile("internal", {.witness = true});
   solver.set_base_slicing(true);
@@ -178,15 +177,14 @@ TEST(SolverProfile, SlicedBaseCannotRefuteWithoutFullConstraintsAndModel) {
 TEST(SolverProfile, CryptoMiniSatTimeoutCannotBecomeFalseSat) {
   for (const auto cap : {1, 3, 5, 20, 80, 250}) {
     cvc5::TermManager tm;
-    cvc5::Solver      solver(tm);
+    cvc5::Solver solver(tm);
     solver.setLogic("QF_BV");
     configure_solver(solver, solver_profile("eager-cms"), {.witness = false, .work_ticks = cap});
     auto bv = tm.mkBitVectorSort(8);
     auto a = tm.mkConst(bv, "a"), b = tm.mkConst(bv, "b");
     auto product = tm.mkTerm(Kind::BITVECTOR_MULT, {tm.mkTerm(Kind::BITVECTOR_UDIV, {a, b}), b});
-    auto sum     = tm.mkTerm(Kind::BITVECTOR_ADD, {product, tm.mkTerm(Kind::BITVECTOR_UREM, {a, b})});
-    solver.assertFormula(
-        tm.mkTerm(Kind::AND, {tm.mkTerm(Kind::DISTINCT, {b, tm.mkBitVector(8, 0)}), tm.mkTerm(Kind::DISTINCT, {sum, a})}));
+    auto sum = tm.mkTerm(Kind::BITVECTOR_ADD, {product, tm.mkTerm(Kind::BITVECTOR_UREM, {a, b})});
+    solver.assertFormula(tm.mkTerm(Kind::AND, {tm.mkTerm(Kind::DISTINCT, {b, tm.mkBitVector(8, 0)}), tm.mkTerm(Kind::DISTINCT, {sum, a})}));
     EXPECT_FALSE(solver.checkSat().isSat()) << "CryptoMiniSat timeout=" << cap;
   }
 }
@@ -194,7 +192,7 @@ TEST(SolverProfile, CryptoMiniSatTimeoutCannotBecomeFalseSat) {
 
 TEST(SolverProfile, PropagationOnlyDoesNotPoisonLaterFullCheck) {
   cvc5::TermManager tm;
-  cvc5::Solver      solver(tm);
+  cvc5::Solver solver(tm);
   solver.setLogic("QF_BV");
   configure_solver(solver, solver_profile("lazy"), {.witness = true});
   solver.setOption("bv-propagate", "true");

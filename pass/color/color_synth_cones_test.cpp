@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // The cone-seeded synthesis coloring, `pass.color synth --set pass.color.synth.mode=cones`
 // (see pass/color/README.md). Every test below pins one of the
@@ -37,7 +37,7 @@ namespace {
 // that wants to pin the WALK is not silently pinning the shipped 30k policy.
 Color_opts raw_opts() {
   Color_opts o;
-  o.hier   = false;
+  o.hier = false;
   o.min_ge = 0;  // the GE window does not shape cones; pinned here, not assumed
   o.max_ge = 0;
   return o;
@@ -45,13 +45,13 @@ Color_opts raw_opts() {
 
 Color_opts capped_opts(uint64_t max_gate) {
   Color_opts o = raw_opts();
-  o.max_gate   = max_gate;
+  o.max_gate = max_gate;
   return o;
 }
 
 Color_opts fwd_opts(uint64_t max_gate, const char* mode) {
   Color_opts o = capped_opts(max_gate);
-  o.forward    = mode;
+  o.forward = mode;
   return o;
 }
 
@@ -88,12 +88,12 @@ size_t uncolored_count(hhds::Graph* g) {
 // reaches it first; the other one walks THROUGH it and records the overlap.
 struct Share_fixture {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             shared, xor_a, and_b, flop_a, flop_b;
+  hhds::Node_class shared, xor_a, and_b, flop_a, flop_b;
 };
 
 Share_fixture two_flops_sharing(const char* dir) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("cones_share");
+  auto gio = lib.create_io("cones_share");
   gio->add_input("i0", 8);
   gio->add_input("i1", 8);
   auto g = gio->create_graph();
@@ -156,7 +156,7 @@ TEST(ColorSynthCones, ThresholdBoundary) {
 TEST(ColorSynthCones, ZeroCostOverlapMergesWithinBudget) {
   for (uint64_t cap : {0, 31, 32}) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_zero_" + std::to_string(cap));
-    auto  io  = lib.create_io("cones_zero");
+    auto io = lib.create_io("cones_zero");
     io->add_input("a", 8);
     io->add_input("b", 8);
     io->add_input("c", 8);
@@ -179,7 +179,7 @@ TEST(ColorSynthCones, ZeroCostOverlapMergesWithinBudget) {
     g->get_input_pin("c").connect_sink(livehd::graph_util::setup_sink_pid(separate, 0));
     g->get_input_pin("d").connect_sink(livehd::graph_util::setup_sink_pid(separate, 0));
     (void)make_flop(*g, separate.create_driver_pin(0), 8);
-    auto opts       = capped_opts(cap);
+    auto opts = capped_opts(cap);
     opts.ctrl_cones = true;
     Color_synth(opts, "cones").label(g.get());
     EXPECT_EQ(node_color_of(x) == node_color_of(y), cap == 32);
@@ -192,7 +192,7 @@ TEST(ColorSynthCones, ZeroCostOverlapMergesWithinBudget) {
 TEST(ColorSynthCones, PrimaryInputOverlapPacksIndependentTreesWithinBudget) {
   for (uint64_t cap : {0, 16, 48}) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_pi_" + std::to_string(cap));
-    auto  io  = lib.create_io("cones_pi");
+    auto io = lib.create_io("cones_pi");
     io->add_input("a", 8);
     io->add_input("b", 8);
     auto g = io->create_graph();
@@ -204,7 +204,7 @@ TEST(ColorSynthCones, PrimaryInputOverlapPacksIndependentTreesWithinBudget) {
       g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(logic, 0));
       (void)make_flop(*g, logic.create_driver_pin(0), 8);
     }
-    auto opts       = capped_opts(cap);
+    auto opts = capped_opts(cap);
     opts.ctrl_cones = true;
     Color_synth(opts, "cones").label(g.get());
     EXPECT_EQ(color_count(g.get()), cap == 0 ? 6u : (cap == 16 ? 3u : 1u));
@@ -214,7 +214,7 @@ TEST(ColorSynthCones, PrimaryInputOverlapPacksIndependentTreesWithinBudget) {
 
 TEST(ColorSynthCones, PrimaryInputOverlapKeepsControlAndDataSeparate) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_pi_ctrl");
-  auto  io  = lib.create_io("cones_pi_ctrl");
+  auto io = lib.create_io("cones_pi_ctrl");
   io->add_input("a", 8);
   io->add_input("b", 8);
   auto g = io->create_graph();
@@ -223,7 +223,7 @@ TEST(ColorSynthCones, PrimaryInputOverlapKeepsControlAndDataSeparate) {
   std::vector<hhds::Node_class> controls;
   std::vector<hhds::Node_class> data;
   for (int i = 0; i < 2; ++i) {
-    auto en    = create_typed_node(*g, Ntype_op::Xor, 1);
+    auto en = create_typed_node(*g, Ntype_op::Xor, 1);
     auto value = create_typed_node(*g, Ntype_op::And, 8);
     for (auto node : {en, value}) {
       g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(node, 0));
@@ -234,7 +234,7 @@ TEST(ColorSynthCones, PrimaryInputOverlapKeepsControlAndDataSeparate) {
     controls.push_back(en);
     data.push_back(value);
   }
-  auto opts       = capped_opts(1000);
+  auto opts = capped_opts(1000);
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(g.get());
   EXPECT_EQ(node_color_of(controls[0]), node_color_of(controls[1]));
@@ -248,7 +248,7 @@ TEST(ColorSynthCones, PrimaryInputOverlapKeepsControlAndDataSeparate) {
 // 99.4% of a flat dino in one region under the forward algorithm.
 TEST(ColorSynthCones, EnableIsItsOwnCone) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_enable");
-  auto  gio = lib.create_io("cones_en");
+  auto gio = lib.create_io("cones_en");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -278,7 +278,7 @@ TEST(ColorSynthCones, EnableIsItsOwnCone) {
 TEST(ColorSynthCones, WideFlopIsNodeGranular) {
   const auto build = [](const char* dir, int32_t bits) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("cones_wide");
+    auto gio = lib.create_io("cones_wide");
     gio->add_input("a", bits);
     gio->add_input("b", bits);
     auto g = gio->create_graph();
@@ -299,7 +299,7 @@ TEST(ColorSynthCones, WideFlopIsNodeGranular) {
 // picks up, sharing no logic with the data cone.
 TEST(ColorSynthCones, ClockResetNeverSeed) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_reset");
-  auto  gio = lib.create_io("cones_rst");
+  auto gio = lib.create_io("cones_rst");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_input("r", 1);
@@ -328,7 +328,7 @@ TEST(ColorSynthCones, ClockResetNeverSeed) {
 
 TEST(ColorSynthCones, ClockResetClosuresStaySeparateThroughSmallColorAndForwardMerges) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_infrastructure");
-  auto  io  = lib.create_io("clock_reset_closures");
+  auto io = lib.create_io("clock_reset_closures");
   for (const auto* name : {"a", "b", "clk", "en", "rst"}) {
     io->add_input(name, 1);
   }
@@ -342,10 +342,10 @@ TEST(ColorSynthCones, ClockResetClosuresStaySeparateThroughSmallColorAndForwardM
     g->get_input_pin(b).connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
     return n;
   };
-  auto data  = binary(Ntype_op::Xor, "a", "b");
+  auto data = binary(Ntype_op::Xor, "a", "b");
   auto clock = binary(Ntype_op::And, "clk", "en");
   auto reset = binary(Ntype_op::Or, "rst", "a");
-  auto f     = make_flop(*g, data.create_driver_pin(0), 1);
+  auto f = make_flop(*g, data.create_driver_pin(0), 1);
   clock.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(f, 2));
   reset.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(f, 7));
   auto m = create_typed_node(*g, Ntype_op::Memory, 1);
@@ -355,9 +355,9 @@ TEST(ColorSynthCones, ClockResetClosuresStaySeparateThroughSmallColorAndForwardM
   // A flop carrying a reset signal is still state, even when its data is a
   // control-group output and it has no other ordinary data neighbour.
   auto reset_reg = make_flop(*g, reset.create_driver_pin(0), 1);
-  auto o         = fwd_opts(100, "all");
-  o.ctrl_cones   = true;
-  o.min_nodes    = 12;
+  auto o = fwd_opts(100, "all");
+  o.ctrl_cones = true;
+  o.min_nodes = 12;
   Color_synth(o, "cones").label(g.get());
   EXPECT_NE(node_color_of(clock), node_color_of(reset));
   for (auto control : {clock, reset}) {
@@ -371,11 +371,11 @@ TEST(ColorSynthCones, ClockResetClosuresStaySeparateThroughSmallColorAndForwardM
 
 TEST(ColorSynthCones, ClockCellAndEnableLogicHaveAProtectedColor) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_clock_cell_color");
-  auto  io  = lib.create_io("clock_cell_color");
+  auto io = lib.create_io("clock_cell_color");
   io->add_input("clk", 1);
   io->add_input("enable", 1);
   io->add_input("data", 1);
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto enable = create_typed_node(*g, Ntype_op::Not, 1);
   g->get_input_pin("enable").connect_sink(livehd::graph_util::setup_sink_pid(enable, 0));
   auto gate = create_typed_node(*g, Ntype_op::Clock_cell, 1);
@@ -383,9 +383,9 @@ TEST(ColorSynthCones, ClockCellAndEnableLogicHaveAProtectedColor) {
   enable.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(gate, 4));
   auto f = make_flop(*g, g->get_input_pin("data"), 1);
   gate.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(f, 2));
-  auto o       = fwd_opts(100, "all");
+  auto o = fwd_opts(100, "all");
   o.ctrl_cones = true;
-  o.min_nodes  = 12;
+  o.min_nodes = 12;
   Color_synth(o, "cones").label(g.get());
   EXPECT_EQ(node_color_of(gate), node_color_of(enable));
   EXPECT_NE(node_color_of(gate), node_color_of(f));
@@ -394,20 +394,20 @@ TEST(ColorSynthCones, ClockCellAndEnableLogicHaveAProtectedColor) {
 
 TEST(ColorSynthCones, MemoryFirstSharesIdenticalAddressDataButExcludesClocksAndReset) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_memory_first_identical");
-  auto  io  = lib.create_io("memory_first_identical");
+  auto io = lib.create_io("memory_first_identical");
   for (const auto* name : {"a", "b", "c", "clk", "rst"}) {
     io->add_input(name, 1);
   }
-  auto       g    = io->create_graph();
+  auto g = io->create_graph();
   const auto gate = [&](const char* a, const char* b) {
     auto n = create_typed_node(*g, Ntype_op::And, 1);
     g->get_input_pin(a).connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
     g->get_input_pin(b).connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
     return n;
   };
-  auto       data   = gate("a", "b");
-  auto       clock  = gate("clk", "c");
-  auto       reset  = gate("rst", "c");
+  auto data = gate("a", "b");
+  auto clock = gate("clk", "c");
+  auto reset = gate("rst", "c");
   const auto memory = [&](hhds::Pin_class address) {
     auto n = create_typed_node(*g, Ntype_op::Memory, 1);
     address.connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
@@ -416,11 +416,11 @@ TEST(ColorSynthCones, MemoryFirstSharesIdenticalAddressDataButExcludesClocksAndR
     reset.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(n, 14));
     return n;
   };
-  auto a               = memory(g->get_input_pin("a"));
-  auto b               = memory(g->get_input_pin("a"));
-  auto c               = memory(g->get_input_pin("c"));
-  auto o               = raw_opts();
-  o.ctrl_cones         = true;
+  auto a = memory(g->get_input_pin("a"));
+  auto b = memory(g->get_input_pin("a"));
+  auto c = memory(g->get_input_pin("c"));
+  auto o = raw_opts();
+  o.ctrl_cones = true;
   o.memory_color_first = true;
   Color_synth(o, "cones").label(g.get());
   EXPECT_EQ(node_color_of(a), node_color_of(b));
@@ -434,14 +434,14 @@ TEST(ColorSynthCones, MemoryFirstSharesIdenticalAddressDataButExcludesClocksAndR
 TEST(ColorSynthCones, AsynchronousLibertyMemoryIsAlwaysAWalkBoundary) {
   for (bool memory_first : {false, true}) {
     auto& lib = livehd::Hhds_graph_library::instance(memory_first ? "lgdb_async_ram_first" : "lgdb_async_ram_default");
-    auto  ram = lib.create_io("opaque_ram");
+    auto ram = lib.create_io("opaque_ram");
     ram->add_input("A", 1);
     ram->add_output("Q", 2, false);  // asynchronous output: no HHDS loop-break marker
     auto io = lib.create_io("async_boundary");
     io->add_input("a", 8);
     io->add_input("b", 8);
     io->add_output("out", 8);
-    auto g      = io->create_graph();
+    auto g = io->create_graph();
     auto before = create_typed_node(*g, Ntype_op::Xor, 8);
     g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(before, 0));
     g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(before, 0));
@@ -452,8 +452,8 @@ TEST(ColorSynthCones, AsynchronousLibertyMemoryIsAlwaysAWalkBoundary) {
     memory.create_driver_pin(2).connect_sink(livehd::graph_util::setup_sink_pid(after, 0));
     g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(after, 0));
     after.create_driver_pin(0).connect_sink(g->get_output_pin("out"));
-    auto o                        = raw_opts();
-    o.memory_color_first          = memory_first;
+    auto o = raw_opts();
+    o.memory_color_first = memory_first;
     o.library_ports["opaque_ram"] = {.memory = true, .data = {"A"}};
     Color_synth(o, "cones").label(g.get());
     EXPECT_NE(node_color_of(before), node_color_of(after));
@@ -465,7 +465,7 @@ TEST(ColorSynthCones, AsynchronousLibertyMemoryIsAlwaysAWalkBoundary) {
 TEST(ColorSynthCones, MemoryFirstMergesSharedLogicUnderTheExistingCap) {
   const auto run = [](const char* path, uint64_t cap, bool merge) {
     auto& lib = livehd::Hhds_graph_library::instance(path);
-    auto  io  = lib.create_io("memory_shared_logic");
+    auto io = lib.create_io("memory_shared_logic");
     io->add_input("a", 8);
     io->add_input("b", 8);
     auto g = io->create_graph();
@@ -481,9 +481,9 @@ TEST(ColorSynthCones, MemoryFirstMergesSharedLogicUnderTheExistingCap) {
     auto b = create_typed_node(*g, Ntype_op::Memory, 8);
     common.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(a, 0));
     branch.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(b, 0));
-    auto o               = fwd_opts(cap, "all");
-    o.ctrl_cones         = true;
-    o.min_nodes          = 12;
+    auto o = fwd_opts(cap, "all");
+    o.ctrl_cones = true;
+    o.min_nodes = 12;
     o.memory_color_first = true;
     Color_synth(o, "cones").label(g.get());
     EXPECT_EQ(node_color_of(a) == node_color_of(b), merge);
@@ -495,10 +495,10 @@ TEST(ColorSynthCones, MemoryFirstMergesSharedLogicUnderTheExistingCap) {
 
 TEST(ColorSynthCones, MemoryFirstRevisitsMergedGroupsUntilNoOverlapFits) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_memory_first_rounds");
-  auto  io  = lib.create_io("memory_first_rounds");
+  auto io = lib.create_io("memory_first_rounds");
   io->add_input("a", 8);
   io->add_input("b", 8);
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto common = create_typed_node(*g, Ntype_op::And, 8);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(common, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(common, 0));
@@ -513,8 +513,8 @@ TEST(ColorSynthCones, MemoryFirstRevisitsMergedGroupsUntilNoOverlapFits) {
     branch.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(memory, 0));
     memories.push_back(memory);
   }
-  auto o               = fwd_opts(56, "all");  // And(8) + two Xor(24); all three fit exactly.
-  o.ctrl_cones         = true;
+  auto o = fwd_opts(56, "all");  // And(8) + two Xor(24); all three fit exactly.
+  o.ctrl_cones = true;
   o.memory_color_first = true;
   Color_synth(o, "cones").label(g.get());
   for (const auto& memory : memories) {
@@ -533,7 +533,7 @@ TEST(ColorSynthCones, MemoryFirstRevisitsMergedGroupsUntilNoOverlapFits) {
 // subgraph and the leftover sweep roots it. Nothing is left at NO_COLOR.
 TEST(ColorSynthCones, BudgetStopsWalk) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_budget");
-  auto  gio = lib.create_io("cones_budget");
+  auto gio = lib.create_io("cones_budget");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -570,12 +570,12 @@ TEST(ColorSynthCones, BudgetStopsWalk) {
 // place the mapper cannot restructure. `convex` joins the two.
 struct Cycle_fixture {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             deep, mid, side, top, tail;
+  hhds::Node_class deep, mid, side, top, tail;
 };
 
 Cycle_fixture truncated_cone_cycle(const char* dir) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("cones_cycle");
+  auto gio = lib.create_io("cones_cycle");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -587,12 +587,12 @@ Cycle_fixture truncated_cone_cycle(const char* dir) {
     r.connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
     return n;
   };
-  auto a    = g->get_input_pin("a");
-  auto b    = g->get_input_pin("b");
-  auto deep = node(Ntype_op::Xor, a, b);                          // 24
-  auto mid  = node(Ntype_op::And, deep.create_driver_pin(0), a);  // 8
-  auto side = node(Ntype_op::Xor, a, b);                          // 24
-  auto top  = node(Ntype_op::And, mid.create_driver_pin(0), side.create_driver_pin(0));
+  auto a = g->get_input_pin("a");
+  auto b = g->get_input_pin("b");
+  auto deep = node(Ntype_op::Xor, a, b);                         // 24
+  auto mid = node(Ntype_op::And, deep.create_driver_pin(0), a);  // 8
+  auto side = node(Ntype_op::Xor, a, b);                         // 24
+  auto top = node(Ntype_op::And, mid.create_driver_pin(0), side.create_driver_pin(0));
   auto tail = node(Ntype_op::And, mid.create_driver_pin(0), b);
   make_flop(*g, top.create_driver_pin(0), 8);
   make_flop(*g, tail.create_driver_pin(0), 8);
@@ -611,9 +611,9 @@ TEST(ColorSynthCones, TruncatedWalkLeavesAColorThatFeedsItself) {
 // cone keeps `deep` although that puts it past max_gate, and what is left is a
 // boundary a path crosses once.
 TEST(ColorSynthCones, SoftCapKeepsAConeWholePastMaxGate) {
-  auto f         = truncated_cone_cycle("lgdb_cones_cycle_on");
-  auto opts      = capped_opts(45);
-  opts.convex    = true;
+  auto f = truncated_cone_cycle("lgdb_cones_cycle_on");
+  auto opts = capped_opts(45);
+  opts.convex = true;
   opts.deep_path = 0;  // depth out of it: only the walk and the merge are under test
   Color_synth(opts, "cones").label(f.g.get());
   EXPECT_EQ(node_color_of(f.deep), node_color_of(f.mid)) << "one cone, 64 predicted against a cap of 45";
@@ -628,12 +628,12 @@ TEST(ColorSynthCones, SoftCapKeepsAConeWholePastMaxGate) {
 // the union and feeding it, so the capped merge has to leave the pair alone.
 struct Between_fixture {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             near_top, mid_low, far;
+  hhds::Node_class near_top, mid_low, far;
 };
 
 Between_fixture color_between(const char* dir) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("cones_between");
+  auto gio = lib.create_io("cones_between");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -645,8 +645,8 @@ Between_fixture color_between(const char* dir) {
     r.connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
     return n;
   };
-  auto a  = g->get_input_pin("a");
-  auto b  = g->get_input_pin("b");
+  auto a = g->get_input_pin("a");
+  auto b = g->get_input_pin("b");
   // near: three xors, 72 predicted.
   auto n1 = node(Ntype_op::Xor, a, b);
   auto n2 = node(Ntype_op::Xor, n1.create_driver_pin(0), a);
@@ -655,7 +655,7 @@ Between_fixture color_between(const char* dir) {
   // mid: four xors on top of near's first one, 96 predicted -- under the cap
   // of 100 by itself and past it with either neighbour.
   auto m1 = node(Ntype_op::Xor, n1.create_driver_pin(0), b);
-  auto m  = m1;
+  auto m = m1;
   for (int i = 0; i < 3; ++i) {
     m = node(Ntype_op::Xor, m.create_driver_pin(0), (i & 1) ? a : b);
   }
@@ -674,9 +674,9 @@ TEST(ColorSynthCones, CappedMergeAloneFoldsAroundTheColorBetween) {
 }
 
 TEST(ColorSynthCones, SoftCapRefusesAMergeThatClosesACycle) {
-  auto f         = color_between("lgdb_cones_between_on");
-  auto opts      = capped_opts(100);
-  opts.convex    = true;
+  auto f = color_between("lgdb_cones_between_on");
+  auto opts = capped_opts(100);
+  opts.convex = true;
   opts.deep_path = 0;
   Color_synth(opts, "cones").label(f.g.get());
   EXPECT_NE(node_color_of(f.near_top), node_color_of(f.far));
@@ -689,12 +689,12 @@ TEST(ColorSynthCones, SoftCapRefusesAMergeThatClosesACycle) {
 // deepest path (depth 3) or next to a register (depth 1, one And).
 struct Series_fixture {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             first_top, second_low;
+  hhds::Node_class first_top, second_low;
 };
 
 Series_fixture chains_in_series(const char* dir, int depth) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("cones_series");
+  auto gio = lib.create_io("cones_series");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -709,11 +709,11 @@ Series_fixture chains_in_series(const char* dir, int depth) {
   auto a = g->get_input_pin("a");
   auto b = g->get_input_pin("b");
   auto x = node(Ntype_op::Xor, a, b);
-  x      = node(Ntype_op::Xor, x.create_driver_pin(0), a);
-  x      = node(Ntype_op::Xor, x.create_driver_pin(0), b);
+  x = node(Ntype_op::Xor, x.create_driver_pin(0), a);
+  x = node(Ntype_op::Xor, x.create_driver_pin(0), b);
   make_flop(*g, x.create_driver_pin(0), 8);
   auto low = node(depth > 1 ? Ntype_op::Xor : Ntype_op::And, x.create_driver_pin(0), a);
-  auto y   = low;
+  auto y = low;
   for (int i = 1; i < depth; ++i) {
     y = node(Ntype_op::Xor, y.create_driver_pin(0), b);
   }
@@ -722,32 +722,32 @@ Series_fixture chains_in_series(const char* dir, int depth) {
 }
 
 TEST(ColorSynthCones, SoftCapJoinsACutMidWayOnADeepPath) {
-  auto f         = chains_in_series("lgdb_cones_series_deep", 3);
-  auto opts      = capped_opts(100);  // 72 + 72: the union does not fit
-  opts.convex    = true;
+  auto f = chains_in_series("lgdb_cones_series_deep", 3);
+  auto opts = capped_opts(100);  // 72 + 72: the union does not fit
+  opts.convex = true;
   opts.deep_side = 30;
   Color_synth(opts, "cones").label(f.g.get());
   EXPECT_EQ(node_color_of(f.first_top), node_color_of(f.second_low)) << "six levels on each side of the cut";
 }
 
 TEST(ColorSynthCones, SoftCapKeepsACutNextToARegister) {
-  auto f         = chains_in_series("lgdb_cones_series_shallow", 1);
-  auto opts      = capped_opts(75);  // 72 + 8: the union does not fit
-  opts.convex    = true;
+  auto f = chains_in_series("lgdb_cones_series_shallow", 1);
+  auto opts = capped_opts(75);  // 72 + 8: the union does not fit
+  opts.convex = true;
   opts.deep_side = 30;
   Color_synth(opts, "cones").label(f.g.get());
   EXPECT_NE(node_color_of(f.first_top), node_color_of(f.second_low)) << "one level before the register: nothing to restructure";
 }
 
 TEST(ColorSynthCones, RegisterPlacementRespectsTheColorBudget) {
-  auto f      = two_flops_sharing("lgdb_cones_reg_cap");
+  auto f = two_flops_sharing("lgdb_cones_reg_cap");
   auto enable = create_typed_node(*f.g, Ntype_op::And, 1);
   f.g->get_input_pin("i0").connect_sink(livehd::graph_util::setup_sink_pid(enable, 0));
   f.g->get_input_pin("i1").connect_sink(livehd::graph_util::setup_sink_pid(enable, 0));
   enable.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(f.flop_a, 4));
   const auto flop_weight = livehd::graph_util::predict_abc_size(f.flop_a);
   ASSERT_GT(flop_weight, 0u);
-  auto opts       = fwd_opts(std::max(flop_weight, livehd::graph_util::predict_abc_size(f.xor_a)), "all");
+  auto opts = fwd_opts(std::max(flop_weight, livehd::graph_util::predict_abc_size(f.xor_a)), "all");
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(f.g.get());
   EXPECT_NE(node_color_of(f.flop_a), node_color_of(f.xor_a));
@@ -759,7 +759,7 @@ TEST(ColorSynthCones, RegisterPlacementRespectsTheColorBudget) {
 // contact overlap with it instead of claiming it.
 TEST(ColorSynthCones, ArithCutIsOwnRoot) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_cut");
-  auto  gio = lib.create_io("cones_cut");
+  auto gio = lib.create_io("cones_cut");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -788,10 +788,10 @@ TEST(ColorSynthCones, PassCanDisableArithmeticBoundariesForExperiments) {
   }
   for (auto op : {Ntype_op::Sum, Ntype_op::Mult}) {
     auto& lib = livehd::Hhds_graph_library::instance(op == Ntype_op::Sum ? "lg_stop_sum" : "lg_stop_mult");
-    auto  io  = lib.create_io("stop_arith");
+    auto io = lib.create_io("stop_arith");
     io->add_input("a", 8);
     io->add_input("b", 8);
-    auto g          = io->create_graph();
+    auto g = io->create_graph();
     auto arithmetic = create_typed_node(*g, op, 16);
     g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(arithmetic, 0));
     g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(arithmetic, 0));
@@ -802,8 +802,7 @@ TEST(ColorSynthCones, PassCanDisableArithmeticBoundariesForExperiments) {
     for (const char* stop : {"true", "false"}) {
       Eprp_var var;
       var.add(g);
-      Pass::eprp.run_method_now("pass.color",
-                                var,
+      Pass::eprp.run_method_now("pass.color", var,
                                 {
                                     {       "alg",  "synth"},
                                     {      "hier",  "false"},
@@ -824,10 +823,10 @@ TEST(ColorSynthCones, MapperProfileSuppliesStopDefaultsAndExplicitWins) {
     Pass_color::setup();
   }
   auto& lib = livehd::Hhds_graph_library::instance("lg_mapper_profile");
-  auto  io  = lib.create_io("mapper_profile");
+  auto io = lib.create_io("mapper_profile");
   io->add_input("a", 8);
   io->add_input("b", 8);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto sum = create_typed_node(*g, Ntype_op::Sum, 16);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(sum, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(sum, 0));
@@ -838,7 +837,7 @@ TEST(ColorSynthCones, MapperProfileSuppliesStopDefaultsAndExplicitWins) {
   struct Case {
     const char* mapper;
     const char* stop_arith;  // "" = left to the profile
-    bool        merged;
+    bool merged;
   };
   for (const auto& c : {
            Case{ "abc",      "", false},
@@ -846,7 +845,7 @@ TEST(ColorSynthCones, MapperProfileSuppliesStopDefaultsAndExplicitWins) {
            Case{"usyn",  "true", false},
            Case{ "abc", "false",  true}
   }) {
-    Eprp_var            var;
+    Eprp_var var;
     Eprp_var::Eprp_dict labels{
         {     "alg",  "synth"},
         {    "hier",  "false"},
@@ -862,8 +861,7 @@ TEST(ColorSynthCones, MapperProfileSuppliesStopDefaultsAndExplicitWins) {
   }
   Eprp_var bad;
   bad.add(g);
-  EXPECT_ANY_THROW(Pass::eprp.run_method_now("pass.color",
-                                             bad,
+  EXPECT_ANY_THROW(Pass::eprp.run_method_now("pass.color", bad,
                                              {
                                                  {   "alg", "synth"},
                                                  {  "hier", "false"},
@@ -875,7 +873,7 @@ TEST(ColorSynthCones, MapperProfileSuppliesStopDefaultsAndExplicitWins) {
 // rather than falling through to the totality fallback as singletons.
 TEST(ColorSynthCones, OutputsAreRoots) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_out");
-  auto  gio = lib.create_io("cones_out");
+  auto gio = lib.create_io("cones_out");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_output("y", 8);
@@ -903,7 +901,7 @@ TEST(ColorSynthCones, OutputsAreRoots) {
 // two different cones, and nothing is left uncolored.
 TEST(ColorSynthCones, MemoryPortsAreRoots) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_mem");
-  auto  gio = lib.create_io("cones_mem");
+  auto gio = lib.create_io("cones_mem");
   gio->add_input("a0", 8);
   gio->add_input("a1", 8);
   gio->add_input("d", 8);
@@ -956,9 +954,9 @@ TEST(ColorSynthCones, DeterministicDenseIds) {
 
   auto f2 = two_flops_sharing("lgdb_cones_det2");
   Color_synth(raw_opts(), "cones").label(f2.g.get());
-  int32_t                      max_id = 0;
+  int32_t max_id = 0;
   absl::flat_hash_set<int32_t> ids;
-  bool                         saw_first = false;
+  bool saw_first = false;
   for (auto n : f2.g->body().nodes(hhds::Node_order::forward)) {
     if (!is_partitionable(n)) {
       continue;
@@ -981,7 +979,7 @@ TEST(ColorSynthCones, SeededIsAWall) {
   constexpr int32_t kSeededId = 7;
 
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_seeded");
-  auto  gio = lib.create_io("cones_seeded");
+  auto gio = lib.create_io("cones_seeded");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_input("c", 8);
@@ -1019,7 +1017,7 @@ TEST(ColorSynthCones, SeededIsAWall) {
 // the same reason Color_synth::data_cone_id refuses a cut driver.
 TEST(ColorSynthCones, RegisterFedByRegisterIsItsOwnColor) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_chain");
-  auto  gio = lib.create_io("cones_chain");
+  auto gio = lib.create_io("cones_chain");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -1047,7 +1045,7 @@ TEST(ColorSynthCones, RegisterFedByRegisterIsItsOwnColor) {
 // the rest keep their boundary to the hub.
 TEST(ColorSynthCones, HubMergesInOverlapOrder) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_hub");
-  auto  gio = lib.create_io("cones_hub");
+  auto gio = lib.create_io("cones_hub");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -1094,7 +1092,7 @@ TEST(ColorSynthCones, HubMergesInOverlapOrder) {
 // Without the flag pass.partition's component split would shred it back apart.
 TEST(ColorSynthCones, MergedColorMaySpanTwoClouds) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_packed");
-  auto  gio = lib.create_io("cones_packed");
+  auto gio = lib.create_io("cones_packed");
   gio->add_input("a", 32);
   gio->add_input("b", 32);
   auto g = gio->create_graph();
@@ -1140,7 +1138,7 @@ TEST(ColorSynthCones, MergedColorMaySpanTwoClouds) {
 // pass.partition warns about and pass.analyze flags.
 TEST(ColorSynthCones, IsolatedCombinationalCycleIsColored) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_cycle");
-  auto  gio = lib.create_io("cones_cycle");
+  auto gio = lib.create_io("cones_cycle");
   gio->add_input("a", 8);
   auto g = gio->create_graph();
   set_bits(g->get_input_pin("a"), 8);
@@ -1172,7 +1170,7 @@ TEST(ColorSynthCones, IsolatedCombinationalCycleIsColored) {
 // another color and abc rebuilds the full-width barrel.
 TEST(ColorSynthCones, RuntimeSraKeepsItsConstantMaskSlice) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_sra");
-  auto  gio = lib.create_io("cones_sra");
+  auto gio = lib.create_io("cones_sra");
   gio->add_input("a", 64);
   gio->add_input("amt", 6);
   auto g = gio->create_graph();
@@ -1198,7 +1196,7 @@ TEST(ColorSynthCones, RuntimeSraKeepsItsConstantMaskSlice) {
   auto other = create_typed_node(*g, Ntype_op::And, 64);
   sra_d.connect_sink(livehd::graph_util::setup_sink_pid(other, 0));
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(other, 0));
-  auto flop_wide   = make_flop(*g, other.create_driver_pin(0), 64);
+  auto flop_wide = make_flop(*g, other.create_driver_pin(0), 64);
   auto flop_narrow = make_flop(*g, slice_d, 8);
 
   Color_synth(raw_opts(), "cones").label(g.get());
@@ -1221,12 +1219,12 @@ namespace {
 // tail the forward option exists to collect.
 struct Chain_fixture {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             data, ra, rb, rc;
+  hhds::Node_class data, ra, rb, rc;
 };
 
 Chain_fixture shift_chain(const char* dir) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("cones_fwd_chain");
+  auto gio = lib.create_io("cones_fwd_chain");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   auto g = gio->create_graph();
@@ -1260,7 +1258,7 @@ TEST(ColorSynthCones, PassDefaultsForwardAllAndAllowsExplicitOff) {
     Pass_color::setup();
   }
   for (const char* mode : {"default", "false", "all"}) {
-    auto     f = shift_chain(std::string{"lgdb_cones_pass_fwd_"}.append(mode).c_str());
+    auto f = shift_chain(std::string{"lgdb_cones_pass_fwd_"}.append(mode).c_str());
     Eprp_var var;
     var.add(f.g);
     // The chain is three tiny stages: without the small-color floor, so the
@@ -1286,11 +1284,10 @@ TEST(ColorSynthCones, ForwardDefaultDoesNotBreakOtherSynthesisModes) {
     Pass_color::setup();
   }
   for (const char* mode : {"synth", "pipe"}) {
-    auto     f = shift_chain(std::string{"lgdb_cones_pass_legacy_"}.append(mode).c_str());
+    auto f = shift_chain(std::string{"lgdb_cones_pass_legacy_"}.append(mode).c_str());
     Eprp_var var;
     var.add(f.g);
-    EXPECT_NO_THROW(Pass::eprp.run_method_now("pass.color",
-                                              var,
+    EXPECT_NO_THROW(Pass::eprp.run_method_now("pass.color", var,
                                               {
                                                   { "alg", "synth"},
                                                   {"mode",    mode},
@@ -1319,7 +1316,7 @@ TEST(ColorSynthCones, ForwardFusesARegisterChain) {
 // split off, so an enable-only consumer is not a forward candidate at all.
 TEST(ColorSynthCones, ForwardNeverFollowsEnable) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cones_fwd_en");
-  auto  gio = lib.create_io("cones_fwd_en");
+  auto gio = lib.create_io("cones_fwd_en");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_input("c", 8);
@@ -1353,12 +1350,12 @@ namespace {
 // weights: A = xorA 24 + shared 24 = 48, B = andB 8 = 8, C = fwd 8 = 8.
 struct Order_fixture {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             xor_a, and_b, fwd, fa, fb, fc;
+  hhds::Node_class xor_a, and_b, fwd, fa, fb, fc;
 };
 
 Order_fixture order_fixture(const char* dir) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  gio = lib.create_io("cones_fwd_order");
+  auto gio = lib.create_io("cones_fwd_order");
   gio->add_input("i0", 8);
   gio->add_input("i1", 8);
   auto g = gio->create_graph();
@@ -1375,8 +1372,8 @@ Order_fixture order_fixture(const char* dir) {
   shared.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(and_b, 0));
   g->get_input_pin("i1").connect_sink(livehd::graph_util::setup_sink_pid(and_b, 0));
 
-  auto fa  = make_flop(*g, xor_a.create_driver_pin(0), 8);
-  auto fb  = make_flop(*g, and_b.create_driver_pin(0), 8);
+  auto fa = make_flop(*g, xor_a.create_driver_pin(0), 8);
+  auto fb = make_flop(*g, and_b.create_driver_pin(0), 8);
   auto fwd = create_typed_node(*g, Ntype_op::And, 8);  // 8
   fa.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(fwd, 0));
   g->get_input_pin("i1").connect_sink(livehd::graph_util::setup_sink_pid(fwd, 0));
@@ -1423,7 +1420,7 @@ TEST(ColorSynthCones, ForwardSpendsWhateverTheBackwardMergeLeaves) {
 TEST(ColorSynthCones, PairFiresWhereAllRefuses) {
   const auto build = [](const char* dir, const char* mode) {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
-    auto  gio = lib.create_io("cones_fwd_pva");
+    auto gio = lib.create_io("cones_fwd_pva");
     gio->add_input("a", 32);
     gio->add_input("b", 32);
     gio->add_input("c", 32);
@@ -1467,7 +1464,7 @@ TEST(ColorSynthCones, PairFiresWhereAllRefuses) {
 
 TEST(ColorSynthCones, ControlMergesMuxAndEnableOverlapWithoutCopies) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_shared");
-  auto  io  = lib.create_io("ctrl_shared");
+  auto io = lib.create_io("ctrl_shared");
   io->add_input("a", 1);
   io->add_input("b", 1);
   io->add_input("c", 1);
@@ -1475,7 +1472,7 @@ TEST(ColorSynthCones, ControlMergesMuxAndEnableOverlapWithoutCopies) {
   io->add_input("d", 8);
   io->add_output("y", 8);
   io->add_output("z", 8);
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto shared = create_typed_node(*g, Ntype_op::And, 1);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(shared, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(shared, 0));
@@ -1507,9 +1504,9 @@ TEST(ColorSynthCones, ControlMergesMuxAndEnableOverlapWithoutCopies) {
   g->get_input_pin("e").connect_sink(livehd::graph_util::setup_sink_pid(independent, 0));
   auto f3 = make_flop(*g, g->get_input_pin("d"), 8);
   independent.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(f3, 4));
-  auto opts       = capped_opts(1000000);
+  auto opts = capped_opts(1000000);
   opts.ctrl_cones = true;
-  opts.forward    = "all";
+  opts.forward = "all";
   Color_synth(opts, "cones").label(g.get());
   EXPECT_EQ(node_color_of(s1), node_color_of(s2));
   EXPECT_EQ(node_color_of(s1), node_color_of(m1));
@@ -1536,7 +1533,7 @@ TEST(ColorSynthCones, ControlMergesMuxAndEnableOverlapWithoutCopies) {
 
 TEST(ColorSynthCones, SharedControlConesMergeOnlyWithinTheColorBudget) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_budget");
-  auto  io  = lib.create_io("ctrl_budget");
+  auto io = lib.create_io("ctrl_budget");
   for (auto name : {"a", "b"}) {
     io->add_input(name, 1);
   }
@@ -1544,7 +1541,7 @@ TEST(ColorSynthCones, SharedControlConesMergeOnlyWithinTheColorBudget) {
   for (auto name : {"y1", "y2"}) {
     io->add_output(name, 8);  // an unread mux is dead logic and shapes no color
   }
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto select = create_typed_node(*g, Ntype_op::And, 1);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(select, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(select, 0));
@@ -1564,9 +1561,9 @@ TEST(ColorSynthCones, SharedControlConesMergeOnlyWithinTheColorBudget) {
   const auto decode = livehd::graph_util::predict_abc_size(select);
   ASSERT_GT(single, 0u);
   for (bool explicit_control_cap : {false, true}) {
-    auto opts          = capped_opts(explicit_control_cap ? 2 * single + decode : single + decode);
-    opts.ctrl_cones    = true;
-    opts.forward       = "all";
+    auto opts = capped_opts(explicit_control_cap ? 2 * single + decode : single + decode);
+    opts.ctrl_cones = true;
+    opts.forward = "all";
     opts.ctrl_max_gate = explicit_control_cap ? single + decode : 0;
     Color_synth(opts, "cones").label(g.get());
     EXPECT_NE(node_color_of(m1), node_color_of(m2));
@@ -1581,9 +1578,9 @@ TEST(ColorSynthCones, SharedControlConesMergeOnlyWithinTheColorBudget) {
       EXPECT_LE(weight, single + decode) << color;
     }
   }
-  auto opts       = capped_opts(2 * single + decode);
+  auto opts = capped_opts(2 * single + decode);
   opts.ctrl_cones = true;
-  opts.forward    = "all";
+  opts.forward = "all";
   Color_synth(opts, "cones").label(g.get());
   EXPECT_EQ(node_color_of(m1), node_color_of(m2));
   EXPECT_EQ(node_color_of(m1), node_color_of(select));
@@ -1596,7 +1593,7 @@ TEST(ColorSynthCones, MuxPlacementChangesDataBoundaryButKeepsSelectAndArithmetic
   }
   for (bool mux_in_data : {false, true}) {
     auto& lib = livehd::Hhds_graph_library::instance(mux_in_data ? "lg_mux_data" : "lg_mux_control");
-    auto  io  = lib.create_io("mux_policy");
+    auto io = lib.create_io("mux_policy");
     for (auto name : {"s", "t"}) {
       io->add_input(name, 1);
     }
@@ -1604,7 +1601,7 @@ TEST(ColorSynthCones, MuxPlacementChangesDataBoundaryButKeepsSelectAndArithmetic
       io->add_input(name, 8);
     }
     io->add_output("y", 16);  // an unread mux chain is dead logic and shapes no color
-    auto g      = io->create_graph();
+    auto g = io->create_graph();
     auto select = create_typed_node(*g, Ntype_op::And, 1);
     g->get_input_pin("s").connect_sink(livehd::graph_util::setup_sink_pid(select, 0));
     g->get_input_pin("t").connect_sink(livehd::graph_util::setup_sink_pid(select, 0));
@@ -1628,14 +1625,14 @@ TEST(ColorSynthCones, MuxPlacementChangesDataBoundaryButKeepsSelectAndArithmetic
     select.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(flop, 4));
     Eprp_var var;
     var.add(g);
-    Pass::eprp.run_method_now("pass.color",
-                              var,
-                              {
-                                  {            "alg",                        "synth"},
-                                  {           "hier",                        "false"},
-                                  {       "max_gate",                       "100000"},
-                                  {       "stop_mux", mux_in_data ? "false" : "true"},
-                                  {"min_color_nodes",                            "0"}
+    Pass::eprp.run_method_now(
+        "pass.color", var,
+        {
+            {            "alg",                        "synth"},
+            {           "hier",                        "false"},
+            {       "max_gate",                       "100000"},
+            {       "stop_mux", mux_in_data ? "false" : "true"},
+            {"min_color_nodes",                            "0"}
     });
     // stop_arith is left unset: the default `abc` mapper profile cuts at it.
     EXPECT_EQ(var.get("mapper"), "abc");
@@ -1653,17 +1650,17 @@ TEST(ColorSynthCones, MuxPlacementChangesDataBoundaryButKeepsSelectAndArithmetic
 
 TEST(ColorSynthCones, PrimarySelectStillOwnsItsMux) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_empty");
-  auto  io  = lib.create_io("ctrl_empty");
+  auto io = lib.create_io("ctrl_empty");
   io->add_input("s", 1);
   io->add_input("a", 8);
   io->add_output("y", 8);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto mux = create_typed_node(*g, Ntype_op::Mux, 8);
   g->get_input_pin("s").connect_sink(livehd::graph_util::setup_sink_pid(mux, 0));
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(mux, 1));
   create_const(*g, *Dlop::create_integer(0)).connect_sink(livehd::graph_util::setup_sink_pid(mux, 2));
   mux.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-  auto opts       = raw_opts();
+  auto opts = raw_opts();
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(g.get());
   EXPECT_TRUE(mux.attr(livehd::attrs::ctrl_members).has());
@@ -1672,13 +1669,13 @@ TEST(ColorSynthCones, PrimarySelectStillOwnsItsMux) {
 
 TEST(ColorSynthCones, ControlRootsDeduplicateAndFloorLeavesData) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_dedupe");
-  auto  io  = lib.create_io("ctrl_dedupe");
+  auto io = lib.create_io("ctrl_dedupe");
   io->add_input("a", 1);
   io->add_input("b", 1);
   io->add_input("d", 8);
   io->add_output("y", 8);
   io->add_output("z", 8);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto sel = create_typed_node(*g, Ntype_op::And, 1);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(sel, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(sel, 0));
@@ -1689,7 +1686,7 @@ TEST(ColorSynthCones, ControlRootsDeduplicateAndFloorLeavesData) {
     create_const(*g, *Dlop::create_integer(0)).connect_sink(livehd::graph_util::setup_sink_pid(mux, 2));
     mux.create_driver_pin(0).connect_sink(g->get_output_pin(output));
   }
-  auto opts       = capped_opts(1000);
+  auto opts = capped_opts(1000);
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(g.get());
   auto info = g->get_input_node().attr(livehd::attrs::ctrl_stats).get();
@@ -1710,7 +1707,7 @@ TEST(ColorSynthCones, ControlRootsDeduplicateAndFloorLeavesData) {
 
 TEST(ColorSynthCones, WideComparisonBelongsToControlClosure) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_wide_compare");
-  auto  io  = lib.create_io("ctrl_wide_compare");
+  auto io = lib.create_io("ctrl_wide_compare");
   io->add_input("a", 32);
   io->add_input("b", 32);
   io->add_output("y", 32);
@@ -1725,7 +1722,7 @@ TEST(ColorSynthCones, WideComparisonBelongsToControlClosure) {
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(mux, 1));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(mux, 2));
   mux.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-  auto opts       = capped_opts(100000);
+  auto opts = capped_opts(100000);
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(g.get());
   EXPECT_TRUE(lt.attr(livehd::attrs::ctrl_members).has());
@@ -1735,7 +1732,7 @@ TEST(ColorSynthCones, WideComparisonBelongsToControlClosure) {
 
 TEST(ColorSynthCones, MuxChainsMergeButDataArmsAndDistinctPiSelectsStayOutside) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_chain");
-  auto  io  = lib.create_io("ctrl_chain");
+  auto io = lib.create_io("ctrl_chain");
   for (auto name : {"s", "t", "u"}) {
     io->add_input(name, 1);
   }
@@ -1744,7 +1741,7 @@ TEST(ColorSynthCones, MuxChainsMergeButDataArmsAndDistinctPiSelectsStayOutside) 
   for (auto name : {"y", "z", "w"}) {
     io->add_output(name, 8);
   }
-  auto g    = io->create_graph();
+  auto g = io->create_graph();
   auto data = create_typed_node(*g, Ntype_op::Xor, 8);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(data, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(data, 0));
@@ -1762,9 +1759,9 @@ TEST(ColorSynthCones, MuxChainsMergeButDataArmsAndDistinctPiSelectsStayOutside) 
   m2.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
   m3.create_driver_pin(0).connect_sink(g->get_output_pin("z"));
   m4.create_driver_pin(0).connect_sink(g->get_output_pin("w"));
-  auto opts       = capped_opts(1000000);
+  auto opts = capped_opts(1000000);
   opts.ctrl_cones = true;
-  opts.forward    = "all";
+  opts.forward = "all";
   Color_synth(opts, "cones").label(g.get());
   EXPECT_EQ(node_color_of(m1), node_color_of(m2));
   EXPECT_EQ(node_color_of(m3), node_color_of(m4));
@@ -1782,7 +1779,7 @@ TEST(ColorSynthCones, MuxChainsMergeButDataArmsAndDistinctPiSelectsStayOutside) 
 // produced MORE colors than leaving it on. Orthogonality is the contract now.
 TEST(ColorSynthCones, ShiftBoundaryFollowsStopShiftNotCtrlCones) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_shift");
-  auto  io  = lib.create_io("ctrl_shift");
+  auto io = lib.create_io("ctrl_shift");
   io->add_input("a", 32);
   io->add_input("b", 32);
   io->add_input("amount", 5);
@@ -1841,7 +1838,7 @@ TEST(ColorSynthCones, ShiftBoundaryFollowsStopShiftNotCtrlCones) {
 // consumes it, without moving real adders.
 TEST(ColorSynthCones, StopCmpMergesWideComparisonButLeavesAdderBoundary) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_stop_cmp");
-  auto  io  = lib.create_io("stop_cmp");
+  auto io = lib.create_io("stop_cmp");
   io->add_input("a", 32);
   io->add_input("b", 32);
   io->add_output("y", 32);
@@ -1865,7 +1862,7 @@ TEST(ColorSynthCones, StopCmpMergesWideComparisonButLeavesAdderBoundary) {
   };
   auto cmp_use = use(cmp, "y"), added = use(sum, "z");
 
-  auto opts       = capped_opts(1000000);
+  auto opts = capped_opts(1000000);
   opts.ctrl_cones = false;  // no control grouping, so nothing else can claim cmp
   Color_synth(opts, "cones").label(g.get());
   EXPECT_NE(node_color_of(cmp), node_color_of(cmp_use)) << "stop_cmp must isolate a wide comparison";
@@ -1878,7 +1875,7 @@ TEST(ColorSynthCones, StopCmpMergesWideComparisonButLeavesAdderBoundary) {
 
 TEST(ColorSynthCones, HotmuxAllControlsJoinAndDefaultStaysData) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_hotmux_pairs");
-  auto  io  = lib.create_io("ctrl_hotmux_pairs");
+  auto io = lib.create_io("ctrl_hotmux_pairs");
   io->add_input("s", 1);
   io->add_input("t", 2);
   io->add_input("x", 3);
@@ -1886,7 +1883,7 @@ TEST(ColorSynthCones, HotmuxAllControlsJoinAndDefaultStaysData) {
   io->add_input("b", 5);
   io->add_output("y", 6);
   io->add_output("z", 7);
-  auto g      = io->create_graph();
+  auto g = io->create_graph();
   auto shared = create_typed_node(*g, Ntype_op::EQ, 1);
   livehd::graph_util::setup_sink_pid(shared, 0).connect_driver(g->get_input_pin("x"));
   livehd::graph_util::setup_sink_pid(shared, 0).connect_driver(create_const(*g, *Dlop::create_integer(0)));
@@ -1903,9 +1900,9 @@ TEST(ColorSynthCones, HotmuxAllControlsJoinAndDefaultStaysData) {
     hot.create_driver_pin(0).connect_sink(g->get_output_pin(out));
     return hot;
   };
-  auto first      = make_hot("s", "y");
-  auto second     = make_hot("t", "z");
-  auto opts       = capped_opts(1000000);
+  auto first = make_hot("s", "y");
+  auto second = make_hot("t", "z");
+  auto opts = capped_opts(1000000);
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(g.get());
   EXPECT_EQ(node_color_of(first), node_color_of(second));
@@ -1916,7 +1913,7 @@ TEST(ColorSynthCones, HotmuxAllControlsJoinAndDefaultStaysData) {
 
 TEST(ColorSynthCones, MuxGroupKeepsInternalWiringButNotExternalData) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_wiring");
-  auto  io  = lib.create_io("ctrl_wiring");
+  auto io = lib.create_io("ctrl_wiring");
   io->add_input("s", 1);
   io->add_input("a", 8);
   io->add_input("b", 8);
@@ -1944,18 +1941,18 @@ TEST(ColorSynthCones, MuxGroupKeepsInternalWiringButNotExternalData) {
   };
   auto first = mux(g->get_input_pin("a"));
   auto fixed = shift(first.create_driver_pin(0), create_const(*g, *Dlop::create_integer(2)));
-  auto mask  = create_typed_node(*g, Ntype_op::Get_mask, 8);
+  auto mask = create_typed_node(*g, Ntype_op::Get_mask, 8);
   fixed.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(mask, 0));
   livehd::graph_util::connect_bit_range(mask, 0, 8);
   auto second = mux(mask.create_driver_pin(0));
   second.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
   auto runtime = shift(first.create_driver_pin(0), g->get_input_pin("amount"));
-  auto third   = mux(runtime.create_driver_pin(0));
+  auto third = mux(runtime.create_driver_pin(0));
   third.create_driver_pin(0).connect_sink(g->get_output_pin("z"));
   auto external = shift(g->get_input_pin("a"), create_const(*g, *Dlop::create_integer(2)));
-  auto fourth   = mux(external.create_driver_pin(0));
+  auto fourth = mux(external.create_driver_pin(0));
   fourth.create_driver_pin(0).connect_sink(g->get_output_pin("w"));
-  auto opts       = capped_opts(100000);
+  auto opts = capped_opts(100000);
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(g.get());
   EXPECT_EQ(node_color_of(first), node_color_of(second));
@@ -1968,7 +1965,7 @@ TEST(ColorSynthCones, MuxGroupKeepsInternalWiringButNotExternalData) {
 
 TEST(ColorSynthCones, MuxGroupKeepsConstantBitwiseWiring) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_ctrl_constant_wiring");
-  auto  io  = lib.create_io("ctrl_constant_wiring");
+  auto io = lib.create_io("ctrl_constant_wiring");
   io->add_input("s", 1);
   io->set_bits("s", 1);
   io->add_input("a", 2);
@@ -1977,7 +1974,7 @@ TEST(ColorSynthCones, MuxGroupKeepsConstantBitwiseWiring) {
   io->set_bits("b", 8);
   io->add_output("y", 4);
   io->set_bits("y", 8);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto mux = [&](hhds::Pin_class a, hhds::Pin_class b) {
     auto n = create_typed_node(*g, Ntype_op::Mux, 8);
     livehd::graph_util::setup_sink_pid(n, 0).connect_driver(g->get_input_pin("s"));
@@ -1985,8 +1982,8 @@ TEST(ColorSynthCones, MuxGroupKeepsConstantBitwiseWiring) {
     livehd::graph_util::setup_sink_pid(n, 2).connect_driver(b);
     return n;
   };
-  auto                          first = mux(g->get_input_pin("a"), g->get_input_pin("b"));
-  auto                          data  = first.create_driver_pin(0);
+  auto first = mux(g->get_input_pin("a"), g->get_input_pin("b"));
+  auto data = first.create_driver_pin(0);
   std::vector<hhds::Node_class> wiring;
   for (auto op : {Ntype_op::And, Ntype_op::Or, Ntype_op::Xor, Ntype_op::Not}) {
     auto n = create_typed_node(*g, op, 8);
@@ -1998,12 +1995,12 @@ TEST(ColorSynthCones, MuxGroupKeepsConstantBitwiseWiring) {
     data = n.create_driver_pin(0);
   }
   auto second = mux(first.create_driver_pin(0), data);
-  auto logic  = create_typed_node(*g, Ntype_op::Or, 8);
+  auto logic = create_typed_node(*g, Ntype_op::Or, 8);
   livehd::graph_util::setup_sink_pid(logic, 0).connect_driver(first.create_driver_pin(0));
   livehd::graph_util::setup_sink_pid(logic, 0).connect_driver(second.create_driver_pin(0));
   auto last = mux(second.create_driver_pin(0), logic.create_driver_pin(0));
   last.create_driver_pin(0).connect_sink(g->get_output_pin("y"));
-  auto opts       = capped_opts(100000);
+  auto opts = capped_opts(100000);
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(g.get());
   for (auto n : wiring) {
@@ -2019,12 +2016,12 @@ TEST(ColorSynthCones, MuxGroupKeepsConstantBitwiseWiring) {
 // color of a colored fan-in (here none, so the first live color) and adds none.
 TEST(ColorSynthCones, DeadLogicShapesNoColor) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_cones_dead");
-  auto  io  = lib.create_io("cones_dead");
+  auto io = lib.create_io("cones_dead");
   io->add_input("a", 8);
   io->add_input("b", 8);
   io->add_input("s", 1);
   io->add_output("y", 8);
-  auto g    = io->create_graph();
+  auto g = io->create_graph();
   auto live = create_typed_node(*g, Ntype_op::Xor, 8);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(live, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(live, 0));
@@ -2036,7 +2033,7 @@ TEST(ColorSynthCones, DeadLogicShapesNoColor) {
   control.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(dead, 0));
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(dead, 1));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(dead, 2));
-  auto opts       = capped_opts(100000);
+  auto opts = capped_opts(100000);
   opts.ctrl_cones = true;
   Color_synth(opts, "cones").label(g.get());
   EXPECT_EQ(color_count(g.get()), 1u);
@@ -2052,26 +2049,26 @@ namespace {
 // the chain, so the overlap merge refuses the pair and rb's color stays tiny.
 struct Absorb_fixture {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             ra, rb, tail;
-  uint64_t                     chain_pred = 0, tail_pred = 0;
+  hhds::Node_class ra, rb, tail;
+  uint64_t chain_pred = 0, tail_pred = 0;
 };
 Absorb_fixture absorb_fixture(const char* dir, int32_t tail_bits) {
   auto& lib = livehd::Hhds_graph_library::instance(dir);
-  auto  io  = lib.create_io("cones_absorb");
+  auto io = lib.create_io("cones_absorb");
   io->add_input("a", 64);
   io->add_input("b", 64);
   io->add_output("ya", 64);
   io->add_output("yb", tail_bits);
   Absorb_fixture f;
-  f.g                  = io->create_graph();
-  auto            data = f.g->get_input_pin("a");
+  f.g = io->create_graph();
+  auto data = f.g->get_input_pin("a");
   hhds::Pin_class middle;
   for (int i = 0; i < 12; ++i) {
     auto n = create_typed_node(*f.g, i % 3 == 0 ? Ntype_op::Xor : (i % 3 == 1 ? Ntype_op::And : Ntype_op::Or), 64);
     data.connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
     f.g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
     f.chain_pred += livehd::graph_util::predict_abc_size(n);
-    data          = n.create_driver_pin(0);
+    data = n.create_driver_pin(0);
     if (i == 5) {
       middle = data;
     }
@@ -2082,7 +2079,7 @@ Absorb_fixture absorb_fixture(const char* dir, int32_t tail_bits) {
   middle.connect_sink(livehd::graph_util::setup_sink_pid(f.tail, 0));
   f.g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(f.tail, 0));
   f.tail_pred = livehd::graph_util::predict_abc_size(f.tail);
-  f.rb        = make_flop(*f.g, f.tail.create_driver_pin(0), tail_bits);
+  f.rb = make_flop(*f.g, f.tail.create_driver_pin(0), tail_bits);
   f.rb.create_driver_pin(0).connect_sink(f.g->get_output_pin("yb"));
   return f;
 }
@@ -2094,16 +2091,15 @@ Absorb_fixture absorb_fixture(const char* dir, int32_t tail_bits) {
 TEST(ColorSynthCones, SmallColorJoinsItsMostOverlappingNeighbourPastMaxGate) {
   for (const int32_t tail_bits : {8, 64}) {
     for (const uint32_t min_nodes : {0U, 12U}) {
-      auto f         = absorb_fixture(std::format("lg_cones_absorb_{}_{}", tail_bits, min_nodes).c_str(), tail_bits);
-      auto opts      = capped_opts(f.chain_pred + 4);
+      auto f = absorb_fixture(std::format("lg_cones_absorb_{}_{}", tail_bits, min_nodes).c_str(), tail_bits);
+      auto opts = capped_opts(f.chain_pred + 4);
       opts.min_nodes = min_nodes;
       ASSERT_GT(f.chain_pred + f.tail_pred, opts.max_gate);
       Color_synth(opts, "cones").label(f.g.get());
       const bool light = f.tail_pred <= opts.max_gate / 64;
       EXPECT_EQ(light, tail_bits == 8) << f.tail_pred << " vs " << opts.max_gate / 64;
       EXPECT_EQ(node_color_of(f.rb), node_color_of(f.tail));
-      EXPECT_EQ(node_color_of(f.rb) == node_color_of(f.ra), min_nodes != 0 && light)
-          << "tail_bits=" << tail_bits << " min_nodes=" << min_nodes;
+      EXPECT_EQ(node_color_of(f.rb) == node_color_of(f.ra), min_nodes != 0 && light) << "tail_bits=" << tail_bits << " min_nodes=" << min_nodes;
       EXPECT_EQ(uncolored_count(f.g.get()), 0u);
     }
   }
@@ -2111,10 +2107,10 @@ TEST(ColorSynthCones, SmallColorJoinsItsMostOverlappingNeighbourPastMaxGate) {
 
 TEST(ColorSynthCones, PredictedFloorAbsorbsHeavyFewNodeTailPastSoftMaximum) {
   for (const uint64_t floor : {0ULL, 256ULL}) {
-    auto f         = absorb_fixture(std::format("lg_cones_pred_floor_{}", floor).c_str(), 64);
-    auto opts      = capped_opts(f.chain_pred + 4);
+    auto f = absorb_fixture(std::format("lg_cones_pred_floor_{}", floor).c_str(), 64);
+    auto opts = capped_opts(f.chain_pred + 4);
     opts.min_nodes = 0;
-    opts.min_gate  = floor;
+    opts.min_gate = floor;
     ASSERT_GT(f.tail_pred, opts.max_gate / 64);
     ASSERT_GT(opts.max_gate, floor);
     Color_synth(opts, "cones").label(f.g.get());
@@ -2125,7 +2121,7 @@ TEST(ColorSynthCones, PredictedFloorAbsorbsHeavyFewNodeTailPastSoftMaximum) {
 
 TEST(ColorSynthCones, BudgetCutCannotHideWordLookupStrideOrObservedSlice) {
   auto& lib = livehd::Hhds_graph_library::instance("lg_cones_affine_lookup");
-  auto  io  = lib.create_io("affine_lookup");
+  auto io = lib.create_io("affine_lookup");
   io->add_input("data", 1024);
   io->add_input("index", 4);
   auto g = io->create_graph();
@@ -2154,9 +2150,9 @@ TEST(ColorSynthCones, BudgetCutCannotHideWordLookupStrideOrObservedSlice) {
   auto slice_out = slice.create_driver_pin(0);
   set_bits(slice_out, 64);
   make_flop(*g, slice_out, 64);
-  auto opts       = capped_opts(1024);
+  auto opts = capped_opts(1024);
   opts.stop_arith = false;
-  opts.stop_cmp   = false;
+  opts.stop_cmp = false;
   opts.stop_shift = false;
   Color_synth(opts, "cones").label(g.get());
   EXPECT_EQ(node_color_of(shift), node_color_of(amount));
@@ -2167,7 +2163,7 @@ TEST(ColorSynthCones, BudgetCutCannotHideWordLookupStrideOrObservedSlice) {
 TEST(ColorSynthCones, IsolateDivergenceKeepsSharedTileConesSymmetric) {
   auto build = [](std::string_view db, bool isolate) {
     auto& lib = livehd::Hhds_graph_library::instance(std::string(db));
-    auto  io  = lib.create_io("two_tiles");
+    auto io = lib.create_io("two_tiles");
     io->add_input("x0", 8);
     io->add_input("y0", 8);
     io->add_input("x1", 8);
@@ -2207,9 +2203,9 @@ TEST(ColorSynthCones, IsolateDivergenceKeepsSharedTileConesSymmetric) {
       return t;
     };
 
-    const auto t0   = make_tile("x0", "y0", true);
-    const auto t1   = make_tile("x1", "y1", false);
-    auto       opts = capped_opts(56);  // fits shared(8) + left(24) + right(8) = 40, or left(32) + extra(24) = 56, not all 64
+    const auto t0 = make_tile("x0", "y0", true);
+    const auto t1 = make_tile("x1", "y1", false);
+    auto opts = capped_opts(56);  // fits shared(8) + left(24) + right(8) = 40, or left(32) + extra(24) = 56, not all 64
     opts.isolate_divergence = isolate;
     Color_synth(opts, "cones").label(g.get());
     EXPECT_EQ(uncolored_count(g.get()), 0u);

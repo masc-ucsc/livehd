@@ -10,18 +10,16 @@
 
 #include "core/debug_env.hpp"
 namespace livehd::placement {
-Buffer_tree plan_buffers(Point root, const std::vector<Point>& loads, const std::vector<double>& capacitances,
-                         double buffer_input_ff, double max_cap_ff, unsigned max_fanout, double max_distance_dbu,
-                         double wire_cap_ff_dbu) {
-  if (loads.empty() || loads.size() != capacitances.size() || max_fanout < 2 || !std::isfinite(buffer_input_ff)
-      || buffer_input_ff < 0 || !(max_cap_ff > buffer_input_ff) || !(max_distance_dbu > 0) || !std::isfinite(wire_cap_ff_dbu)
-      || wire_cap_ff_dbu < 0) {
+Buffer_tree plan_buffers(Point root, const std::vector<Point>& loads, const std::vector<double>& capacitances, double buffer_input_ff, double max_cap_ff,
+                         unsigned max_fanout, double max_distance_dbu, double wire_cap_ff_dbu) {
+  if (loads.empty() || loads.size() != capacitances.size() || max_fanout < 2 || !std::isfinite(buffer_input_ff) || buffer_input_ff < 0
+      || !(max_cap_ff > buffer_input_ff) || !(max_distance_dbu > 0) || !std::isfinite(wire_cap_ff_dbu) || wire_cap_ff_dbu < 0) {
     throw std::invalid_argument("invalid Steiner buffer limits");
   }
   std::vector<Point> points{root};
   points.insert(points.end(), loads.begin(), loads.end());
-  const auto                         tree        = steiner_tree(points);
-  const auto                         root_vertex = tree.terminals.front();
+  const auto tree = steiner_tree(points);
+  const auto root_vertex = tree.terminals.front();
   std::vector<std::vector<unsigned>> adjacent(tree.points.size()), local(tree.points.size());
   for (const auto& [a, b] : tree.edges) {
     adjacent[a].push_back(b);
@@ -33,7 +31,7 @@ Buffer_tree plan_buffers(Point root, const std::vector<Point>& loads, const std:
     }
     local[tree.terminals[i + 1]].push_back(i);
   }
-  const auto            none = std::numeric_limits<unsigned>::max();
+  const auto none = std::numeric_limits<unsigned>::max();
   std::vector<unsigned> parent(tree.points.size(), none), order{root_vertex};
   parent[root_vertex] = root_vertex;
   for (size_t i = 0; i < order.size(); ++i) {
@@ -49,12 +47,11 @@ Buffer_tree plan_buffers(Point root, const std::vector<Point>& loads, const std:
   }
   struct Item {
     Buffer_tree::Load load;
-    double            cap = 0, distance = 0;
+    double cap = 0, distance = 0;
   };
   using Packet = std::vector<Item>;
   Buffer_tree result;
-  const auto  total_cap
-      = [](const Packet& p) { return std::accumulate(p.begin(), p.end(), 0.0, [](double c, const auto& i) { return c + i.cap; }); };
+  const auto total_cap = [](const Packet& p) { return std::accumulate(p.begin(), p.end(), 0.0, [](double c, const auto& i) { return c + i.cap; }); };
   const auto distance = [](const Packet& p) {
     double d = 0;
     for (const auto& i : p) {
@@ -113,12 +110,11 @@ Buffer_tree plan_buffers(Point root, const std::vector<Point>& loads, const std:
   std::vector<Packet> packets(tree.points.size());
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
     const auto n = *it;
-    auto       p = std::move(packets[n]);
+    auto p = std::move(packets[n]);
     for (const auto leaf : local[n]) {
       p.push_back({
           {false, leaf},
-          capacitances[leaf],
-          0
+          capacitances[leaf], 0
       });
     }
     p = compact(std::move(p), tree.points[n]);
@@ -128,7 +124,7 @@ Buffer_tree plan_buffers(Point root, const std::vector<Point>& loads, const std:
       }
       break;
     }
-    Point  xy = tree.points[n], end = tree.points[parent[n]];
+    Point xy = tree.points[n], end = tree.points[parent[n]];
     double remaining = std::abs(xy.first - end.first) + std::abs(xy.second - end.second);
     while (!p.empty() && remaining > 1e-7) {
       double room = max_distance_dbu - distance(p);
@@ -139,13 +135,13 @@ Buffer_tree plan_buffers(Point root, const std::vector<Point>& loads, const std:
         p = buffer(std::move(p), xy);
         continue;
       }
-      const double advance    = std::min(room, remaining);
-      const double dx         = std::copysign(std::min(std::abs(end.first - xy.first), advance), end.first - xy.first);
-      xy.first               += dx;
-      xy.second              += std::copysign(advance - std::abs(dx), end.second - xy.second);
-      const double added_cap  = advance * wire_cap_ff_dbu / p.size();
+      const double advance = std::min(room, remaining);
+      const double dx = std::copysign(std::min(std::abs(end.first - xy.first), advance), end.first - xy.first);
+      xy.first += dx;
+      xy.second += std::copysign(advance - std::abs(dx), end.second - xy.second);
+      const double added_cap = advance * wire_cap_ff_dbu / p.size();
       for (auto& i : p) {
-        i.cap      += added_cap;
+        i.cap += added_cap;
         i.distance += advance;
       }
       remaining -= advance;
@@ -161,11 +157,11 @@ Buffer_tree plan_buffers(Point root, const std::vector<Point>& loads, const std:
 
 void partition_spatial_loads(const std::vector<Point>& loads, bool x_axis, std::vector<unsigned>& group) {
   const auto middle = group.begin() + group.size() / 2;
-      std::nth_element(group.begin(), middle, group.end(), [&](unsigned a, unsigned b) {
-        const double lhs = x_axis ? loads[a].first : loads[a].second;
-        const double rhs = x_axis ? loads[b].first : loads[b].second;
-        return lhs != rhs ? lhs < rhs : a < b;
-      });
+  std::nth_element(group.begin(), middle, group.end(), [&](unsigned a, unsigned b) {
+    const double lhs = x_axis ? loads[a].first : loads[a].second;
+    const double rhs = x_axis ? loads[b].first : loads[b].second;
+    return lhs != rhs ? lhs < rhs : a < b;
+  });
 }
 namespace {
 void spatial_backbone(Buffer_tree& plan, Point root, const std::vector<Point>& centers, unsigned fanout) {
@@ -175,9 +171,9 @@ void spatial_backbone(Buffer_tree& plan, Point root, const std::vector<Point>& c
     auto low = centers[sinks.front()], high = low;
     for (const auto index : sinks) {
       const auto [x, y] = centers[index];
-      low.first   = std::min(low.first, x);
-      low.second  = std::min(low.second, y);
-      high.first  = std::max(high.first, x);
+      low.first = std::min(low.first, x);
+      low.second = std::min(low.second, y);
+      high.first = std::max(high.first, x);
       high.second = std::max(high.second, y);
     }
     std::vector<Buffer_tree::Load> children;
@@ -188,12 +184,10 @@ void spatial_backbone(Buffer_tree& plan, Point root, const std::vector<Point>& c
     } else {
       const bool x_axis = high.first - low.first >= high.second - low.second;
       const auto coordinate = [&](unsigned index) { return x_axis ? centers[index].first : centers[index].second; };
-      std::sort(sinks.begin(), sinks.end(), [&](unsigned lhs, unsigned rhs) {
-        return std::pair{coordinate(lhs), lhs} < std::pair{coordinate(rhs), rhs};
-      });
+      std::sort(sinks.begin(), sinks.end(), [&](unsigned lhs, unsigned rhs) { return std::pair{coordinate(lhs), lhs} < std::pair{coordinate(rhs), rhs}; });
       for (unsigned branch = 0; branch < fanout; ++branch) {
         const auto begin = sinks.begin() + sinks.size() * branch / fanout;
-        const auto end   = sinks.begin() + sinks.size() * (branch + 1) / fanout;
+        const auto end = sinks.begin() + sinks.size() * (branch + 1) / fanout;
         children.push_back(build(build, {begin, end}, false).front());
       }
     }
@@ -206,7 +200,9 @@ void spatial_backbone(Buffer_tree& plan, Point root, const std::vector<Point>& c
     const Point center{std::clamp(root.first, low.first, high.first), std::clamp(root.second, low.second, high.second)};
     const auto index = static_cast<unsigned>(plan.buffers.size());
     plan.buffers.push_back({center, std::move(children), 0});
-    return {{true, index}};
+    return {
+        {true, index}
+    };
   };
   plan.root = group(group, std::move(indices), true);
 }
@@ -215,28 +211,27 @@ void spatial_backbone(Buffer_tree& plan, Point root, const std::vector<Point>& c
 // a sink-level Steiner tree can leave overlapping, long leaf nets at forks.
 // These alternatives keep leaf loads spatially local; the usual timing model
 // still chooses every drive and compares the complete tree with direct wiring.
-Buffer_tree clustered_buffers(Point root, const std::vector<Point>& loads, const std::vector<double>& capacitances,
-                              const Buffer_drive& drive, double wire_c, bool nearest_root, bool balanced) {
+Buffer_tree clustered_buffers(Point root, const std::vector<Point>& loads, const std::vector<double>& capacitances, const Buffer_drive& drive, double wire_c,
+                              bool nearest_root, bool balanced) {
   std::vector<std::vector<unsigned>> groups(1);
   groups.front().resize(loads.size());
   std::iota(groups.front().begin(), groups.front().end(), 0);
-  Buffer_tree        result;
+  Buffer_tree result;
   std::vector<Point> centers;
   for (size_t i = 0; i < groups.size(); ++i) {
-    auto   group = std::move(groups[i]);
-    auto   low = loads[group.front()], high = low;
+    auto group = std::move(groups[i]);
+    auto low = loads[group.front()], high = low;
     double cap = 0;
     for (const auto index : group) {
-      const auto xy  = loads[index];
-      low.first      = std::min(low.first, xy.first);
-      low.second     = std::min(low.second, xy.second);
-      high.first     = std::max(high.first, xy.first);
-      high.second    = std::max(high.second, xy.second);
-      cap           += capacitances[index];
+      const auto xy = loads[index];
+      low.first = std::min(low.first, xy.first);
+      low.second = std::min(low.second, xy.second);
+      high.first = std::max(high.first, xy.first);
+      high.second = std::max(high.second, xy.second);
+      cap += capacitances[index];
     }
-    const Point center
-        = nearest_root ? Point{std::clamp(root.first, low.first, high.first), std::clamp(root.second, low.second, high.second)}
-                       : Point{(low.first + high.first) / 2, (low.second + high.second) / 2};
+    const Point center = nearest_root ? Point{std::clamp(root.first, low.first, high.first), std::clamp(root.second, low.second, high.second)}
+                                      : Point{(low.first + high.first) / 2, (low.second + high.second) / 2};
     bool fits = group.size() <= drive.max_fanout && cap <= drive.max_cap_ff;
     if (fits && wire_c > 0) {
       std::vector<Point> points{center};
@@ -245,8 +240,7 @@ Buffer_tree clustered_buffers(Point root, const std::vector<Point>& loads, const
       }
       const auto tree = steiner_tree(points);
       for (const auto& [a, b] : tree.edges) {
-        cap += wire_c
-               * (std::abs(tree.points[a].first - tree.points[b].first) + std::abs(tree.points[a].second - tree.points[b].second));
+        cap += wire_c * (std::abs(tree.points[a].first - tree.points[b].first) + std::abs(tree.points[a].second - tree.points[b].second));
       }
       fits = cap <= drive.max_cap_ff;
     }
@@ -275,19 +269,13 @@ Buffer_tree clustered_buffers(Point root, const std::vector<Point>& loads, const
     spatial_backbone(result, root, centers, std::clamp(drive.max_fanout, 2u, 4u));
     return result;
   }
-  const auto backbone = plan_buffers(root,
-                                     centers,
-                                     std::vector<double>(centers.size(), drive.input_ff),
-                                     drive.input_ff,
-                                     drive.max_cap_ff,
-                                     drive.max_fanout,
-                                     drive.max_distance_dbu,
-                                     wire_c);
+  const auto backbone = plan_buffers(root, centers, std::vector<double>(centers.size(), drive.input_ff), drive.input_ff, drive.max_cap_ff, drive.max_fanout,
+                                     drive.max_distance_dbu, wire_c);
   if (result.buffers.size() + backbone.buffers.size() > 1000000) {
     throw std::runtime_error("Steiner repair exceeds one million buffers (resource limit)");
   }
   const auto offset = static_cast<unsigned>(result.buffers.size());
-  const auto remap  = [&](const std::vector<Buffer_tree::Load>& children) {
+  const auto remap = [&](const std::vector<Buffer_tree::Load>& children) {
     std::vector<Buffer_tree::Load> mapped;
     for (const auto child : children) {
       mapped.push_back({true, child.index + (child.buffer ? offset : 0)});
@@ -306,15 +294,14 @@ namespace {
 // LHD_STEINER_DUMP=<file>: append the inputs of a plan that found no alternative (with LHD_STEINER_DUMP_ALL: of every
 // plan) on a net of at least LHD_STEINER_DUMP_LOADS (default 100) loads, so the planner can be replayed offline
 // (steiner_replay_test).
-void dump_plan_inputs(Point root, const std::vector<Point>& loads, const std::vector<double>& capacitances,
-                      const std::vector<double>& required_ps, const std::vector<Buffer_drive>& drives, const Buffer_drive& driver,
-                      double r, double c, const Buffer_limits& limits) {
+void dump_plan_inputs(Point root, const std::vector<Point>& loads, const std::vector<double>& capacitances, const std::vector<double>& required_ps,
+                      const std::vector<Buffer_drive>& drives, const Buffer_drive& driver, double r, double c, const Buffer_limits& limits) {
   const char* path = livehd::debug::env<"LHD_STEINER_DUMP">();
   if (path == nullptr) {
     return;
   }
-  const char*  min_text = livehd::debug::env<"LHD_STEINER_DUMP_LOADS">();
-  const size_t minimum  = min_text ? std::strtoul(min_text, nullptr, 10) : 100;
+  const char* min_text = livehd::debug::env<"LHD_STEINER_DUMP_LOADS">();
+  const size_t minimum = min_text ? std::strtoul(min_text, nullptr, 10) : 100;
   if (loads.size() < minimum) {
     return;
   }
@@ -323,11 +310,11 @@ void dump_plan_inputs(Point root, const std::vector<Point>& loads, const std::ve
     return;
   }
   const auto drive_line = [&](const Buffer_drive& d) {
-    std::fprintf(f, "%.17g %.17g %.17g %u %.17g %.17g %.17g\n", d.input_ff, d.max_cap_ff, d.max_distance_dbu, d.max_fanout,
-                 d.intrinsic_ps, d.resistance_ohm, d.area);
+    std::fprintf(f, "%.17g %.17g %.17g %u %.17g %.17g %.17g\n", d.input_ff, d.max_cap_ff, d.max_distance_dbu, d.max_fanout, d.intrinsic_ps, d.resistance_ohm,
+                 d.area);
   };
-  std::fprintf(f, "plan %zu %zu\nroot %.17g %.17g\nwire %.17g %.17g\nlimits %zu %.17g\ndriver\n", loads.size(), drives.size(),
-               root.first, root.second, r, c, limits.cells, limits.area);
+  std::fprintf(f, "plan %zu %zu\nroot %.17g %.17g\nwire %.17g %.17g\nlimits %zu %.17g\ndriver\n", loads.size(), drives.size(), root.first, root.second, r, c,
+               limits.cells, limits.area);
   drive_line(driver);
   std::fprintf(f, "drives\n");
   for (const auto& d : drives) {
@@ -342,21 +329,19 @@ void dump_plan_inputs(Point root, const std::vector<Point>& loads, const std::ve
 }
 }  // namespace
 
-Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, const std::vector<double>& capacitances,
-                                const std::vector<double>& required_ps, const std::vector<Buffer_drive>& drives,
-                                const Buffer_drive& driver, double wire_r_ohm_dbu, double wire_c_ff_dbu,
+Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, const std::vector<double>& capacitances, const std::vector<double>& required_ps,
+                                const std::vector<Buffer_drive>& drives, const Buffer_drive& driver, double wire_r_ohm_dbu, double wire_c_ff_dbu,
                                 const Buffer_limits& limits, double effort, size_t min_topologies) {
   // LHD_STEINER_TRACE=<n>: explain every rejected candidate on nets of at least n loads (empty or 0: n = 100).
-  const char*  trace_text = livehd::debug::env<"LHD_STEINER_TRACE">();
-  const size_t trace_min  = trace_text && std::strtoul(trace_text, nullptr, 10) > 0 ? std::strtoul(trace_text, nullptr, 10) : 100;
-  const bool   trace      = trace_text != nullptr && loads.size() >= trace_min;
-  const auto note  = [&](size_t candidate, const char* what, const char* detail = "") {
+  const char* trace_text = livehd::debug::env<"LHD_STEINER_TRACE">();
+  const size_t trace_min = trace_text && std::strtoul(trace_text, nullptr, 10) > 0 ? std::strtoul(trace_text, nullptr, 10) : 100;
+  const bool trace = trace_text != nullptr && loads.size() >= trace_min;
+  const auto note = [&](size_t candidate, const char* what, const char* detail = "") {
     if (trace) {
       std::fprintf(stderr, "[steiner] %zu loads candidate %zu: %s %s\n", loads.size(), candidate, what, detail);
     }
   };
-  if (drives.empty() || loads.size() != required_ps.size() || loads.size() != capacitances.size() || !std::isfinite(wire_r_ohm_dbu)
-      || wire_r_ohm_dbu < 0) {
+  if (drives.empty() || loads.size() != required_ps.size() || loads.size() != capacitances.size() || !std::isfinite(wire_r_ohm_dbu) || wire_r_ohm_dbu < 0) {
     throw std::invalid_argument("invalid buffer-choice model");
   }
   for (const auto t : required_ps) {
@@ -364,21 +349,21 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
       throw std::invalid_argument("invalid sink required time");
     }
   }
-  Buffer_tree               best;
+  Buffer_tree best;
   // Every scored alternative: the final pick treats required times within a tolerance as equal (see below).
   struct Scored {
     Buffer_tree plan;
-    double      required, area;
+    double required, area;
   };
-  std::vector<Scored>       scored;
-  double                    best_required = -std::numeric_limits<double>::infinity(), best_area = best_required;
-  double                    best_hpwl = std::numeric_limits<double>::infinity(), spatial_hpwl_limit = best_hpwl;
-  bool                      found = false;
+  std::vector<Scored> scored;
+  double best_required = -std::numeric_limits<double>::infinity(), best_area = best_required;
+  double best_hpwl = std::numeric_limits<double>::infinity(), spatial_hpwl_limit = best_hpwl;
+  bool found = false;
   // The topologies to build: one per distinct set of limits (two drives with the same limits give the same tree), and,
   // for a net of little consequence, an even spread of them over the library instead of all of them.
   struct Topology {
     Buffer_drive limits;
-    size_t       drive;  // the library drive whose limits these are (the spatial alternatives follow it)
+    size_t drive;  // the library drive whose limits these are (the spatial alternatives follow it)
   };
   std::vector<Topology> all_topologies;
   for (size_t d = 0; d < drives.size(); ++d) {
@@ -387,14 +372,13 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
     std::sort(fanouts.begin(), fanouts.end());
     fanouts.erase(std::unique(fanouts.begin(), fanouts.end()), fanouts.end());
     for (const auto fanout : fanouts) {
-      auto topology       = drive;
+      auto topology = drive;
       topology.max_fanout = fanout;
       all_topologies.push_back({topology, d});
     }
   }
   const auto same_limits = [](const Buffer_drive& a, const Buffer_drive& b) {
-    return a.input_ff == b.input_ff && a.max_cap_ff == b.max_cap_ff && a.max_fanout == b.max_fanout
-           && a.max_distance_dbu == b.max_distance_dbu;
+    return a.input_ff == b.input_ff && a.max_cap_ff == b.max_cap_ff && a.max_fanout == b.max_fanout && a.max_distance_dbu == b.max_distance_dbu;
   };
   std::vector<Topology> distinct;
   for (const auto& t : all_topologies) {
@@ -410,14 +394,13 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
       return std::tie(a.limits.max_cap_ff, a.limits.max_fanout, a.limits.max_distance_dbu)
              < std::tie(b.limits.max_cap_ff, b.limits.max_fanout, b.limits.max_distance_dbu);
     });
-    const size_t keep = std::clamp<size_t>(static_cast<size_t>(std::ceil(std::max(effort, 0.0) * double(distinct.size()))),
-                                           min_topologies, distinct.size());
+    const size_t keep = std::clamp<size_t>(static_cast<size_t>(std::ceil(std::max(effort, 0.0) * double(distinct.size()))), min_topologies, distinct.size());
     for (size_t k = 0; k < keep; ++k) {
       chosen.push_back(distinct[keep == 1 ? 0 : k * (distinct.size() - 1) / (keep - 1)]);
     }
   }
   std::vector<Buffer_drive> topologies;
-  std::vector<size_t>       spatial_drives;  // library drives whose spatial alternatives are tried, in library order
+  std::vector<size_t> spatial_drives;  // library drives whose spatial alternatives are tried, in library order
   for (const auto& t : chosen) {
     topologies.push_back(t.limits);
     spatial_drives.push_back(t.drive);
@@ -449,14 +432,7 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
         }
       } else if (candidate < topologies.size() + 2) {
         const auto& topology = topologies[candidate - 2];
-        plan                 = plan_buffers(root,
-                                            loads,
-                                            capacitances,
-                                            topology.input_ff,
-                                            topology.max_cap_ff,
-                                            topology.max_fanout,
-                                            topology.max_distance_dbu,
-                                            wire_c_ff_dbu);
+        plan = plan_buffers(root, loads, capacitances, topology.input_ff, topology.max_cap_ff, topology.max_fanout, topology.max_distance_dbu, wire_c_ff_dbu);
       } else {
         const auto spatial = candidate - topologies.size() - 2;
         const auto variant = spatial % 3;
@@ -473,7 +449,7 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
     // (a balanced fanout-4 tree is ceil(log4 N) deep) plus one per repeater span to the farthest sink.
     bool too_deep = false;
     {
-      size_t                deepest = 0;
+      size_t deepest = 0;
       std::vector<std::pair<unsigned, unsigned>> work;  // (buffer, its level)
       for (const auto& child : plan.root) {
         if (child.buffer) {
@@ -504,15 +480,14 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
         }
       }
       const size_t repeaters = span > 0 ? static_cast<size_t>(std::ceil(far / span)) : loads.size();
-      const auto   max_depth = std::max<size_t>(
-          4,
-          3 * static_cast<size_t>(std::ceil(std::log(std::max<double>(2.0, double(loads.size()))) / std::log(4.0))) + 2 + repeaters);
+      const auto max_depth
+          = std::max<size_t>(4, 3 * static_cast<size_t>(std::ceil(std::log(std::max<double>(2.0, double(loads.size()))) / std::log(4.0))) + 2 + repeaters);
       if (deepest > max_depth) {
         // Still scored: it keeps calibrating the spatial wire budget, but it is never picked.
         too_deep = true;
         if (trace) {
-          std::fprintf(stderr, "[steiner] %zu loads candidate %zu: %zu buffer levels deep (limit %zu): not eligible\n", loads.size(),
-                       candidate, deepest, max_depth);
+          std::fprintf(stderr, "[steiner] %zu loads candidate %zu: %zu buffer levels deep (limit %zu): not eligible\n", loads.size(), candidate, deepest,
+                       max_depth);
         }
       }
     }
@@ -525,43 +500,42 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
     // the resistance of the SHARED trunk carries the capacitance of everything behind it: a star of
     // independent wires (each load alone behind its own wire) makes a long net with hundreds of loads look
     // nearly free, and no buffer tree could then beat leaving it as it is.
-    const auto         aggregate = [&](Point origin, const std::vector<Buffer_tree::Load>& children) {
-      State              result{0, std::numeric_limits<double>::infinity(), 0};
-      double             longest = 0;
-      auto               low = origin, high = origin;
+    const auto aggregate = [&](Point origin, const std::vector<Buffer_tree::Load>& children) {
+      State result{0, std::numeric_limits<double>::infinity(), 0};
+      double longest = 0;
+      auto low = origin, high = origin;
       std::vector<Point> endpoints{origin};
       std::vector<State> child_state;
       for (const auto& child : children) {
         const auto xy = child.buffer ? plan.buffers.at(child.index).position : loads.at(child.index);
-        const auto state
-            = child.buffer ? states.at(child.index) : State{capacitances.at(child.index), required_ps.at(child.index), 0};
+        const auto state = child.buffer ? states.at(child.index) : State{capacitances.at(child.index), required_ps.at(child.index), 0};
         const double length = std::abs(xy.first - origin.first) + std::abs(xy.second - origin.second);
         endpoints.push_back(xy);
         child_state.push_back(state);
-        result.cap  += state.cap;
+        result.cap += state.cap;
         result.area += state.area;
         result.hpwl += state.hpwl;
-        low.first    = std::min(low.first, xy.first);
-        low.second   = std::min(low.second, xy.second);
-        high.first   = std::max(high.first, xy.first);
-        high.second  = std::max(high.second, xy.second);
-        longest      = std::max(longest, length);
+        low.first = std::min(low.first, xy.first);
+        low.second = std::min(low.second, xy.second);
+        high.first = std::max(high.first, xy.first);
+        high.second = std::max(high.second, xy.second);
+        longest = std::max(longest, length);
       }
-      result.hpwl      += high.first - low.first + high.second - low.second;
-      const auto wires  = steiner_tree(endpoints);
+      result.hpwl += high.first - low.first + high.second - low.second;
+      const auto wires = steiner_tree(endpoints);
       for (const auto& [a, b] : wires.edges) {
         const auto p = wires.points[a], q = wires.points[b];
         result.cap += (std::abs(p.first - q.first) + std::abs(p.second - q.second)) * wire_c_ff_dbu;
       }
       // Elmore delay from the driver to every child over the tree.
-      const size_t                       vertices = wires.points.size();
+      const size_t vertices = wires.points.size();
       std::vector<std::vector<unsigned>> adjacent(vertices);
       for (const auto& [a, b] : wires.edges) {
         adjacent[a].push_back(b);
         adjacent[b].push_back(a);
       }
-      constexpr auto        none = std::numeric_limits<unsigned>::max();
-      const auto            root_vertex = wires.terminals.front();
+      constexpr auto none = std::numeric_limits<unsigned>::max();
+      const auto root_vertex = wires.terminals.front();
       std::vector<unsigned> parent(vertices, none), order{root_vertex};
       parent[root_vertex] = root_vertex;
       for (size_t k = 0; k < order.size(); ++k) {
@@ -578,7 +552,7 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
       }
       for (size_t k = 1; k < order.size(); ++k) {
         const auto v = order[k], up = parent[v];
-        length[v]    = std::abs(wires.points[v].first - wires.points[up].first) + std::abs(wires.points[v].second - wires.points[up].second);
+        length[v] = std::abs(wires.points[v].first - wires.points[up].first) + std::abs(wires.points[v].second - wires.points[up].second);
       }
       for (size_t k = order.size(); k-- > 1;) {  // leaves first: a vertex's subtree is complete before its parent reads it
         const auto v = order[k];
@@ -586,7 +560,7 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
       }
       for (size_t k = 1; k < order.size(); ++k) {
         const auto v = order[k], up = parent[v];
-        arrival[v]   = arrival[up] + length[v] * wire_r_ohm_dbu * (below[v] + .5 * length[v] * wire_c_ff_dbu) * 1e-3;
+        arrival[v] = arrival[up] + length[v] * wire_r_ohm_dbu * (below[v] + .5 * length[v] * wire_c_ff_dbu) * 1e-3;
       }
       for (size_t k = 0; k < children.size(); ++k) {
         result.required = std::min(result.required, child_state[k].required - arrival[wires.terminals[k + 1]]);
@@ -615,43 +589,40 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
             {true, static_cast<unsigned>(i)}
         };
       }
-      auto& branch                 = plan.buffers[i];
+      auto& branch = plan.buffers[i];
       const auto [packet, longest] = aggregate(branch.position, branch.loads);
       (void)longest;
-      double   best_input_required = -std::numeric_limits<double>::infinity();
-      unsigned choice              = 0;
-      bool     selected            = false;
+      double best_input_required = -std::numeric_limits<double>::infinity();
+      unsigned choice = 0;
+      bool selected = false;
       for (unsigned j = 0; j < drives.size(); ++j) {
         const auto& b = drives[j];
         // Repeater spacing generates alternatives; it is not an electrical
         // wire-length limit. Judge a longer branch using its RC delay, load
         // and fanout, just as for the original source.
-        if (packet.cap > b.max_cap_ff * (1 + 1e-9) + (2 * branch.loads.size() + 2) * wire_c_ff_dbu
-            || branch.loads.size() > b.max_fanout) {
+        if (packet.cap > b.max_cap_ff * (1 + 1e-9) + (2 * branch.loads.size() + 2) * wire_c_ff_dbu || branch.loads.size() > b.max_fanout) {
           continue;
         }
         const double input_required = packet.required - b.intrinsic_ps - b.resistance_ohm * packet.cap * 1e-3;
         // Account for the cost of presenting this cell's input cap upstream.
-        const double score          = input_required - driver.resistance_ohm * b.input_ff * 1e-3;
-        if (!selected || score > best_input_required + 1e-6
-            || (std::abs(score - best_input_required) <= 1e-6 && b.area < drives[choice].area)) {
-          selected            = true;
-          choice              = j;
+        const double score = input_required - driver.resistance_ohm * b.input_ff * 1e-3;
+        if (!selected || score > best_input_required + 1e-6 || (std::abs(score - best_input_required) <= 1e-6 && b.area < drives[choice].area)) {
+          selected = true;
+          choice = j;
           best_input_required = score;
         }
       }
       if (!selected) {
         if (trace) {
-          std::fprintf(stderr, "[steiner] %zu loads candidate %zu: no drive fits branch %zu (%zu loads, cap %.1f fF)\n", loads.size(),
-                       candidate, i, branch.loads.size(), packet.cap);
+          std::fprintf(stderr, "[steiner] %zu loads candidate %zu: no drive fits branch %zu (%zu loads, cap %.1f fF)\n", loads.size(), candidate, i,
+                       branch.loads.size(), packet.cap);
         }
         viable = false;
         break;
       }
-      branch.drive  = choice;
+      branch.drive = choice;
       const auto& b = drives[choice];
-      states.push_back(
-          {b.input_ff, packet.required - b.intrinsic_ps - b.resistance_ohm * packet.cap * 1e-3, packet.area + b.area, packet.hpwl});
+      states.push_back({b.input_ff, packet.required - b.intrinsic_ps - b.resistance_ohm * packet.cap * 1e-3, packet.area + b.area, packet.hpwl});
     }
     if (!viable) {
       continue;
@@ -659,23 +630,22 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
     const auto [packet, longest] = aggregate(root, plan.root);
     (void)longest;
     if (plan.buffers.size() > limits.cells || packet.area > limits.area + 1e-9 || packet.hpwl > spatial_hpwl_limit + 1e-9) {
-      note(candidate,
-           plan.buffers.size() > limits.cells ? "rejected: growth cell limit"
-           : packet.area > limits.area + 1e-9 ? "rejected: growth area limit"
-                                              : "rejected: spatial wire budget");
+      note(candidate, plan.buffers.size() > limits.cells ? "rejected: growth cell limit"
+                      : packet.area > limits.area + 1e-9 ? "rejected: growth area limit"
+                                                         : "rejected: spatial wire budget");
       continue;
     }
     const double required = packet.required - driver.intrinsic_ps - driver.resistance_ohm * packet.cap * 1e-3;
     if (trace) {
-      std::fprintf(stderr, "[steiner] %zu loads candidate %zu: scored required %.1f ps, %zu buffers, area %.3f\n", loads.size(), candidate,
-                   required, plan.buffers.size(), packet.area);
+      std::fprintf(stderr, "[steiner] %zu loads candidate %zu: scored required %.1f ps, %zu buffers, area %.3f\n", loads.size(), candidate, required,
+                   plan.buffers.size(), packet.area);
     }
     if (!too_deep) {
       if (!found || required > best_required + 1e-6 || (std::abs(required - best_required) <= 1e-6 && packet.area < best_area)) {
         best_required = required;
-        best_area     = packet.area;
-        best_hpwl     = packet.hpwl;
-        found         = true;
+        best_area = packet.area;
+        best_hpwl = packet.hpwl;
+        found = true;
       }
       scored.push_back({std::move(plan), required, packet.area});
     }
@@ -692,7 +662,7 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
       top = std::max(top, candidate.required);
     }
     const double tolerance = std::max(1.0, 2e-3 * std::abs(top));
-    const Scored* pick     = nullptr;
+    const Scored* pick = nullptr;
     for (const auto& candidate : scored) {
       if (candidate.required < top - tolerance) {
         continue;

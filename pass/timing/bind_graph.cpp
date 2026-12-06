@@ -19,9 +19,9 @@ std::string bit_name(const std::string& name, int bits, int bit) { return bits >
 // in that graph, and a bit.
 struct Handle_key {
   uint32_t ctx = 0;
-  uint64_t id  = 0;
-  int32_t  bit = 0;
-  bool     operator==(const Handle_key&) const = default;
+  uint64_t id = 0;
+  int32_t bit = 0;
+  bool operator==(const Handle_key&) const = default;
   template <typename H>
   friend H AbslHashValue(H h, const Handle_key& k) {
     return H::combine(std::move(h), k.ctx, k.id, k.bit);
@@ -31,7 +31,7 @@ struct Handle_key {
 // The declared name of the pin of a Sub instance.
 std::string declared_name(const hhds::Pin_class& pin) {
   const auto node = pin.get_master_node();
-  const auto io   = node.get_subnode_io();
+  const auto io = node.get_subnode_io();
   if (io) {
     const auto& declarations = pin.is_sink() ? io->get_input_pin_decls() : io->get_output_pin_decls();
     for (const auto& declaration : declarations) {
@@ -46,7 +46,7 @@ std::string declared_name(const hhds::Pin_class& pin) {
 // The declared width of the pin of a Sub instance (1 when unknown).
 int declared_bits(const hhds::Pin_class& pin) {
   const auto node = pin.get_master_node();
-  const auto io   = node.get_subnode_io();
+  const auto io = node.get_subnode_io();
   if (io) {
     const auto& declarations = pin.is_sink() ? io->get_input_pin_decls() : io->get_output_pin_decls();
     for (const auto& declaration : declarations) {
@@ -71,9 +71,9 @@ uint32_t cell_pin_of_bit(const Cell_types& types, uint32_t type, const std::stri
 
 struct Terminal {
   enum class Kind : uint8_t { unknown, constant, driver, undriven };
-  Kind     kind  = Kind::unknown;
-  uint32_t pin   = no_index;  // the netlist pin that drives
-  bool     value = false;     // of a constant
+  Kind kind = Kind::unknown;
+  uint32_t pin = no_index;  // the netlist pin that drives
+  bool value = false;       // of a constant
 };
 
 // The binder. Flat: one context, the graph body, where an instance of a module is not a cell. Hierarchical: the
@@ -84,13 +84,12 @@ struct Terminal {
 // signed one repeats bit w-1).
 class Binder {
 public:
-  Binder(hhds::Graph& top, const Cell_types& types, Bound_graph& out, bool hier,
-         absl::flat_hash_map<uint32_t, bool>* constants = nullptr)
+  Binder(hhds::Graph& top, const Cell_types& types, Bound_graph& out, bool hier, absl::flat_hash_map<uint32_t, bool>* constants = nullptr)
       : top_(top), types_(types), out_(out), hier_(hier), constants_(constants) {}
 
   void run() {
     auto& netlist = *out_.netlist;
-    out_.root     = top_.get_gid();
+    out_.root = top_.get_gid();
     if (hier_) {
       out_.prefixes.emplace_back();  // the top (also the prefix of the port cells)
     }
@@ -106,8 +105,8 @@ public:
     }
     struct Output_bit {
       std::string name;
-      int         bit;
-      uint32_t    cell;
+      int bit;
+      uint32_t cell;
     };
     std::vector<Output_bit> outputs;
     for (const auto& decl : top_.get_io()->get_output_pin_decls()) {
@@ -127,8 +126,7 @@ public:
       out_.context_paths.push_back(context.steps);
     }
     if (out_.unmapped_nodes != 0) {
-      out_.unsupported.push_back(
-          std::format("{} logic nodes are not mapped to cells: the pins behind them are undriven", out_.unmapped_nodes));
+      out_.unsupported.push_back(std::format("{} logic nodes are not mapped to cells: the pins behind them are undriven", out_.unmapped_nodes));
     }
     // The nets: every input pin of every cell, and every output port bit, to its resolved driver.
     for (const auto& [ctx, node] : cells_) {
@@ -141,17 +139,15 @@ public:
           continue;
         }
         // A multi-bit pin of a macro: one Liberty bus member per bit.
-        const int bits  = declared_bits(sink);
-        bool      bound = false;
+        const int bits = declared_bits(sink);
+        bool bound = false;
         for (int b = 0; b < bits; ++b) {
           const auto local = cell_pin_of_bit(types_, type, name, bits, b);
           if (local == no_index) {
             continue;
           }
           bound = true;
-          connect(ctx, sink.get_driver_pins(), b, netlist.pin(cell, local), [&] {
-            return std::format("{}:{}[{}]", name_of(ctx, node), name, b);
-          });
+          connect(ctx, sink.get_driver_pins(), b, netlist.pin(cell, local), [&] { return std::format("{}:{}[{}]", name_of(ctx, node), name, b); });
         }
         if (!bound) {
           out_.unsupported.push_back(std::format("missing Liberty pin: {}:{}", name_of(ctx, node), name));
@@ -204,32 +200,31 @@ public:
       out_.unsupported.push_back(std::format("{} sink pins have more than one driver: not timed", out_.multiple_driver_sinks));
     }
     if (out_.unresolved_sinks != 0) {
-      out_.unsupported.push_back(
-          std::format("{} sink pins are driven through wiring that could not be resolved: not timed", out_.unresolved_sinks));
+      out_.unsupported.push_back(std::format("{} sink pins are driven through wiring that could not be resolved: not timed", out_.unresolved_sinks));
     }
   }
 
 private:
   // One instance of a definition: the top, or an instance of a module with a body under its parent context.
   struct Context {
-    hhds::Graph*                                 graph  = nullptr;
-    uint32_t                                     parent = no_index;
-    hhds::Node_class                             inst;      // the Sub in the parent's graph (invalid at the top)
-    uint32_t                                     prefix = 0;  // out_.prefixes
-    std::string                                  physical;    // the same path with the scope of every unnamed wrapper
-    std::vector<hhds::Hier_attr_step>            steps;     // the instance path, as hierarchical attributes key it
-    absl::flat_hash_map<hhds::Nid, uint32_t>     children;  // Sub (nid) in this graph -> its context
+    hhds::Graph* graph = nullptr;
+    uint32_t parent = no_index;
+    hhds::Node_class inst;                              // the Sub in the parent's graph (invalid at the top)
+    uint32_t prefix = 0;                                // out_.prefixes
+    std::string physical;                               // the same path with the scope of every unnamed wrapper
+    std::vector<hhds::Hier_attr_step> steps;            // the instance path, as hierarchical attributes key it
+    absl::flat_hash_map<hhds::Nid, uint32_t> children;  // Sub (nid) in this graph -> its context
   };
   // The declared ports of a definition, for the boundary hops.
   struct Port_decl {
     std::string name;
-    hhds::Port_id     port_id = 0;
-    uint32_t    bits    = 0;
-    bool        unsign  = true;
+    hhds::Port_id port_id = 0;
+    uint32_t bits = 0;
+    bool unsign = true;
   };
   struct Ports {
-    absl::flat_hash_map<std::string, Port_decl> inputs;   // by name
-    absl::flat_hash_map<hhds::Port_id, Port_decl>     outputs;  // by port id
+    absl::flat_hash_map<std::string, Port_decl> inputs;     // by name
+    absl::flat_hash_map<hhds::Port_id, Port_decl> outputs;  // by port id
   };
 
   void walk(uint32_t ctx) {
@@ -248,8 +243,8 @@ private:
         if (hier_ && (op == Ntype_op::IO || op == Ntype_op::Invalid)) {
           continue;  // what a flattened copy would not hold either
         }
-        if (op != Ntype_op::Get_mask && op != Ntype_op::Set_mask && op != Ntype_op::Concat && op != Ntype_op::And
-            && op != Ntype_op::Or && op != Ntype_op::SHL && op != Ntype_op::SRA && op != Ntype_op::Sext) {
+        if (op != Ntype_op::Get_mask && op != Ntype_op::Set_mask && op != Ntype_op::Concat && op != Ntype_op::And && op != Ntype_op::Or && op != Ntype_op::SHL
+            && op != Ntype_op::SRA && op != Ntype_op::Sext) {
           ++out_.unmapped_nodes;
         }
         continue;
@@ -259,11 +254,11 @@ private:
         if (hier_ && !node.is_loop_subnode()) {
           // An instance of a module: a context of its own, walked in place.
           const auto child = static_cast<uint32_t>(contexts_.size());
-          Context    c;
-          c.graph  = declaration->get_graph().get();
+          Context c;
+          c.graph = declaration->get_graph().get();
           c.parent = ctx;
-          c.inst   = node;
-          c.steps  = contexts_[ctx].steps;
+          c.inst = node;
+          c.steps = contexts_[ctx].steps;
           const auto site = node.get_definition_index();
           c.steps.push_back({site.gid, site.value, std::nullopt});
           c.prefix = intern_prefix(out_.prefixes[contexts_[ctx].prefix] + gu::logical_instance_prefix(node));
@@ -284,8 +279,7 @@ private:
       }
       const auto type = types_.find(declaration->get_name());
       if (type == no_index) {
-        out_.unsupported.push_back(
-            std::format("uncharacterized cell: {} ({})", name_of(ctx, node), std::string(declaration->get_name())));
+        out_.unsupported.push_back(std::format("uncharacterized cell: {} ({})", name_of(ctx, node), std::string(declaration->get_name())));
         ++out_.opaque_cells;
         continue;
       }
@@ -364,14 +358,11 @@ private:
     // sits at its own call path), else the definition color.
     int32_t color = gu::node_color_of(node);
     if (ctx != 0 && c.graph->has_attr(livehd::attrs::hier_color)) {
-      auto       steps = c.steps;
-      const auto site  = node.get_definition_index();
+      auto steps = c.steps;
+      const auto site = node.get_definition_index();
       steps.push_back({site.gid, site.value, std::nullopt});
       const hhds::AttrRef<livehd::attrs::hier_color_t> attr(
-          c.graph,
-          hhds::make_node_attr_key(static_cast<uint64_t>(node.get_debug_nid() & ~static_cast<hhds::Nid>(3))),
-          top_.get_gid(),
-          std::move(steps));
+          c.graph, hhds::make_node_attr_key(static_cast<uint64_t>(node.get_debug_nid() & ~static_cast<hhds::Nid>(3))), top_.get_gid(), std::move(steps));
       if (attr.has()) {
         color = attr.get();
       }
@@ -464,7 +455,7 @@ private:
     if (!busy_.insert(key).second) {
       throw std::runtime_error("loop in the wiring");
     }
-    const auto node  = pin.get_master_node();
+    const auto node = pin.get_master_node();
     const auto input = [&](std::string_view name, int which) {
       const auto driver = gu::get_driver_of_sink_name(node, name);
       if (driver.is_invalid()) {
@@ -475,10 +466,10 @@ private:
     Terminal out;
     if (node.is_input_node() && ctx != 0) {
       // Up: the parent's driver of this input of the instance.
-      const auto& c     = contexts_[ctx];
+      const auto& c = contexts_[ctx];
       const auto& ports = ports_of(c.graph);
-      const auto  decl  = ports.inputs.find(std::string(gu::pin_name_of(pin)));
-      out               = {Terminal::Kind::undriven, no_index, false};
+      const auto decl = ports.inputs.find(std::string(gu::pin_name_of(pin)));
+      out = {Terminal::Kind::undriven, no_index, false};
       if (decl != ports.inputs.end()) {
         const auto sink = c.inst.get_sink_pin(decl->second.port_id);
         if (!sink.is_invalid()) {
@@ -490,9 +481,9 @@ private:
         }
       }
     } else if (node.is_input_node()) {
-      const auto name  = std::string(pin.get_pin_name());
+      const auto name = std::string(pin.get_pin_name());
       const auto width = std::max<int>(1, static_cast<int>(top_.get_io()->get_bits(name)));
-      const auto at    = input_bit_.find(bit_name(name, width, std::min(b, width - 1)));
+      const auto at = input_bit_.find(bit_name(name, width, std::min(b, width - 1)));
       if (b >= width && gu::is_unsign(pin)) {
         out = {Terminal::Kind::constant, no_index, false};
       } else if (at != input_bit_.end()) {
@@ -500,25 +491,23 @@ private:
       }
     } else if (const auto child = contexts_[ctx].children.find(node.get_debug_nid()); child != contexts_[ctx].children.end()) {
       // Down: the child's driver of this output of the instance.
-      const auto& c     = contexts_[child->second];
+      const auto& c = contexts_[child->second];
       const auto& ports = ports_of(c.graph);
-      const auto  decl  = ports.outputs.find(pin.get_port_id());
-      out               = {Terminal::Kind::undriven, no_index, false};
+      const auto decl = ports.outputs.find(pin.get_port_id());
+      out = {Terminal::Kind::undriven, no_index, false};
       if (decl != ports.outputs.end()) {
         const auto sink = c.graph->get_output_pin(decl->second.name);
         if (!sink.is_invalid()) {
           const auto drivers = sink.get_driver_pins();
           if (!drivers.empty()) {
             const auto bit = port_bit(decl->second, b);
-            out = bit ? resolve(child->second, drivers.front(), *bit, depth + 1)
-                      : Terminal{Terminal::Kind::constant, no_index, false};
+            out = bit ? resolve(child->second, drivers.front(), *bit, depth + 1) : Terminal{Terminal::Kind::constant, no_index, false};
           }
         }
       }
-    } else if (const auto cell = cell_of_node_.find(Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0});
-               cell != cell_of_node_.end()) {
-      const auto type  = out_.netlist->type_of(cell->second);
-      const auto name  = declared_name(pin);
+    } else if (const auto cell = cell_of_node_.find(Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0}); cell != cell_of_node_.end()) {
+      const auto type = out_.netlist->type_of(cell->second);
+      const auto name = declared_name(pin);
       const auto local = types_.find_pin(type, name);
       if (local != no_index && b == 0) {
         out = {Terminal::Kind::driver, out_.netlist->pin(cell->second, local), false};
@@ -530,8 +519,8 @@ private:
         out = {Terminal::Kind::driver, out_.netlist->pin(cell->second, member), false};  // a macro bus output bit
       }
     } else {
-      const auto op    = gu::type_op_of(node);
-      const int  width = std::max(1, gu::bits_of(pin));
+      const auto op = gu::type_op_of(node);
+      const int width = std::max(1, gu::bits_of(pin));
       if (b >= width) {
         // Past the declared width the value extends; a signed pin repeats its top bit.
         out = gu::is_unsign(pin) ? Terminal{Terminal::Kind::constant, no_index, false} : resolve(ctx, pin, width - 1, depth + 1);
@@ -549,8 +538,8 @@ private:
         }
       } else if (op == Ntype_op::Concat) {
         // The lanes of a concat are the same for every bit asked of it: build them, and the lane of each bit, once.
-        const auto nkey   = Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0};
-        auto       cached = lanes_.find(nkey);
+        const auto nkey = Handle_key{ctx, static_cast<uint64_t>(node.get_debug_nid()), 0};
+        auto cached = lanes_.find(nkey);
         if (cached == lanes_.end()) {
           Concat_cache entry;
           entry.lanes = gu::concat_lanes(node);
@@ -572,26 +561,26 @@ private:
         out = {Terminal::Kind::constant, no_index, false};
         if (b >= 0 && static_cast<size_t>(b) < cached->second.lane_of_bit.size() && cached->second.lane_of_bit[b] >= 0) {
           const auto lane = cached->second.lanes[cached->second.lane_of_bit[b]];
-          out             = resolve(ctx, lane.value, b - lane.offset, depth + 1);
+          out = resolve(ctx, lane.value, b - lane.offset, depth + 1);
         }
       } else if (op == Ntype_op::Or || op == Ntype_op::And) {
         // A constant that decides the gate, or the single remaining operand.
         const bool dominant = op == Ntype_op::Or;
-        out                 = {Terminal::Kind::constant, no_index, !dominant};
-        bool seen           = false;
+        out = {Terminal::Kind::constant, no_index, !dominant};
+        bool seen = false;
         for (const auto sink : node.inp_sorted_pins()) {
           for (const auto& driver : sink.get_driver_pins()) {
             const auto operand = resolve(ctx, driver, b, depth + 1);
             if (operand.kind == Terminal::Kind::constant) {
               if (operand.value == dominant) {
-                out  = operand;
+                out = operand;
                 seen = true;
                 break;
               }
               continue;
             }
             if (!seen) {
-              out  = operand;
+              out = operand;
               seen = true;
             } else if (out.kind != operand.kind || out.pin != operand.pin) {
               throw std::runtime_error("unmapped Boolean operation");
@@ -602,7 +591,7 @@ private:
           }
         }
       } else if (op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::Sext) {
-        const auto value  = gu::get_driver_of_sink_name(node, "a");
+        const auto value = gu::get_driver_of_sink_name(node, "a");
         const auto amount = gu::get_driver_of_sink_name(node, "b");
         if (!amount.is_const() || !gu::const_of(amount).is_just_i64()) {
           throw std::runtime_error("shift by a non-constant amount");
@@ -612,8 +601,7 @@ private:
           throw std::runtime_error("invalid shift");
         }
         if (op == Ntype_op::SHL) {
-          out = b < shift ? Terminal{Terminal::Kind::constant, no_index, false}
-                          : resolve(ctx, value, b - static_cast<int>(shift), depth + 1);
+          out = b < shift ? Terminal{Terminal::Kind::constant, no_index, false} : resolve(ctx, value, b - static_cast<int>(shift), depth + 1);
         } else if (op == Ntype_op::SRA) {
           out = resolve(ctx, value, b + static_cast<int>(shift), depth + 1);
         } else {
@@ -639,24 +627,24 @@ private:
     return start;
   }
 
-  hhds::Graph&                                                  top_;
-  const Cell_types&                                             types_;
-  Bound_graph&                                                  out_;
-  const bool                                                    hier_;
-  absl::flat_hash_map<uint32_t, bool>*                          constants_;
-  std::vector<Context>                                          contexts_;
-  std::vector<std::pair<uint32_t, hhds::Node_class>>            cells_, memories_;
-  absl::flat_hash_map<hhds::Graph*, Ports>                      ports_;
-  absl::flat_hash_map<std::string, uint32_t>                    prefix_index_;
-  absl::flat_hash_map<Handle_key, uint32_t>                     cell_of_node_;
-  absl::flat_hash_map<std::string, uint32_t>                    input_bit_;
-  absl::flat_hash_map<Handle_key, Terminal>                     memo_;
+  hhds::Graph& top_;
+  const Cell_types& types_;
+  Bound_graph& out_;
+  const bool hier_;
+  absl::flat_hash_map<uint32_t, bool>* constants_;
+  std::vector<Context> contexts_;
+  std::vector<std::pair<uint32_t, hhds::Node_class>> cells_, memories_;
+  absl::flat_hash_map<hhds::Graph*, Ports> ports_;
+  absl::flat_hash_map<std::string, uint32_t> prefix_index_;
+  absl::flat_hash_map<Handle_key, uint32_t> cell_of_node_;
+  absl::flat_hash_map<std::string, uint32_t> input_bit_;
+  absl::flat_hash_map<Handle_key, Terminal> memo_;
   struct Concat_cache {
     std::vector<gu::Concat_lane> lanes;
-    std::vector<int32_t>         lane_of_bit;
+    std::vector<int32_t> lane_of_bit;
   };
   absl::flat_hash_map<Handle_key, Concat_cache> lanes_;
-  absl::flat_hash_set<Handle_key>               busy_;
+  absl::flat_hash_set<Handle_key> busy_;
 };
 }  // namespace
 
@@ -731,16 +719,16 @@ void Bound_names::gather_nets() const {
   if (nets_ready_) {
     return;
   }
-  nets_ready_         = true;
+  nets_ready_ = true;
   const auto& netlist = *bound_.netlist;
-  const auto& types   = netlist.types();
+  const auto& types = netlist.types();
   for (uint32_t cell = 0; cell < bound_.cell_node.size(); ++cell) {
     const auto& node = bound_.cell_node[cell];
     if (!node.is_valid()) {
       continue;
     }
     for (const auto& pin : node.out_pins()) {
-      const auto type  = netlist.type_of(cell);
+      const auto type = netlist.type_of(cell);
       const auto pname = declared_name(pin);
       // A flattened copy prefixes the wire names it copies with the instance path (pass/partition/flatten).
       auto name = gu::wire_name(pin);
@@ -767,8 +755,8 @@ uint32_t Bound_names::net_driver(std::string_view net) const {
   // instance, and its net is the one its output drives.
   if (const auto it = cells_.find(net); it != cells_.end()) {
     const auto& netlist = *bound_.netlist;
-    const auto  type    = netlist.type_of(it->second);
-    uint32_t    first   = no_index;
+    const auto type = netlist.type_of(it->second);
+    uint32_t first = no_index;
     for (uint32_t local = 0; local < netlist.types().type(type).pin_count; ++local) {
       const auto pin = netlist.pin(it->second, local);
       if (netlist.pin_type(pin).direction != Direction::output) {

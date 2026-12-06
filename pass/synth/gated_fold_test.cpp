@@ -15,13 +15,13 @@ namespace gu = livehd::graph_util;
 
 // clk, en, rst, a, b: 1-bit inputs; sa, sb: 4-bit signed; outputs q0..q2.
 struct Fixture {
-  hhds::GraphLibrary             library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::GraphIO> io;
-  std::shared_ptr<hhds::Graph>   graph;
-  int                            regs = 0;
+  std::shared_ptr<hhds::Graph> graph;
+  int regs = 0;
 
   explicit Fixture(const std::string& name = "top") {
-    io                = library.create_io(name);
+    io = library.create_io(name);
     hhds::Port_id pid = 1;
     for (const char* in : {"clk", "en", "rst", "a", "b", "sa", "sb"}) {
       const bool wide = in[0] == 's';
@@ -44,8 +44,7 @@ struct Fixture {
 
   hhds::Pin_class in(const char* name) const { return graph->get_input_pin(name); }
 
-  static hhds::Pin_class op(hhds::Graph& g, Ntype_op type, const std::vector<hhds::Pin_class>& operands, int bits = 1,
-                            bool sign = false) {
+  static hhds::Pin_class op(hhds::Graph& g, Ntype_op type, const std::vector<hhds::Pin_class>& operands, int bits = 1, bool sign = false) {
     auto n = gu::create_typed_node(g, type);
     for (const auto& o : operands) {
       gu::setup_sink_pid(n, 0).connect_driver(o);
@@ -71,14 +70,11 @@ struct Fixture {
     return q;
   }
   hhds::Pin_class and_gate(const hhds::Pin_class& en) { return op(Ntype_op::And, {in("clk"), latch(en, true)}); }
-  hhds::Pin_class or_gate(const hhds::Pin_class& en) {
-    return op(Ntype_op::Or, {in("clk"), op(Ntype_op::Not, {latch(en, false)})});
-  }
+  hhds::Pin_class or_gate(const hhds::Pin_class& en) { return op(Ntype_op::Or, {in("clk"), op(Ntype_op::Not, {latch(en, false)})}); }
 
   // A named register (the LEC pairs the two sides by name) on `clk`, with an
   // optional enable and synchronous reset to 0, driving output `port`.
-  hhds::Node_class reg(const char* port, const hhds::Pin_class& clk, const hhds::Pin_class& din, const hhds::Pin_class& enable = {},
-                       bool sync_reset = false) {
+  hhds::Node_class reg(const char* port, const hhds::Pin_class& clk, const hhds::Pin_class& din, const hhds::Pin_class& enable = {}, bool sync_reset = false) {
     auto flop = gu::create_typed_node(*graph, Ntype_op::Flop, 1);
     flop.set_name("r" + std::to_string(regs++));
     din.connect_sink(gu::setup_sink_by_name(flop, "din"));
@@ -104,9 +100,7 @@ struct Fixture {
     return n;
   }
 
-  Gated_fold_result fold(bool fall_sample = false) {
-    return fold_gated_clocks(graph.get(), {.domain_clock = "clk", .fall_sample = fall_sample});
-  }
+  Gated_fold_result fold(bool fall_sample = false) { return fold_gated_clocks(graph.get(), {.domain_clock = "clk", .fall_sample = fall_sample}); }
 };
 
 // A definition `name` holding a latch-and gate: Q = CK & L, L transparent
@@ -148,9 +142,9 @@ hhds::Pin_class gate_in_definition(Fixture& f, const char* name, Cone cone) {
 }
 
 TEST(GatedFold, LatchAndFolds) {
-  Fixture    f;
-  const auto gclk   = f.and_gate(f.in("en"));
-  const auto flop   = f.reg("q0", gclk, f.op(Ntype_op::Xor, {f.in("a"), f.in("b")}));
+  Fixture f;
+  const auto gclk = f.and_gate(f.in("en"));
+  const auto flop = f.reg("q0", gclk, f.op(Ntype_op::Xor, {f.in("a"), f.in("b")}));
   const auto result = f.fold();
   ASSERT_EQ(result.registers.at(flop).code, "fold");
   EXPECT_EQ(result.gates.at("latch-and"), 1U);
@@ -166,11 +160,11 @@ TEST(GatedFold, LatchAndFolds) {
 // the register keeps its gate untouched. lhd/tests/lhd_domplace_gates_smoke.py
 // proves the result and refutes the root-clock reading against the RTL.
 TEST(GatedFold, SyncResetKeepsTheGate) {
-  Fixture    f;
-  const auto gclk    = f.and_gate(f.in("en"));
-  const auto with    = f.reg("q0", gclk, f.in("a"), {}, true);
+  Fixture f;
+  const auto gclk = f.and_gate(f.in("en"));
+  const auto with = f.reg("q0", gclk, f.in("a"), {}, true);
   const auto without = f.reg("q1", gclk, f.in("b"));
-  const auto result  = f.fold();
+  const auto result = f.fold();
   EXPECT_EQ(result.registers.at(with).code, "gated-sync-reset");
   EXPECT_EQ(result.refused.at("gated-sync-reset"), 1U);
   EXPECT_TRUE(gu::get_driver_of_sink_name(with, "clock_pin") == gclk);
@@ -182,7 +176,7 @@ TEST(GatedFold, SyncResetKeepsTheGate) {
 // register that stays CMOS (its redundant enable dropped) would load on
 // every edge. The fold ORs instead: root | gclk == gclk.
 TEST(GatedFold, LatchOrKeepsItsGatedClock) {
-  Fixture    f;
+  Fixture f;
   const auto gclk = f.or_gate(f.in("en"));
   const auto flop = f.reg("q0", gclk, f.in("a"));
   EXPECT_EQ(f.fold().registers.at(flop).code, "gated-fall-sample");
@@ -205,8 +199,8 @@ TEST(GatedFold, LatchOrKeepsItsGatedClock) {
 // attributes: (x ^ y) < 0 holds only while the xor is signed. The copies do
 // not take the definition's names.
 TEST(GatedFold, ClonedEnableKeepsSignedness) {
-  Fixture    f;
-  const auto gclk   = gate_in_definition(f, "lcg_signed", [](hhds::Graph& def) {
+  Fixture f;
+  const auto gclk = gate_in_definition(f, "lcg_signed", [](hhds::Graph& def) {
     auto xr = Fixture::op(def, Ntype_op::Xor, {def.get_input_pin("x"), def.get_input_pin("y")}, 4, true);
     xr.get_master_node().attr(hhds::attrs::name).set("xr");
     auto lt = gu::create_typed_node(def, Ntype_op::LT);
@@ -216,7 +210,7 @@ TEST(GatedFold, ClonedEnableKeepsSignedness) {
     gu::set_ubits(o, 1);
     return o;
   });
-  const auto flop   = f.reg("q0", gclk, f.in("a"));
+  const auto flop = f.reg("q0", gclk, f.in("a"));
   const auto result = f.fold();
   ASSERT_EQ(result.registers.at(flop).code, "fold");
   int xors = 0;
@@ -235,18 +229,17 @@ TEST(GatedFold, ClonedEnableKeepsSignedness) {
 // created (the Not in front of the flop is not cloned either), and once for
 // every register it clocks.
 TEST(GatedFold, RefusedEnableLeavesNoNodes) {
-  Fixture    f;
-  const auto gclk   = gate_in_definition(f, "lcg_state", [](hhds::Graph& def) {
+  Fixture f;
+  const auto gclk = gate_in_definition(f, "lcg_state", [](hhds::Graph& def) {
     auto held = gu::create_typed_node(def, Ntype_op::Flop, 1);
-    Fixture::op(def, Ntype_op::Xor, {def.get_input_pin("x"), def.get_input_pin("y")}, 4, true)
-        .connect_sink(gu::setup_sink_by_name(held, "din"));
+    Fixture::op(def, Ntype_op::Xor, {def.get_input_pin("x"), def.get_input_pin("y")}, 4, true).connect_sink(gu::setup_sink_by_name(held, "din"));
     def.get_input_pin("CK").connect_sink(gu::setup_sink_by_name(held, "clock_pin"));
     auto hq = held.create_driver_pin(0);
     gu::set_ubits(hq, 1);
     return Fixture::op(def, Ntype_op::Not, {hq});
   });
-  const auto r0     = f.reg("q0", gclk, f.in("a"));
-  const auto r1     = f.reg("q1", gclk, f.in("b"));
+  const auto r0 = f.reg("q0", gclk, f.in("a"));
+  const auto r1 = f.reg("q1", gclk, f.in("b"));
   const auto before = f.nodes();
   const auto result = f.fold();
   EXPECT_EQ(f.nodes(), before);

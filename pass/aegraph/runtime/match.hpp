@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // pass/aegraph/runtime: the rule runtime (milestone D).
@@ -63,10 +63,10 @@ enum class Tag : uint8_t { simplify, alt, choice };
 // The e-node a rule rewrites (already normalized: operands sorted by bank, then
 // class). `cls` is its class.
 struct Root {
-  Ntype_op                 op;
-  const Enode_attrs&       attrs;
+  Ntype_op op;
+  const Enode_attrs& attrs;
   std::span<const Operand> ops;
-  Class_id                 cls;
+  Class_id cls;
 };
 
 // What Ctx needs from the engine. Implemented by the Engine in aegraph.cpp so a
@@ -99,9 +99,7 @@ public:
 
   // ---- building ----
   Class_id make(Ntype_op op, std::span<const Operand> ops) { return builder_.make(op, ops); }
-  Class_id make(Ntype_op op, std::initializer_list<Operand> ops) {
-    return builder_.make(op, std::span<const Operand>(ops.begin(), ops.size()));
-  }
+  Class_id make(Ntype_op op, std::initializer_list<Operand> ops) { return builder_.make(op, std::span<const Operand>(ops.begin(), ops.size())); }
   Class_id konst(int64_t v) { return builder_.konst(*Dlop::create_integer(v)); }
   Class_id konst(const Dlop& v) { return builder_.konst(v); }
   // An n-ary commutative op over `ops`, with the degenerate cases folded: no
@@ -119,7 +117,7 @@ public:
   // true. The walk shares one fuel budget per rule run.
   template <typename Fn>
   bool each_member(Class_id cls, Fn&& fn) {
-    size_t     visited = 0;
+    size_t visited = 0;
     const bool stopped = eg_.for_each_member(cls, std::min<size_t>(fuel_, 64), [&](Class_id m) {
       ++visited;
       return fn(m);
@@ -161,8 +159,8 @@ public:
 
 private:
   const Egraph& eg_;
-  Builder&      builder_;
-  size_t        fuel_;
+  Builder& builder_;
+  size_t fuel_;
 };
 
 // How many operands sit in operand bank `bank` (generated pattern code).
@@ -177,18 +175,18 @@ private:
 class Results {
 public:
   struct Item {
-    Tag      tag;
+    Tag tag;
     Class_id cls;
     Class_id literal = kNoClass;  // choice: the `?` literal class the member assumes
-    int64_t  value   = 0;         // choice: the value it assumes
+    int64_t value = 0;            // choice: the value it assumes
   };
 
   void subsume(Class_id c) { items_.push_back({Tag::simplify, c}); }
   void add(Class_id c) { items_.push_back({Tag::alt, c}); }
   void choice(Class_id c, Class_id literal, int64_t value) { items_.push_back({Tag::choice, c, literal, value}); }
 
-  [[nodiscard]] bool                      empty() const { return items_.empty(); }
-  [[nodiscard]] const std::vector<Item>&  items() const { return items_; }
+  [[nodiscard]] bool empty() const { return items_.empty(); }
+  [[nodiscard]] const std::vector<Item>& items() const { return items_; }
 
 private:
   std::vector<Item> items_;
@@ -207,7 +205,7 @@ struct m_any {
 // Binds the class (any kind).
 struct m_bind {
   Class_id* out;
-  bool      match(Ctx&, Class_id c, Cont k) const {
+  bool match(Ctx&, Class_id c, Cont k) const {
     *out = c;
     return k();
   }
@@ -216,20 +214,20 @@ struct m_bind {
 // The class must equal an earlier binding.
 struct m_same {
   const Class_id* ref;
-  bool            match(Ctx&, Class_id c, Cont k) const { return c == *ref ? k() : false; }
+  bool match(Ctx&, Class_id c, Cont k) const { return c == *ref ? k() : false; }
 };
 
 // A fully known constant equal to `v`.
 struct m_int {
   int64_t v;
-  bool    match(Ctx& ctx, Class_id c, Cont k) const { return ctx.is_int(c, v) ? k() : false; }
+  bool match(Ctx& ctx, Class_id c, Cont k) const { return ctx.is_int(c, v) ? k() : false; }
 };
 
 // A fully known integer constant; binds its value and class.
 struct m_k {
-  int64_t*  value;
+  int64_t* value;
   Class_id* cls = nullptr;
-  bool      match(Ctx& ctx, Class_id c, Cont k) const {
+  bool match(Ctx& ctx, Class_id c, Cont k) const {
     const auto v = ctx.small_int(c);
     if (!v) {
       return false;
@@ -271,7 +269,7 @@ bool positional(std::span<const Operand> ops, const Tuple&) {
 // positional pattern (bank i = pattern i).
 template <typename... P>
 struct m_op_t {
-  Ntype_op        op;
+  Ntype_op op;
   std::tuple<P...> subs;
 
   bool match(Ctx& ctx, Class_id c, Cont k) const {
@@ -320,19 +318,19 @@ bool match_root(Ctx& ctx, const Root& root, Ntype_op op, const P&... p) {
 using Rule_fn = void (*)(Ctx&, const Root&, Results&);
 
 struct Rule_info {
-  const char*           name  = "";
-  const char*           group = "";
-  Tag                   tag   = Tag::simplify;
-  int                   prio  = 0;      // higher is tried first
-  bool                  native = false; // AEG_NATIVE_RULE: no pattern, no proof obligation
+  const char* name = "";
+  const char* group = "";
+  Tag tag = Tag::simplify;
+  int prio = 0;         // higher is tried first
+  bool native = false;  // AEG_NATIVE_RULE: no pattern, no proof obligation
   // AEG_BIT_RULE / AEG_NATIVE_BIT_RULE: the guard reads width facts (range, known bits, bool01, the lane layout),
   // which come from declared leaf widths and grow once pass.bitwidth has stamped the state pins: the reason the
   // compile slot after bitwidth runs the rules again (documentation: RULES.md `width` column).
-  bool                  bits   = false;
+  bool bits = false;
   std::vector<Ntype_op> roots;
-  Rule_fn               fn    = nullptr;
-  const char*           file  = "";
-  int                   line  = 0;
+  Rule_fn fn = nullptr;
+  const char* file = "";
+  int line = 0;
 };
 
 // All rules, sorted by (priority descending, group, name): the order is a pure
@@ -340,40 +338,40 @@ struct Rule_info {
 // table()[i - 1]. Frozen on first use; a rule registered afterwards is a bug.
 class Registry {
 public:
-  static Registry&       instance();
-  void                   add(Rule_info info);
-  [[nodiscard]] size_t   size();
+  static Registry& instance();
+  void add(Rule_info info);
+  [[nodiscard]] size_t size();
   [[nodiscard]] const Rule_info& rule(Rule_id id);
   // Rule ids rooted at `op`, in the order they are tried.
   [[nodiscard]] std::span<const Rule_id> for_op(Ntype_op op);
-  [[nodiscard]] std::optional<Rule_id>   find(std::string_view name);
-  [[nodiscard]] bool                     has_group(std::string_view group);
+  [[nodiscard]] std::optional<Rule_id> find(std::string_view name);
+  [[nodiscard]] bool has_group(std::string_view group);
 
 private:
   void freeze();
   void freeze_once();
 
-  std::once_flag                               once_;
-  std::vector<Rule_info>                       pending_;
-  std::vector<Rule_info>                       table_;
-  std::vector<std::vector<Rule_id>>            by_op_;  // indexed by Ntype_op
-  bool                                         frozen_ = false;
+  std::once_flag once_;
+  std::vector<Rule_info> pending_;
+  std::vector<Rule_info> table_;
+  std::vector<std::vector<Rule_id>> by_op_;  // indexed by Ntype_op
+  bool frozen_ = false;
 };
 
 struct Registrar {
-  Registrar(const char* name, const char* group, Tag tag, int prio, bool native, bool bits, std::initializer_list<Ntype_op> roots,
-            Rule_fn fn, const char* file, int line) {
+  Registrar(const char* name, const char* group, Tag tag, int prio, bool native, bool bits, std::initializer_list<Ntype_op> roots, Rule_fn fn, const char* file,
+            int line) {
     Rule_info info;
-    info.name   = name;
-    info.group  = group;
-    info.tag    = tag;
-    info.prio   = prio;
+    info.name = name;
+    info.group = group;
+    info.tag = tag;
+    info.prio = prio;
     info.native = native;
-    info.bits   = bits;
-    info.roots  = roots;
-    info.fn     = fn;
-    info.file   = file;
-    info.line   = line;
+    info.bits = bits;
+    info.roots = roots;
+    info.fn = fn;
+    info.file = file;
+    info.line = line;
     Registry::instance().add(std::move(info));
   }
 };
@@ -386,21 +384,18 @@ struct Registrar {
 // AEG_RULE(name, priority, root ops...) with the tag first:
 //   AEG_RULE(name, simplify|alt|choice, priority, root ops...) { body }
 // In the body: `ctx` (Ctx&), `root` (const Root&), `out` (Results&).
-#define AEG_RULE_IMPL(NAME, TAG, PRIO, NATIVE, BITS, ...)                                                      \
-  static void aeg_rule_fn_##NAME(::livehd::aegraph::rt::Ctx&, const ::livehd::aegraph::rt::Root&,              \
-                                 ::livehd::aegraph::rt::Results&);                                              \
-  static const ::livehd::aegraph::rt::Registrar aeg_rule_reg_##NAME{                                           \
-      #NAME, aeg_rule_group, ::livehd::aegraph::rt::Tag::TAG, PRIO, NATIVE, BITS, {__VA_ARGS__},               \
-      &aeg_rule_fn_##NAME, __FILE__, __LINE__};                                                                 \
-  static void aeg_rule_fn_##NAME([[maybe_unused]] ::livehd::aegraph::rt::Ctx&           ctx,                    \
-                                 [[maybe_unused]] const ::livehd::aegraph::rt::Root&    root,                   \
-                                 [[maybe_unused]] ::livehd::aegraph::rt::Results&       out)
+#define AEG_RULE_IMPL(NAME, TAG, PRIO, NATIVE, BITS, ...)                                                                                    \
+  static void aeg_rule_fn_##NAME(::livehd::aegraph::rt::Ctx&, const ::livehd::aegraph::rt::Root&, ::livehd::aegraph::rt::Results&);          \
+  static const ::livehd::aegraph::rt::Registrar aeg_rule_reg_##NAME{                                                                         \
+      #NAME, aeg_rule_group, ::livehd::aegraph::rt::Tag::TAG, PRIO, NATIVE, BITS, {__VA_ARGS__}, &aeg_rule_fn_##NAME, __FILE__, __LINE__};   \
+  static void aeg_rule_fn_##NAME([[maybe_unused]] ::livehd::aegraph::rt::Ctx& ctx, [[maybe_unused]] const ::livehd::aegraph::rt::Root& root, \
+                                 [[maybe_unused]] ::livehd::aegraph::rt::Results& out)
 
-#define AEG_RULE(NAME, TAG, PRIO, ...) AEG_RULE_IMPL(NAME, TAG, PRIO, false, false, __VA_ARGS__)
+#define AEG_RULE(NAME, TAG, PRIO, ...)            AEG_RULE_IMPL(NAME, TAG, PRIO, false, false, __VA_ARGS__)
 // A pattern rule whose guard reads width facts (rulegen emits it for a guard naming an analysis).
-#define AEG_BIT_RULE(NAME, TAG, PRIO, ...) AEG_RULE_IMPL(NAME, TAG, PRIO, false, true, __VA_ARGS__)
+#define AEG_BIT_RULE(NAME, TAG, PRIO, ...)        AEG_RULE_IMPL(NAME, TAG, PRIO, false, true, __VA_ARGS__)
 // A rule no pattern can express (region producers, bank algebra): the same
 // runtime, counters and knobs, but no generated proof obligation.
-#define AEG_NATIVE_RULE(NAME, TAG, PRIO, ...) AEG_RULE_IMPL(NAME, TAG, PRIO, true, false, __VA_ARGS__)
+#define AEG_NATIVE_RULE(NAME, TAG, PRIO, ...)     AEG_RULE_IMPL(NAME, TAG, PRIO, true, false, __VA_ARGS__)
 // A native rule that reads width facts (Ctx::bool01, facts_of, unsigned_bits, layout_of, polarity_of, an::*).
 #define AEG_NATIVE_BIT_RULE(NAME, TAG, PRIO, ...) AEG_RULE_IMPL(NAME, TAG, PRIO, true, true, __VA_ARGS__)

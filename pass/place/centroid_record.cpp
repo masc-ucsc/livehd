@@ -50,7 +50,7 @@ std::vector<std::string> split_path(const J& v) {
   std::vector<std::string> out;
   if (v.IsString()) {
     const std::string s(v.GetString(), v.GetStringLength());
-    size_t            start = 0;
+    size_t start = 0;
     do {
       const auto end = s.find('/', start);
       out.push_back(s.substr(start, end - start));
@@ -90,7 +90,7 @@ Centroid parse_centroid(const J& v, const Centroid_names& names) {
   if (!v.IsObject()) {
     throw std::invalid_argument("centroid must be an object");
   }
-  Centroid   c;
+  Centroid c;
   const auto id = str(v, "id");
   if (id.empty()) {
     throw std::invalid_argument("centroid needs a nonempty id");
@@ -118,7 +118,7 @@ Centroid parse_centroid(const J& v, const Centroid_names& names) {
           throw std::invalid_argument("share must be in (0,1]");
         }
       }
-      const auto      p = split_path(m.IsObject() ? m["instance"] : m);
+      const auto p = split_path(m.IsObject() ? m["instance"] : m);
       Centroid_member member{names.member ? names.member(p) : join_slash(p), false};
       member.share = share;
       c.members.push_back(std::move(member));
@@ -140,12 +140,12 @@ Centroid parse_centroid(const J& v, const Centroid_names& names) {
       c.x_um = number(p, "x_um", 0);
       c.y_um = number(p, "y_um", 0);
     } else if (mode == "relative") {
-      c.position    = Centroid_position_mode::relative;
+      c.position = Centroid_position_mode::relative;
       const auto to = str(p, "to");
       if (to.empty()) {
         throw std::invalid_argument("position relative needs to");
       }
-      c.to    = names.centroid ? names.centroid(to) : to;
+      c.to = names.centroid ? names.centroid(to) : to;
       c.dx_um = number(p, "dx_um", 0);
       c.dy_um = number(p, "dy_um", 0);
     } else {
@@ -210,8 +210,7 @@ Centroid parse_centroid(const J& v, const Centroid_names& names) {
   return c;
 }
 
-void write_centroid(const Centroid& c, J& out, rapidjson::Document::AllocatorType& a,
-                    const std::function<std::string(int)>& name_of) {
+void write_centroid(const Centroid& c, J& out, rapidjson::Document::AllocatorType& a, const std::function<std::string(int)>& name_of) {
   auto text = [&](const std::string& s) { return J(s.c_str(), static_cast<rapidjson::SizeType>(s.size()), a); };
   out.SetObject();
   out.AddMember("id", text(c.id), a);
@@ -315,8 +314,7 @@ std::string malformed(const Centroid& c) {
     return "clock arrival must be finite";
   }
   for (const auto& m : c.members) {
-    if ((m.name.empty() && (m.centroid || m.node < 0)) || (m.centroid && m.name == c.id) || !std::isfinite(m.share) || m.share <= 0
-        || m.share > 1) {
+    if ((m.name.empty() && (m.centroid || m.node < 0)) || (m.centroid && m.name == c.id) || !std::isfinite(m.share) || m.share <= 0 || m.share > 1) {
       return "invalid member";
     }
   }
@@ -425,7 +423,7 @@ bool Centroid_set::add_member(const std::string& id, Centroid_member m, std::str
   return true;
 }
 bool Centroid_set::remove_member(const std::string& id, const Centroid_member& m, std::string* reason) {
-  const auto it  = index_.find(id);
+  const auto it = index_.find(id);
   const auto has = [&](const Centroid_member& other) { return same_member(other, m); };
   if (it == index_.end() || std::ranges::none_of(items_[it->second].members, has)) {
     if (reason) {
@@ -464,10 +462,9 @@ std::vector<std::string> Centroid_set::replace_generated(const std::string& orig
   std::vector<std::string> dropped;
   std::erase_if(items_, [&](const Centroid& c) { return c.generated && c.origin == origin; });
   reindex();
-  std::set<int>         owned_nodes;  // instances owned by an authored centroid, by node when it can be told
+  std::set<int> owned_nodes;  // instances owned by an authored centroid, by node when it can be told
   std::set<std::string> owned_names;
-  const auto            node_of
-      = [&](const Centroid_member& m) { return m.node >= 0 ? m.node : (resolve && !m.name.empty() ? resolve(m.name) : -1); };
+  const auto node_of = [&](const Centroid_member& m) { return m.node >= 0 ? m.node : (resolve && !m.name.empty() ? resolve(m.name) : -1); };
   for (const auto& c : items_) {
     if (c.generated) {
       continue;
@@ -484,7 +481,7 @@ std::vector<std::string> Centroid_set::replace_generated(const std::string& orig
   }
   for (auto& c : fresh) {
     c.generated = true;
-    c.origin    = origin;
+    c.origin = origin;
     if (index_.contains(c.id)) {
       dropped.push_back(c.id);
       continue;
@@ -526,9 +523,9 @@ std::string Centroid_set::parent_of(const std::string& id) const {
   return {};
 }
 Centroid_clock Centroid_set::effective_clock(const std::string& id) const {
-  Centroid_clock        out;
+  Centroid_clock out;
   std::set<std::string> seen;
-  std::string           at = id;
+  std::string at = id;
   while (!at.empty() && seen.insert(at).second) {
     if (const auto* c = find(at)) {
       if (out.drive.empty()) {
@@ -594,8 +591,8 @@ std::vector<std::pair<Centroid_member, Centroid_clock>> Centroid_set::clock_leav
   return out;
 }
 std::vector<Centroid_member> Centroid_set::leaves(const std::string& id) const {
-  std::vector<Centroid_member>            out;
-  std::set<std::string>                   seen;
+  std::vector<Centroid_member> out;
+  std::set<std::string> seen;
   std::function<void(const std::string&)> walk = [&](const std::string& at) {
     const auto* c = find(at);
     if (!c || !seen.insert(at).second) {
@@ -614,8 +611,8 @@ std::vector<Centroid_member> Centroid_set::leaves(const std::string& id) const {
 }
 std::vector<Centroid_issue> Centroid_set::validate() const {
   std::vector<Centroid_issue> out;
-  std::set<std::string>       bad;
-  auto                        flag = [&](const std::string& id, std::string why) {
+  std::set<std::string> bad;
+  auto flag = [&](const std::string& id, std::string why) {
     if (bad.insert(id).second) {
       out.push_back({id, std::move(why)});
     }
@@ -623,11 +620,11 @@ std::vector<Centroid_issue> Centroid_set::validate() const {
   std::map<std::string, std::string> nested_parent;
   struct Owner {
     std::string id;
-    double      share     = 0;
-    bool        shareable = false;
+    double share = 0;
+    bool shareable = false;
   };
   std::map<std::string, Owner> owner;
-  std::map<int, Owner>         node_owner;
+  std::map<int, Owner> node_owner;
   for (const auto& c : items_) {
     if (auto why = malformed(c); !why.empty()) {
       flag(c.id, std::move(why));
@@ -643,15 +640,15 @@ std::vector<Centroid_issue> Centroid_set::validate() const {
       } else {
         // PCRS divides one physical gate's area across its leaf groups. All other membership is exclusive.
         const bool shareable = c.generated && c.origin == "pcrs" && m.share < 1.0;
-        const bool bound     = m.node >= 0 && m.name.empty();
-        auto&      entry     = bound ? node_owner[m.node] : owner[m.name];
+        const bool bound = m.node >= 0 && m.name.empty();
+        auto& entry = bound ? node_owner[m.node] : owner[m.name];
         if (entry.id == c.id || (!entry.id.empty() && (!entry.shareable || !shareable || entry.share + m.share > 1.0 + 1e-12))) {
           const auto name = bound ? "node " + std::to_string(m.node) : "'" + m.name + "'";
           flag(c.id, entry.id == c.id ? name + " is listed twice" : name + " is already a member of '" + entry.id + "'");
         } else {
-          entry.id         = c.id;
-          entry.share     += m.share;
-          entry.shareable  = shareable;
+          entry.id = c.id;
+          entry.share += m.share;
+          entry.shareable = shareable;
         }
       }
     }
@@ -665,7 +662,7 @@ std::vector<Centroid_issue> Centroid_set::validate() const {
       continue;
     }
     std::set<std::string> seen{c.id};
-    std::string           at = c.id;
+    std::string at = c.id;
     for (auto p = nested_parent.find(at); p != nested_parent.end(); p = nested_parent.find(at)) {
       at = p->second;
       if (!seen.insert(at).second) {
@@ -678,7 +675,7 @@ std::vector<Centroid_issue> Centroid_set::validate() const {
     }
     if (c.position == Centroid_position_mode::relative && !bad.contains(c.id)) {
       std::set<std::string> chain{c.id};
-      const Centroid*       t = find(c.to);
+      const Centroid* t = find(c.to);
       if (nested_parent.contains(c.to)) {
         flag(c.id, "a relative position needs a top-level centroid");
       }
@@ -696,7 +693,7 @@ std::vector<Centroid_issue> Centroid_set::validate() const {
 
 Centroid_clock_inputs centroid_clock_inputs(const Centroid_set& set, const std::function<std::string(const std::string&)>& label_of,
                                             const std::map<std::string, std::pair<std::optional<double>, double>>& explicit_arrival,
-                                            const std::map<std::string, unsigned>&                                 explicit_schedule) {
+                                            const std::map<std::string, unsigned>& explicit_schedule) {
   Centroid_clock_inputs out;
   for (const auto& [member, clock] : set.clock_leaves()) {
     if (member.name.empty() || (!clock.arrival_ps && !clock.drive_steps)) {
@@ -727,22 +724,22 @@ Centroid_clock_inputs centroid_clock_inputs(const Centroid_set& set, const std::
 
 namespace {
 struct Block {
-  std::vector<int>                       nodes;
-  std::vector<double>                    areas;
+  std::vector<int> nodes;
+  std::vector<double> areas;
   std::vector<std::pair<double, double>> own;    // leaf centers relative to this centroid, for its own group
   std::vector<std::pair<double, double>> shape;  // the same, as a parent sees them (a floating block keeps its present shape)
-  double                                 w = 0, h = 0;
-  std::pair<double, double>              center{0, 0};  // present area-weighted center
-  double                                 area = 0;
+  double w = 0, h = 0;
+  std::pair<double, double> center{0, 0};  // present area-weighted center
+  double area = 0;
 };
 struct Compiler {
-  const Centroid_set&             set;
-  const dp::Design&               d;
+  const Centroid_set& set;
+  const dp::Design& d;
   const Centroid_compile_options& options;
-  std::set<std::string>           bad;
-  Centroid_compiled               out;
-  std::map<std::string, Block>    blocks;
-  std::set<std::string>           active;
+  std::set<std::string> bad;
+  Centroid_compiled out;
+  std::map<std::string, Block> blocks;
+  std::set<std::string> active;
 
   std::map<std::string, size_t> result_index;
 
@@ -754,13 +751,13 @@ struct Compiler {
   static void snapshot(Block& b, const dp::Design& d) {
     double area = 0, x = 0, y = 0;
     for (size_t k = 0; k < b.nodes.size(); ++k) {
-      const int i  = b.nodes[k];
-      area        += b.areas[k];
-      x           += b.areas[k] * (d.node_x[i] + d.node_size_x[i] / 2);
-      y           += b.areas[k] * (d.node_y[i] + d.node_size_y[i] / 2);
+      const int i = b.nodes[k];
+      area += b.areas[k];
+      x += b.areas[k] * (d.node_x[i] + d.node_size_x[i] / 2);
+      y += b.areas[k] * (d.node_y[i] + d.node_size_y[i] / 2);
     }
-    b.area    = area;
-    b.center  = {x / area, y / area};
+    b.area = area;
+    b.center = {x / area, y / area};
     double xl = 1e300, yl = 1e300, xh = -1e300, yh = -1e300;
     b.shape.clear();
     for (const int i : b.nodes) {
@@ -784,48 +781,45 @@ struct Compiler {
     }
     auto& res = out.results[result_index.at(c.id)];
     struct Item {
-      Block                     block;
+      Block block;
       std::pair<double, double> pos{0, 0};
     };
     std::vector<Item> items;
-    std::set<int>     seen_nodes;
+    std::set<int> seen_nodes;
     for (const auto& m : c.members) {
       ++res.members;
       if (m.centroid) {
         const auto* child = set.find(m.name);
-        auto        block = child && !bad.contains(m.name) ? build(*child) : std::nullopt;
+        auto block = child && !bad.contains(m.name) ? build(*child) : std::nullopt;
         if (!block) {
           ++res.unresolved;
           continue;
         }
         items.push_back({
-            std::move(*block),
-            {0, 0}
+            std::move(*block), {0, 0}
         });
         continue;
       }
       const int i = m.node >= 0 ? m.node : (options.resolve && !m.name.empty() ? options.resolve(m.name) : -1);
-      if (i < 0 || i >= static_cast<int>(d.node_x.size()) || d.node_size_x[i] <= 0 || d.node_size_y[i] <= 0
-          || !seen_nodes.insert(i).second) {
+      if (i < 0 || i >= static_cast<int>(d.node_x.size()) || d.node_size_x[i] <= 0 || d.node_size_y[i] <= 0 || !seen_nodes.insert(i).second) {
         ++res.unresolved;
         continue;
       }
       Block leaf;
       leaf.nodes = {i};
       leaf.areas = {m.share * d.node_size_x[i] * d.node_size_y[i]};
-      leaf.own   = {
+      leaf.own = {
           {0, 0}
       };
       leaf.shape = {
           {0, 0}
       };
-      leaf.w      = d.node_size_x[i];
-      leaf.h      = d.node_size_y[i];
-      leaf.area   = leaf.areas[0];
+      leaf.w = d.node_size_x[i];
+      leaf.h = d.node_size_y[i];
+      leaf.area = leaf.areas[0];
       leaf.center = {cx(i), cy(i)};
       items.push_back({
-          std::move(leaf),
-          {0, 0}
+          std::move(leaf), {0, 0}
       });
     }
     active.erase(c.id);
@@ -840,25 +834,25 @@ struct Compiler {
       case Centroid_layout_kind::row     : {
         double x = 0;
         for (auto& it : items) {
-          it.pos  = {x + it.block.w / 2, 0};
-          x      += it.block.w + gx;
+          it.pos = {x + it.block.w / 2, 0};
+          x += it.block.w + gx;
         }
         break;
       }
       case Centroid_layout_kind::column: {
         double y = 0;
         for (auto& it : items) {
-          it.pos  = {0, y + it.block.h / 2};
-          y      += it.block.h + gy;
+          it.pos = {0, y + it.block.h / 2};
+          y += it.block.h + gy;
         }
         break;
       }
       case Centroid_layout_kind::array: {
-        const size_t        columns = std::min(items.size(), static_cast<size_t>(c.columns));
-        const size_t        rows    = (items.size() + columns - 1) / columns;
+        const size_t columns = std::min(items.size(), static_cast<size_t>(c.columns));
+        const size_t rows = (items.size() + columns - 1) / columns;
         std::vector<double> width(columns, 0), height(rows, 0);
         for (size_t k = 0; k < items.size(); ++k) {
-          width[k % columns]  = std::max(width[k % columns], items[k].block.w);
+          width[k % columns] = std::max(width[k % columns], items[k].block.w);
           height[k / columns] = std::max(height[k / columns], items[k].block.h);
         }
         std::vector<double> x0(columns, 0), y0(rows, 0);
@@ -886,7 +880,7 @@ struct Compiler {
     // Present area-weighted center and shape of everything below.
     Block present = b;
     snapshot(present, d);
-    b.area   = present.area;
+    b.area = present.area;
     b.center = present.center;
     if (c.layout == Centroid_layout_kind::floating) {
       // Leaves are pulled to the point itself; nested blocks keep their own shape around theirs.
@@ -898,8 +892,8 @@ struct Compiler {
         }
       }
       b.shape = present.shape;
-      b.w     = present.w;
-      b.h     = present.h;
+      b.w = present.w;
+      b.h = present.h;
     } else {
       // Center the layout so that the area-weighted mean of the slots is the point.
       double mx = 0, my = 0;
@@ -910,10 +904,10 @@ struct Compiler {
       mx /= b.area;
       my /= b.area;
       for (auto& p : b.own) {
-        p.first  -= mx;
+        p.first -= mx;
         p.second -= my;
       }
-      b.shape   = b.own;
+      b.shape = b.own;
       double xl = 1e300, yl = 1e300, xh = -1e300, yh = -1e300;
       for (const auto& it : items) {
         xl = std::min(xl, it.pos.first - it.block.w / 2);
@@ -921,31 +915,30 @@ struct Compiler {
         yl = std::min(yl, it.pos.second - it.block.h / 2);
         yh = std::max(yh, it.pos.second + it.block.h / 2);
       }
-      b.w             = xh - xl;
-      b.h             = yh - yl;
+      b.w = xh - xl;
+      b.h = yh - yl;
       double residual = 0;
       for (size_t k = 0; k < b.nodes.size(); ++k) {
         const int i = b.nodes[k];
-        residual    = std::max(residual,
-                            std::hypot(cx(i) - (b.center.first + b.own[k].first), cy(i) - (b.center.second + b.own[k].second)));
+        residual = std::max(residual, std::hypot(cx(i) - (b.center.first + b.own[k].first), cy(i) - (b.center.second + b.own[k].second)));
       }
       out.layout_residual[c.id] = residual;
     }
     blocks.emplace(c.id, b);
     const double s = strength_of(c);
-    res.strength   = s;
+    res.strength = s;
     if (s > 0) {
       dp::CohesionGroup g;
-      g.nodes  = b.nodes;
-      g.areas  = b.areas;
+      g.nodes = b.nodes;
+      g.areas = b.areas;
       g.weight = s;
       for (const auto& p : b.own) {
         g.offsets.push_back({-p.first, -p.second});
       }
       if (c.position == Centroid_position_mode::at) {
         g.has_target = true;
-        g.target_x   = c.x_um * options.dbu;
-        g.target_y   = c.y_um * options.dbu;
+        g.target_x = c.x_um * options.dbu;
+        g.target_y = c.y_um * options.dbu;
       }
       res.group = static_cast<int>(out.groups.size());
       out.groups.push_back(std::move(g));
@@ -978,13 +971,13 @@ Centroid_compiled compile_centroids(const Centroid_set& set, const dp::Design& d
     if (cc.bad.contains(c.id) || c.position != Centroid_position_mode::relative) {
       continue;
     }
-    const auto   a = cc.blocks.find(c.id), b = cc.blocks.find(c.to);
+    const auto a = cc.blocks.find(c.id), b = cc.blocks.find(c.to);
     const double s = cc.strength_of(c);
     if (a == cc.blocks.end() || b == cc.blocks.end() || s <= 0) {
       continue;
     }
-    const double      dx = c.dx_um * options.dbu, dy = c.dy_um * options.dbu;
-    const double      wa = a->second.area, wb = b->second.area;
+    const double dx = c.dx_um * options.dbu, dy = c.dy_um * options.dbu;
+    const double wa = a->second.area, wb = b->second.area;
     dp::CohesionGroup g;
     g.weight = s;
     // This block sits at V + D*wb/(wa+wb), the other at V - D*wa/(wa+wb); V is their area-weighted center.

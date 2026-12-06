@@ -7,8 +7,7 @@ namespace upass {
 // Exact registered bodies with IO include already-specialized calls. An empty-IO file
 // unit can share a name with a callable nested in the caller's lexical scope.
 template <class Find, class UniqueSuffix>
-std::shared_ptr<Lnast> resolve_lexical_callee(std::string_view name, std::string_view caller, Find find,
-                                              UniqueSuffix unique_suffix) {
+std::shared_ptr<Lnast> resolve_lexical_callee(std::string_view name, std::string_view caller, Find find, UniqueSuffix unique_suffix) {
   const auto resolve = [&](std::string_view spelling) {
     auto exact = find(spelling);
     if (exact && !exact->io_meta().empty()) {

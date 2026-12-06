@@ -14,10 +14,10 @@ namespace gu = graph_util;
 
 class FlattenAdmission : public ::testing::Test {
 protected:
-  hhds::GraphLibrary             source;
-  std::shared_ptr<hhds::Graph>   top, child;
+  hhds::GraphLibrary source;
+  std::shared_ptr<hhds::Graph> top, child;
   std::shared_ptr<hhds::GraphIO> opaque;
-  hhds::Node_class               invert;
+  hhds::Node_class invert;
 
   static std::shared_ptr<hhds::Graph> make_graph(hhds::GraphLibrary& lib, const std::string& name) {
     auto io = lib.create_io(name);
@@ -40,7 +40,7 @@ protected:
     return result;
   }
   void SetUp() override {
-    child  = make_graph(source, "child");
+    child = make_graph(source, "child");
     invert = gu::create_typed_node(*child, Ntype_op::Not, 1);
     child->get_input_pin("a").connect_sink(invert.create_sink_pin(0));
     auto result = invert.create_driver_pin(0);
@@ -92,13 +92,13 @@ TEST_F(FlattenAdmission, ConstantOnANarrowPortFoldsWithoutAnAdapter) {
   gu::set_ubits(result, 1);
   result.connect_sink(ctop->get_output_pin("y"));
   hhds::GraphLibrary destination;
-  auto               flat = flatten_hierarchy(ctop.get(), &destination, "constant_port");
+  auto flat = flatten_hierarchy(ctop.get(), &destination, "constant_port");
   ASSERT_TRUE(flat);
   bool saw_not = false;
   for (auto n : flat->body().nodes()) {
     EXPECT_NE(gu::type_op_of(n), Ntype_op::Get_mask);
     if (gu::type_op_of(n) == Ntype_op::Not) {
-      saw_not       = true;
+      saw_not = true;
       const auto in = n.inp_sorted_pins().front().get_driver_pin();
       ASSERT_TRUE(in.is_const());
       EXPECT_EQ(gu::const_of(in).to_just_i64(), 1);  // the port's low bit of 3
@@ -131,7 +131,7 @@ TEST_F(FlattenAdmission, SignalRolesSurviveInternalAndInputHierarchyAliases) {
   gu::add_signal_roles(invert.get_driver_pin(0), attrs::signal_reset);
   invert.get_driver_pin(0).attr(attrs::preroute_net_exclude).set();
   hhds::GraphLibrary destination;
-  auto               flat = flatten_hierarchy(top.get(), &destination, "roles");
+  auto flat = flatten_hierarchy(top.get(), &destination, "roles");
   ASSERT_TRUE(flat);
   EXPECT_EQ(gu::signal_roles_of(flat->get_input_pin("a")), attrs::signal_clock);
   auto output = flat->get_output_pin("y").get_driver_pin();
@@ -142,14 +142,14 @@ TEST_F(FlattenAdmission, SignalRolesSurviveInternalAndInputHierarchyAliases) {
 
 TEST_F(FlattenAdmission, PhysicalNamesRetainTransparentInstanceScopes) {
   invert.set_name("same_leaf");
-  auto root  = make_graph(source, "physical_root");
-  auto left  = instance(*root, child->get_io());
+  auto root = make_graph(source, "physical_root");
+  auto left = instance(*root, child->get_io());
   auto right = instance(*root, child->get_io());
   left.get_master_node().set_name("__flat___left");
   right.get_master_node().set_name("__flat___right");
   left.connect_sink(root->get_output_pin("y"));
   hhds::GraphLibrary destination;
-  const auto         flat = flatten_hierarchy(root.get(), &destination, "physical", nullptr, false, {}, {}, true);
+  const auto flat = flatten_hierarchy(root.get(), &destination, "physical", nullptr, false, {}, {}, true);
   ASSERT_TRUE(flat);
   std::vector<std::string> names;
   for (auto node : flat->body().nodes()) {
@@ -166,13 +166,13 @@ TEST_F(FlattenAdmission, AnonymousPhysicalScopesAreTransparent) {
   // physical scope, but spelled as a transparent component: the leaf keeps
   // its source name under logical_hier_name. A named one keeps its name.
   invert.set_name("same_leaf");
-  auto root  = make_graph(source, "anonymous_root");
-  auto left  = instance(*root, child->get_io());
+  auto root = make_graph(source, "anonymous_root");
+  auto left = instance(*root, child->get_io());
   auto right = instance(*root, child->get_io());
   right.get_master_node().set_name("named");
   left.connect_sink(root->get_output_pin("y"));
   hhds::GraphLibrary destination;
-  const auto         flat = flatten_hierarchy(root.get(), &destination, "anonymous", nullptr, false, {}, {}, true);
+  const auto flat = flatten_hierarchy(root.get(), &destination, "anonymous", nullptr, false, {}, {}, true);
   ASSERT_TRUE(flat);
   std::vector<std::string> names;
   for (auto node : flat->body().nodes()) {
@@ -192,13 +192,13 @@ TEST_F(FlattenAdmission, AnonymousPhysicalScopesAreTransparent) {
 TEST_F(FlattenAdmission, AnonymousScopeStaysWhenTheLogicalNameIsTaken) {
   // Two anonymous wrappers with the same leaf, and a leaf named like a port: each keeps its physical scope.
   invert.set_name("y");
-  auto root  = make_graph(source, "taken_root");
-  auto left  = instance(*root, child->get_io());
+  auto root = make_graph(source, "taken_root");
+  auto left = instance(*root, child->get_io());
   auto right = instance(*root, child->get_io());
   left.connect_sink(root->get_output_pin("y"));
   (void)right;
   hhds::GraphLibrary destination;
-  const auto         flat = flatten_hierarchy(root.get(), &destination, "taken", nullptr, false, {}, {}, true);
+  const auto flat = flatten_hierarchy(root.get(), &destination, "taken", nullptr, false, {}, {}, true);
   ASSERT_TRUE(flat);
   std::vector<std::string> names;
   for (auto node : flat->body().nodes()) {
@@ -226,7 +226,7 @@ TEST_F(FlattenAdmission, SynthesisColorGroupsAreScopedPerPhysicalInstance) {
     }
   }
   hhds::GraphLibrary destination;
-  const auto         flat = flatten_hierarchy(top.get(), &destination, "physical_colors", nullptr, false, {}, {}, true);
+  const auto flat = flatten_hierarchy(top.get(), &destination, "physical_colors", nullptr, false, {}, {}, true);
   ASSERT_TRUE(flat);
   std::map<std::string, unsigned> groups;
   for (auto node : flat->body().nodes()) {
@@ -253,7 +253,9 @@ TEST_F(FlattenAdmission, PrerouteExclusionIsScopedToProtectedOccurrences) {
   left.connect_sink(root->get_output_pin("y"));
   left.get_master_node().attr(attrs::preroute_exclude).set();
   for (const bool definition : {false, true}) {
-    if (definition) { child->get_input_node().attr(attrs::preroute_exclude).set(); }
+    if (definition) {
+      child->get_input_node().attr(attrs::preroute_exclude).set();
+    }
     hhds::GraphLibrary destination;
     const auto flat = flatten_hierarchy(root.get(), &destination, "protected_flat", nullptr, false, {}, {}, true);
     ASSERT_TRUE(flat);
@@ -263,17 +265,20 @@ TEST_F(FlattenAdmission, PrerouteExclusionIsScopedToProtectedOccurrences) {
         leaves.emplace(std::string(node.get_name()), node.attr(attrs::preroute_exclude).has());
       }
     }
-    EXPECT_EQ(leaves, (std::map<std::string, bool>{{"left.leaf", true}, {"right.leaf", definition}}));
+    EXPECT_EQ(leaves, (std::map<std::string, bool>{
+                          { "left.leaf",       true},
+                          {"right.leaf", definition}
+    }));
     EXPECT_FALSE(invert.attr(attrs::preroute_exclude).has());
     EXPECT_FALSE(right.get_master_node().attr(attrs::preroute_exclude).has());
   }
 }
 
 TEST_F(FlattenAdmission, WideInputsKeepTheirPortsAndInstanceIdentity) {
-  constexpr unsigned            count = 4096;
-  auto                          wide  = make_graph(source, "wide_top");
-  auto                          join  = gu::create_typed_node(*wide, Ntype_op::Or, 1);
-  std::vector<hhds::Pin_class>  inputs;
+  constexpr unsigned count = 4096;
+  auto wide = make_graph(source, "wide_top");
+  auto join = gu::create_typed_node(*wide, Ntype_op::Or, 1);
+  std::vector<hhds::Pin_class> inputs;
   std::vector<hhds::Node_class> producers;
   for (unsigned i = 0; i < count; ++i) {
     inputs.push_back(join.create_sink_pin(i + 1));
@@ -286,8 +291,8 @@ TEST_F(FlattenAdmission, WideInputsKeepTheirPortsAndInstanceIdentity) {
   join.create_driver_pin(0).connect_sink(wide->get_output_pin("y"));
 
   hhds::GraphLibrary destination;
-  Flat_origin_map    origins;
-  auto               flat = flatten_hierarchy(wide.get(), &destination, "flat_wide", &origins);
+  Flat_origin_map origins;
+  auto flat = flatten_hierarchy(wide.get(), &destination, "flat_wide", &origins);
   ASSERT_TRUE(flat);
   auto result = flat->get_output_pin("y").get_driver_pin().get_master_node();
   ASSERT_EQ(gu::type_op_of(result), Ntype_op::Or);
@@ -302,27 +307,16 @@ TEST_F(FlattenAdmission, WideInputsKeepTheirPortsAndInstanceIdentity) {
 }
 
 TEST_F(FlattenAdmission, RefusalDuringExpansionWiringAndCompletionPreservesSources) {
-  const auto gids   = source.all_gids();
+  const auto gids = source.all_gids();
   const auto driver = top->get_output_pin("y").get_driver_pin();
-  for (auto stop : {"flatten-run",
-                    "flatten-run-step",
-                    "flatten-make_ctx-step",
-                    "flatten-create_nodes-step",
-                    "flatten-opaque-port",
-                    "flatten-opaque-copy",
-                    "flatten-opaque-copied",
-                    "flatten-resolve_driver",
-                    "flatten-resolve_output_of",
-                    "flatten-apply_port_shape",
-                    "flatten-wire_edges-step",
-                    "flatten-wire_top_outputs-step",
-                    "flatten-complete_bbox_outputs-step",
-                    "flatten-complete"}) {
+  for (auto stop : {"flatten-run", "flatten-run-step", "flatten-make_ctx-step", "flatten-create_nodes-step", "flatten-opaque-port", "flatten-opaque-copy",
+                    "flatten-opaque-copied", "flatten-resolve_driver", "flatten-resolve_output_of", "flatten-apply_port_shape", "flatten-wire_edges-step",
+                    "flatten-wire_top_outputs-step", "flatten-complete_bbox_outputs-step", "flatten-complete"}) {
     SCOPED_TRACE(stop);
     hhds::GraphLibrary output;
-    Flat_origin_map    origins;
-    bool               refused   = false;
-    const Admission    admission = [&](std::string_view stage, uint64_t) {
+    Flat_origin_map origins;
+    bool refused = false;
+    const Admission admission = [&](std::string_view stage, uint64_t) {
       EXPECT_FALSE(refused);
       if (stage == stop) {
         refused = true;
@@ -339,9 +333,9 @@ TEST_F(FlattenAdmission, RefusalDuringExpansionWiringAndCompletionPreservesSourc
     // output/origins deliberately die together: neither partial object is a result.
   }
   hhds::GraphLibrary retry;
-  Flat_origin_map    origins;
-  uint64_t           opaque_ports = 0;
-  const Admission    admission    = [&](std::string_view stage, uint64_t work) {
+  Flat_origin_map origins;
+  uint64_t opaque_ports = 0;
+  const Admission admission = [&](std::string_view stage, uint64_t work) {
     if (stage == "flatten-opaque-port") {
       opaque_ports += work;
     }
@@ -369,12 +363,7 @@ TEST_F(FlattenAdmission, RefusalDuringExpansionWiringAndCompletionPreservesSourc
   EXPECT_EQ(nots, 2U);
   EXPECT_EQ(boxes, 2U);
   hhds::GraphLibrary exceptional;
-  EXPECT_THROW((void)flatten_hierarchy(top.get(),
-                                       &exceptional,
-                                       "flat",
-                                       nullptr,
-                                       false,
-                                       {},
+  EXPECT_THROW((void)flatten_hierarchy(top.get(), &exceptional, "flat", nullptr, false, {},
                                        [](std::string_view, uint64_t) -> bool { throw std::runtime_error("caller error"); }),
                std::runtime_error);
 }
@@ -385,9 +374,9 @@ TEST_F(FlattenAdmission, RepeatedHierarchyChargesEveryInstanceAndStopsBeforeFull
   auto root = child;
   for (unsigned depth = 0; depth < 5; ++depth) {
     auto parent = make_graph(source, "level" + std::to_string(depth));
-    auto left   = instance(*parent, root->get_io());
-    auto right  = instance(*parent, root->get_io());
-    auto both   = gu::create_typed_node(*parent, Ntype_op::And, 1);
+    auto left = instance(*parent, root->get_io());
+    auto right = instance(*parent, root->get_io());
+    auto both = gu::create_typed_node(*parent, Ntype_op::And, 1);
     left.connect_sink(both.create_sink_pin(0));
     right.connect_sink(both.create_sink_pin(1));
     auto result = both.create_driver_pin(0);
@@ -396,8 +385,8 @@ TEST_F(FlattenAdmission, RepeatedHierarchyChargesEveryInstanceAndStopsBeforeFull
     root = parent;
   }
   hhds::GraphLibrary full;
-  Flat_origin_map    origins;
-  uint64_t           full_steps = 0, construction_steps = 0;
+  Flat_origin_map origins;
+  uint64_t full_steps = 0, construction_steps = 0;
   ASSERT_TRUE(flatten_hierarchy(root.get(), &full, "flat", &origins, false, {}, [&](std::string_view stage, uint64_t work) {
     if (stage == "flatten-wire_edges" && !construction_steps) {
       construction_steps = full_steps;
@@ -408,10 +397,10 @@ TEST_F(FlattenAdmission, RepeatedHierarchyChargesEveryInstanceAndStopsBeforeFull
   ASSERT_EQ(origins.size(), 32U * 2U + 31U);
   ASSERT_GT(full_steps, 100U);
   hhds::GraphLibrary limited;
-  Flat_origin_map    partial;
+  Flat_origin_map partial;
   ASSERT_GT(construction_steps, 50U);
   uint64_t remaining = construction_steps / 2;
-  bool     refused   = false;
+  bool refused = false;
   EXPECT_FALSE(flatten_hierarchy(root.get(), &limited, "flat", &partial, false, {}, [&](std::string_view, uint64_t work) {
     EXPECT_FALSE(refused);
     if (work > remaining) {

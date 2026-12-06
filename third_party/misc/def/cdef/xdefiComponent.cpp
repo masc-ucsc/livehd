@@ -65,9 +65,7 @@ int defiComponent_placementY(const ::defiComponent* obj) { return ((LefDefParser
 
 int defiComponent_placementOrient(const ::defiComponent* obj) { return ((LefDefParser::defiComponent*)obj)->placementOrient(); }
 
-const char* defiComponent_placementOrientStr(const ::defiComponent* obj) {
-  return ((const LefDefParser::defiComponent*)obj)->placementOrientStr();
-}
+const char* defiComponent_placementOrientStr(const ::defiComponent* obj) { return ((const LefDefParser::defiComponent*)obj)->placementOrientStr(); }
 
 int defiComponent_hasRegionName(const ::defiComponent* obj) { return ((LefDefParser::defiComponent*)obj)->hasRegionName(); }
 
@@ -91,9 +89,7 @@ int defiComponent_hasNets(const ::defiComponent* obj) { return ((LefDefParser::d
 
 int defiComponent_numNets(const ::defiComponent* obj) { return ((LefDefParser::defiComponent*)obj)->numNets(); }
 
-const char* defiComponent_net(const ::defiComponent* obj, int index) {
-  return ((const LefDefParser::defiComponent*)obj)->net(index);
-}
+const char* defiComponent_net(const ::defiComponent* obj, int index) { return ((const LefDefParser::defiComponent*)obj)->net(index); }
 
 const char* defiComponent_regionName(const ::defiComponent* obj) { return ((const LefDefParser::defiComponent*)obj)->regionName(); }
 
@@ -101,9 +97,7 @@ const char* defiComponent_source(const ::defiComponent* obj) { return ((const Le
 
 const char* defiComponent_EEQ(const ::defiComponent* obj) { return ((const LefDefParser::defiComponent*)obj)->EEQ(); }
 
-const char* defiComponent_generateName(const ::defiComponent* obj) {
-  return ((const LefDefParser::defiComponent*)obj)->generateName();
-}
+const char* defiComponent_generateName(const ::defiComponent* obj) { return ((const LefDefParser::defiComponent*)obj)->generateName(); }
 
 const char* defiComponent_macroName(const ::defiComponent* obj) { return ((const LefDefParser::defiComponent*)obj)->macroName(); }
 
@@ -125,9 +119,7 @@ void defiComponent_regionBounds(const ::defiComponent* obj, int* size, int** xl,
 
 int defiComponent_hasForeignName(const ::defiComponent* obj) { return ((LefDefParser::defiComponent*)obj)->hasForeignName(); }
 
-const char* defiComponent_foreignName(const ::defiComponent* obj) {
-  return ((const LefDefParser::defiComponent*)obj)->foreignName();
-}
+const char* defiComponent_foreignName(const ::defiComponent* obj) { return ((const LefDefParser::defiComponent*)obj)->foreignName(); }
 
 int defiComponent_foreignX(const ::defiComponent* obj) { return ((LefDefParser::defiComponent*)obj)->foreignX(); }
 
@@ -143,22 +135,14 @@ int defiComponent_numProps(const ::defiComponent* obj) { return ((LefDefParser::
 
 char* defiComponent_propName(const ::defiComponent* obj, int index) { return ((LefDefParser::defiComponent*)obj)->propName(index); }
 
-char* defiComponent_propValue(const ::defiComponent* obj, int index) {
-  return ((LefDefParser::defiComponent*)obj)->propValue(index);
-}
+char* defiComponent_propValue(const ::defiComponent* obj, int index) { return ((LefDefParser::defiComponent*)obj)->propValue(index); }
 
-double defiComponent_propNumber(const ::defiComponent* obj, int index) {
-  return ((LefDefParser::defiComponent*)obj)->propNumber(index);
-}
+double defiComponent_propNumber(const ::defiComponent* obj, int index) { return ((LefDefParser::defiComponent*)obj)->propNumber(index); }
 
 char defiComponent_propType(const ::defiComponent* obj, int index) { return ((LefDefParser::defiComponent*)obj)->propType(index); }
 
-int defiComponent_propIsNumber(const ::defiComponent* obj, int index) {
-  return ((LefDefParser::defiComponent*)obj)->propIsNumber(index);
-}
+int defiComponent_propIsNumber(const ::defiComponent* obj, int index) { return ((LefDefParser::defiComponent*)obj)->propIsNumber(index); }
 
-int defiComponent_propIsString(const ::defiComponent* obj, int index) {
-  return ((LefDefParser::defiComponent*)obj)->propIsString(index);
-}
+int defiComponent_propIsString(const ::defiComponent* obj, int index) { return ((LefDefParser::defiComponent*)obj)->propIsString(index); }
 
 void defiComponent_print(const ::defiComponent* obj, FILE* fout) { ((LefDefParser::defiComponent*)obj)->print(fout); }

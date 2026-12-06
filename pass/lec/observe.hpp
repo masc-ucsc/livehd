@@ -40,10 +40,8 @@ public:
   Bit_set() = default;
   explicit Bit_set(int width) : width_(width), words_(static_cast<size_t>((width + 63) / 64), 0) {}
 
-  [[nodiscard]] int  width() const { return width_; }
-  [[nodiscard]] bool test(int i) const {
-    return i >= 0 && i < width_ && ((words_[static_cast<size_t>(i >> 6)] >> (i & 63)) & 1U) != 0;
-  }
+  [[nodiscard]] int width() const { return width_; }
+  [[nodiscard]] bool test(int i) const { return i >= 0 && i < width_ && ((words_[static_cast<size_t>(i >> 6)] >> (i & 63)) & 1U) != 0; }
   void set(int i) {
     if (i >= 0 && i < width_) {
       words_[static_cast<size_t>(i >> 6)] |= uint64_t{1} << (i & 63);
@@ -54,18 +52,18 @@ public:
       set(i);
     }
   }
-  void                           set_all() { set_range(0, width_ - 1); }
-  [[nodiscard]] bool             any() const;
-  [[nodiscard]] int              count() const;
-  [[nodiscard]] bool             all() const { return count() == width_; }
-  [[nodiscard]] int              lowest() const;   // -1 when empty
-  [[nodiscard]] int              highest() const;  // -1 when empty
+  void set_all() { set_range(0, width_ - 1); }
+  [[nodiscard]] bool any() const;
+  [[nodiscard]] int count() const;
+  [[nodiscard]] bool all() const { return count() == width_; }
+  [[nodiscard]] int lowest() const;   // -1 when empty
+  [[nodiscard]] int highest() const;  // -1 when empty
   // this |= o (same width); returns the bits that were NEW.
-  Bit_set                        merge(const Bit_set& o);
+  Bit_set merge(const Bit_set& o);
   [[nodiscard]] std::vector<int> bits() const;
 
 private:
-  int                   width_ = 0;
+  int width_ = 0;
   std::vector<uint64_t> words_;
 };
 
@@ -107,31 +105,31 @@ private:
   struct Slot {
     Bit_set seen;     // every bit demanded so far
     Bit_set pending;  // demanded but not yet pushed to the operands
-    bool    queued = false;
+    bool queued = false;
   };
   Slot& slot(const cvc5::Term& t);
-  void  push(const cvc5::Term& t, const Bit_set& d);
+  void push(const cvc5::Term& t, const Bit_set& d);
 
-  Ground_eval                          ground_;
+  Ground_eval ground_;
   std::unordered_map<cvc5::Term, Slot> slots_;
-  std::unordered_map<cvc5::Term, int>  targets_;
-  std::vector<cvc5::Term>              work_;
+  std::unordered_map<cvc5::Term, int> targets_;
+  std::vector<cvc5::Term> work_;
 };
 
 // One flop cut the inductive miter may reduce: both sides hold it, its current
 // state was seeded from the shared symbol, and both sides emit its next state.
 struct Obs_candidate {
-  std::string key;      // flop cut key (the `\x01nxt:<key>` suffix)
-  Val         cur[2];   // [0]=ref [1]=impl seeded current state (Encoded::inputs[key])
-  Val         next[2];  // next state (Encoded::outputs["\x01nxt:" + key])
+  std::string key;  // flop cut key (the `\x01nxt:<key>` suffix)
+  Val cur[2];       // [0]=ref [1]=impl seeded current state (Encoded::inputs[key])
+  Val next[2];      // next state (Encoded::outputs["\x01nxt:" + key])
 };
 
 // The reduced obligation for one cut: `keep` are the positions (0 .. min
 // width-1, ascending) whose current value stays tied across the sides and
 // whose next value is compared; every other bit of either side is free.
 struct Obs_plan {
-  int              w_ref  = 0;
-  int              w_impl = 0;
+  int w_ref = 0;
+  int w_impl = 0;
   std::vector<int> keep;
 };
 
@@ -143,8 +141,7 @@ struct Obs_plan {
 // compare is joint), so its next state is demanded on both sides. A demand on
 // a wide side's bit above the narrower side's width keeps the whole cut.
 // Returns only the cuts that actually shrink.
-absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re, const Encoded& ie,
-                                                              const std::vector<Obs_candidate>& cands);
+absl::flat_hash_map<std::string, Obs_plan> plan_observability(const Encoded& re, const Encoded& ie, const std::vector<Obs_candidate>& cands);
 
 // ONE side's demanded current-state bits of the flop cuts `keys` (every key
 // must have its current state in e.inputs[key] and its next state in

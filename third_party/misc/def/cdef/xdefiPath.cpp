@@ -73,9 +73,7 @@ int defiPath_getWidth(const ::defiPath* obj) { return ((LefDefParser::defiPath*)
 
 void defiPath_getPoint(const ::defiPath* obj, int* x, int* y) { ((LefDefParser::defiPath*)obj)->getPoint(x, y); }
 
-void defiPath_getFlushPoint(const ::defiPath* obj, int* x, int* y, int* ext) {
-  ((LefDefParser::defiPath*)obj)->getFlushPoint(x, y, ext);
-}
+void defiPath_getFlushPoint(const ::defiPath* obj, int* x, int* y, int* ext) { ((LefDefParser::defiPath*)obj)->getFlushPoint(x, y, ext); }
 
 void defiPath_getVirtualPoint(const ::defiPath* obj, int* x, int* y) { ((LefDefParser::defiPath*)obj)->getVirtualPoint(x, y); }
 

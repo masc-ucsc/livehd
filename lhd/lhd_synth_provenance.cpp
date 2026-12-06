@@ -11,10 +11,10 @@
 
 namespace lhd {
 std::string synth_invocation_context(const Options& opts, const Result& res, const Eprp_var::Eprp_dict& labels) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
-  const auto                                 string  = [&](std::string_view value) { json.String(value.data(), value.size()); };
-  const auto                                 strings = [&](const auto& values) {
+  const auto string = [&](std::string_view value) { json.String(value.data(), value.size()); };
+  const auto strings = [&](const auto& values) {
     json.StartArray();
     for (const auto& value : values) {
       string(value);
@@ -60,7 +60,7 @@ std::string synth_invocation_context(const Options& opts, const Result& res, con
   json.Key("prior_steps");
   strings(res.recipe_steps);
   std::set<std::string> inputs;
-  const auto            input = [&](std::string path) {
+  const auto input = [&](std::string path) {
     for (const auto prefix : {"lg:", "ln:", "verilog:", "pyrope:"}) {
       if (path.starts_with(prefix)) {
         path.erase(0, std::char_traits<char>::length(prefix));

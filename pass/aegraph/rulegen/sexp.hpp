@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // S-expression reader for the rule DSL (.rules files and analyses.decl).
@@ -20,26 +20,25 @@
 namespace livehd::aegraph::rulegen {
 
 enum class Integer_syntax { decimal, decimal_or_hex };
-[[nodiscard]] bool        parse_integer(const std::string& atom, int64_t& value, Integer_syntax syntax);
+[[nodiscard]] bool parse_integer(const std::string& atom, int64_t& value, Integer_syntax syntax);
 [[nodiscard]] std::string lowercase(std::string_view atom);
 
 struct Sexp {
   enum class Kind : uint8_t { atom, str, list };
 
-  Kind                     kind = Kind::atom;
-  char                     open = '(';  // list: '(' or '['
-  std::string              text;        // atom / string
-  std::vector<std::string> attrs;       // atom{a,b}
-  std::vector<Sexp>        items;       // list
-  int                      line = 0;
+  Kind kind = Kind::atom;
+  char open = '(';                 // list: '(' or '['
+  std::string text;                // atom / string
+  std::vector<std::string> attrs;  // atom{a,b}
+  std::vector<Sexp> items;         // list
+  int line = 0;
 
   [[nodiscard]] bool is_atom() const { return kind == Kind::atom; }
   [[nodiscard]] bool is_list() const { return kind == Kind::list; }
   [[nodiscard]] bool is_atom(std::string_view t) const { return kind == Kind::atom && text == t; }
   // The head atom of a list ("" when it has none).
   [[nodiscard]] std::string_view head() const {
-    return (kind == Kind::list && !items.empty() && items.front().kind == Kind::atom) ? std::string_view{items.front().text}
-                                                                                          : std::string_view{};
+    return (kind == Kind::list && !items.empty() && items.front().kind == Kind::atom) ? std::string_view{items.front().text} : std::string_view{};
   }
 };
 

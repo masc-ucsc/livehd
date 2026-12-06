@@ -9,10 +9,10 @@ namespace gu = graph_util;
 namespace {
 class SharingHint : public ::testing::Test {
 protected:
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> graph;
-  hhds::Node_class             prefix, decoder, consumer;
-  void                         SetUp() override {
+  hhds::Node_class prefix, decoder, consumer;
+  void SetUp() override {
     auto io = library.create_io("hint");
     for (uint32_t i = 0; i < 4; ++i) {
       auto name = std::to_string(i);
@@ -20,7 +20,7 @@ protected:
       io->set_bits(name, 1);
       io->set_unsign(name, true);
     }
-    graph           = io->create_graph();
+    graph = io->create_graph();
     const auto gate = [&](hhds::Pin_class a, hhds::Pin_class b, Ntype_op op) {
       auto node = gu::create_typed_node(*graph, op);
       a.connect_sink(gu::setup_sink_pid(node, 0));
@@ -28,8 +28,8 @@ protected:
       gu::set_ubits(node.create_driver_pin(0), 1);
       return node;
     };
-    prefix   = gate(graph->get_input_pin("0"), graph->get_input_pin("1"), Ntype_op::And);
-    decoder  = gate(prefix.get_driver_pin(0), graph->get_input_pin("2"), Ntype_op::And);
+    prefix = gate(graph->get_input_pin("0"), graph->get_input_pin("1"), Ntype_op::And);
+    decoder = gate(prefix.get_driver_pin(0), graph->get_input_pin("2"), Ntype_op::And);
     consumer = gate(decoder.get_driver_pin(0), graph->get_input_pin("3"), Ntype_op::Xor);
     gate(decoder.get_driver_pin(0), graph->get_input_pin("1"), Ntype_op::Xor);
     graph->commit();

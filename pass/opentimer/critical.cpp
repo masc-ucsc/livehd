@@ -7,22 +7,18 @@
 #include <set>
 
 #include "absl/strings/str_split.h"
+#include "critical_identity.hpp"
 #include "hash_util.hpp"
 #include "json_util.hpp"
 #include "node_util.hpp"
-#include "critical_identity.hpp"
 #include "pass_opentimer.hpp"
 #include "rapidjson/document.h"
 
 namespace {
 namespace gu = livehd::graph_util;
 std::string esc(std::string_view value) { return livehd::json_util::escape(value); }
-void        invalid(std::string_view code, const std::string& message) {
-  livehd::diag::err("pass.opentimer", code, "io").msg("{}", message).fatal();
-}
-std::string identity(const hhds::Node_class& node) {
-  return std::format("{}:{}", node.get_graph()->get_name(), node.get_debug_nid());
-}
+void invalid(std::string_view code, const std::string& message) { livehd::diag::err("pass.opentimer", code, "io").msg("{}", message).fatal(); }
+std::string identity(const hhds::Node_class& node) { return std::format("{}:{}", node.get_graph()->get_name(), node.get_debug_nid()); }
 }  // namespace
 
 void Pass_opentimer::parse_critical_options(const Eprp_var& var) {
@@ -32,8 +28,8 @@ void Pass_opentimer::parse_critical_options(const Eprp_var& var) {
   }
   critical_ = flag == "true" || flag == "1";
   const std::string percent{var.get("critical_percent", "5")};
-  char*             end = nullptr;
-  critical_percent_     = std::strtof(percent.c_str(), &end);
+  char* end = nullptr;
+  critical_percent_ = std::strtof(percent.c_str(), &end);
   if (end == percent.c_str() || *end || !std::isfinite(critical_percent_) || critical_percent_ < 0 || critical_percent_ > 100) {
     invalid("bad-option", "critical_percent must be a finite percentage between 0 and 100");
   }
@@ -41,7 +37,7 @@ void Pass_opentimer::parse_critical_options(const Eprp_var& var) {
   if (!targets_text_.empty()) {
     for (auto token : absl::StrSplit(targets_text_, ',')) {
       const std::string entry{token};
-      const auto        colon = entry.find(':');
+      const auto colon = entry.find(':');
       if (colon == std::string::npos || colon == 0 || colon + 1 == entry.size()
           || !target_overrides_.emplace(entry.substr(0, colon), entry.substr(colon + 1)).second) {
         invalid("bad-option", "targets expects unique clock:period entries, e.g. clk:1ns,bus:4ns");
@@ -52,8 +48,8 @@ void Pass_opentimer::parse_critical_options(const Eprp_var& var) {
 
 float Pass_opentimer::target_period(std::string_view value) const {
   std::string text{value};
-  char*       end    = nullptr;
-  double      number = std::strtod(text.c_str(), &end);
+  char* end = nullptr;
+  double number = std::strtod(text.c_str(), &end);
   if (end == text.c_str() || !std::isfinite(number) || number <= 0) {
     invalid("bad-option", std::format("invalid timing target '{}'", value));
   }
@@ -145,7 +141,7 @@ std::string livehd::opentimer::critical_identity(const std::shared_ptr<hhds::Gra
       std::string src;
       if (auto s = n.attr(hhds::attrs::srcid); s.has()) {
         auto span = def->source_locator().resolve_span(s.get());
-        src       = std::format("{}:{}", span.file, span.start_line.value_or(0));
+        src = std::format("{}:{}", span.file, span.start_line.value_or(0));
       }
       nodes.push_back(identity(n) + ":" + std::string{gu::node_name_of(n)} + ":" + src);
     }
@@ -204,15 +200,14 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
         known += " " + port;
       }
     }
-    invalid("critical-clock-unresolved",
-            std::format("no timing target binds clock net '{}' (known targets:{})", wire, known));
+    invalid("critical-clock-unresolved", std::format("no timing target binds clock net '{}' (known targets:{})", wire, known));
     return {};
   };
   // First combinational fanin of each pin, and the driver of each net: a clock
   // pin is traced back through buffer trees and clock gates to the pin that
   // names a target port. One resolver serves launch, capture and native state.
   std::map<const ot::Pin*, const ot::Pin*> upstream;
-  std::map<std::string, const ot::Pin*>    net_driver;
+  std::map<std::string, const ot::Pin*> net_driver;
   for (const auto& feed : timer.arcs()) {
     const auto fv = feed.timing_view();
     if (!fv[ot::MAX] || !fv[ot::MAX]->is_constraint()) {
@@ -232,13 +227,13 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
       return it->second;
     }
     std::string wire = start->net() ? start->net()->name() : start->name();
-    for (const ot::Pin* up = start; up != nullptr; ) {
+    for (const ot::Pin* up = start; up != nullptr;) {
       if (port_names.contains(up->name())) {
         wire = up->name();
         break;
       }
       auto it = upstream.find(up);
-      up      = it == upstream.end() ? nullptr : it->second;
+      up = it == upstream.end() ? nullptr : it->second;
       if (up == start) {
         break;
       }
@@ -266,28 +261,27 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
   // Library state launches at Q, while native state launches at a synthetic
   // input. Both must participate in clock-domain validation.
   std::set<const ot::Gate*> sequential_gates;
-  std::set<const ot::Pin*>  clock_pins, setup_pins;
+  std::set<const ot::Pin*> clock_pins, setup_pins;
   const auto non_seq = [](const ot::Test& test) {
     const auto view = test.arc().timing_view();
     const auto type = view[ot::MAX] ? view[ot::MAX]->type : std::nullopt;
     return type && (*type == ot::TimingType::NON_SEQ_SETUP_RISING || *type == ot::TimingType::NON_SEQ_SETUP_FALLING);
   };
-  const auto                setup_constraint = [](const ot::Test& test, ot::Tran tran) -> std::optional<float> {
+  const auto setup_constraint = [](const ot::Test& test, ot::Tran tran) -> std::optional<float> {
     const auto view = test.arc().timing_view();
     if (!view[ot::MAX]) {
       return {};
     }
-    const auto edge       = view[ot::MAX]->is_rising_edge_triggered() ? ot::RISE : ot::FALL;
+    const auto edge = view[ot::MAX]->is_rising_edge_triggered() ? ot::RISE : ot::FALL;
     const auto clock_slew = test.related_pin().slew(ot::MIN, edge);
-    const auto data_slew  = test.constrained_pin().slew(ot::MAX, tran);
+    const auto data_slew = test.constrained_pin().slew(ot::MAX, tran);
     // Clock creation after circuit materialization need not invalidate OT's
     // cached Test::constraint. Evaluate the Liberty table with current slews.
     return clock_slew && data_slew ? view[ot::MAX]->constraint(edge, tran, *clock_slew, *data_slew) : std::nullopt;
   };
   for (const auto& arc : timer.arcs()) {
     const auto view = arc.timing_view();
-    if (view[ot::MAX] && !view[ot::MAX]->is_constraint()
-        && (view[ot::MAX]->is_rising_edge_triggered() || view[ot::MAX]->is_falling_edge_triggered())) {
+    if (view[ot::MAX] && !view[ot::MAX]->is_constraint() && (view[ot::MAX]->is_rising_edge_triggered() || view[ot::MAX]->is_falling_edge_triggered())) {
       input_clocks_[arc.to().name()] = clock_of_pin(&arc.from());
       sequential_gates.insert(arc.to().gate());
       clock_pins.insert(&arc.from());
@@ -305,15 +299,15 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
     const auto edge = view[ot::MAX]->is_rising_edge_triggered() ? ot::RISE : ot::FALL;
     // A recovery check (async set/reset release) is characterized for one data
     // transition only; every other check must constrain each arriving transition.
-    const auto type     = view[ot::MAX]->type;
+    const auto type = view[ot::MAX]->type;
     const bool recovery = type && (*type == ot::TimingType::RECOVERY_RISING || *type == ot::TimingType::RECOVERY_FALLING);
-    bool       arrives = false, constrained = false, gap = false;
+    bool arrives = false, constrained = false, gap = false;
     for (auto tran : {ot::RISE, ot::FALL}) {
       if (test.constrained_pin().at(ot::MAX, tran)) {
-        arrives       = true;
+        arrives = true;
         const bool ok = setup_constraint(test, tran) && test.related_pin().at(ot::MIN, edge);
-        constrained   = constrained || ok;
-        gap           = gap || !ok;
+        constrained = constrained || ok;
+        gap = gap || !ok;
       }
     }
     if (arrives && (!constrained || (gap && !recovery))) {
@@ -322,8 +316,8 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
   }
   for (const auto& [name, pin] : timer.pins()) {
     auto cp = pin.cellpin(ot::MAX);
-    if (pin.gate() && sequential_gates.contains(pin.gate()) && cp && cp->direction == ot::CellpinDirection::INPUT
-        && !clock_pins.contains(&pin) && (pin.at(ot::MAX, ot::RISE) || pin.at(ot::MAX, ot::FALL)) && !setup_pins.contains(&pin)) {
+    if (pin.gate() && sequential_gates.contains(pin.gate()) && cp && cp->direction == ot::CellpinDirection::INPUT && !clock_pins.contains(&pin)
+        && (pin.at(ot::MAX, ot::RISE) || pin.at(ot::MAX, ot::FALL)) && !setup_pins.contains(&pin)) {
       invalid("critical-coverage", std::format("missing setup constraint at '{}'", name));
     }
   }
@@ -333,9 +327,9 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
     (void)name;
     count = std::max(count, pin.idx() + 1);
   }
-  std::vector<const ot::Pin*>              pins(count, nullptr);
+  std::vector<const ot::Pin*> pins(count, nullptr);
   std::vector<std::vector<const ot::Arc*>> incoming(count);
-  std::vector<size_t>                      successors(count, 0);
+  std::vector<size_t> successors(count, 0);
   for (const auto& [name, pin] : timer.pins()) {
     (void)name;
     pins[pin.idx()] = &pin;
@@ -368,18 +362,18 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
     invalid("critical-cycle", "critical annotation encountered a cyclic timing graph");
   }
   struct Evidence {
-    hhds::Node_class         node;
+    hhds::Node_class node;
     std::vector<std::string> rows;
-    bool                     critical = false;
+    bool critical = false;
   };
   std::map<std::string, Evidence> evidence;
-  std::string                     targets_json;
-  const float                     inf = std::numeric_limits<float>::infinity();
+  std::string targets_json;
+  const float inf = std::numeric_limits<float>::infinity();
   for (const auto& [clock, target] : timing_targets_) {
     std::vector<std::array<float, 2>> required(count, {inf, inf});
-    size_t                            endpoints = 0;
-    float                             worst     = inf;
-    auto                              seed      = [&](const ot::Pin& pin, ot::Tran tran, float rat) {
+    size_t endpoints = 0;
+    float worst = inf;
+    auto seed = [&](const ot::Pin& pin, ot::Tran tran, float rat) {
       required[pin.idx()][tran] = std::min(required[pin.idx()][tran], rat);
       if (auto at = pin.at(ot::MAX, tran); at) {
         worst = std::min(worst, rat - *at);
@@ -406,7 +400,7 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
       }
       const auto edge = view[ot::MAX]->is_rising_edge_triggered() ? ot::RISE : ot::FALL;
       for (auto tran : {ot::RISE, ot::FALL}) {
-        const auto setup   = setup_constraint(test, tran);
+        const auto setup = setup_constraint(test, tran);
         const auto capture = test.related_pin().at(ot::MIN, edge);
         if (setup && capture) {
           seed(test.constrained_pin(), tran, *capture + target.period - *setup);
@@ -425,7 +419,7 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
           for (auto to : {ot::RISE, ot::FALL}) {
             if (auto delay = arc->delay(ot::MAX, from, to); delay && std::isfinite(required[i][to])) {
               auto& rat = required[arc->from().idx()][from];
-              rat       = std::min(rat, required[i][to] - *delay);
+              rat = std::min(rat, required[i][to] - *delay);
             }
           }
         }
@@ -433,12 +427,12 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
     }
     struct Node_slack {
       hhds::Node_class node;
-      float            slack = std::numeric_limits<float>::infinity();
-      std::string      pin;
+      float slack = std::numeric_limits<float>::infinity();
+      std::string pin;
     };
     std::map<std::string, Node_slack> rows;
-    size_t                            unmapped_flat_nodes = 0;
-    auto                              consider = [&](hhds::Node_class node, float slack, const std::string& pin) {
+    size_t unmapped_flat_nodes = 0;
+    auto consider = [&](hhds::Node_class node, float slack, const std::string& pin) {
       while (timing_origins_.contains(timing_node_key(node))) {
         node = timing_origins_.at(timing_node_key(node));
       }
@@ -450,10 +444,10 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
         return;
       }
       auto& row = rows[identity(node)];
-      row.node  = node;
+      row.node = node;
       if (slack < row.slack || (slack == row.slack && pin < row.pin)) {
         row.slack = slack;
-        row.pin   = pin;
+        row.pin = pin;
       }
     };
     for (const auto* pin : pins) {
@@ -470,8 +464,7 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
         continue;
       }
       if (auto launch = input_clocks_.find(pin->name()); launch != input_clocks_.end() && launch->second != clock) {
-        invalid("critical-clock-crossing",
-                std::format("path from clock '{}' to '{}' needs a supported clock relationship", launch->second, clock));
+        invalid("critical-clock-crossing", std::format("path from clock '{}' to '{}' needs a supported clock relationship", launch->second, clock));
       }
       if (auto cp = pin->cellpin(ot::MAX); cp && cp->is_clock.value_or(false)) {
         continue;
@@ -491,35 +484,28 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
       livehd::diag::warn("pass.opentimer", "critical-unmapped", "io")
           .msg("{} flattening-created cells have no source node and carry no timing annotation", unmapped_flat_nodes);
     }
-    const float       limit        = target.period * critical_percent_ / 100.0F;
-    const double      unit_seconds = timer.time_unit() ? timer.time_unit()->value() : 0;
-    const std::string unit         = std::abs(unit_seconds - 1e-9) < 1e-15    ? "ns"
-                                     : std::abs(unit_seconds - 1e-12) < 1e-18 ? "ps"
-                                     : std::abs(unit_seconds - 1e-6) < 1e-12  ? "us"
-                                                                              : "library";
+    const float limit = target.period * critical_percent_ / 100.0F;
+    const double unit_seconds = timer.time_unit() ? timer.time_unit()->value() : 0;
+    const std::string unit = std::abs(unit_seconds - 1e-9) < 1e-15    ? "ns"
+                             : std::abs(unit_seconds - 1e-12) < 1e-18 ? "ps"
+                             : std::abs(unit_seconds - 1e-6) < 1e-12  ? "us"
+                                                                      : "library";
     for (const auto& [key, row] : rows) {
-      auto& dst          = evidence[key];
-      dst.node           = row.node;
-      const bool marked  = row.slack <= limit + target.period * 1e-6F;
-      dst.critical      |= marked;
-      dst.rows.push_back(std::format(R"({{"clock":"{}","period":{:.9g},"slack":{:.9g},"critical":{},"pin":"{}","unit":"{}"}})",
-                                     esc(clock),
-                                     target.period,
-                                     row.slack,
-                                     marked,
-                                     esc(row.pin),
-                                     unit));
+      auto& dst = evidence[key];
+      dst.node = row.node;
+      const bool marked = row.slack <= limit + target.period * 1e-6F;
+      dst.critical |= marked;
+      dst.rows.push_back(std::format(R"({{"clock":"{}","period":{:.9g},"slack":{:.9g},"critical":{},"pin":"{}","unit":"{}"}})", esc(clock), target.period,
+                                     row.slack, marked, esc(row.pin), unit));
     }
     if (!targets_json.empty()) {
       targets_json += ',';
     }
-    targets_json += std::format(R"({{"clock":"{}","period":{:.9g},"slack":{}}})",
-                                esc(clock),
-                                target.period,
+    targets_json += std::format(R"({{"clock":"{}","period":{:.9g},"slack":{}}})", esc(clock), target.period,
                                 std::isfinite(worst) ? std::format("{:.9g}", worst) : "null");
   }
   annotation_records_ = "[";
-  size_t marked       = 0;
+  size_t marked = 0;
   for (const auto& [key, record] : evidence) {
     (void)key;
     std::string data = "[";
@@ -533,19 +519,13 @@ void Pass_opentimer::annotate_critical(const std::shared_ptr<hhds::Graph>& g) {
     if (annotation_records_.size() != 1) {
       annotation_records_ += ',';
     }
-    annotation_records_ += std::format(R"({{"module":"{}","nid":{},"critical":{},"data":"{}"}})",
-                                       esc(record.node.get_graph()->get_name()),
-                                       record.node.get_debug_nid(),
-                                       record.critical,
-                                       esc(data));
-    marked              += record.critical;
+    annotation_records_ += std::format(R"({{"module":"{}","nid":{},"critical":{},"data":"{}"}})", esc(record.node.get_graph()->get_name()),
+                                       record.node.get_debug_nid(), record.critical, esc(data));
+    marked += record.critical;
   }
   annotation_records_ += ']';
-  annotation_summary_  = std::format(R"({{"schema_version":1,"margin_percent":{:.9g},"nodes":{},"marked":{},"targets":[{}]}})",
-                                     critical_percent_,
-                                     evidence.size(),
-                                     marked,
-                                     targets_json);
+  annotation_summary_ = std::format(R"({{"schema_version":1,"margin_percent":{:.9g},"nodes":{},"marked":{},"targets":[{}]}})", critical_percent_,
+                                    evidence.size(), marked, targets_json);
 }
 
 bool Pass_opentimer::apply_annotations(const std::shared_ptr<hhds::Graph>& g, std::string_view records, std::string_view summary) {
@@ -555,7 +535,7 @@ bool Pass_opentimer::apply_annotations(const std::shared_ptr<hhds::Graph>& g, st
     return false;
   }
   std::map<std::string, hhds::Node_class> nodes;
-  const auto                              definitions = g->definitions().graphs();
+  const auto definitions = g->definitions().graphs();
   for (const auto& def : definitions) {
     for (auto n : def->body().nodes()) {
       nodes.emplace(identity(n), n);

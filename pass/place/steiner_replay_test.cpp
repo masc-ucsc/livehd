@@ -22,13 +22,13 @@ double number(std::istream& in) {
 
 Buffer_drive read_drive(std::istream& in) {
   Buffer_drive d;
-  d.input_ff         = number(in);
-  d.max_cap_ff       = number(in);
+  d.input_ff = number(in);
+  d.max_cap_ff = number(in);
   d.max_distance_dbu = number(in);
-  d.max_fanout       = static_cast<unsigned>(number(in));
-  d.intrinsic_ps     = number(in);
-  d.resistance_ohm   = number(in);
-  d.area             = number(in);
+  d.max_fanout = static_cast<unsigned>(number(in));
+  d.intrinsic_ps = number(in);
+  d.resistance_ohm = number(in);
+  d.area = number(in);
   return d;
 }
 
@@ -40,53 +40,52 @@ TEST(SteinerReplay, DumpedNets) {
   std::ifstream in(path);
   ASSERT_TRUE(in) << path;
   std::string word;
-  int         nets = 0;
+  int nets = 0;
   while (in >> word) {
     ASSERT_EQ(word, "plan");
     size_t n_loads = 0, n_drives = 0;
     in >> n_loads >> n_drives;
-    Point         root;
-    double        r = 0, c = 0, area = 0;
-    size_t        cells = 0;
+    Point root;
+    double r = 0, c = 0, area = 0;
+    size_t cells = 0;
     Buffer_limits limits;
     in >> word;
-    root.first  = number(in);
+    root.first = number(in);
     root.second = number(in);
     in >> word;
     r = number(in);
     c = number(in);
     in >> word;
     cells = static_cast<size_t>(number(in));
-    area  = number(in);
+    area = number(in);
     limits.cells = cells;
-    limits.area  = area;
+    limits.area = area;
     in >> word;  // driver
-    const auto               driver = read_drive(in);
+    const auto driver = read_drive(in);
     in >> word;  // drives
     std::vector<Buffer_drive> drives;
     for (size_t i = 0; i < n_drives; ++i) {
       drives.push_back(read_drive(in));
     }
     in >> word;  // loads
-    std::vector<Point>  loads(n_loads);
+    std::vector<Point> loads(n_loads);
     std::vector<double> caps(n_loads), required(n_loads);
     for (size_t i = 0; i < n_loads; ++i) {
-      loads[i].first  = number(in);
+      loads[i].first = number(in);
       loads[i].second = number(in);
-      caps[i]         = number(in);
-      required[i]     = number(in);
+      caps[i] = number(in);
+      required[i] = number(in);
     }
     in >> word;  // end
-    std::cout << "net " << ++nets << ": " << n_loads << " loads, " << n_drives << " drives, wire r=" << r << " c=" << c
-              << " growth cells<=" << cells << " area<=" << area << "\n  driver: cap<=" << driver.max_cap_ff << " fanout<=" << driver.max_fanout
-              << " R=" << driver.resistance_ohm << "\n";
+    std::cout << "net " << ++nets << ": " << n_loads << " loads, " << n_drives << " drives, wire r=" << r << " c=" << c << " growth cells<=" << cells
+              << " area<=" << area << "\n  driver: cap<=" << driver.max_cap_ff << " fanout<=" << driver.max_fanout << " R=" << driver.resistance_ohm << "\n";
     for (size_t i = 0; i < drives.size() && i < 12; ++i) {
       std::cout << "  drive " << i << ": in=" << drives[i].input_ff << " cap<=" << drives[i].max_cap_ff << " fanout<=" << drives[i].max_fanout
                 << " dist<=" << drives[i].max_distance_dbu << " area=" << drives[i].area << "\n";
     }
     try {
       const auto plan = plan_buffer_choices(root, loads, caps, required, drives, driver, r, c, limits);
-      size_t     widest = plan.root.size();
+      size_t widest = plan.root.size();
       for (const auto& b : plan.buffers) {
         widest = std::max(widest, b.loads.size());
       }

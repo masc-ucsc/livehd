@@ -10,11 +10,11 @@
 namespace livehd::satopt {
 namespace {
 using namespace detail;
-constexpr size_t kDivisors    = 12;
-constexpr size_t kCone        = 48;
-constexpr int    kDepth       = 4;
-constexpr int    kAttempts    = 320;  // support sets per control, including rejected sets
-constexpr int    kRefinements = 8;
+constexpr size_t kDivisors = 12;
+constexpr size_t kCone = 48;
+constexpr int kDepth = 4;
+constexpr int kAttempts = 320;  // support sets per control, including rejected sets
+constexpr int kRefinements = 8;
 
 bool bit(const Pin& p) { return !p.is_invalid() && !p.is_const() && gu::bits_of(p) == 1 && gu::is_unsign(p); }
 // Only Boolean logic is traversed or charged as removable gain. Comparisons,
@@ -53,11 +53,11 @@ bool logic(const Pin& p) {
 }
 
 struct Target {
-  Pin              pin;
+  Pin pin;
   std::vector<Pin> sinks;
 };
 std::vector<Target> targets(hhds::Graph& g, Meter& meter) {
-  std::vector<Target>              out;
+  std::vector<Target> out;
   absl::flat_hash_map<Pin, size_t> index;
   for (const auto n : g.body().nodes()) {
     if (!meter.work(1)) {
@@ -72,7 +72,7 @@ std::vector<Target> targets(hhds::Graph& g, Meter& meter) {
       if (!meter.work(1)) {
         return out;
       }
-      const auto pid     = s.get_port_id();
+      const auto pid = s.get_port_id();
       const bool control = (op == Ntype_op::Mux && pid == 0) || (op == Ntype_op::Hotmux && pid % 2 == 0 && pid < hot_limit)
                            || (op == Ntype_op::Flop && pid == 4) || (op == Ntype_op::Memory && (pid % 16 == 4 || pid == 13));
       if (!control) {
@@ -85,7 +85,7 @@ std::vector<Target> targets(hhds::Graph& g, Meter& meter) {
       if (drivers.size() != 1 || !logic(drivers[0])) {
         continue;
       }
-      const auto d        = drivers[0];
+      const auto d = drivers[0];
       auto [it, inserted] = index.try_emplace(d, out.size());
       if (inserted) {
         out.push_back({d, {}});
@@ -100,7 +100,7 @@ std::vector<Target> targets(hhds::Graph& g, Meter& meter) {
 // support is already upstream. The latter cannot depend on the target and
 // cannot introduce a combinational cycle.
 std::vector<Pin> divisors(const Pin& t, Meter& meter) {
-  std::vector<Pin>         out, frontier{t};
+  std::vector<Pin> out, frontier{t};
   absl::flat_hash_set<Pin> seen{t};
   for (int depth = 0; depth < kDepth && !frontier.empty(); ++depth) {
     std::vector<Pin> next;
@@ -167,7 +167,7 @@ std::vector<Pin> divisors(const Pin& t, Meter& meter) {
 // No wide cell, state, Hotmux obligation or other side effect counts as gain.
 size_t gain(const Pin& t, const std::vector<Pin>& keep, Meter& meter) {
   absl::flat_hash_set<Node> cone{t.get_master_node()};
-  std::vector<Pin>          work{t};
+  std::vector<Pin> work{t};
   while (!work.empty() && cone.size() < kCone) {
     const auto p = work.back();
     work.pop_back();
@@ -201,13 +201,13 @@ size_t gain(const Pin& t, const std::vector<Pin>& keep, Meter& meter) {
 // AND/OR/XOR cofactors so a parity does not become a tree of muxes.
 struct Expr {
   Ntype_op op;
-  int      a, b, c;
-  bool     operator==(const Expr&) const = default;
+  int a, b, c;
+  bool operator==(const Expr&) const = default;
 };
 struct Plan {
   std::vector<Expr> nodes;
-  int               root = 0;
-  int               gate(Ntype_op op, int a, int b, int c = 0) {
+  int root = 0;
+  int gate(Ntype_op op, int a, int b, int c = 0) {
     if (op != Ntype_op::Mux && a > b) {
       std::swap(a, b);
     }
@@ -221,15 +221,15 @@ struct Plan {
   }
   int inv(int a) { return a < 2 ? 1 - a : gate(Ntype_op::Xor, a, 1); }
   int derive(uint8_t truth, const std::vector<int>& vars) {
-    const int  rows  = 1 << vars.size();
-    const auto mask  = static_cast<uint8_t>((1u << rows) - 1);
-    truth           &= mask;
+    const int rows = 1 << vars.size();
+    const auto mask = static_cast<uint8_t>((1u << rows) - 1);
+    truth &= mask;
     if (truth == 0 || truth == mask) {
       return truth != 0;
     }
-    const int        v = vars.front();
+    const int v = vars.front();
     std::vector<int> rest(vars.begin() + 1, vars.end());
-    uint8_t          lo = 0, hi = 0;
+    uint8_t lo = 0, hi = 0;
     for (int i = 0; i < rows / 2; ++i) {
       lo |= ((truth >> (2 * i)) & 1) << i;
       hi |= ((truth >> (2 * i + 1)) & 1) << i;
@@ -237,7 +237,7 @@ struct Plan {
     if (lo == hi) {
       return derive(lo, rest);
     }
-    const int  s        = v + 2;
+    const int s = v + 2;
     const auto halfmask = static_cast<uint8_t>((1u << (rows / 2)) - 1);
     if (lo == 0 && hi == halfmask) {
       return s;
@@ -285,7 +285,7 @@ Plan plan(uint8_t truth, size_t size) {
   return *best;
 }
 Pin build(hhds::Graph& g, const Pin& target, const std::vector<Pin>& support, const Plan& p) {
-  Arm_builder      builder{g, target.get_master_node()};
+  Arm_builder builder{g, target.get_master_node()};
   std::vector<Pin> pins{gu::create_const(g, *Dlop::create_integer(0)), gu::create_const(g, *Dlop::create_integer(1))};
   pins.insert(pins.end(), support.begin(), support.end());
   pins.resize(5);
@@ -302,16 +302,16 @@ Pin build(hhds::Graph& g, const Pin& target, const std::vector<Pin>& support, co
 }
 
 struct Search {
-  hhds::Graph&             g;
-  Stage_report&            report;
-  Meter&                   meter;
-  Word_sim                 sim;
-  uint64_t                 sim_charged = 0;
+  hhds::Graph& g;
+  Stage_report& report;
+  Meter& meter;
+  Word_sim sim;
+  uint64_t sim_charged = 0;
   absl::flat_hash_set<Pin> deleted;
-  int                      control_queries = 0;
-  bool                     charge(uint64_t extra = 0) {
+  int control_queries = 0;
+  bool charge(uint64_t extra = 0) {
     const bool ok = meter.work(sim.work() - sim_charged + extra);
-    sim_charged   = sim.work();
+    sim_charged = sim.work();
     return ok;
   }
   bool try_support(const Target& t, const std::vector<Pin>& support, std::optional<formal::Prover>& prover) {
@@ -320,7 +320,7 @@ struct Search {
         return false;
       }
       ++report.candidates;
-      const auto*                           tv = sim.values(t.pin);
+      const auto* tv = sim.values(t.pin);
       std::vector<const std::vector<Dlop>*> sv;
       for (const auto& d : support) {
         sv.push_back(sim.values(d));
@@ -349,7 +349,7 @@ struct Search {
       for (int i = 0; i < 8; ++i) {
         truth |= (rows[i] == 1) << i;  // unseen combinations propose zero; SAT checks them
       }
-      const auto p      = plan(truth, support.size());
+      const auto p = plan(truth, support.size());
       const auto saving = gain(t.pin, support, meter);
       if (meter.exhausted() || p.nodes.size() >= saving || control_queries >= 16 || !meter.query()) {
         return false;
@@ -357,7 +357,7 @@ struct Search {
       ++report.queries;
       ++control_queries;
       if (!prover) {
-        auto opts     = prove_options(meter.budget(), false, true);
+        auto opts = prove_options(meter.budget(), false, true);
         opts.cone_max = std::min(opts.cone_max, 512);
         prover.emplace(&g, opts);
       }
@@ -426,8 +426,8 @@ struct Search {
       }
       std::optional<formal::Prover> prover;  // lazy, discarded after a rewrite
       control_queries = 0;
-      int  tries      = 0;
-      bool done       = try_support(t, {}, prover);
+      int tries = 0;
+      bool done = try_support(t, {}, prover);
       // Smaller support first. The cap includes simulation rejects, so a
       // poorly matching control cannot enumerate a combinatorial search.
       for (size_t size = 1; size <= 3 && !done && !meter.exhausted() && control_queries < 16; ++size) {

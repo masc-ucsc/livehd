@@ -10,14 +10,14 @@ namespace livehd::synth {
 // What trim_color_boundaries did to one graph.
 struct Color_boundary_stats {
   uint64_t constant_values = 0;  // crossing values whose readers of another color now read their known bits
-  uint64_t constant_bits   = 0;  // the bits known (summed per crossing value)
-  uint64_t unread_values   = 0;  // crossing values handed over through a mask of the bits something reads
-  uint64_t unread_bits     = 0;  // the bits those masks clear
-  void     add(const Color_boundary_stats& o) {
+  uint64_t constant_bits = 0;    // the bits known (summed per crossing value)
+  uint64_t unread_values = 0;    // crossing values handed over through a mask of the bits something reads
+  uint64_t unread_bits = 0;      // the bits those masks clear
+  void add(const Color_boundary_stats& o) {
     constant_values += o.constant_values;
-    constant_bits   += o.constant_bits;
-    unread_values   += o.unread_values;
-    unread_bits     += o.unread_bits;
+    constant_bits += o.constant_bits;
+    unread_values += o.unread_values;
+    unread_bits += o.unread_bits;
   }
 };
 

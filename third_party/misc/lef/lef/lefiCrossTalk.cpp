@@ -47,9 +47,9 @@ lefiNoiseVictim::lefiNoiseVictim(double d) : length_(0.0), numNoises_(0), noises
 void lefiNoiseVictim::Init(double d) {
   length_ = d;
 
-  numNoises_       = 0;
+  numNoises_ = 0;
   noisesAllocated_ = 2;
-  noises_          = (double*)lefMalloc(sizeof(double) * 2);
+  noises_ = (double*)lefMalloc(sizeof(double) * 2);
 }
 
 void lefiNoiseVictim::clear() { numNoises_ = 0; }
@@ -63,13 +63,13 @@ lefiNoiseVictim::~lefiNoiseVictim() { Destroy(); }
 
 void lefiNoiseVictim::addVictimNoise(double d) {
   if (numNoises_ == noisesAllocated_) {
-    int     max;
+    int max;
     double* ne;
-    int     i;
+    int i;
 
     if (noisesAllocated_ == 0) {
       max = noisesAllocated_ = 2;
-      numNoises_             = 0;
+      numNoises_ = 0;
     } else {
       max = noisesAllocated_ = numNoises_ * 2;
     }
@@ -95,25 +95,22 @@ double lefiNoiseVictim::length() const { return length_; }
 // lefiNoiseResistance
 // *****************************************************************************
 
-lefiNoiseResistance::lefiNoiseResistance()
-    : numNums_(0), numsAllocated_(0), nums_(NULL), numVictims_(0), victimsAllocated_(0), victims_(NULL) {
-  Init();
-}
+lefiNoiseResistance::lefiNoiseResistance() : numNums_(0), numsAllocated_(0), nums_(NULL), numVictims_(0), victimsAllocated_(0), victims_(NULL) { Init(); }
 
 void lefiNoiseResistance::Init() {
-  numNums_       = 0;
+  numNums_ = 0;
   numsAllocated_ = 1;
-  nums_          = (double*)lefMalloc(sizeof(double) * 1);
+  nums_ = (double*)lefMalloc(sizeof(double) * 1);
 
-  numVictims_       = 0;
+  numVictims_ = 0;
   victimsAllocated_ = 2;
-  victims_          = (lefiNoiseVictim**)lefMalloc(sizeof(lefiNoiseVictim*) * 2);
+  victims_ = (lefiNoiseVictim**)lefMalloc(sizeof(lefiNoiseVictim*) * 2);
 }
 
 void lefiNoiseResistance::clear() {
-  int              i;
+  int i;
   lefiNoiseVictim* r;
-  int              max = numVictims_;
+  int max = numVictims_;
 
   for (i = 0; i < max; i++) {
     r = victims_[i];
@@ -121,7 +118,7 @@ void lefiNoiseResistance::clear() {
     lefFree((char*)r);
   }
   numVictims_ = 0;
-  numNums_    = 0;
+  numNums_ = 0;
 }
 
 void lefiNoiseResistance::Destroy() {
@@ -134,13 +131,13 @@ lefiNoiseResistance::~lefiNoiseResistance() { Destroy(); }
 
 void lefiNoiseResistance::addResistanceNumber(double d) {
   if (numNums_ == numsAllocated_) {
-    int     max;
+    int max;
     double* ne;
-    int     i;
+    int i;
 
     if (numsAllocated_ == 0) {
       max = numsAllocated_ = 2;
-      numNums_             = 0;
+      numNums_ = 0;
     } else {
       max = numsAllocated_ = numNums_ * 2;
     }
@@ -164,13 +161,13 @@ void lefiNoiseResistance::addVictimNoise(double d) {
 void lefiNoiseResistance::addVictimLength(double d) {
   lefiNoiseVictim* r;
   if (numVictims_ == victimsAllocated_) {
-    int               max;
+    int max;
     lefiNoiseVictim** ne;
-    int               i;
+    int i;
 
     if (victimsAllocated_ == 0) {
       max = victimsAllocated_ = 2;
-      numVictims_             = 0;
+      numVictims_ = 0;
     } else {
       max = victimsAllocated_ = numVictims_ * 2;
     }
@@ -206,15 +203,15 @@ lefiNoiseEdge::lefiNoiseEdge() { Init(); }
 void lefiNoiseEdge::Init() {
   edge_ = 0;
 
-  numResistances_       = 0;
+  numResistances_ = 0;
   resistancesAllocated_ = 2;
-  resistances_          = (lefiNoiseResistance**)lefMalloc(sizeof(lefiNoiseResistance*) * 2);
+  resistances_ = (lefiNoiseResistance**)lefMalloc(sizeof(lefiNoiseResistance*) * 2);
 }
 
 void lefiNoiseEdge::clear() {
-  int                  i;
+  int i;
   lefiNoiseResistance* r;
-  int                  maxr = numResistances_;
+  int maxr = numResistances_;
 
   for (i = 0; i < maxr; i++) {
     r = resistances_[i];
@@ -222,7 +219,7 @@ void lefiNoiseEdge::clear() {
     lefFree((char*)r);
   }
 
-  edge_           = 0;
+  edge_ = 0;
   numResistances_ = 0;
 }
 
@@ -243,13 +240,13 @@ void lefiNoiseEdge::addResistanceNumber(double d) {
 void lefiNoiseEdge::addResistance() {
   lefiNoiseResistance* r;
   if (numResistances_ == resistancesAllocated_) {
-    int                   max;
+    int max;
     lefiNoiseResistance** ne;
-    int                   i;
+    int i;
 
     if (resistancesAllocated_ == 0) {
       max = resistancesAllocated_ = 2;
-      numResistances_             = 0;
+      numResistances_ = 0;
     } else {
       max = resistancesAllocated_ = numResistances_ * 2;
     }
@@ -290,15 +287,15 @@ double lefiNoiseEdge::edge() { return edge_; }
 lefiNoiseTable::lefiNoiseTable() { Init(); }
 
 void lefiNoiseTable::Init() {
-  numEdges_       = 0;
+  numEdges_ = 0;
   edgesAllocated_ = 2;
-  edges_          = (lefiNoiseEdge**)lefMalloc(sizeof(lefiNoiseEdge*) * 2);
+  edges_ = (lefiNoiseEdge**)lefMalloc(sizeof(lefiNoiseEdge*) * 2);
 }
 
 void lefiNoiseTable::clear() {
-  int            i;
+  int i;
   lefiNoiseEdge* r;
-  int            max = numEdges_;
+  int max = numEdges_;
 
   for (i = 0; i < max; i++) {
     r = edges_[i];
@@ -323,13 +320,13 @@ void lefiNoiseTable::setup(int i) {
 void lefiNoiseTable::newEdge() {
   lefiNoiseEdge* r;
   if (numEdges_ == edgesAllocated_) {
-    int             max;
+    int max;
     lefiNoiseEdge** ne;
-    int             i;
+    int i;
 
     if (edgesAllocated_ == 0) {
       max = edgesAllocated_ = 2;
-      numEdges_             = 0;
+      numEdges_ = 0;
     } else {
       max = edgesAllocated_ = numEdges_ * 2;
     }
@@ -387,9 +384,9 @@ lefiCorrectionVictim::lefiCorrectionVictim(double d) { Init(d); }
 void lefiCorrectionVictim::Init(double d) {
   length_ = d;
 
-  numCorrections_       = 0;
+  numCorrections_ = 0;
   correctionsAllocated_ = 2;
-  corrections_          = (double*)lefMalloc(sizeof(double) * 2);
+  corrections_ = (double*)lefMalloc(sizeof(double) * 2);
 }
 
 void lefiCorrectionVictim::clear() { numCorrections_ = 0; }
@@ -403,13 +400,13 @@ lefiCorrectionVictim::~lefiCorrectionVictim() { Destroy(); }
 
 void lefiCorrectionVictim::addVictimCorrection(double d) {
   if (numCorrections_ == correctionsAllocated_) {
-    int     max;
+    int max;
     double* ne;
-    int     i;
+    int i;
 
     if (correctionsAllocated_ == 0) {
       max = correctionsAllocated_ = 2;
-      numCorrections_             = 0;
+      numCorrections_ = 0;
     } else {
       max = correctionsAllocated_ = numCorrections_ * 2;
     }
@@ -438,19 +435,19 @@ double lefiCorrectionVictim::length() { return length_; }
 lefiCorrectionResistance::lefiCorrectionResistance() { Init(); }
 
 void lefiCorrectionResistance::Init() {
-  numNums_       = 0;
+  numNums_ = 0;
   numsAllocated_ = 1;
-  nums_          = (double*)lefMalloc(sizeof(double) * 1);
+  nums_ = (double*)lefMalloc(sizeof(double) * 1);
 
-  numVictims_       = 0;
+  numVictims_ = 0;
   victimsAllocated_ = 2;
-  victims_          = (lefiCorrectionVictim**)lefMalloc(sizeof(lefiCorrectionVictim*) * 2);
+  victims_ = (lefiCorrectionVictim**)lefMalloc(sizeof(lefiCorrectionVictim*) * 2);
 }
 
 void lefiCorrectionResistance::clear() {
-  int                   i;
+  int i;
   lefiCorrectionVictim* r;
-  int                   max = numVictims_;
+  int max = numVictims_;
 
   for (i = 0; i < max; i++) {
     r = victims_[i];
@@ -458,7 +455,7 @@ void lefiCorrectionResistance::clear() {
     lefFree((char*)r);
   }
   numVictims_ = 0;
-  numNums_    = 0;
+  numNums_ = 0;
 }
 
 void lefiCorrectionResistance::Destroy() {
@@ -471,13 +468,13 @@ lefiCorrectionResistance::~lefiCorrectionResistance() { Destroy(); }
 
 void lefiCorrectionResistance::addResistanceNumber(double d) {
   if (numNums_ == numsAllocated_) {
-    int     max;
+    int max;
     double* ne;
-    int     i;
+    int i;
 
     if (numsAllocated_) {
       max = numsAllocated_ = 2;
-      numNums_             = 0;
+      numNums_ = 0;
     } else {
       max = numsAllocated_ = numNums_ * 2;
     }
@@ -501,13 +498,13 @@ void lefiCorrectionResistance::addVictimCorrection(double d) {
 void lefiCorrectionResistance::addVictimLength(double d) {
   lefiCorrectionVictim* r;
   if (numVictims_ == victimsAllocated_) {
-    int                    max;
+    int max;
     lefiCorrectionVictim** ne;
-    int                    i;
+    int i;
 
     if (victimsAllocated_ == 0) {
       max = victimsAllocated_ = 2;
-      numVictims_             = 0;
+      numVictims_ = 0;
     } else {
       max = victimsAllocated_ = numVictims_ * 2;
     }
@@ -542,15 +539,15 @@ lefiCorrectionEdge::lefiCorrectionEdge() { Init(); }
 void lefiCorrectionEdge::Init() {
   edge_ = 0;
 
-  numResistances_       = 0;
+  numResistances_ = 0;
   resistancesAllocated_ = 2;
-  resistances_          = (lefiCorrectionResistance**)lefMalloc(sizeof(lefiCorrectionResistance*) * 2);
+  resistances_ = (lefiCorrectionResistance**)lefMalloc(sizeof(lefiCorrectionResistance*) * 2);
 }
 
 void lefiCorrectionEdge::clear() {
-  int                       i;
+  int i;
   lefiCorrectionResistance* r;
-  int                       maxr = numResistances_;
+  int maxr = numResistances_;
 
   for (i = 0; i < maxr; i++) {
     r = resistances_[i];
@@ -558,7 +555,7 @@ void lefiCorrectionEdge::clear() {
     lefFree((char*)r);
   }
 
-  edge_           = 0;
+  edge_ = 0;
   numResistances_ = 0;
 }
 
@@ -579,13 +576,13 @@ void lefiCorrectionEdge::addResistanceNumber(double d) {
 void lefiCorrectionEdge::addResistance() {
   lefiCorrectionResistance* r;
   if (numResistances_ == resistancesAllocated_) {
-    int                        max;
+    int max;
     lefiCorrectionResistance** ne;
-    int                        i;
+    int i;
 
     if (resistancesAllocated_ == 0) {
       max = resistancesAllocated_ = 2;
-      numResistances_             = 0;
+      numResistances_ = 0;
     } else {
       max = resistancesAllocated_ = numResistances_ * 2;
     }
@@ -626,15 +623,15 @@ double lefiCorrectionEdge::edge() { return edge_; }
 lefiCorrectionTable::lefiCorrectionTable() { Init(); }
 
 void lefiCorrectionTable::Init() {
-  numEdges_       = 0;
+  numEdges_ = 0;
   edgesAllocated_ = 2;
-  edges_          = (lefiCorrectionEdge**)lefMalloc(sizeof(lefiCorrectionEdge*) * 2);
+  edges_ = (lefiCorrectionEdge**)lefMalloc(sizeof(lefiCorrectionEdge*) * 2);
 }
 
 void lefiCorrectionTable::clear() {
-  int                 i;
+  int i;
   lefiCorrectionEdge* r;
-  int                 max = numEdges_;
+  int max = numEdges_;
 
   for (i = 0; i < max; i++) {
     r = edges_[i];
@@ -659,13 +656,13 @@ void lefiCorrectionTable::setup(int i) {
 void lefiCorrectionTable::newEdge() {
   lefiCorrectionEdge* r;
   if (numEdges_ == edgesAllocated_) {
-    int                  max;
+    int max;
     lefiCorrectionEdge** ne;
-    int                  i;
+    int i;
 
     if (edgesAllocated_ == 0) {
       max = edgesAllocated_ = 2;
-      numEdges_             = 0;
+      numEdges_ = 0;
     } else {
       max = edgesAllocated_ = numEdges_ * 2;
     }

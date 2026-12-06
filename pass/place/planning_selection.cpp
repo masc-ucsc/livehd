@@ -1,11 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "fnv1a.hpp"
 #include "planning_selection.hpp"
 
 #include <cmath>
 #include <iomanip>
 #include <ostream>
 #include <stdexcept>
+
+#include "fnv1a.hpp"
 
 namespace livehd::placement {
 Planning_selection::Planning_selection(double max_degradation_ps) : limit(max_degradation_ps) {
@@ -19,12 +20,12 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
     throw std::invalid_argument("planning candidates require a valid reference and increasing round numbers");
   }
   Sample sample;
-  sample.round         = round;
+  sample.round = round;
   sample.routing_score = routing_score;
-  sample.capacity_fit  = capacity_fit;
-  sample.ranking_only  = timing.ranking_only;
-  uint64_t   scope     = 14695981039346656037ULL;
-  const auto include   = [&](std::string_view label, double slack, bool clock) {
+  sample.capacity_fit = capacity_fit;
+  sample.ranking_only = timing.ranking_only;
+  uint64_t scope = 14695981039346656037ULL;
+  const auto include = [&](std::string_view label, double slack, bool clock) {
     if (clock || !std::isfinite(slack) || !(timing.time_unit_ps > 0) || !std::isfinite(timing.time_unit_ps)) {
       return;
     }
@@ -36,7 +37,7 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
     ++sample.data_pins;
     // All Feedback layouts enumerate labels in sorted order. Reject a changed
     // finite data-pin scope rather than reward a missing formerly critical pin.
-    scope  = livehd::hash_util::fnv1a64(label, scope);
+    scope = livehd::hash_util::fnv1a64(label, scope);
     scope *= livehd::hash_util::kFnv1a64_prime;  // NUL separator between physical pin identities
   };
   if (timing.ranking()) {
@@ -55,7 +56,7 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
   }
   if (samples.empty()) {
     sample.accepted = limit < 0 || sample.worst_data_slack_ps.has_value();
-    sample.reason   = sample.accepted ? "reference" : "reference_timing_missing";
+    sample.reason = sample.accepted ? "reference" : "reference_timing_missing";
     reference_scope = scope;
   } else {
     const auto& reference = samples.front();
@@ -65,25 +66,22 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
       sample.reason = "routing_worse";
     } else if (limit >= 0 && !sample.worst_data_slack_ps) {
       sample.reason = "timing_missing";
-    } else if (limit >= 0
-               && (sample.ranking_only != reference.ranking_only || scope != reference_scope
-                   || sample.data_pins != reference.data_pins)) {
+    } else if (limit >= 0 && (sample.ranking_only != reference.ranking_only || scope != reference_scope || sample.data_pins != reference.data_pins)) {
       sample.reason = "timing_view_changed";
     } else if (limit >= 0 && *sample.worst_data_slack_ps < *reference.worst_data_slack_ps - limit) {
       sample.reason = "timing_degraded";
     } else {
       sample.accepted = true;
-      sample.reason   = "accepted";
+      sample.reason = "accepted";
     }
   }
   samples.push_back(std::move(sample));
   if (samples.back().accepted) {
-    selected        = round;
+    selected = round;
     incumbent_score = routing_score;
-    incumbent_fits  = capacity_fit;
+    incumbent_fits = capacity_fit;
   } else if (samples.size() == 1) {
-    throw std::runtime_error(
-        "legroute planning timing guard requires finite nonclock data-pin slack on the initial measured candidate");
+    throw std::runtime_error("legroute planning timing guard requires finite nonclock data-pin slack on the initial measured candidate");
   }
   return samples.back().accepted;
 }
@@ -128,8 +126,8 @@ void Planning_selection::write(std::ostream& out) const {
     out << (i ? "," : "") << "{\"round\":" << s.round << ",\"routing_score\":" << s.routing_score << ",\"worst_data_slack_ps\":";
     number(s.worst_data_slack_ps);
     out << ",\"data_pins\":" << s.data_pins << ",\"capacity_fit\":" << (s.capacity_fit ? "true" : "false")
-        << ",\"ranking_only\":" << (s.ranking_only ? "true" : "false")
-        << ",\"accepted\":" << (s.accepted ? "true" : "false") << ",\"reason\":" << std::quoted(s.reason) << '}';
+        << ",\"ranking_only\":" << (s.ranking_only ? "true" : "false") << ",\"accepted\":" << (s.accepted ? "true" : "false")
+        << ",\"reason\":" << std::quoted(s.reason) << '}';
   }
   out << "]}\n";
 }

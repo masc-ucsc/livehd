@@ -18,11 +18,7 @@ namespace livehd::timing::fast::test {
 
 inline std::string linear(const char* name, double a, double c, double k) {
   const double base = a * k, slope = 0.1;
-  return std::format("{}(normal) {{ values(\"{:.9g}, {:.9g}\", \"{:.9g}, {:.9g}\"); }}",
-                     name,
-                     base,
-                     base + 100 * c,
-                     base + 100 * slope,
+  return std::format("{}(normal) {{ values(\"{:.9g}, {:.9g}\", \"{:.9g}, {:.9g}\"); }}", name, base, base + 100 * c, base + 100 * slope,
                      base + 100 * slope + 100 * c);
 }
 inline std::string comb(const char* related, const char* sense, double rise, double fall, double k, const char* when = "") {
@@ -30,17 +26,11 @@ inline std::string comb(const char* related, const char* sense, double rise, dou
   if (*when != 0) {
     text += std::format("when : \"{}\"; ", when);
   }
-  text += linear("cell_rise", rise, 2, k) + linear("cell_fall", fall, 2, k) + linear("rise_transition", 5, .2, k)
-          + linear("fall_transition", 6, .2, k) + " }";
+  text += linear("cell_rise", rise, 2, k) + linear("cell_fall", fall, 2, k) + linear("rise_transition", 5, .2, k) + linear("fall_transition", 6, .2, k) + " }";
   return text;
 }
 inline std::string constant(const char* name, double value, double k) {
-  return std::format("{}(setup) {{ values(\"{:.9g}, {:.9g}\", \"{:.9g}, {:.9g}\"); }}",
-                     name,
-                     value * k,
-                     value * k,
-                     value * k,
-                     value * k);
+  return std::format("{}(setup) {{ values(\"{:.9g}, {:.9g}\", \"{:.9g}, {:.9g}\"); }}", name, value * k, value * k, value * k, value * k);
 }
 
 inline std::string library_text(double k, std::string_view without = "") {
@@ -59,7 +49,7 @@ library(test) {
     index_1("0, 100"); index_2("0, 100");
   }
 )lib";
-  const auto  add  = [&](std::string_view name, const std::string& body) {
+  const auto add = [&](std::string_view name, const std::string& body) {
     if (name != without) {
       text += body;
     }
@@ -77,9 +67,8 @@ library(test) {
       "cell(XOR2B) { area : 11; pin(A) { direction : input; capacitance : 3; } pin(B) { direction : input; capacitance : 3; } "
       "pin(Y) { direction : output; function : \"A^B\"; "
           + comb("A", "non_unate", 18, 20, k) + comb("B", "non_unate", 18, 20, k) + " } }\n");
-  add("BUF",
-      "cell(BUF) { area : 4; pin(A) { direction : input; capacitance : 3; } pin(Y) { direction : output; function : \"A\"; "
-          + comb("A", "positive_unate", 20, 22, k) + " } }\n");
+  add("BUF", "cell(BUF) { area : 4; pin(A) { direction : input; capacitance : 3; } pin(Y) { direction : output; function : \"A\"; "
+                 + comb("A", "positive_unate", 20, 22, k) + " } }\n");
   add("XOR2",
       "cell(XOR2) { area : 8; pin(A) { direction : input; capacitance : 2; } pin(B) { direction : input; capacitance : 2; } "
       "pin(Y) { direction : output; function : \"A^B\"; "

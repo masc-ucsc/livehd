@@ -26,8 +26,8 @@ Rule_check check_landing_layers(const Technology& tech, const std::array<Shape, 
 // existing error ordering. The public intrinsic checker supplies no site checks.
 // All containment and enclosure arithmetic uses one common coordinate frame.
 template <typename Check_position>
-Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu, std::span<const Shape> shapes,
-                                            const std::array<Shape, 2>& landings, const Check_position& check_position) {
+Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu, std::span<const Shape> shapes, const std::array<Shape, 2>& landings,
+                                            const Check_position& check_position) {
   const auto fail = [](const std::string& message) {
     return Signal_via_intrinsic_check{
         {false, message}
@@ -45,7 +45,7 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
     if (shapes.size() != 3) {
       return fail("signal via requires two metal shapes and one cut");
     }
-    const Shape*        cut = nullptr;
+    const Shape* cut = nullptr;
     std::array<bool, 2> covered{};
     for (const auto& s : shapes) {
       if (const auto positioned = check_position(s); !positioned.legal) {
@@ -79,14 +79,14 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
     }
     // MINIMUMCUT: a wide landing needs more cuts than a signal via has.
     const auto width_um = [&](const Shape& s) { return std::min(s.rect.xh - s.rect.xl, s.rect.yh - s.rect.yl) / double(dbu); };
-    const bool swapped  = b < a;
+    const bool swapped = b < a;
     if (minimum_cuts(tech, *std::min(a, b), *std::max(a, b), width_um(landings[swapped]), width_um(landings[!swapped])) > 1) {
       return fail("MINIMUMCUT needs a multi-cut via");
     }
-    const auto&                  rule    = tech.cut_layers.at(cut->layer);
-    const auto                   spacing = signal_cut_spacing(rule, dbu);
-    std::set<std::string>        single_cut;
-    const auto                   classes = cut_classes(rule, dbu, &single_cut);
+    const auto& rule = tech.cut_layers.at(cut->layer);
+    const auto spacing = signal_cut_spacing(rule, dbu);
+    std::set<std::string> single_cut;
+    const auto classes = cut_classes(rule, dbu, &single_cut);
     const std::array<int64_t, 2> cut_size{std::llround(cut->rect.xh - cut->rect.xl), std::llround(cut->rect.yh - cut->rect.yl)};
     if (classes.empty()) {
       const auto width = rule.width * dbu;
@@ -99,22 +99,20 @@ Signal_via_intrinsic_check check_intrinsics(const Technology& tech, int64_t dbu,
       }
     }
     for (const auto& landing : landings) {
-      const auto                   layer = std::find(tech.routing_layers.begin(), tech.routing_layers.end(), landing.layer);
-      const bool                   above = layer == std::max(a, b);
-      const std::array<int64_t, 2> extent{std::llround(landing.rect.xh - landing.rect.xl),
-                                          std::llround(landing.rect.yh - landing.rect.yl)};
+      const auto layer = std::find(tech.routing_layers.begin(), tech.routing_layers.end(), landing.layer);
+      const bool above = layer == std::max(a, b);
+      const std::array<int64_t, 2> extent{std::llround(landing.rect.xh - landing.rect.xl), std::llround(landing.rect.yh - landing.rect.yl)};
       const auto enclosures = cut_enclosures(rule, dbu, classes, cut_size, above, tech.layers.at(landing.layer), extent);
       if (std::none_of(enclosures.begin(), enclosures.end(), [&](const auto& e) {
-            return cut->rect.xl - landing.rect.xl >= e[0] && landing.rect.xh - cut->rect.xh >= e[0]
-                   && cut->rect.yl - landing.rect.yl >= e[1] && landing.rect.yh - cut->rect.yh >= e[1];
+            return cut->rect.xl - landing.rect.xl >= e[0] && landing.rect.xh - cut->rect.xh >= e[0] && cut->rect.yl - landing.rect.yl >= e[1]
+                   && landing.rect.yh - cut->rect.yh >= e[1];
           })) {
         return fail("signal cut enclosure");
       }
     }
     return {
         {true, {}},
-        static_cast<size_t>(cut - shapes.data()),
-        spacing
+        static_cast<size_t>(cut - shapes.data()), spacing
     };
   } catch (const std::exception& e) {
     return fail(e.what());
@@ -127,9 +125,9 @@ Signal_via_intrinsic_check check_signal_via_intrinsics(const Technology& tech, i
   return check_intrinsics(tech, dbu, via_shapes, landings, [](const Shape&) { return Rule_check{true, {}}; });
 }
 
-Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const Signal_metal_rules& rules,
-                            const Routing_occupancy& occupancy, const Route_via& via, int64_t x, int64_t y,
-                            const std::array<Shape, 2>& landings, const std::string& own_net, std::span<const Shape> owner_union) {
+Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const Signal_metal_rules& rules, const Routing_occupancy& occupancy,
+                            const Route_via& via, int64_t x, int64_t y, const std::array<Shape, 2>& landings, const std::string& own_net,
+                            std::span<const Shape> owner_union) {
   const auto fail = [](const std::string& message) { return Rule_check{false, message}; };
   if (fp.dbu <= 0 || fp.dbu > INT32_MAX || x < INT32_MIN || x > INT32_MAX || y < INT32_MIN || y > INT32_MAX) {
     return fail("invalid via units/position");
@@ -176,16 +174,14 @@ Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const S
     const auto& cut = shapes[intrinsic.cut_index];
     if (tech.width_via_rules.contains(cut.layer)) {
       const auto width = [&](const Shape& s) { return std::min(s.rect.xh - s.rect.xl, s.rect.yh - s.rect.yl) / fp.dbu; };
-      const bool ordered
-          = std::ranges::find(tech.routing_layers, landings[0].layer) < std::ranges::find(tech.routing_layers, landings[1].layer);
-      if (!mapped_via(tech, cut.layer, width(landings[ordered ? 0 : 1]), width(landings[ordered ? 1 : 0]), false, via.name)
-               .value_or(true)) {
+      const bool ordered = std::ranges::find(tech.routing_layers, landings[0].layer) < std::ranges::find(tech.routing_layers, landings[1].layer);
+      if (!mapped_via(tech, cut.layer, width(landings[ordered ? 0 : 1]), width(landings[ordered ? 1 : 0]), false, via.name).value_or(true)) {
         return fail("metal width via map");
       }
     }
     // Same-net cuts still need spacing. A trial cannot reuse an existing cut
     // implicitly; shared via reuse is an explicit routing-graph operation.
-    const auto  cut_reach = std::max(intrinsic.cut_spacing, rules.obstruction_clearance(cut.layer));
+    const auto cut_reach = std::max(intrinsic.cut_spacing, rules.obstruction_clearance(cut.layer));
     for (auto id : occupancy.query(cut.layer, cut.rect, cut_reach)) {
       if (violates_cut_spacing(occupancy.at(id).shape, cut.rect, intrinsic.cut_spacing, fp.dbu, tech.clearance_measure)) {
         return fail("signal cut spacing");

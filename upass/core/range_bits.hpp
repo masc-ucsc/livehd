@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <algorithm>
@@ -48,32 +48,24 @@ inline Dlop signed_min_from_bits(uint32_t bits) {
 }
 
 // Convenience: pick the right max/min pair by signedness.
-inline Dlop max_from_bits(uint32_t bits, bool is_signed) {
-  return is_signed ? signed_max_from_bits(bits) : unsigned_max_from_bits(bits);
-}
-inline Dlop min_from_bits(uint32_t bits, bool is_signed) {
-  return is_signed ? signed_min_from_bits(bits) : unsigned_min_from_bits(bits);
-}
+inline Dlop max_from_bits(uint32_t bits, bool is_signed) { return is_signed ? signed_max_from_bits(bits) : unsigned_max_from_bits(bits); }
+inline Dlop min_from_bits(uint32_t bits, bool is_signed) { return is_signed ? signed_min_from_bits(bits) : unsigned_min_from_bits(bits); }
 
 // `.[bits]` of a declared integer range [min, max]: the magnitude width when
 // min is non-negative, else the wider two's-complement width of the bounds.
 inline int64_t range_bits(const Dlop& max, const Dlop& min) {
-  return min.is_negative() ? std::max<int64_t>(max.get_signed_bits(), min.get_signed_bits())
-                           : static_cast<int64_t>(max.get_payload_bits());
+  return min.is_negative() ? std::max<int64_t>(max.get_signed_bits(), min.get_signed_bits()) : static_cast<int64_t>(max.get_payload_bits());
 }
 
 // `.[bits]` of an UNTYPED comptime integer (user ruling 2026-09-27 (6)): as wide
 // as its value, the minimal width that holds it (13 -> 4, 0 -> 1, -4 -> 3).
-inline int64_t value_bits(const Dlop& v) {
-  return v.is_negative() ? static_cast<int64_t>(v.get_signed_bits()) : std::max<int64_t>(1, v.get_payload_bits());
-}
+inline int64_t value_bits(const Dlop& v) { return v.is_negative() ? static_cast<int64_t>(v.get_signed_bits()) : std::max<int64_t>(1, v.get_payload_bits()); }
 
 // The one bool<->integer conversion advice (06-functions.md "Boolean ports"),
 // the tail of every hint that rejects mixing the two (typecheck operators and
 // stores, the front end's initializer check). Never `Signed(b)`: it
 // reinterprets the bit, so `Signed(true) == -1`.
-inline constexpr std::string_view kBoolIntCastHint
-    = "`U1(b)` turns a Bool into a bit (true == 1); `x != 0` or `Bool(x)` turns an integer into a Bool";
+inline constexpr std::string_view kBoolIntCastHint = "`U1(b)` turns a Bool into a bit (true == 1); `x != 0` or `Bool(x)` turns an integer into a Bool";
 
 // Built-in scalar typecast classification. Recognizes the callable names
 // prp2lnast emits for a type-constructor cast (docs 07-typesystem: the type
@@ -94,8 +86,8 @@ enum class Typecast_kind : uint8_t { to_signed, to_uint, to_string, to_sized, to
 
 struct Typecast_info {
   Typecast_kind kind{Typecast_kind::to_uint};
-  bool          sized_signed = false;  // to_sized only: S<N> (true) vs U<N> (false)
-  int           sized_bits   = 0;      // to_sized only: the N in U<N>/S<N>
+  bool sized_signed = false;  // to_sized only: S<N> (true) vs U<N> (false)
+  int sized_bits = 0;         // to_sized only: the N in U<N>/S<N>
 };
 
 inline std::optional<Typecast_info> classify_typecast(std::string_view fname) {
@@ -123,7 +115,7 @@ inline std::optional<Typecast_info> classify_typecast(std::string_view fname) {
     }
     Typecast_info ti{Typecast_kind::to_sized};
     ti.sized_signed = (fname[0] == 'S');
-    ti.sized_bits   = std::stoi(std::string(fname.substr(1)));
+    ti.sized_bits = std::stoi(std::string(fname.substr(1)));
     return ti;
   }
   return std::nullopt;

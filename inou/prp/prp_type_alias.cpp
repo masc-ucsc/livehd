@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "prp_type_alias.hpp"
 
@@ -66,22 +66,21 @@ Param parse_param(std::string_view node_text) {
   Param p;
   try {
     prpparse::Source_buffer buf("", std::string(node_text));
-    prpparse::Lexer         lex(buf);
-    const auto              toks = lex.tokenize();
+    prpparse::Lexer lex(buf);
+    const auto toks = lex.tokenize();
     if (toks.empty()) {
       return p;
     }
-    p.name    = std::string(toks.front().text);
+    p.name = std::string(toks.front().text);
     int depth = 0;
     for (const Token& t : toks) {
       if (t.kind == Token_kind::lparen || t.kind == Token_kind::lbracket || t.kind == Token_kind::lbrace || t.kind == Token_kind::lt) {
         ++depth;
-      } else if (t.kind == Token_kind::rparen || t.kind == Token_kind::rbracket || t.kind == Token_kind::rbrace
-                 || t.kind == Token_kind::gt) {
+      } else if (t.kind == Token_kind::rparen || t.kind == Token_kind::rbracket || t.kind == Token_kind::rbrace || t.kind == Token_kind::gt) {
         --depth;
       } else if (t.kind == Token_kind::assign && depth == 0) {
         p.default_text = std::string(trim(node_text.substr(t.end_byte)));
-        p.has_default  = true;
+        p.has_default = true;
         break;
       }
     }
@@ -104,10 +103,10 @@ std::string rewrite_names(std::string_view text, const std::map<std::string, std
     return std::string(text);
   }
   prpparse::Source_buffer buf("", std::string(text));
-  prpparse::Lexer         lex(buf);
-  const auto              toks = lex.tokenize();
-  std::string             out;
-  size_t                  cursor = 0;
+  prpparse::Lexer lex(buf);
+  const auto toks = lex.tokenize();
+  std::string out;
+  size_t cursor = 0;
   for (size_t i = 0; i < toks.size(); ++i) {
     const Token& t = toks[i];
     if (t.kind != Token_kind::ident) {
@@ -169,15 +168,15 @@ std::optional<Template> template_from_statement(std::string_view src, const Ast*
   if (st == nullptr || st->kind != Kind::type_statement) {
     return std::nullopt;
   }
-  const Ast* gen   = kid_with_field(st, Field::f_generic);
+  const Ast* gen = kid_with_field(st, Field::f_generic);
   const Ast* alias = kid_with_field(st, Field::f_alias);
-  const Ast* name  = kid_with_field(st, Field::f_name);
+  const Ast* name = kid_with_field(st, Field::f_name);
   if (gen == nullptr || alias == nullptr || name == nullptr) {
     return std::nullopt;
   }
   Template t;
-  t.name   = std::string(text_of(src, name));
-  t.body   = std::string(trim(text_of(src, alias)));
+  t.name = std::string(text_of(src, name));
+  t.body = std::string(trim(text_of(src, alias)));
   t.is_pub = kid_with_field(st, Field::f_pub) != nullptr;
   for (const Ast* item : gen->kids) {
     if (item->kind == Kind::comment) {
@@ -195,8 +194,8 @@ Unit_templates scan_unit(std::string_view path, std::string_view source) {
   Unit_templates out;
   try {
     prpparse::Source_buffer buf{std::string(path), std::string(source)};
-    prpparse::Parser        parser(buf);
-    Ast*                    root = parser.parse_ast();
+    prpparse::Parser parser(buf);
+    Ast* root = parser.parse_ast();
     if (root == nullptr) {
       return out;
     }
@@ -230,8 +229,8 @@ std::set<std::string> scan_unit_combs(std::string_view path, std::string_view so
   std::set<std::string> out;
   try {
     prpparse::Source_buffer buf{std::string(path), std::string(source)};
-    prpparse::Parser        parser(buf);
-    Ast*                    root = parser.parse_ast();
+    prpparse::Parser parser(buf);
+    Ast* root = parser.parse_ast();
     if (root == nullptr) {
       return out;
     }
@@ -256,9 +255,9 @@ Expansion expand(const Template& t, const std::vector<Arg>& args, std::string_vi
   Expansion r;
   const auto fail = [&](std::string code, std::string msg, std::string hint) {
     r.text.clear();
-    r.error_code    = std::move(code);
+    r.error_code = std::move(code);
     r.error_message = std::move(msg);
-    r.error_hint    = std::move(hint);
+    r.error_hint = std::move(hint);
     return r;
   };
 
@@ -269,20 +268,15 @@ Expansion expand(const Template& t, const std::vector<Arg>& args, std::string_vi
   sig = "<" + sig + ">";
 
   std::map<std::string, std::string> bound;
-  size_t                             positional = 0;
+  size_t positional = 0;
   for (const auto& a : args) {
     if (!a.name.empty()) {
       continue;
     }
     if (positional >= t.params.size()) {
       return fail("type-alias-arity",
-                  std::format("type alias `{}{}` takes {} generic argument{}, but {} {} given",
-                              t.name,
-                              sig,
-                              t.params.size(),
-                              t.params.size() == 1 ? "" : "s",
-                              args.size(),
-                              args.size() == 1 ? "was" : "were"),
+                  std::format("type alias `{}{}` takes {} generic argument{}, but {} {} given", t.name, sig, t.params.size(), t.params.size() == 1 ? "" : "s",
+                              args.size(), args.size() == 1 ? "was" : "were"),
                   "drop the extra argument");
     }
     bound[t.params[positional++].name] = a.text;
@@ -296,13 +290,11 @@ Expansion expand(const Template& t, const std::vector<Arg>& args, std::string_vi
       known = known || p.name == a.name;
     }
     if (!known) {
-      return fail("unknown-generic-name",
-                  std::format("type alias `{}{}` has no generic named `{}`", t.name, sig, a.name),
+      return fail("unknown-generic-name", std::format("type alias `{}{}` has no generic named `{}`", t.name, sig, a.name),
                   "bind one of its generics by name, e.g. `" + t.name + "<" + (t.params.empty() ? "" : t.params.front().name) + "=…>`");
     }
     if (!bound.emplace(a.name, a.text).second) {
-      return fail("type-alias-duplicate-binding",
-                  std::format("generic `{}` of type alias `{}` is bound twice", a.name, t.name),
+      return fail("type-alias-duplicate-binding", std::format("generic `{}` of type alias `{}` is bound twice", a.name, t.name),
                   "bind each generic once, positionally or by name");
     }
   }
@@ -326,8 +318,7 @@ Expansion expand(const Template& t, const std::vector<Arg>& args, std::string_vi
       continue;
     }
     if (!p.has_default) {
-      return fail("missing-generic-argument",
-                  std::format("type alias `{}{}` needs a value for generic `{}`", t.name, sig, p.name),
+      return fail("missing-generic-argument", std::format("type alias `{}{}` needs a value for generic `{}`", t.name, sig, p.name),
                   "write `" + t.name + "<" + p.name + "=…>` or give the generic a default in the alias");
     }
     std::string text;

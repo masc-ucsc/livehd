@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "pass_lnastfmt.hpp"
 
@@ -42,8 +42,8 @@ void Pass_lnastfmt::fmt_begin(Eprp_var& var) {
 //   dump as `(L,P)`; line/fname resolve from the node's SourceId
 //   when one is attached.
 static std::string node_loc(const Lnast* ln, const Lnast_nid& it) {
-  const auto  span = ln->span_of(it);
-  std::string s    = std::format("[{},{}", level_of(it), pos_of(it));
+  const auto span = ln->span_of(it);
+  std::string s = std::format("[{},{}", level_of(it), pos_of(it));
   if (span.start_line) {
     s += std::format(" line {}", *span.start_line);
   }
@@ -61,15 +61,15 @@ static std::string node_loc(const Lnast* ln, const Lnast_nid& it) {
 // source that exercised the bug.
 template <typename... Args>
 [[noreturn]] static void fmt_error(const Lnast* ln, const Lnast_nid& nid, std::format_string<Args...> fmt, Args&&... args) {
-  auto msg      = std::format(fmt, std::forward<Args>(args)...);
+  auto msg = std::format(fmt, std::forward<Args>(args)...);
   auto msg_copy = msg;
   livehd::diag::sink().stage(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = "lnast-malformed",
+      .code = "lnast-malformed",
       .category = "internal",
-      .pass     = "pass.lnastfmt",
-      .message  = std::move(msg),
-      .span     = ln->span_of(nid),
+      .pass = "pass.lnastfmt",
+      .message = std::move(msg),
+      .span = ln->span_of(nid),
   });
   throw Eprp::parser_error(Pass::eprp, msg_copy);
 }
@@ -129,10 +129,10 @@ static bool is_valid_ref_text(std::string_view name, bool numeric_segment_ok = f
     // Yosys netlist wire `\0\_T_156_x[1:0]`), it appends the SSA suffix AFTER
     // the closing backtick (`…`___ssa_1). The suffix is pure alnum, so the
     // result is still an unambiguous single ref — accept it on round-trip.
-    constexpr std::string_view ssa_tail   = "___ssa_";
+    constexpr std::string_view ssa_tail = "___ssa_";
     constexpr std::string_view close_tail = "`___ssa_";  // closing backtick + marker
-    size_t                     close;
-    std::string_view           tail;
+    size_t close;
+    std::string_view tail;
     if (name.back() == '`') {
       close = name.size() - 1;
     } else {
@@ -227,22 +227,18 @@ static bool is_valid_ref_text(std::string_view name, bool numeric_segment_ok = f
 //   - `if` / `while` / `cassert`: ALL ref children are reads (no write at
 //     position 0), so this returns false for those — handled by the caller.
 static bool parent_writes_pos0(Lnast_ntype::Lnast_ntype_int pt) {
-  return Lnast_ntype::is_store(pt) || Lnast_ntype::is_declare(pt) || Lnast_ntype::is_dp_assign(pt)
-         || Lnast_ntype::is_delay_assign(pt) || Lnast_ntype::is_log_and(pt) || Lnast_ntype::is_log_or(pt)
-         || Lnast_ntype::is_log_not(pt) || Lnast_ntype::is_bit_and(pt) || Lnast_ntype::is_bit_or(pt) || Lnast_ntype::is_bit_not(pt)
-         || Lnast_ntype::is_bit_xor(pt) || Lnast_ntype::is_red_and(pt) || Lnast_ntype::is_red_or(pt) || Lnast_ntype::is_red_xor(pt)
-         || Lnast_ntype::is_popcount(pt) || Lnast_ntype::is_plus(pt) || Lnast_ntype::is_minus(pt) || Lnast_ntype::is_mult(pt)
-         || Lnast_ntype::is_div(pt) || Lnast_ntype::is_mod(pt) || Lnast_ntype::is_shl(pt) || Lnast_ntype::is_sra(pt)
-         || Lnast_ntype::is_sext(pt) || Lnast_ntype::is_set_mask(pt) || Lnast_ntype::is_get_mask(pt)
-         || Lnast_ntype::is_concat(pt) || Lnast_ntype::is_eq(pt)
-         || Lnast_ntype::is_ne(pt) || Lnast_ntype::is_lt(pt) || Lnast_ntype::is_le(pt) || Lnast_ntype::is_gt(pt)
-         || Lnast_ntype::is_ge(pt) || Lnast_ntype::is_tuple_add(pt) || Lnast_ntype::is_tuple_get(pt)
-         || Lnast_ntype::is_type_spec(pt) || Lnast_ntype::is_tuple_concat(pt) || Lnast_ntype::is_attr_set(pt)
-         || Lnast_ntype::is_attr_get(pt) || Lnast_ntype::is_func_call(pt) || Lnast_ntype::is_func_def(pt)
-         || Lnast_ntype::is_range(pt) || Lnast_ntype::is_func_does(pt) || Lnast_ntype::is_func_equals(pt)
-         || Lnast_ntype::is_func_in(pt) || Lnast_ntype::is_func_has(pt) || Lnast_ntype::is_func_case(pt)
-         || Lnast_ntype::is_func_break(pt) || Lnast_ntype::is_func_continue(pt) || Lnast_ntype::is_func_return(pt)
-         || Lnast_ntype::is_for(pt);
+  return Lnast_ntype::is_store(pt) || Lnast_ntype::is_declare(pt) || Lnast_ntype::is_dp_assign(pt) || Lnast_ntype::is_delay_assign(pt)
+         || Lnast_ntype::is_log_and(pt) || Lnast_ntype::is_log_or(pt) || Lnast_ntype::is_log_not(pt) || Lnast_ntype::is_bit_and(pt)
+         || Lnast_ntype::is_bit_or(pt) || Lnast_ntype::is_bit_not(pt) || Lnast_ntype::is_bit_xor(pt) || Lnast_ntype::is_red_and(pt)
+         || Lnast_ntype::is_red_or(pt) || Lnast_ntype::is_red_xor(pt) || Lnast_ntype::is_popcount(pt) || Lnast_ntype::is_plus(pt) || Lnast_ntype::is_minus(pt)
+         || Lnast_ntype::is_mult(pt) || Lnast_ntype::is_div(pt) || Lnast_ntype::is_mod(pt) || Lnast_ntype::is_shl(pt) || Lnast_ntype::is_sra(pt)
+         || Lnast_ntype::is_sext(pt) || Lnast_ntype::is_set_mask(pt) || Lnast_ntype::is_get_mask(pt) || Lnast_ntype::is_concat(pt) || Lnast_ntype::is_eq(pt)
+         || Lnast_ntype::is_ne(pt) || Lnast_ntype::is_lt(pt) || Lnast_ntype::is_le(pt) || Lnast_ntype::is_gt(pt) || Lnast_ntype::is_ge(pt)
+         || Lnast_ntype::is_tuple_add(pt) || Lnast_ntype::is_tuple_get(pt) || Lnast_ntype::is_type_spec(pt) || Lnast_ntype::is_tuple_concat(pt)
+         || Lnast_ntype::is_attr_set(pt) || Lnast_ntype::is_attr_get(pt) || Lnast_ntype::is_func_call(pt) || Lnast_ntype::is_func_def(pt)
+         || Lnast_ntype::is_range(pt) || Lnast_ntype::is_func_does(pt) || Lnast_ntype::is_func_equals(pt) || Lnast_ntype::is_func_in(pt)
+         || Lnast_ntype::is_func_has(pt) || Lnast_ntype::is_func_case(pt) || Lnast_ntype::is_func_break(pt) || Lnast_ntype::is_func_continue(pt)
+         || Lnast_ntype::is_func_return(pt) || Lnast_ntype::is_for(pt);
 }
 
 // Walk the tree and flag any tmp ref (`___N`) that is read but never written
@@ -261,7 +257,7 @@ static void check_unwritten_tmps(const Lnast* ln) {
   // Keys are string_views into the LNAST name attr-store, which is stable for
   // this read-only walk (the validator never mutates the tree); hashing/compare
   // are by content, so no per-node std::string allocation is needed.
-  std::unordered_set<std::string_view>                                         written;
+  std::unordered_set<std::string_view> written;
   std::unordered_map<std::string_view, std::pair<Lnast_nid, std::string_view>> read_first;
 
   for (const Lnast_nid& it : ln->depth_preorder()) {
@@ -277,7 +273,7 @@ static void check_unwritten_tmps(const Lnast* ln) {
       continue;
     }
     bool is_first_child = (ln->get_first_child(parent) == it);
-    auto pt             = ln->get_type(parent);
+    auto pt = ln->get_type(parent);
 
     // tuple_add entry-form: an inner `store(ref:key, val)` whose child[0] is a
     // *field name*, not a variable. A tmp shouldn't appear as a key in practice,
@@ -306,17 +302,14 @@ static void check_unwritten_tmps(const Lnast* ln) {
   }
   for (const auto& name : dangling) {
     const auto& info = read_first.at(name);
-    fmt_error(ln,
-              info.first,
+    fmt_error(ln, info.first,
 
               "{} tmp ref '{}' is read (under {}) but never written by any statement "
               "in this LNAST. Producer dropped its assignment, or producer emits the consumer "
               "before the producing statement (e.g. an `if cond` whose `cond = …` lands as a "
               "later sibling — fix prp2lnast to emit the cond's compute statements *before* "
               "the `if` node).",
-              node_loc(ln, info.first),
-              name,
-              info.second);
+              node_loc(ln, info.first), name, info.second);
     return;
   }
 }
@@ -340,14 +333,14 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
   {
     const auto root = ln->get_root();
     if (!root.is_invalid() && Lnast_ntype::is_top(ln->get_type(root))) {
-      int       io_count = 0;
+      int io_count = 0;
       Lnast_nid first_io;
-      bool      first_seen = false;
+      bool first_seen = false;
       Lnast_nid first_child;
       for (auto c : ln->children(root)) {
         if (!first_seen) {
           first_child = c;
-          first_seen  = true;
+          first_seen = true;
         }
         if (Lnast_ntype::is_io(ln->get_type(c))) {
           if (io_count == 0) {
@@ -376,8 +369,7 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
     if (Lnast_ntype::is_ref(type)) {
       const auto name = ln->get_name(it);
       if (!is_valid_ref_text(name)) {
-        fmt_error(ln,
-                  it,
+        fmt_error(ln, it,
 
                   "{} ref text '{}' is not a valid identifier — must be a single name "
                   "(`tmp ___N`, `[$%#]?<id>(.<id>)*` over alnum/underscore, or "
@@ -385,8 +377,7 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
                   "Commas/spaces/colons typically mean the producer captured surrounding syntax "
                   "(type cast, lvalue list, …) into the ref; a backtick-escaped pure-alnum name "
                   "(like ``a``) means the producer didn't normalize it.",
-                  node_loc(ln, it),
-                  name);
+                  node_loc(ln, it), name);
         return;
       }
     }
@@ -394,13 +385,11 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
     if (Lnast_ntype::is_const(type)) {
       const auto name = ln->get_name(it);
       if (name == "__create_flop" || name == "__last_value") {
-        fmt_error(ln,
-                  it,
+        fmt_error(ln, it,
 
                   "{} const '{}' appears in LNAST; migrate the producer to `attr_set X storage reg` (§15.1) or `delay_assign` "
                   "(§15.2)",
-                  node_loc(ln, it),
-                  name);
+                  node_loc(ln, it), name);
         return;
       }
     }
@@ -414,30 +403,17 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
         return;
       }
       if (!Lnast_ntype::is_ref(ln->get_type(c0)) || !Lnast::is_tmp(ln->get_name(c0))) {
-        fmt_error(ln,
-                  it,
-                  "{} delay_assign child 0 {} must be a tmp ref (___<n>), got '{}' of type {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c0),
-                  ln->get_name(c0),
+        fmt_error(ln, it, "{} delay_assign child 0 {} must be a tmp ref (___<n>), got '{}' of type {}", node_loc(ln, it), node_loc(ln, c0), ln->get_name(c0),
                   Lnast_ntype::debug_name(ln->get_type(c0)));
         return;
       }
       if (!Lnast_ntype::is_ref(ln->get_type(c1))) {
-        fmt_error(ln,
-                  it,
-                  "{} delay_assign child 1 {} must be a ref (declared variable name), got type {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c1),
+        fmt_error(ln, it, "{} delay_assign child 1 {} must be a ref (declared variable name), got type {}", node_loc(ln, it), node_loc(ln, c1),
                   Lnast_ntype::debug_name(ln->get_type(c1)));
         return;
       }
       if (!Lnast_ntype::is_const(ln->get_type(c2)) && !Lnast_ntype::is_ref(ln->get_type(c2))) {
-        fmt_error(ln,
-                  it,
-                  "{} delay_assign child 2 {} (offset) must be a const or comptime ref, got type {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c2),
+        fmt_error(ln, it, "{} delay_assign child 2 {} (offset) must be a const or comptime ref, got type {}", node_loc(ln, it), node_loc(ln, c2),
                   Lnast_ntype::debug_name(ln->get_type(c2)));
         return;
       }
@@ -456,20 +432,12 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
         return;
       }
       if (!Lnast_ntype::is_ref(ln->get_type(c0))) {
-        fmt_error(ln,
-                  it,
-                  "{} attr_set child 0 {} must be a ref (target var), got {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c0),
+        fmt_error(ln, it, "{} attr_set child 0 {} must be a ref (target var), got {}", node_loc(ln, it), node_loc(ln, c0),
                   Lnast_ntype::debug_name(ln->get_type(c0)));
         return;
       }
       if (!Lnast_ntype::is_const(ln->get_type(c1))) {
-        fmt_error(ln,
-                  it,
-                  "{} attr_set child 1 {} (attr_key) must be a const, got {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c1),
+        fmt_error(ln, it, "{} attr_set child 1 {} (attr_key) must be a const, got {}", node_loc(ln, it), node_loc(ln, c1),
                   Lnast_ntype::debug_name(ln->get_type(c1)));
         return;
       }
@@ -484,13 +452,8 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
         return;
       }
       if (!Lnast_ntype::is_ref(ln->get_type(c0)) || !Lnast::is_tmp(ln->get_name(c0))) {
-        fmt_error(ln,
-                  it,
-                  "{} attr_get child 0 {} must be a tmp ref (___<n>), got {} '{}'",
-                  node_loc(ln, it),
-                  node_loc(ln, c0),
-                  Lnast_ntype::debug_name(ln->get_type(c0)),
-                  ln->get_name(c0));
+        fmt_error(ln, it, "{} attr_get child 0 {} must be a tmp ref (___<n>), got {} '{}'", node_loc(ln, it), node_loc(ln, c0),
+                  Lnast_ntype::debug_name(ln->get_type(c0)), ln->get_name(c0));
         return;
       }
       // child 1 (target) is normally a ref, but constprop / runner emit-with-
@@ -498,20 +461,12 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
       // becomes `false.[crand]`) before the post-pipeline lnastfmt runs. Both
       // shapes are legal post-fold.
       if (!Lnast_ntype::is_ref(ln->get_type(c1)) && !Lnast_ntype::is_const(ln->get_type(c1))) {
-        fmt_error(ln,
-                  it,
-                  "{} attr_get child 1 {} (target) must be a ref or const, got {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c1),
+        fmt_error(ln, it, "{} attr_get child 1 {} (target) must be a ref or const, got {}", node_loc(ln, it), node_loc(ln, c1),
                   Lnast_ntype::debug_name(ln->get_type(c1)));
         return;
       }
       if (!Lnast_ntype::is_const(ln->get_type(c2))) {
-        fmt_error(ln,
-                  it,
-                  "{} attr_get child 2 {} (attr_key) must be a const, got {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c2),
+        fmt_error(ln, it, "{} attr_get child 2 {} (attr_key) must be a const, got {}", node_loc(ln, it), node_loc(ln, c2),
                   Lnast_ntype::debug_name(ln->get_type(c2)));
         return;
       }
@@ -527,12 +482,7 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
         return;
       }
       if (!Lnast_ntype::is_ref(ln->get_type(c0))) {
-        fmt_error(ln,
-                  it,
-                  "{} store child 0 {} (var) must be a ref, got {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c0),
-                  Lnast_ntype::debug_name(ln->get_type(c0)));
+        fmt_error(ln, it, "{} store child 0 {} (var) must be a ref, got {}", node_loc(ln, it), node_loc(ln, c0), Lnast_ntype::debug_name(ln->get_type(c0)));
         return;
       }
     }
@@ -549,31 +499,18 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
         return;
       }
       if (!Lnast_ntype::is_ref(ln->get_type(c0))) {
-        fmt_error(ln,
-                  it,
-                  "{} declare child 0 {} (var) must be a ref, got {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c0),
-                  Lnast_ntype::debug_name(ln->get_type(c0)));
+        fmt_error(ln, it, "{} declare child 0 {} (var) must be a ref, got {}", node_loc(ln, it), node_loc(ln, c0), Lnast_ntype::debug_name(ln->get_type(c0)));
         return;
       }
       // child 1 is a type node, or a `ref` (a named type — the ref
       // resolves to the named type's symbol-table binding).
       if (!Lnast_ntype::is_type(ln->get_type(c1)) && !Lnast_ntype::is_ref(ln->get_type(c1))) {
-        fmt_error(ln,
-                  it,
-                  "{} declare child 1 {} (type) must be a type node or named-type ref, got {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c1),
+        fmt_error(ln, it, "{} declare child 1 {} (type) must be a type node or named-type ref, got {}", node_loc(ln, it), node_loc(ln, c1),
                   Lnast_ntype::debug_name(ln->get_type(c1)));
         return;
       }
       if (!Lnast_ntype::is_const(ln->get_type(c2))) {
-        fmt_error(ln,
-                  it,
-                  "{} declare child 2 {} (mode) must be a const, got {}",
-                  node_loc(ln, it),
-                  node_loc(ln, c2),
+        fmt_error(ln, it, "{} declare child 2 {} (mode) must be a const, got {}", node_loc(ln, it), node_loc(ln, c2),
                   Lnast_ntype::debug_name(ln->get_type(c2)));
         return;
       }
@@ -588,24 +525,14 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
         if (c0.is_invalid()) {
           fmt_error(ln, it, "{} {} LHS is missing", node_loc(ln, it), Lnast_ntype::debug_name(type));
         } else {
-          fmt_error(ln,
-                    it,
-                    "{} {} LHS {} must be a ref, got {} '{}'",
-                    node_loc(ln, it),
-                    Lnast_ntype::debug_name(type),
-                    node_loc(ln, c0),
-                    Lnast_ntype::debug_name(ln->get_type(c0)),
-                    ln->get_name(c0));
+          fmt_error(ln, it, "{} {} LHS {} must be a ref, got {} '{}'", node_loc(ln, it), Lnast_ntype::debug_name(type), node_loc(ln, c0),
+                    Lnast_ntype::debug_name(ln->get_type(c0)), ln->get_name(c0));
         }
         return;
       }
       auto c1 = ln->get_sibling_next(c0);
       if (c1.is_invalid()) {
-        fmt_error(ln,
-                  it,
-                  "{} {} with LHS '{}' is missing its RHS (expected exactly 2 children)",
-                  node_loc(ln, it),
-                  Lnast_ntype::debug_name(type),
+        fmt_error(ln, it, "{} {} with LHS '{}' is missing its RHS (expected exactly 2 children)", node_loc(ln, it), Lnast_ntype::debug_name(type),
                   ln->get_name(c0));
         return;
       }
@@ -616,32 +543,22 @@ void Pass_lnastfmt::validate(const Lnast* ln) {
         // is a direct child of a func_def (pre-extraction shape) or io
         // (post-extraction shape), or a nested tuple-typed slot using the
         // same recursive shape (parent assign).
-        bool ok     = false;
+        bool ok = false;
         auto parent = ln->get_parent(it);
         if (!parent.is_invalid() && Lnast_ntype::is_tuple_add(ln->get_type(parent))) {
           auto gp = ln->get_parent(parent);
           if (!gp.is_invalid()
-              && (Lnast_ntype::is_func_def(ln->get_type(gp)) || Lnast_ntype::is_io(ln->get_type(gp))
-                  || Lnast_ntype::is_store(ln->get_type(gp)))) {
+              && (Lnast_ntype::is_func_def(ln->get_type(gp)) || Lnast_ntype::is_io(ln->get_type(gp)) || Lnast_ntype::is_store(ln->get_type(gp)))) {
             ok = true;
           }
         }
         if (!ok) {
-          fmt_error(ln,
-                    it,
-                    "{} {} with LHS '{}' has more than 2 children",
-                    node_loc(ln, it),
-                    Lnast_ntype::debug_name(type),
-                    ln->get_name(c0));
+          fmt_error(ln, it, "{} {} with LHS '{}' has more than 2 children", node_loc(ln, it), Lnast_ntype::debug_name(type), ln->get_name(c0));
           return;
         }
         // Trailing children beyond the type slot are not allowed.
         if (!ln->get_sibling_next(c2).is_invalid()) {
-          fmt_error(ln,
-                    it,
-                    "{} {} with LHS '{}' has more than 3 children in a signature position",
-                    node_loc(ln, it),
-                    Lnast_ntype::debug_name(type),
+          fmt_error(ln, it, "{} {} with LHS '{}' has more than 3 children in a signature position", node_loc(ln, it), Lnast_ntype::debug_name(type),
                     ln->get_name(c0));
           return;
         }

@@ -48,38 +48,38 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiNonDefault::defiNonDefault(defrData* data) : defData(data) { Init(); }
 
 void defiNonDefault::Init() {
-  name_              = 0;
-  hardSpacing_       = 0;
-  numLayers_         = 0;
-  width_             = 0;
-  hasDiagWidth_      = 0;
-  hasSpacing_        = 0;
-  hasWireExt_        = 0;
-  numVias_           = 0;
-  viasAllocated_     = 0;
-  viaNames_          = 0;
-  numViaRules_       = 0;
+  name_ = 0;
+  hardSpacing_ = 0;
+  numLayers_ = 0;
+  width_ = 0;
+  hasDiagWidth_ = 0;
+  hasSpacing_ = 0;
+  hasWireExt_ = 0;
+  numVias_ = 0;
+  viasAllocated_ = 0;
+  viaNames_ = 0;
+  numViaRules_ = 0;
   viaRulesAllocated_ = 0;
-  viaRuleNames_      = 0;
-  numMinCuts_        = 0;
-  minCutsAllocated_  = 0;
-  cutLayerName_      = 0;
-  numCuts_           = 0;
-  numProps_          = 0;
-  propsAllocated_    = 0;
-  names_             = 0;
-  values_            = 0;
-  dvalues_           = 0;
-  types_             = 0;
-  layersAllocated_   = 0;
-  layerName_         = 0;
-  width_             = 0;
-  hasDiagWidth_      = 0;
-  diagWidth_         = 0;
-  hasSpacing_        = 0;
-  spacing_           = 0;
-  hasWireExt_        = 0;
-  wireExt_           = 0;
+  viaRuleNames_ = 0;
+  numMinCuts_ = 0;
+  minCutsAllocated_ = 0;
+  cutLayerName_ = 0;
+  numCuts_ = 0;
+  numProps_ = 0;
+  propsAllocated_ = 0;
+  names_ = 0;
+  values_ = 0;
+  dvalues_ = 0;
+  types_ = 0;
+  layersAllocated_ = 0;
+  layerName_ = 0;
+  width_ = 0;
+  hasDiagWidth_ = 0;
+  diagWidth_ = 0;
+  hasSpacing_ = 0;
+  spacing_ = 0;
+  hasWireExt_ = 0;
+  wireExt_ = 0;
 }
 
 defiNonDefault::~defiNonDefault() { Destroy(); }
@@ -155,35 +155,35 @@ void defiNonDefault::setHardspacing() { hardSpacing_ = 1; }
 void defiNonDefault::addLayer(const char* name) {
   int len = strlen(name) + 1;
   if (numLayers_ == layersAllocated_) {
-    int     i;
-    char**  newl;
+    int i;
+    char** newl;
     double* neww;
     double* newd;
     double* news;
     double* newe;
-    char*   newhd;
-    char*   newhs;
-    char*   newhe;
+    char* newhd;
+    char* newhs;
+    char* newhe;
 
     if (layersAllocated_ == 0) {
       layersAllocated_ = 2;
     } else {
       layersAllocated_ *= 2;
     }
-    newl  = (char**)malloc(sizeof(char*) * layersAllocated_);
-    newe  = (double*)malloc(sizeof(double) * layersAllocated_);
-    neww  = (double*)malloc(sizeof(double) * layersAllocated_);
-    newd  = (double*)malloc(sizeof(double) * layersAllocated_);
-    news  = (double*)malloc(sizeof(double) * layersAllocated_);
+    newl = (char**)malloc(sizeof(char*) * layersAllocated_);
+    newe = (double*)malloc(sizeof(double) * layersAllocated_);
+    neww = (double*)malloc(sizeof(double) * layersAllocated_);
+    newd = (double*)malloc(sizeof(double) * layersAllocated_);
+    news = (double*)malloc(sizeof(double) * layersAllocated_);
     newhe = (char*)malloc(sizeof(char) * layersAllocated_);
     newhd = (char*)malloc(sizeof(char) * layersAllocated_);
     newhs = (char*)malloc(sizeof(char) * layersAllocated_);
     for (i = 0; i < numLayers_; i++) {
-      newl[i]  = layerName_[i];
-      neww[i]  = width_[i];
-      newd[i]  = diagWidth_[i];
-      news[i]  = spacing_[i];
-      newe[i]  = wireExt_[i];
+      newl[i] = layerName_[i];
+      neww[i] = width_[i];
+      newd[i] = diagWidth_[i];
+      news[i] = spacing_[i];
+      newe[i] = wireExt_[i];
       newhe[i] = hasWireExt_[i];
       newhd[i] = hasDiagWidth_[i];
       newhs[i] = hasSpacing_[i];
@@ -198,47 +198,47 @@ void defiNonDefault::addLayer(const char* name) {
       free((char*)(hasDiagWidth_));
       free((char*)(hasSpacing_));
     }
-    layerName_    = newl;
-    width_        = neww;
-    diagWidth_    = newd;
-    spacing_      = news;
-    wireExt_      = newe;
+    layerName_ = newl;
+    width_ = neww;
+    diagWidth_ = newd;
+    spacing_ = news;
+    wireExt_ = newe;
     hasDiagWidth_ = newhd;
-    hasSpacing_   = newhs;
-    hasWireExt_   = newhe;
+    hasSpacing_ = newhs;
+    hasWireExt_ = newhe;
   }
   layerName_[numLayers_] = (char*)malloc(len);
   strcpy(layerName_[numLayers_], defData->DEFCASE(name));
-  width_[numLayers_]        = 0.0;
-  diagWidth_[numLayers_]    = 0.0;
-  spacing_[numLayers_]      = 0.0;
-  wireExt_[numLayers_]      = 0.0;
+  width_[numLayers_] = 0.0;
+  diagWidth_[numLayers_] = 0.0;
+  spacing_[numLayers_] = 0.0;
+  wireExt_[numLayers_] = 0.0;
   hasDiagWidth_[numLayers_] = '\0';
-  hasSpacing_[numLayers_]   = '\0';
-  hasWireExt_[numLayers_]   = '\0';
+  hasSpacing_[numLayers_] = '\0';
+  hasWireExt_[numLayers_] = '\0';
   numLayers_ += 1;
 }
 
 void defiNonDefault::addWidth(double num) { width_[numLayers_ - 1] = num; }
 
 void defiNonDefault::addDiagWidth(double num) {
-  diagWidth_[numLayers_ - 1]    = num;
+  diagWidth_[numLayers_ - 1] = num;
   hasDiagWidth_[numLayers_ - 1] = 1;
 }
 
 void defiNonDefault::addSpacing(double num) {
-  spacing_[numLayers_ - 1]    = num;
+  spacing_[numLayers_ - 1] = num;
   hasSpacing_[numLayers_ - 1] = 1;
 }
 
 void defiNonDefault::addWireExt(double num) {
-  wireExt_[numLayers_ - 1]    = num;
+  wireExt_[numLayers_ - 1] = num;
   hasWireExt_[numLayers_ - 1] = 1;
 }
 
 void defiNonDefault::addVia(const char* name) {
   if (numVias_ == viasAllocated_) {
-    int    i;
+    int i;
     char** vn;
 
     if (viasAllocated_ == 0) {
@@ -260,7 +260,7 @@ void defiNonDefault::addVia(const char* name) {
 
 void defiNonDefault::addViaRule(const char* name) {
   if (numViaRules_ == viaRulesAllocated_) {
-    int    i;
+    int i;
     char** vn;
 
     if (viaRulesAllocated_ == 0) {
@@ -282,9 +282,9 @@ void defiNonDefault::addViaRule(const char* name) {
 
 void defiNonDefault::addMinCuts(const char* name, int numCuts) {
   if (numMinCuts_ == minCutsAllocated_) {
-    int    i;
+    int i;
     char** cln;
-    int*   nc;
+    int* nc;
 
     if (minCutsAllocated_ == 0) {
       minCutsAllocated_ = 2;
@@ -292,17 +292,17 @@ void defiNonDefault::addMinCuts(const char* name, int numCuts) {
       minCutsAllocated_ *= 2;
     }
     cln = (char**)malloc(sizeof(char*) * minCutsAllocated_);
-    nc  = (int*)malloc(sizeof(int) * minCutsAllocated_);
+    nc = (int*)malloc(sizeof(int) * minCutsAllocated_);
     for (i = 0; i < numMinCuts_; i++) {
       cln[i] = cutLayerName_[i];
-      nc[i]  = numCuts_[i];
+      nc[i] = numCuts_[i];
     }
     if (minCutsAllocated_ > 2) {
       free((char*)(cutLayerName_));
       free((char*)(numCuts_));
     }
     cutLayerName_ = cln;
-    numCuts_      = nc;
+    numCuts_ = nc;
   }
   cutLayerName_[numMinCuts_] = (char*)malloc(strlen(name) + 1);
   strcpy(cutLayerName_[numMinCuts_], defData->DEFCASE(name));
@@ -322,8 +322,7 @@ const char* defiNonDefault::layerName(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -337,8 +336,7 @@ double defiNonDefault::layerWidth(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -351,8 +349,7 @@ int defiNonDefault::layerWidthVal(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -365,8 +362,7 @@ int defiNonDefault::hasLayerDiagWidth(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -380,8 +376,7 @@ double defiNonDefault::layerDiagWidth(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -394,8 +389,7 @@ int defiNonDefault::layerDiagWidthVal(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -408,8 +402,7 @@ int defiNonDefault::hasLayerWireExt(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -422,8 +415,7 @@ int defiNonDefault::hasLayerSpacing(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -437,8 +429,7 @@ double defiNonDefault::layerWireExt(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -451,8 +442,7 @@ int defiNonDefault::layerWireExtVal(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -466,8 +456,7 @@ double defiNonDefault::layerSpacing(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -480,8 +469,7 @@ int defiNonDefault::layerSpacingVal(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -496,8 +484,7 @@ const char* defiNonDefault::viaName(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -512,8 +499,7 @@ const char* defiNonDefault::viaRuleName(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -528,8 +514,7 @@ const char* defiNonDefault::cutLayerName(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -542,8 +527,7 @@ int defiNonDefault::numCuts(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6090): The index number %d specified for the NONDEFAULT LAYER is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numLayers_);
+            index, numLayers_);
     defiError(0, 6090, msg, defData);
     return 0;
   }
@@ -586,13 +570,13 @@ int defiNonDefault::numProps() const { return numProps_; }
 void defiNonDefault::addProperty(const char* name, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numProps_;
-    char**  nn;
-    char**  nv;
+    int i;
+    int max;
+    int lim = numProps_;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     if (propsAllocated_ == 0) {
       max = propsAllocated_ = 2;
@@ -613,31 +597,31 @@ void defiNonDefault::addProperty(const char* name, const char* value, const char
     free((char*)(values_));
     free((char*)(dvalues_));
     free((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nd;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)malloc(sizeof(char) * len);
   strcpy(names_[numProps_], name);
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)malloc(sizeof(char) * len);
   strcpy(values_[numProps_], value);
   dvalues_[numProps_] = 0;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
 void defiNonDefault::addNumProperty(const char* name, const double d, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numProps_;
-    char**  nn;
-    char**  nv;
+    int i;
+    int max;
+    int lim = numProps_;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     if (propsAllocated_ == 0) {
       max = propsAllocated_ = 2;
@@ -658,18 +642,18 @@ void defiNonDefault::addNumProperty(const char* name, const double d, const char
     free((char*)(values_));
     free((char*)(dvalues_));
     free((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nd;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)malloc(sizeof(char) * len);
   strcpy(names_[numProps_], name);
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)malloc(sizeof(char) * len);
   strcpy(values_[numProps_], value);
   dvalues_[numProps_] = d;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
@@ -679,8 +663,7 @@ const char* defiNonDefault::propName(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6091): The index number %d specified for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6091, msg, defData);
     return 0;
   }
@@ -693,8 +676,7 @@ const char* defiNonDefault::propValue(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6091): The index number %d specified for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6091, msg, defData);
     return 0;
   }
@@ -707,8 +689,7 @@ double defiNonDefault::propNumber(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6091): The index number %d specified for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6091, msg, defData);
     return 0;
   }
@@ -721,8 +702,7 @@ char defiNonDefault::propType(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6091): The index number %d specified for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6091, msg, defData);
     return 0;
   }
@@ -735,8 +715,7 @@ int defiNonDefault::propIsNumber(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6091): The index number %d specified for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6091, msg, defData);
     return 0;
   }
@@ -749,8 +728,7 @@ int defiNonDefault::propIsString(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6091): The index number %d specified for the NONDEFAULT PROPERTY is invalid.\nValid index is from 0 to "
             "%d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6091, msg, defData);
     return 0;
   }

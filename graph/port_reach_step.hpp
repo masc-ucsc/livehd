@@ -38,8 +38,8 @@ private:
 // operators, memories and instance boundaries.
 template <class Push, class Whole>
 bool step_bit_range(const hhds::Node_class& node, int lo, int hi, const Push& push, const Whole& whole) {
-  namespace gu      = graph_util;
-  const auto op     = gu::type_op_of(node);
+  namespace gu = graph_util;
+  const auto op = gu::type_op_of(node);
   const auto driver = [&](std::string_view name) { return gu::get_driver_of_sink_name(node, name); };
   switch (op) {
     case Ntype_op::Get_mask: {

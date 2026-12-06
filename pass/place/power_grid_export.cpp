@@ -24,22 +24,22 @@ namespace livehd::placement {
 namespace {
 namespace ph = physical;
 std::array<int64_t, 2> size(const ph::Rect& r) { return {std::llround(r.xh - r.xl), std::llround(r.yh - r.yl)}; }
-ph::Route_path         wire_path(const Pg_metal& s, const ph::Technology& tech, const std::string& shape) {
-  const bool     horizontal = s.followpin || tech.layers.at(s.layer).direction == "HORIZONTAL";
+ph::Route_path wire_path(const Pg_metal& s, const ph::Technology& tech, const std::string& shape) {
+  const bool horizontal = s.followpin || tech.layers.at(s.layer).direction == "HORIZONTAL";
   ph::Route_path p;
   p.layer = s.layer;
   p.shape = shape;
   if (horizontal) {
-    p.width      = std::llround(s.rect.yh - s.rect.yl);
+    p.width = std::llround(s.rect.yh - s.rect.yl);
     const auto y = std::llround((s.rect.yh + s.rect.yl) / 2);
-    p.steps      = {
+    p.steps = {
         ph::Route_point{std::llround(s.rect.xl), y, {}},
         ph::Route_point{std::llround(s.rect.xh), y, {}}
     };
   } else {
-    p.width      = std::llround(s.rect.xh - s.rect.xl);
+    p.width = std::llround(s.rect.xh - s.rect.xl);
     const auto x = std::llround((s.rect.xh + s.rect.xl) / 2);
-    p.steps      = {
+    p.steps = {
         ph::Route_point{x, std::llround(s.rect.yl), {}},
         ph::Route_point{x, std::llround(s.rect.yh), {}}
     };
@@ -48,8 +48,8 @@ ph::Route_path         wire_path(const Pg_metal& s, const ph::Technology& tech, 
 }
 }  // namespace
 using Stack = std::tuple<std::string, std::string, std::string, int64_t, int64_t>;
-static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& input, const Pg_profile& profile,
-                               std::multiset<Stack>* stacks, Pg_channel_stats* stats) {
+static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& input, const Pg_profile& profile, std::multiset<Stack>* stacks,
+                               Pg_channel_stats* stats) {
   if (!input.special_nets.empty()) {
     throw std::invalid_argument("native PG export requires an unwired power-grid frame");
   }
@@ -69,7 +69,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
       throw std::invalid_argument("native PG requires physical macro pin geometry");
     }
   }
-  auto         plan        = plan_power_grid(tech, input, profile);
+  auto plan = plan_power_grid(tech, input, profile);
   const size_t grid_shapes = plan.metal.size();
   if (stats) {
     stats->removed_planned_length_um = plan.channel_removed_length_um;
@@ -77,9 +77,9 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
   // Pin shapes participate in via intersections, but remain LEF geometry: never
   // re-emit them as modifiable stripes or trim them to their contacts.
   std::map<std::string, std::vector<size_t>> macro_pins;
-  std::map<size_t, std::string>              shape_cell;  // plan.metal id -> the macro whose pin it is
+  std::map<size_t, std::string> shape_cell;               // plan.metal id -> the macro whose pin it is
   std::map<size_t, const ph::Pg_macro_grid*> shape_grid;  // plan.metal id -> the macro grid its pin connects through
-  std::set<std::string>                      warned;      // macros whose own PG pins overlap each other (the LEF's fault)
+  std::set<std::string> warned;                           // macros whose own PG pins overlap each other (the LEF's fault)
   for (const auto& cell : input.components) {
     const auto& master = tech.macros.at(cell.macro);
     if (!master.klass.starts_with("BLOCK") || ph::soft_block(master)) {
@@ -96,20 +96,13 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
         found_pin = true;
         auto& ids = macro_pins[cell.name + "/" + pin_name];
         for (const auto& shape : pin->second.shapes) {
-          if (!grid || std::none_of(grid->connect.begin(), grid->connect.end(), [&](const auto& pair) {
-                return pair[0] == shape.layer;
-              })) {
+          if (!grid || std::none_of(grid->connect.begin(), grid->connect.end(), [&](const auto& pair) { return pair[0] == shape.layer; })) {
             continue;
           }
           // Snap the oriented contact to DBU before placing it.
-          const auto     local = ph::orient_rect(shape.rect.translated(master.origin_x, master.origin_y),
-                                                 master.width,
-                                                 master.height,
-                                                 cell.place.orientation);
-          const ph::Rect rect{double(cell.place.x) + std::llround(local.xl * input.dbu),
-                              double(cell.place.y) + std::llround(local.yl * input.dbu),
-                              double(cell.place.x) + std::llround(local.xh * input.dbu),
-                              double(cell.place.y) + std::llround(local.yh * input.dbu)};
+          const auto local = ph::orient_rect(shape.rect.translated(master.origin_x, master.origin_y), master.width, master.height, cell.place.orientation);
+          const ph::Rect rect{double(cell.place.x) + std::llround(local.xl * input.dbu), double(cell.place.y) + std::llround(local.yl * input.dbu),
+                              double(cell.place.x) + std::llround(local.xh * input.dbu), double(cell.place.y) + std::llround(local.yh * input.dbu)};
           if (rect.empty() || !input.die.contains(rect)) {
             throw std::invalid_argument("invalid macro PG contact: " + cell.name + "/" + pin_name);
           }
@@ -118,13 +111,9 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
             if (other.net != profile.nets[n] && other.layer == shape.layer && other.rect.overlaps(rect)) {
               // the same macro's power and ground pins drawn on each other (a generated LEF, FakeRAM): kept as the
               // LEF says, the grid still contacts each pin on its own stripes; between two macros it is an overlap
-              if (const auto owner = shape_cell.find(id);
-                  profile.tolerate_macro_pin_overlap && owner != shape_cell.end() && owner->second == cell.name) {
+              if (const auto owner = shape_cell.find(id); profile.tolerate_macro_pin_overlap && owner != shape_cell.end() && owner->second == cell.name) {
                 if (warned.insert(cell.name).second) {
-                  std::fprintf(stderr,
-                               "power grid: macro %s: its %s and %s pin shapes overlap in the LEF; kept\n",
-                               cell.name.c_str(),
-                               profile.nets[0].c_str(),
+                  std::fprintf(stderr, "power grid: macro %s: its %s and %s pin shapes overlap in the LEF; kept\n", cell.name.c_str(), profile.nets[0].c_str(),
                                profile.nets[1].c_str());
                 }
                 continue;
@@ -149,9 +138,9 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
   // Explicit via-stack connections certify that the grid, including any
   // channel patches, does not leave a separately powered island. Internal shapes of one macro pin are
   // electrically equivalent; input placement is never modified on failure.
-  const bool           verify_grid = !profile.channels.empty() || !profile.stripes.empty();
+  const bool verify_grid = !profile.channels.empty() || !profile.stripes.empty();
   ph::Index_union_find connected(verify_grid ? plan.metal.size() : 0);
-  const auto           join = [&](size_t a, size_t b) {
+  const auto join = [&](size_t a, size_t b) {
     if (verify_grid) {
       connected.merge(a, b);
     }
@@ -161,7 +150,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
       join(ids[0], ids[i]);
     }
   }
-  auto                          out = input;
+  auto out = input;
   std::map<std::string, size_t> nets;
   for (int n = 0; n < 2; ++n) {
     for (const auto& net : input.nets) {
@@ -177,7 +166,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
     nets[profile.nets[n]] = out.special_nets.size();
     ph::Net net;
     net.name = profile.nets[n];
-    net.use  = n == 0 ? "POWER" : "GROUND";
+    net.use = n == 0 ? "POWER" : "GROUND";
     net.wires.push_back({"ROUTED", {}});
     net.connections.push_back({"PIN", net.name});
     for (const auto& cell : input.components) {
@@ -190,8 +179,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
     }
     out.special_nets.push_back(std::move(net));
   }
-  const auto paths
-      = [&](const std::string& net) -> std::vector<ph::Route_path>& { return out.special_nets.at(nets.at(net)).wires[0].paths; };
+  const auto paths = [&](const std::string& net) -> std::vector<ph::Route_path>& { return out.special_nets.at(nets.at(net)).wires[0].paths; };
   // Available internal stack metal is at least the default via landing-pad
   // size on that layer, without enlarging the actual generated via enclosure.
   std::map<std::string, std::array<int64_t, 2>> landing;
@@ -202,24 +190,24 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
     for (const auto& shape : via.shapes) {
       if (tech.layers.contains(shape.layer)) {
         auto& dims = landing[shape.layer];
-        dims[0]    = std::max(dims[0], int64_t(std::llround((shape.rect.xh - shape.rect.xl) * out.dbu)));
-        dims[1]    = std::max(dims[1], int64_t(std::llround((shape.rect.yh - shape.rect.yl) * out.dbu)));
+        dims[0] = std::max(dims[0], int64_t(std::llround((shape.rect.xh - shape.rect.xl) * out.dbu)));
+        dims[1] = std::max(dims[1], int64_t(std::llround((shape.rect.yh - shape.rect.yl) * out.dbu)));
       }
     }
   }
   using CacheKey = std::tuple<std::string, std::string, std::array<int64_t, 2>, std::array<int64_t, 2>, bool, bool, bool, bool>;
-  std::map<CacheKey, Pg_via_array>              cache;
-  std::set<CacheKey>                            no_fit;
+  std::map<CacheKey, Pg_via_array> cache;
+  std::set<CacheKey> no_fit;
   std::map<std::string, std::vector<ph::Shape>> pads;
-  std::map<std::string, std::string>            definitions;
-  std::vector<std::optional<ph::Rect>>          attached(plan.metal.size());
-  std::vector<Pg_metal>                         patches;
+  std::map<std::string, std::string> definitions;
+  std::vector<std::optional<ph::Rect>> attached(plan.metal.size());
+  std::vector<Pg_metal> patches;
   // Core connections join grid shapes. Each distinct macro-grid connection then joins grid shapes (unless the core
   // already does) and lands macro PG pins of the macros whose grid states it.
   struct Connection {
     std::array<std::string, 2> pair;
-    bool                       macro_connection;  // lower shapes are fixed macro PG pins
-    bool                       macro_grid;        // stated by a macro grid only: needs a macro
+    bool macro_connection;  // lower shapes are fixed macro PG pins
+    bool macro_grid;        // stated by a macro grid only: needs a macro
   };
   std::vector<Connection> connections;
   for (const auto& pair : profile.connect) {
@@ -240,8 +228,8 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
     connections.push_back({pair, true, true});
   }
   for (const auto& connection : connections) {
-    const auto& pair             = connection.pair;
-    const bool  macro_connection = connection.macro_connection;
+    const auto& pair = connection.pair;
+    const bool macro_connection = connection.macro_connection;
     if (connection.macro_grid && macro_pins.empty()) {
       continue;
     }
@@ -276,12 +264,11 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
         }
         const auto x = std::llround((overlap.xl + overlap.xh) / 2), y = std::llround((overlap.yl + overlap.yh) / 2);
         const auto centered_size = [&](const ph::Rect& rect) {
-          return std::array<int64_t, 2>{std::llround(2 * std::min(x - rect.xl, rect.xh - x)),
-                                        std::llround(2 * std::min(y - rect.yl, rect.yh - y))};
+          return std::array<int64_t, 2>{std::llround(2 * std::min(x - rect.xl, rect.xh - x)), std::llround(2 * std::min(y - rect.yl, rect.yh - y))};
         };
         std::vector<std::array<int64_t, 2>> available{macro_connection ? centered_size(a.rect) : size(a.rect)};
         for (size_t k = 1; k < steps; ++k) {
-          auto        dims    = size(overlap);
+          auto dims = size(overlap);
           const auto& minimum = landing[*(lower + k)];
           for (int axis = 0; axis < 2; ++axis) {
             dims[axis] = std::max(dims[axis], minimum[axis]);
@@ -290,21 +277,14 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
         }
         available.push_back(macro_connection ? centered_size(b.rect) : size(b.rect));
         std::map<std::string, std::vector<ph::Rect>> stack_pads;
-        std::vector<const Pg_via_array*>             arrays;
+        std::vector<const Pg_via_array*> arrays;
         // Preflight the complete stack before publishing any via or pad. A
         // grazing macro-pin crossing may be unusable while other crossings
         // connect that same terminal. Unsupported rules still fail explicitly.
         for (size_t k = 0; k < steps; ++k) {
           Pg_via_request req{*(lower + k), *(lower + k + 1), available[k], available[k + 1], k != 0, k + 1 != steps};
           req.lower_fixed = macro_connection && k == 0;
-          const CacheKey key{req.lower,
-                             req.upper,
-                             req.lower_size,
-                             req.upper_size,
-                             req.lower_internal,
-                             req.upper_internal,
-                             req.lower_fixed,
-                             req.upper_fixed};
+          const CacheKey key{req.lower, req.upper, req.lower_size, req.upper_size, req.lower_internal, req.upper_internal, req.lower_fixed, req.upper_fixed};
           if (tolerant && no_fit.contains(key)) {
             break;
           }
@@ -333,8 +313,8 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
         for (size_t k = 0; k < steps; ++k) {
           const auto& array = *arrays[k];
           if (!definitions.contains(array.via.name)) {
-            auto     definition = array.via;
-            unsigned suffix     = 0;
+            auto definition = array.via;
+            unsigned suffix = 0;
             while (!via_names.insert(definition.name).second) {
               definition.name = array.via.name + "_pg_" + std::to_string(++suffix);
             }
@@ -347,7 +327,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
               }
             }
           }
-          const auto&    via_name = definitions.at(array.via.name);
+          const auto& via_name = definitions.at(array.via.name);
           ph::Route_path p;
           p.layer = array.layers[0];
           p.width = 0;
@@ -378,9 +358,9 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
         }
         join(i, j);
         for (size_t k = 1; k < steps; ++k) {
-          const auto& layer  = *(lower + k);
+          const auto& layer = *(lower + k);
           const auto& shapes = stack_pads.at(layer);
-          auto        rect   = shapes.front();
+          auto rect = shapes.front();
           for (const auto& shape : shapes) {
             rect = rect.hull(shape);
           }
@@ -400,14 +380,8 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
       const auto [it, added] = roots.emplace(plan.metal[i].net, connected.find(i));
       if (!added && it->second != connected.find(i)) {
         const auto& m = plan.metal[i];
-        throw std::invalid_argument(std::format("disconnected power-grid metal: {} {}{} ({:.0f} {:.0f}) ({:.0f} {:.0f})",
-                                                m.net,
-                                                m.layer,
-                                                m.followpin ? " rail" : "",
-                                                m.rect.xl,
-                                                m.rect.yl,
-                                                m.rect.xh,
-                                                m.rect.yh));
+        throw std::invalid_argument(std::format("disconnected power-grid metal: {} {}{} ({:.0f} {:.0f}) ({:.0f} {:.0f})", m.net, m.layer,
+                                                m.followpin ? " rail" : "", m.rect.xl, m.rect.yl, m.rect.xh, m.rect.yh));
       }
     }
     if (roots.size() != 2) {
@@ -452,11 +426,11 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
       auto it = std::find_if(out.terminals.begin(), out.terminals.end(), [&](const auto& t) { return t.name == shape.net; });
       if (it == out.terminals.end()) {
         ph::Terminal terminal;
-        terminal.name      = shape.net;
-        terminal.net       = shape.net;
+        terminal.name = shape.net;
+        terminal.net = shape.net;
         terminal.direction = "INOUT";
-        terminal.use       = shape.net == profile.nets[0] ? "POWER" : "GROUND";
-        terminal.status    = ph::Status::FIXED;
+        terminal.use = shape.net == profile.nets[0] ? "POWER" : "GROUND";
+        terminal.status = ph::Status::FIXED;
         out.terminals.push_back(terminal);
         it = out.terminals.end() - 1;
       }
@@ -468,9 +442,7 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
   }
   if (!profile.channels.empty()) {
     for (const auto& name : profile.nets) {
-      if (std::none_of(out.terminals.begin(), out.terminals.end(), [&](const auto& pin) {
-            return pin.net == name && !pin.shapes.empty();
-          })) {
+      if (std::none_of(out.terminals.begin(), out.terminals.end(), [&](const auto& pin) { return pin.net == name && !pin.shapes.empty(); })) {
         throw std::invalid_argument("channel removes every supply terminal for " + name);
       }
     }
@@ -478,10 +450,8 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
     for (const auto& channel : profile.channels) {
       regions.push_back({
           channel.layer,
-          {double(std::llround(channel.region.xl * out.dbu)),
-                  double(std::llround(channel.region.yl * out.dbu)),
-                  double(std::llround(channel.region.xh * out.dbu)),
-                  double(std::llround(channel.region.yh * out.dbu))}
+          {double(std::llround(channel.region.xl * out.dbu)), double(std::llround(channel.region.yl * out.dbu)),
+                  double(std::llround(channel.region.xh * out.dbu)), double(std::llround(channel.region.yh * out.dbu))}
       });
     }
     for (const auto& net : out.special_nets) {
@@ -496,13 +466,13 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
   }
   return out;
 }
-std::map<std::string, uint64_t> count_channel_tracks(const ph::Technology& tech, const ph::Floorplan& reference,
-                                                     const ph::Floorplan& patched, const std::vector<Pg_channel>& channels) {
+std::map<std::string, uint64_t> count_channel_tracks(const ph::Technology& tech, const ph::Floorplan& reference, const ph::Floorplan& patched,
+                                                     const std::vector<Pg_channel>& channels) {
   if (reference.dbu <= 0 || reference.dbu != patched.dbu || reference.die != patched.die || reference.tracks != patched.tracks) {
     throw std::invalid_argument("channel track comparison requires matching frame and tracks");
   }
   ph::Signal_metal_rules rules(tech, patched);
-  std::set<std::string>  channel_layers;
+  std::set<std::string> channel_layers;
   for (const auto& channel : channels) {
     if (!rules.clearance(channel.layer)) {
       throw std::invalid_argument("unsupported channel track rules on " + channel.layer);
@@ -510,36 +480,33 @@ std::map<std::string, uint64_t> count_channel_tracks(const ph::Technology& tech,
     channel_layers.insert(channel.layer);
   }
   const auto before = ph::routing_occupancy(tech, reference, reference.dbu, {}, nullptr, ph::Signal_wires::include, channel_layers);
-  const auto after  = ph::routing_occupancy(tech, patched, patched.dbu, {}, nullptr, ph::Signal_wires::include, channel_layers);
+  const auto after = ph::routing_occupancy(tech, patched, patched.dbu, {}, nullptr, ph::Signal_wires::include, channel_layers);
   std::map<std::string, std::set<int64_t>> freed;
-  const auto                               grid_dbu = ph::manufacturing_grid_dbu(tech, patched.dbu);
+  const auto grid_dbu = ph::manufacturing_grid_dbu(tech, patched.dbu);
   if (!grid_dbu) {
     throw std::invalid_argument("unrepresentable channel manufacturing grid");
   }
   const double grid = *grid_dbu;
   for (const auto& channel : channels) {
-    auto&       found      = freed[channel.layer];
-    const auto& layer      = tech.layers.at(channel.layer);
-    const bool  horizontal = layer.direction == "HORIZONTAL";
-    const auto  nominal    = ph::wire_width_dbu(layer, patched.dbu);
+    auto& found = freed[channel.layer];
+    const auto& layer = tech.layers.at(channel.layer);
+    const bool horizontal = layer.direction == "HORIZONTAL";
+    const auto nominal = ph::wire_width_dbu(layer, patched.dbu);
     if ((!horizontal && layer.direction != "VERTICAL") || !nominal) {
       throw std::invalid_argument("unsupported channel signal width/direction");
     }
     const double width = *nominal;
-    const auto   reach = *rules.clearance(channel.layer);
-    ph::Rect     region{channel.region.xl * patched.dbu,
-                        channel.region.yl * patched.dbu,
-                        channel.region.xh * patched.dbu,
-                        channel.region.yh * patched.dbu};
+    const auto reach = *rules.clearance(channel.layer);
+    ph::Rect region{channel.region.xl * patched.dbu, channel.region.yl * patched.dbu, channel.region.xh * patched.dbu, channel.region.yh * patched.dbu};
     for (const auto value : {region.xl, region.yl, region.xh, region.yh}) {
       if (!std::isfinite(value) || value < INT32_MIN || value > INT32_MAX) {
         throw std::invalid_argument("invalid channel accounting extent");
       }
     }
-    region         = region.intersection(patched.die);
+    region = region.intersection(patched.die);
     const auto low = horizontal ? region.yl : region.xl, high = horizontal ? region.yh : region.xh;
     const auto start = std::ceil(((horizontal ? region.xl : region.yl) + reach) / grid) * grid;
-    const auto end   = std::floor(((horizontal ? region.xh : region.yh) - reach) / grid) * grid;
+    const auto end = std::floor(((horizontal ? region.xh : region.yh) - reach) / grid) * grid;
     if (region.empty() || start >= end) {
       continue;
     }
@@ -562,9 +529,8 @@ std::map<std::string, uint64_t> count_channel_tracks(const ph::Technology& tech,
           continue;
         }
         const ph::Shape wire{
-            channel.layer,
-            horizontal ? ph::Rect{        start, c - width / 2,           end, c + width / 2}
-              : ph::Rect{c - width / 2,         start, c + width / 2,           end}
+            channel.layer, horizontal ? ph::Rect{        start, c - width / 2,           end, c + width / 2}
+               : ph::Rect{c - width / 2,         start, c + width / 2,           end}
         };
         if (!rules.rectangle(wire).legal) {
           continue;
@@ -597,7 +563,7 @@ Pg_profile reserve_power_grid_channels(const ph::Technology& tech, const ph::Flo
   if (std::none_of(input.nets.begin(), input.nets.end(), [](const auto& net) { return !net.wires.empty(); })) {
     return reserved;
   }
-  const auto            plan = plan_power_grid(tech, input, profile);
+  const auto plan = plan_power_grid(tech, input, profile);
   ph::Routing_occupancy signals(input.dbu);
   std::set<std::string> layers;
   for (const auto& net : input.nets) {
@@ -627,40 +593,35 @@ Pg_profile reserve_power_grid_channels(const ph::Technology& tech, const ph::Flo
     if (!conflict) {
       continue;
     }
-    if (metal.followpin
-        || std::find(profile.followpin_layers.begin(), profile.followpin_layers.end(), metal.layer)
-               != profile.followpin_layers.end()) {
+    if (metal.followpin || std::find(profile.followpin_layers.begin(), profile.followpin_layers.end(), metal.layer) != profile.followpin_layers.end()) {
       throw std::invalid_argument("signal reservation conflicts with immutable followpin rail on " + metal.layer);
     }
     // Keep the complete stripe cross-section and extent. Cutting only at the
     // signal crossing could create isolated islands or inadequate end spacing.
     reserved.channels.push_back({
-        metal.layer,
-        "skip",
-        {metal.rect.xl / input.dbu, metal.rect.yl / input.dbu, metal.rect.xh / input.dbu, metal.rect.yh / input.dbu}
+        metal.layer, "skip", {metal.rect.xl / input.dbu, metal.rect.yl / input.dbu, metal.rect.xh / input.dbu, metal.rect.yh / input.dbu}
     });
   }
   return reserved;
 }
-ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& input, const Pg_profile& profile,
-                              Pg_channel_stats* stats, bool preserve_signal_terminals) {
-  Pg_channel_stats     measured;
-  const bool           compare = stats && !profile.channels.empty();
+ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& input, const Pg_profile& profile, Pg_channel_stats* stats,
+                              bool preserve_signal_terminals) {
+  Pg_channel_stats measured;
+  const bool compare = stats && !profile.channels.empty();
   std::multiset<Stack> patched, reference;
-  auto                 out = make_grid(tech, input, profile, compare ? &patched : nullptr, stats ? &measured : nullptr);
+  auto out = make_grid(tech, input, profile, compare ? &patched : nullptr, stats ? &measured : nullptr);
   // Validate the final emitted shapes, including via landing extensions and
   // patches, rather than only the nominal stripes. A failed grid is never
   // published over retained signal wiring. The unwired placement path is free
   // of this extra indexing/rule-compilation cost.
-  if (preserve_signal_terminals
-      || std::any_of(input.nets.begin(), input.nets.end(), [](const auto& net) { return !net.wires.empty(); })) {
+  if (preserve_signal_terminals || std::any_of(input.nets.begin(), input.nets.end(), [](const auto& net) { return !net.wires.empty(); })) {
     ph::Routing_occupancy supply(out.dbu);
     for (const auto& net : out.special_nets) {
       for (const auto& shape : ph::route_geometry(tech, out, net, true)) {
         supply.insert({shape, net.name});
       }
     }
-    const ph::Signal_metal_rules                rules(tech, out);
+    const ph::Signal_metal_rules rules(tech, out);
     std::map<std::string, const ph::Component*> cells;
     for (const auto& cell : input.components) {
       cells.emplace(cell.name, &cell);
@@ -672,7 +633,7 @@ ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& i
       }
     }
     std::optional<ph::Routing_occupancy> original_supply;
-    const auto                           original_supply_covers = [&](const ph::Shape& shape, const std::string& owner) {
+    const auto original_supply_covers = [&](const ph::Shape& shape, const std::string& owner) {
       if (!original_supply) {
         original_supply.emplace(input.dbu);
         for (const auto& cell : input.components) {
@@ -730,67 +691,61 @@ ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& i
       }
       return false;
     };
-    const auto existing_pin_metal
-        = [&](const ph::Shape& shape, const ph::Occupied_shape& obstacle, const ph::Rect& nearby, const ph::Net* net) {
-            if (!net || shape.rect.overlaps(obstacle.shape.rect)) {
-              return false;
-            }
-            // A lower via landing wholly inside its own LEF pin adds no metal there
-            // (the same containment required by enumerate_pin_access). Its isolated
-            // rectangle can nevertheless invent an EOL inside the pin's polygon.
-            // The rule checker supplies the COMPLETE active directional EOL
-            // footprint in the PG metal. The spatial query radius is broader
-            // and includes irrelevant sides (e.g. an EOL with zero side reach).
-            // Require that footprint in the exact union of original standard-
-            // cell supply pins on this PG net. Adjoining rows can share a rail.
-            // A new PG extension, short, or unmatched owner cannot use this
-            // proof; all ordinary, reverse-direction, corner and cut checks run.
-            if (nearby.empty()) {
-              return false;
-            }
-            for (const auto& connection : net->connections) {
-              const auto cell = cells.find(connection.instance);
-              if (cell == cells.end()) {
-                continue;
-              }
-              const auto& master = tech.macros.at(cell->second->macro);
-              const auto  pin    = master.pins.find(connection.pin);
-              if (!master.klass.starts_with("CORE") || master.virtual_proxy || cell->second->place.status == ph::Status::UNPLACED
-                  || pin == master.pins.end() || pin->second.use == "POWER" || pin->second.use == "GROUND") {
-                continue;
-              }
-              const auto contains = [&](const ph::Shape& original, const ph::Rect& rect) {
-                if (original.layer != shape.layer) {
-                  return false;
-                }
-                const auto placed = ph::snapped_dbu(ph::placed_rect(master, cell->second->place, input.dbu, original.rect), 1e-6);
-                return placed && placed->contains(rect);
-              };
-              if (std::none_of(pin->second.shapes.begin(), pin->second.shapes.end(), [&](const auto& original) {
-                    return contains(original, shape.rect);
-                  })) {
-                continue;
-              }
-              return original_supply_covers({shape.layer, nearby}, obstacle.net);
-            }
+    const auto existing_pin_metal = [&](const ph::Shape& shape, const ph::Occupied_shape& obstacle, const ph::Rect& nearby, const ph::Net* net) {
+      if (!net || shape.rect.overlaps(obstacle.shape.rect)) {
+        return false;
+      }
+      // A lower via landing wholly inside its own LEF pin adds no metal there
+      // (the same containment required by enumerate_pin_access). Its isolated
+      // rectangle can nevertheless invent an EOL inside the pin's polygon.
+      // The rule checker supplies the COMPLETE active directional EOL
+      // footprint in the PG metal. The spatial query radius is broader
+      // and includes irrelevant sides (e.g. an EOL with zero side reach).
+      // Require that footprint in the exact union of original standard-
+      // cell supply pins on this PG net. Adjoining rows can share a rail.
+      // A new PG extension, short, or unmatched owner cannot use this
+      // proof; all ordinary, reverse-direction, corner and cut checks run.
+      if (nearby.empty()) {
+        return false;
+      }
+      for (const auto& connection : net->connections) {
+        const auto cell = cells.find(connection.instance);
+        if (cell == cells.end()) {
+          continue;
+        }
+        const auto& master = tech.macros.at(cell->second->macro);
+        const auto pin = master.pins.find(connection.pin);
+        if (!master.klass.starts_with("CORE") || master.virtual_proxy || cell->second->place.status == ph::Status::UNPLACED || pin == master.pins.end()
+            || pin->second.use == "POWER" || pin->second.use == "GROUND") {
+          continue;
+        }
+        const auto contains = [&](const ph::Shape& original, const ph::Rect& rect) {
+          if (original.layer != shape.layer) {
             return false;
-          };
+          }
+          const auto placed = ph::snapped_dbu(ph::placed_rect(master, cell->second->place, input.dbu, original.rect), 1e-6);
+          return placed && placed->contains(rect);
+        };
+        if (std::none_of(pin->second.shapes.begin(), pin->second.shapes.end(), [&](const auto& original) { return contains(original, shape.rect); })) {
+          continue;
+        }
+        return original_supply_covers({shape.layer, nearby}, obstacle.net);
+      }
+      return false;
+    };
     const auto check = [&](const ph::Shape& shape, const std::string& name, const ph::Net* net = nullptr) {
-      const auto cut   = tech.cut_layers.find(shape.layer);
-      const auto reach = cut == tech.cut_layers.end() ? rules.clearance(shape.layer)
-                                                      : std::optional<int64_t>{ph::signal_cut_spacing(cut->second, out.dbu)};
+      const auto cut = tech.cut_layers.find(shape.layer);
+      const auto reach = cut == tech.cut_layers.end() ? rules.clearance(shape.layer) : std::optional<int64_t>{ph::signal_cut_spacing(cut->second, out.dbu)};
       if (!reach) {
         throw std::invalid_argument("unsupported retained signal/PG spacing on " + shape.layer);
       }
       for (const auto id : supply.query(shape.layer, shape.rect, *reach)) {
         const auto& obstacle = supply.at(id);
-        bool        legal;
+        bool legal;
         if (cut == tech.cut_layers.end()) {
           legal = rules
-                      .spacing_with_existing_source(
-                          shape,
-                          obstacle.shape,
-                          [&](const ph::Rect& nearby) { return existing_pin_metal(shape, obstacle, nearby, net); })
+                      .spacing_with_existing_source(shape, obstacle.shape,
+                                                    [&](const ph::Rect& nearby) { return existing_pin_metal(shape, obstacle, nearby, net); })
                       .legal;
         } else {
           legal = !ph::violates_cut_spacing(shape.rect, obstacle.shape.rect, *reach, tech.clearance_measure);
@@ -799,17 +754,8 @@ ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& i
           throw std::invalid_argument(
               std::format("power grid conflicts with retained signal {} on {} ({}): signal [{} {} {} {}], "
                           "power [{} {} {} {}] DBU",
-                          name,
-                          shape.layer,
-                          obstacle.net,
-                          shape.rect.xl,
-                          shape.rect.yl,
-                          shape.rect.xh,
-                          shape.rect.yh,
-                          obstacle.shape.rect.xl,
-                          obstacle.shape.rect.yl,
-                          obstacle.shape.rect.xh,
-                          obstacle.shape.rect.yh));
+                          name, shape.layer, obstacle.net, shape.rect.xl, shape.rect.yl, shape.rect.xh, shape.rect.yh, obstacle.shape.rect.xl,
+                          obstacle.shape.rect.yl, obstacle.shape.rect.xh, obstacle.shape.rect.yh));
         }
       }
     };
@@ -827,8 +773,7 @@ ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& i
           throw std::invalid_argument("cannot preserve unplaced signal IO during PG generation: " + terminal.name);
         }
         for (const auto& shape : terminal.shapes) {
-          check({shape.layer, ph::orient_rect(shape.rect, 0, 0, terminal.orientation).translated(terminal.x, terminal.y)},
-                "IO " + terminal.name);
+          check({shape.layer, ph::orient_rect(shape.rect, 0, 0, terminal.orientation).translated(terminal.x, terminal.y)}, "IO " + terminal.name);
         }
       }
     }
@@ -859,13 +804,12 @@ ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& i
   }
   return out;
 }
-void write_power_grid_report(const ph::Floorplan& fp, const Pg_profile& profile, const std::string& output_path,
-                             const Pg_channel_stats* stats) {
+void write_power_grid_report(const ph::Floorplan& fp, const Pg_profile& profile, const std::string& output_path, const Pg_channel_stats* stats) {
   if (profile.channel_max_ir_drop_v && (!std::isfinite(*profile.channel_max_ir_drop_v) || *profile.channel_max_ir_drop_v < 0)) {
     throw std::invalid_argument("PG channel IR-drop limit must be finite and nonnegative (volts)");
   }
   std::map<std::string, double> length;
-  size_t                        via_count = 0;
+  size_t via_count = 0;
   for (const auto& net : fp.special_nets) {
     for (const auto& wire : net.wires) {
       for (const auto& path : wire.paths) {
@@ -883,10 +827,10 @@ void write_power_grid_report(const ph::Floorplan& fp, const Pg_profile& profile,
       }
     }
   }
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> report(buffer);
   // A string-keyed map of lengths (double) or counts (uint64_t) as one object.
-  const auto                                 object = [&](const auto& values) {
+  const auto object = [&](const auto& values) {
     report.StartObject();
     for (const auto& [key, value] : values) {
       report.Key(key.c_str());
@@ -970,8 +914,7 @@ void write_power_grid_report(const ph::Floorplan& fp, const Pg_profile& profile,
       report.Null();
     }
     report.Key("freed_signal_tracks_model");
-    report.String(
-        "distinct centerlines with newly legal full-channel corridors, clearance-inset ends; conservative, no via-access claim");
+    report.String("distinct centerlines with newly legal full-channel corridors, clearance-inset ends; conservative, no via-access claim");
     report.Key("freed_signal_tracks_unmeasured_reason");
     report.String(stats->track_count_reason.c_str());
     report.EndObject();

@@ -99,9 +99,9 @@ void add_setting(std::vector<std::string>& args, std::string_view name, const st
     return;
   }
   if (it->type == Route_value::grid || it->type == Route_value::indices) {
-    const bool         grid = it->type == Route_value::grid;
+    const bool grid = it->type == Route_value::grid;
     std::istringstream parts(value);
-    size_t             count = 0;
+    size_t count = 0;
     for (std::string piece; std::getline(parts, piece, grid ? 'x' : ',');) {
       int n = 0;
       if (!number(piece, n) || n < (grid ? 1 : 0)) {
@@ -116,7 +116,7 @@ void add_setting(std::vector<std::string>& args, std::string_view name, const st
     return;
   }
   int64_t integer = 0;
-  double  real    = 0;
+  double real = 0;
   if (it->type == Route_value::integer && !number(value, integer)) {
     invalid();
   }
@@ -131,23 +131,22 @@ void add_setting(std::vector<std::string>& args, std::string_view name, const st
 
 void coordinate(Route_mode mode, std::vector<std::string> args, const fs::path& self, const fs::path& log) {
   using rules_cc::cc::runfiles::Runfiles;
-  std::string               error;
+  std::string error;
   std::unique_ptr<Runfiles> files(Runfiles::Create(self.string(), BAZEL_CURRENT_REPOSITORY, &error));
   if (!files) {
     throw Lhd_error{"dependency", error, ""};
   }
-  auto script = files->Rlocation(mode == Route_mode::chunk ? "_main/tools/routefirst/rf_chunks.py"
-                                                           : "_main/tools/routefirst/rf_feedback.py");
+  auto script = files->Rlocation(mode == Route_mode::chunk ? "_main/tools/routefirst/rf_chunks.py" : "_main/tools/routefirst/rf_feedback.py");
   args.insert(args.begin(), {"python3", script, "--lhd", self.string()});
   std::vector<char*> argv;
   for (auto& a : args) {
     argv.push_back(a.data());
   }
   argv.push_back(nullptr);
-  pid_t                      pid;
+  pid_t pid;
   // The parent owns stdout and the lhd result envelope. The coordinator keeps its own JSON in feedback.json.
   posix_spawn_file_actions_t actions;
-  int                        err = posix_spawn_file_actions_init(&actions);
+  int err = posix_spawn_file_actions_init(&actions);
   if (err) {
     throw std::system_error(err, std::generic_category(), "route spawn setup");
   }
@@ -295,7 +294,7 @@ void route_command(Options& opts, Result& res) {
     if (timed) {  // slack order and anchoring need the placer's pin slacks
       for (const auto& [name, value] : {
                std::pair<std::string_view, std::string_view>{  "crit_frac",   "1"},
-               {"anchor_frac", "0.1"}
+                {"anchor_frac", "0.1"}
       }) {
         if (unset(name)) {
           add_setting(args, name, std::string(value), mode);
@@ -303,7 +302,7 @@ void route_command(Options& opts, Result& res) {
       }
     }
   }
-  fs::path              frame, previous, bundle;
+  fs::path frame, previous, bundle;
   std::vector<Lef_view> views;
   std::set<std::string> seen;
   for (const auto& in : opts.ins) {
@@ -337,8 +336,8 @@ void route_command(Options& opts, Result& res) {
       usage("a DEF bundle already specifies its ordered LEFs");
     }
     bundle = frame;
-    views  = bundle_views(bundle);
-    frame  = bundle / "out.def";
+    views = bundle_views(bundle);
+    frame = bundle / "out.def";
   }
   if (views.empty()) {
     usage("supply a synthesis DEF bundle or explicit ordered lef: inputs");
@@ -360,7 +359,7 @@ void route_command(Options& opts, Result& res) {
     request.lefs.push_back(view.source.string());
   }
   const auto workspace = fs::absolute(workdir(opts));
-  const auto latest    = workspace / (mode == Route_mode::verify ? "route-verify" : "route");
+  const auto latest = workspace / (mode == Route_mode::verify ? "route-verify" : "route");
   if (fs::exists(latest) && !fs::is_symlink(latest)) {
     usage("expected a routing checkpoint link at " + latest.string());
   }
@@ -371,7 +370,7 @@ void route_command(Options& opts, Result& res) {
     throw std::system_error(errno, std::generic_category(), "create routing trial");
   }
   const fs::path trial(pattern);
-  const auto     root = trial / "route";
+  const auto root = trial / "route";
   struct Scratch {
     fs::path dir;
     ~Scratch() {
@@ -395,14 +394,13 @@ void route_command(Options& opts, Result& res) {
       usage("routing checkpoint already exists: " + root.string());
     }
     args.insert(args.end(), {"--report", (root / "feedback.tsv").string(), "--verify-report", (root / "findings.tsv").string()});
-    request.input_def   = frame.string();
-    request.output_def  = routed.string();
+    request.input_def = frame.string();
+    request.output_def = routed.string();
     // A bad setting or a frame the router does not serve is the caller's input, not an internal fault.
     livehd::routing::Outcome result;
     try {
       const auto settings = livehd::routing::parse_settings(args);
-      result              = mode == Route_mode::verify ? livehd::routing::verify_frame(request, settings)
-                                                       : livehd::routing::route_frame(request, settings);
+      result = mode == Route_mode::verify ? livehd::routing::verify_frame(request, settings) : livehd::routing::route_frame(request, settings);
     } catch (const std::system_error&) {
       throw;
     } catch (const std::invalid_argument& e) {
@@ -416,22 +414,22 @@ void route_command(Options& opts, Result& res) {
       store(root / "stats.json", result.stats);
     }
     rapidjson::Document outcome(rapidjson::kObjectType);
-    auto&               alloc = outcome.GetAllocator();
-    rapidjson::Value    violations(rapidjson::kObjectType);
+    auto& alloc = outcome.GetAllocator();
+    rapidjson::Value violations(rapidjson::kObjectType);
     for (const auto& [name, count] : result.findings) {
       violations.AddMember(rapidjson::Value(name.c_str(), alloc), rapidjson::Value(count), alloc);
     }
     auto opens = result.findings.find("verify_nets_without_wires");
     outcome.AddMember("unrouted", opens == result.findings.end() ? int64_t{0} : opens->second, alloc);
     outcome.AddMember("violations", violations, alloc);
-    rapidjson::StringBuffer                    buf;
+    rapidjson::StringBuffer buf;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
     outcome.Accept(writer);
     store(summary, buf.GetString());
   } else {
     if (mode == Route_mode::chunk) {
       const unsigned ceiling = livehd::Job_manager::global().ceiling();
-      const auto     workers = opts.jobs ? ceiling : std::min(4u, ceiling);
+      const auto workers = opts.jobs ? ceiling : std::min(4u, ceiling);
       args.insert(args.end(), {"--workers", std::to_string(workers)});
       if (opts.incremental && !seen.contains("reuse") && fs::is_regular_file(latest / "inputs.json")) {
         args.insert(args.end(), {"--reuse-if-compatible", fs::canonical(latest).string()});
@@ -446,18 +444,17 @@ void route_command(Options& opts, Result& res) {
   }
   rapidjson::Document qor;
   qor.Parse(read(summary).c_str());
-  if (!qor.IsObject() || !qor.HasMember("unrouted") || !qor["unrouted"].IsInt64() || !qor.HasMember("violations")
-      || !qor["violations"].IsObject()) {
+  if (!qor.IsObject() || !qor.HasMember("unrouted") || !qor["unrouted"].IsInt64() || !qor.HasMember("violations") || !qor["violations"].IsObject()) {
     throw Lhd_error{"internal", "missing native route verification summary", ""};
   }
   qor.AddMember("complete", qor["unrouted"].GetInt64() == 0 && qor["violations"].ObjectEmpty(), qor.GetAllocator());
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   qor.Accept(writer);
   res.qor_json = buffer.GetString();
   store(summary, res.qor_json + "\n");
   const std::string verb = opts.files.empty() ? "" : opts.files.front();
-  res.command            = verb.empty() ? "route" : "route " + verb;
+  res.command = verb.empty() ? "route" : "route " + verb;
   res.recipe_steps.push_back(verb.empty() ? "route" : "route." + verb);
   if (!opts.workdir_scratch) {
     res.outputs.push_back(mode == Route_mode::verify ? (root / "findings.tsv").string() : routed.string());

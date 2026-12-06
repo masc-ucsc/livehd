@@ -71,13 +71,9 @@ double lefiVia_xh(const ::lefiVia* obj, int layerNum, int rectNum) { return ((Le
 
 double lefiVia_yh(const ::lefiVia* obj, int layerNum, int rectNum) { return ((LefDefParser::lefiVia*)obj)->yh(layerNum, rectNum); }
 
-int lefiVia_rectColorMask(const ::lefiVia* obj, int layerNum, int rectNum) {
-  return ((LefDefParser::lefiVia*)obj)->rectColorMask(layerNum, rectNum);
-}
+int lefiVia_rectColorMask(const ::lefiVia* obj, int layerNum, int rectNum) { return ((LefDefParser::lefiVia*)obj)->rectColorMask(layerNum, rectNum); }
 
-int lefiVia_polyColorMask(const ::lefiVia* obj, int layerNum, int polyNum) {
-  return ((LefDefParser::lefiVia*)obj)->polyColorMask(layerNum, polyNum);
-}
+int lefiVia_polyColorMask(const ::lefiVia* obj, int layerNum, int polyNum) { return ((LefDefParser::lefiVia*)obj)->polyColorMask(layerNum, polyNum); }
 
 int lefiVia_numPolygons(const ::lefiVia* obj, int layerNum) { return ((LefDefParser::lefiVia*)obj)->numPolygons(layerNum); }
 

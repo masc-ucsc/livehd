@@ -11,17 +11,17 @@ using Records = attrs::route_records_v1_t::value_type;
 using Strings = attrs::route_strings_v1_t::value_type;
 enum Kind : int64_t { header, connection, wire, path, point, via, rect, rule };
 constexpr int64_t kHasWidth = 1;
-constexpr int64_t kTaper    = 2;
+constexpr int64_t kTaper = 2;
 void require(bool condition) {
   if (!condition) {
     throw std::invalid_argument("invalid persistent signal route");
   }
 }
 struct Payload {
-  Records                        records;
-  Strings                        strings;
+  Records records;
+  Strings strings;
   std::map<std::string, int64_t> ids;
-  int64_t                        intern(const std::string& text) {
+  int64_t intern(const std::string& text) {
     const auto [it, inserted] = ids.emplace(text, strings.size());
     if (inserted) {
       strings.push_back(text);
@@ -45,8 +45,7 @@ void clear_route(const hhds::Pin_class& driver) {
   driver.attr(attrs::route_records_v1).del();
   driver.attr(attrs::route_strings_v1).del();
 }
-void store_route(const hhds::Pin_class& driver, int64_t dbu, const Net& net, const Route_width_rules& rules,
-                 const std::string& context) {
+void store_route(const hhds::Pin_class& driver, int64_t dbu, const Net& net, const Route_width_rules& rules, const std::string& context) {
   require(driver.is_driver() && dbu > 0 && !context.empty());
   validate(net);
   Payload data;
@@ -61,8 +60,7 @@ void store_route(const hhds::Pin_class& driver, int64_t dbu, const Net& net, con
       if (p.taper) {
         data.records.front()[5] = 2;  // v2 adds the taper flag, with the same record layout
       }
-      data.records.push_back(
-          {path, data.intern(p.layer), flags, p.width.value_or(0), data.intern(p.shape), data.intern(p.taper_rule)});
+      data.records.push_back({path, data.intern(p.layer), flags, p.width.value_or(0), data.intern(p.shape), data.intern(p.taper_rule)});
       for (const auto& step : p.steps) {
         if (const auto* v = std::get_if<Route_point>(&step)) {
           require(!v->extension || *v->extension >= 0);
@@ -100,7 +98,7 @@ std::optional<Stored_route> load_route(const hhds::Pin_class& driver, int64_t db
   require(strings_attr.has());
   const auto& records = records_attr.get();
   const auto& strings = strings_attr.get();
-  const auto  text    = [&](int64_t id) -> const std::string& {
+  const auto text = [&](int64_t id) -> const std::string& {
     require(id >= 0 && static_cast<uint64_t>(id) < strings.size());
     return strings[id];
   };
@@ -113,7 +111,7 @@ std::optional<Stored_route> load_route(const hhds::Pin_class& driver, int64_t db
   }
   Stored_route result;
   result.net.name = text(h[3]);
-  result.net.use  = text(h[4]);
+  result.net.use = text(h[4]);
   for (size_t i = 1; i < records.size(); ++i) {
     const auto& r = records[i];
     switch (r[0]) {
@@ -124,12 +122,8 @@ std::optional<Stored_route> load_route(const hhds::Pin_class& driver, int64_t db
       case wire: result.net.wires.push_back({text(r[1]), {}}); break;
       case path:
         require(!result.net.wires.empty() && (r[2] & ~path_flags) == 0);
-        result.net.wires.back().paths.push_back({text(r[1]),
-                                                 (r[2] & kHasWidth) ? std::optional<int64_t>(r[3]) : std::nullopt,
-                                                 text(r[4]),
-                                                 {},
-                                                 text(r[5]),
-                                                 (r[2] & kTaper) != 0});
+        result.net.wires.back().paths.push_back(
+            {text(r[1]), (r[2] & kHasWidth) ? std::optional<int64_t>(r[3]) : std::nullopt, text(r[4]), {}, text(r[5]), (r[2] & kTaper) != 0});
         break;
       case rule:
         require(r[3] > 0 && !text(r[1]).empty() && !text(r[2]).empty());

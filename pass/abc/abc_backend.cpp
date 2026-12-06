@@ -144,8 +144,7 @@ constexpr std::string_view kBufferTail = "; buffer -N {F}; dnsize {B}";
 // Without a delay it runs once, with kBufferTail. With a delay it is a second
 // candidate, sized to the budget with kAreaTail and accepted only if it meets
 // that budget with less SCL area. The timing result wins every tie.
-constexpr std::string_view kAreaFlow
-    = "strash; &get -n; &fraig -x -C 500; &put; dc2; strash; &get -n; &dch -f -C 500; &nf {D}; &put -o";
+constexpr std::string_view kAreaFlow = "strash; &get -n; &fraig -x -C 500; &put; dc2; strash; &get -n; &dch -f -C 500; &nf {D}; &put -o";
 constexpr std::string_view kAreaTail = "; buffer -N {F}; upsize {B}; dnsize {B}";
 
 // The MAPPER step of both built-in flows, spelled once so map_region's
@@ -272,7 +271,7 @@ std::string Abc_backend::with_pre(std::string f) const {
   std::string aig, gia;
   for (std::string_view rest = region_.pre; !rest.empty();) {
     const auto cut = rest.find(';');
-    auto       cmd = rest.substr(0, cut);
+    auto cmd = rest.substr(0, cut);
     while (!cmd.empty() && (cmd.front() == ' ' || cmd.front() == '\t')) {
       cmd.remove_prefix(1);
     }
@@ -345,15 +344,8 @@ std::string Abc_backend::resolve_recipe(const synth::Region_ctx& ctx) const {
   return std::format(
       "native-wiring=2|comb={}|adder={}|block={}|mult={}|nldm={}|arelax={}|genlib=unit|area={}|margin={}|"
       "objective=budget|barrel={}",
-      comb_flow(),
-      static_cast<int>(region_.adder),
-      region_.block_size,
-      static_cast<int>(region_.multiplier),
-      ctx.timing_requested ? 1 : 0,
-      region_.area_relax_pct,
-      region_.area_flow == "none" ? std::string{"none"} : area_flow(),
-      ctx.margin_ps,
-      region_.reverse_barrel);
+      comb_flow(), static_cast<int>(region_.adder), region_.block_size, static_cast<int>(region_.multiplier), ctx.timing_requested ? 1 : 0,
+      region_.area_relax_pct, region_.area_flow == "none" ? std::string{"none"} : area_flow(), ctx.margin_ps, region_.reverse_barrel);
 }
 
 synth::Region_backend::Start Abc_backend::start(const synth::Region_ctx& ctx) {
@@ -389,11 +381,9 @@ bool Abc_backend::start_session() {
   // single-output Mio gates only — a multi-output supergate would previously
   // read back as a null-pData node and silently collapse its cone to const0.
   std::string why;
-  const auto  image = scl_image(base_.library, base_.liberty_cache, why);
+  const auto image = scl_image(base_.library, base_.liberty_cache, why);
   if (image == nullptr || !load_scl(frame, *image, base_.library, why)) {
-    livehd::diag::err("pass.abc", "read-lib", "unsupported")
-        .msg("ABC could not read the Liberty library '{}': {}", base_.library, why)
-        .fatal();
+    livehd::diag::err("pass.abc", "read-lib", "unsupported").msg("ABC could not read the Liberty library '{}': {}", base_.library, why).fatal();
     return false;
   }
   lib_loaded_ = true;
@@ -414,7 +404,7 @@ bool Abc_backend::start_session() {
   // dropped multi-output and sequential cells, and it is the surviving genlib
   // the mapper actually indexes.
   {
-    auto*      mio    = static_cast<Mio_Library_t*>(Abc_FrameReadLibGen());
+    auto* mio = static_cast<Mio_Library_t*>(Abc_FrameReadLibGen());
     const bool no_buf = mio == nullptr || Mio_LibraryReadBuf(mio) == nullptr;
     const bool no_inv = mio == nullptr || Mio_LibraryReadInv(mio) == nullptr;
     if (no_buf || no_inv) {
@@ -475,13 +465,13 @@ void Abc_backend::stop() {
     Abc_FrameDestroy(frame);
     cell_library_ = {};  // its Mio gates die with the frame
     gate_type_.clear();
-    pabc_          = nullptr;
+    pabc_ = nullptr;
     // The frame owned the parsed SCL library; a later start() must re-decide.
     // (`lib_loaded_` deliberately survives -- work() reads abc_started() AFTER
     // stop() to report whether ABC ran at all.)
     scl_timing_ok_ = false;
-    scl_lib_ok_    = false;
-    drive_cell_    = nullptr;  // an SC_Cell of the library the frame just freed
+    scl_lib_ok_ = false;
+    drive_cell_ = nullptr;  // an SC_Cell of the library the frame just freed
 #if defined(__APPLE__)
     // Abc_Stop releases the frame's last networks to malloc, but Darwin may
     // retain those pages and their xzone reservations. A large final color can
@@ -497,13 +487,13 @@ void Abc_backend::stop() {
 }
 
 synth::Region_plan Abc_backend::plan(const synth::Region_ctx& ctx) {
-  timing_requested_                            = ctx.timing_requested;
+  timing_requested_ = ctx.timing_requested;
   // The region's ABC options: the run level, the driver's resolved region
   // options, then this backend's own per-region choices.
-  region_                                      = base_;
+  region_ = base_;
   static_cast<synth::Driver_options&>(region_) = ctx.options;
   // A ware trial re-maps a remembered region: its flow is the one recorded.
-  tool_owned_flow_                             = ctx.ware_trial ? ctx.flow.value_or(base_.flow).empty() : base_.flow.empty();
+  tool_owned_flow_ = ctx.ware_trial ? ctx.flow.value_or(base_.flow).empty() : base_.flow.empty();
   // A coarse size tier is intentionally selected before color-keyed overrides:
   // a user naming one specific region always has the final say. `input_ge` is
   // invariant source-logic cost, unlike mapped gates, so cache recipes and
@@ -524,18 +514,17 @@ synth::Region_plan Abc_backend::plan(const synth::Region_ctx& ctx) {
   // bound (dino's core color: 213k GE estimated, 14k gates mapped, 1806 ps against 1045 ps with the built-in
   // flow; coralnpu's: 2.7M estimated, -2.3 ns against +0.2 ns). A region asked to meet a budget runs the built-in
   // flow, whose choice synthesis is bounded on its own (`-C 500`).
-  bool large_tier                              = false;  // the region runs the size tier's flow
-  if (region_.flow.empty() && region_.large_ge && !region_.large_flow.empty() && ctx.input_ge >= region_.large_ge
-      && !(ctx.budget > 0.0f)) {
+  bool large_tier = false;  // the region runs the size tier's flow
+  if (region_.flow.empty() && region_.large_ge && !region_.large_flow.empty() && ctx.input_ge >= region_.large_ge && !(ctx.budget > 0.0f)) {
     region_.flow = resolve_flow(region_.large_flow);
-    large_tier   = true;
+    large_tier = true;
     if (region_.verbose) {
       std::print("[pass.abc] region '{}': large_flow selected ({} GE >= {})\n", ctx.rb.module_name, ctx.input_ge, region_.large_ge);
     }
   }
   if (ctx.flow) {
     region_.flow = *ctx.flow;
-    large_tier   = false;
+    large_tier = false;
     if (!ctx.ware_trial && !ctx.flow->empty()) {
       tool_owned_flow_ = false;
     }
@@ -558,33 +547,30 @@ synth::Region_plan Abc_backend::plan(const synth::Region_ctx& ctx) {
   // may retime (`dretime`) or sequentially sweep (`scorr`/`lcorr`). The QN
   // AIG-side encoding (Seq_flop::d_inverted) is exact only under combinational
   // transformations, so it is gated on THIS flag, not on flow ownership.
-  const bool custom_area
-      = region_.flow.empty() && region_.delay.empty() && !region_.area_flow.empty() && region_.area_flow != "none";
+  const bool custom_area = region_.flow.empty() && region_.delay.empty() && !region_.area_flow.empty() && region_.area_flow != "none";
   builtin_flow_ = region_.flow.empty() && !custom_area;
   if (custom_area) {
     tool_owned_flow_ = false;
   }
 
   synth::Region_plan plan;
-  plan.resolved_flow        = comb_flow();
-  plan.custom_flow          = !tool_owned_flow_;
+  plan.resolved_flow = comb_flow();
+  plan.custom_flow = !tool_owned_flow_;
   // pass.abc.large_flow_latches: the tool's default size-tier flow is combinational too (the option is only ever set while
   // large_flow is that default, so a tier region keeps its latches exactly then).
-  const bool keeps_latches  = builtin_flow_ || (large_tier && region_.large_flow_latches);
-  plan.preserves_latches    = keeps_latches;
-  plan.recipe               = resolve_recipe(ctx);
-  plan.recipe              += ctx.rb.ctrl ? "|ctrl=1" : "|ctrl=0";
+  const bool keeps_latches = builtin_flow_ || (large_tier && region_.large_flow_latches);
+  plan.preserves_latches = keeps_latches;
+  plan.recipe = resolve_recipe(ctx);
+  plan.recipe += ctx.rb.ctrl ? "|ctrl=1" : "|ctrl=0";
   // The frame's driving cell (resolve_boundary_defaults) makes `buffer` tree
   // every input's fanout out of band of the flow string: spell the decision.
   // From the OPTIONS, not the frame -- an all-hit run never starts ABC, and
   // the resolved cell is a function of the library (in the cache salt) and
   // `boundary_drive` alone.
-  plan.recipe              += "|pi_drive=";
-  plan.recipe              += (region_.boundary_buffer && region_.max_fanout != 0)
-                                  ? (region_.boundary_drive.empty() ? "auto" : region_.boundary_drive)
-                                  : "none";
-  plan.recipe              += keeps_latches && !builtin_flow_ ? "|tier_latches=1" : "";
-  plan.recipe              += region_.map_register ? "\n# livehd-register=abc" : "\n# livehd-register=native";
+  plan.recipe += "|pi_drive=";
+  plan.recipe += (region_.boundary_buffer && region_.max_fanout != 0) ? (region_.boundary_drive.empty() ? "auto" : region_.boundary_drive) : "none";
+  plan.recipe += keeps_latches && !builtin_flow_ ? "|tier_latches=1" : "";
+  plan.recipe += region_.map_register ? "\n# livehd-register=abc" : "\n# livehd-register=native";
   return plan;
 }
 
@@ -621,26 +607,24 @@ uint64_t Abc_backend::projected_memory(uint64_t aig_nodes) const {
     return synth::projected_abc_memory(aig_nodes, image_size);
   }
   std::error_code ec;
-  const auto      library_size = std::filesystem::file_size(base_.library, ec);
+  const auto library_size = std::filesystem::file_size(base_.library, ec);
   return synth::projected_abc_memory(aig_nodes, ec ? 0 : library_size);
 }
 
-const synth::Cell_decl& Abc_backend::cell_desc_for(hhds::GraphLibrary& outlib, void* mio_gate) {
-  return cell_library_.decl(outlib, gate_type_.at(mio_gate));
-}
+const synth::Cell_decl& Abc_backend::cell_desc_for(hhds::GraphLibrary& outlib, void* mio_gate) { return cell_library_.decl(outlib, gate_type_.at(mio_gate)); }
 
-std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast,
-                                                    const synth::Region_rewrite& rewrite, synth::Region_qor& q) {
+std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx, const synth::Region_blast& blast, const synth::Region_rewrite& rewrite,
+                                                    synth::Region_qor& q) {
   using synth::Pi_kind;
-  const auto& rb           = ctx.rb;
-  const auto& region       = blast.region;
-  const auto& pi_order     = blast.pi_order;
+  const auto& rb = ctx.rb;
+  const auto& region = blast.region;
+  const auto& pi_order = blast.pi_order;
   const auto& all_pi_order = blast.all_pi_order;
-  const auto& po_order     = blast.po_order;
-  const bool  has_dummy_po = blast.has_dummy_po;
-  const auto  rss_before   = blast.rss_before;
-  const auto  blast_total  = blast.blast_total;
-  const float budget       = ctx.budget;
+  const auto& po_order = blast.po_order;
+  const bool has_dummy_po = blast.has_dummy_po;
+  const auto rss_before = blast.rss_before;
+  const auto blast_total = blast.blast_total;
+  const float budget = ctx.budget;
   if (rewrite.map == synth::Region_rewrite::Map::refused) {
     return std::nullopt;  // the hook recorded the refusal; publish nothing
   }
@@ -668,7 +652,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   // order the read-back pairs by. Lives to the end of map_region; the table
   // uninstalls itself. Exact loads come later (refine_boundaries). ---
   Boundary_table boundary_table(static_cast<size_t>(Abc_NtkPiNum(manNtk)), static_cast<size_t>(Abc_NtkPoNum(manNtk)));
-  int            boundary_bits = 0;
+  int boundary_bits = 0;
   if (ctx.physical_boundary && scl_lib_ok_) {
     const auto& b = *ctx.physical_boundary;
     for (size_t i = 0; i < b.inputs.size(); ++i) {
@@ -697,7 +681,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   ctx.pause_graph();
 
   // --- run the flow: logic -> optimize -> map ---
-  auto* frame  = static_cast<Abc_Frame_t*>(pabc_);
+  auto* frame = static_cast<Abc_Frame_t*>(pabc_);
   auto* pLogic = Abc_NtkToLogic(manNtk);
   Abc_NtkDelete(manNtk);
   Abc_FrameClearVerifStatus(frame);
@@ -716,10 +700,9 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   // that already dominates), it is switched off by `area_flow=none`, and it
   // skips the dummy-PO sentinel (nothing to compare on a region with no real
   // outputs).
-  const bool        ladder_on    = tool_owned_flow_ && scl_timing_ok_ && budget > 0.0f;
-  const std::string area_cmd     = area_flow();
-  const bool        candidate_on = ladder_on && builtin_flow_ && !area_cmd.empty() && !has_dummy_po
-                                   && (region_.large_ge == 0 || ctx.input_ge <= region_.large_ge);
+  const bool ladder_on = tool_owned_flow_ && scl_timing_ok_ && budget > 0.0f;
+  const std::string area_cmd = area_flow();
+  const bool candidate_on = ladder_on && builtin_flow_ && !area_cmd.empty() && !has_dummy_po && (region_.large_ge == 0 || ctx.input_ge <= region_.large_ge);
   // Regions are independent synthesis jobs, not interactive ABC undo steps.
   // SetCurrentNetwork links the previous (potentially enormous) region as a
   // backup; carrying that network into every later job caused tiny regions to
@@ -749,8 +732,8 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
     // silently dropped and fanout left uncapped), while a scalar-only Liberty
     // that merely declares a template passed it and drove the SCL timer into
     // its abort.
-    const auto*       scl  = static_cast<const SC_Lib*>(Abc_FrameReadLibScl());
-    const bool        able = lib_has_nldm_timing(scl);
+    const auto* scl = static_cast<const SC_Lib*>(Abc_FrameReadLibScl());
+    const bool able = lib_has_nldm_timing(scl);
     const std::string tail = subst_flow(std::string{kBufferTail});
     if (!tail.empty() && flow.ends_with(tail) && !able) {
       flow.resize(flow.size() - tail.size());
@@ -763,8 +746,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
         std::print(
             "[pass.abc] max_fanout={}: '{}' has no 2-D slew/load NLDM timing tables, so ABC cannot size "
             "cells -- skipping `buffer -N`/`dnsize`; mapped fanout is NOT capped\n",
-            region_.max_fanout,
-            base_.library);
+            region_.max_fanout, base_.library);
       }
     }
   }
@@ -775,38 +757,38 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   // rather than from `tool_owned_flow_`: that flag is computed before the
   // size-tier `large_flow` substitution, so a tier flow is still
   // "tool owned" while being an arbitrary command list.
-  const std::string map_step   = subst_flow(std::string{kMapCmd});
-  const std::string flow_tail  = subst_flow(std::string{kBufferTail});
-  const bool        tail_on    = !flow_tail.empty() && flow.ends_with(flow_tail);
-  const std::string put_step   = std::string{"; "} + std::string{kPutCmd};
+  const std::string map_step = subst_flow(std::string{kMapCmd});
+  const std::string flow_tail = subst_flow(std::string{kBufferTail});
+  const bool tail_on = !flow_tail.empty() && flow.ends_with(flow_tail);
+  const std::string put_step = std::string{"; "} + std::string{kPutCmd};
   const std::string remap_post = put_step + (tail_on ? flow_tail : "");
-  const bool        remappable = tool_owned_flow_ && flow.ends_with(map_step + remap_post);
-  Flow_plan         plan;
+  const bool remappable = tool_owned_flow_ && flow.ends_with(map_step + remap_post);
+  Flow_plan plan;
   Wire_load_scope wire_scope(region_.io_feedback ? region_.io_feedback->wire(rb.module_name) : synth::Wire_load{}, rb.module_name);
-  plan.wire_loads             = wire_scope.enabled();
+  plan.wire_loads = wire_scope.enabled();
   plan.annotate_wire_commands = tool_owned_flow_;
-  plan.flow                   = flow;
-  plan.size_to_budget         = std::format("upsize {0}; dnsize {0}", budget_flag_);
-  plan.map_step               = map_step;
-  plan.remap_post             = remap_post;
-  plan.area_flow              = area_cmd;
-  plan.ladder                 = ladder_on;
-  plan.remappable             = remappable;
-  plan.area_candidate         = candidate_on;
-  plan.budget                 = budget;
-  plan.area_relax_pct         = region_.area_relax_pct;
-  const auto& flow_admission  = ctx.admission;
+  plan.flow = flow;
+  plan.size_to_budget = std::format("upsize {0}; dnsize {0}", budget_flag_);
+  plan.map_step = map_step;
+  plan.remap_post = remap_post;
+  plan.area_flow = area_cmd;
+  plan.ladder = ladder_on;
+  plan.remappable = remappable;
+  plan.area_candidate = candidate_on;
+  plan.budget = budget;
+  plan.area_relax_pct = region_.area_relax_pct;
+  const auto& flow_admission = ctx.admission;
   // A region hook's rewrite (pass/usyn) replaces the region's logic: in the
   // region's own PI/PO/latch skeleton, as the flow's input, or technology-
   // mapped only (`&nf`, no restructuring). A tmap result only gets the
   // fanout/sizing tail (buffering and gate sizing), like every built-in flow,
   // then the budget ladder: sizing to the budget and slack-to-area re-mapping.
-  bool        rewrite_mapped  = false;
+  bool rewrite_mapped = false;
   // A tmap result may still convert measured slack into area by re-running the
   // same mapping-only `&nf` with ABC's relaxation ratio (`area_relax`); `&st`
   // saves the GIA that `&undo` restores. It needs the sizing ladder's budget.
-  const bool  tmap_remap      = rewrite.map == synth::Region_rewrite::Map::tmap && ladder_on && region_.area_relax_pct > 0;
-  const auto  tmap_nf         = region_.delay.empty() ? std::string{"&nf"} : std::format("&nf -D {}", region_.delay);
+  const bool tmap_remap = rewrite.map == synth::Region_rewrite::Map::tmap && ladder_on && region_.area_relax_pct > 0;
+  const auto tmap_nf = region_.delay.empty() ? std::string{"&nf"} : std::format("&nf -D {}", region_.delay);
   if (rewrite.map != synth::Region_rewrite::Map::region) {
     auto* logic = static_cast<Abc_Ntk_t*>(lnet_into_logic(rewrite.logic, Abc_FrameReadNtk(frame)));
     if (logic == nullptr) {
@@ -821,7 +803,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
     std::vector<std::string> tmap_cmds{"strash", "&get -n", "&st"};
     for (std::string_view rest = region_.tmap_pre; !rest.empty();) {
       const auto cut = rest.find(';');
-      auto       cmd = rest.substr(0, cut);
+      auto cmd = rest.substr(0, cut);
       while (!cmd.empty() && cmd.front() == ' ') {
         cmd.remove_prefix(1);
       }
@@ -841,28 +823,24 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
         return std::nullopt;
       }
       if (Cmd_CommandExecute(frame, command) != 0) {
-        livehd::diag::err("pass.abc", "abc-tmap", "internal")
-            .msg("ABC '{}' failed on the rewritten logic of region '{}'", command, rb.module_name)
-            .fatal();
+        livehd::diag::err("pass.abc", "abc-tmap", "internal").msg("ABC '{}' failed on the rewritten logic of region '{}'", command, rb.module_name).fatal();
         return std::nullopt;
       }
       if (flow_admission && !flow_admission(command)) {
         return std::nullopt;
       }
     }
-    auto* current  = Abc_FrameReadNtk(frame);
+    auto* current = Abc_FrameReadNtk(frame);
     rewrite_mapped = current != nullptr && Abc_NtkIsMappedLogic(current);
     if (!rewrite_mapped) {
-      livehd::diag::err("pass.abc", "abc-tmap", "internal")
-          .msg("ABC left no mapped network for region '{}'", rb.module_name)
-          .fatal();
+      livehd::diag::err("pass.abc", "abc-tmap", "internal").msg("ABC left no mapped network for region '{}'", rb.module_name).fatal();
       return std::nullopt;
     }
     if (tail_on) {
       std::string_view rest = flow_tail;
       while (!rest.empty()) {
-        const auto end     = rest.find(';');
-        auto       command = rest.substr(0, end);
+        const auto end = rest.find(';');
+        auto command = rest.substr(0, end);
         rest.remove_prefix(end == std::string_view::npos ? rest.size() : end + 1);
         while (!command.empty() && command.front() == ' ') {
           command.remove_prefix(1);
@@ -890,11 +868,11 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
     // sizing ladder: the mapping-only branch used to stop after downsizing,
     // even when its weak cells missed the region's timing budget.
     plan.flow.clear();
-    plan.remappable     = tmap_remap;
-    plan.mapped_remap   = tmap_remap;
+    plan.remappable = tmap_remap;
+    plan.mapped_remap = tmap_remap;
     plan.area_candidate = false;
     if (tmap_remap) {
-      plan.map_step   = tmap_nf;
+      plan.map_step = tmap_nf;
       plan.remap_post = put_step + (tail_on ? flow_tail : "");
     }
     flow_result = execute_flow(frame, plan, flow_admission);
@@ -911,17 +889,12 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
         .fatal();
     return std::nullopt;
   }
-  const auto& candidate      = flow_result.candidate;
+  const auto& candidate = flow_result.candidate;
   const auto& delay_flow_qor = flow_result.delay_qor;
-  const auto& area_flow_qor  = flow_result.area_qor;
+  const auto& area_flow_qor = flow_result.area_qor;
   if (region_.verbose && !candidate.empty()) {
-    std::print("[pass.abc] region '{}': budget {} ps: delay flow {:.1f} ps / {:.2f}, area flow {} -> kept {}\n",
-               rb.module_name,
-               budget,
-               delay_flow_qor->first,
-               delay_flow_qor->second,
-               area_flow_qor ? std::format("{:.1f} ps / {:.2f}", area_flow_qor->first, area_flow_qor->second) : "untimed",
-               candidate);
+    std::print("[pass.abc] region '{}': budget {} ps: delay flow {:.1f} ps / {:.2f}, area flow {} -> kept {}\n", rb.module_name, budget, delay_flow_qor->first,
+               delay_flow_qor->second, area_flow_qor ? std::format("{:.1f} ps / {:.2f}", area_flow_qor->first, area_flow_qor->second) : "untimed", candidate);
   }
   ctx.trace_stage("flow-complete");
 
@@ -941,22 +914,22 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
   // the gate read-back). Per-region numbers: paths crossing the region or
   // blackbox boundary are pass.opentimer's job, not scored here.
   {
-    q.budget          = budget;
-    q.candidate       = candidate;
+    q.budget = budget;
+    q.candidate = candidate;
     q.baseline_worker = flow_result.observation_json;
-    q.boundary_bits   = boundary_bits;
+    q.boundary_bits = boundary_bits;
     if (delay_flow_qor) {
       q.delay_flow_delay = delay_flow_qor->first;
-      q.delay_flow_area  = delay_flow_qor->second;
+      q.delay_flow_area = delay_flow_qor->second;
     }
     if (area_flow_qor) {
       q.area_flow_delay = area_flow_qor->first;
-      q.area_flow_area  = area_flow_qor->second;
+      q.area_flow_area = area_flow_qor->second;
     }
     if (auto* pMappedLogic = Abc_FrameReadNtk(frame); pMappedLogic != nullptr && Abc_NtkIsMappedLogic(pMappedLogic)) {
-      q.delay       = Abc_NtkDelayTrace(pMappedLogic, nullptr, nullptr, 0);
-      q.area        = Abc_NtkGetMappedArea(pMappedLogic);
-      q.gates       = Abc_NtkNodeNum(pMappedLogic);
+      q.delay = Abc_NtkDelayTrace(pMappedLogic, nullptr, nullptr, 0);
+      q.area = Abc_NtkGetMappedArea(pMappedLogic);
+      q.gates = Abc_NtkNodeNum(pMappedLogic);
       q.logic_depth = Abc_NtkLevel(pMappedLogic);
       if (scl_timing_ok_) {
         // Abc_NtkDelayTrace reads the unit-delay GENLIB (logic depth). Once the
@@ -964,8 +937,8 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
         // resulting network with those cells' actual NLDM surfaces, matching
         // ABC's `stime` (the same timer the budget ladder judged by).
         if (const auto phys = physical_flow_qor(pMappedLogic, wire_scope.enabled())) {
-          q.delay    = phys->first;
-          q.area     = phys->second;
+          q.delay = phys->first;
+          q.area = phys->second;
           q.delay_ps = true;
         }
       }
@@ -975,10 +948,10 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
       // times die with its SC_Man above -- so with a physical GENLIB
       // `crit_output`/`crit_src` name the gain-model worst output, which need
       // not be the one that sets `q.delay`.
-      float      worst = -1.0f;
-      int        wpo   = -1;
-      Abc_Obj_t* pPo   = nullptr;
-      int        poi   = 0;
+      float worst = -1.0f;
+      int wpo = -1;
+      Abc_Obj_t* pPo = nullptr;
+      int poi = 0;
       Abc_NtkForEachPo(pMappedLogic, pPo, poi) {
         if (poi >= static_cast<int>(po_order.size())) {
           break;
@@ -986,7 +959,7 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
         float arr = Abc_NodeReadArrivalWorst(Abc_ObjFanin0(pPo));
         if (arr > worst) {
           worst = arr;
-          wpo   = static_cast<int>(po_order[static_cast<size_t>(poi)].first);
+          wpo = static_cast<int>(po_order[static_cast<size_t>(poi)].first);
         }
       }
       if (wpo >= 0) {

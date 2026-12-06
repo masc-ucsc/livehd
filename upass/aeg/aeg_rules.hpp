@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The rule subset the tree aegraph runs (todo 2a-treeaeg step 6). An explicit
@@ -22,7 +22,7 @@ struct Excluded_rule {
 };
 
 [[nodiscard]] std::span<const std::string_view> allowed_rules();
-[[nodiscard]] std::span<const Excluded_rule>    excluded_rules();
+[[nodiscard]] std::span<const Excluded_rule> excluded_rules();
 
 // Per rt::Rule_id (slot 0 unused): 1 when the rule is on the allowlist.
 [[nodiscard]] const std::vector<uint8_t>& allowed_rule_mask();

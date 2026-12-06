@@ -33,34 +33,34 @@
 
 namespace livehd::cost {
 namespace {
-constexpr uint64_t kMiB         = uint64_t{1} << 20;
-constexpr uint64_t kMinHeadroom = 64 * kMiB;   // soft RLIMIT_AS growth always left to report cleanly
-constexpr uint64_t kFloorCap    = 512 * kMiB;  // the allowance floor: min(this, budget / 4)
-constexpr auto     kInterval    = std::chrono::milliseconds(400);
-constexpr size_t   kPeers       = std::tuple_size_v<decltype(Host_usage::peers)>;
+constexpr uint64_t kMiB = uint64_t{1} << 20;
+constexpr uint64_t kMinHeadroom = 64 * kMiB;  // soft RLIMIT_AS growth always left to report cleanly
+constexpr uint64_t kFloorCap = 512 * kMiB;    // the allowance floor: min(this, budget / 4)
+constexpr auto kInterval = std::chrono::milliseconds(400);
+constexpr size_t kPeers = std::tuple_size_v<decltype(Host_usage::peers)>;
 
 uint64_t sat_add(uint64_t a, uint64_t b) { return a > UINT64_MAX - b ? UINT64_MAX : a + b; }
 
 // Published by apply_host_usage(). Atomics only: a forked child may read them
 // (arm_child_share, the crash handler) while the watchdog that wrote them does
 // not exist there.
-std::atomic<uint64_t>                     g_allowance{0};  // 0 = never sampled: configured_budget_bytes() is the static budget
-std::atomic<uint64_t>                     g_budget{0};     // the budget the allowance was computed from
-std::atomic<uint64_t>                     g_others{0}, g_mine{0}, g_available{0}, g_ram{0};
-std::atomic<int>                          g_nothers{0};
-std::array<std::atomic<int>, kPeers>      g_peer_pid{};
+std::atomic<uint64_t> g_allowance{0};  // 0 = never sampled: configured_budget_bytes() is the static budget
+std::atomic<uint64_t> g_budget{0};     // the budget the allowance was computed from
+std::atomic<uint64_t> g_others{0}, g_mine{0}, g_available{0}, g_ram{0};
+std::atomic<int> g_nothers{0};
+std::array<std::atomic<int>, kPeers> g_peer_pid{};
 std::array<std::atomic<uint64_t>, kPeers> g_peer_bytes{};
-std::atomic<uint64_t>                     g_ceiling{0};  // the soft RLIMIT_AS install_memory_backstop left (0 = none)
-std::atomic<bool>                         g_watchdog{false};
-std::atomic<int>                          g_watchdog_pid{0};  // a forked child has no watchdog thread (and must not take its mutex)
-std::atomic<int>                          g_test_root{0};
+std::atomic<uint64_t> g_ceiling{0};  // the soft RLIMIT_AS install_memory_backstop left (0 = none)
+std::atomic<bool> g_watchdog{false};
+std::atomic<int> g_watchdog_pid{0};  // a forked child has no watchdog thread (and must not take its mutex)
+std::atomic<int> g_test_root{0};
 // lhd.ram_host_share (default false, owner rule 2026-12-02): the host-wide
 // allowance below shrank as OTHER lhd processes grew, so what a run could
 // admit -- and whether a racer died at its RLIMIT_AS share -- depended on what
 // else ran on the host. Off, every admission and child share uses the FIXED
 // per-process ceiling (host_budget_bytes, lhd.ram_max_mb) and the watchdog only
 // samples for the diagnostic note; on restores the old shrinking allowance.
-std::atomic<bool>                         g_host_share{false};
+std::atomic<bool> g_host_share{false};
 
 std::mutex& apply_mutex() {
   static auto* m = new std::mutex;  // leaked: the detached watchdog may run during exit
@@ -72,8 +72,8 @@ uint64_t host_floor_reserve(uint64_t ram) { return ram / 10; }
 #if defined(__APPLE__)
 uint64_t host_available_bytes() {
   static const mach_port_t host = ::mach_host_self();
-  vm_statistics64_data_t   vm{};
-  mach_msg_type_number_t   count = HOST_VM_INFO64_COUNT;
+  vm_statistics64_data_t vm{};
+  mach_msg_type_number_t count = HOST_VM_INFO64_COUNT;
   if (::host_statistics64(host, HOST_VM_INFO64, reinterpret_cast<host_info64_t>(&vm), &count) != KERN_SUCCESS) {
     return 0;
   }
@@ -82,11 +82,11 @@ uint64_t host_available_bytes() {
   // speculative), or -- when clean file cache sits in the active queue -- RAM
   // minus what cannot be reclaimed (Activity Monitor's "memory used": app
   // memory = internal - purgeable, wired, compressed), whichever is larger.
-  const uint64_t page   = static_cast<uint64_t>(::sysconf(_SC_PAGESIZE));
-  const uint64_t loose  = (static_cast<uint64_t>(vm.free_count) + vm.inactive_count + vm.purgeable_count) * page;
-  const uint64_t app    = vm.internal_page_count > vm.purgeable_count ? vm.internal_page_count - vm.purgeable_count : 0;
+  const uint64_t page = static_cast<uint64_t>(::sysconf(_SC_PAGESIZE));
+  const uint64_t loose = (static_cast<uint64_t>(vm.free_count) + vm.inactive_count + vm.purgeable_count) * page;
+  const uint64_t app = vm.internal_page_count > vm.purgeable_count ? vm.internal_page_count - vm.purgeable_count : 0;
   const uint64_t pinned = (app + vm.wire_count + vm.compressor_page_count) * page;
-  const uint64_t ram    = physical_ram_bytes();
+  const uint64_t ram = physical_ram_bytes();
   return std::max(loose, ram > pinned ? ram - pinned : 0);
 }
 #else
@@ -96,13 +96,13 @@ uint64_t read_u64_file(const char* path) {
     return 0;
   }
   unsigned long long v = 0;
-  const int          n = std::fscanf(f, "%llu", &v);
+  const int n = std::fscanf(f, "%llu", &v);
   std::fclose(f);
   return n == 1 ? v : 0;
 }
 uint64_t host_available_bytes() {
-  uint64_t   avail = 0;
-  std::FILE* f     = std::fopen("/proc/meminfo", "r");
+  uint64_t avail = 0;
+  std::FILE* f = std::fopen("/proc/meminfo", "r");
   if (f != nullptr) {
     char line[256];
     while (std::fgets(line, sizeof(line), f) != nullptr) {
@@ -160,14 +160,13 @@ uint64_t other_footprint(int pid) {
 // Every process of this uid: pid, ppid, named lhd.
 void read_process_table(std::vector<Process_row>& rows, bool& ok) {
   rows.clear();
-  const int  test_root = g_test_root.load(std::memory_order_relaxed);
-  const auto named     = [&](int pid, int ppid, const char* comm) {
-    return test_root != 0 ? ppid == test_root && pid != test_root : std::strcmp(comm, "lhd") == 0;
-  };
+  const int test_root = g_test_root.load(std::memory_order_relaxed);
+  const auto named
+      = [&](int pid, int ppid, const char* comm) { return test_root != 0 ? ppid == test_root && pid != test_root : std::strcmp(comm, "lhd") == 0; };
 #if defined(__APPLE__)
   // Leaked like apply_mutex(): the detached watchdog may sample during exit, after static destructors ran.
-  static auto&            pids = *new std::vector<int>;  // touched only under apply_mutex()
-  const uid_t             uid = ::getuid();
+  static auto& pids = *new std::vector<int>;  // touched only under apply_mutex()
+  const uid_t uid = ::getuid();
   for (int attempt = 0; attempt < 3; ++attempt) {
     pids.resize(std::max<size_t>(pids.size(), 4096));
     const int bytes = ::proc_listpids(PROC_UID_ONLY, uid, pids.data(), static_cast<int>(pids.size() * sizeof(int)));
@@ -189,7 +188,7 @@ void read_process_table(std::vector<Process_row>& rows, bool& ok) {
         continue;  // exited meanwhile
       }
       info.pbsi_comm[sizeof(info.pbsi_comm) - 1] = '\0';
-      const int ppid                             = static_cast<int>(info.pbsi_ppid);
+      const int ppid = static_cast<int>(info.pbsi_ppid);
       rows.push_back({pids[i], ppid, named(pids[i], ppid, info.pbsi_comm)});
     }
     ok = true;
@@ -222,9 +221,9 @@ void read_process_table(std::vector<Process_row>& rows, bool& ok) {
     if (lpar == nullptr || rpar == nullptr || rpar < lpar) {
       continue;
     }
-    *rpar      = '\0';
+    *rpar = '\0';
     char state = 0;
-    int  ppid  = 0;
+    int ppid = 0;
     if (std::sscanf(rpar + 1, " %c %d", &state, &ppid) != 2) {
       continue;
     }
@@ -253,11 +252,11 @@ void install_soft_limit(uint64_t target) {
 
 // async-signal-safe decimal
 size_t put_u64(char* out, uint64_t v) {
-  char   tmp[24];
+  char tmp[24];
   size_t n = 0;
   do {
-    tmp[n++]  = static_cast<char>('0' + v % 10);
-    v        /= 10;
+    tmp[n++] = static_cast<char>('0' + v % 10);
+    v /= 10;
   } while (v != 0 && n < sizeof(tmp));
   for (size_t i = 0; i < n; ++i) {
     out[i] = tmp[n - 1 - i];
@@ -274,10 +273,10 @@ std::vector<Lhd_role> classify_lhd_processes(const std::vector<Process_row>& row
   }
   // Per row: bit0 = known, bit1 = mine (self on the ancestor chain), bit2 = family (an lhd on the chain).
   std::vector<uint8_t> state(rows.size(), 0);
-  std::vector<size_t>  chain;
+  std::vector<size_t> chain;
   for (size_t start = 0; start < rows.size(); ++start) {
     chain.clear();
-    size_t  i       = start;
+    size_t i = start;
     uint8_t inherit = 0;
     for (int depth = 0; depth < 256; ++depth) {
       if (state[i] & 1) {
@@ -286,16 +285,16 @@ std::vector<Lhd_role> classify_lhd_processes(const std::vector<Process_row>& row
       }
       chain.push_back(i);
       const auto& row = rows[i];
-      const auto  up  = row.ppid > 0 && row.ppid != row.pid ? index.find(row.ppid) : index.end();
+      const auto up = row.ppid > 0 && row.ppid != row.pid ? index.find(row.ppid) : index.end();
       if (up == index.end() || std::find(chain.begin(), chain.end(), up->second) != chain.end()) {
         break;  // a root (launchd/init, or a parent of another uid), or a ppid loop from pid reuse
       }
       i = up->second;
     }
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-      const auto& row  = rows[*it];
-      inherit         |= (row.pid == self ? 2 : 0) | (row.lhd ? 4 : 0);
-      state[*it]       = static_cast<uint8_t>(inherit | 1);
+      const auto& row = rows[*it];
+      inherit |= (row.pid == self ? 2 : 0) | (row.lhd ? 4 : 0);
+      state[*it] = static_cast<uint8_t>(inherit | 1);
     }
   }
   std::vector<Lhd_role> roles(rows.size(), Lhd_role::none);
@@ -315,15 +314,15 @@ uint64_t host_allowance(uint64_t budget, const Host_usage& usage) {
   if (usage.available != 0 && usage.ram != 0) {
     // Host floor: never grow into the last 10% of RAM, whoever holds the rest.
     const uint64_t reserve = host_floor_reserve(usage.ram);
-    allowance              = std::min(allowance, sat_add(usage.mine, usage.available > reserve ? usage.available - reserve : 0));
+    allowance = std::min(allowance, sat_add(usage.mine, usage.available > reserve ? usage.available - reserve : 0));
   }
   return std::clamp(allowance, host_floor_bytes(budget), budget);
 }
 
 uint64_t next_soft_limit(uint64_t vsz, uint64_t allowance, uint64_t mine, uint64_t prev, uint64_t ceiling) {
-  const uint64_t room   = allowance > mine ? allowance - mine : 0;
-  const uint64_t grant  = std::max(room, kMinHeadroom);
-  uint64_t       target = sat_add(vsz, sat_add(grant, grant / 4));
+  const uint64_t room = allowance > mine ? allowance - mine : 0;
+  const uint64_t grant = std::max(room, kMinHeadroom);
+  uint64_t target = sat_add(vsz, sat_add(grant, grant / 4));
   if (room < kMinHeadroom && prev != 0) {
     target = std::min(target, prev);  // out of room: lower or hold, never creep up
   }
@@ -341,20 +340,20 @@ uint64_t child_share_bytes(uint64_t allowance, int nsiblings) {
 }
 
 Host_usage sample_host_usage() {
-  Host_usage                      usage;
+  Host_usage usage;
   // Leaked like apply_mutex(): the detached watchdog samples every kInterval and may run during exit. A
   // destructible static was freed by the exit-time destructors while the sampler still cleared and refilled
   // it, corrupting the heap ("free(): chunks in smallbin corrupted" after a successful lhd run).
-  static auto& rows                  = *new std::vector<Process_row>;  // touched only under apply_mutex() or single-threaded tests
-  bool                            ok = false;
+  static auto& rows = *new std::vector<Process_row>;  // touched only under apply_mutex() or single-threaded tests
+  bool ok = false;
   read_process_table(rows, ok);
-  usage.ram       = physical_ram_bytes();
+  usage.ram = physical_ram_bytes();
   usage.available = host_available_bytes();
-  usage.mine      = process_footprint_bytes();
+  usage.mine = process_footprint_bytes();
   if (!ok) {
     return usage;
   }
-  const int  self  = ::getpid();
+  const int self = ::getpid();
   const auto roles = classify_lhd_processes(rows, self);
   for (size_t i = 0; i < rows.size(); ++i) {
     if (roles[i] == Lhd_role::none || rows[i].pid == self) {
@@ -383,7 +382,7 @@ Host_usage sample_host_usage() {
 }
 
 uint64_t apply_host_usage(const Host_usage& usage) {
-  const uint64_t budget    = host_budget_bytes();
+  const uint64_t budget = host_budget_bytes();
   const uint64_t allowance = host_allowance(budget, usage);
   g_others.store(usage.others, std::memory_order_relaxed);
   g_mine.store(usage.mine, std::memory_order_relaxed);
@@ -435,7 +434,7 @@ void set_host_share(bool on) { g_host_share.store(on, std::memory_order_relaxed)
 bool host_share() { return g_host_share.load(std::memory_order_relaxed); }
 
 uint64_t configured_budget_bytes() {
-  const uint64_t budget    = host_budget_bytes();
+  const uint64_t budget = host_budget_bytes();
   if (!g_host_share.load(std::memory_order_relaxed)) {
     return budget;  // the fixed per-process ceiling: results never depend on other processes
   }
@@ -461,18 +460,17 @@ uint64_t arm_child_share(int nsiblings) {
 
 std::string host_budget_note() {
   const uint64_t allowance = g_allowance.load(std::memory_order_acquire);
-  const uint64_t budget    = g_budget.load(std::memory_order_relaxed);
+  const uint64_t budget = g_budget.load(std::memory_order_relaxed);
   if (!g_host_share.load(std::memory_order_relaxed) || allowance == 0 || allowance >= budget) {
     return {};
   }
   const uint64_t others = g_others.load(std::memory_order_relaxed), mine = g_mine.load(std::memory_order_relaxed);
   const uint64_t avail = g_available.load(std::memory_order_relaxed), ram = g_ram.load(std::memory_order_relaxed);
-  const int      n    = g_nothers.load(std::memory_order_relaxed);
-  std::string    note = std::format(
+  const int n = g_nothers.load(std::memory_order_relaxed);
+  std::string note = std::format(
       "the lhd.ram_max_mb budget of {} MiB is host-wide (shared by every lhd process of this user) "
       "and left this run {} MiB",
-      budget >> 20,
-      allowance >> 20);
+      budget >> 20, allowance >> 20);
   if (n > 0) {
     note += std::format(": {} other lhd process(es) hold {} MiB (", n, others >> 20);
     for (size_t i = 0; i < kPeers; ++i) {
@@ -486,9 +484,7 @@ std::string host_budget_note() {
   }
   const uint64_t reserve = host_floor_reserve(ram);
   if (avail != 0 && ram != 0 && sat_add(mine, avail > reserve ? avail - reserve : 0) < (budget > others ? budget - others : 0)) {
-    note += std::format("; the host has {} MiB available and lhd never grows into its last 10% ({} MiB)",
-                        avail >> 20,
-                        reserve >> 20);
+    note += std::format("; the host has {} MiB available and lhd never grows into its last 10% ({} MiB)", avail >> 20, reserve >> 20);
   }
   note += "; run fewer lhd processes at once, or set --set lhd.ram_max_mb=<MiB>";
   return note;
@@ -496,12 +492,12 @@ std::string host_budget_note() {
 
 void write_host_budget_note(int fd) {
   const uint64_t allowance = g_allowance.load(std::memory_order_acquire);
-  const uint64_t budget    = g_budget.load(std::memory_order_relaxed);
+  const uint64_t budget = g_budget.load(std::memory_order_relaxed);
   if (!g_host_share.load(std::memory_order_relaxed) || allowance == 0 || allowance >= budget) {
     return;
   }
-  char       buf[512];
-  size_t     len = 0;
+  char buf[512];
+  size_t len = 0;
   const auto put = [&](const char* s) {
     const size_t n = std::min(std::strlen(s), sizeof(buf) - len);
     std::memcpy(buf + len, s, n);

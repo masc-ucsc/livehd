@@ -1,8 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "routing_tracks.hpp"
 
-#include "inou/lefdef/tech_profile.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -12,14 +10,16 @@
 #include <sstream>
 #include <stdexcept>
 
+#include "inou/lefdef/tech_profile.hpp"
+
 namespace livehd::placement {
 namespace {
 struct Io_tracks {
-  bool                known = false;
+  bool known = false;
   std::vector<double> positions;
 };
 Io_tracks io_tracks(const physical::Floorplan& fp, std::string_view layer, std::string_view axis, double half) {
-  Io_tracks    result;
+  Io_tracks result;
   const double lo = (axis == "X" ? fp.die.xl : fp.die.yl) + half;
   const double hi = (axis == "X" ? fp.die.xh : fp.die.yh) - half;
   for (const auto& track : fp.tracks) {
@@ -31,7 +31,7 @@ Io_tracks io_tracks(const physical::Floorplan& fp, std::string_view layer, std::
       throw std::invalid_argument("IO routing tracks need positive count and step");
     }
     const double first = std::max(0.0, std::ceil((lo - track.start) / track.step));
-    const double last  = std::min(double(track.count - 1), std::floor((hi - track.start) / track.step));
+    const double last = std::min(double(track.count - 1), std::floor((hi - track.start) / track.step));
     if (last - first > 1000000 || result.positions.size() + std::max(0.0, last - first + 1) > 1000000) {
       throw std::invalid_argument("IO routing track census exceeds one million positions");
     }
@@ -48,9 +48,8 @@ Io_tracks io_tracks(const physical::Floorplan& fp, std::string_view layer, std::
 }
 }  // namespace
 
-std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Technology& tech, const physical::Floorplan& fp,
-                                                          std::string_view layer, double pitch, std::string_view vertical_layer,
-                                                          const Io_slot_spacing& spacing) {
+std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Technology& tech, const physical::Floorplan& fp, std::string_view layer, double pitch,
+                                                          std::string_view vertical_layer, const Io_slot_spacing& spacing) {
   if (!std::isfinite(pitch) || pitch <= 0) {
     throw std::invalid_argument("IO slot pitch must be positive and finite");
   }
@@ -60,12 +59,12 @@ std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Techno
   }
   std::vector<std::pair<double, double>> slots;
   for (const auto* axis : {"X", "Y"}) {
-    const bool   x  = std::string_view(axis) == "X";
+    const bool x = std::string_view(axis) == "X";
     const double lo = x ? fp.die.xl : fp.die.yl, hi = x ? fp.die.xh : fp.die.yh;
-    const auto   slot_layer = x && !vertical_layer.empty() ? vertical_layer : layer;
-    const auto   found      = tech.layers.find(std::string(slot_layer));
-    const double half       = found == tech.layers.end() ? 0 : std::max(1.0, std::round(found->second.width * tech.dbu / 2));
-    auto         grid       = io_tracks(fp, slot_layer, axis, half);
+    const auto slot_layer = x && !vertical_layer.empty() ? vertical_layer : layer;
+    const auto found = tech.layers.find(std::string(slot_layer));
+    const double half = found == tech.layers.end() ? 0 : std::max(1.0, std::round(found->second.width * tech.dbu / 2));
+    auto grid = io_tracks(fp, slot_layer, axis, half);
     if (!grid.known) {
       for (double v = lo + pitch / 2; v < hi; v += pitch) {
         grid.positions.push_back(v);
@@ -84,10 +83,8 @@ std::vector<std::pair<double, double>> io_perimeter_slots(const physical::Techno
         step = smallest;
       }
     }
-    const double min_gap = spacing.min_tracks == 1 && spacing.spread_dbu == 0
-                               ? pitch
-                               : std::max({pitch, spacing.min_tracks * step, spacing.spread_dbu}) - 1e-9;
-    double       corner  = spacing.corner_tracks * step;
+    const double min_gap = spacing.min_tracks == 1 && spacing.spread_dbu == 0 ? pitch : std::max({pitch, spacing.min_tracks * step, spacing.spread_dbu}) - 1e-9;
+    double corner = spacing.corner_tracks * step;
     if (spacing.corner_cap > 0) {
       corner = std::min(corner, spacing.corner_cap);
     }
@@ -111,26 +108,26 @@ void shape_io_perimeter_pins(physical::Floorplan& fp) {
       continue;
     }
     for (auto& shape : terminal.shapes) {
-      const bool   side = terminal.x == fp.die.xl || terminal.x == fp.die.xh;
+      const bool side = terminal.x == fp.die.xl || terminal.x == fp.die.xh;
       const double half = (side ? shape.rect.yh - shape.rect.yl : shape.rect.xh - shape.rect.xl) / 2;
-      const auto   key  = std::make_pair(shape.layer, half);
-      auto         it   = grids.find(key);
+      const auto key = std::make_pair(shape.layer, half);
+      auto it = grids.find(key);
       if (it == grids.end()) {
         it = grids.emplace(key, std::make_pair(io_tracks(fp, shape.layer, "X", half), io_tracks(fp, shape.layer, "Y", half))).first;
       }
       const auto& [xs, ys] = it->second;
       if (terminal.x == fp.die.xl) {
         const double reach = xs.known ? xs.positions.front() - terminal.x + half : 2 * half;
-        shape.rect         = {0, -half, std::max(2 * half, reach), half};
+        shape.rect = {0, -half, std::max(2 * half, reach), half};
       } else if (terminal.x == fp.die.xh) {
         const double reach = xs.known ? terminal.x - xs.positions.back() + half : 2 * half;
-        shape.rect         = {-std::max(2 * half, reach), -half, 0, half};
+        shape.rect = {-std::max(2 * half, reach), -half, 0, half};
       } else if (terminal.y == fp.die.yl) {
         const double reach = ys.known ? ys.positions.front() - terminal.y + half : 2 * half;
-        shape.rect         = {-half, 0, half, std::max(2 * half, reach)};
+        shape.rect = {-half, 0, half, std::max(2 * half, reach)};
       } else if (terminal.y == fp.die.yh) {
         const double reach = ys.known ? terminal.y - ys.positions.back() + half : 2 * half;
-        shape.rect         = {-half, -std::max(2 * half, reach), half, 0};
+        shape.rect = {-half, -std::max(2 * half, reach), half, 0};
       }
     }
   }
@@ -150,25 +147,24 @@ Track_lattice imported_tracks(const physical::Floorplan& fp, std::string_view la
 }
 
 Track_pattern lef_track_pattern(const physical::Technology& tech, const physical::Layer& layer, bool x) {
-  return {std::llround((x ? layer.offset_x : layer.offset_y) * tech.dbu),
-          std::llround((x ? layer.pitch_x : layer.pitch_y) * tech.dbu),
+  return {std::llround((x ? layer.offset_x : layer.offset_y) * tech.dbu), std::llround((x ? layer.pitch_x : layer.pitch_y) * tech.dbu),
           std::numeric_limits<int32_t>::max()};
 }
 
 namespace {
-void append_grid(const physical::Technology& tech, const physical::Floorplan& fp, const std::string& layer, int64_t x_offset,
-                 int64_t x_pitch, int64_t y_offset, int64_t y_pitch, std::vector<physical::Track>& tracks) {
+void append_grid(const physical::Technology& tech, const physical::Floorplan& fp, const std::string& layer, int64_t x_offset, int64_t x_pitch, int64_t y_offset,
+                 int64_t y_pitch, std::vector<physical::Track>& tracks) {
   const double half_width = tech.layers.at(layer).width * tech.dbu / 2;
   for (bool x : {true, false}) {
-    const auto   pitch  = x ? x_pitch : y_pitch;
-    const auto   offset = x ? x_offset : y_offset;
+    const auto pitch = x ? x_pitch : y_pitch;
+    const auto offset = x ? x_offset : y_offset;
     const double lo = x ? fp.die.xl : fp.die.yl, hi = x ? fp.die.xh : fp.die.yh;
     // Keep the full wire inside the die, preserving the requested phase.
-    const double skip  = std::max(0.0, std::ceil((half_width - offset) / pitch));
+    const double skip = std::max(0.0, std::ceil((half_width - offset) / pitch));
     const double first = lo + offset + skip * pitch;
     const double count = std::floor((hi - half_width - first) / pitch) + 1;
-    if (!std::isfinite(first) || !std::isfinite(count) || count < 1 || count > std::numeric_limits<int32_t>::max()
-        || std::abs(first - std::round(first)) > 1e-7 || std::abs(first) > double(std::numeric_limits<int64_t>::max() / 4)) {
+    if (!std::isfinite(first) || !std::isfinite(count) || count < 1 || count > std::numeric_limits<int32_t>::max() || std::abs(first - std::round(first)) > 1e-7
+        || std::abs(first) > double(std::numeric_limits<int64_t>::max() / 4)) {
       throw std::invalid_argument("track grid does not fit the die or DBU range on layer " + layer);
     }
     tracks.push_back({x ? "X" : "Y", layer, std::llround(first), std::llround(count), pitch});
@@ -235,20 +231,18 @@ void apply_routing_tracks(const physical::Technology& tech, physical::Floorplan&
   if (fp.dbu <= 0 || fp.dbu != tech.dbu || fp.die.xh <= fp.die.xl || fp.die.yh <= fp.die.yl) {
     throw std::invalid_argument("routing tracks require a finite die with matching technology DBU");
   }
-  auto                         data = std::regex_replace(std::string(input), std::regex("\\\\\r?\n"), " ");
-  std::istringstream           lines(data);
+  auto data = std::regex_replace(std::string(input), std::regex("\\\\\r?\n"), " ");
+  std::istringstream lines(data);
   std::vector<physical::Track> tracks;
-  unsigned                     line_number = 0;
+  unsigned line_number = 0;
   for (std::string line; std::getline(lines, line);) {
     ++line_number;
-    const auto fail = [&](const std::string& why) {
-      throw std::invalid_argument("routing tracks line " + std::to_string(line_number) + ": " + why);
-    };
+    const auto fail = [&](const std::string& why) { throw std::invalid_argument("routing tracks line " + std::to_string(line_number) + ": " + why); };
     if (auto comment = line.find('#'); comment != std::string::npos) {
       line.resize(comment);
     }
     std::istringstream words(line);
-    std::string        command, layer;
+    std::string command, layer;
     if (!(words >> command)) {
       continue;
     }
@@ -257,12 +251,11 @@ void apply_routing_tracks(const physical::Technology& tech, physical::Floorplan&
     }
     std::map<std::string, int64_t> values;
     for (std::string key, value; words >> key;) {
-      if ((key != "-x_offset" && key != "-y_offset" && key != "-x_pitch" && key != "-y_pitch") || !(words >> value)
-          || values.contains(key)) {
+      if ((key != "-x_offset" && key != "-y_offset" && key != "-x_pitch" && key != "-y_pitch") || !(words >> value) || values.contains(key)) {
         fail("expected each offset/pitch option once with a numeric literal");
       }
-      char*        end = nullptr;
-      const double um  = std::strtod(value.c_str(), &end);
+      char* end = nullptr;
+      const double um = std::strtod(value.c_str(), &end);
       const double dbu = um * tech.dbu;
       if (end == value.c_str() || *end || !std::isfinite(dbu) || dbu < 0 || dbu > double(std::numeric_limits<int32_t>::max())
           || std::abs(dbu - std::round(dbu)) > 1e-7) {
@@ -273,8 +266,7 @@ void apply_routing_tracks(const physical::Technology& tech, physical::Floorplan&
     if (values.size() != 4 || values.at("-x_pitch") == 0 || values.at("-y_pitch") == 0) {
       fail("supply all four offset/pitch options with positive pitches");
     }
-    append_grid(tech, fp, layer, values.at("-x_offset"), values.at("-x_pitch"),
-                values.at("-y_offset"), values.at("-y_pitch"), tracks);
+    append_grid(tech, fp, layer, values.at("-x_offset"), values.at("-x_pitch"), values.at("-y_offset"), values.at("-y_pitch"), tracks);
   }
   if (tracks.empty()) {
     throw std::invalid_argument("routing tracks file contains no make_tracks data");

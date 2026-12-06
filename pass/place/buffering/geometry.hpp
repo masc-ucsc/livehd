@@ -10,10 +10,10 @@
 namespace livehd::placement::buffering {
 struct Route_point {
   int64_t x = 0, y = 0;
-  auto    operator<=>(const Route_point&) const = default;
+  auto operator<=>(const Route_point&) const = default;
 };
 struct Geometry_request {
-  Site_rect                core;
+  Site_rect core;
   // Terminal zero is the driver; terminals k+1 are original sinks[k].
   // Duplicate coordinates retain every terminal identity.
   std::vector<Route_point> terminals;
@@ -22,30 +22,30 @@ struct Geometry_request {
   // CLOSED hard routing exclusions, independent of placement exclusions.
   // Legal grid lines run one integer DBU beyond grown rectangle boundaries.
   // This is conservative lattice geometry, not a routing-track/capacity model.
-  std::vector<Site_rect>   routing_exclusions;
-  int64_t                  clearance_dbu = 0;
+  std::vector<Site_rect> routing_exclusions;
+  int64_t clearance_dbu = 0;
 };
 struct Geometry_limits {
   size_t max_input_items = 100000, max_grid_points = 100000, max_edges = 200000, max_obstacle_checks = 10000000;
   double max_seconds = 1;
 };
 struct Visibility_edge {
-  size_t   a = 0, b = 0;
+  size_t a = 0, b = 0;
   uint64_t length_dbu = 0;
 };
 struct Visibility_graph {
-  std::vector<Route_point>     vertices;
+  std::vector<Route_point> vertices;
   std::vector<Visibility_edge> edges;
-  std::vector<size_t>          terminals;
+  std::vector<size_t> terminals;
 };
 enum class Geometry_status { complete, budget_exhausted };
 struct Geometry_result {
-  Geometry_status                         status = Geometry_status::complete;
+  Geometry_status status = Geometry_status::complete;
   // No partially constructed graph is exposed as complete geometry.
   std::shared_ptr<const Visibility_graph> graph;
-  bool                                    cache_hit   = false;
-  size_t                                  grid_points = 0, obstacle_checks = 0;
-  double                                  seconds = 0;
+  bool cache_hit = false;
+  size_t grid_points = 0, obstacle_checks = 0;
+  double seconds = 0;
 };
 
 // Full Cartesian grid of terminal/site coordinates and outer obstacle corners,
@@ -64,20 +64,20 @@ class Geometry_cache {
 public:
   explicit Geometry_cache(size_t max_entries = 32, size_t max_weight = 1000000);
   ~Geometry_cache();
-  Geometry_cache(const Geometry_cache&)            = delete;
+  Geometry_cache(const Geometry_cache&) = delete;
   Geometry_cache& operator=(const Geometry_cache&) = delete;
   Geometry_result get(const Geometry_request&, const Geometry_limits& = {});
-  size_t          size() const;
-  size_t          weight() const;
+  size_t size() const;
+  size_t weight() const;
 };
 
 // Physical micron position of an integer visibility vertex.
-Point        physical_point(Route_point, double dbu_per_um);
+Point physical_point(Route_point, double dbu_per_um);
 // Wire-only segment between the routing-tree vertices of one axis-aligned
 // visibility edge, with its directional technology RC (horizontal R/C,
 // vertical R/C per micron). Lossy unit conversion throws.
-Tree_segment visibility_segment(Route_point parent, Route_point child, uint64_t length_dbu, size_t parent_vertex,
-                                size_t child_vertex, double dbu_per_um, const std::array<double, 4>& directional_rc);
+Tree_segment visibility_segment(Route_point parent, Route_point child, uint64_t length_dbu, size_t parent_vertex, size_t child_vertex, double dbu_per_um,
+                                const std::array<double, 4>& directional_rc);
 
 // Whether the X-then-Y path a -> (b.x, a.y) -> b avoids every CLOSED mask.
 // Mask coordinates are divided by scale to reach the points' units.
@@ -102,17 +102,16 @@ struct Route_limits {
   double max_seconds = 1;
 };
 struct Route_result {
-  Route_status                status = Route_status::disconnected;
+  Route_status status = Route_status::disconnected;
   std::optional<Routing_tree> tree;
-  size_t                      relaxations = 0;
-  uint64_t                    length_dbu  = 0;
-  double                      seconds     = 0;
+  size_t relaxations = 0;
+  uint64_t length_dbu = 0;
+  double seconds = 0;
 };
 // Deterministic root shortest-path union, pruned to the original sinks. Every
 // edge receives explicit directional technology RC (ohm/um, fF/um), never
 // invented upper-layer RC. This supplies ONE obstacle-avoiding topology to
 // expand_tree/search_tree, not CPB topology optimization or a Steiner optimum.
 // Whole routing-layer/capacity, physical and timing checks remain mandatory.
-Route_result shortest_path_tree(const Visibility_graph&, double dbu_per_um, const std::array<double, 4>& directional_rc,
-                                const Route_limits& = {});
+Route_result shortest_path_tree(const Visibility_graph&, double dbu_per_um, const std::array<double, 4>& directional_rc, const Route_limits& = {});
 }  // namespace livehd::placement::buffering

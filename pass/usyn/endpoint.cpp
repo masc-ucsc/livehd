@@ -16,13 +16,12 @@
 namespace livehd::usyn {
 bool valid_endpoint_options(const Endpoint_options& o) {
   return (o.clock_phases == 1 || o.clock_phases == 2) && o.boundaries > 0 && o.boundaries <= 4096 && o.window.inputs > 0
-         && o.window.inputs <= max_logical_inputs && o.window.nodes > 0 && o.gates.logical_inputs > 0
-         && o.gates.logical_inputs <= max_logical_inputs && o.gates.stack > 0 && o.gates.branches > 0 && o.functions.max_cubes > 0
-         && o.functions.max_formula_nodes > 0 && o.functions.factoring_choices > 0 && o.functions.output == Output_polarity::any
-         && o.functions.factoring_choices <= 2 * max_logical_inputs + 1 && o.cost.static_and > 0 && o.cost.static_xor > 0
-         && o.cost.static_not > 0 && o.cost.domino > 0 && o.cost.domino_latch > 0 && o.cost_nodes > 0 && o.candidate_work > 0
-         && o.boundary_bytes > 0 && o.tier_work > 0 && o.divisor_partitions <= 4096 && o.care_phases <= max_completion_phases
-         && o.local_divisors > 0 && o.local_divisors <= 256 && o.local_candidates <= 4096;
+         && o.window.inputs <= max_logical_inputs && o.window.nodes > 0 && o.gates.logical_inputs > 0 && o.gates.logical_inputs <= max_logical_inputs
+         && o.gates.stack > 0 && o.gates.branches > 0 && o.functions.max_cubes > 0 && o.functions.max_formula_nodes > 0 && o.functions.factoring_choices > 0
+         && o.functions.output == Output_polarity::any && o.functions.factoring_choices <= 2 * max_logical_inputs + 1 && o.cost.static_and > 0
+         && o.cost.static_xor > 0 && o.cost.static_not > 0 && o.cost.domino > 0 && o.cost.domino_latch > 0 && o.cost_nodes > 0 && o.candidate_work > 0
+         && o.boundary_bytes > 0 && o.tier_work > 0 && o.divisor_partitions <= 4096 && o.care_phases <= max_completion_phases && o.local_divisors > 0
+         && o.local_divisors <= 256 && o.local_candidates <= 4096;
 }
 
 namespace {
@@ -36,46 +35,45 @@ namespace {
 struct Static_ledger {
   std::unordered_set<Id> visited;
   std::unordered_set<Id> inverted;
-  uint64_t               cost  = 0;
-  uint32_t               gates = 0;
+  uint64_t cost = 0;
+  uint32_t gates = 0;
 };
 
 struct Function_key {
-  Xsignal         root;
+  Xsignal root;
   std::vector<Id> leaves;
-  auto            operator<=>(const Function_key&) const = default;
+  auto operator<=>(const Function_key&) const = default;
 };
 
 // Search owns an immutable graph, so root and ordered leaves identify an exact
 // function for this search's lifetime. Keep the table even when factoring ran
 // out of work; that refusal must not poison a later tier's gate attempt.
 struct Cached_analysis {
-  Truth_table                              table;
+  Truth_table table;
   std::shared_ptr<const Endpoint_function> gate;
-  bool                                     gate_ready = false;
-  bool                                     retained   = false;
+  bool gate_ready = false;
+  bool retained = false;
 };
 
 struct Cached_divisor {
-  Xag_window  window;
+  Xag_window window;
   Truth_table table;
 };
 struct Image_key {
-  Xsignal         root;
+  Xsignal root;
   std::vector<Id> basis, divisors;
-  auto            operator<=>(const Image_key&) const = default;
+  auto operator<=>(const Image_key&) const = default;
 };
 
 struct Pending_decomposition {
   Decomposition decomposition;
-  uint64_t      remaining_work;
+  uint64_t remaining_work;
 };
 
 class Search {
 public:
-  Search(const Xag& graph, Xsignal root_arg, std::string name_arg, std::span<const Xsignal> protected_arg,
-         std::span<const Id> rails_arg, const Endpoint_options& options, Budget& work, std::span<const Id> boundary_arg,
-         uint32_t choice_limit_arg)
+  Search(const Xag& graph, Xsignal root_arg, std::string name_arg, std::span<const Xsignal> protected_arg, std::span<const Id> rails_arg,
+         const Endpoint_options& options, Budget& work, std::span<const Id> boundary_arg, uint32_t choice_limit_arg)
       : g(graph)
       , root(root_arg)
       , name(std::move(name_arg))
@@ -105,9 +103,9 @@ public:
         if (analysis_boundary.empty()) {
           window = whole_cone(g, root, o.window, slice.work);
         } else {
-          auto limits   = o.window;
+          auto limits = o.window;
           limits.inputs = max_logical_inputs;  // the common basis may include unused leaves
-          window        = collect_subwindow(g, root, analysis_boundary, limits, slice.work);
+          window = collect_subwindow(g, root, analysis_boundary, limits, slice.work);
           if (window.status == Status::feasible && window.leaves.size() > o.window.inputs) {
             window.status = Status::search_exhausted;
             window.reason = "pinned endpoint window support budget";
@@ -121,7 +119,7 @@ public:
       }
       if (window.status != Status::feasible && analysis_boundary.empty() && available()) {
         Work_slice slice(*active, o.candidate_work);
-        window                    = grow_window(g, root, o.window, slice.work);
+        window = grow_window(g, root, o.window, slice.work);
         result.report.window_used = true;
         if (window.status != Status::feasible) {
           limit(window.reason);
@@ -131,9 +129,7 @@ public:
       // Charge this scan once instead of repeating it for each candidate.
       if (window.status == Status::feasible && o.fast_accept) {
         if (active->spend(window.interior.size())) {
-          fast_eligible = std::none_of(window.interior.begin(), window.interior.end(), [&](auto id) {
-            return external.visited.contains(id);
-          });
+          fast_eligible = std::none_of(window.interior.begin(), window.interior.end(), [&](auto id) { return external.visited.contains(id); });
         } else {
           limit("outside-sharing admission budget");
         }
@@ -146,8 +142,8 @@ public:
       ++result.report.one_cell_attempts;
       if (auto f = function(window)) {
         Endpoint_solution candidate;
-        candidate.name   = name;
-        candidate.root   = root;
+        candidate.name = name;
+        candidate.root = root;
         candidate.origin = window.whole_cone ? "whole-one-cell" : "window-one-cell";
         candidate.cells.push_back({f, std::vector<int32_t>(f->inputs.size(), -1), o.clock_phases, true});
         consider(std::move(candidate));
@@ -167,13 +163,9 @@ public:
       return finish();
     }
     std::vector<Xag_window> boundaries;
-    const bool              two_rounds = o.clock_phases == 2 && o.boundaries > 1;
+    const bool two_rounds = o.clock_phases == 2 && o.boundaries > 1;
     tier(
-        "boundary tier budget",
-        3,
-        result.report.boundary_work,
-        [&] { boundaries = enumerate_boundaries(window); },
-        two_rounds ? o.tier_work / 2 : o.tier_work);
+        "boundary tier budget", 3, result.report.boundary_work, [&] { boundaries = enumerate_boundaries(window); }, two_rounds ? o.tier_work / 2 : o.tier_work);
     if (fast_done()) {
       return finish();
     }
@@ -185,9 +177,7 @@ public:
         return finish();
       }
       phase_tier(
-          "parallel-divisor tier budget",
-          4,
-          [&] { realize_pending_decompositions(window); },
+          "parallel-divisor tier budget", 4, [&] { realize_pending_decompositions(window); },
           std::min(o.tier_work / 4, two_rounds ? phase_remaining() / 2 : phase_remaining()));
       // Free the deferred table queue before the remaining boundary trials.
       std::vector<Pending_decomposition>().swap(pending);
@@ -245,33 +235,32 @@ public:
   }
 
 private:
-  const Xag&                                                    g;
-  Xsignal                                                       root;
-  std::string                                                   name;
-  std::span<const Xsignal>                                      protected_roots;
-  std::unordered_set<Id>                                        free_rails;
-  std::span<const Id>                                           analysis_boundary;
-  const Endpoint_options&                                       o;
-  Budget&                                                       total;
-  Budget*                                                       active;
-  Endpoint_result                                               result;
-  Static_ledger                                                 external;
-  std::map<Function_key, std::shared_ptr<Cached_analysis>>      cache;
-  uint64_t                                                      cache_bytes   = 0;
-  bool                                                          fast_eligible = false;
+  const Xag& g;
+  Xsignal root;
+  std::string name;
+  std::span<const Xsignal> protected_roots;
+  std::unordered_set<Id> free_rails;
+  std::span<const Id> analysis_boundary;
+  const Endpoint_options& o;
+  Budget& total;
+  Budget* active;
+  Endpoint_result result;
+  Static_ledger external;
+  std::map<Function_key, std::shared_ptr<Cached_analysis>> cache;
+  uint64_t cache_bytes = 0;
+  bool fast_eligible = false;
   std::map<Function_key, std::shared_ptr<const Cached_divisor>> divisor_cache;
-  std::map<Image_key, std::shared_ptr<const Divisor_function>>  image_cache;
-  uint64_t                                                      image_bytes = 0;
+  std::map<Image_key, std::shared_ptr<const Divisor_function>> image_cache;
+  uint64_t image_bytes = 0;
 
   std::vector<Pending_decomposition> pending;
-  uint64_t                           pending_bytes = 0;
-  size_t                             cell_limit    = std::numeric_limits<size_t>::max();
+  uint64_t pending_bytes = 0;
+  size_t cell_limit = std::numeric_limits<size_t>::max();
 
   bool available() { return active->available(); }
 
   template <typename Fn>
-  void tier(const char* reason, uint32_t reserve_divisor, uint64_t& spent, Fn&& run,
-            uint64_t cap = std::numeric_limits<uint64_t>::max()) {
+  void tier(const char* reason, uint32_t reserve_divisor, uint64_t& spent, Fn&& run, uint64_t cap = std::numeric_limits<uint64_t>::max()) {
     Work_slice slice(total, std::min(o.tier_work - spent, cap), reserve_divisor);
     active = &slice.work;
     if (available()) {
@@ -292,25 +281,23 @@ private:
   }
 
   uint64_t phase_remaining() const {
-    return o.tier_work - result.report.two_phase_work - result.report.boundary_two_cell_work
-           - result.report.boundary_multi_cell_work;
+    return o.tier_work - result.report.two_phase_work - result.report.boundary_two_cell_work - result.report.boundary_multi_cell_work;
   }
 
   void limit(const std::string& reason) {
     result.report.exhausted = true;
-    if (!reason.empty()
-        && std::find(result.report.limits.begin(), result.report.limits.end(), reason) == result.report.limits.end()) {
+    if (!reason.empty() && std::find(result.report.limits.begin(), result.report.limits.end(), reason) == result.report.limits.end()) {
       result.report.limits.push_back(reason);
     }
   }
 
   struct Choice {
-    Endpoint_solution    solution;
+    Endpoint_solution solution;
     std::vector<Xsignal> interface;
-    uint64_t             bytes;
+    uint64_t bytes;
   };
-  uint32_t            choice_limit;
-  uint64_t            choice_bytes = 0;
+  uint32_t choice_limit;
+  uint64_t choice_bytes = 0;
   std::vector<Choice> choices;
 
   void retain_choice(const Endpoint_solution& candidate, std::vector<Xsignal> inputs, Budget& work) {
@@ -318,18 +305,18 @@ private:
       return;
     }
     uint64_t copy_work = candidate.cells.size() + (candidate.functional_basis ? candidate.functional_basis->size() : 0);
-    uint64_t bytes     = 4 * sizeof(Choice) + candidate.name.capacity() + candidate.origin.capacity()
-                         + candidate.cells.capacity() * sizeof(Endpoint_cell) + inputs.capacity() * sizeof(Xsignal);
+    uint64_t bytes = 4 * sizeof(Choice) + candidate.name.capacity() + candidate.origin.capacity() + candidate.cells.capacity() * sizeof(Endpoint_cell)
+                     + inputs.capacity() * sizeof(Xsignal);
     if (candidate.functional_basis) {
       bytes += candidate.functional_basis->capacity() * sizeof(Id);
     }
     for (const auto& cell : candidate.cells) {
-      const auto& f  = *cell.function;
-      copy_work     += cell.producers.size();
+      const auto& f = *cell.function;
+      copy_work += cell.producers.size();
       // Conservatively charge shared function payload once per retained cell.
-      bytes         += sizeof(Endpoint_function) + 4 * sizeof(void*) + cell.producers.capacity() * sizeof(int32_t)
-                       + (f.inputs.capacity() + f.boundary.capacity()) * sizeof(Id) + f.table.words.capacity() * sizeof(uint64_t)
-                       + f.formula.nodes.capacity() * sizeof(Gate_formula::Node);
+      bytes += sizeof(Endpoint_function) + 4 * sizeof(void*) + cell.producers.capacity() * sizeof(int32_t)
+               + (f.inputs.capacity() + f.boundary.capacity()) * sizeof(Id) + f.table.words.capacity() * sizeof(uint64_t)
+               + f.formula.nodes.capacity() * sizeof(Gate_formula::Node);
     }
     if (!work.spend(copy_work + inputs.size() * (2 + std::bit_width(inputs.size())) + choices.size() * (inputs.size() + 1))) {
       limit("endpoint choice retention work budget");
@@ -350,9 +337,7 @@ private:
       }
     }
     if (replace == choices.size() && choices.size() == choice_limit) {
-      replace = std::max_element(choices.begin(),
-                                 choices.end(),
-                                 [](const auto& a, const auto& b) { return a.solution.total_cost() < b.solution.total_cost(); })
+      replace = std::max_element(choices.begin(), choices.end(), [](const auto& a, const auto& b) { return a.solution.total_cost() < b.solution.total_cost(); })
                 - choices.begin();
       if (candidate.total_cost() >= choices[replace].solution.total_cost()) {
         return;
@@ -426,17 +411,17 @@ private:
     if (candidate.cells.size() > cell_limit) {
       return false;
     }
-    Work_slice           slice(*active, o.candidate_work);
+    Work_slice slice(*active, o.candidate_work);
     // The outside cone is immutable. Walk only candidate-specific additions;
     // an opposite-polarity request can still add an inverter at an outside node.
-    Static_ledger        ledger;
+    Static_ledger ledger;
     std::vector<Xsignal> inputs;
     // Candidates may be repriced while choosing a mixed producer subset.
     // Recompute the complete ledger rather than accumulating old estimates.
     candidate.domino_cost = 0;
-    candidate.whole_cone  = true;
+    candidate.whole_cone = true;
     for (const auto& cell : candidate.cells) {
-      const auto& f          = *cell.function;
+      const auto& f = *cell.function;
       candidate.domino_cost += uint64_t{f.metrics.transistors} + (cell.latch ? o.cost.domino_latch : o.cost.domino);
       for (size_t i = 0; i < f.inputs.size(); ++i) {
         if (cell.producers[i] >= 0) {
@@ -450,8 +435,8 @@ private:
     if (!walk_static(inputs, ledger, slice.work, &external)) {
       return false;
     }
-    candidate.static_cost    = external.cost + ledger.cost;
-    candidate.inverter_cost  = (external.inverted.size() + ledger.inverted.size()) * uint64_t{o.cost.static_not};
+    candidate.static_cost = external.cost + ledger.cost;
+    candidate.inverter_cost = (external.inverted.size() + ledger.inverted.size()) * uint64_t{o.cost.static_not};
     candidate.residual_nodes = ledger.gates;
     retain_choice(candidate, std::move(inputs), slice.work);
     return true;
@@ -459,17 +444,14 @@ private:
 
   bool accept_priced(Endpoint_solution candidate, bool absorption_tie = true) {
     if (!result.selected || candidate.total_cost() < result.selected->total_cost()
-        || (absorption_tie && candidate.total_cost() == result.selected->total_cost() && candidate.whole_cone
-            && !result.selected->whole_cone)) {
+        || (absorption_tie && candidate.total_cost() == result.selected->total_cost() && candidate.whole_cone && !result.selected->whole_cone)) {
       result.selected = std::move(candidate);
       return true;
     }
     return false;
   }
 
-  bool consider(Endpoint_solution candidate, bool absorption_tie = true) {
-    return price(candidate) && accept_priced(std::move(candidate), absorption_tie);
-  }
+  bool consider(Endpoint_solution candidate, bool absorption_tie = true) { return price(candidate) && accept_priced(std::move(candidate), absorption_tie); }
 
   bool fast_done() const { return fast_eligible && result.selected && result.selected->whole_cone; }
 
@@ -489,15 +471,15 @@ private:
       return {};
     }
     ++result.report.analysis_tables;
-    auto entry       = std::make_shared<Cached_analysis>();
-    entry->table     = std::move(truth.table);
+    auto entry = std::make_shared<Cached_analysis>();
+    entry->table = std::move(truth.table);
     const auto bytes = sizeof(Function_key) + sizeof(Cached_analysis) + 8 * sizeof(void*) + key.leaves.capacity() * sizeof(Id)
                        + entry->table.words.capacity() * sizeof(uint64_t);
     if (cache.size() < o.gate_cache_entries && bytes <= o.gate_cache_bytes - cache_bytes) {
       entry->retained = true;
       cache.emplace(std::move(key), entry);
-      cache_bytes                        += bytes;
-      result.report.analysis_cache_bytes  = cache_bytes;
+      cache_bytes += bytes;
+      result.report.analysis_cache_bytes = cache_bytes;
     }
     return entry;
   }
@@ -519,10 +501,10 @@ private:
     }
     std::shared_ptr<Endpoint_function> f;
     if (gate.formula) {
-      f           = std::make_shared<Endpoint_function>();
-      f->root     = window.root;
+      f = std::make_shared<Endpoint_function>();
+      f->root = window.root;
       f->boundary = window.leaves;
-      f->formula  = std::move(*gate.formula);
+      f->formula = std::move(*gate.formula);
       std::array<uint32_t, max_logical_inputs> rank{};
       for (uint32_t j = 0; j < window.leaves.size(); ++j) {
         if (gate.cost.support & (1U << j)) {
@@ -536,7 +518,7 @@ private:
         }
       }
       f->metrics = *f->formula.metrics();
-      f->table   = Truth_table(static_cast<uint32_t>(f->inputs.size()));
+      f->table = Truth_table(static_cast<uint32_t>(f->inputs.size()));
       for (uint32_t x = 0; x < (1U << f->table.inputs); ++x) {
         if (!slice.work.spend(window.leaves.size() + 1)) {
           limit("support compaction budget");
@@ -551,25 +533,22 @@ private:
         f->table.set(x, analysis->table.get(original));
       }
     }
-    const uint64_t bytes
-        = f ? sizeof(Endpoint_function) + 4 * sizeof(void*) + (f->inputs.capacity() + f->boundary.capacity()) * sizeof(Id)
-                  + f->table.words.capacity() * sizeof(uint64_t) + f->formula.nodes.capacity() * sizeof(Gate_formula::Node)
-            : 0;
+    const uint64_t bytes = f ? sizeof(Endpoint_function) + 4 * sizeof(void*) + (f->inputs.capacity() + f->boundary.capacity()) * sizeof(Id)
+                                   + f->table.words.capacity() * sizeof(uint64_t) + f->formula.nodes.capacity() * sizeof(Gate_formula::Node)
+                             : 0;
     // A later tier may have more work available. Do not turn a resource
     // refusal into a cached claim that this boundary cannot be implemented.
-    if (analysis->retained && (f || (!slice.work.exhausted && !gate.search_exhausted))
-        && bytes <= o.gate_cache_bytes - cache_bytes) {
-      analysis->gate                      = f;
-      analysis->gate_ready                = true;
-      cache_bytes                        += bytes;
-      result.report.analysis_cache_bytes  = cache_bytes;
+    if (analysis->retained && (f || (!slice.work.exhausted && !gate.search_exhausted)) && bytes <= o.gate_cache_bytes - cache_bytes) {
+      analysis->gate = f;
+      analysis->gate_ready = true;
+      cache_bytes += bytes;
+      result.report.analysis_cache_bytes = cache_bytes;
     }
     return f;
   }
 
-  std::optional<Endpoint_cell> functional_cell(const Truth_table& table, std::span<const Id> inputs,
-                                               std::span<const int32_t> producers, std::optional<Xsignal> represented, bool latch,
-                                               Budget& work) {
+  std::optional<Endpoint_cell> functional_cell(const Truth_table& table, std::span<const Id> inputs, std::span<const int32_t> producers,
+                                               std::optional<Xsignal> represented, bool latch, Budget& work) {
     ++result.report.functions;
     auto gate = synthesize_gate(table, o.gates, work, o.functions);
     if (gate.search_exhausted) {
@@ -578,11 +557,11 @@ private:
     if (!gate.formula) {
       return {};
     }
-    auto f     = std::make_shared<Endpoint_function>();
-    f->root    = represented;
+    auto f = std::make_shared<Endpoint_function>();
+    f->root = represented;
     f->formula = std::move(*gate.formula);
-    Endpoint_cell                            cell{f, {}, latch ? o.clock_phases : 1, latch};
-    std::vector<uint32_t>                    positions;
+    Endpoint_cell cell{f, {}, latch ? o.clock_phases : 1, latch};
+    std::vector<uint32_t> positions;
     std::array<uint32_t, max_logical_inputs> rank{};
     for (uint32_t i = 0; i < inputs.size(); ++i) {
       if (gate.cost.support & (1U << i)) {
@@ -598,7 +577,7 @@ private:
       }
     }
     f->metrics = *f->formula.metrics();
-    f->table   = Truth_table(positions.size());
+    f->table = Truth_table(positions.size());
     for (uint32_t x = 0; x < (1U << positions.size()); ++x) {
       if (!work.spend(positions.size() + 1)) {
         limit("functional-cell compaction budget");
@@ -613,16 +592,15 @@ private:
     return cell;
   }
 
-  void evaluate_functional_top(const Endpoint_solution& base, const Truth_table& table, std::span<const Id> inputs,
-                               std::span<const int32_t> producers, Budget& work, std::span<const Id> static_producers = {},
-                               uint64_t* rank_cost = nullptr) {
+  void evaluate_functional_top(const Endpoint_solution& base, const Truth_table& table, std::span<const Id> inputs, std::span<const int32_t> producers,
+                               Budget& work, std::span<const Id> static_producers = {}, uint64_t* rank_cost = nullptr) {
     auto top = functional_cell(table, inputs, producers, root, true, work);
     if (!top || !work.spend(base.cells.size())) {
       return;
     }
-    auto                       candidate = base;
+    auto candidate = base;
     std::vector<Endpoint_cell> live;
-    std::vector<Id>            live_static;
+    std::vector<Id> live_static;
     for (uint32_t i = 0; i < candidate.cells.size(); ++i) {
       if (std::find(top->producers.begin(), top->producers.end(), i) == top->producers.end()) {
         continue;
@@ -652,7 +630,7 @@ private:
       return;
     }
     auto* parent = active;
-    active       = &work;
+    active = &work;
     if (!live_static.empty()) {
       if (auto best = mixed_producers(candidate, rank_cost != nullptr, live_static); best && rank_cost) {
         *rank_cost = std::min(*rank_cost, best->total_cost());
@@ -665,16 +643,15 @@ private:
       if (rank_cost) {
         *rank_cost = std::min(*rank_cost, candidate.total_cost());
       }
-      const bool accepted          = accept_priced(std::move(candidate), !local);
-      result.report.local_wins    += local && accepted;
+      const bool accepted = accept_priced(std::move(candidate), !local);
+      result.report.local_wins += local && accepted;
       result.report.boundary_wins += rank_cost && accepted;
     }
     active = parent;
   }
 
-  void evaluate_care_top(const Endpoint_solution& candidate, const Truth_table& table, const Truth_table& care,
-                         std::span<const Id> inputs, std::span<const int32_t> producers, Budget& work,
-                         std::span<const Id> static_producers = {}, uint64_t* rank_cost = nullptr) {
+  void evaluate_care_top(const Endpoint_solution& candidate, const Truth_table& table, const Truth_table& care, std::span<const Id> inputs,
+                         std::span<const int32_t> producers, Budget& work, std::span<const Id> static_producers = {}, uint64_t* rank_cost = nullptr) {
     const bool search_care = o.care_phases && care != Truth_table(table.inputs, true);
     {
       Work_slice baseline(work, unlimited_work, search_care ? 2 : 1);
@@ -709,9 +686,9 @@ private:
       ++result.report.parallel_divisor_attempts;
     }
     Endpoint_solution candidate;
-    candidate.name             = name;
-    candidate.root             = root;
-    candidate.origin           = "functional-two-phase";
+    candidate.name = name;
+    candidate.root = root;
+    candidate.origin = "functional-two-phase";
     candidate.functional_basis = window.leaves;
     std::vector<Id> bound;
     for (auto position : decomposition.bound) {
@@ -728,7 +705,7 @@ private:
     if (candidate.cells.size() != decomposition.divisors.size()) {
       return;
     }
-    std::vector<Id>      inputs(candidate.cells.size(), 0);
+    std::vector<Id> inputs(candidate.cells.size(), 0);
     std::vector<int32_t> producers;
     for (uint32_t i = 0; i < candidate.cells.size(); ++i) {
       producers.push_back(i);
@@ -756,8 +733,8 @@ private:
       // A failed one-divisor search cannot consume the wider decomposition
       // allowance. The enclosing tier also reserves structural/removal work.
       Work_slice single(*active, unlimited_work, 2);
-      auto*      parent = active;
-      active            = &single.work;
+      auto* parent = active;
+      active = &single.work;
       uint32_t attempts = 0;
       for (uint32_t mask = 1; mask < (1U << n) - 1 && !fast_done(); ++mask) {
         if (!active->spend()) {
@@ -776,7 +753,7 @@ private:
         ++result.report.new_divisor_attempts;
         ++result.report.two_phase_attempts;
         Work_slice slice(*active, o.candidate_work);
-        auto       decomposition = decompose_function(analysis->table, mask, o.gates.logical_inputs, slice.work);
+        auto decomposition = decompose_function(analysis->table, mask, o.gates.logical_inputs, slice.work);
         if (decomposition.status != Status::feasible) {
           if (decomposition.status == Status::search_exhausted) {
             limit("new-divisor decomposition budget");
@@ -790,8 +767,7 @@ private:
         // Keep the already computed cofactor encoding and top care relation.
         // Only table construction happens before the one-divisor fast path;
         // wider physical factoring/completion waits until that path finishes.
-        uint64_t bytes = 2 * sizeof(Pending_decomposition)
-                         + (decomposition.bound.capacity() + decomposition.free.capacity()) * sizeof(uint32_t)
+        uint64_t bytes = 2 * sizeof(Pending_decomposition) + (decomposition.bound.capacity() + decomposition.free.capacity()) * sizeof(uint32_t)
                          + decomposition.divisors.capacity() * sizeof(Truth_table)
                          + (decomposition.top.words.capacity() + decomposition.top_care.words.capacity()) * sizeof(uint64_t);
         for (const auto& table : decomposition.divisors) {
@@ -803,11 +779,11 @@ private:
           limit("pending decomposition memory budget");
           continue;
         }
-        pending_bytes                        += bytes;
-        result.report.deferred_divisor_bytes  = pending_bytes;
+        pending_bytes += bytes;
+        result.report.deferred_divisor_bytes = pending_bytes;
         // Only actual generation work is debited from the candidate cap. A
         // short discovery slice must not strand its reserved realization work.
-        const auto generation_spent           = slice.work.consumed;
+        const auto generation_spent = slice.work.consumed;
         pending.push_back({std::move(decomposition), o.candidate_work - generation_spent});
       }
       active = parent;
@@ -833,7 +809,7 @@ private:
   // hide old leaves. No table is constructed until the reachable cut fits.
   std::optional<Xag_window> normalize_boundary(const Xag_window& window, const std::unordered_set<Id>& stops, Budget& work) {
     std::unordered_set<Id> visited;
-    std::vector<Id>        todo{window.root.id}, leaves;
+    std::vector<Id> todo{window.root.id}, leaves;
     while (!todo.empty()) {
       if (!work.spend()) {
         limit("boundary traversal budget");
@@ -922,7 +898,7 @@ private:
   template <typename Propose>
   void coordinated_boundaries(std::span<const Id> candidates, Propose&& propose) {
     std::array<Id, max_logical_inputs> nodes{};
-    unsigned                           count = 0;
+    unsigned count = 0;
     for (auto id : candidates) {
       if (!active->spend()) {
         return;
@@ -954,8 +930,8 @@ private:
       }
     }
     std::array<uint32_t, max_logical_inputs * max_logical_inputs> seen{};
-    unsigned                                                      seen_count = 0;
-    const auto                                                    submit     = [&](uint32_t mask) {
+    unsigned seen_count = 0;
+    const auto submit = [&](uint32_t mask) {
       if (!active->spend(seen_count + count)) {
         return false;
       }
@@ -965,7 +941,7 @@ private:
       // Each seed supplies at most count-2 masks including its component.
       seen[seen_count++] = mask;
       std::array<Id, max_logical_inputs> group{};
-      unsigned                           size = 0;
+      unsigned size = 0;
       for (unsigned i = 0; i < count; ++i) {
         if (mask & (1U << i)) {
           group[size++] = nodes[i];
@@ -983,10 +959,10 @@ private:
         if (!active->spend()) {
           return;
         }
-        auto index  = std::countr_zero(unexplored);
+        auto index = std::countr_zero(unexplored);
         unexplored &= unexplored - 1;
         unexplored |= adjacent[index] & ~component;
-        component  |= adjacent[index];
+        component |= adjacent[index];
       }
       visited |= component;
       if (std::popcount(component) < 3) {
@@ -1008,7 +984,7 @@ private:
             }
             const auto score = static_cast<unsigned>(std::popcount(adjacent[i] & group));
             if (!(group & (1U << i)) && score > links) {
-              best  = i;
+              best = i;
               links = score;
             }
           }
@@ -1026,19 +1002,19 @@ private:
 
   struct Boundary_entry {
     Xag_window window;
-    uint64_t   cost   = std::numeric_limits<uint64_t>::max();
-    uint64_t   credit = 0, reconvergence = 0;
-    uint32_t   spread     = 0;
-    bool       contracted = false, grown = false;
+    uint64_t cost = std::numeric_limits<uint64_t>::max();
+    uint64_t credit = 0, reconvergence = 0;
+    uint32_t spread = 0;
+    bool contracted = false, grown = false;
   };
 
   void rank_boundary(Boundary_entry& entry, const Xag_window& base, bool wide) {
     // Reserve work for proposals and subsequent tiers. An inconclusive gate
     // attempt keeps a structural rank and may be retried through the same cache.
     Work_slice slice(*active, o.candidate_work, 4);
-    auto*      parent                          = active;
-    active                                     = &slice.work;
-    const auto&                              w = entry.window;
+    auto* parent = active;
+    active = &slice.work;
+    const auto& w = entry.window;
     std::array<uint32_t, max_logical_inputs> uses{};
     for (auto id : w.interior) {
       if (!active->spend(3)) {
@@ -1059,13 +1035,13 @@ private:
     uint32_t low = std::numeric_limits<uint32_t>::max(), high = 0;
     for (size_t i = 0; i < w.leaves.size(); ++i) {
       entry.reconvergence += uses[i] > 1 ? uses[i] - 1 : 0;
-      low                  = std::min(low, g.node(w.leaves[i]).level);
-      high                 = std::max(high, g.node(w.leaves[i]).level);
+      low = std::min(low, g.node(w.leaves[i]).level);
+      high = std::max(high, g.node(w.leaves[i]).level);
     }
     entry.spread = w.leaves.empty() ? 0 : high - low;
     if (available()) {
       if (auto candidate = build(w, base, false, false); candidate && price(*candidate)) {
-        entry.cost                   = candidate->total_cost();
+        entry.cost = candidate->total_cost();
         // A constructed and priced legal solution survives frontier eviction or a
         // later budget refusal. Its exact gate was constructed on this cut.
         result.report.boundary_wins += accept_priced(std::move(*candidate));
@@ -1075,20 +1051,20 @@ private:
       // The first round prices only two-cell realizations. The second round
       // admits wider realizations after the two-cell tier finishes. Each round
       // can use at most one eighth of the shared phase allowance.
-      auto&      used = wide ? result.report.boundary_multi_cell_work : result.report.boundary_two_cell_work;
+      auto& used = wide ? result.report.boundary_multi_cell_work : result.report.boundary_two_cell_work;
       Work_slice phase_slice(*active, std::min(o.tier_work / 8 - used, phase_remaining()), 2);
       if (phase_slice.work.has()) {  // a nonzero allowance
-        auto* rank_work           = active;
-        active                    = &phase_slice.work;
+        auto* rank_work = active;
+        active = &phase_slice.work;
         const auto old_cell_limit = cell_limit;
-        cell_limit                = wide ? std::numeric_limits<size_t>::max() : 2;
-        const bool care           = o.care_phases && w.leaves != base.leaves;
+        cell_limit = wide ? std::numeric_limits<size_t>::max() : 2;
+        const bool care = o.care_phases && w.leaves != base.leaves;
         {
           Work_slice structural(*active, unlimited_work, care ? 2 : 1);
           active = &structural.work;
           ++result.report.two_phase_attempts;
           if (auto candidate = build(w, base, true, true); candidate && candidate->cells.size() >= 2 && price(*candidate)) {
-            entry.cost                   = std::min(entry.cost, candidate->total_cost());
+            entry.cost = std::min(entry.cost, candidate->total_cost());
             result.report.boundary_wins += accept_priced(std::move(*candidate));
           }
           if (available()) {
@@ -1112,9 +1088,9 @@ private:
             care_boundary(w, base, true, false, false, &entry.cost);
           }
         }
-        cell_limit  = old_cell_limit;
-        used       += phase_slice.work.consumed;
-        active      = rank_work;
+        cell_limit = old_cell_limit;
+        used += phase_slice.work.consumed;
+        active = rank_work;
       }
     }
     if (o.care_phases && available() && w.leaves != base.leaves) {
@@ -1155,37 +1131,34 @@ private:
 
   std::vector<Xag_window> enumerate_boundaries(const Xag_window& initial, bool wide = false) {
     const auto byte_limit = o.boundary_bytes - pending_bytes;
-    const auto bytes      = [](const Xag_window& w) {
-      return sizeof(Boundary_entry) + 16 * sizeof(void*) + (w.interior.capacity() + w.leaves.capacity()) * sizeof(Id)
-             + w.reason.capacity();
+    const auto bytes = [](const Xag_window& w) {
+      return sizeof(Boundary_entry) + 16 * sizeof(void*) + (w.interior.capacity() + w.leaves.capacity()) * sizeof(Id) + w.reason.capacity();
     };
-    const auto key_bytes
-        = [](const std::vector<Id>& leaves) { return sizeof(std::vector<Id>) + 8 * sizeof(void*) + leaves.size() * sizeof(Id); };
+    const auto key_bytes = [](const std::vector<Id>& leaves) { return sizeof(std::vector<Id>) + 8 * sizeof(void*) + leaves.size() * sizeof(Id); };
     if (bytes(initial) + key_bytes(initial.leaves) > byte_limit) {
       limit("boundary memory budget");
       return {};
     }
-    using Entry                          = std::shared_ptr<Boundary_entry>;
-    auto first                           = std::make_shared<Boundary_entry>();
-    first->window                        = initial;
-    uint64_t                  used_bytes = bytes(first->window) + key_bytes(initial.leaves), held_bytes = 0;
-    std::vector<Entry>        frontier{first};
+    using Entry = std::shared_ptr<Boundary_entry>;
+    auto first = std::make_shared<Boundary_entry>();
+    first->window = initial;
+    uint64_t used_bytes = bytes(first->window) + key_bytes(initial.leaves), held_bytes = 0;
+    std::vector<Entry> frontier{first};
     std::set<std::vector<Id>> seen{initial.leaves};
-    const auto                peak
-        = [&] { result.report.boundary_bytes_peak = std::max(result.report.boundary_bytes_peak, used_bytes + held_bytes); };
+    const auto peak = [&] { result.report.boundary_bytes_peak = std::max(result.report.boundary_bytes_peak, used_bytes + held_bytes); };
     peak();
     if (o.boundaries == 1) {
       result.report.boundaries = 1;
       return {initial};
     }
     rank_boundary(*first, initial, wide);
-    Entry      seed;
+    Entry seed;
     const auto retain = [&](Xag_window next) -> Entry {
       if (!active->spend(next.leaves.size() + 1) || seen.contains(next.leaves)) {
         return {};
       }
       const auto key_size = key_bytes(next.leaves);
-      const auto payload  = bytes(next);
+      const auto payload = bytes(next);
       // Include the new proposal before replacing a retained record. Never
       // assume an eviction will pay for temporarily overlapping live payloads.
       if (key_size + payload > byte_limit - used_bytes - held_bytes) {
@@ -1194,7 +1167,7 @@ private:
       }
       used_bytes += key_size;
       seen.insert(next.leaves);
-      auto entry    = std::make_shared<Boundary_entry>();
+      auto entry = std::make_shared<Boundary_entry>();
       entry->window = std::move(next);
       rank_boundary(*entry, initial, wide);
       used_bytes += payload;
@@ -1220,7 +1193,7 @@ private:
           limit("boundary ranking budget");
           break;
         }
-        Entry          best;
+        Entry best;
         const unsigned lane = slot % 4 == 3 ? 2 : slot % 2;
         ++slot;
         for (const auto& candidate : frontier) {
@@ -1250,12 +1223,12 @@ private:
           used_bytes -= bytes(old->window);
         }
       }
-      frontier                             = std::move(kept);
+      frontier = std::move(kept);
       result.report.boundary_replacements += accepted;
       return accepted ? entry : Entry{};
     };
     const auto pick = [&](bool growth, unsigned turn) -> Entry {
-      Entry          best;
+      Entry best;
       const unsigned lane = turn % 4 == 3 ? 2 : turn % 2;
       for (const auto& entry : frontier) {
         if (!active->spend()) {
@@ -1276,7 +1249,7 @@ private:
     const uint64_t direction_limit = uint64_t{o.boundaries} * (wide ? 2 : 4);
     if (root.id && g.node(root.id).kind != Xag::Kind::source && available()) {
       Xag_window root_seed;
-      root_seed.root   = root;
+      root_seed.root = root;
       root_seed.leaves = {root.id};
       ++result.report.boundary_trials;
       if (auto expanded = expand(root_seed, std::array{root.id})) {
@@ -1285,16 +1258,16 @@ private:
     }
     {
       Work_slice slice(*active, unlimited_work, 2);
-      auto*      parent = active;
-      active            = &slice.work;
-      uint64_t trials   = 0;
+      auto* parent = active;
+      active = &slice.work;
+      uint64_t trials = 0;
       for (unsigned turn = 0; available() && trials < direction_limit; ++turn) {
         auto current = pick(false, turn);
         if (!current) {
           break;
         }
         current->contracted = true;
-        held_bytes          = bytes(current->window);
+        held_bytes = bytes(current->window);
         if (held_bytes > byte_limit - used_bytes) {
           held_bytes = 0;
           limit("boundary memory budget");
@@ -1339,7 +1312,7 @@ private:
         break;
       }
       current->grown = true;
-      held_bytes     = bytes(current->window);
+      held_bytes = bytes(current->window);
       if (held_bytes > byte_limit - used_bytes) {
         held_bytes = 0;
         limit("boundary memory budget");
@@ -1422,27 +1395,25 @@ private:
   // add/remove producers by their actual shared-network gain. At most two
   // triangular sweeps over <=16 producers, not a powerset search. Starting at
   // both ends keeps jointly profitable producers whose individual gain is poor.
-  std::optional<Endpoint_solution> mixed_producers(const Endpoint_solution& all, bool ranking,
-                                                   std::span<const Id> static_producers = {}) {
-    if (all.cells.empty() || all.cells.size() > max_logical_inputs + 1
-        || (all.functional_basis && static_producers.size() + 1 != all.cells.size())) {
+  std::optional<Endpoint_solution> mixed_producers(const Endpoint_solution& all, bool ranking, std::span<const Id> static_producers = {}) {
+    if (all.cells.empty() || all.cells.size() > max_logical_inputs + 1 || (all.functional_basis && static_producers.size() + 1 != all.cells.size())) {
       return {};
     }
     Work_slice slice(*active, o.candidate_work);
-    auto*      parent        = active;
-    active                   = &slice.work;
-    const auto     count     = static_cast<unsigned>(all.cells.size() - 1);
-    const uint32_t full      = (1U << count) - 1;
-    uint64_t       copy_work = all.cells.size();
+    auto* parent = active;
+    active = &slice.work;
+    const auto count = static_cast<unsigned>(all.cells.size() - 1);
+    const uint32_t full = (1U << count) - 1;
+    uint64_t copy_work = all.cells.size();
     for (const auto& cell : all.cells) {
       copy_work += cell.producers.size();
     }
     if (all.functional_basis) {
-      const auto& top  = *all.cells.back().function;
-      copy_work       += all.functional_basis->size() + top.table.words.size() + top.formula.nodes.size() + top.boundary.size();
+      const auto& top = *all.cells.back().function;
+      copy_work += all.functional_basis->size() + top.table.words.size() + top.formula.nodes.size() + top.boundary.size();
     }
     std::optional<Endpoint_solution> best;
-    const auto                       better = [](const Endpoint_solution& a, const Endpoint_solution& b) {
+    const auto better = [](const Endpoint_solution& a, const Endpoint_solution& b) {
       return a.total_cost() < b.total_cost() || (a.total_cost() == b.total_cost() && a.whole_cone && !b.whole_cone);
     };
     const auto evaluate = [&](uint32_t mask) -> std::optional<Endpoint_solution> {
@@ -1450,9 +1421,9 @@ private:
         return {};
       }
       Endpoint_solution candidate;
-      candidate.name             = all.name;
-      candidate.root             = all.root;
-      candidate.origin           = all.origin;
+      candidate.name = all.name;
+      candidate.root = all.root;
+      candidate.origin = all.origin;
       candidate.functional_basis = all.functional_basis;
       std::array<int32_t, max_logical_inputs> bindings;
       bindings.fill(-1);
@@ -1462,10 +1433,10 @@ private:
           candidate.cells.push_back(all.cells[i]);
         }
       }
-      auto                               endpoint = all.cells.back();
+      auto endpoint = all.cells.back();
       std::shared_ptr<Endpoint_function> remapped;
       if (all.functional_basis && mask != full) {
-        remapped          = std::make_shared<Endpoint_function>(*endpoint.function);
+        remapped = std::make_shared<Endpoint_function>(*endpoint.function);
         endpoint.function = remapped;
       }
       for (size_t i = 0; i < endpoint.producers.size(); ++i) {
@@ -1491,33 +1462,33 @@ private:
       }
       if (!best || better(candidate, *best)) {
         // Preserve each legal improvement before the next budget checkpoint.
-        best                         = candidate;
-        const bool local             = candidate.origin.starts_with("local-divisor");
-        const bool accepted          = accept_priced(candidate, !local);
+        best = candidate;
+        const bool local = candidate.origin.starts_with("local-divisor");
+        const bool accepted = accept_priced(candidate, !local);
         result.report.boundary_wins += ranking && accepted;
-        result.report.local_wins    += local && accepted;
+        result.report.local_wins += local && accepted;
       }
       return candidate;
     };
     // Preserve both seeds before either greedy sweep can consume the budget.
     auto all_converted = evaluate(full);
-    auto all_static    = evaluate(0);
+    auto all_static = evaluate(0);
     for (bool remove : {false, true}) {
-      uint32_t selected  = remove ? full : 0;
-      auto     incumbent = remove ? std::move(all_converted) : std::move(all_static);
+      uint32_t selected = remove ? full : 0;
+      auto incumbent = remove ? std::move(all_converted) : std::move(all_static);
       if (!incumbent) {
         continue;
       }
       for (unsigned step = 0; step < count && available(); ++step) {
         uint32_t next_mask = selected;
-        auto     next      = *incumbent;
+        auto next = *incumbent;
         for (unsigned i = 0; i < count && available(); ++i) {
           if (bool(selected & (1U << i)) != remove) {
             continue;
           }
           const auto mask = selected ^ (1U << i);
           if (auto candidate = evaluate(mask); candidate && better(*candidate, next)) {
-            next      = std::move(*candidate);
+            next = std::move(*candidate);
             next_mask = mask;
           }
         }
@@ -1525,7 +1496,7 @@ private:
           break;
         }
         incumbent = std::move(next);
-        selected  = next_mask;
+        selected = next_mask;
       }
     }
     if (!available()) {
@@ -1535,21 +1506,19 @@ private:
     return best;
   }
 
-  std::optional<Endpoint_solution> build(const Xag_window& boundary, const Xag_window& base, bool two_phase, bool require_covered,
-                                         bool rank_mixed = false) {
+  std::optional<Endpoint_solution> build(const Xag_window& boundary, const Xag_window& base, bool two_phase, bool require_covered, bool rank_mixed = false) {
     auto top = function(boundary);
     if (!top) {
       return std::nullopt;
     }
     Endpoint_solution candidate;
-    candidate.name   = name;
-    candidate.root   = root;
+    candidate.name = name;
+    candidate.root = root;
     candidate.origin = require_covered ? "two-phase" : two_phase ? "mixed-residual" : "residual";
-    Endpoint_cell                endpoint{top, std::vector<int32_t>(top->inputs.size(), -1), o.clock_phases, true};
+    Endpoint_cell endpoint{top, std::vector<int32_t>(top->inputs.size(), -1), o.clock_phases, true};
     const std::unordered_set<Id> base_leaves(base.leaves.begin(), base.leaves.end());
     if (two_phase && require_covered) {
-      const auto producers
-          = std::count_if(top->inputs.begin(), top->inputs.end(), [&](auto id) { return !base_leaves.contains(id); });
+      const auto producers = std::count_if(top->inputs.begin(), top->inputs.end(), [&](auto id) { return !base_leaves.contains(id); });
       if (static_cast<size_t>(producers) >= cell_limit) {
         return {};  // defer wider realizations before factoring their producers
       }
@@ -1588,8 +1557,8 @@ private:
     if (divisor_cache.size() + image_cache.size() >= o.image_cache_entries || bytes > o.image_cache_bytes - image_bytes) {
       return false;
     }
-    image_bytes                     += bytes;
-    result.report.image_cache_bytes  = image_bytes;
+    image_bytes += bytes;
+    result.report.image_cache_bytes = image_bytes;
     return true;
   }
 
@@ -1621,9 +1590,9 @@ private:
       limit("divisor image lifting budget");
       return {};
     }
-    auto entry       = std::make_shared<Cached_divisor>();
-    entry->window    = std::move(window);
-    entry->table     = std::move(lifted.table);
+    auto entry = std::make_shared<Cached_divisor>();
+    entry->window = std::move(window);
+    entry->table = std::move(lifted.table);
     const auto bytes = sizeof(Function_key) + sizeof(Cached_divisor) + 8 * sizeof(void*)
                        + (key.leaves.capacity() + entry->window.leaves.capacity() + entry->window.interior.capacity()) * sizeof(Id)
                        + entry->window.reason.capacity() + entry->table.words.capacity() * sizeof(uint64_t);
@@ -1639,9 +1608,7 @@ private:
       return {};
     }
     Image_key key{
-        base.root,
-        base.leaves,
-        {ids.begin(), ids.end()}
+        base.root, base.leaves, {ids.begin(), ids.end()}
     };
     if (const auto found = image_cache.find(key); found != image_cache.end()) {
       ++result.report.divisor_image_hits;
@@ -1667,8 +1634,7 @@ private:
     ++result.report.divisor_images;
     // Exact dependence conflicts can be reused; resource refusals cannot.
     if (image->status == Status::feasible || image->status == Status::unsupported) {
-      const auto bytes = sizeof(Image_key) + sizeof(Divisor_function) + 8 * sizeof(void*)
-                         + (key.basis.capacity() + key.divisors.capacity()) * sizeof(Id)
+      const auto bytes = sizeof(Image_key) + sizeof(Divisor_function) + 8 * sizeof(void*) + (key.basis.capacity() + key.divisors.capacity()) * sizeof(Id)
                          + (image->function.words.capacity() + image->care.words.capacity()) * sizeof(uint64_t);
       if (retain_image_bytes(bytes)) {
         image_cache.emplace(std::move(key), image);
@@ -1678,18 +1644,16 @@ private:
   }
 
   void local_divisors(const Xag_window& base) {
-    if (!result.selected
-        || result.selected->total_cost()
-               <= external.cost + external.inverted.size() * uint64_t{o.cost.static_not} + o.cost.domino_latch) {
+    if (!result.selected || result.selected->total_cost() <= external.cost + external.inverted.size() * uint64_t{o.cost.static_not} + o.cost.domino_latch) {
       return;
     }
     const auto better = [&](Id a, Id b) {
-      const auto& na       = g.node(a);
-      const auto& nb       = g.node(b);
+      const auto& na = g.node(a);
+      const auto& nb = g.node(b);
       // Sources have no implementation to reuse. Their often-large fanout
       // must not evict already-paid shared gates from a small divisor pool.
-      const bool  shared_a = external.visited.contains(a) && na.kind != Xag::Kind::source;
-      const bool  shared_b = external.visited.contains(b) && nb.kind != Xag::Kind::source;
+      const bool shared_a = external.visited.contains(a) && na.kind != Xag::Kind::source;
+      const bool shared_b = external.visited.contains(b) && nb.kind != Xag::Kind::source;
       if (shared_a != shared_b) {
         return shared_a;
       }
@@ -1704,7 +1668,7 @@ private:
     // Keep a bounded pool while visiting the admitted cone once. In this heap
     // the least promising retained divisor is at the top.
     std::priority_queue<Id, std::vector<Id>, decltype(better)> retained(better);
-    const auto                                                 collect = [&](std::span<const Id> ids) {
+    const auto collect = [&](std::span<const Id> ids) {
       for (auto id : ids) {
         if (!active->spend(1 + 2 * std::bit_width(o.local_divisors))) {
           limit("local divisor collection budget");
@@ -1744,8 +1708,8 @@ private:
       // A set need not separate every structural path. Its image must still
       // determine F exactly; conflicting values reject it before factoring.
       Xag_window proposed;
-      proposed.root    = root;
-      proposed.leaves  = std::move(ids);
+      proposed.root = root;
+      proposed.leaves = std::move(ids);
       const auto image = care_boundary(proposed, base, false, false, true);
       if (image && image->status == Status::feasible && o.clock_phases == 2 && available()) {
         care_boundary(proposed, base, true, false, true);
@@ -1754,17 +1718,15 @@ private:
     };
     struct Partial {
       std::array<Id, max_logical_inputs> ids{};
-      std::array<uint64_t, 4>            forbidden{};  // local_divisors <= 256
-      std::pair<uint32_t, uint32_t>      conflict{};
-      unsigned                           size = 0, next = 0;
+      std::array<uint64_t, 4> forbidden{};  // local_divisors <= 256
+      std::pair<uint32_t, uint32_t> conflict{};
+      unsigned size = 0, next = 0;
     };
     // Reserve trials for extension rather than spending the entire allowance
     // on singletons. Tiny one/two-divisor searches keep their original order.
-    const auto singles
-        = std::min<size_t>(pool.size(),
-                           pool.size() <= 2 || o.local_candidates <= 2 ? o.local_candidates : (o.local_candidates + 1) / 2);
+    const auto singles = std::min<size_t>(pool.size(), pool.size() <= 2 || o.local_candidates <= 2 ? o.local_candidates : (o.local_candidates + 1) / 2);
     std::array<Partial, max_logical_inputs> roots{};
-    unsigned                                root_count = 0;
+    unsigned root_count = 0;
     for (unsigned i = 0; i < singles && available(); ++i) {
       const auto image = attempt({pool[i]});
       if (image && image->status == Status::unsupported && image->conflict) {
@@ -1775,9 +1737,9 @@ private:
         if (!active->spend(i + 1)) {
           break;
         }
-        auto& state    = roots[root_count++];
-        state.ids[0]   = pool[i];
-        state.size     = 1;
+        auto& state = roots[root_count++];
+        state.ids[0] = pool[i];
+        state.size = 1;
         state.conflict = *image->conflict;
         // Each tree owns sets whose first pool-ranked divisor is this seed.
         for (unsigned earlier = 0; earlier < i; ++earlier) {
@@ -1788,9 +1750,9 @@ private:
     std::array<Partial, max_logical_inputs> stack{};
     for (unsigned r = 0; r < root_count && available() && result.report.local_attempts < o.local_candidates; ++r) {
       const auto remaining = o.local_candidates - result.report.local_attempts;
-      const auto end       = result.report.local_attempts + (r + 1 == root_count ? remaining : (remaining + 1) / 2);
-      unsigned   depth     = 1;
-      stack[0]             = roots[r];
+      const auto end = result.report.local_attempts + (r + 1 == root_count ? remaining : (remaining + 1) / 2);
+      unsigned depth = 1;
+      stack[0] = roots[r];
       while (depth && available() && result.report.local_attempts < end) {
         auto& state = stack[depth - 1];
         if (!active->spend(state.size + 5)) {
@@ -1801,7 +1763,7 @@ private:
           continue;
         }
         const auto index = state.next++;
-        const auto id    = pool[index];
+        const auto id = pool[index];
         if ((state.forbidden[index / 64] & (uint64_t{1} << (index % 64)))
             || std::find(state.ids.begin(), state.ids.begin() + state.size, id) != state.ids.begin() + state.size) {
           continue;
@@ -1816,9 +1778,9 @@ private:
         if (!separates || !available()) {
           continue;
         }
-        auto child                   = state;
-        child.ids[child.size++]      = id;
-        child.next                   = 0;
+        auto child = state;
+        child.ids[child.size++] = id;
+        child.next = 0;
         // Sibling branches exclude earlier separating choices, but retain
         // earlier non-separators: those may separate the child's next witness.
         state.forbidden[index / 64] |= uint64_t{1} << (index % 64);
@@ -1845,8 +1807,8 @@ private:
     }
   }
 
-  std::shared_ptr<const Divisor_function> care_boundary(const Xag_window& boundary, const Xag_window& base, bool two_phase,
-                                                        bool require_covered, bool local = false, uint64_t* rank_cost = nullptr) {
+  std::shared_ptr<const Divisor_function> care_boundary(const Xag_window& boundary, const Xag_window& base, bool two_phase, bool require_covered,
+                                                        bool local = false, uint64_t* rank_cost = nullptr) {
     if (boundary.leaves == base.leaves) {
       return {};  // independent inputs provide no unreachable combinations
     }
@@ -1854,8 +1816,8 @@ private:
       ++result.report.existing_care_attempts;
     }
     Work_slice slice(*active, o.candidate_work);
-    auto*      parent = active;
-    active            = &slice.work;
+    auto* parent = active;
+    active = &slice.work;
     std::shared_ptr<const Divisor_function> image;
     [&] {
       image = divisor_image(boundary.leaves, base, slice.work);
@@ -1868,16 +1830,16 @@ private:
       }
       result.report.existing_care_images += !local && partial;
       Endpoint_solution candidate;
-      candidate.name   = name;
-      candidate.root   = root;
+      candidate.name = name;
+      candidate.root = root;
       candidate.origin = require_covered ? "existing-care-two-phase" : two_phase ? "existing-care-mixed" : "existing-care-residual";
       if (local) {
         candidate.origin = two_phase ? "local-divisor-mixed" : "local-divisor-residual";
       }
-      candidate.functional_basis  = base.leaves;
-      std::vector<Id>      inputs = boundary.leaves;
+      candidate.functional_basis = base.leaves;
+      std::vector<Id> inputs = boundary.leaves;
       std::vector<int32_t> producers(inputs.size(), -1);
-      std::vector<Id>      static_producers;
+      std::vector<Id> static_producers;
       for (size_t i = 0; i < inputs.size(); ++i) {
         if (!two_phase || std::find(base.leaves.begin(), base.leaves.end(), inputs[i]) != base.leaves.end()) {
           continue;
@@ -1901,8 +1863,7 @@ private:
           static_producers.push_back(inputs[i]);
         }
         inputs[i] = 0;
-        candidate.cells.push_back(
-            {selected, sub ? std::vector<int32_t>(sub->inputs.size(), -1) : std::vector<int32_t>{}, 1, false});
+        candidate.cells.push_back({selected, sub ? std::vector<int32_t>(sub->inputs.size(), -1) : std::vector<int32_t>{}, 1, false});
       }
       evaluate_care_top(candidate, image->function, image->care, inputs, producers, slice.work, static_producers, rank_cost);
     }();
@@ -1914,15 +1875,15 @@ private:
 
 Endpoint_solution identity_endpoint(const Xag& graph, Xsignal root, const std::string& name, const Endpoint_options& options) {
   // Even an identity/constant endpoint has one integrated latch and the source name.
-  auto identity  = std::make_shared<Endpoint_function>();
+  auto identity = std::make_shared<Endpoint_function>();
   identity->root = root;
   if (root.id == 0) {
     identity->table = Truth_table(0, root.inverted);
     identity->formula.nodes.push_back({Gate_formula::Kind::constant, 0, 0, 0, root.inverted});
   } else {
-    identity->inputs   = {root.id};
+    identity->inputs = {root.id};
     identity->boundary = identity->inputs;
-    identity->table    = Truth_table(1);
+    identity->table = Truth_table(1);
     identity->table.set(root.inverted ? 0 : 1, true);
     // A complemented root selects the latch's free !Q rail; it demands no
     // static inverse of its input.
@@ -1931,26 +1892,21 @@ Endpoint_solution identity_endpoint(const Xag& graph, Xsignal root, const std::s
   }
   identity->metrics = *identity->formula.metrics();
   Endpoint_solution minimal;
-  minimal.name       = name;
-  minimal.root       = root;
-  minimal.origin     = "identity";
+  minimal.name = name;
+  minimal.root = root;
+  minimal.origin = "identity";
   // What pricing would record: only a source (or constant) input is a whole cone.
   minimal.whole_cone = root.id == 0 || (root.id < graph.size() && graph.node(root.id).kind == Xag::Kind::source);
   minimal.cells.push_back({identity, std::vector<int32_t>(identity->inputs.size(), -1), options.clock_phases, true});
   return minimal;
 }
 
-Endpoint_result select_endpoint(const Xag& graph, Xsignal root, std::string name, std::span<const Xsignal> protected_roots,
-                                std::span<const Id> free_rails, const Endpoint_options& options, Budget& work,
-                                std::span<const Id> analysis_boundary, uint32_t choice_limit) {
+Endpoint_result select_endpoint(const Xag& graph, Xsignal root, std::string name, std::span<const Xsignal> protected_roots, std::span<const Id> free_rails,
+                                const Endpoint_options& options, Budget& work, std::span<const Id> analysis_boundary, uint32_t choice_limit) {
   if (choice_limit > 8 || !valid_endpoint_options(options) || root.id >= graph.size() || free_rails.size() > options.cost_nodes
       || analysis_boundary.size() > max_logical_inputs
-      || std::any_of(analysis_boundary.begin(),
-                     analysis_boundary.end(),
-                     [&](auto id) {
-                       return id == 0 || id >= graph.size()
-                              || std::count(analysis_boundary.begin(), analysis_boundary.end(), id) != 1;
-                     })
+      || std::any_of(analysis_boundary.begin(), analysis_boundary.end(),
+                     [&](auto id) { return id == 0 || id >= graph.size() || std::count(analysis_boundary.begin(), analysis_boundary.end(), id) != 1; })
       || std::any_of(protected_roots.begin(), protected_roots.end(), [&](auto s) { return s.id >= graph.size(); })
       || std::any_of(free_rails.begin(), free_rails.end(), [&](auto id) { return id >= graph.size(); })) {
     Endpoint_result invalid;
@@ -2046,8 +2002,8 @@ bool validate_endpoint(const Xag& graph, const Endpoint_solution& solution, cons
   if (!solution.functional_basis) {
     return true;
   }
-  const auto& basis  = *solution.functional_basis;
-  const auto  window = collect_window(graph, solution.root, basis, options.window, work);
+  const auto& basis = *solution.functional_basis;
+  const auto window = collect_window(graph, solution.root, basis, options.window, work);
   if (window.status != Status::feasible) {
     return false;
   }
@@ -2056,8 +2012,8 @@ bool validate_endpoint(const Xag& graph, const Endpoint_solution& solution, cons
     return false;
   }
   std::vector<std::vector<uint32_t>> positions;
-  std::unordered_map<Id, uint32_t>   native_positions;
-  std::vector<Truth_table>           native_tables;
+  std::unordered_map<Id, uint32_t> native_positions;
+  std::vector<Truth_table> native_tables;
   for (const auto& cell : solution.cells) {
     if (!work.spend(cell.producers.size() + 1)) {
       return false;
@@ -2083,8 +2039,7 @@ bool validate_endpoint(const Xag& graph, const Endpoint_solution& solution, cons
           // Correlated static ports must belong to the admitted cone. This
           // excludes endpoint fanouts or unrelated signals even when they
           // happen to be computable from the same primary inputs.
-          if (!work.spend(std::bit_width(window.interior.size()) + 1)
-              || !std::binary_search(window.interior.begin(), window.interior.end(), id)) {
+          if (!work.spend(std::bit_width(window.interior.size()) + 1) || !std::binary_search(window.interior.begin(), window.interior.end(), id)) {
             return false;
           }
           auto function = basis_function(graph, {id, false}, basis, options.window, work);
@@ -2109,12 +2064,10 @@ bool validate_endpoint(const Xag& graph, const Endpoint_solution& solution, cons
       }
       uint32_t input = 0;
       for (size_t j = 0; j < cell.producers.size(); ++j) {
-        const auto producer  = cell.producers[j];
-        const auto position  = positions[i][j];
-        const bool bit       = producer >= 0             ? values[producer]
-                               : position < basis.size() ? ((x >> position) & 1)
-                                                         : native_tables[position - basis.size()].get(x);
-        input               |= uint32_t{bit} << j;
+        const auto producer = cell.producers[j];
+        const auto position = positions[i][j];
+        const bool bit = producer >= 0 ? values[producer] : position < basis.size() ? ((x >> position) & 1) : native_tables[position - basis.size()].get(x);
+        input |= uint32_t{bit} << j;
       }
       values[i] = cell.function->table.get(input);
     }

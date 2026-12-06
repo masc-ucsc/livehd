@@ -22,16 +22,16 @@ double sum(double a, double b) {
 }
 double smooth_max(const std::vector<double>& values, double tau) {
   const double peak = *std::max_element(values.begin(), values.end());
-  double       mass = 0;
+  double mass = 0;
   for (double value : values) {
     mass += std::exp((value - peak) / tau);
   }
   return sum(peak, tau * std::log(mass));
 }
 std::vector<double> probabilities(const std::vector<double>& values, double tau) {
-  const double        peak = *std::max_element(values.begin(), values.end());
+  const double peak = *std::max_element(values.begin(), values.end());
   std::vector<double> weights;
-  double              mass = 0;
+  double mass = 0;
   for (double value : values) {
     weights.push_back(std::exp((value - peak) / tau));
     mass += weights.back();
@@ -57,11 +57,11 @@ Period_objective period_objective(const Objective_network& network, Objective_se
   if (!network.vertices || network.endpoints.empty() || network.reference_period <= 0) {
     throw std::invalid_argument("period objective requires vertices, constrained endpoints and a positive reference period");
   }
-  const size_t                       n = network.vertices;
-  std::vector<std::vector<size_t>>   incoming(n), outgoing(n);
-  std::vector<size_t>                indegree(n);
+  const size_t n = network.vertices;
+  std::vector<std::vector<size_t>> incoming(n), outgoing(n);
+  std::vector<size_t> indegree(n);
   std::vector<std::optional<size_t>> boundary(n);
-  const auto                         vertex = [&](size_t index) {
+  const auto vertex = [&](size_t index) {
     if (index >= n) {
       throw std::invalid_argument("period objective vertex outside DAG");
     }
@@ -121,9 +121,9 @@ Period_objective period_objective(const Objective_network& network, Objective_se
       arrival = network.boundaries[*boundary[to]].arrival;
     }
     for (size_t index : incoming[to]) {
-      const auto&  arc       = network.arcs[index];
+      const auto& arc = network.arcs[index];
       const double candidate = sum(result.arrivals[arc.from], arc.delay);
-      arrival                = arrival ? std::max(*arrival, candidate) : candidate;
+      arrival = arrival ? std::max(*arrival, candidate) : candidate;
     }
     if (!arrival) {
       throw std::invalid_argument("unconstrained source in period objective DAG");
@@ -134,11 +134,11 @@ Period_objective period_objective(const Objective_network& network, Objective_se
   for (const auto& output : network.endpoints) {
     cost.push_back(sum(result.arrivals[output.vertex], sum(network.reference_period, -output.required)));
   }
-  const double worst         = *std::max_element(cost.begin(), cost.end());
-  result.achievable_period   = std::max(0., worst);
-  result.fixed_wns           = sum(network.reference_period, -worst);
+  const double worst = *std::max_element(cost.begin(), cost.end());
+  result.achievable_period = std::max(0., worst);
+  result.fixed_wns = sum(network.reference_period, -worst);
   result.optimization_period = (1 - settings.window_fraction) * result.achievable_period;
-  result.temperature         = settings.temperature_fraction * std::max(network.reference_period, result.achievable_period);
+  result.temperature = settings.temperature_fraction * std::max(network.reference_period, result.achievable_period);
   finite(result.temperature);
   if (result.temperature <= 0) {
     throw std::invalid_argument("underflow in period objective temperature");
@@ -155,8 +155,8 @@ Period_objective period_objective(const Objective_network& network, Objective_se
       candidates.push_back(sum(result.soft_arrivals[arc.from], arc.delay));
     }
     result.soft_arrivals[to] = smooth_max(candidates, result.temperature);
-    const auto weights       = probabilities(candidates, result.temperature);
-    size_t     candidate     = 0;
+    const auto weights = probabilities(candidates, result.temperature);
+    size_t candidate = 0;
     if (boundary[to]) {
       boundary_probability[*boundary[to]] = weights[candidate++];
     }
@@ -166,7 +166,7 @@ Period_objective period_objective(const Objective_network& network, Objective_se
   }
   result.in_window.resize(cost.size());
   std::vector<double> soft_cost;
-  const double        cutoff = worst - settings.window_fraction * result.achievable_period;
+  const double cutoff = worst - settings.window_fraction * result.achievable_period;
   for (size_t i = 0; i < cost.size(); ++i) {
     result.in_window[i] = cost[i] >= cutoff;
     if (result.in_window[i]) {
@@ -178,11 +178,11 @@ Period_objective period_objective(const Objective_network& network, Objective_se
   result.vertex_mass.resize(n);
   result.endpoint_mass.resize(cost.size());
   const auto endpoint_probability = probabilities(soft_cost, result.temperature);
-  size_t     active               = 0;
+  size_t active = 0;
   for (size_t i = 0; i < cost.size(); ++i) {
     if (result.in_window[i]) {
-      const double mass                                = endpoint_probability[active++];
-      result.endpoint_mass[i]                          = mass;
+      const double mass = endpoint_probability[active++];
+      result.endpoint_mass[i] = mass;
       result.vertex_mass[network.endpoints[i].vertex] += mass;
     }
   }
@@ -191,13 +191,13 @@ Period_objective period_objective(const Objective_network& network, Objective_se
   for (auto it = order.rbegin(); it != order.rend(); ++it) {
     const size_t to = *it;
     if (boundary[to]) {
-      const auto i            = *boundary[to];
+      const auto i = *boundary[to];
       result.boundary_mass[i] = result.vertex_mass[to] * boundary_probability[i];
     }
     for (size_t index : incoming[to]) {
-      const auto&  arc              = network.arcs[index];
-      const double mass             = result.vertex_mass[to] * arc_probability[index];
-      result.arc_mass[index]        = mass;
+      const auto& arc = network.arcs[index];
+      const double mass = result.vertex_mass[to] * arc_probability[index];
+      result.arc_mass[index] = mass;
       result.vertex_mass[arc.from] += mass;
     }
   }
@@ -205,17 +205,13 @@ Period_objective period_objective(const Objective_network& network, Objective_se
 }
 
 void Period_guard_settings::validate() const {
-  for (double v : {repeatability_noise,
-                   regression_tolerance,
-                   temperature_fraction,
-                   minimum_temperature_fraction,
-                   maximum_temperature_fraction,
-                   rejection_scale}) {
+  for (double v :
+       {repeatability_noise, regression_tolerance, temperature_fraction, minimum_temperature_fraction, maximum_temperature_fraction, rejection_scale}) {
     finite(v);
   }
-  if (repeatability_noise < 0 || regression_tolerance <= repeatability_noise || minimum_temperature_fraction <= 0
-      || maximum_temperature_fraction > .5 || temperature_fraction < minimum_temperature_fraction
-      || temperature_fraction > maximum_temperature_fraction || rejection_scale <= 0 || rejection_scale >= 1) {
+  if (repeatability_noise < 0 || regression_tolerance <= repeatability_noise || minimum_temperature_fraction <= 0 || maximum_temperature_fraction > .5
+      || temperature_fraction < minimum_temperature_fraction || temperature_fraction > maximum_temperature_fraction || rejection_scale <= 0
+      || rejection_scale >= 1) {
     throw std::invalid_argument("invalid period guard noise/temperature bounds");
   }
 }
@@ -225,7 +221,7 @@ void Period_guard::rebase(double retained_period, Objective_epoch current, bool 
   if (!supported || retained_period < 0) {
     throw std::invalid_argument("unsupported retained period");
   }
-  best  = retained_period;
+  best = retained_period;
   epoch = current;
 }
 Period_decision Period_guard::consider(double candidate_period, Objective_epoch current, bool supported) {
@@ -246,8 +242,7 @@ Period_decision Period_guard::consider(double candidate_period, Objective_epoch 
   if (candidate_period - *best <= settings.regression_tolerance) {
     return Period_decision::within_noise;
   }
-  settings.temperature_fraction
-      = std::max(settings.minimum_temperature_fraction, settings.temperature_fraction * settings.rejection_scale);
+  settings.temperature_fraction = std::max(settings.minimum_temperature_fraction, settings.temperature_fraction * settings.rejection_scale);
   return Period_decision::regression;
 }
 }  // namespace livehd::placement::timeclosure

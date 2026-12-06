@@ -79,19 +79,12 @@ void lefiObstruction::print(FILE* f) const {
 // lefiDensity
 // *****************************************************************************
 
-lefiDensity::lefiDensity()
-    : numLayers_(0)
-    , layersAllocated_(0)
-    , layerName_(NULL)
-    , numRects_(NULL)
-    , rectsAllocated_(NULL)
-    , rects_(NULL)
-    , densityValue_(NULL) {
+lefiDensity::lefiDensity() : numLayers_(0), layersAllocated_(0), layerName_(NULL), numRects_(NULL), rectsAllocated_(NULL), rects_(NULL), densityValue_(NULL) {
   Init();
 }
 
 void lefiDensity::Init() {
-  numLayers_       = 0;
+  numLayers_ = 0;
   layersAllocated_ = 0;
 }
 
@@ -104,7 +97,7 @@ void lefiDensity::clear() {
     lefFree(layerName_[i]);
     lefFree((char*)rects_[i]);
     lefFree((char*)densityValue_[i]);
-    numRects_[i]       = 0;
+    numRects_[i] = 0;
     rectsAllocated_[i] = 0;
   }
   lefFree(layerName_);
@@ -112,30 +105,30 @@ void lefiDensity::clear() {
   lefFree((char*)(densityValue_));
   lefFree((char*)(numRects_));
   lefFree((char*)(rectsAllocated_));
-  layerName_       = 0;
-  numLayers_       = 0;
+  layerName_ = 0;
+  numLayers_ = 0;
   layersAllocated_ = 0;
-  numRects_        = 0;
-  rects_           = 0;
-  densityValue_    = 0;
-  rectsAllocated_  = 0;
+  numRects_ = 0;
+  rects_ = 0;
+  densityValue_ = 0;
+  rectsAllocated_ = 0;
 }
 
 void lefiDensity::addLayer(const char* name) {
   if (numLayers_ == layersAllocated_) {
-    int            i;
-    char**         ln;  // layerName
-    int*           nr;  // number of rect within the layer
-    int*           ra;  // number of rect allocated within the layer
+    int i;
+    char** ln;          // layerName
+    int* nr;            // number of rect within the layer
+    int* ra;            // number of rect allocated within the layer
     lefiGeomRect** rs;  // rect value
-    double**       dv;  // density value
+    double** dv;        // density value
 
     layersAllocated_ = (layersAllocated_ == 0) ? 2 : layersAllocated_ * 2;
-    ln               = (char**)lefMalloc(sizeof(char*) * layersAllocated_);
-    nr               = (int*)lefMalloc(sizeof(int) * layersAllocated_);
-    ra               = (int*)lefMalloc(sizeof(int) * layersAllocated_);
-    rs               = (lefiGeomRect**)lefMalloc(sizeof(lefiGeomRect*) * layersAllocated_);
-    dv               = (double**)lefMalloc(sizeof(double*) * layersAllocated_);
+    ln = (char**)lefMalloc(sizeof(char*) * layersAllocated_);
+    nr = (int*)lefMalloc(sizeof(int) * layersAllocated_);
+    ra = (int*)lefMalloc(sizeof(int) * layersAllocated_);
+    rs = (lefiGeomRect**)lefMalloc(sizeof(lefiGeomRect*) * layersAllocated_);
+    dv = (double**)lefMalloc(sizeof(double*) * layersAllocated_);
     for (i = 0; i < numLayers_; i++) {
       ln[i] = layerName_[i];
       nr[i] = numRects_[i];
@@ -150,25 +143,25 @@ void lefiDensity::addLayer(const char* name) {
     lefFree((char*)(numRects_));
     lefFree((char*)(rectsAllocated_));
 
-    layerName_      = ln;
-    numRects_       = nr;
+    layerName_ = ln;
+    numRects_ = nr;
     rectsAllocated_ = ra;
-    rects_          = rs;
-    densityValue_   = dv;
+    rects_ = rs;
+    densityValue_ = dv;
   }
-  layerName_[numLayers_]      = strdup(name);
-  numRects_[numLayers_]       = 0;
+  layerName_[numLayers_] = strdup(name);
+  numRects_[numLayers_] = 0;
   rectsAllocated_[numLayers_] = 0;
-  rects_[numLayers_]          = 0;
-  densityValue_[numLayers_]   = 0;
+  rects_[numLayers_] = 0;
+  densityValue_[numLayers_] = 0;
   numLayers_ += 1;
 }
 
 void lefiDensity::addRect(double x1, double y1, double x2, double y2, double value) {
   if (numRects_[numLayers_ - 1] == rectsAllocated_[numLayers_ - 1]) {
     lefiGeomRect *rs, *ors;
-    double *      dv, *odv;
-    int           i;
+    double *dv, *odv;
+    int i;
 
     rectsAllocated_[numLayers_ - 1] = (rectsAllocated_[numLayers_ - 1] == 0) ? 2 : rectsAllocated_[numLayers_ - 1] * 2;
 
@@ -187,19 +180,19 @@ void lefiDensity::addRect(double x1, double y1, double x2, double y2, double val
       lefFree((char*)densityValue_[numLayers_ - 1]);
     }
 
-    rects_[numLayers_ - 1]        = rs;
+    rects_[numLayers_ - 1] = rs;
     densityValue_[numLayers_ - 1] = dv;
   }
 
   lefiGeomRect p;
 
-  p.xl        = x1;
-  p.yl        = y1;
-  p.xh        = x2;
-  p.yh        = y2;
+  p.xl = x1;
+  p.yl = y1;
+  p.xh = x2;
+  p.yh = y2;
   p.colorMask = 0;
 
-  rects_[numLayers_ - 1][numRects_[numLayers_ - 1]]        = p;
+  rects_[numLayers_ - 1][numRects_[numLayers_ - 1]] = p;
   densityValue_[numLayers_ - 1][numRects_[numLayers_ - 1]] = value;
   numRects_[numLayers_ - 1] += 1;
 }
@@ -265,27 +258,27 @@ lefiPinAntennaModel::lefiPinAntennaModel()
 }
 
 void lefiPinAntennaModel::Init() {
-  numAntennaGateArea_       = 0;
+  numAntennaGateArea_ = 0;
   antennaGateAreaAllocated_ = 1;
-  antennaGateArea_          = (double*)lefMalloc(sizeof(double));
-  antennaGateAreaLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaGateArea_ = (double*)lefMalloc(sizeof(double));
+  antennaGateAreaLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaMaxAreaCar_       = 0;
+  numAntennaMaxAreaCar_ = 0;
   antennaMaxAreaCarAllocated_ = 1;
-  antennaMaxAreaCar_          = (double*)lefMalloc(sizeof(double));
-  antennaMaxAreaCarLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaMaxAreaCar_ = (double*)lefMalloc(sizeof(double));
+  antennaMaxAreaCarLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaMaxSideAreaCar_       = 0;
+  numAntennaMaxSideAreaCar_ = 0;
   antennaMaxSideAreaCarAllocated_ = 1;
-  antennaMaxSideAreaCar_          = (double*)lefMalloc(sizeof(double));
-  antennaMaxSideAreaCarLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaMaxSideAreaCar_ = (double*)lefMalloc(sizeof(double));
+  antennaMaxSideAreaCarLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaMaxCutCar_       = 0;
+  numAntennaMaxCutCar_ = 0;
   antennaMaxCutCarAllocated_ = 1;
-  antennaMaxCutCar_          = (double*)lefMalloc(sizeof(double));
-  antennaMaxCutCarLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaMaxCutCar_ = (double*)lefMalloc(sizeof(double));
+  antennaMaxCutCarLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  oxide_     = 0;
+  oxide_ = 0;
   hasReturn_ = 0;
 }
 
@@ -301,7 +294,7 @@ void lefiPinAntennaModel::clear() {
   } else {  // did not declare
     return;
   }
-  oxide_     = 0;
+  oxide_ = 0;
   hasReturn_ = 0;
 
   for (i = 0; i < numAntennaGateArea_; i++) {
@@ -344,10 +337,10 @@ void lefiPinAntennaModel::clear() {
 // 5.5
 void lefiPinAntennaModel::setAntennaModel(int aOxide) {
   switch (aOxide) {
-    case 1: oxide_ = strdup("OXIDE1"); break;
-    case 2: oxide_ = strdup("OXIDE2"); break;
-    case 3: oxide_ = strdup("OXIDE3"); break;
-    case 4: oxide_ = strdup("OXIDE4"); break;
+    case 1 : oxide_ = strdup("OXIDE1"); break;
+    case 2 : oxide_ = strdup("OXIDE2"); break;
+    case 3 : oxide_ = strdup("OXIDE3"); break;
+    case 4 : oxide_ = strdup("OXIDE4"); break;
     default: oxide_ = NULL; break;
   }
 }
@@ -355,11 +348,11 @@ void lefiPinAntennaModel::setAntennaModel(int aOxide) {
 void lefiPinAntennaModel::addAntennaGateArea(double val, const char* layer) {
   int len;
   if (numAntennaGateArea_ == antennaGateAreaAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaGateArea_;
+    int i;
+    int max;
+    int lim = numAntennaGateArea_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaGateAreaAllocated_ == 0) {
       max = antennaGateAreaAllocated_ = 2;
@@ -375,11 +368,11 @@ void lefiPinAntennaModel::addAntennaGateArea(double val, const char* layer) {
     lefFree((char*)(antennaGateAreaLayer_));
     lefFree((char*)(antennaGateArea_));
     antennaGateAreaLayer_ = nl;
-    antennaGateArea_      = nd;
+    antennaGateArea_ = nd;
   }
   antennaGateArea_[numAntennaGateArea_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                        = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaGateAreaLayer_[numAntennaGateArea_] = (char*)lefMalloc(len);
     strcpy(antennaGateAreaLayer_[numAntennaGateArea_], layer);
   } else {
@@ -391,11 +384,11 @@ void lefiPinAntennaModel::addAntennaGateArea(double val, const char* layer) {
 void lefiPinAntennaModel::addAntennaMaxAreaCar(double val, const char* layer) {
   int len;
   if (numAntennaMaxAreaCar_ == antennaMaxAreaCarAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaMaxAreaCar_;
+    int i;
+    int max;
+    int lim = numAntennaMaxAreaCar_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaMaxAreaCarAllocated_ == 0) {
       max = antennaMaxAreaCarAllocated_ = 2;
@@ -411,11 +404,11 @@ void lefiPinAntennaModel::addAntennaMaxAreaCar(double val, const char* layer) {
     lefFree((char*)(antennaMaxAreaCarLayer_));
     lefFree((char*)(antennaMaxAreaCar_));
     antennaMaxAreaCarLayer_ = nl;
-    antennaMaxAreaCar_      = nd;
+    antennaMaxAreaCar_ = nd;
   }
   antennaMaxAreaCar_[numAntennaMaxAreaCar_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                            = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaMaxAreaCarLayer_[numAntennaMaxAreaCar_] = (char*)lefMalloc(len);
     strcpy(antennaMaxAreaCarLayer_[numAntennaMaxAreaCar_], layer);
   } else {
@@ -427,11 +420,11 @@ void lefiPinAntennaModel::addAntennaMaxAreaCar(double val, const char* layer) {
 void lefiPinAntennaModel::addAntennaMaxSideAreaCar(double val, const char* layer) {
   int len;
   if (numAntennaMaxSideAreaCar_ == antennaMaxSideAreaCarAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaMaxSideAreaCar_;
+    int i;
+    int max;
+    int lim = numAntennaMaxSideAreaCar_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaMaxSideAreaCarAllocated_ == 0) {
       max = antennaMaxSideAreaCarAllocated_ = 2;
@@ -447,11 +440,11 @@ void lefiPinAntennaModel::addAntennaMaxSideAreaCar(double val, const char* layer
     lefFree((char*)(antennaMaxSideAreaCarLayer_));
     lefFree((char*)(antennaMaxSideAreaCar_));
     antennaMaxSideAreaCarLayer_ = nl;
-    antennaMaxSideAreaCar_      = nd;
+    antennaMaxSideAreaCar_ = nd;
   }
   antennaMaxSideAreaCar_[numAntennaMaxSideAreaCar_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                                    = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaMaxSideAreaCarLayer_[numAntennaMaxSideAreaCar_] = (char*)lefMalloc(len);
     strcpy(antennaMaxSideAreaCarLayer_[numAntennaMaxSideAreaCar_], layer);
   } else {
@@ -463,11 +456,11 @@ void lefiPinAntennaModel::addAntennaMaxSideAreaCar(double val, const char* layer
 void lefiPinAntennaModel::addAntennaMaxCutCar(double val, const char* layer) {
   int len;
   if (numAntennaMaxCutCar_ == antennaMaxCutCarAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaMaxCutCar_;
+    int i;
+    int max;
+    int lim = numAntennaMaxCutCar_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaMaxCutCarAllocated_ == 0) {
       max = antennaMaxCutCarAllocated_ = 2;
@@ -483,11 +476,11 @@ void lefiPinAntennaModel::addAntennaMaxCutCar(double val, const char* layer) {
     lefFree((char*)(antennaMaxCutCarLayer_));
     lefFree((char*)(antennaMaxCutCar_));
     antennaMaxCutCarLayer_ = nl;
-    antennaMaxCutCar_      = nd;
+    antennaMaxCutCar_ = nd;
   }
   antennaMaxCutCar_[numAntennaMaxCutCar_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                          = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaMaxCutCarLayer_[numAntennaMaxCutCar_] = (char*)lefMalloc(len);
     strcpy(antennaMaxCutCarLayer_[numAntennaMaxCutCar_], layer);
   } else {
@@ -663,67 +656,67 @@ lefiPin::lefiPin()
 }
 
 void lefiPin::Init() {
-  nameSize_            = 16;
-  name_                = (char*)lefMalloc(16);
-  portsAllocated_      = 2;
-  ports_               = (lefiGeometries**)lefMalloc(sizeof(lefiGeometries*) * 2);
-  numPorts_            = 0;
-  numProperties_       = 0;
+  nameSize_ = 16;
+  name_ = (char*)lefMalloc(16);
+  portsAllocated_ = 2;
+  ports_ = (lefiGeometries**)lefMalloc(sizeof(lefiGeometries*) * 2);
+  numPorts_ = 0;
+  numProperties_ = 0;
   propertiesAllocated_ = 0;
-  propNames_           = 0;
-  propValues_          = 0;
-  propTypes_           = 0;
-  foreign_             = 0;
-  LEQ_                 = 0;
-  mustjoin_            = 0;
-  lowTable_            = 0;
-  highTable_           = 0;
-  taperRule_           = 0;
-  antennaModel_        = 0;
-  numAntennaModel_     = 0;
-  netEpxr_             = 0;
-  ssPinName_           = 0;
-  gsPinName_           = 0;
+  propNames_ = 0;
+  propValues_ = 0;
+  propTypes_ = 0;
+  foreign_ = 0;
+  LEQ_ = 0;
+  mustjoin_ = 0;
+  lowTable_ = 0;
+  highTable_ = 0;
+  taperRule_ = 0;
+  antennaModel_ = 0;
+  numAntennaModel_ = 0;
+  netEpxr_ = 0;
+  ssPinName_ = 0;
+  gsPinName_ = 0;
 
   bump(&(LEQ_), 16, &(LEQSize_));
   bump(&(mustjoin_), 16, &(mustjoinSize_));
   bump(&(lowTable_), 16, &(lowTableSize_));
   bump(&(highTable_), 16, &(highTableSize_));
 
-  numAntennaSize_       = 0;
+  numAntennaSize_ = 0;
   antennaSizeAllocated_ = 1;
-  antennaSize_          = (double*)lefMalloc(sizeof(double));
-  antennaSizeLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaSize_ = (double*)lefMalloc(sizeof(double));
+  antennaSizeLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaMetalArea_       = 0;
+  numAntennaMetalArea_ = 0;
   antennaMetalAreaAllocated_ = 1;
-  antennaMetalArea_          = (double*)lefMalloc(sizeof(double));
-  antennaMetalAreaLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaMetalArea_ = (double*)lefMalloc(sizeof(double));
+  antennaMetalAreaLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaMetalLength_       = 0;
+  numAntennaMetalLength_ = 0;
   antennaMetalLengthAllocated_ = 1;
-  antennaMetalLength_          = (double*)lefMalloc(sizeof(double));
-  antennaMetalLengthLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaMetalLength_ = (double*)lefMalloc(sizeof(double));
+  antennaMetalLengthLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaPartialMetalArea_       = 0;
+  numAntennaPartialMetalArea_ = 0;
   antennaPartialMetalAreaAllocated_ = 1;
-  antennaPartialMetalArea_          = (double*)lefMalloc(sizeof(double));
-  antennaPartialMetalAreaLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaPartialMetalArea_ = (double*)lefMalloc(sizeof(double));
+  antennaPartialMetalAreaLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaPartialMetalSideArea_       = 0;
+  numAntennaPartialMetalSideArea_ = 0;
   antennaPartialMetalSideAreaAllocated_ = 1;
-  antennaPartialMetalSideArea_          = (double*)lefMalloc(sizeof(double));
-  antennaPartialMetalSideAreaLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaPartialMetalSideArea_ = (double*)lefMalloc(sizeof(double));
+  antennaPartialMetalSideAreaLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaPartialCutArea_       = 0;
+  numAntennaPartialCutArea_ = 0;
   antennaPartialCutAreaAllocated_ = 1;
-  antennaPartialCutArea_          = (double*)lefMalloc(sizeof(double));
-  antennaPartialCutAreaLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaPartialCutArea_ = (double*)lefMalloc(sizeof(double));
+  antennaPartialCutAreaLayer_ = (char**)lefMalloc(sizeof(char*));
 
-  numAntennaDiffArea_       = 0;
+  numAntennaDiffArea_ = 0;
   antennaDiffAreaAllocated_ = 1;
-  antennaDiffArea_          = (double*)lefMalloc(sizeof(double));
-  antennaDiffAreaLayer_     = (char**)lefMalloc(sizeof(char*));
+  antennaDiffArea_ = (double*)lefMalloc(sizeof(double));
+  antennaDiffAreaLayer_ = (char**)lefMalloc(sizeof(char*));
 }
 
 lefiPin::~lefiPin() { Destroy(); }
@@ -778,8 +771,8 @@ void lefiPin::Destroy() {
 }
 
 void lefiPin::clear() {
-  int                  i;
-  lefiGeometries*      g;
+  int i;
+  lefiGeometries* g;
   lefiPinAntennaModel* aModel;
 
   for (i = 0; i < numPorts_; i++) {
@@ -787,43 +780,43 @@ void lefiPin::clear() {
     g->Destroy();
     lefFree((char*)g);
   }
-  numPorts_       = 0;
+  numPorts_ = 0;
   portsAllocated_ = 0;
 
-  hasLEQ_           = 0;
-  hasDirection_     = 0;
-  hasUse_           = 0;
-  hasShape_         = 0;
-  hasMustjoin_      = 0;
-  hasOutMargin_     = 0;
+  hasLEQ_ = 0;
+  hasDirection_ = 0;
+  hasUse_ = 0;
+  hasShape_ = 0;
+  hasMustjoin_ = 0;
+  hasOutMargin_ = 0;
   hasOutResistance_ = 0;
-  hasInMargin_      = 0;
-  hasPower_         = 0;
-  hasLeakage_       = 0;
-  hasMaxload_       = 0;
-  hasMaxdelay_      = 0;
-  hasCapacitance_   = 0;
-  hasResistance_    = 0;
-  hasPulldownres_   = 0;
-  hasTieoffr_       = 0;
-  hasVHI_           = 0;
-  hasVLO_           = 0;
-  hasRiseVoltage_   = 0;
-  hasFallVoltage_   = 0;
-  hasRiseThresh_    = 0;
-  hasFallThresh_    = 0;
-  hasRiseSatcur_    = 0;
-  hasFallSatcur_    = 0;
+  hasInMargin_ = 0;
+  hasPower_ = 0;
+  hasLeakage_ = 0;
+  hasMaxload_ = 0;
+  hasMaxdelay_ = 0;
+  hasCapacitance_ = 0;
+  hasResistance_ = 0;
+  hasPulldownres_ = 0;
+  hasTieoffr_ = 0;
+  hasVHI_ = 0;
+  hasVLO_ = 0;
+  hasRiseVoltage_ = 0;
+  hasFallVoltage_ = 0;
+  hasRiseThresh_ = 0;
+  hasFallThresh_ = 0;
+  hasRiseSatcur_ = 0;
+  hasFallSatcur_ = 0;
   hasCurrentSource_ = 0;
   hasRiseSlewLimit_ = 0;
   hasFallSlewLimit_ = 0;
-  hasTables_        = 0;
+  hasTables_ = 0;
   strcpy(use_, "SIGNAL");
 
   for (i = 0; i < numForeigns_; i++) {
     hasForeignOrient_[i] = 0;
-    hasForeignPoint_[i]  = 0;
-    foreignOrient_[i]    = -1;
+    hasForeignPoint_[i] = 0;
+    foreignOrient_[i] = -1;
     lefFree((char*)(foreign_[i]));
   }
   numForeigns_ = 0;
@@ -889,16 +882,16 @@ void lefiPin::clear() {
   if (antennaModel_) {  // 5.5
     lefFree((char*)antennaModel_);
   }
-  antennaModel_          = 0;  // 5.5
-  numAntennaModel_       = 0;  // 5.5
-  curAntennaModelIndex_  = 0;  // 5.5
+  antennaModel_ = 0;           // 5.5
+  numAntennaModel_ = 0;        // 5.5
+  curAntennaModelIndex_ = 0;   // 5.5
   antennaModelAllocated_ = 0;  // 5.5
 
   for (i = 0; i < numProperties_; i++) {
     lefFree(propNames_[i]);
     lefFree(propValues_[i]);
   }
-  numProperties_       = 0;
+  numProperties_ = 0;
   propertiesAllocated_ = 0;
   if (taperRule_) {
     lefFree(taperRule_);
@@ -935,7 +928,7 @@ void lefiPin::setName(const char* name) {
   clear();
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
@@ -943,7 +936,7 @@ void lefiPin::setName(const char* name) {
 
 void lefiPin::addPort(lefiGeometries* g) {
   if (numPorts_ == portsAllocated_) {
-    int              i;
+    int i;
     lefiGeometries** ng;
     if (portsAllocated_ == 0) {
       portsAllocated_ = 2;
@@ -961,13 +954,13 @@ void lefiPin::addPort(lefiGeometries* g) {
 }
 
 void lefiPin::addForeign(const char* name, int hasPnt, double x, double y, int orient) {
-  int     i;
-  int*    hfo;
-  int*    hfp;
-  int*    fo;
+  int i;
+  int* hfo;
+  int* hfp;
+  int* fo;
   double* fx;
   double* fy;
-  char**  f;
+  char** f;
 
   if (foreignAllocated_ == numForeigns_) {
     if (foreignAllocated_ == 0) {
@@ -978,18 +971,18 @@ void lefiPin::addForeign(const char* name, int hasPnt, double x, double y, int o
     }
     hfo = (int*)lefMalloc(sizeof(int) * foreignAllocated_);
     hfp = (int*)lefMalloc(sizeof(int) * foreignAllocated_);
-    fo  = (int*)lefMalloc(sizeof(int) * foreignAllocated_);
-    fx  = (double*)lefMalloc(sizeof(double) * foreignAllocated_);
-    fy  = (double*)lefMalloc(sizeof(double) * foreignAllocated_);
-    f   = (char**)lefMalloc(sizeof(char*) * foreignAllocated_);
+    fo = (int*)lefMalloc(sizeof(int) * foreignAllocated_);
+    fx = (double*)lefMalloc(sizeof(double) * foreignAllocated_);
+    fy = (double*)lefMalloc(sizeof(double) * foreignAllocated_);
+    f = (char**)lefMalloc(sizeof(char*) * foreignAllocated_);
     if (numForeigns_ != 0) {
       for (i = 0; i < numForeigns_; i++) {
         hfo[i] = hasForeignOrient_[i];
         hfp[i] = hasForeignPoint_[i];
-        fo[i]  = foreignOrient_[i];
-        fx[i]  = foreignX_[i];
-        fy[i]  = foreignY_[i];
-        f[i]   = foreign_[i];
+        fo[i] = foreignOrient_[i];
+        fx[i] = foreignX_[i];
+        fy[i] = foreignY_[i];
+        f[i] = foreign_[i];
       }
       lefFree((char*)(hasForeignOrient_));
       lefFree((char*)(hasForeignPoint_));
@@ -999,11 +992,11 @@ void lefiPin::addForeign(const char* name, int hasPnt, double x, double y, int o
       lefFree((char*)(foreign_));
     }
     hasForeignOrient_ = hfo;
-    hasForeignPoint_  = hfp;
-    foreignOrient_    = fo;
-    foreignX_         = fx;
-    foreignY_         = fy;
-    foreign_          = f;
+    hasForeignPoint_ = hfp;
+    foreignOrient_ = fo;
+    foreignX_ = fx;
+    foreignY_ = fy;
+    foreign_ = f;
   }
 
   // orient=-1 means no orient was specified.
@@ -1014,10 +1007,10 @@ void lefiPin::addForeign(const char* name, int hasPnt, double x, double y, int o
   }
 
   hasForeignPoint_[numForeigns_] = hasPnt;
-  foreignOrient_[numForeigns_]   = orient;
-  foreignX_[numForeigns_]        = x;
-  foreignY_[numForeigns_]        = y;
-  foreign_[numForeigns_]         = (char*)lefMalloc(strlen(name) + 1);
+  foreignOrient_[numForeigns_] = orient;
+  foreignX_[numForeigns_] = x;
+  foreignY_[numForeigns_] = y;
+  foreign_[numForeigns_] = (char*)lefMalloc(strlen(name) + 1);
   strcpy(foreign_[numForeigns_], CASE(name));
   numForeigns_ += 1;
 }
@@ -1056,100 +1049,100 @@ void lefiPin::setMustjoin(const char* name) {
 }
 
 void lefiPin::setOutMargin(double high, double low) {
-  outMarginH_   = high;
-  outMarginL_   = low;
+  outMarginH_ = high;
+  outMarginL_ = low;
   hasOutMargin_ = 1;
 }
 
 void lefiPin::setOutResistance(double high, double low) {
-  outResistanceH_   = high;
-  outResistanceL_   = low;
+  outResistanceH_ = high;
+  outResistanceL_ = low;
   hasOutResistance_ = 1;
 }
 
 void lefiPin::setInMargin(double high, double low) {
-  inMarginH_   = high;
-  inMarginL_   = low;
+  inMarginH_ = high;
+  inMarginL_ = low;
   hasInMargin_ = 1;
 }
 
 void lefiPin::setPower(double power) {
-  power_    = power;
+  power_ = power;
   hasPower_ = 1;
 }
 
 void lefiPin::setLeakage(double current) {
-  leakage_    = current;
+  leakage_ = current;
   hasLeakage_ = 1;
 }
 
 void lefiPin::setMaxload(double capacitance) {
-  maxload_    = capacitance;
+  maxload_ = capacitance;
   hasMaxload_ = 1;
 }
 
 void lefiPin::setMaxdelay(double dtime) {
-  maxdelay_    = dtime;
+  maxdelay_ = dtime;
   hasMaxdelay_ = 1;
 }
 
 void lefiPin::setCapacitance(double capacitance) {
-  capacitance_    = capacitance;
+  capacitance_ = capacitance;
   hasCapacitance_ = 1;
 }
 
 void lefiPin::setResistance(double resistance) {
-  resistance_    = resistance;
+  resistance_ = resistance;
   hasResistance_ = 1;
 }
 
 void lefiPin::setPulldownres(double resistance) {
-  pulldownres_    = resistance;
+  pulldownres_ = resistance;
   hasPulldownres_ = 1;
 }
 
 void lefiPin::setTieoffr(double resistance) {
-  tieoffr_    = resistance;
+  tieoffr_ = resistance;
   hasTieoffr_ = 1;
 }
 
 void lefiPin::setVHI(double voltage) {
-  VHI_    = voltage;
+  VHI_ = voltage;
   hasVHI_ = 1;
 }
 
 void lefiPin::setVLO(double voltage) {
-  VLO_    = voltage;
+  VLO_ = voltage;
   hasVLO_ = 1;
 }
 
 void lefiPin::setRiseVoltage(double voltage) {
-  riseVoltage_    = voltage;
+  riseVoltage_ = voltage;
   hasRiseVoltage_ = 1;
 }
 
 void lefiPin::setFallVoltage(double voltage) {
-  fallVoltage_    = voltage;
+  fallVoltage_ = voltage;
   hasFallVoltage_ = 1;
 }
 
 void lefiPin::setFallSlewLimit(double num) {
-  fallSlewLimit_    = num;
+  fallSlewLimit_ = num;
   hasFallSlewLimit_ = 1;
 }
 
 void lefiPin::setRiseSlewLimit(double num) {
-  riseSlewLimit_    = num;
+  riseSlewLimit_ = num;
   hasRiseSlewLimit_ = 1;
 }
 
 void lefiPin::setRiseThresh(double capacitance) {
-  riseThresh_    = capacitance;
+  riseThresh_ = capacitance;
   hasRiseThresh_ = 1;
 }
 
 void lefiPin::setTaperRule(const char* name) {
-  int len    = strlen(name) + 1;
+  int len = strlen(name) + 1;
   taperRule_ = (char*)lefMalloc(len);
   strcpy(taperRule_, name);
 }
@@ -1161,17 +1154,17 @@ void lefiPin::setSupplySensitivity(const char* pinName) { ssPinName_ = strdup(pi
 void lefiPin::setGroundSensitivity(const char* pinName) { gsPinName_ = strdup(pinName); }
 
 void lefiPin::setFallThresh(double capacitance) {
-  fallThresh_    = capacitance;
+  fallThresh_ = capacitance;
   hasFallThresh_ = 1;
 }
 
 void lefiPin::setRiseSatcur(double current) {
-  riseSatcur_    = current;
+  riseSatcur_ = current;
   hasRiseSatcur_ = 1;
 }
 
 void lefiPin::setFallSatcur(double current) {
-  fallSatcur_    = current;
+  fallSatcur_ = current;
   hasFallSatcur_ = 1;
 }
 
@@ -1199,13 +1192,13 @@ void lefiPin::setProperty(const char* name, const char* value, const char type) 
   if (numProperties_ == propertiesAllocated_) {
     bumpProps();
   }
-  len                        = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProperties_] = (char*)lefMalloc(len);
   strcpy(propNames_[numProperties_], CASE(name));
-  len                         = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProperties_] = (char*)lefMalloc(len);
   strcpy(propValues_[numProperties_], CASE(value));
-  propNums_[numProperties_]  = 0;
+  propNums_[numProperties_] = 0;
   propTypes_[numProperties_] = type;
   numProperties_ += 1;
 }
@@ -1216,31 +1209,31 @@ void lefiPin::setNumProperty(const char* name, double d, const char* value, cons
   if (numProperties_ == propertiesAllocated_) {
     bumpProps();
   }
-  len                        = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProperties_] = (char*)lefMalloc(len);
   strcpy(propNames_[numProperties_], CASE(name));
-  len                         = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProperties_] = (char*)lefMalloc(len);
   strcpy(propValues_[numProperties_], CASE(value));
-  propNums_[numProperties_]  = d;
+  propNums_[numProperties_] = d;
   propTypes_[numProperties_] = type;
   numProperties_ += 1;
 }
 
 void lefiPin::bumpProps() {
-  int     lim = propertiesAllocated_;
-  int     news;
-  char**  newpn;
-  char**  newpv;
+  int lim = propertiesAllocated_;
+  int news;
+  char** newpn;
+  char** newpv;
   double* newd;
-  char*   newt;
+  char* newt;
 
   news = lim ? lim + lim : 2;
 
   newpn = (char**)lefMalloc(sizeof(char*) * news);
   newpv = (char**)lefMalloc(sizeof(char*) * news);
-  newd  = (double*)lefMalloc(sizeof(double) * news);
-  newt  = (char*)lefMalloc(sizeof(char) * news);
+  newd = (double*)lefMalloc(sizeof(double) * news);
+  newt = (char*)lefMalloc(sizeof(char) * news);
 
   lim = propertiesAllocated_ = news;
 
@@ -1249,8 +1242,8 @@ void lefiPin::bumpProps() {
     for (i = 0; i < numProperties_; i++) {
       newpn[i] = propNames_[i];
       newpv[i] = propValues_[i];
-      newd[i]  = propNums_[i];
-      newt[i]  = propTypes_[i];
+      newd[i] = propNums_[i];
+      newt[i] = propTypes_[i];
     }
   }
   if (propNames_) {
@@ -1265,10 +1258,10 @@ void lefiPin::bumpProps() {
   if (propTypes_) {
     lefFree((char*)(propTypes_));
   }
-  propNames_  = newpn;
+  propNames_ = newpn;
   propValues_ = newpv;
-  propNums_   = newd;
-  propTypes_  = newt;
+  propNums_ = newd;
+  propTypes_ = newt;
 }
 
 int lefiPin::hasForeign() const { return (numForeigns_) ? 1 : 0; }
@@ -1372,10 +1365,7 @@ int lefiPin::numPorts() const { return numPorts_; }
 lefiGeometries* lefiPin::port(int index) const {
   char msg[160];
   if (index < 0 || index > numPorts_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1350): The index number %d given for the macro PIN is invalid.\nValid index is from 0 to %d",
-            index,
-            numPorts_);
+    sprintf(msg, "ERROR (LEFPARS-1350): The index number %d given for the macro PIN is invalid.\nValid index is from 0 to %d", index, numPorts_);
     lefiError(0, 1350, msg);
     return 0;
   }
@@ -1503,11 +1493,11 @@ double lefiPin::antennaDiffArea(int i) const { return antennaDiffArea_[i]; }
 void lefiPin::addAntennaMetalLength(double val, const char* layer) {
   int len;
   if (numAntennaMetalLength_ == antennaMetalLengthAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaMetalLength_;
+    int i;
+    int max;
+    int lim = numAntennaMetalLength_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaMetalLengthAllocated_ == 0) {
       max = antennaMetalLengthAllocated_ = 2;
@@ -1523,11 +1513,11 @@ void lefiPin::addAntennaMetalLength(double val, const char* layer) {
     lefFree((char*)(antennaMetalLengthLayer_));
     lefFree((char*)(antennaMetalLength_));
     antennaMetalLengthLayer_ = nl;
-    antennaMetalLength_      = nd;
+    antennaMetalLength_ = nd;
   }
   antennaMetalLength_[numAntennaMetalLength_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                              = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaMetalLengthLayer_[numAntennaMetalLength_] = (char*)lefMalloc(len);
     strcpy(antennaMetalLengthLayer_[numAntennaMetalLength_], layer);
   } else {
@@ -1541,10 +1531,10 @@ void lefiPin::addAntennaModel(int oxide) {
   // For version 5.5 only OXIDE1, OXIDE2, OXIDE3, & OXIDE4
   // are defined within a macro pin
   lefiPinAntennaModel* amo;
-  int                  i;
+  int i;
 
   if (numAntennaModel_ == 0) {  // does not have antennaModel
-    antennaModel_          = (lefiPinAntennaModel**)lefMalloc(sizeof(lefiPinAntennaModel*) * 4);
+    antennaModel_ = (lefiPinAntennaModel**)lefMalloc(sizeof(lefiPinAntennaModel*) * 4);
     antennaModelAllocated_ = 4;
     for (i = 0; i < 4; i++) {
       antennaModel_[i] = (lefiPinAntennaModel*)lefMalloc(sizeof(lefiPinAntennaModel));
@@ -1552,8 +1542,8 @@ void lefiPin::addAntennaModel(int oxide) {
       // just initialize it first
     }
     antennaModelAllocated_ = 4;
-    amo                    = antennaModel_[0];
-    curAntennaModelIndex_  = 0;
+    amo = antennaModel_[0];
+    curAntennaModelIndex_ = 0;
   }
 
   // First can go any oxide, so fill pref oxides models.
@@ -1565,7 +1555,7 @@ void lefiPin::addAntennaModel(int oxide) {
     }
   }
 
-  amo                   = antennaModel_[oxide - 1];
+  amo = antennaModel_[oxide - 1];
   curAntennaModelIndex_ = oxide - 1;
   // Oxide has not defined yet
   if (amo->antennaOxide()) {
@@ -1586,7 +1576,7 @@ int lefiPin::numAntennaModel() const { return numAntennaModel_; }
 
 // 5.5
 lefiPinAntennaModel* lefiPin::antennaModel(int index) const {
-  int                  j = index;
+  int j = index;
   lefiPinAntennaModel* amo;
 
   if (index == 0) {  // reset all the return flags to 0, beginning of the loop
@@ -1603,8 +1593,7 @@ lefiPinAntennaModel* lefiPin::antennaModel(int index) const {
       break;
     }
     if (j == 4) {  // something very wrong, normally this can't happen
-      lefiError(0,
-                1351,
+      lefiError(0, 1351,
                 "ERROR (LEFPARS-1351): There is an unexpected lef parser bug which cause it unable to retrieve ANTENNAMODEL data "
                 "with the given index.");
       return 0;
@@ -1618,11 +1607,11 @@ lefiPinAntennaModel* lefiPin::antennaModel(int index) const {
 void lefiPin::addAntennaSize(double val, const char* layer) {
   int len;
   if (numAntennaSize_ == antennaSizeAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaSize_;
+    int i;
+    int max;
+    int lim = numAntennaSize_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaSizeAllocated_ == 0) {
       max = antennaSizeAllocated_ = 2;
@@ -1638,11 +1627,11 @@ void lefiPin::addAntennaSize(double val, const char* layer) {
     lefFree((char*)(antennaSizeLayer_));
     lefFree((char*)(antennaSize_));
     antennaSizeLayer_ = nl;
-    antennaSize_      = nd;
+    antennaSize_ = nd;
   }
   antennaSize_[numAntennaSize_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaSizeLayer_[numAntennaSize_] = (char*)lefMalloc(len);
     strcpy(antennaSizeLayer_[numAntennaSize_], layer);
   } else {
@@ -1654,11 +1643,11 @@ void lefiPin::addAntennaSize(double val, const char* layer) {
 void lefiPin::addAntennaMetalArea(double val, const char* layer) {
   int len;
   if (numAntennaMetalArea_ == antennaMetalAreaAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaMetalArea_;
+    int i;
+    int max;
+    int lim = numAntennaMetalArea_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaMetalAreaAllocated_ == 0) {
       max = antennaMetalAreaAllocated_ = 2;
@@ -1674,11 +1663,11 @@ void lefiPin::addAntennaMetalArea(double val, const char* layer) {
     lefFree((char*)(antennaMetalAreaLayer_));
     lefFree((char*)(antennaMetalArea_));
     antennaMetalAreaLayer_ = nl;
-    antennaMetalArea_      = nd;
+    antennaMetalArea_ = nd;
   }
   antennaMetalArea_[numAntennaMetalArea_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                          = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaMetalAreaLayer_[numAntennaMetalArea_] = (char*)lefMalloc(len);
     strcpy(antennaMetalAreaLayer_[numAntennaMetalArea_], layer);
   } else {
@@ -1690,11 +1679,11 @@ void lefiPin::addAntennaMetalArea(double val, const char* layer) {
 void lefiPin::addAntennaPartialMetalArea(double val, const char* layer) {
   int len;
   if (numAntennaPartialMetalArea_ == antennaPartialMetalAreaAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaPartialMetalArea_;
+    int i;
+    int max;
+    int lim = numAntennaPartialMetalArea_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaPartialMetalAreaAllocated_ == 0) {
       max = antennaPartialMetalAreaAllocated_ = 2;
@@ -1710,11 +1699,11 @@ void lefiPin::addAntennaPartialMetalArea(double val, const char* layer) {
     lefFree((char*)(antennaPartialMetalAreaLayer_));
     lefFree((char*)(antennaPartialMetalArea_));
     antennaPartialMetalAreaLayer_ = nl;
-    antennaPartialMetalArea_      = nd;
+    antennaPartialMetalArea_ = nd;
   }
   antennaPartialMetalArea_[numAntennaPartialMetalArea_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                                        = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaPartialMetalAreaLayer_[numAntennaPartialMetalArea_] = (char*)lefMalloc(len);
     strcpy(antennaPartialMetalAreaLayer_[numAntennaPartialMetalArea_], layer);
   } else {
@@ -1726,11 +1715,11 @@ void lefiPin::addAntennaPartialMetalArea(double val, const char* layer) {
 void lefiPin::addAntennaPartialMetalSideArea(double val, const char* layer) {
   int len;
   if (numAntennaPartialMetalSideArea_ == antennaPartialMetalSideAreaAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaPartialMetalSideArea_;
+    int i;
+    int max;
+    int lim = numAntennaPartialMetalSideArea_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaPartialMetalSideAreaAllocated_ == 0) {
       max = antennaPartialMetalSideAreaAllocated_ = 2;
@@ -1746,11 +1735,11 @@ void lefiPin::addAntennaPartialMetalSideArea(double val, const char* layer) {
     lefFree((char*)(antennaPartialMetalSideAreaLayer_));
     lefFree((char*)(antennaPartialMetalSideArea_));
     antennaPartialMetalSideAreaLayer_ = nl;
-    antennaPartialMetalSideArea_      = nd;
+    antennaPartialMetalSideArea_ = nd;
   }
   antennaPartialMetalSideArea_[numAntennaPartialMetalSideArea_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                                                = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaPartialMetalSideAreaLayer_[numAntennaPartialMetalSideArea_] = (char*)lefMalloc(len);
     strcpy(antennaPartialMetalSideAreaLayer_[numAntennaPartialMetalSideArea_], layer);
   } else {
@@ -1762,11 +1751,11 @@ void lefiPin::addAntennaPartialMetalSideArea(double val, const char* layer) {
 void lefiPin::addAntennaPartialCutArea(double val, const char* layer) {
   int len;
   if (numAntennaPartialCutArea_ == antennaPartialCutAreaAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaPartialCutArea_;
+    int i;
+    int max;
+    int lim = numAntennaPartialCutArea_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaPartialCutAreaAllocated_ == 0) {
       max = antennaPartialCutAreaAllocated_ = 2;
@@ -1782,11 +1771,11 @@ void lefiPin::addAntennaPartialCutArea(double val, const char* layer) {
     lefFree((char*)(antennaPartialCutAreaLayer_));
     lefFree((char*)(antennaPartialCutArea_));
     antennaPartialCutAreaLayer_ = nl;
-    antennaPartialCutArea_      = nd;
+    antennaPartialCutArea_ = nd;
   }
   antennaPartialCutArea_[numAntennaPartialCutArea_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                                    = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaPartialCutAreaLayer_[numAntennaPartialCutArea_] = (char*)lefMalloc(len);
     strcpy(antennaPartialCutAreaLayer_[numAntennaPartialCutArea_], layer);
   } else {
@@ -1798,11 +1787,11 @@ void lefiPin::addAntennaPartialCutArea(double val, const char* layer) {
 void lefiPin::addAntennaDiffArea(double val, const char* layer) {
   int len;
   if (numAntennaDiffArea_ == antennaDiffAreaAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numAntennaDiffArea_;
+    int i;
+    int max;
+    int lim = numAntennaDiffArea_;
     double* nd;
-    char**  nl;
+    char** nl;
 
     if (antennaDiffAreaAllocated_ == 0) {
       max = antennaDiffAreaAllocated_ = 2;
@@ -1818,11 +1807,11 @@ void lefiPin::addAntennaDiffArea(double val, const char* layer) {
     lefFree((char*)(antennaDiffAreaLayer_));
     lefFree((char*)(antennaDiffArea_));
     antennaDiffAreaLayer_ = nl;
-    antennaDiffArea_      = nd;
+    antennaDiffArea_ = nd;
   }
   antennaDiffArea_[numAntennaDiffArea_] = val;
   if (layer) {  // layer can be null, since it is optional
-    len                                        = strlen(layer) + 1;
+    len = strlen(layer) + 1;
     antennaDiffAreaLayer_[numAntennaDiffArea_] = (char*)lefMalloc(len);
     strcpy(antennaDiffAreaLayer_[numAntennaDiffArea_], layer);
   } else {
@@ -1864,10 +1853,7 @@ int lefiPin::numProperties() const { return numProperties_; }
 const char* lefiPin::propName(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -1877,10 +1863,7 @@ const char* lefiPin::propName(int index) const {
 const char* lefiPin::propValue(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -1890,10 +1873,7 @@ const char* lefiPin::propValue(int index) const {
 double lefiPin::propNum(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -1903,10 +1883,7 @@ double lefiPin::propNum(int index) const {
 char lefiPin::propType(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -1916,10 +1893,7 @@ char lefiPin::propType(int index) const {
 int lefiPin::propIsNumber(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -1929,10 +1903,7 @@ int lefiPin::propIsNumber(int index) const {
 int lefiPin::propIsString(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -1940,7 +1911,7 @@ int lefiPin::propIsString(int index) const {
 }
 
 void lefiPin::print(FILE* f) const {
-  int             i;
+  int i;
   lefiGeometries* g;
 
   fprintf(f, "  Pin %s\n", name());
@@ -2014,18 +1985,18 @@ lefiMacro::lefiMacro()
 }
 
 void lefiMacro::Init() {
-  name_       = 0;
-  generator_  = 0;
-  EEQ_        = 0;
-  LEQ_        = 0;
-  gen1_       = 0;
-  gen2_       = 0;
-  foreign_    = 0;
-  siteName_   = 0;
-  clockType_  = 0;
-  propNames_  = 0;
+  name_ = 0;
+  generator_ = 0;
+  EEQ_ = 0;
+  LEQ_ = 0;
+  gen1_ = 0;
+  gen2_ = 0;
+  foreign_ = 0;
+  siteName_ = 0;
+  clockType_ = 0;
+  propNames_ = 0;
   propValues_ = 0;
-  propTypes_  = 0;
+  propTypes_ = 0;
 
   bump(&(name_), 16, &(nameSize_));
   bump(&(generator_), 16, &(generatorSize_));
@@ -2037,18 +2008,18 @@ void lefiMacro::Init() {
   bump(&(clockType_), 16, &(clockTypeSize_));
 
   propertiesAllocated_ = 2;
-  numProperties_       = 0;
-  propNames_           = (char**)lefMalloc(sizeof(char*) * 2);
-  propValues_          = (char**)lefMalloc(sizeof(char*) * 2);
-  propNums_            = (double*)lefMalloc(sizeof(double) * 2);
-  propTypes_           = (char*)lefMalloc(sizeof(char) * 2);
+  numProperties_ = 0;
+  propNames_ = (char**)lefMalloc(sizeof(char*) * 2);
+  propValues_ = (char**)lefMalloc(sizeof(char*) * 2);
+  propNums_ = (double*)lefMalloc(sizeof(double) * 2);
+  propTypes_ = (char*)lefMalloc(sizeof(char) * 2);
 
-  numSites_         = 0;
-  sitesAllocated_   = 0;
-  pattern_          = 0;
-  numForeigns_      = 0;
+  numSites_ = 0;
+  sitesAllocated_ = 0;
+  pattern_ = 0;
+  numForeigns_ = 0;
   foreignAllocated_ = 0;
-  isFixedMask_      = 0;
+  isFixedMask_ = 0;
 
   clear();
 }
@@ -2083,25 +2054,25 @@ lefiMacro::~lefiMacro() { Destroy(); }
 void lefiMacro::clear() {
   int i;
 
-  hasClass_     = 0;
+  hasClass_ = 0;
   hasGenerator_ = 0;
-  hasGenerate_  = 0;
-  hasPower_     = 0;
-  hasOrigin_    = 0;
-  hasSource_    = 0;
-  hasEEQ_       = 0;
-  hasLEQ_       = 0;
-  hasSymmetry_  = 0;
-  hasSiteName_  = 0;
+  hasGenerate_ = 0;
+  hasPower_ = 0;
+  hasOrigin_ = 0;
+  hasSource_ = 0;
+  hasEEQ_ = 0;
+  hasLEQ_ = 0;
+  hasSymmetry_ = 0;
+  hasSiteName_ = 0;
   hasClockType_ = 0;
-  hasSize_      = 0;
-  isInverter_   = 0;
-  isBuffer_     = 0;
+  hasSize_ = 0;
+  isInverter_ = 0;
+  isBuffer_ = 0;
 
   for (i = 0; i < numForeigns_; i++) {
     hasForeignOrigin_[i] = 0;
-    hasForeignPoint_[i]  = 0;
-    foreignOrient_[i]    = -1;
+    hasForeignPoint_[i] = 0;
+    foreignOrient_[i] = -1;
     lefFree((char*)(foreign_[i]));
   }
   numForeigns_ = 0;
@@ -2111,7 +2082,7 @@ void lefiMacro::clear() {
       pattern_[i]->Destroy();
       lefFree((char*)(pattern_[i]));
     }
-    numSites_       = 0;
+    numSites_ = 0;
     sitesAllocated_ = 0;
     lefFree((char*)(pattern_));
     pattern_ = 0;
@@ -2123,7 +2094,7 @@ void lefiMacro::clear() {
   }
 
   numProperties_ = 0;
-  isFixedMask_   = 0;
+  isFixedMask_ = 0;
 }
 
 void lefiMacro::bump(char** array, int len, int* size) {
@@ -2183,13 +2154,13 @@ void lefiMacro::setClass(const char* name) {
 }
 
 void lefiMacro::setOrigin(double x, double y) {
-  originX_   = x;
-  originY_   = y;
+  originX_ = x;
+  originY_ = y;
   hasOrigin_ = 1;
 }
 
 void lefiMacro::setPower(double p) {
-  power_    = p;
+  power_ = p;
   hasPower_ = 1;
 }
 
@@ -2216,13 +2187,13 @@ void lefiMacro::setProperty(const char* name, const char* value, const char type
   if (numProperties_ == propertiesAllocated_) {
     bumpProps();
   }
-  len                        = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProperties_] = (char*)lefMalloc(len);
   strcpy(propNames_[numProperties_], CASE(name));
-  len                         = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProperties_] = (char*)lefMalloc(len);
   strcpy(propValues_[numProperties_], CASE(value));
-  propNums_[numProperties_]  = 0.0;
+  propNums_[numProperties_] = 0.0;
   propTypes_[numProperties_] = type;
   numProperties_ += 1;
 }
@@ -2233,53 +2204,53 @@ void lefiMacro::setNumProperty(const char* name, double d, const char* value, co
   if (numProperties_ == propertiesAllocated_) {
     bumpProps();
   }
-  len                        = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProperties_] = (char*)lefMalloc(len);
   strcpy(propNames_[numProperties_], CASE(name));
-  len                         = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProperties_] = (char*)lefMalloc(len);
   strcpy(propValues_[numProperties_], CASE(value));
-  propNums_[numProperties_]  = d;
+  propNums_[numProperties_] = d;
   propTypes_[numProperties_] = type;
   numProperties_ += 1;
 }
 
 void lefiMacro::bumpProps() {
-  int     lim;
-  int     news;
-  char**  newpn;
-  char**  newpv;
+  int lim;
+  int news;
+  char** newpn;
+  char** newpv;
   double* newd;
-  char*   newt;
-  int     i;
+  char* newt;
+  int i;
 
   if (propertiesAllocated_ <= 0) {
     lim = 2;  // starts with 4
   } else {
     lim = propertiesAllocated_;
   }
-  news  = lim + lim;
+  news = lim + lim;
   newpn = (char**)lefMalloc(sizeof(char*) * news);
   newpv = (char**)lefMalloc(sizeof(char*) * news);
-  newd  = (double*)lefMalloc(sizeof(double) * news);
-  newt  = (char*)lefMalloc(sizeof(char) * news);
+  newd = (double*)lefMalloc(sizeof(double) * news);
+  newt = (char*)lefMalloc(sizeof(char) * news);
 
   propertiesAllocated_ = news;
 
   for (i = 0; i < lim; i++) {
     newpn[i] = propNames_[i];
     newpv[i] = propValues_[i];
-    newd[i]  = propNums_[i];
-    newt[i]  = propTypes_[i];
+    newd[i] = propNums_[i];
+    newt[i] = propTypes_[i];
   }
   lefFree((char*)(propNames_));
   lefFree((char*)(propValues_));
   lefFree((char*)(propNums_));
   lefFree((char*)(propTypes_));
-  propNames_  = newpn;
+  propNames_ = newpn;
   propValues_ = newpv;
-  propNums_   = newd;
-  propTypes_  = newt;
+  propNums_ = newd;
+  propTypes_ = newt;
 }
 
 void lefiMacro::setFixedMask(int isFixedMask) { isFixedMask_ = isFixedMask; }
@@ -2287,13 +2258,13 @@ void lefiMacro::setFixedMask(int isFixedMask) { isFixedMask_ = isFixedMask; }
 int lefiMacro::isFixedMask() const { return isFixedMask_; }
 
 void lefiMacro::addForeign(const char* name, int hasPnt, double x, double y, int orient) {
-  int     i;
-  int*    hfo;
-  int*    hfp;
-  int*    fo;
+  int i;
+  int* hfo;
+  int* hfp;
+  int* fo;
   double* fx;
   double* fy;
-  char**  f;
+  char** f;
 
   if (foreignAllocated_ == numForeigns_) {
     if (foreignAllocated_ == 0) {
@@ -2304,18 +2275,18 @@ void lefiMacro::addForeign(const char* name, int hasPnt, double x, double y, int
     }
     hfo = (int*)lefMalloc(sizeof(int) * foreignAllocated_);
     hfp = (int*)lefMalloc(sizeof(int) * foreignAllocated_);
-    fo  = (int*)lefMalloc(sizeof(int) * foreignAllocated_);
-    fx  = (double*)lefMalloc(sizeof(double) * foreignAllocated_);
-    fy  = (double*)lefMalloc(sizeof(double) * foreignAllocated_);
-    f   = (char**)lefMalloc(sizeof(char*) * foreignAllocated_);
+    fo = (int*)lefMalloc(sizeof(int) * foreignAllocated_);
+    fx = (double*)lefMalloc(sizeof(double) * foreignAllocated_);
+    fy = (double*)lefMalloc(sizeof(double) * foreignAllocated_);
+    f = (char**)lefMalloc(sizeof(char*) * foreignAllocated_);
     if (numForeigns_ != 0) {
       for (i = 0; i < numForeigns_; i++) {
         hfo[i] = hasForeignOrigin_[i];
         hfp[i] = hasForeignPoint_[i];
-        fo[i]  = foreignOrient_[i];
-        fx[i]  = foreignX_[i];
-        fy[i]  = foreignY_[i];
-        f[i]   = foreign_[i];
+        fo[i] = foreignOrient_[i];
+        fx[i] = foreignX_[i];
+        fy[i] = foreignY_[i];
+        f[i] = foreign_[i];
       }
       lefFree((char*)(hasForeignOrigin_));
       lefFree((char*)(hasForeignPoint_));
@@ -2325,20 +2296,20 @@ void lefiMacro::addForeign(const char* name, int hasPnt, double x, double y, int
       lefFree((char*)(foreign_));
     }
     hasForeignOrigin_ = hfo;
-    hasForeignPoint_  = hfp;
-    foreignOrient_    = fo;
-    foreignX_         = fx;
-    foreignY_         = fy;
-    foreign_          = f;
+    hasForeignPoint_ = hfp;
+    foreignOrient_ = fo;
+    foreignX_ = fx;
+    foreignY_ = fy;
+    foreign_ = f;
   }
 
   // orient=-1 means no orient was specified.
   hasForeignOrigin_[numForeigns_] = orient;
-  hasForeignPoint_[numForeigns_]  = hasPnt;
-  foreignOrient_[numForeigns_]    = orient;
-  foreignX_[numForeigns_]         = x;
-  foreignY_[numForeigns_]         = y;
-  foreign_[numForeigns_]          = (char*)lefMalloc(strlen(name) + 1);
+  hasForeignPoint_[numForeigns_] = hasPnt;
+  foreignOrient_[numForeigns_] = orient;
+  foreignX_[numForeigns_] = x;
+  foreignY_[numForeigns_] = y;
+  foreign_[numForeigns_] = (char*)lefMalloc(strlen(name) + 1);
   strcpy(foreign_[numForeigns_], CASE(name));
   numForeigns_ += 1;
 }
@@ -2370,14 +2341,14 @@ void lefiMacro::setClockType(const char* name) {
 void lefiMacro::setSitePattern(lefiSitePattern* p) {
   if (numSites_ == sitesAllocated_) {
     lefiSitePattern** np;
-    int               i, lim;
+    int i, lim;
     if (sitesAllocated_ == 0) {
       lim = sitesAllocated_ = 4;
-      np                    = (lefiSitePattern**)lefMalloc(sizeof(lefiSitePattern*) * lim);
+      np = (lefiSitePattern**)lefMalloc(sizeof(lefiSitePattern*) * lim);
     } else {
-      lim             = sitesAllocated_ * 2;
+      lim = sitesAllocated_ * 2;
       sitesAllocated_ = lim;
-      np              = (lefiSitePattern**)lefMalloc(sizeof(lefiSitePattern*) * lim);
+      np = (lefiSitePattern**)lefMalloc(sizeof(lefiSitePattern*) * lim);
       lim /= 2;
       for (i = 0; i < lim; i++) {
         np[i] = pattern_[i];
@@ -2392,8 +2363,8 @@ void lefiMacro::setSitePattern(lefiSitePattern* p) {
 
 void lefiMacro::setSize(double x, double y) {
   hasSize_ = 1;
-  sizeX_   = x;
-  sizeY_   = y;
+  sizeX_ = x;
+  sizeY_ = y;
 }
 
 int lefiMacro::hasClass() const { return hasClass_; }
@@ -2441,10 +2412,7 @@ int lefiMacro::numProperties() const { return numProperties_; }
 const char* lefiMacro::propName(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -2454,10 +2422,7 @@ const char* lefiMacro::propName(int index) const {
 const char* lefiMacro::propValue(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -2467,10 +2432,7 @@ const char* lefiMacro::propValue(int index) const {
 double lefiMacro::propNum(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -2480,10 +2442,7 @@ double lefiMacro::propNum(int index) const {
 char lefiMacro::propType(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -2493,10 +2452,7 @@ char lefiMacro::propType(int index) const {
 int lefiMacro::propIsNumber(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -2506,10 +2462,7 @@ int lefiMacro::propIsNumber(int index) const {
 int lefiMacro::propIsString(int index) const {
   char msg[160];
   if (index < 0 || index >= numProperties_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d",
-            index,
-            numProperties_);
+    sprintf(msg, "ERROR (LEFPARS-1352): The index number %d given for the macro property is invalid.\nValid index is from 0 to %d", index, numProperties_);
     lefiError(0, 1352, msg);
     return 0;
   }
@@ -2570,10 +2523,10 @@ int lefiMacro::isBuffer() const { return isBuffer_; }
 int lefiMacro::isInverter() const { return isInverter_; }
 
 void lefiMacro::print(FILE* f) const {
-  char*            c1;
-  char*            c2;
+  char* c1;
+  char* c2;
   lefiSitePattern* sp;
-  int              i;
+  int i;
 
   fprintf(f, "MACRO %s\n", name());
 
@@ -2765,20 +2718,20 @@ lefiTiming::lefiTiming()
 }
 
 void lefiTiming::Init() {
-  numFrom_       = 0;
-  from_          = (char**)lefMalloc(sizeof(char*));
+  numFrom_ = 0;
+  from_ = (char**)lefMalloc(sizeof(char*));
   fromAllocated_ = 1;
-  numTo_         = 0;
-  to_            = (char**)lefMalloc(sizeof(char*));
-  toAllocated_   = 1;
+  numTo_ = 0;
+  to_ = (char**)lefMalloc(sizeof(char*));
+  toAllocated_ = 1;
 
-  numOfAxisNumbers_     = 0;
-  axisNumbers_          = (double*)lefMalloc(sizeof(double));
+  numOfAxisNumbers_ = 0;
+  axisNumbers_ = (double*)lefMalloc(sizeof(double));
   axisNumbersAllocated_ = 1;
 
-  numOfTableEntries_     = 0;
+  numOfTableEntries_ = 0;
   tableEntriesAllocated_ = 1;
-  table_                 = (double*)lefMalloc(sizeof(double) * 3);  // three numbers per entry
+  table_ = (double*)lefMalloc(sizeof(double) * 3);  // three numbers per entry
 
   clear();
 }
@@ -2796,11 +2749,11 @@ lefiTiming::~lefiTiming() { Destroy(); }
 void lefiTiming::addRiseFall(const char* risefall, double one, double two) {
   if (*risefall == 'r' || *risefall == 'R') {
     hasRiseIntrinsic_ = 1;
-    nowRise_          = 1;
+    nowRise_ = 1;
     riseIntrinsicOne_ = one;
     riseIntrinsicTwo_ = two;
   } else {
-    nowRise_          = 0;
+    nowRise_ = 0;
     hasFallIntrinsic_ = 1;
     fallIntrinsicOne_ = one;
     fallIntrinsicTwo_ = two;
@@ -2810,10 +2763,10 @@ void lefiTiming::addRiseFall(const char* risefall, double one, double two) {
 void lefiTiming::addRiseFallVariable(double one, double two) {
   if (nowRise_ == 1) {
     riseIntrinsicThree_ = one;
-    riseIntrinsicFour_  = two;
+    riseIntrinsicFour_ = two;
   } else {
     fallIntrinsicThree_ = one;
-    fallIntrinsicFour_  = two;
+    fallIntrinsicFour_ = two;
   }
 }
 
@@ -2867,18 +2820,18 @@ void lefiTiming::setFallTo(double one, double two) {
 
 void lefiTiming::addUnateness(const char* typ) {
   hasUnateness_ = 1;
-  unateness_    = (char*)typ;
+  unateness_ = (char*)typ;
 }
 
 void lefiTiming::setStable(double one, double two, const char* typ) {
   hasStableTiming_ = 1;
-  stableSetup_     = one;
-  stableHold_      = two;
-  stableRiseFall_  = (char*)typ;
+  stableSetup_ = one;
+  stableHold_ = two;
+  stableRiseFall_ = (char*)typ;
 }
 
 void lefiTiming::addTableEntry(double one, double two, double three) {
-  int     i;
+  int i;
   double* n;
   if (numOfTableEntries_ >= tableEntriesAllocated_) {
     int lim;
@@ -2888,7 +2841,7 @@ void lefiTiming::addTableEntry(double one, double two, double three) {
     } else {
       lim = tableEntriesAllocated_ *= 2;
     }
-    n   = (double*)lefMalloc(sizeof(double) * 3 * lim);
+    n = (double*)lefMalloc(sizeof(double) * 3 * lim);
     lim = numOfTableEntries_ * 3;
     for (i = 0; i < lim; i++) {
       n[i] = table_[i];
@@ -2896,17 +2849,17 @@ void lefiTiming::addTableEntry(double one, double two, double three) {
     lefFree((char*)(table_));
     table_ = n;
   }
-  i           = numOfTableEntries_ * 3;
+  i = numOfTableEntries_ * 3;
   table_[i++] = one;
   table_[i++] = two;
-  table_[i]   = three;
+  table_[i] = three;
   numOfTableEntries_ += 1;
 }
 
 void lefiTiming::addTableAxisNumber(double one) {
   if (numOfAxisNumbers_ == axisNumbersAllocated_) {
-    int     i;
-    int     lim;
+    int i;
+    int lim;
     double* n;
 
     if (axisNumbersAllocated_ == 0) {
@@ -2914,7 +2867,7 @@ void lefiTiming::addTableAxisNumber(double one) {
     } else {
       lim = axisNumbersAllocated_ *= 2;
     }
-    n   = (double*)lefMalloc(sizeof(double) * lim);
+    n = (double*)lefMalloc(sizeof(double) * lim);
     lim = numOfAxisNumbers_;
     for (i = 0; i < lim; i++) {
       n[i] = axisNumbers_[i];
@@ -2929,38 +2882,38 @@ void lefiTiming::addTableAxisNumber(double one) {
 
 void lefiTiming::addRiseFallSlew(double one, double two, double three, double four) {
   if (nowRise_) {
-    hasRiseSlew_   = 1;
-    riseSlewOne_   = one;
-    riseSlewTwo_   = two;
+    hasRiseSlew_ = 1;
+    riseSlewOne_ = one;
+    riseSlewTwo_ = two;
     riseSlewThree_ = three;
-    riseSlewFour_  = four;
+    riseSlewFour_ = four;
   } else {
-    hasFallSlew_   = 1;
-    fallSlewOne_   = one;
-    fallSlewTwo_   = two;
+    hasFallSlew_ = 1;
+    fallSlewOne_ = one;
+    fallSlewTwo_ = two;
     fallSlewThree_ = three;
-    fallSlewFour_  = four;
+    fallSlewFour_ = four;
   }
 }
 
 void lefiTiming::addRiseFallSlew2(double one, double two, double three) {
   if (nowRise_) {
-    hasRiseSlew2_  = 1;
-    riseSlewFive_  = one;
-    riseSlewSix_   = two;
+    hasRiseSlew2_ = 1;
+    riseSlewFive_ = one;
+    riseSlewSix_ = two;
     riseSlewSeven_ = three;
   } else {
-    hasFallSlew2_  = 1;
-    fallSlewFive_  = one;
-    fallSlewSix_   = two;
+    hasFallSlew2_ = 1;
+    fallSlewFive_ = one;
+    fallSlewSix_ = two;
     fallSlewSeven_ = three;
   }
 }
 
 void lefiTiming::addFromPin(const char* name) {
   if (numFrom_ == fromAllocated_) {
-    int    lim;
-    int    i;
+    int lim;
+    int i;
     char** n;
 
     if (fromAllocated_ == 0) {
@@ -2968,7 +2921,7 @@ void lefiTiming::addFromPin(const char* name) {
     } else {
       lim = fromAllocated_ *= 2;
     }
-    n   = (char**)lefMalloc(sizeof(char*) * lim);
+    n = (char**)lefMalloc(sizeof(char*) * lim);
     lim = numFrom_;
     for (i = 0; i < lim; i++) {
       n[i] = from_[i];
@@ -2981,8 +2934,8 @@ void lefiTiming::addFromPin(const char* name) {
 
 void lefiTiming::addToPin(const char* name) {
   if (numTo_ == toAllocated_) {
-    int    lim;
-    int    i;
+    int lim;
+    int i;
     char** n;
 
     if (toAllocated_ == 0) {
@@ -2990,7 +2943,7 @@ void lefiTiming::addToPin(const char* name) {
     } else {
       lim = toAllocated_ *= 2;
     }
-    n   = (char**)lefMalloc(sizeof(char*) * lim);
+    n = (char**)lefMalloc(sizeof(char*) * lim);
     lim = numTo_;
     for (i = 0; i < lim; i++) {
       n[i] = to_[i];
@@ -3002,38 +2955,38 @@ void lefiTiming::addToPin(const char* name) {
 }
 
 void lefiTiming::addDelay(const char* risefall, const char* unateness, double one, double two, double three) {
-  hasDelay_        = 1;
+  hasDelay_ = 1;
   delayRiseOrFall_ = (char*)risefall;
-  delayUnateness_  = (char*)unateness;
-  delayTableOne_   = one;
-  delayTableTwo_   = two;
+  delayUnateness_ = (char*)unateness;
+  delayTableOne_ = one;
+  delayTableTwo_ = two;
   delayTableThree_ = three;
 }
 
 void lefiTiming::addTransition(const char* risefall, const char* unateness, double one, double two, double three) {
-  hasTransition_        = 1;
+  hasTransition_ = 1;
   transitionRiseOrFall_ = (char*)risefall;
-  transitionUnateness_  = (char*)unateness;
-  transitionTableOne_   = one;
-  transitionTableTwo_   = two;
+  transitionUnateness_ = (char*)unateness;
+  transitionTableOne_ = one;
+  transitionTableTwo_ = two;
   transitionTableThree_ = three;
 }
 
 void lefiTiming::addSDF1Pin(const char* trigType, double one, double two, double three) {
-  hasSDFonePinTrigger_  = 1;
-  SDFtriggerType_       = (char*)trigType;
-  SDFtriggerTableOne_   = one;
-  SDFtriggerTableTwo_   = two;
+  hasSDFonePinTrigger_ = 1;
+  SDFtriggerType_ = (char*)trigType;
+  SDFtriggerTableOne_ = one;
+  SDFtriggerTableTwo_ = two;
   SDFtriggerTableThree_ = three;
 }
 
 void lefiTiming::addSDF2Pins(const char* trigType, const char* fromTrig, const char* toTrig, double one, double two, double three) {
-  hasSDFtwoPinTrigger_  = 1;
-  SDFtriggerType_       = (char*)trigType;
-  SDFfromTrigger_       = (char*)fromTrig;
-  SDFtoTrigger_         = (char*)toTrig;
-  SDFtriggerTableOne_   = one;
-  SDFtriggerTableTwo_   = two;
+  hasSDFtwoPinTrigger_ = 1;
+  SDFtriggerType_ = (char*)trigType;
+  SDFfromTrigger_ = (char*)fromTrig;
+  SDFtoTrigger_ = (char*)toTrig;
+  SDFtriggerTableOne_ = one;
+  SDFtriggerTableTwo_ = two;
   SDFtriggerTableThree_ = three;
 }
 
@@ -3046,39 +2999,39 @@ void lefiTiming::setSDFcond(const char* cond) { SDFcond_ = (char*)cond; }
 int lefiTiming::hasData() { return ((numFrom_) ? 1 : 0); }
 
 void lefiTiming::clear() {
-  numFrom_           = 0;
-  numTo_             = 0;
-  numOfAxisNumbers_  = 0;
+  numFrom_ = 0;
+  numTo_ = 0;
+  numOfAxisNumbers_ = 0;
   numOfTableEntries_ = 0;
 
-  nowRise_             = 0;
-  hasTransition_       = 0;
-  hasDelay_            = 0;
-  hasFallSlew_         = 0;
-  hasFallSlew2_        = 0;
-  hasRiseSlew_         = 0;
-  hasRiseSlew2_        = 0;
-  hasRiseIntrinsic_    = 0;
-  hasFallIntrinsic_    = 0;
-  hasRiseSlew_         = 0;
-  hasFallSlew_         = 0;
-  hasRiseSlew2_        = 0;
-  hasFallSlew2_        = 0;
-  hasRiseRS_           = 0;
-  hasRiseCS_           = 0;
-  hasFallRS_           = 0;
-  hasFallCS_           = 0;
-  hasUnateness_        = 0;
-  hasFallAtt1_         = 0;
-  hasRiseAtt1_         = 0;
-  hasFallTo_           = 0;
-  hasRiseTo_           = 0;
-  hasStableTiming_     = 0;
+  nowRise_ = 0;
+  hasTransition_ = 0;
+  hasDelay_ = 0;
+  hasFallSlew_ = 0;
+  hasFallSlew2_ = 0;
+  hasRiseSlew_ = 0;
+  hasRiseSlew2_ = 0;
+  hasRiseIntrinsic_ = 0;
+  hasFallIntrinsic_ = 0;
+  hasRiseSlew_ = 0;
+  hasFallSlew_ = 0;
+  hasRiseSlew2_ = 0;
+  hasFallSlew2_ = 0;
+  hasRiseRS_ = 0;
+  hasRiseCS_ = 0;
+  hasFallRS_ = 0;
+  hasFallCS_ = 0;
+  hasUnateness_ = 0;
+  hasFallAtt1_ = 0;
+  hasRiseAtt1_ = 0;
+  hasFallTo_ = 0;
+  hasRiseTo_ = 0;
+  hasStableTiming_ = 0;
   hasSDFonePinTrigger_ = 0;
   hasSDFtwoPinTrigger_ = 0;
-  hasSDFcondStart_     = 0;
-  hasSDFcondEnd_       = 0;
-  hasSDFcond_          = 0;
+  hasSDFcondStart_ = 0;
+  hasSDFcondEnd_ = 0;
+  hasSDFcond_ = 0;
 }
 
 int lefiTiming::numFromPins() { return numFrom_; }

@@ -49,25 +49,25 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiRow::defiRow(defrData* data) : defData(data) { Init(); }
 
 void defiRow::Init() {
-  nameLength_     = 0;
-  name_           = 0;
-  macroLength_    = 0;
-  macro_          = 0;
-  orient_         = 0;
-  x_              = 0.0;
-  y_              = 0.0;
-  xStep_          = 0.0;
-  yStep_          = 0.0;
-  xNum_           = 0.0;
-  yNum_           = 0.0;
-  hasDo_          = 0;
-  hasDoStep_      = 0;
-  numProps_       = 0;
+  nameLength_ = 0;
+  name_ = 0;
+  macroLength_ = 0;
+  macro_ = 0;
+  orient_ = 0;
+  x_ = 0.0;
+  y_ = 0.0;
+  xStep_ = 0.0;
+  yStep_ = 0.0;
+  xNum_ = 0.0;
+  yNum_ = 0.0;
+  hasDo_ = 0;
+  hasDoStep_ = 0;
+  numProps_ = 0;
   propsAllocated_ = 2;
-  propNames_      = (char**)malloc(sizeof(char*) * 2);
-  propValues_     = (char**)malloc(sizeof(char*) * 2);
-  propDValues_    = (double*)malloc(sizeof(double) * 2);
-  propTypes_      = (char*)malloc(sizeof(char) * 2);
+  propNames_ = (char**)malloc(sizeof(char*) * 2);
+  propValues_ = (char**)malloc(sizeof(char*) * 2);
+  propDValues_ = (double*)malloc(sizeof(double) * 2);
+  propTypes_ = (char*)malloc(sizeof(char) * 2);
 }
 
 defiRow::~defiRow() { Destroy(); }
@@ -93,9 +93,9 @@ void defiRow::clear() {
     free(propValues_[i]);
     propDValues_[i] = 0;
   }
-  hasDo_     = 0;
+  hasDo_ = 0;
   hasDoStep_ = 0;
-  numProps_  = 0;
+  numProps_ = 0;
 }
 
 void defiRow::setup(const char* name, const char* macro, double x, double y, int orient) {
@@ -108,7 +108,7 @@ void defiRow::setup(const char* name, const char* macro, double x, double y, int
       free(name_);
     }
     nameLength_ = len;
-    name_       = (char*)malloc(len);
+    name_ = (char*)malloc(len);
   }
   strcpy(name_, defData->DEFCASE(name));
 
@@ -118,24 +118,24 @@ void defiRow::setup(const char* name, const char* macro, double x, double y, int
       free(macro_);
     }
     macroLength_ = len;
-    macro_       = (char*)malloc(len);
+    macro_ = (char*)malloc(len);
   }
   strcpy(macro_, defData->DEFCASE(macro));
 
-  x_      = x;
-  y_      = y;
-  xStep_  = 0.0;
-  yStep_  = 0.0;
-  xNum_   = 0.0;
-  yNum_   = 0.0;
+  x_ = x;
+  y_ = y;
+  xStep_ = 0.0;
+  yStep_ = 0.0;
+  xNum_ = 0.0;
+  yNum_ = 0.0;
   orient_ = orient;
 }
 
 void defiRow::setDo(double x_num, double y_num, double x_step, double y_step) {
   xStep_ = x_step;
   yStep_ = y_step;
-  xNum_  = x_num;
-  yNum_  = y_num;
+  xNum_ = x_num;
+  yNum_ = y_num;
   hasDo_ = 1;
 }
 
@@ -144,11 +144,11 @@ void defiRow::setHasDoStep() { hasDoStep_ = 1; }
 void defiRow::addProperty(const char* name, const char* value, const char type) {
   int len;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
     nv = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -164,30 +164,30 @@ void defiRow::addProperty(const char* name, const char* value, const char type) 
     free((char*)(propValues_));
     free((char*)(propDValues_));
     free((char*)(propTypes_));
-    propNames_   = nn;
-    propValues_  = nv;
+    propNames_ = nn;
+    propValues_ = nv;
     propDValues_ = nd;
-    propTypes_   = nt;
+    propTypes_ = nt;
   }
-  len                   = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProps_] = (char*)malloc(len);
   strcpy(propNames_[numProps_], defData->DEFCASE(name));
-  len                    = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProps_] = (char*)malloc(len);
   strcpy(propValues_[numProps_], defData->DEFCASE(value));
   propDValues_[numProps_] = 0;
-  propTypes_[numProps_]   = type;
+  propTypes_[numProps_] = type;
   numProps_ += 1;
 }
 
 void defiRow::addNumProperty(const char* name, const double d, const char* value, const char type) {
   int len;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
     nv = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -203,19 +203,19 @@ void defiRow::addNumProperty(const char* name, const double d, const char* value
     free((char*)(propValues_));
     free((char*)(propDValues_));
     free((char*)(propTypes_));
-    propNames_   = nn;
-    propValues_  = nv;
+    propNames_ = nn;
+    propValues_ = nv;
     propDValues_ = nd;
-    propTypes_   = nt;
+    propTypes_ = nt;
   }
-  len                   = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProps_] = (char*)malloc(len);
   strcpy(propNames_[numProps_], defData->DEFCASE(name));
-  len                    = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProps_] = (char*)malloc(len);
   strcpy(propValues_[numProps_], defData->DEFCASE(value));
   propDValues_[numProps_] = d;
-  propTypes_[numProps_]   = type;
+  propTypes_[numProps_] = type;
   numProps_ += 1;
 }
 
@@ -227,8 +227,7 @@ const char* defiRow::propName(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6140): The index number %d specified for the VIA LAYER RECTANGLE is invalide.\nValid index number is "
             "from 0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6140, msg, defData);
     return 0;
   }
@@ -241,8 +240,7 @@ const char* defiRow::propValue(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6140): The index number %d specified for the VIA LAYER RECTANGLE is invalide.\nValid index number is "
             "from 0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6140, msg, defData);
     return 0;
   }
@@ -255,8 +253,7 @@ double defiRow::propNumber(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6140): The index number %d specified for the VIA LAYER RECTANGLE is invalide.\nValid index number is "
             "from 0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6140, msg, defData);
     return 0;
   }
@@ -269,8 +266,7 @@ char defiRow::propType(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6140): The index number %d specified for the VIA LAYER RECTANGLE is invalide.\nValid index number is "
             "from 0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6140, msg, defData);
     return 0;
   }
@@ -283,8 +279,7 @@ int defiRow::propIsNumber(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6140): The index number %d specified for the VIA LAYER RECTANGLE is invalide.\nValid index number is "
             "from 0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6140, msg, defData);
     return 0;
   }
@@ -297,8 +292,7 @@ int defiRow::propIsString(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6140): The index number %d specified for the VIA LAYER RECTANGLE is invalide.\nValid index number is "
             "from 0 to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6140, msg, defData);
     return 0;
   }
@@ -346,16 +340,16 @@ void defiRow::print(FILE* f) const {
 defiTrack::defiTrack(defrData* data) : defData(data) { Init(); }
 
 void defiTrack::Init() {
-  macro_          = 0;
-  macroLength_    = 0;
-  x_              = 0.0;
-  xNum_           = 0.0;
-  xStep_          = 0.0;
-  layersLength_   = 0;
-  numLayers_      = 0;
-  layers_         = 0;
+  macro_ = 0;
+  macroLength_ = 0;
+  x_ = 0.0;
+  xNum_ = 0.0;
+  xStep_ = 0.0;
+  layersLength_ = 0;
+  numLayers_ = 0;
+  layers_ = 0;
   firstTrackMask_ = 0;
-  samemask_       = 0;
+  samemask_ = 0;
 }
 
 defiTrack::~defiTrack() { Destroy(); }
@@ -386,7 +380,7 @@ void defiTrack::setup(const char* macro) {
       free(macro_);
     }
     macroLength_ = len;
-    macro_       = (char*)malloc(len);
+    macro_ = (char*)malloc(len);
   }
   strcpy(macro_, defData->DEFCASE(macro));
 
@@ -399,29 +393,29 @@ void defiTrack::setup(const char* macro) {
     }
   }
   numLayers_ = 0;
-  x_         = 0.0;
-  xStep_     = 0.0;
-  xNum_      = 0.0;
+  x_ = 0.0;
+  xStep_ = 0.0;
+  xNum_ = 0.0;
 
   firstTrackMask_ = 0;
-  samemask_       = 0;
+  samemask_ = 0;
 }
 
 void defiTrack::setDo(double x, double x_num, double x_step) {
-  x_     = x;
+  x_ = x;
   xStep_ = x_step;
-  xNum_  = x_num;
+  xNum_ = x_num;
 }
 
 void defiTrack::addLayer(const char* layer) {
   char* l;
-  int   len;
+  int len;
 
   if (numLayers_ >= layersLength_) {
-    int    i;
+    int i;
     char** newl;
     layersLength_ = layersLength_ ? 2 * layersLength_ : 8;
-    newl          = (char**)malloc(layersLength_ * sizeof(char*));
+    newl = (char**)malloc(layersLength_ * sizeof(char*));
     for (i = 0; i < numLayers_; i++) {
       newl[i] = layers_[i];
     }
@@ -432,13 +426,13 @@ void defiTrack::addLayer(const char* layer) {
   }
 
   len = strlen(layer) + 1;
-  l   = (char*)malloc(len);
+  l = (char*)malloc(len);
   strcpy(l, defData->DEFCASE(layer));
   layers_[numLayers_++] = l;
 }
 
 void defiTrack::addMask(int colorMask, int sameMask) {
-  samemask_       = sameMask;
+  samemask_ = sameMask;
   firstTrackMask_ = colorMask;
 }
 
@@ -487,11 +481,11 @@ void defiTrack::print(FILE* f) const {
 defiGcellGrid::defiGcellGrid(defrData* data) : defData(data) { Init(); }
 
 void defiGcellGrid::Init() {
-  macro_       = 0;
+  macro_ = 0;
   macroLength_ = 0;
-  x_           = 0;
-  xNum_        = 0;
-  xStep_       = 0;
+  x_ = 0;
+  xNum_ = 0;
+  xStep_ = 0;
 }
 
 defiGcellGrid::~defiGcellGrid() { Destroy(); }
@@ -509,12 +503,12 @@ void defiGcellGrid::setup(const char* macro, int x, int xNum, double xStep) {
       free(macro_);
     }
     macroLength_ = len;
-    macro_       = (char*)malloc(len);
+    macro_ = (char*)malloc(len);
   }
   strcpy(macro_, defData->DEFCASE(macro));
 
-  x_     = x;
-  xNum_  = xNum;
+  x_ = x;
+  xNum_ = xNum;
   xStep_ = xStep;
 }
 

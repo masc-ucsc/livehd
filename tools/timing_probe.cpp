@@ -20,7 +20,7 @@ public:
     read_sdc_spef();
     apply_case_analysis();
     timer.update_timing();
-    rapidjson::OStreamWrapper                    stream(output);
+    rapidjson::OStreamWrapper stream(output);
     rapidjson::Writer<rapidjson::OStreamWrapper> w(stream);
     w.StartObject();
     w.Key("wns");
@@ -76,15 +76,15 @@ int main(int argc, char** argv) {
     if (argc != 2) {
       throw std::invalid_argument("usage: timing_probe config.json");
     }
-    std::ifstream       input(argv[1]);
-    std::string         contents{std::istreambuf_iterator<char>(input), {}};
+    std::ifstream input(argv[1]);
+    std::string contents{std::istreambuf_iterator<char>(input), {}};
     rapidjson::Document config;
     config.Parse(contents.c_str());
     if (config.HasParseError() || !config.IsObject()) {
       throw std::invalid_argument("invalid probe config");
     }
-    std::string files  = config["liberty"].GetString();
-    files             += std::string(",") + config["sdc"].GetString();
+    std::string files = config["liberty"].GetString();
+    files += std::string(",") + config["sdc"].GetString();
     if (config.HasMember("spef")) {
       files += std::string(",") + config["spef"].GetString();
     }
@@ -93,8 +93,8 @@ int main(int argc, char** argv) {
         {"files", files}
     };
     var.set_stage_labels(var.dict);
-    Timing_probe          probe(var);
-    std::ofstream         output(config["output"].GetString());
+    Timing_probe probe(var);
+    std::ofstream output(config["output"].GetString());
     std::set<std::string> selected;
     if (config.HasMember("pins")) {
       for (const auto& pin : config["pins"].GetArray()) {

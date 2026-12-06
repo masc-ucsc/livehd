@@ -43,15 +43,11 @@ int lefiViaRuleLayer_hasEnclosure(const ::lefiViaRuleLayer* obj) { return ((LefD
 
 int lefiViaRuleLayer_hasWidth(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->hasWidth(); }
 
-int lefiViaRuleLayer_hasResistance(const ::lefiViaRuleLayer* obj) {
-  return ((LefDefParser::lefiViaRuleLayer*)obj)->hasResistance();
-}
+int lefiViaRuleLayer_hasResistance(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->hasResistance(); }
 
 int lefiViaRuleLayer_hasOverhang(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->hasOverhang(); }
 
-int lefiViaRuleLayer_hasMetalOverhang(const ::lefiViaRuleLayer* obj) {
-  return ((LefDefParser::lefiViaRuleLayer*)obj)->hasMetalOverhang();
-}
+int lefiViaRuleLayer_hasMetalOverhang(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->hasMetalOverhang(); }
 
 int lefiViaRuleLayer_hasSpacing(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->hasSpacing(); }
 
@@ -63,13 +59,9 @@ int lefiViaRuleLayer_isHorizontal(const ::lefiViaRuleLayer* obj) { return ((LefD
 
 int lefiViaRuleLayer_isVertical(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->isVertical(); }
 
-double lefiViaRuleLayer_enclosureOverhang1(const ::lefiViaRuleLayer* obj) {
-  return ((LefDefParser::lefiViaRuleLayer*)obj)->enclosureOverhang1();
-}
+double lefiViaRuleLayer_enclosureOverhang1(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->enclosureOverhang1(); }
 
-double lefiViaRuleLayer_enclosureOverhang2(const ::lefiViaRuleLayer* obj) {
-  return ((LefDefParser::lefiViaRuleLayer*)obj)->enclosureOverhang2();
-}
+double lefiViaRuleLayer_enclosureOverhang2(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->enclosureOverhang2(); }
 
 double lefiViaRuleLayer_widthMin(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->widthMin(); }
 
@@ -77,19 +69,13 @@ double lefiViaRuleLayer_widthMax(const ::lefiViaRuleLayer* obj) { return ((LefDe
 
 double lefiViaRuleLayer_overhang(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->overhang(); }
 
-double lefiViaRuleLayer_metalOverhang(const ::lefiViaRuleLayer* obj) {
-  return ((LefDefParser::lefiViaRuleLayer*)obj)->metalOverhang();
-}
+double lefiViaRuleLayer_metalOverhang(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->metalOverhang(); }
 
 double lefiViaRuleLayer_resistance(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->resistance(); }
 
-double lefiViaRuleLayer_spacingStepX(const ::lefiViaRuleLayer* obj) {
-  return ((LefDefParser::lefiViaRuleLayer*)obj)->spacingStepX();
-}
+double lefiViaRuleLayer_spacingStepX(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->spacingStepX(); }
 
-double lefiViaRuleLayer_spacingStepY(const ::lefiViaRuleLayer* obj) {
-  return ((LefDefParser::lefiViaRuleLayer*)obj)->spacingStepY();
-}
+double lefiViaRuleLayer_spacingStepY(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->spacingStepY(); }
 
 double lefiViaRuleLayer_xl(const ::lefiViaRuleLayer* obj) { return ((LefDefParser::lefiViaRuleLayer*)obj)->xl(); }
 
@@ -119,19 +105,13 @@ char* lefiViaRule_viaName(const ::lefiViaRule* obj, int index) { return ((LefDef
 
 int lefiViaRule_numProps(const ::lefiViaRule* obj) { return ((LefDefParser::lefiViaRule*)obj)->numProps(); }
 
-const char* lefiViaRule_propName(const ::lefiViaRule* obj, int index) {
-  return ((const LefDefParser::lefiViaRule*)obj)->propName(index);
-}
+const char* lefiViaRule_propName(const ::lefiViaRule* obj, int index) { return ((const LefDefParser::lefiViaRule*)obj)->propName(index); }
 
-const char* lefiViaRule_propValue(const ::lefiViaRule* obj, int index) {
-  return ((const LefDefParser::lefiViaRule*)obj)->propValue(index);
-}
+const char* lefiViaRule_propValue(const ::lefiViaRule* obj, int index) { return ((const LefDefParser::lefiViaRule*)obj)->propValue(index); }
 
 double lefiViaRule_propNumber(const ::lefiViaRule* obj, int index) { return ((LefDefParser::lefiViaRule*)obj)->propNumber(index); }
 
-const char lefiViaRule_propType(const ::lefiViaRule* obj, int index) {
-  return ((const LefDefParser::lefiViaRule*)obj)->propType(index);
-}
+const char lefiViaRule_propType(const ::lefiViaRule* obj, int index) { return ((const LefDefParser::lefiViaRule*)obj)->propType(index); }
 
 int lefiViaRule_propIsNumber(const ::lefiViaRule* obj, int index) { return ((LefDefParser::lefiViaRule*)obj)->propIsNumber(index); }
 

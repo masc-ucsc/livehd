@@ -12,10 +12,10 @@ namespace dp = DreamPlace::native;
 namespace {
 // Nodes: movable macros first, then movable cells, then fixed zero-size pins.
 // Each net lists node indexes; every pin sits at its node origin + (0.5, 0.5).
-dp::Design make(const std::vector<std::array<double, 4>>& nodes, int movable, const std::vector<int>& macros,
-                const std::vector<std::vector<int>>& nets, double size = 100) {
+dp::Design make(const std::vector<std::array<double, 4>>& nodes, int movable, const std::vector<int>& macros, const std::vector<std::vector<int>>& nets,
+                double size = 100) {
   dp::Design d;
-  d.layout      = {0, 0, size, size, 1, 1};
+  d.layout = {0, 0, size, size, 1, 1};
   d.num_movable = movable;
   for (const auto& n : nodes) {
     d.node_x.push_back(n[0]);
@@ -53,9 +53,7 @@ TEST(MacroAnchor, WireGradientIsBboxAware) {
           {45, 10,  0,  0},
           {44, 12,  0,  0}
   },
-      1,
-      {0},
-      {{0, 1}, {2, 0, 3}, {0, 4, 5}});
+      1, {0}, {{0, 1}, {2, 0, 3}, {0, 4, 5}});
   const auto g = pl::macro_wire_gradients(d, {0});
   ASSERT_EQ(g.size(), 1u);
   // x: left extreme of net A (-1) and of net C (-1/2); strictly inside net B.
@@ -81,9 +79,7 @@ TEST(MacroAnchor, SwapGainIsExactIncidentHpwl) {
           {85, 45,  0,  0},
           { 5, 45,  0,  0}
   },
-      2,
-      {0, 1},
-      {{0, 2}, {1, 3}});
+      2, {0, 1}, {{0, 2}, {1, 3}});
   const std::pair<double, double> c0{15, 45}, c1{75, 45};
   // Before: |85-10.5| + |5-70.5| = 74.5 + 65.5; after: |85-70.5| + |5-10.5| = 14.5 + 5.5.
   EXPECT_DOUBLE_EQ(pl::macro_swap_gain(d, 0, 1, c0, c1), (14.5 + 5.5) - (74.5 + 65.5));
@@ -96,29 +92,25 @@ TEST(MacroAnchor, ScheduleRefreshesAndStabilizes) {
           {60, 60, 10, 10},
           {50, 50,  1,  1}
   },
-      3,
-      {0, 1},
-      {{0, 2}, {1, 2}});
+      3, {0, 1}, {{0, 2}, {1, 2}});
   pl::Macro_anchor_options o;
-  o.enabled              = true;
-  o.start_overflow       = 1;  // any overflow starts
-  o.milestones           = {};
-  o.refresh_interval     = 10;
-  o.ramp                 = 2;
-  o.gate                 = 0;
-  o.settle               = 5;
-  o.final_weight         = 0;      // plain schedule: stop refreshing once the targets are stable
-  o.select               = "all";  // round-4 schedule
-  o.target_hysteresis    = 0;      // round-4 targets (the default 0.5 keeps moving them toward the previous ones)
-  o.swaps                = false;
-  o.final_targets        = false;
-  o.spring_length        = 0;
-  int              calls = 0;
+  o.enabled = true;
+  o.start_overflow = 1;  // any overflow starts
+  o.milestones = {};
+  o.refresh_interval = 10;
+  o.ramp = 2;
+  o.gate = 0;
+  o.settle = 5;
+  o.final_weight = 0;       // plain schedule: stop refreshing once the targets are stable
+  o.select = "all";         // round-4 schedule
+  o.target_hysteresis = 0;  // round-4 targets (the default 0.5 keeps moving them toward the previous ones)
+  o.swaps = false;
+  o.final_targets = false;
+  o.spring_length = 0;
+  int calls = 0;
   // Fake legalization: macro 0 moves +3 in x, macro 1 stays.
   pl::Macro_anchor anchor(
-      o,
-      {0, 1},
-      100,
+      o, {0, 1}, 100,
       [&](dp::Design& p, bool) {
         ++calls;
         p.node_x[0] += 3;
@@ -160,30 +152,26 @@ TEST(MacroAnchor, RestartAnchorsTheReindexedMacros) {
           {60, 60, 10, 10},
           {50, 50,  1,  1}
   },
-      3,
-      {0, 1},
-      nets);
+      3, {0, 1}, nets);
   auto second_order = make(
       {
           {60, 60, 10, 10},
           {10, 10, 10, 10},
           {50, 50,  1,  1}
   },
-      3,
-      {0, 1},
-      nets);
+      3, {0, 1}, nets);
   pl::Macro_anchor_options o;
-  o.enabled           = true;
-  o.start_overflow    = 1;
-  o.milestones        = {};
-  o.refresh_interval  = 10;
-  o.gate              = 0;
-  o.settle            = 5;
-  o.select            = "all";
+  o.enabled = true;
+  o.start_overflow = 1;
+  o.milestones = {};
+  o.refresh_interval = 10;
+  o.gate = 0;
+  o.settle = 5;
+  o.select = "all";
   o.target_hysteresis = 0;
-  o.swaps             = false;
-  o.final_targets     = false;
-  o.spring_length     = 0;
+  o.swaps = false;
+  o.final_targets = false;
+  o.spring_length = 0;
   pl::Macro_anchor anchor(o, {0}, 100, [](dp::Design&, bool) {}, "");
   anchor.observe_overflow(.5);
   for (int iteration = 1; iteration <= 41; iteration += 10) {
@@ -208,13 +196,11 @@ TEST(MacroAnchor, WeightZeroMeasuresWithoutPulling) {
           {10, 10, 10, 10},
           {50, 50,  1,  1}
   },
-      2,
-      {0},
-      {{0, 1}});
+      2, {0}, {{0, 1}});
   pl::Macro_anchor_options o;
-  o.enabled        = true;
-  o.select         = "all";
-  o.weight         = 0;
+  o.enabled = true;
+  o.select = "all";
+  o.weight = 0;
   o.start_overflow = 1;
   pl::Macro_anchor anchor(o, {0}, 100, [](dp::Design& p, bool) { p.node_x[0] += 2; }, "");
   anchor.observe_overflow(0);
@@ -231,16 +217,14 @@ TEST(MacroAnchor, SwapsCrossingTargets) {
           {85, 45,  0,  0},
           { 5, 45,  0,  0}
   },
-      2,
-      {0, 1},
-      {{0, 2}, {1, 3}});
+      2, {0, 1}, {{0, 2}, {1, 3}});
   pl::Macro_anchor_options o;
-  o.enabled        = true;
+  o.enabled = true;
   o.start_overflow = 1;
-  o.milestones     = {};
-  o.swaps          = true;
-  o.ramp           = 1;
-  o.gate           = 0;
+  o.milestones = {};
+  o.swaps = true;
+  o.ramp = 1;
+  o.gate = 0;
   pl::Macro_anchor anchor(o, {0, 1}, 200, [](dp::Design&, bool) {}, "");
   anchor.observe_overflow(0);
   auto pulls = anchor.update(d, 1);
@@ -263,16 +247,14 @@ TEST(MacroAnchor, SwapJumpExchangesPositionsOnce) {
           {85, 45,  0,  0},
           { 5, 45,  0,  0}
   },
-      2,
-      {0, 1},
-      {{0, 2}, {1, 3}});
+      2, {0, 1}, {{0, 2}, {1, 3}});
   pl::Macro_anchor_options o;
-  o.enabled        = true;
+  o.enabled = true;
   o.start_overflow = 1;
-  o.milestones     = {};
-  o.swaps          = true;
-  o.swap_jump      = true;
-  o.swap_lock      = 0;
+  o.milestones = {};
+  o.swaps = true;
+  o.swap_jump = true;
+  o.swap_lock = 0;
   pl::Macro_anchor anchor(o, {0, 1}, 200, [](dp::Design&, bool) {}, "");
   anchor.observe_overflow(0);
   auto pulls = anchor.update(d, 1);
@@ -295,13 +277,11 @@ TEST(MacroAnchor, SwapRequiresCrossingGradientsAndSize) {
           {85, 45,  0,  0},
           { 5, 45,  0,  0}
   },
-      2,
-      {0, 1},
-      {{0, 2}, {1, 3}});
+      2, {0, 1}, {{0, 2}, {1, 3}});
   pl::Macro_anchor_options o;
-  o.enabled        = true;
+  o.enabled = true;
   o.start_overflow = 1;
-  o.swaps          = true;
+  o.swaps = true;
   pl::Macro_anchor anchor(o, {0, 1}, 200, [](dp::Design&, bool) {}, "");
   anchor.observe_overflow(0);
   ASSERT_TRUE(anchor.update(d, 1).has_value());
@@ -314,9 +294,7 @@ TEST(MacroAnchor, SwapRequiresCrossingGradientsAndSize) {
           { 2, 45,  0,  0},
           {95, 45,  0,  0}
   },
-      2,
-      {0, 1},
-      {{0, 2}, {1, 3}});
+      2, {0, 1}, {{0, 2}, {1, 3}});
   pl::Macro_anchor other(o, {0, 1}, 200, [](dp::Design&, bool) {}, "");
   other.observe_overflow(0);
   ASSERT_TRUE(other.update(e, 1).has_value());
@@ -331,21 +309,19 @@ TEST(MacroAnchor, NativeTargetsAreLegalAndHonorHalo) {
           {35, 32, 20, 20},
           { 5,  5,  1,  1}
   },
-      3,
-      {0, 1},
-      {{0, 2}, {1, 2}});
+      3, {0, 1}, {{0, 2}, {1, 2}});
   d.node_halo_x = {2, 2, 0};
   d.node_halo_y = {2, 2, 0};
   pl::Native_target_config config;
   config.bins_x = config.bins_y = 8;
-  int after                     = 0;
-  config.after_macro_legalize   = [&](dp::Design& physical, bool) {
+  int after = 0;
+  config.after_macro_legalize = [&](dp::Design& physical, bool) {
     ++after;
     // The host chain sees physical (unpadded) sizes.
     EXPECT_DOUBLE_EQ(physical.node_size_x[0], 20);
   };
-  auto       copy = d;
-  const auto gen  = pl::native_target_generator(config);
+  auto copy = d;
+  const auto gen = pl::native_target_generator(config);
   gen(copy, false);
   EXPECT_EQ(after, 1);
   EXPECT_DOUBLE_EQ(copy.node_size_x[0], 20);
@@ -366,12 +342,10 @@ TEST(MacroAnchor, InflationRampsToZeroAtFirstRefresh) {
           {10, 10, 10, 10},
           {50, 50,  1,  1}
   },
-      2,
-      {0},
-      {{0, 1}});
+      2, {0}, {{0, 1}});
   pl::Macro_anchor_options o;
-  o.enabled        = true;
-  o.inflate        = .04;
+  o.enabled = true;
+  o.inflate = .04;
   o.start_overflow = .3;
   pl::Macro_anchor anchor(o, {0}, 500, [](dp::Design&, bool) {}, "");
   EXPECT_DOUBLE_EQ(anchor.density_margin(), .04);  // before any GP sample
@@ -392,22 +366,18 @@ TEST(MacroAnchor, LateRefreshesRunExpensivePasses) {
           {10, 10, 10, 10},
           {50, 50,  1,  1}
   },
-      2,
-      {0},
-      {{0, 1}});
+      2, {0}, {{0, 1}});
   pl::Macro_anchor_options o;
-  o.enabled              = true;
-  o.start_overflow       = 1;
-  o.milestones           = {};
-  o.refresh_interval     = 10;
-  o.settle               = 5;
+  o.enabled = true;
+  o.start_overflow = 1;
+  o.milestones = {};
+  o.refresh_interval = 10;
+  o.settle = 5;
   o.dead_space_refreshes = 2;
   std::vector<std::pair<int, bool>> calls;
-  int                               now = 0;
-  pl::Macro_anchor                  anchor(
-      o,
-      {0},
-      100,
+  int now = 0;
+  pl::Macro_anchor anchor(
+      o, {0}, 100,
       [&](dp::Design& p, bool late) {
         calls.push_back({now, late});
         p.node_x[0] += now % 7;  // keep the targets moving so periodic refreshes continue
@@ -429,11 +399,11 @@ TEST(MacroAnchor, RejectsInvalidPolicy) {
   pl::Macro_anchor_options o;
   o.weight = 9;
   EXPECT_THROW(pl::validate_macro_anchor_options(o), std::invalid_argument);
-  o.weight  = 2;  // above one is allowed: the native pull cap follows the weight
+  o.weight = 2;  // above one is allowed: the native pull cap follows the weight
   o.inflate = .5;
   EXPECT_THROW(pl::validate_macro_anchor_options(o), std::invalid_argument);
-  o.inflate    = 0;
-  o.weight     = .5;
+  o.inflate = 0;
+  o.weight = .5;
   o.milestones = {.1, .2};
   EXPECT_THROW(pl::validate_macro_anchor_options(o), std::invalid_argument);
 }
@@ -449,9 +419,7 @@ TEST(MacroAnchor, EdgeClassificationFollowsChains) {
           {50, 87, 10, 10},
           {50, 50,  1,  1}
   },
-      5,
-      {0, 1, 2, 3},
-      {{0, 4}});
+      5, {0, 1, 2, 3}, {{0, 4}});
   std::vector<std::pair<double, double>> t;
   for (int i = 0; i < 4; ++i) {
     t.push_back({d.node_x[i] + 5, d.node_y[i] + 5});
@@ -474,20 +442,18 @@ TEST(MacroAnchor, EdgeRandomSelects) {
           {60, 60, 10, 10},
           {50, 50,  1,  1}
   },
-      6,
-      {0, 1, 2, 3, 4},
-      {{0, 5}});
+      6, {0, 1, 2, 3, 4}, {{0, 5}});
   pl::Macro_anchor_options o;
-  o.enabled         = true;
-  o.start_overflow  = 1;
-  o.milestones      = {};
-  o.ramp            = 1;
-  o.gate            = 0;
-  o.select          = "edge+random";
-  o.edge_weight     = 4;
-  o.random_weight   = 1;
+  o.enabled = true;
+  o.start_overflow = 1;
+  o.milestones = {};
+  o.ramp = 1;
+  o.gate = 0;
+  o.select = "edge+random";
+  o.edge_weight = 4;
+  o.random_weight = 1;
   o.random_fraction = .5;
-  o.spring_length   = .1;
+  o.spring_length = .1;
   o.channel_x = o.channel_y = 2;
   pl::Macro_anchor anchor(o, {0, 1, 2, 3, 4}, 1000, [](dp::Design& p, bool) { p.node_x[1] += 1; }, "");
   anchor.observe_overflow(.5);
@@ -521,9 +487,7 @@ TEST(MacroAnchor, EdgeChainsRunAwayFromTheirEdge) {
           {48, 40, 10, 10},
           {50, 50,  1,  1}
   },
-      5,
-      {0, 1, 2, 3},
-      {{0, 4}});
+      5, {0, 1, 2, 3}, {{0, 4}});
   std::vector<std::pair<double, double>> t;
   for (int i = 0; i < 4; ++i) {
     t.push_back({d.node_x[i] + 5, d.node_y[i] + 5});
@@ -534,10 +498,10 @@ TEST(MacroAnchor, EdgeChainsRunAwayFromTheirEdge) {
   EXPECT_FALSE(e[2]);
   EXPECT_FALSE(e[3]);
   t[3].first = 24 + 5 + 10;  // x 34..44: gap 12 from macro 1: free
-  e          = pl::edge_anchored_macros(d, {0, 1, 2, 3}, t, 2, 2);
+  e = pl::edge_anchored_macros(d, {0, 1, 2, 3}, t, 2, 2);
   EXPECT_FALSE(e[3]);
   t[3].first = 24 + 5;  // x 24..34: gap 2 from macro 1, center 29 in the left half: chained
-  e          = pl::edge_anchored_macros(d, {0, 1, 2, 3}, t, 2, 2);
+  e = pl::edge_anchored_macros(d, {0, 1, 2, 3}, t, 2, 2);
   EXPECT_TRUE(e[3]);
 }
 
@@ -548,9 +512,7 @@ TEST(MacroAnchor, EdgeWithoutChains) {
           {12, 40, 10, 10},
           {50, 50,  1,  1}
   },
-      3,
-      {0, 1},
-      {{0, 2}});
+      3, {0, 1}, {{0, 2}});
   const std::vector<std::pair<double, double>> t{
       { 5, 45},
       {17, 45}
@@ -568,18 +530,16 @@ TEST(MacroAnchor, FinalTargetsSeedTheHardPass) {
           {10, 10, 10, 10},
           { 0, 10,  1,  1}
   },
-      2,
-      {0},
-      {{0, 1}});
+      2, {0}, {{0, 1}});
   pl::Macro_anchor_options o;
-  o.enabled        = true;
+  o.enabled = true;
   o.start_overflow = 1;
-  o.final_targets  = true;
+  o.final_targets = true;
   o.dead_space_refreshes = 0;  // no late pass: every refresh is comparable
   pl::Macro_anchor anchor(o, {0}, 100, [](dp::Design& p, bool) { p.node_x[0] += 4; }, "");
   anchor.observe_overflow(0);
   ASSERT_TRUE(anchor.update(d, 1).has_value());
-  auto final      = d;
+  auto final = d;
   final.node_x[0] = 12;  // GP drifted 2 short of the target (14)
   anchor.before_legalize(final);
   EXPECT_DOUBLE_EQ(final.node_x[0], 14);
@@ -602,19 +562,15 @@ TEST(MacroAnchor, FinalPassKeepsTheLowerHpwlLegalSet) {
           {10, 10, 10, 10},
           {50, 10,  1,  1}
   },
-      2,
-      {0},
-      {{0, 1}});
+      2, {0}, {{0, 1}});
   pl::Macro_anchor_options o;
-  o.enabled              = true;
-  o.start_overflow       = 1;
-  o.final_targets        = true;
+  o.enabled = true;
+  o.start_overflow = 1;
+  o.final_targets = true;
   o.dead_space_refreshes = 0;  // no late pass: every refresh is comparable
-  int              calls = 0;
+  int calls = 0;
   pl::Macro_anchor anchor(
-      o,
-      {0},
-      100,
+      o, {0}, 100,
       [&](dp::Design& p, bool) {
         ++calls;
         p.node_x[0] += 4;
@@ -622,7 +578,7 @@ TEST(MacroAnchor, FinalPassKeepsTheLowerHpwlLegalSet) {
       "");
   anchor.observe_overflow(0);
   ASSERT_TRUE(anchor.update(d, 1).has_value());
-  auto final      = d;
+  auto final = d;
   final.node_x[0] = 12;
   anchor.before_legalize(final);
   EXPECT_EQ(calls, 2);  // one refresh plus the final re-legalization
@@ -639,14 +595,12 @@ TEST(MacroAnchor, SparseStartWaitsForMacroMotion) {
           {10, 10, 10, 10},
           {50, 50,  1,  1}
   },
-      2,
-      {0},
-      {{0, 1}});
+      2, {0}, {{0, 1}});
   pl::Macro_anchor_options o;
-  o.enabled          = true;
-  o.start_overflow   = .15;
+  o.enabled = true;
+  o.start_overflow = .15;
   o.refresh_interval = 10;
-  o.settle           = 0;
+  o.settle = 0;
   pl::Macro_anchor anchor(o, {0}, 1000, [](dp::Design&, bool) {}, "");
   anchor.observe_overflow(.1);
   EXPECT_FALSE(anchor.update(d, 1).has_value());  // no motion window yet
@@ -669,24 +623,19 @@ TEST(MacroAnchor, EdgeStableAnchorsOnlySteadyTargets) {
           {600, 600, 10, 10},
           {500, 500,  1,  1}
   },
-      3,
-      {0, 1},
-      {{0, 2}, {1, 2}},
-      1000);
+      3, {0, 1}, {{0, 2}, {1, 2}}, 1000);
   pl::Macro_anchor_options o;
-  o.enabled              = true;
-  o.start_overflow       = 1;
-  o.select               = "edge+stable";
-  o.refresh_interval     = 10;
-  o.ramp                 = 2;
-  o.gate                 = 0;
-  o.swaps                = false;
-  o.target_hysteresis    = 0;
-  int              round = 0;
+  o.enabled = true;
+  o.start_overflow = 1;
+  o.select = "edge+stable";
+  o.refresh_interval = 10;
+  o.ramp = 2;
+  o.gate = 0;
+  o.swaps = false;
+  o.target_hysteresis = 0;
+  int round = 0;
   pl::Macro_anchor anchor(
-      o,
-      {0, 1},
-      1000,
+      o, {0, 1}, 1000,
       [&](dp::Design& p, bool) {
         p.node_x[0] = 300;
         p.node_x[1] = 600 + 50 * ++round;
@@ -711,18 +660,14 @@ TEST(MacroAnchor, FinalPassReplacesAnEarlySetThatSkippedTheLatePasses) {
           {10, 10, 10, 10},
           { 0, 10,  1,  1}
   },
-      2,
-      {0},
-      {{0, 1}});
+      2, {0}, {{0, 1}});
   pl::Macro_anchor_options o;
-  o.enabled        = true;
+  o.enabled = true;
   o.start_overflow = 1;
-  o.final_targets  = true;
+  o.final_targets = true;
   std::vector<bool> lates;
-  pl::Macro_anchor  anchor(
-      o,
-      {0},
-      1000,
+  pl::Macro_anchor anchor(
+      o, {0}, 1000,
       [&](dp::Design& p, bool late) {
         lates.push_back(late);
         p.node_x[0] += 4;
@@ -730,7 +675,7 @@ TEST(MacroAnchor, FinalPassReplacesAnEarlySetThatSkippedTheLatePasses) {
       "");
   anchor.observe_overflow(0);
   ASSERT_TRUE(anchor.update(d, 1).has_value());
-  auto final      = d;
+  auto final = d;
   final.node_x[0] = 12;
   anchor.before_legalize(final);
   EXPECT_EQ(lates, (std::vector<bool>{false, true}));
@@ -740,9 +685,7 @@ TEST(MacroAnchor, FinalPassReplacesAnEarlySetThatSkippedTheLatePasses) {
   EXPECT_DOUBLE_EQ(final.node_x[0], 17);
   // When even the fresh legalization fails, the early set seeds the pass but the host chain still runs.
   pl::Macro_anchor failing(
-      o,
-      {0},
-      1000,
+      o, {0}, 1000,
       [&, n = 0](dp::Design& p, bool) mutable {
         if (n++) {
           throw std::runtime_error("no legal set");

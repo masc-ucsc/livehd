@@ -24,7 +24,7 @@ namespace livehd::domplace::timing::test {
 // FF: clk-to-Q 10 rise / 20 fall, setup 5 rise / 8 fall, CLK 3 fF.
 // FFQN: a QN-only register (next state !D), QN clk-to-Q 12 rise / 22 fall.
 // INV: 10 rise / 20 fall, A 2 fF. BUF: 5 rise / 7 fall, A 1 fF.
-inline const char*       kLiberty = R"(
+inline const char* kLiberty = R"(
 library(test) {time_unit:"1ps";capacitive_load_unit(1,ff);default_input_pin_cap:1;
   cell(INV) {area:1; pin(A){direction:input;capacitance:2;}
     pin(Y){direction:output;function:"!A";timing(){related_pin:A;timing_sense:negative_unate;
@@ -51,9 +51,9 @@ library(test) {time_unit:"1ps";capacitive_load_unit(1,ff);default_input_pin_cap:
       rise_transition(scalar){values("2");}fall_transition(scalar){values("3");}}}}
 })";
 // One master with rails R0 and R1 in two variants: v0 on FF, v1 on FFQN.
-inline const std::string kBase    = "__lhd_domino_00000000000000aa";
-inline const std::string kDomino  = kBase + "_v0_t0";
-inline const std::string kQn      = kBase + "_v1_t0";
+inline const std::string kBase = "__lhd_domino_00000000000000aa";
+inline const std::string kDomino = kBase + "_v0_t0";
+inline const std::string kQn = kBase + "_v1_t0";
 
 struct Sidecar {
   std::map<std::string, std::optional<double>> stage{
@@ -67,11 +67,11 @@ struct Sidecar {
   // eval_delay_ps and precharge_ps are written into every variant's timing
   // record (per-variant since schema 3); the rest into the stage model. Every
   // coefficient's recorded source is `source`.
-  std::string                                      source  = "logical-effort-estimate";
-  std::optional<double>                            rail_ff = 2, clock_ff = 4, fo4 = 10;
-  std::optional<double>                            r1_ff;  // R1's own capacitance when set, else rail_ff
-  std::array<std::optional<double>, 2>             setup_capture{5, 7};
-  std::array<std::optional<double>, 2>             eval_variant;  // when set, this variant's eval_delay_ps
+  std::string source = "logical-effort-estimate";
+  std::optional<double> rail_ff = 2, clock_ff = 4, fo4 = 10;
+  std::optional<double> r1_ff;  // R1's own capacitance when set, else rail_ff
+  std::array<std::optional<double>, 2> setup_capture{5, 7};
+  std::array<std::optional<double>, 2> eval_variant;           // when set, this variant's eval_delay_ps
   std::vector<std::pair<std::string, std::string>> instances;  // (state, master)
 
   // Write a bundle directory: the sidecar, an empty LEF and the stand-in
@@ -82,9 +82,9 @@ struct Sidecar {
     std::filesystem::create_directories(dir);
     std::ofstream(dir / kBundleLef) << "";
     std::ofstream(dir / kBundleAccess) << physical::Row_access_convention{}.identity();
-    rapidjson::StringBuffer                    buffer;
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
-    const auto                                 real = [&](const char* key, std::optional<double> value) {
+    const auto real = [&](const char* key, std::optional<double> value) {
       w.Key(key);
       value ? w.Double(*value) : w.Null();
     };

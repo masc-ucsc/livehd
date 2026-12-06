@@ -40,10 +40,10 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiPropType::defiPropType() { Init(); }
 
 void defiPropType::Init() {
-  numProperties_       = 0;
+  numProperties_ = 0;
   propertiesAllocated_ = 0;
-  propNames_           = 0;
-  propTypes_           = 0;
+  propNames_ = 0;
+  propTypes_ = 0;
 }
 
 void defiPropType::Clear() {
@@ -52,7 +52,7 @@ void defiPropType::Clear() {
   for (i = 0; i < numProperties_; i++) {
     free(propNames_[i]);
   }
-  numProperties_       = 0;
+  numProperties_ = 0;
   propertiesAllocated_ = 0;
 }
 
@@ -74,7 +74,7 @@ void defiPropType::setPropType(const char* name, const char type) {
   if (numProperties_ == propertiesAllocated_) {
     bumpProps();
   }
-  len                        = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProperties_] = (char*)malloc(len);
   strcpy(propNames_[numProperties_], name);
   propTypes_[numProperties_] = type;
@@ -82,15 +82,15 @@ void defiPropType::setPropType(const char* name, const char type) {
 }
 
 void defiPropType::bumpProps() {
-  int    lim = propertiesAllocated_;
-  int    news;
+  int lim = propertiesAllocated_;
+  int news;
   char** newpn;
-  char*  newt;
+  char* newt;
 
   news = lim ? lim + lim : 2;
 
   newpn = (char**)malloc(sizeof(char*) * news);
-  newt  = (char*)malloc(sizeof(char) * news);
+  newt = (char*)malloc(sizeof(char) * news);
 
   lim = propertiesAllocated_ = news;
 
@@ -98,7 +98,7 @@ void defiPropType::bumpProps() {
     int i;
     for (i = 0; i < numProperties_; i++) {
       newpn[i] = propNames_[i];
-      newt[i]  = propTypes_[i];
+      newt[i] = propTypes_[i];
     }
     free((char*)(propNames_));
     free((char*)(propTypes_));

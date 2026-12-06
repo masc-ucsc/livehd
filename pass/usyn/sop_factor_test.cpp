@@ -10,7 +10,7 @@ namespace livehd::usyn {
 namespace {
 std::vector<uint64_t> evaluate(const Xag& graph, std::span<const Xsignal> outputs, uint32_t base) {
   std::vector<uint64_t> values(graph.size());
-  const auto            value = [&](Xsignal signal) { return signal.inverted ? ~values[signal.id] : values[signal.id]; };
+  const auto value = [&](Xsignal signal) { return signal.inverted ? ~values[signal.id] : values[signal.id]; };
   for (Id id = 1; id < graph.size(); ++id) {
     const auto& node = graph.node(id);
     if (node.kind == Xag::Kind::source) {
@@ -41,8 +41,8 @@ void equivalent(const Xag& graph, std::span<const Xsignal> outputs, const Sop_re
 }  // namespace
 
 TEST(SopFactor, ExhaustiveWideDecodedMuxOnTwentyIndependentInputs) {
-  Xag                     graph;
-  std::array<Xsignal, 4>  select;
+  Xag graph;
+  std::array<Xsignal, 4> select;
   std::array<Xsignal, 16> data;
   for (uint32_t i = 0; i < 4; ++i) {
     select[i] = graph.input(std::to_string(i));
@@ -59,22 +59,22 @@ TEST(SopFactor, ExhaustiveWideDecodedMuxOnTwentyIndependentInputs) {
     root = graph.lor(root, product);
   }
   const std::array outputs{root, ~root, select[1]};
-  Budget           work{10000000};
-  const auto       result = factor_sop(graph, outputs, work, 10000);
+  Budget work{10000000};
+  const auto result = factor_sop(graph, outputs, work, 10000);
   equivalent(graph, outputs, result);
   EXPECT_GT(result.roots, 0U);
   EXPECT_GT(result.cofactors, 0U);
 }
 
 TEST(SopFactor, DependentComputedAtomsSparseTermsAndContradictionsAreExact) {
-  Xag              graph;
-  const auto       a = graph.input("a"), b = graph.input("b"), c = graph.input("c"), d = graph.input("d");
-  const auto       selector = graph.lxor(a, b);
-  const auto       root     = graph.lor(graph.land(selector, graph.land(a, c)), graph.land(~selector, graph.land(a, d)));
-  const auto       shared   = graph.lor(root, graph.land(a, graph.land(b, ~c)));
+  Xag graph;
+  const auto a = graph.input("a"), b = graph.input("b"), c = graph.input("c"), d = graph.input("d");
+  const auto selector = graph.lxor(a, b);
+  const auto root = graph.lor(graph.land(selector, graph.land(a, c)), graph.land(~selector, graph.land(a, d)));
+  const auto shared = graph.lor(root, graph.land(a, graph.land(b, ~c)));
   const std::array outputs{root, shared, graph.lxor(root, shared)};
-  Budget           work{1000000};
-  const auto       result = factor_sop(graph, outputs, work, 10000);
+  Budget work{1000000};
+  const auto result = factor_sop(graph, outputs, work, 10000);
   equivalent(graph, outputs, result);
   EXPECT_GT(result.cofactors, 0U);
 }
@@ -82,7 +82,7 @@ TEST(SopFactor, DependentComputedAtomsSparseTermsAndContradictionsAreExact) {
 TEST(SopFactor, ExhaustiveGeneratedProductsPreserveLiteralPolarityAndSharing) {
   std::mt19937 random(5123);
   for (uint32_t trial = 0; trial < 100; ++trial) {
-    Xag                  graph;
+    Xag graph;
     std::vector<Xsignal> inputs;
     for (uint32_t i = 0; i < 8; ++i) {
       inputs.push_back(graph.input(std::to_string(i)));
@@ -100,9 +100,9 @@ TEST(SopFactor, ExhaustiveGeneratedProductsPreserveLiteralPolarityAndSharing) {
       root = graph.lor(root, product);
     }
     const std::array outputs{root, ~root, inputs[0]};
-    Budget           work{1000000}, replay{1000000};
-    const auto       first  = factor_sop(graph, outputs, work, 10000);
-    const auto       second = factor_sop(graph, outputs, replay, 10000);
+    Budget work{1000000}, replay{1000000};
+    const auto first = factor_sop(graph, outputs, work, 10000);
+    const auto second = factor_sop(graph, outputs, replay, 10000);
     equivalent(graph, outputs, first);
     EXPECT_EQ(first.outputs, second.outputs);
     EXPECT_EQ(first.graph.size(), second.graph.size());
@@ -111,11 +111,11 @@ TEST(SopFactor, ExhaustiveGeneratedProductsPreserveLiteralPolarityAndSharing) {
 }
 
 TEST(SopFactor, SearchRefusalPublishesNoIncompleteAlternative) {
-  Xag              graph;
-  const auto       a = graph.input("a"), b = graph.input("b"), c = graph.input("c");
+  Xag graph;
+  const auto a = graph.input("a"), b = graph.input("b"), c = graph.input("c");
   const std::array outputs{graph.lor(graph.land(a, b), graph.land(~a, c))};
-  Budget           tiny{1};
-  const auto       stopped = factor_sop(graph, outputs, tiny);
+  Budget tiny{1};
+  const auto stopped = factor_sop(graph, outputs, tiny);
   EXPECT_EQ(stopped.status, Status::search_exhausted);
   EXPECT_TRUE(stopped.outputs.empty());
   EXPECT_EQ(stopped.graph.size(), 1U);

@@ -19,10 +19,10 @@
 
 namespace {
 namespace bench = livehd::bench;
-namespace fs    = std::filesystem;
+namespace fs = std::filesystem;
 
 std::string slurp(const fs::path& path) {
-  std::ifstream      in(path, std::ios::binary);
+  std::ifstream in(path, std::ios::binary);
   std::ostringstream text;
   text << in.rdbuf();
   return text.str();
@@ -36,8 +36,8 @@ fs::path fresh_dir(std::string_view name) {
 }
 
 void burn(int milliseconds) {
-  const auto        until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
-  volatile unsigned sink  = 0;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds);
+  volatile unsigned sink = 0;
   while (std::chrono::steady_clock::now() < until) {
     sink = sink + 1;
   }
@@ -47,7 +47,7 @@ struct Trace {
   rapidjson::Document doc;
   explicit Trace(const std::string& text) { doc.Parse(text.c_str()); }
 
-  bool                                 valid() const { return !doc.HasParseError() && doc.IsArray(); }
+  bool valid() const { return !doc.HasParseError() && doc.IsArray(); }
   // the events of one type, optionally of one name
   std::vector<const rapidjson::Value*> events(std::string_view ph, std::string_view name = {}) const {
     std::vector<const rapidjson::Value*> out;
@@ -76,10 +76,10 @@ TEST(Bench, NothingIsRecordedUntilStarted) {
 }
 
 TEST(Bench, PhasesSlicesAndWorkersReachTheTrace) {
-  const auto    dir = fresh_dir("flow");
+  const auto dir = fresh_dir("flow");
   bench::Config config;
-  config.path         = (dir / "trace.json").string();
-  config.process      = "bench test";
+  config.path = (dir / "trace.json").string();
+  config.process = "bench test";
   config.min_slice_us = 0;
   ASSERT_TRUE(bench::start(config));
   EXPECT_TRUE(bench::on());
@@ -150,9 +150,9 @@ TEST(Bench, PhasesSlicesAndWorkersReachTheTrace) {
 }
 
 TEST(Bench, ALongStepOnOneThreadIsPointedAt) {
-  const auto    dir = fresh_dir("serial");
+  const auto dir = fresh_dir("serial");
   bench::Config config;
-  config.path    = (dir / "trace.json").string();
+  config.path = (dir / "trace.json").string();
   config.process = "bench test";
   ASSERT_TRUE(bench::start(config));
   {
@@ -180,16 +180,16 @@ TEST(Bench, ALongStepOnOneThreadIsPointedAt) {
 }
 
 TEST(Bench, ShortSlicesAreCountedButNotKept) {
-  const auto    dir = fresh_dir("short");
+  const auto dir = fresh_dir("short");
   bench::Config config;
-  config.path         = (dir / "trace.json").string();
-  config.process      = "bench test";
+  config.path = (dir / "trace.json").string();
+  config.process = "bench test";
   config.min_slice_us = 10'000'000;
   ASSERT_TRUE(bench::start(config));
   for (int i = 0; i < 100; ++i) {
     LHD_BENCH("pass", "tiny");
   }
-  const auto  report = bench::finish();
+  const auto report = bench::finish();
   const Trace trace(slurp(report.trace));
   ASSERT_TRUE(trace.valid());
   EXPECT_TRUE(trace.events("X").empty());
@@ -199,16 +199,16 @@ TEST(Bench, ShortSlicesAreCountedButNotKept) {
 }
 
 TEST(Bench, TracksAreReusedByLaterThreads) {
-  const auto    dir = fresh_dir("lanes");
+  const auto dir = fresh_dir("lanes");
   bench::Config config;
-  config.path         = (dir / "trace.json").string();
-  config.process      = "bench test";
+  config.path = (dir / "trace.json").string();
+  config.process = "bench test";
   config.min_slice_us = 0;
   ASSERT_TRUE(bench::start(config));
   for (int round = 0; round < 8; ++round) {
     livehd::run_workers(2, [](size_t) { burn(2); });
   }
-  const auto  report = bench::finish();
+  const auto report = bench::finish();
   const Trace trace(slurp(report.trace));
   ASSERT_TRUE(trace.valid());
   std::set<int> tracks;
@@ -221,9 +221,9 @@ TEST(Bench, TracksAreReusedByLaterThreads) {
 }
 
 TEST(Bench, AnInterruptedRunLeavesTheTraceSoFar) {
-  const auto    dir = fresh_dir("partial");
+  const auto dir = fresh_dir("partial");
   bench::Config config;
-  config.path    = (dir / "trace.json").string();
+  config.path = (dir / "trace.json").string();
   config.process = "bench test";
   ASSERT_TRUE(bench::start(config));
   bench::Scope step;
@@ -241,12 +241,12 @@ TEST(Bench, AnInterruptedRunLeavesTheTraceSoFar) {
 }
 
 TEST(Bench, AChildProcessWritesAFragmentItsParentMerges) {
-  const auto    dir = fresh_dir("children");
+  const auto dir = fresh_dir("children");
   // a child: its events go to the directory its parent named
   bench::Config child;
   child.children_dir = (dir / "kept").string();
-  child.fragment     = true;
-  child.process      = "lhd --worker";
+  child.fragment = true;
+  child.process = "lhd --worker";
   child.min_slice_us = 0;
   fs::create_directories(child.children_dir);
   ASSERT_TRUE(bench::start(child));
@@ -262,7 +262,7 @@ TEST(Bench, AChildProcessWritesAFragmentItsParentMerges) {
 
   // the parent: merges what its children left, and removes the directory
   bench::Config parent;
-  parent.path    = (dir / "trace.json").string();
+  parent.path = (dir / "trace.json").string();
   parent.process = "lhd synth";
   std::string children_dir;
   ASSERT_TRUE(bench::start(parent, &children_dir));
@@ -270,7 +270,7 @@ TEST(Bench, AChildProcessWritesAFragmentItsParentMerges) {
   for (const auto& entry : fs::directory_iterator(child.children_dir)) {
     fs::copy_file(entry.path(), fs::path(children_dir) / entry.path().filename());
   }
-  const auto  report = bench::finish();
+  const auto report = bench::finish();
   const Trace trace(slurp(report.trace));
   ASSERT_TRUE(trace.valid()) << slurp(report.trace);
   EXPECT_EQ(trace.events("M", "process_name").size(), 2U);
@@ -282,10 +282,10 @@ TEST(Bench, AChildProcessWritesAFragmentItsParentMerges) {
 }
 
 TEST(Bench, AForkedChildLeavesTheTraceAlone) {
-  const auto    dir = fresh_dir("fork");
+  const auto dir = fresh_dir("fork");
   bench::Config config;
-  config.path         = (dir / "trace.json").string();
-  config.process      = "bench test";
+  config.path = (dir / "trace.json").string();
+  config.process = "bench test";
   config.min_slice_us = 0;
   ASSERT_TRUE(bench::start(config));
   bench::Scope open_across_the_fork;

@@ -12,4 +12,4 @@ namespace livehd::placement {
 // its own data pin; global placement still ignores those nets.
 inline constexpr int quadratic_seed_cohesion_pins = 64;
 void quadratic_seed(DreamPlace::native::Design& design, unsigned rounds, bool move_macros = false, double clock_cohesion = 0);
-}
+}  // namespace livehd::placement

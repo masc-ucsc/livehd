@@ -14,9 +14,9 @@ namespace livehd::graph_util {
 template <class Roots, class Definitions, class Visit_nodes>
 auto callee_first_order(const Roots& roots, const Definitions& definitions, Visit_nodes visit_nodes) {
   using Handle = typename Definitions::mapped_type;
-  std::vector<Handle>            order;
+  std::vector<Handle> order;
   absl::flat_hash_set<hhds::Gid> seen;
-  const auto                     visit = [&](auto& self, const Handle& graph) -> void {
+  const auto visit = [&](auto& self, const Handle& graph) -> void {
     if (!graph || !graph->get_io() || !seen.insert(graph->get_gid()).second) {
       return;
     }

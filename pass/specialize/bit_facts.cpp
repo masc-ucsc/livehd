@@ -34,8 +34,8 @@ std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& bu
 // Every value a shift amount can take, when they are few: a constant, the `index*scale + bias` of a word select over a
 // narrow index (affine_amount.hpp), or any value of a narrow unsigned amount. A bit of `a >> amount` is known when the
 // bit it would read is known the same for every one of them: every lane of a packed vector carries 0 there.
-constexpr int                   kAmountIndexBits = 10;
-constexpr int                   kMaxAmount       = 1 << 24;
+constexpr int kAmountIndexBits = 10;
+constexpr int kMaxAmount = 1 << 24;
 std::optional<std::vector<int>> amounts_of(const hhds::Pin_class& b, int depth = 0) {
   if (b.is_invalid() || depth > 4) {
     return std::nullopt;
@@ -104,7 +104,7 @@ std::pair<hhds::Pin_class, int> callee_output(const hhds::Pin_class& pin) {
     return {};
   }
   const auto callee = node.get_subnode_graph();
-  const auto io     = node.get_subnode_io();
+  const auto io = node.get_subnode_io();
   if (!callee || !io) {
     return {};
   }
@@ -129,8 +129,8 @@ std::vector<bool> known_zero_bits(const hhds::Pin_class& pin, int width) {
 
 Known known_bits(const hhds::Pin_class& pin, int width) {
   Known k;
-  int   budget = kVisitBudget;
-  Ctx   ctx;
+  int budget = kVisitBudget;
+  Ctx ctx;
   k.zero = facts(pin, width, 0, budget, ctx);
   budget = kVisitBudget;
   ctx.clear();
@@ -190,8 +190,8 @@ std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, i
     }
     return zero;
   }
-  const auto node          = pin.get_master_node();
-  const auto op            = gu::type_op_of(node);
+  const auto node = pin.get_master_node();
+  const auto op = gu::type_op_of(node);
   const auto all_of_inputs = [&](bool and_mode, const std::vector<hhds::Pin_class>& inputs) {
     // and_mode: zero if ANY input is zero at the bit; else zero if ALL are.
     std::vector<bool> acc(zero.size(), and_mode ? false : true);
@@ -228,8 +228,8 @@ std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, i
       for (int k = 0; k < 2; ++k) {
         const auto& c = in[static_cast<size_t>(k)];
         const auto& v = in[static_cast<size_t>(1 - k)];
-        if (c.is_const() && !gu::const_of(c).has_unknowns() && gu::const_of(c).is_integer() && !gu::const_of(c).is_negative()
-            && !v.is_const() && gu::bits_of(v) == 1 && gu::is_unsign(v)) {
+        if (c.is_const() && !gu::const_of(c).has_unknowns() && gu::const_of(c).is_integer() && !gu::const_of(c).is_negative() && !v.is_const()
+            && gu::bits_of(v) == 1 && gu::is_unsign(v)) {
           for (int i = 0; i < width; ++i) {
             zero[static_cast<size_t>(i)] = !gu::const_of(c).bit_test(i);
           }
@@ -258,7 +258,7 @@ std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, i
     for (const auto& sink : node.inp_sorted_pins()) {
       for (const auto& d : sink.get_driver_pins()) {
         const auto z = facts(d, width, depth + 1, budget, ctx);
-        int        n = 0;
+        int n = 0;
         while (n < width && z[static_cast<size_t>(n)]) {
           ++n;
         }
@@ -296,14 +296,13 @@ std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, i
   if (op == Ntype_op::Concat) {
     // sinks: (value, width) pairs, MSB lane first; lane i is p(2i), p(2i+1)
     std::vector<std::pair<hhds::Pin_class, int>> lanes;  // MSB first
-    hhds::Pin_class                              pending;
+    hhds::Pin_class pending;
     for (const auto& sink : node.inp_sorted_pins()) {
       if (sink.get_port_id() % 2 == 0) {
         pending = sink.get_driver_pin();
       } else {
         const auto w = sink.get_driver_pin();
-        if (!w.is_const() || !gu::const_of(w).is_just_i64() || gu::const_of(w).to_just_i64() < 0
-            || gu::const_of(w).to_just_i64() > (int64_t{1} << 24)) {
+        if (!w.is_const() || !gu::const_of(w).is_just_i64() || gu::const_of(w).to_just_i64() < 0 || gu::const_of(w).to_just_i64() > (int64_t{1} << 24)) {
           return zero;
         }
         lanes.emplace_back(pending, static_cast<int>(gu::const_of(w).to_just_i64()));
@@ -334,9 +333,9 @@ std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, i
     if (!amounts || amounts->empty() || static_cast<int64_t>(amounts->size()) * width > (int64_t{1} << 22)) {
       return zero;
     }
-    const int  most = *std::ranges::max_element(*amounts);
-    const int  span = op == Ntype_op::SHL ? width : width + most;
-    const auto za   = facts(a, span, depth + 1, budget, ctx);
+    const int most = *std::ranges::max_element(*amounts);
+    const int span = op == Ntype_op::SHL ? width : width + most;
+    const auto za = facts(a, span, depth + 1, budget, ctx);
     for (int i = 0; i < width; ++i) {
       bool z = true;
       for (const int sh : *amounts) {
@@ -366,13 +365,13 @@ std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, i
   if (op == Ntype_op::Set_mask) {
     // a with the window [lo, hi) replaced by the low hi-lo bits of value: the window takes the value's facts, every other bit
     // the base's (the e-graph engine's spelling of a partial write; the classic engine's is a Concat of Get_mask lanes)
-    const auto a     = gu::get_driver_of_sink_name(node, "a");
+    const auto a = gu::get_driver_of_sink_name(node, "a");
     const auto value = gu::get_driver_of_sink_name(node, "value");
     const auto range = gu::bit_range(node);
     if (!a.is_invalid() && !value.is_invalid() && range && range->second <= (1 << 24)) {
       const auto [l, h] = *range;
-      const auto za     = facts(a, width, depth + 1, budget, ctx);
-      const auto zv     = facts(value, h - l, depth + 1, budget, ctx);
+      const auto za = facts(a, width, depth + 1, budget, ctx);
+      const auto zv = facts(value, h - l, depth + 1, budget, ctx);
       for (int i = 0; i < width; ++i) {
         zero[static_cast<size_t>(i)] = (i >= l && i < h) ? zv[static_cast<size_t>(i - l)] : za[static_cast<size_t>(i)];
       }
@@ -381,11 +380,11 @@ std::vector<bool> facts_core(const hhds::Pin_class& pin, int width, int depth, i
   }
   if (op == Ntype_op::Get_mask) {
     // the half-open window [lo, hi) of a, as a non-negative value
-    const auto a     = gu::get_driver_of_sink_name(node, "a");
+    const auto a = gu::get_driver_of_sink_name(node, "a");
     const auto range = gu::bit_range(node);
     if (!a.is_invalid() && range && range->second <= (1 << 24)) {
       const auto [l, h] = *range;
-      const auto za     = facts(a, h, depth + 1, budget, ctx);
+      const auto za = facts(a, h, depth + 1, budget, ctx);
       for (int i = 0; i < width; ++i) {
         zero[static_cast<size_t>(i)] = l + i >= h || za[static_cast<size_t>(l + i)];
       }
@@ -435,7 +434,7 @@ std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& bu
     return one;
   }
   const auto node = pin.get_master_node();
-  const auto op   = gu::type_op_of(node);
+  const auto op = gu::type_op_of(node);
   const auto fill = [&](const std::vector<bool>& inner) {
     for (int i = 0; i < w && static_cast<size_t>(i) < inner.size(); ++i) {
       one[static_cast<size_t>(i)] = inner[static_cast<size_t>(i)];
@@ -476,14 +475,13 @@ std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& bu
   }
   if (op == Ntype_op::Concat) {
     std::vector<std::pair<hhds::Pin_class, int>> lanes;  // MSB first
-    hhds::Pin_class                              pending;
+    hhds::Pin_class pending;
     for (const auto& sink : node.inp_sorted_pins()) {
       if (sink.get_port_id() % 2 == 0) {
         pending = sink.get_driver_pin();
       } else {
         const auto lw = sink.get_driver_pin();
-        if (!lw.is_const() || !gu::const_of(lw).is_just_i64() || gu::const_of(lw).to_just_i64() < 0
-            || gu::const_of(lw).to_just_i64() > (int64_t{1} << 24)) {
+        if (!lw.is_const() || !gu::const_of(lw).is_just_i64() || gu::const_of(lw).to_just_i64() < 0 || gu::const_of(lw).to_just_i64() > (int64_t{1} << 24)) {
           return one;
         }
         lanes.emplace_back(pending, static_cast<int>(gu::const_of(lw).to_just_i64()));
@@ -509,9 +507,9 @@ std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& bu
     if (!amounts || amounts->empty() || static_cast<int64_t>(amounts->size()) * w > (int64_t{1} << 22)) {
       return one;
     }
-    const int  most = *std::ranges::max_element(*amounts);
-    const int  span = op == Ntype_op::SHL ? w : w + most;
-    const auto oa   = ones(a, span, depth + 1, budget, ctx);
+    const int most = *std::ranges::max_element(*amounts);
+    const int span = op == Ntype_op::SHL ? w : w + most;
+    const auto oa = ones(a, span, depth + 1, budget, ctx);
     for (int i = 0; i < w; ++i) {
       bool o = true;
       for (const int sh : *amounts) {
@@ -551,13 +549,13 @@ std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& bu
     return one;
   }
   if (op == Ntype_op::Set_mask) {
-    const auto a     = gu::get_driver_of_sink_name(node, "a");
+    const auto a = gu::get_driver_of_sink_name(node, "a");
     const auto value = gu::get_driver_of_sink_name(node, "value");
     const auto range = gu::bit_range(node);
     if (!a.is_invalid() && !value.is_invalid() && range && range->second <= (1 << 24)) {
       const auto [l, h] = *range;
-      const auto oa     = ones(a, w, depth + 1, budget, ctx);
-      const auto ov     = ones(value, h - l, depth + 1, budget, ctx);
+      const auto oa = ones(a, w, depth + 1, budget, ctx);
+      const auto ov = ones(value, h - l, depth + 1, budget, ctx);
       for (int i = 0; i < w; ++i) {
         one[static_cast<size_t>(i)] = (i >= l && i < h) ? ov[static_cast<size_t>(i - l)] : oa[static_cast<size_t>(i)];
       }
@@ -565,11 +563,11 @@ std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& bu
     return one;
   }
   if (op == Ntype_op::Get_mask) {
-    const auto a     = gu::get_driver_of_sink_name(node, "a");
+    const auto a = gu::get_driver_of_sink_name(node, "a");
     const auto range = gu::bit_range(node);
     if (!a.is_invalid() && range && range->second <= (1 << 24)) {
       const auto [l, h] = *range;
-      const auto oa     = ones(a, h, depth + 1, budget, ctx);
+      const auto oa = ones(a, h, depth + 1, budget, ctx);
       for (int i = 0; i < w && l + i < h; ++i) {
         one[static_cast<size_t>(i)] = oa[static_cast<size_t>(l + i)];
       }
@@ -582,9 +580,9 @@ std::vector<bool> ones(const hhds::Pin_class& pin, int width, int depth, int& bu
 
 hhds::Pin_class known_pin(hhds::Graph& g, const hhds::Pin_class& driver, const Known& known, int color) {
   const auto width = known.zero.size();
-  bool       all = true, any_one = false;
+  bool all = true, any_one = false;
   for (size_t i = 0; i < width; ++i) {
-    all     = all && (known.zero[i] || known.one[i]);
+    all = all && (known.zero[i] || known.one[i]);
     any_one = any_one || known.one[i];
   }
   std::string one_bits(width, '0');  // MSB first
@@ -635,7 +633,7 @@ hhds::Pin_class mask_pin(hhds::Graph& g, const hhds::Pin_class& driver, const st
 
 std::string mask_text(const std::vector<bool>& keep) {
   static constexpr char digits[] = "0123456789abcdef";
-  std::string           out;
+  std::string out;
   for (size_t base = 0; base < keep.size(); base += 4) {
     int v = 0;
     for (size_t j = 0; j < 4 && base + j < keep.size(); ++j) {

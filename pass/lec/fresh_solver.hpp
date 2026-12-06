@@ -29,8 +29,8 @@ public:
 // counter rlimit-per enforces). 0 when the statistic is unavailable.
 inline int64_t solver_resource_units(const cvc5::Solver& solver) {
   try {
-    cvc5::Statistics  st = solver.getStatistics();
-    const cvc5::Stat& v  = st.get("resource::resourceUnitsUsed");
+    cvc5::Statistics st = solver.getStatistics();
+    const cvc5::Stat& v = st.get("resource::resourceUnitsUsed");
     return v.isInt() ? static_cast<int64_t>(v.getInt()) : 0;
   } catch (...) {
     return 0;
@@ -49,40 +49,37 @@ inline void charge_solver_work(const cvc5::Solver& solver, int64_t& charged) {
 // Set it through the option's alias "reproducible-resource-limit": cvc5 lets
 // that spelling change after the solver is initialized (like tlimit-per),
 // which the incremental verify solvers need between checks.
-inline std::string rlimit_of_ticks(long long ticks) {
-  return std::to_string(livehd::work_clock::units_of_ms(std::max<long long>(1, ticks)));
-}
+inline std::string rlimit_of_ticks(long long ticks) { return std::to_string(livehd::work_clock::units_of_ms(std::max<long long>(1, ticks))); }
 // RAII: charges a raw cvc5::Solver's work to the work_clock when it goes out of
 // scope (and on each explicit charge()). Declare it AFTER the solver.
 class Solver_work_meter {
 public:
   explicit Solver_work_meter(const cvc5::Solver& solver) : solver_(solver) {}
   ~Solver_work_meter() { charge(); }
-  Solver_work_meter(const Solver_work_meter&)            = delete;
+  Solver_work_meter(const Solver_work_meter&) = delete;
   Solver_work_meter& operator=(const Solver_work_meter&) = delete;
-  void               charge() { charge_solver_work(solver_, charged_); }
+  void charge() { charge_solver_work(solver_, charged_); }
 
 private:
   const cvc5::Solver& solver_;
-  int64_t             charged_ = 0;
+  int64_t charged_ = 0;
 };
 // Assertion scopes are term-vector snapshots, never SMT push/pop. Every check
 // owns a fresh non-incremental solver; its model survives until the next check.
 // Terms and the base DAG belong to the caller's shared TermManager.
 class Fresh_solver {
 public:
-  using Attach  = std::function<void(cvc5::Solver&)>;
+  using Attach = std::function<void(cvc5::Solver&)>;
   using Capture = std::function<void(const cvc5::Solver&)>;
-  explicit Fresh_solver(cvc5::TermManager& tm, Attach attach = {}, Capture capture = {})
-      : tm_(tm), attach_(std::move(attach)), capture_(std::move(capture)) {}
+  explicit Fresh_solver(cvc5::TermManager& tm, Attach attach = {}, Capture capture = {}) : tm_(tm), attach_(std::move(attach)), capture_(std::move(capture)) {}
   ~Fresh_solver() { finish(); }
-  Fresh_solver(const Fresh_solver&)            = delete;
+  Fresh_solver(const Fresh_solver&) = delete;
   Fresh_solver& operator=(const Fresh_solver&) = delete;
-  void          setLogic(std::string_view logic) { logic_ = logic; }
-  void          setOption(std::string_view key, std::string_view value) { options_[std::string(key)] = value; }
-  void          set_profile(std::string_view name, Solver_query_ctx ctx) {
+  void setLogic(std::string_view logic) { logic_ = logic; }
+  void setOption(std::string_view key, std::string_view value) { options_[std::string(key)] = value; }
+  void set_profile(std::string_view name, Solver_query_ctx ctx) {
     profile_ = name;
-    ctx_     = ctx;
+    ctx_ = ctx;
   }
   void set_base_slicing(bool enable) { slice_base_ = enable; }
   // Rewrite arrays whose index has at most `max_index_bits` bits into
@@ -155,16 +152,16 @@ public:
 private:
   cvc5::Result check(const cvc5::Term* assumption) {
     rebuild(assumption, true);
-    checked_          = true;
-    const auto w0     = std::chrono::steady_clock::now();  // STATS (LHD_WORK_TRACE) only
-    auto       result = solver_->checkSat();
-    const auto c0     = charged_;
+    checked_ = true;
+    const auto w0 = std::chrono::steady_clock::now();  // STATS (LHD_WORK_TRACE) only
+    auto result = solver_->checkSat();
+    const auto c0 = charged_;
     charge_solver_work(*solver_, charged_);
     if (livehd::debug::env<"LHD_WORK_TRACE">() != nullptr) {  // calibration: work units vs wall, by cvc5 step kind
       std::string steps;
       try {
         cvc5::Statistics st = solver_->getStatistics();
-        const auto&      h  = st.get("resource::steps::resource");
+        const auto& h = st.get("resource::steps::resource");
         if (h.isHistogram()) {
           for (const auto& [k, v] : h.getHistogram()) {
             steps += " " + k + "=" + std::to_string(v);
@@ -172,19 +169,15 @@ private:
         }
       } catch (...) {  // NOLINT(bugprone-empty-catch) -- trace only
       }
-      std::fprintf(stderr,
-                   "[LHD_WORK] check %lld units %lld us%s\n",
-                   static_cast<long long>(charged_ - c0),
-                   static_cast<long long>(
-                       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count()),
-                   steps.c_str());
+      std::fprintf(stderr, "[LHD_WORK] check %lld units %lld us%s\n", static_cast<long long>(charged_ - c0),
+                   static_cast<long long>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count()), steps.c_str());
     }
     // UNSAT of a weaker base proves the full obligation. SAT/Unknown must be
     // rechecked against the full base; only that model can yield a witness.
     if (sliced_ && !result.isUnsat()) {
       rebuild(assumption, false);
       checked_ = true;
-      result   = solver_->checkSat();
+      result = solver_->checkSat();
       charge_solver_work(*solver_, charged_);
     }
     return result;
@@ -201,7 +194,7 @@ private:
       return keep;
     }
     std::unordered_map<cvc5::Term, std::vector<size_t>> definitions;
-    std::vector<cvc5::Term>                             todo;
+    std::vector<cvc5::Term> todo;
     for (size_t i = 0; i < assertions_.size(); ++i) {
       const auto& term = assertions_[i];
       if (i < base && term.getKind() == cvc5::Kind::EQUAL && term[0].getKind() == cvc5::Kind::CONSTANT) {
@@ -250,7 +243,7 @@ private:
   void rebuild(const cvc5::Term* assumption = nullptr, bool allow_slice = false, const std::vector<bool>* only = nullptr) {
     finish();
     const auto keep = only != nullptr ? *only : allow_slice ? slice(assumption) : std::vector<bool>(assertions_.size(), true);
-    sliced_         = std::find(keep.begin(), keep.end(), false) != keep.end();
+    sliced_ = std::find(keep.begin(), keep.end(), false) != keep.end();
     // Small arrays become per-entry bit-vectors (all-or-nothing: an array's
     // entry symbols are related to it only through the rewrite).
     std::vector<cvc5::Term> blasted;
@@ -279,8 +272,8 @@ private:
     // Every array was rewritten away: the query is array-free, and declaring
     // the array theory anyway costs cvc5 several times the solve time (a
     // two-lane 4x8 BMC miter: 11.9 s under QF_ABV, 2.6 s under QF_BV).
-    const bool  array_free = blasted_ && !blaster_->saw_large_array();
-    std::string logic      = profile_ == "intblast" ? "QF_AUFBVNIA" : logic_;
+    const bool array_free = blasted_ && !blaster_->saw_large_array();
+    std::string logic = profile_ == "intblast" ? "QF_AUFBVNIA" : logic_;
     if (array_free && logic == "QF_ABV") {
       logic = "QF_BV";
     } else if (array_free && logic == "QF_AUFBV") {
@@ -290,7 +283,7 @@ private:
     for (const auto& [key, value] : options_) {
       solver_->setOption(key, value);
     }
-    auto ctx      = ctx_;
+    auto ctx = ctx_;
     // Legacy call sites can widen the logic for int blasting or UF boxes.
     ctx.int_blast = ctx.int_blast || (logic_ == "ALL" || logic_ == "QF_AUFBVNIA") || profile_ == "intblast";
     ctx.has_boxes = ctx.has_boxes || logic_ == "QF_AUFBV";
@@ -331,19 +324,19 @@ private:
       solver_->assertFormula(*assumption);
     }
   }
-  cvc5::TermManager&                    tm_;
-  Attach                                attach_;
-  Capture                               capture_;
-  std::string                           logic_ = "QF_ABV", profile_ = "internal";
-  Solver_query_ctx                      ctx_;
-  std::map<std::string, std::string>    options_;
-  std::vector<cvc5::Term>               assertions_;
-  std::vector<size_t>                   scopes_;
-  std::unique_ptr<cvc5::Solver>         solver_;
-  livehd::work_clock::time_point        deadline_{};
-  int64_t                               charged_ = 0;
-  std::unique_ptr<Array_blaster>        blaster_;
-  uint32_t                              blast_bits_ = 0;
-  bool                                  checked_ = false, slice_base_ = false, sliced_ = false, blasted_ = false;
+  cvc5::TermManager& tm_;
+  Attach attach_;
+  Capture capture_;
+  std::string logic_ = "QF_ABV", profile_ = "internal";
+  Solver_query_ctx ctx_;
+  std::map<std::string, std::string> options_;
+  std::vector<cvc5::Term> assertions_;
+  std::vector<size_t> scopes_;
+  std::unique_ptr<cvc5::Solver> solver_;
+  livehd::work_clock::time_point deadline_{};
+  int64_t charged_ = 0;
+  std::unique_ptr<Array_blaster> blaster_;
+  uint32_t blast_bits_ = 0;
+  bool checked_ = false, slice_base_ = false, sliced_ = false, blasted_ = false;
 };
 }  // namespace livehd::lec

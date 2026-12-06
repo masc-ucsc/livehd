@@ -9,14 +9,14 @@ namespace livehd::usyn {
 std::string source_metrics_json(const livehd::synth::Lnet& source) {
   using livehd::synth::Lid;
   using livehd::synth::Lnet;
-  const auto        outputs = livehd::synth::combinational_outputs(source);
-  const auto        is_source = [&](Lid id) { return source.kind(id) == Lnet::Kind::source; };
+  const auto outputs = livehd::synth::combinational_outputs(source);
+  const auto is_source = [&](Lid id) { return source.kind(id) == Lnet::Kind::source; };
   std::vector<bool> has_source(source.size()), reachable(source.size());
   for (Lid id = 0; id < source.size(); ++id) {
     const auto fanins = source.fanins(id);
-    has_source[id]    = is_source(id) || std::any_of(fanins.begin(), fanins.end(), [&](Lid in) { return has_source[in]; });
+    has_source[id] = is_source(id) || std::any_of(fanins.begin(), fanins.end(), [&](Lid in) { return has_source[in]; });
   }
-  uint64_t      direct = 0, constant = 0;
+  uint64_t direct = 0, constant = 0;
   std::set<Lid> unique, logic;
   for (auto root : outputs) {
     reachable[root] = true;
@@ -45,13 +45,6 @@ std::string source_metrics_json(const livehd::synth::Lnet& source) {
   }
   return std::format(
       R"({{"outputs":{},"unique_outputs":{},"direct_source_outputs":{},"source_free_outputs":{},"logic_outputs":{},"unique_logic_outputs":{},"reachable_source_nodes":{},"reachable_function_nodes":{}}})",
-      outputs.size(),
-      unique.size(),
-      direct,
-      constant,
-      outputs.size() - direct - constant,
-      logic.size(),
-      sources,
-      functions);
+      outputs.size(), unique.size(), direct, constant, outputs.size() - direct - constant, logic.size(), sources, functions);
 }
 }  // namespace livehd::usyn

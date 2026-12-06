@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass_enableopt.hpp"
 
 #include <algorithm>
@@ -24,10 +24,8 @@ void Pass_enableopt::optimize(Eprp_var& var) {
   Pass_enableopt pcp(var);
 
   // Each worker owns a graph body and all analysis is invocation-local.
-  const auto hw      = std::max<size_t>(1, std::thread::hardware_concurrency());
-  const auto count   = var.graphs.size();
+  const auto hw = std::max<size_t>(1, std::thread::hardware_concurrency());
+  const auto count = var.graphs.size();
   const auto workers = std::min({count, hw, size_t{16}});
-  livehd::parallel_for_each(count, workers, [&] {
-    return [&, cp = Enableopt{}](size_t i) mutable { cp.do_trans(var.graphs[i]); };
-  });
+  livehd::parallel_for_each(count, workers, [&] { return [&, cp = Enableopt{}](size_t i) mutable { cp.do_trans(var.graphs[i]); }; });
 }

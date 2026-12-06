@@ -13,14 +13,14 @@
 
 namespace livehd::graph_util_reference {
 
-[[nodiscard]] bool inline_sub_instance(hhds::Graph* parent, const hhds::Node_class& inst, std::string_view from_pass,
-                                       hhds::Graph* def = nullptr, bool name_state = false, bool prefix_instance = true,
-                                       bool inherit_color = false, const std::optional<std::string>& state_name = std::nullopt);
+[[nodiscard]] bool inline_sub_instance(hhds::Graph* parent, const hhds::Node_class& inst, std::string_view from_pass, hhds::Graph* def = nullptr,
+                                       bool name_state = false, bool prefix_instance = true, bool inherit_color = false,
+                                       const std::optional<std::string>& state_name = std::nullopt);
 
-[[nodiscard]] int             sub_port_width(const hhds::Pin_class& port, const hhds::GraphIO& io, std::string_view name);
-[[nodiscard]] bool            driver_fits_port(const hhds::Pin_class& driver, int bits, bool is_signed);
-[[nodiscard]] bool            range_fits_port(int dbits, bool dsigned, int bits, bool is_signed);
+[[nodiscard]] int sub_port_width(const hhds::Pin_class& port, const hhds::GraphIO& io, std::string_view name);
+[[nodiscard]] bool driver_fits_port(const hhds::Pin_class& driver, int bits, bool is_signed);
+[[nodiscard]] bool range_fits_port(int dbits, bool dsigned, int bits, bool is_signed);
 [[nodiscard]] hhds::Pin_class fit_to_port(hhds::Graph& graph, const hhds::Pin_class& driver, int bits, bool is_signed);
-[[nodiscard]] std::string     sub_def_port_mismatch(const hhds::Node_class& inst, hhds::Graph* def);
+[[nodiscard]] std::string sub_def_port_mismatch(const hhds::Node_class& inst, hhds::Graph* def);
 
 }  // namespace livehd::graph_util_reference

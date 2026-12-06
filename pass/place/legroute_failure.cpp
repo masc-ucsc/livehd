@@ -10,21 +10,21 @@ namespace livehd::placement {
 
 Legroute_failure legroute_failure(const Legroute_plan_report& r, bool growth_pending, std::string_view model) {
   Legroute_failure f;
-  f.model                 = model;
-  f.growth_pending        = growth_pending;
-  f.overflow_tracks       = r.overflow_tracks;
-  f.overflow_edges        = r.overflow_edges;
-  f.unrouted              = r.unrouted;
-  f.search_limited        = r.search_limited;
+  f.model = model;
+  f.growth_pending = growth_pending;
+  f.overflow_tracks = r.overflow_tracks;
+  f.overflow_edges = r.overflow_edges;
+  f.unrouted = r.unrouted;
+  f.search_limited = r.search_limited;
   f.topology_disconnected = r.topology_disconnected;
-  f.density_full_gcells   = r.density_full_gcells;
-  f.pin_full_gcells       = r.pin_full_gcells;
-  f.hard_pin_full_gcells  = r.hard_pin_full_gcells;
-  f.route_full_gcells     = r.route_full_gcells;
-  f.density_peak          = r.density_peak;
-  f.pin_peak              = r.pin_peak;
-  f.hard_pin_peak         = r.hard_pin_peak;
-  f.route_peak            = r.route_peak;
+  f.density_full_gcells = r.density_full_gcells;
+  f.pin_full_gcells = r.pin_full_gcells;
+  f.hard_pin_full_gcells = r.hard_pin_full_gcells;
+  f.route_full_gcells = r.route_full_gcells;
+  f.density_peak = r.density_peak;
+  f.pin_peak = r.pin_peak;
+  f.hard_pin_peak = r.hard_pin_peak;
+  f.route_peak = r.route_peak;
   if (r.overflow_tracks > 0) {
     f.reasons.emplace_back("global_route_overflow");
   }
@@ -63,15 +63,8 @@ Legroute_failure legroute_failure(const Legroute_plan_report& r, bool growth_pen
 std::string Legroute_failure::worst_text(size_t n) const {
   std::string out;
   for (size_t i = 0; i < worst.size() && i < n; ++i) {
-    const auto& g  = worst[i];
-    out           += std::format("{}{} {:.2f} at gcell ({},{}) ({:.1f}, {:.1f} um)",
-                       i ? "; " : "",
-                       g.term,
-                       g.value,
-                       g.col,
-                       g.row,
-                       g.x_um,
-                       g.y_um);
+    const auto& g = worst[i];
+    out += std::format("{}{} {:.2f} at gcell ({},{}) ({:.1f}, {:.1f} um)", i ? "; " : "", g.term, g.value, g.col, g.row, g.x_um, g.y_um);
   }
   return out;
 }
@@ -80,8 +73,8 @@ std::string Legroute_failure::terms_over() const {
   std::string out;
   const struct {
     const char* name;
-    size_t      gcells;
-    double      peak;
+    size_t gcells;
+    double peak;
   } terms[] = {
       {    "route",    route_full_gcells,    route_peak},
       {  "density",  density_full_gcells,  density_peak},
@@ -102,45 +95,18 @@ std::string Legroute_failure::json() const {
     reason_list += std::format("{}\"{}\"", reason_list.empty() ? "" : ",", reason);
   }
   for (const auto& g : worst) {
-    worst_list += std::format(R"({}{{"term":"{}","col":{},"row":{},"x_um":{},"y_um":{},"value":{}}})",
-                              worst_list.empty() ? "" : ",",
-                              g.term,
-                              g.col,
-                              g.row,
-                              g.x_um,
-                              g.y_um,
-                              g.value);
+    worst_list += std::format(R"({}{{"term":"{}","col":{},"row":{},"x_um":{},"y_um":{},"value":{}}})", worst_list.empty() ? "" : ",", g.term, g.col, g.row,
+                              g.x_um, g.y_um, g.value);
   }
   return std::format(
       R"({{"failed":{},"model":"{}","growth_pending":{},"reasons":[{}],"terms_over":"{}","overflow_tracks":{},"overflow_edges":{},"unrouted":{},"search_limited":{},"topology_disconnected":{},"density_full_gcells":{},"pin_full_gcells":{},"hard_pin_full_gcells":{},"route_full_gcells":{},"density_peak":{},"pin_peak":{},"hard_pin_peak":{},"route_peak":{},"worst_gcells":[{}]}})",
-      failed,
-      model,
-      growth_pending,
-      reason_list,
-      terms_over(),
-      overflow_tracks,
-      overflow_edges,
-      unrouted,
-      search_limited,
-      topology_disconnected,
-      density_full_gcells,
-      pin_full_gcells,
-      hard_pin_full_gcells,
-      route_full_gcells,
-      density_peak,
-      pin_peak,
-      hard_pin_peak,
-      route_peak,
-      worst_list);
+      failed, model, growth_pending, reason_list, terms_over(), overflow_tracks, overflow_edges, unrouted, search_limited, topology_disconnected,
+      density_full_gcells, pin_full_gcells, hard_pin_full_gcells, route_full_gcells, density_peak, pin_peak, hard_pin_peak, route_peak, worst_list);
 }
 
 std::string Legroute_failure::line() const {
-  const auto peaks = std::format("peaks at real capacity ({} route): route {:.2f}, density {:.2f}, pins {:.2f}, hard pins {:.2f}",
-                                 model,
-                                 route_peak,
-                                 density_peak,
-                                 pin_peak,
-                                 hard_pin_peak);
+  const auto peaks = std::format("peaks at real capacity ({} route): route {:.2f}, density {:.2f}, pins {:.2f}, hard pins {:.2f}", model, route_peak,
+                                 density_peak, pin_peak, hard_pin_peak);
   if (growth_pending) {
     return "global route: not judged yet, the plan restarts on a larger core; " + peaks;
   }
@@ -152,22 +118,11 @@ std::string Legroute_failure::line() const {
     why += (why.empty() ? "" : ", ") + reason;
   }
   return std::format(
-      "global route FAILED: {} ({} overflow tracks on {} edges, {} nets not connected, {} maze attempts reached the search limit, {} "
+      "global route FAILED: {} ({} overflow tracks on {} edges, {} nets not connected, {} maze attempts reached the search limit, "
+      "{} "
       "topology-disconnected nets, gcells over a real capacity: density {}, pins {}, hard pins {}); {}{}{}{}{}",
-      why,
-      overflow_tracks,
-      overflow_edges,
-      unrouted,
-      search_limited,
-      topology_disconnected,
-      density_full_gcells,
-      pin_full_gcells,
-      hard_pin_full_gcells,
-      peaks,
-      terms_over().empty() ? "" : "; over 100%: ",
-      terms_over(),
-      worst.empty() ? "" : "; worst: ",
-      worst_text());
+      why, overflow_tracks, overflow_edges, unrouted, search_limited, topology_disconnected, density_full_gcells, pin_full_gcells, hard_pin_full_gcells, peaks,
+      terms_over().empty() ? "" : "; over 100%: ", terms_over(), worst.empty() ? "" : "; worst: ", worst_text());
 }
 
 }  // namespace livehd::placement

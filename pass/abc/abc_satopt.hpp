@@ -23,5 +23,5 @@ std::optional<std::vector<bool>> prove_const0(const synth::Lnet& net);
 
 // satopt::mux_satopt / satopt::optimize_muxes with the ABC prover.
 std::shared_ptr<const Satopt_result> satopt(hhds::Graph* graph, std::string_view cache_dir = {}, bool all_regions = false);
-Mux_satopt                           optimize_muxes(hhds::Graph* graph, std::string_view cache_dir = {}, bool all_regions = false);
+Mux_satopt optimize_muxes(hhds::Graph* graph, std::string_view cache_dir = {}, bool all_regions = false);
 }  // namespace livehd::abc

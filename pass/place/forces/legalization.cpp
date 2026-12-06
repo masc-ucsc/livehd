@@ -21,8 +21,7 @@ void Legalization_strength::validate() const {
   require(std::isfinite(displacement) && displacement >= 0 && displacement <= 99 && std::isfinite(net) && net >= 0 && net <= 99,
           "native legalization strengths must be finite and in [0,99]");
 }
-Legalization_priorities legalization_priorities(const Legalization_binding& binding, const Pin_weights& timing,
-                                                Legalization_strength strength) {
+Legalization_priorities legalization_priorities(const Legalization_binding& binding, const Pin_weights& timing, Legalization_strength strength) {
   strength.validate();
   require(binding.movable <= binding.nodes, "invalid legalization movable node count");
   costs(binding.node_weights, binding.nodes, 1);
@@ -30,13 +29,11 @@ Legalization_priorities legalization_priorities(const Legalization_binding& bind
   std::map<std::string, size_t> identities;
   for (size_t i = 0; i < binding.pins.size(); ++i) {
     const auto& pin = binding.pins[i];
-    require(
-        !pin.name.empty() && pin.node < binding.nodes && pin.net < binding.drivers.size() && identities.emplace(pin.name, i).second,
-        "invalid or duplicate legalization physical pin binding");
+    require(!pin.name.empty() && pin.node < binding.nodes && pin.net < binding.drivers.size() && identities.emplace(pin.name, i).second,
+            "invalid or duplicate legalization physical pin binding");
   }
   for (size_t net = 0; net < binding.drivers.size(); ++net) {
-    require(binding.drivers[net] < binding.pins.size() && binding.pins[binding.drivers[net]].net == net,
-            "invalid legalization physical net driver");
+    require(binding.drivers[net] < binding.pins.size() && binding.pins[binding.drivers[net]].net == net, "invalid legalization physical net driver");
   }
   double maximum = 0;
   for (const auto& [name, weight] : timing.pins) {
@@ -50,15 +47,15 @@ Legalization_priorities legalization_priorities(const Legalization_binding& bind
   }
   Legalization_priorities result;
   result.node_weights = binding.node_weights;
-  result.net_weights  = binding.net_weights;
+  result.net_weights = binding.net_weights;
   result.node_criticality.assign(binding.nodes, 0);
   result.net_criticality.assign(binding.drivers.size(), 0);
   for (const auto& [name, weight] : timing.pins) {
     if (weight.raw == 0) {
       continue;
     }
-    const auto&  pin      = binding.pins[identities.at(name)];
-    const auto&  driver   = binding.pins[identities.at(weight.driver)];
+    const auto& pin = binding.pins[identities.at(name)];
+    const auto& driver = binding.pins[identities.at(weight.driver)];
     const double priority = weight.raw / maximum;
     if (pin.node < binding.movable) {
       result.node_criticality[pin.node] = std::max(result.node_criticality[pin.node], priority);
@@ -74,7 +71,7 @@ Legalization_priorities legalization_priorities(const Legalization_binding& bind
       result.node_weights.assign(binding.nodes, 1);
     }
     for (size_t i = 0; i < binding.movable; ++i) {
-      result.node_weights[i]   *= 1 + strength.displacement * result.node_criticality[i];
+      result.node_weights[i] *= 1 + strength.displacement * result.node_criticality[i];
       result.protected_movable += result.node_criticality[i] > 0;
     }
   }

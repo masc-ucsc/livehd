@@ -33,11 +33,11 @@ namespace {
 // Callee interface: x (invariant, pid 0), idx (index, pid 1),
 // acc_in (carry destination, pid 2); acc_out (carry source, pid 3),
 // q (final-only output, pid 4).
-constexpr hhds::Port_id kPidX      = 0;
-constexpr hhds::Port_id kPidIdx    = 1;
-constexpr hhds::Port_id kPidAccIn  = 2;
+constexpr hhds::Port_id kPidX = 0;
+constexpr hhds::Port_id kPidIdx = 1;
+constexpr hhds::Port_id kPidAccIn = 2;
 constexpr hhds::Port_id kPidAccOut = 3;
-constexpr hhds::Port_id kPidQ      = 4;
+constexpr hhds::Port_id kPidQ = 4;
 
 std::shared_ptr<hhds::GraphIO> make_body_io(hhds::GraphLibrary& lib, const std::string& name) {
   auto io = lib.create_io(name);
@@ -79,7 +79,7 @@ hhds::Pin_class driver_of(const hhds::Node_class& n, hhds::Port_id pid) {
 // Orders the expanded occurrences by the constant on their index input, so the
 // test does not depend on node-creation order leaking through body().nodes().
 std::vector<hhds::Node_class> subs_by_index(hhds::Graph* g) {
-  auto       v   = subs_of(g);
+  auto v = subs_of(g);
   // Total on a missing/non-constant index driver (sorts first) so the ASSERTs
   // downstream report the broken ordinal instead of an abort inside sort.
   const auto key = [](const hhds::Node_class& n) {
@@ -91,10 +91,10 @@ std::vector<hhds::Node_class> subs_by_index(hhds::Graph* g) {
 }
 
 struct Fixture {
-  hhds::GraphLibrary*            lib = nullptr;
+  hhds::GraphLibrary* lib = nullptr;
   std::shared_ptr<hhds::GraphIO> body_io;
-  std::shared_ptr<hhds::Graph>   parent;
-  hhds::Node_class               compact;
+  std::shared_ptr<hhds::Graph> parent;
+  hhds::Node_class compact;
 };
 
 // A parent holding ONE compact replicated Sub:
@@ -104,7 +104,7 @@ struct Fixture {
 //   q        -> parent output `last`  (final-only result)
 Fixture build_compact(const std::string& lgdb, uint64_t count, int64_t first = 0, int64_t step = 1) {
   Fixture f;
-  f.lib     = &livehd::Hhds_graph_library::instance(lgdb);
+  f.lib = &livehd::Hhds_graph_library::instance(lgdb);
   f.body_io = make_body_io(*f.lib, "body");
   (void)f.body_io->create_graph();
 
@@ -117,7 +117,7 @@ Fixture build_compact(const std::string& lgdb, uint64_t count, int64_t first = 0
   pio->set_bits("seed", 12);
   f.parent = pio->create_graph();
 
-  auto px   = f.parent->get_input_pin("px");
+  auto px = f.parent->get_input_pin("px");
   auto seed = f.parent->get_input_pin("seed");
   gu::set_bits(px, 8);
   gu::set_bits(seed, 12);
@@ -131,9 +131,9 @@ Fixture build_compact(const std::string& lgdb, uint64_t count, int64_t first = 0
   f.compact.create_driver_pin(kPidQ).connect_sink(f.parent->get_output_pin("last"));
 
   hhds::Subnode_loop d;
-  d.first       = first;
-  d.step        = step;
-  d.count       = count;
+  d.first = first;
+  d.step = step;
+  d.count = count;
   d.index_input = kPidIdx;
   f.compact.set_subnode(f.body_io, d);
   f.compact.create_driver_pin(kPidAccOut).connect_sink(f.compact.create_sink_pin(kPidAccIn));
@@ -160,8 +160,7 @@ TEST(ReplicaExpand, ExpandsToOneInstancePerOrdinal) {
   ASSERT_EQ(reps.size(), 4u);
   for (std::size_t r = 0; r < reps.size(); ++r) {
     EXPECT_FALSE(reps[r].is_loop_subnode()) << "an expanded occurrence is an ordinary instance";
-    EXPECT_EQ(gu::node_name_of(reps[r]), std::format("lane__li{}", r))
-        << "each occurrence carries its ordinal, matching what the unroller stamps";
+    EXPECT_EQ(gu::node_name_of(reps[r]), std::format("lane__li{}", r)) << "each occurrence carries its ordinal, matching what the unroller stamps";
   }
 }
 
@@ -182,18 +181,17 @@ TEST(ReplicaExpand, ColorRidesEveryOccurrence) {
 }
 
 TEST(ReplicaExpand, MultipleSitesShareModuleOrdinalSpace) {
-  auto f      = build_compact("lgdb_rexp_multi_site", 4);
+  auto f = build_compact("lgdb_rexp_multi_site", 4);
   auto second = gu::create_typed_node(*f.parent, Ntype_op::Sub);
   second.set_name("tail");
-  second.set_subnode(f.body_io,
-                     hhds::Subnode_loop{
-                         .first              = 0,
-                         .step               = 1,
-                         .count              = 2,
-                         .index_input        = kPidIdx,
-                         .activation_input   = std::nullopt,
-                         .next_active_output = std::nullopt,
-                     });
+  second.set_subnode(f.body_io, hhds::Subnode_loop{
+                                    .first = 0,
+                                    .step = 1,
+                                    .count = 2,
+                                    .index_input = kPidIdx,
+                                    .activation_input = std::nullopt,
+                                    .next_active_output = std::nullopt,
+                                });
 
   ASSERT_EQ(materialize_occurrences(f.parent.get(), "test"), 2);
   std::vector<std::string> names;
@@ -219,8 +217,8 @@ TEST(ReplicaExpand, IndexConstantPerOrdinal) {
 }
 
 TEST(ReplicaExpand, InvariantInputIsSharedAndCarryIsChained) {
-  auto f    = build_compact("lgdb_rexp_chain", 4);
-  auto px   = f.parent->get_input_pin("px");
+  auto f = build_compact("lgdb_rexp_chain", 4);
+  auto px = f.parent->get_input_pin("px");
   auto seed = f.parent->get_input_pin("seed");
   ASSERT_EQ(materialize_occurrences(f.parent.get(), "test"), 1);
 
@@ -265,12 +263,11 @@ TEST(ReplicaExpand, SingleOrdinalIsAPlainInstance) {
 
   auto reps = subs_of(f.parent.get());
   ASSERT_EQ(reps.size(), 1u);
-  EXPECT_EQ(driver_of(reps[0], kPidAccIn), f.parent->get_input_pin("seed"))
-      << "with one ordinal the carry is just the initial value";
+  EXPECT_EQ(driver_of(reps[0], kPidAccIn), f.parent->get_input_pin("seed")) << "with one ordinal the carry is just the initial value";
 }
 
 TEST(ReplicaExpand, ZeroCountPassesCarriesThroughAndInstantiatesNothing) {
-  auto f    = build_compact("lgdb_rexp_zero", 0);
+  auto f = build_compact("lgdb_rexp_zero", 0);
   auto seed = f.parent->get_input_pin("seed");
 
   // `last` is a non-carried output, which a zero-count node cannot source; drop
@@ -308,7 +305,7 @@ TEST(ReplicaExpand, NoDescriptorIsALeftAlone) {
 
 namespace {
 
-constexpr hhds::Port_id kPidAct  = 5;
+constexpr hhds::Port_id kPidAct = 5;
 constexpr hhds::Port_id kPidNext = 6;
 
 // Same body as above plus an activation input and a next_active output.
@@ -329,7 +326,7 @@ TEST(ReplicaExpand, ActivationBuildsCumulativeEnableAndCarryBypass) {
   // And; without one, every occurrence reuses the external activation.
   for (const bool chained : {false, true}) {
     auto& lib = livehd::Hhds_graph_library::instance(chained ? "lgdb_rexp_act_chain" : "lgdb_rexp_act");
-    auto  bio = make_active_io(lib);
+    auto bio = make_active_io(lib);
     (void)bio->create_graph();
 
     auto pio = lib.create_io("parent_act");
@@ -340,7 +337,7 @@ TEST(ReplicaExpand, ActivationBuildsCumulativeEnableAndCarryBypass) {
     pio->set_bits("seed", 12);
     auto parent = pio->create_graph();
 
-    auto en   = parent->get_input_pin("en");
+    auto en = parent->get_input_pin("en");
     auto seed = parent->get_input_pin("seed");
     gu::set_bits(en, 1);
     gu::set_bits(seed, 12);
@@ -353,9 +350,9 @@ TEST(ReplicaExpand, ActivationBuildsCumulativeEnableAndCarryBypass) {
     compact.create_driver_pin(kPidAccOut).connect_sink(parent->get_output_pin("total"));
 
     hhds::Subnode_loop d;
-    d.count            = 3;
-    d.step             = 1;
-    d.index_input      = kPidIdx;
+    d.count = 3;
+    d.step = 1;
+    d.index_input = kPidIdx;
     d.activation_input = kPidAct;
     if (chained) {
       d.next_active_output = kPidNext;
@@ -397,7 +394,7 @@ TEST(ReplicaExpand, ActivationBuildsCumulativeEnableAndCarryBypass) {
 
 TEST(ReplicaExpand, ZeroCountActivationPassesCarriesThrough) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_rexp_act_zero");
-  auto  bio = make_active_io(lib);
+  auto bio = make_active_io(lib);
   (void)bio->create_graph();
 
   auto pio = lib.create_io("parent_act_zero");
@@ -407,8 +404,8 @@ TEST(ReplicaExpand, ZeroCountActivationPassesCarriesThrough) {
   pio->set_bits("en", 1);
   pio->set_bits("seed", 12);
   auto parent = pio->create_graph();
-  auto en     = parent->get_input_pin("en");
-  auto seed   = parent->get_input_pin("seed");
+  auto en = parent->get_input_pin("en");
+  auto seed = parent->get_input_pin("seed");
   gu::set_bits(en, 1);
   gu::set_bits(seed, 12);
 
@@ -419,10 +416,10 @@ TEST(ReplicaExpand, ZeroCountActivationPassesCarriesThrough) {
   compact.create_driver_pin(kPidAccOut).connect_sink(parent->get_output_pin("total"));
 
   hhds::Subnode_loop d;
-  d.count              = 0;
-  d.step               = 1;
-  d.index_input        = kPidIdx;
-  d.activation_input   = kPidAct;
+  d.count = 0;
+  d.step = 1;
+  d.index_input = kPidIdx;
+  d.activation_input = kPidAct;
   d.next_active_output = kPidNext;
   compact.set_subnode(bio, d);
   compact.create_driver_pin(kPidAccOut).connect_sink(compact.create_sink_pin(kPidAccIn));
@@ -437,7 +434,7 @@ TEST(ReplicaExpand, UnsizedCalleeOutputIsRefusedNotSilentlyOneBit) {
   // which cgen prints as a bare 1-bit `wire`. For a carry chain that truncates
   // every ordinal, and it is invisible in the graph — so it must fail loudly.
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_rexp_unsized");
-  auto  io  = lib.create_io("ubody");
+  auto io = lib.create_io("ubody");
   io->add_input("idx", kPidIdx);
   io->add_input("acc_in", kPidAccIn);
   io->add_output("acc_out", kPidAccOut);
@@ -450,7 +447,7 @@ TEST(ReplicaExpand, UnsizedCalleeOutputIsRefusedNotSilentlyOneBit) {
   pio->add_output("total", 1);
   pio->set_bits("seed", 12);
   auto parent = pio->create_graph();
-  auto seed   = parent->get_input_pin("seed");
+  auto seed = parent->get_input_pin("seed");
   gu::set_bits(seed, 12);
 
   auto compact = gu::create_typed_node(*parent, Ntype_op::Sub);
@@ -460,8 +457,8 @@ TEST(ReplicaExpand, UnsizedCalleeOutputIsRefusedNotSilentlyOneBit) {
   compact.create_driver_pin(kPidAccOut).connect_sink(parent->get_output_pin("total"));
 
   hhds::Subnode_loop d;
-  d.count       = 3;
-  d.step        = 1;
+  d.count = 3;
+  d.step = 1;
   d.index_input = kPidIdx;
   compact.set_subnode(io, d);
   compact.create_driver_pin(kPidAccOut).connect_sink(compact.create_sink_pin(kPidAccIn));
@@ -477,7 +474,7 @@ TEST(ReplicaExpand, UnsizedCalleeOutputIsRefusedNotSilentlyOneBit) {
 
 TEST(ReplicaExpand, AbsurdCountIsRefusedBeforeAllocating) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_rexp_huge");
-  auto  bio = make_body_io(lib, "hbody");
+  auto bio = make_body_io(lib, "hbody");
   (void)bio->create_graph();
 
   auto pio = lib.create_io("parent_huge");
@@ -485,7 +482,7 @@ TEST(ReplicaExpand, AbsurdCountIsRefusedBeforeAllocating) {
   pio->add_output("total", 1);
   pio->set_bits("seed", 12);
   auto parent = pio->create_graph();
-  auto seed   = parent->get_input_pin("seed");
+  auto seed = parent->get_input_pin("seed");
   gu::set_bits(seed, 12);
 
   auto compact = gu::create_typed_node(*parent, Ntype_op::Sub);
@@ -496,7 +493,7 @@ TEST(ReplicaExpand, AbsurdCountIsRefusedBeforeAllocating) {
 
   hhds::Subnode_loop d;
   d.first = 0;
-  d.step  = 1;
+  d.step = 1;
   d.count = 4000000000ull;  // validates cleanly: no int64 index overflow
   compact.set_subnode(bio, d);
   compact.create_driver_pin(kPidAccOut).connect_sink(compact.create_sink_pin(kPidAccIn));

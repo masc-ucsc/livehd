@@ -21,12 +21,11 @@ bool retain_native_gp(const std::string& endpoint, uint64_t identity);
 // Thrown only by an already-forked candidate to return to its own GP stack.
 // The owner and main stay at their original callback.
 struct Native_gp_resume {
-  DreamPlace::native::InteractUpdate                           patch;
+  DreamPlace::native::InteractUpdate patch;
   std::function<void(const DreamPlace::native::InteractView&)> finish;
-  std::function<void(const std::string&)>                      fail;
+  std::function<void(const std::string&)> fail;
 };
 // Returns nullopt only before spawning, when the ordinary local solver is needed.
-std::optional<DreamPlace::native::Result> run_native_gp(const std::string& executable, DreamPlace::native::Design&,
-                                                        const DreamPlace::native::Options&, std::string& unavailable,
-                                                        const std::function<bool()>& idle_pulls = {});
+std::optional<DreamPlace::native::Result> run_native_gp(const std::string& executable, DreamPlace::native::Design&, const DreamPlace::native::Options&,
+                                                        std::string& unavailable, const std::function<bool()>& idle_pulls = {});
 }  // namespace livehd::placement::gui

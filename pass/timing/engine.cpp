@@ -37,9 +37,9 @@ std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_type
   if (!(slew > 0) || tau < slew * 1e-3f) {
     return {tau, slew};
   }
-  const double T  = double(slew) * m.derate / (m.upper - m.lower);  // the full 0->1 ramp duration
+  const double T = double(slew) * m.derate / (m.upper - m.lower);  // the full 0->1 ramp duration
   const double tc = tau;
-  const auto   y  = [&](double t) {
+  const auto y = [&](double t) {
     if (t <= 0) {
       return 0.0;
     }
@@ -49,8 +49,8 @@ std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_type
     return 1 - tc / T * (std::exp(-(t - T) / tc) - std::exp(-t / tc));
   };
   // y and its slope from one exponential, for the root search only (as accurate as y, not bit-equal to it)
-  const double tail    = -std::expm1(-T / tc);  // 1 - e^(-T / tc)
-  const auto   y_slope = [&](double t) {
+  const double tail = -std::expm1(-T / tc);  // 1 - e^(-T / tc)
+  const auto y_slope = [&](double t) {
     if (t <= T) {
       const double e = -std::expm1(-t / tc);
       return std::pair{(t - tc * e) / T, e / T};
@@ -59,9 +59,9 @@ std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_type
     return std::pair{1 - tc / T * d, d / T};
   };
   // |computed y - true y| stays far below this (the tail term cancels by up to tc / T).
-  const double eps   = 1e-13 * (1 + tc / T);
+  const double eps = 1e-13 * (1 + tc / T);
   const double width = T + 30 * tc;
-  const auto   cross = [&](double v) {
+  const auto cross = [&](double v) {
     // The bisection below is the reference: its path decides the result. y is monotone, so once y(r - d) and y(r + d)
     // bracket v with a margin over the rounding of y, a midpoint outside (r - d, r + d) needs no evaluation.
     double a = 0, b = width, r = std::min(b, v * T + tc), f = 0, s = 0;
@@ -71,7 +71,7 @@ std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_type
         break;
       }
       (f < v ? a : b) = r;
-      double next     = s > 0 ? r - (f - v) / s : .5 * (a + b);
+      double next = s > 0 ? r - (f - v) / s : .5 * (a + b);
       if (!(next > a && next < b)) {
         next = .5 * (a + b);
       }
@@ -83,7 +83,7 @@ std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_type
     // Midpoints at or under below_r are below v, at or over above_r above it. |y''| <= 1 / (tc T), so around r
     // y(r + d) >= y(r) + s d - d^2 / (2 tc T) (and symmetrically below): a half-width d from the slope alone when
     // that clears v by the rounding margin; else two evaluations of y at growing distances.
-    double       below_r = -1, above_r = width + 1;
+    double below_r = -1, above_r = width + 1;
     const double slope_r = s * (1 - 1e-9), need = std::abs(f - v) + 2 * eps;
     if (const double d = 2 * need / std::max(slope_r, 1e-300); slope_r > 0 && d * d / (2 * tc * T) < .5 * slope_r * d) {
       below_r = r - d;
@@ -99,14 +99,14 @@ std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_type
     }
     double lo = 0, hi = width;
     for (int i = 0; i < 40 && hi - lo > 1e-4; ++i) {
-      const double mid   = .5 * (lo + hi);
-      const bool   below = mid <= below_r ? true : mid >= above_r ? false : y(mid) < v;
-      (below ? lo : hi)  = mid;
+      const double mid = .5 * (lo + hi);
+      const bool below = mid <= below_r ? true : mid >= above_r ? false : y(mid) < v;
+      (below ? lo : hi) = mid;
     }
     return .5 * (lo + hi);
   };
   const double delay = cross(m.middle) - m.middle * T;
-  const double out   = (cross(m.upper) - cross(m.lower)) / m.derate;
+  const double out = (cross(m.upper) - cross(m.lower)) / m.derate;
   return {static_cast<float>(std::max(0.0, delay)), static_cast<float>(std::max<double>(slew, out))};
 }
 constexpr float inf = std::numeric_limits<float>::infinity();
@@ -162,8 +162,7 @@ std::optional<float> Constraints::single_full_cycle_period() const {
   }
   const auto period = clocks.front().period_ps;
   if (!std::isfinite(period) || period <= 0
-      || !std::ranges::all_of(setup_relation_ps,
-                              [period](float edge) { return edge == period || edge == std::numeric_limits<float>::infinity(); })
+      || !std::ranges::all_of(setup_relation_ps, [period](float edge) { return edge == period || edge == std::numeric_limits<float>::infinity(); })
       || std::ranges::any_of(endpoint_relations, [](const auto& edge) { return std::isfinite(edge.setup_ps); })) {
     return {};
   }
@@ -198,8 +197,7 @@ Engine::Engine(Netlist& netlist, Constraints constraints, Options options)
     throw std::invalid_argument("falling clock index out of range");
   }
   for (const auto& [pin, by_clock] : constraints_.register_groups) {
-    if (pin >= netlist_.pins() || by_clock.size() != clocks
-        || std::ranges::any_of(by_clock, [this](auto group) { return group >= groups_; })) {
+    if (pin >= netlist_.pins() || by_clock.size() != clocks || std::ranges::any_of(by_clock, [this](auto group) { return group >= groups_; })) {
       throw std::invalid_argument("invalid register launch groups");
     }
   }
@@ -273,15 +271,13 @@ float Engine::wire_delay(uint32_t pin, size_t corner) const {
   return wire_.sink_delay_ps.empty() ? 0.f : wire_.sink_delay_ps[static_cast<size_t>(pin) * corners_ + corner];
 }
 
-float Engine::net_load(uint32_t net, size_t corner, bool early) const {
-  return early ? early_load_[net] : load_[static_cast<size_t>(net) * corners_ + corner];
-}
+float Engine::net_load(uint32_t net, size_t corner, bool early) const { return early ? early_load_[net] : load_[static_cast<size_t>(net) * corners_ + corner]; }
 
 // Re-reference a transparent data arrival to the latch's opening edge. This
 // permits consecutive opposite-phase latches to borrow time across periods.
 Engine::Latch_phase Engine::latch_phase(uint32_t cell, uint32_t group, bool early) const {
   const auto& shape = types_.type(netlist_.type_of(cell)).clock_shape;
-  const auto  gate  = netlist_.pin(cell, shape.inputs[0]);
+  const auto gate = netlist_.pin(cell, shape.inputs[0]);
   if (fixed(gate)) {
     return {bool(case_value_[gate]) != shape.polarity ? group : no_index, 0};
   }
@@ -296,9 +292,9 @@ Engine::Latch_phase Engine::latch_phase(uint32_t cell, uint32_t group, bool earl
       || (endpoint != no_endpoint && endpoint_override_[endpoint * groups_ + group] == inf)) {
     return {no_index, 0};
   }
-  const auto n          = constraints_.clocks.size();
+  const auto n = constraints_.clocks.size();
   const auto close_time = constraints_.nominal_edges_ps[group * n + close];
-  const auto width      = constraints_.nominal_edges_ps[constraints_.clocks[open].group * n + close];
+  const auto width = constraints_.nominal_edges_ps[constraints_.clocks[open].group * n + close];
   return {launch_group(gate, open), close_time - width};
 }
 
@@ -331,13 +327,12 @@ std::array<float, 2> Engine::transition_loads(uint32_t net, size_t corner, bool 
     const float load = net_load(net, corner, early);
     return {load, load};
   }
-  const float          wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * corners_ + corner];
+  const float wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * corners_ + corner];
   std::array<float, 2> loads{wire_cap, wire_cap};
   for (const auto pin : netlist_.sinks_of(net)) {
     const auto cell = netlist_.cell_of(pin), type = netlist_.type_of(cell);
     for (unsigned t = 0; t < 2; ++t) {
-      loads[t] += type == Cell_types::output_port_type ? port_load_[cell]
-                                                       : types_.pin_cap(type, netlist_.local_of(pin), corner, t, early);
+      loads[t] += type == Cell_types::output_port_type ? port_load_[cell] : types_.pin_cap(type, netlist_.local_of(pin), corner, t, early);
     }
   }
   return loads;
@@ -346,7 +341,7 @@ std::array<float, 2> Engine::transition_loads(uint32_t net, size_t corner, bool 
 // The arrival and slew an input port launches with: its input delay and transition, or, behind a driving cell, the
 // delay that cell adds for the load of the port's net and its output slew there.
 Engine::Seed Engine::input_seed(uint32_t port_cell, size_t k, unsigned t, bool early, bool clock_source) const {
-  Seed       seed{0.f, constraints_.default_input_slew_ps};
+  Seed seed{0.f, constraints_.default_input_slew_ps};
   const auto entry = port_input_[port_cell];
   if (entry == no_index) {
     return seed;
@@ -355,13 +350,13 @@ Engine::Seed Engine::input_seed(uint32_t port_cell, size_t k, unsigned t, bool e
   if (!clock_source) {
     seed.arrival = early && in.early_set ? in.early_delay_ps : in.delay_ps;
   }
-  seed.slew      = in.slew_ps;
+  seed.slew = in.slew_ps;
   if (in.drive_type == no_index) {
     return seed;
   }
-  const auto  net  = netlist_.net_of(netlist_.pin(port_cell, 0u));
+  const auto net = netlist_.net_of(netlist_.pin(port_cell, 0u));
   const float load = transition_loads(net, k, early)[t];
-  float       add = early ? inf : -inf, slew = early ? inf : -inf;
+  float add = early ? inf : -inf, slew = early ? inf : -inf;
   for (const auto& arc : types_.arcs_into(in.drive_type, in.drive_pin)) {
     if (!timed_arc(arc)) {
       continue;
@@ -375,34 +370,30 @@ Engine::Seed Engine::input_seed(uint32_t port_cell, size_t k, unsigned t, bool e
         continue;
       }
       const Query loaded{in.slew_ps, load, 0.f, 0.f}, unloaded{in.slew_ps, 0.f, 0.f, 0.f};
-      const float extra      = types_.lookup(delay_table, loaded) - types_.lookup(delay_table, unloaded);
-      const auto  slew_table = types_.table(arc, k, 1, t);
-      const float out_slew   = slew_table == no_index ? in.slew_ps : std::max(0.f, types_.lookup(slew_table, loaded));
-      add                    = early ? std::min(add, extra) : std::max(add, extra);
-      slew                   = early ? std::min(slew, out_slew) : std::max(slew, out_slew);
+      const float extra = types_.lookup(delay_table, loaded) - types_.lookup(delay_table, unloaded);
+      const auto slew_table = types_.table(arc, k, 1, t);
+      const float out_slew = slew_table == no_index ? in.slew_ps : std::max(0.f, types_.lookup(slew_table, loaded));
+      add = early ? std::min(add, extra) : std::max(add, extra);
+      slew = early ? std::min(slew, out_slew) : std::max(slew, out_slew);
     }
   }
   if (std::isfinite(add)) {
     seed.arrival += add;
-    seed.slew     = slew;
+    seed.slew = slew;
   }
   return seed;
 }
 
 // Rows of a six-input truth table on which input i is high.
-constexpr std::array<uint64_t, 6> case_basis{0xaaaaaaaaaaaaaaaaULL,
-                                             0xccccccccccccccccULL,
-                                             0xf0f0f0f0f0f0f0f0ULL,
-                                             0xff00ff00ff00ff00ULL,
-                                             0xffff0000ffff0000ULL,
-                                             0xffffffff00000000ULL};
+constexpr std::array<uint64_t, 6> case_basis{0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL,
+                                             0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
 
 void Engine::refresh_cases(bool schedule) {
   cases_dirty_ = false;
-  std::vector<int8_t>   values(netlist_.pins(), -1);
+  std::vector<int8_t> values(netlist_.pins(), -1);
   std::vector<uint64_t> rows(netlist_.cells(), ~uint64_t{0});
   std::vector<uint32_t> work;
-  auto                  assign = [&](uint32_t p, bool value) {
+  auto assign = [&](uint32_t p, bool value) {
     if (p >= values.size()) {
       throw std::invalid_argument("case pin out of range");
     }
@@ -434,12 +425,12 @@ void Engine::refresh_cases(bool schedule) {
       }
     }
     const auto& logic = types_.type(type);
-    auto        it    = std::ranges::find(logic.logic_inputs, netlist_.local_of(p));
+    auto it = std::ranges::find(logic.logic_inputs, netlist_.local_of(p));
     if (it == logic.logic_inputs.end()) {
       continue;
     }
-    const auto basis  = case_basis[it - logic.logic_inputs.begin()];
-    rows[c]          &= values[p] ? basis : ~basis;
+    const auto basis = case_basis[it - logic.logic_inputs.begin()];
+    rows[c] &= values[p] ? basis : ~basis;
     for (uint32_t local = 0; local < logic.pin_count; ++local) {
       const auto truth = types_.pin(type, local).function;
       if (!truth) {
@@ -479,14 +470,14 @@ void Engine::refresh_cases(bool schedule) {
 
 bool Engine::arc_enabled(uint32_t cell, const Arc& arc) const {
   const auto& shape = types_.type(netlist_.type_of(cell)).clock_shape;
-  if ((arc.kind == Arc_kind::setup || arc.kind == Arc_kind::hold) && shape.kind == liberty::Clock_cell_kind::latch
-      && netlist_.gating_latch(cell) && arc.from == shape.inputs[0] && arc.falling == shape.polarity) {
+  if ((arc.kind == Arc_kind::setup || arc.kind == Arc_kind::hold) && shape.kind == liberty::Clock_cell_kind::latch && netlist_.gating_latch(cell)
+      && arc.from == shape.inputs[0] && arc.falling == shape.polarity) {
     return false;
   }
 
-  const auto     type  = netlist_.type_of(cell);
-  const auto&    logic = types_.type(type);
-  const uint64_t rows  = cell < case_rows_.size() ? case_rows_[cell] : ~uint64_t{0};
+  const auto type = netlist_.type_of(cell);
+  const auto& logic = types_.type(type);
+  const uint64_t rows = cell < case_rows_.size() ? case_rows_[cell] : ~uint64_t{0};
   if (!logic.conditional) {
     return true;
   }
@@ -510,22 +501,22 @@ bool Engine::transition_enabled(uint32_t cell, const Arc& arc, unsigned in, unsi
   if (cell >= case_rows_.size() || case_rows_[cell] == ~uint64_t{0} || arc.kind != Arc_kind::combinational) {
     return true;
   }
-  const auto type  = netlist_.type_of(cell);
+  const auto type = netlist_.type_of(cell);
   const auto truth = types_.pin(type, arc.to).function;
   if (!truth) {
     return true;
   }
   const auto& inputs = types_.type(type).logic_inputs;
-  const auto  it     = std::ranges::find(inputs, arc.from);
+  const auto it = std::ranges::find(inputs, arc.from);
   if (it == inputs.end()) {
     return true;
   }
-  const auto i            = it - inputs.begin();
-  const auto stride       = 1u << i;
+  const auto i = it - inputs.begin();
+  const auto stride = 1u << i;
   // Compare adjacent assignments that differ only on the switching input.
-  const auto low_rows     = case_rows_[cell] & (case_rows_[cell] >> stride) & ~case_basis[i];
+  const auto low_rows = case_rows_[cell] & (case_rows_[cell] >> stride) & ~case_basis[i];
   const auto high_outputs = *truth >> stride;
-  const auto allowed      = in == out ? (~*truth & high_outputs) : (*truth & ~high_outputs);
+  const auto allowed = in == out ? (~*truth & high_outputs) : (*truth & ~high_outputs);
   return (allowed & low_rows) != 0;
 }
 
@@ -537,11 +528,11 @@ void Engine::prepare() {
   arc_offset_.assign(types_.arc_total(), 0);
   type_block_.assign(types_.types(), 0);
   for (uint32_t t = 0; t < types_.types(); ++t) {
-    uint32_t   off  = 0;
+    uint32_t off = 0;
     const auto arcs = types_.arcs(t);
     for (size_t j = 0; j < arcs.size(); ++j) {
-      arc_offset_[types_.type(t).first_arc + j]  = off;
-      off                                       += static_cast<uint32_t>(combos_of(arcs[j]).size());
+      arc_offset_[types_.type(t).first_arc + j] = off;
+      off += static_cast<uint32_t>(combos_of(arcs[j]).size());
     }
     type_block_[t] = off;
   }
@@ -626,10 +617,10 @@ void Engine::prepare() {
   };
   endpoints_.clear();
   report_.unclocked_endpoints = 0;
-  report_.unclocked_flops     = 0;
+  report_.unclocked_flops = 0;
   for (uint32_t c = 0; c < cells; ++c) {
-    const auto  type_id = netlist_.type_of(c);
-    const auto& type    = types_.type(type_id);
+    const auto type_id = netlist_.type_of(c);
+    const auto& type = types_.type(type_id);
     if (type.untimed() && !netlist_.gating_latch(c)) {
       continue;
     }
@@ -641,9 +632,9 @@ void Engine::prepare() {
       if (netlist_.untimed(netlist_.pin(c, local))) {
         continue;
       }
-      bool     has_setup = false, has_clock = true;
+      bool has_setup = false, has_clock = true;
       uint32_t clock_pin = no_index;
-      bool     setup_falling = false;
+      bool setup_falling = false;
       for (const auto& arc : types_.arcs_into(type_id, local)) {
         if (arc.kind == Arc_kind::setup || arc.kind == Arc_kind::hold) {
           if (arc.kind == Arc_kind::setup) {
@@ -658,13 +649,12 @@ void Engine::prepare() {
       }
       any_check = true;
       has_clock = clock_pin_[clock_pin] == 2 || (type.characterized_gate && clock_pin_[clock_pin] == 1);
-      clocked   = clocked && has_clock;
+      clocked = clocked && has_clock;
       if (has_setup && !excluded_[netlist_.pin(c, local)]) {
         if (has_clock) {
           const auto physical = pin_clock_[clock_pin];
           if (!setup_falling || physical < constraints_.falling_clocks.size()) {
-            endpoints_.push_back(
-                {netlist_.pin(c, local), setup_falling ? constraints_.falling_clocks[physical] : physical, false, false});
+            endpoints_.push_back({netlist_.pin(c, local), setup_falling ? constraints_.falling_clocks[physical] : physical, false, false});
           }
         } else {
           ++report_.unclocked_endpoints;
@@ -689,18 +679,13 @@ void Engine::prepare() {
       }
       // An output port inside a clock network forwards the clock: it is not a data endpoint.
       if (const auto pin = it->second; !excluded_[pin] && !netlist_.untimed(pin) && clock_pin_[pin] == 0) {
-        endpoints_.push_back({pin,
-                              clock_index(out.clock),
-                              true,
-                              !out.clocked || !out.check,
-                              out.min_delay_ps ? clock_index(out.min_clock) : no_index,
+        endpoints_.push_back({pin, clock_index(out.clock), true, !out.clocked || !out.check, out.min_delay_ps ? clock_index(out.min_clock) : no_index,
                               out.min_delay_ps.value_or(0)});
       }
     }
   }
   std::sort(endpoints_.begin(), endpoints_.end(), [](const Endpoint& a, const Endpoint& b) { return a.pin < b.pin; });
-  endpoints_.erase(std::unique(endpoints_.begin(), endpoints_.end(), [](const Endpoint& a, const Endpoint& b) { return a.pin == b.pin; }),
-                   endpoints_.end());
+  endpoints_.erase(std::unique(endpoints_.begin(), endpoints_.end(), [](const Endpoint& a, const Endpoint& b) { return a.pin == b.pin; }), endpoints_.end());
   endpoint_slack_.assign(endpoints_.size(), inf);
   endpoint_path_slack_.assign(endpoints_.size(), inf);
   endpoint_path_transition_.assign(endpoints_.size(), 0);
@@ -718,7 +703,7 @@ void Engine::prepare() {
       if (relation.group == no_index || relation.group == g) {
         // A false path wins over a delay, and of two delays the smaller.
         auto& slot = endpoint_override_[e * groups_ + g];
-        slot       = std::isnan(slot) ? relation.setup_ps : relation.setup_ps == inf || slot == inf ? inf : std::min(slot, relation.setup_ps);
+        slot = std::isnan(slot) ? relation.setup_ps : relation.setup_ps == inf || slot == inf ? inf : std::min(slot, relation.setup_ps);
       }
     }
   }
@@ -730,12 +715,10 @@ void Engine::prepare() {
     report_.unsupported.push_back(line);
   }
   if (types_.ignored_arcs() != 0) {
-    report_.unsupported.push_back(
-        std::format("{} Liberty arcs are not timed (see Cell_types::diagnostics)", types_.ignored_arcs()));
+    report_.unsupported.push_back(std::format("{} Liberty arcs are not timed (see Cell_types::diagnostics)", types_.ignored_arcs()));
   }
   if (report_.unclocked_flops != 0) {
-    report_.unsupported.push_back(
-        std::format("{} flip-flops have no ideal clock from a clock source: not timed", report_.unclocked_flops));
+    report_.unsupported.push_back(std::format("{} flip-flops have no ideal clock from a clock source: not timed", report_.unclocked_flops));
   }
   if (constraints_.clocks.empty() && !endpoints_.empty()) {
     throw std::invalid_argument("endpoints without a clock");
@@ -777,25 +760,25 @@ void Engine::mark_clock_network() {
     }
   }
   std::vector<uint32_t> work;
-  const auto            reach = [&](uint32_t pin, uint32_t clock, bool source) {
+  const auto reach = [&](uint32_t pin, uint32_t clock, bool source) {
     if (clock_pin_[pin] != 0 || fixed(pin)) {
       return;
     }
     if (!source && source_clock.contains(pin)) {
       return;
     }
-    const auto  cell   = netlist_.cell_of(pin);
-    const auto& type   = types_.type(netlist_.type_of(cell));
+    const auto cell = netlist_.cell_of(pin);
+    const auto& type = types_.type(netlist_.type_of(cell));
     const auto& pin_ty = netlist_.pin_type(pin);
-    const bool  latch_clock = netlist_.gating_latch(cell) && netlist_.local_of(pin) == type.clock_shape.inputs[0];
+    const bool latch_clock = netlist_.gating_latch(cell) && netlist_.local_of(pin) == type.clock_shape.inputs[0];
     if (!source && netlist_.has_published_clock() && !netlist_.is_driver(pin) && !latch_clock && !pin_ty.clock
         && netlist_.type_of(cell) != Cell_types::output_port_type) {
-      const auto local       = netlist_.local_of(pin);
+      const auto local = netlist_.local_of(pin);
       const bool distributes = std::ranges::any_of(types_.arcs(netlist_.type_of(cell)), [&](const Arc& arc) {
         if (arc.kind != Arc_kind::combinational || arc.from != local || type.clock_gate) {
           return false;
         }
-        const auto out  = netlist_.pin(cell, arc.to);
+        const auto out = netlist_.pin(cell, arc.to);
         const auto gate = netlist_.discrete_clock_gates().find(out);
         return netlist_.published_clock_driver(out) && (gate == netlist_.discrete_clock_gates().end() || gate->second.clock == pin);
       });
@@ -829,7 +812,7 @@ void Engine::mark_clock_network() {
           reach(sink, clock, false);
         }
       }
-      const auto cell  = netlist_.cell_of(pin);
+      const auto cell = netlist_.cell_of(pin);
       const auto local = netlist_.local_of(pin);
       if (types_.type(netlist_.type_of(cell)).clock_gate && !netlist_.pin_type(pin).clock) {
         continue;
@@ -867,14 +850,18 @@ void Engine::dirty_clock(uint32_t pin) {
 // The counter Q and decoder still carry data. Track their clock waveforms
 // separately, from the named master to the declared source only.
 uint32_t Engine::waveform_domain(uint32_t pin) const {
-  if (clock_pin_[pin]) return pin_clock_[pin];
+  if (clock_pin_[pin]) {
+    return pin_clock_[pin];
+  }
   const auto it = generation_logic_.find(pin);
   return it == generation_logic_.end() ? no_index : it->second;
 }
 void Engine::trace_generated_clock_logic() {
   generation_logic_.clear();
   std::map<uint32_t, std::vector<uint32_t>> roots;
-  for (const auto& [pin, master] : generated_masters_) roots[master].push_back(pin);
+  for (const auto& [pin, master] : generated_masters_) {
+    roots[master].push_back(pin);
+  }
   for (const auto& [master, sources] : roots) {
     auto parents = [&](uint32_t pin, auto visit) {
       const auto net = netlist_.net_of(pin);
@@ -889,34 +876,51 @@ void Engine::trace_generated_clock_logic() {
         }
         const auto from = netlist_.pin(cell, arc.from);
         if (arc.kind == Arc_kind::launch) {
-          if (clock_pin_[from] && pin_clock_[from] == master) visit(from);
+          if (clock_pin_[from] && pin_clock_[from] == master) {
+            visit(from);
+          }
         } else if (arc.kind == Arc_kind::combinational) {
-          if (types_.type(type).clock_gate && !netlist_.pin_type(from).clock) continue;
+          if (types_.type(type).clock_gate && !netlist_.pin_type(from).clock) {
+            continue;
+          }
           const auto gate = netlist_.discrete_clock_gates().find(pin);
-          if (gate == netlist_.discrete_clock_gates().end() || gate->second.clock == from) visit(from);
+          if (gate == netlist_.discrete_clock_gates().end() || gate->second.clock == from) {
+            visit(from);
+          }
         }
       }
     };
     std::vector<uint32_t> candidates;
     std::unordered_set<uint32_t> cone;
     const auto collect = [&](uint32_t pin) {
-      if (!clock_pin_[pin] && cone.insert(pin).second) candidates.push_back(pin);
+      if (!clock_pin_[pin] && cone.insert(pin).second) {
+        candidates.push_back(pin);
+      }
     };
-    for (auto source : sources) parents(source, collect);
-    for (size_t i = 0; i < candidates.size(); ++i) parents(candidates[i], collect);
-    if (cone.empty()) continue;
+    for (auto source : sources) {
+      parents(source, collect);
+    }
+    for (size_t i = 0; i < candidates.size(); ++i) {
+      parents(candidates[i], collect);
+    }
+    if (cone.empty()) {
+      continue;
+    }
     std::unordered_set<uint32_t> reached;
     for (auto pin : netlist_.order()) {
-      if (!cone.contains(pin) || cut_[pin]) continue;
+      if (!cone.contains(pin) || cut_[pin]) {
+        continue;
+      }
       bool from_master = false;
-      parents(pin, [&](uint32_t from) {
-        from_master |= (clock_pin_[from] && pin_clock_[from] == master) || reached.contains(from);
-      });
-      if (!from_master) continue;
+      parents(pin, [&](uint32_t from) { from_master |= (clock_pin_[from] && pin_clock_[from] == master) || reached.contains(from); });
+      if (!from_master) {
+        continue;
+      }
       reached.insert(pin);
       auto [it, added] = generation_logic_.emplace(pin, master);
-      if (!added && it->second != master)
+      if (!added && it->second != master) {
         throw std::invalid_argument("shared generated-clock logic has multiple master clocks");
+      }
     }
   }
 }
@@ -925,8 +929,8 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
   if (clock_sources_.empty()) {
     return;
   }
-  const auto& clocks  = constraints_.clocks;
-  const bool  partial = !dirty.empty();
+  const auto& clocks = constraints_.clocks;
+  const bool partial = !dirty.empty();
   if (!partial) {
     clock_index_.assign(netlist_.pins(), no_index);
     std::vector<std::vector<uint32_t>> domains(clocks.size());
@@ -971,11 +975,11 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
     clock_position_.resize(count);
     clock_children_.assign(count, {});
     for (size_t i = 0; i < clock_order_.size(); ++i) {
-      const auto p                     = clock_order_[i];
+      const auto p = clock_order_[i];
       clock_position_[clock_index_[p]] = i;
-      const auto master                = generated_masters_.find(p);
-      const auto domain                = master != generated_masters_.end() ? master->second : waveform_domain(p);
-      const auto link                  = [&](uint32_t parent) {
+      const auto master = generated_masters_.find(p);
+      const auto domain = master != generated_masters_.end() ? master->second : waveform_domain(p);
+      const auto link = [&](uint32_t parent) {
         if (parent != no_index && clock_index_[parent] != no_index && waveform_domain(parent) == domain) {
           clock_children_[clock_index_[parent]].push_back(p);
         }
@@ -989,8 +993,7 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
           if (!arc_enabled(cell, arc)) {
             continue;
           }
-          if (arc.kind == Arc_kind::combinational
-              || ((master != generated_masters_.end() || !clock_pin_[p]) && arc.kind == Arc_kind::launch)) {
+          if (arc.kind == Arc_kind::combinational || ((master != generated_masters_.end() || !clock_pin_[p]) && arc.kind == Arc_kind::launch)) {
             link(netlist_.pin(cell, arc.from));
           }
         }
@@ -1017,7 +1020,7 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
   }
   const auto& ordered = partial ? subset : clock_order_;
   for (bool early : {false, true}) {
-    auto&       edges   = early ? clock_early_ : clock_late_;
+    auto& edges = early ? clock_early_ : clock_late_;
     const float missing = early ? inf : -inf;
     if (!partial) {
       edges.assign(clock_order_.size() * corners_ * 2, {missing, 0});
@@ -1031,16 +1034,12 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
         }
       }
     }
-    const auto at = [&](uint32_t pin, size_t k, unsigned t) -> Clock_edge& {
-      return edges[(size_t(clock_index_[pin]) * corners_ + k) * 2 + t];
-    };
+    const auto at = [&](uint32_t pin, size_t k, unsigned t) -> Clock_edge& { return edges[(size_t(clock_index_[pin]) * corners_ + k) * 2 + t]; };
     for (auto source : clock_sources_) {
       if (generated_masters_.contains(source)) {
         continue;
       }
-      if (partial && !std::ranges::binary_search(subset, clock_position_[clock_index_[source]], {}, [&](auto p) {
-            return clock_position_[clock_index_[p]];
-          })) {
+      if (partial && !std::ranges::binary_search(subset, clock_position_[clock_index_[source]], {}, [&](auto p) { return clock_position_[clock_index_[p]]; })) {
         continue;
       }
       const auto cell = netlist_.cell_of(source);
@@ -1049,7 +1048,7 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
         for (unsigned t = 0; t < 2; ++t) {
           // A propagated clock starts with its port drive. set_clock_transition
           // describes the ideal network, and an input data delay is not clock latency.
-          const auto seed  = port ? input_seed(cell, k, t, early, true) : Seed{0, 0};
+          const auto seed = port ? input_seed(cell, k, t, early, true) : Seed{0, 0};
           at(source, k, t) = {seed.arrival, seed.slew};
         }
       }
@@ -1058,19 +1057,18 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
       if (at(p, 0, 0).arrival != missing) {
         continue;
       }
-      const auto     it        = generated_masters_.find(p);
-      const bool     generated = it != generated_masters_.end();
-      const uint32_t upstream  = generated ? it->second : waveform_domain(p);
-      const auto     on_domain = [&](uint32_t pin) { return pin != no_index && waveform_domain(pin) == upstream; };
-      const auto     input     = [&](uint32_t pin, size_t k, unsigned t) {
+      const auto it = generated_masters_.find(p);
+      const bool generated = it != generated_masters_.end();
+      const uint32_t upstream = generated ? it->second : waveform_domain(p);
+      const auto on_domain = [&](uint32_t pin) { return pin != no_index && waveform_domain(pin) == upstream; };
+      const auto input = [&](uint32_t pin, size_t k, unsigned t) {
         if (const auto value = scheduled_latency(pin, t, early)) {
           return Clock_edge{*value, clocks[upstream].slew_ps};
         }
         return clock_index_[pin] == no_index ? Clock_edge{0, clocks[upstream].slew_ps} : at(pin, k, t);
       };
-      const auto parent = [&](uint32_t pin, unsigned t) {
-        return clock_index_[pin] == no_index || scheduled_latency(pin, t, early) ? no_index : clock_index_[pin] * 2 + t;
-      };
+      const auto parent
+          = [&](uint32_t pin, unsigned t) { return clock_index_[pin] == no_index || scheduled_latency(pin, t, early) ? no_index : clock_index_[pin] * 2 + t; };
       const auto net = netlist_.net_of(p);
       if (net != no_index && !netlist_.is_driver(p)) {
         const auto driver = netlist_.driver_of(net);
@@ -1084,13 +1082,12 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
               continue;
             }
             const auto [delay, slew] = ramp_through_pole(in.slew, wire_delay(p, k), types_.slew_measure(k));
-            at(p, k, t)
-                = {in.arrival + delay * constraints_.clock_derates.net[!early], slew, parent(driver, t), !generated && in.inverted};
+            at(p, k, t) = {in.arrival + delay * constraints_.clock_derates.net[!early], slew, parent(driver, t), !generated && in.inverted};
           }
         }
         continue;
       }
-      const auto                           cell = netlist_.cell_of(p), type = netlist_.type_of(cell);
+      const auto cell = netlist_.cell_of(p), type = netlist_.type_of(cell);
       std::array<std::array<float, 2>, 32> loads;
       for (size_t k = 0; k < corners_; ++k) {
         loads[k] = transition_loads(net, k, early);
@@ -1104,8 +1101,7 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
         if (gate != netlist_.discrete_clock_gates().end() && from != gate->second.clock) {
           continue;
         }
-        if (!on_domain(from)
-            || !(arc.kind == Arc_kind::combinational || ((generated || !clock_pin_[p]) && arc.kind == Arc_kind::launch))) {
+        if (!on_domain(from) || !(arc.kind == Arc_kind::combinational || ((generated || !clock_pin_[p]) && arc.kind == Arc_kind::launch))) {
           continue;
         }
         for (size_t k = 0; k < corners_; ++k) {
@@ -1113,23 +1109,20 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
             if (!transition_enabled(cell, arc, in_t, out_t)) {
               continue;
             }
-            const auto in    = input(from, k, in_t);
+            const auto in = input(from, k, in_t);
             const auto table = types_.table(arc, k, 0, out_t);
             if (in.arrival == missing || table == no_index) {
               continue;
             }
             const Query query{in.slew, loads[k][out_t], 0, 0};
-            const auto  arrival = in.arrival + types_.lookup(table, query) * constraints_.clock_derates.cell[!early];
-            auto&       out     = at(p, k, out_t);
+            const auto arrival = in.arrival + types_.lookup(table, query) * constraints_.clock_derates.cell[!early];
+            auto& out = at(p, k, out_t);
             if ((early && arrival < out.arrival) || (!early && arrival > out.arrival)) {
-              const auto st    = types_.table(arc, k, 1, out_t);
+              const auto st = types_.table(arc, k, 1, out_t);
               // Keep the physical master path for insertion and common-path
               // credit. Polarity downstream is relative to the declared waveform.
               const bool flips = arc.kind != Arc_kind::launch && in_t != out_t;
-              out              = {arrival,
-                                  st == no_index ? in.slew : std::max(0.f, types_.lookup(st, query)),
-                                  parent(from, in_t),
-                                  !generated && (in.inverted != flips)};
+              out = {arrival, st == no_index ? in.slew : std::max(0.f, types_.lookup(st, query)), parent(from, in_t), !generated && (in.inverted != flips)};
             }
           }
         }
@@ -1200,7 +1193,7 @@ void Engine::refresh_clock_metadata() {
       continue;
     }
     for (size_t k = 0; k < corners_; ++k) {
-      const auto edge                  = (size_t(clock_index_[p]) * corners_ + k) * 2;
+      const auto edge = (size_t(clock_index_[p]) * corners_ + k) * 2;
       report_.unsupported_clock_phase |= clock_early_[edge].inverted || clock_late_[edge].inverted;
     }
   }
@@ -1209,22 +1202,20 @@ void Engine::refresh_clock_metadata() {
   if (report_.unsupported_clock_phase) {
     report_.unsupported.emplace_back(inverted_note);
   }
-  clock_spread_ = !std::equal(clock_early_.begin(), clock_early_.end(), clock_late_.begin(), [](const auto& a, const auto& b) {
-    return a.arrival == b.arrival;
-  });
+  clock_spread_
+      = !std::equal(clock_early_.begin(), clock_early_.end(), clock_late_.begin(), [](const auto& a, const auto& b) { return a.arrival == b.arrival; });
 }
 // Credit only the identical prefix of the selected early and late clock paths, including polarity.
-float Engine::common_clock_credit(uint32_t early_pin, uint32_t late_pin, size_t corner, unsigned early_edge,
-                                  unsigned late_edge) const {
-  if (early_pin == no_index || late_pin == no_index || clock_index_.empty() || clock_index_[early_pin] == no_index
-      || clock_index_[late_pin] == no_index || pin_clock_[early_pin] != pin_clock_[late_pin]) {
+float Engine::common_clock_credit(uint32_t early_pin, uint32_t late_pin, size_t corner, unsigned early_edge, unsigned late_edge) const {
+  if (early_pin == no_index || late_pin == no_index || clock_index_.empty() || clock_index_[early_pin] == no_index || clock_index_[late_pin] == no_index
+      || pin_clock_[early_pin] != pin_clock_[late_pin]) {
     return 0;
   }
   if (scheduled_latency(early_pin, early_edge, true) || scheduled_latency(late_pin, late_edge, false)) {
     return 0;
   }
   const auto index = [&](uint32_t state) { return (static_cast<size_t>(state / 2) * corners_ + corner) * 2 + state % 2; };
-  uint32_t   a = clock_index_[early_pin] * 2 + early_edge, b = clock_index_[late_pin] * 2 + late_edge;
+  uint32_t a = clock_index_[early_pin] * 2 + early_edge, b = clock_index_[late_pin] * 2 + late_edge;
   if (a != b) {
     if (!clock_has_children_[a]) {
       a = clock_early_[index(a)].parent;
@@ -1236,8 +1227,8 @@ float Engine::common_clock_credit(uint32_t early_pin, uint32_t late_pin, size_t 
   if (a == no_index || b == no_index) {
     return 0;
   }
-  const uint64_t key   = (static_cast<uint64_t>(a) << 32) | b;
-  auto&          cache = clock_credit_cache_[corner];
+  const uint64_t key = (static_cast<uint64_t>(a) << 32) | b;
+  auto& cache = clock_credit_cache_[corner];
   if (const auto it = cache.find(key); it != cache.end()) {
     return it->second;
   }
@@ -1248,11 +1239,11 @@ float Engine::common_clock_credit(uint32_t early_pin, uint32_t late_pin, size_t 
     }
     return states;
   };
-  auto  early = path(a, clock_early_), late = path(b, clock_late_);
+  auto early = path(a, clock_early_), late = path(b, clock_late_);
   float credit = 0;
   while (!early.empty() && !late.empty() && early.back() == late.back()) {
     const auto i = index(early.back());
-    credit       = clock_late_[i].arrival - clock_early_[i].arrival;
+    credit = clock_late_[i].arrival - clock_early_[i].arrival;
     early.pop_back();
     late.pop_back();
   }
@@ -1265,26 +1256,23 @@ float Engine::common_clock_credit(uint32_t early_pin, uint32_t late_pin, size_t 
 // Walk backwards in order of slack lost relative to the raw worst arrival.
 // Every step costs at least zero, so the first visit to a pin/transition
 // dominates all later visits. Stop when no remaining path can win.
-float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition, uint32_t capture, unsigned capture_edge,
-                                 std::vector<Path_point>* path) const {
+float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition, uint32_t capture, unsigned capture_edge, std::vector<Path_point>* path) const {
   if (clock_index_[capture] == no_index) {
     return 0;
   }
   const size_t corner = slot % corners_;
   struct Step {
-    float    deficit;
+    float deficit;
     uint32_t pin, transition;
-    size_t   next;
+    size_t next;
   };
-  const auto later = [](const Step& a, const Step& b) {
-    return std::tie(a.deficit, a.pin, a.transition) > std::tie(b.deficit, b.pin, b.transition);
-  };
+  const auto later = [](const Step& a, const Step& b) { return std::tie(a.deficit, a.pin, a.transition) > std::tie(b.deficit, b.pin, b.transition); };
   std::priority_queue<Step, std::vector<Step>, decltype(later)> todo(later);
-  std::unordered_set<size_t>                                    visited;
-  std::vector<Step>                                             trace;
-  constexpr auto                                                end = std::numeric_limits<size_t>::max();
+  std::unordered_set<size_t> visited;
+  std::vector<Step> trace;
+  constexpr auto end = std::numeric_limits<size_t>::max();
   todo.push({0, pin, transition, end});
-  float  best   = inf;
+  float best = inf;
   size_t winner = end;
   while (!todo.empty() && todo.top().deficit < best) {
     const Step step = todo.top();
@@ -1302,7 +1290,7 @@ float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition,
     if (clock_pin_[p] == 2 || type == Cell_types::input_port_type || types_.type(type).characterized_latch) {
       const float credit = clock_pin_[p] == 2 ? common_clock_credit(capture, p, corner, capture_edge, t) : 0;
       if (step.deficit + credit < best) {
-        best   = step.deficit + credit;
+        best = step.deficit + credit;
         winner = next;
       }
       continue;
@@ -1326,13 +1314,12 @@ float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition,
         continue;
       }
       const auto combos = combos_of(arc);
-      const auto offset
-          = cell_base_[cell] + arc_offset_[types_.type(type).first_arc + (&arc - base)] * slots_ + slot * combos.size();
+      const auto offset = cell_base_[cell] + arc_offset_[types_.type(type).first_arc + (&arc - base)] * slots_ + slot * combos.size();
       for (size_t m = 0; m < combos.size(); ++m) {
         if (static_cast<unsigned>(combos[m].out) != t || !transition_enabled(cell, arc, combos[m].in, combos[m].out)) {
           continue;
         }
-        const auto  in        = static_cast<unsigned>(combos[m].in);
+        const auto in = static_cast<unsigned>(combos[m].in);
         const float candidate = arrival_[index(from, slot, in)] + arc_delay_[offset + m];
         if (candidate == -inf) {
           continue;
@@ -1348,8 +1335,7 @@ float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition,
     const auto launch_deficit = trace[winner].deficit;
     for (size_t i = winner; i != end; i = trace[i].next) {
       const auto& point = trace[i];
-      path->push_back(
-          {point.pin, point.transition, arrival_[index(point.pin, slot, point.transition)] - (launch_deficit - point.deficit)});
+      path->push_back({point.pin, point.transition, arrival_[index(point.pin, slot, point.transition)] - (launch_deficit - point.deficit)});
     }
   }
   return best == inf ? 0 : best;
@@ -1380,8 +1366,7 @@ Engine::Clock_edge Engine::clock_edge(uint32_t pin, size_t k, unsigned t, bool e
   }
   const auto edge = (early ? clock_early_ : clock_late_)[(size_t(clock_index_[pin]) * corners_ + k) * 2 + t];
   if (!std::isfinite(edge.arrival)) {
-    throw std::runtime_error(
-        std::format("uncharacterized propagated clock path at cell {} pin {}", netlist_.cell_of(pin), netlist_.pin_type(pin).name));
+    throw std::runtime_error(std::format("uncharacterized propagated clock path at cell {} pin {}", netlist_.cell_of(pin), netlist_.pin_type(pin).name));
   }
   return edge;
 }
@@ -1415,7 +1400,7 @@ void Engine::plan_virtual_trees() {
     return;
   }
   const size_t C = corners_, stride = max_virtual_levels + 1;
-  const auto   nets = std::min<size_t>(netlist_.nets(), wire_.net_virtual.size());
+  const auto nets = std::min<size_t>(netlist_.nets(), wire_.net_virtual.size());
   virt_levels_.assign(netlist_.nets(), 0);
   virt_buffer_.assign(netlist_.nets(), no_index);
   virt_stage_load_.assign(netlist_.nets() * C * stride, 0.f);
@@ -1436,8 +1421,8 @@ void Engine::plan_virtual_trees() {
     }
     const auto dlocal = netlist_.local_of(driver);
     // The buffer's input pin and its one delay arc.
-    const auto  btype = vt.buffer_type;
-    const Arc*  barc  = nullptr;
+    const auto btype = vt.buffer_type;
+    const Arc* barc = nullptr;
     for (const auto& arc : types_.arcs(btype)) {
       if (arc.kind == Arc_kind::combinational) {
         barc = &arc;
@@ -1448,8 +1433,8 @@ void Engine::plan_virtual_trees() {
       continue;
     }
     size_t sinks = 0;
-    float  sink_cap[32]{};
-    float  far_wire = 0;
+    float sink_cap[32]{};
+    float far_wire = 0;
     for (const auto sink : netlist_.sinks_of(net)) {
       if (netlist_.untimed(sink)) {
         continue;
@@ -1459,8 +1444,7 @@ void Engine::plan_virtual_trees() {
       for (size_t k = 0; k < C; ++k) {
         sink_cap[k] += type == Cell_types::output_port_type
                            ? port_load_[netlist_.cell_of(sink)]
-                           : std::max(types_.pin_cap(type, netlist_.local_of(sink), k, 0),
-                                      types_.pin_cap(type, netlist_.local_of(sink), k, 1));
+                           : std::max(types_.pin_cap(type, netlist_.local_of(sink), k, 0), types_.pin_cap(type, netlist_.local_of(sink), k, 1));
       }
       far_wire = std::max(far_wire, wire_delay(sink, 0));
     }
@@ -1471,8 +1455,8 @@ void Engine::plan_virtual_trees() {
     // Over the driver's limits as a direct net?
     bool over = false;
     for (size_t k = 0; k < C && !over; ++k) {
-      const float load     = load_[net * C + k];
-      const float cap_lim  = types_.max_capacitance(dtype, dlocal, k);
+      const float load = load_[net * C + k];
+      const float cap_lim = types_.max_capacitance(dtype, dlocal, k);
       const float tran_lim = types_.max_transition(dtype, dlocal, k);
       if (cap_lim != inf && cap_lim > 0 && load > cap_lim) {
         over = true;
@@ -1493,9 +1477,9 @@ void Engine::plan_virtual_trees() {
           if (slew_table == no_index) {
             continue;
           }
-          const float out  = std::max(0.f, types_.lookup(slew_table, Query{10.f, load, 0.f, 0.f}));
-          const float far  = ramp_through_pole(out, far_wire, types_.slew_measure(k)).second;
-          over             = out > tran_lim || far > tran_lim;
+          const float out = std::max(0.f, types_.lookup(slew_table, Query{10.f, load, 0.f, 0.f}));
+          const float far = ramp_through_pole(out, far_wire, types_.slew_measure(k)).second;
+          over = out > tran_lim || far > tran_lim;
         }
         break;  // the first timed arc stands for the drive
       }
@@ -1504,24 +1488,24 @@ void Engine::plan_virtual_trees() {
       continue;
     }
     // The balanced tree.
-    const double n      = static_cast<double>(sinks);
-    auto         levels = static_cast<size_t>(std::ceil(std::log(n) / std::log(static_cast<double>(fanout)) - 1e-9));
-    levels              = std::clamp<size_t>(levels, 1, max_virtual_levels);
+    const double n = static_cast<double>(sinks);
+    auto levels = static_cast<size_t>(std::ceil(std::log(n) / std::log(static_cast<double>(fanout)) - 1e-9));
+    levels = std::clamp<size_t>(levels, 1, max_virtual_levels);
     const double branch = std::min<double>(fanout, std::ceil(std::pow(n, 1.0 / static_cast<double>(levels)) - 1e-9));
-    const auto   bin    = barc->from;
-    virt_levels_[net]   = static_cast<uint8_t>(levels);
-    virt_buffer_[net]   = btype;
+    const auto bin = barc->from;
+    virt_levels_[net] = static_cast<uint8_t>(levels);
+    virt_buffer_[net] = btype;
     for (size_t k = 0; k < C; ++k) {
       direct_load_[net * C + k] = load_[net * C + k];
     }
     for (size_t k = 0; k < C; ++k) {
-      const float  cin      = std::max(types_.pin_cap(btype, bin, k, 0), types_.pin_cap(btype, bin, k, 1));
-      const float  wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * C + k];
+      const float cin = std::max(types_.pin_cap(btype, bin, k, 0), types_.pin_cap(btype, bin, k, 1));
+      const float wire_cap = wire_.net_cap_ff.empty() ? 0.f : wire_.net_cap_ff[net * C + k];
       const double per_stage_wire = wire_cap / static_cast<double>(levels + 1);
-      const double leaves         = std::ceil(n / branch);
+      const double leaves = std::ceil(n / branch);
       for (size_t j = 0; j <= levels; ++j) {
         const double drivers = std::min(std::pow(branch, static_cast<double>(j)), leaves);
-        const double pins    = j < levels ? branch * cin : branch * (sink_cap[k] / n);
+        const double pins = j < levels ? branch * cin : branch * (sink_cap[k] / n);
         virt_stage_load_[(net * C + k) * stride + j] = static_cast<float>(pins + per_stage_wire / std::max(1.0, drivers));
       }
     }
@@ -1530,9 +1514,9 @@ void Engine::plan_virtual_trees() {
 
 std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink, size_t k, unsigned t, float slew) const {
   const size_t C = corners_, stride = max_virtual_levels + 1;
-  const auto   levels = virt_levels_[net];
-  const auto   btype  = virt_buffer_[net];
-  const Arc*   barc   = nullptr;
+  const auto levels = virt_levels_[net];
+  const auto btype = virt_buffer_[net];
+  const Arc* barc = nullptr;
   for (const auto& arc : types_.arcs(btype)) {
     if (arc.kind == Arc_kind::combinational) {
       barc = &arc;
@@ -1543,22 +1527,22 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink, size_t
   // pin load), which gives the path resistance; a stage covers 1/(levels + 1) of that path and drives only its
   // own load, so its Elmore delay is that share of R_path times the stage load (the whole stage load, not half:
   // kept pessimistic), and never more than its share of the direct delay.
-  const float direct    = wire_delay(sink, k);
+  const float direct = wire_delay(sink, k);
   const float net_total = load_[static_cast<size_t>(net) * C + k] > 0 ? direct_load_[static_cast<size_t>(net) * C + k] : 0.f;
-  const float r_share   = net_total > 0 ? 2.f * direct / net_total / static_cast<float>(levels + 1) : 0.f;
-  const auto  stage_tau = [&](size_t j) {
+  const float r_share = net_total > 0 ? 2.f * direct / net_total / static_cast<float>(levels + 1) : 0.f;
+  const auto stage_tau = [&](size_t j) {
     const float load = virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride + j];
     return std::min(direct / static_cast<float>(levels + 1), r_share * load);
   };
-  const auto& m     = types_.slew_measure(k);
-  float       delay = 0;
+  const auto& m = types_.slew_measure(k);
+  float delay = 0;
   for (size_t j = 1; j <= levels; ++j) {
-    const auto [dw, sw]   = ramp_through_pole(slew, stage_tau(j - 1), m);
+    const auto [dw, sw] = ramp_through_pole(slew, stage_tau(j - 1), m);
     delay += dw;
-    slew                 = sw;
+    slew = sw;
     const Query q{slew, virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride + j], 0.f, 0.f};
-    const auto  dt = barc ? types_.table(*barc, k, 0, t) : no_index;
-    const auto  st = barc ? types_.table(*barc, k, 1, t) : no_index;
+    const auto dt = barc ? types_.table(*barc, k, 0, t) : no_index;
+    const auto st = barc ? types_.table(*barc, k, 1, t) : no_index;
     delay += dt == no_index ? 0.f : types_.lookup(dt, q);
     slew = st == no_index ? slew : std::max(0.f, types_.lookup(st, q));
   }
@@ -1569,12 +1553,12 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink, size_t
 // The total load of one net in every corner: the pin capacitances of its sinks (the larger of rise and fall),
 // the load of an output port, and the wire capacitance. Returns true when a stored value changed.
 bool Engine::compute_net_load(uint32_t net) {
-  const size_t         C = corners_;
+  const size_t C = corners_;
   std::array<float, 32> sum{};
-  float                early = 0;
+  float early = 0;
   for (const auto sink : netlist_.sinks_of(net)) {
-    const auto cell  = netlist_.cell_of(sink);
-    const auto type  = netlist_.type_of(cell);
+    const auto cell = netlist_.cell_of(sink);
+    const auto type = netlist_.type_of(cell);
     const auto local = netlist_.local_of(sink);
     if (type == Cell_types::output_port_type) {
       for (size_t k = 0; k < C; ++k) {
@@ -1627,9 +1611,9 @@ void Engine::seed_late() {
     const auto g = input_group(port.cell);
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
-        const auto seed                    = input_seed(port.cell, k, t, false);
+        const auto seed = input_seed(port.cell, k, t, false);
         arrival_[index(pin, g * C + k, t)] = seed.arrival;
-        slew_[index(pin, g * C + k, t)]    = seed.slew;
+        slew_[index(pin, g * C + k, t)] = seed.slew;
       }
     }
   }
@@ -1639,7 +1623,7 @@ void Engine::seed_late() {
       for (size_t k = 0; k < C; ++k) {
         arrival_[index(pin, rising_group * C + k, 0)] = clock_edge(pin, k, 0, false).arrival;
         if (pin_clock_[pin] < constraints_.falling_clocks.size()) {
-          const auto group                       = launch_group(pin, constraints_.falling_clocks[pin_clock_[pin]]);
+          const auto group = launch_group(pin, constraints_.falling_clocks[pin_clock_[pin]]);
           arrival_[index(pin, group * C + k, 1)] = clock_edge(pin, k, 1, false).arrival;
         }
       }
@@ -1680,13 +1664,12 @@ void Engine::recompute_arrival(uint32_t p) {
   if (netlist_.untimed(p) || clock_pin_[p] != 0 || cut_[p]) {
     return;
   }
-  const auto net  = netlist_.net_of(p);
+  const auto net = netlist_.net_of(p);
   const auto cell = netlist_.cell_of(p);
   const auto type = netlist_.type_of(cell);
   if (type == Cell_types::input_port_type) {
     // Behind a driving cell the launch depends on the load of the port's net, which an edit may have changed.
-    if (const auto entry = port_input_[cell]; entry != no_index && constraints_.inputs[entry].drive_type != no_index
-                                              && constraints_.inputs[entry].late) {
+    if (const auto entry = port_input_[cell]; entry != no_index && constraints_.inputs[entry].drive_type != no_index && constraints_.inputs[entry].late) {
       const auto g = constraints_.inputs[entry].group;
       for (size_t k = 0; k < C; ++k) {
         for (unsigned t = 0; t < 2; ++t) {
@@ -1713,15 +1696,14 @@ void Engine::recompute_arrival(uint32_t p) {
     return;
   }
   if (net != no_index && !netlist_.is_driver(p)) {
-    const auto driver  = netlist_.driver_of(net);
-    const bool virt    = virtual_net(net);
+    const auto driver = netlist_.driver_of(net);
+    const bool virt = virtual_net(net);
     for (size_t s = 0; s < S; ++s) {
-      const size_t k  = s % C;
-      const float  wd = wire_delay(p, k);
+      const size_t k = s % C;
+      const float wd = wire_delay(p, k);
       for (unsigned t = 0; t < 2; ++t) {
         const auto from = index(driver, s, t), to = index(p, s, t);
-        const auto [d, sl]
-            = virt ? virtual_sink(net, p, k, t, slew_[from]) : ramp_through_pole(slew_[from], wd, types_.slew_measure(k));
+        const auto [d, sl] = virt ? virtual_sink(net, p, k, t, slew_[from]) : ramp_through_pole(slew_[from], wd, types_.slew_measure(k));
         store(arrival_, to, arrival_[from] + d);
         store(slew_, to, sl);
         store(depth_, to, depth_[from]);
@@ -1733,7 +1715,7 @@ void Engine::recompute_arrival(uint32_t p) {
     return;
   }
   const auto local = netlist_.local_of(p);
-  const auto arcs  = types_.arcs_into(type, local);
+  const auto arcs = types_.arcs_into(type, local);
   if (arcs.empty()) {
     return;
   }
@@ -1751,7 +1733,7 @@ void Engine::recompute_arrival(uint32_t p) {
     }
   }
   for (size_t s = 0; s < S; ++s) {
-    const size_t k    = s % C;
+    const size_t k = s % C;
     const auto load = transition_loads(net, k, false);
     for (const auto& arc : arcs) {
       if (!arc_enabled(cell, arc)) {
@@ -1784,9 +1766,9 @@ void Engine::recompute_arrival(uint32_t p) {
           continue;
         }
         const Query query{slew_[from], load[out], 0.f, 0.f};
-        const float delay      = types_.lookup(delay_table, query);
-        const auto  slew_table = types_.table(arc, k, 1, out);
-        const float out_slew   = slew_table == no_index ? 0.f : std::max(0.f, types_.lookup(slew_table, query));
+        const float delay = types_.lookup(delay_table, query);
+        const auto slew_table = types_.table(arc, k, 1, out);
+        const float out_slew = slew_table == no_index ? 0.f : std::max(0.f, types_.lookup(slew_table, query));
         delay_changed_ = delay_changed_ || arc_delay_[offset + m] != delay;
         store(arc_delay_, offset + m, delay);
         const float at = arrival_[from] + delay - phase.opening_ps;
@@ -1807,7 +1789,7 @@ void Engine::recompute_arrival(uint32_t p) {
 float Engine::endpoint_budget(size_t e, size_t g, uint32_t clock) const {
   const auto& endpoint = endpoints_[e];
   // The relation between the group and the capture clock, or the one given for this endpoint.
-  float       relation = endpoint.unclocked ? inf : setup_relation(g, clock == no_index ? endpoint.clock : clock);
+  float relation = endpoint.unclocked ? inf : setup_relation(g, clock == no_index ? endpoint.clock : clock);
   if (const float given = endpoint_override_[e * groups_ + g]; !std::isnan(given)) {
     relation = given == inf || (relation == inf && !endpoint.unclocked) ? inf : given;
   }
@@ -1817,23 +1799,23 @@ float Engine::endpoint_budget(size_t e, size_t g, uint32_t clock) const {
 // The requirement of one endpoint in a slot (a corner of a launch group) and transition: the time to the capture
 // edge less the setup (or the output delay), uncertainty and depth margin. +inf: not checked.
 float Engine::endpoint_requirement(size_t e, size_t s, unsigned t, std::vector<Path_point>* path) const {
-  const auto&  endpoint = endpoints_[e];
-  const auto   pin      = endpoint.pin;
-  const auto   at       = index(pin, s, t);
+  const auto& endpoint = endpoints_[e];
+  const auto pin = endpoint.pin;
+  const auto at = index(pin, s, t);
   const size_t k = s % corners_, g = s / corners_;
   if (arrival_[at] == -inf) {
     return inf;
   }
   const float relation = endpoint_budget(e, g);
-  const auto& clock       = constraints_.clocks[endpoint.clock];
-  const auto  cell        = netlist_.cell_of(pin);
-  float       requirement = inf;
+  const auto& clock = constraints_.clocks[endpoint.clock];
+  const auto cell = netlist_.cell_of(pin);
+  float requirement = inf;
   if (endpoint.port) {
     requirement = relation - port_delay_[cell];
   } else {
-    unsigned   worst_edge    = 0;
-    uint32_t   worst_capture = no_index;
-    const auto type          = netlist_.type_of(cell);
+    unsigned worst_edge = 0;
+    uint32_t worst_capture = no_index;
+    const auto type = netlist_.type_of(cell);
     for (const auto& arc : types_.arcs_into(type, netlist_.local_of(pin))) {
       if (!arc_enabled(cell, arc)) {
         continue;
@@ -1845,20 +1827,20 @@ float Engine::endpoint_requirement(size_t e, size_t s, unsigned t, std::vector<P
       if (table == no_index) {
         continue;
       }
-      const auto  clock_pin = netlist_.pin(cell, arc.from);
-      const auto  capture   = clock_edge(clock_pin, k, arc.falling, true);
+      const auto clock_pin = netlist_.pin(cell, arc.from);
+      const auto capture = clock_edge(clock_pin, k, arc.falling, true);
       const Query query{0.f, 0.f, capture.slew, slew_[at]};
-      const auto  physical = pin_clock_[clock_pin];
+      const auto physical = pin_clock_[clock_pin];
       if (arc.falling && physical >= constraints_.falling_clocks.size()) {
         continue;
       }
-      const auto  domain = arc.falling ? constraints_.falling_clocks[physical] : physical;
+      const auto domain = arc.falling ? constraints_.falling_clocks[physical] : physical;
       const float budget = endpoint_budget(e, g, domain);
       const float credit = clock_spread_ ? setup_clock_credit(pin, s, t, clock_pin, arc.falling, nullptr) : 0;
-      const float check  = budget - types_.lookup(table, query) + capture.arrival + credit;
+      const float check = budget - types_.lookup(table, query) + capture.arrival + credit;
       if (check < requirement) {
-        requirement   = check;
-        worst_edge    = arc.falling;
+        requirement = check;
+        worst_edge = arc.falling;
         worst_capture = clock_pin;
       }
     }
@@ -1869,8 +1851,8 @@ float Engine::endpoint_requirement(size_t e, size_t s, unsigned t, std::vector<P
       setup_clock_credit(pin, s, t, worst_capture, worst_edge, path);
     }
   }
-  requirement        -= endpoint.unclocked ? 0.f : clock.uncertainty_ps;
-  const float margin  = options_.depth_margin[k];
+  requirement -= endpoint.unclocked ? 0.f : clock.uncertainty_ps;
+  const float margin = options_.depth_margin[k];
   if (margin > 0.f) {
     requirement -= margin * arrival_[at] / std::sqrt(static_cast<float>(std::max<uint16_t>(depth_[at], 1)));
   }
@@ -1925,15 +1907,15 @@ void Engine::recompute_required(uint32_t p) {
     return;
   }
   const size_t C = corners_, S = slots_;
-  const auto   net  = netlist_.net_of(p);
-  const auto   cell = netlist_.cell_of(p);
-  const auto   local = netlist_.local_of(p);
-  const auto   type  = netlist_.type_of(cell);
+  const auto net = netlist_.net_of(p);
+  const auto cell = netlist_.cell_of(p);
+  const auto local = netlist_.local_of(p);
+  const auto type = netlist_.type_of(cell);
   // The endpoint of this pin, if any.
-  const size_t e         = endpoint_of(p);
-  const auto*  type_arcs = types_.arcs(type).data();
-  const auto   arcs      = types_.arcs(type);
-  const bool   driver    = net != no_index && netlist_.is_driver(p);
+  const size_t e = endpoint_of(p);
+  const auto* type_arcs = types_.arcs(type).data();
+  const auto arcs = types_.arcs(type);
+  const bool driver = net != no_index && netlist_.is_driver(p);
   for (size_t s = 0; s < S; ++s) {
     const size_t k = s % C;
     for (unsigned t = 0; t < 2; ++t) {
@@ -1944,7 +1926,7 @@ void Engine::recompute_required(uint32_t p) {
             continue;
           }
           const float through = virtual_net(net) ? virtual_sink(net, sink, k, t, slew_[index(p, s, t)]).first : wire_delay(sink, k);
-          requirement         = std::min(requirement, required_[index(sink, s, t)] - through);
+          requirement = std::min(requirement, required_[index(sink, s, t)] - through);
         }
       }
       for (size_t j = 0; j < arcs.size(); ++j) {
@@ -1957,8 +1939,7 @@ void Engine::recompute_required(uint32_t p) {
           continue;
         }
         const auto combos = combos_of(arc);
-        const auto offset
-            = cell_base_[cell] + (arc_offset_[types_.type(type).first_arc + (&arc - type_arcs)]) * S + s * combos.size();
+        const auto offset = cell_base_[cell] + (arc_offset_[types_.type(type).first_arc + (&arc - type_arcs)]) * S + s * combos.size();
         const auto to_pin = netlist_.pin(cell, arc.to);
         for (size_t m = 0; m < combos.size(); ++m) {
           if (static_cast<unsigned>(combos[m].in) != t || !transition_enabled(cell, arc, combos[m].in, combos[m].out)) {
@@ -1978,11 +1959,11 @@ void Engine::recompute_required(uint32_t p) {
 void Engine::measure_endpoints() {
   const size_t C = corners_, clocks = std::max<size_t>(1, constraints_.clocks.size());
   std::fill(clock_wns_.begin(), clock_wns_.end(), inf);
-  std::vector<float>  corner_wns(C, inf), corner_tns(C, 0.f), clock_tns(clocks, 0.f), clock_wns(clocks, inf);
+  std::vector<float> corner_wns(C, inf), corner_tns(C, 0.f), clock_tns(clocks, 0.f), clock_wns(clocks, inf);
   std::vector<size_t> clock_endpoints(clocks, 0);
   for (size_t e = 0; e < endpoints_.size(); ++e) {
-    const auto& endpoint    = endpoints_[e];
-    float       worst       = inf;
+    const auto& endpoint = endpoints_[e];
+    float worst = inf;
     endpoint_path_slack_[e] = inf;
     for (size_t k = 0; k < C; ++k) {
       float slack_k = inf;
@@ -1993,11 +1974,11 @@ void Engine::measure_endpoints() {
             continue;
           }
           const float s = required_[at] - arrival_[at];
-          slack_k       = std::min(slack_k, s);
+          slack_k = std::min(slack_k, s);
           if (k == options_.path_corner && s < endpoint_path_slack_[e]) {
-            endpoint_path_slack_[e]      = s;
+            endpoint_path_slack_[e] = s;
             endpoint_path_transition_[e] = static_cast<uint8_t>(t);
-            endpoint_path_group_[e]      = static_cast<uint8_t>(g);
+            endpoint_path_group_[e] = static_cast<uint8_t>(g);
           }
         }
       }
@@ -2006,15 +1987,15 @@ void Engine::measure_endpoints() {
       }
       clock_wns_[endpoint.clock * C + k] = std::min(clock_wns_[endpoint.clock * C + k], slack_k);
       if (options_.setup_corners >> k & 1u) {
-        worst          = std::min(worst, slack_k);
-        corner_wns[k]  = std::min(corner_wns[k], slack_k);
+        worst = std::min(worst, slack_k);
+        corner_wns[k] = std::min(corner_wns[k], slack_k);
         corner_tns[k] += std::min(0.f, slack_k);
       }
     }
     endpoint_slack_[e] = worst;
     if (worst != inf) {
       ++clock_endpoints[endpoint.clock];
-      clock_wns[endpoint.clock]  = std::min(clock_wns[endpoint.clock], worst);
+      clock_wns[endpoint.clock] = std::min(clock_wns[endpoint.clock], worst);
       clock_tns[endpoint.clock] += std::min(0.f, worst);
     }
   }
@@ -2026,17 +2007,17 @@ void Engine::measure_endpoints() {
   }
   report_.clocks.assign(constraints_.clocks.size(), {});
   report_.endpoints = 0;
-  report_.wns_ps    = inf;
-  report_.tns_ps    = 0.f;
+  report_.wns_ps = inf;
+  report_.tns_ps = 0.f;
   for (size_t c = 0; c < constraints_.clocks.size(); ++c) {
-    auto& out                 = report_.clocks[c];
-    out.name                  = constraints_.clocks[c].name;
-    out.period_ps             = constraints_.clocks[c].period_ps;
-    out.endpoints             = clock_endpoints[c];
-    out.wns_ps                = clock_endpoints[c] == 0 ? 0.f : clock_wns[c];
-    out.tns_ps                = clock_tns[c];
-    out.achievable_period_ps  = out.period_ps - out.wns_ps;
-    report_.endpoints        += clock_endpoints[c];
+    auto& out = report_.clocks[c];
+    out.name = constraints_.clocks[c].name;
+    out.period_ps = constraints_.clocks[c].period_ps;
+    out.endpoints = clock_endpoints[c];
+    out.wns_ps = clock_endpoints[c] == 0 ? 0.f : clock_wns[c];
+    out.tns_ps = clock_tns[c];
+    out.achievable_period_ps = out.period_ps - out.wns_ps;
+    report_.endpoints += clock_endpoints[c];
     if (clock_endpoints[c] != 0) {
       report_.wns_ps = std::min(report_.wns_ps, out.wns_ps);
     }
@@ -2055,19 +2036,19 @@ void Engine::criticality_pass() {
   if (!options_.critical_targets) {
     return;
   }
-  const auto& policy  = *options_.critical_targets;
-  const auto  percent = [](double value) { return std::isfinite(value) && value >= 0 && value <= 100; };
+  const auto& policy = *options_.critical_targets;
+  const auto percent = [](double value) { return std::isfinite(value) && value >= 0 && value <= 100; };
   if (!percent(policy.window_percent) || !percent(policy.max_cell_percent)) {
     throw std::invalid_argument("critical target percentages must be in [0, 100]");
   }
 
   struct Family {
-    float               worst = inf;
+    float worst = inf;
     std::vector<size_t> endpoints;
   };
   // The slot preserves the launch group and corner. Separate capture budgets before any backward merge.
   std::map<std::tuple<size_t, size_t, float>, Family> families;
-  float                                               worst_normalized = 0.f;
+  float worst_normalized = 0.f;
   for (size_t e = 0; e < endpoints_.size(); ++e) {
     const auto pin = endpoints_[e].pin;
     for (size_t slot = 0; slot < slots_; ++slot) {
@@ -2078,15 +2059,14 @@ void Engine::criticality_pass() {
       if (!std::isfinite(budget) || budget <= 0) {
         continue;
       }
-      const auto slack
-          = [&](unsigned t) { return endpoint_required_[(e * slots_ + slot) * 2 + t] - arrival_[index(pin, slot, t)]; };
+      const auto slack = [&](unsigned t) { return endpoint_required_[(e * slots_ + slot) * 2 + t] - arrival_[index(pin, slot, t)]; };
       const float worst = std::min(slack(0), slack(1));
       if (!std::isfinite(worst)) {
         continue;
       }
       auto& family = families[{slot, endpoints_[e].clock, budget}];
       family.endpoints.push_back(e);
-      family.worst     = std::min(family.worst, worst);
+      family.worst = std::min(family.worst, worst);
       worst_normalized = std::min(worst_normalized, worst / budget);
     }
   }
@@ -2095,23 +2075,23 @@ void Engine::criticality_pass() {
   pin_criticality_.assign(netlist_.pins(), -1.f);
   cell_criticality_.assign(netlist_.cells(), {});
   timed_combinational_.assign(netlist_.cells(), 0);
-  critical_relations_      = families.size();
+  critical_relations_ = families.size();
   approximate_criticality_ = clock_spread_ || std::ranges::any_of(options_.depth_margin, [](float margin) { return margin > 0; });
   std::vector<float> required(netlist_.pins() * 2);
   critical_scratch_bytes_ = required.capacity() * sizeof(float);
   for (const auto& entry : families) {
     critical_scratch_bytes_ += sizeof(entry) + entry.second.endpoints.capacity() * sizeof(size_t);
   }
-  const auto order    = netlist_.order();
-  size_t     relation = 0;
+  const auto order = netlist_.order();
+  size_t relation = 0;
   for (const auto& [key, family] : families) {
     ++relation;
     const auto [slot, capture, budget] = key;
-    const auto   corner                = slot % corners_;
-    const double limit                 = window_limit(budget, family.worst, policy.window_percent);
+    const auto corner = slot % corners_;
+    const double limit = window_limit(budget, family.worst, policy.window_percent);
     // A scale-relative tolerance covers rounding from reassociating float path delays.
-    const double tolerance             = 1e-6 * (double(budget) - std::min(0.f, family.worst));
-    const auto   score = [&](float slack) { return window_score(slack, budget, limit, worst_normalized, tolerance); };
+    const double tolerance = 1e-6 * (double(budget) - std::min(0.f, family.worst));
+    const auto score = [&](float slack) { return window_score(slack, budget, limit, worst_normalized, tolerance); };
     std::ranges::fill(required, inf);
     for (const auto e : family.endpoints) {
       for (unsigned t = 0; t < 2; ++t) {
@@ -2127,10 +2107,9 @@ void Engine::criticality_pass() {
         continue;
       }
       const auto cell = netlist_.cell_of(pin);
-      const auto net  = netlist_.net_of(pin);
+      const auto net = netlist_.net_of(pin);
       const auto type = netlist_.type_of(cell);
-      const auto active
-          = [&](unsigned t) { return std::isfinite(required[pin * 2 + t]) && std::isfinite(arrival_[index(pin, slot, t)]); };
+      const auto active = [&](unsigned t) { return std::isfinite(required[pin * 2 + t]) && std::isfinite(arrival_[index(pin, slot, t)]); };
       if (!active(0) && !active(1)) {
         continue;
       }
@@ -2144,17 +2123,14 @@ void Engine::criticality_pass() {
         for (unsigned t = 0; t < 2; ++t) {
           if (active(t)) {
             ++critical_arc_states_;
-            const float delay = virtual_net(net) ? virtual_sink(net, pin, corner, t, slew_[index(driver, slot, t)]).first
-                                                 : wire_delay(pin, corner);
-            auto&       rat   = required[driver * 2 + t];
-            rat               = std::min(rat, required[pin * 2 + t] - delay);
+            const float delay = virtual_net(net) ? virtual_sink(net, pin, corner, t, slew_[index(driver, slot, t)]).first : wire_delay(pin, corner);
+            auto& rat = required[driver * 2 + t];
+            rat = std::min(rat, required[pin * 2 + t] - delay);
           }
         }
         continue;
       }
-      if (clock_pin_[pin] != 0
-          || types_.type(type)
-                 .characterized_latch) {  // A sequential Q can carry a score, but does not propagate back through its clock.
+      if (clock_pin_[pin] != 0 || types_.type(type).characterized_latch) {  // A sequential Q can carry a score, but does not propagate back through its clock.
         continue;
       }
       const auto* base = types_.arcs(type).data();
@@ -2170,24 +2146,22 @@ void Engine::criticality_pass() {
           continue;
         }
         const auto combos = combos_of(arc);
-        const auto offset
-            = cell_base_[cell] + arc_offset_[types_.type(type).first_arc + (&arc - base)] * slots_ + slot * combos.size();
+        const auto offset = cell_base_[cell] + arc_offset_[types_.type(type).first_arc + (&arc - base)] * slots_ + slot * combos.size();
         for (size_t i = 0; i < combos.size(); ++i) {
-          const auto  in = static_cast<unsigned>(combos[i].in), out = static_cast<unsigned>(combos[i].out);
+          const auto in = static_cast<unsigned>(combos[i].in), out = static_cast<unsigned>(combos[i].out);
           const float arrival = arrival_[index(from, slot, in)];
-          if (!transition_enabled(cell, arc, in, out) || !active(out) || !std::isfinite(arrival)
-              || types_.table(arc, corner, 0, out) == no_index) {
+          if (!transition_enabled(cell, arc, in, out) || !active(out) || !std::isfinite(arrival) || types_.table(arc, corner, 0, out) == no_index) {
             continue;
           }
           ++critical_arc_states_;
-          const float delay          = arc_delay_[offset + i];
-          const float propagated     = required[pin * 2 + out] - delay;
-          auto&       rat            = required[from * 2 + in];
-          rat                        = std::min(rat, propagated);
+          const float delay = arc_delay_[offset + i];
+          const float propagated = required[pin * 2 + out] - delay;
+          auto& rat = required[from * 2 + in];
+          rat = std::min(rat, propagated);
           timed_combinational_[cell] = 1;
-          const float slack          = propagated - arrival;
-          const float value          = score(slack);
-          auto&       best           = cell_criticality_[cell];
+          const float slack = propagated - arrival;
+          const float value = score(slack);
+          auto& best = cell_criticality_[cell];
           if (value >= 0 && (value > best.score || (value == best.score && delay / budget > best.relative_delay))) {
             best = {value, slack, delay / budget, relation};
           }
@@ -2233,7 +2207,7 @@ void Engine::evaluate_edits() {
   check_hold();
   check_electrical();
   report_.hold_computed = true;
-  detailed_edits_       = journal_on_;
+  detailed_edits_ = journal_on_;
 }
 
 // The two earliest distinct launch clocks are retained exactly. Any additional
@@ -2246,9 +2220,9 @@ void Engine::Hold_launch::consider(float& first, uint32_t origin, float arrival)
   if (origin == second_pin && second != inf) {
     second = std::min(second, arrival);
   } else if (arrival < second) {
-    others     = std::min(others, second);
+    others = std::min(others, second);
     second_pin = origin;
-    second     = arrival;
+    second = arrival;
   } else {
     others = std::min(others, arrival);
     return;
@@ -2277,9 +2251,9 @@ void Engine::forward_early(bool trace_origins) {
     }
     const auto g = input_group(port.cell);
     for (unsigned t = 0; t < 2; ++t) {
-      const auto seed               = input_seed(port.cell, h, t, true);
+      const auto seed = input_seed(port.cell, h, t, true);
       early_arrival_[at(pin, g, t)] = seed.arrival;
-      early_slew_[at(pin, g, t)]    = seed.slew;
+      early_slew_[at(pin, g, t)] = seed.slew;
       if (!early_port_.empty()) {
         early_port_[at(pin, g, t)] = pin;
       }
@@ -2289,7 +2263,7 @@ void Engine::forward_early(bool trace_origins) {
     if (clock_pin_[pin] == 2 && !cut_[pin] && !fixed(pin)) {
       const auto rising_group = launch_group(pin, pin_clock_[pin]);
       if (pin_clock_[pin] < constraints_.falling_clocks.size()) {
-        const auto group                  = launch_group(pin, constraints_.falling_clocks[pin_clock_[pin]]);
+        const auto group = launch_group(pin, constraints_.falling_clocks[pin_clock_[pin]]);
         early_arrival_[at(pin, group, 1)] = clock_edge(pin, h, 1, true).arrival;
         if (!hold_launch_.empty()) {
           hold_launch_[at(pin, group, 1)].pin = pin * 2 + 1;
@@ -2311,34 +2285,34 @@ void Engine::forward_early(bool trace_origins) {
     }
     const auto net = netlist_.net_of(p);
     if (net != no_index && !netlist_.is_driver(p)) {
-      const auto  driver = netlist_.driver_of(net);
-      const float wd     = wire_delay(p, h);
+      const auto driver = netlist_.driver_of(net);
+      const float wd = wire_delay(p, h);
       for (size_t g = 0; g < G; ++g) {
         for (unsigned t = 0; t < 2; ++t) {
-          const auto [d, sl]          = virtual_net(net) ? virtual_sink(net, p, h, t, early_slew_[at(driver, g, t)])
-                                                         : ramp_through_pole(early_slew_[at(driver, g, t)], wd, types_.slew_measure(h));
+          const auto [d, sl] = virtual_net(net) ? virtual_sink(net, p, h, t, early_slew_[at(driver, g, t)])
+                                                : ramp_through_pole(early_slew_[at(driver, g, t)], wd, types_.slew_measure(h));
           early_arrival_[at(p, g, t)] = early_arrival_[at(driver, g, t)] + d;
           if (!early_port_.empty()) {
             early_port_[at(p, g, t)] = early_port_[at(driver, g, t)];
           }
-          early_slew_[at(p, g, t)]    = sl;
+          early_slew_[at(p, g, t)] = sl;
           if (!hold_launch_.empty()) {
-            auto launch                = hold_launch_[at(driver, g, t)];
-            launch.second             += d;
-            launch.others             += d;
-            hold_launch_[at(p, g, t)]  = launch;
+            auto launch = hold_launch_[at(driver, g, t)];
+            launch.second += d;
+            launch.others += d;
+            hold_launch_[at(p, g, t)] = launch;
           }
         }
       }
       continue;
     }
-    const auto  cell = netlist_.cell_of(p);
-    const auto  type = netlist_.type_of(cell);
-    const auto  arcs = types_.arcs_into(type, netlist_.local_of(p));
+    const auto cell = netlist_.cell_of(p);
+    const auto type = netlist_.type_of(cell);
+    const auto arcs = types_.arcs_into(type, netlist_.local_of(p));
     if (arcs.empty()) {
       continue;  // keep primary-input arrival and slew seeds
     }
-    const auto  load = transition_loads(net, h, true);
+    const auto load = transition_loads(net, h, true);
     for (size_t g = 0; g < G; ++g) {
       for (unsigned t = 0; t < 2; ++t) {
         early_slew_[at(p, g, t)] = inf;
@@ -2370,11 +2344,11 @@ void Engine::forward_early(bool trace_origins) {
             continue;
           }
           const Query query{early_slew_[at(from_pin, g, in)], load[out], 0.f, 0.f};
-          const float delay             = types_.lookup(delay_table, query);
-          const auto  slew_table        = types_.table(arc, h, 1, out);
-          const float out_slew          = slew_table == no_index ? 0.f : std::max(0.f, types_.lookup(slew_table, query));
-          auto&       best              = early_arrival_[at(p, phase.group, out)];
-          const float input_arrival     = early_arrival_[at(from_pin, g, in)] - phase.opening_ps;
+          const float delay = types_.lookup(delay_table, query);
+          const auto slew_table = types_.table(arc, h, 1, out);
+          const float out_slew = slew_table == no_index ? 0.f : std::max(0.f, types_.lookup(slew_table, query));
+          auto& best = early_arrival_[at(p, phase.group, out)];
+          const float input_arrival = early_arrival_[at(from_pin, g, in)] - phase.opening_ps;
           if (arc.latch_data) {
             const auto gate = netlist_.pin(cell, types_.type(type).clock_shape.inputs[0]);
             if (!fixed(gate) && input_arrival < clock_edge(gate, h, types_.type(type).clock_shape.polarity, true).arrival) {
@@ -2383,8 +2357,8 @@ void Engine::forward_early(bool trace_origins) {
           }
           const float candidate = input_arrival + delay;
           if (!hold_launch_.empty()) {
-            const auto from   = hold_launch_[at(from_pin, g, in)];
-            auto&      winner = hold_launch_[at(p, phase.group, out)];
+            const auto from = hold_launch_[at(from_pin, g, in)];
+            auto& winner = hold_launch_[at(p, phase.group, out)];
             if (!early_port_.empty() && candidate < best) {
               early_port_[at(p, phase.group, out)] = early_port_[at(from_pin, g, in)];
             }
@@ -2397,7 +2371,7 @@ void Engine::forward_early(bool trace_origins) {
             best = std::min(best, candidate);
           }
           auto& slew = early_slew_[at(p, phase.group, out)];
-          slew       = std::min(slew, out_slew);
+          slew = std::min(slew, out_slew);
         }
       }
     }
@@ -2412,16 +2386,16 @@ void Engine::forward_early(bool trace_origins) {
 }
 
 Engine::Hold_path Engine::hold_path(size_t e) const {
-  Hold_path   result;
-  const auto& endpoint      = endpoints_[e];
-  const auto  capture_clock = endpoint.port ? endpoint.hold_clock : endpoint.clock;
+  Hold_path result;
+  const auto& endpoint = endpoints_[e];
+  const auto capture_clock = endpoint.port ? endpoint.hold_clock : endpoint.clock;
   if (capture_clock == no_index) {
     return result;
   }
-  const auto   pin = endpoint.pin, cell = netlist_.cell_of(pin);
-  const auto   type     = netlist_.type_of(cell);
-  const size_t h        = hold_corner_;
-  const auto   consider = [&](float slack, uint32_t launch, uint32_t capture) {
+  const auto pin = endpoint.pin, cell = netlist_.cell_of(pin);
+  const auto type = netlist_.type_of(cell);
+  const size_t h = hold_corner_;
+  const auto consider = [&](float slack, uint32_t launch, uint32_t capture) {
     if (slack < result.slack_ps) {
       result = {slack, launch == no_index ? no_index : launch / 2, capture};
     }
@@ -2433,7 +2407,7 @@ Engine::Hold_path Engine::hold_path(size_t e) const {
     }
     for (unsigned t = 0; t < 2; ++t) {
       const size_t index = (static_cast<size_t>(pin) * groups_ + g) * 2 + t;
-      const auto   first = early_arrival_[index];
+      const auto first = early_arrival_[index];
       if (first == inf) {
         continue;
       }
@@ -2453,10 +2427,10 @@ Engine::Hold_path Engine::hold_path(size_t e) const {
         if (table == no_index) {
           continue;
         }
-        const auto  clock_pin = netlist_.pin(cell, arc.from);
-        const auto  capture   = clock_edge(clock_pin, h, arc.falling, false);
+        const auto clock_pin = netlist_.pin(cell, arc.from);
+        const auto capture = clock_edge(clock_pin, h, arc.falling, false);
         const Query query{0.f, 0.f, capture.slew, early_slew_[index]};
-        const auto  physical = pin_clock_[clock_pin];
+        const auto physical = pin_clock_[clock_pin];
         if (arc.falling && physical >= constraints_.falling_clocks.size()) {
           continue;
         }
@@ -2464,22 +2438,20 @@ Engine::Hold_path Engine::hold_path(size_t e) const {
         if (budget == inf) {
           continue;
         }
-        const auto credit = [&](uint32_t origin) {
-          return origin == no_index ? 0.f : common_clock_credit(origin / 2, clock_pin, h, origin % 2, arc.falling);
-        };
-        float       adjusted = first;
-        uint32_t    launch   = origins ? origins->pin : no_index;
+        const auto credit = [&](uint32_t origin) { return origin == no_index ? 0.f : common_clock_credit(origin / 2, clock_pin, h, origin % 2, arc.falling); };
+        float adjusted = first;
+        uint32_t launch = origins ? origins->pin : no_index;
         if (clock_spread_ && origins) {
           adjusted += credit(launch);
           if (origins->second != inf) {
             const auto second = origins->second + credit(origins->second_pin);
             if (second < adjusted) {
-              launch   = origins->second_pin;
+              launch = origins->second_pin;
               adjusted = second;
             }
           }
           if (origins->others < adjusted) {
-            launch   = no_index;
+            launch = no_index;
             adjusted = origins->others;
           }
         }
@@ -2511,14 +2483,14 @@ uint32_t Engine::hold_port_origin(uint32_t pin) {
   if (early_port_.empty() || early_port_.size() != early_arrival_.size()) {  // none yet, or an edit session resized the walk
     forward_early(true);
   }
-  float    earliest = inf;
-  uint32_t port     = no_index;
+  float earliest = inf;
+  uint32_t port = no_index;
   for (size_t g = 0; g < groups_; ++g) {
     for (unsigned t = 0; t < 2; ++t) {
       const size_t index = (static_cast<size_t>(pin) * groups_ + g) * 2 + t;
       if (early_arrival_[index] < earliest) {
         earliest = early_arrival_[index];
-        port     = early_port_[index];
+        port = early_port_[index];
       }
     }
   }
@@ -2529,12 +2501,12 @@ void Engine::check_hold() {
   hold_slack_.assign(netlist_.pins(), inf);
   std::vector<float> wns(std::max<size_t>(1, constraints_.clocks.size()), inf), tns(wns.size(), 0.f);
   for (size_t e = 0; e < endpoints_.size(); ++e) {
-    const auto& endpoint      = endpoints_[e];
-    const auto  capture_clock = endpoint.port ? endpoint.hold_clock : endpoint.clock;
-    const float worst         = hold_path(e).slack_ps;
+    const auto& endpoint = endpoints_[e];
+    const auto capture_clock = endpoint.port ? endpoint.hold_clock : endpoint.clock;
+    const float worst = hold_path(e).slack_ps;
     hold_slack_[endpoint.pin] = worst;
     if (worst != inf) {
-      wns[capture_clock]  = std::min(wns[capture_clock], worst);
+      wns[capture_clock] = std::min(wns[capture_clock], worst);
       tns[capture_clock] += std::min(0.f, worst);
     }
   }
@@ -2547,12 +2519,12 @@ void Engine::check_hold() {
 // The worst slew and capacitance excess ratios of one pin over the setup corners (0: within its limits).
 void Engine::electrical_excess(uint32_t p, double& slew_excess, double& cap_excess) const {
   slew_excess = cap_excess = 0;
-  const bool clock         = clock_pin_[p] != 0;
+  const bool clock = clock_pin_[p] != 0;
   if (netlist_.untimed(p) || (clock && !constraints_.clocks[pin_clock_[p]].propagated)) {
     return;
   }
-  const auto cell  = netlist_.cell_of(p);
-  const auto type  = netlist_.type_of(cell);
+  const auto cell = netlist_.cell_of(p);
+  const auto type = netlist_.type_of(cell);
   const auto local = netlist_.local_of(p);
   for (size_t k = 0; k < corners_; ++k) {
     if (!(options_.setup_corners >> k & 1u)) {
@@ -2580,7 +2552,7 @@ void Engine::electrical_excess(uint32_t p, double& slew_excess, double& cap_exce
       const float cap_limit = types_.max_capacitance(type, local, k);
       if (cap_limit != inf && cap_limit > 0) {
         const float load = clock ? std::ranges::max(transition_loads(net, k, false)) : net_load(net, k, false);
-        cap_excess       = std::max<double>(cap_excess, (load - cap_limit) / cap_limit);
+        cap_excess = std::max<double>(cap_excess, (load - cap_limit) / cap_limit);
       }
     }
   }
@@ -2609,10 +2581,10 @@ Electrical_pin Engine::pin_electrical(uint32_t p) {
 }
 
 void Engine::check_electrical() {
-  report_.slew_violations        = 0;
+  report_.slew_violations = 0;
   report_.capacitance_violations = 0;
-  report_.fanout_violations      = 0;
-  report_.electrical_excess      = 0;
+  report_.fanout_violations = 0;
+  report_.electrical_excess = 0;
   electrical_pins_.clear();
   for (uint32_t p = 0; p < netlist_.pins(); ++p) {
     double slew_excess, cap_excess;
@@ -2631,8 +2603,8 @@ void Engine::check_electrical() {
       report_.electrical_excess += fanout;
     }
     if (slew_excess > 0 || cap_excess > 0 || fanout > 0) {
-      electrical_pins_.push_back({p, static_cast<uint8_t>((slew_excess > 0) + (cap_excess > 0) + (fanout > 0)),
-                                  static_cast<float>(slew_excess + cap_excess + fanout)});
+      electrical_pins_.push_back(
+          {p, static_cast<uint8_t>((slew_excess > 0) + (cap_excess > 0) + (fanout > 0)), static_cast<float>(slew_excess + cap_excess + fanout)});
     }
   }
 }
@@ -2655,7 +2627,7 @@ float Engine::slack(uint32_t pin) const {
 
 float Engine::slack(uint32_t pin, uint32_t& group) const {
   float worst = inf;
-  group       = 0;
+  group = 0;
   for (size_t s = 0; s < slots_; ++s) {
     if (!(options_.setup_corners >> (s % corners_) & 1u)) {
       continue;
@@ -2681,19 +2653,19 @@ std::vector<uint32_t> Engine::endpoint_pins() const {
 }
 
 float Engine::arc_delay(uint32_t cell, uint32_t arc, size_t corner, unsigned in, unsigned out) const {
-  const auto  type   = netlist_.type_of(cell);
-  const auto& a      = types_.arcs(type)[arc];
+  const auto type = netlist_.type_of(cell);
+  const auto& a = types_.arcs(type)[arc];
   if (!arc_enabled(cell, a) || !transition_enabled(cell, a, in, out)) {
     return std::numeric_limits<float>::quiet_NaN();
   }
-  const auto  combos = combos_of(a);
+  const auto combos = combos_of(a);
   for (size_t m = 0; m < combos.size(); ++m) {
     if (combos[m].in == static_cast<int8_t>(in) && combos[m].out == static_cast<int8_t>(out)) {
       // The delay of the group that reaches the arc (the largest, when several do).
       float delay = 0;
       for (size_t g = 0; g < groups_; ++g) {
-        delay = std::max(delay, arc_delay_[cell_base_[cell] + arc_offset_[types_.type(type).first_arc + arc] * slots_
-                                           + (g * corners_ + corner) * combos.size() + m]);
+        delay = std::max(delay,
+                         arc_delay_[cell_base_[cell] + arc_offset_[types_.type(type).first_arc + arc] * slots_ + (g * corners_ + corner) * combos.size() + m]);
       }
       return delay;
     }
@@ -2703,17 +2675,17 @@ float Engine::arc_delay(uint32_t cell, uint32_t arc, size_t corner, unsigned in,
 
 std::vector<Path_point> Engine::worst_path(uint32_t endpoint) const {
   std::vector<Path_point> path;
-  unsigned                transition = 0;
-  size_t                  group      = 0;
-  const size_t            C          = corners_;
+  unsigned transition = 0;
+  size_t group = 0;
+  const size_t C = corners_;
   if (endpoint == no_index) {
     float worst = inf;
     for (size_t e = 0; e < endpoints_.size(); ++e) {
       if (endpoint_path_slack_[e] < worst) {
-        worst      = endpoint_path_slack_[e];
-        endpoint   = endpoints_[e].pin;
+        worst = endpoint_path_slack_[e];
+        endpoint = endpoints_[e].pin;
         transition = endpoint_path_transition_[e];
-        group      = endpoint_path_group_[e];
+        group = endpoint_path_group_[e];
       }
     }
     if (endpoint == no_index) {
@@ -2721,16 +2693,16 @@ std::vector<Path_point> Engine::worst_path(uint32_t endpoint) const {
     }
   } else if (const auto e = endpoint_of(endpoint); e != no_endpoint && endpoint_path_slack_[e] != inf) {
     transition = endpoint_path_transition_[e];
-    group      = endpoint_path_group_[e];
+    group = endpoint_path_group_[e];
   } else {
     float worst = inf;
     for (size_t g = 0; g < groups_; ++g) {
       for (unsigned t = 0; t < 2; ++t) {
         const auto at = index(endpoint, g * C + options_.path_corner, t);
         if (arrival_[at] != -inf && (worst == inf || -arrival_[at] < worst)) {
-          worst      = -arrival_[at];
+          worst = -arrival_[at];
           transition = t;
-          group      = g;
+          group = g;
         }
       }
     }
@@ -2742,15 +2714,15 @@ std::vector<Path_point> Engine::worst_path(uint32_t endpoint) const {
     }
   }
   uint32_t pin = endpoint;
-  float    phase_offset = 0;
+  float phase_offset = 0;
   while (pin != no_index && path.size() < netlist_.pins() + 1) {
     path.push_back({pin, transition, arrival_[index(pin, group * C + options_.path_corner, transition)] + phase_offset});
     const auto& before = predecessor_[path_index(pin, group, transition)];
     if (before.transition >= 2) {
-      group         = before.transition / 2 - 1;
+      group = before.transition / 2 - 1;
       phase_offset -= latch_phase(netlist_.cell_of(pin), group).opening_ps;
     }
-    pin        = before.pin;
+    pin = before.pin;
     transition = before.transition % 2;
   }
   std::reverse(path.begin(), path.end());
@@ -2771,13 +2743,11 @@ std::string Engine::endpoint_clock(uint32_t pin) const {
 }
 
 size_t Engine::bytes() const {
-  const auto of
-      = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
-  return of(arrival_) + of(slew_) + of(required_) + of(early_arrival_) + of(early_slew_) + of(hold_slack_) + of(pin_criticality_)
-         + of(cell_criticality_) + of(timed_combinational_) + of(hold_launch_) + of(clock_index_) + of(clock_sources_)
-         + of(clock_late_) + of(clock_early_) + of(depth_) + of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_)
-         + of(early_load_) + of(arc_delay_) + of(cell_base_) + of(port_input_) + of(electrical_pins_) + of(arc_offset_)
-         + of(case_value_) + of(case_rows_) + of(port_load_) + of(endpoints_) + of(cut_) + of(excluded_);
+  const auto of = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
+  return of(arrival_) + of(slew_) + of(required_) + of(early_arrival_) + of(early_slew_) + of(hold_slack_) + of(pin_criticality_) + of(cell_criticality_)
+         + of(timed_combinational_) + of(hold_launch_) + of(clock_index_) + of(clock_sources_) + of(clock_late_) + of(clock_early_) + of(depth_)
+         + of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_) + of(early_load_) + of(arc_delay_) + of(cell_base_) + of(port_input_)
+         + of(electrical_pins_) + of(arc_offset_) + of(case_value_) + of(case_rows_) + of(port_load_) + of(endpoints_) + of(cut_) + of(excluded_);
 }
 
 // ---- Edit sessions -------------------------------------------------------------------------------------
@@ -2876,7 +2846,7 @@ void Engine::settle() {
     std::pop_heap(fwd_heap_.begin(), fwd_heap_.end(), std::greater<>());
     const auto [position, p] = fwd_heap_.back();
     fwd_heap_.pop_back();
-    queued_[p]  &= static_cast<uint8_t>(~1u);
+    queued_[p] &= static_cast<uint8_t>(~1u);
     size_t n = 0;
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
@@ -2887,16 +2857,15 @@ void Engine::settle() {
     }
     delay_changed_ = false;
     recompute_arrival(p);
-    n                = 0;
-    bool changed     = false;
+    n = 0;
+    bool changed = false;
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
-        changed = changed || before[n] != arrival_[index(p, k, t)] || before[n + 1] != slew_[index(p, k, t)]
-                  || before[n + 2] != depth_[index(p, k, t)];
+        changed = changed || before[n] != arrival_[index(p, k, t)] || before[n + 1] != slew_[index(p, k, t)] || before[n + 2] != depth_[index(p, k, t)];
         n += 3;
       }
     }
-    const auto cell  = netlist_.cell_of(p);
+    const auto cell = netlist_.cell_of(p);
     const auto local = netlist_.local_of(p);
     if (delay_changed_) {
       // The requirement of the pins that feed this one through an arc uses the arc delay.
@@ -2943,7 +2912,7 @@ void Engine::settle() {
     std::pop_heap(bwd_heap_.begin(), bwd_heap_.end());
     const auto [position, p] = bwd_heap_.back();
     bwd_heap_.pop_back();
-    queued_[p]  &= static_cast<uint8_t>(~2u);
+    queued_[p] &= static_cast<uint8_t>(~2u);
     size_t n = 0;
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
@@ -2951,7 +2920,7 @@ void Engine::settle() {
       }
     }
     recompute_required(p);
-    n            = 0;
+    n = 0;
     bool changed = false;
     for (size_t k = 0; k < C; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
@@ -2967,7 +2936,7 @@ void Engine::settle() {
         push_backward(pin);
       }
     };
-    const auto cell  = netlist_.cell_of(p);
+    const auto cell = netlist_.cell_of(p);
     const auto local = netlist_.local_of(p);
     if (const auto net = netlist_.net_of(p); net != no_index && !netlist_.is_driver(p)) {
       wake(netlist_.driver_of(net));
@@ -3025,7 +2994,7 @@ void Engine::rollback(size_t to) {
     std::memcpy(&v, &bits, sizeof v);
     return v;
   };
-  bool restore_cases   = false;
+  bool restore_cases = false;
   bool clocks_restored = false;
   if (journal_.size() > to) {
     report_.hold_computed = false;
@@ -3061,8 +3030,8 @@ void Engine::rollback(size_t to) {
         restore_cases |= u.aux != 0;
         netlist_.edit_rollback(u.index);
         break;
-      case Undo_kind::grow_cells       : shrink_cells(u.index, u.old_bits); break;
-      case Undo_kind::grow_nets        : shrink_nets(u.index); break;
+      case Undo_kind::grow_cells: shrink_cells(u.index, u.old_bits); break;
+      case Undo_kind::grow_nets : shrink_nets(u.index); break;
     }
   }
   if (cases_dirty_ || restore_cases) {
@@ -3122,8 +3091,8 @@ void Engine::resize_cell(uint32_t cell, uint32_t type) {
   }
 }
 
-void Engine::set_net_wire(uint32_t net, std::span<const float> cap_ff, std::span<const uint32_t> sink_pins,
-                          std::span<const float> delay_ps, std::span<const float> slew_ps) {
+void Engine::set_net_wire(uint32_t net, std::span<const float> cap_ff, std::span<const uint32_t> sink_pins, std::span<const float> delay_ps,
+                          std::span<const float> slew_ps) {
   begin_edits();
   settle();
   const size_t C = corners_;
@@ -3296,8 +3265,8 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
   }
   // Keys first, so that a refusal changes nothing. The pins of a new cell go between the driver and what
   // followed it.
-  const uint64_t lo      = key_[driver];
-  uint64_t       hi      = lo + (uint64_t{1} << 24);
+  const uint64_t lo = key_[driver];
+  uint64_t hi = lo + (uint64_t{1} << 24);
   if (const auto old_net = netlist_.net_of(driver); old_net != no_index) {
     for (const auto sink : netlist_.sinks_of(old_net)) {
       if (key_[sink] != unset_key && key_[sink] > lo) {
@@ -3309,13 +3278,13 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
   // driver as a whole: its other inputs stay behind their own drivers and nothing reads its outputs. It takes a small
   // part of the room, so that a chain of new cells stays before what the first of them was put before.
   const auto move_idle_cell = [&](uint32_t sink) {
-    const auto  cell = netlist_.cell_of(sink);
-    const auto  id   = netlist_.type_of(cell);
+    const auto cell = netlist_.cell_of(sink);
+    const auto id = netlist_.type_of(cell);
     const auto& type = types_.type(id);
     if (id < 2 || type.sequential || type.latch || type.memory || type.clock_gate || type.untimed()) {
       return false;
     }
-    const auto            first = netlist_.first_pin(cell);
+    const auto first = netlist_.first_pin(cell);
     std::vector<uint32_t> pins, outputs;
     for (uint32_t local = 0; local < type.pin_count; ++local) {
       const auto pin = first + local;
@@ -3343,9 +3312,9 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
   };
   for (const auto sink : sinks) {
     if (key_[sink] == unset_key) {
-      const auto            cell  = netlist_.cell_of(sink);
-      const auto            first = netlist_.first_pin(cell);
-      const auto            count = types_.type(netlist_.type_of(cell)).pin_count;
+      const auto cell = netlist_.cell_of(sink);
+      const auto first = netlist_.first_pin(cell);
+      const auto count = types_.type(netlist_.type_of(cell)).pin_count;
       std::vector<uint32_t> unset;
       for (uint32_t local = 0; local < count; ++local) {
         if (key_[first + local] == unset_key && netlist_.pin_type(first + local).direction == Direction::input) {
@@ -3363,7 +3332,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
         // No room before the nearest reader of this driver (a reader moved right behind it, or the cells added here
         // before): the first room that is wide enough between its later readers. Any place behind the driver is a
         // valid one for the inputs; what the new cell drives is checked when its output is connected.
-        const uint64_t        room = uint64_t{1} << 24;
+        const uint64_t room = uint64_t{1} << 24;
         std::vector<uint64_t> later;
         if (const auto old_net = netlist_.net_of(driver); old_net != no_index) {
           for (const auto reader : netlist_.sinks_of(old_net)) {
@@ -3389,9 +3358,9 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
     if (key_[sink] <= lo) {
       // A pin that comes before its new driver moves right behind it when everything it reaches inside its cell
       // comes later still: two inputs of one cell that trade nets, each driver being before the cell's outputs.
-      const auto cell  = netlist_.cell_of(sink);
+      const auto cell = netlist_.cell_of(sink);
       const auto local = netlist_.local_of(sink);
-      uint64_t   next  = ~uint64_t{0};
+      uint64_t next = ~uint64_t{0};
       if (!types_.type(netlist_.type_of(cell)).untimed()) {
         for (const auto& arc : types_.arcs(netlist_.type_of(cell))) {
           if (arc.from == local && (arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch)) {
@@ -3418,7 +3387,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
   cases_dirty_ = fixed(driver) || std::ranges::any_of(sinks, [&](uint32_t p) { return fixed(p); });
   journal_.push_back({Undo_kind::netlist_edit, static_cast<uint8_t>(cases_dirty_), 0, netlist_.edit_mark()});
   std::vector<uint32_t> touched;
-  const auto            net = netlist_.set_net_sinks(driver, sinks, &touched);
+  const auto net = netlist_.set_net_sinks(driver, sinks, &touched);
   if (netlist_.nets() != nets_before) {
     journal_.push_back({Undo_kind::grow_nets, 0, 0, nets_before});
     load_.resize(netlist_.nets() * C, 0.f);

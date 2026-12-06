@@ -20,9 +20,9 @@ namespace livehd::aegraph_profile {
 enum Phase { prepass, build, rules, extract, elaborate, post, count };
 struct Spec {
   static constexpr std::array<const char*, count> names{"prepass", "build", "rules", "extract", "elaborate", "post"};
-  static constexpr auto                           label = "aegraph";
-  static bool                                     enabled() { return debug::env<"LHD_AEGRAPH_PROFILE">() != nullptr; }
+  static constexpr auto label = "aegraph";
+  static bool enabled() { return debug::env<"LHD_AEGRAPH_PROFILE">() != nullptr; }
 };
-using Timer      = Phase_profile<Phase, Spec>::Timer;
+using Timer = Phase_profile<Phase, Spec>::Timer;
 using Invocation = Phase_profile<Phase, Spec>::Invocation;
 }  // namespace livehd::aegraph_profile

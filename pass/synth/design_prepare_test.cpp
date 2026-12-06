@@ -10,7 +10,7 @@
 namespace livehd::synth {
 TEST(DesignPrepare, CopiesUnlistedCalleesAndOpaquePortsWithoutChangingSources) {
   hhds::GraphLibrary library;
-  auto               opaque_io = library.create_io("opaque");
+  auto opaque_io = library.create_io("opaque");
   opaque_io->add_input("din", 1);
   opaque_io->add_output("dout", 2);
   auto child_io = library.create_io("child");
@@ -25,7 +25,7 @@ TEST(DesignPrepare, CopiesUnlistedCalleesAndOpaquePortsWithoutChangingSources) {
   auto top_io = library.create_io("top");
   top_io->add_input("a", 1);
   top_io->add_output("y", 2);
-  auto top      = top_io->create_graph();
+  auto top = top_io->create_graph();
   auto instance = graph_util::create_typed_node(*top, Ntype_op::Sub);
   instance.set_subnode(child_io);
   top->get_input_pin("a").connect_sink(instance.create_sink_pin(1));
@@ -38,11 +38,11 @@ TEST(DesignPrepare, CopiesUnlistedCalleesAndOpaquePortsWithoutChangingSources) {
     }
     return result;
   };
-  const auto                                        top_nodes = count(*top), child_nodes = count(*child);
+  const auto top_nodes = count(*top), child_nodes = count(*child);
   const std::array<std::shared_ptr<hhds::Graph>, 3> sources{nullptr, top, top};
-  Preparation_budget                                budget;
+  Preparation_budget budget;
   budget.max_source_nodes = top_nodes + child_nodes;
-  auto prepared           = prepare_design(sources, true, "pass.usyn", &budget);
+  auto prepared = prepare_design(sources, true, "pass.usyn", &budget);
   EXPECT_FALSE(budget.refused);
   EXPECT_EQ(budget.source_nodes, top_nodes + child_nodes);  // duplicate roots are not charged twice
   ASSERT_TRUE(prepared);
@@ -53,7 +53,7 @@ TEST(DesignPrepare, CopiesUnlistedCalleesAndOpaquePortsWithoutChangingSources) {
   EXPECT_EQ(prepared->roots[1]->get_name(), "top");
   ASSERT_GE(prepared->resolve_graphs.size(), 4U);
   EXPECT_EQ(prepared->resolve_graphs[1], prepared->roots[1]);
-  auto copied_child_io  = prepared->library.find_io("child");
+  auto copied_child_io = prepared->library.find_io("child");
   auto copied_opaque_io = prepared->library.find_io("opaque");
   ASSERT_TRUE(copied_child_io);
   ASSERT_TRUE(copied_opaque_io);
@@ -76,7 +76,7 @@ TEST(DesignPrepare, CopiesUnlistedCalleesAndOpaquePortsWithoutChangingSources) {
 }
 TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy) {
   hhds::GraphLibrary library;
-  auto               opaque = library.create_io("opaque");
+  auto opaque = library.create_io("opaque");
   opaque->add_input("a", 1);
   opaque->add_output("y", 2);
   auto io = library.create_io("top");
@@ -89,24 +89,14 @@ TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy
   const auto driver = macro.create_driver_pin(2);
   driver.connect_sink(graph->get_output_pin("y"));
   const std::array sources{graph};
-  const auto       source_gids = library.all_gids();
-  for (std::string_view stop : {"source-port",
-                                "source-node",
-                                "source-pin",
-                                "source-edge",
-                                "copy",
-                                "copied",
-                                "opaque-port",
-                                "opaque-copy",
-                                "opaque-copied",
-                                "loops",
-                                "loop-scan",
-                                "complete"}) {
+  const auto source_gids = library.all_gids();
+  for (std::string_view stop : {"source-port", "source-node", "source-pin", "source-edge", "copy", "copied", "opaque-port", "opaque-copy", "opaque-copied",
+                                "loops", "loop-scan", "complete"}) {
     SCOPED_TRACE(stop);
     Preparation_budget budget;
-    bool               hit   = false;
-    unsigned           calls = 0;
-    budget.admission         = [&](std::string_view stage, uint64_t) {
+    bool hit = false;
+    unsigned calls = 0;
+    budget.admission = [&](std::string_view stage, uint64_t) {
       ++calls;
       if (stage == stop) {
         hit = true;
@@ -132,7 +122,7 @@ TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy
   EXPECT_EQ(too_small.source_nodes, 0U);
   Preparation_budget retry;
   retry.max_source_nodes = 1;  // exactly the opaque instance; primary IO nodes are not body nodes
-  auto prepared          = prepare_design(sources, false, "pass.usyn", &retry);
+  auto prepared = prepare_design(sources, false, "pass.usyn", &retry);
   ASSERT_TRUE(prepared);
   EXPECT_FALSE(retry.refused);
   EXPECT_EQ(graph->get_output_pin("y").get_driver_pin(), driver);
@@ -141,12 +131,12 @@ TEST(DesignPrepare, AdmissionRefusalIsStickyAndNeverPublishesAPartialPrivateCopy
 
 TEST(DesignPrepare, ZeroNodeFeedthroughStillChargesPrimaryPortsAndEdges) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("wire");
+  auto io = library.create_io("wire");
   io->add_input("a", 1);
   io->add_output("y", 2);
   auto graph = io->create_graph();
   graph->get_input_pin("a").connect_sink(graph->get_output_pin("y"));
-  const std::array   sources{graph};
+  const std::array sources{graph};
   Preparation_budget budget;
   budget.max_source_nodes = 0;
   uint64_t ports = 0, edges = 0;
@@ -160,8 +150,8 @@ TEST(DesignPrepare, ZeroNodeFeedthroughStillChargesPrimaryPortsAndEdges) {
   EXPECT_EQ(ports, 2U);
   EXPECT_EQ(edges, 1U);
   Preparation_budget stopped;
-  bool               copied = false;
-  stopped.admission         = [&](std::string_view stage, uint64_t) {
+  bool copied = false;
+  stopped.admission = [&](std::string_view stage, uint64_t) {
     copied |= stage == "copied";
     return stage != "source-edge";
   };
@@ -173,23 +163,23 @@ TEST(DesignPrepare, ZeroNodeFeedthroughStillChargesPrimaryPortsAndEdges) {
 
 TEST(DesignPrepare, SharedOpaqueDeclarationIsAdmittedOnlyOnce) {
   hhds::GraphLibrary library;
-  auto               opaque = library.create_io("opaque");
+  auto opaque = library.create_io("opaque");
   for (uint32_t i = 1; i <= 16; ++i) {
     opaque->add_input("a" + std::to_string(i), i);
   }
   opaque->add_output("y", 17);
-  auto io    = library.create_io("top");
+  auto io = library.create_io("top");
   auto graph = io->create_graph();
   for (unsigned i = 0; i < 8; ++i) {
     auto node = graph_util::create_typed_node(*graph, Ntype_op::Sub);
     node.set_subnode(opaque);
   }
-  const std::array   sources{graph, graph};
+  const std::array sources{graph, graph};
   Preparation_budget budget;
   budget.max_source_nodes = 8;
   uint64_t ports = 0, copies = 0;
   budget.admission = [&](std::string_view stage, uint64_t work) {
-    ports  += stage == "opaque-port" ? work : 0;
+    ports += stage == "opaque-port" ? work : 0;
     copies += stage == "opaque-copy";
     return true;
   };
@@ -205,7 +195,7 @@ TEST(DesignPrepare, SharedOpaqueDeclarationIsAdmittedOnlyOnce) {
 
 TEST(DesignPrepare, ClockExpansionRefusalDiscardsPrivateCopyAndPreservesSource) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("gated");
+  auto io = library.create_io("gated");
   io->add_input("clk", 1);
   io->add_input("en", 2);
   io->add_output("gclk", 3);
@@ -220,8 +210,8 @@ TEST(DesignPrepare, ClockExpansionRefusalDiscardsPrivateCopyAndPreservesSource) 
   for (std::string_view stop : {"clock-cell-scan", "clock-cell-expand", "clock-cell-reader", "clock-cell-rewire"}) {
     SCOPED_TRACE(stop);
     Preparation_budget budget;
-    bool               hit = false;
-    budget.admission       = [&](std::string_view stage, uint64_t) {
+    bool hit = false;
+    budget.admission = [&](std::string_view stage, uint64_t) {
       hit |= stage == stop;
       return stage != stop;
     };
@@ -249,7 +239,7 @@ TEST(DesignPrepare, ClockExpansionRefusalDiscardsPrivateCopyAndPreservesSource) 
 TEST(DesignPrepare, LoopReassocMergesGuardedChainsForGuardedAndEveryChainForAll) {
   namespace gu = graph_util;
   struct Loop_design {
-    hhds::GraphLibrary           library;
+    hhds::GraphLibrary library;
     std::shared_ptr<hhds::Graph> top, body;
     explicit Loop_design(bool guarded) {
       auto bio = library.create_io("body");
@@ -277,7 +267,7 @@ TEST(DesignPrepare, LoopReassocMergesGuardedChainsForGuardedAndEveryChainForAll)
       };
       auto term = op2(Ntype_op::Xor, body->get_input_pin("x"), body->get_input_pin("idx"));
       if (guarded) {
-        auto sel   = op2(Ntype_op::Xor, body->get_input_pin("s"), body->get_input_pin("idx"));
+        auto sel = op2(Ntype_op::Xor, body->get_input_pin("s"), body->get_input_pin("idx"));
         auto guard = gu::create_typed_node(*body, Ntype_op::Mux);
         gu::set_color(guard, 1);
         sel.connect_sink(gu::setup_sink_pid(guard, 0));
@@ -300,11 +290,11 @@ TEST(DesignPrepare, LoopReassocMergesGuardedChainsForGuardedAndEveryChainForAll)
       gu::set_ubits(top->get_input_pin("s"), 4);
       gu::set_ubits(top->get_input_pin("x"), 4);
       hhds::Subnode_loop loop;
-      loop.first       = 0;
-      loop.step        = 1;
-      loop.count       = 8;
+      loop.first = 0;
+      loop.step = 1;
+      loop.count = 8;
       loop.index_input = 2;
-      auto inst        = gu::create_typed_node(*top, Ntype_op::Sub);
+      auto inst = gu::create_typed_node(*top, Ntype_op::Sub);
       inst.set_subnode(bio, loop);
       gu::set_color(inst, 1);
       gu::create_const(*top, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_pid(inst, 1));
@@ -326,14 +316,14 @@ TEST(DesignPrepare, LoopReassocMergesGuardedChainsForGuardedAndEveryChainForAll)
   for (const bool guarded : {true, false}) {
     for (const auto mode : {Loop_reassoc::none, Loop_reassoc::guarded, Loop_reassoc::all}) {
       SCOPED_TRACE(std::string(guarded ? "guarded" : "plain") + " mode " + std::to_string(static_cast<int>(mode)));
-      Loop_design      d(guarded);
+      Loop_design d(guarded);
       const std::array sources{d.top};
-      auto             prepared = prepare_design(sources, true, "pass.usyn", nullptr, false, mode);
+      auto prepared = prepare_design(sources, true, "pass.usyn", nullptr, false, mode);
       ASSERT_TRUE(prepared);
       EXPECT_EQ(prepared->loops.expanded, 1U);
       EXPECT_EQ(ors(*prepared->roots[0]), 1U) << "the fold merges the expanded chain into one n-ary Or";
       EXPECT_EQ(prepared->reassoc.absorbed, 0U) << "nothing is left for the reassoc step";
-      EXPECT_EQ(ors(*d.top), 0U);   // the source keeps its compact loop
+      EXPECT_EQ(ors(*d.top), 0U);  // the source keeps its compact loop
       EXPECT_EQ(ors(*d.body), 1U);
     }
   }

@@ -116,20 +116,20 @@ namespace livehd::lec {
 
 template <class R>
 struct Race_result {
-  bool                     forked       = true;   // false => run the sequential fallback
-  int                      winner       = -1;     // first trustworthy method index, or -1
-  long long                elapsed_ms   = 0;      // STATS: parent wall time of the whole race
-  int64_t                  work_charged = 0;      // work_clock units charged to the caller (revealed racers)
-  std::vector<R>           results;               // per-method result (default R{} if a child died / was killed)
-  std::vector<bool>        done;                  // whether method i produced any result
-  std::vector<int64_t>     work;                  // work_clock units method i reported (0 = no result)
+  bool forked = true;         // false => run the sequential fallback
+  int winner = -1;            // first trustworthy method index, or -1
+  long long elapsed_ms = 0;   // STATS: parent wall time of the whole race
+  int64_t work_charged = 0;   // work_clock units charged to the caller (revealed racers)
+  std::vector<R> results;     // per-method result (default R{} if a child died / was killed)
+  std::vector<bool> done;     // whether method i produced any result
+  std::vector<int64_t> work;  // work_clock units method i reported (0 = no result)
   // Why method i DIED without a valid result ("" = it did not): the decoded wait
   // status (child_death_cause). An out-of-memory death says "out of memory", so
   // the caller's undecided detail classifies TIMEOUT-memory; a crash says
   // "engine crash" (REFUTED-unexplained, a bug to report).
   std::vector<std::string> death;
-  std::vector<bool>        started, queued;
-  std::vector<long long>   arm_ms;
+  std::vector<bool> started, queued;
+  std::vector<long long> arm_ms;
 };
 
 // Exit codes a forked solver child uses when an exception escaped its method:
@@ -139,7 +139,7 @@ struct Race_result {
 // std::bad_alloc, or a failed allocation the fatal-signal handler caught at the
 // RLIMIT_AS cap (lhd_kernel_common's crash handler): the memory backstop denied
 // an allocation.
-inline constexpr int kChildExitBadAlloc  = 86;
+inline constexpr int kChildExitBadAlloc = 86;
 inline constexpr int kChildExitException = 87;  // any other exception escaped the method
 
 // Decode why a forked solver child produced no valid result. `nsiblings` is how
@@ -180,7 +180,7 @@ inline std::string child_death_cause(int status, const struct rusage& usage, int
     return "engine crash: the forked solver stopped without a result";
   }
   const int sig = WTERMSIG(status);
-  why           = "killed by signal " + std::to_string(sig);
+  why = "killed by signal " + std::to_string(sig);
   if (const char* sn = ::strsignal(sig); sn != nullptr) {
     why += std::string(" (") + sn + ")";
   }
@@ -188,21 +188,19 @@ inline std::string child_death_cause(int status, const struct rusage& usage, int
     return why;
   }
   if (sig == SIGKILL) {
-    return why + "; out of memory: a SIGKILL LiveHD did not send is the OS/cgroup out-of-memory killer (peak RSS " + mib(peak)
-           + ")";
+    return why + "; out of memory: a SIGKILL LiveHD did not send is the OS/cgroup out-of-memory killer (peak RSS " + mib(peak) + ")";
   }
   if (sig == SIGSEGV || sig == SIGABRT || sig == SIGBUS || sig == SIGTRAP) {
     struct rlimit lim{};
-    uint64_t      cap = 0;
+    uint64_t cap = 0;
     if (::getrlimit(RLIMIT_AS, &lim) == 0 && lim.rlim_cur != RLIM_INFINITY) {
       cap = static_cast<uint64_t>(lim.rlim_cur) / static_cast<uint64_t>(std::max(1, nsiblings));
     }
     if (cap != 0 && peak >= cap / 4) {
-      return why + "; out of memory: the child reached the memory backstop (RLIMIT_AS share ~" + mib(cap) + ", peak RSS "
-             + mib(peak) + ") and its solver died on a failed allocation";
+      return why + "; out of memory: the child reached the memory backstop (RLIMIT_AS share ~" + mib(cap) + ", peak RSS " + mib(peak)
+             + ") and its solver died on a failed allocation";
     }
-    return why + "; engine crash (peak RSS " + mib(peak) + (cap != 0 ? ", far below the " + mib(cap) + " memory backstop" : "")
-           + "): a LiveHD bug to report";
+    return why + "; engine crash (peak RSS " + mib(peak) + (cap != 0 ? ", far below the " + mib(cap) + " memory backstop" : "") + "): a LiveHD bug to report";
   }
   return why + "; engine crash";
 }
@@ -281,15 +279,13 @@ inline long long race_slice_quantum_ms(long long deadline_ms) {
 
 template <class R>
 Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, const std::function<std::string(const R&)>& ser,
-                         const std::function<bool(std::string_view, R&)>& deser, const std::function<bool(int, const R&)>& trust,
-                         long long deadline_ms = 0, int racer_id_base = 0, uint64_t job_units = 1,
-                         const std::function<int(int)>&                   stall_id   = {},
-                         const std::function<int(const Race_result<R>&)>& resolve    = {},
-                         const std::function<uint64_t(int)>&              work_units = {},
-                         const std::function<long long(int)>&             start_after_ms = {}) {
-  auto&                      manager = livehd::Job_manager::global();
+                         const std::function<bool(std::string_view, R&)>& deser, const std::function<bool(int, const R&)>& trust, long long deadline_ms = 0,
+                         int racer_id_base = 0, uint64_t job_units = 1, const std::function<int(int)>& stall_id = {},
+                         const std::function<int(const Race_result<R>&)>& resolve = {}, const std::function<uint64_t(int)>& work_units = {},
+                         const std::function<long long(int)>& start_after_ms = {}) {
+  auto& manager = livehd::Job_manager::global();
   livehd::Job_manager::Yield parent_slot(manager);
-  Race_result<R>             out;
+  Race_result<R> out;
   out.started.assign(nmethods, false);
   out.queued.assign(nmethods, false);
   out.arm_ms.assign(nmethods, 0);
@@ -299,25 +295,22 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
   out.death.assign(static_cast<size_t>(nmethods), std::string{});
   out.work.assign(static_cast<size_t>(nmethods), 0);
   (void)deadline_ms;  // no race deadline: see NO WALL DEADLINE
-  const auto t0   = std::chrono::steady_clock::now();
-  auto       ms   = [&t0]() {
-    return static_cast<long long>(
-        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
-  };
+  const auto t0 = std::chrono::steady_clock::now();
+  auto ms = [&t0]() { return static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count()); };
 
-  std::vector<int>              rfd(nmethods, -1), wfd(nmethods, -1);
-  std::vector<pid_t>            pid(nmethods, -1);
-  bool                          fork_ok = true;
-  const pid_t                   self    = ::getpid();
+  std::vector<int> rfd(nmethods, -1), wfd(nmethods, -1);
+  std::vector<pid_t> pid(nmethods, -1);
+  bool fork_ok = true;
+  const pid_t self = ::getpid();
   std::vector<livehd::Job_slot> leases(nmethods);
   // TIME SLICING state: `stopped` racers wait in `parked` (FIFO) for a slot;
   // `slice_at` is when a racer last got the CPU.
-  const int                     resident_cap = static_cast<int>(std::max(2u, manager.ceiling()));
-  const int                     share_ways   = std::min(nmethods, resident_cap);
-  const long long               quantum      = race_slice_quantum_ms(0);
-  std::vector<bool>             stopped(nmethods, false);
-  std::vector<long long>        slice_at(nmethods, 0);
-  std::vector<int>              parked;
+  const int resident_cap = static_cast<int>(std::max(2u, manager.ceiling()));
+  const int share_ways = std::min(nmethods, resident_cap);
+  const long long quantum = race_slice_quantum_ms(0);
+  std::vector<bool> stopped(nmethods, false);
+  std::vector<long long> slice_at(nmethods, 0);
+  std::vector<int> parked;
   // INHERITED CAPACITY. A race in a nested process (a racer, or the ABC helper
   // a racer forks) runs for a caller that is blocked until the race ends, so
   // the caller's capacity belongs to the race: it always keeps one racer
@@ -325,10 +318,10 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
   // Without it a nested race whose caller held no slot it could yield (the
   // helper owns none; its racer parent does) waited for slots held by the very
   // racers blocked on it, and burned its whole deadline doing nothing.
-  const bool                    nested    = manager.nested();
-  int                           inherited = -1;  // the racer holding the token
-  auto                          units_of  = [&](int i) { return work_units ? work_units(i) : job_units; };
-  auto                          resident  = [&]() {
+  const bool nested = manager.nested();
+  int inherited = -1;  // the racer holding the token
+  auto units_of = [&](int i) { return work_units ? work_units(i) : job_units; };
+  auto resident = [&]() {
     int n = 0;
     for (int i = 0; i < nmethods; ++i) {
       n += out.started[i] && !out.done[i] ? 1 : 0;
@@ -343,8 +336,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     return n;
   };
   auto launch = [&](int i, livehd::Job_slot given = {}, bool inherit = false) {
-    auto lease = given || inherit ? std::move(given)
-                                  : manager.try_acquire(livehd::Job_class::formal_arm, units_of(i), 0, !out.queued[i]);
+    auto lease = given || inherit ? std::move(given) : manager.try_acquire(livehd::Job_class::formal_arm, units_of(i), 0, !out.queued[i]);
     if (!lease && !inherit) {
       out.queued[i] = true;
       return false;
@@ -354,8 +346,8 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       fork_ok = false;
       return false;
     }
-    rfd[i]  = p[0];
-    wfd[i]  = p[1];
+    rfd[i] = p[0];
+    wfd[i] = p[1];
     pid_t c = ::fork();
     if (c < 0) {
       fork_ok = false;
@@ -382,13 +374,8 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       // false verdict). Must happen before run_method builds any cvc5 object.
       // Sized by how many racers can be RESIDENT at once (TIME SLICING), not
       // just running: a stopped racer keeps its memory.
-      if (const uint64_t share = livehd::cost::arm_child_share(share_ways);
-          share != 0 && livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
-        std::fprintf(stderr,
-                     "lec: racer %d/%d capped (RLIMIT_AS = %llu MiB)\n",
-                     i,
-                     nmethods,
-                     static_cast<unsigned long long>(share >> 20));
+      if (const uint64_t share = livehd::cost::arm_child_share(share_ways); share != 0 && livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
+        std::fprintf(stderr, "lec: racer %d/%d capped (RLIMIT_AS = %llu MiB)\n", i, nmethods, static_cast<unsigned long long>(share >> 20));
       }
       // Nothing may unwind out of the child: it would continue in the CALLER's
       // frames as a second copy of the process. An escape exits with a code
@@ -397,9 +384,9 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
         const int64_t work0 = livehd::work_clock::units();
         race_detail::maybe_test_stall(stall_id ? stall_id(i) : racer_id_base + i);
         race_detail::maybe_test_oom(stall_id ? stall_id(i) : racer_id_base + i);
-        R             r     = run_method(i);
+        R r = run_method(i);
         // Payload = serialized result + the 8-byte work count this racer spent.
-        std::string   body  = ser(r);
+        std::string body = ser(r);
         const int64_t spent = livehd::work_clock::units() - work0;
         body.append(reinterpret_cast<const char*>(&spent), sizeof spent);
         std::string blob = frame_blob(body);
@@ -413,9 +400,9 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       ::_exit(0);
     }
     out.started[i] = true;
-    started_at[i]  = ms();
-    slice_at[i]    = started_at[i];
-    leases[i]      = std::move(lease);
+    started_at[i] = ms();
+    slice_at[i] = started_at[i];
+    leases[i] = std::move(lease);
     leases[i].adopt(c);
     if (inherit) {
       inherited = i;
@@ -433,15 +420,15 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     if (inherit) {
       inherited = j;
     }
-    stopped[j]  = false;
+    stopped[j] = false;
     slice_at[j] = ms();
     race_detail::continue_tree(pid[j]);
   };
-  int  next = 0;
+  int next = 0;
   // A DEFERRED method (start_after_ms(i) > 0) is a fallback leg: it starts only
   // when every racer started so far has finished (and none won: the loop stops
   // at a winner). Never on elapsed time.
-  auto due  = [&](int i) {
+  auto due = [&](int i) {
     if (!start_after_ms || start_after_ms(i) <= 0) {
       return true;
     }
@@ -486,8 +473,8 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     if (!fork_ok || (!fresh && parked.empty())) {
       return;
     }
-    const long long now    = ms();
-    int             victim = -1;
+    const long long now = ms();
+    int victim = -1;
     for (int i = 0; i < nmethods; ++i) {
       if (pid[i] > 0 && !out.done[i] && !stopped[i] && (leases[i] || i == inherited) && now - slice_at[i] >= quantum
           && (victim < 0 || slice_at[i] < slice_at[victim])) {
@@ -497,7 +484,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     if (victim < 0 || !manager.suspend_child(pid[victim])) {
       return;  // nobody's quantum is up, or the victim just exited (its EOF frees the slot)
     }
-    stopped[victim]  = true;
+    stopped[victim] = true;
     const bool token = victim == inherited;
     if (token) {
       inherited = -1;
@@ -535,15 +522,15 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
   }
 
   std::vector<std::string> bufs(nmethods);
-  int                      remaining = nmethods;
+  int remaining = nmethods;
   // Results finished (EOF) but not yet revealed wait here until every lower
   // index is revealed: the deterministic order (see DETERMINISTIC WINNER).
-  std::vector<bool>        finished(nmethods, false);
-  int                      revealed = 0;
-  auto                     masked   = [&]() {  // the state as of the revealed prefix only
+  std::vector<bool> finished(nmethods, false);
+  int revealed = 0;
+  auto masked = [&]() {  // the state as of the revealed prefix only
     Race_result<R> view = out;
     for (int j = revealed; j < nmethods; ++j) {
-      view.done[j]    = false;
+      view.done[j] = false;
       view.results[j] = R{};
       view.death[j].clear();
     }
@@ -568,14 +555,14 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     // The 10 ms poll is only an admission re-check cadence while a method
     // waits for a slot; a child's EOF wakes the poll immediately.
     const bool waiting = next < nmethods || !parked.empty();
-    const int                  wait_ms = waiting ? 10 : -1;
+    const int wait_ms = waiting ? 10 : -1;
     std::vector<struct pollfd> pfds;
-    std::vector<int>           map;
+    std::vector<int> map;
     for (int i = 0; i < nmethods; ++i) {
       if (!out.done[i]) {
         struct pollfd pf;
-        pf.fd      = rfd[i];
-        pf.events  = POLLIN;
+        pf.fd = rfd[i];
+        pf.events = POLLIN;
         pf.revents = 0;
         pfds.push_back(pf);
         map.push_back(i);
@@ -595,8 +582,8 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       if (pfds[k].revents == 0) {
         continue;
       }
-      int     i = map[k];
-      char    tmp[8192];
+      int i = map[k];
+      char tmp[8192];
       ssize_t n = ::read(rfd[i], tmp, sizeof tmp);
       if (n > 0) {
         bufs[i].append(tmp, static_cast<size_t>(n));
@@ -605,7 +592,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       if (n < 0 && errno == EINTR) {
         continue;
       }
-      int           status = 0;
+      int status = 0;
       struct rusage usage{};
       while (::wait4(pid[i], &status, 0, &usage) < 0 && errno == EINTR) {
       }
@@ -615,8 +602,8 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       leases[i].complete(static_cast<uint64_t>(usage.ru_maxrss) * 1024);
 #endif
       manager.reap_tree(pid[i]);
-      pid[i]        = -1;
-      out.done[i]   = true;
+      pid[i] = -1;
+      out.done[i] = true;
       if (inherited == i) {
         inherited = -1;  // the token is free again (admit_all re-grants it)
       }
@@ -627,7 +614,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       stopped[i] = false;
       std::erase(parked, i);
       std::string_view payload;
-      int64_t          spent = 0;
+      int64_t spent = 0;
       if (unframe_blob(bufs[i], payload) && payload.size() >= sizeof spent) {
         std::memcpy(&spent, payload.data() + payload.size() - sizeof spent, sizeof spent);
         payload.remove_suffix(sizeof spent);
@@ -636,8 +623,8 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       }
       if (payload.empty() || !deser(payload, out.results[i])) {
         out.results[i] = R{};  // truncated/absent frame: no result, never a partial verdict
-        out.death[i]   = child_death_cause(status, usage, share_ways, false);
-        spent          = 0;
+        out.death[i] = child_death_cause(status, usage, share_ways, false);
+        spent = 0;
       }
       out.work[i] = spent;
       finished[i] = true;
@@ -648,7 +635,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
   // the caller sees must not depend on which of them happened to be quicker.
   if (out.winner >= 0) {
     for (int i = out.winner + 1; i < nmethods; ++i) {
-      out.done[i]    = false;
+      out.done[i] = false;
       out.results[i] = R{};
       out.death[i].clear();
       out.work[i] = 0;
@@ -672,7 +659,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
   }
   for (int i = 0; i < nmethods; ++i) {
     if (pid[i] > 0) {
-      int           st = 0;
+      int st = 0;
       struct rusage usage{};
       while (::wait4(pid[i], &st, 0, &usage) < 0 && errno == EINTR) {
       }

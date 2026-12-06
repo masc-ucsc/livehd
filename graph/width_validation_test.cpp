@@ -9,12 +9,12 @@ namespace gu = livehd::graph_util;
 
 TEST(WidthValidation, RejectsUnsizedMuxAndAcceptsTypedReplacement) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("broadcast");
+  auto io = library.create_io("broadcast");
   io->add_input("s", 1);
   io->set_bits("s", 1);
   io->add_output("o", 2);
   auto graph = io->create_graph();
-  auto mux   = gu::create_typed_node(*graph, Ntype_op::Mux);
+  auto mux = gu::create_typed_node(*graph, Ntype_op::Mux);
   graph->get_input_pin("s").connect_sink(mux.create_sink_pin(0));
   gu::create_const(*graph, *Dlop::create_integer(0)).connect_sink(mux.create_sink_pin(1));
   gu::create_const(*graph, *Dlop::create_integer(0xfff)).connect_sink(mux.create_sink_pin(2));
@@ -37,16 +37,16 @@ TEST(WidthValidation, RejectsUnsizedMuxAndAcceptsTypedReplacement) {
 
 TEST(WidthValidation, ChecksUnlistedChildAndEachInstanceOutput) {
   hhds::GraphLibrary library;
-  auto               child_io = library.create_io("child");
+  auto child_io = library.create_io("child");
   child_io->add_output("y", 7);
   child_io->set_bits("y", 8);
   auto child = child_io->create_graph();
-  auto cell  = gu::create_typed_node(*child, Ntype_op::Or);
+  auto cell = gu::create_typed_node(*child, Ntype_op::Or);
   gu::create_const(*child, *Dlop::create_integer(5)).connect_sink(cell.create_sink_pin(0));
   cell.create_driver_pin(0).connect_sink(child->get_output_pin("y"));
   auto top_io = library.create_io("top");
   top_io->add_output("y", 1);
-  auto top      = top_io->create_graph();
+  auto top = top_io->create_graph();
   auto instance = gu::create_typed_node(*top, Ntype_op::Sub);
   instance.set_subnode(child_io);
   auto output = instance.create_driver_pin(7);

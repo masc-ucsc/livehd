@@ -23,8 +23,8 @@ TEST(Tmap, RejectsDuplicateRegistrationAndInvalidRequestsBeforeCallingProvider) 
   EXPECT_FALSE(register_tmap_provider("validation", [](const auto&, const auto&) { return Tmap_result{}; }));
   EXPECT_FALSE(register_tmap_provider("empty", {}));
   hhds::GraphLibrary library;
-  auto               top = library.create_io("top")->create_graph();
-  Tmap_options       options;
+  auto top = library.create_io("top")->create_graph();
+  Tmap_options options;
   options.library = "cells.lib";
   EXPECT_EQ(technology_map("validation", {}, options).status, Tmap_status::invalid);
   options.delay_ps = std::numeric_limits<double>::quiet_NaN();
@@ -41,7 +41,7 @@ TEST(Tmap, RejectsDuplicateRegistrationAndInvalidRequestsBeforeCallingProvider) 
     options.sharing_fanout = fanout;
     EXPECT_EQ(technology_map("validation", top, options).status, Tmap_status::invalid);
   }
-  options         = valid;
+  options = valid;
   options.io_load = std::numeric_limits<float>::infinity();
   EXPECT_EQ(technology_map("validation", top, options).status, Tmap_status::invalid);
   options = valid;
@@ -57,7 +57,7 @@ TEST(Tmap, RejectsDuplicateRegistrationAndInvalidRequestsBeforeCallingProvider) 
 
 TEST(Tmap, NeverPublishesFailedOrUnownedProviderOutput) {
   hhds::GraphLibrary library;
-  auto               top = library.create_io("top")->create_graph();
+  auto top = library.create_io("top")->create_graph();
   ASSERT_TRUE(register_tmap_provider("unowned", [](const auto& input, const auto&) {
     auto result = std::make_unique<Mapped_design>();
     result->top = input;
@@ -78,7 +78,7 @@ TEST(Tmap, NeverPublishesFailedOrUnownedProviderOutput) {
 
 TEST(Tmap, RejectsChangedPortIdentityOrWidth) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("top");
+  auto io = library.create_io("top");
   io->add_input("a", 1);
   io->set_bits("a", 1);
   auto top = io->create_graph();

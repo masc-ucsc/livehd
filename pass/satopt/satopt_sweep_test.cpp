@@ -10,9 +10,9 @@ using livehd::satopt::Sweep;
 
 namespace {
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  hhds::Pin_class              x, y;
+  hhds::Pin_class x, y;
   Fixture(std::string_view name, bool sign = false) {
     auto io = lib.create_io(name);
     io->add_input("x", 1);
@@ -48,7 +48,7 @@ struct Fixture {
   }
   void out(std::string_view name, const hhds::Pin_class& p) { p.connect_sink(g->get_output_pin(name)); }
   hhds::Pin_class driver(std::string_view name) { return g->get_output_pin(name).get_driver_pin(); }
-  int             count(Ntype_op kind) const {
+  int count(Ntype_op kind) const {
     int n = 0;
     for (const auto node : g->body().nodes()) {
       n += gu::type_op_of(node) == kind;
@@ -57,7 +57,7 @@ struct Fixture {
   }
   livehd::satopt::Stage_report run(Sweep kind, livehd::satopt::Profile profile = livehd::satopt::Profile::shared) {
     livehd::satopt::Stage_report report;
-    livehd::satopt::Meter        meter(livehd::satopt::Budget::unlimited());
+    livehd::satopt::Meter meter(livehd::satopt::Budget::unlimited());
     meter.begin_stage(0);
     livehd::satopt::sweep_values({g}, kind, profile, {}, report, meter);
     return report;
@@ -103,7 +103,7 @@ TEST(SatoptSweep, HiddenConstantOutputBecomesTheConstant) {
 
 // A signed one-bit result with bit 0 set is -1, including for wider readers.
 TEST(SatoptSweep, SignedConstantPreservesExtension) {
-  Fixture    f("sweep_signed_constant");
+  Fixture f("sweep_signed_constant");
   const auto one = f.op(Ntype_op::And, {f.op(Ntype_op::Or, {f.x, f.konst(1)}, 8), f.konst(1)}, 1, true);
   f.out("o", f.op(Ntype_op::And, {one, f.konst(255)}, 8));
   f.out("p", one);
@@ -135,7 +135,7 @@ TEST(SatoptSweep, DuplicateValueReadsTheEarlierOne) {
 // eliminated. More than the old 64-member cap must still share one Sum.
 TEST(SatoptSweep, LargeEquivalenceClassSharesOneRepresentative) {
   Fixture f("sweep_many_equal");
-  auto    gather = gu::create_typed_node(*f.g, Ntype_op::Or);
+  auto gather = gu::create_typed_node(*f.g, Ntype_op::Or);
   for (int i = 0; i < 80; ++i) {
     f.op(Ntype_op::Sum, {f.x, f.y}, 9).connect_sink(gu::setup_sink_pid(gather, 0));
   }
@@ -148,7 +148,7 @@ TEST(SatoptSweep, LargeEquivalenceClassSharesOneRepresentative) {
 
 TEST(SatoptSweep, CounterexamplesKeepTheRepresentativeIndexUsable) {
   Fixture f("sweep_equal_refinement");
-  auto    gather = gu::create_typed_node(*f.g, Ntype_op::Or);
+  auto gather = gu::create_typed_node(*f.g, Ntype_op::Or);
   // Corner patterns assign the same word to x and y: these first two sums
   // collide until a solver counterexample distinguishes them.
   for (auto p : {f.op(Ntype_op::Sum, {f.x, f.y}, 9), f.op(Ntype_op::Sum, {f.x, f.x}, 9), f.op(Ntype_op::Sum, {f.y, f.x}, 9)}) {
@@ -158,7 +158,7 @@ TEST(SatoptSweep, CounterexamplesKeepTheRepresentativeIndexUsable) {
   f.out("o", gather.create_driver_pin(0));
   livehd::satopt::Budget budget;
   budget.samples = 7;
-  livehd::satopt::Meter        meter(budget);
+  livehd::satopt::Meter meter(budget);
   livehd::satopt::Stage_report report;
   livehd::satopt::sweep_values({f.g}, Sweep::equiv, livehd::satopt::Profile::shared, {}, report, meter);
   EXPECT_GT(report.refuted, 0u);
@@ -213,7 +213,7 @@ TEST(SatoptSweep, LoneComplementCellStays) {
 // E: (x & 127) + (y & 127) never reaches 256, so its consumers read the low
 // eight bits; a second run finds nothing new (the slice reads the value).
 TEST(SatoptSweep, UpperZeroRunBecomesANarrowerSlice) {
-  Fixture    f("sweep_narrow");
+  Fixture f("sweep_narrow");
   const auto sum = f.op(Ntype_op::Sum, {f.op(Ntype_op::And, {f.x, f.konst(127)}, 7), f.op(Ntype_op::And, {f.y, f.konst(127)}, 7)}, 9);
   f.out("o", sum);
   f.out("p", f.op(Ntype_op::Xor, {sum, f.x}, 9));
@@ -236,7 +236,7 @@ TEST(SatoptSweep, UpperZeroRunBecomesANarrowerSlice) {
 // cell, and a second run finds nothing new.
 TEST(SatoptSweep, LowConstantBitBecomesLowLaneForm) {
   for (const bool sign : {false, true}) {
-    Fixture    f(sign ? "sweep_low_signed" : "sweep_low", sign);
+    Fixture f(sign ? "sweep_low_signed" : "sweep_low", sign);
     const auto odd = f.op(Ntype_op::Or, {f.x, f.konst(1)}, 8, sign);
     const auto sum = f.op(Ntype_op::Sum, {odd, f.y}, 9, sign);
     f.out("o", sum);
@@ -257,9 +257,9 @@ TEST(SatoptSweep, LowConstantBitBecomesLowLaneForm) {
 // the And: an operand becomes 0 (proven over the window, applied alone). The
 // outputs keep their values and a second run finds nothing.
 TEST(SatoptSweep, UnobservedOperandBecomesAConstant) {
-  Fixture    f("sweep_odc");
-  const auto hi  = f.op(Ntype_op::And, {f.x, f.konst(0xf0)}, 8);
-  const auto lo  = f.op(Ntype_op::And, {f.y, f.konst(0x0f)}, 8);
+  Fixture f("sweep_odc");
+  const auto hi = f.op(Ntype_op::And, {f.x, f.konst(0xf0)}, 8);
+  const auto lo = f.op(Ntype_op::And, {f.y, f.konst(0x0f)}, 8);
   const auto off = f.op(Ntype_op::And, {hi, lo}, 8);
   f.out("o", f.op(Ntype_op::Or, {off, f.y}, 8));
   f.out("p", f.op(Ntype_op::Sum, {f.x, f.y}, 9));
@@ -273,7 +273,7 @@ TEST(SatoptSweep, UnobservedOperandBecomesAConstant) {
 
 // G: an operand still observed somewhere stays.
 TEST(SatoptSweep, ObservedOperandStays) {
-  Fixture    f("sweep_odc_observed");
+  Fixture f("sweep_odc_observed");
   const auto hi = f.op(Ntype_op::And, {f.x, f.konst(0xf0)}, 8);
   f.out("o", f.op(Ntype_op::Or, {hi, f.y}, 8));
   f.out("p", f.op(Ntype_op::Sum, {f.x, f.y}, 9));
@@ -286,7 +286,7 @@ TEST(SatoptSweep, HotmuxControlIsObserved) {
   Fixture f("sweep_odc_hotmux");
   const auto c0 = f.op(Ntype_op::EQ, {f.x, f.konst(3)}, 1);
   const auto c1 = f.op(Ntype_op::EQ, {f.x, f.konst(3)}, 1);
-  auto       h  = gu::create_typed_node(*f.g, Ntype_op::Hotmux);
+  auto h = gu::create_typed_node(*f.g, Ntype_op::Hotmux);
   c0.connect_sink(h.create_sink_pin(0));
   f.y.connect_sink(h.create_sink_pin(1));
   c1.connect_sink(h.create_sink_pin(2));
@@ -307,12 +307,12 @@ TEST(SatoptSweep, HotmuxControlIsObserved) {
 namespace {
 // Three one-bit inputs a, b, c and a one-bit output o.
 struct Bits {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  hhds::Pin_class              a, b, c;
+  hhds::Pin_class a, b, c;
   explicit Bits(std::string_view name) {
     auto io = lib.create_io(name);
-    int  pid = 1;
+    int pid = 1;
     for (auto in : {"a", "b", "c"}) {
       io->add_input(in, pid++);
       io->set_bits(in, 1);
@@ -338,7 +338,7 @@ struct Bits {
   }
   livehd::satopt::Stage_report run() {
     livehd::satopt::Stage_report report;
-    livehd::satopt::Meter        meter;
+    livehd::satopt::Meter meter;
     meter.begin_stage(0);
     livehd::satopt::sweep_values({g}, Sweep::resub, livehd::satopt::Profile::shared, {}, report, meter);
     return report;
@@ -357,7 +357,7 @@ struct Bits {
 TEST(SatoptSweep, ResubstitutionReplacesAConeByOneGate) {
   Bits f("sweep_resub");
   f.gate(Ntype_op::Xor, f.gate(Ntype_op::Xor, f.a, f.b), f.gate(Ntype_op::Xor, f.b, f.c)).connect_sink(f.g->get_output_pin("o"));
-  const auto out    = [&] { return f.g->get_output_pin("o").get_driver_pin(); };
+  const auto out = [&] { return f.g->get_output_pin("o").get_driver_pin(); };
   const auto before = livehd::satopt::Satopt_seeds{}.sample(out());
   ASSERT_TRUE(before.has_value());
   const auto report = f.run();
@@ -373,7 +373,7 @@ TEST(SatoptSweep, ResubstitutionReplacesAConeByOneGate) {
 
 // J: no single gate over two divisors matches a majority: nothing changes.
 TEST(SatoptSweep, ResubstitutionLeavesAnUnmatchedConeAlone) {
-  Bits       f("sweep_resub_majority");
+  Bits f("sweep_resub_majority");
   const auto ab = f.gate(Ntype_op::And, f.a, f.b);
   const auto bc = f.gate(Ntype_op::And, f.b, f.c);
   const auto ac = f.gate(Ntype_op::And, f.a, f.c);
@@ -383,14 +383,14 @@ TEST(SatoptSweep, ResubstitutionLeavesAnUnmatchedConeAlone) {
 }
 
 TEST(SatoptSweep, ResubstitutionStopsFilteringWhenWorkRunsOut) {
-  Bits       f("sweep_resub_budget");
+  Bits f("sweep_resub_budget");
   const auto ab = f.gate(Ntype_op::And, f.a, f.b);
   const auto bc = f.gate(Ntype_op::And, f.b, f.c);
   const auto ac = f.gate(Ntype_op::And, f.a, f.c);
   f.gate(Ntype_op::Or, f.gate(Ntype_op::Or, ab, bc), ac).connect_sink(f.g->get_output_pin("o"));
   livehd::satopt::Budget budget;
   budget.work = 600;
-  livehd::satopt::Meter        meter(budget);
+  livehd::satopt::Meter meter(budget);
   livehd::satopt::Stage_report report;
   livehd::satopt::sweep_values({f.g}, Sweep::resub, livehd::satopt::Profile::shared, {}, report, meter);
   EXPECT_TRUE(meter.exhausted());

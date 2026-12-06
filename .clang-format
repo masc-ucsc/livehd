@@ -1,15 +1,8 @@
 ---
 BasedOnStyle: Google
-ColumnLimit: '132'
-AlignConsecutiveAssignments:
-  Enabled: true
-  AcrossEmptyLines: false
-  AcrossComments: true
-  AlignCompound: true
-  PadOperators: true
-AlignConsecutiveDeclarations:
-  Enabled: true
-  AcrossComments: true
+ColumnLimit: 160
+AlignConsecutiveAssignments: None
+AlignConsecutiveDeclarations: None
 AlignArrayOfStructures: Right
 AlignConsecutiveBitFields:
   Enabled: true
@@ -25,13 +18,13 @@ AlignTrailingComments: 'true'
 AlignEscapedNewlines: 'true'
 AlignAfterOpenBracket: 'Align'
 AlignOperands: 'true'
-AllowAllArgumentsOnNextLine: 'false'
-BinPackArguments: 'false'
+AllowAllArgumentsOnNextLine: true
+BinPackArguments: true
 AllowShortIfStatementsOnASingleLine: 'false'
 AllowShortCaseLabelsOnASingleLine: 'true'
 BreakConstructorInitializers: 'BeforeComma'
 BreakBeforeBinaryOperators: 'true'
-BreakStringLiterals: 'true'
+BreakStringLiterals: false
 AccessModifierOffset: -2
 IndentAccessModifiers: 'false'
 InsertBraces: 'true'

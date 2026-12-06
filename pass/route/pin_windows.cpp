@@ -47,7 +47,7 @@ struct Workspace {
   }
 };
 
-using Sites     = std::vector<Blocked_pin>;
+using Sites = std::vector<Blocked_pin>;
 using Signature = std::set<std::pair<std::string, std::string>>;
 Signature signature(const Sites& sites) {
   Signature s;
@@ -58,18 +58,17 @@ Signature signature(const Sites& sites) {
 }
 bool only_opens(const Outcome& o) {
   const auto it = o.findings.find("verify_nets_without_wires");
-  return o.findings.empty() ? o.blocked_pins.empty()
-                            : o.findings.size() == 1 && it != o.findings.end() && it->second == int64_t(o.blocked_pins.size());
+  return o.findings.empty() ? o.blocked_pins.empty() : o.findings.size() == 1 && it != o.findings.end() && it->second == int64_t(o.blocked_pins.size());
 }
 
 struct Layout {
-  fs::path                       file;
-  size_t                         parent;
-  std::set<std::string>          changed;
-  Sites                          blocked;
-  std::vector<Net_access>        access;
+  fs::path file;
+  size_t parent;
+  std::set<std::string> changed;
+  Sites blocked;
+  std::vector<Net_access> access;
   std::map<std::string, int64_t> findings;
-  std::vector<Verify_finding>    details;
+  std::vector<Verify_finding> details;
 };
 
 // The sites are ordered by x so a segment only visits nearby terminals.
@@ -80,11 +79,10 @@ bool crosses_window(const ph::Route_path& path, const Sites& sites, int64_t radi
       if (!previous) {
         previous = point;
       }
-      const auto right  = std::max(previous->x, point->x) + radius;
+      const auto right = std::max(previous->x, point->x) + radius;
       const auto bottom = std::min(previous->y, point->y) - radius;
-      const auto top    = std::max(previous->y, point->y) + radius;
-      for (auto it = std::ranges::lower_bound(sites, std::min(previous->x, point->x) - radius, {}, &Blocked_pin::x);
-           it != sites.end() && it->x <= right;
+      const auto top = std::max(previous->y, point->y) + radius;
+      for (auto it = std::ranges::lower_bound(sites, std::min(previous->x, point->x) - radius, {}, &Blocked_pin::x); it != sites.end() && it->x <= right;
            ++it) {
         if (it->y >= bottom && it->y <= top) {
           return true;
@@ -96,8 +94,8 @@ bool crosses_window(const ph::Route_path& path, const Sites& sites, int64_t radi
   return false;
 }
 
-std::set<std::string> release_window(ph::Floorplan& fp, Sites sites, const std::set<std::string>& fixed,
-                                     const std::set<std::string>& layers, int64_t radius, size_t neighbor_pin_limit) {
+std::set<std::string> release_window(ph::Floorplan& fp, Sites sites, const std::set<std::string>& fixed, const std::set<std::string>& layers, int64_t radius,
+                                     size_t neighbor_pin_limit) {
   std::set<std::string> selected, instances;
   std::ranges::sort(sites, {}, &Blocked_pin::x);
   for (const auto& site : sites) {
@@ -118,8 +116,7 @@ std::set<std::string> release_window(ph::Floorplan& fp, Sites sites, const std::
       if (touched) {
         break;
       }
-      touched = std::ranges::any_of(wire.paths,
-                                    [&](const auto& p) { return layers.contains(p.layer) && crosses_window(p, sites, radius); });
+      touched = std::ranges::any_of(wire.paths, [&](const auto& p) { return layers.contains(p.layer) && crosses_window(p, sites, radius); });
     }
     if (touched || selected.contains(n.name.str())) {
       selected.insert(n.name.str());
@@ -163,13 +160,12 @@ Sites next_batch(const ph::Floorplan& fp, const Sites& blocked, std::set<std::st
 // other endpoints. Each batch starts on the latest accepted fixed placement.
 struct Endpoint_batches {
   std::map<std::string, std::set<size_t>> incident;
-  std::map<std::string, size_t>           index;
-  std::set<size_t>                        locked;
-  Sites                                   ordered;
-  size_t                                  next = 0;
+  std::map<std::string, size_t> index;
+  std::set<size_t> locked;
+  Sites ordered;
+  size_t next = 0;
 
-  void prepare(const ph::Floorplan& fp, const Sites& blocked, const std::set<std::string>& fixed,
-               const std::set<std::string>& clocks) {
+  void prepare(const ph::Floorplan& fp, const Sites& blocked, const std::set<std::string>& fixed, const std::set<std::string>& clocks) {
     for (size_t i = 0; i < fp.nets.size(); ++i) {
       const auto& net = fp.nets[i];
       index.emplace(net.name.str(), i);
@@ -268,10 +264,7 @@ Sites timing_targets(const ph::Floorplan& fp, const Frame& frame, const ph::Tech
     }
   }
   std::ranges::sort(targets, {}, [](const auto& target) { return std::tie(target.x, target.y, target.net, target.pin); });
-  targets.erase(std::unique(targets.begin(), targets.end(), [](const auto& a, const auto& b) {
-                  return a.net == b.net && a.pin == b.pin;
-                }),
-                targets.end());
+  targets.erase(std::unique(targets.begin(), targets.end(), [](const auto& a, const auto& b) { return a.net == b.net && a.pin == b.pin; }), targets.end());
   return targets;
 }
 
@@ -314,7 +307,7 @@ Sites terminal_sites(const ph::Floorplan& fp, const ph::Technology& tech, const 
     }
   }
   ph::Route_components cells(fp);
-  Sites                sites = blocked;
+  Sites sites = blocked;
   for (const auto* net : nets) {
     for (const auto& c : net->connections) {
       if (c.instance == "PIN") {
@@ -325,7 +318,7 @@ Sites terminal_sites(const ph::Floorplan& fp, const ph::Technology& tech, const 
         sites.push_back({net->name.str(), {}, t->name, int(t->x), int(t->y)});
       } else if (auto it = cells.find(c.instance.str()); it != cells.end()) {
         const auto& cell = *it->second;
-        const auto  m    = tech.macros.find(cell.macro.str());
+        const auto m = tech.macros.find(cell.macro.str());
         if (m == tech.macros.end() || cell.place.status == ph::Status::UNPLACED) {
           return {};
         }
@@ -334,11 +327,7 @@ Sites terminal_sites(const ph::Floorplan& fp, const ph::Technology& tech, const 
           return {};
         }
         const auto box = ph::placed_rect(m->second, cell.place, fp.dbu, pin->second.shapes.front().rect);
-        sites.push_back({net->name.str(),
-                         c.instance.str(),
-                         c.pin.str(),
-                         int(std::lround((box.xl + box.xh) / 2)),
-                         int(std::lround((box.yl + box.yh) / 2))});
+        sites.push_back({net->name.str(), c.instance.str(), c.pin.str(), int(std::lround((box.xl + box.xh) / 2)), int(std::lround((box.yl + box.yh) / 2))});
       } else {
         return {};
       }
@@ -357,25 +346,25 @@ void write_selection(const fs::path& list, const std::set<std::string>& names) {
 
 // Keep the driver of the exported net in every group. This frame is private to
 // diagnostics. The caller releases routes on a fresh copy of the complete parent.
-Sites probe_groups(ph::Floorplan fp, const Frame& frame, Settings opt, const Sites& blocked, const fs::path& list, int limit,
-                   int& probes, int64_t& spent, int64_t work_limit) {
+Sites probe_groups(ph::Floorplan fp, const Frame& frame, Settings opt, const Sites& blocked, const fs::path& list, int limit, int& probes, int64_t& spent,
+                   int64_t work_limit) {
   std::set<std::string> failed;
   for (const auto& pin : blocked) {
     failed.insert(pin.net);
   }
   Frame probe;
-  probe.lefs        = frame.lefs;
-  probe.pin_slack   = frame.pin_slack;
-  auto partial      = std::make_shared<ph::Floorplan>(std::move(fp));
-  probe.floorplan   = partial;
-  opt.only          = list.string();
+  probe.lefs = frame.lefs;
+  probe.pin_slack = frame.pin_slack;
+  auto partial = std::make_shared<ph::Floorplan>(std::move(fp));
+  probe.floorplan = partial;
+  opt.only = list.string();
   opt.recovery_only = false;
-  opt.anchor_frac   = 0;
-  opt.keep_best     = 0;
-  opt.final_passes  = 0;
-  opt.ripup         = 0;
-  opt.shift         = 0;
-  opt.verify        = false;
+  opt.anchor_frac = 0;
+  opt.keep_best = 0;
+  opt.final_passes = 0;
+  opt.ripup = 0;
+  opt.shift = 0;
+  opt.verify = false;
   Sites sites;
   for (auto& n : partial->nets) {
     constexpr size_t batch = 8;
@@ -391,8 +380,8 @@ Sites probe_groups(ph::Floorplan fp, const Frame& frame, Settings opt, const Sit
       n.connections.assign(1, original.front());
       const auto end = std::min(i + batch, original.size());
       n.connections.insert(n.connections.end(), original.begin() + i, original.begin() + end);
-      opt.work_limit  = work_limit ? work_limit - spent : 0;
-      spent          += probe_route_pins(probe, opt, sites);
+      opt.work_limit = work_limit ? work_limit - spent : 0;
+      spent += probe_route_pins(probe, opt, sites);
       ++probes;
     }
     n.connections = std::move(original);
@@ -410,33 +399,29 @@ int64_t expansions(const std::string& stats) {
 }
 }  // namespace
 
-void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Technology& tech, int trials, Outcome& result,
-                        int probe_limit, int terminal_limit, int batch_terminals, int joint_checks, int endpoint_batch,
-                        double timing_margin_ps) {
-  if (trials <= 0 || !base.verify || !frame.floorplan
-      || (result.blocked_pins.empty() && timing_margin_ps <= 0) || !only_opens(result)) {
+void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Technology& tech, int trials, Outcome& result, int probe_limit, int terminal_limit,
+                        int batch_terminals, int joint_checks, int endpoint_batch, double timing_margin_ps) {
+  if (trials <= 0 || !base.verify || !frame.floorplan || (result.blocked_pins.empty() && timing_margin_ps <= 0) || !only_opens(result)) {
     return;
   }
   const int64_t initial_work = expansions(result.stats);
   if (base.work_limit && initial_work >= base.work_limit) {
     return;
   }
-  const auto     start = std::chrono::steady_clock::now();
-  const auto     cpu   = std::clock();
+  const auto start = std::chrono::steady_clock::now();
+  const auto cpu = std::clock();
   const fs::path output(frame.output_def);
-  const auto     dir = output.parent_path();
-  Workspace      scratch(dir);
-  auto           root = ph::read_def(frame.output_def);
+  const auto dir = output.parent_path();
+  Workspace scratch(dir);
+  auto root = ph::read_def(frame.output_def);
   if (root.rows.empty() || root.rows.front().step <= 0) {
     return;
   }
   const int64_t pitch = root.rows.front().step;
-  const auto    stack = derive_tech_stack(
-      tech,
-      root.dbu,
+  const auto stack = derive_tech_stack(
+      tech, root.dbu,
       [&](const std::string& layer, bool horizontal) {
-        return std::ranges::any_of(root.tracks,
-                                   [&](const auto& t) { return t.layer == layer && t.axis == (horizontal ? "Y" : "X"); });
+        return std::ranges::any_of(root.tracks, [&](const auto& t) { return t.layer == layer && t.axis == (horizontal ? "Y" : "X"); });
       },
       base.upper_wide_pads);
   std::set<std::string> layers, fixed;
@@ -466,22 +451,24 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     queue.emplace_front(0, Window::terminals);
   }
   std::set<std::string> attempted_nets;
-  Endpoint_batches      endpoints;
+  Endpoint_batches endpoints;
   if (endpoint_batch > 0) {
     endpoints.prepare(root, result.blocked_pins, fixed, resolve_clock_list(root, base.clock_nets));
   }
   if (batch_terminals > 0 || endpoint_batch > 0) {
-    queue = {{0, Window::batch}};
+    queue = {
+        {0, Window::batch}
+    };
   }
-  int                                        probes     = 0;
-  int64_t                                    probe_work = 0;
-  std::set<Signature>                        seen{signature(result.blocked_pins)};
-  Window_choices                             choices;
-  Sites                                      history;
-  size_t                                     best     = 0;
-  int64_t                                    spent    = 0;
-  int                                        attempts = 0;
-  rapidjson::StringBuffer                    log;
+  int probes = 0;
+  int64_t probe_work = 0;
+  std::set<Signature> seen{signature(result.blocked_pins)};
+  Window_choices choices;
+  Sites history;
+  size_t best = 0;
+  int64_t spent = 0;
+  int attempts = 0;
+  rapidjson::StringBuffer log;
   rapidjson::Writer<rapidjson::StringBuffer> w(log);
   w.StartObject();
   w.Key("initial_open");
@@ -490,60 +477,59 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   w.StartArray();
   // Route just the released nets, with fixed cells and the deterministic recovery settings.
   Settings opt;
-  opt.recovery_only        = true;
-  opt.recover_moves        = 0;
-  opt.hweight              = 1.05;
-  opt.via_cost             = 120;
-  opt.pd_alpha             = 0.3;
-  opt.max_expand           = std::min<int64_t>(300000, base.max_expand);
-  opt.ripup                = 2;
-  opt.rip_width            = 6;
-  opt.final_passes         = 5;
-  opt.reserve              = true;
-  opt.crit_frac            = 1;
-  opt.anchor_frac          = 0.1;
-  opt.retry_frac           = 2;
-  opt.repair_retries       = 4;
-  opt.repair_floor         = 0.2;
-  opt.sat_repair           = 12;
-  opt.ladder               = 2;
-  opt.pin_guard            = 10;
-  opt.search_closed        = true;
-  opt.upper_wide_pads      = base.upper_wide_pads;
-  opt.timing               = base.timing;
-  opt.clock_nets           = base.clock_nets;
-  opt.clock_trunk_discount  = base.clock_trunk_discount;
-  opt.hi_cost              = base.hi_cost;
-  opt.verify               = true;
-  opt.watchdog_s           = base.watchdog_s;
-  opt.budget_retry_mult    = base.budget_retry_mult;
-  opt.detour_max           = base.detour_max;
-  opt.detour_slack_ps      = base.detour_slack_ps;
-  opt.retry_failed_branch  = base.retry_failed_branch;
+  opt.recovery_only = true;
+  opt.recover_moves = 0;
+  opt.hweight = 1.05;
+  opt.via_cost = 120;
+  opt.pd_alpha = 0.3;
+  opt.max_expand = std::min<int64_t>(300000, base.max_expand);
+  opt.ripup = 2;
+  opt.rip_width = 6;
+  opt.final_passes = 5;
+  opt.reserve = true;
+  opt.crit_frac = 1;
+  opt.anchor_frac = 0.1;
+  opt.retry_frac = 2;
+  opt.repair_retries = 4;
+  opt.repair_floor = 0.2;
+  opt.sat_repair = 12;
+  opt.ladder = 2;
+  opt.pin_guard = 10;
+  opt.search_closed = true;
+  opt.upper_wide_pads = base.upper_wide_pads;
+  opt.timing = base.timing;
+  opt.clock_nets = base.clock_nets;
+  opt.clock_trunk_discount = base.clock_trunk_discount;
+  opt.hi_cost = base.hi_cost;
+  opt.verify = true;
+  opt.watchdog_s = base.watchdog_s;
+  opt.budget_retry_mult = base.budget_retry_mult;
+  opt.detour_max = base.detour_max;
+  opt.detour_slack_ps = base.detour_slack_ps;
+  opt.retry_failed_branch = base.retry_failed_branch;
   opt.retry_branch_history = base.retry_branch_history;
-  opt.shared_pin_first     = base.shared_pin_first;
+  opt.shared_pin_first = base.shared_pin_first;
   if (endpoint_batch > 0) {
     opt.recovery_only = false;
-    opt.hweight       = 1.4;
-    opt.ripup         = 0;
-    opt.final_passes  = 0;
-    opt.anchor_frac   = 0;
-    opt.tile_move     = true;
+    opt.hweight = 1.4;
+    opt.ripup = 0;
+    opt.final_passes = 0;
+    opt.anchor_frac = 0;
+    opt.tile_move = true;
   }
-  while (!queue.empty() && attempts < trials && !layouts[best].blocked.empty()
-         && (!base.work_limit || initial_work + spent < base.work_limit)) {
+  while (!queue.empty() && attempts < trials && !layouts[best].blocked.empty() && (!base.work_limit || initial_work + spent < base.work_limit)) {
     const auto [parent, mode] = queue.front();
     queue.pop_front();
-    auto  parent_frame = [&] { return parent == 0 ? root : ph::read_def(layouts[parent].file.string()); };
-    Sites sites        = layouts[parent].blocked;
+    auto parent_frame = [&] { return parent == 0 ? root : ph::read_def(layouts[parent].file.string()); };
+    Sites sites = layouts[parent].blocked;
     std::vector<std::pair<int, size_t>> windows{
         {3, 0},
         {7, 0}
     };
     std::set<std::string> retry_fixed;
-    Sites                 batch;
-    std::set<size_t>      endpoint_nets;
-    int                   endpoint_attempts = 0;
+    Sites batch;
+    std::set<size_t> endpoint_nets;
+    int endpoint_attempts = 0;
     if (endpoint_batch > 0) {
       windows = {
           {1, 0}
@@ -572,17 +558,10 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
           {2, 0}
       };
     } else if (mode == Window::groups) {
-      const auto before  = spent;
-      auto       extra   = probe_groups(parent_frame(),
-                                frame,
-                                opt,
-                                sites,
-                                scratch.path / "probe.nets",
-                                probe_limit,
-                                probes,
-                                spent,
+      const auto before = spent;
+      auto extra = probe_groups(parent_frame(), frame, opt, sites, scratch.path / "probe.nets", probe_limit, probes, spent,
                                 base.work_limit ? base.work_limit - initial_work : 0);
-      probe_work        += spent - before;
+      probe_work += spent - before;
       if (extra.empty()) {
         continue;
       }
@@ -623,7 +602,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
           }
         }
       }
-      auto                  fp = parent_frame();
+      auto fp = parent_frame();
       std::set<std::string> selected;
       if (endpoint_batch > 0) {
         ++endpoint_attempts;
@@ -642,8 +621,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
           selected.insert(pin.net);
         }
       } else {
-        selected = release_window(fp, std::move(trial_sites), retry_fixed.empty() ? fixed : retry_fixed, layers,
-                                  width * pitch, neighbor_limit);
+        selected = release_window(fp, std::move(trial_sites), retry_fixed.empty() ? fixed : retry_fixed, layers, width * pitch, neighbor_limit);
       }
       ++attempts;
       const auto stem = scratch.path / std::to_string(attempts);
@@ -651,28 +629,27 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       write_selection(list, selected);
       Frame trial;
       trial.output_def = stem.string() + ".def";
-      trial.lefs       = frame.lefs;
-      trial.floorplan  = std::make_shared<const ph::Floorplan>(std::move(fp));
-      trial.pin_slack  = frame.pin_slack;
-      opt.only         = list;
+      trial.lefs = frame.lefs;
+      trial.floorplan = std::make_shared<const ph::Floorplan>(std::move(fp));
+      trial.pin_slack = frame.pin_slack;
+      opt.only = list;
       if (!base.verify_report.empty()) {
         opt.verify_report = trial.output_def + ".tsv";
       }
       opt.work_limit = base.work_limit ? base.work_limit - initial_work - spent : 0;
       ph::Floorplan routed;
-      auto          patch   = route_frame(trial, opt, &routed);
-      const auto    work    = expansions(patch.stats);
-      spent                += work;
-      bool fixed_unchanged  = routed.components == root.components && routed.nets.size() == root.nets.size()
-                             && routed.nets.size() == trial.floorplan->nets.size();
+      auto patch = route_frame(trial, opt, &routed);
+      const auto work = expansions(patch.stats);
+      spent += work;
+      bool fixed_unchanged
+          = routed.components == root.components && routed.nets.size() == root.nets.size() && routed.nets.size() == trial.floorplan->nets.size();
       for (size_t i = 0; fixed_unchanged && i < routed.nets.size(); ++i) {
         const auto& before = trial.floorplan->nets[i];
-        const auto& after  = routed.nets[i];
-        fixed_unchanged    = root.nets[i].name == after.name && root.nets[i].connections == after.connections
+        const auto& after = routed.nets[i];
+        fixed_unchanged = root.nets[i].name == after.name && root.nets[i].connections == after.connections
                           && (selected.contains(before.name.str()) || before.wires == after.wires);
       }
-      if (joint_checks > 0 && fixed_unchanged
-          && std::ranges::all_of(patch.verify_findings, [](const auto& f) { return f.kind == "no-wires"; })) {
+      if (joint_checks > 0 && fixed_unchanged && std::ranges::all_of(patch.verify_findings, [](const auto& f) { return f.kind == "no-wires"; })) {
         collect_window_choices(choices, root, routed, selected, patch.access);
       }
       w.StartObject();
@@ -743,12 +720,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
         continue;
       }
       const size_t index = layouts.size();
-      layouts.push_back({trial.output_def,
-                         parent,
-                         std::move(selected),
-                         std::move(patch.blocked_pins),
-                         std::move(patch.access),
-                         std::move(patch.findings),
+      layouts.push_back({trial.output_def, parent, std::move(selected), std::move(patch.blocked_pins), std::move(patch.access), std::move(patch.findings),
                          std::move(patch.verify_findings)});
       if (mode == Window::batch) {
         best = index;
@@ -772,14 +744,13 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     if (mode == Window::batch) {
       queue.emplace_front(best, Window::batch);
     }
-    if (parent != best && mode == Window::history && !layouts[best].blocked.empty()
-        && (base.work_limit == 0 || initial_work + spent < base.work_limit)) {
+    if (parent != best && mode == Window::history && !layouts[best].blocked.empty() && (base.work_limit == 0 || initial_work + spent < base.work_limit)) {
       queue.emplace_back(best, Window::history);
     }
   }
 
   int timing_trials = 0, timing_accepted = 0;
-  const bool                   timing_only = layouts[best].blocked.empty() && timing_margin_ps > 0;
+  const bool timing_only = layouts[best].blocked.empty() && timing_margin_ps > 0;
   std::optional<ph::Floorplan> recovered;
   if (best && (timing_only || (!choices.empty() && !layouts[best].blocked.empty()))) {
     recovered.emplace(ph::read_def(layouts[best].file.string()));
@@ -790,8 +761,8 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     choices.clear();
   }
   if (timing_only && attempts < trials && (!base.work_limit || initial_work + spent < base.work_limit)) {
-    const auto&      current = recovered ? *recovered : root;
-    const auto       targets = timing_targets(current, frame, tech, timing_margin_ps);
+    const auto& current = recovered ? *recovered : root;
+    const auto targets = timing_targets(current, frame, tech, timing_margin_ps);
     Endpoint_batches timing_endpoints;
     timing_endpoints.prepare(current, targets, fixed, resolve_clock_list(current, base.clock_nets));
     const size_t batch_size = endpoint_batch > 0 ? size_t(endpoint_batch) : 8;
@@ -800,7 +771,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       if (selected_indices.empty()) {
         break;
       }
-      auto                  fp = current;
+      auto fp = current;
       std::set<std::string> selected;
       for (auto i : selected_indices) {
         fp.nets[i].wires.clear();
@@ -831,13 +802,13 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       auto patch = route_frame(trial, timing, &routed);
       const auto work = expansions(patch.stats);
       spent += work;
-      bool fixed_unchanged  = routed.components == current.components && routed.nets.size() == current.nets.size()
-                              && routed.nets.size() == trial.floorplan->nets.size();
+      bool fixed_unchanged
+          = routed.components == current.components && routed.nets.size() == current.nets.size() && routed.nets.size() == trial.floorplan->nets.size();
       for (size_t i = 0; fixed_unchanged && i < routed.nets.size(); ++i) {
         const auto& before = trial.floorplan->nets[i];
         const auto& after = routed.nets[i];
-        fixed_unchanged    = current.nets[i].name == after.name && current.nets[i].connections == after.connections
-                             && (selected.contains(before.name.str()) || before.wires == after.wires);
+        fixed_unchanged = current.nets[i].name == after.name && current.nets[i].connections == after.connections
+                          && (selected.contains(before.name.str()) || before.wires == after.wires);
       }
       if (fixed_unchanged && patch.blocked_pins.empty() && patch.findings.empty() && patch.verify_findings.empty()) {
         collect_window_choices(choices, current, routed, selected, patch.access);
@@ -861,19 +832,13 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     }
     Frame joint;
     joint.output_def = (scratch.path / "joint.def").string();
-    joint.lefs       = frame.lefs;
-    joint.pin_slack  = frame.pin_slack;
-    Settings verify  = base;
+    joint.lefs = frame.lefs;
+    joint.pin_slack = frame.pin_slack;
+    Settings verify = base;
     if (!base.verify_report.empty()) {
       verify.verify_report = joint.output_def + ".tsv";
     }
-    auto mixed = combine_window_choices(choices,
-                                        std::move(current),
-                                        joint,
-                                        verify,
-                                        layouts[best].blocked,
-                                        joint_checks,
-                                        timing_only ? timing_margin_ps : 0);
+    auto mixed = combine_window_choices(choices, std::move(current), joint, verify, layouts[best].blocked, joint_checks, timing_only ? timing_margin_ps : 0);
     w.Key("joint_checks");
     w.Int(mixed.checks);
     w.Key("joint_states");
@@ -889,12 +854,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     }
     if (!mixed.changed.empty()) {
       auto& patch = mixed.checked;
-      layouts.push_back({joint.output_def,
-                         best,
-                         std::move(mixed.changed),
-                         std::move(patch.blocked_pins),
-                         std::move(patch.access),
-                         std::move(patch.findings),
+      layouts.push_back({joint.output_def, best, std::move(mixed.changed), std::move(patch.blocked_pins), std::move(patch.access), std::move(patch.findings),
                          std::move(patch.verify_findings)});
       best = layouts.size() - 1;
     }
@@ -930,13 +890,11 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
       auto& step = layouts[*it];
       std::erase_if(result.access, [&](const auto& a) { return step.changed.contains(a.net); });
-      result.access.insert(result.access.end(),
-                           std::make_move_iterator(step.access.begin()),
-                           std::make_move_iterator(step.access.end()));
+      result.access.insert(result.access.end(), std::make_move_iterator(step.access.begin()), std::make_move_iterator(step.access.end()));
     }
-    result.findings        = std::move(layouts[best].findings);
+    result.findings = std::move(layouts[best].findings);
     result.verify_findings = std::move(layouts[best].details);
-    result.blocked_pins    = std::move(layouts[best].blocked);
+    result.blocked_pins = std::move(layouts[best].blocked);
     fs::rename(layouts[best].file, output);
     if (!base.verify_report.empty()) {
       fs::rename(layouts[best].file.string() + ".tsv", base.verify_report);

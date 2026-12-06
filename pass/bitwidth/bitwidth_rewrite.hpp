@@ -10,7 +10,6 @@ class Bitwidth_rewrite : private Cprop {
   bool scalar_get_mask_range(hhds::Node_class& node);
 
 public:
-  void run(hhds::Graph& graph, const std::function<int(const hhds::Pin_class&)>& query,
-           const std::function<void(const hhds::Pin_class&)>&      erase,
+  void run(hhds::Graph& graph, const std::function<int(const hhds::Pin_class&)>& query, const std::function<void(const hhds::Pin_class&)>& erase,
            const std::function<void(const hhds::Pin_class&, int)>& publish);
 };

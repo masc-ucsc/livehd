@@ -11,6 +11,8 @@
 // that approach to master's schema (uniform `type` 0/1, no per-read mask) and
 // HHDS pin API.  Historical presence is reuse material, not test credit: every
 // assertion here runs against the CURRENT pass.
+#include "pass_single_edge.hpp"
+
 #include <memory>
 #include <string>
 #include <vector>
@@ -21,23 +23,20 @@
 #include "hlop/dlop.hpp"
 #include "latch_contract.hpp"
 #include "node_util.hpp"
-#include "pass_single_edge.hpp"
 
 using namespace livehd;
 namespace gu = livehd::graph_util;
 
 namespace {
 
-constexpr int kBits  = 16;  // data width
+constexpr int kBits = 16;  // data width
 constexpr int kDepth = 4;
-constexpr int kWen   = 16;  // one enable lane per bit -- a WIDE vector
-constexpr int kLane  = 5;   // the narrow Concat lane the shared zero drives
+constexpr int kWen = 16;  // one enable lane per bit -- a WIDE vector
+constexpr int kLane = 5;  // the narrow Concat lane the shared zero drives
 
 int mpid(int block, int off) { return block * static_cast<int>(Ntype::Memory_port_stride) + off; }
 
-void drive(const hhds::Node_class& n, int raw_pid, const hhds::Pin_class& dpin) {
-  n.create_sink_pin(static_cast<hhds::Port_id>(raw_pid)).connect_driver(dpin);
-}
+void drive(const hhds::Node_class& n, int raw_pid, const hhds::Pin_class& dpin) { n.create_sink_pin(static_cast<hhds::Port_id>(raw_pid)).connect_driver(dpin); }
 
 // master's HHDS has no `Node_class::inp_edges`; `gu::inp_sink_drivers` is the
 // current spelling and is what the pass itself uses.
@@ -58,9 +57,9 @@ single_edge::Result run(hhds::Graph* g) {
 
 TEST(ClockBit, PeelTracksOnlyTheSelectedLane) {
   hhds::GraphLibrary lib;
-  auto               graph = lib.create_io("clock_wrapper")->create_graph();
-  auto               sext  = gu::create_typed_node(*graph, Ntype_op::Sext);
-  auto               pos   = gu::setup_sink_by_name(sext, "b");
+  auto graph = lib.create_io("clock_wrapper")->create_graph();
+  auto sext = gu::create_typed_node(*graph, Ntype_op::Sext);
+  auto pos = gu::setup_sink_by_name(sext, "b");
   EXPECT_FALSE(latch_contract::clock_wrapper_source_bit(sext, 0));
   pos.connect_driver(gu::create_const(*graph, *Dlop::create_integer(2)));
   EXPECT_EQ(latch_contract::clock_wrapper_source_bit(sext, 0), 0);
@@ -75,9 +74,9 @@ TEST(ClockBit, PeelTracksOnlyTheSelectedLane) {
 
 struct Fixture {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             mem;
-  hhds::Node_class             concat;   // invalid when `with_concat` is false
-  hhds::Pin_class              shared_zero;
+  hhds::Node_class mem;
+  hhds::Node_class concat;  // invalid when `with_concat` is false
+  hhds::Pin_class shared_zero;
 };
 
 // A one-write / one-read ASYNC-read memory on the reference clock, a negedge
@@ -85,7 +84,7 @@ struct Fixture {
 // by the SAME canonical zero pin the gate would restamp.
 Fixture build(hhds::GraphLibrary& lib, const std::string& mod, bool with_enable, bool with_concat) {
   auto gio = lib.create_io(mod);
-  int  pos = 0;
+  int pos = 0;
   gio->add_input("clk", pos++);
   gio->set_bits("clk", 1);
   gio->set_unsign("clk", true);
@@ -113,9 +112,9 @@ Fixture build(hhds::GraphLibrary& lib, const std::string& mod, bool with_enable,
   }
 
   Fixture f;
-  f.g       = gio->create_graph();
-  auto* g   = f.g.get();
-  auto  clk = g->get_input_pin("clk");
+  f.g = gio->create_graph();
+  auto* g = f.g.get();
+  auto clk = g->get_input_pin("clk");
 
   // THE SHARED CANONICAL ZERO.  `create_constant` deduplicates by value, so
   // this is the same pin the gate would mint for a quiet arm.
@@ -185,9 +184,9 @@ void repin(const Fixture& f, int raw_pid, int64_t value) {
 // THE ALIAS PROPERTY, on a lane the front end cannot fold away.
 TEST(SingleEdgeMemoryGate, NarrowConcatLaneOfTheSharedZeroIsUntouched) {
   hhds::GraphLibrary lib;
-  auto               f = build(lib, "concat_zero_mem", /*with_enable=*/true, /*with_concat=*/true);
+  auto f = build(lib, "concat_zero_mem", /*with_enable=*/true, /*with_concat=*/true);
 
-  const auto before_bits   = gu::bits_of(f.shared_zero);
+  const auto before_bits = gu::bits_of(f.shared_zero);
   const auto before_unsign = livehd::graph_util::is_unsign(f.shared_zero);
 
   auto r = run(f.g.get());
@@ -195,17 +194,14 @@ TEST(SingleEdgeMemoryGate, NarrowConcatLaneOfTheSharedZeroIsUntouched) {
   ASSERT_EQ(r.mem_ports_slotted, 1) << "the write port was not gated, so nothing was exercised";
 
   // the CANONICAL constant's own metadata
-  EXPECT_EQ(gu::bits_of(f.shared_zero), before_bits)
-      << "the shared zero's width changed: the gate restamped a canonical constant";
-  EXPECT_EQ(livehd::graph_util::is_unsign(f.shared_zero), before_unsign)
-      << "the shared zero's signedness changed";
+  EXPECT_EQ(gu::bits_of(f.shared_zero), before_bits) << "the shared zero's width changed: the gate restamped a canonical constant";
+  EXPECT_EQ(livehd::graph_util::is_unsign(f.shared_zero), before_unsign) << "the shared zero's signedness changed";
   // …and the narrow lane still reads THAT pin, with its window intact
   auto lane_drv = driver_at(f.concat, 2);
   ASSERT_FALSE(lane_drv.is_invalid()) << "the narrow Concat lane lost its driver";
   EXPECT_TRUE(lane_drv.is_const()) << "the narrow Concat lane is no longer driven by a constant";
   EXPECT_EQ(gu::const_of(lane_drv).to_just_i64(), 0) << "the narrow Concat lane's constant is no longer zero";
-  EXPECT_LE(gu::bits_of(lane_drv), kLane)
-      << "the narrow Concat lane's driver is now WIDER than its " << kLane << "-bit window";
+  EXPECT_LE(gu::bits_of(lane_drv), kLane) << "the narrow Concat lane's driver is now WIDER than its " << kLane << "-bit window";
   auto window = driver_at(f.concat, 3);
   ASSERT_TRUE(window.is_const());
   EXPECT_EQ(gu::const_of(window).to_just_i64(), kLane) << "the lane window itself was altered";
@@ -222,8 +218,8 @@ TEST(SingleEdgeMemoryGate, NarrowConcatLaneOfTheSharedZeroIsUntouched) {
 // vector ANDed with the mask, at the full `wensize`.
 TEST(SingleEdgeMemoryGate, ActiveStepKeepsTheWholeEnableVector) {
   hhds::GraphLibrary lib;
-  auto               f  = build(lib, "high_lane_mem", /*with_enable=*/true, /*with_concat=*/false);
-  auto               we = f.g->get_input_pin("we");
+  auto f = build(lib, "high_lane_mem", /*with_enable=*/true, /*with_concat=*/false);
+  auto we = f.g->get_input_pin("we");
 
   auto r = run(f.g.get());
   ASSERT_TRUE(r.applied) << r.reason;
@@ -239,8 +235,7 @@ TEST(SingleEdgeMemoryGate, ActiveStepKeepsTheWholeEnableVector) {
   for (const auto& e : gu::inp_sink_drivers(gn)) {
     if (e.driver.get_class_index() == we.get_class_index()) {
       keeps_original = true;
-    } else if (!e.driver.is_invalid() && !e.driver.is_const()
-               && gu::type_op_of(e.driver.get_master_node()) == Ntype_op::Get_mask) {
+    } else if (!e.driver.is_invalid() && !e.driver.is_const() && gu::type_op_of(e.driver.get_master_node()) == Ntype_op::Get_mask) {
       has_mask = true;
       EXPECT_EQ(gu::bits_of(e.driver), kWen) << "the slot mask is not the full lane width";
     }
@@ -254,7 +249,7 @@ TEST(SingleEdgeMemoryGate, ActiveStepKeepsTheWholeEnableVector) {
 // constant is minted for it.
 TEST(SingleEdgeMemoryGate, QuietStepMaskIsAWidthCorrectWindowOverASignExtension) {
   hhds::GraphLibrary lib;
-  auto               f = build(lib, "quiet_mem", /*with_enable=*/true, /*with_concat=*/false);
+  auto f = build(lib, "quiet_mem", /*with_enable=*/true, /*with_concat=*/false);
 
   auto r = run(f.g.get());
   ASSERT_TRUE(r.applied) << r.reason;
@@ -263,8 +258,7 @@ TEST(SingleEdgeMemoryGate, QuietStepMaskIsAWidthCorrectWindowOverASignExtension)
   ASSERT_FALSE(gated.is_invalid());
   hhds::Pin_class mask;
   for (const auto& e : gu::inp_sink_drivers(gated.get_master_node())) {
-    if (!e.driver.is_invalid() && !e.driver.is_const()
-        && gu::type_op_of(e.driver.get_master_node()) == Ntype_op::Get_mask) {
+    if (!e.driver.is_invalid() && !e.driver.is_const() && gu::type_op_of(e.driver.get_master_node()) == Ntype_op::Get_mask) {
       mask = e.driver;
     }
   }
@@ -285,7 +279,7 @@ TEST(SingleEdgeMemoryGate, QuietStepMaskIsAWidthCorrectWindowOverASignExtension)
 // `emit_wen`).  The gated enable is then the mask itself, at full width.
 TEST(SingleEdgeMemoryGate, AbsentEnableWritesEveryLaneOnTheActiveStep) {
   hhds::GraphLibrary lib;
-  auto               f = build(lib, "absent_en_mem", /*with_enable=*/false, /*with_concat=*/false);
+  auto f = build(lib, "absent_en_mem", /*with_enable=*/false, /*with_concat=*/false);
 
   auto r = run(f.g.get());
   ASSERT_TRUE(r.applied) << "an absent enable was refused instead of defaulting to all lanes: " << r.reason;
@@ -294,8 +288,7 @@ TEST(SingleEdgeMemoryGate, AbsentEnableWritesEveryLaneOnTheActiveStep) {
   auto gated = driver_at(f.mem, mpid(0, 4));
   ASSERT_FALSE(gated.is_invalid()) << "no enable was installed for the absent-enable port";
   EXPECT_EQ(gu::bits_of(gated), kWen) << "the all-lanes default is not the full lane width";
-  EXPECT_EQ(gu::type_op_of(gated.get_master_node()), Ntype_op::Get_mask)
-      << "the all-lanes default should be the slot mask itself, with no AND";
+  EXPECT_EQ(gu::type_op_of(gated.get_master_node()), Ntype_op::Get_mask) << "the all-lanes default should be the slot mask itself, with no AND";
 }
 
 }  // namespace
@@ -306,17 +299,16 @@ TEST(SingleEdgeMemoryGate, AbsentEnableWritesEveryLaneOnTheActiveStep) {
 // path is exercised too.
 namespace {
 struct Gated {
-  Fixture          f;
+  Fixture f;
   hhds::Node_class latch;
-  hhds::Pin_class  arm;
+  hhds::Pin_class arm;
 };
 
 // `invert` builds `~clk & enl` instead, which gates the FALLING root edge.
-Gated build_gated(hhds::GraphLibrary& lib, const std::string& mod, bool with_enable, bool invert,
-                  bool negedge_mem = false) {
-  Gated   r{build(lib, mod, with_enable, /*with_concat=*/false), {}, {}};
-  auto*   g   = r.f.g.get();
-  auto    clk = g->get_input_pin("clk");
+Gated build_gated(hhds::GraphLibrary& lib, const std::string& mod, bool with_enable, bool invert, bool negedge_mem = false) {
+  Gated r{build(lib, mod, with_enable, /*with_concat=*/false), {}, {}};
+  auto* g = r.f.g.get();
+  auto clk = g->get_input_pin("clk");
 
   // enl: transparent while clk is LOW, so it is shut at the rising edge.
   auto notn = gu::create_typed_node(*g, Ntype_op::Not);
@@ -328,7 +320,7 @@ Gated build_gated(hhds::GraphLibrary& lib, const std::string& mod, bool with_ena
   auto lat = gu::create_typed_node(*g, Ntype_op::Latch);
   lat.attr(hhds::attrs::name).set(std::string{"enl"});
   nclk.connect_sink(gu::setup_sink_by_name(lat, "enable"));
-  auto arm = g->get_input_pin("we");            // a real pin, reused as the gate arm
+  auto arm = g->get_input_pin("we");  // a real pin, reused as the gate arm
   arm.connect_sink(gu::setup_sink_by_name(lat, "din"));
   auto lq = lat.create_driver_pin(0);
   gu::set_bits(lq, 1);
@@ -365,7 +357,7 @@ Gated build_gated(hhds::GraphLibrary& lib, const std::string& mod, bool with_ena
   gq.connect_sink(wclk);
 
   r.latch = lat;
-  r.arm   = arm;
+  r.arm = arm;
   return r;
 }
 
@@ -391,7 +383,7 @@ std::string fingerprint(hhds::Graph* g) {
 
 single_edge::Result run_dry(hhds::Graph* g) {
   single_edge::Options o;
-  o.quiet   = true;
+  o.quiet = true;
   o.dry_run = true;
   return single_edge::normalize(g, {}, o);
 }
@@ -411,9 +403,9 @@ single_edge::Result run_dry(hhds::Graph* g) {
 // for exactly that reason.
 TEST(SingleEdgeMemoryGate, MixedCellWhoseReadPortsAreAllAsyncHasNoReadRegister) {
   hhds::GraphLibrary lib;
-  auto               f = build(lib, "mixed_rd_async", /*with_enable=*/true, /*with_concat=*/false);
-  repin(f, 7, Ntype::Memory_type_mixed);                 // the sentinel
-  repin(f, mpid(1, 10), Ntype::Memory_rdport_async);     // ... but the one read port is async
+  auto f = build(lib, "mixed_rd_async", /*with_enable=*/true, /*with_concat=*/false);
+  repin(f, 7, Ntype::Memory_type_mixed);              // the sentinel
+  repin(f, mpid(1, 10), Ntype::Memory_rdport_async);  // ... but the one read port is async
   const auto r = run(f.g.get());
   EXPECT_EQ(r.reason.find("synchronous read port"), std::string::npos)
       << "the pins say asynchronous; the sentinel is not a scalar answer. reason: " << r.reason;
@@ -424,7 +416,7 @@ TEST(SingleEdgeMemoryGate, MixedCellWhoseReadPortsAreAllAsyncHasNoReadRegister) 
 // refused at two slots.
 TEST(SingleEdgeMemoryGate, MixedCellWithARegisteredReadPortIsStillRefusedAtTwoSlots) {
   hhds::GraphLibrary lib;
-  auto               f = build(lib, "mixed_rd_sync", /*with_enable=*/true, /*with_concat=*/false);
+  auto f = build(lib, "mixed_rd_sync", /*with_enable=*/true, /*with_concat=*/false);
   repin(f, 7, Ntype::Memory_type_mixed);
   repin(f, mpid(1, 10), Ntype::Memory_rdport_sync);
   const auto r = run(f.g.get());
@@ -441,35 +433,35 @@ TEST(SingleEdgeMemoryGate, MixedCellWithARegisteredReadPortIsStillRefusedAtTwoSl
 // behind.
 TEST(SingleEdgeMemoryGate, DryRunLeavesAGatedMemoryGraphUntouched) {
   hhds::GraphLibrary lib;
-  auto               gz     = build_gated(lib, "dry_gated_mem", /*with_enable=*/true, /*invert=*/false);
-  const auto         before = fingerprint(gz.f.g.get());
+  auto gz = build_gated(lib, "dry_gated_mem", /*with_enable=*/true, /*invert=*/false);
+  const auto before = fingerprint(gz.f.g.get());
 
   auto r = run_dry(gz.f.g.get());
   EXPECT_TRUE(r.applied) << r.reason << " (the plan itself must still succeed)";
-  EXPECT_EQ(fingerprint(gz.f.g.get()), before)
-      << "a dry run mutated the graph: planning allocated the gate cone instead of freezing its operands";
+  EXPECT_EQ(fingerprint(gz.f.g.get()), before) << "a dry run mutated the graph: planning allocated the gate cone instead of freezing its operands";
 }
 
 // The same promise for a plan that is REFUSED after the gate is resolved: an
 // inverted gate is declined, and nothing may be left behind on the way out.
 TEST(SingleEdgeMemoryGate, ARefusedInvertedGateLeavesTheGraphUntouched) {
   hhds::GraphLibrary lib;
-  auto               gz     = build_gated(lib, "inv_gated_mem", /*with_enable=*/true, /*invert=*/true,
-                                          /*negedge_mem=*/true);
-  const auto         before = fingerprint(gz.f.g.get());
+  auto gz = build_gated(lib, "inv_gated_mem",
+                        /*with_enable=*/true,
+                        /*invert=*/true,
+                        /*negedge_mem=*/true);
+  const auto before = fingerprint(gz.f.g.get());
 
   auto r = run(gz.f.g.get());
   EXPECT_FALSE(r.applied) << "`~clk & en` gates the FALLING root edge; rebinding it to the root would move the "
                              "committing edge, and this pass does not retype a memory's polarity";
-  EXPECT_NE(r.reason.find("INVERTED"), std::string::npos)
-      << "expected the inverted-gate refusal; got: " << r.reason;
+  EXPECT_NE(r.reason.find("INVERTED"), std::string::npos) << "expected the inverted-gate refusal; got: " << r.reason;
   EXPECT_EQ(fingerprint(gz.f.g.get()), before) << "a refused plan left nodes or edges behind";
 }
 
 // THE GATE REACHES EVERY LANE, and the clock stops being derived.
 TEST(SingleEdgeMemoryGate, AGatedWriteClockFoldsIntoTheFullWidthEnable) {
   hhds::GraphLibrary lib;
-  auto               gz = build_gated(lib, "gated_mem", /*with_enable=*/true, /*invert=*/false);
+  auto gz = build_gated(lib, "gated_mem", /*with_enable=*/true, /*invert=*/false);
 
   auto r = run(gz.f.g.get());
   ASSERT_TRUE(r.applied) << r.reason;
@@ -483,15 +475,14 @@ TEST(SingleEdgeMemoryGate, AGatedWriteClockFoldsIntoTheFullWidthEnable) {
   // lowering otherwise, and the encoder refuses one.
   auto wclk = driver_at(gz.f.mem, mpid(0, 2));
   ASSERT_FALSE(wclk.is_invalid());
-  EXPECT_NE(gu::type_op_of(wclk.get_master_node()), Ntype_op::And)
-      << "the memory still commits on the gated net; folding alone leaves a derived clock";
+  EXPECT_NE(gu::type_op_of(wclk.get_master_node()), Ntype_op::And) << "the memory still commits on the gated net; folding alone leaves a derived clock";
 }
 
 // ABSENT ENABLE is the native all-lanes contract, and the gate must still reach
 // every one of those lanes.
 TEST(SingleEdgeMemoryGate, AGatedWriteClockWithNoPortEnableStillGatesEveryLane) {
   hhds::GraphLibrary lib;
-  auto               gz = build_gated(lib, "gated_mem_noen", /*with_enable=*/false, /*invert=*/false);
+  auto gz = build_gated(lib, "gated_mem_noen", /*with_enable=*/false, /*invert=*/false);
 
   auto r = run(gz.f.g.get());
   ASSERT_TRUE(r.applied) << r.reason;

@@ -11,9 +11,9 @@ using livehd::satopt::detail::Word_sim;
 namespace {
 // y = a + b over u8 inputs (a stamped u8 sum wraps).
 struct Adder {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  hhds::Pin_class              a, b, y;
+  hhds::Pin_class a, b, y;
   explicit Adder(std::string_view name) {
     auto io = lib.create_io(name);
     io->add_input("a", 1);
@@ -42,7 +42,7 @@ struct Adder {
 // The corner patterns come first: 0, all ones, 0101.., 1010.., signed min,
 // signed max, 1 -- and every value is a whole column.
 TEST(WordSim, CornerPatternsLeadEveryLeaf) {
-  Adder    f("sim_corners");
+  Adder f("sim_corners");
   Word_sim sim({.samples = 16});
   const auto* a = sim.values(f.a);
   ASSERT_NE(a, nullptr);
@@ -84,7 +84,7 @@ TEST(WordSim, SignedWidthsUseTheTopBit) {
 
 // A leaf's pattern depends on the leaf, not on what was evaluated first.
 TEST(WordSim, PatternsDoNotDependOnEvaluationOrder) {
-  Adder    f("sim_order");
+  Adder f("sim_order");
   Word_sim first({.samples = 32});
   Word_sim second({.samples = 32});
   first.values(f.y);
@@ -97,7 +97,7 @@ TEST(WordSim, PatternsDoNotDependOnEvaluationOrder) {
   }
   // Random columns differ between leaves.
   const auto b = *first.values(f.b);
-  bool       differ = false;
+  bool differ = false;
   for (size_t j = Word_sim::kCorners; j < b.size(); ++j) {
     differ |= !a1[j].is_known_eq(b[j]);
   }
@@ -108,7 +108,7 @@ TEST(WordSim, PatternsDoNotDependOnEvaluationOrder) {
 // no value (and so rejects nothing).
 TEST(WordSim, UnsupportedAndLoopsAreUnavailable) {
   Adder f("sim_unsupported");
-  auto  div = gu::create_typed_node(*f.g, Ntype_op::Div);
+  auto div = gu::create_typed_node(*f.g, Ntype_op::Div);
   f.a.connect_sink(div.create_sink_pin(0));
   f.b.connect_sink(div.create_sink_pin(1));
   gu::set_ubits(div.create_driver_pin(0), 8);
@@ -125,10 +125,13 @@ TEST(WordSim, UnsupportedAndLoopsAreUnavailable) {
 // A counterexample becomes one more column: the leaves it names take its
 // values, and every computed value is extended.
 TEST(WordSim, ModelColumnsExtendEveryValue) {
-  Adder    f("sim_model");
+  Adder f("sim_model");
   Word_sim sim({.samples = 8});
   ASSERT_NE(sim.values(f.y), nullptr);
-  livehd::formal::Model model{{{}, f.a, *Dlop::create_integer(200)}, {{}, f.b, *Dlop::create_integer(100)}};
+  livehd::formal::Model model{
+      {{}, f.a, *Dlop::create_integer(200)},
+      {{}, f.b, *Dlop::create_integer(100)}
+  };
   ASSERT_TRUE(sim.add_model(model));
   EXPECT_EQ(sim.columns(), 9u);
   const auto* y = sim.values(f.y);
@@ -150,13 +153,13 @@ TEST(WordSim, ModelColumnsExtendEveryValue) {
 // simulation reproduce the refuted case.
 TEST(WordSim, ProverModelRefutesInSimulation) {
   Adder f("sim_prover_model");
-  auto  eq = gu::create_typed_node(*f.g, Ntype_op::EQ);
+  auto eq = gu::create_typed_node(*f.g, Ntype_op::EQ);
   f.y.connect_sink(gu::setup_sink_pid(eq, 0));
   gu::create_const(*f.g, *Dlop::create_integer(0x3c)).connect_sink(gu::setup_sink_pid(eq, 0));
   const auto hit = eq.create_driver_pin(0);
   gu::set_ubits(hit, 1);
   livehd::formal::Prover prover(f.g.get(), {.min_rlimit = 1 << 16, .produce_model = true});
-  const auto             out = prover.is_false(hit);
+  const auto out = prover.is_false(hit);
   ASSERT_EQ(out.verdict, livehd::formal::Verdict::Refuted);
   ASSERT_FALSE(out.model.empty());
   Word_sim sim({.samples = 8});
@@ -171,20 +174,20 @@ TEST(WordSim, ProverModelRefutesInSimulation) {
 // the simulation must agree (satopt commits what the prover proves).
 TEST(WordSim, BitwiseOperandsExtendByTheirOwnSign) {
   Adder f("sim_signed_or");
-  auto  neg = gu::create_const(*f.g, *Dlop::create_integer(-1));
-  auto  n   = gu::create_typed_node(*f.g, Ntype_op::Or);
+  auto neg = gu::create_const(*f.g, *Dlop::create_integer(-1));
+  auto n = gu::create_typed_node(*f.g, Ntype_op::Or);
   f.a.connect_sink(gu::setup_sink_pid(n, 0));
   neg.connect_sink(gu::setup_sink_pid(n, 0));
   const auto out = n.create_driver_pin(0);
   gu::set_ubits(out, 9);
-  Word_sim    sim({.samples = 16});
+  Word_sim sim({.samples = 16});
   const auto* v = sim.values(out);
   ASSERT_NE(v, nullptr);
   for (const auto& x : *v) {
     EXPECT_EQ(x.to_just_i64(), 511);
   }
   livehd::formal::Prover prover(f.g.get(), {.min_rlimit = 1 << 20});
-  const auto             all = *Dlop::get_mask_value(9);
+  const auto all = *Dlop::get_mask_value(9);
   EXPECT_EQ(prover.masked_const(out, 9, all, *Dlop::create_integer(511)).verdict, livehd::formal::Verdict::Proven);
   EXPECT_EQ(prover.masked_const(out, 9, all, *Dlop::create_integer(255)).verdict, livehd::formal::Verdict::Refuted);
 }
@@ -193,7 +196,7 @@ TEST(WordSim, OrderedComparisonsUseEveryOperandInBothBanks) {
   for (auto op : {Ntype_op::LT, Ntype_op::GT}) {
     Adder f("sim_compare_banks");
     gu::set_sbits(f.a, 8);
-    auto      n       = gu::create_typed_node(*f.g, op);
+    auto n = gu::create_typed_node(*f.g, op);
     const int bound_a = op == Ntype_op::LT ? -3 : 129;
     const int bound_b = op == Ntype_op::LT ? 5 : 3;
     // Both outcomes are reachable for each operation. The constants must
@@ -217,8 +220,8 @@ TEST(WordSim, OrderedComparisonsUseEveryOperandInBothBanks) {
     const auto& bs = *sim.values(f.b);
     for (size_t j = 0; j < values->size(); ++j) {
       const auto a = as[j].to_just_i64(), b = bs[j].to_just_i64();
-      const bool expected = op == Ntype_op::LT ? std::max<int64_t>(a, bound_a) < std::min<int64_t>(b, bound_b)
-                                               : std::min<int64_t>(a, bound_a) > std::max<int64_t>(b, bound_b);
+      const bool expected
+          = op == Ntype_op::LT ? std::max<int64_t>(a, bound_a) < std::min<int64_t>(b, bound_b) : std::min<int64_t>(a, bound_a) > std::max<int64_t>(b, bound_b);
       EXPECT_EQ((*values)[j].to_just_i64(), expected) << j;
     }
   }

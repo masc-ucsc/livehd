@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "inou_graphviz.hpp"
 
@@ -10,12 +10,12 @@ static Pass_plugin sample("inou_graphviz", Inou_graphviz::setup);
 Inou_graphviz::Inou_graphviz(const Eprp_var& var) : Pass("inou.graphviz", var) {
   if (var.has_label("bits")) {
     auto b = var.get("bits");
-    bits   = b != "false" && b != "0";
+    bits = b != "false" && b != "0";
   } else {
     bits = false;
   }
 
-  auto v  = var.get("verbose");
+  auto v = var.get("verbose");
   verbose = v != "false" && v != "0";
 }
 
@@ -45,7 +45,7 @@ void Inou_graphviz::from(Eprp_var& var) {
 
 void Inou_graphviz::hierarchy(Eprp_var& var) {
   Inou_graphviz pp(var);
-  Graphviz      p(pp.bits, pp.verbose, pp.get_odir(var));
+  Graphviz p(pp.bits, pp.verbose, pp.get_odir(var));
 
   for (const auto& g : var.graphs) {
     p.do_hierarchy(g.get());

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstdint>
@@ -63,7 +63,7 @@ namespace upass {
 // when the text is not a range, a bound does not fold, or the range is empty.
 struct Array_dim_range {
   int64_t lanes = 0;  // entry count
-  int64_t lo    = 0;  // index of the first entry
+  int64_t lo = 0;     // index of the first entry
 };
 template <typename Fold>
 [[nodiscard]] std::optional<Array_dim_range> array_dim_range(std::string_view dim_txt, const Fold& fold) {

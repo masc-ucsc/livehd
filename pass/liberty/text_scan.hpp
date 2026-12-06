@@ -27,8 +27,8 @@ constexpr uint64_t equal_bytes(uint64_t word, char c) {
 template <char... Cs>
 inline size_t find_any(std::string_view text, size_t from) {
   const char* const data = text.data();
-  const size_t      size = text.size();
-  size_t            at   = from;
+  const size_t size = text.size();
+  size_t at = from;
   if constexpr (std::endian::native == std::endian::little) {
     for (; at + 8 <= size; at += 8) {
       uint64_t word;

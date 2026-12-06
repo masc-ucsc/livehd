@@ -11,19 +11,18 @@
 #include "technology_rc.hpp"
 
 namespace livehd::placement {
-std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const physical::Technology& tech,
-                                            const Clock_clone_leaf& leaf, const pcrs::Clock_limits& limits,
-                                            const Output_fanout_limits& input_limits, std::string& decision, bool upstream,
+std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const physical::Technology& tech, const Clock_clone_leaf& leaf,
+                                            const pcrs::Clock_limits& limits, const Output_fanout_limits& input_limits, std::string& decision, bool upstream,
                                             const pcrs::Clock_driver* requested_drive) {
   Clock_clone edit;
   if (!leaf.sinks.empty()) {
     edit.chunk = leaf.sinks.front().chunk;
   }
-  edit.gate         = leaf.gate;
-  edit.clk          = leaf.clk;
-  edit.enable       = leaf.enable;
-  edit.test         = leaf.test;
-  edit.output       = leaf.output;
+  edit.gate = leaf.gate;
+  edit.clk = leaf.clk;
+  edit.enable = leaf.enable;
+  edit.test = leaf.test;
+  edit.output = leaf.output;
   const auto reject = [&](const char* reason) -> std::optional<Clock_clone> {
     decision = reason;
     return {};
@@ -31,7 +30,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
   if (leaf.path.empty() || !leaf.driver) {
     return reject("missing_clone_leaf");
   }
-  const auto&                                            buffer = leaf.path.front().instance;
+  const auto& buffer = leaf.path.front().instance;
   std::map<std::string_view, const physical::Component*> cells;
   for (const auto& c : fp.components) {
     cells.emplace(c.name, &c);
@@ -44,9 +43,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
     return reject("instance_name_in_use");
   }
   std::map<std::pair<std::string_view, std::string_view>, const physical::Net*> nets;
-  const auto watch = [&](const std::string& cell, const std::string& pin) {
-    nets.emplace(std::pair{std::string_view(cell), std::string_view(pin)}, nullptr);
-  };
+  const auto watch = [&](const std::string& cell, const std::string& pin) { nets.emplace(std::pair{std::string_view(cell), std::string_view(pin)}, nullptr); };
   if (upstream) {
     if (!leaf.upstream_tap) {
       return reject("missing_clock_tap");
@@ -74,7 +71,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
       }
     }
   }
-  const auto get      = [&](const std::string& cell, const std::string& pin) { return nets.at({cell, pin}); };
+  const auto get = [&](const std::string& cell, const std::string& pin) { return nets.at({cell, pin}); };
   const auto editable = [&](const physical::Net* net) {
     return net && net->wires.empty() && !fp.snapshot_ndr.net_rules.contains(net->name.view())
            && (net->use.empty() || net->use == "SIGNAL" || net->use == "CLOCK");
@@ -89,8 +86,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
       // The alternative crosses just the verified identity buffer on the
       // original gate clock. Recheck the binding against earlier accepted edits.
       if (!net || !std::ranges::any_of(net->connections, [&](const auto& c) {
-            return c.instance == edit.upstream_tap->instance
-                   && tech.macros.at(cells.at(c.instance)->macro).pins.at(c.pin).direction == "OUTPUT";
+            return c.instance == edit.upstream_tap->instance && tech.macros.at(cells.at(c.instance)->macro).pins.at(c.pin).direction == "OUTPUT";
           })) {
         return reject("changed_clock_tap");
       }
@@ -100,7 +96,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
       return reject("protected_gate_input");
     }
     edit.inputs.emplace_back(pin, net->name.str());
-    const size_t                        sinks = net->connections.size() - 1 + ++new_loads[net->name];
+    const size_t sinks = net->connections.size() - 1 + ++new_loads[net->name];
     std::optional<physical::Connection> source;
     for (const auto& conn : net->connections) {
       if (conn.instance == "PIN") {
@@ -156,7 +152,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
   }
   for (size_t i = 0; i < leaf.path.size(); ++i) {
     const auto& branch = leaf.path[i];
-    const auto* net    = get(branch.instance, branch.input);
+    const auto* net = get(branch.instance, branch.input);
     if (!editable(net)) {
       return reject("protected_clock_branch");
     }
@@ -173,13 +169,13 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
     edit.removed_nets.push_back(net->name.str());
   }
 
-  const auto&         old = *cells.at(buffer);
+  const auto& old = *cells.at(buffer);
   // Removed buffers free their sites; all other cells and blockages remain
   // occupied, including clock copies accepted earlier.
   physical::Floorplan frame;
-  frame.dbu       = fp.dbu;
-  frame.die       = fp.die;
-  frame.rows      = fp.rows;
+  frame.dbu = fp.dbu;
+  frame.die = fp.die;
+  frame.rows = fp.rows;
   frame.blockages = fp.blockages;
   std::set<std::string_view> removed(edit.removed_buffers.begin(), edit.removed_buffers.end());
   for (const auto& net : fp.special_nets) {
@@ -194,25 +190,22 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
       frame.components.push_back(cell);
       continue;
     }
-    const auto& b        = tech.macros.at(cell.macro);
+    const auto& b = tech.macros.at(cell.macro);
     edit.area_delta_um2 -= b.width * b.height;
   }
-  const auto& bm        = tech.macros.at(old.macro);
-  const auto  rows      = unoccupied_rows(tech, frame);
-  auto        direct    = limits;
-  direct.fanout         = 30;
-  bool       site_found = false;
-  const auto fit        = [&](const pcrs::Clock_driver& driver) {
+  const auto& bm = tech.macros.at(old.macro);
+  const auto rows = unoccupied_rows(tech, frame);
+  auto direct = limits;
+  direct.fanout = 30;
+  bool site_found = false;
+  const auto fit = [&](const pcrs::Clock_driver& driver) {
     const auto& master = tech.macros.at(driver.master);
-    auto        site   = closest_free_site(frame,
-                                  rows,
-                                  master,
-                                  old.place.x + (bm.width - master.width) * fp.dbu / 2,
-                                  old.place.y + (bm.height - master.height) * fp.dbu / 2);
+    auto site
+        = closest_free_site(frame, rows, master, old.place.x + (bm.width - master.width) * fp.dbu / 2, old.place.y + (bm.height - master.height) * fp.dbu / 2);
     if (!site) {
       return false;
     }
-    site_found        = true;
+    site_found = true;
     const auto [x, y] = placement_pin_offset(master, leaf.output, site->orientation, fp.dbu);
     pcrs::Clock_source source{(site->x + x) / fp.dbu, (site->y + y) / fp.dbu, driver, leaf.sinks};
     try {
@@ -220,7 +213,7 @@ std::optional<Clock_clone> plan_clock_clone(const physical::Floorplan& fp, const
     } catch (const pcrs::Clock_infeasible&) {
       return false;
     }
-    edit.cell            = {name, driver.master, *site};
+    edit.cell = {name, driver.master, *site};
     edit.area_delta_um2 += master.width * master.height;
     return true;
   };
@@ -247,8 +240,7 @@ void apply_clock_clone(physical::Floorplan& fp, const Clock_clone& edit) {
       }
     }
   }
-  std::set<std::string_view> nets(edit.removed_nets.begin(), edit.removed_nets.end()),
-      cells(edit.removed_buffers.begin(), edit.removed_buffers.end());
+  std::set<std::string_view> nets(edit.removed_nets.begin(), edit.removed_nets.end()), cells(edit.removed_buffers.begin(), edit.removed_buffers.end());
   std::erase_if(fp.nets, [&](const auto& n) { return nets.contains(n.name); });
   std::erase_if(fp.components, [&](const auto& c) { return cells.contains(c.name); });
   fp.components.push_back(edit.cell);

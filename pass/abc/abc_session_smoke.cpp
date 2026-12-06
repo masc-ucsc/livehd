@@ -26,12 +26,12 @@ constexpr word kAnd3 = 0x8080808080808080ULL;
 constexpr word kXor3 = 0x9696969696969696ULL;
 
 TEST(AbcSession, IndependentTruthResults) {
-  Dsd_manager                  first(If_DsdManAlloc(6, 0));
-  Dsd_manager                  second(If_DsdManAlloc(6, 0));
+  Dsd_manager first(If_DsdManAlloc(6, 0));
+  Dsd_manager second(If_DsdManAlloc(6, 0));
   std::array<unsigned char, 3> permutation{};
-  word                         truth   = kAnd3;
-  const int                    literal = If_DsdManCompute(first.get(), &truth, 3, permutation.data(), nullptr);
-  word*                        result  = If_DsdManComputeTruth(first.get(), literal, permutation.data());
+  word truth = kAnd3;
+  const int literal = If_DsdManCompute(first.get(), &truth, 3, permutation.data(), nullptr);
+  word* result = If_DsdManComputeTruth(first.get(), literal, permutation.data());
   ASSERT_EQ(result[0], kAnd3);
 
   truth = kXor3;
@@ -41,24 +41,24 @@ TEST(AbcSession, IndependentTruthResults) {
 }
 
 TEST(AbcSession, TruthManagerSurvivesWorkerExit) {
-  Dsd_manager          manager;
+  Dsd_manager manager;
   livehd::Async_worker worker;
   worker.start([&] {
     manager.reset(If_DsdManAlloc(6, 0));
     std::array<unsigned char, 3> permutation{};
-    word                         truth = kAnd3;
+    word truth = kAnd3;
     If_DsdManCompute(manager.get(), &truth, 3, permutation.data(), nullptr);
   });
   worker.get();
 
   for (int i = 0; i < 8; ++i) {
-    word       result   = 0;
+    word result = 0;
     const word expected = i % 2 == 0 ? kXor3 : kAnd3;
     worker.start([&] {
       std::array<unsigned char, 3> permutation{};
-      word                         truth   = expected;
-      const int                    literal = If_DsdManCompute(manager.get(), &truth, 3, permutation.data(), nullptr);
-      result                               = If_DsdManComputeTruth(manager.get(), literal, permutation.data())[0];
+      word truth = expected;
+      const int literal = If_DsdManCompute(manager.get(), &truth, 3, permutation.data(), nullptr);
+      result = If_DsdManComputeTruth(manager.get(), literal, permutation.data())[0];
     });
     worker.get();
     EXPECT_EQ(result, expected);

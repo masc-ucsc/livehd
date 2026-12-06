@@ -27,18 +27,18 @@ hhds::Pin_class skip_identities(hhds::Pin_class d) {
     if (n.is_invalid() || type_op_of(n) != Ntype_op::Get_mask) {
       return d;
     }
-    auto       a    = get_driver_of_sink_name(n, "a");
+    auto a = get_driver_of_sink_name(n, "a");
     const auto mask = livehd::graph_util::bit_range(n);
     if (a.is_invalid() || !mask.has_value()) {
       return d;
     }
-    const auto bits     = bits_of(a);
+    const auto bits = bits_of(a);
     const auto out_bits = bits_of(d);
     if (bits <= 0 || (out_bits > 0 && out_bits < bits)) {
       return d;
     }
-    const auto& value    = livehd::graph_util::mask_window_const(mask->first, mask->second);
-    const bool  all_bits = value.is_just_i64() && value.to_just_i64() == -1;
+    const auto& value = livehd::graph_util::mask_window_const(mask->first, mask->second);
+    const bool all_bits = value.is_just_i64() && value.to_just_i64() == -1;
     if (!all_bits) {
       auto full = Dlop::get_mask_value(bits);
       if (!full || !value.is_known_eq(*full)) {
@@ -74,7 +74,7 @@ bool cone_reaches_any(const hhds::Pin_class& start, const absl::flat_hash_set<hh
     return false;
   }
   absl::flat_hash_set<hhds::Node_class> visited;
-  std::vector<hhds::Pin_class>          work{start};
+  std::vector<hhds::Pin_class> work{start};
   while (!work.empty()) {
     auto d = work.back();
     work.pop_back();
@@ -210,7 +210,7 @@ Loop_split classify_loop(const hhds::Node_class& loop_sub) {
 
   for (const auto& carry : group.carries()) {
     Carry_class cc;
-    cc.in_port  = carry.input_port();
+    cc.in_port = carry.input_port();
     cc.out_port = carry.output_port();
 
     // carry_in is a driver on the body's INPUT node; carry_out is whatever
@@ -230,9 +230,9 @@ Loop_split classify_loop(const hhds::Node_class& loop_sub) {
       continue;
     }
 
-    auto       head   = skip_identities(carry_out);
-    auto       head_n = head.get_master_node();
-    const auto op     = head_n.is_invalid() ? Ntype_op::Invalid : type_op_of(head_n);
+    auto head = skip_identities(carry_out);
+    auto head_n = head.get_master_node();
+    const auto op = head_n.is_invalid() ? Ntype_op::Invalid : type_op_of(head_n);
 
     if (op == Ntype_op::Set_mask) {
       // acc = set_mask(acc, mask(index), value): the per-lane write. Parallel iff
@@ -242,16 +242,16 @@ Loop_split classify_loop(const hhds::Node_class& loop_sub) {
       // lane) is the last-writer recurrence, not a per-lane slice. The remaining
       // question (do two lanes' windows overlap?) is a value question this
       // cannot settle; flag it for the consumer.
-      auto       base           = get_driver_of_sink_name(head_n, "a");
-      const auto lo             = get_driver_of_sink_name(head_n, "lo");
-      const auto hi             = get_driver_of_sink_name(head_n, "hi");
-      auto       value          = get_driver_of_sink_name(head_n, "value");
-      const bool base_is_carry  = !base.is_invalid() && skip_identities(base) == carry_in;
-      const bool mask_is_free   = !lo.is_invalid() && !hi.is_invalid() && !depends_on_a_carry(lo) && !depends_on_a_carry(hi);
-      const bool value_is_free  = value.is_invalid() || !depends_on_a_carry(value);
+      auto base = get_driver_of_sink_name(head_n, "a");
+      const auto lo = get_driver_of_sink_name(head_n, "lo");
+      const auto hi = get_driver_of_sink_name(head_n, "hi");
+      auto value = get_driver_of_sink_name(head_n, "value");
+      const bool base_is_carry = !base.is_invalid() && skip_identities(base) == carry_in;
+      const bool mask_is_free = !lo.is_invalid() && !hi.is_invalid() && !depends_on_a_carry(lo) && !depends_on_a_carry(hi);
+      const bool value_is_free = value.is_invalid() || !depends_on_a_carry(value);
       const bool mask_via_index = cone_reaches_any(lo, index_pins) || cone_reaches_any(hi, index_pins);
       if (base_is_carry && mask_is_free && value_is_free && mask_via_index) {
-        cc.kind                 = Carry_kind::disjoint_slice;
+        cc.kind = Carry_kind::disjoint_slice;
         cc.needs_disjoint_proof = true;
       }
     } else if (is_associative_op(op)) {
@@ -259,9 +259,9 @@ Loop_split classify_loop(const hhds::Node_class& loop_sub) {
       // (`as`, pid 0) re-associates: Sum's `bs` subtracts, so `X - acc` on it is
       // an alternating recurrence, not a reduction. Exactly one fold operand
       // must be the carry and the rest must be carry-free.
-      int  carry_operands = 0;
-      int  free_operands  = 0;
-      bool foreign        = false;
+      int carry_operands = 0;
+      int free_operands = 0;
+      bool foreign = false;
       for (auto e_sink : head_n.inp_sorted_pins()) {
         auto e_drv = e_sink.get_driver_pin();
         // Bank, not raw pid: the fold bank is EVEN-pid `as`, and every operand
@@ -277,8 +277,8 @@ Loop_split classify_loop(const hhds::Node_class& loop_sub) {
         }
       }
       if (!foreign && carry_operands == 1 && free_operands >= 1) {
-        cc.kind       = Carry_kind::assoc_reduction;
-        cc.reduce_op  = op;
+        cc.kind = Carry_kind::assoc_reduction;
+        cc.reduce_op = op;
         cc.idempotent = is_idempotent_op(op);
       }
     }

@@ -13,7 +13,7 @@ namespace {
 // 40 unit cells on a 1000x100 die around one fixed macro at x=500..520.
 dp::Design fixture() {
   dp::Design d;
-  d.layout      = {0, 0, 1000, 100, 1, 1};
+  d.layout = {0, 0, 1000, 100, 1, 1};
   d.num_movable = 40;
   for (int i = 0; i < d.num_movable; ++i) {
     d.node_x.push_back(10 + 24.5 * i);
@@ -26,7 +26,7 @@ dp::Design fixture() {
   d.node_size_x.push_back(20);
   d.node_size_y.push_back(20);
   d.node_macro.assign(d.node_x.size(), 0);
-  d.node_macro.back()  = 1;
+  d.node_macro.back() = 1;
   d.flat_net2pin_start = {0};
   d.build_maps();
   return d;
@@ -34,14 +34,12 @@ dp::Design fixture() {
 }  // namespace
 
 TEST(Region_mesh, MembershipPartitionsMovableCellsUnderTheCap) {
-  const auto d    = fixture();
+  const auto d = fixture();
   const auto mesh = Region_mesh::build(d,
                                        {
                                            40
   },
-                                       {{"io[0]", 0, 50}, {"io[1]", 0, 60}},
-                                       {.max_cells = 6, .merge_um = 1},
-                                       1);
+                                       {{"io[0]", 0, 50}, {"io[1]", 0, 60}}, {.max_cells = 6, .merge_um = 1}, 1);
   ASSERT_EQ(mesh.members.size(), mesh.rects.size());
   EXPECT_GE(mesh.initial_rectangles, mesh.rects.size());
   std::set<int> seen;
@@ -71,16 +69,14 @@ TEST(Region_mesh, RejectsMovableMacrosAndBadOptions) {
   EXPECT_THROW(Region_mesh::build(d, {40}, {}, {.merge_um = 5}, 1), std::invalid_argument);
 }
 
-TEST(Region_mesh, RefusesUnresolvedAutoMerge) {
-  EXPECT_THROW(Region_mesh::build(fixture(), {40}, {}, {.max_cells = 10}, 1), std::invalid_argument);
-}
+TEST(Region_mesh, RefusesUnresolvedAutoMerge) { EXPECT_THROW(Region_mesh::build(fixture(), {40}, {}, {.max_cells = 10}, 1), std::invalid_argument); }
 
 TEST(Region_mesh, WritesOneSharedReport) {
-  const auto dir  = std::filesystem::path(::testing::TempDir()) / "region_mesh";
+  const auto dir = std::filesystem::path(::testing::TempDir()) / "region_mesh";
   const auto mesh = Region_mesh::build(fixture(), {40}, {}, {.max_cells = 10, .merge_um = 5}, 1);
   mesh.write(dir.string());
   std::ifstream file(dir / "region_mesh.json");
-  std::string   text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
   EXPECT_NE(text.find("\"rectangles\""), std::string::npos);
   EXPECT_NE(text.find("\"max_cells\":10"), std::string::npos);
 }

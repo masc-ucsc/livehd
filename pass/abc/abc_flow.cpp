@@ -74,23 +74,23 @@ Flow_qor physical_flow_qor(void* opaque, bool wire_loads) {
   }
   // SCL propagates in object-id order: match stime's topology/dangling gate.
   Network copy(mapped->nBarBufs2 > 0 ? Abc_NtkDupDfsNoBarBufs(mapped) : nullptr);
-  auto*   timing_net = copy ? copy.get() : mapped;
+  auto* timing_net = copy ? copy.get() : mapped;
   if (!Abc_SclCheckNtk(timing_net, 0)) {
     return {};
   }
-  auto*      timing = Abc_SclManStart(static_cast<SC_Lib*>(Abc_FrameReadLibScl()), timing_net, wire_loads, 1, 0.0f, 0);
+  auto* timing = Abc_SclManStart(static_cast<SC_Lib*>(Abc_FrameReadLibScl()), timing_net, wire_loads, 1, 0.0f, 0);
   const auto result = std::pair{timing->MaxDelay0, static_cast<double>(timing->SumArea0)};
   Abc_SclManFree(timing);
   return result;
 }
 
 Flow_result execute_flow(void* opaque, const Flow_plan& plan, const std::function<bool(std::string_view)>& admission) {
-  auto*       frame = static_cast<Abc_Frame_t*>(opaque);
+  auto* frame = static_cast<Abc_Frame_t*>(opaque);
   Flow_result result;
-  auto        admit = [&](std::string_view stage) {
+  auto admit = [&](std::string_view stage) {
     if (admission && !admission(stage)) {
       result.status = Flow_status::refused;
-      result.stage  = stage;
+      result.stage = stage;
       return false;
     }
     return true;
@@ -103,12 +103,12 @@ Flow_result execute_flow(void* opaque, const Flow_plan& plan, const std::functio
     if (plan.wire_loads && plan.annotate_wire_commands) {
       std::string annotated;
       for (size_t start = 0; start < resolved.size();) {
-        const auto end   = resolved.find(';', start);
-        auto       piece = resolved.substr(start, end == std::string::npos ? end : end - start);
+        const auto end = resolved.find(';', start);
+        auto piece = resolved.substr(start, end == std::string::npos ? end : end - start);
         const auto first = piece.find_first_not_of(" \t");
         if (first != std::string::npos) {
           const auto word_end = piece.find_first_of(" \t", first);
-          const auto word     = piece.substr(first, word_end == std::string::npos ? word_end : word_end - first);
+          const auto word = piece.substr(first, word_end == std::string::npos ? word_end : word_end - first);
           if (word == "buffer" || word == "upsize" || word == "dnsize" || word == "stime") {
             piece.insert(first + word.size(), " -c");
           }
@@ -118,13 +118,13 @@ Flow_result execute_flow(void* opaque, const Flow_plan& plan, const std::functio
           break;
         }
         annotated += ';';
-        start      = end + 1;
+        start = end + 1;
       }
       resolved = std::move(annotated);
     }
     if (Cmd_CommandExecute(frame, resolved.c_str()) != 0) {
-      result.status  = Flow_status::failed;
-      result.stage   = stage;
+      result.status = Flow_status::failed;
+      result.stage = stage;
       result.command = command;
       return false;
     }
@@ -140,16 +140,15 @@ Flow_result execute_flow(void* opaque, const Flow_plan& plan, const std::functio
   };
   if (!frame || !Abc_FrameReadNtk(frame)) {
     result.status = Flow_status::failed;
-    result.stage  = "missing-network";
+    result.stage = "missing-network";
     return result;
   }
   if (!admit("entry")) {
     return result;
   }
-  if (plan.flow.empty()
-      && (!Abc_NtkIsMappedLogic(Abc_FrameReadNtk(frame)) || (plan.remappable && !plan.mapped_remap) || plan.area_candidate)) {
+  if (plan.flow.empty() && (!Abc_NtkIsMappedLogic(Abc_FrameReadNtk(frame)) || (plan.remappable && !plan.mapped_remap) || plan.area_candidate)) {
     result.status = Flow_status::failed;
-    result.stage  = "invalid-mapped-sizing-plan";
+    result.stage = "invalid-mapped-sizing-plan";
     return result;
   }
   Network original(plan.area_candidate ? Abc_NtkDup(Abc_FrameReadNtk(frame)) : nullptr);
@@ -182,9 +181,9 @@ Flow_result execute_flow(void* opaque, const Flow_plan& plan, const std::functio
       // meets the budget). A 256-term guarded XOR accumulator mapped at 253 ps
       // overshot to 437 ps on its -R 58 remap and came back sized at
       // 572 um^2 / 424 ps instead of 566 um^2 / 312 ps.
-      Network        met(Abc_NtkDup(Abc_FrameReadNtk(frame)));
+      Network met(Abc_NtkDup(Abc_FrameReadNtk(frame)));
       const Flow_qor met_qor = delay;
-      const auto     command = std::format("&undo; {} -R {}{}", plan.map_step, relax, plan.remap_post);
+      const auto command = std::format("&undo; {} -R {}{}", plan.map_step, relax, plan.remap_post);
       if (!execute(command, "area-recovery") || !measure(delay)) {
         return result;
       }

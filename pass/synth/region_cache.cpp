@@ -96,9 +96,7 @@ bool same_preroute_annotations(const hhds::Node_class& a, const hhds::Node_class
 using hash_util::combine64;
 using hash_util::fnv1a64;
 
-std::string digest_key(uint64_t h0, uint64_t h1, std::string_view recipe) {
-  return std::format("{:016x}{:016x}|{}", h0, h1, recipe);
-}
+std::string digest_key(uint64_t h0, uint64_t h1, std::string_view recipe) { return std::format("{:016x}{:016x}|{}", h0, h1, recipe); }
 
 bool parse_hex64(std::string_view text, uint64_t& value) {
   const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value, 16);
@@ -155,10 +153,9 @@ enum class Existing_decl {
 // the deleted name's gid (GraphLibrary::create_io), so every cached Sub that
 // references the child keeps resolving. Returns true iff an existing decl was
 // REPLACED (the caller must then distrust other rows that resolve it).
-bool recreate_child_decl(hhds::GraphLibrary& dst, const hhds::GraphIO& cio, bool with_body,
-                         Existing_decl existing_decl = Existing_decl::keep) {
+bool recreate_child_decl(hhds::GraphLibrary& dst, const hhds::GraphIO& cio, bool with_body, Existing_decl existing_decl = Existing_decl::keep) {
   std::string cname{cio.get_name()};
-  bool        replaced = false;
+  bool replaced = false;
   if (auto existing = dst.find_io(cname)) {
     if (existing_decl == Existing_decl::keep || same_io_decls(*existing, cio) || has_body_logic(*existing)) {
       return false;
@@ -208,7 +205,7 @@ Region_cache::Region_cache(std::string dir, uint64_t salt, bool scoped_libraries
   if (!in) {
     return;
   }
-  std::string         body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   rapidjson::Document doc;
   doc.Parse(body.data(), body.size());
   // A corrupt, old-schema or wrong-salt file starts the cache cold -- it is only
@@ -222,10 +219,7 @@ Region_cache::Region_cache(std::string dir, uint64_t salt, bool scoped_libraries
   const std::string want = std::format("{:016x}", salt_);
   if (auto s = doc.FindMember("salt"); s == doc.MemberEnd() || !s->value.IsString() || want != s->value.GetString()) {
     if (incr_debug()) {
-      std::print("[abc-incr] cache {} discarded: salt {} != {}\n",
-                 dir_,
-                 s != doc.MemberEnd() && s->value.IsString() ? s->value.GetString() : "?",
-                 want);
+      std::print("[abc-incr] cache {} discarded: salt {} != {}\n", dir_, s != doc.MemberEnd() && s->value.IsString() ? s->value.GetString() : "?", want);
     }
     return;
   }
@@ -237,9 +231,9 @@ Region_cache::Region_cache(std::string dir, uint64_t salt, bool scoped_libraries
     if (!it->value.IsObject()) {
       continue;
     }
-    Row         row;
-    const auto& v    = it->value;
-    auto        gets = [&](const char* k) -> std::string {
+    Row row;
+    const auto& v = it->value;
+    auto gets = [&](const char* k) -> std::string {
       auto m = v.FindMember(k);
       return m != v.MemberEnd() && m->value.IsString() ? m->value.GetString() : std::string{};
     };
@@ -252,9 +246,9 @@ Region_cache::Region_cache(std::string dir, uint64_t salt, bool scoped_libraries
         }
       }
     };
-    row.module        = gets("module");
-    row.pre           = gets("pre");
-    row.recipe        = gets("recipe");
+    row.module = gets("module");
+    row.pre = gets("pre");
+    row.recipe = gets("recipe");
     row.evidence_file = gets("evidence_file");
     if (auto m = v.FindMember("evidence_bytes"); m != v.MemberEnd() && m->value.IsUint64()) {
       row.evidence_bytes = m->value.GetUint64();
@@ -280,9 +274,9 @@ Region_cache::Region_cache(std::string dir, uint64_t salt, bool scoped_libraries
       row.logic_depth = m->value.GetInt();
     }
     row.crit_output = gets("crit_output");
-    row.io_env      = gets("io_env");
-    row.crit_src    = gets("crit_src");
-    row.structure   = gets("structure");
+    row.io_env = gets("io_env");
+    row.crit_src = gets("crit_src");
+    row.structure = gets("structure");
     if (auto m = v.FindMember("cover"); m != v.MemberEnd() && m->value.IsArray() && !row.structure.empty()) {
       row.cover.reserve(m->value.Size());
       for (const auto& literal : m->value.GetArray()) {
@@ -293,8 +287,8 @@ Region_cache::Region_cache(std::string dir, uint64_t salt, bool scoped_libraries
       row.div_blackbox = m->value.GetInt();
     }
     const auto digest = gets("digest");
-    if (digest.size() == 32 && parse_hex64(std::string_view{digest}.substr(0, 16), row.digest0)
-        && parse_hex64(std::string_view{digest}.substr(16), row.digest1) && (row.digest0 != 0 || row.digest1 != 0)) {
+    if (digest.size() == 32 && parse_hex64(std::string_view{digest}.substr(0, 16), row.digest0) && parse_hex64(std::string_view{digest}.substr(16), row.digest1)
+        && (row.digest0 != 0 || row.digest1 != 0)) {
       row.digest_valid = true;
     }
     if (!row.module.empty() && !row.pre.empty()) {
@@ -320,17 +314,14 @@ hhds::GraphLibrary& scoped_library(std::unique_ptr<hhds::GraphLibrary>& holder, 
 }
 }  // namespace
 
-hhds::GraphLibrary& Region_cache::lib() {
-  return scoped_libraries_ ? scoped_library(scoped_mapped_, dir_) : livehd::Hhds_graph_library::instance(dir_);
-}
+hhds::GraphLibrary& Region_cache::lib() { return scoped_libraries_ ? scoped_library(scoped_mapped_, dir_) : livehd::Hhds_graph_library::instance(dir_); }
 hhds::GraphLibrary& Region_cache::cached_pre_lib() {
   return scoped_libraries_ ? scoped_library(scoped_pre_, pre_dir_) : livehd::Hhds_graph_library::instance(pre_dir_);
 }
 
-Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body,
-                                                          std::string_view recipe) {
+Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe) {
   Compare_result res;
-  auto           dbg = [&](const char* why) {
+  auto dbg = [&](const char* why) {
     if (incr_debug()) {
       std::print("[abc-incr] MISS {} -- {}\n", rb.module_name, why);
     }
@@ -344,8 +335,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
     return res;
   }
   const bool annotated = has_preroute_exclusions(*pre_body);
-  const auto digest
-      = livehd::semdiff::canonical_digest(pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
+  const auto digest = livehd::semdiff::canonical_digest(pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
   std::vector<const Row*> candidates;
   if (auto it = rows_.find(rb.module_name); it != rows_.end()) {
     candidates.push_back(&it->second);
@@ -368,7 +358,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
   }
 
   for (const Row* candidate : candidates) {
-    const Row& row        = *candidate;
+    const Row& row = *candidate;
     const bool cross_name = row.module != rb.module_name;
     if (row.recipe != recipe) {
       continue;
@@ -398,7 +388,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
       // do not authorize that copy when partitioning reorders the boundary.
       // Refuse this candidate until reuse can explicitly transport a port
       // permutation (including IO attributes and direct feedthroughs).
-      auto fresh_io    = pre_body->get_io();
+      auto fresh_io = pre_body->get_io();
       auto same_layout = [](const auto& cached, const auto& fresh) {
         if (cached.size() != fresh.size()) {
           return false;
@@ -425,36 +415,29 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
     // on IO + state. The digest only found this candidate; this exact proof is
     // what authorizes reuse.
     livehd::semdiff::Semdiff_options so;
-    so.matching_names    = true;
+    so.matching_names = true;
     so.matching_io_names = !cross_name;
-    so.blackbox_subs     = livehd::debug::env<"LHD_ABC_INCR_NO_BLACKBOX">() == nullptr;
-    so.verbose           = incr_debug() && livehd::debug::env<"LHD_ABC_INCR_VERBOSE">() != nullptr;
+    so.blackbox_subs = livehd::debug::env<"LHD_ABC_INCR_NO_BLACKBOX">() == nullptr;
+    so.verbose = incr_debug() && livehd::debug::env<"LHD_ABC_INCR_VERBOSE">() != nullptr;
     if (annotated || has_preroute_exclusions(*cached_pre)) {
       // The logical fast path deliberately ignores these physical annotations.
       // Verify every marked location under an exact graph bijection instead;
       // adding, removing, or moving a marker must invalidate the cache.
       if (!livehd::semdiff::structural_equivalent_traversal(
-              cached_pre.get(), pre_body, so,
-              [&](const auto& a, const auto& b) { return same_preroute_annotations(a, b, so.matching_io_names); })) {
+              cached_pre.get(), pre_body, so, [&](const auto& a, const auto& b) { return same_preroute_annotations(a, b, so.matching_io_names); })) {
         dbg("routing annotations or exact structural correspondence changed");
         continue;
       }
     } else if (!livehd::semdiff::structural_identical(cached_pre.get(), pre_body, so)) {
-      bool rescued = livehd::debug::env<"LHD_ABC_INCR_NO_TRAVERSAL">() == nullptr
-                     && livehd::semdiff::structural_equivalent_traversal(cached_pre.get(), pre_body, so);
+      bool rescued
+          = livehd::debug::env<"LHD_ABC_INCR_NO_TRAVERSAL">() == nullptr && livehd::semdiff::structural_equivalent_traversal(cached_pre.get(), pre_body, so);
       if (!rescued) {
         if (incr_debug()) {
           auto m = livehd::semdiff::structural_match(cached_pre.get(), pre_body, so);
           std::print(
               "[abc-incr] MISS {} -- structural NOT equal (a_unmatched={} b_unmatched={} cut_violated={} cut_unknown={} "
               "seed_pairs={} full_pairs={})\n",
-              rb.module_name,
-              m.a_unmatched,
-              m.b_unmatched,
-              m.cut_violated,
-              m.cut_unknown,
-              m.state.seed_pairs,
-              m.state.full_pairs);
+              rb.module_name, m.a_unmatched, m.b_unmatched, m.cut_violated, m.cut_unknown, m.state.seed_pairs, m.state.full_pairs);
         }
         continue;
       }
@@ -492,7 +475,7 @@ Region_cache::Compare_result Region_cache::lookup_compare(const livehd::partitio
       res.crit_output = fout.contains(row.crit_output) ? row.crit_output : std::string{};
     } else if (!row.crit_output.empty()) {
       auto cached_io = cached_pre->get_io();
-      auto fresh_io  = pre_body->get_io();
+      auto fresh_io = pre_body->get_io();
       if (cached_io && fresh_io) {
         // Port_invalid must stay unmatched: without the guard an unresolvable
         // cached name falls through to whatever fresh decl happens to carry an
@@ -644,8 +627,8 @@ void Region_cache::copy_mapped_children(std::string_view module_name, hhds::Grap
   }
 }
 
-bool Region_cache::store(const livehd::partition::Region_body& rb, hhds::GraphLibrary& pre_lib, std::string_view pre_name,
-                         const Region_qor& q, std::string_view recipe, hhds::GraphLibrary* outlib) {
+bool Region_cache::store(const livehd::partition::Region_body& rb, hhds::GraphLibrary& pre_lib, std::string_view pre_name, const Region_qor& q,
+                         std::string_view recipe, hhds::GraphLibrary* outlib) {
   // The pre-abc body (in pre_lib under pre_name) is copied NOW, into the
   // SEPARATE pre-body library: `pre_lib` is a per-region throwaway the
   // partitioner destroys the moment this callback returns. The two cache
@@ -676,7 +659,7 @@ bool Region_cache::store(const livehd::partition::Region_body& rb, hhds::GraphLi
 
   Row row;
   row.module = rb.module_name;
-  row.pre    = std::string{pre_name};
+  row.pre = std::string{pre_name};
   row.recipe = std::string{recipe};
   row.in.reserve(rb.inputs.size());
   row.out.reserve(rb.outputs.size());
@@ -686,29 +669,28 @@ bool Region_cache::store(const livehd::partition::Region_body& rb, hhds::GraphLi
   for (const auto& p : rb.outputs) {
     row.out.push_back(p.name);
   }
-  row.gates        = q.gates;
-  row.area         = q.area;
-  row.delay        = q.delay;
-  row.delay_ps     = q.delay_ps;
-  row.logic_depth  = q.logic_depth;
-  row.crit_output  = q.crit_output;
-  row.crit_src     = q.crit_src;
-  row.structure    = q.structure;
-  row.cover        = q.cover;
+  row.gates = q.gates;
+  row.area = q.area;
+  row.delay = q.delay;
+  row.delay_ps = q.delay_ps;
+  row.logic_depth = q.logic_depth;
+  row.crit_output = q.crit_output;
+  row.crit_src = q.crit_src;
+  row.structure = q.structure;
+  row.cover = q.cover;
   row.div_blackbox = q.div_blackbox;
   if (q.hook_evidence && q.hook_evidence->size() <= max_evidence_bytes) {
     row.evidence = q.hook_evidence;
   }
-  const auto digest
-      = livehd::semdiff::canonical_digest(rb.pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
-  row.digest0         = digest.h0;
-  row.digest1         = digest.h1;
-  row.digest_valid    = digest.valid;
-  row.in_outlib       = true;  // body still only in `outlib`; save() flushes it
+  const auto digest = livehd::semdiff::canonical_digest(rb.pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
+  row.digest0 = digest.h0;
+  row.digest1 = digest.h1;
+  row.digest_valid = digest.valid;
+  row.in_outlib = true;  // body still only in `outlib`; save() flushes it
   row.stored_this_run = true;
 
   rows_[rb.module_name] = std::move(row);
-  const auto& stored    = rows_.at(rb.module_name);
+  const auto& stored = rows_.at(rb.module_name);
   if (stored.digest_valid) {
     digest_index_[digest_key(stored.digest0, stored.digest1, stored.recipe)].push_back(rb.module_name);
   }
@@ -716,21 +698,19 @@ bool Region_cache::store(const livehd::partition::Region_body& rb, hhds::GraphLi
   return true;
 }
 
-bool Region_cache::store_pre(const livehd::partition::Region_body& rb, hhds::GraphLibrary& pre_lib, std::string_view pre_name,
-                             std::string_view recipe) {
+bool Region_cache::store_pre(const livehd::partition::Region_body& rb, hhds::GraphLibrary& pre_lib, std::string_view pre_name, std::string_view recipe) {
   if (!cached_pre_lib().copy_from(pre_lib, std::string{pre_name})) {
     return false;
   }
   copy_pre_children(rb, pre_lib);
   Row row;
-  row.module          = rb.module_name;
-  row.pre             = std::string{pre_name};
-  row.recipe          = std::string{recipe};
+  row.module = rb.module_name;
+  row.pre = std::string{pre_name};
+  row.recipe = std::string{recipe};
   row.stored_this_run = true;
-  const auto digest
-      = livehd::semdiff::canonical_digest(rb.pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
-  row.digest0      = digest.h0;
-  row.digest1      = digest.h1;
+  const auto digest = livehd::semdiff::canonical_digest(rb.pre_body, {}, livehd::semdiff::Sub_fold::interface, /*matching_io_names=*/false);
+  row.digest0 = digest.h0;
+  row.digest1 = digest.h1;
   row.digest_valid = digest.valid;
   row.in.reserve(rb.inputs.size());
   row.out.reserve(rb.outputs.size());
@@ -741,7 +721,7 @@ bool Region_cache::store_pre(const livehd::partition::Region_body& rb, hhds::Gra
     row.out.push_back(p.name);
   }
   rows_[rb.module_name] = std::move(row);
-  const auto& stored    = rows_.at(rb.module_name);
+  const auto& stored = rows_.at(rb.module_name);
   if (stored.digest_valid) {
     digest_index_[digest_key(stored.digest0, stored.digest1, stored.recipe)].push_back(rb.module_name);
   }
@@ -758,7 +738,7 @@ bool Region_cache::reuse_hit(const livehd::partition::Region_body& rb, const Com
   // has it in lib(). Same-run reuse therefore reads the netlist straight out of
   // the output library -- no second copy has to exist for it to work.
   hhds::GraphLibrary& src = res.row->in_outlib ? *outlib : lib();
-  auto                mio = src.find_io(res.row->module);
+  auto mio = src.find_io(res.row->module);
   if (!mio) {
     return false;
   }
@@ -767,10 +747,7 @@ bool Region_cache::reuse_hit(const livehd::partition::Region_body& rb, const Com
     return false;
   }
   if (incr_debug()) {
-    std::print("[abc-incr] HIT {} <- {} ({})\n",
-               rb.module_name,
-               res.row->module,
-               res.row->in_outlib ? "current output" : "saved cache");
+    std::print("[abc-incr] HIT {} <- {} ({})\n", rb.module_name, res.row->module, res.row->in_outlib ? "current output" : "saved cache");
   }
   // Re-declare the reused body's leaf-cell Sub defs (liberty cells, DFF cells)
   // into `outlib` FIRST. On an all-HIT recompile no region maps, so abc_map's
@@ -812,22 +789,21 @@ void Region_cache::refresh_qor(std::string_view module, const Region_qor& q) {
   if (it == rows_.end() || !it->second.in_outlib) {
     return;
   }
-  it->second.area     = q.area;
-  it->second.delay    = q.delay;
+  it->second.area = q.area;
+  it->second.delay = q.delay;
   it->second.delay_ps = q.delay_ps;
-  it->second.gates    = q.gates;
-  dirty_              = true;
+  it->second.gates = q.gates;
+  dirty_ = true;
 }
 
-bool Region_cache::update_mapped(std::string_view module, hhds::GraphLibrary& outlib, const Region_qor& q,
-                                 std::string environment) {
+bool Region_cache::update_mapped(std::string_view module, hhds::GraphLibrary& outlib, const Region_qor& q, std::string environment) {
   const auto found = rows_.find(std::string(module));
   if (found == rows_.end()) {
     return false;
   }
-  outlib_                 = &outlib;
+  outlib_ = &outlib;
   found->second.in_outlib = true;
-  found->second.io_env    = std::move(environment);
+  found->second.io_env = std::move(environment);
   refresh_qor(module, q);
   return true;
 }
@@ -888,9 +864,8 @@ std::shared_ptr<const std::string> Region_cache::read_evidence(const Row& row) c
   const std::filesystem::path relative(row.evidence_file);
   // Only our generated two-component paths are admitted, never traversal or
   // absolute paths from a damaged manifest.
-  if (relative.empty() || relative.is_absolute() || relative.parent_path().parent_path() != ""
-      || !relative.parent_path().string().starts_with("evidence-") || relative.filename().extension() != ".json"
-      || row.evidence_bytes == 0 || row.evidence_bytes > max_evidence_bytes) {
+  if (relative.empty() || relative.is_absolute() || relative.parent_path().parent_path() != "" || !relative.parent_path().string().starts_with("evidence-")
+      || relative.filename().extension() != ".json" || row.evidence_bytes == 0 || row.evidence_bytes > max_evidence_bytes) {
     return nullptr;
   }
   std::ifstream input(std::filesystem::path(dir_) / relative, std::ios::binary | std::ios::ate);
@@ -922,14 +897,14 @@ void Region_cache::save_to(const std::string& directory, bool strict) {
 
   std::filesystem::create_directories(directory);
   std::string evidence_directory;
-  size_t      evidence_index = 0;
+  size_t evidence_index = 0;
 
-  std::string out   = std::format("{{\"schema\":4,\"salt\":\"{:016x}\",\"regions\":{{", salt_);
-  bool        first = true;
+  std::string out = std::format("{{\"schema\":4,\"salt\":\"{:016x}\",\"regions\":{{", salt_);
+  bool first = true;
   for (const auto* k : keys) {
     const auto& r = rows_.at(*k);
     std::string evidence_file;
-    auto        evidence = read_evidence(r);
+    auto evidence = read_evidence(r);
     if (evidence && !evidence->empty()) {
       if (evidence_directory.empty()) {
         evidence_directory = directory + "/evidence-XXXXXX";
@@ -937,8 +912,7 @@ void Region_cache::save_to(const std::string& directory, bool strict) {
           throw std::runtime_error("cannot stage synthesis cache evidence directory");
         }
       }
-      evidence_file
-          = (std::filesystem::path(evidence_directory).filename() / (std::to_string(evidence_index++) + ".json")).string();
+      evidence_file = (std::filesystem::path(evidence_directory).filename() / (std::to_string(evidence_index++) + ".json")).string();
       std::ofstream file(std::filesystem::path(directory) / evidence_file, std::ios::binary | std::ios::trunc);
       file.write(evidence->data(), static_cast<std::streamsize>(evidence->size()));
       file.close();
@@ -949,12 +923,9 @@ void Region_cache::save_to(const std::string& directory, bool strict) {
     if (!first) {
       out += ",";
     }
-    first  = false;
-    out   += std::format("\"{}\":{{\"module\":\"{}\",\"pre\":\"{}\",\"recipe\":\"{}\",\"in\":[",
-                         json_util::escape(*k),
-                         json_util::escape(r.module),
-                         json_util::escape(r.pre),
-                         json_util::escape(r.recipe));
+    first = false;
+    out += std::format("\"{}\":{{\"module\":\"{}\",\"pre\":\"{}\",\"recipe\":\"{}\",\"in\":[", json_util::escape(*k), json_util::escape(r.module),
+                       json_util::escape(r.pre), json_util::escape(r.recipe));
     for (size_t i = 0; i < r.in.size(); ++i) {
       out += std::format("{}\"{}\"", i != 0 ? "," : "", json_util::escape(r.in[i]));
     }
@@ -967,19 +938,8 @@ void Region_cache::save_to(const std::string& directory, bool strict) {
         "\"div_blackbox\":{},"
         "\"digest\":\"{:"
         "016x}{:016x}\",\"evidence_file\":\"{}\",\"evidence_bytes\":{},\"evidence_hash\":\"{:016x}\"}}",
-        r.gates,
-        r.area,
-        r.delay,
-        r.delay_ps,
-        r.logic_depth,
-        json_util::escape(r.crit_output),
-        json_util::escape(r.crit_src),
-        r.div_blackbox,
-        r.digest0,
-        r.digest1,
-        json_util::escape(evidence_file),
-        evidence ? evidence->size() : 0,
-        evidence ? fnv1a64(*evidence) : 0);
+        r.gates, r.area, r.delay, r.delay_ps, r.logic_depth, json_util::escape(r.crit_output), json_util::escape(r.crit_src), r.div_blackbox, r.digest0,
+        r.digest1, json_util::escape(evidence_file), evidence ? evidence->size() : 0, evidence ? fnv1a64(*evidence) : 0);
     out.pop_back();
     if (!r.structure.empty()) {  // -1: a cell that realizes no literal
       out += std::format(",\"structure\":\"{}\",\"cover\":[", json_util::escape(r.structure));
@@ -1010,8 +970,8 @@ void Region_cache::save_to(const std::string& directory, bool strict) {
   }
 }
 
-uint64_t Region_cache::make_salt(uint64_t engine_salt, std::string_view library_path, bool map_register, Memory_fold memory_fold,
-                                 uint64_t memory_max_bits, std::string_view dff_desc) {
+uint64_t Region_cache::make_salt(uint64_t engine_salt, std::string_view library_path, bool map_register, Memory_fold memory_fold, uint64_t memory_max_bits,
+                                 std::string_view dff_desc) {
   // The caller's engine salt (a backend's generated source salt, which folds
   // pass/synth's) automatically covers mapper/read-back revision changes. Keep the schema tag for persistent on-disk shape changes
   // that older readers cannot parse; stale bodies must never survive either.
@@ -1033,7 +993,7 @@ uint64_t Region_cache::make_salt(uint64_t engine_salt, std::string_view library_
   // v11: mapped gate instances are named by the neutral cell index
   // (g<index>_<cell>, region_writer.cpp), no longer by ABC object ids.
   uint64_t h = fnv1a64("abc-incr-v11");
-  h          = combine64(h, engine_salt);
+  h = combine64(h, engine_salt);
   std::ifstream f{std::string{library_path}, std::ios::binary};
   if (f) {
     // Block reads, never istreambuf_iterator: the iterator form goes through
@@ -1044,7 +1004,7 @@ uint64_t Region_cache::make_salt(uint64_t engine_salt, std::string_view library_
     // order), so the salt is the one the single read gave and existing caches
     // stay valid.
     std::vector<char> block(size_t{4} << 20);
-    uint64_t          content = fnv1a64(std::string_view{});
+    uint64_t content = fnv1a64(std::string_view{});
     while (f) {
       f.read(block.data(), static_cast<std::streamsize>(block.size()));
       const auto got = f.gcount();

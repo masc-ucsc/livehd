@@ -26,9 +26,9 @@ struct Text_equal {
 // The table is split by hash so that threads that build names at the same time rarely meet. A std::deque
 // never moves its elements, so a pointer to one stays valid while the table grows.
 struct Shard {
-  std::shared_mutex                                              mutex;
+  std::shared_mutex mutex;
   absl::flat_hash_set<const std::string*, Text_hash, Text_equal> index;
-  std::deque<std::string>                                        texts;
+  std::deque<std::string> texts;
 };
 constexpr size_t shard_count = 64;
 

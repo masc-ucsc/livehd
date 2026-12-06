@@ -5,7 +5,7 @@
 TEST(TuneMetadata, ScopedReplayPreservesForeignSectionsAndValidation) {
   const std::string records
       = R"([{"class":"foreign","id":"note","value":17},{"class":"livehd.synth.tuning","id":"selection","design":"top","schema_version":1,"decisions":{"hash":{"validation":"structural","options":{"adder":"cla","multiplier":"tdm","barrel":"log","block_size":0}}}}])";
-  const auto                out = testing::TempDir() + "/tuning-bundle.json";
+  const auto out = testing::TempDir() + "/tuning-bundle.json";
   livehd::synth::Tune_store store("", "", out, false, true, "structural", records, "top");
   EXPECT_FALSE(store.find("hash").empty());
   livehd::synth::Tune_store other("", "", "", false, true, "structural", records, "other");

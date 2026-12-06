@@ -18,12 +18,12 @@ Xag_region import_lnet(const synth::Lnet& net, Budget& work, uint32_t max_nodes)
   }
   out.original_nodes.resize(net.size());
   std::vector<bool> assigned(net.size());
-  const auto        source = [&](synth::Lid id, const std::string& name) {
+  const auto source = [&](synth::Lid id, const std::string& name) {
     if (id >= net.size() || assigned[id] || net.kind(id) != synth::Lnet::Kind::source) {
       return false;
     }
     out.original_nodes[id] = out.graph.input(name);
-    assigned[id]           = true;
+    assigned[id] = true;
     return true;
   };
   for (const auto& pi : net.inputs()) {
@@ -72,8 +72,8 @@ Xag_region import_lnet(const synth::Lnet& net, Budget& work, uint32_t max_nodes)
       }
       // Local Shannon construction is bounded by Lnet's eight-input table,
       // never by the potentially huge support of the surrounding cone.
-      bool       admitted = true;
-      const auto build    = [&](auto&& self, uint32_t variable, uint32_t assignment) -> Xsignal {
+      bool admitted = true;
+      const auto build = [&](auto&& self, uint32_t variable, uint32_t assignment) -> Xsignal {
         if (!work.spend() || out.graph.size() >= max_nodes) {
           admitted = false;
           return {};
@@ -128,28 +128,26 @@ Lnet_result export_lnet(const Xag_region& region, Budget& work, uint32_t max_nod
     result.reason = "logical emission budget";
     return std::move(result);
   };
-  if (graph.size() > max_nodes || region.inputs.size() > max_nodes || region.state.size() > max_nodes
-      || region.outputs.size() > max_nodes || !work.spend(graph.size())) {
+  if (graph.size() > max_nodes || region.inputs.size() > max_nodes || region.state.size() > max_nodes || region.outputs.size() > max_nodes
+      || !work.spend(graph.size())) {
     return refuse();
   }
-  Lnet             net;
+  Lnet net;
   std::vector<Lid> mapped(graph.size(), Lnet::kNone), negative(graph.size(), Lnet::kNone);
-  mapped[0]         = Lnet::kConst0;
+  mapped[0] = Lnet::kConst0;
   const auto source = [&](Xsignal signal, const std::string& name, bool latch, char init) {
     if (!work.spend() || net.size() >= max_nodes) {
       result.status = Status::search_exhausted;
       return false;
     }
-    if (signal.inverted || signal.id >= graph.size() || mapped[signal.id] != Lnet::kNone
-        || graph.node(signal.id).kind != Xag::Kind::source) {
+    if (signal.inverted || signal.id >= graph.size() || mapped[signal.id] != Lnet::kNone || graph.node(signal.id).kind != Xag::Kind::source) {
       return false;
     }
     mapped[signal.id] = latch ? net.latch(net.add_latch(name, init)).q : net.add_input(name);
     return true;
   };
   for (auto pi : region.inputs) {
-    if (pi.id >= graph.size() || graph.node(pi.id).kind != Xag::Kind::source
-        || !source(pi, graph.input_names()[graph.node(pi.id).source_index], false, 'x')) {
+    if (pi.id >= graph.size() || graph.node(pi.id).kind != Xag::Kind::source || !source(pi, graph.input_names()[graph.node(pi.id).source_index], false, 'x')) {
       result.reason = "invalid or unadmitted input boundary";
       return result;
     }
@@ -166,7 +164,7 @@ Lnet_result export_lnet(const Xag_region& region, Budget& work, uint32_t max_nod
   }
 
   std::vector<bool> live(graph.size(), false);
-  std::vector<Id>   todo;
+  std::vector<Id> todo;
   for (const auto& po : region.outputs) {
     todo.push_back(po.signal.id);
   }
@@ -186,7 +184,7 @@ Lnet_result export_lnet(const Xag_region& region, Budget& work, uint32_t max_nod
     if (live[id]) {
       continue;
     }
-    live[id]         = true;
+    live[id] = true;
     const auto& node = graph.node(id);
     if (node.kind == Xag::Kind::and_gate || node.kind == Xag::Kind::xor_gate) {
       todo.push_back(node.inputs[0].id);
@@ -203,17 +201,17 @@ Lnet_result export_lnet(const Xag_region& region, Budget& work, uint32_t max_nod
     if (net.size() >= max_nodes) {
       return refuse();
     }
-    const auto&        node = graph.node(id);
-    const auto         a = node.inputs[0], b = node.inputs[1];
+    const auto& node = graph.node(id);
+    const auto a = node.inputs[0], b = node.inputs[1];
     // Xag guarantees topological node IDs; all source nodes were identified
     // above. Preserve complements in the LUT, not as per-edge NOT nodes.
-    const auto         va   = a.inverted ? ~Lnet::kVar0 : Lnet::kVar0;
+    const auto va = a.inverted ? ~Lnet::kVar0 : Lnet::kVar0;
     constexpr uint64_t var1 = 0xCCCCCCCCCCCCCCCCULL;
-    const auto         vb   = b.inverted ? ~var1 : var1;
-    mapped[id]              = net.add_lut({mapped[a.id], mapped[b.id]}, node.kind == Xag::Kind::and_gate ? va & vb : va ^ vb);
+    const auto vb = b.inverted ? ~var1 : var1;
+    mapped[id] = net.add_lut({mapped[a.id], mapped[b.id]}, node.kind == Xag::Kind::and_gate ? va & vb : va ^ vb);
   }
-  bool       admitted = true;
-  const auto output   = [&](Xsignal signal) -> Lid {
+  bool admitted = true;
+  const auto output = [&](Xsignal signal) -> Lid {
     if (!work.spend()) {
       admitted = false;
       return Lnet::kConst0;
@@ -244,7 +242,7 @@ Lnet_result export_lnet(const Xag_region& region, Budget& work, uint32_t max_nod
     }
     net.add_output(signal, po.name);
   }
-  result.net    = std::move(net);
+  result.net = std::move(net);
   result.status = Status::feasible;
   return result;
 }

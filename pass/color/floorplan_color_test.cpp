@@ -17,25 +17,23 @@ TEST(FloorplanColor, BothConesMergeButSharedBoundaryDoesNot) {
       {      "ff",   K::state,  2},
       {   "clock", K::barrier,  1}
   };
-  const auto shared = floorplan_color(nodes,
-                                      {
-                                          {2, 0},
-                                          {2, 1},
-                                          {0, 3},
-                                          {3, 4},
-                                          {5, 0},
-                                          {5, 1}
+  const auto shared = floorplan_color(nodes, {
+                                                 {2, 0},
+                                                 {2, 1},
+                                                 {0, 3},
+                                                 {3, 4},
+                                                 {5, 0},
+                                                 {5, 1}
   });
   ASSERT_EQ(shared.colors.size(), 1);
   EXPECT_EQ(shared.colors[0].members, std::vector<int>({0, 1, 2, 3}));
   EXPECT_EQ(shared.owner[4], -1);
   EXPECT_EQ(shared.owner[5], -1);
-  const auto state = floorplan_color(nodes,
-                                     {
-                                         {4, 2},
-                                         {2, 0},
-                                         {4, 1},
-                                         {0, 3}
+  const auto state = floorplan_color(nodes, {
+                                                {4, 2},
+                                                {2, 0},
+                                                {4, 1},
+                                                {0, 3}
   });
   ASSERT_EQ(state.colors.size(), 2);
   EXPECT_EQ(state.recipients[4], std::vector<int>({0, 1}));
@@ -52,30 +50,28 @@ TEST(FloorplanColor, ExactlyOneExtraStageAndDistinctRecipients) {
       {  "next", K::state,  2},
       {   "far", K::logic,  1}
   };
-  const auto result = floorplan_color(nodes,
-                                      {
-                                          {0, 3},
-                                          {1, 4},
-                                          {2, 5},
-                                          {3, 6},
-                                          {3, 6},
-                                          {4, 6},
-                                          {5, 6},
-                                          {6, 7},
-                                          {7, 8}
+  const auto result = floorplan_color(nodes, {
+                                                 {0, 3},
+                                                 {1, 4},
+                                                 {2, 5},
+                                                 {3, 6},
+                                                 {3, 6},
+                                                 {4, 6},
+                                                 {5, 6},
+                                                 {6, 7},
+                                                 {7, 8}
   });
   EXPECT_EQ(result.recipients[6], std::vector<int>({0, 1, 2}));
   EXPECT_TRUE(result.recipients[7].empty());
   EXPECT_TRUE(result.recipients[8].empty());
   EXPECT_EQ(result.owner[6], -1);
-  const auto backward = floorplan_color(nodes,
-                                        {
-                                            {3, 0},
-                                            {4, 1},
-                                            {6, 3},
-                                            {6, 4},
-                                            {7, 6},
-                                            {8, 7}
+  const auto backward = floorplan_color(nodes, {
+                                                   {3, 0},
+                                                   {4, 1},
+                                                   {6, 3},
+                                                   {6, 4},
+                                                   {7, 6},
+                                                   {8, 7}
   });
   EXPECT_EQ(backward.recipients[6], std::vector<int>({0, 1}));
   EXPECT_TRUE(backward.recipients[7].empty());
@@ -89,12 +85,11 @@ TEST(FloorplanColor, ForeignColorsAndMacrosStopReservation) {
       {"foreign", K::logic,  1},
       { "beyond", K::logic,  1}
   };
-  const auto result = floorplan_color(nodes,
-                                      {
-                                          {0, 2},
-                                          {2, 3},
-                                          {3, 1},
-                                          {1, 4}
+  const auto result = floorplan_color(nodes, {
+                                                 {0, 2},
+                                                 {2, 3},
+                                                 {3, 1},
+                                                 {1, 4}
   });
   EXPECT_TRUE(result.recipients[1].empty());
   EXPECT_TRUE(result.recipients[3].empty());
@@ -110,24 +105,23 @@ TEST(FloorplanColor, RepairsPreserveMacroPartitionAndRefreshAreasAndReservation)
       {    "ff", K::state,  2},
       {  "next", K::logic,  3}
   };
-  auto initial = floorplan_color(nodes,
-                                 {
-                                     {2, 0},
-                                     {2, 1},
-                                     {0, 3},
-                                     {3, 4}
+  auto initial = floorplan_color(nodes, {
+                                            {2, 0},
+                                            {2, 1},
+                                            {0, 3},
+                                            {3, 4}
   });
   ASSERT_EQ(initial.colors.size(), 1);
   // Removing a shared buffer does not split a live centroid midway through GP.
-  nodes[2]       = {"inserted", K::logic, 2};
+  nodes[2] = {"inserted", K::logic, 2};
   auto preserved = initial;
-  auto updated   = floorplan_color(nodes,
-                                   {
-                                       {2, 0},
-                                       {0, 3},
-                                       {3, 4}
+  auto updated = floorplan_color(nodes,
+                                 {
+                                     {2, 0},
+                                     {0, 3},
+                                     {3, 4}
   },
-                                   &preserved);
+                                 &preserved);
   EXPECT_EQ(updated.colors.size(), 1);
   EXPECT_EQ(updated.owner, initial.owner);
   EXPECT_EQ(updated.colors[0].area, 22);
@@ -226,8 +220,8 @@ TEST(FloorplanColor, MemoryFirstAbsorbsOrdinaryConeAndStopsAtState) {
   EXPECT_EQ(grown.recipients[3], std::vector<int>({0}));
   EXPECT_EQ(grown.recipients[4], std::vector<int>({0}));
   EXPECT_EQ(grown.owner[5], -1);  // Output-only cones are not unconditional SRAM members.
-  auto changed        = nodes;
-  changed[2].area     = 5;
+  auto changed = nodes;
+  changed[2].area = 5;
   const auto repaired = floorplan_color(changed, edges, &grown, {true, 3});
   EXPECT_EQ(repaired.owner, grown.owner);
   EXPECT_EQ(repaired.colors[0].area, 16);  // Preserve identity through resize even above the original cap.
@@ -247,8 +241,7 @@ TEST(FloorplanColor, MemoryFirstExactDriverPinsAndNoMemoryTraversal) {
                                           {0, 2},
                                           {0, 3}
   },
-                                      nullptr,
-                                      {true, 10});
+                                      nullptr, {true, 10});
   EXPECT_EQ(result.owner[1], result.owner[3]);
   EXPECT_NE(result.owner[1], result.owner[2]);
   EXPECT_NE(result.owner[1], result.owner[0]);
@@ -280,13 +273,9 @@ TEST(FloorplanColor, HierarchyPortionsKeepLocalMembershipAndReservation) {
   for (bool memory : {false, true}) {
     const auto global = floorplan_color(nodes, edges, nullptr, {memory, 10});
     ASSERT_EQ(global.colors.size(), 1);
-    const auto local = floorplan_color(nodes,
-                                       edges,
-                                       nullptr,
+    const auto local = floorplan_color(nodes, edges, nullptr,
                                        {
-                                           memory,
-                                           10,
-                                           {0, 1, -1, 0, 1, 0, 1, 0, 1}
+                                           memory, 10, {0, 1, -1, 0, 1, 0, 1, 0, 1}
     });
     ASSERT_EQ(local.colors.size(), 3);
     EXPECT_NE(local.owner[0], local.owner[1]);

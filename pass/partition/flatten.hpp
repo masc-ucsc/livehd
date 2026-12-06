@@ -34,13 +34,13 @@ struct Flat_instance_path;
 // Where a flat node came from, including its instance path. Paths are shared
 // by every node cloned from one context instead of copied into each origin.
 struct Flat_origin {
-  hhds::Gid                                 def_gid = 0;
-  hhds::Node_class                          src_node;
+  hhds::Gid def_gid = 0;
+  hhds::Node_class src_node;
   std::shared_ptr<const Flat_instance_path> instance;
 
   [[nodiscard]] std::string_view occurrence_prefix() const;  // flattened scope including its trailing separator
   [[nodiscard]] int32_t color() const;
-  void                  set_color(int32_t color) const;
+  void set_color(int32_t color) const;
 };
 using Flat_origin_map = absl::flat_hash_map<hhds::Node_class, Flat_origin>;
 
@@ -70,7 +70,7 @@ using Flat_origin_map = absl::flat_hash_map<hhds::Node_class, Flat_origin>;
 // consumers require unique instance names even across separately mapped colors.
 [[nodiscard]] std::shared_ptr<hhds::Graph> flatten_hierarchy(hhds::Graph* top, hhds::GraphLibrary* lib, std::string_view flat_name,
                                                              Flat_origin_map* origin = nullptr, bool preserve_modules = false,
-                                                             const std::unordered_set<hhds::Gid>& preserved_defs = {},
-                                                             const Admission& admission = {}, bool physical_names = false);
+                                                             const std::unordered_set<hhds::Gid>& preserved_defs = {}, const Admission& admission = {},
+                                                             bool physical_names = false);
 
 }  // namespace livehd::partition

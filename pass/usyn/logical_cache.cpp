@@ -1,7 +1,4 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// LLVM iterator constructors use I(...) before logical_cache.hpp defines the iassert macro.
-#include "llvm/ADT/StringExtras.h"
-
 #include "logical_cache.hpp"
 
 #include <sys/stat.h>
@@ -11,16 +8,20 @@
 #include <cstdlib>
 #include <fstream>
 
-#include "llvm/ADT/StringRef.h"
-#include "llvm/Support/SHA256.h"
 #include "fold_engine.hpp"
 #include "usyn_salt.hpp"
 
+// iassert.hpp defines a macro named I, which LLVM iterator headers use as an identifier.
+#pragma push_macro("I")
+#undef I
+#include "llvm/ADT/StringExtras.h"
+#include "llvm/ADT/StringRef.h"
+#include "llvm/Support/SHA256.h"
+#pragma pop_macro("I")
+
 namespace livehd::usyn {
 namespace {
-bool valid_key(std::string_view key) {
-  return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == std::string_view::npos;
-}
+bool valid_key(std::string_view key) { return key.size() == 64 && key.find_first_not_of("0123456789abcdef") == std::string_view::npos; }
 std::string digest(std::string_view bytes) {
   llvm::SHA256 hash;
   hash.update(llvm::StringRef(bytes));
@@ -29,8 +30,8 @@ std::string digest(std::string_view bytes) {
 }  // namespace
 
 Logical_cache_probe probe_logical_cache(const Logical_cache_options& options, std::string_view module, const synth::Lnet& raw,
-                                        const synth::Source_state_table& source, const Identity_names& names,
-                                        const Logical_options& logical, uint64_t credits, Budget& io) {
+                                        const synth::Source_state_table& source, const Identity_names& names, const Logical_options& logical, uint64_t credits,
+                                        Budget& io) {
   Logical_cache_probe result;
   if (options.directory.empty()) {
     return result;
@@ -38,12 +39,12 @@ Logical_cache_probe probe_logical_cache(const Logical_cache_options& options, st
   auto identity = serialize_logical_identity(raw, source, names, logical, livehd::fold_salt_mix(kUsynSrcSalt), options.context, io, options.limits);
   if (identity.status != Status::feasible || !io.spend(identity.bytes.size())) {
     result.outcome = Cache_lookup::refused;
-    result.reason  = "logical cache identity admission";
+    result.reason = "logical cache identity admission";
     return result;
   }
   result.key = digest(identity.bytes);
   std::string{}.swap(identity.bytes);
-  const auto      path = options.directory / (result.key + ".usyn-cache");
+  const auto path = options.directory / (result.key + ".usyn-cache");
   std::error_code ec;
   if (!std::filesystem::exists(path, ec) && !ec) {
     return result;
@@ -51,38 +52,38 @@ Logical_cache_probe probe_logical_cache(const Logical_cache_options& options, st
   const auto size = std::filesystem::file_size(path, ec);
   if (ec || size > options.limits.bytes || !io.spend(size)) {
     result.outcome = Cache_lookup::refused;
-    result.reason  = "logical cache read admission";
+    result.reason = "logical cache read admission";
     return result;
   }
   std::ifstream file(path, std::ios::binary);
-  std::string   bytes(size, '\0');
+  std::string bytes(size, '\0');
   file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
   if (!file || file.peek() != std::ifstream::traits_type::eof()) {
     result.outcome = Cache_lookup::invalid;
-    result.reason  = "incomplete logical cache file";
+    result.reason = "incomplete logical cache file";
     return result;
   }
   auto loaded = deserialize_selection_record(bytes, result.key, synth::State_target::cmos, io, options.limits);
   if (!loaded.record) {
     result.outcome = loaded.status == Status::search_exhausted ? Cache_lookup::refused : Cache_lookup::invalid;
-    result.reason  = std::move(loaded.reason);
+    result.reason = std::move(loaded.reason);
     return result;
   }
   // A valid decision for other credits: these would run a different search.
   if (!loaded.record->credit.reproduces(credits)) {
     result.outcome = Cache_lookup::credit_miss;
-    result.reason  = "logical cache credit floor not reproduced";
-    result.stored  = loaded.record->credit;
+    result.reason = "logical cache credit floor not reproduced";
+    result.stored = loaded.record->credit;
     return result;
   }
   // The stored module, port spellings and provenance may predate a rename.
   if (const auto bound = rebind_selection(*loaded.record, module, raw, source, io, options.limits); bound != Status::feasible) {
     result.outcome = bound == Status::search_exhausted ? Cache_lookup::refused : Cache_lookup::invalid;
-    result.reason  = "logical cache rebinding to the fresh translation";
+    result.reason = "logical cache rebinding to the fresh translation";
     return result;
   }
   result.outcome = Cache_lookup::hit;
-  result.record  = std::move(loaded.record);
+  result.record = std::move(loaded.record);
   return result;
 }
 
@@ -90,9 +91,8 @@ bool replaces_stored_record(const Logical_cache_probe& probe, const Credit_floor
   return !(probe.outcome == Cache_lookup::credit_miss && probe.stored && !probe.stored->bound && fresh.bound);
 }
 
-bool store_logical_cache(const Logical_cache_options& options, std::string_view key, std::string_view module,
-                         const Stateful_region& selected, const Logical_report& report, const Credit_floor& search,
-                         uint64_t structural, Budget& io) {
+bool store_logical_cache(const Logical_cache_options& options, std::string_view key, std::string_view module, const Stateful_region& selected,
+                         const Logical_report& report, const Credit_floor& search, uint64_t structural, Budget& io) {
   if (options.directory.empty() || !valid_key(key)) {
     return false;
   }
@@ -105,8 +105,8 @@ bool store_logical_cache(const Logical_cache_options& options, std::string_view 
   if (ec) {
     return false;
   }
-  auto      temporary = (options.directory / (std::string(key) + ".tmp-XXXXXX")).string();
-  const int fd        = mkstemp(temporary.data());
+  auto temporary = (options.directory / (std::string(key) + ".tmp-XXXXXX")).string();
+  const int fd = mkstemp(temporary.data());
   if (fd < 0) {
     return false;
   }

@@ -14,8 +14,7 @@
 #include "inou/lefdef/routing_rules.hpp"
 
 namespace livehd::placement::detail {
-std::function<bool(const physical::Component&)> repeater_wire_filter(const physical::Technology& tech,
-                                                                   const physical::Floorplan& frame) {
+std::function<bool(const physical::Component&)> repeater_wire_filter(const physical::Technology& tech, const physical::Floorplan& frame) {
   if (std::none_of(frame.nets.begin(), frame.nets.end(), [](const auto& net) { return !net.wires.empty(); })) {
     return {};
   }
@@ -34,21 +33,17 @@ std::function<bool(const physical::Component&)> repeater_wire_filter(const physi
   }
   using Key = std::tuple<std::string, physical::Orientation, int64_t, int64_t>;
   using Bounds = std::map<std::string, physical::Rect>;
-  return [&tech, dbu = frame.dbu, occupied, clearances = std::move(clearances), cache = std::map<Key, Bounds>{}]
-         (const physical::Component& cell) mutable {
+  return [&tech, dbu = frame.dbu, occupied, clearances = std::move(clearances), cache = std::map<Key, Bounds>{}](const physical::Component& cell) mutable {
     const Key key{cell.macro, cell.place.orientation, cell.place.width, cell.place.height};
     auto cached = cache.find(key);
     if (cached == cache.end()) {
-      const auto&          master = tech.macros.at(cell.macro);
+      const auto& master = tech.macros.at(cell.macro);
       const physical::Rect body{0.0, 0.0, double(cell.place.width), double(cell.place.height)};
-      Bounds               bounds;
+      Bounds bounds;
       const auto include = [&](const physical::Shape& shape) {
         auto [it, inserted] = bounds.try_emplace(shape.layer, body);
-        const auto r        = physical::orient_rect(shape.rect.translated(master.origin_x, master.origin_y),
-                                             master.width,
-                                             master.height,
-                                             cell.place.orientation);
-        it->second          = it->second.hull({r.xl * dbu, r.yl * dbu, r.xh * dbu, r.yh * dbu});
+        const auto r = physical::orient_rect(shape.rect.translated(master.origin_x, master.origin_y), master.width, master.height, cell.place.orientation);
+        it->second = it->second.hull({r.xl * dbu, r.yl * dbu, r.xh * dbu, r.yh * dbu});
       };
       for (const auto& [name, pin] : master.pins) {
         for (const auto& shape : pin.shapes) {

@@ -8,27 +8,27 @@ namespace livehd::placement {
 class Chunk_measure {
   struct Bin {
     Chunk_box box;
-    int       a = -1, b = -1, chunk = -1;
+    int a = -1, b = -1, chunk = -1;
   };
   struct Row {
-    std::string            id;
-    Chunk_box              box;
-    double                 area = 0, macro = 0;
+    std::string id;
+    Chunk_box box;
+    double area = 0, macro = 0;
     std::vector<Chunk_box> shared;
-    double                 capacity = 0;
+    double capacity = 0;
   };
   struct Color {
     Chunk_box slot;
-    int       home;
-    double    area = 0, in_slot = 0, in_home = 0;
+    int home;
+    double area = 0, in_slot = 0, in_home = 0;
   };
-  std::vector<Bin>                          tree;
-  std::vector<Row>                          rows;
+  std::vector<Bin> tree;
+  std::vector<Row> rows;
   std::map<std::string, Color, std::less<>> colors;
 
 public:
   explicit Chunk_measure(const rapidjson::Value& plan);
-  void                cell(const Chunk_box&, bool macro, std::string_view color);
+  void cell(const Chunk_box&, bool macro, std::string_view color);
   rapidjson::Document record(const std::string& design) const;
 };
 }  // namespace livehd::placement

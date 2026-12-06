@@ -30,10 +30,10 @@ protected:
 
 TEST_F(Descriptor_test, ReadsOnlyTheRequestedDut) {
   Dut first;
-  first.stem   = "chosen";
+  first.stem = "chosen";
   first.module = "test.chosen";
-  first.words  = 5;
-  first.edge   = {"chosen_rise"};
+  first.words = 5;
+  first.edge = {"chosen_rise"};
   first.commit = "chosen_commit";
   first.objects = {"chosen.llvm.o"};
   first.clocks = {"clk"};

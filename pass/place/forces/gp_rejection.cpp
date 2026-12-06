@@ -76,9 +76,9 @@ void write_gp_timing_rejection(const std::string& prefix, const Gp_timing_reject
   if (!parasitics) {
     throw std::runtime_error("cannot write rejected native timing RC frame");
   }
-  std::ofstream             pins(prefix + ".pins.json");
+  std::ofstream pins(prefix + ".pins.json");
   rapidjson::OStreamWrapper pin_stream(pins);
-  Writer                    pin_json(pin_stream);
+  Writer pin_json(pin_stream);
   pin_json.StartObject();
   for (const auto& [name, xy] : locations) {
     pin_json.Key(name.str().c_str());
@@ -92,9 +92,9 @@ void write_gp_timing_rejection(const std::string& prefix, const Gp_timing_reject
   if (!pins) {
     throw std::runtime_error("cannot write rejected native timing pin frame");
   }
-  std::ofstream             report(prefix + ".comparison.json");
+  std::ofstream report(prefix + ".comparison.json");
   rapidjson::OStreamWrapper stream(report);
-  Writer                    json(stream);
+  Writer json(stream);
   json.StartObject();
   json.Key("iteration");
   json.Int(iteration);

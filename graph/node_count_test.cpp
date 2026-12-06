@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Tests the design-size estimators in node_util.hpp behind pass.color's
 // large-design warning (there is no size gate: pass.abc and lec always attempt).
@@ -30,7 +30,7 @@ hhds::Graph* no_resolve(hhds::Gid /*gid*/) { return nullptr; }
 // flat_node_count with no subnodes reduces to exactly that.
 TEST(NodeCount, FlatBodyCount) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_node_count_flat");
-  auto  gio = lib.create_io("flat");
+  auto gio = lib.create_io("flat");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_input("c", 8);
@@ -92,8 +92,7 @@ TEST(NodeCount, HierarchyMultipliesByInstanceCount) {
   const uint64_t flat = flat_node_count(pg.get(), resolve);
 
   // Flattened = the parent's own nodes + the child body once per instance.
-  EXPECT_EQ(flat, parent_body + 2 * child_nodes)
-      << "each of the two child instances contributes the child body";
+  EXPECT_EQ(flat, parent_body + 2 * child_nodes) << "each of the two child instances contributes the child body";
 
   // Without a resolver the subnodes are opaque leaves: only the parent body.
   EXPECT_EQ(flat_node_count(pg.get(), no_resolve), parent_body);
@@ -123,7 +122,7 @@ TEST(NodeCount, PrunedSkipsOpaqueChild) {
   auto pio = lib.create_io("pparent");
   pio->add_input("a", 1);
   pio->add_output("z", 1);
-  auto pg  = pio->create_graph();
+  auto pg = pio->create_graph();
   auto sub = create_typed_node(*pg, Ntype_op::Sub);
   sub.set_subnode(cio);
   pg->get_input_pin("a").connect_sink(sub.create_sink_pin(0));
@@ -137,13 +136,11 @@ TEST(NodeCount, PrunedSkipsOpaqueChild) {
   const auto child_name = std::string{cio->get_name()};
 
   // Opaque: child is a leaf -> parent body only.
-  const uint64_t opaque = flat_node_count_pruned(
-      pg.get(), resolve, [&](const hhds::Graph* g) { return std::string{g->get_name()} == child_name; });
+  const uint64_t opaque = flat_node_count_pruned(pg.get(), resolve, [&](const hhds::Graph* g) { return std::string{g->get_name()} == child_name; });
   EXPECT_EQ(opaque, parent_body) << "an opaque child must not be descended into";
 
   // Not opaque: descend -> parent body + child body.
-  const uint64_t descended
-      = flat_node_count_pruned(pg.get(), resolve, [](const hhds::Graph* /*g*/) { return false; });
+  const uint64_t descended = flat_node_count_pruned(pg.get(), resolve, [](const hhds::Graph* /*g*/) { return false; });
   EXPECT_EQ(descended, parent_body + body_node_count(cg.get()));
   EXPECT_GT(descended, opaque);
 }
@@ -159,8 +156,7 @@ TEST(NodeCount, ThresholdEnvOverride) {
   EXPECT_EQ(large_design_node_threshold(), UINT64_MAX) << "0 disables the gate";
 
   ::setenv("LHD_LARGE_DESIGN_NODES", "not-a-number", 1);
-  EXPECT_EQ(large_design_node_threshold(), livehd::graph_util::large_design_nodes_default)
-      << "garbage falls back to the default";
+  EXPECT_EQ(large_design_node_threshold(), livehd::graph_util::large_design_nodes_default) << "garbage falls back to the default";
 
   ::unsetenv("LHD_LARGE_DESIGN_NODES");
   EXPECT_EQ(large_design_node_threshold(), livehd::graph_util::large_design_nodes_default);

@@ -1,19 +1,20 @@
 
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "symbol_table.hpp"
 
 #include "bundle.hpp"
 #include "call_resolver.hpp"
-#include "literal_kind.hpp"
 #include "decl_facts.hpp"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "literal_kind.hpp"
 #include "lrand.hpp"
 
 // Dlop no longer defines operator==; same_repr is the structural-identity
 // check (including matching unknowns), which is what these tests actually
 // want. Wrap it so EXPECT_TRUE prints something readable on mismatch.
-#define EXPECT_DLOP_EQ(lhs, rhs) \
-  EXPECT_TRUE((lhs).same_repr(*(rhs))) << "  lhs: " << (lhs).to_pyrope() << "\n  rhs: " << (rhs)->to_pyrope()
+#define EXPECT_DLOP_EQ(lhs, rhs) EXPECT_TRUE((lhs).same_repr(*(rhs))) << "  lhs: " << (lhs).to_pyrope() << "\n  rhs: " << (rhs)->to_pyrope()
 
 class Symbol_table_test : public ::testing::Test {
 protected:
@@ -234,10 +235,10 @@ TEST_F(Symbol_table_test, top_levels_collapse_and_has_leafs) {
   auto bundle = std::make_shared<Bundle>("tlcollapse");
 
   // scalar 'a', single-named-sub 'f.foo', multi-unnamed 'x.0' + 'x.1'.
-  bundle->set(bundle_path::of_string("a"),     *Dlop::create_integer(3));
+  bundle->set(bundle_path::of_string("a"), *Dlop::create_integer(3));
   bundle->set(bundle_path::of_string("f.foo"), *Dlop::create_integer(44));
-  bundle->set(bundle_path::of_string("x.0"),   *Dlop::create_integer(10));
-  bundle->set(bundle_path::of_string("x.1"),   *Dlop::create_integer(20));
+  bundle->set(bundle_path::of_string("x.0"), *Dlop::create_integer(10));
+  bundle->set(bundle_path::of_string("x.1"), *Dlop::create_integer(20));
 
   auto tls = bundle->top_levels();
   ASSERT_EQ(tls.size(), 3u);
@@ -292,13 +293,13 @@ TEST_F(Symbol_table_test, top_levels_named_and_unnamed_orthogonal) {
 TEST_F(Symbol_table_test, entries_view_skips_attrs) {
   auto bundle = std::make_shared<Bundle>("attrs_skip");
 
-  bundle->set(bundle_path::of_string("a"),              *Dlop::create_integer(3));
-  bundle->set_attr("a", "bits",  *Dlop::create_integer(8));
-  bundle->set(bundle_path::of_string("b"),              *Dlop::create_integer(5));
+  bundle->set(bundle_path::of_string("a"), *Dlop::create_integer(3));
+  bundle->set_attr("a", "bits", *Dlop::create_integer(8));
+  bundle->set(bundle_path::of_string("b"), *Dlop::create_integer(5));
 
   auto all = bundle->entries();
-  auto na  = bundle->non_attr_entries();
-  auto at  = bundle->get_attrs();
+  auto na = bundle->non_attr_entries();
+  auto at = bundle->get_attrs();
 
   EXPECT_EQ(all.size(), 3u);
   EXPECT_EQ(na.size(), 2u);
@@ -336,17 +337,16 @@ TEST_F(Symbol_table_test, function_barrier_read_through_write_block) {
 }
 
 TEST_F(Symbol_table_test, ScalarAliasKeepsTheTargetsDeclaredStorageMode) {
-  for (const auto target_mode :
-       {upass::Mode::mut_kind, upass::Mode::const_kind, upass::Mode::reg_kind, upass::Mode::wire_kind, upass::Mode::unknown}) {
+  for (const auto target_mode : {upass::Mode::mut_kind, upass::Mode::const_kind, upass::Mode::reg_kind, upass::Mode::wire_kind, upass::Mode::unknown}) {
     Symbol_table st;
     st.function_scope("aliases");
     const auto source_mode = target_mode == upass::Mode::const_kind ? upass::Mode::mut_kind : upass::Mode::const_kind;
-    auto       source      = std::make_shared<Bundle>("source");
+    auto source = std::make_shared<Bundle>("source");
     source->set_mode(source_mode);
     Bundle::Entry entry;
-    entry.trivial  = *Dlop::create_integer(3);
-    entry.kind     = upass::Kind::integer;
-    entry.mode     = source_mode;
+    entry.trivial = *Dlop::create_integer(3);
+    entry.kind = upass::Kind::integer;
+    entry.mode = source_mode;
     entry.decl_min = *Dlop::create_integer(0);
     entry.decl_max = *Dlop::create_integer(15);
     source->set(bundle_path::of_string("0"), entry);
@@ -372,12 +372,12 @@ TEST_F(Symbol_table_test, AggregateFieldsKeepTheirOwnStorageModes) {
   tuple->set_mode(upass::Mode::mut_kind);
   Bundle::Entry entry;
   entry.trivial = *Dlop::create_integer(1);
-  entry.mode    = upass::Mode::const_kind;
+  entry.mode = upass::Mode::const_kind;
   tuple->set(bundle_path::of_string("fixed"), entry);
   entry.mode = upass::Mode::mut_kind;
   tuple->set(bundle_path::of_string("variable"), entry);
   ASSERT_TRUE(st.set("tuple", tuple));
-  const auto fixed    = upass::decl_facts::lookup(st, nullptr, "tuple.fixed");
+  const auto fixed = upass::decl_facts::lookup(st, nullptr, "tuple.fixed");
   const auto variable = upass::decl_facts::lookup(st, nullptr, "tuple.variable");
   ASSERT_TRUE(fixed);
   ASSERT_TRUE(variable);

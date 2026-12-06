@@ -27,10 +27,10 @@ inline constexpr int kSlimVersion = 2;
 bool slim_drops(std::string_view keyword);
 
 struct Slim_stats {
-  bool     expressions_resolved = false;
-  uint64_t bytes_in             = 0;  // of text (a .gz library decompressed)
-  uint64_t bytes_out            = 0;
-  uint64_t groups_dropped       = 0;  // outermost dropped groups
+  bool expressions_resolved = false;
+  uint64_t bytes_in = 0;  // of text (a .gz library decompressed)
+  uint64_t bytes_out = 0;
+  uint64_t groups_dropped = 0;  // outermost dropped groups
 };
 
 // Write the slim copy of the Liberty file `path` (a `.gz` one decompressed) to

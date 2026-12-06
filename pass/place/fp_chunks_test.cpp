@@ -22,11 +22,11 @@ namespace {
 Chunk_plan tiled(std::initializer_list<Chunk_box> boxes) {
   Chunk_plan p;
   for (auto b : boxes) {
-    int   j    = p.chunks.size();
-    auto& c    = p.chunks.emplace_back();
-    c.id       = std::to_string(j);
-    c.box      = b;
-    c.objects  = {j};
+    int j = p.chunks.size();
+    auto& c = p.chunks.emplace_back();
+    c.id = std::to_string(j);
+    c.box = b;
+    c.objects = {j};
     c.reserved = 100.;
   }
   return p;
@@ -34,7 +34,7 @@ Chunk_plan tiled(std::initializer_list<Chunk_box> boxes) {
 }  // namespace
 TEST(FpChunks, CopyInterfacesRespectSignalIdentityAndOnePhysicalOrientation) {
   auto run = [](std::string orientation) {
-    auto p                = tiled({
+    auto p = tiled({
         { 0, 0, 20, 20},
         {40, 0, 60, 20}
     });
@@ -46,21 +46,15 @@ TEST(FpChunks, CopyInterfacesRespectSignalIdentityAndOnePhysicalOrientation) {
         {"unmatched", 3, Chunk_point{50, 30}, {{1, "pin:E"}}, {}}
     };
     std::vector<Chunk_object> objects(2);
-    refine_templates(p,
-                     nets,
-                     objects,
+    refine_templates(p, nets, objects,
                      {
     },
-                     {0, 0, 60, 20},
-                     {1, 1},
-                     false,
-                     {},
-                     {{"0", "1", orientation}});
+                     {0, 0, 60, 20}, {1, 1}, false, {}, {{"0", "1", orientation}});
     return std::pair{std::move(p), std::move(nets)};
   };
   auto [natural, n] = run("N");
-  auto [best, b]    = run("auto");
-  const auto& c     = *best.chunks[1].interface_copy;
+  auto [best, b] = run("auto");
+  const auto& c = *best.chunks[1].interface_copy;
   EXPECT_EQ(c.orientation, "FN");
   EXPECT_EQ(c.matched, 1);
   EXPECT_EQ(c.source_ports, 1);
@@ -75,7 +69,7 @@ TEST(FpChunks, CopyInterfacesRespectSignalIdentityAndOnePhysicalOrientation) {
 }
 
 TEST(FpChunks, MoveAndRetileRespectAreaAndLockedAspect) {
-  auto                      original = tiled({
+  auto original = tiled({
       { 0,  0,  50,  50},
       { 0, 50,  50, 100},
       {50,  0, 100, 100}
@@ -84,8 +78,7 @@ TEST(FpChunks, MoveAndRetileRespectAreaAndLockedAspect) {
   objects[1].macro = true;
   objects[1].fixed = original.chunks[1].box;
   Chunk_edit move{
-      .move = "0",
-      .to   = {50, 50}
+      .move = "0", .to = {50, 50}
   };
   auto result = original;
   edit_chunk_boxes(result, {move}, objects, {0, 0, 100, 100}, {1, 1});
@@ -93,10 +86,10 @@ TEST(FpChunks, MoveAndRetileRespectAreaAndLockedAspect) {
   EXPECT_EQ(result.chunks[1].box, original.chunks[1].box);
   EXPECT_EQ(result.chunks[2].box, (Chunk_box{0, 0, 100, 50}));
   EXPECT_TRUE(result.overlaps.empty());
-  auto       locks_only = original;
+  auto locks_only = original;
   Chunk_edit all{
       .locks = {"0", "1", "2"},
-      .lock  = true
+        .lock = true
   };
   EXPECT_THROW(edit_chunk_boxes(locks_only, {all}, objects, {0, 0, 100, 100}, {1, 1}), std::invalid_argument);
   locks_only = original;
@@ -107,22 +100,20 @@ TEST(FpChunks, MoveAndRetileRespectAreaAndLockedAspect) {
   EXPECT_THROW(edit_chunk_boxes(original, {lock, move}, objects, {0, 0, 100, 100}, {1, 1}), std::invalid_argument);
 }
 TEST(FpChunks, PhysicalAspectSlidesTheEntireSharedEdgeOnGrid) {
-  const auto                base = tiled({
+  const auto base = tiled({
       { 0,  0,  40, 100},
       {40,  0, 100,  30},
       {40, 30, 100, 100}
   });
   std::vector<Chunk_object> objects(3);
-  auto                      resize = [&](double ratio, bool lock_neighbor) {
-    auto plan                    = base;
+  auto resize = [&](double ratio, bool lock_neighbor) {
+    auto plan = base;
     plan.chunks[1].aspect_locked = lock_neighbor;
     edit_chunk_boxes(plan,
-                                          {
+                     {
                          {.reshape = "0", .aspect = ratio}
     },
-                     objects,
-                                          {0, 0, 100, 100},
-                                          {2, 1});
+                     objects, {0, 0, 100, 100}, {2, 1});
     return plan;
   };
   auto result = resize(.515, false);
@@ -130,24 +121,24 @@ TEST(FpChunks, PhysicalAspectSlidesTheEntireSharedEdgeOnGrid) {
   EXPECT_EQ(result.chunks[1].box, (Chunk_box{52, 0, 100, 30}));
   EXPECT_EQ(result.chunks[2].box, (Chunk_box{52, 30, 100, 100}));
   EXPECT_THROW(resize(.52, true), std::invalid_argument);
-  objects[1].macro       = true;
-  objects[1].width       = 42;
+  objects[1].macro = true;
+  objects[1].width = 42;
   objects[1].worker_halo = {4, 0};
   EXPECT_THROW(resize(.52, false), std::invalid_argument);
 }
 TEST(FpChunks, OverlapRingUsesOnlyPhysicalAreaAndRejectsExcessDemand) {
-  auto                      base = tiled({
+  auto base = tiled({
       { 0,  0,  50,  50},
       {50,  0, 100,  50},
       {50, 50, 100, 100},
       { 0, 50,  50, 100}
   });
   std::vector<Chunk_object> objects(4);
-  Chunk_edits               ring{
-                    {.move = "0",   .to = {5, 0}, .overlap = .2},
-                    {.move = "1",  .to = {50, 5}, .overlap = .2},
-                    {.move = "2", .to = {45, 50}, .overlap = .2},
-                    {.move = "3",  .to = {0, 45}, .overlap = .2}
+  Chunk_edits ring{
+      {.move = "0",   .to = {5, 0}, .overlap = .2},
+      {.move = "1",  .to = {50, 5}, .overlap = .2},
+      {.move = "2", .to = {45, 50}, .overlap = .2},
+      {.move = "3",  .to = {0, 45}, .overlap = .2}
   };
   auto plan = base;
   edit_chunk_boxes(plan, ring, objects, {0, 0, 100, 100}, {1, 1});
@@ -205,8 +196,8 @@ TEST(FpChunks, WholeColorsAndMacroMemory) {
 TEST(FpChunks, DenseHomeKeepsMacroSeedsDisjointWhenLogicWhitespaceIsDisconnected) {
   Chunk_model model;
   model.add_summary({.id = "logic", .cells = 3000, .area = 3000, .width = 1, .height = 1});
-  auto       a = model.cell("ram_a", "", "", true, 60, 60);
-  auto       b = model.cell("ram_b", "", "", true, 40, 80);
+  auto a = model.cell("ram_a", "", "", true, 60, 60);
+  auto b = model.cell("ram_b", "", "", true, 40, 80);
   // Both SRAMs fit side by side. The remaining 3200 sites are L-shaped:
   // splitting off 3000 as a single rectangle makes the SRAM tiling impossible.
   const auto p = model.plan({0, 0, 100, 100}, 1, 1, 0, 1, nullptr, "top");
@@ -216,7 +207,7 @@ TEST(FpChunks, DenseHomeKeepsMacroSeedsDisjointWhenLogicWhitespaceIsDisconnected
   EXPECT_TRUE(l[2] <= r[0] || r[2] <= l[0] || l[3] <= r[1] || r[3] <= l[1]);
   for (auto i : {a, b}) {
     const auto& box = p.seeds[i];
-    const auto& o   = model.objects[i];
+    const auto& o = model.objects[i];
     EXPECT_GE(box[0], 0);
     EXPECT_GE(box[1], 0);
     EXPECT_LE(box[2], 100);
@@ -226,7 +217,7 @@ TEST(FpChunks, DenseHomeKeepsMacroSeedsDisjointWhenLogicWhitespaceIsDisconnected
   }
 }
 TEST(FpChunks, MultiTerminalNetCountsFullSpanOnce) {
-  Chunk_model      model;
+  Chunk_model model;
   std::vector<int> pins{model.cell("c", "", "", false, 1, 1)};
   model.net(pins, true, std::array{50., 50.}, "external", Chunk_box{0, 10, 100, 90});
   auto plan = model.plan({0, 0, 100, 100}, 1, 1, 0, .6, nullptr, "top");
@@ -236,16 +227,15 @@ TEST(FpChunks, MultiTerminalNetCountsFullSpanOnce) {
 }
 TEST(FpChunks, CrossRegionRetainsExteriorEdgesAndAllowsUnusedSites) {
   Chunk_plan original;
-  Fp_chunk   center, northeast;
-  center.id  = "glue";
+  Fp_chunk center, northeast;
+  center.id = "glue";
   center.box = {4, 0, 6, 10};
   center.ports.push_back({
-      "crossing",
-      {6, 5},
-      0
+      "crossing", {6, 5},
+       0
   });
-  northeast.id    = "ne";
-  northeast.box   = {6, 5, 10, 10};
+  northeast.id = "ne";
+  northeast.box = {6, 5, 10, 10};
   original.chunks = {center, northeast};
   const std::map<std::string, std::vector<Chunk_box>> masks{
       {"glue", {{4, 0, 6, 4}, {0, 4, 10, 6}, {4, 6, 6, 10}}},
@@ -262,7 +252,7 @@ TEST(FpChunks, CrossRegionRetainsExteriorEdgesAndAllowsUnusedSites) {
   EXPECT_NE(edge, (std::array<double, 2>{6, 5}));
   auto bad = [&](std::vector<Chunk_box> tiles) {
     auto trial = original;
-    auto edit  = masks;
+    auto edit = masks;
     edit["ne"] = std::move(tiles);
     apply_chunk_regions(trial, edit, {}, {0, 0, 10, 10}, {1, 1});
   };
@@ -283,7 +273,7 @@ TEST(FpChunks, CrossRegionRetainsExteriorEdgesAndAllowsUnusedSites) {
 
 TEST(FpChunks, KeepRepeatedParentOccurrencesTogetherBeforeMapping) {
   Chunk_model model;
-  model.pack_scopes     = true;
+  model.pack_scopes = true;
   model.repeated_scopes = true;
   for (std::string core : {"a", "b", "c", "d"}) {
     for (std::string unit : {"alu", "pipe"}) {
@@ -293,7 +283,7 @@ TEST(FpChunks, KeepRepeatedParentOccurrencesTogetherBeforeMapping) {
     model.cell(core + ".memory", core, "cpu", true, 8, 4);
   }
   model.cell("glue", "", "", false, 2, 2);
-  auto run  = [&] { return model.plan({0, 0, 500, 500}, 1, 1, 0, .6, nullptr, "top"); };
+  auto run = [&] { return model.plan({0, 0, 500, 500}, 1, 1, 0, .6, nullptr, "top"); };
   auto plan = run();
   ASSERT_EQ(plan.chunks.size(), 5);
   std::set<int> homes;
@@ -305,9 +295,9 @@ TEST(FpChunks, KeepRepeatedParentOccurrencesTogetherBeforeMapping) {
   EXPECT_TRUE(homes.insert(plan.home.back()).second);
   model.target_homes = 1;
   EXPECT_EQ(run().chunks.size(), 1);
-  model.target_homes    = 0;
+  model.target_homes = 0;
   model.repeated_scopes = false;
-  auto control          = run();
+  auto control = run();
   EXPECT_EQ(control.chunks.size(), 1);
   auto advice = model.record(control, "top");
   ASSERT_TRUE(advice.HasMember("repeated_scope_candidate"));
@@ -337,7 +327,7 @@ TEST(FpChunks, RepeatedCoresAndScopedGuidanceReplay) {
   metadata::Bundle bundle(R"([{"class":"livehd.placement.chunk_guidance","design":"top","id":"explore","targets":[
     {"kind":"partition","selector":"3:cpu0","density":0.55},{"kind":"template_color","selector":"3:cpux","density":0.4},
     {"kind":"color","selector":"a.x","density":0.2}]},{"class":"other.pass","id":"keep"}])");
-  auto             guided = run(&bundle);
+  auto guided = run(&bundle);
   EXPECT_DOUBLE_EQ(guided.density[0], .2);
   EXPECT_DOUBLE_EQ(guided.density[2], .4);
   EXPECT_DOUBLE_EQ(guided.chunks[0].density, .55);
@@ -353,21 +343,21 @@ TEST(FpChunks, RepeatedCoresAndScopedGuidanceReplay) {
 }
 TEST(FpChunks, ExportReleasesOwnedMemoryAndKeepsFixedObstacle) {
   Chunk_model m;
-  int         ram                 = m.cell("ram", "", "", true, 8, 8, Chunk_box{10, 10, 18, 18});
-  int         block               = m.cell("fixed", "", "", true, 8, 8, Chunk_box{30, 10, 38, 18});
-  m.objects[ram].worker_memory    = true;
-  auto                       plan = m.plan({0, 0, 80, 80}, 1, 1, 0, .8, nullptr, "top");
+  int ram = m.cell("ram", "", "", true, 8, 8, Chunk_box{10, 10, 18, 18});
+  int block = m.cell("fixed", "", "", true, 8, 8, Chunk_box{30, 10, 38, 18});
+  m.objects[ram].worker_memory = true;
+  auto plan = m.plan({0, 0, 80, 80}, 1, 1, 0, .8, nullptr, "top");
   DreamPlace::native::Design d;
-  d.layout      = {0, 0, 80, 80, 1, 1};
+  d.layout = {0, 0, 80, 80, 1, 1};
   d.num_movable = 0;
-  d.node_x      = {30, 10};
-  d.node_y      = {10, 10};
+  d.node_x = {30, 10};
+  d.node_y = {10, 10};
   d.node_size_x = d.node_size_y = {8, 8};
   d.node_halo_x = d.node_halo_y = {0, 1};
-  d.flat_net2pin_start          = {0};
-  const std::vector<int>         owners{block, ram};
+  d.flat_net2pin_start = {0};
+  const std::vector<int> owners{block, ram};
   const std::vector<std::string> names{"fixed", "ram"};
-  unsigned                       packets = 0;
+  unsigned packets = 0;
   refine_chunk_seeds(d, m, plan, owners, names, 1, 1, false, [&](size_t, Chunk_job& job) {
     ++packets;
     EXPECT_EQ(job.names, (std::vector<std::string>{"ram"}));
@@ -387,22 +377,22 @@ TEST(FpChunks, ReusesDetailedCoreAndMeasuresCrossingCellArea) {
   auto plan = m.plan({0, 0, 80, 20}, 1, 1, 30000, .5, nullptr, "top");
   ASSERT_EQ(plan.chunks.size(), 2);
   DreamPlace::native::Design d;
-  d.layout             = {0, 0, 80, 20, 1, 1};
-  d.num_movable        = 4;
-  d.node_size_x        = {2, 2, 2, 2};
-  d.node_size_y        = {1, 1, 1, 1};
-  const auto& a        = plan.chunks[plan.home[0]].box;
-  const auto& b        = plan.chunks[plan.home[1]].box;
-  d.node_x             = {a[0] + 1, a[0] + 4, b[0] + 1, b[0] + 4};
-  d.node_y             = {1, 1, 1, 1};
-  d.pin2node           = {0, 1, 2, 3};
-  d.flat_net2pin       = {0, 1, 2, 3};
+  d.layout = {0, 0, 80, 20, 1, 1};
+  d.num_movable = 4;
+  d.node_size_x = {2, 2, 2, 2};
+  d.node_size_y = {1, 1, 1, 1};
+  const auto& a = plan.chunks[plan.home[0]].box;
+  const auto& b = plan.chunks[plan.home[1]].box;
+  d.node_x = {a[0] + 1, a[0] + 4, b[0] + 1, b[0] + 4};
+  d.node_y = {1, 1, 1, 1};
+  d.pin2node = {0, 1, 2, 3};
+  d.flat_net2pin = {0, 1, 2, 3};
   d.flat_net2pin_start = {0, 2, 4};
   d.pin_offset_x = d.pin_offset_y = {0, 0, 0, 0};
   d.build_maps();
-  std::vector<int>         owners{0, 0, 1, 1};
+  std::vector<int> owners{0, 0, 1, 1};
   std::vector<std::string> names{"inv", "buf", "inv", "buf"};
-  auto                     stats = refine_chunk_seeds(d, m, plan, owners, names, 2, 1);
+  auto stats = refine_chunk_seeds(d, m, plan, owners, names, 2, 1);
   EXPECT_EQ(stats.solved, 1);
   EXPECT_EQ(stats.reused, 1);
   EXPECT_EQ(stats.deferred, 0);
@@ -411,8 +401,8 @@ TEST(FpChunks, ReusesDetailedCoreAndMeasuresCrossingCellArea) {
 
   metadata::Bundle policy(R"([{"class":"livehd.placement.chunk_guidance","id":"test","implementations":[
       {"partition":"3:cpu0","mode":"separate"}]}])");
-  auto             separate = m.plan({0, 0, 80, 20}, 1, 1, 30000, .5, &policy, "top");
-  auto             per_copy = refine_chunk_seeds(d, m, separate, owners, names, 2, 1);
+  auto separate = m.plan({0, 0, 80, 20}, 1, 1, 30000, .5, &policy, "top");
+  auto per_copy = refine_chunk_seeds(d, m, separate, owners, names, 2, 1);
   EXPECT_EQ(per_copy.solved, 2);
   EXPECT_EQ(per_copy.reused, 0);
   Chunk_measure measure(m.record(plan, "top"));
@@ -428,24 +418,24 @@ TEST(FpChunks, ReusesDetailedCoreAndMeasuresCrossingCellArea) {
 namespace {
 // Two chunks of different modules (so nothing is shared inside one run), two cells and one net each.
 struct Seed_fixture {
-  Chunk_model                     m;
-  Chunk_plan                      plan;
-  DreamPlace::native::Design      d;
-  std::vector<int>                owners{0, 0, 1, 1};
-  std::vector<std::string>        names{"inv", "buf", "inv", "buf"};
+  Chunk_model m;
+  Chunk_plan plan;
+  DreamPlace::native::Design d;
+  std::vector<int> owners{0, 0, 1, 1};
+  std::vector<std::string> names{"inv", "buf", "inv", "buf"};
   Seed_fixture() {
     for (std::string core : {"a", "b"}) {
       for (int i = 0; i < 2; ++i) {
         m.cell(core + ".x", core, "cpu_" + core, false, 2, 1);
       }
     }
-    plan                 = m.plan({0, 0, 80, 20}, 1, 1, 30000, .5, nullptr, "top");
-    d.layout             = {0, 0, 80, 20, 1, 1};
-    d.num_movable        = 4;
-    d.node_size_x        = {2, 2, 2, 2};
-    d.node_size_y        = {1, 1, 1, 1};
-    d.pin2node           = {0, 1, 2, 3};
-    d.flat_net2pin       = {0, 1, 2, 3};
+    plan = m.plan({0, 0, 80, 20}, 1, 1, 30000, .5, nullptr, "top");
+    d.layout = {0, 0, 80, 20, 1, 1};
+    d.num_movable = 4;
+    d.node_size_x = {2, 2, 2, 2};
+    d.node_size_y = {1, 1, 1, 1};
+    d.pin2node = {0, 1, 2, 3};
+    d.flat_net2pin = {0, 1, 2, 3};
     d.flat_net2pin_start = {0, 2, 4};
     d.pin_offset_x = d.pin_offset_y = {0, 0, 0, 0};
     start();
@@ -454,8 +444,8 @@ struct Seed_fixture {
   void start() {
     const auto& a = plan.chunks[plan.home[0]].box;
     const auto& b = plan.chunks[plan.home[1]].box;
-    d.node_x      = {a[0] + 1, a[0] + 4, b[0] + 1, b[0] + 4};
-    d.node_y      = {1, 1, 1, 1};
+    d.node_x = {a[0] + 1, a[0] + 4, b[0] + 1, b[0] + 4};
+    d.node_y = {1, 1, 1, 1};
     d.build_maps();
   }
 };
@@ -468,7 +458,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
   std::vector<double> first_x, first_y;
   {  // the first run places both chunks and writes the store
     Chunk_seed_store store(dir.string(), Chunk_seed_store::Mode::translate);
-    auto             stats = refine_chunk_seeds(f.d, f.m, f.plan, f.owners, f.names, 4, 1, true, {}, std::nullopt, &store);
+    auto stats = refine_chunk_seeds(f.d, f.m, f.plan, f.owners, f.names, 4, 1, true, {}, std::nullopt, &store);
     EXPECT_EQ(stats.solved, 2);
     EXPECT_EQ(stats.reused, 0);
     EXPECT_EQ(stats.persisted, 0);
@@ -494,7 +484,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
   }
   {  // a chunk that was only moved (same shape, same contents) is replaced, relative to its own box
     Seed_fixture g;
-    const auto   before = g.plan.chunks[g.plan.home[0]].box;
+    const auto before = g.plan.chunks[g.plan.home[0]].box;
     for (auto& c : g.plan.chunks) {
       if (c.id == g.plan.chunks[g.plan.home[0]].id) {
         c.box[0] += 5;  // the box slides right inside the 80 x 20 core; width and height are unchanged
@@ -503,7 +493,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
     }
     g.start();
     Chunk_seed_store store(dir.string(), Chunk_seed_store::Mode::translate);
-    auto             stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, true, {}, std::nullopt, &store);
+    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, true, {}, std::nullopt, &store);
     EXPECT_EQ(stats.solved, 0);
     EXPECT_EQ(stats.reused, 2);
     const auto& moved = g.plan.chunks[g.plan.home[0]].box;
@@ -516,7 +506,7 @@ TEST(FpChunks, SeedStorePersistsLocalPlacementsAndReplacesAMovedChunk) {
     Seed_fixture g;
     g.names = {"inv", "and", "inv", "buf"};
     Chunk_seed_store store(dir.string(), Chunk_seed_store::Mode::translate);
-    auto             stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, true, {}, std::nullopt, &store);
+    auto stats = refine_chunk_seeds(g.d, g.m, g.plan, g.owners, g.names, 4, 1, true, {}, std::nullopt, &store);
     EXPECT_EQ(stats.reused, 1);  // chunk b did not change
     EXPECT_EQ(stats.solved, 1);  // chunk a is new
   }
@@ -634,21 +624,21 @@ TEST(FpChunks, LogicHasUsableAreaBetweenFixedMacrosAndReplaysItsIslands) {
     const double x = i & 1 ? 70 : 0, y = i & 2 ? 70 : 0;
     m.cell("ram" + std::to_string(i), "", "", true, 30, 30, Chunk_box{x, y, x + 30, y + 30});
   }
-  const auto run  = [&](const metadata::Bundle* source) { return m.plan({0, 0, 100, 100}, 1, 1, 100000, .5, source, "top"); };
+  const auto run = [&](const metadata::Bundle* source) { return m.plan({0, 0, 100, 100}, 1, 1, 100000, .5, source, "top"); };
   const auto plan = run(nullptr);
   ASSERT_TRUE(plan.macro_islands);
   const auto& box = plan.chunks[plan.home[0]].box;
   EXPECT_GE((box[2] - box[0]) * (box[3] - box[1]), m.objects.front().area);
   for (size_t i = 1; i < m.objects.size(); ++i) {
     const auto& fixed = *m.objects[i].fixed;
-    const auto& home  = plan.chunks[plan.home[i]].box;
+    const auto& home = plan.chunks[plan.home[i]].box;
     EXPECT_LE(home[0], fixed[0]);
     EXPECT_LE(home[1], fixed[1]);
     EXPECT_GE(home[2], fixed[2]);
     EXPECT_GE(home[3], fixed[3]);
   }
   metadata::Bundle saved;
-  auto             record = m.record(plan, "top");
+  auto record = m.record(plan, "top");
   saved.replace(record);
   EXPECT_EQ(metadata::canonical(record), metadata::canonical(m.record(run(&saved), "top")));
 }
@@ -683,17 +673,17 @@ TEST(FpChunks, UpperEnvelopeBoundsSamplesAndRefusesUnsupportedMix) {
   EXPECT_TRUE(fit.covers(train[0].counts));
   EXPECT_FALSE(fit.covers({2000, 90, 10000, 9000}));
   Chunk_model m;
-  m.add_summary({.id       = "logic",
+  m.add_summary({.id = "logic",
                  .instance = "",
-                 .module   = "",
-                 .local    = "",
-                 .macro    = false,
-                 .cells    = 2000,
-                 .pins     = 6000,
-                 .nets     = 4000,
-                 .area     = 4000,
-                 .width    = 2,
-                 .height   = 1});
+                 .module = "",
+                 .local = "",
+                 .macro = false,
+                 .cells = 2000,
+                 .pins = 6000,
+                 .nets = 4000,
+                 .area = 4000,
+                 .width = 2,
+                 .height = 1});
   auto p = m.plan({0, 0, 200, 100}, 1, 1, 10000000, .5, nullptr, "top", fit);
   EXPECT_EQ(p.chunks.size(), 1);
   EXPECT_TRUE(m.record(p, "top")["memory_prediction"]["baseline_exhausts_budget"].GetBool());
@@ -701,7 +691,7 @@ TEST(FpChunks, UpperEnvelopeBoundsSamplesAndRefusesUnsupportedMix) {
 TEST(FpChunks, MemoryHistorySeparatesContextsAndMergesWithCollateral) {
   const auto dir = std::filesystem::path(::testing::TempDir()) / "fp_chunk_history";
   std::filesystem::create_directories(dir);
-  const auto       history = (dir / "profile.json").string(), bundle = (dir / "bundle.json").string();
+  const auto history = (dir / "profile.json").string(), bundle = (dir / "bundle.json").string();
   metadata::Bundle keep(R"([{"class":"other.pass","id":"keep","n":9007199254740993}])");
   keep.write(history);
   keep.write(bundle);
@@ -728,8 +718,8 @@ TEST(FpChunks, DirectionalDemandDeduplicatesSharedWiresAndReservesObstructedTrac
       {30, 0}
   });
   rapidjson::Document doc;
-  const auto          report = grid.record(doc, 32);
-  const auto&         tile   = report["tiles"][0];
+  const auto report = grid.record(doc, 32);
+  const auto& tile = report["tiles"][0];
   EXPECT_DOUBLE_EQ(tile[0].GetDouble(), 1.);
   EXPECT_DOUBLE_EQ(tile[1].GetDouble(), 0.);
   EXPECT_GT(tile[2].GetDouble(), 0.);
@@ -756,7 +746,7 @@ TEST(FpChunks, DistinctScreenedFramesKeepBudgetAndMembership) {
   ASSERT_EQ(plan.chunks.size(), 3u);
   ASSERT_GT(plan.shape_candidates.size(), 1u);
   model.shape_rank = 1;
-  auto other       = model.plan({0, 0, 150, 100}, 1, 1, 100000000, .6, nullptr, "top");
+  auto other = model.plan({0, 0, 150, 100}, 1, 1, 100000000, .6, nullptr, "top");
   EXPECT_EQ(other.home, plan.home);
   for (size_t h = 0; h < other.chunks.size(); ++h) {
     EXPECT_EQ(other.chunks[h].box, plan.shape_candidates[1].second[h]);
@@ -781,21 +771,20 @@ TEST(FpChunks, AreaWeightedTargetDistributesLargeMacros) {
   }
 }
 TEST(FpChunks, SteppedEdgePartitionsSitesAndProjectsCoincidentTaps) {
-  auto                      p = tiled({
+  auto p = tiled({
       { 0, 0, 20, 40},
       {20, 0, 40, 40}
   });
   std::vector<Chunk_object> objects(2);
   for (auto& c : p.chunks) {
     c.ports.push_back({
-        "net",
-        {20, 10},
-        7
+        "net", {20, 10},
+         7
     });
   }
   Chunk_edit e;
-  e.step  = "0";
-  e.peer  = "1";
+  e.step = "0";
+  e.peer = "1";
   e.depth = 3;
   apply_chunk_step(p, e, objects, {1, 2});
   EXPECT_EQ(p.chunks[0].ports.front().xy, p.chunks[1].ports.front().xy);
@@ -805,31 +794,31 @@ TEST(FpChunks, SteppedEdgePartitionsSitesAndProjectsCoincidentTaps) {
     for (int y = 0; y < 40; ++y) {
       int owners = 0;
       for (size_t i = 0; i < p.chunks.size(); ++i) {
-        const auto& c        = p.chunks[i];
-        auto        contains = [&](const auto& b) { return x >= b[0] && x < b[2] && y >= b[1] && y < b[3]; };
-        int         count    = std::count_if(c.region.begin(), c.region.end(), contains);
+        const auto& c = p.chunks[i];
+        auto contains = [&](const auto& b) { return x >= b[0] && x < b[2] && y >= b[1] && y < b[3]; };
+        int count = std::count_if(c.region.begin(), c.region.end(), contains);
         EXPECT_EQ(int(contains(c.worker_box())), count + std::count_if(c.exclusions.begin(), c.exclusions.end(), contains));
         area[i] += count;
-        owners  += count;
+        owners += count;
       }
       ASSERT_EQ(owners, 1);
     }
   }
   EXPECT_EQ(area[0], area[1]);
-  auto protected_home    = tiled({
+  auto protected_home = tiled({
       { 0, 0, 20, 40},
       {20, 0, 40, 40}
   });
-  objects[1].macro       = true;
-  objects[1].width       = 4;
-  objects[1].height      = 3;
+  objects[1].macro = true;
+  objects[1].width = 4;
+  objects[1].height = 3;
   objects[1].worker_halo = {2, 0};
-  protected_home.seeds   = {
+  protected_home.seeds = {
       { 0, 0,  5,  5},
       {24, 9, 28, 12}
   };
   EXPECT_THROW(apply_chunk_step(protected_home, e, objects, {1, 2}), std::invalid_argument);
-  auto wide_slot  = tiled({
+  auto wide_slot = tiled({
       { 0, 0, 20, 40},
       {20, 0, 40, 40}
   });
@@ -848,11 +837,9 @@ TEST(FpChunks, RepeatedStepReplacesTheSameSeamAndZeroRestoresTheControl) {
   auto solve = [&](const metadata::Bundle* intent) { return model.plan({0, 0, 140, 100}, 1, 1, 100000000, .6, intent, "top"); };
   const auto base = solve(nullptr);
   ASSERT_EQ(base.chunks.size(), 2u);
-  const auto& a  = base.chunks[0].id;
-  const auto& b  = base.chunks[1].id;
-  auto        op = [&](int depth) {
-    return std::format(R"({{"step":"{}","peer":"{}","depth_dbu":{},"band_dbu":4,"offset_dbu":7}})", a, b, depth);
-  };
+  const auto& a = base.chunks[0].id;
+  const auto& b = base.chunks[1].id;
+  auto op = [&](int depth) { return std::format(R"({{"step":"{}","peer":"{}","depth_dbu":{},"band_dbu":4,"offset_dbu":7}})", a, b, depth); };
   auto with = [&](const std::string& edits) {
     metadata::Bundle intent(std::format(R"([{{"class":"livehd.placement.chunk_guidance","id":"gui","geometry":[{}]}}])", edits));
     return solve(&intent);
@@ -868,12 +855,10 @@ TEST(FpChunks, RepeatedStepReplacesTheSameSeamAndZeroRestoresTheControl) {
 TEST(FpChunks, UnderfilledMaskSurvivesPlanReplay) {
   Chunk_model model;
   model.cell("color", "", "", false, 1, 1);
-  auto             solve   = [&](const metadata::Bundle* hints) { return model.plan({0, 0, 100, 100}, 1, 1, 0, .5, hints, "top"); };
-  auto             control = solve(nullptr);
-  const auto&      id      = control.chunks.front().id;
-  metadata::Bundle input(
-      std::format(R"([{{"class":"livehd.placement.chunk_guidance","id":"gui","geometry":[{{"regions":{{"{}":[[2,2,98,98]]}}}}]}}])",
-                  id));
+  auto solve = [&](const metadata::Bundle* hints) { return model.plan({0, 0, 100, 100}, 1, 1, 0, .5, hints, "top"); };
+  auto control = solve(nullptr);
+  const auto& id = control.chunks.front().id;
+  metadata::Bundle input(std::format(R"([{{"class":"livehd.placement.chunk_guidance","id":"gui","geometry":[{{"regions":{{"{}":[[2,2,98,98]]}}}}]}}])", id));
   auto shaped = solve(&input);
   ASSERT_EQ(shaped.chunks.front().region.size(), 1u);
   auto record = model.record(shaped, "top");
@@ -888,8 +873,7 @@ TEST(FpChunks, UnderfilledMaskSurvivesPlanReplay) {
 TEST(FpChunks, OutdatedSelectorsAreDiagnosed) {
   Chunk_model m;
   m.cell("color", "", "", false, 1, 1);
-  metadata::Bundle b(
-      R"([{"class":"livehd.placement.chunk_guidance","id":"edit","targets":[{"kind":"color","selector":"gone","density":0.5}]}])");
+  metadata::Bundle b(R"([{"class":"livehd.placement.chunk_guidance","id":"edit","targets":[{"kind":"color","selector":"gone","density":0.5}]}])");
   EXPECT_THROW(m.plan({0, 0, 100, 100}, 1, 1, 10000, .5, &b, "top"), std::invalid_argument);
 }
 }  // namespace livehd::placement

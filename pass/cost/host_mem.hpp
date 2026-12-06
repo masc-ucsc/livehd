@@ -1,5 +1,4 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for
-// details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // Host memory facts for ABC memory admission: how much RAM this machine really
@@ -122,8 +121,8 @@ void set_ram_max_mb(uint64_t mb);
 [[nodiscard]] uint64_t configured_budget_bytes();
 // lhd.ram_host_share (default false): re-enable the host-wide shrinking
 // allowance and its soft RLIMIT_AS re-arm (load-dependent; see HOST-WIDE BUDGET).
-void                   set_host_share(bool on);
-[[nodiscard]] bool     host_share();
+void set_host_share(bool on);
+[[nodiscard]] bool host_share();
 
 // Resolve the ceiling (configured_budget_bytes) and arm the RLIMIT_AS
 // backstop. Returns the installed limit (0 = not armed). Safe to call before
@@ -205,24 +204,24 @@ inline constexpr uint64_t kDefaultProcessCeilingBytes = uint64_t{96} << 30;
 // and the per-process static backstop bound that window.
 
 struct Lhd_peer {
-  int      pid   = 0;
+  int pid = 0;
   uint64_t bytes = 0;
 };
 // One sample of the host. `ok` is false when the process table could not be
 // read; host_allowance() then falls back to the static budget.
 struct Host_usage {
-  uint64_t                others    = 0;  // lhd family outside this process's subtree
-  uint64_t                mine      = 0;  // this process + its descendants
-  uint64_t                available = 0;  // host available memory, 0 = unknown
-  uint64_t                ram       = 0;  // physical_ram_bytes() at sample time
-  int                     nothers   = 0;  // how many processes `others` sums
-  std::array<Lhd_peer, 6> peers{};        // the largest of them, descending
-  bool                    ok = false;
+  uint64_t others = 0;              // lhd family outside this process's subtree
+  uint64_t mine = 0;                // this process + its descendants
+  uint64_t available = 0;           // host available memory, 0 = unknown
+  uint64_t ram = 0;                 // physical_ram_bytes() at sample time
+  int nothers = 0;                  // how many processes `others` sums
+  std::array<Lhd_peer, 6> peers{};  // the largest of them, descending
+  bool ok = false;
 };
 
 // A process-table row for the family classifier (pure; unit tested).
 struct Process_row {
-  int  pid = 0, ppid = 0;
+  int pid = 0, ppid = 0;
   bool lhd = false;  // named lhd (or the test root)
 };
 enum class Lhd_role : uint8_t { none, mine, other };

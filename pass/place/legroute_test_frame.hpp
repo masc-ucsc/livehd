@@ -14,22 +14,22 @@ namespace ph = livehd::physical;
 // Fake technology: 50 x 250 DBU sites (dbu 1000), M1 pins, M2 escape layer, M3/M5 vertical and M4/M6 horizontal
 // routing.
 struct Legroute_test_frame {
-  ph::Technology   tech;
-  ph::Floorplan    fp;
+  ph::Technology tech;
+  ph::Floorplan fp;
   timing::Feedback timing;
   explicit Legroute_test_frame(int sites = 200, int rows = 16) {
-    tech.dbu = fp.dbu       = 1000;
+    tech.dbu = fp.dbu = 1000;
     tech.manufacturing_grid = .001;
-    tech.sites["site"]      = {.05, .25, true};
-    const auto layer        = [&](const std::string& name, bool h, double pitch) {
-      auto& l     = tech.layers[name];
-      l.width     = .02;
+    tech.sites["site"] = {.05, .25, true};
+    const auto layer = [&](const std::string& name, bool h, double pitch) {
+      auto& l = tech.layers[name];
+      l.width = .02;
       l.direction = h ? "HORIZONTAL" : "VERTICAL";
       l.pitch_x = l.pitch_y = pitch;
       l.offset_x = l.offset_y = pitch / 2;
-      l.has_offset            = true;
-      l.rules.loaded          = true;
-      l.rules.spacing         = {
+      l.has_offset = true;
+      l.rules.loaded = true;
+      l.rules.spacing = {
           {.02, {}, {}}
       };
       tech.routing_layers.push_back(name);
@@ -43,36 +43,33 @@ struct Legroute_test_frame {
     layer("M5", false, .1);
     layer("M6", true, .1);
     const auto master = [&](const std::string& name, double w, std::vector<std::pair<std::string, double>> pins, bool flop) {
-      auto& m      = tech.macros[name];
-      m.width      = w;
-      m.height     = .25;
-      m.klass      = "CORE";
-      m.site       = "site";
+      auto& m = tech.macros[name];
+      m.width = w;
+      m.height = .25;
+      m.klass = "CORE";
+      m.site = "site";
       // These masters' pin rectangles are invariant under the X reflection
       // required by the explicitly alternating N/FS placement rows.
       m.symmetry_x = true;
       for (const auto& [pin, x] : pins) {
         const bool out = pin == "Y" || pin == "Q";
-        m.pins[pin]    = {out ? "OUTPUT" : "INPUT", flop && pin == "CLK" ? "CLOCK" : "SIGNAL", {{"M1", {x, .05, x + .02, .2}}}};
+        m.pins[pin] = {out ? "OUTPUT" : "INPUT", flop && pin == "CLK" ? "CLOCK" : "SIGNAL", {{"M1", {x, .05, x + .02, .2}}}};
       }
     };
-    master("inv",
-           .1,
+    master("inv", .1,
            {
                {"A", .02},
                {"Y", .06}
     },
            false);
-    master("nand",
-           .15,
+    master("nand", .15,
            {
                {"A", .02},
                {"B", .06},
                {"Y", .11}
     },
            false);
-    master("dff",
-           .4,
+    master("dff", .4,
            {
                {  "D", .02},
                {"CLK", .14},
@@ -86,8 +83,8 @@ struct Legroute_test_frame {
   }
   size_t cell(const std::string& master, int64_t x, int64_t y) {
     const auto& m = tech.macros.at(master);
-    Ann_place   p(double(x), double(y), m.width * 1000, m.height * 1000);
-    p.status     = ph::Status::PLACED;
+    Ann_place p(double(x), double(y), m.width * 1000, m.height * 1000);
+    p.status = ph::Status::PLACED;
     const auto i = fp.components.size();
     fp.components.push_back({"c" + std::to_string(i), master, p});
     return i;
@@ -103,10 +100,10 @@ struct Legroute_test_frame {
   }
   // A clocked design: chains of inverters and nands between flops, scattered by a fixed seed.
   void random_design(int flops, int chain, unsigned seed = 1) {
-    std::mt19937                       rng(seed);
+    std::mt19937 rng(seed);
     std::uniform_int_distribution<int> xs(0, int(fp.die.xh) - 500), ys(0, int(fp.rows.size()) - 1);
-    const auto                         at = [&](const std::string& m) { return cell(m, xs(rng), ys(rng) * 250); };
-    std::vector<size_t>                ff;
+    const auto at = [&](const std::string& m) { return cell(m, xs(rng), ys(rng) * 250); };
+    std::vector<size_t> ff;
     for (int k = 0; k < flops; ++k) {
       ff.push_back(at("dff"));
     }
@@ -114,14 +111,14 @@ struct Legroute_test_frame {
     for (auto f : ff) {
       clk.emplace_back(f, "CLK");
     }
-    std::vector<size_t>                                      q_net(flops);    // each flop's Q net
+    std::vector<size_t> q_net(flops);                                         // each flop's Q net
     std::vector<std::vector<std::pair<size_t, std::string>>> q_sinks(flops);  // nand B inputs on another flop's Q
     for (int k = 0; k < flops; ++k) {
-      size_t      prev = ff[k];
-      std::string out  = "Q";
+      size_t prev = ff[k];
+      std::string out = "Q";
       for (int j = 0; j < chain; ++j) {
-        const bool   two = j % 3 == 1;
-        const size_t c   = at(two ? "nand" : "inv");
+        const bool two = j % 3 == 1;
+        const size_t c = at(two ? "nand" : "inv");
         if (j == 0) {
           q_net[k] = fp.nets.size();
         }
@@ -135,7 +132,7 @@ struct Legroute_test_frame {
           q_sinks[(k + 1) % flops].emplace_back(c, "B");
         }
         prev = c;
-        out  = "Y";
+        out = "Y";
       }
       net(
           {

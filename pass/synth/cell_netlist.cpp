@@ -9,9 +9,9 @@ constexpr uint64_t kIdentity = 0xAAAAAAAAAAAAAAAAULL;  // f(x) = x0, replicated
 
 Cell_decl declare_cell(hhds::GraphLibrary& outlib, const Cell_type& type) {
   Cell_decl desc;
-  desc.name        = type.name;
+  desc.name = type.name;
   desc.output_name = type.output;
-  desc.io          = outlib.find_io(desc.name);
+  desc.io = outlib.find_io(desc.name);
   const bool fresh = !desc.io;
   if (fresh) {
     desc.io = outlib.create_io(desc.name);
@@ -36,7 +36,7 @@ uint32_t Cell_library::add(Cell_type type) {
   const auto id = static_cast<uint32_t>(types_.size());
   if (type.inputs.size() <= 6) {
     const auto key = std::pair<size_t, uint64_t>{type.inputs.size(), type.truth};
-    auto       it  = twin_.find(key);
+    auto it = twin_.find(key);
     if (it == twin_.end() || type.area < types_[it->second].area) {
       twin_[key] = id;
     }
@@ -75,7 +75,7 @@ const Cell_decl& Cell_library::decl(hhds::GraphLibrary& outlib, uint32_t id) con
 
 std::vector<uint32_t> Cell_netlist::readers() const {
   std::vector<uint32_t> count(signals.size(), 0);
-  const auto            read = [&](uint32_t s) {
+  const auto read = [&](uint32_t s) {
     if (s != kNone) {
       ++count[s];
     }
@@ -107,7 +107,7 @@ std::vector<uint32_t> Cell_netlist::cell_readers() const {
 }
 
 std::vector<uint32_t> Cell_netlist::boundary_buffer_aliases(const Cell_library& library) const {
-  auto                  remaining = cell_readers();
+  auto remaining = cell_readers();
   std::vector<uint32_t> producer(signals.size(), kNone);
   std::vector<uint32_t> aliases(signals.size(), kNone);
   std::vector<uint32_t> pending;
@@ -125,8 +125,8 @@ std::vector<uint32_t> Cell_netlist::boundary_buffer_aliases(const Cell_library& 
   // decoupler that read-back itself removed. The queue is independent of cell
   // order and visits every removed buffer and its one edge exactly once.
   for (size_t next = 0; next < pending.size(); ++next) {
-    const auto& cell     = cells[pending[next]];
-    const auto  input    = cell.fanins.front();
+    const auto& cell = cells[pending[next]];
+    const auto input = cell.fanins.front();
     aliases[cell.output] = input;
     if (--remaining[input] == 0 && producer[input] != kNone) {
       pending.push_back(producer[input]);

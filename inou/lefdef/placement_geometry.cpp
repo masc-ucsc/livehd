@@ -5,16 +5,15 @@
 namespace livehd::physical {
 std::vector<Rect> placement_outline(const Technology& tech, const Component& cell, int64_t dbu) {
   std::vector<Rect> pieces;
-  const auto&       macro = tech.macros.at(cell.macro);
-  const auto&       p     = cell.place;
-  const Rect        body
-      = placed_rect(macro, p, dbu, {-macro.origin_x, -macro.origin_y, macro.width - macro.origin_x, macro.height - macro.origin_y});
+  const auto& macro = tech.macros.at(cell.macro);
+  const auto& p = cell.place;
+  const Rect body = placed_rect(macro, p, dbu, {-macro.origin_x, -macro.origin_y, macro.width - macro.origin_x, macro.height - macro.origin_y});
   if (!tech.overlap_layers.empty()) {
     for (const auto& shape : macro.obstructions) {
       if (!tech.overlap_layers.contains(shape.layer)) {
         continue;
       }
-      const auto box     = placed_rect(macro, p, dbu, shape.rect);
+      const auto box = placed_rect(macro, p, dbu, shape.rect);
       const auto snapped = snapped_dbu(box, 1e-6);
       if (!snapped || snapped->empty() || !body.expanded(1e-6).contains(*snapped)) {
         throw std::runtime_error("invalid LEF OVERLAP footprint: " + cell.name);
@@ -23,9 +22,7 @@ std::vector<Rect> placement_outline(const Technology& tech, const Component& cel
     }
   }
   if (pieces.empty()) {
-    pieces.push_back({double(p.x),
-                      double(p.y),
-                      p.x + (p.width ? double(p.width) : std::round(body.xh - body.xl)),
+    pieces.push_back({double(p.x), double(p.y), p.x + (p.width ? double(p.width) : std::round(body.xh - body.xl)),
                       p.y + (p.height ? double(p.height) : std::round(body.yh - body.yl))});
   }
   return pieces;
@@ -39,9 +36,9 @@ void check_width(const std::vector<Rect>& rects, double width, bool transpose, c
   }
   using Interval = std::pair<double, double>;
   struct Event {
-    double   at;
+    double at;
     Interval interval;
-    int      delta;
+    int delta;
   };
   std::vector<Event> events;
   for (auto r : rects) {
@@ -49,14 +46,12 @@ void check_width(const std::vector<Rect>& rects, double width, bool transpose, c
       r = {r.yl, r.xl, r.yh, r.xh};
     }
     events.push_back({
-        r.xl,
-        {r.yl, r.yh},
-        1
+        r.xl, {r.yl, r.yh},
+         1
     });
     events.push_back({
-        r.xh,
-        {r.yl, r.yh},
-        -1
+        r.xh, {r.yl, r.yh},
+         -1
     });
   }
   std::ranges::sort(events, {}, &Event::at);
@@ -106,8 +101,8 @@ void check_implant_rules(const Technology& tech, const Floorplan& fp) {
   }
   for (auto& [name, rects] : shapes) {
     std::ranges::sort(rects, {}, &Rect::xl);
-    const auto& rule  = tech.implant_layers.at(name);
-    const auto  width = rule_dbu(rule.width, fp.dbu);
+    const auto& rule = tech.implant_layers.at(name);
+    const auto width = rule_dbu(rule.width, fp.dbu);
     check_width(rects, width, false, name);
     check_width(rects, width, true, name);
   }
@@ -117,9 +112,9 @@ void check_implant_rules(const Technology& tech, const Floorplan& fp) {
       if (other == shapes.end()) {
         continue;
       }
-      const auto       distance = rule_dbu(microns, fp.dbu);
-      const auto&      rhs      = other->second;
-      const bool       same     = name == target;
+      const auto distance = rule_dbu(microns, fp.dbu);
+      const auto& rhs = other->second;
+      const bool same = name == target;
       Index_union_find merged(same ? rects.size() : 0);
       if (same) {
         for (size_t i = 0; i < rects.size(); ++i) {

@@ -48,14 +48,14 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiTimingDisable::defiTimingDisable(defrData* data) : defData(data) { Init(); }
 
 void defiTimingDisable::Init() {
-  fromInst_       = 0;
+  fromInst_ = 0;
   fromInstLength_ = 0;
-  toInst_         = 0;
-  toInstLength_   = 0;
-  toPin_          = 0;
-  toPinLength_    = 0;
-  fromPin_        = 0;
-  fromPinLength_  = 0;
+  toInst_ = 0;
+  toInstLength_ = 0;
+  toPin_ = 0;
+  toPinLength_ = 0;
+  fromPin_ = 0;
+  fromPinLength_ = 0;
 }
 
 defiTimingDisable::~defiTimingDisable() { Destroy(); }
@@ -66,32 +66,32 @@ void defiTimingDisable::Destroy() {
   if (fromInst_) {
     free(fromInst_);
   }
-  fromInst_       = 0;
+  fromInst_ = 0;
   fromInstLength_ = 0;
 
   if (toInst_) {
     free(toInst_);
   }
-  toInst_       = 0;
+  toInst_ = 0;
   toInstLength_ = 0;
 
   if (toPin_) {
     free(toPin_);
   }
-  toPin_       = 0;
+  toPin_ = 0;
   toPinLength_ = 0;
 
   if (fromPin_) {
     free(fromPin_);
   }
-  fromPin_       = 0;
+  fromPin_ = 0;
   fromPinLength_ = 0;
 }
 
 void defiTimingDisable::clear() {
-  hasFromTo_             = 0;
-  hasThru_               = 0;
-  hasMacro_              = 0;
+  hasFromTo_ = 0;
+  hasThru_ = 0;
+  hasMacro_ = 0;
   hasReentrantPathsFlag_ = 0;
 }
 
@@ -109,7 +109,7 @@ void defiTimingDisable::setFromTo(const char* fromInst, const char* fromPin, con
       free(fromInst_);
     }
     fromInstLength_ = len;
-    fromInst_       = (char*)malloc(len);
+    fromInst_ = (char*)malloc(len);
   }
   strcpy(fromInst_, defData->DEFCASE(fromInst));
 
@@ -119,7 +119,7 @@ void defiTimingDisable::setFromTo(const char* fromInst, const char* fromPin, con
       free(fromPin_);
     }
     fromPinLength_ = len;
-    fromPin_       = (char*)malloc(len);
+    fromPin_ = (char*)malloc(len);
   }
   strcpy(fromPin_, defData->DEFCASE(fromPin));
 
@@ -129,7 +129,7 @@ void defiTimingDisable::setFromTo(const char* fromInst, const char* fromPin, con
       free(toInst_);
     }
     toInstLength_ = len;
-    toInst_       = (char*)malloc(len);
+    toInst_ = (char*)malloc(len);
   }
   strcpy(toInst_, toInst);
 
@@ -139,7 +139,7 @@ void defiTimingDisable::setFromTo(const char* fromInst, const char* fromPin, con
       free(toPin_);
     }
     toPinLength_ = len;
-    toPin_       = (char*)malloc(len);
+    toPin_ = (char*)malloc(len);
   }
   strcpy(toPin_, toPin);
 }
@@ -156,7 +156,7 @@ void defiTimingDisable::setThru(const char* fromInst, const char* fromPin) {
       free(fromInst_);
     }
     fromInstLength_ = len;
-    fromInst_       = (char*)malloc(len);
+    fromInst_ = (char*)malloc(len);
   }
   strcpy(fromInst_, defData->DEFCASE(fromInst));
 
@@ -166,7 +166,7 @@ void defiTimingDisable::setThru(const char* fromInst, const char* fromPin) {
       free(fromPin_);
     }
     fromPinLength_ = len;
-    fromPin_       = (char*)malloc(len);
+    fromPin_ = (char*)malloc(len);
   }
   strcpy(fromPin_, defData->DEFCASE(fromPin));
 }
@@ -183,7 +183,7 @@ void defiTimingDisable::setMacroFromTo(const char* fromPin, const char* toPin) {
       free(fromPin_);
     }
     fromPinLength_ = len;
-    fromPin_       = (char*)malloc(len);
+    fromPin_ = (char*)malloc(len);
   }
   strcpy(fromPin_, defData->DEFCASE(fromPin));
 
@@ -193,7 +193,7 @@ void defiTimingDisable::setMacroFromTo(const char* fromPin, const char* toPin) {
       free(toPin_);
     }
     toPinLength_ = len;
-    toPin_       = (char*)malloc(len);
+    toPin_ = (char*)malloc(len);
   }
   strcpy(toPin_, defData->DEFCASE(toPin));
 }
@@ -211,7 +211,7 @@ void defiTimingDisable::setMacroThru(const char* thru) {
       free(fromPin_);
     }
     fromPinLength_ = len;
-    fromPin_       = (char*)malloc(len);
+    fromPin_ = (char*)malloc(len);
   }
   strcpy(fromPin_, defData->DEFCASE(thru));
 }
@@ -229,7 +229,7 @@ void defiTimingDisable::setMacro(const char* name) {
       free(fromInst_);
     }
     fromInstLength_ = len;
-    fromInst_       = (char*)malloc(len);
+    fromInst_ = (char*)malloc(len);
   }
   strcpy(fromInst_, defData->DEFCASE(name));
 }
@@ -248,8 +248,7 @@ void defiTimingDisable::print(FILE* f) const {
     fprintf(f, "TimingDisable thru '%s' '%s'\n", fromInst_, fromPin_);
 
   } else {
-    defiError(0,
-              6170,
+    defiError(0, 6170,
               "ERROR (DEFPARS-6170): The TimingDisable type is invalid. The valid types are FROMPIN, & THRUPIN. Specify the valid "
               "type and then try again.",
               defData);

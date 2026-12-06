@@ -30,8 +30,7 @@ uint32_t detail::CertificateBuilder::pin_width(const PinRef& pin) const {
       fail("constant pin width " + std::to_string(w) + " exceeds max_width");
     }
     if (pin.width != 0 && design.policy.strict && !pin.value.starts_with('-') && pin.intrinsic_width > w) {
-      fail("constant pin declares width " + std::to_string(w) + " but its value needs " + std::to_string(pin.intrinsic_width)
-           + " bits");
+      fail("constant pin declares width " + std::to_string(w) + " but its value needs " + std::to_string(pin.intrinsic_width) + " bits");
     }
     return w;
   }
@@ -57,22 +56,22 @@ uint32_t detail::CertificateBuilder::dep(const PinRef& pin, uint32_t width) {
     return memory_reads.at(key);
   }
   Source source;
-  source.id    = pin.id;
+  source.id = pin.id;
   source.width = pin.width;
   if (pin.kind == PinKind::Constant) {
-    source.id        = next_id++;
-    source.kind      = SourceKind::Const;
-    source.width     = width;
+    source.id = next_id++;
+    source.kind = SourceKind::Const;
+    source.width = width;
     source.const_int = pin.value;
   } else if (pin.kind == PinKind::Input) {
-    source.kind    = SourceKind::Input;
+    source.kind = SourceKind::Input;
     source.ordinal = input_ordinals.at(pin.id);
   } else {
-    source.kind             = SourceKind::Flop;
-    source.ordinal          = flop_ordinals.at(pin.id);
-    const auto& f           = *flops.at(pin.id);
-    source.async_reset      = f.asynchronous;
-    source.reset_value      = f.initial;
+    source.kind = SourceKind::Flop;
+    source.ordinal = flop_ordinals.at(pin.id);
+    const auto& f = *flops.at(pin.id);
+    source.async_reset = f.asynchronous;
+    source.reset_value = f.initial;
     source.reset_active_low = f.active_low;
     if (f.asynchronous) {
       if (!f.reset_input) {
@@ -88,8 +87,7 @@ uint32_t detail::CertificateBuilder::dep(const PinRef& pin, uint32_t width) {
         // computed from STATE is neither. Name what stopped the transparent
         // walk: an unhandled resize wrapper is a tracing gap to close, while
         // real logic is a modelling limit.
-        fail("flop n_" + std::to_string(f.id)
-             + " has an ASYNCHRONOUS reset that is not a combinational function of primary inputs"
+        fail("flop n_" + std::to_string(f.id) + " has an ASYNCHRONOUS reset that is not a combinational function of primary inputs"
              + (f.reset_block.empty() ? "" : "; the reset cone stops at " + f.reset_block));
       }
       source.reset_input = input_ordinals.at(*f.reset_input);
@@ -112,13 +110,13 @@ uint32_t detail::CertificateBuilder::async_read(const Flop& f) {
          + "-bit input-derived ASYNCHRONOUS reset; only a 1-bit reset is lowered");
   }
   const auto rst = dep(*f.reset, 1);
-  PinRef     rv;
-  rv.kind        = PinKind::Constant;
-  rv.width       = f.width;
-  rv.value       = f.initial;
+  PinRef rv;
+  rv.kind = PinKind::Constant;
+  rv.width = f.width;
+  rv.value = f.initial;
   const auto rvs = dep(rv, f.width);
-  Op         op;
-  op.kind       = Operation::MuxBool;
+  Op op;
+  op.kind = Operation::MuxBool;
   const auto id = emit(op, f.width, f.active_low ? std::vector<uint32_t>{rst, rvs, f.id} : std::vector<uint32_t>{rst, f.id, rvs});
   async_override.emplace(f.id, id);
   return id;
@@ -130,14 +128,14 @@ uint32_t detail::CertificateBuilder::emit(Op op, uint32_t width, std::vector<uin
 }
 uint32_t detail::CertificateBuilder::const_dep(uint32_t value) {
   PinRef c;
-  c.kind  = PinKind::Constant;
+  c.kind = PinKind::Constant;
   c.value = std::to_string(value);
   uint32_t bits = 1;
   while (bits < 32 && (uint64_t{1} << bits) <= value) {
     ++bits;
   }
   c.intrinsic_width = bits;
-  c.width           = bits + 1;  // read unsigned or two's complement, the value is the same
+  c.width = bits + 1;  // read unsigned or two's complement, the value is the same
   return dep(c, c.width);
 }
 uint32_t detail::CertificateBuilder::value_dep(const PinRef& pin, uint32_t width) {
@@ -167,7 +165,7 @@ uint32_t detail::CertificateBuilder::signed_dep(const PinRef& pin) {
 
 CertificateIR build_certificate(const DesignScan& design, const CertificateOptions&) {
   detail::CertificateBuilder b(design);
-  std::vector<uint32_t>      lowered_memories;
+  std::vector<uint32_t> lowered_memories;
   // 2B: an asynchronous flop whose reset cone reaches only PRIMARY INPUTS and
   // constants (CORE-ET B05's `dft_i.scanmode ? dft_i.scan_reset_n : rst_wr_ni`)
   // is read through an override node (see async_read). That node needs the
@@ -188,7 +186,7 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
     // The nodes `root` reaches, when it reaches only primary inputs and
     // constants; none when it reaches state.
     auto input_cone = [&](const PinRef& root) -> std::optional<std::set<uint32_t>> {
-      std::set<uint32_t>  cone;
+      std::set<uint32_t> cone;
       std::vector<PinRef> work{root};
       while (!work.empty()) {
         const PinRef p = work.back();
@@ -238,8 +236,7 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
         }
         const auto cone = input_cone(**root);
         if (!cone) {
-          fail("memory n_" + std::to_string(mid) + " has an ASYNCHRONOUS whole-array reset whose "
-               + (root == &m.bulk_reset ? "reset" : "reset bus")
+          fail("memory n_" + std::to_string(mid) + " has an ASYNCHRONOUS whole-array reset whose " + (root == &m.bulk_reset ? "reset" : "reset bus")
                + " is not a combinational function of primary inputs; only an input-derived one is lowered");
         }
         cone_ids.insert(cone->begin(), cone->end());
@@ -268,8 +265,8 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
     }
     b.lowering_context = "node n_" + std::to_string(n.id);
     CertNode c;
-    c.id     = n.id;
-    c.width  = n.width;
+    c.id = n.id;
+    c.width = n.width;
     auto add = [&](const Operand& p, uint32_t w) { c.deps.push_back(b.dep(p.driver, w)); };
     auto all = [&](uint32_t w) {
       for (const auto& p : n.operands) {
@@ -324,7 +321,7 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
         // 200 mod 2 = 0.
         const auto constant = [](const PinRef& p) { return p.kind == PinKind::Constant; };
         const auto negative = [&](const PinRef& p) { return constant(p) && p.value.starts_with('-'); };
-        bool       signed_math = false;
+        bool signed_math = false;
         for (const auto& p : n.operands) {
           signed_math = signed_math || negative(p.driver) || (!constant(p.driver) && p.driver.is_signed);
         }
@@ -372,12 +369,12 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
         // signed and unsigned operands meet that width gains a bit: there a
         // negative value reads at or above 2^(w-1), which no unsigned operand
         // of the narrower width reaches.
-        c.op.kind         = Operation::EQ;
-        uint32_t width    = 1;
-        bool     any_sign = false, any_unsign = false;
+        c.op.kind = Operation::EQ;
+        uint32_t width = 1;
+        bool any_sign = false, any_unsign = false;
         for (const auto& p : n.operands) {
           const auto& d = p.driver;
-          const bool  s = d.kind == PinKind::Constant ? d.value.starts_with('-') : d.is_signed;
+          const bool s = d.kind == PinKind::Constant ? d.value.starts_with('-') : d.is_signed;
           (s ? any_sign : any_unsign) = true;
           width = std::max(width, b.pin_width(d));
         }
@@ -402,10 +399,9 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
         bool signed_math = false;
         for (const auto& p : n.operands) {
           const auto& d = p.driver;
-          signed_math   = signed_math || (d.kind == PinKind::Constant ? d.value.starts_with('-') : d.is_signed);
+          signed_math = signed_math || (d.kind == PinKind::Constant ? d.value.starts_with('-') : d.is_signed);
         }
-        c.op.kind = n.op == ScanOp::LT ? (signed_math ? Operation::SLT : Operation::ULT)
-                                       : (signed_math ? Operation::SGT : Operation::UGT);
+        c.op.kind = n.op == ScanOp::LT ? (signed_math ? Operation::SLT : Operation::ULT) : (signed_math ? Operation::SGT : Operation::UGT);
         // Two-banked ("as" is the left operand, "bs" the right), but the
         // comparison operations are BINARY, and the scan refuses any other
         // arity, so ascending pid order is exactly {left, right} here.
@@ -423,8 +419,8 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
       case ScanOp::Sext:
         c.op.kind = n.op == ScanOp::SHL ? Operation::SHL : n.op == ScanOp::SRA ? Operation::SRA : Operation::Sext;
         for (size_t i = 0; i < n.operands.size(); ++i) {
-          const auto& p     = n.operands[i];
-          uint32_t    width = n.width;
+          const auto& p = n.operands[i];
+          uint32_t width = n.width;
           if (i == 1) {
             width = b.pin_width(p.driver);
             if (p.driver.kind == PinKind::Constant) {
@@ -463,7 +459,7 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
         // selector, pid k>0 is option k. Read through `bank` anyway so every arm
         // in this switch selects a role the same way.
         uint32_t sel_width = 1;
-        size_t   count     = 0;
+        size_t count = 0;
         for (const auto& p : n.operands) {
           if (p.bank == 0) {
             sel_width = b.pin_width(p.driver);
@@ -480,16 +476,16 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
         break;
       }
       case ScanOp::GetMask: {
-        c.op.kind            = Operation::GetMask;
+        c.op.kind = Operation::GetMask;
         const auto src_width = n.operands.empty() ? n.width : b.pin_width(n.operands[0].driver);
         // The mask's declared width is the WINDOW CARRIER, so it is computed
         // first: the value operand below needs it.
         uint32_t mask_width = 0;
         if (n.operands.size() > 1) {
-          const auto& mk  = n.operands[1].driver;
-          const auto  own = b.pin_width(mk);
-          const bool  neg = mk.kind == PinKind::Constant && mk.value.starts_with('-');
-          mask_width      = neg ? std::max(src_width, n.width) : std::max(std::max(src_width, n.width), own);
+          const auto& mk = n.operands[1].driver;
+          const auto own = b.pin_width(mk);
+          const bool neg = mk.kind == PinKind::Constant && mk.value.starts_with('-');
+          mask_width = neg ? std::max(src_width, n.width) : std::max(std::max(src_width, n.width), own);
         }
         for (size_t i = 0; i < n.operands.size(); ++i) {
           if (i == 0) {
@@ -511,7 +507,7 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
             // POSITIVE constants are untouched -- zero-fill above them is
             // already what both sides do.
             const auto& val = n.operands[i].driver;
-            auto        w   = b.pin_width(val);
+            auto w = b.pin_width(val);
             if (val.kind == PinKind::Constant && val.value.starts_with('-') && w < mask_width) {
               w = mask_width;
             }
@@ -566,7 +562,7 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
             // zero extension is emitted here. Pyrope equiv corpus bitset_gap:
             // `o[7:0] = i[7:0]; o[11:4] = i[15:8]` lost bits 8..11.
             const auto own = b.pin_width(p.driver);
-            const auto w   = std::max(own, n.width);
+            const auto w = std::max(own, n.width);
             if (p.driver.kind == PinKind::Constant) {
               add(p, w);
             } else if (!p.driver.is_signed && own < w) {
@@ -606,7 +602,7 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
       b.result.outputs.push_back({b.value_dep(*o.driver, o.width), o.width});
     } else {
       PinRef zero;
-      zero.kind  = PinKind::Constant;
+      zero.kind = PinKind::Constant;
       zero.width = o.width;
       zero.value = "0";
       b.result.outputs.push_back({b.value_dep(zero, o.width), o.width});
@@ -626,7 +622,7 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
   for (const auto& f : design.flops) {
     FlopDriver driver;
     driver.origin = f.id;
-    driver.width  = f.width;
+    driver.width = f.width;
     if (!f.din) {
       fail("flop n_" + std::to_string(f.id) + " has no `din` driver.");
     }
@@ -637,13 +633,13 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
     if (f.enable) {
       driver.enable = b.dep(*f.enable, 1);
     }
-    driver.reset_value      = f.initial;
+    driver.reset_value = f.initial;
     // The polarity flag controls both immediate async reads and next-state
     // reset priority; it is independent of the reset signal itself.
     driver.reset_active_low = f.active_low;
     // Carried from the scan, never recomputed here: the IR has no graph.
-    driver.clock            = f.clock_ordinal;
-    driver.async_reset      = f.asynchronous;
+    driver.clock = f.clock_ordinal;
+    driver.async_reset = f.asynchronous;
     flops.emplace(f.id, driver);
   }
   for (const auto& [id, f] : flops) {
@@ -672,8 +668,8 @@ CertificateIR build_certificate(const DesignScan& design, const CertificateOptio
 
 void index_certificate(CertificateIR& c) {
   c.slot_of.clear();
-  uint32_t slot   = 0;
-  auto     insert = [&](uint32_t id) {
+  uint32_t slot = 0;
+  auto insert = [&](uint32_t id) {
     if (!c.slot_of.emplace(id, slot++).second) {
       fail("duplicate certificate id " + std::to_string(id));
     }

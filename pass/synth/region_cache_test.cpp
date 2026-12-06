@@ -38,23 +38,22 @@ namespace {
 // the pre-ABC logic (what the compare rebuilds + hashes); `mapped` lives in
 // `outlib` under `name` (what store snapshots and reuse fills).
 struct Fixture {
-  std::shared_ptr<hhds::Graph>   src;
-  std::shared_ptr<hhds::Graph>   mapped;
-  std::vector<hhds::Node_class>  nodes;
+  std::shared_ptr<hhds::Graph> src;
+  std::shared_ptr<hhds::Graph> mapped;
+  std::vector<hhds::Node_class> nodes;
   std::vector<Region_body::Port> in, out;
-  Region_body                    rb;
+  Region_body rb;
   // The pre-body is the region's original logic as a standalone graph. In
   // production the partitioner builds it (Region_body::pre_body); here `src` IS
   // that standalone graph, so the tests feed it straight to the cache API (which
   // is builder-agnostic -- it takes a pre-body Graph* + its library).
-  hhds::GraphLibrary*            slib = nullptr;
-  std::string                    src_name;
+  hhds::GraphLibrary* slib = nullptr;
+  std::string src_name;
 };
 
-Fixture make_region(const char* srcdir, hhds::GraphLibrary& outlib, const char* name, Ntype_op op = Ntype_op::Xor,
-                    const char* flop_name = "st", int bits = 8, std::string_view port_tag = {}, bool permute_inputs = false,
-                    bool move_output = false) {
-  Fixture    f;
+Fixture make_region(const char* srcdir, hhds::GraphLibrary& outlib, const char* name, Ntype_op op = Ntype_op::Xor, const char* flop_name = "st", int bits = 8,
+                    std::string_view port_tag = {}, bool permute_inputs = false, bool move_output = false) {
+  Fixture f;
   const auto a_name = std::string{"a"} + std::string{port_tag};
   const auto b_name = std::string{"b"} + std::string{port_tag};
   const auto c_name = std::string{"c"} + std::string{port_tag};
@@ -62,15 +61,15 @@ Fixture make_region(const char* srcdir, hhds::GraphLibrary& outlib, const char* 
 
   // --- pre-ABC logic in its own library (doubles as the pre-body) ---
   auto& slib = livehd::Hhds_graph_library::instance(srcdir);
-  f.slib     = &slib;
+  f.slib = &slib;
   f.src_name = name;
-  auto sgio  = slib.create_io(name);
+  auto sgio = slib.create_io(name);
   sgio->add_input(a_name, 1);
   sgio->add_input(b_name, permute_inputs ? 3 : 2);
   sgio->add_input(c_name, permute_inputs ? 2 : 3);
   sgio->add_output(y_name, move_output ? 7 : 4);
-  auto g  = sgio->create_graph();
-  f.src   = g;
+  auto g = sgio->create_graph();
+  f.src = g;
   auto ia = g->get_input_pin(a_name);
   auto ib = g->get_input_pin(b_name);
   auto ic = g->get_input_pin(c_name);
@@ -112,9 +111,9 @@ Fixture make_region(const char* srcdir, hhds::GraphLibrary& outlib, const char* 
   mgio->add_input(b_name, permute_inputs ? 3 : 2);
   mgio->add_input(c_name, permute_inputs ? 2 : 3);
   mgio->add_output(y_name, move_output ? 7 : 4);
-  auto m   = mgio->create_graph();
+  auto m = mgio->create_graph();
   f.mapped = m;
-  auto mk  = create_typed_node(*m, Ntype_op::And);  // one marker gate
+  auto mk = create_typed_node(*m, Ntype_op::And);  // one marker gate
   m->get_input_pin(a_name).connect_sink(livehd::graph_util::setup_sink_pid(mk, 0));
   m->get_input_pin(b_name).connect_sink(livehd::graph_util::setup_sink_pid(mk, 0));
   auto md = mk.create_driver_pin(0);
@@ -122,17 +121,17 @@ Fixture make_region(const char* srcdir, hhds::GraphLibrary& outlib, const char* 
   md.connect_sink(m->get_output_pin(y_name));
   m->commit();
 
-  f.rb.body           = m.get();
-  f.rb.src            = g.get();
-  f.rb.pre_body       = g.get();
-  f.rb.pre_lib        = &slib;
-  f.rb.pre_name       = name;
-  f.rb.color          = 1;
-  f.rb.module_name    = name;
+  f.rb.body = m.get();
+  f.rb.src = g.get();
+  f.rb.pre_body = g.get();
+  f.rb.pre_lib = &slib;
+  f.rb.pre_name = name;
+  f.rb.color = 1;
+  f.rb.module_name = name;
   f.rb.reuse_eligible = true;
-  f.rb.inputs         = f.in;
-  f.rb.outputs        = f.out;
-  f.rb.nodes          = std::span<const hhds::Node_class>(f.nodes.data(), f.nodes.size());
+  f.rb.inputs = f.in;
+  f.rb.outputs = f.out;
+  f.rb.nodes = std::span<const hhds::Node_class>(f.nodes.data(), f.nodes.size());
   return f;
 }
 
@@ -151,7 +150,7 @@ Fixture make_region(const char* srcdir, hhds::GraphLibrary& outlib, const char* 
 // cache-across-recompiles premise.
 TEST(AbcIncr, StructuralEqualReuse) {
   auto& out1 = livehd::Hhds_graph_library::instance("lgdb_p2_o1");
-  auto  f1   = make_region("lgdb_p2_s1", out1, "top__c1");
+  auto f1 = make_region("lgdb_p2_s1", out1, "top__c1");
   auto* pre1 = f1.src.get();
   ASSERT_NE(pre1, nullptr);
   const auto protected_output = f1.mapped->get_output_pin("y").get_driver_pin();
@@ -160,23 +159,23 @@ TEST(AbcIncr, StructuralEqualReuse) {
   f1.mapped->commit();
 
   Region_cache c1("lgdb_p2_cache", 7);
-  Region_qor   q;
-  q.gates       = 5;
-  q.area        = 2.0;
-  q.delay       = 1.5;
-  q.delay_ps    = true;
+  Region_qor q;
+  q.gates = 5;
+  q.area = 2.0;
+  q.delay = 1.5;
+  q.delay_ps = true;
   q.logic_depth = 3;
   ASSERT_TRUE(c1.store(f1.rb, *f1.slib, f1.src_name, q, "R", &out1));
   c1.save();
 
   // A fresh run: new libraries + nids, same logic.
   auto& out2 = livehd::Hhds_graph_library::instance("lgdb_p2_o2");
-  auto  f2   = make_region("lgdb_p2_s2", out2, "top__c1");
+  auto f2 = make_region("lgdb_p2_s2", out2, "top__c1");
   auto* pre2 = f2.src.get();
   ASSERT_NE(pre2, nullptr);
 
   Region_cache c2("lgdb_p2_cache", 7);  // reloads the saved cache
-  auto         res = c2.lookup_compare(f2.rb, pre2, "R");
+  auto res = c2.lookup_compare(f2.rb, pre2, "R");
   ASSERT_TRUE(res.hit) << "identical region under new nids must reuse";
   ASSERT_NE(res.row, nullptr);
   EXPECT_EQ(res.row->logic_depth, 3);
@@ -194,8 +193,7 @@ TEST(AbcIncr, StructuralEqualReuse) {
 TEST(AbcIncr, IdenticalRoutingAnnotationsReuseAcrossRebuild) {
   for (bool net_marker : {false, true}) {
     for (bool input_marker : {false, true}) {
-      const auto tag = std::string("lgdb_route_equal_") + (net_marker ? "net_" : "cell_")
-                       + (input_marker ? "input" : "internal");
+      const auto tag = std::string("lgdb_route_equal_") + (net_marker ? "net_" : "cell_") + (input_marker ? "input" : "internal");
       auto& out1 = livehd::Hhds_graph_library::instance(tag + "_out1");
       auto& out2 = livehd::Hhds_graph_library::instance(tag + "_out2");
       auto old = make_region((tag + "_src1").c_str(), out1, "top__c1");
@@ -245,8 +243,7 @@ TEST(AbcIncr, MovingRoutingAnnotationsInvalidatesReuse) {
 TEST(AbcIncr, RoutingAnnotationChangesCannotReuseLogicOnlyProof) {
   for (bool old_marked : {false, true}) {
     for (bool net_marker : {false, true}) {
-      const auto tag = std::string("lgdb_route_annotation_") + (old_marked ? "remove_" : "add_")
-                       + (net_marker ? "net" : "cell");
+      const auto tag = std::string("lgdb_route_annotation_") + (old_marked ? "remove_" : "add_") + (net_marker ? "net" : "cell");
       auto& out1 = livehd::Hhds_graph_library::instance(tag + "_out1");
       auto& out2 = livehd::Hhds_graph_library::instance(tag + "_out2");
       auto old = make_region((tag + "_src1").c_str(), out1, "top__c1");
@@ -270,8 +267,8 @@ TEST(AbcIncr, RoutingAnnotationChangesCannotReuseLogicOnlyProof) {
 
 // Repeated subblocks can land in different color/module names in one compile.
 TEST(AbcIncr, PlacementUpdateKeepsPreBodyAndRecipe) {
-  auto&        out = livehd::Hhds_graph_library::instance("lgdb_io_update_out");
-  auto         f   = make_region("lgdb_io_update_src", out, "top__c1");
+  auto& out = livehd::Hhds_graph_library::instance("lgdb_io_update_out");
+  auto f = make_region("lgdb_io_update_src", out, "top__c1");
   Region_cache cache("lgdb_io_update_cache", 7);
   ASSERT_TRUE(cache.store(f.rb, *f.slib, f.src_name, Region_qor{}, "original-recipe", &out));
   cache.save();
@@ -282,13 +279,13 @@ TEST(AbcIncr, PlacementUpdateKeepsPreBodyAndRecipe) {
   }
   f.mapped->commit();
   Region_qor q;
-  q.area     = 42;
-  q.delay    = 200;
+  q.area = 42;
+  q.delay = 200;
   q.delay_ps = true;
   ASSERT_TRUE(cache.update_mapped("top__c1", out, q, "placed-io-environment"));
   cache.save();
   Region_cache loaded("lgdb_io_update_cache", 7);
-  auto         hit = loaded.lookup_compare(f.rb, f.src.get(), "original-recipe");
+  auto hit = loaded.lookup_compare(f.rb, f.src.get(), "original-recipe");
   ASSERT_TRUE(hit.hit);
   EXPECT_EQ(hit.row->io_env, "placed-io-environment");
   EXPECT_EQ(hit.row->area, 42);
@@ -306,8 +303,8 @@ TEST(AbcIncr, PlacementUpdateKeepsPreBodyAndRecipe) {
 // proves the reuse before the mapped body is copied under the new name.
 TEST(AbcIncr, CrossNameStructuralReuse) {
   auto& out = livehd::Hhds_graph_library::instance("lgdb_p2x_o");
-  auto  f1  = make_region("lgdb_p2x_s1", out, "top__c1", Ntype_op::Xor, "st", 8, "_left");
-  auto  f2  = make_region("lgdb_p2x_s2", out, "top__c2", Ntype_op::Xor, "st", 8, "_right");
+  auto f1 = make_region("lgdb_p2x_s1", out, "top__c1", Ntype_op::Xor, "st", 8, "_left");
+  auto f2 = make_region("lgdb_p2x_s2", out, "top__c2", Ntype_op::Xor, "st", 8, "_right");
 
   Region_cache cache("lgdb_p2x_cache", 7);
   ASSERT_TRUE(cache.store(f1.rb, *f1.slib, f1.src_name, Region_qor{}, "R", &out));
@@ -325,7 +322,7 @@ TEST(AbcIncr, CrossNameStructuralReuse) {
 // numeric port IDs must still bind those names to the same parent signals.
 TEST(AbcIncr, SameNamesWithChangedInputOrOutputPortIdsDoNotReuse) {
   hhds::GraphLibrary original_out;
-  auto               original = make_region("lgdb_port_layout_original", original_out, "region");
+  auto original = make_region("lgdb_port_layout_original", original_out, "region");
   {
     Region_cache cache("lgdb_port_layout_cache", 7, true);
     ASSERT_TRUE(cache.store(original.rb, *original.slib, original.src_name, Region_qor{}, "R", &original_out));
@@ -333,16 +330,9 @@ TEST(AbcIncr, SameNamesWithChangedInputOrOutputPortIdsDoNotReuse) {
   }
   for (bool input_permutation : {false, true}) {
     hhds::GraphLibrary output;
-    auto               changed = make_region(input_permutation ? "lgdb_port_layout_inputs" : "lgdb_port_layout_outputs",
-                                             output,
-                                             "region",
-                                             Ntype_op::Xor,
-                                             "st",
-                                             8,
-                                             {},
-                                             input_permutation,
-                                             !input_permutation);
-    Region_cache       cache("lgdb_port_layout_cache", 7, true);
+    auto changed = make_region(input_permutation ? "lgdb_port_layout_inputs" : "lgdb_port_layout_outputs", output, "region", Ntype_op::Xor, "st", 8, {},
+                               input_permutation, !input_permutation);
+    Region_cache cache("lgdb_port_layout_cache", 7, true);
     EXPECT_FALSE(cache.lookup_compare(changed.rb, changed.src.get(), "R").hit);
     EXPECT_TRUE(cache.lookup_compare(original.rb, original.src.get(), "R").hit);
   }
@@ -350,9 +340,9 @@ TEST(AbcIncr, SameNamesWithChangedInputOrOutputPortIdsDoNotReuse) {
 
 TEST(AbcIncr, ChangedNameOwnerDoesNotEvictThePreviousDefinitionBeforeRenamedReuse) {
   hhds::GraphLibrary original_out;
-  auto               original = make_region("lgdb_name_owner_original", original_out, "lane", Ntype_op::Xor);
-  Region_qor         original_qor;
-  original_qor.area          = 17;
+  auto original = make_region("lgdb_name_owner_original", original_out, "lane", Ntype_op::Xor);
+  Region_qor original_qor;
+  original_qor.area = 17;
   original_qor.hook_evidence = std::make_shared<const std::string>("original witness");
   {
     Region_cache cache("lgdb_name_owner_cache", 7, true);
@@ -360,12 +350,12 @@ TEST(AbcIncr, ChangedNameOwnerDoesNotEvictThePreviousDefinitionBeforeRenamedReus
     cache.save();
   }
   hhds::GraphLibrary current_out;
-  auto               changed = make_region("lgdb_name_owner_changed", current_out, "lane", Ntype_op::Or);
-  auto               renamed = make_region("lgdb_name_owner_renamed", current_out, "lane_p1", Ntype_op::Xor);
-  Region_cache       cache("lgdb_name_owner_cache", 7, true);
+  auto changed = make_region("lgdb_name_owner_changed", current_out, "lane", Ntype_op::Or);
+  auto renamed = make_region("lgdb_name_owner_renamed", current_out, "lane_p1", Ntype_op::Xor);
+  Region_cache cache("lgdb_name_owner_cache", 7, true);
   ASSERT_FALSE(cache.lookup_compare(changed.rb, changed.src.get(), "R").hit);
   Region_qor changed_qor;
-  changed_qor.area          = 23;
+  changed_qor.area = 23;
   changed_qor.hook_evidence = std::make_shared<const std::string>("changed witness");
   ASSERT_TRUE(cache.store(changed.rb, *changed.slib, changed.src_name, changed_qor, "R", &current_out));
   auto hit = cache.lookup_compare(renamed.rb, renamed.src.get(), "R");
@@ -387,8 +377,8 @@ TEST(AbcIncr, ChangedNameOwnerDoesNotEvictThePreviousDefinitionBeforeRenamedReus
   ASSERT_TRUE(cache.store(renamed.rb, *renamed.slib, renamed.src_name, original_qor, "R", &current_out));
   cache.save();
   Region_cache reloaded("lgdb_name_owner_cache", 7, true);
-  auto         old_result = reloaded.lookup_compare(renamed.rb, renamed.src.get(), "R");
-  auto         new_result = reloaded.lookup_compare(changed.rb, changed.src.get(), "R");
+  auto old_result = reloaded.lookup_compare(renamed.rb, renamed.src.get(), "R");
+  auto new_result = reloaded.lookup_compare(changed.rb, changed.src.get(), "R");
   ASSERT_TRUE(old_result.hit);
   ASSERT_TRUE(new_result.hit);
   EXPECT_EQ(old_result.row->module, "lane_p1");
@@ -400,15 +390,15 @@ TEST(AbcIncr, ChangedNameOwnerDoesNotEvictThePreviousDefinitionBeforeRenamedReus
 // A different resolved recipe must never share a cached netlist.
 TEST(AbcIncr, RecipeMismatchMiss) {
   auto& out1 = livehd::Hhds_graph_library::instance("lgdb_p2b_o1");
-  auto  f1   = make_region("lgdb_p2b_s1", out1, "top__c1");
+  auto f1 = make_region("lgdb_p2b_s1", out1, "top__c1");
   ASSERT_NE(f1.src.get(), nullptr);
   Region_cache c1("lgdb_p2b_cache", 7);
   ASSERT_TRUE(c1.store(f1.rb, *f1.slib, f1.src_name, Region_qor{}, "R_add", &out1));
   c1.save();
 
-  auto&        out2 = livehd::Hhds_graph_library::instance("lgdb_p2b_o2");
-  auto         f2   = make_region("lgdb_p2b_s2", out2, "top__c1");
-  auto*        pre2 = f2.src.get();
+  auto& out2 = livehd::Hhds_graph_library::instance("lgdb_p2b_o2");
+  auto f2 = make_region("lgdb_p2b_s2", out2, "top__c1");
+  auto* pre2 = f2.src.get();
   Region_cache c2("lgdb_p2b_cache", 7);
   EXPECT_FALSE(c2.lookup_compare(f2.rb, pre2, "R_mul").hit) << "recipe gate";
   EXPECT_TRUE(c2.lookup_compare(f2.rb, pre2, "R_add").hit) << "same recipe hits";
@@ -417,15 +407,15 @@ TEST(AbcIncr, RecipeMismatchMiss) {
 // A real logic edit (Xor -> Or) must miss.
 TEST(AbcIncr, EditMiss) {
   auto& out1 = livehd::Hhds_graph_library::instance("lgdb_p2c_o1");
-  auto  f1   = make_region("lgdb_p2c_s1", out1, "top__c1", Ntype_op::Xor);
+  auto f1 = make_region("lgdb_p2c_s1", out1, "top__c1", Ntype_op::Xor);
   ASSERT_NE(f1.src.get(), nullptr);
   Region_cache c1("lgdb_p2c_cache", 7);
   ASSERT_TRUE(c1.store(f1.rb, *f1.slib, f1.src_name, Region_qor{}, "R", &out1));
   c1.save();
 
-  auto&        out2 = livehd::Hhds_graph_library::instance("lgdb_p2c_o2");
-  auto         f2   = make_region("lgdb_p2c_s2", out2, "top__c1", Ntype_op::Or);  // edited op
-  auto*        pre2 = f2.src.get();
+  auto& out2 = livehd::Hhds_graph_library::instance("lgdb_p2c_o2");
+  auto f2 = make_region("lgdb_p2c_s2", out2, "top__c1", Ntype_op::Or);  // edited op
+  auto* pre2 = f2.src.get();
   Region_cache c2("lgdb_p2c_cache", 7);
   EXPECT_FALSE(c2.lookup_compare(f2.rb, pre2, "R").hit) << "an edited region must not reuse";
 }
@@ -433,16 +423,16 @@ TEST(AbcIncr, EditMiss) {
 // A reuse-ineligible boundary (automorphic lanes) must miss, never guess a stitch.
 TEST(AbcIncr, ReuseIneligibleMiss) {
   auto& out1 = livehd::Hhds_graph_library::instance("lgdb_p2d_o1");
-  auto  f1   = make_region("lgdb_p2d_s1", out1, "top__c1");
+  auto f1 = make_region("lgdb_p2d_s1", out1, "top__c1");
   ASSERT_NE(f1.src.get(), nullptr);
   Region_cache c1("lgdb_p2d_cache", 7);
   ASSERT_TRUE(c1.store(f1.rb, *f1.slib, f1.src_name, Region_qor{}, "R", &out1));
   c1.save();
 
-  auto& out2           = livehd::Hhds_graph_library::instance("lgdb_p2d_o2");
-  auto  f2             = make_region("lgdb_p2d_s2", out2, "top__c1");
+  auto& out2 = livehd::Hhds_graph_library::instance("lgdb_p2d_o2");
+  auto f2 = make_region("lgdb_p2d_s2", out2, "top__c1");
   f2.rb.reuse_eligible = false;  // partitioner refused the boundary
-  auto*        pre2    = f2.src.get();
+  auto* pre2 = f2.src.get();
   Region_cache c2("lgdb_p2d_cache", 7);
   EXPECT_FALSE(c2.lookup_compare(f2.rb, pre2, "R").hit) << "reuse-ineligible region must not reuse";
 }
@@ -450,8 +440,8 @@ TEST(AbcIncr, ReuseIneligibleMiss) {
 // Publication-gated clients freeze before context-specific final transforms,
 // then commit only after whole-design proof and output replacement succeed.
 TEST(AbcIncr, FrozenPrivateRowsStayUnpublishedUntilSave) {
-  auto&        out = livehd::Hhds_graph_library::instance("lgdb_frozen_out");
-  auto         f   = make_region("lgdb_frozen_src", out, "top__c1");
+  auto& out = livehd::Hhds_graph_library::instance("lgdb_frozen_out");
+  auto f = make_region("lgdb_frozen_src", out, "top__c1");
   Region_cache pending("lgdb_frozen_cache", 7, true);
   ASSERT_TRUE(pending.store(f.rb, *f.slib, f.src_name, Region_qor{}, "R", &out));
   const auto frozen_nodes = node_count(f.rb.body);
@@ -470,18 +460,18 @@ TEST(AbcIncr, FrozenPrivateRowsStayUnpublishedUntilSave) {
   }
   pending.save();
   Region_cache committed("lgdb_frozen_cache", 7, true);
-  auto         hit = committed.lookup_compare(f.rb, f.src.get(), "R");
+  auto hit = committed.lookup_compare(f.rb, f.src.get(), "R");
   ASSERT_TRUE(hit.hit);
   ASSERT_TRUE(committed.reuse_hit(f.rb, hit, &out));
   EXPECT_EQ(node_count(f.rb.body), frozen_nodes);
 }
 
 TEST(AbcIncr, EvidenceFollowsExactRowThroughRenameAndPrivateSnapshot) {
-  auto&        out     = livehd::Hhds_graph_library::instance("lgdb_evidence_out");
-  auto         first   = make_region("lgdb_evidence_src", out, "original", Ntype_op::Xor, "st", 8, "_a");
-  auto         renamed = make_region("lgdb_evidence_new", out, "renamed", Ntype_op::Xor, "st", 8, "_b");
+  auto& out = livehd::Hhds_graph_library::instance("lgdb_evidence_out");
+  auto first = make_region("lgdb_evidence_src", out, "original", Ntype_op::Xor, "st", 8, "_a");
+  auto renamed = make_region("lgdb_evidence_new", out, "renamed", Ntype_op::Xor, "st", 8, "_b");
   Region_cache cache("lgdb_evidence_cache", 19, true);
-  Region_qor   q;
+  Region_qor q;
   q.hook_evidence = std::make_shared<const std::string>("original decision and witnesses");
   ASSERT_TRUE(cache.store(first.rb, *first.slib, first.src_name, q, "R", &out));
   auto hit = cache.lookup_compare(renamed.rb, renamed.src.get(), "R");
@@ -504,7 +494,7 @@ TEST(AbcIncr, EvidenceFollowsExactRowThroughRenameAndPrivateSnapshot) {
   EXPECT_EQ(staged.read_evidence(*hit.row), nullptr);
   std::filesystem::remove(path);
   EXPECT_EQ(staged.read_evidence(*hit.row), nullptr);
-  auto invalid          = *hit.row;
+  auto invalid = *hit.row;
   invalid.evidence_file = "../outside.json";
   EXPECT_EQ(staged.read_evidence(invalid), nullptr);
   // Repeated writes use distinct attachment generations; an earlier manifest
@@ -516,7 +506,7 @@ TEST(AbcIncr, EvidenceFollowsExactRowThroughRenameAndPrivateSnapshot) {
   ASSERT_TRUE(hit.hit);
   ASSERT_NE(committed.read_evidence(*hit.row), nullptr);
   EXPECT_EQ(*committed.read_evidence(*hit.row), *q.hook_evidence);
-  auto oversized           = *hit.row;
+  auto oversized = *hit.row;
   oversized.evidence_bytes = Region_cache::max_evidence_bytes + 1;
   EXPECT_EQ(committed.read_evidence(oversized), nullptr);
   // A mixed snapshot copies a lazy existing attachment and a freshly mapped
@@ -527,8 +517,8 @@ TEST(AbcIncr, EvidenceFollowsExactRowThroughRenameAndPrivateSnapshot) {
   ASSERT_TRUE(committed.stage_snapshot("lgdb_evidence_mixed"));
   std::filesystem::remove_all("lgdb_evidence_cache");
   Region_cache mixed("lgdb_evidence_mixed", 19, true);
-  auto         old_hit = mixed.lookup_compare(first.rb, first.src.get(), "R");
-  auto         new_hit = mixed.lookup_compare(renamed.rb, renamed.src.get(), "R");
+  auto old_hit = mixed.lookup_compare(first.rb, first.src.get(), "R");
+  auto new_hit = mixed.lookup_compare(renamed.rb, renamed.src.get(), "R");
   ASSERT_TRUE(old_hit.hit);
   ASSERT_TRUE(new_hit.hit);
   ASSERT_NE(mixed.read_evidence(*old_hit.row), nullptr);
@@ -557,18 +547,18 @@ struct Child_decls {
 };
 
 struct Parent {
-  std::shared_ptr<hhds::Graph>  pre, mapped;
+  std::shared_ptr<hhds::Graph> pre, mapped;
   std::vector<hhds::Node_class> nodes;
-  Region_body                   rb;
+  Region_body rb;
 };
 
 constexpr int kBits = 8;
 
 // top__c2's one output port, exactly as its decl declares it.
 struct Kid_out {
-  const char*   name;
+  const char* name;
   hhds::Port_id pid;
-  bool          unsign;
+  bool unsign;
 };
 
 Child_decls declare_children(hhds::GraphLibrary& pre_lib, const Kid_out& kid_out) {
@@ -596,18 +586,17 @@ Child_decls declare_children(hhds::GraphLibrary& pre_lib, const Kid_out& kid_out
 // One child instance: parent input -> child input port 1, the child's one
 // declared output port -> parent output.
 struct Instance {
-  const char*                           in;
+  const char* in;
   const std::shared_ptr<hhds::GraphIO>* child;
-  const char*                           inst;
-  const char*                           out;
+  const char* inst;
+  const char* out;
 };
 
-Parent make_parent(hhds::GraphLibrary& pre_lib, hhds::GraphLibrary& outlib, const std::string& module,
-                   std::initializer_list<Instance> instances) {
+Parent make_parent(hhds::GraphLibrary& pre_lib, hhds::GraphLibrary& outlib, const std::string& module, std::initializer_list<Instance> instances) {
   Parent p;
-  auto   pio = pre_lib.create_io("p_" + module);
-  auto   mio = outlib.create_io(module);
-  int    pid = 1;
+  auto pio = pre_lib.create_io("p_" + module);
+  auto mio = outlib.create_io(module);
+  int pid = 1;
   for (const auto& w : instances) {
     pio->add_input(w.in, pid);
     mio->add_input(w.in, pid++);
@@ -643,23 +632,23 @@ Parent make_parent(hhds::GraphLibrary& pre_lib, hhds::GraphLibrary& outlib, cons
   }
   p.mapped->commit();
 
-  p.rb.body           = p.mapped.get();
-  p.rb.src            = p.pre.get();
-  p.rb.pre_body       = p.pre.get();
-  p.rb.pre_lib        = &pre_lib;
-  p.rb.pre_name       = "p_" + module;
-  p.rb.color          = 0;
-  p.rb.module_name    = module;
+  p.rb.body = p.mapped.get();
+  p.rb.src = p.pre.get();
+  p.rb.pre_body = p.pre.get();
+  p.rb.pre_lib = &pre_lib;
+  p.rb.pre_name = "p_" + module;
+  p.rb.color = 0;
+  p.rb.module_name = module;
   p.rb.reuse_eligible = true;
-  p.rb.nodes          = std::span<const hhds::Node_class>(p.nodes.data(), p.nodes.size());
+  p.rb.nodes = std::span<const hhds::Node_class>(p.nodes.data(), p.nodes.size());
   return p;
 }
 
 // One compile's worth of fresh regions, all against the same child interface.
 struct Generation {
   hhds::GraphLibrary pre_lib, outlib;
-  Child_decls        kids;
-  Parent             top, alt, side;
+  Child_decls kids;
+  Parent top, alt, side;
   explicit Generation(const Kid_out& kid_out)
       : kids(declare_children(pre_lib, kid_out))
       , top(make_parent(pre_lib, outlib, "top",
@@ -691,7 +680,7 @@ void check_child_interface_change_in(const char* tag, const Kid_out& before, con
   std::filesystem::remove_all(dir);
   std::filesystem::remove_all(dir + "_pre");
   {  // cold: every parent stored against the child's first interface
-    Generation   g(before);
+    Generation g(before);
     Region_cache cache(dir, 7, scoped);
     ASSERT_TRUE(g.store(cache, g.top));
     ASSERT_TRUE(g.store(cache, g.alt));
@@ -699,7 +688,7 @@ void check_child_interface_change_in(const char* tag, const Kid_out& before, con
     cache.save();
   }
   {  // the edit: top__c2 keeps its name, changes its output's interface
-    Generation   g(after);
+    Generation g(after);
     Region_cache cache(dir, 7, scoped);
     EXPECT_FALSE(hits(cache, g.top)) << "a changed child interface must miss";
     EXPECT_TRUE(hits(cache, g.side)) << "a parent of the unchanged child must hit";
@@ -727,9 +716,9 @@ void check_child_interface_change_in(const char* tag, const Kid_out& before, con
     EXPECT_TRUE(same->has_output("q"));
   }
   {  // unchanged re-run: the parent must hit now
-    Generation   g(after);
+    Generation g(after);
     Region_cache cache(dir, 7, scoped);
-    auto         res = cache.lookup_compare(g.top.rb, g.top.pre.get(), "R");
+    auto res = cache.lookup_compare(g.top.rb, g.top.pre.get(), "R");
     ASSERT_TRUE(res.hit) << "the parent must hit on the next unchanged run";
     EXPECT_TRUE(cache.reuse_hit(g.top.rb, res, &g.outlib));
     EXPECT_TRUE(hits(cache, g.side));

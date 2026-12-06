@@ -27,28 +27,24 @@ bool Slang_context::check_passive_interface(const slang::ast::InstanceSymbol& in
         [[fallthrough]];
       }
       default:
-        emit_unsupported(member.location,
-                         "unsupported-interface-member",
-                         "passive interfaces require uninitialized integral signals; member '" + std::string(member.name)
-                             + "' is not supported");
+        emit_unsupported(member.location, "unsupported-interface-member",
+                         "passive interfaces require uninitialized integral signals; member '" + std::string(member.name) + "' is not supported");
         ok = false;
     }
   }
   return ok;
 }
 
-std::vector<Slang_context::Interface_leaf> Slang_context::interface_port_leaves(
-    const slang::ast::InterfacePortSymbol& port, slang::ast::InterfacePortSymbol::IfaceConn connection) {
+std::vector<Slang_context::Interface_leaf> Slang_context::interface_port_leaves(const slang::ast::InterfacePortSymbol& port,
+                                                                                slang::ast::InterfacePortSymbol::IfaceConn connection) {
   std::vector<Interface_leaf> leaves;
   const auto [connected, view] = connection;
   if (!connected || (!view && port.modport.empty())) {
-    emit_unsupported(port.location,
-                     "unsupported-interface-modport",
-                     "interface port '" + std::string(port.name) + "' requires an explicitly directed modport");
+    emit_unsupported(port.location, "unsupported-interface-modport", "interface port '" + std::string(port.name) + "' requires an explicitly directed modport");
     return leaves;
   }
   const auto view_name = view ? view->name : port.modport;
-  const auto visit     = [&](auto& self, const slang::ast::Symbol& symbol, const std::string& prefix) -> void {
+  const auto visit = [&](auto& self, const slang::ast::Symbol& symbol, const std::string& prefix) -> void {
     if (const auto* array = symbol.as_if<slang::ast::InstanceArraySymbol>()) {
       // Slang stores elements in declared order. Formal and actual ranges may
       // differ; positional ordinals preserve the connection's element mapping.
@@ -66,18 +62,16 @@ std::vector<Slang_context::Interface_leaf> Slang_context::interface_port_leaves(
       return;
     }
     const auto* selected = instance->body.find(view_name);
-    const auto* modport  = selected ? selected->as_if<slang::ast::ModportSymbol>() : nullptr;
+    const auto* modport = selected ? selected->as_if<slang::ast::ModportSymbol>() : nullptr;
     if (!modport) {
       emit_unsupported(port.location, "unsupported-interface-modport", "could not resolve the connected modport");
       return;
     }
     for (const auto& member : modport->members()) {
-      const auto* mp     = member.as_if<slang::ast::ModportPortSymbol>();
+      const auto* mp = member.as_if<slang::ast::ModportPortSymbol>();
       const auto* signal = mp && mp->internalSymbol ? mp->internalSymbol->as_if<slang::ast::ValueSymbol>() : nullptr;
-      if (!signal || mp->explicitConnection
-          || (mp->direction != ArgumentDirection::In && mp->direction != ArgumentDirection::Out)) {
-        emit_unsupported(member.location,
-                         "unsupported-interface-modport",
+      if (!signal || mp->explicitConnection || (mp->direction != ArgumentDirection::In && mp->direction != ArgumentDirection::Out)) {
+        emit_unsupported(member.location, "unsupported-interface-modport",
                          "passive modports support named input/output signals only (no inout, ref, methods or expressions)");
         continue;
       }
@@ -120,10 +114,9 @@ void Slang_context::prepare_interfaces(const slang::ast::Scope& scope) {
   }
 }
 
-void Slang_context::emit_interface_io(const slang::ast::InterfacePortSymbol& port, const Lnast_nid& inputs,
-                                      const Lnast_nid& outputs) {
+void Slang_context::emit_interface_io(const slang::ast::InterfacePortSymbol& port, const Lnast_nid& inputs, const Lnast_nid& outputs) {
   const auto leaves = interface_port_leaves(port, port.getConnection());
-  auto&      ln     = *builder_.lnast;
+  auto& ln = *builder_.lnast;
   for (const bool output : {false, true}) {
     if (std::none_of(leaves.begin(), leaves.end(), [&](const auto& leaf) { return leaf.output == output; })) {
       continue;
@@ -145,8 +138,8 @@ void Slang_context::emit_interface_io(const slang::ast::InterfacePortSymbol& por
       }
       const auto* signal = leaf.signal;
       interface_signals_.insert(signal);
-      const auto ti    = tinfo(signal->getType());
-      auto       field = ln.add_child(tuple, Lnast_ntype::create_store());
+      const auto ti = tinfo(signal->getType());
+      auto field = ln.add_child(tuple, Lnast_ntype::create_store());
       ln.add_child(field, Lnast_node::create_ref(leaf.field));
       ln.add_child(field, Lnast_node::create_const("nil"));
       emit_prim_type_int(field, ti.bits, ti.is_signed);

@@ -1,8 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "job_manager.hpp"
 
-#include "host_mem.hpp"
-
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -23,6 +21,8 @@
 #include <thread>
 #include <unordered_set>
 #include <utility>
+
+#include "host_mem.hpp"
 #ifdef __linux__
 #include <sched.h>
 #else
@@ -34,16 +34,16 @@
 namespace livehd {
 namespace {
 constexpr unsigned classes = static_cast<unsigned>(Job_class::count);
-constexpr unsigned slots   = 4096;
+constexpr unsigned slots = 4096;
 struct Ticket {
   Job_manager* manager;
-  unsigned     id;
-  uint64_t     generation;
+  unsigned id;
+  uint64_t generation;
 };
 thread_local std::vector<Ticket> held;
-[[maybe_unused]] uint64_t        read_number(const char* file) {
+[[maybe_unused]] uint64_t read_number(const char* file) {
   std::ifstream f(file);
-  uint64_t      v = 0;
+  uint64_t v = 0;
   f >> v;
   return v;
 }
@@ -53,7 +53,7 @@ bool process_alive(pid_t pid) {
   }
 #ifdef __linux__
   std::ifstream f("/proc/" + std::to_string(pid) + "/stat");
-  std::string   row;
+  std::string row;
   std::getline(f, row);
   const auto pos = row.rfind(')');
   if (pos != std::string::npos && pos + 2 < row.size() && (row[pos + 2] == 'Z' || row[pos + 2] == 'X')) {
@@ -65,7 +65,7 @@ bool process_alive(pid_t pid) {
 uint64_t rss_of(pid_t pid) {
 #ifdef __linux__
   std::ifstream f("/proc/" + std::to_string(pid) + "/statm");
-  uint64_t      vm = 0, rss = 0;
+  uint64_t vm = 0, rss = 0;
   f >> vm >> rss;
   return rss * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
 #else
@@ -77,8 +77,8 @@ uint64_t sat_add(uint64_t a, uint64_t b) { return b > UINT64_MAX - a ? UINT64_MA
 struct Lock {
   std::atomic<unsigned>& word;
   explicit Lock(std::atomic<unsigned>& w) : word(w) {
-    const auto owner    = static_cast<unsigned>(getpid());
-    unsigned   expected = 0;
+    const auto owner = static_cast<unsigned>(getpid());
+    unsigned expected = 0;
     while (!word.compare_exchange_weak(expected, owner, std::memory_order_acquire)) {
       // A forked solver may be SIGKILLed while updating admission state.
       // Recover its lock after process death instead of wedging every class.
@@ -95,9 +95,9 @@ static_assert(std::atomic<unsigned>::is_always_lock_free);
 }  // namespace
 uint64_t process_rss(pid_t pid) { return rss_of(pid); }
 uint64_t process_tree_rss(pid_t root) {
-  std::vector<pid_t>        pending{root};
+  std::vector<pid_t> pending{root};
   std::unordered_set<pid_t> visited;
-  uint64_t                  rss = 0;
+  uint64_t rss = 0;
   while (!pending.empty()) {
     const auto pid = pending.back();
     pending.pop_back();
@@ -107,7 +107,7 @@ uint64_t process_tree_rss(pid_t root) {
     rss = sat_add(rss, rss_of(pid));
 #ifdef __linux__
     // A child spawned by a non-leader thread belongs to that thread's list.
-    std::error_code                     ec;
+    std::error_code ec;
     std::filesystem::directory_iterator threads("/proc/" + std::to_string(pid) + "/task", ec);
     for (std::filesystem::directory_iterator end; !ec && threads != end; threads.increment(ec)) {
       std::ifstream children(threads->path() / "children");
@@ -119,7 +119,7 @@ uint64_t process_tree_rss(pid_t root) {
     const int needed = proc_listchildpids(pid, nullptr, 0);
     if (needed > 0) {
       std::vector<pid_t> children(static_cast<size_t>(needed) + 16);
-      const int          count = proc_listchildpids(pid, children.data(), static_cast<int>(children.size() * sizeof(pid_t)));
+      const int count = proc_listchildpids(pid, children.data(), static_cast<int>(children.size() * sizeof(pid_t)));
       if (count > 0) {
         pending.insert(pending.end(), children.begin(), children.begin() + std::min<size_t>(count, children.size()));
       }
@@ -164,7 +164,7 @@ Host_resources host_resources() {
     }
   }
   std::ifstream mem("/proc/meminfo");
-  std::string   line;
+  std::string line;
   while (std::getline(mem, line)) {
     if (line.starts_with("MemAvailable:")) {
       unsigned long long kb = 0;
@@ -186,26 +186,26 @@ Host_resources host_resources() {
     h.available = static_cast<uint64_t>(vm.free_count + vm.inactive_count) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
   }
 #endif
-  h.rss    = rss_of(getpid());
+  h.rss = rss_of(getpid());
   h.budget = livehd::cost::configured_budget_bytes();  // net of the other lhd processes on the host
   return h;
 }
 struct Job_manager::Shared {
-  std::atomic<unsigned>          lock{0};
-  unsigned                       ceiling = 1, active = 0;
-  uint64_t                       generation = 0, reserved = 0, baseline = 0;
-  pid_t                          root = 0;
+  std::atomic<unsigned> lock{0};
+  unsigned ceiling = 1, active = 0;
+  uint64_t generation = 0, reserved = 0, baseline = 0;
+  pid_t root = 0;
   std::array<Job_stats, classes> stats{};
   struct Entry {
     std::atomic<bool> active{false}, paused{false};
-    Job_class         cls{};
-    unsigned          threads = 1;
-    uint64_t          units = 0, predicted = 0, baseline = 0, generation = 0;
-    pid_t             owner = 0, parent = 0;
+    Job_class cls{};
+    unsigned threads = 1;
+    uint64_t units = 0, predicted = 0, baseline = 0, generation = 0;
+    pid_t owner = 0, parent = 0;
   };
   std::array<Entry, slots> entries{};
-  void                     reap_dead() {
-    active   = 0;
+  void reap_dead() {
+    active = 0;
     reserved = 0;
     for (auto& stat : stats) {
       stat.active = 0;
@@ -234,11 +234,11 @@ struct Job_manager::Shared {
     // loadavg already includes our running work. Remove that occupancy before
     // estimating spare capacity, so our own jobs do not shrink the pool twice.
     const double external = std::max(0.0, h.load - active);
-    const auto   capacity = std::max(1.0, static_cast<double>(h.cpus) - std::ceil(external));
+    const auto capacity = std::max(1.0, static_cast<double>(h.cpus) - std::ceil(external));
     if (active + threads > capacity) {
       return false;
     }
-    uint64_t           actual = getpid() == root ? h.rss : rss_of(root);
+    uint64_t actual = getpid() == root ? h.rss : rss_of(root);
     std::vector<pid_t> seen;
     for (const auto& e : entries) {
       if ((e.active || e.paused) && e.owner != root && e.owner > 0 && std::find(seen.begin(), seen.end(), e.owner) == seen.end()) {
@@ -283,9 +283,9 @@ Job_manager::Job_manager(Probe probe, int inherited_fd, bool share_across_exec) 
     shared_ = static_cast<Shared*>(p);
     return;
   }
-  shared_                          = new (p) Shared{};
-  shared_->root                    = getpid();
-  shared_->ceiling                 = std::min(slots, available_cpus());
+  shared_ = new (p) Shared{};
+  shared_->root = getpid();
+  shared_->ceiling = std::min(slots, available_cpus());
   shared_->stats[0].bytes_per_unit = 256;
   shared_->stats[1].bytes_per_unit = 2048;
   shared_->stats[2].bytes_per_unit = 4096;
@@ -321,7 +321,7 @@ unsigned Job_manager::ceiling() const {
 }
 bool Job_manager::nested() const { return getpid() != shared_->root; }
 bool Job_manager::owns_slot() const {
-  Lock       lock(shared_->lock);
+  Lock lock(shared_->lock);
   const auto self = getpid();
   for (const auto& ticket : held) {
     if (ticket.manager == this) {
@@ -350,8 +350,8 @@ Job_slot::Job_slot(Job_slot&& o) noexcept : manager_(std::exchange(o.manager_, n
 Job_slot& Job_slot::operator=(Job_slot&& o) noexcept {
   if (this != &o) {
     complete();
-    manager_    = std::exchange(o.manager_, nullptr);
-    id_         = o.id_;
+    manager_ = std::exchange(o.manager_, nullptr);
+    id_ = o.id_;
     generation_ = o.generation_;
   }
   return *this;
@@ -375,15 +375,14 @@ void Job_slot::complete(uint64_t peak) {
   }
 }
 uint64_t Job_stats::predicted_bytes(uint64_t units) const {
-  return static_cast<uint64_t>(
-      std::min<double>(static_cast<double>(UINT64_MAX / 2), (64ull << 20) + std::max<uint64_t>(1, units) * bytes_per_unit));
+  return static_cast<uint64_t>(std::min<double>(static_cast<double>(UINT64_MAX / 2), (64ull << 20) + std::max<uint64_t>(1, units) * bytes_per_unit));
 }
 Job_slot Job_manager::try_acquire(Job_class cls, uint64_t units, uint64_t prediction, bool record_queue, unsigned reserve_cpus, unsigned threads) {
   if (!threads || threads > slots) {
     return {};
   }
   const auto host = probe_();
-  Lock       lock(shared_->lock);
+  Lock lock(shared_->lock);
   shared_->reap_dead();
   auto& stat = shared_->stats[static_cast<unsigned>(cls)];
   if (!prediction) {
@@ -413,14 +412,14 @@ Job_slot Job_manager::try_acquire(Job_class cls, uint64_t units, uint64_t predic
     if (!shared_->active) {
       shared_->baseline = host.rss;
     }
-    e.cls        = cls;
-    e.threads    = threads;
-    e.units      = std::max<uint64_t>(1, units);
-    e.predicted  = prediction;
-    e.baseline   = host.rss;
+    e.cls = cls;
+    e.threads = threads;
+    e.units = std::max<uint64_t>(1, units);
+    e.predicted = prediction;
+    e.baseline = host.rss;
     e.generation = ++shared_->generation;
-    e.owner      = getpid();
-    e.parent     = getppid();
+    e.owner = getpid();
+    e.parent = getppid();
     // Publish only after metadata is complete; killed owners cannot leave
     // a half-filled reservation visible to lock recovery.
     e.active.store(true, std::memory_order_release);
@@ -450,7 +449,7 @@ void Job_manager::adopt(unsigned id, uint64_t generation, pid_t pid) {
   auto& e = shared_->entries[id];
   if (e.generation == generation) {
     e.parent = pid == getpid() ? getppid() : getpid();
-    e.owner  = pid;
+    e.owner = pid;
   }
 }
 void Job_manager::release(unsigned id, uint64_t generation, uint64_t peak) {
@@ -479,7 +478,7 @@ void Job_manager::release(unsigned id, uint64_t generation, uint64_t peak) {
   const auto rss = observed_rss;
   if (rss > e.baseline) {
     const double observed = static_cast<double>(rss - e.baseline) / e.units / std::max(1u, stat.active + 1);
-    stat.bytes_per_unit   = 0.75 * stat.bytes_per_unit + 0.25 * observed;
+    stat.bytes_per_unit = 0.75 * stat.bytes_per_unit + 0.25 * observed;
   }
   e.active = e.paused = false;
 }
@@ -489,18 +488,13 @@ std::array<Job_stats, classes> Job_manager::stats() const {
   return shared_->stats;
 }
 void Job_manager::report() const {
-  const auto  all     = stats();
+  const auto all = stats();
   const char* names[] = {"formal", "sim_compile", "usyn", "place_explore"};
   for (unsigned i = 0; i < classes; ++i) {
     if (all[i].admitted) {
-      std::printf("jobs[stats]: %s %llu admitted, %u peak, %llu queued, %llu memory waits, %llu CPU waits, %.1f bytes/unit\n",
-                  names[i],
-                  static_cast<unsigned long long>(all[i].admitted),
-                  all[i].peak,
-                  static_cast<unsigned long long>(all[i].queued),
-                  static_cast<unsigned long long>(all[i].memory_waits),
-                  static_cast<unsigned long long>(all[i].cpu_waits),
-                  all[i].bytes_per_unit);
+      std::printf("jobs[stats]: %s %llu admitted, %u peak, %llu queued, %llu memory waits, %llu CPU waits, %.1f bytes/unit\n", names[i],
+                  static_cast<unsigned long long>(all[i].admitted), all[i].peak, static_cast<unsigned long long>(all[i].queued),
+                  static_cast<unsigned long long>(all[i].memory_waits), static_cast<unsigned long long>(all[i].cpu_waits), all[i].bytes_per_unit);
     }
   }
 }
@@ -544,8 +538,8 @@ bool Job_manager::suspend_child(pid_t child) {
 Job_manager::Yield::Yield(Job_manager& manager) : manager_(manager) {
   Lock lock(manager_.shared_->lock);
   manager_.shared_->reap_dead();
-  const auto self  = getpid();
-  auto       pause = [&](unsigned id) {
+  const auto self = getpid();
+  auto pause = [&](unsigned id) {
     auto& e = manager_.shared_->entries[id];
     e.active = false;
     e.paused = true;
@@ -574,7 +568,7 @@ Job_manager::Yield::Yield(Job_manager& manager) : manager_(manager) {
 }
 bool Job_manager::resume(unsigned id, uint64_t generation) {
   const auto h = probe_();
-  Lock       lock(shared_->lock);
+  Lock lock(shared_->lock);
   shared_->reap_dead();
   auto& e = shared_->entries[id];
   if (e.generation != generation || !e.paused) {
@@ -589,7 +583,7 @@ bool Job_manager::resume(unsigned id, uint64_t generation) {
   shared_->active += e.threads;
   auto& stat = shared_->stats[static_cast<unsigned>(e.cls)];
   ++stat.active;
-  stat.peak         = std::max(stat.peak, stat.active);
+  stat.peak = std::max(stat.peak, stat.active);
   shared_->reserved = sat_add(shared_->reserved, e.predicted);
   return true;
 }

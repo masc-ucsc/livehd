@@ -11,8 +11,8 @@
 #include "pin_escape_guard.hpp"
 
 namespace livehd::placement {
-std::vector<Preroute_binding> bind_preroute(const physical::Floorplan& frame, const physical::Parasitics& rc,
-                                            const Preroute_design& snapshot, const std::set<std::string>& dont_touch_pins) {
+std::vector<Preroute_binding> bind_preroute(const physical::Floorplan& frame, const physical::Parasitics& rc, const Preroute_design& snapshot,
+                                            const std::set<std::string>& dont_touch_pins) {
   const auto& d = snapshot.design;
   d.validate();
   if (snapshot.pin_labels.size() != d.pin2node.size()) {
@@ -37,7 +37,7 @@ std::vector<Preroute_binding> bind_preroute(const physical::Floorplan& frame, co
   validate_protected(dont_touch_pins);
   // Endpoint sets, rather than a presumed first pin or generated DEF net name,
   // establish correspondence. This also catches a stale snapshot after repair.
-  using Pins              = std::vector<std::string>;
+  using Pins = std::vector<std::string>;
   const auto canonicalize = [](Pins& pins) {
     std::sort(pins.begin(), pins.end());
     return std::adjacent_find(pins.begin(), pins.end()) == pins.end();
@@ -71,13 +71,12 @@ std::vector<Preroute_binding> bind_preroute(const physical::Floorplan& frame, co
     if (!canonicalize(pins)) {
       throw std::invalid_argument("duplicate pre-route RC endpoint");
     }
-    if (!std::binary_search(pins.begin(), pins.end(), rc.nets[n].driver) || pins.size() < 2
-        || !rc_nets.emplace(std::move(pins), n).second) {
+    if (!std::binary_search(pins.begin(), pins.end(), rc.nets[n].driver) || pins.size() < 2 || !rc_nets.emplace(std::move(pins), n).second) {
       throw std::invalid_argument("invalid or ambiguous pre-route RC net");
     }
   }
   std::vector<Preroute_binding> result;
-  std::set<size_t>              used_demand, used_rc;
+  std::set<size_t> used_demand, used_rc;
   for (size_t n = 0; n < frame.nets.size(); ++n) {
     const auto& net = frame.nets[n];
     if (net.connections.size() < 2) {
@@ -92,15 +91,14 @@ std::vector<Preroute_binding> bind_preroute(const physical::Floorplan& frame, co
         throw std::invalid_argument("invalid pre-route physical endpoint identity");
       }
       pins.push_back(label);
-      tie           |= snapshot.tie_pins.contains(label);
+      tie |= snapshot.tie_pins.contains(label);
       protected_net |= snapshot.dont_touch_pins.contains(label) || dont_touch_pins.contains(label);
     }
     if (!canonicalize(pins)) {
       throw std::invalid_argument("duplicate pre-route physical endpoint");
     }
     const auto demand = demand_nets.find(pins), timing = rc_nets.find(pins);
-    if (demand == demand_nets.end() || timing == rc_nets.end() || !used_demand.insert(demand->second).second
-        || !used_rc.insert(timing->second).second) {
+    if (demand == demand_nets.end() || timing == rc_nets.end() || !used_demand.insert(demand->second).second || !used_rc.insert(timing->second).second) {
       throw std::invalid_argument("pre-route physical, timing and demand nets do not correspond");
     }
     result.push_back({n, demand->second, timing->second, false, false, tie, protected_net});
@@ -117,7 +115,7 @@ std::string preroute_span_exclusion(const DreamPlace::native::Design& design, si
   }
   double xl = std::numeric_limits<double>::infinity(), yl = xl, xh = -xl, yh = -xl;
   for (int i = design.flat_net2pin_start.at(net); i < design.flat_net2pin_start.at(net + 1); ++i) {
-    const auto   pin = design.flat_net2pin.at(i), node = design.pin2node.at(pin);
+    const auto pin = design.flat_net2pin.at(i), node = design.pin2node.at(pin);
     const double x = design.node_x.at(node) + design.pin_offset_x.at(pin);
     const double y = design.node_y.at(node) + design.pin_offset_y.at(pin);
     if (!std::isfinite(x) || !std::isfinite(y)) {
@@ -137,17 +135,15 @@ std::string preroute_span_exclusion(const DreamPlace::native::Design& design, si
   return {};
 }
 
-Preroute_record preroute_record(const physical::Floorplan& frame, const physical::Parasitics& rc, const Preroute_binding& b,
-                                std::string reason) {
-  const auto&     net = frame.nets.at(b.physical_net);
+Preroute_record preroute_record(const physical::Floorplan& frame, const physical::Parasitics& rc, const Preroute_binding& b, std::string reason) {
+  const auto& net = frame.nets.at(b.physical_net);
   Preroute_record record{net.name, std::move(reason)};
-  record.pin_count           = net.connections.size();
+  record.pin_count = net.connections.size();
   record.estimated_length_um = rc.nets.at(b.rc_net).wire_length_um;
   return record;
 }
-static Preroute_result preroute_impl(const physical::Technology& tech, const physical::Floorplan& frame,
-                                     const physical::Parasitics& rc, const Preroute_design& snapshot,
-                                     const std::vector<Preroute_binding>& bindings, const Route_technology_rc& wire,
+static Preroute_result preroute_impl(const physical::Technology& tech, const physical::Floorplan& frame, const physical::Parasitics& rc,
+                                     const Preroute_design& snapshot, const std::vector<Preroute_binding>& bindings, const Route_technology_rc& wire,
                                      timing::Whatif& timer, const Preroute_options& options, bool require_all) {
   const auto& design = snapshot.design;
   design.validate();
@@ -169,15 +165,14 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
   std::set<size_t> net_indices, demand_indices, rc_indices;
   for (const auto& b : bindings) {
     if (b.physical_net >= frame.nets.size() || b.demand_net >= design.net_mask.size() || b.rc_net >= rc.nets.size()
-        || !net_indices.insert(b.physical_net).second || !demand_indices.insert(b.demand_net).second
-        || !rc_indices.insert(b.rc_net).second) {
+        || !net_indices.insert(b.physical_net).second || !demand_indices.insert(b.demand_net).second || !rc_indices.insert(b.rc_net).second) {
       throw std::invalid_argument("invalid or duplicate pre-route net mapping");
     }
   }
-  const auto      route_profile = signal_route_profile(physical::resolve_tech_profile(tech, options.tech_profile), tech);
-  auto            phase_start   = std::chrono::steady_clock::now();
+  const auto route_profile = signal_route_profile(physical::resolve_tech_profile(tech, options.tech_profile), tech);
+  auto phase_start = std::chrono::steady_clock::now();
   Preroute_result result{frame, rc, {}, {}};
-  const auto      phase = [&](const char* name) {
+  const auto phase = [&](const char* name) {
     const auto now = std::chrono::steady_clock::now();
     result.timings_ms.emplace(name, elapsed_ms(phase_start, now));
     phase_start = now;
@@ -188,11 +183,11 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
   }
   std::optional<physical::Floorplan> completed_grid;
   // Deferred PG publishes the last grid that admitted every accepted route.
-  const auto                         publish_grid = [&] {
+  const auto publish_grid = [&] {
     if (completed_grid) {
       result.frame.special_nets = std::move(completed_grid->special_nets);
-      result.frame.vias         = std::move(completed_grid->vias);
-      result.frame.terminals    = std::move(completed_grid->terminals);
+      result.frame.vias = std::move(completed_grid->vias);
+      result.frame.terminals = std::move(completed_grid->terminals);
     }
   };
   if (options.deferred_pg) {
@@ -209,13 +204,13 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
     }
   };
   std::optional<physical::Routing_occupancy> occupancy_storage;
-  std::unique_ptr<Route_capacity>            capacity;
-  std::unique_ptr<Pin_escape_guard>          pin_escapes;
+  std::unique_ptr<Route_capacity> capacity;
+  std::unique_ptr<Pin_escape_guard> pin_escapes;
   const bool has_signal_wires = std::ranges::any_of(frame.nets, [](const auto& net) { return !net.wires.empty(); });
   try {
     checkpoint();
     std::optional<physical::Routing_occupancy> static_occupancy;
-    std::vector<physical::Shape>               existing_shapes;
+    std::vector<physical::Shape> existing_shapes;
     if (has_signal_wires) {
       for (const auto& net : frame.nets) {
         checkpoint();
@@ -226,12 +221,8 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
       // Capacity excludes signal wires from static obstructions, then reserves
       // their tracks separately. Decode the much larger cell/PG geometry once;
       // the working copy receives signal shapes for net-aware route checking.
-      static_occupancy.emplace(physical::routing_occupancy(tech,
-                                                           frame,
-                                                           frame.dbu,
-                                                           checkpoint,
-                                                           options.power_grid_occupancy.get(),
-                                                           physical::Signal_wires::exclude));
+      static_occupancy.emplace(
+          physical::routing_occupancy(tech, frame, frame.dbu, checkpoint, options.power_grid_occupancy.get(), physical::Signal_wires::exclude));
       occupancy_storage.emplace(*static_occupancy);
       checkpoint();
       for (const auto& net : frame.nets) {
@@ -243,8 +234,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
         });
       }
     } else {
-      occupancy_storage.emplace(
-          physical::routing_occupancy(tech, result.frame, frame.dbu, checkpoint, options.power_grid_occupancy.get()));
+      occupancy_storage.emplace(physical::routing_occupancy(tech, result.frame, frame.dbu, checkpoint, options.power_grid_occupancy.get()));
     }
     auto& occupancy = *occupancy_storage;
     if (options.deferred_pg) {
@@ -263,11 +253,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
         capacity = options.capacity_seed->instantiate(tech, result.frame, options.capacity, checkpoint);
       }
       if (!capacity) {
-        capacity = std::make_unique<Route_capacity>(tech,
-                                                    result.frame,
-                                                    static_occupancy ? *static_occupancy : occupancy,
-                                                    options.capacity,
-                                                    checkpoint);
+        capacity = std::make_unique<Route_capacity>(tech, result.frame, static_occupancy ? *static_occupancy : occupancy, options.capacity, checkpoint);
       }
       capacity->reserve_existing(existing_shapes);
     }
@@ -279,13 +265,12 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
     phase("setup_work_budget");
     for (const auto& b : bindings) {
       const bool unaligned = options.straight_only && !options.straight_routes.contains(frame.nets[b.physical_net].name);
-      result.records.push_back(
-          preroute_record(frame, rc, b, unaligned ? "no retained two-pin SAT alignment" : "stage work budget"));
+      result.records.push_back(preroute_record(frame, rc, b, unaligned ? "no retained two-pin SAT alignment" : "stage work budget"));
     }
     publish_grid();
     return result;
   }
-  auto&               occupancy = *occupancy_storage;
+  auto& occupancy = *occupancy_storage;
   std::vector<size_t> realized_nets;
   if (has_signal_wires) {
     std::map<std::string, size_t> pin_net;
@@ -308,8 +293,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
         }
         demand_net = found->second;
       }
-      if (!demand_net
-          || pins.size() != size_t(design.flat_net2pin_start.at(*demand_net + 1) - design.flat_net2pin_start.at(*demand_net))) {
+      if (!demand_net || pins.size() != size_t(design.flat_net2pin_start.at(*demand_net + 1) - design.flat_net2pin_start.at(*demand_net))) {
         throw std::invalid_argument("existing fixed wire does not cover its complete demand net");
       }
       realized_nets.push_back(*demand_net);
@@ -326,7 +310,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
 
   // Route commitment locks entire endpoint instances. Include their other
   // connected data pins so a safe pin cannot strand an unrelated critical path.
-  const auto            expired = [&] { return options.timing.work.spend(); };
+  const auto expired = [&] { return options.timing.work.spend(); };
   std::set<std::string> excluded_timing_pins;
   for (size_t n = 0; n < design.net_mask.size(); ++n) {
     if (expired()) {
@@ -367,15 +351,15 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
     }
   }
   struct Candidate {
-    Preroute_binding      binding;
-    double                length, slack, setup_slack;
+    Preroute_binding binding;
+    double length, slack, setup_slack;
     std::set<std::string> lock_pins;
-    bool                  critical = false;
+    bool critical = false;
   };
   std::vector<Candidate> candidates;
   for (const auto& b : bindings) {
-    const auto& net    = frame.nets[b.physical_net];
-    const auto  reject = [&](std::string reason) { result.records.push_back(preroute_record(frame, rc, b, std::move(reason))); };
+    const auto& net = frame.nets[b.physical_net];
+    const auto reject = [&](std::string reason) { result.records.push_back(preroute_record(frame, rc, b, std::move(reason))); };
     if (options.straight_only && !options.straight_routes.contains(net.name)) {
       reject("no retained two-pin SAT alignment");
       continue;
@@ -392,7 +376,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
       reject("not an unwired signal net");
       continue;
     }
-    bool                  eligible = true;
+    bool eligible = true;
     std::set<std::string> physical_pins;
     for (const auto& p : net.connections) {
       const auto cell = cells.find(p.instance);
@@ -444,7 +428,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
       const auto& related = cell_timing_pins[pin.instance];
       lock_pins.insert(related.begin(), related.end());
     }
-    double slack       = std::numeric_limits<double>::infinity();
+    double slack = std::numeric_limits<double>::infinity();
     double setup_slack = std::numeric_limits<double>::infinity();
     for (const auto& p : lock_pins) {
       const auto t = timer.pin(p);
@@ -453,7 +437,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
         break;
       }
       setup_slack = std::min(setup_slack, *t.slack);
-      slack       = std::min({slack, *t.slack - options.timing.setup_margin_ps, *t.hold_slack - options.timing.hold_margin_ps});
+      slack = std::min({slack, *t.slack - options.timing.setup_margin_ps, *t.hold_slack - options.timing.hold_margin_ps});
     }
     if (!eligible || slack < 0) {
       reject("initial setup/hold margin");
@@ -477,19 +461,10 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
         // Deferred channels remove supply shapes. Reserving escapes against the
         // complete grid is conservative when those channels are subsequently cut.
         auto full_grid_occupancy = physical::routing_occupancy(tech, *completed_grid, frame.dbu, checkpoint);
-        pin_escapes              = std::make_unique<Pin_escape_guard>(tech,
-                                                         *completed_grid,
-                                                         full_grid_occupancy,
-                                                         options.access_candidates,
-                                                         checkpoint,
-                                                         route_profile.access);
+        pin_escapes
+            = std::make_unique<Pin_escape_guard>(tech, *completed_grid, full_grid_occupancy, options.access_candidates, checkpoint, route_profile.access);
       } else {
-        pin_escapes = std::make_unique<Pin_escape_guard>(tech,
-                                                         result.frame,
-                                                         occupancy,
-                                                         options.access_candidates,
-                                                         checkpoint,
-                                                         route_profile.access);
+        pin_escapes = std::make_unique<Pin_escape_guard>(tech, result.frame, occupancy, options.access_candidates, checkpoint, route_profile.access);
       }
       phase("pin_escape_setup");
       checkpoint();
@@ -507,17 +482,14 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
       candidate.critical = options.critical_nets->contains(frame.nets[candidate.binding.physical_net].name);
     }
   } else if (options.straight_only && options.critical_fraction > 0) {
-    std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
-      return a.setup_slack < b.setup_slack;
-    });
+    std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.setup_slack < b.setup_slack; });
     const auto count = size_t(std::ceil(options.critical_fraction * candidates.size()));
     for (size_t i = 0; i < count; ++i) {
       candidates[i].critical = true;
     }
   }
-  std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
-    return a.length != b.length ? a.length < b.length : a.slack > b.slack;
-  });
+  std::stable_sort(candidates.begin(), candidates.end(),
+                   [](const auto& a, const auto& b) { return a.length != b.length ? a.length < b.length : a.slack > b.slack; });
   // Setup already required all existing signal wiring to be FIXED.
   std::set<std::string> locked;
   for (const auto& net : frame.nets) {
@@ -538,16 +510,16 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
   const auto mark = timer.mark();
   try {
     for (const auto& candidate : candidates) {
-      const auto& b       = candidate.binding;
-      auto&       net     = result.frame.nets[b.physical_net];
-      auto        record  = preroute_record(frame, rc, b, {});
-      const auto  attempt = [&] {
+      const auto& b = candidate.binding;
+      auto& net = result.frame.nets[b.physical_net];
+      auto record = preroute_record(frame, rc, b, {});
+      const auto attempt = [&] {
         if (expired()) {
           record.reason = "stage work budget";
           return;
         }
         // One net's allowance inside the stage's: used up when either is.
-        const auto net_work    = options.timing.work.child("pre-route net", options.per_net_work);
+        const auto net_work = options.timing.work.child("pre-route net", options.per_net_work);
         const auto net_expired = [&] {
           if (!net_work.spend()) {
             return false;
@@ -564,12 +536,12 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
           }
           return pins;
         };
-        record.attempted           = true;
-        auto       operation_start = std::chrono::steady_clock::now();
-        const auto measured        = [&](const char* name) {
-          const auto now           = std::chrono::steady_clock::now();
-          record.timings_ms[name]  += elapsed_ms(operation_start, now);
-          operation_start          = now;
+        record.attempted = true;
+        auto operation_start = std::chrono::steady_clock::now();
+        const auto measured = [&](const char* name) {
+          const auto now = std::chrono::steady_clock::now();
+          record.timings_ms[name] += elapsed_ms(operation_start, now);
+          operation_start = now;
         };
         const auto remaining = demand.without(b.demand_net);
         measured("remaining_demand");
@@ -580,7 +552,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
           const auto demand_check = capacity->precheck_demand(remaining.remaining);
           measured("demand_precheck");
           if (!demand_check.legal) {
-            record.reason          = demand_check.reason;
+            record.reason = demand_check.reason;
             record.capacity_detail = demand_check.detail;
             return;
           }
@@ -612,7 +584,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
         }
         struct Layer_candidate {
           Signal_route_geometry geometry;
-          double                score;
+          double score;
         };
         std::vector<Layer_candidate> alternatives;
         for (auto& proposed : proposals.candidates) {
@@ -630,10 +602,10 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
             auto trial = net;
             trial.wires.push_back({"FIXED", alternative.geometry.paths});
             try {
-              const auto pins   = rc_pins(alternative.geometry);
+              const auto pins = rc_pins(alternative.geometry);
               const auto actual = routed_rc(tech, result.frame, trial, rc.nets[b.rc_net].driver, pins, wire, &route_components);
-              auto       limits = options.timing;
-              limits.work       = net_work;
+              auto limits = options.timing;
+              limits.work = net_work;
               const auto timing = check_preroute_timing(timer, result.parasitics.nets[b.rc_net], actual, {}, limits);
               if (timing.legal && timing.net_setup_slack_ps) {
                 alternative.score = *timing.net_setup_slack_ps;
@@ -642,14 +614,12 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
               // Unsupported characterization never makes an upper layer win.
             }
           }
-          std::stable_sort(alternatives.begin(), alternatives.end(), [](const auto& lhs, const auto& rhs) {
-            return lhs.score > rhs.score;
-          });
+          std::stable_sort(alternatives.begin(), alternatives.end(), [](const auto& lhs, const auto& rhs) { return lhs.score > rhs.score; });
           measured("layer_selection");
         }
         record.layer_candidates = alternatives.size();
         for (auto& alternative : alternatives) {
-          geometry            = std::move(alternative.geometry);
+          geometry = std::move(alternative.geometry);
           const auto evaluate = [&] {
             std::optional<physical::Floorplan> rule_frame;
             if (!geometry.nondefault_rules.empty()) {
@@ -657,9 +627,9 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
               apply_signal_route_rules(*rule_frame, geometry);
             }
             const auto& evaluation_frame = rule_frame ? *rule_frame : result.frame;
-            auto        trial_net        = net;
+            auto trial_net = net;
             trial_net.wires.push_back({"FIXED", geometry.paths});
-            const auto shapes       = physical::route_geometry(tech, evaluation_frame, trial_net);
+            const auto shapes = physical::route_geometry(tech, evaluation_frame, trial_net);
             const auto escape_trial = pin_escapes->check(shapes, net.name, net_expired);
             measured("pin_escape_check");
             if (!escape_trial.legal) {
@@ -668,11 +638,11 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
             }
             std::optional<Route_capacity_trial> preliminary;
             if (capacity) {
-              preliminary          = capacity->precheck(shapes);
+              preliminary = capacity->precheck(shapes);
               const auto& precheck = *preliminary;
               measured("capacity_precheck");
               if (!precheck.legal) {
-                record.reason          = precheck.reason;
+                record.reason = precheck.reason;
                 record.capacity_detail = precheck.detail;
                 return;
               }
@@ -682,13 +652,8 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
             }
             physical::Rc_net actual;
             try {
-              actual = routed_rc(tech,
-                                 evaluation_frame,
-                                 trial_net,
-                                 rc.nets[b.rc_net].driver,
-                                 rc_pins(geometry),
-                                 wire,
-                                 rule_frame ? nullptr : &route_components);
+              actual
+                  = routed_rc(tech, evaluation_frame, trial_net, rc.nets[b.rc_net].driver, rc_pins(geometry), wire, rule_frame ? nullptr : &route_components);
             } catch (const std::invalid_argument& e) {
               record.reason = e.what();
               return;
@@ -698,15 +663,15 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
               return;
             }
             std::optional<physical::Floorplan> trial_grid;
-            std::unique_ptr<Route_capacity>    trial_capacity;
-            auto*                              active_capacity = capacity.get();
+            std::unique_ptr<Route_capacity> trial_capacity;
+            auto* active_capacity = capacity.get();
             if (options.deferred_pg) {
-              auto pg_input                 = evaluation_frame;
+              auto pg_input = evaluation_frame;
               pg_input.nets[b.physical_net] = trial_net;
               try {
-                const auto profile                        = reserve_power_grid_channels(tech, pg_input, *options.deferred_pg);
-                trial_grid                                = make_power_grid(tech, pg_input, profile, nullptr, true);
-                auto                         static_frame = *trial_grid;
+                const auto profile = reserve_power_grid_channels(tech, pg_input, *options.deferred_pg);
+                trial_grid = make_power_grid(tech, pg_input, profile, nullptr, true);
+                auto static_frame = *trial_grid;
                 std::vector<physical::Shape> realized;
                 for (size_t n = 0; n < static_frame.nets.size(); ++n) {
                   auto& wired = static_frame.nets[n];
@@ -717,7 +682,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
                   wired.wires.clear();
                 }
                 const auto blocked = physical::routing_occupancy(tech, static_frame, frame.dbu);
-                trial_capacity     = std::make_unique<Route_capacity>(tech, static_frame, blocked, options.capacity);
+                trial_capacity = std::make_unique<Route_capacity>(tech, static_frame, blocked, options.capacity);
                 trial_capacity->reserve_existing(realized);
               } catch (const std::invalid_argument& error) {
                 record.reason = std::string("deferred PG: ") + error.what();
@@ -730,12 +695,11 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
             if (net_expired()) {
               return;
             }
-            const auto reservation = preliminary && active_capacity == capacity.get()
-                                                 ? active_capacity->check_remaining(*preliminary, remaining.remaining)
-                                                 : active_capacity->check(shapes, remaining.remaining);
+            const auto reservation = preliminary && active_capacity == capacity.get() ? active_capacity->check_remaining(*preliminary, remaining.remaining)
+                                                                                      : active_capacity->check(shapes, remaining.remaining);
             measured("capacity");
             if (!reservation.legal) {
-              record.reason          = reservation.reason;
+              record.reason = reservation.reason;
               record.capacity_detail = reservation.detail;
               return;
             }
@@ -767,7 +731,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
               completed_grid = std::move(trial_grid);
             }
             demand.commit(remaining);
-            net                              = std::move(trial_net);
+            net = std::move(trial_net);
             result.parasitics.nets[b.rc_net] = std::move(actual);
             for (const auto& p : net.connections) {
               result.frame.components[cells.at(p.instance)].place.status = physical::Status::FIXED;
@@ -778,9 +742,9 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
             record.reason.clear();
             record.capacity_detail.clear();
             record.timing_at_acceptance = timing;
-            record.accepted             = true;
-            record.vias                 = geometry.vias;
-            record.wire_length_um       = geometry.wire_length_um;
+            record.accepted = true;
+            record.vias = geometry.vias;
+            record.wire_length_um = geometry.wire_length_um;
             record.layer_wire_length_um = geometry.layer_wire_length_um;
           };
           evaluate();
@@ -801,14 +765,13 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
   publish_grid();
   return result;
 }
-Preroute_result preroute(const physical::Technology& tech, const physical::Floorplan& frame, const physical::Parasitics& rc,
-                         const Preroute_design& snapshot, const std::vector<Preroute_binding>& bindings,
-                         const Route_technology_rc& wire, timing::Whatif& timer, const Preroute_options& options) {
+Preroute_result preroute(const physical::Technology& tech, const physical::Floorplan& frame, const physical::Parasitics& rc, const Preroute_design& snapshot,
+                         const std::vector<Preroute_binding>& bindings, const Route_technology_rc& wire, timing::Whatif& timer,
+                         const Preroute_options& options) {
   return preroute_impl(tech, frame, rc, snapshot, bindings, wire, timer, options, false);
 }
-Preroute_tree_trial preroute_tree(const physical::Technology& tech, const physical::Floorplan& frame,
-                                  const physical::Parasitics& rc, const Preroute_design& snapshot,
-                                  const std::vector<Preroute_binding>& branches, const Route_technology_rc& wire,
+Preroute_tree_trial preroute_tree(const physical::Technology& tech, const physical::Floorplan& frame, const physical::Parasitics& rc,
+                                  const Preroute_design& snapshot, const std::vector<Preroute_binding>& branches, const Route_technology_rc& wire,
                                   timing::Whatif& timer, const Preroute_options& options) {
   if (branches.empty()) {
     throw std::invalid_argument("pre-route tree requires every branch binding");
@@ -829,7 +792,7 @@ Preroute_tree_trial preroute_tree(const physical::Technology& tech, const physic
       for (auto& rejected : trial.rejected_records) {
         if (rejected.accepted) {
           rejected.accepted = false;
-          rejected.reason   = "tree rollback";
+          rejected.reason = "tree rollback";
         }
       }
       return trial;
@@ -838,12 +801,10 @@ Preroute_tree_trial preroute_tree(const physical::Technology& tech, const physic
   trial.result = std::move(routed);
   return trial;
 }
-Preroute_tree_trial preroute_repeated_tree(const physical::Technology& tech, const physical::Floorplan& frame,
-                                           const physical::Parasitics& rc, const Preroute_design& snapshot,
-                                           const std::vector<Preroute_binding>& branches, const Route_technology_rc& wire,
+Preroute_tree_trial preroute_repeated_tree(const physical::Technology& tech, const physical::Floorplan& frame, const physical::Parasitics& rc,
+                                           const Preroute_design& snapshot, const std::vector<Preroute_binding>& branches, const Route_technology_rc& wire,
                                            timing::Whatif& timer, const Preroute_options& options, const physical::Rc_net& original,
-                                           const std::vector<Preroute_repeater>& repeaters,
-                                           const std::vector<std::string>&       locked) {
+                                           const std::vector<Preroute_repeater>& repeaters, const std::vector<std::string>& locked) {
   const auto branch_rc = [&](const physical::Parasitics& parasitics) {
     std::vector<physical::Rc_net> nets;
     for (const auto& binding : branches) {
@@ -852,20 +813,19 @@ Preroute_tree_trial preroute_repeated_tree(const physical::Technology& tech, con
     return nets;
   };
   for (const auto& repeater : repeaters) {
-    const auto cell = std::find_if(frame.components.begin(), frame.components.end(), [&](const auto& component) {
-      return component.name == repeater.instance;
-    });
+    const auto cell
+        = std::find_if(frame.components.begin(), frame.components.end(), [&](const auto& component) { return component.name == repeater.instance; });
     if (cell == frame.components.end() || cell->macro != repeater.master || cell->place.status != physical::Status::FIXED) {
       throw std::invalid_argument("pre-route repeater requires its reserved FIXED physical component");
     }
   }
-  auto       trial_rc = branch_rc(rc);
-  const auto initial  = check_preroute_repeater_timing(timer, original, trial_rc, repeaters, locked, options.timing);
+  auto trial_rc = branch_rc(rc);
+  const auto initial = check_preroute_repeater_timing(timer, original, trial_rc, repeaters, locked, options.timing);
   if (!initial.legal) {
     return {{}, {}, "repeater proposal: " + initial.reason};
   }
   Preroute_tree_trial result;
-  const auto          mark = timer.mark();
+  const auto mark = timer.mark();
   try {
     for (const auto& repeater : repeaters) {
       timer.add_cell(repeater.instance, repeater.master);
@@ -882,14 +842,13 @@ Preroute_tree_trial preroute_repeated_tree(const physical::Technology& tech, con
   if (!result.result) {
     return result;
   }
-  const auto final
-      = check_preroute_repeater_timing(timer, original, branch_rc(result.result->parasitics), repeaters, locked, options.timing);
+  const auto final = check_preroute_repeater_timing(timer, original, branch_rc(result.result->parasitics), repeaters, locked, options.timing);
   if (!final.legal) {
-    result.reason           = "repeater routed timing: " + final.reason;
+    result.reason = "repeater routed timing: " + final.reason;
     result.rejected_records = std::move(result.result->records);
     for (auto& record : result.rejected_records) {
       record.accepted = false;
-      record.reason   = "tree rollback: " + final.reason;
+      record.reason = "tree rollback: " + final.reason;
     }
     result.result.reset();
   }

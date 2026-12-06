@@ -12,9 +12,9 @@ namespace {
 using Color = std::pair<std::string, std::string>;
 struct Scope {
   std::map<std::string, size_t> children;
-  std::map<Color, size_t>       colors;
-  size_t                        cells = 0, uses = 0, macros = 0, parent = 0;
-  std::string                   path;
+  std::map<Color, size_t> colors;
+  size_t cells = 0, uses = 0, macros = 0, parent = 0;
+  std::string path;
 };
 
 bool similar(const Scope& a, const Scope& b) {
@@ -34,24 +34,24 @@ bool similar(const Scope& a, const Scope& b) {
 
 std::vector<std::string> repeated_chunk_scopes(const std::vector<Chunk_object>& objects, Chunk_family_summary& summary) {
   summary = {};
-  std::vector<Scope>  scopes(1);
+  std::vector<Scope> scopes(1);
   std::vector<size_t> owners;
   for (const auto& o : objects) {
     size_t scope = 0;
     for (const auto& part : fp_rep_split(o.instance)) {
       const auto [it, added] = scopes[scope].children.try_emplace(part, scopes.size());
-      const size_t next      = it->second;
+      const size_t next = it->second;
       if (added) {
         Scope child;
         child.parent = scope;
-        child.path   = scopes[scope].path.empty() ? part : scopes[scope].path + "/" + part;
+        child.path = scopes[scope].path.empty() ? part : scopes[scope].path + "/" + part;
         scopes.push_back(std::move(child));
       }
       scope = next;
     }
     owners.push_back(scope);
     for (;;) {
-      scopes[scope].cells  += o.cells;
+      scopes[scope].cells += o.cells;
       scopes[scope].macros += o.macro;
       if (!o.macro && !o.module.empty()) {
         ++scopes[scope].colors[{o.module, o.local}];
@@ -63,7 +63,7 @@ std::vector<std::string> repeated_chunk_scopes(const std::vector<Chunk_object>& 
       scope = scopes[scope].parent;
     }
   }
-  size_t              best_cells = 0;
+  size_t best_cells = 0;
   std::vector<size_t> best;
   for (const auto& parent : scopes) {
     std::vector<size_t> candidates;
@@ -85,10 +85,9 @@ std::vector<std::string> repeated_chunk_scopes(const std::vector<Chunk_object>& 
       }
     }
     for (const auto& family : families) {
-      const size_t cells
-          = std::accumulate(family.begin(), family.end(), size_t{}, [&](size_t n, auto id) { return n + scopes[id].cells; });
+      const size_t cells = std::accumulate(family.begin(), family.end(), size_t{}, [&](size_t n, auto id) { return n + scopes[id].cells; });
       if (family.size() > 1 && cells >= .30 * scopes.front().cells && cells > best_cells) {
-        best       = family;
+        best = family;
         best_cells = cells;
       }
     }
@@ -97,13 +96,13 @@ std::vector<std::string> repeated_chunk_scopes(const std::vector<Chunk_object>& 
     return {};
   }
   summary.glue_cells = scopes.front().cells - best_cells;
-  auto common        = scopes[best.front()].colors;
+  auto common = scopes[best.front()].colors;
   for (auto id : best) {
     const auto& scope = scopes[id];
     summary.members.push_back({scope.path, scope.cells, scope.macros, scope.colors.size()});
     for (auto& [key, count] : common) {
       const auto it = scope.colors.find(key);
-      count         = it == scope.colors.end() ? 0 : std::min(count, it->second);
+      count = it == scope.colors.end() ? 0 : std::min(count, it->second);
     }
   }
   for (const auto& [key, count] : common) {

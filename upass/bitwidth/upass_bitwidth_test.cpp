@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_bitwidth.hpp"
 
@@ -46,8 +46,8 @@ TEST(LnastRangeLattice, SbitsConstantNeg1) { EXPECT_EQ(Lnast_range::constant(-1)
 
 TEST(LnastRangeLattice, SbitsRange0To15) {
   Lnast_range r;
-  r.min       = 0;
-  r.max       = 15;
+  r.min = 0;
+  r.max = 15;
   r.unbounded = false;
   EXPECT_EQ(r.get_sbits(), 5);
 }
@@ -80,12 +80,12 @@ TEST(LnastRangeLattice, SubConstants) {
 TEST(LnastRangeLattice, DivNonNegativeByDivisorIncludingZero) {
   Lnast_range a;
   a.unbounded = false;
-  a.min       = 0;
-  a.max       = (int64_t{1} << 25) - 1;
+  a.min = 0;
+  a.max = (int64_t{1} << 25) - 1;
   Lnast_range d;
   d.unbounded = false;
-  d.min       = 0;
-  d.max       = (int64_t{1} << 15) - 1;
+  d.min = 0;
+  d.max = (int64_t{1} << 15) - 1;
   const auto q = a.div(d);
   EXPECT_FALSE(q.unbounded);
   EXPECT_EQ(q.min, 0);
@@ -97,16 +97,16 @@ TEST(LnastRangeLattice, DivNonNegativeByDivisorIncludingZero) {
 TEST(LnastRangeLattice, OrKeepsSumBound) {
   Lnast_range a;
   a.unbounded = false;
-  a.min       = 0;
-  a.max       = 10;
+  a.min = 0;
+  a.max = 10;
   const auto r = a.bor(Lnast_range::unsigned_bit());
   EXPECT_FALSE(r.unbounded);
   EXPECT_EQ(r.min, 0);
   EXPECT_EQ(r.max, 11);
   Lnast_range p;
   p.unbounded = false;
-  p.min       = 0;
-  p.max       = 4;
+  p.min = 0;
+  p.max = 4;
   EXPECT_EQ(p.bor(p).max, 7);  // the cover (7) is tighter than the sum (8), so it stays
 }
 
@@ -138,14 +138,14 @@ TEST(LnastRangeLattice, JoinWithUnbounded) {
 
 TEST(LnastRangeLattice, Meet) {
   Lnast_range a;
-  a.min       = 1;
-  a.max       = 10;
+  a.min = 1;
+  a.max = 10;
   a.unbounded = false;
   Lnast_range b;
-  b.min       = 5;
-  b.max       = 20;
+  b.min = 5;
+  b.max = 20;
   b.unbounded = false;
-  auto r      = a.meet(b);
+  auto r = a.meet(b);
   EXPECT_FALSE(r.is_unbounded());
   EXPECT_EQ(r.min, 5);
   EXPECT_EQ(r.max, 10);
@@ -155,10 +155,10 @@ TEST(LnastRangeLattice, Meet) {
 
 TEST(LnastRangeLattice, NarrowerThan) {
   Lnast_range wide;
-  wide.min       = 0;
-  wide.max       = 100;
+  wide.min = 0;
+  wide.max = 100;
   wide.unbounded = false;
-  auto narrow    = Lnast_range::constant(42);
+  auto narrow = Lnast_range::constant(42);
   EXPECT_TRUE(narrow.is_narrower_than(wide));
   EXPECT_FALSE(wide.is_narrower_than(narrow));
 }
@@ -167,8 +167,8 @@ TEST(LnastRangeLattice, NarrowerThan) {
 
 TEST(LnastRangeLattice, ContainsBounded) {
   Lnast_range u8;  // envelope [0, 255]
-  u8.min       = 0;
-  u8.max       = 255;
+  u8.min = 0;
+  u8.max = 255;
   u8.unbounded = false;
   // A non-negative 9-bit-signed value (255) is contained despite its signed
   // width exceeding 8 — the check is sign-agnostic range containment.
@@ -184,8 +184,8 @@ TEST(LnastRangeLattice, ContainsUnbounded) {
   EXPECT_TRUE(Lnast_range::make_unbounded().contains(Lnast_range::boolean()));
   // A bounded envelope never contains an unbounded value range.
   Lnast_range u8;
-  u8.min       = 0;
-  u8.max       = 255;
+  u8.min = 0;
+  u8.max = 255;
   u8.unbounded = false;
   EXPECT_FALSE(u8.contains(Lnast_range::make_unbounded()));
 }
@@ -200,10 +200,10 @@ namespace {
 
 // Build: top → stmts → assign(lhs_ref, rhs_ref_or_const)
 static std::shared_ptr<Lnast> make_simple_assign(const std::string& lhs, const std::string& rhs, bool rhs_is_const = false) {
-  auto ln    = std::make_shared<Lnast>("bw_test");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("bw_test");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
-  auto asgn  = ln->add_child(stmts, Lnast_ntype::create_store());
+  auto asgn = ln->add_child(stmts, Lnast_ntype::create_store());
   ln->add_child(asgn, Lnast_node::create_ref(lhs));
   if (rhs_is_const) {
     ln->add_child(asgn, Lnast_node::create_const(rhs));
@@ -214,12 +214,12 @@ static std::shared_ptr<Lnast> make_simple_assign(const std::string& lhs, const s
 }
 
 // Build: top → stmts → plus(c, a, b)
-static std::shared_ptr<Lnast> make_plus(const std::string& lhs, const std::string& rhs1, const std::string& rhs2,
-                                        bool r1_const = false, bool r2_const = false) {
-  auto ln    = std::make_shared<Lnast>("bw_plus_test");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+static std::shared_ptr<Lnast> make_plus(const std::string& lhs, const std::string& rhs1, const std::string& rhs2, bool r1_const = false,
+                                        bool r2_const = false) {
+  auto ln = std::make_shared<Lnast>("bw_plus_test");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
-  auto plus  = ln->add_child(stmts, Lnast_ntype::create_plus());
+  auto plus = ln->add_child(stmts, Lnast_ntype::create_plus());
   ln->add_child(plus, Lnast_node::create_ref(lhs));
   if (r1_const) {
     ln->add_child(plus, Lnast_node::create_const(rhs1));
@@ -236,7 +236,7 @@ static std::shared_ptr<Lnast> make_plus(const std::string& lhs, const std::strin
 
 // Run bitwidth pass only on an LNAST using the runner.
 static void run_bw(const std::shared_ptr<Lnast>& ln) {
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"bitwidth"});
   runner.run();
   // Commit the staging tree back (and its name pool — names are pool-relative).
@@ -250,7 +250,7 @@ TEST(BitwidthIntegration, ConstAssign) {
   auto ln = make_simple_assign("c", "3", /*rhs_is_const=*/true);
   run_bw(ln);
   const auto& meta = ln->bw_meta().ranges;
-  auto        it   = meta.find("c");
+  auto it = meta.find("c");
   ASSERT_NE(it, meta.end()) << "Expected 'c' in bw_meta";
   EXPECT_FALSE(it->second.unbounded);
   EXPECT_EQ(it->second.min, 3);
@@ -258,14 +258,14 @@ TEST(BitwidthIntegration, ConstAssign) {
 }
 
 TEST(BitwidthIntegration, QuotedScalarReassignment) {
-  auto       ln    = make_simple_assign("`status.mode`", "3", true);
+  auto ln = make_simple_assign("`status.mode`", "3", true);
   const auto stmts = ln->get_first_child(ln->get_root());
   const auto store = ln->add_child(stmts, Lnast_ntype::create_store());
   ln->add_child(store, Lnast_node::create_ref("`status.mode`"));
   ln->add_child(store, Lnast_node::create_const("0"));
   run_bw(ln);
   const auto& ranges = ln->bw_meta().ranges;
-  const auto  it     = ranges.find("`status.mode`");
+  const auto it = ranges.find("`status.mode`");
   ASSERT_NE(it, ranges.end());
   EXPECT_FALSE(it->second.unbounded);
   EXPECT_EQ(it->second.min, 0);
@@ -277,7 +277,7 @@ TEST(BitwidthIntegration, PlusTwoConsts) {
   auto ln = make_plus("c", "3", "5", true, true);
   run_bw(ln);
   const auto& meta = ln->bw_meta().ranges;
-  auto        it   = meta.find("c");
+  auto it = meta.find("c");
   ASSERT_NE(it, meta.end()) << "Expected 'c' in bw_meta after plus(3,5)";
   EXPECT_FALSE(it->second.unbounded);
   EXPECT_EQ(it->second.min, 8);
@@ -289,7 +289,7 @@ TEST(BitwidthIntegration, PlusUnknownRef) {
   auto ln = make_plus("c", "a", "5", false, true);
   run_bw(ln);
   const auto& meta = ln->bw_meta().ranges;
-  auto        it   = meta.find("c");
+  auto it = meta.find("c");
   // c may be absent (unbounded = never stored) or explicitly unbounded.
   if (it != meta.end()) {
     EXPECT_TRUE(it->second.unbounded) << "c should be unbounded";
@@ -299,17 +299,17 @@ TEST(BitwidthIntegration, PlusUnknownRef) {
 
 // Test: Boolean result from comparison (eq) → bw_meta should be [-1,0]
 TEST(BitwidthIntegration, EqResultBoolean) {
-  auto ln    = std::make_shared<Lnast>("bw_eq_test");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("bw_eq_test");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
-  auto eq    = ln->add_child(stmts, Lnast_ntype::create_eq());
+  auto eq = ln->add_child(stmts, Lnast_ntype::create_eq());
   ln->add_child(eq, Lnast_node::create_ref("x"));
   ln->add_child(eq, Lnast_node::create_ref("a"));
   ln->add_child(eq, Lnast_node::create_ref("b"));
 
   run_bw(ln);
   const auto& meta = ln->bw_meta().ranges;
-  auto        it   = meta.find("x");
+  auto it = meta.find("x");
   ASSERT_NE(it, meta.end()) << "Expected 'x' in bw_meta after eq";
   EXPECT_EQ(it->second.min, 0);  // a compare is the hardware u1
   EXPECT_EQ(it->second.max, 1);
@@ -320,8 +320,8 @@ TEST(BitwidthIntegration, EqResultBoolean) {
 // We verify through bw_meta only (fold_ref is internal to the pass).
 TEST(BitwidthIntegration, PropagateConst) {
   // Chain: assign tmp = 3 (const), assign c = tmp (ref propagation)
-  auto ln    = std::make_shared<Lnast>("bw_chain");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("bw_chain");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
 
   auto asgn1 = ln->add_child(stmts, Lnast_ntype::create_store());
@@ -347,8 +347,8 @@ TEST(BitwidthIntegration, PropagateConst) {
 }
 
 TEST(BitwidthIntegration, RefCallArgClearsRange) {
-  auto ln    = std::make_shared<Lnast>("bw_ref_call");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("bw_ref_call");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
 
   auto asgn = ln->add_child(stmts, Lnast_ntype::create_store());
@@ -372,8 +372,7 @@ TEST(BitwidthIntegration, RefCallArgClearsRange) {
 namespace {
 // Append an attr_set node under `stmts`: attr_set ref(target) const(attr)
 // const(value).
-static void add_attr_set(const std::shared_ptr<Lnast>& ln, Lnast_nid stmts, std::string_view target, std::string_view attr,
-                         std::string_view value) {
+static void add_attr_set(const std::shared_ptr<Lnast>& ln, Lnast_nid stmts, std::string_view target, std::string_view attr, std::string_view value) {
   auto node = ln->add_child(stmts, Lnast_ntype::create_attr_set());
   ln->add_child(node, Lnast_node::create_ref(std::string{target}));
   ln->add_child(node, Lnast_node::create_const(std::string{attr}));
@@ -383,8 +382,8 @@ static void add_attr_set(const std::shared_ptr<Lnast>& ln, Lnast_nid stmts, std:
 
 // Non-bitwidth attributes (e.g. `comptime`) are ignored — no range stored.
 TEST(BitwidthAttrSet, NonBitwidthAttrIgnored) {
-  auto ln    = std::make_shared<Lnast>("bw_attr_other");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("bw_attr_other");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
   add_attr_set(ln, stmts, "x", "comptime", "true");
 
@@ -408,7 +407,7 @@ TEST(BitwidthCrossInvocation, TightenAfterReseed) {
   run_bw(ln);
   {
     const auto& meta = ln->bw_meta().ranges;
-    auto        it   = meta.find("c");
+    auto it = meta.find("c");
     if (it != meta.end()) {
       EXPECT_TRUE(it->second.unbounded) << "c should still be unbounded after first sweep";
     }
@@ -416,16 +415,16 @@ TEST(BitwidthCrossInvocation, TightenAfterReseed) {
 
   // Inject ranges for a and b into bw_meta — what a prior pass.upass call
   // would have left behind for an earlier-bounded register.
-  auto&         meta_w = ln->bw_meta();
+  auto& meta_w = ln->bw_meta();
   BitwidthEntry ea{};
-  ea.min             = 0;
-  ea.max             = 7;
-  ea.unbounded       = false;
+  ea.min = 0;
+  ea.max = 7;
+  ea.unbounded = false;
   meta_w.ranges["a"] = ea;
   BitwidthEntry eb{};
-  eb.min             = 1;
-  eb.max             = 2;
-  eb.unbounded       = false;
+  eb.min = 1;
+  eb.max = 2;
+  eb.unbounded = false;
   meta_w.ranges["b"] = eb;
 
   // Second pass: begin_iteration reloads a,b into range_map_; plus computes
@@ -433,7 +432,7 @@ TEST(BitwidthCrossInvocation, TightenAfterReseed) {
   run_bw(ln);
 
   const auto& meta = ln->bw_meta().ranges;
-  auto        it_c = meta.find("c");
+  auto it_c = meta.find("c");
   ASSERT_NE(it_c, meta.end()) << "c should be proven finite after re-seed";
   EXPECT_FALSE(it_c->second.unbounded);
   EXPECT_EQ(it_c->second.min, 1);

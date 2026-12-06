@@ -39,7 +39,7 @@ uint64_t hfile(const std::string& path) {
   if (!ifs.is_open()) {
     return fnv1a64("\x01missing");
   }
-  uint64_t          h = hash_util::kFnv1a64_offset;
+  uint64_t h = hash_util::kFnv1a64_offset;
   std::vector<char> buf(1U << 16U);
   while (ifs.read(buf.data(), static_cast<std::streamsize>(buf.size())) || ifs.gcount() != 0) {
     h = fnv1a64(std::string_view{buf.data(), static_cast<size_t>(ifs.gcount())}, h);
@@ -80,7 +80,7 @@ void jstrs(const rapidjson::Value& v, const char* key, std::vector<std::string>&
 }  // namespace
 
 Sta_cache::Sta_cache(std::string dir, uint64_t salt) : dir_(std::move(dir)), salt_(salt) {
-  const auto    path = (fs::path(dir_) / "sta_cache.json").string();
+  const auto path = (fs::path(dir_) / "sta_cache.json").string();
   std::ifstream ifs(path, std::ios::binary);
   if (!ifs.is_open()) {
     return;
@@ -93,8 +93,7 @@ Sta_cache::Sta_cache(std::string dir, uint64_t salt) : dir_(std::move(dir)), sal
     return;  // corrupt file: start over, a cache is never an oracle of record
   }
   const auto schema = d.FindMember("schema");
-  if (schema == d.MemberEnd() || !schema->value.IsInt() || schema->value.GetInt() != 1
-      || jstr(d, "salt") != std::format("{:016x}", salt_)) {
+  if (schema == d.MemberEnd() || !schema->value.IsInt() || schema->value.GetInt() != 1 || jstr(d, "salt") != std::format("{:016x}", salt_)) {
     return;  // a different timing engine / environment schema: re-time
   }
   auto regs = d.FindMember("analyses");
@@ -106,14 +105,14 @@ Sta_cache::Sta_cache(std::string dir, uint64_t salt) : dir_(std::move(dir)), sal
       continue;
     }
     Sta_record r;
-    r.time_unit          = jstr(m.value, "time_unit");
-    r.max_delay          = jnum(m.value, "max_delay", 0.0);
-    r.max_pin            = jstr(m.value, "max_pin");
-    r.block              = jstr(m.value, "block");
-    r.annotations        = jstr(m.value, "annotations");
+    r.time_unit = jstr(m.value, "time_unit");
+    r.max_delay = jnum(m.value, "max_delay", 0.0);
+    r.max_pin = jstr(m.value, "max_pin");
+    r.block = jstr(m.value, "block");
+    r.annotations = jstr(m.value, "annotations");
     r.annotation_summary = jstr(m.value, "annotation_summary");
-    r.opaque_nodes       = static_cast<uint64_t>(jnum(m.value, "opaque_nodes", 0.0));
-    r.ambiguous_nodes    = static_cast<uint64_t>(jnum(m.value, "ambiguous_nodes", 0.0));
+    r.opaque_nodes = static_cast<uint64_t>(jnum(m.value, "opaque_nodes", 0.0));
+    r.ambiguous_nodes = static_cast<uint64_t>(jnum(m.value, "ambiguous_nodes", 0.0));
     jstrs(m.value, "opaque_examples", r.opaque_examples);
     jstrs(m.value, "or_examples", r.or_examples);
     if (r.block.empty()) {
@@ -125,10 +124,10 @@ Sta_cache::Sta_cache(std::string dir, uint64_t salt) : dir_(std::move(dir)), sal
           continue;
         }
         Sta_record::Color_row row;
-        row.module       = jstr(c, "module");
-        row.color        = static_cast<int>(jnum(c, "color", 0.0));
-        row.cells        = static_cast<uint64_t>(jnum(c, "cells", 0.0));
-        row.max_arrival  = jnum(c, "max_arrival", -1.0);
+        row.module = jstr(c, "module");
+        row.color = static_cast<int>(jnum(c, "color", 0.0));
+        row.cells = static_cast<uint64_t>(jnum(c, "cells", 0.0));
+        row.max_arrival = jnum(c, "max_arrival", -1.0);
         row.critical_pin = jstr(c, "critical_pin");
         row.critical_src = jstr(c, "critical_src");
         r.colors.push_back(std::move(row));
@@ -164,8 +163,8 @@ void Sta_cache::save() {
   std::error_code ec;
   fs::create_directories(dir_, ec);
 
-  std::string out   = std::format("{{\"schema\":1,\"salt\":\"{:016x}\",\"analyses\":{{", salt_);
-  bool        first = true;
+  std::string out = std::format("{{\"schema\":1,\"salt\":\"{:016x}\",\"analyses\":{{", salt_);
+  bool first = true;
   for (const auto& key : order_) {
     auto it = recs_.find(key);
     if (it == recs_.end()) {
@@ -175,27 +174,17 @@ void Sta_cache::save() {
     if (!first) {
       out += ",";
     }
-    first  = false;
-    out   += std::format("\"{}\":{{\"time_unit\":\"{}\",\"max_delay\":{:.9g},\"max_pin\":\"{}\",\"block\":\"{}\"",
-                         jesc(key),
-                         jesc(r.time_unit),
-                         r.max_delay,
-                         jesc(r.max_pin),
-                         jesc(r.block));
-    out   += std::format(",\"annotations\":\"{}\",\"annotation_summary\":\"{}\"", jesc(r.annotations), jesc(r.annotation_summary));
-    out   += ",\"colors\":[";
+    first = false;
+    out += std::format("\"{}\":{{\"time_unit\":\"{}\",\"max_delay\":{:.9g},\"max_pin\":\"{}\",\"block\":\"{}\"", jesc(key), jesc(r.time_unit), r.max_delay,
+                       jesc(r.max_pin), jesc(r.block));
+    out += std::format(",\"annotations\":\"{}\",\"annotation_summary\":\"{}\"", jesc(r.annotations), jesc(r.annotation_summary));
+    out += ",\"colors\":[";
     for (size_t i = 0; i < r.colors.size(); ++i) {
-      const auto& c  = r.colors[i];
-      out           += std::format(
+      const auto& c = r.colors[i];
+      out += std::format(
           "{}{{\"module\":\"{}\",\"color\":{},\"cells\":{},\"max_arrival\":{:.9g},\"critical_pin\":\"{}\","
           "\"critical_src\":\"{}\"}}",
-          i != 0 ? "," : "",
-          jesc(c.module),
-          c.color,
-          c.cells,
-          c.max_arrival,
-          jesc(c.critical_pin),
-          jesc(c.critical_src));
+          i != 0 ? "," : "", jesc(c.module), c.color, c.cells, c.max_arrival, jesc(c.critical_pin), jesc(c.critical_src));
     }
     out += std::format("],\"opaque_nodes\":{},\"ambiguous_nodes\":{},\"opaque_examples\":[", r.opaque_nodes, r.ambiguous_nodes);
     for (size_t i = 0; i < r.opaque_examples.size(); ++i) {
@@ -219,8 +208,7 @@ void Sta_cache::save() {
   dirty_ = false;
 }
 
-uint64_t Sta_cache::env_hash(const std::vector<std::string>& files, std::string_view top, std::string_view hier, int margin,
-                             bool stats) {
+uint64_t Sta_cache::env_hash(const std::vector<std::string>& files, std::string_view top, std::string_view hier, int margin, bool stats) {
   // ORDER-SENSITIVE, deliberately: the pass classifies by extension but the
   // FIRST .lib is the max corner and the second the min, so swapping two
   // Liberty arguments is a different analysis. Hash in the given order.

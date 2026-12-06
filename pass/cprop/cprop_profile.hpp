@@ -7,11 +7,11 @@
 namespace livehd::cprop_profile {
 enum Phase { order, range, footprint, dead, state, scalar, pack, fresh, cse, sharing, vectorize, count };
 struct Spec {
-  static constexpr std::array<const char*, count> names{
-      "order", "range", "footprint", "dead", "state", "scalar", "pack", "fresh", "cse", "sharing", "vectorize"};
+  static constexpr std::array<const char*, count> names{"order", "range", "footprint", "dead",    "state",    "scalar",
+                                                        "pack",  "fresh", "cse",       "sharing", "vectorize"};
   static constexpr auto label = "cprop";
-  static bool           enabled() { return debug::env<"LHD_CPROP_PROFILE">() != nullptr; }
+  static bool enabled() { return debug::env<"LHD_CPROP_PROFILE">() != nullptr; }
 };
-using Timer      = Phase_profile<Phase, Spec>::Timer;
+using Timer = Phase_profile<Phase, Spec>::Timer;
 using Invocation = Phase_profile<Phase, Spec>::Invocation;
 }  // namespace livehd::cprop_profile

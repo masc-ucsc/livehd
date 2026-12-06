@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include <algorithm>
 #include <chrono>
@@ -149,8 +149,8 @@ template <typename Node>
   if constexpr (std::same_as<Node, hhds::Occurrence_node>) {
     const auto path = node.get_occurrence_index().path;
     if (!path.steps().empty()) {
-      uint64_t   hash = livehd::hash_util::kFnv1a64_offset;
-      const auto mix  = [&](uint64_t value) { hash = livehd::hash_util::fnv1a64_u64(value, hash); };
+      uint64_t hash = livehd::hash_util::kFnv1a64_offset;
+      const auto mix = [&](uint64_t value) { hash = livehd::hash_util::fnv1a64_u64(value, hash); };
       mix(static_cast<uint64_t>(path.root_gid()));
       for (const auto& step : path.steps()) {
         mix(static_cast<uint64_t>(step.subnode.gid));
@@ -184,8 +184,8 @@ template <typename Pin>
     return wire_name(dpin);  // module IO: the declared port name (root level)
   }
   auto master = dpin.get_master_node();
-  auto base   = occurrence_name(master);
-  auto pid    = dpin.get_port_id();
+  auto base = occurrence_name(master);
+  auto pid = dpin.get_port_id();
   return pid == 0 ? base : absl::StrCat(base, "_", static_cast<uint32_t>(pid));
 }
 
@@ -216,7 +216,7 @@ template <typename Node, typename Pin>
     return wire_name(dpin);
   }
   auto base = occurrence_name(owner);
-  auto pid  = dpin.get_port_id();
+  auto pid = dpin.get_port_id();
   return pid == 0 ? base : absl::StrCat(base, "_", static_cast<uint32_t>(pid));
 }
 
@@ -306,8 +306,8 @@ std::string src_of_node(const std::shared_ptr<hhds::Graph>& g, const Node& n) {
   }
   // A flattened leaf lives in a child graph, so its srcid indexes that child's
   // source map, not the top's — resolve against the node's own graph.
-  auto* ng   = base.get_graph();
-  auto  span = (ng != nullptr ? ng : g.get())->source_locator().resolve_span(a.get());
+  auto* ng = base.get_graph();
+  auto span = (ng != nullptr ? ng : g.get())->source_locator().resolve_span(a.get());
   if (span.file.empty() || !span.start_line.has_value()) {
     return {};
   }
@@ -347,8 +347,7 @@ void Pass_opentimer::time_work(Eprp_var& var) {
   }
   if (selected.empty()) {
     livehd::diag::err("pass.opentimer", "no-top", "unsupported")
-        .msg("pass.opentimer: no module{} found in the input library",
-             pass.top_filter.empty() ? std::string{} : std::format(" named '{}'", pass.top_filter))
+        .msg("pass.opentimer: no module{} found in the input library", pass.top_filter.empty() ? std::string{} : std::format(" named '{}'", pass.top_filter))
         .fatal();
     return;
   }
@@ -359,7 +358,7 @@ void Pass_opentimer::time_work(Eprp_var& var) {
     return;
   }
 
-  auto       g              = selected.front();
+  auto g = selected.front();
   const auto annotation_top = g;
   if (!pass.physical_rc_) {
     if (auto stored = g->get_input_node().attr(livehd::attrs::placement_rc); stored.has()) {
@@ -373,9 +372,9 @@ void Pass_opentimer::time_work(Eprp_var& var) {
   pass.validate_physical_rc(g);  // validate before a warm STA result can be replayed
 
   if (auto session = std::exchange(var.physical_timing_session, {})) {
-    auto report                 = var;
-    report.graphs               = {g};
-    report.physical_rc          = pass.physical_rc_;
+    auto report = var;
+    report.graphs = {g};
+    report.physical_rc = pass.physical_rc_;
     report.physical_timing_cuts = pass.physical_timing_cuts_;
     if (session->write_report(report)) {
       return;
@@ -400,13 +399,13 @@ void Pass_opentimer::time_work(Eprp_var& var) {
   // folds each compact Sub's loop descriptor), so a hit skips them too -- and
   // they, plus build_circuit, are where the seconds are.
   std::unique_ptr<livehd::opentimer::Sta_cache> sta_cache;
-  std::string                                   sta_key;
+  std::string sta_key;
   if (!pass.cache_dir_.empty()) {
-    const auto t0         = std::chrono::steady_clock::now();
-    pass.cache_enabled_   = true;
-    sta_cache             = std::make_unique<livehd::opentimer::Sta_cache>(pass.cache_dir_, livehd::opentimer::kStaSrcSalt);
-    sta_key               = pass.cache_key(g);
-    const auto* rec       = sta_key.empty() ? nullptr : sta_cache->lookup(sta_key);
+    const auto t0 = std::chrono::steady_clock::now();
+    pass.cache_enabled_ = true;
+    sta_cache = std::make_unique<livehd::opentimer::Sta_cache>(pass.cache_dir_, livehd::opentimer::kStaSrcSalt);
+    sta_key = pass.cache_key(g);
+    const auto* rec = sta_key.empty() ? nullptr : sta_cache->lookup(sta_key);
     pass.cache_lookup_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (rec != nullptr && (!pass.critical_ || pass.apply_annotations(annotation_top, rec->annotations, rec->annotation_summary))) {
       pass.cache_hit_ = true;
@@ -438,7 +437,7 @@ void Pass_opentimer::time_work(Eprp_var& var) {
     // callee closure has to come along — and every def copied gets
     // materialized, not just the top: a compact loop nested in a callee is
     // timed too (and, under hier=true, inlined by the flattener).
-    auto  io  = g->get_io();
+    auto io = g->get_io();
     auto* lib = io ? io->get_library() : nullptr;
     if (lib == nullptr) {
       livehd::diag::err("pass.opentimer", "scratch-copy", "internal")
@@ -468,7 +467,7 @@ void Pass_opentimer::time_work(Eprp_var& var) {
         }
       }
     }
-    auto top_io   = occurrence_library.find_io(g->get_name());
+    auto top_io = occurrence_library.find_io(g->get_name());
     auto top_copy = top_io ? top_io->get_graph() : std::shared_ptr<hhds::Graph>{};
     if (!top_copy) {
       livehd::diag::err("pass.opentimer", "scratch-copy", "internal")
@@ -481,7 +480,7 @@ void Pass_opentimer::time_work(Eprp_var& var) {
       // instances are replaced; each new replica maps back to its source node.
       for (const auto& copy : occurrence_graphs) {
         const auto source_io = copy ? lib->find_io(copy->get_name()) : nullptr;
-        const auto source    = source_io ? source_io->get_graph() : std::shared_ptr<hhds::Graph>{};
+        const auto source = source_io ? source_io->get_graph() : std::shared_ptr<hhds::Graph>{};
         if (!source) {
           livehd::diag::err("pass.opentimer", "scratch-copy", "internal")
               .msg("could not map a copied definition back to its source for critical annotations")
@@ -502,7 +501,7 @@ void Pass_opentimer::time_work(Eprp_var& var) {
           }
         }
         for (auto n : compact) {
-          const auto                    source_node = pass.timing_origins_.at(timing_node_key(n));
+          const auto source_node = pass.timing_origins_.at(timing_node_key(n));
           std::vector<hhds::Node_class> replicas;
           if (!livehd::graph_util::materialize_occurrence(copy.get(), n, "pass.opentimer", &replicas)) {
             return;
@@ -527,8 +526,8 @@ void Pass_opentimer::time_work(Eprp_var& var) {
   // library) and is deleted after the run; node names carry the dotted
   // instance path, so reports still read hierarchically.
   std::shared_ptr<hhds::Graph> scratch;
-  hhds::GraphLibrary*          scratch_lib = nullptr;
-  std::string                  scratch_name;
+  hhds::GraphLibrary* scratch_lib = nullptr;
+  std::string scratch_name;
   if (pass.hier_setting_ == "true") {
     bool has_hier = false;
     for (auto n : g->body().nodes(hhds::Node_order::forward)) {
@@ -545,7 +544,7 @@ void Pass_opentimer::time_work(Eprp_var& var) {
       // materialized every one of them, so `g` is safe to splice. When it was
       // copied, this library is opentimer's own; otherwise the scratch def
       // lands in the input library and is deleted at the end of the run.
-      scratch_lib  = g->get_io()->get_library();
+      scratch_lib = g->get_io()->get_library();
       scratch_name = pass.report_module_ + "__ot_flat_tmp";
       livehd::partition::Flat_origin_map origins;
       scratch = livehd::partition::flatten_hierarchy(g.get(), scratch_lib, scratch_name, pass.critical_ ? &origins : nullptr);
@@ -578,11 +577,8 @@ void Pass_opentimer::time_work(Eprp_var& var) {
     pass.populate_table(g);
   }
   stage_memory("populate_table");
-  if (pass.critical_ && !livehd::diag::sink().has_errors()
-      && !pass.apply_annotations(annotation_top, pass.annotation_records_, pass.annotation_summary_)) {
-    livehd::diag::err("pass.opentimer", "critical-identity", "internal")
-        .msg("could not map timing annotations to input nodes")
-        .fatal();
+  if (pass.critical_ && !livehd::diag::sink().has_errors() && !pass.apply_annotations(annotation_top, pass.annotation_records_, pass.annotation_summary_)) {
+    livehd::diag::err("pass.opentimer", "critical-identity", "internal").msg("could not map timing annotations to input nodes").fatal();
   }
   pass.set_time_unit_label();
   pass.write_qor();
@@ -608,8 +604,8 @@ void Pass_opentimer::setup_hier(const std::shared_ptr<hhds::Graph>& g) {
     return;
   }
   ensure_libs();
-  const auto& lib     = timer.celllib(ot::MAX);
-  auto        is_cell = [&](std::string_view name) { return lib && lib->cell(std::string{name}) != nullptr; };
+  const auto& lib = timer.celllib(ot::MAX);
+  auto is_cell = [&](std::string_view name) { return lib && lib->cell(std::string{name}) != nullptr; };
 
   // Every instantiated Liberty cell in the hierarchy is a non-descend leaf; the
   // hier walk then yields those as gates and recurses only through design
@@ -654,7 +650,7 @@ std::string Pass_opentimer::get_driver_net_name(const hhds::Occurrence_pin& dpin
 std::string Pass_opentimer::driver_net_of(const hhds::Occurrence_node& owner, const hhds::Occurrence_pin& dpin) const {
   if (hier_mode_) {
     auto key = net_of_node(owner, dpin, true);
-    auto it  = overwrite_hnet_.find(key);
+    auto it = overwrite_hnet_.find(key);
     return it != overwrite_hnet_.end() ? it->second : key;
   }
   auto it = overwrite_dpin2net.find(dpin.get_class_index());
@@ -666,8 +662,8 @@ std::string Pass_opentimer::driver_net_of(const hhds::Occurrence_node& owner, co
 
 std::vector<hhds::Occurrence_node> Pass_opentimer::leaf_nodes(const std::shared_ptr<hhds::Graph>& g) const {
   std::vector<hhds::Occurrence_node> v;
-  const auto*                        opq  = opaque_gids_.empty() ? nullptr : &opaque_gids_;
-  auto                               view = g->occurrences(opq);
+  const auto* opq = opaque_gids_.empty() ? nullptr : &opaque_gids_;
+  auto view = g->occurrences(opq);
   if (hier_mode_) {
     for (auto n : view.nodes(hhds::Node_order::forward)) {
       v.push_back(n);
@@ -790,7 +786,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   overwrite_dpin2net.clear();
 
   constexpr std::string_view kZeroNet = "__lhd_ot_zero__";
-  Pin_tracker<std::string>   pin_tracker(std::string{kZeroNet});
+  Pin_tracker<std::string> pin_tracker(std::string{kZeroNet});
   // A tracker result can be known zero (padding, an out-of-range unsigned
   // slice, or a shift fill). Give those cell inputs a real, driverless OT net:
   // constants have no transition/arrival, while falling back to the glue
@@ -810,7 +806,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   // already stable here -- setup_hier relies on the same thing to build
   // opaque_gids_.
   absl::flat_hash_map<std::string, bool> liberty_cell_memo;
-  const auto                             is_liberty_cell = [&](const auto& node) -> bool {
+  const auto is_liberty_cell = [&](const auto& node) -> bool {
     auto io = node.get_subnode_io();
     if (!io) {
       return false;
@@ -819,8 +815,8 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
     if (auto it = liberty_cell_memo.find(tname); it != liberty_cell_memo.end()) {
       return it->second;
     }
-    const auto& lib     = timer.celllib(ot::MAX);
-    const bool  is_cell = lib && lib->cell(std::string{tname}) != nullptr;
+    const auto& lib = timer.celllib(ot::MAX);
+    const bool is_cell = lib && lib->cell(std::string{tname}) != nullptr;
     liberty_cell_memo.emplace(std::string{tname}, is_cell);
     return is_cell;
   };
@@ -829,19 +825,19 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   // one-bit tracker semantics even when LGraph carries a padded pin width.
   absl::flat_hash_map<std::string, std::vector<std::string>> liberty_port_memo;
   const auto liberty_port = [&](const auto& node, const std::string& port) -> const std::vector<std::string>& {
-    auto key               = sub_type_name(node) + ":" + port;
+    auto key = sub_type_name(node) + ":" + port;
     auto [entry, inserted] = liberty_port_memo.try_emplace(key);
     if (!inserted) {
       return entry->second;
     }
-    const auto& lib  = timer.celllib(ot::MAX);
+    const auto& lib = timer.celllib(ot::MAX);
     const auto* cell = lib ? lib->cell(sub_type_name(node)) : nullptr;
     if (!cell || cell->cellpin(port)) {
       entry->second.push_back(port);
       return entry->second;
     }
     std::vector<std::pair<int, std::string>> bits;
-    const auto                               prefix = port + "[";
+    const auto prefix = port + "[";
     for (const auto& [name, pin] : cell->cellpins) {
       if (name.starts_with(prefix) && name.ends_with("]")) {
         bits.emplace_back(std::stoi(name.substr(prefix.size(), name.size() - prefix.size() - 1)), name);
@@ -859,7 +855,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
 
   // The boundary and gate phases below walk the same immutable leaf set. Reuse
   // one traversal result instead of recreating it independently for each.
-  const auto nodes       = leaf_nodes(g);
+  const auto nodes = leaf_nodes(g);
   // ABC's builtin tie cells (emitted when the Liberty has no constant cells).
   // Named once so the 3rd and 5th phases agree these are NOT gates.
   const auto is_tie_cell = [](const auto& node) -> bool {
@@ -889,7 +885,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
     auto pio = gio;
     if (hier_mode_) {
       auto* pg = dpin.get_master_node().get_graph();
-      pio      = (pg != nullptr) ? pg->get_io() : nullptr;
+      pio = (pg != nullptr) ? pg->get_io() : nullptr;
     }
     if (!pio) {
       return b;
@@ -989,7 +985,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   };
 
   auto is_resolved_const = [&](const auto& dpin) { return dpin.is_const(); };
-  auto operand_bits_of   = [&](const hhds::Occurrence_node& owner, std::string_view sname, const auto& dpin) -> int32_t {
+  auto operand_bits_of = [&](const hhds::Occurrence_node& owner, std::string_view sname, const auto& dpin) -> int32_t {
     if (const auto bits = tracked_bits_of(dpin); bits > 0) {
       return bits;
     }
@@ -1007,8 +1003,8 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
       return 0;
     }
     auto* pg = local.get_graph();
-    auto  io = pg != nullptr ? pg->get_io() : nullptr;
-    auto  pn = local.get_pin_name();
+    auto io = pg != nullptr ? pg->get_io() : nullptr;
+    auto pn = local.get_pin_name();
     return io && !pn.empty() ? bits_of(local, *io, pn) : 0;
   };
   // A Liberty technology-cell (Sub) output is ONE Boolean pin: bit 0 is the
@@ -1057,83 +1053,82 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
 
   // HHDS resolves connectivity through instance ports. The declared widths and
   // signedness of those ports still apply to the bit lanes the timing graph sees.
-  const auto slice_operand_key
-      = [&](const hhds::Occurrence_node& owner, const hhds::Pin_class& local, const hhds::Occurrence_pin& driver, int32_t bits) {
-          auto       key      = trk_id(driver);
-          // Bare Pin_class equality compares a slot inside one definition.
-          const auto resolved = driver.get_definition_index();
-          if (!hier_mode_ || local.is_invalid() || local.get_definition_index() == resolved || driver.is_const()) {
-            return key;
-          }
-          auto steps = owner.path().steps();
-          if (!steps.empty() && steps.back().subnode == owner.get_definition_index()) {
-            steps = steps.first(steps.size() - 1);
-          }
-          std::vector<hhds::Definition_index> sites;
-          for (const auto& step : steps) {
-            sites.push_back(step.subnode);
-          }
-          std::vector<std::pair<int32_t, bool>> shapes;
-          auto                                  pin = local;
-          // Keep the HHDS-resolved pin as the wire identity. Follow the local port
-          // chain only to recover the sequence of declared casts on that connection.
-          for (unsigned hops = 0; pin.is_valid() && pin.get_definition_index() != resolved; ++hops) {
-            if (hops >= 4096) {
-              return key;  // leave an unresolved feed-through to the occurrence walk's diagnostics
-            }
-            const auto node = pin.get_master_node();
-            if (node.is_input_node() && !sites.empty()) {
-              const auto io   = node.get_graph()->get_io();
-              const auto port = pin.get_pin_name();
-              shapes.emplace_back(io->get_bits(port), io->is_unsign(port));
-              const auto site = gio->get_library()->get_node(sites.back());
-              sites.pop_back();
-              pin = site.get_sink_pin(io->get_input_port_id(port)).get_driver_pin();
-            } else if (auto child = node.get_subnode_graph(); child && !opaque_gids_.contains(child->get_gid())) {
-              const auto  io    = child->get_io();
-              const auto& ports = io->get_output_pin_decls();
-              const auto  decl  = std::ranges::find(ports, pin.get_port_id(), &hhds::GraphIO::DeclaredIoPin::port_id);
-              if (decl == ports.end()) {
-                return key;
-              }
-              shapes.emplace_back(decl->bits, decl->unsign);
-              sites.push_back(node.get_definition_index());
-              pin = child->get_output_pin(decl->name).get_driver_pin();
-            } else {
-              return key;
-            }
-          }
-          if (pin.is_invalid()) {
-            return key;
-          }
-          auto width  = bits_of(driver);
-          auto unsign = livehd::graph_util::is_unsign(driver);
-          if (is_graph_input_pin(driver)) {
-            width  = io_bits_of(driver);
-            unsign = gio->is_unsign(driver.get_pin_name());
-          }
-          if (width <= 0) {
-            width = std::max(bits, 1);
-          }
-          for (auto it = shapes.rbegin(); it != shapes.rend(); ++it) {
-            const auto [port_width, port_unsign] = *it;
-            if (port_width <= 0 || (port_width == width && port_unsign == unsign)) {
-              continue;
-            }
-            auto fitted = std::format("p${}:{}{}", key, port_unsign ? 'u' : 's', port_width);
-            if (!pin_tracker.has_pin(fitted)) {
-              if (port_unsign) {
-                pin_tracker.add_get_mask(fitted, key, width, 0, port_width);
-              } else {
-                pin_tracker.add_sext(fitted, key, width, *Dlop::create_integer(port_width));
-              }
-            }
-            key    = std::move(fitted);
-            width  = port_width;
-            unsign = port_unsign;
-          }
+  const auto slice_operand_key = [&](const hhds::Occurrence_node& owner, const hhds::Pin_class& local, const hhds::Occurrence_pin& driver, int32_t bits) {
+    auto key = trk_id(driver);
+    // Bare Pin_class equality compares a slot inside one definition.
+    const auto resolved = driver.get_definition_index();
+    if (!hier_mode_ || local.is_invalid() || local.get_definition_index() == resolved || driver.is_const()) {
+      return key;
+    }
+    auto steps = owner.path().steps();
+    if (!steps.empty() && steps.back().subnode == owner.get_definition_index()) {
+      steps = steps.first(steps.size() - 1);
+    }
+    std::vector<hhds::Definition_index> sites;
+    for (const auto& step : steps) {
+      sites.push_back(step.subnode);
+    }
+    std::vector<std::pair<int32_t, bool>> shapes;
+    auto pin = local;
+    // Keep the HHDS-resolved pin as the wire identity. Follow the local port
+    // chain only to recover the sequence of declared casts on that connection.
+    for (unsigned hops = 0; pin.is_valid() && pin.get_definition_index() != resolved; ++hops) {
+      if (hops >= 4096) {
+        return key;  // leave an unresolved feed-through to the occurrence walk's diagnostics
+      }
+      const auto node = pin.get_master_node();
+      if (node.is_input_node() && !sites.empty()) {
+        const auto io = node.get_graph()->get_io();
+        const auto port = pin.get_pin_name();
+        shapes.emplace_back(io->get_bits(port), io->is_unsign(port));
+        const auto site = gio->get_library()->get_node(sites.back());
+        sites.pop_back();
+        pin = site.get_sink_pin(io->get_input_port_id(port)).get_driver_pin();
+      } else if (auto child = node.get_subnode_graph(); child && !opaque_gids_.contains(child->get_gid())) {
+        const auto io = child->get_io();
+        const auto& ports = io->get_output_pin_decls();
+        const auto decl = std::ranges::find(ports, pin.get_port_id(), &hhds::GraphIO::DeclaredIoPin::port_id);
+        if (decl == ports.end()) {
           return key;
-        };
+        }
+        shapes.emplace_back(decl->bits, decl->unsign);
+        sites.push_back(node.get_definition_index());
+        pin = child->get_output_pin(decl->name).get_driver_pin();
+      } else {
+        return key;
+      }
+    }
+    if (pin.is_invalid()) {
+      return key;
+    }
+    auto width = bits_of(driver);
+    auto unsign = livehd::graph_util::is_unsign(driver);
+    if (is_graph_input_pin(driver)) {
+      width = io_bits_of(driver);
+      unsign = gio->is_unsign(driver.get_pin_name());
+    }
+    if (width <= 0) {
+      width = std::max(bits, 1);
+    }
+    for (auto it = shapes.rbegin(); it != shapes.rend(); ++it) {
+      const auto [port_width, port_unsign] = *it;
+      if (port_width <= 0 || (port_width == width && port_unsign == unsign)) {
+        continue;
+      }
+      auto fitted = std::format("p${}:{}{}", key, port_unsign ? 'u' : 's', port_width);
+      if (!pin_tracker.has_pin(fitted)) {
+        if (port_unsign) {
+          pin_tracker.add_get_mask(fitted, key, width, 0, port_width);
+        } else {
+          pin_tracker.add_sext(fitted, key, width, *Dlop::create_integer(port_width));
+        }
+      }
+      key = std::move(fitted);
+      width = port_width;
+      unsign = port_unsign;
+    }
+    return key;
+  };
 
   // The node set for the forward (net-population) walk. Flat mode iterates the
   // def's own forward_class; the whole-design walk iterates forward_hier
@@ -1142,8 +1137,8 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   // pins on shared child bodies, which must not mutate a live hier iterator.
   auto forward_nodes = [&]() {
     std::vector<hhds::Occurrence_node> v;
-    const auto*                        opq  = opaque_gids_.empty() ? nullptr : &opaque_gids_;
-    auto                               view = g->occurrences(opq);
+    const auto* opq = opaque_gids_.empty() ? nullptr : &opaque_gids_;
+    auto view = g->occurrences(opq);
     if (hier_mode_) {
       for (auto n : view.nodes(hhds::Node_order::forward)) {
         v.push_back(n);
@@ -1164,7 +1159,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
         continue;
       }
       std::string driver_name{d.name};
-      auto        bits = bits_of(pin, *gio, d.name);
+      auto bits = bits_of(pin, *gio, d.name);
       if (bits == 0) {
         bits = static_cast<int32_t>(d.bits);
       }
@@ -1196,7 +1191,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
       std::string driver_name{d.name};
       // The interface can extend or truncate its driver. Every declared bit
       // is a distinct load, including sign-extension aliases on one net.
-      const auto  bits = d.bits ? static_cast<int32_t>(d.bits) : std::max(1, bits_of(driver_dpin));
+      const auto bits = d.bits ? static_cast<int32_t>(d.bits) : std::max(1, bits_of(driver_dpin));
 
       timer.insert_primary_output(driver_name);
       timer.insert_net(driver_name);
@@ -1226,14 +1221,14 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   // that actually encounters such a dependency. This keeps the common path at
   // one hierarchy-resolving edge walk per operand; a separate readiness scan
   // doubles OpenTimer setup time on Minion's 1.5-million-node mapped design.
-  auto       pending_nodes          = forward_nodes();
+  auto pending_nodes = forward_nodes();
   // Members, not locals: the STA reuse cache has to replay this warning on a
   // hit, so its payload must outlive build_circuit (a hit that silently dropped
   // the diagnostic would be a cache that changes what the run reports).
-  auto&      opaque_logic_nodes     = opaque_logic_nodes_;
-  auto&      opaque_logic_examples  = opaque_logic_examples_;
-  auto&      ambiguous_or_nodes     = ambiguous_or_nodes_;
-  auto&      ambiguous_or_examples  = ambiguous_or_examples_;
+  auto& opaque_logic_nodes = opaque_logic_nodes_;
+  auto& opaque_logic_examples = opaque_logic_examples_;
+  auto& ambiguous_or_nodes = ambiguous_or_nodes_;
+  auto& ambiguous_or_examples = ambiguous_or_examples_;
   // Counting is per NODE (the warning says "node(s)"), while the cut itself is
   // per DRIVER NET, so the counter lives outside the boundary builder: a node
   // with several output nets is counted, and named in the examples, once.
@@ -1262,8 +1257,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   // NARROWER than the bus the tracker resolved, and a boundary narrower than
   // its consumers leaves the upper bit-PIs uninserted -- every Get_mask reader
   // above the cut then clamps to nothing or resolves onto a net never created.
-  const auto boundary_bits_of
-      = [&](const hhds::Occurrence_node& node, const hhds::Occurrence_pin& dpin, int32_t hint_bits) -> int32_t {
+  const auto boundary_bits_of = [&](const hhds::Occurrence_node& node, const hhds::Occurrence_pin& dpin, int32_t hint_bits) -> int32_t {
     auto bits = bits_of(dpin);
     if (bits <= 0) {
       bits = bits_of(node.get_driver_pin(0));
@@ -1275,12 +1269,8 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
     }
     return std::max({bits, hint_bits, 1});
   };
-  const auto make_opaque_logic_boundary = [&](const hhds::Occurrence_node& node,
-                                              const hhds::Occurrence_pin&  dpin,
-                                              const std::string&           wname,
-                                              bool&                        counted,
-                                              int32_t                      hint_bits      = 0,
-                                              bool                         record_example = true) {
+  const auto make_opaque_logic_boundary = [&](const hhds::Occurrence_node& node, const hhds::Occurrence_pin& dpin, const std::string& wname, bool& counted,
+                                              int32_t hint_bits = 0, bool record_example = true) {
     const auto bits = boundary_bits_of(node, dpin, hint_bits);
     pin_tracker.add_opaque(wname, bits);
     timer.insert_primary_input(wname);
@@ -1301,19 +1291,18 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   // a net that exists: Pin_tracker auto-add_input()s a missing source, and
   // connect_pin to an absent net silently un-nets the pin, which compute_timing
   // then reports as an incomplete timing graph.
-  const auto make_renamed_logic_boundary
-      = [&](const hhds::Occurrence_node& node, const hhds::Occurrence_pin& dpin, const std::string& wname, bool& counted) {
-          const auto bits = boundary_bits_of(node, dpin, 0);
-          timer.insert_net(wname);
-          for (int32_t i = 1; i < bits; ++i) {
-            timer.insert_net(absl::StrCat(wname, ".", str_tools::to_s(i)));
-          }
-          pin_tracker.add_opaque(wname, bits);
-          note_opaque_logic_node(node, counted, true);
-        };
+  const auto make_renamed_logic_boundary = [&](const hhds::Occurrence_node& node, const hhds::Occurrence_pin& dpin, const std::string& wname, bool& counted) {
+    const auto bits = boundary_bits_of(node, dpin, 0);
+    timer.insert_net(wname);
+    for (int32_t i = 1; i < bits; ++i) {
+      timer.insert_net(absl::StrCat(wname, ".", str_tools::to_s(i)));
+    }
+    pin_tracker.add_opaque(wname, bits);
+    note_opaque_logic_node(node, counted, true);
+  };
   while (!pending_nodes.empty()) {
     std::vector<hhds::Occurrence_node> deferred_nodes;
-    bool                               net_progress = false;
+    bool net_progress = false;
     for (auto& node : pending_nodes) {
       auto op = type_op_of(node);
       if (op == Ntype_op::AttrSet) {
@@ -1322,13 +1311,13 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
 
       // One node can expose several driver nets; the warning counts NODES.
       bool boundary_counted = false;
-      bool root_track       = Ntype::is_pin_trackable(op);
+      bool root_track = Ntype::is_pin_trackable(op);
       if (root_track) {
-        auto       dpin0                = node.get_driver_pin(0);
+        auto dpin0 = node.get_driver_pin(0);
         // This trackable node's OWN output: name it from the traversal node (its
         // hier chain is intact; a create_driver_pin/out_pins handle drops it). The
         // "n$" prefix keeps the pure-rewiring output out of the real-net space.
-        auto       wname                = hier_mode_ ? absl::StrCat("n$", net_of_node(node, dpin0, true)) : trk_id(dpin0);
+        auto wname = hier_mode_ ? absl::StrCat("n$", net_of_node(node, dpin0, true)) : trk_id(dpin0);
         const bool native_comb_boundary = node.base_node().attr(livehd::attrs::native_comb_boundary).has();
         if (native_comb_boundary) {
           // `wname` is the reserved "n$" tracker name, never a PO pin name, and
@@ -1336,9 +1325,9 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           // at — so this cut is NOT skipped when the node drives a PO.
           make_opaque_logic_boundary(node, dpin0, wname, boundary_counted);
         } else if (op == Ntype_op::Set_mask) {
-          auto       a_dpin     = hier_driver_of(node, "a");
-          const auto mask_dpin  = livehd::graph_util::bit_range(node);
-          auto       value_dpin = hier_driver_of(node, "value");
+          auto a_dpin = hier_driver_of(node, "a");
+          const auto mask_dpin = livehd::graph_util::bit_range(node);
+          auto value_dpin = hier_driver_of(node, "value");
           if (a_dpin.is_invalid() || !mask_dpin.has_value() || value_dpin.is_invalid()) {
             livehd::diag::err("pass.opentimer", "netlist-malformed", "internal")
                 .msg("Invalid corrupt set_mask node {} (cprop should have deleted it)", debug_name(node))
@@ -1356,12 +1345,12 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
             return;
           }
           const auto& mask_const = livehd::graph_util::mask_window_const(mask_dpin->first, mask_dpin->second);
-          const auto  a_bits     = operand_bits_of(node, "a", a_dpin);
+          const auto a_bits = operand_bits_of(node, "a", a_dpin);
           seed_operand(a_dpin, a_bits);
           seed_operand(value_dpin, static_cast<int32_t>(mask_const.get_signed_bits()));
           pin_tracker.add_set_mask(wname, trk_id(a_dpin), a_bits, trk_id(value_dpin), mask_dpin->first, mask_dpin->second);
         } else if (op == Ntype_op::Get_mask) {
-          auto       a_dpin    = hier_driver_of(node, "a");
+          auto a_dpin = hier_driver_of(node, "a");
           const auto mask_dpin = livehd::graph_util::bit_range(node);
           if (a_dpin.is_invalid() || !mask_dpin.has_value()) {
             livehd::diag::err("pass.opentimer", "netlist-malformed", "internal")
@@ -1382,11 +1371,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           const auto a_bits = operand_bits_of(node, "a", a_dpin);
           seed_operand(a_dpin, a_bits);
           const auto local = get_driver_of_sink_name(node.base_node(), "a");
-          pin_tracker.add_get_mask(wname,
-                                   slice_operand_key(node, local, a_dpin, a_bits),
-                                   a_bits,
-                                   mask_dpin->first,
-                                   mask_dpin->second);
+          pin_tracker.add_get_mask(wname, slice_operand_key(node, local, a_dpin, a_bits), a_bits, mask_dpin->first, mask_dpin->second);
         } else if (op == Ntype_op::SRA) {
           auto a_dpin = hier_driver_of(node, "a");
           auto b_dpin = hier_driver_of(node, "b");
@@ -1407,10 +1392,10 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
             return;
           }
           const auto& b_const = const_of(b_dpin);
-          auto        a_bits  = operand_bits_of(node, "a", a_dpin);
+          auto a_bits = operand_bits_of(node, "a", a_dpin);
           if (a_bits <= 0 && is_resolved_const(a_dpin) && b_const.is_just_i64()) {
             const auto shift = b_const.to_just_i64();
-            const auto out   = bits_of(node.get_driver_pin(0));
+            const auto out = bits_of(node.get_driver_pin(0));
             if (shift >= 0 && shift <= std::numeric_limits<int32_t>::max() - std::max(out, 1)) {
               // Constants have zero arrival on every bit. Preserve only the
               // trackable result arity: SRA emits max(a_bits-shift, 1) bits.
@@ -1419,12 +1404,8 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           }
           if (a_bits <= 0) {
             livehd::diag::err("pass.opentimer", "netlist-malformed", "internal")
-                .msg("SRA input has no usable width on node {} (operand {}, kind {}, graph_input={}, tracker={})",
-                     debug_name(node),
-                     debug_name(a_dpin.get_master_node()),
-                     Ntype::get_name(type_op_of(a_dpin.get_master_node())),
-                     is_graph_input_pin(a_dpin),
-                     trk_id(a_dpin))
+                .msg("SRA input has no usable width on node {} (operand {}, kind {}, graph_input={}, tracker={})", debug_name(node),
+                     debug_name(a_dpin.get_master_node()), Ntype::get_name(type_op_of(a_dpin.get_master_node())), is_graph_input_pin(a_dpin), trk_id(a_dpin))
                 .hint("bitwidth/cprop must stamp the shifted operand before pass.opentimer tracks its wiring")
                 .fatal();
             return;
@@ -1452,7 +1433,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
             return;
           }
           const auto& b_const = const_of(b_dpin);
-          const auto  a_bits  = operand_bits_of(node, "a", a_dpin);
+          const auto a_bits = operand_bits_of(node, "a", a_dpin);
           seed_operand(a_dpin, a_bits);
           pin_tracker.add_sext(wname, trk_id(a_dpin), a_bits, b_const);
         } else if (op == Ntype_op::SHL) {
@@ -1476,7 +1457,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
             return;
           }
           const auto& b_const = const_of(b_dpin);
-          const auto  a_bits  = operand_bits_of(node, "a", a_dpin);
+          const auto a_bits = operand_bits_of(node, "a", a_dpin);
           seed_operand(a_dpin, a_bits);
           pin_tracker.add_shl(wname, trk_id(a_dpin), a_bits, b_const);
         } else if (op == Ntype_op::Concat) {
@@ -1499,17 +1480,14 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           }
           if (const auto lane_bad = livehd::graph_util::concat_lane_violation(lanes); !lane_bad.empty()) {
             livehd::diag::err("pass.opentimer", "netlist-malformed", "internal")
-                .msg("{} on concat '{}' ({}) in module '{}'{}",
-                     lane_bad,
-                     debug_name(node),
-                     occurrence_name(node),
+                .msg("{} on concat '{}' ({}) in module '{}'{}", lane_bad, debug_name(node), occurrence_name(node),
                      node.get_graph() != nullptr ? node.get_graph()->get_name() : std::string_view{"?"},
                      src_of_node(g, node).empty() ? std::string{} : std::format(" at {}", src_of_node(g, node)))
                 .fatal();
             return;
           }
           absl::flat_hash_map<hhds::Port_id, hhds::Occurrence_pin> lane_by_pid;
-          bool                                                     lanes_ready = true;
+          bool lanes_ready = true;
           for (const auto& sink : node.inp_sorted_pins()) {
             for (const auto& driver : sink.get_driver_pins()) {
               lane_by_pid.insert_or_assign(sink.get_port_id(), driver);
@@ -1581,9 +1559,9 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
             }
           }
         } else if (op == Ntype_op::And) {
-          Dlop                 a_mask = *Dlop::create_integer(-1);
+          Dlop a_mask = *Dlop::create_integer(-1);
           hhds::Occurrence_pin a_dpin;
-          const auto           inps = inp_driver_pins(node);
+          const auto inps = inp_driver_pins(node);
           if (std::any_of(inps.begin(), inps.end(), [&](const auto& dpin) { return !tracker_ready(dpin); })) {
             deferred_nodes.push_back(node);
             continue;
@@ -1622,8 +1600,8 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
       // fanout once per pin dominated Minion STA setup (and the later loop probed
       // every pin a second time).
       std::vector<hhds::Occurrence_pin> dpins;
-      absl::flat_hash_set<std::string>  seen_dnet;  // by NET NAME: two handles can name one port
-      const auto                        push_dpin = [&](const hhds::Occurrence_pin& dpin) {
+      absl::flat_hash_set<std::string> seen_dnet;  // by NET NAME: two handles can name one port
+      const auto push_dpin = [&](const hhds::Occurrence_pin& dpin) {
         if (dpin.is_invalid()) {
           return;
         }
@@ -1641,7 +1619,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           continue;
         }
         // Driver-side net name comes from the traversal node (hier chain intact).
-        auto dnet  = net_of_node(node, dpin, hier_mode_);
+        auto dnet = net_of_node(node, dpin, hier_mode_);
         auto wname = root_track ? (hier_mode_ ? absl::StrCat("n$", dnet) : trk_id(dpin)) : dnet;
 
         if (root_track) {
@@ -1751,11 +1729,10 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
     if (drivers.empty() || drivers.front().is_const()) {
       return std::string{};
     }
-    const auto pin    = drivers.front();
+    const auto pin = drivers.front();
     const auto values = pin_tracker.get_pin_vector(trk_id(pin));
     if (!values.empty() && values.front().pos >= 0) {
-      return values.front().pos == 0 ? std::string{values.front().id()}
-                                     : std::format("{}.{}", values.front().id(), values.front().pos);
+      return values.front().pos == 0 ? std::string{values.front().id()} : std::format("{}.{}", values.front().id(), values.front().pos);
     }
     return get_driver_net_name(pin);
   };
@@ -1774,8 +1751,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
         } else {
           for (const auto& value : values) {
             if (value.pos >= 0) {
-              timing_net_nodes_[value.pos == 0 ? value.id() : std::format("{}.{}", value.id(), value.pos)].push_back(
-                  node.base_node());
+              timing_net_nodes_[value.pos == 0 ? value.id() : std::format("{}.{}", value.id(), value.pos)].push_back(node.base_node());
             }
           }
         }
@@ -1821,9 +1797,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
     }
     if (critical_ && launch_clock.empty()) {
       livehd::diag::err("pass.opentimer", "critical-clock-unresolved", "io")
-          .msg("native {} '{}' has no resolvable clock net",
-               Ntype::get_name(op),
-               livehd::graph_util::node_name_of(node.base_node()))
+          .msg("native {} '{}' has no resolvable clock net", Ntype::get_name(op), livehd::graph_util::node_name_of(node.base_node()))
           .fatal();
     }
     ++native_state_nodes_;
@@ -1838,7 +1812,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
     // port-0 pin, and a MEMORY exposes each read-data port only on its
     // consuming edges (out_pins() is empty). Collect the actually-driven output
     // pins from out_edges (deduped by pin) so every read port becomes a net.
-    std::vector<hhds::Occurrence_pin>           bpins;
+    std::vector<hhds::Occurrence_pin> bpins;
     absl::flat_hash_set<hhds::Occurrence_index> seen;
     for (const auto& e : node.out_edges()) {
       if (!e.driver.is_invalid() && seen.insert(e.driver.get_occurrence_index()).second) {
@@ -1859,16 +1833,15 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
       if (is_overwritten(dnet, dpin) && !(physical_rc_ && op == Ntype_op::Memory)) {
         continue;  // drives a primary output directly: already a PO net
       }
-      auto       wname         = physical_rc_ && op == Ntype_op::Memory ? get_driver_net_name(dpin) : dnet;
-      const auto bits          = bits_of(dpin);
+      auto wname = physical_rc_ && op == Ntype_op::Memory ? get_driver_net_name(dpin) : dnet;
+      const auto bits = bits_of(dpin);
       const auto physical_wire = wname;
       if (physical_rc_ && op == Ntype_op::Memory && is_overwritten(dnet, dpin)) {
         wname = std::format("__sta_mem_src_{}_{}", inst_of(node, hier_mode_), dpin.get_port_id());
       }
       if (physical_rc_ && op == Ntype_op::Memory) {
         for (int bit = 0; bit < std::max(1, bits); ++bit) {
-          physical_native_pins_[std::format("{}:out_{}[{}]", node.get_name(), dpin.get_port_id(), bit)]
-              = bit ? std::format("{}.{}", wname, bit) : wname;
+          physical_native_pins_[std::format("{}:out_{}[{}]", node.get_name(), dpin.get_port_id(), bit)] = bit ? std::format("{}.{}", wname, bit) : wname;
         }
       }
       timer.insert_primary_input(wname);  // idempotent net insert underneath
@@ -1877,7 +1850,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
         timer.disconnect_pin(wname).connect_pin(wname, physical_wire);
       }
       if (critical_ || (physical_rc_ && op == Ntype_op::Memory)) {
-        timing_pin_nodes_[wname]    = node.base_node();
+        timing_pin_nodes_[wname] = node.base_node();
         native_start_clocks_[wname] = launch_clock;
       }
       for (auto i = 1; i < bits; ++i) {
@@ -1888,7 +1861,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           timer.disconnect_pin(bus_bit_name).connect_pin(bus_bit_name, std::format("{}.{}", physical_wire, i));
         }
         if (critical_ || (physical_rc_ && op == Ntype_op::Memory)) {
-          timing_pin_nodes_[bus_bit_name]    = node.base_node();
+          timing_pin_nodes_[bus_bit_name] = node.base_node();
           native_start_clocks_[bus_bit_name] = launch_clock;
         }
       }
@@ -1906,11 +1879,10 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
       }
       for (const auto& sink : node.inp_sorted_pins()) {
         const auto name = sink_pin_name_of(node, sink);
-        const bool data = name.ends_with("din") || (op != Ntype_op::Latch && name.ends_with("enable")) || name == "update"
-                          || name.ends_with("addr");
-        const auto off  = sink.get_port_id() % Ntype::Memory_port_stride;
-        const bool memory_physical = physical_rc_ && op == Ntype_op::Memory
-                                     && (off == 0 || off == 2 || off == 3 || off == 4 || off == 12 || off == 13 || off == 14);
+        const bool data = name.ends_with("din") || (op != Ntype_op::Latch && name.ends_with("enable")) || name == "update" || name.ends_with("addr");
+        const auto off = sink.get_port_id() % Ntype::Memory_port_stride;
+        const bool memory_physical
+            = physical_rc_ && op == Ntype_op::Memory && (off == 0 || off == 2 || off == 3 || off == 4 || off == 12 || off == 13 || off == 14);
         if (!data && !memory_physical) {
           continue;
         }
@@ -1918,26 +1890,24 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           if (driver.is_const()) {
             continue;
           }
-          auto         values = pin_tracker.get_pin_vector(trk_id(driver));
-          const size_t bits   = values.empty() ? static_cast<size_t>(std::max(1, bits_of(driver))) : values.size();
+          auto values = pin_tracker.get_pin_vector(trk_id(driver));
+          const size_t bits = values.empty() ? static_cast<size_t>(std::max(1, bits_of(driver))) : values.size();
           for (size_t bit = 0; bit < bits; ++bit) {
             if (!values.empty() && values[bit].pos < 0) {
               continue;
             }
-            const std::string wire
-                = values.empty() ? (bit == 0 ? get_driver_net_name(driver) : std::format("{}.{}", get_driver_net_name(driver), bit))
-                  : values[bit].pos == 0 ? std::string{values[bit].id()}
-                                         : std::format("{}.{}", values[bit].id(), values[bit].pos);
+            const std::string wire = values.empty()         ? (bit == 0 ? get_driver_net_name(driver) : std::format("{}.{}", get_driver_net_name(driver), bit))
+                                     : values[bit].pos == 0 ? std::string{values[bit].id()}
+                                                            : std::format("{}.{}", values[bit].id(), values[bit].pos);
             const auto endpoint = std::format("__sta_end_{}_{}_{}", inst_of(node, hier_mode_), name, bit);
             timer.insert_primary_output(endpoint).disconnect_pin(endpoint).connect_pin(endpoint, wire);
             timing_pin_nodes_[endpoint] = node.base_node();
             if (memory_physical) {
               physical_native_pins_[std::format("{}:in_{}[{}]", node.get_name(), sink.get_port_id(), bit)] = endpoint;
             }
-            const auto clock_port
-                = op == Ntype_op::Memory
-                      ? static_cast<hhds::Port_id>((sink.get_port_id() / Ntype::Memory_port_stride) * Ntype::Memory_port_stride + 2)
-                      : hhds::Port_id{2};
+            const auto clock_port = op == Ntype_op::Memory
+                                        ? static_cast<hhds::Port_id>((sink.get_port_id() / Ntype::Memory_port_stride) * Ntype::Memory_port_stride + 2)
+                                        : hhds::Port_id{2};
             native_end_clocks_[endpoint] = state_clock(node, clock_port);
             if ((critical_ || memory_physical) && native_end_clocks_[endpoint].empty() && op == Ntype_op::Memory) {
               // An asynchronous read port has no clock of its own: it is timed in the memory's clock domain.
@@ -1958,11 +1928,8 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
             }
             if (critical_ && native_end_clocks_[endpoint].empty()) {
               livehd::diag::err("pass.opentimer", "critical-clock-unresolved", "io")
-                  .msg("native {} '{}' pin {} has no resolvable clock net (clock port {})",
-                       Ntype::get_name(op),
-                       livehd::graph_util::node_name_of(node.base_node()),
-                       name,
-                       clock_port)
+                  .msg("native {} '{}' pin {} has no resolvable clock net (clock port {})", Ntype::get_name(op),
+                       livehd::graph_util::node_name_of(node.base_node()), name, clock_port)
                   .fatal();
             }
           }
@@ -1977,8 +1944,8 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   // instance land in the single ot::Timer under their hier-unique names.
   for (auto node : nodes) {
     auto op = type_op_of(node);
-    if (op == Ntype_op::AttrSet || Ntype::is_pin_trackable(op) || node.base_node().attr(livehd::attrs::native_comb_boundary).has()
-        || op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Memory || op == Ntype_op::Div || op == Ntype_op::Rem) {
+    if (op == Ntype_op::AttrSet || Ntype::is_pin_trackable(op) || node.base_node().attr(livehd::attrs::native_comb_boundary).has() || op == Ntype_op::Flop
+        || op == Ntype_op::Latch || op == Ntype_op::Memory || op == Ntype_op::Div || op == Ntype_op::Rem) {
       continue;
     }
     if (op != Ntype_op::Sub) {
@@ -1989,7 +1956,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
     }
 
     auto instance_name = inst_of(node, hier_mode_);
-    auto type_name     = sub_type_name(node);
+    auto type_name = sub_type_name(node);
 
     // ABC's builtin tie cells (emitted when the Liberty has no constant
     // cells): a constant never transitions, so it contributes no arrival —
@@ -2036,9 +2003,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           continue;  // design-module body already flattened in via the hier walk
         }
         livehd::diag::err("pass.opentimer", "netlist-unsupported", "unsupported")
-            .msg("whole-design timing hit black-box '{}' (instance {}): no Liberty cell and no descendable body to flatten",
-                 type_name,
-                 instance_name)
+            .msg("whole-design timing hit black-box '{}' (instance {}): no Liberty cell and no descendable body to flatten", type_name, instance_name)
             .fatal();
         return;
       }
@@ -2047,8 +2012,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
               "module instantiates '{}' (instance {}), which is not a cell in the Liberty library — hier=false times one "
               "tech-mapped module per run. Pass --top of a mapped region (<mod>__c<N>), or drop hier=false: the default "
               "(pass.opentimer.hier=true) flattens the whole design across the instance hierarchy",
-              type_name,
-              instance_name)
+              type_name, instance_name)
           .fatal();
       return;
     }
@@ -2101,7 +2065,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
     absl::flat_hash_set<std::string> connected_pin;
     for (auto& dpin : dpins) {
       const auto& pins = liberty_port(node, driver_pin_name_of(node, dpin));
-      const auto  wire = driver_net_of(node, dpin);
+      const auto wire = driver_net_of(node, dpin);
       for (size_t bit = 0; bit < pins.size(); ++bit) {
         auto pin_name = absl::StrCat(instance_name, ":", pins[bit]);
         if (connected_pin.insert(pin_name).second) {
@@ -2129,13 +2093,12 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
               wire = values[bit].pos == 0 ? values[bit].id() : std::format("{}.{}", values[bit].id(), values[bit].pos);
             } else if (values.empty() && bit < static_cast<size_t>(std::max(bits_of(driver), 1))) {
               const auto base = get_driver_net_name(driver);
-              wire            = bit == 0 ? base : std::format("{}.{}", base, bit);
+              wire = bit == 0 ? base : std::format("{}.{}", base, bit);
             }
           }
           timer.connect_pin(absl::StrCat(instance_name, ":", pins[bit]), wire);
           if (is_resolved_const(driver) && bit < 64 && const_of(driver).is_just_i64()) {
-            timing_constant_pins_[absl::StrCat(instance_name, ":", pins[bit])]
-                = (static_cast<uint64_t>(const_of(driver).to_just_i64()) >> bit) & 1U;
+            timing_constant_pins_[absl::StrCat(instance_name, ":", pins[bit])] = (static_cast<uint64_t>(const_of(driver).to_just_i64()) >> bit) & 1U;
           }
         }
       }
@@ -2150,7 +2113,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
         continue;
       }
       std::string pname{d.name};
-      auto        bits = bits_of(pin, *gio, d.name);
+      auto bits = bits_of(pin, *gio, d.name);
       if (bits == 0) {
         bits = static_cast<int32_t>(d.bits);
       }
@@ -2165,21 +2128,21 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
         continue;
       }
       std::string pname{d.name};
-      int32_t     bits   = 0;
-      const auto  drivers = occurrences.lift(pin).get_driver_pins();
+      int32_t bits = 0;
+      const auto drivers = occurrences.lift(pin).get_driver_pins();
       if (drivers.empty()) {
         continue;
       }
-      const auto drv         = drivers.front();
+      const auto drv = drivers.front();
       const auto driver_bits = tracked_bits_of(drv);
-      bits                   = d.bits ? static_cast<int32_t>(d.bits) : std::max(1, driver_bits);
+      bits = d.bits ? static_cast<int32_t>(d.bits) : std::max(1, driver_bits);
       // A wiring node can redirect its driver after phase 2 named the output
       // net. Attach the PO to the resolved physical net, just like a gate
       // input. Each alias remains a separate load on their common producer.
-      const auto& values     = pin_tracker.get_pin_vector(trk_id(drv));
+      const auto& values = pin_tracker.get_pin_vector(trk_id(drv));
       for (int32_t bit = 0; bit < std::max(bits, 1); ++bit) {
         std::string wire{kZeroNet};
-        auto        source_bit = bit;
+        auto source_bit = bit;
         if (driver_bits > 0 && bit >= driver_bits) {
           source_bit = livehd::graph_util::is_unsign(drv) ? -1 : driver_bits - 1;
         }
@@ -2187,11 +2150,10 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
           if (driver_bits == 1) {
             wire = get_driver_net_name(drv);
           } else if (static_cast<size_t>(source_bit) < values.size() && values[source_bit].pos >= 0) {
-            wire = values[source_bit].pos == 0 ? values[source_bit].id()
-                                               : std::format("{}.{}", values[source_bit].id(), values[source_bit].pos);
+            wire = values[source_bit].pos == 0 ? values[source_bit].id() : std::format("{}.{}", values[source_bit].id(), values[source_bit].pos);
           } else if (values.empty()) {
             const auto base = get_driver_net_name(drv);
-            wire            = source_bit == 0 ? base : std::format("{}.{}", base, source_bit);
+            wire = source_bit == 0 ? base : std::format("{}.{}", base, source_bit);
           }
         }
         const auto output_pin = bit == 0 ? pname : std::format("{}.{}", pname, bit);
@@ -2221,28 +2183,25 @@ std::string Pass_opentimer::clock_qor_json() {
     complete &= clock_inputs_[name] == 15;
   }
   float setup = std::numeric_limits<float>::infinity();
-  float hold  = std::numeric_limits<float>::infinity();
+  float hold = std::numeric_limits<float>::infinity();
   for (const auto& [name, output] : timer.primary_outputs()) {
     (void)output;
     complete &= clock_outputs_[name] == 15;
     for (const auto transition : {ot::RISE, ot::FALL}) {
-      const auto late  = timer.report_slack(name, ot::MAX, transition);
+      const auto late = timer.report_slack(name, ot::MAX, transition);
       const auto early = timer.report_slack(name, ot::MIN, transition);
       if (!late || !early || !std::isfinite(*late) || !std::isfinite(*early)) {
         complete = false;
       } else {
         setup = std::min(setup, *late);
-        hold  = std::min(hold, *early);
+        hold = std::min(hold, *early);
       }
     }
   }
-  complete              &= std::isfinite(setup) && std::isfinite(hold);
+  complete &= std::isfinite(setup) && std::isfinite(hold);
   constraints_complete_ &= complete;
-  std::string result
-      = std::format(",\"clock_constraints\":{{\"model\":\"single_virtual_clock\",\"name\":\"{}\",\"period\":{:.9g},\"complete\":{}",
-                    jesc(virtual_clock_name_),
-                    virtual_clock_period_,
-                    constraints_complete_);
+  std::string result = std::format(",\"clock_constraints\":{{\"model\":\"single_virtual_clock\",\"name\":\"{}\",\"period\":{:.9g},\"complete\":{}",
+                                   jesc(virtual_clock_name_), virtual_clock_period_, constraints_complete_);
   if (std::isfinite(setup) && std::isfinite(hold)) {
     result += std::format(",\"setup_slack\":{:.9g},\"hold_slack\":{:.9g}", setup, hold);
   }
@@ -2252,7 +2211,7 @@ std::string Pass_opentimer::clock_qor_json() {
 double Pass_opentimer::endpoint_tns(ot::Split split) {
   update_timing_profiled();
   std::map<std::string, float> endpoints;
-  const auto                   add = [&](const std::string& name, std::optional<float> slack) {
+  const auto add = [&](const std::string& name, std::optional<float> slack) {
     if (!slack || !std::isfinite(*slack)) {
       return;
     }
@@ -2273,9 +2232,9 @@ double Pass_opentimer::endpoint_tns(ot::Split split) {
   }
   // OpenSTA counts the worst check/transition once per endpoint. OpenTimer's
   // report_tns sums transitions and tests, which double-counts many endpoints.
-  double total        = 0;
+  double total = 0;
   negative_endpoints_ = "[";
-  bool comma          = false;
+  bool comma = false;
   for (const auto& [name, slack] : endpoints) {
     total += std::min(0.0f, slack);
     if (slack < 0 && !feedback_) {
@@ -2283,7 +2242,7 @@ double Pass_opentimer::endpoint_tns(ot::Split split) {
         negative_endpoints_ += ',';
       }
       negative_endpoints_ += std::format("[\"{}\",{:.9g}]", jesc(name), slack);
-      comma                = true;
+      comma = true;
     }
   }
   negative_endpoints_ += ']';
@@ -2299,7 +2258,7 @@ void Pass_opentimer::update_timing_profiled() {
 
 bool Pass_opentimer::physical_pin_is_clock(const ot::Pin& pin) const {
   const auto* cellpin = pin.cellpin(ot::MAX);
-  const auto& name    = pin.name();
+  const auto& name = pin.name();
   if (pin.is_ideal_clock() || (cellpin && cellpin->is_clock.value_or(false)) || physical_clock_endpoints_.contains(name)) {
     return true;
   }
@@ -2350,7 +2309,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
   }
   if (!unconnected.empty()) {
     std::string sample;
-    size_t      examples = 0;
+    size_t examples = 0;
     for (const auto& name : unconnected) {
       sample += sample.empty() ? name : std::format(", {}", name);
       if (++examples == 4) {
@@ -2358,34 +2317,32 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       }
     }
     livehd::diag::err("pass.opentimer", "unconnected-pin", "internal")
-        .msg("pass.opentimer built an incomplete timing graph: {} Liberty input pin(s) are unconnected (first: {})",
-             unconnected.size(),
-             sample)
+        .msg("pass.opentimer built an incomplete timing graph: {} Liberty input pin(s) are unconnected (first: {})", unconnected.size(), sample)
         .fatal();
     return;
   }
 
-  max_delay     = 0;
+  max_delay = 0;
   auto& max_pin = max_pin_;  // member: the STA cache replays this summary line
   max_pin.clear();
 
-  const auto& pins   = timer.pins();
-  const bool  render = !qor_path.empty();
+  const auto& pins = timer.pins();
+  const bool render = !qor_path.empty();
 
   // Every annotated gate output, kept for the timing report (2opt-freq D).
   struct Arrival {
-    float                 delay;
-    std::string           pin;
+    float delay;
+    std::string pin;
     hhds::Occurrence_node node;
   };
-  std::vector<Arrival>  arrivals;
+  std::vector<Arrival> arrivals;
   hhds::Occurrence_node max_node;
 
   // OT gate/instance name -> node, to source-attribute the path points below.
   absl::flat_hash_map<std::string, hhds::Occurrence_node> inst2node;
   // region_id -> its color_qor_ row. A linear find per cell was O(cells x
   // regions): 10.6M cells x 6.4k regions on xs Rob.
-  absl::flat_hash_map<uint32_t, Color_qor*>               qor_row;
+  absl::flat_hash_map<uint32_t, Color_qor*> qor_row;
   if (stats_) {
     qor_row.reserve(color_qor_.size());
     for (auto& row : color_qor_) {
@@ -2399,8 +2356,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       continue;
     }
 
-    const auto physical_name
-        = physical_instances_.empty() ? physical_instances_.end() : physical_instances_.find(std::string(node.get_name()));
+    const auto physical_name = physical_instances_.empty() ? physical_instances_.end() : physical_instances_.find(std::string(node.get_name()));
     auto instance_name = physical_name != physical_instances_.end() ? physical_name->second : inst_of(node, hier_mode_);
     if (render) {
       inst2node.emplace(instance_name, node);
@@ -2408,7 +2364,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
 
     Color_qor* color_row = nullptr;
     if (stats_) {
-      auto     base      = node.base_node();
+      auto base = node.base_node();
       uint32_t region_id = 0;
       if (auto id = base.attr(livehd::attrs::synth_region_id); id.has()) {
         region_id = id.get();
@@ -2459,15 +2415,15 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
         }
 
         if (color_row != nullptr && delay > color_row->max_arrival) {
-          color_row->max_arrival  = delay;
+          color_row->max_arrival = delay;
           color_row->critical_pin = pin_name;
           color_row->critical_src = src_of_node(g, node);
         }
 
         if (delay > max_delay) {
           max_delay = delay;
-          max_pin   = pin_name;
-          max_node  = node;
+          max_pin = pin_name;
+          max_node = node;
         }
       } else {
         record_delay(dpin, std::nullopt, hier_mode_);
@@ -2499,8 +2455,8 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       }
       if (delay > max_delay) {
         max_delay = delay;
-        max_pin   = name;
-        max_node  = {};
+        max_pin = name;
+        max_node = {};
       }
     }
   }
@@ -2525,9 +2481,9 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
   // backward from the critical pin. Best-effort: an empty path still leaves a
   // renderable summary + endpoints table.
   struct Path_point {
-    std::string     pin;
-    float           at;
-    bool            rise;
+    std::string pin;
+    float at;
+    bool rise;
     const ot::Gate* gate;  // nullptr for ports / flop-boundary virtual PIs
   };
   std::vector<Path_point> path_pts;
@@ -2540,13 +2496,13 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
     }
   }
   if (path_pts.empty() && !max_pin.empty()) {
-    constexpr float kNinf      = -std::numeric_limits<float>::infinity();
+    constexpr float kNinf = -std::numeric_limits<float>::infinity();
     // Worst MAX-corner arrival of a pin over both edges: {at, is_rise}.
-    auto            arrival_of = [](const ot::Pin& p) -> std::pair<float, bool> {
-      auto  af = p.at(ot::MAX, ot::FALL);
-      auto  ar = p.at(ot::MAX, ot::RISE);
-      float f  = af ? *af : kNinf;
-      float r  = ar ? *ar : kNinf;
+    auto arrival_of = [](const ot::Pin& p) -> std::pair<float, bool> {
+      auto af = p.at(ot::MAX, ot::FALL);
+      auto ar = p.at(ot::MAX, ot::RISE);
+      float f = af ? *af : kNinf;
+      float r = ar ? *ar : kNinf;
       return r >= f ? std::pair{r, true} : std::pair{f, false};
     };
     // net -> its driver (rct-root) pin, for the backward net hop of the walk.
@@ -2557,10 +2513,10 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       }
     }
 
-    std::vector<Path_point>             rev;
+    std::vector<Path_point> rev;
     absl::flat_hash_set<const ot::Pin*> seen;  // a comb loop must not cycle the walk
-    auto                                pit = pins.find(max_pin);
-    const ot::Pin*                      cur = pit != pins.end() ? &pit->second : nullptr;
+    auto pit = pins.find(max_pin);
+    const ot::Pin* cur = pit != pins.end() ? &pit->second : nullptr;
     while (cur != nullptr && seen.insert(cur).second) {
       auto [at, rise] = arrival_of(*cur);
       rev.push_back({cur->name(), at == kNinf ? 0.0F : at, rise, cur->gate()});
@@ -2582,7 +2538,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
         // by the current arrival (+ float noise); at a DFF this follows the
         // clock pin (the launch path) or ends the walk.
         const float bound = at + 1e-4F * std::max(1.0F, std::abs(at));
-        float       best  = kNinf;
+        float best = kNinf;
         for (const ot::Pin* ip : gate->pins()) {
           if (ip == nullptr || !ip->is_input()) {
             continue;
@@ -2604,13 +2560,11 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
   std::sort(arrivals.begin(), arrivals.end(), [](const Arrival& a, const Arrival& b) { return a.delay > b.delay; });
   constexpr size_t kMaxEndpoints = 10;
 
-  std::string j
-      = render ? std::format("{{\"module\":\"{}\"", jesc(report_module_.empty() ? std::string{g->get_name()} : report_module_))
-               : std::string{};
-  bool        timing_cells_complete = true;
+  std::string j = render ? std::format("{{\"module\":\"{}\"", jesc(report_module_.empty() ? std::string{g->get_name()} : report_module_)) : std::string{};
+  bool timing_cells_complete = true;
   std::string incomplete_cell;
-  bool        area_cells_complete = true;
-  double      known_area          = 0;
+  bool area_cells_complete = true;
+  double known_area = 0;
   for (const auto corner : {ot::MIN, ot::MAX}) {
     const auto& celllib = timer.celllib(corner);
     for (const auto& [name, gate] : timer.gates()) {
@@ -2618,15 +2572,13 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       const auto* cell = celllib ? celllib->cell(gate.cell_name()) : nullptr;
       if (!cell) {
         timing_cells_complete = false;
-        area_cells_complete   = false;
+        area_cells_complete = false;
         if (incomplete_cell.empty()) {
           incomplete_cell = gate.cell_name() + " (not in Liberty)";
         }
         continue;
       }
-      const bool interface_only = std::none_of(cell->cellpins.begin(), cell->cellpins.end(), [](const auto& entry) {
-        return !entry.second.timings.empty();
-      });
+      const bool interface_only = std::none_of(cell->cellpins.begin(), cell->cellpins.end(), [](const auto& entry) { return !entry.second.timings.empty(); });
       if (!cell->area) {
         area_cells_complete &= interface_only;  // a placeholder macro without area contributes zero
       } else if (!std::isfinite(*cell->area) || *cell->area < 0) {
@@ -2634,9 +2586,8 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       } else if (corner == ot::MIN) {
         known_area += *cell->area;
       }
-      const bool has_inputs = std::any_of(cell->cellpins.begin(), cell->cellpins.end(), [](const auto& entry) {
-        return entry.second.direction == ot::CellpinDirection::INPUT;
-      });
+      const bool has_inputs
+          = std::any_of(cell->cellpins.begin(), cell->cellpins.end(), [](const auto& entry) { return entry.second.direction == ot::CellpinDirection::INPUT; });
       if (!has_inputs) {
         continue;  // a constant cell has no data arc
       }
@@ -2644,9 +2595,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       // hard-IP placeholder such as litepci's `pcie_us`, whose outputs only start paths). It has no arc to
       // lack, so it does not make the design's timing incomplete; a cell with SOME arcs still must have
       // every output covered.
-      const bool any_arc = std::any_of(cell->cellpins.begin(), cell->cellpins.end(), [](const auto& entry) {
-        return !entry.second.timings.empty();
-      });
+      const bool any_arc = std::any_of(cell->cellpins.begin(), cell->cellpins.end(), [](const auto& entry) { return !entry.second.timings.empty(); });
       if (!any_arc) {
         continue;
       }
@@ -2658,8 +2607,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
           }
           for (const auto& arc : pin.timings) {
             const auto type = arc.type.value_or(ot::TimingType::COMBINATIONAL);
-            if (type != ot::TimingType::COMBINATIONAL && type != ot::TimingType::COMBINATIONAL_RISE
-                && type != ot::TimingType::COMBINATIONAL_FALL) {
+            if (type != ot::TimingType::COMBINATIONAL && type != ot::TimingType::COMBINATIONAL_RISE && type != ot::TimingType::COMBINATIONAL_FALL) {
               constraints_complete_ = false;
             }
           }
@@ -2669,25 +2617,24 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
         }
         if (std::none_of(pin.timings.begin(), pin.timings.end(), [](const auto& arc) { return !arc.is_constraint(); })) {
           timing_cells_complete = false;
-          incomplete_cell       = gate.cell_name() + "/" + pin_name + " (no data arc)";
+          incomplete_cell = gate.cell_name() + "/" + pin_name + " (no data arc)";
         }
         for (const auto& arc : pin.timings) {
           // Directional arcs (combinational_rise/fall, async preset/clear) move the output one way:
           // their one table pair is complete. Pulse-width, period and tree-path records carry no delay.
-          const auto type      = arc.type.value_or(ot::TimingType::COMBINATIONAL);
+          const auto type = arc.type.value_or(ot::TimingType::COMBINATIONAL);
           const bool rise_pair = arc.cell_rise && arc.rise_transition;
           const bool fall_pair = arc.cell_fall && arc.fall_transition;
-          const bool no_delay  = type == ot::TimingType::MIN_PULSE_WIDTH || type == ot::TimingType::MINIMUM_PERIOD
-                                 || type == ot::TimingType::MAX_CLOCK_TREE_PATH || type == ot::TimingType::MIN_CLOCK_TREE_PATH;
-          const bool tables    = no_delay                                                            ? true
-                                 : type == ot::TimingType::COMBINATIONAL_RISE                        ? rise_pair
-                                 : type == ot::TimingType::COMBINATIONAL_FALL                        ? fall_pair
-                                 : (type == ot::TimingType::PRESET || type == ot::TimingType::CLEAR) ? (rise_pair || fall_pair)
-                                                                                                     : (rise_pair && fall_pair);
+          const bool no_delay = type == ot::TimingType::MIN_PULSE_WIDTH || type == ot::TimingType::MINIMUM_PERIOD || type == ot::TimingType::MAX_CLOCK_TREE_PATH
+                                || type == ot::TimingType::MIN_CLOCK_TREE_PATH;
+          const bool tables = no_delay                                                            ? true
+                              : type == ot::TimingType::COMBINATIONAL_RISE                        ? rise_pair
+                              : type == ot::TimingType::COMBINATIONAL_FALL                        ? fall_pair
+                              : (type == ot::TimingType::PRESET || type == ot::TimingType::CLEAR) ? (rise_pair || fall_pair)
+                                                                                                  : (rise_pair && fall_pair);
           if (!arc.is_constraint() && !tables) {
             timing_cells_complete = false;
-            incomplete_cell
-                = gate.cell_name() + "/" + pin_name + " (arc from " + arc.related_pin + " lacks a delay/transition table)";
+            incomplete_cell = gate.cell_name() + "/" + pin_name + " (arc from " + arc.related_pin + " lacks a delay/transition table)";
           }
         }
       }
@@ -2703,7 +2650,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       throw std::runtime_error("physical timing requires complete cell timing and area feedback (e.g. " + incomplete_cell + ")");
     }
     feedback_->delay = max_delay;
-    feedback_->area  = known_area;
+    feedback_->area = known_area;
     if (const auto wns = timer.report_wns(ot::MAX); wns && std::isfinite(*wns)) {
       feedback_->wns = *wns;
     }
@@ -2718,16 +2665,10 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
   std::unordered_map<std::string, std::pair<unsigned, double>> electrical_pins;
   if (physical_rc_) {
     if (render) {
-      j += std::format(
-          ",\"case_analysis\":{{\"constant_nets\":{},\"disabled_arcs\":{},\"narrowed_arcs\":{},\"disabled_conditional_arcs\":{}}}",
-          case_constants_,
-          case_disabled_,
-          case_narrowed_,
-          case_conditions_);
-      j += std::format(",\"parasitics\":{{\"model\":\"placement_flute\",\"identity\":\"{}\",\"approximate\":{},\"nets\":{}}}",
-                       physical_rc_->identity,
-                       physical_rc_->approximate,
-                       physical_rc_->nets.size());
+      j += std::format(",\"case_analysis\":{{\"constant_nets\":{},\"disabled_arcs\":{},\"narrowed_arcs\":{},\"disabled_conditional_arcs\":{}}}",
+                       case_constants_, case_disabled_, case_narrowed_, case_conditions_);
+      j += std::format(",\"parasitics\":{{\"model\":\"placement_flute\",\"identity\":\"{}\",\"approximate\":{},\"nets\":{}}}", physical_rc_->identity,
+                       physical_rc_->approximate, physical_rc_->nets.size());
       if (const auto wns = timer.report_wns(ot::MAX); wns && std::isfinite(*wns)) {
         j += std::format(",\"wns\":{:.9g}", *wns);
       }
@@ -2743,7 +2684,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
     // Normalize electrical violations into counts and a dimensionless excess.
     // The optimizer must not trade a new slew/cap/fanout violation for slack.
     unsigned violations = 0;
-    double   excess     = 0;
+    double excess = 0;
     for (const auto& [name, pin] : timer.pins()) {
       if (pin.is_ideal_clock()) {
         continue;
@@ -2756,8 +2697,8 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
         const auto check = [&](double actual, const std::optional<float>& limit) {
           if (limit && *limit > 0 && actual > *limit * (1 + 1e-6)) {
             ++violations;
-            excess       += actual / *limit - 1;
-            auto& detail  = electrical_pins[name];
+            excess += actual / *limit - 1;
+            auto& detail = electrical_pins[name];
             ++detail.first;
             detail.second += actual / *limit - 1;
           }
@@ -2778,8 +2719,8 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       }
     }
     if (feedback_) {
-      feedback_->violations              = violations;
-      feedback_->electrical_excess       = excess;
+      feedback_->violations = violations;
+      feedback_->electrical_excess = excess;
       feedback_->electrical_pin_feedback = true;
     }
     if (render) {
@@ -2789,11 +2730,11 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
   }
   if (physical_rc_) {
     const double cap_scale = timer.capacitance_unit() ? timer.capacitance_unit()->value() / 1e-15 : 1;
-    const double unit_ps   = timer.time_unit() ? timer.time_unit()->value() * 1e12 : 1000;
+    const double unit_ps = timer.time_unit() ? timer.time_unit()->value() * 1e12 : 1000;
     if (feedback_) {
       feedback_->time_unit_ps = unit_ps;
-      auto& dense             = feedback_->make_detailed();
-      dense.layout            = physical_feedback_index_;
+      auto& dense = feedback_->make_detailed();
+      dense.layout = physical_feedback_index_;
       dense.values.resize(dense.layout->labels.size());
     }
     if (render) {
@@ -2801,12 +2742,12 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
     }
     bool comma = false;
     for (size_t index = 0; index < physical_timing_pins_.size(); ++index) {
-      const auto&                   physical = physical_feedback_index_->labels[index];
-      const auto&                   pin      = *physical_timing_pins_[index];
-      const auto&                   name     = pin.name();
+      const auto& physical = physical_feedback_index_->labels[index];
+      const auto& pin = *physical_timing_pins_[index];
+      const auto& name = pin.name();
       livehd::timing::Feedback::Pin value;
       if (const auto electrical = electrical_pins.find(name); electrical != electrical_pins.end()) {
-        value.violations        = electrical->second.first;
+        value.violations = electrical->second.first;
         value.electrical_excess = electrical->second.second;
       }
       const auto extreme = [&](auto getter, bool largest) {
@@ -2818,11 +2759,11 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
         }
         return best;
       };
-      value.arrival    = extreme([&](ot::Tran t) { return pin.at(ot::MAX, t); }, true);
-      value.required   = extreme([&](ot::Tran t) { return pin.rat(ot::MAX, t); }, false);
-      value.slack      = extreme([&](ot::Tran t) { return pin.slack(ot::MAX, t); }, false);
+      value.arrival = extreme([&](ot::Tran t) { return pin.at(ot::MAX, t); }, true);
+      value.required = extreme([&](ot::Tran t) { return pin.rat(ot::MAX, t); }, false);
+      value.slack = extreme([&](ot::Tran t) { return pin.slack(ot::MAX, t); }, false);
       value.hold_slack = extreme([&](ot::Tran t) { return pin.slack(ot::MIN, t); }, false);
-      value.slew       = extreme([&](ot::Tran t) { return pin.slew(ot::MAX, t); }, true);
+      value.slew = extreme([&](ot::Tran t) { return pin.slew(ot::MAX, t); }, true);
       if (pin.net() && (pin.is_output() || pin.primary_input())) {
         if (auto load = extreme([&](ot::Tran t) { return timer.report_load(pin.net()->name(), ot::MAX, t); }, true)) {
           value.load_ff = *load * cap_scale;
@@ -2840,8 +2781,8 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
         if (comma) {
           j += ",";
         }
-        comma  = true;
-        j     += std::format("{{\"pin\":\"{}\",\"timer_pin\":\"{}\"", jesc(physical), jesc(name));
+        comma = true;
+        j += std::format("{{\"pin\":\"{}\",\"timer_pin\":\"{}\"", jesc(physical), jesc(name));
         if (value.violations) {
           j += std::format(",\"violations\":{},\"electrical_excess\":{:.9g}", value.violations, value.electrical_excess);
         }
@@ -2896,31 +2837,22 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
     // Use the double-precision sum already computed for physical feedback.
     j += std::format(",\"area\":{:.9g}", known_area);
   }
-  j += std::format(
-      ",\"cells\":{},\"opaque_logic_nodes\":{},\"native_state_nodes\":{},\"constraints_complete\":{},\"timing_cells_complete\":{}",
-      timer.num_gates(),
-      opaque_logic_nodes_,
-      native_state_nodes_,
-      constraints_complete_,
-      timing_cells_complete);
+  j += std::format(",\"cells\":{},\"opaque_logic_nodes\":{},\"native_state_nodes\":{},\"constraints_complete\":{},\"timing_cells_complete\":{}",
+                   timer.num_gates(), opaque_logic_nodes_, native_state_nodes_, constraints_complete_, timing_cells_complete);
   if (!max_pin.empty() || physical_rc_) {
     j += std::format(",\"max_delay\":{:.6g},\"critical_pin\":\"{}\"", max_delay, jesc(max_pin));
     if (auto src = src_of_node(g, max_node); !src.empty()) {
       j += std::format(",\"critical_src\":\"{}\"", jesc(src));
     }
   }
-  j             += ",\"path\":[";
-  float prev_at  = 0.0F;
+  j += ",\"path\":[";
+  float prev_at = 0.0F;
   for (size_t i = 0; i < path_pts.size(); ++i) {
     const auto& p = path_pts[i];
     if (i != 0) {
       j += ",";
     }
-    j += std::format("{{\"pin\":\"{}\",\"at\":{:.6g},\"delay\":{:.6g},\"dir\":\"{}\"",
-                     jesc(p.pin),
-                     p.at,
-                     p.at - prev_at,
-                     p.rise ? "rise" : "fall");
+    j += std::format("{{\"pin\":\"{}\",\"at\":{:.6g},\"delay\":{:.6g},\"dir\":\"{}\"", jesc(p.pin), p.at, p.at - prev_at, p.rise ? "rise" : "fall");
     if (p.gate != nullptr) {
       j += std::format(",\"cell\":\"{}\"", jesc(p.gate->cell_name()));
       if (auto it = inst2node.find(p.gate->name()); it != inst2node.end()) {
@@ -2929,8 +2861,8 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
         }
       }
     }
-    j       += "}";
-    prev_at  = p.at;
+    j += "}";
+    prev_at = p.at;
   }
   j += "],\"endpoints\":[";
   for (size_t i = 0; i < arrivals.size() && i < kMaxEndpoints; ++i) {
@@ -2951,9 +2883,9 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
   if (!annotation_summary_.empty()) {
     j += ",\"critical\":" + annotation_summary_;
   }
-  sta_block_  = j;
-  j          += render_colors();
-  j          += "}";
+  sta_block_ = j;
+  j += render_colors();
+  j += "}";
   qor_blocks_.push_back(std::move(j));
 }
 
@@ -2967,11 +2899,7 @@ std::string Pass_opentimer::render_colors() const {
     if (i != 0) {
       j += ",";
     }
-    j += std::format("{{\"module\":\"{}\",\"color\":{},\"cells\":{},\"resynth\":{}",
-                     jesc(row.module),
-                     row.color,
-                     row.cells,
-                     row.resynth ? 1 : 0);
+    j += std::format("{{\"module\":\"{}\",\"color\":{},\"cells\":{},\"resynth\":{}", jesc(row.module), row.color, row.cells, row.resynth ? 1 : 0);
     if (row.max_arrival >= 0) {
       j += std::format(",\"max_arrival\":{:.6g},\"critical_pin\":\"{}\"", row.max_arrival, jesc(row.critical_pin));
       if (!row.critical_src.empty()) {
@@ -2987,7 +2915,7 @@ std::string Pass_opentimer::render_colors() const {
 // ---- STA reuse cache: key, replay, snapshot --------------------------------
 
 std::string Pass_opentimer::cache_key(const std::shared_ptr<hhds::Graph>& g) const {
-  auto  io  = g ? g->get_io() : nullptr;
+  auto io = g ? g->get_io() : nullptr;
   auto* lib = io ? io->get_library() : nullptr;
   if (lib == nullptr) {
     // Same contract as the `!d.valid` bail below: an empty key means this run
@@ -3003,7 +2931,7 @@ std::string Pass_opentimer::cache_key(const std::shared_ptr<hhds::Graph>& g) con
   // holds each resolved child's shared_ptr so the raw pointers the resolver
   // hands out stay alive for the whole walk.
   absl::flat_hash_map<hhds::Gid, std::shared_ptr<hhds::Graph>> resolved;
-  livehd::semdiff::Digest_resolver                             resolve = [&](hhds::Gid gid) -> hhds::Graph* {
+  livehd::semdiff::Digest_resolver resolve = [&](hhds::Gid gid) -> hhds::Graph* {
     if (auto it = resolved.find(gid); it != resolved.end()) {
       return it->second.get();
     }
@@ -3026,8 +2954,8 @@ std::string Pass_opentimer::cache_key(const std::shared_ptr<hhds::Graph>& g) con
     cache_digestable_ = false;
     return {};
   }
-  const uint64_t env       = livehd::opentimer::Sta_cache::env_hash(timing_file_list, top_filter, hier_setting_, margin, stats_);
-  uint64_t       cuts_hash = livehd::hash_util::kFnv1a64_offset;
+  const uint64_t env = livehd::opentimer::Sta_cache::env_hash(timing_file_list, top_filter, hier_setting_, margin, stats_);
+  uint64_t cuts_hash = livehd::hash_util::kFnv1a64_offset;
   for (const auto& pin : physical_timing_cuts_) {
     cuts_hash = livehd::hash_util::fnv1a64_u64(pin.size(), cuts_hash);
     cuts_hash = livehd::hash_util::fnv1a64(pin, cuts_hash);
@@ -3053,25 +2981,15 @@ std::string Pass_opentimer::cache_key(const std::shared_ptr<hhds::Graph>& g) con
     open_hash = livehd::hash_util::fnv1a64_u64(pin.size(), open_hash);
     open_hash = livehd::hash_util::fnv1a64(pin, open_hash);
   }
-  return std::format(
-      "{:016x}{:016x}{:016x}:load={:.9g}:critical={}:percent={:.9g}:targets={}:nodes={}:physical={}:cuts={:016x}:open={:016x}",
-      d.h0,
-      d.h1,
-      env,
-      io_load_ff_,
-      critical_,
-      critical_percent_,
-      targets_text_,
-      annotation_identity(g),
-      physical_rc_ ? physical_rc_->identity : std::string{},
-      cuts_hash,
-      open_hash);
+  return std::format("{:016x}{:016x}{:016x}:load={:.9g}:critical={}:percent={:.9g}:targets={}:nodes={}:physical={}:cuts={:016x}:open={:016x}", d.h0, d.h1, env,
+                     io_load_ff_, critical_, critical_percent_, targets_text_, annotation_identity(g), physical_rc_ ? physical_rc_->identity : std::string{},
+                     cuts_hash, open_hash);
 }
 
 void Pass_opentimer::replay(const livehd::opentimer::Sta_record& rec) {
   time_unit_label_ = rec.time_unit;
-  max_delay        = static_cast<float>(rec.max_delay);
-  max_pin_         = rec.max_pin;
+  max_delay = static_cast<float>(rec.max_delay);
+  max_pin_ = rec.max_pin;
 
   // `resynth` is THIS run's pass.abc verdict, never the cache's: color_qor_ was
   // already seeded from the graph (module/color/resynth) before the lookup, so
@@ -3086,14 +3004,14 @@ void Pass_opentimer::replay(const livehd::opentimer::Sta_record& rec) {
     if (it == by_key.end()) {
       continue;
     }
-    row.cells        = it->second->cells;
-    row.max_arrival  = static_cast<float>(it->second->max_arrival);
+    row.cells = it->second->cells;
+    row.max_arrival = static_cast<float>(it->second->max_arrival);
     row.critical_pin = it->second->critical_pin;
     row.critical_src = it->second->critical_src;
   }
 
-  opaque_logic_nodes_    = rec.opaque_nodes;
-  ambiguous_or_nodes_    = rec.ambiguous_nodes;
+  opaque_logic_nodes_ = rec.opaque_nodes;
+  ambiguous_or_nodes_ = rec.ambiguous_nodes;
   opaque_logic_examples_ = rec.opaque_examples;
   ambiguous_or_examples_ = rec.or_examples;
   emit_boundary_warning();
@@ -3112,16 +3030,16 @@ void Pass_opentimer::replay(const livehd::opentimer::Sta_record& rec) {
 
 livehd::opentimer::Sta_record Pass_opentimer::snapshot() const {
   livehd::opentimer::Sta_record rec;
-  rec.time_unit          = time_unit_label_;
-  rec.max_delay          = max_delay;
-  rec.max_pin            = max_pin_;
-  rec.block              = sta_block_;
-  rec.annotations        = annotation_records_;
+  rec.time_unit = time_unit_label_;
+  rec.max_delay = max_delay;
+  rec.max_pin = max_pin_;
+  rec.block = sta_block_;
+  rec.annotations = annotation_records_;
   rec.annotation_summary = annotation_summary_;
-  rec.opaque_nodes       = opaque_logic_nodes_;
-  rec.ambiguous_nodes    = ambiguous_or_nodes_;
-  rec.opaque_examples    = opaque_logic_examples_;
-  rec.or_examples        = ambiguous_or_examples_;
+  rec.opaque_nodes = opaque_logic_nodes_;
+  rec.ambiguous_nodes = ambiguous_or_nodes_;
+  rec.opaque_examples = opaque_logic_examples_;
+  rec.or_examples = ambiguous_or_examples_;
   for (const auto& row : color_qor_) {
     rec.colors.push_back({row.module, row.color, row.cells, row.max_arrival, row.critical_pin, row.critical_src});
   }
@@ -3136,7 +3054,7 @@ void Pass_opentimer::prepare_color_report(const std::shared_ptr<hhds::Graph>& g)
     // wiring color still gets its required row. The later flattened gate walk
     // fills occurrence-weighted cell counts and end-to-end arrivals.
     for (const auto& def : g->definitions().graphs()) {
-      auto input  = def->get_input_node();
+      auto input = def->get_input_node();
       auto region = input.attr(livehd::attrs::synth_region);
       if (!region.has()) {
         continue;
@@ -3152,9 +3070,8 @@ void Pass_opentimer::prepare_color_report(const std::shared_ptr<hhds::Graph>& g)
       row.resynth = input.attr(livehd::attrs::resynth).has();
       color_qor_.push_back(std::move(row));
     }
-    std::sort(color_qor_.begin(), color_qor_.end(), [](const auto& lhs, const auto& rhs) {
-      return std::tie(lhs.module, lhs.color) < std::tie(rhs.module, rhs.color);
-    });
+    std::sort(color_qor_.begin(), color_qor_.end(),
+              [](const auto& lhs, const auto& rhs) { return std::tie(lhs.module, lhs.color) < std::tie(rhs.module, rhs.color); });
   }
 }
 
@@ -3162,8 +3079,8 @@ void Pass_opentimer::set_time_unit_label() {
   time_unit_label_.clear();
   // The Liberty time unit as a label, for the report and the cache record.
   if (auto u = timer.time_unit(); u) {
-    auto         near = [](double a, double b) { return a > b * 0.999 && a < b * 1.001; };
-    const double v    = u->value();
+    auto near = [](double a, double b) { return a > b * 0.999 && a < b * 1.001; };
+    const double v = u->value();
     if (near(v, 1e-6)) {
       time_unit_label_ = "us";
     } else if (near(v, 1e-9)) {
@@ -3199,12 +3116,8 @@ void Pass_opentimer::write_qor() const {
   // the tier is OFF (enabled=false + zero counters), for the same reason
   // pass.abc does: a benchmark row must be able to tell an honestly disabled
   // cache from an old binary that reports no telemetry at all.
-  j += std::format(",\"incremental\":{{\"enabled\":{},\"hits\":{},\"misses\":{},\"digestable\":{},\"lookup_ms\":{:.3f}}}",
-                   cache_enabled_ ? "true" : "false",
-                   cache_hit_ ? 1 : 0,
-                   (cache_enabled_ && !cache_hit_) ? 1 : 0,
-                   cache_digestable_ ? "true" : "false",
-                   cache_lookup_ms_);
+  j += std::format(",\"incremental\":{{\"enabled\":{},\"hits\":{},\"misses\":{},\"digestable\":{},\"lookup_ms\":{:.3f}}}", cache_enabled_ ? "true" : "false",
+                   cache_hit_ ? 1 : 0, (cache_enabled_ && !cache_hit_) ? 1 : 0, cache_digestable_ ? "true" : "false", cache_lookup_ms_);
   j += std::format(",\"physical_session_reused\":{}", session_report_ && !cache_hit_);
   j += "}";
   std::ofstream ofs(qor_path, std::ios::binary | std::ios::trunc);
@@ -3222,17 +3135,17 @@ void Pass_opentimer::compute_power(const std::shared_ptr<hhds::Graph>& g) {
 
   const auto& gates = timer.gates();
 
-  double total_cap  = 0;
+  double total_cap = 0;
   double total_ipwr = 0;
 
   float voltage = 1;
-  auto  x       = timer.cell_voltage();
+  auto x = timer.cell_voltage();
   if (x) {
     voltage = *x;
   }
 
-  double cap_unit   = timer.capacitance_unit()->value();
-  double timeunit   = timer.time_unit()->value();
+  double cap_unit = timer.capacitance_unit()->value();
+  double timeunit = timer.time_unit()->value();
   double power_unit = timer.power_unit()->value();
 
   for (auto& pvcd : vcd_list) {
@@ -3256,17 +3169,17 @@ void Pass_opentimer::compute_power(const std::shared_ptr<hhds::Graph>& g) {
     for (const auto* pin : it2->second.pins()) {
       auto [cap, ipwr] = pin->power();
 
-      cap  *= static_cast<float>(freq * power_unit * 0.5 * voltage * voltage * cap_unit / timeunit);
+      cap *= static_cast<float>(freq * power_unit * 0.5 * voltage * voltage * cap_unit / timeunit);
       ipwr *= static_cast<float>(freq * power_unit * cap_unit / timeunit);
 
-      total_cap  += cap;
+      total_cap += cap;
       total_ipwr += ipwr;
 
       // WARNING: Replace last ':' for ','
       // -OpenTimer uses as pin name: "whatever":"pin"
       // -Power_vcd uses "whatever","pin"
       std::string pin_name{pin->name()};
-      auto        last_colon_pos = pin_name.rfind(':');
+      auto last_colon_pos = pin_name.rfind(':');
       I(last_colon_pos != std::string::npos);
       pin_name[last_colon_pos] = ',';
 
@@ -3284,11 +3197,7 @@ void Pass_opentimer::compute_power(const std::shared_ptr<hhds::Graph>& g) {
     std::print("AVG power:{} for {}\n", pvcd.get_power_average(), pvcd.get_filename());
   }
 
-  std::print("TOTAL power:{} DYNAMIC power:{} INTERNAL power:{} W voltage:{} V freq={}MHz\n",
-             total_cap + total_ipwr,
-             total_cap,
-             total_ipwr,
-             voltage,
+  std::print("TOTAL power:{} DYNAMIC power:{} INTERNAL power:{} W voltage:{} V freq={}MHz\n", total_cap + total_ipwr, total_cap, total_ipwr, voltage,
              freq / 1e6);
 }
 
@@ -3338,7 +3247,7 @@ void Pass_opentimer::backpath_set_color(hhds::Node_class node, int color) {
     I(color_of(node) == color);
 
     hhds::Pin_class dpin;
-    float           dpin_delay = 0;
+    float dpin_delay = 0;
     // PLURAL, and the `continue` stays in the INNER loop so it advances one
     // driver exactly as the old per-edge `continue` advanced one edge. This
     // picks the slowest input, so a dropped driver can pick the wrong critical
@@ -3350,7 +3259,7 @@ void Pass_opentimer::backpath_set_color(hhds::Node_class node, int color) {
         }
         const auto delay = get_delay(in_drv);
         if (delay >= dpin_delay) {
-          dpin       = in_drv;
+          dpin = in_drv;
           dpin_delay = delay;
         }
       }
@@ -3360,8 +3269,8 @@ void Pass_opentimer::backpath_set_color(hhds::Node_class node, int color) {
       return;
     }
 
-    auto       back_node = dpin.get_master_node();
-    const auto back_op   = type_op_of(back_node);
+    auto back_node = dpin.get_master_node();
+    const auto back_op = type_op_of(back_node);
     if (Ntype::is_loop_first(back_op) || Ntype::is_loop_last(back_op)) {
       return;  // Do not cross constants/flops/memories.
     }

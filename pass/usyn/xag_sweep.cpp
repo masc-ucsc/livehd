@@ -9,10 +9,10 @@ namespace livehd::usyn {
 namespace {
 struct Function {
   std::array<uint32_t, 16> support{};
-  std::vector<uint64_t>    bits{};
-  uint8_t                  count                             = 0;
-  bool                     valid                             = false;
-  bool                     operator==(const Function&) const = default;
+  std::vector<uint64_t> bits{};
+  uint8_t count = 0;
+  bool valid = false;
+  bool operator==(const Function&) const = default;
 };
 struct Hash {
   size_t operator()(const Function& f) const {
@@ -52,8 +52,8 @@ void minimize(Function& f) {
     }
     std::vector<uint64_t> reduced(((1U << (f.count - 1)) + 63) / 64);
     for (uint32_t x = 0; x < (1U << (f.count - 1)); ++x) {
-      const auto low   = x & ((1U << i) - 1);
-      const auto old   = low | ((x ^ low) << 1);
+      const auto low = x & ((1U << i) - 1);
+      const auto old = low | ((x ^ low) << 1);
       reduced[x / 64] |= uint64_t{value(f, old)} << (x % 64);
     }
     f.bits = std::move(reduced);
@@ -67,12 +67,8 @@ Function combine(const Function& a, const Function& b, const Xag::Node& node, ui
     return f;
   }
   std::array<uint32_t, 32> support{};
-  const auto               end   = std::set_union(a.support.begin(),
-                                                  a.support.begin() + a.count,
-                                                  b.support.begin(),
-                                                  b.support.begin() + b.count,
-                                                  support.begin());
-  const auto               count = static_cast<uint32_t>(end - support.begin());
+  const auto end = std::set_union(a.support.begin(), a.support.begin() + a.count, b.support.begin(), b.support.begin() + b.count, support.begin());
+  const auto count = static_cast<uint32_t>(end - support.begin());
   if (count > limit || !work.spend((1U << count) * (count + 3) * (count + 1))) {
     return f;
   }
@@ -95,9 +91,9 @@ Function combine(const Function& a, const Function& b, const Xag::Node& node, ui
     for (uint32_t i = 0; i < b.count; ++i) {
       bx |= ((x >> b_order[i]) & 1) << i;
     }
-    const bool av   = value(a, ax) != node.inputs[0].inverted;
-    const bool bv   = value(b, bx) != node.inputs[1].inverted;
-    const bool bit  = node.kind == Xag::Kind::and_gate ? av && bv : av != bv;
+    const bool av = value(a, ax) != node.inputs[0].inverted;
+    const bool bv = value(b, bx) != node.inputs[1].inverted;
+    const bool bit = node.kind == Xag::Kind::and_gate ? av && bv : av != bv;
     f.bits[x / 64] |= uint64_t{bit} << (x % 64);
   }
   minimize(f);
@@ -105,8 +101,8 @@ Function combine(const Function& a, const Function& b, const Xag::Node& node, ui
 }
 }  // namespace
 
-Sweep_result sweep_xag(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes,
-                       uint32_t support_limit, uint64_t table_words_limit) {
+Sweep_result sweep_xag(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t support_limit,
+                       uint64_t table_words_limit) {
   Sweep_result result;
   if (!max_nodes || !support_limit || support_limit > 16 || table_words_limit < 2) {
     return result;
@@ -123,17 +119,17 @@ Sweep_result sweep_xag(const Xag& source, std::span<const Xsignal> outputs, Budg
     live[output.id] = true;
   }
   for (size_t end = source.size(); end > 0; --end) {
-    const auto  id   = static_cast<Id>(end - 1);
+    const auto id = static_cast<Id>(end - 1);
     const auto& node = source.node(id);
     if (live[id] && (node.kind == Xag::Kind::and_gate || node.kind == Xag::Kind::xor_gate)) {
       live[node.inputs[0].id] = live[node.inputs[1].id] = true;
     }
   }
-  Xag                   candidate;
-  std::vector<Xsignal>  map(source.size());
+  Xag candidate;
+  std::vector<Xsignal> map(source.size());
   std::vector<Function> functions(source.size());
   functions[0].valid = true;
-  functions[0].bits  = {0};
+  functions[0].bits = {0};
   result.table_words = 2;
   std::unordered_map<Function, Xsignal, Hash> representatives;
   representatives.emplace(functions[0], candidate.constant(false));
@@ -144,17 +140,17 @@ Sweep_result sweep_xag(const Xag& source, std::span<const Xsignal> outputs, Budg
       return result;
     }
     const auto& node = source.node(id);
-    auto&       f    = functions[id];
+    auto& f = functions[id];
     if (node.kind == Xag::Kind::source) {
-      map[id]      = candidate.input(source.input_names()[node.source_index]);
-      f.valid      = true;
-      f.count      = 1;
+      map[id] = candidate.input(source.input_names()[node.source_index]);
+      f.valid = true;
+      f.count = 1;
       f.support[0] = node.source_index;
-      f.bits       = {2};
+      f.bits = {2};
     } else if (live[id]) {
       const auto a = translated(node.inputs[0]), b = translated(node.inputs[1]);
       map[id] = node.kind == Xag::Kind::and_gate ? candidate.land(a, b) : candidate.lxor(a, b);
-      f       = combine(functions[node.inputs[0].id], functions[node.inputs[1].id], node, support_limit, work);
+      f = combine(functions[node.inputs[0].id], functions[node.inputs[1].id], node, support_limit, work);
       if (work.exhausted) {
         result.status = Status::search_exhausted;
         return result;
@@ -175,8 +171,8 @@ Sweep_result sweep_xag(const Xag& source, std::span<const Xsignal> outputs, Budg
       continue;
     }
     result.table_words += 2 * f.bits.size();
-    auto       key      = f;
-    const bool phase    = key.bits[0] & 1;
+    auto key = f;
+    const bool phase = key.bits[0] & 1;
     if (phase) {
       complement(key);
     }
@@ -196,7 +192,7 @@ Sweep_result sweep_xag(const Xag& source, std::span<const Xsignal> outputs, Budg
   }
   for (auto output : outputs) {
     auto signal = translated(output);
-    auto key    = functions[output.id];
+    auto key = functions[output.id];
     if (key.valid) {
       const bool phase = key.bits[0] & 1;
       if (phase) {
@@ -215,7 +211,7 @@ Sweep_result sweep_xag(const Xag& source, std::span<const Xsignal> outputs, Budg
     }
     result.outputs.push_back(signal);
   }
-  result.graph  = std::move(candidate);
+  result.graph = std::move(candidate);
   result.status = Status::feasible;
   return result;
 }

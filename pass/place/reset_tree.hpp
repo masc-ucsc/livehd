@@ -15,17 +15,17 @@ struct Cell_library;
 
 namespace livehd::placement {
 struct Reset_tree_stats {
-  unsigned nets    = 0;  // nets that were split
-  unsigned sinks   = 0;  // cell pins moved behind a buffer (the trigger pins and every other load of the same net)
-  unsigned buffers = 0;  // buffers minted
-  unsigned levels = 0;   // deepest tree
+  unsigned nets = 0;      // nets that were split
+  unsigned sinks = 0;     // cell pins moved behind a buffer (the trigger pins and every other load of the same net)
+  unsigned buffers = 0;   // buffers minted
+  unsigned levels = 0;    // deepest tree
   unsigned skipped = 0;   // trigger pins/drivers left alone: a multi-bit or multi-driver wiring alias
-  double   buffer_um2 = 0;   // the LEF area of the master the tree mints (0: no placeable buffer)
+  double buffer_um2 = 0;  // the LEF area of the master the tree mints (0: no placeable buffer)
 };
 // `is_constant(driver)` says a driver resolves to a constant through bus wiring: the inactive pin of a
 // clear+preset flop is tied by such an alias, and a tree behind a tie cell would only add cells.
 using Constant_test = std::function<bool(const hhds::Pin_class&)>;
-using Reset_pins    = std::map<std::string, std::vector<std::string>>;  // cell (LEF macro) name -> pin names
+using Reset_pins = std::map<std::string, std::vector<std::string>>;  // cell (LEF macro) name -> pin names
 
 // Pre-placement reset buffer tree over the FLAT mapped netlist (synth.place.reset_fanout), the one
 // reset-buffering mechanism of every mapper (abc, usyn, the domino profile). A reset net is a net
@@ -42,8 +42,8 @@ Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technolog
 
 // The same tree for the nets on `pins` only (the domino data rails, synth.place.domino_rail_fanout),
 // buffers named `__place_<tag>*`.
-Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap,
-                                 const Reset_pins& pins, std::string_view tag, const Constant_test& is_constant = {});
+Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap, const Reset_pins& pins,
+                                 std::string_view tag, const Constant_test& is_constant = {});
 
 // A primary output whose net is not its own -- fed straight by a primary input (`assign user_clk = clk`),
 // shared with another output, or on a clock net that also clocks registers (`assign clk = pcie_us.user_clk`)
@@ -55,10 +55,10 @@ Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology&
 Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells);
 
 // Reuse the placement technology snapshot without reopening or reparsing Liberty.
-Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,
-                                   unsigned cap, const Constant_test& is_constant = {}, const Reset_pins& extra_reset_pins = {});
-Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,
-                                 unsigned cap, const Reset_pins& pins, std::string_view tag, const Constant_test& is_constant = {});
+Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap,
+                                   const Constant_test& is_constant = {}, const Reset_pins& extra_reset_pins = {});
+Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap, const Reset_pins& pins,
+                                 std::string_view tag, const Constant_test& is_constant = {});
 
 // A buffer of the reset tree or the domino rail tree, by its minted name: the
 // leaf segment of a flattened name (past the hierarchy prefix the tree gives

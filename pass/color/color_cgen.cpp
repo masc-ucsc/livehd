@@ -23,7 +23,7 @@ void Color_cgen::label(hhds::Graph* g) {
   // partitionable node with cone-sink `idx`. Stops at loop_break (flop/mem): a
   // registered node feeds the sink but its own din-cone is a separate region.
   std::vector<hhds::Node_class> wl;
-  auto                          mark = [&](const hhds::Node_class& start, int idx) {
+  auto mark = [&](const hhds::Node_class& start, int idx) {
     wl.clear();
     wl.push_back(start);
     while (!wl.empty()) {
@@ -80,9 +80,9 @@ void Color_cgen::label(hhds::Graph* g) {
   }
 
   // Collapse each distinct signature to a dense color id (>= 1).
-  Node2Id                         node2id;
+  Node2Id node2id;
   std::map<std::vector<int>, int> sig2id;
-  int                             next_color = 1;
+  int next_color = 1;
   for (auto& [node, s] : sig) {
     std::sort(s.begin(), s.end());
     auto [it, inserted] = sig2id.try_emplace(s, next_color);

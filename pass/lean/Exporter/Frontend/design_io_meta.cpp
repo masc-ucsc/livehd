@@ -2,9 +2,9 @@
 #include "design_io_meta.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <map>
 #include <set>
-#include <cstdio>
 #include <sstream>
 
 namespace lean_export {
@@ -18,7 +18,7 @@ DesignIoMeta build_io_meta(const DesignScan& design, const CertificateIR& cert) 
   // that is what the runtime will be driving -- reading them off the scan's port
   // list instead would describe ports the model may never have referenced.
   std::set<uint32_t> used;
-  uint32_t           arity = 0;
+  uint32_t arity = 0;
   for (const auto& src : cert.sources) {
     if (src.kind == SourceKind::Input) {
       used.insert(src.ordinal);
@@ -80,23 +80,20 @@ DesignIoMeta build_io_meta(const DesignScan& design, const CertificateIR& cert) 
     std::string name;
     if (f.read_port) {
       const auto it = design.memories.find(f.origin);
-      const auto mem = it == design.memories.end() || it->second.raw_name.empty() ? "mem_" + std::to_string(f.origin)
-                                                                                  : it->second.raw_name;
+      const auto mem = it == design.memories.end() || it->second.raw_name.empty() ? "mem_" + std::to_string(f.origin) : it->second.raw_name;
       name = mem + ".rd" + std::to_string(*f.read_port);
     } else {
       const auto it = flop_of.find(f.origin);
-      name = it == flop_of.end() || it->second->raw_name.empty() ? "flop_" + std::to_string(f.origin)
-                                                                 : it->second->raw_name;
+      name = it == flop_of.end() || it->second->raw_name.empty() ? "flop_" + std::to_string(f.origin) : it->second->raw_name;
     }
     meta.flops.push_back({name, k, f.width});
   }
 
   // Memories in the CERTIFICATE's order; `origin` is the scan id of the array.
   for (uint32_t k = 0; k < cert.memories.size(); ++k) {
-    const auto& m    = cert.memories[k];
-    const auto  it   = design.memories.find(m.origin);
-    const auto  name = it == design.memories.end() || it->second.raw_name.empty() ? "mem_" + std::to_string(m.origin)
-                                                                                  : it->second.raw_name;
+    const auto& m = cert.memories[k];
+    const auto it = design.memories.find(m.origin);
+    const auto name = it == design.memories.end() || it->second.raw_name.empty() ? "mem_" + std::to_string(m.origin) : it->second.raw_name;
     const uint64_t depth = m.depth != 0 ? m.depth : (m.addr_w < 64 ? (uint64_t{1} << m.addr_w) : 0);
     const auto inst = it == design.memories.end() ? std::string{} : it->second.inst_name;
     meta.memories.push_back({name, inst, k, m.addr_w, m.data_w, depth});
@@ -113,7 +110,7 @@ std::string json_str(std::string_view s) {
   out.push_back('"');
   for (unsigned char c : s) {
     switch (c) {
-      case '"': out += "\\\""; break;
+      case '"' : out += "\\\""; break;
       case '\\': out += "\\\\"; break;
       case '\n': out += "\\n"; break;
       case '\r': out += "\\r"; break;
@@ -135,9 +132,8 @@ std::string json_str(std::string_view s) {
 void emit_ports(std::ostringstream& o, const char* field, const std::vector<IoPortMeta>& ports) {
   o << "  \"" << field << "\": [";
   for (size_t i = 0; i < ports.size(); ++i) {
-    o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(ports[i].name) << ", \"ordinal\": " << ports[i].ordinal
-      << ", \"width\": " << ports[i].width << ", \"used_by_model\": " << (ports[i].used_by_model ? "true" : "false")
-      << (ports[i].free_value ? ", \"free_value\": true" : "") << "}";
+    o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(ports[i].name) << ", \"ordinal\": " << ports[i].ordinal << ", \"width\": " << ports[i].width
+      << ", \"used_by_model\": " << (ports[i].used_by_model ? "true" : "false") << (ports[i].free_value ? ", \"free_value\": true" : "") << "}";
   }
   o << (ports.empty() ? "]" : "\n  ]");
 }
@@ -159,22 +155,20 @@ std::string io_meta_json(const DesignIoMeta& meta) {
   o << ",\n";
   o << "  \"clocks\": [";
   for (size_t i = 0; i < meta.clocks.size(); ++i) {
-    o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(meta.clocks[i].name)
-      << ", \"ordinal\": " << meta.clocks[i].ordinal
+    o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(meta.clocks[i].name) << ", \"ordinal\": " << meta.clocks[i].ordinal
       << ", \"implicit\": " << (meta.clocks[i].implicit ? "true" : "false") << "}";
   }
   o << (meta.clocks.empty() ? "]" : "\n  ]");
   o << ",\n  \"flops\": [";
   for (size_t i = 0; i < meta.flops.size(); ++i) {
-    o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(meta.flops[i].name)
-      << ", \"ordinal\": " << meta.flops[i].ordinal << ", \"width\": " << meta.flops[i].width << "}";
+    o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(meta.flops[i].name) << ", \"ordinal\": " << meta.flops[i].ordinal
+      << ", \"width\": " << meta.flops[i].width << "}";
   }
   o << (meta.flops.empty() ? "]" : "\n  ]");
   o << ",\n  \"memories\": [";
   for (size_t i = 0; i < meta.memories.size(); ++i) {
     const auto& m = meta.memories[i];
-    o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(m.name) << ", \"inst\": " << json_str(m.inst)
-      << ", \"ordinal\": " << m.ordinal
+    o << (i ? ",\n    " : "\n    ") << "{\"name\": " << json_str(m.name) << ", \"inst\": " << json_str(m.inst) << ", \"ordinal\": " << m.ordinal
       << ", \"aw\": " << m.aw << ", \"dw\": " << m.dw << ", \"depth\": " << m.depth << "}";
   }
   o << (meta.memories.empty() ? "]" : "\n  ]");

@@ -30,7 +30,7 @@ library(unit) {
 )lib";
 
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> top;
   Fixture() {
     for (const auto& [name, inputs] : std::map<std::string, std::vector<std::string>>{
@@ -40,8 +40,8 @@ struct Fixture {
              {"AND2",      {"A", "B"}},
              { "LAT",      {"C", "D"}}
     }) {
-      auto io  = lib.create_io(name);
-      int  pid = 0;
+      auto io = lib.create_io(name);
+      int pid = 0;
       for (const auto& pin : inputs) {
         io->add_input(pin, ++pid);
       }
@@ -72,8 +72,8 @@ struct Fixture {
 
 TEST(ClockCensus, DiscreteGateTracesThroughSharedClockForkToLatchedEnable) {
   Fixture f;
-  auto    clk = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
-  auto    latch = f.cell("LAT", "latch"), gate = f.cell("AND2", "gate"), reg = f.cell("FF", "r");
+  auto clk = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
+  auto latch = f.cell("LAT", "latch"), gate = f.cell("AND2", "gate"), reg = f.cell("FF", "r");
   clk.connect_sink(latch.create_sink_pin("C"));
   en.connect_sink(latch.create_sink_pin("D"));
   clk.connect_sink(gate.create_sink_pin("A"));
@@ -91,9 +91,9 @@ TEST(ClockCensus, DiscreteGateTracesThroughSharedClockForkToLatchedEnable) {
 TEST(ClockCensus, OppositeEdgeEnableHasItsOwnGatingFunction) {
   for (bool opposite_edge : {false, true}) {
     Fixture f;
-    auto    clk = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
-    auto    stored = f.cell("FF", "enable_ff"), gate = f.cell("AND2", "gate"), reg = f.cell("FF", "reg");
-    auto    phase = clk;
+    auto clk = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
+    auto stored = f.cell("FF", "enable_ff"), gate = f.cell("AND2", "gate"), reg = f.cell("FF", "reg");
+    auto phase = clk;
     if (opposite_edge) {
       auto inv = f.cell("INV", "phase");
       clk.connect_sink(inv.create_sink_pin("A"));
@@ -117,11 +117,11 @@ TEST(ClockCensus, OppositeEdgeEnableHasItsOwnGatingFunction) {
 }
 
 TEST(ClockCensus, ClonesShareFunctionWhileParentAndTestControlRemainDistinct) {
-  Fixture    f;
+  Fixture f;
   const auto c = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
   auto a = f.gate("a", c, en), b = f.gate("b", c, en), nested = f.gate("nested", b, en), tested = f.gate("tested", c, en, true);
   for (unsigned i = 0; i < 39; ++i) {
-    auto ff     = f.cell("FF", std::format("reg{}", i));
+    auto ff = f.cell("FF", std::format("reg{}", i));
     auto driver = i < 16 ? a : i < 32 ? b : i < 38 ? nested : tested;
     driver.connect_sink(ff.create_sink_pin("C"));
   }
@@ -163,8 +163,8 @@ TEST(ClockCensus, ClonesShareFunctionWhileParentAndTestControlRemainDistinct) {
 TEST(ClockCensus, SharingTheRootRemovesDerivedDomainAndMixedEdgeCosts) {
   for (bool shared : {false, true}) {
     Fixture f;
-    auto    c = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
-    auto    logic = f.cell("AND2", "derived");
+    auto c = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
+    auto logic = f.cell("AND2", "derived");
     c.connect_sink(logic.create_sink_pin("A"));
     en.connect_sink(logic.create_sink_pin("B"));
     auto inv = f.cell("INV", "fall");
@@ -204,8 +204,8 @@ TEST(ClockCensus, SharingTheRootRemovesDerivedDomainAndMixedEdgeCosts) {
 TEST(ClockCensus, RelatedEnableFindingDisappearsWhenRegistersShareTheEnable) {
   for (bool shared : {false, true}) {
     Fixture f;
-    auto    clock = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
-    auto    conditional = f.cell("AND2", "conditional");
+    auto clock = f.top->get_input_pin("clk"), en = f.top->get_input_pin("en");
+    auto conditional = f.cell("AND2", "conditional");
     en.connect_sink(conditional.create_sink_pin("A"));
     f.top->get_input_pin("extra").connect_sink(conditional.create_sink_pin("B"));
     const auto a = f.gate("base", clock, en);
@@ -241,7 +241,7 @@ TEST(ClockCensus, TiedClockAndUnconnectedClockHaveSeparateCoverage) {
   EXPECT_EQ(d["pins_without_active_root"].Size(), 2u);
 }
 TEST(ClockCensus, GateChoicesUseTheRegisterMappersEligibilityRules) {
-  Fixture     f;
+  Fixture f;
   std::string library = cells;
   library.replace(library.find("dont_use : true"), std::string_view("dont_use : true").size(), "dont_use : false");
   rapidjson::Document d;

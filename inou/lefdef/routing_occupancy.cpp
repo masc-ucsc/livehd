@@ -24,10 +24,7 @@ struct Bins {
   int64_t xl, yl, xh, yh;
 };
 Bins bins(const Rect& r, int64_t size) {
-  return {int64_t(std::floor(r.xl / size)),
-          int64_t(std::floor(r.yl / size)),
-          int64_t(std::floor(r.xh / size)),
-          int64_t(std::floor(r.yh / size))};
+  return {int64_t(std::floor(r.xl / size)), int64_t(std::floor(r.yl / size)), int64_t(std::floor(r.xh / size)), int64_t(std::floor(r.yh / size))};
 }
 bool oversized(const Bins& b, int64_t maximum) {
   const auto nx = b.xh - b.xl + 1, ny = b.yh - b.yl + 1;
@@ -37,13 +34,12 @@ bool oversized(const Bins& b, int64_t maximum) {
 namespace {
 Rect bitmap_rect(const Rect& r, bool vertical) { return vertical ? Rect{r.yl, r.xl, r.yh, r.xh} : r; }
 }  // namespace
-Routing_occupancy::Layer_bitmap::Layer_bitmap(const Rect& bounds, int64_t pitch, bool transpose)
-    : grid(pitch), vertical(transpose) {
+Routing_occupancy::Layer_bitmap::Layer_bitmap(const Rect& bounds, int64_t pitch, bool transpose) : grid(pitch), vertical(transpose) {
   const auto b = bins(bitmap_rect(bounds, vertical), grid);
-  xl           = b.xl;
-  yl           = b.yl;
-  nx           = b.xh - b.xl + 1;
-  ny           = b.yh - b.yl + 1;
+  xl = b.xl;
+  yl = b.yl;
+  nx = b.xh - b.xl + 1;
+  ny = b.yh - b.yl + 1;
   // Avoid an enormous strip directory on malformed or extremely fine grids.
   // Each strip has a 32-bit coordinate space; unsupported planes fall back.
   if (uint64_t(nx) <= (uint64_t{1} << 32) && ny <= 32 * 1024 * 1024 / sizeof(Interval_occupancy)) {
@@ -54,7 +50,7 @@ void Routing_occupancy::Layer_bitmap::insert(const Rect& rect) {
   if (strips.empty()) {
     return;
   }
-  const auto b  = bins(bitmap_rect(rect, vertical), grid);
+  const auto b = bins(bitmap_rect(rect, vertical), grid);
   const auto x0 = std::max(b.xl, xl), x1 = std::min(b.xh, xl + int64_t(nx) - 1);
   const auto y0 = std::max(b.yl, yl), y1 = std::min(b.yh, yl + int64_t(ny) - 1);
   if (x1 < x0 || y1 < y0) {
@@ -160,25 +156,23 @@ Routing_occupancy::Routing_occupancy(std::shared_ptr<const Routing_occupancy> ba
     throw std::invalid_argument("routing occupancy overlay requires an immutable base");
   }
 }
-Routing_occupancy::Routing_occupancy(Routing_occupancy&& other) noexcept : bucket_size_(other.bucket_size_) {
-  *this = std::move(other);
-}
+Routing_occupancy::Routing_occupancy(Routing_occupancy&& other) noexcept : bucket_size_(other.bucket_size_) { *this = std::move(other); }
 Routing_occupancy& Routing_occupancy::operator=(Routing_occupancy&& other) noexcept {
   if (this == &other) {
     return *this;
   }
   bitmap_config_ = std::exchange(other.bitmap_config_, std::nullopt);
-  bucket_size_   = other.bucket_size_;
-  base_          = std::move(other.base_);
-  base_size_     = std::exchange(other.base_size_, 0);
-  logical_size_  = std::exchange(other.logical_size_, 0);
-  starts_        = std::move(other.starts_);
-  runs_          = std::move(other.runs_);
+  bucket_size_ = other.bucket_size_;
+  base_ = std::move(other.base_);
+  base_size_ = std::exchange(other.base_size_, 0);
+  logical_size_ = std::exchange(other.logical_size_, 0);
+  starts_ = std::move(other.starts_);
+  runs_ = std::move(other.runs_);
   obstruction_rules_ = std::move(other.obstruction_rules_);
-  shapes_        = std::move(other.shapes_);
-  name_ids_      = std::move(other.name_ids_);
-  names_         = std::move(other.names_);
-  layers_        = std::move(other.layers_);
+  shapes_ = std::move(other.shapes_);
+  name_ids_ = std::move(other.name_ids_);
+  names_ = std::move(other.names_);
+  layers_ = std::move(other.layers_);
   other.starts_.clear();
   other.runs_.clear();
   other.obstruction_rules_.clear();
@@ -209,22 +203,18 @@ Occupied_shape Routing_occupancy::at(size_t id) const {
   if (id >= logical_size_) {
     throw std::out_of_range("routing occupancy shape ID");
   }
-  const auto  physical = starts_.empty() ? id : size_t(std::upper_bound(starts_.begin(), starts_.end(), id) - starts_.begin() - 1);
-  const auto& s        = shapes_.at(physical / shapes_per_chunk).at(physical % shapes_per_chunk);
-  Rect        rect{double(s.xl), double(s.yl), double(s.xh), double(s.yh)};
+  const auto physical = starts_.empty() ? id : size_t(std::upper_bound(starts_.begin(), starts_.end(), id) - starts_.begin() - 1);
+  const auto& s = shapes_.at(physical / shapes_per_chunk).at(physical % shapes_per_chunk);
+  Rect rect{double(s.xl), double(s.yl), double(s.xh), double(s.yh)};
   if (const auto run = runs_.find(physical); run != runs_.end()) {
-    const auto  offset = id - starts_[physical];
-    const auto& r      = run->second;
-    rect               = {r.first.xl + double(offset) * r.dx,
-                          r.first.yl + double(offset) * r.dy,
-                          r.first.xh + double(offset) * r.dx,
-                          r.first.yh + double(offset) * r.dy};
+    const auto offset = id - starts_[physical];
+    const auto& r = run->second;
+    rect = {r.first.xl + double(offset) * r.dx, r.first.yl + double(offset) * r.dy, r.first.xh + double(offset) * r.dx, r.first.yh + double(offset) * r.dy};
   }
   const auto rule = obstruction_rules_.find(physical);
   return {
       {names_[s.layer], rect, rule == obstruction_rules_.end() ? Obstruction_rule{} : rule->second},
-      names_[s.net & name_mask],
-      bool(s.net & routed_bit)
+      names_[s.net & name_mask], bool(s.net & routed_bit)
   };
 }
 size_t Routing_occupancy::insert(Occupied_shape shape) {
@@ -235,9 +225,9 @@ size_t Routing_occupancy::insert(Occupied_shape shape) {
   if (logical_size_ == std::numeric_limits<size_t>::max() - base_size_) {
     throw std::length_error("too many routing shapes");
   }
-  const auto b     = bins(shape.shape.rect, bucket_size_);
-  const auto id    = local_size();
-  auto&      layer = layers_[shape.shape.layer];
+  const auto b = bins(shape.shape.rect, bucket_size_);
+  const auto id = local_size();
+  auto& layer = layers_[shape.shape.layer];
   if (!layer.bitmap && bitmap_config_) {
     const auto& config = *bitmap_config_;
     layer.bitmap.emplace(config.bounds, config.grid, config.vertical_layers.contains(shape.shape.layer));
@@ -246,13 +236,9 @@ size_t Routing_occupancy::insert(Occupied_shape shape) {
     shapes_.emplace_back();
     shapes_.back().reserve(shapes_per_chunk);
   }
-  const auto&        r = shape.shape.rect;
-  const Stored_shape stored{static_cast<int32_t>(r.xl),
-                            static_cast<int32_t>(r.yl),
-                            static_cast<int32_t>(r.xh),
-                            static_cast<int32_t>(r.yh),
-                            intern(shape.shape.layer),
-                            intern(shape.net) | (shape.routed ? routed_bit : 0)};
+  const auto& r = shape.shape.rect;
+  const Stored_shape stored{static_cast<int32_t>(r.xl), static_cast<int32_t>(r.yl), static_cast<int32_t>(r.xh),
+                            static_cast<int32_t>(r.yh), intern(shape.shape.layer),  intern(shape.net) | (shape.routed ? routed_bit : 0)};
   if (!starts_.empty()) {
     starts_.push_back(logical_size_);
   }
@@ -268,7 +254,7 @@ size_t Routing_occupancy::insert(Occupied_shape shape) {
   if (oversized(b, 256)) {
     const auto nx = b.xh - b.xl + 1, ny = b.yh - b.yl + 1;
     if (std::min(nx, ny) <= 256) {
-      auto&      bands = nx <= ny ? layer.x_bands : layer.y_bands;
+      auto& bands = nx <= ny ? layer.x_bands : layer.y_bands;
       const auto lo = nx <= ny ? b.xl : b.yl, hi = nx <= ny ? b.xh : b.yh;
       for (auto coordinate = lo; coordinate <= hi; ++coordinate) {
         bands[coordinate].push_back(id);
@@ -306,7 +292,7 @@ size_t Routing_occupancy::insert_run(Occupied_shape first, int64_t dx, int64_t d
   }
   const auto tx = dx == 0 ? 0 : dx * int64_t(count - 1);
   const auto ty = dy == 0 ? 0 : dy * int64_t(count - 1);
-  const auto r    = first.shape.rect;
+  const auto r = first.shape.rect;
   const auto last = r.translated(tx, ty);
   validate(last);
   first.shape.rect = r.hull(last);
@@ -318,7 +304,7 @@ size_t Routing_occupancy::insert_run(Occupied_shape first, int64_t dx, int64_t d
   }
   const auto physical = local_size();
   // An array as the very first record needs an initial starts entry too.
-  const auto id       = insert(std::move(first));
+  const auto id = insert(std::move(first));
   if (starts_.empty()) {
     starts_.push_back(0);
   }
@@ -340,8 +326,7 @@ void Routing_occupancy::insert_many(const std::vector<Occupied_shape>& shapes) {
     insert(s);
   }
 }
-std::vector<size_t> Routing_occupancy::query(const std::string& name, const Rect& rect, int64_t clearance,
-                                             const std::string& ignore_net) const {
+std::vector<size_t> Routing_occupancy::query(const std::string& name, const Rect& rect, int64_t clearance, const std::string& ignore_net) const {
   validate(rect);
   if (clearance < 0 || clearance > std::numeric_limits<int32_t>::max()) {
     throw std::invalid_argument("invalid occupancy clearance");
@@ -350,8 +335,8 @@ std::vector<size_t> Routing_occupancy::query(const std::string& name, const Rect
   if (it == layers_.end()) {
     return base_ ? base_->query(name, rect, clearance, ignore_net) : std::vector<size_t>{};
   }
-  const Rect  expanded{rect.xl - clearance, rect.yl - clearance, rect.xh + clearance, rect.yh + clearance};
-  const auto  b     = bins(expanded, bucket_size_);
+  const Rect expanded{rect.xl - clearance, rect.yl - clearance, rect.xh + clearance, rect.yh + clearance};
+  const auto b = bins(expanded, bucket_size_);
   const auto& layer = it->second;
   if (layer.bitmap && !layer.bitmap->maybe_occupied(expanded)) {
     return base_ ? base_->query(name, rect, clearance, ignore_net) : std::vector<size_t>{};
@@ -360,7 +345,7 @@ std::vector<size_t> Routing_occupancy::query(const std::string& name, const Rect
   if (oversized(b, 4096)) {
     candidates = layer.all;
   } else {
-    candidates              = layer.large;
+    candidates = layer.large;
     const auto append_bands = [&](const auto& bands, int64_t lo, int64_t hi) {
       if (bands.empty()) {
         return;
@@ -386,7 +371,7 @@ std::vector<size_t> Routing_occupancy::query(const std::string& name, const Rect
   // Long rails are shared by all queries on a layer. Discard distant and
   // same-net shapes before sorting, so local pin access does not sort the
   // entire power grid. Filtering depends only on ID, so duplicates agree.
-  const auto ignored    = name_ids_.find(ignore_net);
+  const auto ignored = name_ids_.find(ignore_net);
   const bool skip_owner = !ignore_net.empty() && ignored != name_ids_.end();
   std::erase_if(candidates, [&](size_t id) {
     const auto& s = shapes_[id / shapes_per_chunk][id % shapes_per_chunk];
@@ -404,8 +389,8 @@ std::vector<size_t> Routing_occupancy::query(const std::string& name, const Rect
         continue;
       }
       const auto& run = found->second;
-      size_t      lo = 0, hi = run.count - 1;
-      const auto  restrict_axis = [&](double first_lo, double first_hi, int64_t step, double query_lo, double query_hi) {
+      size_t lo = 0, hi = run.count - 1;
+      const auto restrict_axis = [&](double first_lo, double first_hi, int64_t step, double query_lo, double query_hi) {
         if (step == 0) {
           return first_lo <= query_hi && first_hi >= query_lo;
         }
@@ -448,12 +433,9 @@ std::vector<size_t> Routing_occupancy::query(const std::string& name, const Rect
   return candidates;
 }
 bool same_supply_wiring(const std::vector<Net>& a, const std::vector<Net>& b) {
-  return std::ranges::equal(a, b, [](const Net& x, const Net& y) {
-    return x.name == y.name && x.use == y.use && x.wires == y.wires;
-  });
+  return std::ranges::equal(a, b, [](const Net& x, const Net& y) { return x.name == y.name && x.use == y.use && x.wires == y.wires; });
 }
-Routing_power_grid::Routing_power_grid(const Technology& tech, const Floorplan& fp, int64_t size,
-                                       const std::function<void()>& checkpoint)
+Routing_power_grid::Routing_power_grid(const Technology& tech, const Floorplan& fp, int64_t size, const std::function<void()>& checkpoint)
     : technology_(&tech), bucket_size_(size) {
   if (fp.dbu <= 0 || fp.dbu > std::numeric_limits<int32_t>::max()) {
     throw std::invalid_argument("invalid power-grid occupancy DBU");
@@ -461,16 +443,16 @@ Routing_power_grid::Routing_power_grid(const Technology& tech, const Floorplan& 
   if (checkpoint) {
     checkpoint();
   }
-  signature_.dbu              = fp.dbu;
-  signature_.vias             = fp.vias;
+  signature_.dbu = fp.dbu;
+  signature_.vias = fp.vias;
   signature_.nondefault_rules = fp.nondefault_rules;
   Routing_occupancy occupied(size);
-  size_t            visits = 0;
+  size_t visits = 0;
   for (const auto& net : fp.special_nets) {
     signature_.special_nets.push_back({net.name, {}, net.wires, net.use});
-    Shape      first, previous;
-    size_t     count = 0;
-    int64_t    dx = 0, dy = 0;
+    Shape first, previous;
+    size_t count = 0;
+    int64_t dx = 0, dy = 0;
     const auto flush = [&] {
       if (count >= 8) {
         occupied.insert_run({first, net.name, true}, dx, dy, count);
@@ -480,28 +462,25 @@ Routing_power_grid::Routing_power_grid(const Technology& tech, const Floorplan& 
         for (size_t i = 0; i < count; ++i) {
           occupied.insert({
               {first.layer, first.rect.translated(double(i) * dx, double(i) * dy)},
-              net.name,
-              true
+              net.name, true
           });
         }
       }
       count = 0;
     };
     visit_route_geometry(
-        tech,
-        fp,
-        net,
+        tech, fp, net,
         [&](const Shape& shape) {
           if (checkpoint && visits++ % 1024 == 0) {
             checkpoint();
           }
           // The route decoder validates path layers and every cached via layer.
           // Rechecking both technology maps for each expanded PG cut is redundant.
-          const auto& r       = shape.rect;
-          const auto& p       = previous.rect;
-          const bool  same    = count && shape.layer == previous.layer && r.xh - r.xl == p.xh - p.xl && r.yh - r.yl == p.yh - p.yl;
-          const auto  next_dx = same ? int64_t(r.xl - p.xl) : 0;
-          const auto  next_dy = same ? int64_t(r.yl - p.yl) : 0;
+          const auto& r = shape.rect;
+          const auto& p = previous.rect;
+          const bool same = count && shape.layer == previous.layer && r.xh - r.xl == p.xh - p.xl && r.yh - r.yl == p.yh - p.yl;
+          const auto next_dx = same ? int64_t(r.xl - p.xl) : 0;
+          const auto next_dy = same ? int64_t(r.yl - p.yl) : 0;
           if (same && (count == 1 || (next_dx == dx && next_dy == dy))) {
             dx = next_dx;
             dy = next_dy;
@@ -510,8 +489,8 @@ Routing_power_grid::Routing_power_grid(const Technology& tech, const Floorplan& 
             flush();
             first = shape;
             count = 1;
-            dx    = 0;
-            dy    = 0;
+            dx = 0;
+            dy = 0;
           }
           previous = shape;
         },
@@ -534,14 +513,13 @@ Routing_occupancy Routing_power_grid::overlay(const Technology& tech, const Floo
   }
   return Routing_occupancy(occupancy_);
 }
-Routing_occupancy routing_occupancy(const Technology& tech, const Floorplan& fp, int64_t size,
-                                    const std::function<void()>& checkpoint, const Routing_power_grid* power_grid,
-                                    Signal_wires signal_wires, const std::set<std::string>& selected_layers) {
+Routing_occupancy routing_occupancy(const Technology& tech, const Floorplan& fp, int64_t size, const std::function<void()>& checkpoint,
+                                    const Routing_power_grid* power_grid, Signal_wires signal_wires, const std::set<std::string>& selected_layers) {
   if (power_grid && !selected_layers.empty()) {
     throw std::invalid_argument("layer-selected occupancy cannot reuse an unfiltered power grid");
   }
-  size_t     visits = 0;
-  const auto check  = [&] {
+  size_t visits = 0;
+  const auto check = [&] {
     if (checkpoint && (visits++ % 1024 == 0)) {
       checkpoint();
     }
@@ -552,8 +530,8 @@ Routing_occupancy routing_occupancy(const Technology& tech, const Floorplan& fp,
   }
   Routing_occupancy out = power_grid ? power_grid->overlay(tech, fp, size) : Routing_occupancy(size);
   std::map<std::pair<std::string, std::string>, std::string> owners;
-  std::map<std::string, std::string>                         wildcard;
-  const auto                                                 connect = [&](const Net& net) {
+  std::map<std::string, std::string> wildcard;
+  const auto connect = [&](const Net& net) {
     for (const auto& c : net.connections) {
       check();
       auto& owner = c.instance == "*" ? wildcard[c.pin] : owners[{c.instance, c.pin}];
@@ -588,15 +566,13 @@ Routing_occupancy routing_occupancy(const Technology& tech, const Floorplan& fp,
       const auto r = placed_rect(m, cell.place, fp.dbu, s.rect);
       // Occupancy rounds outwards, never shrinking a physical obstacle.
       return Shape{
-          s.layer,
-          {std::floor(r.xl + 1e-9), std::floor(r.yl + 1e-9), std::ceil(r.xh - 1e-9), std::ceil(r.yh - 1e-9)},
-          s.obstruction_rule
+          s.layer, {std::floor(r.xl + 1e-9), std::floor(r.yl + 1e-9), std::ceil(r.xh - 1e-9), std::ceil(r.yh - 1e-9)},
+           s.obstruction_rule
       };
     };
     const auto body = [&](const std::string& layer) {
       append(transform({
-                 layer,
-                 {-m.origin_x, -m.origin_y, m.width - m.origin_x, m.height - m.origin_y}
+                 layer, {-m.origin_x, -m.origin_y, m.width - m.origin_x, m.height - m.origin_y}
       }),
              {});
     };
@@ -611,7 +587,7 @@ Routing_occupancy routing_occupancy(const Technology& tech, const Floorplan& fp,
     }
     for (const auto& [pin_name, pin] : m.pins) {
       std::string net;
-      const auto  specific = owners.find({cell.name, pin_name});
+      const auto specific = owners.find({cell.name, pin_name});
       if (specific != owners.end()) {
         net = specific->second;
       } else if (wildcard.contains(pin_name)) {
@@ -629,7 +605,7 @@ Routing_occupancy routing_occupancy(const Technology& tech, const Floorplan& fp,
       }
     }
     for (const auto& s : m.obstructions) {
-      auto placed             = transform(s);
+      auto placed = transform(s);
       placed.obstruction_rule = effective_obs_rule(tech, s);
       append(placed, {});
     }

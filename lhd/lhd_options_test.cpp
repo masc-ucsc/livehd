@@ -38,10 +38,10 @@ TEST(LhdOptions, HierarchyPostorderStaysInsideSelectedTop) {
 TEST(LhdOptions, ConsumersRejectUnresolvedDriverWidths) {
   (void)lhd::list_set_options();
   hhds::GraphLibrary library;
-  auto               io = library.create_io("unsized_consumer_input");
+  auto io = library.create_io("unsized_consumer_input");
   io->add_output("o", 1);
   auto graph = io->create_graph();
-  auto cell  = livehd::graph_util::create_typed_node(*graph, Ntype_op::Or);
+  auto cell = livehd::graph_util::create_typed_node(*graph, Ntype_op::Or);
   livehd::graph_util::create_const(*graph, *Dlop::create_integer(5)).connect_sink(cell.create_sink_pin(0));
   cell.create_driver_pin(0).connect_sink(graph->get_output_pin("o"));
   Eprp_var var;
@@ -70,7 +70,7 @@ TEST(LhdOptions, AutomaticPlacementDensityStaysBelowHardCapAfterRestartSerializa
   EXPECT_DOUBLE_EQ(lhd::placement_search_density(.6, .8), .65);
   for (double cap : {.8, .999, 1.0}) {
     for (double utilization : {.7, .95, .99}) {
-      const auto target   = lhd::placement_search_density(utilization, cap);
+      const auto target = lhd::placement_search_density(utilization, cap);
       // The kernel feeds this text back through --set for each core-search step.
       const auto restored = std::stod(std::format("{:.17g}", target));
       EXPECT_DOUBLE_EQ(restored, target);
@@ -219,7 +219,7 @@ TEST(LhdOptions, RetiredLabelsAreHiddenAndRejected) {
     SCOPED_TRACE(key);
     EXPECT_TRUE(std::none_of(listed.begin(), listed.end(), [&](const auto& option) { return option.name == key; }));
     std::vector<std::string> args{"lhd", "compile", "unused.prp", "--set", key + "=1"};
-    std::vector<char*>       argv;
+    std::vector<char*> argv;
     for (auto& arg : args) {
       argv.push_back(arg.data());
     }
@@ -246,7 +246,7 @@ TEST(LhdOptions, LeanChunkControlsAreListedAndAccepted) {
     SCOPED_TRACE(key);
     EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [&](const auto& option) { return option.name == key; }));
     std::vector<std::string> args{"lhd", "compile", "unused.prp", "--set", key + "=" + value};
-    std::vector<char*>       argv;
+    std::vector<char*> argv;
     for (auto& arg : args) {
       argv.push_back(arg.data());
     }
@@ -313,7 +313,7 @@ TEST(LhdOptions, HelpDoesNotAdvertiseRemovedLecNamespace) {
       testing::internal::CaptureStdout();
       testing::internal::CaptureStderr();
       const auto status = lhd::run_meta_command(opts);
-      const auto out    = testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr();
+      const auto out = testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr();
       EXPECT_EQ(status, 0) << out;
       EXPECT_FALSE(std::regex_search(out, removed)) << out;
     }
@@ -325,9 +325,7 @@ TEST(LhdOptions, HelpDoesNotAdvertiseRemovedLecNamespace) {
 // attributes are registered. The registry is also what validate() accepts.
 TEST(LhdOptions, SynthAttributesAreOptions) {
   const auto listed = lhd::list_set_options();
-  const auto find   = [&](const std::string& name) {
-    return std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; });
-  };
+  const auto find = [&](const std::string& name) { return std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; }); };
   for (const auto& attr : livehd::synth_attr::kAttributes) {
     SCOPED_TRACE(std::string(attr.key));
     const auto it = find("synth." + std::string(attr.key));
@@ -402,7 +400,7 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
                 .at("delay"),
             "360.000");
   EXPECT_EQ(merged({
-                       {     "synth.sdc", dir + "/frac.sdc"},
+                       {  "synth.sdc", dir + "/frac.sdc"},
                        {"synth.delay",             "222"}
   })
                 .at("delay"),
@@ -411,9 +409,9 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
     // pass.usyn reads the same synth.delay spelling as pass.abc.
     lhd::Options opts;
     opts.sets = {
-        {     "synth.sdc",    dir + "/frac.sdc"},
-        { "synth.liberty", dir + "/frac_ps.lib"},
-        {"synth.delay",                "222"}
+        {    "synth.sdc",    dir + "/frac.sdc"},
+        {"synth.liberty", dir + "/frac_ps.lib"},
+        {  "synth.delay",                "222"}
     };
     Eprp_var::Eprp_dict labels;
     lhd::merge_mapper_sets(opts, "pass.usyn", labels);
@@ -427,9 +425,9 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
                 .at("delay"),
             "360.000");
   EXPECT_EQ(merged({
-                       {       "synth.sdc",   dir + "/frac_tcl.sdc"},
-                       {   "synth.liberty",    dir + "/frac_ps.lib"},
-                       {"synth.delay_frac",                   "0.5"}
+                       {       "synth.sdc", dir + "/frac_tcl.sdc"},
+                       {   "synth.liberty",  dir + "/frac_ps.lib"},
+                       {"synth.delay_frac",                 "0.5"}
   })
                 .at("delay"),
             "450.000");
@@ -455,8 +453,9 @@ TEST(LhdOptions, SynthDelayFractionScalesTheSdcClockPeriod) {
     const std::string saved = old_tech ? old_tech : "";
     setenv("LHD_TECH_DIR", tech.c_str(), 1);
     const auto delay = merged({
-        {"synth.sdc", dir + "/frac_ns.sdc"}
-    }).at("delay");
+                                  {"synth.sdc", dir + "/frac_ns.sdc"}
+    })
+                           .at("delay");
     if (old_tech) {
       setenv("LHD_TECH_DIR", saved.c_str(), 1);
     } else {
@@ -508,10 +507,27 @@ TEST(LhdOptions, SynthPlaceTurnsOffTheMapperClockTree) {
     return labels;
   };
   EXPECT_FALSE(merged({}).contains("icg_fanout"));
-  EXPECT_FALSE(merged({{"synth.place", "false"}}).contains("icg_fanout"));
-  EXPECT_EQ(merged({{"synth.place", "true"}}).at("icg_fanout"), "0");
-  EXPECT_EQ(merged({{"synth.place", "true"}, {"pass.abc.icg_fanout", "32"}}).at("icg_fanout"), "32");
-  EXPECT_FALSE(merged({{"synth.place", "true"}}, "pass.usyn").contains("icg_fanout"));
+  EXPECT_FALSE(merged({
+                          {"synth.place", "false"}
+  })
+                   .contains("icg_fanout"));
+  EXPECT_EQ(merged({
+                       {"synth.place", "true"}
+  })
+                .at("icg_fanout"),
+            "0");
+  EXPECT_EQ(merged({
+                       {        "synth.place", "true"},
+                       {"pass.abc.icg_fanout",   "32"}
+  })
+                .at("icg_fanout"),
+            "32");
+  EXPECT_FALSE(merged(
+                   {
+                       {"synth.place", "true"}
+  },
+                   "pass.usyn")
+                   .contains("icg_fanout"));
 }
 
 // A placed netlist cannot carry a native memory into a physical flow: `auto` folds memories to flops there, unless
@@ -529,23 +545,67 @@ TEST(LhdOptions, SynthPlaceMakesAutoMemoriesSramMacros) {
   EXPECT_EQ(merged({}).at("memory"), "auto");
   // With placement, auto is sram_fit: a fakeram-shaped memory (> 4096 bits, >= 32 entries, <= 2 ports) becomes a
   // generated macro, every other memory flops.
-  EXPECT_EQ(merged({{"synth.place", "true"}}).at("memory"), "sram_fit");
-  EXPECT_EQ(merged({{"synth.place", "true"}, {"synth.memory", "auto"}}).at("memory"), "sram_fit");
-  EXPECT_EQ(merged({{"synth.place", "true"}}).at("memory_max_bits"), "4097");
-  EXPECT_EQ(merged({{"synth.place", "true"}, {"synth.memory", "flops"}}).at("memory"), "true");
-  EXPECT_EQ(merged({{"synth.place", "true"}, {"synth.memory", "macro"}}).at("memory"), "false");
-  EXPECT_EQ(merged({{"synth.place", "true"}, {"synth.memory", "sram"}}).at("memory"), "sram");
+  EXPECT_EQ(merged({
+                       {"synth.place", "true"}
+  })
+                .at("memory"),
+            "sram_fit");
+  EXPECT_EQ(merged({
+                       { "synth.place", "true"},
+                       {"synth.memory", "auto"}
+  })
+                .at("memory"),
+            "sram_fit");
+  EXPECT_EQ(merged({
+                       {"synth.place", "true"}
+  })
+                .at("memory_max_bits"),
+            "4097");
+  EXPECT_EQ(merged({
+                       { "synth.place",  "true"},
+                       {"synth.memory", "flops"}
+  })
+                .at("memory"),
+            "true");
+  EXPECT_EQ(merged({
+                       { "synth.place",  "true"},
+                       {"synth.memory", "macro"}
+  })
+                .at("memory"),
+            "false");
+  EXPECT_EQ(merged({
+                       { "synth.place", "true"},
+                       {"synth.memory", "sram"}
+  })
+                .at("memory"),
+            "sram");
   // synth.memory.max_bits: one threshold, auto = 1024 (2048 under sram), an explicit value in both modes.
   EXPECT_EQ(merged({}).at("memory_max_bits"), "1024");
-  EXPECT_EQ(merged({{"synth.memory", "sram"}}).at("memory_max_bits"), "2048");
-  EXPECT_EQ(merged({{"synth.memory.max_bits", "4096"}}).at("memory_max_bits"), "4096");
-  EXPECT_EQ(merged({{"synth.memory", "sram"}, {"synth.memory.max_bits", "0"}}).at("memory_max_bits"), "0");
-  EXPECT_THROW(merged({{"synth.memory.max_bits", "lots"}}), lhd::Lhd_error);
+  EXPECT_EQ(merged({
+                       {"synth.memory", "sram"}
+  })
+                .at("memory_max_bits"),
+            "2048");
+  EXPECT_EQ(merged({
+                       {"synth.memory.max_bits", "4096"}
+  })
+                .at("memory_max_bits"),
+            "4096");
+  EXPECT_EQ(merged({
+                       {         "synth.memory", "sram"},
+                       {"synth.memory.max_bits",    "0"}
+  })
+                .at("memory_max_bits"),
+            "0");
+  EXPECT_THROW(merged({
+                   {"synth.memory.max_bits", "lots"}
+  }),
+               lhd::Lhd_error);
 }
 
 // The compile schedule's two fold slots both run the e-graph engine under the compile.cprop set name.
 TEST(LhdOptions, FoldSlotsRunTheEgraphEngine) {
-  lhd::Options             opts;
+  lhd::Options opts;
   std::vector<std::string> methods;
   for (const auto& [set_name, method] : lhd::compile_graph_passes(opts)) {
     if (method != "pass.bitwidth" && method != "pass.enableopt") {
@@ -585,8 +645,8 @@ TEST(LhdOptions, AegraphCostProfileIsResolvedAndNamedInTheDescriptor) {
 // pass.aegraph's after_bitwidth label goes to the slot that runs after pass.bitwidth only.
 TEST(LhdOptions, AfterBitwidthReachesOnlyThePostBitwidthSlot) {
   lhd::Options opts;
-  const auto   passes = lhd::compile_graph_passes(opts);
-  const auto   after  = lhd::follows_bitwidth(passes);
+  const auto passes = lhd::compile_graph_passes(opts);
+  const auto after = lhd::follows_bitwidth(passes);
   ASSERT_EQ(after.size(), passes.size());
   std::string out;
   for (size_t i = 0; i < passes.size(); ++i) {
@@ -600,7 +660,7 @@ TEST(LhdOptions, AfterBitwidthReachesOnlyThePostBitwidthSlot) {
 TEST(LhdOptions, FoldOptionsAreValidatedEagerly) {
   const auto check = [](const std::string& key, const std::string& value) {
     std::vector<std::string> args{"lhd", "compile", "unused.prp", "--set", key + "=" + value};
-    std::vector<char*>       argv;
+    std::vector<char*> argv;
     for (auto& arg : args) {
       argv.push_back(arg.data());
     }
@@ -614,10 +674,12 @@ TEST(LhdOptions, FoldOptionsAreValidatedEagerly) {
     EXPECT_THROW(check("compile.aegraph.cost", bad), lhd::Lhd_error) << bad;
   }
   // The classic engine and its selectors are gone: a --set of one says so.
-  for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{{"compile.cprop.engine", "classic"},
-                                                                                  {"compile.cprop.engine", "aegraph"},
-                                                                                  {"compile.cprop.engine_slots", "both"},
-                                                                                  {"formal.lec.preflight_engine", "aegraph"}}) {
+  for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
+           {       "compile.cprop.engine", "classic"},
+           {       "compile.cprop.engine", "aegraph"},
+           { "compile.cprop.engine_slots",    "both"},
+           {"formal.lec.preflight_engine", "aegraph"}
+  }) {
     try {
       check(key, value);
       FAIL() << key << " accepted";
@@ -628,8 +690,7 @@ TEST(LhdOptions, FoldOptionsAreValidatedEagerly) {
   // Low-lane narrowing and the loop hoist always run (before and after pass.bitwidth): their switches are gone
   // under either spelling. The rule runtime is compile.aegraph.<flag>.
   EXPECT_NO_THROW(check("compile.aegraph.rules_disable", "not_not"));
-  for (const auto* key : {"compile.cprop.low_lanes", "compile.cprop.loop_hoist", "compile.aegraph.low_lanes",
-                          "compile.aegraph.loop_hoist"}) {
+  for (const auto* key : {"compile.cprop.low_lanes", "compile.cprop.loop_hoist", "compile.aegraph.low_lanes", "compile.aegraph.loop_hoist"}) {
     try {
       check(key, "false");
       FAIL() << key << " accepted";
@@ -646,9 +707,7 @@ TEST(LhdOptions, FoldOptionsAreValidatedEagerly) {
   // after_bitwidth is kernel bookkeeping: not settable by a user.
   EXPECT_THROW(check("compile.aegraph.after_bitwidth", "true"), lhd::Lhd_error);
   const auto listed = lhd::list_set_options();
-  const auto has    = [&](std::string_view name) {
-    return std::any_of(listed.begin(), listed.end(), [&](const auto& option) { return option.name == name; });
-  };
+  const auto has = [&](std::string_view name) { return std::any_of(listed.begin(), listed.end(), [&](const auto& option) { return option.name == name; }); };
   EXPECT_FALSE(has("compile.cprop.low_lanes"));
   EXPECT_FALSE(has("compile.cprop.loop_hoist"));
   EXPECT_TRUE(has("compile.aegraph.rules_disable"));
@@ -774,7 +833,7 @@ TEST(LhdOptions, WarpspaceIsRetired) {
 // The legroute option table covers the routability planner. The options of
 // the removed SAT stages are unknown keys.
 TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
-  const auto   listed = lhd::list_set_options();
+  const auto listed = lhd::list_set_options();
   lhd::Options opts;
   opts.command = "synth";
   const std::vector<std::pair<std::string, std::string>> expected{
@@ -872,19 +931,10 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       EXPECT_THROW(lhd::check_known_set_passes(opts), lhd::Lhd_error);
     }
   }
-  for (const auto* removed : {"synth.place.legroute.plan",
-                              "synth.place.legroute.final",
-                              "synth.place.legroute.legal_boxes",
-                              "synth.place.legroute.sat_ms",
-                              "synth.place.legroute.partition_cells",
-                              "synth.place.legroute.critical_cellboxes",
-                              "synth.place.legroute.probe",
-                              "synth.place.legroute.box_reserve",
-                              "synth.place.legroute.reserved_tracks",
-                              "synth.place.legroute.fit_density",
-                              "synth.place.legroute.global_share",
-                              "synth.place.legroute.density_ceiling",
-                              "synth.place.legroute.strict"}) {
+  for (const auto* removed : {"synth.place.legroute.plan", "synth.place.legroute.final", "synth.place.legroute.legal_boxes", "synth.place.legroute.sat_ms",
+                              "synth.place.legroute.partition_cells", "synth.place.legroute.critical_cellboxes", "synth.place.legroute.probe",
+                              "synth.place.legroute.box_reserve", "synth.place.legroute.reserved_tracks", "synth.place.legroute.fit_density",
+                              "synth.place.legroute.global_share", "synth.place.legroute.density_ceiling", "synth.place.legroute.strict"}) {
     SCOPED_TRACE(removed);
     EXPECT_TRUE(std::none_of(listed.begin(), listed.end(), [&](const auto& option) { return option.name == removed; }));
     opts.sets = {
@@ -941,7 +991,7 @@ TEST(LhdOptions, MacroPlacementRefinementsRemainOptIn) {
   // Explicit off values and the opt-in combination both remain accepted.
   lhd::Options opts;
   opts.command = "synth";
-  opts.sets    = {
+  opts.sets = {
       {    "synth.place.macro.edge_snap",   "off"},
       {   "synth.place.macro.dead_space",   "off"},
       {"synth.place.macro.refine_rounds",     "0"},
@@ -1038,19 +1088,16 @@ TEST(LhdOptions, RetiredPlaceExperimentsAreRefused) {
 // replace them; the counters and the one watchdog are listed and not retired.
 TEST(LhdOptions, RetiredPlaceTimeLimitsAreRefused) {
   const auto listed = lhd::list_set_options();
-  const auto has    = [&](std::string_view name) {
-    return std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(name); });
-  };
+  const auto has
+      = [&](std::string_view name) { return std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(name); }); };
   for (const auto name : lhd::kRetiredPlaceTimeOptions) {
     SCOPED_TRACE(std::string(name));
     EXPECT_FALSE(has(name));
     EXPECT_NE(lhd::retired_set_hint("synth", name).find("synth.place.watchdog_s"), std::string_view::npos);
   }
   EXPECT_NE(lhd::retired_set_hint("synth", "place.preroute.budget_ms").find("place.preroute.net_work"), std::string_view::npos);
-  EXPECT_NE(lhd::retired_set_hint("synth", "place.satlegalize.milliseconds").find("place.satlegalize.conflicts"),
-            std::string_view::npos);
-  for (const auto name :
-       {"place.preroute.net_work", "place.preroute.stage_work", "place.satlegalize.conflicts", "place.watchdog_s"}) {
+  EXPECT_NE(lhd::retired_set_hint("synth", "place.satlegalize.milliseconds").find("place.satlegalize.conflicts"), std::string_view::npos);
+  for (const auto name : {"place.preroute.net_work", "place.preroute.stage_work", "place.satlegalize.conflicts", "place.watchdog_s"}) {
     SCOPED_TRACE(name);
     EXPECT_TRUE(has(name));
     EXPECT_TRUE(lhd::retired_set_hint("synth", name).empty());
@@ -1061,8 +1108,7 @@ TEST(LhdOptions, RetiredPlaceTimeLimitsAreRefused) {
 // anyway for debugging, and the two flags it replaces are refused with a hint naming it.
 TEST(LhdOptions, GlobalRouteFailureStopsByDefault) {
   const auto listed = lhd::list_set_options();
-  const auto flag
-      = std::ranges::find_if(listed, [](const auto& o) { return o.name == "synth.place.legroute.continue_on_failure"; });
+  const auto flag = std::ranges::find_if(listed, [](const auto& o) { return o.name == "synth.place.legroute.continue_on_failure"; });
   ASSERT_NE(flag, listed.end());
   EXPECT_EQ(flag->default_value, "false");
   for (const auto old : {"place.legroute.stop_short", "route.short_route_anyway"}) {
@@ -1080,7 +1126,7 @@ TEST(LhdOptions, PositionalMetadataIsNotSourceAndMergesByClass) {
     out << R"([{"class":"foreign","id":"x"}])";
   }
   std::vector<std::string> args{"lhd", "synth", file, "top.v", file, "--top", "top"};
-  std::vector<char*>       argv;
+  std::vector<char*> argv;
   for (auto& a : args) {
     argv.push_back(a.data());
   }
@@ -1094,7 +1140,7 @@ TEST(LhdOptions, PositionalMetadataIsNotSourceAndMergesByClass) {
   combined.files.clear();
   combined.metadata_files.clear();
   combined.metadata = std::make_shared<const livehd::metadata::Bundle>(R"([{"id":"x","class":"foreign"}])");
-  auto split        = opts;
+  auto split = opts;
   split.files.clear();
   EXPECT_EQ(lhd::compute_run_id(combined), lhd::compute_run_id(split));
   combined.metadata = std::make_shared<const livehd::metadata::Bundle>(R"([{"class":"hint","x":929.1233919228121}])");
@@ -1139,8 +1185,7 @@ TEST(LhdOptions, DebugAcceptsBareRepeatedAndExplicitSelectors) {
   EXPECT_EQ(parse({"lhd", "compile", "input.v", "--debug"}).debug, "all");
   EXPECT_EQ(parse({"lhd", "compile", "input.v", "--debug="}).debug, "all");
   EXPECT_EQ(parse({"lhd", "compile", "input.v", "--debug=aegraph-rule"}).debug, "aegraph-rule");
-  EXPECT_EQ(parse({"lhd", "compile", "input.v", "-d", "aegraph-rule", "-d", "pass.abc"}).debug,
-            "aegraph-rule,pass.abc");
+  EXPECT_EQ(parse({"lhd", "compile", "input.v", "-d", "aegraph-rule", "-d", "pass.abc"}).debug, "aegraph-rule,pass.abc");
   const auto positional = parse({"lhd", "compile", "-d", "aegraph-rule", "input.v"});
   EXPECT_EQ(positional.debug, "aegraph-rule");
   ASSERT_EQ(positional.files.size(), 1u);
@@ -1165,7 +1210,7 @@ TEST(LhdOptions, RetiredSynthesisTimeLimitsAreRefused) {
 // The LEC / formal verify wall-clock budgets are retired (owner rule 2026-12-02): each refuses with a hint naming
 // its deterministic replacement, which is listed; the one watchdog is listed and not retired.
 TEST(LhdOptions, RetiredFormalTimeLimitsAreRefused) {
-  const auto                                listed    = lhd::list_set_options();
+  const auto listed = lhd::list_set_options();
   const std::pair<const char*, const char*> retired[] = {
       {            "timeout",      "formal.work_budget"},
       {    "confirm_timeout", "formal.lec.confirm_work"},
@@ -1190,7 +1235,7 @@ TEST(LhdOptions, RetiredFormalTimeLimitsAreRefused) {
 }
 
 TEST(LhdOptions, OptionFilesExpandInPlace) {
-  namespace fs   = std::filesystem;
+  namespace fs = std::filesystem;
   const auto dir = fs::temp_directory_path() / std::format("lhd_option_files_{}", ::getpid());
   fs::create_directories(dir);
   const auto put = [&](const std::string& name, const std::string& text) {
@@ -1206,28 +1251,15 @@ TEST(LhdOptions, OptionFilesExpandInPlace) {
                         "''  top.v \\#not-a-comment a#b\n");
   using Args = std::vector<std::string>;
   EXPECT_EQ(lhd::expand_option_files({"lhd", "@" + main, "--stats"}),
-            (Args{"lhd",
-                  "synth",
-                  "--top",
-                  "my top",
-                  "--set",
-                  "synth.sdc=dir with blank/top.sdc",
-                  "--workdir",
-                  "W 1",
-                  "--set",
-                  "synth.liberty=a.lib,b.lib",
-                  "",
-                  "top.v",
-                  "#not-a-comment",
-                  "a#b",
-                  "--stats"}));
+            (Args{"lhd", "synth", "--top", "my top", "--set", "synth.sdc=dir with blank/top.sdc", "--workdir", "W 1", "--set", "synth.liberty=a.lib,b.lib", "",
+                  "top.v", "#not-a-comment", "a#b", "--stats"}));
   // argv[0], a lone '@' and everything after a bare `--` stay as they are.
   EXPECT_EQ(lhd::expand_option_files({"@lhd", "@", "--", "@" + main}), (Args{"@lhd", "@", "--", "@" + main}));
   const auto raw = put("raw.opts", "sim -- @kept\n");
   EXPECT_EQ(lhd::expand_option_files({"lhd", "@" + raw, "@" + libs}), (Args{"lhd", "sim", "--", "@kept", "@" + libs}));
 
   // The expanded options parse like typed ones.
-  auto               args = lhd::expand_option_files({"lhd", "@" + main});
+  auto args = lhd::expand_option_files({"lhd", "@" + main});
   std::vector<char*> argv;
   for (auto& a : args) {
     argv.push_back(a.data());
@@ -1299,7 +1331,7 @@ TEST(LhdOptions, BenchIsAFlagNotAnInput) {
   EXPECT_FALSE(raw.bench);
 
   std::vector<std::string> bad{"lhd", "compile", "unused.prp", "--bench="};
-  std::vector<char*>       argv;
+  std::vector<char*> argv;
   for (auto& arg : bad) {
     argv.push_back(arg.data());
   }

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstdint>
@@ -63,8 +63,8 @@ public:
   };
 
   constexpr Bitwidth_range& operator=(const Bitwidth_range& r) {
-    max      = r.max;
-    min      = r.min;
+    max = r.max;
+    min = r.min;
     overflow = r.overflow;
 
     return *this;
@@ -80,8 +80,8 @@ public:
 
   Bitwidth_range(const int64_t min_val, const int64_t max_val) {
     I(min_val <= max_val);
-    min      = min_val;
-    max      = max_val;
+    min = min_val;
+    max = max_val;
     overflow = false;
   }
 
@@ -97,12 +97,12 @@ public:
   void set_range(const spool_ptr<Dlop>& min_val, const spool_ptr<Dlop>& max_val) { set_range(*min_val, *max_val); }
   void set_range(int64_t min_val, int64_t max_val) { set_range(*Dlop::create_integer(min_val), *Dlop::create_integer(max_val)); }
 
-  bool    is_overflow() const { return overflow; };
-  void    set_sbits_range(int32_t size);
-  void    set_ubits_range(int32_t size);
+  bool is_overflow() const { return overflow; };
+  void set_sbits_range(int32_t size);
+  void set_ubits_range(int32_t size);
   int32_t get_sbits() const;
   int32_t get_ubits() const;
-  Dlop    get_range() const {
+  Dlop get_range() const {
     if (overflow) {
       return *Dlop::create_integer(1)->shl_op(*Dlop::create_integer(get_sbits()));
     }

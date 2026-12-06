@@ -35,8 +35,8 @@ std::shared_ptr<hhds::Graph> build_binop(hhds::GraphLibrary& lib, const std::str
   gio->set_bits("out", out_bits);
   gio->set_unsign("out", true);
 
-  auto g      = gio->create_graph();
-  auto node   = graph_util::create_typed_node(*g, op);
+  auto g = gio->create_graph();
+  auto node = graph_util::create_typed_node(*g, op);
   // ONE DRIVER PER SINK PIN (graph/cell.hpp): each operand of a banked op gets
   // its own consecutive pid, so call setup_sink_by_name once PER OPERAND. A
   // single reused sink pin is the old pile-onto-pin-0 shape, which now loses
@@ -59,8 +59,8 @@ std::shared_ptr<hhds::Graph> build_eq_same(hhds::GraphLibrary& lib, const std::s
   gio->set_bits("out", 1);
   gio->set_unsign("out", true);
 
-  auto g      = gio->create_graph();
-  auto node   = graph_util::create_typed_node(*g, Ntype_op::EQ);
+  auto g = gio->create_graph();
+  auto node = graph_util::create_typed_node(*g, Ntype_op::EQ);
   for (unsigned i = 0; i < operands; ++i) {
     g->get_input_pin("a").connect_sink(graph_util::setup_sink_by_name(node, "as"));
   }
@@ -76,62 +76,62 @@ hhds::Pin_class out_drv(const std::shared_ptr<hhds::Graph>& g) { return g->get_o
 
 TEST(Prove, TautologyEqSame) {
   hhds::GraphLibrary lib;
-  auto               g = build_eq_same(lib, "m", 4);
-  formal::Prover     p(g.get());
-  auto               d = out_drv(g);
+  auto g = build_eq_same(lib, "m", 4);
+  formal::Prover p(g.get());
+  auto d = out_drv(g);
   EXPECT_EQ(p.is_true(d).verdict, Verdict::Proven);    // a == a is always true
   EXPECT_EQ(p.is_false(d).verdict, Verdict::Refuted);  // ...so not always false
 }
 
 TEST(Prove, SingletonEqualityIsTrue) {
   hhds::GraphLibrary lib;
-  auto               g = build_eq_same(lib, "singleton", 4, 1);
-  formal::Prover     prover(g.get());
+  auto g = build_eq_same(lib, "singleton", 4, 1);
+  formal::Prover prover(g.get());
   EXPECT_EQ(prover.is_true(out_drv(g)).verdict, Verdict::Proven);
   EXPECT_EQ(prover.is_false(out_drv(g)).verdict, Verdict::Refuted);
 }
 
 TEST(Prove, EqAbNotAlwaysTrue) {
   hhds::GraphLibrary lib;
-  auto               g = build_binop(lib, "m", Ntype_op::EQ, 4);
-  formal::Prover     p(g.get());
-  auto               d = out_drv(g);
+  auto g = build_binop(lib, "m", Ntype_op::EQ, 4);
+  formal::Prover p(g.get());
+  auto d = out_drv(g);
   EXPECT_EQ(p.is_true(d).verdict, Verdict::Refuted);  // a == b has a falsifying assignment
 }
 
 TEST(Prove, Onehot0Const) {
   hhds::GraphLibrary lib;
-  auto               g = build_binop(lib, "m", Ntype_op::And, 4);  // just need a graph to host consts
-  formal::Prover     p(g.get());
-  auto               c4v = Dlop::create_integer(4);  // 0b100 — exactly one bit
-  auto               c3v = Dlop::create_integer(3);  // 0b011 — two bits
-  auto               c0v = Dlop::create_integer(0);  // zero — allowed (default arm)
-  auto               c4  = graph_util::create_const(*g, *c4v);
-  auto               c3  = graph_util::create_const(*g, *c3v);
-  auto               c0  = graph_util::create_const(*g, *c0v);
+  auto g = build_binop(lib, "m", Ntype_op::And, 4);  // just need a graph to host consts
+  formal::Prover p(g.get());
+  auto c4v = Dlop::create_integer(4);  // 0b100 — exactly one bit
+  auto c3v = Dlop::create_integer(3);  // 0b011 — two bits
+  auto c0v = Dlop::create_integer(0);  // zero — allowed (default arm)
+  auto c4 = graph_util::create_const(*g, *c4v);
+  auto c3 = graph_util::create_const(*g, *c3v);
+  auto c0 = graph_util::create_const(*g, *c0v);
   EXPECT_EQ(p.is_onehot0(c4).verdict, Verdict::Proven);
   EXPECT_EQ(p.is_onehot0(c0).verdict, Verdict::Proven);
   EXPECT_EQ(p.is_onehot0(c3).verdict, Verdict::Refuted);
 }
 
 TEST(Prove, ConeMaxGateDefers) {
-  hhds::GraphLibrary    lib;
-  auto                  g = build_binop(lib, "m", Ntype_op::And, 4);
+  hhds::GraphLibrary lib;
+  auto g = build_binop(lib, "m", Ntype_op::And, 4);
   formal::Prove_options o;
   o.cone_max = 1;  // cone is {And, a, b} > 1 -> skip the solver
   formal::Prover p(g.get(), o);
-  auto           d = out_drv(g);
+  auto d = out_drv(g);
   EXPECT_EQ(p.is_true(d).verdict, Verdict::Undecided);
 }
 
 TEST(Prove, HotmuxPairsDefaultAndExclusivity) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary lib;
-  auto               io = lib.create_io("hotmux_pairs");
+  auto io = lib.create_io("hotmux_pairs");
   io->add_input("x", 0);
   io->set_bits("x", 2);
   io->set_unsign("x", true);
-  auto                         g = io->create_graph();
+  auto g = io->create_graph();
   std::vector<hhds::Pin_class> controls;
   for (int i = 0; i < 2; ++i) {
     auto eq = gu::create_typed_node(*g, Ntype_op::EQ);
@@ -148,7 +148,7 @@ TEST(Prove, HotmuxPairsDefaultAndExclusivity) {
   }
   auto out = hot.create_driver_pin(0);
   gu::set_ubits(out, 4);
-  auto           nine = gu::create_const(*g, *Dlop::create_integer(9));
+  auto nine = gu::create_const(*g, *Dlop::create_integer(9));
   formal::Prover p(g.get());
   EXPECT_EQ(p.are_exclusive(controls).verdict, Verdict::Proven);
   EXPECT_EQ(p.are_exclusive({controls[0], controls[0]}).verdict, Verdict::Refuted);
@@ -164,7 +164,7 @@ TEST(Prove, CountedReductionsMatchBitTreesAndPreserveSourceOnExport) {
     for (int count : {0, 1, 3, 8, 65}) {
       for (bool signed_input : {false, true}) {
         hhds::GraphLibrary lib;
-        auto               io = lib.create_io("counted");
+        auto io = lib.create_io("counted");
         io->add_input("a", 0);
         io->set_bits("a", 7);
         io->set_unsign("a", !signed_input);
@@ -172,7 +172,7 @@ TEST(Prove, CountedReductionsMatchBitTreesAndPreserveSourceOnExport) {
         io->add_output("out", 1);
         io->set_bits("out", width);
         io->set_unsign("out", true);
-        auto graph  = io->create_graph();
+        auto graph = io->create_graph();
         auto native = gu::create_typed_node(*graph, op);
         graph->get_input_pin("a").connect_sink(native.create_sink_pin(0));
         gu::create_const(*graph, *Dlop::create_integer(count)).connect_sink(native.create_sink_pin(1));
@@ -182,7 +182,7 @@ TEST(Prove, CountedReductionsMatchBitTreesAndPreserveSourceOnExport) {
         auto expected = gu::create_const(*graph, *Dlop::create_integer(0));
         for (int bit = 0; bit < count; ++bit) {
           auto slice = gu::create_get_mask(*graph, graph->get_input_pin("a"), bit, bit + 1);
-          auto lane  = slice.create_driver_pin(0);
+          auto lane = slice.create_driver_pin(0);
           gu::set_ubits(lane, 1);
           auto combine = gu::create_typed_node(*graph, op == Ntype_op::Rxor ? Ntype_op::Xor : Ntype_op::Sum);
           expected.connect_sink(gu::setup_sink_pid(combine, 0));
@@ -193,7 +193,7 @@ TEST(Prove, CountedReductionsMatchBitTreesAndPreserveSourceOnExport) {
         formal::Prover prover(graph.get());
         EXPECT_EQ(prover.equal(output, expected).verdict, Verdict::Proven) << count << ":" << signed_input;
         hhds::GraphLibrary scratch;
-        auto               expanded = gu::lower_counted_reductions_copy(graph, scratch);
+        auto expanded = gu::lower_counted_reductions_copy(graph, scratch);
         EXPECT_NE(expanded.get(), graph.get());
         EXPECT_FALSE(native.is_invalid());
         EXPECT_EQ(gu::type_op_of(native), op);
@@ -209,12 +209,12 @@ TEST(Prove, CountedReductionsMatchBitTreesAndPreserveSourceOnExport) {
 TEST(Prove, SignedEqualityDoesNotCoerceNegativeToUnsigned) {
   for (bool variadic : {false, true}) {
     hhds::GraphLibrary lib;
-    auto               io = lib.create_io("signed_equality");
+    auto io = lib.create_io("signed_equality");
     io->add_input("a", 0);
     io->set_bits("a", 4);
     io->set_unsign("a", false);
     auto graph = io->create_graph();
-    auto a     = graph->get_input_pin("a");
+    auto a = graph->get_input_pin("a");
     graph_util::set_sbits(a, 4);
     auto eq = graph_util::create_typed_node(*graph, Ntype_op::EQ);
     graph_util::setup_sink_pid(eq, 0).connect_driver(a);

@@ -41,8 +41,8 @@ Direction direction_of(const std::string& text) {
 std::string key_of(const lt::Arc& arc) { return arc.related_pin + '|' + arc.type + '|' + arc.when; }
 
 struct Classified {
-  Arc_kind    kind = Arc_kind::ignored;
-  const char* why  = nullptr;  // a reason worth a diagnostic; null for arcs that are simply not setup/hold/delay
+  Arc_kind kind = Arc_kind::ignored;
+  const char* why = nullptr;  // a reason worth a diagnostic; null for arcs that are simply not setup/hold/delay
 };
 Classified classify(const std::string& type) {
   if (type == "combinational" || type == "combinational_rise" || type == "combinational_fall" || type == "three_state_enable"
@@ -93,10 +93,10 @@ uint32_t Cell_types::add_table(const lt::Table& table) {
   Pooled_table pooled;
   pooled.x_axis = add_axis(table.x);
   pooled.y_axis = add_axis(table.y);
-  pooled.x_var  = convert(table.x_variable);
-  pooled.y_var  = convert(table.y_variable);
-  pooled.nx     = static_cast<uint16_t>(std::max<size_t>(1, table.x.size()));
-  pooled.ny     = static_cast<uint16_t>(std::max<size_t>(1, table.y.size()));
+  pooled.x_var = convert(table.x_variable);
+  pooled.y_var = convert(table.y_variable);
+  pooled.nx = static_cast<uint16_t>(std::max<size_t>(1, table.x.size()));
+  pooled.ny = static_cast<uint16_t>(std::max<size_t>(1, table.y.size()));
   if (table.values.size() != static_cast<size_t>(pooled.nx) * pooled.ny) {
     throw std::invalid_argument("invalid NLDM table dimensions");
   }
@@ -116,10 +116,10 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
   types.corner_names_.assign(names.begin(), names.end());
   const size_t count = corners.size();
   for (const auto* library : corners) {
-    const auto&  t = library->default_thresholds;
+    const auto& t = library->default_thresholds;
     Slew_measure m;
-    m.lower  = static_cast<float>(t.lower[0]);
-    m.upper  = static_cast<float>(t.upper[0]);
+    m.lower = static_cast<float>(t.lower[0]);
+    m.upper = static_cast<float>(t.upper[0]);
     m.middle = static_cast<float>(t.output[0]);
     m.derate = t.slew_derate > 0 ? static_cast<float>(t.slew_derate) : 1.f;
     if (!(m.lower > 0 && m.upper > m.lower && m.upper < 1 && m.middle > 0 && m.middle < 1)) {
@@ -131,7 +131,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
   // The two port types come first, so that a primary input or output is a cell like any other.
   const auto add_port_type = [&](const char* type_name, const char* pin_name, Direction direction) {
     Type type;
-    type.name      = type_name;
+    type.name = type_name;
     type.first_pin = static_cast<uint32_t>(types.pins_.size());
     type.pin_count = 1;
     types.pins_.push_back({pin_name, direction, false});
@@ -153,21 +153,19 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
       if (const auto found = corners[k]->cells.find(cell_name); found != corners[k]->cells.end()) {
         cell[k] = &found->second;
       } else {
-        types.diagnostics_.push_back(std::format("cell {} is not in corner {}: that corner uses {}",
-                                                 cell_name,
-                                                 types.corner_names_[k],
-                                                 types.corner_names_[0]));
+        types.diagnostics_.push_back(
+            std::format("cell {} is not in corner {}: that corner uses {}", cell_name, types.corner_names_[k], types.corner_names_[0]));
       }
     }
 
     Type type;
-    type.name       = cell_name;
-    type.area       = static_cast<float>(reference.area);
-    type.first_pin  = static_cast<uint32_t>(types.pins_.size());
-    type.first_arc  = static_cast<uint32_t>(types.arcs_.size());
+    type.name = cell_name;
+    type.area = static_cast<float>(reference.area);
+    type.first_pin = static_cast<uint32_t>(types.pins_.size());
+    type.first_arc = static_cast<uint32_t>(types.arcs_.size());
     type.sequential = reference.sequential;
-    type.latch      = reference.latch;
-    type.memory     = reference.memory;
+    type.latch = reference.latch;
+    type.memory = reference.memory;
     type.clock_gate = reference.clock_gate;
 
     // Pins, in the reference corner's order, with their capacitances and limits per corner.
@@ -190,7 +188,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         }
         for (unsigned t = 0; t < 2; ++t) {
           const auto nominal = in_corner->capacitance_ff[t].value_or(0);
-          const auto range   = in_corner->capacitance_range_ff[t].value_or(std::array{nominal, nominal});
+          const auto range = in_corner->capacitance_range_ff[t].value_or(std::array{nominal, nominal});
           types.caps_.push_back({static_cast<float>(nominal), static_cast<float>(range[0]), static_cast<float>(range[1])});
         }
         types.max_cap_.push_back(in_corner->max_capacitance_ff ? static_cast<float>(*in_corner->max_capacitance_ff) : infinity);
@@ -214,7 +212,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
       }
       if (!reference.sequential && !reference.memory && !reference.latch) {
         for (const auto& name : outputs) {
-          const auto truth                                      = liberty::function_truth(reference.pins.at(name).function, inputs);
+          const auto truth = liberty::function_truth(reference.pins.at(name).function, inputs);
           types.pins_[type.first_pin + local.at(name)].function = truth;
           if (truth == 0 || truth == ~uint64_t{0}) {
             type.constant_outputs.push_back(local.at(name));
@@ -235,9 +233,9 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
             continue;
           }
           for (const auto& q : outputs) {
-            const auto& function   = reference.pins.at(q).function;
-            const auto  primary    = liberty::function_truth(function, {reference.storage_state});
-            const auto  complement = liberty::function_truth(function, {reference.storage_state_inv});
+            const auto& function = reference.pins.at(q).function;
+            const auto primary = liberty::function_truth(function, {reference.storage_state});
+            const auto complement = liberty::function_truth(function, {reference.storage_state_inv});
             if (primary != positive && primary != negative && complement != positive && complement != negative) {
               continue;
             }
@@ -257,7 +255,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         }
       }
     } else if (!type.sequential && !type.clock_gate && outputs.size() == 1) {
-      const auto& q        = outputs.front();
+      const auto& q = outputs.front();
       const auto& function = reference.pins.at(q).function;
       if (inputs.size() == 1) {
         const auto truth = liberty::function_truth(function, inputs);
@@ -266,7 +264,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         }
       } else if (auto form = liberty::clock_gate_form(function, inputs)) {
         auto& shape = type.clock_shape;
-        shape       = {liberty::Clock_cell_kind::gate, local.at(q), {}, form->active_output, std::move(form->levels)};
+        shape = {liberty::Clock_cell_kind::gate, local.at(q), {}, form->active_output, std::move(form->levels)};
         for (const auto& input : inputs) {
           shape.inputs.push_back(local.at(input));
         }
@@ -277,19 +275,19 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     // Arcs: the arcs of a pin are the timing groups on it; a check sits on its constrained pin.
     size_t arcs_of_type = 0;
     for (const auto& [pin_name, pin] : reference.pins) {
-      const auto pin_slot            = type.first_pin + local.at(pin_name);
+      const auto pin_slot = type.first_pin + local.at(pin_name);
       types.pin_first_arc_[pin_slot] = static_cast<uint32_t>(types.arcs_.size());
       std::map<std::string, uint16_t> roles;
       std::map<std::string, unsigned> ordinal;  // among the arcs of this pin with the same key
       for (const auto& arc : pin.arcs) {
         const auto key = key_of(arc);
         const auto nth = ordinal[key]++;
-        Arc        entry;
-        entry.role         = roles.try_emplace(arc.type, roles.size()).first->second;
-        entry.to           = local.at(pin_name);
+        Arc entry;
+        entry.role = roles.try_emplace(arc.type, roles.size()).first->second;
+        entry.to = local.at(pin_name);
         const auto related = local.find(arc.related_pin);
-        const auto sort    = classify(arc.type);
-        entry.kind         = sort.kind;
+        const auto sort = classify(arc.type);
+        entry.kind = sort.kind;
         if (sort.kind == Arc_kind::ignored && sort.why == nullptr) {
           // min_pulse_width, minimum_period, ...: checks that no arrival or required time depends on. Leaving them
           // out does not make the timing incomplete.
@@ -297,35 +295,27 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         }
         if (!arc.unsupported.empty()) {
           entry.kind = Arc_kind::ignored;
-          types.diagnostics_.push_back(std::format("{}: arc {} -> {} ({}) uses an unsupported model: {}",
-                                                   cell_name,
-                                                   arc.related_pin,
-                                                   pin_name,
-                                                   arc.type,
-                                                   arc.unsupported.front()));
+          types.diagnostics_.push_back(
+              std::format("{}: arc {} -> {} ({}) uses an unsupported model: {}", cell_name, arc.related_pin, pin_name, arc.type, arc.unsupported.front()));
         } else if (related == local.end()) {
           entry.kind = Arc_kind::ignored;
-          types.diagnostics_.push_back(
-              std::format("{}: arc {} -> {} relates to a pin the cell does not have", cell_name, arc.related_pin, pin_name));
+          types.diagnostics_.push_back(std::format("{}: arc {} -> {} relates to a pin the cell does not have", cell_name, arc.related_pin, pin_name));
         } else if (sort.why != nullptr) {
-          types.diagnostics_.push_back(
-              std::format("{}: arc {} -> {} ({}) is not timed: {}", cell_name, arc.related_pin, pin_name, arc.type, sort.why));
+          types.diagnostics_.push_back(std::format("{}: arc {} -> {} ({}) is not timed: {}", cell_name, arc.related_pin, pin_name, arc.type, sort.why));
         }
         if (entry.kind == Arc_kind::ignored) {
           ++types.ignored_arcs_;
           continue;
         }
-        entry.falling       = arc.type == "falling_edge" || arc.type.ends_with("_falling");
+        entry.falling = arc.type == "falling_edge" || arc.type.ends_with("_falling");
         type.falling_clock |= entry.falling;
-        entry.from  = related->second;
-        entry.sense = arc.sense == lt::Sense::positive   ? Sense::positive
-                      : arc.sense == lt::Sense::negative ? Sense::negative
-                                                         : Sense::non_unate;
+        entry.from = related->second;
+        entry.sense = arc.sense == lt::Sense::positive ? Sense::positive : arc.sense == lt::Sense::negative ? Sense::negative : Sense::non_unate;
         if (!arc.when.empty()) {
           entry.when = static_cast<uint32_t>(types.conditions_.size());
           types.conditions_.push_back(arc.when);
           type.conditional = true;
-          auto truth       = liberty::function_truth(arc.when, inputs);
+          auto truth = liberty::function_truth(arc.when, inputs);
           types.condition_truths_.push_back(truth);
           if (!truth) {
             types.diagnostics_.push_back(std::format("{}: unevaluated timing condition {}", cell_name, arc.when));
@@ -347,20 +337,14 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
               }
             }
             if (match == nullptr || !match->unsupported.empty()) {
-              types.diagnostics_.push_back(std::format("{}: arc {} -> {} is not usable in corner {}: that corner uses {}",
-                                                       cell_name,
-                                                       arc.related_pin,
-                                                       pin_name,
-                                                       types.corner_names_[k],
-                                                       types.corner_names_[0]));
+              types.diagnostics_.push_back(std::format("{}: arc {} -> {} is not usable in corner {}: that corner uses {}", cell_name, arc.related_pin, pin_name,
+                                                       types.corner_names_[k], types.corner_names_[0]));
               match = &arc;
             }
           } else if (cell[k] == nullptr) {
             match = &arc;
           }
-          const std::array<const std::array<std::optional<lt::Table>, 2>*, 3> groups{&match->delay,
-                                                                                     &match->slew,
-                                                                                     &match->constraint};
+          const std::array<const std::array<std::optional<lt::Table>, 2>*, 3> groups{&match->delay, &match->slew, &match->constraint};
           for (const auto* group : groups) {
             for (unsigned t = 0; t < 2; ++t) {
               types.arc_tables_.push_back((*group)[t] ? types.add_table(*(*group)[t]) : no_index);
@@ -375,20 +359,18 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     type.arc_count = static_cast<uint16_t>(arcs_of_type);
     if (type.clock_shape.kind == liberty::Clock_cell_kind::latch && !type.clock_gate) {
       const auto& shape = type.clock_shape;
-      bool        data = false, gate = false, closing = false;
+      bool data = false, gate = false, closing = false;
       for (uint32_t a = type.first_arc; a < type.first_arc + type.arc_count; ++a) {
-        const auto& arc  = types.arcs_[a];
-        data            |= arc.to == shape.output && arc.from == shape.inputs[1] && arc.kind == Arc_kind::combinational;
-        gate            |= arc.to == shape.output && arc.from == shape.inputs[0] && arc.kind == Arc_kind::launch
-                           && arc.falling == shape.polarity;
-        closing         |= arc.from == shape.inputs[0] && arc.to == shape.inputs[1] && arc.kind == Arc_kind::setup
-                           && arc.falling != shape.polarity;
+        const auto& arc = types.arcs_[a];
+        data |= arc.to == shape.output && arc.from == shape.inputs[1] && arc.kind == Arc_kind::combinational;
+        gate |= arc.to == shape.output && arc.from == shape.inputs[0] && arc.kind == Arc_kind::launch && arc.falling == shape.polarity;
+        closing |= arc.from == shape.inputs[0] && arc.to == shape.inputs[1] && arc.kind == Arc_kind::setup && arc.falling != shape.polarity;
       }
-      type.characterized_latch  = data && gate && closing;
-      type.falling_clock       |= type.characterized_latch;
+      type.characterized_latch = data && gate && closing;
+      type.falling_clock |= type.characterized_latch;
       if (type.characterized_latch) {
         for (uint32_t a = type.first_arc; a < type.first_arc + type.arc_count; ++a) {
-          auto& arc      = types.arcs_[a];
+          auto& arc = types.arcs_[a];
           arc.latch_data = arc.kind == Arc_kind::combinational && arc.from == shape.inputs[1] && arc.to == shape.output;
         }
       }
@@ -408,7 +390,15 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     // arc. Storage introduces no implicit path back to a write input.
     if (type.memory) {
       for (uint32_t a = type.first_arc; a < type.first_arc + type.arc_count; ++a) {
-        type.characterized_memory |= types.arcs_[a].kind != Arc_kind::ignored;
+        const auto& arc = types.arcs_[a];
+        type.characterized_memory |= arc.kind != Arc_kind::ignored;
+        // A synchronous memory arc identifies its clock even when the pin omits "clock : true".
+        if (arc.kind == Arc_kind::setup || arc.kind == Arc_kind::hold || arc.kind == Arc_kind::launch) {
+          auto& related = types.pins_[type.first_pin + arc.from];
+          if (related.direction == Direction::input) {
+            related.clock = true;
+          }
+        }
       }
     }
     types.by_name_.emplace(cell_name, static_cast<uint32_t>(types.types_.size()));
@@ -445,28 +435,23 @@ float Cell_types::coordinate(Variable variable, const Query& query) {
 
 float Cell_types::lookup(uint32_t id, const Query& query) const {
   const auto& table = tables_[id];
-  const auto  axis  = [&](uint32_t index) -> std::span<const float> {
+  const auto axis = [&](uint32_t index) -> std::span<const float> {
     if (index == no_index) {
       return {};
     }
     const auto& entry = axes_[index];
     return {axis_values_.data() + entry.offset, entry.size};
   };
-  const auto x     = axis(table.x_axis);
-  const auto y     = axis(table.y_axis);
+  const auto x = axis(table.x_axis);
+  const auto y = axis(table.y_axis);
   const auto count = std::max<size_t>(1, x.size()) * std::max<size_t>(1, y.size());
-  return liberty::timing::nldm_interpolate<float>(x,
-                                                  y,
-                                                  {values_.data() + table.values, count},
-                                                  coordinate(table.x_var, query),
-                                                  coordinate(table.y_var, query));
+  return liberty::timing::nldm_interpolate<float>(x, y, {values_.data() + table.values, count}, coordinate(table.x_var, query), coordinate(table.y_var, query));
 }
 
 size_t Cell_types::bytes() const {
-  const auto of
-      = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
-  size_t total = of(types_) + of(pins_) + of(arcs_) + of(arc_tables_) + of(caps_) + of(max_cap_) + of(max_tran_) + of(tables_)
-                 + of(axes_) + of(axis_values_) + of(values_) + of(condition_truths_);
+  const auto of = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
+  size_t total = of(types_) + of(pins_) + of(arcs_) + of(arc_tables_) + of(caps_) + of(max_cap_) + of(max_tran_) + of(tables_) + of(axes_) + of(axis_values_)
+                 + of(values_) + of(condition_truths_);
   for (const auto& type : types_) {
     total += type.name.capacity() + of(type.logic_inputs) + of(type.constant_outputs);
   }

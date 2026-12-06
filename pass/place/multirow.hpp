@@ -39,44 +39,44 @@ namespace livehd::placement {
 // pins; only its PG rails differ.
 struct Multirow_template {
   std::array<physical::Row_access, 2> half;
-  std::string                         rail_twin = {};
+  std::string rail_twin = {};
 };
 struct Multirow_options {
   // With both set, a master with a template starts only where each local half
   // lands on a row of its class; otherwise only LEF SYMMETRY filters starts.
-  const physical::Row_access_convention*          access    = nullptr;
+  const physical::Row_access_convention* access = nullptr;
   const std::map<std::string, Multirow_template>* templates = nullptr;  // by master
   // Terminal legalization's controls (occupancy_controls of its options). Its
   // padding_sites are kept free on both sides of an anchor and of a fixed
   // logic cell, in every row they span.
-  Occupancy_controls                              occupancy;
+  Occupancy_controls occupancy;
   // Start rows and sites searched on each side of the global-placement pose;
   // a cell without a legal pose there searches the whole core.
-  unsigned                                        window_rows = 8, window_sites = 256;
-  uint64_t                                        work = 4'000'000;  // start rows and poses examined across all cells
+  unsigned window_rows = 8, window_sites = 256;
+  uint64_t work = 4'000'000;  // start rows and poses examined across all cells
   // The row-access origin by SITE: y of the first core row. Record it with
   // first_core_rows before rows are cut (macro halos, handoff taps), so a
   // removed bottom row does not flip every start's parity; a site absent here
   // counts from its lowest row in the frame.
-  std::map<std::string, int64_t>                  core_origins;
+  std::map<std::string, int64_t> core_origins;
   // Anchor only the masters this admits; null admits every multi-row CORE
   // master. Placement admits the provisional domino abstracts only, so a
   // library multi-row cell still fails terminal legalization loudly.
   bool (*admits)(std::string_view master) = nullptr;
 };
 struct Multirow_anchor {
-  size_t    component;  // index into Floorplan::components
+  size_t component;  // index into Floorplan::components
   Ann_place before;
 };
 struct Multirow_report {
-  std::vector<Multirow_anchor> anchors;          // in packing order
-  size_t                       candidates  = 0;  // poses checked against the bin cap
+  std::vector<Multirow_anchor> anchors;  // in packing order
+  size_t candidates = 0;                 // poses checked against the bin cap
   // Start-row parity, counted from the first core row (the row-access origin).
-  size_t                       even_starts = 0, odd_starts = 0;
-  size_t                       rail_twins            = 0;  // anchors that took their rail twin
-  size_t                       full_core_scans       = 0;  // cells without a pose in their window
-  uint64_t                     work                  = 0;
-  double                       total_displacement_um = 0, max_displacement_um = 0;  // Manhattan
+  size_t even_starts = 0, odd_starts = 0;
+  size_t rail_twins = 0;       // anchors that took their rail twin
+  size_t full_core_scans = 0;  // cells without a pose in their window
+  uint64_t work = 0;
+  double total_displacement_um = 0, max_displacement_um = 0;  // Manhattan
 };
 // The reason names the cell; the frame is unchanged.
 struct Multirow_failure : std::runtime_error {
@@ -84,7 +84,7 @@ struct Multirow_failure : std::runtime_error {
 };
 // Rows a CORE master spans: its height over its SITE height when that is an
 // integer of at least two; zero otherwise.
-size_t      multirow_rows(const physical::Technology&, const physical::Macro&);
+size_t multirow_rows(const physical::Technology&, const physical::Macro&);
 inline bool is_multirow_core(const physical::Technology& tech, const physical::Macro& m) { return multirow_rows(tech, m) != 0; }
 // The lowest row y of each SITE in the frame.
 std::map<std::string, int64_t> first_core_rows(const physical::Floorplan&);
@@ -95,11 +95,10 @@ std::map<std::string, int64_t> first_core_rows(const physical::Floorplan&);
 // spans (the first row segment of the site at each row above; unknown rails
 // pass). Rows count from the master site's first core row
 // (Multirow_options::core_origins). Row availability is not checked.
-std::optional<std::string>     multirow_start_master(const physical::Technology&, const physical::Floorplan&, size_t start_row,
-                                                     const std::string& master, const Multirow_options&);
+std::optional<std::string> multirow_start_master(const physical::Technology&, const physical::Floorplan&, size_t start_row, const std::string& master,
+                                                 const Multirow_options&);
 // multirow_start_master gives `master` itself.
-bool multirow_start_allowed(const physical::Technology&, const physical::Floorplan&, size_t start_row, const std::string& master,
-                            const Multirow_options&);
+bool multirow_start_allowed(const physical::Technology&, const physical::Floorplan&, size_t start_row, const std::string& master, const Multirow_options&);
 // Anchor every movable multi-row CORE cell the options admit, widest first,
 // then by name. Each
 // takes the legal pose nearest its current one (Manhattan distance), within
@@ -109,5 +108,5 @@ bool multirow_start_allowed(const physical::Technology&, const physical::Floorpl
 Multirow_report anchor_multirow_cells(const physical::Technology&, physical::Floorplan&, const Multirow_options&);
 // FIXED -> PLACED for every anchor; throws std::invalid_argument when one is
 // no longer FIXED.
-void            release_multirow_anchors(physical::Floorplan&, const Multirow_report&);
+void release_multirow_anchors(physical::Floorplan&, const Multirow_report&);
 }  // namespace livehd::placement

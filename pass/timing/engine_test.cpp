@@ -1,5 +1,4 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for
-// details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "engine.hpp"
 
 #include <algorithm>
@@ -26,14 +25,10 @@ struct S {
 };
 // An inverter (negative unate): the output rises when the input falls.
 S inv(S in, double load, double k) {
-  return {in.af + 10 * k + .1 * in.sf + 2 * load,
-          in.ar + 15 * k + .1 * in.sr + 2 * load,
-          5 * k + .1 * in.sf + .2 * load, 6 * k + .1 * in.sr + .2 * load};
+  return {in.af + 10 * k + .1 * in.sf + 2 * load, in.ar + 15 * k + .1 * in.sr + 2 * load, 5 * k + .1 * in.sf + .2 * load, 6 * k + .1 * in.sr + .2 * load};
 }
 S flop_q(double k) { return {30 * k, 40 * k, 50 * k, 60 * k}; }
-double setup_slack(S at, double period, double k) {
-  return std::min(period - 10 * k - at.ar, period - 12 * k - at.af);
-}
+double setup_slack(S at, double period, double k) { return std::min(period - 10 * k - at.ar, period - 12 * k - at.af); }
 
 // The libraries of the corners (scales 1 and 2 by default), the types, a
 // netlist under construction.
@@ -43,7 +38,7 @@ struct Bench {
   fast::Cell_types types;
   std::unique_ptr<fast::Netlist> netlist;
   explicit Bench(std::vector<double> k = {1.0, 2.0}, std::string extra_cells = {}) : scales(std::move(k)) {
-    std::vector<const lt::Library *> pointers;
+    std::vector<const lt::Library*> pointers;
     std::vector<std::string> names;
     for (const auto scale : scales) {
       auto text = library_text(scale);
@@ -57,18 +52,10 @@ struct Bench {
     types = fast::Cell_types::build(pointers, names);
     netlist = std::make_unique<fast::Netlist>(types);
   }
-  uint32_t cell(const char *type) {
-    return netlist->add_cell(types.find(type));
-  }
-  uint32_t pin(uint32_t cell, const char *name) const {
-    return netlist->pin(cell, name);
-  }
-  void link(uint32_t from, const char *out, uint32_t to, const char *in) {
-    netlist->connect(pin(from, out), pin(to, in));
-  }
-  uint32_t port_pin(uint32_t port_cell) const {
-    return netlist->pin(port_cell, 0u);
-  }
+  uint32_t cell(const char* type) { return netlist->add_cell(types.find(type)); }
+  uint32_t pin(uint32_t cell, const char* name) const { return netlist->pin(cell, name); }
+  void link(uint32_t from, const char* out, uint32_t to, const char* in) { netlist->connect(pin(from, out), pin(to, in)); }
+  uint32_t port_pin(uint32_t port_cell) const { return netlist->pin(port_cell, 0u); }
 };
 
 fast::Constraints single_clock(double period) {
@@ -76,13 +63,11 @@ fast::Constraints single_clock(double period) {
   c.clocks.push_back({"clk", "clk", static_cast<float>(period), 0, 0});
   return c;
 }
-} // namespace
+}  // namespace
 
 TEST(FastEngine, ChainOfInvertersMatchesTheTables) {
   Bench b;
-  const auto in = b.netlist->add_input_port("in"),
-             clk = b.netlist->add_input_port("clk"),
-             out = b.netlist->add_output_port("out");
+  const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk"), out = b.netlist->add_output_port("out");
   (void)clk;
   const auto i1 = b.cell("INV"), i2 = b.cell("INV");
   b.netlist->connect(b.port_pin(in), b.pin(i1, "A"));
@@ -108,7 +93,7 @@ TEST(FastEngine, ChainOfInvertersMatchesTheTables) {
     EXPECT_NEAR(engine.arrival(y2, k, 0), second.ar, 1e-3);
     EXPECT_NEAR(engine.arrival(y2, k, 1), second.af, 1e-3);
     EXPECT_NEAR(engine.arrival(o, k, 0), second.ar,
-                1e-3); // a wire of zero delay
+                1e-3);  // a wire of zero delay
     EXPECT_EQ(engine.depth(y2, k, 0), 2);
     // True required time after evaluate: the whole period, nothing downstream.
     EXPECT_NEAR(engine.required(o, k, 0), 1000, 1e-3);
@@ -116,30 +101,25 @@ TEST(FastEngine, ChainOfInvertersMatchesTheTables) {
     // (resp. a fall) at the output has exactly the slack of that arrival.
     EXPECT_NEAR(engine.required(b.pin(i1, "A"), k, 0), 1000 - second.ar, 1e-2);
     EXPECT_NEAR(engine.required(b.pin(i1, "A"), k, 1), 1000 - second.af, 1e-2);
-    EXPECT_NEAR(engine.report().corners[k].wns_ps,
-                1000 - std::max(second.ar, second.af), 1e-2);
+    EXPECT_NEAR(engine.report().corners[k].wns_ps, 1000 - std::max(second.ar, second.af), 1e-2);
     // The delay kept for the backward walk.
     EXPECT_NEAR(engine.arc_delay(i2, 0, k, 1, 0), second.ar - first.af,
-                1e-3); // input falls, output rises
-    EXPECT_TRUE(std::isnan(engine.arc_delay(
-        i2, 0, k, 0, 0))); // not an arc of a negative unate cell
+                1e-3);                                          // input falls, output rises
+    EXPECT_TRUE(std::isnan(engine.arc_delay(i2, 0, k, 0, 0)));  // not an arc of a negative unate cell
   }
   // The worst setup corner rules, and the achievable period is the period less
   // the worst slack.
   const S slow = inv(inv({0, 0, 0, 0}, 2, 2), 10, 2);
   EXPECT_NEAR(engine.report().wns_ps, 1000 - std::max(slow.ar, slow.af), 1e-2);
-  EXPECT_NEAR(engine.report().clocks[0].achievable_period_ps,
-              std::max(slow.ar, slow.af), 1e-2);
-  EXPECT_NEAR(engine.slack(b.pin(i2, "Y")), 1000 - std::max(slow.ar, slow.af),
-              1e-2);
+  EXPECT_NEAR(engine.report().clocks[0].achievable_period_ps, std::max(slow.ar, slow.af), 1e-2);
+  EXPECT_NEAR(engine.slack(b.pin(i2, "Y")), 1000 - std::max(slow.ar, slow.af), 1e-2);
   EXPECT_EQ(engine.report().tns_ps, 0.f);
   EXPECT_GT(engine.bytes(), 0u);
 }
 
 TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
   Bench b;
-  const auto d_in = b.netlist->add_input_port("d_in"),
-             clk = b.netlist->add_input_port("clk");
+  const auto d_in = b.netlist->add_input_port("d_in"), clk = b.netlist->add_input_port("clk");
   const auto ff1 = b.cell("FF"), ff2 = b.cell("FF"), i1 = b.cell("INV");
   b.netlist->connect(b.port_pin(d_in), b.pin(ff1, "D"));
   b.netlist->connect(b.port_pin(clk), b.pin(ff1, "CLK"));
@@ -150,7 +130,7 @@ TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
 
   const double period = 100;
   fast::Options options;
-  options.hold_corner = 0; // the first corner is the fast one here
+  options.hold_corner = 0;  // the first corner is the fast one here
   fast::Engine engine(*b.netlist, single_clock(period), options);
   engine.evaluate();
   const auto d2 = b.pin(ff2, "D"), d1 = b.pin(ff1, "D");
@@ -168,8 +148,7 @@ TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
     EXPECT_NEAR(engine.required(d2, k, 1), period - 12 * scale, 1e-3) << k;
     // FF1.D: a primary input at time 0.
     EXPECT_NEAR(engine.required(d1, k, 0), period - 10 * scale, 1e-3) << k;
-    const double slack2 = setup_slack(at, period, scale),
-                 slack1 = std::min(period - 10 * scale, period - 12 * scale);
+    const double slack2 = setup_slack(at, period, scale), slack1 = std::min(period - 10 * scale, period - 12 * scale);
     wns = std::min({wns, slack2, slack1});
     tns += std::min(0.0, slack2) + std::min(0.0, slack1);
   }
@@ -177,18 +156,16 @@ TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
   (void)wns;
   EXPECT_NEAR(engine.report().wns_ps, wns, 1e-2);
   EXPECT_NEAR(engine.report().clocks[0].wns_ps, wns, 1e-2);
-  EXPECT_NEAR(engine.report().clocks[0].achievable_period_ps, period - wns,
-              1e-2);
+  EXPECT_NEAR(engine.report().clocks[0].achievable_period_ps, period - wns, 1e-2);
   EXPECT_NEAR(engine.slack(d2), setup_slack(inv(flop_q(2), 1, 2), period, 2),
-              1e-2); // the slow corner rules
+              1e-2);  // the slow corner rules
 
   // Hold, on the fast corner: the data of FF2 arrives after the flop's clock to
   // output and the inverter; FF1's data is the primary input at time 0 against
   // a hold time of 4 (rise) and 6 (fall).
   EXPECT_NEAR(engine.hold_slack(d1), std::min(0 - 4.0, 0 - 6.0), 1e-3);
   const S fast_at = inv(flop_q(1), 1, 1);
-  EXPECT_NEAR(engine.hold_slack(d2), std::min(fast_at.ar - 4, fast_at.af - 6),
-              1e-3);
+  EXPECT_NEAR(engine.hold_slack(d2), std::min(fast_at.ar - 4, fast_at.af - 6), 1e-3);
   EXPECT_NEAR(engine.report().clocks[0].hold_wns_ps, -6.0, 1e-3);
   EXPECT_NEAR(engine.report().clocks[0].hold_tns_ps, -6.0, 1e-3);
   EXPECT_NEAR(engine.early_arrival(d2, 0), fast_at.ar, 1e-3);
@@ -218,8 +195,7 @@ TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
 TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
   Bench b({1.0});
   const auto clk = b.netlist->add_input_port("clk");
-  const auto src = b.cell("FF"), a1 = b.cell("INV"), dst_short = b.cell("FF"),
-             c1 = b.cell("INV"), c2 = b.cell("INV"), c3 = b.cell("INV"),
+  const auto src = b.cell("FF"), a1 = b.cell("INV"), dst_short = b.cell("FF"), c1 = b.cell("INV"), c2 = b.cell("INV"), c3 = b.cell("INV"),
              dst_long = b.cell("FF");
   for (const auto ff : {src, dst_short, dst_long}) {
     b.netlist->connect(b.port_pin(clk), b.pin(ff, "CLK"));
@@ -239,8 +215,7 @@ TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
   (void)load_q;
   const S short_at = inv(q, 1, 1);
   const S long_at = inv(inv(inv(q, 2, 1), 2, 1), 1, 1);
-  const double slack_short = setup_slack(short_at, period, 1),
-               slack_long = setup_slack(long_at, period, 1);
+  const double slack_short = setup_slack(short_at, period, 1), slack_long = setup_slack(long_at, period, 1);
   ASSERT_LT(slack_long, 0);
   ASSERT_GT(slack_short, slack_long);
 
@@ -256,8 +231,7 @@ TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
   EXPECT_NEAR(engine.criticality(b.pin(dst_short, "D")), 0.5 * (limit - slack_short) / limit, 1e-3);
   // Rebased: after rank the worst endpoint has zero slack.
   EXPECT_NEAR(engine.slack(b.pin(dst_long, "D")), 0.0, 1e-3);
-  EXPECT_NEAR(engine.slack(b.pin(dst_short, "D")), slack_short - slack_long,
-              1e-2);
+  EXPECT_NEAR(engine.slack(b.pin(dst_short, "D")), slack_short - slack_long, 1e-2);
   // The flop output serves both paths: the worse one rules.
   EXPECT_NEAR(engine.criticality(b.pin(src, "Q")), 1.0, 1e-4);
 
@@ -274,8 +248,7 @@ TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
   fast::Engine relaxed(*b.netlist, single_clock(1000), options);
   relaxed.evaluate();
   EXPECT_GT(relaxed.report().wns_ps, 0.f);
-  EXPECT_NEAR(relaxed.slack(b.pin(dst_long, "D")),
-              setup_slack(long_at, 1000, 1), 1e-2);
+  EXPECT_NEAR(relaxed.slack(b.pin(dst_long, "D")), setup_slack(long_at, 1000, 1), 1e-2);
   EXPECT_EQ(relaxed.criticality(b.pin(dst_long, "D")), -1.f);
   // After evaluate the required times are the true ones, not rebased.
   EXPECT_NEAR(relaxed.required(b.pin(dst_long, "D"), 0, 0), 1000 - 10, 1e-3);
@@ -283,9 +256,9 @@ TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
 
 TEST(FastEngine, CriticalWindowUsesTheRequestedPeriodWhenSetupPasses) {
   const auto run = [](float worst_delay, float branch_delay, double width) {
-    Bench      b({1.0});
-    const auto input  = b.netlist->add_input_port("in");
-    const auto worst  = b.netlist->add_output_port("worst");
+    Bench b({1.0});
+    const auto input = b.netlist->add_input_port("in");
+    const auto worst = b.netlist->add_output_port("worst");
     const auto branch = b.netlist->add_output_port("branch");
     b.netlist->connect(b.port_pin(input), b.port_pin(worst));
     b.netlist->connect(b.port_pin(input), b.port_pin(branch));
@@ -311,11 +284,11 @@ TEST(FastEngine, CriticalWindowUsesTheRequestedPeriodWhenSetupPasses) {
 }
 
 TEST(FastEngine, CriticalWindowSeparatesSynchronousCaptureBudgets) {
-  Bench      b({1.0});
+  Bench b({1.0});
   const auto input = b.netlist->add_input_port("in");
-  const auto near  = b.netlist->add_output_port("near");
-  const auto far   = b.netlist->add_output_port("far");
-  const auto fail  = b.netlist->add_output_port("fail");
+  const auto near = b.netlist->add_output_port("near");
+  const auto far = b.netlist->add_output_port("far");
+  const auto fail = b.netlist->add_output_port("fail");
   for (const auto c : {near, far, fail}) {
     b.netlist->connect(b.port_pin(input), b.port_pin(c));
   }
@@ -338,7 +311,7 @@ TEST(FastEngine, CriticalWindowSeparatesSynchronousCaptureBudgets) {
 }
 
 TEST(FastEngine, CriticalityKeepsReconvergingBranchesSeparate) {
-  Bench      b({1.0});
+  Bench b({1.0});
   const auto x = b.netlist->add_input_port("x"), o = b.netlist->add_output_port("out");
   const auto critical = b.cell("INV"), side = b.cell("INV"), merge = b.cell("XOR2");
   b.netlist->connect(b.port_pin(x), b.pin(critical, "A"));
@@ -352,7 +325,7 @@ TEST(FastEngine, CriticalityKeepsReconvergingBranchesSeparate) {
   constraints.outputs.push_back({"out", "clk", 0, 0});
   fast::Options options;
   options.critical_targets = fast::Critical_target_policy{10, 100};
-  fast::Engine     engine(*b.netlist, constraints, options);
+  fast::Engine engine(*b.netlist, constraints, options);
   fast::Wire_model wire;
   wire.sink_delay_ps.resize(b.netlist->pins());
   wire.sink_delay_ps[b.pin(critical, "A")] = 65;
@@ -372,29 +345,25 @@ TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
   // The logic is reconvergent and has distinct fixed delays on the two arcs of every cell.
   const auto arc = [](const char* pin, int delay) {
     using fast::test::constant;
-    return std::format("timing() {{ related_pin : \"{}\"; timing_sense : positive_unate; {} {} {} {} }}",
-                       pin,
-                       constant("cell_rise", delay, 1),
-                       constant("cell_fall", delay, 1),
-                       constant("rise_transition", 0, 1),
-                       constant("fall_transition", 0, 1));
+    return std::format("timing() {{ related_pin : \"{}\"; timing_sense : positive_unate; {} {} {} {} }}", pin, constant("cell_rise", delay, 1),
+                       constant("cell_fall", delay, 1), constant("rise_transition", 0, 1), constant("fall_transition", 0, 1));
   };
   const auto lib
       = "cell(ORC) { area : 1; pin(A) { direction : input; capacitance : 0; } "
         "pin(B) { direction : input; capacitance : 0; } pin(Y) { direction : output; function : \"A+B\"; "
         + arc("A", 3) + arc("B", 7) + " } }";
-  Bench                 b({1.0}, lib);
-  const auto            x = b.netlist->add_input_port("x"), y = b.netlist->add_input_port("y");
+  Bench b({1.0}, lib);
+  const auto x = b.netlist->add_input_port("x"), y = b.netlist->add_input_port("y");
   std::vector<uint32_t> drivers{b.port_pin(x), b.port_pin(y)};
   struct Edge {
     uint32_t from, to;
-    float    delay;
+    float delay;
   };
   std::vector<Edge> wires, edges;
   for (unsigned i = 0; i < 8; ++i) {
     const auto c = b.cell("ORC"), out = b.pin(c, "Y");
     for (unsigned j = 0; j < 2; ++j) {
-      const auto sink   = b.pin(c, j == 0 ? "A" : "B");
+      const auto sink = b.pin(c, j == 0 ? "A" : "B");
       const auto driver = drivers[j == 0 ? i : (i * 3 + 1) % (i + 2)];
       b.netlist->connect(driver, sink);
       wires.push_back({driver, sink, float(1 + (i + j * 5) % 4)});
@@ -412,7 +381,7 @@ TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
   constraints.outputs.push_back({"out", "clk", 0, 0});
   fast::Options options;
   options.critical_targets = fast::Critical_target_policy{10, 100};
-  fast::Engine     engine(*b.netlist, std::move(constraints), options);
+  fast::Engine engine(*b.netlist, std::move(constraints), options);
   fast::Wire_model wire;
   wire.sink_delay_ps.resize(b.netlist->pins());
   for (const auto& e : wires) {
@@ -422,11 +391,11 @@ TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
   engine.evaluate();
 
   struct Path {
-    float                 delay;
+    float delay;
     std::vector<uint32_t> pins;
   };
   std::vector<Path> paths;
-  const auto        walk = [&](auto&& self, uint32_t pin, Path path) -> void {
+  const auto walk = [&](auto&& self, uint32_t pin, Path path) -> void {
     path.pins.push_back(pin);
     if (pin == out) {
       paths.push_back(std::move(path));
@@ -434,7 +403,7 @@ TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
     }
     for (const auto& edge : edges) {
       if (edge.from == pin) {
-        auto next   = path;
+        auto next = path;
         next.delay += edge.delay;
         self(self, edge.to, std::move(next));
       }
@@ -445,7 +414,7 @@ TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
   ASSERT_GT(paths.size(), 2u);
   const auto worst = std::ranges::max(paths, {}, &Path::delay).delay;
   EXPECT_NEAR(engine.report().wns_ps, 55 - worst, 1e-3);
-  const auto        cutoff = 0.9 * std::max(55.f, worst);
+  const auto cutoff = 0.9 * std::max(55.f, worst);
   std::vector<bool> expected(b.netlist->pins());
   for (const auto& path : paths) {
     if (path.delay >= cutoff) {
@@ -462,9 +431,8 @@ TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
 TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
   const auto latch = [](const std::string& name, bool low) {
     auto arc = [](std::string source, std::string kind, int delay) {
-      return "timing() { related_pin : " + source + "; timing_type : " + kind
-             + "; timing_sense : positive_unate; cell_rise(scalar) { values(\"" + std::to_string(delay)
-             + "\"); } cell_fall(scalar) { values(\"" + std::to_string(delay) + "\"); } } ";
+      return "timing() { related_pin : " + source + "; timing_type : " + kind + "; timing_sense : positive_unate; cell_rise(scalar) { values(\""
+             + std::to_string(delay) + "\"); } cell_fall(scalar) { values(\"" + std::to_string(delay) + "\"); } } ";
     };
     const auto closing = low ? "rising" : "falling";
     return "cell(" + name + ") { latch(IQ,IQN) { enable : \"" + (low ? "!G" : "G") +
@@ -474,7 +442,7 @@ TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
            "pin(Q) { direction : output; function : \"IQ\"; " + arc("D", "combinational", 8) +
            arc("G", low ? "falling_edge" : "rising_edge", 5) + "} }";
   };
-  Bench      b({1}, latch("HIGH", false) + latch("LOW", true));
+  Bench b({1}, latch("HIGH", false) + latch("LOW", true));
   const auto clk = b.netlist->add_input_port("clk");
   const auto a = b.cell("FF"), high = b.cell("HIGH"), low = b.cell("LOW"), end = b.cell("FF");
   b.netlist->connect(b.port_pin(clk), b.pin(a, "CLK"));
@@ -485,7 +453,7 @@ TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
   b.link(high, "Q", low, "D");
   b.link(low, "Q", end, "D");
   b.netlist->finalize();
-  auto         c = fast::read_constraints("create_clock -period 100 -waveform {0 45} [get_ports clk]", {}, *b.netlist);
+  auto c = fast::read_constraints("create_clock -period 100 -waveform {0 45} [get_ports clk]", {}, *b.netlist);
   fast::Engine engine(*b.netlist, c);
   engine.evaluate();
   ASSERT_TRUE(b.types.type(b.types.find("HIGH")).characterized_latch);
@@ -507,26 +475,26 @@ TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
 }
 
 TEST(FastEngine, RejectsMalformedPhaseAndRegisterGroupTables) {
-  Bench      b({1});
+  Bench b({1});
   const auto clk = b.netlist->add_input_port("clk");
-  const auto ff  = b.cell("NEGFF");
+  const auto ff = b.cell("NEGFF");
   b.netlist->connect(b.port_pin(clk), b.pin(ff, "CLK"));
   b.netlist->finalize();
-  const auto valid  = fast::read_constraints("create_clock -period 100 [get_ports clk]", {}, *b.netlist);
-  auto       broken = valid;
+  const auto valid = fast::read_constraints("create_clock -period 100 [get_ports clk]", {}, *b.netlist);
+  auto broken = valid;
   broken.nominal_edges_ps.pop_back();
   EXPECT_THROW((fast::Engine(*b.netlist, broken)), std::invalid_argument);
-  broken                        = valid;
+  broken = valid;
   broken.falling_clocks.front() = valid.clocks.size();
   EXPECT_THROW((fast::Engine(*b.netlist, broken)), std::invalid_argument);
-  broken                                   = valid;
+  broken = valid;
   broken.register_groups[b.pin(ff, "CLK")] = {valid.groups};
   EXPECT_THROW((fast::Engine(*b.netlist, broken)), std::invalid_argument);
 }
 
 TEST(FastEngine, OppositeEdgesUseTheDeclaredDutyCycle) {
-  Bench      b({1});
-  const auto clk    = b.netlist->add_input_port("clk");
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk");
   const auto rising = b.cell("FF"), falling = b.cell("NEGFF"), next = b.cell("FF");
   for (const auto cell : {rising, falling, next}) {
     b.netlist->connect(b.port_pin(clk), b.pin(cell, "CLK"));
@@ -534,7 +502,7 @@ TEST(FastEngine, OppositeEdgesUseTheDeclaredDutyCycle) {
   b.link(rising, "Q", falling, "D");
   b.link(falling, "Q", next, "D");
   b.netlist->finalize();
-  auto         c = fast::read_constraints("create_clock -name clk -period 100 -waveform {5 40} [get_ports clk]", {}, *b.netlist);
+  auto c = fast::read_constraints("create_clock -name clk -period 100 -waveform {5 40} [get_ports clk]", {}, *b.netlist);
   fast::Engine timer(*b.netlist, c);
   timer.evaluate();
   EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(b.pin(falling, "D")), 35 - 30 - 10);
@@ -547,10 +515,8 @@ TEST(FastEngine, OppositeEdgesUseTheDeclaredDutyCycle) {
 
 TEST(FastEngine, FalsePathsAndWhatIsNotTimedAreReported) {
   Bench b({1.0});
-  const auto d_in = b.netlist->add_input_port("d_in"),
-             clk = b.netlist->add_input_port("clk");
-  const auto ff1 = b.cell("FF"), ff2 = b.cell("FF"), neg = b.cell("NEGFF"),
-             i1 = b.cell("INV");
+  const auto d_in = b.netlist->add_input_port("d_in"), clk = b.netlist->add_input_port("clk");
+  const auto ff1 = b.cell("FF"), ff2 = b.cell("FF"), neg = b.cell("NEGFF"), i1 = b.cell("INV");
   b.netlist->connect(b.port_pin(d_in), b.pin(ff1, "D"));
   for (const auto ff : {ff1, ff2, neg}) {
     b.netlist->connect(b.port_pin(clk), b.pin(ff, "CLK"));
@@ -572,25 +538,22 @@ TEST(FastEngine, FalsePathsAndWhatIsNotTimedAreReported) {
   EXPECT_EQ(cut_engine.arrival(b.pin(i1, "Y"), 0, 0), -inf);
   EXPECT_EQ(cut_engine.arrival(b.pin(ff2, "D"), 0, 0), -inf);
   EXPECT_EQ(cut_engine.slack(b.pin(ff2, "D")), inf);
-  EXPECT_EQ(cut_engine.report().endpoints, 1u); // FF1.D remains
+  EXPECT_EQ(cut_engine.report().endpoints, 1u);  // FF1.D remains
 
   auto excluded = single_clock(100);
   excluded.excluded_endpoints.push_back(b.pin(ff2, "D"));
-  excluded.unsupported.push_back(
-      "set_false_path -from A -to B between data pins");
+  excluded.unsupported.push_back("set_false_path -from A -to B between data pins");
   fast::Engine excluded_engine(*b.netlist, excluded);
   excluded_engine.evaluate();
   EXPECT_EQ(excluded_engine.report().endpoints, 1u);
-  EXPECT_NE(std::find(excluded_engine.report().unsupported.begin(),
-                      excluded_engine.report().unsupported.end(),
-                      "set_false_path -from A -to B between data pins"),
-            excluded_engine.report().unsupported.end());
+  EXPECT_NE(
+      std::find(excluded_engine.report().unsupported.begin(), excluded_engine.report().unsupported.end(), "set_false_path -from A -to B between data pins"),
+      excluded_engine.report().unsupported.end());
 
   // A flip-flop whose clock does not come from a clock port is not timed, and
   // is counted.
   Bench c({1.0});
-  const auto clk2 = c.netlist->add_input_port("clk"),
-             stray = c.netlist->add_input_port("stray");
+  const auto clk2 = c.netlist->add_input_port("clk"), stray = c.netlist->add_input_port("stray");
   (void)clk2;
   const auto f = c.cell("FF");
   c.netlist->connect(c.port_pin(stray), c.pin(f, "CLK"));
@@ -600,14 +563,13 @@ TEST(FastEngine, FalsePathsAndWhatIsNotTimedAreReported) {
   EXPECT_EQ(unclocked.report().unclocked_flops, 1u);
   EXPECT_EQ(unclocked.report().endpoints, 0u);
 
-  EXPECT_THROW(
-      fast::Engine(*b.netlist,
-                   [] {
-                     fast::Constraints bad;
-                     bad.clocks.push_back({"clk", "no_such_port", 100, 0, 0});
-                     return bad;
-                   }()),
-      std::invalid_argument);
+  EXPECT_THROW(fast::Engine(*b.netlist,
+                            [] {
+                              fast::Constraints bad;
+                              bad.clocks.push_back({"clk", "no_such_port", 100, 0, 0});
+                              return bad;
+                            }()),
+               std::invalid_argument);
 }
 
 TEST(FastEngine, ACombinationalLoopIsCutAndListed) {
@@ -625,7 +587,7 @@ TEST(FastEngine, ACombinationalLoopIsCutAndListed) {
   fast::Engine engine(*b.netlist, single_clock(100));
   engine.evaluate();
   bool said = false;
-  for (const auto &line : engine.report().unsupported) {
+  for (const auto& line : engine.report().unsupported) {
     said = said || line.find("combinational loop") != std::string::npos;
   }
   EXPECT_TRUE(said);
@@ -640,14 +602,14 @@ TEST(FastEngine, ALatchFeedbackIsNoCombinationalLoop) {
               "pin(G) { direction : input; clock : true; capacitance : 1; } pin(D) { direction : input; capacitance : 1; } "
               "pin(Q) { direction : output; function : \"IQ\"; "
                   + fast::test::comb("D", "positive_unate", 20, 22, 1.0) + " } }\n");
-  const auto         library = lt::parse(text);
+  const auto library = lt::parse(text);
   const lt::Library* pointers[] = {&library};
-  const std::string  names[]    = {"c0"};
-  const auto         types      = fast::Cell_types::build(pointers, names);
+  const std::string names[] = {"c0"};
+  const auto types = fast::Cell_types::build(pointers, names);
   ASSERT_NE(types.find("LAT"), fast::no_index);
   ASSERT_TRUE(types.type(types.find("LAT")).latch);
   fast::Netlist netlist(types);
-  const auto    lat = netlist.add_cell(types.find("LAT")), inv = netlist.add_cell(types.find("INV"));
+  const auto lat = netlist.add_cell(types.find("LAT")), inv = netlist.add_cell(types.find("INV"));
   netlist.connect(netlist.pin(lat, "Q"), netlist.pin(inv, "A"));
   netlist.connect(netlist.pin(inv, "Y"), netlist.pin(lat, "D"));
   netlist.finalize();
@@ -658,8 +620,7 @@ TEST(FastEngine, ALatchFeedbackIsNoCombinationalLoop) {
 TEST(FastEngine, ElectricalLimitsAreCounted) {
   Bench b;
   const auto clk = b.netlist->add_input_port("clk");
-  const auto ff1 = b.cell("FF"), ff2 = b.cell("FF"), i1 = b.cell("INV"),
-             a = b.cell("INV"), c = b.cell("INV"), d = b.cell("INV");
+  const auto ff1 = b.cell("FF"), ff2 = b.cell("FF"), i1 = b.cell("INV"), a = b.cell("INV"), c = b.cell("INV"), d = b.cell("INV");
   for (const auto ff : {ff1, ff2}) {
     b.netlist->connect(b.port_pin(clk), b.pin(ff, "CLK"));
   }
@@ -669,14 +630,13 @@ TEST(FastEngine, ElectricalLimitsAreCounted) {
   b.link(ff1, "Q", a, "A");
   b.link(ff1, "Q", c, "A");
   b.link(ff1, "Q", d, "A");
-  b.link(a, "Y", ff2, "D"); // a second driver for D: the first is kept
+  b.link(a, "Y", ff2, "D");  // a second driver for D: the first is kept
   b.netlist->finalize();
   EXPECT_FALSE(b.netlist->diagnostics().empty());
   // Drive 3 inverters from an inverter too.
   Bench e;
   const auto eclk = e.netlist->add_input_port("clk");
-  const auto src = e.cell("INV"), l1 = e.cell("INV"), l2 = e.cell("INV"),
-             l3 = e.cell("INV");
+  const auto src = e.cell("INV"), l1 = e.cell("INV"), l2 = e.cell("INV"), l3 = e.cell("INV");
   const auto in = e.netlist->add_input_port("in");
   e.netlist->connect(e.port_pin(in), e.pin(src, "A"));
   e.link(src, "Y", l1, "A");
@@ -715,8 +675,7 @@ TEST(FastEngine, ElectricalLimitsAreCounted) {
   EXPECT_GT(slew.slew(f.pin(r, "D"), 1, 0), 12.f);
   EXPECT_LT(slew.slew(f.pin(r, "D"), 0, 0), 12.f);
   fast::Options fast_only;
-  fast_only.setup_corners =
-      1; // only the fast corner is a setup corner: no violation
+  fast_only.setup_corners = 1;  // only the fast corner is a setup corner: no violation
   fast::Engine only(*f.netlist, single_clock(1000), fast_only);
   only.evaluate();
   EXPECT_EQ(only.report().slew_violations, 0u);
@@ -724,9 +683,7 @@ TEST(FastEngine, ElectricalLimitsAreCounted) {
 
 TEST(FastEngine, WireModelAddsLoadAndDelay) {
   Bench b({1.0});
-  const auto in = b.netlist->add_input_port("in"),
-             clk = b.netlist->add_input_port("clk"),
-             out = b.netlist->add_output_port("out");
+  const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk"), out = b.netlist->add_output_port("out");
   (void)clk;
   const auto i1 = b.cell("INV");
   b.netlist->connect(b.port_pin(in), b.pin(i1, "A"));
@@ -816,8 +773,8 @@ TEST(FastEngine, DepthMarginShrinksWithTheLogicDepth) {
 }
 
 TEST(FastEngine, PublishedClockDriversExcludeSiblingDataLogic) {
-  Bench      b({1.0});
-  const auto clk       = b.netlist->add_input_port("clk");
+  Bench b({1.0});
+  const auto clk = b.netlist->add_input_port("clk");
   const auto clock_buf = b.cell("BUF"), data_buf = b.cell("BUF"), reg = b.cell("FF");
   b.netlist->connect(b.port_pin(clk), b.pin(clock_buf, "A"));
   b.netlist->connect(b.port_pin(clk), b.pin(data_buf, "A"));
@@ -836,8 +793,7 @@ TEST(FastEngine, PublishedClockDriversExcludeSiblingDataLogic) {
 TEST(FastEngine, ClockGatesAndClocksThroughBuffersAreIdeal) {
   Bench b({1.0});
   const auto clk = b.netlist->add_input_port("clk");
-  const auto buffer = b.cell("BUF"), ff1 = b.cell("FF"), ff2 = b.cell("FF"),
-             i1 = b.cell("INV");
+  const auto buffer = b.cell("BUF"), ff1 = b.cell("FF"), ff2 = b.cell("FF"), i1 = b.cell("INV");
   b.netlist->connect(b.port_pin(clk), b.pin(buffer, "A"));
   b.link(buffer, "Y", ff1, "CLK");
   b.link(buffer, "Y", ff2, "CLK");
@@ -862,14 +818,11 @@ namespace {
 // by output ports. Cell types are chosen by `type_of`.
 struct Layered {
   Bench bench;
-  std::vector<uint32_t>
-      gates; // the cells that can be resized (INV, INV2, XOR2, XOR2B)
-  std::vector<std::vector<uint32_t>>
-      gate_sinks; // the pins each gate output drives, for wire edits
+  std::vector<uint32_t> gates;                    // the cells that can be resized (INV, INV2, XOR2, XOR2B)
+  std::vector<std::vector<uint32_t>> gate_sinks;  // the pins each gate output drives, for wire edits
   uint32_t state = 12345;
   uint32_t next() { return state = state * 1664525u + 1013904223u; }
-  explicit Layered(std::vector<double> scales = {1.0, 2.0})
-      : bench(std::move(scales)) {}
+  explicit Layered(std::vector<double> scales = {1.0, 2.0}) : bench(std::move(scales)) {}
 };
 
 // Builds the design in `b` and returns the gates. `variant` swaps the type of
@@ -880,21 +833,18 @@ struct Design_result {
   std::vector<uint32_t> nets_driver_cells;
 };
 
-Design_result build_layered(Bench &b, uint32_t seed, int swapped_gate,
-                            size_t width = 8, size_t layers = 5) {
+Design_result build_layered(Bench& b, uint32_t seed, int swapped_gate, size_t width = 8, size_t layers = 5) {
   uint32_t state = seed;
   const auto next = [&] { return state = state * 1664525u + 1013904223u; };
   const auto clk = b.netlist->add_input_port("clk");
-  std::vector<uint32_t> level; // driver pins of the current level
+  std::vector<uint32_t> level;  // driver pins of the current level
   for (size_t i = 0; i < width; ++i) {
-    level.push_back(
-        b.port_pin(b.netlist->add_input_port("in" + std::to_string(i))));
+    level.push_back(b.port_pin(b.netlist->add_input_port("in" + std::to_string(i))));
   }
   for (size_t i = 0; i < width; ++i) {
     const auto ff = b.cell("FF");
     b.netlist->connect(b.port_pin(clk), b.pin(ff, "CLK"));
-    b.netlist->connect(
-        level[i], b.pin(ff, "D")); // captures an input, launches into the logic
+    b.netlist->connect(level[i], b.pin(ff, "D"));  // captures an input, launches into the logic
     level.push_back(b.pin(ff, "Q"));
   }
   Design_result result;
@@ -904,8 +854,7 @@ Design_result build_layered(Bench &b, uint32_t seed, int swapped_gate,
       const bool two = next() % 3 == 0;
       const int index = static_cast<int>(result.gates.size());
       const bool swap = index == swapped_gate;
-      const char *type =
-          two ? (swap ? "XOR2B" : "XOR2") : (swap ? "INV2" : "INV");
+      const char* type = two ? (swap ? "XOR2B" : "XOR2") : (swap ? "INV2" : "INV");
       const auto cell = b.cell(type);
       b.netlist->connect(level[next() % level.size()], b.pin(cell, "A"));
       if (two) {
@@ -936,24 +885,19 @@ fast::Constraints layered_constraints() {
 }
 
 // All of the engine's late setup state, compared pin by pin.
-void expect_same_state(const fast::Engine &a, const fast::Engine &b,
-                       size_t pins, const char *what) {
+void expect_same_state(const fast::Engine& a, const fast::Engine& b, size_t pins, const char* what) {
   for (uint32_t p = 0; p < pins; ++p) {
     for (size_t k = 0; k < 2; ++k) {
       for (unsigned t = 0; t < 2; ++t) {
-        ASSERT_EQ(a.arrival(p, k, t), b.arrival(p, k, t))
-            << what << " arrival pin " << p;
-        ASSERT_EQ(a.slew(p, k, t), b.slew(p, k, t))
-            << what << " slew pin " << p;
-        ASSERT_EQ(a.required(p, k, t), b.required(p, k, t))
-            << what << " required pin " << p;
-        ASSERT_EQ(a.depth(p, k, t), b.depth(p, k, t))
-            << what << " depth pin " << p;
+        ASSERT_EQ(a.arrival(p, k, t), b.arrival(p, k, t)) << what << " arrival pin " << p;
+        ASSERT_EQ(a.slew(p, k, t), b.slew(p, k, t)) << what << " slew pin " << p;
+        ASSERT_EQ(a.required(p, k, t), b.required(p, k, t)) << what << " required pin " << p;
+        ASSERT_EQ(a.depth(p, k, t), b.depth(p, k, t)) << what << " depth pin " << p;
       }
     }
   }
 }
-} // namespace
+}  // namespace
 
 TEST(FastEngineEdits, ResizeAgreesWithAFullEvaluationAndRollsBackExactly) {
   for (uint32_t seed : {1u, 7u, 99u}) {
@@ -985,11 +929,9 @@ TEST(FastEngineEdits, ResizeAgreesWithAFullEvaluationAndRollsBackExactly) {
       const auto new_type = base.types.find(is_xor ? "XOR2B" : "INV2");
       const auto m = engine.mark();
       engine.resize_cell(cell, new_type);
-      EXPECT_NEAR(engine.wns(), fresh.report().wns_ps, 1e-3)
-          << "seed " << seed << " gate " << gate;
+      EXPECT_NEAR(engine.wns(), fresh.report().wns_ps, 1e-3) << "seed " << seed << " gate " << gate;
       for (uint32_t p = 0; p < pins; ++p) {
-        if (engine.arrival(p, 0, 0) != reference_base.arrival(p, 0, 0) ||
-            engine.required(p, 0, 1) != reference_base.required(p, 0, 1)) {
+        if (engine.arrival(p, 0, 0) != reference_base.arrival(p, 0, 0) || engine.required(p, 0, 1) != reference_base.required(p, 0, 1)) {
           ++moved;
           break;
         }
@@ -1002,13 +944,11 @@ TEST(FastEngineEdits, ResizeAgreesWithAFullEvaluationAndRollsBackExactly) {
       EXPECT_NEAR(engine.wns(), wns0, 1e-4);
       EXPECT_NEAR(engine.tns(), tns0, 1e-3);
     }
-    EXPECT_GT(moved, 0u)
-        << "no edit changed the timing: the test would prove nothing";
+    EXPECT_GT(moved, 0u) << "no edit changed the timing: the test would prove nothing";
     // Several edits in a row, then everything undone in one rollback.
     for (const int gate : {3, 17, 22}) {
       const auto cell = design.gates[gate];
-      const bool is_xor =
-          base.types.type(base.netlist->type_of(cell)).name == "XOR2";
+      const bool is_xor = base.types.type(base.netlist->type_of(cell)).name == "XOR2";
       engine.resize_cell(cell, base.types.find(is_xor ? "XOR2B" : "INV2"));
     }
     (void)engine.wns();
@@ -1023,14 +963,14 @@ namespace {
 // The layered design with two launch groups: the flip-flops launch in group 0,
 // the input ports in group 1 against a tighter relation, and one endpoint is
 // not checked for the ports.
-fast::Constraints grouped_constraints(const fast::Netlist &netlist) {
+fast::Constraints grouped_constraints(const fast::Netlist& netlist) {
   auto c = layered_constraints();
-  c.clocks.push_back({"io", "", 300, 0, 0}); // a virtual clock
+  c.clocks.push_back({"io", "", 300, 0, 0});  // a virtual clock
   c.groups = 2;
-  c.setup_relation_ps = {400, 300, 250, 300}; // [group][capture clock]
+  c.setup_relation_ps = {400, 300, 250, 300};  // [group][capture clock]
   c.hold_relation_ps = {0, 0, -20, 0};
   uint32_t first_data = fast::no_index;
-  for (const auto &port : netlist.ports()) {
+  for (const auto& port : netlist.ports()) {
     if (port.input && port.name != "clk") {
       c.inputs.push_back({port.name, "io", 15, 4, 1});
     }
@@ -1044,17 +984,14 @@ fast::Constraints grouped_constraints(const fast::Netlist &netlist) {
   c.endpoint_relations.push_back({first_data, 1u, inf});
   return c;
 }
-void expect_same_groups(const fast::Engine &a, const fast::Engine &b,
-                        size_t pins, const char *what) {
+void expect_same_groups(const fast::Engine& a, const fast::Engine& b, size_t pins, const char* what) {
   ASSERT_EQ(a.groups(), 2u);
   for (uint32_t p = 0; p < pins; ++p) {
     for (size_t g = 0; g < 2; ++g) {
       for (size_t k = 0; k < 2; ++k) {
         for (unsigned t = 0; t < 2; ++t) {
-          ASSERT_EQ(a.arrival(p, k, t, g), b.arrival(p, k, t, g))
-              << what << " arrival pin " << p << " group " << g;
-          ASSERT_EQ(a.required(p, k, t, g), b.required(p, k, t, g))
-              << what << " required pin " << p << " group " << g;
+          ASSERT_EQ(a.arrival(p, k, t, g), b.arrival(p, k, t, g)) << what << " arrival pin " << p << " group " << g;
+          ASSERT_EQ(a.required(p, k, t, g), b.required(p, k, t, g)) << what << " required pin " << p << " group " << g;
         }
       }
     }
@@ -1062,7 +999,7 @@ void expect_same_groups(const fast::Engine &a, const fast::Engine &b,
   }
   expect_same_state(a, b, pins, what);
 }
-} // namespace
+}  // namespace
 
 TEST(FastEngineEdits, LaunchGroupsAreKeptApartAndFollowEdits) {
   for (uint32_t seed : {1u, 7u, 99u}) {
@@ -1082,12 +1019,11 @@ TEST(FastEngineEdits, LaunchGroupsAreKeptApartAndFollowEdits) {
     // them both arrive, and the two requirements differ.
     size_t both = 0, differ = 0;
     for (uint32_t p = 0; p < pins; ++p) {
-      const auto &type = base.netlist->pin_type(p);
+      const auto& type = base.netlist->pin_type(p);
       if (type.name == "Q") {
         ASSERT_EQ(engine.arrival(p, 0, 0, 1), -inf);
       }
-      if (std::isfinite(engine.arrival(p, 0, 0, 0)) &&
-          std::isfinite(engine.arrival(p, 0, 0, 1))) {
+      if (std::isfinite(engine.arrival(p, 0, 0, 0)) && std::isfinite(engine.arrival(p, 0, 0, 1))) {
         ++both;
         differ += engine.required(p, 0, 0, 0) != engine.required(p, 0, 0, 1);
       }
@@ -1112,12 +1048,10 @@ TEST(FastEngineEdits, LaunchGroupsAreKeptApartAndFollowEdits) {
       fast::Engine fresh(*edited.netlist, constraints);
       fresh.evaluate();
       const auto cell = design.gates[gate];
-      const bool is_xor =
-          base.types.type(base.netlist->type_of(cell)).name == "XOR2";
+      const bool is_xor = base.types.type(base.netlist->type_of(cell)).name == "XOR2";
       const auto m = engine.mark();
       engine.resize_cell(cell, base.types.find(is_xor ? "XOR2B" : "INV2"));
-      EXPECT_NEAR(engine.wns(), fresh.report().wns_ps, 1e-3)
-          << "seed " << seed << " gate " << gate;
+      EXPECT_NEAR(engine.wns(), fresh.report().wns_ps, 1e-3) << "seed " << seed << " gate " << gate;
       EXPECT_NEAR(engine.tns(), fresh.report().tns_ps, 1e-2);
       expect_same_groups(engine, fresh, pins, "after resize");
       engine.rollback(m);
@@ -1125,8 +1059,7 @@ TEST(FastEngineEdits, LaunchGroupsAreKeptApartAndFollowEdits) {
     }
     for (const int gate : {3, 17, 22}) {
       const auto cell = design.gates[gate];
-      const bool is_xor =
-          base.types.type(base.netlist->type_of(cell)).name == "XOR2";
+      const bool is_xor = base.types.type(base.netlist->type_of(cell)).name == "XOR2";
       engine.resize_cell(cell, base.types.find(is_xor ? "XOR2B" : "INV2"));
     }
     (void)engine.wns();
@@ -1149,8 +1082,7 @@ TEST(FastEngineEdits, ResizeToAnotherInterfaceThrowsAndChangesNothing) {
   fast::Engine engine(*b.netlist, layered_constraints());
   engine.evaluate();
   const auto wns = engine.report().wns_ps;
-  EXPECT_THROW(engine.resize_cell(design.gates[0], b.types.find("BUF")),
-               std::invalid_argument);
+  EXPECT_THROW(engine.resize_cell(design.gates[0], b.types.find("BUF")), std::invalid_argument);
   EXPECT_NEAR(engine.wns(), wns, 1e-4);
 }
 
@@ -1164,8 +1096,7 @@ TEST(FastEngineEdits, WireEditAgreesWithAFullEvaluationWithThatWire) {
   const auto driver = b.pin(design.gates[9], "Y");
   const auto net = b.netlist->net_of(driver);
   ASSERT_NE(net, fast::no_index);
-  std::vector<uint32_t> sinks(b.netlist->sinks_of(net).begin(),
-                              b.netlist->sinks_of(net).end());
+  std::vector<uint32_t> sinks(b.netlist->sinks_of(net).begin(), b.netlist->sinks_of(net).end());
   std::vector<float> cap{8, 16}, delay, slew;
   for (size_t i = 0; i < sinks.size(); ++i) {
     for (size_t k = 0; k < 2; ++k) {
@@ -1199,9 +1130,7 @@ TEST(FastEngineEdits, WireEditAgreesWithAFullEvaluationWithThatWire) {
   expect_same_state(engine, fresh, b.netlist->pins(), "after the wire edit");
   const auto failing = engine.failing_endpoints(1e9);
   EXPECT_EQ(failing.size(), fresh.endpoint_pins().size());
-  EXPECT_TRUE(std::is_sorted(
-      failing.begin(), failing.end(),
-      [](const auto &x, const auto &y) { return x.second < y.second; }));
+  EXPECT_TRUE(std::is_sorted(failing.begin(), failing.end(), [](const auto& x, const auto& y) { return x.second < y.second; }));
   const auto electrical = engine.pin_electrical(driver);
   EXPECT_EQ(electrical.pin, driver);
   engine.rollback(m);
@@ -1209,23 +1138,21 @@ TEST(FastEngineEdits, WireEditAgreesWithAFullEvaluationWithThatWire) {
   build_layered(pristine, 11, -1);
   fast::Engine reference(*pristine.netlist, layered_constraints());
   reference.evaluate();
-  expect_same_state(engine, reference, b.netlist->pins(),
-                    "after rolling the wire back");
+  expect_same_state(engine, reference, b.netlist->pins(), "after rolling the wire back");
 }
 
 namespace {
 // The netlist of an edited one, rebuilt compactly (finalize gives it a valid
 // order): the same pin numbers.
-std::unique_ptr<fast::Netlist> clone_netlist(const fast::Netlist &n) {
+std::unique_ptr<fast::Netlist> clone_netlist(const fast::Netlist& n) {
   auto out = std::make_unique<fast::Netlist>(n.types());
-  std::map<uint32_t, const fast::Port *> port_of;
-  for (const auto &port : n.ports()) {
+  std::map<uint32_t, const fast::Port*> port_of;
+  for (const auto& port : n.ports()) {
     port_of[port.cell] = &port;
   }
   for (uint32_t c = 0; c < n.cells(); ++c) {
     if (const auto it = port_of.find(c); it != port_of.end()) {
-      it->second->input ? out->add_input_port(it->second->name)
-                        : out->add_output_port(it->second->name);
+      it->second->input ? out->add_input_port(it->second->name) : out->add_output_port(it->second->name);
     } else {
       out->add_cell(n.type_of(c));
     }
@@ -1242,23 +1169,22 @@ std::unique_ptr<fast::Netlist> clone_netlist(const fast::Netlist &n) {
 // What the test put on the wires, by driver and sink pin, to rebuild the same
 // wire model on a clone.
 struct Wires {
-  std::map<uint32_t, std::vector<float>> cap; // driver pin -> per corner
-  std::map<uint32_t, std::pair<std::vector<float>, std::vector<float>>>
-      sink; // sink pin -> delay, slew per corner
+  std::map<uint32_t, std::vector<float>> cap;                                  // driver pin -> per corner
+  std::map<uint32_t, std::pair<std::vector<float>, std::vector<float>>> sink;  // sink pin -> delay, slew per corner
 };
 
-fast::Wire_model wire_for(const fast::Netlist &n, const Wires &w) {
+fast::Wire_model wire_for(const fast::Netlist& n, const Wires& w) {
   fast::Wire_model wire;
   wire.net_cap_ff.assign(n.nets() * 2, 0.f);
   wire.sink_delay_ps.assign(n.pins() * 2, 0.f);
   wire.sink_slew_ps.assign(n.pins() * 2, 0.f);
-  for (const auto &[driver, cap] : w.cap) {
+  for (const auto& [driver, cap] : w.cap) {
     const auto net = n.net_of(driver);
     for (size_t k = 0; k < 2; ++k) {
       wire.net_cap_ff[net * 2 + k] = cap[k];
     }
   }
-  for (const auto &[pin, dl] : w.sink) {
+  for (const auto& [pin, dl] : w.sink) {
     if (n.net_of(pin) == fast::no_index) {
       continue;
     }
@@ -1269,7 +1195,7 @@ fast::Wire_model wire_for(const fast::Netlist &n, const Wires &w) {
   }
   return wire;
 }
-} // namespace
+}  // namespace
 
 TEST(FastEngineEdits, BufferInsertionAndDetachAgreeWithAFullEvaluation) {
   for (uint32_t seed : {2u, 3u, 8u}) {
@@ -1281,32 +1207,28 @@ TEST(FastEngineEdits, BufferInsertionAndDetachAgreeWithAFullEvaluation) {
     build_layered(pristine, seed, -1);
     fast::Engine reference_base(*pristine.netlist, layered_constraints());
     reference_base.evaluate();
-    const size_t pins0 = b.netlist->pins(), cells0 = b.netlist->cells(),
-                 nets0 = b.netlist->nets();
+    const size_t pins0 = b.netlist->pins(), cells0 = b.netlist->cells(), nets0 = b.netlist->nets();
 
     // A gate output with at least three sinks, and no flop among them (a flop D
     // is an endpoint, fine, but keep it simple).
     uint32_t driver = fast::no_index;
     for (const auto g : design.gates) {
       const auto y = b.pin(g, "Y");
-      if (b.netlist->net_of(y) != fast::no_index &&
-          b.netlist->sinks_of(b.netlist->net_of(y)).size() >= 3) {
+      if (b.netlist->net_of(y) != fast::no_index && b.netlist->sinks_of(b.netlist->net_of(y)).size() >= 3) {
         driver = y;
         break;
       }
     }
     ASSERT_NE(driver, fast::no_index) << "seed " << seed;
     const auto net_old = b.netlist->net_of(driver);
-    const std::vector<uint32_t> sinks(b.netlist->sinks_of(net_old).begin(),
-                                      b.netlist->sinks_of(net_old).end());
+    const std::vector<uint32_t> sinks(b.netlist->sinks_of(net_old).begin(), b.netlist->sinks_of(net_old).end());
 
     const auto m = engine.mark();
     // Insert a buffer: it keeps sinks[0] on the original net and takes the
     // rest.
     const auto buf = engine.add_cell(b.types.find("BUF"));
     Wires wires;
-    const auto put = [&](uint32_t drv, const std::vector<uint32_t> &list,
-                         float cap0, float delay0, float slew0) {
+    const auto put = [&](uint32_t drv, const std::vector<uint32_t>& list, float cap0, float delay0, float slew0) {
       std::vector<float> cap{cap0, 2 * cap0}, delay, slew;
       wires.cap[drv] = cap;
       for (const auto s : list) {
@@ -1324,8 +1246,7 @@ TEST(FastEngineEdits, BufferInsertionAndDetachAgreeWithAFullEvaluation) {
       engine.set_net(driver, first, cap, delay, slew);
     }
     {
-      const auto [cap, delay, slew] =
-          put(b.netlist->pin(buf, "Y"), rest, 4.f, 7.f, 3.f);
+      const auto [cap, delay, slew] = put(b.netlist->pin(buf, "Y"), rest, 4.f, 7.f, 3.f);
       engine.set_net(b.netlist->pin(buf, "Y"), rest, cap, delay, slew);
     }
     EXPECT_EQ(b.netlist->cells(), cells0 + 1);
@@ -1341,8 +1262,7 @@ TEST(FastEngineEdits, BufferInsertionAndDetachAgreeWithAFullEvaluation) {
       for (uint32_t p = 0; p < pins0; ++p) {
         moved += engine.arrival(p, 0, 0) != reference_base.arrival(p, 0, 0);
       }
-      EXPECT_GT(moved, 0u)
-          << "the buffer changed nothing: the test would prove nothing";
+      EXPECT_GT(moved, 0u) << "the buffer changed nothing: the test would prove nothing";
     }
     // Take the second sink off the net altogether: it is then driven by
     // nothing.
@@ -1363,8 +1283,7 @@ TEST(FastEngineEdits, BufferInsertionAndDetachAgreeWithAFullEvaluation) {
     EXPECT_EQ(b.netlist->cells(), cells0);
     EXPECT_EQ(b.netlist->pins(), pins0);
     EXPECT_EQ(b.netlist->nets(), nets0);
-    expect_same_state(engine, reference_base, pins0,
-                      "after rolling the topology back");
+    expect_same_state(engine, reference_base, pins0, "after rolling the topology back");
     EXPECT_NEAR(engine.wns(), reference_base.report().wns_ps, 1e-4);
     engine.end_edits();
   }
@@ -1381,8 +1300,7 @@ TEST(FastEngineEdits, AnEditThatBreaksTheOrderIsRefused) {
   const auto late = b.pin(design.gates[design.gates.size() - 1], "Y");
   const std::vector<uint32_t> sinks{b.pin(design.gates[0], "A")};
   std::vector<float> cap{0, 0}, delay{0, 0}, slew{0, 0};
-  EXPECT_THROW(engine.set_net(late, sinks, cap, delay, slew),
-               std::domain_error);
+  EXPECT_THROW(engine.set_net(late, sinks, cap, delay, slew), std::domain_error);
   (void)early;
   EXPECT_NEAR(engine.wns(), engine.report().wns_ps, 1e-4);
 }
@@ -1406,15 +1324,14 @@ TEST(FastEngineEdits, TwoInputsOfACellTradeNets) {
         position[p] = at++;
       }
     }
-    const auto trade_all = [&](fast::Engine &engine, bool count) {
+    const auto trade_all = [&](fast::Engine& engine, bool count) {
       const std::vector<float> cap{0, 0};
       for (const auto g : design.gates) {
         if (b.netlist->type_of(g) != b.types.find("XOR2")) {
           continue;
         }
         const std::array<uint32_t, 2> pin{b.pin(g, "A"), b.pin(g, "B")};
-        const std::array<uint32_t, 2> net{b.netlist->net_of(pin[0]),
-                                          b.netlist->net_of(pin[1])};
+        const std::array<uint32_t, 2> net{b.netlist->net_of(pin[0]), b.netlist->net_of(pin[1])};
         if (net[0] == net[1]) {
           continue;
         }
@@ -1429,8 +1346,7 @@ TEST(FastEngineEdits, TwoInputsOfACellTradeNets) {
         }
         if (count) {
           ++traded;
-          moved += position[pin[1]] < position[driver[0]] ||
-                   position[pin[0]] < position[driver[1]];
+          moved += position[pin[1]] < position[driver[0]] || position[pin[0]] < position[driver[1]];
         }
         for (size_t k = 0; k < 2; ++k) {
           const std::vector<float> zero(sinks[k].size() * 2, 0.f);
@@ -1448,13 +1364,11 @@ TEST(FastEngineEdits, TwoInputsOfACellTradeNets) {
       clone = clone_netlist(*b.netlist);
       fresh = std::make_unique<fast::Engine>(*clone, layered_constraints());
       fresh->evaluate();
-      EXPECT_NEAR(engine.wns(), fresh->report().wns_ps, 1e-3)
-          << "seed " << seed;
+      EXPECT_NEAR(engine.wns(), fresh->report().wns_ps, 1e-3) << "seed " << seed;
       EXPECT_NEAR(engine.tns(), fresh->report().tns_ps, 1e-2);
       expect_same_state(engine, *fresh, pins, "after the trades");
       engine.rollback(m);
-      expect_same_state(engine, reference_base, pins,
-                        "after rolling the trades back");
+      expect_same_state(engine, reference_base, pins, "after rolling the trades back");
       // Each pair back on its first pins, then traded again and kept.
       trade_all(engine, false);
       engine.rollback(m);
@@ -1479,15 +1393,15 @@ TEST(FastEngineEdits, ANewCellConnectsItsInputsInAnyOrder) {
   size_t replaced = 0, moved = 0;
   for (const uint32_t seed : {3u, 4u, 9u}) {
     for (const bool early_first : {true, false}) {
-      Bench      b;
+      Bench b;
       const auto design = build_layered(b, seed, -1);
-      Bench      pristine;
+      Bench pristine;
       build_layered(pristine, seed, -1);
       fast::Engine reference_base(*pristine.netlist, layered_constraints());
       reference_base.evaluate();
       fast::Engine engine(*b.netlist, layered_constraints());
       engine.evaluate();
-      const size_t          pins0 = b.netlist->pins(), cells0 = b.netlist->cells();
+      const size_t pins0 = b.netlist->pins(), cells0 = b.netlist->cells();
       std::vector<uint32_t> position(pins0, 0);
       {
         uint32_t at = 0;
@@ -1495,7 +1409,7 @@ TEST(FastEngineEdits, ANewCellConnectsItsInputsInAnyOrder) {
           position[p] = at++;
         }
       }
-      const auto               m = engine.mark();
+      const auto m = engine.mark();
       const std::vector<float> cap{0, 0};
       for (const auto g : design.gates) {
         if (b.netlist->type_of(g) != b.types.find("XOR2")) {
@@ -1503,7 +1417,7 @@ TEST(FastEngineEdits, ANewCellConnectsItsInputsInAnyOrder) {
         }
         const std::array<uint32_t, 2> pin{b.pin(g, "A"), b.pin(g, "B")};
         const std::array<uint32_t, 2> net{b.netlist->net_of(pin[0]), b.netlist->net_of(pin[1])};
-        const auto                    out = b.netlist->net_of(b.pin(g, "Y"));
+        const auto out = b.netlist->net_of(b.pin(g, "Y"));
         if (net[0] == net[1] || net[0] == fast::no_index || net[1] == fast::no_index || out == fast::no_index) {
           continue;
         }
@@ -1512,8 +1426,8 @@ TEST(FastEngineEdits, ANewCellConnectsItsInputsInAnyOrder) {
           continue;  // behind a cell this test added: its place in the first order is not known
         }
         const std::vector<uint32_t> readers(b.netlist->sinks_of(out).begin(), b.netlist->sinks_of(out).end());
-        const auto                  fresh = engine.add_cell(b.types.find("XOR2"));
-        std::array<size_t, 2>       order{0, 1};
+        const auto fresh = engine.add_cell(b.types.find("XOR2"));
+        std::array<size_t, 2> order{0, 1};
         if ((position[driver[0]] < position[driver[1]]) != early_first) {
           std::swap(order[0], order[1]);
         }
@@ -1534,7 +1448,7 @@ TEST(FastEngineEdits, ANewCellConnectsItsInputsInAnyOrder) {
         moved += early_first;
       }
       EXPECT_GT(b.netlist->cells(), cells0) << "seed " << seed;
-      auto         clone = clone_netlist(*b.netlist);
+      auto clone = clone_netlist(*b.netlist);
       fast::Engine fresh(*clone, layered_constraints());
       fresh.evaluate();
       EXPECT_NEAR(engine.wns(), fresh.report().wns_ps, 1e-3) << "seed " << seed << " early first " << early_first;
@@ -1553,16 +1467,16 @@ TEST(FastEngineEdits, ANewCellConnectsItsInputsInAnyOrder) {
 TEST(FastEngineEdits, ManyNewCellsReadOneDriver) {
   // Each new cell takes part of the room between a driver and its nearest reader, so the room there runs out after a
   // dozen cells: the next ones go to the room between the later readers instead of being refused.
-  Bench      b;
+  Bench b;
   const auto design = build_layered(b, 3, -1);
-  Bench      pristine;
+  Bench pristine;
   build_layered(pristine, 3, -1);
   fast::Engine reference_base(*pristine.netlist, layered_constraints());
   reference_base.evaluate();
   fast::Engine engine(*b.netlist, layered_constraints());
   engine.evaluate();
   const size_t pins0 = b.netlist->pins(), cells0 = b.netlist->cells();
-  uint32_t     driver = fast::no_index;
+  uint32_t driver = fast::no_index;
   for (const auto g : design.gates) {
     if (const auto out = b.netlist->net_of(b.pin(g, "Y")); out != fast::no_index && !b.netlist->sinks_of(out).empty()) {
       driver = b.netlist->driver_of(out);
@@ -1570,19 +1484,19 @@ TEST(FastEngineEdits, ManyNewCellsReadOneDriver) {
     }
   }
   ASSERT_NE(driver, fast::no_index);
-  const auto               m = engine.mark();
+  const auto m = engine.mark();
   const std::vector<float> cap{0, 0};
   for (int k = 0; k < 40; ++k) {
-    const auto            net = b.netlist->net_of(driver);
+    const auto net = b.netlist->net_of(driver);
     std::vector<uint32_t> sinks(b.netlist->sinks_of(net).begin(), b.netlist->sinks_of(net).end());
-    const auto            fresh = engine.add_cell(b.types.find("XOR2"));
+    const auto fresh = engine.add_cell(b.types.find("XOR2"));
     sinks.push_back(b.netlist->pin(fresh, "A"));
     sinks.push_back(b.netlist->pin(fresh, "B"));
     const std::vector<float> zero(sinks.size() * 2, 0.f);
     ASSERT_NO_THROW(engine.set_net(driver, sinks, cap, zero, zero)) << "new cell " << k;
   }
   EXPECT_EQ(b.netlist->cells(), cells0 + 40);
-  auto         clone = clone_netlist(*b.netlist);
+  auto clone = clone_netlist(*b.netlist);
   fast::Engine fresh(*clone, layered_constraints());
   fresh.evaluate();
   EXPECT_NEAR(engine.wns(), fresh.report().wns_ps, 1e-3);
@@ -1595,9 +1509,9 @@ TEST(FastEngineEdits, ManyNewCellsReadOneDriver) {
 }
 
 TEST(FastEngine, PropagatedClockUsesPortDriveAndIgnoresIdealTransitionAndDataDelay) {
-  Bench      b({1});
-  const auto port    = b.netlist->add_input_port("clk");
-  const auto ff      = b.cell("FF");
+  Bench b({1});
+  const auto port = b.netlist->add_input_port("clk");
+  const auto ff = b.cell("FF");
   const auto capture = b.pin(ff, "CLK");
   b.netlist->connect(b.port_pin(port), capture);
   b.netlist->finalize();
@@ -1625,11 +1539,11 @@ TEST(FastEngine, PropagatedClockUsesPortDriveAndIgnoresIdealTransitionAndDataDel
 }
 
 TEST(FastEngine, ExternalOutputHoldUsesItsOwnClockAndSignedMinimumDelay) {
-  Bench      b({1});
-  const auto clk  = b.netlist->add_input_port("clk");
-  const auto ff   = b.cell("FF");
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk");
+  const auto ff = b.cell("FF");
   const auto port = b.netlist->add_output_port("out");
-  const auto out  = b.port_pin(port);
+  const auto out = b.port_pin(port);
   b.netlist->connect(b.port_pin(clk), b.pin(ff, "CLK"));
   b.netlist->connect(b.pin(ff, "Q"), out);
   b.netlist->finalize();
@@ -1650,13 +1564,12 @@ TEST(FastEngine, ExternalOutputHoldUsesItsOwnClockAndSignedMinimumDelay) {
   check(
       "set_output_delay -clock launch -max 8 [get_ports out]\n"
       "set_output_delay -clock external -min -35 [get_ports out]",
-      52,
-      85);
+      52, 85);
   check("set_output_delay -clock launch -3 [get_ports out]", 63, 27);
 }
 
 TEST(FastEngine, TimesResetRecoveryAndRemovalWithoutLaunchingDataThroughClear) {
-  Bench      b({1}, R"lib(cell(FFR) {
+  Bench b({1}, R"lib(cell(FFR) {
     ff(IQ,IQN) {clocked_on:"CLK";next_state:"D";clear:"!RST";}
     pin(CLK){direction:input;clock:true;}
     pin(D){direction:input;}
@@ -1688,8 +1601,8 @@ TEST(FastEngine, TimesResetRecoveryAndRemovalWithoutLaunchingDataThroughClear) {
 }
 
 TEST(FastEngine, PropagatedDividerInheritsMasterWireAndClockToQAcrossDomains) {
-  Bench      b({1});
-  const auto clk    = b.netlist->add_input_port("clk");
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk");
   const auto second = b.cell("FF"), first = b.cell("FF"), buf = b.cell("BUF"), sink = b.cell("FF");
   b.netlist->connect(b.port_pin(clk), b.pin(buf, "A"));
   b.link(buf, "Y", first, "CLK");
@@ -1727,7 +1640,10 @@ TEST(FastEngine, GeneratedClockDeclaredAfterDividerLogicRetainsDataArrival) {
   b.netlist->publish_clock_driver(b.pin(source, "Y"));
   b.netlist->finalize();
   fast::Constraints c;
-  c.clocks = {{"master", "clk", 100, 0, 0, {}, 0, true}, {"half", "", 200, 0, 0, {b.pin(source, "Y")}, 0, true, 0}};
+  c.clocks = {
+      {"master", "clk", 100, 0, 0, {}, 0, true},
+      {"half", "", 200, 0, 0, {b.pin(source, "Y")}, 0, true, 0}
+  };
   auto reference_clocks = c;
   reference_clocks.clocks.pop_back();
   fast::Engine reference(*b.netlist, reference_clocks);
@@ -1748,8 +1664,8 @@ TEST(FastEngine, GeneratedClockDeclaredAfterDividerLogicRetainsDataArrival) {
 TEST(FastEngine, InversionBeforeGeneratedClockOriginDoesNotInvertItsSinks) {
   for (bool source_on_input : {false, true}) {
     for (bool invert_after_source : {false, true}) {
-      Bench      b({1});
-      const auto clk     = b.netlist->add_input_port("clk");
+      Bench b({1});
+      const auto clk = b.netlist->add_input_port("clk");
       const auto divider = b.cell("FF"), decode = b.cell("INV"), source = b.cell("BUF");
       const auto sink = b.cell("FF");
       b.netlist->connect(b.port_pin(clk), b.pin(divider, "CLK"));
@@ -1766,7 +1682,7 @@ TEST(FastEngine, InversionBeforeGeneratedClockOriginDoesNotInvertItsSinks) {
       b.netlist->publish_clock_driver(b.port_pin(clk));
       b.netlist->publish_clock_driver(b.pin(source, "Y"));
       b.netlist->finalize();
-      const auto        origin = b.pin(source, source_on_input ? "A" : "Y");
+      const auto origin = b.pin(source, source_on_input ? "A" : "Y");
       fast::Constraints c;
       c.clocks = {
           {"master", "clk", 100, 0, 0, {}, 0, true},
@@ -1790,23 +1706,22 @@ TEST(FastEngine, InversionBeforeGeneratedClockOriginDoesNotInvertItsSinks) {
 }
 
 TEST(FastEngine, ReportsOddInversionAtSequentialPin) {
-  Bench      b({1});
+  Bench b({1});
   const auto clk = b.netlist->add_input_port("clk"), inv = b.cell("INV"), ff = b.cell("FF");
   b.netlist->connect(b.port_pin(clk), b.pin(inv, "A"));
   b.link(inv, "Y", ff, "CLK");
   b.netlist->finalize();
-  auto c                      = single_clock(100);
+  auto c = single_clock(100);
   c.clocks.front().propagated = true;
   fast::Engine timer(*b.netlist, c);
   timer.evaluate();
   EXPECT_TRUE(timer.report().unsupported_clock_phase);
-  EXPECT_TRUE(std::ranges::any_of(timer.report().unsupported,
-                                  [](const auto &issue) { return issue.find("half-cycle") != std::string::npos; }));
+  EXPECT_TRUE(std::ranges::any_of(timer.report().unsupported, [](const auto& issue) { return issue.find("half-cycle") != std::string::npos; }));
 }
 
 TEST(FastEngine, PropagatedCaptureClockMovesSetupAndHoldInOppositeDirections) {
-  Bench      b({1});
-  const auto clk    = b.netlist->add_input_port("clk");
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk");
   const auto launch = b.cell("FF"), capture = b.cell("FF"), i1 = b.cell("INV"), i2 = b.cell("INV");
   b.netlist->connect(b.port_pin(clk), b.pin(launch, "CLK"));
   b.netlist->connect(b.port_pin(clk), b.pin(i1, "A"));
@@ -1814,7 +1729,7 @@ TEST(FastEngine, PropagatedCaptureClockMovesSetupAndHoldInOppositeDirections) {
   b.link(i2, "Y", capture, "CLK");
   b.link(launch, "Q", capture, "D");
   b.netlist->finalize();
-  auto         constraints = single_clock(200);
+  auto constraints = single_clock(200);
   fast::Engine ideal(*b.netlist, constraints);
   ideal.evaluate();
   constraints.clocks[0].propagated = true;
@@ -1834,23 +1749,23 @@ TEST(FastEngine, PropagatedCaptureClockMovesSetupAndHoldInOppositeDirections) {
 }
 
 TEST(FastEngineEdits, ClockWireEditRetimesOnlyItsBranchAndRollsBackTheWaveform) {
-  Bench      b({1});
-  const auto clk    = b.netlist->add_input_port("clk");
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk");
   const auto launch = b.cell("FF"), capture = b.cell("FF"), leaf = b.cell("BUF");
   b.netlist->connect(b.port_pin(clk), b.pin(launch, "CLK"));
   b.netlist->connect(b.port_pin(clk), b.pin(leaf, "A"));
   b.link(leaf, "Y", capture, "CLK");
   b.link(launch, "Q", capture, "D");
   b.netlist->finalize();
-  auto c                 = single_clock(200);
+  auto c = single_clock(200);
   c.clocks[0].propagated = true;
-  c.clock_derates.cell   = {.9f, 1.1f};
-  const auto   ck = b.pin(capture, "CLK"), data = b.pin(capture, "D"), n = b.netlist->net_of(ck);
+  c.clock_derates.cell = {.9f, 1.1f};
+  const auto ck = b.pin(capture, "CLK"), data = b.pin(capture, "D"), n = b.netlist->net_of(ck);
   fast::Engine live(*b.netlist, c);
   live.evaluate();
   const auto before = live.clock_edge(ck, 0, 0, false);
-  const auto wns    = live.wns();
-  const auto mark   = live.mark();
+  const auto wns = live.wns();
+  const auto mark = live.mark();
   live.set_net_wire(n, std::array{1.f}, std::array{ck}, std::array{31.f}, std::array{0.f});
   live.settle();
   EXPECT_EQ(live.last_clock_edit_pins(), 2u);
@@ -1858,7 +1773,7 @@ TEST(FastEngineEdits, ClockWireEditRetimesOnlyItsBranchAndRollsBackTheWaveform) 
   wire.net_cap_ff.assign(b.netlist->nets(), 0);
   wire.sink_delay_ps.assign(b.netlist->pins(), 0);
   wire.sink_slew_ps.assign(b.netlist->pins(), 0);
-  wire.net_cap_ff[n]     = 1;
+  wire.net_cap_ff[n] = 1;
   wire.sink_delay_ps[ck] = 31;
   fast::Engine fresh(*b.netlist, c);
   fresh.set_wire(std::move(wire));
@@ -1880,16 +1795,14 @@ TEST(FastEngineEdits, ClockWireEditRetimesOnlyItsBranchAndRollsBackTheWaveform) 
 }
 
 TEST(FastEngine, PropagatedClockChargesTheReceivingPinForEachTransition) {
-  Bench b(
-      {1},
-      R"lib(cell(LOAD) { pin(A) { direction : input; rise_capacitance : 4; fall_capacitance : 1; rise_capacitance_range(2, 4); } })lib");
+  Bench b({1}, R"lib(cell(LOAD) { pin(A) { direction : input; rise_capacitance : 4; fall_capacitance : 1; rise_capacitance_range(2, 4); } })lib");
   const auto clk = b.netlist->add_input_port("clk");
   const auto buf = b.cell("BUF"), flop = b.cell("FF"), extra = b.cell("LOAD");
   b.netlist->connect(b.port_pin(clk), b.pin(buf, "A"));
   b.link(buf, "Y", flop, "CLK");
   b.link(buf, "Y", extra, "A");
   b.netlist->finalize();
-  auto constraints                 = single_clock(200);
+  auto constraints = single_clock(200);
   constraints.clocks[0].propagated = true;
   fast::Engine engine(*b.netlist, constraints);
   engine.evaluate();
@@ -1902,15 +1815,14 @@ TEST(FastEngine, PropagatedClockChargesTheReceivingPinForEachTransition) {
 }
 
 TEST(FastEngine, ElectricalChecksIncludeThePropagatedClockDriverAndReceivingPins) {
-  Bench      b({1},
-          R"lib(cell(LOAD) { pin(A) { direction : input; max_transition : 1; rise_capacitance : 6; fall_capacitance : 1; } })lib");
+  Bench b({1}, R"lib(cell(LOAD) { pin(A) { direction : input; max_transition : 1; rise_capacitance : 6; fall_capacitance : 1; } })lib");
   const auto clk = b.netlist->add_input_port("clk");
   const auto inv = b.cell("INV"), flop = b.cell("FF"), extra = b.cell("LOAD");
   b.netlist->connect(b.port_pin(clk), b.pin(inv, "A"));
   b.link(inv, "Y", flop, "CLK");
   b.link(inv, "Y", extra, "A");
   b.netlist->finalize();
-  auto constraints       = single_clock(200);
+  auto constraints = single_clock(200);
   constraints.max_fanout = 1;
   for (bool propagated : {false, true}) {
     constraints.clocks[0].propagated = propagated;
@@ -1922,7 +1834,7 @@ TEST(FastEngine, ElectricalChecksIncludeThePropagatedClockDriverAndReceivingPins
 }
 
 TEST(FastEngine, SetupCreditCanSelectAnExternalLaunchBehindALaterRegisterPath) {
-  Bench      b({1});
+  Bench b({1});
   const auto clk = b.netlist->add_input_port("clk"), data = b.netlist->add_input_port("data");
   const auto buf = b.cell("BUF"), ff = b.cell("FF"), gate = b.cell("XOR2");
   b.netlist->connect(b.port_pin(clk), b.pin(buf, "A"));
@@ -1931,16 +1843,16 @@ TEST(FastEngine, SetupCreditCanSelectAnExternalLaunchBehindALaterRegisterPath) {
   b.netlist->connect(b.port_pin(data), b.pin(gate, "B"));
   b.link(gate, "Y", ff, "D");
   b.netlist->finalize();
-  auto c                 = single_clock(200);
+  auto c = single_clock(200);
   c.clocks[0].propagated = true;
-  c.clock_derates.cell   = {.75f, 1.25f};
-  c.clock_derates.net    = {.8f, 1.2f};
-  const auto       ck = b.pin(ff, "CLK"), d = b.pin(ff, "D"), q = b.pin(ff, "Q");
+  c.clock_derates.cell = {.75f, 1.25f};
+  c.clock_derates.net = {.8f, 1.2f};
+  const auto ck = b.pin(ff, "CLK"), d = b.pin(ff, "D"), q = b.pin(ff, "Q");
   fast::Wire_model wire;
   wire.sink_delay_ps.resize(b.netlist->pins());
   wire.sink_delay_ps[ck] = 10;
-  auto nominal           = c;
-  nominal.clock_derates  = {};
+  auto nominal = c;
+  nominal.clock_derates = {};
   fast::Engine ref(*b.netlist, nominal);
   ref.set_wire(wire);
   ref.evaluate();
@@ -1954,19 +1866,19 @@ TEST(FastEngine, SetupCreditCanSelectAnExternalLaunchBehindALaterRegisterPath) {
     timer.evaluate();
     const float cell_delay = ref.clock_edge(b.pin(buf, "Y"), 0, 0, false).arrival;
     const float wire_delay = ref.clock_edge(ck, 0, 0, false).arrival - cell_delay;
-    const float early      = timer.clock_edge(ck, 0, 0, true).arrival;
-    const float late       = timer.clock_edge(ck, 0, 0, false).arrival;
+    const float early = timer.clock_edge(ck, 0, 0, true).arrival;
+    const float late = timer.clock_edge(ck, 0, 0, false).arrival;
     EXPECT_NEAR(early, cell_delay * .75f + wire_delay * .8f, 1e-4);
     EXPECT_NEAR(late, cell_delay * 1.25f + wire_delay * 1.2f, 1e-4);
     auto external = c, reg = c;
     external.cut_pins = {q};
-    reg.cut_pins      = {b.port_pin(data)};
+    reg.cut_pins = {b.port_pin(data)};
     fast::Engine ext_only(*b.netlist, external), reg_only(*b.netlist, reg);
     ext_only.set_wire(wire);
     reg_only.set_wire(wire);
     ext_only.evaluate();
     reg_only.evaluate();
-    const auto worst = [](const fast::Engine &e, uint32_t pin, float capture) {
+    const auto worst = [](const fast::Engine& e, uint32_t pin, float capture) {
       return std::min(200 + capture - 10 - e.arrival(pin, 0, 0), 200 + capture - 12 - e.arrival(pin, 0, 1));
     };
     const float ext_slack = worst(ext_only, d, early), reg_slack = worst(reg_only, d, late);
@@ -1977,13 +1889,13 @@ TEST(FastEngine, SetupCreditCanSelectAnExternalLaunchBehindALaterRegisterPath) {
     EXPECT_EQ(from_port, ext_slack < reg_slack) << io;
     saw_external |= from_port;
     saw_register |= !from_port;
-    saw_switch   |= from_port && worst(reg_only, d, early) < ext_slack;
+    saw_switch |= from_port && worst(reg_only, d, early) < ext_slack;
   }
   EXPECT_TRUE(saw_external && saw_register && saw_switch);
 }
 
 TEST(FastEngine, HoldCommonPathCreditRespectsACompetingExternalLaunch) {
-  Bench      b({1}, R"lib(cell(LOAD) { pin(A) { direction : input; rise_capacitance : 4; rise_capacitance_range(2, 4); } })lib");
+  Bench b({1}, R"lib(cell(LOAD) { pin(A) { direction : input; rise_capacitance : 4; rise_capacitance_range(2, 4); } })lib");
   const auto clk = b.netlist->add_input_port("clk"), data = b.netlist->add_input_port("data");
   const auto buf = b.cell("BUF"), flop = b.cell("FF"), extra = b.cell("LOAD"), gate = b.cell("XOR2");
   b.netlist->connect(b.port_pin(clk), b.pin(buf, "A"));
@@ -1996,19 +1908,18 @@ TEST(FastEngine, HoldCommonPathCreditRespectsACompetingExternalLaunch) {
   const auto d = b.pin(flop, "D"), ck = b.pin(flop, "CLK");
   // The feedback path and external input meet at a nonunate gate. Its inputs
   // have the same rise slew, and the flop launches at 26 + 30 = 56 ps.
-  for (const auto &[io_launch, allowed] : {
+  for (const auto& [io_launch, allowed] : {
            std::pair{75.f, 4.f},
            {57.f, 1.f},
            {55.f, 0.f}
   }) {
-    auto constraints                 = single_clock(200);
+    auto constraints = single_clock(200);
     constraints.clocks[0].propagated = true;
     constraints.inputs.push_back({"data", "clk", io_launch, 50});
     fast::Engine engine(*b.netlist, constraints);
     engine.evaluate();
     ASSERT_NEAR(engine.clock_edge(ck, 0, 0, false).arrival - engine.clock_edge(ck, 0, 0, true).arrival, 4, 1e-5);
-    const auto raw
-        = std::min(engine.early_arrival(d, 0) - 4, engine.early_arrival(d, 1) - 6) - engine.clock_edge(ck, 0, 0, false).arrival;
+    const auto raw = std::min(engine.early_arrival(d, 0) - 4, engine.early_arrival(d, 1) - 6) - engine.clock_edge(ck, 0, 0, false).arrival;
     EXPECT_NEAR(engine.hold_slack(d) - raw, allowed, 1e-4) << io_launch;
     const auto path = engine.worst_hold_path(d);
     EXPECT_FLOAT_EQ(path.slack_ps, engine.hold_slack(d));
@@ -2018,7 +1929,7 @@ TEST(FastEngine, HoldCommonPathCreditRespectsACompetingExternalLaunch) {
 }
 
 TEST(FastEngine, HoldCreditsTheCommonClockOfTwoCompetingRegisters) {
-  Bench      b({1}, R"lib(cell(LOAD) { pin(A) { direction : input; rise_capacitance : 4; rise_capacitance_range(2, 4); } })lib");
+  Bench b({1}, R"lib(cell(LOAD) { pin(A) { direction : input; rise_capacitance : 4; rise_capacitance_range(2, 4); } })lib");
   const auto clk = b.netlist->add_input_port("clk");
   const auto buf = b.cell("BUF"), first = b.cell("FF"), second = b.cell("FF"), extra = b.cell("LOAD"), gate = b.cell("XOR2");
   b.netlist->connect(b.port_pin(clk), b.pin(buf, "A"));
@@ -2029,13 +1940,12 @@ TEST(FastEngine, HoldCreditsTheCommonClockOfTwoCompetingRegisters) {
   b.link(second, "Q", gate, "B");
   b.link(gate, "Y", first, "D");
   b.netlist->finalize();
-  auto constraints                 = single_clock(200);
+  auto constraints = single_clock(200);
   constraints.clocks[0].propagated = true;
   fast::Engine engine(*b.netlist, constraints);
   engine.evaluate();
   const auto d = b.pin(first, "D"), ck = b.pin(first, "CLK");
-  const auto raw
-      = std::min(engine.early_arrival(d, 0) - 4, engine.early_arrival(d, 1) - 6) - engine.clock_edge(ck, 0, 0, false).arrival;
+  const auto raw = std::min(engine.early_arrival(d, 0) - 4, engine.early_arrival(d, 1) - 6) - engine.clock_edge(ck, 0, 0, false).arrival;
   EXPECT_NEAR(engine.hold_slack(d) - raw, 4, 1e-4);
 }
 
@@ -2064,7 +1974,7 @@ TEST(FastEngine, DiscreteGateChecksLatchDataOnlyWhenClockPathsMatch) {
     if (!supported_hold) {
       library.replace(library.find("hold_rising"), 11, "hold_falling");
     }
-    Bench      b({1}, library);
+    Bench b({1}, library);
     const auto clk = b.netlist->add_input_port("clk"), enable = b.netlist->add_input_port("enable");
     const auto buffer = b.cell("BUF"), capture = b.cell("FF"), latch = b.cell("LAT"), gate = b.cell("AND_GATE");
     const auto ordinary = b.cell("LAT"), second = b.cell("LAT");
@@ -2083,7 +1993,7 @@ TEST(FastEngine, DiscreteGateChecksLatchDataOnlyWhenClockPathsMatch) {
     EXPECT_EQ(b.netlist->has_unchecked_clock_gate(), !supported_hold);
     EXPECT_TRUE(b.netlist->untimed(b.pin(ordinary, "D")));
     EXPECT_TRUE(b.netlist->untimed(b.pin(latch, "Q")));
-    auto constraints                      = single_clock(200);
+    auto constraints = single_clock(200);
     constraints.clocks.front().propagated = true;
     fast::Engine timer(*b.netlist, constraints);
     timer.evaluate();
@@ -2094,14 +2004,13 @@ TEST(FastEngine, DiscreteGateChecksLatchDataOnlyWhenClockPathsMatch) {
       EXPECT_NEAR(timer.hold_slack(b.pin(latch, "D")), -24, .001);
       EXPECT_NEAR(timer.hold_slack(b.pin(second, "D")), -24, .001);
     } else {
-      EXPECT_TRUE(std::ranges::any_of(timer.report().unsupported,
-                                      [](const auto &why) { return why.find("closing-edge") != std::string::npos; }));
+      EXPECT_TRUE(std::ranges::any_of(timer.report().unsupported, [](const auto& why) { return why.find("closing-edge") != std::string::npos; }));
     }
   }
 }
 
 TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
-  Bench      b({1}, R"lib(cell(ICG) {
+  Bench b({1}, R"lib(cell(ICG) {
     clock_gating_integrated_cell : latch_posedge;
     latch(IQ, IQN) { enable : "!CK"; data_in : "EN"; }
     pin(CK) { direction : input; clock_gate_clock_pin : true; }
@@ -2124,7 +2033,7 @@ TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
   b.netlist->connect(b.port_pin(enable), b.pin(gate, "EN"));
   b.link(gate, "GCK", capture, "CLK");
   b.netlist->finalize();
-  auto constraints                      = single_clock(200);
+  auto constraints = single_clock(200);
   constraints.clocks.front().propagated = true;
   fast::Engine timer(*b.netlist, constraints);
   timer.evaluate();
@@ -2141,8 +2050,8 @@ TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
 TEST(FastTiming, ConditionalDelayTracksPropagatedConstantsAndDefaultArc) {
   auto gate = std::string{"cell(C) { pin(A){direction:input;} pin(S){direction:input;} pin(Y){direction:output;function:\"A\";"}
               + fast::test::comb("A", "positive_unate", 10, 12, 1, "S") + fast::test::comb("A", "positive_unate", 50, 52, 1) + "}}";
-  Bench      b({1.0}, gate);
-  auto&      net = *b.netlist;
+  Bench b({1.0}, gate);
+  auto& net = *b.netlist;
   const auto a = net.add_input_port("a"), s = net.add_input_port("s"), y = net.add_output_port("y");
   const auto inv = b.cell("INV"), cell = b.cell("C");
   b.link(a, "o", cell, "A");
@@ -2151,9 +2060,9 @@ TEST(FastTiming, ConditionalDelayTracksPropagatedConstantsAndDefaultArc) {
   b.link(cell, "Y", y, "i");
   net.finalize();
   for (int value : {-1, 0, 1}) {
-    const auto sdc         = std::string{"create_clock -name v -period 100\nset_output_delay 0 -clock v [get_ports y]\n"}
-                             + (value < 0 ? "" : "set_case_analysis " + std::to_string(value) + " [get_ports s]\n");
-    auto       constraints = fast::read_constraints(sdc, {1, 1}, net);
+    const auto sdc = std::string{"create_clock -name v -period 100\nset_output_delay 0 -clock v [get_ports y]\n"}
+                     + (value < 0 ? "" : "set_case_analysis " + std::to_string(value) + " [get_ports s]\n");
+    auto constraints = fast::read_constraints(sdc, {1, 1}, net);
     EXPECT_TRUE(constraints.unsupported.empty());
     fast::Engine engine(net, std::move(constraints));
     engine.evaluate();
@@ -2161,11 +2070,36 @@ TEST(FastTiming, ConditionalDelayTracksPropagatedConstantsAndDefaultArc) {
   }
 }
 
+TEST(FastTiming, MemoryCellAttributeEnablesWriteTimingChecks) {
+  Bench b({1.0}, R"(
+    cell(RAM) {
+      is_memory_cell : true;
+      pin(CK) { direction : input; }
+      pin(D) {
+        direction : input;
+        timing() { related_pin : CK; timing_type : setup_rising;
+          rise_constraint(scalar) { values("11"); } fall_constraint(scalar) { values("15"); } }
+        timing() { related_pin : CK; timing_type : hold_rising;
+          rise_constraint(scalar) { values("7"); } fall_constraint(scalar) { values("3"); } }
+      }
+    })");
+  auto& net = *b.netlist;
+  const auto clk = net.add_input_port("clk"), data = net.add_input_port("d"), ram = b.cell("RAM");
+  b.link(clk, "o", ram, "CK");
+  b.link(data, "o", ram, "D");
+  net.finalize();
+  fast::Engine engine(net, single_clock(100));
+  engine.evaluate();
+  ASSERT_EQ(engine.report().endpoints, 1u);
+  EXPECT_FLOAT_EQ(engine.slack(b.pin(ram, "D")), 85);
+  EXPECT_FLOAT_EQ(engine.hold_slack(b.pin(ram, "D")), -7);
+}
+
 TEST(FastTiming, AsyncMemoryReadUsesItsCharacterizedAddressArc) {
   const auto macro = std::string{"cell(RAM){ memory(){ type:ram; address_width:1; word_width:1;} pin(A){direction:input;} pin(Q){direction:output;"}
-                     + fast::test::comb("A","non_unate",30,35,1) + "}}";
-  Bench      b({1.0}, macro);
-  auto&      net = *b.netlist;
+                     + fast::test::comb("A", "non_unate", 30, 35, 1) + "}}";
+  Bench b({1.0}, macro);
+  auto& net = *b.netlist;
   const auto a = net.add_input_port("a"), y = net.add_output_port("y"), ram = b.cell("RAM");
   b.link(a, "o", ram, "A");
   b.link(ram, "Q", y, "i");
@@ -2181,22 +2115,20 @@ TEST(FastTiming, AsyncMemoryReadUsesItsCharacterizedAddressArc) {
 
 TEST(FastTiming, RewiringATiedSelectorAndRollingBackRestoresItsCase) {
   const auto gate = std::string{"cell(C){pin(A){direction:input;} pin(S){direction:input;} pin(Y){direction:output;function:\"A\";"}
-                    + fast::test::comb("A", "positive_unate", 10, 12, 1, "S") + fast::test::comb("A", "positive_unate", 50, 52, 1)
-                    + "}}";
-  Bench      b({1.0}, gate);
-  auto&      net = *b.netlist;
+                    + fast::test::comb("A", "positive_unate", 10, 12, 1, "S") + fast::test::comb("A", "positive_unate", 50, 52, 1) + "}}";
+  Bench b({1.0}, gate);
+  auto& net = *b.netlist;
   const auto a = net.add_input_port("a"), s = net.add_input_port("s"), y = net.add_output_port("y"), gate_id = b.cell("C");
   const auto select = b.pin(gate_id, "S");
   b.link(a, "o", gate_id, "A");
   b.link(gate_id, "Y", y, "i");
   net.set_constant(select, true);
   net.finalize();
-  auto constraints
-      = fast::read_constraints("create_clock -name v -period 100\nset_output_delay 0 -clock v [get_ports y]\n", {1, 1}, net);
+  auto constraints = fast::read_constraints("create_clock -name v -period 100\nset_output_delay 0 -clock v [get_ports y]\n", {1, 1}, net);
   fast::Engine engine(net, constraints);
   engine.evaluate();
   EXPECT_NEAR(engine.arrival(b.port_pin(y), 0, 0), 10, 0.01);
-  const auto                 mark = engine.mark();
+  const auto mark = engine.mark();
   const std::array<float, 1> zero{0};
   engine.set_net(b.port_pin(s), std::array{select}, zero, zero, zero);
   engine.settle();

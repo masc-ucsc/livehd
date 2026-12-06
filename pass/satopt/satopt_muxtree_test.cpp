@@ -1,8 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "cprop.hpp"
-#include "pass_aegraph.hpp"
 #include "gtest/gtest.h"
 #include "node_util.hpp"
+#include "pass_aegraph.hpp"
 #include "prove.hpp"
 #include "query.hpp"
 #include "satopt_stages.hpp"
@@ -12,9 +12,9 @@ namespace gu = livehd::graph_util;
 using namespace livehd::satopt;
 using Pin = hhds::Pin_class;
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> graph;
-  Pin                          x, a, b, inner, outer;
+  Pin x, a, b, inner, outer;
   Fixture(bool empty = false, bool wide = false) {
     auto io = lib.create_io("context_satopt");
     for (const auto& [name, pid] : {
@@ -30,9 +30,9 @@ struct Fixture {
     io->set_bits("out", 8);
     io->set_unsign("out", true);
     graph = io->create_graph();
-    x     = graph->get_input_pin("x");
-    a     = graph->get_input_pin("a");
-    b     = graph->get_input_pin("b");
+    x = graph->get_input_pin("x");
+    a = graph->get_input_pin("a");
+    b = graph->get_input_pin("b");
     for (auto pin : {x, a, b}) {
       gu::set_ubits(pin, 8);
     }
@@ -78,9 +78,9 @@ TEST(SatoptMuxTree, CorrelatedSelectAndWideNonzeroAreProvenInContext) {
     EXPECT_EQ(r.state, Stage_state::completed);
     EXPECT_TRUE(f.inner.get_master_node().get_sink_pin(0).get_driver_pin().is_const());
     livehd::lec::Lec_options options;
-    options.cones     = "false";
-    options.work_budget   = 5;
-    auto       ref    = ref_lib.find_io("context_satopt")->get_graph();
+    options.cones = "false";
+    options.work_budget = 5;
+    auto ref = ref_lib.find_io("context_satopt")->get_graph();
     const auto result = livehd::lec::prove_equal(ref.get(), f.graph.get(), options);
     EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
   }
@@ -89,7 +89,7 @@ TEST(SatoptMuxTree, CorrelatedSelectAndWideNonzeroAreProvenInContext) {
 TEST(SatoptMuxTree, NoSamplesNoEvidenceAndBudgetOrUnknownDoNotRewrite) {
   for (int mode = 0; mode < 3; ++mode) {
     Fixture f(mode == 0);
-    Budget  budget;
+    Budget budget;
     if (mode == 0) {
       budget.samples = 7;
     }
@@ -100,7 +100,7 @@ TEST(SatoptMuxTree, NoSamplesNoEvidenceAndBudgetOrUnknownDoNotRewrite) {
       budget.cone_max = 1;
     }
     const auto before = f.graph->body_epoch();
-    const auto r      = f.run(budget);
+    const auto r = f.run(budget);
     EXPECT_EQ(r.applied, 0);
     EXPECT_EQ(before, f.graph->body_epoch());
     if (mode == 0) {
@@ -131,11 +131,10 @@ TEST(SatoptMuxTree, NamesAndSharedValuesAreNotContextualTargets) {
 }
 
 TEST(SatoptMuxTree, QueryPremisesNeverLeakToLaterQueries) {
-  Fixture                f;
+  Fixture f;
   livehd::formal::Prover prover(f.graph.get());
   EXPECT_EQ(prover
-                .truth_when(f.x,
-                            true,
+                .truth_when(f.x, true,
                             {
                                 {f.x, true}
   })
@@ -143,24 +142,21 @@ TEST(SatoptMuxTree, QueryPremisesNeverLeakToLaterQueries) {
             livehd::formal::Verdict::Proven);
   EXPECT_EQ(prover.is_true(f.x).verdict, livehd::formal::Verdict::Refuted);
   EXPECT_EQ(prover
-                .truth_when(f.x,
-                            false,
+                .truth_when(f.x, false,
                             {
                                 {f.x, false}
   })
                 .verdict,
             livehd::formal::Verdict::Proven);
   EXPECT_EQ(prover
-                .truth_when(f.x,
-                            true,
+                .truth_when(f.x, true,
                             {
                                 {f.x, false}
   })
                 .verdict,
             livehd::formal::Verdict::Refuted);
   EXPECT_EQ(prover
-                .truth_when(f.x,
-                            true,
+                .truth_when(f.x, true,
                             {
                                 {f.x, false},
                                 {f.x,  true}
@@ -172,11 +168,11 @@ TEST(SatoptMuxTree, QueryPremisesNeverLeakToLaterQueries) {
 
 TEST(SatoptMuxTree, ExclusiveHotmuxControlsKeepGlobalProofAndUnprovenChecks) {
   for (bool proven : {false, true}) {
-    Fixture    f;
+    Fixture f;
     const auto sink = f.outer.get_master_node().get_sink_pin(2);
     f.inner.del_sink(sink);
     f.inner.get_master_node().del_node();
-    auto       hot = gu::create_typed_node(*f.graph, Ntype_op::Hotmux);
+    auto hot = gu::create_typed_node(*f.graph, Ntype_op::Hotmux);
     const auto c0 = f.compare(Ntype_op::LT, 16), c1 = f.compare(Ntype_op::GT, 31);
     hot.create_sink_pin(0).connect_driver(c0);
     hot.create_sink_pin(1).connect_driver(f.a);
@@ -195,8 +191,7 @@ TEST(SatoptMuxTree, ExclusiveHotmuxControlsKeepGlobalProofAndUnprovenChecks) {
     EXPECT_EQ(hot.get_sink_pin(0).get_driver_pin(), c0);  // never globally assert contextual true
     EXPECT_EQ(hot.get_sink_pin(2).get_driver_pin().is_const(), proven);
     livehd::formal::Prover after(f.graph.get(), {.min_rlimit = 1'000'000});
-    EXPECT_EQ(after.are_exclusive({hot.get_sink_pin(0).get_driver_pin(), hot.get_sink_pin(2).get_driver_pin()}).verdict,
-              livehd::formal::Verdict::Proven);
+    EXPECT_EQ(after.are_exclusive({hot.get_sink_pin(0).get_driver_pin(), hot.get_sink_pin(2).get_driver_pin()}).verdict, livehd::formal::Verdict::Proven);
   }
 }
 }  // namespace

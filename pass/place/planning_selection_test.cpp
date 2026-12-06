@@ -13,16 +13,16 @@ namespace livehd::placement {
 namespace {
 timing::Feedback feedback(double slack_ps, bool ranking = false, double unit = 1) {
   timing::Feedback out;
-  out.time_unit_ps            = unit;
-  out.ranking_only            = ranking;
-  out.pin("capture:D").slack  = slack_ps / unit;
-  out.pin("clock:CLK").slack  = -100000 / unit;
-  out.pin("clock:CLK").clock  = true;
+  out.time_unit_ps = unit;
+  out.ranking_only = ranking;
+  out.pin("capture:D").slack = slack_ps / unit;
+  out.pin("clock:CLK").slack = -100000 / unit;
+  out.pin("clock:CLK").clock = true;
   if (ranking) {
-    auto  layout = std::make_shared<timing::Feedback::Ranking::Layout>();
+    auto layout = std::make_shared<timing::Feedback::Ranking::Layout>();
     const auto initial = out;
-    auto&      r       = out.make_ranking();
-    r.layout     = layout;
+    auto& r = out.make_ranking();
+    r.layout = layout;
     initial.for_each_pin([&](const auto& name, const auto& pin) {
       layout->labels.push_back(name);
       r.values.push_back({*pin.slack, pin.clock});
@@ -50,34 +50,34 @@ TEST(PlanningSelection, LowerCongestionCannotSpendTimingBeyondTheInitialReferenc
   // timing. Exercise that ownership with a real continued native optimizer.
   namespace dp = DreamPlace::native;
   dp::Design d;
-  d.layout       = {0, 0, 80, 40, 1, 1};
-  d.num_movable  = 2;
-  d.node_x       = {10, 40};
-  d.node_y       = {10, 20};
-  d.node_size_x  = {2, 2};
-  d.node_size_y  = {1, 1};
-  d.pin2node     = {0, 1};
+  d.layout = {0, 0, 80, 40, 1, 1};
+  d.num_movable = 2;
+  d.node_x = {10, 40};
+  d.node_y = {10, 20};
+  d.node_size_x = {2, 2};
+  d.node_size_y = {1, 1};
+  d.pin2node = {0, 1};
   d.pin_offset_x = d.pin_offset_y = {0, 0};
-  d.flat_net2pin                  = {0, 1};
-  d.flat_net2pin_start            = {0, 2};
+  d.flat_net2pin = {0, 1};
+  d.flat_net2pin_start = {0, 2};
   d.build_maps();
   dp::Options controls;
   controls.max_iterations = 2;
   controls.min_iterations = 0;
-  controls.num_threads    = 1;
+  controls.num_threads = 1;
   controls.bins_x = controls.bins_y = 8;
-  controls.filler_max_count         = 16;
+  controls.filler_max_count = 16;
   controls.legalize = controls.detailed_place = false;
-  Placement_session              session;
+  Placement_session session;
   const std::vector<std::string> names{"cell:a", "cell:b"};
-  Planning_selection             selection(25);
+  Planning_selection selection(25);
   struct Candidate {
-    dp::Design                  pose;
-    timing::Feedback            timing;
+    dp::Design pose;
+    timing::Feedback timing;
     Placement_session::Snapshot optimizer;
   };
   std::optional<Candidate> chosen;
-  const double             slacks[] = {-100, -120, -140};
+  const double slacks[] = {-100, -120, -140};
   for (unsigned round = 0; round < 3; ++round) {
     session.advance(d, controls, names, "candidate", 2);
     Candidate candidate{d, feedback(slacks[round], true), session.snapshot()};
@@ -111,8 +111,8 @@ TEST(PlanningSelection, LowerCongestionCannotSpendTimingBeyondTheInitialReferenc
 TEST(PlanningSelection, ConvertsUnitsAndIgnoresClockPinsWithoutUsingReportedWns) {
   for (bool ranking : {false, true}) {
     Planning_selection selection(25);
-    auto               first = feedback(-100, ranking, 1000);
-    first.wns                = -999;  // includes another scope; the policy compares data pins
+    auto first = feedback(-100, ranking, 1000);
+    first.wns = -999;  // includes another scope; the policy compares data pins
     EXPECT_TRUE(selection.consider(0, 10, first));
     EXPECT_TRUE(selection.consider(1, 9, feedback(-125, ranking, 1)));
     EXPECT_FALSE(selection.consider(2, 8, feedback(-125.01, ranking, .001)));
@@ -127,12 +127,12 @@ TEST(PlanningSelection, MissingOrIncompatibleCandidateTimingDoesNotReplaceTheInc
   ASSERT_TRUE(selection.consider(0, 10, feedback(-100)));
   EXPECT_FALSE(selection.consider(1, 9, {}));
   EXPECT_EQ(selection.last().reason, "timing_missing");
-  auto clock_only                    = feedback(-100);
-  clock_only.pin("capture:D").clock  = true;
+  auto clock_only = feedback(-100);
+  clock_only.pin("capture:D").clock = true;
   EXPECT_FALSE(selection.consider(2, 8, clock_only));
   EXPECT_EQ(selection.last().reason, "timing_missing");
-  auto changed            = feedback(-50);
-  changed.pin("other:D")  = timing::Feedback::Pin(changed.at_pin("capture:D"));
+  auto changed = feedback(-50);
+  changed.pin("other:D") = timing::Feedback::Pin(changed.at_pin("capture:D"));
   changed.erase_pin("capture:D");
   EXPECT_FALSE(selection.consider(3, 7, changed));
   EXPECT_EQ(selection.last().reason, "timing_view_changed");
@@ -158,7 +158,7 @@ TEST(PlanningSelection, DisabledGuardRetainsRoutingSelectionAndRejectsInvalidLim
   for (double limit : {-2., -.5, std::numeric_limits<double>::infinity(), std::numeric_limits<double>::quiet_NaN()}) {
     EXPECT_THROW(Planning_selection{limit}, std::invalid_argument);
   }
-  auto invalid         = feedback(-100);
+  auto invalid = feedback(-100);
   invalid.time_unit_ps = 0;
   Planning_selection guard(0);
   EXPECT_THROW(guard.consider(0, 1, invalid), std::runtime_error);
@@ -167,33 +167,33 @@ TEST(PlanningSelection, DisabledGuardRetainsRoutingSelectionAndRejectsInvalidLim
 TEST(PlanningSelection, RejectedCandidateStopsTheRoundsAndTheBestMeasuredSnapshotIsRetained) {
   namespace dp = DreamPlace::native;
   dp::Design d;
-  d.layout       = {0, 0, 80, 40, 1, 1};
-  d.num_movable  = 2;
-  d.node_x       = {10, 40};
-  d.node_y       = {10, 20};
-  d.node_size_x  = {2, 2};
-  d.node_size_y  = {1, 1};
-  d.pin2node     = {0, 1};
+  d.layout = {0, 0, 80, 40, 1, 1};
+  d.num_movable = 2;
+  d.node_x = {10, 40};
+  d.node_y = {10, 20};
+  d.node_size_x = {2, 2};
+  d.node_size_y = {1, 1};
+  d.pin2node = {0, 1};
   d.pin_offset_x = d.pin_offset_y = {0, 0};
-  d.flat_net2pin                  = {0, 1};
-  d.flat_net2pin_start            = {0, 2};
+  d.flat_net2pin = {0, 1};
+  d.flat_net2pin_start = {0, 2};
   d.build_maps();
   dp::Options ctl;
   ctl.max_iterations = 2;
   ctl.min_iterations = 0;
-  ctl.num_threads    = 1;
+  ctl.num_threads = 1;
   ctl.bins_x = ctl.bins_y = 8;
-  ctl.filler_max_count    = 16;
+  ctl.filler_max_count = 16;
   ctl.legalize = ctl.detailed_place = false;
-  Placement_session              session;
+  Placement_session session;
   const std::vector<std::string> names{"cell:a", "cell:b"};
   session.advance(d, ctl, names, "initial", 2);
-  const auto                                 real_widths = d.node_size_x;
-  Planning_selection                         selection(25);
+  const auto real_widths = d.node_size_x;
+  Planning_selection selection(25);
   std::optional<Placement_session::Snapshot> chosen;
-  const size_t                               scores[] = {5, 3, 9, 0};
-  unsigned                                   measured = 0;
-  std::string                                stop;
+  const size_t scores[] = {5, 3, 9, 0};
+  unsigned measured = 0;
+  std::string stop;
   for (unsigned round = 0; round <= 3; ++round) {
     ++measured;
     if (selection.consider(round, scores[round], feedback(-100))) {
@@ -203,7 +203,7 @@ TEST(PlanningSelection, RejectedCandidateStopsTheRoundsAndTheBestMeasuredSnapsho
     if (!stop.empty()) {
       break;
     }
-    auto pressured                   = session.snapshot();
+    auto pressured = session.snapshot();
     pressured.optimizer.inflation[0] = 1.5;
     session.restore(pressured);
     session.advance(d, ctl, names, "plan_rebalance", 2, {}, false, true);
@@ -252,17 +252,17 @@ TEST(PlanningSelection, PowerAwareIoPoseDrivesTimingAndOptimizerRollback) {
   ph::Technology tech;
   tech.manufacturing_grid = .001;
   for (const auto& name : {"M4", "M5"}) {
-    auto& layer         = tech.layers[name];
-    layer.width         = .020;
-    layer.direction     = name == std::string("M4") ? "HORIZONTAL" : "VERTICAL";
-    layer.rules.loaded  = true;
-    layer.rules.area    = .002;
+    auto& layer = tech.layers[name];
+    layer.width = .020;
+    layer.direction = name == std::string("M4") ? "HORIZONTAL" : "VERTICAL";
+    layer.rules.loaded = true;
+    layer.rules.area = .002;
     layer.rules.spacing = {
         {.020, {}, {}}
     };
   }
   ph::Floorplan frame;
-  frame.die    = {0, 0, 1000, 1000};
+  frame.die = {0, 0, 1000, 1000};
   frame.tracks = {
       {"Y", "M4", 10, 10, 100},
       {"X", "M5", 10, 10, 100}
@@ -273,37 +273,36 @@ TEST(PlanningSelection, PowerAwareIoPoseDrivesTimingAndOptimizerRollback) {
   };
   auto signal_pins = frame.terminals;
   // A real supply obstruction makes legal handoff IO differ from the GP IO.
-  frame.terminals.push_back(
-      {.name = "VDD", .net = "VDD", .status = ph::Status::FIXED, .shapes = {{"M5", {100, 0, 120, 200}}}, .use = "POWER"});
+  frame.terminals.push_back({.name = "VDD", .net = "VDD", .status = ph::Status::FIXED, .shapes = {{"M5", {100, 0, 120, 200}}}, .use = "POWER"});
   const auto measured = handoff_pins(tech, frame, "M4", "M5");
   ASSERT_NE(measured[0].x, signal_pins[0].x);
 
   dp::Design d;
-  d.layout      = {0, 0, 1000, 1000, 1, 1};
+  d.layout = {0, 0, 1000, 1000, 1, 1};
   d.num_movable = 1;
   // A fixed placement-only object sits between cells and signal IOs. Supply
   // terminals must not become new nodes or overwrite that object.
-  d.node_x      = {200, 500, 105, 805};
-  d.node_y      = {200, 500, 0, 0};
+  d.node_x = {200, 500, 105, 805};
+  d.node_y = {200, 500, 0, 0};
   d.node_size_x = d.node_size_y = {2, 20, 0, 0};
-  d.pin2node                    = {2, 0, 0, 3};
+  d.pin2node = {2, 0, 0, 3};
   d.pin_offset_x = d.pin_offset_y = {0, 0, 0, 0};
-  d.flat_net2pin                  = {0, 1, 2, 3};
-  d.flat_net2pin_start            = {0, 2, 4};
+  d.flat_net2pin = {0, 1, 2, 3};
+  d.flat_net2pin_start = {0, 2, 4};
   d.build_maps();
   dp::Options controls;
   controls.max_iterations = 2;
   controls.min_iterations = 0;
-  controls.num_threads    = 1;
+  controls.num_threads = 1;
   controls.bins_x = controls.bins_y = 8;
-  controls.filler_max_count         = 16;
+  controls.filler_max_count = 16;
   controls.legalize = controls.detailed_place = false;
-  Placement_session              session;
+  Placement_session session;
   const std::vector<std::string> names{"cell:a", "mask:0", "io:a", "io:z"};
   session.advance(d, controls, names, "initial", 2);
-  const auto old_timing   = feedback(-std::abs(d.node_x[0] - d.node_x[2]));
-  auto       routed_names = measured;
-  routed_names[0].net     = "sat_net_0";
+  const auto old_timing = feedback(-std::abs(d.node_x[0] - d.node_x[2]));
+  auto routed_names = measured;
+  routed_names[0].net = "sat_net_0";
   detail::install_handoff_io(d, signal_pins, 2, routed_names);
   EXPECT_EQ(d.node_x.size(), 4u);
   EXPECT_EQ(d.node_x[1], 500);
@@ -321,8 +320,8 @@ TEST(PlanningSelection, PowerAwareIoPoseDrivesTimingAndOptimizerRollback) {
   Planning_selection selection(25);
   ASSERT_TRUE(selection.consider(0, 100, refreshed));
   const auto accepted_pins = signal_pins;
-  auto       losing        = routed_names;
-  losing[0].x              = 999;
+  auto losing = routed_names;
+  losing[0].x = 999;
   detail::install_handoff_io(d, signal_pins, 2, losing);
   session.synchronize(d, controls, names, "candidate");
   ASSERT_FALSE(selection.consider(1, 90, feedback(*refreshed.at_pin("capture:D").slack - 26)));

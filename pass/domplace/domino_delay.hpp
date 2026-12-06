@@ -22,7 +22,7 @@
 namespace livehd::domplace {
 
 inline constexpr std::string_view kDelaySource = "logical-effort-estimate";
-inline constexpr std::string_view kDelayModel  = "Sutherland-Sproull-Harris logical effort, footed domino gate + output inverter";
+inline constexpr std::string_view kDelayModel = "Sutherland-Sproull-Harris logical effort, footed domino gate + output inverter";
 // The formula, written into the sidecar beside the parameters (s = stack,
 // b = branches, n = PDN transistors, k = internal_load, w = precharge_width,
 // x = pulldown_width, l = internal_node_weight, p = p_inv, C_D = the variant
@@ -41,11 +41,11 @@ inline constexpr std::string_view kDelayFormula
 // derating is applied.
 struct Fo4_derivation {
   std::string inverter, input_pin, output_pin;
-  double      c_in_ff = 0, load_ff = 0;            // load = 4 * c_in
-  double      slew_rise_ps = 0, slew_fall_ps = 0;  // self-consistent output transitions
-  double      delay_rise_ps = 0, delay_fall_ps = 0;
-  double      fo4_ps     = 0;
-  uint32_t    iterations = 0;
+  double c_in_ff = 0, load_ff = 0;            // load = 4 * c_in
+  double slew_rise_ps = 0, slew_fall_ps = 0;  // self-consistent output transitions
+  double delay_rise_ps = 0, delay_fall_ps = 0;
+  double fo4_ps = 0;
+  uint32_t iterations = 0;
 };
 // nullopt with the reason in `why` when the cell has no single input, no
 // combinational arc with all four rise/fall delay and transition tables, a
@@ -59,21 +59,21 @@ std::optional<Fo4_derivation> derive_fo4(const liberty::timing::Cell& inverter, 
 // (kRailDeviceCinFraction), the same device size the delay assumes.
 inline constexpr double kRailDeviceCinFraction = 0.5;
 struct Delay_parameters {
-  double p_inv                = 1;    // reference-inverter parasitic delay in tau (FO4 = 5 tau)
-  double pulldown_width       = 3 * kRailDeviceCinFraction;  // one PDN NMOS, in unit widths
-  double precharge_width      = 2;    // precharge PMOS width: a unit inverter's pull-up
-  double internal_load        = 1;    // output inverter on the dynamic node, in reference-inverter inputs
-  double internal_node_weight = 0.5;  // diffusion of a device below a branch top, relative to the dynamic node
-  double setup_eval_fo4       = 0.5;  // rail setup before evaluate
-  double precharge_margin_fo4 = 0.5;  // precharge margin
+  double p_inv = 1;                                    // reference-inverter parasitic delay in tau (FO4 = 5 tau)
+  double pulldown_width = 3 * kRailDeviceCinFraction;  // one PDN NMOS, in unit widths
+  double precharge_width = 2;                          // precharge PMOS width: a unit inverter's pull-up
+  double internal_load = 1;                            // output inverter on the dynamic node, in reference-inverter inputs
+  double internal_node_weight = 0.5;                   // diffusion of a device below a branch top, relative to the dynamic node
+  double setup_eval_fo4 = 0.5;                         // rail setup before evaluate
+  double precharge_margin_fo4 = 0.5;                   // precharge margin
 };
 
 // The technology half of the estimate: FO4 and tau, or why they are unknown.
 struct Delay_model {
-  Delay_parameters              parameters;
+  Delay_parameters parameters;
   std::optional<Fo4_derivation> fo4;
-  std::optional<double>         tau_ps, c_in_ff;
-  std::string                   issue;  // why fo4 is absent; every estimate is then null
+  std::optional<double> tau_ps, c_in_ff;
+  std::string issue;  // why fo4 is absent; every estimate is then null
 };
 // Derive FO4 from reference.inverter_timing at the reference inverter's input
 // capacitance. A missing NLDM model or capacitance leaves fo4 absent and names
@@ -96,7 +96,7 @@ struct Stage_delay {
 };
 // nullopt with the reason in `why` when the model has no tau, the register D
 // capacitance is unknown, or the metrics are degenerate (no stack or branch).
-std::optional<Stage_delay> estimate_stage_delay(const Delay_model& model, const usyn::Gate_formula::Metrics& metrics,
-                                                std::optional<double> register_d_ff, std::string* why);
+std::optional<Stage_delay> estimate_stage_delay(const Delay_model& model, const usyn::Gate_formula::Metrics& metrics, std::optional<double> register_d_ff,
+                                                std::string* why);
 
 }  // namespace livehd::domplace

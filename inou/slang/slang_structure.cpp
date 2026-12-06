@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Module / process / instance lowering (todo/ 2s subtasks A+C). Two-phase
 // like CIRCT Structure.cpp: each module body is collected (state-variable
@@ -199,8 +199,8 @@ const slang::ast::Expression* unknown_conn_expr(const slang::ast::AssertionExpr*
 
 // Collect the symbols written by a statement subtree, split by style.
 struct Write_collector : public slang::ast::ASTVisitor<Write_collector, slang::ast::VisitFlags::AllGood> {
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>                         blocking;
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>                         nonblocking;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> blocking;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> nonblocking;
   // Optional: "is this `if` already decided at elaboration time?" When set, a
   // decided conditional contributes only its LIVE arm's writes -- a dead arm
   // never executes, so counting its writes invents state. That is how the loop
@@ -276,10 +276,10 @@ struct Write_collector : public slang::ast::ASTVisitor<Write_collector, slang::a
 // Record outside uses before/after each loop (including uses in other processes)
 // and body writes, so an observable retained counter still gets state analysis.
 struct Loop_control_usage : public slang::ast::ASTVisitor<Loop_control_usage, slang::ast::VisitFlags::AllGood> {
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>           counters;
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>           observed;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> counters;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> observed;
   absl::flat_hash_map<const slang::ast::ValueSymbol*, unsigned> active;
-  bool                                                          in_header = false;
+  bool in_header = false;
 
   void handle(const slang::ast::ForLoopStatement& loop) {
     std::vector<const slang::ast::ValueSymbol*> bound;
@@ -302,7 +302,7 @@ struct Loop_control_usage : public slang::ast::ASTVisitor<Loop_control_usage, sl
       }
     }
     const bool saved_header = in_header;
-    in_header               = true;
+    in_header = true;
     for (const auto* var : loop.loopVars) {
       if (const auto* init = var->getInitializer()) {
         init->visit(*this);
@@ -344,8 +344,8 @@ struct Loop_control_usage : public slang::ast::ASTVisitor<Loop_control_usage, sl
   void handle(const slang::ast::UnaryExpression& expr) {
     using slang::ast::UnaryOperator;
     if (!in_header
-        && (expr.op == UnaryOperator::Preincrement || expr.op == UnaryOperator::Postincrement
-            || expr.op == UnaryOperator::Predecrement || expr.op == UnaryOperator::Postdecrement)) {
+        && (expr.op == UnaryOperator::Preincrement || expr.op == UnaryOperator::Postincrement || expr.op == UnaryOperator::Predecrement
+            || expr.op == UnaryOperator::Postdecrement)) {
       if (const auto* sym = lhs_base_symbol(expr.operand())) {
         observed.insert(sym);
       }
@@ -361,8 +361,8 @@ struct Read_collector : public slang::ast::ASTVisitor<Read_collector, slang::ast
 
   void lhs_selectors(const slang::ast::Expression& e) {
     switch (e.kind) {
-      case ExpressionKind::Conversion   : lhs_selectors(e.as<slang::ast::ConversionExpression>().operand()); return;
-      case ExpressionKind::MemberAccess : lhs_selectors(e.as<slang::ast::MemberAccessExpression>().value()); return;
+      case ExpressionKind::Conversion  : lhs_selectors(e.as<slang::ast::ConversionExpression>().operand()); return;
+      case ExpressionKind::MemberAccess: lhs_selectors(e.as<slang::ast::MemberAccessExpression>().value()); return;
       case ExpressionKind::Concatenation:
         for (const auto* op : e.as<slang::ast::ConcatenationExpression>().operands()) {
           lhs_selectors(*op);
@@ -419,8 +419,8 @@ struct Read_collector : public slang::ast::ASTVisitor<Read_collector, slang::ast
 // skip a write inside a modelled shape (`break`/`continue` need a loop, which is
 // unmodelled anyway, and `return` needs a function body, never descended into).
 void definite_blocking_writes(const slang::ast::Statement& stmt, absl::flat_hash_set<const slang::ast::ValueSymbol*>& out,
-                              const std::function<bool(const slang::ast::CaseStatement&)>& exhaustive, bool strict = false,
-                              bool nonblocking = false, bool whole_only = false) {
+                              const std::function<bool(const slang::ast::CaseStatement&)>& exhaustive, bool strict = false, bool nonblocking = false,
+                              bool whole_only = false) {
   using slang::ast::StatementKind;
   auto all_writes_below = [&](const slang::ast::Statement& s) {
     if (whole_only) {
@@ -458,12 +458,8 @@ void definite_blocking_writes(const slang::ast::Statement& stmt, absl::flat_hash
         definite_blocking_writes(*s, out, exhaustive, strict, nonblocking, whole_only);  // sequential: a later write still counts
       }
       return;
-    case StatementKind::Block:
-      definite_blocking_writes(stmt.as<slang::ast::BlockStatement>().body, out, exhaustive, strict, nonblocking, whole_only);
-      return;
-    case StatementKind::Timed:
-      definite_blocking_writes(stmt.as<slang::ast::TimedStatement>().stmt, out, exhaustive, strict, nonblocking, whole_only);
-      return;
+    case StatementKind::Block: definite_blocking_writes(stmt.as<slang::ast::BlockStatement>().body, out, exhaustive, strict, nonblocking, whole_only); return;
+    case StatementKind::Timed: definite_blocking_writes(stmt.as<slang::ast::TimedStatement>().stmt, out, exhaustive, strict, nonblocking, whole_only); return;
     case StatementKind::ExpressionStatement: {
       const auto& e = stmt.as<slang::ast::ExpressionStatement>().expr;
       if (e.kind == ExpressionKind::Call && !nonblocking) {
@@ -566,10 +562,10 @@ void definite_blocking_writes(const slang::ast::Statement& stmt, absl::flat_hash
 // an expression") and keeps a wrong answer from being invented.
 struct Past_collector : public slang::ast::ASTVisitor<Past_collector, slang::ast::VisitFlags::AllGood> {
   absl::flat_hash_map<const slang::ast::ValueSymbol*, int> depth;  // symbol -> deepest n
-  bool                                                     saw_unsupported = false;
+  bool saw_unsupported = false;
   // --ignore-assertions: an assertion is neither lowered nor refused, so a `$past`/`$rose`
   // inside one must not mint a history flop (and its shift-chain update) that nothing reads.
-  bool                                                     skip_assertions = false;
+  bool skip_assertions = false;
 
   void handle(const slang::ast::ConcurrentAssertionStatement& s) {
     if (!skip_assertions) {
@@ -610,8 +606,8 @@ struct Past_collector : public slang::ast::ASTVisitor<Past_collector, slang::ast
         }
         if (args[0]->kind == slang::ast::ExpressionKind::NamedValue) {
           const auto& sym = args[0]->as<slang::ast::NamedValueExpression>().symbol;
-          auto&       d   = depth[&sym];
-          d               = std::max(d, n);
+          auto& d = depth[&sym];
+          d = std::max(d, n);
         } else {
           saw_unsupported = true;
         }
@@ -627,7 +623,7 @@ struct Array_index_collector : public slang::ast::ASTVisitor<Array_index_collect
   // `[N][W]`, W>1) — a candidate register file. Classified the same way as
   // unpacked selects; a runtime selector marks the base for memory-ization.
   std::vector<std::pair<const slang::ast::ValueSymbol*, const slang::ast::Expression*>> packed_selects;
-  absl::flat_hash_set<const slang::ast::Symbol*>                                        loop_vars;
+  absl::flat_hash_set<const slang::ast::Symbol*> loop_vars;
 
   void handle(const slang::ast::ForLoopStatement& f) {
     for (const auto* lv : f.loopVars) {  // `for (int i = ...)` header-declared counters
@@ -677,7 +673,7 @@ struct Whole_store_collector : public slang::ast::ASTVisitor<Whole_store_collect
   // Every symbol written at all, whole or per element. A reset arm that loads
   // an array one entry at a time (`if (rst) arr[k] <= k;`) still gives that
   // array a reset, even though it never appears in `stores`.
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>                                   touched;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> touched;
 
   void handle(const slang::ast::AssignmentExpression& a) {
     const slang::ast::Expression* l = &a.left();
@@ -701,8 +697,8 @@ struct Whole_store_collector : public slang::ast::ASTVisitor<Whole_store_collect
 // register / module variable) makes the index runtime — keep that array a
 // memory (dynamic-shift flattening mismatches; cf. the `tuplish` regression).
 struct Static_selector_scan : public slang::ast::ASTVisitor<Static_selector_scan, slang::ast::VisitFlags::AllGood> {
-  const absl::flat_hash_set<const slang::ast::Symbol*>* loop_vars  = nullptr;
-  bool                                                  all_static = true;
+  const absl::flat_hash_set<const slang::ast::Symbol*>* loop_vars = nullptr;
+  bool all_static = true;
 
   void handle(const slang::ast::ValueExpressionBase& e) {
     const auto k = e.symbol.kind;
@@ -716,7 +712,7 @@ struct Static_selector_scan : public slang::ast::ASTVisitor<Static_selector_scan
 // Collect every NamedValue leaf symbol referenced by an expression subtree.
 struct Named_value_collector : public slang::ast::ASTVisitor<Named_value_collector, slang::ast::VisitFlags::AllGood> {
   std::vector<const slang::ast::ValueSymbol*> syms;
-  void                                        handle(const slang::ast::NamedValueExpression& e) {
+  void handle(const slang::ast::NamedValueExpression& e) {
     syms.push_back(&e.symbol);
     visitDefault(e);
   }
@@ -767,12 +763,10 @@ struct Struct_use_collector : public slang::ast::ASTVisitor<Struct_use_collector
   }
   void note_lhs(const slang::ast::Expression& lhs) {
     switch (lhs.kind) {
-      case slang::ast::ExpressionKind::MemberAccess: note_deep_write(lhs.as<slang::ast::MemberAccessExpression>().value()); return;
-      case slang::ast::ExpressionKind::ElementSelect:
-        note_deep_write(lhs.as<slang::ast::ElementSelectExpression>().value());
-        return;
-      case slang::ast::ExpressionKind::RangeSelect: note_deep_write(lhs.as<slang::ast::RangeSelectExpression>().value()); return;
-      case slang::ast::ExpressionKind::Conversion : note_lhs(lhs.as<slang::ast::ConversionExpression>().operand()); return;
+      case slang::ast::ExpressionKind::MemberAccess : note_deep_write(lhs.as<slang::ast::MemberAccessExpression>().value()); return;
+      case slang::ast::ExpressionKind::ElementSelect: note_deep_write(lhs.as<slang::ast::ElementSelectExpression>().value()); return;
+      case slang::ast::ExpressionKind::RangeSelect  : note_deep_write(lhs.as<slang::ast::RangeSelectExpression>().value()); return;
+      case slang::ast::ExpressionKind::Conversion   : note_lhs(lhs.as<slang::ast::ConversionExpression>().operand()); return;
       case slang::ast::ExpressionKind::Concatenation:
         for (const auto* op : lhs.as<slang::ast::ConcatenationExpression>().operands()) {
           note_lhs(*op);
@@ -818,8 +812,7 @@ struct Struct_use_collector : public slang::ast::ASTVisitor<Struct_use_collector
     while (r->kind == slang::ast::ExpressionKind::Conversion) {
       r = &r->as<slang::ast::ConversionExpression>().operand();
     }
-    if (r->kind == slang::ast::ExpressionKind::NamedValue
-        && r->as<slang::ast::NamedValueExpression>().symbol.getType().getCanonicalType().isStruct()) {
+    if (r->kind == slang::ast::ExpressionKind::NamedValue && r->as<slang::ast::NamedValueExpression>().symbol.getType().getCanonicalType().isStruct()) {
       note_whole(a.left());  // genuine `dst = src` copy destination
     }
     visitDefault(a);
@@ -840,7 +833,7 @@ struct Array_range_write_collector : public slang::ast::ASTVisitor<Array_range_w
   // ALL THREE outputs are required. None is null-checked on purpose: a missing
   // `range_written` would silently drop a CORRECTNESS bail (the write vanishes),
   // which is strictly worse than crashing at the one call site that sets them.
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>*      range_written  = nullptr;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*>* range_written = nullptr;
   // Packed arrays assigned as a WHOLE (`arr = <expr>` / `assign arr = '{...}`),
   // COUNTED. The Type-C self-reference check below needs the candidate list, and
   // it needs the count too: `whole_net_driver` returns the FIRST driver it
@@ -853,7 +846,7 @@ struct Array_range_write_collector : public slang::ast::ASTVisitor<Array_range_w
   // contract, so the Type-C repair below must refuse an array that carries such
   // a write ALONGSIDE its whole-array driver -- the old SROA gate spelled the
   // same refusal as `!elem_written`.
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>*      part_written   = nullptr;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*>* part_written = nullptr;
 
   // A packed array of genuine MULTI-BIT elements (a real 2-D array like
   // `[6:0][53:0]`), not a plain bus: `logic [1:0]` is a packed array of 1-bit
@@ -928,11 +921,11 @@ struct Array_range_write_collector : public slang::ast::ASTVisitor<Array_range_w
 // unrepresentable: a memory carries ONE `wensize`.
 struct Sub_word_write_collector : public slang::ast::ASTVisitor<Sub_word_write_collector, slang::ast::VisitFlags::AllGood> {
   struct Shape {
-    int                          non_chunk = 0;
+    int non_chunk = 0;
     absl::flat_hash_set<int64_t> chunk_widths;
-    bool                         unrepresentable_as_memory() const { return non_chunk > 1 || chunk_widths.size() > 1; }
+    bool unrepresentable_as_memory() const { return non_chunk > 1 || chunk_widths.size() > 1; }
   };
-  absl::flat_hash_map<const slang::ast::ValueSymbol*, Shape>*          widths = nullptr;
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, Shape>* widths = nullptr;
   // The caller's constant folder (Slang_context::try_eval_int): the collector
   // runs during the structural scan and has no eval context of its own.
   std::function<std::optional<int64_t>(const slang::ast::Expression&)> eval;
@@ -946,17 +939,17 @@ struct Sub_word_write_collector : public slang::ast::ASTVisitor<Sub_word_write_c
     // element select of a packed 2-D array. `arr[elem]` alone is a whole-word
     // write and never takes the splice path.
     const slang::ast::Expression* base = nullptr;
-    int64_t                       lo   = -1;
-    const int64_t                 wid  = l->type == nullptr ? -1 : static_cast<int64_t>(l->type->getBitWidth());
+    int64_t lo = -1;
+    const int64_t wid = l->type == nullptr ? -1 : static_cast<int64_t>(l->type->getBitWidth());
     if (l->kind == slang::ast::ExpressionKind::ElementSelect) {
       const auto& es = l->as<slang::ast::ElementSelectExpression>();
-      base           = &es.value();
+      base = &es.value();
       if (auto ci = eval(es.selector())) {
         lo = *ci;
       }
     } else if (l->kind == slang::ast::ExpressionKind::RangeSelect) {
       const auto& rs = l->as<slang::ast::RangeSelectExpression>();
-      base           = &rs.value();
+      base = &rs.value();
       if (rs.getSelectionKind() == slang::ast::RangeSelectionKind::Simple) {
         auto lft = eval(rs.left());
         auto rgt = eval(rs.right());
@@ -969,13 +962,13 @@ struct Sub_word_write_collector : public slang::ast::ASTVisitor<Sub_word_write_c
     }
     if (base != nullptr && base->kind == slang::ast::ExpressionKind::ElementSelect) {
       const auto& elem = base->as<slang::ast::ElementSelectExpression>();
-      const auto& bct  = elem.value().type->getCanonicalType();
+      const auto& bct = elem.value().type->getCanonicalType();
       if (bct.isPackedArray() && bct.getArrayElementType() != nullptr && bct.getArrayElementType()->getBitWidth() > 1) {
         if (const auto* sym = lhs_base_symbol(elem.value()); sym != nullptr) {
-          const auto&   elem_ty = *bct.getArrayElementType();
-          const int64_t word    = static_cast<int64_t>(elem_ty.getBitWidth());
+          const auto& elem_ty = *bct.getArrayElementType();
+          const int64_t word = static_cast<int64_t>(elem_ty.getBitWidth());
           const int64_t base_lo = elem_ty.hasFixedRange() ? static_cast<int64_t>(elem_ty.getFixedRange().lower()) : 0;
-          auto&         shape   = (*widths)[sym];
+          auto& shape = (*widths)[sym];
           if (wid > 0 && lo >= base_lo && word % wid == 0 && (lo - base_lo) % wid == 0) {
             shape.chunk_widths.insert(wid);
           } else {
@@ -994,12 +987,12 @@ struct Sub_word_write_collector : public slang::ast::ASTVisitor<Sub_word_write_c
 // those would merely replace one indexed extraction with a large Hotmux.
 struct Packed_vector_port_collector : public slang::ast::ASTVisitor<Packed_vector_port_collector, slang::ast::VisitFlags::AllGood> {
   struct Info {
-    int  static_selects = 0;
+    int static_selects = 0;
     bool dynamic_select = false;
   };
-  const absl::flat_hash_set<const slang::ast::ValueSymbol*>* ports     = nullptr;
-  const absl::flat_hash_set<const slang::ast::Symbol*>*      loop_vars = nullptr;
-  absl::flat_hash_map<const slang::ast::ValueSymbol*, Info>  info;
+  const absl::flat_hash_set<const slang::ast::ValueSymbol*>* ports = nullptr;
+  const absl::flat_hash_set<const slang::ast::Symbol*>* loop_vars = nullptr;
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, Info> info;
 
   bool is_static(const slang::ast::Expression& selector) const {
     const slang::ast::Expression* s = &selector;
@@ -1017,8 +1010,8 @@ struct Packed_vector_port_collector : public slang::ast::ASTVisitor<Packed_vecto
 
   static bool is_plain_vector(const slang::ast::ValueSymbol& sym) {
     const auto& ct = sym.getType().getCanonicalType();
-    return ct.isPackedArray() && ct.isIntegral() && ct.getArrayElementType() != nullptr
-           && ct.getArrayElementType()->getBitWidth() == 1 && ct.getBitWidth() > 1 && ct.getBitWidth() <= 256;
+    return ct.isPackedArray() && ct.isIntegral() && ct.getArrayElementType() != nullptr && ct.getArrayElementType()->getBitWidth() == 1 && ct.getBitWidth() > 1
+           && ct.getBitWidth() <= 256;
   }
 
   void handle(const slang::ast::ElementSelectExpression& expr) {
@@ -1090,11 +1083,10 @@ const slang::ast::Expression* whole_net_driver(const slang::ast::ValueSymbol& sy
 // scopes too. Missing one there would UNDERCOUNT and let a multiply-driven net
 // be promoted to a single-driver Pyrope `wire`.
 struct Net_driver_census {
-  int  whole = 0;
-  bool part  = false;
+  int whole = 0;
+  bool part = false;
 };
-using Net_census_cache
-    = absl::flat_hash_map<const slang::ast::Scope*, absl::flat_hash_map<const slang::ast::Symbol*, std::pair<int, bool>>>;
+using Net_census_cache = absl::flat_hash_map<const slang::ast::Scope*, absl::flat_hash_map<const slang::ast::Symbol*, std::pair<int, bool>>>;
 Net_driver_census net_driver_census(const slang::ast::ValueSymbol& sym, Net_census_cache& cache) {
   Net_driver_census out;
   if (sym.getInitializer() != nullptr) {
@@ -1109,8 +1101,8 @@ Net_driver_census net_driver_census(const slang::ast::ValueSymbol& sym, Net_cens
     // One scan indexes every target of the scope: a bare-name LHS adds a whole
     // driver to its symbol; any other LHS marks every symbol it names as
     // partially written (exactly what the per-net scan tested).
-    auto&                                         index = it->second;
-    std::function<void(const slang::ast::Scope&)> scan  = [&](const slang::ast::Scope& scope) {
+    auto& index = it->second;
+    std::function<void(const slang::ast::Scope&)> scan = [&](const slang::ast::Scope& scope) {
       for (const auto& member : scope.members()) {
         if (member.kind == slang::ast::SymbolKind::GenerateBlock) {
           const auto& gen = member.as<slang::ast::GenerateBlockSymbol>();
@@ -1151,7 +1143,7 @@ Net_driver_census net_driver_census(const slang::ast::ValueSymbol& sym, Net_cens
   }
   if (const auto f = it->second.find(&sym); f != it->second.end()) {
     out.whole += f->second.first;
-    out.part   = f->second.second;
+    out.part = f->second.second;
   }
   return out;
 }
@@ -1178,7 +1170,7 @@ struct Driver_read_cache {
     return it->second;
   }
 
-  absl::flat_hash_set<const slang::ast::Scope*>                                      indexed_scopes;
+  absl::flat_hash_set<const slang::ast::Scope*> indexed_scopes;
   absl::flat_hash_map<const slang::ast::ValueSymbol*, const slang::ast::Expression*> drivers;
 
   const slang::ast::Expression* driver(const slang::ast::ValueSymbol& sym) {
@@ -1258,28 +1250,27 @@ struct Seed_memo {
   // (`assign cw = ONE ? 8'hA5 : d;` used as an async-reset value). Attempt the
   // fold anyway, under a small per-fold budget so a big shared RUNTIME cone
   // still bails out quickly instead of being re-walked for every candidate.
-  int                                                 spec_evals_left = 256;
+  int spec_evals_left = 256;
   // A refusal caused by the DEPTH cap is a property of the path, not of the
   // symbol, so it must not be memoized (the same guard graph/split_selfref
   // spells `cap_hit == cap_before`). A `visiting` cycle IS a property of the
   // symbol -- a net on a comb cycle depends on itself -- and stays memoized.
-  bool                                                depth_capped    = false;
+  bool depth_capped = false;
 };
 
-bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext& ctx,
-                    absl::flat_hash_set<const slang::ast::ValueSymbol*>& visiting, Seed_memo& memo, int depth);
+bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext& ctx, absl::flat_hash_set<const slang::ast::ValueSymbol*>& visiting,
+                    Seed_memo& memo, int depth);
 
 // One dependency of a constant-fold: true when it needs no seeding at all
 // (already an EvalContext local, or a Parameter/EnumValue/Genvar that
 // NamedValueExpression::eval resolves directly) or when seeding it worked.
-bool seed_dep(const slang::ast::ValueSymbol& dep, slang::ast::EvalContext& ctx,
-              absl::flat_hash_set<const slang::ast::ValueSymbol*>& visiting, Seed_memo& memo, int depth) {
+bool seed_dep(const slang::ast::ValueSymbol& dep, slang::ast::EvalContext& ctx, absl::flat_hash_set<const slang::ast::ValueSymbol*>& visiting, Seed_memo& memo,
+              int depth) {
   if (ctx.findLocal(&dep) != nullptr) {
     return true;
   }
   const auto kind = dep.kind;
-  if (kind == slang::ast::SymbolKind::Parameter || kind == slang::ast::SymbolKind::EnumValue
-      || kind == slang::ast::SymbolKind::Genvar) {
+  if (kind == slang::ast::SymbolKind::Parameter || kind == slang::ast::SymbolKind::EnumValue || kind == slang::ast::SymbolKind::Genvar) {
     return true;
   }
   return seed_const_net(dep, ctx, visiting, memo, depth);
@@ -1288,8 +1279,8 @@ bool seed_dep(const slang::ast::ValueSymbol& dep, slang::ast::EvalContext& ctx,
 // Seed a net/var's constant value into `ctx` (as an EvalContext local) by
 // chasing its whole-net driver, recursively seeding the driver's own net
 // leaves first. Best-effort: returns true if `sym` got a constant value.
-bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext& ctx,
-                    absl::flat_hash_set<const slang::ast::ValueSymbol*>& visiting, Seed_memo& memo, int depth) {
+bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext& ctx, absl::flat_hash_set<const slang::ast::ValueSymbol*>& visiting,
+                    Seed_memo& memo, int depth) {
   if (ctx.findLocal(&sym) != nullptr) {
     return true;
   }
@@ -1304,7 +1295,7 @@ bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext&
     return false;  // cycle
   }
   const bool capped_before = memo.depth_capped;
-  bool       ok            = false;
+  bool ok = false;
   if (const auto* drv = whole_net_driver(sym)) {
     Named_value_collector col;
     drv->visit(col);
@@ -1343,15 +1334,14 @@ bool seed_const_net(const slang::ast::ValueSymbol& sym, slang::ast::EvalContext&
 // exactly "edge-sensitive"; the async-reset rung peel needs the count itself,
 // one if/else rung per trigger beyond the clock.
 int edge_trigger_count(const slang::ast::ProceduralBlockSymbol& pbs) {
-  if (pbs.procedureKind != slang::ast::ProceduralBlockKind::Always
-      && pbs.procedureKind != slang::ast::ProceduralBlockKind::AlwaysFF) {
+  if (pbs.procedureKind != slang::ast::ProceduralBlockKind::Always && pbs.procedureKind != slang::ast::ProceduralBlockKind::AlwaysFF) {
     return 0;
   }
   const auto& stmt = pbs.getBody();
   if (stmt.kind != StatementKind::Timed) {
     return 0;
   }
-  int  n    = 0;
+  int n = 0;
   auto scan = [&n](const slang::ast::TimingControl& tc) {
     if (tc.kind == slang::ast::TimingControlKind::SignalEvent) {
       const auto edge = tc.as<slang::ast::SignalEventControl>().edge;
@@ -1402,26 +1392,26 @@ bool visit_generate_scope(const slang::ast::Symbol& member, Fn&& fn) {
 // block never wrote is 0. Built as hex in one linear pass: a Dlop shift/or per
 // entry is quadratic in the memory's size.
 std::string packed_mem_contents(const std::map<int64_t, slang::SVInt>& vals, int64_t size, int bits) {
-  const int64_t         total = size * bits;
+  const int64_t total = size * bits;
   std::vector<uint64_t> words(static_cast<size_t>((total + 63) / 64), 0);
   for (const auto& [k, v] : vals) {
     if (k < 0 || k >= size) {
       continue;  // out of the declared range: a Verilog write that does nothing
     }
-    const auto      entry = v.resize(static_cast<slang::bitwidth_t>(bits));
-    const uint64_t* raw   = entry.getRawPtr();
+    const auto entry = v.resize(static_cast<slang::bitwidth_t>(bits));
+    const uint64_t* raw = entry.getRawPtr();
     for (int b = 0; b < bits; ++b) {
       if (((raw[b / 64] >> (b % 64)) & 1) != 0) {
-        const int64_t pos                     = k * bits + b;
+        const int64_t pos = k * bits + b;
         words[static_cast<size_t>(pos / 64)] |= uint64_t{1} << (pos % 64);
       }
     }
   }
   static constexpr char kHex[] = "0123456789abcdef";
-  std::string           hex;
+  std::string hex;
   for (int64_t nib = (total + 3) / 4 - 1; nib >= 0; --nib) {
-    const int64_t pos   = nib * 4;
-    const auto    digit = (words[static_cast<size_t>(pos / 64)] >> (pos % 64)) & 0xF;
+    const int64_t pos = nib * 4;
+    const auto digit = (words[static_cast<size_t>(pos / 64)] >> (pos % 64)) & 0xF;
     if (hex.empty() && digit == 0) {
       continue;
     }
@@ -1451,10 +1441,10 @@ std::optional<slang::ConstantValue> Slang_context::try_eval_const_net(const slan
   }
   // IsScript bypasses NamedValueExpression::checkConstant so seeded module-level
   // nets resolve via findLocal.
-  slang::ast::EvalContext                             ctx(body_->asSymbol(), slang::ast::EvalFlags::IsScript);
+  slang::ast::EvalContext ctx(body_->asSymbol(), slang::ast::EvalFlags::IsScript);
   absl::flat_hash_set<const slang::ast::ValueSymbol*> visiting;
-  Seed_memo                                           memo;
-  Named_value_collector                               col;
+  Seed_memo memo;
+  Named_value_collector col;
   expr.visit(col);
   for (const auto* dep : col.syms) {
     // Best-effort, deliberately: `expr` itself may never READ the leaf that
@@ -1483,14 +1473,12 @@ static const slang::ast::InstanceBodySymbol* lowering_body(const slang::ast::Ins
 }
 
 // Helpers for hierarchical reads into a child instance (see scan_hier_refs).
-static bool is_xmr_kind(const slang::ast::Symbol& sym) {
-  return sym.kind == SymbolKind::Variable || sym.kind == SymbolKind::Net;
-}
+static bool is_xmr_kind(const slang::ast::Symbol& sym) { return sym.kind == SymbolKind::Variable || sym.kind == SymbolKind::Net; }
 
 // Path of `leaf` below `inst` ("id_stage_i.instr_executing" below ibex_core).
 static std::string xmr_rel(const slang::ast::Symbol& leaf, const slang::ast::InstanceSymbol& inst) {
   const auto full = leaf.getHierarchicalPath();
-  const auto pre  = inst.getHierarchicalPath();
+  const auto pre = inst.getHierarchicalPath();
   return full.size() > pre.size() && full.starts_with(pre) ? full.substr(pre.size() + 1) : full;
 }
 
@@ -1523,7 +1511,7 @@ static std::string xmr_port(const slang::ast::InstanceBodySymbol& body, std::str
 
 std::string Slang_context::module_name_of(const slang::ast::InstanceSymbol& symbol) {
   const auto* body = lowering_body(symbol);
-  auto        it   = module_names_.find(body);
+  auto it = module_names_.find(body);
   if (it != module_names_.end()) {
     return it->second;
   }
@@ -1531,7 +1519,7 @@ std::string Slang_context::module_name_of(const slang::ast::InstanceSymbol& symb
   // the first (or only) body keeps the verilog name so --top/LEC line up.
   std::string base{symbol.getDefinition().name};
   std::string name = base;
-  int         n    = 0;
+  int n = 0;
   while (module_names_used_.contains(name)) {
     name = absl::StrCat(base, "_p", ++n);
   }
@@ -1550,17 +1538,17 @@ livehd::synth_attr::Policy Slang_context::synth_attributes(std::span<const slang
     // Import conventional protection into the routing policy. This does not
     // promise preservation of the original cells through synthesis mapping.
     const std::string key{routing_protection ? "preroute_exclude" : attr->name.substr(6)};
-    const auto&       cv = attr->getValue();
-    std::string       value;
-    const auto*       syntax = attr->getSyntax();
-    bool              quoted = false;
+    const auto& cv = attr->getValue();
+    std::string value;
+    const auto* syntax = attr->getSyntax();
+    bool quoted = false;
     if (syntax && syntax->kind == slang::syntax::SyntaxKind::AttributeSpec) {
       const auto& spec = syntax->as<slang::syntax::AttributeSpecSyntax>();
-      quoted           = spec.value && spec.value->expr->kind == slang::syntax::SyntaxKind::StringLiteralExpression;
+      quoted = spec.value && spec.value->expr->kind == slang::syntax::SyntaxKind::StringLiteralExpression;
     }
     if (cv.isString() || quoted) {
       const auto string_value = cv.convertToStr();
-      value                   = livehd::synth_attr::quote(string_value.str());
+      value = livehd::synth_attr::quote(string_value.str());
       if (routing_protection) {
         std::string flag{string_value.str()};
         std::transform(flag.begin(), flag.end(), flag.begin(), [](unsigned char c) { return std::tolower(c); });
@@ -1619,7 +1607,7 @@ void Slang_context::emit_synth_marker(const livehd::synth_attr::Policy& policy, 
 void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, const Lnast_nid& in_tup, const Lnast_nid& out_tup) {
   // Register exactly the body that lower_module walks: using another instance's
   // port symbols creates duplicate names and dangling clock / interface wires.
-  const auto&                           body = *lowering_body(symbol);
+  const auto& body = *lowering_body(symbol);
   // `--compat=vcs` downgrades slang's `Redefinition` error to a warning, so a port declared TWICE
   // (the Xilinx GTHE4_CHANNEL stub lists some of its ports twice) reaches this loop as two
   // PortSymbols of one name. Like VCS, the first declaration is the port; the later ones name the
@@ -1636,56 +1624,53 @@ void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, con
       }
 
       if (!port_direction_supported(port)) {
-        emit_unsupported(port.location,
-                         "unsupported-inout-port",
+        emit_unsupported(port.location, "unsupported-inout-port",
                          std::string("port '") + std::string(port.name) + "' is inout/ref, which --reader slang cannot lower",
                          "inout can be lowered as the direction the module uses with --set compile.slang.inout_as_driven=true");
         continue;
       }
 
-      const auto& type   = port.getType();
-      const bool  is_out = port_is_output(port);
+      const auto& type = port.getType();
+      const bool is_out = port_is_output(port);
 
       // Unpacked-array port `T arr[N-1:0]` -> flat packed [N*elem_bits-1:0] IO.
       // Yosys places the declaration's rightmost element in the packed bus LSB,
       // so element access must preserve the declared range direction (see
       // flat_port_read/write).
-      bool     is_flat_array = false;
-      int      io_bits       = 0;
-      bool     io_signed     = false;
+      bool is_flat_array = false;
+      int io_bits = 0;
+      bool io_signed = false;
       Mem_info flat_mi;
       if (!type.isIntegral() && !(type.isStruct() && bit_layout_type(type))) {
         const auto& ct = type.getCanonicalType();
         if (ct.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
-          const auto& arr  = ct.as<slang::ast::FixedSizeUnpackedArrayType>();
+          const auto& arr = ct.as<slang::ast::FixedSizeUnpackedArrayType>();
           const auto& elem = arr.elementType.getCanonicalType();
           if (elem.isIntegral() && !elem.isUnpackedArray()) {
-            auto ei             = tinfo(elem);
-            flat_mi.lower       = arr.range.lower();
-            flat_mi.upper       = arr.range.upper();
-            flat_mi.descending  = arr.range.isDescending();
-            flat_mi.elem_bits   = ei.bits;
+            auto ei = tinfo(elem);
+            flat_mi.lower = arr.range.lower();
+            flat_mi.upper = arr.range.upper();
+            flat_mi.descending = arr.range.isDescending();
+            flat_mi.elem_bits = ei.bits;
             flat_mi.elem_signed = ei.is_signed;
-            flat_mi.size        = arr.range.width();
-            io_bits             = ei.bits * static_cast<int>(flat_mi.size);
-            io_signed           = false;  // flattened bus is just bits
-            is_flat_array       = true;
+            flat_mi.size = arr.range.width();
+            io_bits = ei.bits * static_cast<int>(flat_mi.size);
+            io_signed = false;  // flattened bus is just bits
+            is_flat_array = true;
           }
         }
         if (!is_flat_array) {
-          emit_unsupported(port.location,
-                           "unsupported-port-type",
-                           std::string("port '") + std::string(port.name) + "' has a non-integral type");
+          emit_unsupported(port.location, "unsupported-port-type", std::string("port '") + std::string(port.name) + "' has a non-integral type");
           continue;
         }
       } else {
-        auto ti   = tinfo(type);
-        io_bits   = ti.bits;
+        auto ti = tinfo(type);
+        io_bits = ti.bits;
         io_signed = ti.is_signed;
       }
       // M7: a qualifying packed-struct port becomes a TUPLE-typed io entry
       // (bundle) — per-field leaf ports after the SSA flatten, not a flat bus.
-      const bool                 is_bundle = !is_flat_array && bundle_port_qualifies(port, module_name_of(symbol));
+      const bool is_bundle = !is_flat_array && bundle_port_qualifies(port, module_name_of(symbol));
       // Provenance: a `[P-1:0]` dim naming a package param mints an imported
       // scalar alias (`pub type P_T = uN` in the package unit) the pyrope
       // re-emission prints as the port's type. A bundle port skips the alias
@@ -1740,21 +1725,18 @@ void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, con
           // the Verilog always_comb idiom (poison + default + conditional
           // overrides + field RMW).
           si.is_tuple = false;
-          si.fields   = struct_port_fields(type);
+          si.fields = struct_port_fields(type);
           bundle_port_info_.emplace(internal, std::move(si));
         }
       }
 
       if (!is_flat_array && type.hasFixedRange() && !type.getFixedRange().isDescending()) {
-        emit_warning(
-            slang::SourceRange(port.location, port.location),
-            "big-endian-port",
-            "io",
-            std::string("port '") + std::string(port.name) + "' is big-endian; flipping IO (mind mix/match with other modules)");
+        emit_warning(slang::SourceRange(port.location, port.location), "big-endian-port", "io",
+                     std::string("port '") + std::string(port.name) + "' is big-endian; flipping IO (mind mix/match with other modules)");
       }
 
-      auto& ln    = *builder_.lnast;
-      auto  entry = ln.add_child(is_out ? out_tup : in_tup, Lnast_ntype::create_store());
+      auto& ln = *builder_.lnast;
+      auto entry = ln.add_child(is_out ? out_tup : in_tup, Lnast_ntype::create_store());
       ln.set_pending_srcid(mint_loc(port.location));
       ln.add_child(entry, Lnast_node::create_ref(var_name));
       ln.add_child(entry, Lnast_node::create_const("nil"));  // no default value
@@ -1787,13 +1769,9 @@ void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, con
     } else if (p->kind == SymbolKind::InterfacePort) {
       emit_interface_io(p->as<slang::ast::InterfacePortSymbol>(), in_tup, out_tup);
     } else if (p->kind == SymbolKind::MultiPort) {
-      emit_unsupported(p->location,
-                       "unsupported-multi-port",
-                       std::string("multi-port '") + std::string(p->name) + "' is not supported by --reader slang yet");
+      emit_unsupported(p->location, "unsupported-multi-port", std::string("multi-port '") + std::string(p->name) + "' is not supported by --reader slang yet");
     } else {
-      emit_unsupported(p->location,
-                       "unsupported-port-kind",
-                       std::string("port '") + std::string(p->name) + "' has an unsupported kind");
+      emit_unsupported(p->location, "unsupported-port-kind", std::string("port '") + std::string(p->name) + "' has an unsupported kind");
     }
   }
 
@@ -1802,14 +1780,13 @@ void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, con
     auto& ln = *builder_.lnast;
     for (const auto& rel : it->second) {
       const auto* leaf = xmr_resolve(body, rel);
-      const auto  port = xmr_port(body, rel);
+      const auto port = xmr_port(body, rel);
       if (leaf == nullptr || !leaf->getType().isIntegral()) {
-        emit_unsupported(symbol.location,
-                         "unsupported-hierarchical-reference",
+        emit_unsupported(symbol.location, "unsupported-hierarchical-reference",
                          "cannot export '" + rel + "' from module '" + std::string(symbol.getDefinition().name) + "' to its parent");
         continue;
       }
-      auto ti    = tinfo(leaf->getType());
+      auto ti = tinfo(leaf->getType());
       auto entry = ln.add_child(out_tup, Lnast_ntype::create_store());
       ln.add_child(entry, Lnast_node::create_ref(port));
       ln.add_child(entry, Lnast_node::create_const("nil"));
@@ -1838,7 +1815,7 @@ void Slang_context::emit_local_param_consts(const slang::ast::Scope& body) {
       continue;
     }
     std::string name(ps.name);
-    const bool  plain = !name.empty() && !std::isdigit(static_cast<unsigned char>(name.front()))
+    const bool plain = !name.empty() && !std::isdigit(static_cast<unsigned char>(name.front()))
                        && std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isalnum(c) != 0 || c == '_'; });
     if (!plain || used_names_.count(name) != 0u) {
       continue;  // colliding / exotic name — keep folding this param
@@ -1936,7 +1913,7 @@ std::optional<std::string> Slang_context::port_dim_alias(const slang::ast::PortS
     return std::nullopt;
   }
   const auto* pkg = owning_package(*psym);
-  const auto* cv  = package_const_value(*psym);
+  const auto* cv = package_const_value(*psym);
   if (pkg == nullptr || cv == nullptr || !cv->isInteger()) {
     return std::nullopt;
   }
@@ -1945,16 +1922,16 @@ std::optional<std::string> Slang_context::port_dim_alias(const slang::ast::PortS
     return std::nullopt;  // the dim doesn't (or no longer) equal the port width — fold
   }
   std::string pkg_name(pkg->name);
-  std::string alias                       = ident + "_T";
+  std::string alias = ident + "_T";
   // .first is the alias's MAX (its min is 0 — these are always `uN` port dims),
   // .second its `uN` print text. The max is emitted as the declare's
   // prim_type_int bound, which is where every consumer reads the range from; it
   // is never packed into a single "MAX|MIN" string.
-  referenced_pkg_types_[pkg_name][alias]  = {mask_text(bits), absl::StrCat("U", bits)};
+  referenced_pkg_types_[pkg_name][alias] = {mask_text(bits), absl::StrCat("U", bits)};
   // the driving param itself also exports (`pub comptime const SEL_W = 4`
   // next to `pub type SEL_W_T = u4`) — width provenance reads best in pairs
   referenced_pkg_params_[pkg_name][ident] = const_text(cv->integer());
-  referenced_pkg_syms_[pkg_name]          = pkg;
+  referenced_pkg_syms_[pkg_name] = pkg;
   builder_.lnast->add_imported_package(pkg_name);
   return absl::StrCat(pkg_name, ".", alias);
 }
@@ -1997,15 +1974,15 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
     }
     const auto& pbs = member.as<slang::ast::ProceduralBlockSymbol>();
 
-    const bool is_edge        = edge_trigger_count(pbs) > 0;
+    const bool is_edge = edge_trigger_count(pbs) > 0;
     // Latch state: an `always_latch`, or a level-sensitive (non-edge) `always`
     // whose body uses nonblocking `<=` (the inferred-latch idiom, e.g.
     // prim_clk_gate's `always @(clk_i or ...) if (!clk_i) en_latch <= ...`).
     // Such vars become Ntype_op::Latch in tolg (din = cond?d:q, enable = cond);
     // their `<=` writes are collected below. A non-edge `always` with only
     // blocking `=` writes is plain comb (no nonblocking syms → nothing added).
-    const bool is_latch_block = pbs.procedureKind == slang::ast::ProceduralBlockKind::AlwaysLatch
-                                || (!is_edge && pbs.procedureKind == slang::ast::ProceduralBlockKind::Always);
+    const bool is_latch_block
+        = pbs.procedureKind == slang::ast::ProceduralBlockKind::AlwaysLatch || (!is_edge && pbs.procedureKind == slang::ast::ProceduralBlockKind::Always);
     if (!is_edge && !is_latch_block) {
       continue;
     }
@@ -2014,14 +1991,13 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
     wc.skip_loop_controls = is_edge;
     // Only THIS consumer gets the reachability filter: it is the one that mints
     // reg/latch state, so a dead arm's writes here become real hardware.
-    wc.decided            = [this](const slang::ast::ConditionalStatement& s) { return const_cond_value(s); };
+    wc.decided = [this](const slang::ast::ConditionalStatement& s) { return const_cond_value(s); };
     pbs.getBody().visit(wc);
     // Automatic locals are recreated on every process activation. A blocking
     // assignment in a clocked block makes them scratch values, not flops or
     // memories that survive to the next edge.
     absl::erase_if(wc.blocking, [](const auto* sym) {
-      return sym->kind == SymbolKind::Variable
-             && sym->template as<slang::ast::VariableSymbol>().lifetime == slang::ast::VariableLifetime::Automatic;
+      return sym->kind == SymbolKind::Variable && sym->template as<slang::ast::VariableSymbol>().lifetime == slang::ast::VariableLifetime::Automatic;
     });
     if (is_latch_block) {
       auto written = wc.nonblocking;
@@ -2073,8 +2049,7 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
             return false;
           }
           const auto& sel = expr->as<slang::ast::ElementSelectExpression>().value();
-          return sel.kind != ExpressionKind::NamedValue
-                 || !str_tools::is_reset_like_name(sel.as<slang::ast::NamedValueExpression>().symbol.name);
+          return sel.kind != ExpressionKind::NamedValue || !str_tools::is_reset_like_name(sel.as<slang::ast::NamedValueExpression>().symbol.name);
         }
         return false;
       };
@@ -2110,18 +2085,14 @@ void Slang_context::collect_state_vars(const slang::ast::Scope& body) {
     if (is_latch_block && pbs.procedureKind == slang::ast::ProceduralBlockKind::Always && !wc.nonblocking.empty()) {
       absl::flat_hash_set<const slang::ast::ValueSymbol*> definite;
       definite_blocking_writes(
-          pbs.getBody(),
-          definite,
-          [this](const auto& c) { return case_is_exhaustive(c); },
+          pbs.getBody(), definite, [this](const auto& c) { return case_is_exhaustive(c); },
           /*strict=*/false,
           /*nonblocking=*/true);
       // The Migen/LiteX per-bit form `x <= 0; x[0] <= a; x[1] <= b;` is complete because a WHOLE
       // default write dominates every path; partial writes alone leave the other bits holding.
       absl::flat_hash_set<const slang::ast::ValueSymbol*> definite_whole;
       definite_blocking_writes(
-          pbs.getBody(),
-          definite_whole,
-          [this](const auto& c) { return case_is_exhaustive(c); },
+          pbs.getBody(), definite_whole, [this](const auto& c) { return case_is_exhaustive(c); },
           /*strict=*/false,
           /*nonblocking=*/true,
           /*whole_only=*/true);
@@ -2176,9 +2147,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   }
 
   if (!symbol.isModule()) {
-    emit_unsupported(symbol.location,
-                     "unsupported-instance-kind",
-                     std::string("'") + std::string(symbol.name) + "' is not a module (programs unsupported)");
+    emit_unsupported(symbol.location, "unsupported-instance-kind", std::string("'") + std::string(symbol.name) + "' is not a module (programs unsupported)");
     return false;
   }
 
@@ -2189,7 +2158,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   // Fresh per-module state; the enclosing module's (a submodule definition
   // lowers recursively from its first instantiation site) comes back on every
   // exit path.
-  const Module_state_scope                       module_scope(this);
+  const Module_state_scope module_scope(this);
   // Unpacked arrays indexed by a NON-constant selector somewhere in the module.
   // A comb plain-vector array that is NEVER runtime-indexed is safe to flatten
   // to a packed bus (constant element offsets, set_mask composition); a
@@ -2211,9 +2180,9 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   builder_.lnast->set_verilog_origin(true);  // Verilog flops are state, not pyrope feedforward stages
   auto root_nid = builder_.lnast->set_root(Lnast_ntype::create_top());
   builder_.lnast->set_srcid(root_nid, mint_loc(symbol.location));
-  auto io_nid        = builder_.lnast->add_child(root_nid, Lnast_ntype::create_io());
-  auto in_tup        = builder_.lnast->add_child(io_nid, Lnast_ntype::create_tuple_add());
-  auto out_tup       = builder_.lnast->add_child(io_nid, Lnast_ntype::create_tuple_add());
+  auto io_nid = builder_.lnast->add_child(root_nid, Lnast_ntype::create_io());
+  auto in_tup = builder_.lnast->add_child(io_nid, Lnast_ntype::create_tuple_add());
+  auto out_tup = builder_.lnast->add_child(io_nid, Lnast_ntype::create_tuple_add());
   builder_.idx_stmts = builder_.lnast->add_child(root_nid, Lnast_ntype::create_stmts());
   emit_synth_marker(synth_attributes(body->getCompilation().getAttributes(body->getDefinition()), 1));
 
@@ -2224,7 +2193,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   Array_index_collector array_indices;
   body->visit(array_indices);
   if (!top_defs_.contains(std::string(symbol.getDefinition().name))) {
-    absl::flat_hash_set<const slang::ast::ValueSymbol*>              port_symbols;
+    absl::flat_hash_set<const slang::ast::ValueSymbol*> port_symbols;
     absl::flat_hash_map<const slang::ast::ValueSymbol*, std::string> port_names;
     for (const auto* p : body->getPortList()) {
       if (p->kind != slang::ast::SymbolKind::Port) {
@@ -2240,7 +2209,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       }
     }
     Packed_vector_port_collector pvc;
-    pvc.ports     = &port_symbols;
+    pvc.ports = &port_symbols;
     pvc.loop_vars = &array_indices.loop_vars;
     body->visit(pvc);
     for (const auto& [port, use] : pvc.info) {
@@ -2259,8 +2228,8 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   // own convention for "this is the interface, the body lives elsewhere") is its ports only. Lowering its
   // empty body would turn every output into an unknown constant; flag the unit so tolg declares the
   // interface and builds no body.
-  for (const auto* attr : options_.blackbox_attribute ? body->getCompilation().getAttributes(body->getDefinition())
-                                                      : std::span<const slang::ast::AttributeSymbol* const>{}) {
+  for (const auto* attr :
+       options_.blackbox_attribute ? body->getCompilation().getAttributes(body->getDefinition()) : std::span<const slang::ast::AttributeSymbol* const>{}) {
     if (attr->name == "blackbox") {
       builder_.lnast->set_blackbox(true);
       if (module_failed_) {
@@ -2296,11 +2265,11 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
   absl::flat_hash_set<const slang::ast::ValueSymbol*> array_range_written;
   {
     absl::flat_hash_map<const slang::ast::ValueSymbol*, int> array_whole_assigned;
-    absl::flat_hash_set<const slang::ast::ValueSymbol*>      array_part_written;
-    Array_range_write_collector                              rwc;
-    rwc.range_written  = &array_range_written;
+    absl::flat_hash_set<const slang::ast::ValueSymbol*> array_part_written;
+    Array_range_write_collector rwc;
+    rwc.range_written = &array_range_written;
     rwc.whole_assigned = &array_whole_assigned;
-    rwc.part_written   = &array_part_written;
+    rwc.part_written = &array_part_written;
     body->visit(rwc);
     // A NET INITIALIZER (`wire [N-1:0][W-1:0] x = {lane, lane, …};` — how
     // firtool spells every combinational lane table) is bound by slang's
@@ -2441,13 +2410,13 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
         continue;
       }
       if (member.kind == slang::ast::SymbolKind::Variable) {
-        const auto& var  = member.as<slang::ast::VariableSymbol>();
+        const auto& var = member.as<slang::ast::VariableSymbol>();
         const auto* init = var.getInitializer();
-        int64_t     n = 0, lo = 0;
-        int         w  = 0;
-        bool        sg = false;
-        if (init != nullptr && reg_syms_.contains(&var) && !latch_syms_.contains(&var)
-            && !var.getType().getCanonicalType().isUnpackedArray() && !is_packed_2d_array(var.getType(), n, w, sg, lo)) {
+        int64_t n = 0, lo = 0;
+        int w = 0;
+        bool sg = false;
+        if (init != nullptr && reg_syms_.contains(&var) && !latch_syms_.contains(&var) && !var.getType().getCanonicalType().isUnpackedArray()
+            && !is_packed_2d_array(var.getType(), n, w, sg, lo)) {
           // `isInteger()` is also true for a 4-state pattern: `logic [7:0] q = 8'hxx`
           // is "no specified power-on value", not a request for a reset to `?`.
           if (auto cv = try_eval_const_net(*init); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
@@ -2514,7 +2483,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       // from the expression — running it over the whole body walks the entire
       // datapath instead. A block with a single edge trigger has no async rung
       // and therefore no reset value to lose.
-      std::vector<const slang::ast::Statement*>     reset_arms;
+      std::vector<const slang::ast::Statement*> reset_arms;
       std::function<void(const slang::ast::Scope&)> harvest_reset_arms = [&](const slang::ast::Scope& scope) {
         for (const auto& member : scope.members()) {
           if (visit_generate_scope(member, harvest_reset_arms)) {
@@ -2524,19 +2493,18 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
             continue;
           }
           const auto& pbs = member.as<slang::ast::ProceduralBlockSymbol>();
-          if (pbs.procedureKind != slang::ast::ProceduralBlockKind::Always
-              && pbs.procedureKind != slang::ast::ProceduralBlockKind::AlwaysFF) {
+          if (pbs.procedureKind != slang::ast::ProceduralBlockKind::Always && pbs.procedureKind != slang::ast::ProceduralBlockKind::AlwaysFF) {
             continue;
           }
           const auto& stmt = pbs.getBody();
           if (stmt.kind != StatementKind::Timed) {
             continue;
           }
-          const auto&                  timed  = stmt.as<slang::ast::TimedStatement>();
-          const int                    nedges = edge_trigger_count(pbs);
+          const auto& timed = stmt.as<slang::ast::TimedStatement>();
+          const int nedges = edge_trigger_count(pbs);
           // Peel the same if/else rungs the reset extraction peels: one per
           // extra edge trigger, each rung's THEN arm holding its reset values.
-          const slang::ast::Statement* b      = &timed.stmt;
+          const slang::ast::Statement* b = &timed.stmt;
           for (int rung = nedges - 1; rung > 0; --rung) {
             while (b->kind == StatementKind::Block) {
               b = &b->as<slang::ast::BlockStatement>().body;
@@ -2588,8 +2556,8 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       absl::flat_hash_set<const slang::ast::ValueSymbol*> reset_arrays;
       for (const auto* sym : wsc.touched) {
         int64_t n = 0, lo = 0;
-        int     w  = 0;
-        bool    sg = false;
+        int w = 0;
+        bool sg = false;
         if (is_packed_2d_array(sym->getType(), n, w, sg, lo)) {
           reset_arrays.insert(sym);
         }
@@ -2617,8 +2585,8 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       }
       for (const auto& [sym, rhs] : wsc.stores) {
         int64_t n = 0, lo = 0;
-        int     w  = 0;
-        bool    sg = false;
+        int w = 0;
+        bool sg = false;
         if (!is_packed_2d_array(sym->getType(), n, w, sg, lo) || n <= 1 || w <= 0) {
           continue;
         }
@@ -2641,14 +2609,14 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
         // `(upper - index)*w = (n-1-k)*w`, so the pattern would come out
         // reversed. Every other index computation in this reader branches on
         // isDescending() the same way.
-        const auto& outer      = sym->getType().getCanonicalType().as<slang::ast::PackedArrayType>();
-        const bool  descending = outer.range.isDescending();
+        const auto& outer = sym->getType().getCanonicalType().as<slang::ast::PackedArrayType>();
+        const bool descending = outer.range.isDescending();
 
         std::vector<std::string> lanes;
         lanes.reserve(static_cast<size_t>(n));
         for (int64_t k = 0; k < n; ++k) {
           const int64_t pos = descending ? k : (n - 1 - k);
-          const int     lsb = static_cast<int>(pos * w);
+          const int lsb = static_cast<int>(pos * w);
           lanes.emplace_back(packed->get_mask_op_opt(lsb, lsb + w)->to_pyrope());
         }
         if (std::all_of(lanes.begin(), lanes.end(), [&](const std::string& l) { return l == lanes.front(); })) {
@@ -2671,7 +2639,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
     {
       Sub_word_write_collector swc;
       swc.widths = &sub_word_widths;
-      swc.eval   = [this](const slang::ast::Expression& e) { return try_eval_int(e); };
+      swc.eval = [this](const slang::ast::Expression& e) { return try_eval_int(e); };
       body->visit(swc);
     }
 
@@ -2685,8 +2653,8 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
         continue;
       }
       int64_t n = 0, lo = 0;
-      int     w  = 0;
-      bool    sg = false;
+      int w = 0;
+      bool sg = false;
       // An OUTPUT reg must stay a flat flop bus — its q pin IS the port driver;
       // memory-izing it would leave the output undriven (dcache's
       // `output [Sets][Ways] hlock_state_o` read at runtime indices). So must
@@ -2701,8 +2669,8 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       // the MOST significant bits, while a memory's packed view (the whole
       // value read and written) puts entry 0 at bit 0, so memory-izing it
       // mirrored every element access against the whole value.
-      if (reg_syms_.contains(sym) && !output_syms_.contains(sym) && !array_range_written.contains(sym)
-          && !array_pattern_loaded.contains(sym) && !bit_regs_.contains(sym) && is_packed_2d_array(sym->getType(), n, w, sg, lo)
+      if (reg_syms_.contains(sym) && !output_syms_.contains(sym) && !array_range_written.contains(sym) && !array_pattern_loaded.contains(sym)
+          && !bit_regs_.contains(sym) && is_packed_2d_array(sym->getType(), n, w, sg, lo)
           && sym->getType().getCanonicalType().as<slang::ast::PackedArrayType>().range.isDescending()) {
         packed_mem_regs_.insert(sym);
       }
@@ -2718,9 +2686,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
     }
     const auto& vs = sym->as<slang::ast::ValueSymbol>();
     if (bit_regs_.contains(sym)) {
-      emit_unsupported(vs.location,
-                       "mixed-bit-clock-drivers",
-                       "a vector with bit-selected clocks cannot also have continuous drivers");
+      emit_unsupported(vs.location, "mixed-bit-clock-drivers", "a vector with bit-selected clocks cannot also have continuous drivers");
       continue;
     }
     // Scope: FLAT integral state only. A struct var, a bundle port, an
@@ -2733,8 +2699,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
     // seed. The two output shapes that
     // mint a `<port>_q` shadow of their OWN are excluded above and below.
     const auto& ty = vs.getType();
-    if (!ty.isIntegral() || latch_syms_.contains(sym) || bundle_port_info_.contains(sym) || struct_var_info_.contains(sym)
-        || is_scalar_struct_var(vs)) {
+    if (!ty.isIntegral() || latch_syms_.contains(sym) || bundle_port_info_.contains(sym) || struct_var_info_.contains(sym) || is_scalar_struct_var(vs)) {
       continue;
     }
     if (output_syms_.contains(sym) && !options_.struct_port_bundles && struct_port_bundle_ok(ty)) {
@@ -2803,17 +2768,17 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       // Walk the whole unpacked dim chain: a MULTI-dimensional array's element
       // type is another unpacked array, and stopping at the first level skipped
       // every 2-D array here.
-      const slang::ast::Type* leaf     = &ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType();
-      bool                    multidim = false;
+      const slang::ast::Type* leaf = &ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType();
+      bool multidim = false;
       while (leaf->kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
         multidim = true;
-        leaf     = &leaf->as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType();
+        leaf = &leaf->as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType();
       }
       const auto& elem = *leaf;
       if (!elem.isIntegral()) {
         continue;
       }
-      const bool aggregate     = elem.isStruct() || elem.isPackedUnion();
+      const bool aggregate = elem.isStruct() || elem.isPackedUnion();
       const bool const_indexed = !runtime_indexed_arrays.contains(&vsym);
       // A MULTI-dimensional array is pre-declared whatever its selectors are: it
       // never takes the flatten branch, so declare_unpacked gives it a linearized
@@ -2870,11 +2835,9 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
 void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
   using slang::ast::ExpressionKind;
   using slang::ast::StatementKind;
-  const auto named = [](const slang::ast::Symbol* sym) {
-    return sym == nullptr ? std::string("a concatenation") : absl::StrCat("'", sym->name, "'");
-  };
+  const auto named = [](const slang::ast::Symbol* sym) { return sym == nullptr ? std::string("a concatenation") : absl::StrCat("'", sym->name, "'"); };
   switch (stmt.kind) {
-    case StatementKind::Empty:
+    case StatementKind::Empty              :
     case StatementKind::VariableDeclaration: return;  // no effect of its own (a for header declares its counter so)
     case StatementKind::List:
       for (const auto* s : stmt.as<slang::ast::StatementList>().list) {
@@ -2886,14 +2849,13 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
       const auto& e = stmt.as<slang::ast::ExpressionStatement>().expr;
       if (e.kind == ExpressionKind::Call) {
         const auto& call = e.as<slang::ast::CallExpression>();
-        const auto  name = call.isSystemCall() ? call.getSubroutineName() : std::string_view{};
+        const auto name = call.isSystemCall() ? call.getSubroutineName() : std::string_view{};
         if (name == "$readmemh" || name == "$readmemb") {
           auto args = call.arguments();
-          auto bad  = [&] {
-            emit_unsupported(e.sourceRange,
-                             "readmem-unsupported",
+          auto bad = [&] {
+            emit_unsupported(e.sourceRange, "readmem-unsupported",
                              "$readmemh/$readmemb requires a constant filename and a whole zero-based, one-dimensional integral "
-                              "memory; bounds and mixed initializers are unsupported");
+                             "memory; bounds and mixed initializers are unsupported");
           };
           if (args.size() != 2) {
             bad();
@@ -2909,11 +2871,10 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
             bad();
             return;
           }
-          const auto& sym      = memory->as<slang::ast::NamedValueExpression>().symbol;
-          const auto& type     = sym.getType().getCanonicalType();
-          auto        filename = try_eval(*args[0]);
-          if (!filename || (!filename->isString() && !filename->isInteger())
-              || type.kind != SymbolKind::FixedSizeUnpackedArrayType) {
+          const auto& sym = memory->as<slang::ast::NamedValueExpression>().symbol;
+          const auto& type = sym.getType().getCanonicalType();
+          auto filename = try_eval(*args[0]);
+          if (!filename || (!filename->isString() && !filename->isInteger()) || type.kind != SymbolKind::FixedSizeUnpackedArrayType) {
             bad();
             return;
           }
@@ -2921,11 +2882,11 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
             bad();
             return;
           }
-          auto        text  = filename->convertToStr();
+          auto text = filename->convertToStr();
           const auto& array = type.as<slang::ast::FixedSizeUnpackedArrayType>();
           if (!text.isString() || text.str().empty() || text.str().find('\0') != std::string::npos || array.range.lower() != 0
-              || !array.elementType.isIntegral() || array.elementType.isStruct() || array.elementType.isPackedUnion()
-              || sym.getInitializer() != nullptr || mem_init_images_.contains(&sym) || mem_init_vals_.contains(&sym)) {
+              || !array.elementType.isIntegral() || array.elementType.isStruct() || array.elementType.isPackedUnion() || sym.getInitializer() != nullptr
+              || mem_init_images_.contains(&sym) || mem_init_vals_.contains(&sym)) {
             bad();
             return;
           }
@@ -2943,13 +2904,13 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
         note_initial_dropped(e.sourceRange, "an expression that is not a plain assignment");
         return;
       }
-      const auto& as  = e.as<slang::ast::AssignmentExpression>();
+      const auto& as = e.as<slang::ast::AssignmentExpression>();
       const auto& lhs = as.left();
       if (lhs.kind == ExpressionKind::NamedValue) {
         const auto* sym = &lhs.as<slang::ast::NamedValueExpression>().symbol;
-        int64_t     n = 0, lo = 0;
-        int         w  = 0;
-        bool        sg = false;
+        int64_t n = 0, lo = 0;
+        int w = 0;
+        bool sg = false;
         if (reg_syms_.contains(sym) && !latch_syms_.contains(sym) && !sym->getType().getCanonicalType().isUnpackedArray()
             && !is_packed_2d_array(sym->getType(), n, w, sg, lo)) {
           // An x/z pattern is "no specified power-on value" (see the declaration
@@ -2974,8 +2935,8 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
         return;
       }
       const auto* sym = &es.value().as<slang::ast::NamedValueExpression>().symbol;
-      auto        idx = try_eval_int(es.selector());
-      auto        val = try_eval(as.right());
+      auto idx = try_eval_int(es.selector());
+      auto val = try_eval(as.right());
       if (mem_init_images_.contains(sym)) {
         emit_unsupported(e.sourceRange, "readmem-mixed-init", "file preload cannot be mixed with indexed initial assignments");
         return;
@@ -2989,9 +2950,9 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
       if (const auto& ct = sym->getType().getCanonicalType(); ct.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
         lower = ct.as<slang::ast::FixedSizeUnpackedArrayType>().range.lower();
       } else {
-        int64_t n  = 0;
-        int     w  = 0;
-        bool    sg = false;
+        int64_t n = 0;
+        int w = 0;
+        bool sg = false;
         if (!is_packed_2d_array(sym->getType(), n, w, sg, lower)) {
           lower = 0;
         }
@@ -3005,8 +2966,7 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           initial_harvest_cur_->element_targets.push_back(sym);
         }
       } else {
-        note_initial_dropped(e.sourceRange,
-                             absl::StrCat("an element write to ", named(sym), " whose index or value is not a known constant"));
+        note_initial_dropped(e.sourceRange, absl::StrCat("an element write to ", named(sym), " whose index or value is not a known constant"));
       }
       return;
     }
@@ -3015,11 +2975,11 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
         note_initial_dropped(stmt.sourceRange, "a for loop");
         return;
       }
-      const auto                                  saved_inits     = mem_init_vals_;
-      const auto                                  saved_reg_inits = reg_init_vals_;
-      const auto&                                 loop            = stmt.as<slang::ast::ForLoopStatement>();
+      const auto saved_inits = mem_init_vals_;
+      const auto saved_reg_inits = reg_init_vals_;
+      const auto& loop = stmt.as<slang::ast::ForLoopStatement>();
       std::vector<const slang::ast::ValueSymbol*> locals;
-      bool                                        valid = true;
+      bool valid = true;
       for (const auto* lv : loop.loopVars) {
         slang::ConstantValue init;
         if (const auto* ie = lv->getInitializer()) {
@@ -3046,7 +3006,7 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
             break;
           }
           const auto& sym = assign.left().as<slang::ast::NamedValueExpression>().symbol;
-          auto        cv  = try_eval(assign.right());
+          auto cv = try_eval(assign.right());
           if (!cv) {
             valid = false;
             break;
@@ -3104,18 +3064,16 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
 bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is_reg) {
   const auto& ct = sym.getType().getCanonicalType();
   if (ct.kind != slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
-    emit_unsupported(sym.location,
-                     "unsupported-array-kind",
-                     std::string("array '") + std::string(sym.name) + "' is not a fixed-size unpacked array");
+    emit_unsupported(sym.location, "unsupported-array-kind", std::string("array '") + std::string(sym.name) + "' is not a fixed-size unpacked array");
     return false;
   }
-  const auto&                arr = ct.as<slang::ast::FixedSizeUnpackedArrayType>();
+  const auto& arr = ct.as<slang::ast::FixedSizeUnpackedArrayType>();
   // Peel every unpacked dim (outermost first): a multi-dim `T m [A][B]`
   // linearizes to a 1-D memory of A*B elements of T (row-major, innermost dim
   // contiguous); access sites fold the full `m[i][j]` selector chain into one
   // linear index (build_unpacked_address).
   std::vector<Mem_info::Dim> dims;
-  const slang::ast::Type*    ep = &ct;
+  const slang::ast::Type* ep = &ct;
   while (ep->getCanonicalType().kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
     const auto& a = ep->getCanonicalType().as<slang::ast::FixedSizeUnpackedArrayType>();
     dims.push_back({a.range.lower(), static_cast<int64_t>(a.range.width())});
@@ -3123,9 +3081,7 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
   }
   const auto& elem = ep->getCanonicalType();
   if (!elem.isIntegral()) {
-    emit_unsupported(sym.location,
-                     "unsupported-mem-element",
-                     std::string("memory '") + std::string(sym.name) + "' has a non-integral element type");
+    emit_unsupported(sym.location, "unsupported-mem-element", std::string("memory '") + std::string(sym.name) + "' has a non-integral element type");
     return false;
   }
   int64_t total = 1;
@@ -3138,7 +3094,7 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
   // undriven Verilog-net element, aggregate sub-writes compose through set_mask,
   // and flat_port_read/write implement dynamic element access with shifts.
   const int64_t flat_bits = static_cast<int64_t>(ei.bits) * total;
-  const bool    has_init  = [&] {
+  const bool has_init = [&] {
     auto it = mem_init_vals_.find(&sym);
     return it != mem_init_vals_.end() && !it->second.empty();
   }();
@@ -3160,18 +3116,16 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
       // The flat branch has no INIT representation (the Memory branch below is
       // the only one that emits mem_init_vals_). A flat IO port reaches here
       // even WITH power-on contents, so say so instead of dropping them.
-      emit_warning(slang::SourceRange(sym.location, sym.location),
-                   "mem-init-ignored",
-                   "unsupported",
+      emit_warning(slang::SourceRange(sym.location, sym.location), "mem-init-ignored", "unsupported",
                    std::string("power-on contents of flattened array port '") + std::string(sym.name) + "' are ignored");
     }
     Mem_info fmi;
-    fmi.lower       = arr.range.lower();
-    fmi.upper       = arr.range.upper();
-    fmi.descending  = arr.range.isDescending();
-    fmi.elem_bits   = ei.bits;
+    fmi.lower = arr.range.lower();
+    fmi.upper = arr.range.upper();
+    fmi.descending = arr.range.isDescending();
+    fmi.elem_bits = ei.bits;
     fmi.elem_signed = ei.is_signed;
-    fmi.size        = arr.range.width();
+    fmi.size = arr.range.width();
     mem_info_.insert_or_assign(&sym, fmi);
     mem_syms_.insert(&sym);
     flat_port_syms_.insert(&sym);  // reuse the flat bit-slice get/set machinery
@@ -3189,11 +3143,7 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
       // the element stores below replace only the bits they actually drive.
       // Declared width + the width-taking `0sb?` wildcard, not a flat_bits-long
       // run of `?` (these buses reach 1024 bits). Same value either way.
-      builder_.create_declare_stmts(name,
-                                    "mut",
-                                    int_max_str(static_cast<int>(flat_bits), false),
-                                    int_min_str(static_cast<int>(flat_bits), false),
-                                    "0sb?");
+      builder_.create_declare_stmts(name, "mut", int_max_str(static_cast<int>(flat_bits), false), int_min_str(static_cast<int>(flat_bits), false), "0sb?");
     }
     clear_pending_loc();
     return true;
@@ -3206,16 +3156,16 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
   // field-level tuple ops, so detuple only ever sees field-level ops.
   if (elem.isStruct()) {
     const auto& st = elem.as<slang::ast::PackedStructType>();
-    Mem_info    mi;
-    mi.lower       = arr.range.lower();
-    mi.upper       = arr.range.upper();
-    mi.descending  = arr.range.isDescending();
-    mi.elem_bits   = ei.bits;
+    Mem_info mi;
+    mi.lower = arr.range.lower();
+    mi.upper = arr.range.upper();
+    mi.descending = arr.range.isDescending();
+    mi.elem_bits = ei.bits;
     mi.elem_signed = false;
-    mi.size        = total;
-    mi.dims        = dims;
-    mi.is_tuple    = true;
-    mi.type_name   = tuple_type_name(elem);
+    mi.size = total;
+    mi.dims = dims;
+    mi.is_tuple = true;
+    mi.type_name = tuple_type_name(elem);
     for (const auto& f : st.membersOfType<slang::ast::FieldSymbol>()) {
       auto fi = tinfo(f.getType());
       mi.fields.push_back({std::string(f.name), static_cast<int64_t>(f.bitOffset), fi.bits, fi.is_signed});
@@ -3227,9 +3177,9 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
     mem_info_.insert_or_assign(&sym, mi);
     mem_syms_.insert(&sym);
 
-    const auto& rec  = mem_info_.at(&sym);
-    auto        name = lname_of(sym);
-    auto&       ln   = *builder_.lnast;
+    const auto& rec = mem_info_.at(&sym);
+    auto name = lname_of(sym);
+    auto& ln = *builder_.lnast;
     set_pending_loc(sym.location);
     emit_tuple_typedef(rec);
     // Verilog nonblocking memory reads see the committed contents, i.e. NO
@@ -3262,18 +3212,18 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
   }
 
   Mem_info mi;
-  mi.lower       = arr.range.lower();
-  mi.upper       = arr.range.upper();
-  mi.descending  = arr.range.isDescending();
-  mi.elem_bits   = ei.bits;
+  mi.lower = arr.range.lower();
+  mi.upper = arr.range.upper();
+  mi.descending = arr.range.isDescending();
+  mi.elem_bits = ei.bits;
   mi.elem_signed = ei.is_signed;
-  mi.size        = total;
-  mi.dims        = dims;
+  mi.size = total;
+  mi.dims = dims;
   mem_info_.insert_or_assign(&sym, mi);  // see the note on the struct branch above
   mem_syms_.insert(&sym);
 
-  auto  name = lname_of(sym);
-  auto& ln   = *builder_.lnast;
+  auto name = lname_of(sym);
+  auto& ln = *builder_.lnast;
   set_pending_loc(sym.location);
   if (is_reg) {
     auto aidx = builder_.add_child(Lnast_ntype::create_attr_set());
@@ -3306,12 +3256,10 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
     mem_decl_init_.insert_or_assign(&sym, ln.add_child(didx, Lnast_node::create_const("nil")));
   } else if (iit != mem_init_vals_.end() && !iit->second.empty()) {
     const auto& vals = iit->second;
-    const bool  uniform
-        = std::all_of(vals.begin(), vals.end(), [&](const auto& kv) { return exactlyEqual(kv.second, vals.begin()->second); });
+    const bool uniform = std::all_of(vals.begin(), vals.end(), [&](const auto& kv) { return exactlyEqual(kv.second, vals.begin()->second); });
     // Every entry written, none outside [0, size): the map's keys are sorted
     // and unique, so its size and its two ends say so.
-    const bool every
-        = static_cast<int64_t>(vals.size()) == mi.size && vals.begin()->first == 0 && vals.rbegin()->first == mi.size - 1;
+    const bool every = static_cast<int64_t>(vals.size()) == mi.size && vals.begin()->first == 0 && vals.rbegin()->first == mi.size - 1;
     if (uniform && every) {
       ln.add_child(didx, Lnast_node::create_const(const_text(vals.begin()->second)));
     } else {
@@ -3393,7 +3341,7 @@ void Slang_context::emit_tuple_typedef(const Mem_info& mi) {
   }
 
   auto ttemp = builder_.create_lnast_tmp();
-  auto ta    = builder_.add_child(Lnast_ntype::create_tuple_add());
+  auto ta = builder_.add_child(Lnast_ntype::create_tuple_add());
   ln.add_child(ta, Lnast_node::create_ref(ttemp));
   for (const auto& f : mi.fields) {
     ln.add_child(ta, Lnast_node::create_ref(f.name));
@@ -3408,13 +3356,12 @@ void Slang_context::emit_tuple_typedef(const Mem_info& mi) {
 // PackedArrayType whose ELEMENT canonical type is itself an integral vector of
 // width > 1. A 1-D packed vector `reg [W-1:0]` has a single-bit element (an
 // element-select is a bit-select) — excluded. Reports N/W/sign/lower on hit.
-bool Slang_context::is_packed_2d_array(const slang::ast::Type& type, int64_t& size, int& elem_bits, bool& elem_signed,
-                                       int64_t& lower) {
+bool Slang_context::is_packed_2d_array(const slang::ast::Type& type, int64_t& size, int& elem_bits, bool& elem_signed, int64_t& lower) {
   const auto& ct = type.getCanonicalType();
   if (!ct.isPackedArray() || ct.kind != slang::ast::SymbolKind::PackedArrayType) {
     return false;
   }
-  const auto& pa   = ct.as<slang::ast::PackedArrayType>();
+  const auto& pa = ct.as<slang::ast::PackedArrayType>();
   const auto& elem = pa.elementType.getCanonicalType();
   // The element must be a >1-bit integral value: a packed vector/array/struct.
   // (A struct element falls through too — but the regfile case is a plain
@@ -3422,10 +3369,10 @@ bool Slang_context::is_packed_2d_array(const slang::ast::Type& type, int64_t& si
   if (!elem.isIntegral() || elem.getBitWidth() <= 1) {
     return false;
   }
-  size        = pa.range.width();
-  elem_bits   = static_cast<int>(elem.getBitWidth());
+  size = pa.range.width();
+  elem_bits = static_cast<int>(elem.getBitWidth());
   elem_signed = elem.isSigned();
-  lower       = pa.range.lower();
+  lower = pa.range.lower();
   return true;
 }
 
@@ -3443,14 +3390,14 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
   declared_.insert(&sym);
 
   if (auto it = bit_regs_.find(&sym); it != bit_regs_.end()) {
-    const auto name           = lname_of(sym);
-    const auto ti             = tinfo(sym.getType());
-    auto       initial        = reg_init_vals_.find(&sym);
-    auto       packed_initial = initial == reg_init_vals_.end() ? Dlop::create_integer(0) : Dlop::from_pyrope(initial->second);
+    const auto name = lname_of(sym);
+    const auto ti = tinfo(sym.getType());
+    auto initial = reg_init_vals_.find(&sym);
+    auto packed_initial = initial == reg_init_vals_.end() ? Dlop::create_integer(0) : Dlop::from_pyrope(initial->second);
     // Same guard the struct-leaf reset split uses: from_pyrope/get_mask_op_opt
     // both answer a NULL spool_ptr on text they cannot parse or slice, and
     // dereferencing that is a crash, not a diagnostic.
-    const bool splittable     = packed_initial && !packed_initial->is_invalid();
+    const bool splittable = packed_initial && !packed_initial->is_invalid();
     if (initial != reg_init_vals_.end() && !splittable) {
       emit_unsupported(sym.location, "unsupported-bit-clock-init", "could not split the power-on value across the register bits");
     }
@@ -3484,10 +3431,10 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
   // shadow's q. The bundle_port_info_ entry is erased so body field accesses
   // route flat (bit-slices of the shadow) instead of tuple ops on the port.
   std::optional<Struct_info> bridge_si;
-  std::string                bridge_port;
-  bool                       flat_bridge = false;
-  auto                       mint_shadow = [&]() {
-    bridge_port      = lname_of(sym);
+  std::string bridge_port;
+  bool flat_bridge = false;
+  auto mint_shadow = [&]() {
+    bridge_port = lname_of(sym);
     sym_lname_[&sym] = unique_suffixed(bridge_port, "_q");
   };
   auto plain_name = [&]() {
@@ -3505,8 +3452,8 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
     bridge_si = std::move(bit->second);
     bundle_port_info_.erase(bit);
     mint_shadow();
-  } else if (output_syms_.contains(&sym) && sym_lname_.contains(&sym) && !options_.struct_port_bundles
-             && struct_port_bundle_ok(sym.getType()) && plain_name()) {
+  } else if (output_syms_.contains(&sym) && sym_lname_.contains(&sym) && !options_.struct_port_bundles && struct_port_bundle_ok(sym.getType())
+             && plain_name()) {
     // M7 parity: the FLAT (graphs) flow gives a reg-driven struct OUTPUT port
     // the SAME `<port>_q` shadow flop + comb bridge as the bundle flow. The
     // qualification is the shared TYPE-ONLY rule, so the pyrope emission and
@@ -3532,20 +3479,20 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
   // plain flat flop (the fall-through below) cannot align with a memory node.
   if (packed_mem_regs_.contains(&sym)) {
     int64_t n = 0, lo = 0;
-    int     w  = 0;
-    bool    sg = false;
+    int w = 0;
+    bool sg = false;
     if (is_packed_2d_array(type, n, w, sg, lo)) {
       Mem_info mi;
-      mi.lower       = lo;
-      mi.elem_bits   = w;
+      mi.lower = lo;
+      mi.elem_bits = w;
       mi.elem_signed = sg;
-      mi.size        = n;
-      mi.is_tuple    = false;
+      mi.size = n;
+      mi.is_tuple = false;
       mem_info_.emplace(&sym, mi);
       mem_syms_.insert(&sym);  // NOT flat_port_syms_: this routes via store/tuple_get
 
-      auto  name = lname_of(sym);
-      auto& ln   = *builder_.lnast;
+      auto name = lname_of(sym);
+      auto& ln = *builder_.lnast;
       set_pending_loc(sym.location);
       // Verilog nonblocking memory reads see old (committed) contents, and that
       // value is DEFINED, not x: ordering="old" (fwd=0, undef=0).
@@ -3588,20 +3535,18 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
     }
   }
   if (!type.isIntegral() && !(type.isStruct() && bit_layout_type(type))) {
-    emit_unsupported(sym.location,
-                     "unsupported-var-type",
-                     std::string("variable '") + std::string(sym.name) + "' has a non-integral type");
+    emit_unsupported(sym.location, "unsupported-var-type", std::string("variable '") + std::string(sym.name) + "' has a non-integral type");
     return;
   }
 
-  auto        ti      = tinfo(type);
+  auto ti = tinfo(type);
   // A partially-registered var declares its FLOP under the shadow name; the
   // symbol's own name is the combinational composite declared right after.
-  auto        name    = reg_net_of(sym);
+  auto name = reg_net_of(sym);
   // A level-sensitive latch var lowers to Ntype_op::Latch (mode "latch"); it has
   // no clock/reset — its enable (transparency condition) and din are wired by
   // tolg's finalize_regs from the body's if-merge.
-  const char* mode    = latch_syms_.contains(&sym) ? "latch" : "reg";
+  const char* mode = latch_syms_.contains(&sym) ? "latch" : "reg";
   std::string initial = "nil";
   if (!latch_syms_.contains(&sym)) {
     if (auto it = reg_init_vals_.find(&sym); it != reg_init_vals_.end()) {
@@ -3609,17 +3554,14 @@ void Slang_context::declare_reg(const slang::ast::ValueSymbol& sym) {
     }
   }
   set_pending_loc(sym.location);
-  builder_.create_declare_stmts(name,
-                                mode,
-                                int_max_str(ti.bits, ti.is_signed),
-                                int_min_str(ti.bits, ti.is_signed),
+  builder_.create_declare_stmts(name, mode, int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed),
                                 initial);  // reset/power-on attributes are emitted after the source processes are classified
   if (partial_reg_shadow_.contains(&sym)) {
     // Continuous slices and flop slices form one order-independent value.
     // Keep the write accumulator separate so a clocked reader emitted before
     // a continuous driver still observes that driver's resolved value.
-    const auto composite  = lname_of(sym);
-    const auto tmp        = unique_suffixed(composite, "__composite");
+    const auto composite = lname_of(sym);
+    const auto tmp = unique_suffixed(composite, "__composite");
     wire_split_tmp_[&sym] = tmp;
     builder_.create_declare_stmts(tmp, "mut", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
     builder_.create_assign_stmts(tmp, name);
@@ -3672,13 +3614,11 @@ void Slang_context::declare_value_symbol(const slang::ast::ValueSymbol& sym, boo
     return;
   }
   if (!type.isIntegral() && !(type.isStruct() && bit_layout_type(type))) {
-    emit_unsupported(sym.location,
-                     "unsupported-var-type",
-                     std::string("variable '") + std::string(sym.name) + "' has a non-integral type");
+    emit_unsupported(sym.location, "unsupported-var-type", std::string("variable '") + std::string(sym.name) + "' has a non-integral type");
     return;
   }
 
-  auto ti   = tinfo(type);
+  auto ti = tinfo(type);
   auto name = lname_of(sym);
 
   // 2c-wire — a net in a combinational dependency cycle is a `wire`: its single
@@ -3755,17 +3695,15 @@ bool Slang_context::whole_copied_selfref_pattern(const slang::ast::ValueSymbol& 
     }
     size_t n_elems = 0;
     switch (r->kind) {
-      case slang::ast::ExpressionKind::SimpleAssignmentPattern:
-        n_elems = r->as<slang::ast::SimpleAssignmentPatternExpression>().elements().size();
-        break;
+      case slang::ast::ExpressionKind::SimpleAssignmentPattern: n_elems = r->as<slang::ast::SimpleAssignmentPatternExpression>().elements().size(); break;
       case slang::ast::ExpressionKind::StructuredAssignmentPattern:
         n_elems = r->as<slang::ast::StructuredAssignmentPatternExpression>().elements().size();
         break;
       default: break;
     }
     if (n_elems > 0) {
-      const auto& ct       = sym.getType().getCanonicalType();
-      size_t      n_fields = 0;
+      const auto& ct = sym.getType().getCanonicalType();
+      size_t n_fields = 0;
       if (ct.isStruct()) {
         for ([[maybe_unused]] const auto& f : ct.as<slang::ast::PackedStructType>().membersOfType<slang::ast::FieldSymbol>()) {
           ++n_fields;
@@ -3773,7 +3711,7 @@ bool Slang_context::whole_copied_selfref_pattern(const slang::ast::ValueSymbol& 
       }
       if (n_elems == n_fields) {  // assign_struct_whole's pattern branch will split per leaf
         absl::flat_hash_set<const slang::ast::ValueSymbol*> visiting;
-        Driver_read_cache                                   cache;
+        Driver_read_cache cache;
         ok = driver_reads_target(*drv, sym, visiting, cache, 0);
       }
     }
@@ -3939,11 +3877,11 @@ bool Slang_context::struct_port_bundle_ok(const slang::ast::Type& t) {
 // double-counts. Gated by struct_port_bundle_ok, which vets the same nesting.
 std::vector<Slang_context::Struct_info::Field> Slang_context::struct_port_fields(const slang::ast::Type& t) {
   std::vector<Struct_info::Field> out;
-  const auto&                     ct = t.getCanonicalType();
+  const auto& ct = t.getCanonicalType();
   if (ct.isPackedArray()) {
-    const auto*                     elem  = ct.getArrayElementType();
-    auto                            ti    = tinfo(*elem);
-    const int                       count = ti.bits > 0 ? static_cast<int>(ct.getBitWidth()) / ti.bits : 0;
+    const auto* elem = ct.getArrayElementType();
+    auto ti = tinfo(*elem);
+    const int count = ti.bits > 0 ? static_cast<int>(ct.getBitWidth()) / ti.bits : 0;
     std::vector<Struct_info::Field> element_fields;
     if (elem->getCanonicalType().isStruct()) {
       element_fields = struct_port_fields(*elem);
@@ -3961,8 +3899,8 @@ std::vector<Slang_context::Struct_info::Field> Slang_context::struct_port_fields
   auto collect = [&out](auto&& self, const slang::ast::Type& ty, std::string_view prefix, int64_t base_off) -> void {
     const auto& st = ty.getCanonicalType().as<slang::ast::PackedStructType>();
     for (const auto& f : st.membersOfType<slang::ast::FieldSymbol>()) {
-      std::string nm  = prefix.empty() ? std::string(f.name) : absl::StrCat(prefix, ".", f.name);
-      const auto  off = base_off + static_cast<int64_t>(f.bitOffset);
+      std::string nm = prefix.empty() ? std::string(f.name) : absl::StrCat(prefix, ".", f.name);
+      const auto off = base_off + static_cast<int64_t>(f.bitOffset);
       const auto& fct = f.getType().getCanonicalType();
       if (fct.isStruct() && fct.isIntegral()) {
         self(self, f.getType(), nm, off);
@@ -4001,8 +3939,7 @@ bool Slang_context::bundle_port_qualifies(const slang::ast::PortSymbol& port, st
       return false;
     }
   }
-  return struct_port_bundle_ok(port.getType())
-         || vector_bundle_ports_.contains(absl::StrCat(owner_def, "\x1f", std::string(port.name)));
+  return struct_port_bundle_ok(port.getType()) || vector_bundle_ports_.contains(absl::StrCat(owner_def, "\x1f", std::string(port.name)));
 }
 
 const Slang_context::Struct_info* Slang_context::bundle_port_of(const slang::ast::Symbol& sym) const {
@@ -4033,11 +3970,11 @@ std::string Slang_context::read_bundle_port_whole(const slang::ast::ValueSymbol&
   if (it == bundle_port_info_.end()) {
     return "0";
   }
-  const auto  fields = it->second.fields;  // copy: builder calls can rehash the map
-  auto        base   = bundle_port_read_base(sym);
+  const auto fields = it->second.fields;  // copy: builder calls can rehash the map
+  auto base = bundle_port_read_base(sym);
   std::string acc;
   for (const auto& f : fields) {
-    auto raw    = read_leaf(absl::StrCat(base, ".", f.name));
+    auto raw = read_leaf(absl::StrCat(base, ".", f.name));
     auto placed = to_pattern(raw, f.bits, f.is_signed);
     if (f.off != 0) {
       placed = builder_.create_shl_stmts(placed, std::to_string(f.off));
@@ -4064,7 +4001,7 @@ void Slang_context::collect_struct_pattern_assigns(const slang::ast::Scope& scop
       if (as.kind != ExpressionKind::Assignment) {
         continue;
       }
-      const auto&                   ae  = as.as<slang::ast::AssignmentExpression>();
+      const auto& ae = as.as<slang::ast::AssignmentExpression>();
       const slang::ast::Expression* lhs = &ae.left();
       while (lhs->kind == ExpressionKind::Conversion) {
         lhs = &lhs->as<slang::ast::ConversionExpression>().operand();
@@ -4073,8 +4010,7 @@ void Slang_context::collect_struct_pattern_assigns(const slang::ast::Scope& scop
       while (rhs->kind == ExpressionKind::Conversion) {
         rhs = &rhs->as<slang::ast::ConversionExpression>().operand();
       }
-      const bool is_pat = rhs->kind == ExpressionKind::SimpleAssignmentPattern
-                          || rhs->kind == ExpressionKind::StructuredAssignmentPattern
+      const bool is_pat = rhs->kind == ExpressionKind::SimpleAssignmentPattern || rhs->kind == ExpressionKind::StructuredAssignmentPattern
                           || rhs->kind == ExpressionKind::ReplicatedAssignmentPattern;
       if (is_pat && lhs->kind == ExpressionKind::NamedValue) {
         struct_use_[&lhs->as<slang::ast::NamedValueExpression>().symbol].pattern_assigned = true;
@@ -4095,7 +4031,7 @@ void Slang_context::collect_struct_pattern_assigns(const slang::ast::Scope& scop
 void Slang_context::declare_struct_leaves(const slang::ast::ValueSymbol& sym) {
   const auto& st = sym.getType().getCanonicalType().as<slang::ast::PackedStructType>();
   Struct_info si;
-  si.is_wire  = wire_syms_.contains(&sym);
+  si.is_wire = wire_syms_.contains(&sym);
   // A REAL tuple only when it is cyclic (wire), ALL-SCALAR — upass.detuple cannot
   // split a NESTED struct field (it defers the whole bundle), so a struct with a
   // struct-typed field keeps the flat-leaf form and its field accesses bit-slice
@@ -4103,8 +4039,8 @@ void Slang_context::declare_struct_leaves(const slang::ast::ValueSymbol& sym) {
   // detuple can split it. An instance-output net or a whole-expression-driven
   // struct is not pattern-assigned and stays flat.
   si.is_tuple = si.is_wire && struct_is_all_scalar(sym) && struct_use_of(sym).pattern_assigned;
-  auto  base  = lname_of(sym);
-  auto& ln    = *builder_.lnast;
+  auto base = lname_of(sym);
+  auto& ln = *builder_.lnast;
   set_pending_loc(sym.location);
   // A cyclic (wire) struct is emitted as a REAL tuple — `declare(io, prim_type_none,
   // wire)` + a dotted `type_spec(io.field)` per field — which upass.detuple splits
@@ -4144,8 +4080,8 @@ void Slang_context::declare_struct_leaves(const slang::ast::ValueSymbol& sym) {
       // read_fcsr_as_frm in a decode case arm).
       auto leaf = absl::StrCat(base, ".", std::string(f.name));
       builder_.create_declare_stmts(leaf, "mut", "", "");
-      const auto* psc      = sym.getParentScope();
-      const bool  fn_local = psc != nullptr && psc->asSymbol().kind == slang::ast::SymbolKind::Subroutine;
+      const auto* psc = sym.getParentScope();
+      const bool fn_local = psc != nullptr && psc->asSymbol().kind == slang::ast::SymbolKind::Subroutine;
       if (!fn_local) {
         if (fi.is_signed) {
           builder_.create_assign_stmts(leaf, "0sb?");
@@ -4164,7 +4100,7 @@ void Slang_context::declare_struct_leaves(const slang::ast::ValueSymbol& sym) {
 // field-store shape, rewritten to `store(io.field, value)`).
 void Slang_context::emit_struct_field_set(const std::string& base, const std::string& field, const std::string& value) {
   auto& ln = *builder_.lnast;
-  auto  st = builder_.add_child(Lnast_ntype::create_store());
+  auto st = builder_.add_child(Lnast_ntype::create_store());
   ln.add_child(st, Lnast_node::create_ref(base));
   ln.add_child(st, Lnast_node::create_const(field));
   builder_.add_value_child_pub(st, value);
@@ -4173,9 +4109,9 @@ void Slang_context::emit_struct_field_set(const std::string& base, const std::st
 // A field READ of a wire-tuple struct: `tuple_get(tmp, io, 'field')` → temp (the
 // detuple field-read shape, rewritten to `tmp = io.field`).
 std::string Slang_context::read_struct_field_get(const std::string& base, const std::string& field) {
-  auto& ln  = *builder_.lnast;
-  auto  tg  = builder_.add_child(Lnast_ntype::create_tuple_get());
-  auto  tmp = builder_.create_lnast_tmp();
+  auto& ln = *builder_.lnast;
+  auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
+  auto tmp = builder_.create_lnast_tmp();
   ln.add_child(tg, Lnast_node::create_ref(tmp));
   ln.add_child(tg, Lnast_node::create_ref(base));
   ln.add_child(tg, Lnast_node::create_const(field));
@@ -4184,7 +4120,7 @@ std::string Slang_context::read_struct_field_get(const std::string& base, const 
 
 void Slang_context::emit_leaf_store(const std::string& leaf, const std::string& value) {
   auto& ln = *builder_.lnast;
-  auto  st = builder_.add_child(Lnast_ntype::create_store());
+  auto st = builder_.add_child(Lnast_ntype::create_store());
   ln.add_child(st, Lnast_node::create_ref(leaf));
   builder_.add_value_child_pub(st, value);
 }
@@ -4194,9 +4130,9 @@ std::string Slang_context::read_leaf(const std::string& leaf) {
   // — the same read shape the SSA port-flatten emits. The temp is a plain
   // single-level name, so a consumer (op operand OR `create_assign_stmts`) never
   // re-splits the dotted leaf path.
-  auto& ln  = *builder_.lnast;
-  auto  tmp = builder_.create_lnast_tmp();
-  auto  st  = builder_.add_child(Lnast_ntype::create_store());
+  auto& ln = *builder_.lnast;
+  auto tmp = builder_.create_lnast_tmp();
+  auto st = builder_.add_child(Lnast_ntype::create_store());
   ln.add_child(st, Lnast_node::create_ref(tmp));
   ln.add_child(st, Lnast_node::create_ref(leaf));
   return tmp;
@@ -4212,13 +4148,13 @@ std::string Slang_context::read_struct_whole(const slang::ast::ValueSymbol& sym)
   if (it == struct_var_info_.end()) {
     return "0";
   }
-  auto        base     = lname_of(sym);
-  const bool  is_tuple = it->second.is_tuple;
+  auto base = lname_of(sym);
+  const bool is_tuple = it->second.is_tuple;
   std::string acc;
   for (const auto& f : it->second.fields) {
     // Read each field per the struct's representation (tuple_get for a real
     // tuple, flat leaf copy otherwise), then place it at its bit offset.
-    auto raw    = is_tuple ? read_struct_field_get(base, f.name) : read_leaf(absl::StrCat(base, ".", f.name));
+    auto raw = is_tuple ? read_struct_field_get(base, f.name) : read_leaf(absl::StrCat(base, ".", f.name));
     auto placed = to_pattern(raw, f.bits, f.is_signed);
     if (f.off != 0) {
       placed = builder_.create_shl_stmts(placed, std::to_string(f.off));
@@ -4235,8 +4171,8 @@ namespace {
 // `wire` net that is stored more than once cannot be a single-driver wire and
 // needs the mut+wire split (wire_split_tmp_).
 struct Store_counter : public slang::ast::ASTVisitor<Store_counter, slang::ast::VisitFlags::AllGood> {
-  absl::flat_hash_map<const slang::ast::ValueSymbol*, int>* counts  = nullptr;
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>*      partial = nullptr;  // any bit-slice/field/element store
+  absl::flat_hash_map<const slang::ast::ValueSymbol*, int>* counts = nullptr;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*>* partial = nullptr;  // any bit-slice/field/element store
 
   void note(const slang::ast::Expression& l) {
     const slang::ast::Expression* e = &l;
@@ -4320,11 +4256,9 @@ struct Dep_collector : public slang::ast::ASTVisitor<Dep_collector, slang::ast::
 
   void note_lhs(const slang::ast::Expression& lhs) {
     switch (lhs.kind) {
-      case ExpressionKind::NamedValue:
-      case ExpressionKind::HierarchicalValue:
-        writes.insert(&interface_signal(lhs.as<slang::ast::ValueExpressionBase>().symbol));
-        return;
-      case ExpressionKind::Conversion: note_lhs(lhs.as<slang::ast::ConversionExpression>().operand()); return;
+      case ExpressionKind::NamedValue       :
+      case ExpressionKind::HierarchicalValue: writes.insert(&interface_signal(lhs.as<slang::ast::ValueExpressionBase>().symbol)); return;
+      case ExpressionKind::Conversion       : note_lhs(lhs.as<slang::ast::ConversionExpression>().operand()); return;
       case ExpressionKind::Concatenation:
         for (const auto* op : lhs.as<slang::ast::ConcatenationExpression>().operands()) {
           note_lhs(*op);
@@ -4451,11 +4385,11 @@ bool Slang_context::inout_port_driven(const slang::ast::PortSymbol& port) {
   if (const auto it = inout_driven_.find(&port); it != inout_driven_.end()) {
     return it->second;
   }
-  bool        driven = false;
-  const auto* net    = port.internalSymbol;
+  bool driven = false;
+  const auto* net = port.internalSymbol;
   if (net != nullptr && slang::ast::ValueSymbol::isKind(net->kind)) {
-    const auto*                                   sym = &net->as<slang::ast::ValueSymbol>();
-    Dep_collector                                 dc;
+    const auto* sym = &net->as<slang::ast::ValueSymbol>();
+    Dep_collector dc;
     std::function<void(const slang::ast::Scope&)> walk = [&](const slang::ast::Scope& scope) {
       for (const auto& member : scope.members()) {
         if (dc.writes.contains(sym)) {
@@ -4467,8 +4401,7 @@ bool Slang_context::inout_port_driven(const slang::ast::PortSymbol& port) {
           case SymbolKind::Instance:
             for (const auto* conn : member.as<slang::ast::InstanceSymbol>().getPortConnections()) {
               const auto* expr = conn->getExpression();
-              if (expr == nullptr || conn->port.kind != SymbolKind::Port
-                  || !port_is_output(conn->port.as<slang::ast::PortSymbol>())) {
+              if (expr == nullptr || conn->port.kind != SymbolKind::Port || !port_is_output(conn->port.as<slang::ast::PortSymbol>())) {
                 continue;
               }
               if (const auto* assign = expr->as_if<slang::ast::AssignmentExpression>()) {
@@ -4512,8 +4445,7 @@ bool Slang_context::inout_port_driven(const slang::ast::PortSymbol& port) {
 // independent) read through the wrong driver (the forwarding mux), miscompiling
 // every consumer of that stage register's output (e.g. io_dmem_address reading a
 // don't-care instead of the ex/mem result).
-static void collect_state_outputs(const slang::ast::InstanceSymbol&               inst,
-                                  absl::flat_hash_set<const slang::ast::Symbol*>& ext_nets) {
+static void collect_state_outputs(const slang::ast::InstanceSymbol& inst, absl::flat_hash_set<const slang::ast::Symbol*>& ext_nets) {
   // The INSTANCE's own body (NOT getCanonicalBody) so the reg set computed below
   // and this instance's port.internalSymbol reference the same per-instance
   // symbols. With the canonical (first-instance) body, every non-first instance
@@ -4530,8 +4462,8 @@ static void collect_state_outputs(const slang::ast::InstanceSymbol&             
     if (member.kind != SymbolKind::ProceduralBlock) {
       continue;
     }
-    const auto& pbs           = member.as<slang::ast::ProceduralBlockSymbol>();
-    const bool  is_state_proc = pbs.procedureKind == slang::ast::ProceduralBlockKind::AlwaysLatch || edge_trigger_count(pbs) > 0;
+    const auto& pbs = member.as<slang::ast::ProceduralBlockSymbol>();
+    const bool is_state_proc = pbs.procedureKind == slang::ast::ProceduralBlockKind::AlwaysLatch || edge_trigger_count(pbs) > 0;
     if (!is_state_proc) {
       continue;
     }
@@ -4553,7 +4485,7 @@ static void collect_state_outputs(const slang::ast::InstanceSymbol&             
     if (as.kind != ExpressionKind::Assignment) {
       continue;
     }
-    const auto& ae  = as.as<slang::ast::AssignmentExpression>();
+    const auto& ae = as.as<slang::ast::AssignmentExpression>();
     const auto* lhs = lhs_base_symbol(ae.left());
     if (lhs == nullptr) {
       continue;
@@ -4562,8 +4494,7 @@ static void collect_state_outputs(const slang::ast::InstanceSymbol&             
     while (rhs->kind == ExpressionKind::Conversion) {
       rhs = &rhs->as<slang::ast::ConversionExpression>().operand();
     }
-    if (rhs->kind == ExpressionKind::NamedValue
-        && regs.contains(&interface_signal(rhs->as<slang::ast::ValueExpressionBase>().symbol))) {
+    if (rhs->kind == ExpressionKind::NamedValue && regs.contains(&interface_signal(rhs->as<slang::ast::ValueExpressionBase>().symbol))) {
       reg_driven.insert(lhs);
     }
   }
@@ -4597,9 +4528,9 @@ static void collect_state_outputs(const slang::ast::InstanceSymbol&             
 // Constant first-dimension selects identify disjoint portions of the same
 // packed/unpacked array. Keep whole or dynamic reads conservative.
 struct Element_reads : public slang::ast::ASTVisitor<Element_reads, slang::ast::VisitFlags::AllGood> {
-  std::function<std::optional<int64_t>(const slang::ast::Expression&)>              eval;
+  std::function<std::optional<int64_t>(const slang::ast::Expression&)> eval;
   absl::flat_hash_map<const slang::ast::ValueSymbol*, absl::flat_hash_set<int64_t>> elements;
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>                               whole;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> whole;
 
   void handle(const slang::ast::NamedValueExpression& e) { whole.insert(&e.symbol); }
   void handle(const slang::ast::HierarchicalValueExpression& e) { whole.insert(&e.symbol); }
@@ -4619,13 +4550,13 @@ struct Element_reads : public slang::ast::ASTVisitor<Element_reads, slang::ast::
 void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // ── pass 1: collect drivers (recursing through generate blocks) ───────────
   struct Driver {
-    const slang::ast::Symbol*                           member = nullptr;
-    std::string                                         prefix{};  // genblk name prefix at collection point
+    const slang::ast::Symbol* member = nullptr;
+    std::string prefix{};  // genblk name prefix at collection point
     absl::flat_hash_set<const slang::ast::ValueSymbol*> reads{};
     absl::flat_hash_set<const slang::ast::ValueSymbol*> writes{};
     // UninstantiatedDef (blackbox) only: inferred per-connection direction,
     // aligned with getPortConnections() (see the inference pass below).
-    std::vector<bool>                                   bb_outs{};
+    std::vector<bool> bb_outs{};
     // Subset of `reads` that is a GENUINE read (see Dep_collector::rhs_reads).
     // Left empty for driver kinds that do not collect it, which keeps them out
     // of the driver-order check below.
@@ -4634,23 +4565,23 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     // partial continuous assignments only have the unsupported cross-iteration
     // ordering ambiguity in that context; ordinary source-level split drivers
     // retain their source order.
-    bool                                                in_generate_loop = false;
+    bool in_generate_loop = false;
   };
   // Every set/vector default-constructs empty, so a construction site names only
   // `member` and `prefix` -- adding a field must not mean editing five brace
   // lists again (this struct grew one and all five had to change).
-  std::vector<Driver>                                 drivers;
-  std::vector<size_t>                                 unknown_idx;  // drivers[] entries that are blackbox instances
+  std::vector<Driver> drivers;
+  std::vector<size_t> unknown_idx;  // drivers[] entries that are blackbox instances
   // External nets driven by pure flop/latch state outputs; reads of them are
   // order-free (see collect_state_outputs) so pass 2 skips their back-edges.
-  absl::flat_hash_set<const slang::ast::Symbol*>      seq_out_nets;
+  absl::flat_hash_set<const slang::ast::Symbol*> seq_out_nets;
   // Ordinary (non-generated) partial continuous drivers that read sibling
   // slices of the same net. Their RHS must read the resolved wire while their
   // LHS writes the split accumulator; see emit_driver below.
   absl::flat_hash_set<const slang::ast::ValueSymbol*> resolved_cont_selfrefs;
-  size_t                                              generate_loop_depth = 0;
+  size_t generate_loop_depth = 0;
   // Variables whose declaration initializer is not a register's power-on value.
-  std::vector<const slang::ast::VariableSymbol*>      initialized_vars;
+  std::vector<const slang::ast::VariableSymbol*> initialized_vars;
 
   std::function<void(const slang::ast::Scope&)> collect = [&](const slang::ast::Scope& sc) {
     for (const auto& member : sc.members()) {
@@ -4661,23 +4592,23 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         case SymbolKind::TypeParameter    :
         case SymbolKind::TypeAlias        :
         case SymbolKind::TransparentMember:
-        case SymbolKind::EmptyMember:
-        case SymbolKind::Genvar:
-        case SymbolKind::StatementBlock:  // lowered where referenced (slang puts them next to procedures)
-        case SymbolKind::Subroutine:      // bodies fold at call sites or are diagnosed there
-        case SymbolKind::ElabSystemTask:  // $info/$warning/$error handled by slang itself
-        case SymbolKind::WildcardImport:  // `import pkg::*` — slang already resolved the names
-        case SymbolKind::ExplicitImport:  // `import pkg::sym` — ditto
-        case SymbolKind::Modport:         // interface modport view; not codegen-relevant here
-        case SymbolKind::AssertionPort:   // property/sequence formal args
-        case SymbolKind::Sequence:        // named sequences (assertion-only, not synthesized)
-        case SymbolKind::Property:        // named properties (assertion-only, not synthesized)
+        case SymbolKind::EmptyMember      :
+        case SymbolKind::Genvar           :
+        case SymbolKind::StatementBlock   :  // lowered where referenced (slang puts them next to procedures)
+        case SymbolKind::Subroutine       :  // bodies fold at call sites or are diagnosed there
+        case SymbolKind::ElabSystemTask   :  // $info/$warning/$error handled by slang itself
+        case SymbolKind::WildcardImport   :  // `import pkg::*` — slang already resolved the names
+        case SymbolKind::ExplicitImport   :  // `import pkg::sym` — ditto
+        case SymbolKind::Modport          :  // interface modport view; not codegen-relevant here
+        case SymbolKind::AssertionPort    :  // property/sequence formal args
+        case SymbolKind::Sequence         :  // named sequences (assertion-only, not synthesized)
+        case SymbolKind::Property         :  // named properties (assertion-only, not synthesized)
           break;
 
         case SymbolKind::Net: {
           const auto& ns = member.as<slang::ast::NetSymbol>();
           if (const auto* expr = ns.getInitializer()) {
-            Driver        d{.member = &member, .prefix = genblk_prefix_};
+            Driver d{.member = &member, .prefix = genblk_prefix_};
             Dep_collector dc;
             expr->visit(dc);
             d.reads = std::move(dc.reads);
@@ -4698,23 +4629,23 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         }
 
         case SymbolKind::ContinuousAssign: {
-          Driver        d{.member = &member, .prefix = genblk_prefix_};
+          Driver d{.member = &member, .prefix = genblk_prefix_};
           Dep_collector dc;
           member.as<slang::ast::ContinuousAssignSymbol>().getAssignment().visit(dc);
-          d.reads            = std::move(dc.reads);
-          d.writes           = std::move(dc.writes);
-          d.rhs_reads        = std::move(dc.rhs_reads);
+          d.reads = std::move(dc.reads);
+          d.writes = std::move(dc.writes);
+          d.rhs_reads = std::move(dc.rhs_reads);
           d.in_generate_loop = generate_loop_depth != 0;
           drivers.push_back(std::move(d));
           break;
         }
 
         case SymbolKind::ProceduralBlock: {
-          Driver        d{.member = &member, .prefix = genblk_prefix_};
+          Driver d{.member = &member, .prefix = genblk_prefix_};
           Dep_collector dc;
           member.as<slang::ast::ProceduralBlockSymbol>().getBody().visit(dc);
-          d.reads     = std::move(dc.reads);
-          d.writes    = std::move(dc.writes);
+          d.reads = std::move(dc.reads);
+          d.writes = std::move(dc.writes);
           d.rhs_reads = std::move(dc.rhs_reads);
           drivers.push_back(std::move(d));
           break;
@@ -4722,17 +4653,15 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
 
         case SymbolKind::PrimitiveInstance: {
           const auto& primitive = member.as<slang::ast::PrimitiveInstanceSymbol>();
-          const auto  name      = primitive.primitiveType.name;
-          const bool  buffer    = name == "buf" || name == "not";
+          const auto name = primitive.primitiveType.name;
+          const bool buffer = name == "buf" || name == "not";
           if (primitive.primitiveType.primitiveKind == slang::ast::PrimitiveSymbol::UserDefined
               || (!buffer && name != "and" && name != "nand" && name != "or" && name != "nor" && name != "xor" && name != "xnor")) {
-            emit_unsupported(member.location,
-                             "unsupported-primitive",
-                             std::string("primitive '") + std::string(name) + "' is not supported by --reader slang");
+            emit_unsupported(member.location, "unsupported-primitive", std::string("primitive '") + std::string(name) + "' is not supported by --reader slang");
             break;
           }
-          Driver       d{.member = &member, .prefix = genblk_prefix_};
-          const auto   ports   = primitive.getPortConnections();
+          Driver d{.member = &member, .prefix = genblk_prefix_};
+          const auto ports = primitive.getPortConnections();
           const size_t outputs = buffer ? ports.size() - 1 : 1;
           for (size_t i = 0; i < ports.size(); ++i) {
             Dep_collector dc;
@@ -4760,8 +4689,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           Driver d{.member = &member, .prefix = genblk_prefix_};
           for (const auto* conn : member.as<slang::ast::InstanceSymbol>().getPortConnections()) {
             if (conn->port.kind == SymbolKind::InterfacePort) {
-              for (const auto& leaf :
-                   interface_port_leaves(conn->port.as<slang::ast::InterfacePortSymbol>(), conn->getIfaceConn())) {
+              for (const auto& leaf : interface_port_leaves(conn->port.as<slang::ast::InterfacePortSymbol>(), conn->getIfaceConn())) {
                 (leaf.output ? d.writes : d.reads).insert(leaf.signal);
               }
               continue;
@@ -4802,12 +4730,11 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         }
 
         case SymbolKind::GenerateBlockArray: {
-          const auto& arr          = member.as<slang::ast::GenerateBlockArraySymbol>();
-          auto        saved_prefix = genblk_prefix_;
+          const auto& arr = member.as<slang::ast::GenerateBlockArraySymbol>();
+          auto saved_prefix = genblk_prefix_;
           ++generate_loop_depth;
           for (const auto* entry : arr.entries) {
-            std::string idx_txt
-                = entry->arrayIndex != nullptr ? entry->arrayIndex->toString() : std::to_string(entry->constructIndex);
+            std::string idx_txt = entry->arrayIndex != nullptr ? entry->arrayIndex->toString() : std::to_string(entry->constructIndex);
             genblk_prefix_ = absl::StrCat(saved_prefix, arr.getExternalName(), "_", idx_txt, "_");
             collect(*entry);
           }
@@ -4838,10 +4765,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           // pass below); otherwise a typo'd module name stays a clean error.
           const auto& ud = member.as<slang::ast::UninstantiatedDefSymbol>();
           if (!options_.blackbox_unknown || ud.isChecker()) {
-            emit_unsupported(member.location,
-                             "unknown-module",
-                             std::string("instance '") + std::string(member.name)
-                                 + "' refers to an unknown module (no definition in this compile)",
+            emit_unsupported(member.location, "unknown-module",
+                             std::string("instance '") + std::string(member.name) + "' refers to an unknown module (no definition in this compile)",
                              "provide the module source, or pass --ignore-unknown-modules to keep it as a blackbox "
                              "instance (pyrope emission imports it)");
             break;
@@ -4852,10 +4777,9 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         }
 
         default:
-          emit_unsupported(member.location,
-                           "unsupported-member",
-                           std::string("module member '") + std::string(member.name) + "' (kind "
-                               + std::string(slang::ast::toString(member.kind)) + ") is not supported by --reader slang");
+          emit_unsupported(member.location, "unsupported-member",
+                           std::string("module member '") + std::string(member.name) + "' (kind " + std::string(slang::ast::toString(member.kind))
+                               + ") is not supported by --reader slang");
       }
     }
   };
@@ -4905,29 +4829,28 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     };
 
     for (size_t k : unknown_idx) {
-      auto&       d     = drivers[k];
-      const auto& ud    = d.member->as<slang::ast::UninstantiatedDefSymbol>();
-      auto        conns = ud.getPortConnections();
-      auto        names = ud.getPortNames();
+      auto& d = drivers[k];
+      const auto& ud = d.member->as<slang::ast::UninstantiatedDefSymbol>();
+      auto conns = ud.getPortConnections();
+      auto names = ud.getPortNames();
       d.bb_outs.assign(conns.size(), false);
       for (size_t i = 0; i < conns.size(); ++i) {
         const auto* pe = unknown_conn_expr(conns[i]);
         if (pe == nullptr) {
           continue;
         }
-        const auto&                                 expr = *pe;
+        const auto& expr = *pe;
         std::vector<const slang::ast::ValueSymbol*> roots;
-        const bool                                  is_lvalue = lvalue_roots(expr, roots) && !roots.empty();
+        const bool is_lvalue = lvalue_roots(expr, roots) && !roots.empty();
 
-        const std::string pname     = i < names.size() && !names[i].empty() ? std::string(names[i]) : std::to_string(i);
-        auto              conn_desc = [&]() {
-          return std::string("port '") + pname + "' of blackbox instance '" + std::string(ud.name) + "' ('"
-                 + std::string(ud.definitionName) + "')";
+        const std::string pname = i < names.size() && !names[i].empty() ? std::string(names[i]) : std::to_string(i);
+        auto conn_desc = [&]() {
+          return std::string("port '") + pname + "' of blackbox instance '" + std::string(ud.name) + "' ('" + std::string(ud.definitionName) + "')";
         };
 
-        bool                                       in_conf  = !is_lvalue;  // a computed rvalue can only be an input
-        bool                                       out_conf = false;
-        const slang::ast::UninstantiatedDefSymbol* bb_peer  = nullptr;
+        bool in_conf = !is_lvalue;  // a computed rvalue can only be an input
+        bool out_conf = false;
+        const slang::ast::UninstantiatedDefSymbol* bb_peer = nullptr;
         for (const auto* r : roots) {
           if (input_syms_.contains(r) || driven.contains(r)) {
             in_conf = true;
@@ -4942,20 +4865,14 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         if (in_conf) {  // a written net cannot be a blackbox output
           is_out = false;
           if (out_conf) {
-            emit_warning(expr.sourceRange,
-                         "unknown-module-dir-guess",
-                         "io",
-                         "mixed direction evidence for " + conn_desc()
-                             + " (parts of the connection are written, parts only read) — assuming an input");
+            emit_warning(expr.sourceRange, "unknown-module-dir-guess", "io",
+                         "mixed direction evidence for " + conn_desc() + " (parts of the connection are written, parts only read) — assuming an input");
           }
         } else if (bb_peer != nullptr) {
           is_out = false;
-          emit_warning(expr.sourceRange,
-                       "unknown-module-dir-guess",
-                       "io",
+          emit_warning(expr.sourceRange, "unknown-module-dir-guess", "io",
                        "direction of " + conn_desc() + " cannot be inferred: the net only connects blackboxes — assuming '"
-                           + std::string(bb_peer->definitionName) + "' (instance '" + std::string(bb_peer->name)
-                           + "') drives it and this is an input");
+                           + std::string(bb_peer->definitionName) + "' (instance '" + std::string(bb_peer->name) + "') drives it and this is an input");
         } else if (out_conf) {
           is_out = true;
         } else {
@@ -5004,11 +4921,10 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // only, and only a known constant; anything else keeps the old diagnostic.
   for (const auto* vs : initialized_vars) {
     bool constant = false;
-    if (!writers_of.contains(vs) && !reg_syms_.contains(vs) && !input_syms_.contains(vs) && !output_syms_.contains(vs)
-        && is_plain_scalar_net(*vs)) {
+    if (!writers_of.contains(vs) && !reg_syms_.contains(vs) && !input_syms_.contains(vs) && !output_syms_.contains(vs) && is_plain_scalar_net(*vs)) {
       if (auto cv = try_eval_const_net(*vs->getInitializer()); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
         undriven_init_[vs] = const_text(cv->integer());
-        constant           = true;
+        constant = true;
       }
     }
     // A combinational driver (an `always @(*)` or continuous assign; LiteX gives every comb-assigned reg an
@@ -5016,9 +4932,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     // ignoring it is exact, not a loss worth a warning (Yosys drops it silently too).
     const bool comb_driven = writers_of.contains(vs) && !reg_syms_.contains(vs);
     if (!constant && !comb_driven) {
-      emit_warning(slang::SourceRange(vs->location, vs->location),
-                   "var-init-ignored",
-                   "unsupported",
+      emit_warning(slang::SourceRange(vs->location, vs->location), "var-init-ignored", "unsupported",
                    std::string("initializer of '") + std::string(vs->name) + "' is ignored (initial-block semantics)");
     }
   }
@@ -5027,16 +4941,16 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // dynamic writer keeps the existing path, and overlapping static drivers
   // must never acquire last-write-wins semantics through vector assembly.
   struct Packed_range {
-    int64_t            lo    = 0;
-    int64_t            width = 0;
+    int64_t lo = 0;
+    int64_t width = 0;
     slang::SourceRange sr{};  // the driver that claims [lo, lo+width), for the overlap diagnostic
   };
   struct Packed_drivers {
     std::vector<Packed_range> ranges;
-    bool                      partial = false;
+    bool partial = false;
   };
   absl::flat_hash_map<const slang::ast::ValueSymbol*, Packed_drivers> packed_drivers;
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>                 packed_ineligible;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> packed_ineligible;
   std::function<void(const slang::ast::Expression&)> collect_packed_target = [&](const slang::ast::Expression& expr) {
     if (expr.kind == ExpressionKind::Assignment) {
       collect_packed_target(expr.as<slang::ast::AssignmentExpression>().left());
@@ -5064,14 +4978,13 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       packed_ineligible.insert(sym);
       return;
     }
-    Packed_lv  lv;
+    Packed_lv lv;
     const auto width = static_cast<int64_t>(sym->getType().getBitWidth());
-    if (!resolve_packed_lvalue(expr, lv, true) || lv.base != sym || lv.const_off < 0 || lv.width <= 0
-        || lv.const_off + lv.width > width) {
+    if (!resolve_packed_lvalue(expr, lv, true) || lv.base != sym || lv.const_off < 0 || lv.width <= 0 || lv.const_off + lv.width > width) {
       packed_ineligible.insert(sym);
       return;
     }
-    auto& info    = packed_drivers[sym];
+    auto& info = packed_drivers[sym];
     info.partial |= lv.width != width;
     info.ranges.push_back({lv.const_off, lv.width, expr.sourceRange});
   };
@@ -5084,7 +4997,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           continue;
         }
         const auto& conn_port = conn->port.as<slang::ast::PortSymbol>();
-        auto        direction = port_is_output(conn_port) ? slang::ast::ArgumentDirection::Out : conn_port.direction;
+        auto direction = port_is_output(conn_port) ? slang::ast::ArgumentDirection::Out : conn_port.direction;
         if (direction == slang::ast::ArgumentDirection::Out) {
           collect_packed_target(*conn->getExpression());
         } else if (direction != slang::ast::ArgumentDirection::In) {
@@ -5102,8 +5015,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     if (!info.partial || packed_ineligible.contains(sym)) {
       continue;
     }
-    const auto                        ti = tinfo(sym->getType());
-    std::vector<unsigned>             counts(ti.bits, 0);
+    const auto ti = tinfo(sym->getType());
+    std::vector<unsigned> counts(ti.bits, 0);
     std::optional<slang::SourceRange> clash;  // the FIRST driver to land on a claimed bit
     for (const auto& r : info.ranges) {
       for (int64_t bit = r.lo; bit < r.lo + r.width; ++bit) {
@@ -5121,15 +5034,13 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       // the legacy source-ordered lowering already handles, and turning it
       // into a hard error demotes two `lec` ladder entries. Warn, and keep the
       // existing path exactly as a procedural or dynamic writer does.
-      emit_warning(*clash,
-                   "overlapping-packed-drivers",
-                   "unsupported",
-                   std::string("concurrent packed drivers overlap bits of '") + std::string(sym->name)
-                       + "' — keeping the source-ordered (last-write-wins) lowering",
-                   "give every packed bit exactly one driver to get a single-assignment net per bit");
+      emit_warning(
+          *clash, "overlapping-packed-drivers", "unsupported",
+          std::string("concurrent packed drivers overlap bits of '") + std::string(sym->name) + "' — keeping the source-ordered (last-write-wins) lowering",
+          "give every packed bit exactly one driver to get a single-assignment net per bit");
       continue;
     }
-    auto&      bits = packed_wire_bits_[sym];
+    auto& bits = packed_wire_bits_[sym];
     const auto name = lname_of(*sym);
     set_pending_loc(sym->location);
     for (size_t bit = 0; bit < counts.size(); ++bit) {
@@ -5152,11 +5063,11 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // selects exactly one distinct element. This admits root-first trees as
   // well as forward pipelines without giving their synthetic RMW reads an
   // ordering edge. Emission still accumulates all disjoint writes.
-  std::vector<Element_reads>          element_reads(drivers.size());
+  std::vector<Element_reads> element_reads(drivers.size());
   std::vector<std::optional<int64_t>> element_writes(drivers.size());
   for (size_t i = 0; i < drivers.size(); ++i) {
-    auto& reads        = element_reads[i];
-    reads.eval         = [this](const slang::ast::Expression& e) { return try_eval_int(e); };
+    auto& reads = element_reads[i];
+    reads.eval = [this](const slang::ast::Expression& e) { return try_eval_int(e); };
     const auto* member = drivers[i].member;
     if (member == nullptr) {
       continue;
@@ -5185,7 +5096,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   absl::flat_hash_set<const slang::ast::ValueSymbol*> disjoint_elements;
   for (const auto& [net, writers] : writers_of) {
     absl::flat_hash_set<int64_t> indices;
-    bool                         all_elements = true;
+    bool all_elements = true;
     for (size_t writer : writers) {
       if (!element_writes[writer] || !indices.insert(*element_writes[writer]).second) {
         all_elements = false;
@@ -5240,8 +5151,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       bool generated_co_writer = false;
       if (it->second.size() > 1) {
         for (size_t w : it->second) {
-          if (!drivers[w].in_generate_loop || drivers[w].member == nullptr
-              || drivers[w].member->kind != SymbolKind::ContinuousAssign || !drivers[w].writes.contains(r)) {
+          if (!drivers[w].in_generate_loop || drivers[w].member == nullptr || drivers[w].member->kind != SymbolKind::ContinuousAssign
+              || !drivers[w].writes.contains(r)) {
             continue;
           }
           generated_co_writer = true;
@@ -5317,8 +5228,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
 
   // ── pass 3: stable Kahn (ready drivers emit in source order) ──────────────
   std::vector<size_t> order;
-  std::vector<bool>   emitted(drivers.size(), false);
-  bool                progress = true;
+  std::vector<bool> emitted(drivers.size(), false);
+  bool progress = true;
   while (progress) {
     progress = false;
     for (size_t i = 0; i < drivers.size(); ++i) {
@@ -5335,7 +5246,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       if (ready) {
         order.push_back(i);
         emitted[i] = true;
-        progress   = true;
+        progress = true;
       }
     }
   }
@@ -5363,7 +5274,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // instead of blanket-wiring every registered output.
   {
     std::vector<size_t> pos(drivers.size(), 0);
-    size_t              p = 0;
+    size_t p = 0;
     for (size_t i : order) {
       pos[i] = p++;
     }
@@ -5413,8 +5324,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
             wire_syms_.insert(net);
             continue;  // NOT `break`: a LATER reader may still be a resolvable split driver
           }
-          if (drivers[r].member != nullptr && drivers[r].member->kind == SymbolKind::ContinuousAssign
-              && !drivers[r].in_generate_loop && drivers[r].rhs_reads.contains(net) && ws.size() > 1) {
+          if (drivers[r].member != nullptr && drivers[r].member->kind == SymbolKind::ContinuousAssign && !drivers[r].in_generate_loop
+              && drivers[r].rhs_reads.contains(net) && ws.size() > 1) {
             const auto& asg = drivers[r].member->as<slang::ast::ContinuousAssignSymbol>().getAssignment();
             if (asg.kind == ExpressionKind::Assignment) {
               const auto* lhs = &asg.as<slang::ast::AssignmentExpression>().left();
@@ -5471,8 +5382,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     // early reader is the back-edge `wire` case handled just above; and a legal
     // instance state-feedback net (seq_out_nets) is excluded with it.
     for (const auto& [net, ws] : writers_of) {
-      if (net == nullptr || ws.size() < 2 || reg_syms_.contains(net) || input_syms_.contains(net) || seq_out_nets.contains(net)
-          || wire_syms_.contains(net)) {
+      if (net == nullptr || ws.size() < 2 || reg_syms_.contains(net) || input_syms_.contains(net) || seq_out_nets.contains(net) || wire_syms_.contains(net)) {
         continue;
       }
       size_t first_write = SIZE_MAX;
@@ -5486,8 +5396,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         // loop counter is the common shape, and flagging it is a false alarm.
         // A continuous assign has no internal order, so a self-read there is
         // genuinely a read of what a SIBLING driver produces.
-        if (drivers[w].member == nullptr || drivers[w].member->kind != SymbolKind::ContinuousAssign
-            || !drivers[w].in_generate_loop) {
+        if (drivers[w].member == nullptr || drivers[w].member->kind != SymbolKind::ContinuousAssign || !drivers[w].in_generate_loop) {
           continue;
         }
         if (pos[w] > first_write || !drivers[w].rhs_reads.contains(net)) {
@@ -5547,8 +5456,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           continue;
         }
         const auto& pbs = member.as<slang::ast::ProceduralBlockSymbol>();
-        if (pbs.procedureKind != slang::ast::ProceduralBlockKind::Always
-            && pbs.procedureKind != slang::ast::ProceduralBlockKind::AlwaysFF) {
+        if (pbs.procedureKind != slang::ast::ProceduralBlockKind::Always && pbs.procedureKind != slang::ast::ProceduralBlockKind::AlwaysFF) {
           continue;
         }
         const auto& stmt = pbs.getBody();
@@ -5601,13 +5509,13 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // These three live OUTSIDE the block: the struct pre-declare further down
   // reuses the same "is a plain single-driver wire valid here?" test.
   absl::flat_hash_map<const slang::ast::ValueSymbol*, int> store_counts;
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>      partial_writes;
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>      proc_written;  // written by an always block
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>      definite_proc_written;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> partial_writes;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> proc_written;  // written by an always block
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> definite_proc_written;
   {
     for (const auto& d : drivers) {
       Store_counter sc;
-      sc.counts  = &store_counts;
+      sc.counts = &store_counts;
       sc.partial = &partial_writes;
       if (d.member->kind == SymbolKind::ProceduralBlock) {
         // A procedural write can be CONDITIONAL (an `if` with no covering else
@@ -5622,9 +5530,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         // latch analysis' bias-to-combinational guess (which calls a store
         // under an unmodelled statement — a loop, a `case … matches` — definite).
         definite_blocking_writes(
-            pbs.getBody(),
-            definite_proc_written,
-            [this](const auto& c) { return case_is_exhaustive(c); },
+            pbs.getBody(), definite_proc_written, [this](const auto& c) { return case_is_exhaustive(c); },
             /*strict=*/true);
       } else if (d.member->kind == SymbolKind::ContinuousAssign) {
         d.member->as<slang::ast::ContinuousAssignSymbol>().getAssignment().visit(sc);
@@ -5657,10 +5563,10 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         // terminals on individual bits would look like a plain single-driver
         // whole wire (the Store_counter scan does not see gate terminals, and
         // one gate keeps writers_of at a single driver).
-        const auto&  primitive = d.member->as<slang::ast::PrimitiveInstanceSymbol>();
-        const auto   ports     = primitive.getPortConnections();
-        const auto   pname     = primitive.primitiveType.name;
-        const size_t outputs   = (pname == "buf" || pname == "not") ? ports.size() - 1 : 1;
+        const auto& primitive = d.member->as<slang::ast::PrimitiveInstanceSymbol>();
+        const auto ports = primitive.getPortConnections();
+        const auto pname = primitive.primitiveType.name;
+        const size_t outputs = (pname == "buf" || pname == "not") ? ports.size() - 1 : 1;
         for (size_t i = 0; i < outputs && i < ports.size(); ++i) {
           const auto* t = ports[i];
           if (t == nullptr) {
@@ -5731,12 +5637,11 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       // which the store-counter's proc/assign-only scan misses) OR more than one
       // STORE within a driver (a case + priority-if / bit-slice chain). Either
       // way a single-driver wire is impossible.
-      auto      wit          = writers_of.find(vs);
+      auto wit = writers_of.find(vs);
       const int driver_count = wit != writers_of.end() ? static_cast<int>(wit->second.size()) : 0;
-      auto      scit         = store_counts.find(vs);
-      const int store_count  = scit != store_counts.end() ? scit->second : 0;
-      if (driver_count <= 1 && store_count <= 1 && !partial_writes.contains(vs)
-          && (!proc_written.contains(vs) || definite_proc_written.contains(vs))) {
+      auto scit = store_counts.find(vs);
+      const int store_count = scit != store_counts.end() ? scit->second : 0;
+      if (driver_count <= 1 && store_count <= 1 && !partial_writes.contains(vs) && (!proc_written.contains(vs) || definite_proc_written.contains(vs))) {
         continue;  // one non-procedural driver, one WHOLE store: a plain wire is fine
       }
       // Readable, unique accumulator name derived from the wire's lname.
@@ -5767,8 +5672,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       // `uc_load_id_q <= uc_load_id_d` flop latched X forever. Declare it now
       // (it takes declare_unpacked's flatten branch, at module top) so the
       // split below applies exactly as for a pre-declared bus.
-      if (vs != nullptr && !wire_split_tmp_.contains(wsym) && !declared_.contains(wsym) && is_module_level(*vs)
-          && !reg_syms_.contains(vs) && !input_syms_.contains(vs) && !output_syms_.contains(vs) && !mem_init_vals_.contains(vs)) {
+      if (vs != nullptr && !wire_split_tmp_.contains(wsym) && !declared_.contains(wsym) && is_module_level(*vs) && !reg_syms_.contains(vs)
+          && !input_syms_.contains(vs) && !output_syms_.contains(vs) && !mem_init_vals_.contains(vs)) {
         const auto& ct = vs->getType().getCanonicalType();
         if (ct.kind == slang::ast::SymbolKind::FixedSizeUnpackedArrayType) {
           const auto& elem = ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType();
@@ -5780,12 +5685,11 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       if (vs == nullptr || wire_split_tmp_.contains(wsym) || !declared_.contains(wsym)) {
         continue;
       }
-      if (!(flat_port_syms_.contains(vs) && mem_syms_.contains(vs) && mem_info_.contains(vs)) || input_syms_.contains(vs)
-          || output_syms_.contains(vs)) {
+      if (!(flat_port_syms_.contains(vs) && mem_syms_.contains(vs) && mem_info_.contains(vs)) || input_syms_.contains(vs) || output_syms_.contains(vs)) {
         continue;  // only local flattened buses (ports/memories keep their paths)
       }
-      std::string orig      = lname_of(*vs);
-      std::string wnet      = suffixed_ref_of(orig, "__wnet");
+      std::string orig = lname_of(*vs);
+      std::string wnet = suffixed_ref_of(orig, "__wnet");
       wire_split_tmp_[wsym] = std::move(orig);  // accumulator = the pre-declared mut
       wire_split_flat_.insert(wsym);
       sym_lname_[wsym] = std::move(wnet);  // readers resolve through the wire
@@ -5825,12 +5729,12 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
     bool split_struct = false;
     if (wire_syms_.contains(&vsym)) {
-      auto      wit          = writers_of.find(&vsym);
+      auto wit = writers_of.find(&vsym);
       const int driver_count = wit != writers_of.end() ? static_cast<int>(wit->second.size()) : 0;
-      auto      scit         = store_counts.find(&vsym);
-      const int store_count  = scit != store_counts.end() ? scit->second : 0;
-      if (driver_count > 1 || store_count > 1 || partial_writes.contains(&vsym)
-          || (proc_written.contains(&vsym) && !definite_proc_written.contains(&vsym)) || wire_split_tmp_.contains(&vsym)) {
+      auto scit = store_counts.find(&vsym);
+      const int store_count = scit != store_counts.end() ? scit->second : 0;
+      if (driver_count > 1 || store_count > 1 || partial_writes.contains(&vsym) || (proc_written.contains(&vsym) && !definite_proc_written.contains(&vsym))
+          || wire_split_tmp_.contains(&vsym)) {
         split_struct = is_scalar_struct_var(vsym);
         wire_syms_.erase(&vsym);  // writes retain procedural accumulator semantics
       }
@@ -5838,13 +5742,10 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     declare_value_symbol(vsym, /*force_reg=*/false);
     if (split_struct) {
       const auto accumulator = lname_of(vsym);
-      const auto resolved    = unique_suffixed(accumulator, "__resolved");
-      const auto fields      = struct_var_info_.at(&vsym).fields;
+      const auto resolved = unique_suffixed(accumulator, "__resolved");
+      const auto fields = struct_var_info_.at(&vsym).fields;
       for (const auto& f : fields) {
-        builder_.create_declare_stmts(absl::StrCat(resolved, ".", f.name),
-                                      "wire",
-                                      int_max_str(f.bits, f.is_signed),
-                                      int_min_str(f.bits, f.is_signed));
+        builder_.create_declare_stmts(absl::StrCat(resolved, ".", f.name), "wire", int_max_str(f.bits, f.is_signed), int_min_str(f.bits, f.is_signed));
       }
       struct_split_tmp_.emplace(&vsym, accumulator);
       sym_lname_[&vsym] = resolved;
@@ -5916,11 +5817,10 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
           continue;
         }
         if (member.kind == SymbolKind::GenerateBlockArray) {
-          const auto& arr          = member.as<slang::ast::GenerateBlockArraySymbol>();
-          auto        saved_prefix = genblk_prefix_;
+          const auto& arr = member.as<slang::ast::GenerateBlockArraySymbol>();
+          auto saved_prefix = genblk_prefix_;
           for (const auto* entry : arr.entries) {
-            std::string idx_txt
-                = entry->arrayIndex != nullptr ? entry->arrayIndex->toString() : std::to_string(entry->constructIndex);
+            std::string idx_txt = entry->arrayIndex != nullptr ? entry->arrayIndex->toString() : std::to_string(entry->constructIndex);
             genblk_prefix_ = absl::StrCat(saved_prefix, arr.getExternalName(), "_", idx_txt, "_");
             hoist_muts(*entry);
           }
@@ -5982,10 +5882,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     for (const auto* sym : wouts) {
       auto ti = tinfo(sym->as<slang::ast::ValueSymbol>().getType());
       set_pending_loc(sym->location);
-      builder_.create_declare_stmts(sym_lname_.at(sym),
-                                    "wire",
-                                    int_max_str(ti.bits, ti.is_signed),
-                                    int_min_str(ti.bits, ti.is_signed));
+      builder_.create_declare_stmts(sym_lname_.at(sym), "wire", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
       clear_pending_loc();
     }
   }
@@ -6051,19 +5948,16 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
     std::sort(bouts.begin(), bouts.end(), sym_emit_less);
     for (const auto* sym : bouts) {
-      const auto  fields = bundle_port_info_.at(sym).fields;  // copy (builder can rehash)
-      std::string stem   = sym_lname_.at(sym);
+      const auto fields = bundle_port_info_.at(sym).fields;  // copy (builder can rehash)
+      std::string stem = sym_lname_.at(sym);
       if (!stem.empty() && stem.front() == '`') {
         stem = stem.substr(1, stem.size() - 2);
       }
-      std::string shadow   = unique_suffixed(stem, "__bpo");
+      std::string shadow = unique_suffixed(stem, "__bpo");
       std::string resolved = unique_suffixed(stem, "__bpr");
       set_pending_loc(sym->location);
       for (const auto& f : fields) {
-        builder_.create_declare_stmts(absl::StrCat(resolved, ".", f.name),
-                                      "wire",
-                                      int_max_str(f.bits, f.is_signed),
-                                      int_min_str(f.bits, f.is_signed));
+        builder_.create_declare_stmts(absl::StrCat(resolved, ".", f.name), "wire", int_max_str(f.bits, f.is_signed), int_min_str(f.bits, f.is_signed));
         auto leaf = absl::StrCat(shadow, ".", f.name);
         builder_.create_declare_stmts(leaf, "mut", "", "");
         if (f.is_signed) {
@@ -6089,21 +5983,21 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // wire_split_tmp_ is pointer-keyed; this loop appends IR, so linearize it.
   for (const auto* wsym : emit_ordered(wire_split_tmp_)) {
     const std::string& tmp = wire_split_tmp_.at(wsym);
-    const auto*        vs  = wsym->as_if<slang::ast::ValueSymbol>();
+    const auto* vs = wsym->as_if<slang::ast::ValueSymbol>();
     if (vs == nullptr || partial_reg_shadow_.contains(wsym)) {
       continue;  // partial-register composites were declared and seeded with Q
     }
     // A FLATTENED-AGGREGATE split: the mut accumulator is the ALREADY-declared
     // flat bus — declare only the reader-side wire, at the bus's flat width.
     if (wire_split_flat_.contains(wsym)) {
-      const auto& mi        = mem_info_.at(vs);
-      const int   flat_bits = mi.elem_bits * static_cast<int>(mi.size);
+      const auto& mi = mem_info_.at(vs);
+      const int flat_bits = mi.elem_bits * static_cast<int>(mi.size);
       set_pending_loc(vs->location);
       builder_.create_declare_stmts(lname_of(*vs), "wire", int_max_str(flat_bits, false), int_min_str(flat_bits, false));
       clear_pending_loc();
       continue;
     }
-    auto ti  = tinfo(vs->getType());
+    auto ti = tinfo(vs->getType());
     auto foo = lname_of(*vs);
     set_pending_loc(vs->location);
     // Poison rides the declare's INIT child (`mut tmp = 0ub?…`), NOT a separate
@@ -6129,9 +6023,9 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   }
 
   auto emit_driver = [&](size_t i) {
-    const auto& d            = drivers[i];
-    auto        saved_prefix = genblk_prefix_;
-    genblk_prefix_           = d.prefix;
+    const auto& d = drivers[i];
+    auto saved_prefix = genblk_prefix_;
+    genblk_prefix_ = d.prefix;
     bundle_proc_writes_.clear();
     if (d.member->kind == SymbolKind::ProceduralBlock) {
       for (const auto* w : d.writes) {
@@ -6153,8 +6047,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     std::optional<std::string> resolved_cont_rhs;
     if (d.member != nullptr && d.member->kind == SymbolKind::ContinuousAssign) {
       for (const auto* w : d.writes) {
-        if ((resolved_cont_selfrefs.contains(w) || partial_reg_shadow_.contains(w) || struct_split_tmp_.contains(w))
-            && d.rhs_reads.contains(w)) {
+        if ((resolved_cont_selfrefs.contains(w) || partial_reg_shadow_.contains(w) || struct_split_tmp_.contains(w)) && d.rhs_reads.contains(w)) {
           const auto& raw = d.member->as<slang::ast::ContinuousAssignSymbol>().getAssignment();
           if (raw.kind == ExpressionKind::Assignment) {
             // Install the continuous-assign context lower_continuous_assign
@@ -6202,7 +6095,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     switch (d.member->kind) {
       case SymbolKind::Net: {
         const auto& ns = d.member->as<slang::ast::NetSymbol>();
-        proc_kind_     = Proc_kind::none;
+        proc_kind_ = Proc_kind::none;
         set_pending_loc(ns.getInitializer()->sourceRange);
         if (!declared_.contains(&ns) && !input_syms_.contains(&ns)) {
           declare_value_symbol(ns, false);
@@ -6222,21 +6115,14 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         // Nested fields are flattened scalar leaves since the Type-B bundle
         // work, so leaf<->whole round-trips cleanly for them too.
         const auto use = struct_use_of(ns);
-        if (const char* dbg = livehd::debug::env<"LHD_SLANG_DUMP_NETINIT">();
-            dbg != nullptr && ns.name.find(dbg) != std::string_view::npos) {
+        if (const char* dbg = livehd::debug::env<"LHD_SLANG_DUMP_NETINIT">(); dbg != nullptr && ns.name.find(dbg) != std::string_view::npos) {
           std::fprintf(stderr,
                        "[SLANG_NETINIT] '%s' scalar_struct=%d all_scalar=%d field_read=%d deep_access=%d "
                        "whole_copied=%d deep_written=%d\n",
-                       std::string(ns.name).c_str(),
-                       is_scalar_struct_var(ns) ? 1 : 0,
-                       struct_is_all_scalar(ns) ? 1 : 0,
-                       use.field_read ? 1 : 0,
-                       use.deep_accessed ? 1 : 0,
-                       use.whole_copied ? 1 : 0,
-                       use.deep_written ? 1 : 0);
+                       std::string(ns.name).c_str(), is_scalar_struct_var(ns) ? 1 : 0, struct_is_all_scalar(ns) ? 1 : 0, use.field_read ? 1 : 0,
+                       use.deep_accessed ? 1 : 0, use.whole_copied ? 1 : 0, use.deep_written ? 1 : 0);
         }
-        if (is_scalar_struct_var(ns)
-            && (livehd::debug::env<"LHD_SLANG_NETINIT_OLDGATE">() == nullptr || struct_is_all_scalar(ns) || use.field_read)) {
+        if (is_scalar_struct_var(ns) && (livehd::debug::env<"LHD_SLANG_NETINIT_OLDGATE">() == nullptr || struct_is_all_scalar(ns) || use.field_read)) {
           current_assign_nonblocking_ = false;
           if (assign_struct_whole(ns, *ns.getInitializer())) {
             clear_pending_loc();
@@ -6252,20 +6138,18 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         break;
       }
       case SymbolKind::PrimitiveInstance: {
-        const auto&  primitive = d.member->as<slang::ast::PrimitiveInstanceSymbol>();
-        const auto   name      = primitive.primitiveType.name;
-        const auto   ports     = primitive.getPortConnections();
-        const bool   buffer    = name == "buf" || name == "not";
-        const size_t outputs   = buffer ? ports.size() - 1 : 1;
-        proc_kind_             = Proc_kind::none;
+        const auto& primitive = d.member->as<slang::ast::PrimitiveInstanceSymbol>();
+        const auto name = primitive.primitiveType.name;
+        const auto ports = primitive.getPortConnections();
+        const bool buffer = name == "buf" || name == "not";
+        const size_t outputs = buffer ? ports.size() - 1 : 1;
+        proc_kind_ = Proc_kind::none;
         proc_assign_style_.clear();
         proc_blocking_written_.clear();
         current_assign_nonblocking_ = false;
         set_pending_loc(primitive.location);
         if (primitive.getDelay() != nullptr) {
-          emit_warning(slang::SourceRange(primitive.location, primitive.location),
-                       "delay-ignored",
-                       "unsupported",
+          emit_warning(slang::SourceRange(primitive.location, primitive.location), "delay-ignored", "unsupported",
                        "primitive delay is ignored (synthesis semantics)");
         }
         auto value = to_int_value(lower_rvalue(*ports[outputs]));
@@ -6296,17 +6180,14 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
         break;
       }
       case SymbolKind::ContinuousAssign:
-        lower_continuous_assign(d.member->as<slang::ast::ContinuousAssignSymbol>(),
-                                resolved_cont_rhs ? &*resolved_cont_rhs : nullptr);
+        lower_continuous_assign(d.member->as<slang::ast::ContinuousAssignSymbol>(), resolved_cont_rhs ? &*resolved_cont_rhs : nullptr);
         break;
-      case SymbolKind::ProceduralBlock: lower_process(d.member->as<slang::ast::ProceduralBlockSymbol>()); break;
-      case SymbolKind::Instance       : lower_instance(d.member->as<slang::ast::InstanceSymbol>()); break;
-      case SymbolKind::UninstantiatedDef:
-        lower_unknown_instance(d.member->as<slang::ast::UninstantiatedDefSymbol>(), d.bb_outs);
-        break;
-      default: break;
+      case SymbolKind::ProceduralBlock  : lower_process(d.member->as<slang::ast::ProceduralBlockSymbol>()); break;
+      case SymbolKind::Instance         : lower_instance(d.member->as<slang::ast::InstanceSymbol>()); break;
+      case SymbolKind::UninstantiatedDef: lower_unknown_instance(d.member->as<slang::ast::UninstantiatedDefSymbol>(), d.bb_outs); break;
+      default                           : break;
     }
-    genblk_prefix_   = saved_prefix;
+    genblk_prefix_ = saved_prefix;
     split_redirects_ = nullptr;
     bundle_proc_writes_.clear();
     for (auto& [w, name] : restore) {
@@ -6324,13 +6205,13 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   // Assemble each vector once. All early whole/dynamic reads bind to this
   // wire; constant bit/slice reads bind directly to the scalar wires above.
   for (const auto* sym : emit_ordered(packed_wire_bits_)) {
-    const auto&                             bits = packed_wire_bits_.at(sym);
+    const auto& bits = packed_wire_bits_.at(sym);
     std::vector<Lnast_builder::Concat_lane> lanes;
     for (auto it = bits.rbegin(); it != bits.rend(); ++it) {
       lanes.push_back({*it, 1});
     }
     const auto& vs = sym->as<slang::ast::ValueSymbol>();
-    const auto  ti = tinfo(vs.getType());
+    const auto ti = tinfo(vs.getType());
     set_pending_loc(vs.location);
     auto packed = builder_.create_concat_stmts(lanes);
     builder_.create_assign_stmts(lname_of(vs), fit_wrap(packed, ti.bits, ti.is_signed));
@@ -6350,8 +6231,8 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
   }
 
   for (const auto* sym : emit_ordered(struct_split_tmp_)) {
-    const auto fields      = struct_var_info_.at(sym).fields;
-    const auto resolved    = lname_of(*sym);
+    const auto fields = struct_var_info_.at(sym).fields;
+    const auto resolved = lname_of(*sym);
     const auto accumulator = struct_split_tmp_.at(sym);
     for (const auto& f : fields) {
       emit_leaf_store(absl::StrCat(resolved, ".", f.name), read_leaf(absl::StrCat(accumulator, ".", f.name)));
@@ -6374,7 +6255,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       }
       const auto fields = it->second.fields;  // copy (builder can rehash)
       const auto shadow = bundle_out_shadow_.at(sym);
-      const auto base   = sym_lname_.at(sym);
+      const auto base = sym_lname_.at(sym);
       set_pending_loc(sym->location);
       for (const auto& f : fields) {
         auto v = read_leaf(absl::StrCat(shadow, ".", f.name));
@@ -6393,10 +6274,7 @@ void Slang_context::lower_continuous_assign(const slang::ast::ContinuousAssignSy
   proc_bit_reg_writes_.clear();
 
   if (ca.getDelay() != nullptr) {
-    emit_warning(slang::SourceRange(ca.location, ca.location),
-                 "delay-ignored",
-                 "unsupported",
-                 "assignment delay is ignored (synthesis semantics)");
+    emit_warning(slang::SourceRange(ca.location, ca.location), "delay-ignored", "unsupported", "assignment delay is ignored (synthesis semantics)");
   }
 
   const auto& as = ca.getAssignment();
@@ -6444,9 +6322,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           }
           const auto* symbol = lhs_base_symbol(assignment.left());
           if (symbol && ctx.mem_init_images_.contains(symbol)) {
-            ctx.emit_unsupported(assignment.sourceRange,
-                                 "readmem-mixed-init",
-                                 "file preload cannot be mixed with other initial assignments to the memory");
+            ctx.emit_unsupported(assignment.sourceRange, "readmem-mixed-init", "file preload cannot be mixed with other initial assignments to the memory");
           }
           visitDefault(assignment);
         }
@@ -6471,8 +6347,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           }
           return true;
         }
-        return stmt.kind == StatementKind::ExpressionStatement
-               && readmem_calls_.contains(&stmt.as<slang::ast::ExpressionStatement>().expr);
+        return stmt.kind == StatementKind::ExpressionStatement && readmem_calls_.contains(&stmt.as<slang::ast::ExpressionStatement>().expr);
       };
       // Constant scalar-register and memory-element initialization was
       // harvested before declarations. Other initial-block behavior remains
@@ -6481,31 +6356,29 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       // memory, a packed array that stays a flat register, a bit of a vector),
       // and name the first such thing. A block the harvest kept entirely is
       // silent.
-      std::string        ignored;
+      std::string ignored;
       slang::SourceRange where(pbs.location, pbs.location);
       if (auto hit = initial_harvest_.find(&pbs); hit != initial_harvest_.end()) {
         ignored = hit->second.ignored;
-        where   = ignored.empty() ? where : hit->second.where;
+        where = ignored.empty() ? where : hit->second.where;
         for (const auto* sym : hit->second.element_targets) {
-          const auto& ct   = sym->getType().getCanonicalType();
+          const auto& ct = sym->getType().getCanonicalType();
           // declare_unpacked keeps the contents of a 1-D unpacked array unless
           // its element is a struct; a flattened array PORT reports its own
           // `mem-init-ignored`. A packed 2-D array keeps them as a memory only.
-          const bool  kept = ct.kind == SymbolKind::FixedSizeUnpackedArrayType
-                                 ? !ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType().isStruct()
-                                 : packed_mem_regs_.contains(sym);
+          const bool kept = ct.kind == SymbolKind::FixedSizeUnpackedArrayType
+                                ? !ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType().isStruct()
+                                : packed_mem_regs_.contains(sym);
           if (ignored.empty() && !kept) {
             ignored = absl::StrCat("the element writes to '", sym->name, "', which is not lowered as a memory");
-            where   = slang::SourceRange(sym->location, sym->location);
+            where = slang::SourceRange(sym->location, sym->location);
           }
         }
       } else if (!handled(pbs.getBody())) {
         ignored = "statements other than file preloads";  // a block the harvest did not walk
       }
       if (!ignored.empty()) {
-        emit_warning(where,
-                     "initial-ignored",
-                     "unsupported",
+        emit_warning(where, "initial-ignored", "unsupported",
                      absl::StrCat("only supported constant register/memory initialization is preserved; ignored: ", ignored));
       }
       return;
@@ -6519,19 +6392,19 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       // gives din = cond?d:q, enable = cond), exactly as for a reg.
       lower_comb_process(pbs.getBody());
       return;
-    case ProceduralBlockKind::Always:
+    case ProceduralBlockKind::Always  :
     case ProceduralBlockKind::AlwaysFF: break;
   }
 
-  const auto&                                       stmt           = pbs.getBody();
+  const auto& stmt = pbs.getBody();
   // A standalone `assert/assume/cover property(...)` is modeled by slang as an
   // implicit Always procedural block whose body is the assertion (possibly
   // wrapped in a Block/List), NOT a Timed event-control. Assertions are not
   // synthesized, so ignore such bodies (mirrors lower_statement in slang_stmt.cpp).
   std::function<bool(const slang::ast::Statement&)> assertion_only = [&](const slang::ast::Statement& s) -> bool {
     switch (s.kind) {
-      case StatementKind::Empty:
-      case StatementKind::ImmediateAssertion:
+      case StatementKind::Empty              :
+      case StatementKind::ImmediateAssertion :
       case StatementKind::ConcurrentAssertion: return true;
       case StatementKind::Block              : return assertion_only(s.as<slang::ast::BlockStatement>().body);
       case StatementKind::List:
@@ -6552,7 +6425,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     // be lowered is refused loudly below.
     std::function<void(const slang::ast::Statement&)> lower_assertions = [&](const slang::ast::Statement& s) {
       switch (s.kind) {
-        case StatementKind::Empty             : return;
+        case StatementKind::Empty: return;
         case StatementKind::ImmediateAssertion:
           if (!options_.ignore_assertions) {
             lower_immediate_assertion(s.as<slang::ast::ImmediateAssertionStatement>());
@@ -6563,8 +6436,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
             return;
           }
           if (!lower_concurrent_assertion(s.as<slang::ast::ConcurrentAssertionStatement>())) {
-            emit_unsupported(s.sourceRange,
-                             "unsupported-property",
+            emit_unsupported(s.sourceRange, "unsupported-property",
                              "a temporal SVA property (|->, |=>, ##N, [*n], sequences) is not supported by "
                              "--reader slang yet");
           }
@@ -6582,16 +6454,14 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     return;
   }
   if (stmt.kind != StatementKind::Timed) {
-    emit_unsupported(stmt.sourceRange,
-                     "unsupported-always",
-                     "always block without an event control is not supported by --reader slang");
+    emit_unsupported(stmt.sourceRange, "unsupported-always", "always block without an event control is not supported by --reader slang");
     return;
   }
   const auto& timed = stmt.as<slang::ast::TimedStatement>();
 
   std::vector<const slang::ast::SignalEventControl*> edges;
-  bool                                               implicit = false;
-  bool                                               bad      = false;
+  bool implicit = false;
+  bool bad = false;
 
   std::function<void(const slang::ast::TimingControl&)> classify = [&](const slang::ast::TimingControl& tc) {
     switch (tc.kind) {
@@ -6619,9 +6489,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           classify(*ev);
         }
         break;
-      default:
-        emit_unsupported(tc.sourceRange, "unsupported-timing", "this event control is not supported by --reader slang");
-        bad = true;
+      default: emit_unsupported(tc.sourceRange, "unsupported-timing", "this event control is not supported by --reader slang"); bad = true;
     }
   };
   classify(timed.timing);
@@ -6630,9 +6498,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     return;
   }
   if (implicit && !edges.empty()) {
-    emit_unsupported(timed.timing.sourceRange,
-                     "edge-implicit-mixing",
-                     "mixing edge and non-edge sensitivity in one always block is not supported");
+    emit_unsupported(timed.timing.sourceRange, "edge-implicit-mixing", "mixing edge and non-edge sensitivity in one always block is not supported");
     return;
   }
   if (implicit || edges.empty()) {
@@ -6645,9 +6511,9 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
   // edge trigger must guard the next if/else rung; its then-arm holds the
   // CONST reset values, which become per-reg initial/reset_pin/sync attrs.
   std::vector<const slang::ast::Statement*> prologue;
-  const slang::ast::Statement*              body       = &timed.stmt;
-  bool                                      peeled_any = false;  // a rung already extracted?
-  std::vector<std::string>                  inactive_async_guards;
+  const slang::ast::Statement* body = &timed.stmt;
+  bool peeled_any = false;  // a rung already extracted?
+  std::vector<std::string> inactive_async_guards;
 
   // A constant bit-select is a plain one-bit event signal too. cgen uses this
   // form when a boolean reset cone retains harmless width headroom, emitting
@@ -6655,7 +6521,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
   // the identity so `posedge bus[0]` cannot accidentally match `if (bus[1])`.
   struct Plain_event_signal {
     const slang::ast::ValueSymbol* sym = nullptr;
-    std::optional<int64_t>         bit;
+    std::optional<int64_t> bit;
   };
   auto plain_event_signal = [&](const slang::ast::Expression& raw) -> std::optional<Plain_event_signal> {
     const slang::ast::Expression* e = &raw;
@@ -6668,7 +6534,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     if (e->kind != ExpressionKind::ElementSelect) {
       return std::nullopt;
     }
-    const auto& sel  = e->as<slang::ast::ElementSelectExpression>();
+    const auto& sel = e->as<slang::ast::ElementSelectExpression>();
     const auto* base = &sel.value();
     while (base->kind == ExpressionKind::Conversion) {
       base = &base->as<slang::ast::ConversionExpression>().operand();
@@ -6707,8 +6573,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     }
     std::vector<size_t> demote;
     for (size_t i = 0; i < edges.size(); ++i) {
-      if (edges[i]->expr.kind == ExpressionKind::NamedValue
-          && is_reset_like_name(edges[i]->expr.as<slang::ast::NamedValueExpression>().symbol.name)) {
+      if (edges[i]->expr.kind == ExpressionKind::NamedValue && is_reset_like_name(edges[i]->expr.as<slang::ast::NamedValueExpression>().symbol.name)) {
         demote.push_back(i);
       }
     }
@@ -6749,7 +6614,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
   // reset_pin/initial slot, so a second rung on the same register (async SET plus
   // async RESET) has nowhere to go and must be refused by name, not left to
   // upass.attributes' generic "attribute is already set" conflict.
-  absl::flat_hash_set<const slang::ast::ValueSymbol*>                     async_rung_regs;
+  absl::flat_hash_set<const slang::ast::ValueSymbol*> async_rung_regs;
   absl::flat_hash_set<std::pair<const slang::ast::ValueSymbol*, int64_t>> async_rung_bits;
 
   while (edges.size() > 1) {
@@ -6762,8 +6627,8 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     // prologue (lowered with the clocked body) and descend into the lone
     // conditional, so the reset-rung extraction still sees `if (rst) ... else`.
     if (body->kind == StatementKind::List) {
-      const slang::ast::Statement*              cond = nullptr;
-      bool                                      ok   = true;
+      const slang::ast::Statement* cond = nullptr;
+      bool ok = true;
       std::vector<const slang::ast::Statement*> pre;
       for (const auto* sub : body->as<slang::ast::StatementList>().list) {
         if (sub->kind == StatementKind::Empty) {
@@ -6790,9 +6655,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (demote_reset_edges()) {
         break;
       }
-      emit_unsupported(body->sourceRange,
-                       "unsupported-async-pattern",
-                       "expected `if (rst) ... else ...` rungs for the extra edge triggers",
+      emit_unsupported(body->sourceRange, "unsupported-async-pattern", "expected `if (rst) ... else ...` rungs for the extra edge triggers",
                        "use a synchronous reset, or --reader yosys-slang");
       return;
     }
@@ -6801,21 +6664,19 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (demote_reset_edges()) {
         break;
       }
-      emit_unsupported(body->sourceRange,
-                       "unsupported-async-pattern",
-                       "the async-reset if must have one plain condition and an else arm");
+      emit_unsupported(body->sourceRange, "unsupported-async-pattern", "the async-reset if must have one plain condition and an else arm");
       return;
     }
 
     // Normalize the condition to (signal symbol, polarity).
-    const slang::ast::Expression* cond     = cond_stmt.conditions[0].expr;
-    bool                          polarity = true;
+    const slang::ast::Expression* cond = cond_stmt.conditions[0].expr;
+    bool polarity = true;
     while (true) {
       if (cond->kind == ExpressionKind::UnaryOp) {
         const auto& un = cond->as<slang::ast::UnaryExpression>();
         if (un.op == slang::ast::UnaryOperator::LogicalNot || un.op == slang::ast::UnaryOperator::BitwiseNot) {
           polarity = !polarity;
-          cond     = &un.operand();
+          cond = &un.operand();
           continue;
         }
       }
@@ -6843,9 +6704,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (demote_reset_edges()) {
         break;
       }
-      emit_unsupported(cond->sourceRange,
-                       "unsupported-async-pattern",
-                       "the async-reset condition must be a plain signal or constant bit-select");
+      emit_unsupported(cond->sourceRange, "unsupported-async-pattern", "the async-reset condition must be a plain signal or constant bit-select");
       return;
     }
     const auto* rst_sym = cond_signal->sym;
@@ -6863,17 +6722,12 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (demote_reset_edges()) {
         break;
       }
-      emit_unsupported(cond->sourceRange,
-                       "unsupported-async-pattern",
-                       "the async-reset condition does not name one of the edge triggers");
+      emit_unsupported(cond->sourceRange, "unsupported-async-pattern", "the async-reset condition does not name one of the edge triggers");
       return;
     }
     const bool edge_pos = edges[match]->edge == slang::ast::EdgeKind::PosEdge;
     if (edge_pos != polarity) {
-      emit_warning(cond->sourceRange,
-                   "async-reset-polarity",
-                   "time",
-                   "the async-reset guard polarity does not match its edge trigger");
+      emit_warning(cond->sourceRange, "async-reset-polarity", "time", "the async-reset guard polarity does not match its edge trigger");
     }
     // A reset synchronizer drives the flop from a DERIVED module-level signal
     // (rst_int_ni = scanmode ? scan_reset_n : rst_ni), not a module input.
@@ -6885,9 +6739,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
         if (demote_reset_edges()) {
           break;
         }
-        emit_unsupported(cond->sourceRange,
-                         "unsupported-async-pattern",
-                         "the async reset must be a module input or a module-level signal");
+        emit_unsupported(cond->sourceRange, "unsupported-async-pattern", "the async reset must be a module input or a module-level signal");
         return;
       }
       if (!declared_.contains(rst_sym)) {
@@ -6903,7 +6755,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       // for the reset attribute. This also gives cgen a stable scalar name on
       // the next round trip.
       std::string stem = absl::StrCat(reset_ref_name, "__async_reset_bit", *cond_signal->bit);
-      reset_ref_name   = stem;
+      reset_ref_name = stem;
       for (int n = 0; used_names_.contains(reset_ref_name); ++n) {
         reset_ref_name = absl::StrCat(stem, "_", n);
       }
@@ -6919,10 +6771,10 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     // emit would leave stray reset attrs behind when a later statement fails
     // the walk and the demote fallback lowers the arm synchronously instead.
     Reset_arm arm;
-    auto&     reset_stores = arm.stores;
-    auto&     async_loads  = arm.loads;
-    auto&     partials     = arm.partials;
-    bool      harvested    = harvest_reset_arm(cond_stmt.ifTrue, arm, /*allow_loads=*/true, /*allow_mems=*/true);
+    auto& reset_stores = arm.stores;
+    auto& async_loads = arm.loads;
+    auto& partials = arm.partials;
+    bool harvested = harvest_reset_arm(cond_stmt.ifTrue, arm, /*allow_loads=*/true, /*allow_mems=*/true);
     // A symbol that ALSO has a continuous-assign driver is only PARTLY a
     // register, so `full` (its whole declared width) is a denominator the reset
     // slices can never reach — queueing it would only guarantee a spurious
@@ -6962,10 +6814,10 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (!harvested) {
         break;
       }
-      const auto writers    = array_writer_count_.find(sym);
+      const auto writers = array_writer_count_.find(sym);
       const bool one_writer = writers != array_writer_count_.end() && writers->second == 1;
-      const bool every      = static_cast<int64_t>(entries.size()) == mem_info_.at(sym).size;
-      harvested             = !peeled_any && every && one_writer && edge_pos == polarity;
+      const bool every = static_cast<int64_t>(entries.size()) == mem_info_.at(sym).size;
+      harvested = !peeled_any && every && one_writer && edge_pos == polarity;
     }
     if (harvested) {
       // A single process may cover the whole register, or generated sibling
@@ -6978,12 +6830,12 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           continue;
         }
         auto [it, inserted] = pending_async_resets_.try_emplace(sym);
-        auto& pending       = it->second;
+        auto& pending = it->second;
         if (inserted) {
           pending.parts.bits = p.bits;
-          pending.reset_ref  = reset_ref_name;
-          pending.edge_pos   = edge_pos;
-          pending.loc        = cond_stmt.ifTrue.sourceRange.start();
+          pending.reset_ref = reset_ref_name;
+          pending.edge_pos = edge_pos;
+          pending.loc = cond_stmt.ifTrue.sourceRange.start();
         }
         if (pending.parts.bits != p.bits || pending.reset_ref != reset_ref_name || pending.edge_pos != edge_pos) {
           pending.invalid = true;
@@ -7001,8 +6853,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (demote_reset_edges()) {
         break;
       }
-      emit_unsupported(cond_stmt.ifTrue.sourceRange,
-                       "unsupported-async-load",
+      emit_unsupported(cond_stmt.ifTrue.sourceRange, "unsupported-async-load",
                        "the async-reset arm requires whole-register nonblocking loads or constant reset slices");
       return;
     }
@@ -7011,14 +6862,11 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       // clocked vector bits) only conflicts with the same bit or a whole-register rung.
       std::vector<const slang::ast::ValueSymbol*> rung_syms;
       for (const auto& store : arm.bit_stores) {
-        if (async_rung_regs.contains(store.sym)
-            || async_rung_bits.contains(std::make_pair(store.sym, static_cast<int64_t>(store.bit)))) {
-          emit_unsupported(
-              cond_stmt.ifTrue.sourceRange,
-              "dual-async-reset",
-              std::string("register '") + std::string(store.sym->name)
-                  + "' has two asynchronous reset/set rungs (an async set AND an async reset): a flop has one reset_pin",
-              "keep one asynchronous rung and make the other synchronous, or split the state");
+        if (async_rung_regs.contains(store.sym) || async_rung_bits.contains(std::make_pair(store.sym, static_cast<int64_t>(store.bit)))) {
+          emit_unsupported(cond_stmt.ifTrue.sourceRange, "dual-async-reset",
+                           std::string("register '") + std::string(store.sym->name)
+                               + "' has two asynchronous reset/set rungs (an async set AND an async reset): a flop has one reset_pin",
+                           "keep one asynchronous rung and make the other synchronous, or split the state");
           return;
         }
       }
@@ -7037,12 +6885,10 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           bit_overlap = bit_overlap || bsym == sym;
         }
         if (async_rung_regs.contains(sym) || bit_overlap) {
-          emit_unsupported(
-              cond_stmt.ifTrue.sourceRange,
-              "dual-async-reset",
-              std::string("register '") + std::string(sym->name)
-                  + "' has two asynchronous reset/set rungs (an async set AND an async reset): a flop has one reset_pin",
-              "keep one asynchronous rung and make the other synchronous, or split the state");
+          emit_unsupported(cond_stmt.ifTrue.sourceRange, "dual-async-reset",
+                           std::string("register '") + std::string(sym->name)
+                               + "' has two asynchronous reset/set rungs (an async set AND an async reset): a flop has one reset_pin",
+                           "keep one asynchronous rung and make the other synchronous, or split the state");
           return;
         }
       }
@@ -7059,7 +6905,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     }
 
     for (const auto& [sym, expr] : async_loads) {
-      auto ti    = tinfo(sym->getType());
+      auto ti = tinfo(sym->getType());
       auto value = fit_wrap(lower_rvalue(*expr), ti.bits, ti.is_signed);
       emit_reg_reset_attrs(*sym, value, reset_ref_name, edge_pos, true);
     }
@@ -7084,7 +6930,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     inactive_async_guards.push_back(std::move(inactive_guard));
 
     edges.erase(edges.begin() + static_cast<std::ptrdiff_t>(match));
-    body       = cond_stmt.ifFalse;
+    body = cond_stmt.ifFalse;
     peeled_any = true;  // a demote after this point would drop this reset — gate (1)
   }
 
@@ -7115,7 +6961,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
   //   * no register in the arm already carries a reset.
   if (!peeled_any) {
     std::vector<const slang::ast::Statement*> sync_pre;
-    const slang::ast::Statement*              cand = body;
+    const slang::ast::Statement* cand = body;
     while (true) {
       if (cand->kind == StatementKind::Block) {
         cand = &cand->as<slang::ast::BlockStatement>().body;
@@ -7124,9 +6970,9 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (cand->kind == StatementKind::List) {
         // Same shape the rung loop accepts: local declarations may precede the
         // lone conditional and lower with the clocked body.
-        const slang::ast::Statement*              only = nullptr;
+        const slang::ast::Statement* only = nullptr;
         std::vector<const slang::ast::Statement*> pre;
-        bool                                      ok = true;
+        bool ok = true;
         for (const auto* sub : cand->as<slang::ast::StatementList>().list) {
           if (sub->kind == StatementKind::Empty) {
             continue;
@@ -7156,24 +7002,21 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     // else form: the guard signal must not be written by the process (`block_writes` holds every write), no
     // register of the arm may be written after it, the arm must use nonblocking stores only, and a
     // declaration initializer that disagrees with the reset value declines the peel instead of failing.
-    const auto recognize_sync = [&](const slang::ast::Statement*                               candidate,
-                                    bool                                                       retain_body,
+    const auto recognize_sync = [&](const slang::ast::Statement* candidate, bool retain_body,
                                     const absl::flat_hash_set<const slang::ast::ValueSymbol*>* block_writes = nullptr,
                                     const absl::flat_hash_set<const slang::ast::ValueSymbol*>* later_writes = nullptr) {
-      const bool                              trailing = block_writes != nullptr;
-      const slang::ast::ConditionalStatement* cs
-          = candidate->kind == StatementKind::Conditional ? &candidate->as<slang::ast::ConditionalStatement>() : nullptr;
-      if (cs != nullptr && cs->conditions.size() == 1 && cs->conditions[0].pattern == nullptr
-          && (trailing ? cs->ifFalse == nullptr : cs->ifFalse != nullptr)) {
+      const bool trailing = block_writes != nullptr;
+      const slang::ast::ConditionalStatement* cs = candidate->kind == StatementKind::Conditional ? &candidate->as<slang::ast::ConditionalStatement>() : nullptr;
+      if (cs != nullptr && cs->conditions.size() == 1 && cs->conditions[0].pattern == nullptr && (trailing ? cs->ifFalse == nullptr : cs->ifFalse != nullptr)) {
         // Normalize to (signal, active-high polarity), as the async rung does.
-        const slang::ast::Expression* cond     = cs->conditions[0].expr;
-        bool                          polarity = true;
+        const slang::ast::Expression* cond = cs->conditions[0].expr;
+        bool polarity = true;
         while (true) {
           if (cond->kind == ExpressionKind::UnaryOp) {
             const auto& un = cond->as<slang::ast::UnaryExpression>();
             if (un.op == slang::ast::UnaryOperator::LogicalNot || un.op == slang::ast::UnaryOperator::BitwiseNot) {
               polarity = !polarity;
-              cond     = &un.operand();
+              cond = &un.operand();
               continue;
             }
           }
@@ -7196,12 +7039,12 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           }
           break;
         }
-        auto        sig     = plain_event_signal(*cond);
+        auto sig = plain_event_signal(*cond);
         const auto* rst_sym = (sig && !sig->bit) ? sig->sym : nullptr;
-        const bool  visible = rst_sym != nullptr && (input_syms_.contains(rst_sym) || is_module_level(*rst_sym));
+        const bool visible = rst_sym != nullptr && (input_syms_.contains(rst_sym) || is_module_level(*rst_sym));
         if (visible && rst_sym->getType().getBitWidth() == 1 && is_reset_like_name(rst_sym->name)) {
           Reset_arm arm;
-          bool      ok = harvest_reset_arm(cs->ifTrue, arm, /*allow_loads=*/false) && arm.loads.empty() && arm.bit_stores.empty();
+          bool ok = harvest_reset_arm(cs->ifTrue, arm, /*allow_loads=*/false) && arm.loads.empty() && arm.bit_stores.empty();
           // Fold the constant slices; unlike the async twin there is no
           // cross-process queue here, so an incompletely covered register simply
           // declines the peel (the uncovered bits would have to HOLD, which one
@@ -7230,10 +7073,9 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
             }
             if (trailing) {
               if (const auto init = reg_init_vals_.find(sym); init != reg_init_vals_.end()) {
-                const auto decl_val  = Dlop::from_pyrope(init->second);
+                const auto decl_val = Dlop::from_pyrope(init->second);
                 const auto reset_val = Dlop::from_pyrope(value);
-                if (!decl_val || !reset_val || decl_val->is_invalid() || reset_val->is_invalid()
-                    || !decl_val->eq_op(*reset_val)->is_known_true()) {
+                if (!decl_val || !reset_val || decl_val->is_invalid() || reset_val->is_invalid() || !decl_val->eq_op(*reset_val)->is_known_true()) {
                   ok = false;  // the else-less form is only recognised, never a new reset-init-mismatch error
                   break;
                 }
@@ -7282,7 +7124,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       // are independent: a later write must not override an earlier reset,
       // and blocking assignments must not change its guard within the block.
       absl::flat_hash_set<const slang::ast::ValueSymbol*> written;
-      bool                                                independent = true;
+      bool independent = true;
       for (const auto* sub : cand->as<slang::ast::StatementList>().list) {
         if (sub->kind == StatementKind::Empty) {
           continue;
@@ -7310,7 +7152,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
         absl::flat_hash_set<const slang::ast::ValueSymbol*> block_writes = std::move(all_writes.blocking);
         block_writes.insert(all_writes.nonblocking.begin(), all_writes.nonblocking.end());
         absl::flat_hash_set<const slang::ast::ValueSymbol*> later_writes;
-        const auto&                                         list = cand->as<slang::ast::StatementList>().list;
+        const auto& list = cand->as<slang::ast::StatementList>().list;
         for (auto it = list.rbegin(); it != list.rend(); ++it) {
           const auto* sub = *it;
           if (sub->kind == StatementKind::Conditional) {
@@ -7408,26 +7250,26 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
   // order); whether they cover the whole memory is the caller's question. A
   // write outside the declared range does nothing in Verilog and is skipped.
   // An x/z value has no memory reset spelling and declines the arm.
-  int  loop_depth = 0;  // inside a harvested `for`: only memory entries may be written
-  auto mem_entry  = [&](const slang::ast::Expression& lhs, const slang::ast::ValueSymbol& sym, const slang::SVInt& value) -> bool {
-    const auto&                                mi = mem_info_.at(&sym);
+  int loop_depth = 0;  // inside a harvested `for`: only memory entries may be written
+  auto mem_entry = [&](const slang::ast::Expression& lhs, const slang::ast::ValueSymbol& sym, const slang::SVInt& value) -> bool {
+    const auto& mi = mem_info_.at(&sym);
     std::vector<const slang::ast::Expression*> sels;
-    const auto*                                base = peel_unpacked_chain(lhs, sels);
-    if (base->kind != ExpressionKind::NamedValue || &base->as<slang::ast::NamedValueExpression>().symbol != &sym
-        || sels.size() != mi.rank() || lhs.type->getCanonicalType().isUnpackedArray() || value.hasUnknown()) {
+    const auto* base = peel_unpacked_chain(lhs, sels);
+    if (base->kind != ExpressionKind::NamedValue || &base->as<slang::ast::NamedValueExpression>().symbol != &sym || sels.size() != mi.rank()
+        || lhs.type->getCanonicalType().isUnpackedArray() || value.hasUnknown()) {
       return false;  // a sub-array, a part of an element, or an unknown value
     }
     // Row-major linear entry, exactly as build_unpacked_address folds it.
-    int64_t entry  = 0;
-    bool    inside = true;
+    int64_t entry = 0;
+    bool inside = true;
     for (size_t k = 0; k < sels.size(); ++k) {
-      const auto d  = mi.dims.empty() ? Mem_info::Dim{mi.lower, mi.size} : mi.dims[k];
+      const auto d = mi.dims.empty() ? Mem_info::Dim{mi.lower, mi.size} : mi.dims[k];
       const auto ci = try_eval_int(*sels[k]);
       if (!ci) {
         return false;
       }
       inside = inside && *ci >= d.lower && *ci - d.lower < d.width;
-      entry  = entry * d.width + (*ci - d.lower);
+      entry = entry * d.width + (*ci - d.lower);
     }
     if (!inside) {
       return true;
@@ -7470,11 +7312,11 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
         return false;
       }
       const auto packed = value.resize(bits);
-      auto       ops    = lhs.as<slang::ast::ConcatenationExpression>().operands();
-      int32_t    offset = 0;
+      auto ops = lhs.as<slang::ast::ConcatenationExpression>().operands();
+      int32_t offset = 0;
       for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
-        const auto& dest  = **it;
-        const auto  width = dest.type->getBitWidth();
+        const auto& dest = **it;
+        const auto width = dest.type->getBitWidth();
         if (width == 0) {
           return false;
         }
@@ -7569,14 +7411,14 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
         // still FOLDS here — carrying the name through the `initial` attr as
         // a ref mis-resolves on recompile (LEC-refuted), so it needs the
         // attr-resolution work first (see provenance.md M6).
-        auto        cv = try_eval_const_net(as.right());
+        auto cv = try_eval_const_net(as.right());
         if (!cv || !cv->isInteger()) {
           const auto* sym = lhs_base_symbol(as.left());
           if (sym == nullptr || !reg_syms_.contains(sym)) {
             return false;
           }
-          if (as.isNonBlocking() && as.left().kind == ExpressionKind::NamedValue && !sym->getType().isUnpackedArray()
-              && !packed_mem_regs_.contains(sym) && loop_depth == 0) {
+          if (as.isNonBlocking() && as.left().kind == ExpressionKind::NamedValue && !sym->getType().isUnpackedArray() && !packed_mem_regs_.contains(sym)
+              && loop_depth == 0) {
             if (!allow_loads) {
               return false;  // a runtime SYNC reset value is ordinary data, not a reset
             }
@@ -7603,9 +7445,9 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
         if (!allow_mems || !eval_ctx_) {
           return false;
         }
-        const auto&                                 loop = s.as<slang::ast::ForLoopStatement>();
+        const auto& loop = s.as<slang::ast::ForLoopStatement>();
         std::vector<const slang::ast::ValueSymbol*> locals;
-        bool                                        ok = loop.stopExpr != nullptr && !loop.steps.empty();
+        bool ok = loop.stopExpr != nullptr && !loop.steps.empty();
         for (const auto* lv : loop.loopVars) {
           slang::ConstantValue init;
           if (const auto* ie = lv->getInitializer()) {
@@ -7622,14 +7464,13 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
         }
         if (ok && loop.loopVars.empty()) {
           for (const auto* ie : loop.initializers) {
-            if (ie->kind != ExpressionKind::Assignment
-                || ie->as<slang::ast::AssignmentExpression>().left().kind != ExpressionKind::NamedValue) {
+            if (ie->kind != ExpressionKind::Assignment || ie->as<slang::ast::AssignmentExpression>().left().kind != ExpressionKind::NamedValue) {
               ok = false;
               break;
             }
             const auto& assign = ie->as<slang::ast::AssignmentExpression>();
-            const auto& sym    = assign.left().as<slang::ast::NamedValueExpression>().symbol;
-            auto        cv     = try_eval(assign.right());
+            const auto& sym = assign.left().as<slang::ast::NamedValueExpression>().symbol;
+            auto cv = try_eval(assign.right());
             if (!cv || !elaboration_counters_.contains(&sym)) {
               ok = false;
               break;
@@ -7662,8 +7503,8 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
   return harvest(arm);
 }
 
-void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std::string_view initial, std::string_view reset_ref,
-                                         bool edge_pos, bool initial_is_ref, bool async, int64_t bit) {
+void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std::string_view initial, std::string_view reset_ref, bool edge_pos,
+                                         bool initial_is_ref, bool async, int64_t bit) {
   declare_reg(sym);  // ensure declared (hoisting normally did)
   // A declaration initializer and an explicit reset value both ride the ONE
   // `initial` pin -- power-on value IS the reset value, the same contract
@@ -7686,15 +7527,12 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
         decl_val = decl_val->get_mask_op_opt(bit, bit + 1);
       }
       auto reset_val = Dlop::from_pyrope(initial);
-      agrees         = decl_val && reset_val && !decl_val->is_invalid() && !reset_val->is_invalid()
-               && decl_val->eq_op(*reset_val)->is_known_true();
+      agrees = decl_val && reset_val && !decl_val->is_invalid() && !reset_val->is_invalid() && decl_val->eq_op(*reset_val)->is_known_true();
     }
     if (!agrees) {
-      emit_unsupported(slang::SourceRange(sym.location, sym.location),
-                       "reset-init-mismatch",
-                       std::string("register '") + std::string(sym.name) + "' declares the power-on value " + it->second
-                           + " but is reset to " + std::string(initial)
-                           + "; a register has ONE initial value (its power-on value IS its reset value), so the two must agree",
+      emit_unsupported(slang::SourceRange(sym.location, sym.location), "reset-init-mismatch",
+                       std::string("register '") + std::string(sym.name) + "' declares the power-on value " + it->second + " but is reset to "
+                           + std::string(initial) + "; a register has ONE initial value (its power-on value IS its reset value), so the two must agree",
                        "drop the declaration initializer, or give it the same value as the reset");
       // The reg DOES carry an explicit reset -- that is what clashed -- so keep
       // the `initial-without-reset` warning off the same register: it would
@@ -7706,11 +7544,9 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
     // design says two things about power-on -- a value that holds before any reset and a reset that sets it.
     // Hardware only honors the reset, so flag it once per register.
     if (init_reset_warned_.insert(&sym).second) {
-      emit_warning(slang::SourceRange(sym.location, sym.location),
-                   "reg-init-and-reset",
-                   "unsupported",
-                   std::string("register '") + std::string(sym.name) + "' has both a declaration initializer ("
-                       + it->second + ") and a reset to the same value; LiveHD keeps one power-on value (the reset value)",
+      emit_warning(slang::SourceRange(sym.location, sym.location), "reg-init-and-reset", "unsupported",
+                   std::string("register '") + std::string(sym.name) + "' has both a declaration initializer (" + it->second
+                       + ") and a reset to the same value; LiveHD keeps one power-on value (the reset value)",
                    "drop the declaration initializer and rely on the reset");
     }
   }
@@ -7718,8 +7554,8 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
   struct Reset_target {
     std::string name;
     std::string initial;
-    int         bits;
-    bool        is_signed;
+    int bits;
+    bool is_signed;
   };
   std::vector<Reset_target> targets;
   if (auto it = bit_regs_.find(&sym); it != bit_regs_.end()) {
@@ -7759,10 +7595,8 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
       return;
     }
     for (const auto& f : sit->second.fields) {
-      auto lane
-          = initial_is_ref
-                ? extract_field(std::string(initial), f.off, f.bits)
-                : std::string(packed->get_mask_op_opt(static_cast<int>(f.off), static_cast<int>(f.off) + f.bits)->to_pyrope());
+      auto lane = initial_is_ref ? extract_field(std::string(initial), f.off, f.bits)
+                                 : std::string(packed->get_mask_op_opt(static_cast<int>(f.off), static_cast<int>(f.off) + f.bits)->to_pyrope());
       targets.push_back({absl::StrCat(name, ".", f.name), lane, f.bits, f.is_signed});
     }
   } else {
@@ -7773,8 +7607,8 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
   // Claimed only once the attrs really emit: an aggregate split that bailed out
   // above emitted NO reset, so the reg must still report `initial-without-reset`.
   reset_attr_syms_.insert(&sym);
-  auto& ln        = *builder_.lnast;
-  auto  emit_attr = [&](std::string_view target, std::string_view key, std::string_view val, bool val_is_ref) {
+  auto& ln = *builder_.lnast;
+  auto emit_attr = [&](std::string_view target, std::string_view key, std::string_view val, bool val_is_ref) {
     auto idx = builder_.add_child(Lnast_ntype::create_attr_set());
     ln.add_child(idx, Lnast_node::create_ref(target));
     ln.add_child(idx, Lnast_node::create_const(key));
@@ -7794,16 +7628,13 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
       if (initial_is_ref) {
         // Attribute references must name a stable net, not a temporary that
         // expression inlining can remove from the emitted Pyrope.
-        const auto stem      = target.name + "__async_load";
-        auto       load_name = stem;
+        const auto stem = target.name + "__async_load";
+        auto load_name = stem;
         for (int n = 0; used_names_.contains(load_name); ++n) {
           load_name = absl::StrCat(stem, "_", n);
         }
         used_names_.insert(load_name);
-        builder_.create_declare_stmts(load_name,
-                                      "wire",
-                                      int_max_str(target.bits, target.is_signed),
-                                      int_min_str(target.bits, target.is_signed));
+        builder_.create_declare_stmts(load_name, "wire", int_max_str(target.bits, target.is_signed), int_min_str(target.bits, target.is_signed));
         builder_.create_assign_stmts(load_name, fit_wrap(target.initial, target.bits, target.is_signed));
         emit_attr(target.name, "initial", load_name, true);
       } else {
@@ -7835,9 +7666,9 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
 // (emit_reg_reset_attrs): a memory has ONE initial value, so contents equal to
 // the reset contents are kept with the `reg-init-and-reset` warning, and
 // different contents are refused (tolg would refuse the pair as well).
-void Slang_context::emit_mem_async_reset(const slang::ast::ValueSymbol& sym, const std::map<int64_t, slang::SVInt>& entries,
-                                         std::string_view reset_ref, bool edge_pos) {
-  const auto&       mi    = mem_info_.at(&sym);
+void Slang_context::emit_mem_async_reset(const slang::ast::ValueSymbol& sym, const std::map<int64_t, slang::SVInt>& entries, std::string_view reset_ref,
+                                         bool edge_pos) {
+  const auto& mi = mem_info_.at(&sym);
   const std::string image = packed_mem_contents(entries, mi.size, mi.elem_bits);
   if (auto iit = mem_init_vals_.find(&sym); iit != mem_init_vals_.end() && !iit->second.empty()) {
     const std::string power_on = packed_mem_contents(iit->second, mi.size, mi.elem_bits);
@@ -7862,9 +7693,9 @@ void Slang_context::emit_mem_async_reset(const slang::ast::ValueSymbol& sym, con
     }
   }
 
-  auto&      ln      = *builder_.lnast;
-  const auto nid     = mem_decl_init_.at(&sym);
-  const auto first   = entries.begin()->second;
+  auto& ln = *builder_.lnast;
+  const auto nid = mem_decl_init_.at(&sym);
+  const auto first = entries.begin()->second;
   const bool uniform = std::all_of(entries.begin(), entries.end(), [&](const auto& kv) { return exactlyEqual(kv.second, first); });
   set_pending_loc(sym.location);
   if (uniform) {
@@ -7875,8 +7706,8 @@ void Slang_context::emit_mem_async_reset(const slang::ast::ValueSymbol& sym, con
       ln.add_child(nid, Lnast_node::create_const(const_text(value)));
     }
   }
-  const auto name      = lname_of(sym);
-  auto       emit_attr = [&](std::string_view key, const Lnast_node& val) {
+  const auto name = lname_of(sym);
+  auto emit_attr = [&](std::string_view key, const Lnast_node& val) {
     auto idx = builder_.add_child(Lnast_ntype::create_attr_set());
     ln.add_child(idx, Lnast_node::create_ref(name));
     ln.add_child(idx, Lnast_node::create_const(key));
@@ -7898,8 +7729,8 @@ void Slang_context::declare_past_chains(const slang::ast::Symbol& body) {
     if (deepest <= 0) {
       continue;  // $past(x, 0) is x itself; no state needed
     }
-    auto&      chain = past_chain_[sym];
-    const auto ti    = tinfo(sym->getType());
+    auto& chain = past_chain_[sym];
+    const auto ti = tinfo(sym->getType());
     for (int k = 1; k <= deepest; ++k) {
       auto nm = unique_suffixed(lname_of(*sym), "__past" + std::to_string(k));
       // No reset value: before k cycles have elapsed there IS no history, and
@@ -7947,8 +7778,7 @@ void Slang_context::finalize_pending_async_resets() {
   for (const auto* sym : emit_ordered(pending_async_resets_)) {
     const auto& pending = pending_async_resets_.at(sym);
     if (pending.invalid || !pending.parts.complete()) {
-      emit_unsupported(pending.loc,
-                       "unsupported-partial-async-reset",
+      emit_unsupported(pending.loc, "unsupported-partial-async-reset",
                        std::string("asynchronous reset slices of '") + std::string(sym->name)
                            + "' must cover the whole packed register exactly once and use one reset control",
                        "combine the slices under one reset, or use --reader yosys-slang");
@@ -7981,7 +7811,7 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
   };
   struct Gate {
     const slang::ast::ValueSymbol* sym;
-    bool                           high;
+    bool high;
   };
   const auto plain_gate = [this](const slang::ast::Expression* e) -> std::optional<Gate> {
     bool high = true;
@@ -7990,19 +7820,18 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
         e = &e->as<slang::ast::ConversionExpression>().operand();
       } else if (e->kind == ExpressionKind::UnaryOp) {
         const auto& u = e->as<slang::ast::UnaryExpression>();
-        if (u.op != slang::ast::UnaryOperator::LogicalNot
-            && !(u.op == slang::ast::UnaryOperator::BitwiseNot && u.operand().type->getBitWidth() == 1)) {
+        if (u.op != slang::ast::UnaryOperator::LogicalNot && !(u.op == slang::ast::UnaryOperator::BitwiseNot && u.operand().type->getBitWidth() == 1)) {
           return std::nullopt;
         }
         high = !high;
-        e    = &u.operand();
+        e = &u.operand();
       } else if (e->kind == ExpressionKind::BinaryOp) {
         const auto& b = e->as<slang::ast::BinaryExpression>();
         if (b.op != slang::ast::BinaryOperator::Equality && b.op != slang::ast::BinaryOperator::Inequality) {
           return std::nullopt;
         }
-        const auto  value = try_eval_int(b.right());
-        const auto* lhs   = &b.left();
+        const auto value = try_eval_int(b.right());
+        const auto* lhs = &b.left();
         while (lhs->kind == ExpressionKind::Conversion) {
           lhs = &lhs->as<slang::ast::ConversionExpression>().operand();
         }
@@ -8031,12 +7860,12 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
   if (cs->conditions.size() != 1 || cs->conditions.front().pattern) {
     return false;
   }
-  Reset_arm           reset;
+  Reset_arm reset;
   std::optional<Gate> reset_gate;
   if (cs->ifFalse != nullptr) {
     reset_gate = plain_gate(cs->conditions.front().expr);
-    if (!reset_gate || !harvest_reset_arm(cs->ifTrue, reset, false) || reset.stores.empty() || !reset.partials.empty()
-        || !reset.bit_stores.empty() || !reset.loads.empty()) {
+    if (!reset_gate || !harvest_reset_arm(cs->ifTrue, reset, false) || reset.stores.empty() || !reset.partials.empty() || !reset.bit_stores.empty()
+        || !reset.loads.empty()) {
       return false;
     }
     s = unwrap(cs->ifFalse);
@@ -8048,7 +7877,7 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
   if (cs->ifFalse != nullptr || cs->conditions.size() != 1 || cs->conditions.front().pattern) {
     return false;
   }
-  std::vector<const slang::ast::Expression*>         terms;
+  std::vector<const slang::ast::Expression*> terms;
   std::function<void(const slang::ast::Expression&)> split = [&](const auto& e) {
     if (e.kind == ExpressionKind::BinaryOp
         && (e.template as<slang::ast::BinaryExpression>().op == slang::ast::BinaryOperator::LogicalAnd
@@ -8064,14 +7893,14 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
   };
   split(*cs->conditions.front().expr);
   std::optional<Gate> gate;
-  size_t              gate_index = 0;
+  size_t gate_index = 0;
   for (size_t i = 0; i < terms.size(); ++i) {
     const auto candidate = plain_gate(terms[i]);
     if (!candidate) {
       continue;
     }
     if (!gate || edge_control_syms_.contains(candidate->sym)) {
-      gate       = candidate;
+      gate = candidate;
       gate_index = i;
     }
     if (edge_control_syms_.contains(candidate->sym)) {
@@ -8089,9 +7918,8 @@ bool Slang_context::lower_latch_process(const slang::ast::Statement& body) {
   }
   for (const auto* sym : wc.nonblocking) {
     const auto& ty = sym->getType().getCanonicalType();
-    if (!latch_syms_.contains(sym) || latch_writer_count_[sym] != 1 || !ty.isIntegral() || ty.isStruct() || ty.isUnion()
-        || struct_var_info_.contains(sym) || flat_port_syms_.contains(sym) || reset_attr_syms_.contains(sym) || sym == gate->sym
-        || (reset_gate && sym == reset_gate->sym)) {
+    if (!latch_syms_.contains(sym) || latch_writer_count_[sym] != 1 || !ty.isIntegral() || ty.isStruct() || ty.isUnion() || struct_var_info_.contains(sym)
+        || flat_port_syms_.contains(sym) || reset_attr_syms_.contains(sym) || sym == gate->sym || (reset_gate && sym == reset_gate->sym)) {
       return false;
     }
   }
@@ -8172,11 +8000,10 @@ std::string Slang_context::lower_clock_bus_lane(const slang::ast::Expression& ex
       const auto& op = expr.as<slang::ast::ConversionExpression>().operand();
       // A widening conversion keeps the low bits; bits above the operand are
       // extension, which is no clock.
-      return op.type->isIntegral() && bit < static_cast<int64_t>(op.type->getBitWidth()) ? lower_clock_bus_lane(op, bit, depth + 1)
-                                                                                         : std::string{};
+      return op.type->isIntegral() && bit < static_cast<int64_t>(op.type->getBitWidth()) ? lower_clock_bus_lane(op, bit, depth + 1) : std::string{};
     }
     case ExpressionKind::Concatenation: {
-      int64_t    off = 0;  // LSB-first walk: operands are written MSB-first
+      int64_t off = 0;  // LSB-first walk: operands are written MSB-first
       const auto ops = expr.as<slang::ast::ConcatenationExpression>().operands();
       for (auto it = ops.rbegin(); it != ops.rend(); ++it) {
         const auto w = static_cast<int64_t>((*it)->type->getBitWidth());
@@ -8189,7 +8016,7 @@ std::string Slang_context::lower_clock_bus_lane(const slang::ast::Expression& ex
     }
     case ExpressionKind::Replication: {
       const auto& inner = expr.as<slang::ast::ReplicationExpression>().concat();
-      const auto  w     = static_cast<int64_t>(inner.type->getBitWidth());
+      const auto w = static_cast<int64_t>(inner.type->getBitWidth());
       return w > 0 ? lower_clock_bus_lane(inner, bit % w, depth + 1) : std::string{};
     }
     case ExpressionKind::BinaryOp: {
@@ -8225,8 +8052,7 @@ std::string Slang_context::lower_clock_bus_lane(const slang::ast::Expression& ex
 }
 
 void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock, const slang::ast::Statement& body,
-                                     std::vector<const slang::ast::Statement*>& prologue,
-                                     const std::vector<std::string>&            inactive_async_guards) {
+                                     std::vector<const slang::ast::Statement*>& prologue, const std::vector<std::string>& inactive_async_guards) {
   proc_kind_ = Proc_kind::seq;
 
   // Identify the clock signal; tolg reuses a declared 1-bit INPUT named
@@ -8240,10 +8066,10 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
     clock_expr = &clock_expr->as<slang::ast::ConversionExpression>().operand();
   }
   const slang::ast::ValueSymbol* clk_sym = nullptr;
-  std::string                    clock_ref;
-  bool                           selected_clock = false;
+  std::string clock_ref;
+  bool selected_clock = false;
   if (clock_expr->kind == ExpressionKind::NamedValue) {
-    clk_sym   = &clock_expr->as<slang::ast::NamedValueExpression>().symbol;
+    clk_sym = &clock_expr->as<slang::ast::NamedValueExpression>().symbol;
     clock_ref = lname_of(*clk_sym);
   } else if (clock_expr->kind == ExpressionKind::ElementSelect && clock_expr->type->getBitWidth() == 1) {
     const auto& select = clock_expr->as<slang::ast::ElementSelectExpression>();
@@ -8252,17 +8078,16 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
       Packed_lv lv;
       if (resolve_packed_lvalue(*clock_expr, lv) && lv.dyn_off.empty() && lv.const_off >= 0
           && lv.const_off < static_cast<int64_t>(lv.base->getType().getBitWidth())) {
-        clk_sym        = lv.base;
+        clk_sym = lv.base;
         selected_clock = true;
-        auto& refs     = clock_bits_[clk_sym];
-        auto  it       = refs.find(lv.const_off);
+        auto& refs = clock_bits_[clk_sym];
+        auto it = refs.find(lv.const_off);
         if (it == refs.end()) {
           auto name = unique_suffixed(lname_of(*clk_sym), absl::StrCat("__clock_bit", lv.const_off));
           builder_.create_declare_stmts(name, "wire", "1", "0");
           // A compile-time pick of one clock of a bus resolves to that clock's own
           // gate (lower_clock_bus_lane); anything else reads the selected bit.
-          auto lane = select.value().kind == ExpressionKind::NamedValue ? lower_clock_bus_lane(select.value(), lv.const_off, 0)
-                                                                        : std::string{};
+          auto lane = select.value().kind == ExpressionKind::NamedValue ? lower_clock_bus_lane(select.value(), lv.const_off, 0) : std::string{};
           builder_.create_assign_stmts(name, lane.empty() ? lower_rvalue(*clock_expr) : lane);
           it = refs.emplace(lv.const_off, std::move(name)).first;
         }
@@ -8275,12 +8100,12 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
     proc_kind_ = Proc_kind::none;
     return;
   }
-  const bool negedge      = clock.edge == slang::ast::EdgeKind::NegEdge;
+  const bool negedge = clock.edge == slang::ast::EdgeKind::NegEdge;
   // The implicit clock is the module's ONE clock-candidate input (a 1-bit `clk`
   // or `clock`; user ruling 2026-09-27 (10)). With both declared it is
   // ambiguous, so every process names its clock explicitly.
-  const bool implicit_clk = !selected_clock && !negedge && input_syms_.contains(clk_sym)
-                            && (clk_sym->name == "clk" || clk_sym->name == "clock") && clock_candidate_inputs_ <= 1;
+  const bool implicit_clk
+      = !selected_clock && !negedge && input_syms_.contains(clk_sym) && (clk_sym->name == "clk" || clk_sym->name == "clock") && clock_candidate_inputs_ <= 1;
 
   Write_collector wc;
   wc.skip_loop_controls = true;
@@ -8298,9 +8123,7 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
     for (const auto* sym : wc.nonblocking) {
       const auto& type = sym->getType().getCanonicalType();
       if (type.isStruct() || type.isUnion() || flat_port_syms_.contains(sym)) {
-        emit_unsupported(sym->location,
-                         "unsupported-bit-clock-aggregate",
-                         "bit-selected clocks on aggregate state require scalar destinations");
+        emit_unsupported(sym->location, "unsupported-bit-clock-aggregate", "bit-selected clocks on aggregate state require scalar destinations");
         proc_kind_ = Proc_kind::none;
         return;
       }
@@ -8318,8 +8141,8 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
     if (!reg_syms_.contains(sym) || !sym->getType().getCanonicalType().isUnpackedArray() || flat_port_syms_.contains(sym)) {
       continue;
     }
-    auto&                    ln   = *builder_.lnast;
-    const auto               name = reg_net_of(*sym);
+    auto& ln = *builder_.lnast;
+    const auto name = reg_net_of(*sym);
     std::vector<std::string> targets;
     if (auto mit = mem_info_.find(sym); mit != mem_info_.end() && mit->second.is_tuple) {
       for (const auto& field : mit->second.fields) {
@@ -8342,9 +8165,7 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
 
   for (const auto* sym : wc.blocking) {
     if (bit_regs_.contains(sym)) {
-      emit_unsupported(sym->location,
-                       "blocking-bit-clock-register",
-                       "independently clocked vector bits require nonblocking assignments");
+      emit_unsupported(sym->location, "blocking-bit-clock-register", "independently clocked vector bits require nonblocking assignments");
       proc_kind_ = Proc_kind::none;
       return;
     }
@@ -8378,9 +8199,9 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
       // Keep the persistent array's identity and old-value read semantics.
       // A combinational array snapshot supplies statement-ordered forwarding
       // ONLY within this process. Commit its final value once after the body.
-      auto  value = fresh_local("array_current");
-      auto& ln    = *builder_.lnast;
-      auto  decl  = builder_.add_child(Lnast_ntype::create_declare());
+      auto value = fresh_local("array_current");
+      auto& ln = *builder_.lnast;
+      auto decl = builder_.add_child(Lnast_ntype::create_declare());
       ln.add_child(decl, Lnast_node::create_ref(value));
       auto type = ln.add_child(decl, Lnast_ntype::create_comp_type_array());
       emit_prim_type_int(type, mi.elem_bits, mi.elem_signed);
@@ -8469,8 +8290,8 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
       }
       continue;  // the bit already carries this exact clock: do not re-emit the attrs
     }
-    auto& ln   = *builder_.lnast;
-    auto  attr = builder_.add_child(Lnast_ntype::create_attr_set());
+    auto& ln = *builder_.lnast;
+    auto attr = builder_.add_child(Lnast_ntype::create_attr_set());
     ln.add_child(attr, Lnast_node::create_ref(target));
     ln.add_child(attr, Lnast_node::create_const("clock_pin"));
     ln.add_child(attr, Lnast_node::create_ref(clock_ref));
@@ -8494,11 +8315,10 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
       // minion's vpu_trans `id_trans_scoreboard_o:u96`, which reached
       // pass.opentimer as 96 bit-blasted flops with an unconnected CLK and
       // failed synthesis after ~4 hours.
-      if (bit_regs_.contains(sym) || !reg_syms_.contains(sym)
-          || (sym->getType().getCanonicalType().isUnpackedArray() && !flat_port_syms_.contains(sym))) {
+      if (bit_regs_.contains(sym) || !reg_syms_.contains(sym) || (sym->getType().getCanonicalType().isUnpackedArray() && !flat_port_syms_.contains(sym))) {
         continue;
       }
-      auto                     name = reg_net_of(*sym);
+      auto name = reg_net_of(*sym);
       // A TUPLE memory is split by upass.detuple into per-field memories
       // (`mem.field:[N]`), and detuple does not split attr_set — an attr on
       // the BASE name is silently dropped, leaving the per-field memories on
@@ -8546,12 +8366,12 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
 // outermost dimension first for `u[1:0][3:0]`. Returns "" when the symbol is
 // not an array element at all.
 static std::string slang_array_element_name(const slang::ast::Symbol& sym) {
-  std::vector<std::string>  idx;
-  const slang::ast::Symbol* cur   = &sym;
-  const slang::ast::Scope*  scope = cur->getParentScope();
+  std::vector<std::string> idx;
+  const slang::ast::Symbol* cur = &sym;
+  const slang::ast::Scope* scope = cur->getParentScope();
   while (scope != nullptr && scope->asSymbol().kind == slang::ast::SymbolKind::InstanceArray) {
     const auto& arr = scope->asSymbol().as<slang::ast::InstanceArraySymbol>();
-    size_t      pos = 0;
+    size_t pos = 0;
     while (pos < arr.elements.size() && arr.elements[pos] != cur) {
       ++pos;
     }
@@ -8559,7 +8379,7 @@ static std::string slang_array_element_name(const slang::ast::Symbol& sym) {
       return {};  // not actually one of this array's elements — leave it unnamed
     }
     idx.emplace_back(std::to_string(static_cast<int32_t>(pos) + arr.range.lower()));
-    cur   = &scope->asSymbol();
+    cur = &scope->asSymbol();
     scope = cur->getParentScope();
   }
   if (idx.empty()) {
@@ -8580,9 +8400,8 @@ static bool is_liberty_interface_definition(const slang::SourceManager* sm, cons
 
 // A design-source module/interface/program named `name`, other than `def`'s own
 // tree: the first root-level declaration found, or nullptr.
-static const slang::syntax::ModuleDeclarationSyntax* other_root_declaration(const slang::ast::Compilation&      comp,
-                                                                            const slang::ast::DefinitionSymbol& def,
-                                                                            std::string_view                    name) {
+static const slang::syntax::ModuleDeclarationSyntax* other_root_declaration(const slang::ast::Compilation& comp, const slang::ast::DefinitionSymbol& def,
+                                                                            std::string_view name) {
   for (const auto& tree : comp.getSyntaxTrees()) {
     if (tree.get() == def.syntaxTree || tree->root().kind != slang::syntax::SyntaxKind::CompilationUnit) {
       continue;
@@ -8608,10 +8427,10 @@ static const slang::syntax::ModuleDeclarationSyntax* other_root_declaration(cons
 // Module instances crossed from `from` down to `sym`, outermost first. Empty:
 // sym is local, a package member or an interface signal. nullopt: sym is not
 // below `from` (an upward or sibling reference).
-std::optional<std::vector<const slang::ast::InstanceSymbol*>> Slang_context::xmr_hops(
-    const slang::ast::ValueSymbol& sym, const slang::ast::InstanceBodySymbol& from) const {
+std::optional<std::vector<const slang::ast::InstanceSymbol*>> Slang_context::xmr_hops(const slang::ast::ValueSymbol& sym,
+                                                                                      const slang::ast::InstanceBodySymbol& from) const {
   std::vector<const slang::ast::InstanceSymbol*> hops;
-  const slang::ast::Scope*                       scope = sym.getParentScope();
+  const slang::ast::Scope* scope = sym.getParentScope();
   while (scope != nullptr) {
     const auto& s = scope->asSymbol();
     if (&s == &from) {
@@ -8634,7 +8453,7 @@ std::optional<std::vector<const slang::ast::InstanceSymbol*>> Slang_context::xmr
 
 void Slang_context::scan_hier_refs(const slang::ast::RootSymbol& root) {
   struct Scan : slang::ast::ASTVisitor<Scan, slang::ast::VisitFlags::AllCanonical> {
-    Slang_context&                        ctx;
+    Slang_context& ctx;
     const slang::ast::InstanceBodySymbol* body = nullptr;
     explicit Scan(Slang_context& c) : ctx(c) {}
     void handle(const slang::ast::InstanceBodySymbol& b) {
@@ -8650,7 +8469,7 @@ void Slang_context::scan_hier_refs(const slang::ast::RootSymbol& root) {
         if (auto hops = ctx.xmr_hops(e.symbol, *body)) {
           for (const auto* inst : *hops) {
             auto& rels = ctx.xmr_exports_[lowering_body(*inst)];
-            auto  rel  = xmr_rel(e.symbol, *inst);
+            auto rel = xmr_rel(e.symbol, *inst);
             if (std::find(rels.begin(), rels.end(), rel) == rels.end()) {
               rels.push_back(std::move(rel));
             }
@@ -8667,9 +8486,9 @@ void Slang_context::scan_hier_refs(const slang::ast::RootSymbol& root) {
 const slang::ast::ValueSymbol* Slang_context::xmr_resolve(const slang::ast::InstanceBodySymbol& body, const std::string& rel) {
   auto [it, fresh] = xmr_index_.try_emplace(&body);
   if (fresh) {
-    auto&                                         index = it->second;
-    const auto                                    pre   = body.parentInstance->getHierarchicalPath().size() + 1;
-    std::function<void(const slang::ast::Scope&)> walk  = [&](const slang::ast::Scope& sc) {
+    auto& index = it->second;
+    const auto pre = body.parentInstance->getHierarchicalPath().size() + 1;
+    std::function<void(const slang::ast::Scope&)> walk = [&](const slang::ast::Scope& sc) {
       for (const auto& m : sc.members()) {
         if (is_xmr_kind(m)) {
           index.emplace(m.getHierarchicalPath().substr(pre), &m.as<slang::ast::ValueSymbol>());
@@ -8698,24 +8517,23 @@ const slang::ast::ValueSymbol* Slang_context::xmr_resolve(const slang::ast::Inst
 // own references and for the exports it passes up from deeper instances.
 void Slang_context::declare_xmr_nets(const slang::ast::InstanceBodySymbol& body) {
   using Need = std::function<void(const slang::ast::ValueSymbol&, slang::SourceLocation)>;
-  Need need  = [&](const slang::ast::ValueSymbol& leaf, slang::SourceLocation loc) {
+  Need need = [&](const slang::ast::ValueSymbol& leaf, slang::SourceLocation loc) {
     auto hops = xmr_hops(leaf, body);
     if (!hops || hops->empty()) {
       return;  // local, or upward (diagnosed at the read)
     }
     const auto* inst = hops->front();
-    auto        key  = std::make_pair(inst, xmr_rel(leaf, *inst));
+    auto key = std::make_pair(inst, xmr_rel(leaf, *inst));
     if (xmr_nets_.contains(key)) {
       return;
     }
     const auto& type = leaf.getType();
     if (!type.isIntegral()) {
-      emit_unsupported(loc,
-                       "unsupported-hierarchical-reference",
+      emit_unsupported(loc, "unsupported-hierarchical-reference",
                        "'" + leaf.getHierarchicalPath() + "' is read from another module but is not an integral value");
       return;
     }
-    auto ti   = tinfo(type);
+    auto ti = tinfo(type);
     auto name = ref_name_of_raw(unique_suffixed(absl::StrCat(inst->name, "__", xmr_ident(key.second)), "__xmr"));
     builder_.create_declare_stmts(name, "wire", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
     xmr_nets_.emplace(std::move(key), Xmr_net{std::move(name), ti.bits, ti.is_signed});
@@ -8754,7 +8572,7 @@ void Slang_context::bind_xmr_exports(const slang::ast::InstanceBodySymbol& body)
     if (leaf == nullptr || !leaf->getType().isIntegral()) {
       continue;  // diagnosed in emit_module_io / declare_xmr_nets
     }
-    auto ti    = tinfo(leaf->getType());
+    auto ti = tinfo(leaf->getType());
     auto value = read_symbol(*leaf, slang::SourceRange(leaf->location, leaf->location));  // a deeper leaf goes via read_xmr
     builder_.create_assign_stmts(xmr_port(body, rel), fit_wrap(value, ti.bits, ti.is_signed));
   }
@@ -8775,8 +8593,7 @@ std::optional<std::string> Slang_context::read_xmr(const slang::ast::ValueSymbol
       return read_leaf(it->second.name);
     }
   }
-  emit_unsupported(range,
-                   "unsupported-hierarchical-reference",
+  emit_unsupported(range, "unsupported-hierarchical-reference",
                    "'" + sym.getHierarchicalPath() + "' is " + (hops ? "a child signal this module cannot bind" : "not below this module"),
                    "only downward reads into child module instances are supported");
   return "0";
@@ -8786,37 +8603,30 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
   // 2c-wire — a cyclic handshake's forward reference to a not-yet-lowered net is
   // handled by declaring that net a `wire` (position-independent reads), so no
   // transient cycle flag needs preserving across the recursive lower_module.
-  const auto& definition     = inst.getDefinition();
-  const bool  liberty_memory = options_.liberty_memories.contains(std::string(definition.name));
+  const auto& definition = inst.getDefinition();
+  const bool liberty_memory = options_.liberty_memories.contains(std::string(definition.name));
   if (liberty_memory) {
     // The sources also define this name (e.g. the behavioral model OpenRAM
     // ships beside its .lib). Slang keeps ONE definition; its DuplicateDefinition
     // can be silenced (-Wno-duplicate-definition), and lowering either side then
     // silently drops the other: the RTL body (macro picked) or the Liberty pins
     // the graph IO is declared from (RTL picked, e.g. via a liblist).
-    const bool  from_liberty = is_liberty_interface_definition(sm_, definition);
+    const bool from_liberty = is_liberty_interface_definition(sm_, definition);
     // liberty_macro_precedence put the macro in a library slang resolves first, so a design
     // source of the same name is shadowed on purpose (never elaborated): not a collision.
-    const auto* other = from_liberty && !options_.liberty_macro_precedence
-                            ? other_root_declaration(body_->getCompilation(), definition, definition.name)
-                            : nullptr;
+    const auto* other
+        = from_liberty && !options_.liberty_macro_precedence ? other_root_declaration(body_->getCompilation(), definition, definition.name) : nullptr;
     if (from_liberty && options_.liberty_macro_precedence && liberty_shadow_noted_.insert(std::string(definition.name)).second) {
       if (const auto* shadowed = other_root_declaration(body_->getCompilation(), definition, definition.name)) {
-        emit_note(shadowed->header->name.range(),
-                  "liberty-macro-shadows-module",
-                  "name",
-                  "module '" + std::string(definition.name)
-                      + "' in the design sources is replaced by the synth.liberty macro of the same name",
+        emit_note(shadowed->header->name.range(), "liberty-macro-shadows-module", "name",
+                  "module '" + std::string(definition.name) + "' in the design sources is replaced by the synth.liberty macro of the same name",
                   "set compile.slang.liberty_macro_precedence=false to refuse the collision instead");
       }
     }
     if (!from_liberty || other != nullptr) {
       const auto where = other != nullptr ? other->header->name.range() : slang::SourceRange(definition.location, definition.location);
-      emit_error(where,
-                 "liberty-memory-name-collision",
-                 "name",
-                 "module '" + std::string(definition.name)
-                     + "' is defined in the design sources and as a synth.liberty memory macro",
+      emit_error(where, "liberty-memory-name-collision", "name",
+                 "module '" + std::string(definition.name) + "' is defined in the design sources and as a synth.liberty memory macro",
                  "remove the behavioral model from the synthesis sources, or rename it");
       return;
     }
@@ -8837,13 +8647,13 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
   struct Out_conn {
     const slang::ast::PortSymbol* port;
     const slang::ast::Expression* expr;
-    bool                          bundle = false;  // child port is a tuple bundle (M7)
+    bool bundle = false;  // child port is a tuple bundle (M7)
   };
-  std::vector<std::pair<std::string, std::string>>                    in_args;  // (port, value)
-  std::vector<Out_conn>                                               outs;
+  std::vector<std::pair<std::string, std::string>> in_args;  // (port, value)
+  std::vector<Out_conn> outs;
   std::vector<std::pair<const slang::ast::ValueSymbol*, std::string>> interface_outs;
-  size_t                                                              n_outputs_total = 0;
-  bool                                                                any_bundle_out  = false;
+  size_t n_outputs_total = 0;
+  bool any_bundle_out = false;
 
   // Route bits between two leaf tilings of the SAME packed layout WITHOUT a
   // whole-struct reassembly. The two sides can differ in GRAIN — a bundle
@@ -8859,15 +8669,14 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
   // between two instances unions every field's cone into one node — the
   // false same-cycle ring that refused lhdsuite minion's core<->dcache and
   // core<->vpu control buses).
-  auto map_leaves = [&](const std::vector<Struct_info::Field>&                                    tgt,
-                        const std::vector<Struct_info::Field>&                                    src,
-                        const std::function<std::string(const Struct_info::Field&)>&              read_src,
+  auto map_leaves = [&](const std::vector<Struct_info::Field>& tgt, const std::vector<Struct_info::Field>& src,
+                        const std::function<std::string(const Struct_info::Field&)>& read_src,
                         const std::function<void(const Struct_info::Field&, const std::string&)>& emit_tgt) -> bool {
     std::vector<std::vector<const Struct_info::Field*>> tiled(tgt.size());
-    std::vector<const Struct_info::Field*>              container(tgt.size(), nullptr);
+    std::vector<const Struct_info::Field*> container(tgt.size(), nullptr);
     for (size_t i = 0; i < tgt.size(); ++i) {
-      const auto& tf  = tgt[i];
-      int64_t     sum = 0;
+      const auto& tf = tgt[i];
+      int64_t sum = 0;
       for (const auto& sf : src) {
         if (sf.off >= tf.off && sf.off + sf.bits <= tf.off + tf.bits) {
           tiled[i].push_back(&sf);
@@ -8890,8 +8699,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
     }
     for (size_t i = 0; i < tgt.size(); ++i) {
       const auto& tf = tgt[i];
-      if (tiled[i].size() == 1 && tiled[i][0]->off == tf.off && tiled[i][0]->bits == tf.bits
-          && tiled[i][0]->is_signed == tf.is_signed) {
+      if (tiled[i].size() == 1 && tiled[i][0]->off == tf.off && tiled[i][0]->bits == tf.bits && tiled[i][0]->is_signed == tf.is_signed) {
         emit_tgt(tf, read_src(*tiled[i][0]));  // pure alias — no glue
         continue;
       }
@@ -8906,7 +8714,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
         }
       } else {
         auto sv = to_pattern(to_int_value(read_src(*container[i])), container[i]->bits, container[i]->is_signed);
-        v       = extract_field(sv, tf.off - container[i]->off, tf.bits);
+        v = extract_field(sv, tf.off - container[i]->off, tf.bits);
       }
       if (tf.is_signed) {
         v = builder_.create_sext_stmts(v, std::to_string(tf.bits - 1));
@@ -8935,12 +8743,11 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
   // expr == nullptr is the unconnected-input x per field.
   auto build_bundle_actual = [&](const slang::ast::PortSymbol& bport, const slang::ast::Expression* aexpr) -> void {
     auto pfields = struct_port_fields(bport.getType());
-    bool done    = false;
+    bool done = false;
     if (aexpr == nullptr) {  // unconnected bundle input: every field reads x
       for (const auto& f : pfields) {
-        in_args.emplace_back(
-            absl::StrCat(bport.name, ".", f.name),
-            f.is_signed ? std::string("0sb?") : absl::StrCat("0ub", std::string(static_cast<size_t>(f.bits), '?')));
+        in_args.emplace_back(absl::StrCat(bport.name, ".", f.name),
+                             f.is_signed ? std::string("0sb?") : absl::StrCat("0ub", std::string(static_cast<size_t>(f.bits), '?')));
       }
       done = true;
     } else {
@@ -8952,43 +8759,34 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
       // bit-pattern-preserving, so equal width means offsets line up); the
       // leaf routing below is offset-based, so gate on width equality.
       if (pe->kind == ExpressionKind::NamedValue && tinfo(*pe->type).bits == tinfo(bport.getType()).bits) {
-        const auto& asym     = pe->as<slang::ast::NamedValueExpression>().symbol;
-        auto        emit_arg = [&](const Struct_info::Field& tf, const std::string& v) {
-          in_args.emplace_back(absl::StrCat(bport.name, ".", tf.name), v);
-        };
+        const auto& asym = pe->as<slang::ast::NamedValueExpression>().symbol;
+        auto emit_arg = [&](const Struct_info::Field& tf, const std::string& v) { in_args.emplace_back(absl::StrCat(bport.name, ".", tf.name), v); };
         if (const auto* bsi = bundle_port_of(asym)) {  // (b) the parent's OWN bundle port: per-leaf reads
           const auto afields = bsi->fields;            // copy: builder calls can rehash the map
-          auto       aname   = bundle_port_read_base(asym);
-          done               = map_leaves(
-              pfields,
-              afields,
-              [&](const Struct_info::Field& sf) { return read_leaf(absl::StrCat(aname, ".", sf.name)); },
-              emit_arg);
+          auto aname = bundle_port_read_base(asym);
+          done = map_leaves(pfields, afields, [&](const Struct_info::Field& sf) { return read_leaf(absl::StrCat(aname, ".", sf.name)); }, emit_arg);
         } else if (is_scalar_struct_var(asym)) {  // (a) a local bundle struct var: per-leaf reads
           if (!declared_.contains(&asym)) {
             declare_value_symbol(asym, /*force_reg=*/false);
           }
           if (auto it = struct_var_info_.find(&asym); it != struct_var_info_.end()) {
             const bool a_is_tuple = it->second.is_tuple;
-            const auto afields    = it->second.fields;  // copy: builder calls can rehash the map
-            auto       aname      = lname_of(asym);
-            done                  = map_leaves(
-                pfields,
-                afields,
-                [&](const Struct_info::Field& sf) {
-                  return a_is_tuple ? read_struct_field_get(aname, sf.name) : read_leaf(absl::StrCat(aname, ".", sf.name));
-                },
+            const auto afields = it->second.fields;  // copy: builder calls can rehash the map
+            auto aname = lname_of(asym);
+            done = map_leaves(
+                pfields, afields,
+                [&](const Struct_info::Field& sf) { return a_is_tuple ? read_struct_field_get(aname, sf.name) : read_leaf(absl::StrCat(aname, ".", sf.name)); },
                 emit_arg);
           }
         }
       }
     }
     if (!done) {  // (c) generic: lower the actual flat, slice per field (always correct)
-      auto v  = to_int_value(lower_rvalue(*aexpr));
+      auto v = to_int_value(lower_rvalue(*aexpr));
       auto pi = tinfo(bport.getType());
       auto ei = tinfo(*aexpr->type);
-      v       = materialize_conversion(v, ei.bits, ei.is_signed, pi.bits, pi.is_signed, value_width(*aexpr));
-      auto p  = to_pattern(v, pi.bits, pi.is_signed);
+      v = materialize_conversion(v, ei.bits, ei.is_signed, pi.bits, pi.is_signed, value_width(*aexpr));
+      auto p = to_pattern(v, pi.bits, pi.is_signed);
       for (const auto& f : pfields) {
         auto fv = extract_field(p, f.off, f.bits);
         if (f.is_signed) {
@@ -9038,9 +8836,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
     }
     if (conn->port.kind != SymbolKind::Port) {
       end_input_phase();
-      emit_unsupported(inst.location,
-                       "unsupported-port-conn",
-                       std::string("instance '") + std::string(inst.name) + "' connects an unsupported port kind");
+      emit_unsupported(inst.location, "unsupported-port-conn", std::string("instance '") + std::string(inst.name) + "' connects an unsupported port kind");
       return;
     }
     const auto& port = conn->port.as<slang::ast::PortSymbol>();
@@ -9050,8 +8846,8 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
     if (!port.name.empty() && !seen_port_names.insert(port.name).second) {
       continue;
     }
-    const auto* expr   = conn->getExpression();
-    const bool  is_out = port_is_output(port);
+    const auto* expr = conn->getExpression();
+    const bool is_out = port_is_output(port);
     if (liberty_memory && !is_out && expr != nullptr) {
       const auto* actual = expr;
       while (actual->kind == ExpressionKind::Conversion && actual->as<slang::ast::ConversionExpression>().isImplicit()) {
@@ -9060,28 +8856,23 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
       const auto width = tinfo(port.getType()).bits;
       if (tinfo(*actual->type).bits > width && value_width(*actual).value_or(width + 1) > width) {
         if (!options_.liberty_allow_truncation) {
-          emit_unsupported(inst.location,
-                           "liberty-memory-port-truncation",
+          emit_unsupported(inst.location, "liberty-memory-port-truncation",
                            "Liberty cell '" + callee + "' input '" + std::string(port.name) + "' would discard address/data bits",
                            "use a matching macro interface or explicit, semantically validated banking logic, or opt in to "
                            "Verilog truncation with --set compile.slang.liberty_allow_truncation=true");
           end_input_phase();
           return;
         }
-        emit_warning(slang::SourceRange(inst.location, inst.location),
-                     "liberty-memory-port-truncation",
-                     "unsupported",
-                     "Liberty cell '" + callee + "' input '" + std::string(port.name) + "' truncates a wider actual to "
-                         + std::to_string(width) + " bits (liberty_allow_truncation)",
+        emit_warning(slang::SourceRange(inst.location, inst.location), "liberty-memory-port-truncation", "unsupported",
+                     "Liberty cell '" + callee + "' input '" + std::string(port.name) + "' truncates a wider actual to " + std::to_string(width)
+                         + " bits (liberty_allow_truncation)",
                      "the upper bits are discarded, as Verilog and Yosys do");
       }
     }
     if (!port_direction_supported(port)) {
-      emit_unsupported(
-          inst.location,
-          "unsupported-inout-port",
-          std::string("instance '") + std::string(inst.name) + "' connects inout port '" + std::string(port.name) + "'",
-          "inout can be lowered as the direction the module uses with --set compile.slang.inout_as_driven=true");
+      emit_unsupported(inst.location, "unsupported-inout-port",
+                       std::string("instance '") + std::string(inst.name) + "' connects inout port '" + std::string(port.name) + "'",
+                       "inout can be lowered as the direction the module uses with --set compile.slang.inout_as_driven=true");
       end_input_phase();
       return;
     }
@@ -9100,7 +8891,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
           build_bundle_actual(port, nullptr);  // appends one named arg per leaf
           clear_pending_loc();
         } else {
-          auto        ti = tinfo(port.getType());
+          auto ti = tinfo(port.getType());
           // unconnected input reads x (compile.slang.unconnected_input=zero|one: that constant)
           std::string qmarks(static_cast<size_t>(ti.bits), options_.unconnected_input == 'x' ? '?' : options_.unconnected_input);
           // A Verilog escaped identifier may contain dots (`\\io_in.field `).
@@ -9125,10 +8916,10 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
       clear_pending_loc();
     } else {
       set_pending_loc(expr->sourceRange);
-      auto v  = to_int_value(lower_rvalue(*expr));
+      auto v = to_int_value(lower_rvalue(*expr));
       auto pi = tinfo(port.getType());
       auto ei = tinfo(*expr->type);
-      v       = materialize_conversion(v, ei.bits, ei.is_signed, pi.bits, pi.is_signed, value_width(*expr));
+      v = materialize_conversion(v, ei.bits, ei.is_signed, pi.bits, pi.is_signed, value_width(*expr));
       clear_pending_loc();
       in_args.emplace_back(ref_name_of_raw(port.name), v);
     }
@@ -9148,7 +8939,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
   // unquoted LNAST ref reads as a bundle FIELD PATH; the symbol table asserts on
   // a dotted var long before tolg gets to name the Sub. Ordinary names are
   // returned unchanged.
-  auto arr_name  = inst.name.empty() ? slang_array_element_name(inst) : std::string{};
+  auto arr_name = inst.name.empty() ? slang_array_element_name(inst) : std::string{};
   // The generate-block prefix belongs to an INSTANCE name exactly as it belongs
   // to a net's (`lname_of`). Two instances of the same module in one genvar loop
   // carry the SAME `inst.name` -- SystemVerilog tells them apart only by the
@@ -9160,15 +8951,12 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
   // latent naming collision became a hard REFUTED for every design with a
   // replicated sub-module, but only with `pass.abc.register=true` (bedrock's
   // br_fifo_shared_* family, 11 lhdtrack rtl-vs-netlist rows).
-  auto qualify   = [&](const std::string& raw) {
-    return genblk_prefix_.empty() ? Slang_context::ref_name_of_raw(raw)
-                                    : Slang_context::ref_name_of_raw(absl::StrCat(genblk_prefix_, raw));
+  auto qualify = [&](const std::string& raw) {
+    return genblk_prefix_.empty() ? Slang_context::ref_name_of_raw(raw) : Slang_context::ref_name_of_raw(absl::StrCat(genblk_prefix_, raw));
   };
-  auto result
-      = inst.name.empty() ? (arr_name.empty() ? builder_.create_lnast_tmp() : qualify(arr_name)) : qualify(std::string(inst.name));
+  auto result = inst.name.empty() ? (arr_name.empty() ? builder_.create_lnast_tmp() : qualify(arr_name)) : qualify(std::string(inst.name));
   ln.add_child(fcall_idx, Lnast_node::create_ref(result));
-  ln.add_child(fcall_idx,
-               liberty_memory ? Lnast_node::create_const("'lg:" + callee + "'") : Lnast_node::create_ref(ref_name_of_raw(callee)));
+  ln.add_child(fcall_idx, liberty_memory ? Lnast_node::create_const("'lg:" + callee + "'") : Lnast_node::create_ref(ref_name_of_raw(callee)));
   const auto synthesis = synth_attributes(body_->getCompilation().getAttributes(inst), 3);
   if (!synthesis.empty()) {
     auto arg = ln.add_child(fcall_idx, Lnast_ntype::create_store());
@@ -9213,7 +9001,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
   }
   for (const auto& [signal, path] : interface_outs) {
     const auto value = builder_.create_lnast_tmp();
-    auto       get   = builder_.add_child(Lnast_ntype::create_tuple_get());
+    auto get = builder_.add_child(Lnast_ntype::create_tuple_get());
     ln.add_child(get, Lnast_node::create_ref(value));
     ln.add_child(get, Lnast_node::create_ref(result));
     ln.add_child(get, Lnast_node::create_const(path));
@@ -9232,10 +9020,10 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
       // input" and manufactures false same-cycle rings between instances
       // (minion's intpipe<->dcache control bus). The flat path remains as
       // the general fallback (width-changing conversions, exotic actuals).
-      auto pfields       = struct_port_fields(oc.port->getType());
+      auto pfields = struct_port_fields(oc.port->getType());
       auto read_out_leaf = [&](const Struct_info::Field& f) {
         auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
-        auto t  = builder_.create_lnast_tmp();
+        auto t = builder_.create_lnast_tmp();
         ln.add_child(tg, Lnast_node::create_ref(t));
         ln.add_child(tg, Lnast_node::create_ref(result));
         ln.add_child(tg, Lnast_node::create_const(absl::StrCat(oc.port->name, ".", f.name)));
@@ -9248,9 +9036,9 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
         }
         bool routed = false;
         if (pe->kind == ExpressionKind::NamedValue && tinfo(*pe->type).bits == tinfo(oc.port->getType()).bits) {
-          const auto& asym      = pe->as<slang::ast::NamedValueExpression>().symbol;
-          bool        noted     = false;
-          auto        note_once = [&]() {
+          const auto& asym = pe->as<slang::ast::NamedValueExpression>().symbol;
+          bool noted = false;
+          auto note_once = [&]() {
             if (!noted) {
               note_write(asym, current_assign_nonblocking_, oc.expr->sourceRange.start());
               noted = true;
@@ -9258,7 +9046,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
           };
           if (const auto* bsi = bundle_port_of(asym)) {
             const auto afields = bsi->fields;  // copy: builder calls can rehash the map
-            auto       base    = bundle_port_body_base(asym);
+            auto base = bundle_port_body_base(asym);
             routed = map_leaves(afields, pfields, read_out_leaf, [&](const Struct_info::Field& tf, const std::string& v) {
               note_once();
               emit_leaf_store(absl::StrCat(base, ".", tf.name), v);
@@ -9269,8 +9057,8 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
             }
             if (auto it = struct_var_info_.find(&asym); it != struct_var_info_.end()) {
               const bool a_is_tuple = it->second.is_tuple;
-              const auto afields    = it->second.fields;  // copy: builder calls can rehash the map
-              auto       aname      = lname_of(asym);
+              const auto afields = it->second.fields;  // copy: builder calls can rehash the map
+              auto aname = lname_of(asym);
               routed = map_leaves(afields, pfields, read_out_leaf, [&](const Struct_info::Field& tf, const std::string& v) {
                 note_once();
                 if (a_is_tuple) {
@@ -9289,7 +9077,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
       std::string acc;
       for (const auto& f : pfields) {
         auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
-        auto t  = builder_.create_lnast_tmp();
+        auto t = builder_.create_lnast_tmp();
         ln.add_child(tg, Lnast_node::create_ref(t));
         ln.add_child(tg, Lnast_node::create_ref(result));
         ln.add_child(tg, Lnast_node::create_const(absl::StrCat(oc.port->name, ".", f.name)));
@@ -9301,8 +9089,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
       }
       auto pi = tinfo(oc.port->getType());
       auto ei = tinfo(*oc.expr->type);
-      assign_to(*oc.expr,
-                materialize_conversion(acc.empty() ? std::string{"0"} : acc, pi.bits, pi.is_signed, ei.bits, ei.is_signed));
+      assign_to(*oc.expr, materialize_conversion(acc.empty() ? std::string{"0"} : acc, pi.bits, pi.is_signed, ei.bits, ei.is_signed));
       continue;
     }
     std::string v;
@@ -9310,7 +9097,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
       v = result;
     } else {
       auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
-      auto t  = builder_.create_lnast_tmp();
+      auto t = builder_.create_lnast_tmp();
       ln.add_child(tg, Lnast_node::create_ref(t));
       ln.add_child(tg, Lnast_node::create_ref(result));
       ln.add_child(tg, Lnast_node::create_const(oc.port->name));
@@ -9332,9 +9119,7 @@ void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {
 void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSymbol& inst, const std::vector<bool>& conn_is_out) {
   std::string callee{inst.definitionName};
   if (callee.empty()) {
-    emit_unsupported(inst.location,
-                     "unknown-module",
-                     std::string("instance '") + std::string(inst.name) + "' has no definition name");
+    emit_unsupported(inst.location, "unknown-module", std::string("instance '") + std::string(inst.name) + "' has no definition name");
     return;
   }
   auto conns = inst.getPortConnections();
@@ -9348,11 +9133,9 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
                  "provide the module source, or supply a matching pyrope module at recompile time");
   }
   if (!inst.paramExpressions.empty()) {
-    emit_warning(slang::SourceRange(inst.location, inst.location),
-                 "unknown-module-params",
-                 "unsupported",
-                 std::string("parameter bindings of blackbox instance '") + std::string(inst.name) + "' ('" + callee
-                     + "') are dropped (no definition to bind against)");
+    emit_warning(
+        slang::SourceRange(inst.location, inst.location), "unknown-module-params", "unsupported",
+        std::string("parameter bindings of blackbox instance '") + std::string(inst.name) + "' ('" + callee + "') are dropped (no definition to bind against)");
   }
 
   proc_kind_ = Proc_kind::none;
@@ -9361,11 +9144,11 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
   // port types (values pass self-determined, no materialize_conversion) and
   // the connection count stands in for the callee's output arity.
   struct Out_conn {
-    std::string                   name;
+    std::string name;
     const slang::ast::Expression* expr;
   };
   std::vector<std::pair<std::string, std::string>> in_args;  // (port, value)
-  std::vector<Out_conn>                            outs;
+  std::vector<Out_conn> outs;
 
   for (size_t i = 0; i < conns.size(); ++i) {
     const auto* pe = unknown_conn_expr(conns[i]);
@@ -9374,8 +9157,7 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
     }
     std::string_view pname = i < names.size() ? names[i] : std::string_view{};
     if (pname.empty()) {
-      emit_unsupported(inst.location,
-                       "unknown-module-ordered-conn",
+      emit_unsupported(inst.location, "unknown-module-ordered-conn",
                        std::string("instance '") + std::string(inst.name) + "' of unknown module '" + callee
                            + "' uses ordered port connections (name/direction inference needs named ports)",
                        "use named `.port(expr)` connections");
@@ -9397,7 +9179,7 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
   // The stub is queued now (callee before caller) and its io is written at
   // pick_lnast, once every instance has contributed its connected ports.
   auto [itf_it, inserted] = unknown_interfaces_.try_emplace(callee);
-  auto& itf               = itf_it->second;
+  auto& itf = itf_it->second;
   if (inserted) {
     itf.stub = std::make_shared<Lnast>(callee);
     itf.stub->set_lambda_kind("mod");
@@ -9410,8 +9192,8 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
     if (!expr) {
       continue;  // unconnected here; another instance may still connect it
     }
-    const bool        is_out = i < conn_is_out.size() && conn_is_out[i];
-    const auto        ti     = tinfo(*expr->type);
+    const bool is_out = i < conn_is_out.size() && conn_is_out[i];
+    const auto ti = tinfo(*expr->type);
     const std::string name(names[i]);
     auto [port_it, fresh] = itf.ports.try_emplace(name, Unknown_port{is_out, ti.bits, ti.is_signed});
     if (fresh) {
@@ -9420,24 +9202,20 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
     }
     auto& p = port_it->second;
     if (p.is_out != is_out) {
-      emit_unsupported(inst.location,
-                       "unknown-module-interface",
-                       "inconsistent inferred direction for port '" + name + "' of unknown module '" + callee + "'",
+      emit_unsupported(inst.location, "unknown-module-interface", "inconsistent inferred direction for port '" + name + "' of unknown module '" + callee + "'",
                        "provide a module declaration with explicit port directions and widths");
       return;
     }
-    p.bits      = std::max(p.bits, ti.bits);
+    p.bits = std::max(p.bits, ti.bits);
     p.is_signed = p.is_signed && ti.is_signed;
   }
   // A lone connected output binds the call result itself (single_out below),
   // which is only right while the stub has exactly one output.
   itf.single_out_bound = itf.single_out_bound || outs.size() == 1;
-  const auto n_outs    = std::count_if(itf.ports.begin(), itf.ports.end(), [](const auto& kv) { return kv.second.is_out; });
+  const auto n_outs = std::count_if(itf.ports.begin(), itf.ports.end(), [](const auto& kv) { return kv.second.is_out; });
   if (itf.single_out_bound && n_outs > 1) {
-    emit_unsupported(inst.location,
-                     "unknown-module-interface",
-                     "unknown module '" + callee
-                         + "' is instantiated with a single connected output and, elsewhere, with more outputs",
+    emit_unsupported(inst.location, "unknown-module-interface",
+                     "unknown module '" + callee + "' is instantiated with a single connected output and, elsewhere, with more outputs",
                      "connect the same outputs on every instance, or provide a module declaration");
     return;
   }
@@ -9450,7 +9228,7 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
   // unquoted LNAST ref reads as a bundle FIELD PATH; the symbol table asserts on
   // a dotted var long before tolg gets to name the Sub. Ordinary names are
   // returned unchanged.
-  auto arr_name  = inst.name.empty() ? slang_array_element_name(inst) : std::string{};
+  auto arr_name = inst.name.empty() ? slang_array_element_name(inst) : std::string{};
   // The generate-block prefix belongs to an INSTANCE name exactly as it belongs
   // to a net's (`lname_of`). Two instances of the same module in one genvar loop
   // carry the SAME `inst.name` -- SystemVerilog tells them apart only by the
@@ -9462,12 +9240,10 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
   // latent naming collision became a hard REFUTED for every design with a
   // replicated sub-module, but only with `pass.abc.register=true` (bedrock's
   // br_fifo_shared_* family, 11 lhdtrack rtl-vs-netlist rows).
-  auto qualify   = [&](const std::string& raw) {
-    return genblk_prefix_.empty() ? Slang_context::ref_name_of_raw(raw)
-                                    : Slang_context::ref_name_of_raw(absl::StrCat(genblk_prefix_, raw));
+  auto qualify = [&](const std::string& raw) {
+    return genblk_prefix_.empty() ? Slang_context::ref_name_of_raw(raw) : Slang_context::ref_name_of_raw(absl::StrCat(genblk_prefix_, raw));
   };
-  auto result
-      = inst.name.empty() ? (arr_name.empty() ? builder_.create_lnast_tmp() : qualify(arr_name)) : qualify(std::string(inst.name));
+  auto result = inst.name.empty() ? (arr_name.empty() ? builder_.create_lnast_tmp() : qualify(arr_name)) : qualify(std::string(inst.name));
   ln.add_child(fcall_idx, Lnast_node::create_ref(result));
   ln.add_child(fcall_idx, Lnast_node::create_ref(ref_name_of_raw(callee)));
   for (const auto& [pname, v] : in_args) {
@@ -9486,7 +9262,7 @@ void Slang_context::lower_unknown_instance(const slang::ast::UninstantiatedDefSy
       v = result;
     } else {
       auto tg = builder_.add_child(Lnast_ntype::create_tuple_get());
-      auto t  = builder_.create_lnast_tmp();
+      auto t = builder_.create_lnast_tmp();
       ln.add_child(tg, Lnast_node::create_ref(t));
       ln.add_child(tg, Lnast_node::create_ref(result));
       ln.add_child(tg, Lnast_node::create_const(oc.name));

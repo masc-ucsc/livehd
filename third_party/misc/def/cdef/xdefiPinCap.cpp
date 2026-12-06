@@ -43,21 +43,13 @@ double defiPinCap_cap(const ::defiPinCap* obj) { return ((LefDefParser::defiPinC
 
 void defiPinCap_print(const ::defiPinCap* obj, FILE* f) { ((LefDefParser::defiPinCap*)obj)->print(f); }
 
-char* defiPinAntennaModel_antennaOxide(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->antennaOxide();
-}
+char* defiPinAntennaModel_antennaOxide(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->antennaOxide(); }
 
-int defiPinAntennaModel_hasAPinGateArea(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinGateArea();
-}
+int defiPinAntennaModel_hasAPinGateArea(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinGateArea(); }
 
-int defiPinAntennaModel_numAPinGateArea(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->numAPinGateArea();
-}
+int defiPinAntennaModel_numAPinGateArea(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->numAPinGateArea(); }
 
-int defiPinAntennaModel_APinGateArea(const ::defiPinAntennaModel* obj, int index) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->APinGateArea(index);
-}
+int defiPinAntennaModel_APinGateArea(const ::defiPinAntennaModel* obj, int index) { return ((LefDefParser::defiPinAntennaModel*)obj)->APinGateArea(index); }
 
 int defiPinAntennaModel_hasAPinGateAreaLayer(const ::defiPinAntennaModel* obj, int index) {
   return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinGateAreaLayer(index);
@@ -67,17 +59,11 @@ const char* defiPinAntennaModel_APinGateAreaLayer(const ::defiPinAntennaModel* o
   return ((const LefDefParser::defiPinAntennaModel*)obj)->APinGateAreaLayer(index);
 }
 
-int defiPinAntennaModel_hasAPinMaxAreaCar(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinMaxAreaCar();
-}
+int defiPinAntennaModel_hasAPinMaxAreaCar(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinMaxAreaCar(); }
 
-int defiPinAntennaModel_numAPinMaxAreaCar(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->numAPinMaxAreaCar();
-}
+int defiPinAntennaModel_numAPinMaxAreaCar(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->numAPinMaxAreaCar(); }
 
-int defiPinAntennaModel_APinMaxAreaCar(const ::defiPinAntennaModel* obj, int index) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->APinMaxAreaCar(index);
-}
+int defiPinAntennaModel_APinMaxAreaCar(const ::defiPinAntennaModel* obj, int index) { return ((LefDefParser::defiPinAntennaModel*)obj)->APinMaxAreaCar(index); }
 
 int defiPinAntennaModel_hasAPinMaxAreaCarLayer(const ::defiPinAntennaModel* obj, int index) {
   return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinMaxAreaCarLayer(index);
@@ -87,13 +73,9 @@ const char* defiPinAntennaModel_APinMaxAreaCarLayer(const ::defiPinAntennaModel*
   return ((const LefDefParser::defiPinAntennaModel*)obj)->APinMaxAreaCarLayer(index);
 }
 
-int defiPinAntennaModel_hasAPinMaxSideAreaCar(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinMaxSideAreaCar();
-}
+int defiPinAntennaModel_hasAPinMaxSideAreaCar(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinMaxSideAreaCar(); }
 
-int defiPinAntennaModel_numAPinMaxSideAreaCar(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->numAPinMaxSideAreaCar();
-}
+int defiPinAntennaModel_numAPinMaxSideAreaCar(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->numAPinMaxSideAreaCar(); }
 
 int defiPinAntennaModel_APinMaxSideAreaCar(const ::defiPinAntennaModel* obj, int index) {
   return ((LefDefParser::defiPinAntennaModel*)obj)->APinMaxSideAreaCar(index);
@@ -107,17 +89,11 @@ const char* defiPinAntennaModel_APinMaxSideAreaCarLayer(const ::defiPinAntennaMo
   return ((const LefDefParser::defiPinAntennaModel*)obj)->APinMaxSideAreaCarLayer(index);
 }
 
-int defiPinAntennaModel_hasAPinMaxCutCar(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinMaxCutCar();
-}
+int defiPinAntennaModel_hasAPinMaxCutCar(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinMaxCutCar(); }
 
-int defiPinAntennaModel_numAPinMaxCutCar(const ::defiPinAntennaModel* obj) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->numAPinMaxCutCar();
-}
+int defiPinAntennaModel_numAPinMaxCutCar(const ::defiPinAntennaModel* obj) { return ((LefDefParser::defiPinAntennaModel*)obj)->numAPinMaxCutCar(); }
 
-int defiPinAntennaModel_APinMaxCutCar(const ::defiPinAntennaModel* obj, int index) {
-  return ((LefDefParser::defiPinAntennaModel*)obj)->APinMaxCutCar(index);
-}
+int defiPinAntennaModel_APinMaxCutCar(const ::defiPinAntennaModel* obj, int index) { return ((LefDefParser::defiPinAntennaModel*)obj)->APinMaxCutCar(index); }
 
 int defiPinAntennaModel_hasAPinMaxCutCarLayer(const ::defiPinAntennaModel* obj, int index) {
   return ((LefDefParser::defiPinAntennaModel*)obj)->hasAPinMaxCutCarLayer(index);
@@ -135,27 +111,19 @@ void defiPinPort_bounds(const ::defiPinPort* obj, int index, int* xl, int* yl, i
   ((LefDefParser::defiPinPort*)obj)->bounds(index, xl, yl, xh, yh);
 }
 
-int defiPinPort_hasLayerSpacing(const ::defiPinPort* obj, int index) {
-  return ((LefDefParser::defiPinPort*)obj)->hasLayerSpacing(index);
-}
+int defiPinPort_hasLayerSpacing(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->hasLayerSpacing(index); }
 
-int defiPinPort_hasLayerDesignRuleWidth(const ::defiPinPort* obj, int index) {
-  return ((LefDefParser::defiPinPort*)obj)->hasLayerDesignRuleWidth(index);
-}
+int defiPinPort_hasLayerDesignRuleWidth(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->hasLayerDesignRuleWidth(index); }
 
 int defiPinPort_layerSpacing(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->layerSpacing(index); }
 
 int defiPinPort_layerMask(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->layerMask(index); }
 
-int defiPinPort_layerDesignRuleWidth(const ::defiPinPort* obj, int index) {
-  return ((LefDefParser::defiPinPort*)obj)->layerDesignRuleWidth(index);
-}
+int defiPinPort_layerDesignRuleWidth(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->layerDesignRuleWidth(index); }
 
 int defiPinPort_numPolygons(const ::defiPinPort* obj) { return ((LefDefParser::defiPinPort*)obj)->numPolygons(); }
 
-const char* defiPinPort_polygonName(const ::defiPinPort* obj, int index) {
-  return ((const LefDefParser::defiPinPort*)obj)->polygonName(index);
-}
+const char* defiPinPort_polygonName(const ::defiPinPort* obj, int index) { return ((const LefDefParser::defiPinPort*)obj)->polygonName(index); }
 
 ::defiPoints defiPinPort_getPolygon(const ::defiPinPort* obj, int index) {
   LefDefParser::defiPoints tmp;
@@ -163,29 +131,19 @@ const char* defiPinPort_polygonName(const ::defiPinPort* obj, int index) {
   return *((::defiPoints*)&tmp);
 }
 
-int defiPinPort_hasPolygonSpacing(const ::defiPinPort* obj, int index) {
-  return ((LefDefParser::defiPinPort*)obj)->hasPolygonSpacing(index);
-}
+int defiPinPort_hasPolygonSpacing(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->hasPolygonSpacing(index); }
 
-int defiPinPort_hasPolygonDesignRuleWidth(const ::defiPinPort* obj, int index) {
-  return ((LefDefParser::defiPinPort*)obj)->hasPolygonDesignRuleWidth(index);
-}
+int defiPinPort_hasPolygonDesignRuleWidth(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->hasPolygonDesignRuleWidth(index); }
 
-int defiPinPort_polygonSpacing(const ::defiPinPort* obj, int index) {
-  return ((LefDefParser::defiPinPort*)obj)->polygonSpacing(index);
-}
+int defiPinPort_polygonSpacing(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->polygonSpacing(index); }
 
-int defiPinPort_polygonDesignRuleWidth(const ::defiPinPort* obj, int index) {
-  return ((LefDefParser::defiPinPort*)obj)->polygonDesignRuleWidth(index);
-}
+int defiPinPort_polygonDesignRuleWidth(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->polygonDesignRuleWidth(index); }
 
 int defiPinPort_polygonMask(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->polygonMask(index); }
 
 int defiPinPort_numVias(const ::defiPinPort* obj) { return ((LefDefParser::defiPinPort*)obj)->numVias(); }
 
-const char* defiPinPort_viaName(const ::defiPinPort* obj, int index) {
-  return ((const LefDefParser::defiPinPort*)obj)->viaName(index);
-}
+const char* defiPinPort_viaName(const ::defiPinPort* obj, int index) { return ((const LefDefParser::defiPinPort*)obj)->viaName(index); }
 
 int defiPinPort_viaPtX(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->viaPtX(index); }
 
@@ -195,9 +153,7 @@ int defiPinPort_viaTopMask(const ::defiPinPort* obj, int index) { return ((LefDe
 
 int defiPinPort_viaCutMask(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->viaCutMask(index); }
 
-int defiPinPort_viaBottomMask(const ::defiPinPort* obj, int index) {
-  return ((LefDefParser::defiPinPort*)obj)->viaBottomMask(index);
-}
+int defiPinPort_viaBottomMask(const ::defiPinPort* obj, int index) { return ((LefDefParser::defiPinPort*)obj)->viaBottomMask(index); }
 
 int defiPinPort_hasPlacement(const ::defiPinPort* obj) { return ((LefDefParser::defiPinPort*)obj)->hasPlacement(); }
 
@@ -247,23 +203,17 @@ int defiPin_numLayer(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj
 
 const char* defiPin_layer(const ::defiPin* obj, int index) { return ((const LefDefParser::defiPin*)obj)->layer(index); }
 
-void defiPin_bounds(const ::defiPin* obj, int index, int* xl, int* yl, int* xh, int* yh) {
-  ((LefDefParser::defiPin*)obj)->bounds(index, xl, yl, xh, yh);
-}
+void defiPin_bounds(const ::defiPin* obj, int index, int* xl, int* yl, int* xh, int* yh) { ((LefDefParser::defiPin*)obj)->bounds(index, xl, yl, xh, yh); }
 
 int defiPin_layerMask(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->layerMask(index); }
 
 int defiPin_hasLayerSpacing(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->hasLayerSpacing(index); }
 
-int defiPin_hasLayerDesignRuleWidth(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->hasLayerDesignRuleWidth(index);
-}
+int defiPin_hasLayerDesignRuleWidth(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->hasLayerDesignRuleWidth(index); }
 
 int defiPin_layerSpacing(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->layerSpacing(index); }
 
-int defiPin_layerDesignRuleWidth(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->layerDesignRuleWidth(index);
-}
+int defiPin_layerDesignRuleWidth(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->layerDesignRuleWidth(index); }
 
 int defiPin_numPolygons(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)->numPolygons(); }
 
@@ -279,15 +229,11 @@ int defiPin_polygonMask(const ::defiPin* obj, int index) { return ((LefDefParser
 
 int defiPin_hasPolygonSpacing(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->hasPolygonSpacing(index); }
 
-int defiPin_hasPolygonDesignRuleWidth(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->hasPolygonDesignRuleWidth(index);
-}
+int defiPin_hasPolygonDesignRuleWidth(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->hasPolygonDesignRuleWidth(index); }
 
 int defiPin_polygonSpacing(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->polygonSpacing(index); }
 
-int defiPin_polygonDesignRuleWidth(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->polygonDesignRuleWidth(index);
-}
+int defiPin_polygonDesignRuleWidth(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->polygonDesignRuleWidth(index); }
 
 int defiPin_hasNetExpr(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)->hasNetExpr(); }
 
@@ -325,33 +271,19 @@ int defiPin_hasAPinPartialMetalArea(const ::defiPin* obj) { return ((LefDefParse
 
 int defiPin_numAPinPartialMetalArea(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)->numAPinPartialMetalArea(); }
 
-int defiPin_APinPartialMetalArea(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->APinPartialMetalArea(index);
-}
+int defiPin_APinPartialMetalArea(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->APinPartialMetalArea(index); }
 
-int defiPin_hasAPinPartialMetalAreaLayer(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->hasAPinPartialMetalAreaLayer(index);
-}
+int defiPin_hasAPinPartialMetalAreaLayer(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->hasAPinPartialMetalAreaLayer(index); }
 
-const char* defiPin_APinPartialMetalAreaLayer(const ::defiPin* obj, int index) {
-  return ((const LefDefParser::defiPin*)obj)->APinPartialMetalAreaLayer(index);
-}
+const char* defiPin_APinPartialMetalAreaLayer(const ::defiPin* obj, int index) { return ((const LefDefParser::defiPin*)obj)->APinPartialMetalAreaLayer(index); }
 
-int defiPin_hasAPinPartialMetalSideArea(const ::defiPin* obj) {
-  return ((LefDefParser::defiPin*)obj)->hasAPinPartialMetalSideArea();
-}
+int defiPin_hasAPinPartialMetalSideArea(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)->hasAPinPartialMetalSideArea(); }
 
-int defiPin_numAPinPartialMetalSideArea(const ::defiPin* obj) {
-  return ((LefDefParser::defiPin*)obj)->numAPinPartialMetalSideArea();
-}
+int defiPin_numAPinPartialMetalSideArea(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)->numAPinPartialMetalSideArea(); }
 
-int defiPin_APinPartialMetalSideArea(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->APinPartialMetalSideArea(index);
-}
+int defiPin_APinPartialMetalSideArea(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->APinPartialMetalSideArea(index); }
 
-int defiPin_hasAPinPartialMetalSideAreaLayer(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->hasAPinPartialMetalSideAreaLayer(index);
-}
+int defiPin_hasAPinPartialMetalSideAreaLayer(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->hasAPinPartialMetalSideAreaLayer(index); }
 
 const char* defiPin_APinPartialMetalSideAreaLayer(const ::defiPin* obj, int index) {
   return ((const LefDefParser::defiPin*)obj)->APinPartialMetalSideAreaLayer(index);
@@ -363,13 +295,9 @@ int defiPin_numAPinDiffArea(const ::defiPin* obj) { return ((LefDefParser::defiP
 
 int defiPin_APinDiffArea(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->APinDiffArea(index); }
 
-int defiPin_hasAPinDiffAreaLayer(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->hasAPinDiffAreaLayer(index);
-}
+int defiPin_hasAPinDiffAreaLayer(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->hasAPinDiffAreaLayer(index); }
 
-const char* defiPin_APinDiffAreaLayer(const ::defiPin* obj, int index) {
-  return ((const LefDefParser::defiPin*)obj)->APinDiffAreaLayer(index);
-}
+const char* defiPin_APinDiffAreaLayer(const ::defiPin* obj, int index) { return ((const LefDefParser::defiPin*)obj)->APinDiffAreaLayer(index); }
 
 int defiPin_hasAPinPartialCutArea(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)->hasAPinPartialCutArea(); }
 
@@ -377,13 +305,9 @@ int defiPin_numAPinPartialCutArea(const ::defiPin* obj) { return ((LefDefParser:
 
 int defiPin_APinPartialCutArea(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->APinPartialCutArea(index); }
 
-int defiPin_hasAPinPartialCutAreaLayer(const ::defiPin* obj, int index) {
-  return ((LefDefParser::defiPin*)obj)->hasAPinPartialCutAreaLayer(index);
-}
+int defiPin_hasAPinPartialCutAreaLayer(const ::defiPin* obj, int index) { return ((LefDefParser::defiPin*)obj)->hasAPinPartialCutAreaLayer(index); }
 
-const char* defiPin_APinPartialCutAreaLayer(const ::defiPin* obj, int index) {
-  return ((const LefDefParser::defiPin*)obj)->APinPartialCutAreaLayer(index);
-}
+const char* defiPin_APinPartialCutAreaLayer(const ::defiPin* obj, int index) { return ((const LefDefParser::defiPin*)obj)->APinPartialCutAreaLayer(index); }
 
 int defiPin_numAntennaModel(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)->numAntennaModel(); }
 
@@ -395,8 +319,6 @@ int defiPin_hasPort(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)
 
 int defiPin_numPorts(const ::defiPin* obj) { return ((LefDefParser::defiPin*)obj)->numPorts(); }
 
-const ::defiPinPort* defiPin_pinPort(const ::defiPin* obj, int index) {
-  return (const ::defiPinPort*)((LefDefParser::defiPin*)obj)->pinPort(index);
-}
+const ::defiPinPort* defiPin_pinPort(const ::defiPin* obj, int index) { return (const ::defiPinPort*)((LefDefParser::defiPin*)obj)->pinPort(index); }
 
 void defiPin_print(const ::defiPin* obj, FILE* f) { ((LefDefParser::defiPin*)obj)->print(f); }

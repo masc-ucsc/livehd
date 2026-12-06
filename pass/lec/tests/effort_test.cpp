@@ -30,8 +30,8 @@ TEST(Effort, PresetsAndLevels) {
 
 struct SamplerFixture : testing::Test {
   cvc5::TermManager tm;
-  cvc5::Solver      solver{tm};
-  Input_sampler     sampler{tm};
+  cvc5::Solver solver{tm};
+  Input_sampler sampler{tm};
   SamplerFixture() {
     solver.setLogic("QF_BV");
     solver.setOption("incremental", "true");
@@ -50,13 +50,13 @@ TEST_F(SamplerFixture, EquivalentDesignReachesRequestedLevel) {
     const auto b = variable(16, "b" + std::to_string(cyc));
     sampler.add_input(a);
     sampler.add_input(tm.mkTerm(tm.mkOp(Kind::BITVECTOR_ZERO_EXTEND, {4}), {b}));  // free core under an extension
-    const auto ref  = tm.mkTerm(Kind::BITVECTOR_ADD, {a, b});
+    const auto ref = tm.mkTerm(Kind::BITVECTOR_ADD, {a, b});
     const auto impl = tm.mkTerm(Kind::BITVECTOR_ADD, {b, a});
     diffs.push_back(tm.mkTerm(Kind::DISTINCT, {ref, impl}));
   }
   EXPECT_EQ(sampler.input_count(), 4u);
   sampler.set_cycles(2);
-  const auto bad    = tm.mkTerm(Kind::OR, diffs);
+  const auto bad = tm.mkTerm(Kind::OR, diffs);
   const auto result = sampler.run(solver, bad, Effort::Quick);
   EXPECT_FALSE(result.mismatch);
   EXPECT_EQ(result.report.reached, Effort::Quick) << result.reason;
@@ -73,11 +73,11 @@ TEST_F(SamplerFixture, PartialPinningFindsRareMismatch) {
   const auto b = variable(16, "b");
   sampler.add_input(a);
   sampler.add_input(b);
-  const auto ref  = tm.mkTerm(Kind::BITVECTOR_ADD, {a, b});
-  const auto hit  = tm.mkTerm(Kind::EQUAL, {a, tm.mkBitVector(16, 0x1234)});
+  const auto ref = tm.mkTerm(Kind::BITVECTOR_ADD, {a, b});
+  const auto hit = tm.mkTerm(Kind::EQUAL, {a, tm.mkBitVector(16, 0x1234)});
   const auto impl = tm.mkTerm(Kind::ITE, {hit, tm.mkTerm(Kind::BITVECTOR_SUB, {a, b}), ref});
-  const auto bad  = tm.mkTerm(Kind::DISTINCT, {ref, impl});
-  const auto out  = sampler.run(solver, bad, Effort::Test);
+  const auto bad = tm.mkTerm(Kind::DISTINCT, {ref, impl});
+  const auto out = sampler.run(solver, bad, Effort::Test);
   ASSERT_TRUE(out.mismatch);
   EXPECT_TRUE(out.result.isSat());
   EXPECT_EQ(solver.getValue(a).getBitVectorValue(16), "1234");
@@ -92,13 +92,13 @@ TEST_F(SamplerFixture, PartialPinningFindsRareMismatch) {
 // sides through a definitional assertion chain, as the BMC unrolling writes it.
 TEST_F(SamplerFixture, PinnedTracesAreSimulatedWithoutSolverQueries) {
   std::vector<cvc5::Term> diffs;
-  cvc5::Term              state = variable(32, "s0");  // power-on state: not an input
+  cvc5::Term state = variable(32, "s0");  // power-on state: not an input
   for (int cyc = 0; cyc < 4; ++cyc) {
-    const auto a  = variable(32, "a" + std::to_string(cyc));
+    const auto a = variable(32, "a" + std::to_string(cyc));
     const auto st = variable(32, "st" + std::to_string(cyc));
     sampler.add_input(a, cyc, "a");
     solver.assertFormula(tm.mkTerm(Kind::EQUAL, {st, tm.mkTerm(Kind::BITVECTOR_MULT, {state, a})}));
-    const auto ref  = tm.mkTerm(Kind::BITVECTOR_ADD, {st, a});
+    const auto ref = tm.mkTerm(Kind::BITVECTOR_ADD, {st, a});
     const auto impl = tm.mkTerm(Kind::BITVECTOR_ADD, {a, st});
     const auto diff = tm.mkTerm(Kind::DISTINCT, {ref, impl});
     diffs.push_back(diff);
@@ -122,10 +122,10 @@ TEST_F(SamplerFixture, DecodedFieldConstantsReachARareOpcode) {
   for (int cyc = 0; cyc < 2; ++cyc) {
     const auto inst = variable(48, "inst" + std::to_string(cyc));
     sampler.add_input(inst, cyc, "inst");
-    const auto op   = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {39, 8}), {inst});
-    const auto x    = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {7, 0}), {inst});
-    const auto hit  = tm.mkTerm(Kind::EQUAL, {op, tm.mkBitVector(32, 0xC0FFEE11u)});
-    const auto ref  = tm.mkTerm(Kind::ITE, {hit, tm.mkTerm(Kind::BITVECTOR_ADD, {x, x}), x});
+    const auto op = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {39, 8}), {inst});
+    const auto x = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {7, 0}), {inst});
+    const auto hit = tm.mkTerm(Kind::EQUAL, {op, tm.mkBitVector(32, 0xC0FFEE11u)});
+    const auto ref = tm.mkTerm(Kind::ITE, {hit, tm.mkTerm(Kind::BITVECTOR_ADD, {x, x}), x});
     const auto impl = tm.mkTerm(Kind::ITE, {hit, tm.mkTerm(Kind::BITVECTOR_ADD, {x, tm.mkBitVector(8, 1)}), x});
     const auto diff = tm.mkTerm(Kind::DISTINCT, {ref, impl});
     diffs.push_back(diff);
@@ -168,12 +168,10 @@ TEST_F(SamplerFixture, TimeoutBeforeLeadConfirmation) {
   const auto a = variable(8, "a");
   sampler.add_input(a);
   sampler.add_state_diff("q", 0, tm.mkTrue());
-  int        checks = 0;
-  int        polls  = 0;
-  const auto out    = sampler.run(
-      solver,
-      tm.mkFalse(),
-      Effort::Test,
+  int checks = 0;
+  int polls = 0;
+  const auto out = sampler.run(
+      solver, tm.mkFalse(), Effort::Test,
       [&](long long) {
         ++checks;
         return solver.checkSat();

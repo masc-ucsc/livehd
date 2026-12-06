@@ -2,27 +2,27 @@
 #include "startup.hpp"
 
 #include "gtest/gtest.h"
-namespace tc   = livehd::placement::timeclosure;
+namespace tc = livehd::placement::timeclosure;
 namespace late = livehd::placement::late;
 namespace {
 late::Result paths(double scale = 1) {
   late::Result r;
-  r.certified            = true;
+  r.certified = true;
   r.achievable_period_ps = 100 * scale;
-  r.wns_ps               = 0;
+  r.wns_ps = 0;
   r.pins.resize(11);
-  r.pins[0].name                      = "driver";
+  r.pins[0].name = "driver";
   r.pins[0].transitions[0].arrival_ps = 0;
   r.feasible_graph.emplace();
-  auto& g               = *r.feasible_graph;
+  auto& g = *r.feasible_graph;
   g.reference_period_ps = 100 * scale;
-  g.launch_domains      = {std::nullopt};
+  g.launch_domains = {std::nullopt};
   g.vertices.push_back({0, 0, 0, 0, std::nullopt});
   for (size_t i = 1; i <= 10; ++i) {
-    const double a                       = (110 - 10 * i) * scale;
-    r.pins[i].name                       = "sink" + std::to_string(i);
-    r.pins[i].endpoint                   = true;
-    r.pins[i].transitions[0].arrival_ps  = a;
+    const double a = (110 - 10 * i) * scale;
+    r.pins[i].name = "sink" + std::to_string(i);
+    r.pins[i].endpoint = true;
+    r.pins[i].transitions[0].arrival_ps = a;
     r.pins[i].transitions[0].required_ps = 100 * scale;
     r.pins[i].transitions[0].predecessor = late::Predecessor{0, 0};
     g.vertices.push_back({i, 0, 0, std::nullopt, 100 * scale});
@@ -33,12 +33,12 @@ late::Result paths(double scale = 1) {
 TEST(Startup, MeanWirePriorPreservesPinsIdealNetsAndWireCapacitanceAccounting) {
   livehd::physical::Parasitics rc;
   rc.identity = "prior";
-  rc.nets     = {
+  rc.nets = {
       {"d:Y", {{"d:Y", 1}, {"u:A", 1}, {"v:A", 2}}, {{0, 1, 1}, {0, 2, 2}}, 3},
       {"clk",           {{"clk", 0}, {"u:CLK", 0}},            {{0, 1, 0}}, 0}
   };
   rc.nets[1].edges[0].resistance_ohm = 1e-9;  // Native zero-wire pin contact.
-  const auto old                     = rc.nets;
+  const auto old = rc.nets;
   EXPECT_NEAR(tc::startup_mean_branch_length(rc, {2, .2, 4, .4}), 20. / 3, 1e-12);
   const auto mean = tc::startup_average_parasitics(rc, {2, .2, 4, .4}, 10);
   ASSERT_EQ(mean.nets.size(), 2u);
@@ -71,7 +71,7 @@ TEST(Startup, IsUnitInvariantAndExcludesClockForces) {
   for (const auto& [pin, w] : a.weights.pins) {
     EXPECT_DOUBLE_EQ(w.weight, b.weights.pins.at(pin).weight);
   }
-  auto clock          = paths();
+  auto clock = paths();
   clock.pins[0].clock = true;
   EXPECT_TRUE(tc::startup_path_weights(clock).weights.pins.empty());
 }
@@ -80,7 +80,7 @@ TEST(Startup, RejectsInvalidCoverageOrMissingPredecessors) {
   EXPECT_THROW(tc::startup_path_weights(t, 0), std::invalid_argument);
   t.pins[1].transitions[0].predecessor.reset();
   EXPECT_THROW(tc::startup_path_weights(t), std::invalid_argument);
-  t           = paths();
+  t = paths();
   t.certified = false;
   EXPECT_THROW(tc::startup_path_weights(t), std::invalid_argument);
 }

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "log.hpp"
 
@@ -16,7 +16,7 @@ namespace {
 
 class Log_test : public ::testing::Test {
 protected:
-  void        SetUp() override { reset(); }  // each test starts from all-off
+  void SetUp() override { reset(); }  // each test starts from all-off
   static bool on(std::string_view ch, Level lvl) { return enabled(id(ch), lvl); }
 };
 
@@ -74,7 +74,7 @@ TEST_F(Log_test, level_threshold) {
 
 TEST_F(Log_test, subtree_inheritance) {
   configure("upass", Level::info);
-  EXPECT_TRUE(on("upass.verifier", Level::info));   // child inherits the parent level
+  EXPECT_TRUE(on("upass.verifier", Level::info));  // child inherits the parent level
   EXPECT_TRUE(on("upass.bitwidth", Level::warn));
   EXPECT_FALSE(on("upass.verifier", Level::debug));  // inherited level still bounds the child
   EXPECT_FALSE(on("cprop", Level::error));           // unrelated channel unaffected
@@ -84,10 +84,10 @@ TEST_F(Log_test, subtree_inheritance) {
 TEST_F(Log_test, child_override_wins_parent_unchanged) {
   configure("upass", Level::info);
   configure("upass.verifier", Level::debug);
-  EXPECT_TRUE(on("upass.verifier", Level::debug));   // more-specific child wins
-  EXPECT_FALSE(on("upass", Level::debug));            // parent keeps its own level
+  EXPECT_TRUE(on("upass.verifier", Level::debug));  // more-specific child wins
+  EXPECT_FALSE(on("upass", Level::debug));          // parent keeps its own level
   EXPECT_TRUE(on("upass", Level::info));
-  EXPECT_FALSE(on("upass.bitwidth", Level::debug));   // sibling still on the parent level
+  EXPECT_FALSE(on("upass.bitwidth", Level::debug));  // sibling still on the parent level
   EXPECT_TRUE(on("upass.bitwidth", Level::info));
 }
 

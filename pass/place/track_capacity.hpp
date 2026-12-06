@@ -28,9 +28,7 @@ std::pair<double, double> lef_track_capacity(const physical::Technology& tech, c
   return {horizontal, vertical};
 }
 // Full routing capacity of the technology's routing layers.
-inline std::pair<double, double> lef_track_capacity(const physical::Technology& tech) {
-  return lef_track_capacity(tech, tech.routing_layers);
-}
+inline std::pair<double, double> lef_track_capacity(const physical::Technology& tech) { return lef_track_capacity(tech, tech.routing_layers); }
 // Standard-cell pin access the detailed router sustains, in pins per um^2:
 // `factor` * sqrt(tracks/um of the first horizontal * first vertical routing
 // layer above the lowest one (the cell-pin layer)). 0.3 is calibrated on asap7

@@ -14,12 +14,12 @@
 namespace livehd::placement {
 namespace {
 struct Technology_rc : ::testing::Test {
-  physical::Technology  tech;
+  physical::Technology tech;
   std::filesystem::path root;
-  void                  SetUp() override {
+  void SetUp() override {
     root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / ::testing::UnitTest::GetInstance()->current_test_info()->name();
     std::filesystem::create_directories(root);
-    tech.routing_layers         = {"M2", "M3"};
+    tech.routing_layers = {"M2", "M3"};
     tech.layers["M2"].direction = "HORIZONTAL";
     tech.layers["M3"].direction = "VERTICAL";
   }
@@ -30,7 +30,7 @@ struct Technology_rc : ::testing::Test {
   }
 };
 TEST_F(Technology_rc, PessimismScalesWireProductAndPreservesDefault) {
-  const auto nominal   = technology_wire_rc(tech, "", "", 3, 4);
+  const auto nominal = technology_wire_rc(tech, "", "", 3, 4);
   const auto unchanged = technology_wire_rc(tech, "", "", 3, 4, 1);
   EXPECT_DOUBLE_EQ(nominal.horizontal_r, unchanged.horizontal_r);
   EXPECT_DOUBLE_EQ(nominal.vertical_c, unchanged.vertical_c);
@@ -41,8 +41,7 @@ TEST_F(Technology_rc, PessimismScalesWireProductAndPreservesDefault) {
     EXPECT_NEAR(wire.horizontal_r * wire.horizontal_c, 12 * factor, 1e-12);
     EXPECT_NEAR(wire.vertical_r * wire.vertical_c, 12 * factor, 1e-12);
   }
-  const auto file
-      = write("rc.tcl", "set_cmd_units -resistance ohm -capacitance ff\nset_wire_rc -signal -resistance 3 -capacitance 4\n");
+  const auto file = write("rc.tcl", "set_cmd_units -resistance ohm -capacitance ff\nset_wire_rc -signal -resistance 3 -capacitance 4\n");
   const auto characterized = technology_wire_rc(tech, "", file, -1, -1, 2);
   EXPECT_DOUBLE_EQ(characterized.horizontal_r, 3 * std::sqrt(2.));
   EXPECT_DOUBLE_EQ(characterized.vertical_c, 4 * std::sqrt(2.));
@@ -54,16 +53,16 @@ TEST_F(Technology_rc, ExplicitOverrideAndLefFallbackKeepTheirUnits) {
   const auto explicit_rc = technology_wire_rc(tech, "", "missing", 3, 4);
   EXPECT_EQ(explicit_rc.horizontal_r, 3);
   EXPECT_EQ(explicit_rc.vertical_c, 4);
-  auto& h       = tech.layers.at("M2");
-  h.width       = .2;
-  h.resistance  = 2;
+  auto& h = tech.layers.at("M2");
+  h.width = .2;
+  h.resistance = 2;
   h.capacitance = .3;
-  h.edge_cap    = .01;
-  auto& v       = tech.layers.at("M3");
-  v.width       = .1;
-  v.resistance  = 3;
+  h.edge_cap = .01;
+  auto& v = tech.layers.at("M3");
+  v.width = .1;
+  v.resistance = 3;
   v.capacitance = .4;
-  v.edge_cap    = .02;
+  v.edge_cap = .02;
   const auto rc = technology_wire_rc(tech, "", "");
   EXPECT_DOUBLE_EQ(rc.horizontal_r, 10);
   EXPECT_DOUBLE_EQ(rc.horizontal_c, 80);
@@ -71,7 +70,7 @@ TEST_F(Technology_rc, ExplicitOverrideAndLefFallbackKeepTheirUnits) {
   EXPECT_DOUBLE_EQ(rc.vertical_c, 80);
 }
 TEST_F(Technology_rc, CharacterizedSignalUsesMainLibraryUnitsAndDoesNotExecuteTcl) {
-  const auto lib  = write("cells.lib", R"(library(main) {
+  const auto lib = write("cells.lib", R"(library(main) {
  pulling_resistance_unit : "1kohm";
  capacitive_load_unit(1,ff);
  cell(inv) { }
@@ -85,7 +84,7 @@ set_wire_rc -signal -resistance 3.23151E-02 \
  -capacitance 1.73323E-01
 set_wire_rc -clock -resistance .05 -capacitance .14
 )");
-  const auto rc   = technology_wire_rc(tech, lib, file);
+  const auto rc = technology_wire_rc(tech, lib, file);
   EXPECT_DOUBLE_EQ(rc.horizontal_r, 32.3151);
   EXPECT_DOUBLE_EQ(rc.vertical_r, 32.3151);
   EXPECT_DOUBLE_EQ(rc.horizontal_c, .173323);
@@ -100,15 +99,11 @@ TEST_F(Technology_rc, CommonAndLayerSpecificCommandsApplyInOrder) {
       = "set_cmd_units -resistance ohm -capacitance ff\n"
         "set_layer_rc -layer M2 -resistance 10 -capacitance .2\n"
         "set_layer_rc -layer M3 -resistance 30 -capacitance .4\n";
-  const auto split
-      = technology_net_wire_rc(tech,
-                               "",
-                               write("split.tcl", layers + "set_wire_rc -clock -layer M3\nset_wire_rc -signal -layer M2\n"));
+  const auto split = technology_net_wire_rc(tech, "", write("split.tcl", layers + "set_wire_rc -clock -layer M3\nset_wire_rc -signal -layer M2\n"));
   EXPECT_EQ(split.signal.horizontal_r, 10);
   EXPECT_EQ(split.clock.horizontal_r, 30);
   EXPECT_DOUBLE_EQ(split.clock.vertical_c, .4);
-  const auto common
-      = technology_net_wire_rc(tech, "", write("common.tcl", layers + "set_wire_rc -clock -layer M3\nset_wire_rc -layer M2\n"));
+  const auto common = technology_net_wire_rc(tech, "", write("common.tcl", layers + "set_wire_rc -clock -layer M3\nset_wire_rc -layer M2\n"));
   EXPECT_EQ(per_um(common.signal), per_um(common.clock));
   EXPECT_EQ(common.clock.horizontal_r, 10);
   const auto fallback = technology_net_wire_rc(tech, "", write("signal.tcl", layers + "set_wire_rc -signal -layer M3\n"));
@@ -119,7 +114,7 @@ TEST_F(Technology_rc, ExplicitFileUnitsAndLayerSelectionAreTechIndependent) {
 set_layer_rc -layer M2 -resistance 12 -capacitance .001
 set_layer_rc -layer M3 -resistance 13 -capacitance .002
 )");
-  const auto rc   = technology_wire_rc(tech, "", file);
+  const auto rc = technology_wire_rc(tech, "", file);
   EXPECT_EQ(rc.horizontal_r, 12);
   EXPECT_EQ(rc.horizontal_c, 1);
   EXPECT_EQ(rc.vertical_r, 13);
@@ -134,21 +129,16 @@ set_wire_rc -signal -layer M3
 }
 TEST_F(Technology_rc, MissingOrAmbiguousTechnologyDataFailsInsteadOfGuessing) {
   EXPECT_THROW(technology_wire_rc(tech, "", ""), std::runtime_error);
-  EXPECT_THROW(technology_wire_rc(tech, "", write("no_units.tcl", "set_wire_rc -signal -resistance 1 -capacitance 2\n")),
-               std::runtime_error);
+  EXPECT_THROW(technology_wire_rc(tech, "", write("no_units.tcl", "set_wire_rc -signal -resistance 1 -capacitance 2\n")), std::runtime_error);
   for (const auto* value : {"nan", "inf", "-1", "$r", "[expr"}) {
-    EXPECT_THROW(
-        technology_wire_rc(tech,
-                           "",
-                           write("bad.tcl",
-                                 std::string("set_cmd_units -resistance ohm -capacitance ff\nset_wire_rc -signal -resistance ")
-                                     + value + " -capacitance 2\n")),
-        std::runtime_error);
+    EXPECT_THROW(technology_wire_rc(tech, "",
+                                    write("bad.tcl", std::string("set_cmd_units -resistance ohm -capacitance ff\nset_wire_rc -signal -resistance ") + value
+                                                         + " -capacitance 2\n")),
+                 std::runtime_error);
   }
   EXPECT_THROW(technology_wire_rc(tech, "", write("code.tcl", "exec touch sentinel\n")), std::runtime_error);
   EXPECT_FALSE(std::filesystem::exists(root / "sentinel"));
-  EXPECT_THROW(technology_wire_rc(tech,
-                                  "",
+  EXPECT_THROW(technology_wire_rc(tech, "",
                                   write("unknown.tcl",
                                         "set_cmd_units -resistance ohm -capacitance ff\nset_wire_rc -signal -resistance 1 "
                                         "-capacitance 2 -corner arbitrary\n")),
@@ -156,10 +146,7 @@ TEST_F(Technology_rc, MissingOrAmbiguousTechnologyDataFailsInsteadOfGuessing) {
 }
 TEST_F(Technology_rc, DistanceUnitsNormalizePerLengthValues) {
   const auto rc = technology_wire_rc(
-      tech,
-      "",
-      write("distance.tcl",
-            "set_cmd_units -resistance kohm -capacitance ff -distance nm\nset_wire_rc -signal -resistance .03 -capacitance .2\n"));
+      tech, "", write("distance.tcl", "set_cmd_units -resistance kohm -capacitance ff -distance nm\nset_wire_rc -signal -resistance .03 -capacitance .2\n"));
   EXPECT_DOUBLE_EQ(rc.horizontal_r, 30000);
   EXPECT_DOUBLE_EQ(rc.horizontal_c, 200);
 }
@@ -168,15 +155,15 @@ TEST_F(Technology_rc, ClockLayersReplaceThePlatformClockWireWithTheDirectionAver
   for (const char* name : {"M2", "M3", "M4", "M5", "M6"}) {
     tech.layers[name].direction = (name[1] - '0') % 2 == 0 ? "HORIZONTAL" : "VERTICAL";
   }
-  const auto file     = write("rc.tcl",
+  const auto file = write("rc.tcl",
                           "set_cmd_units -resistance ohm -capacitance ff\n"
-                              "set_layer_rc -layer M2 -resistance 30 -capacitance 180\n"
-                              "set_layer_rc -layer M3 -resistance 31 -capacitance 150\n"
-                              "set_layer_rc -layer M4 -resistance 18 -capacitance 190\n"
-                              "set_layer_rc -layer M5 -resistance 19 -capacitance 170\n"
-                              "set_layer_rc -layer M6 -resistance 12 -capacitance 176\n"
-                              "set_wire_rc -signal -resistance 32 -capacitance 173\n"
-                              "set_wire_rc -clock -resistance 51 -capacitance 144\n");
+                          "set_layer_rc -layer M2 -resistance 30 -capacitance 180\n"
+                          "set_layer_rc -layer M3 -resistance 31 -capacitance 150\n"
+                          "set_layer_rc -layer M4 -resistance 18 -capacitance 190\n"
+                          "set_layer_rc -layer M5 -resistance 19 -capacitance 170\n"
+                          "set_layer_rc -layer M6 -resistance 12 -capacitance 176\n"
+                          "set_wire_rc -signal -resistance 32 -capacitance 173\n"
+                          "set_wire_rc -clock -resistance 51 -capacitance 144\n");
   const auto platform = technology_net_wire_rc(tech, "", file);
   EXPECT_DOUBLE_EQ(platform.clock.horizontal_r, 51);
   // The empty specification keeps the platform value; the signal wire is never touched.
@@ -217,15 +204,17 @@ TEST_F(Technology_rc, ClockLayersReplaceThePlatformClockWireWithTheDirectionAver
 TEST(Steiner_rc, NetsBeyondFluteDegreeAreTreesNotStars) {
   // 1500 sinks on a 1 um pitch line, driver at one end: a Steiner tree has
   // about 1500 um of wire; a star from the driver would have about 1.1 m.
-  std::vector<std::pair<std::string, std::pair<double, double>>> pins{{"drv:Y", {0, 0}}};
+  std::vector<std::pair<std::string, std::pair<double, double>>> pins{
+      {"drv:Y", {0, 0}}
+  };
   for (int i = 1; i <= 1500; ++i) {
     pins.emplace_back("s" + std::to_string(i) + ":A", std::pair{1000.0 * i, 1000.0 * (i % 3)});
   }
   Wire_rc wire;
   wire.horizontal_r = wire.vertical_r = 1;
   wire.horizontal_c = wire.vertical_c = 1;
-  bool       approximate              = false;
-  const auto rc                       = steiner_rc("drv:Y", pins, wire, 1000, &approximate);
+  bool approximate = false;
+  const auto rc = steiner_rc("drv:Y", pins, wire, 1000, &approximate);
   EXPECT_TRUE(approximate);
   double cap = 0;
   for (const auto& node : rc.nodes) {
@@ -239,7 +228,7 @@ TEST(Steiner_rc, NetsBeyondFluteDegreeAreTreesNotStars) {
     adjacent[e.from].push_back(e.to);
     adjacent[e.to].push_back(e.from);
   }
-  std::vector<bool>    seen(rc.nodes.size(), false);
+  std::vector<bool> seen(rc.nodes.size(), false);
   std::queue<unsigned> todo;
   todo.push(0);
   seen[0] = true;
@@ -261,15 +250,15 @@ TEST(Steiner_rc, NetsBeyondFluteDegreeAreTreesNotStars) {
 }
 }  // namespace
 TEST_F(Technology_rc, RoutedLayersRetainTheirOwnRcAndLumpedCutResistance) {
-  tech.cut_layers["V2"].width   = .018;
+  tech.cut_layers["V2"].width = .018;
   tech.vias["VIA23"].resistance = 9;
-  const auto file               = write("routed.tcl", R"(set_cmd_units -resistance kohm -capacitance pf -distance nm
+  const auto file = write("routed.tcl", R"(set_cmd_units -resistance kohm -capacitance pf -distance nm
 set_layer_rc -layer M2 -resistance .002 -capacitance .000003
 set_layer_rc -layer M3 -resistance .001 -capacitance .000004
 set_layer_rc -via V2 -resistance .007
 set_wire_rc -signal -resistance .010 -capacitance .000009
 )");
-  const auto table              = technology_route_rc(tech, "", file);
+  const auto table = technology_route_rc(tech, "", file);
   EXPECT_DOUBLE_EQ(table.layers.at("M2").r, 2000);
   EXPECT_DOUBLE_EQ(table.layers.at("M2").c, 3);
   EXPECT_DOUBLE_EQ(table.layers.at("M3").r, 1000);
@@ -290,9 +279,11 @@ set_layer_rc -via UNKNOWN -resistance 2
   EXPECT_THROW(technology_route_rc(tech, "", bad), std::runtime_error);
 }
 TEST(Steiner_rc, ReportsGeometricLengthIndependentlyOfRcUnits) {
-  const std::vector<std::pair<std::string, std::pair<double, double>>> pins{{"drv:Y", {1000, 1000}},
-                                                                            {"a:A", {4000, 5000}},
-                                                                            {"b:A", {4000, 5000}}};
+  const std::vector<std::pair<std::string, std::pair<double, double>>> pins{
+      {"drv:Y", {1000, 1000}},
+      {  "a:A", {4000, 5000}},
+      {  "b:A", {4000, 5000}}
+  };
   // An all-zero wire model is the ideal post-synthesis net: one junction,
   // independent of pin geometry, with no wire length (see steiner_rc and
   // Placement.ZeroWireTimingIsIndependentOfPinGeometry). Any nonzero model,
@@ -301,7 +292,7 @@ TEST(Steiner_rc, ReportsGeometricLengthIndependentlyOfRcUnits) {
     Wire_rc wire;
     wire.horizontal_r = wire.vertical_r = scale;
     wire.horizontal_c = wire.vertical_c = scale;
-    const auto rc                       = steiner_rc("drv:Y", pins, wire, 1000);
+    const auto rc = steiner_rc("drv:Y", pins, wire, 1000);
     EXPECT_DOUBLE_EQ(rc.wire_length_um, 7);
   }
 }

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <unistd.h>
 
 #include <algorithm>
@@ -51,7 +51,7 @@ void append_file_content(std::string& buf, const std::string& path) {
 // paths + file bytes.
 void append_dir_content(std::string& buf, const std::string& dir) {
   std::vector<std::string> rels;
-  std::error_code          ec;
+  std::error_code ec;
   for (auto it = fs::recursive_directory_iterator(dir, ec); !ec && it != fs::recursive_directory_iterator(); ++it) {
     if (it->is_regular_file()) {
       rels.emplace_back(it->path().lexically_relative(dir).string());
@@ -115,8 +115,8 @@ bool append_lg_slice_content(std::string& buf, const std::string& dir, const std
     // + subnode is a pure structure walk, so edge overflow stays deferred.
     // Bodyless decl-only gids stay in the cone (their interface hashes below).
     absl::flat_hash_set<hhds::Gid> seen(roots.begin(), roots.end());
-    std::vector<hhds::Gid>         stack = roots;
-    std::vector<hhds::Gid>         cone;
+    std::vector<hhds::Gid> stack = roots;
+    std::vector<hhds::Gid> cone;
     while (!stack.empty()) {
       const hhds::Gid id = stack.back();
       stack.pop_back();
@@ -184,10 +184,10 @@ struct Prp_import_row {
   std::string bytes;
 };
 std::vector<Prp_import_row> prp_import_closure(const std::vector<std::pair<std::string, std::string>>& seeds) {
-  livehd::prp_import::Resolver                            resolver;
-  std::set<std::string>                                   visited;  // absolute paths
+  livehd::prp_import::Resolver resolver;
+  std::set<std::string> visited;                                    // absolute paths
   std::vector<std::pair<std::string, const std::string*>> pending;  // path, its bytes
-  std::deque<Prp_import_row>                              found;    // stable: `pending` points into it
+  std::deque<Prp_import_row> found;                                 // stable: `pending` points into it
   for (const auto& [path, bytes] : seeds) {
     if (visited.insert(livehd::prp_import::abspath_of(path)).second) {
       pending.emplace_back(path, &bytes);
@@ -217,8 +217,8 @@ std::vector<Prp_import_row> prp_import_closure(const std::vector<std::pair<std::
           continue;
         }
         if (visited.insert(livehd::prp_import::abspath_of(path)).second) {
-          auto  content = livehd::file_utils::read_file(path);
-          auto& row     = found.emplace_back(Prp_import_row{name, path, content ? std::move(*content) : std::string{}});
+          auto content = livehd::file_utils::read_file(path);
+          auto& row = found.emplace_back(Prp_import_row{name, path, content ? std::move(*content) : std::string{}});
           pending.emplace_back(row.path, &row.bytes);
         }
         break;
@@ -226,9 +226,8 @@ std::vector<Prp_import_row> prp_import_closure(const std::vector<std::pair<std::
     }
   }
   std::vector<Prp_import_row> closure(std::make_move_iterator(found.begin()), std::make_move_iterator(found.end()));
-  std::sort(closure.begin(), closure.end(), [](const Prp_import_row& x, const Prp_import_row& y) {
-    return std::tie(x.name, x.path) < std::tie(y.name, y.path);
-  });
+  std::sort(closure.begin(), closure.end(),
+            [](const Prp_import_row& x, const Prp_import_row& y) { return std::tie(x.name, x.path) < std::tie(y.name, y.path); });
   return closure;
 }
 
@@ -239,13 +238,13 @@ std::string source_date_epoch_iso() {
   if (env == nullptr || *env == '\0') {
     return "";
   }
-  char*     end   = nullptr;
+  char* end = nullptr;
   long long epoch = std::strtoll(env, &end, 10);
   if (end == nullptr || *end != '\0' || epoch < 0) {
     return "";
   }
   std::time_t t = static_cast<std::time_t>(epoch);
-  std::tm     tm{};
+  std::tm tm{};
   if (gmtime_r(&t, &tm) == nullptr) {
     return "";
   }
@@ -298,8 +297,7 @@ bool write_pretty_sta(const rapidjson::Value& d, bool stats) {
     std::print("{}\n", head);
     if (auto it = des.FindMember("critical"); it != des.MemberEnd() && it->value.IsObject()) {
       double marked = 0, nodes = 0, margin = 0;
-      if (json_num(it->value, "marked", marked) && json_num(it->value, "nodes", nodes)
-          && json_num(it->value, "margin_percent", margin)) {
+      if (json_num(it->value, "marked", marked) && json_num(it->value, "nodes", nodes) && json_num(it->value, "margin_percent", margin)) {
         std::print("    critical nodes: {:.0f}/{:.0f} (setup slack within {:g}% of target period)\n", marked, nodes, margin);
       }
     }
@@ -317,15 +315,15 @@ bool write_pretty_sta(const rapidjson::Value& d, bool stats) {
         if (!p.IsObject()) {
           continue;
         }
-        double at    = 0;
+        double at = 0;
         double delay = 0;
         json_num(p, "at", at);
         json_num(p, "delay", delay);
-        last_at   = at;
-        auto dir  = json_str(p, "dir");
+        last_at = at;
+        auto dir = json_str(p, "dir");
         char mark = dir == "rise" ? '^' : (dir == "fall" ? 'v' : ' ');
         auto cell = json_str(p, "cell");
-        auto src  = json_str(p, "src");
+        auto src = json_str(p, "src");
 
         std::string desc = json_str(p, "pin");
         if (!cell.empty()) {
@@ -360,14 +358,13 @@ bool write_pretty_sta(const rapidjson::Value& d, bool stats) {
           if (!c.IsObject()) {
             continue;
           }
-          double color   = 0;
-          double cells   = 0;
+          double color = 0;
+          double cells = 0;
           double resynth = 0;
           json_num(c, "color", color);
           json_num(c, "cells", cells);
           json_num(c, "resynth", resynth);
-          std::string line
-              = std::format("  sta[stats]: module='{}' color={:.0f} cells={:.0f}", json_str(c, "module"), color, cells);
+          std::string line = std::format("  sta[stats]: module='{}' color={:.0f} cells={:.0f}", json_str(c, "module"), color, cells);
           if (double arrival = 0; json_num(c, "max_arrival", arrival)) {
             line += std::format(" max_arrival={:.3f}{}{}", arrival, unit.empty() ? "" : " ", unit);
             if (auto pin = json_str(c, "critical_pin"); !pin.empty()) {
@@ -398,13 +395,8 @@ bool write_pretty_usyn(const rapidjson::Value& d, bool stats) {
   json_num(totals->value, "register_bits", registers);
   json_num(totals->value, "eligible_endpoints", endpoints);
   json_num(totals->value, "selected_cells", cells);
-  std::print("  qor: usyn '{}' ({}): {:.0f} definition region(s), {:.0f} register bits, {:.0f} endpoints, {:.0f} selected cells\n",
-             json_str(d, "top"),
-             json_str(d, "output"),
-             regions,
-             registers,
-             endpoints,
-             cells);
+  std::print("  qor: usyn '{}' ({}): {:.0f} definition region(s), {:.0f} register bits, {:.0f} endpoints, {:.0f} selected cells\n", json_str(d, "top"),
+             json_str(d, "output"), regions, registers, endpoints, cells);
   if (stats) {
     if (auto rows = d.FindMember("regions"); rows != d.MemberEnd() && rows->value.IsArray()) {
       for (const auto& row : rows->value.GetArray()) {
@@ -433,7 +425,7 @@ bool write_pretty_tmap(const rapidjson::Value& d, bool stats) {
     return false;
   }
   double regions = rows->value.Size(), gates = 0, area = 0;
-  auto   tit     = d.FindMember("total");
+  auto tit = d.FindMember("total");
   const bool has_total = tit != d.MemberEnd() && tit->value.IsObject();
   std::string line;
   if (has_total) {
@@ -443,8 +435,8 @@ bool write_pretty_tmap(const rapidjson::Value& d, bool stats) {
     json_num(t, "area", area);
   }
   const auto provider = json_str(d, "provider");
-  line = std::format("  qor: technology-map '{}' provider={}: {:.0f} region(s), {:.0f} gates, area {:.2f}",
-                     json_str(d, "top"), provider.empty() ? std::string{"abc"} : provider, regions, gates, area);
+  line = std::format("  qor: technology-map '{}' provider={}: {:.0f} region(s), {:.0f} gates, area {:.2f}", json_str(d, "top"),
+                     provider.empty() ? std::string{"abc"} : provider, regions, gates, area);
   if (has_total) {
     const auto& t = tit->value;
     if (double md = 0; json_num(t, "max_delay", md)) {
@@ -545,22 +537,15 @@ void write_pretty_qor(const std::string& qor_json, bool stats) {
 // envelope. --result-json files always carry JSON; stderr already renders the
 // per-diagnostic clang-style text, so this only summarizes the step result.
 void write_pretty(const Options& opts, const Result& res) {
-  bool        color = ::isatty(STDOUT_FILENO) != 0;
-  const char* good  = color ? "\033[1;32m" : "";
-  const char* bad   = color ? "\033[1;31m" : "";
-  const char* off   = color ? "\033[0m" : "";
+  bool color = ::isatty(STDOUT_FILENO) != 0;
+  const char* good = color ? "\033[1;32m" : "";
+  const char* bad = color ? "\033[1;31m" : "";
+  const char* off = color ? "\033[0m" : "";
 
   auto plural = [](size_t n) { return n == 1 ? "" : "s"; };
 
-  std::string head = std::format("lhd {}: {}{}{} — {} error{}, {} warning{}",
-                                 res.command,
-                                 res.status == "pass" ? good : bad,
-                                 res.status,
-                                 off,
-                                 res.n_errors,
-                                 plural(res.n_errors),
-                                 res.n_warnings,
-                                 plural(res.n_warnings));
+  std::string head = std::format("lhd {}: {}{}{} — {} error{}, {} warning{}", res.command, res.status == "pass" ? good : bad, res.status, off, res.n_errors,
+                                 plural(res.n_errors), res.n_warnings, plural(res.n_warnings));
   if (!res.run_id.empty()) {
     head += std::format("  (run {})", res.run_id);
   }
@@ -575,14 +560,14 @@ void write_pretty(const Options& opts, const Result& res) {
     // the same total the JSON "phases" carries — a partial view would be worse
     // than none.
     std::vector<bool> shown(res.phase_ms.size(), false);
-    size_t            next  = 0;
-    double            total = 0;
+    size_t next = 0;
+    double total = 0;
     for (const auto& [name, ms] : res.phase_ms) {
       total += ms;
     }
     for (const auto& step : res.recipe_steps) {
       const std::string_view bare{step.data(), std::min(step.find(' '), step.size())};
-      size_t                 hit = res.phase_ms.size();
+      size_t hit = res.phase_ms.size();
       for (size_t i = next; i < res.phase_ms.size(); ++i) {
         if (!shown[i] && res.phase_ms[i].first == bare) {
           hit = i;
@@ -593,7 +578,7 @@ void write_pretty(const Options& opts, const Result& res) {
         std::print("  step: {}\n", step);
       } else {
         shown[hit] = true;
-        next       = hit + 1;
+        next = hit + 1;
         std::print("  step: {}  ({:.3f} ms)\n", step, res.phase_ms[hit].second);
       }
     }
@@ -634,21 +619,14 @@ void write_pretty(const Options& opts, const Result& res) {
     if (!d.HasParseError() && d.IsObject() && d.HasMember("stages") && d["stages"].IsObject()) {
       std::string row;
       for (const auto& st : d["stages"].GetObject()) {
-        const auto& v     = st.value;
-        const auto  state = v.HasMember("state") && v["state"].IsString() ? std::string_view{v["state"].GetString()} : "";
+        const auto& v = st.value;
+        const auto state = v.HasMember("state") && v["state"].IsString() ? std::string_view{v["state"].GetString()} : "";
         if (state == "disabled" || state == "inapplicable") {
           continue;
         }
-        const auto num  = [&](const char* k) { return v.HasMember(k) && v[k].IsNumber() ? v[k].GetDouble() : 0.0; };
-        row            += std::format(" {}={}({:.1f}ms work={:.0f} queries={:.0f} proven={:.0f} applied={:.0f} skips={:.0f})",
-                                      st.name.GetString(),
-                                      state,
-                                      num("ms"),
-                                      num("work"),
-                                      num("queries"),
-                                      num("proven"),
-                                      num("applied"),
-                                      num("budget_skips"));
+        const auto num = [&](const char* k) { return v.HasMember(k) && v[k].IsNumber() ? v[k].GetDouble() : 0.0; };
+        row += std::format(" {}={}({:.1f}ms work={:.0f} queries={:.0f} proven={:.0f} applied={:.0f} skips={:.0f})", st.name.GetString(), state, num("ms"),
+                           num("work"), num("queries"), num("proven"), num("applied"), num("budget_skips"));
       }
       std::print("  satopt[stats]:{}\n", row.empty() ? " nothing ran" : row);
     }
@@ -659,40 +637,25 @@ void write_pretty(const Options& opts, const Result& res) {
     // per-color rows above (the JSON twin is the envelope's `incremental` and
     // `phases` members).
     if (res.compile_cache.present) {
-      std::print("  incremental[stats]: compile enabled={} hits={} misses={} redone={:.1f}ms refused={} store_failed={}\n",
-                 res.compile_cache.enabled,
-                 res.compile_cache.hits,
-                 res.compile_cache.misses,
-                 res.compile_cache.redone_ms,
-                 res.compile_cache.refused,
-                 res.compile_cache.store_failed);
+      std::print("  incremental[stats]: compile enabled={} hits={} misses={} redone={:.1f}ms refused={} store_failed={}\n", res.compile_cache.enabled,
+                 res.compile_cache.hits, res.compile_cache.misses, res.compile_cache.redone_ms, res.compile_cache.refused, res.compile_cache.store_failed);
     }
     if (res.abc_incr.present) {
-      std::print("  incremental[stats]: abc enabled={} regions={} hits={} misses={} hit={:.1f}ms miss={:.1f}ms store_failed={}\n",
-                 res.abc_incr.enabled,
-                 res.abc_incr.regions,
-                 res.abc_incr.hits,
-                 res.abc_incr.misses,
-                 res.abc_incr.hit_ms,
-                 res.abc_incr.miss_ms,
-                 res.abc_incr.store_failed);
+      std::print("  incremental[stats]: abc enabled={} regions={} hits={} misses={} hit={:.1f}ms miss={:.1f}ms store_failed={}\n", res.abc_incr.enabled,
+                 res.abc_incr.regions, res.abc_incr.hits, res.abc_incr.misses, res.abc_incr.hit_ms, res.abc_incr.miss_ms, res.abc_incr.store_failed);
     }
     if (res.sta_incr.present) {
-      std::print("  incremental[stats]: sta enabled={} hits={} misses={} digestable={} lookup={:.1f}ms\n",
-                 res.sta_incr.enabled,
-                 res.sta_incr.hits,
-                 res.sta_incr.misses,
-                 res.sta_incr.digestable,
-                 res.sta_incr.lookup_ms);
+      std::print("  incremental[stats]: sta enabled={} hits={} misses={} digestable={} lookup={:.1f}ms\n", res.sta_incr.enabled, res.sta_incr.hits,
+                 res.sta_incr.misses, res.sta_incr.digestable, res.sta_incr.lookup_ms);
     }
     if (!res.phase_ms.empty()) {
       // One row, execution order, duplicates summed (a step that ran twice
       // is one number here, as the JSON consumer is told to sum it).
       std::vector<std::pair<std::string, double>> rows;
-      double                                      total = 0;
+      double total = 0;
       for (const auto& [name, ms] : res.phase_ms) {
-        total   += ms;
-        auto it  = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first == name; });
+        total += ms;
+        auto it = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return r.first == name; });
         if (it == rows.end()) {
           rows.emplace_back(name, ms);
         } else {
@@ -708,11 +671,7 @@ void write_pretty(const Options& opts, const Result& res) {
     }
   }
   if (res.status != "pass") {
-    std::print("  {}error[{}]{}: {}\n",
-               bad,
-               res.error_category.empty() ? res.error_class : res.error_category,
-               off,
-               res.error_message);
+    std::print("  {}error[{}]{}: {}\n", bad, res.error_category.empty() ? res.error_class : res.error_category, off, res.error_message);
     if (!res.error_hint.empty()) {
       std::print("  help: {}\n", res.error_hint);
     }
@@ -734,7 +693,7 @@ std::string compute_run_id(const Options& opts) {
 
   if (opts.metadata) {
     rapidjson::Document records;
-    const auto          text = opts.metadata->json();
+    const auto text = opts.metadata->json();
     records.Parse<rapidjson::kParseFullPrecisionFlag>(text.c_str());
     std::vector<std::string> canonical;
     for (const auto& record : records.GetArray()) {
@@ -796,9 +755,8 @@ std::string compute_run_id(const Options& opts) {
   if (!opts.ref_path.empty()) {
     inputs.push_back({opts.ref_path, "ref", opts.ref_kind, opts.ref_top.empty() ? opts.top : opts.ref_top});
   }
-  std::sort(inputs.begin(), inputs.end(), [](const Run_input& a, const Run_input& b) {
-    return std::tie(a.path, a.role, a.kind, a.top) < std::tie(b.path, b.role, b.kind, b.top);
-  });
+  std::sort(inputs.begin(), inputs.end(),
+            [](const Run_input& a, const Run_input& b) { return std::tie(a.path, a.role, a.kind, a.top) < std::tie(b.path, b.role, b.kind, b.top); });
 
   // Hash input BYTES only (ordinal-separated), never the path strings: the
   // same sources under a different sandbox/exec-root path must produce the
@@ -807,14 +765,14 @@ std::string compute_run_id(const Options& opts) {
   // so slice, whole-dir and file byte streams can never alias each other.
   std::vector<std::pair<std::string, std::string>> prp_seeds;  // the named .prp files and their bytes
   for (size_t idx = 0; idx < inputs.size(); ++idx) {
-    const auto& [f, role, kind, eff_top]  = inputs[idx];
-    buf                                  += '|';
-    buf                                  += std::format("{}", idx);
-    buf                                  += '\0';
-    buf                                  += std::format("role={}", role);
-    buf                                  += '\0';
-    buf                                  += std::format("top={}", eff_top);
-    buf                                  += '\0';
+    const auto& [f, role, kind, eff_top] = inputs[idx];
+    buf += '|';
+    buf += std::format("{}", idx);
+    buf += '\0';
+    buf += std::format("role={}", role);
+    buf += '\0';
+    buf += std::format("top={}", eff_top);
+    buf += '\0';
     if (fs::is_directory(f)) {
       // Slice only a true lg: side: an ln:/pyrope: DIRECTORY side may share
       // its db dir with a (stale) graph library, but lec reads the sources.
@@ -857,7 +815,7 @@ void write_result(const Options& opts, const Result& res) {
     return;
   }
 
-  rapidjson::StringBuffer                    sb;
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
 
   w.StartObject();

@@ -9,8 +9,8 @@
 #include "node_util.hpp"
 
 namespace livehd::physical {
-std::shared_ptr<hhds::Graph> mapped_graph(hhds::GraphLibrary& library, const Floorplan& fp, const Technology& tech,
-                                          std::vector<Net>* unresolved, bool publish_clock_nets) {
+std::shared_ptr<hhds::Graph> mapped_graph(hhds::GraphLibrary& library, const Floorplan& fp, const Technology& tech, std::vector<Net>* unresolved,
+                                          bool publish_clock_nets) {
   // One-bit signal pins; other LEF/DEF directions are not imported.
   const auto declare = [](const auto& io, const std::string& name, const std::string& direction) {
     if (direction == "INPUT") {
@@ -23,14 +23,14 @@ std::shared_ptr<hhds::Graph> mapped_graph(hhds::GraphLibrary& library, const Flo
     io->set_bits(name, 1);
     return true;
   };
-  auto                        io = library.create_io(fp.design);
+  auto io = library.create_io(fp.design);
   std::map<std::string, bool> input_ports;
   for (const auto& port : fp.terminals) {
     if (declare(io, port.name, port.direction)) {
       input_ports.emplace(port.name, port.direction == "INPUT");
     }
   }
-  auto                                    graph = io->create_graph();
+  auto graph = io->create_graph();
   std::map<std::string, hhds::Node_class> nodes;
   for (const auto& cell : fp.components) {
     auto master = library.find_io(cell.macro);
@@ -50,7 +50,7 @@ std::shared_ptr<hhds::Graph> mapped_graph(hhds::GraphLibrary& library, const Flo
     std::vector<hhds::Pin_class> drivers;
     std::vector<hhds::Pin_class> sinks;
     for (const auto& pin : net.connections) {
-      bool            output = false;
+      bool output = false;
       hhds::Pin_class physical;
       if (pin.instance == "PIN") {
         if (!input_ports.contains(pin.pin)) {
@@ -58,14 +58,14 @@ std::shared_ptr<hhds::Graph> mapped_graph(hhds::GraphLibrary& library, const Flo
         }
         if (input_ports.at(pin.pin)) {
           physical = graph->get_input_pin(pin.pin);
-          output   = true;
+          output = true;
         } else {
           physical = graph->get_output_pin(pin.pin);
         }
       } else {
-        auto        node        = nodes.at(pin.instance);
+        auto node = nodes.at(pin.instance);
         const auto& declaration = tech.macros.at(std::string(node.get_subnode_io()->get_name())).pins.at(pin.pin);
-        output                  = declaration.direction == "OUTPUT";
+        output = declaration.direction == "OUTPUT";
         if (!output && declaration.direction != "INPUT") {
           throw std::runtime_error("unsupported DEF signal direction: " + pin.instance + ":" + pin.pin);
         }
@@ -87,9 +87,7 @@ std::shared_ptr<hhds::Graph> mapped_graph(hhds::GraphLibrary& library, const Flo
     }
     if (drivers.size() > 1 || (drivers.empty() && !sinks.empty())) {
       if (!unresolved) {
-        throw std::runtime_error(
-            (drivers.empty() ? "undriven DEF signal net cannot be imported exactly: " : "multiple DEF signal drivers: ")
-            + net.name);
+        throw std::runtime_error((drivers.empty() ? "undriven DEF signal net cannot be imported exactly: " : "multiple DEF signal drivers: ") + net.name);
       }
       unresolved->push_back(net);
       continue;  // retain every endpoint in the physical net; there is no directed LGraph edge

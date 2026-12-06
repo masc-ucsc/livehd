@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstddef>
@@ -65,7 +65,7 @@ inline absl::flat_hash_map<std::string, std::string> demote_stale_ssa(Lnast& ln,
   absl::flat_hash_map<std::string, std::string> demote;
   // Freshly parsed trees cannot contain the private suffix: check that cheap
   // path before collecting every node name into the collision set.
-  bool                                          has_stale = false;
+  bool has_stale = false;
   for (auto nid : ln.depth_preorder(root)) {
     if (!nid.is_invalid() && stale_ssa_suffix(ln.get_name(nid))) {
       has_stale = true;
@@ -85,8 +85,8 @@ inline absl::flat_hash_map<std::string, std::string> demote_stale_ssa(Lnast& ln,
     if (nid.is_invalid()) {
       continue;
     }
-    const std::string_view nm     = ln.get_name(nid);
-    const auto             suffix = stale_ssa_suffix(nm);
+    const std::string_view nm = ln.get_name(nid);
+    const auto suffix = stale_ssa_suffix(nm);
     if (!suffix) {
       continue;
     }
@@ -94,7 +94,7 @@ inline absl::flat_hash_map<std::string, std::string> demote_stale_ssa(Lnast& ln,
     if (it == demote.end()) {
       const auto [pos, d] = *suffix;
       const std::string base(nm.substr(0, pos));
-      uint64_t          version = 0;
+      uint64_t version = 0;
       for (std::size_t i = d; i < nm.size() && version < (uint64_t{1} << 40); ++i) {
         version = version * 10 + static_cast<uint64_t>(nm[i] - '0');
       }

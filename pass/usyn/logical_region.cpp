@@ -11,8 +11,7 @@
 
 namespace livehd::usyn {
 std::optional<std::vector<uint64_t>> phase_cell_key(const Logical_cell& cell, uint32_t state, uint32_t domain, Budget& work) {
-  if (cell.latch || cell.phase != 1 || cell.inputs.size() != cell.producers.size()
-      || !work.spend(4 + cell.inputs.size() + 3 * cell.formula.nodes.size())
+  if (cell.latch || cell.phase != 1 || cell.inputs.size() != cell.producers.size() || !work.spend(4 + cell.inputs.size() + 3 * cell.formula.nodes.size())
       || std::any_of(cell.producers.begin(), cell.producers.end(), [](auto producer) { return producer != -1; })) {
     return {};
   }
@@ -39,7 +38,7 @@ bool valid_region(const Xag_region& r, Budget& work) {
     return false;
   }
   std::vector<bool> source(r.graph.input_names().size(), false);
-  const auto        port = [&](Xsignal s) {
+  const auto port = [&](Xsignal s) {
     if (!work.spend() || s.id >= r.graph.size() || s.inverted || r.graph.node(s.id).kind != Xag::Kind::source) {
       return false;
     }
@@ -71,16 +70,16 @@ bool valid_region(const Xag_region& r, Budget& work) {
 Logical_endpoint bind(uint32_t state, const Endpoint_solution& s) {
   Logical_endpoint out;
   out.state_index = state;
-  out.name        = s.name;
-  out.whole_cone  = s.whole_cone;
-  out.origin      = s.origin;
+  out.name = s.name;
+  out.whole_cone = s.whole_cone;
+  out.origin = s.origin;
   for (const auto& c : s.cells) {
     Logical_cell cell;
-    cell.formula   = c.function->formula;
-    cell.metrics   = c.function->metrics;
+    cell.formula = c.function->formula;
+    cell.metrics = c.function->metrics;
     cell.producers = c.producers;
-    cell.phase     = c.phase;
-    cell.latch     = c.latch;
+    cell.phase = c.phase;
+    cell.latch = c.latch;
     for (auto id : c.function->inputs) {
       cell.inputs.push_back({id, false});
     }
@@ -142,9 +141,9 @@ std::optional<Logical_cost> cost(const Logical_region& r, const Logical_options&
   if (!work.spend(r.logic.state.size() + r.logic.outputs.size() + r.endpoints.size())) {
     return {};
   }
-  const auto                      rails = free_rails(r);
-  const std::unordered_set<Id>    free(rails.begin(), rails.end());
-  std::unordered_set<Id>          visited, inverted;
+  const auto rails = free_rails(r);
+  const std::unordered_set<Id> free(rails.begin(), rails.end());
+  std::unordered_set<Id> visited, inverted;
   std::set<std::vector<uint64_t>> phase_cells;
   for (size_t ei = 0; ei < r.endpoints.size(); ++ei) {
     if (skip && (ei == (*skip)[0] || ei == (*skip)[1])) {
@@ -259,20 +258,19 @@ bool roots_budget(const Logical_region& r, Budget& work) {
 
 struct Residual_trial {
   std::optional<Logical_region> region;
-  std::vector<bool>             affected;
-  Residual_report               report;
-  bool                          exhausted = false;
-  std::string                   error;
+  std::vector<bool> affected;
+  Residual_report report;
+  bool exhausted = false;
+  std::string error;
 };
 
-Residual_trial residual_trial(const Logical_region& current, const Logical_options& o, Budget& work, bool optimize,
-                              std::span<const uint32_t> domains) {
+Residual_trial residual_trial(const Logical_region& current, const Logical_options& o, Budget& work, bool optimize, std::span<const uint32_t> domains) {
   Residual_trial trial;
   if (!copy_budget(current, work)) {
     trial.exhausted = true;
     return trial;
   }
-  std::vector<Residual_output>   outputs;
+  std::vector<Residual_output> outputs;
   std::unordered_map<Id, size_t> index;
   for (auto output : roots(current)) {
     auto [it, fresh] = index.emplace(output.signal.id, outputs.size());
@@ -285,29 +283,29 @@ Residual_trial residual_trial(const Logical_region& current, const Logical_optio
       outputs[it->second].endpoint_input |= output.endpoint_input;
     }
   }
-  auto ro          = o.residual;
-  ro.max_nodes     = std::min(ro.max_nodes, o.max_nodes);
-  ro.and_cost      = o.endpoint.cost.static_and;
-  ro.xor_cost      = o.endpoint.cost.static_xor;
-  ro.rewrite      &= optimize;
+  auto ro = o.residual;
+  ro.max_nodes = std::min(ro.max_nodes, o.max_nodes);
+  ro.and_cost = o.endpoint.cost.static_and;
+  ro.xor_cost = o.endpoint.cost.static_xor;
+  ro.rewrite &= optimize;
   ro.resubstitute &= optimize;
-  auto optimized   = optimize_residual(current.logic.graph, outputs, ro, work);
+  auto optimized = optimize_residual(current.logic.graph, outputs, ro, work);
   if (optimized.status == Status::invalid || optimized.status == Status::unsupported) {
     trial.error = optimized.reason;
     return trial;
   }
-  trial.report    = std::move(optimized.report);
+  trial.report = std::move(optimized.report);
   trial.exhausted = trial.report.exhausted || optimized.status == Status::search_exhausted;
   if (!optimized.network) {
     return trial;
   }
-  const auto& net    = *optimized.network;
-  const auto  mapped = [&](Xsignal signal) {
+  const auto& net = *optimized.network;
+  const auto mapped = [&](Xsignal signal) {
     auto value = net.outputs[index.at(signal.id)].signal;
     return signal.inverted ? ~value : value;
   };
   Logical_region next;
-  next.logic.graph  = std::move(optimized.network->graph);
+  next.logic.graph = std::move(optimized.network->graph);
   next.logic.status = Status::feasible;
   std::vector<Xsignal> sources(next.logic.graph.input_names().size());
   for (Id id = 1; id < next.logic.graph.size(); ++id) {
@@ -334,18 +332,18 @@ Residual_trial residual_trial(const Logical_region& current, const Logical_optio
   next.endpoints = current.endpoints;
   for (auto& e : next.endpoints) {
     selected[e.state_index] = true;
-    bool changed            = false;
-    e.whole_cone            = true;
+    bool changed = false;
+    e.whole_cone = true;
     for (auto& c : e.cells) {
       for (size_t i = 0; i < c.inputs.size(); ++i) {
         if (c.producers[i] >= 0) {
           c.inputs[i] = {};  // the producer, not this unused native slot, owns it
           continue;
         }
-        changed         |= net.affected[index.at(c.inputs[i].id)];
-        c.inputs[i]      = mapped(c.inputs[i]);
-        const auto kind  = next.logic.graph.node(c.inputs[i].id).kind;
-        e.whole_cone    &= kind == Xag::Kind::source || kind == Xag::Kind::constant;
+        changed |= net.affected[index.at(c.inputs[i].id)];
+        c.inputs[i] = mapped(c.inputs[i]);
+        const auto kind = next.logic.graph.node(c.inputs[i].id).kind;
+        e.whole_cone &= kind == Xag::Kind::source || kind == Xag::Kind::constant;
       }
     }
     trial.affected.push_back(changed);
@@ -364,13 +362,13 @@ Residual_trial residual_trial(const Logical_region& current, const Logical_optio
     trial.exhausted = true;
     return trial;
   }
-  next.cost    = *estimate;
+  next.cost = *estimate;
   trial.region = std::move(next);
   return trial;
 }
 
-std::optional<std::vector<Pair_endpoint>> pair_endpoints(const Logical_region& current, std::span<const uint32_t> domains,
-                                                         Budget& work, bool complete_functions = false) {
+std::optional<std::vector<Pair_endpoint>> pair_endpoints(const Logical_region& current, std::span<const uint32_t> domains, Budget& work,
+                                                         bool complete_functions = false) {
   std::vector<Pair_endpoint> endpoints;
   for (const auto& e : current.endpoints) {
     if (!work.spend(e.cells.size() + 1)) {
@@ -416,12 +414,8 @@ std::optional<bool> nonconstant_witness(const Xag& graph, const Xag_window& wind
   }
   std::unordered_map<Id, uint64_t> values;
   values.reserve(window.leaves.size() + window.interior.size());
-  constexpr std::array<uint64_t, 6> patterns{0xaaaaaaaaaaaaaaaaULL,
-                                             0xccccccccccccccccULL,
-                                             0xf0f0f0f0f0f0f0f0ULL,
-                                             0xff00ff00ff00ff00ULL,
-                                             0xffff0000ffff0000ULL,
-                                             0xffffffff00000000ULL};
+  constexpr std::array<uint64_t, 6> patterns{0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL,
+                                             0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
   for (size_t i = 0; i < window.leaves.size(); ++i) {
     // Extra columns need not enumerate all combinations. Every lane still
     // represents one valid assignment of independent whole-cone sources.
@@ -439,7 +433,7 @@ std::optional<bool> nonconstant_witness(const Xag& graph, const Xag_window& wind
   };
   for (const auto id : window.interior) {
     const auto& node = graph.node(id);
-    const auto  a = read(node.inputs[0]), b = read(node.inputs[1]);
+    const auto a = read(node.inputs[0]), b = read(node.inputs[1]);
     values.emplace(id, node.kind == Xag::Kind::and_gate ? a & b : a ^ b);
   }
   const auto observed = read(window.root);
@@ -448,11 +442,11 @@ std::optional<bool> nonconstant_witness(const Xag& graph, const Xag_window& wind
 
 enum class Pair_mode { individual, fanout_free, joint, joint_care, joint_recode };
 
-void pair_sweep(Logical_region& current, const Logical_options& o, std::span<const uint32_t> domains, Pair_report& report,
-                Budget& work, Pair_mode mode = Pair_mode::individual) {
+void pair_sweep(Logical_region& current, const Logical_options& o, std::span<const uint32_t> domains, Pair_report& report, Budget& work,
+                Pair_mode mode = Pair_mode::individual) {
   const bool fanout_free = mode == Pair_mode::fanout_free, joint_care = mode == Pair_mode::joint_care;
   const bool joint_recode = mode == Pair_mode::joint_recode;
-  const bool joint        = mode == Pair_mode::joint || joint_care || joint_recode;
+  const bool joint = mode == Pair_mode::joint || joint_care || joint_recode;
   // Ordinary reselection targets paid residual sharing. Joint synthesis also
   // searches fully absorbed functions for a profitable shared first-phase cell.
   if (current.endpoints.size() < 2 || domains.empty() || !o.pair_candidates || (!joint && !current.cost.static_logic)) {
@@ -472,39 +466,39 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
   const auto initial_requeues = report.requeues, initial_stale = report.stale_skips;
   const auto refresh = [&](std::span<const uint8_t> affected) {
     ++report.refreshes;
-    const auto found           = find_endpoint_pairs(current.logic.graph, *endpoints, o.pair_candidates, o.max_nodes, work, joint);
-    report.candidates         += found.pairs.size();
-    report.shared_nodes       += found.shared_nodes;
-    report.more_than_two      += found.more_than_two;
-    report.domain_skips       += found.domain_skips;
+    const auto found = find_endpoint_pairs(current.logic.graph, *endpoints, o.pair_candidates, o.max_nodes, work, joint);
+    report.candidates += found.pairs.size();
+    report.shared_nodes += found.shared_nodes;
+    report.more_than_two += found.more_than_two;
+    report.domain_skips += found.domain_skips;
     report.joint_source_pairs += found.source_pairs;
-    report.exhausted          |= found.status != Status::feasible || found.capped;
+    report.exhausted |= found.status != Status::feasible || found.capped;
     if (found.status != Status::feasible) {
       return false;
     }
-    const auto status   = queue.refresh(found.pairs, affected, work);
-    report.requeues     = initial_requeues + queue.report().requeues;
-    report.stale_skips  = initial_stale + queue.report().stale_skips;
-    report.exhausted   |= status != Status::feasible;
+    const auto status = queue.refresh(found.pairs, affected, work);
+    report.requeues = initial_requeues + queue.report().requeues;
+    report.stale_skips = initial_stale + queue.report().stale_skips;
+    report.exhausted |= status != Status::feasible;
     return status == Status::feasible;
   };
   if (!refresh({})) {
     return;
   }
   while (true) {
-    const auto pending  = queue.pop(work);
-    report.trials       = initial_trials + queue.report().trials;
-    report.exhausted   |= queue.report().exhausted;
+    const auto pending = queue.pop(work);
+    report.trials = initial_trials + queue.report().trials;
+    report.exhausted |= queue.report().exhausted;
     if (!pending) {
       break;
     }
-    const auto&               pair = *pending;
-    std::set<Id>              basis;
-    std::vector<Id>           analysis_boundary;
-    bool                      admitted = true;
-    uint64_t                  nodes    = 0;
+    const auto& pair = *pending;
+    std::set<Id> basis;
+    std::vector<Id> analysis_boundary;
+    bool admitted = true;
+    uint64_t nodes = 0;
     std::array<Xag_window, 2> windows;
-    std::vector<Xsignal>      protected_roots;
+    std::vector<Xsignal> protected_roots;
     if (fanout_free) {
       if (!roots_budget(current, work)) {
         report.exhausted = true;
@@ -516,14 +510,9 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
       Pair_windows bounded;
       {
         Slice admission(work, o.endpoint.candidate_work, 2);
-        bounded = fanout_free_pair_windows(current.logic.graph,
-                                           {current.logic.state[current.endpoints[pair[0]].state_index].d,
-                                            current.logic.state[current.endpoints[pair[1]].state_index].d},
-                                           protected_roots,
-                                           o.endpoint.window,
-                                           o.pair_inputs,
-                                           o.max_nodes,
-                                           admission.work);
+        bounded = fanout_free_pair_windows(
+            current.logic.graph, {current.logic.state[current.endpoints[pair[0]].state_index].d, current.logic.state[current.endpoints[pair[1]].state_index].d},
+            protected_roots, o.endpoint.window, o.pair_inputs, o.max_nodes, admission.work);
       }
       report.exhausted |= bounded.exhausted;
       // With no internal outside ports this merely repeats a whole-cone trial.
@@ -531,17 +520,17 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
         ++report.fanout_skips;
         continue;
       }
-      windows           = std::move(bounded.windows);
+      windows = std::move(bounded.windows);
       analysis_boundary = std::move(bounded.basis);
       ++report.fanout_windows;
       report.fanout_ports += bounded.outside_boundary.size();
     }
     for (size_t i = 0; !fanout_free && i < pair.size(); ++i) {
-      const auto ei      = pair[i];
-      const auto si      = current.endpoints[ei].state_index;
-      auto       limits  = o.endpoint.window;
-      limits.inputs      = std::min(limits.inputs, o.pair_inputs);
-      windows[i]         = whole_cone(current.logic.graph, current.logic.state[si].d, limits, work);
+      const auto ei = pair[i];
+      const auto si = current.endpoints[ei].state_index;
+      auto limits = o.endpoint.window;
+      limits.inputs = std::min(limits.inputs, o.pair_inputs);
+      windows[i] = whole_cone(current.logic.graph, current.logic.state[si].d, limits, work);
       const auto& window = windows[i];
       if (window.status != Status::feasible) {
         report.exhausted |= work.exhausted;
@@ -551,7 +540,7 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
       }
       if (!work.spend(window.leaves.size())) {
         report.exhausted = true;
-        admitted         = false;
+        admitted = false;
         break;
       }
       basis.insert(window.leaves.begin(), window.leaves.end());
@@ -571,18 +560,15 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
       Pair_windows bounded;
       {
         Slice admission(work, o.endpoint.candidate_work, 2);
-        bounded = grow_pair_windows(current.logic.graph,
-                                    {current.logic.state[current.endpoints[pair[0]].state_index].d,
-                                     current.logic.state[current.endpoints[pair[1]].state_index].d},
-                                    o.endpoint.window,
-                                    o.pair_inputs,
-                                    admission.work);
+        bounded = grow_pair_windows(
+            current.logic.graph, {current.logic.state[current.endpoints[pair[0]].state_index].d, current.logic.state[current.endpoints[pair[1]].state_index].d},
+            o.endpoint.window, o.pair_inputs, admission.work);
       }
       report.exhausted |= bounded.exhausted;
       if (bounded.status == Status::feasible && !work.exhausted) {
-        windows           = std::move(bounded.windows);
+        windows = std::move(bounded.windows);
         analysis_boundary = std::move(bounded.basis);
-        admitted          = true;
+        admitted = true;
         ++report.bounded_windows;
       }
     }
@@ -614,7 +600,7 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
         const auto& endpoint = current.endpoints[ei];
         if (!work.spend(endpoint.cells.size() + 1)) {
           report.exhausted = true;
-          admitted         = false;
+          admitted = false;
           break;
         }
         if (ei != pair[0] && ei != pair[1] && domains[endpoint.state_index] == (*endpoints)[pair[0]].domain) {
@@ -632,7 +618,7 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
       const auto varying = nonconstant_witness(current.logic.graph, window, work);
       if (!varying) {
         report.exhausted = true;
-        admitted         = false;
+        admitted = false;
         break;
       }
       lower_bound += *varying;
@@ -650,9 +636,9 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
         protected_roots.push_back(output.signal);
       }
     }
-    const auto                                    rails = free_rails(current);
+    const auto rails = free_rails(current);
     std::array<std::vector<Endpoint_solution>, 2> solutions;
-    auto                                          options = o.endpoint;
+    auto options = o.endpoint;
     // The pair ledger may reward an individually worse interface. Collect
     // alternatives through the existing bounded boundary/divisor searches.
     if (o.pair_choices) {
@@ -670,19 +656,12 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
       return true;
     };
     for (size_t i = 0; !joint && i < pair.size(); ++i) {
-      const auto      si = current.endpoints[pair[i]].state_index;
+      const auto si = current.endpoints[pair[i]].state_index;
       Endpoint_result candidate;
       {
         Slice search(work, o.endpoint_work, 3 - i);
-        candidate = select_endpoint(current.logic.graph,
-                                    current.logic.state[si].d,
-                                    current.logic.state[si].name,
-                                    protected_roots,
-                                    rails,
-                                    options,
-                                    search.work,
-                                    analysis_boundary,
-                                    o.pair_choices);
+        candidate = select_endpoint(current.logic.graph, current.logic.state[si].d, current.logic.state[si].name, protected_roots, rails, options, search.work,
+                                    analysis_boundary, o.pair_choices);
       }
       Slice validation(work, o.endpoint_work);
       report.exhausted |= candidate.report.exhausted;
@@ -710,7 +689,7 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
     // the original three old/best combinations first, then cross the remaining
     // bounded interface pools. No independently losing choice is published.
     std::optional<Logical_region> best;
-    const auto                    trial = [&](size_t left, size_t right, uint64_t& combinations) {
+    const auto trial = [&](size_t left, size_t right, uint64_t& combinations) {
       if (left > solutions[0].size() || right > solutions[1].size()) {
         return true;
       }
@@ -719,14 +698,14 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
         return false;
       }
       ++combinations;
-      auto             next = current;
+      auto next = current;
       const std::array indices{left, right};
       for (size_t i = 0; i < pair.size(); ++i) {
         if (!indices[i]) {
           continue;
         }
-        const auto ei             = pair[i];
-        next.endpoints[ei]        = bind(current.endpoints[ei].state_index, solutions[i][indices[i] - 1]);
+        const auto ei = pair[i];
+        next.endpoints[ei] = bind(current.endpoints[ei].state_index, solutions[i][indices[i] - 1]);
         next.endpoints[ei].origin = (fanout_free ? "pair-fanout-" : "pair-") + next.endpoints[ei].origin;
       }
       if (!expand(next, o.max_nodes, work)) {
@@ -740,15 +719,15 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
       }
       if (estimate->total() < (best ? best->cost.total() : current.cost.total())) {
         next.cost = *estimate;
-        best      = std::move(next);
+        best = std::move(next);
       }
       return true;
     };
     if (joint) {
       Pair_windows window;
-      window.status   = Status::feasible;
-      window.windows  = std::move(windows);
-      window.basis    = analysis_boundary.empty() ? std::vector<Id>(basis.begin(), basis.end()) : std::move(analysis_boundary);
+      window.status = Status::feasible;
+      window.windows = std::move(windows);
+      window.basis = analysis_boundary.empty() ? std::vector<Id>(basis.begin(), basis.end()) : std::move(analysis_boundary);
       uint32_t common = 0;
       for (uint32_t i = 0; i < window.basis.size(); ++i) {
         const auto id = window.basis[i];
@@ -761,17 +740,17 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
         continue;
       }
       std::array<Truth_table, 2> functions;
-      bool                       analyzed = true;
+      bool analyzed = true;
       {
         Slice analysis(work, o.endpoint.candidate_work, 2);
         for (size_t i = 0; i < functions.size(); ++i) {
-          const auto      compact = window_function(current.logic.graph, window.windows[i], analysis.work);
+          const auto compact = window_function(current.logic.graph, window.windows[i], analysis.work);
           Window_function lifted;
           if (compact.status == Status::feasible) {
             lifted = lift_function(compact.table, window.windows[i].leaves, window.basis, analysis.work);
           }
           if (lifted.status != Status::feasible) {
-            analyzed         = false;
+            analyzed = false;
             report.exhausted = true;
             break;
           }
@@ -782,7 +761,7 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
         continue;
       }
       ++(joint_recode ? report.joint_recode_windows : joint_care ? report.joint_care_windows : report.joint_windows);
-      uint32_t         partitions = 0;
+      uint32_t partitions = 0;
       const std::array names{current.endpoints[pair[0]].name, current.endpoints[pair[1]].name};
       for (uint32_t mask = 1; mask < (1U << window.basis.size()) - 1; ++mask) {
         if (!work.spend()) {
@@ -800,9 +779,9 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
         ++partitions;
         ++(joint_recode ? report.joint_recode_partitions : joint_care ? report.joint_care_partitions : report.joint_partitions);
         if (joint_care || joint_recode) {
-          uint32_t bits      = inputs;
+          uint32_t bits = inputs;
           uint32_t encodings = joint_recode ? std::min(o.pair_choices, bits * (bits - 1)) : 1;
-          bool     available = true;
+          bool available = true;
           for (uint32_t encoding = 0; available && encoding < encodings; ++encoding) {
             // The previous pool has been fully priced. Release it before
             // admitting another boundary_bytes-sized generation workspace.
@@ -814,43 +793,28 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
                 Joint_code_change change{encoding / (bits - 1), encoding % (bits - 1)};
                 change.source += change.source >= change.target;
                 ++report.joint_recode_encodings;
-                candidates        = recode_joint_endpoints(current.logic.graph,
-                                                           window,
-                                                           functions,
-                                                           names,
-                                                           mask,
-                                                           change,
-                                                           o.endpoint,
-                                                           o.pair_choices,
-                                                           generation.work);
+                candidates = recode_joint_endpoints(current.logic.graph, window, functions, names, mask, change, o.endpoint, o.pair_choices, generation.work);
                 // The first proposal (bit 0 XOR bit 1) is independent of the
                 // unknown width. Later proposals use the actual cofactor code,
                 // which may be narrower than the original bound-variable set.
-                bits              = candidates.code_bits;
-                encodings         = bits < 2 ? 0 : std::min(o.pair_choices, bits * (bits - 1));
+                bits = candidates.code_bits;
+                encodings = bits < 2 ? 0 : std::min(o.pair_choices, bits * (bits - 1));
                 report.exhausted |= bits > 1 && bits * (bits - 1) > o.pair_choices;
               } else {
-                candidates = complete_joint_endpoints(current.logic.graph,
-                                                      window,
-                                                      functions,
-                                                      names,
-                                                      mask,
-                                                      o.endpoint,
-                                                      o.pair_choices,
-                                                      generation.work);
+                candidates = complete_joint_endpoints(current.logic.graph, window, functions, names, mask, o.endpoint, o.pair_choices, generation.work);
               }
             }
             report.exhausted |= candidates.exhausted;
             if (joint_recode) {
-              report.joint_recode_phases   += candidates.phases;
+              report.joint_recode_phases += candidates.phases;
               report.joint_recode_attempts += candidates.attempts;
               report.joint_recode_retained += candidates.retained;
-              report.joint_recode_bytes     = std::max(report.joint_recode_bytes, candidates.bytes);
+              report.joint_recode_bytes = std::max(report.joint_recode_bytes, candidates.bytes);
             } else {
-              report.joint_care_phases   += candidates.phases;
+              report.joint_care_phases += candidates.phases;
               report.joint_care_attempts += candidates.attempts;
               report.joint_care_retained += candidates.retained;
-              report.joint_care_bytes     = std::max(report.joint_care_bytes, candidates.bytes);
+              report.joint_care_bytes = std::max(report.joint_care_bytes, candidates.bytes);
             }
             if (work.exhausted) {
               available = false;
@@ -889,8 +853,7 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
           solutions[i].clear();
           solutions[i].push_back(std::move((*candidate.endpoints)[i]));
         }
-        if (!trial(1, 1, report.joint_combinations) || !trial(1, 0, report.joint_combinations)
-            || !trial(0, 1, report.joint_combinations)) {
+        if (!trial(1, 1, report.joint_combinations) || !trial(1, 0, report.joint_combinations) || !trial(0, 1, report.joint_combinations)) {
           break;
         }
       }
@@ -909,11 +872,11 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
       // cannot erase a legal improvement already constructed on this snapshot.
       current = std::move(*best);
       ++report.wins;
-      report.fanout_wins       += fanout_free;
-      report.joint_wins        += mode == Pair_mode::joint;
-      report.joint_care_wins   += joint_care;
+      report.fanout_wins += fanout_free;
+      report.joint_wins += mode == Pair_mode::joint;
+      report.joint_care_wins += joint_care;
       report.joint_recode_wins += joint_recode;
-      auto updated              = pair_endpoints(current, domains, work, joint);
+      auto updated = pair_endpoints(current, domains, work, joint);
       if (!updated) {
         report.exhausted = true;
         break;
@@ -935,7 +898,7 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
         break;
       }
       affected.endpoints[pair[0]] = affected.endpoints[pair[1]] = true;
-      endpoints                                                 = std::move(updated);
+      endpoints = std::move(updated);
       if (!refresh(affected.endpoints)) {
         break;
       }
@@ -943,9 +906,8 @@ void pair_sweep(Logical_region& current, const Logical_options& o, std::span<con
   }
 }
 
-void optimize_pairs(Logical_region& current, const Logical_options& options, std::span<const uint32_t> domains, Pair_report& report,
-                    Budget& work) {
-  auto baseline         = options;
+void optimize_pairs(Logical_region& current, const Logical_options& options, std::span<const uint32_t> domains, Pair_report& report, Budget& work) {
+  auto baseline = options;
   baseline.pair_choices = 0;
   pair_sweep(current, baseline, domains, report, work);
   // Preserve the complete greedy trajectory before exploring more interface
@@ -964,8 +926,8 @@ void optimize_pairs(Logical_region& current, const Logical_options& options, std
       && report.trials < options.pair_trials) {
     pair_sweep(current, options, domains, report, work, Pair_mode::joint);
   }
-  if (options.pair_choices && options.endpoint.clock_phases == 2 && options.endpoint.divisor_partitions
-      && options.endpoint.care_phases && !work.exhausted && report.trials < options.pair_trials) {
+  if (options.pair_choices && options.endpoint.clock_phases == 2 && options.endpoint.divisor_partitions && options.endpoint.care_phases && !work.exhausted
+      && report.trials < options.pair_trials) {
     pair_sweep(current, options, domains, report, work, Pair_mode::joint_care);
   }
   if (options.pair_choices && options.endpoint.clock_phases == 2 && options.endpoint.divisor_partitions && !work.exhausted
@@ -976,40 +938,39 @@ void optimize_pairs(Logical_region& current, const Logical_options& options, std
 
 }  // namespace
 
-Logical_result synthesize_logical_region(const Xag_region& source, std::span<const uint32_t> eligible, const Logical_options& o,
-                                         Budget& structural, Budget& work, std::span<const uint32_t> domains) {
+Logical_result synthesize_logical_region(const Xag_region& source, std::span<const uint32_t> eligible, const Logical_options& o, Budget& structural,
+                                         Budget& work, std::span<const uint32_t> domains) {
   Logical_result result;
   // Stage charges are consumed deltas: admission on the structural ledger,
   // every later stage on the search ledger `work` (possibly the same budget).
-  auto*          stage      = &result.report.work.admission;
-  Budget*        ledger     = &structural;
-  auto           checkpoint = structural.consumed;
-  const auto     charge     = [&](uint64_t& next, Budget& to) {
-    *stage     += ledger->consumed - checkpoint;
-    ledger      = &to;
-    checkpoint  = to.consumed;
-    stage       = &next;
+  auto* stage = &result.report.work.admission;
+  Budget* ledger = &structural;
+  auto checkpoint = structural.consumed;
+  const auto charge = [&](uint64_t& next, Budget& to) {
+    *stage += ledger->consumed - checkpoint;
+    ledger = &to;
+    checkpoint = to.consumed;
+    stage = &next;
   };
   const auto finish = [&] {
     charge(*stage, *ledger);
     return std::move(result);
   };
-  if (!valid_endpoint_options(o.endpoint) || !valid_residual_options(o.residual) || !o.max_nodes || !o.endpoint_work
-      || eligible.size() > source.state.size() || (!domains.empty() && domains.size() != source.state.size())
-      || o.pair_candidates > 4096 || o.pair_choices > 8 || !o.pair_trials || o.pair_trials > 4096 || o.pair_inputs == 0
-      || o.pair_inputs > max_logical_inputs || !o.pair_work) {
+  if (!valid_endpoint_options(o.endpoint) || !valid_residual_options(o.residual) || !o.max_nodes || !o.endpoint_work || eligible.size() > source.state.size()
+      || (!domains.empty() && domains.size() != source.state.size()) || o.pair_candidates > 4096 || o.pair_choices > 8 || !o.pair_trials || o.pair_trials > 4096
+      || o.pair_inputs == 0 || o.pair_inputs > max_logical_inputs || !o.pair_work) {
     result.reason = "invalid logical-region options or eligibility";
     return finish();
   }
   // Only the structural allowance refuses a region.
   const auto refused = [&] {
     result.report.exhausted = true;
-    result.status           = Status::search_exhausted;
-    result.reason           = "logical synthesis admission exhausted";
+    result.status = Status::search_exhausted;
+    result.reason = "logical synthesis admission exhausted";
     return finish();
   };
-  if (source.graph.size() > o.max_nodes || source.inputs.size() > o.max_nodes || source.outputs.size() > o.max_nodes
-      || source.state.size() > o.max_nodes || !structural.spend(source.graph.size() + eligible.size())) {
+  if (source.graph.size() > o.max_nodes || source.inputs.size() > o.max_nodes || source.outputs.size() > o.max_nodes || source.state.size() > o.max_nodes
+      || !structural.spend(source.graph.size() + eligible.size())) {
     return refused();
   }
   if (!valid_region(source, structural)) {
@@ -1020,7 +981,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
     return finish();
   }
   std::vector<bool> selected(source.state.size(), false);
-  std::vector<Id>   rails;
+  std::vector<Id> rails;
   for (auto i : eligible) {
     if (i >= selected.size() || selected[i]) {
       result.reason = "invalid or duplicate eligible state index";
@@ -1031,11 +992,11 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
   }
   const auto copy_source = [&] {
     Logical_region r;
-    r.logic.graph   = source.graph;
-    r.logic.inputs  = source.inputs;
-    r.logic.state   = source.state;
+    r.logic.graph = source.graph;
+    r.logic.inputs = source.inputs;
+    r.logic.state = source.state;
     r.logic.outputs = source.outputs;
-    r.logic.status  = Status::feasible;
+    r.logic.status = Status::feasible;
     return r;
   };
   // Structural work after the admission stage (pricing or rebuilding a
@@ -1043,8 +1004,8 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
   // when one budget is both ledgers.
   const auto structurally = [&](const auto& step) {
     const auto before = structural.consumed;
-    auto       done   = step();
-    const auto spent  = structural.consumed - before;
+    auto done = step();
+    const auto spent = structural.consumed - before;
 
     result.report.work.admission += spent;
     if (ledger == &structural) {
@@ -1082,7 +1043,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
   // endpoint index); the rest of the region still searches. `searched` counts
   // the endpoints the search chose.
   std::vector<bool> fell_back(eligible.size(), false);
-  size_t            searched = 0;
+  size_t searched = 0;
   for (size_t i = 0; i < eligible.size(); ++i) {
     const auto si = eligible[i];
     if (!work.spend()) {
@@ -1105,16 +1066,10 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
       protected_roots.push_back(output.signal);
     }
     Endpoint_result found;
-    bool            valid = false;
+    bool valid = false;
     {
       Slice search(work, o.endpoint_work, eligible.size() - i + 2);
-      found = select_endpoint(current.logic.graph,
-                              source.state[si].d,
-                              source.state[si].name,
-                              protected_roots,
-                              rails,
-                              o.endpoint,
-                              search.work);
+      found = select_endpoint(current.logic.graph, source.state[si].d, source.state[si].name, protected_roots, rails, o.endpoint, search.work);
     }  // Charge search before validating its retained incumbent.
     {
       Slice validation(work, o.endpoint_work);
@@ -1124,7 +1079,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
     result.report.exhausted |= found.report.exhausted;
     if (!valid) {
       current.endpoints.push_back(identities[i]);
-      fell_back[i]            = true;
+      fell_back[i] = true;
       result.report.exhausted = true;
       continue;
     }
@@ -1139,8 +1094,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
     if (expanded) {
       initial = cost(current, o, work, domains);
     }
-    if (!initial
-        && std::all_of(current.endpoints.begin(), current.endpoints.end(), [](const auto& e) { return e.origin == "identity"; })) {
+    if (!initial && std::all_of(current.endpoints.begin(), current.endpoints.end(), [](const auto& e) { return e.origin == "identity"; })) {
       // Every searched endpoint chose its identity, so this is the baseline
       // (identity expansions append no node): it is already priced.
       initial = minimal;
@@ -1177,7 +1131,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
       if (!structurally([&] { return structural.spend(size); })) {
         return refused();
       }
-      current           = copy_source();
+      current = copy_source();
       current.endpoints = identities;
       fell_back.assign(eligible.size(), true);
       result.report.exhausted = true;
@@ -1185,13 +1139,13 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
     current.cost = *minimal;
   }
   result.report.before = result.report.after_pairs = result.report.after_residual = result.report.after = current.cost;
-  result.region                                                                                         = std::move(current);
+  result.region = std::move(current);
   charge(result.report.work.pairs, work);
   {
     Slice slice(work, o.pair_work, 4);
     optimize_pairs(*result.region, o, domains, result.report.pairs, slice.work);
-    result.report.pairs.work   = slice.work.consumed;
-    result.report.exhausted   |= result.report.pairs.exhausted;
+    result.report.pairs.work = slice.work.consumed;
+    result.report.exhausted |= result.report.pairs.exhausted;
     result.report.after_pairs = result.report.after_residual = result.region->cost;
   }
   charge(result.report.work.residual, work);
@@ -1201,7 +1155,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
       Slice slice(work, unlimited_work, 2);
       trial = residual_trial(*result.region, o, slice.work, true, domains);
     }
-    result.report.residual   = trial.report;
+    result.report.residual = trial.report;
     result.report.exhausted |= trial.exhausted;
     if (!trial.error.empty()) {
       result.region.reset();
@@ -1209,9 +1163,9 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
       return finish();
     }
     if (trial.region && trial.region->cost.total() <= result.region->cost.total()) {
-      result.region                   = std::move(trial.region);
+      result.region = std::move(trial.region);
       result.report.residual_accepted = true;
-      result.report.after_residual    = result.region->cost;
+      result.report.after_residual = result.region->cost;
     } else {
       // A residual AND/XOR win can lose after explicit inversion accounting.
       // The current implementation remains intact; no binding is half-rebased.
@@ -1229,8 +1183,8 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
           break;
         }
         ++result.report.feedback_attempts;
-        const auto&          baseline = *result.region;
-        const auto           si       = baseline.endpoints[ei].state_index;
+        const auto& baseline = *result.region;
+        const auto si = baseline.endpoints[ei].state_index;
         std::vector<Xsignal> protected_roots;
         for (auto output : roots(baseline, ei)) {
           protected_roots.push_back(output.signal);
@@ -1238,13 +1192,8 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
         Endpoint_result candidate;
         {
           Slice search(work, o.endpoint_work, trial.affected.size() - ei + 2);
-          candidate = select_endpoint(baseline.logic.graph,
-                                      baseline.logic.state[si].d,
-                                      baseline.logic.state[si].name,
-                                      protected_roots,
-                                      free_rails(baseline),
-                                      o.endpoint,
-                                      search.work);
+          candidate = select_endpoint(baseline.logic.graph, baseline.logic.state[si].d, baseline.logic.state[si].name, protected_roots, free_rails(baseline),
+                                      o.endpoint, search.work);
         }
         Slice slice(work, o.endpoint_work);
         result.report.exhausted |= candidate.report.exhausted;
@@ -1253,7 +1202,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
           result.report.exhausted = true;
           continue;
         }
-        auto next          = baseline;
+        auto next = baseline;
         next.endpoints[ei] = bind(si, *candidate.selected);
         if (!expand(next, o.max_nodes, slice.work)) {
           result.report.exhausted = true;
@@ -1265,7 +1214,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
           continue;
         }
         if (estimate->total() < baseline.cost.total()) {
-          next.cost     = *estimate;
+          next.cost = *estimate;
           result.region = std::move(next);
           ++result.report.feedback_wins;
         }
@@ -1273,7 +1222,7 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
       // Refresh live residuals and compact after changing endpoint boundaries.
       // This is cleanup only, never a second rewrite/resubstitution sweep.
       charge(result.report.work.cleanup, work);
-      auto cleanup             = residual_trial(*result.region, o, work, false, domains);
+      auto cleanup = residual_trial(*result.region, o, work, false, domains);
       result.report.exhausted |= cleanup.exhausted;
       if (!cleanup.error.empty()) {
         result.region.reset();
@@ -1290,15 +1239,15 @@ Logical_result synthesize_logical_region(const Xag_region& source, std::span<con
   for (size_t ei = 0; ei < fell_back.size(); ++ei) {
     result.report.identity_fallbacks += fell_back[ei] && result.region->endpoints[ei].origin == "identity";
   }
-  result.report.after      = result.region->cost;
+  result.report.after = result.region->cost;
   result.report.exhausted |= work.exhausted;
-  result.status            = Status::feasible;
-  result.reason            = "selected endpoints and shared residual preserve the original state boundary";
+  result.status = Status::feasible;
+  result.reason = "selected endpoints and shared residual preserve the original state boundary";
   return finish();
 }
 
-Logical_result synthesize_logical_region(const Xag_region& source, std::span<const uint32_t> eligible, const Logical_options& o,
-                                         Budget& work, std::span<const uint32_t> domains) {
+Logical_result synthesize_logical_region(const Xag_region& source, std::span<const uint32_t> eligible, const Logical_options& o, Budget& work,
+                                         std::span<const uint32_t> domains) {
   return synthesize_logical_region(source, eligible, o, work, work, domains);
 }
 

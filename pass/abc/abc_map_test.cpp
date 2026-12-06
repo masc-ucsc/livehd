@@ -12,10 +12,10 @@
 namespace gu = livehd::graph_util;
 
 TEST(AbcMap, NativeBoundarySchedulesReverseOrderedSliceConsumers) {
-  const auto root       = std::string(std::getenv("TEST_TMPDIR")) + "/native_schedule";
-  auto&      source_lib = livehd::Hhds_graph_library::instance(root + "/source");
-  auto&      output_lib = livehd::Hhds_graph_library::instance(root + "/mapped");
-  auto       source_io  = source_lib.create_io("source");
+  const auto root = std::string(std::getenv("TEST_TMPDIR")) + "/native_schedule";
+  auto& source_lib = livehd::Hhds_graph_library::instance(root + "/source");
+  auto& output_lib = livehd::Hhds_graph_library::instance(root + "/mapped");
+  auto source_io = source_lib.create_io("source");
   source_io->add_input("clk", 1);
   source_io->add_input("d", 2);
   source_io->add_output("y", 3);
@@ -23,8 +23,8 @@ TEST(AbcMap, NativeBoundarySchedulesReverseOrderedSliceConsumers) {
   source_io->set_bits("d", 8);
   source_io->set_bits("y", 1);
   auto source = source_io->create_graph();
-  auto clk    = source->get_input_pin("clk");
-  auto d      = source->get_input_pin("d");
+  auto clk = source->get_input_pin("clk");
+  auto d = source->get_input_pin("d");
   gu::set_ubits(clk, 1);
   gu::set_ubits(d, 8);
   auto flop = gu::create_typed_node(*source, Ntype_op::Flop);
@@ -50,17 +50,17 @@ TEST(AbcMap, NativeBoundarySchedulesReverseOrderedSliceConsumers) {
   mapped_io->set_bits("clk", 1);
   mapped_io->set_bits("d", 8);
   mapped_io->set_bits("y", 1);
-  auto                           mapped = mapped_io->create_graph();
+  auto mapped = mapped_io->create_graph();
   // The region API does not promise topological order. Before the repair, the
   // lazy native Q was absent from the ready set, leaving inv before slice.
-  std::vector<hhds::Node_class>  nodes{inv, slice, flop};
+  std::vector<hhds::Node_class> nodes{inv, slice, flop};
   livehd::partition::Region_body rb;
-  rb.src         = source.get();
-  rb.body        = mapped.get();
+  rb.src = source.get();
+  rb.body = mapped.get();
   rb.module_name = "mapped";
-  rb.color       = 1;
-  rb.nodes       = nodes;
-  rb.inputs      = {
+  rb.color = 1;
+  rb.nodes = nodes;
+  rb.inputs = {
       {.name = "clk", .src_driver = clk, .bits = 1, .sign = false},
       {  .name = "d",   .src_driver = d, .bits = 8, .sign = false}
   };
@@ -68,7 +68,7 @@ TEST(AbcMap, NativeBoundarySchedulesReverseOrderedSliceConsumers) {
       {.name = "y", .src_driver = y, .bits = 1, .sign = false}
   };
   livehd::abc::Map_options options;
-  options.library      = "inou/prp/tests/abc/test.lib";
+  options.library = "inou/prp/tests/abc/test.lib";
   options.map_register = false;
   livehd::abc::Mapper mapper(options);
   mapper.set_outlib(&output_lib);
@@ -86,22 +86,18 @@ TEST(AbcMap, WareUsesTimingOrAreaObjective) {
   using livehd::synth::ware_qor_better;
   EXPECT_TRUE(ware_qor_better(
       {
-          10,
-          {100, 80}
+          10, {100, 80}
   },
       {12, {90, 85}},
       true));  // fastest, even larger
   EXPECT_FALSE(ware_qor_better(
       {
-          10,
-          {100, 80}
+          10, {100, 80}
   },
-      {9, {110, 70}},
-      true));
+      {9, {110, 70}}, true));
   EXPECT_TRUE(ware_qor_better(
       {
-          10,
-          {100, 100}
+          10, {100, 100}
   },
       {12, {100, 90}},
       true));                                                    // tied critical path
@@ -110,8 +106,7 @@ TEST(AbcMap, WareUsesTimingOrAreaObjective) {
   EXPECT_TRUE(ware_qor_better({10, {100}}, {9, {100}}, true));  // area breaks timing ties
   EXPECT_FALSE(ware_qor_better(
       {
-          10,
-          {100, 80}
+          10, {100, 80}
   },
       {9, {70}},
       true));  // endpoint loss

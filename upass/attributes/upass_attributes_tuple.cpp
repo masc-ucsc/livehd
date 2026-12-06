@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Aggregate (tuple/array) shape tracking.
 //
@@ -96,8 +96,8 @@ void uPass_attributes::process_tuple_set() {
   if (!move_to_child()) {
     return;
   }
-  auto        target     = normalize_name(current_text());
-  bool        rhs_is_nil = false;
+  auto target = normalize_name(current_text());
+  bool rhs_is_nil = false;
   std::string first_field;
   while (move_to_sibling()) {
     if (is_last_child()) {
@@ -184,9 +184,8 @@ void uPass_attributes::process_tuple_get() {
 
   // If field_key looks like a positional integer and base has a known shape,
   // resolve the positional to the source field's name (for `.[key]`).
-  bool all_digits = !field_key.empty() && std::all_of(field_key.begin(), field_key.end(), [](char c) {
-    return std::isdigit(static_cast<unsigned char>(c)) != 0;
-  });
+  bool all_digits
+      = !field_key.empty() && std::all_of(field_key.begin(), field_key.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; });
   if (all_digits && runner_st != nullptr) {
     if (const auto b = runner_st->get_bundle(base); b) {
       const auto idx = static_cast<int>(std::stoul(field_key));
@@ -216,13 +215,13 @@ std::optional<Dlop> uPass_attributes::derive_aggregate_size(std::string_view bas
       // shape. A value built from one (`x ++ x`, a copy grown by `++=`) still
       // carries the declared attr, so its own entries win when there are more.
       const auto& declared_attr = b->get_attr("__array_size");
-      const auto  declared      = declared_attr.is_just_i64() ? declared_attr.to_just_i64() : int64_t{0};
+      const auto declared = declared_attr.is_just_i64() ? declared_attr.to_just_i64() : int64_t{0};
 
       const auto& start = b->get_attr("rng_s");
-      const auto& end   = b->get_attr("rng_e");
-      const auto& step  = b->get_attr("rng_step");
-      if (start.is_integer() && end.is_integer() && step.is_integer() && !start.has_unknowns() && !end.has_unknowns()
-          && !step.has_unknowns() && !step.is_negative() && !step.is_known_zero()) {
+      const auto& end = b->get_attr("rng_e");
+      const auto& step = b->get_attr("rng_step");
+      if (start.is_integer() && end.is_integer() && step.is_integer() && !start.has_unknowns() && !end.has_unknowns() && !step.has_unknowns()
+          && !step.is_negative() && !step.is_known_zero()) {
         const Dlop span = *end.sub_op(start);
         return span.is_negative() ? *Dlop::create_integer(0) : *span.div_op(step)->add_op(*Dlop::create_integer(1));
       }
@@ -287,13 +286,13 @@ std::optional<Dlop> uPass_attributes::derive_aggregate_typename(std::string_view
   if (runner_st != nullptr) {
     if (auto oit = runner_st->tget_origin.find(base); oit != runner_st->tget_origin.end()) {
       parent = std::string(Bundle::get_first_level(oit->second));
-      field  = std::string(Bundle::get_all_but_first_level(oit->second));
+      field = std::string(Bundle::get_all_but_first_level(oit->second));
     }
   }
   if (parent.empty()) {
     if (auto dot = bundle_key::find_last_top_dot(base); dot != std::string_view::npos) {  // backtick-aware
       parent = std::string{base.substr(0, dot)};
-      field  = std::string{base.substr(dot + 1)};
+      field = std::string{base.substr(dot + 1)};
     } else {
       return std::nullopt;
     }
@@ -304,18 +303,16 @@ std::optional<Dlop> uPass_attributes::derive_aggregate_typename(std::string_view
   // The field typename rides the container binding's field attr
   // (set_binding_attr echoes extraction-tmp attr_sets to the source field;
   // aliases share the slot, so no alias hop / sibling-tmp scan).
-  auto field_typename
-      = [&](const std::string& container) -> std::optional<Dlop> { return lookup_attr_value(container + "." + field, "typename"); };
+  auto field_typename = [&](const std::string& container) -> std::optional<Dlop> { return lookup_attr_value(container + "." + field, "typename"); };
   // 1. The field typename recorded directly on `parent`'s bundle.
   if (auto v = field_typename(parent); v) {
     return v;
   }
   // 2. Via parent's own named type (`o:outer_t` → `outer_t.inn`).
   if (auto pt = derive_aggregate_typename(parent, parent); pt) {
-    auto        repr      = pt->to_pyrope();
-    std::string type_name = (repr.size() >= 2 && repr.front() == '\'' && repr.back() == '\'')
-                                ? std::string{repr.substr(1, repr.size() - 2)}
-                                : std::string{repr};
+    auto repr = pt->to_pyrope();
+    std::string type_name
+        = (repr.size() >= 2 && repr.front() == '\'' && repr.back() == '\'') ? std::string{repr.substr(1, repr.size() - 2)} : std::string{repr};
     if (auto v = field_typename(type_name); v) {
       return v;
     }

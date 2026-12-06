@@ -16,14 +16,14 @@ class Fanin_lookup {
   // index 0). Without an explicit "have I filled the map yet" bit, the very
   // first lookup on such a node would match the empty cache and report every
   // port as undriven instead of reading the graph.
-  bool                                                primed = false;
-  hhds::Node_class                                    cached_node;
+  bool primed = false;
+  hhds::Node_class cached_node;
   absl::flat_hash_map<hhds::Port_id, hhds::Pin_class> drivers;
 
 public:
   hhds::Pin_class operator()(const hhds::Node_class& node, hhds::Port_id pid) {
     if (!primed || node != cached_node) {
-      primed      = true;
+      primed = true;
       cached_node = node;
       // Do not carry a wide instance's allocation through every later cell.
       if (drivers.capacity() > 128) {

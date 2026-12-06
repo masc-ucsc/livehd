@@ -17,7 +17,7 @@ using synth::State_target;
 
 class SemanticRegion : public ::testing::Test {
 protected:
-  Lnet                      net;
+  Lnet net;
   synth::Source_state_table table;
 
   void SetUp() override {
@@ -32,22 +32,17 @@ protected:
     const auto k = net.add_latch("encoded_" + name, 'x');
     net.set_latch_input(k, inverted ? net.add_lut({d}, Lnet::kNot) : d);
     synth::Source_state s;
-    s.node            = table.sources.size() + 10;
-    s.name            = name;
-    s.role            = role;
-    s.bits            = 1;
-    s.stages          = 1;
+    s.node = table.sources.size() + 10;
+    s.name = name;
+    s.role = role;
+    s.bits = 1;
+    s.stages = 1;
     s.translated_bits = 1;
-    const auto index  = static_cast<uint32_t>(table.sources.size());
+    const auto index = static_cast<uint32_t>(table.sources.size());
     table.sources.push_back(std::move(s));
     table.bits.push_back({
-        index,
-        0,
-        0,
-        k,
-        std::move(name),
-        {net.latch(k).q,    false},
-        {net.latch(k).d, inverted}
+        index, 0, 0, k, std::move(name), {net.latch(k).q,    false},
+             {net.latch(k).d, inverted}
     });
     return k;
   }
@@ -55,7 +50,7 @@ protected:
 
 std::vector<bool> evaluate(const Xag_region& region, uint32_t assignment) {
   std::vector<bool> values(region.graph.size());
-  const auto        read = [&](Xsignal signal) { return values[signal.id] != signal.inverted; };
+  const auto read = [&](Xsignal signal) { return values[signal.id] != signal.inverted; };
   for (Id id = 1; id < region.graph.size(); ++id) {
     const auto& n = region.graph.node(id);
     switch (n.kind) {
@@ -83,7 +78,7 @@ TEST_F(SemanticRegion, SemanticDAndNamesIgnoreBackendEncodingAndMetadataOrder) {
   net.add_output(net.latch(0).q, "q");
   std::reverse(table.bits.begin(), table.bits.end());
   Budget work{1000000};
-  auto   result = import_semantic_region(net, table, State_target::cmos, work);
+  auto result = import_semantic_region(net, table, State_target::cmos, work);
   ASSERT_TRUE(result.region) << result.reason;
   EXPECT_EQ(result.region->state_bits, (std::vector<uint32_t>{1, 0}));
   EXPECT_EQ(result.region->eligible, (std::vector<uint32_t>{0, 1}));
@@ -101,18 +96,18 @@ TEST_F(SemanticRegion, PairDomainsUseActualEventSignalsAndKeepUnknownClocksSepar
   const auto a = net.add_input("a");
   for (unsigned i = 0; i < 6; ++i) {
     state("q" + std::to_string(i), a);
-    auto& s         = table.sources.back();
+    auto& s = table.sources.back();
     s.clock.present = true;
-    s.clock.node    = 100;
-    s.clock.bits    = 1;
-    s.clock_root    = s.clock;
+    s.clock.node = 100;
+    s.clock.bits = 1;
+    s.clock_root = s.clock;
   }
-  table.sources[2].clock.node     = 101;  // same root, different gated event
-  table.sources[3].clock.present  = false;
-  table.sources[4].neg_clock      = true;
+  table.sources[2].clock.node = 101;  // same root, different gated event
+  table.sources[3].clock.present = false;
+  table.sources[4].neg_clock = true;
   table.sources[5].clock.constant = true;
   std::reverse(table.bits.begin(), table.bits.end());
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto result = import_semantic_region(net, table, State_target::cmos, work);
   ASSERT_TRUE(result.region) << result.reason;
   const auto& domains = result.region->domains;
@@ -135,7 +130,7 @@ TEST_F(SemanticRegion, CmosPreservesSpecialStateAndNegativeEdgesWithoutAbsorptio
   state("unknown_edge", a);
   table.sources.back().clock_edge_known = false;
   Budget work{100000000};
-  auto   result = synthesize_stateful_region(net, table, State_target::cmos, {}, work);
+  auto result = synthesize_stateful_region(net, table, State_target::cmos, {}, work);
   ASSERT_TRUE(result.region) << result.reason;
   ASSERT_TRUE(result.region->frozen);
   ASSERT_EQ(result.region->frozen->state.size(), 6U);
@@ -161,11 +156,11 @@ TEST_F(SemanticRegion, PreUnateCleanupFactorsLogicAndPreservesRawStateCorrespond
   net.add_output(net.latch(0).q, "q");
   net.add_output(d, "d");
   std::reverse(table.bits.begin(), table.bits.end());
-  const auto      original = table;
+  const auto original = table;
   Logical_options options;
   options.pre_optimize = true;
   Budget structural{100000000}, search{100000000};
-  auto   result = synthesize_stateful_region(net, table, State_target::cmos, options, structural, search);
+  auto result = synthesize_stateful_region(net, table, State_target::cmos, options, structural, search);
   ASSERT_TRUE(result.region) << result.reason;
   ASSERT_TRUE(result.region->frozen);
   EXPECT_GT(result.report.work.p1, 0U);
@@ -178,7 +173,7 @@ TEST_F(SemanticRegion, PreUnateCleanupFactorsLogicAndPreservesRawStateCorrespond
   ASSERT_EQ(result.region->source.sources.size(), original.sources.size());
   for (size_t i = 0; i < original.bits.size(); ++i) {
     const auto& before = original.bits[i];
-    const auto& after  = result.region->source.bits[i];
+    const auto& after = result.region->source.bits[i];
     EXPECT_EQ(after.name, before.name);
     EXPECT_EQ(after.source, before.source);
     EXPECT_EQ(after.latch, before.latch);
@@ -204,12 +199,12 @@ TEST_F(SemanticRegion, PreUnateCleanupFactorsLogicAndPreservesRawStateCorrespond
 TEST_F(SemanticRegion, DominoRejectsSourceClockAndLatchWithOriginalLocations) {
   const auto a = net.add_input("a");
   state("negative", a);
-  table.sources.back().neg_clock       = true;
-  table.sources.back().span.file       = "design.prp";
+  table.sources.back().neg_clock = true;
+  table.sources.back().span.file = "design.prp";
   table.sources.back().span.start_line = 42;
   state("latch", a, State_role::transparent_latch);
   Budget work{1000000};
-  auto   result = synthesize_stateful_region(net, table, State_target::domino, {}, work);
+  auto result = synthesize_stateful_region(net, table, State_target::domino, {}, work);
   EXPECT_EQ(result.status, Status::invalid);
   EXPECT_FALSE(result.region);
   ASSERT_EQ(diag::sink().records().size(), 2U);
@@ -220,15 +215,15 @@ TEST_F(SemanticRegion, DominoRejectsSourceClockAndLatchWithOriginalLocations) {
 
 TEST_F(SemanticRegion, NativeOrdinaryRegistersCannotDisappearFromEndpointSelection) {
   synth::Source_state s;
-  s.node   = 20;
-  s.name   = "not_crossed";
-  s.bits   = 2;
+  s.node = 20;
+  s.name = "not_crossed";
+  s.bits = 2;
   s.stages = 1;
-  s.role   = State_role::register_candidate;
+  s.role = State_role::register_candidate;
   table.sources.push_back(s);
   for (auto target : {State_target::cmos, State_target::domino}) {
     Budget work{1000000};
-    auto   result = import_semantic_region(net, table, target, work);
+    auto result = import_semantic_region(net, table, target, work);
     EXPECT_FALSE(result.region);
     EXPECT_EQ(result.status, Status::invalid);
     EXPECT_NE(result.reason.find("complete logical translation"), std::string::npos);
@@ -236,7 +231,7 @@ TEST_F(SemanticRegion, NativeOrdinaryRegistersCannotDisappearFromEndpointSelecti
   // Special native structures are retained as explicit boundary metadata.
   table.sources[0].role = State_role::memory;
   Budget work{1000000};
-  auto   result = import_semantic_region(net, table, State_target::domino, work);
+  auto result = import_semantic_region(net, table, State_target::domino, work);
   ASSERT_TRUE(result.region) << result.reason;
   EXPECT_TRUE(result.region->eligible.empty());
   EXPECT_EQ(result.region->source.sources[0].name, "not_crossed");
@@ -261,7 +256,7 @@ TEST_F(SemanticRegion, RejectsMalformedAndDuplicateCorrespondenceAtomically) {
       case 8: table.bits[1].source = 0; break;
     }
     Budget work{1000000};
-    auto   result = import_semantic_region(net, table, State_target::cmos, work);
+    auto result = import_semantic_region(net, table, State_target::cmos, work);
     EXPECT_EQ(result.status, Status::invalid) << mutation;
     EXPECT_FALSE(result.region) << mutation;
   }
@@ -272,12 +267,12 @@ TEST_F(SemanticRegion, BudgetRefusalDoesNotPublishMetadataOrPartialState) {
   state("r", a);
   for (uint64_t limit : {0, 1, 3, 5}) {
     Budget work{limit};
-    auto   result = synthesize_stateful_region(net, table, State_target::cmos, {}, work);
+    auto result = synthesize_stateful_region(net, table, State_target::cmos, {}, work);
     EXPECT_EQ(result.status, Status::search_exhausted) << limit;
     EXPECT_FALSE(result.region) << limit;
   }
   Budget work{1000000};
-  auto   result = import_semantic_region(net, table, State_target::cmos, work, 1);
+  auto result = import_semantic_region(net, table, State_target::cmos, work, 1);
   EXPECT_EQ(result.status, Status::search_exhausted);
   EXPECT_FALSE(result.region);
 }
@@ -295,7 +290,7 @@ TEST_F(SemanticRegion, MandatoryStepsDrawOnTheStructuralLedgerOnly) {
   std::optional<uint64_t> charged;
   for (int run = 0; run < 2; ++run) {
     Budget structural{100000000}, search{0};
-    auto   result = synthesize_stateful_region(net, table, State_target::cmos, {}, structural, search);
+    auto result = synthesize_stateful_region(net, table, State_target::cmos, {}, structural, search);
     ASSERT_TRUE(result.region) << result.reason;
     ASSERT_TRUE(result.region->frozen);
     EXPECT_EQ(search.consumed, 0U);
@@ -306,30 +301,30 @@ TEST_F(SemanticRegion, MandatoryStepsDrawOnTheStructuralLedgerOnly) {
     EXPECT_EQ(result.region->frozen->cells.size(), 2U);  // one DominoLatch per register, nothing else
     const auto expanded = expand_endpoint_netlist(*result.region->frozen, structural);
     ASSERT_EQ(expanded.status, Status::feasible) << expanded.reason;
-    Budget     reference_work{1000000};
+    Budget reference_work{1000000};
     const auto reference = import_semantic_region(net, table, State_target::cmos, reference_work);
     ASSERT_TRUE(reference.region);
     for (uint32_t x = 0; x < 32; ++x) {
       EXPECT_EQ(evaluate(expanded, x), evaluate(reference.region->logic, x)) << x;
     }
     if (!charged) {
-      Budget     counted{100000000}, none{0};
+      Budget counted{100000000}, none{0};
       const auto again = synthesize_stateful_region(net, table, State_target::cmos, {}, counted, none);
       ASSERT_TRUE(again.region);
       charged = counted.consumed;
     }
   }
-  Budget     short_by_one{*charged - 1}, search{0};
+  Budget short_by_one{*charged - 1}, search{0};
   const auto refused = synthesize_stateful_region(net, table, State_target::cmos, {}, short_by_one, search);
   EXPECT_FALSE(refused.region);
   EXPECT_EQ(refused.status, Status::search_exhausted);
-  Budget     exact{*charged}, none{0};
+  Budget exact{*charged}, none{0};
   const auto admitted = synthesize_stateful_region(net, table, State_target::cmos, {}, exact, none);
   ASSERT_TRUE(admitted.region) << admitted.reason;
   EXPECT_EQ(exact.remaining, 0U);
   // With search credits the same region is searched; its structural charge
   // then covers the published (searched) selection's freeze.
-  Budget     structural{100000000}, plenty{100000000};
+  Budget structural{100000000}, plenty{100000000};
   const auto searched = synthesize_stateful_region(net, table, State_target::cmos, {}, structural, plenty);
   ASSERT_TRUE(searched.region) << searched.reason;
   EXPECT_EQ(searched.report.identity_fallbacks, 0U);
@@ -343,7 +338,7 @@ TEST_F(SemanticRegion, CollisionsPreserveSourceNamesAndUseStateIdentity) {
   state("r", a);
   state("r__state10_s0_b0", a);  // reserve a source spelling like the generated suffix
   Budget work{1000000};
-  auto   first = import_semantic_region(net, table, State_target::cmos, work);
+  auto first = import_semantic_region(net, table, State_target::cmos, work);
   ASSERT_TRUE(first.region) << first.reason;
   const auto& states = first.region->logic.state;
   EXPECT_EQ(states[0].name, "r__state10_s0_b0_1");
@@ -362,7 +357,7 @@ TEST_F(SemanticRegion, PowerOnStateAndOutputOnlyLogicSurviveTheSemanticEntry) {
   const auto a = net.add_input("a");
   net.add_output(a, "out");
   Budget work{10000000};
-  auto   combinational = synthesize_stateful_region(net, table, State_target::cmos, {}, work);
+  auto combinational = synthesize_stateful_region(net, table, State_target::cmos, {}, work);
   ASSERT_TRUE(combinational.region) << combinational.reason;
   EXPECT_TRUE(combinational.region->selected.endpoints.empty());
   EXPECT_EQ(evaluate(combinational.region->selected.logic, 0), std::vector<bool>{false});
@@ -374,19 +369,14 @@ TEST_F(SemanticRegion, PowerOnStateAndOutputOnlyLogicSurviveTheSemanticEntry) {
   source.name = "initialized";
   source.role = State_role::register_candidate;
   source.bits = source.stages = 1;
-  source.translated_bits      = 1;
-  source.power_on             = true;
+  source.translated_bits = 1;
+  source.power_on = true;
   source.initial.present = source.initial.constant = true;
-  source.initial.value                             = *Dlop::create_integer(1);
+  source.initial.value = *Dlop::create_integer(1);
   table.sources.push_back(source);
   table.bits.push_back({
-      0,
-      0,
-      0,
-      k,
-      "initialized",
-      {net.latch(k).q, false},
-      {             a, false}
+      0, 0, 0, k, "initialized", {net.latch(k).q, false},
+           {             a, false}
   });
   auto sequential = synthesize_stateful_region(net, table, State_target::cmos, {}, work);
   ASSERT_TRUE(sequential.region) << sequential.reason;
@@ -401,8 +391,8 @@ TEST_F(SemanticRegion, PowerOnStateAndOutputOnlyLogicSurviveTheSemanticEntry) {
 }
 
 TEST_F(SemanticRegion, BlastedPipelineControlsAndQnEncodingSurviveSelectionAndEmission) {
-  hhds::GraphLibrary     library;
-  auto                   io = library.create_io("source");
+  hhds::GraphLibrary library;
+  auto io = library.create_io("source");
   partition::Region_body rb;
   for (const auto& name : {"clk", "a", "en", "rst"}) {
     const int bits = std::string_view{name} == "a" ? 2 : 1;
@@ -418,22 +408,21 @@ TEST_F(SemanticRegion, BlastedPipelineControlsAndQnEncodingSurviveSelectionAndEm
     p.src_driver = graph->get_input_pin(p.name);
     gu::set_ubits(p.src_driver, p.bits);
   }
-  rb.src         = graph.get();
+  rb.src = graph.get();
   rb.module_name = "region";
-  auto body_io   = library.create_io("region");
+  auto body_io = library.create_io("region");
   for (size_t i = 0; i < rb.inputs.size(); ++i) {
     body_io->add_input(rb.inputs[i].name, i + 1);
   }
   body_io->add_output("out", 5);
   rb.body = body_io->create_graph().get();
-  auto n  = gu::create_typed_node(*graph, Ntype_op::Flop);
-  auto q  = n.create_driver_pin(0);
+  auto n = gu::create_typed_node(*graph, Ntype_op::Flop);
+  auto q = n.create_driver_pin(0);
   gu::set_ubits(q, 2);
   gu::set_pin_name(q, "pipe.r");
   q.connect_sink(graph->get_output_pin("out"));
-  const auto connect = [&](std::string_view port, hhds::Pin_class driver) {
-    driver.connect_sink(gu::setup_sink_pid(n, Ntype::get_sink_pid(Ntype_op::Flop, port)));
-  };
+  const auto connect
+      = [&](std::string_view port, hhds::Pin_class driver) { driver.connect_sink(gu::setup_sink_pid(n, Ntype::get_sink_pid(Ntype_op::Flop, port))); };
   connect("din", graph->get_input_pin("a"));
   connect("clock_pin", graph->get_input_pin("clk"));
   connect("enable", graph->get_input_pin("en"));
@@ -453,13 +442,13 @@ TEST_F(SemanticRegion, BlastedPipelineControlsAndQnEncodingSurviveSelectionAndEm
       connect("async", gu::create_const(*graph, *Dlop::create_integer(1)));
     }
     for (int mode : {0, 1, 2}) {
-      const bool           qn      = mode != 0;
-      const bool           logical = mode == 2;
+      const bool qn = mode != 0;
+      const bool logical = mode == 2;
       synth::Blast_options options;
       options.capture_state = true;
-      options.qn_encode     = qn;
+      options.qn_encode = qn;
       options.logical_state = logical;
-      options.map_register  = !logical;
+      options.map_register = !logical;
       if (!logical) {
         options.areset_cell[0] = options.areset_cell[1] = qn ? 1 : 0;
       }
@@ -469,7 +458,7 @@ TEST_F(SemanticRegion, BlastedPipelineControlsAndQnEncodingSurviveSelectionAndEm
       auto snapshot = *blast.source_state;
       std::reverse(snapshot.bits.begin(), snapshot.bits.end());
       Budget work{100000000};
-      auto   result = synthesize_stateful_region(blast.lnet, snapshot, State_target::domino, {}, work);
+      auto result = synthesize_stateful_region(blast.lnet, snapshot, State_target::domino, {}, work);
       ASSERT_TRUE(result.region) << result.reason;
       const auto& region = *result.region;
       ASSERT_EQ(region.selected.endpoints.size(), 4U);
@@ -495,17 +484,17 @@ TEST_F(SemanticRegion, BlastedPipelineControlsAndQnEncodingSurviveSelectionAndEm
         // source-state bits. Translate the variable order from actual PI names.
         uint32_t assignment = 0;
         for (size_t i = 0; i < blast.lnet.inputs().size(); ++i) {
-          const auto&    name  = blast.lnet.inputs()[i].name;
+          const auto& name = blast.lnet.inputs()[i].name;
           const uint32_t index = name == "a_b0" ? 0 : name == "a_b1" ? 1 : name == "en_b0" ? 2 : name == "rst_b0" ? 3 : 8;
           ASSERT_TRUE(name == "a_b0" || name == "a_b1" || name == "en_b0" || name == "rst_b0" || name == "clk_b0") << name;
           assignment |= ((x >> index) & 1) << i;
         }
         std::vector<bool> expected;
         for (uint32_t k = 0; k < region.state_bits.size(); ++k) {
-          const auto& bit          = region.source.bits[region.state_bits[k]];
-          const bool  state_value  = (x >> (4 + bit.stage * 2 + bit.bit)) & 1;
-          assignment              |= uint32_t{state_value} << (blast.lnet.inputs().size() + k);
-          const bool data          = (x >> (bit.stage == 0 ? bit.bit : 4 + bit.bit)) & 1;
+          const auto& bit = region.source.bits[region.state_bits[k]];
+          const bool state_value = (x >> (4 + bit.stage * 2 + bit.bit)) & 1;
+          assignment |= uint32_t{state_value} << (blast.lnet.inputs().size() + k);
+          const bool data = (x >> (bit.stage == 0 ? bit.bit : 4 + bit.bit)) & 1;
           expected.push_back(!async && (x & 8) == 0 ? bit.bit == 1 : (x & 4) ? data : state_value);
         }
         expected.push_back(x & 64);

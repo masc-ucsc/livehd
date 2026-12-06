@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // External package includes
 #pragma GCC diagnostic push
@@ -67,27 +67,27 @@ using livehd::graph_util::type_op_of;
 // cc_library) can read it.
 namespace livehd::yosys_tolg {
 static std::vector<hhds::Gid> g_built_gids;
-void                          reset_built_gids() { g_built_gids.clear(); }
-void                          record_built_gid(hhds::Gid id) { g_built_gids.push_back(id); }
+void reset_built_gids() { g_built_gids.clear(); }
+void record_built_gid(hhds::Gid id) { g_built_gids.push_back(id); }
 const std::vector<hhds::Gid>& built_gids() { return g_built_gids; }
 }  // namespace livehd::yosys_tolg
 
 USING_YOSYS_NAMESPACE
 PRIVATE_NAMESPACE_BEGIN
 
-static CellTypes                        ct_all;
-static absl::flat_hash_set<size_t>      driven_signals;
+static CellTypes ct_all;
+static absl::flat_hash_set<size_t> driven_signals;
 static absl::flat_hash_set<std::string> cell_port_inputs;
 static absl::flat_hash_set<std::string> cell_port_outputs;
 
 typedef std::pair<const RTLIL::Wire*, int> Wire_bit;
 
-static absl::flat_hash_map<const RTLIL::Wire*, hhds::Pin_class>               wire2pin;
-static absl::flat_hash_map<const RTLIL::Cell*, hhds::Node_class>              cell2node;
-static absl::flat_hash_map<const RTLIL::Wire*, std::vector<hhds::Pin_class>>  partially_assigned;
-static absl::flat_hash_map<const RTLIL::Wire*, std::vector<int>>              partially_assigned_bits;
-static absl::flat_hash_map<const RTLIL::Wire*, std::vector<int>>              partially_assigned_fwd;
-static absl::flat_hash_set<hhds::Class_index>                                 explicit_pin_signs;
+static absl::flat_hash_map<const RTLIL::Wire*, hhds::Pin_class> wire2pin;
+static absl::flat_hash_map<const RTLIL::Cell*, hhds::Node_class> cell2node;
+static absl::flat_hash_map<const RTLIL::Wire*, std::vector<hhds::Pin_class>> partially_assigned;
+static absl::flat_hash_map<const RTLIL::Wire*, std::vector<int>> partially_assigned_bits;
+static absl::flat_hash_map<const RTLIL::Wire*, std::vector<int>> partially_assigned_fwd;
+static absl::flat_hash_set<hhds::Class_index> explicit_pin_signs;
 // Per $mem/$mem_v2 cell, per read port: the Mux resolve_memory put after the
 // read data to return 0 past a depth that is not a power of two (invalid when
 // the port cannot get there). process_cells wires its select from the address.
@@ -152,8 +152,7 @@ namespace {
 
 // Declare a graph input on the GraphIO and return its driver pin on the
 // materialized body. Mirrors `Lgraph::add_graph_input(name, port_id, bits)`.
-[[nodiscard]] hhds::Pin_class add_graph_input(hhds::Graph* g, std::string_view name, hhds::Port_id port_id, uint32_t bits,
-                                              bool unsign) {
+[[nodiscard]] hhds::Pin_class add_graph_input(hhds::Graph* g, std::string_view name, hhds::Port_id port_id, uint32_t bits, bool unsign) {
   auto gio = g->get_io();
   if (!gio->has_input(name) && !gio->has_output(name)) {
     gio->add_input(name, port_id);
@@ -169,8 +168,7 @@ namespace {
   return pin;
 }
 
-[[nodiscard]] hhds::Pin_class add_graph_output(hhds::Graph* g, std::string_view name, hhds::Port_id port_id, uint32_t bits,
-                                               bool unsign) {
+[[nodiscard]] hhds::Pin_class add_graph_output(hhds::Graph* g, std::string_view name, hhds::Port_id port_id, uint32_t bits, bool unsign) {
   auto gio = g->get_io();
   if (!gio->has_output(name) && !gio->has_input(name)) {
     gio->add_output(name, port_id);
@@ -222,7 +220,7 @@ static void set_loc(hhds::Node_class& node, const std::string& src) {
 
   if (line.size() >= 2) {
     const auto path = livehd::srcloc::workspace_relative(line[0]);
-    auto*      g    = node.get_graph();
+    auto* g = node.get_graph();
     if (path.empty() || g == nullptr) {
       return;
     }
@@ -270,7 +268,7 @@ static void look_for_wire(hhds::Graph* g, const RTLIL::Wire* wire) {
     I(!wire->port_output);
     I(wire->name.c_str()[0] == '\\');
     hhds::Pin_class pin;
-    std::string     wname(&wire->name.c_str()[1]);
+    std::string wname(&wire->name.c_str()[1]);
     if (has_graph_input(g, wname)) {
       pin = g->get_input_pin(wname);
       I(static_cast<int>(bits_of(pin, *g->get_io(), wname)) == wire->width);
@@ -339,12 +337,11 @@ static hhds::Pin_class resolve_constant(hhds::Graph* g, const std::vector<RTLIL:
 class Pick_ID {
 public:
   hhds::Pin_class driver;
-  int             offset;
-  int             width;
-  bool            is_signed;
+  int offset;
+  int width;
+  bool is_signed;
 
-  Pick_ID(hhds::Pin_class _driver, int _offset, int _width, bool _is_signed)
-      : driver(_driver), offset(_offset), width(_width), is_signed(_is_signed) {}
+  Pick_ID(hhds::Pin_class _driver, int _offset, int _width, bool _is_signed) : driver(_driver), offset(_offset), width(_width), is_signed(_is_signed) {}
 
   template <typename H>
   friend H AbslHashValue(H h, const Pick_ID& s) {
@@ -498,7 +495,7 @@ static hhds::Pin_class create_pick_operator(hhds::Graph* g, const RTLIL::Wire* w
         continue;
       }
       const auto assigned_begin = static_cast<int>(pos);
-      const auto assigned_end   = assigned_begin + assigned_width;
+      const auto assigned_end = assigned_begin + assigned_width;
       if (assigned_begin <= offset && offset + width <= assigned_end) {
         I(it->second.size() > pos);
         const auto& src_pin = it->second[pos];
@@ -540,7 +537,7 @@ static void append_to_or_node(hhds::Graph* g, const hhds::Node_class& or_node, c
   I(!dpin.is_invalid());
 
   auto tposs_node = create_typed_node(*g, Ntype_op::Get_mask);
-  auto selected   = dpin;
+  auto selected = dpin;
 
   if (or_offset) {
     auto shl_node = create_typed_node(*g, Ntype_op::SHL, or_offset + dpin_width(dpin));
@@ -591,8 +588,8 @@ static hhds::Pin_class create_pick_concat_dpin(hhds::Graph* g, const RTLIL::SigS
   // sign-extend a to 'b11).
   const bool sign_on_assembled_result = chunk_list.size() > 1;
   for (auto i = 0u; i < chunk_list.size(); ++i) {
-    const auto& chunk       = chunk_list[i];
-    bool        signed_last = ((i + 1) == chunk_list.size()) && is_signed && !sign_on_assembled_result;
+    const auto& chunk = chunk_list[i];
+    bool signed_last = ((i + 1) == chunk_list.size()) && is_signed && !sign_on_assembled_result;
     if (chunk.wire == nullptr) {
       inp_pins.emplace_back(resolve_constant(g, chunk.data, signed_last));
     } else {
@@ -624,11 +621,11 @@ static hhds::Pin_class create_pick_concat_dpin(hhds::Graph* g, const RTLIL::SigS
     // reverse walk. Lane i occupies sink pids 2i (value) and 2i+1 (an Nconst
     // holding that lane's DECLARED width) -- chunk.width IS that declared
     // width, which is exactly why it can never be re-derived from the driver.
-    hhds::Port_id pid   = 0;
-    int           total = 0;
+    hhds::Port_id pid = 0;
+    int total = 0;
     for (auto i = chunk_list.size(); i > 0; --i) {
       const auto& chunk = chunk_list[i - 1];
-      auto        value = inp_pins[i - 1];
+      auto value = inp_pins[i - 1];
       if (value.is_invalid()) {
         // A lane is POSITIONAL: dropping one would shift every lane below it.
         // The Or shape simply left that window at zero by never or-ing
@@ -690,7 +687,7 @@ static hhds::Pin_class get_dpin(hhds::Graph* g, const RTLIL::Cell* cell, const R
 
 static hhds::Pin_class get_unsigned_dpin(hhds::Graph* g, const RTLIL::Cell* cell, const RTLIL::IdString& name) {
   bool no_need = false;
-  int  bits    = 0;
+  int bits = 0;
   (void)bits;
 
   if (name == ID::A) {
@@ -719,7 +716,7 @@ static hhds::Pin_class get_unsigned_dpin(hhds::Graph* g, const RTLIL::Cell* cell
     return dpin;
   }
 
-  auto          a_tposs      = create_typed_node(*g, Ntype_op::Get_mask);
+  auto a_tposs = create_typed_node(*g, Ntype_op::Get_mask);
   // Constants do not carry a pin-width attribute, but the RTLIL cell port does.
   // Use that declared operand width so the explicit to-positive boundary never
   // leaves an unbounded Get_mask for cprop to guess later.
@@ -763,7 +760,7 @@ static hhds::Pin_class unwrap_to_positive_for_signed_compare(const hhds::Pin_cla
   }
 
   const auto dpin_bits = bits_of(dpin);
-  const auto a_bits    = bits_of(a);
+  const auto a_bits = bits_of(a);
   if (mask->first != 0 || mask->second != dpin_bits || a_bits != dpin_bits || is_unsign(a)) {
     return dpin;
   }
@@ -783,9 +780,7 @@ static hhds::Pin_class get_comparator_dpin(hhds::Graph* g, const RTLIL::Cell* ce
   return get_unsigned_dpin(g, cell, name);
 }
 
-static bool is_yosys_output(const std::string& idstring) {
-  return idstring == "\\Y" || idstring == "\\Q" || idstring == "\\RD_DATA";
-}
+static bool is_yosys_output(const std::string& idstring) { return idstring == "\\Y" || idstring == "\\Q" || idstring == "\\RD_DATA"; }
 
 // Fold every non-output connection of `cell` into the operand bank `pid` of
 // `node`. Each driver gets its OWN sink pin (setup_sink_pid appends within the
@@ -856,7 +851,7 @@ static hhds::Pin_class get_partial_dpin(hhds::Graph* g, const RTLIL::Wire* wire)
 
   if (type_op_of(or_node) != Ntype_op::Or) {
     auto real_or_node = create_typed_node(*g, Ntype_op::Or, bits_of(or_dpin));
-    auto real_dpin    = real_or_node.create_driver_pin(0);
+    auto real_dpin = real_or_node.create_driver_pin(0);
 
     if (unlikely(is_graph_output_pin(or_dpin))) {
       // Convert output-driver-counterpart to sink: use graph's named output sink
@@ -869,7 +864,7 @@ static hhds::Pin_class get_partial_dpin(hhds::Graph* g, const RTLIL::Wire* wire)
       std::cerr << "WARNING: wire:" << wire->name.str() << " is mapped to dpin:" << debug_name(master_node(or_dpin)) << "\n";
     }
 
-    or_dpin        = real_dpin;
+    or_dpin = real_dpin;
     wire2pin[wire] = real_dpin;
     mark_pin_sign_from_wire(real_dpin, wire);
   }
@@ -893,8 +888,8 @@ static int memory_index_bits(int64_t depth) {
 // `addr - OFFSET` of an ABITS-wide address can land past a depth that is not a
 // power of two, i.e. on no entry at all.
 static bool memory_read_can_pass_depth(const RTLIL::Cell* cell) {
-  const int64_t depth  = cell->getParam(ID::SIZE).as_int();
-  const int64_t abits  = cell->getParam(ID::ABITS).as_int();
+  const int64_t depth = cell->getParam(ID::SIZE).as_int();
+  const int64_t abits = cell->getParam(ID::ABITS).as_int();
   const int64_t offset = cell->hasParam(ID::OFFSET) ? cell->getParam(ID::OFFSET).as_int(true) : 0;
   if ((int64_t{1} << memory_index_bits(depth)) == depth) {
     return false;
@@ -917,11 +912,11 @@ static hhds::Node_class resolve_memory(hhds::Graph* g, RTLIL::Cell* cell) {
   uint32_t bits = cell->getParam(ID::WIDTH).as_int();
 
   const bool past_depth = memory_read_can_pass_depth(cell);
-  auto&      rd_zero    = mem_rd_past_depth[cell];
+  auto& rd_zero = mem_rd_past_depth[cell];
   rd_zero.assign(rdports, hhds::Node_class{});
   for (uint32_t rdport = 0; rdport < rdports; rdport++) {
-    RTLIL::SigSpec ss   = cell->getPort("\\RD_DATA").extract(rdport * bits, bits);
-    auto           dpin = node.create_driver_pin(static_cast<hhds::Port_id>(wrports + rdport));
+    RTLIL::SigSpec ss = cell->getPort("\\RD_DATA").extract(rdport * bits, bits);
+    auto dpin = node.create_driver_pin(static_cast<hhds::Port_id>(wrports + rdport));
     set_bits(dpin, bits);
     if (past_depth) {
       // An out-of-range read is X; past the last entry the refinement is 0
@@ -930,7 +925,7 @@ static hhds::Node_class resolve_memory(hhds::Graph* g, RTLIL::Cell* cell) {
       setup_sink_by_name(zero_mux, "p1").connect_driver(create_const(*g, *Dlop::create_integer(0)));
       setup_sink_by_name(zero_mux, "p2").connect_driver(dpin);
       rd_zero[rdport] = zero_mux;
-      dpin            = zero_mux.create_driver_pin(0);
+      dpin = zero_mux.create_driver_pin(0);
     }
 
     uint32_t offset = 0;
@@ -968,7 +963,7 @@ static hhds::Node_class resolve_memory(hhds::Graph* g, RTLIL::Cell* cell) {
           set_bits_wirename(dpin, wire);
         } else {
           hhds::Pin_class pick_pin = create_pick_operator(dpin, offset, chunk.width, false);
-          wire2pin[wire]           = pick_pin;
+          wire2pin[wire] = pick_pin;
           mark_pin_sign_from_wire(pick_pin, wire);
           set_bits_wirename(pick_pin, wire);
         }
@@ -989,7 +984,7 @@ static hhds::Node_class resolve_memory(hhds::Graph* g, RTLIL::Cell* cell) {
           if (wire2pin.find(wire) == wire2pin.end()) {
             auto pa_node = create_typed_node(*g, Ntype_op::Or, wire->width);
             set_loc(pa_node, wire->get_src_attribute());
-            auto pa_dpin   = pa_node.create_driver_pin(0);
+            auto pa_dpin = pa_node.create_driver_pin(0);
             wire2pin[wire] = pa_dpin;
             // Stamp the wire's sign; without it finalize_module leaves the
             // memory-read placeholder unsigned-by-default and can mis-sign the
@@ -999,15 +994,15 @@ static hhds::Node_class resolve_memory(hhds::Graph* g, RTLIL::Cell* cell) {
         }
         set_bits(dpin, ss.size());
 
-        auto src_pin  = create_pick_operator(dpin, offset, chunk.width, false);
-        offset       += chunk.width;
+        auto src_pin = create_pick_operator(dpin, offset, chunk.width, false);
+        offset += chunk.width;
         // Segment convention (same as every other partial-assign writer and
         // the process_partially_assigned materializer): the source pin sits
         // at the segment's START index with its width in _bits. The old
         // per-bit fill left _bits at 0, so the materializer skipped the
         // whole RD_DATA segment — the memory dout never reached its readers.
         I((size_t)chunk.offset < partially_assigned[wire].size());
-        partially_assigned[wire][chunk.offset]      = src_pin;
+        partially_assigned[wire][chunk.offset] = src_pin;
         partially_assigned_bits[wire][chunk.offset] = chunk.width;
       }
     }
@@ -1128,7 +1123,7 @@ static void process_cell_drivers_intialization(RTLIL::Module* mod, hhds::Graph* 
             } else if (conn.second.is_fully_const()) {
               sub_gio->add_input(pin_name, pos);
             } else {
-              bool is_input  = false;
+              bool is_input = false;
               bool is_output = false;
               for (auto& chunk : conn.second.chunks()) {
                 const RTLIL::Wire* wire = chunk.wire;
@@ -1144,10 +1139,7 @@ static void process_cell_drivers_intialization(RTLIL::Module* mod, hhds::Graph* 
               } else if (!is_input && is_output) {
                 sub_gio->add_output(pin_name, pos);
               } else {
-                fprintf(stderr,
-                        "Warning: impossible to figure out direction in module %s cell type %s pin_name to %s\n",
-                        mod->name.c_str(),
-                        cell->type.c_str(),
+                fprintf(stderr, "Warning: impossible to figure out direction in module %s cell type %s pin_name to %s\n", mod->name.c_str(), cell->type.c_str(),
                         pin_name.c_str());
                 continue;
               }
@@ -1168,7 +1160,7 @@ static void process_cell_drivers_intialization(RTLIL::Module* mod, hhds::Graph* 
             } else if (conn.second.is_fully_const()) {
               sub_gio->add_input(pin_name, new_pos);
             } else {
-              bool is_input  = false;
+              bool is_input = false;
               bool is_output = false;
               for (auto& chunk : conn.second.chunks()) {
                 const RTLIL::Wire* wire = chunk.wire;
@@ -1250,7 +1242,7 @@ static void process_cell_drivers_intialization(RTLIL::Module* mod, hhds::Graph* 
             I((int)bits_of(driver_pin) == ss.size());
             auto prev_it = wire2pin.find(wire);
             if (prev_it != wire2pin.end()) {
-              auto prev_pin  = prev_it->second;
+              auto prev_pin = prev_it->second;
               auto prev_node = master_node(prev_pin);
               if (type_op_of(prev_node) == Ntype_op::Or && !prev_node.has_inp_edges()) {
                 append_to_or_node(g, prev_node, driver_pin, 0);
@@ -1262,7 +1254,7 @@ static void process_cell_drivers_intialization(RTLIL::Module* mod, hhds::Graph* 
           } else {
             I((chunk.width + offset) <= bits_of(driver_pin));
             hhds::Pin_class pick_pin = create_pick_operator(driver_pin, offset, chunk.width, wire->is_signed);
-            wire2pin[wire]           = pick_pin;
+            wire2pin[wire] = pick_pin;
             mark_pin_sign_from_wire(pick_pin, wire);
             set_bits_wirename(pick_pin, wire);
           }
@@ -1290,8 +1282,8 @@ static void process_cell_drivers_intialization(RTLIL::Module* mod, hhds::Graph* 
             }
           }
 
-          auto src_pin  = create_pick_operator(driver_pin, offset, chunk.width, wire->is_signed);
-          offset       += chunk.width;
+          auto src_pin = create_pick_operator(driver_pin, offset, chunk.width, wire->is_signed);
+          offset += chunk.width;
 
           if (!wire->port_input && !wire->port_output) {
             auto s = chunk.offset;
@@ -1304,7 +1296,7 @@ static void process_cell_drivers_intialization(RTLIL::Module* mod, hhds::Graph* 
             }
           }
 
-          partially_assigned[wire][chunk.offset]      = src_pin;
+          partially_assigned[wire][chunk.offset] = src_pin;
           partially_assigned_bits[wire][chunk.offset] = chunk.width;
         }
       }
@@ -1332,21 +1324,21 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
         auto ss = rhs.extract(lchunk.offset, lchunk.width);
 
         std::string lhs_name;
-        bool        lhs_is_temp     = true;
-        bool        lhs_is_internal = (lhs_wire->name.c_str()[0] == '$');
+        bool lhs_is_temp = true;
+        bool lhs_is_internal = (lhs_wire->name.c_str()[0] == '$');
         if (!lhs_is_internal) {
-          lhs_name    = std::string(&lhs_wire->name.c_str()[1]);
+          lhs_name = std::string(&lhs_wire->name.c_str()[1]);
           lhs_is_temp = (!lhs_name.empty() && lhs_name[0] == '_');
         }
 
-        std::string        rhs_name;
-        bool               rhs_is_temp     = true;
-        bool               rhs_is_internal = true;
-        const RTLIL::Wire* rhs_wire        = (ss.size() == 1) ? ss[0].wire : nullptr;
+        std::string rhs_name;
+        bool rhs_is_temp = true;
+        bool rhs_is_internal = true;
+        const RTLIL::Wire* rhs_wire = (ss.size() == 1) ? ss[0].wire : nullptr;
         if (rhs_wire && rhs_wire->name.c_str()[0] != '$') {
-          rhs_name        = std::string(&rhs_wire->name.c_str()[1]);
+          rhs_name = std::string(&rhs_wire->name.c_str()[1]);
           rhs_is_internal = false;
-          rhs_is_temp     = (!rhs_name.empty() && rhs_name[0] == '_');
+          rhs_is_temp = (!rhs_name.empty() && rhs_name[0] == '_');
         }
 
         std::string best_name;
@@ -1357,15 +1349,15 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
         } else if (!lhs_is_internal) {
           best_name = lhs_name;
         }
-        bool needs_alias_node = rhs_wire && !lhs_wire->port_output && !lhs_is_internal && !rhs_is_internal && !lhs_is_temp
-                                && !rhs_is_temp && lhs_name != rhs_name;
+        bool needs_alias_node
+            = rhs_wire && !lhs_wire->port_output && !lhs_is_internal && !rhs_is_internal && !lhs_is_temp && !rhs_is_temp && lhs_name != rhs_name;
 
         if (!best_name.empty() && !lhs_wire->port_output) {
           auto lhs_it = wire2pin.find(lhs_wire);
           if (lhs_it != wire2pin.end()) {
-            auto& prev_pin       = lhs_it->second;
-            auto  prev_n         = master_node(prev_pin);
-            bool  is_placeholder = type_op_of(prev_n) == Ntype_op::Or && !prev_n.has_inp_edges();
+            auto& prev_pin = lhs_it->second;
+            auto prev_n = master_node(prev_pin);
+            bool is_placeholder = type_op_of(prev_n) == Ntype_op::Or && !prev_n.has_inp_edges();
             if (!is_placeholder) {
               auto pn = pin_name_of(prev_pin);
               if (pn.empty() || pn[0] == '_') {
@@ -1388,7 +1380,7 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
 
         if (!best_name.empty() && !rhs_wire && ss.size() > 1) {
           const std::vector<RTLIL::SigChunk> chunks(ss.chunks().begin(), ss.chunks().end());
-          int                                bit_offset = 0;
+          int bit_offset = 0;
           for (const auto& chunk : chunks) {
             // Cosmetic only: name internal temp wires after the lhs bus. Port
             // wires keep their own names, and an undriven placeholder Or must
@@ -1396,10 +1388,10 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
             // via the `is_placeholder` checks, which an alias node defeats
             // (the output then reads an empty Or and cgen emits 'hx).
             if (chunk.wire && !chunk.wire->port_input && !chunk.wire->port_output) {
-              auto it     = wire2pin.find(chunk.wire);
+              auto it = wire2pin.find(chunk.wire);
               bool in_w2p = (it != wire2pin.end());
               if (in_w2p) {
-                auto&       chunk_pin = it->second;
+                auto& chunk_pin = it->second;
                 std::string bit_name;
                 if (chunk.width == 1) {
                   bit_name = absl::StrCat(best_name, "[", bit_offset, "]");
@@ -1410,7 +1402,7 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
                 if (pn.empty() || pn[0] == '_') {
                   set_driver_name_if_free(chunk_pin, bit_name);
                 } else if (pn != bit_name) {
-                  auto chunk_master   = master_node(chunk_pin);
+                  auto chunk_master = master_node(chunk_pin);
                   bool is_placeholder = type_op_of(chunk_master) == Ntype_op::Or && !chunk_master.has_inp_edges();
                   if (!is_placeholder && !is_graph_input_pin(chunk_pin) && !is_graph_output_pin(chunk_pin)) {
                     auto or_node = create_typed_node(*g, Ntype_op::Or, chunk.width);
@@ -1441,7 +1433,7 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
             auto it = wire2pin.find(rhs_wire);
             if (it != wire2pin.end()) {
               auto& rhs_dpin = it->second;
-              auto  rn       = pin_name_of(rhs_dpin);
+              auto rn = pin_name_of(rhs_dpin);
               if (rn.empty() || rn[0] == '_') {
                 auto set_name = best_name.empty() ? lhs_name : best_name;
                 set_driver_name_if_free(rhs_dpin, set_name);
@@ -1463,8 +1455,8 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
           }
         }
         if (wire2pin.find(lhs_wire) != wire2pin.end()) {
-          auto prev_dpin      = wire2pin[lhs_wire];
-          auto prev_n         = master_node(prev_dpin);
+          auto prev_dpin = wire2pin[lhs_wire];
+          auto prev_n = master_node(prev_dpin);
           bool is_placeholder = type_op_of(prev_n) == Ntype_op::Or && !prev_n.has_inp_edges();
           if (is_placeholder) {
             append_to_or_node(g, prev_n, dpin, 0);
@@ -1509,7 +1501,7 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
 
         {
           const int lhs_off = lchunk.offset;
-          int       lhs_pos = 0;
+          int lhs_pos = 0;
 
           int global_rhs_pos = 0;
           for (auto& rchunk : rhs.chunks()) {
@@ -1518,7 +1510,7 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
             }
 
             const int rhs_off = rchunk.offset;
-            int       rhs_pos = 0;
+            int rhs_pos = 0;
 
             while (global_lhs_pos > global_rhs_pos && rhs_pos < rchunk.width) {
               global_rhs_pos++;
@@ -1561,13 +1553,13 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
             I(lhs_off + lhs_pos >= rhs_pos);
 
             int from_in_rchunk = rhs_pos + rhs_off;
-            int max_bits       = std::min(rchunk.width, lchunk.width - lhs_pos);
-            int to_in_rchunk   = from_in_rchunk + max_bits;
+            int max_bits = std::min(rchunk.width, lchunk.width - lhs_pos);
+            int to_in_rchunk = from_in_rchunk + max_bits;
 
             int bits_needed;
             if (to_in_rchunk > rchunk.offset + rchunk.width) {
               to_in_rchunk = rchunk.offset + rchunk.width;
-              bits_needed  = to_in_rchunk - from_in_rchunk;
+              bits_needed = to_in_rchunk - from_in_rchunk;
             } else {
               bits_needed = max_bits;
             }
@@ -1600,12 +1592,12 @@ static void process_assigns(RTLIL::Module* mod, hhds::Graph* g) {
               dpin = create_pick_operator(g, rchunk.wire, from_in_rchunk, bits_needed, true);
             }
 
-            partially_assigned[lhs_wire][lhs_off + lhs_pos]       = dpin;
-            partially_assigned_bits[lhs_wire][lhs_off + lhs_pos]  = bits_needed;
-            lhs_pos                                              += bits_needed;
-            rhs_pos                                              += bits_needed;
-            global_lhs_pos                                       += bits_needed;
-            global_rhs_pos                                       += bits_needed;
+            partially_assigned[lhs_wire][lhs_off + lhs_pos] = dpin;
+            partially_assigned_bits[lhs_wire][lhs_off + lhs_pos] = bits_needed;
+            lhs_pos += bits_needed;
+            rhs_pos += bits_needed;
+            global_lhs_pos += bits_needed;
+            global_rhs_pos += bits_needed;
           }
         }
       }
@@ -1654,8 +1646,7 @@ static uint32_t get_output_size(const RTLIL::Cell* cell) {
   return 0;
 }
 
-static void connect_partial_dpin(hhds::Graph* g, hhds::Node_class& or_node, uint32_t or_offset, int32_t nbits,
-                                 const hhds::Pin_class& current_dpin) {
+static void connect_partial_dpin(hhds::Graph* g, hhds::Node_class& or_node, uint32_t or_offset, int32_t nbits, const hhds::Pin_class& current_dpin) {
   I(type_op_of(or_node) == Ntype_op::Or);
 
   // NOTE: probe the PIN (consts are CONST_NODE pool pins, never body nodes).
@@ -1675,7 +1666,7 @@ static void connect_partial_dpin(hhds::Graph* g, hhds::Node_class& or_node, uint
     auto n_x = nbits - bits_of(current_dpin);
     auto n_z = bits_of(current_dpin);
 
-    auto        local_or_node = create_typed_node(*g, Ntype_op::Or, nbits);
+    auto local_or_node = create_typed_node(*g, Ntype_op::Or, nbits);
     std::string mask("0ub");
     mask = mask.append(n_x, '?');
     mask = mask.append(n_z, '0');
@@ -1754,7 +1745,7 @@ static void process_partially_assigned_self_chains(hhds::Graph* g) {
       pending_chain = false;
       absl::flat_hash_set<int> ready_pos;
       // ordered so the per-shift node creation below is deterministic
-      std::set<int>            shifts;
+      std::set<int> shifts;
 
       for (int pos = 0; pos < (int)partially_assigned_fwd[wire].size(); ++pos) {
         auto shift = partially_assigned_fwd[wire][pos];
@@ -1801,9 +1792,9 @@ static void process_partially_assigned_self_chains(hhds::Graph* g) {
 
       for (auto shift : shifts) {
         Dlop wr_mask;
-        wr_mask             = Dlop::create_integer(0);
-        bool        started = false;
-        const auto& v       = partially_assigned_fwd[wire];
+        wr_mask = Dlop::create_integer(0);
+        bool started = false;
+        const auto& v = partially_assigned_fwd[wire];
         for (int pos = static_cast<int>(v.size()) - 1; pos >= 0; --pos) {
           auto i = v[pos];
           if (started) {
@@ -1828,9 +1819,7 @@ static void process_partially_assigned_self_chains(hhds::Graph* g) {
         create_const(*g, rd_mask).connect_sink(livehd::graph_util::setup_sink_pid(and_node, 0));
 
         auto tposs_node = create_typed_node(*g, Ntype_op::Get_mask, wire->width);
-        livehd::graph_util::connect_mask_operands(tposs_node,
-                                                  and_node.create_driver_pin(0),
-                                                  0,
+        livehd::graph_util::connect_mask_operands(tposs_node, and_node.create_driver_pin(0), 0,
                                                   std::max(1, livehd::graph_util::bits_of(and_node.create_driver_pin(0))));
 
         I(shift);
@@ -1885,8 +1874,8 @@ static void process_partially_assigned(hhds::Graph* g) {
   // though every bit has an acyclic definition. Resolve those reads after ALL
   // partial writes are attached, using the same lowering operation as LNAST.
   for (const RTLIL::Wire* wire : sorted_wire_keys(partially_assigned)) {
-    auto                          buffer_pin = get_partial_dpin(g, wire);
-    auto                          buffer     = master_node(buffer_pin);
+    auto buffer_pin = get_partial_dpin(g, wire);
+    auto buffer = master_node(buffer_pin);
     std::vector<hhds::Node_class> readers;
     for (auto dpin : buffer.out_sorted_pins()) {  // a driver's fanout is a SET
       for (auto e : dpin.out_edges()) {
@@ -1957,11 +1946,11 @@ static void process_connect_outputs(RTLIL::Module* mod, hhds::Graph* g) {
 // operands retain their individual signs; otherwise both must be signed to
 // sign-extend. Keep this in one place so mixed-sign cases cannot drift.
 static void connect_bitwise_inputs(hhds::Graph* g, RTLIL::Cell* cell, const hhds::Node_class& node) {
-  const bool a_signed      = cell->getParam(ID::A_SIGNED).as_bool();
-  const bool b_signed      = cell->getParam(ID::B_SIGNED).as_bool();
-  const auto y_bits        = cell->getParam(ID::Y_WIDTH).as_int();
-  const auto a_bits        = cell->getParam(ID::A_WIDTH).as_int();
-  const auto b_bits        = cell->getParam(ID::B_WIDTH).as_int();
+  const bool a_signed = cell->getParam(ID::A_SIGNED).as_bool();
+  const bool b_signed = cell->getParam(ID::B_SIGNED).as_bool();
+  const auto y_bits = cell->getParam(ID::Y_WIDTH).as_int();
+  const auto a_bits = cell->getParam(ID::A_WIDTH).as_int();
+  const auto b_bits = cell->getParam(ID::B_WIDTH).as_int();
   const bool preserve_sign = (a_bits == y_bits && b_bits == y_bits) || (a_signed && b_signed);
   for (auto port : {ID::A, ID::B}) {
     auto driver = preserve_sign ? get_dpin(g, cell, port) : get_unsigned_dpin(g, cell, port);
@@ -1970,7 +1959,7 @@ static void connect_bitwise_inputs(hhds::Graph* g, RTLIL::Cell* cell, const hhds
 }
 
 static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
-  SigMap     sigmap(mod);
+  SigMap sigmap(mod);
   FfInitVals initvals(&sigmap, mod);
   for (auto cell : mod->cells()) {
     if (cell->type == "$print" || cell->type == "$check") {
@@ -1994,7 +1983,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       if (all_1bit) {
         connect_all_inputs(exit_node, 0, cell);
       } else {
-        auto             y_bits = cell->getParam(ID::Y_WIDTH).as_int();
+        auto y_bits = cell->getParam(ID::Y_WIDTH).as_int();
         hhds::Node_class and_node;
         if (y_bits == 1) {
           set_type_op(exit_node, Ntype_op::And);
@@ -2004,9 +1993,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
           and_node = create_typed_node(*g, Ntype_op::And, 1);
           set_type_op(exit_node, Ntype_op::Get_mask);
           set_bits(exit_node.create_driver_pin(0), y_bits);
-          livehd::graph_util::connect_mask_operands(exit_node,
-                                                    and_node.create_driver_pin(0),
-                                                    0,
+          livehd::graph_util::connect_mask_operands(exit_node, and_node.create_driver_pin(0), 0,
                                                     std::max(1, livehd::graph_util::bits_of(and_node.create_driver_pin(0))));
         }
 
@@ -2062,9 +2049,9 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       auto a_dpin = get_dpin(g, cell, ID::A);
       auto b_dpin = get_dpin(g, cell, ID::B);
 
-      auto             a_bits = cell->getParam(ID::A_WIDTH).as_int();
-      auto             b_bits = cell->getParam(ID::B_WIDTH).as_int();
-      auto             y_bits = cell->getParam(ID::Y_WIDTH).as_int();
+      auto a_bits = cell->getParam(ID::A_WIDTH).as_int();
+      auto b_bits = cell->getParam(ID::B_WIDTH).as_int();
+      auto y_bits = cell->getParam(ID::Y_WIDTH).as_int();
       hhds::Node_class and_node;
       if (y_bits == 1) {
         set_type_op(exit_node, op);
@@ -2073,9 +2060,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       } else {
         and_node = create_typed_node(*g, op, 1);
         set_type_op(exit_node, Ntype_op::Get_mask);
-        livehd::graph_util::connect_mask_operands(exit_node,
-                                                  and_node.create_driver_pin(0),
-                                                  0,
+        livehd::graph_util::connect_mask_operands(exit_node, and_node.create_driver_pin(0), 0,
                                                   std::max(1, livehd::graph_util::bits_of(and_node.create_driver_pin(0))));
       }
 
@@ -2095,9 +2080,9 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       }
     } else if (std::strncmp(cell->type.c_str(), "$not", 4) == 0) {
       I(get_input_size(cell) == get_output_size(cell));
-      const auto y_bits   = get_output_size(cell);
+      const auto y_bits = get_output_size(cell);
       const bool a_signed = cell->hasParam(ID::A_SIGNED) && cell->getParam(ID::A_SIGNED).as_bool();
-      auto       bit_not  = create_typed_node(*g, Ntype_op::Not, y_bits + (a_signed ? 0 : 1));
+      auto bit_not = create_typed_node(*g, Ntype_op::Not, y_bits + (a_signed ? 0 : 1));
       connect_all_inputs(bit_not, 0, cell);
 
       // LGraph Not is an unlimited signed operation. RTLIL $not is a finite
@@ -2109,7 +2094,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       livehd::graph_util::setup_sink_pid(exit_node, 0).connect_driver(create_const(*g, *Dlop::get_mask_value(y_bits)));
     } else if (std::strncmp(cell->type.c_str(), "$logic_not", 10) == 0) {
       auto entry_node = create_typed_node(*g, Ntype_op::Ror, 1);
-      auto not_node   = create_typed_node(*g, Ntype_op::Xor, 1);
+      auto not_node = create_typed_node(*g, Ntype_op::Xor, 1);
       livehd::graph_util::setup_sink_pid(not_node, 0).connect_driver(entry_node.create_driver_pin(0));
       livehd::graph_util::setup_sink_pid(not_node, 0).connect_driver(create_const(*g, *Dlop::create_integer(1)));
       set_ubits(not_node.create_driver_pin(0), 1);
@@ -2123,9 +2108,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
         livehd::graph_util::setup_sink_pid(exit_node, 0).connect_driver(create_const(*g, *Dlop::create_integer(1)));
       } else {
         set_type_op(exit_node, Ntype_op::Get_mask);
-        livehd::graph_util::connect_mask_operands(exit_node,
-                                                  not_node.create_driver_pin(0),
-                                                  0,
+        livehd::graph_util::connect_mask_operands(exit_node, not_node.create_driver_pin(0), 0,
                                                   std::max(1, livehd::graph_util::bits_of(not_node.create_driver_pin(0))));
       }
 
@@ -2135,23 +2118,20 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       set_bits(exit_node.create_driver_pin(0), get_output_size(cell));
 
       connect_bitwise_inputs(g, cell, exit_node);
-    } else if (std::strncmp(cell->type.c_str(), "$reduce_or", 10) == 0
-               || std::strncmp(cell->type.c_str(), "$reduce_bool", 12) == 0) {
+    } else if (std::strncmp(cell->type.c_str(), "$reduce_or", 10) == 0 || std::strncmp(cell->type.c_str(), "$reduce_bool", 12) == 0) {
       hhds::Node_class entry_node2;  // the Ror that folds the cell's operands
-      auto             y_bits = cell->getParam(ID::Y_WIDTH).as_int();
+      auto y_bits = cell->getParam(ID::Y_WIDTH).as_int();
       if (y_bits == 1) {
         set_type_op(exit_node, Ntype_op::Ror);
         set_bits(exit_node.create_driver_pin(0), 1);
         entry_node2 = exit_node;
       } else {
         auto ror_node = create_typed_node(*g, Ntype_op::Ror, 1);
-        entry_node2   = ror_node;
+        entry_node2 = ror_node;
 
         set_type_op(exit_node, Ntype_op::Get_mask);
         set_bits(exit_node.create_driver_pin(0), y_bits);
-        livehd::graph_util::connect_mask_operands(exit_node,
-                                                  ror_node.create_driver_pin(0),
-                                                  0,
+        livehd::graph_util::connect_mask_operands(exit_node, ror_node.create_driver_pin(0), 0,
                                                   std::max(1, livehd::graph_util::bits_of(ror_node.create_driver_pin(0))));
       }
       connect_all_inputs(entry_node2, 0, cell);
@@ -2180,9 +2160,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
 
           set_type_op(exit_node, Ntype_op::Get_mask);
           set_bits(exit_node.create_driver_pin(0), y_bits);  // zext the 1-bit reduce to y_bits (match $reduce_and/or)
-          livehd::graph_util::connect_mask_operands(exit_node,
-                                                    and_node.create_driver_pin(0),
-                                                    0,
+          livehd::graph_util::connect_mask_operands(exit_node, and_node.create_driver_pin(0), 0,
                                                     std::max(1, livehd::graph_util::bits_of(and_node.create_driver_pin(0))));
         }
 
@@ -2201,7 +2179,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
         livehd::graph_util::setup_sink_pid(and_node, 0).connect_driver(create_const(*g, *Dlop::create_integer(1)));
       }
     } else if (std::strncmp(cell->type.c_str(), "$xnor", 5) == 0) {
-      auto s    = get_output_size(cell);
+      auto s = get_output_size(cell);
       auto size = static_cast<int32_t>(s);
 
       auto entry_node = create_typed_node(*g, Ntype_op::Xor, size);
@@ -2232,9 +2210,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
 
           set_type_op(exit_node, Ntype_op::Get_mask);
           set_bits(exit_node.create_driver_pin(0), y_bits);  // zext the 1-bit reduce to y_bits (match $reduce_and/or)
-          livehd::graph_util::connect_mask_operands(exit_node,
-                                                    not_node.create_driver_pin(0),
-                                                    0,
+          livehd::graph_util::connect_mask_operands(exit_node, not_node.create_driver_pin(0), 0,
                                                     std::max(1, livehd::graph_util::bits_of(not_node.create_driver_pin(0))));
         }
         livehd::graph_util::setup_sink_pid(not_node, 0).connect_driver(create_const(*g, *Dlop::create_integer(1)));
@@ -2349,8 +2325,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
           // of holding. The $adlatch path below already picks its gates
           // unsigned (gate_dpin).
           auto not_node = create_typed_node(*g, Ntype_op::Xor, 1);
-          livehd::graph_util::setup_sink_pid(not_node, 0).connect_driver(
-              create_pick_concat_dpin(g, cell->getPort(ID::EN), false));
+          livehd::graph_util::setup_sink_pid(not_node, 0).connect_driver(create_pick_concat_dpin(g, cell->getPort(ID::EN), false));
           livehd::graph_util::setup_sink_pid(not_node, 0).connect_driver(create_const(*g, *Dlop::create_integer(1)));
           set_ubits(not_node.create_driver_pin(0), 1);
           explicit_pin_signs.insert(not_node.create_driver_pin(0).get_class_index());
@@ -2389,13 +2364,12 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
             }
           } else {
             const auto value_id = cell->hasPort(ID::SRST) ? ID::SRST_VALUE : ID::ARST_VALUE;
-            reset_bits          = cell->hasParam(value_id) ? cell->getParam(value_id).as_string()
-                                                           : std::string(static_cast<size_t>(init.size()), '0');
+            reset_bits = cell->hasParam(value_id) ? cell->getParam(value_id).as_string() : std::string(static_cast<size_t>(init.size()), '0');
           }
           const auto init_bits = init.as_string();
           // An x bit of the initializer is "any value", so the reset value
           // keeps it; only a defined bit that differs is lost.
-          bool       lost      = reset_bits.size() != init_bits.size();
+          bool lost = reset_bits.size() != init_bits.size();
           for (size_t i = 0; !lost && i < init_bits.size(); ++i) {
             lost = (init_bits[i] == '0' || init_bits[i] == '1') && init_bits[i] != reset_bits[i];
           }
@@ -2404,9 +2378,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
                 "flop '%s' has an initializer (%d'b%s) that differs from its reset value (%s). A LiveHD flop has one "
                 "value, used both as the reset value and as the start value, so the initializer is DROPPED: lhd sim, "
                 "`lhd lec` and the Lean simulators start this flop at its reset value.\n",
-                log_signal(cell->getPort(ID::Q)),
-                init.size(),
-                init_bits.c_str(),
+                log_signal(cell->getPort(ID::Q)), init.size(), init_bits.c_str(),
                 reset_bits.empty() ? "the async-load data input" : (std::to_string(reset_bits.size()) + "'b" + reset_bits).c_str());
           }
         }
@@ -2459,7 +2431,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       auto polarity_of = [&](const RTLIL::IdString& param) { return !cell->hasParam(param) || cell->getParam(param).as_bool(); };
 
       auto enable = gate_dpin(ID::EN);
-      auto data   = get_dpin(g, cell, ID::D);
+      auto data = get_dpin(g, cell, ID::D);
       if (cell->type == ID($adlatch)) {
         // An asynchronous reset makes a transparent latch open, independent
         // of EN. Fold reset into both its gate and data, preserving priority.
@@ -2474,9 +2446,9 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
           explicit_pin_signs.insert(inv.create_driver_pin(0).get_class_index());
           return inv.create_driver_pin(0);
         };
-        enable     = active_high(enable, polarity_of(ID::EN_POLARITY));
+        enable = active_high(enable, polarity_of(ID::EN_POLARITY));
         auto reset = active_high(gate_dpin(ID::ARST), polarity_of(ID::ARST_POLARITY));
-        auto gate  = create_typed_node(*g, Ntype_op::Or, 1);
+        auto gate = create_typed_node(*g, Ntype_op::Or, 1);
         livehd::graph_util::setup_sink_pid(gate, 0).connect_driver(enable);
         livehd::graph_util::setup_sink_pid(gate, 0).connect_driver(reset);
         set_ubits(gate.create_driver_pin(0), 1);
@@ -2485,7 +2457,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
         setup_sink_by_name(mux, "p1").connect_driver(data);
         setup_sink_by_name(mux, "p2").connect_driver(get_dpin(g, cell, ID::ARST_VALUE));
         enable = gate.create_driver_pin(0);
-        data   = mux.create_driver_pin(0);
+        data = mux.create_driver_pin(0);
       } else if (!polarity_of(ID::EN_POLARITY)) {
         setup_sink_by_name(exit_node, "posclk").connect_driver(create_const(*g, *Dlop::create_integer(0)));
       }
@@ -2516,9 +2488,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
         auto cmp_node = create_typed_node(*g, op, 1);
         set_type_op(exit_node, Ntype_op::Get_mask);
         set_bits(exit_node.create_driver_pin(0), 1);
-        livehd::graph_util::connect_mask_operands(exit_node,
-                                                  cmp_node.create_driver_pin(0),
-                                                  0,
+        livehd::graph_util::connect_mask_operands(exit_node, cmp_node.create_driver_pin(0), 0,
                                                   std::max(1, livehd::graph_util::bits_of(cmp_node.create_driver_pin(0))));
         connect_comparator(cmp_node, cell);
       }
@@ -2548,16 +2518,14 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
         explicit_pin_signs.insert(not_node.create_driver_pin(0).get_class_index());
 
         set_type_op(exit_node, Ntype_op::Get_mask);
-        livehd::graph_util::connect_mask_operands(exit_node,
-                                                  not_node.create_driver_pin(0),
-                                                  0,
+        livehd::graph_util::connect_mask_operands(exit_node, not_node.create_driver_pin(0), 0,
                                                   std::max(1, livehd::graph_util::bits_of(not_node.create_driver_pin(0))));
       }
     } else if (std::strncmp(cell->type.c_str(), "$demux", 6) == 0) {
       // Yosys $demux: place A into one WIDTH-bit lane selected by S, all
       // other lanes zero. Lower to a variable shift so downstream HHDS
       // consumers only need the existing SHL/Mult vocabulary.
-      auto width  = cell->getParam(ID::WIDTH).as_int();
+      auto width = cell->getParam(ID::WIDTH).as_int();
       auto y_bits = get_output_size(cell);
       I(width > 0);
       I(y_bits >= width);
@@ -2566,13 +2534,13 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       set_bits(exit_node.create_driver_pin(0), y_bits);
       setup_sink_by_name(exit_node, "a").connect_driver(create_pick_concat_dpin(g, cell->getPort(ID::A), false));
 
-      auto            s_dpin = create_pick_concat_dpin(g, cell->getPort(ID::S), false);
+      auto s_dpin = create_pick_concat_dpin(g, cell->getPort(ID::S), false);
       hhds::Pin_class shift_dpin;
       if (width == 1) {
         shift_dpin = s_dpin;
       } else if (is_power_of_two(static_cast<uint32_t>(width))) {
         auto amount_w = std::max<uint32_t>(1, ceil_log2(static_cast<uint32_t>(y_bits)));
-        auto scale    = log2_exact(static_cast<uint32_t>(width));
+        auto scale = log2_exact(static_cast<uint32_t>(width));
         auto shl_node = create_typed_node(*g, Ntype_op::SHL, amount_w);
         setup_sink_by_name(shl_node, "a").connect_driver(s_dpin);
         setup_sink_by_name(shl_node, "b").connect_driver(create_const(*g, *Dlop::create_integer(scale)));
@@ -2636,7 +2604,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
 
       auto a_bits = cell->getParam(ID::A_WIDTH).as_int();
       auto b_bits = cell->getParam(ID::B_WIDTH).as_int();
-      int  y_bits = get_output_size(cell);
+      int y_bits = get_output_size(cell);
 
       auto sum_node = exit_node;
       if (y_bits <= a_bits || y_bits <= b_bits) {
@@ -2747,9 +2715,9 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       // the single Rem cell: an unsigned reader of the wire selects its low
       // Y_WIDTH bits (create_pick_operator), which agrees with the stamp.
       const bool a_signed = cell->getParam(ID::A_SIGNED).as_bool();
-      auto       rem_node = exit_node;
+      auto rem_node = exit_node;
       if (a_signed) {
-        rem_node      = create_typed_node(*g, Ntype_op::Rem);
+        rem_node = create_typed_node(*g, Ntype_op::Rem);
         auto rem_dpin = rem_node.create_driver_pin(0);
         livehd::graph_util::set_sbits(rem_dpin, cell->getParam(ID::A_WIDTH).as_int());
         explicit_pin_signs.insert(rem_dpin.get_class_index());
@@ -2780,15 +2748,13 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
 
         set_type_op(exit_node, Ntype_op::Get_mask);
         set_ubits(exit_node.create_driver_pin(0), y_bits);
-        livehd::graph_util::connect_mask_operands(exit_node,
-                                                  and_node.create_driver_pin(0),
-                                                  0,
+        livehd::graph_util::connect_mask_operands(exit_node, and_node.create_driver_pin(0), 0,
                                                   std::max(1, livehd::graph_util::bits_of(and_node.create_driver_pin(0))));
       }
     } else if (std::strncmp(cell->type.c_str(), "$shiftx", 6) == 0 && cell->getParam(ID::B_SIGNED).as_bool()) {
-      auto a_bits       = cell->getParam(ID::A_WIDTH).as_int();
-      auto b_bits       = cell->getParam(ID::B_WIDTH).as_int();
-      auto y_bits       = cell->getParam(ID::Y_WIDTH).as_int();
+      auto a_bits = cell->getParam(ID::A_WIDTH).as_int();
+      auto b_bits = cell->getParam(ID::B_WIDTH).as_int();
+      auto y_bits = cell->getParam(ID::Y_WIDTH).as_int();
       auto max_out_bits = a_bits + (1 << b_bits);
 
       set_type_op(exit_node, Ntype_op::And);
@@ -2798,7 +2764,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       auto shl_node = create_typed_node(*g, Ntype_op::SHL, max_out_bits);
       auto mux_node = create_typed_node(*g, Ntype_op::Mux, max_out_bits);
       auto neg_node = create_typed_node(*g, Ntype_op::Sum, b_bits);
-      auto lt_node  = create_typed_node(*g, Ntype_op::LT, 1);
+      auto lt_node = create_typed_node(*g, Ntype_op::LT, 1);
 
       auto a_dpin = get_dpin(g, cell, ID::A);
       auto b_dpin = get_dpin(g, cell, ID::B);
@@ -2840,9 +2806,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
 
           auto tposs_node = create_typed_node(*g, Ntype_op::Get_mask, y_bits);
           set_unsign(tposs_node.create_driver_pin(0));
-          livehd::graph_util::connect_mask_operands(tposs_node,
-                                                    and_node.create_driver_pin(0),
-                                                    0,
+          livehd::graph_util::connect_mask_operands(tposs_node, and_node.create_driver_pin(0), 0,
                                                     std::max(1, livehd::graph_util::bits_of(and_node.create_driver_pin(0))));
 
           dpin_a = tposs_node.create_driver_pin(0);
@@ -2882,11 +2846,11 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
     } else if (cell->type == "$mem" || cell->type == "$mem_v2") {
       set_type_op(exit_node, Ntype_op::Memory);
 
-      uint32_t        width   = cell->getParam(ID::WIDTH).as_int();
-      uint32_t        depth   = cell->getParam(ID::SIZE).as_int();
-      auto            abits   = cell->getParam(ID::ABITS).as_int();
-      auto            rdports = cell->getParam(ID::RD_PORTS).as_int();
-      auto            wrports = cell->getParam(ID::WR_PORTS).as_int();
+      uint32_t width = cell->getParam(ID::WIDTH).as_int();
+      uint32_t depth = cell->getParam(ID::SIZE).as_int();
+      auto abits = cell->getParam(ID::ABITS).as_int();
+      auto rdports = cell->getParam(ID::RD_PORTS).as_int();
+      auto wrports = cell->getParam(ID::WR_PORTS).as_int();
       // RD_TRANSPARENCY_MASK is indexed rd*WR_PORTS + wr (yosys simlib.v), which
       // is EXACTLY the Memory cell's per-(read,write) `fwd` matrix layout — so
       // it transfers verbatim. Build it bit-exactly (as_int() keeps only the
@@ -2935,17 +2899,15 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       // -nordff`, so a mix does not arise there; it is `memory_mode=collect`,
       // which preserves whatever the RTL wrote, that can produce one.
       const auto& rd_clocks = cell->getParam(ID::RD_CLK_ENABLE);
-      const int   rd_clke   = rd_clocks.size() > 0 && rd_clocks[0] == RTLIL::State::S1 ? 1 : 0;
-      bool        rd_mixed  = false;
+      const int rd_clke = rd_clocks.size() > 0 && rd_clocks[0] == RTLIL::State::S1 ? 1 : 0;
+      bool rd_mixed = false;
       for (int i = 0; i < rd_clocks.size(); ++i) {
         if (rd_clocks[i] != (rd_clke ? RTLIL::State::S1 : RTLIL::State::S0)) {
           rd_mixed = true;
           break;
         }
       }
-      const int mem_type = rd_mixed ? Ntype::Memory_type_mixed
-                           : rd_clke ? Ntype::Memory_type_sync
-                                     : Ntype::Memory_type_async;
+      const int mem_type = rd_mixed ? Ntype::Memory_type_mixed : rd_clke ? Ntype::Memory_type_sync : Ntype::Memory_type_async;
 
       // ---- ONE edge per memory ----------------------------------------------
       // The Memory cell carries a SINGLE global `posclk`; yosys keeps a bit per
@@ -2968,18 +2930,18 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
           return false;
         }
         const auto s = cell->getParam(id).as_string();  // MSB first
-        const int  n = static_cast<int>(s.size());
+        const int n = static_cast<int>(s.size());
         return i < n && s[n - 1 - i] == '1';
       };
-      bool        have_edge = false;
-      bool        mem_pos   = false;
-      bool        mem_mixed = false;
+      bool have_edge = false;
+      bool mem_pos = false;
+      bool mem_mixed = false;
       std::string edge_why;
-      const auto  note_edge = [&](const char* kind, int port, bool pos) {
+      const auto note_edge = [&](const char* kind, int port, bool pos) {
         if (!have_edge) {
           have_edge = true;
-          mem_pos   = pos;
-          edge_why  = std::string(kind) + " port " + std::to_string(port) + " is " + (pos ? "posedge" : "negedge");
+          mem_pos = pos;
+          edge_why = std::string(kind) + " port " + std::to_string(port) + " is " + (pos ? "posedge" : "negedge");
           return;
         }
         if (pos != mem_pos && !mem_mixed) {
@@ -2989,11 +2951,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
               "global posclk, so it is marked rising and each falling port is clocked through an inverter; "
               "`lhd lec`/`lhd formal` refuse the derived clock (opt back in with "
               "--set formal.ignore_memory=<name>, which blackboxes it).\n",
-              cell->name.c_str(),
-              edge_why.c_str(),
-              kind,
-              port,
-              pos ? "posedge" : "negedge");
+              cell->name.c_str(), edge_why.c_str(), kind, port, pos ? "posedge" : "negedge");
         }
       };
       for (int i = 0; i < wrports; ++i) {
@@ -3067,15 +3025,15 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       // port addresses that offset cut to the clog2(depth) bits the cell
       // decodes (the entry memory_map picks, which is what an out-of-range read
       // refines X to).
-      const int64_t offset     = cell->hasParam(ID::OFFSET) ? cell->getParam(ID::OFFSET).as_int(true) : 0;
-      const int     index_bits = memory_index_bits(depth);
-      const auto    lt_node    = [&](hhds::Pin_class a, hhds::Pin_class b) {
+      const int64_t offset = cell->hasParam(ID::OFFSET) ? cell->getParam(ID::OFFSET).as_int(true) : 0;
+      const int index_bits = memory_index_bits(depth);
+      const auto lt_node = [&](hhds::Pin_class a, hhds::Pin_class b) {
         auto lt = create_typed_node(*g, Ntype_op::LT, 1);
         setup_sink_by_name(lt, "as").connect_driver(a);
         setup_sink_by_name(lt, "bs").connect_driver(b);
         return lt.create_driver_pin(0);
       };
-      const auto int_const  = [&](int64_t v) { return create_const(*g, *Dlop::create_integer(v)); };
+      const auto int_const = [&](int64_t v) { return create_const(*g, *Dlop::create_integer(v)); };
       // `(addr - OFFSET) mod 2^bits` (the low bits survive the Sum's wrap).
       const auto offset_low = [&](hhds::Pin_class addr, int bits) {
         if (offset == 0 && abits <= bits) {
@@ -3112,13 +3070,13 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       // mem_rd_past_depth mux), so whatever entry the clamped address names is
       // never written or seen. Returns the index the cell gets and the
       // `index < depth` test (invalid when the width alone proves the range).
-      const int  index_width = offset == 0 && abits <= index_bits ? static_cast<int>(abits) : index_bits;
+      const int index_width = offset == 0 && abits <= index_bits ? static_cast<int>(abits) : index_bits;
       const auto clamp_index = [&](hhds::Pin_class index) -> std::pair<hhds::Pin_class, hhds::Pin_class> {
         if (index.is_const() || index_width >= 63 || (int64_t{1} << index_width) <= static_cast<int64_t>(depth)) {
           return {index, hhds::Pin_class{}};
         }
         const auto in_range = lt_node(index, int_const(static_cast<int64_t>(depth)));
-        auto       clamp    = create_typed_node(*g, Ntype_op::Mux, index_width);
+        auto clamp = create_typed_node(*g, Ntype_op::Mux, index_width);
         setup_sink_by_name(clamp, "s").connect_driver(in_range);
         setup_sink_by_name(clamp, "p1").connect_driver(int_const(0));
         setup_sink_by_name(clamp, "p2").connect_driver(index);
@@ -3130,13 +3088,12 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
 
       for (int i = 0; i < wrports; i++) {
         auto port_n = i * static_cast<int>(Ntype::Memory_port_stride);
-        livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(10 + port_n))
-            .connect_driver(create_const(*g, *Dlop::create_integer(0)));
+        livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(10 + port_n)).connect_driver(create_const(*g, *Dlop::create_integer(0)));
         livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(3 + port_n))
             .connect_driver(create_pick_concat_dpin(g, cell->getPort(ID::WR_DATA).extract(i * width, width), false));
 
         auto wr_addr_dpin = create_pick_concat_dpin(g, cell->getPort(ID::WR_ADDR).extract(i * abits, abits), false);
-        auto wr_en_dpin   = create_pick_concat_dpin(g, cell->getPort(ID::WR_EN).extract(i * width, width), false);
+        auto wr_en_dpin = create_pick_concat_dpin(g, cell->getPort(ID::WR_EN).extract(i * width, width), false);
         // $mem semantics drop an out-of-range write (a Verilog out-of-range
         // array write is a no-op), but the cell decodes only the low index
         // bits, so such a write would alias an in-range entry. Gate the
@@ -3144,19 +3101,16 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
         // space of exactly SIZE entries needs none.
         if (abits >= 63 || (int64_t{1} << abits) > static_cast<int64_t>(depth)) {
           auto en_mux = create_typed_node(*g, Ntype_op::Mux, width);
-          setup_sink_by_name(en_mux, "s")
-              .connect_driver(lt_node(offset_low(wr_addr_dpin, static_cast<int>(abits)), int_const(static_cast<int64_t>(depth))));
+          setup_sink_by_name(en_mux, "s").connect_driver(lt_node(offset_low(wr_addr_dpin, static_cast<int>(abits)), int_const(static_cast<int64_t>(depth))));
           setup_sink_by_name(en_mux, "p1").connect_driver(create_const(*g, *Dlop::create_integer(0)));
           setup_sink_by_name(en_mux, "p2").connect_driver(wr_en_dpin);
           wr_en_dpin = en_mux.create_driver_pin(0);
         }
         livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(4 + port_n)).connect_driver(wr_en_dpin);
-        livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(0 + port_n))
-            .connect_driver(clamp_index(mem_index(wr_addr_dpin)).first);
+        livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(0 + port_n)).connect_driver(clamp_index(mem_index(wr_addr_dpin)).first);
         livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(2 + port_n))
-            .connect_driver(port_clock(
-                create_pick_concat_dpin(g, cell->getPort(ID::WR_CLK).extract(i, 1), false),
-                (cell->hasParam(ID::WR_CLK_ENABLE) && !param_bit(ID::WR_CLK_ENABLE, i)) || param_bit(ID::WR_CLK_POLARITY, i)));
+            .connect_driver(port_clock(create_pick_concat_dpin(g, cell->getPort(ID::WR_CLK).extract(i, 1), false),
+                                       (cell->hasParam(ID::WR_CLK_ENABLE) && !param_bit(ID::WR_CLK_ENABLE, i)) || param_bit(ID::WR_CLK_POLARITY, i)));
       }
       for (int i = 0; i < rdports; i++) {
         auto port_n = (wrports + i) * static_cast<int>(Ntype::Memory_port_stride);
@@ -3164,13 +3118,12 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
         // boolean 1: every consumer that only asks "is this a read port"
         // decides with `!is_known_false()` or `!= 0`, so the 2 is transparent
         // to all of them.
-        const int rd_timing = param_bit(ID::RD_CLK_ENABLE, i) ? Ntype::Memory_rdport_sync
-                                                              : Ntype::Memory_rdport_async;
+        const int rd_timing = param_bit(ID::RD_CLK_ENABLE, i) ? Ntype::Memory_rdport_sync : Ntype::Memory_rdport_async;
         livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(10 + port_n))
             .connect_driver(create_const(*g, *Dlop::create_integer(rd_timing)));
         livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(4 + port_n))
             .connect_driver(create_pick_concat_dpin(g, cell->getPort(ID::RD_EN).extract(i, 1), false));
-        const auto rd_index             = mem_index(create_pick_concat_dpin(g, cell->getPort(ID::RD_ADDR).extract(i * abits, abits), false));
+        const auto rd_index = mem_index(create_pick_concat_dpin(g, cell->getPort(ID::RD_ADDR).extract(i * abits, abits), false));
         const auto [rd_cell_addr, rd_lt] = clamp_index(rd_index);
         livehd::graph_util::setup_sink_pid(exit_node, static_cast<hhds::Port_id>(0 + port_n)).connect_driver(rd_cell_addr);
         if (const auto& zero_mux = mem_rd_past_depth[cell].at(static_cast<size_t>(i)); !zero_mux.is_invalid()) {
@@ -3183,10 +3136,8 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
             if (!param_bit(ID::RD_CLK_POLARITY, i)) {
               setup_sink_by_name(sel_ff, "posclk").connect_driver(int_const(0));
             }
-            setup_sink_by_name(sel_ff, "clock_pin")
-                .connect_driver(create_pick_concat_dpin(g, cell->getPort(ID::RD_CLK).extract(i, 1), false));
-            setup_sink_by_name(sel_ff, "enable")
-                .connect_driver(create_pick_concat_dpin(g, cell->getPort(ID::RD_EN).extract(i, 1), false));
+            setup_sink_by_name(sel_ff, "clock_pin").connect_driver(create_pick_concat_dpin(g, cell->getPort(ID::RD_CLK).extract(i, 1), false));
+            setup_sink_by_name(sel_ff, "enable").connect_driver(create_pick_concat_dpin(g, cell->getPort(ID::RD_EN).extract(i, 1), false));
             setup_sink_by_name(sel_ff, "din").connect_driver(sel);
             sel = sel_ff.create_driver_pin(0);
           }
@@ -3201,9 +3152,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
       // into $mem/$mem_v2 (above). A bare one is left by a script that skips the
       // collect, or by `memory_map` refusing a memory (e.g. write ports on two
       // clocks); dropping it here silently left every read output undriven.
-      log_error("Memory port cell %s (%s) was not collected into a $mem cell; run memory_collect before yosys2lg\n",
-                cell->name.c_str(),
-                cell->type.c_str());
+      log_error("Memory port cell %s (%s) was not collected into a $mem cell; run memory_collect before yosys2lg\n", cell->name.c_str(), cell->type.c_str());
     } else if (cell->type.c_str()[0] == '$' && cell->type.c_str()[1] != '_' && strncmp(cell->type.c_str(), "$paramod", 8) != 0) {
       log("likely error: add this cell type %s to lgraph\n", cell->type.c_str());
     } else if (std::strncmp(cell->type.c_str(), "$_AND_", 6) == 0) {
@@ -3264,7 +3213,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
 
           std::string name(&conn.first.c_str()[1]);
           if (str_tools::is_i(name)) {
-            int         pos = str_tools::to_i(name);
+            int pos = str_tools::to_i(name);
             // find name from pos
             std::string found_name;
             for (const auto& d : gio_ptr->get_input_pin_decls()) {
@@ -3309,9 +3258,7 @@ static void process_cells(RTLIL::Module* mod, hhds::Graph* g) {
         }
       }
     } else {
-      log_error("Black box addition from yosys frontend, cell type %s not found instance %s\n",
-                cell->type.c_str(),
-                cell->name.c_str());
+      log_error("Black box addition from yosys frontend, cell type %s not found instance %s\n", cell->type.c_str(), cell->name.c_str());
       I(false);
     }
   }
@@ -3391,7 +3338,7 @@ struct Yosys2lg_Pass : public Yosys::Pass {
   virtual void execute(std::vector<std::string> args, RTLIL::Design* design) {
     log_header(design, "Executing yosys2lg pass (convert from yosys to hhds::Graph).\n");
 
-    size_t      argidx;
+    size_t argidx;
     std::string path("lgdb");
 
     for (argidx = 1; argidx < args.size(); argidx++) {
@@ -3420,7 +3367,7 @@ struct Yosys2lg_Pass : public Yosys::Pass {
     // can resolve pin shapes.
     for (const auto& it : design->modules_) {
       RTLIL::Module* mod = it.second;
-      std::string    mod_name(&mod->name.c_str()[1]);
+      std::string mod_name(&mod->name.c_str()[1]);
 
       auto gio = lib.find_io(mod_name);
       if (!gio) {
@@ -3448,7 +3395,7 @@ struct Yosys2lg_Pass : public Yosys::Pass {
 
       for (const auto& port : mod->ports) {
         RTLIL::Wire* wire = mod->wire(port);
-        std::string  wire_name(&wire->name.c_str()[1]);
+        std::string wire_name(&wire->name.c_str()[1]);
 
         auto cell_port = absl::StrCat(mod_name, "_:_", wire_name);
         if (wire->port_input && !wire->port_output) {

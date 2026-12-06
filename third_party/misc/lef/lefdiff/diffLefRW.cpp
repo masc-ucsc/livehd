@@ -39,10 +39,10 @@
 #include "lefrReader.hpp"
 #include "lefwWriter.hpp"
 
-char  defaultName[128];
-char  defaultOut[128];
+char defaultName[128];
+char defaultOut[128];
 FILE* fout;
-int   printing = 0;  // Printing the output.
+int printing = 0;  // Printing the output.
 void* userData;
 
 // TX_DIR:TRANSLATION ON
@@ -110,21 +110,8 @@ void lefVia(lefiVia* via, char* inName) {
     }
   }
   if (via->hasViaRule()) {
-    fprintf(fout,
-            "%s %s %g %g %s %s %s %g %g %g %g %g %g",
-            via->name(),
-            via->viaRuleName(),
-            via->xCutSize(),
-            via->yCutSize(),
-            via->botMetalLayer(),
-            via->cutLayer(),
-            via->topMetalLayer(),
-            via->xCutSpacing(),
-            via->yCutSpacing(),
-            via->xBotEnc(),
-            via->yBotEnc(),
-            via->xTopEnc(),
-            via->yTopEnc());
+    fprintf(fout, "%s %s %g %g %s %s %s %g %g %g %g %g %g", via->name(), via->viaRuleName(), via->xCutSize(), via->yCutSize(), via->botMetalLayer(),
+            via->cutLayer(), via->topMetalLayer(), via->xCutSpacing(), via->yCutSpacing(), via->xBotEnc(), via->yBotEnc(), via->xTopEnc(), via->yTopEnc());
     if (via->hasRowCol()) {
       fprintf(fout, " %d %d", via->numCutRows(), via->numCutCols());
     }
@@ -147,23 +134,10 @@ void lefVia(lefiVia* via, char* inName) {
       fprintf(fout, "%s %s LAYER %s\n", inName, via->name(), via->layerName(i));
       for (j = 0; j < via->numRects(i); j++) {
         if (via->rectColorMask(i, j)) {
-          fprintf(fout,
-                  "%s %s RECT MASK % d ( %g %g ) ( %g %g )\n",
-                  inName,
-                  via->name(),
-                  via->rectColorMask(i, j),
-                  chkNum(via->xl(i, j)),
-                  chkNum(via->yl(i, j)),
-                  chkNum(via->xh(i, j)),
-                  chkNum(via->yh(i, j)));
+          fprintf(fout, "%s %s RECT MASK % d ( %g %g ) ( %g %g )\n", inName, via->name(), via->rectColorMask(i, j), chkNum(via->xl(i, j)),
+                  chkNum(via->yl(i, j)), chkNum(via->xh(i, j)), chkNum(via->yh(i, j)));
         } else {
-          fprintf(fout,
-                  "%s %s RECT ( %g %g ) ( %g %g )\n",
-                  inName,
-                  via->name(),
-                  chkNum(via->xl(i, j)),
-                  chkNum(via->yl(i, j)),
-                  chkNum(via->xh(i, j)),
+          fprintf(fout, "%s %s RECT ( %g %g ) ( %g %g )\n", inName, via->name(), chkNum(via->xl(i, j)), chkNum(via->yl(i, j)), chkNum(via->xh(i, j)),
                   chkNum(via->yh(i, j)));
         }
       }
@@ -225,12 +199,7 @@ void lefViaRuleLayer(lefiViaRuleLayer* vLayer, char* viaName) {
     fprintf(fout, " SPACING %g BY %g", chkNum(vLayer->spacingStepX()), chkNum(vLayer->spacingStepY()));
   }
   if (vLayer->hasRect()) {
-    fprintf(fout,
-            " RECT ( %g %g ) ( %g %g )",
-            chkNum(vLayer->xl()),
-            chkNum(vLayer->yl()),
-            chkNum(vLayer->xh()),
-            chkNum(vLayer->yh()));
+    fprintf(fout, " RECT ( %g %g ) ( %g %g )", chkNum(vLayer->xl()), chkNum(vLayer->yl()), chkNum(vLayer->xh()), chkNum(vLayer->yh()));
   }
   fprintf(fout, "\n");
   return;
@@ -238,25 +207,25 @@ void lefViaRuleLayer(lefiViaRuleLayer* vLayer, char* viaName) {
 
 // Print Geometry
 void prtGeometry(lefiGeometries* geometry, char* inName) {
-  int                  numItems = geometry->numItems();
-  int                  i, j;
-  lefiGeomPath*        path;
-  lefiGeomPathIter*    pathIter;
-  lefiGeomRect*        rect;
-  lefiGeomRectIter*    rectIter;
-  lefiGeomPolygon*     polygon;
+  int numItems = geometry->numItems();
+  int i, j;
+  lefiGeomPath* path;
+  lefiGeomPathIter* pathIter;
+  lefiGeomRect* rect;
+  lefiGeomRectIter* rectIter;
+  lefiGeomPolygon* polygon;
   lefiGeomPolygonIter* polygonIter;
-  lefiGeomVia*         via;
-  lefiGeomViaIter*     viaIter;
+  lefiGeomVia* via;
+  lefiGeomViaIter* viaIter;
 
   for (i = 0; i < numItems; i++) {
     switch (geometry->itemType(i)) {
-      case lefiGeomClassE: fprintf(fout, "%s CLASS %s\n", inName, geometry->getClass(i)); break;
-      case lefiGeomLayerE: fprintf(fout, "%s LAYER %s\n", inName, geometry->getLayer(i)); break;
-      case lefiGeomLayerMinSpacingE: fprintf(fout, "%s SPACING %g\n", inName, chkNum(geometry->getLayerMinSpacing(i))); break;
+      case lefiGeomClassE           : fprintf(fout, "%s CLASS %s\n", inName, geometry->getClass(i)); break;
+      case lefiGeomLayerE           : fprintf(fout, "%s LAYER %s\n", inName, geometry->getLayer(i)); break;
+      case lefiGeomLayerMinSpacingE : fprintf(fout, "%s SPACING %g\n", inName, chkNum(geometry->getLayerMinSpacing(i))); break;
       case lefiGeomLayerExceptPgNetE: fprintf(fout, "%s EXCEPTPGNET\n", inName); break;
-      case lefiGeomLayerRuleWidthE: fprintf(fout, "%s DESIGNRULEWIDTH %g\n", inName, chkNum(geometry->getLayerRuleWidth(i))); break;
-      case lefiGeomWidthE: fprintf(fout, "%s WIDTH %g\n", inName, chkNum(geometry->getWidth(i))); break;
+      case lefiGeomLayerRuleWidthE  : fprintf(fout, "%s DESIGNRULEWIDTH %g\n", inName, chkNum(geometry->getLayerRuleWidth(i))); break;
+      case lefiGeomWidthE           : fprintf(fout, "%s WIDTH %g\n", inName, chkNum(geometry->getWidth(i))); break;
       case lefiGeomPathE:
         path = geometry->getPath(i);
         if (path->colorMask != 0) {
@@ -283,60 +252,26 @@ void prtGeometry(lefiGeometries* geometry, char* inName) {
         for (j = 0; j < pathIter->numPoints; j++) {
           fprintf(fout, " ( %g %g )", chkNum(pathIter->x[j]), chkNum(pathIter->y[j]));
         }
-        fprintf(fout,
-                " DO %g BY %g STEP %g %g\n",
-                chkNum(pathIter->xStart),
-                chkNum(pathIter->yStart),
-                chkNum(pathIter->xStep),
-                chkNum(pathIter->yStep));
+        fprintf(fout, " DO %g BY %g STEP %g %g\n", chkNum(pathIter->xStart), chkNum(pathIter->yStart), chkNum(pathIter->xStep), chkNum(pathIter->yStep));
         break;
       case lefiGeomRectE:
         rect = geometry->getRect(i);
         if (rect->colorMask != 0) {
-          fprintf(fout,
-                  "%s RECT MASK %d ( %g %g ) ( %g %g )\n",
-                  inName,
-                  rect->colorMask,
-                  chkNum(rect->xl),
-                  chkNum(rect->yl),
-                  chkNum(rect->xh),
+          fprintf(fout, "%s RECT MASK %d ( %g %g ) ( %g %g )\n", inName, rect->colorMask, chkNum(rect->xl), chkNum(rect->yl), chkNum(rect->xh),
                   chkNum(rect->yh));
         } else {
-          fprintf(fout,
-                  "%s RECT ( %g %g ) ( %g %g )\n",
-                  inName,
-                  chkNum(rect->xl),
-                  chkNum(rect->yl),
-                  chkNum(rect->xh),
-                  chkNum(rect->yh));
+          fprintf(fout, "%s RECT ( %g %g ) ( %g %g )\n", inName, chkNum(rect->xl), chkNum(rect->yl), chkNum(rect->xh), chkNum(rect->yh));
         }
         break;
       case lefiGeomRectIterE:
         rectIter = geometry->getRectIter(i);
         if (rectIter->colorMask != 0) {
-          fprintf(fout,
-                  "%s RECT MASK %d ITERATE ( %g %g ) ( %g %g )",
-                  inName,
-                  rectIter->colorMask,
-                  chkNum(rectIter->xl),
-                  chkNum(rectIter->yl),
-                  chkNum(rectIter->xh),
-                  chkNum(rectIter->yh));
+          fprintf(fout, "%s RECT MASK %d ITERATE ( %g %g ) ( %g %g )", inName, rectIter->colorMask, chkNum(rectIter->xl), chkNum(rectIter->yl),
+                  chkNum(rectIter->xh), chkNum(rectIter->yh));
         } else {
-          fprintf(fout,
-                  "%s RECT ITERATE ( %g %g ) ( %g %g )",
-                  inName,
-                  chkNum(rectIter->xl),
-                  chkNum(rectIter->yl),
-                  chkNum(rectIter->xh),
-                  chkNum(rectIter->yh));
+          fprintf(fout, "%s RECT ITERATE ( %g %g ) ( %g %g )", inName, chkNum(rectIter->xl), chkNum(rectIter->yl), chkNum(rectIter->xh), chkNum(rectIter->yh));
         }
-        fprintf(fout,
-                " DO %g BY %g STEP %g %g ;\n",
-                chkNum(rectIter->xStart),
-                chkNum(rectIter->yStart),
-                chkNum(rectIter->xStep),
-                chkNum(rectIter->yStep));
+        fprintf(fout, " DO %g BY %g STEP %g %g ;\n", chkNum(rectIter->xStart), chkNum(rectIter->yStart), chkNum(rectIter->xStep), chkNum(rectIter->yStep));
         break;
       case lefiGeomPolygonE:
         polygon = geometry->getPolygon(i);
@@ -363,24 +298,13 @@ void prtGeometry(lefiGeometries* geometry, char* inName) {
         for (j = 0; j < polygonIter->numPoints; j++) {
           fprintf(fout, " ( %g %g )", chkNum(polygonIter->x[j]), chkNum(polygonIter->y[j]));
         }
-        fprintf(fout,
-                " DO %g BY %g STEP %g %g\n",
-                chkNum(polygonIter->xStart),
-                chkNum(polygonIter->yStart),
-                chkNum(polygonIter->xStep),
+        fprintf(fout, " DO %g BY %g STEP %g %g\n", chkNum(polygonIter->xStart), chkNum(polygonIter->yStart), chkNum(polygonIter->xStep),
                 chkNum(polygonIter->yStep));
         break;
       case lefiGeomViaE:
         via = geometry->getVia(i);
         if (via->topMaskNum != 0 || via->bottomMaskNum != 0 || via->cutMaskNum != 0) {
-          fprintf(fout,
-                  "%s VIA MASK %d%d%d ( %g %g ) %s\n",
-                  inName,
-                  via->topMaskNum,
-                  via->cutMaskNum,
-                  via->bottomMaskNum,
-                  chkNum(via->x),
-                  chkNum(via->y),
+          fprintf(fout, "%s VIA MASK %d%d%d ( %g %g ) %s\n", inName, via->topMaskNum, via->cutMaskNum, via->bottomMaskNum, chkNum(via->x), chkNum(via->y),
                   via->name);
         } else {
           fprintf(fout, "%s VIA ( %g %g ) %s\n", inName, chkNum(via->x), chkNum(via->y), via->name);
@@ -389,24 +313,12 @@ void prtGeometry(lefiGeometries* geometry, char* inName) {
       case lefiGeomViaIterE:
         viaIter = geometry->getViaIter(i);
         if (viaIter->topMaskNum != 0 || viaIter->cutMaskNum != 0 || viaIter->bottomMaskNum != 0) {
-          fprintf(fout,
-                  "%s VIA ITERATE MASK %d%d%d ( %g %g ) %s",
-                  inName,
-                  viaIter->topMaskNum,
-                  viaIter->cutMaskNum,
-                  viaIter->bottomMaskNum,
-                  chkNum(viaIter->x),
-                  chkNum(viaIter->y),
-                  viaIter->name);
+          fprintf(fout, "%s VIA ITERATE MASK %d%d%d ( %g %g ) %s", inName, viaIter->topMaskNum, viaIter->cutMaskNum, viaIter->bottomMaskNum, chkNum(viaIter->x),
+                  chkNum(viaIter->y), viaIter->name);
         } else {
           fprintf(fout, "%s VIA ITERATE ( %g %g ) %s", inName, chkNum(viaIter->x), chkNum(viaIter->y), viaIter->name);
         }
-        fprintf(fout,
-                " DO %g BY %g STEP %g %g\n",
-                chkNum(viaIter->xStart),
-                chkNum(viaIter->yStart),
-                chkNum(viaIter->xStep),
-                chkNum(viaIter->yStep));
+        fprintf(fout, " DO %g BY %g STEP %g %g\n", chkNum(viaIter->xStart), chkNum(viaIter->yStart), chkNum(viaIter->xStep), chkNum(viaIter->yStep));
         break;
       default: fprintf(fout, "BOGUS geometries type.\n"); break;
     }
@@ -421,21 +333,21 @@ int antennaCB(lefrCallbackType_e c, double value, lefiUserData ud) {
   }
 
   switch (c) {
-    case lefrAntennaInputCbkType: fprintf(fout, "ANTINPUTGATEAREA %g\n", chkNum(value)); break;
-    case lefrAntennaInoutCbkType: fprintf(fout, "ANTINOUTDIFFAREA %g\n", chkNum(value)); break;
+    case lefrAntennaInputCbkType : fprintf(fout, "ANTINPUTGATEAREA %g\n", chkNum(value)); break;
+    case lefrAntennaInoutCbkType : fprintf(fout, "ANTINOUTDIFFAREA %g\n", chkNum(value)); break;
     case lefrAntennaOutputCbkType: fprintf(fout, "ANTOUTPUTDIFFAREA %g\n", chkNum(value)); break;
-    case lefrInputAntennaCbkType: fprintf(fout, "INPUTPINANTENNASIZE %g\n", chkNum(value)); break;
+    case lefrInputAntennaCbkType : fprintf(fout, "INPUTPINANTENNASIZE %g\n", chkNum(value)); break;
     case lefrOutputAntennaCbkType: fprintf(fout, "OUTPUTPINANTENNASIZE %g\n", chkNum(value)); break;
-    case lefrInoutAntennaCbkType: fprintf(fout, "INOUTPINANTENNASIZE %g\n", chkNum(value)); break;
-    default: break;
+    case lefrInoutAntennaCbkType : fprintf(fout, "INOUTPINANTENNASIZE %g\n", chkNum(value)); break;
+    default                      : break;
   }
   return 0;
 }
 
 // Array
 int arrayCB(lefrCallbackType_e c, lefiArray* a, lefiUserData ud) {
-  int               i, j, defCaps;
-  lefiSitePattern*  pattern;
+  int i, j, defCaps;
+  lefiSitePattern* pattern;
   lefiTrackPattern* track;
   lefiGcellPattern* gcell;
 
@@ -447,49 +359,22 @@ int arrayCB(lefrCallbackType_e c, lefiArray* a, lefiUserData ud) {
   if (a->numSitePattern() > 0) {
     for (i = 0; i < a->numSitePattern(); i++) {
       pattern = a->sitePattern(i);
-      fprintf(fout,
-              "ARRAY %s SITE %s %g %g %s DO %g BY %g STEP %g %g\n",
-              a->name(),
-              pattern->name(),
-              chkNum(pattern->x()),
-              chkNum(pattern->y()),
-              lefiOrientStr(pattern->orient()),
-              chkNum(pattern->xStart()),
-              chkNum(pattern->yStart()),
-              chkNum(pattern->xStep()),
-              chkNum(pattern->yStep()));
+      fprintf(fout, "ARRAY %s SITE %s %g %g %s DO %g BY %g STEP %g %g\n", a->name(), pattern->name(), chkNum(pattern->x()), chkNum(pattern->y()),
+              lefiOrientStr(pattern->orient()), chkNum(pattern->xStart()), chkNum(pattern->yStart()), chkNum(pattern->xStep()), chkNum(pattern->yStep()));
     }
   }
   if (a->numCanPlace() > 0) {
     for (i = 0; i < a->numCanPlace(); i++) {
       pattern = a->canPlace(i);
-      fprintf(fout,
-              "ARRAY %s CANPLACE %s %g %g %s DO %g BY %g STEP %g %g\n",
-              a->name(),
-              pattern->name(),
-              chkNum(pattern->x()),
-              chkNum(pattern->y()),
-              lefiOrientStr(pattern->orient()),
-              chkNum(pattern->xStart()),
-              chkNum(pattern->yStart()),
-              chkNum(pattern->xStep()),
-              chkNum(pattern->yStep()));
+      fprintf(fout, "ARRAY %s CANPLACE %s %g %g %s DO %g BY %g STEP %g %g\n", a->name(), pattern->name(), chkNum(pattern->x()), chkNum(pattern->y()),
+              lefiOrientStr(pattern->orient()), chkNum(pattern->xStart()), chkNum(pattern->yStart()), chkNum(pattern->xStep()), chkNum(pattern->yStep()));
     }
   }
   if (a->numCannotOccupy() > 0) {
     for (i = 0; i < a->numCannotOccupy(); i++) {
       pattern = a->cannotOccupy(i);
-      fprintf(fout,
-              "ARRAY %s CANNOTOCCUPY %s %g %g %s DO %g BY %g STEP %g %g\n",
-              a->name(),
-              pattern->name(),
-              chkNum(pattern->x()),
-              chkNum(pattern->y()),
-              lefiOrientStr(pattern->orient()),
-              chkNum(pattern->xStart()),
-              chkNum(pattern->yStart()),
-              chkNum(pattern->xStep()),
-              chkNum(pattern->yStep()));
+      fprintf(fout, "ARRAY %s CANNOTOCCUPY %s %g %g %s DO %g BY %g STEP %g %g\n", a->name(), pattern->name(), chkNum(pattern->x()), chkNum(pattern->y()),
+              lefiOrientStr(pattern->orient()), chkNum(pattern->xStart()), chkNum(pattern->yStart()), chkNum(pattern->xStep()), chkNum(pattern->yStep()));
     }
   }
 
@@ -500,21 +385,9 @@ int arrayCB(lefrCallbackType_e c, lefiArray* a, lefiUserData ud) {
       // layer names.  This way, if user split the layer into different
       // line, the diff program won't generate extra lines.
       if (track->numLayers() == 0) {
-        fprintf(fout,
-                "ARRAY %s TRACKS %s, %g DO %d STEP %g\n",
-                a->name(),
-                track->name(),
-                chkNum(track->start()),
-                track->numTracks(),
-                chkNum(track->space()));
+        fprintf(fout, "ARRAY %s TRACKS %s, %g DO %d STEP %g\n", a->name(), track->name(), chkNum(track->start()), track->numTracks(), chkNum(track->space()));
       } else {
-        fprintf(fout,
-                "ARRAY %s TRACKS %s, %g DO %d STEP %g ",
-                a->name(),
-                track->name(),
-                chkNum(track->start()),
-                track->numTracks(),
-                chkNum(track->space()));
+        fprintf(fout, "ARRAY %s TRACKS %s, %g DO %d STEP %g ", a->name(), track->name(), chkNum(track->start()), track->numTracks(), chkNum(track->space()));
         for (j = 0; j < track->numLayers(); j++) {
           fprintf(fout, "%s ", track->layerName(j));
         }
@@ -526,13 +399,7 @@ int arrayCB(lefrCallbackType_e c, lefiArray* a, lefiUserData ud) {
   if (a->numGcell() > 0) {
     for (i = 0; i < a->numGcell(); i++) {
       gcell = a->gcell(i);
-      fprintf(fout,
-              "ARRAY %s GCELLGRID %s, %g DO %d STEP %g\n",
-              a->name(),
-              gcell->name(),
-              chkNum(gcell->start()),
-              gcell->numCRs(),
-              chkNum(gcell->space()));
+      fprintf(fout, "ARRAY %s GCELLGRID %s, %g DO %d STEP %g\n", a->name(), gcell->name(), chkNum(gcell->start()), gcell->numCRs(), chkNum(gcell->space()));
     }
   }
 
@@ -540,18 +407,8 @@ int arrayCB(lefrCallbackType_e c, lefiArray* a, lefiUserData ud) {
     for (i = 0; i < a->numFloorPlans(); i++) {
       for (j = 0; j < a->numSites(i); j++) {
         pattern = a->site(i, j);
-        fprintf(fout,
-                "ARRAY %s FLOORPLAN %s %s %s %g %g %s DO %d BY %d STEP %g %g\n",
-                a->name(),
-                a->floorPlanName(i),
-                a->siteType(i, j),
-                pattern->name(),
-                chkNum(pattern->x()),
-                chkNum(pattern->y()),
-                lefiOrientStr(pattern->orient()),
-                pattern->xStart(),
-                pattern->yStart(),
-                chkNum(pattern->xStep()),
+        fprintf(fout, "ARRAY %s FLOORPLAN %s %s %s %g %g %s DO %d BY %d STEP %g %g\n", a->name(), a->floorPlanName(i), a->siteType(i, j), pattern->name(),
+                chkNum(pattern->x()), chkNum(pattern->y()), lefiOrientStr(pattern->orient()), pattern->xStart(), pattern->yStart(), chkNum(pattern->xStep()),
                 chkNum(pattern->yStep()));
       }
     }
@@ -560,12 +417,7 @@ int arrayCB(lefrCallbackType_e c, lefiArray* a, lefiUserData ud) {
   defCaps = a->numDefaultCaps();
   if (defCaps > 0) {
     for (i = 0; i < defCaps; i++) {
-      fprintf(fout,
-              "ARRAY %s DEFAULTCAP %d MINPINS %g WIRECAP %g\n",
-              a->name(),
-              defCaps,
-              chkNum(a->defaultCapMinPins(i)),
-              chkNum(a->defaultCap(i)));
+      fprintf(fout, "ARRAY %s DEFAULTCAP %d MINPINS %g WIRECAP %g\n", a->name(), defCaps, chkNum(a->defaultCapMinPins(i)), chkNum(a->defaultCap(i)));
     }
   }
   return 0;
@@ -623,10 +475,10 @@ int clearanceCB(lefrCallbackType_e c, const char* name, lefiUserData ud) {
 
 // Crosstalk correcttable
 int correctTableCB(lefrCallbackType_e c, lefiCorrectionTable* table, lefiUserData ud) {
-  int                       i, j, k, l;
-  lefiCorrectionEdge*       edge;
+  int i, j, k, l;
+  lefiCorrectionEdge* edge;
   lefiCorrectionResistance* resist;
-  lefiCorrectionVictim*     victim;
+  lefiCorrectionVictim* victim;
 
   checkType(c);
   if (ud != userData) {
@@ -645,19 +497,11 @@ int correctTableCB(lefrCallbackType_e c, lefiCorrectionTable* table, lefiUserDat
         for (k = 0; k < resist->numVictims(); k++) {
           victim = resist->victim(k);
           if (victim->length() > 0) {
-            fprintf(fout,
-                    "CROSSTALK CORRECTIONTABLE %d RESISTANCE %g VICTIMLEN %g\n",
-                    table->num(),
-                    chkNum(resist->num(j)),
-                    chkNum(victim->length()));
+            fprintf(fout, "CROSSTALK CORRECTIONTABLE %d RESISTANCE %g VICTIMLEN %g\n", table->num(), chkNum(resist->num(j)), chkNum(victim->length()));
           }
           for (l = 0; l < victim->numCorrections(); l++) {
-            fprintf(fout,
-                    "CROSSTALK CORRECTIONTABLE %d RESISTANCE %g VICTIM GTH %g CORRECTIONFACTOR %g\n",
-                    table->num(),
-                    chkNum(resist->num(j)),
-                    chkNum(victim->length()),
-                    chkNum(victim->correction(l)));
+            fprintf(fout, "CROSSTALK CORRECTIONTABLE %d RESISTANCE %g VICTIM GTH %g CORRECTIONFACTOR %g\n", table->num(), chkNum(resist->num(j)),
+                    chkNum(victim->length()), chkNum(victim->correction(l)));
           }
         }
       }
@@ -764,20 +608,20 @@ int irdropCB(lefrCallbackType_e c, lefiIRDrop* irdrop, lefiUserData ud) {
 
 // Layer
 int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
-  int               i, j, k;
-  double *          widths, *current;
+  int i, j, k;
+  double *widths, *current;
   lefiLayerDensity* density;
-  char              pType;
-  int               numPoints, propNum;
-  lefiAntennaPWL*   pwl;
-  int               needHeading;
-  int               numMinCut, numMinenclosed;
+  char pType;
+  int numPoints, propNum;
+  lefiAntennaPWL* pwl;
+  int needHeading;
+  int numMinCut, numMinenclosed;
   lefiSpacingTable* spTable;
-  lefiInfluence*    influence;
-  lefiParallel*     parallel;
-  lefiTwoWidths*    twoWidths;
+  lefiInfluence* influence;
+  lefiParallel* parallel;
+  lefiTwoWidths* twoWidths;
   lefiAntennaModel* aModel;
-  lefiOrthogonal*   ortho;
+  lefiOrthogonal* ortho;
 
   checkType(c);
   if (ud != userData) {
@@ -871,11 +715,7 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
     fprintf(fout, "LAYER %s MAXIMUMDENSITY %g\n", layer->name(), chkNum(layer->maximumDensity()));
   }
   if (layer->hasDensityCheckWindow()) {
-    fprintf(fout,
-            "LAYER %s DENSITYCHECKWINDOW %g %g\n",
-            layer->name(),
-            chkNum(layer->densityCheckWindowLength()),
-            chkNum(layer->densityCheckWindowWidth()));
+    fprintf(fout, "LAYER %s DENSITYCHECKWINDOW %g %g\n", layer->name(), chkNum(layer->densityCheckWindowLength()), chkNum(layer->densityCheckWindowWidth()));
   }
   if (layer->hasDensityCheckStep()) {
     fprintf(fout, "LAYER %s DENSITYCHECKSTEP %g\n", layer->name(), chkNum(layer->densityCheckStep()));
@@ -931,11 +771,7 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
     }
   }
   if (layer->hasProtrusion()) {  // 5.4.1
-    fprintf(fout,
-            "LAYER %s PROTRUSIONWIDTH %g LENGTH %g WIDTH %g\n",
-            layer->name(),
-            layer->protrusionWidth1(),
-            layer->protrusionLength(),
+    fprintf(fout, "LAYER %s PROTRUSIONWIDTH %g LENGTH %g WIDTH %g\n", layer->name(), layer->protrusionWidth1(), layer->protrusionLength(),
             layer->protrusionWidth2());
   }
   if (layer->hasSpacingNumber()) {
@@ -949,11 +785,7 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
       }
       fprintf(fout, "\n");
       if (layer->hasSpacingAdjacent(i)) {
-        fprintf(fout,
-                "LAYER %s ADJACENTCUTS %d WITHIN %g\n",
-                layer->name(),
-                layer->spacingAdjacentCuts(i),
-                chkNum(layer->spacingAdjacentWithin(i)));
+        fprintf(fout, "LAYER %s ADJACENTCUTS %d WITHIN %g\n", layer->name(), layer->spacingAdjacentCuts(i), chkNum(layer->spacingAdjacentWithin(i)));
       }
       if (layer->hasSpacingAdjacentExcept(i)) {
         fprintf(fout, "LAYER %s EXCEPTSAMEPGNET\n", layer->name());
@@ -994,22 +826,14 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
       } else if (layer->hasSpacingNotchLength(i)) {
         fprintf(fout, "LAYER %s NOTCHLENGTH %g\n", layer->name(), chkNum(layer->spacingNotchLength(i)));
       } else if (layer->hasSpacingEndOfNotchWidth(i)) {
-        fprintf(fout,
-                "LAYER %s ENDOFNOTCHWIDTH %g NOTCHSPACING %g, NOTCHLENGTH %g\n",
-                layer->name(),
-                chkNum(layer->spacingEndOfNotchWidth(i)),
-                chkNum(layer->spacingEndOfNotchSpacing(i)),
-                chkNum(layer->spacingEndOfNotchLength(i)));
+        fprintf(fout, "LAYER %s ENDOFNOTCHWIDTH %g NOTCHSPACING %g, NOTCHLENGTH %g\n", layer->name(), chkNum(layer->spacingEndOfNotchWidth(i)),
+                chkNum(layer->spacingEndOfNotchSpacing(i)), chkNum(layer->spacingEndOfNotchLength(i)));
       }
       if (layer->hasSpacingParallelOverlap(i)) {
         fprintf(fout, "LAYER %s PARALLELOVERLAP\n", layer->name());
       }
       if (layer->hasSpacingEndOfLine(i)) {
-        fprintf(fout,
-                "LAYER %s ENDOFLINE %g WITHIN %g ",
-                layer->name(),
-                chkNum(layer->spacingEolWidth(i)),
-                chkNum(layer->spacingEolWithin(i)));
+        fprintf(fout, "LAYER %s ENDOFLINE %g WITHIN %g ", layer->name(), chkNum(layer->spacingEolWidth(i)), chkNum(layer->spacingEolWithin(i)));
         if (layer->hasSpacingParellelEdge(i)) {
           fprintf(fout, "PARALLELEDGE %g WITHIN %g ", chkNum(layer->spacingParSpace(i)), chkNum(layer->spacingParWithin(i)));
           if (layer->hasSpacingTwoEdges(i)) {
@@ -1024,11 +848,7 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
     fprintf(fout, "LAYER %s SPACINGTABLE ORTHOGONAL\n", layer->name());
     ortho = layer->orthogonal();
     for (i = 0; i < ortho->numOrthogonal(); i++) {
-      fprintf(fout,
-              "LAYER %s SPACINGTABLE ORTHOGONAL WITHIN %g SPACING %g\n",
-              layer->name(),
-              ortho->cutWithin(i),
-              ortho->orthoSpacing(i));
+      fprintf(fout, "LAYER %s SPACINGTABLE ORTHOGONAL WITHIN %g SPACING %g\n", layer->name(), ortho->cutWithin(i), ortho->orthoSpacing(i));
     }
     fprintf(fout, ";\n");
   }
@@ -1116,11 +936,7 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
       fprintf(fout, "LAYER %s %s ANTAREARATIO %g\n", layer->name(), aModel->antennaOxide(), chkNum(aModel->antennaAreaRatio()));
     }
     if (aModel->hasAntennaDiffAreaRatio()) {
-      fprintf(fout,
-              "LAYER %s %s ANTDIFFAREARATIO %g\n",
-              layer->name(),
-              aModel->antennaOxide(),
-              chkNum(aModel->antennaDiffAreaRatio()));
+      fprintf(fout, "LAYER %s %s ANTDIFFAREARATIO %g\n", layer->name(), aModel->antennaOxide(), chkNum(aModel->antennaDiffAreaRatio()));
     } else if (aModel->hasAntennaDiffAreaRatioPWL()) {
       pwl = aModel->antennaDiffAreaRatioPWL();
       fprintf(fout, "LAYER %s %s ANTDIFFAREARATIO PWL", layer->name(), aModel->antennaOxide());
@@ -1130,18 +946,10 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
       fprintf(fout, "\n");
     }
     if (aModel->hasAntennaCumAreaRatio()) {
-      fprintf(fout,
-              "LAYER %s %s ANTCUMAREARATIO %g\n",
-              layer->name(),
-              aModel->antennaOxide(),
-              chkNum(aModel->antennaCumAreaRatio()));
+      fprintf(fout, "LAYER %s %s ANTCUMAREARATIO %g\n", layer->name(), aModel->antennaOxide(), chkNum(aModel->antennaCumAreaRatio()));
     }
     if (aModel->hasAntennaCumDiffAreaRatio()) {
-      fprintf(fout,
-              "LAYER %s %s ANTCUMDIFFAREARATIO %g\n",
-              layer->name(),
-              aModel->antennaOxide(),
-              chkNum(aModel->antennaCumDiffAreaRatio()));
+      fprintf(fout, "LAYER %s %s ANTCUMDIFFAREARATIO %g\n", layer->name(), aModel->antennaOxide(), chkNum(aModel->antennaCumDiffAreaRatio()));
     } else if (aModel->hasAntennaCumDiffAreaRatioPWL()) {
       pwl = aModel->antennaCumDiffAreaRatioPWL();
       fprintf(fout, "LAYER %s %s ANTCUMDIFFAREARATIO PWL", layer->name(), aModel->antennaOxide());
@@ -1158,18 +966,10 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
       fprintf(fout, "\n");
     }
     if (aModel->hasAntennaSideAreaRatio()) {
-      fprintf(fout,
-              "LAYER %s %s ANTSIDEAREARATIO %g\n",
-              layer->name(),
-              aModel->antennaOxide(),
-              chkNum(aModel->antennaSideAreaRatio()));
+      fprintf(fout, "LAYER %s %s ANTSIDEAREARATIO %g\n", layer->name(), aModel->antennaOxide(), chkNum(aModel->antennaSideAreaRatio()));
     }
     if (aModel->hasAntennaDiffSideAreaRatio()) {
-      fprintf(fout,
-              "LAYER %s %s ANTDIFFSIDEAREARATIO %g\n",
-              layer->name(),
-              aModel->antennaOxide(),
-              chkNum(aModel->antennaDiffSideAreaRatio()));
+      fprintf(fout, "LAYER %s %s ANTDIFFSIDEAREARATIO %g\n", layer->name(), aModel->antennaOxide(), chkNum(aModel->antennaDiffSideAreaRatio()));
     } else if (aModel->hasAntennaDiffSideAreaRatioPWL()) {
       pwl = aModel->antennaDiffSideAreaRatioPWL();
       fprintf(fout, "LAYER %s %s ANTDIFFSIDEAREARATIO PWL", layer->name(), aModel->antennaOxide());
@@ -1179,18 +979,10 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
       fprintf(fout, "\n");
     }
     if (aModel->hasAntennaCumSideAreaRatio()) {
-      fprintf(fout,
-              "LAYER %s %s ANTCUMSIDEAREARATIO %g\n",
-              layer->name(),
-              aModel->antennaOxide(),
-              chkNum(aModel->antennaCumSideAreaRatio()));
+      fprintf(fout, "LAYER %s %s ANTCUMSIDEAREARATIO %g\n", layer->name(), aModel->antennaOxide(), chkNum(aModel->antennaCumSideAreaRatio()));
     }
     if (aModel->hasAntennaCumDiffSideAreaRatio()) {
-      fprintf(fout,
-              "LAYER %s %s ANTCUMDIFFSIDEAREARATIO %g\n",
-              layer->name(),
-              aModel->antennaOxide(),
-              chkNum(aModel->antennaCumDiffSideAreaRatio()));
+      fprintf(fout, "LAYER %s %s ANTCUMDIFFSIDEAREARATIO %g\n", layer->name(), aModel->antennaOxide(), chkNum(aModel->antennaCumDiffSideAreaRatio()));
     } else if (aModel->hasAntennaCumDiffSideAreaRatioPWL()) {
       pwl = aModel->antennaCumDiffSideAreaRatioPWL();
       fprintf(fout, "LAYER %s %s ANTCUMDIFFSIDEAREARATIO PWL", layer->name(), aModel->antennaOxide());
@@ -1251,11 +1043,7 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
           fprintf(fout, " TABLEENTRIES");
           for (j = 0; j < density->numTableEntries(); j++) {
             if (k > 4) {
-              fprintf(fout,
-                      "\nLAYER %s ACCURRENTDENSITY %s TABLEENTRIES %g",
-                      layer->name(),
-                      density->type(),
-                      chkNum(density->tableEntry(j)));
+              fprintf(fout, "\nLAYER %s ACCURRENTDENSITY %s TABLEENTRIES %g", layer->name(), density->type(), chkNum(density->tableEntry(j)));
               k = 1;
             } else {
               fprintf(fout, " %g", chkNum(density->tableEntry(j)));
@@ -1321,11 +1109,7 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
     if (spTable->isInfluence()) {
       influence = spTable->influence();
       for (j = 0; j < influence->numInfluenceEntry(); j++) {
-        fprintf(fout,
-                "LAYER %s SPACINGTABLE INFLUENCE WIDTH %g WITHIN %g SPACING %g\n",
-                layer->name(),
-                influence->width(j),
-                influence->distance(j),
+        fprintf(fout, "LAYER %s SPACINGTABLE INFLUENCE WIDTH %g WITHIN %g SPACING %g\n", layer->name(), influence->width(j), influence->distance(j),
                 influence->spacing(j));
       }
     } else if (spTable->isParallel()) {
@@ -1381,7 +1165,7 @@ int layerCB(lefrCallbackType_e c, lefiLayer* layer, lefiUserData ud) {
 // Macro
 int macroCB(lefrCallbackType_e c, lefiMacro* macro, lefiUserData ud) {
   lefiSitePattern* pattern;
-  int              propNum, i, hasPrtSym = 0;
+  int propNum, i, hasPrtSym = 0;
 
   checkType(c);
   if (ud != userData) {
@@ -1431,25 +1215,10 @@ int macroCB(lefrCallbackType_e c, lefiMacro* macro, lefiUserData ud) {
     for (i = 0; i < macro->numSitePattern(); i++) {
       pattern = macro->sitePattern(i);
       if (pattern->hasStepPattern()) {
-        fprintf(fout,
-                "MACRO %s SITE %s %g %g %d DO %g BY %g STEP %g %g\n",
-                macro->name(),
-                pattern->name(),
-                chkNum(pattern->x()),
-                chkNum(pattern->y()),
-                pattern->orient(),
-                chkNum(pattern->xStart()),
-                chkNum(pattern->yStart()),
-                chkNum(pattern->xStep()),
-                chkNum(pattern->yStep()));
+        fprintf(fout, "MACRO %s SITE %s %g %g %d DO %g BY %g STEP %g %g\n", macro->name(), pattern->name(), chkNum(pattern->x()), chkNum(pattern->y()),
+                pattern->orient(), chkNum(pattern->xStart()), chkNum(pattern->yStart()), chkNum(pattern->xStep()), chkNum(pattern->yStep()));
       } else {
-        fprintf(fout,
-                "MACRO %s SITE %s %g %g %d\n",
-                macro->name(),
-                pattern->name(),
-                chkNum(pattern->x()),
-                chkNum(pattern->y()),
-                pattern->orient());
+        fprintf(fout, "MACRO %s SITE %s %g %g %d\n", macro->name(), pattern->name(), chkNum(pattern->x()), chkNum(pattern->y()), pattern->orient());
       }
     }
   }
@@ -1535,10 +1304,10 @@ int noiseMarginCB(lefrCallbackType_e c, lefiNoiseMargin* margin, lefiUserData ud
 
 // NoiseTable
 int noiseTableCB(lefrCallbackType_e c, lefiNoiseTable* table, lefiUserData ud) {
-  int                  i, j, k, l;
-  lefiNoiseEdge*       edge;
+  int i, j, k, l;
+  lefiNoiseEdge* edge;
   lefiNoiseResistance* resist;
-  lefiNoiseVictim*     victim;
+  lefiNoiseVictim* victim;
 
   checkType(c);
   if (ud != userData) {
@@ -1557,19 +1326,11 @@ int noiseTableCB(lefrCallbackType_e c, lefiNoiseTable* table, lefiUserData ud) {
           for (k = 0; k < resist->numVictims(); k++) {
             victim = resist->victim(k);
             if (victim->length() > 0) {
-              fprintf(fout,
-                      "CROSSTALK NOISETABLE %d RESISTANCE %g VICTIMLENGTH % g\n",
-                      table->num(),
-                      chkNum(resist->num(j)),
-                      chkNum(victim->length()));
+              fprintf(fout, "CROSSTALK NOISETABLE %d RESISTANCE %g VICTIMLENGTH % g\n", table->num(), chkNum(resist->num(j)), chkNum(victim->length()));
             }
             for (l = 0; l < victim->numNoises(); l++) {
-              fprintf(fout,
-                      "CROSSTALK NOISETABLE %d RESISTANCE %g VICTIMLENGT %g NOISEFACTOR %g\n",
-                      table->num(),
-                      chkNum(resist->num(j)),
-                      chkNum(victim->length()),
-                      chkNum(victim->noise(l)));
+              fprintf(fout, "CROSSTALK NOISETABLE %d RESISTANCE %g VICTIMLENGT %g NOISEFACTOR %g\n", table->num(), chkNum(resist->num(j)),
+                      chkNum(victim->length()), chkNum(victim->noise(l)));
             }
           }
         }
@@ -1581,10 +1342,10 @@ int noiseTableCB(lefrCallbackType_e c, lefiNoiseTable* table, lefiUserData ud) {
 
 // Nondefault
 int nonDefaultCB(lefrCallbackType_e c, lefiNonDefault* def, lefiUserData ud) {
-  int          i;
-  lefiVia*     via;
+  int i;
+  lefiVia* via;
   lefiSpacing* spacing;
-  char         defName[1024];
+  char defName[1024];
 
   checkType(c);
   if (ud != userData) {
@@ -1688,8 +1449,8 @@ int obstructionCB(lefrCallbackType_e c, lefiObstruction* obs, lefiUserData ud) {
 
 // Pin
 int pinCB(lefrCallbackType_e c, lefiPin* pin, lefiUserData ud) {
-  int                  numPorts, i, j;
-  lefiGeometries*      geometry;
+  int numPorts, i, j;
+  lefiGeometries* geometry;
   lefiPinAntennaModel* aModel;
 
   checkType(c);
@@ -1698,20 +1459,10 @@ int pinCB(lefrCallbackType_e c, lefiPin* pin, lefiUserData ud) {
   }
   if (pin->hasForeign()) {
     if (pin->hasForeignOrient()) {
-      fprintf(fout,
-              "PIN %s FOREIGN %s STRUCTURE %g %g %s\n",
-              pin->name(),
-              pin->foreignName(),
-              chkNum(pin->foreignX()),
-              chkNum(pin->foreignY()),
+      fprintf(fout, "PIN %s FOREIGN %s STRUCTURE %g %g %s\n", pin->name(), pin->foreignName(), chkNum(pin->foreignX()), chkNum(pin->foreignY()),
               lefiOrientStr(pin->foreignOrient()));
     } else if (pin->hasForeignPoint()) {
-      fprintf(fout,
-              "PIN %s FOREIGN %s STRUCTURE %g %g",
-              pin->name(),
-              pin->foreignName(),
-              chkNum(pin->foreignX()),
-              chkNum(pin->foreignY()));
+      fprintf(fout, "PIN %s FOREIGN %s STRUCTURE %g %g", pin->name(), pin->foreignName(), chkNum(pin->foreignX()), chkNum(pin->foreignY()));
     } else {
       fprintf(fout, "PIN %s FOREIGN %s\n", pin->name(), pin->foreignName());
     }
@@ -1735,11 +1486,7 @@ int pinCB(lefrCallbackType_e c, lefiPin* pin, lefiUserData ud) {
     fprintf(fout, "PIN %s OUTPUTNOISEMARGIN %g %g\n", pin->name(), chkNum(pin->outMarginHigh()), chkNum(pin->outMarginLow()));
   }
   if (pin->hasOutResistance()) {
-    fprintf(fout,
-            "PIN %s OUTPUTRESISTANCE %g %g\n",
-            pin->name(),
-            chkNum(pin->outResistanceHigh()),
-            chkNum(pin->outResistanceLow()));
+    fprintf(fout, "PIN %s OUTPUTRESISTANCE %g %g\n", pin->name(), chkNum(pin->outResistanceHigh()), chkNum(pin->outResistanceLow()));
   }
   if (pin->hasInMargin()) {
     fprintf(fout, "PIN %s INPUTNOISEMARGIN %g %g\n", pin->name(), chkNum(pin->inMarginHigh()), chkNum(pin->inMarginLow()));
@@ -1955,14 +1702,7 @@ int densityCB(lefrCallbackType_e c, lefiDensity* density, lefiUserData ud) {
   for (int i = 0; i < density->numLayer(); i++) {
     for (int j = 0; j < density->numRects(i); j++) {
       rect = density->getRect(i, j);
-      fprintf(fout,
-              "DENSITY LAYER %s RECT %g %g %g %g %g\n",
-              density->layerName(i),
-              rect.xl,
-              rect.yl,
-              rect.xh,
-              rect.yh,
-              density->densityValue(i, j));
+      fprintf(fout, "DENSITY LAYER %s RECT %g %g %g %g %g\n", density->layerName(i), rect.xl, rect.yl, rect.xh, rect.yh, density->densityValue(i, j));
     }
   }
   return 0;
@@ -2061,33 +1801,17 @@ int timingCB(lefrCallbackType_e c, lefiTiming* timing, lefiUserData ud) {
   for (i = 0; i < timing->numToPins(); i++) {
     fprintf(fout, "TIMING TOPIN %s\n", timing->toPin(i));
   }
-  fprintf(fout,
-          "TIMING RISE SLEW1 %g %g %g %g\n",
-          chkNum(timing->riseSlewOne()),
-          chkNum(timing->riseSlewTwo()),
-          chkNum(timing->riseSlewThree()),
+  fprintf(fout, "TIMING RISE SLEW1 %g %g %g %g\n", chkNum(timing->riseSlewOne()), chkNum(timing->riseSlewTwo()), chkNum(timing->riseSlewThree()),
           chkNum(timing->riseSlewFour()));
   if (timing->hasRiseSlew2()) {
-    fprintf(fout,
-            "TIMING RISE SLEW2 %g %g %g\n",
-            chkNum(timing->riseSlewFive()),
-            chkNum(timing->riseSlewSix()),
-            chkNum(timing->riseSlewSeven()));
+    fprintf(fout, "TIMING RISE SLEW2 %g %g %g\n", chkNum(timing->riseSlewFive()), chkNum(timing->riseSlewSix()), chkNum(timing->riseSlewSeven()));
   }
   if (timing->hasFallSlew()) {
-    fprintf(fout,
-            "TIMING FALL SLEW1 %g %g %g %g\n",
-            chkNum(timing->fallSlewOne()),
-            chkNum(timing->fallSlewTwo()),
-            chkNum(timing->fallSlewThree()),
+    fprintf(fout, "TIMING FALL SLEW1 %g %g %g %g\n", chkNum(timing->fallSlewOne()), chkNum(timing->fallSlewTwo()), chkNum(timing->fallSlewThree()),
             chkNum(timing->fallSlewFour()));
   }
   if (timing->hasFallSlew2()) {
-    fprintf(fout,
-            "TIMING FALL SLEW2 %g %g %g\n",
-            chkNum(timing->fallSlewFive()),
-            chkNum(timing->fallSlewSix()),
-            chkNum(timing->riseSlewSeven()));
+    fprintf(fout, "TIMING FALL SLEW2 %g %g %g\n", chkNum(timing->fallSlewFive()), chkNum(timing->fallSlewSix()), chkNum(timing->riseSlewSeven()));
   }
   if (timing->hasRiseIntrinsic()) {
     fprintf(fout, "TIMING RISE INTRINSIC %g %g\n", chkNum(timing->riseIntrinsicOne()), chkNum(timing->riseIntrinsicTwo()));
@@ -2194,7 +1918,7 @@ int viaCB(lefrCallbackType_e c, lefiVia* via, lefiUserData ud) {
 
 // Viarule
 int viaRuleCB(lefrCallbackType_e c, lefiViaRule* viaRule, lefiUserData ud) {
-  int               numLayers, numVias, i;
+  int numLayers, numVias, i;
   lefiViaRuleLayer* vLayer;
 
   checkType(c);
@@ -2253,7 +1977,7 @@ int viaRuleCB(lefrCallbackType_e c, lefiViaRule* viaRule, lefiUserData ud) {
 
 int diffLefReadFile(char* inFile, char* outFile) {
   FILE* f;
-  int   res;
+  int res;
 
   userData = (void*)0x01020304;
   lefrInit();

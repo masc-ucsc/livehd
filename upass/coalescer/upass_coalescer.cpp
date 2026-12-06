@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_coalescer.hpp"
 
@@ -17,8 +17,7 @@
 
 // Registered once here (not in the header) to avoid duplicate-registration
 // errors when multiple TUs include upass_coalescer.hpp.
-static upass::uPass_plugin plugin_coalescer("coalescer", upass::uPass_wrapper<uPass_coalescer>::get_upass,
-                                            {"constprop", "bitwidth"});
+static upass::uPass_plugin plugin_coalescer("coalescer", upass::uPass_wrapper<uPass_coalescer>::get_upass, {"constprop", "bitwidth"});
 
 void uPass_coalescer::set_options(const upass::Options_map& opts) {
   auto it = opts.find("coalescer");
@@ -32,7 +31,7 @@ void uPass_coalescer::set_options(const upass::Options_map& opts) {
   if (str_tools::ascii_fold(it->second) == "auto") {
     return;
   }
-  enabled        = str_tools::option_is_true(it->second);
+  enabled = str_tools::option_is_true(it->second);
   enabled_forced = true;
 }
 
@@ -97,7 +96,7 @@ void uPass_coalescer::prescan_repeat_writes() {
   // genuine repeat-write is never missed (missing one would silently drop a
   // real DSE). Iterative walk to avoid deep recursion on large units.
   absl::flat_hash_map<std::string_view, int> cnt;
-  std::vector<Lnast_nid>                     stack{ln->get_root()};
+  std::vector<Lnast_nid> stack{ln->get_root()};
   while (!stack.empty()) {
     const Lnast_nid nid = stack.back();
     stack.pop_back();
@@ -155,7 +154,7 @@ void uPass_coalescer::handle_op() {
   }
 
   std::string lhs_text;
-  bool        lhs_is_ref = false;
+  bool lhs_is_ref = false;
 
   // Walk children. Child 0 is the LHS (a ref). Subsequent children are
   // operands; each `ref` operand is a read of that name and triggers a
@@ -172,12 +171,12 @@ void uPass_coalescer::handle_op() {
 
   while (move_to_sibling()) {
     if (is_type(Lnast_ntype::Lnast_ntype_ref)) {
-      auto             ref_text = current_text();
-      std::string_view key      = strip_io_prefix(ref_text);
+      auto ref_text = current_text();
+      std::string_view key = strip_io_prefix(ref_text);
       // Fast path: most refs have no pending entry — probe by string_view
       // (absl's transparent hashing skips the std::string allocation).
       // Avoids one allocation per ref read on the bulk-arithmetic loop.
-      auto             p        = pending.find(ref_text);
+      auto p = pending.find(ref_text);
       if (p == pending.end() && key != ref_text) {
         p = pending.find(key);
       }
@@ -264,15 +263,9 @@ void uPass_coalescer::end_run() {
   std::print(stderr,
              "uPass stats [coalescer]: parked={} dse_dropped={} flushed={} flush_all_calls={} flush_all_keys={} (avg "
              "pending {:.1f}) unit={} timecheck_off={} enabled={}\n",
-             stat_parked,
-             stat_dse_dropped,
-             stat_flushed,
-             stat_flush_all_calls,
-             stat_flush_all_keys,
+             stat_parked, stat_dse_dropped, stat_flushed, stat_flush_all_calls, stat_flush_all_keys,
              stat_flush_all_calls > 0 ? static_cast<double>(stat_flush_all_keys) / static_cast<double>(stat_flush_all_calls) : 0.0,
-             ln ? ln->get_top_module_name() : "<null>",
-             ln && ln->is_timecheck_off(),
-             enabled);
+             ln ? ln->get_top_module_name() : "<null>", ln && ln->is_timecheck_off(), enabled);
 }
 
 bool uPass_coalescer::flush_one(const std::string& name) {

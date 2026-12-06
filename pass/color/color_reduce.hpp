@@ -1,5 +1,4 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for
-// details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // pass.color `reduce`: find small combinational subgraphs that repeat across
@@ -46,16 +45,16 @@
 namespace livehd::color {
 
 struct Reduce_opts {
-  uint64_t min_count      = 3;  // occurrences a pattern needs before extraction
+  uint64_t min_count = 3;  // occurrences a pattern needs before extraction
   // 3, not 4: the canonical unrolled-loop residue is a compare/select/mask
   // TRIPLE (Eq -> Mux -> And); the text-profit guard rejects any small cone
   // whose instance would out-line its statements.
-  uint64_t min_nodes      = 3;  // smallest cone (in nodes) worth considering
+  uint64_t min_nodes = 3;  // smallest cone (in nodes) worth considering
   // Split a maximal fanout-free cone into disjoint sub-cones no larger than
   // this many nodes before bucketing. 0 preserves the maximal-cone behavior.
   // This exposes repeated internal blocks hidden inside large, globally unique
   // unrolled cones while retaining the single-output splice invariant.
-  uint64_t max_nodes      = 0;
+  uint64_t max_nodes = 0;
   // Refuse a shared body whose summed mappable gate-equivalent estimate is
   // above this ceiling.  Node count alone misses tiny, extremely wide
   // arithmetic cones. 0 disables the guard; explicitly recognized wide-shift
@@ -66,24 +65,24 @@ struct Reduce_opts {
   // minus the ports+2 lines an instance costs). 0 = guard off. Inert here by
   // the Color_opts convention: the shipped policy (1) lives on the pass.color
   // label, so a direct caller or unit test gets the raw algorithm.
-  uint64_t min_win        = 0;
-  bool     verbose        = false;
+  uint64_t min_win = 0;
+  bool verbose = false;
 };
 
 struct Reduce_stats {
-  uint64_t defs_scanned        = 0;
+  uint64_t defs_scanned = 0;
   uint64_t defs_skipped_seeded = 0;  // block-attr seeded defs are left alone
-  uint64_t cones               = 0;  // candidate cones meeting the floor
-  uint64_t patterns            = 0;  // pattern defs extracted (or reused)
-  uint64_t occurrences         = 0;  // sites replaced by a pattern instance
-  uint64_t nodes_deleted       = 0;  // cone members + consts they orphaned
-  uint64_t nodes_created       = 0;  // pattern-body nodes + instance Subs
-  uint64_t verify_dropped      = 0;  // digest-equal cones the exact walk rejected
-  uint64_t port_heavy_skipped  = 0;  // buckets skipped: interface dwarfs body
-  uint64_t oversize_skipped    = 0;  // buckets skipped: projected mapping cost
-  uint64_t dup_edge_skipped    = 0;  // cones refused: parallel duplicate edge
-  uint64_t reuse_refused       = 0;  // rerun buckets refused: fragile port binding
-  uint64_t promoted_consts     = 0;  // const slots promoted to input ports
+  uint64_t cones = 0;                // candidate cones meeting the floor
+  uint64_t patterns = 0;             // pattern defs extracted (or reused)
+  uint64_t occurrences = 0;          // sites replaced by a pattern instance
+  uint64_t nodes_deleted = 0;        // cone members + consts they orphaned
+  uint64_t nodes_created = 0;        // pattern-body nodes + instance Subs
+  uint64_t verify_dropped = 0;       // digest-equal cones the exact walk rejected
+  uint64_t port_heavy_skipped = 0;   // buckets skipped: interface dwarfs body
+  uint64_t oversize_skipped = 0;     // buckets skipped: projected mapping cost
+  uint64_t dup_edge_skipped = 0;     // cones refused: parallel duplicate edge
+  uint64_t reuse_refused = 0;        // rerun buckets refused: fragile port binding
+  uint64_t promoted_consts = 0;      // const slots promoted to input ports
 };
 
 // True for a def name this pass MINTED: `pat_` + the 32 hex digits of the

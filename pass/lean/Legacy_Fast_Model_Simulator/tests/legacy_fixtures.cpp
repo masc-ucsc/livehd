@@ -38,7 +38,7 @@ int main(int argc, char** argv) {
   };
   for (const auto& [name, op] : ops) {
     const auto top = "tiny_" + name;
-    auto       io  = lib.create_io(top);
+    auto io = lib.create_io(top);
     io->add_input("a", 1);
     io->set_bits("a", 8);
     io->add_output("y", 1);
@@ -51,8 +51,7 @@ int main(int argc, char** argv) {
     }
     auto n = create_typed_node(*g, op);
     set_bits(n.create_driver_pin(0), width);
-    auto constant
-        = [&](int port, int value) { create_const(*g, *Dlop::create_integer(value)).connect_sink(n.create_sink_pin(port)); };
+    auto constant = [&](int port, int value) { create_const(*g, *Dlop::create_integer(value)).connect_sink(n.create_sink_pin(port)); };
     if (op == Ntype_op::Mux) {
       constant(0, 1);
       g->get_input_pin("a").connect_sink(n.create_sink_pin(1));
@@ -75,7 +74,7 @@ int main(int argc, char** argv) {
   }
   for (const std::string kind : {"reset", "async", "active_low", "nonzero", "negedge", "pipeline"}) {
     const auto top = "tiny_" + kind;
-    auto       io  = lib.create_io(top);
+    auto io = lib.create_io(top);
     for (const auto& [name, port] : std::vector<std::pair<std::string, int>>{
              {"rst", 1},
              { "en", 2}
@@ -92,7 +91,7 @@ int main(int argc, char** argv) {
     }
     auto f = create_typed_node(*g, Ntype_op::Flop);
     set_bits(f.create_driver_pin(0), 8);
-    auto pin    = [&](std::string_view name) { return f.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, name)); };
+    auto pin = [&](std::string_view name) { return f.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, name)); };
     auto policy = [&](std::string_view name, int value) { create_const(*g, *Dlop::create_integer(value)).connect_sink(pin(name)); };
     policy("din", 12);
     policy("initial", kind == "nonzero" ? 7 : 0);
@@ -105,22 +104,10 @@ int main(int argc, char** argv) {
     f.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
     std::cout << top << '\n';
   }
-  for (const std::string kind : {"ram",
-                                 "sync_ram",
-                                 "byte_ram",
-                                 "forward_ram",
-                                 "rom",
-                                 "sync_rom",
-                                 "ram_init",
-                                 "whole_array",
-                                 "undef",
-                                 "unknown_fwd",
-                                 "bad_type",
-                                 "bad_wensize",
-                                 "array_init",
-                                 "dynamic_init"}) {
+  for (const std::string kind : {"ram", "sync_ram", "byte_ram", "forward_ram", "rom", "sync_rom", "ram_init", "whole_array", "undef", "unknown_fwd", "bad_type",
+                                 "bad_wensize", "array_init", "dynamic_init"}) {
     const auto top = "tiny_" + kind;
-    auto       io  = lib.create_io(top);
+    auto io = lib.create_io(top);
     io->add_input("addr", 1);
     io->set_bits("addr", 2);
     io->add_input("en", 2);
@@ -134,12 +121,8 @@ int main(int argc, char** argv) {
     }
     auto m = create_typed_node(*g, Ntype_op::Memory);
     set_bits(m.create_driver_pin(0), 8);
-    auto pin = [&](std::string_view name, int port = 0) {
-      return m.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name) + port * 16);
-    };
-    auto policy = [&](std::string_view name, int value, int port = 0) {
-      create_const(*g, *Dlop::create_integer(value)).connect_sink(pin(name, port));
-    };
+    auto pin = [&](std::string_view name, int port = 0) { return m.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, name) + port * 16); };
+    auto policy = [&](std::string_view name, int value, int port = 0) { create_const(*g, *Dlop::create_integer(value)).connect_sink(pin(name, port)); };
     const bool immutable = kind == "rom" || kind == "sync_rom" || kind == "array_init" || kind == "dynamic_init";
     policy("bits", 8);
     policy("size", 4);

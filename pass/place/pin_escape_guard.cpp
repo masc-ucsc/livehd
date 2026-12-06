@@ -12,9 +12,9 @@
 
 namespace livehd::placement {
 namespace ph = physical;
-Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorplan& frame, const ph::Routing_occupancy& occupancy,
-                                   size_t access_budget, const std::function<void()>& checkpoint, ph::Pin_access_layers layers,
-                                   const ph::Signal_metal_rules* rules, bool protect_supply_access)
+Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorplan& frame, const ph::Routing_occupancy& occupancy, size_t access_budget,
+                                   const std::function<void()>& checkpoint, ph::Pin_access_layers layers, const ph::Signal_metal_rules* rules,
+                                   bool protect_supply_access)
     : layers_(std::move(layers))
     , owned_rules_(rules ? nullptr : std::make_unique<ph::Signal_metal_rules>(tech, frame))
     , rules_(rules ? *rules : *owned_rules_)
@@ -22,12 +22,12 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     , index_(frame.dbu)
     , uncertain_index_(frame.dbu) {
   const auto clearance = rules_.clearance(layers_.escape);
-  const auto cut       = tech.cut_layers.find(layers_.cut);
+  const auto cut = tech.cut_layers.find(layers_.cut);
   if (!clearance || cut == tech.cut_layers.end()) {
     incomplete_reason_ = "unsupported pin escape stack";
     return;
   }
-  metal_clearance_       = *clearance;
+  metal_clearance_ = *clearance;
   const auto cut_spacing = ph::unqualified_cut_spacing(cut->second, frame.dbu);
   if (!cut_spacing) {
     throw std::invalid_argument("invalid pin escape cut clearance");
@@ -62,16 +62,16 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     }
   }
   for (const auto& [name, layer] : tech.layers) {
-    const auto   spacing   = rules_.clearance(name);
-    const double base      = spacing ? std::ceil(*spacing + via_reach[name]) : -1;
+    const auto spacing = rules_.clearance(name);
+    const double base = spacing ? std::ceil(*spacing + via_reach[name]) : -1;
     // The lower landing stays inside the existing pin metal. Only the escape
     // layer needs a three-width extension, along its preferred direction.
     const double extension = name == layers_.escape ? std::ceil(3 * layer.width * frame.dbu) : 0;
     if (!std::isfinite(base) || base < 0 || !std::isfinite(extension) || extension < 0 || base + extension > INT32_MAX) {
       uncertainty_margin_[name] = {-1, -1};
     } else {
-      uncertainty_margin_[name] = {int64_t(base + (layer.direction == "HORIZONTAL" ? extension : 0)),
-                                   int64_t(base + (layer.direction == "VERTICAL" ? extension : 0))};
+      uncertainty_margin_[name]
+          = {int64_t(base + (layer.direction == "HORIZONTAL" ? extension : 0)), int64_t(base + (layer.direction == "VERTICAL" ? extension : 0))};
     }
   }
   for (const auto& [name, layer] : tech.cut_layers) {
@@ -84,7 +84,7 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     bool supported = layer.unsupported.empty() && layer.properties.empty();
     if (!supported || !layer.qualified_spacing.empty() || layer.array_spacing || !layer.orthogonal_spacing.empty()) {
       try {
-        margin    = std::max(margin, via_reach[name] + double(ph::signal_cut_spacing(layer, frame.dbu)));
+        margin = std::max(margin, via_reach[name] + double(ph::signal_cut_spacing(layer, frame.dbu)));
         supported = true;
       } catch (const std::invalid_argument&) {
         supported = false;
@@ -108,27 +108,25 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     if (use != "CLOCK" && use != "POWER" && use != "GROUND" && net.use != "CLOCK" && net.use != "POWER" && net.use != "GROUND") {
       return;
     }
-    const auto& m     = master->second;
+    const auto& m = master->second;
     const auto& place = cell.place;
-    ph::Rect    bounds{0, 0, m.width, m.height};
+    ph::Rect bounds{0, 0, m.width, m.height};
     // Rectangular supply rails have a known physical footprint even when the
     // signal via-access algorithm cannot enumerate them. Reserve that footprint
     // plus the conservative escape/via margin, not the entire standard cell.
     if ((use == "POWER" || use == "GROUND") && !pin->second.shapes.empty()
         && std::all_of(pin->second.shapes.begin(), pin->second.shapes.end(), [&](const auto& shape) {
              const auto& r = shape.rect;
-             return tech.layers.contains(shape.layer) && std::isfinite(r.xl) && std::isfinite(r.yl) && std::isfinite(r.xh)
-                    && std::isfinite(r.yh) && r.xl < r.xh && r.yl < r.yh;
+             return tech.layers.contains(shape.layer) && std::isfinite(r.xl) && std::isfinite(r.yl) && std::isfinite(r.xh) && std::isfinite(r.yh) && r.xl < r.xh
+                    && r.yl < r.yh;
            })) {
       bounds = pin->second.shapes.front().rect.translated(m.origin_x, m.origin_y);
     }
     for (const auto& shape : pin->second.shapes) {
       bounds = bounds.hull(shape.rect.translated(m.origin_x, m.origin_y));
     }
-    const auto     local = ph::orient_rect(bounds, m.width, m.height, place.orientation);
-    const ph::Rect region{std::floor(place.x + local.xl * frame.dbu),
-                          std::floor(place.y + local.yl * frame.dbu),
-                          std::ceil(place.x + local.xh * frame.dbu),
+    const auto local = ph::orient_rect(bounds, m.width, m.height, place.orientation);
+    const ph::Rect region{std::floor(place.x + local.xl * frame.dbu), std::floor(place.y + local.yl * frame.dbu), std::ceil(place.x + local.xh * frame.dbu),
                           std::ceil(place.y + local.yh * frame.dbu)};
     for (auto v : {region.xl, region.yl, region.xh, region.yh}) {
       if (!std::isfinite(v) || std::abs(v) > INT32_MAX) {
@@ -152,20 +150,20 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     });
     uncertain_labels_.push_back(cell.name + ":" + pin_name);
   };
-  ph::Route_components                          components(frame);
-  std::map<std::string, size_t>                 group_ids;
+  ph::Route_components components(frame);
+  std::map<std::string, size_t> group_ids;
   // Access is a physical property, including pins absent from signal NETS.
   // Retain only connection lists here; never copy the potentially large PG wires.
-  std::vector<ph::Net>                          pending;
+  std::vector<ph::Net> pending;
   std::set<std::pair<std::string, std::string>> connected;
-  const auto                                    collect = [&](const ph::Net& net, bool special) {
+  const auto collect = [&](const ph::Net& net, bool special) {
     if (checkpoint) {
       checkpoint();
     }
     const bool complete = !special && !net.wires.empty() && ph::check_route_connectivity(tech, frame, net, &components).connected;
-    ph::Net    item;
-    item.name      = net.name;
-    item.use       = net.use;
+    ph::Net item;
+    item.name = net.name;
+    item.use = net.use;
     const auto add = [&](const std::string& instance, const std::string& pin) {
       connected.emplace(instance, pin);
       if (!complete) {
@@ -231,24 +229,23 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
       // A supply pin already touching decoded same-net metal has a physical
       // attachment. Do not confuse its own LEF rectangle in occupancy with a
       // connection, or require a second hypothetical via through the PG cuts.
-      const auto master          = tech.macros.find(cell->second->macro);
+      const auto master = tech.macros.find(cell->second->macro);
       if (!protect_supply_access) {
         const bool supply_net = net.use == "POWER" || net.use == "GROUND";
-        bool       supply_pin = false;
+        bool supply_pin = false;
         if (master != tech.macros.end()) {
           const auto pin = master->second.pins.find(connection.pin);
-          supply_pin     = pin != master->second.pins.end() && (pin->second.use == "POWER" || pin->second.use == "GROUND");
+          supply_pin = pin != master->second.pins.end() && (pin->second.use == "POWER" || pin->second.use == "GROUND");
         }
         if (supply_net || supply_pin) {
           continue;
         }
       }
-      bool       supply_attached = false;
-      if (!net.name.empty() && master != tech.macros.end() && !master->second.virtual_proxy
-          && cell->second->place.status != ph::Status::UNPLACED) {
+      bool supply_attached = false;
+      if (!net.name.empty() && master != tech.macros.end() && !master->second.virtual_proxy && cell->second->place.status != ph::Status::UNPLACED) {
         const auto pin = master->second.pins.find(connection.pin);
         if (pin != master->second.pins.end() && (pin->second.use == "POWER" || pin->second.use == "GROUND")) {
-          const auto& m     = master->second;
+          const auto& m = master->second;
           const auto& place = cell->second->place;
           for (const auto& shape : pin->second.shapes) {
             if (!tech.layers.contains(shape.layer)) {
@@ -277,15 +274,7 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
       if (supply_attached) {
         continue;
       }
-      const auto access = ph::enumerate_pin_access(tech,
-                                                   frame,
-                                                   *cell->second,
-                                                   connection.pin,
-                                                   occupancy,
-                                                   rules_,
-                                                   access_budget,
-                                                   net.name,
-                                                   layers_);
+      const auto access = ph::enumerate_pin_access(tech, frame, *cell->second, connection.pin, occupancy, rules_, access_budget, net.name, layers_);
       if (access.points.empty()) {
         reserve_unknown(*cell->second, net, connection.pin);
         if (access.exhausted && incomplete_reason_.empty()) {
@@ -293,7 +282,7 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
         }
         continue;
       }
-      const size_t pin_id    = pins_.size();
+      const size_t pin_id = pins_.size();
       auto [group, inserted] = group_ids.try_emplace(connection.instance, groups_.size());
       if (inserted) {
         groups_.emplace_back();
@@ -311,14 +300,12 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
           via->second = ph::via_geometry(tech, frame, {point.via});
         }
         const auto& shapes = via->second;
-        const auto  via_cut
-            = std::find_if(shapes.begin(), shapes.end(), [&](const auto& shape) { return shape.layer == layers_.cut; });
+        const auto via_cut = std::find_if(shapes.begin(), shapes.end(), [&](const auto& shape) { return shape.layer == layers_.cut; });
         if (via_cut == shapes.end()) {
           throw std::logic_error("pin escape has no " + layers_.cut + " cut");
         }
         const ph::Shape shape{via_cut->layer, via_cut->rect.translated(point.x, point.y)};
-        const auto      upper
-            = std::find_if(shapes.begin(), shapes.end(), [&](const auto& item) { return item.layer == layers_.escape; });
+        const auto upper = std::find_if(shapes.begin(), shapes.end(), [&](const auto& item) { return item.layer == layers_.escape; });
         if (upper == shapes.end()) {
           throw std::logic_error("pin escape has no " + layers_.escape + " landing");
         }
@@ -326,13 +313,12 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
         // OpenROAD's standard-cell access check requires a preferred-direction
         // escape three wire widths long, with a half-width end cap. Preserve
         // either direction independently; blocking one must not retire both.
-        const auto& layer  = tech.layers.at(layers_.escape);
-        const auto  width  = std::llround(layer.width * frame.dbu);
-        const auto  half   = width / 2;
+        const auto& layer = tech.layers.at(layers_.escape);
+        const auto width = std::llround(layer.width * frame.dbu);
+        const auto half = width / 2;
         for (int direction : {-1, 1}) {
           ph::Shape probe{
-              layers_.escape,
-              {double(point.x - half), double(point.y - half), double(point.x + half), double(point.y + half)}
+              layers_.escape, {double(point.x - half), double(point.y - half), double(point.x + half), double(point.y + half)}
           };
           if (layer.direction == "HORIZONTAL") {
             probe.rect.xl = direction < 0 ? point.x - 3 * width - half : point.x;
@@ -389,8 +375,7 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     }));
   }
 }
-bool Pin_escape_guard::compatible(size_t group, const std::set<size_t>& blocked, const std::string& retiring,
-                                  const std::function<bool()>& expired) const {
+bool Pin_escape_guard::compatible(size_t group, const std::set<size_t>& blocked, const std::string& retiring, const std::function<bool()>& expired) const {
   std::vector<std::vector<size_t>> choices;
   for (auto pin_id : groups_.at(group)) {
     const auto& pin = pins_[pin_id];
@@ -419,8 +404,8 @@ bool Pin_escape_guard::compatible(size_t group, const std::set<size_t>& blocked,
   }
   std::sort(choices.begin(), choices.end(), [](const auto& a, const auto& b) { return a.size() < b.size(); });
   std::vector<size_t> chosen;
-  size_t              examined = 0;
-  const auto          search   = [&](auto&& self, size_t depth) -> bool {
+  size_t examined = 0;
+  const auto search = [&](auto&& self, size_t depth) -> bool {
     if (depth == choices.size()) {
       return true;
     }
@@ -429,10 +414,10 @@ bool Pin_escape_guard::compatible(size_t group, const std::set<size_t>& blocked,
         return false;
       }
       const auto& point = points_[id];
-      bool        legal = true;
+      bool legal = true;
       for (auto other_id : chosen) {
-        const auto& other    = points_[other_id];
-        const bool  same_net = !pins_[point.pin].net.empty() && pins_[point.pin].net == pins_[other.pin].net;
+        const auto& other = points_[other_id];
+        const bool same_net = !pins_[point.pin].net.empty() && pins_[point.pin].net == pins_[other.pin].net;
         if (same_net && point.cut.rect == other.cut.rect) {
           continue;
         }
@@ -455,12 +440,11 @@ bool Pin_escape_guard::compatible(size_t group, const std::set<size_t>& blocked,
   };
   return search(search, 0);
 }
-Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, const std::string& net,
-                                         const std::function<bool()>& expired) const {
+Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, const std::string& net, const std::function<bool()>& expired) const {
   Pin_escape_trial out;
-  out.owner      = this;
+  out.owner = this;
   out.generation = generation_;
-  out.net        = net;
+  out.net = net;
   if (!incomplete_reason_.empty()) {
     out.reason = incomplete_reason_;
     return out;
@@ -469,7 +453,7 @@ Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, c
     out.reason = "net work budget";
     return out;
   }
-  std::set<size_t>         blocked;
+  std::set<size_t> blocked;
   std::map<size_t, size_t> lost;
   for (const auto& shape : shapes) {
     if (expired && expired()) {
@@ -487,9 +471,9 @@ Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, c
           out.reason = "net work budget";
           return out;
         }
-        const auto  region = uncertain_index_.at(id);
-        const auto& r      = region.shape.rect;
-        const auto& q      = shape.rect;
+        const auto region = uncertain_index_.at(id);
+        const auto& r = region.shape.rect;
+        const auto& q = shape.rect;
         if (r.xl > q.xh + margin->second.first || r.xh < q.xl - margin->second.first || r.yl > q.yh + margin->second.second
             || r.yh < q.yl - margin->second.second) {
           continue;
@@ -511,9 +495,9 @@ Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, c
         out.reason = "net work budget";
         return out;
       }
-      const auto  id    = indexed_points_.at(index);
+      const auto id = indexed_points_.at(index);
       const auto& point = points_.at(id);
-      const auto& pin   = pins_.at(point.pin);
+      const auto& pin = pins_.at(point.pin);
       if (!point.active || routed_.contains(pin.net) || blocked.contains(id)) {
         continue;
       }
@@ -522,8 +506,7 @@ Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, c
         // OpenROAD also checks whole-cell patterns using bare via landings.
         // Their shorter ends may violate EOL rules even when the extended
         // escape used by individual pin access clears the same fixed trace.
-        collides = !rules_.spacing(point.escape, shape).legal || !rules_.spacing(point.landing, shape).legal
-                   || !rules_.spacing(point.probe, shape).legal;
+        collides = !rules_.spacing(point.escape, shape).legal || !rules_.spacing(point.landing, shape).legal || !rules_.spacing(point.probe, shape).legal;
       } else {
         collides = ph::violates_cut_spacing(point.cut.rect, shape.rect, cut_clearance_, clearance_measure_);
       }
@@ -556,20 +539,19 @@ Pin_escape_guard::Cost Pin_escape_guard::cost(const ph::Shape& shape, const std:
   if (!incomplete_reason_.empty() || (shape.layer != layers_.escape && shape.layer != layers_.cut)) {
     return out;
   }
-  const auto               clearance = shape.layer == layers_.escape ? metal_clearance_ : cut_clearance_;
+  const auto clearance = shape.layer == layers_.escape ? metal_clearance_ : cut_clearance_;
   std::map<size_t, size_t> lost;
-  std::set<size_t>         examined;
+  std::set<size_t> examined;
   for (const auto index : index_.query(shape.layer, shape.rect, clearance, net)) {
-    const auto  id    = indexed_points_.at(index);
+    const auto id = indexed_points_.at(index);
     const auto& point = points_.at(id);
-    const auto& pin   = pins_.at(point.pin);
+    const auto& pin = pins_.at(point.pin);
     if (!point.active || routed_.contains(pin.net) || !examined.insert(id).second) {
       continue;
     }
-    const bool collides = shape.layer == layers_.escape
-                              ? !rules_.spacing(point.escape, shape).legal || !rules_.spacing(point.landing, shape).legal
-                                    || !rules_.spacing(point.probe, shape).legal
-                              : ph::violates_cut_spacing(point.cut.rect, shape.rect, cut_clearance_, clearance_measure_);
+    const bool collides = shape.layer == layers_.escape ? !rules_.spacing(point.escape, shape).legal || !rules_.spacing(point.landing, shape).legal
+                                                              || !rules_.spacing(point.probe, shape).legal
+                                                        : ph::violates_cut_spacing(point.cut.rect, shape.rect, cut_clearance_, clearance_measure_);
     if (!collides) {
       continue;
     }
@@ -583,7 +565,7 @@ void Pin_escape_guard::commit(const Pin_escape_trial& trial, bool retire_net) {
     throw std::invalid_argument("invalid or stale pin escape trial");
   }
   for (auto id : trial.blocked) {
-    auto& point  = points_.at(id);
+    auto& point = points_.at(id);
     point.active = false;
     --pins_.at(point.pin).remaining;
   }

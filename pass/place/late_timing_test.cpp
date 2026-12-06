@@ -49,8 +49,7 @@ library(test) {time_unit:"1ps";capacitive_load_unit(1,ff);default_input_pin_cap:
   }
 })";
 struct Circuit : livehd::placement::test_fixture::Timing_circuit {
-  Circuit(std::initializer_list<std::string> inputs, std::initializer_list<std::string> outputs)
-      : Timing_circuit(models, "late_timing", inputs, outputs) {}
+  Circuit(std::initializer_list<std::string> inputs, std::initializer_list<std::string> outputs) : Timing_circuit(models, "late_timing", inputs, outputs) {}
 };
 const late::Pin_result& pin(const late::Result& result, std::string_view name) {
   const auto found = std::find_if(result.pins.begin(), result.pins.end(), [&](const auto& value) { return value.name == name; });
@@ -60,18 +59,15 @@ const late::Pin_result& pin(const late::Result& result, std::string_view name) {
   return *found;
 }
 bool issue(const late::Result& result, const std::string& text) {
-  return std::any_of(result.unsupported.begin(), result.unsupported.end(), [&](const auto& value) {
-    return value.find(text) != value.npos;
-  });
+  return std::any_of(result.unsupported.begin(), result.unsupported.end(), [&](const auto& value) { return value.find(text) != value.npos; });
 }
 // Provisional cells: a renamed FF and P, a register whose data pin R0 has a
 // 3 ps setup; neither is in the Liberty library.
-std::shared_ptr<late::Provisional_cells> provisional(const nldm::Library&                liberty,
-                                                     std::optional<late::Capture_budget> budget = {}) {
-  auto cells   = std::make_shared<late::Provisional_cells>();
+std::shared_ptr<late::Provisional_cells> provisional(const nldm::Library& liberty, std::optional<late::Capture_budget> budget = {}) {
+  auto cells = std::make_shared<late::Provisional_cells>();
   cells->label = "test";
-  auto copy    = liberty.cells.at("FF");
-  copy.name    = "PFF";
+  auto copy = liberty.cells.at("FF");
+  copy.name = "PFF";
   cells->library.cells.emplace("PFF", copy);
   auto half = liberty.cells.at("FF");
   half.name = "P";
@@ -88,23 +84,22 @@ std::shared_ptr<late::Provisional_cells> provisional(const nldm::Library&       
   }
   return cells;
 }
-hhds::Node_class instance(Circuit& circuit, const late::Provisional_cells& cells, const std::string& name,
-                          const std::string& master) {
+hhds::Node_class instance(Circuit& circuit, const late::Provisional_cells& cells, const std::string& name, const std::string& master) {
   return circuit.cell(name, master, &cells.library);
 }
 }  // namespace
 
 TEST(LateTiming, ProvisionalCellBindsLaunchesAndCutsLikeItsRegister) {
-  Circuit    circuit({"clk"}, {});
+  Circuit circuit({"clk"}, {});
   const auto cells = provisional(*circuit.library);
-  auto       flop = instance(circuit, *cells, "ff", "PFF"), inv = circuit.cell("inv", "INV");
+  auto flop = instance(circuit, *cells, "ff", "PFF"), inv = circuit.cell("inv", "INV");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   inv.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
   flop.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
   late::Constraints constraints;
   constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
-  constraints.complete       = true;
-  const auto unknown         = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  constraints.complete = true;
+  const auto unknown = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(unknown.certified);
   EXPECT_TRUE(issue(unknown, "uncharacterized cell: ff (PFF)"));
   const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
@@ -122,10 +117,10 @@ TEST(LateTiming, HalfCycleCaptureScalesRequirementAndPeriod) {
   // ff -> BUF -> p.R0 captured at T/2 with its own 1 ps uncertainty (the
   // clock's 5 ps is replaced): required 0.5*100 - 1 - 3 = 46 against
   // arrivals 15 (rise) and 27 (fall), slack 19, period 2*(27+3+1) = 62.
-  Circuit    circuit({"clk"}, {});
+  Circuit circuit({"clk"}, {});
   const auto cells = provisional(*circuit.library, late::Capture_budget{.fraction = .5, .uncertainty_ps = 1});
-  auto       flop = circuit.cell("ff", "FF"), buffer = circuit.cell("b", "BUF");
-  auto       half = instance(circuit, *cells, "p", "P");
+  auto flop = circuit.cell("ff", "FF"), buffer = circuit.cell("b", "BUF");
+  auto half = instance(circuit, *cells, "p", "P");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   half.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   buffer.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
@@ -133,8 +128,8 @@ TEST(LateTiming, HalfCycleCaptureScalesRequirementAndPeriod) {
   flop.create_sink_pin("D").connect_driver(half.create_driver_pin("Q"));
   late::Constraints constraints;
   constraints.clocks["main"] = {.period_ps = 100, .uncertainty_ps = 5, .roots = {"clk"}};
-  constraints.complete       = true;
-  const auto result          = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  constraints.complete = true;
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "p:R0").transitions[0].arrival_ps, 15);
   EXPECT_EQ(pin(result, "p:R0").transitions[1].arrival_ps, 27);
@@ -151,8 +146,8 @@ TEST(LateTiming, HalfCycleCaptureScalesRequirementAndPeriod) {
   // The capture filter keeps one budget's checks: the other endpoint keeps
   // no requirement, and arrivals are unchanged.
   const late::Waveform_session proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
-  const auto        halves = proxy.evaluate(nullptr, nullptr, {.capture_filter = [](double f) { return f == .5; }});
-  const auto        fulls  = proxy.evaluate(nullptr, nullptr, {.capture_filter = [](double f) { return f == 1; }});
+  const auto halves = proxy.evaluate(nullptr, nullptr, {.capture_filter = [](double f) { return f == .5; }});
+  const auto fulls = proxy.evaluate(nullptr, nullptr, {.capture_filter = [](double f) { return f == 1; }});
   EXPECT_EQ(pin(halves, "p:R0").transitions[1].required_ps, 46);
   EXPECT_FALSE(pin(halves, "ff:D").transitions[1].required_ps);
   EXPECT_EQ(pin(halves, "ff:D").transitions[1].arrival_ps, pin(result, "ff:D").transitions[1].arrival_ps);
@@ -166,10 +161,10 @@ TEST(LateTiming, MixedFullAndHalfEndpointsTakeTheLargerPeriod) {
   // Half: ff.Q -> p.R0, slack 50-1-3-20 = 26, period 100-26/0.5 = 48.
   // Full: p.Q -> three INV -> ff.D at 60, slack 92-60 = 32, period 68. WNS is
   // the half-cycle slack, but the full-cycle path limits the period.
-  Circuit    circuit({"clk"}, {});
+  Circuit circuit({"clk"}, {});
   const auto cells = provisional(*circuit.library, late::Capture_budget{.fraction = .5, .uncertainty_ps = 1});
-  auto       flop  = circuit.cell("ff", "FF");
-  auto       half  = instance(circuit, *cells, "p", "P");
+  auto flop = circuit.cell("ff", "FF");
+  auto half = instance(circuit, *cells, "p", "P");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   half.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   half.create_sink_pin("R0").connect_driver(flop.create_driver_pin("Q"));
@@ -182,8 +177,8 @@ TEST(LateTiming, MixedFullAndHalfEndpointsTakeTheLargerPeriod) {
   flop.create_sink_pin("D").connect_driver(driver);
   late::Constraints constraints;
   constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
-  constraints.complete       = true;
-  const auto result          = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  constraints.complete = true;
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "ff:D").transitions[0].arrival_ps, 60);
   EXPECT_EQ(pin(result, "ff:D").transitions[1].arrival_ps, 60);
@@ -194,45 +189,44 @@ TEST(LateTiming, MixedFullAndHalfEndpointsTakeTheLargerPeriod) {
 }
 
 TEST(LateTiming, HalfCycleAcrossClocksIsUnsupported) {
-  Circuit    circuit({"ca", "cb"}, {});
+  Circuit circuit({"ca", "cb"}, {});
   const auto cells = provisional(*circuit.library, late::Capture_budget{.fraction = .5});
-  auto       flop  = circuit.cell("ff", "FF");
-  auto       half  = instance(circuit, *cells, "p", "P");
+  auto flop = circuit.cell("ff", "FF");
+  auto half = instance(circuit, *cells, "p", "P");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("ca"));
   half.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("cb"));
   half.create_sink_pin("R0").connect_driver(flop.create_driver_pin("Q"));
   late::Constraints constraints;
   constraints.clocks["a"] = {.period_ps = 100, .roots = {"ca"}};
   constraints.clocks["b"] = {.period_ps = 100, .roots = {"cb"}};
-  constraints.complete    = true;
-  const auto across       = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  constraints.complete = true;
+  const auto across = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   EXPECT_FALSE(across.certified);
   EXPECT_TRUE(issue(across, "half-cycle capture across launch domains is unsupported: p:R0"));
   EXPECT_EQ(across.fractional_endpoints, 0);
   // The legacy single clock has no named capture identity for a fraction.
   late::Constraints legacy;
   legacy.clock = late::Ideal_clock{
-      .period_ps = 100,
-      .roots     = {"ca", "cb"}
+      .period_ps = 100, .roots = {"ca", "cb"}
   };
   legacy.complete = true;
-  const auto old  = late::Waveform_session(*circuit.graph, circuit.library, legacy, 0, 0, cells).evaluate();
+  const auto old = late::Waveform_session(*circuit.graph, circuit.library, legacy, 0, 0, cells).evaluate();
   EXPECT_FALSE(old.certified);
   EXPECT_TRUE(issue(old, "half-cycle capture requires a named clock: p:R0"));
 }
 
 TEST(LateTiming, FractionalEndpointsRefuseTheFeasibleGraph) {
-  Circuit    circuit({"clk"}, {});
+  Circuit circuit({"clk"}, {});
   const auto cells = provisional(*circuit.library, late::Capture_budget{.fraction = .5});
-  auto       flop  = circuit.cell("ff", "FF");
-  auto       half  = instance(circuit, *cells, "p", "P");
+  auto flop = circuit.cell("ff", "FF");
+  auto half = instance(circuit, *cells, "p", "P");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   half.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   half.create_sink_pin("R0").connect_driver(flop.create_driver_pin("Q"));
   flop.create_sink_pin("D").connect_driver(half.create_driver_pin("Q"));
   late::Constraints constraints;
   constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
-  constraints.complete       = true;
+  constraints.complete = true;
   const late::Waveform_session proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
   EXPECT_TRUE(proxy.evaluate().certified);
   const auto captured = proxy.evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
@@ -243,22 +237,22 @@ TEST(LateTiming, FractionalEndpointsRefuseTheFeasibleGraph) {
 
 TEST(LateTiming, ProvisionalNameCollisionThrows) {
   Circuit circuit({"clk"}, {});
-  auto    cells = provisional(*circuit.library);
-  auto    clash = *cells;
+  auto cells = provisional(*circuit.library);
+  auto clash = *cells;
   clash.library.cells.emplace("FF", circuit.library->cells.at("FF"));
   const auto build = [&](const late::Provisional_cells& set) {
     return late::Waveform_session(*circuit.graph, circuit.library, {}, 0, 0, std::make_shared<late::Provisional_cells>(set));
   };
   EXPECT_THROW(build(clash), std::invalid_argument);
   for (const double fraction : {0., 1.5, -.5, std::nan("")}) {
-    auto bad         = *cells;
+    auto bad = *cells;
     bad.capture["P"] = {.fraction = fraction};
     EXPECT_THROW(build(bad), std::invalid_argument) << fraction;
   }
-  auto negative         = *cells;
+  auto negative = *cells;
   negative.capture["P"] = {.fraction = .5, .uncertainty_ps = -1};
   EXPECT_THROW(build(negative), std::invalid_argument);
-  auto unknown            = *cells;
+  auto unknown = *cells;
   unknown.capture["NOPE"] = {.fraction = .5};
   EXPECT_THROW(build(unknown), std::invalid_argument);
   EXPECT_NO_THROW(build(*cells));
@@ -266,10 +260,10 @@ TEST(LateTiming, ProvisionalNameCollisionThrows) {
 
 TEST(LateTiming, LaunchFilterSeparatesLaunchClasses) {
   // ff.Q and p.Q (through a BUF) meet at an XOR into ff.D; input a feeds p.R0.
-  Circuit    circuit({"clk", "a"}, {});
+  Circuit circuit({"clk", "a"}, {});
   const auto cells = provisional(*circuit.library, late::Capture_budget{.fraction = .5});
-  auto       flop = circuit.cell("ff", "FF"), buffer = circuit.cell("b", "BUF"), gate = circuit.cell("x", "XOR");
-  auto       half = instance(circuit, *cells, "p", "P");
+  auto flop = circuit.cell("ff", "FF"), buffer = circuit.cell("b", "BUF"), gate = circuit.cell("x", "XOR");
+  auto half = instance(circuit, *cells, "p", "P");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   half.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   half.create_sink_pin("R0").connect_driver(circuit.graph->get_input_pin("a"));
@@ -278,19 +272,15 @@ TEST(LateTiming, LaunchFilterSeparatesLaunchClasses) {
   gate.create_sink_pin("B").connect_driver(buffer.create_driver_pin("Y"));
   flop.create_sink_pin("D").connect_driver(gate.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.clocks["main"]         = {.period_ps = 100, .roots = {"clk"}};
+  constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.inputs["a"].arrival_ps = {3, 4};
-  constraints.inputs["a"].clock      = "main";
-  constraints.complete               = true;
+  constraints.inputs["a"].clock = "main";
+  constraints.complete = true;
   const late::Waveform_session proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
-  const auto        all = proxy.evaluate();
+  const auto all = proxy.evaluate();
   ASSERT_TRUE(all.certified) << (all.unsupported.empty() ? "" : all.unsupported.front());
-  const auto flops  = proxy.evaluate(nullptr,
-                                    nullptr,
-                                     {.launch_filter = [](std::string_view cell) { return cell == "FF"; }, .seed_inputs = false});
-  const auto halves = proxy.evaluate(nullptr,
-                                     nullptr,
-                                     {.launch_filter = [](std::string_view cell) { return cell == "P"; }, .seed_inputs = false});
+  const auto flops = proxy.evaluate(nullptr, nullptr, {.launch_filter = [](std::string_view cell) { return cell == "FF"; }, .seed_inputs = false});
+  const auto halves = proxy.evaluate(nullptr, nullptr, {.launch_filter = [](std::string_view cell) { return cell == "P"; }, .seed_inputs = false});
   const auto inputs = proxy.evaluate(nullptr, nullptr, {.launch_filter = [](std::string_view) { return false; }});
   // XOR (5 rise, 7 fall) after Q at 10/20, or after BUF(Q) at 15/27.
   EXPECT_EQ(pin(flops, "ff:D").transitions[0].arrival_ps, 25);
@@ -311,49 +301,45 @@ TEST(LateTiming, EmptyProvisionalIsBitExact) {
   const auto compare = [](const Circuit& circuit, const late::Constraints& constraints) {
     const auto empty = std::make_shared<late::Provisional_cells>();
     for (const bool capture : {false, true}) {
-      const auto plain
-          = livehd::placement::test_fixture::late_timing_dump(late::Waveform_session(*circuit.graph, circuit.library, constraints)
-                                                                  .evaluate(nullptr, nullptr, {.capture_feasible_graph = capture}));
+      const auto plain = livehd::placement::test_fixture::late_timing_dump(
+          late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate(nullptr, nullptr, {.capture_feasible_graph = capture}));
       const auto extended = livehd::placement::test_fixture::late_timing_dump(
-          late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, empty)
-              .evaluate(nullptr, nullptr, {.capture_feasible_graph = capture}));
+          late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, empty).evaluate(nullptr, nullptr, {.capture_feasible_graph = capture}));
       EXPECT_EQ(plain, extended) << capture;
     }
   };
   Circuit loop({"clk"}, {});
-  auto    flop = loop.cell("ff", "FF"), inv = loop.cell("inv", "INV");
+  auto flop = loop.cell("ff", "FF"), inv = loop.cell("inv", "INV");
   flop.create_sink_pin("CLK").connect_driver(loop.graph->get_input_pin("clk"));
   inv.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
   flop.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
   late::Constraints legacy;
   legacy.clock = late::Ideal_clock{
-      .period_ps      = 100,
-      .uncertainty_ps = 3,
-      .slew_ps        = {2, 4},
-      .roots          = {"clk"}
+      .period_ps = 100, .uncertainty_ps = 3, .slew_ps = {2, 4},
+              .roots = {"clk"}
   };
   legacy.complete = true;
   compare(loop, legacy);
   late::Constraints named;
   named.clocks["main"] = *legacy.clock;
-  named.complete       = true;
+  named.complete = true;
   compare(loop, named);
 }
 
 TEST(LateTiming, NamedClockMatchesLegacyTimingOnTheSameRegisterLoop) {
   Circuit circuit({"clk"}, {});
-  auto    flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
+  auto flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   inv.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
   flop.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
   late::Constraints legacy;
-  legacy.clock    = late::Ideal_clock{.period_ps = 100, .roots = {"clk"}};
+  legacy.clock = late::Ideal_clock{.period_ps = 100, .roots = {"clk"}};
   legacy.complete = true;
-  auto named      = legacy;
+  auto named = legacy;
   named.clock.reset();
   named.clocks["main"] = *legacy.clock;
-  const auto old       = late::Waveform_session(*circuit.graph, circuit.library, legacy).evaluate();
-  const auto now       = late::Waveform_session(*circuit.graph, circuit.library, named).evaluate();
+  const auto old = late::Waveform_session(*circuit.graph, circuit.library, legacy).evaluate();
+  const auto now = late::Waveform_session(*circuit.graph, circuit.library, named).evaluate();
   ASSERT_TRUE(now.certified) << (now.unsupported.empty() ? "" : now.unsupported.front());
   EXPECT_EQ(now.wns_ps, old.wns_ps);
   EXPECT_EQ(now.tns_ps, old.tns_ps);
@@ -371,7 +357,7 @@ TEST(LateTiming, NamedClockMatchesLegacyTimingOnTheSameRegisterLoop) {
 
 TEST(LateTiming, AsynchronousLaunchesKeepTheirOwnRequiredTimesAndClockMetrics) {
   Circuit circuit({"ca", "cb", "d"}, {"za", "zb"});
-  auto    a = circuit.cell("a", "FF"), b = circuit.cell("b", "FF");
+  auto a = circuit.cell("a", "FF"), b = circuit.cell("b", "FF");
   a.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("ca"));
   b.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("cb"));
   b.create_sink_pin("D").connect_driver(circuit.graph->get_input_pin("d"));
@@ -383,9 +369,9 @@ TEST(LateTiming, AsynchronousLaunchesKeepTheirOwnRequiredTimesAndClockMetrics) {
   constraints.clocks["b"] = {.period_ps = 200, .roots = {"cb"}};
   constraints.asynchronous.emplace("a", "b");
   constraints.inputs["d"].arrival_ps = {10, 10};
-  constraints.inputs["d"].slew_ps    = {1, 1};
-  constraints.inputs["d"].clock      = "b";
-  constraints.outputs["za"]          = {
+  constraints.inputs["d"].slew_ps = {1, 1};
+  constraints.inputs["d"].clock = "b";
+  constraints.outputs["za"] = {
       {100, 100},
       {},
       "a"
@@ -396,7 +382,7 @@ TEST(LateTiming, AsynchronousLaunchesKeepTheirOwnRequiredTimesAndClockMetrics) {
       "b"
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(result.wns_ps, 80);
   EXPECT_EQ(result.clocks.at("a").wns_ps, 80);
@@ -411,24 +397,24 @@ TEST(LateTiming, AsynchronousLaunchesKeepTheirOwnRequiredTimesAndClockMetrics) {
 
 TEST(LateTiming, RelatedClockOffsetsUseLaunchCaptureEdgePairs) {
   Circuit circuit({"ca", "cb", "d"}, {"z"});
-  auto    a = circuit.cell("a", "FF"), b = circuit.cell("b", "FF");
+  auto a = circuit.cell("a", "FF"), b = circuit.cell("b", "FF");
   a.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("ca"));
   b.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("cb"));
   b.create_sink_pin("D").connect_driver(circuit.graph->get_input_pin("d"));
   a.create_sink_pin("D").connect_driver(b.create_driver_pin("Q"));
   circuit.graph->get_output_pin("z").connect_driver(a.create_driver_pin("Q"));
   late::Constraints constraints;
-  constraints.clocks["a"]            = {.period_ps = 100, .roots = {"ca"}, .phase_ps = 25};
-  constraints.clocks["b"]            = {.period_ps = 200, .roots = {"cb"}, .phase_ps = 10};
+  constraints.clocks["a"] = {.period_ps = 100, .roots = {"ca"}, .phase_ps = 25};
+  constraints.clocks["b"] = {.period_ps = 200, .roots = {"cb"}, .phase_ps = 10};
   constraints.inputs["d"].arrival_ps = {10, 10};
-  constraints.inputs["d"].clock      = "b";
-  constraints.outputs["z"]           = {
+  constraints.inputs["d"].clock = "b";
+  constraints.outputs["z"] = {
       {100, 100},
       {},
       "a"
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "a:D").transitions[1].arrival_ps, 30);
   EXPECT_EQ(pin(result, "a:D").transitions[1].required_ps, 17);
@@ -442,7 +428,7 @@ TEST(LateTiming, RelatedClockOffsetsUseLaunchCaptureEdgePairs) {
 
 TEST(LateTiming, ASlowerAsynchronousArrivalCannotPoisonAnEligibleSetupCheck) {
   Circuit circuit({"ca", "cb", "da", "db"}, {"z"});
-  auto    flop = circuit.cell("ff", "FF"), gate = circuit.cell("x", "XOR");
+  auto flop = circuit.cell("ff", "FF"), gate = circuit.cell("x", "XOR");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("ca"));
   gate.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("da"));
   gate.create_sink_pin("B").connect_driver(circuit.graph->get_input_pin("db"));
@@ -453,16 +439,16 @@ TEST(LateTiming, ASlowerAsynchronousArrivalCannotPoisonAnEligibleSetupCheck) {
   constraints.clocks["b"] = {.period_ps = 200, .roots = {"cb"}};
   constraints.asynchronous.emplace("a", "b");
   constraints.inputs["da"].arrival_ps = {10, 10};
-  constraints.inputs["da"].clock      = "a";
+  constraints.inputs["da"].clock = "a";
   constraints.inputs["db"].arrival_ps = {500, 500};
-  constraints.inputs["db"].clock      = "b";
-  constraints.outputs["z"]            = {
+  constraints.inputs["db"].clock = "b";
+  constraints.outputs["z"] = {
       {100, 100},
       {},
       "a"
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(result.wns_ps, 75);
   EXPECT_EQ(result.achievable_period_ps, 25);
@@ -474,18 +460,18 @@ TEST(LateTiming, ASlowerAsynchronousArrivalCannotPoisonAnEligibleSetupCheck) {
 
 TEST(LateTiming, ForwardedClockAliasesRequireAValidatedPositiveClockPath) {
   Circuit circuit({"clk", "d"}, {"clk_out", "q"});
-  auto    flop = circuit.cell("ff", "FF"), buffer = circuit.cell("buf", "BUF");
+  auto flop = circuit.cell("ff", "FF"), buffer = circuit.cell("buf", "BUF");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   flop.create_sink_pin("D").connect_driver(circuit.graph->get_input_pin("d"));
   buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("clk"));
   circuit.graph->get_output_pin("clk_out").connect_driver(buffer.create_driver_pin("Y"));
   circuit.graph->get_output_pin("q").connect_driver(flop.create_driver_pin("Q"));
   late::Constraints constraints;
-  constraints.clocks["main"]         = {.period_ps = 100, .roots = {"clk"}};
-  constraints.clock_aliases["fwd"]   = {"main", {"clk_out"}};
+  constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
+  constraints.clock_aliases["fwd"] = {"main", {"clk_out"}};
   constraints.inputs["d"].arrival_ps = {10, 10};
-  constraints.inputs["d"].clock      = "fwd";
-  constraints.outputs["q"]           = {
+  constraints.inputs["d"].clock = "fwd";
+  constraints.outputs["q"] = {
       {100, 100},
       {},
       "main"
@@ -496,13 +482,13 @@ TEST(LateTiming, ForwardedClockAliasesRequireAValidatedPositiveClockPath) {
       "fwd"
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_TRUE(pin(result, "clk_out").clock);
   EXPECT_FALSE(pin(result, "clk_out").endpoint);
   EXPECT_EQ(result.achievable_period_ps, 20);
   constraints.clock_aliases["fwd"].roots = {"d"};
-  const auto unsupported                 = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto unsupported = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(unsupported.certified);
   EXPECT_TRUE(issue(unsupported, "forwarded-clock root is not reached"));
 }
@@ -525,14 +511,14 @@ TEST(LateTiming, AnUnconnectedGateInputDoesNotMakeAClockBuffer) {
   flop.create_sink_pin("D").connect_driver(circuit.graph->get_input_pin("d"));
   circuit.graph->get_output_pin("q").connect_driver(flop.create_driver_pin("Q"));
   late::Constraints constraints;
-  constraints.clock                  = late::Ideal_clock{.period_ps = 100, .roots = {"clk"}};
+  constraints.clock = late::Ideal_clock{.period_ps = 100, .roots = {"clk"}};
   constraints.inputs["d"].arrival_ps = {10, 10};
-  constraints.outputs["q"]           = {
+  constraints.outputs["q"] = {
       {100, 100},
       {}
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(result.certified);
   EXPECT_TRUE(issue(result, "ideal clock through unsupported inversion/gating: g:Y"));
   EXPECT_FALSE(pin(result, "ff:CLK").clock);
@@ -560,8 +546,7 @@ TEST(LateTiming, IdealClockPassesARecognizedClockGate) {
   // clock-gating setup check against the rising edge.
   Circuit circuit({"clk", "en", "d"}, {"q"});
   circuit.library = std::make_shared<nldm::Library>(nldm::parse(models.substr(0, models.rfind('}')) + gates));
-  auto inv = circuit.cell("i", "INV"), storage = circuit.cell("s", "FF"), gate = circuit.cell("g", "AND2"),
-       flop = circuit.cell("r", "FF");
+  auto inv = circuit.cell("i", "INV"), storage = circuit.cell("s", "FF"), gate = circuit.cell("g", "AND2"), flop = circuit.cell("r", "FF");
   inv.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("clk"));
   storage.create_sink_pin("CLK").connect_driver(inv.create_driver_pin("Y"));
   storage.create_sink_pin("D").connect_driver(circuit.graph->get_input_pin("en"));
@@ -571,18 +556,18 @@ TEST(LateTiming, IdealClockPassesARecognizedClockGate) {
   flop.create_sink_pin("D").connect_driver(circuit.graph->get_input_pin("d"));
   circuit.graph->get_output_pin("q").connect_driver(flop.create_driver_pin("Q"));
   late::Constraints constraints;
-  constraints.clocks["main"]          = {.period_ps = 100, .roots = {"clk"}};
+  constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.inputs["en"].arrival_ps = {10, 10};
-  constraints.inputs["en"].clock      = "main";
-  constraints.inputs["d"].arrival_ps  = {10, 10};
-  constraints.inputs["d"].clock       = "main";
-  constraints.outputs["q"]            = {
+  constraints.inputs["en"].clock = "main";
+  constraints.inputs["d"].arrival_ps = {10, 10};
+  constraints.inputs["d"].clock = "main";
+  constraints.outputs["q"] = {
       {100, 100},
       {},
       "main"
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "r:CLK").clock_name, "main");
   EXPECT_FALSE(pin(result, "r:CLK").clock_inverted);
@@ -617,18 +602,18 @@ TEST(LateTiming, AClockGateEnableStorageOnTheCaptureEdgeIsUnsupported) {
   flop.create_sink_pin("D").connect_driver(circuit.graph->get_input_pin("d"));
   circuit.graph->get_output_pin("q").connect_driver(flop.create_driver_pin("Q"));
   late::Constraints constraints;
-  constraints.clocks["main"]          = {.period_ps = 100, .roots = {"clk"}};
+  constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.inputs["en"].arrival_ps = {10, 10};
-  constraints.inputs["en"].clock      = "main";
-  constraints.inputs["d"].arrival_ps  = {10, 10};
-  constraints.inputs["d"].clock       = "main";
-  constraints.outputs["q"]            = {
+  constraints.inputs["en"].clock = "main";
+  constraints.inputs["d"].arrival_ps = {10, 10};
+  constraints.inputs["d"].clock = "main";
+  constraints.outputs["q"] = {
       {100, 100},
       {},
       "main"
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(result.certified);
   EXPECT_TRUE(issue(result, "clock gate enable storage changes while its enable reaches the gated clock: s"));
 }
@@ -643,18 +628,18 @@ TEST(LateTiming, IdealClockPassesAnIntegratedClockGate) {
   flop.create_sink_pin("D").connect_driver(circuit.graph->get_input_pin("d"));
   circuit.graph->get_output_pin("q").connect_driver(flop.create_driver_pin("Q"));
   late::Constraints constraints;
-  constraints.clocks["main"]          = {.period_ps = 100, .roots = {"clk"}};
+  constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.inputs["en"].arrival_ps = {30, 30};
-  constraints.inputs["en"].clock      = "main";
-  constraints.inputs["d"].arrival_ps  = {10, 10};
-  constraints.inputs["d"].clock       = "main";
-  constraints.outputs["q"]            = {
+  constraints.inputs["en"].clock = "main";
+  constraints.inputs["d"].arrival_ps = {10, 10};
+  constraints.inputs["d"].clock = "main";
+  constraints.outputs["q"] = {
       {100, 100},
       {},
       "main"
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "r:CLK").clock_name, "main");
   EXPECT_TRUE(pin(result, "g:GCLK").clock);
@@ -666,7 +651,7 @@ TEST(LateTiming, IdealClockPassesAnIntegratedClockGate) {
 
 TEST(LateTiming, InversionTracksTransitionsAndBackwardRequirements) {
   Circuit circuit({"a"}, {"z"});
-  auto    inv = circuit.cell("u", "INV");
+  auto inv = circuit.cell("u", "INV");
   inv.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(inv.create_driver_pin("Y"));
   late::Constraints constraints;
@@ -680,7 +665,7 @@ TEST(LateTiming, InversionTracksTransitionsAndBackwardRequirements) {
   };
   constraints.complete = true;
   late::Waveform_session proxy(*circuit.graph, circuit.library, constraints, 17, 23);
-  const auto  result = proxy.evaluate();
+  const auto result = proxy.evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_TRUE(result.certified);
   EXPECT_EQ(result.topology_generation, 17);
@@ -702,7 +687,7 @@ TEST(LateTiming, InversionTracksTransitionsAndBackwardRequirements) {
 }
 TEST(LateTiming, NonUnateAndReconvergenceKeepTheWorstPredecessor) {
   Circuit circuit({"a", "b"}, {"z"});
-  auto    gate = circuit.cell("x", "XOR");
+  auto gate = circuit.cell("x", "XOR");
   gate.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   gate.create_sink_pin("B").connect_driver(circuit.graph->get_input_pin("b"));
   circuit.graph->get_output_pin("z").connect_driver(gate.create_driver_pin("Y"));
@@ -720,7 +705,7 @@ TEST(LateTiming, NonUnateAndReconvergenceKeepTheWorstPredecessor) {
       { 0,  0}
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 35);
   EXPECT_EQ(pin(result, "z").transitions[1].arrival_ps, 37);
   EXPECT_EQ(result.wns_ps, -12);
@@ -732,14 +717,14 @@ TEST(LateTiming, NonUnateAndReconvergenceKeepTheWorstPredecessor) {
 }
 TEST(LateTiming, ClockToQAndSetupCutARegisterFeedbackCycle) {
   Circuit circuit({"clk"}, {});
-  auto    flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
+  auto flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
   flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   inv.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
   flop.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.clock    = late::Ideal_clock{.period_ps = 100, .roots = {"clk"}};
+  constraints.clock = late::Ideal_clock{.period_ps = 100, .roots = {"clk"}};
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_TRUE(result.certified);
   EXPECT_TRUE(pin(result, "ff:CLK").clock);
@@ -754,7 +739,7 @@ TEST(LateTiming, ClockToQAndSetupCutARegisterFeedbackCycle) {
 }
 TEST(LateTiming, UnresolvedCombinationalCycleIsRejected) {
   Circuit circuit({}, {"z"});
-  auto    a = circuit.cell("a", "INV"), b = circuit.cell("b", "INV");
+  auto a = circuit.cell("a", "INV"), b = circuit.cell("b", "INV");
   a.create_sink_pin("A").connect_driver(b.create_driver_pin("Y"));
   b.create_sink_pin("A").connect_driver(a.create_driver_pin("Y"));
   circuit.graph->get_output_pin("z").connect_driver(a.create_driver_pin("Y"));
@@ -762,11 +747,11 @@ TEST(LateTiming, UnresolvedCombinationalCycleIsRejected) {
 }
 TEST(LateTiming, IdenticalRCTreeAddsPinLoadOnceAndPreservesTransitionLoads) {
   Circuit circuit({"a"}, {"z"});
-  auto    inv = circuit.cell("u", "INV");
+  auto inv = circuit.cell("u", "INV");
   inv.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(inv.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.inputs["a"]  = {};
+  constraints.inputs["a"] = {};
   constraints.outputs["z"] = {
       {100, 100},
       {  5,   7}
@@ -778,7 +763,7 @@ TEST(LateTiming, IdenticalRCTreeAddsPinLoadOnceAndPreservesTransitionLoads) {
       {"u:Y",   {{"u:Y", 0}, {"z", 0}},    {{0, 1, 0}}}
   };
   late::Waveform_session proxy(*circuit.graph, circuit.library, constraints);
-  const auto  result = proxy.evaluate(&rc);
+  const auto result = proxy.evaluate(&rc);
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_NEAR(*pin(result, "a").transitions[0].load_ff, 2.6, 1e-12);
   EXPECT_NEAR(*pin(result, "a").transitions[1].load_ff, 3.6, 1e-12);
@@ -791,7 +776,7 @@ TEST(LateTiming, IdenticalRCTreeAddsPinLoadOnceAndPreservesTransitionLoads) {
 }
 TEST(LateTiming, MissingConstraintsAndRCDoNotCertifyZeroDelay) {
   Circuit circuit({"a"}, {"z"});
-  auto    buffer = circuit.cell("u", "BUF");
+  auto buffer = circuit.cell("u", "BUF");
   buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(buffer.create_driver_pin("Y"));
   late::Constraints constraints;
@@ -800,7 +785,7 @@ TEST(LateTiming, MissingConstraintsAndRCDoNotCertifyZeroDelay) {
       {  0,   0}
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(result.certified);
   EXPECT_FALSE(result.wns_ps);
   EXPECT_FALSE(pin(result, "z").transitions[0].arrival_ps);
@@ -808,23 +793,23 @@ TEST(LateTiming, MissingConstraintsAndRCDoNotCertifyZeroDelay) {
   EXPECT_TRUE(issue(result, "unconstrained input"));
   constraints.inputs["a"] = {};
   livehd::physical::Parasitics empty;
-  const auto                   missing_rc = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate(&empty);
+  const auto missing_rc = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate(&empty);
   EXPECT_FALSE(missing_rc.certified);
   EXPECT_TRUE(issue(missing_rc, "missing physical RC"));
 }
 TEST(LateTiming, RepeatedEvaluationDoesNotRetainOldRCArrivals) {
   Circuit circuit({"a"}, {"z"});
-  auto    buffer = circuit.cell("u", "BUF");
+  auto buffer = circuit.cell("u", "BUF");
   buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(buffer.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.inputs["a"]  = {};
+  constraints.inputs["a"] = {};
   constraints.outputs["z"] = {
       {100, 100},
       {  0,   0}
   };
-  late::Waveform_session       proxy(*circuit.graph, circuit.library, constraints);
-  const auto                   before = proxy.evaluate();
+  late::Waveform_session proxy(*circuit.graph, circuit.library, constraints);
+  const auto before = proxy.evaluate();
   livehd::physical::Parasitics rc;
   rc.nets = {
       {  "a", {{"a", 0}, {"u:A", 10}}, {{0, 1, 1000}}},
@@ -851,11 +836,11 @@ TEST(LateTiming, RepeatedEvaluationDoesNotRetainOldRCArrivals) {
 
 TEST(LateTiming, LoadIndependentDelayTablesExposeTheDelayOnlyWireApproximation) {
   Circuit circuit({"a"}, {"z"});
-  auto    buffer = circuit.cell("u", "BUF");
+  auto buffer = circuit.cell("u", "BUF");
   buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(buffer.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.inputs["a"]  = {};
+  constraints.inputs["a"] = {};
   constraints.outputs["z"] = {
       {100, 100},
       {  0,   0}
@@ -876,11 +861,11 @@ TEST(LateTiming, LoadIndependentDelayTablesExposeTheDelayOnlyWireApproximation) 
 
 TEST(LateTiming, CalibratedStarUsesRealPinLoadsAndRespondsToMotionWithoutRefresh) {
   Circuit circuit({"a"}, {"z"});
-  auto    buffer = circuit.cell("u", "BUF");
+  auto buffer = circuit.cell("u", "BUF");
   buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(buffer.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.inputs["a"]  = {};
+  constraints.inputs["a"] = {};
   constraints.outputs["z"] = {
       {100, 100},
       {  2,   3}
@@ -894,8 +879,7 @@ TEST(LateTiming, CalibratedStarUsesRealPinLoadsAndRespondsToMotionWithoutRefresh
   late::Star_context star;
   star.policy = {
       {100, 1, 100, 1},
-      1,
-      "test"
+      1, "test"
   };
   star.locations = {
       {  "a",  {0, 0}},
@@ -904,7 +888,7 @@ TEST(LateTiming, CalibratedStarUsesRealPinLoadsAndRespondsToMotionWithoutRefresh
       {  "z", {10, 0}}
   };
   late::Waveform_session proxy(*circuit.graph, circuit.library, constraints);
-  const auto  control = proxy.evaluate(&rc), anchor = proxy.evaluate(&rc, &star);
+  const auto control = proxy.evaluate(&rc), anchor = proxy.evaluate(&rc, &star);
   EXPECT_TRUE(anchor.certified);
   EXPECT_EQ(star.stats.calibrated, 2);
   for (unsigned t = 0; t < 2; ++t) {
@@ -912,7 +896,7 @@ TEST(LateTiming, CalibratedStarUsesRealPinLoadsAndRespondsToMotionWithoutRefresh
     EXPECT_NEAR(*pin(anchor, "z").transitions[t].arrival_ps, *pin(control, "z").transitions[t].arrival_ps, 1e-12);
   }
   star.locations["z"].first = 12;
-  const auto moved          = proxy.evaluate(&rc, &star);
+  const auto moved = proxy.evaluate(&rc, &star);
   EXPECT_EQ(star.stats.reused, 2);
   EXPECT_EQ(star.stats.calibrated, 0);
   EXPECT_EQ(pin(moved, "u:Y").transitions[0].load_ff, 14);
@@ -923,30 +907,26 @@ TEST(LateTiming, CalibratedStarUsesRealPinLoadsAndRespondsToMotionWithoutRefresh
 
 TEST(LateTiming, DistributedDriverFittingPreservesPhysicalLoadsAndExposesNumericalFailures) {
   Circuit circuit({"a"}, {"z"});
-  auto    library = std::make_shared<nldm::Library>(*circuit.library);
-  auto&   arc     = library->cells.at("BUF").pins.at("Y").arcs[0];
+  auto library = std::make_shared<nldm::Library>(*circuit.library);
+  auto& arc = library->cells.at("BUF").pins.at("Y").arcs[0];
   for (unsigned t = 0; t < 2; ++t) {
     arc.delay[t] = nldm::Table{
-        nldm::Variable::output_load,
-        nldm::Variable::none,
-        {0, 10},
-        {},
-        {5, 25}
+        nldm::Variable::output_load, nldm::Variable::none, {0, 10},
+          {},
+          {5, 25}
     };
     arc.slew[t] = nldm::Table{
-        nldm::Variable::output_load,
-        nldm::Variable::none,
-        {0, 10},
-        {},
-        {20, 40}
+        nldm::Variable::output_load, nldm::Variable::none, {0, 10},
+          {},
+          {20, 40}
     };
   }
   circuit.library = library;
-  auto buffer     = circuit.cell("u", "BUF");
+  auto buffer = circuit.cell("u", "BUF");
   buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(buffer.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.inputs["a"]  = {};
+  constraints.inputs["a"] = {};
   constraints.outputs["z"] = {
       {100, 100},
       {  0,   0}
@@ -966,10 +946,9 @@ TEST(LateTiming, DistributedDriverFittingPreservesPhysicalLoadsAndExposesNumeric
   EXPECT_LT(*pin(fitted, "z").transitions[1].arrival_ps, 15 + 30);
   late::Star_context star;
   star.options.calibrate_admittance = true;
-  star.policy                       = {
+  star.policy = {
       {1000, .5, 1000, .5},
-      1,
-      "test"
+      1, "test"
   };
   star.locations = {
       {  "a",  {0, 0}},
@@ -1004,8 +983,7 @@ TEST(LateTiming, DistributedDriverFittingPreservesPhysicalLoadsAndExposesNumeric
   EXPECT_TRUE(issue(failed, "distributed driver fit failed"));
   EXPECT_TRUE(pin(failed, "z").transitions[0].arrival_ps);
   EXPECT_THROW(failed.feedback(), std::invalid_argument);
-  const auto boundary = late::Waveform_session(*circuit.graph, library, constraints)
-                            .evaluate(&rc, nullptr, {.driver = {.characterized_boundary = true}});
+  const auto boundary = late::Waveform_session(*circuit.graph, library, constraints).evaluate(&rc, nullptr, {.driver = {.characterized_boundary = true}});
   EXPECT_TRUE(boundary.certified);
   EXPECT_TRUE(boundary.characterized_boundary_policy);
   EXPECT_FALSE(failed.characterized_boundary_policy);
@@ -1015,46 +993,44 @@ TEST(LateTiming, DistributedDriverFittingPreservesPhysicalLoadsAndExposesNumeric
   EXPECT_FALSE(boundary.warnings.empty());
   EXPECT_EQ(boundary.wns_ps, failed.wns_ps);
   EXPECT_EQ(pin(boundary, "z").transitions[0].slew_ps, pin(failed, "z").transitions[0].slew_ps);
-  const auto continuous_boundary = late::Waveform_session(*circuit.graph, library, constraints)
-                                       .evaluate(&rc, &star, {.driver = {.characterized_boundary = true}});
+  const auto continuous_boundary
+      = late::Waveform_session(*circuit.graph, library, constraints).evaluate(&rc, &star, {.driver = {.characterized_boundary = true}});
   EXPECT_TRUE(continuous_boundary.certified);
   EXPECT_EQ(continuous_boundary.table_boundary_driver_fits, 2);
   EXPECT_EQ(continuous_boundary.wns_ps, boundary.wns_ps);
   constraints.complete = false;
-  EXPECT_FALSE(late::Waveform_session(*circuit.graph, library, constraints)
-                   .evaluate(&rc, nullptr, {.driver = {.characterized_boundary = true}})
-                   .certified);
+  EXPECT_FALSE(late::Waveform_session(*circuit.graph, library, constraints).evaluate(&rc, nullptr, {.driver = {.characterized_boundary = true}}).certified);
 }
 
 TEST(LateTiming, ConstantCaseDisablesFalseConditionalArcsButUnknownCasesRemainConservative) {
-  Circuit   circuit({"a", "en"}, {"z"});
-  auto      library = std::make_shared<nldm::Library>(*circuit.library);
-  auto&     cell    = library->cells.at("INV");
+  Circuit circuit({"a", "en"}, {"z"});
+  auto library = std::make_shared<nldm::Library>(*circuit.library);
+  auto& cell = library->cells.at("INV");
   nldm::Pin enable;
-  enable.name           = "EN";
-  enable.direction      = "input";
+  enable.name = "EN";
+  enable.direction = "input";
   enable.capacitance_ff = {1, 1};
   cell.pins.emplace("EN", enable);
-  auto slow                      = cell.pins.at("Y").arcs[0];
-  slow.when                      = "EN";
-  slow.delay[0]->values          = {100};
-  slow.delay[1]->values          = {200};
+  auto slow = cell.pins.at("Y").arcs[0];
+  slow.when = "EN";
+  slow.delay[0]->values = {100};
+  slow.delay[1]->values = {200};
   cell.pins.at("Y").arcs[0].when = "!EN";
   cell.pins.at("Y").arcs.push_back(slow);
   circuit.library = library;
-  auto inv        = circuit.cell("u", "INV");
+  auto inv = circuit.cell("u", "INV");
   inv.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   inv.create_sink_pin("EN").connect_driver(circuit.graph->get_input_pin("en"));
   circuit.graph->get_output_pin("z").connect_driver(inv.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.inputs["a"]     = {};
+  constraints.inputs["a"] = {};
   constraints.constants["en"] = false;
-  constraints.outputs["z"]    = {
+  constraints.outputs["z"] = {
       {1000, 1000},
       {   0,    0}
   };
   constraints.complete = true;
-  const auto fixed     = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
+  const auto fixed = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   ASSERT_TRUE(fixed.unsupported.empty()) << fixed.unsupported.front();
   EXPECT_EQ(pin(fixed, "z").transitions[0].arrival_ps, 10);
   EXPECT_EQ(pin(fixed, "z").transitions[1].arrival_ps, 20);
@@ -1062,19 +1038,19 @@ TEST(LateTiming, ConstantCaseDisablesFalseConditionalArcsButUnknownCasesRemainCo
   EXPECT_TRUE(fixed.certified);
   constraints.constants.clear();
   constraints.inputs["en"] = {};
-  const auto unknown       = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
+  const auto unknown = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   EXPECT_EQ(pin(unknown, "z").transitions[0].arrival_ps, 100);
   EXPECT_EQ(pin(unknown, "z").transitions[1].arrival_ps, 200);
 }
 TEST(LateTiming, TieConstantsPropagateWithoutInventingATransitionArrival) {
-  Circuit    circuit({}, {"z"});
-  auto       library = std::make_shared<nldm::Library>(*circuit.library);
+  Circuit circuit({}, {"z"});
+  auto library = std::make_shared<nldm::Library>(*circuit.library);
   nldm::Cell tie;
   tie.name = "TIE";
   nldm::Pin output;
-  output.name      = "Y";
+  output.name = "Y";
   output.direction = "output";
-  output.function  = "0";
+  output.function = "0";
   tie.pins.emplace("Y", output);
   library->cells.emplace("TIE", tie);
   circuit.library = library;
@@ -1087,7 +1063,7 @@ TEST(LateTiming, TieConstantsPropagateWithoutInventingATransitionArrival) {
       {  0,   0}
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   EXPECT_TRUE(result.unsupported.empty());
   EXPECT_EQ(pin(result, "t:Y").constant, false);
   EXPECT_EQ(pin(result, "u:A").constant, false);
@@ -1100,27 +1076,27 @@ TEST(LateTiming, TieConstantsPropagateWithoutInventingATransitionArrival) {
 
 TEST(LateTiming, OutputRelatedGroupsRetainCharacterizedSerialTiming) {
   Circuit circuit({"a"}, {"z", "carry"});
-  auto    library                = std::make_shared<nldm::Library>(*circuit.library);
-  auto&   cell                   = library->cells.at("INV");
-  auto    carry                  = cell.pins.at("Y");
-  carry.name                     = "CON";
-  carry.function                 = "A";
-  carry.arcs[0].sense            = nldm::Sense::positive;
+  auto library = std::make_shared<nldm::Library>(*circuit.library);
+  auto& cell = library->cells.at("INV");
+  auto carry = cell.pins.at("Y");
+  carry.name = "CON";
+  carry.function = "A";
+  carry.arcs[0].sense = nldm::Sense::positive;
   carry.arcs[0].delay[0]->values = {100};
   carry.arcs[0].delay[1]->values = {100};
   cell.pins.emplace("CON", carry);
-  auto invalid             = cell.pins.at("Y").arcs[0];
-  invalid.related_pin      = "CON";
+  auto invalid = cell.pins.at("Y").arcs[0];
+  invalid.related_pin = "CON";
   invalid.delay[0]->values = {200};
   invalid.delay[1]->values = {200};
   cell.pins.at("Y").arcs.push_back(invalid);
   circuit.library = library;
-  auto gate       = circuit.cell("adder", "INV");
+  auto gate = circuit.cell("adder", "INV");
   gate.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(gate.create_driver_pin("Y"));
   circuit.graph->get_output_pin("carry").connect_driver(gate.create_driver_pin("CON"));
   late::Constraints constraints;
-  constraints.inputs["a"]  = {};
+  constraints.inputs["a"] = {};
   constraints.outputs["z"] = {
       {1000, 1000},
       {   0,    0}
@@ -1130,7 +1106,7 @@ TEST(LateTiming, OutputRelatedGroupsRetainCharacterizedSerialTiming) {
       {   0,    0}
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_TRUE(result.certified);
   ASSERT_EQ(result.warnings.size(), 1);
@@ -1140,34 +1116,34 @@ TEST(LateTiming, OutputRelatedGroupsRetainCharacterizedSerialTiming) {
 
 TEST(LateTiming, UnconnectedRelatedOutputUsesItsDeclarationWithoutChangingTheGraph) {
   Circuit circuit({"a"}, {"z"});
-  auto    library                = std::make_shared<nldm::Library>(*circuit.library);
-  auto&   cell                   = library->cells.at("INV");
-  auto    carry                  = cell.pins.at("Y");
-  carry.name                     = "ZCON";
-  carry.function                 = "A";
-  carry.arcs[0].sense            = nldm::Sense::positive;
+  auto library = std::make_shared<nldm::Library>(*circuit.library);
+  auto& cell = library->cells.at("INV");
+  auto carry = cell.pins.at("Y");
+  carry.name = "ZCON";
+  carry.function = "A";
+  carry.arcs[0].sense = nldm::Sense::positive;
   carry.arcs[0].delay[0]->values = {100};
   carry.arcs[0].delay[1]->values = {100};
   cell.pins.emplace("ZCON", carry);
-  auto internal             = cell.pins.at("Y").arcs[0];
-  internal.related_pin      = "ZCON";
+  auto internal = cell.pins.at("Y").arcs[0];
+  internal.related_pin = "ZCON";
   internal.delay[0]->values = {200};
   internal.delay[1]->values = {200};
   cell.pins.at("Y").arcs.push_back(internal);
   circuit.library = library;
-  auto gate       = circuit.cell("adder", "INV");
+  auto gate = circuit.cell("adder", "INV");
   gate.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(gate.create_driver_pin("Y"));
   const auto port = gate.get_subnode_io()->get_output_port_id("ZCON");
   ASSERT_TRUE(gate.try_get_driver_pin(port).is_invalid());
   late::Constraints constraints;
-  constraints.inputs["a"]  = {};
+  constraints.inputs["a"] = {};
   constraints.outputs["z"] = {
       {1000, 1000},
       {   0,    0}
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 300);
   EXPECT_TRUE(pin(result, "adder:ZCON").graph_pin.is_invalid());
@@ -1178,7 +1154,7 @@ TEST(LateTiming, UnconnectedRelatedOutputUsesItsDeclarationWithoutChangingTheGra
 
 TEST(LateTiming, CaseAnalysisRestrictsNonUnateArcsToTheirActualPolarity) {
   Circuit circuit({"a", "b"}, {"z"});
-  auto    gate = circuit.cell("x", "XOR");
+  auto gate = circuit.cell("x", "XOR");
   gate.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   gate.create_sink_pin("B").connect_driver(circuit.graph->get_input_pin("b"));
   circuit.graph->get_output_pin("z").connect_driver(gate.create_driver_pin("Y"));
@@ -1188,40 +1164,40 @@ TEST(LateTiming, CaseAnalysisRestrictsNonUnateArcsToTheirActualPolarity) {
       {1,  1}
   };
   constraints.constants["b"] = false;
-  constraints.outputs["z"]   = {
+  constraints.outputs["z"] = {
       {100, 100},
       {  0,   0}
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 6);
   EXPECT_EQ(pin(result, "z").transitions[1].arrival_ps, 27);
 }
 
 TEST(LateTiming, SensitizedConditionOverridesTheUnconditionalDefault) {
-  Circuit   circuit({"a", "en"}, {"z"});
-  auto      library = std::make_shared<nldm::Library>(*circuit.library);
-  auto&     cell    = library->cells.at("INV");
+  Circuit circuit({"a", "en"}, {"z"});
+  auto library = std::make_shared<nldm::Library>(*circuit.library);
+  auto& cell = library->cells.at("INV");
   nldm::Pin enable;
-  enable.name           = "EN";
-  enable.direction      = "input";
+  enable.name = "EN";
+  enable.direction = "input";
   enable.capacitance_ff = {1, 1};
   cell.pins.emplace("EN", enable);
-  auto conditional                           = cell.pins.at("Y").arcs[0];
-  conditional.when                           = "EN";
+  auto conditional = cell.pins.at("Y").arcs[0];
+  conditional.when = "EN";
   cell.pins.at("Y").arcs[0].delay[0]->values = {1000};
   cell.pins.at("Y").arcs[0].delay[1]->values = {2000};
   cell.pins.at("Y").arcs.push_back(conditional);
   circuit.library = library;
-  auto inv        = circuit.cell("u", "INV");
+  auto inv = circuit.cell("u", "INV");
   inv.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   inv.create_sink_pin("EN").connect_driver(circuit.graph->get_input_pin("en"));
   circuit.graph->get_output_pin("z").connect_driver(inv.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.inputs["a"]     = {};
+  constraints.inputs["a"] = {};
   constraints.constants["en"] = true;
-  constraints.outputs["z"]    = {
+  constraints.outputs["z"] = {
       {100, 100},
       {  0,   0}
   };
@@ -1235,14 +1211,14 @@ TEST(LateTiming, UncompiledSetupConditionCannotCertifyEitherClockModel) {
   // pessimistically active, but neither timing path may certify it.
   for (const bool named : {false, true}) {
     Circuit circuit({"clk"}, {});
-    auto    library                                   = std::make_shared<nldm::Library>(*circuit.library);
+    auto library = std::make_shared<nldm::Library>(*circuit.library);
     library->cells.at("FF").pins.at("D").arcs[0].when = "SE";
-    circuit.library                                   = library;
+    circuit.library = library;
     auto flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
     flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
     inv.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
     flop.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
-    late::Constraints       constraints;
+    late::Constraints constraints;
     const late::Ideal_clock clock{.period_ps = 100, .roots = {"clk"}};
     if (named) {
       constraints.clocks["main"] = clock;
@@ -1250,7 +1226,7 @@ TEST(LateTiming, UncompiledSetupConditionCannotCertifyEitherClockModel) {
       constraints.clock = clock;
     }
     constraints.complete = true;
-    const auto result    = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
+    const auto result = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
     EXPECT_FALSE(result.certified) << "named clocks: " << named;
     EXPECT_TRUE(issue(result, "unsupported conditional setup expression: ff:D")) << "named clocks: " << named;
   }
@@ -1268,7 +1244,7 @@ TEST(LateTiming, InputDrivingCellAddsOnlyLoadDependentDelayToTheWire) {
         }}
       }
     })"));
-  auto buffer     = circuit.cell("u", "BUF");
+  auto buffer = circuit.cell("u", "BUF");
   buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(buffer.create_driver_pin("Y"));
   late::Constraints constraints;
@@ -1282,7 +1258,7 @@ TEST(LateTiming, InputDrivingCellAddsOnlyLoadDependentDelayToTheWire) {
       {  0,   0}
   };
   constraints.complete = true;
-  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_EQ(pin(result, "a").transitions[0].arrival_ps, 5);
   EXPECT_EQ(pin(result, "a").transitions[1].arrival_ps, 6);
@@ -1293,7 +1269,7 @@ TEST(LateTiming, InputDrivingCellAddsOnlyLoadDependentDelayToTheWire) {
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 12);
   EXPECT_EQ(pin(result, "z").transitions[1].arrival_ps, 16);
   constraints.inputs["a"].driving_cell->cell = "MISSING";
-  const auto missing                         = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto missing = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(missing.certified);
   EXPECT_TRUE(issue(missing, "uncharacterized input driving cell"));
   EXPECT_FALSE(pin(missing, "z").transitions[0].arrival_ps);
@@ -1301,27 +1277,25 @@ TEST(LateTiming, InputDrivingCellAddsOnlyLoadDependentDelayToTheWire) {
 
 TEST(LateTiming, BoundedDriverPolicyCountsItsModelsAndPreservesDefaultObservation) {
   Circuit circuit({"a"}, {"z"});
-  auto    library       = std::make_shared<nldm::Library>(*circuit.library);
-  auto&   cell          = library->cells.at("BUF");
+  auto library = std::make_shared<nldm::Library>(*circuit.library);
+  auto& cell = library->cells.at("BUF");
   cell.thresholds.lower = {.1, .1};
   cell.thresholds.upper = {.9, .9};
-  auto& arc             = cell.pins.at("Y").arcs[0];
+  auto& arc = cell.pins.at("Y").arcs[0];
   for (unsigned t = 0; t < 2; ++t) {
     arc.delay[t] = nldm::Table{
-        nldm::Variable::output_load,
-        nldm::Variable::none,
-        {0, 10},
-        {},
-        {10, 60}
+        nldm::Variable::output_load, nldm::Variable::none, {0, 10},
+          {},
+          {10, 60}
     };
     arc.slew[t] = nldm::Table{nldm::Variable::none, nldm::Variable::none, {}, {}, {20.6}};
   }
   circuit.library = library;
-  auto buffer     = circuit.cell("u", "BUF");
+  auto buffer = circuit.cell("u", "BUF");
   buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
   circuit.graph->get_output_pin("z").connect_driver(buffer.create_driver_pin("Y"));
   late::Constraints constraints;
-  constraints.inputs["a"]  = {};
+  constraints.inputs["a"] = {};
   constraints.outputs["z"] = {
       {100, 100},
       {  0,   0}
@@ -1333,8 +1307,8 @@ TEST(LateTiming, BoundedDriverPolicyCountsItsModelsAndPreservesDefaultObservatio
       {"u:Y", {{"u:Y", .8}, {"z", 4.2}}, {{0, 1, 20}}}
   };
   late::Waveform_session proxy(*circuit.graph, library, constraints);
-  const auto  original = proxy.evaluate(&rc);
-  const auto  bounded  = proxy.evaluate(&rc, nullptr, {.driver = {.bounded_boundary = true}});
+  const auto original = proxy.evaluate(&rc);
+  const auto bounded = proxy.evaluate(&rc, nullptr, {.driver = {.bounded_boundary = true}});
   EXPECT_FALSE(original.bounded_boundary_policy);
   EXPECT_TRUE(bounded.bounded_boundary_policy);
   EXPECT_FALSE(bounded.characterized_boundary_policy);
@@ -1361,9 +1335,8 @@ namespace {
 //   bazel-testlogs/pass/place/late_timing_test/test.outputs/late_timing_characterization.txt pass/place/tests/
 struct Characterization {
   std::string text;
-  void        add(const std::string& name, const hhds::Graph& graph, std::shared_ptr<const nldm::Library> library,
-                  const late::Constraints& legacy, const livehd::physical::Parasitics* rc = nullptr,
-                  const late::Star_context* star = nullptr) {
+  void add(const std::string& name, const hhds::Graph& graph, std::shared_ptr<const nldm::Library> library, const late::Constraints& legacy,
+           const livehd::physical::Parasitics* rc = nullptr, const late::Star_context* star = nullptr) {
     auto named = legacy;
     if (legacy.clock) {
       named.clocks["main"] = *legacy.clock;
@@ -1386,13 +1359,12 @@ struct Characterization {
         try {
           auto copy = star ? std::optional<late::Star_context>(*star) : std::nullopt;
           return livehd::placement::test_fixture::late_timing_dump(
-              late::Waveform_session(graph, library, *constraints)
-                  .evaluate(rc, copy ? &*copy : nullptr, {.capture_feasible_graph = capture}));
+              late::Waveform_session(graph, library, *constraints).evaluate(rc, copy ? &*copy : nullptr, {.capture_feasible_graph = capture}));
         } catch (const std::exception& error) {
           return std::string("throws ") + error.what() + "\n";
         }
       };
-      const auto label    = name + (constraints == &legacy ? " legacy" : " named");
+      const auto label = name + (constraints == &legacy ? " legacy" : " named");
       const auto captured = run(true);
       const auto graph_at = captured.find("\ngraph reference ");
       EXPECT_EQ(graph_at == std::string::npos ? captured : captured.substr(0, graph_at + 1), run(false))
@@ -1407,10 +1379,8 @@ struct Characterization {
 late::Constraints clocked() {
   late::Constraints c;
   c.clock = late::Ideal_clock{
-      .period_ps      = 100,
-      .uncertainty_ps = 3,
-      .slew_ps        = {2, 4},
-      .roots          = {"clk"}
+      .period_ps = 100, .uncertainty_ps = 3, .slew_ps = {2, 4},
+              .roots = {"clk"}
   };
   c.complete = true;
   return c;
@@ -1439,8 +1409,7 @@ struct Half_circuit {
     constraints.inputs["a"] = {
         {3, 4},
         {1, 1},
-        std::nullopt,
-        "default"
+        std::nullopt, "default"
     };
     constraints.outputs["z"] = {
         {50, 50},
@@ -1466,7 +1435,7 @@ TEST(LateTiming, MissingCellDelaysFollowEachClockModel) {
     if (named) {
       constraints.clocks["main"] = *constraints.clock;
       constraints.clock.reset();
-      constraints.inputs["a"].clock  = "main";
+      constraints.inputs["a"].clock = "main";
       constraints.outputs["z"].clock = "main";
       if (constraints.outputs.contains("w")) {
         constraints.outputs["w"].clock = "main";
@@ -1477,14 +1446,14 @@ TEST(LateTiming, MissingCellDelaysFollowEachClockModel) {
   // Legacy reports a missing delay only where an arrival reaches it; named
   // clocks report every sensitized arc that lacks one.
   const Half_circuit both(true);
-  const auto         legacy = evaluate(both, false), named = evaluate(both, true);
+  const auto legacy = evaluate(both, false), named = evaluate(both, true);
   EXPECT_TRUE(issue(legacy, "missing cell delay/transition table: u:Y"));
   EXPECT_FALSE(issue(legacy, "v:Y"));
   EXPECT_TRUE(issue(named, "missing cell delay/transition table or input waveform: u:Y"));
   EXPECT_TRUE(issue(named, "missing cell delay/transition table or input waveform: v:Y"));
   // So an unreached incomplete cell keeps only the legacy result certified.
   const Half_circuit cut_only(false);
-  const auto         legacy_cut = evaluate(cut_only, false), named_cut = evaluate(cut_only, true);
+  const auto legacy_cut = evaluate(cut_only, false), named_cut = evaluate(cut_only, true);
   EXPECT_TRUE(legacy_cut.certified) << (legacy_cut.unsupported.empty() ? "" : legacy_cut.unsupported.front());
   EXPECT_FALSE(named_cut.certified);
   EXPECT_TRUE(issue(named_cut, "missing cell delay/transition table or input waveform: v:Y"));
@@ -1494,26 +1463,25 @@ TEST(LateTiming, ACutInputConeDoesNotUncertifyEitherClockModel) {
   // arrival reaches them, so the register loop is the whole measured subset.
   for (const bool named : {false, true}) {
     Circuit circuit({"clk", "a"}, {"w"});
-    auto    flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
-    auto    u = circuit.cell("u", "BUF"), v = circuit.cell("v", "INV");
+    auto flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
+    auto u = circuit.cell("u", "BUF"), v = circuit.cell("v", "INV");
     flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
     inv.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
     flop.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
     u.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
     v.create_sink_pin("A").connect_driver(u.create_driver_pin("Y"));
     circuit.graph->get_output_pin("w").connect_driver(v.create_driver_pin("Y"));
-    late::Constraints       constraints;
+    late::Constraints constraints;
     const late::Ideal_clock clock{.period_ps = 100, .roots = {"clk"}};
     if (named) {
       constraints.clocks["main"] = clock;
     } else {
       constraints.clock = clock;
     }
-    constraints.cuts     = {"a", "w"};
+    constraints.cuts = {"a", "w"};
     constraints.complete = true;
-    const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
-    ASSERT_TRUE(result.certified) << "named clocks: " << named << ": "
-                                  << (result.unsupported.empty() ? "" : result.unsupported.front());
+    const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
+    ASSERT_TRUE(result.certified) << "named clocks: " << named << ": " << (result.unsupported.empty() ? "" : result.unsupported.front());
     EXPECT_EQ(result.achievable_period_ps, 38) << "named clocks: " << named;
     EXPECT_FALSE(pin(result, "v:Y").transitions[0].arrival_ps);
   }
@@ -1523,14 +1491,13 @@ TEST(LateTiming, CharacterizationOfBothClockModelsIsBitExact) {
   {
     // Register feedback loop.
     Circuit circuit({"clk"}, {});
-    auto    flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
+    auto flop = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
     flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
     inv.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
     flop.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
     image.add("register_loop", *circuit.graph, circuit.library, clocked());
   }
-  for (const auto& [label, input_clock, z_clock, w_clock] :
-       std::vector<std::tuple<std::string, std::string, std::string, std::optional<std::string>>>{
+  for (const auto& [label, input_clock, z_clock, w_clock] : std::vector<std::tuple<std::string, std::string, std::string, std::optional<std::string>>>{
            {            "pipeline_absolute",        "",        "",           ""},
            {             "pipeline_clocked", "default", "default",    "default"},
            {               "pipeline_mixed", "default", "default",           ""},
@@ -1538,18 +1505,18 @@ TEST(LateTiming, CharacterizationOfBothClockModelsIsBitExact) {
   }) {
     // Input -> flop -> output with absolute, clocked and missing requirements.
     Circuit circuit({"clk", "a"}, {"z", "w"});
-    auto    inv = circuit.cell("inv", "INV"), flop = circuit.cell("ff", "FF"), buf = circuit.cell("buf", "BUF");
+    auto inv = circuit.cell("inv", "INV"), flop = circuit.cell("ff", "FF"), buf = circuit.cell("buf", "BUF");
     inv.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
     flop.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
     flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
     buf.create_sink_pin("A").connect_driver(flop.create_driver_pin("Q"));
     circuit.graph->get_output_pin("z").connect_driver(buf.create_driver_pin("Y"));
     circuit.graph->get_output_pin("w").connect_driver(inv.create_driver_pin("Y"));
-    auto c                   = clocked();
+    auto c = clocked();
     c.inputs["a"].arrival_ps = {7, 9};
-    c.inputs["a"].slew_ps    = {1, 2};
-    c.inputs["a"].clock      = input_clock;
-    c.outputs["z"]           = {
+    c.inputs["a"].slew_ps = {1, 2};
+    c.inputs["a"].clock = input_clock;
+    c.outputs["z"] = {
         {25, 27},
         { 1,  2},
         z_clock
@@ -1566,14 +1533,14 @@ TEST(LateTiming, CharacterizationOfBothClockModelsIsBitExact) {
   {
     // Reconvergent non-unate paths around a register (objective fixture).
     Circuit circuit({"clk"}, {"z"});
-    auto    ff = circuit.cell("ff", "FF"), b = circuit.cell("b", "BUF"), x = circuit.cell("x", "XOR");
+    auto ff = circuit.cell("ff", "FF"), b = circuit.cell("b", "BUF"), x = circuit.cell("x", "XOR");
     ff.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
     b.create_sink_pin("A").connect_driver(ff.create_driver_pin("Q"));
     x.create_sink_pin("A").connect_driver(ff.create_driver_pin("Q"));
     x.create_sink_pin("B").connect_driver(b.create_driver_pin("Y"));
     ff.create_sink_pin("D").connect_driver(x.create_driver_pin("Y"));
     circuit.graph->get_output_pin("z").connect_driver(x.create_driver_pin("Y"));
-    auto c         = clocked();
+    auto c = clocked();
     c.outputs["z"] = {
         {100, 100},
         {},
@@ -1584,16 +1551,15 @@ TEST(LateTiming, CharacterizationOfBothClockModelsIsBitExact) {
   {
     // Inverter chain with RC parasitics, a calibrated star and an unused clock root.
     Circuit circuit({"clk", "a"}, {"z"});
-    auto    u = circuit.cell("u", "INV"), v = circuit.cell("v", "INV");
+    auto u = circuit.cell("u", "INV"), v = circuit.cell("v", "INV");
     u.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
     v.create_sink_pin("A").connect_driver(u.create_driver_pin("Y"));
     circuit.graph->get_output_pin("z").connect_driver(v.create_driver_pin("Y"));
-    auto c        = clocked();
+    auto c = clocked();
     c.inputs["a"] = {
         {3, 4},
         {5, 6},
-        std::nullopt,
-        "default"
+        std::nullopt, "default"
     };
     c.outputs["z"] = {
         {90, 95},
@@ -1610,8 +1576,7 @@ TEST(LateTiming, CharacterizationOfBothClockModelsIsBitExact) {
     late::Star_context star;
     star.policy = {
         {100, 1, 100, 1},
-        1,
-        "test"
+        1, "test"
     };
     star.locations = {
         {  "a",  {0, 0}},
@@ -1626,19 +1591,19 @@ TEST(LateTiming, CharacterizationOfBothClockModelsIsBitExact) {
   {
     // Case analysis, sensitization and an uncompiled setup condition.
     Circuit circuit({"clk", "a", "en"}, {"z"});
-    auto    library                                   = std::make_shared<nldm::Library>(*circuit.library);
+    auto library = std::make_shared<nldm::Library>(*circuit.library);
     library->cells.at("FF").pins.at("D").arcs[0].when = "SE";
-    circuit.library                                   = library;
+    circuit.library = library;
     auto x = circuit.cell("x", "XOR"), flop = circuit.cell("ff", "FF");
     x.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
     x.create_sink_pin("B").connect_driver(circuit.graph->get_input_pin("en"));
     flop.create_sink_pin("D").connect_driver(x.create_driver_pin("Y"));
     flop.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
     circuit.graph->get_output_pin("z").connect_driver(flop.create_driver_pin("Q"));
-    auto c            = clocked();
-    c.inputs["a"]     = {};
+    auto c = clocked();
+    c.inputs["a"] = {};
     c.constants["en"] = true;
-    c.outputs["z"]    = {
+    c.outputs["z"] = {
         {50, 50},
         {},
         "default"
@@ -1658,7 +1623,7 @@ TEST(LateTiming, CharacterizationOfBothClockModelsIsBitExact) {
           }}
         }
       })"));
-    auto buffer     = circuit.cell("u", "BUF");
+    auto buffer = circuit.cell("u", "BUF");
     buffer.create_sink_pin("A").connect_driver(circuit.graph->get_input_pin("a"));
     circuit.graph->get_output_pin("z").connect_driver(buffer.create_driver_pin("Y"));
     late::Constraints c;
@@ -1676,13 +1641,10 @@ TEST(LateTiming, CharacterizationOfBothClockModelsIsBitExact) {
   }
   for (const bool reached : {true, false}) {
     Half_circuit half(reached);
-    image.add(reached ? "missing_delay_reached_and_cut" : "missing_delay_cut_cone_only",
-              *half.circuit.graph,
-              half.circuit.library,
-              half.constraints);
+    image.add(reached ? "missing_delay_reached_and_cut" : "missing_delay_cut_cone_only", *half.circuit.graph, half.circuit.library, half.constraints);
   }
   const std::string golden_path = "pass/place/tests/late_timing_characterization.txt";
-  std::ifstream     golden(golden_path);
+  std::ifstream golden(golden_path);
   ASSERT_TRUE(golden) << "missing characterization golden " << golden_path;
   const std::string expected((std::istreambuf_iterator<char>(golden)), {});
   if (expected != image.text) {

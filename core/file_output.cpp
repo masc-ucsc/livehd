@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "file_output.hpp"
 
@@ -26,14 +26,11 @@ File_output::File_output(std::string_view fname) : filename(fname), sz(0), abort
   // OpenABC's `bp_fe_top_itlb_vaddr_width_p56_..._tag_width_p10` (205 chars).
   // Refuse EARLY, where reporting is still possible, and disarm the destructor.
   const auto slash = filename.find_last_of('/');
-  const auto base  = slash == std::string::npos ? std::string_view{filename} : std::string_view{filename}.substr(slash + 1);
+  const auto base = slash == std::string::npos ? std::string_view{filename} : std::string_view{filename}.substr(slash + 1);
   if (base.size() > static_cast<size_t>(NAME_MAX)) {
     aborted = true;
     livehd::diag::err("core.file_output", "filename-too-long", "io")
-        .msg("cannot create '{}': the file name is {} characters, over the {} the filesystem allows",
-             base,
-             base.size(),
-             NAME_MAX)
+        .msg("cannot create '{}': the file name is {} characters, over the {} the filesystem allows", base, base.size(), NAME_MAX)
         .hint("shorten the module/unit name, or emit to a directory with --emit-dir")
         .emit();
   }
@@ -120,7 +117,7 @@ bool File_output::same_on_disk() const {
     return false;  // no such file (the common first-emission case)
   }
   bool same = false;
-  auto len  = ::lseek(fd, 0, SEEK_END);
+  auto len = ::lseek(fd, 0, SEEK_END);
   if (len >= 0 && static_cast<size_t>(len) == sz) {
     // Size matches, so compare the bytes. Streaming the pieces against a
     // modest buffer keeps this allocation-free for the large emissions
@@ -131,7 +128,7 @@ bool File_output::same_on_disk() const {
       // emissions this guards are per-module C++ bodies, but nothing stops a
       // caller from writing something far larger, and a second full copy of it
       // would be a poor trade for a comparison.
-      char   buf[64 * 1024];
+      char buf[64 * 1024];
       size_t have = 0, off = 0;  // `have` bytes buffered from disk, `off` consumed
       for (const auto& e : sequence) {
         size_t done = 0;
@@ -143,14 +140,14 @@ bool File_output::same_on_disk() const {
               break;
             }
             have = static_cast<size_t>(n);
-            off  = 0;
+            off = 0;
           }
           const size_t chunk = std::min(e.size() - done, have - off);
           if (::memcmp(buf + off, e.data() + done, chunk) != 0) {
             same = false;
             break;
           }
-          off  += chunk;
+          off += chunk;
           done += chunk;
         }
         if (!same) {
@@ -177,7 +174,7 @@ File_output::~File_output() {
   //---------------------------------- OPEN
 
   struct stat before_stat{};
-  const bool  existed = ::stat(filename.c_str(), &before_stat) == 0;
+  const bool existed = ::stat(filename.c_str(), &before_stat) == 0;
 
   int fd = ::open(filename.c_str(), O_RDWR | O_CREAT, 0644);
   I(fd >= 0);  // throw std::runtime_error(std::format("could not create destination {} file (permissions?)", filename));
@@ -195,9 +192,7 @@ File_output::~File_output() {
     // survives the SIGABRT below and reaches an `--emit diagnostics:` consumer.
     // A bare stdout line would only land in the per-step log, where a run that
     // died on a signal gives nobody a pointer to look.
-    livehd::diag::err("io", "mmap-failed", "io")
-        .msg("could not map '{}' for writing: {}", filename, strerror_threadsafe(errno))
-        .emit();
+    livehd::diag::err("io", "mmap-failed", "io").msg("could not map '{}' for writing: {}", filename, strerror_threadsafe(errno)).emit();
     I(false);
   }
 
@@ -224,7 +219,7 @@ File_output::~File_output() {
     I(ok == 0);
     if (same_time(stat_mtime(before_stat), stat_mtime(after_stat))) {
       const timespec times[2] = {stat_atime(after_stat), next_time(stat_mtime(before_stat))};
-      ok                      = ::futimens(fd, times);
+      ok = ::futimens(fd, times);
       I(ok == 0);
     }
   }

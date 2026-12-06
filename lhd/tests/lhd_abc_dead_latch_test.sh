@@ -20,7 +20,7 @@ fail() {
 
 "$LHD" synth --result-json "$W/r.json" --reader slang --top dead_latch --workdir "$W/W" --emit-dir verilog:"$W/netv" \
   --set synth.mapper=abc --set synth.liberty="$LIB" -- "$SRC" > "$W/synth.log" 2>&1 || fail "synth -> $(cat "$W/r.json" 2>/dev/null)"
-grep -q 'kept native — the enable is absent or constant' "$W/synth.log" && fail "a constant-enable latch stayed native"
+grep -q '"latch-native"' "$W/synth.log" && fail "a constant-enable latch stayed native"
 cat "$W/netv/"*.v > "$W/net.v"
 grep -Eq 'always_latch|^always @\(\*\)' "$W/net.v" && fail "the netlist still carries a latch"
 echo PASS

@@ -52,26 +52,26 @@ void defiSlot::Init() {
   numPolys_ = 0;
   clear();
   layerNameLength_ = 0;
-  xl_              = (int*)malloc(sizeof(int) * 1);
-  yl_              = (int*)malloc(sizeof(int) * 1);
-  xh_              = (int*)malloc(sizeof(int) * 1);
-  yh_              = (int*)malloc(sizeof(int) * 1);
-  rectsAllocated_  = 1;  // At least 1 rectangle will define
-  polysAllocated_  = 0;
-  polygons_        = 0;
-  layerName_       = 0;
+  xl_ = (int*)malloc(sizeof(int) * 1);
+  yl_ = (int*)malloc(sizeof(int) * 1);
+  xh_ = (int*)malloc(sizeof(int) * 1);
+  yh_ = (int*)malloc(sizeof(int) * 1);
+  rectsAllocated_ = 1;  // At least 1 rectangle will define
+  polysAllocated_ = 0;
+  polygons_ = 0;
+  layerName_ = 0;
 }
 
 defiSlot::~defiSlot() { Destroy(); }
 
 void defiSlot::clear() {
-  hasLayer_      = 0;
+  hasLayer_ = 0;
   numRectangles_ = 0;
 }
 
 void defiSlot::clearPoly() {
   struct defiPoints* p;
-  int                i;
+  int i;
 
   for (i = 0; i < numPolys_; i++) {
     p = polygons_[i];
@@ -91,10 +91,10 @@ void defiSlot::Destroy() {
   free((char*)(xh_));
   free((char*)(yh_));
   rectsAllocated_ = 0;
-  xl_             = 0;
-  yl_             = 0;
-  xh_             = 0;
-  yh_             = 0;
+  xl_ = 0;
+  yl_ = 0;
+  xh_ = 0;
+  yh_ = 0;
   clearPoly();
   if (polygons_) {
     free((char*)(polygons_));
@@ -109,7 +109,7 @@ void defiSlot::setLayer(const char* name) {
     if (layerName_) {
       free(layerName_);
     }
-    layerName_       = (char*)malloc(len);
+    layerName_ = (char*)malloc(len);
     layerNameLength_ = len;
   }
   strcpy(layerName_, defData->DEFCASE(name));
@@ -118,12 +118,12 @@ void defiSlot::setLayer(const char* name) {
 
 void defiSlot::addRect(int xl, int yl, int xh, int yh) {
   if (numRectangles_ == rectsAllocated_) {
-    int  i;
-    int  max = rectsAllocated_ = rectsAllocated_ * 2;
-    int* newxl                 = (int*)malloc(sizeof(int) * max);
-    int* newyl                 = (int*)malloc(sizeof(int) * max);
-    int* newxh                 = (int*)malloc(sizeof(int) * max);
-    int* newyh                 = (int*)malloc(sizeof(int) * max);
+    int i;
+    int max = rectsAllocated_ = rectsAllocated_ * 2;
+    int* newxl = (int*)malloc(sizeof(int) * max);
+    int* newyl = (int*)malloc(sizeof(int) * max);
+    int* newxh = (int*)malloc(sizeof(int) * max);
+    int* newyh = (int*)malloc(sizeof(int) * max);
     for (i = 0; i < numRectangles_; i++) {
       newxl[i] = xl_[i];
       newyl[i] = yl_[i];
@@ -149,13 +149,13 @@ void defiSlot::addRect(int xl, int yl, int xh, int yh) {
 // 5.6
 void defiSlot::addPolygon(defiGeometries* geom) {
   struct defiPoints* p;
-  int                x, y;
-  int                i;
+  int x, y;
+  int i;
 
   if (numPolys_ == polysAllocated_) {
     struct defiPoints** poly;
     polysAllocated_ = (polysAllocated_ == 0) ? 2 : polysAllocated_ * 2;
-    poly            = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
+    poly = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
     for (i = 0; i < numPolys_; i++) {
       poly[i] = polygons_[i];
     }
@@ -164,10 +164,10 @@ void defiSlot::addPolygon(defiGeometries* geom) {
     }
     polygons_ = poly;
   }
-  p            = (struct defiPoints*)malloc(sizeof(struct defiPoints));
+  p = (struct defiPoints*)malloc(sizeof(struct defiPoints));
   p->numPoints = geom->numPoints();
-  p->x         = (int*)malloc(sizeof(int) * p->numPoints);
-  p->y         = (int*)malloc(sizeof(int) * p->numPoints);
+  p->x = (int*)malloc(sizeof(int) * p->numPoints);
+  p->y = (int*)malloc(sizeof(int) * p->numPoints);
   for (i = 0; i < p->numPoints; i++) {
     geom->points(i, &x, &y);
     p->x[i] = x;
@@ -189,8 +189,7 @@ int defiSlot::xl(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6160): The index number %d specified for the SLOT RECTANGLE is invalid.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numRectangles_);
+            index, numRectangles_);
     defiError(0, 6160, msg, defData);
     return 0;
   }
@@ -203,8 +202,7 @@ int defiSlot::yl(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6160): The index number %d specified for the SLOT RECTANGLE is invalid.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numRectangles_);
+            index, numRectangles_);
     defiError(0, 6160, msg, defData);
     return 0;
   }
@@ -217,8 +215,7 @@ int defiSlot::xh(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6160): The index number %d specified for the SLOT RECTANGLE is invalid.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numRectangles_);
+            index, numRectangles_);
     defiError(0, 6160, msg, defData);
     return 0;
   }
@@ -231,8 +228,7 @@ int defiSlot::yh(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6160): The index number %d specified for the SLOT RECTANGLE is invalid.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numRectangles_);
+            index, numRectangles_);
     defiError(0, 6160, msg, defData);
     return 0;
   }
@@ -246,7 +242,7 @@ int defiSlot::numPolygons() const { return numPolys_; }
 struct defiPoints defiSlot::getPolygon(int index) const { return *(polygons_[index]); }
 
 void defiSlot::print(FILE* f) const {
-  int               i, j;
+  int i, j;
   struct defiPoints points;
 
   if (hasLayer()) {

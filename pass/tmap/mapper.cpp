@@ -34,8 +34,7 @@ uint32_t Subject::add_and(uint32_t a, uint32_t b) {
   const auto [it, fresh] = and_index_.emplace((uint64_t{a} << 32U) | b, static_cast<uint32_t>(nodes.size()));
   if (fresh) {
     nodes.push_back({
-        Kind::and2,
-        {a, b}
+        Kind::and2, {a, b}
     });
   }
   return 2 * it->second;
@@ -67,17 +66,16 @@ uint32_t Subject::add_xor(uint32_t a, uint32_t b) {
   if (!xor_nodes) {
     return add_or(add_and(a, b ^ 1U), add_and(a ^ 1U, b));
   }
-  const uint32_t flip  = (a ^ b) & 1U;  // the complements move to the output
-  a                   &= ~1U;
-  b                   &= ~1U;
+  const uint32_t flip = (a ^ b) & 1U;  // the complements move to the output
+  a &= ~1U;
+  b &= ~1U;
   if (a > b) {
     std::swap(a, b);
   }
   const auto [it, fresh] = xor_index_.emplace((uint64_t{a} << 32U) | b, static_cast<uint32_t>(nodes.size()));
   if (fresh) {
     nodes.push_back({
-        Kind::xor2,
-        {a, b}
+        Kind::xor2, {a, b}
     });
   }
   return (2 * it->second) ^ flip;
@@ -92,7 +90,7 @@ uint32_t expand_table(Subject& g, uint64_t t, unsigned k, std::span<const uint32
   if (k == 0) {
     return t & 1U;
   }
-  const unsigned v     = k - 1;
+  const unsigned v = k - 1;
   const unsigned shift = 1U << v;
   const uint64_t lo = t & ~kVar[v], hi = t & kVar[v];
   const uint64_t t0 = lo | (lo << shift), t1 = hi | (hi >> shift);
@@ -117,8 +115,8 @@ uint32_t expand_table(Subject& g, uint64_t t, unsigned k, std::span<const uint32
 }  // namespace
 
 uint64_t digest(const Subject& subject) {
-  uint64_t   hash = 0xcbf29ce484222325ULL;  // FNV-1a over 32-bit words
-  const auto mix  = [&](uint32_t word) {
+  uint64_t hash = 0xcbf29ce484222325ULL;  // FNV-1a over 32-bit words
+  const auto mix = [&](uint32_t word) {
     for (unsigned shift = 0; shift < 32; shift += 8) {
       hash = (hash ^ ((word >> shift) & 0xFFU)) * 0x100000001b3ULL;
     }
@@ -145,7 +143,7 @@ Subject subject_from_lnet(const synth::Lnet& net, bool xor_nodes) {
   using synth::Lnet;
   Subject g;
   g.xor_nodes = xor_nodes;
-  g.latches   = static_cast<uint32_t>(net.latches().size());
+  g.latches = static_cast<uint32_t>(net.latches().size());
   std::vector<uint32_t> lit(net.size(), 0);
   for (const auto& input : net.inputs()) {
     lit[input.node] = g.add_source();
@@ -158,12 +156,12 @@ Subject subject_from_lnet(const synth::Lnet& net, bool xor_nodes) {
       lit[id] = net.fn(id) != 0 ? 1 : 0;
     } else if (net.kind(id) == Lnet::Kind::lut) {
       std::array<uint32_t, Lnet::kMaxFanin> in{};
-      const auto                            k = net.fanin_count(id);
+      const auto k = net.fanin_count(id);
       for (uint32_t i = 0; i < k; ++i) {
         in[i] = lit[net.fanin(id, i)];
       }
       const auto table = net.table(id);
-      const auto low   = std::span<const uint32_t>(in.data(), std::min<uint32_t>(k, 6));
+      const auto low = std::span<const uint32_t>(in.data(), std::min<uint32_t>(k, 6));
       if (k <= 6) {
         lit[id] = expand_table(g, table[0], k, low);
       } else {
@@ -171,8 +169,7 @@ Subject subject_from_lnet(const synth::Lnet& net, bool xor_nodes) {
         for (size_t w = 0; w < table.size(); ++w) {
           word[w] = expand_table(g, table[w], 6, low);
         }
-        lit[id] = k == 7 ? g.add_mux(in[6], word[1], word[0])
-                         : g.add_mux(in[7], g.add_mux(in[6], word[3], word[2]), g.add_mux(in[6], word[1], word[0]));
+        lit[id] = k == 7 ? g.add_mux(in[6], word[1], word[0]) : g.add_mux(in[7], g.add_mux(in[6], word[3], word[2]), g.add_mux(in[6], word[1], word[0]));
       }
     }
   }
@@ -188,24 +185,24 @@ Subject subject_from_lnet(const synth::Lnet& net, bool xor_nodes) {
 
 namespace {
 
-constexpr float    kInf  = std::numeric_limits<float>::infinity();
-constexpr float    kEps  = 1e-3F;
-constexpr float    kLate = 1e30F;  // ranks a cut whose cells all miss the required time
+constexpr float kInf = std::numeric_limits<float>::infinity();
+constexpr float kEps = 1e-3F;
+constexpr float kLate = 1e30F;  // ranks a cut whose cells all miss the required time
 constexpr uint32_t kNone = std::numeric_limits<uint32_t>::max();
 
 // An output a cell or a source drives: not a constant, not undriven.
 constexpr bool driven(uint32_t lit) { return lit > 1 && lit != Subject::kUndriven; }
 
 struct Cut {
-  uint64_t                         truth = 0;
+  uint64_t truth = 0;
   std::array<uint32_t, kMaxLeaves> leaves{};
-  uint8_t                          k = 0;
+  uint8_t k = 0;
 };
 
 // The table of `cut` over the leaves of `merged`, which contain its own.
 uint64_t expand(const Cut& cut, const Cut& merged) {
   uint64_t t = cut.truth;
-  int      k = static_cast<int>(cut.k) - 1;
+  int k = static_cast<int>(cut.k) - 1;
   for (int i = static_cast<int>(merged.k) - 1; i >= 0 && k >= 0; --i) {
     if (merged.leaves[static_cast<size_t>(i)] == cut.leaves[static_cast<size_t>(k)]) {
       if (k < i) {
@@ -225,7 +222,7 @@ void shrink(Cut& cut) {
       continue;
     }
     if (k < i) {
-      cut.truth     = swap_vars(cut.truth, k, i);
+      cut.truth = swap_vars(cut.truth, k, i);
       cut.leaves[k] = cut.leaves[i];
     }
     ++k;
@@ -256,38 +253,36 @@ public:
 private:
   enum class Kind : uint8_t { none, source, inverter, gate };
   struct Impl {
-    Kind         kind  = Kind::none;
-    uint32_t     cut   = kNone;  // index into cuts_
+    Kind kind = Kind::none;
+    uint32_t cut = kNone;  // index into cuts_
     const Match* match = nullptr;
   };
   struct Cand {
-    uint32_t           cut   = kNone;
-    const Match*       match = nullptr;
-    float              arr = kInf, cost = kInf;
-    bool               feasible = false;
+    uint32_t cut = kNone;
+    const Match* match = nullptr;
+    float arr = kInf, cost = kInf;
+    bool feasible = false;
     [[nodiscard]] bool valid() const { return match != nullptr; }
   };
   enum class Mode { delay, flow, exact };
 
-  const Subject&       g_;
+  const Subject& g_;
   const Match_library& lib_;
-  const Map_options&   opt_;
-  const Gate&          inv_;
+  const Map_options& opt_;
+  const Gate& inv_;
 
-  std::vector<Cut>      cuts_, previous_;  // previous_: the cuts of the round before, while an area-flow round rebuilds them
-  std::vector<uint32_t> cut_begin_;        // per node, size nodes + 1
-  std::vector<Impl>     impl_;             // per literal
-  std::vector<float>    arr_, flow_, req_, est_;
+  std::vector<Cut> cuts_, previous_;  // previous_: the cuts of the round before, while an area-flow round rebuilds them
+  std::vector<uint32_t> cut_begin_;   // per node, size nodes + 1
+  std::vector<Impl> impl_;            // per literal
+  std::vector<float> arr_, flow_, req_, est_;
   std::vector<uint32_t> refs_;
   std::vector<uint32_t> stack_;
-  std::vector<Cut>      fresh_, left_, right_;  // the candidate cuts of the node being enumerated and of its fanins
-  double                cover_area_ = 0;
-  std::vector<float>    root_limits_;
-  std::vector<float>    out_req_;  // per output, set by the first cover
+  std::vector<Cut> fresh_, left_, right_;  // the candidate cuts of the node being enumerated and of its fanins
+  double cover_area_ = 0;
+  std::vector<float> root_limits_;
+  std::vector<float> out_req_;  // per output, set by the first cover
 
-  [[nodiscard]] static uint32_t leaf_lit(const Cut& cut, const Match& match, unsigned i) {
-    return 2 * cut.leaves[i] + ((match.neg >> i) & 1U);
-  }
+  [[nodiscard]] static uint32_t leaf_lit(const Cut& cut, const Match& match, unsigned i) { return 2 * cut.leaves[i] + ((match.neg >> i) & 1U); }
   template <class F>
   void for_each_leaf(uint32_t v, F&& f) const {
     const auto& impl = impl_[v];
@@ -306,7 +301,7 @@ private:
   }
   // `v` became referenced: reference what implements it. Returns the area that brings in, its own cell included.
   double acquire(uint32_t v) {
-    double     area = 0;
+    double area = 0;
     const auto base = stack_.size();
     stack_.push_back(v);
     while (stack_.size() > base) {
@@ -322,7 +317,7 @@ private:
     return area;
   }
   double release(uint32_t v) {
-    double     area = 0;
+    double area = 0;
     const auto base = stack_.size();
     stack_.push_back(v);
     while (stack_.size() > base) {
@@ -338,9 +333,7 @@ private:
     return area;
   }
 
-  [[nodiscard]] float wire_delay(uint32_t literal) const {
-    return literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f;
-  }
+  [[nodiscard]] float wire_delay(uint32_t literal) const { return literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f; }
   [[nodiscard]] float wire_load(uint32_t literal) const {
     return literal < opt_.wire_ff.size() && opt_.wire_ff[literal] > 0 ? opt_.wire_ff[literal] : opt_.wire_default_ff;
   }
@@ -350,11 +343,9 @@ private:
   }
   [[nodiscard]] float match_arrival(uint32_t literal, const Cut& cut, const Match& match) const {
     const auto& gate = lib_.gate(match.gate);
-    float       arr  = 0;
+    float arr = 0;
     for (unsigned i = 0; i < cut.k; ++i) {
-      arr = std::max(
-          arr,
-          arr_[leaf_lit(cut, match, i)] + wire_delay(leaf_lit(cut, match, i)) + pin_delay(literal, gate, match.leaf_pin[i]));
+      arr = std::max(arr, arr_[leaf_lit(cut, match, i)] + wire_delay(leaf_lit(cut, match, i)) + pin_delay(literal, gate, match.leaf_pin[i]));
     }
     return arr;
   }
@@ -388,9 +379,9 @@ private:
   void consider(Cand& best, uint32_t node, uint32_t cut_id, const Cut& cut, unsigned phase, Mode mode, float limit, float est) {
     for (const auto& match : lib_.matches(phase ? ~cut.truth : cut.truth, cut.k)) {
       Cand cand;
-      cand.cut      = cut_id;
-      cand.match    = &match;
-      cand.arr      = match_arrival(2 * node + phase, cut, match);
+      cand.cut = cut_id;
+      cand.match = &match;
+      cand.arr = match_arrival(2 * node + phase, cut, match);
       cand.feasible = cand.arr <= limit + kEps;
       if (mode == Mode::delay) {
         cand.cost = match_flow(cut, match, est);
@@ -406,15 +397,14 @@ private:
       const bool better
           = !best.valid() || (cand.feasible && !best.feasible)
             || (cand.feasible == best.feasible
-                && (cand.feasible ? (cand.cost < best.cost - kEps || (cand.cost <= best.cost + kEps && cand.arr < best.arr))
-                                  : cand.arr < best.arr));
+                && (cand.feasible ? (cand.cost < best.cost - kEps || (cand.cost <= best.cost + kEps && cand.arr < best.arr)) : cand.arr < best.arr));
       if (better) {
         best = cand;
       }
     }
   }
   [[nodiscard]] Cand best_real(uint32_t node, unsigned phase, Mode mode, float limit) {
-    Cand        best;
+    Cand best;
     const float est = est_[2 * node + phase];
     for (auto c = cut_begin_[node]; c < cut_begin_[node + 1]; ++c) {
       consider(best, node, c, cuts_[c], phase, mode, limit, est);
@@ -423,20 +413,20 @@ private:
   }
   void set_real(uint32_t v, const Cand& cand) {
     impl_[v] = {Kind::gate, cand.cut, cand.match};
-    arr_[v]  = cand.arr;
+    arr_[v] = cand.arr;
     flow_[v] = cand.cost;
   }
   void set_inverter(uint32_t v) {
     impl_[v] = {Kind::inverter, kNone, nullptr};
-    arr_[v]  = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
+    arr_[v] = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
     flow_[v] = (static_cast<float>(inv_.area) + flow_[v ^ 1U]) / est_[v];
   }
 
-  void               enumerate(uint32_t node, Mode mode, std::span<const Cut> forced);
-  bool               select(uint32_t node, Mode mode);
-  bool               select_exact(uint32_t node);
-  void               cover();
-  void               emit(Map_result& result) const;
+  void enumerate(uint32_t node, Mode mode, std::span<const Cut> forced);
+  bool select(uint32_t node, Mode mode);
+  bool select_exact(uint32_t node);
+  void cover();
+  void emit(Map_result& result) const;
   [[nodiscard]] bool admitted(uint32_t node) const { return (node & 1023U) != 0 || !opt_.admit || opt_.admit(); }
 };
 
@@ -449,10 +439,10 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
   fresh_.clear();
   const auto fanin_cuts = [&](uint32_t lit, std::vector<Cut>& out) {
     const auto m = lit >> 1U;
-    Cut        trivial;
-    trivial.k         = 1;
+    Cut trivial;
+    trivial.k = 1;
     trivial.leaves[0] = m;
-    trivial.truth     = kVar[0];
+    trivial.truth = kVar[0];
     out.push_back(trivial);
     out.insert(out.end(), cuts_.begin() + cut_begin_[m], cuts_.begin() + cut_begin_[m + 1]);
   };
@@ -463,9 +453,9 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
   const uint64_t neg0 = (n.in[0] & 1U) ? ~uint64_t{0} : 0, neg1 = (n.in[1] & 1U) ? ~uint64_t{0} : 0;
   for (const auto& a : left_) {
     for (const auto& b : right_) {
-      Cut      merged;
+      Cut merged;
       unsigned i = 0, j = 0;
-      bool     fits = true;
+      bool fits = true;
       while (i < a.k || j < b.k) {
         if (merged.k == kMaxLeaves) {
           fits = false;
@@ -494,7 +484,7 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
   }
   struct Ranked {
     uint32_t index;
-    float    first, second;
+    float first, second;
   };
   std::vector<Ranked> order;
   order.reserve(fresh_.size());
@@ -507,10 +497,10 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
         continue;
       }
       // delay: (arrival, flow). flow: (flow of a cell in time, arrival), the cells that are late after all of those.
-      const float first  = mode == Mode::delay ? best.arr : best.feasible ? best.cost : kLate;
+      const float first = mode == Mode::delay ? best.arr : best.feasible ? best.cost : kLate;
       const float second = mode == Mode::delay ? best.cost : best.arr;
       if (first < rank.first - kEps || (first <= rank.first + kEps && second < rank.second)) {
-        rank.first  = first;
+        rank.first = first;
         rank.second = second;
       }
     }
@@ -526,9 +516,7 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
     return fresh_[a.index].k < fresh_[b.index].k;
   });
   const auto first = static_cast<uint32_t>(cuts_.size());
-  const auto same  = [](const Cut& a, const Cut& b) {
-    return a.k == b.k && std::equal(a.leaves.begin(), a.leaves.begin() + a.k, b.leaves.begin());
-  };
+  const auto same = [](const Cut& a, const Cut& b) { return a.k == b.k && std::equal(a.leaves.begin(), a.leaves.begin() + a.k, b.leaves.begin()); };
   cuts_.push_back(fresh_[0]);
   for (const auto& cut : forced) {
     if (std::none_of(cuts_.begin() + first, cuts_.end(), [&](const Cut& kept) { return same(kept, cut); })) {
@@ -540,8 +528,8 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
     if (cuts_.size() >= room) {
       break;
     }
-    const auto& cut       = fresh_[rank.index];
-    bool        redundant = false;
+    const auto& cut = fresh_[rank.index];
+    bool redundant = false;
     for (auto c = first; c < cuts_.size() && !redundant; ++c) {
       redundant = subset(cuts_[c], cut);  // a kept cut with fewer leaves, or the same ones
     }
@@ -554,7 +542,7 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
 
 // Delay and area-flow rounds: the best cell per phase, then at most one phase replaced by an inverter on the other.
 bool Mapper::select(uint32_t node, Mode mode) {
-  const uint32_t      v0 = 2 * node, v1 = v0 + 1;
+  const uint32_t v0 = 2 * node, v1 = v0 + 1;
   std::array<Cand, 2> real{best_real(node, 0, mode, req_[v0]), best_real(node, 1, mode, req_[v1])};
   if (!real[0].valid() && !real[1].valid()) {
     return false;
@@ -570,17 +558,17 @@ bool Mapper::select(uint32_t node, Mode mode) {
   } else {
     float gain = 0;
     for (unsigned p = 0; p < 2; ++p) {
-      const auto  v        = v0 + p;
-      const float inv_arr  = real[p ^ 1U].arr + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
+      const auto v = v0 + p;
+      const float inv_arr = real[p ^ 1U].arr + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
       const float inv_flow = (static_cast<float>(inv_.area) + real[p ^ 1U].cost) / est_[v];
-      float       g        = 0;
+      float g = 0;
       if (mode == Mode::delay) {
         g = real[p].arr - inv_arr;
       } else if (inv_arr <= req_[v] + kEps) {
         g = real[p].feasible ? real[p].cost - inv_flow : kInf;
       }
       if (g > gain + kEps) {
-        gain     = g;
+        gain = g;
         inverted = static_cast<int>(p);
       }
     }
@@ -606,20 +594,20 @@ bool Mapper::select_exact(uint32_t node) {
     }
   }
   const std::array<bool, 2> used{refs_[v0] > 0, refs_[v1] > 0};
-  std::array<Cand, 2>       real{best_real(node, 0, Mode::exact, req_[v0]), best_real(node, 1, Mode::exact, req_[v1])};
+  std::array<Cand, 2> real{best_real(node, 0, Mode::exact, req_[v0]), best_real(node, 1, Mode::exact, req_[v1])};
   if (!real[0].valid() && !real[1].valid()) {
     return false;
   }
   const auto inv_area = static_cast<float>(inv_.area);
   // Option 2: both phases are cells. Option p (0 or 1): phase p is an inverter on the other one.
-  int        choice   = -1;
-  float      cost     = kInf;
-  bool       meets    = false;
-  const auto offer    = [&](int option, bool feasible, float area) {
+  int choice = -1;
+  float cost = kInf;
+  bool meets = false;
+  const auto offer = [&](int option, bool feasible, float area) {
     if (choice < 0 || (feasible && !meets) || (feasible == meets && area < cost - kEps)) {
       choice = option;
-      cost   = area;
-      meets  = feasible;
+      cost = area;
+      meets = feasible;
     }
   };
   if (real[0].valid() && real[1].valid()) {
@@ -670,8 +658,7 @@ void Mapper::cover() {
     for (const auto root : opt_.critical_roots) {
       root_limits_.push_back(arr_.at(root));
     }
-    const auto wanted
-        = [&](size_t i) { return opt_.required.empty() ? static_cast<float>(opt_.target) : static_cast<float>(opt_.required[i]); };
+    const auto wanted = [&](size_t i) { return opt_.required.empty() ? static_cast<float>(opt_.target) : static_cast<float>(opt_.required[i]); };
     float miss = 0;
     for (size_t i = 0; i < g_.outputs.size(); ++i) {
       if (driven(g_.outputs[i])) {
@@ -690,7 +677,7 @@ void Mapper::cover() {
   }
   for (size_t i = 0; i < root_limits_.size(); ++i) {
     const auto root = opt_.critical_roots[i];
-    req_[root]      = std::min(req_[root], root_limits_[i]);
+    req_[root] = std::min(req_[root], root_limits_[i]);
   }
   for (auto node = static_cast<uint32_t>(g_.nodes.size()); node-- > 1;) {
     const uint32_t v0 = 2 * node, v1 = v0 + 1;
@@ -702,11 +689,11 @@ void Mapper::cover() {
       if (impl.kind == Kind::inverter) {
         req_[v ^ 1U] = std::min(req_[v ^ 1U], req_[v] - wire_delay(v ^ 1U) - pin_delay(v, inv_, 0));
       } else if (impl.kind == Kind::gate) {
-        const auto& cut  = cuts_[impl.cut];
+        const auto& cut = cuts_[impl.cut];
         const auto& gate = lib_.gate(impl.match->gate);
         for (unsigned i = 0; i < cut.k; ++i) {
           const auto leaf = leaf_lit(cut, *impl.match, i);
-          req_[leaf]      = std::min(req_[leaf], req_[v] - wire_delay(leaf) - pin_delay(v, gate, impl.match->leaf_pin[i]));
+          req_[leaf] = std::min(req_[leaf], req_[v] - wire_delay(leaf) - pin_delay(v, gate, impl.match->leaf_pin[i]));
         }
       }
     }
@@ -714,10 +701,10 @@ void Mapper::cover() {
 }
 
 void Mapper::emit(Map_result& result) const {
-  using Cells               = synth::Cell_netlist;
-  auto&                 out = result.netlist;
+  using Cells = synth::Cell_netlist;
+  auto& out = result.netlist;
   std::vector<uint32_t> signal(impl_.size(), Cells::kNone);
-  const auto            inputs = g_.sources.size() - g_.latches;
+  const auto inputs = g_.sources.size() - g_.latches;
   for (size_t i = 0; i < g_.sources.size(); ++i) {
     const auto sig = static_cast<uint32_t>(out.signals.size());
     if (i < inputs) {
@@ -731,7 +718,7 @@ void Mapper::emit(Map_result& result) const {
   }
   const auto add_cell = [&](uint32_t type, std::vector<uint32_t> fanins, uint32_t root) {
     Cells::Cell cell;
-    cell.type   = type;
+    cell.type = type;
     cell.fanins = std::move(fanins);
     cell.output = static_cast<uint32_t>(out.signals.size());
     out.signals.push_back({Cells::Kind::cell, static_cast<uint32_t>(out.cells.size())});
@@ -741,8 +728,7 @@ void Mapper::emit(Map_result& result) const {
   };
   for (uint32_t node = 1; node < g_.nodes.size(); ++node) {
     const uint32_t v0 = 2 * node;
-    for (const auto v :
-         impl_[v0].kind == Kind::inverter ? std::array<uint32_t, 2>{v0 + 1, v0} : std::array<uint32_t, 2>{v0, v0 + 1}) {
+    for (const auto v : impl_[v0].kind == Kind::inverter ? std::array<uint32_t, 2>{v0 + 1, v0} : std::array<uint32_t, 2>{v0, v0 + 1}) {
       if (refs_[v] == 0) {
         continue;
       }
@@ -751,7 +737,7 @@ void Mapper::emit(Map_result& result) const {
         signal[v] = add_cell(lib_.inverter(), {signal[v ^ 1U]}, v);
         ++result.stats.inverters;
       } else if (impl.kind == Kind::gate) {
-        const auto&           cut = cuts_[impl.cut];
+        const auto& cut = cuts_[impl.cut];
         std::vector<uint32_t> fanins(cut.k);
         for (unsigned i = 0; i < cut.k; ++i) {
           fanins[impl.match->leaf_pin[i]] = signal[leaf_lit(cut, *impl.match, i)];
@@ -761,7 +747,7 @@ void Mapper::emit(Map_result& result) const {
     }
   }
   std::array<uint32_t, 2> constant{Cells::kNone, Cells::kNone};
-  const auto              resolve = [&](uint32_t lit) {
+  const auto resolve = [&](uint32_t lit) {
     if (lit == Subject::kUndriven) {
       return Cells::kNone;
     }
@@ -800,7 +786,7 @@ uint32_t buffer_fanout(synth::Cell_netlist& net, const Match_library& lib, uint3
       }
     }
   }
-  uint32_t   added  = 0;
+  uint32_t added = 0;
   const auto buffer = *lib.buffer();
   for (uint32_t s = 0, original = static_cast<uint32_t>(sinks.size()); s < original; ++s) {
     auto level = std::move(sinks[s]);
@@ -808,9 +794,9 @@ uint32_t buffer_fanout(synth::Cell_netlist& net, const Match_library& lib, uint3
       std::vector<Sink> next;
       for (size_t at = 0; at < level.size(); at += max_fanout) {
         synth::Cell_netlist::Cell cell;
-        cell.type     = buffer;
-        cell.fanins   = {s};
-        cell.output   = static_cast<uint32_t>(net.signals.size());
+        cell.type = buffer;
+        cell.fanins = {s};
+        cell.output = static_cast<uint32_t>(net.signals.size());
         const auto id = static_cast<uint32_t>(net.cells.size());
         net.signals.push_back({synth::Cell_netlist::Kind::cell, id});
         for (size_t i = at; i < std::min(level.size(), at + max_fanout); ++i) {
@@ -829,9 +815,8 @@ uint32_t buffer_fanout(synth::Cell_netlist& net, const Match_library& lib, uint3
 Map_result Mapper::run() {
   Map_result result;
   const auto nodes = g_.nodes.size();
-  if (std::ranges::any_of(opt_.critical_roots, [nodes](uint32_t root) { return root / 2 >= nodes; })
-      || g_.sources.size() < g_.latches || g_.outputs.size() < g_.latches
-      || (!opt_.arrival.empty() && opt_.arrival.size() != g_.sources.size())
+  if (std::ranges::any_of(opt_.critical_roots, [nodes](uint32_t root) { return root / 2 >= nodes; }) || g_.sources.size() < g_.latches
+      || g_.outputs.size() < g_.latches || (!opt_.arrival.empty() && opt_.arrival.size() != g_.sources.size())
       || (!opt_.input_slew_ps.empty() && opt_.input_slew_ps.size() != g_.sources.size())
       || (!opt_.required.empty() && opt_.required.size() != g_.outputs.size())) {
     result.reason = "the subject graph and the mapping options disagree on the boundary";
@@ -868,20 +853,19 @@ Map_result Mapper::run() {
     est_[out & ~1U] += 1;
   }
   for (uint32_t node = 0; node < nodes; ++node) {
-    est_[2 * node]     = std::max(1.0F, est_[2 * node]);
+    est_[2 * node] = std::max(1.0F, est_[2 * node]);
     est_[2 * node + 1] = est_[2 * node];
   }
   for (size_t i = 0; i < g_.sources.size(); ++i) {
     const auto v = 2 * g_.sources[i];
-    impl_[v]     = {Kind::source, kNone, nullptr};
-    arr_[v]      = opt_.arrival.empty() ? 0.0F : static_cast<float>(opt_.arrival[i]);
+    impl_[v] = {Kind::source, kNone, nullptr};
+    arr_[v] = opt_.arrival.empty() ? 0.0F : static_cast<float>(opt_.arrival[i]);
     set_inverter(v + 1);
   }
-  const auto is_gate
-      = [&](uint32_t node) { return g_.nodes[node].kind == Subject::Kind::and2 || g_.nodes[node].kind == Subject::Kind::xor2; };
+  const auto is_gate = [&](uint32_t node) { return g_.nodes[node].kind == Subject::Kind::and2 || g_.nodes[node].kind == Subject::Kind::xor2; };
   const auto refused = [&] {
     result.refused = true;
-    result.reason  = "the caller refused the mapping";
+    result.reason = "the caller refused the mapping";
     return result;
   };
   const auto unmapped = [&](uint32_t node) {
@@ -931,7 +915,7 @@ Map_result Mapper::run() {
       }
       if (!exact) {
         std::array<Cut, 2> held;
-        size_t             count = 0;
+        size_t count = 0;
         for (unsigned phase = 0; phase < 2; ++phase) {
           if (const auto& impl = impl_[2 * node + phase]; impl.kind == Kind::gate) {
             held[count++] = previous_[impl.cut];
@@ -953,27 +937,27 @@ Map_result Mapper::run() {
   if (!opt_.wire_ff.empty() || opt_.wire_default_ff > 0) {
     wire.assign(result.netlist.cells.size(), 0.0);
     for (size_t c = 0; c < wire.size(); ++c) {
-      const auto root     = result.roots[c];
-      wire[c]              = wire_load(root);
+      const auto root = result.roots[c];
+      wire[c] = wire_load(root);
       result.stats.wired += wire[c] > 0 ? 1 : 0;
     }
   }
   if (opt_.size && (opt_.target > 0 || !opt_.required.empty())) {
     Size_options sizing;
-    sizing.wire_ff        = wire;
-    sizing.target         = opt_.target;
-    sizing.arrival        = opt_.arrival;
-    sizing.input_slew_ps  = opt_.input_slew_ps;
-    sizing.required       = opt_.required;
+    sizing.wire_ff = wire;
+    sizing.target = opt_.target;
+    sizing.arrival = opt_.arrival;
+    sizing.input_slew_ps = opt_.input_slew_ps;
+    sizing.required = opt_.required;
     sizing.output_load_ff = opt_.output_load_ff;
-    sizing.admit          = opt_.admit;
-    const auto sized      = size_netlist(result.netlist, lib_, sizing);
+    sizing.admit = opt_.admit;
+    const auto sized = size_netlist(result.netlist, lib_, sizing);
     if (sized.refused) {
       return refused();
     }
-    result.stats.upsized   = sized.upsized;
+    result.stats.upsized = sized.upsized;
     result.stats.downsized = sized.downsized;
-    result.stats.swapped   = sized.swapped;
+    result.stats.swapped = sized.swapped;
   }
   result.stats.gates = static_cast<uint32_t>(result.netlist.cells.size());
   for (const auto& cell : result.netlist.cells) {
@@ -982,28 +966,25 @@ Map_result Mapper::run() {
       --result.stats.gates;  // a constant is no cell
     }
   }
-  const auto timing         = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire);
-  result.stats.delay        = timing.delay;
-  result.stats.depth        = timing.depth;
+  const auto timing = time_netlist(result.netlist, lib_, opt_.arrival, opt_.output_load_ff, opt_.input_slew_ps, wire);
+  result.stats.delay = timing.delay;
+  result.stats.depth = timing.depth;
   result.stats.worst_output = timing.worst_output;
-  result.ok                 = true;
+  result.ok = true;
   return result;
 }
 
 }  // namespace
 
-Map_result map(const Subject& subject, const Match_library& library, const Map_options& options) {
-  return Mapper(subject, library, options).run();
-}
+Map_result map(const Subject& subject, const Match_library& library, const Map_options& options) { return Mapper(subject, library, options).run(); }
 
-Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library& lib, std::span<const double> arrival,
-                            std::span<const double> output_load_ff, std::span<const double> input_slew_ps,
-                            std::span<const double> wire_ff) {
+Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library& lib, std::span<const double> arrival, std::span<const double> output_load_ff,
+                            std::span<const double> input_slew_ps, std::span<const double> wire_ff) {
   using Cells = synth::Cell_netlist;
-  Netlist_timing                     timing;
-  const auto                         signals = net.signals.size();
-  std::vector<double>                load(signals, 0), arr(signals, 0), slew(signals, lib.reference_slew_ps());
-  std::vector<uint32_t>              depth(signals, 0), pending(net.cells.size(), 0);
+  Netlist_timing timing;
+  const auto signals = net.signals.size();
+  std::vector<double> load(signals, 0), arr(signals, 0), slew(signals, lib.reference_slew_ps());
+  std::vector<uint32_t> depth(signals, 0), pending(net.cells.size(), 0);
   std::vector<std::vector<uint32_t>> readers(signals);
   for (uint32_t c = 0; c < net.cells.size(); ++c) {
     const auto& cell = net.cells[c];
@@ -1022,8 +1003,8 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
       }
     }
   }
-  size_t     boundary = 0;
-  const auto outside  = [&](uint32_t s) {
+  size_t boundary = 0;
+  const auto outside = [&](uint32_t s) {
     const auto at = boundary++;
     if (s != Cells::kNone) {
       load[s] += at < output_load_ff.size() ? output_load_ff[at] : lib.reference_load_ff();
@@ -1037,7 +1018,7 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
   }
   for (size_t i = 0; i < input_slew_ps.size() && i < net.sources.size() + net.latches.size(); ++i) {
     const auto signal = i < net.sources.size() ? net.sources[i] : net.latches[i - net.sources.size()].q;
-    slew[signal]      = input_slew_ps[i];
+    slew[signal] = input_slew_ps[i];
   }
   for (size_t i = 0; i < net.sources.size() && i < arrival.size(); ++i) {
     arr[net.sources[i]] = arrival[i];
@@ -1055,11 +1036,11 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
     const auto c = ready.back();
     ready.pop_back();
     const auto& cell = net.cells[c];
-    const auto  out  = cell.output;
+    const auto out = cell.output;
     if (!cell.fanins.empty()) {
       const auto& gate = lib.gate(cell.type);
-      double      a = 0, s = 0;
-      uint32_t    d = 0;
+      double a = 0, s = 0;
+      uint32_t d = 0;
       for (uint32_t p = 0; p < cell.fanins.size(); ++p) {
         const auto in = cell.fanins[p];
         if (in == Cells::kNone) {
@@ -1068,9 +1049,9 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
         double delay = 1, out_slew = 0;
         if (lib.timed()) {
           liberty::timing::Query query;
-          query.input_slew_ps  = slew[in];
+          query.input_slew_ps = slew[in];
           query.output_load_ff = load[out];
-          delay                = gate.arcs[p].delay.empty() ? gate.delay[p] : 0;
+          delay = gate.arcs[p].delay.empty() ? gate.delay[p] : 0;
           for (const auto& table : gate.arcs[p].delay) {
             delay = std::max(delay, table.lookup(query));
           }
@@ -1082,8 +1063,8 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
         s = std::max(s, out_slew);
         d = std::max(d, depth[in] + 1);
       }
-      arr[out]   = a;
-      slew[out]  = lib.timed() && s > 0 ? s : lib.reference_slew_ps();
+      arr[out] = a;
+      slew[out] = lib.timed() && s > 0 ? s : lib.reference_slew_ps();
       depth[out] = d;
     }
     for (const auto reader : readers[out]) {
@@ -1098,7 +1079,7 @@ Netlist_timing time_netlist(const synth::Cell_netlist& net, const Match_library&
     if (net.outputs[i] != Cells::kNone) {
       timing.depth = std::max(timing.depth, depth[net.outputs[i]]);
       if (timing.worst_output < 0 || timing.arrival.back() > timing.delay) {
-        timing.delay        = timing.arrival.back();
+        timing.delay = timing.arrival.back();
         timing.worst_output = static_cast<int>(i);
       }
     }

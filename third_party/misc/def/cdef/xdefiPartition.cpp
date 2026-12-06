@@ -49,9 +49,7 @@ const char* defiPartition_instName(const ::defiPartition* obj) { return ((const 
 
 int defiPartition_numPins(const ::defiPartition* obj) { return ((LefDefParser::defiPartition*)obj)->numPins(); }
 
-const char* defiPartition_pin(const ::defiPartition* obj, int index) {
-  return ((const LefDefParser::defiPartition*)obj)->pin(index);
-}
+const char* defiPartition_pin(const ::defiPartition* obj, int index) { return ((const LefDefParser::defiPartition*)obj)->pin(index); }
 
 int defiPartition_isSetupRise(const ::defiPartition* obj) { return ((LefDefParser::defiPartition*)obj)->isSetupRise(); }
 

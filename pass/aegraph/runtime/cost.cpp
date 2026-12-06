@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "runtime/cost.hpp"
 
 #include <algorithm>
@@ -12,10 +12,10 @@ namespace livehd::aegraph::rt {
 namespace {
 
 struct Slot {
-  std::string                    name;
-  std::string                    path;
-  std::string                    text;
-  std::once_flag                 once;
+  std::string name;
+  std::string path;
+  std::string text;
+  std::once_flag once;
   std::unique_ptr<cost::Profile> profile;
 };
 
@@ -27,7 +27,7 @@ std::vector<std::unique_ptr<Slot>>& slots() {
 }  // namespace
 
 Cost_registrar::Cost_registrar(const char* name, const char* path, const char* text) {
-  auto slot  = std::make_unique<Slot>();
+  auto slot = std::make_unique<Slot>();
   slot->name = name;
   slot->path = path;
   slot->text = text;
@@ -41,7 +41,7 @@ const cost::Profile* find_cost_profile(std::string_view name) {
     }
     std::call_once(slot->once, [&] {
       cost::Diags diags;
-      auto        profile = cost::parse_profile(slot->text, slot->path, diags);
+      auto profile = cost::parse_profile(slot->text, slot->path, diags);
       cost::lint_profile(profile, diags);
       if (!diags.empty()) {
         // rulegen linted this text at build time: reaching here is a build-system bug.

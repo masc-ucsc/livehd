@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Compile pipeline: validation, elaboration, scanning, lowering, and synthesis.
 
 #include <algorithm>
@@ -56,9 +56,7 @@ void reject_emit_kind(const Options& opts, std::string_view kind, const Lhd_erro
 // subcommand rather than a top-level command. The command-level validations
 // that used to key off the former `semdiff` command word (no --emit/--dump
 // observables) now key off this.
-bool is_pass_semdiff(const Options& opts) {
-  return opts.command == "pass" && !opts.files.empty() && opts.files.front() == "semdiff";
-}
+bool is_pass_semdiff(const Options& opts) { return opts.command == "pass" && !opts.files.empty() && opts.files.front() == "semdiff"; }
 
 void validate_emits(const Options& opts) {
   // Kinds with no implementation yet anywhere:
@@ -70,10 +68,8 @@ void validate_emits(const Options& opts) {
   // file. (pyrope: is allowed as a single file for a one-unit design; the
   // multi-unit check lives in emit_pyrope_single_file.)
   for (const auto& e : opts.emits) {
-    if (e.kind == "ln" || e.kind == "lg" || e.kind == "lnast-dump" || e.kind == "isabelle" || e.kind == "lean" || e.kind == "report"
-        || e.kind == "def") {
-      throw Lhd_error{"usage",
-                      std::format("--emit {0}:PATH is a directory container; use --emit-dir {0}:DIR/", e.kind),
+    if (e.kind == "ln" || e.kind == "lg" || e.kind == "lnast-dump" || e.kind == "isabelle" || e.kind == "lean" || e.kind == "report" || e.kind == "def") {
+      throw Lhd_error{"usage", std::format("--emit {0}:PATH is a directory container; use --emit-dir {0}:DIR/", e.kind),
                       "ln: is a Forest save dir, lg: a GraphLibrary save dir, lnast-dump:/isabelle:/lean: one file per unit, "
                       "report: the synth qor.json + timing.json"};
     }
@@ -82,29 +78,25 @@ void validate_emits(const Options& opts) {
   // (pass abc|usyn: qor.json, pass opentimer: timing.json); anywhere else it is a typo, not a silent no-op.
   if (opts.command != "synth" && opts.command != "route") {
     reject_emit_kind(opts, "def", {"usage", "--emit-dir def: is a `lhd synth --set synth.place=true` output", ""});
-    const std::string sub     = opts.command == "pass" && !opts.files.empty() ? opts.files.front() : std::string{};
-    const bool        reports = sub == "opentimer" || find_mapper(sub) != nullptr;
+    const std::string sub = opts.command == "pass" && !opts.files.empty() ? opts.files.front() : std::string{};
+    const bool reports = sub == "opentimer" || find_mapper(sub) != nullptr;
     if (!reports) {
-      reject_emit_kind(opts,
-                       "report",
-                       {"usage", "--emit-dir report: is an output of `lhd synth` and `lhd pass abc|usyn|opentimer`", ""});
+      reject_emit_kind(opts, "report", {"usage", "--emit-dir report: is an output of `lhd synth` and `lhd pass abc|usyn|opentimer`", ""});
     }
   }
   if (opts.command == "synth") {
     // synth emits the MAPPED netlist (lg:/verilog:) and the reports; the
     // LNAST-side observables belong to `lhd compile`.
     for (const char* k : {"ln", "pyrope", "lnast-dump", "isabelle", "lean", "sim"}) {
-      reject_emit_kind(opts,
-                       k,
-                       {"usage",
-                        std::format("synth does not emit {}: (its outputs are the mapped netlist as lg:/verilog: and report:)", k),
+      reject_emit_kind(opts, k,
+                       {"usage", std::format("synth does not emit {}: (its outputs are the mapped netlist as lg:/verilog: and report:)", k),
                         "run `lhd compile` for the pre-synthesis observables"});
     }
   }
   if (opts.command == "pass" && !is_pass_semdiff(opts)) {
-    const std::string sub          = opts.files.empty() ? std::string{} : opts.files.front();
-    const bool        graph_output = sub == "color" || sub == "partition" || find_mapper(sub) != nullptr || sub == "single_edge"
-                                     || sub == "liberty" || sub == "satopt" || sub == "opentimer" || sub == "fflop";
+    const std::string sub = opts.files.empty() ? std::string{} : opts.files.front();
+    const bool graph_output = sub == "color" || sub == "partition" || find_mapper(sub) != nullptr || sub == "single_edge" || sub == "liberty" || sub == "satopt"
+                              || sub == "opentimer" || sub == "fflop";
     for (const char* k : {"ln", "pyrope", "lnast-dump", "isabelle", "lean", "sim", "lg", "verilog"}) {
       if (graph_output && (std::string_view{k} == "lg" || std::string_view{k} == "verilog")) {
         continue;
@@ -115,12 +107,9 @@ void validate_emits(const Options& opts) {
       if (sub == "lnast-llvm" && std::string_view{k} == "sim") {
         continue;  // the native kernel directory (lg: -> typed LNAST -> LLVM object)
       }
-      reject_emit_kind(
-          opts,
-          k,
-          {"usage",
-           std::format("pass {} does not emit {}:", sub, k),
-           graph_output ? "use --emit-dir lg:DIR or --emit-dir verilog:DIR for graph outputs" : "this pass has no graph outputs"});
+      reject_emit_kind(opts, k,
+                       {"usage", std::format("pass {} does not emit {}:", sub, k),
+                        graph_output ? "use --emit-dir lg:DIR or --emit-dir verilog:DIR for graph outputs" : "this pass has no graph outputs"});
     }
   }
 
@@ -137,16 +126,12 @@ void validate_emits(const Options& opts) {
   // upass+tolg pipeline as pyrope sources (todo/ 2s).
   if (opts.command == "compile" && opts.language == "verilog" && opts.reader != "slang") {
     for (const char* k : {"ln", "lnast-dump"}) {
-      reject_emit_kind(opts,
-                       k,
-                       {"unsupported",
-                        "the yosys-* readers elaborate to LGraphs (lg:), not LNAST",
+      reject_emit_kind(opts, k,
+                       {"unsupported", "the yosys-* readers elaborate to LGraphs (lg:), not LNAST",
                         "use --emit-dir lg:DIR/, or --reader slang (the direct SV -> LNAST front-end)"});
     }
-    reject_emit_kind(opts,
-                     "pyrope",
-                     {"unsupported",
-                      "there is no LGraph -> LNAST decompiler, so the yosys-* readers cannot re-emit pyrope",
+    reject_emit_kind(opts, "pyrope",
+                     {"unsupported", "there is no LGraph -> LNAST decompiler, so the yosys-* readers cannot re-emit pyrope",
                       "--reader slang elaborates SV to LNAST, which can"});
   }
   if (opts.command == "compile" && !has_ln_inputs && !has_sources) {
@@ -155,9 +140,7 @@ void validate_emits(const Options& opts) {
     for (const char* k : {"ln", "lnast-dump"}) {
       reject_emit_kind(opts, k, {"unsupported", "there is no LGraph -> LNAST decompiler", "ln: outputs need source/ln: inputs"});
     }
-    reject_emit_kind(opts,
-                     "pyrope",
-                     {"unsupported", "there is no LGraph -> LNAST decompiler", "pyrope outputs need source/ln: inputs"});
+    reject_emit_kind(opts, "pyrope", {"unsupported", "there is no LGraph -> LNAST decompiler", "pyrope outputs need source/ln: inputs"});
   }
   if (opts.command == "lec" || is_pass_semdiff(opts)) {
     const std::string_view what = opts.command == "lec" ? "lec" : "pass semdiff";
@@ -167,10 +150,7 @@ void validate_emits(const Options& opts) {
   }
   if (opts.command == "tool") {
     for (const char* k : {"lg", "verilog", "ln", "pyrope", "lnast-dump", "isabelle", "lean"}) {
-      reject_emit_kind(
-          opts,
-          k,
-          {"usage", "tool prints to stdout (redirect with `>`); it has no --emit outputs", "use compile for declared artifacts"});
+      reject_emit_kind(opts, k, {"usage", "tool prints to stdout (redirect with `>`); it has no --emit outputs", "use compile for declared artifacts"});
     }
   }
 }
@@ -187,14 +167,13 @@ void validate_dumps(const Options& opts) {
     throw Lhd_error{"usage", std::format("{} has no --dump observables", what), "--dump applies to compile"};
   }
   if (opts.language == "verilog" && opts.reader != "slang" && (wants_dump(opts, "parse") || wants_dump(opts, "lnast"))) {
-    throw Lhd_error{"unsupported",
-                    "the yosys-* readers elaborate to LGraphs, so there is no LNAST to dump",
+    throw Lhd_error{"unsupported", "the yosys-* readers elaborate to LGraphs, so there is no LNAST to dump",
                     "use --dump lg, or --reader slang (the direct SV -> LNAST front-end)"};
   }
   // compile from IR inputs has no front-end parse, and only ln: inputs carry
   // LNAST: --dump parse needs sources, --dump lnast needs sources or ln:.
   const bool has_sources = !opts.files.empty() || !opts.raw_args.empty();
-  bool       has_ln      = false;
+  bool has_ln = false;
   for (const auto& in : opts.in_dirs) {
     has_ln |= in.kind == "ln";
   }
@@ -230,9 +209,7 @@ std::vector<std::shared_ptr<Lnast>> filter_top(const std::vector<std::shared_ptr
     }
   }
   if (out.empty()) {
-    throw Lhd_error{"config",
-                    std::format("--top {} not found among elaborated units", top),
-                    std::format("available units: {}", join_csv(names))};
+    throw Lhd_error{"config", std::format("--top {} not found among elaborated units", top), std::format("available units: {}", join_csv(names))};
   }
   return out;
 }
@@ -251,12 +228,12 @@ std::shared_ptr<Lnast> synthesize_pub_wrapper(const std::shared_ptr<Lnast>& ln) 
     return nullptr;
   }
   const std::string unit{ln->get_top_module_name()};
-  auto              w            = std::make_shared<Lnast>(unit + ".__pub");
-  auto              root         = w->set_root(Lnast_ntype::create_top());
-  auto              stmts        = w->add_child(root, Lnast_ntype::create_stmts());
+  auto w = std::make_shared<Lnast>(unit + ".__pub");
+  auto root = w->set_root(Lnast_ntype::create_top());
+  auto stmts = w->add_child(root, Lnast_ntype::create_stmts());
   // Wrapper nodes anchor at their pub declaration — re-mint the pub
   // decl's SourceId (recorded by prp2lnast) into the wrapper's own locator.
-  auto              pub_srcid_of = [&](std::string_view name) -> hhds::SourceId {
+  auto pub_srcid_of = [&](std::string_view name) -> hhds::SourceId {
     for (const auto& p : pubs) {
       if (p.name == name && p.srcid != hhds::SourceId_invalid) {
         return w->source_locator().import_from(ln->source_locator(), p.srcid);
@@ -275,7 +252,7 @@ std::shared_ptr<Lnast> synthesize_pub_wrapper(const std::shared_ptr<Lnast>& ln) 
       continue;
     }
     const auto wid = pub_srcid_of(p.name);
-    auto       a   = w->add_child(stmts, Lnast_ntype::create_attr_set());
+    auto a = w->add_child(stmts, Lnast_ntype::create_attr_set());
     w->set_srcid(a, wid);
     w->add_child(a, Lnast_node::create_ref(p.name));
     w->add_child(a, Lnast_node::create_const("__pub"));
@@ -295,8 +272,7 @@ std::shared_ptr<Lnast> synthesize_pub_wrapper(const std::shared_ptr<Lnast>& ln) 
 // The publishable unit set of the given source units: each source
 // plus every derived tree named "<src>.<entity>" (func_extract naming —
 // extracted lambdas, and the `.__pub` wrapper once synthesized).
-std::vector<std::shared_ptr<Lnast>> collect_source_derived(const std::vector<std::shared_ptr<Lnast>>& all,
-                                                           const std::vector<std::shared_ptr<Lnast>>& sources) {
+std::vector<std::shared_ptr<Lnast>> collect_source_derived(const std::vector<std::shared_ptr<Lnast>>& all, const std::vector<std::shared_ptr<Lnast>>& sources) {
   absl::flat_hash_set<std::string> roots;
   for (const auto& ln : sources) {
     roots.emplace(ln->get_top_module_name());
@@ -348,18 +324,17 @@ Ir_inputs gather_ir_inputs(const Options& opts, std::string_view cmd) {
   // input is destroyed in place while the run still exits 0 — silent data loss.
   // Compare canonically, so `d`, `./d` and `a/../d` are all caught.
   {
-    namespace fs   = std::filesystem;
+    namespace fs = std::filesystem;
     auto canonical = [](const std::string& p) {
       std::error_code ec;
-      const auto      c = fs::weakly_canonical(p, ec);
+      const auto c = fs::weakly_canonical(p, ec);
       return ec ? p : c.lexically_normal().string();
     };
     auto reject_clash = [&](const Typed_path& out, const std::vector<std::string>& ins, std::string_view in_kind) {
       const auto out_c = canonical(out.path);
       for (const auto& in : ins) {
         if (canonical(in) == out_c) {
-          throw Lhd_error{"usage",
-                          std::format("--emit-dir {}:{} is also a {}: input", out.kind, out.path, in_kind),
+          throw Lhd_error{"usage", std::format("--emit-dir {}:{} is also a {}: input", out.kind, out.path, in_kind),
                           "an emission replaces the directory, which would destroy the input; emit somewhere else"};
         }
       }
@@ -390,22 +365,21 @@ public:
       doc.Parse(text->c_str());
       if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("units") && doc["units"].IsArray()) {
         for (const auto& u : doc["units"].GetArray()) {
-          if (!u.IsObject() || !u.HasMember("name") || !u["name"].IsString() || !u.HasMember("content_hash")
-              || !u["content_hash"].IsString()) {
+          if (!u.IsObject() || !u.HasMember("name") || !u["name"].IsString() || !u.HasMember("content_hash") || !u["content_hash"].IsString()) {
             continue;
           }
           std::string module = u["name"].GetString();
           if (u.HasMember("module_name") && u["module_name"].IsString()) {
             module = u["module_name"].GetString();
           }
-          const bool tmpl            = u.HasMember("template") && u["template"].IsBool() && u["template"].GetBool();
+          const bool tmpl = u.HasMember("template") && u["template"].IsBool() && u["template"].GetBool();
           hash_of[key(module, tmpl)] = u["content_hash"].GetString();
         }
       }
     }
     std::vector<std::shared_ptr<Lnast>> out;
     for (auto& ln : load_ln_dir(dir)) {
-      const auto k  = key(ln->get_top_module_name(), ln->is_template());
+      const auto k = key(ln->get_top_module_name(), ln->is_template());
       const auto it = hash_of.find(k);
       if (it != hash_of.end()) {
         const auto [seen_it, fresh] = seen_.try_emplace(k, it->second);
@@ -426,12 +400,11 @@ private:
 // Pyrope parse phase: load ln: import units (visible to upass/inliner), then
 // parse+validate the source files. Returns the number of imported units (the
 // source units are var.lnasts[n_imports..]).
-size_t pyrope_parse(Options& opts, Result& res, Eprp_var& var, const std::vector<std::string>& ln_import_dirs,
-                    std::vector<Compile_source>* deferred) {
+size_t pyrope_parse(Options& opts, Result& res, Eprp_var& var, const std::vector<std::string>& ln_import_dirs, std::vector<Compile_source>* deferred) {
   check_inputs_exist(opts.files);
   res.inputs = opts.files;
 
-  size_t        n_imports = 0;
+  size_t n_imports = 0;
   Ln_unit_dedup dedup;
   for (const auto& d : ln_import_dirs) {
     res.inputs.push_back(d);
@@ -466,8 +439,7 @@ size_t pyrope_parse(Options& opts, Result& res, Eprp_var& var, const std::vector
     run_step("pass.lnastfmt", var, {}, opts, res);
   }
   if (wants_dump(opts, "parse")) {  // this invocation's source units only (imports are pre-elaborated)
-    screen_dump_lnasts(std::vector<std::shared_ptr<Lnast>>(var.lnasts.begin() + static_cast<long>(n_imports), var.lnasts.end()),
-                       "post-parse");
+    screen_dump_lnasts(std::vector<std::shared_ptr<Lnast>>(var.lnasts.begin() + static_cast<long>(n_imports), var.lnasts.end()), "post-parse");
   }
   return n_imports;
 }
@@ -478,7 +450,7 @@ std::string verilog_frontend(Options& opts, Result& res, Eprp_var& var) {
   check_inputs_exist(opts.files);
   res.inputs = opts.files;
 
-  const auto* d_out    = find_slot(opts.emit_dirs, "lg");
+  const auto* d_out = find_slot(opts.emit_dirs, "lg");
   std::string lib_path = d_out ? d_out->path : workdir(opts) + "/lgdb";
 
   // --top rides RAW to yosys: source-level module names may legitimately
@@ -596,14 +568,13 @@ void slang_parse(Options& opts, Result& res, Eprp_var& var) {
   // folding, and an EXPLICIT =true combined with a graphs flow is refused.
   {
     const bool needs_graphs = emits_need_graphs(opts) || force_diag_graphs(opts);
-    auto       pit          = labels.find("preserve_param_provenance");
+    auto pit = labels.find("preserve_param_provenance");
     if (pit == labels.end()) {
       if (!needs_graphs && find_slot(opts.emit_dirs, "pyrope") != nullptr) {
         labels["preserve_param_provenance"] = "true";
       }
     } else if (needs_graphs && (pit->second == "1" || pit->second == "true")) {
-      throw Lhd_error{"io",
-                      "compile.slang.preserve_param_provenance=true requires a pyrope-only emission",
+      throw Lhd_error{"io", "compile.slang.preserve_param_provenance=true requires a pyrope-only emission",
                       "a graphs flow (lg/verilog/sim emit) folds package params; drop the flag or emit pyrope in a "
                       "separate invocation"};
     }
@@ -629,9 +600,8 @@ void slang_parse(Options& opts, Result& res, Eprp_var& var) {
 // the CLI-level equivalent of pass.upass's tolg:0|1 toggle). A --dump lg is
 // an observable like an emit, so it pulls the stage in too.
 bool emits_need_graphs(const Options& opts) {
-  return find_slot(opts.emit_dirs, "lg") != nullptr || find_slot(opts.emits, "verilog") != nullptr
-         || find_slot(opts.emit_dirs, "verilog") != nullptr || find_slot(opts.emit_dirs, "isabelle") != nullptr
-         || find_slot(opts.emit_dirs, "lean") != nullptr || wants_dump(opts, "lg");
+  return find_slot(opts.emit_dirs, "lg") != nullptr || find_slot(opts.emits, "verilog") != nullptr || find_slot(opts.emit_dirs, "verilog") != nullptr
+         || find_slot(opts.emit_dirs, "isabelle") != nullptr || find_slot(opts.emit_dirs, "lean") != nullptr || wants_dump(opts, "lg");
 }
 
 // True when any requested observable consumes the post-upass LNAST (gates the
@@ -642,9 +612,8 @@ bool emits_need_lnast(const Options& opts) {
   // The single-file `--emit foo.prp` pyrope emit consumes the post-upass forest
   // too (emit_pyrope_single_file runs prp_writer over var.lnasts): without it a
   // warm graph-cache hit would skip upass and emit from raw parse-stage trees.
-  return find_slot(opts.emit_dirs, "ln") != nullptr || find_slot(opts.emit_dirs, "pyrope") != nullptr
-         || find_slot(opts.emit_dirs, "lnast-dump") != nullptr || find_slot(opts.emits, "pyrope") != nullptr
-         || wants_dump(opts, "lnast") || opts.command == "tool";
+  return find_slot(opts.emit_dirs, "ln") != nullptr || find_slot(opts.emit_dirs, "pyrope") != nullptr || find_slot(opts.emit_dirs, "lnast-dump") != nullptr
+         || find_slot(opts.emits, "pyrope") != nullptr || wants_dump(opts, "lnast") || opts.command == "tool";
 }
 
 // A *bare* `lhd compile FILE` (no --emit/--emit-dir at all) is the
@@ -767,15 +736,13 @@ void scan_command(Options& opts, Result& res) {
   res.inputs = opts.files;
 
   std::string payload = "[";
-  bool        first   = true;
+  bool first = true;
   for (const auto& f : opts.files) {
     // A directory (e.g. a path with a trailing '/') passes check_inputs_exist
     // but has an empty stem; create_io asserts on an empty unit name. Reject any
     // non-regular-file / empty-stem input with a clean usage error.
     if (!fs::is_regular_file(f)) {
-      throw Lhd_error{"usage",
-                      std::format("scan expects .prp source files, got '{}'", f),
-                      "scan derives a module name from each file's stem"};
+      throw Lhd_error{"usage", std::format("scan expects .prp source files, got '{}'", f), "scan derives a module name from each file's stem"};
     }
     auto base = fs::path(f).stem().string();
     if (base.empty()) {
@@ -799,29 +766,29 @@ void scan_command(Options& opts, Result& res) {
       imports = Prp2lnast::scan_imports(f);
     } catch (const std::exception& e) {
       livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                         .code     = "scan-lex-error",
+                                                         .code = "scan-lex-error",
                                                          .category = "syntax",
-                                                         .pass     = "scan",
-                                                         .message  = std::format("scan: {} did not lex: {}", f, e.what())});
+                                                         .pass = "scan",
+                                                         .message = std::format("scan: {} did not lex: {}", f, e.what())});
     }
 
     if (!first) {
       payload += ',';
     }
-    first        = false;
-    payload     += std::format("{{\"file\":\"{}\",\"imports\":[", json_escape_min(f));
-    bool ifirst  = true;
+    first = false;
+    payload += std::format("{{\"file\":\"{}\",\"imports\":[", json_escape_min(f));
+    bool ifirst = true;
     for (const auto& imp : imports) {
       if (!ifirst) {
         payload += ',';
       }
-      ifirst   = false;
+      ifirst = false;
       payload += std::format("\"{}\"", json_escape_min(imp));
     }
     payload += "]}";
   }
-  payload       += "]";
-  res.scan_json  = payload;
+  payload += "]";
+  res.scan_json = payload;
 }
 
 // ---- ln.cat / ln.diff (LNAST debug tools; payload on stdout) -----------------
@@ -837,9 +804,7 @@ Ln_inputs classify_ln_inputs(const std::vector<std::string>& tokens, std::string
         continue;
       }
       if (kind == "lg" || kind == "design" || kind == "lgraph") {
-        throw Lhd_error{"usage",
-                        std::format("{} reads LNAST, not lg: graph libraries", cmd),
-                        "inputs are .prp/.v/.sv sources or ln:DIR forests"};
+        throw Lhd_error{"usage", std::format("{} reads LNAST, not lg: graph libraries", cmd), "inputs are .prp/.v/.sv sources or ln:DIR forests"};
       }
       // Explicit source schemes (URL-like, like the .prp/.v/.sv shortcuts below):
       // the scheme is authoritative, so strip it and route by language.
@@ -859,8 +824,7 @@ Ln_inputs classify_ln_inputs(const std::vector<std::string>& tokens, std::string
     } else if (sv.ends_with(".v") || sv.ends_with(".sv")) {
       in.sv_files.push_back(t);  // verilog: shortcut
     } else {
-      throw Lhd_error{"usage",
-                      std::format("{}: cannot classify input '{}'", cmd, t),
+      throw Lhd_error{"usage", std::format("{}: cannot classify input '{}'", cmd, t),
                       "inputs are .prp sources, .v/.sv sources (inou.slang), or ln:DIR forests"};
     }
   }
@@ -876,8 +840,8 @@ std::vector<std::shared_ptr<Lnast>> ln_tool_units(Options& opts, Result& res, co
     throw Lhd_error{"usage", "cannot mix pyrope and verilog sources in one input set", "split into two ln: elaborations"};
   }
 
-  Eprp_var      var;
-  size_t        n_imports = 0;
+  Eprp_var var;
+  size_t n_imports = 0;
   Ln_unit_dedup dedup;
   for (const auto& d : in.ln_dirs) {
     res.inputs.push_back(d);
@@ -899,22 +863,18 @@ std::vector<std::shared_ptr<Lnast>> ln_tool_units(Options& opts, Result& res, co
   for (const auto& f : files) {
     res.inputs.push_back(f);
   }
-  run_step(in.prp_files.empty() ? "inou.slang" : "inou.prp",
-           var,
+  run_step(in.prp_files.empty() ? "inou.slang" : "inou.prp", var,
            {
                {"files", join_csv(files)}
   },
-           opts,
-           res);
+           opts, res);
   lower_lnasts(opts, res, var, workdir(opts) + "/lgdb", /*need_graphs=*/false);  // lnastfmt + upass; no tolg
 
   return std::vector<std::shared_ptr<Lnast>>(var.lnasts.begin() + static_cast<long>(n_imports), var.lnasts.end());
 }
 
 std::vector<std::shared_ptr<Lnast>> sorted_by_name(std::vector<std::shared_ptr<Lnast>> units) {
-  std::sort(units.begin(), units.end(), [](const auto& a, const auto& b) {
-    return a->get_top_module_name() < b->get_top_module_name();
-  });
+  std::sort(units.begin(), units.end(), [](const auto& a, const auto& b) { return a->get_top_module_name() < b->get_top_module_name(); });
   return units;
 }
 
@@ -927,9 +887,9 @@ std::vector<std::string> dump_lines_no_attrs(const std::shared_ptr<Lnast>& ln) {
   std::ostringstream oss;
   ln->dump(oss);
   std::vector<std::string> lines;
-  std::istringstream       iss(oss.str());
-  std::string              line;
-  bool                     first = true;
+  std::istringstream iss(oss.str());
+  std::string line;
+  bool first = true;
   while (std::getline(iss, line)) {
     if (first) {
       first = false;
@@ -953,7 +913,7 @@ void print_line_diff(std::string& out, const std::vector<std::string>& a, const 
   }
   // lcs[i][j] = LCS length of a[i..] / b[j..]
   std::vector<uint32_t> lcs((n + 1) * (m + 1), 0);
-  auto                  at = [&](size_t i, size_t j) -> uint32_t& { return lcs[i * (m + 1) + j]; };
+  auto at = [&](size_t i, size_t j) -> uint32_t& { return lcs[i * (m + 1) + j]; };
   for (size_t i = n; i-- > 0;) {
     for (size_t j = m; j-- > 0;) {
       at(i, j) = (a[i] == b[j]) ? at(i + 1, j + 1) + 1 : std::max(at(i + 1, j), at(i, j + 1));
@@ -973,7 +933,7 @@ void print_line_diff(std::string& out, const std::vector<std::string>& a, const 
       ++i;
     }
   }
-  const size_t      kCtx = ctx;
+  const size_t kCtx = ctx;
   std::vector<bool> show(ops.size(), false);
   for (size_t k = 0; k < ops.size(); ++k) {
     if (ops[k].first == ' ') {
@@ -989,23 +949,23 @@ void print_line_diff(std::string& out, const std::vector<std::string>& a, const 
   for (size_t k = 0; k < ops.size(); ++k) {
     if (!show[k]) {
       if (!in_gap) {
-        out    += "  ...\n";
-        in_gap  = true;
+        out += "  ...\n";
+        in_gap = true;
       }
       continue;
     }
-    in_gap  = false;
-    out    += ops[k].first;
-    out    += ' ';
-    out    += *ops[k].second;
-    out    += '\n';
+    in_gap = false;
+    out += ops[k].first;
+    out += ' ';
+    out += *ops[k].second;
+    out += '\n';
   }
 }
 
 // `lhd tool cat ln:…` — the former ln.cat: bare Lnast::dump concatenation of
 // every selected unit. `tokens` are the input tokens (the verb stripped).
 void tool_cat_ln(Options& opts, Result& res, const std::vector<std::string>& tokens) {
-  auto in    = classify_ln_inputs(tokens, "tool cat");
+  auto in = classify_ln_inputs(tokens, "tool cat");
   auto units = sorted_by_name(filter_top(ln_tool_units(opts, res, in), opts.top));
   for (const auto& ln : units) {  // bare Lnast::dump concatenation (true cat)
     std::ostringstream oss;
@@ -1020,8 +980,7 @@ void tool_cat_ln(Options& opts, Result& res, const std::vector<std::string>& tok
 // distance + line diff over the two LNAST forests. `tokens` are the two inputs.
 void tool_diff_ln(Options& opts, Result& res, const std::vector<std::string>& tokens) {
   if (tokens.size() != 2) {
-    throw Lhd_error{"usage",
-                    "tool diff (ln) takes exactly two inputs (each a .prp/.v/.sv source or an ln:DIR forest)",
+    throw Lhd_error{"usage", "tool diff (ln) takes exactly two inputs (each a .prp/.v/.sv source or an ln:DIR forest)",
                     "e.g. `lhd tool diff old.prp new.prp` or `lhd tool diff ln:before/ x.prp`"};
   }
   auto a_units = sorted_by_name(filter_top(ln_tool_units(opts, res, classify_ln_inputs({tokens[0]}, "tool diff")), opts.top));
@@ -1036,24 +995,20 @@ void tool_diff_ln(Options& opts, Result& res, const std::vector<std::string>& to
     return names;
   };
   if (a_units.size() != b_units.size()) {
-    throw Lhd_error{"config",
-                    std::format("unit count mismatch: {} has [{}], {} has [{}]",
-                                tokens[0],
-                                join_csv(names_of(a_units)),
-                                tokens[1],
-                                join_csv(names_of(b_units))),
-                    "use --top NAME to select one unit per side"};
+    throw Lhd_error{
+        "config", std::format("unit count mismatch: {} has [{}], {} has [{}]", tokens[0], join_csv(names_of(a_units)), tokens[1], join_csv(names_of(b_units))),
+        "use --top NAME to select one unit per side"};
   }
 
   // Pair sorted-by-name positionally (unit names embed the file stem, so
   // exact name matching would never pair two differently-named files of the
   // same design). The header shows which units got compared.
   std::string out;
-  double      total = 0.0;
+  double total = 0.0;
   for (size_t k = 0; k < a_units.size(); ++k) {
-    const auto& la  = a_units[k];
-    const auto& lb  = b_units[k];
-    out            += std::format("//---- tool diff {} vs {}\n", la->get_top_module_name(), lb->get_top_module_name());
+    const auto& la = a_units[k];
+    const auto& lb = b_units[k];
+    out += std::format("//---- tool diff {} vs {}\n", la->get_top_module_name(), lb->get_top_module_name());
 
     // The hhds tree diff (Zhang-Shasha edit distance) on the live trees:
     // nodes match on (lnast type, name) — loc/fname attrs are ignored.
@@ -1063,8 +1018,8 @@ void tool_diff_ln(Options& opts, Result& res, const std::vector<std::string>& to
       }
       return la->get_name(x) == lb->get_name(y) ? 0.0 : 1.0;
     };
-    auto ted  = hhds::TreeEditDistance::compute(la->tree_ptr(), lb->tree_ptr(), hhds::EditCosts{}, cost_fn);
-    total    += ted.distance;
+    auto ted = hhds::TreeEditDistance::compute(la->tree_ptr(), lb->tree_ptr(), hhds::EditCosts{}, cost_fn);
+    total += ted.distance;
 
     if (ted.distance == 0.0) {
       out += "identical\n";
@@ -1107,8 +1062,7 @@ void rethrow_stale_instance_as_config() {
 // Lower LNAST units: lnastfmt + upass, then (only when `need_graphs`) the
 // terminal LNAST->LGraph sub-pass into the library at lib_path — the
 // CLI-level tolg:0|1 gate, derived from the requested emits.
-void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& lib_path, bool need_graphs,
-                  const Lg_absorbed* absorbed) {
+void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& lib_path, bool need_graphs, const Lg_absorbed* absorbed) {
   // Publish parser-streamed lambda siblings before lnastfmt and, critically,
   // before the import-defer loop snapshots pristine trees. If pass.upass were
   // the first owner to take them, a blocked import retry would erase the
@@ -1122,11 +1076,11 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
     }
   }
 
-  const auto redo_begin     = std::chrono::steady_clock::now();
-  auto       account_redone = [&] {
+  const auto redo_begin = std::chrono::steady_clock::now();
+  auto account_redone = [&] {
     if (res.compile_cache.enabled) {
-      const std::chrono::duration<double, std::milli> dt  = std::chrono::steady_clock::now() - redo_begin;
-      res.compile_cache.redone_ms                        += dt.count();
+      const std::chrono::duration<double, std::milli> dt = std::chrono::steady_clock::now() - redo_begin;
+      res.compile_cache.redone_ms += dt.count();
     }
   };
   if (lnastfmt_enabled(opts)) {
@@ -1240,11 +1194,11 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
     // had just erased (`call to undefined function 'sub.sub.__loop0'`).
     // `pristine` keeps the names (file-unit prefixes for the blocked mapping).
     struct Pristine_unit {
-      std::shared_ptr<Lnast>      unit;  // held: keeps the key address unique
+      std::shared_ptr<Lnast> unit;  // held: keeps the key address unique
       std::shared_ptr<hhds::Tree> body;
     };
     absl::flat_hash_map<const Lnast*, Pristine_unit> pristine_units;
-    absl::flat_hash_set<std::string>                 pristine;
+    absl::flat_hash_set<std::string> pristine;
     for (const auto& ln : var.lnasts) {
       pristine.emplace(ln->get_top_module_name());
       pristine_units.try_emplace(ln.get(), Pristine_unit{ln, ln->tree_ptr()->clone()});
@@ -1290,9 +1244,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
       for (const auto& [unit, text] : var.unresolved_imports) {
         std::string file;
         for (const auto& pname : pristine) {
-          const bool prefix
-              = unit == pname
-                || (unit.size() > pname.size() + 1 && unit.compare(0, pname.size(), pname) == 0 && unit[pname.size()] == '.');
+          const bool prefix = unit == pname || (unit.size() > pname.size() + 1 && unit.compare(0, pname.size(), pname) == 0 && unit[pname.size()] == '.');
           if (prefix && pname.size() > file.size()) {
             file = pname;
           }
@@ -1306,7 +1258,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
           available_units.push_back(pname);
         }
         std::sort(available_units.begin(), available_units.end());
-        const auto units_avail     = join_csv(available_units);
+        const auto units_avail = join_csv(available_units);
         const auto available_count = available_units.size();
         for (const auto& [file, texts] : blocked) {
           std::string list;
@@ -1318,15 +1270,14 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
           }
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
-              .code     = "import-no-progress",
+              .code = "import-no-progress",
               .category = "name",
-              .pass     = "lhd.elaborate",
-              .message  = std::format("unit `{}` is blocked on unresolved import(s): {}", file, list),
-              .hint     = std::format("an import cycle or a missing unit; {} unit{} available (use --diag-fmt "
-                                      "json for the full list)",
-                                      available_count,
-                                      available_count == 1 ? " is" : "s are"),
-              .attrs    = {{"available_unit_count", std::to_string(available_count)}, {"available_units", units_avail}}
+              .pass = "lhd.elaborate",
+              .message = std::format("unit `{}` is blocked on unresolved import(s): {}", file, list),
+              .hint = std::format("an import cycle or a missing unit; {} unit{} available (use --diag-fmt "
+                                  "json for the full list)",
+                                  available_count, available_count == 1 ? " is" : "s are"),
+              .attrs = {{"available_unit_count", std::to_string(available_count)}, {"available_units", units_avail}}
           });
         }
         throw classify_engine_failure("import resolution made no progress");
@@ -1344,7 +1295,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
       // resolved (cva6: every `comb` importing `riscv`, which is deferred
       // because riscv.prp itself imports cva6_config_pkg).
       // `prev_blocked` remains the PROGRESS key, so termination is unchanged.
-      std::set<std::string>    retry;
+      std::set<std::string> retry;
       std::vector<std::string> work;
       for (const auto& [file, _] : prev_blocked) {
         retry.insert(file);
@@ -1378,9 +1329,9 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
       }
       absl::flat_hash_set<const Lnast*> restored;
       absl::flat_hash_set<const Lnast*> dropped;
-      std::set<std::string>             erased;
-      std::vector<std::string>          erased_work;
-      auto                              drop_unit = [&](const Lnast* ln) {
+      std::set<std::string> erased;
+      std::vector<std::string> erased_work;
+      auto drop_unit = [&](const Lnast* ln) {
         if (dropped.insert(ln).second) {
           std::string name{ln->get_top_module_name()};
           if (erased.insert(name).second) {
@@ -1419,8 +1370,8 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
         }
       }
       absl::flat_hash_map<std::string, std::vector<std::shared_ptr<Lnast>>> callers;
-      bool                                                                  callers_built = false;
-      std::set<std::string>                                                 invalid_callers = retry;
+      bool callers_built = false;
+      std::set<std::string> invalid_callers = retry;
       invalid_callers.insert(erased.begin(), erased.end());
       std::vector<std::string> changed(invalid_callers.begin(), invalid_callers.end());
       while (!changed.empty() || !erased_work.empty()) {
@@ -1434,9 +1385,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
           for (const auto* child : children->second) {
             const auto& minters = child->get_minters();
             if (!dropped.contains(child) && !minters.empty()
-                && std::all_of(minters.begin(), minters.end(), [&](const auto& caller) {
-                     return invalid_callers.contains(std::string(caller));
-                   })) {
+                && std::all_of(minters.begin(), minters.end(), [&](const auto& caller) { return invalid_callers.contains(std::string(caller)); })) {
               drop_unit(child);
               std::string name(child->get_top_module_name());
               if (invalid_callers.insert(name).second) {
@@ -1525,16 +1474,13 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
   // until imports converge, then instantiate its defaults through uPass's
   // normal template cloning and elaboration. Keep the original templates in
   // the call registry during this final walk, so explicit bindings still work.
-  if (need_graphs && std::any_of(var.lnasts.begin(), var.lnasts.end(), [](const auto& ln) {
-        return ln->is_template() && !ln->get_generics().empty();
-      })) {
+  if (need_graphs && std::any_of(var.lnasts.begin(), var.lnasts.end(), [](const auto& ln) { return ln->is_template() && !ln->get_generics().empty(); })) {
     // Every generic of a unit carries a declaration default: only then is the
     // unit elaborate-able with no call site at all.
     const auto fully_defaulted = [](const std::shared_ptr<Lnast>& ln) {
       const auto& gens = ln->get_generics();
       const auto& defs = ln->get_generic_defaults();
-      return !gens.empty() && defs.size() >= gens.size()
-             && std::none_of(defs.begin(), defs.end(), [](const auto& d) { return d.empty(); });
+      return !gens.empty() && defs.size() >= gens.size() && std::none_of(defs.begin(), defs.end(), [](const auto& d) { return d.empty(); });
     };
     // `pub <entity>` in its own file unit's pub list. A private helper lambda is
     // never a plausible auto-top, so it must not make the choice ambiguous.
@@ -1544,7 +1490,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
         return true;  // a bare unit name is its own file
       }
       const auto file = full.substr(0, dot);
-      const auto ent  = full.substr(dot + 1);
+      const auto ent = full.substr(dot + 1);
       for (const auto& u : var.lnasts) {
         if (u->get_top_module_name() != file) {
           continue;
@@ -1560,7 +1506,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
         names.emplace_back(ln->get_top_module_name());
       }
     }
-    const bool  explicit_top = !opts.top.empty() && opts.top != "-auto-top";
+    const bool explicit_top = !opts.top.empty() && opts.top != "-auto-top";
     std::string selected;
     if (explicit_top) {
       // QUIET resolve: this is an internal "would the top be a generic template"
@@ -1636,8 +1582,8 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
     return;  // no lg/verilog emit requested -> skip the tolg lowering
   }
   {
-    Phase_timer                       phase(res, "lnast.tolg");
-    Stdout_to_log                     redirect(next_log_path(opts, "lnast.tolg"));
+    Phase_timer phase(res, "lnast.tolg");
+    Stdout_to_log redirect(next_log_path(opts, "lnast.tolg"));
     // An explicit `--top` names the design. A file-scope helper `comb` that is
     // not `pub` and that nothing lowered reaches through a call (used only at
     // comptime, inlined, or called only from a branch a comptime `if` folded
@@ -1646,7 +1592,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
     // the dead spelling's helpers. Without `--top` (a library compile) every
     // unit still lowers.
     absl::flat_hash_set<const Lnast*> unlowered;
-    std::string                       valid_port_top;  // 3f-fluid VP: only what the top reaches decides the hidden valid ports
+    std::string valid_port_top;  // 3f-fluid VP: only what the top reaches decides the hidden valid ports
     if (!opts.top.empty() && opts.top != "-auto-top") {
       std::vector<std::string> names;
       for (const auto& ln : var.lnasts) {
@@ -1677,9 +1623,8 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
     // into the result envelope's hint.
     {
       const auto* lg_out = find_slot(opts.emit_dirs, "lg");
-      const bool  named  = (lg_out != nullptr && lg_out->path == lib_path) || !opts.workdir_scratch;
-      uPass_tolg::set_library_origins(named ? lib_path : std::string{},
-                                      absorbed ? absorbed->dirs : std::vector<std::string>{},
+      const bool named = (lg_out != nullptr && lg_out->path == lib_path) || !opts.workdir_scratch;
+      uPass_tolg::set_library_origins(named ? lib_path : std::string{}, absorbed ? absorbed->dirs : std::vector<std::string>{},
                                       absorbed ? absorbed->origins : std::vector<std::pair<std::string, std::string>>{});
     }
     // Two-phase: register every module's GraphIO first so call
@@ -1725,8 +1670,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
         // legal upstream, last wins), or a body some earlier step put in `var`.
         // Eprp_var::add dedups by pointer, so the dead handle would otherwise
         // ride along and the next walk reads released storage.
-        const auto replaced
-            = [&g](const std::shared_ptr<hhds::Graph>& old) { return old && old != g && old->get_name() == g->get_name(); };
+        const auto replaced = [&g](const std::shared_ptr<hhds::Graph>& old) { return old && old != g && old->get_name() == g->get_name(); };
         if (std::erase_if(var.graphs, replaced) != 0) {
           // The body just lowered is no longer the cached FINAL graph: it must
           // ride the recipe passes, the latch-contract check and pass.formal
@@ -1764,27 +1708,23 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
       continue;
     }
     absl::flat_hash_map<hhds::Port_id, std::string_view> owner;
-    const auto                                           check = [&](const auto& decls) {
+    const auto check = [&](const auto& decls) {
       for (const auto& decl : decls) {
         const auto [it, fresh] = owner.try_emplace(decl.port_id, decl.name);
         if (!fresh) {
-          throw Lhd_error{
-              "config",
-              std::format("'{}' declares ports '{}' and '{}' on the same port id {}: its GraphIO is out of sync with its body",
-                          graph->get_name(),
-                          it->second,
-                          decl.name,
-                          decl.port_id),
-              "re-create the lg: library from source into a fresh --emit-dir lg: directory"};
+          throw Lhd_error{"config",
+                          std::format("'{}' declares ports '{}' and '{}' on the same port id {}: its GraphIO is out of sync with its body", graph->get_name(),
+                                      it->second, decl.name, decl.port_id),
+                          "re-create the lg: library from source into a fresh --emit-dir lg: directory"};
         }
       }
     };
     check(io->get_input_pin_decls());
     check(io->get_output_pin_decls());
   }
-  const auto                       redo_begin = std::chrono::steady_clock::now();
-  Eprp_var                         fresh;
-  Eprp_var*                        active = &var;
+  const auto redo_begin = std::chrono::steady_clock::now();
+  Eprp_var fresh;
+  Eprp_var* active = &var;
   absl::flat_hash_set<std::string> restored(res.compile_cache_restored_graphs.begin(), res.compile_cache_restored_graphs.end());
   if (!restored.empty()) {
     for (const auto& graph : var.graphs) {
@@ -1816,10 +1756,10 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
       }
       return false;
     };
-    bool       legalized         = false;
-    bool       needs_loop_check  = false;
-    bool       delayed_enableopt = false;
-    const auto run_legalize      = [&] {
+    bool legalized = false;
+    bool needs_loop_check = false;
+    bool delayed_enableopt = false;
+    const auto run_legalize = [&] {
       legalized = true;
       if (active->graphs.empty()) {
         return;
@@ -1831,13 +1771,13 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
         }
       }
       if (specialize_modules) {
-        Phase_timer                               phase(res, "pass.specialize");
+        Phase_timer phase(res, "pass.specialize");
         // This is the mutable compile library, before freeze. A generic router
         // may contain feedback that disappears only in its caller's constant
         // configuration. Check the instantiated design, retaining its original
         // roots, instead of also rejecting the now-unused generic definition.
         std::vector<std::shared_ptr<hhds::Graph>> design(var.graphs.begin(), var.graphs.end());
-        absl::flat_hash_set<const hhds::Graph*>   instantiated;
+        absl::flat_hash_set<const hhds::Graph*> instantiated;
         for (const auto& graph : design) {
           for (auto node : graph->body().nodes()) {
             if (livehd::graph_util::is_type_sub(node)) {
@@ -1901,14 +1841,12 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
             (void)livehd::sweep::refine_unknown(*graph);
           }
         }
-        (void)livehd::specialize::specialize_constants(
-            design,
-            {.max_versions = 64, .sweep_state = set_on("compile.sweep"), .modified = &specialized_bodies});
+        (void)livehd::specialize::specialize_constants(design, {.max_versions = 64, .sweep_state = set_on("compile.sweep"), .modified = &specialized_bodies});
         for (const auto* graph : specialized_bodies) {
           restored.erase(std::string{graph->get_name()});
         }
         absl::flat_hash_set<const hhds::Graph*> reachable;
-        auto                                    pending = roots;
+        auto pending = roots;
         while (!pending.empty()) {
           const auto graph = pending.back();
           pending.pop_back();
@@ -1928,7 +1866,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
           if (reachable.contains(graph.get())) {
             var.add(graph);
           } else {
-            auto*             library = graph->get_io()->get_library();
+            auto* library = graph->get_io()->get_library();
             const std::string name{graph->get_name()};
             library->delete_graph(graph);
             library->delete_graphio(name);
@@ -1956,11 +1894,11 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
       const bool sweep_flatten = set_on("compile.flatten");
       const bool sweep_unknown = set_on("compile.unknown_zero");
       if (sweep_flatten) {
-        Phase_timer                               phase(res, "pass.sweep.flatten");
+        Phase_timer phase(res, "pass.sweep.flatten");
         std::vector<std::shared_ptr<hhds::Graph>> design(var.graphs.begin(), var.graphs.end());
         // The roots are the requested top(s), or every definition nothing instantiates.
-        absl::flat_hash_set<const hhds::Graph*>   instantiated;
-        std::vector<std::string>                  names;
+        absl::flat_hash_set<const hhds::Graph*> instantiated;
+        std::vector<std::string> names;
         for (const auto& graph : design) {
           names.emplace_back(graph->get_name());
           for (auto node : graph->body().nodes()) {
@@ -1981,17 +1919,13 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
         }
         std::vector<std::shared_ptr<hhds::Graph>> roots;
         for (const auto& graph : design) {
-          if (selected_tops.contains(std::string{graph->get_name()})
-              || (selected_tops.empty() && !instantiated.contains(graph.get()))) {
+          if (selected_tops.contains(std::string{graph->get_name()}) || (selected_tops.empty() && !instantiated.contains(graph.get()))) {
             roots.push_back(graph);
           }
         }
         const auto stats = livehd::sweep::flatten(roots);
         livehd::diag::stat("pass.sweep", "flatten", "progress")
-            .msg("pass.sweep: flattened {} instance(s) into {} root(s); {} instance(s) kept",
-                 stats.inlined,
-                 roots.size(),
-                 stats.kept)
+            .msg("pass.sweep: flattened {} instance(s) into {} root(s); {} instance(s) kept", stats.inlined, roots.size(), stats.kept)
             .emit();
         absl::flat_hash_set<const hhds::Graph*> reachable;
         for (const auto& graph : livehd::sweep::reachable_closure(roots)) {
@@ -2002,7 +1936,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
           if (reachable.contains(graph.get())) {
             var.add(graph);
           } else {
-            auto*             library = graph->get_io()->get_library();
+            auto* library = graph->get_io()->get_library();
             const std::string name{graph->get_name()};
             library->delete_graph(graph);
             library->delete_graphio(name);
@@ -2018,18 +1952,16 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
         for (const auto& graph : var.graphs) {
           refined += livehd::sweep::refine_unknown(*graph);
         }
-        livehd::diag::stat("pass.sweep", "unknown-zero", "progress")
-            .msg("pass.sweep: {} constant sink(s) with unknown bits read as 0", refined)
-            .emit();
+        livehd::diag::stat("pass.sweep", "unknown-zero", "progress").msg("pass.sweep: {} constant sink(s) with unknown bits read as 0", refined).emit();
         active = &var;
         restored.clear();
         res.compile_cache_restored_graphs.clear();
         res.recipe_steps.emplace_back("pass.sweep.unknown_zero");
       }
       set_crash_context("pass.legalize", {});
-      Phase_timer                               phase(res, "pass.legalize");
+      Phase_timer phase(res, "pass.legalize");
       std::vector<std::shared_ptr<hhds::Graph>> design(active->graphs.begin(), active->graphs.end());
-      std::vector<std::string>                  names;
+      std::vector<std::string> names;
       for (const auto& graph : design) {
         names.emplace_back(graph->get_name());
       }
@@ -2049,9 +1981,8 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
       }
       const auto legalized_design = livehd::legalize::legalize_design(design,
                                                                       /*freeze_graphs=*/false,
-                                                                      /*defer_inlined_loops=*/true,
-                                                                      roots);
-      needs_loop_check            = legalized_design.needs_loop_check;
+                                                                      /*defer_inlined_loops=*/true, roots);
+      needs_loop_check = legalized_design.needs_loop_check;
       if (!legalized_design.removed.empty() || !legalized_design.added.empty()) {
         absl::flat_hash_set<const hhds::Graph*> gone;
         for (const auto& g : legalized_design.removed) {
@@ -2105,22 +2036,19 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
         for (const auto& d : *decls) {
           const auto [it, is_new] = owner.try_emplace(d.port_id, d.name);
           if (!is_new) {
-            throw Lhd_error{"config",
-                            std::format("{}'{}'{} declares ports '{}' and '{}' on the same port id {}: its GraphIO is out of sync with its body",
-                                        inst == instantiated.end() ? "" : "flatten: ",
-                                        g->get_name(),
-                                        inst == instantiated.end() ? std::string{} : std::format(" (instance '{}')", inst->second),
-                                        it->second,
-                                        d.name,
-                                        d.port_id),
-                            "re-create the lg: library from source into a fresh --emit-dir lg: directory"};
+            throw Lhd_error{
+                "config",
+                std::format("{}'{}'{} declares ports '{}' and '{}' on the same port id {}: its GraphIO is out of sync with its body",
+                            inst == instantiated.end() ? "" : "flatten: ", g->get_name(),
+                            inst == instantiated.end() ? std::string{} : std::format(" (instance '{}')", inst->second), it->second, d.name, d.port_id),
+                "re-create the lg: library from source into a fresh --emit-dir lg: directory"};
           }
         }
       }
     }
     const auto graph_passes = compile_graph_passes(opts);
-    const auto after_bw     = follows_bitwidth(graph_passes);
-    size_t     slot         = 0;
+    const auto after_bw = follows_bitwidth(graph_passes);
+    size_t slot = 0;
     for (const auto& [set_name, method] : graph_passes) {
       const bool bitwidth_ran = after_bw[slot++];
       if (active->graphs.empty()) {
@@ -2154,7 +2082,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
       } else if (needs_loop_check && method == "pass.bitwidth") {
         set_crash_context("pass.legalize.check", {});
         {
-          Phase_timer                               phase(res, "pass.legalize.check");
+          Phase_timer phase(res, "pass.legalize.check");
           std::vector<std::shared_ptr<hhds::Graph>> design(active->graphs.begin(), active->graphs.end());
           (void)livehd::legalize::check_comb_cycles(design);
         }
@@ -2179,25 +2107,25 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
     // round at a time, each folded by cprop + bitwidth, until a round finds nothing.
     if (set_on("compile.sweep") && !active->graphs.empty()) {
       Phase_timer phase(res, "pass.sweep.state");
-      size_t      total_const = 0, total_dead = 0, total_fix = 0, total_mem = 0;
-      int         rounds = 0;
+      size_t total_const = 0, total_dead = 0, total_fix = 0, total_mem = 0;
+      int rounds = 0;
       for (; rounds < 256; ++rounds) {
         livehd::sweep::State_stats round;
         for (const auto& graph : active->graphs) {
-          const auto st        = livehd::sweep::sweep_state(*graph, {.observe_markers = opts.command != "synth"});
-          round.const_bits    += st.const_bits;
-          round.dead_bits     += st.dead_bits;
+          const auto st = livehd::sweep::sweep_state(*graph, {.observe_markers = opts.command != "synth"});
+          round.const_bits += st.const_bits;
+          round.dead_bits += st.dead_bits;
           round.dead_memories += st.dead_memories;
-          round.fix_rounds    += st.fix_rounds;
+          round.fix_rounds += st.fix_rounds;
           round.flops_rebuilt += st.flops_rebuilt;
         }
         if (!round.changed()) {
           break;
         }
         total_const += round.const_bits;
-        total_dead  += round.dead_bits;
-        total_mem   += round.dead_memories;
-        total_fix   += round.fix_rounds;
+        total_dead += round.dead_bits;
+        total_mem += round.dead_memories;
+        total_fix += round.fix_rounds;
         Eprp_var::Eprp_dict bw_labels;
         {
           Eprp_var::Eprp_dict cp_labels;
@@ -2214,11 +2142,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
           .msg(
               "pass.sweep: {} constant and {} unobserved flop bit(s) and {} unobserved memorie(s) removed in {} round(s) ({} "
               "fixpoint evaluations)",
-              total_const,
-              total_dead,
-              total_mem,
-              rounds,
-              total_fix)
+              total_const, total_dead, total_mem, rounds, total_fix)
           .emit();
       res.recipe_steps.emplace_back("pass.sweep.state");
     }
@@ -2294,7 +2218,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
     // here -- cgen, the emits, and the LEC / synthesis / simulation consumers
     // -- reads a graph nobody may reshape.
     if (!active->graphs.empty()) {
-      Phase_timer                               phase(res, "pass.legalize.seal");
+      Phase_timer phase(res, "pass.legalize.seal");
       std::vector<std::shared_ptr<hhds::Graph>> design(active->graphs.begin(), active->graphs.end());
       (void)livehd::legalize::seal_design(design, /*freeze_graphs=*/verify_frozen_enabled(opts), /*check_acyclic=*/true);
       if (livehd::diag::sink().has_halting_errors()) {
@@ -2304,16 +2228,15 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
   }
 
   if (res.compile_cache.enabled && !active->graphs.empty()) {
-    const std::chrono::duration<double, std::milli> dt  = std::chrono::steady_clock::now() - redo_begin;
-    res.compile_cache.redone_ms                        += dt.count();
+    const std::chrono::duration<double, std::milli> dt = std::chrono::steady_clock::now() - redo_begin;
+    res.compile_cache.redone_ms += dt.count();
   }
   // Overlaying validated clean bodies is EXACTNESS, not correctness: the live
   // pipeline above already produced a complete, checked result for every graph.
   // Only a failure that left the library mid-transplant may fail the compile.
   const auto overlay_status = compile_cache_overlay_clean_graphs(res, var, lib_path);
   if (overlay_status == Overlay_status::damaged) {
-    throw Lhd_error{"config",
-                    "the compile cache left the graph library incomplete while overlaying validated clean bodies",
+    throw Lhd_error{"config", "the compile cache left the graph library incomplete while overlaying validated clean bodies",
                     "remove the damaged compile scope or rerun with --set lhd.incremental=false"};
   }
 
@@ -2396,7 +2319,7 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
 // excluded (var.lnasts[n_imports..] is this invocation's source set).
 void publish_source_ln(Options& opts, Result& res, Eprp_var& var, size_t n_imports, const std::string& dir) {
   std::vector<std::shared_ptr<Lnast>> source_units(var.lnasts.begin() + static_cast<long>(n_imports), var.lnasts.end());
-  auto                                publish = collect_source_derived(var.lnasts, filter_top(source_units, opts.top));
+  auto publish = collect_source_derived(var.lnasts, filter_top(source_units, opts.top));
   // Publication happens at completion (never a partial pub list): the upass
   // above either finished every unit or threw.
   std::vector<std::shared_ptr<Lnast>> wrappers;
@@ -2417,14 +2340,13 @@ void publish_source_ln(Options& opts, Result& res, Eprp_var& var, size_t n_impor
 // has its own path — see compile_link_ir.)
 void compile_ir(Options& opts, Result& res, const Ir_inputs& ir) {
   if (ir.lg_dirs.size() > 1) {
-    throw Lhd_error{"unsupported",
-                    "multiple lg: inputs are not supported yet (gids are library-scoped)",
+    throw Lhd_error{"unsupported", "multiple lg: inputs are not supported yet (gids are library-scoped)",
                     "aggregate upstream from ln: units, or merge into one library"};
   }
 
   const auto* lg_out = find_slot(opts.emit_dirs, "lg");
   const auto* ln_out = find_slot(opts.emit_dirs, "ln");
-  Eprp_var    var;
+  Eprp_var var;
   std::string lib_path;
 
   if (!ir.ln_dirs.empty()) {
@@ -2489,9 +2411,9 @@ static Lg_absorbed absorb_lg_inputs(Result& res, const std::string& lib_path, co
   if (dirs.empty()) {
     return absorbed;
   }
-  auto&                            lib = livehd::Hhds_graph_library::instance(lib_path);
+  auto& lib = livehd::Hhds_graph_library::instance(lib_path);
   absl::flat_hash_set<std::string> bodies;
-  const auto                       note_bodies = [&](const std::string* dir) {
+  const auto note_bodies = [&](const std::string* dir) {
     for (const auto gid : lib.all_io_gids()) {
       auto io = lib.find_io(gid);
       if (io && lib.has_graph(gid) && bodies.emplace(io->get_name()).second && dir != nullptr) {
@@ -2509,12 +2431,12 @@ static Lg_absorbed absorb_lg_inputs(Result& res, const std::string& lib_path, co
     // The input's own module list, whether the working library already held
     // the body (origins leaves those out) or not: "graph_io <gid> <name>".
     std::ifstream ifs(fs::path(d) / "library.txt");
-    std::string   line;
+    std::string line;
     while (std::getline(ifs, line)) {
       if (line.starts_with("graph_io ")) {
         std::istringstream ss(line.substr(9));
-        uint64_t           gid = 0;
-        std::string        name;
+        uint64_t gid = 0;
+        std::string name;
         if (ss >> gid >> name) {
           absorbed.modules.push_back(std::move(name));
         }
@@ -2531,8 +2453,8 @@ static Lg_absorbed absorb_lg_inputs(Result& res, const std::string& lib_path, co
 // design emit those modules and its ownership record (lg_owners_save) claim
 // another design's top as its own root, which the prune then never deleted.
 static void load_design_closure_into_var(const std::string& lib_path, Eprp_var& var, const Lg_absorbed& absorbed) {
-  auto&                    lib = livehd::Hhds_graph_library::instance(lib_path);
-  std::set<std::string>    seen;
+  auto& lib = livehd::Hhds_graph_library::instance(lib_path);
+  std::set<std::string> seen;
   std::vector<std::string> work;
   for (const auto& g : var.graphs) {
     if (g && seen.emplace(g->get_name()).second) {
@@ -2577,11 +2499,11 @@ void compile_link_ir(Options& opts, Result& res, const Ir_inputs& ir) {
   // Absorb each lg: library into the output library. Name-hash gids make a
   // shared graph name keep the same gid across libraries, so load_merge is
   // conflict-free for matching names (and dedups them).
-  const auto        absorbed = absorb_lg_inputs(res, lib_path, ir.lg_dirs);
+  const auto absorbed = absorb_lg_inputs(res, lib_path, ir.lg_dirs);
   // Lower the ln: source units into the SAME library; their `import("lg:…")`
   // calls resolve to the absorbed graphs by name at tolg.
-  Eprp_var          var;
-  Ln_unit_dedup     dedup;
+  Eprp_var var;
+  Ln_unit_dedup dedup;
   for (const auto& d : ir.ln_dirs) {
     res.inputs.push_back(d);
     for (auto& ln : dedup.load(d)) {
@@ -2604,27 +2526,26 @@ void compile_link_ir(Options& opts, Result& res, const Ir_inputs& ir) {
 // (recipe + emits). The pyrope path also publishes a first-elaboration `ln:`
 // dir (pub wrappers) when one is requested; the slang path emits the plain
 // post-upass forest.
-Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool need_design,
-                         const std::function<bool()>& reuse_duts) {
-  Eprp_var                 var;
+Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool need_design, const std::function<bool()>& reuse_duts) {
+  Eprp_var var;
   std::vector<std::string> captured_paths;
   if (opts.language == "pyrope") {
     // workdir() lazily creates ephemeral scratch, so capture the user's intent
     // before the first timed pass asks for a log path. Incremental persistence
     // is never activated merely because the kernel needed temporary files.
-    const bool user_workdir   = !opts.workdir.empty() && !opts.workdir_scratch;
+    const bool user_workdir = !opts.workdir.empty() && !opts.workdir_scratch;
     res.compile_cache.present = user_workdir;
     res.compile_cache.enabled = user_workdir && compile_cache_enabled(opts);
     setup_diag(opts, "compile.pyrope");
-    const auto* lg_out             = find_slot(opts.emit_dirs, "lg");
-    const auto* ln_out             = find_slot(opts.emit_dirs, "ln");
-    std::string lib_path           = lg_out ? lg_out->path : workdir(opts) + "/lgdb";
-    const bool  need_graphs        = need_design || emits_need_graphs(opts) || force_diag_graphs(opts) || !ir.lg_dirs.empty();
-    const bool  defer_cache_lnasts = res.compile_cache.enabled && need_graphs && !emits_need_lnast(opts) && ir.ln_dirs.empty()
-                                     && ir.lg_dirs.empty() && !wants_dump(opts, "parse");
+    const auto* lg_out = find_slot(opts.emit_dirs, "lg");
+    const auto* ln_out = find_slot(opts.emit_dirs, "ln");
+    std::string lib_path = lg_out ? lg_out->path : workdir(opts) + "/lgdb";
+    const bool need_graphs = need_design || emits_need_graphs(opts) || force_diag_graphs(opts) || !ir.lg_dirs.empty();
+    const bool defer_cache_lnasts
+        = res.compile_cache.enabled && need_graphs && !emits_need_lnast(opts) && ir.ln_dirs.empty() && ir.lg_dirs.empty() && !wants_dump(opts, "parse");
     std::vector<Compile_source> sources;
-    auto*                       deferred  = defer_cache_lnasts ? &sources : nullptr;
-    auto                        n_imports = pyrope_parse(opts, res, var, ir.ln_dirs, deferred);
+    auto* deferred = defer_cache_lnasts ? &sources : nullptr;
+    auto n_imports = pyrope_parse(opts, res, var, ir.ln_dirs, deferred);
     for (const auto& source : sources) {
       captured_paths.push_back(source.path);
     }
@@ -2641,8 +2562,7 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
     // eligible units into a mixed restored+fresh dirty-cone rebuild. LNAST-
     // observing outputs still need a complete post-upass forest, and mixed
     // source+lg linking remains on the normal path.
-    const bool all_sources_clean
-        = res.compile_cache_clean_units.size() == res.compile_cache_unit_keys.size() && !res.compile_cache_unit_keys.empty();
+    const bool all_sources_clean = res.compile_cache_clean_units.size() == res.compile_cache_unit_keys.size() && !res.compile_cache_unit_keys.empty();
     const bool lg_artifact_only = lg_out != nullptr && opts.emit_dirs.size() == 1 && opts.emits.empty() && opts.dumps.empty();
     if (!need_design && all_sources_clean && lg_artifact_only && compile_cache_restore_lg_artifact(opts, res, lib_path)) {
       res.outputs.push_back(lg_out->path);
@@ -2658,7 +2578,7 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
     }
     // Frontend diagnostics run live; only graph pipeline diagnostics are replayed.
     res.compile_cache_diag_mark = livehd::diag::sink().records().size();
-    auto restore                = Graph_restore::miss;
+    auto restore = Graph_restore::miss;
     if (res.compile_cache.enabled && need_graphs && !emits_need_lnast(opts) && ir.ln_dirs.empty() && ir.lg_dirs.empty()) {
       restore = compile_cache_restore_graphs(res, var, lib_path, deferred, opts.top, opts.sim_elaborate_tests, reuse_duts);
       if (restore == Graph_restore::sim_artifacts) {
@@ -2719,10 +2639,10 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
     }
     if (opts.reader == "slang") {  // direct SV -> LNAST: the pyrope flow from here
       slang_parse(opts, res, var);
-      const auto* lg_out   = find_slot(opts.emit_dirs, "lg");
-      const auto* ln_out   = find_slot(opts.emit_dirs, "ln");
+      const auto* lg_out = find_slot(opts.emit_dirs, "lg");
+      const auto* ln_out = find_slot(opts.emit_dirs, "ln");
       std::string lib_path = lg_out ? lg_out->path : workdir(opts) + "/lgdb";
-      const auto  liberty  = frontend_liberties(opts);
+      const auto liberty = frontend_liberties(opts);
       if (!liberty.empty()) {
         auto& glib = livehd::Hhds_graph_library::instance(lib_path);
         livehd::liberty::declare_memory_cells(glib, livehd::liberty::scan_memory_cells(liberty));
@@ -2756,7 +2676,7 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
         // every module it instantiates — unlike the lg:/pyrope: emits, which
         // never filter — so `--top X --emit-dir ln:` wrote a one-unit dir that
         // could not be linked ("call to undefined function '<child>'").
-        auto                                units = var.lnasts;
+        auto units = var.lnasts;
         std::vector<std::shared_ptr<Lnast>> wrappers;
         for (const auto& ln : units) {
           if (ln->get_lambda_kind().empty() && !ln->get_top_module_name().ends_with(".__pub")) {
@@ -2782,8 +2702,7 @@ Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool n
 
 void compile_command(Options& opts, Result& res) {
   if (find_slot(opts.emit_dirs, "sim") != nullptr) {
-    throw Lhd_error{"unsupported",
-                    "`--emit-dir sim:` no longer generates a C++ simulator (inou.cgen.sim was removed)",
+    throw Lhd_error{"unsupported", "`--emit-dir sim:` no longer generates a C++ simulator (inou.cgen.sim was removed)",
                     "run `lhd sim` to simulate, or `lhd pass lnast-llvm --emit-dir sim:DIR` for the native kernels"};
   }
   auto ir = gather_ir_inputs(opts, "compile");
@@ -2800,8 +2719,7 @@ void compile_command(Options& opts, Result& res) {
 
   // No sources: IR-only inputs (aggregate / link / optimize).
   if (ir.ln_dirs.empty() && ir.lg_dirs.empty()) {
-    throw Lhd_error{"usage",
-                    "compile requires source files (.prp/.v/.sv) or ln:/lg: inputs",
+    throw Lhd_error{"usage", "compile requires source files (.prp/.v/.sv) or ln:/lg: inputs",
                     "e.g. `lhd compile foo.prp`, `lhd compile lg:dir --emit verilog:net.v`"};
   }
   if (!ir.ln_dirs.empty() && !ir.lg_dirs.empty()) {

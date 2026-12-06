@@ -30,9 +30,8 @@ namespace ph = livehd::physical;
 namespace fs = std::filesystem;
 
 void validate_area_fit_options(const Area_fit_options& o) {
-  if (!(o.min_fraction > 0 && o.min_fraction <= 1) || !(o.max_utilization > 0 && o.max_utilization <= 1)
-      || !(o.tolerance > 0 && o.tolerance < 1) || !(o.overflow_slack >= 0) || !std::isfinite(o.overflow_slack)
-      || !(o.overflow_floor >= 0) || !std::isfinite(o.overflow_floor) || !o.net_pops) {
+  if (!(o.min_fraction > 0 && o.min_fraction <= 1) || !(o.max_utilization > 0 && o.max_utilization <= 1) || !(o.tolerance > 0 && o.tolerance < 1)
+      || !(o.overflow_slack >= 0) || !std::isfinite(o.overflow_slack) || !(o.overflow_floor >= 0) || !std::isfinite(o.overflow_floor) || !o.net_pops) {
     throw std::invalid_argument(
         "place.area: min_fraction in (0,1], max_utilization in (0,1], tolerance in (0,1), finite nonnegative overflow "
         "slack/floor and a positive net_pops");
@@ -50,22 +49,20 @@ Area_fit_core area_fit_core(const ph::Technology& tech, const ph::Floorplan& fp)
     throw std::runtime_error("place.area=auto needs a floorplan with rows");
   }
   Area_fit_core core;
-  const auto&   site = tech.sites.find(fp.rows.front().site);
+  const auto& site = tech.sites.find(fp.rows.front().site);
   if (site == tech.sites.end()) {
     throw std::runtime_error("place.area=auto: unknown row site " + fp.rows.front().site);
   }
-  core.row  = std::llround(site->second.height * fp.dbu);
+  core.row = std::llround(site->second.height * fp.dbu);
   core.site = fp.rows.front().step > 0 ? fp.rows.front().step : std::llround(site->second.width * fp.dbu);
-  core.rect = {std::numeric_limits<double>::max(),
-               std::numeric_limits<double>::max(),
-               std::numeric_limits<double>::lowest(),
-               std::numeric_limits<double>::lowest()};
+  core.rect
+      = {std::numeric_limits<double>::max(), std::numeric_limits<double>::max(), std::numeric_limits<double>::lowest(), std::numeric_limits<double>::lowest()};
   for (const auto& row : fp.rows) {
     const auto step = row.step > 0 ? row.step : core.site;
-    core.rect.xl    = std::min(core.rect.xl, double(row.x));
-    core.rect.yl    = std::min(core.rect.yl, double(row.y));
-    core.rect.xh    = std::max(core.rect.xh, double(row.x + row.count * step));
-    core.rect.yh    = std::max(core.rect.yh, double(row.y + core.row));
+    core.rect.xl = std::min(core.rect.xl, double(row.x));
+    core.rect.yl = std::min(core.rect.yl, double(row.y));
+    core.rect.xh = std::max(core.rect.xh, double(row.x + row.count * step));
+    core.rect.yh = std::max(core.rect.yh, double(row.y + core.row));
   }
   return core;
 }
@@ -87,7 +84,7 @@ Area_fit_areas area_fit_areas(const ph::Technology& tech, const ph::Floorplan& f
       continue;
     }
     const auto& klass = m->second.klass;
-    const bool  soft  = ph::soft_block(m->second);
+    const bool soft = ph::soft_block(m->second);
     if (!klass.starts_with("CORE") && !klass.starts_with("BLOCK")) {
       continue;  // PAD, COVER, RING and IO-ring ENDCAP masters sit outside the rows
     }
@@ -125,24 +122,21 @@ std::pair<double, double> area_fit_anchor(const ph::Floorplan& fp, const Area_fi
   return n ? std::pair{x / double(n), y / double(n)} : center;
 }
 
-ph::Rect area_fit_region(const ph::Technology& tech, const ph::Floorplan& fp, const Area_fit_core& core,
-                         const Area_fit_areas& areas, double fraction, std::pair<double, double> anchor) {
+ph::Rect area_fit_region(const ph::Technology& tech, const ph::Floorplan& fp, const Area_fit_core& core, const Area_fit_areas& areas, double fraction,
+                         std::pair<double, double> anchor) {
   const double W = core.rect.xh - core.rect.xl, H = core.rect.yh - core.rect.yl;
-  const auto   sites = int64_t(std::llround(W / double(core.site))), rows = int64_t(std::llround(H / double(core.row)));
+  const auto sites = int64_t(std::llround(W / double(core.site))), rows = int64_t(std::llround(H / double(core.row)));
   const double scale = std::sqrt(std::clamp(fraction, 0.0, 1.0));
   // each side rounded up to whole sites/rows (the area never falls under the fraction), at least the largest macro
-  auto         w     = std::clamp<int64_t>(int64_t(std::ceil(W * scale / double(core.site) - 1e-9)), 1, sites);
-  auto         h     = std::clamp<int64_t>(int64_t(std::ceil(H * scale / double(core.row) - 1e-9)), 1, rows);
-  w                  = std::min(sites, std::max(w, (areas.max_macro_w + core.site - 1) / core.site));
-  h                  = std::min(rows, std::max(h, (areas.max_macro_h + core.row - 1) / core.row));
+  auto w = std::clamp<int64_t>(int64_t(std::ceil(W * scale / double(core.site) - 1e-9)), 1, sites);
+  auto h = std::clamp<int64_t>(int64_t(std::ceil(H * scale / double(core.row) - 1e-9)), 1, rows);
+  w = std::min(sites, std::max(w, (areas.max_macro_w + core.site - 1) / core.site));
+  h = std::min(rows, std::max(h, (areas.max_macro_h + core.row - 1) / core.row));
   // the lower-left on the site/row lattice nearest to centering at the anchor, inside the core
-  const auto x0
-      = std::clamp<int64_t>(std::llround((anchor.first - core.rect.xl) / double(core.site) - double(w) / 2), 0, sites - w);
+  const auto x0 = std::clamp<int64_t>(std::llround((anchor.first - core.rect.xl) / double(core.site) - double(w) / 2), 0, sites - w);
   const auto y0 = std::clamp<int64_t>(std::llround((anchor.second - core.rect.yl) / double(core.row) - double(h) / 2), 0, rows - h);
-  ph::Rect   r{core.rect.xl + double(x0 * core.site),
-               core.rect.yl + double(y0 * core.row),
-               core.rect.xl + double((x0 + w) * core.site),
-               core.rect.yl + double((y0 + h) * core.row)};
+  ph::Rect r{core.rect.xl + double(x0 * core.site), core.rect.yl + double(y0 * core.row), core.rect.xl + double((x0 + w) * core.site),
+             core.rect.yl + double((y0 + h) * core.row)};
   // fixed components keep their place: the region covers them (grown on the lattice, still inside the core)
   for (const auto& c : fp.components) {
     const auto m = tech.macros.find(c.macro);
@@ -170,12 +164,12 @@ ph::Floorplan area_fit_fence(const ph::Floorplan& fp, const ph::Rect& region) {
       continue;
     }
     const auto first = std::max<int64_t>(0, int64_t(std::ceil((region.xl - double(row.x)) / double(row.step) - 1e-9)));
-    const auto last  = std::min<int64_t>(row.count, int64_t(std::floor((region.xh - double(row.x)) / double(row.step) + 1e-9)));
+    const auto last = std::min<int64_t>(row.count, int64_t(std::floor((region.xh - double(row.x)) / double(row.step) + 1e-9)));
     if (last <= first) {
       continue;
     }
-    auto clipped  = row;
-    clipped.x     = row.x + first * row.step;
+    auto clipped = row;
+    clipped.x = row.x + first * row.step;
     clipped.count = last - first;
     fenced.rows.push_back(std::move(clipped));
   }
@@ -190,16 +184,14 @@ namespace {
 // apart, against the track capacity of the routing layers of each direction. Pins at the cell centers.
 Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
   Area_fit_route out;
-  out.oracle          = "rudy";
-  const auto     core = area_fit_core(tech, fp);
-  const ph::Rect bounds{std::min(core.rect.xl, fp.die.xl),
-                        std::min(core.rect.yl, fp.die.yl),
-                        std::max(core.rect.xh, fp.die.xh),
+  out.oracle = "rudy";
+  const auto core = area_fit_core(tech, fp);
+  const ph::Rect bounds{std::min(core.rect.xl, fp.die.xl), std::min(core.rect.yl, fp.die.yl), std::max(core.rect.xh, fp.die.xh),
                         std::max(core.rect.yh, fp.die.yh)};
-  const int      bins_x = 128, bins_y = 128;
-  const double   bw = (bounds.xh - bounds.xl) / bins_x, bh = (bounds.yh - bounds.yl) / bins_y;
+  const int bins_x = 128, bins_y = 128;
+  const double bw = (bounds.xh - bounds.xl) / bins_x, bh = (bounds.yh - bounds.yl) / bins_y;
   // tracks per DBU in each direction, summed over the routing layers (the first layer stays for pin access)
-  double         tracks_h = 0, tracks_v = 0;
+  double tracks_h = 0, tracks_v = 0;
   for (size_t l = 1; l < tech.routing_layers.size(); ++l) {
     const auto& layer = tech.layers.at(tech.routing_layers[l]);
     if (layer.direction == "HORIZONTAL" && layer.pitch_y > 0) {
@@ -208,7 +200,7 @@ Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
       tracks_v += 1 / (layer.pitch_x * double(fp.dbu));
     }
   }
-  std::vector<double>                              dh(size_t(bins_x) * bins_y), dv(dh.size());
+  std::vector<double> dh(size_t(bins_x) * bins_y), dv(dh.size());
   std::map<std::string, std::pair<double, double>> where;
   for (const auto& c : fp.components) {
     const auto m = tech.macros.find(c.macro);
@@ -216,7 +208,7 @@ Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
       continue;
     }
     const auto [w, h] = extent(m->second, c, fp.dbu);
-    where[c.name]     = {double(c.place.x) + double(w) / 2, double(c.place.y) + double(h) / 2};
+    where[c.name] = {double(c.place.x) + double(w) / 2, double(c.place.y) + double(h) / 2};
   }
   for (const auto& t : fp.terminals) {
     where["PIN:" + t.name] = {double(t.x), double(t.y)};
@@ -241,13 +233,11 @@ Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
       continue;
     }
     // a degenerate box spreads over one bin
-    xh             = std::max(xh, xl + bw);
-    yh             = std::max(yh, yl + bh);
+    xh = std::max(xh, xl + bw);
+    yh = std::max(yh, yl + bh);
     const double w = xh - xl, h = yh - yl;
-    const int    ixl = std::clamp(int((xl - bounds.xl) / bw), 0, bins_x - 1),
-                 ixh = std::clamp(int((xh - bounds.xl) / bw), 0, bins_x - 1);
-    const int    iyl = std::clamp(int((yl - bounds.yl) / bh), 0, bins_y - 1),
-                 iyh = std::clamp(int((yh - bounds.yl) / bh), 0, bins_y - 1);
+    const int ixl = std::clamp(int((xl - bounds.xl) / bw), 0, bins_x - 1), ixh = std::clamp(int((xh - bounds.xl) / bw), 0, bins_x - 1);
+    const int iyl = std::clamp(int((yl - bounds.yl) / bh), 0, bins_y - 1), iyh = std::clamp(int((yh - bounds.yl) / bh), 0, bins_y - 1);
     for (int ix = ixl; ix <= ixh; ++ix) {
       const double ox = std::min(xh, bounds.xl + (ix + 1) * bw) - std::max(xl, bounds.xl + ix * bw);
       for (int iy = iyl; iy <= iyh; ++iy) {
@@ -256,23 +246,23 @@ Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
           continue;
         }
         // wire length in the bin: the box's H length times the overlap fraction (and V alike)
-        const auto k  = size_t(ix) * bins_y + size_t(iy);
-        dh[k]        += w * (ox * oy) / (w * h);
-        dv[k]        += h * (ox * oy) / (w * h);
+        const auto k = size_t(ix) * bins_y + size_t(iy);
+        dh[k] += w * (ox * oy) / (w * h);
+        dv[k] += h * (ox * oy) / (w * h);
       }
     }
   }
   // capacity: tracks crossing the bin times its length (wire length the bin can hold); macro bodies keep theirs
   // (an optimistic estimate: the fallback when legroute is unavailable)
   const double cap_h = tracks_h * bh * bw, cap_v = tracks_v * bw * bh;
-  double       over = 0, total = 0;
+  double over = 0, total = 0;
   for (size_t k = 0; k < dh.size(); ++k) {
     if ((dh[k] > 0 && cap_h <= 0) || (dv[k] > 0 && cap_v <= 0)) {
       out.capacity_valid = false;
     }
-    over               += std::max(0.0, dh[k] - cap_h) + std::max(0.0, dv[k] - cap_v);
-    total              += cap_h + cap_v;
-    out.peak            = std::max({out.peak, cap_h > 0 ? dh[k] / cap_h : 0.0, cap_v > 0 ? dv[k] / cap_v : 0.0});
+    over += std::max(0.0, dh[k] - cap_h) + std::max(0.0, dv[k] - cap_v);
+    total += cap_h + cap_v;
+    out.peak = std::max({out.peak, cap_h > 0 ? dh[k] / cap_h : 0.0, cap_v > 0 ? dv[k] / cap_v : 0.0});
     out.overflow_edges += (dh[k] > cap_h) + (dv[k] > cap_v);
   }
   // Zero total capacity has no finite normalized overflow. Keep the JSON finite;
@@ -283,34 +273,33 @@ Area_fit_route rudy_route(const ph::Technology& tech, const ph::Floorplan& fp) {
 }  // namespace
 
 Area_fit_route area_fit_route(const ph::Technology& tech, ph::Floorplan fp, const Area_fit_options& options) {
-  const auto  start = std::chrono::steady_clock::now();
+  const auto start = std::chrono::steady_clock::now();
   std::string error;
   if (options.oracle == "legroute") {
     try {
       // The oracle keeps the capacity model its thresholds were tuned with: half of each edge's tracks and one
       // reserved track per layer and tile. Only the comparison against the full core's route uses the numbers.
       Legroute_options lopt;
-      lopt.capacity_share  = .5;
+      lopt.capacity_share = .5;
       lopt.reserved_tracks = 1;
-      lopt.global_pattern  = options.pattern;
-      const auto plan
-          = legroute_plan(tech, fp, timing::Feedback{}, lopt, {}, ph::detect_tech_profile(tech), options.net_pops);
+      lopt.global_pattern = options.pattern;
+      const auto plan = legroute_plan(tech, fp, timing::Feedback{}, lopt, {}, ph::detect_tech_profile(tech), options.net_pops);
       Area_fit_route out;
-      out.oracle          = "legroute";
-      out.signals         = plan.signals;
-      out.unrouted        = plan.unrouted;
-      out.overflow_edges  = plan.overflow_edges;
+      out.oracle = "legroute";
+      out.signals = plan.signals;
+      out.unrouted = plan.unrouted;
+      out.overflow_edges = plan.overflow_edges;
       out.overflow_tracks = plan.overflow_tracks;
-      out.overflow        = plan.signals ? double(plan.overflow_tracks) / double(plan.signals) : 0;
-      out.seconds         = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      out.overflow = plan.signals ? double(plan.overflow_tracks) / double(plan.signals) : 0;
+      out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       return out;
     } catch (const std::exception& e) {
       error = e.what();
       std::fprintf(stderr, "place.area: legroute oracle failed (%s); RUDY estimate instead\n", e.what());
     }
   }
-  auto out    = rudy_route(tech, fp);
-  out.error   = error;
+  auto out = rudy_route(tech, fp);
+  out.error = error;
   out.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   return out;
 }
@@ -328,13 +317,11 @@ bool area_fit_routable(const Area_fit_route& probe, const Area_fit_route* refere
     reference = nullptr;  // a reference measured by another oracle does not compare
   }
   const double ref_unrouted = reference ? double(reference->unrouted) : 0;
-  const double ref_tracks   = reference ? double(reference->overflow_tracks) : 0;
-  return double(probe.unrouted) <= ref_unrouted + floor
-         && double(probe.overflow_tracks) <= ref_tracks * (1 + options.overflow_slack) + floor;
+  const double ref_tracks = reference ? double(reference->overflow_tracks) : 0;
+  return double(probe.unrouted) <= ref_unrouted + floor && double(probe.overflow_tracks) <= ref_tracks * (1 + options.overflow_slack) + floor;
 }
 
-void validate_area_fit_final_route(const Area_fit_route& final_route, const Area_fit_route& reference,
-                                   const Area_fit_options& options) {
+void validate_area_fit_final_route(const Area_fit_route& final_route, const Area_fit_route& reference, const Area_fit_options& options) {
   if (!area_fit_routable(final_route, &reference, options)) {
     throw std::runtime_error("place.area: final placement failed the frozen-reference routing acceptance check");
   }
@@ -350,42 +337,31 @@ std::string area_fit_route_json(const Area_fit_route& r) {
   }
   return std::format(
       R"({{"oracle":"{}","error":"{}","capacity_valid":{},"signals":{},"unrouted":{},"overflow_edges":{},"overflow_tracks":{},"overflow":{},"peak":{},"seconds":{}}})",
-      r.oracle,
-      error,
-      r.capacity_valid,
-      r.signals,
-      r.unrouted,
-      r.overflow_edges,
-      r.overflow_tracks,
-      r.overflow,
-      r.peak,
-      r.seconds);
+      r.oracle, error, r.capacity_valid, r.signals, r.unrouted, r.overflow_edges, r.overflow_tracks, r.overflow, r.peak, r.seconds);
 }
 
 bool area_fit_applies(const Options& o) {
-  return o.area_fit.enabled && !o.floorplan.empty() && o.full && !o.timing_seed && !o.retain_placement && !o.previous
-         && !o.cell_stage && !o.analyze_colors_only && !o.restart_seed;
+  return o.area_fit.enabled && !o.floorplan.empty() && o.full && !o.timing_seed && !o.retain_placement && !o.previous && !o.cell_stage && !o.analyze_colors_only
+         && !o.restart_seed;
 }
 
 namespace {
 struct Probe {
-  double                        fraction = 1;
-  ph::Rect                      region;
-  double                        density = 0, cell_utilization = 0, utilization = 0;
-  bool                          placed = false, routable = false;
-  bool                          fp_snap_off = false;  // placed without the floorplan centroid snap (it did not fit)
+  double fraction = 1;
+  ph::Rect region;
+  double density = 0, cell_utilization = 0, utilization = 0;
+  bool placed = false, routable = false;
+  bool fp_snap_off = false;  // placed without the floorplan centroid snap (it did not fit)
   std::optional<Area_fit_route> route;
-  double                        hpwl_um = 0, seconds = 0;
-  std::string                   error;
+  double hpwl_um = 0, seconds = 0;
+  std::string error;
 };
 double qor_hpwl(const std::string& qor) {
   rapidjson::Document q;
   q.Parse(qor.c_str());
   return !q.HasParseError() && q.IsObject() && q.HasMember("hpwl_um") && q["hpwl_um"].IsNumber() ? q["hpwl_um"].GetDouble() : 0;
 }
-std::string rect_json(const ph::Rect& r, double dbu) {
-  return std::format("[{},{},{},{}]", r.xl / dbu, r.yl / dbu, r.xh / dbu, r.yh / dbu);
-}
+std::string rect_json(const ph::Rect& r, double dbu) { return std::format("[{},{},{},{}]", r.xl / dbu, r.yl / dbu, r.xh / dbu, r.yh / dbu); }
 std::string escape(const std::string& text) {
   std::string out;
   for (const char c : text) {
@@ -398,24 +374,23 @@ std::string escape(const std::string& text) {
 }
 }  // namespace
 
-Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Options& options,
-                      const std::function<void()>& release_source) {
+Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Options& options, const std::function<void()>& release_source) {
   validate_area_fit_options(options.area_fit);
-  const auto&  af        = options.area_fit;
-  const auto&  tech      = options.technology().lef;
-  const auto   frame     = ph::read_def(options.floorplan);
-  const auto   core      = area_fit_core(tech, frame);
-  const auto   anchor    = area_fit_anchor(frame, core, af.anchor);
-  const double dbu       = double(frame.dbu);
+  const auto& af = options.area_fit;
+  const auto& tech = options.technology().lef;
+  const auto frame = ph::read_def(options.floorplan);
+  const auto core = area_fit_core(tech, frame);
+  const auto anchor = area_fit_anchor(frame, core, af.anchor);
+  const double dbu = double(frame.dbu);
   const double core_area = (core.rect.xh - core.rect.xl) * (core.rect.yh - core.rect.yl);
   fs::create_directories(options.output_dir + "/area_fit");
   const auto start = std::chrono::steady_clock::now();
 
   std::vector<Probe> probes;
-  Area_fit_areas     areas;
+  Area_fit_areas areas;
   // the options of a probe at an area fraction (1: the given core, unchanged)
-  const auto         probe_options = [&](Probe& p, const std::string& dir) {
-    auto o             = options;
+  const auto probe_options = [&](Probe& p, const std::string& dir) {
+    auto o = options;
     o.area_fit.enabled = false;
     o.cache_dir.clear();
     o.placement_session.reset();
@@ -423,14 +398,13 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
     if (p.fraction < 1) {
       fs::create_directories(dir);
       const auto fence = area_fit_fence(frame, p.region);
-      o.floorplan      = dir + "/area_fit_fence.def";
+      o.floorplan = dir + "/area_fit_fence.def";
       ph::write_def(fence, o.floorplan);
       // the GP target and the legalizer's bin cap follow the region's cell utilization (as the generated-core search
       // does): a target under it could never spread the cells
       if (p.cell_utilization > 0) {
         o.density = std::max(options.density, std::min(.99, p.cell_utilization + .05));
-        o.terminal_legalize_options.max_density
-            = std::max(options.terminal_legalize_options.max_density, std::min(1.0, o.density + .05));
+        o.terminal_legalize_options.max_density = std::max(options.terminal_legalize_options.max_density, std::min(1.0, o.density + .05));
       }
     }
     if (p.fp_snap_off) {
@@ -442,32 +416,24 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
   const auto measure = [&](Probe& p, Result& r) {
     auto placed = r.floorplan;
     placed.rows = frame.rows;  // the wires may use the tracks of the whole core
-    p.route     = area_fit_route(tech, std::move(placed), af);
-    p.hpwl_um   = qor_hpwl(r.qor);
+    p.route = area_fit_route(tech, std::move(placed), af);
+    p.hpwl_um = qor_hpwl(r.qor);
   };
   const auto set_region = [&](Probe& p) {
-    p.region           = p.fraction < 1 ? area_fit_region(tech, frame, core, areas, p.fraction, anchor) : core.rect;
-    const double area  = (p.region.xh - p.region.xl) * (p.region.yh - p.region.yl);
-    p.fraction         = area / core_area;  // the snapped region's real fraction
-    p.utilization      = (areas.cells + areas.macros) / area;
+    p.region = p.fraction < 1 ? area_fit_region(tech, frame, core, areas, p.fraction, anchor) : core.rect;
+    const double area = (p.region.xh - p.region.xl) * (p.region.yh - p.region.yl);
+    p.fraction = area / core_area;  // the snapped region's real fraction
+    p.utilization = (areas.cells + areas.macros) / area;
     p.cell_utilization = area > areas.macros ? areas.cells / (area - areas.macros) : 1;
   };
   const auto run_probe = [&](Probe& p) {
-    const auto t0  = std::chrono::steady_clock::now();
+    const auto t0 = std::chrono::steady_clock::now();
     const auto dir = std::format("{}/area_fit/probe{}", options.output_dir, probes.size());
-    std::fprintf(stderr,
-                 "place.area: probe %zu: area fraction %.4f region [%.2f %.2f %.2f %.2f] um, utilization %.4f (cells %.4f)\n",
-                 probes.size(),
-                 p.fraction,
-                 p.region.xl / dbu,
-                 p.region.yl / dbu,
-                 p.region.xh / dbu,
-                 p.region.yh / dbu,
-                 p.utilization,
-                 p.cell_utilization);
+    std::fprintf(stderr, "place.area: probe %zu: area fraction %.4f region [%.2f %.2f %.2f %.2f] um, utilization %.4f (cells %.4f)\n", probes.size(),
+                 p.fraction, p.region.xl / dbu, p.region.yl / dbu, p.region.xh / dbu, p.region.yh / dbu, p.utilization, p.cell_utilization);
     try {
-      auto   o               = probe_options(p, dir);
-      auto   private_library = std::make_unique<hhds::GraphLibrary>();  // outlives r (declared before it)
+      auto o = probe_options(p, dir);
+      auto private_library = std::make_unique<hhds::GraphLibrary>();  // outlives r (declared before it)
       Result r;
       try {
         r = place(source, *private_library, o);
@@ -479,10 +445,10 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
           throw;
         }
         std::fprintf(stderr, "place.area: probe %zu: %s; placing without the floorplan snap\n", probes.size(), e.what());
-        p.fp_snap_off   = true;
-        o               = probe_options(p, dir + "_nosnap");
+        p.fp_snap_off = true;
+        o = probe_options(p, dir + "_nosnap");
         private_library = std::make_unique<hhds::GraphLibrary>();
-        r               = place(source, *private_library, o);
+        r = place(source, *private_library, o);
       }
       p.placed = true;
       measure(p, r);
@@ -498,14 +464,8 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
       std::fprintf(stderr, "place.area: probe %zu failed to place: %s\n", probes.size(), e.what());
     }
     p.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    std::fprintf(stderr,
-                 "place.area: probe %zu: %s (overflow tracks %zu, unrouted %zu, hpwl %.0f um, %.0f s)\n",
-                 probes.size(),
-                 p.routable ? "routable" : "not routable",
-                 p.route ? p.route->overflow_tracks : 0,
-                 p.route ? p.route->unrouted : 0,
-                 p.hpwl_um,
-                 p.seconds);
+    std::fprintf(stderr, "place.area: probe %zu: %s (overflow tracks %zu, unrouted %zu, hpwl %.0f um, %.0f s)\n", probes.size(),
+                 p.routable ? "routable" : "not routable", p.route ? p.route->overflow_tracks : 0, p.route ? p.route->unrouted : 0, p.hpwl_um, p.seconds);
     probes.push_back(p);
     return p.routable;
   };
@@ -520,11 +480,10 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
   probes.front().routable = true;  // the reference routes by definition: smaller regions compare against it
   set_region(probes.front());
   // the densest region considered: the cell-utilization ceiling, the smallest fraction asked, the largest macro
-  const double lowest = std::max({af.min_fraction,
-                                  (areas.cells / af.max_utilization + areas.macros) / core_area,
-                                  double(areas.max_macro_w) * double(areas.max_macro_h) / core_area});
-  double       hi = 1, lo = lowest;  // routable at hi; lo is a candidate until it fails
-  bool         lo_failed = false;
+  const double lowest = std::max(
+      {af.min_fraction, (areas.cells / af.max_utilization + areas.macros) / core_area, double(areas.max_macro_w) * double(areas.max_macro_h) / core_area});
+  double hi = 1, lo = lowest;  // routable at hi; lo is a candidate until it fails
+  bool lo_failed = false;
   for (unsigned k = 0; k < af.probes && lo < 1; ++k) {
     Probe p;
     p.fraction = lo_failed ? (lo + hi) / 2 : lo;
@@ -541,7 +500,7 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
         break;  // the densest region routes
       }
     } else {
-      lo        = p.fraction;
+      lo = p.fraction;
       lo_failed = true;
     }
     if (lo_failed && hi - lo <= af.tolerance) {
@@ -555,64 +514,33 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
       chosen = i;
     }
   }
-  auto final_probe             = probes[chosen];
-  auto o                       = probe_options(final_probe, options.output_dir + "/area_fit/final");
-  o.output_dir                 = options.output_dir;
-  const auto t0                = std::chrono::steady_clock::now();
-  auto       result            = place(source, library, o, release_source);
-  auto       final_route_probe = final_probe;
+  auto final_probe = probes[chosen];
+  auto o = probe_options(final_probe, options.output_dir + "/area_fit/final");
+  o.output_dir = options.output_dir;
+  const auto t0 = std::chrono::steady_clock::now();
+  auto result = place(source, library, o, release_source);
+  auto final_route_probe = final_probe;
   measure(final_route_probe, result);
   validate_area_fit_final_route(*final_route_probe.route, *probes.front().route, af);
   const double final_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-  result.floorplan.rows      = frame.rows;  // legal in the real core: the fence was a subset of its rows
+  result.floorplan.rows = frame.rows;  // legal in the real core: the fence was a subset of its rows
 
   std::string list;
   for (size_t i = 0; i < probes.size(); ++i) {
-    const auto& p  = probes[i];
-    list          += std::format(
+    const auto& p = probes[i];
+    list += std::format(
         R"({}{{"fraction":{},"fp_snap_off":{},"region_um":{},"utilization":{},"cell_utilization":{},"density":{},"placed":{},"routable":{},"hpwl_um":{},"seconds":{},"route":{},"error":"{}"}})",
-        i ? "," : "",
-        p.fraction,
-        p.fp_snap_off,
-        rect_json(p.region, dbu),
-        p.utilization,
-        p.cell_utilization,
-        p.density,
-        p.placed,
-        p.routable,
-        p.hpwl_um,
-        p.seconds,
-        p.route ? area_fit_route_json(*p.route) : "null",
-        escape(p.error));
+        i ? "," : "", p.fraction, p.fp_snap_off, rect_json(p.region, dbu), p.utilization, p.cell_utilization, p.density, p.placed, p.routable, p.hpwl_um,
+        p.seconds, p.route ? area_fit_route_json(*p.route) : "null", escape(p.error));
   }
   const auto json = std::format(
       R"({{"mode":"auto","anchor":"{}","anchor_um":[{},{}],"oracle":"{}","core_um":{},"core_area_um2":{},"cell_area_um2":{},"macro_area_um2":{},"core_utilization":{},"lowest_fraction":{},"chosen_probe":{},"region_um":{},"region_area_um2":{},"fraction":{},"trimmed_area_um2":{},"utilization":{},"cell_utilization":{},"density":{},"probes":{},"placements":{},"route":{},"reference_route":{},"hpwl_um":{},"final_seconds":{},"seconds":{},"trace":[{}]}})",
-      af.anchor,
-      anchor.first / dbu,
-      anchor.second / dbu,
-      af.oracle,
-      rect_json(core.rect, dbu),
-      core_area / dbu / dbu,
-      areas.cells / dbu / dbu,
-      areas.macros / dbu / dbu,
-      (areas.cells + areas.macros) / core_area,
-      lowest,
-      chosen,
-      rect_json(final_probe.region, dbu),
-      final_probe.fraction * core_area / dbu / dbu,
-      final_probe.fraction,
-      (1 - final_probe.fraction) * core_area / dbu / dbu,
-      final_probe.utilization,
-      final_probe.cell_utilization,
-      final_probe.density,
-      probes.size(),
-      probes.size() + 1,
-      area_fit_route_json(*final_route_probe.route),
-      area_fit_route_json(*probes.front().route),
-      final_route_probe.hpwl_um,
-      final_seconds,
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
-      list);
+      af.anchor, anchor.first / dbu, anchor.second / dbu, af.oracle, rect_json(core.rect, dbu), core_area / dbu / dbu, areas.cells / dbu / dbu,
+      areas.macros / dbu / dbu, (areas.cells + areas.macros) / core_area, lowest, chosen, rect_json(final_probe.region, dbu),
+      final_probe.fraction * core_area / dbu / dbu, final_probe.fraction, (1 - final_probe.fraction) * core_area / dbu / dbu, final_probe.utilization,
+      final_probe.cell_utilization, final_probe.density, probes.size(), probes.size() + 1, area_fit_route_json(*final_route_probe.route),
+      area_fit_route_json(*probes.front().route), final_route_probe.hpwl_um, final_seconds,
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(), list);
   std::ofstream(options.output_dir + "/area_fit.json") << json << '\n';
   rapidjson::Document qor;
   qor.Parse(result.qor.c_str());
@@ -622,20 +550,14 @@ Result place_area_fit(hhds::Graph& source, hhds::GraphLibrary& library, const Op
     auto& allocator = qor.GetAllocator();
     fit.RemoveMember("trace");
     qor.AddMember("area_fit", rapidjson::Value(fit, allocator), allocator);
-    rapidjson::StringBuffer                    buffer;
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
     qor.Accept(writer);
     result.qor = buffer.GetString();
     std::ofstream(options.output_dir + "/qor.json") << result.qor << '\n';
   }
-  std::fprintf(stderr,
-               "place.area: chose probe %zu: area fraction %.4f (%.0f of %.0f um2), utilization %.4f, %zu probes\n",
-               chosen,
-               final_probe.fraction,
-               final_probe.fraction * core_area / dbu / dbu,
-               core_area / dbu / dbu,
-               final_probe.utilization,
-               probes.size());
+  std::fprintf(stderr, "place.area: chose probe %zu: area fraction %.4f (%.0f of %.0f um2), utilization %.4f, %zu probes\n", chosen, final_probe.fraction,
+               final_probe.fraction * core_area / dbu / dbu, core_area / dbu / dbu, final_probe.utilization, probes.size());
   return result;
 }
 }  // namespace livehd::placement

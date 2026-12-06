@@ -33,17 +33,16 @@ bool nonnegative_index(const std::optional<hhds::Subnode_loop>& loop, const hhds
   }
   for (const auto& port : io.get_input_pin_decls()) {
     if (port.port_id == *loop->index_input) {
-      const unsigned bits    = std::max<uint32_t>(1, port.bits);
-      const int64_t  maximum = bits >= (port.unsign ? 63u : 64u) ? INT64_MAX : (int64_t{1} << (bits - (port.unsign ? 0 : 1))) - 1;
+      const unsigned bits = std::max<uint32_t>(1, port.bits);
+      const int64_t maximum = bits >= (port.unsign ? 63u : 64u) ? INT64_MAX : (int64_t{1} << (bits - (port.unsign ? 0 : 1))) - 1;
       if (loop->first > maximum) {
         return false;
       }
       if (loop->step == 0) {
         return true;
       }
-      return loop->step > 0
-                 ? loop->count - 1 <= static_cast<uint64_t>(maximum - loop->first) / static_cast<uint64_t>(loop->step)
-                 : loop->count - 1 <= static_cast<uint64_t>(loop->first) / (uint64_t{0} - static_cast<uint64_t>(loop->step));
+      return loop->step > 0 ? loop->count - 1 <= static_cast<uint64_t>(maximum - loop->first) / static_cast<uint64_t>(loop->step)
+                            : loop->count - 1 <= static_cast<uint64_t>(loop->first) / (uint64_t{0} - static_cast<uint64_t>(loop->step));
     }
   }
   return false;
@@ -88,10 +87,9 @@ void fold_activation_chain(hhds::Graph& graph, std::string_view port_name, const
   // Worklist: a removed flop hands its readers to `input`, so a flop that read it
   // becomes the next candidate. Each flop has one `din`, so it is queued once.
   std::vector<hhds::Node_class> work;
-  const auto                    queue_din_flop = [&](const auto& edge) {
+  const auto queue_din_flop = [&](const auto& edge) {
     auto flop = edge.sink.get_master_node();
-    if (gu::type_op_of(flop) == Ntype_op::Flop
-        && Ntype::get_sink_name(Ntype_op::Flop, static_cast<int>(edge.sink.get_port_id())) == "din") {
+    if (gu::type_op_of(flop) == Ntype_op::Flop && Ntype::get_sink_name(Ntype_op::Flop, static_cast<int>(edge.sink.get_port_id())) == "din") {
       work.push_back(flop);
     }
   };
@@ -131,9 +129,7 @@ void fold(const std::shared_ptr<hhds::Graph>& graph, Fold_cost cost, std::string
 }  // namespace
 
 void refold_private_body(const std::shared_ptr<hhds::Graph>& graph, Refold_cost refold_cost, std::string_view site) {
-  const Fold_cost cost = refold_cost == Refold_cost::sim     ? Fold_cost::sim
-                         : refold_cost == Refold_cost::synth ? Fold_cost::synth
-                                                             : fold_default_cost();
+  const Fold_cost cost = refold_cost == Refold_cost::sim ? Fold_cost::sim : refold_cost == Refold_cost::synth ? Fold_cost::synth : fold_default_cost();
   fold(graph, cost, site);
   Bitwidth{16}.do_trans(graph);
   // cprop deliberately works on unlimited-precision integers, so 1 | x is
@@ -168,9 +164,9 @@ void refold_private_body(const std::shared_ptr<hhds::Graph>& graph, Refold_cost 
     if (!bounded || !one) {
       continue;
     }
-    const auto output  = node.get_driver_pin(0);
+    const auto output = node.get_driver_pin(0);
     const auto readers = gu::Edge_vec(output.out_edges().begin(), output.out_edges().end());
-    const auto value   = gu::create_const(*graph, *Dlop::create_integer(1));
+    const auto value = gu::create_const(*graph, *Dlop::create_integer(1));
     for (const auto& edge : readers) {
       edge.sink.del_sink(output);
       value.connect_sink(edge.sink);
@@ -223,9 +219,9 @@ void refold_with_options(const Options& options, const std::shared_ptr<hhds::Gra
 // (k, body order) shows each one exactly the colored neighbors the sweep
 // would have shown it.
 void inherit_colors(hhds::Graph& g, const absl::flat_hash_set<uint64_t>* existed) {
-  std::vector<hhds::Node_class>                    open;
+  std::vector<hhds::Node_class> open;
   absl::flat_hash_map<hhds::Class_index, uint32_t> order;  // open node -> its body-order position
-  bool                                             colored = false;
+  bool colored = false;
   for (auto n : g.body().nodes()) {
     if (gu::has_color(n)) {
       colored = true;
@@ -237,8 +233,8 @@ void inherit_colors(hhds::Graph& g, const absl::flat_hash_set<uint64_t>* existed
   if (!colored || open.empty()) {
     return;
   }
-  constexpr uint32_t kNever     = UINT32_MAX;
-  const auto         open_index = [&](const hhds::Node_class& n) -> uint32_t {
+  constexpr uint32_t kNever = UINT32_MAX;
+  const auto open_index = [&](const hhds::Node_class& n) -> uint32_t {
     const auto it = order.find(n.get_class_index());
     return it == order.end() ? kNever : it->second;
   };
@@ -260,7 +256,7 @@ void inherit_colors(hhds::Graph& g, const absl::flat_hash_set<uint64_t>* existed
     return std::nullopt;
   };
   std::vector<uint32_t> sweep(open.size(), kNever);
-  std::deque<uint32_t>  work;
+  std::deque<uint32_t> work;
   for (uint32_t i = 0; i < open.size(); ++i) {
     if (colored_neighbor(open[i])) {
       sweep[i] = 0;
@@ -322,12 +318,11 @@ namespace {
 // A partial rebuild can retain a version with this content-keyed name while re-lowering its caller.
 // Refresh that slot in place: creating another IO of the same name leaves name lookup and Sub gid lookup
 // referring to different bodies. Preserve the graph handle as well, since callers retain their root handles.
-std::shared_ptr<hhds::Graph> copy_specialized_body(std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                                   const std::shared_ptr<hhds::Graph>&        body,
+std::shared_ptr<hhds::Graph> copy_specialized_body(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const std::shared_ptr<hhds::Graph>& body,
                                                    const std::shared_ptr<hhds::GraphIO>& source_io, std::string_view name) {
   auto* library = source_io->get_library();
-  auto  io      = library->find_io(name);
-  auto  graph   = io ? io->get_graph() : std::shared_ptr<hhds::Graph>{};
+  auto io = library->find_io(name);
+  auto graph = io ? io->get_graph() : std::shared_ptr<hhds::Graph>{};
   if (!io) {
     io = library->create_io(name);
   }
@@ -364,8 +359,7 @@ std::shared_ptr<hhds::Graph> copy_specialized_body(std::vector<std::shared_ptr<h
     throw std::runtime_error("pass.specialize: could not copy " + std::string{body->get_name()});
   }
   const auto origin = body->get_input_node().attr(livehd::attrs::specialization_origin);
-  graph->get_input_node().attr(livehd::attrs::specialization_origin)
-      .set(origin.has() ? origin.get() : std::string(source_io->get_name()));
+  graph->get_input_node().attr(livehd::attrs::specialization_origin).set(origin.has() ? origin.get() : std::string(source_io->get_name()));
   if (std::ranges::none_of(graphs, [&](const auto& existing) { return existing.get() == graph.get(); })) {
     graphs.push_back(graph);
   }
@@ -402,7 +396,7 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
     return ok;
   };
   std::map<std::string, std::shared_ptr<hhds::Graph>> specializations;
-  std::set<const hhds::Graph*>                        pending_refold;
+  std::set<const hhds::Graph*> pending_refold;
   // The nodes each input graph held before this pass (only for inherit_colors).
   absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_set<uint64_t>> existed;
   if (options.inherit_colors) {
@@ -420,9 +414,9 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
       pending_refold.insert(graph.get());
     }
   }
-  bool                                                changed = true;
+  bool changed = true;
   while (changed) {
-    changed             = false;
+    changed = false;
     const auto existing = graphs;
     for (const auto& graph : existing) {
       // Scan all call sites each round: a callee may have published a constant
@@ -447,7 +441,7 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
           continue;
         }
         auto body = node.get_subnode_graph();
-        auto io   = node.get_subnode_io();
+        auto io = node.get_subnode_io();
         if (!body || !io) {
           continue;
         }
@@ -455,9 +449,9 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
           continue;
         }
         std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> constants;
-        std::string                                            key(io->get_name());
-        const auto                                             loop        = node.subnode_loop();
-        const bool                                             nonnegative = nonnegative_index(loop, *io);
+        std::string key(io->get_name());
+        const auto loop = node.subnode_loop();
+        const bool nonnegative = nonnegative_index(loop, *io);
         if (nonnegative) {
           key += ":nonnegative_index=" + std::to_string(*loop->index_input);
         }
@@ -468,9 +462,9 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
           }
         }
         for (const auto& port : io->get_input_pin_decls()) {
-          if (loop
-              && (loop->index_input == port.port_id || loop->activation_input == port.port_id
-                  || std::ranges::any_of(carries, [&](const auto& c) { return c.first == port.port_id; }))) {
+          if (loop && (loop->index_input == port.port_id || loop->activation_input == port.port_id || std::ranges::any_of(carries, [&](const auto& c) {
+                         return c.first == port.port_id;
+                       }))) {
             continue;
           }
           const auto input = body->get_input_pin(port.name);
@@ -490,11 +484,11 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
           }
         }
         const bool fold_index = nonnegative && !zero_index_shifts(*body, *loop->index_input).empty();
-        bool       in_budget  = true;
+        bool in_budget = true;
         if (!constants.empty() || fold_index) {
           // over the version budget: this instance keeps the shared definition
           auto& seen = versions[std::string{io->get_name()}];
-          in_budget  = seen.contains(key) || std::cmp_less(seen.size(), options.max_versions);
+          in_budget = seen.contains(key) || std::cmp_less(seen.size(), options.max_versions);
           if (in_budget) {
             seen.insert(key);
           }
@@ -507,13 +501,13 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
             // gid or a counter: stable across runs, so a region/kernel cache
             // keyed on module names keeps hitting.
             const auto name = std::format("{}__k{:016x}", io->get_name(), livehd::hash_util::fnv1a64(key));
-            auto       specialized = copy_specialized_body(graphs, body, io, name);
+            auto specialized = copy_specialized_body(graphs, body, io, name);
             for (const auto& [pid, value] : constants) {
               const auto constant = gu::create_const(*specialized, gu::const_of(value));
               for (const auto& port : io->get_input_pin_decls()) {
                 if (port.port_id == pid) {
                   fold_activation_chain(*specialized, port.name, gu::const_of(value));
-                  const auto input   = specialized->get_input_pin(port.name);
+                  const auto input = specialized->get_input_pin(port.name);
                   const auto readers = gu::Edge_vec(input.out_edges().begin(), input.out_edges().end());
                   for (const auto& edge : readers) {
                     edge.sink.del_sink(input);
@@ -528,7 +522,7 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
             // expose this instance-specific fact here, without expanding it.
             if (nonnegative) {
               for (auto shift : zero_index_shifts(*specialized, *loop->index_input)) {
-                const auto driver  = shift.get_driver_pin(0);
+                const auto driver = shift.get_driver_pin(0);
                 const auto readers = gu::Edge_vec(driver.out_edges().begin(), driver.out_edges().end());
                 for (const auto& edge : readers) {
                   edge.sink.del_sink(driver);
@@ -557,9 +551,9 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
         // A statically returned value can bypass the instance. Zero trips and
         // early exit must not accidentally acquire the body's constant.
         for (const auto& port : body->get_io()->get_output_pin_decls()) {
-          const auto output         = body->get_output_pin(port.name);
-          auto       value          = output.get_driver_pin();
-          bool       identity_carry = false;
+          const auto output = body->get_output_pin(port.name);
+          auto value = output.get_driver_pin();
+          bool identity_carry = false;
           if (loop) {
             for (const auto& carry : carries) {
               if (carry.second == port.port_id) {
@@ -568,11 +562,10 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
                     const auto sink = node.get_sink_pin(carry.first);
                     for (const auto& seed : sink.get_driver_pins()) {
                       if (seed.get_master_node() != node && seed.is_const()) {
-                        const int  bits   = std::max<uint32_t>(1, input.bits);
-                        const auto fitted = input.unsign ? gu::const_of(seed).get_mask_op(0, bits)
-                                                         : gu::const_of(seed).sext_op(Dlop::create_integer(bits));
-                        value             = gu::create_const(*graph, *fitted);
-                        identity_carry    = true;
+                        const int bits = std::max<uint32_t>(1, input.bits);
+                        const auto fitted = input.unsign ? gu::const_of(seed).get_mask_op(0, bits) : gu::const_of(seed).sext_op(Dlop::create_integer(bits));
+                        value = gu::create_const(*graph, *fitted);
+                        identity_carry = true;
                         break;
                       }
                     }
@@ -598,8 +591,8 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
             if (edge.sink.get_master_node() != node) {
               edge.sink.del_sink(driver);
               auto replacement = gu::create_const(*graph, gu::const_of(value));
-              replacement      = gu::fit_to_port(*graph, replacement, std::max<uint32_t>(1, port.bits), !port.unsign);
-              replacement      = gu::fit_to_port(*graph, replacement, std::max(1, gu::bits_of(driver)), !gu::is_unsign(driver));
+              replacement = gu::fit_to_port(*graph, replacement, std::max<uint32_t>(1, port.bits), !port.unsign);
+              replacement = gu::fit_to_port(*graph, replacement, std::max(1, gu::bits_of(driver)), !gu::is_unsign(driver));
               replacement.connect_sink(edge.sink);
               changed = true;
               pending_refold.insert(graph.get());
@@ -656,20 +649,20 @@ bool is_state_free(const hhds::Graph& g, absl::flat_hash_map<const hhds::Graph*,
 
 // One instance of a definition, in a parent that is part of the design.
 struct Site {
-  hhds::Graph*     parent = nullptr;
+  hhds::Graph* parent = nullptr;
   hhds::Node_class node;
 };
 
 // What crosses into one definition from ALL its instances, joined: the one
 // specialization every instance can share (max_versions == 1).
 struct Context {
-  std::vector<std::pair<hhds::Port_id, Dlop>>                    constants;  // input tied to the same constant everywhere
-  std::vector<std::tuple<hhds::Port_id, uint32_t, bool>>         widths;     // input narrower than declared: (pid, bits, unsign)
+  std::vector<std::pair<hhds::Port_id, Dlop>> constants;          // input tied to the same constant everywhere
+  std::vector<std::tuple<hhds::Port_id, uint32_t, bool>> widths;  // input narrower than declared: (pid, bits, unsign)
   // Bits of an unsigned input that every instance drives with the same value, when the input is not one constant: a
   // lane of a packed bus that is always 0, a tied valid (bit_facts::known_bits of each instance's driver, joined).
   std::vector<std::pair<hhds::Port_id, synth::bit_facts::Known>> bits;
-  bool                                                           zero_index_fold = false;
-  std::string                                                    key;  // content of the context (names the copy)
+  bool zero_index_fold = false;
+  std::string key;  // content of the context (names the copy)
   [[nodiscard]] bool empty() const { return constants.empty() && widths.empty() && bits.empty() && !zero_index_fold; }
 };
 
@@ -682,10 +675,10 @@ uint64_t new_known_bits(synth::bit_facts::Known& fresh, synth::bit_facts::Known&
   uint64_t n = 0;
   for (size_t i = 0; i < fresh.zero.size() && i < applied.zero.size(); ++i) {
     fresh.zero[i] = fresh.zero[i] && !applied.zero[i] && !applied.one[i];
-    fresh.one[i]  = fresh.one[i] && !applied.zero[i] && !applied.one[i];
+    fresh.one[i] = fresh.one[i] && !applied.zero[i] && !applied.one[i];
     if (fresh.zero[i] || fresh.one[i]) {
       applied.zero[i] = applied.zero[i] || fresh.zero[i];
-      applied.one[i]  = applied.one[i] || fresh.one[i];
+      applied.one[i] = applied.one[i] || fresh.one[i];
       ++n;
     }
   }
@@ -702,14 +695,13 @@ std::string known_text(const synth::bit_facts::Known& k) {  // LSB first: 0 / 1 
 
 // Every reader of `pin` reads it with `known` spelled out: `(pin & keep) | ones`, or the constant when every bit is
 // known. Returns false when nothing reads it.
-bool read_known(hhds::Graph& g, const hhds::Pin_class& pin, const synth::bit_facts::Known& known,
-                const hhds::Node_class& skip = {}) {
+bool read_known(hhds::Graph& g, const hhds::Pin_class& pin, const synth::bit_facts::Known& known, const hhds::Node_class& skip = {}) {
   const auto readers = gu::Edge_vec(pin.out_edges().begin(), pin.out_edges().end());
   if (readers.empty()) {
     return false;
   }
-  const auto value   = synth::bit_facts::known_pin(g, pin, known);  // its own cells read `pin`: not in `readers`
-  bool       changed = false;
+  const auto value = synth::bit_facts::known_pin(g, pin, known);  // its own cells read `pin`: not in `readers`
+  bool changed = false;
   for (const auto& edge : readers) {
     if (!skip.is_invalid() && edge.sink.get_master_node() == skip) {
       continue;
@@ -723,7 +715,7 @@ bool read_known(hhds::Graph& g, const hhds::Pin_class& pin, const synth::bit_fac
 
 std::vector<hhds::Pin_class> site_drivers(const Site& s, hhds::Port_id pid) {
   std::vector<hhds::Pin_class> out;
-  const auto                   sink = s.node.get_sink_pin(pid);
+  const auto sink = s.node.get_sink_pin(pid);
   if (sink.is_invalid()) {
     return out;
   }
@@ -740,12 +732,12 @@ constexpr uint32_t kMaxKnownWidth = 1U << 20;  // wider ports keep their bits
 // `with_bits`: also the per-bit facts (false when no parent of an instance changed since they were last joined: the
 // walk behind each fact is the costly part of a round).
 Context join_context(const hhds::Graph& body, const hhds::GraphIO& io, const std::vector<Site>& sites, bool with_bits) {
-  Context                            ctx;
+  Context ctx;
   // Inputs a rolled loop drives per ordinal (index, activation, carries) never
   // take one value for the whole body.
   absl::flat_hash_set<hhds::Port_id> per_ordinal;
-  bool                               all_nonnegative = !sites.empty();
-  std::optional<hhds::Port_id>       index;
+  bool all_nonnegative = !sites.empty();
+  std::optional<hhds::Port_id> index;
   for (const auto& s : sites) {
     const auto loop = s.node.subnode_loop();
     if (!loop) {
@@ -776,12 +768,12 @@ Context join_context(const hhds::Graph& body, const hhds::GraphIO& io, const std
     }
     // constant: every instance drives the SAME fully known constant
     std::optional<std::string> value;
-    std::optional<Dlop>        first;
-    bool                       same_const = true;
+    std::optional<Dlop> first;
+    bool same_const = true;
     // width: every instance's driver fits, with one signedness
-    uint32_t                   max_bits = 0;
-    std::optional<bool>        unsign;
-    bool                       widths_ok = true;
+    uint32_t max_bits = 0;
+    std::optional<bool> unsign;
+    bool widths_ok = true;
     for (const auto& s : sites) {
       const auto drivers = site_drivers(s, port.port_id);
       if (drivers.size() != 1) {
@@ -800,12 +792,12 @@ Context join_context(const hhds::Graph& body, const hhds::GraphIO& io, const std
       } else {
         same_const = false;
       }
-      const int  b = gu::bits_of(d);
+      const int b = gu::bits_of(d);
       const bool u = gu::is_unsign(d);
       if (b <= 0 || (unsign && *unsign != u)) {
         widths_ok = false;
       } else {
-        unsign   = u;
+        unsign = u;
         max_bits = std::max<uint32_t>(max_bits, static_cast<uint32_t>(b));
       }
     }
@@ -830,7 +822,7 @@ Context join_context(const hhds::Graph& body, const hhds::GraphIO& io, const std
         } else {
           for (size_t i = 0; i < joined->zero.size(); ++i) {
             joined->zero[i] = joined->zero[i] && known.zero[i];
-            joined->one[i]  = joined->one[i] && known.one[i];
+            joined->one[i] = joined->one[i] && known.one[i];
           }
         }
         if (std::ranges::none_of(joined->zero, std::identity{}) && std::ranges::none_of(joined->one, std::identity{})) {
@@ -867,7 +859,7 @@ void apply_context(hhds::Graph& g, const Context& ctx) {
       if (port.port_id != pid) {
         continue;
       }
-      const auto input   = g.get_input_pin(port.name);
+      const auto input = g.get_input_pin(port.name);
       const auto readers = gu::Edge_vec(input.out_edges().begin(), input.out_edges().end());
       if (readers.empty()) {
         continue;
@@ -893,8 +885,8 @@ void apply_context(hhds::Graph& g, const Context& ctx) {
       }
       fold_activation_chain(g, port.name, value);
       const auto constant = gu::create_const(g, value);
-      const auto input    = g.get_input_pin(port.name);
-      const auto readers  = gu::Edge_vec(input.out_edges().begin(), input.out_edges().end());
+      const auto input = g.get_input_pin(port.name);
+      const auto readers = gu::Edge_vec(input.out_edges().begin(), input.out_edges().end());
       for (const auto& edge : readers) {
         edge.sink.del_sink(input);
         gu::fit_to_port(g, constant, std::max<uint32_t>(1, port.bits), !port.unsign).connect_sink(edge.sink);
@@ -909,9 +901,9 @@ void apply_context(hhds::Graph& g, const Context& ctx) {
 // `done` keeps one fit per (instance, port). Returns true when the parent
 // changed.
 bool narrow_site_outputs(const Site& s, absl::flat_hash_set<std::pair<uint64_t, uint64_t>>& done) {
-  auto       node    = s.node;
-  auto       body    = node.get_subnode_graph();
-  bool       changed = false;
+  auto node = s.node;
+  auto body = node.get_subnode_graph();
+  bool changed = false;
   if (!body || node.subnode_loop()) {
     return false;  // a rolled loop's outputs are its carries: left alone
   }
@@ -924,17 +916,17 @@ bool narrow_site_outputs(const Site& s, absl::flat_hash_set<std::pair<uint64_t, 
     if (drv.is_invalid() || drv.is_const() || gu::is_graph_input_pin(drv)) {
       continue;
     }
-    const int  b = gu::bits_of(drv);
+    const int b = gu::bits_of(drv);
     const bool u = gu::is_unsign(drv);
     if (b <= 0 || static_cast<uint32_t>(b) >= port.bits || (!u && port.unsign)) {
       continue;
     }
-    const auto key = std::make_pair(static_cast<uint64_t>(node.get_debug_nid()) ^ (reinterpret_cast<uintptr_t>(s.parent) << 20),
-                                    static_cast<uint64_t>(port.port_id));
+    const auto key
+        = std::make_pair(static_cast<uint64_t>(node.get_debug_nid()) ^ (reinterpret_cast<uintptr_t>(s.parent) << 20), static_cast<uint64_t>(port.port_id));
     if (!done.insert(key).second) {
       continue;
     }
-    const auto driver  = node.get_driver_pin(port.port_id);
+    const auto driver = node.get_driver_pin(port.port_id);
     if (driver.is_invalid()) {
       continue;
     }
@@ -959,12 +951,12 @@ bool narrow_site_outputs(const Site& s, absl::flat_hash_set<std::pair<uint64_t, 
 // the callee drives with a constant, or a zero-trip-safe identity carry of a
 // constant seed). Returns true when the parent changed.
 bool publish_outputs(const Site& s) {
-  auto       node    = s.node;
-  auto       body    = node.get_subnode_graph();
-  auto       io      = node.get_subnode_io();
-  auto*      graph   = s.parent;
-  const auto loop    = node.subnode_loop();
-  bool       changed = false;
+  auto node = s.node;
+  auto body = node.get_subnode_graph();
+  auto io = node.get_subnode_io();
+  auto* graph = s.parent;
+  const auto loop = node.subnode_loop();
+  bool changed = false;
   std::vector<std::pair<hhds::Port_id, hhds::Port_id>> carries;
   if (loop) {
     for (const auto& c : node.subnode_group().carries()) {
@@ -972,9 +964,9 @@ bool publish_outputs(const Site& s) {
     }
   }
   for (const auto& port : body->get_io()->get_output_pin_decls()) {
-    const auto output         = body->get_output_pin(port.name);
-    auto       value          = output.get_driver_pin();
-    bool       identity_carry = false;
+    const auto output = body->get_output_pin(port.name);
+    auto value = output.get_driver_pin();
+    bool identity_carry = false;
     if (loop) {
       for (const auto& carry : carries) {
         if (carry.second != port.port_id) {
@@ -984,11 +976,10 @@ bool publish_outputs(const Site& s) {
           if (input.port_id == carry.first && value == body->get_input_pin(input.name)) {
             for (const auto& seed : node.get_sink_pin(carry.first).get_driver_pins()) {
               if (seed.get_master_node() != node && seed.is_const()) {
-                const int  bits   = std::max<uint32_t>(1, input.bits);
-                const auto fitted = input.unsign ? gu::const_of(seed).get_mask_op(0, bits)
-                                                 : gu::const_of(seed).sext_op(Dlop::create_integer(bits));
-                value             = gu::create_const(*graph, *fitted);
-                identity_carry    = true;
+                const int bits = std::max<uint32_t>(1, input.bits);
+                const auto fitted = input.unsign ? gu::const_of(seed).get_mask_op(0, bits) : gu::const_of(seed).sext_op(Dlop::create_integer(bits));
+                value = gu::create_const(*graph, *fitted);
+                identity_carry = true;
                 break;
               }
             }
@@ -1013,8 +1004,8 @@ bool publish_outputs(const Site& s) {
       }
       edge.sink.del_sink(driver);
       auto replacement = gu::create_const(*graph, gu::const_of(value));
-      replacement      = gu::fit_to_port(*graph, replacement, std::max<uint32_t>(1, port.bits), !port.unsign);
-      replacement      = gu::fit_to_port(*graph, replacement, std::max(1, gu::bits_of(driver)), !gu::is_unsign(driver));
+      replacement = gu::fit_to_port(*graph, replacement, std::max<uint32_t>(1, port.bits), !port.unsign);
+      replacement = gu::fit_to_port(*graph, replacement, std::max(1, gu::bits_of(driver)), !gu::is_unsign(driver));
       replacement.connect_sink(edge.sink);
       changed = true;
     }
@@ -1045,8 +1036,8 @@ bool publish_known_bits(const Site& s, Applied_outputs& applied) {
     if (width <= 0) {
       continue;
     }
-    auto  known = synth::bit_facts::known_bits(driver, gu::bits_of(driver));
-    auto& have  = applied[{s.parent, static_cast<uint64_t>(node.get_debug_nid()), static_cast<uint64_t>(port.port_id)}];
+    auto known = synth::bit_facts::known_bits(driver, gu::bits_of(driver));
+    auto& have = applied[{s.parent, static_cast<uint64_t>(node.get_debug_nid()), static_cast<uint64_t>(port.port_id)}];
     if (new_known_bits(known, have) == 0) {
       continue;
     }
@@ -1064,14 +1055,14 @@ bool publish_known_bits(const Site& s, Applied_outputs& applied) {
 // narrower copy outputs flow into parents).
 int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const Options& options) {
   absl::flat_hash_map<const hhds::Graph*, bool> state_free_memo;
-  absl::flat_hash_set<const hhds::Graph*> created;   // copies this pass owns
-  std::set<const hhds::Graph*>            pending;   // bodies to refold
+  absl::flat_hash_set<const hhds::Graph*> created;  // copies this pass owns
+  std::set<const hhds::Graph*> pending;             // bodies to refold
   absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_set<uint64_t>> existed;
-  absl::flat_hash_map<const hhds::Graph*, const hhds::Graph*>            cloned_from;
-  absl::flat_hash_set<std::pair<const hhds::Graph*, hhds::Port_id>>      fitted_inputs;  // (copy, input) already fitted
-  absl::flat_hash_set<std::pair<uint64_t, uint64_t>>                     fitted_outputs;
+  absl::flat_hash_map<const hhds::Graph*, const hhds::Graph*> cloned_from;
+  absl::flat_hash_set<std::pair<const hhds::Graph*, hhds::Port_id>> fitted_inputs;  // (copy, input) already fitted
+  absl::flat_hash_set<std::pair<uint64_t, uint64_t>> fitted_outputs;
   absl::flat_hash_map<std::pair<const hhds::Graph*, hhds::Port_id>, synth::bit_facts::Known> known_inputs;  // (copy, input)
-  Applied_outputs                                                                            known_outputs;
+  Applied_outputs known_outputs;
   if (options.inherit_colors) {
     for (const auto& graph : graphs) {
       auto& set = existed[graph.get()];
@@ -1102,10 +1093,10 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
       roots.push_back(g);
     }
   }
-  int                                     copies    = 0;
+  int copies = 0;
   // The bodies changed since the per-bit facts were last read (every one in the first round): a fact is a walk over
   // its drivers, so only the instances whose parent or definition changed are asked again.
-  bool                                    all_dirty = true;
+  bool all_dirty = true;
   absl::flat_hash_set<const hhds::Graph*> dirty;
   for (int round = 0; round < 8; ++round) {
     absl::flat_hash_set<const hhds::Graph*> next_dirty;
@@ -1120,10 +1111,10 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
     }
     // Parents-first order over the design reachable from the roots, and every
     // instance of each definition.
-    std::vector<std::shared_ptr<hhds::Graph>>                      order;
-    absl::flat_hash_map<const hhds::Graph*, std::vector<Site>>     sites;
-    absl::flat_hash_set<const hhds::Graph*>                        seen;
-    std::vector<std::shared_ptr<hhds::Graph>>                      postorder;
+    std::vector<std::shared_ptr<hhds::Graph>> order;
+    absl::flat_hash_map<const hhds::Graph*, std::vector<Site>> sites;
+    absl::flat_hash_set<const hhds::Graph*> seen;
+    std::vector<std::shared_ptr<hhds::Graph>> postorder;
     const auto visit = [&](auto& self, const std::shared_ptr<hhds::Graph>& g) -> void {
       if (!seen.insert(g.get()).second) {
         return;
@@ -1156,8 +1147,7 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
         }
         created.insert(body.get());  // refined in place from here on, like a copy this pass owns
       }
-      const bool parents_changed
-          = all_dirty || std::ranges::any_of(it->second, [&](const Site& site) { return dirty.contains(site.parent); });
+      const bool parents_changed = all_dirty || std::ranges::any_of(it->second, [&](const Site& site) { return dirty.contains(site.parent); });
       auto ctx = join_context(*body, *body->get_io(), it->second, parents_changed);
       if (created.contains(body.get())) {
         std::erase_if(ctx.widths, [&](const auto& w) { return fitted_inputs.contains({body.get(), std::get<0>(w)}); });
@@ -1176,8 +1166,8 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
       }
       std::shared_ptr<hhds::Graph> target = body;
       if (!created.contains(body.get())) {
-        auto*      library = body->get_io()->get_library();
-        const auto name    = std::format("{}__k{:016x}", body->get_name(), livehd::hash_util::fnv1a64(ctx.key));
+        auto* library = body->get_io()->get_library();
+        const auto name = std::format("{}__k{:016x}", body->get_name(), livehd::hash_util::fnv1a64(ctx.key));
         if (auto known = library->find_io(name); known && known->get_graph() && created.contains(known->get_graph().get())) {
           target = known->get_graph();
         } else {
@@ -1209,7 +1199,7 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
         for (const auto& s : it->second) {
           const auto loop = s.node.subnode_loop();
           for (auto shift : zero_index_shifts(*target, *loop->index_input)) {
-            const auto driver  = shift.get_driver_pin(0);
+            const auto driver = shift.get_driver_pin(0);
             const auto readers = gu::Edge_vec(driver.out_edges().begin(), driver.out_edges().end());
             for (const auto& edge : readers) {
               edge.sink.del_sink(driver);
@@ -1242,8 +1232,7 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
           pending.insert(s.parent);
           changed = true;
         }
-        if ((all_dirty || dirty.contains(body.get()) || dirty.contains(s.parent) || next_dirty.contains(body.get()))
-            && publish_known_bits(s, known_outputs)) {
+        if ((all_dirty || dirty.contains(body.get()) || dirty.contains(s.parent) || next_dirty.contains(body.get())) && publish_known_bits(s, known_outputs)) {
           pending.insert(s.parent);
           changed = true;
         }
@@ -1252,7 +1241,7 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
     if (!changed && pending.empty()) {
       break;
     }
-    dirty     = std::move(next_dirty);
+    dirty = std::move(next_dirty);
     all_dirty = false;
   }
   for (const auto& g : graphs) {
@@ -1285,8 +1274,8 @@ int specialize_shared(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const O
 
 }  // namespace
 
-std::shared_ptr<hhds::Graph> clone_definition(std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                              const std::shared_ptr<hhds::Graph>& body, std::string_view name) {
+std::shared_ptr<hhds::Graph> clone_definition(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const std::shared_ptr<hhds::Graph>& body,
+                                              std::string_view name) {
   return copy_specialized_body(graphs, body, body->get_io(), name);
 }
 

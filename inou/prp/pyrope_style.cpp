@@ -34,8 +34,8 @@ std::optional<int64_t> number(std::string_view text) {
       clean += c;
     }
   }
-  std::string_view s        = clean;
-  bool             negative = s.starts_with('-');
+  std::string_view s = clean;
+  bool negative = s.starts_with('-');
   if (negative) {
     s.remove_prefix(1);
   }
@@ -49,7 +49,7 @@ std::optional<int64_t> number(std::string_view text) {
   } else if (s.starts_with("0d") || s.starts_with("0D")) {
     s.remove_prefix(2);
   }
-  int64_t v      = 0;
+  int64_t v = 0;
   auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v, base);
   if (ec != std::errc{} || end != s.data() + s.size() || v > std::numeric_limits<int64_t>::max() / 4) {
     return std::nullopt;
@@ -58,15 +58,15 @@ std::optional<int64_t> number(std::string_view text) {
 }
 
 struct Atom {
-  int64_t  value;
+  int64_t value;
   uint32_t start, end;
 };
 
 struct Statement {
-  TSNode            node;
-  TSNode            start_node;
-  size_t            shape;
-  size_t            tokens;
+  TSNode node;
+  TSNode start_node;
+  size_t shape;
+  size_t tokens;
   std::vector<Atom> atoms;
 };
 
@@ -90,22 +90,22 @@ void children(TSNode node, Fn&& fn) {
 }
 
 class Detector {
-  std::string_view                        source;
-  const Options&                          options;
+  std::string_view source;
+  const Options& options;
   std::unordered_map<std::string, size_t> shapes;
-  std::vector<Finding>                    candidates;
-  std::vector<Range>                      parse_errors;
-  std::unordered_set<uint32_t>            io_identifiers;
+  std::vector<Finding> candidates;
+  std::vector<Range> parse_errors;
+  std::unordered_set<uint32_t> io_identifiers;
 
   // `// prp-style-allow code-a, code-b` silences those rule codes from the end
   // of the comment to the end of the tree node that holds it (its scope). The
   // traversal pops that scope when it leaves the node, so the allow ends there.
   struct Allow {
-    uint32_t                 start, end;
+    uint32_t start, end;
     std::vector<std::string> codes;
   };
   std::vector<Allow> allows;
-  size_t             suppressed = 0;
+  size_t suppressed = 0;
 
   static bool blank(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
 
@@ -149,17 +149,14 @@ class Detector {
   bool allowed(const Finding& f) const {
     const auto code = rule_name(f.rule);
     for (const auto& a : allows) {
-      if (f.range.start_byte >= a.start && f.range.start_byte < a.end
-          && std::find(a.codes.begin(), a.codes.end(), code) != a.codes.end()) {
+      if (f.range.start_byte >= a.start && f.range.start_byte < a.end && std::find(a.codes.begin(), a.codes.end(), code) != a.codes.end()) {
         return true;
       }
     }
     return false;
   }
 
-  std::string_view text(TSNode n) const {
-    return source.substr(ts_node_start_byte(n), ts_node_end_byte(n) - ts_node_start_byte(n));
-  }
+  std::string_view text(TSNode n) const { return source.substr(ts_node_start_byte(n), ts_node_end_byte(n) - ts_node_start_byte(n)); }
 
   // Mark IO occurrences before comparing subtrees, including whole lambdas.
   // Keep enclosing IOs visible to nested lambdas, but never leak names between
@@ -232,7 +229,7 @@ class Detector {
     if (kind == "comment" || kind == ";") {
       return;
     }
-    type   = type || kind == "type_cast" || kind.ends_with("_type");
+    type = type || kind == "type_cast" || kind.ends_with("_type");
     shape += '(';
     shape += kind;
     shape += ':';
@@ -258,8 +255,7 @@ class Detector {
             }
             if (auto v = number(s.substr(i, j - i))) {
               shape += "{index}";
-              stmt.atoms.push_back(
-                  {*v, ts_node_start_byte(n) + static_cast<uint32_t>(i), ts_node_start_byte(n) + static_cast<uint32_t>(j)});
+              stmt.atoms.push_back({*v, ts_node_start_byte(n) + static_cast<uint32_t>(i), ts_node_start_byte(n) + static_cast<uint32_t>(j)});
             } else {
               shape += s.substr(i, j - i);
             }
@@ -298,26 +294,26 @@ class Detector {
 
   void candidate(const std::vector<Statement>& stmts, size_t start, size_t period, size_t copies) {
     const auto& first = stmts[start];
-    Finding     f{};
-    f.range                                           = range(first.start_node, stmts[start + period * copies - 1].node);
-    f.first_copy                                      = range(first.start_node, stmts[start + period - 1].node);
-    f.statements                                      = period;
-    f.repetitions                                     = copies;
-    uint32_t                                      pos = f.first_copy.start_byte;
+    Finding f{};
+    f.range = range(first.start_node, stmts[start + period * copies - 1].node);
+    f.first_copy = range(first.start_node, stmts[start + period - 1].node);
+    f.statements = period;
+    f.repetitions = copies;
+    uint32_t pos = f.first_copy.start_byte;
     // Each distinct affine progression gets a placeholder, shared across all
     // statements of the template. Fixed values retain their original spelling.
     std::map<std::pair<int64_t, int64_t>, size_t> variables;
     for (size_t j = 0; j < period; ++j) {
-      const auto& a  = stmts[start + j];
-      const auto& b  = stmts[start + period + j];
-      f.score       += a.tokens * (copies - 1);
+      const auto& a = stmts[start + j];
+      const auto& b = stmts[start + period + j];
+      f.score += a.tokens * (copies - 1);
       for (size_t k = 0; k < a.atoms.size(); ++k) {
         auto atom = a.atoms[k];
         auto step = b.atoms[k].value - atom.value;
         if (step == 0) {
           continue;
         }
-        f.progressing       = true;
+        f.progressing = true;
         auto [it, inserted] = variables.try_emplace({atom.value, step}, variables.size());
         if (inserted && it->second < 8) {
           if (!f.progression.empty()) {
@@ -446,8 +442,7 @@ class Detector {
   }
 
   bool plain_assignment(TSNode node, Path& destination) const {
-    if (std::string_view(ts_node_type(node)) != "assignment" || !ts_node_is_null(field(node, "decl"))
-        || !ts_node_is_null(field(node, "type"))) {
+    if (std::string_view(ts_node_type(node)) != "assignment" || !ts_node_is_null(field(node, "decl")) || !ts_node_is_null(field(node, "type"))) {
       return false;
     }
     const auto op = field(node, "operator");
@@ -456,26 +451,25 @@ class Detector {
 
   struct Copy {
     TSNode node;
-    Path   destination, source;
+    Path destination, source;
   };
 
   void tuple_copies(const std::vector<Statement>& stmts) {
     std::vector<Copy> run;
-    std::set<Path>    destinations;
-    size_t            dp = 0, sp = 0;
-    auto              flush = [&] {
+    std::set<Path> destinations;
+    size_t dp = 0, sp = 0;
+    auto flush = [&] {
       if (run.size() >= 2) {
         Finding f{};
-        f.rule         = Rule::WholeTupleCopy;
-        f.range        = range(run.front().node, run.back().node);
+        f.rule = Rule::WholeTupleCopy;
+        f.range = range(run.front().node, run.back().node);
         const auto dst = spelling(run.front().destination, dp);
         const auto src = spelling(run.front().source, sp);
-        f.message      = std::format("{} matching field copies from '{}' to '{}'", run.size(), src, dst);
-        f.hint         = std::format(
+        f.message = std::format("{} matching field copies from '{}' to '{}'", run.size(), src, dst);
+        f.hint = std::format(
             "consider '{} = {}' only if these fields form the complete compatible bundle; "
             "check assignment semantics and LEC the collapsed copy against the original",
-            dst,
-            src);
+            dst, src);
         f.attributes = {
             {"destination",                        dst},
             {     "source",                        src},
@@ -493,21 +487,20 @@ class Detector {
     };
     for (const auto& stmt : stmts) {
       Copy copy{stmt.node, {}, {}};
-      if (!ts_node_eq(stmt.start_node, stmt.node) || !plain_assignment(stmt.node, copy.destination)
-          || !path(field(stmt.node, "rvalue"), copy.source) || copy.destination.size() < 2 || copy.source.size() < 2
-          || copy.destination.front() == copy.source.front() || copy.destination.back() != copy.source.back()) {
+      if (!ts_node_eq(stmt.start_node, stmt.node) || !plain_assignment(stmt.node, copy.destination) || !path(field(stmt.node, "rvalue"), copy.source)
+          || copy.destination.size() < 2 || copy.source.size() < 2 || copy.destination.front() == copy.source.front()
+          || copy.destination.back() != copy.source.back()) {
         flush();
         continue;
       }
       if (!run.empty()) {
-        const auto& first   = run.front();
+        const auto& first = run.front();
         // Grow a contiguous run, broadening both bundle prefixes together only
         // when all the previously matching suffixes still match.
-        const auto  drop    = std::max(dp - common_prefix(first.destination, copy.destination, dp),
-                                       sp - common_prefix(first.source, copy.source, sp));
-        const auto  next    = destinations.lower_bound(copy.destination);
-        const bool  overlap = (next != destinations.end() && prefix(copy.destination, *next))
-                              || (next != destinations.begin() && prefix(*std::prev(next), copy.destination));
+        const auto drop = std::max(dp - common_prefix(first.destination, copy.destination, dp), sp - common_prefix(first.source, copy.source, sp));
+        const auto next = destinations.lower_bound(copy.destination);
+        const bool overlap
+            = (next != destinations.end() && prefix(copy.destination, *next)) || (next != destinations.begin() && prefix(*std::prev(next), copy.destination));
         if (drop >= dp || drop >= sp || overlap || !same_suffix(first.destination, dp - drop, first.source, sp - drop)
             || !same_suffix(copy.destination, dp - drop, copy.source, sp - drop)) {
           flush();
@@ -547,7 +540,7 @@ class Detector {
       if (name.size() < 3 || !name.starts_with('`') || !name.ends_with('`')) {
         return;
       }
-      name           = name.substr(1, name.size() - 2);
+      name = name.substr(1, name.size() - 2);
       const auto dot = name.find('.');
       if (dot == std::string_view::npos || dot == 0 || dot + 1 == name.size()) {
         return;
@@ -572,12 +565,12 @@ class Detector {
     });
     for (const auto& [bundle, args_in_group] : groups) {
       Finding f{};
-      f.rule    = Rule::FlattenedBundleArguments;
+      f.rule = Rule::FlattenedBundleArguments;
       // Anchor on the first contributing argument: separate groups in the
       // same call must not suppress one another even if they interleave.
-      f.range   = range(args_in_group.front(), args_in_group.front());
+      f.range = range(args_in_group.front(), args_in_group.front());
       f.message = std::format("{} flattened named arguments for bundle '{}'", args_in_group.size(), bundle);
-      f.hint    = std::format(
+      f.hint = std::format(
           "consider a structured '{}' argument; reuse an existing bundle or construct a named tuple, "
           "and update the callee interface and its callers together",
           bundle);
@@ -595,8 +588,8 @@ class Detector {
 
   static bool pure_value(TSNode node) {
     const auto kind = std::string_view(ts_node_type(node));
-    if (kind == "function_call_expression" || kind == "lambda" || kind == "assignment" || kind == "arg_assignment"
-        || kind == "ref_identifier" || kind == "if_expression" || kind == "match_expression" || kind == "scope_statement") {
+    if (kind == "function_call_expression" || kind == "lambda" || kind == "assignment" || kind == "arg_assignment" || kind == "ref_identifier"
+        || kind == "if_expression" || kind == "match_expression" || kind == "scope_statement") {
       return false;
     }
     bool pure = true;
@@ -607,9 +600,9 @@ class Detector {
   // A branch scope holding exactly one plain assignment with a pure value. `overflow` receives the
   // `wrap`/`sat` modifier in front of it (empty when none); false when the scope is anything else.
   bool single_assignment(TSNode scope, TSNode& assignment, std::string_view& overflow, Path& lhs) const {
-    bool ok    = true;
+    bool ok = true;
     assignment = TSNode{};
-    overflow   = {};
+    overflow = {};
     children(scope, [&](TSNode statement, const char*) {
       const auto sk = std::string_view(ts_node_type(statement));
       if (sk == "comment" || sk == "{" || sk == "}" || sk == ";") {
@@ -632,14 +625,14 @@ class Detector {
   // assign one destination. `wrap`/`sat` arms qualify in a `match` when every arm uses the same one.
   void conditional(TSNode node) {
     const auto node_kind = std::string_view(ts_node_type(node));
-    const bool is_match  = node_kind == "match_expression";
+    const bool is_match = node_kind == "match_expression";
     if (node_kind != "if_expression" && !is_match) {
       return;
     }
-    bool                valid = true, has_else = false;
+    bool valid = true, has_else = false;
     std::vector<TSNode> assignments;
-    Path                destination;
-    std::string_view    overflow;
+    Path destination;
+    std::string_view overflow;
     children(node, [&](TSNode child, const char* name) {
       const auto kind = std::string_view(ts_node_type(child));
       if (kind == "unique" || (name && std::string_view(name) == "init")) {
@@ -651,16 +644,16 @@ class Detector {
       if (kind != "scope_statement") {
         return;
       }
-      TSNode           assignment{};
+      TSNode assignment{};
       std::string_view arm_overflow;
-      Path             lhs;
+      Path lhs;
       if (!single_assignment(child, assignment, arm_overflow, lhs) || (!is_match && !arm_overflow.empty())) {
         valid = false;
         return;
       }
       if (assignments.empty()) {
         destination = lhs;
-        overflow    = arm_overflow;
+        overflow = arm_overflow;
       } else if (lhs != destination || arm_overflow != overflow) {
         valid = false;
       }
@@ -669,21 +662,20 @@ class Detector {
     if (!valid || (!is_match && !has_else) || assignments.size() < 2) {
       return;
     }
-    const auto dst    = spelling(destination, destination.size());
+    const auto dst = spelling(destination, destination.size());
     const auto prefix = overflow.empty() ? std::string() : std::format("{} ", overflow);
-    Finding    f{};
+    Finding f{};
     f.rule = Rule::SingleDestinationConditional;
     f.range = range(node, node);
     if (is_match) {
       f.message = std::format("{} match arms each assign '{}'", assignments.size(), dst);
-      f.hint    = std::format(
+      f.hint = std::format(
           "consider '{}{} = match ... {{ == V {{ value }} ... }}'; "
           "preserve the existing arm order and arm values",
-          prefix,
-          dst);
+          prefix, dst);
     } else {
       f.message = std::format("{} exhaustive branches each assign '{}'", assignments.size(), dst);
-      f.hint    = std::format(
+      f.hint = std::format(
           "consider '{} = if ... {{ ... }} elif ... {{ ... }} else {{ ... }}'; "
           "preserve the existing branch order and branch values",
           dst);
@@ -714,9 +706,9 @@ class Detector {
   // `Clock`. A `U1` "clock" is an ordinary data bit: registers silently bind
   // the implicit clock instead.
   struct Port {
-    TSNode      node;
+    TSNode node;
     std::string type;  // as written: "U1", "Bool", "Reset", "Clock" or legacy "u1"/"bool"
-    size_t      total = 0, hardcoded = 0, structural = 0, clock_pins = 0, forwarded = 0;
+    size_t total = 0, hardcoded = 0, structural = 0, clock_pins = 0, forwarded = 0;
   };
 
   // Lower-case '_'-separated words of a name.
@@ -758,30 +750,29 @@ class Detector {
     return w == "clk" || w == "clock" || (w.size() <= 6 && (w.ends_with("clk") || w.ends_with("clock")));
   }
   static bool reset_like(std::string_view name) {
-    static constexpr std::array<std::string_view, 10> resets{"rst",   "rstn",   "nrst",   "arst",   "srst",
-                                                             "reset", "resetn", "nreset", "areset", "sreset"};
+    static constexpr std::array<std::string_view, 10> resets{"rst", "rstn", "nrst", "arst", "srst", "reset", "resetn", "nreset", "areset", "sreset"};
     const auto w = last_word(name);
     return std::find(resets.begin(), resets.end(), w) != resets.end();
   }
   struct RegInfo {
-    TSNode      scope{};  // A reset_pin is active throughout this declaration's scope.
-    std::string type;     // declared type text; empty when untyped
-    bool        has_attributes = false;
+    TSNode scope{};    // A reset_pin is active throughout this declaration's scope.
+    std::string type;  // declared type text; empty when untyped
+    bool has_attributes = false;
     // Arrays (a memory) and latches are not flop resets: clearing a whole array
     // in one cycle changes the hardware, and a latch has no clock for a sync reset.
-    bool        eligible       = true;
+    bool eligible = true;
     // A register that already has a reset (`reset_pin=`, or any initial value
     // other than `nil`, which binds the implicit reset) is not "missing" one: a
     // later conditional write to it is ordinary next-state logic.
-    bool        has_reset = false;
+    bool has_reset = false;
   };
   struct ResetIf {
-    TSNode                        node;
-    std::string_view              port, value;
-    bool                          active_high;
+    TSNode node;
+    std::string_view port, value;
+    bool active_high;
     std::vector<std::string_view> regs;
-    std::vector<TSNode>           assigns;
-    size_t                        removable;
+    std::vector<TSNode> assigns;
+    size_t removable;
   };
 
   template <typename Fn>
@@ -805,7 +796,7 @@ class Detector {
     }
     const auto k = kind_of(cond);
     if (k == "identifier") {
-      port        = text(cond);
+      port = text(cond);
       active_high = true;
       return true;
     }
@@ -825,8 +816,8 @@ class Detector {
       if (kind_of(op) != "binary_compare_op" || (text(op) != "==" && text(op) != "!=")) {
         return false;
       }
-      const bool eq   = text(op) == "==";
-      auto       ident = lhs, konst = rhs;
+      const bool eq = text(op) == "==";
+      auto ident = lhs, konst = rhs;
       if (kind_of(lhs) == "constant") {
         ident = rhs;
         konst = lhs;
@@ -838,7 +829,7 @@ class Detector {
       if (v != "0" && v != "1" && v != "true" && v != "false") {
         return false;
       }
-      port        = text(ident);
+      port = text(ident);
       active_high = eq == (v == "1" || v == "true");
       return true;
     }
@@ -894,22 +885,22 @@ class Detector {
       }
       if (kind_of(c) == "assignment") {
         const auto name = root_name(field(c, "lvalue"), source);
-        hit             = std::find(regs.begin(), regs.end(), name) != regs.end();
+        hit = std::find(regs.begin(), regs.end(), name) != regs.end();
       }
       return !hit;
     });
     return hit;
   }
 
-  void analyze_reset_if(const std::vector<TSNode>& stmts, size_t idx, const std::map<std::string_view, RegInfo>& regs,
-                        std::map<std::string_view, Port>& ports, std::vector<ResetIf>& found) const {
+  void analyze_reset_if(const std::vector<TSNode>& stmts, size_t idx, const std::map<std::string_view, RegInfo>& regs, std::map<std::string_view, Port>& ports,
+                        std::vector<ResetIf>& found) const {
     const auto node = stmts[idx];
     if (kind_of(node) != "if_expression" || ts_node_has_error(node)) {
       return;
     }
     TSNode cond{}, first{}, other{};
     size_t conditions = 0;
-    bool   valid      = true;
+    bool valid = true;
     children(node, [&](TSNode c, const char* name) {
       const std::string_view f = name ? name : "";
       if (kind_of(c) == "unique" || f == "init") {
@@ -923,7 +914,7 @@ class Detector {
       }
     });
     std::string_view port;
-    bool             high = true;
+    bool high = true;
     if (!valid || ts_node_is_null(first) || !reset_condition(cond, port, high)) {
       return;
     }
@@ -938,9 +929,9 @@ class Detector {
     if (first_const && !other_const) {
       r.removable = tokens(cond) + tokens(first);
     } else if (other_const && !first_const && conditions == 1) {
-      r             = alt;  // the clear is the `else` arm: it runs when the condition is false
+      r = alt;  // the clear is the `else` arm: it runs when the condition is false
       r.active_high = !high;
-      r.removable   = tokens(cond) + tokens(other);
+      r.removable = tokens(cond) + tokens(other);
     } else {
       return;  // both arms constant (a data mux of constants) or neither
     }
@@ -969,14 +960,14 @@ class Detector {
     if (ts_node_is_null(sig) || ts_node_is_null(code) || ts_node_is_null(field(sig, "input"))) {
       return;
     }
-    std::map<std::string_view, Port>    ports;
+    std::map<std::string_view, Port> ports;
     std::map<std::string_view, RegInfo> regs;
     children(field(sig, "input"), [&](TSNode a, const char*) {
       if (kind_of(a) != "typed_identifier") {
         return;
       }
       const auto id = field(a, "identifier");
-      auto       ty = field(field(a, "type"), "type");
+      auto ty = field(field(a, "type"), "type");
       if (kind_of(ty) == "expression_type" && ts_node_named_child_count(ty) == 1) {
         ty = ts_node_named_child(ty, 0);  // `x:u1`: a plain name in a type position
       }
@@ -986,8 +977,8 @@ class Detector {
       // The legacy lower-case spellings (`u1`, `bool`) parse as identifiers; the
       // compiler rejects them (renamed-type), but translated sources still use them.
       const auto tk = kind_of(ty);
-      if (tk == "reset_type" || tk == "clock_type" || tk == "clear_type" || tk == "bool_type"
-          || (tk == "uint_type" && text(ty) == "U1") || (tk == "identifier" && (text(ty) == "u1" || text(ty) == "bool"))) {
+      if (tk == "reset_type" || tk == "clock_type" || tk == "clear_type" || tk == "bool_type" || (tk == "uint_type" && text(ty) == "U1")
+          || (tk == "identifier" && (text(ty) == "u1" || text(ty) == "bool"))) {
         ports.try_emplace(text(id), Port{a, std::string(text(ty))});
       }
     });
@@ -995,7 +986,7 @@ class Detector {
       return;
     }
     if (const auto output = field(sig, "output"); !ts_node_is_null(output)) {
-      bool             reg_next = false;
+      bool reg_next = false;
       std::string_view last_reg;
       children(output, [&](TSNode a, const char* name) {
         const std::string_view f = name ? name : "";
@@ -1026,7 +1017,7 @@ class Detector {
           // `child(name=PORT)` / `child(PORT)`: the argument NAME is not a use;
           // the value is forwarded unchanged.
           const auto parent = ts_node_parent(n);
-          const auto pk     = kind_of(parent);
+          const auto pk = kind_of(parent);
           if (pk == "arg_assignment" && ts_node_eq(field(parent, "lvalue"), n)) {
             return false;
           }
@@ -1041,13 +1032,13 @@ class Detector {
         scopes.push_back(n);
       } else if (k == "assignment" || k == "declaration_statement") {  // `reg r:T = v` or a bare `reg r:T`
         const auto decl = field(n, "decl");
-        const auto lv   = field(n, "lvalue");
+        const auto lv = field(n, "lvalue");
         if (!ts_node_is_null(decl) && kind_of(field(decl, "storage")) == "reg_decl" && !ts_node_is_null(lv)) {
           RegInfo info;
           info.scope = ts_node_parent(n);
-          auto    id = lv;
+          auto id = lv;
           if (kind_of(lv) == "typed_identifier") {
-            id             = field(lv, "identifier");
+            id = field(lv, "identifier");
             const auto cast = field(lv, "type");
             if (!ts_node_is_null(cast)) {
               // The `attribute` field also labels the ':' token; find the bracket list itself.
@@ -1107,7 +1098,7 @@ class Detector {
     }
     // Name-based evidence (forwarding, no use at all) only in a `mod`: a `comb`
     // has no registers, so a reset-named input there is ordinary data.
-    const bool stateful   = kind_of(field(lambda, "func_type")) != "comb_lambda";
+    const bool stateful = kind_of(field(lambda, "func_type")) != "comb_lambda";
     const auto reset_uses = [&](std::string_view name) {
       const auto& p = ports.at(name);
       return p.hardcoded + p.structural + (stateful && reset_like(name) ? p.forwarded : 0);
@@ -1126,12 +1117,12 @@ class Detector {
         names += reg;
       }
       const std::string polarity = r.active_high ? "active-high" : "active-low";
-      const std::string attr     = std::format("reset_pin={}{}", r.port, r.active_high ? "" : ", negreset=true");
+      const std::string attr = std::format("reset_pin={}{}", r.port, r.active_high ? "" : ", negreset=true");
       Finding f{};
-      f.rule    = Rule::HardcodedReset;
-      f.range   = range(r.node, r.node);
+      f.rule = Rule::HardcodedReset;
+      f.range = range(r.node, r.node);
       f.message = std::format("'{}' is cleared to a constant by an 'if' on '{}', which is used only as a reset", names, r.port);
-      f.hint    = std::format(
+      f.hint = std::format(
           "use ':[{}]' on each register with its own reset value from the clearing arm; keep guards on other writes and "
           "side effects. The default reset is synchronous",
           attr);
@@ -1146,10 +1137,10 @@ class Detector {
           {"port_type", ports.at(r.port).type}
       };
       bool uniform_value = true;
-      f.score            = r.removable;
+      f.score = r.removable;
       for (auto a : r.assigns) {
-        const auto value  = text(field(a, "rvalue"));
-        uniform_value    &= value == r.value;
+        const auto value = text(field(a, "rvalue"));
+        uniform_value &= value == r.value;
         related(f, a, std::format("register reset value: {}", value));
       }
       if (uniform_value) {
@@ -1164,25 +1155,21 @@ class Detector {
       const auto uses = reset_uses(name);
       // Functional (only reset uses), or a reset-named port that is never read.
       const bool functional = pure(name) && port.hardcoded + port.structural > 0;
-      const bool by_name    = stateful && reset_like(name) && port.total == uses && port.clock_pins == 0;
+      const bool by_name = stateful && reset_like(name) && port.total == uses && port.clock_pins == 0;
       if (!functional && !by_name) {
         continue;
       }
       Finding f{};
-      f.rule    = Rule::ResetPortType;
-      f.range   = range(port.node, port.node);
+      f.rule = Rule::ResetPortType;
+      f.range = range(port.node, port.node);
       f.message = port.total == 0 ? std::format("'{}' is named like a reset but is declared '{}' (and never read)", name, port.type)
                   : functional    ? std::format("'{}' only acts as a reset but is declared '{}'", name, port.type)
-                                  : std::format("'{}' is named like a reset and only forwarded to calls, but is declared '{}'",
-                                                name,
-                                                port.type);
-      f.hint = std::format(
-          "declare it as '{}:Reset': clocks and resets bind by type, not by name; polarity stays per register (negreset=true)",
-          name);
+                                  : std::format("'{}' is named like a reset and only forwarded to calls, but is declared '{}'", name, port.type);
+      f.hint = std::format("declare it as '{}:Reset': clocks and resets bind by type, not by name; polarity stays per register (negreset=true)", name);
       f.attributes = {
-          {         "port",        std::string(name)},
-          {"declared_type",                port.type},
-          {   "reset_uses",   std::to_string(uses)},
+          {         "port",              std::string(name)},
+          {"declared_type",                      port.type},
+          {   "reset_uses",           std::to_string(uses)},
           {    "forwarded", std::to_string(port.forwarded)}
       };
       f.score = 1 + uses;
@@ -1197,30 +1184,27 @@ class Detector {
         continue;
       }
       const bool functional = port.clock_pins > 0 && port.total == port.clock_pins;
-      const bool by_name    = stateful && clock_like(name) && port.total == port.clock_pins + port.forwarded;
+      const bool by_name = stateful && clock_like(name) && port.total == port.clock_pins + port.forwarded;
       if (!functional && !by_name) {
         continue;
       }
       Finding f{};
-      f.rule    = Rule::ClockPortType;
-      f.range   = range(port.node, port.node);
-      f.message = port.total == 0      ? std::format("'{}' is named like a clock but is declared '{}' (and never read)", name, port.type)
+      f.rule = Rule::ClockPortType;
+      f.range = range(port.node, port.node);
+      f.message = port.total == 0       ? std::format("'{}' is named like a clock but is declared '{}' (and never read)", name, port.type)
                   : port.forwarded == 0 ? std::format("'{}' only acts as a clock but is declared '{}'", name, port.type)
-                                        : std::format("'{}' is named like a clock and only drives clock pins or calls, but is declared '{}'",
-                                                      name,
-                                                      port.type);
+                                        : std::format("'{}' is named like a clock and only drives clock pins or calls, but is declared '{}'", name, port.type);
       f.hint = std::format(
           "declare it as '{}:Clock': clocks bind by type, not by name; a '{}' input is a data bit, so the registers use the "
           "implicit clock instead",
-          name,
-          port.type);
+          name, port.type);
       f.attributes = {
-          {         "port",              std::string(name)},
-          {"declared_type",                      port.type},
+          {         "port",               std::string(name)},
+          {"declared_type",                       port.type},
           {   "clock_pins", std::to_string(port.clock_pins)},
           {    "forwarded",  std::to_string(port.forwarded)}
       };
-      f.score   = 1 + port.clock_pins + port.forwarded;
+      f.score = 1 + port.clock_pins + port.forwarded;
       f.warning = true;
       candidates.push_back(std::move(f));
     }
@@ -1229,8 +1213,8 @@ class Detector {
   // These rules need complete def/use evidence. Ambiguous bindings (including
   // names repeated in separate lambdas) are intentionally left alone.
   struct LocalValue {
-    TSNode              declaration{}, id{}, cast{};
-    size_t              bindings = 0;
+    TSNode declaration{}, id{}, cast{};
+    size_t bindings = 0;
     std::vector<TSNode> uses;
   };
   std::unordered_map<std::string_view, LocalValue> local_values;
@@ -1253,12 +1237,11 @@ class Detector {
     descend(root, [&](TSNode n) {
       if (kind_of(n) == "identifier") {
         const auto parent = ts_node_parent(n);
-        const auto pk     = kind_of(parent);
+        const auto pk = kind_of(parent);
         // Field names and named-argument labels are not reads of a local.
-        const bool label  = (pk == "dot_expression" && !contains(field(parent, "item"), n))
-                            || (pk == "typed_field" && ts_node_eq(field(parent, "identifier"), n))
-                            || ((pk == "arg_assignment" || pk == "attribute_assignment" || pk == "generic_assignment")
-                                && contains(field(parent, "lvalue"), n));
+        const bool label = (pk == "dot_expression" && !contains(field(parent, "item"), n))
+                           || (pk == "typed_field" && ts_node_eq(field(parent, "identifier"), n))
+                           || ((pk == "arg_assignment" || pk == "attribute_assignment" || pk == "generic_assignment") && contains(field(parent, "lvalue"), n));
         if (!label) {
           local_values[text(n)].uses.push_back(n);
         }
@@ -1266,22 +1249,22 @@ class Detector {
       TSNode id{}, cast{}, declaration{};
       if (kind_of(n) == "assignment" && !ts_node_is_null(field(n, "decl"))) {
         declaration = n;
-        id          = field(n, "lvalue");
-        cast        = field(n, "type");
+        id = field(n, "lvalue");
+        cast = field(n, "type");
         if (kind_of(id) == "typed_identifier") {
           cast = field(id, "type");
-          id   = field(id, "identifier");
+          id = field(id, "identifier");
         }
       } else if (kind_of(n) == "typed_identifier" && !ts_node_is_null(enclosing(n, "function_definition_decl"))) {
-        id   = field(n, "identifier");
+        id = field(n, "identifier");
         cast = field(n, "type");
       }
       if (kind_of(id) == "identifier") {
         auto& v = local_values[text(id)];
         ++v.bindings;
         v.declaration = declaration;
-        v.id          = id;
-        v.cast        = cast;
+        v.id = id;
+        v.cast = cast;
       }
       return true;
     });
@@ -1295,8 +1278,8 @@ class Detector {
     if (it == local_values.end() || it->second.bindings != 1) {
       return nullptr;
     }
-    const auto& v     = it->second;
-    const auto  scope = enclosing(v.id, ts_node_is_null(v.declaration) ? "lambda" : "scope_statement");
+    const auto& v = it->second;
+    const auto scope = enclosing(v.id, ts_node_is_null(v.declaration) ? "lambda" : "scope_statement");
     // Do not infer a type from a later or out-of-scope declaration.
     if (ts_node_start_byte(v.id) > ts_node_start_byte(id) || !contains(scope, id)) {
       return nullptr;
@@ -1319,8 +1302,7 @@ class Detector {
   // Only literal indices and increasing literal ranges; no masks, strides,
   // reductions, extensions, open endpoints, or dynamic offsets.
   std::optional<std::pair<int64_t, int64_t>> bit_window(TSNode node) const {
-    if (kind_of(node) != "bit_selection" || !ts_node_is_null(field(node, "reduction"))
-        || !ts_node_is_null(field(node, "extension"))) {
+    if (kind_of(node) != "bit_selection" || !ts_node_is_null(field(node, "reduction")) || !ts_node_is_null(field(node, "extension"))) {
       return std::nullopt;
     }
     TSNode select{};
@@ -1358,7 +1340,7 @@ class Detector {
   }
 
   struct ArrayLane {
-    TSNode  array;
+    TSNode array;
     int64_t index, count, width;
   };
 
@@ -1367,12 +1349,12 @@ class Detector {
       return std::nullopt;
     }
     const auto array = field(node, "argument"), select = field(node, "select");
-    const auto v     = value(array);
+    const auto v = value(array);
     const auto index = number(text(field(select, "index")));
     if (!v || !index) {
       return std::nullopt;
     }
-    const auto type  = field(v->cast, "type");
+    const auto type = field(v->cast, "type");
     const auto width = unsigned_width(field(type, "base"));
     const auto count = number(text(field(field(type, "length"), "index")));
     if (kind_of(type) != "array_type" || !width || !count || *count <= 0 || *index < 0 || *index >= *count) {
@@ -1406,8 +1388,8 @@ class Detector {
     if (kind == "function_call_expression" && !unsigned_width(field(node, "function"))) {
       return false;
     }
-    if (kind == "assignment" || kind == "arg_assignment" || kind == "ref_identifier" || kind == "scope_statement"
-        || kind == "lambda" || kind == "if_expression" || kind == "match_expression" || kind == "attribute_set") {
+    if (kind == "assignment" || kind == "arg_assignment" || kind == "ref_identifier" || kind == "scope_statement" || kind == "lambda" || kind == "if_expression"
+        || kind == "match_expression" || kind == "attribute_set") {
       return false;
     }
     bool ok = true;
@@ -1417,14 +1399,12 @@ class Detector {
 
   bool simple_mut(const LocalValue& v) const {
     const auto decl = field(v.declaration, "decl");
-    if (v.bindings != 1 || ts_node_is_null(decl) || text(decl) != "mut"
-        || kind_of(ts_node_parent(v.declaration)) != "scope_statement") {
+    if (v.bindings != 1 || ts_node_is_null(decl) || text(decl) != "mut" || kind_of(ts_node_parent(v.declaration)) != "scope_statement") {
       return false;
     }
     // Preserve ordinary unsigned annotations. Custom constructors, attributes,
     // timing annotations and signed types require elaboration to reason about.
-    return ts_node_is_null(v.cast)
-           || (unsigned_width(field(v.cast, "type")) && text(v.cast) == ":" + std::string(text(field(v.cast, "type"))));
+    return ts_node_is_null(v.cast) || (unsigned_width(field(v.cast, "type")) && text(v.cast) == ":" + std::string(text(field(v.cast, "type"))));
   }
 
   // Prove every occurrence is either a known LHS or a later read in this scope
@@ -1443,8 +1423,7 @@ class Detector {
       if (lhs) {
         continue;
       }
-      if (!contains(scope, use) || ts_node_start_byte(use) < ts_node_end_byte(after)
-          || !ts_node_eq(enclosing(use, "lambda"), enclosing(v.id, "lambda"))) {
+      if (!contains(scope, use) || ts_node_start_byte(use) < ts_node_end_byte(after) || !ts_node_eq(enclosing(use, "lambda"), enclosing(v.id, "lambda"))) {
         return false;
       }
       for (auto p = ts_node_parent(use); !ts_node_is_null(p); p = ts_node_parent(p)) {
@@ -1476,9 +1455,8 @@ class Detector {
           return false;
         }
       }
-      if (kind == "ref_identifier" || kind == "attribute_read" || kind == "typed_identifier" || kind == "timed_identifier"
-          || kind == "function_definition_decl" || kind == "lambda"
-          || (kind == "assignment" && contains(field(p, "lvalue"), use))) {
+      if (kind == "ref_identifier" || kind == "attribute_read" || kind == "typed_identifier" || kind == "timed_identifier" || kind == "function_definition_decl"
+          || kind == "lambda" || (kind == "assignment" && contains(field(p, "lvalue"), use))) {
         return false;
       }
     }
@@ -1488,13 +1466,12 @@ class Detector {
   bool stable_source(const LocalValue& v) const {
     if (ts_node_is_null(v.declaration)) {
       const auto arg = ts_node_parent(v.id), args = ts_node_parent(arg);
-      const auto sig      = ts_node_parent(args);
-      auto       modifier = ts_node_prev_sibling(arg);
+      const auto sig = ts_node_parent(args);
+      auto modifier = ts_node_prev_sibling(arg);
       while (kind_of(modifier) == "comment") {
         modifier = ts_node_prev_sibling(modifier);
       }
-      if ((!ts_node_eq(field(sig, "input"), args) && kind_of(args) != "typed_identifier_list") || kind_of(modifier) == "ref"
-          || kind_of(modifier) == "reg") {
+      if ((!ts_node_eq(field(sig, "input"), args) && kind_of(args) != "typed_identifier_list") || kind_of(modifier) == "ref" || kind_of(modifier) == "reg") {
         return false;
       }
     } else {
@@ -1517,9 +1494,8 @@ class Detector {
       }
       const auto decl = v.declaration, scope = ts_node_parent(decl), rhs = field(decl, "rvalue");
       const auto storage = text(field(decl, "decl"));
-      if ((storage != "const" && storage != "mut") || kind_of(scope) != "scope_statement" || name.starts_with('`')
-          || !ts_node_eq(field(decl, "lvalue"), v.id) || text(field(decl, "operator")) != "="
-          || (kind_of(rhs) != "identifier" && kind_of(rhs) != "dot_expression")) {
+      if ((storage != "const" && storage != "mut") || kind_of(scope) != "scope_statement" || name.starts_with('`') || !ts_node_eq(field(decl, "lvalue"), v.id)
+          || text(field(decl, "operator")) != "=" || (kind_of(rhs) != "identifier" && kind_of(rhs) != "dot_expression")) {
         continue;
       }
       Path parts;
@@ -1531,8 +1507,8 @@ class Detector {
         root = field(root, "item");
       }
       const auto source_value = value(root);
-      const auto original     = spelling(parts, parts.size());
-      const auto reads        = v.uses.size() - 1;
+      const auto original = spelling(parts, parts.size());
+      const auto reads = v.uses.size() - 1;
       if (!source_value || (reads > 2 && name.size() <= original.size()) || !later_reads(v, scope, decl, {})
           || !std::ranges::all_of(v.uses, [&](TSNode use) { return ts_node_eq(use, v.id) || ordinary_value_use(use, true); })) {
         continue;
@@ -1545,16 +1521,12 @@ class Detector {
         continue;
       }
       Finding f{};
-      f.rule       = Rule::RedundantAlias;
-      f.range      = range(decl, decl);
-      f.message    = std::format("'{}' aliases '{}' and is read {} time{}{}",
-                                 name,
-                                 original,
-                                 reads,
-                                 reads == 1 ? "" : "s",
-                                 name.size() > original.size() ? "; the alias is longer than its source" : "");
-      f.hint       = std::format("use '{}' directly at the reads and remove the declaration", original);
-      f.score      = tokens(decl);
+      f.rule = Rule::RedundantAlias;
+      f.range = range(decl, decl);
+      f.message = std::format("'{}' aliases '{}' and is read {} time{}{}", name, original, reads, reads == 1 ? "" : "s",
+                              name.size() > original.size() ? "; the alias is longer than its source" : "");
+      f.hint = std::format("use '{}' directly at the reads and remove the declaration", original);
+      f.score = tokens(decl);
       f.attributes = {
           { "alias",     std::string(name)},
           {"source",              original},
@@ -1578,7 +1550,7 @@ class Detector {
       TSNode write{};
       for (auto use : v.uses) {
         const auto parent = ts_node_parent(use);
-        Path       dst;
+        Path dst;
         if (plain_assignment(parent, dst) && dst.size() == 1 && dst.front() == name && ts_node_eq(field(parent, "lvalue"), use)) {
           if (!ts_node_is_null(write)) {
             write = {};
@@ -1604,14 +1576,12 @@ class Detector {
         continue;
       }
       Finding f{};
-      f.rule    = Rule::NarrowScopedMut;
-      f.range   = range(v.declaration, v.declaration);
+      f.rule = Rule::NarrowScopedMut;
+      f.range = range(v.declaration, v.declaration);
       f.message = std::format("'{}' is assigned once and read only later in a narrower scope", name);
-      f.hint    = std::format(
-          "remove the outer declaration and replace the inner assignment with 'const {}{} = ...', preserving its value and type",
-          name,
-          ts_node_is_null(v.cast) ? std::string_view{} : text(v.cast));
-      f.score      = tokens(v.declaration) + 1;
+      f.hint = std::format("remove the outer declaration and replace the inner assignment with 'const {}{} = ...', preserving its value and type", name,
+                           ts_node_is_null(v.cast) ? std::string_view{} : text(v.cast));
+      f.score = tokens(v.declaration) + 1;
       f.attributes = {
           {       "variable",                                  std::string(name)},
           {"assignment_line", std::to_string(ts_node_start_point(write).row + 1)}
@@ -1624,7 +1594,7 @@ class Detector {
   void bit_packing(const std::vector<Statement>& stmts) {
     for (size_t i = 0; i + 2 < stmts.size(); ++i) {
       const auto declaration = stmts[i].node;
-      auto       id          = field(declaration, "lvalue");
+      auto id = field(declaration, "lvalue");
       if (kind_of(id) == "typed_identifier") {
         id = field(id, "identifier");
       }
@@ -1633,25 +1603,24 @@ class Detector {
         continue;
       }
       std::vector<TSNode> writes;
-      std::string         packed, array;
-      bool                full_array = true;
-      int64_t             end = 0, array_count = 0;
-      size_t              j = i + 1;
+      std::string packed, array;
+      bool full_array = true;
+      int64_t end = 0, array_count = 0;
+      size_t j = i + 1;
       for (; j < stmts.size(); ++j) {
         const auto write = stmts[j].node, lhs = field(write, "lvalue"), rhs = field(write, "rvalue");
         const auto window = bit_window(lhs);
-        const auto width  = expression_width(rhs);
+        const auto width = expression_width(rhs);
         if (kind_of(write) != "assignment" || !ts_node_eq(write, stmts[j].start_node) || !ts_node_is_null(field(write, "decl"))
-            || !ts_node_is_null(field(write, "type")) || text(field(write, "operator")) != "=" || !window
-            || text(field(lhs, "argument")) != text(id) || window->first != end || !width || *width != window->second - end
-            || !packing_value(rhs)) {
+            || !ts_node_is_null(field(write, "type")) || text(field(write, "operator")) != "=" || !window || text(field(lhs, "argument")) != text(id)
+            || window->first != end || !width || *width != window->second - end || !packing_value(rhs)) {
           break;
         }
         const auto lane = array_lane(rhs);
         if (!lane || lane->index != static_cast<int64_t>(writes.size()) || (!array.empty() && text(lane->array) != array)) {
           full_array = false;
         } else {
-          array       = text(lane->array);
+          array = text(lane->array);
           array_count = lane->count;
         }
         packed += (packed.empty() ? "" : ", ");
@@ -1662,27 +1631,23 @@ class Detector {
       if (writes.size() < 2) {
         continue;
       }
-      const auto init           = field(declaration, "rvalue");
+      const auto init = field(declaration, "rvalue");
       const auto declared_width = unsigned_width(field(v->cast, "type"));
-      const auto init_width     = expression_width(init);
+      const auto init_width = expression_width(init);
       // Untyped zero has no preserved high bits; otherwise prove the complete
       // initialized/declared width is overwritten, including signedness.
-      if ((declared_width && *declared_width != end)
-          || (!declared_width && !(kind_of(init) == "constant" && number(text(init)) == 0) && init_width != end)
+      if ((declared_width && *declared_width != end) || (!declared_width && !(kind_of(init) == "constant" && number(text(init)) == 0) && init_width != end)
           || !packing_value(init) || !later_reads(*v, ts_node_parent(declaration), writes.back(), writes)) {
         continue;
       }
-      const auto expression
-          = full_array && array_count == static_cast<int64_t>(writes.size()) ? array + "#[..]" : "(" + packed + ")#[..]";
+      const auto expression = full_array && array_count == static_cast<int64_t>(writes.size()) ? array + "#[..]" : "(" + packed + ")#[..]";
       Finding f{};
-      f.rule       = Rule::CompactBitPacking;
-      f.range      = range(declaration, writes.back());
-      f.message    = std::format("'{}' is assembled by {} contiguous writes covering all {} bits", text(id), writes.size(), end);
-      f.hint       = std::format("replace the declaration and bit writes with 'const {}{} = {}' (entry 0 occupies the low bits)",
-                                 text(id),
-                                 ts_node_is_null(v->cast) ? std::format(":U{}", end) : std::string(text(v->cast)),
-                                 expression);
-      f.score      = writes.size() * 5;
+      f.rule = Rule::CompactBitPacking;
+      f.range = range(declaration, writes.back());
+      f.message = std::format("'{}' is assembled by {} contiguous writes covering all {} bits", text(id), writes.size(), end);
+      f.hint = std::format("replace the declaration and bit writes with 'const {}{} = {}' (entry 0 occupies the low bits)", text(id),
+                           ts_node_is_null(v->cast) ? std::format(":U{}", end) : std::string(text(v->cast)), expression);
+      f.score = writes.size() * 5;
       f.attributes = {
           {"destination",         std::string(text(id))},
           { "lane_count", std::to_string(writes.size())},
@@ -1713,8 +1678,8 @@ class Detector {
     }
     if (kind == "scope_statement" || kind == "description") {
       std::vector<Statement> stmts;
-      std::string            prefix;
-      TSNode                 prefix_node{};
+      std::string prefix;
+      TSNode prefix_node{};
       children(node, [&](TSNode c, const char* field) {
         std::string_view ck = ts_node_type(c);
         if (ck == "comment") {
@@ -1724,8 +1689,8 @@ class Detector {
           // wrap/sat live beside assignment nodes in the grammar. Preserve
           // these modifiers so narrowing policies never match one another.
           if (ck == "wrap" || ck == "sat") {
-            prefix_node  = c;
-            prefix      += ck;
+            prefix_node = c;
+            prefix += ck;
           }
           return;
         }
@@ -1741,7 +1706,7 @@ class Detector {
         if (prefix.empty() && !ts_node_has_error(c)) {
           conditional(c);
         }
-        Statement   s{c, ts_node_is_null(prefix_node) ? c : prefix_node, 0, 0, {}};
+        Statement s{c, ts_node_is_null(prefix_node) ? c : prefix_node, 0, 0, {}};
         std::string shape = std::move(prefix);
         prefix.clear();
         prefix_node = {};
@@ -1791,27 +1756,20 @@ public:
     });
     for (const auto& [word, nodes] : uses) {
       const auto bare = word.substr(1, word.size() - 2);
-      Finding    f{};
-      f.rule    = Rule::UnneededBacktick;
-      f.range   = range(nodes.front(), nodes.front());
-      f.message = std::format("'{}' does not need backticks ({} use{}): '{}' is an ordinary name",
-                              word,
-                              nodes.size(),
-                              nodes.size() == 1 ? "" : "s",
-                              bare);
-      f.hint    = std::format(
-          "write '{}': only the type words '{}' are reserved since the upper-case type rule; backticked '{}' is old style",
-          bare,
-          bare == "clock" ? "Clock" : "Reset",
-          bare);
+      Finding f{};
+      f.rule = Rule::UnneededBacktick;
+      f.range = range(nodes.front(), nodes.front());
+      f.message = std::format("'{}' does not need backticks ({} use{}): '{}' is an ordinary name", word, nodes.size(), nodes.size() == 1 ? "" : "s", bare);
+      f.hint = std::format("write '{}': only the type words '{}' are reserved since the upper-case type rule; backticked '{}' is old style", bare,
+                           bare == "clock" ? "Clock" : "Reset", bare);
       f.attributes = {
-          {"name", std::string(bare)},
+          {"name",            std::string(bare)},
           {"uses", std::to_string(nodes.size())}
       };
       for (size_t i = 1; i < nodes.size() && i <= 8; ++i) {
         related(f, nodes[i], "another backticked use");
       }
-      f.score   = nodes.size();
+      f.score = nodes.size();
       f.warning = true;
       candidates.push_back(std::move(f));
     }
@@ -1856,18 +1814,17 @@ public:
       return a.rule < b.rule;
     });
     Report report;
-    report.partial      = ts_node_has_error(root);
+    report.partial = ts_node_has_error(root);
     report.parse_errors = std::move(parse_errors);
-    report.suppressed   = suppressed;
+    report.suppressed = suppressed;
     std::map<Rule, std::map<uint32_t, uint32_t>> occupied_by_rule;
     for (auto& f : candidates) {
       // The two repetition codes are one detector and retain their shared
       // overlap suppression; independent recommendations may overlap.
-      const auto family   = f.rule == Rule::LikelyUnrolledLoop ? Rule::RepeatedCode : f.rule;
-      auto&      occupied = occupied_by_rule[family];
-      auto       next     = occupied.lower_bound(f.range.start_byte);
-      if ((next != occupied.end() && next->first < f.range.end_byte)
-          || (next != occupied.begin() && std::prev(next)->second > f.range.start_byte)) {
+      const auto family = f.rule == Rule::LikelyUnrolledLoop ? Rule::RepeatedCode : f.rule;
+      auto& occupied = occupied_by_rule[family];
+      auto next = occupied.lower_bound(f.range.start_byte);
+      if ((next != occupied.end() && next->first < f.range.end_byte) || (next != occupied.begin() && std::prev(next)->second > f.range.start_byte)) {
         continue;
       }
       occupied.emplace(f.range.start_byte, f.range.end_byte);
@@ -1911,9 +1868,8 @@ Report analyze(std::string_view source, const Options& options) {
   if (!parser || !ts_parser_set_language(parser.get(), tree_sitter_pyrope())) {
     throw std::runtime_error("cannot initialize the Pyrope Tree-sitter parser");
   }
-  std::unique_ptr<TSTree, decltype(&ts_tree_delete)> tree(
-      ts_parser_parse_string(parser.get(), nullptr, source.data(), static_cast<uint32_t>(source.size())),
-      ts_tree_delete);
+  std::unique_ptr<TSTree, decltype(&ts_tree_delete)> tree(ts_parser_parse_string(parser.get(), nullptr, source.data(), static_cast<uint32_t>(source.size())),
+                                                          ts_tree_delete);
   if (!tree) {
     throw std::runtime_error("Tree-sitter could not parse the source");
   }

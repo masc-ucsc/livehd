@@ -6,9 +6,8 @@
 #include "checks.hpp"
 
 namespace livehd::placement::buffering {
-Gap_force_result bind_gap_forces(const DreamPlace::native::Design& design, const Gap_force_payload& base,
-                                 const std::map<std::string, int>& drivers, const std::vector<Gap_entry_pull>& pulls, double units,
-                                 double maximum_fraction) {
+Gap_force_result bind_gap_forces(const DreamPlace::native::Design& design, const Gap_force_payload& base, const std::map<std::string, int>& drivers,
+                                 const std::vector<Gap_entry_pull>& pulls, double units, double maximum_fraction) {
   require(std::isfinite(units) && units > 0 && std::isfinite(maximum_fraction) && maximum_fraction >= 0 && maximum_fraction <= 1,
           "invalid gap force units/bound");
   Gap_force_result result;
@@ -17,8 +16,8 @@ Gap_force_result bind_gap_forces(const DreamPlace::native::Design& design, const
   result.supported_api = true;
   result.timing.gap_pulls.clear();
   result.timing.maximum_gap_fraction = maximum_fraction;
-  auto checked                       = design;
-  checked.pin_timing                 = result.timing;
+  auto checked = design;
+  checked.pin_timing = result.timing;
   checked.validate();
   std::map<int, std::vector<size_t>> sinks;
   for (size_t p = 0; p < base.weight.size(); ++p) {
@@ -32,10 +31,8 @@ Gap_force_result bind_gap_forces(const DreamPlace::native::Design& design, const
   };
   std::set<size_t> suppressed;
   for (const auto& pull : pulls) {
-    require(!pull.owner.empty() && std::isfinite(pull.target.x) && std::isfinite(pull.target.y) && std::isfinite(pull.fraction)
-                && pull.fraction > 0
-                && (pull.priority == Net_class::critical || pull.priority == Net_class::window
-                    || pull.priority == Net_class::outside_window),
+    require(!pull.owner.empty() && std::isfinite(pull.target.x) && std::isfinite(pull.target.y) && std::isfinite(pull.fraction) && pull.fraction > 0
+                && (pull.priority == Net_class::critical || pull.priority == Net_class::window || pull.priority == Net_class::outside_window),
             "invalid physical gap pull");
     if (pull.driver_stage) {
       ++result.virtual_driver;
@@ -57,9 +54,9 @@ Gap_force_result bind_gap_forces(const DreamPlace::native::Design& design, const
       continue;
     }
     DreamPlace::native::PinGapPull target;
-    target.driver   = driver;
-    target.x        = pull.target.x * units;
-    target.y        = pull.target.y * units;
+    target.driver = driver;
+    target.x = pull.target.x * units;
+    target.y = pull.target.y * units;
     target.fraction = pull.fraction;
     target.critical = pull.priority != Net_class::outside_window;
     require(std::isfinite(target.x) && std::isfinite(target.y), "gap target coordinate overflow");
@@ -69,8 +66,8 @@ Gap_force_result bind_gap_forces(const DreamPlace::native::Design& design, const
         if (suppressed.contains(p)) {
           continue;
         }
-        const auto        sink = position(p);
-        const long double dot  = (static_cast<long double>(sink.x) - origin.x) * (static_cast<long double>(target.x) - origin.x)
+        const auto sink = position(p);
+        const long double dot = (static_cast<long double>(sink.x) - origin.x) * (static_cast<long double>(target.x) - origin.x)
                                 + (static_cast<long double>(sink.y) - origin.y) * (static_cast<long double>(target.y) - origin.y);
         require(std::isfinite(dot), "gap conflict projection overflow");
         if (dot < 0) {
@@ -83,7 +80,7 @@ Gap_force_result bind_gap_forces(const DreamPlace::native::Design& design, const
     ++result.applied;
   }
   result.suppressed_pairs = suppressed.size();
-  checked.pin_timing      = result.timing;
+  checked.pin_timing = result.timing;
   checked.validate();
 #else
   (void)design;

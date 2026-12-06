@@ -22,8 +22,8 @@ Flatten_stats flatten(const std::vector<std::shared_ptr<hhds::Graph>>& roots, Fl
     if (!root) {
       continue;
     }
-    gu::Host_inliner                                inliner(root.get(), "pass.sweep");
-    std::deque<hhds::Node_class>                    work;
+    gu::Host_inliner inliner(root.get(), "pass.sweep");
+    std::deque<hhds::Node_class> work;
     // Provenance: the context of every Sub still in the root (by class index).
     absl::flat_hash_map<hhds::Class_index, int32_t> context_of;
     if (origin != nullptr) {
@@ -63,9 +63,9 @@ Flatten_stats flatten(const std::vector<std::shared_ptr<hhds::Graph>>& roots, Fl
         ++stats.kept;
         continue;
       }
-      std::vector<hhds::Node_class>                              children;
+      std::vector<hhds::Node_class> children;
       std::vector<std::pair<hhds::Node_class, hhds::Node_class>> clones;
-      int32_t                                                    context = -1;
+      int32_t context = -1;
       if (origin != nullptr) {
         if (auto it = context_of.find(inst.get_class_index()); it != context_of.end()) {
           context = it->second;
@@ -86,8 +86,7 @@ Flatten_stats flatten(const std::vector<std::shared_ptr<hhds::Graph>>& roots, Fl
           } else if (op == Ntype_op::Sub) {
             const auto callee = body_node.get_subnode_graph();
             context_of.emplace(clone.get_class_index(), static_cast<int32_t>(origin->contexts.size()));
-            origin->contexts.push_back(
-                {.parent = context, .sub = body_node.get_debug_nid(), .def = callee ? callee->get_gid() : hhds::Gid{}});
+            origin->contexts.push_back({.parent = context, .sub = body_node.get_debug_nid(), .def = callee ? callee->get_gid() : hhds::Gid{}});
           }
         }
       }
@@ -102,8 +101,8 @@ Flatten_stats flatten(const std::vector<std::shared_ptr<hhds::Graph>>& roots, Fl
 
 std::vector<std::shared_ptr<hhds::Graph>> reachable_closure(const std::vector<std::shared_ptr<hhds::Graph>>& roots) {
   std::vector<std::shared_ptr<hhds::Graph>> out;
-  absl::flat_hash_set<const hhds::Graph*>   seen;
-  std::deque<std::shared_ptr<hhds::Graph>>  pending(roots.begin(), roots.end());
+  absl::flat_hash_set<const hhds::Graph*> seen;
+  std::deque<std::shared_ptr<hhds::Graph>> pending(roots.begin(), roots.end());
   while (!pending.empty()) {
     auto graph = pending.front();
     pending.pop_front();

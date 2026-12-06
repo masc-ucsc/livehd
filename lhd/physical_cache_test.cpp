@@ -11,7 +11,7 @@ namespace fs = std::filesystem;
 class PhysicalCache : public ::testing::Test {
 protected:
   fs::path root;
-  void     SetUp() override {
+  void SetUp() override {
     root = fs::path(std::getenv("TEST_TMPDIR")) / ::testing::UnitTest::GetInstance()->current_test_info()->name();
     fs::create_directories(root);
     write("compiled/library.txt", "original source and interfaces");
@@ -51,7 +51,7 @@ TEST_F(PhysicalCache, RestoresTheCompleteRepairedGenerationAcrossFreshInstances)
     ASSERT_TRUE(next.restore(root / "restored/net", root / "restored/place")) << next.reason();
     for (const auto& entry : fs::recursive_directory_iterator(root / "net")) {
       if (entry.is_regular_file()) {
-        const auto    relative = entry.path().lexically_relative(root / "net");
+        const auto relative = entry.path().lexically_relative(root / "net");
         std::ifstream a(entry.path()), b(root / "restored/net" / relative);
         EXPECT_EQ((std::string{std::istreambuf_iterator<char>(a), {}}), (std::string{std::istreambuf_iterator<char>(b), {}}));
       }
@@ -64,19 +64,11 @@ TEST_F(PhysicalCache, RestoresTheCompleteRepairedGenerationAcrossFreshInstances)
     EXPECT_EQ((std::string{std::istreambuf_iterator<char>(guard), {}}), "{\"accepted\":true}");
     std::ifstream timing(root / "restored/place/io_resynth.json");
     EXPECT_EQ((std::string{std::istreambuf_iterator<char>(timing), {}}), "{\"boundary_ps\":213.3134765625}");
-    for (const auto* name : {"preroute.json",
-                             "power_grid.json",
-                             "pcrs_clock.json",
-                             "pcrs_clock.sdc",
-                             "magnet.json",
-                             "macro_animation.html",
-                             "macro/fixed.def",
-                             "macro/gp_history.json",
-                             "macro/gp_history.jsonl"}) {
+    for (const auto* name : {"preroute.json", "power_grid.json", "pcrs_clock.json", "pcrs_clock.sdc", "magnet.json", "macro_animation.html", "macro/fixed.def",
+                             "macro/gp_history.json", "macro/gp_history.jsonl"}) {
       std::ifstream original(root / "place" / name), restored(root / "restored/place" / name);
       ASSERT_TRUE(restored) << name;
-      EXPECT_EQ((std::string{std::istreambuf_iterator<char>(original), {}}),
-                (std::string{std::istreambuf_iterator<char>(restored), {}}));
+      EXPECT_EQ((std::string{std::istreambuf_iterator<char>(original), {}}), (std::string{std::istreambuf_iterator<char>(restored), {}}));
     }
   }
 }

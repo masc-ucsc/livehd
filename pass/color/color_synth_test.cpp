@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Ported from the old pass/label synth test (2c-color) onto the current hhds::Graph API.
 
@@ -26,7 +26,7 @@ namespace {
 // window instead of the cut rules.
 Color_opts flat_opts() {
   Color_opts o;
-  o.hier   = false;
+  o.hier = false;
   o.min_ge = 0;
   o.max_ge = 0;
   return o;
@@ -38,14 +38,14 @@ TEST(ColorSynth, AsynchronousMemoryCutsEverySynthesisMode) {
   for (const auto* mode : {"pipe", "synth", "cones"}) {
     for (bool liberty_memory : {false, true}) {
       const std::string name = std::string("async_memory_") + mode + (liberty_memory ? "_liberty" : "_native");
-      auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
-      auto              ram  = lib.create_io("opaque_ram");
+      auto& lib = livehd::Hhds_graph_library::instance("lgdb_" + name);
+      auto ram = lib.create_io("opaque_ram");
       ram->add_input("A", 1);
       ram->add_output("Q", 2, false);
       auto io = lib.create_io(name);
       io->add_input("a", 1);
       io->add_output("out", 1);
-      auto g      = io->create_graph();
+      auto g = io->create_graph();
       auto before = create_typed_node(*g, Ntype_op::Not, 1);
       g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(before, 0));
       auto memory = liberty_memory ? g->create_node() : create_typed_node(*g, Ntype_op::Memory, 1);
@@ -57,7 +57,7 @@ TEST(ColorSynth, AsynchronousMemoryCutsEverySynthesisMode) {
       auto after = create_typed_node(*g, Ntype_op::Not, 1);
       memory.create_driver_pin(liberty_memory ? 2 : 0).connect_sink(livehd::graph_util::setup_sink_pid(after, 0));
       after.create_driver_pin(0).connect_sink(g->get_output_pin("out"));
-      auto opts                        = flat_opts();
+      auto opts = flat_opts();
       opts.library_ports["opaque_ram"] = {.memory = true, .data = {"A"}};
       Color_synth(opts, mode).label(g.get());
       EXPECT_NE(node_color_of(before), node_color_of(memory)) << name;
@@ -71,7 +71,7 @@ TEST(ColorSynth, AsynchronousMemoryCutsEverySynthesisMode) {
 // chain shares a single cluster id.
 TEST(ColorSynth, ChainSharesCluster) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto  gio = lib.create_io("synth_chain");
+  auto gio = lib.create_io("synth_chain");
   gio->add_input("a", 1);
   gio->add_output("y", 2);
   auto g = gio->create_graph();
@@ -96,7 +96,7 @@ TEST(ColorSynth, ChainSharesCluster) {
 // not folded into its driver's cluster).
 TEST(ColorSynth, MultIsSynthBoundary) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto  gio = lib.create_io("synth_mult");
+  auto gio = lib.create_io("synth_mult");
   gio->add_input("a", 1);
   gio->add_input("b", 2);
   gio->add_output("y", 3);
@@ -127,7 +127,7 @@ TEST(ColorSynth, MultIsSynthBoundary) {
 // dino: 99.4% of nodes in a single region).
 TEST(ColorSynth, FlopDoesNotWeldDinAndEnableCones) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto  gio = lib.create_io("synth_flop_weld");
+  auto gio = lib.create_io("synth_flop_weld");
   gio->add_input("a", 1);
   gio->add_input("b", 1);
   gio->add_output("q", 1);
@@ -158,7 +158,7 @@ TEST(ColorSynth, FlopDoesNotWeldDinAndEnableCones) {
 // primary input was skipped by both loops and never colored at all.
 TEST(ColorSynth, FlopAndItsFanoutConeAreColored) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto  gio = lib.create_io("synth_flop_cone");
+  auto gio = lib.create_io("synth_flop_cone");
   gio->add_input("a", 1);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -188,7 +188,7 @@ TEST(ColorSynth, FlopAndItsFanoutConeAreColored) {
 // and the top def collapsed from many regions to exactly 1).
 TEST(ColorSynth, FlopDoesNotAbsorbReconvergentFanoutCones) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto  gio = lib.create_io("synth_flop_reconv");
+  auto gio = lib.create_io("synth_flop_reconv");
   gio->add_input("a", 1);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -220,7 +220,7 @@ TEST(ColorSynth, FlopDoesNotAbsorbReconvergentFanoutCones) {
 // property that makes the coloring a partition rather than one blob.
 TEST(ColorSynth, DisjointFlopsDoNotMerge) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto  gio = lib.create_io("synth_two_flops");
+  auto gio = lib.create_io("synth_two_flops");
   gio->add_input("a", 1);
   gio->add_input("b", 1);
   gio->add_output("x", 1);
@@ -252,7 +252,7 @@ TEST(ColorSynth, DisjointFlopsDoNotMerge) {
 // it and the cone it feeds are different regions.
 TEST(ColorSynth, WideSumOpensBoundary) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_test");
-  auto  gio = lib.create_io("synth_wide_sum");
+  auto gio = lib.create_io("synth_wide_sum");
   gio->add_input("a", 16);
   gio->add_output("y", 16);
   auto g = gio->create_graph();
@@ -277,7 +277,7 @@ TEST(ColorSynth, WideSumOpensBoundary) {
 // Wide arithmetic remains replaceable independently, even below min_ge.
 TEST(ColorSynth, SizeWindowPreservesArithmeticBoundaries) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_window");
-  auto  gio = lib.create_io("synth_window");
+  auto gio = lib.create_io("synth_window");
   gio->add_input("a", 0);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -313,7 +313,7 @@ TEST(ColorSynth, SizeWindowPreservesArithmeticBoundaries) {
   const auto raw_regions = count_regions();
   EXPECT_GT(raw_regions, 4u) << "raw synth cuts at every wide Sum";
 
-  auto o   = flat_opts();
+  auto o = flat_opts();
   o.min_ge = 64;  // four 16-GE Sums' worth
   Color_synth windowed(o, "synth");
   windowed.label(g.get());
@@ -327,7 +327,7 @@ TEST(ColorSynth, SizeWindowPreservesArithmeticBoundaries) {
 // a seeded region silently binds its ABC flow to the wrong logic.
 TEST(ColorSynth, SeededRegionsSurviveTheWindow) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_synth_seeded");
-  auto  gio = lib.create_io("synth_seeded");
+  auto gio = lib.create_io("synth_seeded");
   gio->add_input("a", 0);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -358,7 +358,7 @@ TEST(ColorSynth, SeededRegionsSurviveTheWindow) {
   livehd::color::set_coloring_info(g.get(), R"({"schema_version":1,"algorithm":"block-attr","params":{}})");
   ASSERT_TRUE(livehd::color::has_seeded_coloring(g.get()));
 
-  auto o   = flat_opts();
+  auto o = flat_opts();
   o.min_ge = 1000;  // far above the whole def: the window would fuse everything
   o.max_ge = 200000;
   Color_synth labeler(o, "synth");

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass_bitwidth.hpp"
 
 #include "bitwidth.hpp"
@@ -18,18 +18,14 @@ Pass_bitwidth::Pass_bitwidth(const Eprp_var& var) : Pass("pass.bitwidth", var) {
   auto miters = var.get("max_iterations");
 
   if (!str_tools::is_i(miters)) {
-    livehd::diag::err("pass.bitwidth", "bad-option", "io")
-        .msg("max_iterations:{} should be bigger than zero and less than 100", miters)
-        .fatal();
+    livehd::diag::err("pass.bitwidth", "bad-option", "io").msg("max_iterations:{} should be bigger than zero and less than 100", miters).fatal();
     return;
   }
 
   max_iterations = str_tools::to_i(miters);
 
   if (max_iterations > 100 || max_iterations <= 0) {
-    livehd::diag::err("pass.bitwidth", "bad-option", "io")
-        .msg("max_iterations:{} should be bigger than zero and less than 100", max_iterations)
-        .fatal();
+    livehd::diag::err("pass.bitwidth", "bad-option", "io").msg("max_iterations:{} should be bigger than zero and less than 100", max_iterations).fatal();
     return;
   }
 }

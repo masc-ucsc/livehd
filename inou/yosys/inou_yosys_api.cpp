@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -108,8 +108,7 @@ void Inou_yosys_api::set_script_yosys(const Eprp_var& var, bool do_read) {
 
 // DFS over the module-instantiation graph; true if a cycle is reachable from
 // `mod`. `state`: 0/absent=unvisited, 1=on the current DFS stack, 2=done.
-static bool yosys_dfs_inst_cycle(Yosys::RTLIL::Design& design, Yosys::RTLIL::Module* mod,
-                                 std::unordered_map<const void*, int>& state, std::string& cyc) {
+static bool yosys_dfs_inst_cycle(Yosys::RTLIL::Design& design, Yosys::RTLIL::Module* mod, std::unordered_map<const void*, int>& state, std::string& cyc) {
   state[mod] = 1;
   for (auto* cell : mod->cells()) {
     auto* sub = design.module(cell->type);  // nullptr for $-primitives / blackboxes
@@ -296,15 +295,13 @@ void Inou_yosys_api::tolg(Eprp_var& var) {
 void Inou_yosys_api::do_tolg(Eprp_var& var) {
   const auto filelist_file{var.get("filelist_file")};
 
-  const bool has_files              = !files.empty() && files != "/INVALID";
+  const bool has_files = !files.empty() && files != "/INVALID";
   // Sources can also ride in slang_flags (e.g. `lhd ... --reader yosys-slang --
   // -F filelist.f`, where lhd forwards the raw `--` args as slang_flags into
   // read_slang). Accept that as a valid source spec too.
   const bool has_slang_flag_sources = !var.get("slang_flags").empty();
   if (!has_files && filelist_file.empty() && !has_slang_flag_sources) {
-    livehd::diag::err("inou.yosys", "bad-option", "io")
-        .msg("at least one of files, filelist_file, or slang_flags sources must be provided")
-        .fatal();
+    livehd::diag::err("inou.yosys", "bad-option", "io").msg("at least one of files, filelist_file, or slang_flags sources must be provided").fatal();
     return;
   }
 
@@ -320,8 +317,8 @@ void Inou_yosys_api::do_tolg(Eprp_var& var) {
   // Quote each path independently so spaces cannot become Yosys arguments.
   for (const auto* key : {"macrolib", "blackbox"}) {
     mustache::data declarations{mustache::data::type::list};
-    const auto     paths = var.get(key);
-    const char     sep   = paths.find('\x1f') != std::string_view::npos ? '\x1f' : ',';
+    const auto paths = var.get(key);
+    const char sep = paths.find('\x1f') != std::string_view::npos ? '\x1f' : ',';
     for (const auto path : absl::StrSplit(paths, sep, absl::SkipEmpty())) {
       // Yosys has NO escape inside a quoted argument: next_token() (kernel/io.cc)
       // returns the token WITH its quotes and rewrite_filename() (kernel/yosys.cc)
@@ -386,7 +383,7 @@ void Inou_yosys_api::do_tolg(Eprp_var& var) {
       // Comma-separated by convention (EPRP labels). A '\x1f' (ASCII unit
       // separator) delimiter is also accepted so callers like lhd can pass
       // flags that themselves contain commas (e.g. +incdir+a,b) losslessly.
-      const char  sep = slang_flags.find('\x1f') != std::string_view::npos ? '\x1f' : ',';
+      const char sep = slang_flags.find('\x1f') != std::string_view::npos ? '\x1f' : ',';
       std::string flags_str;
       for (const auto& f : absl::StrSplit(slang_flags, sep)) {
         if (!flags_str.empty()) {
@@ -400,9 +397,7 @@ void Inou_yosys_api::do_tolg(Eprp_var& var) {
     vars.set("use_slang", mustache::data::type::bool_false);
     vars.set("use_verilog", mustache::data::type::bool_true);
   } else {
-    livehd::diag::err("inou.yosys", "bad-option", "io")
-        .msg("unrecognized frontend {} option. Either verilog or slang", frontend)
-        .fatal();
+    livehd::diag::err("inou.yosys", "bad-option", "io").msg("unrecognized frontend {} option. Either verilog or slang", frontend).fatal();
     return;
   }
 
@@ -425,9 +420,7 @@ void Inou_yosys_api::do_tolg(Eprp_var& var) {
     if (setundef == "zero" || setundef == "true") {
       vars.set("setundef_zero", mustache::data::type::bool_true);
     } else {
-      livehd::diag::err("inou.yosys", "bad-option", "io")
-          .msg("unrecognized setundef {} option. Supported values: zero, true", setundef)
-          .fatal();
+      livehd::diag::err("inou.yosys", "bad-option", "io").msg("unrecognized setundef {} option. Supported values: zero, true", setundef).fatal();
       return;
     }
   }

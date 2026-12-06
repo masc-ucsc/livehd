@@ -11,14 +11,14 @@
 
 struct Lhd_sat_deadline : CaDiCaL::Terminator {
   std::chrono::steady_clock::time_point end;
-  bool                                  terminate() override { return std::chrono::steady_clock::now() >= end; }
+  bool terminate() override { return std::chrono::steady_clock::now() >= end; }
 };
 struct Lhd_sat {
   // A connected callback must outlive the solver that holds its pointer.
-  Lhd_sat_deadline                  deadline;
-  std::unique_ptr<CaDiCaL::Solver>  cad;
+  Lhd_sat_deadline deadline;
+  std::unique_ptr<CaDiCaL::Solver> cad;
   std::unique_ptr<CMSat::SATSolver> cms;
-  unsigned                          variables = 0;
+  unsigned variables = 0;
 };
 extern "C" {
 void* lhd_sat_create(int backend) {
@@ -62,7 +62,7 @@ void lhd_sat_clause(void* opaque, const int* lits, unsigned count) {
   }
 }
 void lhd_sat_xor(void* opaque, const unsigned* vars, unsigned count, int rhs) {
-  auto&                 s = *static_cast<Lhd_sat*>(opaque);
+  auto& s = *static_cast<Lhd_sat*>(opaque);
   std::vector<unsigned> clause;
   for (unsigned i = 0; i < count; ++i) {
     clause.push_back(vars[i] - 1);

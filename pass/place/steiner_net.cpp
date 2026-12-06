@@ -17,19 +17,18 @@ namespace livehd::placement {
 // Placement RC uses driver-aware Steiner trees, with half each wire's capacitance on each end. Coincident pins
 // attach to a shared junction through 1e-9 ohm edges. If driver-aware construction exceeds its work bound, spatial
 // FLUTE groups are joined by representative trees and any cycles are removed.
-static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver_index,
-                                     const std::array<double, 4>& per_um, double dbu, bool* approximate,
-                                     std::vector<std::pair<int, int>>* coordinates) {
+static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver_index, const std::array<double, 4>& per_um, double dbu,
+                                     bool* approximate, std::vector<std::pair<int, int>>* coordinates) {
   if (driver_index >= pins.size()) {
     throw std::invalid_argument("Steiner RC requires a driver pin");
   }
   struct {
     double horizontal_r, horizontal_c, vertical_r, vertical_c;
   } wire{per_um[0], per_um[1], per_um[2], per_um[3]};
-  Steiner_net                             rc;
-  std::vector<int>                        xs, ys;
+  Steiner_net rc;
+  std::vector<int> xs, ys;
   std::map<std::pair<int, int>, unsigned> junction;
-  std::vector<std::pair<int, int>>        positions;
+  std::vector<std::pair<int, int>> positions;
   for (const auto& xy : pins) {
     if (!std::isfinite(xy.first) || !std::isfinite(xy.second) || std::abs(xy.first) > std::numeric_limits<int>::max() / 4.0
         || std::abs(xy.second) > std::numeric_limits<int>::max() / 4.0) {
@@ -80,7 +79,7 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
     if (a == b) {
       return;
     }
-    const double resistance  = (wire.horizontal_r * dx + wire.vertical_r * dy) / dbu;
+    const double resistance = (wire.horizontal_r * dx + wire.vertical_r * dy) / dbu;
     const double capacitance = (wire.horizontal_c * dx + wire.vertical_c * dy) / dbu;
     rc.edges.push_back({a, b, std::max(1e-9, resistance)});
     edge_capacitance.push_back(capacitance);
@@ -95,12 +94,10 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
     for (size_t i = 0; i < xs.size(); ++i) {
       locations.emplace_back(xs[i], ys[i]);
     }
-    const auto       root_location = std::find(locations.begin(),
-                                               locations.end(),
-                                               Steiner_location{positions[driver_index].first, positions[driver_index].second});
+    const auto root_location = std::find(locations.begin(), locations.end(), Steiner_location{positions[driver_index].first, positions[driver_index].second});
     Steiner_topology tree;
     try {
-      tree              = timing_steiner_topology(locations, root_location - locations.begin());
+      tree = timing_steiner_topology(locations, root_location - locations.begin());
       timing_tree_built = true;
     } catch (const std::length_error&) {
       // Construction has not modified the RC graph, so fallback starts clean.
@@ -139,31 +136,29 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
       points.push_back(xy);
     }
     std::set<std::pair<unsigned, unsigned>> edges;
-    const auto                              tree = [&](const std::vector<std::pair<int, int>>& group) {
+    const auto tree = [&](const std::vector<std::pair<int, int>>& group) {
       if (group.size() < 2) {
         return;
       }
       const std::vector<Steiner_location> locations(group.begin(), group.end());
-      const auto                          topology = steiner_topology(locations);
+      const auto topology = steiner_topology(locations);
       for (const auto& [a_id, b_id] : topology.edges) {
         const auto& [ax, ay] = topology.locations[a_id];
         const auto& [bx, by] = topology.locations[b_id];
-        const auto ai        = vertex({int(ax), int(ay)});
-        const auto bi        = vertex({int(bx), int(by)});
+        const auto ai = vertex({int(ax), int(ay)});
+        const auto bi = vertex({int(bx), int(by)});
         if (edges.emplace(std::min(ai, bi), std::max(ai, bi)).second) {
           add_edge(ai, bi, std::abs(double(ax) - bx), std::abs(double(ay) - by));
         }
       }
     };
-    const auto root  = positions[driver_index];
-    const auto close = [&](const std::pair<int, int>& p) {
-      return std::abs(double(p.first) - root.first) + std::abs(double(p.second) - root.second);
-    };
+    const auto root = positions[driver_index];
+    const auto close = [&](const std::pair<int, int>& p) { return std::abs(double(p.first) - root.first) + std::abs(double(p.second) - root.second); };
     // Groups of <= 1000 locations; their representatives form the next level.
     std::vector<std::pair<int, int>> level = points;
     while (level.size() > 1000) {
       std::vector<std::vector<std::pair<int, int>>> groups;
-      const auto                                    split = [&](auto&& self, std::vector<std::pair<int, int>> items) -> void {
+      const auto split = [&](auto&& self, std::vector<std::pair<int, int>> items) -> void {
         if (items.size() <= 1000) {
           groups.push_back(std::move(items));
           return;
@@ -176,10 +171,9 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
           y1 = std::max(y1, p.second);
         }
         const bool by_x = x1 - x0 >= y1 - y0;
-        const auto mid  = items.begin() + items.size() / 2;
-        std::nth_element(items.begin(), mid, items.end(), [&](const auto& a, const auto& b) {
-          return by_x ? a < b : std::pair{a.second, a.first} < std::pair{b.second, b.first};
-        });
+        const auto mid = items.begin() + items.size() / 2;
+        std::nth_element(items.begin(), mid, items.end(),
+                         [&](const auto& a, const auto& b) { return by_x ? a < b : std::pair{a.second, a.first} < std::pair{b.second, b.first}; });
         self(self, std::vector<std::pair<int, int>>(items.begin(), mid));
         self(self, std::vector<std::pair<int, int>>(mid, items.end()));
       };
@@ -198,14 +192,14 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
   // time. Leave an already valid tree's edges and capacitance sums untouched.
   if (!rc.node_cap_ff.empty()) {
     std::vector<unsigned> parent(rc.node_cap_ff.size()), size(rc.node_cap_ff.size(), 1);
-    const auto            reset = [&] {
+    const auto reset = [&] {
       std::iota(parent.begin(), parent.end(), 0);
       std::fill(size.begin(), size.end(), 1);
     };
     const auto root = [&](unsigned n) {
       while (parent[n] != n) {
         parent[n] = parent[parent[n]];
-        n         = parent[n];
+        n = parent[n];
       }
       return n;
     };
@@ -218,8 +212,8 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
       if (size[a] < size[b]) {
         std::swap(a, b);
       }
-      parent[b]  = a;
-      size[a]   += size[b];
+      parent[b] = a;
+      size[a] += size[b];
       return true;
     };
     reset();
@@ -245,23 +239,21 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
       }
       std::vector<size_t> candidates(rc.edges.size() - pins.size());
       std::iota(candidates.begin(), candidates.end(), pins.size());
-      std::stable_sort(candidates.begin(), candidates.end(), [&](size_t a, size_t b) {
-        return rc.edges[a].resistance_ohm < rc.edges[b].resistance_ohm;
-      });
+      std::stable_sort(candidates.begin(), candidates.end(), [&](size_t a, size_t b) { return rc.edges[a].resistance_ohm < rc.edges[b].resistance_ohm; });
       for (const auto i : candidates) {
         const auto& edge = rc.edges[i];
-        keep[i]          = join(edge.from, edge.to);
+        keep[i] = join(edge.from, edge.to);
       }
       std::fill(rc.node_cap_ff.begin(), rc.node_cap_ff.end(), 0.0);
       rc.wire_length_um = 0;
-      size_t retained   = 0;
+      size_t retained = 0;
       for (size_t i = 0; i < rc.edges.size(); ++i) {
         if (keep[i]) {
-          rc.wire_length_um         += edge_length[i];
-          const auto edge            = rc.edges[i];
+          rc.wire_length_um += edge_length[i];
+          const auto edge = rc.edges[i];
           rc.node_cap_ff[edge.from] += edge_capacitance[i] / 2;
-          rc.node_cap_ff[edge.to]   += edge_capacitance[i] / 2;
-          rc.edges[retained++]       = edge;
+          rc.node_cap_ff[edge.to] += edge_capacitance[i] / 2;
+          rc.edges[retained++] = edge;
         }
       }
       rc.edges.resize(retained);
@@ -275,8 +267,7 @@ static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>
   }
   return rc;
 }
-Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver, const std::array<double, 4>& per_um,
-                        double dbu, bool* approximate) {
+Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver, const std::array<double, 4>& per_um, double dbu, bool* approximate) {
   return build_steiner_net(pins, driver, per_um, dbu, approximate, nullptr);
 }
 
@@ -284,22 +275,21 @@ void Moving_steiner_net::update_segments(const std::vector<Point>& pins) {
   tree_.wire_length_um = 0;
   std::ranges::fill(tree_.node_cap_ff, 0.);
   for (auto& edge : tree_.edges) {
-    const auto [ax, ay]           = tracks_[edge.from];
-    const auto [bx, by]           = tracks_[edge.to];
-    const double dx               = std::abs(std::round(pins[ax].first) - std::round(pins[bx].first));
-    const double dy               = std::abs(std::round(pins[ay].second) - std::round(pins[by].second));
-    edge.resistance_ohm           = std::max(1e-9, (dx * per_um_[0] + dy * per_um_[2]) / dbu_);
-    const double half_cap         = (dx * per_um_[1] + dy * per_um_[3]) / dbu_ / 2;
+    const auto [ax, ay] = tracks_[edge.from];
+    const auto [bx, by] = tracks_[edge.to];
+    const double dx = std::abs(std::round(pins[ax].first) - std::round(pins[bx].first));
+    const double dy = std::abs(std::round(pins[ay].second) - std::round(pins[by].second));
+    edge.resistance_ohm = std::max(1e-9, (dx * per_um_[0] + dy * per_um_[2]) / dbu_);
+    const double half_cap = (dx * per_um_[1] + dy * per_um_[3]) / dbu_ / 2;
     tree_.node_cap_ff[edge.from] += half_cap;
-    tree_.node_cap_ff[edge.to]   += half_cap;
-    tree_.wire_length_um         += (dx + dy) / dbu_;
+    tree_.node_cap_ff[edge.to] += half_cap;
+    tree_.wire_length_um += (dx + dy) / dbu_;
   }
 }
 
 // Shortlist reattachments of the most critical sink. Keep the winner only if the
 // weighted Elmore delay over all critical sinks falls inside the wirelength budget.
-void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const float> weights,
-                                std::span<const float> pin_caps_ff) {
+void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const float> weights, std::span<const float> pin_caps_ff) {
   const auto none = static_cast<size_t>(-1);
   if (weights.empty() || pins.size() > 32 || per_um_ == std::array<double, 4>{}) {
     last_critical_ = none;
@@ -321,10 +311,10 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
   if (sink == none) {
     return;
   }
-  timing::fast::Elmore                 solver;
+  timing::fast::Elmore solver;
   std::vector<timing::fast::Wire_edge> edges(tree_.edges.size());
-  std::vector<float>                   caps(tree_.node_cap_ff.size());
-  auto                                 cost = [&] {
+  std::vector<float> caps(tree_.node_cap_ff.size());
+  auto cost = [&] {
     std::copy(tree_.node_cap_ff.begin(), tree_.node_cap_ff.end(), caps.begin());
     for (size_t i = 0; i < pin_caps_ff.size(); ++i) {
       if (i != driver_) {
@@ -333,7 +323,7 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
     }
     for (size_t i = 0; i < edges.size(); ++i) {
       const auto& e = tree_.edges[i];
-      edges[i]      = {e.from, e.to, static_cast<float>(e.resistance_ohm)};
+      edges[i] = {e.from, e.to, static_cast<float>(e.resistance_ohm)};
     }
     if (!solver.solve(caps, edges, driver_)) {
       throw std::logic_error("invalid critical-sink tree");
@@ -344,21 +334,21 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
     }
     return delay;
   };
-  double     best        = cost();
-  auto&      attachment  = tree_.edges[sink].to;  // terminal edges are first, in submission order
-  auto       best_parent = attachment;
-  const auto limit       = tree_.wire_length_um * 1.1;
+  double best = cost();
+  auto& attachment = tree_.edges[sink].to;  // terminal edges are first, in submission order
+  auto best_parent = attachment;
+  const auto limit = tree_.wire_length_um * 1.1;
   for (unsigned node = pins.size(); node < tracks_.size(); ++node) {
     attachment = node;
     update_segments(pins);
     if (tree_.wire_length_um <= limit) {
       if (const auto delay = cost(); delay < best) {
-        best        = delay;
+        best = delay;
         best_parent = node;
       }
     }
   }
-  attachment      = best_parent;
+  attachment = best_parent;
   // Shift the attachment junction along each adjacent track, keeping the same edges.
   auto best_track = tracks_[attachment];
   for (const auto& edge : tree_.edges) {
@@ -374,7 +364,7 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
       update_segments(pins);
       if (tree_.wire_length_um <= limit) {
         if (const auto delay = cost(); delay < best) {
-          best       = delay;
+          best = delay;
           best_track = trial;
         }
       }
@@ -384,15 +374,15 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
   update_segments(pins);
 }
 
-const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, size_t driver, const std::array<double, 4>& per_um,
-                                              double dbu, std::span<const float> criticality, std::span<const float> pin_caps_ff) {
+const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, size_t driver, const std::array<double, 4>& per_um, double dbu,
+                                              std::span<const float> criticality, std::span<const float> pin_caps_ff) {
   if (!pin_caps_ff.empty() && pin_caps_ff.size() != pins.size()) {
     throw std::invalid_argument("one load per Steiner terminal required");
   }
   if (driver >= pins.size() || !(dbu > 0) || !std::isfinite(dbu)) {
     throw std::invalid_argument("invalid moving Steiner tree driver or DBU");
   }
-  bool reuse        = reference_.size() == pins.size() && driver == driver_ && per_um == per_um_ && dbu == dbu_;
+  bool reuse = reference_.size() == pins.size() && driver == driver_ && per_um == per_um_ && dbu == dbu_;
   auto [xmin, ymin] = pins.front();
   auto xmax = xmin, ymax = ymin;
   for (size_t i = 0; i < pins.size(); ++i) {
@@ -409,7 +399,7 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
     ymax = std::max(ymax, y);
     if (reuse) {
       const auto [bx, by] = reference_[i];
-      reuse               = std::abs(x - bx) + std::abs(y - by) <= .1 * baseline_box_;
+      reuse = std::abs(x - bx) + std::abs(y - by) <= .1 * baseline_box_;
     }
   }
   const double box = xmax - xmin + ymax - ymin;
@@ -424,11 +414,11 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
       return tree_;
     }
   }
-  std::vector<std::pair<int, int>>           coordinates;
-  bool                                       approximate = false;
-  auto                                       tree        = build_steiner_net(pins, driver, per_um, dbu, &approximate, &coordinates);
-  std::map<int, unsigned>                    x_tracks, y_tracks;
-  std::map<std::pair<int, int>, unsigned>    terminals;
+  std::vector<std::pair<int, int>> coordinates;
+  bool approximate = false;
+  auto tree = build_steiner_net(pins, driver, per_um, dbu, &approximate, &coordinates);
+  std::map<int, unsigned> x_tracks, y_tracks;
+  std::map<std::pair<int, int>, unsigned> terminals;
   std::vector<std::pair<unsigned, unsigned>> tracks;
   tracks.reserve(coordinates.size());
   for (unsigned i = 0; i < pins.size(); ++i) {
@@ -445,15 +435,15 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
       tracks.emplace_back(x_tracks.at(x), y_tracks.at(y));
     }
   }
-  reference_       = pins;
-  tree_            = std::move(tree);
-  tracks_          = std::move(tracks);
-  baseline_box_    = box;
+  reference_ = pins;
+  tree_ = std::move(tree);
+  tracks_ = std::move(tracks);
+  baseline_box_ = box;
   baseline_length_ = tree_.wire_length_um;
-  driver_          = driver;
-  dbu_             = dbu;
-  per_um_          = per_um;
-  approximate_     = approximate;
+  driver_ = driver;
+  dbu_ = dbu;
+  per_um_ = per_um;
+  approximate_ = approximate;
   ++builds_;
   last_critical_ = static_cast<size_t>(-1);
   refine(pins, criticality, pin_caps_ff);

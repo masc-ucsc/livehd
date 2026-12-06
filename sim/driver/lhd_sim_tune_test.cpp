@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // The sim tuner's model (lhd_sim_tune) and store plumbing (lhd_tune), without
 // an engine: precedence and projection, the old-spelling renames, the per-run
@@ -46,37 +46,37 @@ const Tune_vector kL2{true, 0, livehd::sim::kTuneDefaultLiveWords, kTuneDefaultL
 // ---- a synthetic drv.bin raw run file (DESIGN §6.8) ------------------------------------
 
 struct Raw_test {
-  std::string name       = "t.a";
-  std::string status     = "pass";
-  uint64_t    sim_cycles = 1'000'000;
-  uint64_t    cpu_ns     = 400'000'000;  // 0.4 s: passes the quality gate on its own
-  uint64_t    cpu_cycles = 1'600'000'000;
-  uint64_t    instr      = 4'000'000'000;
-  double      pcore      = 1.0;
+  std::string name = "t.a";
+  std::string status = "pass";
+  uint64_t sim_cycles = 1'000'000;
+  uint64_t cpu_ns = 400'000'000;  // 0.4 s: passes the quality gate on its own
+  uint64_t cpu_cycles = 1'600'000'000;
+  uint64_t instr = 4'000'000'000;
+  double pcore = 1.0;
   std::string end_digest = "00000000000000aa";
   std::string out_digest = "00000000000000bb";
   // profile (pairs == 0: no profile object)
-  uint64_t    pairs      = 500;
-  uint64_t    quiescent  = 0;
-  uint64_t    warm       = 2048;
-  double      total_ge   = 1000;
-  double      idle_ge    = 0;     // Σ over pairs; I_s = idle_ge / (pairs * total_ge)
-  bool        exact      = true;  // the support table's `exact`
-  bool        walker     = false;
-  uint64_t    words      = 10;
-  uint64_t    idle_words = 0;
+  uint64_t pairs = 500;
+  uint64_t quiescent = 0;
+  uint64_t warm = 2048;
+  double total_ge = 1000;
+  double idle_ge = 0;  // Σ over pairs; I_s = idle_ge / (pairs * total_ge)
+  bool exact = true;   // the support table's `exact`
+  bool walker = false;
+  uint64_t words = 10;
+  uint64_t idle_words = 0;
   // The driver's `profile.weights` object. "" = every weight equal to the GE
   // idleness above (what today's driver reports for uniform classes), unless
   // `legacy`: a driver predating `weights` (only the support object).
   std::string weights;
-  bool        legacy = false;
+  bool legacy = false;
 };
 
 // The per-root fields of a synthetic raw file.
 struct Raw_root {
   std::string structure = "S1";
-  std::string codegen   = "sim.tune.dirty=off\nsim.slop_u=true\nsim.debug=false\nplan.runtime_random=false\n";
-  std::string args      = "1000";  // the `cycles` argument
+  std::string codegen = "sim.tune.dirty=off\nsim.slop_u=true\nsim.debug=false\nplan.runtime_random=false\n";
+  std::string args = "1000";  // the `cycles` argument
 };
 
 std::string json_escape_nl(std::string s) {
@@ -86,9 +86,8 @@ std::string json_escape_nl(std::string s) {
   return s;
 }
 
-std::string raw_json(const std::string& vector, const std::vector<Raw_test>& tests, std::string_view fill = "zero",
-                     uint64_t draws = 0, std::string_view codegen = "plan.runtime_random=false\n", std::string_view seed = "1",
-                     const Raw_root* root = nullptr) {
+std::string raw_json(const std::string& vector, const std::vector<Raw_test>& tests, std::string_view fill = "zero", uint64_t draws = 0,
+                     std::string_view codegen = "plan.runtime_random=false\n", std::string_view seed = "1", const Raw_root* root = nullptr) {
   Raw_root rr;
   if (root != nullptr) {
     rr = *root;
@@ -100,57 +99,32 @@ std::string raw_json(const std::string& vector, const std::vector<Raw_test>& tes
     std::string prof = "null";
     if (r.pairs > 0) {
       const std::string support
-          = r.walker
-                ? "null"
-                : std::format(R"({{"total_ge":{},"idle_ge":{},"exact":{}}})", r.total_ge, r.idle_ge, r.exact ? "true" : "false");
-      const std::string walker  = r.walker ? std::format(R"({{"words":{},"idle_words":{}}})", r.words, r.idle_words) : "null";
-      std::string       weights = r.weights;
+          = r.walker ? "null" : std::format(R"({{"total_ge":{},"idle_ge":{},"exact":{}}})", r.total_ge, r.idle_ge, r.exact ? "true" : "false");
+      const std::string walker = r.walker ? std::format(R"({{"words":{},"idle_words":{}}})", r.words, r.idle_words) : "null";
+      std::string weights = r.weights;
       if (weights.empty() && !r.legacy && !r.walker) {
         const auto one = std::format(R"({{"total":{},"idle":{}}})", r.total_ge, r.idle_ge);
-        weights        = std::format(R"({{"ge":{0},"sites":{0},"cost":{0},"cost_flat":{0}}})", one);
+        weights = std::format(R"({{"ge":{0},"sites":{0},"cost":{0},"cost_flat":{0}}})", one);
       }
-      prof = std::format(
-          R"({{"pairs":{},"quiescent_pairs":{},"stride":1000,"sample_ns":5,"warm_cycles":{},"support":{},{}"walker":{},"occ":[]}})",
-          r.pairs,
-          r.quiescent,
-          r.warm,
-          support,
-          weights.empty() ? std::string{} : std::format(R"("weights":{},)", weights),
-          walker);
+      prof = std::format(R"({{"pairs":{},"quiescent_pairs":{},"stride":1000,"sample_ns":5,"warm_cycles":{},"support":{},{}"walker":{},"occ":[]}})", r.pairs,
+                         r.quiescent, r.warm, support, weights.empty() ? std::string{} : std::format(R"("weights":{},)", weights), walker);
     }
     t += std::format(
         R"({}{{"test":"{}","status":"{}","sim_cycles":{},"init_ns":1,"sim_ns":2,"cpu_ns":{},"cpu_cycles":{},"instructions":{},"pcore_frac":{},"counters":"rusage_v6","rng_draws":0,"ckpt_taken":0,"end_digest":"{}","out_digest":"{}","profile":{}}})",
-        t.empty() ? "" : ",",
-        r.name,
-        r.status,
-        r.sim_cycles,
-        r.cpu_ns,
-        r.cpu_cycles,
-        r.instr,
-        r.pcore,
-        r.end_digest,
-        r.out_digest,
-        prof);
+        t.empty() ? "" : ",", r.name, r.status, r.sim_cycles, r.cpu_ns, r.cpu_cycles, r.instr, r.pcore, r.end_digest, r.out_digest, prof);
   }
   return std::format(
       R"({{"schema":"lhd-sim-tune-raw-1","roots":[{{"var":"dut","module":"top","vector":"{}","structure":"{}","codegen":"{}"}}],"seed":"{}","init_zero":false,"fill":"{}","baked_unknown_zero":false,"unknown_draws":{},"tb_unknown_literals":0,"selected":["t.a"],"args":{{"cycles":"{}"}},"counters":"rusage_v6","host":{{"name":"h","cpu":"c"}},"tests":[{}]}})",
-      vector,
-      rr.structure,
-      json_escape_nl(rr.codegen),
-      seed,
-      fill,
-      draws,
-      rr.args,
-      t);
+      vector, rr.structure, json_escape_nl(rr.codegen), seed, fill, draws, rr.args, t);
 }
 
 Sim_run make_run(const std::string& vector, const std::vector<Raw_test>& tests, std::string_view fill = "zero", uint64_t draws = 0,
                  std::string_view codegen = "plan.runtime_random=false\n") {
   std::string err;
-  auto        r = run_from_raw(raw_json(vector, tests, fill, draws, codegen), err);
+  auto r = run_from_raw(raw_json(vector, tests, fill, draws, codegen), err);
   EXPECT_TRUE(r.has_value()) << err;
-  r->id   = std::format("{}-{}.json", vector.size(), r->tests.size());
-  r->tb   = "TB";
+  r->id = std::format("{}-{}.json", vector.size(), r->tests.size());
+  r->tb = "TB";
   r->mode = "auto";
   return *r;
 }
@@ -158,9 +132,9 @@ Sim_run make_run(const std::string& vector, const std::vector<Raw_test>& tests, 
 // A run on an explicit structure / argument set (the livelock and edit cases).
 Sim_run make_run_at(const std::string& vector, const std::vector<Raw_test>& tests, const Raw_root& root) {
   std::string err;
-  auto        r = run_from_raw(raw_json(vector, tests, "zero", 0, "", "1", &root), err);
+  auto r = run_from_raw(raw_json(vector, tests, "zero", 0, "", "1", &root), err);
   EXPECT_TRUE(r.has_value()) << err;
-  r->tb   = "TB";
+  r->tb = "TB";
   r->mode = "auto";
   return *r;
 }
@@ -180,8 +154,8 @@ Raw_test busy_test() {
 // Feed runs into a State the way the session does (one record per run).
 void add_run(State& st, Sim_run r, std::vector<std::string>* lines = nullptr) {
   static int n = 0;
-  r.id         = std::format("run-{}", ++n);
-  auto line    = run_record(r);
+  r.id = std::format("run-{}", ++n);
+  auto line = run_record(r);
   apply_record(st, line);
   if (lines != nullptr) {
     lines->push_back(line);
@@ -190,20 +164,20 @@ void add_run(State& st, Sim_run r, std::vector<std::string>* lines = nullptr) {
 
 Context ctx(Mode m = Mode::auto_, Pins ex = {}, Pins file = {}) {
   Context cx;
-  cx.mode          = m;
+  cx.mode = m;
   cx.explicit_pins = ex;
-  cx.file_pins     = file;
-  cx.may_propose   = true;
-  cx.now           = 1000;
+  cx.file_pins = file;
+  cx.may_propose = true;
+  cx.now = 1000;
   return cx;
 }
 
 // The context after the attempt's own run (or its failure): the attempt is over.
 Context over(std::string failed = {}, Mode m = Mode::auto_) {
-  Context cx        = ctx(m);
-  cx.attempt_over   = true;
+  Context cx = ctx(m);
+  cx.attempt_over = true;
   cx.attempt_failed = std::move(failed);
-  cx.attempt_why    = cx.attempt_failed.empty() ? std::string{} : std::string{"drv.bin died"};
+  cx.attempt_why = cx.attempt_failed.empty() ? std::string{} : std::string{"drv.bin died"};
   return cx;
 }
 
@@ -253,7 +227,7 @@ TEST(SimTuneResolve, DefaultsAreTheCanonicalL1) {
 
 TEST(SimTuneResolve, StoreMovesOnlyTheDefaults) {
   const Tune_vector store{true, 0, 64, true};
-  const auto        r = resolve({}, {}, store);
+  const auto r = resolve({}, {}, store);
   EXPECT_EQ(r.v, store);
   EXPECT_EQ(r.dirty, Source::store);
   EXPECT_EQ(r.fence, Source::store);
@@ -262,8 +236,8 @@ TEST(SimTuneResolve, StoreMovesOnlyTheDefaults) {
   ex.live_words = 20;
   Pins file;
   file.live_words = 99;
-  file.llvm       = false;
-  const auto r2   = resolve(ex, file, store);
+  file.llvm = false;
+  const auto r2 = resolve(ex, file, store);
   EXPECT_EQ(r2.v.live_words, 20u);
   EXPECT_EQ(r2.live_words, Source::explicit_);
   EXPECT_FALSE(r2.v.llvm);
@@ -277,21 +251,20 @@ TEST(SimTuneResolve, StoreMovesOnlyTheDefaults) {
 // backend, so the store's copy is never a decision); slop/llvm pin as before.
 TEST(SimTuneResolve, BackendUnsetIsLlvmAutoIsSlop) {
   const Tune_vector slop_store{true, kTuneDefaultFenceRatio, 256, false};
-  for (const auto& store :
-       {std::optional<Tune_vector>{}, std::optional<Tune_vector>{kL1}, std::optional<Tune_vector>{slop_store}}) {
+  for (const auto& store : {std::optional<Tune_vector>{}, std::optional<Tune_vector>{kL1}, std::optional<Tune_vector>{slop_store}}) {
     const auto unset = resolve({}, {}, store);
     EXPECT_TRUE(unset.v.llvm);
     EXPECT_EQ(unset.backend, Source::dflt);
     Pins aut;
     aut.backend_auto = true;
-    const auto a     = resolve(aut, {}, store);
+    const auto a = resolve(aut, {}, store);
     EXPECT_FALSE(a.v.llvm);
     EXPECT_EQ(a.backend, Source::dflt);
     // a file's `auto` is the same spelling, one level down
     EXPECT_FALSE(resolve({}, aut, store).v.llvm);
     // explicit auto does not hide a file pin (it only unpins the explicit level)
     Pins file;
-    file.llvm     = true;
+    file.llvm = true;
     const auto af = resolve(aut, file, store);
     EXPECT_TRUE(af.v.llvm);
     EXPECT_EQ(af.backend, Source::file);
@@ -301,7 +274,7 @@ TEST(SimTuneResolve, BackendUnsetIsLlvmAutoIsSlop) {
     EXPECT_EQ(resolve(slop, file, store).backend, Source::explicit_);
   }
   std::string err;
-  const auto  p = pins_from_sets(
+  const auto p = pins_from_sets(
       {
           {"sim.tune.backend", "slop"},
           {"sim.tune.backend", "auto"}
@@ -333,21 +306,21 @@ TEST(SimTuneResolve, PinnedDirtyProjectsTheDefaultFence) {
   // The store's f=0 was chosen for ITS dirty=on; pinning dirty=off must not
   // inherit it (a fence without dirty gating is the measured-bad case).
   Pins ex;
-  ex.dirty     = false;
+  ex.dirty = false;
   const auto r = resolve(ex, {}, kL2);
   EXPECT_FALSE(r.v.dirty);
   EXPECT_EQ(r.v.fence, kTuneNoFences);
   EXPECT_EQ(r.fence, Source::dflt);
   // a file pinning dirty=on over a d=off store: the fence follows dirty -> 16
   Pins file;
-  file.dirty    = true;
+  file.dirty = true;
   const auto r2 = resolve({}, file, kL0);
   EXPECT_EQ(r2.v, kL1);
   EXPECT_EQ(r2.dirty, Source::file);
   EXPECT_EQ(r2.fence, Source::dflt);
   // an explicit fence stays whatever dirty does
   Pins ex2;
-  ex2.fence     = kTuneNoFences;
+  ex2.fence = kTuneNoFences;
   const auto r3 = resolve(ex2, {}, kL1);
   EXPECT_TRUE(r3.v.dirty);
   EXPECT_EQ(r3.v.fence, kTuneNoFences);
@@ -356,7 +329,7 @@ TEST(SimTuneResolve, PinnedDirtyProjectsTheDefaultFence) {
 
 TEST(SimTuneResolve, PinsFromSetsLastWinsAndAutoUnpins) {
   std::string err;
-  auto        p = pins_from_sets(
+  auto p = pins_from_sets(
       {
           {     "sim.tune.dirty",   "on"},
           {            "sim.vcd",    "1"},
@@ -412,11 +385,11 @@ TEST(SimTuneRename, CopyPasteableTranslations) {
 // ---- per-run statistics ---------------------------------------------------------------------
 
 TEST(SimTuneStats, SupportIdlenessAndQualityGate) {
-  Raw_test a      = idle_test(0.8);
-  a.quiescent     = 50;
-  Raw_test b      = idle_test(0.4);
-  b.name          = "t.b";
-  b.sim_cycles    = 3'000'000;
+  Raw_test a = idle_test(0.8);
+  a.quiescent = 50;
+  Raw_test b = idle_test(0.4);
+  b.name = "t.b";
+  b.sim_cycles = 3'000'000;
   const Sim_run r = make_run(kL0.tv1(), {a, b});
   EXPECT_EQ(r.vector, kL0.tv1());
   EXPECT_EQ(r.structure, "S1");
@@ -432,19 +405,19 @@ TEST(SimTuneStats, SupportIdlenessAndQualityGate) {
   EXPECT_TRUE(r.stats.qualifies);
 
   Raw_test small = idle_test();
-  small.pairs    = 10;  // < 64 pairs
-  small.idle_ge  = 0.8 * 10 * small.total_ge;
+  small.pairs = 10;  // < 64 pairs
+  small.idle_ge = 0.8 * 10 * small.total_ge;
   EXPECT_FALSE(make_run(kL0.tv1(), {small}).stats.qualifies);
   Raw_test quick = idle_test();
-  quick.cpu_ns   = 50'000'000;  // 50 ms < 0.2 s
+  quick.cpu_ns = 50'000'000;  // 50 ms < 0.2 s
   EXPECT_FALSE(make_run(kL0.tv1(), {quick}).stats.qualifies);
 }
 
 TEST(SimTuneStats, WalkerFallbackAndErrors) {
   Raw_test w;
-  w.walker        = true;
-  w.words         = 10;
-  w.idle_words    = 500 * 10 * 6 / 10;  // 60% of the words unchanged
+  w.walker = true;
+  w.words = 10;
+  w.idle_words = 500 * 10 * 6 / 10;  // 60% of the words unchanged
   const Sim_run r = make_run(kL0.tv1(), {w});
   EXPECT_FALSE(r.stats.support);
   EXPECT_NEAR(r.stats.I_s, 0.6, 1e-9);
@@ -458,7 +431,7 @@ TEST(SimTuneStats, WalkerFallbackAndErrors) {
 
 TEST(SimTuneStats, RecordRoundTrip) {
   const Sim_run r = make_run(kL1.tv1(), {idle_test(0.9)});
-  State         st;
+  State st;
   apply_record(st, run_record(r));
   ASSERT_EQ(st.runs.size(), 1u);
   const auto& b = st.runs.front();
@@ -477,17 +450,14 @@ TEST(SimTuneStats, SupportWeightVariants) {
     // pairs = 500 and every total = 100: idle = I * 500 * 100
     return std::format(
         R"({{"ge":{{"total":100,"idle":{}}},"sites":{{"total":100,"idle":{}}},"cost":{{"total":100,"idle":{}}},"cost_flat":{{"total":100,"idle":{}}}}})",
-        ge * 50'000,
-        sites * 50'000,
-        cost * 50'000,
-        cost_flat * 50'000);
+        ge * 50'000, sites * 50'000, cost * 50'000, cost_flat * 50'000);
   };
-  Raw_test a   = idle_test(0.2);  // the legacy support object says 0.2 ...
-  a.weights    = weights(0.2, 0.4, 0.6, 0.8);
-  Raw_test b   = idle_test(0.2);
-  b.name       = "t.b";
+  Raw_test a = idle_test(0.2);  // the legacy support object says 0.2 ...
+  a.weights = weights(0.2, 0.4, 0.6, 0.8);
+  Raw_test b = idle_test(0.2);
+  b.name = "t.b";
   b.sim_cycles = 3'000'000;
-  b.weights    = weights(0.2, 0.0, 0.2, 0.4);
+  b.weights = weights(0.2, 0.0, 0.2, 0.4);
   const auto r = make_run(kL0.tv1(), {a, b});
   ASSERT_TRUE(r.stats.valid);
   EXPECT_EQ(cm1::kSupportWeight, "cost_flat");
@@ -510,9 +480,9 @@ TEST(SimTuneStats, SupportWeightVariants) {
   // the envelope's stats carry them too
   Envelope e;
   e.applied = resolve({}, {}, std::nullopt);
-  e.stats   = r.stats;
+  e.stats = r.stats;
   rapidjson::Document d;
-  const auto          j = envelope_json(e);
+  const auto j = envelope_json(e);
   d.Parse(j.c_str());
   ASSERT_FALSE(d.HasParseError()) << j;
   EXPECT_NEAR(d["stats"]["I_cost_flat"].GetDouble(), r.stats.I_s, 1e-4);
@@ -521,8 +491,8 @@ TEST(SimTuneStats, SupportWeightVariants) {
 
   // a driver predating `weights`: I_s is the support table's GE idleness
   Raw_test legacy = idle_test(0.7);
-  legacy.legacy   = true;
-  const auto old  = make_run(kL0.tv1(), {legacy});
+  legacy.legacy = true;
+  const auto old = make_run(kL0.tv1(), {legacy});
   EXPECT_EQ(old.stats.weight, "ge");
   EXPECT_NEAR(old.stats.I_s, 0.7, 1e-9);
   ASSERT_TRUE(old.stats.I_ge.has_value());
@@ -536,10 +506,9 @@ TEST(SimTuneStats, SupportFlagFollowsTheTablesActuallyUsed) {
   for (const bool exact : {true, false}) {
     Raw_test t = idle_test(0.0);
     t.total_ge = 0;  // every class is wiring: no GE at all
-    t.idle_ge  = 0;
-    t.exact    = exact;
-    t.weights
-        = R"({"ge":{"total":0,"idle":0},"sites":{"total":2,"idle":800},"cost":{"total":2,"idle":800},"cost_flat":{"total":2,"idle":800}})";
+    t.idle_ge = 0;
+    t.exact = exact;
+    t.weights = R"({"ge":{"total":0,"idle":0},"sites":{"total":2,"idle":800},"cost":{"total":2,"idle":800},"cost_flat":{"total":2,"idle":800}})";
     const auto r = make_run(kL0.tv1(), {t});
     ASSERT_TRUE(r.stats.valid);
     EXPECT_EQ(r.stats.weight, "cost_flat");
@@ -550,8 +519,8 @@ TEST(SimTuneStats, SupportFlagFollowsTheTablesActuallyUsed) {
   }
   // the walker is still not support
   Raw_test w;
-  w.walker      = true;
-  w.idle_words  = 500 * 10 / 2;
+  w.walker = true;
+  w.idle_words = 500 * 10 / 2;
   const auto rw = make_run(kL0.tv1(), {w});
   EXPECT_FALSE(rw.stats.support);
   EXPECT_FALSE(rw.stats.exact);
@@ -562,14 +531,14 @@ TEST(SimTuneStats, SupportFlagFollowsTheTablesActuallyUsed) {
 // outside the tune vector never judge each other; the vector lines are ignored.
 TEST(SimTuneStats, CodegenDigestGatesComparability) {
   Raw_root base;
-  base.codegen   = "sim.tune.dirty=off\nsim.tune.fence=none\nsim.slop_u=true\nsim.debug=false\nplan.runtime_random=false\n";
+  base.codegen = "sim.tune.dirty=off\nsim.tune.fence=none\nsim.slop_u=true\nsim.debug=false\nplan.runtime_random=false\n";
   Raw_root trial = base;
-  trial.codegen  = "sim.tune.dirty=on\nsim.tune.fence=16\nsim.slop_u=true\nsim.debug=false\nplan.runtime_random=false\n";
+  trial.codegen = "sim.tune.dirty=on\nsim.tune.fence=16\nsim.slop_u=true\nsim.debug=false\nplan.runtime_random=false\n";
   Raw_root debug = base;
-  debug.codegen  = "sim.tune.dirty=on\nsim.tune.fence=16\nsim.slop_u=true\nsim.debug=true\nplan.runtime_random=false\n";
-  const auto b   = make_run_at(kL0.tv1(), {idle_test(0.8)}, base);
-  const auto t   = make_run_at(kL1.tv1(), {idle_test(0.8)}, trial);
-  const auto x   = make_run_at(kL1.tv1(), {idle_test(0.8)}, debug);
+  debug.codegen = "sim.tune.dirty=on\nsim.tune.fence=16\nsim.slop_u=true\nsim.debug=true\nplan.runtime_random=false\n";
+  const auto b = make_run_at(kL0.tv1(), {idle_test(0.8)}, base);
+  const auto t = make_run_at(kL1.tv1(), {idle_test(0.8)}, trial);
+  const auto x = make_run_at(kL1.tv1(), {idle_test(0.8)}, debug);
   EXPECT_FALSE(b.codegen.empty());
   EXPECT_EQ(b.codegen, t.codegen);
   EXPECT_TRUE(comparable(b, t));
@@ -583,13 +552,13 @@ TEST(SimTuneStats, CodegenDigestGatesComparability) {
 
 TEST(SimTuneStats, TrialGateIsLooserThanTheBaselineGate) {
   Raw_test fast = idle_test();
-  fast.cpu_ns   = 30'000'000;  // 30 ms
-  fast.pairs    = 10;          // few pairs: a stats concern, not a verdict one
-  fast.idle_ge  = 0.8 * 10 * fast.total_ge;
-  const auto r  = make_run(kL1.tv1(), {fast});
+  fast.cpu_ns = 30'000'000;  // 30 ms
+  fast.pairs = 10;           // few pairs: a stats concern, not a verdict one
+  fast.idle_ge = 0.8 * 10 * fast.total_ge;
+  const auto r = make_run(kL1.tv1(), {fast});
   EXPECT_FALSE(r.stats.qualifies);
   EXPECT_TRUE(r.stats.judgeable);
-  Raw_test short_run   = idle_test();
+  Raw_test short_run = idle_test();
   short_run.sim_cycles = 8'000;  // < 10^4 post-warm-up cycles
   EXPECT_FALSE(make_run(kL1.tv1(), {short_run}).stats.judgeable);
   EXPECT_EQ(r.stats.postwarm, 1'000'000u - 2048u);
@@ -666,7 +635,7 @@ TEST(SimTuneLadder, PinnedLeversNeverMove) {
   State def;
   add_run(def, make_run(kL1.tv1(), {busy_test()}));
   Pins on;
-  on.dirty      = true;
+  on.dirty = true;
   const auto p0 = propose(def, ctx(Mode::auto_, on));
   EXPECT_FALSE(p0.to.has_value());
   EXPECT_EQ(p0.converge_reason, "pinned");
@@ -675,13 +644,13 @@ TEST(SimTuneLadder, PinnedLeversNeverMove) {
   seed_l0(st);
   add_run(st, make_run(kL0.tv1(), {idle_test(0.8)}));
   Pins ex;
-  ex.dirty     = false;
+  ex.dirty = false;
   const auto p = propose(st, ctx(Mode::auto_, ex));
   EXPECT_FALSE(p.to.has_value());
   EXPECT_EQ(p.converge_reason, "pinned");
   // a pinned co-moving knob keeps its value: L1 moves dirty only
   Pins ex2;
-  ex2.fence     = kTuneNoFences;
+  ex2.fence = kTuneNoFences;
   const auto p2 = propose(st, ctx(Mode::auto_, ex2));
   ASSERT_TRUE(p2.to.has_value());
   EXPECT_TRUE(p2.to->dirty);
@@ -690,7 +659,7 @@ TEST(SimTuneLadder, PinnedLeversNeverMove) {
   // be a run of the vector the pins resolve to)
   Pins file;
   file.live_words = 20;
-  file.llvm       = false;
+  file.llvm = false;
   EXPECT_FALSE(propose(st, ctx(Mode::auto_, {}, file)).to.has_value());  // no run of lw=20 be=slop yet
   add_run(st, make_run(Tune_vector{false, kTuneNoFences, 20, false}.tv1(), {idle_test(0.8)}));
   const auto p3 = propose(st, ctx(Mode::auto_, {}, file));
@@ -727,10 +696,10 @@ TEST(SimTuneLadder, PayoffGateAppliesToAutoOnly) {
   State st;
   seed_l0(st);
   Raw_test t = idle_test(0.55);  // below the outright-pass idleness
-  t.cpu_ns   = 250'000'000;      // 250 ms
-  Sim_run r  = make_run(kL0.tv1(), {t});
+  t.cpu_ns = 250'000'000;        // 250 ms
+  Sim_run r = make_run(kL0.tv1(), {t});
   r.setup_ms = 50'000;  // a 50 s root rebuild
-  r.regen    = true;
+  r.regen = true;
   add_run(st, r);
   EXPECT_NEAR(econ_rebuild_ms(st), 50'000, 1e-9);
   const auto p = propose(st, ctx(Mode::auto_));
@@ -751,11 +720,11 @@ TEST(SimTuneLadder, PayoffGateAppliesToAutoOnly) {
   // The descent from the default predicts 1 - I_s: busy but not the LFSR
   // regime (I_s = 0.4) fails against a 50 s rebuild (0.6 * 250 ms * 20 =
   // 3000 ms), passes against a 1 s one, and `on` always trials.
-  Raw_test b  = idle_test(0.4);
-  b.cpu_ns    = 250'000'000;
-  Sim_run  rd = make_run(kL1.tv1(), {b});
+  Raw_test b = idle_test(0.4);
+  b.cpu_ns = 250'000'000;
+  Sim_run rd = make_run(kL1.tv1(), {b});
   rd.setup_ms = 50'000;
-  rd.regen    = true;
+  rd.regen = true;
   State down;
   add_run(down, rd);
   const auto d = propose(down, ctx(Mode::auto_));
@@ -769,10 +738,10 @@ TEST(SimTuneLadder, PayoffGateAppliesToAutoOnly) {
   EXPECT_TRUE(propose(down_cheap, ctx(Mode::auto_)).to.has_value());
   // the LFSR regime passes outright, whatever the rebuild costs
   Raw_test lfsr = busy_test();
-  lfsr.cpu_ns   = 250'000'000;
-  Sim_run rl    = make_run(kL1.tv1(), {lfsr});
-  rl.setup_ms   = 50'000;
-  rl.regen      = true;
+  lfsr.cpu_ns = 250'000'000;
+  Sim_run rl = make_run(kL1.tv1(), {lfsr});
+  rl.setup_ms = 50'000;
+  rl.regen = true;
   State lfsr_st;
   add_run(lfsr_st, rl);
   const auto l = propose(lfsr_st, ctx(Mode::auto_));
@@ -783,7 +752,7 @@ TEST(SimTuneLadder, PayoffGateAppliesToAutoOnly) {
 
 TEST(SimTuneLadder, SmokeOnlyConvergesAfterThreeRuns) {
   Raw_test small = idle_test();
-  small.cpu_ns   = 1'000'000;
+  small.cpu_ns = 1'000'000;
   State st;
   seed_l0(st);
   add_run(st, make_run(kL0.tv1(), {small}));
@@ -801,10 +770,7 @@ std::string cost_flat_weights(double I) {
   // pairs = 500, every total = 100
   return std::format(
       R"({{"ge":{{"total":100,"idle":{}}},"sites":{{"total":100,"idle":{}}},"cost":{{"total":100,"idle":{}}},"cost_flat":{{"total":100,"idle":{}}}}})",
-      0.99 * 50'000,
-      0.99 * 50'000,
-      0.99 * 50'000,
-      I * 50'000);
+      0.99 * 50'000, 0.99 * 50'000, 0.99 * 50'000, I * 50'000);
 }
 
 TEST(SimTuneLadder, WindowAveragesOnlyThisModelsWeight) {
@@ -813,8 +779,8 @@ TEST(SimTuneLadder, WindowAveragesOnlyThisModelsWeight) {
   State st;
   seed_l0(st);
   for (int i = 0; i < 3; ++i) {
-    Raw_test lt       = idle_test(0.99);
-    lt.legacy         = true;
+    Raw_test lt = idle_test(0.99);
+    lt.legacy = true;
     const auto legacy = make_run(kL0.tv1(), {lt});
     ASSERT_EQ(legacy.stats.weight, "ge");
     ASSERT_FALSE(legacy.stats.I_cost_flat.has_value());
@@ -826,7 +792,7 @@ TEST(SimTuneLadder, WindowAveragesOnlyThisModelsWeight) {
   EXPECT_TRUE(propose(st, ctx()).converge_reason.empty());
   // One run under cost_flat, busy (0.30; GE says 0.99): only it counts.
   Raw_test t = idle_test(0.99);
-  t.weights  = cost_flat_weights(0.30);
+  t.weights = cost_flat_weights(0.30);
   add_run(st, make_run(kL0.tv1(), {t}));
   const auto win = ladder_window(st, "S1");
   ASSERT_EQ(win.size(), 1u);
@@ -847,15 +813,15 @@ TEST(SimTuneLadder, WindowAveragesOnlyThisModelsWeight) {
   // A record that names the model's weight but predates the variant fields
   // (and the walker's) still counts; one with no `weight` at all is GE.
   Stats s;
-  s.valid  = true;
-  s.I_s    = 0.6;
+  s.valid = true;
+  s.I_s = 0.6;
   s.weight = "cost_flat";
   EXPECT_EQ(ladder_I(s), std::optional<double>{0.6});
   s.weight = "walker";
   EXPECT_EQ(ladder_I(s), std::optional<double>{0.6});
   s.weight.clear();
   EXPECT_FALSE(ladder_I(s).has_value());
-  s.weight      = "ge";
+  s.weight = "ge";
   s.I_cost_flat = 0.4;  // the stored variant wins over I_s
   EXPECT_EQ(ladder_I(s), std::optional<double>{0.4});
 }
@@ -866,7 +832,7 @@ TEST(SimTuneLadder, DescentReadsOnlyThisModelsWeight) {
   // here busy, although its GE idleness reads 0.99.
   const auto run_of = [](bool legacy) {
     Raw_test t = legacy ? busy_test() : idle_test(0.99);  // the GE idleness: 0.02 or 0.99
-    t.legacy   = legacy;
+    t.legacy = legacy;
     if (!legacy) {
       t.weights = cost_flat_weights(0.02);
     }
@@ -908,18 +874,18 @@ TEST(SimTuneLadder, DescentToL0UnderAutoAndOn) {
 // ---- verdict ------------------------------------------------------------------------------
 
 Sim_run trial_run(double cost_ratio, double instr_ratio, std::string_view end = "00000000000000aa", double pcore = 1.0) {
-  Raw_test t   = idle_test(0.8);
+  Raw_test t = idle_test(0.8);
   t.cpu_cycles = static_cast<uint64_t>(1'600'000'000 * cost_ratio);
-  t.cpu_ns     = static_cast<uint64_t>(400'000'000 * cost_ratio);
-  t.instr      = static_cast<uint64_t>(4'000'000'000 * instr_ratio);
+  t.cpu_ns = static_cast<uint64_t>(400'000'000 * cost_ratio);
+  t.instr = static_cast<uint64_t>(4'000'000'000 * instr_ratio);
   t.end_digest = std::string{end};
-  t.pcore      = pcore;
+  t.pcore = pcore;
   return make_run(kL1.tv1(), {t});
 }
 
 TEST(SimTuneVerdict, OracleThenSpeed) {
   const Sim_run base = make_run(kL0.tv1(), {idle_test(0.8)});
-  auto          v    = judge(trial_run(0.6, 0.6), base);
+  auto v = judge(trial_run(0.6, 0.6), base);
   EXPECT_EQ(v.result, "accepted");
   EXPECT_EQ(v.oracle, "equal");
   EXPECT_NEAR(v.rho, 0.6, 1e-6);
@@ -937,19 +903,19 @@ TEST(SimTuneVerdict, OracleThenSpeed) {
 }
 
 TEST(SimTuneVerdict, RandomFillSkipsTheOracleOnlyWithDraws) {
-  Raw_test      b     = idle_test(0.8);
-  const Sim_run base  = make_run(kL0.tv1(), {b}, "random", 3);
-  Raw_test      t     = idle_test(0.8);
-  t.end_digest        = "0000000000000fff";  // a different `?` draw: legal nondeterminism
-  t.cpu_cycles        = 800'000'000;
-  t.cpu_ns            = 200'000'000;
-  t.instr             = 2'000'000'000;
+  Raw_test b = idle_test(0.8);
+  const Sim_run base = make_run(kL0.tv1(), {b}, "random", 3);
+  Raw_test t = idle_test(0.8);
+  t.end_digest = "0000000000000fff";  // a different `?` draw: legal nondeterminism
+  t.cpu_cycles = 800'000'000;
+  t.cpu_ns = 200'000'000;
+  t.instr = 2'000'000'000;
   const Sim_run trial = make_run(kL1.tv1(), {t}, "random", 3);
-  const auto    v     = judge(trial, base);
+  const auto v = judge(trial, base);
   EXPECT_EQ(v.oracle, "skipped(random-fill)");
   EXPECT_EQ(v.result, "accepted");
   // random fill that drew nothing keeps the exact check
-  const Sim_run base0  = make_run(kL0.tv1(), {b}, "random", 0);
+  const Sim_run base0 = make_run(kL0.tv1(), {b}, "random", 0);
   const Sim_run trial0 = make_run(kL1.tv1(), {t}, "random", 0);
   EXPECT_EQ(judge(trial0, base0).result, "divergence");
 }
@@ -957,7 +923,7 @@ TEST(SimTuneVerdict, RandomFillSkipsTheOracleOnlyWithDraws) {
 TEST(SimTuneVerdict, InstructionsDecideOnCoreNoiseOrDisagreement) {
   const Sim_run base = make_run(kL0.tv1(), {idle_test(0.8)});
   // cycles say 0.5 but the run sat on E-cores: instructions (0.97) decide
-  auto          v    = judge(trial_run(0.5, 0.97, "00000000000000aa", 0.5), base);
+  auto v = judge(trial_run(0.5, 0.97, "00000000000000aa", 0.5), base);
   EXPECT_TRUE(v.decided_on_i);
   EXPECT_EQ(v.result, "rejected");
   // cycles and instructions disagree by > 0.2: instructions decide
@@ -975,25 +941,25 @@ TEST(SimTuneVerdict, BaselineMustBeComparable) {
   State st;
   add_run(st, make_run(kL0.tv1(), {idle_test(0.8)}));
   Sim_run other_seed = make_run(kL0.tv1(), {idle_test(0.8)});
-  other_seed.seed    = "99";
+  other_seed.seed = "99";
   add_run(st, other_seed);
   add_run(st, trial_run(0.6, 0.6));
   const Sim_run* base = find_baseline(st, kL0.tv1(), st.runs.back());
   ASSERT_NE(base, nullptr);
   EXPECT_EQ(base->seed, "1");  // the most recent COMPARABLE one, not the newest
   Sim_run tb = st.runs.back();
-  tb.tb      = "another testbench";
+  tb.tb = "another testbench";
   EXPECT_EQ(find_baseline(st, kL0.tv1(), tb), nullptr);
 }
 
 // ---- decide(): the whole loop over a replayed store -----------------------------------------
 
 TEST(SimTuneDecide, ConvergesIdleToDirtyOnWithinThreeRuns) {
-  State                    st;
+  State st;
   std::vector<std::string> lines;
   seed_l0(st, &lines);
   // One `lhd sim`: its setup applies a pending trial (an attempt), then the run.
-  const auto               step = [&](Sim_run r, Mode m = Mode::auto_) {
+  const auto step = [&](Sim_run r, Mode m = Mode::auto_) {
     const bool attempt = st.trial.has_value();
     if (attempt) {
       apply_attempt(st, &lines);
@@ -1017,11 +983,11 @@ TEST(SimTuneDecide, ConvergesIdleToDirtyOnWithinThreeRuns) {
   ASSERT_TRUE(o2.proposed.has_value());
   EXPECT_EQ(o2.proposed->to, kL2.tv1());
   // run 3: L2 is no better -> rejected (banned), incumbent stays L1, converged
-  Raw_test t3   = idle_test(0.9);
+  Raw_test t3 = idle_test(0.9);
   t3.cpu_cycles = static_cast<uint64_t>(1'600'000'000 * 0.59);
-  t3.cpu_ns     = static_cast<uint64_t>(400'000'000 * 0.59);
-  t3.instr      = static_cast<uint64_t>(4'000'000'000 * 0.59);
-  auto o3       = step(make_run(kL2.tv1(), {t3}));
+  t3.cpu_ns = static_cast<uint64_t>(400'000'000 * 0.59);
+  t3.instr = static_cast<uint64_t>(4'000'000'000 * 0.59);
+  auto o3 = step(make_run(kL2.tv1(), {t3}));
   ASSERT_TRUE(o3.verdict.has_value());
   EXPECT_EQ(o3.verdict->result, "rejected");
   EXPECT_EQ(st.incumbent, std::optional<Tune_vector>{kL1});
@@ -1038,7 +1004,7 @@ TEST(SimTuneDecide, ConvergesIdleToDirtyOnWithinThreeRuns) {
 }
 
 TEST(SimTuneDecide, LfsrDescendsFromTheDefaultWithOneTrial) {
-  State                    st;
+  State st;
   std::vector<std::string> lines;
   // run 1: the default L1 on an always-toggling design -> trial L0 pending
   add_run(st, make_run(kL1.tv1(), {busy_test()}), &lines);
@@ -1048,10 +1014,10 @@ TEST(SimTuneDecide, LfsrDescendsFromTheDefaultWithOneTrial) {
   EXPECT_EQ(o1.proposed->to, kL0.tv1());
   // run 2: L0 is 40% cheaper with the same digests -> accepted, converged busy
   apply_attempt(st, &lines);
-  Raw_test t   = busy_test();
+  Raw_test t = busy_test();
   t.cpu_cycles = static_cast<uint64_t>(1'600'000'000 * 0.6);
-  t.cpu_ns     = static_cast<uint64_t>(400'000'000 * 0.6);
-  t.instr      = static_cast<uint64_t>(4'000'000'000 * 0.6);
+  t.cpu_ns = static_cast<uint64_t>(400'000'000 * 0.6);
+  t.instr = static_cast<uint64_t>(4'000'000'000 * 0.6);
   add_run(st, make_run(kL0.tv1(), {t}), &lines);
   const auto o2 = decide(st, over());
   append(lines, o2);
@@ -1106,11 +1072,11 @@ TEST(SimTuneDecide, APendingTrialWaitsForItsAttempt) {
 // same decide(), re-proposed only after a fresh incumbent run, and `auto`
 // converges after kMaxTrialAttempts attempts.
 TEST(SimTuneDecide, IncomparableTrialsConvergeInsteadOfLooping) {
-  State                    st;
+  State st;
   std::vector<std::string> lines;
   seed_l0(st, &lines);
-  int                      arg  = 1000;
-  const auto               next = [&](const Tune_vector& v) {
+  int arg = 1000;
+  const auto next = [&](const Tune_vector& v) {
     Raw_root root;
     root.args = std::to_string(arg++);  // a different --arg every run
     Sim_run r = make_run_at(v.tv1(), {idle_test(0.9)}, root);
@@ -1166,7 +1132,7 @@ TEST(SimTuneDecide, IncomparableTrialsConvergeInsteadOfLooping) {
 // as run-failed (not banned on the first hit), and a second failure on the
 // same structure bans it; auto converges.
 TEST(SimTuneDecide, CrashingTrialIsBannedAfterRepeatedFailures) {
-  State                    st;
+  State st;
   std::vector<std::string> lines;
   seed_l0(st, &lines);
   add_run(st, make_run(kL0.tv1(), {idle_test(0.9)}), &lines);
@@ -1283,10 +1249,10 @@ TEST(SimTuneDecide, ShortDivergingTrialIsADivergence) {
   // a failing test status diverges as well (digests aside)
   State fail;
   setup(fail);
-  Raw_test ft   = idle_test(0.8);
-  ft.status     = "fail";
+  Raw_test ft = idle_test(0.8);
+  ft.status = "fail";
   ft.sim_cycles = 20'000;  // the test stopped early
-  ft.cpu_ns     = 5'000'000;
+  ft.cpu_ns = 5'000'000;
   const auto fr = make_run(kL1.tv1(), {ft});
   ASSERT_FALSE(fr.stats.judgeable);
   add_run(fail, fr);
@@ -1314,10 +1280,10 @@ TEST(SimTuneDecide, UnchargedClosureKeepsTheBudget) {
   add_run(st, make_run(kL0.tv1(), {idle_test(0.9)}));
   (void)decide(st, ctx());
   apply_attempt(st);
-  Context cx         = over();
+  Context cx = over();
   cx.attempt_charged = false;
-  cx.attempt_why     = "stale: this setup will not profile the trial";
-  const auto out     = decide(st, cx);
+  cx.attempt_why = "stale: this setup will not profile the trial";
+  const auto out = decide(st, cx);
   ASSERT_TRUE(out.verdict.has_value());
   EXPECT_EQ(out.verdict->result, "abandoned");
   EXPECT_FALSE(out.verdict->charged);
@@ -1338,11 +1304,11 @@ TEST(SimTuneDecide, UnchargedClosureKeepsTheBudget) {
 // its own attempts get the same budget -- and then converges `exhausted`
 // itself instead of re-applying an incomparable trial every other run forever.
 TEST(SimTuneDecide, OnReopensAnExhaustedVectorOnceThenConverges) {
-  State                    st;
+  State st;
   std::vector<std::string> lines;
   seed_l0(st, &lines);
-  int                      arg    = 1000;
-  const auto               run_of = [&](const Tune_vector& v) {
+  int arg = 1000;
+  const auto run_of = [&](const Tune_vector& v) {
     Raw_root root;
     root.args = std::to_string(arg++);  // a different --arg every run: never comparable
     add_run(st, make_run_at(v.tv1(), {idle_test(0.9)}, root), &lines);
@@ -1407,7 +1373,7 @@ TEST(SimTuneDecide, OnReopensAnExhaustedVectorOnceThenConverges) {
 TEST(SimTuneDecide, OnAloneConvergesOnIncomparableTrials) {
   State st;
   seed_l0(st);
-  int   arg = 5000;
+  int arg = 5000;
   for (int i = 0; i < 20 && !(st.converged && !st.trial); ++i) {
     Raw_root root;
     root.args = std::to_string(arg++);
@@ -1472,7 +1438,7 @@ TEST(SimTuneDecide, DivergenceBansTheVector) {
 // ---- the store ------------------------------------------------------------------------------
 
 TEST(SimTuneStore, PartialTrailingLineIsDroppedAndTruncated) {
-  const auto dir  = tmp_dir("partial");
+  const auto dir = tmp_dir("partial");
   const auto path = dir + "/tune.jsonl";
   const auto good = decision_record(kL1, true, "busy", 1);
   {
@@ -1493,7 +1459,7 @@ TEST(SimTuneStore, PartialTrailingLineIsDroppedAndTruncated) {
 }
 
 TEST(SimTuneStore, ForeignSchemaIsSetAside) {
-  const auto dir  = tmp_dir("foreign");
+  const auto dir = tmp_dir("foreign");
   const auto path = dir + "/tune.jsonl";
   {
     std::ofstream f(path);
@@ -1509,7 +1475,7 @@ TEST(SimTuneStore, ForeignSchemaIsSetAside) {
 
 // An observation run reads the decision without the lock: it must change nothing.
 TEST(SimTuneStore, ReadOnlyLoadChangesNothing) {
-  const auto dir  = tmp_dir("readonly");
+  const auto dir = tmp_dir("readonly");
   const auto path = dir + "/tune.jsonl";
   const auto body = decision_record(kL1, true, "busy", 1) + "\n" + R"({"schema":"lhd-sim-tune-1","kind":"run","id":"x)";
   {
@@ -1534,7 +1500,7 @@ TEST(SimTuneStore, CompactionKeepsTheNewestRunsAndDecision) {
   std::vector<std::string> lines;
   for (size_t i = 0; i < cm1::kKeepRuns + 10; ++i) {
     Sim_run r = make_run(kL0.tv1(), {busy_test()});
-    r.id      = std::format("r{}", i);
+    r.id = std::format("r{}", i);
     lines.push_back(run_record(r));
     if (i % 7 == 0) {
       lines.push_back(decision_record(kL0, true, i < 20 ? "smoke-only" : "busy", static_cast<int64_t>(i)));
@@ -1542,7 +1508,7 @@ TEST(SimTuneStore, CompactionKeepsTheNewestRunsAndDecision) {
   }
   lines.push_back(R"({"schema":"lhd-sim-tune-1","kind":"from-a-newer-lhd"})");
   const auto kept = compact(lines);
-  const auto st   = replay(kept);
+  const auto st = replay(kept);
   EXPECT_EQ(st.runs.size(), cm1::kKeepRuns);
   EXPECT_EQ(st.runs.back().id, std::format("r{}", cm1::kKeepRuns + 9));  // the NEWEST runs survive
   EXPECT_EQ(st.incumbent, std::optional<Tune_vector>{kL0});
@@ -1559,32 +1525,31 @@ TEST(SimTuneStore, CompactionKeepsTheNewestRunsAndDecision) {
 // replay keeps the incumbent, the bans, the flip count, the budgets that still
 // apply and the pending trial.
 TEST(SimTuneStore, CompactionBoundsNonRunHistory) {
-  State                    st;
+  State st;
   std::vector<std::string> lines;
-  const auto               push = [&](std::string line) {
+  const auto push = [&](std::string line) {
     apply_record(st, line);
     lines.push_back(std::move(line));
   };
   const auto run = [&](const Tune_vector& v, const std::string& structure, int arg) {
     Raw_root root;
     root.structure = structure;
-    root.args      = std::to_string(arg);
-    Sim_run r      = make_run_at(v.tv1(), {idle_test(0.9)}, root);
-    r.id           = std::format("r{}", lines.size());
+    root.args = std::to_string(arg);
+    Sim_run r = make_run_at(v.tv1(), {idle_test(0.9)}, root);
+    r.id = std::format("r{}", lines.size());
     push(run_record(r));
   };
   const auto trial_of = [&](const Tune_vector& to) {
     Trial t;
     t.from = st.incumbent.value_or(kL0).tv1();
-    t.to   = to.tv1();
+    t.to = to.tv1();
     t.step = "L1";
     push(trial_record(t));
   };
   const auto verdict_of = [&](std::string result, const std::string& structure, Mode m, bool charged = true) {
     ASSERT_TRUE(st.trial.has_value());
     push(attempt_record(*st.trial, 1, m));
-    for (auto& line :
-         close_trial(st, Verdict{.result = std::move(result), .oracle = "none", .structure = structure, .charged = charged}, 1)) {
+    for (auto& line : close_trial(st, Verdict{.result = std::move(result), .oracle = "none", .structure = structure, .charged = charged}, 1)) {
       lines.push_back(std::move(line));
     }
   };
@@ -1618,9 +1583,9 @@ TEST(SimTuneStore, CompactionBoundsNonRunHistory) {
   push(attempt_record(*st.trial, 9, Mode::on));
   ASSERT_GT(lines.size(), 2000u);
 
-  const auto kept    = compact(lines);
-  const auto re      = replay(kept);
-  size_t     non_run = 0;
+  const auto kept = compact(lines);
+  const auto re = replay(kept);
+  size_t non_run = 0;
   for (const auto& l : kept) {
     non_run += l.find(R"("kind":"run")") == std::string::npos ? 1 : 0;
   }
@@ -1651,9 +1616,9 @@ TEST(SimTuneStore, CompactionBoundsNonRunHistory) {
 }
 
 TEST(SimTuneStore, LockCloneAndSwap) {
-  const auto           dir = tmp_dir("tree");
+  const auto dir = tmp_dir("tree");
   lhd::tune::File_lock lk;
-  std::string          why;
+  std::string why;
   ASSERT_TRUE(lk.open(dir + "/.lhd_sim.lock", why)) << why;
   EXPECT_TRUE(lk.exclusive(""));
   EXPECT_TRUE(lk.shared());
@@ -1683,16 +1648,16 @@ TEST(SimTuneFile, ExportImportRoundTrip) {
   Provenance p;
   p.structure = "S1";
   p.converged = true;
-  p.created   = lhd::tune::iso8601_utc(0);
+  p.created = lhd::tune::iso8601_utc(0);
   Stats s;
-  s.valid         = true;
-  s.I_s           = 0.71;
-  s.pairs         = 812;
-  p.stats         = s;
+  s.valid = true;
+  s.I_s = 0.71;
+  s.pairs = 812;
+  p.stats = s;
   const auto text = tune_file_json(kL2, p);
   EXPECT_EQ(p.created, "1970-01-01T00:00:00Z");
   std::string err;
-  const auto  f = parse_tune_file(text, err);
+  const auto f = parse_tune_file(text, err);
   ASSERT_TRUE(f.has_value()) << err;
   EXPECT_EQ(f->pins, (Pins{true, 0, livehd::sim::kTuneDefaultLiveWords, kTuneDefaultLlvm}));
   EXPECT_EQ(f->structure, "S1");
@@ -1703,9 +1668,8 @@ TEST(SimTuneFile, ExportImportRoundTrip) {
   EXPECT_EQ(r.dirty, Source::file);
 
   // `auto` in the file pins nothing; a foreign schema and a bad knob are errors
-  const auto partial = parse_tune_file(
-      R"({"schema":"lhd-sim-tune-file-1","vector":"","knobs":{"dirty":"on","fence":"auto","live_words":"auto","backend":"auto"}})",
-      err);
+  const auto partial
+      = parse_tune_file(R"({"schema":"lhd-sim-tune-file-1","vector":"","knobs":{"dirty":"on","fence":"auto","live_words":"auto","backend":"auto"}})", err);
   ASSERT_TRUE(partial.has_value()) << err;
   EXPECT_EQ(partial->pins, (Pins{true, std::nullopt, std::nullopt, std::nullopt, /*backend_auto=*/true}));
   EXPECT_FALSE(resolve({}, partial->pins, std::nullopt).v.llvm);  // the file's `auto` backend: slop
@@ -1717,17 +1681,15 @@ TEST(SimTuneFile, ExportImportRoundTrip) {
 // options-ux:F5: a hand-written file's JSON bool / integer knobs.
 TEST(SimTuneFile, JsonTypedKnobs) {
   std::string err;
-  const auto  f = parse_tune_file(R"({"schema":"lhd-sim-tune-file-1","knobs":{"dirty":true,"fence":0,"live_words":64}})", err);
+  const auto f = parse_tune_file(R"({"schema":"lhd-sim-tune-file-1","knobs":{"dirty":true,"fence":0,"live_words":64}})", err);
   ASSERT_TRUE(f.has_value()) << err;
   EXPECT_EQ(f->pins, (Pins{true, 0, 64, std::nullopt}));
   const auto g = parse_tune_file(R"({"schema":"lhd-sim-tune-file-1","knobs":{"dirty":false}})", err);
   ASSERT_TRUE(g.has_value()) << err;
   EXPECT_EQ(g->pins.dirty, std::optional<bool>{false});
   // anything else is an error naming the knob, never a silent `auto`
-  for (const auto* bad : {R"({"schema":"lhd-sim-tune-file-1","knobs":{"fence":1.5}})",
-                          R"({"schema":"lhd-sim-tune-file-1","knobs":{"dirty":1}})",
-                          R"({"schema":"lhd-sim-tune-file-1","knobs":{"backend":true}})",
-                          R"({"schema":"lhd-sim-tune-file-1","knobs":{"live_words":null}})",
+  for (const auto* bad : {R"({"schema":"lhd-sim-tune-file-1","knobs":{"fence":1.5}})", R"({"schema":"lhd-sim-tune-file-1","knobs":{"dirty":1}})",
+                          R"({"schema":"lhd-sim-tune-file-1","knobs":{"backend":true}})", R"({"schema":"lhd-sim-tune-file-1","knobs":{"live_words":null}})",
                           R"({"schema":"lhd-sim-tune-file-1","knobs":{"fence":-3}})"}) {
     err.clear();
     EXPECT_FALSE(parse_tune_file(bad, err).has_value()) << bad;
@@ -1745,23 +1707,23 @@ TEST(SimTuneFile, JsonTypedKnobs) {
 
 TEST(SimTuneEnvelope, JsonAndNote) {
   Envelope e;
-  e.mode      = Mode::auto_;
-  e.enabled   = true;
+  e.mode = Mode::auto_;
+  e.enabled = true;
   e.profiling = true;
-  e.fill      = "zero";
-  e.applied   = resolve({}, {}, std::nullopt);
+  e.fill = "zero";
+  e.applied = resolve({}, {}, std::nullopt);
   Stats s;
-  s.valid         = true;
-  s.I_s           = 0.12;
-  s.pairs         = 812;
-  s.qualifies     = true;
-  e.stats         = s;
-  e.pending       = kL0.tv1();
+  s.valid = true;
+  s.I_s = 0.12;
+  s.pairs = 812;
+  s.qualifies = true;
+  e.stats = s;
+  e.pending = kL0.tv1();
   const auto note = envelope_note(e);
   EXPECT_EQ(note, "applied d=on f=16 lw=512 be=llvm (default) | I_s=0.12 q=0.00 pairs=812 | next setup: TRIAL d=off f=none");
 
   rapidjson::Document d;
-  const auto          j = envelope_json(e);
+  const auto j = envelope_json(e);
   d.Parse(j.c_str());
   ASSERT_FALSE(d.HasParseError()) << j;
   EXPECT_EQ(d["schema_version"].GetInt(), 1);
@@ -1779,13 +1741,13 @@ TEST(SimTuneEnvelope, JsonAndNote) {
 
   // a trial a --setup-only applied is still pending: it awaits its run, not a setup
   Envelope awaiting = e;
-  awaiting.trial    = Trial{.from = kL1.tv1(), .to = kL0.tv1(), .step = "L0"};
+  awaiting.trial = Trial{.from = kL1.tv1(), .to = kL0.tv1(), .step = "L0"};
   EXPECT_TRUE(envelope_note(awaiting).ends_with("| the trial awaits its run")) << envelope_note(awaiting);
 
   // disabled: the reason rides the note
   Envelope off;
   off.enabled = false;
-  off.reason  = "no-workdir";
+  off.reason = "no-workdir";
   off.applied = resolve({}, {}, std::nullopt);
   EXPECT_EQ(envelope_note(off), "applied d=on f=16 lw=512 be=llvm (default) | tuner off (no-workdir)");
 }

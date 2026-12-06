@@ -28,30 +28,28 @@ namespace ph = livehd::physical;
 namespace pl = livehd::placement;
 
 struct Displacement {
-  size_t      instances = 0, moved = 0, orientations = 0, statuses = 0, fixed_moved = 0;
+  size_t instances = 0, moved = 0, orientations = 0, statuses = 0, fixed_moved = 0;
   long double total = 0, maximum = 0;
 
   void observe(const ph::Component& before, const ph::Component& after, int64_t dbu) {
-    const auto distance = (std::abs(static_cast<long double>(after.place.x) - before.place.x)
-                           + std::abs(static_cast<long double>(after.place.y) - before.place.y))
-                          / dbu;
-    const bool rotated  = before.place.orientation != after.place.orientation;
+    const auto distance
+        = (std::abs(static_cast<long double>(after.place.x) - before.place.x) + std::abs(static_cast<long double>(after.place.y) - before.place.y)) / dbu;
+    const bool rotated = before.place.orientation != after.place.orientation;
     ++instances;
-    moved        += distance != 0;
+    moved += distance != 0;
     orientations += rotated;
-    statuses     += before.place.status != after.place.status;
-    fixed_moved
-        += (before.place.status == ph::Status::FIXED || before.place.status == ph::Status::LOCKED) && (distance != 0 || rotated);
-    total   += distance;
-    maximum  = std::max(maximum, distance);
+    statuses += before.place.status != after.place.status;
+    fixed_moved += (before.place.status == ph::Status::FIXED || before.place.status == ph::Status::LOCKED) && (distance != 0 || rotated);
+    total += distance;
+    maximum = std::max(maximum, distance);
   }
 };
 
 int main(int argc, char** argv) {
   try {
-    std::string              definition, reference_def, liberty, controls_path, output, snapshot_path, geometry_path;
+    std::string definition, reference_def, liberty, controls_path, output, snapshot_path, geometry_path;
     std::vector<std::string> lefs;
-    bool                     check_native = false;
+    bool check_native = false;
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
       if (key == "--check-native") {
@@ -86,8 +84,8 @@ int main(int argc, char** argv) {
           "usage: placement_metrics --def DEF --liberty LIB --controls QOR --lef LEF [--lef LEF] --output JSON [--check-native] "
           "[--reference-def BEFORE_DEF] [--snapshot TXT] [--route-geometry JSON]");
     }
-    std::ifstream       input(controls_path);
-    const std::string   text{std::istreambuf_iterator<char>(input), {}};
+    std::ifstream input(controls_path);
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
     rapidjson::Document metadata;
     metadata.Parse(text.c_str());
     if (metadata.HasParseError() || !metadata.IsObject() || !metadata.HasMember("prects_controls")) {
@@ -100,8 +98,8 @@ int main(int argc, char** argv) {
     if (metadata.HasMember("hpwl_um") && !metadata["hpwl_um"].IsNumber()) {
       throw std::invalid_argument("hpwl_um must be a number");
     }
-    auto       roles = pl::prects_library(liberty);
-    const auto load  = [&](const char* key, std::set<std::string>& values) {
+    auto roles = pl::prects_library(liberty);
+    const auto load = [&](const char* key, std::set<std::string>& values) {
       if (saved.HasMember(key)) {
         if (!saved[key].IsArray()) {
           throw std::invalid_argument(std::string(key) + " must be an array of strings");
@@ -138,15 +136,14 @@ int main(int argc, char** argv) {
       }
     }
     const auto tech = ph::read_lef(lefs);
-    const auto fp   = ph::read_def_snapshot(definition, &tech);
+    const auto fp = ph::read_def_snapshot(definition, &tech);
     if (fp.dbu != tech.dbu) {
       throw std::invalid_argument("LEF/DEF units differ");
     }
-    const auto policy  = pl::prects_networks(tech, fp, roles);
+    const auto policy = pl::prects_networks(tech, fp, roles);
     const auto ignored = std::count(policy.ignored.begin(), policy.ignored.end(), true);
     if (check_native) {
-      if (!saved.HasMember("ignored_nets") || !saved["ignored_nets"].IsInt64() || !metadata.HasMember("hpwl_um")
-          || !metadata["hpwl_um"].IsNumber()) {
+      if (!saved.HasMember("ignored_nets") || !saved["ignored_nets"].IsInt64() || !metadata.HasMember("hpwl_um") || !metadata["hpwl_um"].IsNumber()) {
         throw std::invalid_argument("native verification needs ignored_nets and hpwl_um");
       }
       if (ignored != saved["ignored_nets"].GetInt64()) {
@@ -154,7 +151,7 @@ int main(int argc, char** argv) {
       }
     }
     std::unordered_map<std::string_view, const ph::Component*> cells;
-    std::unordered_map<std::string_view, const ph::Terminal*>  terminals;
+    std::unordered_map<std::string_view, const ph::Terminal*> terminals;
     for (const auto& cell : fp.components) {
       cells.emplace(cell.name, &cell);
     }
@@ -180,14 +177,14 @@ int main(int argc, char** argv) {
         if (old.place.status == ph::Status::UNPLACED || cell.place.status == ph::Status::UNPLACED) {
           throw std::invalid_argument("displacement comparison requires placed instances: " + old.name);
         }
-        const auto&  master        = tech.macros.at(cell.macro);
-        const bool   physical_only = ph::placement_mask(cell, tech) != ph::Placement_mask::none || master.klass == "CORE SPACER";
-        const size_t category      = physical_only ? 3 : master.klass.starts_with("CORE") ? 1 : 2;
+        const auto& master = tech.macros.at(cell.macro);
+        const bool physical_only = ph::placement_mask(cell, tech) != ph::Placement_mask::none || master.klass == "CORE SPACER";
+        const size_t category = physical_only ? 3 : master.klass.starts_with("CORE") ? 1 : 2;
         displacements[0].observe(old, cell, fp.dbu);
         displacements[category].observe(old, cell, fp.dbu);
       }
     }
-    double                   all_hpwl = 0, data_hpwl = 0, clock_excluded_hpwl = 0;
+    double all_hpwl = 0, data_hpwl = 0, clock_excluded_hpwl = 0;
     std::vector<std::string> clock_nets, reset_nets;
     struct Snapshot_pin {
       size_t node;
@@ -196,31 +193,31 @@ int main(int argc, char** argv) {
     std::vector<std::vector<Snapshot_pin>> snapshot_nets;
     std::vector<std::vector<Snapshot_pin>> physical_nets;
     for (size_t i = 0; i < fp.nets.size(); ++i) {
-      const auto&               net   = fp.nets[i];
-      bool                      reset = false;
-      double                    xl = std::numeric_limits<double>::infinity(), yl = xl, xh = -xl, yh = -xl;
+      const auto& net = fp.nets[i];
+      bool reset = false;
+      double xl = std::numeric_limits<double>::infinity(), yl = xl, xh = -xl, yh = -xl;
       std::vector<Snapshot_pin> pins;
       for (const auto& pin : net.connections) {
-        const auto label  = ph::connection_label(pin);
-        reset            |= policy.timing_cuts.contains(label);
+        const auto label = ph::connection_label(pin);
+        reset |= policy.timing_cuts.contains(label);
         double x, y;
         size_t node;
         if (pin.instance == "PIN") {
           const auto& terminal = *terminals.at(pin.pin);
-          x                    = terminal.x;
-          y                    = terminal.y;
-          node                 = fp.components.size() + (&terminal - fp.terminals.data());
+          x = terminal.x;
+          y = terminal.y;
+          node = fp.components.size() + (&terminal - fp.terminals.data());
         } else {
-          const auto& cell   = *cells.at(pin.instance);
+          const auto& cell = *cells.at(pin.instance);
           const auto& master = tech.macros.at(cell.macro);
           const auto& shapes = master.pins.at(pin.pin).shapes;
           if (shapes.empty()) {
             throw std::runtime_error("missing LEF pin geometry: " + label);
           }
           const auto point = ph::oriented_center(master, shapes.front().rect, cell.place.orientation);
-          x                = cell.place.x + point.first * fp.dbu;
-          y                = cell.place.y + point.second * fp.dbu;
-          node             = &cell - fp.components.data();
+          x = cell.place.x + point.first * fp.dbu;
+          y = cell.place.y + point.second * fp.dbu;
+          node = &cell - fp.components.data();
         }
         if (!snapshot_path.empty() || !geometry_path.empty()) {
           pins.push_back({node, x, y});
@@ -243,8 +240,8 @@ int main(int argc, char** argv) {
       if (net.connections.size() < 2) {
         continue;
       }
-      const double length  = (xh - xl + yh - yl) / fp.dbu;
-      all_hpwl            += length;
+      const double length = (xh - xl + yh - yl) / fp.dbu;
+      all_hpwl += length;
       if (!policy.ignored[i]) {
         data_hpwl += length;
       }
@@ -262,19 +259,19 @@ int main(int argc, char** argv) {
       if (fp.rows.empty()) {
         throw std::invalid_argument("routing snapshot needs core rows");
       }
-      const auto& row     = fp.rows.front();
-      const auto  rh      = std::llround(tech.sites.at(row.site).height * fp.dbu);
-      double      core_xl = std::numeric_limits<double>::infinity(), core_yl = core_xl;
-      double      core_xh = -core_xl, core_yh = -core_xl;
+      const auto& row = fp.rows.front();
+      const auto rh = std::llround(tech.sites.at(row.site).height * fp.dbu);
+      double core_xl = std::numeric_limits<double>::infinity(), core_yl = core_xl;
+      double core_xh = -core_xl, core_yh = -core_xl;
       for (const auto& r : fp.rows) {
         if (r.count <= 0 || r.step <= 0) {
           throw std::invalid_argument("routing snapshot needs nonempty rows with positive step");
         }
         const auto& site = tech.sites.at(r.site);
-        core_xl          = std::min(core_xl, double(r.x));
-        core_yl          = std::min(core_yl, double(r.y));
-        core_xh          = std::max(core_xh, double(r.x) + double(r.count - 1) * r.step + site.width * fp.dbu);
-        core_yh          = std::max(core_yh, double(r.y) + site.height * fp.dbu);
+        core_xl = std::min(core_xl, double(r.x));
+        core_yl = std::min(core_yl, double(r.y));
+        core_xh = std::max(core_xh, double(r.x) + double(r.count - 1) * r.step + site.width * fp.dbu);
+        core_yh = std::max(core_yh, double(r.y) + site.height * fp.dbu);
       }
       // LEF and DEF units were checked equal above.
       const auto [capacity_h, capacity_v] = pl::lef_track_capacity(tech);
@@ -282,10 +279,10 @@ int main(int argc, char** argv) {
         throw std::invalid_argument("routing snapshot needs horizontal and vertical pitches");
       }
       if (!geometry_path.empty()) {
-        std::ofstream                                geometry(geometry_path);
-        rapidjson::OStreamWrapper                    stream(geometry);
+        std::ofstream geometry(geometry_path);
+        rapidjson::OStreamWrapper stream(geometry);
         rapidjson::Writer<rapidjson::OStreamWrapper> json(stream);
-        const auto                                   number = [&](const char* key, double value) {
+        const auto number = [&](const char* key, double value) {
           json.Key(key);
           json.Double(value);
         };
@@ -379,7 +376,7 @@ int main(int argc, char** argv) {
         json.StartArray();
         for (const auto& cell : fp.components) {
           const auto& master = tech.macros.at(cell.macro);
-          double      width = master.width * fp.dbu, height = master.height * fp.dbu;
+          double width = master.width * fp.dbu, height = master.height * fp.dbu;
           if (ph::swaps_axes(cell.place.orientation)) {
             std::swap(width, height);
           }
@@ -392,8 +389,7 @@ int main(int argc, char** argv) {
           number("y", cell.place.y);
           number("width", width);
           number("height", height);
-          const auto [blocked_h, blocked_v]
-              = master.klass.starts_with("CORE") ? std::pair{0., 0.} : pl::lef_track_capacity(tech, master.blocked_layers);
+          const auto [blocked_h, blocked_v] = master.klass.starts_with("CORE") ? std::pair{0., 0.} : pl::lef_track_capacity(tech, master.blocked_layers);
           number("blocked_h", blocked_h);
           number("blocked_v", blocked_v);
           json.Key("macro");
@@ -453,19 +449,18 @@ int main(int argc, char** argv) {
       }
       if (!snapshot_path.empty()) {
         std::ofstream snapshot(snapshot_path);
-        snapshot << std::setprecision(17) << core_xl << ' ' << core_yl << ' ' << core_xh << ' ' << core_yh << ' ' << row.step << ' '
-                 << rh << ' ' << capacity_h << ' ' << capacity_v << " 64\n"
+        snapshot << std::setprecision(17) << core_xl << ' ' << core_yl << ' ' << core_xh << ' ' << core_yh << ' ' << row.step << ' ' << rh << ' ' << capacity_h
+                 << ' ' << capacity_v << " 64\n"
                  << fp.components.size() + fp.terminals.size() << '\n';
         for (const auto& cell : fp.components) {
-          const auto& master    = tech.macros.at(cell.macro);
-          const bool  macro     = !master.klass.starts_with("CORE");
+          const auto& master = tech.macros.at(cell.macro);
+          const bool macro = !master.klass.starts_with("CORE");
           const auto [blocked_h, blocked_v] = macro ? pl::lef_track_capacity(tech, master.blocked_layers) : std::pair{0., 0.};
           double width = master.width * fp.dbu, height = master.height * fp.dbu;
           if (ph::swaps_axes(cell.place.orientation)) {
             std::swap(width, height);
           }
-          snapshot << cell.place.x << ' ' << cell.place.y << ' ' << width << ' ' << height << ' ' << macro << ' ' << blocked_h
-                   << ' ' << blocked_v << '\n';
+          snapshot << cell.place.x << ' ' << cell.place.y << ' ' << width << ' ' << height << ' ' << macro << ' ' << blocked_h << ' ' << blocked_v << '\n';
         }
         for (const auto& terminal : fp.terminals) {
           snapshot << terminal.x << ' ' << terminal.y << " 0 0 0 0 0\n";
@@ -487,7 +482,7 @@ int main(int argc, char** argv) {
     if (!file) {
       throw std::runtime_error("cannot write output");
     }
-    rapidjson::OStreamWrapper                    stream(file);
+    rapidjson::OStreamWrapper stream(file);
     rapidjson::Writer<rapidjson::OStreamWrapper> json(stream);
     json.StartObject();
     const auto number = [&](const char* key, double value) {

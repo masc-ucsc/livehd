@@ -15,10 +15,10 @@
 namespace ph = livehd::physical;
 int main(int argc, char** argv) {
   try {
-    std::string              definition, output;
+    std::string definition, output;
     std::vector<std::string> lefs;
-    bool                     move_fixed = false;
-    int64_t                  limit      = 0;
+    bool move_fixed = false;
+    int64_t limit = 0;
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
       if (key == "--move-fixed") {
@@ -35,9 +35,9 @@ int main(int argc, char** argv) {
       } else if (key == "--output") {
         output = argv[i];
       } else if (key == "--max-shift-dbu") {
-        const std::string value    = argv[i];
-        size_t            consumed = 0;
-        limit                      = std::stoll(value, &consumed);
+        const std::string value = argv[i];
+        size_t consumed = 0;
+        limit = std::stoll(value, &consumed);
         if (consumed != value.size()) {
           throw std::invalid_argument("invalid DBU movement bound");
         }
@@ -46,22 +46,21 @@ int main(int argc, char** argv) {
       }
     }
     if (definition.empty() || lefs.empty() || output.empty() || (move_fixed && limit <= 0)) {
-      throw std::invalid_argument(
-          "usage: macro_track_align --def DEF --lef LEF [--lef LEF] --output TSV [--move-fixed --max-shift-dbu N]");
+      throw std::invalid_argument("usage: macro_track_align --def DEF --lef LEF [--lef LEF] --output TSV [--move-fixed --max-shift-dbu N]");
     }
     if (std::filesystem::exists(output)) {
       throw std::invalid_argument("refusing to overwrite an existing proposal");
     }
     const auto tech = ph::read_lef(lefs);
-    const auto fp   = ph::read_def(definition);
+    const auto fp = ph::read_def(definition);
     if (fp.dbu != tech.dbu || fp.tracks.empty()) {
       throw std::invalid_argument("matching DBU and actual DEF tracks are required");
     }
     auto cells = fp.components;
     for (auto& cell : cells) {
       const auto& master = tech.macros.at(cell.macro);
-      cell.place.width   = std::llround(master.width * fp.dbu);
-      cell.place.height  = std::llround(master.height * fp.dbu);
+      cell.place.width = std::llround(master.width * fp.dbu);
+      cell.place.height = std::llround(master.height * fp.dbu);
       if (ph::swaps_axes(cell.place.orientation)) {
         std::swap(cell.place.width, cell.place.height);
       }
@@ -71,11 +70,11 @@ int main(int argc, char** argv) {
     }
     livehd::placement::legalize_macro_tracks(tech, fp, cells, 0, 0, move_fixed);
     int64_t maximum = 0;
-    size_t  moved   = 0;
+    size_t moved = 0;
     // Validate the complete proposal before opening the output file.
     for (size_t i = 0; i < cells.size(); ++i) {
-      const auto&   old   = fp.components[i];
-      const auto&   cell  = cells[i];
+      const auto& old = fp.components[i];
+      const auto& cell = cells[i];
       const int64_t shift = std::abs(cell.place.x - old.place.x) + std::abs(cell.place.y - old.place.y);
       if (!shift) {
         continue;
@@ -92,7 +91,7 @@ int main(int argc, char** argv) {
     std::ofstream file(output);
     file << "instance\told_x\told_y\tx\ty\torientation\n";
     for (size_t i = 0; i < cells.size(); ++i) {
-      const auto& old  = fp.components[i];
+      const auto& old = fp.components[i];
       const auto& cell = cells[i];
       if (old.place.x == cell.place.x && old.place.y == cell.place.y) {
         continue;

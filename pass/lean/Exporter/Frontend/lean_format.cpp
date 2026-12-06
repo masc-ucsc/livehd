@@ -12,10 +12,9 @@
 #include "file_utils.hpp"
 namespace lean_export {
 const std::unordered_set<std::string> kLeanReserved = {
-    "abbrev",  "axiom",     "by",   "class",    "def",      "deriving", "do",        "else",     "end",        "example",
-    "false",   "for",       "fun",  "if",       "import",   "in",       "inductive", "instance", "let",        "match",
-    "mutual",  "namespace", "open", "opaque",   "partial",  "private",  "protected", "rec",      "set_option", "structure",
-    "theorem", "then",      "true", "universe", "variable", "where",    "with",
+    "abbrev",    "axiom",  "by",         "class",     "def",      "deriving", "do",    "else",     "end",       "example", "false",  "for",     "fun",
+    "if",        "import", "in",         "inductive", "instance", "let",      "match", "mutual",   "namespace", "open",    "opaque", "partial", "private",
+    "protected", "rec",    "set_option", "structure", "theorem",  "then",     "true",  "universe", "variable",  "where",   "with",
 };
 
 std::string lean_string(std::string_view text) {
@@ -24,7 +23,7 @@ std::string lean_string(std::string_view text) {
   out.push_back('"');
   for (unsigned char c : text) {
     switch (c) {
-      case '"': out += "\\\""; break;
+      case '"' : out += "\\\""; break;
       case '\\': out += "\\\\"; break;
       case '\n': out += "\\n"; break;
       case '\r': out += "\\r"; break;
@@ -109,8 +108,7 @@ void write_atomic(const std::string& path, const std::function<void(std::ostream
   }
 }
 namespace detail {
-std::string rollback_group(const std::vector<std::string>& paths, const std::vector<bool>& moved,
-                           const std::vector<bool>& put) {
+std::string rollback_group(const std::vector<std::string>& paths, const std::vector<bool>& moved, const std::vector<bool>& put) {
   std::error_code ec;
   // Remove only what WE published. A target we never wrote is either the
   // untouched original or absent, and deleting it is the loss this guards.
@@ -147,8 +145,7 @@ std::string rollback_group(const std::vector<std::string>& paths, const std::vec
   return stranded;
 }
 
-std::string rollback_pair(const std::string& path_a, const std::string& path_b, bool moved_a, bool moved_b,
-                          bool put_a, bool put_b) {
+std::string rollback_pair(const std::string& path_a, const std::string& path_b, bool moved_a, bool moved_b, bool put_a, bool put_b) {
   return rollback_group({path_a, path_b}, {moved_a, moved_b}, {put_a, put_b});
 }
 }  // namespace detail
@@ -237,9 +234,10 @@ void publish_group(const std::vector<PublishItem>& items) {
       // Report rather than swallow: a persistent filesystem error can prevent
       // restoration, and the caller needs to know the recovery data is still
       // there under a different name.
-      throw std::runtime_error("lean publish: FAILED and could not restore the previous artifact(s). "
-                               "The only remaining copy is at:" + stranded
-                               + " -- do not delete it; rename it back by hand.");
+      throw std::runtime_error(
+          "lean publish: FAILED and could not restore the previous artifact(s). "
+          "The only remaining copy is at:"
+          + stranded + " -- do not delete it; rename it back by hand.");
     }
     throw;
   }
@@ -248,9 +246,12 @@ void publish_group(const std::vector<PublishItem>& items) {
   }
 }
 
-void publish_pair(const std::string& path_a, const std::function<void(std::ostream&)>& emit_a,
-                  const std::string& path_b, const std::function<void(std::ostream&)>& emit_b) {
-  publish_group({{path_a, emit_a}, {path_b, emit_b}});
+void publish_pair(const std::string& path_a, const std::function<void(std::ostream&)>& emit_a, const std::string& path_b,
+                  const std::function<void(std::ostream&)>& emit_b) {
+  publish_group({
+      {path_a, emit_a},
+      {path_b, emit_b}
+  });
 }
 
 std::string lit_bv(uint32_t w, std::string_view v) { return "(BitVec.ofInt " + std::to_string(w) + " (" + std::string(v) + "))"; }

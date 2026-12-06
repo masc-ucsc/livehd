@@ -116,7 +116,7 @@ hhds::Pin_class driver_into(const hhds::Node_class& sub, const std::shared_ptr<h
 // wired in the opposite creation order.
 TEST(ColorReduce, ExtractsThreeIdenticalCones) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_three");
+  auto gio = lib.create_io("red_three");
   for (int i = 0; i < 6; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -183,7 +183,7 @@ TEST(ColorReduce, ExtractsThreeIdenticalCones) {
 
   // Every output is still driven -- by an instance pin.
   for (const char* out : {"y0", "y1", "y2"}) {
-    auto op    = g->get_output_pin(out);
+    auto op = g->get_output_pin(out);
     bool wired = false;
     for (auto e_drv : op.get_driver_pins()) {
       wired = gu::type_op_of(e_drv.get_master_node()) == Ntype_op::Sub;
@@ -195,7 +195,7 @@ TEST(ColorReduce, ExtractsThreeIdenticalCones) {
 // Two occurrences stay untouched under min_count=3.
 TEST(ColorReduce, BelowMinCountUntouched) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_two");
+  auto gio = lib.create_io("red_two");
   for (int i = 0; i < 4; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -222,7 +222,7 @@ TEST(ColorReduce, BelowMinCountUntouched) {
 // its own value, and all four sites share one body.
 TEST(ColorReduce, DivergentConstIsPromotedToPort) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_const");
+  auto gio = lib.create_io("red_const");
   for (int i = 0; i < 4; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -294,7 +294,7 @@ TEST(ColorReduce, DivergentConstIsPromotedToPort) {
 // pass.abc deliberately requires this operand to remain constant.
 TEST(ColorReduce, DivergentGetMaskStaysStructural) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_structural_mask");
+  auto gio = lib.create_io("red_structural_mask");
   for (int i = 0; i < 4; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
     gio->add_output(std::string{"y"} + std::to_string(i), i + 5);
@@ -334,7 +334,7 @@ TEST(ColorReduce, DivergentGetMaskStaysStructural) {
 // per-site const wiring.
 TEST(ColorReduce, AgreedConstStaysInternal) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_consteq");
+  auto gio = lib.create_io("red_consteq");
   for (int i = 0; i < 3; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -388,8 +388,8 @@ TEST(ColorReduce, AgreedConstStaysInternal) {
 // A pattern shared across defs gets ONE body: 2 sites in one def + 1 in
 // another reach min_count together.
 TEST(ColorReduce, CrossDefOccurrencesShareOneBody) {
-  auto& lib  = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gioa = lib.create_io("red_xdef_a");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
+  auto gioa = lib.create_io("red_xdef_a");
   for (int i = 0; i < 4; ++i) {
     gioa->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -423,7 +423,7 @@ TEST(ColorReduce, CrossDefOccurrencesShareOneBody) {
 // boundary, never a member) and the flop reads the instance afterwards.
 TEST(ColorReduce, ConeFeedingFlopExtracts) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_flop");
+  auto gio = lib.create_io("red_flop");
   for (int i = 0; i < 6; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -434,9 +434,7 @@ TEST(ColorReduce, ConeFeedingFlopExtracts) {
 
   for (int i = 0; i < 3; ++i) {
     auto f = create_typed_node(*g, Ntype_op::Flop);
-    make_cone(g.get(),
-              g->get_input_pin(std::string{"in"} + std::to_string(2 * i)),
-              g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1)),
+    make_cone(g.get(), g->get_input_pin(std::string{"in"} + std::to_string(2 * i)), g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1)),
               f.create_sink_pin(3));  // din
     f.create_driver_pin(0).connect_sink(g->get_output_pin(std::string{"q"} + std::to_string(i)));
   }
@@ -468,7 +466,7 @@ TEST(ColorReduce, ConeFeedingFlopExtracts) {
 // twins are a different (under-count) bucket and stay.
 TEST(ColorReduce, LeafWidthSplitsBuckets) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_width");
+  auto gio = lib.create_io("red_width");
   for (int i = 0; i < 10; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -500,7 +498,7 @@ TEST(ColorReduce, LeafWidthSplitsBuckets) {
 // wiring (the spliced-pin forwarding path).
 TEST(ColorReduce, ChainedPatternsRewireThroughForwarding) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_chain");
+  auto gio = lib.create_io("red_chain");
   for (int i = 0; i < 6; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -518,9 +516,7 @@ TEST(ColorReduce, ChainedPatternsRewireThroughForwarding) {
     o.create_driver_pin(0).connect_sink(s.create_sink_pin(0));
     s.create_driver_pin(0).connect_sink(g->get_output_pin(std::string{"t"} + std::to_string(i)));
     // C2: Xor -> And, and-leaf = C1's root.
-    make_cone(g.get(),
-              g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1)),
-              s.create_driver_pin(0),
+    make_cone(g.get(), g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1)), s.create_driver_pin(0),
               g->get_output_pin(std::string{"y"} + std::to_string(i)));
   }
 
@@ -551,7 +547,7 @@ TEST(ColorReduce, ChainedPatternsRewireThroughForwarding) {
 // recreated pair, so splicing it would risk r+r -> r.
 TEST(ColorReduce, DupEdgeConeRefused) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_dupedge");
+  auto gio = lib.create_io("red_dupedge");
   for (int i = 0; i < 3; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -563,7 +559,7 @@ TEST(ColorReduce, DupEdgeConeRefused) {
   for (int i = 0; i < 3; ++i) {
     auto x = create_typed_node(*g, Ntype_op::Xor);
     g->get_input_pin(std::string{"in"} + std::to_string(i)).connect_sink(x.create_sink_pin(0));
-    auto s  = create_typed_node(*g, Ntype_op::Sum);
+    auto s = create_typed_node(*g, Ntype_op::Sum);
     auto xd = x.create_driver_pin(0);
     xd.connect_sink(s.create_sink_pin(0));
     // DELIBERATE duplicate parallel edge -- do NOT "fix" this to two pids. The
@@ -589,7 +585,7 @@ TEST(ColorReduce, DupEdgeConeRefused) {
 // with its target intact, and no pattern body ever contains a Sub.
 TEST(ColorReduce, CombSubIsBoundaryNotMember) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  cio = lib.create_io("red_child");
+  auto cio = lib.create_io("red_child");
   cio->add_input("ci", 1);
   cio->add_output("co", 2);
   auto cg = cio->create_graph();
@@ -612,9 +608,7 @@ TEST(ColorReduce, CombSubIsBoundaryNotMember) {
   for (int i = 0; i < 3; ++i) {
     auto sub = create_typed_node(*g, Ntype_op::Sub);
     sub.set_subnode(cio);
-    make_cone(g.get(),
-              g->get_input_pin(std::string{"in"} + std::to_string(2 * i)),
-              g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1)),
+    make_cone(g.get(), g->get_input_pin(std::string{"in"} + std::to_string(2 * i)), g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1)),
               sub.create_sink_pin(1));
     sub.create_driver_pin(2).connect_sink(g->get_output_pin(std::string{"y"} + std::to_string(i)));
   }
@@ -646,7 +640,7 @@ TEST(ColorReduce, CombSubIsBoundaryNotMember) {
 // would cost more lines than its statements save) is skipped, and says so.
 TEST(ColorReduce, PortHeavyBucketSkipped) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_portheavy");
+  auto gio = lib.create_io("red_portheavy");
   for (int i = 0; i < 15; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -661,8 +655,7 @@ TEST(ColorReduce, PortHeavyBucketSkipped) {
     for (int j = 0; j < 4; ++j) {
       // One operand per pid: an And is a single BANK, so its four operands take
       // four consecutive slots rather than piling onto pid 0.
-      g->get_input_pin(std::string{"in"} + std::to_string(5 * i + j))
-          .connect_sink(a.create_sink_pin(static_cast<hhds::Port_id>(j)));
+      g->get_input_pin(std::string{"in"} + std::to_string(5 * i + j)).connect_sink(a.create_sink_pin(static_cast<hhds::Port_id>(j)));
     }
     auto o = create_typed_node(*g, Ntype_op::Or);
     a.create_driver_pin(0).connect_sink(o.create_sink_pin(0));
@@ -671,8 +664,8 @@ TEST(ColorReduce, PortHeavyBucketSkipped) {
   }
 
   Reduce_stats st;
-  auto         o      = small_opts();
-  o.min_win           = 1;  // the guard under test; small_opts leaves it inert
+  auto o = small_opts();
+  o.min_win = 1;  // the guard under test; small_opts leaves it inert
   hhds::Graph* defs[] = {g.get()};
   ASSERT_TRUE(color_reduce(defs, o, &st));
 
@@ -687,7 +680,7 @@ TEST(ColorReduce, PortHeavyBucketSkipped) {
 // that is still too expensive for ABC to map within the optimization budget.
 TEST(ColorReduce, OversizePatternSkipped) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_oversize");
+  auto gio = lib.create_io("red_oversize");
   for (int i = 0; i < 6; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -709,9 +702,9 @@ TEST(ColorReduce, OversizePatternSkipped) {
     out.connect_sink(g->get_output_pin(std::string{"y"} + std::to_string(i)));
   }
 
-  auto o           = small_opts();
-  o.min_nodes      = 1;
-  o.max_nodes      = 1;
+  auto o = small_opts();
+  o.min_nodes = 1;
+  o.max_nodes = 1;
   o.max_pattern_ge = 1;
   Reduce_stats st;
   hhds::Graph* defs[] = {g.get()};
@@ -729,7 +722,7 @@ TEST(ColorReduce, OversizePatternSkipped) {
 // admits this one shape through the text-profit guard.
 TEST(ColorReduce, WideShiftSliceBypassesTextProfitGuard) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_wide_shift_slice");
+  auto gio = lib.create_io("red_wide_shift_slice");
   for (int i = 0; i < 6; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -742,7 +735,7 @@ TEST(ColorReduce, WideShiftSliceBypassesTextProfitGuard) {
   auto zero = gu::create_const(*g, *Dlop::create_integer(0));
   for (int i = 0; i < 3; ++i) {
     auto data = g->get_input_pin(std::string{"in"} + std::to_string(2 * i));
-    auto amt  = g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1));
+    auto amt = g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1));
     gu::set_bits(data, 1024);
     gu::set_bits(amt, 7);
 
@@ -766,9 +759,9 @@ TEST(ColorReduce, WideShiftSliceBypassesTextProfitGuard) {
     packed.connect_sink(g->get_output_pin(std::string{"y"} + std::to_string(i)));
   }
 
-  auto o      = small_opts();
+  auto o = small_opts();
   o.max_nodes = 2;
-  o.min_win   = 1;
+  o.min_win = 1;
   Reduce_stats st;
   hhds::Graph* defs[] = {g.get()};
   ASSERT_TRUE(color_reduce(defs, o, &st));
@@ -786,7 +779,7 @@ TEST(ColorReduce, WideShiftSliceBypassesTextProfitGuard) {
 // one-node pattern cannot satisfy the source-text profitability estimate.
 TEST(ColorReduce, WideDynamicShiftBypassesTextProfitGuard) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_wide_dynamic_shift");
+  auto gio = lib.create_io("red_wide_dynamic_shift");
   for (int i = 0; i < 6; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -797,7 +790,7 @@ TEST(ColorReduce, WideDynamicShiftBypassesTextProfitGuard) {
 
   for (int i = 0; i < 3; ++i) {
     auto value = g->get_input_pin(std::string{"in"} + std::to_string(2 * i));
-    auto amt   = g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1));
+    auto amt = g->get_input_pin(std::string{"in"} + std::to_string(2 * i + 1));
     gu::set_bits(value, 20);
     gu::set_bits(amt, 9);
     auto shift = create_typed_node(*g, Ntype_op::SHL);
@@ -808,9 +801,9 @@ TEST(ColorReduce, WideDynamicShiftBypassesTextProfitGuard) {
     out.connect_sink(g->get_output_pin(std::string{"y"} + std::to_string(i)));
   }
 
-  auto o      = small_opts();
+  auto o = small_opts();
   o.max_nodes = 2;
-  o.min_win   = 1;
+  o.min_win = 1;
   Reduce_stats st;
   hhds::Graph* defs[] = {g.get()};
   ASSERT_TRUE(color_reduce(defs, o, &st));
@@ -826,14 +819,14 @@ TEST(ColorReduce, WideDynamicShiftBypassesTextProfitGuard) {
 // singleton shifts leaves each 30k+-bit barrel network to expand separately.
 TEST(ColorReduce, WideDynamicShiftWithAddressProducerBypassesTextProfitGuard) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_wide_dynamic_shift_address");
+  auto gio = lib.create_io("red_wide_dynamic_shift_address");
   for (int i = 0; i < 6; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
   for (int i = 0; i < 3; ++i) {
     gio->add_output(std::string{"y"} + std::to_string(i), i + 7);
   }
-  auto g   = gio->create_graph();
+  auto g = gio->create_graph();
   auto one = gu::create_const(*g, *Dlop::create_integer(1));
 
   for (int i = 0; i < 3; ++i) {
@@ -856,9 +849,9 @@ TEST(ColorReduce, WideDynamicShiftWithAddressProducerBypassesTextProfitGuard) {
     out.connect_sink(g->get_output_pin(std::string{"y"} + std::to_string(i)));
   }
 
-  auto o      = small_opts();
+  auto o = small_opts();
   o.max_nodes = 2;
-  o.min_win   = 1;
+  o.min_win = 1;
   Reduce_stats st;
   hhds::Graph* defs[] = {g.get()};
   ASSERT_TRUE(color_reduce(defs, o, &st));
@@ -876,7 +869,7 @@ TEST(ColorReduce, WideDynamicShiftWithAddressProducerBypassesTextProfitGuard) {
 // shift does not license an arbitrarily expensive shared body.
 TEST(ColorReduce, WideDynamicShiftWithExpensiveProducerKeepsGeGuard) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_reduce_test");
-  auto  gio = lib.create_io("red_wide_dynamic_shift_expensive");
+  auto gio = lib.create_io("red_wide_dynamic_shift_expensive");
   for (int i = 0; i < 9; ++i) {
     gio->add_input(std::string{"in"} + std::to_string(i), i + 1);
   }
@@ -886,8 +879,8 @@ TEST(ColorReduce, WideDynamicShiftWithExpensiveProducerKeepsGeGuard) {
   auto g = gio->create_graph();
 
   for (int i = 0; i < 3; ++i) {
-    auto a     = g->get_input_pin(std::string{"in"} + std::to_string(3 * i));
-    auto b     = g->get_input_pin(std::string{"in"} + std::to_string(3 * i + 1));
+    auto a = g->get_input_pin(std::string{"in"} + std::to_string(3 * i));
+    auto b = g->get_input_pin(std::string{"in"} + std::to_string(3 * i + 1));
     auto index = g->get_input_pin(std::string{"in"} + std::to_string(3 * i + 2));
     gu::set_bits(a, 256);
     gu::set_bits(b, 256);
@@ -907,8 +900,8 @@ TEST(ColorReduce, WideDynamicShiftWithExpensiveProducerKeepsGeGuard) {
     out.connect_sink(g->get_output_pin(std::string{"y"} + std::to_string(i)));
   }
 
-  auto o           = small_opts();
-  o.max_nodes      = 2;
+  auto o = small_opts();
+  o.max_nodes = 2;
   o.max_pattern_ge = 20000;  // the shipped pass.color default
   Reduce_stats st;
   hhds::Graph* defs[] = {g.get()};

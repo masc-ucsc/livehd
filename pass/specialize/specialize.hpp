@@ -56,7 +56,7 @@ struct Options {
   // flat top) and refold again. A register fed only by the constant context (or by itself) becomes a
   // constant right there, so the constant OUTPUTS the bottom-up step publishes into the parent include
   // the registered ones: a constant crosses state without flattening, per definition and content-keyed.
-  bool                                     sweep_state     = false;
+  bool sweep_state = false;
   // Optional changed-body output for incremental callers.
   absl::flat_hash_set<const hhds::Graph*>* modified = nullptr;
 };
@@ -86,13 +86,12 @@ int specialize_constants(std::vector<std::shared_ptr<hhds::Graph>>& graphs, cons
 // and `sim` pin one (the synthesis state sweep and the post-splice sim-time fold). `site` names the call in
 // the fold_body counters.
 enum class Refold_cost : uint8_t { compile, synth, sim };
-void refold_private_body(const std::shared_ptr<hhds::Graph>& graph, Refold_cost cost = Refold_cost::compile,
-                         std::string_view site = "specialize.refold");
+void refold_private_body(const std::shared_ptr<hhds::Graph>& graph, Refold_cost cost = Refold_cost::compile, std::string_view site = "specialize.refold");
 
 // A content-named copy `name` of definition `body` (same interface, same nodes and colors, its origin recorded as
 // the specialization origin), appended to `graphs` unless already there. A slot of that name is refreshed in place.
-std::shared_ptr<hhds::Graph> clone_definition(std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                              const std::shared_ptr<hhds::Graph>& body, std::string_view name);
+std::shared_ptr<hhds::Graph> clone_definition(std::vector<std::shared_ptr<hhds::Graph>>& graphs, const std::shared_ptr<hhds::Graph>& body,
+                                              std::string_view name);
 
 // In a colored graph (synthesis regions), give every node created since
 // `existed` (node debug ids; nullptr = every node) the color of a colored

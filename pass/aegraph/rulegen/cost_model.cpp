@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "cost_model.hpp"
 
 #include <algorithm>
@@ -37,7 +37,7 @@ public:
       int64_t v = 0;
       if (rulegen::parse_integer(s.text, v, rulegen::Integer_syntax::decimal)) {
         c.kind = Code::Kind::num;
-        c.num  = v;
+        c.num = v;
       } else if (s.text == "W") {
         c.kind = Code::Kind::W;
       } else if (s.text == "A") {
@@ -52,26 +52,26 @@ public:
         c.kind = Code::Kind::Nmax;
       } else if (const auto it = std::ranges::find(binds, s.text); it != binds.end()) {
         c.kind = Code::Kind::bound;
-        c.num  = it - binds.begin();
+        c.num = it - binds.begin();
       } else {
         err(s.line, "unbound name `" + s.text + "` (W, A, Wmax, Wsum, N, Nmax or a (k name) binder)");
       }
       return c;
     }
     const auto head = s.head();
-    const auto* fn  = ex::find_builtin(head);
+    const auto* fn = ex::find_builtin(head);
     if (fn == nullptr) {
       err(s.line, "unknown builtin `" + std::string{head} + "`");
       return c;
     }
     const auto n = static_cast<int>(s.items.size()) - 1;
     if (n < fn->min_args || (fn->max_args >= 0 && n > fn->max_args)) {
-      err(s.line, "builtin `" + std::string{head} + "` takes " + std::to_string(fn->min_args) + (fn->max_args < 0 ? "+" : "")
-                      + " argument(s), got " + std::to_string(n));
+      err(s.line, "builtin `" + std::string{head} + "` takes " + std::to_string(fn->min_args) + (fn->max_args < 0 ? "+" : "") + " argument(s), got "
+                      + std::to_string(n));
       return c;
     }
     c.kind = Code::Kind::call;
-    c.fn   = fn;
+    c.fn = fn;
     for (size_t i = 1; i < s.items.size(); ++i) {
       c.args.push_back(expr(s.items[i], binds));
     }
@@ -194,16 +194,16 @@ public:
 
 private:
   std::string path_;
-  Diags&      diags_;
+  Diags& diags_;
 };
 
 struct Env {
-  int64_t                     W;
-  int64_t                     A;
-  int64_t                     Wmax;
-  int64_t                     Wsum;
-  int64_t                     N;
-  int64_t                     Nmax;
+  int64_t W;
+  int64_t A;
+  int64_t Wmax;
+  int64_t Wsum;
+  int64_t N;
+  int64_t Nmax;
   std::array<int64_t, kMaxBinds> bound;
 };
 
@@ -220,7 +220,7 @@ ex::Num eval(const Code& c, const Env& env) {
     case Code::Kind::call : break;
   }
   std::array<ex::Num, 8> vals{};
-  const auto             n = std::min<size_t>(c.args.size(), vals.size());
+  const auto n = std::min<size_t>(c.args.size(), vals.size());
   if (c.args.size() > vals.size()) {
     // n-ary + * min max over more than 8 arguments: fold in order
     ex::Num acc = eval(c.args[0], env);
@@ -246,8 +246,8 @@ bool matches(const Entry& e, Ntype_op op, std::span<const Operand> ops, Env& env
   if (e.has_items) {
     if (Ntype::is_banked_sink_op(op)) {
       std::array<bool, 64> used{};
-      size_t               n_any = 0;
-      size_t               taken = 0;
+      size_t n_any = 0;
+      size_t taken = 0;
       for (const auto& item : e.items) {
         if (item.kind == Item::Kind::any) {
           ++n_any;
@@ -257,7 +257,7 @@ bool matches(const Entry& e, Ntype_op op, std::span<const Operand> ops, Env& env
         for (size_t i = 0; i < ops.size() && i < used.size(); ++i) {
           if (!used[i] && ops[i].is_const) {
             used[i] = true;
-            found   = true;
+            found = true;
             ++taken;
             if (item.bind >= 0) {
               env.bound[static_cast<size_t>(item.bind)] = ops[i].value;
@@ -306,7 +306,7 @@ Env make_env(int64_t width, std::span<const Operand> ops) {
     env.Wmax = std::max(env.Wmax, o.width);
     env.Wsum += o.width;
   }
-  env.N    = std::max<int64_t>(1, (width + 63) / 64);
+  env.N = std::max<int64_t>(1, (width + 63) / 64);
   env.Nmax = std::max<int64_t>(1, (env.Wmax + 63) / 64);
   return env;
 }
@@ -337,8 +337,7 @@ Profile parse_profile(std::string_view text, std::string_view path, Diags& diags
       for (size_t i = 2; i < s.items.size(); ++i) {
         if (s.items[i].is_atom(":default-width") && i + 1 < s.items.size()) {
           int64_t v = 0;
-          if (!s.items[i + 1].is_atom() || !rulegen::parse_integer(s.items[i + 1].text, v, rulegen::Integer_syntax::decimal)
-              || v < 1 || v > 4096) {
+          if (!s.items[i + 1].is_atom() || !rulegen::parse_integer(s.items[i + 1].text, v, rulegen::Integer_syntax::decimal) || v < 1 || v > 4096) {
             parser.err(s.items[i].line, ":default-width takes an integer in 1..4096");
           } else {
             p.default_width = v;
@@ -370,9 +369,7 @@ Profile parse_profile(std::string_view text, std::string_view path, Diags& diags
 }
 
 void lint_profile(const Profile& p, Diags& diags) {
-  const auto err = [&](int line, const std::string& msg) {
-    diags.push_back(p.path + ":" + std::to_string(line) + ": error: " + msg);
-  };
+  const auto err = [&](int line, const std::string& msg) { diags.push_back(p.path + ":" + std::to_string(line) + ": error: " + msg); };
   if (p.entries.empty()) {
     err(p.line, "profile `" + p.name + "` has no (cost ...) entries");
     return;
@@ -396,7 +393,10 @@ void lint_profile(const Profile& p, Diags& diags) {
     }
   }
   // The catch-all must have a value for a representative node.
-  const std::array<Operand, 2> sample{Operand{0, 8, false, 0}, Operand{1, 8, false, 0}};
+  const std::array<Operand, 2> sample{
+      Operand{0, 8, false, 0},
+      Operand{1, 8, false, 0}
+  };
   if (last.any_op && priced_by(p, Ntype_op::Sum, 8, sample) != last.line && priced_by(p, Ntype_op::Sum, 8, sample) == 0) {
     err(last.line, "the catch-all has no value for a plain node");
   }

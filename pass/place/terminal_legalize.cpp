@@ -26,81 +26,81 @@
 
 namespace livehd::placement {
 namespace {
-namespace ph             = physical;
-using Interval           = std::pair<int64_t, int64_t>;
+namespace ph = physical;
+using Interval = std::pair<int64_t, int64_t>;
 constexpr double epsilon = 1e-6;
-ph::Rect         box(const Ann_place& p) { return Capacity_bins::footprint(p); }
-double           overlap(const ph::Rect& a, const ph::Rect& b) { return Capacity_bins::overlap(a, b); }
+ph::Rect box(const Ann_place& p) { return Capacity_bins::footprint(p); }
+double overlap(const ph::Rect& a, const ph::Rect& b) { return Capacity_bins::overlap(a, b); }
 double distance(const Ann_place& a, const Ann_place& b) { return std::abs(double(a.x) - b.x) + std::abs(double(a.y) - b.y); }
 using Row = Row_gaps;
 struct Candidate {
   Ann_place place;
-  size_t    row;
-  int64_t   start, end;  // occupancy, including left/right padding, in sites
+  size_t row;
+  int64_t start, end;  // occupancy, including left/right padding, in sites
 };
 struct Net {
-  double                             slack;
-  size_t                             index;
+  double slack;
+  size_t index;
   std::vector<Satlegalize_alignment> pairs;
-  std::vector<size_t>                cells;
+  std::vector<size_t> cells;
 };
 struct Packing_failure : Terminal_legalize_unfit {
   using Terminal_legalize_unfit::Terminal_legalize_unfit;
 };
 struct Model {
-  const ph::Technology&                 tech;
-  ph::Floorplan&                        fp;
-  const Terminal_legalize_options&      options;
-  Terminal_legalize_report              report;
+  const ph::Technology& tech;
+  ph::Floorplan& fp;
+  const Terminal_legalize_options& options;
+  Terminal_legalize_report report;
   std::optional<ph::Signal_metal_rules> route_rules;
-  const ph::Signal_metal_rules*         drc() const { return route_rules ? &*route_rules : nullptr; }
-  Capacity_bins                         grid;
-  std::vector<Row>                      rows;
-  std::vector<std::vector<size_t>>      bin_rows;
-  std::vector<Ann_place>                original, preferred;
-  std::vector<bool>                     movable, installed, critical, compact;
-  std::vector<uint8_t>                  pin_pad;  // extra padding sites per side of a cell in a pin-dense spot
-  std::vector<std::optional<double>>    slacks;
-  std::vector<unsigned>                 stages;
-  std::vector<size_t>                   obstacles;
-  std::vector<double>                   obstruction_margins;
-  std::vector<std::vector<const ph::Shape*> const*>    implants;
+  const ph::Signal_metal_rules* drc() const { return route_rules ? &*route_rules : nullptr; }
+  Capacity_bins grid;
+  std::vector<Row> rows;
+  std::vector<std::vector<size_t>> bin_rows;
+  std::vector<Ann_place> original, preferred;
+  std::vector<bool> movable, installed, critical, compact;
+  std::vector<uint8_t> pin_pad;  // extra padding sites per side of a cell in a pin-dense spot
+  std::vector<std::optional<double>> slacks;
+  std::vector<unsigned> stages;
+  std::vector<size_t> obstacles;
+  std::vector<double> obstruction_margins;
+  std::vector<std::vector<const ph::Shape*> const*> implants;
   std::map<std::string, std::vector<const ph::Shape*>> implant_masters;
-  double                                               implant_gap = 0;
-  ph::Cell_edge_rules                                  edge_rules;
+  double implant_gap = 0;
+  ph::Cell_edge_rules edge_rules;
 
-  std::vector<Satlegalize_alignment>    alignments;
-  std::vector<ph::Shape>                corridors;
-  std::vector<std::vector<size_t>>      bin_corridors, bin_obstacles;
-  std::map<std::string, size_t>         names;
-  int64_t                               max_row_height = 0;
+  std::vector<Satlegalize_alignment> alignments;
+  std::vector<ph::Shape> corridors;
+  std::vector<std::vector<size_t>> bin_corridors, bin_obstacles;
+  std::map<std::string, size_t> names;
+  int64_t max_row_height = 0;
 
   struct Wire_pin {
-    size_t           cell;
-    double           x, y;
+    size_t cell;
+    double x, y;
     const ph::Macro* macro = nullptr;
   };
   struct Wire_objective {
     std::vector<ph::Rect> intervals;
-    double                xbest = 0, ybest = 0;
+    double xbest = 0, ybest = 0;
   };
-  std::vector<std::vector<Wire_pin>>        wire_nets;
-  std::vector<std::vector<size_t>>          wire_incident;
+  std::vector<std::vector<Wire_pin>> wire_nets;
+  std::vector<std::vector<size_t>> wire_incident;
   std::map<ph::Orientation, Wire_objective> wire_objectives;
-  bool                                      wire_active    = false;
-  bool                                      pack_from_gaps = false;
-  std::vector<bool>                         wire_changed;
+  bool wire_active = false;
+  bool pack_from_gaps = false;
+  std::vector<bool> wire_changed;
 
   std::pair<double, double> wire_point(const Wire_pin& pin, const Ann_place* override_place = nullptr) const {
     if (pin.cell == fp.components.size()) {
       return {pin.x, pin.y};
     }
     const auto& p = override_place ? *override_place : fp.components[pin.cell].place;
-    double      x = pin.x, y = pin.y;
+    double x = pin.x, y = pin.y;
     if (pin.macro) {
       const auto xy = ph::orient_point(x, y, pin.macro->width, pin.macro->height, p.orientation);
-      x             = xy.first * fp.dbu;
-      y             = xy.second * fp.dbu;
+      x = xy.first * fp.dbu;
+      y = xy.second * fp.dbu;
     }
     return {p.x + x, p.y + y};
   }
@@ -108,8 +108,7 @@ struct Model {
     std::vector<Wire_pin> pins;
     for (const auto& connection : net.connections) {
       if (connection.instance == "PIN") {
-        const auto port
-            = std::find_if(fp.terminals.begin(), fp.terminals.end(), [&](const auto& p) { return p.name == connection.pin; });
+        const auto port = std::find_if(fp.terminals.begin(), fp.terminals.end(), [&](const auto& p) { return p.name == connection.pin; });
         if (port != fp.terminals.end()) {
           pins.push_back({fp.components.size(), double(port->x), double(port->y)});
         }
@@ -119,16 +118,16 @@ struct Model {
       if (found == names.end()) {
         continue;
       }
-      const auto  i = found->second;
+      const auto i = found->second;
       const auto& c = fp.components[i];
       const auto& m = tech.macros.at(c.macro);
-      Wire_pin    pin{i, c.place.width / 2., c.place.height / 2.};
-      const auto  p = m.pins.find(connection.pin);
+      Wire_pin pin{i, c.place.width / 2., c.place.height / 2.};
+      const auto p = m.pins.find(connection.pin);
       if (p != m.pins.end() && !p->second.shapes.empty()) {
         const auto& r = p->second.shapes.front().rect;
-        pin.x         = (r.xl + r.xh) / 2 + m.origin_x;
-        pin.y         = (r.yl + r.yh) / 2 + m.origin_y;
-        pin.macro     = &m;
+        pin.x = (r.xl + r.xh) / 2 + m.origin_x;
+        pin.y = (r.yl + r.yh) / 2 + m.origin_y;
+        pin.macro = &m;
       }
       pins.push_back(pin);
     }
@@ -146,7 +145,7 @@ struct Model {
       return;
     }
     const auto empty_rect = [] { return ph::Rect{INFINITY, INFINITY, -INFINITY, -INFINITY}; };
-    const auto include    = [](ph::Rect& r, std::pair<double, double> xy) {
+    const auto include = [](ph::Rect& r, std::pair<double, double> xy) {
       r.xl = std::min(r.xl, xy.first);
       r.xh = std::max(r.xh, xy.first);
       r.yl = std::min(r.yl, xy.second);
@@ -154,9 +153,9 @@ struct Model {
     };
     for (auto orientation : {ph::Orientation::N, ph::Orientation::FS, ph::Orientation::FN, ph::Orientation::S}) {
       auto& objective = wire_objectives[orientation];
-      auto  position  = original[cell];
+      auto position = original[cell];
       position.x = position.y = 0;
-      position.orientation    = orientation;
+      position.orientation = orientation;
       for (size_t n : wire_incident[cell]) {
         auto own = empty_rect(), others = empty_rect();
         for (const auto& pin : wire_nets[n]) {
@@ -176,14 +175,16 @@ struct Model {
         objective.intervals.push_back({std::min(xa, xb), std::min(ya, yb), std::max(xa, xb), std::max(ya, yb)});
       }
       const auto median = [&](bool horizontal) {
-        std::vector<std::pair<double, double>> points{{horizontal ? double(preferred[cell].x) : double(preferred[cell].y), 1.}};
+        std::vector<std::pair<double, double>> points{
+            {horizontal ? double(preferred[cell].x) : double(preferred[cell].y), 1.}
+        };
         for (const auto& r : objective.intervals) {
           points.emplace_back(horizontal ? r.xl : r.yl, options.remainder_wire_weight / 2);
           points.emplace_back(horizontal ? r.xh : r.yh, options.remainder_wire_weight / 2);
         }
         std::sort(points.begin(), points.end());
         const double half = (1 + options.remainder_wire_weight * objective.intervals.size()) / 2;
-        double       sum  = 0;
+        double sum = 0;
         for (auto [coordinate, weight] : points) {
           sum += weight;
           if (sum >= half) {
@@ -208,14 +209,10 @@ struct Model {
   }
   double placement_cost(size_t cell, const Ann_place& p) const { return placement_cost(cell, p.x, p.y, p.orientation); }
   double outside_wire_cost(size_t cell, int cx, int cy, int ring) const {
-    double     best     = INFINITY;
+    double best = INFINITY;
     const auto consider = [&](const ph::Rect& region) {
       for (const auto& [orientation, o] : wire_objectives) {
-        best = std::min(best,
-                        placement_cost(cell,
-                                       std::clamp(o.xbest, region.xl, region.xh),
-                                       std::clamp(o.ybest, region.yl, region.yh),
-                                       orientation));
+        best = std::min(best, placement_cost(cell, std::clamp(o.xbest, region.xl, region.xh), std::clamp(o.ybest, region.yl, region.yh), orientation));
       }
     };
     grid.each_ring_exterior(cx, cy, ring, max_row_height, consider);
@@ -234,8 +231,8 @@ struct Model {
       route_rules.emplace(tech, fp);
     }
     obstruction_margins = satlegalize_obstruction_margins(tech, fp);
-    report.bins_x      = options.bins_x;
-    report.bins_y      = options.bins_y;
+    report.bins_x = options.bins_x;
+    report.bins_y = options.bins_y;
     const size_t count = fp.components.size();
     movable.resize(count);
     installed.resize(count);
@@ -249,8 +246,8 @@ struct Model {
     slacks.resize(count);
     stages.resize(count);
     for (size_t i = 0; i < count; ++i) {
-      const auto& c      = fp.components[i];
-      const auto  master = tech.macros.find(c.macro);
+      const auto& c = fp.components[i];
+      const auto master = tech.macros.find(c.macro);
       if (master == tech.macros.end() || !c.place.is_valid() || !names.emplace(c.name, i).second) {
         throw std::invalid_argument("terminal legalization requires known masters, seeded cells and unique names");
       }
@@ -280,14 +277,10 @@ struct Model {
     // cells fixed later by this transaction. Taps/spacers need no sizing pad;
     // neighboring movable cells retain their own required padding.
     bin_rows.resize(size_t(options.bins_x) * options.bins_y);
-    auto occupancy = row_occupancy(tech,
-                                   fp,
-                                   occupancy_controls(options),
-                                   "terminal legalization",
-                                   /*hard_exclusions=*/false,
-                                   [&](size_t bin, size_t row, double) { bin_rows[bin].push_back(row); });
-    rows           = std::move(occupancy.rows);
-    grid           = std::move(occupancy.grid);
+    auto occupancy = row_occupancy(tech, fp, occupancy_controls(options), "terminal legalization",
+                                   /*hard_exclusions=*/false, [&](size_t bin, size_t row, double) { bin_rows[bin].push_back(row); });
+    rows = std::move(occupancy.rows);
+    grid = std::move(occupancy.grid);
     for (const auto& r : rows) {
       max_row_height = std::max<int64_t>(max_row_height, r.height);
     }
@@ -295,8 +288,8 @@ struct Model {
     bin_obstacles.resize(grid.bins.size());
     for (size_t i = 0; i < count; ++i) {
       const auto role = occupancy.roles[i];
-      movable[i]      = role == Frame_role::movable;
-      installed[i]    = !movable[i];
+      movable[i] = role == Frame_role::movable;
+      installed[i] = !movable[i];
       if (role == Frame_role::obstacle) {
         obstacles.push_back(i);
       }
@@ -305,10 +298,10 @@ struct Model {
       std::sort(list.begin(), list.end());
       list.erase(std::unique(list.begin(), list.end()), list.end());
     }
-    double       total_area     = 0;
+    double total_area = 0;
     const double total_capacity = grid.total_capacity();
     for (size_t i = 0; i < count; ++i) {
-      const auto& c      = fp.components[i];
+      const auto& c = fp.components[i];
       const auto& master = tech.macros.at(c.macro);
       if (!master.klass.starts_with("CORE") || fixed_physical_cell(c, master)) {
         continue;
@@ -326,19 +319,15 @@ struct Model {
       throw Terminal_legalize_unfit("terminal legalization: input fixed cells exceed a bin's hard density capacity");
     }
     for (size_t i : obstacles) {
-      grid.each(box(fp.components[i].place).expanded(obstruction_margins[i]),
-                [&](size_t b, double) { bin_obstacles[b].push_back(i); });
+      grid.each(box(fp.components[i].place).expanded(obstruction_margins[i]), [&](size_t b, double) { bin_obstacles[b].push_back(i); });
     }
   }
-  bool capacity(const Ann_place& a, const Ann_place* b = nullptr, double limit = -1) const {
-    return grid.fits(a, b, limit < 0 ? options.max_density : limit);
-  }
+  bool capacity(const Ann_place& a, const Ann_place* b = nullptr, double limit = -1) const { return grid.fits(a, b, limit < 0 ? options.max_density : limit); }
   bool compatible(size_t cell, size_t row) const {
     const auto& c = fp.components[cell];
     const auto& m = tech.macros.at(c.macro);
     const auto& r = rows[row];
-    return m.site == fp.rows[r.source].site && c.place.height == r.height
-           && ph::orientation_allowed(m, fp.rows[r.source].orientation);
+    return m.site == fp.rows[r.source].site && c.place.height == r.height && ph::orientation_allowed(m, fp.rows[r.source].orientation);
   }
   unsigned padding(size_t cell) const {
     if (critical[cell]) {
@@ -352,15 +341,12 @@ struct Model {
     if (options.pin_padding_max == 0) {
       return;
     }
-    const unsigned pad_limit   = std::min(options.pin_padding_max, 255U);  // pin_pad holds a byte
-    const auto     signal_pins = [&](const ph::Macro& m) {
-      return std::count_if(m.pins.begin(), m.pins.end(), [](const auto& pin) {
-        return pin.second.use != "POWER" && pin.second.use != "GROUND";
-      });
+    const unsigned pad_limit = std::min(options.pin_padding_max, 255U);  // pin_pad holds a byte
+    const auto signal_pins = [&](const ph::Macro& m) {
+      return std::count_if(m.pins.begin(), m.pins.end(), [](const auto& pin) { return pin.second.use != "POWER" && pin.second.use != "GROUND"; });
     };
     const auto padded = [&](size_t i, const ph::Macro& m) {
-      return movable[i] && (!critical[i] || options.pin_padding_critical) && m.klass.starts_with("CORE")
-             && !fixed_physical_cell(fp.components[i], m);
+      return movable[i] && (!critical[i] || options.pin_padding_critical) && m.klass.starts_with("CORE") && !fixed_physical_cell(fp.components[i], m);
     };
     const auto base_padding = [&](size_t i) { return critical[i] ? options.critical_padding_sites : options.padding_sites; };
     if (options.pin_footprint > 0) {
@@ -385,9 +371,8 @@ struct Model {
       row_height = row_height ? std::min<int64_t>(row_height, r.height) : int64_t(r.height);
     }
     const int64_t bin = std::max<int64_t>(1, 4 * row_height);
-    const auto    key = [&](const Ann_place& p) {
-      return std::pair<int64_t, int64_t>(int64_t(std::floor((p.x + p.width / 2.0) / bin)),
-                                         int64_t(std::floor((p.y + p.height / 2.0) / bin)));
+    const auto key = [&](const Ann_place& p) {
+      return std::pair<int64_t, int64_t>(int64_t(std::floor((p.x + p.width / 2.0) / bin)), int64_t(std::floor((p.y + p.height / 2.0) / bin)));
     };
     std::map<std::pair<int64_t, int64_t>, int64_t> pins;
     for (size_t i = 0; i < fp.components.size(); ++i) {
@@ -409,10 +394,10 @@ struct Model {
       if (excess <= 0) {
         continue;
       }
-      const double  step  = tech.sites.at(m.site).width * fp.dbu;
-      const double  sites = std::ceil(original[i].width / step) + 2 * base_padding(i);
+      const double step = tech.sites.at(m.site).width * fp.dbu;
+      const double sites = std::ceil(original[i].width / step) + 2 * base_padding(i);
       const uint8_t extra = uint8_t(std::min<double>(pad_limit, std::ceil(sites * excess / 2)));
-      pin_pad[i]          = std::max(pin_pad[i], extra);
+      pin_pad[i] = std::max(pin_pad[i], extra);
     }
   }
   const ph::Rect* origin_bounds(size_t cell) const {
@@ -436,15 +421,15 @@ struct Model {
     const auto& mb = tech.macros.at(fp.components[b].macro);
     for (const auto* left : *implants[a]) {
       const auto& ar = tech.implant_layers.at(left->layer).spacing;
-      const auto  ra = ph::placed_rect(ma, ap, fp.dbu, left->rect);
+      const auto ra = ph::placed_rect(ma, ap, fp.dbu, left->rect);
       for (const auto* right : *implants[b]) {
         const auto& br = tech.implant_layers.at(right->layer).spacing;
-        const auto  ab = ar.find(right->layer), ba = br.find(left->layer);
+        const auto ab = ar.find(right->layer), ba = br.find(left->layer);
         if (ab == ar.end() && ba == br.end()) {
           continue;
         }
         const auto gap = ph::rule_dbu(std::max(ab == ar.end() ? 0. : ab->second, ba == br.end() ? 0. : ba->second), fp.dbu);
-        const auto rb  = ph::placed_rect(mb, bp, fp.dbu, right->rect);
+        const auto rb = ph::placed_rect(mb, bp, fp.dbu, right->rect);
         if (left->layer == right->layer && ra.touches(rb)) {
           continue;
         }
@@ -456,14 +441,13 @@ struct Model {
     return false;
   }
   // True when this site is legal or already worse than the nearest retained site.
-  bool candidate(size_t cell, size_t row, int64_t start, std::vector<Candidate>& result, double limit, bool nearest_only,
-                 bool complete_menu = false) {
+  bool candidate(size_t cell, size_t row, int64_t start, std::vector<Candidate>& result, double limit, bool nearest_only, bool complete_menu = false) {
     const auto& r = rows[row];
-    auto        p = original[cell];
-    p.x           = r.x + (start + padding(cell)) * r.step;
-    p.y           = r.y;
+    auto p = original[cell];
+    p.x = r.x + (start + padding(cell)) * r.step;
+    p.y = r.y;
     p.orientation = fp.rows[r.source].orientation;
-    p.status      = ph::Status::PLACED;
+    p.status = ph::Status::PLACED;
     if (!origin_allowed(cell, p.x, p.y)) {
       return false;
     }
@@ -491,14 +475,13 @@ struct Model {
       }
     });
     if (has_pair_rules(cell)) {
-      grid.each(box(p).expanded(obstruction_margins[cell] + std::max<double>(implant_gap, edge_rules.reach()) + 1),
-                [&](size_t bin, double) {
-                  for (auto other : bin_obstacles[bin]) {
-                    if (!blocked && cell != other) {
-                      blocked = placement_rule_conflict(cell, p, other, fp.components[other].place);
-                    }
-                  }
-                });
+      grid.each(box(p).expanded(obstruction_margins[cell] + std::max<double>(implant_gap, edge_rules.reach()) + 1), [&](size_t bin, double) {
+        for (auto other : bin_obstacles[bin]) {
+          if (!blocked && cell != other) {
+            blocked = placement_rule_conflict(cell, p, other, fp.components[other].place);
+          }
+        }
+      });
     }
     if (blocked) {
       return false;
@@ -534,8 +517,8 @@ struct Model {
     }
     return true;
   }
-  void row_candidates(size_t cell, size_t row, const Ann_place& anchor, double low, double high, std::vector<Candidate>& result,
-                      double limit, bool dense_menu, bool complete_menu = false) {
+  void row_candidates(size_t cell, size_t row, const Ann_place& anchor, double low, double high, std::vector<Candidate>& result, double limit, bool dense_menu,
+                      bool complete_menu = false) {
     if (!compatible(cell, row)) {
       return;
     }
@@ -544,7 +527,7 @@ struct Model {
       if (r.y < b->yl || r.y > b->yh) {
         return;
       }
-      low  = std::max(low, b->xl);
+      low = std::max(low, b->xl);
       high = std::min(high, b->xh);
       if (high < low) {
         return;
@@ -555,30 +538,27 @@ struct Model {
         return;
       }
       const double radius = options.pair_move_sites * double(r.step);
-      low                 = std::max(low, original[cell].x - radius);
-      high                = std::min(high, original[cell].x + radius);
+      low = std::max(low, original[cell].x - radius);
+      high = std::min(high, original[cell].x + radius);
       if (high < low) {
         return;
       }
     }
     if (!dense_menu && !result.empty()) {
-      const double lower_bound
-          = std::abs(double(r.y) - preferred[cell].y) + std::max({low - preferred[cell].x, double(preferred[cell].x) - high, 0.});
-      if ((!wire_active ? lower_bound
-                        : placement_cost(cell,
-                                         std::clamp(wire_objectives.at(fp.rows[r.source].orientation).xbest, low, high),
-                                         r.y,
-                                         fp.rows[r.source].orientation))
+      const double lower_bound = std::abs(double(r.y) - preferred[cell].y) + std::max({low - preferred[cell].x, double(preferred[cell].x) - high, 0.});
+      if ((!wire_active
+               ? lower_bound
+               : placement_cost(cell, std::clamp(wire_objectives.at(fp.rows[r.source].orientation).xbest, low, high), r.y, fp.rows[r.source].orientation))
           > placement_cost(cell, result.front().place)) {
         return;
       }
     }
-    const int64_t width     = (original[cell].width + r.step - 1) / r.step + 2 * padding(cell);
-    const double  desired_x = wire_active ? wire_objectives.at(fp.rows[r.source].orientation).xbest : double(anchor.x);
-    const int64_t wanted    = std::llround((desired_x - r.x) / r.step) - padding(cell);
-    const int64_t minimum   = std::ceil((low - r.x) / r.step) - padding(cell);
-    const int64_t maximum   = std::floor((high - r.x) / r.step) - padding(cell);
-    auto          it        = r.free.upper_bound(minimum);
+    const int64_t width = (original[cell].width + r.step - 1) / r.step + 2 * padding(cell);
+    const double desired_x = wire_active ? wire_objectives.at(fp.rows[r.source].orientation).xbest : double(anchor.x);
+    const int64_t wanted = std::llround((desired_x - r.x) / r.step) - padding(cell);
+    const int64_t minimum = std::ceil((low - r.x) / r.step) - padding(cell);
+    const int64_t maximum = std::floor((high - r.x) / r.step) - padding(cell);
+    auto it = r.free.upper_bound(minimum);
     if (it != r.free.begin()) {
       --it;
     }
@@ -641,21 +621,14 @@ struct Model {
         if (std::abs(double(row.y) - anchor.y) > options.pair_move_rows * row.height) {
           continue;
         }
-        row_candidates(cell,
-                       r,
-                       anchor,
-                       anchor.x - options.pair_move_sites * double(row.step),
-                       anchor.x + options.pair_move_sites * double(row.step),
-                       result,
-                       limit,
-                       true,
-                       complete_local);
+        row_candidates(cell, r, anchor, anchor.x - options.pair_move_sites * double(row.step), anchor.x + options.pair_move_sites * double(row.step), result,
+                       limit, true, complete_local);
       }
     } else {
       const auto [cx, cy] = grid.bin_xy(anchor);
       // A direct destination search avoids repeated pushes. Rings have no
       // fixed radius: the last ring covers every bin in the core.
-      const int reach     = std::max(grid.nx, grid.ny);
+      const int reach = std::max(grid.nx, grid.ny);
       for (int ring = 0; ring < reach; ++ring) {
         grid.each_ring(cx, cy, ring, [&](size_t bin) {
           if (!grid.has_room(bin, options.max_density)) {
@@ -700,16 +673,15 @@ struct Model {
     subtract_gaps(rows[candidate.row].free, candidate.start, candidate.end);
     grid.deposit(candidate.place, true);
     installed[cell] = true;
-    stages[cell]    = stage;
+    stages[cell] = stage;
     obstacles.push_back(cell);
-    grid.each(box(candidate.place).expanded(obstruction_margins[cell]),
-              [&](size_t bin, double) { bin_obstacles[bin].push_back(cell); });
+    grid.each(box(candidate.place).expanded(obstruction_margins[cell]), [&](size_t bin, double) { bin_obstacles[bin].push_back(cell); });
   }
   void place_cell(size_t cell, unsigned stage) {
     if (installed[cell]) {
       return;
     }
-    wire_active        = false;
+    wire_active = false;
     const auto nearest = [&] {
       auto choices = menu(cell, preferred[cell], false);
       if (choices.empty()) {
@@ -721,9 +693,9 @@ struct Model {
           if (!compatible(cell, r)) {
             continue;
           }
-          const auto&   row   = rows[r];
-          const int64_t width  = (original[cell].width + row.step - 1) / row.step + 2 * padding(cell);
-          const auto*   bounds = origin_bounds(cell);
+          const auto& row = rows[r];
+          const int64_t width = (original[cell].width + row.step - 1) / row.step + 2 * padding(cell);
+          const auto* bounds = origin_bounds(cell);
           if (bounds && (row.y < bounds->yl || row.y > bounds->yh)) {
             continue;
           }
@@ -736,7 +708,7 @@ struct Model {
                 continue;
               }
               first = int64_t(a);
-              last  = int64_t(b);
+              last = int64_t(b);
             }
             for (int64_t start = first; start <= last; ++start) {
               candidate(cell, r, start, choices, -1, true);
@@ -746,7 +718,7 @@ struct Model {
       }
       return choices;
     };
-    auto         choices = nearest();
+    auto choices = nearest();
     // The pin-density padding is a preference: a cell that finds no site with it, or only one far away, places
     // without it.
     // A cell out of a clump moves far with or without it, so the test is what the padding adds to the move.
@@ -754,11 +726,9 @@ struct Model {
     if (pin_pad[cell] && (!critical[cell] || options.pin_padding_critical)
         && (choices.empty() || distance(choices.front().place, original[cell]) > pin_budget)) {
       const auto extra = pin_pad[cell];
-      pin_pad[cell]    = 0;
-      auto plain       = nearest();
-      if (!plain.empty()
-          && (choices.empty()
-              || distance(choices.front().place, original[cell]) > distance(plain.front().place, original[cell]) + pin_budget)) {
+      pin_pad[cell] = 0;
+      auto plain = nearest();
+      if (!plain.empty() && (choices.empty() || distance(choices.front().place, original[cell]) > distance(plain.front().place, original[cell]) + pin_budget)) {
         choices = std::move(plain);
         ++report.pin_padding_dropped;
       } else {
@@ -768,15 +738,13 @@ struct Model {
     // Whitespace is useful only if its displacement cost is acceptable. This
     // optional stage-5 relaxation never changes critical/local-pair locks or
     // the hard density cap. Already reserved neighbors retain their padding.
-    const double budget  = double(options.padding_max_extra_rows) * original[cell].height;
+    const double budget = double(options.padding_max_extra_rows) * original[cell].height;
     if (stage == 5 && !critical[cell] && options.padding_sites && options.padding_max_extra_rows
         && (choices.empty() || distance(choices.front().place, original[cell]) > budget)) {
-      compact[cell]        = true;
+      compact[cell] = true;
       auto without_padding = nearest();
       if (!without_padding.empty()
-          && (choices.empty()
-              || distance(choices.front().place, original[cell])
-                     > distance(without_padding.front().place, original[cell]) + budget)) {
+          && (choices.empty() || distance(choices.front().place, original[cell]) > distance(without_padding.front().place, original[cell]) + budget)) {
         choices = std::move(without_padding);
       } else {
         compact[cell] = false;
@@ -792,7 +760,7 @@ struct Model {
       if (wire_active) {
         auto connected = nearest();
         if (!connected.empty() && placement_cost(cell, connected.front().place) < placement_cost(cell, nearest_place)) {
-          choices            = std::move(connected);
+          choices = std::move(connected);
           wire_changed[cell] = choices.front().place != nearest_place;
         }
       }
@@ -801,12 +769,11 @@ struct Model {
     install(cell, choices.front(), stage);
   }
   struct Joint_endpoint {
-    size_t                 cell;
+    size_t cell;
     std::vector<Candidate> choices;
-    std::vector<int>       literals, edges;
+    std::vector<int> literals, edges;
   };
-  std::vector<size_t> alignment_blockers(const Satlegalize_alignment& pair, const std::vector<Candidate>& a,
-                                         const std::vector<Candidate>& b) const {
+  std::vector<size_t> alignment_blockers(const Satlegalize_alignment& pair, const std::vector<Candidate>& a, const std::vector<Candidate>& b) const {
     ph::Rect region = box(original[pair.first]);
     for (const auto* choices : {&a, &b}) {
       for (const auto& choice : *choices) {
@@ -822,8 +789,8 @@ struct Model {
     fixed_obstacles.insert(pair.second);
     return std::vector<size_t>(fixed_obstacles.begin(), fixed_obstacles.end());
   }
-  bool alignment_supported(const Satlegalize_alignment& pair, const Candidate& a, const Candidate& b,
-                           const std::vector<size_t>& blockers, ph::Shape* corridor) const {
+  bool alignment_supported(const Satlegalize_alignment& pair, const Candidate& a, const Candidate& b, const std::vector<size_t>& blockers,
+                           ph::Shape* corridor) const {
     return !(a.row == b.row && a.start < b.end && b.start < a.end) && capacity(a.place, &b.place)
            && satlegalize_aligned(tech, fp, pair, a.place, b.place, blockers, corridor, drc(), options.route_vias);
   }
@@ -835,7 +802,7 @@ struct Model {
     // its bounded domain has one. Refine only connected components containing
     // such a hole; fully supported components keep their original menus.
     std::vector<bool> old_supported(pairs.size()), explore(endpoints.size());
-    const auto        propagate = [&](auto& marked) {
+    const auto propagate = [&](auto& marked) {
       bool changed;
       do {
         changed = false;
@@ -843,15 +810,15 @@ struct Model {
           const auto a = lookup.at(pair.first), b = lookup.at(pair.second);
           if (marked[a] != marked[b]) {
             marked[a] = marked[b] = true;
-            changed               = true;
+            changed = true;
           }
         }
       } while (changed);
     };
     for (size_t e = 0; e < pairs.size(); ++e) {
       const auto& pair = pairs[e];
-      const auto  a = lookup.at(pair.first), b = lookup.at(pair.second);
-      const auto  blockers = alignment_blockers(pair, endpoints[a].choices, endpoints[b].choices);
+      const auto a = lookup.at(pair.first), b = lookup.at(pair.second);
+      const auto blockers = alignment_blockers(pair, endpoints[a].choices, endpoints[b].choices);
       for (const auto& ca : endpoints[a].choices) {
         for (const auto& cb : endpoints[b].choices) {
           if (alignment_supported(pair, ca, cb, blockers, nullptr)) {
@@ -870,7 +837,7 @@ struct Model {
     propagate(explore);
     if (std::any_of(explore.begin(), explore.end(), [](bool v) { return v; })) {
       struct Support {
-        size_t    first, second;
+        size_t first, second;
         ph::Shape corridor;
       };
       struct Access {
@@ -880,37 +847,32 @@ struct Model {
       std::vector<std::vector<Candidate>> pools(endpoints.size());
       for (size_t ep = 0; ep < endpoints.size(); ++ep) {
         if (explore[ep]) {
-          pools[ep]                     = menu(endpoints[ep].cell, original[endpoints[ep].cell], true, -1, true);
+          pools[ep] = menu(endpoints[ep].cell, original[endpoints[ep].cell], true, -1, true);
           report.joint_pool_candidates += pools[ep].size();
         }
       }
       std::vector<std::vector<Support>> supports(pairs.size());
-      std::vector<bool>                 recovered(endpoints.size());
+      std::vector<bool> recovered(endpoints.size());
       for (size_t e = 0; e < pairs.size(); ++e) {
         const auto& pair = pairs[e];
-        const auto  a = lookup.at(pair.first), b = lookup.at(pair.second);
+        const auto a = lookup.at(pair.first), b = lookup.at(pair.second);
         if (!explore[a]) {
           continue;
         }
         const auto blockers = alignment_blockers(pair, pools[a], pools[b]);
-        const auto access   = [&](size_t ep, const std::string& pin) {
+        const auto access = [&](size_t ep, const std::string& pin) {
           std::map<std::string, std::vector<Access>> result;
           for (size_t c = 0; c < pools[ep].size(); ++c) {
-            for (const auto& shape : satlegalize_pin_access_bounds(tech,
-                                                                   fp.components[endpoints[ep].cell],
-                                                                   pools[ep][c].place,
-                                                                   pin,
-                                                                   fp.dbu,
-                                                                   options.route_vias)) {
+            for (const auto& shape :
+                 satlegalize_pin_access_bounds(tech, fp.components[endpoints[ep].cell], pools[ep][c].place, pin, fp.dbu, options.route_vias)) {
               const bool h = tech.layers.at(shape.layer).direction == "HORIZONTAL";
               result[shape.layer].push_back({h ? shape.rect.yl : shape.rect.xl, h ? shape.rect.yh : shape.rect.xh, c});
             }
           }
           for (auto& [layer, spans] : result) {
             (void)layer;
-            std::sort(spans.begin(), spans.end(), [](const auto& x, const auto& y) {
-              return std::tie(x.low, x.high, x.choice) < std::tie(y.low, y.high, y.choice);
-            });
+            std::sort(spans.begin(), spans.end(),
+                      [](const auto& x, const auto& y) { return std::tie(x.low, x.high, x.choice) < std::tie(y.low, y.high, y.choice); });
           }
           return result;
         };
@@ -930,14 +892,12 @@ struct Model {
             continue;
           }
           const auto& second = found->second;
-          double      span   = 0;
+          double span = 0;
           for (const auto& item : second) {
             span = std::max(span, item.high - item.low);
           }
           for (const auto& ac : first) {
-            auto it = std::lower_bound(second.begin(), second.end(), ac.low - span - epsilon, [](const auto& item, double value) {
-              return item.low < value;
-            });
+            auto it = std::lower_bound(second.begin(), second.end(), ac.low - span - epsilon, [](const auto& item, double value) { return item.low < value; });
             for (; it != second.end() && it->low <= ac.high + epsilon; ++it) {
               if (it->high + epsilon < ac.low) {
                 continue;
@@ -946,13 +906,13 @@ struct Model {
               if (!alignment_supported(pair, pools[a][ac.choice], pools[b][it->choice], blockers, &corridor)) {
                 continue;
               }
-              const auto& rect  = corridor.rect;
-              const bool  h     = tech.layers.at(corridor.layer).direction == "HORIZONTAL";
-              auto&       group = track_support[{corridor.layer, h ? (rect.yl + rect.yh) / 2 : (rect.xl + rect.xh) / 2}];
-              Support     support{ac.choice, it->choice, std::move(corridor)};
-              const auto  retain = [&](size_t choice, bool second_endpoint) {
-                const auto key      = std::pair{choice, second_endpoint};
-                auto       previous = group.find(key);
+              const auto& rect = corridor.rect;
+              const bool h = tech.layers.at(corridor.layer).direction == "HORIZONTAL";
+              auto& group = track_support[{corridor.layer, h ? (rect.yl + rect.yh) / 2 : (rect.xl + rect.xh) / 2}];
+              Support support{ac.choice, it->choice, std::move(corridor)};
+              const auto retain = [&](size_t choice, bool second_endpoint) {
+                const auto key = std::pair{choice, second_endpoint};
+                auto previous = group.find(key);
                 if (previous == group.end()) {
                   group.emplace(key, support);
                 } else if (cost(support) < cost(previous->second)) {
@@ -965,7 +925,7 @@ struct Model {
           }
         }
         std::vector<std::vector<Support>> tracks;
-        size_t                            max_supports = 0;
+        size_t max_supports = 0;
         for (const auto& [track, indexed] : track_support) {
           (void)track;
           auto& group = tracks.emplace_back();
@@ -974,9 +934,7 @@ struct Model {
             group.push_back(support);
           }
           std::sort(group.begin(), group.end(), [&](const auto& x, const auto& y) { return cost(x) < cost(y); });
-          group.erase(std::unique(group.begin(),
-                                  group.end(),
-                                  [](const auto& x, const auto& y) { return x.first == y.first && x.second == y.second; }),
+          group.erase(std::unique(group.begin(), group.end(), [](const auto& x, const auto& y) { return x.first == y.first && x.second == y.second; }),
                       group.end());
           max_supports = std::max(max_supports, group.size());
         }
@@ -984,9 +942,7 @@ struct Model {
         for (const auto& group : tracks) {
           ordered.push_back(&group);
         }
-        std::sort(ordered.begin(), ordered.end(), [&](const auto* x, const auto* y) {
-          return cost(x->front()) < cost(y->front());
-        });
+        std::sort(ordered.begin(), ordered.end(), [&](const auto* x, const auto* y) { return cost(x->front()) < cost(y->front()); });
         // Expose another track before spending the menu on small shifts along
         // the same one. Shared-cell alternatives still enter one global SAT.
         for (size_t round = 0; round < max_supports; ++round) {
@@ -1002,7 +958,7 @@ struct Model {
       }
       propagate(recovered);
       std::vector<std::set<size_t>> selected(endpoints.size());
-      bool                          changed;
+      bool changed;
       do {
         changed = false;
         for (size_t e = 0; e < pairs.size(); ++e) {
@@ -1012,8 +968,7 @@ struct Model {
           }
           for (const auto& support : supports[e]) {
             const bool ca = selected[a].contains(support.first), cb = selected[b].contains(support.second);
-            if ((ca && cb) || (!ca && selected[a].size() == options.candidates)
-                || (!cb && selected[b].size() == options.candidates)) {
+            if ((ca && cb) || (!ca && selected[a].size() == options.candidates) || (!cb && selected[b].size() == options.candidates)) {
               continue;
             }
             selected[a].insert(support.first);
@@ -1038,11 +993,11 @@ struct Model {
     if (pairs.empty()) {
       return;
     }
-    Sat_solver                  solver(sat_backend(options.backend));
-    std::map<size_t, size_t>    lookup;
+    Sat_solver solver(sat_backend(options.backend));
+    std::map<size_t, size_t> lookup;
     std::vector<Joint_endpoint> endpoints;
-    std::vector<int>            enabled;
-    std::vector<bool>           active(pairs.size(), true);
+    std::vector<int> enabled;
+    std::vector<bool> active(pairs.size(), true);
     for (size_t e = 0; e < pairs.size(); ++e) {
       enabled.push_back(solver.new_variable());
       for (size_t cell : {pairs[e].first, pairs[e].second}) {
@@ -1053,7 +1008,7 @@ struct Model {
         endpoints[it->second].edges.push_back(enabled.back());
       }
     }
-    report.joint_selected    = pairs.size();
+    report.joint_selected = pairs.size();
     const auto old_supported = refine_joint_menus(pairs, lookup, endpoints);
     // One decision per physical cell, even if it participates in several nets.
     for (auto& ep : endpoints) {
@@ -1082,12 +1037,11 @@ struct Model {
       }
     }
     for (auto& bucket : row_choices) {
-      std::sort(bucket.begin(), bucket.end(), [&](auto a, auto b) {
-        return endpoints[a.first].choices[a.second].start < endpoints[b.first].choices[b.second].start;
-      });
+      std::sort(bucket.begin(), bucket.end(),
+                [&](auto a, auto b) { return endpoints[a.first].choices[a.second].start < endpoints[b.first].choices[b.second].start; });
       for (size_t i = 0; i < bucket.size(); ++i) {
         const auto [a, ac] = bucket[i];
-        const auto& first  = endpoints[a].choices[ac];
+        const auto& first = endpoints[a].choices[ac];
         for (size_t j = i + 1; j < bucket.size(); ++j) {
           const auto [b, bc] = bucket[j];
           if (endpoints[b].choices[bc].start >= first.end) {
@@ -1110,10 +1064,7 @@ struct Model {
           }
           for (size_t i = 0; i < endpoints[a].choices.size(); ++i) {
             for (size_t j = 0; j < endpoints[b].choices.size(); ++j) {
-              if (placement_rule_conflict(endpoints[a].cell,
-                                          endpoints[a].choices[i].place,
-                                          endpoints[b].cell,
-                                          endpoints[b].choices[j].place)) {
+              if (placement_rule_conflict(endpoints[a].cell, endpoints[a].choices[i].place, endpoints[b].cell, endpoints[b].choices[j].place)) {
                 solver.clause({-endpoints[a].literals[i], -endpoints[b].literals[j]});
               }
             }
@@ -1122,35 +1073,26 @@ struct Model {
       }
     }
     struct Witness {
-      size_t    first, second;
+      size_t first, second;
       ph::Shape corridor;
     };
     std::vector<std::vector<Witness>> witnesses(pairs.size());
     for (size_t e = 0; e < pairs.size(); ++e) {
-      const auto&                   pair     = pairs[e];
-      const auto&                   a        = endpoints[lookup.at(pair.first)];
-      const auto&                   b        = endpoints[lookup.at(pair.second)];
-      const auto                    blockers = alignment_blockers(pair, a.choices, b.choices);
+      const auto& pair = pairs[e];
+      const auto& a = endpoints[lookup.at(pair.first)];
+      const auto& b = endpoints[lookup.at(pair.second)];
+      const auto blockers = alignment_blockers(pair, a.choices, b.choices);
       std::vector<std::vector<int>> first_support(a.choices.size()), second_support(b.choices.size());
       for (size_t i = 0; i < a.choices.size(); ++i) {
         for (size_t j = 0; j < b.choices.size(); ++j) {
           // These poses already conflict in the cell-overlap encoding. Do not
           // count their geometric alignment as an available routing witness.
           // Otherwise a pair with no legal witness needs a separate SAT core.
-          if (a.choices[i].row == b.choices[j].row && a.choices[i].start < b.choices[j].end
-              && b.choices[j].start < a.choices[i].end) {
+          if (a.choices[i].row == b.choices[j].row && a.choices[i].start < b.choices[j].end && b.choices[j].start < a.choices[i].end) {
             continue;
           }
           ph::Shape corridor;
-          if (satlegalize_aligned(tech,
-                                  fp,
-                                  pair,
-                                  a.choices[i].place,
-                                  b.choices[j].place,
-                                  blockers,
-                                  &corridor,
-                                  drc(),
-                                  options.route_vias)) {
+          if (satlegalize_aligned(tech, fp, pair, a.choices[i].place, b.choices[j].place, blockers, &corridor, drc(), options.route_vias)) {
             witnesses[e].push_back({i, j, std::move(corridor)});
             first_support[i].push_back(b.literals[j]);
             second_support[j].push_back(a.literals[i]);
@@ -1186,25 +1128,25 @@ struct Model {
     // segment. Expose that shared resource to SAT, so a saturated channel is
     // a small at-most-one problem rather than many lazy rectangle conflicts.
     struct Track_use {
-      size_t    edge;
-      int       literal;
+      size_t edge;
+      int literal;
       ph::Shape common;
     };
     std::vector<Track_use> track_uses;
     for (size_t e = 0; e < pairs.size(); ++e) {
       std::map<std::tuple<std::string, double, double>, size_t> groups;
-      const auto&                                               a = endpoints[lookup.at(pairs[e].first)];
-      const auto&                                               b = endpoints[lookup.at(pairs[e].second)];
+      const auto& a = endpoints[lookup.at(pairs[e].first)];
+      const auto& b = endpoints[lookup.at(pairs[e].second)];
       for (const auto& w : witnesses[e]) {
-        const auto& r          = w.corridor.rect;
-        const bool  horizontal = tech.layers.at(w.corridor.layer).direction == "HORIZONTAL";
-        const auto  key        = std::tuple{w.corridor.layer, horizontal ? r.yl : r.xl, horizontal ? r.yh : r.xh};
-        auto [it, inserted]    = groups.emplace(key, track_uses.size());
+        const auto& r = w.corridor.rect;
+        const bool horizontal = tech.layers.at(w.corridor.layer).direction == "HORIZONTAL";
+        const auto key = std::tuple{w.corridor.layer, horizontal ? r.yl : r.xl, horizontal ? r.yh : r.xh};
+        auto [it, inserted] = groups.emplace(key, track_uses.size());
         if (inserted) {
           track_uses.push_back({e, solver.new_variable(), w.corridor});
         } else {
           auto& common = track_uses[it->second].common.rect;
-          common       = common.intersection(r);
+          common = common.intersection(r);
         }
         solver.clause({-enabled[e], -a.literals[w.first], -b.literals[w.second], track_uses[it->second].literal});
       }
@@ -1222,7 +1164,7 @@ struct Model {
       if (use.common.rect.xh <= use.common.rect.xl || use.common.rect.yh <= use.common.rect.yl) {
         continue;
       }
-      std::set<size_t>                    neighbors;
+      std::set<size_t> neighbors;
       std::set<std::pair<size_t, size_t>> nearby_poses;
       grid.each(use.common.rect, [&](size_t bin, double) {
         neighbors.insert(track_bins[bin].begin(), track_bins[bin].end());
@@ -1249,12 +1191,12 @@ struct Model {
         }
       }
     }
-    std::vector<int>       solution(endpoints.size(), -1);
+    std::vector<int> solution(endpoints.size(), -1);
     std::vector<ph::Shape> solution_corridors(pairs.size());
     // Bin capacities and routing witnesses couple more than two cells. Add
     // exact model conflicts lazily; a model is never committed before all of
     // them pass. A resource limit means UNKNOWN, not geometric infeasibility.
-    const auto             solve = [&](double max_distance, int cost_bound = 0, const Work_budget* shared_rounds = nullptr) {
+    const auto solve = [&](double max_distance, int cost_bound = 0, const Work_budget* shared_rounds = nullptr) {
       std::vector<int> assumptions;
       if (cost_bound) {
         assumptions.push_back(cost_bound);
@@ -1272,12 +1214,12 @@ struct Model {
       // Each lazy-cut round is one solver call of at most sat_conflicts conflicts; this solve's own sat_rounds, or the
       // admission fallback's shared allowance, bounds the rounds (never wall time).
       const Work_budget own_rounds("terminal legalization joint SAT rounds", options.sat_rounds);
-      const auto&       rounds = shared_rounds ? *shared_rounds : own_rounds;
+      const auto& rounds = shared_rounds ? *shared_rounds : own_rounds;
       while (!rounds.spend()) {
         ++report.sat_trials;
         const auto status = solver.solve_counted(assumptions, options.sat_conflicts, "terminal legalization joint SAT");
         if (status != Sat_status::satisfiable) {
-          report.sat_unsat   += status == Sat_status::unsatisfiable;
+          report.sat_unsat += status == Sat_status::unsatisfiable;
           report.sat_unknown += status == Sat_status::unknown;
           return status;
         }
@@ -1289,9 +1231,9 @@ struct Model {
             }
           }
         }
-        std::vector<std::vector<int>>                         cuts;
+        std::vector<std::vector<int>> cuts;
         std::map<size_t, std::vector<std::pair<int, double>>> bins;
-        std::vector<std::vector<size_t>>                      occupied(grid.bins.size());
+        std::vector<std::vector<size_t>> occupied(grid.bins.size());
         for (size_t ep = 0; ep < endpoints.size(); ++ep) {
           if (chosen[ep] < 0) {
             continue;
@@ -1304,12 +1246,11 @@ struct Model {
             }
           });
           if (obstruction_margins[cell.cell] > 0) {
-            grid.each(box(cell.choices[chosen[ep]].place).expanded(obstruction_margins[cell.cell]),
-                      [&](size_t bin, double) { occupied[bin].push_back(ep); });
+            grid.each(box(cell.choices[chosen[ep]].place).expanded(obstruction_margins[cell.cell]), [&](size_t bin, double) { occupied[bin].push_back(ep); });
           }
         }
         for (const auto& [bin, contributions] : bins) {
-          double           area = grid.bins[bin].after;
+          double area = grid.bins[bin].after;
           std::vector<int> cut;
           for (const auto& [lit, added] : contributions) {
             area += added;
@@ -1323,7 +1264,7 @@ struct Model {
           }
         }
         std::vector<ph::Shape> paths(pairs.size());
-        const auto             edge_cut = [&](size_t e) {
+        const auto edge_cut = [&](size_t e) {
           const size_t a = lookup.at(pairs[e].first), b = lookup.at(pairs[e].second);
           return std::vector<int>{-enabled[e], -endpoints[a].literals[chosen[a]], -endpoints[b].literals[chosen[b]]};
         };
@@ -1333,9 +1274,8 @@ struct Model {
             continue;
           }
           const size_t a = lookup.at(pairs[e].first), b = lookup.at(pairs[e].second);
-          const auto   witness = std::find_if(witnesses[e].begin(), witnesses[e].end(), [&](const auto& w) {
-            return chosen[a] == int(w.first) && chosen[b] == int(w.second);
-          });
+          const auto witness
+              = std::find_if(witnesses[e].begin(), witnesses[e].end(), [&](const auto& w) { return chosen[a] == int(w.first) && chosen[b] == int(w.second); });
           if (witness == witnesses[e].end()) {
             throw std::logic_error("joint SAT model violates an alignment clause");
           }
@@ -1362,12 +1302,7 @@ struct Model {
           }
           for (size_t ep : neighbors) {
             if (ep != a && ep != b
-                && satlegalize_obstructs(tech,
-                                         fp.components[endpoints[ep].cell],
-                                         endpoints[ep].choices[chosen[ep]].place,
-                                         paths[e],
-                                         fp.dbu,
-                                         drc())) {
+                && satlegalize_obstructs(tech, fp.components[endpoints[ep].cell], endpoints[ep].choices[chosen[ep]].place, paths[e], fp.dbu, drc())) {
               auto cut = edge_cut(e);
               cut.push_back(-endpoints[ep].literals[chosen[ep]]);
               ++report.joint_obstruction_cuts;
@@ -1376,8 +1311,7 @@ struct Model {
           }
           for (size_t other : other_paths) {
             if (paths[e].layer == paths[other].layer
-                && (route_rules ? !route_rules->spacing(paths[e], paths[other]).legal
-                                            : overlap(paths[e].rect, paths[other].rect) > 0)) {
+                && (route_rules ? !route_rules->spacing(paths[e], paths[other]).legal : overlap(paths[e].rect, paths[other].rect) > 0)) {
               auto cut = edge_cut(e), more = edge_cut(other);
               cut.insert(cut.end(), more.begin(), more.end());
               ++report.joint_corridor_cuts;
@@ -1386,7 +1320,7 @@ struct Model {
           }
         }
         if (cuts.empty()) {
-          solution           = std::move(chosen);
+          solution = std::move(chosen);
           solution_corridors = std::move(paths);
           return Sat_status::satisfiable;
         }
@@ -1411,7 +1345,7 @@ struct Model {
         // Every trial still re-solves ALL admitted cells; nothing is anchored
         // or installed until the final validated joint model is selected.
         report.joint_admission_fallback = true;
-        const auto pending              = active;
+        const auto pending = active;
         std::fill(active.begin(), active.end(), false);
         std::fill(solution.begin(), solution.end(), -1);
         std::fill(solution_corridors.begin(), solution_corridors.end(), ph::Shape{});
@@ -1425,7 +1359,7 @@ struct Model {
             ++report.joint_dropped;
             continue;
           }
-          active[e]           = true;
+          active[e] = true;
           const auto admitted = solve(std::numeric_limits<double>::infinity(), 0, &admission);
           if (admitted != Sat_status::satisfiable) {
             active[e] = false;
@@ -1460,7 +1394,7 @@ struct Model {
     // Every trial re-solves all cells jointly. Keep the last validated model
     // if optimization hits its solver budget.
     std::vector<double> distances{0};
-    double              incumbent = 0;
+    double incumbent = 0;
     for (size_t ep = 0; ep < endpoints.size(); ++ep) {
       if (solution[ep] >= 0) {
         incumbent = std::max(incumbent, distance(endpoints[ep].choices[solution[ep]].place, original[endpoints[ep].cell]));
@@ -1473,8 +1407,8 @@ struct Model {
     distances.erase(std::unique(distances.begin(), distances.end()), distances.end());
     size_t low = 0, high = std::lower_bound(distances.begin(), distances.end(), incumbent) - distances.begin();
     while (low < high) {
-      const size_t mid    = low + (high - low) / 2;
-      const auto   status = solve(distances[mid]);
+      const size_t mid = low + (high - low) / 2;
+      const auto status = solve(distances[mid]);
       if (status == Sat_status::unknown) {
         break;
       }
@@ -1510,9 +1444,9 @@ struct Model {
           return total;
         };
         Sat_choice_cost objective(solver, costs);
-        uint64_t        lo_cost = 0, hi_cost = total_cost();
+        uint64_t lo_cost = 0, hi_cost = total_cost();
         while (lo_cost < hi_cost) {
-          const auto mid    = lo_cost + (hi_cost - lo_cost - 1) / 2;
+          const auto mid = lo_cost + (hi_cost - lo_cost - 1) / 2;
           const auto status = solve(distances[high], objective.at_most(mid));
           if (status == Sat_status::unknown) {
             break;
@@ -1543,10 +1477,10 @@ struct Model {
         const auto& seed = original[cell];
         return std::tie(pose.x, pose.y, pose.orientation) != std::tie(seed.x, seed.y, seed.orientation);
       };
-      const bool both_moved  = moved(pairs[e].first) && moved(pairs[e].second);
-      report.joint_pairs    += both_moved;
+      const bool both_moved = moved(pairs[e].first) && moved(pairs[e].second);
+      report.joint_pairs += both_moved;
       report.anchored_pairs += !both_moved;
-      const auto ci          = corridors.size();
+      const auto ci = corridors.size();
       corridors.push_back(solution_corridors[e]);
       alignments.push_back(pairs[e]);
       grid.each(corridors.back().rect, [&](size_t bin, double) { bin_corridors[bin].push_back(ci); });
@@ -1558,7 +1492,7 @@ struct Model {
       return false;
     }
     const double limit = stage == 3 ? options.target_density * options.local_pair_fraction : options.max_density;
-    auto         ca = menu(a, original[a], true, limit), cb = menu(b, original[b], true, limit);
+    auto ca = menu(a, original[a], true, limit), cb = menu(b, original[b], true, limit);
     if (ca.empty() || cb.empty()) {
       return false;
     }
@@ -1600,9 +1534,9 @@ struct Model {
     if (ca.empty() || cb.empty()) {
       return false;
     }
-    Sat_solver       solver(sat_backend(options.backend));
+    Sat_solver solver(sat_backend(options.backend));
     std::vector<int> va, vb;
-    const auto       variables = [&](size_t count, std::vector<int>& literals) {
+    const auto variables = [&](size_t count, std::vector<int>& literals) {
       for (size_t i = 0; i < count; ++i) {
         literals.push_back(solver.new_variable());
       }
@@ -1616,9 +1550,7 @@ struct Model {
     variables(ca.size(), va);
     variables(cb.size(), vb);
     std::vector<std::tuple<unsigned, double, size_t, size_t>> feasible;
-    ph::Rect                                                  region{std::numeric_limits<double>::infinity(),
-                    std::numeric_limits<double>::infinity(),
-                    -std::numeric_limits<double>::infinity(),
+    ph::Rect region{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
                     -std::numeric_limits<double>::infinity()};
     for (const auto* choices : {&ca, &cb}) {
       for (const auto& c : *choices) {
@@ -1626,9 +1558,7 @@ struct Model {
       }
     }
     std::vector<size_t> pair_obstacles;
-    grid.each(region, [&](size_t bin, double) {
-      pair_obstacles.insert(pair_obstacles.end(), bin_obstacles[bin].begin(), bin_obstacles[bin].end());
-    });
+    grid.each(region, [&](size_t bin, double) { pair_obstacles.insert(pair_obstacles.end(), bin_obstacles[bin].begin(), bin_obstacles[bin].end()); });
     if (route_rules) {
       pair_obstacles.insert(pair_obstacles.end(), obstacles.begin(), obstacles.end());
     }
@@ -1670,14 +1600,14 @@ struct Model {
     // anchor may both move, still within their original bins and radii.
     const auto [joint, cost, i, j] = feasible.front();
     (void)cost;
-    const int  assumptions[] = {va[i], vb[j]};
-    const auto status        = solver.solve_counted(assumptions, options.sat_conflicts, "terminal legalization pair SAT");
+    const int assumptions[] = {va[i], vb[j]};
+    const auto status = solver.solve_counted(assumptions, options.sat_conflicts, "terminal legalization pair SAT");
     if (status != Sat_status::satisfiable) {
       report.sat_unknown += status == Sat_status::unknown;
-      report.sat_unsat   += status == Sat_status::unsatisfiable;
+      report.sat_unsat += status == Sat_status::unsatisfiable;
       return false;
     }
-    report.joint_pairs    += joint;
+    report.joint_pairs += joint;
     report.anchored_pairs += !joint;
     install(a, ca[i], stage);
     install(b, cb[j], stage);
@@ -1692,13 +1622,13 @@ struct Model {
     return true;
   }
   std::vector<std::vector<size_t>> untimed_inputs, support_nets;
-  std::vector<Net>                 rank(const timing::Feedback& timing) {
+  std::vector<Net> rank(const timing::Feedback& timing) {
     if (options.critical_fanin_depth) {
       untimed_inputs.resize(fp.components.size());
       support_nets.resize(fp.nets.size());
     }
-    const auto excluded    = prects_networks(tech, fp, options.prects, timing);
-    report.ignored_nets    = std::count(excluded.ignored.begin(), excluded.ignored.end(), true);
+    const auto excluded = prects_networks(tech, fp, options.prects, timing);
+    report.ignored_nets = std::count(excluded.ignored.begin(), excluded.ignored.end(), true);
     const auto criticality = Cell_criticality::from(timing, fp, &excluded.ignored);
     for (size_t i = 0; i < slacks.size(); ++i) {
       if (movable[i]) {
@@ -1710,15 +1640,15 @@ struct Model {
       if (excluded.ignored[n]) {
         continue;
       }
-      const auto&           net    = fp.nets[n];
+      const auto& net = fp.nets[n];
       const ph::Connection* driver = nullptr;
-      bool                  clock = false, power = false, multiple = false;
-      double                slack = std::numeric_limits<double>::infinity();
-      Net                   item{slack, n, {}, {}};
-      std::vector<size_t>   untimed_sinks;
+      bool clock = false, power = false, multiple = false;
+      double slack = std::numeric_limits<double>::infinity();
+      Net item{slack, n, {}, {}};
+      std::vector<size_t> untimed_sinks;
       for (const auto& c : net.connections) {
-        const auto pin  = timing.pin_rank(c.instance, c.pin);
-        clock          |= pin.clock;
+        const auto pin = timing.pin_rank(c.instance, c.pin);
+        clock |= pin.clock;
         if (std::isfinite(pin.slack)) {
           slack = std::min(slack, pin.slack * timing.time_unit_ps);
         }
@@ -1726,9 +1656,9 @@ struct Model {
         if (found == names.end()) {
           continue;
         }
-        const auto  i = found->second;
+        const auto i = found->second;
         const auto& m = tech.macros.at(fp.components[i].macro);
-        const auto  p = m.pins.find(c.pin);
+        const auto p = m.pins.find(c.pin);
         if (p != m.pins.end()) {
           power |= p->second.use == "POWER" || p->second.use == "GROUND";
           clock |= p->second.use == "CLOCK";
@@ -1737,7 +1667,7 @@ struct Model {
           }
           if (p->second.direction == "OUTPUT") {
             multiple |= driver != nullptr;
-            driver    = &c;
+            driver = &c;
           }
         }
         if (movable[i]) {
@@ -1770,7 +1700,7 @@ struct Model {
             continue;
           }
           const auto& m = tech.macros.at(fp.components[found->second].macro);
-          const auto  p = m.pins.find(sink.pin);
+          const auto p = m.pins.find(sink.pin);
           if (p != m.pins.end() && p->second.direction == "INPUT") {
             item.pairs.push_back({a, found->second, driver->pin, sink.pin});
           }
@@ -1794,8 +1724,8 @@ struct Model {
     return nets;
   }
   void run(const timing::Feedback& timing) {
-    const auto nets      = rank(timing);
-    report.timed_nets    = nets.size();
+    const auto nets = rank(timing);
+    report.timed_nets = nets.size();
     report.critical_nets = std::min(nets.size(), size_t(std::ceil(std::nextafter(options.critical_fraction * nets.size(), 0.))));
     if (timing.critical_targets) {
       report.critical_nets = std::ranges::count_if(nets, [](const Net& net) { return !net.cells.empty(); });
@@ -1810,7 +1740,7 @@ struct Model {
       }
     }
     const size_t primary_cells = selected.size();
-    size_t       begin = 0, end = selected.size();
+    size_t begin = 0, end = selected.size();
     for (unsigned depth = 0; depth < options.critical_fanin_depth && begin < end; ++depth) {
       for (size_t p = begin; p < end; ++p) {
         for (size_t net : untimed_inputs[selected[p]]) {
@@ -1823,10 +1753,10 @@ struct Model {
         }
       }
       begin = end;
-      end   = selected.size();
+      end = selected.size();
     }
     report.supporting_cells = selected.size() - primary_cells;
-    report.critical_cells   = selected.size();
+    report.critical_cells = selected.size();
     pin_padding();
     std::vector<Satlegalize_alignment> proposals;
     for (size_t n = 0; n < report.critical_nets && proposals.size() < options.critical_pair_limit; ++n) {
@@ -1836,7 +1766,7 @@ struct Model {
         continue;
       }
       const auto& p = nets[n].pairs.front();
-      const auto  a = grid.bin_xy(original[p.first]), b = grid.bin_xy(original[p.second]);
+      const auto a = grid.bin_xy(original[p.first]), b = grid.bin_xy(original[p.second]);
       if (a.first == b.first || a.second == b.second) {
         proposals.push_back(p);
       }
@@ -1876,26 +1806,25 @@ struct Model {
     });
     // Retry only the unprotected remainder if timing order fragments rows.
     // Every accepted critical/local pair and critical cell stays bit-exact.
-    const auto saved_rows        = rows;
-    const auto saved_bins        = grid.bins;
-    const auto saved_obstacles   = obstacles.size();
+    const auto saved_rows = rows;
+    const auto saved_bins = grid.bins;
+    const auto saved_obstacles = obstacles.size();
     const auto restore_remainder = [&] {
-      rows        = saved_rows;
-      grid.bins   = saved_bins;
+      rows = saved_rows;
+      grid.bins = saved_bins;
       obstacles.resize(saved_obstacles);
       for (auto& bin : bin_obstacles) {
         bin.clear();
       }
       for (size_t i : obstacles) {
-        grid.each(box(fp.components[i].place).expanded(obstruction_margins[i]),
-                  [&](size_t b, double) { bin_obstacles[b].push_back(i); });
+        grid.each(box(fp.components[i].place).expanded(obstruction_margins[i]), [&](size_t b, double) { bin_obstacles[b].push_back(i); });
       }
       for (size_t i : remaining) {
         fp.components[i].place = original[i];
-        installed[i]           = false;
-        compact[i]             = false;
-        wire_changed[i]        = false;
-        stages[i]              = 0;
+        installed[i] = false;
+        compact[i] = false;
+        wire_changed[i] = false;
+        stages[i] = 0;
       }
     };
     for (unsigned attempt = 0;; ++attempt) {
@@ -1910,9 +1839,7 @@ struct Model {
         }
         ++report.packing_retries;
         restore_remainder();
-        std::stable_sort(remaining.begin(), remaining.end(), [&](size_t a, size_t b) {
-          return original[a].width > original[b].width;
-        });
+        std::stable_sort(remaining.begin(), remaining.end(), [&](size_t a, size_t b) { return original[a].width > original[b].width; });
         // Nearest-site placement can repeatedly split a usable gap into two
         // fragments too small for the remaining padded cells. The final retry
         // packs from gap/bin edges, preserving every cell's mandatory padding.
@@ -1933,19 +1860,18 @@ struct Model {
       if (!origin_allowed(i, p.x, p.y)) {
         throw std::logic_error("terminal legalization escaped a component origin domain");
       }
-      const double   moved = distance(p, original[i]);
-      const auto     a = grid.bin_xy(original[i]), b = grid.bin_xy(p);
-      const unsigned hops            = std::abs(a.first - b.first) + std::abs(a.second - b.second);
-      report.moved_cells            += moved > 0;
-      report.crossed_cells          += hops > 0;
-      report.max_bin_distance        = std::max(report.max_bin_distance, size_t(hops));
-      report.max_displacement_dbu    = std::max(report.max_displacement_dbu, moved);
+      const double moved = distance(p, original[i]);
+      const auto a = grid.bin_xy(original[i]), b = grid.bin_xy(p);
+      const unsigned hops = std::abs(a.first - b.first) + std::abs(a.second - b.second);
+      report.moved_cells += moved > 0;
+      report.crossed_cells += hops > 0;
+      report.max_bin_distance = std::max(report.max_bin_distance, size_t(hops));
+      report.max_displacement_dbu = std::max(report.max_displacement_dbu, moved);
       report.total_displacement_dbu += moved;
-      report.relaxed_padding_cells  += compact[i];
-      report.pin_padded_cells        += pin_pad[i] && !compact[i] && (!critical[i] || options.pin_padding_critical);
-      report.wire_changed_cells     += wire_changed[i];
-      report.cells.push_back(
-          {i, original[i], p, stages[i], hops, critical[i], slacks[i].value_or(0), slacks[i].has_value(), padding(i)});
+      report.relaxed_padding_cells += compact[i];
+      report.pin_padded_cells += pin_pad[i] && !compact[i] && (!critical[i] || options.pin_padding_critical);
+      report.wire_changed_cells += wire_changed[i];
+      report.cells.push_back({i, original[i], p, stages[i], hops, critical[i], slacks[i].value_or(0), slacks[i].has_value(), padding(i)});
     }
   }
 };
@@ -1966,16 +1892,15 @@ void fit_terminal_legalize_grid(const ph::Technology& tech, const ph::Floorplan&
       continue;
     }
     const auto h = std::llround(site->second.height * fp.dbu);
-    xl           = std::min(xl, std::max(double(r.x), fp.die.xl));
-    xh           = std::max(xh, std::min(double(r.x + r.count * r.step), fp.die.xh));
-    yl           = std::min(yl, std::max(double(r.y), fp.die.yl));
-    yh           = std::max(yh, std::min(double(r.y + h), fp.die.yh));
-    height       = std::max(height, double(h));
+    xl = std::min(xl, std::max(double(r.x), fp.die.xl));
+    xh = std::max(xh, std::min(double(r.x + r.count * r.step), fp.die.xh));
+    yl = std::min(yl, std::max(double(r.y), fp.die.yl));
+    yh = std::max(yh, std::min(double(r.y + h), fp.die.yh));
+    height = std::max(height, double(h));
   }
   for (const auto& c : fp.components) {
-    if (auto m = tech.macros.find(c.macro);
-        m != tech.macros.end() && m->second.klass.starts_with("CORE") && !fixed_physical_cell(c, m->second)) {
-      widest  = std::max(widest, double(c.place.width));
+    if (auto m = tech.macros.find(c.macro); m != tech.macros.end() && m->second.klass.starts_with("CORE") && !fixed_physical_cell(c, m->second)) {
+      widest = std::max(widest, double(c.place.width));
       tallest = std::max(tallest, double(c.place.height));
     }
   }
@@ -1995,23 +1920,21 @@ void fit_terminal_legalize_grid(const ph::Technology& tech, const ph::Floorplan&
   options.bins_y = cap_bins(options.bins_y, yh - yl, std::max(height, tallest));
 }
 
-Terminal_legalize_report terminal_legalize(const physical::Technology& tech, physical::Floorplan& fp,
-                                           const timing::Feedback& timing, const Terminal_legalize_options& options) {
-  if (!options.bins_x || options.bins_x > 1024 || !options.bins_y || options.bins_y > 1024 || !std::isfinite(options.max_density)
-      || options.max_density <= 0 || options.max_density > 1 || !std::isfinite(options.target_density)
-      || options.target_density <= 0 || options.target_density >= options.max_density || !std::isfinite(options.critical_fraction)
-      || options.critical_fraction < 0 || options.critical_fraction > 1 || !std::isfinite(options.local_pair_fraction)
-      || options.local_pair_fraction < 0 || options.local_pair_fraction > 1 || options.padding_sites > 128
+Terminal_legalize_report terminal_legalize(const physical::Technology& tech, physical::Floorplan& fp, const timing::Feedback& timing,
+                                           const Terminal_legalize_options& options) {
+  if (!options.bins_x || options.bins_x > 1024 || !options.bins_y || options.bins_y > 1024 || !std::isfinite(options.max_density) || options.max_density <= 0
+      || options.max_density > 1 || !std::isfinite(options.target_density) || options.target_density <= 0 || options.target_density >= options.max_density
+      || !std::isfinite(options.critical_fraction) || options.critical_fraction < 0 || options.critical_fraction > 1
+      || !std::isfinite(options.local_pair_fraction) || options.local_pair_fraction < 0 || options.local_pair_fraction > 1 || options.padding_sites > 128
       || !std::isfinite(options.remainder_wire_weight) || options.remainder_wire_weight < 0 || options.remainder_wire_weight > 100
-      || options.padding_max_extra_rows > 1000000 || options.critical_padding_sites > 128 || options.critical_fanin_depth > 8
-      || !options.candidates || options.candidates > 128 || options.pair_move_sites > 128 || options.pair_move_rows > 128
-      || !options.sat_conflicts || !options.sat_rounds || options.macro_halo_x_dbu < 0 || options.macro_halo_y_dbu < 0
-      || !std::isfinite(timing.time_unit_ps) || timing.time_unit_ps <= 0) {
+      || options.padding_max_extra_rows > 1000000 || options.critical_padding_sites > 128 || options.critical_fanin_depth > 8 || !options.candidates
+      || options.candidates > 128 || options.pair_move_sites > 128 || options.pair_move_rows > 128 || !options.sat_conflicts || !options.sat_rounds
+      || options.macro_halo_x_dbu < 0 || options.macro_halo_y_dbu < 0 || !std::isfinite(timing.time_unit_ps) || timing.time_unit_ps <= 0) {
     throw std::invalid_argument("invalid terminal legalization controls; target density must be below the hard bin cap");
   }
   (void)sat_backend(options.backend);
-  const auto start    = std::chrono::steady_clock::now();
-  auto       proposal = fp;
+  const auto start = std::chrono::steady_clock::now();
+  auto proposal = fp;
   if (!options.domains.empty() && options.domains.size() != fp.components.size()) {
     throw std::invalid_argument("terminal legalization domains must match the component count");
   }
@@ -2019,13 +1942,11 @@ Terminal_legalize_report terminal_legalize(const physical::Technology& tech, phy
     const auto& domain = options.domains[i];
     if (domain.origins) {
       const auto& b = *domain.origins;
-      if (!std::isfinite(b.xl) || !std::isfinite(b.yl) || !std::isfinite(b.xh) || !std::isfinite(b.yh) || b.xh < b.xl
-          || b.yh < b.yl) {
+      if (!std::isfinite(b.xl) || !std::isfinite(b.yl) || !std::isfinite(b.xh) || !std::isfinite(b.yh) || b.xh < b.xl || b.yh < b.yl) {
         throw std::invalid_argument("terminal legalization requires finite ordered origin bounds");
       }
       const auto& p = fp.components[i].place;
-      if ((domain.hold || frame_role(tech, fp.components[i]) != Frame_role::movable)
-          && (p.x < b.xl || p.x > b.xh || p.y < b.yl || p.y > b.yh)) {
+      if ((domain.hold || frame_role(tech, fp.components[i]) != Frame_role::movable) && (p.x < b.xl || p.x > b.xh || p.y < b.yl || p.y > b.yh)) {
         throw std::invalid_argument("terminal legalization held component is outside its origin bounds");
       }
     }
@@ -2047,16 +1968,16 @@ Terminal_legalize_report terminal_legalize(const physical::Technology& tech, phy
       }
     }
   }
-  model.report.bins       = std::move(model.grid.bins);
+  model.report.bins = std::move(model.grid.bins);
   model.report.alignments = std::move(model.alignments);
-  model.report.seconds    = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-  fp                      = std::move(proposal);
+  model.report.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  fp = std::move(proposal);
   return std::move(model.report);
 }
 
-void write_terminal_legalize_report(const Terminal_legalize_report& r, const physical::Floorplan& fp,
-                                    const Terminal_legalize_options& o, const std::string& prefix) {
-  rapidjson::StringBuffer                    buffer;
+void write_terminal_legalize_report(const Terminal_legalize_report& r, const physical::Floorplan& fp, const Terminal_legalize_options& o,
+                                    const std::string& prefix) {
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartObject();
   const auto number = [&](const char* key, double value) {
@@ -2158,8 +2079,8 @@ void write_terminal_legalize_report(const Terminal_legalize_report& r, const phy
     } else {
       cells << "nan";
     }
-    cells << '\t' << c.before.x << '\t' << c.before.y << '\t' << c.after.x << '\t' << c.after.y << '\t'
-          << distance(c.before, c.after) / fp.dbu << '\t' << c.bin_distance << '\t' << c.padding_sites << '\n';
+    cells << '\t' << c.before.x << '\t' << c.before.y << '\t' << c.after.x << '\t' << c.after.y << '\t' << distance(c.before, c.after) / fp.dbu << '\t'
+          << c.bin_distance << '\t' << c.padding_sites << '\n';
   }
   if (!json || !cells) {
     throw std::runtime_error("cannot write terminal legalization reports");

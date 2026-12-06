@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // These are the numbers the ABC memory guard refuses on, so the properties that
 // matter are the ones a silent unit-mismatch or a wrong syscall would break:
@@ -44,7 +44,7 @@ TEST(HostMem, RssIsPlausibleAndInBytes) {
 }
 
 TEST(HostMem, PeakRssIsPlausibleAndInBytes) {
-  const auto rss  = livehd::cost::process_rss_bytes();
+  const auto rss = livehd::cost::process_rss_bytes();
   const auto peak = livehd::cost::process_peak_rss_bytes();
   ASSERT_NE(0U, peak);
   EXPECT_GE(peak, rss);
@@ -57,7 +57,7 @@ TEST(HostMem, RssTracksATouchedAllocation) {
   const auto before = livehd::cost::process_rss_bytes();
 
   constexpr size_t kBytes = 128 * 1024 * 1024;
-  auto             big    = std::make_unique<char[]>(kBytes);
+  auto big = std::make_unique<char[]>(kBytes);
   for (size_t i = 0; i < kBytes; i += 4096) {
     big[i] = static_cast<char>(i);  // touch every page: RSS is resident, not reserved
   }
@@ -95,13 +95,12 @@ TEST(HostMem, FootprintIsPlausibleAndTracksAllocation) {
   EXPECT_LT(before, livehd::cost::physical_ram_bytes());
 
   constexpr size_t kBytes = 256 * 1024 * 1024;
-  auto             big    = std::make_unique<char[]>(kBytes);
+  auto big = std::make_unique<char[]>(kBytes);
   for (size_t i = 0; i < kBytes; i += 4096) {
     big[i] = static_cast<char>(i);
   }
   keep_alive(big.get());
-  EXPECT_GT(livehd::cost::process_footprint_bytes(), before + (32 * kMiB))
-      << "phys_footprint did not follow a 256 MiB touched allocation";
+  EXPECT_GT(livehd::cost::process_footprint_bytes(), before + (32 * kMiB)) << "phys_footprint did not follow a 256 MiB touched allocation";
 }
 
 // A zero budget is nothing to enforce: never install a limit. Safe in-process
@@ -251,11 +250,11 @@ using livehd::cost::Process_row;
 
 Host_usage usage_of(uint64_t others, uint64_t mine, uint64_t available = 0, uint64_t ram = 0) {
   Host_usage u;
-  u.others    = others;
-  u.mine      = mine;
+  u.others = others;
+  u.mine = mine;
   u.available = available;
-  u.ram       = ram;
-  u.ok        = true;
+  u.ram = ram;
+  u.ok = true;
   return u;
 }
 
@@ -287,23 +286,13 @@ TEST(HostBudget, ClassifiesTheLhdFamily) {
       {601, 600, false},
   };
   const auto roles = livehd::cost::classify_lhd_processes(rows, 200);
-  const std::vector<Lhd_role> want{Lhd_role::none,
-                                   Lhd_role::none,
-                                   Lhd_role::mine,
-                                   Lhd_role::mine,
-                                   Lhd_role::mine,
-                                   Lhd_role::other,
-                                   Lhd_role::other,
-                                   Lhd_role::other,
-                                   Lhd_role::other,
-                                   Lhd_role::none,
-                                   Lhd_role::none,
-                                   Lhd_role::none};
+  const std::vector<Lhd_role> want{Lhd_role::none,  Lhd_role::none,  Lhd_role::mine,  Lhd_role::mine, Lhd_role::mine, Lhd_role::other,
+                                   Lhd_role::other, Lhd_role::other, Lhd_role::other, Lhd_role::none, Lhd_role::none, Lhd_role::none};
   EXPECT_EQ(want, roles);
 
   // self exec'd by an lhd (a route worker): the parent is other, self is mine.
   const std::vector<Process_row> nested{
-      {500, 1,  true},
+      {500,   1, true},
       {501, 500, true},
   };
   EXPECT_EQ((std::vector<Lhd_role>{Lhd_role::other, Lhd_role::mine}), livehd::cost::classify_lhd_processes(nested, 501));
@@ -330,7 +319,7 @@ TEST(HostBudget, AllowanceIsTheBudgetLessTheOthersWithAFloor) {
 // 10% of RAM (available - ram/10 is all the subtree may still add).
 TEST(HostBudget, HostFloorStopsGrowth) {
   const uint64_t gib = uint64_t{1} << 30;
-  const uint64_t b   = 8 * gib;
+  const uint64_t b = 8 * gib;
   // ram 10 GiB (reserve 1 GiB), 1.5 GiB available, mine 2 GiB: 2.5 GiB
   EXPECT_EQ(2 * gib + gib / 2, livehd::cost::host_allowance(b, usage_of(0, 2 * gib, gib + gib / 2, 10 * gib)));
   // under the reserve: no growth at all (allowance = what the subtree holds)
@@ -465,13 +454,13 @@ TEST(HostBudget, NoteNamesTheOtherLhdProcesses) {
     if (!livehd::cost::host_budget_note().empty()) {
       _exit(10);  // nothing shared: no note
     }
-    auto u     = usage_of(700 * kMiB, 10 * kMiB);
-    u.nothers  = 2;
+    auto u = usage_of(700 * kMiB, 10 * kMiB);
+    u.nothers = 2;
     u.peers[0] = {4242, 600 * kMiB};
     u.peers[1] = {4343, 100 * kMiB};
     (void)livehd::cost::apply_host_usage(u);
     const auto note = livehd::cost::host_budget_note();
-    const bool ok   = note.find("pid 4242 600 MiB") != std::string::npos && note.find("pid 4343 100 MiB") != std::string::npos
+    const bool ok = note.find("pid 4242 600 MiB") != std::string::npos && note.find("pid 4343 100 MiB") != std::string::npos
                     && note.find("host-wide") != std::string::npos && note.find("lhd.ram_max_mb") != std::string::npos
                     && note.find("fewer lhd") != std::string::npos && note.find("left this run 324 MiB") != std::string::npos;
     _exit(ok ? 42 : 11);
@@ -488,5 +477,3 @@ TEST(HostBudget, SampleReadsTheHost) {
   EXPECT_GT(u.available, 0U);
   EXPECT_LE(u.available, u.ram + u.ram / 4);
 }
-
-

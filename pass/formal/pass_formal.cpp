@@ -33,7 +33,7 @@ Pass_formal::Pass_formal(const Eprp_var& var) : Pass("pass.formal", var) {}
 
 namespace {
 bool truthy(std::string_view v) { return v != "false" && v != "0" && !v.empty(); }
-int  to_int(std::string_view v, int dflt) {
+int to_int(std::string_view v, int dflt) {
   std::string s{v};
   if (s.empty()) {
     return dflt;
@@ -62,14 +62,14 @@ int  to_int(std::string_view v, int dflt) {
 // mapped netlist load-dependent: the old pass.formal.work_budget, retired 2026-12-02).
 // Elapsed time is reported, never decides.
 struct Budget {
-  std::chrono::steady_clock::time_point start    = std::chrono::steady_clock::now();
-  uint64_t                              total    = 0;  // questions allowed; 0 = unbounded
-  uint64_t                              asked    = 0;  // questions charged so far
-  int                                   skipped  = 0;  // obligations left unsolved once it ran out
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+  uint64_t total = 0;  // questions allowed; 0 = unbounded
+  uint64_t asked = 0;  // questions charged so far
+  int skipped = 0;     // obligations left unsolved once it ran out
 
-  bool   bounded() const { return total > 0; }
-  bool   spent() const { return bounded() && asked >= total; }
-  void   charge(uint64_t questions) { asked += questions; }
+  bool bounded() const { return total > 0; }
+  bool spent() const { return bounded() && asked >= total; }
+  void charge(uint64_t questions) { asked += questions; }
   double elapsed_s() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 };
 // The decoded fproperty instance-name attr ("<kind>\x1f<loc>\x1f<msg>"): the
@@ -82,17 +82,17 @@ struct Fprop {
 };
 Fprop fprop_parts(const hhds::Node_class& node) {
   Fprop f;
-  auto  nm = node.attr(hhds::attrs::name);
+  auto nm = node.attr(hhds::attrs::name);
   if (!nm.has()) {
     return f;
   }
   std::string s{nm.get()};
-  auto        p1 = s.find('\x1f');
+  auto p1 = s.find('\x1f');
   if (p1 == std::string::npos) {
     f.kind = s;
     return f;
   }
-  f.kind  = s.substr(0, p1);
+  f.kind = s.substr(0, p1);
   auto p2 = s.find('\x1f', p1 + 1);
   if (p2 == std::string::npos) {
     f.loc = s.substr(p1 + 1);
@@ -115,7 +115,7 @@ Fprop fprop_parts(const hhds::Node_class& node) {
 // not reproducible).
 bool any_assume_reachable(const std::vector<std::shared_ptr<hhds::Graph>>& roots) {
   absl::flat_hash_set<hhds::Gid> seen;
-  std::vector<hhds::Graph*>      work;
+  std::vector<hhds::Graph*> work;
   for (const auto& g : roots) {
     if (g != nullptr && seen.insert(g->get_gid()).second) {
       work.push_back(g.get());
@@ -156,8 +156,8 @@ bool any_assume_reachable(const std::vector<std::shared_ptr<hhds::Graph>>& roots
 // state) in ISOLATION, so a different top-level instantiation may constrain them
 // and flip the result -> the hint says so. A surprising refutation may instead
 // be a compiler bug worth reporting (so a human / coding agent can check).
-void report_refuted(std::string_view code, const std::string& what, std::string_view module, const std::string& loc,
-                    const std::string& msg, const formal::Query_out& out) {
+void report_refuted(std::string_view code, const std::string& what, std::string_view module, const std::string& loc, const std::string& msg,
+                    const formal::Query_out& out) {
   std::string detail;
   if (!loc.empty()) {
     detail += " at " + loc;
@@ -166,12 +166,11 @@ void report_refuted(std::string_view code, const std::string& what, std::string_
     detail += ": " + msg;
   }
   std::string cex = out.witness.empty() ? std::string{} : (" (counterexample: " + out.witness + ")");
-  std::string hint
-      = out.stateful ? "checked over free module inputs and free (cut) register state in isolation; a different top-level "
-                       "instantiation, or an unreachable register state, may explain it — re-check at the intended top, or "
-                       "report a compiler bug if it should already hold"
-                     : "checked over free module inputs in isolation; a different top-level instantiation may constrain them so "
-                       "it holds — re-check at the intended top, or report a compiler bug if it should already hold";
+  std::string hint = out.stateful ? "checked over free module inputs and free (cut) register state in isolation; a different top-level "
+                                    "instantiation, or an unreachable register state, may explain it — re-check at the intended top, or "
+                                    "report a compiler bug if it should already hold"
+                                  : "checked over free module inputs in isolation; a different top-level instantiation may constrain them so "
+                                    "it holds — re-check at the intended top, or report a compiler bug if it should already hold";
   if (code == "assume-refuted") {
     hint += "; fix the binding, rewrite the contract as assume_nocheck, or set formal.assume_check=false";
   }
@@ -185,8 +184,8 @@ void report_refuted(std::string_view code, const std::string& what, std::string_
 // reachable from reset within the compile budget, so it is a genuine violation
 // (no "may be unreachable" caveat). Recorded as a deferred (non-fatal) error so
 // the pipeline finishes with the failing check kept at runtime.
-void report_refuted_reachable(std::string_view code, const std::string& what, std::string_view module, const std::string& loc,
-                              const std::string& msg, const std::string& witness, int cycle) {
+void report_refuted_reachable(std::string_view code, const std::string& what, std::string_view module, const std::string& loc, const std::string& msg,
+                              const std::string& witness, int cycle) {
   std::string detail;
   if (!loc.empty()) {
     detail += " at " + loc;
@@ -194,8 +193,7 @@ void report_refuted_reachable(std::string_view code, const std::string& what, st
   if (!msg.empty()) {
     detail += ": " + msg;
   }
-  std::string cex
-      = witness.empty() ? std::string{} : (" (counterexample from reset @ cycle " + std::to_string(cycle) + ": " + witness + ")");
+  std::string cex = witness.empty() ? std::string{} : (" (counterexample from reset @ cycle " + std::to_string(cycle) + ": " + witness + ")");
   livehd::diag::err("pass.formal", code, "comptime")
       .msg("{} in '{}'{}{}", what, module, detail, cex)
       .hint(
@@ -211,8 +209,8 @@ void report_refuted_reachable(std::string_view code, const std::string& what, st
 // with on_refute=warn; a refutation in a non-top (instantiated) module = "not
 // enough top"; a refutation resting on possibly-unreachable register state
 // (fast/induction, needs BMC); or simply undecided (budget/unknown).
-void warn_deferred(bool enabled, std::string_view code, std::string_view subject, std::string_view module,
-                   const formal::Query_out& out, bool is_top, bool downgraded) {
+void warn_deferred(bool enabled, std::string_view code, std::string_view subject, std::string_view module, const formal::Query_out& out, bool is_top,
+                   bool downgraded) {
   if (!enabled) {
     return;
   }
@@ -222,8 +220,7 @@ void warn_deferred(bool enabled, std::string_view code, std::string_view subject
         .msg(
             "DEFERRED: {} in '{}' is refuted but downgraded to a warning by --set compile.formal.on_refute=warn; "
             "kept as a runtime check",
-            subject,
-            m)
+            subject, m)
         .attr("graph", m)
         .emit();
   } else if (out.verdict == formal::Verdict::Refuted && !is_top) {
@@ -231,8 +228,7 @@ void warn_deferred(bool enabled, std::string_view code, std::string_view subject
         .msg(
             "DEFERRED: {} in '{}' refuted only in module-isolation — its inputs are constrained by a parent "
             "instantiation (not enough top); kept as a runtime check",
-            subject,
-            m)
+            subject, m)
         .attr("graph", m)
         .emit();
   } else if (out.verdict == formal::Verdict::Refuted) {
@@ -240,8 +236,7 @@ void warn_deferred(bool enabled, std::string_view code, std::string_view subject
         .msg(
             "DEFERRED: {} in '{}' refuted only under a possibly-unreachable register state — kept as a runtime check "
             "(use --set compile.formal.mode=normal for a BMC check)",
-            subject,
-            m)
+            subject, m)
         .attr("graph", m)
         .emit();
   } else {
@@ -254,9 +249,7 @@ void warn_deferred(bool enabled, std::string_view code, std::string_view subject
 }  // namespace
 
 void Pass_formal::setup() {
-  Eprp_method m("pass.formal",
-                "Single-design formal property checks (assert / assume / Hotmux one-hotness) on the cvc5 prover",
-                &Pass_formal::work);
+  Eprp_method m("pass.formal", "Single-design formal property checks (assert / assume / Hotmux one-hotness) on the cvc5 prover", &Pass_formal::work);
   m.add_label_optional("mode",
                        "none|fast|normal — none skips; fast=induction (trusts combinational refutations, defers stateful ones); "
                        "normal=BMC-intent (also trusts stateful refutations)",
@@ -318,9 +311,7 @@ void Pass_formal::work(Eprp_var& var) {
     return;  // opt-out: --set compile.formal.mode=none
   }
   if (mode != "fast" && mode != "normal") {
-    livehd::diag::err("pass.formal", "bad-mode", "comptime")
-        .msg("pass.formal mode must be none|fast|normal, got '{}'", mode)
-        .emit();
+    livehd::diag::err("pass.formal", "bad-mode", "comptime").msg("pass.formal mode must be none|fast|normal, got '{}'", mode).emit();
     return;
   }
   // Engine semantics (mirrors LEC's IND vs BMC), NOT a clause-budget knob:
@@ -343,18 +334,16 @@ void Pass_formal::work(Eprp_var& var) {
   // hatch when a design is checked without enough top context.
   const std::string_view on_refute = var.get("on_refute", "error");
   if (on_refute != "error" && on_refute != "warn") {
-    livehd::diag::err("pass.formal", "bad-on-refute", "comptime")
-        .msg("pass.formal on_refute must be error|warn, got '{}'", on_refute)
-        .emit();
+    livehd::diag::err("pass.formal", "bad-on-refute", "comptime").msg("pass.formal on_refute must be error|warn, got '{}'", on_refute).emit();
     return;
   }
-  const bool                       downgrade_refute = (on_refute == "warn");
+  const bool downgrade_refute = (on_refute == "warn");
   absl::flat_hash_set<std::string> active_graphs;
   {
     std::string_view text = var.get("active", "");
     while (!text.empty()) {
       const auto comma = text.find(',');
-      auto       name  = text.substr(0, comma);
+      auto name = text.substr(0, comma);
       if (!name.empty()) {
         active_graphs.emplace(name);
       }
@@ -370,10 +359,10 @@ void Pass_formal::work(Eprp_var& var) {
   const std::string_view designated_top = var.get("top", "");
 
   formal::Prove_options opts;
-  const int             budget_k = to_int(var.get("budget_k", "0"), 0);
-  const int             cone_max = to_int(var.get("cone_max", "0"), 0);
-  opts.budget_k                  = budget_k > 0 ? budget_k : 256;
-  opts.cone_max                  = cone_max > 0 ? cone_max : 50000;
+  const int budget_k = to_int(var.get("budget_k", "0"), 0);
+  const int cone_max = to_int(var.get("cone_max", "0"), 0);
+  opts.budget_k = budget_k > 0 ? budget_k : 256;
+  opts.cone_max = cone_max > 0 ? cone_max : 50000;
 
   // The pass's TOTAL solver budget (see `struct Budget`): a count of questions.
   // No per-query wall cap (Prove_options::timeout_ms stays 0): the budget_k
@@ -381,10 +370,10 @@ void Pass_formal::work(Eprp_var& var) {
   Budget budget;
   {
     const std::string text = std::string{var.get("question_budget", "5600")};
-    char*             end  = nullptr;
-    errno                  = 0;
-    const auto n           = std::strtoull(text.c_str(), &end, 10);
-    const bool ok          = !text.empty() && text[0] != '-' && end != nullptr && *end == '\0' && errno == 0;
+    char* end = nullptr;
+    errno = 0;
+    const auto n = std::strtoull(text.c_str(), &end, 10);
+    const bool ok = !text.empty() && text[0] != '-' && end != nullptr && *end == '\0' && errno == 0;
     if (!ok) {
       livehd::diag::err("pass.formal", "bad-question-budget", "io")
           .msg("pass.formal question_budget must be a non-negative count of solver questions, got '{}'", text)
@@ -402,7 +391,7 @@ void Pass_formal::work(Eprp_var& var) {
   // error). Raise it to confirm deeper violations at the cost of compile time.
   const int bmc_bound = std::max(1, to_int(var.get("bmc_bound", "4"), 4));
 
-  const bool warn_def    = truthy(var.get("warn_deferred", "true"));
+  const bool warn_def = truthy(var.get("warn_deferred", "true"));
   const bool warn_onehot = warn_def && truthy(var.get("warn_onehot", "true"));
 
   // "Not enough top": a graph that some Sub instantiates is a SUBMODULE whose
@@ -472,7 +461,7 @@ void Pass_formal::work(Eprp_var& var) {
   // leaves them alone (see the MARK note): they are proven for the design, and
   // module-alone re-proof cannot see the binding that proved them.
   using Prop_key = std::pair<hhds::Gid, hhds::Nid>;
-  auto prop_key  = [](const hhds::Node_class& n) { return Prop_key{n.get_graph()->get_gid(), n.get_debug_nid()}; };
+  auto prop_key = [](const hhds::Node_class& n) { return Prop_key{n.get_graph()->get_gid(), n.get_debug_nid()}; };
   absl::flat_hash_set<Prop_key> hier_discharged;
   // No assumption anywhere below the roots: the preflight below solves nothing
   // and discharges nothing, so skip its whole-hierarchy occurrence walks (see
@@ -480,11 +469,11 @@ void Pass_formal::work(Eprp_var& var) {
   if (truthy(var.get("hier_preflight", "true")) && any_assume_reachable(var.graphs)) {
     struct Hier_prop_state {
       hhds::Node_class node;  // the definition-level fproperty to discharge
-      int              total     = 0;
-      int              proven    = 0;
-      bool             unchecked = false;
-      bool             failed    = false;
-      bool             child     = false;  // reached below the root (an instance path), i.e. under a parent binding
+      int total = 0;
+      int proven = 0;
+      bool unchecked = false;
+      bool failed = false;
+      bool child = false;  // reached below the root (an instance path), i.e. under a parent binding
     };
     // hhds::Node_class hashes and compares on raw_nid ALONE (nids are per-body
     // and start small, so two module bodies collide routinely). Every other user
@@ -492,7 +481,7 @@ void Pass_formal::work(Eprp_var& var) {
     // occurrence walk, so key on (gid, nid) or unrelated properties alias into a
     // single entry and only one of them is ever discharged.
     absl::flat_hash_map<Prop_key, Hier_prop_state> hier_props;
-    absl::flat_hash_map<hhds::Gid, hhds::Graph*>   sub_lib;
+    absl::flat_hash_map<hhds::Gid, hhds::Graph*> sub_lib;
     for (auto& gp2 : var.graphs) {
       if (gp2) {
         sub_lib[gp2->get_gid()] = gp2.get();
@@ -500,8 +489,8 @@ void Pass_formal::work(Eprp_var& var) {
     }
     auto is_designated_top = [&](hhds::Graph* g) {
       std::string_view gname = g->get_name();
-      auto             dot   = gname.rfind('.');
-      std::string_view gmod  = dot == std::string_view::npos ? gname : gname.substr(dot + 1);
+      auto dot = gname.rfind('.');
+      std::string_view gmod = dot == std::string_view::npos ? gname : gname.substr(dot + 1);
       return (!designated_top.empty() && (gname == designated_top || gmod == designated_top))
              || (designated_top.empty() && !instantiated_gids.contains(g->get_gid()));
     };
@@ -517,8 +506,8 @@ void Pass_formal::work(Eprp_var& var) {
         if (sio == nullptr || sio->get_name() != gu::fproperty_module_name) {
           continue;
         }
-        const auto cond_pid  = sio->get_input_port_id("cond");
-        bool       connected = false;
+        const auto cond_pid = sio->get_input_port_id("cond");
+        bool connected = false;
         // "cond is actually driven" is an EXISTENCE test over the sink's drivers,
         // and BOTH readers here are load-bearing. inp_sorted_pins() is the walk
         // the retired inp_edges() presented: node-as-pin (port 0) FIRST, then
@@ -573,7 +562,7 @@ void Pass_formal::work(Eprp_var& var) {
       // filters agree by construction: lec reports kind=="assume" for exactly
       // the occurrences is_assume_kind() accepts.
       auto occurrences = prop_occurrences(root);
-      int  assumes     = 0;
+      int assumes = 0;
       for (const auto& occ : occurrences) {
         assumes += livehd::lec::is_assume_kind(fprop_parts(occ.base_node()).kind) ? 1 : 0;
       }
@@ -591,25 +580,24 @@ void Pass_formal::work(Eprp_var& var) {
       }
       budget.charge(static_cast<uint64_t>(assumes));  // one batch engine call carrying `assumes` obligations
       livehd::lec::Lec_options ho;
-      ho.engine  = "bmc";
-      ho.solver  = "cvc5";
-      ho.bound   = bmc_bound;
+      ho.engine = "bmc";
+      ho.solver = "cvc5";
+      ho.bound = bmc_bound;
       ho.work_budget = 0;  // no wall cap: the rlimit below bounds each checkSat, the question budget bounds the pass
-      ho.compile_resource_limit
-          = static_cast<int>(std::min<long long>(static_cast<long long>(std::max(1, opts.budget_k)) * 4096, 1'000'000'000));
-      ho.partitions     = 1;
-      ho.split          = "none";
-      ho.state_pairing  = false;
-      ho.assume_check   = truthy(var.get("assume_check", "true"));
+      ho.compile_resource_limit = static_cast<int>(std::min<long long>(static_cast<long long>(std::max(1, opts.budget_k)) * 4096, 1'000'000'000));
+      ho.partitions = 1;
+      ho.split = "none";
+      ho.state_pairing = false;
+      ho.assume_check = truthy(var.get("assume_check", "true"));
       ho.ignore_assumes = false;
       // Same reset spec as the assert path below: without it the preflight cuts
       // the state free from cycle 0 and refutes true constraints (e.g. `cnt < 8`
       // on a reset-to-zero counter) at an unreachable initial state — exactly
       // what the `reset` knob exists to prevent.
-      ho.reset_cycles   = 1;
-      ho.phase          = "after_reset";
-      ho.reset          = std::string{var.get("reset", "")};
-      auto hr           = livehd::lec::prove_properties(root, ho, &sub_lib);
+      ho.reset_cycles = 1;
+      ho.phase = "after_reset";
+      ho.reset = std::string{var.get("reset", "")};
+      auto hr = livehd::lec::prove_properties(root, ho, &sub_lib);
 
       if (occurrences.size() != hr.props.size()) {
         // The encoder refused (an unmodeled cell, an unorderable cone) or returned a
@@ -618,10 +606,7 @@ void Pass_formal::work(Eprp_var& var) {
         // is conservative — nothing is discharged, every contract stays live as
         // a runtime check — so it must not fail an otherwise valid compile.
         livehd::diag::warn("pass.formal", "hier-property-correlation", "internal")
-            .msg("hierarchy contract preflight skipped for '{}': {} occurrence(s), {} result(s)",
-                 root->get_name(),
-                 occurrences.size(),
-                 hr.props.size())
+            .msg("hierarchy contract preflight skipped for '{}': {} occurrence(s), {} result(s)", root->get_name(), occurrences.size(), hr.props.size())
             .hint("contracts stay active; `lhd formal verify` / `lhd lec` still adjudicate them")
             .emit();
         continue;
@@ -638,7 +623,7 @@ void Pass_formal::work(Eprp_var& var) {
           continue;
         }
         auto& st = hier_props[prop_key(occurrences[i].base_node())];
-        st.node  = occurrences[i].base_node();
+        st.node = occurrences[i].base_node();
         ++st.total;
         st.child |= !pr.instance.empty();
         if (livehd::lec::is_unchecked_assume_class(pr.aclass)) {
@@ -649,7 +634,7 @@ void Pass_formal::work(Eprp_var& var) {
           ++st.proven;
           continue;
         }
-        st.failed              = true;
+        st.failed = true;
         const std::string path = pr.instance.empty() ? std::string{root->get_name()} : pr.instance;
         // A refute whose trace may rest on a free blackbox output
         // (cex_free_box) is still REFUTED-cex for `formal verify`, but the
@@ -663,9 +648,7 @@ void Pass_formal::work(Eprp_var& var) {
               .emit();
         } else {
           livehd::diag::err("pass.formal", "assume-unproven", "comptime")
-              .msg("child assume{} could not be proven at hierarchy occurrence '{}'",
-                   pr.loc.empty() ? std::string{} : " at " + pr.loc,
-                   path)
+              .msg("child assume{} could not be proven at hierarchy occurrence '{}'", pr.loc.empty() ? std::string{} : " at " + pr.loc, path)
               .hint("make the parent establish it, rewrite it as assume_nocheck, or set formal.assume_check=false")
               .deferred()
               .emit();
@@ -674,8 +657,8 @@ void Pass_formal::work(Eprp_var& var) {
     }
     std::vector<std::pair<hhds::Node_class, bool>> discharged;  // (node, proven only under a parent binding)
     for (const auto& [key, st] : hier_props) {
-      const auto it           = design_occ.find(key);
-      const int  design_total = (it == design_occ.end()) ? st.total : it->second;
+      const auto it = design_occ.find(key);
+      const int design_total = (it == design_occ.end()) ? st.total : it->second;
       // st.total == design_total: every occurrence the design has was reached and
       // proven here. Fewer means some parent outside the preflight roots still
       // binds this contract, so the obligation is NOT discharged for the design.
@@ -723,12 +706,12 @@ void Pass_formal::work(Eprp_var& var) {
     // any root no Sub instantiates, whether or not --top names another module:
     // nothing above an uninstantiated root binds its inputs, so a refuted assert
     // or plain assume there fails the build like one in the top.
-    std::string_view gname       = g->get_name();
-    auto             dot         = gname.rfind('.');
-    std::string_view gmod        = (dot == std::string_view::npos) ? gname : gname.substr(dot + 1);
-    const bool       matches_top = !designated_top.empty() && (gname == designated_top || gmod == designated_top);
-    const bool       is_top      = matches_top || !instantiated_gids.contains(g->get_gid());
-    formal::Prover   prover(g, opts);
+    std::string_view gname = g->get_name();
+    auto dot = gname.rfind('.');
+    std::string_view gmod = (dot == std::string_view::npos) ? gname : gname.substr(dot + 1);
+    const bool matches_top = !designated_top.empty() && (gname == designated_top || gmod == designated_top);
+    const bool is_top = matches_top || !instantiated_gids.contains(g->get_gid());
+    formal::Prover prover(g, opts);
 
     // Every solver question of this graph goes through `ask`: it re-arms the
     // prover with what is LEFT of the pass budget, and once that is gone it stops
@@ -761,8 +744,7 @@ void Pass_formal::work(Eprp_var& var) {
       // again only re-proves it -- or, when the path conjunctions are deep, gives
       // up and DEMOTES a proven Hotmux to a runtime check (XiangShan DecodeUnit:
       // one ~2 s undecided query was the whole pass, every compile).
-      if (gu::type_op_of(node) == Ntype_op::Hotmux
-          && !(gu::has_proven(node) && gu::proven_of(node) == gu::kFormalOnehot)) {
+      if (gu::type_op_of(node) == Ntype_op::Hotmux && !(gu::has_proven(node) && gu::proven_of(node) == gu::kFormalOnehot)) {
         hotmuxes.push_back(node);
       }
     }
@@ -782,7 +764,7 @@ void Pass_formal::work(Eprp_var& var) {
     absl::flat_hash_map<std::vector<uint64_t>, formal::Query_out> onehot_memo;
     for (auto& node : hotmuxes) {
       std::vector<hhds::Pin_class> controls;
-      std::vector<uint64_t>        memo_key;
+      std::vector<uint64_t> memo_key;
       for (const auto& [control, value] : gu::hotmux_inputs(node).arms) {
         controls.push_back(control);
         memo_key.push_back(static_cast<uint64_t>(control.get_class_index().value));
@@ -796,31 +778,19 @@ void Pass_formal::work(Eprp_var& var) {
       }
       if (out.verdict == formal::Verdict::Proven) {
         gu::set_proven(node, gu::kFormalOnehot);  // one-hotness obligation discharged
-      } else if (out.verdict == formal::Verdict::Refuted && is_top && (trust_stateful_refute || !out.stateful)
-                 && !downgrade_refute) {
+      } else if (out.verdict == formal::Verdict::Refuted && is_top && (trust_stateful_refute || !out.stateful) && !downgrade_refute) {
         // FAIL: a concrete assignment activates two or more controls at once, in
         // a ROOT module (no missing top context). Record a (non-fatal) compile
         // error and continue; keep the runtime check and never elide it or expose
         // the controls as don't-cares to pass.abc (a refuted property is unsound
         // to optimize with).
-        report_refuted("onehot-violated",
-                       "two or more Hotmux controls can be active at once (overlapping `unique if`/`match`)",
-                       g->get_name(),
-                       "",
-                       "",
-                       out);
+        report_refuted("onehot-violated", "two or more Hotmux controls can be active at once (overlapping `unique if`/`match`)", g->get_name(), "", "", out);
         gu::set_runtime_check(node, gu::kFormalOnehot);
       } else {
         // Undecided, a non-top module ("not enough top"), or (fast) a stateful
         // refutation -> keep the runtime check + a loud DEFERRED warning.
         gu::set_runtime_check(node, gu::kFormalOnehot);
-        warn_deferred(say_deferred(warn_onehot),
-                      "onehot-deferred",
-                      "Hotmux control exclusivity",
-                      g->get_name(),
-                      out,
-                      is_top,
-                      downgrade_refute);
+        warn_deferred(say_deferred(warn_onehot), "onehot-deferred", "Hotmux control exclusivity", g->get_name(), out, is_top, downgrade_refute);
       }
     }
 
@@ -837,21 +807,21 @@ void Pass_formal::work(Eprp_var& var) {
         props.push_back(node);
       }
     }
-    const bool warn_assume  = warn_def && truthy(var.get("warn_assume", "true"));
+    const bool warn_assume = warn_def && truthy(var.get("warn_assume", "true"));
     const bool assume_check = truthy(var.get("assume_check", "true"));
     const bool warn_vacuous = truthy(var.get("warn_vacuous", "true"));
-    const bool warn_assert  = warn_def && truthy(var.get("warn_assert", "true"));
+    const bool warn_assert = warn_def && truthy(var.get("warn_assert", "true"));
 
     // Pass 1: prove each assume INDEPENDENTLY (no hypotheses, so no circular
     // self-proof). Only PROVEN assumes become hypotheses for the asserts below
     // (sound: proven facts) and are exposed to pass.abc as don't-cares.
-    std::vector<hhds::Pin_class>  proven_assumes;
+    std::vector<hhds::Pin_class> proven_assumes;
     // Set when a hypothesis was ACCEPTED WITHOUT PROOF (assume_nocheck or
     // formal.assume_check=false). Such a hypothesis can be false — or jointly
     // contradictory — so the elisions it enables are conditional and the
     // obligations must stay in the persisted graph for `lhd formal verify` /
     // `lhd lec` to re-adjudicate.
-    bool                          unchecked_hypotheses = false;
+    bool unchecked_hypotheses = false;
     // The assume NODES stamped proven WITHOUT proof: assume_nocheck /
     // assume_check=false. Individually-proven assumes are all true in the design
     // simultaneously, so a joint contradiction can only come from this set — and
@@ -885,9 +855,7 @@ void Pass_formal::work(Eprp_var& var) {
         unchecked_hypotheses = true;
         if (warn_assume) {
           livehd::diag::warn("pass.formal", "formal-unchecked-assume", "comptime")
-              .msg("assume in '{}'{} is active but UNCHECKED ({})",
-                   g->get_name(),
-                   parts.loc.empty() ? std::string{} : " at " + parts.loc,
+              .msg("assume in '{}'{} is active but UNCHECKED ({})", g->get_name(), parts.loc.empty() ? std::string{} : " at " + parts.loc,
                    assume_check ? "assume_nocheck" : "formal.assume_check=false")
               .hint("verification and LEC verdicts are conditional on this unchecked constraint")
               .emit();
@@ -902,18 +870,12 @@ void Pass_formal::work(Eprp_var& var) {
       if (out.verdict == formal::Verdict::Proven) {
         gu::set_proven(node, gu::kFormalAssume);
         proven_assumes.push_back(cond);  // only PROVEN assumes become hypotheses (sound)
-      } else if (out.verdict == formal::Verdict::Refuted && is_top && (trust_stateful_refute || !out.stateful)
-                 && !downgrade_refute) {
+      } else if (out.verdict == formal::Verdict::Refuted && is_top && (trust_stateful_refute || !out.stateful) && !downgrade_refute) {
         // FAIL: the assumed contract can be false at a ROOT boundary. Record +
         // continue; keep the runtime check and do NOT add it as a hypothesis (a
         // refuted assume must never optimize, or every assert/abc query built on
         // it is unsound).
-        report_refuted("assume-refuted",
-                       "assume is refuted (a concrete input makes it false)",
-                       g->get_name(),
-                       parts.loc,
-                       parts.msg,
-                       out);
+        report_refuted("assume-refuted", "assume is refuted (a concrete input makes it false)", g->get_name(), parts.loc, parts.msg, out);
         gu::set_runtime_check(node, gu::kFormalAssume);
       } else {
         // Undecided, a non-top module ("not enough top"), or (fast) a stateful
@@ -1006,7 +968,7 @@ void Pass_formal::work(Eprp_var& var) {
       if (sio == nullptr || !sio->has_input("guard")) {
         return;
       }
-      const auto      guard_pid = sio->get_input_port_id("guard");
+      const auto guard_pid = sio->get_input_port_id("guard");
       hhds::Pin_class guard;
       // inp_sorted_pins() is the SORTED reader that replaced inp_edges(): it
       // yields the node-as-pin (port 0) FIRST and then ascending port id, and it
@@ -1038,10 +1000,7 @@ void Pass_formal::work(Eprp_var& var) {
           .msg(
               "VACUOUS: {} in '{}'{}{} sits in an `if`/`match` arm whose guard can NEVER be true, so it is never "
               "exercised — the branch is dead. Fix the guard condition or drop the branch.",
-              parts.kind,
-              g->get_name(),
-              parts.loc.empty() ? std::string{} : " at " + parts.loc,
-              parts.msg.empty() ? std::string{} : " \"" + parts.msg + "\"")
+              parts.kind, g->get_name(), parts.loc.empty() ? std::string{} : " at " + parts.loc, parts.msg.empty() ? std::string{} : " \"" + parts.msg + "\"")
           .emit();
     };
 
@@ -1061,17 +1020,11 @@ void Pass_formal::work(Eprp_var& var) {
         return;
       }
       uint32_t code = (parts.kind == "assert_always") ? gu::kFormalAssertAlways : gu::kFormalAssert;
-      auto     out  = ask([&] { return prover.is_true(cond); });
+      auto out = ask([&] { return prover.is_true(cond); });
       if (out.verdict == formal::Verdict::Proven) {
         gu::set_proven(node, code);  // cgen elides the runtime check
-      } else if (allow_refute_error && out.verdict == formal::Verdict::Refuted && is_top && (trust_stateful_refute || !out.stateful)
-                 && !downgrade_refute) {
-        report_refuted("assert-refuted",
-                       parts.kind + " is refuted (a concrete input makes it false)",
-                       g->get_name(),
-                       parts.loc,
-                       parts.msg,
-                       out);
+      } else if (allow_refute_error && out.verdict == formal::Verdict::Refuted && is_top && (trust_stateful_refute || !out.stateful) && !downgrade_refute) {
+        report_refuted("assert-refuted", parts.kind + " is refuted (a concrete input makes it false)", g->get_name(), parts.loc, parts.msg, out);
         gu::set_runtime_check(node, code);  // keep: never elide a failing assert
       } else {
         gu::set_runtime_check(node, code);
@@ -1114,20 +1067,19 @@ void Pass_formal::work(Eprp_var& var) {
       //       single-frame Prover (never lose a pre-rebase elision), else keep + defer.
       budget.charge(props.size());  // one batch engine call carrying every obligation of g
       livehd::lec::Lec_options po;
-      po.engine       = "bmc";  // single strategy, in-process (never fork in compile)
-      po.solver       = "cvc5";
-      po.bound        = bmc_bound;  // tiny BMC depth + the 1-induction step
+      po.engine = "bmc";  // single strategy, in-process (never fork in compile)
+      po.solver = "cvc5";
+      po.bound = bmc_bound;  // tiny BMC depth + the 1-induction step
       po.reset_cycles = 1;
-      po.phase        = "after_reset";
-      po.work_budget      = 0;  // no wall cap: the rlimit bounds each checkSat, the question budget bounds the pass
-      po.compile_resource_limit
-          = static_cast<int>(std::min<long long>(static_cast<long long>(std::max(1, opts.budget_k)) * 4096, 1'000'000'000));
+      po.phase = "after_reset";
+      po.work_budget = 0;  // no wall cap: the rlimit bounds each checkSat, the question budget bounds the pass
+      po.compile_resource_limit = static_cast<int>(std::min<long long>(static_cast<long long>(std::max(1, opts.budget_k)) * 4096, 1'000'000'000));
       po.witness = true;
-      po.partitions     = 1;  // no case-split forks
-      po.split          = "none";
-      po.state_pairing  = false;
-      po.ignore_assumes = true;                               // proven assumes recovered by the Prover fallback below
-      po.reset          = std::string{var.get("reset", "")};  // authoritative reset spec (else auto-detect)
+      po.partitions = 1;  // no case-split forks
+      po.split = "none";
+      po.state_pairing = false;
+      po.ignore_assumes = true;                      // proven assumes recovered by the Prover fallback below
+      po.reset = std::string{var.get("reset", "")};  // authoritative reset spec (else auto-detect)
 
       auto pres = livehd::lec::prove_properties(g, po);
 
@@ -1145,7 +1097,7 @@ void Pass_formal::work(Eprp_var& var) {
         if (sio == nullptr || sio->get_name() != gu::fproperty_module_name) {
           continue;
         }
-        auto cond_pid  = sio->get_input_port_id("cond");
+        auto cond_pid = sio->get_input_port_id("cond");
         bool connected = false;
         // Same "cond is actually driven" existence test as prop_occurrences
         // above, spelled the SAME way on purpose — the two filters must agree or
@@ -1187,25 +1139,20 @@ void Pass_formal::work(Eprp_var& var) {
             continue;  // assumes are proven independently in Pass 1 (Prover)
           }
           Fprop parts;
-          parts.kind    = pr.kind;
-          parts.loc     = pr.loc;
-          parts.msg     = pr.msg;
+          parts.kind = pr.kind;
+          parts.loc = pr.loc;
+          parts.msg = pr.msg;
           uint32_t code = (pr.kind == "assert_always") ? gu::kFormalAssertAlways : gu::kFormalAssert;
           if (pr.verdict == livehd::lec::Verdict::Proven && pr.unbounded) {
             gu::set_proven(node.base_node(), code);  // inductive -> holds forever -> elide
-          } else if (pr.verdict == livehd::lec::Verdict::Refuted && !pres.cex_free_box && pr.refuted_at >= pres.reset_hold
-                     && pres.reset_detected && is_top && !downgrade_refute) {
+          } else if (pr.verdict == livehd::lec::Verdict::Refuted && !pres.cex_free_box && pr.refuted_at >= pres.reset_hold && pres.reset_detected && is_top
+                     && !downgrade_refute) {
             // A reset prologue actually pinned the initial state, so the BMC CEX
             // is genuinely reachable from reset -> a real violation. Without a
             // detected reset (pres.reset_detected == false) the flops start FREE,
             // so the witness may be an unreachable initial state: fall through to
             // the deferred path rather than fail a possibly-correct build.
-            report_refuted_reachable("assert-refuted",
-                                     pr.kind + " is refuted (a reachable state makes it false)",
-                                     g->get_name(),
-                                     pr.loc,
-                                     pr.msg,
-                                     pr.witness,
+            report_refuted_reachable("assert-refuted", pr.kind + " is refuted (a reachable state makes it false)", g->get_name(), pr.loc, pr.msg, pr.witness,
                                      pr.refuted_at);
             gu::set_runtime_check(node.base_node(), code);
           } else {
@@ -1247,21 +1194,15 @@ void Pass_formal::work(Eprp_var& var) {
   // Stats only (the decision is the count): LHD_FORMAL_QUESTIONS=1 prints what the pass asked and how long it took
   // (how compile.formal.question_budget was calibrated; a debugging aid, never read by the pass).
   if (budget.asked > 0 && std::getenv("LHD_FORMAL_QUESTIONS") != nullptr) {
-    std::fprintf(stderr,
-                 "[pass.formal] %llu solver questions asked in %.2fs (question_budget %llu)\n",
-                 static_cast<unsigned long long>(budget.asked),
-                 budget.elapsed_s(),
-                 static_cast<unsigned long long>(budget.total));
+    std::fprintf(stderr, "[pass.formal] %llu solver questions asked in %.2fs (question_budget %llu)\n", static_cast<unsigned long long>(budget.asked),
+                 budget.elapsed_s(), static_cast<unsigned long long>(budget.total));
   }
   if (budget.skipped > 0) {
     livehd::diag::warn("pass.formal", "budget-exhausted", "comptime")
         .msg(
             "the property-checking budget of {} solver questions was spent ({} asked, {:.1f}s elapsed): {} "
             "obligation(s) were not solved and stay runtime checks",
-            budget.total,
-            budget.asked,
-            budget.elapsed_s(),
-            budget.skipped)
+            budget.total, budget.asked, budget.elapsed_s(), budget.skipped)
         .hint(
             "raise it with --set compile.formal.question_budget=<count> (0 = unbounded), or skip the pass with --set "
             "compile.formal.mode=none")

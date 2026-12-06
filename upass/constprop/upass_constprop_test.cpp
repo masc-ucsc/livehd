@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_constprop.hpp"
 
@@ -57,13 +57,13 @@ public:
       return;
     }
     lm->move_to_child();
-    std::string             dst{lm->current_text()};
+    std::string dst{lm->current_text()};
     std::shared_ptr<Bundle> dstb = st().get_bundle_for_write(dst);
     if (!dstb) {
       dstb = std::make_shared<Bundle>(dst);
     }
     std::vector<upass::Operand> operands;
-    std::vector<std::string>    names;  // keep string_views alive
+    std::vector<std::string> names;  // keep string_views alive
     names.reserve(8);
     while (lm->move_to_sibling()) {
       if (Lnast_ntype::is_const(lm->get_raw_ntype())) {
@@ -85,15 +85,15 @@ public:
 
 // Build a fresh Lnast and Lnast_manager for each test.
 struct ConstpropFixture {
-  std::shared_ptr<Lnast>                ln;
+  std::shared_ptr<Lnast> ln;
   std::shared_ptr<upass::Lnast_manager> lm;
-  Lnast_nid                             stmts_nid;
+  Lnast_nid stmts_nid;
 
   ConstpropFixture() {
-    ln             = std::make_shared<Lnast>("test");
+    ln = std::make_shared<Lnast>("test");
     auto root_nid_ = ln->set_root(Lnast_ntype::create_top());
-    stmts_nid      = ln->add_child(root_nid_, Lnast_ntype::create_stmts());
-    lm             = std::make_shared<upass::Lnast_manager>(ln);
+    stmts_nid = ln->add_child(root_nid_, Lnast_ntype::create_stmts());
+    lm = std::make_shared<upass::Lnast_manager>(ln);
   }
 
   // Build: <op_type> ref("dst") const(lhs) const(rhs)
@@ -119,8 +119,7 @@ struct ConstpropFixture {
   //
   // The then/else builders receive the stmts nid they should populate.
   // Returns the nid of the if-node itself.
-  Lnast_nid add_if_node(std::string_view cond_var, std::function<void(Lnast_nid)> build_then,
-                        std::function<void(Lnast_nid)> build_else = nullptr) {
+  Lnast_nid add_if_node(std::string_view cond_var, std::function<void(Lnast_nid)> build_then, std::function<void(Lnast_nid)> build_else = nullptr) {
     auto if_nid = ln->add_child(stmts_nid, Lnast_ntype::create_if());
     ln->add_child(if_nid, Lnast_node::create_ref(cond_var));
     auto then_stmts = ln->add_child(if_nid, Lnast_ntype::create_stmts());
@@ -135,8 +134,7 @@ struct ConstpropFixture {
   }
 
   // Convenience: add a binary op node under an arbitrary parent stmts nid.
-  Lnast_nid add_binary_under(Lnast_nid parent_stmts, Lnast_ntype::Lnast_ntype_int op_type, std::string_view dst, int64_t lhs,
-                             int64_t rhs) {
+  Lnast_nid add_binary_under(Lnast_nid parent_stmts, Lnast_ntype::Lnast_ntype_int op_type, std::string_view dst, int64_t lhs, int64_t rhs) {
     auto op = ln->add_child(parent_stmts, op_type);
     ln->add_child(op, Lnast_node::create_ref(dst));
     ln->add_child(op, Lnast_node::create_const(lhs));
@@ -189,8 +187,8 @@ struct ConstpropFixture {
 // ── Arithmetic ──────────────────────────────────────────────────────────────
 
 TEST(UpassConstprop, FoldsPlus) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_plus(), "a", 2, 3);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_plus(), "a", 2, 3);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_plus);
@@ -198,8 +196,8 @@ TEST(UpassConstprop, FoldsPlus) {
 }
 
 TEST(UpassConstprop, FoldsMinus) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_minus(), "a", 10, 3);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_minus(), "a", 10, 3);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_minus);
@@ -207,8 +205,8 @@ TEST(UpassConstprop, FoldsMinus) {
 }
 
 TEST(UpassConstprop, FoldsMult) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_mult(), "a", 3, 4);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_mult(), "a", 3, 4);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_mult);
@@ -216,8 +214,8 @@ TEST(UpassConstprop, FoldsMult) {
 }
 
 TEST(UpassConstprop, FoldsDiv) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_div(), "a", 8, 2);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_div(), "a", 8, 2);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_div);
@@ -225,8 +223,8 @@ TEST(UpassConstprop, FoldsDiv) {
 }
 
 TEST(UpassConstprop, FoldsMod) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_mod(), "a", 7, 3);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_mod(), "a", 7, 3);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_mod);
@@ -236,8 +234,8 @@ TEST(UpassConstprop, FoldsMod) {
 // ── Shift ────────────────────────────────────────────────────────────────────
 
 TEST(UpassConstprop, FoldsShl) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_shl(), "a", 1, 3);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_shl(), "a", 1, 3);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_shl);
@@ -245,8 +243,8 @@ TEST(UpassConstprop, FoldsShl) {
 }
 
 TEST(UpassConstprop, FoldsSra) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_sra(), "a", 16, 2);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_sra(), "a", 16, 2);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_sra);
@@ -256,9 +254,9 @@ TEST(UpassConstprop, FoldsSra) {
 // ── Bitwise ──────────────────────────────────────────────────────────────────
 
 TEST(UpassConstprop, FoldsBitAnd) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // 0b1010 & 0b1100 = 0b1000 = 8
-  auto              op = f.add_binary_node(Lnast_ntype::create_bit_and(), "a", 0b1010, 0b1100);
+  auto op = f.add_binary_node(Lnast_ntype::create_bit_and(), "a", 0b1010, 0b1100);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_bit_and);
@@ -266,9 +264,9 @@ TEST(UpassConstprop, FoldsBitAnd) {
 }
 
 TEST(UpassConstprop, FoldsBitOr) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // 0b1010 | 0b0101 = 0b1111 = 15
-  auto              op = f.add_binary_node(Lnast_ntype::create_bit_or(), "a", 0b1010, 0b0101);
+  auto op = f.add_binary_node(Lnast_ntype::create_bit_or(), "a", 0b1010, 0b0101);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_bit_or);
@@ -276,9 +274,9 @@ TEST(UpassConstprop, FoldsBitOr) {
 }
 
 TEST(UpassConstprop, FoldsBitXor) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // 0b1010 ^ 0b1100 = 0b0110 = 6
-  auto              op = f.add_binary_node(Lnast_ntype::create_bit_xor(), "a", 0b1010, 0b1100);
+  auto op = f.add_binary_node(Lnast_ntype::create_bit_xor(), "a", 0b1010, 0b1100);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_bit_xor);
@@ -286,8 +284,8 @@ TEST(UpassConstprop, FoldsBitXor) {
 }
 
 TEST(UpassConstprop, FoldsBitNot) {
-  ConstpropFixture  f;
-  auto              op = f.add_unary_node(Lnast_ntype::create_bit_not(), "a", 0);
+  ConstpropFixture f;
+  auto op = f.add_unary_node(Lnast_ntype::create_bit_not(), "a", 0);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_bit_not);
@@ -296,9 +294,9 @@ TEST(UpassConstprop, FoldsBitNot) {
 }
 
 TEST(UpassConstprop, FoldsTypedBitNot) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // bit_not(2, 3) — the typed `~` of a u3 (ruling 26) flips 3 bits: 7 - 2
-  auto              op = f.add_binary_node(Lnast_ntype::create_bit_not(), "a", 2, 3);
+  auto op = f.add_binary_node(Lnast_ntype::create_bit_not(), "a", 2, 3);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_bit_not);
@@ -308,7 +306,7 @@ TEST(UpassConstprop, FoldsTypedBitNot) {
 TEST(UpassConstprop, FoldsGetMask) {
   ConstpropFixture f;
   // 0x12345678#[0..=7] = 0x78
-  auto             op = f.add_binary_node(Lnast_ntype::create_get_mask(), "a", 0x12345678, 0);
+  auto op = f.add_binary_node(Lnast_ntype::create_get_mask(), "a", 0x12345678, 0);
   f.ln->add_child(op, Lnast_node::create_const("8"));
   TestableConstprop cp(f.lm);
   cp.position(op);
@@ -318,7 +316,7 @@ TEST(UpassConstprop, FoldsGetMask) {
 
 TEST(UpassConstprop, WideGetMaskPreservesUnknownPlane) {
   ConstpropFixture f;
-  auto             op = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_get_mask());
+  auto op = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_get_mask());
   f.ln->add_child(op, Lnast_node::create_ref("a"));
   f.ln->add_child(op, Lnast_node::create_const(Dlop::unknown(1008)->to_pyrope()));
   f.ln->add_child(op, Lnast_node::create_const("361"));
@@ -344,7 +342,7 @@ TEST(UpassConstprop, FoldsLogAndBothTrue) {
   // log_and operands must be bool per Pyrope's type rule (`1 and 2` is a
   // type error; source must write `1 != 0 and 2 != 0`). Feed bool literals.
   ConstpropFixture f;
-  auto             op = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_log_and());
+  auto op = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_log_and());
   f.ln->add_child(op, Lnast_node::create_ref("a"));
   f.ln->add_child(op, Lnast_node::create_const("true"));
   f.ln->add_child(op, Lnast_node::create_const("true"));
@@ -356,8 +354,8 @@ TEST(UpassConstprop, FoldsLogAndBothTrue) {
 }
 
 TEST(UpassConstprop, FoldsLogAndOneFalse) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_log_and(), "a", 0, 1);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_log_and(), "a", 0, 1);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_log_and);
@@ -365,8 +363,8 @@ TEST(UpassConstprop, FoldsLogAndOneFalse) {
 }
 
 TEST(UpassConstprop, FoldsLogOrOneFalse) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_log_or(), "a", 0, 1);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_log_or(), "a", 0, 1);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_log_or);
@@ -374,8 +372,8 @@ TEST(UpassConstprop, FoldsLogOrOneFalse) {
 }
 
 TEST(UpassConstprop, FoldsLogOrBothFalse) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_log_or(), "a", 0, 0);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_log_or(), "a", 0, 0);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_log_or);
@@ -383,8 +381,8 @@ TEST(UpassConstprop, FoldsLogOrBothFalse) {
 }
 
 TEST(UpassConstprop, FoldsLogNotFalse) {
-  ConstpropFixture  f;
-  auto              op = f.add_unary_node(Lnast_ntype::create_log_not(), "a", 0);
+  ConstpropFixture f;
+  auto op = f.add_unary_node(Lnast_ntype::create_log_not(), "a", 0);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_log_not);
@@ -394,7 +392,7 @@ TEST(UpassConstprop, FoldsLogNotFalse) {
 TEST(UpassConstprop, FoldsLogNotTrue) {
   // log_not operand must be bool per Pyrope's type rule.
   ConstpropFixture f;
-  auto             op = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_log_not());
+  auto op = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_log_not());
   f.ln->add_child(op, Lnast_node::create_ref("a"));
   f.ln->add_child(op, Lnast_node::create_const("true"));
 
@@ -409,8 +407,8 @@ TEST(UpassConstprop, FoldsLogNotTrue) {
 // Re-running the same fold is idempotent: the value already in the symbol
 // table is recomputed to the same constant.
 TEST(UpassConstprop, SecondRunConverges) {
-  ConstpropFixture  f;
-  auto              op = f.add_binary_node(Lnast_ntype::create_plus(), "a", 2, 3);
+  ConstpropFixture f;
+  auto op = f.add_binary_node(Lnast_ntype::create_plus(), "a", 2, 3);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_plus);
@@ -430,8 +428,7 @@ TEST(UpassConstprop, SecondRunConverges) {
 //    Layout: [if: [ref:cond], [stmts:then]]
 TEST(UpassConstpropIf, KnownTrueConditionNoElse) {
   ConstpropFixture f;
-  auto             if_nid
-      = f.add_if_node("cond", [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "x", 1, 2); });
+  auto if_nid = f.add_if_node("cond", [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "x", 1, 2); });
   TestableConstprop cp(f.lm);
   cp.seed("cond", Dlop::create_integer(1));  // condition is known-true
   cp.position(if_nid);
@@ -440,10 +437,8 @@ TEST(UpassConstpropIf, KnownTrueConditionNoElse) {
 
 // 2. if-only: cond is known-false.
 TEST(UpassConstpropIf, KnownFalseConditionNoElse) {
-  ConstpropFixture  f;
-  auto              if_nid = f.add_if_node("cond", [&](Lnast_nid then_stmts) {
-    f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "x", 10, 20);
-  });
+  ConstpropFixture f;
+  auto if_nid = f.add_if_node("cond", [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "x", 10, 20); });
   TestableConstprop cp(f.lm);
   cp.seed("cond", Dlop::create_integer(0));  // condition is known-false
   cp.position(if_nid);
@@ -453,8 +448,7 @@ TEST(UpassConstpropIf, KnownFalseConditionNoElse) {
 // 3. if-only: condition variable not in symbol table (unknown).
 TEST(UpassConstpropIf, UnknownConditionNoElse) {
   ConstpropFixture f;
-  auto if_nid = f.add_if_node("unknown_cond",
-                              [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "y", 3, 4); });
+  auto if_nid = f.add_if_node("unknown_cond", [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "y", 3, 4); });
   TestableConstprop cp(f.lm);
   // Do NOT seed "unknown_cond" — leave it absent from the symbol table.
   cp.position(if_nid);
@@ -465,9 +459,8 @@ TEST(UpassConstpropIf, UnknownConditionNoElse) {
 //    Layout: [if: [ref:cond], [stmts:then], [stmts:else]]
 TEST(UpassConstpropIf, KnownTrueConditionWithElse) {
   ConstpropFixture f;
-  auto             if_nid = f.add_if_node(
-      "cond",
-      [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "r", 1, 0); },
+  auto if_nid = f.add_if_node(
+      "cond", [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "r", 1, 0); },
       [&](Lnast_nid else_stmts) { f.add_binary_under(else_stmts, Lnast_ntype::create_plus(), "r", 0, 0); });
   TestableConstprop cp(f.lm);
   cp.seed("cond", Dlop::create_integer(1));
@@ -478,9 +471,8 @@ TEST(UpassConstpropIf, KnownTrueConditionWithElse) {
 // 5. if-else: known-false condition.
 TEST(UpassConstpropIf, KnownFalseConditionWithElse) {
   ConstpropFixture f;
-  auto             if_nid = f.add_if_node(
-      "cond",
-      [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "r", 5, 5); },
+  auto if_nid = f.add_if_node(
+      "cond", [&](Lnast_nid then_stmts) { f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "r", 5, 5); },
       [&](Lnast_nid else_stmts) { f.add_binary_under(else_stmts, Lnast_ntype::create_plus(), "r", 9, 9); });
   TestableConstprop cp(f.lm);
   cp.seed("cond", Dlop::create_integer(0));
@@ -492,7 +484,7 @@ TEST(UpassConstpropIf, KnownFalseConditionWithElse) {
 TEST(UpassConstpropIf, ConstConditionNoElse) {
   ConstpropFixture f;
   // Build [if: [const:1], [stmts:...]] — constant-true condition literal.
-  auto             if_nid = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_if());
+  auto if_nid = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_if());
   f.ln->add_child(if_nid, Lnast_node::create_const(1));
   auto then_stmts = f.ln->add_child(if_nid, Lnast_ntype::create_stmts());
   f.add_binary_under(then_stmts, Lnast_ntype::create_plus(), "z", 7, 8);
@@ -505,8 +497,8 @@ TEST(UpassConstpropIf, ConstConditionNoElse) {
 
 // red_or: 1 if any bit set, 0 if zero.
 TEST(UpassConstprop, RedOrNonZero) {
-  ConstpropFixture  f;
-  auto              op = f.add_unary_node(Lnast_ntype::create_red_or(), "a", 5);
+  ConstpropFixture f;
+  auto op = f.add_unary_node(Lnast_ntype::create_red_or(), "a", 5);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_red_or);
@@ -515,8 +507,8 @@ TEST(UpassConstprop, RedOrNonZero) {
 }
 
 TEST(UpassConstprop, RedOrZero) {
-  ConstpropFixture  f;
-  auto              op = f.add_unary_node(Lnast_ntype::create_red_or(), "a", 0);
+  ConstpropFixture f;
+  auto op = f.add_unary_node(Lnast_ntype::create_red_or(), "a", 0);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_red_or);
@@ -528,7 +520,7 @@ TEST(UpassConstprop, RedOrUnknownInputNoStore) {
   // Input is an unknown ref — result should NOT be stored.
   // Build: [red_or: ref("b"), ref("unknown_x")]
   ConstpropFixture f;
-  auto             red_nid = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_red_or());
+  auto red_nid = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_red_or());
   f.ln->add_child(red_nid, Lnast_node::create_ref("b"));
   f.ln->add_child(red_nid, Lnast_node::create_ref("unknown_x"));
   TestableConstprop cp(f.lm);
@@ -540,9 +532,9 @@ TEST(UpassConstprop, RedOrUnknownInputNoStore) {
 
 // red_and: 1 only when all bits are 1 (value is all-ones mask).
 TEST(UpassConstprop, RedAndAllOnes) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // 0b111 = 7: all bits set → red_and = true.
-  auto              op = f.add_unary_node(Lnast_ntype::create_red_and(), "a", 0b111);
+  auto op = f.add_unary_node(Lnast_ntype::create_red_and(), "a", 0b111);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_red_and);
@@ -551,9 +543,9 @@ TEST(UpassConstprop, RedAndAllOnes) {
 }
 
 TEST(UpassConstprop, RedAndNotAllOnes) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // 0b101 = 5: bit 1 is clear → red_and = false.
-  auto              op = f.add_unary_node(Lnast_ntype::create_red_and(), "a", 0b101);
+  auto op = f.add_unary_node(Lnast_ntype::create_red_and(), "a", 0b101);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_red_and);
@@ -563,10 +555,10 @@ TEST(UpassConstprop, RedAndNotAllOnes) {
 
 // red_xor: parity of set bits (true if popcount is odd).
 TEST(UpassConstprop, RedXorOddParity) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // 0b101 = 5: popcount = 2 (even) → red_xor = false
   // Let's use 0b111 = 7: popcount = 3 (odd) → red_xor = true.
-  auto              op = f.add_unary_node(Lnast_ntype::create_red_xor(), "a", 0b111);
+  auto op = f.add_unary_node(Lnast_ntype::create_red_xor(), "a", 0b111);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_red_xor);
@@ -575,9 +567,9 @@ TEST(UpassConstprop, RedXorOddParity) {
 }
 
 TEST(UpassConstprop, RedXorEvenParity) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // 0b1010 = 10: popcount = 2 (even) → red_xor = false.
-  auto              op = f.add_unary_node(Lnast_ntype::create_red_xor(), "a", 0b1010);
+  auto op = f.add_unary_node(Lnast_ntype::create_red_xor(), "a", 0b1010);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_red_xor);
@@ -588,7 +580,7 @@ TEST(UpassConstprop, RedXorEvenParity) {
 TEST(UpassConstprop, UnknownReductionsAreUnsignedIntegers) {
   for (auto method : {&uPass_constprop::process_red_or, &uPass_constprop::process_red_and, &uPass_constprop::process_red_xor}) {
     ConstpropFixture f;
-    auto             op = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_red_or());
+    auto op = f.ln->add_child(f.stmts_nid, Lnast_ntype::create_red_or());
     f.ln->add_child(op, Lnast_node::create_ref("out"));
     f.ln->add_child(op, Lnast_node::create_ref("in"));
     TestableConstprop cp(f.lm);
@@ -604,9 +596,9 @@ TEST(UpassConstprop, UnknownReductionsAreUnsignedIntegers) {
 
 // popcount: number of set bits, as an integer.
 TEST(UpassConstprop, PopcountSetBits) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // 0b1010_0100 = 0xa4: bits 2, 5, 7 set → popcount = 3.
-  auto              op = f.add_unary_node(Lnast_ntype::create_popcount(), "a", 0xa4);
+  auto op = f.add_unary_node(Lnast_ntype::create_popcount(), "a", 0xa4);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_popcount);
@@ -614,8 +606,8 @@ TEST(UpassConstprop, PopcountSetBits) {
 }
 
 TEST(UpassConstprop, PopcountZero) {
-  ConstpropFixture  f;
-  auto              op = f.add_unary_node(Lnast_ntype::create_popcount(), "a", 0);
+  ConstpropFixture f;
+  auto op = f.add_unary_node(Lnast_ntype::create_popcount(), "a", 0);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_popcount);
@@ -635,9 +627,9 @@ static Lnast_nid add_sext_node(ConstpropFixture& f, std::string_view dst, int64_
 }
 
 TEST(UpassConstprop, SextNoTruncation) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // src = 3 (0b011), ebits = 10 → ebits >= bits, so no change: result = 3.
-  auto              op = add_sext_node(f, "a", 3, 10);
+  auto op = add_sext_node(f, "a", 3, 10);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_sext);
@@ -645,11 +637,11 @@ TEST(UpassConstprop, SextNoTruncation) {
 }
 
 TEST(UpassConstprop, SextSignExtendNarrows) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   // src = 4 (0b100, 4 bits), ebits = 2.
   // sext_op(2): tests bit 2 of 4 (0b100) = 1 → sign bit is set → negative.
   // Lower bits (0,1) of 4 are 00 → signed 3-bit 0b100 = -4.
-  auto              op = add_sext_node(f, "a", 4, 2);
+  auto op = add_sext_node(f, "a", 4, 2);
   TestableConstprop cp(f.lm);
   cp.position(op);
   cp.push_from_cursor(&uPass_constprop::process_sext);
@@ -665,8 +657,8 @@ TEST(UpassConstprop, SextSignExtendNarrows) {
 // tuple_add + tuple_get: first positional field (index 0).
 TEST(UpassConstpropTuple, TupleAddAndGetFirstField) {
   ConstpropFixture f;
-  auto             add_op = f.add_tuple_add_node("%t0", {3, 7});
-  auto             get_op = f.add_tuple_get_node("dst", "%t0", "0");
+  auto add_op = f.add_tuple_add_node("%t0", {3, 7});
+  auto get_op = f.add_tuple_get_node("dst", "%t0", "0");
 
   TestableConstprop cp(f.lm);
   cp.position(add_op);
@@ -681,8 +673,8 @@ TEST(UpassConstpropTuple, TupleAddAndGetFirstField) {
 // tuple_add + tuple_get: second positional field (index 1).
 TEST(UpassConstpropTuple, TupleAddAndGetSecondField) {
   ConstpropFixture f;
-  auto             add_op = f.add_tuple_add_node("%t0", {3, 7});
-  auto             get_op = f.add_tuple_get_node("dst", "%t0", "1");
+  auto add_op = f.add_tuple_add_node("%t0", {3, 7});
+  auto get_op = f.add_tuple_get_node("dst", "%t0", "1");
 
   TestableConstprop cp(f.lm);
   cp.position(add_op);
@@ -697,7 +689,7 @@ TEST(UpassConstpropTuple, TupleAddAndGetSecondField) {
 // tuple_get on a source variable not in the symbol table: nothing is stored.
 TEST(UpassConstpropTuple, TupleGetMissingSourceNoStore) {
   ConstpropFixture f;
-  auto             get_op = f.add_tuple_get_node("dst", "undefined_tuple", "0");
+  auto get_op = f.add_tuple_get_node("dst", "undefined_tuple", "0");
 
   TestableConstprop cp(f.lm);
   cp.position(get_op);
@@ -709,8 +701,8 @@ TEST(UpassConstpropTuple, TupleGetMissingSourceNoStore) {
 // tuple_get with a runtime ref index not in the symbol table: can't fold → no store.
 TEST(UpassConstpropTuple, TupleGetUnknownRuntimeIndexNoStore) {
   ConstpropFixture f;
-  auto             add_op = f.add_tuple_add_node("%t0", {42});
-  auto             get_op = f.add_tuple_get_ref_idx_node("dst", "%t0", "runtime_idx");
+  auto add_op = f.add_tuple_add_node("%t0", {42});
+  auto get_op = f.add_tuple_get_ref_idx_node("dst", "%t0", "runtime_idx");
 
   TestableConstprop cp(f.lm);
   cp.position(add_op);
@@ -725,8 +717,8 @@ TEST(UpassConstpropTuple, TupleGetUnknownRuntimeIndexNoStore) {
 // Re-running tuple_add + tuple_get is idempotent: the field value is stable.
 TEST(UpassConstpropTuple, TupleGetConvergesOnRepeat) {
   ConstpropFixture f;
-  auto             add_op = f.add_tuple_add_node("%t0", {5});
-  auto             get_op = f.add_tuple_get_node("dst", "%t0", "0");
+  auto add_op = f.add_tuple_add_node("%t0", {5});
+  auto get_op = f.add_tuple_get_node("dst", "%t0", "0");
 
   TestableConstprop cp(f.lm);
   cp.position(add_op);
@@ -747,7 +739,7 @@ TEST(UpassConstpropTuple, TupleGetConvergesOnRepeat) {
 // tuple_set writes a scalar value into the bundle and marks changed.
 TEST(UpassConstpropTuple, TupleSetWritesField) {
   ConstpropFixture f;
-  auto             set_op = f.add_tuple_set_node("%t0", "0", 99);
+  auto set_op = f.add_tuple_set_node("%t0", "0", 99);
 
   TestableConstprop cp(f.lm);
   cp.position(set_op);
@@ -761,7 +753,7 @@ TEST(UpassConstpropTuple, TupleSetWritesField) {
 // attribute field is not written into the value bundle.
 TEST(UpassConstpropTuple, TupleSetAttributeFieldSkipped) {
   ConstpropFixture f;
-  auto             set_op = f.add_tuple_set_node("x", "__bits", 8);
+  auto set_op = f.add_tuple_set_node("x", "__bits", 8);
 
   TestableConstprop cp(f.lm);
   cp.position(set_op);
@@ -773,7 +765,7 @@ TEST(UpassConstpropTuple, TupleSetAttributeFieldSkipped) {
 // Re-running tuple_set with an identical value is idempotent.
 TEST(UpassConstpropTuple, TupleSetConvergesOnRepeat) {
   ConstpropFixture f;
-  auto             set_op = f.add_tuple_set_node("%t0", "0", 42);
+  auto set_op = f.add_tuple_set_node("%t0", "0", 42);
 
   TestableConstprop cp(f.lm);
   cp.position(set_op);
@@ -788,8 +780,8 @@ TEST(UpassConstpropTuple, TupleSetConvergesOnRepeat) {
 // tuple_set followed by tuple_get propagates the written value end-to-end.
 TEST(UpassConstpropTuple, TupleSetThenGetRoundTrip) {
   ConstpropFixture f;
-  auto             set_op = f.add_tuple_set_node("%t0", "0", 77);
-  auto             get_op = f.add_tuple_get_node("dst", "%t0", "0");
+  auto set_op = f.add_tuple_set_node("%t0", "0", 77);
+  auto get_op = f.add_tuple_get_node("dst", "%t0", "0");
 
   TestableConstprop cp(f.lm);
   cp.position(set_op);
@@ -805,7 +797,7 @@ TEST(UpassConstpropTuple, TupleSetThenGetRoundTrip) {
 
 // is_known_const returns true when the variable holds a concrete, fully-known Dlop.
 TEST(UpassConstpropST, IsKnownConstWithValidValue) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   TestableConstprop cp(f.lm);
 
   cp.st_set("x", Dlop::create_integer(42));
@@ -814,7 +806,7 @@ TEST(UpassConstpropST, IsKnownConstWithValidValue) {
 
 // is_known_const returns false when the variable has never been declared.
 TEST(UpassConstpropST, IsKnownConstAbsentReturnsFalse) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   TestableConstprop cp(f.lm);
 
   EXPECT_FALSE(cp.st_is_known_const("no_such_var"));
@@ -822,7 +814,7 @@ TEST(UpassConstpropST, IsKnownConstAbsentReturnsFalse) {
 
 // is_known_const returns false when the stored value is Dlop::invalid().
 TEST(UpassConstpropST, IsKnownConstInvalidLconstReturnsFalse) {
-  ConstpropFixture  f;
+  ConstpropFixture f;
   TestableConstprop cp(f.lm);
 
   cp.st_set("y", Dlop::invalid());

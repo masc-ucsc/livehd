@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "inou_prp.hpp"
 
@@ -31,7 +31,7 @@ void Inou_prp::parse_to_lnast(Eprp_var& var) {
     // of a design into one unit name and no `file.entity` unit ever exists.
     // Mirrors `lhd scan` (fs::path::stem) and discover_imports' unit_name_of
     // in lhd_kernel_compile.cpp.
-    auto dot            = basename.rfind('.');
+    auto dot = basename.rfind('.');
     auto basename_noext = dot == std::string_view::npos ? basename : basename.substr(0, dot);
 
     Prp2lnast converter(f, basename_noext);

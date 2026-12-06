@@ -22,7 +22,7 @@ rapidjson::Document read(const std::string& path) {
   if (!input) {
     throw std::runtime_error("cannot read " + path);
   }
-  std::string         contents{std::istreambuf_iterator<char>(input), {}};
+  std::string contents{std::istreambuf_iterator<char>(input), {}};
   rapidjson::Document d;
   d.Parse(contents.c_str());
   if (d.HasParseError() || !d.IsObject()) {
@@ -61,8 +61,8 @@ int main(int argc, char** argv) {
     if (argc != 2) {
       throw std::invalid_argument("usage: synth_io_replay config.json");
     }
-    auto       config = read(argv[1]);
-    const auto text   = [&](const char* key) -> std::string {
+    auto config = read(argv[1]);
+    const auto text = [&](const char* key) -> std::string {
       if (!config.HasMember(key) || !config[key].IsString()) {
         throw std::invalid_argument(std::string("missing ") + key);
       }
@@ -109,14 +109,14 @@ int main(int argc, char** argv) {
         options[m.name.GetString()] = m.value.GetString();
       }
     }
-    auto                mapper = livehd::synth::make_io_mapper("abc", options);
+    auto mapper = livehd::synth::make_io_mapper("abc", options);
     rapidjson::Document measurements;
     if (config.HasMember("measurements")) {
       measurements = read(text("measurements"));
     }
     std::filesystem::create_directories(output + "/verilog");
-    std::ofstream                                report(output + "/report.json");
-    rapidjson::OStreamWrapper                    stream(report);
+    std::ofstream report(output + "/report.json");
+    rapidjson::OStreamWrapper stream(report);
     rapidjson::Writer<rapidjson::OStreamWrapper> w(stream);
     w.StartObject();
     w.Key("period_ps");
@@ -145,11 +145,11 @@ int main(int argc, char** argv) {
       }
       w.EndArray();
       if (measurements.IsObject() && measurements.HasMember(name.c_str())) {
-        const auto& values  = measurements[name.c_str()];
-        const auto  env     = environment(values);
-        const auto  used    = values.HasMember("used") ? environment(values["used"]) : livehd::synth::Io_environment{};
-        const auto  result  = mapper(*graph, env, used, period, 5, true);
-        accepted           |= result.accepted;
+        const auto& values = measurements[name.c_str()];
+        const auto env = environment(values);
+        const auto used = values.HasMember("used") ? environment(values["used"]) : livehd::synth::Io_environment{};
+        const auto result = mapper(*graph, env, used, period, 5, true);
+        accepted |= result.accepted;
         w.Key("checked");
         w.Bool(result.checked);
         w.Key("fired");
@@ -206,7 +206,7 @@ int main(int argc, char** argv) {
     }
     library.save(output + "/lg");
     const std::string verilog_dir = output + "/verilog";
-    Cgen_verilog      emit(verilog_dir);
+    Cgen_verilog emit(verilog_dir);
     for (const auto& g : io->get_graph()->definitions().graphs()) {
       emit.do_from_graph(g);
     }

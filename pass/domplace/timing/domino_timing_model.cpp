@@ -16,9 +16,9 @@
 
 namespace livehd::domplace::timing {
 namespace {
-namespace model   = liberty::timing;
-namespace fs      = std::filesystem;
-using Coefficient = std::optional<double>                         Stage_values::*;
+namespace model = liberty::timing;
+namespace fs = std::filesystem;
+using Coefficient = std::optional<double> Stage_values::*;
 // Stage_values in report order, named as the sidecar's stage_model keys.
 constexpr std::array<std::pair<std::string_view, Coefficient>, 6> kCoefficients{
     {
@@ -42,7 +42,7 @@ using json::read_estimate;
 using json::read_text;
 model::Table scalar(double value) { return {model::Variable::none, model::Variable::none, {}, {}, {value}}; }
 // A canonical text image of the generated cells for the model generation.
-void         image(std::string& out, const model::Table& table) {
+void image(std::string& out, const model::Table& table) {
   out += std::format("t{} {}", static_cast<int>(table.x_variable), static_cast<int>(table.y_variable));
   for (const auto* values : {&table.x, &table.y, &table.values}) {
     out += "|";
@@ -106,27 +106,27 @@ std::optional<Domino_timing_view> read_domino_timing(const fs::path& bundle, std
   if (!file) {
     return refuse(std::format("cannot open {}", kBundleSidecar));
   }
-  const std::string   contents{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  const std::string contents{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
   rapidjson::Document doc;
   doc.Parse(contents.c_str(), contents.size());
   const auto sidecar = read_domino_sidecar(doc, bundle, why);
   if (!sidecar) {
     return std::nullopt;
   }
-  bool               malformed = false;
+  bool malformed = false;
   Domino_timing_view view;
-  view.variants      = sidecar->catalog;
+  view.variants = sidecar->catalog;
   view.bundle_schema = kBundleSchema;
-  view.digest        = std::format("{:016x}", hash_util::fnv1a64(contents));
+  view.digest = std::format("{:016x}", hash_util::fnv1a64(contents));
   view.producer_salt = read_text(doc, "producer_salt", malformed);
-  if (!doc.HasMember("model_version") || !doc["model_version"].IsUint() || !doc.HasMember("stage_model")
-      || !doc["stage_model"].IsObject() || !doc["stage_model"].HasMember("version") || !doc["stage_model"]["version"].IsUint()) {
+  if (!doc.HasMember("model_version") || !doc["model_version"].IsUint() || !doc.HasMember("stage_model") || !doc["stage_model"].IsObject()
+      || !doc["stage_model"].HasMember("version") || !doc["stage_model"]["version"].IsUint()) {
     return refuse("sidecar has no model or stage-model version");
   }
   view.model_version = doc["model_version"].GetUint();
-  const auto& stage  = doc["stage_model"];
+  const auto& stage = doc["stage_model"];
   view.stage_version = stage["version"].GetUint();
-  view.clock         = read_text(stage, "clock", malformed);
+  view.clock = read_text(stage, "clock", malformed);
   if (!stage.HasMember("sources") || !stage["sources"].IsObject()) {
     return refuse("sidecar stage model has no coefficient sources");
   }
@@ -149,9 +149,9 @@ std::optional<Domino_timing_view> read_domino_timing(const fs::path& bundle, std
     view.dbu = doc["units"]["dbu"].GetInt64();
   }
   for (const auto& instance : doc["instances"].GetArray()) {
-    auto& owner  = view.instances.emplace_back();
+    auto& owner = view.instances.emplace_back();
     owner.region = read_text(instance, "region", malformed);
-    owner.state  = read_text(instance, "state", malformed);
+    owner.state = read_text(instance, "state", malformed);
     owner.master = read_text(instance, "master", malformed);
     if (!instance.IsObject() || !instance.HasMember("state_index") || !instance["state_index"].IsUint()) {
       malformed = true;
@@ -165,9 +165,7 @@ std::optional<Domino_timing_view> read_domino_timing(const fs::path& bundle, std
   return view;
 }
 
-bool Model_overrides::empty() const {
-  return stage_ps.empty() && !eval_fo4 && !precharge_fo4 && !setup_eval_fo4 && !precharge_margin_fo4;
-}
+bool Model_overrides::empty() const { return stage_ps.empty() && !eval_fo4 && !precharge_fo4 && !setup_eval_fo4 && !precharge_margin_fo4; }
 
 void apply_overrides(Domino_timing_view& view, const Model_overrides& overrides) {
   std::map<std::string, double> values;
@@ -201,7 +199,7 @@ void apply_overrides(Domino_timing_view& view, const Model_overrides& overrides)
       throw std::invalid_argument("stage coefficient override " + name + " must be a finite non-negative ps value");
     }
     view.stage.*coefficient(name) = value;
-    view.sources[name]            = "override";
+    view.sources[name] = "override";
   }
 }
 
@@ -210,9 +208,9 @@ Variant_delays variant_delays(const Stage_values& stage, const Domino_timing_vie
       .eval_delay_ps = stage.eval_delay_ps ? stage.eval_delay_ps
                        : variant           ? variant->eval_delay_ps
                                            : std::nullopt,
-      .precharge_ps  = stage.precharge_ps ? stage.precharge_ps
-                       : variant          ? variant->precharge_ps
-                                          : std::nullopt,
+      .precharge_ps = stage.precharge_ps ? stage.precharge_ps
+                      : variant          ? variant->precharge_ps
+                                         : std::nullopt,
   };
 }
 
@@ -224,15 +222,12 @@ std::vector<std::pair<std::string, std::optional<double>>> stage_coefficients(co
   return out;
 }
 
-std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_timing_view& view, const model::Library& base,
-                                                                   uint64_t* generation, std::vector<std::string>* diagnostics) {
+std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_timing_view& view, const model::Library& base, uint64_t* generation,
+                                                                   std::vector<std::string>* diagnostics) {
   const auto& interface = kDominoPins;
-  auto        cells     = std::make_shared<late::Provisional_cells>();
-  cells->label          = std::format("provisional domino timing (stage model v{}, model v{}, bundle {})",
-                             view.stage_version,
-                             view.model_version,
-                             view.digest);
-  const auto note       = [&](std::string text) {
+  auto cells = std::make_shared<late::Provisional_cells>();
+  cells->label = std::format("provisional domino timing (stage model v{}, model v{}, bundle {})", view.stage_version, view.model_version, view.digest);
+  const auto note = [&](std::string text) {
     if (diagnostics) {
       diagnostics->push_back(std::move(text));
     }
@@ -255,9 +250,9 @@ std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_
   }
   for (const auto& variant : view.variants) {
     model::Cell cell;
-    cell.name       = variant.name;
-    cell.library    = "provisional";
-    cell.area       = variant.a_estimate_um2;
+    cell.name = variant.name;
+    cell.library = "provisional";
+    cell.area = variant.a_estimate_um2;
     cell.sequential = true;
     if (!view.stage.setup_eval_ps) {
       cell.unsupported.push_back("domino setup_eval_ps is null (unmeasured)");
@@ -267,8 +262,8 @@ std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_
     }
     for (size_t k = 0; k < variant.rails.size(); ++k) {
       const auto& rail = variant.rails[k];
-      model::Pin  pin;
-      pin.name      = rail;
+      model::Pin pin;
+      pin.name = rail;
       pin.direction = "input";
       // U26: the rail's own load, its PDN devices x 1/2 reference-inverter input.
       if (const auto cap = k < variant.rails_ff.size() ? variant.rails_ff[k] : std::nullopt) {
@@ -276,7 +271,7 @@ std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_
       }
       model::Arc setup;
       setup.related_pin = interface.clock;
-      setup.type        = "setup_rising";
+      setup.type = "setup_rising";
       if (view.stage.setup_eval_ps) {
         setup.constraint = {scalar(*view.stage.setup_eval_ps), scalar(*view.stage.setup_eval_ps)};
       }
@@ -287,7 +282,7 @@ std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_
     // no check: reset to RST is a false path of the stage model.
     if (!variant.reset_pin.empty()) {
       model::Pin reset;
-      reset.name      = variant.reset_pin;
+      reset.name = variant.reset_pin;
       reset.direction = "input";
       if (variant.reset_ff) {
         reset.capacitance_ff = {variant.reset_ff, variant.reset_ff};
@@ -295,25 +290,25 @@ std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_
       cell.pins.emplace(variant.reset_pin, std::move(reset));
     }
     model::Pin clock;
-    clock.name      = interface.clock;
+    clock.name = interface.clock;
     clock.direction = "input";
-    clock.clock     = true;
+    clock.clock = true;
     if (variant.clock_ff) {
       clock.capacitance_ff = {variant.clock_ff, variant.clock_ff};
     }
     cell.pins.emplace(interface.clock, std::move(clock));
     model::Pin output;
-    output.name      = interface.output;
+    output.name = interface.output;
     output.direction = "output";
-    const auto reg   = base.cells.find(variant.register_cell);
+    const auto reg = base.cells.find(variant.register_cell);
     if (reg == base.cells.end()) {
       cell.unsupported.push_back("register " + variant.register_cell + " is not in the Liberty timing model");
     } else if (const auto q = reg->second.pins.find(variant.q_pin); q == reg->second.pins.end()) {
       cell.unsupported.push_back("register " + variant.register_cell + " has no output pin " + variant.q_pin);
     } else {
-      cell.thresholds           = reg->second.thresholds;
+      cell.thresholds = reg->second.thresholds;
       output.max_capacitance_ff = q->second.max_capacitance_ff;
-      output.max_transition_ps  = q->second.max_transition_ps;
+      output.max_transition_ps = q->second.max_transition_ps;
       for (auto arc : q->second.arcs) {
         if (arc.type == "rising_edge" && arc.related_pin == variant.clk_pin) {
           arc.related_pin = interface.clock;

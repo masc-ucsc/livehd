@@ -51,14 +51,10 @@ struct Cube {
 };
 
 // A truth table of `vars` inputs: 2^vars bits, in whole words. Up to six inputs it is one word, repeated over 64 bits.
-using Table                   = std::vector<uint64_t>;
+using Table = std::vector<uint64_t>;
 constexpr unsigned kSopInputs = 16;  // a wider cell is written as its expression tree
-constexpr uint64_t kVar[6]    = {0xaaaaaaaaaaaaaaaaULL,
-                                 0xccccccccccccccccULL,
-                                 0xf0f0f0f0f0f0f0f0ULL,
-                                 0xff00ff00ff00ff00ULL,
-                                 0xffff0000ffff0000ULL,
-                                 0xffffffff00000000ULL};
+constexpr uint64_t kVar[6]
+    = {0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL, 0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
 
 // The irredundant sum of products of a function of up to six inputs (Minato-Morreale): a cover of `lower` inside
 // `upper`, as cubes and as the table of what they cover.
@@ -70,22 +66,22 @@ uint64_t isop(uint64_t lower, uint64_t upper, unsigned vars, Cube prefix, std::v
     cubes.push_back(prefix);
     return ~uint64_t{0};
   }
-  const auto low  = [](uint64_t t, unsigned i) { return (t & ~kVar[i]) | ((t & ~kVar[i]) << (1U << i)); };
+  const auto low = [](uint64_t t, unsigned i) { return (t & ~kVar[i]) | ((t & ~kVar[i]) << (1U << i)); };
   const auto high = [](uint64_t t, unsigned i) { return (t & kVar[i]) | ((t & kVar[i]) >> (1U << i)); };
-  unsigned   x    = vars;
+  unsigned x = vars;
   while (x-- > 0) {  // the top input either table depends on
     if (low(lower, x) != high(lower, x) || low(upper, x) != high(upper, x)) {
       break;
     }
   }
   const uint64_t l0 = low(lower, x), l1 = high(lower, x), u0 = low(upper, x), u1 = high(upper, x);
-  Cube           negative = prefix, positive = prefix;
-  negative.care  |= 1U << x;
-  positive.care  |= 1U << x;
+  Cube negative = prefix, positive = prefix;
+  negative.care |= 1U << x;
+  positive.care |= 1U << x;
   positive.value |= 1U << x;
-  const auto r0   = isop(l0 & ~u1, u0, x, negative, cubes);
-  const auto r1   = isop(l1 & ~u0, u1, x, positive, cubes);
-  const auto r2   = isop((l0 & ~r0) | (l1 & ~r1), u0 & u1, x, prefix, cubes);
+  const auto r0 = isop(l0 & ~u1, u0, x, negative, cubes);
+  const auto r1 = isop(l1 & ~u0, u1, x, positive, cubes);
+  const auto r2 = isop((l0 & ~r0) | (l1 & ~r1), u0 & u1, x, prefix, cubes);
   return (r0 & ~kVar[x]) | (r1 & kVar[x]) | r2;
 }
 
@@ -102,27 +98,27 @@ Table isop(const Table& lower, const Table& upper, unsigned vars, Cube prefix, s
     return Table(lower.size(), ~uint64_t{0});
   }
   const auto half = lower.size() / 2;
-  const auto x    = vars - 1;
-  Table      l0(half), l1(half), both(half), u0(upper.begin(), upper.begin() + half), u1(upper.begin() + half, upper.end());
+  const auto x = vars - 1;
+  Table l0(half), l1(half), both(half), u0(upper.begin(), upper.begin() + half), u1(upper.begin() + half, upper.end());
   for (size_t w = 0; w < half; ++w) {
-    l0[w]   = lower[w] & ~u1[w];
-    l1[w]   = lower[half + w] & ~u0[w];
+    l0[w] = lower[w] & ~u1[w];
+    l1[w] = lower[half + w] & ~u0[w];
     both[w] = u0[w] & u1[w];
   }
   Cube negative = prefix, positive = prefix;
-  negative.care  |= 1U << x;
-  positive.care  |= 1U << x;
+  negative.care |= 1U << x;
+  positive.care |= 1U << x;
   positive.value |= 1U << x;
-  const auto r0   = isop(l0, u0, x, negative, cubes);
-  const auto r1   = isop(l1, u1, x, positive, cubes);
-  Table      rest(half);
+  const auto r0 = isop(l0, u0, x, negative, cubes);
+  const auto r1 = isop(l1, u1, x, positive, cubes);
+  Table rest(half);
   for (size_t w = 0; w < half; ++w) {
     rest[w] = (lower[w] & ~r0[w]) | (lower[half + w] & ~r1[w]);
   }
   const auto r2 = isop(rest, both, x, prefix, cubes);
-  Table      cover(lower.size());
+  Table cover(lower.size());
   for (size_t w = 0; w < half; ++w) {
-    cover[w]        = r0[w] | r2[w];
+    cover[w] = r0[w] | r2[w];
     cover[half + w] = r1[w] | r2[w];
   }
   return cover;
@@ -131,11 +127,11 @@ Table isop(const Table& lower, const Table& upper, unsigned vars, Cube prefix, s
 // The truth table of an expression tree over `vars` inputs (at most kSopInputs).
 Table table_of(const livehd::liberty::Function_tree& tree, unsigned vars) {
   using livehd::liberty::Function_node;
-  const size_t       words = vars <= 6 ? 1 : size_t{1} << (vars - 6);
+  const size_t words = vars <= 6 ? 1 : size_t{1} << (vars - 6);
   std::vector<Table> value(tree.root + 1);
   for (uint32_t id = 0; id <= tree.root; ++id) {  // an operand precedes its reader
     const auto& node = tree.nodes[id];
-    auto&       t    = value[id];
+    auto& t = value[id];
     t.assign(words, 0);
     for (size_t w = 0; w < words; ++w) {
       switch (node.op) {
@@ -167,7 +163,7 @@ bool model_cell(hhds::GraphLibrary& outlib, const livehd::liberty::Function_cell
     }
     trees.push_back(std::move(*tree));
   }
-  auto          io  = outlib.create_io(cell.name);
+  auto io = outlib.create_io(cell.name);
   hhds::Port_id pid = 1;
   for (const auto& p : cell.inputs) {
     io->add_input(p, pid++);
@@ -190,7 +186,7 @@ bool model_cell(hhds::GraphLibrary& outlib, const livehd::liberty::Function_cell
   auto constant = [&](int value) { return gu::create_const(*body, *Dlop::create_integer(value)); };
   // The logical inverse of a one-bit pin: EQ(a, 0), not Not(a) (the complement of an unbounded integer is -1 or -2, nonzero for
   // every 0/1 input, so once the model is inlined next to a latch or a mux that reads it as a condition it would be constant).
-  auto inv      = [&](hhds::Pin_class a) {
+  auto inv = [&](hhds::Pin_class a) {
     auto n = gu::create_typed_node(*body, Ntype_op::EQ);
     gu::setup_sink_pid(n, 0).connect_driver(a);
     gu::setup_sink_pid(n, 0).connect_driver(constant(0));
@@ -215,15 +211,15 @@ bool model_cell(hhds::GraphLibrary& outlib, const livehd::liberty::Function_cell
   // shape the models always had (it was ABC's SOP of the gate), and the clock-gate recognizers of the LEC read it
   // (graph/latch_contract.cpp), so it is kept.
   auto sum_of_products = [&](const Table& truth) -> hhds::Pin_class {
-    const auto        inputs = static_cast<unsigned>(cell.inputs.size());
+    const auto inputs = static_cast<unsigned>(cell.inputs.size());
     std::vector<Cube> on, off;
-    Table             inverse(truth.size());
+    Table inverse(truth.size());
     for (size_t w = 0; w < truth.size(); ++w) {
       inverse[w] = ~truth[w];
     }
     isop(truth, truth, inputs, {}, on);
     isop(inverse, inverse, inputs, {}, off);
-    const bool                   complement = on.empty() || (!off.empty() && off.size() < on.size());
+    const bool complement = on.empty() || (!off.empty() && off.size() < on.size());
     std::vector<hhds::Pin_class> products;
     for (const auto& cube : complement ? off : on) {
       std::vector<hhds::Pin_class> lits;
@@ -241,12 +237,11 @@ bool model_cell(hhds::GraphLibrary& outlib, const livehd::liberty::Function_cell
 
   for (size_t out = 0; out < trees.size(); ++out) {
     if (cell.inputs.size() <= kSopInputs) {
-      sum_of_products(table_of(trees[out], static_cast<unsigned>(cell.inputs.size())))
-          .connect_sink(body->get_output_pin(cell.outputs[out].first));
+      sum_of_products(table_of(trees[out], static_cast<unsigned>(cell.inputs.size()))).connect_sink(body->get_output_pin(cell.outputs[out].first));
       continue;
     }
     // Too wide for a table: the function as it is written.
-    const auto&       tree = trees[out];
+    const auto& tree = trees[out];
     std::vector<bool> used(tree.nodes.size(), false);
     used[tree.root] = true;
     for (auto id = tree.nodes.size(); id-- > 0;) {  // an operand precedes its reader
@@ -275,9 +270,8 @@ bool model_cell(hhds::GraphLibrary& outlib, const livehd::liberty::Function_cell
         case Function_node::Op::and2: value[id] = reduce({value[node.a], value[node.b]}, Ntype_op::And); break;
         case Function_node::Op::or2 : value[id] = reduce({value[node.a], value[node.b]}, Ntype_op::Or); break;
         case Function_node::Op::xor2:  // a one-bit XOR from the operators the other models use
-          value[id] = reduce({reduce({value[node.a], inv(value[node.b])}, Ntype_op::And),
-                              reduce({inv(value[node.a]), value[node.b]}, Ntype_op::And)},
-                             Ntype_op::Or);
+          value[id]
+              = reduce({reduce({value[node.a], inv(value[node.b])}, Ntype_op::And), reduce({inv(value[node.a]), value[node.b]}, Ntype_op::And)}, Ntype_op::Or);
           break;
       }
     }
@@ -292,16 +286,16 @@ bool model_cell(hhds::GraphLibrary& outlib, const livehd::liberty::Function_cell
 // model library. Returns "" if OK, else a reason.
 std::string liberty_prevalidate(const std::string& files) {
   std::stringstream ss(files);
-  std::string       path;
+  std::string path;
   while (ss >> path) {
     // Only the head: the first token decides, and a library can be gigabytes.
     constexpr size_t head = size_t{1} << 20;
-    const auto       text = livehd::liberty::read_liberty_file(path, head);  // a .gz library decompressed
+    const auto text = livehd::liberty::read_liberty_file(path, head);  // a .gz library decompressed
     if (!text) {
       continue;  // a genuinely missing file is reported on the open path
     }
     const std::string& body = *text;
-    size_t             i    = 0;
+    size_t i = 0;
     for (;;) {  // skip whitespace + comments
       while (i < body.size() && std::isspace(static_cast<unsigned char>(body[i]))) {
         ++i;
@@ -333,20 +327,16 @@ std::string liberty_prevalidate(const std::string& files) {
 }  // namespace
 
 void Pass_liberty::gensim(Eprp_var& var) {
-  auto files   = std::string{var.get("files", "")};
-  auto out     = std::string{var.get("out", "")};
+  auto files = std::string{var.get("files", "")};
+  auto out = std::string{var.get("out", "")};
   bool verbose = truthy(var.get("verbose", "false"));
 
   if (files.empty()) {
-    livehd::diag::err("pass.liberty", "no-file", "unsupported")
-        .msg("pass.liberty gensim needs a Liberty .lib file argument")
-        .fatal();
+    livehd::diag::err("pass.liberty", "no-file", "unsupported").msg("pass.liberty gensim needs a Liberty .lib file argument").fatal();
     return;
   }
   if (out.empty()) {
-    livehd::diag::err("pass.liberty", "no-out", "unsupported")
-        .msg("pass.liberty gensim needs --emit-dir lg:DIR for the model library")
-        .fatal();
+    livehd::diag::err("pass.liberty", "no-out", "unsupported").msg("pass.liberty gensim needs --emit-dir lg:DIR for the model library").fatal();
     return;
   }
   if (auto why = liberty_prevalidate(files); !why.empty()) {
@@ -359,23 +349,21 @@ void Pass_liberty::gensim(Eprp_var& var) {
   for (std::string path; list >> path;) {
     auto cells = livehd::liberty::scan_function_cells(path);
     if (!cells) {
-      livehd::diag::err("pass.liberty", "read-lib", "io")
-          .msg("could not read a complete Liberty library from '{}'", path)
-          .fatal();
+      livehd::diag::err("pass.liberty", "read-lib", "io").msg("could not read a complete Liberty library from '{}'", path).fatal();
       return;
     }
     function_cells.insert(function_cells.end(), std::make_move_iterator(cells->begin()), std::make_move_iterator(cells->end()));
   }
 
-  auto& outlib  = livehd::Hhds_graph_library::instance(out);
-  int   modeled = 0;
-  int   skipped = 0;
+  auto& outlib = livehd::Hhds_graph_library::instance(out);
+  int modeled = 0;
+  int skipped = 0;
   // Physical tie cells first, with all their outputs (conb has two).
   for (const auto& cell : livehd::liberty::scan_constant_cells(files)) {
     if (outlib.find_io(cell.name)) {
       continue;
     }
-    auto          io  = outlib.create_io(cell.name);
+    auto io = outlib.create_io(cell.name);
     hhds::Port_id pid = 1;
     for (const auto& [name, value] : cell.outputs) {
       (void)value;
@@ -394,7 +382,7 @@ void Pass_liberty::gensim(Eprp_var& var) {
   // `_const1_`, output `z`; the native mapper uses the same names).
   for (const auto& [name, value] : {
            std::pair<const char*, int>{"_const0_", 0},
-           {"_const1_", 1}
+             {"_const1_", 1}
   }) {
     if (outlib.find_io(name)) {
       continue;
@@ -432,15 +420,8 @@ void Pass_liberty::gensim(Eprp_var& var) {
     livehd::liberty::emit_icg_model(outlib, icg);
     ++modeled;
     if (verbose) {
-      std::print("[pass.liberty] gensim: ICG model '{}' ({} = {} & latch(!{}, {}{}{}), area={})\n",
-                 icg.name,
-                 icg.out_pin,
-                 icg.clk_pin,
-                 icg.clk_pin,
-                 icg.en_pin,
-                 icg.test_pin.empty() ? "" : " | ",
-                 icg.test_pin,
-                 icg.area);
+      std::print("[pass.liberty] gensim: ICG model '{}' ({} = {} & latch(!{}, {}{}{}), area={})\n", icg.name, icg.out_pin, icg.clk_pin, icg.clk_pin, icg.en_pin,
+                 icg.test_pin.empty() ? "" : " | ", icg.test_pin, icg.area);
     }
   }
   // The ladder is what the mapper picks; a design may still instantiate any
@@ -458,19 +439,11 @@ void Pass_liberty::gensim(Eprp_var& var) {
     livehd::liberty::emit_dff_model(outlib, dff);
     ++modeled;
     if (verbose) {
-      std::print("[pass.liberty] gensim: {} model '{}' (d={}, {}={}{}, {}={}{}{}{}, area={})\n",
-                 dff.latch ? "latch" : "DFF",
-                 dff.name,
-                 dff.d_pin,
-                 dff.latch ? "enable" : "clk",
-                 dff.latch && dff.en_low ? "!" : "",
-                 dff.clk_pin,
-                 dff.q_inverted ? "qn" : "q",
-                 dff.q_pin,
+      std::print("[pass.liberty] gensim: {} model '{}' (d={}, {}={}{}, {}={}{}{}{}, area={})\n", dff.latch ? "latch" : "DFF", dff.name, dff.d_pin,
+                 dff.latch ? "enable" : "clk", dff.latch && dff.en_low ? "!" : "", dff.clk_pin, dff.q_inverted ? "qn" : "q", dff.q_pin,
                  dff.q_inverted ? " = Flop(Not(d))" : "",
                  dff.reset0_pin.empty() ? "" : std::format(", async 0<-{}{}", dff.reset0_low ? "!" : "", dff.reset0_pin),
-                 dff.reset1_pin.empty() ? "" : std::format(", async 1<-{}{}", dff.reset1_low ? "!" : "", dff.reset1_pin),
-                 dff.area);
+                 dff.reset1_pin.empty() ? "" : std::format(", async 1<-{}{}", dff.reset1_low ? "!" : "", dff.reset1_pin), dff.area);
     }
   }
   if (verbose) {

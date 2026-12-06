@@ -50,8 +50,8 @@ const Ast* find_field(const Ast* n, Field f) {
 
 // A dotted path "ident(.ident)+" — the shape a signal reference takes.
 bool is_dotted_path(std::string_view t) {
-  bool   seen_dot = false;
-  bool   at_start = true;
+  bool seen_dot = false;
+  bool at_start = true;
   for (char c : t) {
     if (c == '.') {
       if (at_start) {
@@ -82,13 +82,13 @@ std::string sanitize(std::string_view path) {
 // subset (a call INSIDE the condition — the outer assert/assume itself is the
 // statement being processed).
 struct Rewriter {
-  std::string_view                               src;
+  std::string_view src;
   const absl::flat_hash_map<std::string, std::string>* aliases;  // alias -> target module ("" = top)
-  absl::flat_hash_map<std::string, std::string>* path2ident;  // path -> ident (dedup)
-  absl::flat_hash_set<std::string>*              used_roots;  // aliases this statement referenced
-  std::vector<std::pair<uint32_t, uint32_t>>     spans;       // replaced [start,end)
-  std::vector<std::string>                       idents;      // parallel to spans
-  std::string                                    error;
+  absl::flat_hash_map<std::string, std::string>* path2ident;     // path -> ident (dedup)
+  absl::flat_hash_set<std::string>* used_roots;                  // aliases this statement referenced
+  std::vector<std::pair<uint32_t, uint32_t>> spans;              // replaced [start,end)
+  std::vector<std::string> idents;                               // parallel to spans
+  std::string error;
 
   void walk(const Ast* n) {
     if (!error.empty()) {
@@ -101,12 +101,12 @@ struct Rewriter {
     if (kn == "dot_expression" || kn == "member_selection") {
       const std::string t = canonical_dotted(text_of(src, n));
       if (is_dotted_path(t)) {
-        auto        dot  = t.find('.');
+        auto dot = t.find('.');
         std::string root(t.substr(0, dot));
         if (aliases->count(root) != 0) {
           used_roots->insert(root);
           std::string path(t.substr(dot + 1));
-          auto        it = path2ident->find(path);
+          auto it = path2ident->find(path);
           std::string id = it != path2ident->end() ? it->second : sanitize(path);
           path2ident->emplace(path, id);
           spans.emplace_back(n->start_byte, n->end_byte);
@@ -133,8 +133,7 @@ struct Rewriter {
 // text is regex-free string surgery on an already-parsed declaration, so the
 // shapes are trusted loose. Works for FILE-level bindings (the canonical
 // `const top = import(...)` above the blocks) and block-body ones alike.
-bool parse_alias_binding(std::string_view stmt_text, absl::flat_hash_map<std::string, std::string>& alias_target,
-                         std::string& error) {
+bool parse_alias_binding(std::string_view stmt_text, absl::flat_hash_map<std::string, std::string>& alias_target, std::string& error) {
   auto trim = [](std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())) != 0) {
       s.remove_prefix(1);
@@ -145,10 +144,10 @@ bool parse_alias_binding(std::string_view stmt_text, absl::flat_hash_map<std::st
     return s;
   };
   std::string_view t = trim(stmt_text);
-  bool             is_decl = false;
+  bool is_decl = false;
   for (std::string_view kw : {"const ", "mut "}) {
     if (t.substr(0, kw.size()) == kw) {
-      t       = trim(t.substr(kw.size()));
+      t = trim(t.substr(kw.size()));
       is_decl = true;
       break;
     }
@@ -161,8 +160,8 @@ bool parse_alias_binding(std::string_view stmt_text, absl::flat_hash_map<std::st
     error = "formal-block declarations must be alias bindings (const X = import(...) / mut X = <alias>)";
     return true;
   }
-  std::string      name(str_tools::canonical_escaped_ident(trim(t.substr(0, eq))));
-  std::string      target;
+  std::string name(str_tools::canonical_escaped_ident(trim(t.substr(0, eq))));
+  std::string target;
   std::string_view rhs = str_tools::canonical_escaped_ident(trim(t.substr(eq + 1)));
   if (rhs.substr(0, 7) == "import(") {
     // import("file.mod") — the target is the imported entity (post-'.' tail).
@@ -173,7 +172,7 @@ bool parse_alias_binding(std::string_view stmt_text, absl::flat_hash_map<std::st
       return true;
     }
     std::string spec(rhs.substr(q1 + 1, q2 - q1 - 1));
-    auto        dot = spec.rfind('.');
+    auto dot = spec.rfind('.');
     // "file.mod" imports entity mod; a bare "file" imports the whole file —
     // the driver resolves "" against the verified top either way.
     target = dot == std::string::npos ? std::string{} : spec.substr(dot + 1);
@@ -191,8 +190,8 @@ bool parse_alias_binding(std::string_view stmt_text, absl::flat_hash_map<std::st
   return true;
 }
 
-Block build_block(std::string_view src, const std::string& path, const Ast* fnode,
-                  const absl::flat_hash_map<std::string, std::string>& file_aliases, bool allow_nocheck) {
+Block build_block(std::string_view src, const std::string& path, const Ast* fnode, const absl::flat_hash_map<std::string, std::string>& file_aliases,
+                  bool allow_nocheck) {
   Block b;
   b.line = line_of(src, fnode->start_byte);
   if (const Ast* name = find_field(fnode, Field::f_name)) {
@@ -205,13 +204,13 @@ Block build_block(std::string_view src, const std::string& path, const Ast* fnod
   }
   absl::flat_hash_map<std::string, std::string> alias_target = file_aliases;  // file-scope bindings visible in-block
   absl::flat_hash_map<std::string, std::string> path2ident;
-  absl::flat_hash_set<std::string>              used_roots;
+  absl::flat_hash_set<std::string> used_roots;
   for (const Ast* stmt : code->kids) {
     std::string_view kn = prpparse::kind_name(stmt->kind);
     if (kn == "comment") {
       continue;
     }
-    const int   sline = line_of(src, stmt->start_byte);
+    const int sline = line_of(src, stmt->start_byte);
     std::string stext(text_of(src, stmt));
     auto err = [&](const std::string& why) { b.error = path + ":" + std::to_string(sline) + ": " + why; };
 
@@ -244,16 +243,14 @@ Block build_block(std::string_view src, const std::string& path, const Ast* fnod
         }
       }
     }
-    const bool nocheck
-        = callee == "assume_nocheck" || callee == "assume_nocheck_formal" || callee == "assume_nocheck_synth";
+    const bool nocheck = callee == "assume_nocheck" || callee == "assume_nocheck_formal" || callee == "assume_nocheck_synth";
     if (callee != "assert" && callee != "assume" && callee != "assert_always" && !(allow_nocheck && nocheck)) {
       // Only advertise the forms THIS caller accepts (a nocheck rejection that
       // lists assume_nocheck* as supported is self-contradictory guidance).
       err(allow_nocheck ? "unsupported statement in formal block (alias bindings and "
                           "assert/assume/assert_always/assume_nocheck only; got '"
                               + callee + "')"
-                        : "unsupported statement in formal block (alias bindings and assert/assume/assert_always only; got '"
-                              + callee + "')");
+                        : "unsupported statement in formal block (alias bindings and assert/assume/assert_always only; got '" + callee + "')");
       return b;
     }
     Rewriter rw{src, &alias_target, &path2ident, &used_roots, {}, {}, {}};
@@ -269,11 +266,11 @@ Block build_block(std::string_view src, const std::string& path, const Ast* fnod
     }
     std::sort(order.begin(), order.end(), [&](size_t a, size_t c) { return rw.spans[a].first < rw.spans[c].first; });
     std::string out;
-    uint32_t    pos = stmt->start_byte;
+    uint32_t pos = stmt->start_byte;
     for (size_t i : order) {
       out += src.substr(pos, rw.spans[i].first - pos);
       out += rw.idents[i];
-      pos  = rw.spans[i].second;
+      pos = rw.spans[i].second;
     }
     out += src.substr(pos, stmt->end_byte - pos);
     std::sort(rw.idents.begin(), rw.idents.end());
@@ -287,8 +284,7 @@ Block build_block(std::string_view src, const std::string& path, const Ast* fnod
       continue;
     }
     if (!b.target.empty() && b.target != t) {
-      b.error = path + ":" + std::to_string(b.line) + ": block references two different target modules ('" + b.target + "' and '"
-                + t + "')";
+      b.error = path + ":" + std::to_string(b.line) + ": block references two different target modules ('" + b.target + "' and '" + t + "')";
       return b;
     }
     b.target = t;
@@ -304,7 +300,7 @@ Block build_block(std::string_view src, const std::string& path, const Ast* fnod
 
 std::vector<Block> extract(const std::string& path, bool allow_nocheck) {
   std::vector<Block> out;
-  std::ifstream      f(path);
+  std::ifstream f(path);
   if (!f) {
     Block b;
     b.error = path + ": cannot read file";
@@ -317,7 +313,7 @@ std::vector<Block> extract(const std::string& path, bool allow_nocheck) {
 
   try {
     prpparse::Source_buffer buf(path, src);
-    prpparse::Parser        parser(buf);
+    prpparse::Parser parser(buf);
     // File-scope alias bindings (`const top = import("file.mod")` ABOVE the
     // blocks — the canonical sidecar shape) are visible to every later block.
     absl::flat_hash_map<std::string, std::string> file_aliases;

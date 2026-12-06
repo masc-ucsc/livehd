@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "pass_lg2lnast.hpp"
 
@@ -41,27 +41,27 @@ public:
   // `stream` (optional) receives the function as it is built: begin() once the io is complete, then
   // each top-level statement as soon as it is finished (see lnast/lnast_stream.hpp).
   std::shared_ptr<Lnast> run(livehd::lnast_stream::Sink* stream = nullptr);
-  std::string            why;
+  std::string why;
   // `lhd sim` only (Pass_lg2lnast::lower sim_markers): an `lgundef` marker (the slang reader's
   // out-of-range memory access, a sim.warn_undefined site) is kept as `fcall(<marker name>, lgundef,
   // store(cond, c))`, which pass/lnast_llvm reports. Otherwise it is dropped: tolg has no such module.
-  bool                   sim_markers = false;
+  bool sim_markers = false;
   // `lhd sim` only: a cell whose every use is one data arm of one Mux (directly, or through other
   // cells of that arm) is emitted inside that arm's `if` block instead of before the `if`, so a mux
   // tree becomes nested ifs. pass/lnast_llvm computes the same values either way; the LNAST tree
   // aegraph that runs before it scopes its sharing to an arm, so it no longer merges values across
   // exclusive arms -- the cones cgen_llvm's conditional regions skip when the arm is not taken.
-  bool                   nest_arms   = false;
+  bool nest_arms = false;
 
 private:
-  hhds::Graph&   graph_;
+  hhds::Graph& graph_;
   // nest_arms: (Mux, data sink port id) -> the cells emitted inside that arm, in dependency order.
   absl::flat_hash_map<std::pair<hhds::Class_index, int>, std::vector<hhds::Node_class>> arm_cells_;
-  bool           emit_arm(const hhds::Node_class& mux, int port);
-  Lnast_builder  own_b_;
+  bool emit_arm(const hhds::Node_class& mux, int port);
+  Lnast_builder own_b_;
   Lnast_builder& b_;
-  Lowering*      parent_ = nullptr;  // set for a loop body
-  Lowering*      root_   = this;     // the outermost lowering: owns the unique-name counters
+  Lowering* parent_ = nullptr;  // set for a loop body
+  Lowering* root_ = this;       // the outermost lowering: owns the unique-name counters
   // An instance on a ring of instances (a call needs an output of a call that needs one of its own)
   // has no statement order in which every argument exists before the call. The argument that does
   // not exist yet is passed as the SETTLED value of a net variable (`delay_assign tmp net 1`, what
@@ -69,34 +69,34 @@ private:
   // stays one self-contained function: nothing is copied into it from its callees.
   struct Late {
     hhds::Pin_class driver;
-    std::string     net;
+    std::string net;
   };
   std::vector<Late> late_;
-  size_t            late_count_ = 0;
+  size_t late_count_ = 0;
   // constant pin -> its literal. Per GRAPH (this lowering, not the root's): a loop body is another
   // graph, and its pins carry the same indices as the caller's.
   absl::flat_hash_map<hhds::Class_index, std::string> const_text_;
-  int            loop_cnt_ = 0;
+  int loop_cnt_ = 0;
   // driver pin -> name of the memory whose whole contents it carries (a read-all bus nothing needs
   // as a value): a loop body reads such a memory in place instead of through a packed copy
   struct View_alias {
-    std::string mem;           // the memory whose contents the bus carries
-    bool        ov = false;    // ... with entry `a` replaced by `d` while `c` holds (this cycle's write)
+    std::string mem;  // the memory whose contents the bus carries
+    bool ov = false;  // ... with entry `a` replaced by `d` while `c` holds (this cycle's write)
     std::string c, a, d;
   };
   absl::flat_hash_map<hhds::Class_index, View_alias> view_alias_;
   // `mem[a] = d` seen by a loop in the same cycle is a whole-array bus built from bit operations; when
   // the shape is exactly that, none of its cells is emitted and the loop body applies the overlay itself.
   struct Overlay_pins {
-    std::string     mem;
+    std::string mem;
     hhds::Pin_class c, a, d;
   };
   absl::flat_hash_map<hhds::Nid, Overlay_pins> overlay_at_;  // the mux cell -> its operands
-  absl::flat_hash_set<hhds::Nid>               skip_;        // cone cells of a recognized overlay
+  absl::flat_hash_set<hhds::Nid> skip_;                      // cone cells of a recognized overlay
   void find_overlays();
   livehd::lnast_stream::Sink* sink_ = nullptr;
-  Lnast_nid                   last_sent_;
-  bool                        any_sent_ = false;
+  Lnast_nid last_sent_;
+  bool any_sent_ = false;
 
   // Hand every top-level statement finished since the last call to the stream.
   void flush() {
@@ -107,47 +107,47 @@ private:
     while (!next.is_invalid()) {
       sink_->stmt(b_.lnast, next);
       last_sent_ = next;
-      any_sent_  = true;
-      next       = b_.lnast->get_sibling_next(next);
+      any_sent_ = true;
+      next = b_.lnast->get_sibling_next(next);
     }
   }
   absl::flat_hash_map<hhds::Class_index, std::string> name_of_;  // driver pin -> LNAST operand text
   struct Flop_rec {
-    std::string       name;
-    hhds::Node_class  node;
-    bool              latch = false;
-    int               depth = 1;  // `pipe_min`: one Flop cell models a depth-d shift register (d chained registers)
+    std::string name;
+    hhds::Node_class node;
+    bool latch = false;
+    int depth = 1;  // `pipe_min`: one Flop cell models a depth-d shift register (d chained registers)
   };
   std::vector<Flop_rec> flop_next_;
 
   // Memory: declared up front, read ports are worklist items (async) or registers (sync),
   // write ports and sync-read loads are emitted after every combinational cell, like a flop.
   struct Mem_port {
-    int              kind = 0;  // Ntype::Memory_rdport_*
-    hhds::Pin_class  addr;
-    hhds::Pin_class  en;
-    hhds::Pin_class  din;
-    hhds::Pin_class  out;       // read-data driver pin (reads only)
-    std::string      rd_reg;    // sync read: the register holding the data
+    int kind = 0;  // Ntype::Memory_rdport_*
+    hhds::Pin_class addr;
+    hhds::Pin_class en;
+    hhds::Pin_class din;
+    hhds::Pin_class out;  // read-data driver pin (reads only)
+    std::string rd_reg;   // sync read: the register holding the data
   };
   struct Mem_rec {
-    std::string            name;
-    hhds::Node_class       node;
-    std::vector<Mem_port>  ports;
-    hhds::Pin_class        clock;  // the clock driver, invalid = default
-    bool                   negedge = false;
-    int                    bits    = 0;
-    bool                   uns     = true;
-    int64_t                size    = 0;
-    hhds::Pin_class        read_all;   // async whole-array read bus (size*bits, entry 0 low)
-    hhds::Pin_class        update;     // whole-array next-state bus (size*bits, entry 0 low)
-    hhds::Pin_class        update_en;
-    bool                   has_zero_image = false;
-    std::string            image_text;  // a non-zero constant image (size*bits packed, entry 0 low); empty: none
-    std::string            image_file;  // a `std.readmemh/b` file preload: the startup command (hlop::memory_image); empty: none
-    hhds::Pin_class        reset;  // the (active-high) reset driver, invalid = none
-    bool                   async_reset = false;
-    int                    wensize     = 1;  // write-enable lanes of `bits/wensize` bits each
+    std::string name;
+    hhds::Node_class node;
+    std::vector<Mem_port> ports;
+    hhds::Pin_class clock;  // the clock driver, invalid = default
+    bool negedge = false;
+    int bits = 0;
+    bool uns = true;
+    int64_t size = 0;
+    hhds::Pin_class read_all;  // async whole-array read bus (size*bits, entry 0 low)
+    hhds::Pin_class update;    // whole-array next-state bus (size*bits, entry 0 low)
+    hhds::Pin_class update_en;
+    bool has_zero_image = false;
+    std::string image_text;  // a non-zero constant image (size*bits packed, entry 0 low); empty: none
+    std::string image_file;  // a `std.readmemh/b` file preload: the startup command (hlop::memory_image); empty: none
+    hhds::Pin_class reset;   // the (active-high) reset driver, invalid = none
+    bool async_reset = false;
+    int wensize = 1;  // write-enable lanes of `bits/wensize` bits each
     // A combinational array (memory type 2, the front end's `mut a:[N]T`): no storage and no clock. Its
     // contents are ONE packed bus value (entry 0 low): `base` (the `update` bus, else the image, else 0)
     // with the write ports applied in port (program) order; read port r sees the first `rd_prefix[r]`
@@ -157,18 +157,18 @@ private:
     // of the first fwd_prefix[i] write ports on a same-cycle same-address collision (program / fwd
     // ordering). Empty or 0: it reads the committed contents (old ordering; a `none` row is a don't-care
     // and is read the same way).
-    std::vector<int>             fwd_prefix;
-    bool                         array = false;
-    std::vector<int>             rd_prefix;  // per port index (reads only): writes that precede it
-    int                          n_wr  = 0;
+    std::vector<int> fwd_prefix;
+    bool array = false;
+    std::vector<int> rd_prefix;  // per port index (reads only): writes that precede it
+    int n_wr = 0;
     mutable std::vector<std::string> chain;
-    bool                   view        = false;  // loop-body array view of an `update` bus (no storage)
-    hhds::Pin_class        bus;                  // view: the packed contents it indexes
-    View_alias             alias;                // view of a real memory (alias.mem non-empty)
+    bool view = false;    // loop-body array view of an `update` bus (no storage)
+    hhds::Pin_class bus;  // view: the packed contents it indexes
+    View_alias alias;     // view of a real memory (alias.mem non-empty)
   };
   std::vector<Mem_rec> mems_;
-  int                  mem_cnt_ = 0;
-  int                  wlane_cnt_ = 0;
+  int mem_cnt_ = 0;
+  int wlane_cnt_ = 0;
   // Per-port sink name: pid = port * stride + the pin's base offset, spelled "<pid><base>" past port 0.
   static std::string mem_sink(int port, std::string_view base) {
     if (port == 0) {
@@ -179,18 +179,17 @@ private:
   }
   bool declare_memory(const hhds::Node_class& node);
   bool decode_array_rows(const hhds::Node_class& node, Mem_rec& m);
-  bool decode_fwd_rows(const Dlop& mat, const std::vector<Mem_port>& ports, int n_wr, std::vector<int>& prefix,
-                       std::string_view not_prefix);
+  bool decode_fwd_rows(const Dlop& mat, const std::vector<Mem_port>& ports, int n_wr, std::vector<int>& prefix, std::string_view not_prefix);
   bool declare_view(const hhds::Node_class& node);
   // A compact loop whose outputs have independent support can run as several `for` loops (a "port split"): each
   // group is the outputs that share carried state, the external input ports their cones read, the carries they
   // run and the body cells in their cone. Splitting is what lets a ring that is a cycle only while the loop is one
   // atomic cell (`w -> loop -> pv -> loop2 -> w`) be ordered: nothing in `pv`'s cone reads `w`.
   struct Loop_group {
-    std::vector<hhds::Port_id>                  outs;
-    absl::flat_hash_set<hhds::Port_id>          ins;
-    absl::flat_hash_set<hhds::Port_id>          carry_outs;
-    absl::flat_hash_set<hhds::Class_index>      cone;
+    std::vector<hhds::Port_id> outs;
+    absl::flat_hash_set<hhds::Port_id> ins;
+    absl::flat_hash_set<hhds::Port_id> carry_outs;
+    absl::flat_hash_set<hhds::Class_index> cone;
   };
   const std::vector<Loop_group>& loop_groups(const hhds::Node_class& node);
   absl::flat_hash_map<hhds::Class_index, std::vector<Loop_group>> loop_split_cache_;
@@ -246,9 +245,7 @@ private:
     leaf(n, value);
   }
 
-  void leaf(const Lnast_nid& parent, std::string_view v) {
-    b_.add_value_child_pub(parent, v);
-  }
+  void leaf(const Lnast_nid& parent, std::string_view v) { b_.add_value_child_pub(parent, v); }
 
   // Operand text of a driver pin (a name, or a literal).
   std::optional<std::string> operand(const hhds::Pin_class& d) {
@@ -276,10 +273,9 @@ private:
   }
 
   // dest = op(operands...); returns the new tmp name typed by `result`.
-  std::string emit(Lnast_ntype::Lnast_ntype_int op, const std::vector<std::string>& ops, const hhds::Pin_class& result,
-                   bool typed = true) {
+  std::string emit(Lnast_ntype::Lnast_ntype_int op, const std::vector<std::string>& ops, const hhds::Pin_class& result, bool typed = true) {
     auto dst = b_.create_lnast_tmp();
-    auto n   = b_.add_child(op);
+    auto n = b_.add_child(op);
     b_.lnast->add_child(n, Lnast_node::create_ref(dst));
     for (const auto& o : ops) {
       leaf(n, o);
@@ -294,8 +290,8 @@ private:
   // convert exactly as the slang front end does: `if c {t=1} else {t=0}`.
   std::string cmp_as_int(Lnast_ntype::Lnast_ntype_int op, const std::vector<std::string>& ops, const hhds::Pin_class& result) {
     const auto c = emit(op, ops, result, false);
-    auto       t = b_.create_lnast_tmp();
-    auto       n = b_.create_if_stmt(false);
+    auto t = b_.create_lnast_tmp();
+    auto n = b_.create_if_stmt(false);
     b_.add_if_cond(n, c);
     auto th = b_.add_if_stmts(n);
     b_.push_stmts(th);
@@ -313,7 +309,7 @@ private:
   bool lower_flop_next(const Flop_rec& f);
   bool lower_sub(const hhds::Node_class& node);
   bool lower_cells();
-  int  inst_cnt_ = 0;
+  int inst_cnt_ = 0;
 
   // sim.warn_undefined names the source line of an undefined access (a division or remainder by
   // zero, a memory access outside its array). While a Src_scope is alive, every def-bearing LNAST
@@ -324,7 +320,7 @@ private:
   public:
     Src_scope(Lowering& l, const hhds::Node_class& node) : ln_(*l.b_.lnast) { ln_.set_pending_srcid(l.src_of(node)); }
     ~Src_scope() { ln_.set_pending_srcid(hhds::SourceId_invalid); }
-    Src_scope(const Src_scope&)            = delete;
+    Src_scope(const Src_scope&) = delete;
     Src_scope& operator=(const Src_scope&) = delete;
 
   private:
@@ -348,8 +344,8 @@ private:
 
 bool Lowering::lower_node(const hhds::Node_class& node) {
   using livehd::graph_util::get_driver_of_sink_name;
-  const auto op   = type_op_of(node);
-  auto       dpin = node.get_driver_pin(0);
+  const auto op = type_op_of(node);
+  auto dpin = node.get_driver_pin(0);
   if (const auto nid = node.get_debug_nid(); skip_.contains(nid)) {
     for (const auto& o : node.out_sorted_pins()) {
       name_of_.insert_or_assign(o.get_class_index(), "0");  // never read: only the overlay cone consumes it
@@ -358,7 +354,7 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
   } else if (auto ov = overlay_at_.find(nid); ov != overlay_at_.end()) {
     View_alias va;
     va.mem = ov->second.mem;
-    va.ov  = true;
+    va.ov = true;
     auto c = operand(ov->second.c);
     auto a = operand(ov->second.a);
     auto d = operand(ov->second.d);
@@ -410,22 +406,21 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
         }
       } else {
         std::string m = neg.size() == 1 ? neg[0] : emit(Lnast_ntype::create_plus(), neg, dpin, false);
-        out           = emit(Lnast_ntype::create_minus(), {p, m}, dpin);
+        out = emit(Lnast_ntype::create_minus(), {p, m}, dpin);
       }
       break;
     }
     case Ntype_op::And:
-    case Ntype_op::Or:
+    case Ntype_op::Or :
     case Ntype_op::Xor: {
       auto v = all_inputs();
       if (!v) {
         return false;
       }
-      out = emit(op == Ntype_op::And ? Lnast_ntype::create_bit_and()
+      out = emit(op == Ntype_op::And  ? Lnast_ntype::create_bit_and()
                  : op == Ntype_op::Or ? Lnast_ntype::create_bit_or()
                                       : Lnast_ntype::create_bit_xor(),
-                 *v,
-                 dpin);
+                 *v, dpin);
       break;
     }
     case Ntype_op::Mult: {
@@ -600,16 +595,15 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
         return false;
       }
       if (!arm_cells_.empty()
-          && (arm_cells_.contains({node.get_class_index(), pins[1].get_port_id()})
-              || arm_cells_.contains({node.get_class_index(), pins[2].get_port_id()}))) {
+          && (arm_cells_.contains({node.get_class_index(), pins[1].get_port_id()}) || arm_cells_.contains({node.get_class_index(), pins[2].get_port_id()}))) {
         // nest_arms: an arm's own cells go inside its block, then the arm's value is read there.
         auto s = operand(pins[0].get_driver_pin());
         if (!s) {
           return false;
         }
         const auto sel = emit(Lnast_ntype::create_ne(), {*s, "0"}, dpin, false);
-        out            = b_.create_lnast_tmp();
-        auto if_n      = b_.create_if_stmt(false);
+        out = b_.create_lnast_tmp();
+        auto if_n = b_.create_if_stmt(false);
         b_.add_if_cond(if_n, sel);
         for (const int k : {2, 1}) {  // then = data 1, else = data 0
           auto arm = b_.add_if_stmts(if_n);
@@ -636,10 +630,10 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
         return false;
       }
       const auto sel = std::make_optional(emit(Lnast_ntype::create_ne(), {*s, "0"}, dpin, false));  // an integer is not a condition
-      out        = b_.create_lnast_tmp();
-      auto if_n  = b_.create_if_stmt(false);
+      out = b_.create_lnast_tmp();
+      auto if_n = b_.create_if_stmt(false);
       b_.add_if_cond(if_n, *sel);
-      auto t     = b_.add_if_stmts(if_n);
+      auto t = b_.add_if_stmts(if_n);
       b_.push_stmts(t);
       store_raw(out, *d1);
       b_.pop_stmts();
@@ -650,7 +644,7 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
       type_spec(out, dpin);
       break;
     }
-    case Ntype_op::Rxor:
+    case Ntype_op::Rxor    :
     case Ntype_op::Popcount: {
       // The cell reduces the low `b` bits of `a` (extension follows a's sign).
       auto a = named("a");
@@ -670,7 +664,7 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
         return true;
       }
       const auto masked = emit(Lnast_ntype::create_get_mask(), {*a, "0", std::to_string(count)}, dpin, false);
-      out               = emit(op == Ntype_op::Rxor ? Lnast_ntype::create_red_xor() : Lnast_ntype::create_popcount(), {masked}, dpin);
+      out = emit(op == Ntype_op::Rxor ? Lnast_ntype::create_red_xor() : Lnast_ntype::create_popcount(), {masked}, dpin);
       break;
     }
     case Ntype_op::Ror: {
@@ -707,8 +701,8 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
       // fallback. minion decodes an "undefined when these collide" value as ~257 arms of one unknown
       // constant, about 15,000 times: one statement per arm was 3.8 million statements in one module.
       std::vector<std::pair<std::vector<std::string>, std::string>> groups;  // controls, value (first-use order)
-      absl::flat_hash_map<std::string, size_t>                      group_of;
-      hhds::Pin_class                                               any_control;
+      absl::flat_hash_map<std::string, size_t> group_of;
+      hhds::Pin_class any_control;
       for (const auto& [control, value] : hm.arms) {
         auto c = operand(control);
         auto v = operand(value);
@@ -718,7 +712,7 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
         if (*v == fb) {
           continue;
         }
-        any_control         = control;
+        any_control = control;
         auto [it, inserted] = group_of.try_emplace(*v, groups.size());
         if (inserted) {
           groups.emplace_back(std::vector<std::string>{}, *v);
@@ -736,7 +730,7 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
         type_spec(out, dpin);
         break;
       }
-      out       = b_.create_lnast_tmp();
+      out = b_.create_lnast_tmp();
       auto if_n = b_.create_if_stmt(true);
       for (const auto& [c, v] : arms) {
         b_.add_if_cond(if_n, c);
@@ -752,8 +746,7 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
       type_spec(out, dpin);
       break;
     }
-    case Ntype_op::Sub:
-      return lower_sub(node);
+    case Ntype_op::Sub       : return lower_sub(node);
     case Ntype_op::Clock_cell: {
       // The front end's spelling of a clock gate (docs 07-typesystem "Clock and Reset"):
       // `Clock(clock_pin=clk, enable=en)`, `invert=true` for the active-low flavour.
@@ -778,7 +771,7 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
       if (auto iv = get_driver_of_sink_name(node, "invert"); iv.is_const()) {
         invert = !const_of(iv).is_known_false();
       }
-      out       = b_.create_lnast_tmp();
+      out = b_.create_lnast_tmp();
       auto call = b_.add_child(Lnast_ntype::create_func_call());
       b_.lnast->add_child(call, Lnast_node::create_ref(out));
       b_.lnast->add_child(call, Lnast_node::create_ref("Clock"));
@@ -794,13 +787,10 @@ bool Lowering::lower_node(const hhds::Node_class& node) {
       }
       break;
     }
-    case Ntype_op::Flop:
+    case Ntype_op::Flop :
     case Ntype_op::Latch:
-    case Ntype_op::IO:
-      return true;  // handled by the caller
-    default:
-      why = std::format("unsupported cell {}", Ntype::get_name(op));
-      return false;
+    case Ntype_op::IO   : return true;  // handled by the caller
+    default             : why = std::format("unsupported cell {}", Ntype::get_name(op)); return false;
   }
   name_of_.insert_or_assign(dpin.get_class_index(), out);
   return true;
@@ -823,8 +813,7 @@ bool Lowering::decode_array_rows(const hhds::Node_class& node, Mem_rec& m) {
       why = "combinational array with a runtime forwarding matrix";
       return false;
     }
-    return decode_fwd_rows(const_of(fwd), m.ports, m.n_wr, m.rd_prefix,
-                           "combinational array whose forwarding row is not a prefix of the writes");
+    return decode_fwd_rows(const_of(fwd), m.ports, m.n_wr, m.rd_prefix, "combinational array whose forwarding row is not a prefix of the writes");
   }
   return true;
 }
@@ -832,12 +821,10 @@ bool Lowering::decode_array_rows(const hhds::Node_class& node, Mem_rec& m) {
 // One (read x write) forwarding matrix, bit (r * n_wr + w) for read ordinal r and write ordinal w: each read
 // port's row must be a prefix of the writes, and its length lands in `prefix[port index]` (write ports keep
 // what the caller put there). A row that is not a prefix sets `why` to `not_prefix` and fails.
-bool Lowering::decode_fwd_rows(const Dlop& mat, const std::vector<Mem_port>& ports, int n_wr, std::vector<int>& prefix,
-                               std::string_view not_prefix) {
+bool Lowering::decode_fwd_rows(const Dlop& mat, const std::vector<Mem_port>& ports, int n_wr, std::vector<int>& prefix, std::string_view not_prefix) {
   using livehd::graph_util::Memory_access;
-  const auto accesses = livehd::graph_util::memory_accesses(ports, [](const auto& port) {
-    return port.kind == Ntype::Memory_rdport_write ? Memory_access::write : Memory_access::read;
-  });
+  const auto accesses = livehd::graph_util::memory_accesses(
+      ports, [](const auto& port) { return port.kind == Ntype::Memory_rdport_write ? Memory_access::write : Memory_access::read; });
   for (size_t ordinal = 0; ordinal < accesses.reads.size(); ++ordinal) {
     const auto pre = livehd::graph_util::Memory_forwarding_row(mat, n_wr, static_cast<int>(ordinal)).prefix();
     if (!pre) {
@@ -862,7 +849,7 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
   const bool array_based = is_array && !get_driver_of_sink_name(node, "update").is_invalid();  // `initial` is a reset bus then
   // Contents: only a ZERO image (the front end's scalar `initial` broadcasts to every entry),
   // optionally restored by `reset`.
-  bool        has_zero_image = false;
+  bool has_zero_image = false;
   std::string image_text;
   std::string image_file;
   if (auto i = get_driver_of_sink_name(node, "initial"); !i.is_invalid() && !array_based) {
@@ -875,13 +862,13 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     } else {
       if (livehd::graph_util::memory_image_of(node)) {
         // A file preload is external state: the runtime reads the file at power-on (the same parser as the hardware).
-        image_file     = const_of(i).to_string();
+        image_file = const_of(i).to_string();
         has_zero_image = true;
       } else if (!const_of(i).is_integer()) {
         why = "memory with a non-integer initial image (M2)";
         return false;
       } else {
-        image_text     = const_of(i).to_pyrope();
+        image_text = const_of(i).to_pyrope();
         has_zero_image = true;  // an image of any value: power-on contents and the reset reload
       }
     }
@@ -978,14 +965,14 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
   std::vector<Mem_port> raw_ports;
   for (int i = 0; i < n_ports; ++i) {
     Mem_port pt;
-    auto     rd = get_driver_of_sink_name(node, mem_sink(i, "rdport"));
-    pt.kind     = (!rd.is_invalid() && rd.is_const() && const_of(rd).is_just_i64()) ? static_cast<int>(const_of(rd).to_just_i64()) : 0;
+    auto rd = get_driver_of_sink_name(node, mem_sink(i, "rdport"));
+    pt.kind = (!rd.is_invalid() && rd.is_const() && const_of(rd).is_just_i64()) ? static_cast<int>(const_of(rd).to_just_i64()) : 0;
     if (sync_memory && pt.kind != Ntype::Memory_rdport_write) {
       pt.kind = Ntype::Memory_rdport_sync;
     }
     pt.addr = get_driver_of_sink_name(node, mem_sink(i, "addr"));
-    pt.en   = get_driver_of_sink_name(node, mem_sink(i, "enable"));
-    pt.din  = get_driver_of_sink_name(node, mem_sink(i, "din"));
+    pt.en = get_driver_of_sink_name(node, mem_sink(i, "enable"));
+    pt.din = get_driver_of_sink_name(node, mem_sink(i, "din"));
     if (i > 0 && !note_clock(get_driver_of_sink_name(node, mem_sink(i, "clock_pin")))) {
       return false;
     }
@@ -1003,9 +990,8 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     raw_ports.push_back(pt);
   }
   using livehd::graph_util::Memory_access;
-  const auto accesses = livehd::graph_util::memory_accesses(raw_ports, [](const auto& port) {
-    return port.kind == Ntype::Memory_rdport_write ? Memory_access::write : Memory_access::read;
-  });
+  const auto accesses = livehd::graph_util::memory_accesses(
+      raw_ports, [](const auto& port) { return port.kind == Ntype::Memory_rdport_write ? Memory_access::write : Memory_access::read; });
   const auto n_write_total = static_cast<int>(accesses.writes.size());
   for (size_t ordinal = 0; ordinal < accesses.reads.size(); ++ordinal) {
     auto& port = raw_ports[accesses.reads[ordinal]];
@@ -1019,19 +1005,19 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
   if (auto it = outs.find(Ntype::Memory_readall_pid); it != outs.end()) {
     m.read_all = it->second;
   }
-  m.update         = get_driver_of_sink_name(node, "update");
-  m.update_en      = get_driver_of_sink_name(node, "update_enable");
+  m.update = get_driver_of_sink_name(node, "update");
+  m.update_en = get_driver_of_sink_name(node, "update_enable");
   m.has_zero_image = has_zero_image;
-  m.image_text     = std::move(image_text);
-  m.image_file     = std::move(image_file);
-  m.reset          = reset_pin;
-  m.async_reset    = node.attr(livehd::attrs::memory_async_reset).has();
+  m.image_text = std::move(image_text);
+  m.image_file = std::move(image_file);
+  m.reset = reset_pin;
+  m.async_reset = node.attr(livehd::attrs::memory_async_reset).has();
   if (!is_array) {
     // Ordering rows. Bit (r * n_wr + w): read ordinal r, write ordinal w. A `fwd` row is a prefix of the
     // writes whose new data the read sees on a collision; an `undef` (ordering none) collision is a
     // don't-care, read as the committed value; both at once has no ordering spelling.
-    const Dlop* fwd_mat   = nullptr;
-    bool        undef_set = false;
+    const Dlop* fwd_mat = nullptr;
+    bool undef_set = false;
     if (auto d = get_driver_of_sink_name(node, "fwd"); !d.is_invalid() && !(d.is_const() && const_of(d).is_known_zero())) {
       if (!d.is_const()) {
         why = "memory with a runtime forwarding matrix";
@@ -1052,8 +1038,7 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     }
     if (fwd_mat != nullptr) {
       m.fwd_prefix.assign(m.ports.size(), 0);
-      if (!decode_fwd_rows(*fwd_mat, m.ports, n_write_total, m.fwd_prefix,
-                           "memory whose forwarding row is not a prefix of its write ports")) {
+      if (!decode_fwd_rows(*fwd_mat, m.ports, n_write_total, m.fwd_prefix, "memory whose forwarding row is not a prefix of its write ports")) {
         return false;
       }
     }
@@ -1101,7 +1086,7 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
 // A typed temp: dst = op(ops...) with a `bits`-wide unsigned type_spec.
 std::string Lowering::typed_tmp(Lnast_ntype::Lnast_ntype_int op, const std::vector<std::string>& ops, int64_t bits) {
   auto dst = b_.create_lnast_tmp();
-  auto n   = b_.add_child(op);
+  auto n = b_.add_child(op);
   b_.lnast->add_child(n, Lnast_node::create_ref(dst));
   for (const auto& o : ops) {
     leaf(n, o);
@@ -1119,9 +1104,7 @@ std::string Lowering::typed_tmp(Lnast_ntype::Lnast_ntype_int op, const std::vect
 // changes nothing (the shifted-out mask is empty).
 std::optional<std::string> Lowering::bus_after_write(const Mem_rec& m, const std::string& cur, const Mem_port& pt) {
   const int64_t total = m.size * m.bits;
-  const auto    typed = [&](Lnast_ntype::Lnast_ntype_int op, const std::vector<std::string>& ops, int64_t bits) {
-    return typed_tmp(op, ops, bits);
-  };
+  const auto typed = [&](Lnast_ntype::Lnast_ntype_int op, const std::vector<std::string>& ops, int64_t bits) { return typed_tmp(op, ops, bits); };
   int position_bits = 1;
   while ((int64_t{1} << position_bits) <= total) {
     ++position_bits;
@@ -1131,8 +1114,8 @@ std::optional<std::string> Lowering::bus_after_write(const Mem_rec& m, const std
   if (!a || !d) {
     return std::nullopt;
   }
-  const auto  at    = typed(Lnast_ntype::create_mult(), {*a, std::to_string(m.bits)}, position_bits);
-  const auto  down  = typed(Lnast_ntype::create_sra(), {cur, at}, total);
+  const auto at = typed(Lnast_ntype::create_mult(), {*a, std::to_string(m.bits)}, position_bits);
+  const auto down = typed(Lnast_ntype::create_sra(), {cur, at}, total);
   std::string value = *d;
   if (!pt.en.is_invalid() && !(pt.en.is_const() && const_of(pt.en).is_just_i64() && const_of(pt.en).to_just_i64() != 0)) {
     // a write that may not happen stores the entry's own value back
@@ -1142,8 +1125,8 @@ std::optional<std::string> Lowering::bus_after_write(const Mem_rec& m, const std
     }
     const auto old = typed(Lnast_ntype::create_bit_and(), {down, std::string(Dlop::get_mask_value(m.bits)->to_pyrope())}, m.bits);
     const auto cnd = emit(Lnast_ntype::create_ne(), {*en, "0"}, pt.en, false);
-    value          = b_.create_lnast_tmp();
-    auto n         = b_.create_if_stmt(false);
+    value = b_.create_lnast_tmp();
+    auto n = b_.create_if_stmt(false);
     b_.add_if_cond(n, cnd);
     auto th = b_.add_if_stmts(n);
     b_.push_stmts(th);
@@ -1157,12 +1140,12 @@ std::optional<std::string> Lowering::bus_after_write(const Mem_rec& m, const std
     b_.lnast->add_child(ts, Lnast_node::create_ref(value));
     add_type(ts, m.bits, true);
   }
-  const auto one  = typed(Lnast_ntype::create_shl(), {"1", at}, total);
-  const auto low  = typed(Lnast_ntype::create_minus(), {one, "1"}, total);
+  const auto one = typed(Lnast_ntype::create_shl(), {"1", at}, total);
+  const auto low = typed(Lnast_ntype::create_minus(), {one, "1"}, total);
   const auto kept = typed(Lnast_ntype::create_bit_and(), {cur, low}, total);
   const auto fill = typed(Lnast_ntype::create_set_mask(), {down, value, "0", std::to_string(m.bits)}, total);
-  const auto up   = typed(Lnast_ntype::create_shl(), {fill, at}, 2 * total);
-  const auto cut  = typed(Lnast_ntype::create_get_mask(), {up, "0", std::to_string(total)}, total);
+  const auto up = typed(Lnast_ntype::create_shl(), {fill, at}, 2 * total);
+  const auto cut = typed(Lnast_ntype::create_get_mask(), {up, "0", std::to_string(total)}, total);
   return typed(Lnast_ntype::create_bit_or(), {kept, cut}, total);
 }
 
@@ -1260,16 +1243,15 @@ bool Lowering::lower_read_all(const Mem_rec& m) {
 
 // `committed` (the entry read from the stored contents) with this cycle's writes forwarded: for the first
 // fwd_prefix[port] write ports in order, `if (enable && write_addr == addr) value = din`. Later ports win.
-std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t port, const std::string& committed,
-                                                    const std::string& addr) {
+std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t port, const std::string& committed, const std::string& addr) {
   if (m.fwd_prefix.empty() || m.fwd_prefix[port] <= 0) {
     return committed;
   }
-  std::string cur  = committed;
-  int         seen     = 0;
+  std::string cur = committed;
+  int seen = 0;
   // The condition under which this read sees the write, kept in a variable named `__fwdhit*`: the simulator folds it
   // away in the views that read the settled outputs (the write has committed there; see Tape::edge_phase).
-  const auto  mark_hit = [&](const std::string& expr) {
+  const auto mark_hit = [&](const std::string& expr) {
     const auto name = std::format("__fwdhit{}_{}", wlane_cnt_++, m.name);
     store_raw(name, expr);  // a Bool (the result of a comparison): used as the `if` condition itself
     return name;
@@ -1293,8 +1275,8 @@ std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t por
     if (m.wensize > 1) {
       // Byte/bit lanes: on an address match, each lane the colliding write enables takes its data; the
       // other lanes keep the value so far.
-      const int  lane_bits = m.bits / m.wensize;
-      const auto merged    = std::format("__fwdlane{}", wlane_cnt_++);  // mutable: a %tmp is single-assignment
+      const int lane_bits = m.bits / m.wensize;
+      const auto merged = std::format("__fwdlane{}", wlane_cnt_++);  // mutable: a %tmp is single-assignment
       store_raw(merged, cur);
       std::string en_all;
       if (!wp.en.is_invalid()) {
@@ -1308,10 +1290,10 @@ std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t por
         std::string both = hit;
         if (!en_all.empty()) {
           const auto lane_en = b_.create_get_mask_stmts(en_all, std::to_string(j), std::to_string(j + 1));
-          both               = emit(Lnast_ntype::create_bit_and(), {hit, lane_en}, wp.addr);
+          both = emit(Lnast_ntype::create_bit_and(), {hit, lane_en}, wp.addr);
         }
         const auto lane_cnd = mark_hit(emit(Lnast_ntype::create_ne(), {both, "0"}, wp.addr, false));
-        auto       n        = b_.create_if_stmt(false);
+        auto n = b_.create_if_stmt(false);
         b_.add_if_cond(n, lane_cnd);
         auto th = b_.add_if_stmts(n);
         b_.push_stmts(th);
@@ -1333,11 +1315,11 @@ std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t por
         return std::nullopt;
       }
       const auto en_i = cmp_as_int(Lnast_ntype::create_ne(), {*we, "0"}, wp.addr);
-      hit             = emit(Lnast_ntype::create_bit_and(), {hit, en_i}, wp.addr);
+      hit = emit(Lnast_ntype::create_bit_and(), {hit, en_i}, wp.addr);
     }
     const auto cnd = mark_hit(emit(Lnast_ntype::create_ne(), {hit, "0"}, wp.addr, false));
     const auto next = b_.create_lnast_tmp();
-    auto       n    = b_.create_if_stmt(false);
+    auto n = b_.create_if_stmt(false);
     b_.add_if_cond(n, cnd);
     auto th = b_.add_if_stmts(n);
     b_.push_stmts(th);
@@ -1357,7 +1339,7 @@ std::optional<std::string> Lowering::forward_writes(const Mem_rec& m, size_t por
 
 bool Lowering::lower_async_read(const Mem_rec& m, size_t port) {
   const auto& pt = m.ports[port];
-  auto        a  = operand(pt.addr);
+  auto a = operand(pt.addr);
   if (!a) {
     return false;
   }
@@ -1369,17 +1351,17 @@ bool Lowering::lower_async_read(const Mem_rec& m, size_t port) {
       return false;
     }
     const int64_t total = m.size * m.bits;
-    int           position_bits = 1;
+    int position_bits = 1;
     while ((int64_t{1} << position_bits) <= total) {
       ++position_bits;
     }
-    const auto at   = typed_tmp(Lnast_ntype::create_mult(), {*a, std::to_string(m.bits)}, position_bits);
+    const auto at = typed_tmp(Lnast_ntype::create_mult(), {*a, std::to_string(m.bits)}, position_bits);
     const auto down = typed_tmp(Lnast_ntype::create_sra(), {*bus, at}, total);
     const auto mask = std::string(Dlop::get_mask_value(m.bits)->to_pyrope());
     if (!m.uns) {
       // signed entries: the bus holds their two's complement bits; take the low `bits` and extend the sign
       const auto low = typed_tmp(Lnast_ntype::create_bit_and(), {down, mask}, m.bits);
-      const auto v   = emit(Lnast_ntype::create_sext(), {low, std::to_string(m.bits - 1)}, pt.out);
+      const auto v = emit(Lnast_ntype::create_sext(), {low, std::to_string(m.bits - 1)}, pt.out);
       name_of_.insert_or_assign(pt.out.get_class_index(), v);
       return true;
     }
@@ -1395,9 +1377,9 @@ bool Lowering::lower_async_read(const Mem_rec& m, size_t port) {
     }
     const auto off = emit(Lnast_ntype::create_mult(), {*a, std::to_string(m.bits)}, pt.addr, false);
     // The bus pin may carry no proven width (a loop-carried constant): the array's own size*bits types it.
-    const auto sh = bits_of(m.bus) > 0 ? emit(Lnast_ntype::create_sra(), {*bus, off}, m.bus)
-                                       : typed_tmp(Lnast_ntype::create_sra(), {*bus, off}, m.size * m.bits);
-    const auto v   = emit(Lnast_ntype::create_bit_and(), std::vector<std::string>{sh, std::string(Dlop::get_mask_value(m.bits)->to_pyrope())}, pt.out);
+    const auto sh
+        = bits_of(m.bus) > 0 ? emit(Lnast_ntype::create_sra(), {*bus, off}, m.bus) : typed_tmp(Lnast_ntype::create_sra(), {*bus, off}, m.size * m.bits);
+    const auto v = emit(Lnast_ntype::create_bit_and(), std::vector<std::string>{sh, std::string(Dlop::get_mask_value(m.bits)->to_pyrope())}, pt.out);
     name_of_.insert_or_assign(pt.out.get_class_index(), v);
     return true;
   }
@@ -1410,10 +1392,10 @@ bool Lowering::lower_async_read(const Mem_rec& m, size_t port) {
   if (m.view && m.alias.ov) {
     // this cycle's write is visible: entry == a && c ? d : committed entry
     const auto hit = cmp_as_int(Lnast_ntype::create_eq(), {*a, m.alias.a}, pt.addr);
-    const auto en  = emit(Lnast_ntype::create_bit_and(), {hit, m.alias.c}, pt.addr);
+    const auto en = emit(Lnast_ntype::create_bit_and(), {hit, m.alias.c}, pt.addr);
     const auto cnd = emit(Lnast_ntype::create_ne(), {en, "0"}, pt.addr, false);
-    const auto r   = b_.create_lnast_tmp();
-    auto       n   = b_.create_if_stmt(false);
+    const auto r = b_.create_lnast_tmp();
+    auto n = b_.create_if_stmt(false);
     b_.add_if_cond(n, cnd);
     auto th = b_.add_if_stmts(n);
     b_.push_stmts(th);
@@ -1488,7 +1470,7 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
       return false;
     }
     const auto c = emit(Lnast_ntype::create_ne(), {*o, "0"}, en, false);
-    auto       n = b_.create_if_stmt(false);
+    auto n = b_.create_if_stmt(false);
     b_.add_if_cond(n, c);
     auto th = b_.add_if_stmts(n);
     b_.push_stmts(th);
@@ -1543,8 +1525,8 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
             }
             // Per-lane write: start from the entry as it is, replace each enabled lane, store back.
             const int lane_bits = m.bits / m.wensize;
-            auto      old_t     = b_.create_lnast_tmp();
-            auto      g         = b_.add_child(Lnast_ntype::create_tuple_get());
+            auto old_t = b_.create_lnast_tmp();
+            auto g = b_.add_child(Lnast_ntype::create_tuple_get());
             b_.lnast->add_child(g, Lnast_node::create_ref(old_t));
             b_.lnast->add_child(g, Lnast_node::create_ref(m.name));
             leaf(g, *a);
@@ -1552,12 +1534,12 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
             store_raw(merged, old_t);
             for (int j = 0; j < m.wensize; ++j) {
               const auto lane_en = b_.create_get_mask_stmts(*en_op, std::to_string(j), std::to_string(j + 1));
-              auto       c       = b_.create_lnast_tmp();
-              auto       ne      = b_.add_child(Lnast_ntype::create_ne());
+              auto c = b_.create_lnast_tmp();
+              auto ne = b_.add_child(Lnast_ntype::create_ne());
               b_.lnast->add_child(ne, Lnast_node::create_ref(c));
               b_.lnast->add_child(ne, Lnast_node::create_ref(lane_en));
               leaf(ne, "0");
-              auto n  = b_.create_if_stmt(false);
+              auto n = b_.create_if_stmt(false);
               b_.add_if_cond(n, c);
               auto th = b_.add_if_stmts(n);
               b_.push_stmts(th);
@@ -1584,18 +1566,20 @@ bool Lowering::lower_memory_tail(const Mem_rec& m) {
         attr(pt.rd_reg, "posclk", "false");
       }
       bool forward_failed = false;
-      if (!gated(pt.en, [&] {
-            auto t = b_.create_lnast_tmp();
-            auto g = b_.add_child(Lnast_ntype::create_tuple_get());
-            b_.lnast->add_child(g, Lnast_node::create_ref(t));
-            b_.lnast->add_child(g, Lnast_node::create_ref(m.name));
-            leaf(g, *a);
-            if (auto fw = forward_writes(m, port_i, t, *a); fw) {
-              store_raw(pt.rd_reg, *fw);
-            } else {
-              forward_failed = true;
-            }
-          }) || forward_failed) {
+      if (!gated(pt.en,
+                 [&] {
+                   auto t = b_.create_lnast_tmp();
+                   auto g = b_.add_child(Lnast_ntype::create_tuple_get());
+                   b_.lnast->add_child(g, Lnast_node::create_ref(t));
+                   b_.lnast->add_child(g, Lnast_node::create_ref(m.name));
+                   leaf(g, *a);
+                   if (auto fw = forward_writes(m, port_i, t, *a); fw) {
+                     store_raw(pt.rd_reg, *fw);
+                   } else {
+                     forward_failed = true;
+                   }
+                 })
+          || forward_failed) {
         return false;
       }
     }
@@ -1623,9 +1607,8 @@ void Lowering::find_overlays() {
     return hhds::Pin_class{};
   };
   auto op_of = [](const hhds::Pin_class& p) { return p.is_invalid() || p.is_const() ? Ntype_op::Invalid : type_op_of(p.get_master_node()); };
-  auto same  = [](const hhds::Pin_class& a, const hhds::Pin_class& b) {
-    return !a.is_invalid() && !b.is_invalid() && a.get_class_index() == b.get_class_index();
-  };
+  auto same
+      = [](const hhds::Pin_class& a, const hhds::Pin_class& b) { return !a.is_invalid() && !b.is_invalid() && a.get_class_index() == b.get_class_index(); };
   // text of a constant with leading zeros dropped
   auto hex = [](const hhds::Pin_class& p) {
     if (p.is_invalid() || !p.is_const()) {
@@ -1683,7 +1666,7 @@ void Lowering::find_overlays() {
       continue;
     }
     const auto in1 = drivers(and1.get_master_node());
-    const auto x   = same(in1[0], a) ? in1[1] : in1[0];
+    const auto x = same(in1[0], a) ? in1[1] : in1[0];
     const auto in2 = drivers(and2.get_master_node());
     if (op_of(x) != Ntype_op::Xor || in2.size() != 2) {
       continue;
@@ -1706,20 +1689,19 @@ void Lowering::find_overlays() {
     if (!ones(lane, mr->bits) || !same(k1, k2) || op_of(k1) != Ntype_op::SHL) {
       continue;
     }
-    const auto kn   = k1.get_master_node();
+    const auto kn = k1.get_master_node();
     const auto addr = driver_of(kn, 0), sh = driver_of(kn, 1);
-    if (addr.is_invalid() || d.is_invalid() || !sh.is_const() || !const_of(sh).is_just_i64()
-        || (int64_t{1} << const_of(sh).to_just_i64()) != mr->bits) {
+    if (addr.is_invalid() || d.is_invalid() || !sh.is_const() || !const_of(sh).is_just_i64() || (int64_t{1} << const_of(sh).to_just_i64()) != mr->bits) {
       continue;
     }
     // every cell of the cone is read only inside it (and the mux), the bus only by loop bodies
     std::vector<hhds::Node_class> cone{kn, sn, tn, x.get_master_node(), and1.get_master_node(), and2.get_master_node(), orn};
-    bool                          closed = true;
+    bool closed = true;
     for (const auto& cn : cone) {
       for (const auto& o : cn.out_sorted_pins()) {
         for (const auto& e : o.out_edges()) {
           const auto sm = e.sink.get_master_node();
-          bool       in = sm == mux;
+          bool in = sm == mux;
           for (const auto& other : cone) {
             in = in || sm == other;
           }
@@ -1729,7 +1711,7 @@ void Lowering::find_overlays() {
     }
     for (const auto& e : a.out_edges()) {
       const auto sm = e.sink.get_master_node();
-      closed        = closed && (sm == mux || sm == and1.get_master_node() || type_op_of(sm) == Ntype_op::Sub);
+      closed = closed && (sm == mux || sm == and1.get_master_node() || type_op_of(sm) == Ntype_op::Sub);
     }
     if (!closed || !view_only(mux.get_driver_pin(0))) {
       continue;
@@ -1746,9 +1728,9 @@ void Lowering::find_overlays() {
 bool Lowering::view_only(const hhds::Pin_class& ra) {
   bool any = false;
   for (const auto& e : ra.out_edges()) {
-    any            = true;
+    any = true;
     const auto snk = e.sink;
-    const auto n   = snk.get_master_node();
+    const auto n = snk.get_master_node();
     if (skip_.contains(n.get_debug_nid()) || overlay_at_.contains(n.get_debug_nid())) {
       continue;  // a recognized overlay cell: it is not emitted
     }
@@ -1762,7 +1744,7 @@ bool Lowering::view_only(const hhds::Pin_class& ra) {
         return false;
       }
     }
-    auto io   = n.get_subnode_io();
+    auto io = n.get_subnode_io();
     auto body = n.get_subnode_graph();
     if (!io || !body) {
       return false;
@@ -1798,9 +1780,9 @@ bool Lowering::declare_view(const hhds::Node_class& node) {
     return const_of(d).to_just_i64();
   };
   Mem_rec m;
-  m.node   = node;
-  m.view   = true;
-  m.bus    = get_driver_of_sink_name(node, "update");
+  m.node = node;
+  m.view = true;
+  m.bus = get_driver_of_sink_name(node, "update");
   m.update = hhds::Pin_class{};
   const auto size = const_i64("size");
   const auto bits = const_i64("bits");
@@ -1821,9 +1803,9 @@ bool Lowering::declare_view(const hhds::Node_class& node) {
   int writes = 0, reads = 0;
   for (int i = 0; i < n_ports; ++i) {
     Mem_port pt;
-    auto     rd = get_driver_of_sink_name(node, mem_sink(i, "rdport"));
-    pt.kind     = (!rd.is_invalid() && rd.is_const() && const_of(rd).is_just_i64()) ? static_cast<int>(const_of(rd).to_just_i64()) : 0;
-    pt.addr     = get_driver_of_sink_name(node, mem_sink(i, "addr"));
+    auto rd = get_driver_of_sink_name(node, mem_sink(i, "rdport"));
+    pt.kind = (!rd.is_invalid() && rd.is_const() && const_of(rd).is_just_i64()) ? static_cast<int>(const_of(rd).to_just_i64()) : 0;
+    pt.addr = get_driver_of_sink_name(node, mem_sink(i, "addr"));
     if (pt.kind != Ntype::Memory_rdport_async && pt.kind != Ntype::Memory_rdport_write) {
       why = "loop-body memory with a synchronous port";
       return false;
@@ -1835,7 +1817,7 @@ bool Lowering::declare_view(const hhds::Node_class& node) {
     if (pt.kind == Ntype::Memory_rdport_write) {
       // An array the loop body writes: `a[i] = v`. The array is the packed value on the `update`
       // bus, and what the body hands on (the read-all bus) is that value with the entry replaced.
-      pt.en  = get_driver_of_sink_name(node, mem_sink(i, "enable"));
+      pt.en = get_driver_of_sink_name(node, mem_sink(i, "enable"));
       pt.din = get_driver_of_sink_name(node, mem_sink(i, "din"));
       if (pt.din.is_invalid()) {
         why = "memory write port without data";
@@ -1844,7 +1826,7 @@ bool Lowering::declare_view(const hhds::Node_class& node) {
       ++writes;
     } else if (auto it = outs.find(static_cast<hhds::Port_id>(i)); it != outs.end()) {
       pt.out = it->second;
-      m.uns  = is_unsign(pt.out);
+      m.uns = is_unsign(pt.out);
       ++reads;
     }
     m.ports.push_back(pt);
@@ -1854,13 +1836,13 @@ bool Lowering::declare_view(const hhds::Node_class& node) {
   }
   if (auto it = view_alias_.find(m.bus.get_class_index()); it != view_alias_.end()) {
     m.alias = it->second;
-    m.name  = it->second.mem;  // read the real memory in place
+    m.name = it->second.mem;  // read the real memory in place
   }
   if (writes != 0 && m.name.empty() && reads != 0) {
     // A loop-body array that is a bare packed value (no real memory behind it), written AND indexed in one
     // cell: exactly a combinational array. The carried bus is its base, the writes apply in port order, and
     // each read sees the prefix of them the cell's `fwd` row names (all of them without a matrix).
-    m.array  = true;
+    m.array = true;
     m.update = m.bus;
     if (!decode_array_rows(node, m)) {
       return false;
@@ -1887,9 +1869,9 @@ const std::vector<Lowering::Loop_group>& Lowering::loop_groups(const hhds::Node_
     return it->second;
   }
   auto& cache = loop_split_cache_[node.get_class_index()];
-  auto  sio   = node.get_subnode_io();
-  auto  body  = node.get_subnode_graph();
-  auto  desc  = node.subnode_loop();
+  auto sio = node.get_subnode_io();
+  auto body = node.get_subnode_graph();
+  auto desc = node.subnode_loop();
   if (!sio || !body || !desc || desc->activation_input || desc->next_active_output || desc->count == 0) {
     return cache;  // a predicated loop is one activation chain: never split
   }
@@ -1899,7 +1881,7 @@ const std::vector<Lowering::Loop_group>& Lowering::loop_groups(const hhds::Node_
   }
   struct Carry {
     hhds::Port_id in, out;
-    std::string   out_name;
+    std::string out_name;
   };
   std::vector<Carry> carries;
   for (const auto& c : node.subnode_group().carries()) {
@@ -1919,8 +1901,7 @@ const std::vector<Lowering::Loop_group>& Lowering::loop_groups(const hhds::Node_
     read_outside.insert(o.get_port_id());
   }
   // the inputs and cells behind a body pin (iterative: a body can be deep)
-  const auto walk = [&](const hhds::Pin_class& start, absl::flat_hash_set<hhds::Port_id>& ins,
-                        absl::flat_hash_set<hhds::Class_index>& cone) {
+  const auto walk = [&](const hhds::Pin_class& start, absl::flat_hash_set<hhds::Port_id>& ins, absl::flat_hash_set<hhds::Class_index>& cone) {
     std::vector<hhds::Pin_class> stack{start};
     while (!stack.empty()) {
       const auto pin = stack.back();
@@ -1952,10 +1933,10 @@ const std::vector<Lowering::Loop_group>& Lowering::loop_groups(const hhds::Node_
     return drs.empty() ? hhds::Pin_class{} : *drs.begin();
   };
   struct Per_out {
-    hhds::Port_id                          port;
-    absl::flat_hash_set<hhds::Port_id>     ins;
+    hhds::Port_id port;
+    absl::flat_hash_set<hhds::Port_id> ins;
     absl::flat_hash_set<hhds::Class_index> cone;
-    absl::flat_hash_set<hhds::Port_id>     carry_outs;
+    absl::flat_hash_set<hhds::Port_id> carry_outs;
   };
   std::vector<Per_out> outs;
   for (const auto& d : sio->get_output_pin_decls()) {
@@ -2027,7 +2008,7 @@ const std::vector<Lowering::Loop_group>& Lowering::loop_groups(const hhds::Node_
 }
 
 bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) {
-  auto sio  = node.get_subnode_io();
+  auto sio = node.get_subnode_io();
   auto body = node.get_subnode_graph();
   auto desc = node.subnode_loop();
   if (!sio || !body || !desc) {
@@ -2070,9 +2051,9 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
         return false;
       }
       livehd::graph_util::Host_inliner inliner(body.get(), "pass.lg2lnast");
-      size_t                           spliced = 0;
-      std::string                      refused;
-      std::vector<hhds::Node_class>    cloned;
+      size_t spliced = 0;
+      std::string refused;
+      std::vector<hhds::Node_class> cloned;
       for (const auto& c : calls) {
         if (inliner.splice(c, &cloned)) {
           ++spliced;
@@ -2117,7 +2098,7 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
   }
   struct Carry {
     hhds::Port_id in = 0, out = 0;
-    std::string   in_name, out_name, var;
+    std::string in_name, out_name, var;
   };
   std::vector<Carry> carries;
   for (const auto& c : node.subnode_group().carries()) {
@@ -2125,7 +2106,7 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
       continue;  // a part runs only the carries its outputs pass through
     }
     Carry k;
-    k.in  = c.input_port();
+    k.in = c.input_port();
     k.out = c.output_port();
     for (const auto& d : sio->get_input_pin_decls()) {
       if (d.port_id == k.in) {
@@ -2175,13 +2156,13 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
   // body always runs, with an `act` variable the body reads as its activation input and the carries updated
   // only while it holds. An unconditionally active loop (no next_active, activation absent or constant true)
   // keeps no `act` variable at all.
-  bool        use_act  = desc->next_active_output.has_value();
+  bool use_act = desc->next_active_output.has_value();
   std::string act_init = "1";
-  const auto  act_var  = std::format("__la{}", id);
+  const auto act_var = std::format("__la{}", id);
   if (desc->activation_input) {
-    const auto it          = actual.find(*desc->activation_input);
-    const bool const_true  = it == actual.end() || (it->second.is_const() && !const_of(it->second).is_known_false());
-    use_act               |= !const_true;
+    const auto it = actual.find(*desc->activation_input);
+    const bool const_true = it == actual.end() || (it->second.is_const() && !const_of(it->second).is_known_false());
+    use_act |= !const_true;
   }
   Lowering sub(*body, *this);
   if (part != nullptr) {  // lower only the cells in the part's cone
@@ -2192,7 +2173,7 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
       }
     }
   }
-  const auto  ivar = std::format("__li{}", id);
+  const auto ivar = std::format("__li{}", id);
   std::string bad;
   for (const auto& d : sio->get_input_pin_decls()) {
     const auto bp = body->get_input_pin(d.name);
@@ -2238,8 +2219,8 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
   // Initial values: the carry seeds and a defined value for every final.
   struct Final {
     hhds::Port_id port;
-    std::string   name, var;
-    bool          uns;
+    std::string name, var;
+    bool uns;
   };
   std::vector<Final> finals;
   for (const auto& c : carries) {
@@ -2284,10 +2265,10 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
   // A domain that is not 0.. or 1.. up (a negative first index or any other step) counts trips `0..count-1`
   // and derives the index in the body: index = first + trip * step.
   const bool direct = desc->first >= 0 && desc->step == 1;
-  const auto kvar   = direct ? ivar : std::format("__lk{}", id);
-  const auto last   = direct ? desc->first + static_cast<int64_t>(desc->count - 1) : static_cast<int64_t>(desc->count - 1);
-  auto       rt     = b_.create_lnast_tmp();
-  auto       rg     = b_.add_child(Lnast_ntype::create_range());
+  const auto kvar = direct ? ivar : std::format("__lk{}", id);
+  const auto last = direct ? desc->first + static_cast<int64_t>(desc->count - 1) : static_cast<int64_t>(desc->count - 1);
+  auto rt = b_.create_lnast_tmp();
+  auto rg = b_.add_child(Lnast_ntype::create_range());
   b_.lnast->add_child(rg, Lnast_node::create_ref(rt));
   leaf(rg, std::to_string(direct ? desc->first : 0));
   leaf(rg, std::to_string(last));
@@ -2298,7 +2279,7 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
   b_.push_stmts(bs);
   if (!direct && desc->index_input) {
     const auto scaled = b_.create_lnast_tmp();
-    auto       m      = b_.add_child(Lnast_ntype::create_mult());
+    auto m = b_.add_child(Lnast_ntype::create_mult());
     b_.lnast->add_child(m, Lnast_node::create_ref(scaled));
     leaf(m, kvar);
     leaf(m, std::to_string(desc->step));
@@ -2326,7 +2307,7 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
   }
   auto body_value = [&](std::string_view name) -> std::optional<std::string> {
     auto spin = body->get_output_pin(name);
-    auto drs  = spin.get_driver_pins();
+    auto drs = spin.get_driver_pins();
     if (drs.empty()) {
       sub.why = "compact loop output without a driver";
       return std::nullopt;
@@ -2385,7 +2366,7 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
         return false;
       }
       const auto na1 = typed_tmp(Lnast_ntype::create_ne(), {*na, "0"}, 1);
-      act_next       = typed_tmp(Lnast_ntype::create_bit_and(), {act_var, na1}, 1);
+      act_next = typed_tmp(Lnast_ntype::create_bit_and(), {act_var, na1}, 1);
     }
   }
   for (auto& [var, val] : stores) {
@@ -2611,7 +2592,7 @@ bool Lowering::lower_flop_next(const Flop_rec& f) {
       store_raw(reg, value);
       return;
     }
-    auto n  = b_.create_if_stmt(false);
+    auto n = b_.create_if_stmt(false);
     b_.add_if_cond(n, *en);
     auto th = b_.add_if_stmts(n);
     b_.push_stmts(th);
@@ -2651,13 +2632,13 @@ bool Lowering::lower_cells() {
   // group depends only on the inputs its own cone reads, so the ring opens.
   for (int attempt = 0;; ++attempt) {
     struct Item {
-      hhds::Node_class   node;
-      int                mem  = -1;  // index into mems_ for an async memory read
-      size_t             port = 0;
-      const Loop_group*  part = nullptr;  // a loop broken into groups: this item runs only that group
+      hhds::Node_class node;
+      int mem = -1;  // index into mems_ for an async memory read
+      size_t port = 0;
+      const Loop_group* part = nullptr;  // a loop broken into groups: this item runs only that group
     };
     std::vector<Item> nodes;
-    bool              splittable = false;
+    bool splittable = false;
     for (auto node : graph_.body().nodes(hhds::Node_order::forward)) {
       const auto op = type_op_of(node);
       if (cone_only_ && skip_.contains(node.get_debug_nid())) {
@@ -2690,9 +2671,9 @@ bool Lowering::lower_cells() {
         nodes.push_back({mems_[mi].node, static_cast<int>(mi), SIZE_MAX, nullptr});
       }
     }
-    std::vector<size_t>                                       waiting(nodes.size(), 0);
+    std::vector<size_t> waiting(nodes.size(), 0);
     absl::flat_hash_map<hhds::Class_index, std::vector<size_t>> waiters;
-    std::vector<size_t>                                       ready;
+    std::vector<size_t> ready;
     for (size_t i = 0; i < nodes.size(); ++i) {
       absl::flat_hash_set<hhds::Class_index> seen;
       auto need = [&](const hhds::Pin_class& d) {
@@ -2774,14 +2755,13 @@ bool Lowering::lower_cells() {
     // still waits for read as settled values (see Late). The one waiting for the fewest drivers
     // goes first -- a choice that depends on the graph alone, so the text is stable.
     std::vector<uint8_t> forced(nodes.size(), 0);
-    size_t               done  = 0;
-    bool                 retry = false;
+    size_t done = 0;
+    bool retry = false;
     for (size_t head = 0; done != nodes.size();) {
       if (head == ready.size()) {
         size_t pick = SIZE_MAX;
         for (size_t i = 0; i < nodes.size(); ++i) {
-          if (waiting[i] == 0 || forced[i] != 0 || nodes[i].mem >= 0 || type_op_of(nodes[i].node) != Ntype_op::Sub
-              || nodes[i].node.is_loop_subnode()) {
+          if (waiting[i] == 0 || forced[i] != 0 || nodes[i].mem >= 0 || type_op_of(nodes[i].node) != Ntype_op::Sub || nodes[i].node.is_loop_subnode()) {
             continue;
           }
           const auto io = nodes[i].node.get_subnode_io();
@@ -2800,19 +2780,17 @@ bool Lowering::lower_cells() {
           std::string names;
           for (size_t i = 0, shown = 0; i < nodes.size() && shown < 4; ++i) {
             if (waiting[i] != 0 && forced[i] == 0) {
-              const auto op  = type_op_of(nodes[i].node);
-              names         += std::format(" {}{}",
-                                   Ntype::get_name(op),
-                                   op == Ntype_op::Sub && nodes[i].node.get_subnode_io()
-                                               ? std::format("({})", std::string(nodes[i].node.get_subnode_io()->get_name()))
-                                               : "");
+              const auto op = type_op_of(nodes[i].node);
+              names += std::format(
+                  " {}{}", Ntype::get_name(op),
+                  op == Ntype_op::Sub && nodes[i].node.get_subnode_io() ? std::format("({})", std::string(nodes[i].node.get_subnode_io()->get_name())) : "");
               ++shown;
             }
           }
           why = std::format("combinational cycle through cells that are not instances; stuck:{}", names);
           return false;
         }
-        forced[pick]  = 1;
+        forced[pick] = 1;
         waiting[pick] = 0;
         ready.push_back(pick);
       }
@@ -2849,25 +2827,25 @@ bool Lowering::lower_cells() {
     if (root_->nest_arms) {
       using Arm = std::pair<hhds::Class_index, int>;
       absl::flat_hash_map<hhds::Class_index, Arm> home;  // cell -> its arm
-      const auto                                  movable = [](Ntype_op op) {
+      const auto movable = [](Ntype_op op) {
         switch (op) {
-          case Ntype_op::Sum:
-          case Ntype_op::Mult:
-          case Ntype_op::And:
-          case Ntype_op::Or:
-          case Ntype_op::Xor:
-          case Ntype_op::Not:
-          case Ntype_op::Concat:
-          case Ntype_op::SHL:
-          case Ntype_op::SRA:
-          case Ntype_op::Sext:
+          case Ntype_op::Sum     :
+          case Ntype_op::Mult    :
+          case Ntype_op::And     :
+          case Ntype_op::Or      :
+          case Ntype_op::Xor     :
+          case Ntype_op::Not     :
+          case Ntype_op::Concat  :
+          case Ntype_op::SHL     :
+          case Ntype_op::SRA     :
+          case Ntype_op::Sext    :
           case Ntype_op::Get_mask:
           case Ntype_op::Set_mask:
-          case Ntype_op::LT:
-          case Ntype_op::GT:
-          case Ntype_op::EQ:
-          case Ntype_op::Mux:
-          case Ntype_op::Rxor:
+          case Ntype_op::LT      :
+          case Ntype_op::GT      :
+          case Ntype_op::EQ      :
+          case Ntype_op::Mux     :
+          case Ntype_op::Rxor    :
           case Ntype_op::Popcount:
           case Ntype_op::Ror     : return true;
           default                : return false;  // instances, state, division (its undefined-value report), ...
@@ -2885,11 +2863,11 @@ bool Lowering::lower_cells() {
           continue;
         }
         std::optional<Arm> arm;
-        bool               ok   = true;
-        bool               used = false;
+        bool ok = true;
+        bool used = false;
         for (const auto& e : node.out_edges()) {
-          used                    = true;
-          const auto         user = e.sink.get_master_node();
+          used = true;
+          const auto user = e.sink.get_master_node();
           std::optional<Arm> a;
           if (type_op_of(user) == Ntype_op::Mux && e.sink.get_port_id() != 0 && !overlay_at_.contains(user.get_debug_nid())) {
             a = Arm{user.get_class_index(), static_cast<int>(e.sink.get_port_id())};
@@ -2920,7 +2898,7 @@ bool Lowering::lower_cells() {
       // An instance called before a driver it reads exists (it was called early, or it reads one of
       // its own outputs): that driver is a net read at its settled value.
       std::vector<hhds::Class_index> borrowed;
-      std::vector<std::string>       borrowed_as;
+      std::vector<std::string> borrowed_as;
       if (nodes[i].mem < 0 && type_op_of(nodes[i].node) == Ntype_op::Sub && !nodes[i].node.is_loop_subnode()) {
         std::vector<hhds::Pin_class> missing;
         for (const auto& sink : nodes[i].node.inp_sorted_pins()) {
@@ -2948,14 +2926,9 @@ bool Lowering::lower_cells() {
           borrowed_as.push_back(tmp);
           if (livehd::debug::env<"LHD_LG2LNAST_DEBUG">() != nullptr) {
             const auto dn = d.get_master_node();
-            std::fprintf(stderr,
-                         "lg2lnast: %s: instance of %s reads %s late (driver: %s%s, %d bits)\n",
-                         std::string(graph_.get_name()).c_str(),
-                         std::string(nodes[i].node.get_subnode_io()->get_name()).c_str(),
-                         net.c_str(),
-                         std::string(Ntype::get_name(type_op_of(dn))).c_str(),
-                         dn == nodes[i].node ? " (itself)" : "",
-                         bits);
+            std::fprintf(stderr, "lg2lnast: %s: instance of %s reads %s late (driver: %s%s, %d bits)\n", std::string(graph_.get_name()).c_str(),
+                         std::string(nodes[i].node.get_subnode_io()->get_name()).c_str(), net.c_str(), std::string(Ntype::get_name(type_op_of(dn))).c_str(),
+                         dn == nodes[i].node ? " (itself)" : "", bits);
           }
           late_.push_back({d, net});
         }
@@ -3014,9 +2987,9 @@ std::shared_ptr<Lnast> Lowering::run(livehd::lnast_stream::Sink* stream) {
   b_.lnast = std::make_shared<Lnast>(graph_.get_name());
   b_.lnast->set_lambda_kind("mod");
   b_.lnast->set_verilog_origin(true);  // flops are state, not Pyrope feed-forward stages
-  auto root    = b_.lnast->set_root(Lnast_ntype::create_top());
-  auto io_nid  = b_.lnast->add_child(root, Lnast_ntype::create_io());
-  auto in_tup  = b_.lnast->add_child(io_nid, Lnast_ntype::create_tuple_add());
+  auto root = b_.lnast->set_root(Lnast_ntype::create_top());
+  auto io_nid = b_.lnast->add_child(root, Lnast_ntype::create_io());
+  auto in_tup = b_.lnast->add_child(io_nid, Lnast_ntype::create_tuple_add());
   auto out_tup = b_.lnast->add_child(io_nid, Lnast_ntype::create_tuple_add());
   b_.idx_stmts = b_.lnast->add_child(root, Lnast_ntype::create_stmts());
 
@@ -3065,8 +3038,8 @@ std::shared_ptr<Lnast> Lowering::run(livehd::lnast_stream::Sink* stream) {
         depth = std::max<int>(1, static_cast<int>(const_of(drv).to_just_i64()));
       }
     }
-    auto q    = node.get_driver_pin(0);
-    auto nm   = std::string(livehd::graph_util::pin_name_of(q));
+    auto q = node.get_driver_pin(0);
+    auto nm = std::string(livehd::graph_util::pin_name_of(q));
     if (nm.empty()) {
       nm = std::string(livehd::graph_util::node_name_of(node));
     }
@@ -3097,8 +3070,8 @@ std::shared_ptr<Lnast> Lowering::run(livehd::lnast_stream::Sink* stream) {
   // Outputs and register next values.
   for (const auto& d : gio->get_output_pin_decls()) {
     auto spin = graph_.get_output_pin(d.name);
-    auto drs  = spin.get_driver_pins();
-    auto drv  = drs.empty() ? hhds::Pin_class{} : *drs.begin();
+    auto drs = spin.get_driver_pins();
+    auto drv = drs.empty() ? hhds::Pin_class{} : *drs.begin();
     if (drv.is_invalid()) {
       continue;
     }
@@ -3143,9 +3116,8 @@ void Pass_lg2lnast::work(Eprp_var& var) {
   (void)lower(var.graphs, var.get("passes"), var.lnasts);
 }
 
-bool Pass_lg2lnast::lower(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view passes,
-                          std::vector<std::shared_ptr<Lnast>>& lnasts, std::vector<std::pair<std::string, std::string>>* skipped,
-                          bool warn, bool sim_markers) {
+bool Pass_lg2lnast::lower(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view passes, std::vector<std::shared_ptr<Lnast>>& lnasts,
+                          std::vector<std::pair<std::string, std::string>>* skipped, bool warn, bool sim_markers) {
   // A compact-loop body is lowered inline into its caller (a `for`); on its own it is not a module.
   absl::flat_hash_set<std::string> loop_bodies;
   for (const auto& g : graphs) {
@@ -3166,12 +3138,12 @@ bool Pass_lg2lnast::lower(const std::vector<std::shared_ptr<hhds::Graph>>& graph
     }
     Lowering lw(*g);
     lw.sim_markers = sim_markers;
-    lw.nest_arms   = sim_markers;
+    lw.nest_arms = sim_markers;
     // `passes`: comma separated stream passes (lnast/lnast_stream.hpp) run on the
     // statements as they are produced; the output is what the last one forwards.
-    livehd::lnast_stream::Chain     chain;
+    livehd::lnast_stream::Chain chain;
     livehd::lnast_stream::Tree_sink tree;
-    std::string                     chain_error;
+    std::string chain_error;
     if (!livehd::lnast_stream::parse_chain(std::string(passes), chain, chain_error)) {
       livehd::diag::warn("pass.lg2lnast", "bad-passes", "unsupported").msg("{}", chain_error).emit();
       return false;
@@ -3185,9 +3157,7 @@ bool Pass_lg2lnast::lower(const std::vector<std::shared_ptr<hhds::Graph>>& graph
         skipped->emplace_back(std::string(g->get_name()), lw.why);
       }
       if (warn) {
-        livehd::diag::warn("pass.lg2lnast", "graph-skipped", "unsupported")
-            .msg("graph {} skipped: {}", std::string(g->get_name()), lw.why)
-            .emit();
+        livehd::diag::warn("pass.lg2lnast", "graph-skipped", "unsupported").msg("graph {} skipped: {}", std::string(g->get_name()), lw.why).emit();
       }
       continue;
     }

@@ -12,15 +12,15 @@ constexpr const char* kLib = "inou/lefdef/tests/data/sky130hd.lib";
 
 usyn::Gate_formula::Metrics pdn(uint32_t stack, uint32_t branches, uint32_t transistors) {
   usyn::Gate_formula::Metrics metrics;
-  metrics.stack       = stack;
-  metrics.branches    = branches;
+  metrics.stack = stack;
+  metrics.branches = branches;
   metrics.transistors = transistors;
   return metrics;
 }
 const Domino_reference& sky130() {
   static const auto reference = [] {
     std::string why;
-    auto        r = resolve_domino_reference(kLib, "", "", 4, 1, &why);
+    auto r = resolve_domino_reference(kLib, "", "", 4, 1, &why);
     EXPECT_TRUE(r) << why;
     return r.value_or(Domino_reference{});
   }();
@@ -28,13 +28,13 @@ const Domino_reference& sky130() {
 }
 double eval_ps(const Delay_model& model, const usyn::Gate_formula::Metrics& metrics, double d_ff = 1.681) {
   std::string why;
-  const auto  d = estimate_stage_delay(model, metrics, d_ff, &why);
+  const auto d = estimate_stage_delay(model, metrics, d_ff, &why);
   EXPECT_TRUE(d) << why;
   return d ? d->eval_ps : 0;
 }
 double precharge_ps(const Delay_model& model, const usyn::Gate_formula::Metrics& metrics) {
   std::string why;
-  const auto  d = estimate_stage_delay(model, metrics, 1.681, &why);
+  const auto d = estimate_stage_delay(model, metrics, 1.681, &why);
   EXPECT_TRUE(d) << why;
   return d ? d->precharge_ps : 0;
 }
@@ -68,14 +68,14 @@ TEST(DominoDelay, HandComputedEstimatesOnSky130) {
   const auto model = domino_delay_model(sky130());
   ASSERT_TRUE(model.tau_ps);
   const double tau = 82.91234659320048 / 5;
-  std::string  why;
+  std::string why;
   // U26: every pull-down device is width x = 1.5 (half a reference-inverter
   // input), so the output inverter (3) over one device input is h = 2 and the
   // drains on the dynamic node are 1.5 wide; the precharge drain is w = 2.
-  const double out  = 1.681 / 2.39 + 1;  // output inverter into dfxtp_1's D, plus its parasitic
+  const double out = 1.681 / 2.39 + 1;  // output inverter into dfxtp_1's D, plus its parasitic
   // AND2 (s=2, b=1, n=2): g h = 3/3 * 2; p = 3 (1 + 0.5*1 + 2/1.5) / 3 = 17/6;
   // precharge (3 + 1.5*1 + 2) / 3 = 13/6.
-  const auto   and2 = estimate_stage_delay(model, pdn(2, 1, 2), 1.681, &why);
+  const auto and2 = estimate_stage_delay(model, pdn(2, 1, 2), 1.681, &why);
   ASSERT_TRUE(and2) << why;
   EXPECT_DOUBLE_EQ(and2->g_dynamic, 1);
   EXPECT_DOUBLE_EQ(and2->h_dynamic, 2);
@@ -101,8 +101,8 @@ TEST(DominoDelay, HandComputedEstimatesOnSky130) {
   // its AND2: h = 1, p = 13/6, precharge 8/3.
   Delay_parameters wide;
   wide.pulldown_width = 3;
-  auto old            = model;
-  old.parameters      = wide;
+  auto old = model;
+  old.parameters = wide;
   EXPECT_NEAR(eval_ps(old, pdn(2, 1, 2)), 80.75685685749998, 1e-6);
   EXPECT_NEAR(precharge_ps(old, pdn(2, 1, 2)), 8.0 / 3 * tau, 1e-6);
 }
@@ -112,7 +112,7 @@ TEST(DominoDelay, RailCapacitanceCountsThePdnDevicesItGates) {
   // each (0.5 C_in); a complemented rail is its own pin.
   using Kind = usyn::Gate_formula::Kind;
   usyn::Gate_formula f;
-  const auto         lit = [&](uint32_t v, bool negative = false) {
+  const auto lit = [&](uint32_t v, bool negative = false) {
     f.nodes.push_back({Kind::literal, 0, 0, v, negative});
     return static_cast<uint32_t>(f.nodes.size() - 1);
   };
@@ -126,7 +126,7 @@ TEST(DominoDelay, RailCapacitanceCountsThePdnDevicesItGates) {
   op(Kind::parallel, op(Kind::parallel, ab, ac), ad);
   const auto metrics = f.metrics();
   ASSERT_TRUE(metrics);
-  const auto rails   = usyn::gate_rails(*metrics, 4);
+  const auto rails = usyn::gate_rails(*metrics, 4);
   const auto devices = rail_devices(f, rails);
   ASSERT_EQ(rails.size(), 4U);
   EXPECT_EQ(devices, (std::vector<uint32_t>{3, 1, 1, 1}));
@@ -177,7 +177,7 @@ TEST(DominoDelay, MissingInverterDataIsADiagnosticNeverAZero) {
                          "    pin(Q) {direction : output; function : \"IQ\";} }\n"
                          "}\n";
   std::string why;
-  const auto  reference = resolve_domino_reference(path.string(), "", "", 4, 1, &why);
+  const auto reference = resolve_domino_reference(path.string(), "", "", 4, 1, &why);
   ASSERT_TRUE(reference) << why;
   EXPECT_FALSE(reference->registers.front().d_ff);  // no capacitance: absent, not zero
   const auto model = domino_delay_model(*reference);

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // lhd_ff_merge: one flop per variable bit when two clocked processes write the same variable.
 //
@@ -50,22 +50,22 @@ PRIVATE_NAMESPACE_BEGIN
 // One clocked process's flop: a flop cell (yosys-slang builds the flop itself) or the edge sync rule of a
 // process (yosys-verilog leaves that to proc_dff).
 struct Writer {
-  RTLIL::Cell*     cell = nullptr;
-  RTLIL::Process*  proc = nullptr;
+  RTLIL::Cell* cell = nullptr;
+  RTLIL::Process* proc = nullptr;
   RTLIL::SyncRule* sync = nullptr;
-  std::string      src;           // the process's source location, as the front end recorded it
-  std::string      file;          // ordering key: file, line, column of the first location in `src`
-  int              line   = -1;
-  int              column = -1;
-  RTLIL::SigBit    clk;
-  bool             pol_clk = true;
-  std::string      unmergeable;  // why this flop cannot take part in a merge ("" = it can)
+  std::string src;   // the process's source location, as the front end recorded it
+  std::string file;  // ordering key: file, line, column of the first location in `src`
+  int line = -1;
+  int column = -1;
+  RTLIL::SigBit clk;
+  bool pol_clk = true;
+  std::string unmergeable;  // why this flop cannot take part in a merge ("" = it can)
 };
 
 // "file.sv:12.3-14.8|..." -> file.sv, 12, 3. False when the location cannot be read.
 bool parse_src(const std::string& src, std::string& file, int& line, int& column) {
   const std::string first = src.substr(0, src.find('|'));
-  const auto        colon = first.rfind(':');
+  const auto colon = first.rfind(':');
   if (colon == std::string::npos) {
     return false;
   }
@@ -74,7 +74,7 @@ bool parse_src(const std::string& src, std::string& file, int& line, int& column
   if (sscanf(first.c_str() + colon + 1, "%d.%d", &l, &c) != 2) {
     return false;
   }
-  line   = l;
+  line = l;
   column = c;
   return true;
 }
@@ -108,7 +108,7 @@ void assigned_bits(RTLIL::CaseRule* cs, const SigMap& sigmap, pool<RTLIL::SigBit
 
 struct Merger {
   RTLIL::Module* module;
-  SigMap         sigmap;
+  SigMap sigmap;
 
   std::vector<Writer> writers;
   // variable bit -> (writer, bit offset in that writer's Q / D)
@@ -137,11 +137,11 @@ struct Merger {
       FfData ff(nullptr, cell);
       Writer w;
       w.cell = cell;
-      w.src  = cell->get_src_attribute();
+      w.src = cell->get_src_attribute();
       if (!ff.has_clk) {
         continue;  // latches and $ff are not clocked processes
       }
-      w.clk     = sigmap(ff.sig_clk[0]);
+      w.clk = sigmap(ff.sig_clk[0]);
       w.pol_clk = ff.pol_clk;
       if (ff.has_aload || ff.has_arst || ff.has_sr) {
         w.unmergeable = "it has an asynchronous reset or load";
@@ -158,7 +158,7 @@ struct Merger {
     // updates the same bits from both events and is ONE process.
     for (auto& [proc_name, proc] : module->processes) {
       std::vector<RTLIL::SyncRule*> edges;
-      bool                          other = false;
+      bool other = false;
       for (auto* sync : proc->syncs) {
         if (sync->actions.empty()) {
           continue;
@@ -174,10 +174,10 @@ struct Merger {
       }
       Writer w;
       w.proc = proc;
-      w.src  = proc->get_src_attribute();
+      w.src = proc->get_src_attribute();
       if (edges.size() == 1 && !other && GetSize(edges[0]->signal) == 1) {
-        w.sync    = edges[0];
-        w.clk     = sigmap(edges[0]->signal[0]);
+        w.sync = edges[0];
+        w.clk = sigmap(edges[0]->signal[0]);
         w.pol_clk = edges[0]->type == RTLIL::STp;
       } else {
         w.unmergeable = "it has an asynchronous reset or more than one clock event";
@@ -257,17 +257,15 @@ struct Merger {
     }
 
     // Source order: the later process wins.
-    auto later = [&](int a, int b) {
-      return std::tie(writers[a].line, writers[a].column) < std::tie(writers[b].line, writers[b].column);
-    };
+    auto later = [&](int a, int b) { return std::tie(writers[a].line, writers[a].column) < std::tie(writers[b].line, writers[b].column); };
     // The flop bits each writer gives up (offsets into its Q / sync actions).
     dict<int, pool<RTLIL::SigBit>> drop;
-    int                            merged = 0;
+    int merged = 0;
     for (auto& [ws_unsorted, bits] : groups) {
       std::vector<int> ws = ws_unsorted;
       std::sort(ws.begin(), ws.end(), later);  // the checks below refuse a writer whose location is unknown
       const std::string var = name_of(bits);
-      std::string       places;  // in source order
+      std::string places;  // in source order
       for (int wi : ws) {
         places += (places.empty() ? "" : ", ") + (writers[wi].src.empty() ? std::string("<unknown>") : writers[wi].src);
       }
@@ -294,17 +292,16 @@ struct Merger {
       }
       for (size_t k = 1; k < ws.size(); ++k) {
         if (std::tie(writers[ws[k - 1]].line, writers[ws[k - 1]].column) == std::tie(writers[ws[k]].line, writers[ws[k]].column)) {
-          log_error("%s in module %s is written by two clocked processes at the same source location (%s).\n",
-                    var.c_str(), log_id(module), places.c_str());
+          log_error("%s in module %s is written by two clocked processes at the same source location (%s).\n", var.c_str(), log_id(module), places.c_str());
         }
       }
 
       for (auto bit : bits) {
         // The writers of this bit, in source order (a group's bits all share the same writers).
         for (size_t k = 1; k < ws.size(); ++k) {
-          const int     early = ws[k - 1], late = ws[k];
+          const int early = ws[k - 1], late = ws[k];
           RTLIL::SigBit d_early = next_bit(early, bit);
-          RTLIL::SigBit d_late  = sigmap(next_bit(late, bit));
+          RTLIL::SigBit d_late = sigmap(next_bit(late, bit));
           // Start the later process's next value from the earlier one's instead of from the variable: rewrite
           // the unconditional `assign <next> <variable>` (the hold).
           int rewritten = 0;
@@ -344,7 +341,7 @@ struct Merger {
     for (auto& [wi, bits] : drop) {
       auto& w = writers[wi];
       if (w.cell) {
-        FfData           ff(nullptr, w.cell);
+        FfData ff(nullptr, w.cell);
         std::vector<int> keep;
         for (int i = 0; i < ff.width; ++i) {
           if (!bits.count(sigmap(ff.sig_q[i]))) {
@@ -369,11 +366,10 @@ struct Merger {
               rhs.append(action.second[i]);
             }
           }
-          action.first  = lhs;
+          action.first = lhs;
           action.second = rhs;
         }
-        w.sync->actions.erase(std::remove_if(w.sync->actions.begin(), w.sync->actions.end(),
-                                             [](const RTLIL::SigSig& a) { return GetSize(a.first) == 0; }),
+        w.sync->actions.erase(std::remove_if(w.sync->actions.begin(), w.sync->actions.end(), [](const RTLIL::SigSig& a) { return GetSize(a.first) == 0; }),
                               w.sync->actions.end());
       }
     }

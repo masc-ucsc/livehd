@@ -1,6 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "abc_satopt.hpp"
-#include "satopt_mux.hpp"
 
 #include <cstdlib>
 #include <stdexcept>
@@ -10,14 +9,15 @@
 #include "gtest/gtest.h"
 #include "node_util.hpp"
 #include "prove.hpp"
+#include "satopt_mux.hpp"
 
 namespace gu = livehd::graph_util;
 namespace {
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  hhds::Pin_class              x, s;
-  hhds::Node_class             mux;
+  hhds::Pin_class x, s;
+  hhds::Node_class mux;
   Fixture(std::string_view name) {
     auto io = lib.create_io(name);
     io->add_input("x", 1);
@@ -56,9 +56,9 @@ bool has(const livehd::abc::Satopt_result& result, const hhds::Node_class& n, in
 }
 }  // namespace
 TEST(Satopt, CrossRegionConditionalZerosAndExactReuse) {
-  Fixture    f("satopt_conditional");
-  const auto dir    = std::string(std::getenv("TEST_TMPDIR")) + "/satopt";
-  auto       result = livehd::abc::satopt(f.g.get(), dir);
+  Fixture f("satopt_conditional");
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt";
+  auto result = livehd::abc::satopt(f.g.get(), dir);
   EXPECT_GT(result->survivors, 0);
   for (int b = 0; b < 8; ++b) {
     EXPECT_TRUE(has(*result, f.mux, 0, b, livehd::abc::Mux_fact::Kind::zero));
@@ -74,8 +74,8 @@ TEST(Satopt, CrossRegionConditionalZerosAndExactReuse) {
 // Out of budget the mux-fact search proves nothing, says it was cut short, and
 // its row is never reused as a complete search.
 TEST(Satopt, StarvedMuxSearchIsPartialAndNotReused) {
-  Fixture                f("satopt_starved");
-  const auto             dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_starved";
+  Fixture f("satopt_starved");
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_starved";
   livehd::satopt::Budget none;
   none.queries = 0;
   livehd::satopt::Meter meter(none);
@@ -97,18 +97,14 @@ TEST(Satopt, StarvedMuxSearchIsPartialAndNotReused) {
 // A search whose very first work charge fails is partial too (its only mux
 // was never searched).
 TEST(Satopt, WorkStarvedMuxSearchIsPartial) {
-  Fixture                f("satopt_work_starved");
-  const auto             dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_work_starved";
+  Fixture f("satopt_work_starved");
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_work_starved";
   livehd::satopt::Budget none;
   none.work = 0;
   livehd::satopt::Meter meter(none);
   meter.begin_stage(0);
-  const auto starved = livehd::satopt::optimize_muxes(f.g.get(),
-                                                      *livehd::satopt::registered_mux_prover(),
-                                                      dir,
-                                                      false,
-                                                      livehd::satopt::Profile::synthesis,
-                                                      &meter);
+  const auto starved
+      = livehd::satopt::optimize_muxes(f.g.get(), *livehd::satopt::registered_mux_prover(), dir, false, livehd::satopt::Profile::synthesis, &meter);
   EXPECT_FALSE(starved.complete);
   EXPECT_EQ(starved.proven, 0);
   const auto full = livehd::abc::satopt(f.g.get(), dir);
@@ -119,8 +115,8 @@ TEST(Satopt, WorkStarvedMuxSearchIsPartial) {
 // |x == 0) is all zero, so the mux reads a constant there. A second pass finds
 // nothing left to rewrite (the arm now reads the fact structurally).
 TEST(Satopt, MuxFactsRewriteTheArmInput) {
-  Fixture    f("satopt_rewrite_whole");
-  const auto dir   = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_rewrite";
+  Fixture f("satopt_rewrite_whole");
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_rewrite";
   const auto stats = livehd::abc::optimize_muxes(f.g.get(), dir);
   EXPECT_EQ(stats.muxes, 1);
   EXPECT_EQ(stats.arms, 1);
@@ -186,10 +182,10 @@ TEST(Satopt, ComplementRewriteIsIdempotent) {
   gu::set_color(inv, 1);
   gu::drop_drivers(f.mux.create_sink_pin(2));
   value.connect_sink(f.mux.create_sink_pin(2));
-  const auto out    = f.mux.create_driver_pin(0);
+  const auto out = f.mux.create_driver_pin(0);
   const auto before = livehd::satopt::Satopt_seeds{}.sample(out);
   ASSERT_TRUE(before.has_value());
-  const auto dir   = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_rewrite_complement";
+  const auto dir = std::string(std::getenv("TEST_TMPDIR")) + "/satopt_rewrite_complement";
   const auto first = livehd::abc::optimize_muxes(f.g.get(), dir);
   EXPECT_EQ(first.arms, 2);
   EXPECT_EQ(first.bits, 9);
@@ -234,7 +230,7 @@ TEST(Satopt, IndependentFreeInputsDoNotBecomeConstants) {
 
 TEST(Satopt, ComplementedArmsAreProven) {
   Fixture f("satopt_complement");
-  auto    inv = gu::create_typed_node(*f.g, Ntype_op::Not);
+  auto inv = gu::create_typed_node(*f.g, Ntype_op::Not);
   f.x.connect_sink(inv.create_sink_pin(0));
   auto value = inv.create_driver_pin(0);
   gu::set_ubits(value, 8);
@@ -259,12 +255,12 @@ namespace {
 // y = sel ? b : a over free 8-bit inputs, with sel = (x == 0). Arm facts are
 // planted by the caller.
 struct Mux_fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  hhds::Pin_class              x, a, b;
+  hhds::Pin_class x, a, b;
   explicit Mux_fixture(std::string_view name, bool signed_out = false) {
     auto io = lib.create_io(name);
-    int  pid = 1;
+    int pid = 1;
     for (const auto* n : {"x", "a", "b"}) {
       io->add_input(n, pid++);
       io->set_bits(n, 8);
@@ -297,7 +293,7 @@ struct Mux_fixture {
     return out;
   }
   hhds::Pin_class konst(int64_t v) { return gu::create_const(*g, *Dlop::create_integer(v)); }
-  int             count(Ntype_op kind) const {
+  int count(Ntype_op kind) const {
     int n = 0;
     for (const auto node : g->body().nodes()) {
       n += gu::type_op_of(node) == kind;
@@ -315,17 +311,17 @@ TEST(SatoptShared, LatchArmIsNotRebuilt) {
     GTEST_SKIP() << "no bit-level mux prover linked";
   }
   Mux_fixture f("shared_latch_arm");
-  auto        latch = gu::create_typed_node(*f.g, Ntype_op::Latch);
-  f.a.connect_sink(latch.create_sink_pin(3));  // din
+  auto latch = gu::create_typed_node(*f.g, Ntype_op::Latch);
+  f.a.connect_sink(latch.create_sink_pin(3));                            // din
   f.op(Ntype_op::Ror, {f.b}, 1).connect_sink(latch.create_sink_pin(4));  // enable
   auto q = latch.create_driver_pin(0);
   gu::set_ubits(q, 8);
   // Arm 1 (x != 0) is x AND 0: proven 0 when selected, and equal to arm 0's
   // bits nowhere -- the only candidate that touches the latch arm reads it.
   auto sel = f.op(Ntype_op::Ror, {f.x}, 1);
-  auto m   = gu::create_typed_node(*f.g, Ntype_op::Mux);
+  auto m = gu::create_typed_node(*f.g, Ntype_op::Mux);
   sel.connect_sink(m.create_sink_pin(0));
-  q.connect_sink(m.create_sink_pin(1));         // selected when x == 0
+  q.connect_sink(m.create_sink_pin(1));  // selected when x == 0
   f.op(Ntype_op::And, {f.x, f.konst(0)}, 8).connect_sink(m.create_sink_pin(2));
   auto y = m.create_driver_pin(0);
   gu::set_ubits(y, 8);
@@ -341,10 +337,10 @@ TEST(SatoptShared, SignedMuxArmKeepsItsValue) {
     GTEST_SKIP() << "no bit-level mux prover linked";
   }
   Mux_fixture f("shared_signed_arm", true);
-  auto        sel = f.op(Ntype_op::Ror, {f.x}, 1);
+  auto sel = f.op(Ntype_op::Ror, {f.x}, 1);
   // arm1 (x != 0): a mix of a proven-zero low bit and free high bits.
   auto low_zero = f.op(Ntype_op::And, {f.a, f.konst(0xfe)}, 8, true);
-  auto m        = gu::create_typed_node(*f.g, Ntype_op::Mux);
+  auto m = gu::create_typed_node(*f.g, Ntype_op::Mux);
   sel.connect_sink(m.create_sink_pin(0));
   f.b.connect_sink(m.create_sink_pin(1));
   low_zero.connect_sink(m.create_sink_pin(2));
@@ -354,7 +350,7 @@ TEST(SatoptShared, SignedMuxArmKeepsItsValue) {
   const auto before = livehd::satopt::Satopt_seeds{}.sample(y);
   livehd::satopt::optimize_muxes(f.g.get(), *prover(), {}, true, livehd::satopt::Profile::shared);
   const auto arm = m.create_sink_pin(2).get_driver_pin();
-  ASSERT_TRUE(arm != low_zero);  // bit 0 is proven 0 when the arm is selected
+  ASSERT_TRUE(arm != low_zero);                                      // bit 0 is proven 0 when the arm is selected
   EXPECT_EQ(gu::type_op_of(arm.get_master_node()), Ntype_op::Sext);  // read back as a signed value
   EXPECT_FALSE(gu::is_unsign(arm));
   const auto after = livehd::satopt::Satopt_seeds{}.sample(y);
@@ -374,20 +370,20 @@ TEST(SatoptShared, FoldableHotmuxNeedsExclusiveControls) {
   for (const bool exclusive : {false, true}) {
     Mux_fixture f(exclusive ? "shared_fold_exclusive" : "shared_fold_overlap");
     // c0 = x[0], c1 = exclusive ? !x[0] : x[1]; arm_i = a AND (c_i ? 0 : -1).
-    auto x0  = gu::create_get_mask(*f.g, f.x, 0, 1);
-    auto p0  = x0.create_driver_pin(0);
+    auto x0 = gu::create_get_mask(*f.g, f.x, 0, 1);
+    auto p0 = x0.create_driver_pin(0);
     gu::set_ubits(p0, 1);
     hhds::Pin_class p1;
     if (exclusive) {
       p1 = f.op(Ntype_op::EQ, {p0, f.konst(0)}, 1);  // !x[0] (Not is a bitwise complement)
     } else {
       auto x1 = gu::create_get_mask(*f.g, f.x, 1, 2);
-      p1      = x1.create_driver_pin(0);
+      p1 = x1.create_driver_pin(0);
       gu::set_ubits(p1, 1);
     }
     // Arm values that are 0 whenever their control is 1: a AND (0 - !c).
     const auto zero_when = [&](const hhds::Pin_class& c) {
-      auto nc   = f.op(Ntype_op::Not, {c}, 1);
+      auto nc = f.op(Ntype_op::Not, {c}, 1);
       auto wide = gu::create_typed_node(*f.g, Ntype_op::Sext);
       nc.connect_sink(wide.create_sink_pin(0));
       f.konst(1).connect_sink(wide.create_sink_pin(1));
@@ -416,8 +412,8 @@ TEST(SatoptShared, SecondRunIsANoOp) {
     GTEST_SKIP() << "no bit-level mux prover linked";
   }
   Mux_fixture f("shared_idempotent");
-  auto        sel = f.op(Ntype_op::Ror, {f.x}, 1);
-  auto        m   = gu::create_typed_node(*f.g, Ntype_op::Mux);
+  auto sel = f.op(Ntype_op::Ror, {f.x}, 1);
+  auto m = gu::create_typed_node(*f.g, Ntype_op::Mux);
   sel.connect_sink(m.create_sink_pin(0));
   f.x.connect_sink(m.create_sink_pin(1));  // selected only when x == 0: always 0 then
   f.b.connect_sink(m.create_sink_pin(2));

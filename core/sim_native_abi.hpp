@@ -14,17 +14,20 @@ struct Native_array_layout {
   uint32_t bits;
   uint64_t entries;
   uint32_t storage_bits;
-  bool     packed;
+  bool packed;
 
   constexpr Native_array_layout(uint32_t width, uint64_t depth)
-      : bits(std::max(width, 1U)),
-        entries(std::max<uint64_t>(depth, 1)),
-        storage_bits(bits <= 8 ? 8 : bits <= 16 ? 16 : bits <= 32 ? 32 : ((bits + 63) / 64) * 64),
-        packed(storage_bits != bits && entries <= 128 / bits) {}
+      : bits(std::max(width, 1U))
+      , entries(std::max<uint64_t>(depth, 1))
+      , storage_bits(bits <= 8    ? 8
+                     : bits <= 16 ? 16
+                     : bits <= 32 ? 32
+                                  : ((bits + 63) / 64) * 64)
+      , packed(storage_bits != bits && entries <= 128 / bits) {}
 
   constexpr uint32_t stride_bits() const { return packed ? bits : storage_bits; }
   constexpr uint64_t bit_offset(uint64_t entry) const { return entry * stride_bits(); }
-  constexpr size_t   words() const { return (bit_offset(entries) + 63) / 64; }
+  constexpr size_t words() const { return (bit_offset(entries) + 63) / 64; }
 };
 
 // Native, same-target object ABI. Only the descriptor is exported. Its entry
@@ -36,11 +39,11 @@ struct Native_initial_word {
   uint64_t value;
 };
 struct Native_state_image {
-  uint64_t                   abi;
-  uint64_t                   words;
-  uint64_t                   public_words;
-  uint64_t                   initial_count;
+  uint64_t abi;
+  uint64_t words;
+  uint64_t public_words;
+  uint64_t initial_count;
   const Native_initial_word* initial;
-  Native_function            entry;
+  Native_function entry;
 };
 }  // namespace livehd::sim

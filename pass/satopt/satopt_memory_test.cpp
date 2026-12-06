@@ -8,26 +8,26 @@
 namespace gu = livehd::graph_util;
 namespace {
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             mem;
-  hhds::Pin_class              c(int v) { return gu::create_const(*g, *Dlop::create_integer(v)); }
-  hhds::Pin_class              input(std::string_view name, int width) {
+  hhds::Node_class mem;
+  hhds::Pin_class c(int v) { return gu::create_const(*g, *Dlop::create_integer(v)); }
+  hhds::Pin_class input(std::string_view name, int width) {
     auto p = g->get_input_pin(name);
     gu::set_ubits(p, width);
     return p;
   }
   void wire(int port, int field, hhds::Pin_class p) { p.connect_sink(mem.create_sink_pin(port * 16 + field)); }
   Fixture(std::string_view name, bool exclusive = true) {
-    auto io  = lib.create_io(name);
-    int  pid = 1;
+    auto io = lib.create_io(name);
+    int pid = 1;
     for (const auto& n : {"clk", "sel", "a", "b", "r", "d0", "d1"}) {
       io->add_input(n, pid++);
       io->set_bits(n, n == std::string_view("clk") || n == std::string_view("sel") ? 1 : 8);
     }
     io->add_output("y", pid);
     io->set_bits("y", 8);
-    g        = io->create_graph();
+    g = io->create_graph();
     auto clk = input("clk", 1), s = input("sel", 1);
     auto inv = gu::create_typed_node(*g, Ntype_op::Not);
     s.connect_sink(inv.create_sink_pin(0));
@@ -61,7 +61,7 @@ struct Fixture {
 }  // namespace
 TEST(SatoptMemory, ExclusiveWritesMerge) {
   Fixture f("satopt_mem_exclusive");
-  auto    r = livehd::satopt::optimize_memories({f.g});
+  auto r = livehd::satopt::optimize_memories({f.g});
   EXPECT_EQ(r.merged_writes, 1);
   for (const auto n : f.g->body().nodes()) {
     if (gu::type_op_of(n) == Ntype_op::Memory) {
@@ -77,7 +77,7 @@ TEST(SatoptMemory, ExclusiveWritesMerge) {
 }
 TEST(SatoptMemory, PossibleCollisionKeepsPriority) {
   Fixture f("satopt_mem_collision", false);
-  auto    r = livehd::satopt::optimize_memories({f.g});
+  auto r = livehd::satopt::optimize_memories({f.g});
   EXPECT_EQ(r.merged_writes, 0);
   for (const auto& [name, pairs] : r.independent) {
     (void)name;
@@ -101,7 +101,7 @@ TEST(SatoptMemory, DistinctAddressesClearOnlyUnreachableCollision) {
   }
 }
 TEST(SatoptMemory, MemoryDoutsAreIndependentFreeWords) {
-  Fixture                f("satopt_mem_free");
+  Fixture f("satopt_mem_free");
   livehd::formal::Prover normal(f.g.get());
   EXPECT_EQ(normal.is_false(f.mem.create_driver_pin(2)).verdict, livehd::formal::Verdict::Undecided);
   livehd::formal::Prover proof(f.g.get(), {.memory_as_symbols = true, .reject_unknown_constants = true});
@@ -109,17 +109,17 @@ TEST(SatoptMemory, MemoryDoutsAreIndependentFreeWords) {
 }
 
 TEST(SatoptMemory, ExclusiveWriteRewriteIsEquivalent) {
-  Fixture            f("satopt_mem_lec");
+  Fixture f("satopt_mem_lec");
   hhds::GraphLibrary copy;
   ASSERT_TRUE(copy.copy_from(f.lib, f.g->get_name()));
-  auto impl   = copy.find_io(f.g->get_name())->get_graph();
+  auto impl = copy.find_io(f.g->get_name())->get_graph();
   auto result = livehd::satopt::optimize_memories({impl});
   ASSERT_EQ(result.merged_writes, 1);
   livehd::lec::Lec_options opts;
-  opts.engine      = "ind";
-  opts.work_budget     = 20;
+  opts.engine = "ind";
+  opts.work_budget = 20;
   opts.min_work = 1;
-  auto proof       = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
+  auto proof = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
   EXPECT_EQ(proof.verdict, livehd::lec::Verdict::Proven) << proof.detail << " " << proof.witness;
 }
 
@@ -148,14 +148,14 @@ static void exclusive_reads(bool sync) {
   output.connect_sink(f.g->get_output_pin("y2"));
   hhds::GraphLibrary copy;
   ASSERT_TRUE(copy.copy_from(f.lib, f.g->get_name()));
-  auto impl   = copy.find_io(f.g->get_name())->get_graph();
+  auto impl = copy.find_io(f.g->get_name())->get_graph();
   auto result = livehd::satopt::optimize_memories({impl});
   ASSERT_EQ(result.merged_reads, 1);
   livehd::lec::Lec_options opts;
-  opts.engine      = "ind";
-  opts.work_budget     = 20;
+  opts.engine = "ind";
+  opts.work_budget = 20;
   opts.min_work = 1;
-  auto proof       = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
+  auto proof = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
   EXPECT_EQ(proof.verdict, livehd::lec::Verdict::Proven) << proof.detail << " " << proof.witness;
 }
 
@@ -174,7 +174,7 @@ TEST(SatoptMemory, DisabledReadForwardingRemainsObservable) {
 
 TEST(SatoptMemory, AddressProofUsesUnsignedTruncation) {
   Fixture f("satopt_address_width", false);
-  auto    narrow = f.input("sel", 1);
+  auto narrow = f.input("sel", 1);
   gu::set_sbits(narrow, 1);
   livehd::formal::Prover proof(f.g.get());
   // Signed one-bit -1 still denotes memory address 1 after zero extension.
@@ -189,14 +189,14 @@ TEST(SatoptMemory, NarrowWriteDataIsZeroExtended) {
   f.wire(0, 3, f.c(3));
   hhds::GraphLibrary copy;
   ASSERT_TRUE(copy.copy_from(f.lib, f.g->get_name()));
-  auto impl   = copy.find_io(f.g->get_name())->get_graph();
+  auto impl = copy.find_io(f.g->get_name())->get_graph();
   auto result = livehd::satopt::optimize_memories({impl});
   ASSERT_EQ(result.merged_writes, 1);
   livehd::lec::Lec_options opts;
-  opts.engine      = "ind";
-  opts.work_budget     = 20;
+  opts.engine = "ind";
+  opts.work_budget = 20;
   opts.min_work = 1;
-  auto proof       = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
+  auto proof = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
   EXPECT_EQ(proof.verdict, livehd::lec::Verdict::Proven) << proof.detail << " " << proof.witness;
 }
 // P7: a constant address literal with '?' bits is ONE literal. Compressing a
@@ -204,7 +204,7 @@ TEST(SatoptMemory, NarrowWriteDataIsZeroExtended) {
 // two would resolve independently). The seed sampler already refuses a '?'
 // address, so the memory stays as-is; this pins that guard.
 TEST(SatoptMemory, UnknownConstantAddressIsNotSplit) {
-  Fixture    f("satopt_mem_unknown_addr", false);
+  Fixture f("satopt_mem_unknown_addr", false);
   const auto lit = gu::create_const(*f.g, *Dlop::from_pyrope("0ub0?"));
   for (int block : {0, 1, 2}) {
     gu::drop_drivers(f.mem.create_sink_pin(block * 16));

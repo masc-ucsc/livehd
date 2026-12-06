@@ -17,7 +17,7 @@ Prects_library prects_library(const std::string& library, const std::string& con
 
 Prects_library prects_library(const liberty::Cell_library& library, const std::string& control_ports) {
   Prects_library result;
-  const auto     parse = [](std::string text, auto& names) {
+  const auto parse = [](std::string text, auto& names) {
     std::replace(text.begin(), text.end(), ',', ' ');
     std::istringstream input(text);
     for (std::string name; input >> name;) {
@@ -26,7 +26,7 @@ Prects_library prects_library(const liberty::Cell_library& library, const std::s
   };
   parse(control_ports, result.ports);
   result.override_controls = !control_ports.empty();
-  auto state               = library.dffs;
+  auto state = library.dffs;
   for (const auto& cell : library.async_dffs) {
     state.push_back(cell);
   }
@@ -74,24 +74,23 @@ Prects_library prects_library(const liberty::Cell_library& library, const std::s
   return result;
 }
 
-Prects_networks prects_networks(const physical::Technology& tech, const physical::Floorplan& fp, const Prects_library& roles,
-                                const timing::Feedback& timing) {
+Prects_networks prects_networks(const physical::Technology& tech, const physical::Floorplan& fp, const Prects_library& roles, const timing::Feedback& timing) {
   Prects_networks result;
   result.ignored.resize(fp.nets.size());
   struct Instance_roles {
-    const physical::Macro*       master   = nullptr;
+    const physical::Macro* master = nullptr;
     const std::set<std::string>* controls = nullptr;
-    const std::set<std::string>* clocks   = nullptr;
-    const std::set<std::string>* resets   = nullptr;
+    const std::set<std::string>* clocks = nullptr;
+    const std::set<std::string>* resets = nullptr;
   };
   // All referenced names and role sets remain owned by the immutable inputs.
   // Resolve each library master once, then use one instance lookup per pin.
-  std::map<std::string_view, Instance_roles>                  master_roles;
+  std::map<std::string_view, Instance_roles> master_roles;
   absl::flat_hash_map<std::string_view, const Instance_roles*> instances;
   instances.reserve(fp.components.size());
   for (const auto& c : fp.components) {
     auto [it, inserted] = master_roles.try_emplace(c.macro);
-    auto& info          = it->second;
+    auto& info = it->second;
     if (inserted) {
       if (auto m = tech.macros.find(c.macro); m != tech.macros.end()) {
         info.master = &m->second;
@@ -101,8 +100,8 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
         return found == map.end() ? nullptr : &found->second;
       };
       info.controls = lookup(roles.controls);
-      info.clocks   = lookup(roles.clocks);
-      info.resets   = lookup(roles.resets);
+      info.clocks = lookup(roles.clocks);
+      info.resets = lookup(roles.resets);
     }
     instances.emplace(c.name, &info);
   }
@@ -110,7 +109,7 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
   // duplicates the whole design's labels at the final RC memory peak.
   // Preseed the queried identities, then retain their first connection just as
   // the full index did, including aliases with the same physical label.
-  const auto                              unbound = fp.nets.size();
+  const auto unbound = fp.nets.size();
   absl::flat_hash_map<std::string, size_t> pin_net;
   for (const auto& c : fp.components) {
     const auto links = roles.links.find(c.macro);
@@ -123,15 +122,15 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
     }
   }
   std::vector<std::vector<size_t>> adjacent(fp.nets.size());
-  std::vector<size_t>              pending, pending_clocks;
-  std::vector<bool>                clock_nets(fp.nets.size());
+  std::vector<size_t> pending, pending_clocks;
+  std::vector<bool> clock_nets(fp.nets.size());
   // Per net: the connections that carry a distribution role, the distribution-cell (link) pins among all of its
   // connections and among the role ones, and whether a named root (a control, clock or reset port or pin) rather than
   // a cell's pin role put the net here.
   std::vector<uint32_t> role_pins(fp.nets.size()), link_pins(fp.nets.size()), role_link_pins(fp.nets.size());
-  std::vector<bool>     named(fp.nets.size());
-  bool                  in_connection = false, counted = false, link_pin = false;
-  const auto            role          = [&](size_t n) {
+  std::vector<bool> named(fp.nets.size());
+  bool in_connection = false, counted = false, link_pin = false;
+  const auto role = [&](size_t n) {
     if (in_connection && !counted) {
       counted = true;
       ++role_pins[n];
@@ -142,13 +141,14 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
   if (!roles.published_clock_drivers.empty()) {
     owned.reserve(fp.nets.size());
     for (const auto& net : fp.nets) {
-      owned.push_back(std::ranges::any_of(net.connections, [&](const auto& pin) {
-        return roles.published_clock_drivers.contains(Pin_label(pin.instance, pin.pin));
-      }));
+      owned.push_back(
+          std::ranges::any_of(net.connections, [&](const auto& pin) { return roles.published_clock_drivers.contains(Pin_label(pin.instance, pin.pin)); }));
     }
   }
   const auto mark_clock = [&](size_t n) {
-    if (!owned.empty() && !owned[n]) return;
+    if (!owned.empty() && !owned[n]) {
+      return;
+    }
     role(n);
     if (!clock_nets[n]) {
       clock_nets[n] = true;
@@ -183,9 +183,8 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
   const Name_set reset_pin_names = view(roles.reset_pins), clock_pin_names = view(roles.clock_pins), pin_names = view(roles.pins);
   // A ranking names every pin it knows as "instance:pin" (a terminal by its bare name): the pins a clock reaches are collected
   // once, instead of a string search over all its labels for every connection.
-  const bool     ranked_clocks
-      = timing.ranking() && timing.ranking()->layout && timing.ranking()->layout->labels.size() == timing.ranking()->values.size();
-  Name_set   clock_labels;
+  const bool ranked_clocks = timing.ranking() && timing.ranking()->layout && timing.ranking()->layout->labels.size() == timing.ranking()->values.size();
+  Name_set clock_labels;
   if (ranked_clocks) {
     const auto& labels = timing.ranking()->layout->labels;
     for (size_t i = 0; i < labels.size(); ++i) {
@@ -194,7 +193,7 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
       }
     }
   }
-  std::string    conn_label, conn_slashed;  // "instance:pin" or the bare terminal name; "instance/pin"
+  std::string conn_label, conn_slashed;  // "instance:pin" or the bare terminal name; "instance/pin"
   for (size_t n = 0; n < fp.nets.size(); ++n) {
     for (const auto& c : fp.nets[n].connections) {
       const bool terminal = c.instance == "PIN";
@@ -212,8 +211,8 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
         entry->second = n;
       }
       in_connection = true;
-      counted       = false;
-      link_pin      = entry != pin_net.end();
+      counted = false;
+      link_pin = entry != pin_net.end();
       link_pins[n] += link_pin;
       if (!roles.reset_is_data
           && ((terminal && roles.reset_ports.contains(c.pin))
@@ -234,8 +233,7 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
       // pin_rank reads "instance:pin", and "instance/pin" only when the first spelling is not in the ranking at all.
       const bool sta_clock = !ranked_clocks ? timing.is_clock_pin(c.instance, c.pin)
                                             : clock_labels.contains(conn_label)
-                                                  || (!terminal && clock_labels.contains(conn_slashed)
-                                                      && timing.ranking()->find(conn_label) == nullptr);
+                                                  || (!terminal && clock_labels.contains(conn_slashed) && timing.ranking()->find(conn_label) == nullptr);
       if (sta_clock) {
         mark_clock(n);
         if (!roles.override_controls) {
@@ -255,10 +253,9 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
         named[n] = named[n] || sta_clock;
         continue;
       }
-      const auto& info    = *instance->second;
-      const auto  matches = [&](const std::set<std::string>* pins) {
-        return pins && (pins->contains(c.pin) || pins->contains(c.pin.substr(0, c.pin.find('['))));
-      };
+      const auto& info = *instance->second;
+      const auto matches
+          = [&](const std::set<std::string>* pins) { return pins && (pins->contains(c.pin) || pins->contains(c.pin.substr(0, c.pin.find('[')))); };
       named[n] = named[n] || (sta_clock && !matches(info.clocks));
       if (matches(info.clocks)) {
         mark_clock(n);
@@ -276,8 +273,7 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
       }
       // A flop's asynchronous reset pins are in `controls` as well as `resets`: as data they stay out of both.
       const auto reset_pin = [&] { return info.resets && (info.resets->contains(c.pin) || info.resets->contains(c.pin.substr(0, c.pin.find('[')))); };
-      if ((!roles.override_controls && matches(info.controls) && !(roles.reset_is_data && reset_pin()))
-          || (!roles.reset_is_data && matches(info.resets))) {
+      if ((!roles.override_controls && matches(info.controls) && !(roles.reset_is_data && reset_pin())) || (!roles.reset_is_data && matches(info.resets))) {
         // An excluded reset stays a false path whatever else it feeds (the pre-pcrs policy): only clock evidence
         // is weighed against the ordinary pins below.
         named[n] = named[n] || (!roles.reset_is_data && matches(info.resets));
@@ -318,20 +314,20 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
   {
     std::vector<int> group(fp.nets.size(), -1);
     std::vector<size_t> members;
-    std::vector<bool>   data(fp.nets.size());
+    std::vector<bool> data(fp.nets.size());
     for (size_t seed : pending) {
       if (group[seed] >= 0) {
         continue;
       }
       members.assign(1, seed);
-      group[seed]     = static_cast<int>(seed);
-      bool   has_name = false;
+      group[seed] = static_cast<int>(seed);
+      bool has_name = false;
       size_t roles_n = 0, ordinary = 0;
       for (size_t p = 0; p < members.size(); ++p) {
-        const size_t n  = members[p];
-        has_name        = has_name || named[n];
-        roles_n        += role_pins[n];
-        ordinary       += fp.nets[n].connections.size() + role_link_pins[n] - role_pins[n] - link_pins[n];
+        const size_t n = members[p];
+        has_name = has_name || named[n];
+        roles_n += role_pins[n];
+        ordinary += fp.nets[n].connections.size() + role_link_pins[n] - role_pins[n] - link_pins[n];
         for (size_t next : adjacent[n]) {
           if (group[next] < 0 && result.ignored[next]) {
             group[next] = static_cast<int>(seed);
@@ -351,7 +347,7 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
           result.demoted_clock_nets.emplace_back(std::string(fp.nets[n].name), fp.nets[n].connections.size());
         }
         result.ignored[n] = false;
-        clock_nets[n]     = false;
+        clock_nets[n] = false;
       }
       return data[n];
     });

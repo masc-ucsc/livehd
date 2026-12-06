@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass_aegraph.hpp"
 
 #include <algorithm>
@@ -27,16 +27,12 @@ void Pass_aegraph::setup() {
   // (an operation reading Or(Shl(H,k),L) runs on the H parts), the post region passes, and the library-wide
   // loop-invariant hoist (a compact loop body's iteration-invariant computations move to every loop instance's
   // parent through a `__hoist<k>` body input). A step that has to be switched off for some LGraph is a bug in it.
-  m1.add_label_optional("after_bitwidth",
-                        "INTERNAL set by the kernel for a run that follows pass.bitwidth: every cell the engine creates is stamped",
-                        "false");
+  m1.add_label_optional("after_bitwidth", "INTERNAL set by the kernel for a run that follows pass.bitwidth: every cell the engine creates is stamped", "false");
   m1.add_label_optional("stats", "INTERNAL set by the kernel from lhd.stats: emit one cprop-summary diagnostic per graph", "false");
 
   // The rewrite-rule runtime (compile.aegraph.*). The rule names are in the table of
   // pass/aegraph/README.md; a list joins several names with '+' (a comma would split the --set list).
-  m1.add_label_optional("rules_disable",
-                        "rule names (or group:NAME) to turn off, joined with '+', e.g. flatten+group:mux; empty = all rules on",
-                        "");
+  m1.add_label_optional("rules_disable", "rule names (or group:NAME) to turn off, joined with '+', e.g. flatten+group:mux; empty = all rules on", "");
   m1.add_label_optional("rules_only", "keep only these rules (same syntax as rules_disable); empty = every rule", "");
   m1.add_label_optional("max_rewrites",
                         "debug bisection: stop applying rules after N rewrites, counted per graph in forward-walk order (0 = no "
@@ -53,9 +49,7 @@ void Pass_aegraph::setup() {
   m1.add_label_optional("matches_limit", "alt-rule results unioned per e-node", "5");
   m1.add_label_optional("eclass_limit", "members of one e-class (the size of a union)", "5");
   m1.add_label_optional("extractor_fuel", "cost saturation of the extractor, in units of 1024 (a tie keeps the original)", "500");
-  m1.add_label_optional("edge_budget",
-                        "rule work (operands scanned) allowed per input edge of a graph; 0 = unlimited. Keeps the pass O(V+E)",
-                        "32");
+  m1.add_label_optional("edge_budget", "rule work (operands scanned) allowed per input edge of a graph; 0 = unlimited. Keeps the pass O(V+E)", "32");
   m1.add_label_optional("cost",
                         "synth|sim|auto: the extraction cost profile (pass/aegraph/cost/<name>.cost). synth: gates, width-aware, "
                         "wiring free. sim: instructions of the LLVM-emitted simulator, word-quantized. auto (default): sim under "
@@ -91,7 +85,7 @@ absl::flat_hash_set<hhds::Gid> lifted_loop_bodies(const std::vector<std::shared_
 // The engine options of one graph: the accumulation guard is a rolled-loop rule (a lifted loop body) that only runs
 // where bitwidth follows and sizes the new cells (the pre-bitwidth slot, Cprop's low_lanes).
 livehd::aegraph::Options graph_options(livehd::aegraph::Options options, bool loop_body, bool before_bitwidth) {
-  options.guard_scope  = loop_body;
+  options.guard_scope = loop_body;
   options.unstamped_ok = before_bitwidth;
   return options;
 }
@@ -101,9 +95,9 @@ livehd::aegraph::Options graph_options(livehd::aegraph::Options options, bool lo
 namespace livehd::aegraph {
 Stats fold_with(Cprop& cp, const std::shared_ptr<hhds::Graph>& g) {
   Options options;
-  options.preflight    = !cp.low_lanes();
+  options.preflight = !cp.low_lanes();
   options.unstamped_ok = cp.low_lanes();
-  options.guard_scope  = cp.has_guard_scope();
+  options.guard_scope = cp.has_guard_scope();
   return optimize_body(cp, g, options);
 }
 
@@ -127,25 +121,15 @@ void Pass_aegraph::optimize(Eprp_var& var) {
   // Every caller of this method runs pass.bitwidth afterwards (the compile slots, the state-sweep rounds, the
   // memory-module lowering), so the steps that mint cells bitwidth sizes (low-lane narrowing, the accumulation
   // guard) always run.
-  const auto   low_lanes   = true;
-  const auto   loop_bodies = lifted_loop_bodies(var.graphs);
-  const auto   want_stats  = var.get("stats", "false") == "true" || livehd::diag::enabled("pass.aegraph", "aegraph-rule")
-                             || livehd::diag::enabled("pass.aegraph", "aegraph-bit-lanes")
-                             || livehd::diag::enabled("pass.aegraph", "cprop-summary");
-  const bool   after_bw    = var.get("after_bitwidth", "false") == "true";
-  auto         options     = livehd::aegraph::make_options(var.get("rules_disable", ""),
-                                                       var.get("rules_only", ""),
-                                                       var.get("max_rewrites", "0"),
-                                                       var.get("bisect_graph", ""),
-                                                       var.get("explain", ""),
-                                                       var.get("check", ""),
-                                                       var.get("rewrite_depth", "5"),
-                                                       var.get("matches_limit", "5"),
-                                                       var.get("eclass_limit", "5"),
-                                                       var.get("extractor_fuel", "500"),
-                                                       var.get("edge_budget", "32"),
-                                                       var.get("cost", "auto"),
-                                                       var.get("choices", "off"));
+  const auto low_lanes = true;
+  const auto loop_bodies = lifted_loop_bodies(var.graphs);
+  const auto want_stats = var.get("stats", "false") == "true" || livehd::diag::enabled("pass.aegraph", "aegraph-rule")
+                          || livehd::diag::enabled("pass.aegraph", "aegraph-bit-lanes") || livehd::diag::enabled("pass.aegraph", "cprop-summary");
+  const bool after_bw = var.get("after_bitwidth", "false") == "true";
+  auto options = livehd::aegraph::make_options(var.get("rules_disable", ""), var.get("rules_only", ""), var.get("max_rewrites", "0"),
+                                               var.get("bisect_graph", ""), var.get("explain", ""), var.get("check", ""), var.get("rewrite_depth", "5"),
+                                               var.get("matches_limit", "5"), var.get("eclass_limit", "5"), var.get("extractor_fuel", "500"),
+                                               var.get("edge_budget", "32"), var.get("cost", "auto"), var.get("choices", "off"));
   // After pass.bitwidth every rule runs again (the bit rules now see the stamped state widths, and the generic ones
   // fold what the first run exposed and what bitwidth, legalize and enableopt built), and every cell the engine
   // creates carries a width stamp: bitwidth's sizes are what the rest of the flow reads.
@@ -157,9 +141,9 @@ void Pass_aegraph::optimize(Eprp_var& var) {
   // One graph: the e-graph engine, then the classic post steps over what it
   // elaborated. Graph bodies are independent, so the per-body work fans out
   // publication order is untouched.
-  std::mutex                 stats_mutex;
-  livehd::aegraph::Stats     total;
-  std::pair<size_t, size_t>  bit_lanes{0, 0};  // vectorize_bit_lanes: word writes, 1-bit lanes replaced
+  std::mutex stats_mutex;
+  livehd::aegraph::Stats total;
+  std::pair<size_t, size_t> bit_lanes{0, 0};  // vectorize_bit_lanes: word writes, 1-bit lanes replaced
   const auto one = [&](Cprop& cp, size_t index) {
     const auto& g = var.graphs[index];
     if (!g) {
@@ -168,17 +152,17 @@ void Pass_aegraph::optimize(Eprp_var& var) {
     cp.set_guard_scope(loop_bodies.contains(g->get_gid()) ? Cprop::whole_graph() : Cprop::Node_scope{});
     const auto name = g->get_io() ? std::string{g->get_io()->get_name()} : std::string{};
     livehd::aegraph_profile::Invocation profile(name);
-    livehd::cprop_summary::Probe        probe(*g, want_stats);
-    const auto                          per_graph = graph_options(options, loop_bodies.contains(g->get_gid()), low_lanes);
-    const auto                          lanes0    = cp.bit_lane_counts();
-    const auto                          stats     = livehd::aegraph::optimize_body(cp, g, per_graph);
-    const auto                          lanes1    = cp.bit_lane_counts();
+    livehd::cprop_summary::Probe probe(*g, want_stats);
+    const auto per_graph = graph_options(options, loop_bodies.contains(g->get_gid()), low_lanes);
+    const auto lanes0 = cp.bit_lane_counts();
+    const auto stats = livehd::aegraph::optimize_body(cp, g, per_graph);
+    const auto lanes1 = cp.bit_lane_counts();
     if (want_stats) {
       records[index] = probe.finish(*g, name, stats.rules_fired, stats.aeg_bytes, stats.aeg_cap_bytes);
     }
     const std::lock_guard<std::mutex> lock(stats_mutex);
     total += stats;
-    bit_lanes.first  += lanes1.first - lanes0.first;
+    bit_lanes.first += lanes1.first - lanes0.first;
     bit_lanes.second += lanes1.second - lanes0.second;
   };
   const auto report = [&] {
@@ -225,26 +209,12 @@ void Pass_aegraph::optimize(Eprp_var& var) {
     std::printf(
         "[pass.aegraph] graphs=%zu nodes_in=%zu nodes_out=%zu pure=%zu skeleton=%zu opaque=%zu classes=%zu cse=%zu const=%zu "
         "forward=%zu rewritten=%zu rules=%zu unions=%zu kept=%zu dead=%zu consts_created=%zu\n",
-        var.graphs.size(),
-        total.nodes_in,
-        total.nodes_out,
-        total.pure,
-        total.skeleton,
-        total.opaque,
-        total.classes,
-        total.cse_merged,
-        total.const_folded,
-        total.forwarded,
-        total.rewritten,
-        total.rules_fired,
-        total.unions,
-        total.kept_twin,
-        total.dead_removed,
-        total.consts_created);
+        var.graphs.size(), total.nodes_in, total.nodes_out, total.pure, total.skeleton, total.opaque, total.classes, total.cse_merged, total.const_folded,
+        total.forwarded, total.rewritten, total.rules_fired, total.unions, total.kept_twin, total.dead_removed, total.consts_created);
   };
 
-  const auto hw      = std::max<size_t>(1, std::thread::hardware_concurrency());
-  const auto count   = var.graphs.size();
+  const auto hw = std::max<size_t>(1, std::thread::hardware_concurrency());
+  const auto count = var.graphs.size();
   // max_rewrites bisects in forward-walk order: one worker keeps the graph order.
   const auto workers = options.max_rewrites != 0 ? size_t{1} : std::min({count, hw, size_t{16}});
   livehd::parallel_for_each(count, workers, [&] { return [&, cp = Cprop{low_lanes}](size_t i) mutable { one(cp, i); }; });

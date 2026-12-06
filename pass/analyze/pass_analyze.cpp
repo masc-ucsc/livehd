@@ -22,9 +22,9 @@ bool parse_bool(std::string_view v) { return v != "false" && v != "0" && !v.empt
 // `checks=loops` runs exactly one. Empty keeps all three.
 livehd::analyze::Opts parse_opts(Eprp_var& var) {
   livehd::analyze::Opts o;
-  const std::string     checks{var.get("checks", "")};
+  const std::string checks{var.get("checks", "")};
   if (!checks.empty()) {
-    o.loops  = checks.find("loops") != std::string::npos;
+    o.loops = checks.find("loops") != std::string::npos;
     o.clocks = checks.find("clocks") != std::string::npos;
     o.colors = checks.find("colors") != std::string::npos;
   }
@@ -45,7 +45,7 @@ void Pass_analyze::setup() {
 }
 
 void Pass_analyze::analyze(Eprp_var& var) {
-  const auto opts   = parse_opts(var);
+  const auto opts = parse_opts(var);
   const bool strict = parse_bool(var.get("strict", "false"));
 
   livehd::analyze::Report rep;
@@ -67,8 +67,8 @@ void Pass_analyze::analyze(Eprp_var& var) {
       kinds += livehd::analyze::to_string(k);
     }
     livehd::diag::outcome("pass.analyze", "analyze-loop", "progress")
-        .msg("`{}`: {} word-level cycle ({} of {} comb nodes), class {} — representative node `{}`{}", f.def,
-             f.real ? "REAL" : "FALSE", f.n_on_cycle, f.n_comb, kinds, f.node,
+        .msg("`{}`: {} word-level cycle ({} of {} comb nodes), class {} — representative node `{}`{}", f.def, f.real ? "REAL" : "FALSE", f.n_on_cycle, f.n_comb,
+             kinds, f.node,
              f.real ? " (an event-driven simulator would iterate this)"
                     : " (it dissolves once a Memory read / Sub call is treated as a boundary: the SINGLE-PASS "
                       "schedule is what cannot order it)")
@@ -83,10 +83,8 @@ void Pass_analyze::analyze(Eprp_var& var) {
   }
   for (const auto& f : rep.clocks) {
     livehd::diag::outcome("pass.analyze", "analyze-clock", "progress")
-        .msg("`{}`: {} `{}` clock is {}{} (root `{}`, {} guard(s), chain depth {})", f.def, f.op, f.element,
-             livehd::analyze::to_string(f.kind),
-             livehd::analyze::sim_can_lower(f.kind) ? "" : " — inou.cgen.sim cannot lower this", f.root, f.n_guards,
-             f.chain_depth)
+        .msg("`{}`: {} `{}` clock is {}{} (root `{}`, {} guard(s), chain depth {})", f.def, f.op, f.element, livehd::analyze::to_string(f.kind),
+             livehd::analyze::sim_can_lower(f.kind) ? "" : " — inou.cgen.sim cannot lower this", f.root, f.n_guards, f.chain_depth)
         .attr("def", f.def)
         .attr("element", f.element)
         .attr("op", f.op)
@@ -99,8 +97,8 @@ void Pass_analyze::analyze(Eprp_var& var) {
   }
   for (const auto& f : rep.colors) {
     livehd::diag::outcome("pass.analyze", "analyze-color", "progress")
-        .msg("`{}`: Color_acyclic invariant `{}` broken — {} ({} partition(s) over {} node(s))", f.def,
-             livehd::analyze::to_string(f.defect), f.detail, f.n_parts, f.n_nodes)
+        .msg("`{}`: Color_acyclic invariant `{}` broken — {} ({} partition(s) over {} node(s))", f.def, livehd::analyze::to_string(f.defect), f.detail,
+             f.n_parts, f.n_nodes)
         .attr("def", f.def)
         .attr("defect", livehd::analyze::to_string(f.defect))
         .attr("detail", f.detail)
@@ -109,8 +107,8 @@ void Pass_analyze::analyze(Eprp_var& var) {
         .emit();
   }
   livehd::diag::outcome("pass.analyze", "analyze-summary", "progress")
-      .msg("{} definition(s), {} state element(s): {} loop finding(s), {} clock finding(s), {} color finding(s)",
-           rep.n_defs, rep.n_state_elements, rep.loops.size(), rep.clocks.size(), rep.colors.size())
+      .msg("{} definition(s), {} state element(s): {} loop finding(s), {} clock finding(s), {} color finding(s)", rep.n_defs, rep.n_state_elements,
+           rep.loops.size(), rep.clocks.size(), rep.colors.size())
       .attr("defs", std::to_string(rep.n_defs))
       .attr("state_elements", std::to_string(rep.n_state_elements))
       .attr("loop_findings", std::to_string(rep.loops.size()))

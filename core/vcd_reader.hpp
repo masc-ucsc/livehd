@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 // vcd_reader.hpp
 #pragma once
 
@@ -24,7 +26,7 @@ public:
   void process();
 
   [[nodiscard]] const std::string& get_filename() const { return filename_; }
-  void                             set_timescale(double ts) { timescale_ = ts; }
+  void set_timescale(double ts) { timescale_ = ts; }
 
 protected:
   // Called for every value change:
@@ -33,31 +35,31 @@ protected:
   //   value:    '0','1','x','z',...
   virtual void on_value(const std::string& hier_name, std::string_view value) = 0;
 
-  size_t      n_buckets_;       // number of time buckets
-  size_t      max_timestamp_;   // found by scanning the file
-  size_t      num_vcd_cycles_;  // number of distinct timestamps seen
-  double      timescale_;       // parsed from `$timescale`
-  size_t      timestamp_;       // current timestamp during parse
+  size_t n_buckets_;       // number of time buckets
+  size_t max_timestamp_;   // found by scanning the file
+  size_t num_vcd_cycles_;  // number of distinct timestamps seen
+  double timescale_;       // parsed from `$timescale`
+  size_t timestamp_;       // current timestamp during parse
   std::string filename_;
 
   // quantize the current timestamp into a bucket index
   [[nodiscard]] size_t get_current_bucket() const;
 
 private:
-  int                                                        map_fd_;
-  const char *                                               map_buffer_, *map_end_;
-  size_t                                                     map_size_;
-  std::vector<std::string>                                   scope_stack_;
-  absl::flat_hash_map<std::string, std::string>              id2hier_;
+  int map_fd_;
+  const char *map_buffer_, *map_end_;
+  size_t map_size_;
+  std::vector<std::string> scope_stack_;
+  absl::flat_hash_map<std::string, std::string> id2hier_;
   absl::node_hash_map<std::string, std::vector<std::string>> alias_map_;
 
   bool find_max_time();
   void parse();
 
-  const char*                              skip_command(const char* ptr) const;
-  const char*                              skip_word(const char* ptr) const;
+  const char* skip_command(const char* ptr) const;
+  const char* skip_word(const char* ptr) const;
   std::pair<const char*, std::string_view> parse_word(const char* ptr) const noexcept;
-  const char*                              parse_instruction(const char* ptr);
-  const char*                              parse_timestamp(const char* ptr);
-  const char*                              parse_sample(const char* ptr);
+  const char* parse_instruction(const char* ptr);
+  const char* parse_timestamp(const char* ptr);
+  const char* parse_sample(const char* ptr);
 };

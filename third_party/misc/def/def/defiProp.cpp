@@ -41,9 +41,9 @@ defiProp::defiProp(defrData* data) : defData(data) { Init(); }
 
 void defiProp::Init() {
   stringLength_ = 16;
-  stringData_   = (char*)malloc(16);
-  nameSize_     = 16;
-  propName_     = (char*)malloc(16);
+  stringData_ = (char*)malloc(16);
+  nameSize_ = 16;
+  propName_ = (char*)malloc(16);
   clear();
 }
 
@@ -65,13 +65,13 @@ void defiProp::setPropType(const char* typ, const char* string) {
 
 void defiProp::setRange(double left, double right) {
   hasRange_ = 1;
-  left_     = left;
-  right_    = right;
+  left_ = left;
+  right_ = right;
 }
 
 void defiProp::setNumber(double d) {
   hasNumber_ = 1;
-  d_         = d;
+  d_ = d;
 }
 
 void defiProp::setPropInteger() { dataType_ = 'I'; }
@@ -82,7 +82,7 @@ void defiProp::setPropString() { dataType_ = 'S'; }
 
 void defiProp::setPropNameMapString(const char* string) {
   int len;
-  dataType_         = 'N';
+  dataType_ = 'N';
   hasNameMapString_ = 1;
   if ((len = strlen(string) + 1) > stringLength_) {
     bumpSize(len);
@@ -117,15 +117,15 @@ double defiProp::right() const { return right_; }
 
 void defiProp::bumpSize(int size) {
   free(stringData_);
-  stringData_    = (char*)malloc(size);
-  stringLength_  = size;
+  stringData_ = (char*)malloc(size);
+  stringLength_ = size;
   *(stringData_) = '\0';
 }
 
 void defiProp::bumpName(int size) {
   free(propName_);
-  propName_    = (char*)malloc(size);
-  nameSize_    = size;
+  propName_ = (char*)malloc(size);
+  nameSize_ = size;
   *(propName_) = '\0';
 }
 
@@ -136,11 +136,11 @@ void defiProp::clear() {
   if (propName_) {
     *(propName_) = '\0';
   }
-  propType_         = 0;
-  hasRange_         = 0;
-  hasNumber_        = 0;
+  propType_ = 0;
+  hasRange_ = 0;
+  hasNumber_ = 0;
   hasNameMapString_ = 0;
-  dataType_         = 'B'; /* bogus */
+  dataType_ = 'B'; /* bogus */
   d_ = left_ = right_ = 0.0;
 }
 

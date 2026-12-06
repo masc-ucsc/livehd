@@ -32,7 +32,7 @@ void expect_equivalent(const Subject& g, const Map_result& mapped, const Match_l
 
 Subject random_subject(uint64_t seed, unsigned inputs, unsigned gates, unsigned outputs, bool xor_nodes) {
   std::mt19937_64 rng(seed);
-  Subject         g;
+  Subject g;
   g.xor_nodes = xor_nodes;
   std::vector<uint32_t> lits;
   for (unsigned i = 0; i < inputs; ++i) {
@@ -41,7 +41,7 @@ Subject random_subject(uint64_t seed, unsigned inputs, unsigned gates, unsigned 
   const auto pick = [&] {
     // Mostly recent signals, so the graph has depth, with any polarity.
     const auto span = std::min<size_t>(lits.size(), 12);
-    const auto at   = rng() % 4 == 0 ? rng() % lits.size() : lits.size() - 1 - rng() % span;
+    const auto at = rng() % 4 == 0 ? rng() % lits.size() : lits.size() - 1 - rng() % span;
     return lits[at] ^ static_cast<uint32_t>(rng() & 1U);
   };
   for (unsigned i = 0; i < gates; ++i) {
@@ -67,7 +67,7 @@ TEST(Mapper, MapsEveryTwoInputFunctionOfALutNetwork) {
   const auto lib = test::library_of(test::rich_library());
   for (uint64_t fn = 0; fn < 16; ++fn) {
     synth::Lnet net;
-    const auto  a = net.add_input("a"), b = net.add_input("b");
+    const auto a = net.add_input("a"), b = net.add_input("b");
     net.add_output(net.add_lut({a, b}, replicate(fn, 2)), "y");
     const auto g = subject_from_lnet(net, true);
     EXPECT_LE(g.nodes.size(), 4U) << fn;  // at most one gate
@@ -78,10 +78,10 @@ TEST(Mapper, MapsEveryTwoInputFunctionOfALutNetwork) {
 }
 
 TEST(Mapper, ExpandsWideLutsExactly) {
-  const auto      lib = test::library_of(test::rich_library());
+  const auto lib = test::library_of(test::rich_library());
   std::mt19937_64 rng(7);
   for (unsigned k = 3; k <= 8; ++k) {
-    synth::Lnet             net;
+    synth::Lnet net;
     std::vector<synth::Lid> in;
     for (unsigned i = 0; i < k; ++i) {
       in.push_back(net.add_input("i" + std::to_string(i)));
@@ -90,8 +90,8 @@ TEST(Mapper, ExpandsWideLutsExactly) {
     for (auto& word : table) {
       word = k < 6 ? replicate(rng(), k) : rng();
     }
-    const auto lut = k <= 6 ? net.add_lut(std::span<const synth::Lid>(in), table[0])
-                            : net.add_lut(std::span<const synth::Lid>(in), std::span<const uint64_t>(table));
+    const auto lut
+        = k <= 6 ? net.add_lut(std::span<const synth::Lid>(in), table[0]) : net.add_lut(std::span<const synth::Lid>(in), std::span<const uint64_t>(table));
     net.add_output(lut, "y");
     const auto g = subject_from_lnet(net, true);
     // The subject graph is the LUT: check it against the table on every assignment.
@@ -111,20 +111,20 @@ TEST(Mapper, RandomGraphsStayEquivalentInEveryLibrary) {
   const auto nand = test::library_of(test::nand_library());
   for (uint64_t seed = 1; seed <= 60; ++seed) {
     const unsigned inputs = 3 + seed % 9, gates = 10 + (seed * 37) % 240, outputs = 1 + seed % 5;
-    const auto     g = random_subject(seed, inputs, gates, outputs, true);
+    const auto g = random_subject(seed, inputs, gates, outputs, true);
     expect_equivalent(g, map(g, rich, {}), rich, seed);
     const auto lowered = random_subject(seed, inputs, gates, outputs, false);
     expect_equivalent(lowered, map(lowered, nand, {}), nand, seed);
     Map_options delay_only;
     delay_only.flow_rounds = delay_only.exact_rounds = 0;
-    delay_only.cut_limit                             = 3;
+    delay_only.cut_limit = 3;
     expect_equivalent(g, map(g, rich, delay_only), rich, seed);
   }
 }
 
 TEST(Mapper, TimesAnInverterAtTheBoundarySlew) {
   std::string why;
-  const auto  lib = shared_match_library("inou/prp/tests/abc/timing.lib", why);
+  const auto lib = shared_match_library("inou/prp/tests/abc/timing.lib", why);
   ASSERT_TRUE(lib) << why;
   Subject g;
   g.outputs.push_back(g.add_source() ^ 1U);
@@ -135,7 +135,7 @@ TEST(Mapper, TimesAnInverterAtTheBoundarySlew) {
            std::pair{20.0, 12.0}
   }) {
     options.input_slew_ps = {slew};
-    const auto mapped     = map(g, *lib, options);
+    const auto mapped = map(g, *lib, options);
     ASSERT_TRUE(mapped.ok) << mapped.reason;
     EXPECT_DOUBLE_EQ(mapped.stats.delay, delay);
   }
@@ -143,17 +143,17 @@ TEST(Mapper, TimesAnInverterAtTheBoundarySlew) {
 
 TEST(Mapper, TimedLibraryMapsAndReportsPicoseconds) {
   std::string why;
-  const auto  lib = shared_match_library("inou/prp/tests/abc/timing.lib", why);
+  const auto lib = shared_match_library("inou/prp/tests/abc/timing.lib", why);
   ASSERT_TRUE(lib) << why;
   for (uint64_t seed = 100; seed < 120; ++seed) {
-    const auto g    = random_subject(seed, 8, 150, 4, lib->maps_xor());
+    const auto g = random_subject(seed, 8, 150, 4, lib->maps_xor());
     const auto fast = map(g, *lib, {});
     expect_equivalent(g, fast, *lib, seed);
     EXPECT_GT(fast.stats.delay, 10.0) << seed;  // at least one inverter delay
     EXPECT_GE(fast.stats.worst_output, 0);
     // A loose target may only shrink the netlist.
     Map_options loose;
-    loose.target     = 1e6;
+    loose.target = 1e6;
     const auto small = map(g, *lib, loose);
     expect_equivalent(g, small, *lib, seed);
     EXPECT_LE(small.stats.area, fast.stats.area + 1e-6) << seed;
@@ -161,20 +161,20 @@ TEST(Mapper, TimedLibraryMapsAndReportsPicoseconds) {
 }
 
 TEST(Mapper, AreaRecoveryNeverCostsDepthAndRarelyCostsArea) {
-  const auto lib   = test::library_of(test::rich_library());
-  double     first = 0, last = 0;
+  const auto lib = test::library_of(test::rich_library());
+  double first = 0, last = 0;
   for (uint64_t seed = 200; seed < 240; ++seed) {
-    const auto  g = random_subject(seed, 10, 300, 6, true);
+    const auto g = random_subject(seed, 10, 300, 6, true);
     Map_options delay_only;
     delay_only.flow_rounds = delay_only.exact_rounds = 0;
-    const auto fast                                  = map(g, lib, delay_only);
-    const auto both                                  = map(g, lib, {});
+    const auto fast = map(g, lib, delay_only);
+    const auto both = map(g, lib, {});
     ASSERT_TRUE(fast.ok && both.ok);
     // Unit delays: the mapper's model is the netlist's depth, so the required times are exact.
     EXPECT_LE(both.stats.depth, fast.stats.depth) << seed;
     EXPECT_EQ(both.stats.delay, both.stats.depth) << seed;
     first += fast.stats.area;
-    last  += both.stats.area;
+    last += both.stats.area;
   }
   EXPECT_LT(last, 0.9 * first);  // the rounds recover a real share of the delay cover's area
 }
@@ -182,7 +182,7 @@ TEST(Mapper, AreaRecoveryNeverCostsDepthAndRarelyCostsArea) {
 TEST(Mapper, FindsComplexCellsAndXors) {
   const auto lib = test::library_of(test::rich_library());
   {
-    Subject    g;
+    Subject g;
     const auto a = g.add_source(), b = g.add_source(), c = g.add_source();
     g.outputs.push_back(g.add_or(g.add_and(a, b), c) ^ 1U);  // !((a&b)|c)
     const auto mapped = map(g, lib, {});
@@ -191,7 +191,7 @@ TEST(Mapper, FindsComplexCellsAndXors) {
     EXPECT_EQ(count_cells(mapped, lib, "AOI21"), 1U);
   }
   {
-    Subject    g;
+    Subject g;
     const auto s = g.add_source(), a = g.add_source(), b = g.add_source();
     g.outputs.push_back(g.add_mux(s, b, a));
     const auto mapped = map(g, lib, {});
@@ -199,7 +199,7 @@ TEST(Mapper, FindsComplexCellsAndXors) {
     EXPECT_LE(mapped.stats.area, 5.0);  // one MUX2, or cheaper
   }
   {
-    Subject  g;
+    Subject g;
     uint32_t parity = g.add_source();
     for (int i = 0; i < 7; ++i) {
       parity = g.add_xor(parity, g.add_source());
@@ -211,7 +211,7 @@ TEST(Mapper, FindsComplexCellsAndXors) {
     EXPECT_EQ(mapped.stats.gates, 7U);
   }
   {
-    Subject  g;
+    Subject g;
     uint32_t all = g.add_source();
     for (int i = 0; i < 3; ++i) {
       all = g.add_and(all, g.add_source());
@@ -226,10 +226,10 @@ TEST(Mapper, FindsComplexCellsAndXors) {
 
 TEST(Mapper, BothPhasesShareOneCellAndAnInverter) {
   const auto lib = test::library_of(test::nand_library());
-  Subject    g;
+  Subject g;
   const auto a = g.add_source(), b = g.add_source();
-  const auto y      = g.add_and(a, b);
-  g.outputs         = {y, y ^ 1U};
+  const auto y = g.add_and(a, b);
+  g.outputs = {y, y ^ 1U};
   const auto mapped = map(g, lib, {});
   expect_equivalent(g, mapped, lib, 1);
   EXPECT_EQ(mapped.stats.gates, 2U);  // NAND2 and one inverter, never two covers of the cone
@@ -238,9 +238,9 @@ TEST(Mapper, BothPhasesShareOneCellAndAnInverter) {
 
 TEST(Mapper, ConstantsSourcesAndUndrivenOutputs) {
   const auto lib = test::library_of(test::rich_library());
-  Subject    g;
+  Subject g;
   const auto a = g.add_source(), b = g.add_source();
-  g.outputs         = {0, 1, a, a ^ 1U, Subject::kUndriven, g.add_and(a, b), 1};
+  g.outputs = {0, 1, a, a ^ 1U, Subject::kUndriven, g.add_and(a, b), 1};
   const auto mapped = map(g, lib, {});
   expect_equivalent(g, mapped, lib, 1);
   const auto& net = mapped.netlist;
@@ -252,12 +252,12 @@ TEST(Mapper, ConstantsSourcesAndUndrivenOutputs) {
 }
 
 TEST(Mapper, LatchesKeepTheBoundaryLayout) {
-  const auto  lib = test::library_of(test::rich_library());
+  const auto lib = test::library_of(test::rich_library());
   synth::Lnet net;
-  const auto  a  = net.add_input("a");
-  const auto  k0 = net.add_latch("s0", '0');
-  const auto  k1 = net.add_latch("s1", '1');
-  const auto  q0 = net.latch(k0).q, q1 = net.latch(k1).q;
+  const auto a = net.add_input("a");
+  const auto k0 = net.add_latch("s0", '0');
+  const auto k1 = net.add_latch("s1", '1');
+  const auto q0 = net.latch(k0).q, q1 = net.latch(k1).q;
   net.set_latch_input(k0, net.add_lut({a, q1}, synth::Lnet::kXor2));
   net.set_latch_input(k1, net.add_lut({q0}, synth::Lnet::kNot));
   net.add_output(net.add_lut({q0, q1}, synth::Lnet::kAnd2), "y");
@@ -279,14 +279,14 @@ TEST(Mapper, LatchesKeepTheBoundaryLayout) {
 
 TEST(Mapper, BufferTreesCapTheFanout) {
   const auto lib = test::library_of(test::rich_library());
-  Subject    g;
+  Subject g;
   const auto hub = g.add_and(g.add_source(), g.add_source());
   for (int i = 0; i < 40; ++i) {
     g.outputs.push_back(g.add_and(hub, g.add_source()));
   }
   Map_options options;
   options.max_fanout = 4;
-  const auto mapped  = map(g, lib, options);
+  const auto mapped = map(g, lib, options);
   expect_equivalent(g, mapped, lib, 1);
   EXPECT_GT(mapped.stats.buffers, 0U);
   for (const auto readers : mapped.netlist.cell_readers()) {
@@ -298,16 +298,16 @@ TEST(Mapper, BufferTreesCapTheFanout) {
 }
 
 TEST(Mapper, RefusalAndBadBoundariesAreReported) {
-  const auto  lib = test::library_of(test::rich_library());
-  const auto  g   = random_subject(5, 8, 3000, 3, true);
+  const auto lib = test::library_of(test::rich_library());
+  const auto g = random_subject(5, 8, 3000, 3, true);
   Map_options options;
-  int         polls  = 0;
-  options.admit      = [&] { return ++polls < 2; };
+  int polls = 0;
+  options.admit = [&] { return ++polls < 2; };
   const auto refused = map(g, lib, options);
   EXPECT_FALSE(refused.ok);
   EXPECT_TRUE(refused.refused);
   Map_options bad;
-  bad.arrival        = {1.0};
+  bad.arrival = {1.0};
   const auto invalid = map(g, lib, bad);
   EXPECT_FALSE(invalid.ok);
   EXPECT_FALSE(invalid.refused);
@@ -316,15 +316,15 @@ TEST(Mapper, RefusalAndBadBoundariesAreReported) {
 TEST(Mapper, TheCoverNamesTheSubjectLiteralOfEveryCell) {
   const auto lib = test::library_of(test::rich_library());
   for (uint64_t seed = 1; seed <= 6; ++seed) {
-    const auto  g = random_subject(seed, 6, 40, 3, true);
+    const auto g = random_subject(seed, 6, 40, 3, true);
     Map_options options;
     options.max_fanout = seed % 2 == 0 ? 2 : 0;  // with and without buffer trees
-    const auto mapped  = map(g, lib, options);
+    const auto mapped = map(g, lib, options);
     ASSERT_TRUE(mapped.ok) << mapped.reason;
     ASSERT_EQ(mapped.roots.size(), mapped.netlist.cells.size());
     std::mt19937_64 rng(seed);
-    const auto      in     = patterns(g.sources.size(), rng);
-    uint32_t        rooted = 0, bare = 0;
+    const auto in = patterns(g.sources.size(), rng);
+    uint32_t rooted = 0, bare = 0;
     for (uint32_t c = 0; c < mapped.netlist.cells.size(); ++c) {
       if (mapped.roots[c] == Map_result::kNoRoot) {
         ++bare;
@@ -332,9 +332,9 @@ TEST(Mapper, TheCoverNamesTheSubjectLiteralOfEveryCell) {
       }
       ++rooted;
       // The cell's output is the subject literal, on every input.
-      auto cells      = mapped.netlist;
-      cells.outputs   = {cells.cells[c].output};
-      auto subject    = g;
+      auto cells = mapped.netlist;
+      cells.outputs = {cells.cells[c].output};
+      auto subject = g;
       subject.outputs = {mapped.roots[c]};
       ASSERT_EQ(test::simulate(cells, lib.cells(), in), test::simulate(subject, in)) << "seed " << seed << " cell " << c;
     }
@@ -347,7 +347,7 @@ TEST(Mapper, TheDigestFollowsTheStructure) {
   const auto a = random_subject(3, 6, 40, 3, true), same = random_subject(3, 6, 40, 3, true);
   EXPECT_EQ(digest(a), digest(same));
   EXPECT_NE(digest(a), digest(random_subject(4, 6, 40, 3, true)));
-  auto other            = a;
+  auto other = a;
   other.outputs.back() ^= 1U;  // one output complemented
   EXPECT_NE(digest(a), digest(other));
 }

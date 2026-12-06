@@ -84,9 +84,7 @@ void Pass_color::setup() {
                        "cones mode: merge overlapping mux/select and enable cones together, separately from data and "
                        "within max_gate; false disables. Default: true under mapper=abc, false under mapper=usyn",
                        "");
-  m.add_label_optional("memory_color_first",
-                       "cones: seed memory address/data inputs first, then grow memory cones round-robin under max_gate",
-                       "false");
+  m.add_label_optional("memory_color_first", "cones: seed memory address/data inputs first, then grow memory cones round-robin under max_gate", "false");
   m.add_label_optional("isolate_divergence",
                        "cones: isolate unique/divergent cones from structurally repeated cones during merging so "
                        "near-duplicate modules or local edits keep shared region boundaries",
@@ -266,9 +264,9 @@ bool parse_bool(std::string_view v) { return v != "false" && v != "0" && !v.empt
 // report success. Same shape as pass.abc's memory refusal.
 uint64_t parse_ge_bound(const Eprp_var& var, std::string_view label, std::string_view dflt) {
   const auto s = std::string{var.get(label, std::string{dflt})};
-  uint64_t   v = 0;
-  auto*      b = s.data();
-  auto*      e = s.data() + s.size();
+  uint64_t v = 0;
+  auto* b = s.data();
+  auto* e = s.data() + s.size();
   if (auto [p, ec] = std::from_chars(b, e, v); ec != std::errc{} || p != e) {
     livehd::diag::err("pass.color", "bad-size-window", "io")
         .msg("pass.color: {} must be a non-negative integer of gate-equivalents, got '{}'", label, s)
@@ -282,40 +280,32 @@ uint64_t parse_ge_bound(const Eprp_var& var, std::string_view label, std::string
 // parse_ge_bound: a mis-typed `min_count=3O` must not quietly become something.
 uint64_t parse_count(const Eprp_var& var, std::string_view label, std::string_view dflt) {
   const auto s = std::string{var.get(label, std::string{dflt})};
-  uint64_t   v = 0;
-  auto*      b = s.data();
-  auto*      e = s.data() + s.size();
+  uint64_t v = 0;
+  auto* b = s.data();
+  auto* e = s.data() + s.size();
   if (auto [p, ec] = std::from_chars(b, e, v); ec != std::errc{} || p != e) {
-    livehd::diag::err("pass.color", "bad-count", "io")
-        .msg("pass.color: {} must be a non-negative integer, got '{}'", label, s)
-        .fatal();
+    livehd::diag::err("pass.color", "bad-count", "io").msg("pass.color: {} must be a non-negative integer, got '{}'", label, s).fatal();
   }
   return v;
 }
 
 // JSON object string of the algorithm parameters (for the metadata blob).
 std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp_var& var, bool hier_flat) {
-  std::string s             = "{";
-  s                        += std::format("\"hier\":{},", opts.hier);
-  s                        += std::format("\"continuous\":{},", opts.continuous);
-  s                        += std::format("\"keep_colored\":{}", opts.keep_colored);
-  const char* ware_default  = var.get("mapper", "abc") == "usyn" ? "false" : "true";  // the mapper profile (setup())
-  s                        += std::format(",\"ware_arith\":{},\"ware_cmp\":{},\"ware_shift\":{}",
-                                          parse_bool(var.get("ware_arith", ware_default)),
-                                          parse_bool(var.get("ware_cmp", ware_default)),
-                                          parse_bool(var.get("ware_shift", ware_default)));
+  std::string s = "{";
+  s += std::format("\"hier\":{},", opts.hier);
+  s += std::format("\"continuous\":{},", opts.continuous);
+  s += std::format("\"keep_colored\":{}", opts.keep_colored);
+  const char* ware_default = var.get("mapper", "abc") == "usyn" ? "false" : "true";  // the mapper profile (setup())
+  s += std::format(",\"ware_arith\":{},\"ware_cmp\":{},\"ware_shift\":{}", parse_bool(var.get("ware_arith", ware_default)),
+                   parse_bool(var.get("ware_cmp", ware_default)), parse_bool(var.get("ware_shift", ware_default)));
 
   if (alg == "acyclic") {
     s += std::format(",\"cutoff\":{},\"merge\":{}", var.get("cutoff", "1"), parse_bool(var.get("merge", "false")));
   } else if (alg == "synth") {
     // The window is recorded only for the algorithm that honors it -- printing
     // min/max under `acyclic` would claim a bound nothing enforced.
-    const auto salg  = std::string{var.get("mode", "cones")};
-    s               += std::format(",\"mode\":\"{}\",\"min_ge\":{},\"max_ge\":{},\"name_weight\":{}",
-                                   salg,
-                                   opts.min_ge,
-                                   opts.max_ge,
-                                   opts.name_weight);
+    const auto salg = std::string{var.get("mode", "cones")};
+    s += std::format(",\"mode\":\"{}\",\"min_ge\":{},\"max_ge\":{},\"name_weight\":{}", salg, opts.min_ge, opts.max_ge, opts.name_weight);
     // The marker pass.partition / pass.abc key `flatten=auto` off: these colors
     // describe the FLAT design and only mean what they say once the hierarchy is
     // inlined again downstream. Recorded only when the flat coloring ACTUALLY
@@ -335,20 +325,11 @@ std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp
       s += std::format(",\"stop_arith\":{},\"stop_cmp\":{},\"stop_shift\":{}", opts.stop_arith, opts.stop_cmp, opts.stop_shift);
     }
     if (salg == "cones") {
-      s += std::format(",\"ctrl_cones\":{},\"ctrl_max_gate\":{},\"ctrl_min_gate\":{}",
-                       opts.ctrl_cones,
-                       opts.ctrl_max_gate,
-                       opts.ctrl_min_gate);
+      s += std::format(",\"ctrl_cones\":{},\"ctrl_max_gate\":{},\"ctrl_min_gate\":{}", opts.ctrl_cones, opts.ctrl_max_gate, opts.ctrl_min_gate);
       s += std::format(",\"convex\":{},\"deep_path\":{},\"deep_side\":{}", opts.convex, opts.deep_path, opts.deep_side);
-      s += std::format(",\"max_gate\":{},\"flop_to_flop\":{},\"forward\":\"{}\",\"min_color_nodes\":{}",
-                       opts.max_gate,
-                       opts.flop_to_flop,
-                       opts.forward.empty() ? "false" : opts.forward,
-                       opts.min_nodes);
-      s += std::format(",\"min_gate\":{},\"boundary_wiring\":{},\"memory_color_first\":{}",
-                       opts.min_gate,
-                       opts.boundary_wiring,
-                       opts.memory_color_first);
+      s += std::format(",\"max_gate\":{},\"flop_to_flop\":{},\"forward\":\"{}\",\"min_color_nodes\":{}", opts.max_gate, opts.flop_to_flop,
+                       opts.forward.empty() ? "false" : opts.forward, opts.min_nodes);
+      s += std::format(",\"min_gate\":{},\"boundary_wiring\":{},\"memory_color_first\":{}", opts.min_gate, opts.boundary_wiring, opts.memory_color_first);
       if (opts.isolate_divergence) {
         s += ",\"isolate_divergence\":true";
       }
@@ -373,10 +354,7 @@ std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp
       s += ",\"packed\":true";
     }
   } else if (alg == "mincut") {
-    s += std::format(",\"iters\":{},\"seed\":{},\"mincut_alg\":\"{}\"",
-                     var.get("iters", "1"),
-                     var.get("seed", "0"),
-                     var.get("mincut_alg", "vc"));
+    s += std::format(",\"iters\":{},\"seed\":{},\"mincut_alg\":\"{}\"", var.get("iters", "1"), var.get("seed", "0"), var.get("mincut_alg", "vc"));
   } else if (alg == "path") {
     s += std::format(",\"instance\":\"{}\"", var.get("instance", ""));
   }
@@ -396,7 +374,7 @@ std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp
 bool hierarchy_is_flattenable(hhds::Graph* top, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>& gid2graph, std::string* why) {
   absl::flat_hash_set<hhds::Gid> done;
   absl::flat_hash_set<hhds::Gid> on_path;
-  const auto                     walk = [&](auto&& self, hhds::Graph* g) -> bool {
+  const auto walk = [&](auto&& self, hhds::Graph* g) -> bool {
     if (g == nullptr) {
       return true;
     }
@@ -443,10 +421,7 @@ void run_one(std::string_view alg, hhds::Graph* g, const Color_opts& opts, const
     Color_path c(opts, var.get("instance", ""));
     c.label(g);
   } else if (alg == "mincut") {
-    Color_mincut c(opts,
-                   str_tools::to_i(var.get("iters", "1")),
-                   str_tools::to_i(var.get("seed", "0")),
-                   var.get("mincut_alg", "vc"));
+    Color_mincut c(opts, str_tools::to_i(var.get("iters", "1")), str_tools::to_i(var.get("seed", "0")), var.get("mincut_alg", "vc"));
     c.label(g);
   } else if (alg == "flat") {
     Color_flat c(opts);
@@ -494,7 +469,7 @@ void Pass_color::color(Eprp_var& var) {
   // Resolve the default here because only cones implements forward merging.
   // Leave the registered default empty so an omitted option remains distinct
   // from explicitly requesting a forward merge under synth/pipe.
-  const auto forward    = std::string{var.get("forward", alg == "synth" && synth_mode == "cones" ? "all" : "false")};
+  const auto forward = std::string{var.get("forward", alg == "synth" && synth_mode == "cones" ? "all" : "false")};
   const bool forward_on = forward == "pair" || forward == "all";
   if (alg == "synth" && !forward_on && forward != "false" && forward != "off" && forward != "0") {
     livehd::diag::err("pass.color", "bad-forward", "unsupported")
@@ -512,21 +487,21 @@ void Pass_color::color(Eprp_var& var) {
   }
 
   Color_opts opts;
-  opts.hier            = parse_bool(var.get("hier", "true"));
-  opts.verbose         = parse_bool(var.get("verbose", "false"));
-  const bool stats     = parse_bool(var.get("stats", "false"));
-  opts.continuous      = parse_bool(var.get("continuous", "false"));
-  opts.keep_colored    = parse_bool(var.get("keep_colored", "false"));
-  opts.min_ge          = parse_ge_bound(var, "min_ge", "500");
-  opts.max_ge          = parse_ge_bound(var, "max_ge", "5000");
-  opts.name_weight     = std::max(1, std::atoi(std::string{var.get("name_weight", "4")}.c_str()));
-  opts.max_gate        = parse_ge_bound(var, "max_gate", "30000");
+  opts.hier = parse_bool(var.get("hier", "true"));
+  opts.verbose = parse_bool(var.get("verbose", "false"));
+  const bool stats = parse_bool(var.get("stats", "false"));
+  opts.continuous = parse_bool(var.get("continuous", "false"));
+  opts.keep_colored = parse_bool(var.get("keep_colored", "false"));
+  opts.min_ge = parse_ge_bound(var, "min_ge", "500");
+  opts.max_ge = parse_ge_bound(var, "max_ge", "5000");
+  opts.name_weight = std::max(1, std::atoi(std::string{var.get("name_weight", "4")}.c_str()));
+  opts.max_gate = parse_ge_bound(var, "max_gate", "30000");
   opts.boundary_wiring = parse_bool(var.get("boundary_wiring", "false"));
-  opts.min_gate        = parse_ge_bound(var, "min_gate", "0");
+  opts.min_gate = parse_ge_bound(var, "min_gate", "0");
   // The mapper profile supplies the stop_*, ctrl_cones, flop_to_flop and ware_*
   // DEFAULTS only (see setup()); an explicit setting of any one of them always
   // wins.
-  const auto mapper    = std::string{var.get("mapper", "abc")};
+  const auto mapper = std::string{var.get("mapper", "abc")};
   if (mapper != "abc" && mapper != "usyn") {
     livehd::diag::err("pass.color", "bad-mapper", "unsupported")
         .msg("unknown mapper profile '{}' (expected abc|usyn)", mapper)
@@ -536,12 +511,12 @@ void Pass_color::color(Eprp_var& var) {
     return;
   }
   const char* stop_default = mapper == "usyn" ? "false" : "true";
-  opts.ctrl_cones          = parse_bool(var.get("ctrl_cones", stop_default));
-  opts.memory_color_first  = parse_bool(var.get("memory_color_first", "false"));
-  opts.isolate_divergence  = parse_bool(var.get("isolate_divergence", "false"));
+  opts.ctrl_cones = parse_bool(var.get("ctrl_cones", stop_default));
+  opts.memory_color_first = parse_bool(var.get("memory_color_first", "false"));
+  opts.isolate_divergence = parse_bool(var.get("isolate_divergence", "false"));
   if (const std::string library{var.get("liberty", "")}; !library.empty()) {
     for (const auto& cell : livehd::liberty::scan_memory_cells(library)) {
-      auto& ports  = opts.library_ports[cell.name];
+      auto& ports = opts.library_ports[cell.name];
       ports.memory = true;
       for (const auto& pin : cell.pins) {
         if (pin.address_data_input) {
@@ -553,26 +528,26 @@ void Pass_color::color(Eprp_var& var) {
       }
     }
     for (const auto& cell : livehd::liberty::scan_icg_cells(library)) {
-      auto& ports      = opts.library_ports[cell.name];
+      auto& ports = opts.library_ports[cell.name];
       ports.clock_gate = true;
-      ports.clock      = {cell.clk_pin, cell.en_pin};
+      ports.clock = {cell.clk_pin, cell.en_pin};
       if (!cell.test_pin.empty()) {
         ports.clock.push_back(cell.test_pin);
       }
     }
   }
-  opts.mux_in_data  = !parse_bool(var.get("stop_mux", stop_default));
-  opts.stop_arith   = parse_bool(var.get("stop_arith", stop_default));
-  opts.stop_cmp     = parse_bool(var.get("stop_cmp", stop_default));
-  opts.stop_shift   = parse_bool(var.get("stop_shift", stop_default));
+  opts.mux_in_data = !parse_bool(var.get("stop_mux", stop_default));
+  opts.stop_arith = parse_bool(var.get("stop_arith", stop_default));
+  opts.stop_cmp = parse_bool(var.get("stop_cmp", stop_default));
+  opts.stop_shift = parse_bool(var.get("stop_shift", stop_default));
   opts.flop_to_flop = parse_bool(var.get("flop_to_flop", mapper == "usyn" ? "true" : "false"));
-  opts.convex       = parse_bool(var.get("convex", "false"));
-  opts.deep_path    = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_path", "60"), 100));
-  opts.deep_side    = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_side", "10"), 100));
-  opts.join_trials  = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "join_trials", "0"), 1024));
+  opts.convex = parse_bool(var.get("convex", "false"));
+  opts.deep_path = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_path", "60"), 100));
+  opts.deep_side = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_side", "10"), 100));
+  opts.join_trials = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "join_trials", "0"), 1024));
   for (const auto pair : absl::StrSplit(var.get("join", ""), ',', absl::SkipEmpty())) {
     const std::vector<std::string_view> ends = absl::StrSplit(pair, ':');
-    uint32_t                            a = 0, b = 0;
+    uint32_t a = 0, b = 0;
     if (ends.size() != 2 || !absl::SimpleAtoi(ends[0], &a) || !absl::SimpleAtoi(ends[1], &b)) {
       livehd::diag::err("pass.color", "bad-option", "usage")
           .msg("pass.color.synth.join expects node-index pairs a:b,c:d (got '{}')", pair)
@@ -584,7 +559,7 @@ void Pass_color::color(Eprp_var& var) {
   }
   opts.ctrl_max_gate = parse_ge_bound(var, "ctrl_max_gate", "0");
   opts.ctrl_min_gate = parse_ge_bound(var, "ctrl_min_gate", "0");
-  opts.min_nodes     = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "min_color_nodes", "12"), UINT32_MAX));
+  opts.min_nodes = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "min_color_nodes", "12"), UINT32_MAX));
   if (opts.ctrl_cones && (alg != "synth" || synth_mode != "cones")) {
     opts.ctrl_cones = false;
   }
@@ -613,13 +588,13 @@ void Pass_color::color(Eprp_var& var) {
   // reflect the actual single-color behavior.
   if (alg == "flat") {
     opts.continuous = false;
-    opts.min_ge     = 0;
-    opts.max_ge     = 0;
+    opts.min_ge = 0;
+    opts.max_ge = 0;
   }
 
   // gid -> graph, so the hierarchy walk can resolve sub-def bodies.
   absl::flat_hash_map<hhds::Gid, hhds::Graph*> gid2graph;
-  hhds::Graph*                                 top_g = nullptr;
+  hhds::Graph* top_g = nullptr;
   for (const auto& g : var.graphs) {
     if (!g) {
       continue;
@@ -680,16 +655,15 @@ void Pass_color::color(Eprp_var& var) {
     std::sort(defs.begin(), defs.end(), [](hhds::Graph* a, hhds::Graph* b) { return a->get_name() < b->get_name(); });
 
     Reduce_opts ropts;
-    ropts.min_count      = parse_count(var, "min_count", "3");
-    ropts.min_nodes      = parse_count(var, "min_nodes", "3");
-    ropts.max_nodes      = parse_count(var, "max_nodes", "0");
+    ropts.min_count = parse_count(var, "min_count", "3");
+    ropts.min_nodes = parse_count(var, "min_nodes", "3");
+    ropts.max_nodes = parse_count(var, "max_nodes", "0");
     ropts.max_pattern_ge = parse_ge_bound(var, "max_pattern_ge", "20000");
-    ropts.min_win        = parse_count(var, "min_win", "1");
-    ropts.verbose        = opts.verbose;
+    ropts.min_win = parse_count(var, "min_win", "1");
+    ropts.verbose = opts.verbose;
     if (ropts.min_count < 2) {
       livehd::diag::err("pass.color", "bad-count", "io")
-          .msg("pass.color: reduce min_count must be at least 2 (got {}): a pattern seen once has nothing to share",
-               ropts.min_count)
+          .msg("pass.color: reduce min_count must be at least 2 (got {}): a pattern seen once has nothing to share", ropts.min_count)
           .fatal();
       return;
     }
@@ -714,21 +688,9 @@ void Pass_color::color(Eprp_var& var) {
                  "[color.reduce] defs {} ({} seeded skipped); {} cones >= {} nodes; {} patterns x {} sites "
                  "({} const params); nodes -{} +{} (net {:+}); dropped: {} verify, {} port-heavy, {} oversize, {} dup-edge, "
                  "{} reuse-fragile\n",
-                 rst.defs_scanned,
-                 rst.defs_skipped_seeded,
-                 rst.cones,
-                 ropts.min_nodes,
-                 rst.patterns,
-                 rst.occurrences,
-                 rst.promoted_consts,
-                 rst.nodes_deleted,
-                 rst.nodes_created,
-                 static_cast<int64_t>(rst.nodes_created) - static_cast<int64_t>(rst.nodes_deleted),
-                 rst.verify_dropped,
-                 rst.port_heavy_skipped,
-                 rst.oversize_skipped,
-                 rst.dup_edge_skipped,
-                 rst.reuse_refused);
+                 rst.defs_scanned, rst.defs_skipped_seeded, rst.cones, ropts.min_nodes, rst.patterns, rst.occurrences, rst.promoted_consts, rst.nodes_deleted,
+                 rst.nodes_created, static_cast<int64_t>(rst.nodes_created) - static_cast<int64_t>(rst.nodes_deleted), rst.verify_dropped,
+                 rst.port_heavy_skipped, rst.oversize_skipped, rst.dup_edge_skipped, rst.reuse_refused);
     }
     // NO coloring_info rewrite: reduce neither reads nor writes node colors,
     // and clobbering the descriptor of a prior coloring (e.g. synth's
@@ -741,8 +703,8 @@ void Pass_color::color(Eprp_var& var) {
   // ONE graph (the scratch flat def) and must fold its outcome into the same
   // aggregate the per-def path uses, and it must build the descriptor while the
   // flat def still exists.
-  Color_stats                             stats_acc;
-  std::string                             flat_info;
+  Color_stats stats_acc;
+  std::string flat_info;
   std::vector<Color_opts::Join_candidate> join_candidates;  // the top's (flat) coloring only
 
   // ---- VIRTUAL FLATTENING -------------------------------------------------
@@ -806,7 +768,7 @@ void Pass_color::color(Eprp_var& var) {
     // Mapping needs to see a latch and its clock consumers together. A
     // flop-based clock gate can be reused as a derived-clock definition.
     absl::flat_hash_map<hhds::Gid, bool> reusable_definitions;
-    const auto                           reusable = [&](hhds::Gid gid) {
+    const auto reusable = [&](hhds::Gid gid) {
       auto [it, inserted] = reusable_definitions.try_emplace(gid, false);
       if (inserted && gid2graph.contains(gid) && !loop_bodies.contains(gid)) {
         it->second = livehd::clock_gate::classify_leaf(*gid2graph.at(gid)) != livehd::clock_gate::Leaf_kind::latch;
@@ -848,8 +810,8 @@ void Pass_color::color(Eprp_var& var) {
       }
     }
     for (auto gid : reused_bodies) {
-      auto attr              = gid2graph.at(gid)->get_input_node().attr(livehd::attrs::synth_policy);
-      auto p                 = attr.has() ? livehd::synth_attr::read(attr.get()) : livehd::synth_attr::Policy{};
+      auto attr = gid2graph.at(gid)->get_input_node().attr(livehd::attrs::synth_policy);
+      auto p = attr.has() ? livehd::synth_attr::read(attr.get()) : livehd::synth_attr::Policy{};
       p["_reuse_definition"] = {"true", 0};
       attr.set(livehd::synth_attr::write(p));
     }
@@ -868,9 +830,9 @@ void Pass_color::color(Eprp_var& var) {
     size_t coarse = 0, fine = 0;
     for (auto n : g->body().nodes()) {
       if (auto a = n.attr(livehd::attrs::synth_policy); a.has()) {
-        const auto part  = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "partition");
-        coarse          += part == "coarse";
-        fine            += part == "fine";
+        const auto part = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "partition");
+        coarse += part == "coarse";
+        fine += part == "fine";
       }
     }
     // The graph-wide traits (ctrl_cones, flop_to_flop) follow the scope only when
@@ -881,7 +843,7 @@ void Pass_color::color(Eprp_var& var) {
       return;
     }
     const bool usyn_profile = coarse != 0;
-    const auto set_default  = [&](std::string_view key, bool value, bool& field) {
+    const auto set_default = [&](std::string_view key, bool value, bool& field) {
       if (var.get(key, "").empty()) {
         field = value;
       }
@@ -896,7 +858,7 @@ void Pass_color::color(Eprp_var& var) {
 
   bool virtual_flat = false;
   if (alg == "synth" && opts.hier && top_g != nullptr && gid2graph.size() > 1) {
-    auto*       lib = top_g->get_io() ? top_g->get_io()->get_library() : nullptr;
+    auto* lib = top_g->get_io() ? top_g->get_io()->get_library() : nullptr;
     std::string why;
     if (lib != nullptr && !hierarchy_is_flattenable(top_g, gid2graph, &why)) {
       // Not an error: colour per def, exactly as before, and say why the regions
@@ -908,15 +870,15 @@ void Pass_color::color(Eprp_var& var) {
       lib = nullptr;
     }
     if (lib != nullptr) {
-      const std::string                  flat_name = std::string{top_g->get_name()} + "__color_flat_tmp";
+      const std::string flat_name = std::string{top_g->get_name()} + "__color_flat_tmp";
       livehd::partition::Flat_origin_map origin;
       auto flat = livehd::partition::flatten_hierarchy(top_g, lib, flat_name, &origin, false, retained_bodies);
       if (!flat) {
         return;  // diag already emitted (recursive hierarchy, replicated Sub, ...)
       }
       Def_color_sizes flat_sizes;
-      Color_opts      o = opts;
-      o.sizes           = stats ? &flat_sizes : nullptr;
+      Color_opts o = opts;
+      o.sizes = stats ? &flat_sizes : nullptr;
       o.join_candidates = &join_candidates;  // node indices are the flat view's
       apply_scope_profile(flat.get(), o);
       run_one(alg, flat.get(), o, var);
@@ -924,9 +886,8 @@ void Pass_color::color(Eprp_var& var) {
       // Colors are only meaningful as the flat coloring, so the descriptor is
       // built from the FLAT graph (accurate region/instance counts per color)
       // while it still exists.
-      flat_info = preserve_seeded_info(
-          flat.get(),
-          build_coloring_info_json(flat.get(), top_g->get_name(), alg, params_json(alg, opts, var, /*hier_flat=*/true)));
+      flat_info
+          = preserve_seeded_info(flat.get(), build_coloring_info_json(flat.get(), top_g->get_name(), alg, params_json(alg, opts, var, /*hier_flat=*/true)));
 
       // Write back. Clear first: a def node whose flat clone was dropped (dead
       // logic the flattener did not reach) must not keep a stale color from an
@@ -958,10 +919,7 @@ void Pass_color::color(Eprp_var& var) {
         stats_acc.add(top_g->get_name(), flat_sizes, 1);
       }
       if (opts.verbose) {
-        std::print(stderr,
-                   "[color.hier] {} colored over the FLAT view of {} def(s): {} occurrence node(s) written\n",
-                   top_g->get_name(),
-                   gid2graph.size(),
+        std::print(stderr, "[color.hier] {} colored over the FLAT view of {} def(s): {} occurrence node(s) written\n", top_g->get_name(), gid2graph.size(),
                    written);
       }
     }
@@ -983,8 +941,8 @@ void Pass_color::color(Eprp_var& var) {
 
   auto color_def = [&](hhds::Graph* g) {
     Def_color_sizes sizes;
-    Color_opts      o = opts;
-    o.sizes           = stats ? &sizes : nullptr;
+    Color_opts o = opts;
+    o.sizes = stats ? &sizes : nullptr;
     if (g == top_g && !virtual_flat) {
       o.join_candidates = &join_candidates;
     } else {
@@ -1053,22 +1011,14 @@ void Pass_color::color(Eprp_var& var) {
     // deleted; top_g's own body holds only the top's share of each color and
     // would under-report every one of them.
     auto info = preserve_seeded_info(
-        top_g,
-        flat_info.empty()
-            ? build_coloring_info_json(top_g, top.empty() ? top_g->get_name() : top, alg, params_json(alg, opts, var, false))
-            : flat_info);
+        top_g, flat_info.empty() ? build_coloring_info_json(top_g, top.empty() ? top_g->get_name() : top, alg, params_json(alg, opts, var, false)) : flat_info);
     if (!join_candidates.empty()) {
       std::string list, joined;  // depth 0 marks a pair the caller folded
       for (const auto& c : join_candidates) {
         if (c.depth == 0) {
           joined += std::format("{}{{\"a\":{},\"b\":{},\"color\":{}}}", joined.empty() ? "" : ",", c.a, c.b, c.color_a);
         } else {
-          list += std::format("{}{{\"a\":{},\"b\":{},\"color_a\":{},\"color_b\":{},\"depth\":{}}}",
-                              list.empty() ? "" : ",",
-                              c.a,
-                              c.b,
-                              c.color_a,
-                              c.color_b,
+          list += std::format("{}{{\"a\":{},\"b\":{},\"color_a\":{},\"color_b\":{},\"depth\":{}}}", list.empty() ? "" : ",", c.a, c.b, c.color_a, c.color_b,
                               c.depth);
         }
       }

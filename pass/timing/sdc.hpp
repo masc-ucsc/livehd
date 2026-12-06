@@ -31,22 +31,22 @@ struct Sdc_units {
 
 struct Sdc_object {
   enum class Kind : uint8_t { port, pin, net, clock, cell };
-  Kind        kind = Kind::port;
+  Kind kind = Kind::port;
   std::string name;  // a port bit `d[3]`, a pin `instance/PIN`, a net, a clock, an instance
-  bool        operator==(const Sdc_object&) const = default;
+  bool operator==(const Sdc_object&) const = default;
 };
 
 // What the reader asks of the design. Port names are bit names (`d[3]`; a one-bit port has its plain name).
 class Sdc_design {
 public:
   virtual ~Sdc_design() = default;
-  virtual void ports(const std::function<void(std::string_view name, bool input)>& visit) const               = 0;
+  virtual void ports(const std::function<void(std::string_view name, bool input)>& visit) const = 0;
   virtual void pins(const std::function<void(std::string_view instance, std::string_view pin)>& visit) const = 0;
-  virtual bool has_pin(std::string_view instance, std::string_view pin) const                                = 0;
-  virtual void nets(const std::function<void(std::string_view name)>& visit) const                           = 0;
-  virtual bool has_net(std::string_view name) const                                                          = 0;
-  virtual void cells(const std::function<void(std::string_view name)>& visit) const                          = 0;
-  virtual bool has_cell(std::string_view name) const                                                         = 0;
+  virtual bool has_pin(std::string_view instance, std::string_view pin) const = 0;
+  virtual void nets(const std::function<void(std::string_view name)>& visit) const = 0;
+  virtual bool has_net(std::string_view name) const = 0;
+  virtual void cells(const std::function<void(std::string_view name)>& visit) const = 0;
+  virtual bool has_cell(std::string_view name) const = 0;
   // False for a design that is not there (the survey of a constraint file alone): every name is then taken to
   // exist, and a pattern is one object.
   [[nodiscard]] virtual bool known() const { return true; }
@@ -58,49 +58,49 @@ public:
 
 struct Sdc {
   struct Clock {
-    std::string             name;
+    std::string name;
     std::vector<Sdc_object> sources;  // ports or pins; empty: a virtual clock
     // The period and the first rising and falling edge, in double: a consumer that puts clock edges on a grid
     // (the domino stage schedule) needs the number of the file, not its nearest float.
-    double                  period_ps = 0, rise_ps = 0, fall_ps = 0;
-    bool                    waveform_given = false;                   // false: the default, a rise at 0 and a fall at half
-    std::optional<float>    uncertainty_ps, slew_ps;
-    bool                    generated = false;
-    std::string             master;  // of a generated clock, once found
-    bool                    propagated = false;
+    double period_ps = 0, rise_ps = 0, fall_ps = 0;
+    bool waveform_given = false;  // false: the default, a rise at 0 and a fall at half
+    std::optional<float> uncertainty_ps, slew_ps;
+    bool generated = false;
+    std::string master;  // of a generated clock, once found
+    bool propagated = false;
   };
   struct Delay {
-    Sdc_object  port;
+    Sdc_object port;
     std::string clock;
-    double      delay_ps = 0;
-    bool        input = true;
-    bool        min = true, max = true;  // which analysis the number is for
-    bool        falling_clock = false;
+    double delay_ps = 0;
+    bool input = true;
+    bool min = true, max = true;  // which analysis the number is for
+    bool falling_clock = false;
   };
   struct Load {
     Sdc_object port;
-    double     load_ff = 0;
+    double load_ff = 0;
   };
   struct Transition {
     Sdc_object port;
-    float      slew_ps = 0;
+    float slew_ps = 0;
   };
   struct Drive {
-    Sdc_object  port;
+    Sdc_object port;
     std::string cell, pin;  // the library cell and its output pin (empty: its only output)
-    float       input_slew_ps = 0;
+    float input_slew_ps = 0;
     std::array<double, 2> edge_slew_ps{};
   };
   // set_false_path. A list holds clocks, ports, pins, nets (through) and cells.
   struct Exception {
     std::vector<Sdc_object> from, through, to;
-    bool                    setup = true, hold = true;
+    bool setup = true, hold = true;
   };
   // set_max_delay: the paths from `from` (every start point when empty) to `to` (every endpoint when empty) may
   // take this long from their launch edge, in place of the time to the capture edge.
   struct Path_delay {
     std::vector<Sdc_object> from, to;
-    float                   delay_ps = 0;
+    float delay_ps = 0;
   };
   // set_clock_groups: no path is timed between clocks of two different groups.
   struct Clock_group {
@@ -109,29 +109,29 @@ struct Sdc {
   struct Sink_latency {
     Sdc_object pin;
     float delay_ps;
-    std::array<bool,4> selected;  // early rise/fall, late rise/fall
+    std::array<bool, 4> selected;  // early rise/fall, late rise/fall
   };
   std::vector<Sink_latency> sink_latencies;
-  std::vector<Clock>       clocks;
-  std::vector<Delay>       delays;
-  std::vector<Load>        loads;
-  std::vector<Transition>  transitions;
-  std::vector<Drive>       drives;
-  std::vector<Exception>   false_paths;
-  std::vector<Path_delay>  max_delays;
+  std::vector<Clock> clocks;
+  std::vector<Delay> delays;
+  std::vector<Load> loads;
+  std::vector<Transition> transitions;
+  std::vector<Drive> drives;
+  std::vector<Exception> false_paths;
+  std::vector<Path_delay> max_delays;
   struct Clock_exception {
     enum class Kind { setup_cycles, hold_cycles, minimum_delay };
-    Kind                    kind;
-    float                   value;  // cycles, or picoseconds for a minimum delay
-    bool                    start;  // adjust the launch clock edge
+    Kind kind;
+    float value;  // cycles, or picoseconds for a minimum delay
+    bool start;   // adjust the launch clock edge
     std::vector<Sdc_object> from, to;
   };
-  std::vector<Clock_exception>             clock_exceptions;
+  std::vector<Clock_exception> clock_exceptions;
   std::vector<Clock_group> clock_groups;
   std::vector<std::pair<Sdc_object, bool>> cases;
-  std::vector<Sdc_object>  disabled;  // set_disable_timing: no path through these pins or ports
-  Clock_derates            clock_derates;
-  std::optional<float>     max_fanout;           // set_max_fanout on the design
+  std::vector<Sdc_object> disabled;  // set_disable_timing: no path through these pins or ports
+  Clock_derates clock_derates;
+  std::optional<float> max_fanout;  // set_max_fanout on the design
   std::vector<std::string> unsupported;
   // The script as the flat list of the SDC commands it ran, in order, for a consumer with its own command
   // handlers: variables, expressions, lists and control flow are gone, a number is a number, and an object
@@ -140,7 +140,7 @@ struct Sdc {
   // empty is not listed: it constrains nothing in this design. An entry with `error` is a command that could
   // not be evaluated (a Tcl error, a failed object query), with the name of the command.
   struct Command {
-    size_t      line = 0;
+    size_t line = 0;
     std::string text, name, error;
   };
   std::vector<Command> commands;
@@ -157,10 +157,10 @@ Sdc read_sdc(std::string_view text, Sdc_units units = {}, const Sdc_command_chec
 class Design_names {
 public:
   virtual ~Design_names() = default;
-  [[nodiscard]] virtual uint32_t cell(std::string_view instance) const                                              = 0;
-  virtual void                   cells(const std::function<void(std::string_view name, uint32_t cell)>& visit) const = 0;
-  [[nodiscard]] virtual uint32_t net_driver(std::string_view net) const                                             = 0;
-  virtual void                   nets(const std::function<void(std::string_view name, uint32_t driver)>& visit) const = 0;
+  [[nodiscard]] virtual uint32_t cell(std::string_view instance) const = 0;
+  virtual void cells(const std::function<void(std::string_view name, uint32_t cell)>& visit) const = 0;
+  [[nodiscard]] virtual uint32_t net_driver(std::string_view net) const = 0;
+  virtual void nets(const std::function<void(std::string_view name, uint32_t driver)>& visit) const = 0;
 };
 
 // The design of a netlist as the reader queries it. `names` may be null: a design of ports only.
@@ -176,7 +176,7 @@ public:
   bool has_cell(std::string_view name) const override;
 
 private:
-  const Netlist&      netlist_;
+  const Netlist& netlist_;
   const Design_names* names_;
 };
 

@@ -1,22 +1,23 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass/route/window_choices.hpp"
-#include "pass/route/window_choices_solver.hpp"
 
 #include <algorithm>
 #include <sstream>
 
+#include "pass/route/window_choices_solver.hpp"
+
 namespace livehd::routing {
 namespace ph = livehd::physical;
 
-void collect_window_choices(Window_choices& choices, const ph::Floorplan& original, const ph::Floorplan& trial,
-                            const std::set<std::string>& selected, const std::vector<Net_access>& access) {
+void collect_window_choices(Window_choices& choices, const ph::Floorplan& original, const ph::Floorplan& trial, const std::set<std::string>& selected,
+                            const std::vector<Net_access>& access) {
   std::map<std::string, const Net_access*> landings;
   for (const auto& a : access) {
     landings.emplace(a.net, &a);
   }
   for (size_t i = 0; i < trial.nets.size(); ++i) {
-    const auto& net  = trial.nets[i];
-    const auto  name = net.name.str();
+    const auto& net = trial.nets[i];
+    const auto name = net.name.str();
     if (net.wires.empty() || !selected.contains(name) || original.nets[i].wires == net.wires) {
       continue;
     }
@@ -32,9 +33,9 @@ namespace {
 using Score = detail::Window_score;
 struct Option {
   const Window_choice* route;
-  Score                score;
-  std::set<size_t>     conflicts;
-  bool                 disabled = false;
+  Score score;
+  std::set<size_t> conflicts;
+  bool disabled = false;
 };
 using Domain = std::vector<size_t>;
 
@@ -49,7 +50,7 @@ double wire_delay_proxy(const std::vector<ph::Wire>& wires, const ph::Technology
           const auto here = std::pair{point->x, point->y};
           if (previous) {
             const auto on_layer = tech.layers.find(active_layer);
-            double      factor = on_layer == tech.layers.end() ? 1.0 : on_layer->second.resistance * on_layer->second.capacitance;
+            double factor = on_layer == tech.layers.end() ? 1.0 : on_layer->second.resistance * on_layer->second.capacitance;
             if (!std::isfinite(factor) || factor <= 0) {
               factor = 1.0;
             }
@@ -88,50 +89,48 @@ int64_t relative_delay_delta(double baseline, double candidate) {
 }
 }  // namespace
 
-Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floorplan fp, const Frame& frame,
-                                           const Settings& settings, const std::vector<Blocked_pin>& blocked, int check_limit,
-                                           double timing_margin_ps) {
-  Joint_window_result                result;
-  const bool                         timing_only = timing_margin_ps > 0;
+Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floorplan fp, const Frame& frame, const Settings& settings,
+                                           const std::vector<Blocked_pin>& blocked, int check_limit, double timing_margin_ps) {
+  Joint_window_result result;
+  const bool timing_only = timing_margin_ps > 0;
   std::map<std::string, Blocked_pin> opens;
   for (const auto& pin : blocked) {
     opens.emplace(pin.net, pin);
   }
-  std::vector<Option>           options;
-  std::vector<Domain>           domains;
-  std::vector<size_t>           indices;
+  std::vector<Option> options;
+  std::vector<Domain> domains;
+  std::vector<size_t> indices;
   std::vector<detail::Window_nogood> nogoods;
   std::map<std::string, size_t> variable;
-  const auto                    pin_timing_risks = detail::make_window_pin_timing_risks(frame.pin_slack);
-  const auto                         pin_urgencies    = detail::make_window_pin_timing_urgencies(frame.pin_slack, timing_margin_ps);
-  const auto                    tech = timing_only ? ph::read_lef(frame.lefs) : ph::Technology{};
-  bool                          can_connect = false;
+  const auto pin_timing_risks = detail::make_window_pin_timing_risks(frame.pin_slack);
+  const auto pin_urgencies = detail::make_window_pin_timing_urgencies(frame.pin_slack, timing_margin_ps);
+  const auto tech = timing_only ? ph::read_lef(frame.lefs) : ph::Technology{};
+  bool can_connect = false;
   for (const auto& [i, alts] : pool) {
-    const auto& net  = fp.nets[i];
-    const auto  name = net.name.str();
-    Domain      domain{options.size()};
-    const bool  open             = opens.contains(name);
+    const auto& net = fp.nets[i];
+    const auto name = net.name.str();
+    Domain domain{options.size()};
+    const bool open = opens.contains(name);
     std::vector<std::string> pins;
     pins.reserve(net.connections.size());
     for (const auto& connection : net.connections) {
       pins.push_back(ph::connection_label(connection));
     }
     const auto timing_risk = detail::window_timing_risk(pins, pin_timing_risks, net.use == "CLOCK");
-    int64_t     setup_urgency = 0, hold_urgency = 0;
+    int64_t setup_urgency = 0, hold_urgency = 0;
     for (const auto& pin : pins) {
       if (const auto found = pin_urgencies.find(pin); found != pin_urgencies.end()) {
         setup_urgency = std::max(setup_urgency, found->second.setup);
-        hold_urgency  = std::max(hold_urgency, found->second.hold);
+        hold_urgency = std::max(hold_urgency, found->second.hold);
       }
     }
     const auto baseline_delay = timing_only ? wire_delay_proxy(net.wires, tech) : 0.0;
     // Minimize opens, then unresolved-open risk and edits to timing-sensitive routed nets,
     // then all edits and route paths. Equal scores retain the first candidate.
     options.push_back({
-        nullptr,
-        Score{open, open ? timing_risk : 0, 0, 0, 0, 0},
-        {},
-        false
+        nullptr, Score{open, open ? timing_risk : 0, 0, 0, 0, 0},
+         {},
+         false
     });
     for (const auto& alt : alts) {
       if (alt.wires == net.wires) {
@@ -146,10 +145,9 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
       const auto delay_delta = timing_only ? relative_delay_delta(baseline_delay, candidate_delay) : 0;
       const auto timing_delta = delay_delta * (setup_urgency - hold_urgency);
       options.push_back({
-          &alt,
-          Score{0, !timing_only && !open ? timing_risk : 0, timing_delta, 0, 1, paths},
-          {},
-          false
+          &alt, Score{0, !timing_only && !open ? timing_risk : 0, timing_delta, 0, 1, paths},
+           {},
+           false
       });
     }
     if (domain.size() == 1) {
@@ -160,8 +158,8 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
       options.resize(domain.front());
       continue;
     }
-    can_connect    |= open;
-    variable[name]  = domains.size();
+    can_connect |= open;
+    variable[name] = domains.size();
     domains.push_back(std::move(domain));
     indices.push_back(i);
   }
@@ -170,17 +168,17 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
   }
   Frame inspect;
   inspect.input_def = frame.output_def;
-  inspect.lefs      = frame.lefs;
+  inspect.lefs = frame.lefs;
   auto verify = fixed_route_verifier(inspect, settings);
   for (int k = 0; k < check_limit; ++k) {
-    size_t     states    = 0;
-    const auto selected  = detail::assign_window_choices(domains, options, nogoods, states);
-    result.states       += states;
+    size_t states = 0;
+    const auto selected = detail::assign_window_choices(domains, options, nogoods, states);
+    result.states += states;
     if (!selected) {
       break;
     }
     std::vector<size_t> edits;
-    size_t              closed = 0;
+    size_t closed = 0;
     for (size_t i = 0; i < indices.size(); ++i) {
       if (options[(*selected)[i]].route) {
         edits.push_back(i);
@@ -202,7 +200,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
     }
     auto checked = verify();
     ++result.checks;
-    bool                  learned = false, clean = true;
+    bool learned = false, clean = true;
     std::set<std::string> remaining;
     for (const auto& finding : checked.verify_findings) {
       if (finding.kind == "no-wires") {
@@ -214,7 +212,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
       }
       clean = false;
       std::istringstream names(finding.nets);
-      std::set<size_t>   implicated;
+      std::set<size_t> implicated;
       for (std::string n; names >> n;) {
         if (auto it = variable.find(n); it != variable.end()) {
           implicated.insert((*selected)[it->second]);
@@ -224,7 +222,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
         auto& opt = options[*implicated.begin()];
         if (!opt.disabled) {
           opt.disabled = true;
-          learned      = true;
+          learned = true;
         }
       } else if (implicated.size() == 2) {
         const auto a = *implicated.begin(), b = *implicated.rbegin();
@@ -239,10 +237,10 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
         }
       }
     }
-    const auto bare         = checked.findings.find("verify_nets_without_wires");
-    const bool counts_match = remaining.empty() ? checked.findings.empty()
-                                                : checked.findings.size() == 1 && bare != checked.findings.end()
-                                                      && bare->second == static_cast<int64_t>(remaining.size());
+    const auto bare = checked.findings.find("verify_nets_without_wires");
+    const bool counts_match = remaining.empty()
+                                  ? checked.findings.empty()
+                                  : checked.findings.size() == 1 && bare != checked.findings.end() && bare->second == static_cast<int64_t>(remaining.size());
     if (clean && counts_match && remaining.size() + closed == opens.size()) {
       checked.blocked_pins.clear();
       checked.access.clear();

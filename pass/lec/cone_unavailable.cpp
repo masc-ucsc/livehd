@@ -10,8 +10,7 @@ Cone_verdict abc_prove_unsat(const cvc5::Term&, int64_t, Cone_stats* st) {
   return Cone_verdict::Unsupported;
 }
 
-std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t, int64_t, std::vector<Cone_stats>* st,
-                                                const Cone_merge_map*) {
+std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t, int64_t, std::vector<Cone_stats>* st, const Cone_merge_map*) {
   if (st) {
     st->assign(diffs.size(), Cone_stats{0, 0, "ABC cone accelerator is unavailable in this build"});
   }

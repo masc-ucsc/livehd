@@ -1,5 +1,4 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "fnv1a.hpp"
 #include "satopt.hpp"
 
 #include <unistd.h>
@@ -14,6 +13,7 @@
 #include <sstream>
 
 #include "file_utils.hpp"
+#include "fnv1a.hpp"
 #include "json_util.hpp"
 #include "rapidjson/document.h"
 #include "satopt_detail.hpp"
@@ -27,26 +27,20 @@ std::string source_key(hhds::Graph* graph, bool colors, uint64_t salt) {
     auto row = std::format("{}:{}", n.get_debug_nid(), static_cast<int>(gu::type_op_of(n)));
     if (gu::type_op_of(n) == Ntype_op::Sub) {
       // Which definition the instance calls: a descending proof read its body.
-      const auto sio    = n.get_subnode_io();
+      const auto sio = n.get_subnode_io();
       const auto callee = sio ? std::string(sio->get_name()) : std::string{};
-      row              += std::format(":s{}:{}", callee.size(), callee);
+      row += std::format(":s{}:{}", callee.size(), callee);
     }
     if (colors) {
       row += std::format(":c{}", gu::color_of(n));
     }
     std::vector<std::string> edges;
-    const auto               pin = [](const Pin& p) {
+    const auto pin = [](const Pin& p) {
       std::string value;
       if (p.is_const()) {
         value = satopt_constant_key(gu::const_of(p));
       }
-      return std::format("{}:{}:{}:{}:{}:{}",
-                         p.get_master_node().get_debug_nid(),
-                         p.get_port_id(),
-                         gu::bits_of(p),
-                         gu::is_unsign(p),
-                         value.size(),
-                         value);
+      return std::format("{}:{}:{}:{}:{}:{}", p.get_master_node().get_debug_nid(), p.get_port_id(), gu::bits_of(p), gu::is_unsign(p), value.size(), value);
     };
     for (const auto& in_pin : n.inp_sorted_pins()) {
       for (auto in_drv : in_pin.get_driver_pins()) {
@@ -69,12 +63,8 @@ std::string source_key(hhds::Graph* graph, bool colors, uint64_t salt) {
   const auto gio = graph->get_io();
   for (const auto& d : gio->get_input_pin_decls()) {
     const auto p = graph->get_input_pin(d.name);
-    rows.push_back(std::format("I:{}:{}:{}:{}:{}",
-                               d.name.size(),
-                               d.name,
-                               d.port_id,
-                               p.is_invalid() ? 0 : gu::real_width(p, *gio, d.name),
-                               gio->is_unsign(d.name)));
+    rows.push_back(
+        std::format("I:{}:{}:{}:{}:{}", d.name.size(), d.name, d.port_id, p.is_invalid() ? 0 : gu::real_width(p, *gio, d.name), gio->is_unsign(d.name)));
   }
   for (const auto& d : gio->get_output_pin_decls()) {
     rows.push_back(std::format("O:{}:{}:{}", d.name.size(), d.name, d.port_id));
@@ -172,26 +162,26 @@ std::vector<Pin> selectors(const Node& n) {
 // of budget is `complete=false` and never stands in for a full search.
 constexpr int kSelectCacheVersion = 3;
 struct Select_cached {
-  std::string                                      source, options;
-  bool                                             complete = false;
-  uint64_t                                         work = 0, queries = 0;  // what the search cost (Meter::replay)
-  std::vector<Select_fact>                         facts;
+  std::string source, options;
+  bool complete = false;
+  uint64_t work = 0, queries = 0;  // what the search cost (Meter::replay)
+  std::vector<Select_fact> facts;
   std::vector<std::pair<std::string, std::string>> children;  // (name, exact source key)
 };
 std::map<std::string, Select_cached> saved_selects;
-Select_cached                        read_selects(const std::string& path) {
+Select_cached read_selects(const std::string& path) {
   Select_cached row;
   if (path.empty()) {
     return row;
   }
-  std::ifstream       input(path);
-  std::string         text((std::istreambuf_iterator<char>(input)), {});
+  std::ifstream input(path);
+  std::string text((std::istreambuf_iterator<char>(input)), {});
   rapidjson::Document doc;
   doc.Parse(text.c_str());
-  if (!doc.IsObject() || !doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt() != kSelectCacheVersion
-      || !doc.HasMember("source") || !doc["source"].IsString() || !doc.HasMember("options") || !doc["options"].IsString()
-      || !doc.HasMember("complete") || !doc["complete"].IsBool() || !doc.HasMember("work") || !doc["work"].IsUint64()
-      || !doc.HasMember("queries") || !doc["queries"].IsUint64() || !doc.HasMember("facts") || !doc["facts"].IsArray()) {
+  if (!doc.IsObject() || !doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt() != kSelectCacheVersion || !doc.HasMember("source")
+      || !doc["source"].IsString() || !doc.HasMember("options") || !doc["options"].IsString() || !doc.HasMember("complete") || !doc["complete"].IsBool()
+      || !doc.HasMember("work") || !doc["work"].IsUint64() || !doc.HasMember("queries") || !doc["queries"].IsUint64() || !doc.HasMember("facts")
+      || !doc["facts"].IsArray()) {
     return row;
   }
   for (const auto& f : doc["facts"].GetArray()) {
@@ -209,17 +199,17 @@ Select_cached                        read_selects(const std::string& path) {
     }
     row.children.emplace_back(c[0].GetString(), c[1].GetString());
   }
-  row.source   = doc["source"].GetString();
-  row.options  = doc["options"].GetString();
+  row.source = doc["source"].GetString();
+  row.options = doc["options"].GetString();
   row.complete = doc["complete"].GetBool();
-  row.work     = doc["work"].GetUint64();
-  row.queries  = doc["queries"].GetUint64();
+  row.work = doc["work"].GetUint64();
+  row.queries = doc["queries"].GetUint64();
   return row;
 }
 bool children_match(hhds::Graph* graph, const Select_cached& row) {
   auto* lib = graph->get_io() ? graph->get_io()->get_library() : nullptr;
   for (const auto& [name, key] : row.children) {
-    const auto io  = lib ? lib->find_io(name) : nullptr;
+    const auto io = lib ? lib->find_io(name) : nullptr;
     const auto def = io ? io->get_graph() : nullptr;
     if (!def || source_key(def.get(), false, kSatoptSrcSalt) != key) {
       return false;
@@ -231,24 +221,15 @@ void write_selects(const std::string& path, const Select_cached& row) {
   if (path.empty()) {
     return;
   }
-  auto text = std::format(
-      "{{\"version\":{},\"source\":\"{}\",\"options\":\"{}\",\"complete\":{},\"work\":{},\"queries\":{},\"facts\":[",
-      kSelectCacheVersion,
-      json_util::escape(row.source),
-      json_util::escape(row.options),
-      row.complete ? "true" : "false",
-      row.work,
-      row.queries);
+  auto text = std::format("{{\"version\":{},\"source\":\"{}\",\"options\":\"{}\",\"complete\":{},\"work\":{},\"queries\":{},\"facts\":[", kSelectCacheVersion,
+                          json_util::escape(row.source), json_util::escape(row.options), row.complete ? "true" : "false", row.work, row.queries);
   for (size_t i = 0; i < row.facts.size(); ++i) {
-    const auto& f  = row.facts[i];
-    text          += std::format("{}[{},{},{}]", i ? "," : "", f.node, f.control, f.value ? "true" : "false");
+    const auto& f = row.facts[i];
+    text += std::format("{}[{},{},{}]", i ? "," : "", f.node, f.control, f.value ? "true" : "false");
   }
   text += "],\"children\":[";
   for (size_t i = 0; i < row.children.size(); ++i) {
-    text += std::format("{}[\"{}\",\"{}\"]",
-                        i ? "," : "",
-                        json_util::escape(row.children[i].first),
-                        json_util::escape(row.children[i].second));
+    text += std::format("{}[\"{}\",\"{}\"]", i ? "," : "", json_util::escape(row.children[i].first), json_util::escape(row.children[i].second));
   }
   write_atomic(path, text + "]}\n");
 }
@@ -273,8 +254,8 @@ void apply_selects(Select_rewrite& rw, const Node& n, const std::map<int, bool>&
   // Priority semantics (the reference on an overlap): the first always-on
   // control wins, so every later arm and the fallback are never selected.
   const auto inputs = gu::hotmux_inputs(n);
-  const int  arms   = static_cast<int>(inputs.arms.size());
-  int        first  = arms;
+  const int arms = static_cast<int>(inputs.arms.size());
+  int first = arms;
   for (const auto& [control, value] : known) {
     if (value && control < first) {
       first = control;
@@ -322,7 +303,7 @@ void apply_selects(Select_rewrite& rw, const Node& n, const std::map<int, bool>&
 
 std::string satopt_constant_key(const Dlop& value) {
   constexpr char hex[] = "0123456789abcdef";
-  std::string    key;
+  std::string key;
   for (unsigned char byte : value.serialize()) {
     key += hex[byte >> 4];
     key += hex[byte & 15];
@@ -335,24 +316,23 @@ std::string satopt_source_key(hhds::Graph* graph) { return detail::source_key(gr
 struct Satopt_seeds::Impl {
   detail::Word_sim sim;
 };
-Satopt_seeds::Satopt_seeds(uint32_t samples)
-    : impl_(std::make_unique<Impl>(detail::Word_sim(detail::sim_options(Budget{.samples = samples})))) {}
+Satopt_seeds::Satopt_seeds(uint32_t samples) : impl_(std::make_unique<Impl>(detail::Word_sim(detail::sim_options(Budget{.samples = samples})))) {}
 Satopt_seeds::~Satopt_seeds() = default;
 std::optional<std::vector<Dlop>> Satopt_seeds::sample(const Pin& pin) {
   const auto* values = impl_->sim.values(pin);
   return values ? std::optional<std::vector<Dlop>>{*values} : std::nullopt;
 }
 
-Select_satopt optimize_selects(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view cache_dir, Profile profile,
-                               Stage_report* report, Meter* meter) {
+Select_satopt optimize_selects(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view cache_dir, Profile profile, Stage_report* report,
+                               Meter* meter) {
   std::lock_guard lock(saved_mutex);
-  Select_satopt   stats;
-  Stage_report    local;
-  Meter           unlimited;
-  auto&           rep     = report ? *report : local;
-  auto&           m       = meter ? *meter : unlimited;
-  const bool      shared  = profile == Profile::shared;
-  const auto      options = m.budget().proof_key();
+  Select_satopt stats;
+  Stage_report local;
+  Meter unlimited;
+  auto& rep = report ? *report : local;
+  auto& m = meter ? *meter : unlimited;
+  const bool shared = profile == Profile::shared;
+  const auto options = m.budget().proof_key();
   for (const auto& graph : graphs) {
     if (!graph) {
       continue;
@@ -369,42 +349,40 @@ Select_satopt optimize_selects(const std::vector<std::shared_ptr<hhds::Graph>>& 
     const auto source = source_key(graph.get(), false, kSatoptSrcSalt);
     // A shared proof also rejects unstamped widths: its facts are a subset of
     // the synthesis ones and live in their own row.
-    const auto path   = cache_path(cache_dir, graph->get_name(), shared ? "-select-shared" : "-select");
-    auto&      row    = saved_selects[std::string(graph->get_name()) + (shared ? "\x01shared" : "")];
-    const auto usable = [&] {
-      return row.complete && row.source == source && row.options == options && children_match(graph.get(), row);
-    };
+    const auto path = cache_path(cache_dir, graph->get_name(), shared ? "-select-shared" : "-select");
+    auto& row = saved_selects[std::string(graph->get_name()) + (shared ? "\x01shared" : "")];
+    const auto usable = [&] { return row.complete && row.source == source && row.options == options && children_match(graph.get(), row); };
     if (!usable()) {
       row = read_selects(path);
     }
     std::vector<Select_fact> facts;
-    const bool               had_complete = usable();
+    const bool had_complete = usable();
     if (had_complete && m.replay(row.work, row.queries)) {
       stats.reused += row.facts.size();
-      facts         = row.facts;
+      facts = row.facts;
     } else {
       // A complete row this budget cannot replay stays for a later, larger
       // run: a partial search never replaces it.
       const auto prior = had_complete ? row : Select_cached{};
       const auto work0 = m.work_done(), queries0 = m.queries_done();
-      Word_sim                                 sim(sim_options(m.budget(), true, shared));
+      Word_sim sim(sim_options(m.budget(), true, shared));
       std::vector<std::pair<Select_fact, Pin>> candidates;
-      std::vector<Pin>                         roots;
+      std::vector<Pin> roots;
       for (const auto& [nid, cell] : cells) {
         roots.insert(roots.end(), cell.second.begin(), cell.second.end());
       }
       row = {source, options, true, 0, 0, {}, {}};
       // Work: the walk, then one unit per simulated column value. Out of
       // budget, the rest of the search is skipped and the row is partial.
-      const auto order   = fanin_forward(graph.get(), std::move(roots));
-      bool       afford  = m.work(order.size());
-      uint64_t   charged = 0;
+      const auto order = fanin_forward(graph.get(), std::move(roots));
+      bool afford = m.work(order.size());
+      uint64_t charged = 0;
       for (const auto& p : order) {
         if (!afford) {
           break;
         }
         sim.values(p);
-        afford  = m.work(sim.work() - charged);
+        afford = m.work(sim.work() - charged);
         charged = sim.work();
       }
       // Every column agrees with the constant the select would be tied to.
@@ -429,12 +407,18 @@ Select_satopt optimize_selects(const std::vector<std::shared_ptr<hhds::Graph>>& 
           if (values == nullptr) {
             // An unsupported cone or the simulator's size cap: the prover
             // still decides (the filter only rejects).
-            candidates.push_back({{nid, static_cast<int>(i), true}, c});
+            candidates.push_back({
+                {nid, static_cast<int>(i), true},
+                c
+            });
             continue;
           }
           const bool value = !values->front().is_known_zero();
           if (agrees(*values, value)) {
-            candidates.push_back({{nid, static_cast<int>(i), value}, c});
+            candidates.push_back({
+                {nid, static_cast<int>(i), value},
+                c
+            });
           } else {
             ++rep.sim_rejects;
           }
@@ -472,7 +456,7 @@ Select_satopt optimize_selects(const std::vector<std::shared_ptr<hhds::Graph>>& 
           if (m.query()) {
             ++rep.queries;
             fact.value = !fact.value;
-            result     = fact.value ? prover.is_true(control) : prover.is_false(control);
+            result = fact.value ? prover.is_true(control) : prover.is_false(control);
           } else {
             ++rep.budget_skips;
             row.complete = false;
@@ -507,9 +491,9 @@ Select_satopt optimize_selects(const std::vector<std::shared_ptr<hhds::Graph>>& 
       if (m.exhausted()) {
         row.complete = false;  // some charge failed: whatever it paid for went unsearched
       }
-      row.work    = m.work_done() - work0;
+      row.work = m.work_done() - work0;
       row.queries = m.queries_done() - queries0;
-      facts       = row.facts;
+      facts = row.facts;
       if (row.complete || !had_complete) {
         write_selects(path, row);
       } else {
@@ -537,13 +521,7 @@ Select_satopt optimize_selects(const std::vector<std::shared_ptr<hhds::Graph>>& 
   std::print(
       "[pass.satopt] select: {} candidates, {} seed survivors, {} proven constant ({} reused): {} mux, {} hotmux arm, {} flop "
       "enable\n",
-      stats.candidates,
-      stats.survivors,
-      stats.proven,
-      stats.reused,
-      stats.muxes,
-      stats.hotmux_arms,
-      stats.enables);
+      stats.candidates, stats.survivors, stats.proven, stats.reused, stats.muxes, stats.hotmux_arms, stats.enables);
   return stats;
 }
 uint64_t drop_dead_logic(hhds::Graph* graph) {
@@ -551,7 +529,7 @@ uint64_t drop_dead_logic(hhds::Graph* graph) {
     return 0;
   }
   Select_rewrite rw{*graph, {}};
-  uint64_t       before = 0;
+  uint64_t before = 0;
   for (const auto n : graph->body().nodes()) {
     ++before;
     const auto op = gu::type_op_of(n);

@@ -35,7 +35,7 @@ std::string write_text(const std::string& name, const std::string& text) {
 
 std::string write_gz(const std::string& name, const std::string& text) {
   const auto path = tmp_path(name);
-  gzFile     out  = gzopen(path.c_str(), "wb");
+  gzFile out = gzopen(path.c_str(), "wb");
   gzwrite(out, text.data(), static_cast<unsigned>(text.size()));
   gzclose(out);
   return path;
@@ -45,20 +45,18 @@ std::string write_gz(const std::string& name, const std::string& text) {
 class Recorder : public Liberty_visitor {
 public:
   std::vector<std::string> events;
-  std::string              skip;        // a cell of this name is not wanted
-  std::string              stop_after;  // done() once this cell was seen
-  bool                     stop = false;
+  std::string skip;        // a cell of this name is not wanted
+  std::string stop_after;  // done() once this cell was seen
+  bool stop = false;
 
   bool wants(std::string_view args) override { return skip.empty() || args != skip; }
   void cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
-    events.push_back("cell " + std::string(args) + " {" + body + "} lib#" + std::to_string(at.libraries)
-                     + (at.in_library ? " in" : " out") + " text=[" + std::string(at.library_text) + "] sofar=["
-                     + std::string(at.library_so_far) + "]");
+    events.push_back("cell " + std::string(args) + " {" + body + "} lib#" + std::to_string(at.libraries) + (at.in_library ? " in" : " out") + " text=["
+                     + std::string(at.library_text) + "] sofar=[" + std::string(at.library_so_far) + "]");
     stop |= args == stop_after;
   }
   void library_open(const Liberty_cursor& at, std::string_view args) override {
-    events.push_back("open " + std::string(args) + " lib#" + std::to_string(at.libraries) + " file=[" + std::string(at.file_so_far)
-                     + "]");
+    events.push_back("open " + std::string(args) + " lib#" + std::to_string(at.libraries) + " file=[" + std::string(at.file_so_far) + "]");
   }
   void library_close(const Liberty_cursor& at) override { events.push_back("close text=[" + std::string(at.library_text) + "]"); }
   void input_end(const Liberty_cursor& at, bool unclosed_library) override {
@@ -69,7 +67,7 @@ public:
 
 std::vector<std::string> scan(const std::string& text, size_t block = size_t{1} << 20, Recorder recorder = {}) {
   Liberty_input input(text, block);
-  size_t        libraries = 0;
+  size_t libraries = 0;
   livehd::liberty::scan_liberty(input, recorder, libraries);
   return recorder.events;
 }
@@ -80,8 +78,7 @@ TEST(LibertyStream, CellsAndTheLibraryTextAroundThem) {
   const auto events = scan("library (L) { time_unit : \"1ps\"; cell (A) { area : 1; pin (Y) { x : \"}\"; } } cell(\"B\"){} }\n");
   ASSERT_EQ(events.size(), 5U);
   EXPECT_EQ(events[0], "open L lib#1 file=[]");
-  EXPECT_EQ(events[1],
-            "cell A { area : 1; pin (Y) { x : \"}\"; } } lib#1 in text=[ time_unit : \"1ps\"; ] sofar=[ time_unit : \"1ps\"; ]");
+  EXPECT_EQ(events[1], "cell A { area : 1; pin (Y) { x : \"}\"; } } lib#1 in text=[ time_unit : \"1ps\"; ] sofar=[ time_unit : \"1ps\"; ]");
   EXPECT_EQ(events[2], "cell \"B\" {} lib#1 in text=[ time_unit : \"1ps\";  ] sofar=[ time_unit : \"1ps\";  ]");
   EXPECT_EQ(events[3], "close text=[ time_unit : \"1ps\";   ]");
   EXPECT_EQ(events[4], "end file=[\n]");
@@ -122,9 +119,7 @@ TEST(LibertyStream, ALibraryThatStatesSomethingAfterACellIsReadWhole) {
   const auto events = scan("library (L) { a : 1; cell (A) {} lu_table_template (late) { } cell (B) {} b : 2; }");
   ASSERT_EQ(events.size(), 5U);
   EXPECT_EQ(events[1], "cell A {} lib#1 in text=[ a : 1;  lu_table_template (late) { }  b : 2; ] sofar=[ a : 1; ]");
-  EXPECT_EQ(
-      events[2],
-      "cell B {} lib#1 in text=[ a : 1;  lu_table_template (late) { }  b : 2; ] sofar=[ a : 1;  lu_table_template (late) { } ]");
+  EXPECT_EQ(events[2], "cell B {} lib#1 in text=[ a : 1;  lu_table_template (late) { }  b : 2; ] sofar=[ a : 1;  lu_table_template (late) { } ]");
   // Blank text after the cells is not a statement: one pass, the text as read.
   const auto plain = scan("library (L) { a : 1; cell (A) {}  \n }");
   EXPECT_EQ(plain[1], "cell A {} lib#1 in text=[ a : 1; ] sofar=[ a : 1; ]");
@@ -132,7 +127,7 @@ TEST(LibertyStream, ALibraryThatStatesSomethingAfterACellIsReadWhole) {
 
 TEST(LibertyStream, UnwantedBodiesAreSkippedAndDoneStopsTheRead) {
   Recorder skipper;
-  skipper.skip       = "A";
+  skipper.skip = "A";
   const auto skipped = scan("library (L) { cell (A) { cell (INNER) { } } cell (B) { } }", 4, skipper);
   ASSERT_EQ(skipped.size(), 4U);
   EXPECT_EQ(skipped[1], "cell B { } lib#1 in text=[  ] sofar=[  ]");
@@ -158,19 +153,18 @@ TEST(LibertyStream, FilesAreReadInOrderAndAnInputIsAllOrNothing) {
   for (int i = 0; i < 20000; ++i) {
     big += "  cell (C" + std::to_string(i) + ") { area : " + std::to_string(i) + "; }\n";
   }
-  big              += "}\n";
-  const auto plain  = write_text("stream-plain.lib", "library (P) { cell (X) { } }");
-  const auto gz     = write_gz("stream-ok.lib.gz", big);
+  big += "}\n";
+  const auto plain = write_text("stream-plain.lib", "library (P) { cell (X) { } }");
+  const auto gz = write_gz("stream-ok.lib.gz", big);
   // The same .gz cut short: it reads as far as it goes and only then fails.
-  const auto bytes  = [&] {
+  const auto bytes = [&] {
     std::ifstream in(gz, std::ios::binary);
     return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   }();
   const auto truncated = write_text("stream-cut.lib.gz", bytes.substr(0, bytes.size() / 2));
 
   Recorder all;
-  EXPECT_EQ(livehd::liberty::scan_liberty_files(plain + " " + tmp_path("stream-missing.lib") + "\n" + truncated + "\t" + gz, all),
-            2U);
+  EXPECT_EQ(livehd::liberty::scan_liberty_files(plain + " " + tmp_path("stream-missing.lib") + "\n" + truncated + "\t" + gz, all), 2U);
   // open P, cell X, close, end; then open G, 20000 cells, close, end. Nothing of the cut file.
   ASSERT_EQ(all.events.size(), 4U + 20003U);
   EXPECT_EQ(all.events[1], "cell X { } lib#1 in text=[ ] sofar=[ ]");

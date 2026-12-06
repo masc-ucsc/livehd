@@ -16,8 +16,8 @@ int main(int argc, char** argv) {
     if (argc != 2) {
       throw std::invalid_argument("usage: terminal_legalize config.json");
     }
-    std::ifstream       input(argv[1]);
-    const std::string   text{std::istreambuf_iterator<char>(input), {}};
+    std::ifstream input(argv[1]);
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
     rapidjson::Document config;
     config.Parse(text.c_str());
     if (config.HasParseError() || !config.IsObject()) {
@@ -40,18 +40,18 @@ int main(int argc, char** argv) {
       lefs.emplace_back(lef.GetString());
     }
     auto tech = livehd::physical::read_lef(lefs);
-    auto fp   = livehd::physical::read_def(string("def"));
-    tech.dbu  = fp.dbu;
+    auto fp = livehd::physical::read_def(string("def"));
+    tech.dbu = fp.dbu;
     for (auto& c : fp.components) {
       const auto& master = tech.macros.at(c.macro);
-      c.place.width      = std::llround(master.width * fp.dbu);
-      c.place.height     = std::llround(master.height * fp.dbu);
+      c.place.width = std::llround(master.width * fp.dbu);
+      c.place.height = std::llround(master.height * fp.dbu);
       if (livehd::physical::swaps_axes(c.place.orientation)) {
         std::swap(c.place.width, c.place.height);
       }
     }
     livehd::placement::Terminal_legalize_options options;
-    const auto                                   number = [&](const char* key, double& value) {
+    const auto number = [&](const char* key, double& value) {
       if (config.HasMember(key)) {
         if (!config[key].IsNumber()) {
           throw std::invalid_argument(std::string("expected number: ") + key);
@@ -119,9 +119,9 @@ int main(int argc, char** argv) {
           continue;
         }
         std::istringstream row(line);
-        std::string        pin;
-        double             slack;
-        int                clock;
+        std::string pin;
+        double slack;
+        int clock;
         if (!(row >> pin >> slack >> clock) || !std::isfinite(slack) || (clock != 0 && clock != 1)) {
           throw std::invalid_argument("invalid timing feedback line");
         }
@@ -134,7 +134,7 @@ int main(int argc, char** argv) {
                                                        config.HasMember("control_ports") ? string("control_ports") : "");
     const auto output = string("output");
     std::filesystem::create_directories(output);
-    const auto    excluded = livehd::placement::prects_networks(tech, fp, options.prects, timing);
+    const auto excluded = livehd::placement::prects_networks(tech, fp, options.prects, timing);
     std::ofstream mask(output + "/prects_ignored_nets.txt");
     for (size_t n = 0; n < fp.nets.size(); ++n) {
       if (excluded.ignored[n]) {
@@ -148,9 +148,8 @@ int main(int argc, char** argv) {
     const auto report = livehd::placement::terminal_legalize(tech, fp, timing, options);
     livehd::physical::write_def(fp, output + "/out.def");
     livehd::placement::write_terminal_legalize_report(report, fp, options, output + "/terminal_legalize");
-    std::cout << "Legalized " << report.cells.size() << " cells; " << report.critical_cells << " critical; "
-              << report.critical_pairs << " critical pairs; " << report.local_pairs << " local pairs; " << report.crossed_cells
-              << " crossed bins; " << report.seconds << " seconds\n";
+    std::cout << "Legalized " << report.cells.size() << " cells; " << report.critical_cells << " critical; " << report.critical_pairs << " critical pairs; "
+              << report.local_pairs << " local pairs; " << report.crossed_cells << " crossed bins; " << report.seconds << " seconds\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

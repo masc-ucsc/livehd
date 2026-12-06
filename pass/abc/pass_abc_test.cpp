@@ -3,6 +3,8 @@
 // pass.abc end to end on the shared synthesis features it drives: loop bodies
 // (pass/synth loop_cleanup) and enclosed arithmetic modules (pass/synth
 // ware_module), each mapped by the ABC backend and checked with LEC.
+#include "pass_abc.hpp"
+
 #include <cstdlib>
 #include <new>
 #include <set>
@@ -18,7 +20,6 @@
 #include "node_util.hpp"
 #include "occurrence_materialize.hpp"
 #include "pass.hpp"
-#include "pass_abc.hpp"
 #include "pass_color.hpp"
 #include "pass_liberty.hpp"
 #include "pass_partition.hpp"
@@ -26,14 +27,14 @@
 #include "query.hpp"
 #include "ware_module.hpp"
 
-namespace gu  = livehd::graph_util;
+namespace gu = livehd::graph_util;
 namespace abc = livehd::abc;
 
 namespace {
 struct Design {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> body, top;
-  hhds::Node_class             independent, carried;
+  hhds::Node_class independent, carried;
 
   explicit Design(bool parallel_data = false) {
     auto bio = lib.create_io("body");
@@ -45,7 +46,7 @@ struct Design {
       bio->set_bits(name, 4);
       bio->set_unsign(name, true);
     }
-    body   = bio->create_graph();
+    body = bio->create_graph();
     auto a = body->get_input_pin("a"), idx = body->get_input_pin("idx");
     gu::set_ubits(a, 4);
     gu::set_ubits(idx, 4);
@@ -90,13 +91,13 @@ struct Design {
       tio->set_bits(name, 4);
       tio->set_unsign(name, true);
     }
-    top        = tio->create_graph();
+    top = tio->create_graph();
     auto input = top->get_input_pin("x");
     gu::set_ubits(input, 4);
     hhds::Subnode_loop loop;
-    loop.first       = 1;
-    loop.step        = 1;
-    loop.count       = 3;
+    loop.first = 1;
+    loop.step = 1;
+    loop.count = 3;
     loop.index_input = 2;
     for (int i = 0; i < 2; ++i) {
       auto n = gu::create_typed_node(*top, Ntype_op::Sub);
@@ -125,7 +126,7 @@ struct Design {
 
 TEST(LoopCleanup, SameDefinitionCanBeIndependentAndCarried) {
   for (bool unroll : {false, true}) {
-    Design                d;
+    Design d;
     livehd::synth::Loop_preparation prep;
     ASSERT_TRUE(livehd::synth::prepare_loop_bodies(d.graphs(), unroll, prep));
     EXPECT_EQ(prep.independent, 1u);
@@ -146,7 +147,7 @@ TEST(LoopCleanup, SameDefinitionCanBeIndependentAndCarried) {
 TEST(LoopCleanup, ActivationRecurrenceCountsAsCarry) {
   for (bool chained : {false, true}) {
     Design d;
-    auto   io = d.body->get_io();
+    auto io = d.body->get_io();
     io->add_input("active", 5);
     io->add_output("next_active", 6);
     io->set_bits("active", 1);
@@ -155,7 +156,7 @@ TEST(LoopCleanup, ActivationRecurrenceCountsAsCarry) {
     gu::set_ubits(active, 1);
     active.connect_sink(d.body->get_output_pin("next_active"));
     for (auto n : {d.independent, d.carried}) {
-      auto loop             = *n.subnode_loop();
+      auto loop = *n.subnode_loop();
       loop.activation_input = 5;
       if (chained) {
         loop.next_active_output = 6;
@@ -173,7 +174,7 @@ TEST(LoopCleanup, ActivationRecurrenceCountsAsCarry) {
 
 TEST(LoopCleanup, SynthColorsWholeBodyDespiteArithmeticCutsAndSizeLimits) {
   for (auto mode : {"cones", "synth", "pipe"}) {
-    Design   d;
+    Design d;
     Eprp_var var({
         {       "alg", "synth"},
         {      "mode",    mode},
@@ -207,12 +208,11 @@ TEST(LoopCleanup, SynthColorsWholeBodyDespiteArithmeticCutsAndSizeLimits) {
 
 TEST(LoopCleanup, MappingThenStitchingPreservesIndependentAndCarriedResults) {
   const auto models_path = std::string(std::getenv("TEST_TMPDIR")) + "/loop-models";
-  Eprp_var   model_var;
+  Eprp_var model_var;
   if (!Pass::eprp.get_method("pass.liberty")) {
     Pass_liberty::setup();
   }
-  Pass::eprp.run_method_now("pass.liberty",
-                            model_var,
+  Pass::eprp.run_method_now("pass.liberty", model_var,
                             {
                                 {"files", "inou/prp/tests/abc/test.lib"},
                                 {  "out",                   models_path}
@@ -230,25 +230,17 @@ TEST(LoopCleanup, MappingThenStitchingPreservesIndependentAndCarriedResults) {
       auto graphs = d.graphs();
       graphs.insert(graphs.end(), prep.shared_bodies.begin(), prep.shared_bodies.end());
       hhds::GraphLibrary mapped_lib;
-      abc::Map_options   options;
-      options.library      = "inou/prp/tests/abc/test.lib";
+      abc::Map_options options;
+      options.library = "inou/prp/tests/abc/test.lib";
       options.map_register = false;
       abc::Mapper mapper(options);
       mapper.set_outlib(&mapped_lib);
       ASSERT_TRUE(Pass_partition::build_decomposition(
-          graphs,
-          &mapped_lib,
-          "top",
-          false,
-          [&](const livehd::partition::Region_body& rb) { mapper.map_region(rb); },
-          flatten,
-          false,
-          {},
-          64,
+          graphs, &mapped_lib, "top", false, [&](const livehd::partition::Region_body& rb) { mapper.map_region(rb); }, flatten, false, {}, 64,
           prep.preserved_defs));
       mapper.stop();
       std::vector<std::shared_ptr<hhds::Graph>> mapped_graphs;
-      size_t                                    compact = 0;
+      size_t compact = 0;
       for (auto gid : mapped_lib.all_gids()) {
         auto g = mapped_lib.get_graph(gid);
         if (!g) {
@@ -264,7 +256,7 @@ TEST(LoopCleanup, MappingThenStitchingPreservesIndependentAndCarriedResults) {
       }
       EXPECT_EQ(compact, unroll ? 1u : 2u);
       ASSERT_TRUE(gu::materialize_occurrences_all(mapped_graphs, "test"));
-      auto                                         mapped = mapped_lib.find_io("top")->get_graph();
+      auto mapped = mapped_lib.find_io("top")->get_graph();
       absl::flat_hash_map<hhds::Gid, hhds::Graph*> sub_lib;
       for (auto g : ref.graphs()) {
         sub_lib[g->get_gid()] = g.get();
@@ -278,10 +270,10 @@ TEST(LoopCleanup, MappingThenStitchingPreservesIndependentAndCarriedResults) {
         }
       }
       livehd::lec::Lec_options proof_options;
-      proof_options.engine      = "ind";
-      proof_options.work_budget     = 20;
+      proof_options.engine = "ind";
+      proof_options.work_budget = 20;
       proof_options.min_work = 1;
-      auto proof                = livehd::lec::prove_equal(ref.top.get(), mapped.get(), proof_options, &sub_lib);
+      auto proof = livehd::lec::prove_equal(ref.top.get(), mapped.get(), proof_options, &sub_lib);
       EXPECT_EQ(proof.verdict, livehd::lec::Verdict::Proven) << proof.detail << " " << proof.witness;
     }
   }
@@ -289,7 +281,7 @@ TEST(LoopCleanup, MappingThenStitchingPreservesIndependentAndCarriedResults) {
 
 TEST(WareModule, NarySumPreservesAllPortsAndSharesEqualRealizations) {
   hhds::GraphLibrary lib;
-  auto               io = lib.create_io("top");
+  auto io = lib.create_io("top");
   for (int i = 0; i < 4; ++i) {
     const auto name = std::to_string(i);
     io->add_input(name, i + 1);
@@ -347,7 +339,7 @@ TEST(WareModule, NarySumPreservesAllPortsAndSharesEqualRealizations) {
   // Exercise the actual mapper, not just extraction: output 1 used to be
   // declared but never bit-blasted. Compare both realized widths by SMT.
   hhds::GraphLibrary mapped_lib;
-  auto               mapped_io = mapped_lib.create_io(child->get_name());
+  auto mapped_io = mapped_lib.create_io(child->get_name());
   for (const auto& d : child->get_io()->get_input_pin_decls()) {
     mapped_io->add_input(d.name, d.port_id);
     mapped_io->set_bits(d.name, d.bits);
@@ -369,10 +361,10 @@ TEST(WareModule, NarySumPreservesAllPortsAndSharesEqualRealizations) {
     nodes.push_back(n);
   }
   livehd::partition::Region_body rb;
-  rb.src         = child.get();
-  rb.body        = mapped.get();
+  rb.src = child.get();
+  rb.body = mapped.get();
   rb.module_name = std::string(child->get_name());
-  rb.nodes       = nodes;
+  rb.nodes = nodes;
   for (const auto& d : child->get_io()->get_input_pin_decls()) {
     rb.inputs.push_back({d.name, child->get_input_pin(d.name), static_cast<int>(d.bits), !d.unsign});
   }
@@ -383,7 +375,7 @@ TEST(WareModule, NarySumPreservesAllPortsAndSharesEqualRealizations) {
     rb.outputs.push_back({d.name, out_drv, static_cast<int>(d.bits), !d.unsign});
   }
   abc::Map_options mapping;
-  mapping.library      = "inou/prp/tests/abc/test.lib";
+  mapping.library = "inou/prp/tests/abc/test.lib";
   mapping.map_register = false;
   abc::Mapper mapper(mapping);
   mapper.set_outlib(&mapped_lib);
@@ -393,17 +385,16 @@ TEST(WareModule, NarySumPreservesAllPortsAndSharesEqualRealizations) {
   EXPECT_GT(mapper.qor().front().gates, 0);
 
   const auto models_path = std::string(std::getenv("TEST_TMPDIR")) + "/ware-models";
-  Eprp_var   model_var;
+  Eprp_var model_var;
   if (!Pass::eprp.get_method("pass.liberty")) {
     Pass_liberty::setup();
   }
-  Pass::eprp.run_method_now("pass.liberty",
-                            model_var,
+  Pass::eprp.run_method_now("pass.liberty", model_var,
                             {
                                 {"files", mapping.library},
                                 {  "out",     models_path}
   });
-  auto&                                        models = livehd::Hhds_graph_library::instance(models_path);
+  auto& models = livehd::Hhds_graph_library::instance(models_path);
   absl::flat_hash_map<hhds::Gid, hhds::Graph*> sub_lib;
   for (auto gid : models.all_gids()) {
     auto body = models.get_graph(gid);
@@ -412,10 +403,10 @@ TEST(WareModule, NarySumPreservesAllPortsAndSharesEqualRealizations) {
     }
   }
   livehd::lec::Lec_options proof_options;
-  proof_options.engine      = "ind";
-  proof_options.work_budget     = 3;  // a solver timeout (Unknown) is not a failure; only a refutation is
+  proof_options.engine = "ind";
+  proof_options.work_budget = 3;  // a solver timeout (Unknown) is not a failure; only a refutation is
   proof_options.min_work = 1;
-  auto proof                = livehd::lec::prove_equal(child.get(), mapped.get(), proof_options, &sub_lib);
+  auto proof = livehd::lec::prove_equal(child.get(), mapped.get(), proof_options, &sub_lib);
   ASSERT_NE(proof.verdict, livehd::lec::Verdict::Refuted) << proof.detail << " " << proof.witness;
   if (proof.verdict == livehd::lec::Verdict::Proven) {
     EXPECT_EQ(proof.detail.find("width/sign reconciled"), std::string::npos) << proof.detail;
@@ -478,14 +469,12 @@ TEST(WareModule, ColorNamesTheModuleOnlyWithSectionOptions) {
 
 TEST(WareModule, PolicyFallbackAndExplicitFalse) {
   hhds::GraphLibrary lib;
-  auto               g      = lib.create_io("policy")->create_graph();
-  auto               policy = livehd::synth::ware_policy(*g, {false, true, false});
+  auto g = lib.create_io("policy")->create_graph();
+  auto policy = livehd::synth::ware_policy(*g, {false, true, false});
   EXPECT_FALSE(policy.arith);
   EXPECT_TRUE(policy.cmp);
   EXPECT_FALSE(policy.shift);
-  g->get_input_node()
-      .attr(livehd::attrs::coloring_info)
-      .set(R"({"params":{"stop_arith":true,"ware_arith":false,"ware_cmp":false,"ware_shift":true}})");
+  g->get_input_node().attr(livehd::attrs::coloring_info).set(R"({"params":{"stop_arith":true,"ware_arith":false,"ware_cmp":false,"ware_shift":true}})");
   policy = livehd::synth::ware_policy(*g);
   EXPECT_FALSE(policy.arith);
   EXPECT_FALSE(policy.cmp);
@@ -504,22 +493,17 @@ TEST(TuneValidation, PinnedIndOutcomeWords) {
   EXPECT_EQ(word(Verdict::Proven, false, false, false, "solver=cvc5"), "PROVEN-full");
   EXPECT_EQ(word(Verdict::Proven, true, false, false, "bmc", 4), "PROVEN-bounded(4)");
   EXPECT_EQ(word(Verdict::Refuted, false, false, false, "stateless miter"), "REFUTED-cex");
-  EXPECT_EQ(word(Verdict::Undecided, false, true, false, "; nothing to compare: neither side exposes an output or state cell"),
-            "REFUTED-vacuous");
-  EXPECT_EQ(word(Verdict::Undecided, false, true, false, "; no COMMON outputs to compare (correspondence incomplete)"),
-            "REFUTED-interface");
+  EXPECT_EQ(word(Verdict::Undecided, false, true, false, "; nothing to compare: neither side exposes an output or state cell"), "REFUTED-vacuous");
+  EXPECT_EQ(word(Verdict::Undecided, false, true, false, "; no COMMON outputs to compare (correspondence incomplete)"), "REFUTED-interface");
   EXPECT_EQ(word(Verdict::Undecided, false, false, false, "(work_budget exhausted (formal.work_budget=20 units): cvc5 reported TIMEOUT, a resource limit)"),
             "TIMEOUT-budget");
   EXPECT_EQ(word(Verdict::Undecided, false, false, false, "(work_budget exhausted (formal.work_budget=20 units): cvc5 reported MEMOUT, a resource limit)"),
             "TIMEOUT-memory");
   // The forced ind engine giving up on state it cannot decide alone.
-  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "; single-step CEX from an ARBITRARY start state"),
-            "REFUTED-unchecked");
-  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "; matched portion DIFFERS (unmatched cut points)"),
-            "REFUTED-unchecked");
+  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "; single-step CEX from an ARBITRARY start state"), "REFUTED-unchecked");
+  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "; matched portion DIFFERS (unmatched cut points)"), "REFUTED-unchecked");
   EXPECT_EQ(word(Verdict::Undecided, false, false, true, "encoder does not model Latch"), "REFUTED-unsupported");
-  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "cvc5 returned unknown with NO reason (UNKNOWN_REASON)"),
-            "REFUTED-unexplained");
+  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "cvc5 returned unknown with NO reason (UNKNOWN_REASON)"), "REFUTED-unexplained");
   EXPECT_EQ(word(Verdict::Undecided, false, false, false, ""), "REFUTED-unexplained");
 
   // Acceptance is unchanged: an unbounded, non-vacuous proof and nothing else.
@@ -527,7 +511,7 @@ TEST(TuneValidation, PinnedIndOutcomeWords) {
     for (bool nothing : {false, true}) {
       for (auto v : {Verdict::Proven, Verdict::Refuted, Verdict::Undecided}) {
         const bool before = v == Verdict::Proven && !bounded && !nothing;
-        const bool after  = livehd::lec::pinned_engine_outcome(v, bounded, nothing, false, "") == Outcome::Proven_full;
+        const bool after = livehd::lec::pinned_engine_outcome(v, bounded, nothing, false, "") == Outcome::Proven_full;
         EXPECT_EQ(before, after);
       }
     }
@@ -538,7 +522,7 @@ TEST(TuneValidation, PinnedIndOutcomeWords) {
 // injected through the configure hook) must leave as a clean TIMEOUT-memory
 // diagnostic, never as a raw std::bad_alloc the kernel can only call internal.
 TEST(MemoryBoundary, AllocationFailureIsTimeoutMemory) {
-  Design   d;
+  Design d;
   Eprp_var var;
   var.dict["top"] = "top";
   for (auto g : d.graphs()) {
@@ -565,8 +549,6 @@ TEST(MemoryBoundary, AllocationFailureIsTimeoutMemory) {
   EXPECT_EQ(rec->category, "unsupported");
   EXPECT_TRUE(rec->message.starts_with("TIMEOUT-memory: pass.abc ran out of memory")) << rec->message;
   // It names the limit it ran into.
-  EXPECT_TRUE(rec->message.find("process RAM ceiling of") != std::string::npos
-              || rec->message.find("the host's memory") != std::string::npos)
-      << rec->message;
+  EXPECT_TRUE(rec->message.find("process RAM ceiling of") != std::string::npos || rec->message.find("the host's memory") != std::string::npos) << rec->message;
   sink.clear();
 }

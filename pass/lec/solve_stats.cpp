@@ -76,11 +76,11 @@ std::string top_hist(const std::map<std::string, uint64_t>& h, size_t n) {
 }
 
 std::string json_hist(const std::map<std::string, uint64_t>& h) {
-  std::string out   = "{";
-  bool        first = true;
+  std::string out = "{";
+  bool first = true;
   for (const auto& [k, v] : h) {
-    out   += std::format("{}\"{}\": {}", first ? "" : ", ", json_util::escape(k), v);
-    first  = false;
+    out += std::format("{}\"{}\": {}", first ? "" : ", ", json_util::escape(k), v);
+    first = false;
   }
   return out + "}";
 }
@@ -88,31 +88,31 @@ std::string json_hist(const std::map<std::string, uint64_t>& h) {
 }  // namespace
 
 Cvc5_stats& Cvc5_stats::operator+=(const Cvc5_stats& o) {
-  solvers          += o.solvers;
-  checks           += o.checks;
-  atoms            += o.atoms;
-  input_atoms      += o.input_atoms;
-  clause_literals  += o.clause_literals;
-  conflicts        += o.conflicts;
-  decisions        += o.decisions;
-  propagations     += o.propagations;
-  restarts         += o.restarts;
-  learnt_literals  += o.learnt_literals;
-  tot_literals     += o.tot_literals;
-  max_literals     += o.max_literals;
-  theory_lemmas    += o.theory_lemmas;
+  solvers += o.solvers;
+  checks += o.checks;
+  atoms += o.atoms;
+  input_atoms += o.input_atoms;
+  clause_literals += o.clause_literals;
+  conflicts += o.conflicts;
+  decisions += o.decisions;
+  propagations += o.propagations;
+  restarts += o.restarts;
+  learnt_literals += o.learnt_literals;
+  tot_literals += o.tot_literals;
+  max_literals += o.max_literals;
+  theory_lemmas += o.theory_lemmas;
   theory_conflicts += o.theory_conflicts;
-  resource_units   += o.resource_units;
-  total_ms         += o.total_ms;
-  cnf_ms           += o.cnf_ms;
-  theory_check_ms  += o.theory_check_ms;
+  resource_units += o.resource_units;
+  total_ms += o.total_ms;
+  cnf_ms += o.cnf_ms;
+  theory_check_ms += o.theory_check_ms;
   for (const auto& [k, v] : o.lemma_kinds) {
     lemma_kinds[k] += v;
   }
   for (const auto& [k, v] : o.resource_steps) {
     resource_steps[k] += v;
   }
-  deep_active   = deep_active || o.deep_active;
+  deep_active = deep_active || o.deep_active;
   deep_clauses += o.deep_clauses;
   for (const auto& [k, v] : o.clause_widths) {
     clause_widths[k] += v;
@@ -124,27 +124,27 @@ Cvc5_stats& Cvc5_stats::operator+=(const Cvc5_stats& o) {
 }
 
 Cvc5_stats::Widths Cvc5_stats::widths() const {
-  Widths   w;
+  Widths w;
   uint64_t total = 0;
   for (const auto& [width, count] : clause_widths) {
     total += count;
-    w.max  = std::max(w.max, width);
+    w.max = std::max(w.max, width);
   }
   if (total == 0) {
     return w;
   }
   // clause_widths is a std::map, so iteration is ascending by width -- walk the
   // cumulative distribution once and take the first width crossing each quantile.
-  uint64_t seen     = 0;
-  bool     have_p50 = false, have_p90 = false;
+  uint64_t seen = 0;
+  bool have_p50 = false, have_p90 = false;
   for (const auto& [width, count] : clause_widths) {
     seen += count;
     if (!have_p50 && seen * 100 >= total * 50) {
-      w.p50    = width;
+      w.p50 = width;
       have_p50 = true;
     }
     if (!have_p90 && seen * 100 >= total * 90) {
-      w.p90    = width;
+      w.p90 = width;
       have_p90 = true;
       break;
     }
@@ -169,14 +169,13 @@ struct Solve_probe::Impl : cvc5::Plugin {
 
   void notifyTheoryLemma(const cvc5::Term& lemma) override { ++kinds_[std::to_string(lemma.getKind())]; }
 
-  Cvc5_stats*                     acc_;
-  int64_t                         clauses_ = 0;
-  std::map<uint64_t, uint64_t>    widths_;
+  Cvc5_stats* acc_;
+  int64_t clauses_ = 0;
+  std::map<uint64_t, uint64_t> widths_;
   std::map<std::string, uint64_t> kinds_;
 };
 
-Solve_probe::Solve_probe(cvc5::TermManager& tm, Cvc5_stats* acc)
-    : impl_(acc != nullptr ? std::make_unique<Impl>(tm, acc) : nullptr) {}
+Solve_probe::Solve_probe(cvc5::TermManager& tm, Cvc5_stats* acc) : impl_(acc != nullptr ? std::make_unique<Impl>(tm, acc) : nullptr) {}
 
 Solve_probe::~Solve_probe() = default;
 
@@ -191,8 +190,8 @@ void Solve_probe::drain() {
   if (!impl_ || impl_->acc_ == nullptr) {
     return;
   }
-  Cvc5_stats& acc   = *impl_->acc_;
-  acc.deep_active   = true;
+  Cvc5_stats& acc = *impl_->acc_;
+  acc.deep_active = true;
   acc.deep_clauses += impl_->clauses_;
   for (const auto& [w, c] : impl_->widths_) {
     acc.clause_widths[w] += c;
@@ -249,7 +248,7 @@ void capture_cvc5_stats(const cvc5::Solver& solver, Cvc5_stats* acc) {
   // comment on begin() is WRONG about the defaults -- always pass both explicitly.
   for (auto it = st.begin(/*internal=*/true, /*defaulted=*/false); it != st.end(); ++it) {
     const std::string& k = it->first;
-    const cvc5::Stat&  v = it->second;
+    const cvc5::Stat& v = it->second;
 
     if (k == "prop::CnfStream::numAtoms") {
       acc->atoms += int_of(v);
@@ -321,39 +320,24 @@ void report_cvc5_stats(std::string_view tag, const Cvc5_stats& st, const std::ve
   // literal(s)" next to a million-step solve reads as a bug. Show them only when
   // the snapshot actually caught a populated database.
   if (st.clause_literals > 0) {
-    std::print("{}[stats]: problem   {} SAT atom(s), {} input atom(s), {} clause literal(s) in the SAT db\n",
-               tag,
-               commas(st.atoms),
-               commas(st.input_atoms),
+    std::print("{}[stats]: problem   {} SAT atom(s), {} input atom(s), {} clause literal(s) in the SAT db\n", tag, commas(st.atoms), commas(st.input_atoms),
                commas(st.clause_literals));
   } else {
     std::print("{}[stats]: problem   {} SAT atom(s), {} input atom(s)\n", tag, commas(st.atoms), commas(st.input_atoms));
   }
-  std::print("{}[stats]: search    {} conflict(s) = learned clause(s), {} decision(s), {} propagation(s), {} restart(s)\n",
-             tag,
-             commas(st.conflicts),
-             commas(st.decisions),
-             commas(st.propagations),
-             commas(st.restarts));
+  std::print("{}[stats]: search    {} conflict(s) = learned clause(s), {} decision(s), {} propagation(s), {} restart(s)\n", tag, commas(st.conflicts),
+             commas(st.decisions), commas(st.propagations), commas(st.restarts));
   // max_literals/tot_literals are CUMULATIVE over the run (unlike the two above),
   // so this line is about how much clause minimization bought.
   if (st.max_literals > 0) {
     const double removed = 100.0 * static_cast<double>(st.max_literals - st.tot_literals) / static_cast<double>(st.max_literals);
-    std::print("{}[stats]: learned   {} of {} literal(s) kept after minimization ({:.1f}% removed){}\n",
-               tag,
-               commas(st.tot_literals),
-               commas(st.max_literals),
-               removed,
-               st.learnt_literals > 0 ? std::format("; {} retained in the SAT db", commas(st.learnt_literals)) : "");
+    std::print("{}[stats]: learned   {} of {} literal(s) kept after minimization ({:.1f}% removed){}\n", tag, commas(st.tot_literals), commas(st.max_literals),
+               removed, st.learnt_literals > 0 ? std::format("; {} retained in the SAT db", commas(st.learnt_literals)) : "");
   }
   {
     const std::string kinds = top_hist(st.lemma_kinds, 3);
-    std::print("{}[stats]: theory    {} lemma(s), {} conflict(s){}{}\n",
-               tag,
-               commas(st.theory_lemmas),
-               commas(st.theory_conflicts),
-               kinds.empty() ? "" : " -- ",
-               kinds);
+    std::print("{}[stats]: theory    {} lemma(s), {} conflict(s){}{}\n", tag, commas(st.theory_lemmas), commas(st.theory_conflicts),
+               kinds.empty() ? "" : " -- ", kinds);
   }
   {
     const std::string steps = top_hist(st.resource_steps, 6);
@@ -365,14 +349,9 @@ void report_cvc5_stats(std::string_view tag, const Cvc5_stats& st, const std::ve
   //   - it is SUMMED over solvers that the portfolio/hier paths run CONCURRENTLY in
   //     parallel forks, so N racers each taking 10s report 20s+;
   //   - with the plugin on, cvc5's own clock is inflated ~8x.
-  std::print("{}[stats]: time      {} ms summed over {} solver(s), {} ms theory-check, {} ms cnf{}\n",
-             tag,
-             commas(st.total_ms),
-             st.solvers,
-             commas(st.theory_check_ms),
-             commas(st.cnf_ms),
-             st.deep_active ? " -- INSTRUMENTED (see cost), and concurrent solvers overlap: NOT wall clock"
-                            : " -- concurrent solvers overlap: NOT wall clock");
+  std::print("{}[stats]: time      {} ms summed over {} solver(s), {} ms theory-check, {} ms cnf{}\n", tag, commas(st.total_ms), st.solvers,
+             commas(st.theory_check_ms), commas(st.cnf_ms),
+             st.deep_active ? " -- INSTRUMENTED (see cost), and concurrent solvers overlap: NOT wall clock" : " -- concurrent solvers overlap: NOT wall clock");
 
   if (st.deep_active) {
     if (st.deep_clauses == 0) {
@@ -386,21 +365,12 @@ void report_cvc5_stats(std::string_view tag, const Cvc5_stats& st, const std::ve
       std::print(
           "{}[stats]: deep      plugin saw no learned clause (the lazy bv solver does not notify); "
           "{} theory lemma(s){}{}\n",
-          tag,
-          commas(seen),
-          kinds.empty() ? "" : " -- ",
-          kinds);
+          tag, commas(seen), kinds.empty() ? "" : " -- ", kinds);
     } else {
-      const auto        w     = st.widths();
+      const auto w = st.widths();
       const std::string kinds = top_hist(st.deep_lemma_kinds, 3);
-      std::print("{}[stats]: deep      {} learned clause(s): width p50 {}, p90 {}, max {}{}{}\n",
-                 tag,
-                 commas(st.deep_clauses),
-                 w.p50,
-                 w.p90,
-                 w.max,
-                 kinds.empty() ? "" : "; lemma kinds ",
-                 kinds);
+      std::print("{}[stats]: deep      {} learned clause(s): width p50 {}, p90 {}, max {}{}{}\n", tag, commas(st.deep_clauses), w.p50, w.p90, w.max,
+                 kinds.empty() ? "" : "; lemma kinds ", kinds);
     }
     std::print("{}[stats]: cost      the cvc5 plugin makes the solve ~8x slower; drop --stats to time the real run\n", tag);
   }
@@ -428,82 +398,55 @@ void report_cvc5_stats(std::string_view tag, const Cvc5_stats& st, const std::ve
   // starts (shrink the problem); conflicts-per-atom dominating means the search
   // itself is deep (give it more budget, or split it).
   std::string dominant;
-  uint64_t    dominant_units = 0;
+  uint64_t dominant_units = 0;
   for (const auto& [step, units] : st.resource_steps) {
     if (units > dominant_units) {
       dominant_units = units;
-      dominant       = step;
+      dominant = step;
     }
   }
-  const double dominant_pct
-      = st.resource_units > 0 ? 100.0 * static_cast<double>(dominant_units) / static_cast<double>(st.resource_units) : 0.0;
+  const double dominant_pct = st.resource_units > 0 ? 100.0 * static_cast<double>(dominant_units) / static_cast<double>(st.resource_units) : 0.0;
   const double per_atom = st.atoms > 0 ? static_cast<double>(st.conflicts) / static_cast<double>(st.atoms) : 0.0;
 
   if (st.conflicts == 0) {
     std::print(
         "{}[stats]: => {} check(s), no conflict -- every query closed by rewriting/preprocessing, "
         "the SAT search never had to work\n",
-        tag,
-        commas(st.checks));
+        tag, commas(st.checks));
   } else if (dominant == "RewriteStep" && dominant_pct >= 50.0) {
     std::print(
         "{}[stats]: => rewrite-bound: {:.0f}% of {} resource unit(s) went to rewriting, not search "
         "({} conflict(s) over {} atom(s)) -- shrink the miter rather than raising formal.work_budget\n",
-        tag,
-        dominant_pct,
-        commas(st.resource_units),
-        commas(st.conflicts),
-        commas(st.atoms));
+        tag, dominant_pct, commas(st.resource_units), commas(st.conflicts), commas(st.atoms));
   } else if (per_atom >= 10.0) {
     std::print(
         "{}[stats]: => search-bound: {:.1f} conflict(s) per SAT atom over {} check(s) -- raise "
         "formal.work_budget, or split the miter\n",
-        tag,
-        per_atom,
-        commas(st.checks));
+        tag, per_atom, commas(st.checks));
   } else {
     std::print(
         "{}[stats]: => encode-bound: {} atom(s) but only {:.2f} conflict(s) per atom over {} check(s) -- "
         "the instance is large, not deep ({} dominates at {:.0f}%)\n",
-        tag,
-        commas(st.atoms),
-        per_atom,
-        commas(st.checks),
-        dominant.empty() ? "no step" : dominant,
-        dominant_pct);
+        tag, commas(st.atoms), per_atom, commas(st.checks), dominant.empty() ? "no step" : dominant, dominant_pct);
   }
 }
 
 std::string cvc5_stats_json(const Cvc5_stats& st) {
-  std::string j  = "{";
-  j             += std::format("\"solvers\": {}, \"checks\": {}, ", st.solvers, st.checks);
+  std::string j = "{";
+  j += std::format("\"solvers\": {}, \"checks\": {}, ", st.solvers, st.checks);
   j += std::format("\"atoms\": {}, \"input_atoms\": {}, \"clause_literals\": {}, ", st.atoms, st.input_atoms, st.clause_literals);
-  j += std::format("\"conflicts\": {}, \"decisions\": {}, \"propagations\": {}, \"restarts\": {}, ",
-                   st.conflicts,
-                   st.decisions,
-                   st.propagations,
-                   st.restarts);
-  j += std::format("\"learnt_literals\": {}, \"tot_literals\": {}, \"max_literals\": {}, ",
-                   st.learnt_literals,
-                   st.tot_literals,
-                   st.max_literals);
+  j += std::format("\"conflicts\": {}, \"decisions\": {}, \"propagations\": {}, \"restarts\": {}, ", st.conflicts, st.decisions, st.propagations, st.restarts);
+  j += std::format("\"learnt_literals\": {}, \"tot_literals\": {}, \"max_literals\": {}, ", st.learnt_literals, st.tot_literals, st.max_literals);
   j += std::format("\"theory_lemmas\": {}, \"theory_conflicts\": {}, ", st.theory_lemmas, st.theory_conflicts);
-  j += std::format("\"resource_units\": {}, \"total_ms\": {}, \"cnf_ms\": {}, \"theory_check_ms\": {}, ",
-                   st.resource_units,
-                   st.total_ms,
-                   st.cnf_ms,
+  j += std::format("\"resource_units\": {}, \"total_ms\": {}, \"cnf_ms\": {}, \"theory_check_ms\": {}, ", st.resource_units, st.total_ms, st.cnf_ms,
                    st.theory_check_ms);
   j += std::format("\"lemma_kinds\": {}, \"resource_steps\": {}", json_hist(st.lemma_kinds), json_hist(st.resource_steps));
   if (st.deep_active) {
-    const auto w  = st.widths();
-    j            += std::format(
+    const auto w = st.widths();
+    j += std::format(
         ", \"deep\": {{\"clauses\": {}, \"width_p50\": {}, \"width_p90\": {}, \"width_max\": {}, "
-                   "\"lemma_kinds\": {}}}",
-        st.deep_clauses,
-        w.p50,
-        w.p90,
-        w.max,
-        json_hist(st.deep_lemma_kinds));
+        "\"lemma_kinds\": {}}}",
+        st.deep_clauses, w.p50, w.p90, w.max, json_hist(st.deep_lemma_kinds));
   }
   return j + "}";
 }

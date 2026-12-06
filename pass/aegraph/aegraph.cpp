@@ -1,6 +1,5 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "aegraph.hpp"
-#include "rewriter.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +22,7 @@
 #include "diag.hpp"
 #include "mask_eval.hpp"
 #include "node_util.hpp"
+#include "rewriter.hpp"
 #include "runtime/analyses.hpp"
 #include "runtime/cost.hpp"
 #include "runtime/match.hpp"
@@ -71,14 +71,14 @@ std::optional<int64_t> concat_lane_window(const hhds::Pin_class& sink) {
 
 uint64_t Egraph::hash_of(Ntype_op op, uint32_t attr, std::span<const Operand> operands) {
   uint64_t h = mix(0x1234567ULL, static_cast<uint64_t>(op));
-  h          = mix(h, attr);
+  h = mix(h, attr);
   for (const auto& operand : operands) {
     h = mix(h, (static_cast<uint64_t>(operand.bank) << 32) | operand.cls);
   }
   return h;
 }
 
-Egraph::Egraph()  = default;
+Egraph::Egraph() = default;
 Egraph::~Egraph() = default;
 
 rt::Analysis_cache& Egraph::analysis_cache() const {
@@ -95,7 +95,7 @@ Class_id Egraph::add_leaf() {
 
 Class_id Egraph::add_literal(const Dlop& value) {
   Eclass c;
-  c.kind  = Kind::literal;
+  c.kind = Kind::literal;
   c.value = static_cast<uint32_t>(values_.size());
   values_.push_back(value);
   classes_.push_back(c);
@@ -133,7 +133,7 @@ Class_id Egraph::add_const(const Dlop& value) {
     }
   }
   Eclass c;
-  c.kind  = Kind::konst;
+  c.kind = Kind::konst;
   c.value = static_cast<uint32_t>(values_.size());
   values_.push_back(value);
   classes_.push_back(c);
@@ -156,11 +156,7 @@ uint32_t Egraph::attr_id(const Enode_attrs& attrs) {
   if (attrs == Enode_attrs{}) {
     return 0;
   }
-  const std::array<uint32_t, 5> key{attrs.has_color ? 1U : 0U,
-                                    static_cast<uint32_t>(attrs.color),
-                                    attrs.has_proven ? 1U : 0U,
-                                    attrs.proven,
-                                    attrs.policy};
+  const std::array<uint32_t, 5> key{attrs.has_color ? 1U : 0U, static_cast<uint32_t>(attrs.color), attrs.has_proven ? 1U : 0U, attrs.proven, attrs.policy};
   const auto [it, inserted] = attr_ids_.try_emplace(key, static_cast<uint32_t>(attrs_.size()));
   if (inserted) {
     attrs_.push_back(attrs);
@@ -174,7 +170,7 @@ void Egraph::grow_table() {
   const size_t mask = size - 1;
   for (Enode_id id = 0; id < enodes_.size(); ++id) {
     const auto& n = enodes_[id];
-    size_t      i = hash_of(n.op, n.attr, {pool_.data() + n.first_operand, n.n_operands}) & mask;
+    size_t i = hash_of(n.op, n.attr, {pool_.data() + n.first_operand, n.n_operands}) & mask;
     while (table_[i] != kNoEnode) {
       i = (i + 1) & mask;
     }
@@ -184,7 +180,7 @@ void Egraph::grow_table() {
 
 Class_id Egraph::intern(Ntype_op op, const Enode_attrs& attrs, std::span<const Operand> operands, bool& created, Class_id* raw) {
   const uint32_t attr = attr_id(attrs);
-  const uint64_t h    = hash_of(op, attr, operands);
+  const uint64_t h = hash_of(op, attr, operands);
   if (!table_.empty()) {
     // The 64-bit hash only picks the slot: compare the whole key before
     // merging, because a false hash-cons merge is a silent miscompile.
@@ -206,17 +202,17 @@ Class_id Egraph::intern(Ntype_op op, const Enode_attrs& attrs, std::span<const O
   created = true;
 
   Enode node;
-  node.op            = op;
-  node.attr          = attr;
+  node.op = op;
+  node.attr = attr;
   node.first_operand = static_cast<uint32_t>(pool_.size());
-  node.n_operands    = static_cast<uint32_t>(operands.size());
+  node.n_operands = static_cast<uint32_t>(operands.size());
   pool_.insert(pool_.end(), operands.begin(), operands.end());
 
   Eclass cls;
   cls.kind = Kind::node;
   classes_.push_back(cls);
-  node.cls                 = static_cast<Class_id>(classes_.size() - 1);
-  const auto id            = static_cast<Enode_id>(enodes_.size());
+  node.cls = static_cast<Class_id>(classes_.size() - 1);
+  const auto id = static_cast<Enode_id>(enodes_.size());
   classes_[node.cls].first = id;
   if (raw != nullptr) {
     *raw = node.cls;
@@ -226,7 +222,7 @@ Class_id Egraph::intern(Ntype_op op, const Enode_attrs& attrs, std::span<const O
     grow_table();  // rehashes every e-node, the new one included
   } else {
     const size_t mask = table_.size() - 1;
-    size_t       i    = h & mask;
+    size_t i = h & mask;
     while (table_[i] != kNoEnode) {
       i = (i + 1) & mask;
     }
@@ -239,18 +235,18 @@ size_t Egraph::bytes() const {
   // Bytes in use (sizes, not capacities: a reserve or a doubling that was never
   // touched is not resident). The tables only grow, so the value after the
   // build is the peak.
-  size_t n  = classes_.size() * sizeof(Eclass) + enodes_.size() * sizeof(Enode) + pool_.size() * sizeof(Operand);
-  n        += values_.size() * sizeof(Dlop) + table_.size() * sizeof(Enode_id) + attrs_.size() * sizeof(Enode_attrs);
-  n        += consts_.size() * (sizeof(decltype(consts_)::value_type) + 1);
-  n        += policies_.size() * sizeof(std::string) + policy_ids_.size() * (sizeof(decltype(policy_ids_)::value_type) + 1);
+  size_t n = classes_.size() * sizeof(Eclass) + enodes_.size() * sizeof(Enode) + pool_.size() * sizeof(Operand);
+  n += values_.size() * sizeof(Dlop) + table_.size() * sizeof(Enode_id) + attrs_.size() * sizeof(Enode_attrs);
+  n += consts_.size() * (sizeof(decltype(consts_)::value_type) + 1);
+  n += policies_.size() * sizeof(std::string) + policy_ids_.size() * (sizeof(decltype(policy_ids_)::value_type) + 1);
   return n;
 }
 
 size_t Egraph::capacity_bytes() const {
-  size_t n  = classes_.capacity() * sizeof(Eclass) + enodes_.capacity() * sizeof(Enode) + pool_.capacity() * sizeof(Operand);
-  n        += values_.capacity() * sizeof(Dlop) + table_.capacity() * sizeof(Enode_id) + attrs_.capacity() * sizeof(Enode_attrs);
-  n        += consts_.capacity() * (sizeof(decltype(consts_)::value_type) + 1);
-  n        += policies_.capacity() * sizeof(std::string) + policy_ids_.capacity() * (sizeof(decltype(policy_ids_)::value_type) + 1);
+  size_t n = classes_.capacity() * sizeof(Eclass) + enodes_.capacity() * sizeof(Enode) + pool_.capacity() * sizeof(Operand);
+  n += values_.capacity() * sizeof(Dlop) + table_.capacity() * sizeof(Enode_id) + attrs_.capacity() * sizeof(Enode_attrs);
+  n += consts_.capacity() * (sizeof(decltype(consts_)::value_type) + 1);
+  n += policies_.capacity() * sizeof(std::string) + policy_ids_.capacity() * (sizeof(decltype(policy_ids_)::value_type) + 1);
   return n;
 }
 
@@ -261,10 +257,10 @@ void Egraph::set_value(Class_id cls, Dlop value) {
 
 Class_id Egraph::add_union(Class_id a, Class_id b) {
   Eclass u;
-  u.kind    = Kind::uni;
-  u.alt_a   = a;
-  u.alt_b   = b;
-  u.value   = classes_[a].value;  // shares a's analysis value
+  u.kind = Kind::uni;
+  u.alt_a = a;
+  u.alt_b = b;
+  u.value = classes_[a].value;  // shares a's analysis value
   u.members = static_cast<uint16_t>(std::min<uint32_t>(UINT16_MAX, uint32_t{classes_[a].members} + classes_[b].members));
   classes_.push_back(std::move(u));
   return static_cast<Class_id>(classes_.size() - 1);
@@ -280,15 +276,15 @@ namespace {
 // the class's analysis value (null = no value).
 struct Eval_operand {
   hhds::Port_id port = 0;
-  uint32_t      bank = 0;
-  Class_id      cls  = kNoClass;
-  const Dlop*   val  = nullptr;
+  uint32_t bank = 0;
+  Class_id cls = kNoClass;
+  const Dlop* val = nullptr;
 };
 
 struct Fold {
   enum class Kind : uint8_t { none, value, forward };
-  Kind     kind = Kind::none;
-  Dlop     value;
+  Kind kind = Kind::none;
+  Dlop value;
   Class_id fwd = kNoClass;
 };
 
@@ -299,7 +295,7 @@ Fold fold_value(const Dlop& v) {
   if (v.is_invalid() || v.is_nil()) {
     return f;
   }
-  f.kind  = Fold::Kind::value;
+  f.kind = Fold::Kind::value;
   f.value = v;
   return f;
 }
@@ -309,7 +305,7 @@ Fold fold_value(const spool_ptr<Dlop>& v) { return fold_value(*v); }
 Fold fold_forward(Class_id cls) {
   Fold f;
   f.kind = Fold::Kind::forward;
-  f.fwd  = cls;
+  f.fwd = cls;
   return f;
 }
 
@@ -325,16 +321,14 @@ Fold fold_forward(Class_id cls) {
 // A constant bit window [lo,hi) operand pair, validated exactly like
 // graph_util::bit_range.
 [[nodiscard]] std::optional<std::pair<int, int>> window_of(const Dlop& l, const Dlop& h) {
-  if (!l.is_integer() || !h.is_integer() || !l.is_just_i64() || !h.is_just_i64() || l.has_unknowns() || h.has_unknowns()
-      || l.to_just_i64() < 0 || h.to_just_i64() <= l.to_just_i64() || h.to_just_i64() > std::numeric_limits<int>::max()) {
+  if (!l.is_integer() || !h.is_integer() || !l.is_just_i64() || !h.is_just_i64() || l.has_unknowns() || h.has_unknowns() || l.to_just_i64() < 0
+      || h.to_just_i64() <= l.to_just_i64() || h.to_just_i64() > std::numeric_limits<int>::max()) {
     return std::nullopt;
   }
   return std::pair{static_cast<int>(l.to_just_i64()), static_cast<int>(h.to_just_i64())};
 }
 
-[[nodiscard]] bool is_two_arm(std::span<const Eval_operand> ops) {
-  return ops.size() == 3 && ops[0].port == 0 && ops[1].port == 1 && ops[2].port == 2;
-}
+[[nodiscard]] bool is_two_arm(std::span<const Eval_operand> ops) { return ops.size() == 3 && ops[0].port == 0 && ops[1].port == 1 && ops[2].port == 2; }
 
 // The folding table. `ops` is in ascending sink-port order. The result is the
 // three-valued value of the node when EVERY operand has one (a Mux needs only
@@ -389,8 +383,8 @@ Fold fold_node(Ntype_op op, std::span<const Eval_operand> ops, const Egraph& eg)
         return none;
       }
     }
-    const size_t pairs       = ops.size() / 2;
-    const bool   default_arm = ops.size() % 2 == 1;
+    const size_t pairs = ops.size() / 2;
+    const bool default_arm = ops.size() % 2 == 1;
     if (pairs == 0) {
       return none;
     }
@@ -469,25 +463,25 @@ Fold fold_node(Ntype_op op, std::span<const Eval_operand> ops, const Egraph& eg)
       // Unary three-valued OR-reduction per operand: known 1 when a bit is set,
       // known 0 when every operand is zero, else undecided.
       bool any_true = false;
-      bool any_unk  = false;
+      bool any_unk = false;
       for (const auto& operand : ops) {
         const auto r = operand.val->ror_op();
         if (r->is_invalid() || r->is_nil()) {
           return none;
         }
         any_true = any_true || r->is_known_true();
-        any_unk  = any_unk || r->has_unknowns();
+        any_unk = any_unk || r->has_unknowns();
       }
       if (!any_true && any_unk) {
         return none;
       }
       return fold_value(*Dlop::create_integer(any_true ? 1 : 0));
     }
-    case Ntype_op::Rxor:
+    case Ntype_op::Rxor    :
     case Ntype_op::Popcount: {
       const auto *a = find_port(ops, 0), *b = find_port(ops, 1);
-      if (ops.size() != 2 || a == nullptr || b == nullptr || b->val->has_unknowns() || !b->val->is_just_i64()
-          || b->val->to_just_i64() < 0 || b->val->to_just_i64() > std::numeric_limits<int>::max()) {
+      if (ops.size() != 2 || a == nullptr || b == nullptr || b->val->has_unknowns() || !b->val->is_just_i64() || b->val->to_just_i64() < 0
+          || b->val->to_just_i64() > std::numeric_limits<int>::max()) {
         return none;
       }
       const auto selected = a->val->get_mask_op_opt(0, static_cast<int>(b->val->to_just_i64()));
@@ -565,7 +559,7 @@ Fold fold_node(Ntype_op op, std::span<const Eval_operand> ops, const Egraph& eg)
     case Ntype_op::EQ: {
       // "All operands equal", three-valued: a known mismatch decides false; an
       // agreeing pair with unknown bits is undecided.
-      bool eq      = true;
+      bool eq = true;
       bool any_unk = false;
       for (size_t i = 1; i < ops.size(); ++i) {
         const auto r = ops[0].val->eq_op(*ops[i].val);
@@ -584,11 +578,11 @@ Fold fold_node(Ntype_op op, std::span<const Eval_operand> ops, const Egraph& eg)
     case Ntype_op::GT: {
       // Each side is an operand BANK that reduces by sum.
       Dlop a_sum, b_sum;
-      a_sum      = Dlop::create_integer(0);
-      b_sum      = Dlop::create_integer(0);
+      a_sum = Dlop::create_integer(0);
+      b_sum = Dlop::create_integer(0);
       bool has_a = false, has_b = false;
       for (const auto& operand : ops) {
-        const bool is_b        = operand.bank != 0;
+        const bool is_b = operand.bank != 0;
         (is_b ? b_sum : a_sum) = (is_b ? b_sum : a_sum).add_op(*operand.val);
         (is_b ? has_b : has_a) = true;
       }
@@ -621,8 +615,8 @@ Fold fold_node(Ntype_op op, std::span<const Eval_operand> ops, const Egraph& eg)
       // cell's b is the kept bit COUNT while Dlop::sext_op takes the sign-bit
       // POSITION (the same keep-1 cgen_verilog and the LEC encoder use).
       const auto *a = find_port(ops, 0), *b = find_port(ops, 1);
-      if (ops.size() != 2 || a == nullptr || b == nullptr || !b->val->is_numeric() || b->val->has_unknowns()
-          || !b->val->is_just_i64() || b->val->to_just_i64() < 1 || b->val->to_just_i64() > (int64_t{1} << 30)) {
+      if (ops.size() != 2 || a == nullptr || b == nullptr || !b->val->is_numeric() || b->val->has_unknowns() || !b->val->is_just_i64()
+          || b->val->to_just_i64() < 1 || b->val->to_just_i64() > (int64_t{1} << 30)) {
         return none;
       }
       return fold_value(a->val->sext_op(*Dlop::create_integer(b->val->to_just_i64() - 1)));
@@ -632,9 +626,9 @@ Fold fold_node(Ntype_op op, std::span<const Eval_operand> ops, const Egraph& eg)
       if (ops.size() % 2 != 0) {
         return none;
       }
-      std::vector<Dlop>              values(ops.size() / 2);
+      std::vector<Dlop> values(ops.size() / 2);
       std::vector<Dlop::Concat_lane> lanes;
-      std::vector<int>               widths(ops.size() / 2);
+      std::vector<int> widths(ops.size() / 2);
       for (size_t i = 0; i < ops.size() / 2; ++i) {
         const auto& value = ops[2 * i];
         const auto& width = ops[2 * i + 1];
@@ -661,8 +655,7 @@ Fold fold_node(Ntype_op op, std::span<const Eval_operand> ops, const Egraph& eg)
       if (!result->is_integer()) {
         return none;
       }
-      if (result->has_unknowns() && values.size() == 1 && result->same_repr(values[0])
-          && eg.cls(ops[0].cls).kind == Egraph::Kind::literal) {
+      if (result->has_unknowns() && values.size() == 1 && result->same_repr(values[0]) && eg.cls(ops[0].cls).kind == Egraph::Kind::literal) {
         return fold_forward(ops[0].cls);  // a single lane wide enough for its whole '?' literal
       }
       return fold_value(*result);
@@ -681,7 +674,7 @@ std::optional<Dlop> eval_op(Ntype_op op, std::span<const Eval_arg> args) {
     order[i] = i;
   }
   std::ranges::stable_sort(order, [&](size_t a, size_t b) { return args[a].port < args[b].port; });
-  Egraph                    scratch;
+  Egraph scratch;
   std::vector<Eval_operand> ops;
   ops.reserve(args.size());
   for (size_t i = 0; i < args.size(); ++i) {
@@ -784,13 +777,13 @@ public:
         case Egraph::Kind::literal: vals_[c] = std::nullopt; break;
         case Egraph::Kind::leaf   : vals_[c] = leaf_value(eg_, vec, c); break;
         case Egraph::Kind::uni    : {
-          auto v   = vals_[member_of(c)];
+          auto v = vals_[member_of(c)];
           vals_[c] = std::move(v);
           break;
         }
         case Egraph::Kind::node: {
           const auto& n = eg_.enode(cls.first);
-          vals_[c]      = eval_node(n.op, eg_.operands(n));
+          vals_[c] = eval_node(n.op, eg_.operands(n));
           break;
         }
       }
@@ -853,14 +846,14 @@ private:
   }
 
   [[nodiscard]] static Dlop leaf_value(const Egraph& eg, uint64_t vec, Class_id c) {
-    uint64_t h                           = vec * 0x9e3779b97f4a7c15ULL + c * 0xbf58476d1ce4e5b9ULL + 0x1234567ULL;
-    h                                   ^= h >> 30;
-    h                                   *= 0xbf58476d1ce4e5b9ULL;
-    h                                   ^= h >> 27;
-    h                                   *= 0x94d049bb133111ebULL;
-    h                                   ^= h >> 31;
-    static constexpr int64_t kSpecial[]  = {0, 1, -1, 2, 3, -2, 7, 8, 15, 16, 255, -256};
-    int64_t                  v           = 0;
+    uint64_t h = vec * 0x9e3779b97f4a7c15ULL + c * 0xbf58476d1ce4e5b9ULL + 0x1234567ULL;
+    h ^= h >> 30;
+    h *= 0xbf58476d1ce4e5b9ULL;
+    h ^= h >> 27;
+    h *= 0x94d049bb133111ebULL;
+    h ^= h >> 31;
+    static constexpr int64_t kSpecial[] = {0, 1, -1, 2, 3, -2, 7, 8, 15, 16, 255, -256};
+    int64_t v = 0;
     switch (h & 3) {
       case 0 : v = kSpecial[(h >> 8) % std::size(kSpecial)]; break;
       case 1 : v = static_cast<int64_t>((h >> 8) % 64) - 32; break;
@@ -884,7 +877,7 @@ private:
         }
       } else if (v < lo || v > hi) {
         const rt::Wide span = hi - lo + 1;
-        rt::Wide       m    = (static_cast<rt::Wide>(v) - lo) % span;
+        rt::Wide m = (static_cast<rt::Wide>(v) - lo) % span;
         if (m < 0) {
           m += span;
         }
@@ -907,30 +900,27 @@ private:
       if (o.val->get_payload_bits() > 1 << 16) {
         return false;
       }
-      const bool amount = ((op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::Sext || op == Ntype_op::Rxor
-                            || op == Ntype_op::Popcount)
-                           && o.port == 1)
-                          || ((op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) && (o.port == 2 || o.port == 3))
-                          || (op == Ntype_op::Concat && o.port % 2 == 1);
-      if (amount
-          && (o.val->has_unknowns() || !o.val->is_just_i64() || o.val->to_just_i64() > kBig || o.val->to_just_i64() < -kBig)) {
+      const bool amount
+          = ((op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::Sext || op == Ntype_op::Rxor || op == Ntype_op::Popcount) && o.port == 1)
+            || ((op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) && (o.port == 2 || o.port == 3)) || (op == Ntype_op::Concat && o.port % 2 == 1);
+      if (amount && (o.val->has_unknowns() || !o.val->is_just_i64() || o.val->to_just_i64() > kBig || o.val->to_just_i64() < -kBig)) {
         return false;
       }
     }
     return true;
   }
 
-  const Egraph&                                   eg_;
-  const std::vector<Class_id>*                    best_;
-  std::vector<Class_id>                           cone_;
-  std::vector<std::optional<Dlop>>                vals_;
-  std::vector<uint8_t>                            ready_;
-  std::vector<uint32_t>                           seen_;
-  uint32_t                                        epoch_      = 0;
-  bool                                            memoize_    = false;
-  uint64_t                                        cached_vec_ = 0;
+  const Egraph& eg_;
+  const std::vector<Class_id>* best_;
+  std::vector<Class_id> cone_;
+  std::vector<std::optional<Dlop>> vals_;
+  std::vector<uint8_t> ready_;
+  std::vector<uint32_t> seen_;
+  uint32_t epoch_ = 0;
+  bool memoize_ = false;
+  uint64_t cached_vec_ = 0;
   std::array<std::vector<std::optional<Dlop>>, 8> cached_vals_;
-  std::array<std::vector<uint8_t>, 8>             cached_ready_;
+  std::array<std::vector<uint8_t>, 8> cached_ready_;
 };
 }  // namespace detail
 
@@ -965,89 +955,89 @@ private:
   enum class How : uint8_t { created, merged, constant, forward, rewritten };
   struct Built {
     Class_id cls = kNoClass;
-    How      how = How::created;
+    How how = How::created;
   };
   struct Member {
-    hhds::Node_class     node;
-    Class_id             cls;
-    How                  how;
-    Ntype_op             spec_op = Ntype_op::Invalid;  // check=full: the node as the graph had it,
-    std::vector<Operand> spec_ops;                     // over the final operand classes
+    hhds::Node_class node;
+    Class_id cls;
+    How how;
+    Ntype_op spec_op = Ntype_op::Invalid;  // check=full: the node as the graph had it,
+    std::vector<Operand> spec_ops;         // over the final operand classes
   };
   enum class Replaced : uint8_t { done, dead, declined };
 
   void collect_nodes();
   struct Component {
     std::vector<hhds::Node_class> nodes;
-    bool                          cyclic = false;
+    bool cyclic = false;
   };
-  [[nodiscard]] std::vector<Component>              components(const std::vector<hhds::Node_class>& subset) const;
-  [[nodiscard]] const Dlop*                         known_value(const hhds::Pin_class& pin) const;
+  [[nodiscard]] std::vector<Component> components(const std::vector<hhds::Node_class>& subset) const;
+  [[nodiscard]] const Dlop* known_value(const hhds::Pin_class& pin) const;
   // The declared physical width of a graph input or a register output: (bits, unsigned).
   [[nodiscard]] std::optional<std::pair<int, bool>> declared_bits(const hhds::Pin_class& pin);
   // The one data port a Mux with a known selector reads, if any.
-  [[nodiscard]] std::optional<hhds::Port_id>        live_mux_port(const hhds::Node_class& mux) const;
-  void                                              build_all(const std::vector<hhds::Node_class>& producers_first);
-  void                                              resolve_false_cycles();
-  void                                              precount_twins(const std::vector<hhds::Node_class>& producers_first);
-  void                                              pin_latch_holds();
-  void                                              mark_dead(const std::vector<hhds::Node_class>& producers_first);
-  [[nodiscard]] size_t                              live_readers(const hhds::Node_class& node) const;
-  [[nodiscard]] bool                                is_pure_candidate(const hhds::Node_class& node) const;
-  Class_id                                          class_of(const hhds::Pin_class& pin);
-  void                                              ensure(Class_id cls) override;
-  std::optional<Built>                              build(const hhds::Node_class& node);
-  void                   check_full();
-  void                   compute_best();
+  [[nodiscard]] std::optional<hhds::Port_id> live_mux_port(const hhds::Node_class& mux) const;
+  void build_all(const std::vector<hhds::Node_class>& producers_first);
+  void resolve_false_cycles();
+  void precount_twins(const std::vector<hhds::Node_class>& producers_first);
+  void pin_latch_holds();
+  void mark_dead(const std::vector<hhds::Node_class>& producers_first);
+  [[nodiscard]] size_t live_readers(const hhds::Node_class& node) const;
+  [[nodiscard]] bool is_pure_candidate(const hhds::Node_class& node) const;
+  Class_id class_of(const hhds::Pin_class& pin);
+  void ensure(Class_id cls) override;
+  std::optional<Built> build(const hhds::Node_class& node);
+  void check_full();
+  void compute_best();
   // The expression cost of a class's cheapest realization (compute_best), and the width its price is taken at.
-  uint32_t               class_cost(Class_id root);
+  uint32_t class_cost(Class_id root);
   [[nodiscard]] uint32_t readers_under_selection(Class_id cls) const;
-  [[nodiscard]] int64_t  price_width(Class_id cls) const;
-  hhds::Pin_class        realize(Class_id cls);
+  [[nodiscard]] int64_t price_width(Class_id cls) const;
+  hhds::Pin_class realize(Class_id cls);
   // preflight: the width stamp a new cell of `cls` gets (unsigned?, bits), from the range analysis.
   [[nodiscard]] std::optional<std::pair<bool, int>> stamp_for(Class_id cls) const;
   // preflight: true when every cell elaborate() would create can be stamped.
-  [[nodiscard]] bool                                preflight_ok();
+  [[nodiscard]] bool preflight_ok();
   // stamp_new: true when every cell realizing `kept` for `member` can be stamped (the top takes the member's stamp).
-  [[nodiscard]] bool                                member_stampable(const Member& member, Class_id kept);
-  [[nodiscard]] bool                                interior_stampable(Class_id cls);
-  [[nodiscard]] bool                                adopt(const Member& member, Class_id target);
-  void                                              create_node(Class_id cls);
-  void                                              rewire(const hhds::Node_class& node, Ntype_op op, std::span<const Operand> ops);
-  void                                              elaborate();
-  Replaced                                          replace(const Member& member, const hhds::Pin_class& target);
-  void                                              sweep_dead();
+  [[nodiscard]] bool member_stampable(const Member& member, Class_id kept);
+  [[nodiscard]] bool interior_stampable(Class_id cls);
+  [[nodiscard]] bool adopt(const Member& member, Class_id target);
+  void create_node(Class_id cls);
+  void rewire(const hhds::Node_class& node, Ntype_op op, std::span<const Operand> ops);
+  void elaborate();
+  Replaced replace(const Member& member, const hhds::Pin_class& target);
+  void sweep_dead();
 
-  hhds::Graph&             g_;
-  const Cycle_cutter&      cut_cycles_;
+  hhds::Graph& g_;
+  const Cycle_cutter& cut_cycles_;
 
-  std::vector<hhds::Node_class>                    nodes_;
-  std::vector<hhds::Node_class>                    cyclic_nodes_;  // members of the remaining cyclic components
-  absl::flat_hash_set<hhds::Class_index>           cyclic_;        // the same, by node
+  std::vector<hhds::Node_class> nodes_;
+  std::vector<hhds::Node_class> cyclic_nodes_;     // members of the remaining cyclic components
+  absl::flat_hash_set<hhds::Class_index> cyclic_;  // the same, by node
   absl::flat_hash_map<hhds::Class_index, Class_id> pin_class_;
-  std::vector<hhds::Pin_class>                     rep_pin_;  // class -> the pin that realizes it (invalid until known)
-  std::vector<Member>                              members_;
+  std::vector<hhds::Pin_class> rep_pin_;  // class -> the pin that realizes it (invalid until known)
+  std::vector<Member> members_;
 
-  std::vector<uint32_t> sel_readers_;   // compute_best: readers under the current selection (empty = readers_)
-  absl::flat_hash_set<hhds::Class_index>           dead_;         // mark_dead: pure nodes nothing live reads
+  std::vector<uint32_t> sel_readers_;            // compute_best: readers under the current selection (empty = readers_)
+  absl::flat_hash_set<hhds::Class_index> dead_;  // mark_dead: pure nodes nothing live reads
   // The dead-code sweep's worklist: the nodes this run found or made unread (dead on arrival, retired by a
   // replace, dropped operands of a rebuilt node, cells realized for a member that declined them). sweep_dead()
   // visits only these and their fan-in, never the whole body.
-  std::vector<hhds::Node_class>                    dead_candidates_;
+  std::vector<hhds::Node_class> dead_candidates_;
   // interior_stampable's per-class verdict (indexed by class id; 0 unknown, 1 visiting, 2 ok, 3 bad).
-  std::vector<uint8_t>                             stampable_;
-  absl::flat_hash_set<hhds::Class_index>           latch_holds_;  // pin_latch_holds: Mux nodes that are a latch's own hold mux
+  std::vector<uint8_t> stampable_;
+  absl::flat_hash_set<hhds::Class_index> latch_holds_;  // pin_latch_holds: Mux nodes that are a latch's own hold mux
   // precount_twins: node -> readers of its whole twin group (0 for a later twin)
   absl::flat_hash_map<hhds::Class_index, uint32_t> twin_readers_;
-  std::vector<Operand>      spec_ops_;             // check=full: the operands build() last saw (final classes)
-  std::vector<Class_id>     best_;                 // per class: the non-union class that realizes it (once unions exist)
-  std::vector<uint32_t>     cost_;                 // per class: the cost of its cheapest realization (compute_best, lazy)
-  const cost::Profile*      profile_   = nullptr;  // the extraction cost profile (opt_.cost)
+  std::vector<Operand> spec_ops_;           // check=full: the operands build() last saw (final classes)
+  std::vector<Class_id> best_;              // per class: the non-union class that realizes it (once unions exist)
+  std::vector<uint32_t> cost_;              // per class: the cost of its cheapest realization (compute_best, lazy)
+  const cost::Profile* profile_ = nullptr;  // the extraction cost profile (opt_.cost)
   static constexpr uint32_t kCostUnset = UINT32_MAX;
   absl::flat_hash_map<std::string, std::pair<int, bool>> input_decls_;  // declared input widths (declared_bits)
-  Class_id        owner_cls_ = kNoClass;  // preflight: the class being realized for a member (its stamp is the member's)
-  hhds::Pin_class owner_pin_;             // preflight: that member's output pin
-  bool            has_best_ = false;
+  Class_id owner_cls_ = kNoClass;                                       // preflight: the class being realized for a member (its stamp is the member's)
+  hhds::Pin_class owner_pin_;                                           // preflight: that member's output pin
+  bool has_best_ = false;
 };
 
 void Engine::collect_nodes() {
@@ -1120,7 +1110,7 @@ std::optional<hhds::Port_id> Engine::live_mux_port(const hhds::Node_class& mux) 
 // data edges: a feedback ring closed through constant-selected routers is not
 // a cycle. Iterative: a design's cone can be deeper than any stack.
 std::vector<Engine::Component> Engine::components(const std::vector<hhds::Node_class>& subset) const {
-  const auto                                       n = static_cast<uint32_t>(subset.size());
+  const auto n = static_cast<uint32_t>(subset.size());
   absl::flat_hash_map<hhds::Class_index, uint32_t> index_of;
   index_of.reserve(n);
   const auto transparent = [](const hhds::Node_class& node) {
@@ -1129,8 +1119,8 @@ std::vector<Engine::Component> Engine::components(const std::vector<hhds::Node_c
   for (uint32_t i = 0; i < n; ++i) {
     index_of.emplace(subset[i].get_class_index(), i);
   }
-  std::vector<absl::InlinedVector<uint32_t, 4>>                        adj(n);
-  std::vector<bool>                                                    self(n, false);
+  std::vector<absl::InlinedVector<uint32_t, 4>> adj(n);
+  std::vector<bool> self(n, false);
   absl::flat_hash_map<hhds::Class_index, std::optional<hhds::Port_id>> live;
   for (uint32_t i = 0; i < n; ++i) {
     if (!transparent(subset[i])) {
@@ -1164,16 +1154,16 @@ std::vector<Engine::Component> Engine::components(const std::vector<hhds::Node_c
   }
 
   std::vector<Component> out;
-  constexpr uint32_t     kUnvisited = UINT32_MAX;
-  std::vector<uint32_t>  disc(n, kUnvisited), low(n, 0);
-  std::vector<bool>      on_stack(n, false);
-  std::vector<uint32_t>  stack;
+  constexpr uint32_t kUnvisited = UINT32_MAX;
+  std::vector<uint32_t> disc(n, kUnvisited), low(n, 0);
+  std::vector<bool> on_stack(n, false);
+  std::vector<uint32_t> stack;
   struct Frame {
     uint32_t node;
     uint32_t cursor;
   };
   std::vector<Frame> call;
-  uint32_t           counter = 0;
+  uint32_t counter = 0;
   for (uint32_t root = 0; root < n; ++root) {
     if (disc[root] != kUnvisited || !transparent(subset[root])) {
       continue;
@@ -1198,7 +1188,7 @@ std::vector<Engine::Component> Engine::components(const std::vector<hhds::Node_c
       }
       if (low[v] == disc[v]) {
         Component component;
-        uint32_t  w = 0;
+        uint32_t w = 0;
         do {
           w = stack.back();
           stack.pop_back();
@@ -1283,11 +1273,10 @@ Class_id Engine::class_of(const hhds::Pin_class& pin) {
     const auto& value = gu::const_of(pin);
     // A '?'-bearing constant is a literal: one const node, never merged by
     // value. Everything else interns by value.
-    cls               = value.has_unknowns() ? eg_.add_literal(value) : eg_.add_const(value);
+    cls = value.has_unknowns() ? eg_.add_literal(value) : eg_.add_const(value);
   } else {
     cls = eg_.add_leaf();
-    if (!gu::is_graph_input_pin(pin) && !pin.get_master_node().is_invalid()
-        && Ntype::is_loop_last(gu::type_op_of(pin.get_master_node()))) {
+    if (!gu::is_graph_input_pin(pin) && !pin.get_master_node().is_invalid() && Ntype::is_loop_last(gu::type_op_of(pin.get_master_node()))) {
       eg_.mark_state(cls);
     }
     if (const auto declared = declared_bits(pin); declared) {
@@ -1308,9 +1297,7 @@ namespace {
 void eval_view(Ntype_op op, std::span<const Operand> operands, const Egraph& eg, absl::InlinedVector<Eval_operand, 8>& eval) {
   const bool banked = Ntype::is_banked_sink_op(op);
   for (size_t i = 0; i < operands.size(); ++i) {
-    eval.push_back(Eval_operand{banked ? static_cast<hhds::Port_id>(i) : static_cast<hhds::Port_id>(operands[i].bank),
-                                operands[i].bank,
-                                operands[i].cls,
+    eval.push_back(Eval_operand{banked ? static_cast<hhds::Port_id>(i) : static_cast<hhds::Port_id>(operands[i].bank), operands[i].bank, operands[i].cls,
                                 eg.value_of(operands[i].cls)});
   }
 }
@@ -1335,8 +1322,8 @@ Class_id Rewriter::make(Ntype_op op, std::span<const Operand> in) {
     return eg_.add_const(fold.value);
   }
 
-  bool       created = false;
-  const auto cls     = eg_.intern(op, cur_attrs_, operands, created);
+  bool created = false;
+  const auto cls = eg_.intern(op, cur_attrs_, operands, created);
   ensure(cls);
   if (!created) {
     return cls;
@@ -1361,16 +1348,16 @@ Rewriter::Original Rewriter::add_original(Ntype_op op, std::span<const Operand> 
   absl::InlinedVector<Eval_operand, 8> eval;
   eval_view(op, operands, eg_, eval);
   const Fold fold = fold_node(op, eval, eg_);
-  Original   out;
+  Original out;
   if (fold.kind == Fold::Kind::forward) {
-    out.cls    = fold.fwd;
-    out.raw    = fold.fwd;
+    out.cls = fold.fwd;
+    out.raw = fold.fwd;
     out.folded = true;
     return out;
   }
   if (fold.kind == Fold::Kind::value && !fold.value.has_unknowns()) {
-    out.cls    = eg_.add_const(fold.value);
-    out.raw    = out.cls;
+    out.cls = eg_.add_const(fold.value);
+    out.raw = out.cls;
     out.folded = true;
     ensure(out.cls);
     return out;
@@ -1394,7 +1381,7 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
 
   // One driver pin, port 0: anything else is not a value the engine models.
   hhds::Pin_class out;
-  size_t          n_out = 0;
+  size_t n_out = 0;
   for (const auto& pin : node.out_sorted_pins()) {
     out = pin;
     ++n_out;
@@ -1404,13 +1391,13 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
   }
 
   absl::InlinedVector<Eval_operand, 8> eval;
-  absl::InlinedVector<Operand, 8>      operands;
+  absl::InlinedVector<Operand, 8> operands;
   for (const auto& sink : node.inp_sorted_pins()) {
     const auto drivers = sink.get_driver_pins();
     if (drivers.size() != 1 || drivers.front().is_invalid()) {
       return std::nullopt;  // an unconnected or multi-driver sink: not a plain operand
     }
-    const auto cls  = class_of(drivers.front());
+    const auto cls = class_of(drivers.front());
     const auto bank = static_cast<uint32_t>(Ntype::sink_bank(op, sink.get_port_id()));
     eval.push_back(Eval_operand{sink.get_port_id(), bank, cls, nullptr});
     operands.push_back(Operand{bank, cls});
@@ -1452,11 +1439,9 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
     for (size_t i = 0; i + 1 < operands.size(); i += 2) {
       pairs.emplace_back(operands[i], operands[i + 1]);
     }
-    std::ranges::sort(pairs, [](const auto& x, const auto& y) {
-      return std::pair{x.first.cls, x.second.cls} < std::pair{y.first.cls, y.second.cls};
-    });
+    std::ranges::sort(pairs, [](const auto& x, const auto& y) { return std::pair{x.first.cls, x.second.cls} < std::pair{y.first.cls, y.second.cls}; });
     for (size_t i = 0; i < pairs.size(); ++i) {
-      operands[2 * i].cls     = pairs[i].first.cls;
+      operands[2 * i].cls = pairs[i].first.cls;
       operands[2 * i + 1].cls = pairs[i].second.cls;
     }
   } else {
@@ -1464,10 +1449,10 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
   }
 
   Enode_attrs attrs;
-  attrs.has_color  = gu::has_color(node);
-  attrs.color      = attrs.has_color ? gu::color_of(node) : 0;
+  attrs.has_color = gu::has_color(node);
+  attrs.color = attrs.has_color ? gu::color_of(node) : 0;
   attrs.has_proven = gu::has_proven(node);
-  attrs.proven     = attrs.has_proven ? gu::proven_of(node) : 0;
+  attrs.proven = attrs.has_proven ? gu::proven_of(node) : 0;
   if (const auto policy = node.attr(livehd::attrs::synth_policy); policy.has()) {
     attrs.policy = eg_.policy_id(policy.get());
   }
@@ -1479,9 +1464,9 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
     readers = live_readers(node);
   }
 
-  bool       created = false;
-  Class_id   raw     = kNoClass;
-  const auto cls     = eg_.intern(op, attrs, operands, created, &raw);
+  bool created = false;
+  Class_id raw = kNoClass;
+  const auto cls = eg_.intern(op, attrs, operands, created, &raw);
   ensure(cls);
   ensure(raw);
   readers_[raw] += static_cast<uint32_t>(readers);
@@ -1504,8 +1489,7 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
         break;
       }
       const bool same = gu::has_color(reader) == attrs.has_color && (!attrs.has_color || gu::color_of(reader) == attrs.color)
-                        && gu::has_proven(reader) == attrs.has_proven
-                        && (!attrs.has_proven || gu::proven_of(reader) == attrs.proven)
+                        && gu::has_proven(reader) == attrs.has_proven && (!attrs.has_proven || gu::proven_of(reader) == attrs.proven)
                         && reader.attr(livehd::attrs::synth_policy).has() == (attrs.policy != 0);
       chain_inner_[raw] = same ? 1 : 0;
     }
@@ -1517,12 +1501,12 @@ std::optional<Engine::Built> Engine::build(const hhds::Node_class& node) {
   Class_id final_cls = cls;
   // A latch's own hold mux is a root (the latch contract): rules never rewrite it.
   if (op != Ntype_op::Hotmux && !latch_holds_.contains(node.get_class_index())) {
-    cur_attrs_            = attrs;
+    cur_attrs_ = attrs;
     cur_attrs_.has_proven = false;
-    cur_attrs_.proven     = 0;
-    current_rule_         = rt::kNoRule;
-    depth_                = 0;
-    final_cls             = rewrite(cls, 0);
+    cur_attrs_.proven = 0;
+    current_rule_ = rt::kNoRule;
+    depth_ = 0;
+    final_cls = rewrite(cls, 0);
   }
   if (final_cls == cls) {
     return Built{cls, How::created};
@@ -1556,9 +1540,9 @@ Rewriter::Rewriter(const Options& options, std::string name) : opt_(options), na
   enabled_.assign(reg.size() + 1, 0);
   for (rt::Rule_id id = 1; id <= reg.size(); ++id) {
     const auto& info = reg.rule(id);
-    const bool  only = opt_.rules_only.empty() || name_listed(opt_.rules_only, info.name, info.group);
-    enabled_[id]     = !opt_.rules_off && only && !name_listed(opt_.rules_disable, info.name, info.group);
-    rules_active_    = rules_active_ || enabled_[id] != 0;
+    const bool only = opt_.rules_only.empty() || name_listed(opt_.rules_only, info.name, info.group);
+    enabled_[id] = !opt_.rules_off && only && !name_listed(opt_.rules_disable, info.name, info.group);
+    rules_active_ = rules_active_ || enabled_[id] != 0;
   }
 }
 
@@ -1587,8 +1571,8 @@ std::string Rewriter::describe(Class_id cls) const {
       }
       s += "(";
       for (size_t i = 0; i < n.n_operands; ++i) {
-        const auto& o  = eg_.operands(n)[i];
-        s             += std::format("{}{}:c{}", i == 0 ? "" : ",", o.bank, o.cls);
+        const auto& o = eg_.operands(n)[i];
+        s += std::format("{}{}:c{}", i == 0 ? "" : ",", o.bank, o.cls);
       }
       return s + ")";
     }
@@ -1601,11 +1585,11 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
     return cls;
   }
   // Copies: a rule that builds e-nodes grows the pool the originals live in.
-  const Enode                           node = eg_.enode(eg_.cls(cls).first);
+  const Enode node = eg_.enode(eg_.cls(cls).first);
   const absl::InlinedVector<Operand, 8> ops(eg_.operands(node).begin(), eg_.operands(node).end());
-  const Enode_attrs                     attrs = eg_.attrs_of(node);
-  auto&                                 reg   = rt::Registry::instance();
-  const auto                            ids   = reg.for_op(node.op);
+  const Enode_attrs attrs = eg_.attrs_of(node);
+  auto& reg = rt::Registry::instance();
+  const auto ids = reg.for_op(node.op);
   if (ids.empty()) {
     return cls;
   }
@@ -1618,11 +1602,11 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
   if (depth == 0) {
     timer.emplace(livehd::aegraph_profile::rules);
   }
-  const auto     saved_rule  = current_rule_;
-  const auto     saved_attrs = cur_attrs_;
-  const auto     saved_depth = depth_;
-  Class_id       current     = cls;
-  uint32_t       alts        = 0;
+  const auto saved_rule = current_rule_;
+  const auto saved_attrs = cur_attrs_;
+  const auto saved_depth = depth_;
+  Class_id current = cls;
+  uint32_t alts = 0;
   const rt::Root root{node.op, attrs, std::span<const Operand>(ops.data(), ops.size()), cls};
 
   for (const auto id : ids) {
@@ -1640,17 +1624,17 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
       }
       break;
     }
-    work_used_     += ops.size() + 1;
-    auto& counters  = stats_.rule_counts[id];
+    work_used_ += ops.size() + 1;
+    auto& counters = stats_.rule_counts[id];
     ++counters.tried;
 
     rt::Results results;
-    rt::Ctx     ctx(eg_, *this, size_t{opt_.eclass_limit} * 16);
-    current_rule_         = id;
-    cur_attrs_            = attrs;
+    rt::Ctx ctx(eg_, *this, size_t{opt_.eclass_limit} * 16);
+    current_rule_ = id;
+    cur_attrs_ = attrs;
     cur_attrs_.has_proven = false;
-    cur_attrs_.proven     = 0;
-    depth_                = depth;
+    cur_attrs_.proven = 0;
+    depth_ = depth;
     info.fn(ctx, root, results);
     if (results.empty()) {
       continue;
@@ -1678,13 +1662,12 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
         ++counters.applied;
         ++counters.subsumed;
         ++stats_.rules_fired;
-        current  = item.cls;
+        current = item.cls;
         subsumed = true;
       } else {
         // alt: a union with what the class is so far, within the limits.
-        const bool duplicate = eg_.for_each_member(item.cls, 32, [&](Class_id m) {
-          return eg_.for_each_member(current, 32, [&](Class_id c) { return c == m; });
-        });
+        const bool duplicate
+            = eg_.for_each_member(item.cls, 32, [&](Class_id m) { return eg_.for_each_member(current, 32, [&](Class_id c) { return c == m; }); });
         if (duplicate) {
           continue;
         }
@@ -1704,14 +1687,8 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
         ensure(current);
       }
       if (opt_.max_rewrites != 0 && rewrites_ == opt_.max_rewrites && (opt_.bisect_graph.empty() || opt_.bisect_graph == name_)) {
-        std::fprintf(stderr,
-                     "aegraph-bisect graph=%s rewrite=%llu rule=%s enode=c%u op=%.*s\n",
-                     name_.c_str(),
-                     static_cast<unsigned long long>(rewrites_),
-                     info.name,
-                     cls,
-                     static_cast<int>(Ntype::get_name(node.op).size()),
-                     Ntype::get_name(node.op).data());
+        std::fprintf(stderr, "aegraph-bisect graph=%s rewrite=%llu rule=%s enode=c%u op=%.*s\n", name_.c_str(), static_cast<unsigned long long>(rewrites_),
+                     info.name, cls, static_cast<int>(Ntype::get_name(node.op).size()), Ntype::get_name(node.op).data());
       }
       if (subsumed) {
         break;
@@ -1722,11 +1699,11 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
     }
   }
   current_rule_ = saved_rule;
-  cur_attrs_    = saved_attrs;
-  depth_        = saved_depth;
+  cur_attrs_ = saved_attrs;
+  depth_ = saved_depth;
   if (current != cls) {
     ensure(current);
-    readers_[current]      += readers_[cls];
+    readers_[current] += readers_[cls];
     rule_readers_[current] += rule_readers_[cls];
     eg_.set_alias(cls, current);
   }
@@ -1736,7 +1713,7 @@ Class_id Rewriter::rewrite(Class_id cls, uint32_t depth) {
 // check=unions (and check=full for each rewrite): the two classes must agree on
 // 8 random assignments.
 void Rewriter::check_pair(Class_id a, Class_id b, rt::Rule_id rule) {
-  constexpr size_t   kConeFuel        = 4096;
+  constexpr size_t kConeFuel = 4096;
   // The check is a debug-build sanity net, and every union evaluates its whole cone: on a large flat netlist
   // (a 128-bit gate-level adder) that is quadratic and took minutes. A per-graph budget keeps the early unions
   // (where a bad rule shows up first) fully checked and skips the rest.
@@ -1748,7 +1725,7 @@ void Rewriter::check_pair(Class_id a, Class_id b, rt::Rule_id rule) {
   if (!union_checker_) {
     union_checker_ = std::make_unique<Checker>(eg_, nullptr, true);
   }
-  auto&          ck       = *union_checker_;
+  auto& ck = *union_checker_;
   const Class_id roots[2] = {a, b};
   if (!ck.gather(roots, kConeFuel)) {
     ++stats_.check_skipped;
@@ -1768,15 +1745,7 @@ void Rewriter::check_pair(Class_id a, Class_id b, rt::Rule_id rule) {
       throw std::logic_error(
           std::format("aegraph check: rule '{}' ({}:{}) is not value-preserving in graph '{}' on vector {}: "
                       "{} = {} but {} = {}",
-                      info.name,
-                      info.file,
-                      info.line,
-                      name_,
-                      vec,
-                      describe(a),
-                      ck.value(a)->to_pyrope(),
-                      describe(b),
-                      ck.value(b)->to_pyrope()));
+                      info.name, info.file, info.line, name_, vec, describe(a), ck.value(a)->to_pyrope(), describe(b), ck.value(b)->to_pyrope()));
     }
   }
 }
@@ -1811,19 +1780,12 @@ void Engine::check_full() {
       }
       ++stats_.checks;
       if (!*same) {
-        const auto* n    = eg_.cls(m.cls).kind == Egraph::Kind::node ? &eg_.enode(eg_.cls(m.cls).first) : nullptr;
+        const auto* n = eg_.cls(m.cls).kind == Egraph::Kind::node ? &eg_.enode(eg_.cls(m.cls).first) : nullptr;
         const char* rule = n != nullptr && n->rule != rt::kNoRule ? rt::Registry::instance().rule(n->rule).name : "(none)";
-        throw std::logic_error(
-            std::format("aegraph check=full: graph '{}' node {} ({}) is {} but its class {} is {} on vector {} "
-                        "(creating rule {})",
-                        name_,
-                        gu::debug_name(m.node),
-                        Ntype::get_name(m.spec_op),
-                        spec->to_pyrope(),
-                        describe(m.cls),
-                        ck.value(m.cls)->to_pyrope(),
-                        vec,
-                        rule));
+        throw std::logic_error(std::format(
+            "aegraph check=full: graph '{}' node {} ({}) is {} but its class {} is {} on vector {} "
+            "(creating rule {})",
+            name_, gu::debug_name(m.node), Ntype::get_name(m.spec_op), spec->to_pyrope(), describe(m.cls), ck.value(m.cls)->to_pyrope(), vec, rule));
       }
     }
   }
@@ -1849,7 +1811,7 @@ int64_t Engine::price_width(Class_id cls) const {
   if (const auto* v = eg_.value_of(cls); v != nullptr && eg_.cls(cls).kind == Egraph::Kind::konst) {
     if (v->is_just_i64()) {
       const auto x = v->to_just_i64();
-      int64_t    n = 1;
+      int64_t n = 1;
       for (uint64_t m = x < 0 ? ~static_cast<uint64_t>(x) : static_cast<uint64_t>(x); m > 1; m >>= 1) {
         ++n;
       }
@@ -1864,8 +1826,8 @@ int64_t Engine::price_width(Class_id cls) const {
 }
 
 uint32_t Engine::class_cost(Class_id root) {
-  const uint64_t        fuel = std::max<uint32_t>(1, opt_.extractor_fuel);
-  const auto            cap  = static_cast<uint32_t>(std::min<uint64_t>(fuel * 1024U, kCostUnset - 1));
+  const uint64_t fuel = std::max<uint32_t>(1, opt_.extractor_fuel);
+  const auto cap = static_cast<uint32_t>(std::min<uint64_t>(fuel * 1024U, kCostUnset - 1));
   std::vector<Class_id> stack{root};
   while (!stack.empty()) {
     const Class_id c = stack.back();
@@ -1889,16 +1851,16 @@ uint32_t Engine::class_cost(Class_id root) {
           continue;
         }
         const bool take_b = cost_[b] < cost_[a];
-        cost_[c]          = take_b ? cost_[b] : cost_[a];
-        best_[c]          = take_b ? best_[b] : best_[a];
+        cost_[c] = take_b ? cost_[b] : cost_[a];
+        best_[c] = take_b ? best_[b] : best_[a];
       } else {
         cost_[c] = 0;
       }
       stack.pop_back();
       continue;
     }
-    const Enode& n       = eg_.enode(cls.first);
-    bool         pending = false;
+    const Enode& n = eg_.enode(cls.first);
+    bool pending = false;
     for (const auto& o : eg_.operands(n)) {
       if (cost_[o.cls] == kCostUnset) {
         stack.push_back(o.cls);
@@ -1909,22 +1871,22 @@ uint32_t Engine::class_cost(Class_id root) {
       continue;
     }
     absl::InlinedVector<cost::Operand, 8> ops;
-    uint64_t                              sum = 0;
+    uint64_t sum = 0;
     for (const auto& o : eg_.operands(n)) {
       cost::Operand operand;
-      operand.bank  = o.bank;
+      operand.bank = o.bank;
       operand.width = price_width(o.cls);
       if (const auto* v = eg_.value_of(o.cls); v != nullptr && eg_.cls(o.cls).kind == Egraph::Kind::konst && v->is_just_i64()) {
         operand.is_const = true;
-        operand.value    = v->to_just_i64();
+        operand.value = v->to_just_i64();
       }
       ops.push_back(operand);
       if (readers_under_selection(o.cls) <= 1) {
         sum += cost_[o.cls];
       }
     }
-    sum      += static_cast<uint64_t>(cost::price(*profile_, n.op, price_width(c), ops));
-    cost_[c]  = static_cast<uint32_t>(std::min<uint64_t>(sum, cap));
+    sum += static_cast<uint64_t>(cost::price(*profile_, n.op, price_width(c), ops));
+    cost_[c] = static_cast<uint32_t>(std::min<uint64_t>(sum, cap));
     stack.pop_back();
   }
   return cost_[root];
@@ -1964,8 +1926,8 @@ void Engine::compute_best() {
     cost_.assign(n, kCostUnset);
     for (const Class_id c : unions) {
       const auto& cls = eg_.cls(c);
-      const auto  ca  = class_cost(cls.alt_a);
-      const auto  cb  = class_cost(cls.alt_b);
+      const auto ca = class_cost(cls.alt_a);
+      const auto cb = class_cost(cls.alt_b);
       if (cb < ca) {
         cost_[c] = cb;
         best_[c] = best_[cls.alt_b];
@@ -1989,7 +1951,7 @@ void Engine::compute_best() {
     // Recount the readers under this selection: every original reader stays, a rule-built reader counts only
     // when the selection reaches its e-node.
     std::vector<uint32_t> kept_rule_reads(n, 0);
-    std::vector<uint8_t>  seen(n, 0);
+    std::vector<uint8_t> seen(n, 0);
     std::vector<Class_id> stack;
     for (const auto& member : members_) {
       stack.push_back(member.cls);
@@ -2000,7 +1962,7 @@ void Engine::compute_best() {
       if (c >= n || seen[c] != 0) {
         continue;
       }
-      seen[c]         = 1;
+      seen[c] = 1;
       const auto& cls = eg_.cls(c);
       if (cls.kind == Egraph::Kind::uni) {
         stack.push_back(best_[c]);
@@ -2023,7 +1985,7 @@ void Engine::compute_best() {
     sel_readers_.assign(n, 0);
     for (Class_id c = 0; c < n && c < readers_.size(); ++c) {
       const uint32_t original = readers_[c] > rule_readers_[c] ? readers_[c] - rule_readers_[c] : 0;
-      sel_readers_[c]         = original + kept_rule_reads[c];
+      sel_readers_[c] = original + kept_rule_reads[c];
     }
   }
   sel_readers_.clear();
@@ -2042,8 +2004,8 @@ void Engine::rewire(const hhds::Node_class& node, Ntype_op op, std::span<const O
   // classic cprop leaves it alone.
   if (gu::type_op_of(node) == op) {
     absl::flat_hash_map<std::pair<uint32_t, hhds::Class_index>, int> balance;
-    size_t                                                           have = 0;
-    bool                                                             same = true;
+    size_t have = 0;
+    bool same = true;
     for (const auto& spin : node.inp_sorted_pins()) {
       const auto drivers = spin.get_driver_pins();
       if (drivers.size() != 1 || drivers.front().is_invalid()) {
@@ -2076,8 +2038,8 @@ void Engine::rewire(const hhds::Node_class& node, Ntype_op op, std::span<const O
   // bank, bank+stride, ...: count them here instead of rescanning the pin list
   // per operand (gu::append_sink_operand), which is quadratic in the width of a
   // flattened bank.
-  const bool                 banked = Ntype::is_banked_sink_op(op);
-  const auto                 stride = banked ? static_cast<hhds::Port_id>(Ntype::sink_bank_count(op)) : hhds::Port_id{0};
+  const bool banked = Ntype::is_banked_sink_op(op);
+  const auto stride = banked ? static_cast<hhds::Port_id>(Ntype::sink_bank_count(op)) : hhds::Port_id{0};
   std::vector<hhds::Port_id> next(stride);
   for (hhds::Port_id b = 0; b < stride; ++b) {
     next[b] = b;
@@ -2094,9 +2056,7 @@ void Engine::rewire(const hhds::Node_class& node, Ntype_op op, std::span<const O
       if (pin.is_const()) {
         return std::tuple<uint32_t, bool, uint64_t, uint32_t>{x.bank, true, 0, 0};
       }
-      return std::tuple<uint32_t, bool, uint64_t, uint32_t>{x.bank,
-                                                            false,
-                                                            static_cast<uint64_t>(pin.get_master_node().get_debug_nid()),
+      return std::tuple<uint32_t, bool, uint64_t, uint32_t>{x.bank, false, static_cast<uint64_t>(pin.get_master_node().get_debug_nid()),
                                                             static_cast<uint32_t>(pin.get_port_id())};
     };
     // Classic flattens a nested And/Or by putting the outer operand in front of the inner chain (so a chain reads
@@ -2126,18 +2086,17 @@ void Engine::rewire(const hhds::Node_class& node, Ntype_op op, std::span<const O
     }
   }
   for (const auto& operand : ordered) {
-    auto            driver = rep_pin_[operand.cls];
+    auto driver = rep_pin_[operand.cls];
     hhds::Pin_class sink;
-    if (const auto it = lane_window.find(operand.bank);
-        it != lane_window.end() && !driver.is_const() && gu::bits_of(driver) > it->second) {
+    if (const auto it = lane_window.find(operand.bank); it != lane_window.end() && !driver.is_const() && gu::bits_of(driver) > it->second) {
       auto mask = gu::create_get_mask(g_, driver, 0, static_cast<int>(it->second));
-      driver    = mask.create_driver_pin(0);
+      driver = mask.create_driver_pin(0);
       gu::set_ubits(driver, static_cast<int>(it->second));
       ++stats_.lane_masked;
     }
     if (banked) {
       I(operand.bank < stride);
-      sink               = node.create_sink_pin(next[operand.bank]);
+      sink = node.create_sink_pin(next[operand.bank]);
       next[operand.bank] = static_cast<hhds::Port_id>(next[operand.bank] + stride);
     } else {
       sink = node.create_sink_pin(static_cast<hhds::Port_id>(operand.bank));
@@ -2148,8 +2107,8 @@ void Engine::rewire(const hhds::Node_class& node, Ntype_op op, std::span<const O
 
 // A rule-built e-node no original node realizes: a new cell.
 void Engine::create_node(Class_id cls) {
-  const Enode& n    = eg_.enode(eg_.cls(cls).first);
-  auto         node = gu::create_typed_node(g_, n.op);
+  const Enode& n = eg_.enode(eg_.cls(cls).first);
+  auto node = gu::create_typed_node(g_, n.op);
   rewire(node, n.op, eg_.operands(n));
   rep_pin_[cls] = node.create_driver_pin(0);
   dead_candidates_.push_back(node);  // realized for a member that may still decline it: the sweep re-checks
@@ -2181,11 +2140,7 @@ void Engine::create_node(Class_id cls) {
   if (n.rule != rt::kNoRule) {
     ++stats_.rule_counts[n.rule].extracted;
     if (!opt_.explain.empty() && opt_.explain == rt::Registry::instance().rule(n.rule).name) {
-      std::fprintf(stderr,
-                   "aegraph-explain graph=%s rule=%s node=%s\n",
-                   name_.c_str(),
-                   opt_.explain.c_str(),
-                   describe(cls).c_str());
+      std::fprintf(stderr, "aegraph-explain graph=%s rule=%s node=%s\n", name_.c_str(), opt_.explain.c_str(), describe(cls).c_str());
     }
   }
 }
@@ -2268,7 +2223,9 @@ std::optional<std::pair<bool, int>> Engine::stamp_for(Class_id cls) const {
 // operand edges) for the whole body, whatever the members share.
 bool Engine::interior_stampable(Class_id root) {
   enum : uint8_t { unknown = 0, visiting, ok, bad };
-  std::vector<std::pair<Class_id, bool>> stack{{root, false}};  // (class, its operands were pushed)
+  std::vector<std::pair<Class_id, bool>> stack{
+      {root, false}
+  };  // (class, its operands were pushed)
   while (!stack.empty()) {
     auto [c, expanded] = stack.back();
     ensure(c);
@@ -2301,7 +2258,7 @@ bool Engine::interior_stampable(Class_id root) {
     }
     if (!expanded) {
       stack.back().second = true;
-      stampable_[c]       = visiting;
+      stampable_[c] = visiting;
       for (const auto& o : eg_.operands(eg_.enode(k.first))) {
         stack.emplace_back(o.cls, false);
       }
@@ -2343,7 +2300,7 @@ bool Engine::member_stampable(const Member& member, Class_id kept) {
 // Walk what elaborate() is about to realize and check every cell it would create can carry a stamp: a member's
 // own top class takes the member's stamp (if the member has one), every other new cell needs a bounded range.
 bool Engine::preflight_ok() {
-  absl::flat_hash_set<Class_id>                   seen;
+  absl::flat_hash_set<Class_id> seen;
   std::vector<std::pair<Class_id, const Member*>> stack;  // (class, the member it is the top of; null = interior)
   for (const auto& member : members_) {
     Class_id kept = member.cls;
@@ -2367,8 +2324,8 @@ bool Engine::preflight_ok() {
     if (k.kind != Egraph::Kind::node || !rep_pin_[c].is_invalid()) {
       continue;  // a leaf, a constant, or a class an original node realizes
     }
-    const Enode n            = eg_.enode(k.first);
-    const bool  member_stamp = top != nullptr && gu::bits_of(top->node.get_driver_pin(0)) != 0;
+    const Enode n = eg_.enode(k.first);
+    const bool member_stamp = top != nullptr && gu::bits_of(top->node.get_driver_pin(0)) != 0;
     if (!member_stamp && !stamp_for(c)) {
       return false;
     }
@@ -2395,8 +2352,8 @@ bool Engine::adopt(const Member& member, Class_id target) {
       return false;
     }
   }
-  const Enode n   = eg_.enode(k.first);  // realize() may not grow the e-graph, but copy anyway
-  const auto  ops = eg_.operands(n);
+  const Enode n = eg_.enode(k.first);  // realize() may not grow the e-graph, but copy anyway
+  const auto ops = eg_.operands(n);
   for (const auto& in_pin : member.node.inp_sorted_pins()) {
     const auto driver = in_pin.get_driver_pin();
     if (!driver.is_invalid() && !driver.is_const() && !gu::is_graph_input_pin(driver)) {
@@ -2412,14 +2369,14 @@ bool Engine::adopt(const Member& member, Class_id target) {
 // Retire `member.node`, whose class is realized by `target`. false = declined:
 // the node stays, because forwarding would change what a consumer sees.
 Engine::Replaced Engine::replace(const Member& member, const hhds::Pin_class& target) {
-  auto       node   = member.node;
+  auto node = member.node;
   const auto source = node.get_driver_pin(0);
   if (!node.has_out_edges()) {
     dead_candidates_.push_back(node);
     return Replaced::dead;  // the sweep deletes it
   }
 
-  const auto   out_view = node.out_edges();
+  const auto out_view = node.out_edges();
   gu::Edge_vec outs(out_view.begin(), out_view.end());
 
   if (!target.is_const()) {
@@ -2446,8 +2403,8 @@ Engine::Replaced Engine::replace(const Member& member, const hhds::Pin_class& ta
     const auto target_node = target.get_master_node();
     // Naming policy for a CSE twin: user wires are addressable by sim queries
     // and VCD, so keep the named one, and when BOTH carry names keep both.
-    if (!gu::is_builtin_node(target_node) && gu::type_op_of(target_node) == gu::type_op_of(node)
-        && Ntype::is_comb(gu::type_op_of(target_node)) && !Ntype::is_loop_last(gu::type_op_of(target_node))) {
+    if (!gu::is_builtin_node(target_node) && gu::type_op_of(target_node) == gu::type_op_of(node) && Ntype::is_comb(gu::type_op_of(target_node))
+        && !Ntype::is_loop_last(gu::type_op_of(target_node))) {
       const bool kept_named = gu::has_name(target_node) || !gu::pin_name_of(target).empty();
       const bool node_named = gu::has_name(node) || !gu::pin_name_of(source).empty();
       if (kept_named && node_named) {
@@ -2464,8 +2421,7 @@ Engine::Replaced Engine::replace(const Member& member, const hhds::Pin_class& ta
     }
     // Class members are equal as unbounded integers, so the retired root's
     // width stamp is a valid realization of the representative when it has none.
-    if (!gu::is_builtin_node(target_node) && Ntype::is_comb(gu::type_op_of(target_node)) && gu::bits_of(target) == 0
-        && gu::bits_of(source) != 0) {
+    if (!gu::is_builtin_node(target_node) && Ntype::is_comb(gu::type_op_of(target_node)) && gu::bits_of(target) == 0 && gu::bits_of(source) != 0) {
       gu::set_bits(target, gu::bits_of(source));
       if (!gu::is_unsign(source)) {
         gu::set_sign(target);
@@ -2526,11 +2482,11 @@ void Engine::elaborate() {
       ++stats_.rewritten;
       continue;
     }
-    owner_cls_        = kept;
-    owner_pin_        = member.node.get_driver_pin(0);
+    owner_cls_ = kept;
+    owner_pin_ = member.node.get_driver_pin(0);
     const auto target = realize(member.cls);
-    owner_cls_        = kNoClass;
-    owner_pin_        = {};
+    owner_cls_ = kNoClass;
+    owner_pin_ = {};
     if (target == member.node.get_driver_pin(0)) {
       continue;  // the class representative is the original node: reused as is
     }
@@ -2585,7 +2541,7 @@ void Engine::build_all(const std::vector<hhds::Node_class>& producers_first) {
     pin_class_[node.get_driver_pin(0).get_class_index()] = cls->cls;
     Member member{node, cls->cls, cls->how, Ntype_op::Invalid, {}};
     if (opt_.check == Options::Check::full) {
-      member.spec_op  = gu::type_op_of(node);
+      member.spec_op = gu::type_op_of(node);
       member.spec_ops = spec_ops_;
     }
     members_.push_back(std::move(member));
@@ -2666,15 +2622,14 @@ void Engine::pin_latch_holds() {
 void Engine::precount_twins(const std::vector<hhds::Node_class>& producers_first) {
   // The key is a 64-bit mix of (op, attrs, sorted (bank, operand group)): two distinct nodes sharing a key would only
   // make a reader total too high for one of them, which blocks a flatten and never allows a wrong one.
-  absl::flat_hash_map<hhds::Class_index, uint64_t>      group_of_pin;  // driver pin -> group (pure nodes only)
-  absl::flat_hash_map<uint64_t, uint32_t>               groups;        // key -> group id
-  std::vector<hhds::Class_index>                        first;         // per group: the first node (it carries the total)
-  std::vector<uint32_t>                                 total;         // per group: readers of all its nodes
-  std::vector<std::pair<hhds::Class_index, uint32_t>>   node_group;
+  absl::flat_hash_map<hhds::Class_index, uint64_t> group_of_pin;  // driver pin -> group (pure nodes only)
+  absl::flat_hash_map<uint64_t, uint32_t> groups;                 // key -> group id
+  std::vector<hhds::Class_index> first;                           // per group: the first node (it carries the total)
+  std::vector<uint32_t> total;                                    // per group: readers of all its nodes
+  std::vector<std::pair<hhds::Class_index, uint32_t>> node_group;
   absl::InlinedVector<std::pair<uint64_t, uint64_t>, 8> ops;
   for (const auto& node : producers_first) {
-    if (node.is_invalid() || gu::is_builtin_node(node) || !is_pure_candidate(node) || !node.has_out_edges()
-        || dead_.contains(node.get_class_index())) {
+    if (node.is_invalid() || gu::is_builtin_node(node) || !is_pure_candidate(node) || !node.has_out_edges() || dead_.contains(node.get_class_index())) {
       continue;
     }
     const auto op = gu::type_op_of(node);
@@ -2687,8 +2642,8 @@ void Engine::precount_twins(const std::vector<hhds::Node_class>& producers_first
         break;
       }
       const auto index = drivers.front().get_class_index();
-      const auto it    = group_of_pin.find(index);
-      const auto who   = it != group_of_pin.end() ? it->second : (uint64_t{1} << 62) | static_cast<uint64_t>(index.value);
+      const auto it = group_of_pin.find(index);
+      const auto who = it != group_of_pin.end() ? it->second : (uint64_t{1} << 62) | static_cast<uint64_t>(index.value);
       ops.emplace_back(static_cast<uint64_t>(Ntype::sink_bank(op, sink.get_port_id())), who);
     }
     if (!ok || ops.empty()) {
@@ -2696,8 +2651,8 @@ void Engine::precount_twins(const std::vector<hhds::Node_class>& producers_first
     }
     std::ranges::sort(ops);
     uint64_t key = mix(0x7477696eULL, static_cast<uint64_t>(op));
-    key          = mix(key, gu::has_color(node) ? (uint64_t{1} << 32) | gu::color_of(node) : 0);
-    key          = mix(key, gu::has_proven(node) ? (uint64_t{1} << 32) | gu::proven_of(node) : 0);
+    key = mix(key, gu::has_color(node) ? (uint64_t{1} << 32) | gu::color_of(node) : 0);
+    key = mix(key, gu::has_proven(node) ? (uint64_t{1} << 32) | gu::proven_of(node) : 0);
     if (const auto policy = node.attr(livehd::attrs::synth_policy); policy.has()) {
       key = mix(key, std::hash<std::string>{}(std::string{policy.get()}) | 1);
     }
@@ -2734,7 +2689,7 @@ void Engine::resolve_false_cycles() {
     }
     std::vector<hhds::Node_class> resolved;
     std::vector<hhds::Node_class> remaining;
-    const auto                    parts = components(cyclic_nodes_);
+    const auto parts = components(cyclic_nodes_);
     for (const auto& part : parts) {
       if (part.cyclic) {
         remaining.insert(remaining.end(), part.nodes.begin(), part.nodes.end());
@@ -2844,11 +2799,11 @@ Stats Engine::run() {
   precount_twins(producers_first);
   build_all(producers_first);
   resolve_false_cycles();
-  stats_.opaque         = cyclic_nodes_.size();
-  stats_.skeleton      += cyclic_nodes_.size();
-  stats_.classes        = eg_.num_classes();
-  stats_.aeg_bytes      = eg_.bytes();
-  stats_.aeg_cap_bytes  = eg_.capacity_bytes();
+  stats_.opaque = cyclic_nodes_.size();
+  stats_.skeleton += cyclic_nodes_.size();
+  stats_.classes = eg_.num_classes();
+  stats_.aeg_bytes = eg_.bytes();
+  stats_.aeg_cap_bytes = eg_.capacity_bytes();
 
   // Extract: a class without unions is its first member (the original node), a
   // constant class its constant, a forward the operand class; a union keeps its
@@ -2880,8 +2835,8 @@ size_t remove_dead_chain(hhds::Node_class node) {
   if (node.is_invalid() || !is_dead_eligible(node) || node.has_out_edges()) {
     return 0;
   }
-  size_t                                 removed = 0;
-  std::deque<hhds::Node_class>           work;
+  size_t removed = 0;
+  std::deque<hhds::Node_class> work;
   absl::flat_hash_set<hhds::Class_index> queued;
   work.push_back(node);
   queued.insert(node.get_class_index());
@@ -2911,23 +2866,22 @@ Stats optimize(const std::shared_ptr<hhds::Graph>& graph, const Cycle_cutter& cu
   if (!graph) {
     return {};
   }
-  const auto name  = graph->get_io() ? std::string{graph->get_io()->get_name()} : std::string{};
-  auto       stats = Engine(*graph, cut_cycles, options, name).run();
+  const auto name = graph->get_io() ? std::string{graph->get_io()->get_name()} : std::string{};
+  auto stats = Engine(*graph, cut_cycles, options, name).run();
   if (stats.refused == 0 || options.rules_off) {
     return stats;
   }
   // A rewrite would have created a cell that cannot be stamped: keep what needs no new cell.
-  auto retry      = options;
+  auto retry = options;
   retry.rules_off = true;
-  stats           = Engine(*graph, cut_cycles, retry, name).run();
-  stats.refused   = 1;
+  stats = Engine(*graph, cut_cycles, retry, name).run();
+  stats.refused = 1;
   return stats;
 }
 
-Options make_options(std::string_view rules_disable, std::string_view rules_only, std::string_view max_rewrites,
-                     std::string_view bisect_graph, std::string_view explain, std::string_view check,
-                     std::string_view rewrite_depth, std::string_view matches_limit, std::string_view eclass_limit,
-                     std::string_view extractor_fuel, std::string_view edge_budget, std::string_view cost,
+Options make_options(std::string_view rules_disable, std::string_view rules_only, std::string_view max_rewrites, std::string_view bisect_graph,
+                     std::string_view explain, std::string_view check, std::string_view rewrite_depth, std::string_view matches_limit,
+                     std::string_view eclass_limit, std::string_view extractor_fuel, std::string_view edge_budget, std::string_view cost,
                      std::string_view choices) {
   const auto bad = [](std::string_view label, std::string_view value, std::string_view want) {
     livehd::diag::err("pass.aegraph", "bad-option", "io").msg("compile.aegraph.{}={} is not {}", label, value, want).fatal();
@@ -2936,7 +2890,7 @@ Options make_options(std::string_view rules_disable, std::string_view rules_only
     if (text.empty()) {
       return keep;
     }
-    uint64_t   v = 0;
+    uint64_t v = 0;
     const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
     if (r.ec != std::errc{} || r.ptr != text.data() + text.size() || v < lo || v > hi) {
       bad(label, text, std::format("an integer in [{}..{}]", lo, hi));
@@ -2962,9 +2916,9 @@ Options make_options(std::string_view rules_disable, std::string_view rules_only
   rule_list("rules_disable", rules_disable);
   rule_list("rules_only", rules_only);
   o.rules_disable = std::string{rules_disable};
-  o.rules_only    = std::string{rules_only};
-  o.max_rewrites  = number("max_rewrites", max_rewrites, 0, UINT32_MAX, o.max_rewrites);
-  o.bisect_graph  = std::string{bisect_graph};
+  o.rules_only = std::string{rules_only};
+  o.max_rewrites = number("max_rewrites", max_rewrites, 0, UINT32_MAX, o.max_rewrites);
+  o.bisect_graph = std::string{bisect_graph};
   if (!explain.empty() && !rt::Registry::instance().find(explain)) {
     bad("explain", explain, "the name of a registered rule");
   }
@@ -2978,11 +2932,11 @@ Options make_options(std::string_view rules_disable, std::string_view rules_only
   } else if (!check.empty()) {
     bad("check", check, "off|unions|full");
   }
-  o.rewrite_depth  = static_cast<uint32_t>(number("rewrite_depth", rewrite_depth, 0, 64, o.rewrite_depth));
-  o.matches_limit  = static_cast<uint32_t>(number("matches_limit", matches_limit, 0, 32, o.matches_limit));
-  o.eclass_limit   = static_cast<uint32_t>(number("eclass_limit", eclass_limit, 1, 32, o.eclass_limit));
+  o.rewrite_depth = static_cast<uint32_t>(number("rewrite_depth", rewrite_depth, 0, 64, o.rewrite_depth));
+  o.matches_limit = static_cast<uint32_t>(number("matches_limit", matches_limit, 0, 32, o.matches_limit));
+  o.eclass_limit = static_cast<uint32_t>(number("eclass_limit", eclass_limit, 1, 32, o.eclass_limit));
   o.extractor_fuel = static_cast<uint32_t>(number("extractor_fuel", extractor_fuel, 1, UINT32_MAX, o.extractor_fuel));
-  o.edge_budget    = static_cast<uint32_t>(number("edge_budget", edge_budget, 0, UINT32_MAX, o.edge_budget));
+  o.edge_budget = static_cast<uint32_t>(number("edge_budget", edge_budget, 0, UINT32_MAX, o.edge_budget));
   if (cost == "sim") {
     o.cost = Options::Cost::sim;
   } else if (!cost.empty() && cost != "synth" && cost != "auto") {

@@ -20,23 +20,23 @@ namespace livehd::domplace {
 // row edge, xl as the overhang before x = 0 and xh as the overhang past the
 // width.
 struct Domino_edge_rail {
-  std::string                  pin, use;
+  std::string pin, use;
   std::vector<physical::Shape> shapes;
 };
 // The reference inverter's LEF geometry, resolved once: A_NOT on the LEF
 // basis, the core SITE and the PG rail pattern the abstracts repeat.
 struct Domino_footprint {
-  std::string                     inverter;  // the LEF macro it was resolved from
-  std::string                     site;
-  int64_t                         site_width = 0, row_height = 0, grid = 1, area = 0;  // DBU, area in DBU^2
-  std::array<Domino_edge_rail, 2> rails;                                               // bottom (y = 0) and top (y = H) edges
-  int64_t                         rail_reach = 0;                                      // farthest rail extent from its edge
+  std::string inverter;  // the LEF macro it was resolved from
+  std::string site;
+  int64_t site_width = 0, row_height = 0, grid = 1, area = 0;  // DBU, area in DBU^2
+  std::array<Domino_edge_rail, 2> rails;                       // bottom (y = 0) and top (y = H) edges
+  int64_t rail_reach = 0;                                      // farthest rail extent from its edge
 };
 struct Geometry_inputs {
-  const physical::Technology*     tech = nullptr;
-  Domino_footprint                footprint;
-  physical::Pin_access_layers     access;          // vertical pin metal, horizontal escape, cut
-  std::string                     vertical_layer;  // stand-in vertical-access check layer
+  const physical::Technology* tech = nullptr;
+  Domino_footprint footprint;
+  physical::Pin_access_layers access;  // vertical pin metal, horizontal escape, cut
+  std::string vertical_layer;          // stand-in vertical-access check layer
   physical::Row_access_convention row_access;
 };
 // The route policy of the Tech_profile the LEF identifies. A technology
@@ -45,13 +45,12 @@ struct Geometry_inputs {
 // via joining the two, branch = layer 2. `source` records the choice
 // ("tech-profile:<name>" or "lef-stack"). A LEF matching two profiles or a
 // stack too short to derive throws.
-physical::Route_policy              domino_route_policy(const physical::Technology&, std::string* source);
+physical::Route_policy domino_route_policy(const physical::Technology&, std::string* source);
 // The named reference inverter's footprint (it must be a one-row CORE cell
 // on a LEF SITE with distinct PG rails on both row edges, else this throws),
 // with the route policy's access and branch_layer (the stand-in
 // vertical-access layer).
-Geometry_inputs geometry_inputs(const physical::Technology&, const std::string& inverter, const physical::Route_policy&,
-                                physical::Row_access_convention = {});
+Geometry_inputs geometry_inputs(const physical::Technology&, const std::string& inverter, const physical::Route_policy&, physical::Row_access_convention = {});
 // Row access of the local rows: local row h has the access of core row h, so
 // a template fits N on even core rows and FS on odd rows of generated N/FS
 // frames. Both rail templates share it.
@@ -63,19 +62,19 @@ std::array<physical::Row_access, 2> template_halves(const physical::Row_access_c
 // like the inverter (N, FN); t1 puts its top rail there and fits flipped
 // starts (FS, S). The PG pin names bottom to top (y = 0, H, 2H); a template
 // other than 0 or 1 throws.
-std::array<std::string, 3>          template_rails(const Domino_footprint&, uint32_t rail_template);
+std::array<std::string, 3> template_rails(const Domino_footprint&, uint32_t rail_template);
 struct Domino_variant_geometry {
-  std::string                         name;
-  double                              x = 0, a_not_um2 = 0, a_register_um2 = 0;
-  double                              a_reset_um2     = 0;  // U22: the storage reset's footprint term (0 without RST)
-  double                              a_estimate_um2  = 0;  // A_domino(s)
-  double                              a_footprint_um2 = 0;  // width * height
+  std::string name;
+  double x = 0, a_not_um2 = 0, a_register_um2 = 0;
+  double a_reset_um2 = 0;      // U22: the storage reset's footprint term (0 without RST)
+  double a_estimate_um2 = 0;   // A_domino(s)
+  double a_footprint_um2 = 0;  // width * height
   // DBU. width = site_round_up(max(w_area, w_pin)); w_area is already whole sites.
-  int64_t                             w_area = 0, w_pin = 0, width = 0, height = 0;
-  physical::Macro                     macro;
+  int64_t w_area = 0, w_pin = 0, width = 0, height = 0;
+  physical::Macro macro;
   std::array<physical::Row_access, 2> halves{};
-  uint32_t                            rail_template = 0;  // the _t<k> geometry identity
-  std::array<std::string, 3>          pg_rails;           // PG pin at y = 0, H, 2H (template_rails)
+  uint32_t rail_template = 0;           // the _t<k> geometry identity
+  std::array<std::string, 3> pg_rails;  // PG pin at y = 0, H, 2H (template_rails)
 };
 // CLASS CORE on the inverter's SITE, SIZE width BY 2H, SYMMETRY X Y, ORIGIN 0 0.
 // Signal pins (rails, CLK with USE CLOCK, Q) are vertical strips on the access
@@ -98,19 +97,19 @@ Domino_variant_geometry generate_domino_macro(const usyn::Physical_cell_interfac
                                               const Domino_reference& reference, size_t variant, const Geometry_inputs& in,
                                               std::optional<int64_t> width_override = {}, uint32_t rail_template = 0);
 struct Access_case {
-  size_t                start_row     = 0;  // core row offset; parity per the convention
-  physical::Orientation orientation   = physical::Orientation::N;
-  bool                  compatible    = false;  // local rows match the convention
-  bool                  ok            = false;  // compatible and no failure
-  bool                  pg_rows_match = false;  // rails match the generated N/FS rows (else not a placement: no pin check)
+  size_t start_row = 0;  // core row offset; parity per the convention
+  physical::Orientation orientation = physical::Orientation::N;
+  bool compatible = false;     // local rows match the convention
+  bool ok = false;             // compatible and no failure
+  bool pg_rows_match = false;  // rails match the generated N/FS rows (else not a placement: no pin check)
 };
 struct Access_check {
-  bool                     ok = false;   // no failure and nothing unsupported
+  bool ok = false;                       // no failure and nothing unsupported
   std::vector<std::string> failures;     // each names the pin (or PG), start row, orientation and x-phase
   std::vector<std::string> unsupported;  // pin-access engine refusals of technology rules: unverified, not failed
   std::vector<Access_case> cases;
-  size_t                   x_phases = 0;
-  std::array<bool, 2>      parity{};  // some case ok on even / odd start rows
+  size_t x_phases = 0;
+  std::array<bool, 2> parity{};  // some case ok on even / odd start rows
 };
 // Header (CORE, SITE, 2H, SYMMETRY X Y) and outline checks, then every start
 // row of both parities (and every escape-track y-phase) x orientations N, FS,

@@ -52,8 +52,8 @@ uint64_t from_bits(const std::vector<B>& v) {
   return r;
 }
 
-constexpr Adder_kind kKinds[]  = {Adder_kind::rca, Adder_kind::cska, Adder_kind::cla, Adder_kind::prefix, Adder_kind::brent};
-constexpr int        kBlocks[] = {1, 2, 3, 4, 8};
+constexpr Adder_kind kKinds[] = {Adder_kind::rca, Adder_kind::cska, Adder_kind::cla, Adder_kind::prefix, Adder_kind::brent};
+constexpr int kBlocks[] = {1, 2, 3, 4, 8};
 
 }  // namespace
 
@@ -84,21 +84,21 @@ TEST(abc_arith, parse_and_default_block_size) {
 TEST(abc_arith, add_all_architectures) {
   ByteOps ops;
   for (int w : {1, 2, 4, 7, 8, 16, 32}) {
-    uint64_t              mask    = (uint64_t{1} << w) - 1;
+    uint64_t mask = (uint64_t{1} << w) - 1;
     std::vector<uint64_t> samples = {0, 1, 2, 3, mask, mask / 2, mask / 3, mask - 1};
     for (uint64_t a : samples) {
       for (uint64_t b : samples) {
-        uint64_t A  = a & mask;
+        uint64_t A = a & mask;
         uint64_t B_ = b & mask;
         for (auto k : kKinds) {
           for (int bs : kBlocks) {
             for (int cin : {0, 1}) {
-              auto     r        = build_add(k, bs, ops, to_bits(A, w), to_bits(B_, w), static_cast<B>(cin));
-              uint64_t full     = A + B_ + static_cast<uint64_t>(cin);
-              uint64_t exp_sum  = full & mask;
-              B        exp_cout = static_cast<B>((full >> w) & 1U);
-              EXPECT_EQ(from_bits(r.sum), exp_sum)
-                  << "w=" << w << " A=" << A << " B=" << B_ << " cin=" << cin << " kind=" << static_cast<int>(k) << " bs=" << bs;
+              auto r = build_add(k, bs, ops, to_bits(A, w), to_bits(B_, w), static_cast<B>(cin));
+              uint64_t full = A + B_ + static_cast<uint64_t>(cin);
+              uint64_t exp_sum = full & mask;
+              B exp_cout = static_cast<B>((full >> w) & 1U);
+              EXPECT_EQ(from_bits(r.sum), exp_sum) << "w=" << w << " A=" << A << " B=" << B_ << " cin=" << cin << " kind=" << static_cast<int>(k)
+                                                   << " bs=" << bs;
               EXPECT_EQ(r.carry_out, exp_cout) << "w=" << w << " A=" << A << " B=" << B_ << " cin=" << cin;
             }
           }
@@ -129,9 +129,9 @@ TEST(abc_arith, brent_exhaustive_and_irregular_widths) {
   for (int w : {7, 9, 15, 17, 31, 33, 48, 63}) {
     const auto mask = (uint64_t{1} << w) - 1;
     for (int sample = 0; sample < 64; ++sample) {
-      seed         = seed * 6364136223846793005ULL + 1;
+      seed = seed * 6364136223846793005ULL + 1;
       const auto a = seed & mask;
-      seed         = seed * 6364136223846793005ULL + 1;
+      seed = seed * 6364136223846793005ULL + 1;
       const auto b = seed & mask;
       for (B cin : {B{0}, B{1}}) {
         const auto r = brent_add(ops, to_bits(a, w), to_bits(b, w), cin);
@@ -173,8 +173,8 @@ TEST(abc_arith, prefix_carry_depth_is_logarithmic) {
   } ops;
   for (uint32_t w : {1U, 3U, 7U, 16U, 31U, 64U, 127U}) {
     const std::vector<Level> inputs(w);
-    const auto               prefix = prefix_add(ops, inputs, inputs, Level{});
-    const auto               ripple = rca_add(ops, inputs, inputs, Level{});
+    const auto prefix = prefix_add(ops, inputs, inputs, Level{});
+    const auto ripple = rca_add(ops, inputs, inputs, Level{});
     EXPECT_LE(prefix.carry_out.depth, 2 * std::bit_width(w - 1) + 3);
     for (bool uns : {false, true}) {
       EXPECT_LE(build_lt(Adder_kind::prefix, 0, ops, inputs, inputs, uns).depth, 2 * std::bit_width(w - 1) + 1);
@@ -194,8 +194,8 @@ TEST(abc_arith, carry_save_multiplier_signed_unsigned_and_truncation) {
         for (uint64_t b = 0; b < limit; ++b) {
           for (bool signed_a : {false, true}) {
             for (bool signed_b : {false, true}) {
-              auto      av    = signed_a && (a & (limit >> 1)) ? a | ~(limit - 1) : a;
-              auto      bv    = signed_b && (b & (limit >> 1)) ? b | ~(limit - 1) : b;
+              auto av = signed_a && (a & (limit >> 1)) ? a | ~(limit - 1) : a;
+              auto bv = signed_b && (b & (limit >> 1)) ? b | ~(limit - 1) : b;
               const int out_w = 2 * w;
               EXPECT_EQ(from_bits(build_mul(Mult_kind::csa, adder, 3, ops, to_bits(av, out_w), to_bits(bv, out_w), out_w)),
                         (av * bv) & ((uint64_t{1} << out_w) - 1));
@@ -208,9 +208,9 @@ TEST(abc_arith, carry_save_multiplier_signed_unsigned_and_truncation) {
   uint64_t rng = 748923;
   for (int out_w : {1, 3, 7, 16, 31, 63}) {
     for (int trial = 0; trial < 100; ++trial) {
-      rng          = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+      rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
       const auto a = rng;
-      rng          = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+      rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
       const auto b = rng;
       EXPECT_EQ(from_bits(build_mul(Mult_kind::csa, Adder_kind::prefix, 0, ops, to_bits(a, out_w), to_bits(b, out_w), out_w)),
                 (a * b) & ((uint64_t{1} << out_w) - 1));
@@ -233,16 +233,16 @@ TEST(abc_arith, carry_save_multiplier_depth) {
   } ops;
   for (int w : {8, 16, 31, 64}) {
     const std::vector<Level> inputs(w);
-    const auto               csa    = build_mul(Mult_kind::csa, Adder_kind::prefix, 0, ops, inputs, inputs, w);
-    const auto               serial = build_mul(Mult_kind::array, Adder_kind::rca, 0, ops, inputs, inputs, w);
-    const auto               depth  = [](const auto& bits) {
+    const auto csa = build_mul(Mult_kind::csa, Adder_kind::prefix, 0, ops, inputs, inputs, w);
+    const auto serial = build_mul(Mult_kind::array, Adder_kind::rca, 0, ops, inputs, inputs, w);
+    const auto depth = [](const auto& bits) {
       uint32_t result = 0;
       for (auto bit : bits) {
         result = std::max(result, bit.depth);
       }
       return result;
     };
-    const auto sn          = build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, inputs, inputs, w);
+    const auto sn = build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, inputs, inputs, w);
     const auto array_brent = build_mul(Mult_kind::array, Adder_kind::brent, 0, ops, inputs, inputs, w);
     EXPECT_LT(depth(sn), depth(array_brent));
     EXPECT_LT(depth(csa), depth(serial));
@@ -264,9 +264,9 @@ TEST(abc_arith, sn_squarer_matches_multiplier_and_is_smaller) {
       for (uint64_t a = 0; a < limit; ++a) {
         for (bool sgn : {false, true}) {
           // Native-width operands, product kept at full width (the blast path).
-          const int      out_w = 2 * w;
-          const uint64_t av    = sgn && (a & (limit >> 1)) ? a | ~(limit - 1) : a;
-          const auto     want  = (av * av) & ((uint64_t{1} << out_w) - 1);
+          const int out_w = 2 * w;
+          const uint64_t av = sgn && (a & (limit >> 1)) ? a | ~(limit - 1) : a;
+          const auto want = (av * av) & ((uint64_t{1} << out_w) - 1);
           EXPECT_EQ(from_bits(build_mul(Mult_kind::tdm, adder, 3, ops, to_bits(a, w), to_bits(a, w), out_w, sgn, sgn, true)), want)
               << "w=" << w << " a=" << a << " signed=" << sgn;
         }
@@ -278,20 +278,28 @@ TEST(abc_arith, sn_squarer_matches_multiplier_and_is_smaller) {
     for (int out_w : {3, w, w + 2}) {
       for (uint64_t a = 0; a < (uint64_t{1} << w); ++a) {
         const uint64_t mask = (uint64_t{1} << out_w) - 1;
-        EXPECT_EQ(from_bits(build_mul(Mult_kind::tdm, Adder_kind::prefix, 0, ops, to_bits(a, w), to_bits(a, w), out_w, false, false, true)),
-                  (a * a) & mask);
+        EXPECT_EQ(from_bits(build_mul(Mult_kind::tdm, Adder_kind::prefix, 0, ops, to_bits(a, w), to_bits(a, w), out_w, false, false, true)), (a * a) & mask);
       }
     }
   }
   // It is a structural saving: count AND gates of the matrix.
   struct CountOps {
     size_t ands = 0;
-    int    zero() { return 0; }
-    int    one() { return 1; }
-    int    inv(int a) { return a; }
-    int    and_(int a, int b) { ++ands; return a ^ b; }
-    int    or_(int a, int b) { ++ands; return a | b; }
-    int    xor_(int a, int b) { ++ands; return a ^ b; }
+    int zero() { return 0; }
+    int one() { return 1; }
+    int inv(int a) { return a; }
+    int and_(int a, int b) {
+      ++ands;
+      return a ^ b;
+    }
+    int or_(int a, int b) {
+      ++ands;
+      return a | b;
+    }
+    int xor_(int a, int b) {
+      ++ands;
+      return a ^ b;
+    }
   };
   CountOps full, sq;
   std::vector<int> in(12, 7);
@@ -303,11 +311,11 @@ TEST(abc_arith, sn_squarer_matches_multiplier_and_is_smaller) {
 TEST(abc_arith, subtract_via_twos_complement) {
   ByteOps ops;
   for (int w : {4, 8, 16}) {
-    uint64_t              mask    = (uint64_t{1} << w) - 1;
+    uint64_t mask = (uint64_t{1} << w) - 1;
     std::vector<uint64_t> samples = {0, 1, 2, mask, mask / 2, mask / 3};
     for (uint64_t a : samples) {
       for (uint64_t b : samples) {
-        uint64_t A  = a & mask;
+        uint64_t A = a & mask;
         uint64_t B_ = b & mask;
         for (auto k : kKinds) {
           for (int bs : kBlocks) {
@@ -324,7 +332,7 @@ TEST(abc_arith, compare_unsigned) {
   ByteOps ops;
   for (int w : {1, 2, 4, 8}) {
     uint64_t hi = (uint64_t{1} << w) - 1;
-    int      W  = w + 1;  // one guard bit
+    int W = w + 1;  // one guard bit
     for (uint64_t A = 0; A <= hi; ++A) {
       for (uint64_t B_ = 0; B_ <= hi; ++B_) {
         auto av = to_bits(A, W);
@@ -346,7 +354,7 @@ TEST(abc_arith, compare_signed) {
   for (int w : {2, 4, 8}) {
     int64_t lo = -(int64_t{1} << (w - 1));
     int64_t hi = (int64_t{1} << (w - 1)) - 1;
-    int     W  = w + 1;  // guard bit so a-b cannot overflow W bits
+    int W = w + 1;  // guard bit so a-b cannot overflow W bits
     for (int64_t A = lo; A <= hi; ++A) {
       for (int64_t B_ = lo; B_ <= hi; ++B_) {
         auto av = to_bits(static_cast<uint64_t>(A), W);  // two's complement, sign-extended
@@ -377,7 +385,7 @@ TEST(abc_arith, shift_left) {
         uint64_t omask = (uint64_t{1} << out_w) - 1;
         for (uint64_t a = 0; a <= amask; ++a) {
           for (uint64_t amt = 0; amt < (uint64_t{1} << amt_w); ++amt) {
-            auto     r   = build_shl(ops, to_bits(a, aw), to_bits(amt, amt_w), out_w);
+            auto r = build_shl(ops, to_bits(a, aw), to_bits(amt, amt_w), out_w);
             uint64_t exp = (amt >= 64 ? uint64_t{0} : (a << amt)) & omask;
             EXPECT_EQ(from_bits(r), exp) << "aw=" << aw << " a=" << a << " amt=" << amt << " amt_w=" << amt_w << " out_w=" << out_w;
           }
@@ -399,19 +407,18 @@ TEST(abc_arith, shift_right_logical_and_arithmetic) {
           B sign = static_cast<B>((a >> (w - 1)) & 1U);
           // logical: fill 0
           {
-            auto     r   = build_shr(ops, to_bits(a, w), to_bits(amt, amt_w), ops.zero());
+            auto r = build_shr(ops, to_bits(a, w), to_bits(amt, amt_w), ops.zero());
             uint64_t exp = (amt >= static_cast<uint64_t>(w)) ? uint64_t{0} : (a >> amt) & mask;
             EXPECT_EQ(from_bits(r), exp) << "lsr w=" << w << " a=" << a << " amt=" << amt;
             for (int prefix = 0; prefix <= w; ++prefix) {
               auto sliced = build_shr_prefix(ops, to_bits(a, w), to_bits(amt, amt_w), ops.zero(), prefix);
-              auto pmask  = prefix == 0 ? uint64_t{0} : (uint64_t{1} << prefix) - 1;
-              EXPECT_EQ(from_bits(sliced), exp & pmask)
-                  << "lsr prefix w=" << w << " prefix=" << prefix << " a=" << a << " amt=" << amt;
+              auto pmask = prefix == 0 ? uint64_t{0} : (uint64_t{1} << prefix) - 1;
+              EXPECT_EQ(from_bits(sliced), exp & pmask) << "lsr prefix w=" << w << " prefix=" << prefix << " a=" << a << " amt=" << amt;
             }
           }
           // arithmetic: fill the sign bit
           {
-            auto     r = build_shr(ops, to_bits(a, w), to_bits(amt, amt_w), sign);
+            auto r = build_shr(ops, to_bits(a, w), to_bits(amt, amt_w), sign);
             uint64_t exp;
             if (amt >= static_cast<uint64_t>(w)) {
               exp = sign ? mask : uint64_t{0};
@@ -424,9 +431,8 @@ TEST(abc_arith, shift_right_logical_and_arithmetic) {
             EXPECT_EQ(from_bits(r), exp) << "asr w=" << w << " a=" << a << " amt=" << amt;
             for (int prefix = 0; prefix <= w; ++prefix) {
               auto sliced = build_shr_prefix(ops, to_bits(a, w), to_bits(amt, amt_w), sign, prefix);
-              auto pmask  = prefix == 0 ? uint64_t{0} : (uint64_t{1} << prefix) - 1;
-              EXPECT_EQ(from_bits(sliced), exp & pmask)
-                  << "asr prefix w=" << w << " prefix=" << prefix << " a=" << a << " amt=" << amt;
+              auto pmask = prefix == 0 ? uint64_t{0} : (uint64_t{1} << prefix) - 1;
+              EXPECT_EQ(from_bits(sliced), exp & pmask) << "asr prefix w=" << w << " prefix=" << prefix << " a=" << a << " amt=" << amt;
             }
           }
         }
@@ -451,10 +457,9 @@ TEST(abc_arith, affine_shift_right_prefix) {
             for (uint64_t index = 0; index < (uint64_t{1} << index_w); ++index) {
               auto r = build_affine_shr_prefix(ops, to_bits(value, w), to_bits(index, index_w), ops.zero(), scale, bias, out_w);
               const uint64_t amount = index * static_cast<uint64_t>(scale) + static_cast<uint64_t>(bias);
-              const uint64_t mask   = (uint64_t{1} << out_w) - 1;
-              const uint64_t exp    = amount >= static_cast<uint64_t>(w) ? 0 : (value >> amount) & mask;
-              EXPECT_EQ(from_bits(r), exp) << "w=" << w << " index=" << index << " scale=" << scale << " bias=" << bias
-                                           << " out_w=" << out_w;
+              const uint64_t mask = (uint64_t{1} << out_w) - 1;
+              const uint64_t exp = amount >= static_cast<uint64_t>(w) ? 0 : (value >> amount) & mask;
+              EXPECT_EQ(from_bits(r), exp) << "w=" << w << " index=" << index << " scale=" << scale << " bias=" << bias << " out_w=" << out_w;
             }
           }
         }
@@ -466,20 +471,20 @@ TEST(abc_arith, affine_shift_right_prefix) {
 // An explicit per-index amount table, e.g. a wrapped `(index*8 + 8) mod 32`
 // (satopt's odc narrowing of the amount): index 3 selects amount 0.
 TEST(abc_arith, table_shift_right_prefix) {
-  ByteOps               ops;
-  const int             w       = 32;
-  const uint64_t        value   = 0xD6B79A5Cu;
+  ByteOps ops;
+  const int w = 32;
+  const uint64_t value = 0xD6B79A5Cu;
   std::vector<uint64_t> amounts = {8, 16, 24, 0};
   for (int out_w = 1; out_w <= 8; ++out_w) {
     for (uint64_t index = 0; index < 4; ++index) {
-      auto           r    = build_table_shr_prefix(ops, to_bits(value, w), to_bits(index, 2), ops.zero(), amounts, out_w);
+      auto r = build_table_shr_prefix(ops, to_bits(value, w), to_bits(index, 2), ops.zero(), amounts, out_w);
       const uint64_t mask = (uint64_t{1} << out_w) - 1;
       EXPECT_EQ(from_bits(r), (value >> amounts[index]) & mask) << "index=" << index << " out_w=" << out_w;
     }
   }
   // An amount at or past the width fills.
   amounts = {32, 40, 31, 1};
-  auto r  = build_table_shr_prefix(ops, to_bits(value, w), to_bits(uint64_t{0}, 2), ops.one(), amounts, 4);
+  auto r = build_table_shr_prefix(ops, to_bits(value, w), to_bits(uint64_t{0}, 2), ops.one(), amounts, 4);
   EXPECT_EQ(from_bits(r), 0xFu);
   r = build_table_shr_prefix(ops, to_bits(value, w), to_bits(uint64_t{2}, 2), ops.zero(), amounts, 4);
   EXPECT_EQ(from_bits(r), (value >> 31) & 0xFu);
@@ -491,17 +496,16 @@ TEST(abc_arith, multiply_array) {
   // sign-agnostic unsigned array core: result == (A * B) mod 2^out_w, under every
   // adder architecture / block size driving the partial-product additions.
   for (int out_w : {1, 2, 4, 7, 8, 12, 16}) {
-    uint64_t              omask   = (uint64_t{1} << out_w) - 1;
+    uint64_t omask = (uint64_t{1} << out_w) - 1;
     std::vector<uint64_t> samples = {0, 1, 2, 3, omask, omask / 2, omask / 3, omask - 1, 5, 0xA, omask >> 1};
     for (uint64_t a : samples) {
       for (uint64_t b : samples) {
-        uint64_t A  = a & omask;
+        uint64_t A = a & omask;
         uint64_t B_ = b & omask;
         for (auto adder : kKinds) {
           for (int bs : kBlocks) {
             auto r = build_mul(Mult_kind::array, adder, bs, ops, to_bits(A, out_w), to_bits(B_, out_w), out_w);
-            EXPECT_EQ(from_bits(r), (A * B_) & omask)
-                << "out_w=" << out_w << " A=" << A << " B=" << B_ << " adder=" << static_cast<int>(adder) << " bs=" << bs;
+            EXPECT_EQ(from_bits(r), (A * B_) & omask) << "out_w=" << out_w << " A=" << A << " B=" << B_ << " adder=" << static_cast<int>(adder) << " bs=" << bs;
           }
         }
       }
@@ -545,9 +549,9 @@ TEST(abc_arith, eq_has_logarithmic_depth_without_extra_comparisons) {
   };
   struct Depth_ops {
     uint32_t comparisons = 0, conjunctions = 0;
-    Signal   one() { return {}; }
-    Signal   inv(Signal a) { return a; }
-    Signal   xor_(Signal a, Signal b) {
+    Signal one() { return {}; }
+    Signal inv(Signal a) { return a; }
+    Signal xor_(Signal a, Signal b) {
       ++comparisons;
       return {1 + std::max(a.depth, b.depth)};
     }
@@ -558,9 +562,9 @@ TEST(abc_arith, eq_has_logarithmic_depth_without_extra_comparisons) {
   };
   for (uint32_t width : {1, 3, 16, 33, 64}) {
     for (uint32_t operands : {2, 3, 5}) {
-      Depth_ops  ops;
+      Depth_ops ops;
       const auto result = build_eq<Signal>(ops, std::vector<std::vector<Signal>>(operands, std::vector<Signal>(width)), true);
-      const auto bits   = width * (operands - 1);
+      const auto bits = width * (operands - 1);
       EXPECT_EQ(ops.comparisons, bits);
       EXPECT_EQ(ops.conjunctions, bits - 1);
       EXPECT_EQ(result.depth, 1 + std::bit_width(bits - 1));
@@ -597,7 +601,7 @@ TEST(abc_arith, reverse_barrel_and_tree_multiplier) {
 }
 
 TEST(abc_arith, nary_sum_mixed_width_signed_subtract) {
-  ByteOps  ops;
+  ByteOps ops;
   uint64_t rng = 918273;
   for (auto kind : kKinds) {
     for (int out_w : {1, 7, 13, 31, 63}) {
@@ -605,22 +609,21 @@ TEST(abc_arith, nary_sum_mixed_width_signed_subtract) {
       for (size_t count = 0; count <= 17; ++count) {
         for (int trial = 0; trial < 40; ++trial) {
           std::vector<Sum_operand<B>> operands;
-          uint64_t                    expected = 0;
+          uint64_t expected = 0;
           for (size_t i = 0; i < count; ++i) {
-            rng                       = rng * 6364136223846793005ULL + 1442695040888963407ULL;
-            const int      width      = 1 + (rng >> 32) % 32;
-            const bool     sign       = (rng >> 40) & 1;
-            const bool     sub        = (rng >> 41) & 1;
+            rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+            const int width = 1 + (rng >> 32) % 32;
+            const bool sign = (rng >> 40) & 1;
+            const bool sub = (rng >> 41) & 1;
             const uint64_t input_mask = (uint64_t{1} << width) - 1;
-            uint64_t       value      = rng & input_mask;
+            uint64_t value = rng & input_mask;
             operands.push_back({to_bits(value, width), sign, sub});
             if (sign && (value & (uint64_t{1} << (width - 1)))) {
               value |= ~input_mask;
             }
             expected = sub ? expected - value : expected + value;
           }
-          EXPECT_EQ(from_bits(build_sum(kind, 4, ops, operands, out_w)), expected & mask)
-              << "width=" << out_w << " operands=" << count;
+          EXPECT_EQ(from_bits(build_sum(kind, 4, ops, operands, out_w)), expected & mask) << "width=" << out_w << " operands=" << count;
         }
       }
     }
@@ -628,10 +631,9 @@ TEST(abc_arith, nary_sum_mixed_width_signed_subtract) {
 }
 
 TEST(abc_arith, sn_multiplier_signed_rectangular_and_output_widths) {
-  ByteOps    ops;
+  ByteOps ops;
   const auto value = [](uint64_t bits, int width, bool sign) -> int64_t {
-    return sign && (bits & (uint64_t{1} << (width - 1))) ? static_cast<int64_t>(bits) - (int64_t{1} << width)
-                                                         : static_cast<int64_t>(bits);
+    return sign && (bits & (uint64_t{1} << (width - 1))) ? static_cast<int64_t>(bits) - (int64_t{1} << width) : static_cast<int64_t>(bits);
   };
   for (int aw = 1; aw <= 5; ++aw) {
     for (int bw = 1; bw <= 5; ++bw) {
@@ -641,9 +643,8 @@ TEST(abc_arith, sn_multiplier_signed_rectangular_and_output_widths) {
             for (uint64_t b = 0; b < (uint64_t{1} << bw); ++b) {
               for (int out_w : {1, std::max(aw, bw), aw + bw, aw + bw + 3}) {
                 const auto expected = static_cast<uint64_t>(value(a, aw, as) * value(b, bw, bs));
-                EXPECT_EQ(
-                    from_bits(build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, to_bits(a, aw), to_bits(b, bw), out_w, as, bs)),
-                    expected & ((uint64_t{1} << out_w) - 1));
+                EXPECT_EQ(from_bits(build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, to_bits(a, aw), to_bits(b, bw), out_w, as, bs)),
+                          expected & ((uint64_t{1} << out_w) - 1));
               }
             }
           }
@@ -656,19 +657,19 @@ TEST(abc_arith, sn_multiplier_signed_rectangular_and_output_widths) {
 }
 
 TEST(abc_arith, sn_multiplier_random_wide_and_square) {
-  ByteOps  ops;
+  ByteOps ops;
   uint64_t rng = 0xba091123ULL;
   for (int width : {7, 12, 24, 26, 28, 31, 32, 48, 63, 64}) {
     for (bool sign : {false, true}) {
       for (int trial = 0; trial < 40; ++trial) {
-        rng    = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
         auto a = rng;
-        rng    = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
         auto b = trial % 2 ? rng : a;
         if (width < 64) {
-          const auto mask  = (uint64_t{1} << width) - 1;
-          a               &= mask;
-          b               &= mask;
+          const auto mask = (uint64_t{1} << width) - 1;
+          a &= mask;
+          b &= mask;
           if (sign) {
             if (a & (uint64_t{1} << (width - 1))) {
               a |= ~mask;
@@ -678,9 +679,7 @@ TEST(abc_arith, sn_multiplier_random_wide_and_square) {
             }
           }
         }
-        EXPECT_EQ(
-            from_bits(build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, to_bits(a, width), to_bits(b, width), 64, sign, sign)),
-            a * b);
+        EXPECT_EQ(from_bits(build_mul(Mult_kind::tdm, Adder_kind::brent, 0, ops, to_bits(a, width), to_bits(b, width), 64, sign, sign)), a * b);
       }
     }
   }
@@ -691,14 +690,14 @@ TEST(abc_arith, remainder_exhaustive_independent_operand_signs) {
   for (const auto kind : kKinds) {
     for (int width = 1; width <= 5; ++width) {
       const int64_t modulus = int64_t{1} << width;
-      const auto    value   = [&](int64_t bits, bool sign) { return sign && bits >= modulus / 2 ? bits - modulus : bits; };
+      const auto value = [&](int64_t bits, bool sign) { return sign && bits >= modulus / 2 ? bits - modulus : bits; };
       for (const bool a_signed : {false, true}) {
         for (const bool b_signed : {false, true}) {
           for (int64_t a = 0; a < modulus; ++a) {
             for (int64_t b = 0; b < modulus; ++b) {
               const auto av = value(a, a_signed), bv = value(b, b_signed);
               const auto expected = static_cast<uint64_t>(bv == 0 ? av : av % bv) & (modulus - 1);
-              const auto actual   = build_rem(kind, 2, ops, to_bits(a, width), to_bits(b, width), a_signed, b_signed);
+              const auto actual = build_rem(kind, 2, ops, to_bits(a, width), to_bits(b, width), a_signed, b_signed);
               ASSERT_EQ(from_bits(actual), expected) << "w=" << width << " a=" << av << " b=" << bv;
             }
           }

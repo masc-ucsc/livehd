@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Hand-written rules, milestone D: two-arm Mux canonicalization (the fixed-shape
 // ones, mux_sel_arm and mux_sel_not, live in mux.rules). A Mux is
@@ -14,9 +14,7 @@ AEG_RULE_GROUP(mux);
 
 namespace {
 
-[[nodiscard]] bool two_arm(const Root& root) {
-  return root.ops.size() == 3 && root.ops[0].bank == 0 && root.ops[1].bank == 1 && root.ops[2].bank == 2;
-}
+[[nodiscard]] bool two_arm(const Root& root) { return root.ops.size() == 3 && root.ops[0].bank == 0 && root.ops[1].bank == 1 && root.ops[2].bank == 2; }
 
 }  // namespace
 
@@ -28,7 +26,10 @@ AEG_NATIVE_BIT_RULE(mux_bool_const_arms, simplify, 30, Ntype_op::Mux) {
   }
   const Class_id s = root.ops[0].cls, f = root.ops[1].cls, t = root.ops[2].cls;
   if (ctx.is_int(f, 1) && ctx.is_int(t, 0) && !ctx.known(s)) {
-    out.subsume(ctx.make(Ntype_op::EQ, {Operand{0, s}, Operand{0, ctx.konst(0)}}));
+    out.subsume(ctx.make(Ntype_op::EQ, {
+                                           Operand{0,            s},
+                                           Operand{0, ctx.konst(0)}
+    }));
   } else if (ctx.is_int(f, 0) && ctx.is_int(t, 1) && !ctx.known(s) && ctx.bool01(s)) {
     out.subsume(s);
   }
@@ -43,33 +44,39 @@ AEG_NATIVE_BIT_RULE(mux_const_arm_logic, simplify, 30, Ntype_op::Mux) {
     return;
   }
   const Class_id s = root.ops[0].cls, f = root.ops[1].cls, t = root.ops[2].cls;
-  const auto     fk = ctx.small_int(f), tk = ctx.small_int(t);
+  const auto fk = ctx.small_int(f), tk = ctx.small_int(t);
   if (fk.has_value() == tk.has_value() || ctx.known(s)) {
     return;
   }
-  const int64_t  k     = tk ? *tk : *fk;
+  const int64_t k = tk ? *tk : *fk;
   const Class_id other = tk ? f : t;
-  if ((k != 0 && k != 1) || ctx.known(other) || ctx.eg().cls(other).kind != Egraph::Kind::node || !ctx.bool01(s)
-      || !ctx.bool01(other)) {
+  if ((k != 0 && k != 1) || ctx.known(other) || ctx.eg().cls(other).kind != Egraph::Kind::node || !ctx.bool01(s) || !ctx.bool01(other)) {
     return;
   }
   const bool negated = tk ? k == 0 : k == 1;
-  Class_id   literal = s;
+  Class_id literal = s;
   if (negated) {
     const auto y = ctx.eq_against(s, 0);  // !(y == 0) is y for y in {0,1}
-    literal      = (y && !ctx.known(*y) && ctx.bool01(*y)) ? *y : ctx.make(Ntype_op::EQ, {Operand{0, s}, Operand{0, ctx.konst(0)}});
+    literal = (y && !ctx.known(*y) && ctx.bool01(*y)) ? *y
+                                                      : ctx.make(Ntype_op::EQ, {
+                                                                                   Operand{0,            s},
+                                                                                   Operand{0, ctx.konst(0)}
+    });
   }
-  out.subsume(ctx.make(k == 1 ? Ntype_op::Or : Ntype_op::And, {Operand{0, literal}, Operand{0, other}}));
+  out.subsume(ctx.make(k == 1 ? Ntype_op::Or : Ntype_op::And, {
+                                                                  Operand{0, literal},
+                                                                  Operand{0,   other}
+  }));
 }
 
 namespace {
 
 // A member of `cls` that is Set_mask(base, lo, hi, value) with a constant window.
 struct Lane_write {
-  Class_id base  = kNoClass;
+  Class_id base = kNoClass;
   Class_id value = kNoClass;
-  int64_t  lo    = 0;
-  int64_t  hi    = 0;
+  int64_t lo = 0;
+  int64_t hi = 0;
 };
 
 [[nodiscard]] std::optional<Lane_write> lane_write_of(Ctx& ctx, Class_id cls) {
@@ -94,8 +101,12 @@ struct Lane_write {
 }
 
 Class_id make_set_mask(Ctx& ctx, const Lane_write& w, Class_id value) {
-  return ctx.make(Ntype_op::Set_mask,
-                  {Operand{0, w.base}, Operand{2, ctx.konst(w.lo)}, Operand{3, ctx.konst(w.hi)}, Operand{4, value}});
+  return ctx.make(Ntype_op::Set_mask, {
+                                          Operand{0,          w.base},
+                                          Operand{2, ctx.konst(w.lo)},
+                                          Operand{3, ctx.konst(w.hi)},
+                                          Operand{4,           value}
+  });
 }
 
 }  // namespace
@@ -111,11 +122,15 @@ AEG_NATIVE_RULE(mux_setmask_pair, alt, 35, Ntype_op::Mux) {
     return;
   }
   const Class_id s = root.ops[0].cls, f = root.ops[1].cls, t = root.ops[2].cls;
-  const auto     w0 = lane_write_of(ctx, f), w1 = lane_write_of(ctx, t);
+  const auto w0 = lane_write_of(ctx, f), w1 = lane_write_of(ctx, t);
   if (!w0 || !w1 || w0->base != w1->base || w0->lo != w1->lo || w0->hi != w1->hi) {
     return;
   }
-  const Class_id lane = ctx.make(Ntype_op::Mux, {Operand{0, s}, Operand{1, w0->value}, Operand{2, w1->value}});
+  const Class_id lane = ctx.make(Ntype_op::Mux, {
+                                                    Operand{0,         s},
+                                                    Operand{1, w0->value},
+                                                    Operand{2, w1->value}
+  });
   out.add(make_set_mask(ctx, *w0, lane));
 }
 
@@ -131,14 +146,22 @@ AEG_NATIVE_RULE(mux_setmask_arm, alt, 34, Ntype_op::Mux) {
   const Class_id s = root.ops[0].cls, f = root.ops[1].cls, t = root.ops[2].cls;
   for (const bool updated_is_true : {true, false}) {
     const Class_id updated = updated_is_true ? t : f;
-    const Class_id base    = updated_is_true ? f : t;
-    const auto     w       = lane_write_of(ctx, updated);
+    const Class_id base = updated_is_true ? f : t;
+    const auto w = lane_write_of(ctx, updated);
     if (!w || w->base != base) {
       continue;
     }
-    const Class_id old_lane
-        = ctx.make(Ntype_op::Get_mask, {Operand{0, base}, Operand{2, ctx.konst(w->lo)}, Operand{3, ctx.konst(w->hi)}});
-    const Class_id lane = updated_is_true ? ctx.make(Ntype_op::Mux, {Operand{0, s}, Operand{1, old_lane}, Operand{2, w->value}})
+    const Class_id old_lane = ctx.make(Ntype_op::Get_mask, {
+                                                               Operand{0,             base},
+                                                               Operand{2, ctx.konst(w->lo)},
+                                                               Operand{3, ctx.konst(w->hi)}
+    });
+    const Class_id lane = updated_is_true ? ctx.make(Ntype_op::Mux,
+                                                     {
+                                                         Operand{0,        s},
+                                                         Operand{1, old_lane},
+                                                         Operand{2, w->value}
+    })
                                           : ctx.make(Ntype_op::Mux, {Operand{0, s}, Operand{1, w->value}, Operand{2, old_lane}});
     out.add(make_set_mask(ctx, *w, lane));
     return;
@@ -182,8 +205,8 @@ AEG_NATIVE_RULE(mux_guard_accumulation, simplify, 25, Ntype_op::Mux) {
   const Class_id s = root.ops[0].cls;
   for (const bool updated_is_true : {true, false}) {
     const Class_id updated = updated_is_true ? root.ops[2].cls : root.ops[1].cls;
-    const Class_id hold    = updated_is_true ? root.ops[1].cls : root.ops[2].cls;
-    const Enode*   cell    = ctx.eg().enode_of(updated);
+    const Class_id hold = updated_is_true ? root.ops[1].cls : root.ops[2].cls;
+    const Enode* cell = ctx.eg().enode_of(updated);
     if (cell == nullptr || (cell->op != Ntype_op::Or && cell->op != Ntype_op::Xor && cell->op != Ntype_op::And) || updated == hold
         || !ctx.single_use(updated)) {
       continue;
@@ -197,7 +220,7 @@ AEG_NATIVE_RULE(mux_guard_accumulation, simplify, 25, Ntype_op::Mux) {
       continue;
     }
     std::vector<Operand> rest;
-    size_t               held = 0;
+    size_t held = 0;
     for (const auto& o : ctx.operands_of(*cell)) {
       if (o.bank != 0) {
         held = 2;  // not a plain operand bank
@@ -213,20 +236,19 @@ AEG_NATIVE_RULE(mux_guard_accumulation, simplify, 25, Ntype_op::Mux) {
       continue;  // the held value must appear exactly once (a Xor parity of it stays)
     }
     // Building a class may reallocate the e-node storage behind cell.
-    const auto     op       = cell->op;
-    const Class_id term     = ctx.make_bank(op, std::move(rest));
+    const auto op = cell->op;
+    const Class_id term = ctx.make_bank(op, std::move(rest));
     const Class_id identity = ctx.konst(op == Ntype_op::And ? -1 : 0);
-    const Class_id guard    = updated_is_true ? ctx.make(Ntype_op::Mux,
-                                                         {
-                                                             Operand{0,        s},
-                                                             Operand{1, identity},
-                                                             Operand{2,     term}
+    const Class_id guard = updated_is_true ? ctx.make(Ntype_op::Mux,
+                                                      {
+                                                          Operand{0,        s},
+                                                          Operand{1, identity},
+                                                          Operand{2,     term}
     })
-                                              : ctx.make(Ntype_op::Mux, {Operand{0, s}, Operand{1, term}, Operand{2, identity}});
-    out.subsume(ctx.make_bank(op,
-                              std::vector<Operand>{
-                                  Operand{0,  hold},
-                                  Operand{0, guard}
+                                           : ctx.make(Ntype_op::Mux, {Operand{0, s}, Operand{1, term}, Operand{2, identity}});
+    out.subsume(ctx.make_bank(op, std::vector<Operand>{
+                                      Operand{0,  hold},
+                                      Operand{0, guard}
     }));
     return;
   }

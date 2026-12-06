@@ -11,23 +11,23 @@
 
 namespace livehd::domplace {
 namespace {
-namespace fs                = std::filesystem;
-namespace ph                = physical;
-using Kind                  = usyn::Gate_formula::Kind;
-using Node                  = usyn::Gate_formula::Node;
+namespace fs = std::filesystem;
+namespace ph = physical;
+using Kind = usyn::Gate_formula::Kind;
+using Node = usyn::Gate_formula::Node;
 constexpr const char* kTlef = "inou/lefdef/tests/data/sky130hd.tlef";
-constexpr const char* kLef  = "inou/lefdef/tests/data/sky130hd.lef";
-constexpr const char* kInv  = "sky130_fd_sc_hd__inv_1";
-constexpr const char* kLib  = "inou/lefdef/tests/data/sky130hd.lib";
+constexpr const char* kLef = "inou/lefdef/tests/data/sky130hd.lef";
+constexpr const char* kInv = "sky130_fd_sc_hd__inv_1";
+constexpr const char* kLib = "inou/lefdef/tests/data/sky130hd.lib";
 
-Node          lit(uint32_t variable, bool negative = false) { return {Kind::literal, 0, 0, variable, negative}; }
-Node          series(uint32_t left, uint32_t right) { return {Kind::series, left, right}; }
-Node          parallel(uint32_t left, uint32_t right) { return {Kind::parallel, left, right}; }
+Node lit(uint32_t variable, bool negative = false) { return {Kind::literal, 0, 0, variable, negative}; }
+Node series(uint32_t left, uint32_t right) { return {Kind::series, left, right}; }
+Node parallel(uint32_t left, uint32_t right) { return {Kind::parallel, left, right}; }
 Domino_master master(std::vector<Node> nodes, uint32_t inputs) {
   usyn::Gate_formula formula;
   formula.nodes = std::move(nodes);
   usyn::Budget work{100000};
-  auto         result = make_domino_master(formula, inputs, work);
+  auto result = make_domino_master(formula, inputs, work);
   EXPECT_TRUE(result);
   return *result;
 }
@@ -37,20 +37,20 @@ std::string read(const fs::path& path) {
 }
 
 struct Fixture {
-  ph::Technology   tech = ph::read_lef({kTlef, kLef});
+  ph::Technology tech = ph::read_lef({kTlef, kLef});
   Domino_reference reference;
-  Bundle_inputs    inputs;
-  Bundle_design    design;
+  Bundle_inputs inputs;
+  Bundle_design design;
   Fixture() {
     std::string why;
-    auto        resolved = resolve_domino_reference(kLib, "", "", 4, 3, &why);
+    auto resolved = resolve_domino_reference(kLib, "", "", 4, 3, &why);
     EXPECT_TRUE(resolved) << why;
-    reference          = std::move(*resolved);
-    inputs.reference   = &reference;
-    const auto route   = domino_route_policy(tech, &inputs.technology);
-    inputs.geometry    = geometry_inputs(tech, reference.inverter.name, route);
+    reference = std::move(*resolved);
+    inputs.reference = &reference;
+    const auto route = domino_route_policy(tech, &inputs.technology);
+    inputs.geometry = geometry_inputs(tech, reference.inverter.name, route);
     inputs.stage.clock = "clk";
-    inputs.provenance  = {
+    inputs.provenance = {
         {"lef", "sky130hd fixture"}
     };
     // (a & b) | (c & d), and the binate enable mux en ? x : q (both rails of en).
@@ -68,10 +68,10 @@ struct Fixture {
 }  // namespace
 
 TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
-  Fixture    f;
-  const auto first  = fs::path(testing::TempDir()) / "bundle_a";
+  Fixture f;
+  const auto first = fs::path(testing::TempDir()) / "bundle_a";
   const auto second = fs::path(testing::TempDir()) / "bundle_b";
-  const auto a      = generate_domino_bundle(f.design, f.inputs, first);
+  const auto a = generate_domino_bundle(f.design, f.inputs, first);
   ASSERT_TRUE(a.ok) << a.reason;
   EXPECT_EQ(a.macros, f.design.masters.size() * f.reference.registers.size() * 2);  // t0 and t1 of every variant
   const auto b = generate_domino_bundle(f.design, f.inputs, second);
@@ -97,7 +97,7 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
   }
 
   rapidjson::Document doc;
-  const auto          text = read(first / kBundleSidecar);
+  const auto text = read(first / kBundleSidecar);
   doc.Parse(text.c_str());
   ASSERT_FALSE(doc.HasParseError());
   EXPECT_EQ(doc["schema"].GetUint(), kBundleSchema);
@@ -114,7 +114,7 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
   // No option: every stage coefficient is the labeled logical-effort
   // estimate (domino_delay_test has the hand computation), recorded with its
   // FO4 derivation and parameters. Evaluate and precharge are per variant.
-  const auto& stage   = doc["stage_model"];
+  const auto& stage = doc["stage_model"];
   const auto& sources = stage["sources"];
   EXPECT_FALSE(stage.HasMember("eval_delay_ps"));
   EXPECT_FALSE(stage.HasMember("precharge_ps"));
@@ -132,8 +132,7 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
   EXPECT_DOUBLE_EQ(stage["precharge_margin_ps"].GetDouble(), .5 * fo4);
   const auto& model = doc["delay_model"];
   EXPECT_STREQ(model["source"].GetString(), "logical-effort-estimate");
-  EXPECT_NE(std::string(model["citation"].GetString()).find("Sutherland, R. Sproull, D. Harris, Logical Effort"),
-            std::string::npos);
+  EXPECT_NE(std::string(model["citation"].GetString()).find("Sutherland, R. Sproull, D. Harris, Logical Effort"), std::string::npos);
   EXPECT_NE(std::string(model["formula"].GetString()).find("(s+1)/3"), std::string::npos);
   EXPECT_EQ(model["parameters"]["p_inv"].GetDouble(), 1);
   EXPECT_EQ(model["parameters"]["internal_node_weight"].GetDouble(), .5);
@@ -158,8 +157,7 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
     // The CLK load estimate: the register's CK input plus two clocked devices
     // at half an inverter input each.
     EXPECT_DOUBLE_EQ(v["pin_caps"]["clock_ff"].GetDouble(),
-                     doc["reference"]["registers"][0]["clock_capacitance_ff"].GetDouble()
-                         + doc["reference"]["inverter"]["input_capacitance_ff"].GetDouble());
+                     doc["reference"]["registers"][0]["clock_capacitance_ff"].GetDouble() + doc["reference"]["inverter"]["input_capacitance_ff"].GetDouble());
     EXPECT_EQ(v["setup_capture_ps"], doc["reference"]["registers"][0]["setup_ps"]);
     // Both masters are two branches of two in series (s=2, b=2, n=4) into
     // dfxtp_1's 1.681 fF D input, half-inverter devices (U26):
@@ -186,7 +184,7 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
 
   // Placement's view and the lg models.
   std::string why;
-  const auto  sidecar = read_domino_sidecar(first, &why);
+  const auto sidecar = read_domino_sidecar(first, &why);
   ASSERT_TRUE(sidecar) << why;
   EXPECT_EQ(sidecar->lef, first / kBundleLef);
   EXPECT_EQ(sidecar->row_access, ph::Row_access_convention{});
@@ -199,7 +197,7 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
   }
   EXPECT_TRUE(a.delay_issue.empty()) << a.delay_issue;
   {
-    const auto                          models = (first / kBundleModels).string();
+    const auto models = (first / kBundleModels).string();
     Hhds_graph_library::Scoped_instance scope(models);
     for (const auto& instance : f.design.instances) {
       const auto io = Hhds_graph_library::instance(models).find_io(instance.cell);
@@ -211,38 +209,38 @@ TEST(DominoBundle, WritesARoundTrippingDeterministicBundle) {
 }
 
 TEST(DominoBundle, SchemaFourRecordsRegisterPinsClockLoadsCoefficientsTemplatesAndTheCatalog) {
-  Fixture    f;
+  Fixture f;
   // A second rung: the fixture's register widened in LEF, with its own setup
   // and no CK capacitance or drive sample.
-  const auto base_register            = f.reference.registers.front().name;
-  f.tech.macros["test_dfxtp_2"]       = f.tech.macros.at(base_register);
+  const auto base_register = f.reference.registers.front().name;
+  f.tech.macros["test_dfxtp_2"] = f.tech.macros.at(base_register);
   f.tech.macros["test_dfxtp_2"].width = 8.28;
-  auto second                         = f.reference.registers.front();
-  second.name                         = "test_dfxtp_2";
-  second.setup_ps                     = 42;
+  auto second = f.reference.registers.front();
+  second.name = "test_dfxtp_2";
+  second.setup_ps = 42;
   second.clock_ff.reset();
   second.drive.reset();
   f.reference.registers.push_back(second);
-  f.reference.clock_devices            = 4;
-  f.inputs.eval_fo4                    = 2;
-  f.inputs.precharge_fo4               = 2;
-  f.inputs.setup_eval_fo4              = .5;
-  f.inputs.precharge_margin_fo4        = .25;
-  f.inputs.area_margin_pct             = 25;
-  f.inputs.stage.uncertainty_first_ps  = 0;
+  f.reference.clock_devices = 4;
+  f.inputs.eval_fo4 = 2;
+  f.inputs.precharge_fo4 = 2;
+  f.inputs.setup_eval_fo4 = .5;
+  f.inputs.precharge_margin_fo4 = .25;
+  f.inputs.area_margin_pct = 25;
+  f.inputs.stage.uncertainty_first_ps = 0;
   f.inputs.stage.uncertainty_second_ps = 3;
-  const auto dir                       = fs::path(testing::TempDir()) / "bundle_schema4";
-  const auto result                    = generate_domino_bundle(f.design, f.inputs, dir);
+  const auto dir = fs::path(testing::TempDir()) / "bundle_schema4";
+  const auto result = generate_domino_bundle(f.design, f.inputs, dir);
   ASSERT_TRUE(result.ok) << result.reason;
   rapidjson::Document doc;
-  const auto          text = read(dir / kBundleSidecar);
+  const auto text = read(dir / kBundleSidecar);
   doc.Parse(text.c_str());
   ASSERT_FALSE(doc.HasParseError());
   EXPECT_EQ(doc["schema"].GetUint(), 6U);
   EXPECT_STREQ(doc["technology"]["row_rails"]["bottom"].GetString(), "VGND");
   EXPECT_STREQ(doc["technology"]["row_rails"]["top"].GetString(), "VPWR");
-  const double fo4   = doc["fo4_ps"]["value"].GetDouble();
-  const auto&  stage = doc["stage_model"];
+  const double fo4 = doc["fo4_ps"]["value"].GetDouble();
+  const auto& stage = doc["stage_model"];
   // Explicit FO4 options win over the estimate, coefficient by coefficient.
   for (const auto& m : doc["masters"].GetArray()) {
     for (const auto& v : m["variants"].GetArray()) {
@@ -269,7 +267,7 @@ TEST(DominoBundle, SchemaFourRecordsRegisterPinsClockLoadsCoefficientsTemplatesA
   EXPECT_STREQ(registers[0]["pins"]["d"].GetString(), "D");
   EXPECT_STREQ(registers[0]["pins"]["clk"].GetString(), "CLK");
   EXPECT_STREQ(registers[0]["pins"]["q"].GetString(), "Q");
-  const double ck   = registers[0]["clock_capacitance_ff"].GetDouble();
+  const double ck = registers[0]["clock_capacitance_ff"].GetDouble();
   const double c_in = doc["reference"]["inverter"]["input_capacitance_ff"].GetDouble();
   EXPECT_NEAR(ck, 1.877, 1e-9);  // dfxtp_1 CLK, the larger of rise and fall
   EXPECT_TRUE(registers[1]["clock_capacitance_ff"].IsNull());
@@ -277,8 +275,8 @@ TEST(DominoBundle, SchemaFourRecordsRegisterPinsClockLoadsCoefficientsTemplatesA
     const auto& variants = m["variants"];
     ASSERT_EQ(variants.Size(), 4U);  // two rungs, each in PG rail templates t0 and t1
     for (rapidjson::SizeType i = 0; i < variants.Size(); ++i) {
-      const auto& v    = variants[i];
-      const bool  t1   = i % 2;
+      const auto& v = variants[i];
+      const bool t1 = i % 2;
       const auto& twin = variants[i ^ 1];
       EXPECT_EQ(v["template"].GetUint(), unsigned(t1));
       EXPECT_STREQ(v["rail_twin"].GetString(), twin["name"].GetString());
@@ -305,14 +303,14 @@ TEST(DominoBundle, SchemaFourRecordsRegisterPinsClockLoadsCoefficientsTemplatesA
   EXPECT_TRUE(null_clock);
 
   std::string why;
-  const auto  sidecar = read_domino_sidecar(dir, &why);
+  const auto sidecar = read_domino_sidecar(dir, &why);
   ASSERT_TRUE(sidecar) << why;
   ASSERT_EQ(sidecar->catalog.size(), 4 * f.design.masters.size());
   for (size_t i = 0; i < sidecar->catalog.size(); ++i) {
-    const auto& entry         = sidecar->catalog[i];
-    const auto& master        = f.design.masters[i / 4];
-    const auto  rung          = (i % 4) / 2;
-    const auto  rail_template = uint32_t(i % 2);
+    const auto& entry = sidecar->catalog[i];
+    const auto& master = f.design.masters[i / 4];
+    const auto rung = (i % 4) / 2;
+    const auto rail_template = uint32_t(i % 2);
     EXPECT_EQ(entry.name, domino_interface(master, rung, rail_template).name);
     EXPECT_EQ(entry.family, master.base + "_t" + std::to_string(rail_template));
     EXPECT_EQ(entry.rank, rung);  // the ladder order within each template's family
@@ -333,8 +331,7 @@ TEST(DominoBundle, SchemaFourRecordsRegisterPinsClockLoadsCoefficientsTemplatesA
     EXPECT_EQ(entry.drive.has_value(), rung == 0);
     EXPECT_EQ(entry.clk_pin, "CLK");  // the register's own pins
     EXPECT_EQ(entry.q_pin, "Q");
-    EXPECT_EQ(entry.setup_capture_ps,
-              rung ? std::optional<double>{42} : std::optional<double>{registers[0]["setup_ps"].GetDouble()});
+    EXPECT_EQ(entry.setup_capture_ps, rung ? std::optional<double>{42} : std::optional<double>{registers[0]["setup_ps"].GetDouble()});
   }
   EXPECT_GT(sidecar->catalog[2].width_dbu, sidecar->catalog[0].width_dbu);
   ASSERT_TRUE(sidecar->catalog[0].drive);
@@ -365,11 +362,10 @@ TEST(DominoBundle, MissingDelayDataIsNamedAndNeverZero) {
   f.reference.registers.front().d_ff.reset();
   const auto no_load = generate_domino_bundle(f.design, f.inputs, fs::path(testing::TempDir()) / "bundle_no_load");
   ASSERT_TRUE(no_load.ok) << no_load.reason;
-  EXPECT_NE(no_load.delay_issue.find("estimate is null for the sky130_fd_sc_hd__dfxtp_1: the register has no D input"),
-            std::string::npos)
+  EXPECT_NE(no_load.delay_issue.find("estimate is null for the sky130_fd_sc_hd__dfxtp_1: the register has no D input"), std::string::npos)
       << no_load.delay_issue;
   rapidjson::Document doc;
-  auto                text = read(fs::path(testing::TempDir()) / "bundle_no_load" / kBundleSidecar);
+  auto text = read(fs::path(testing::TempDir()) / "bundle_no_load" / kBundleSidecar);
   doc.Parse(text.c_str());
   ASSERT_FALSE(doc.HasParseError());
   EXPECT_TRUE(doc["masters"][0]["variants"][0]["timing"]["eval_delay_ps"].IsNull());
@@ -381,8 +377,7 @@ TEST(DominoBundle, MissingDelayDataIsNamedAndNeverZero) {
   g.reference.inverter_timing.reset();
   const auto no_fo4 = generate_domino_bundle(g.design, g.inputs, fs::path(testing::TempDir()) / "bundle_no_fo4");
   ASSERT_TRUE(no_fo4.ok) << no_fo4.reason;
-  EXPECT_NE(no_fo4.delay_issue.find("fo4_ps is null: sky130_fd_sc_hd__inv_1 has no Liberty NLDM timing model"), std::string::npos)
-      << no_fo4.delay_issue;
+  EXPECT_NE(no_fo4.delay_issue.find("fo4_ps is null: sky130_fd_sc_hd__inv_1 has no Liberty NLDM timing model"), std::string::npos) << no_fo4.delay_issue;
   text = read(fs::path(testing::TempDir()) / "bundle_no_fo4" / kBundleSidecar);
   doc.Parse(text.c_str());
   ASSERT_FALSE(doc.HasParseError());
@@ -392,7 +387,7 @@ TEST(DominoBundle, MissingDelayDataIsNamedAndNeverZero) {
   EXPECT_TRUE(doc["stage_model"]["setup_eval_ps"].IsNull());
   EXPECT_TRUE(doc["masters"][0]["variants"][0]["timing"]["precharge_ps"].IsNull());
   std::string why;
-  const auto  sidecar = read_domino_sidecar(fs::path(testing::TempDir()) / "bundle_no_fo4", &why);
+  const auto sidecar = read_domino_sidecar(fs::path(testing::TempDir()) / "bundle_no_fo4", &why);
   ASSERT_TRUE(sidecar) << why;
   EXPECT_FALSE(sidecar->catalog.front().eval_delay_ps);
 }
@@ -401,8 +396,8 @@ TEST(DominoBundle, EqualMastersAreCollectedOnceWithEveryOwner) {
   // Two converted states share a & b: one master, two instances naming their
   // own original states.
   usyn::Logical_design design;
-  auto&                region = design.regions.emplace_back();
-  region.module_name          = "top";
+  auto& region = design.regions.emplace_back();
+  region.module_name = "top";
   region.selected.frozen.emplace();
   for (const auto* name : {"q0", "q1"}) {
     region.selected.frozen->state.push_back({name, 'x', {}, {}, usyn::unknown_clock_domain, {}});
@@ -412,15 +407,15 @@ TEST(DominoBundle, EqualMastersAreCollectedOnceWithEveryOwner) {
   usyn::Physical_emission emission;
   emission.cells.push_back(domino_interface(master(formula.nodes, 2), 0));
   for (uint32_t i = 0; i < 2; ++i) {
-    auto& state    = emission.states.emplace_back();
-    state.state    = i;
+    auto& state = emission.states.emplace_back();
+    state.state = i;
     state.decision = usyn::Physical_decision::domino;
-    state.formula  = formula;
-    state.metrics  = *formula.metrics();
+    state.formula = formula;
+    state.metrics = *formula.metrics();
   }
   region.physical = emission;
   usyn::Budget work{100000};
-  const auto   out = collect_domino_design(design, work);
+  const auto out = collect_domino_design(design, work);
   ASSERT_TRUE(out);
   ASSERT_EQ(out->masters.size(), 1U);
   ASSERT_EQ(out->instances.size(), 2U);
@@ -435,13 +430,13 @@ TEST(DominoBundle, EqualMastersAreCollectedOnceWithEveryOwner) {
 }
 
 TEST(DominoBundle, RefusalsLeaveNoBundle) {
-  Fixture    f;
+  Fixture f;
   const auto dir = fs::path(testing::TempDir()) / "bundle_refused";
   ASSERT_TRUE(generate_domino_bundle(f.design, f.inputs, dir).ok);
   // Abstracts drawn for another cell than the reference inverter.
-  auto other              = f.inputs;
-  other.geometry          = geometry_inputs(f.tech, "sky130_fd_sc_hd__buf_1", domino_route_policy(f.tech, nullptr));
-  const auto refused      = generate_domino_bundle(f.design, other, dir);
+  auto other = f.inputs;
+  other.geometry = geometry_inputs(f.tech, "sky130_fd_sc_hd__buf_1", domino_route_policy(f.tech, nullptr));
+  const auto refused = generate_domino_bundle(f.design, other, dir);
   EXPECT_FALSE(refused.ok);
   EXPECT_NE(refused.reason.find("reference inverter"), std::string::npos) << refused.reason;
   EXPECT_FALSE(fs::exists(dir));
@@ -457,7 +452,7 @@ TEST(DominoBundle, AFailedAccessCheckRefusesTheBundle) {
   for (auto& shape : f.inputs.geometry.footprint.rails[0].shapes) {
     shape.rect = shape.rect.translated(0, 50);
   }
-  const auto dir     = fs::path(testing::TempDir()) / "bundle_access";
+  const auto dir = fs::path(testing::TempDir()) / "bundle_access";
   const auto refused = generate_domino_bundle(f.design, f.inputs, dir);
   EXPECT_FALSE(refused.ok);
   EXPECT_NE(refused.reason.find("pin access check failed"), std::string::npos) << refused.reason;

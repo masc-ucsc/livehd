@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
   namespace ph = livehd::physical;
   try {
     std::vector<std::string> lefs;
-    std::string              def;
+    std::string def;
     std::vector<std::string> instances;
     auto signal_wires = ph::Signal_wires::include;
     for (int i = 1; i < argc; ++i) {
@@ -43,9 +43,9 @@ int main(int argc, char** argv) {
     if (lefs.empty() || def.empty() || instances.empty()) {
       throw std::invalid_argument("pin_access requires --lef, --def, --instance");
     }
-    const auto tech   = ph::read_lef(lefs);
-    const auto fp     = ph::read_def(def);
-    const auto&           access = ph::resolve_tech_profile(tech).route.access;
+    const auto tech = ph::read_lef(lefs);
+    const auto fp = ph::read_def(def);
+    const auto& access = ph::resolve_tech_profile(tech).route.access;
     std::set<std::string> requested(instances.begin(), instances.end());
     if (requested.size() != instances.size() || requested.contains("")) {
       throw std::invalid_argument("empty or duplicate instance");
@@ -53,9 +53,13 @@ int main(int argc, char** argv) {
     std::map<std::string, const ph::Component*> targets;
     std::map<std::pair<std::string, std::string>, std::string> pin_nets;
     for (const auto& cell : fp.components) {
-      if (requested.contains(cell.name)) { targets.emplace(cell.name, &cell); }
+      if (requested.contains(cell.name)) {
+        targets.emplace(cell.name, &cell);
+      }
     }
-    if (targets.size() != requested.size()) { throw std::invalid_argument("unknown instance"); }
+    if (targets.size() != requested.size()) {
+      throw std::invalid_argument("unknown instance");
+    }
     for (const auto& net : fp.nets) {
       for (const auto& connection : net.connections) {
         if (requested.contains(connection.instance)) {
@@ -64,8 +68,8 @@ int main(int argc, char** argv) {
       }
     }
     const auto occupancy = ph::routing_occupancy(tech, fp, fp.dbu, {}, nullptr, signal_wires);
-    const ph::Signal_metal_rules               rules(tech, fp);
-    rapidjson::StringBuffer                    buffer;
+    const ph::Signal_metal_rules rules(tech, fp);
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
     if (instances.size() > 1) {
       w.StartObject();
@@ -74,7 +78,9 @@ int main(int argc, char** argv) {
     }
     for (const auto& instance : instances) {
       const auto* target = targets.at(instance);
-      if (instances.size() > 1) { w.Key(instance.c_str()); }
+      if (instances.size() > 1) {
+        w.Key(instance.c_str());
+      }
       w.StartObject();
       w.Key("instance");
       w.String(instance.c_str());
@@ -92,7 +98,7 @@ int main(int argc, char** argv) {
         }
         const auto found = pin_nets.find({instance, name});
         const std::string own_net = found == pin_nets.end() ? std::string{} : found->second;
-        const auto        result  = ph::enumerate_pin_access(tech, fp, *target, name, occupancy, rules, 10000, own_net, access);
+        const auto result = ph::enumerate_pin_access(tech, fp, *target, name, occupancy, rules, 10000, own_net, access);
         w.Key(name.c_str());
         w.StartObject();
         w.Key("examined");

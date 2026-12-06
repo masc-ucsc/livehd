@@ -22,8 +22,8 @@ struct Plusarg_calls : ASTVisitor<Plusarg_calls, VisitFlags::AllGood> {
 };
 struct Plusarg_blocks : ASTVisitor<Plusarg_blocks, VisitFlags::AllGood> {
   std::vector<const ProceduralBlockSymbol*> blocks;
-  std::vector<const VariableSymbol*>        initializers;
-  void                                      handle(const VariableSymbol& var) {
+  std::vector<const VariableSymbol*> initializers;
+  void handle(const VariableSymbol& var) {
     if (const auto* init = var.getInitializer()) {
       Plusarg_calls calls;
       init->visit(calls);
@@ -42,9 +42,9 @@ struct Plusarg_blocks : ASTVisitor<Plusarg_blocks, VisitFlags::AllGood> {
   }
 };
 struct Debug_vars : ASTVisitor<Debug_vars, VisitFlags::AllGood> {
-  std::vector<const ValueSymbol*>         vars;
+  std::vector<const ValueSymbol*> vars;
   absl::flat_hash_set<const ValueSymbol*> local_declarations;
-  void                                    add(const ValueSymbol& sym) {
+  void add(const ValueSymbol& sym) {
     if (sym.kind == SymbolKind::Parameter || sym.kind == SymbolKind::EnumValue) {
       return;
     }
@@ -72,9 +72,8 @@ void Slang_context::hoist_plusargs(const RootSymbol& root) {
     Slang_context& ctx;
     explicit Isolation(Slang_context& c) : ctx(c) {}
     bool is_debug(const ValueSymbol& sym) const {
-      return std::any_of(ctx.simulation_only_vars_.begin(), ctx.simulation_only_vars_.end(), [&](const auto* var) {
-        return var == &sym || var->location == sym.location;
-      });
+      return std::any_of(ctx.simulation_only_vars_.begin(), ctx.simulation_only_vars_.end(),
+                         [&](const auto* var) { return var == &sym || var->location == sym.location; });
     }
     void handle(const ProceduralBlockSymbol& block) {
       Plusarg_calls calls;
@@ -90,9 +89,7 @@ void Slang_context::hoist_plusargs(const RootSymbol& root) {
     }
     void handle(const ValueExpressionBase& value) {
       if (is_debug(value.symbol)) {
-        ctx.emit_unsupported(value.sourceRange,
-                             "plusarg-hardware",
-                             "plusarg debug state cannot escape its initial block through hierarchy");
+        ctx.emit_unsupported(value.sourceRange, "plusarg-hardware", "plusarg debug state cannot escape its initial block through hierarchy");
       }
     }
   } isolation(*this);
@@ -104,7 +101,7 @@ void Slang_context::hoist_plusargs(const RootSymbol& root) {
     Sim_node program{"seq", "", 0, false, {}};
     struct Collect : ASTVisitor<Collect, VisitFlags::AllGood> {
       Slang_context& ctx;
-      Sim_node&      program;
+      Sim_node& program;
       Collect(Slang_context& c, Sim_node& p) : ctx(c), program(p) {}
       void handle(const InstanceSymbol& inst) {
         const auto* body = inst.getCanonicalBody();
@@ -149,7 +146,7 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
     return;
   }
   std::map<const ValueSymbol*, const ProceduralBlockSymbol*> owners;
-  Sim_node                                                   all{"seq", "", 0, false, {}};
+  Sim_node all{"seq", "", 0, false, {}};
   for (const auto* block : scan.blocks) {
     if (block->procedureKind != ProceduralBlockKind::Initial) {
       emit_unsupported(block->location, "plusarg-placement", "plusarg reads currently require a simulation-only initial block");
@@ -172,17 +169,11 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
     for (const auto* var : vars.vars) {
       const auto& type = var->getType().getCanonicalType();
       if (!type.isString() && (!type.isIntegral() || type.getBitWidth() > livehd::kMaxIntTypeWidth)) {
-        emit_unsupported(var->location,
-                         "plusarg-type",
-                         "plusarg debug variables require strings or integral values within the supported width limit");
+        emit_unsupported(var->location, "plusarg-type", "plusarg debug variables require strings or integral values within the supported width limit");
         continue;
       }
       references.emplace(var,
-                         Sim_node{"var",
-                                  std::to_string(references.size()),
-                                  type.isString() ? 0 : static_cast<int>(type.getBitWidth()),
-                                  type.isSigned(),
-                                  {}});
+                         Sim_node{"var", std::to_string(references.size()), type.isString() ? 0 : static_cast<int>(type.getBitWidth()), type.isSigned(), {}});
     }
     auto literal_string = [&](const Expression& e) {
       const auto value = try_eval(e);
@@ -210,8 +201,8 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
         }
       }
       const auto& type = e.type->getCanonicalType();
-      const int   bits = type.isIntegral() ? static_cast<int>(type.getBitWidth()) : 0;
-      const bool  sign = type.isSigned();
+      const int bits = type.isIntegral() ? static_cast<int>(type.getBitWidth()) : 0;
+      const bool sign = type.isSigned();
       if (bits > static_cast<int>(livehd::kMaxIntTypeWidth)) {
         throw std::runtime_error("plusarg debug expression is outside the supported integer width limit");
       }
@@ -226,7 +217,7 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
       }
       if (e.kind == ExpressionKind::Call) {
         const auto& call = e.as<CallExpression>();
-        const auto  args = call.arguments();
+        const auto args = call.arguments();
         if (!call.isSystemCall()) {
           throw std::runtime_error("user subroutines in plusarg initialization are unsupported");
         }
@@ -235,9 +226,9 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
           return {"test", literal_string(*args[0]), 32, true, {}};
         }
         if (name == "$value$plusargs" && args.size() == 2) {
-          const auto fmt        = literal_string(*args[0]);
+          const auto fmt = literal_string(*args[0]);
           // One format conversion; preserve prefix text and escaped percent.
-          char       conversion = 0;
+          char conversion = 0;
           for (size_t i = 0; i < fmt.size(); ++i) {
             if (fmt[i] != '%') {
               continue;
@@ -278,8 +269,8 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
         return {"unary", op, bits, sign, {expression(u.operand())}};
       }
       if (e.kind == ExpressionKind::BinaryOp) {
-        const auto& b  = e.as<BinaryExpression>();
-        auto        op = std::string(OpInfo::getText(b.op));
+        const auto& b = e.as<BinaryExpression>();
+        auto op = std::string(OpInfo::getText(b.op));
         if (op == "===") {
           op = "==";
         }
@@ -290,11 +281,7 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
           throw std::runtime_error("unsupported binary operation in plusarg initialization");
         }
         return {
-            "binary",
-            op,
-            bits,
-            sign,
-            {expression(b.left()), expression(b.right())}
+            "binary", op, bits, sign, {expression(b.left()), expression(b.right())}
         };
       }
       if (auto value = try_eval(e)) {
@@ -327,11 +314,7 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
         const auto& sym = s.as<VariableDeclStatement>().symbol;
         if (auto init = sym.getInitializer()) {
           return {
-              "set",
-              "",
-              0,
-              false,
-              {references.at(&sym), expression(*init)}
+              "set", "", 0, false, {references.at(&sym), expression(*init)}
           };
         }
         return result;
@@ -342,11 +325,7 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
           throw std::runtime_error("pattern conditions in plusarg initialization are unsupported");
         }
         result = {
-            "if",
-            "",
-            0,
-            false,
-            {expression(*cond.conditions[0].expr), statement(cond.ifTrue)}
+            "if", "", 0, false, {expression(*cond.conditions[0].expr), statement(cond.ifTrue)}
         };
         if (cond.ifFalse) {
           result.kids.push_back(statement(*cond.ifFalse));
@@ -360,15 +339,10 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
         }
         if (assertion.ifTrue || assertion.ifFalse) {
           Sim_node action{
-              "if",
-              "",
-              0,
-              false,
-              {expression(assertion.cond), assertion.ifTrue ? statement(*assertion.ifTrue) : Sim_node{"seq", "", 0, false, {}}}
+              "if", "", 0, false, {expression(assertion.cond), assertion.ifTrue ? statement(*assertion.ifTrue) : Sim_node{"seq", "", 0, false, {}}}
           };
-          action.kids.push_back(assertion.ifFalse
-                                    ? statement(*assertion.ifFalse)
-                                    : Sim_node{"fatal", "SystemVerilog plusarg initialization assertion failed", 0, false, {}});
+          action.kids.push_back(assertion.ifFalse ? statement(*assertion.ifFalse)
+                                                  : Sim_node{"fatal", "SystemVerilog plusarg initialization assertion failed", 0, false, {}});
           return action;
         }
         return {"assert", "SystemVerilog plusarg initialization assertion failed", 0, false, {expression(assertion.cond)}};
@@ -381,20 +355,16 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
             throw std::runtime_error("plusarg initialization requires simple blocking assignments");
           }
           return {
-              "set",
-              "",
-              0,
-              false,
-              {target(a.left()), expression(a.right())}
+              "set", "", 0, false, {target(a.left()), expression(a.right())}
           };
         }
         if (e.kind == ExpressionKind::Call) {
           const auto& call = e.as<CallExpression>();
-          const auto  name = call.isSystemCall() ? call.getSubroutineName() : std::string_view{};
+          const auto name = call.isSystemCall() ? call.getSubroutineName() : std::string_view{};
           if (name == "$display" || name == "$write" || name == "$fatal") {
-            const auto   args  = call.arguments();
+            const auto args = call.arguments();
             const size_t first = name == "$fatal" ? 1 : 0;
-            result             = {name == "$fatal" ? "fatal" : name == "$display" ? "display" : "write", "", 0, false, {}};
+            result = {name == "$fatal" ? "fatal" : name == "$display" ? "display" : "write", "", 0, false, {}};
             if (args.size() > first) {
               result.text = literal_string(*args[first]);
             }
@@ -412,7 +382,7 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
       Sim_node program{"seq", "", 0, false, {}};
       for (const auto* sym : vars.vars) {
         auto decl = references.at(sym);
-        decl.op   = "decl";
+        decl.op = "decl";
         decl.kids.push_back(decl.bits ? Sim_node{"num", "0", decl.bits, decl.sign, {}} : Sim_node{"str", "", 0, false, {}});
         // Module-scope declarations initialize before their initial process.
         if (!vars.local_declarations.contains(sym) && sym->kind == SymbolKind::Variable) {
@@ -451,9 +421,7 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
     }
     void handle(const ValueExpressionBase& value) {
       if (ctx.plusarg_vars_.contains(&value.symbol)) {
-        ctx.emit_unsupported(value.sourceRange,
-                             "plusarg-hardware",
-                             "plusarg debug state is referenced outside its simulation-only initial block");
+        ctx.emit_unsupported(value.sourceRange, "plusarg-hardware", "plusarg debug state is referenced outside its simulation-only initial block");
       }
     }
   } check(*this);

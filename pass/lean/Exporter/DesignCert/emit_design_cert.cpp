@@ -13,25 +13,20 @@ void emit_design_cert(const std::string& base, const CertificateIR& d, std::ostr
   std::vector<std::string> src_lines;
   for (const auto& s : d.sources) {
     switch (s.kind) {
-      case SourceKind::Input:
-        src_lines.push_back("SourceDesc.input " + std::to_string(s.ordinal) + " " + std::to_string(s.width));
-        break;
+      case SourceKind::Input: src_lines.push_back("SourceDesc.input " + std::to_string(s.ordinal) + " " + std::to_string(s.width)); break;
       case SourceKind::Const:
-        src_lines.push_back("SourceDesc.const " + std::to_string(s.width) + " ("
-                            + (s.implicit_enable ? "Int.ofNat 1" : lean_integer(s.const_int)) + ")");
+        src_lines.push_back("SourceDesc.const " + std::to_string(s.width) + " (" + (s.implicit_enable ? "Int.ofNat 1" : lean_integer(s.const_int)) + ")");
         break;
       case SourceKind::Flop:
         if (s.async_reset) {
-          src_lines.push_back("SourceDesc.flopQAsync " + std::to_string(s.ordinal) + " " + std::to_string(s.width) + " "
-                              + std::to_string(s.reset_input) + " (" + lean_integer(s.reset_value) + ") "
-                              + (s.reset_active_low ? "true" : "false"));
+          src_lines.push_back("SourceDesc.flopQAsync " + std::to_string(s.ordinal) + " " + std::to_string(s.width) + " " + std::to_string(s.reset_input) + " ("
+                              + lean_integer(s.reset_value) + ") " + (s.reset_active_low ? "true" : "false"));
         } else {
           src_lines.push_back("SourceDesc.flopQ " + std::to_string(s.ordinal) + " " + std::to_string(s.width));
         }
         break;
       case SourceKind::MemImage:
-        src_lines.push_back("SourceDesc.memImg " + std::to_string(s.ordinal) + " " + std::to_string(s.addr_w) + " "
-                            + std::to_string(s.width));
+        src_lines.push_back("SourceDesc.memImg " + std::to_string(s.ordinal) + " " + std::to_string(s.addr_w) + " " + std::to_string(s.width));
         break;
       case SourceKind::RomConst: {
         std::string tbl = "#[";
@@ -67,12 +62,11 @@ void emit_design_cert(const std::string& base, const CertificateIR& d, std::ostr
 
   std::vector<std::string> flop_lines;
   for (const auto& f : d.flops) {
-    std::optional<uint32_t> en  = f.enable.has_value() ? std::optional<uint32_t>(d.slot_of.at(*f.enable)) : std::nullopt;
+    std::optional<uint32_t> en = f.enable.has_value() ? std::optional<uint32_t>(d.slot_of.at(*f.enable)) : std::nullopt;
     std::optional<uint32_t> rst = f.reset_pin.has_value() ? std::optional<uint32_t>(d.slot_of.at(*f.reset_pin)) : std::nullopt;
-    flop_lines.push_back("{ width := " + std::to_string(f.width) + ", din := " + std::to_string(d.slot_of.at(f.din))
-                         + ", enable := " + opt_nat(en) + ", resetPin := " + opt_nat(rst) + ", resetValue := ("
-                         + lean_integer(f.reset_value) + "), resetActiveLow := " + (f.reset_active_low ? "true" : "false")
-                         + ", clock := " + std::to_string(f.clock)
+    flop_lines.push_back("{ width := " + std::to_string(f.width) + ", din := " + std::to_string(d.slot_of.at(f.din)) + ", enable := " + opt_nat(en)
+                         + ", resetPin := " + opt_nat(rst) + ", resetValue := (" + lean_integer(f.reset_value)
+                         + "), resetActiveLow := " + (f.reset_active_low ? "true" : "false") + ", clock := " + std::to_string(f.clock)
                          + ", asyncReset := " + (f.async_reset ? "true" : "false") + " }");
   }
 
@@ -108,15 +102,13 @@ void emit_design_cert(const std::string& base, const CertificateIR& d, std::ostr
       commits += "]";
     }
     // `asyncImg` only when present (an asynchronous whole-array reset).
-    const std::string async_img
-        = m.async_img ? ", asyncImg := some " + std::to_string(d.slot_of.at(*m.async_img)) : std::string();
+    const std::string async_img = m.async_img ? ", asyncImg := some " + std::to_string(d.slot_of.at(*m.async_img)) : std::string();
     // `depth` (DCERT4) only when it is not the field's default, the whole
     // `2 ^ aw` table: a power-of-two memory prints exactly as before.
-    const bool        part_table = m.depth != 0 && m.addr_w < 64 && m.depth != (uint64_t{1} << m.addr_w);
-    const std::string depth      = part_table ? ", depth := " + std::to_string(m.depth) : std::string();
+    const bool part_table = m.depth != 0 && m.addr_w < 64 && m.depth != (uint64_t{1} << m.addr_w);
+    const std::string depth = part_table ? ", depth := " + std::to_string(m.depth) : std::string();
     mem_lines.push_back("{ aw := " + std::to_string(m.addr_w) + ", dw := " + std::to_string(m.data_w) + ", nextImg := "
-                        + std::to_string(d.slot_of.at(m.next_img)) + ", clock := " + std::to_string(m.clock) + init
-                        + commits + async_img + depth + " }");
+                        + std::to_string(d.slot_of.at(m.next_img)) + ", clock := " + std::to_string(m.clock) + init + commits + async_img + depth + " }");
   }
 
   auto emit_array = [&os](const char* field, const std::vector<std::string>& lines, bool) {
@@ -180,13 +172,11 @@ void emit_design_cert(const std::string& base, const CertificateIR& d, std::ostr
   os << "theorem " << base << "_clock_bounds :\n";
   os << "    (∀ f ∈ " << base << "_designCert.flops, f.clock < " << base << "_designCert.clocks.size) ∧\n";
   os << "    (∀ m ∈ " << base << "_designCert.memories, m.clock < " << base << "_designCert.clocks.size) ∧\n";
-  os << "    (∀ m ∈ " << base << "_designCert.memories, ∀ c ∈ m.commits, c.mask < 2 ^ " << base
-     << "_designCert.clocks.size) := by\n";
+  os << "    (∀ m ∈ " << base << "_designCert.memories, ∀ c ∈ m.commits, c.mask < 2 ^ " << base << "_designCert.clocks.size) := by\n";
   os << "  native_decide\n\n";
   os << "/-- The all-fire instance of arbitrary-edge compiler correctness. -/\n";
   os << "theorem " << base << "_step_correct : ∀ inp st,\n";
-  os << "    " << base << "_step inp st = interpretDesign " << base << "_designCert (allEdges " << base
-     << "_designCert) inp st :=\n";
+  os << "    " << base << "_step inp st = interpretDesign " << base << "_designCert (allEdges " << base << "_designCert) inp st :=\n";
   os << "  compileAndRun_correct " << base << "_designCert " << base << "_compiles (allEdges " << base << "_designCert)\n\n";
   os << "/-- Compatibility with the preserved every-step interpreter, using the\n";
   os << "independent clock-bound witness rather than assuming it from compilation. -/\n";
@@ -194,8 +184,8 @@ void emit_design_cert(const std::string& base, const CertificateIR& d, std::ostr
   os << "    " << base << "_step inp st = interpretDesignLegacy " << base << "_designCert inp st := by\n";
   os << "  intro inp st\n";
   os << "  exact (" << base << "_step_correct inp st).trans\n";
-  os << "    (interpretDesign_allEdges " << base << "_designCert " << base << "_clock_bounds.1 " << base
-     << "_clock_bounds.2.1 " << base << "_clock_bounds.2.2 inp st)\n\n";
+  os << "    (interpretDesign_allEdges " << base << "_designCert " << base << "_clock_bounds.1 " << base << "_clock_bounds.2.1 " << base
+     << "_clock_bounds.2.2 inp st)\n\n";
   os << "/-- For evaluation only.  Deliberately NOT mentioned in any theorem\n";
   os << "statement -- see the comment above. -/\n";
   os << "def " << base << "_residual : ResidualProgram :=\n";

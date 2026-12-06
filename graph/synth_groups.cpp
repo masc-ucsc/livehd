@@ -16,7 +16,7 @@
 
 namespace livehd::synth_attr {
 namespace {
-using Node   = hhds::Node_class;
+using Node = hhds::Node_class;
 namespace gu = livehd::graph_util;
 std::string clean(std::string_view s) {
   std::string out;
@@ -64,11 +64,9 @@ void specialize_calls(std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
       // asks for nothing: copying the body per call would only fragment sharing
       // and the region cache.
       const bool changes_body = [&] {
-        const auto relevant = [](const std::string& key, Ntype_op op) {
-          return key.starts_with("_") || synth_attr::key_applies(key, op);
-        };
+        const auto relevant = [](const std::string& key, Ntype_op op) { return key.starts_with("_") || synth_attr::key_applies(key, op); };
         for (auto n : child->body().nodes()) {
-          auto na     = n.attr(livehd::attrs::synth_policy);
+          auto na = n.attr(livehd::attrs::synth_policy);
           auto policy = na.has() ? read(na.get()) : Policy{};
           const auto before = policy;
           rescope(policy, call);
@@ -87,20 +85,20 @@ void specialize_calls(std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
         a.set(write(call));
         continue;
       }
-      const auto io    = child->get_io();
-      auto*      lib   = io->get_library();
-      const auto key   = std::string(io->get_name()) + write(call);
-      auto       found = copies.find(key);
+      const auto io = child->get_io();
+      auto* lib = io->get_library();
+      const auto key = std::string(io->get_name()) + write(call);
+      auto found = copies.find(key);
       if (found == copies.end()) {
         const auto name = std::string(io->get_name()) + "__s_" + std::format("{:016x}", livehd::hash_util::fnv1a64(key));
-        auto       neo  = lib->create_io(name);
+        auto neo = lib->create_io(name);
         graph_util::copy_io_decls(*io, *neo);
         auto body = neo->create_graph();
         if (!lib->replace_body_from(name, *child)) {
           throw std::runtime_error("cannot copy synthesis specialization");
         }
         for (auto n : body->body().nodes()) {
-          auto na     = n.attr(livehd::attrs::synth_policy);
+          auto na = n.attr(livehd::attrs::synth_policy);
           auto policy = na.has() ? read(na.get()) : Policy{};
           rescope(policy, call);
           n.attr(livehd::attrs::synth_policy).set(write(policy));
@@ -128,18 +126,18 @@ void specialize_calls(std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
 
 bool seed_groups(hhds::Graph* g) {
   struct Group {
-    int               color = 0;
-    bool              grow  = true;
-    std::string       name;
+    int color = 0;
+    bool grow = true;
+    std::string name;
     std::vector<Node> anchors;
   };
-  std::map<std::string, Group>           groups;
+  std::map<std::string, Group> groups;
   absl::flat_hash_map<Node, std::string> explicit_ids;
-  absl::flat_hash_set<Node>              legacy_walls;
+  absl::flat_hash_set<Node> legacy_walls;
   std::map<std::string, std::map<std::string, std::pair<Node, std::string>>> group_region_opts;  // id -> key -> (first cell, value)
-  int                                    base = 0;
+  int base = 0;
   for (auto node : g->body().nodes()) {
-    base   = std::max(base, gu::node_color_of(node));
+    base = std::max(base, gu::node_color_of(node));
     auto a = node.attr(livehd::attrs::synth_policy);
     if (!a.has()) {
       if (gu::node_color_of(node) > 0) {
@@ -147,7 +145,7 @@ bool seed_groups(hhds::Graph* g) {
       }
       continue;
     }
-    auto p  = read(a.get());
+    auto p = read(a.get());
     auto id = path(p);
     if (id.empty()) {
       continue;
@@ -185,18 +183,16 @@ bool seed_groups(hhds::Graph* g) {
   std::set<std::string> names;
   for (auto& [id, group] : groups) {
     group.color = ++base;
-    group.name  = label(id);
+    group.name = label(id);
     if (!names.insert(group.name).second) {
-      livehd::diag::err("pass.color", "synth-name-collision", "syntax")
-          .msg("synthesis IDs collide after sanitizing: {} -> {}", id, group.name)
-          .fatal();
+      livehd::diag::err("pass.color", "synth-name-collision", "syntax").msg("synthesis IDs collide after sanitizing: {} -> {}", id, group.name).fatal();
     }
   }
   // Cache input adjacency once. No cone walk repeatedly scans fanout slots.
   absl::flat_hash_map<Node, std::vector<Node>> fanin;
   absl::flat_hash_map<Node, std::vector<Node>> fanout;
-  std::vector<std::vector<Node>>               cones;
-  const auto                                   add_root = [&](Node n) {
+  std::vector<std::vector<Node>> cones;
+  const auto add_root = [&](Node n) {
     if (!n.is_invalid() && !gu::is_builtin_node(n)) {
       cones.push_back({n});
     }
@@ -228,7 +224,7 @@ bool seed_groups(hhds::Graph* g) {
   // Foreign explicit nodes and all state are traversal boundaries.
   for (auto& cone : cones) {
     absl::flat_hash_set<Node> seen;
-    std::vector<Node>         walk = std::move(cone);
+    std::vector<Node> walk = std::move(cone);
     cone.clear();
     for (size_t i = 0; i < walk.size(); ++i) {
       auto n = walk[i];
@@ -250,7 +246,7 @@ bool seed_groups(hhds::Graph* g) {
     }
     auto claim = [&](const std::vector<Node>& roots) {
       absl::flat_hash_set<Node> seen;
-      std::vector<Node>         walk = roots;
+      std::vector<Node> walk = roots;
       for (size_t i = 0; i < walk.size(); ++i) {
         auto n = walk[i];
         if (!seen.insert(n).second || gu::is_builtin_node(n) || legacy_walls.contains(n)) {
@@ -287,14 +283,14 @@ bool seed_groups(hhds::Graph* g) {
     claim(group.anchors);
     std::vector<bool> used(cones.size());
     while (true) {
-      size_t   best         = cones.size();
+      size_t best = cones.size();
       uint64_t best_overlap = 0;
       for (size_t c = 0; c < cones.size(); ++c) {
         if (used[c]) {
           continue;
         }
         uint64_t overlap = 0;
-        bool     foreign = false, fresh = false;
+        bool foreign = false, fresh = false;
         for (auto n : cones[c]) {
           if (legacy_walls.contains(n)) {
             foreign = true;
@@ -310,7 +306,7 @@ bool seed_groups(hhds::Graph* g) {
           }
         }
         if (!foreign && fresh && overlap > best_overlap) {
-          best         = c;
+          best = c;
           best_overlap = overlap;
         }
       }
@@ -364,13 +360,11 @@ bool seed_groups(hhds::Graph* g) {
       }
     }
     auto b = livehd::diag::warn("pass.color", "synth-nested-group", "unsupported");
-    b.msg("explicit group {} is nested inside explicit group {}: its {} node(s) map as their own module, instantiated by the outer "
-          "region, and {} connection(s) cross that boundary (no optimization across it); drop the inner color if the outer region "
-          "should cover it",
-          id,
-          parent_id,
-          inner,
-          cut);
+    b.msg(
+        "explicit group {} is nested inside explicit group {}: its {} node(s) map as their own module, instantiated by the outer "
+        "region, and {} connection(s) cross that boundary (no optimization across it); drop the inner color if the outer region "
+        "should cover it",
+        id, parent_id, inner, cut);
     if (!group.anchors.empty()) {
       auto a = group.anchors.front().attr(hhds::attrs::srcid);
       if (a.has() && a.get() != 0) {
@@ -384,11 +378,11 @@ bool seed_groups(hhds::Graph* g) {
     if (entries.size() > 1) {
       entries += ",";
     }
-    entries += quote(std::to_string(group.color)) + ":{\"path\":" + id + ",\"name\":" + quote(group.name)
-               + ",\"grow\":" + (group.grow ? "true" : "false") + ",\"anchors\":" + std::to_string(group.anchors.size()) + "}";
+    entries += quote(std::to_string(group.color)) + ":{\"path\":" + id + ",\"name\":" + quote(group.name) + ",\"grow\":" + (group.grow ? "true" : "false")
+               + ",\"anchors\":" + std::to_string(group.anchors.size()) + "}";
     // Cheap connectivity warning: disconnected components of the owned group.
     absl::flat_hash_set<Node> visited;
-    size_t                    components = 0, nodes = 0;
+    size_t components = 0, nodes = 0;
     for (const auto& [n, gid] : owner) {
       if (gid != id) {
         continue;
@@ -420,9 +414,7 @@ bool seed_groups(hhds::Graph* g) {
           .emit();
     }
     if (nodes <= 1) {
-      livehd::diag::warn("pass.color", "synth-trivial-group", "unsupported")
-          .msg("synthesis group {} has only {} hardware node(s)", id, nodes)
-          .emit();
+      livehd::diag::warn("pass.color", "synth-trivial-group", "unsupported").msg("synthesis group {} has only {} hardware node(s)", id, nodes).emit();
     }
   }
   entries += "}";

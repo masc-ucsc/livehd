@@ -13,9 +13,9 @@ namespace livehd::placement::late {
 // a unit ramp of duration_ps, with its start at time zero.
 struct Pi_waveform {
   std::array<double, 2> tau_ps{}, weight{};
-  double                duration_ps = 0;
-  double                voltage(double time_ps, double load_elmore_ps = 0) const;
-  double                crossing(double voltage, double load_elmore_ps = 0) const;
+  double duration_ps = 0;
+  double voltage(double time_ps, double load_elmore_ps = 0) const;
+  double crossing(double voltage, double load_elmore_ps = 0) const;
 };
 Pi_waveform pi_waveform(const Pi_model& pi, double driver_resistance_ohm, double duration_ps);
 
@@ -31,18 +31,17 @@ struct Driver_options {
   // the total-load tables. A fitted Pi that cannot reach its upper threshold
   // within duration+2*Ctotal*(Rdriver+Rwire) retains table slew at fitted Ceff.
   // These characterized boundaries do not certify electrical or timer fidelity.
-  bool bounded_boundary       = false;
+  bool bounded_boundary = false;
 };
 struct Driver_waveform {
-  Driver_failure failure  = Driver_failure::none;
-  Driver_mode    mode     = Driver_mode::ideal;
-  double         delay_ps = 0, slew_ps = 0, effective_cap_ff = 0;
-  double         driver_resistance_ohm = 0, reference_ps = 0;
-  Pi_waveform    shape;
+  Driver_failure failure = Driver_failure::none;
+  Driver_mode mode = Driver_mode::ideal;
+  double delay_ps = 0, slew_ps = 0, effective_cap_ff = 0;
+  double driver_resistance_ohm = 0, reference_ps = 0;
+  Pi_waveform shape;
   // Measure each sink relative to the driver's own output threshold. Voltage
   // threshold/derate conversion follows the characterized library boundary.
-  Wire_waveform  wire(double elmore_ps, const liberty::timing::Thresholds& driver, const liberty::timing::Thresholds& receiver,
-                      unsigned transition) const;
+  Wire_waveform wire(double elmore_ps, const liberty::timing::Thresholds& driver, const liberty::timing::Thresholds& receiver, unsigned transition) const;
 };
 // Native charge-matching effective-capacitance model. Solve for ramp duration,
 // offset and Ceff using two NLDM crossing constraints and equality of charge
@@ -57,7 +56,6 @@ struct Driver_waveform {
 // full_load_boundary and crossing_boundary are separately counted low-wire-
 // resistance approximations. They also use raw Elmore/threshold conversion;
 // strict failures and successfully resolved fits outside their scope remain.
-Driver_waveform fit_driver(const liberty::timing::Table& delay, const liberty::timing::Table& slew, double input_slew_ps,
-                           double total_cap_ff, const liberty::timing::Thresholds& thresholds, unsigned transition,
-                           const Pi_model* pi = nullptr, Driver_options options = {});
+Driver_waveform fit_driver(const liberty::timing::Table& delay, const liberty::timing::Table& slew, double input_slew_ps, double total_cap_ff,
+                           const liberty::timing::Thresholds& thresholds, unsigned transition, const Pi_model* pi = nullptr, Driver_options options = {});
 }  // namespace livehd::placement::late

@@ -20,17 +20,17 @@ int main(int argc, char** argv) {
     if (!input) {
       throw std::runtime_error("cannot open row constraints");
     }
-    std::vector<rf::Row_variable>   vars;
+    std::vector<rf::Row_variable> vars;
     std::vector<rf::Row_constraint> rules;
-    std::map<std::string, size_t>   indices;
-    std::string                     line;
+    std::map<std::string, size_t> indices;
+    std::string line;
     while (std::getline(input, line)) {
       if (line.empty() || line.front() == '#') {
         continue;
       }
       std::istringstream row(line);
-      char               kind;
-      std::string        name;
+      char kind;
+      std::string name;
       if (!(row >> kind >> std::quoted(name))) {
         throw std::invalid_argument("expected a named vertex or constraint");
       }
@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
         vars.push_back(std::move(var));
       } else if (kind == 'E') {
         std::string to, reason;
-        int         gap;
+        int gap;
         if (!(row >> std::quoted(to) >> gap >> std::quoted(reason)) || !(row >> std::ws).eof()) {
           throw std::invalid_argument("invalid constraint: " + line);
         }

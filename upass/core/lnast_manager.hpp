@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstdint>
@@ -21,13 +21,13 @@ namespace upass {
 struct Lnast_manager {
 public:
   explicit Lnast_manager(const std::shared_ptr<Lnast>& ln) : lnast(ln) {
-    nid_stack   = {};
+    nid_stack = {};
     current_nid = lnast->get_root();
   }
   virtual ~Lnast_manager() = default;
-  Lnast_manager()          = delete;
+  Lnast_manager() = delete;
 
-  auto                          get_top_module_name() { return lnast->get_top_module_name(); }
+  auto get_top_module_name() { return lnast->get_top_module_name(); }
   const std::shared_ptr<Lnast>& get_lnast() const { return lnast; }
 
   void move_to_nid(const Lnast_nid& nid) { current_nid = nid; }
@@ -153,11 +153,11 @@ public:
   // asserts on underflow). Restore pops back to the saved depth, which is the
   // cheap path — no deque copy per dispatch.
   struct Cursor_state {
-    Lnast_nid   current;
+    Lnast_nid current;
     std::size_t depth;
   };
   Cursor_state save_cursor() const { return {current_nid, nid_stack.size()}; }
-  void         restore_cursor(const Cursor_state& s) {
+  void restore_cursor(const Cursor_state& s) {
     current_nid = s.current;
     while (nid_stack.size() > s.depth) {
       nid_stack.pop();
@@ -172,19 +172,19 @@ public:
   // read in place — never copied.
   void push_source(const std::shared_ptr<Lnast>& callee, std::string tag, uint32_t salt) {
     frames_.push_back(Source_frame{lnast, current_nid, std::move(nid_stack), std::move(active_tag_), active_salt_});
-    lnast        = callee;
-    nid_stack    = std::stack<Lnast_nid>{};
-    current_nid  = lnast->get_root();
-    active_tag_  = std::move(tag);
+    lnast = callee;
+    nid_stack = std::stack<Lnast_nid>{};
+    current_nid = lnast->get_root();
+    active_tag_ = std::move(tag);
     active_salt_ = salt;
   }
   void pop_source() {
     I(!frames_.empty());
-    auto& f      = frames_.back();
-    lnast        = std::move(f.tree);
-    current_nid  = f.saved_cur;
-    nid_stack    = std::move(f.saved_stack);
-    active_tag_  = std::move(f.tag);
+    auto& f = frames_.back();
+    lnast = std::move(f.tree);
+    current_nid = f.saved_cur;
+    nid_stack = std::move(f.saved_stack);
+    active_tag_ = std::move(f.tag);
     active_salt_ = f.salt;
     iteration_state_count_ -= f.locals.size();
     frames_.pop_back();
@@ -238,15 +238,11 @@ public:
 
   // A loop body retains source-local bindings when lifted. Resolve only the
   // caller-side actuals through the current inline frame.
-  std::string frame_variable(std::string_view raw) const {
-    return active_tag_.empty() ? std::string(raw) : make_inlined_name(active_tag_, raw);
-  }
+  std::string frame_variable(std::string_view raw) const { return active_tag_.empty() ? std::string(raw) : make_inlined_name(active_tag_, raw); }
 
   // Outlined definitions belong to the receiving module, even when their
   // source is currently borrowed from an inlined generic function.
-  std::string outlining_owner() const {
-    return std::string((frames_.empty() ? lnast : frames_.front().tree)->get_top_module_name());
-  }
+  std::string outlining_owner() const { return std::string((frames_.empty() ? lnast : frames_.front().tree)->get_top_module_name()); }
 
   // The unit being walked (the tree its io ports belong to), even while a
   // scratch emit or an inline frame has swapped the active read tree.
@@ -263,7 +259,7 @@ public:
   // never collides with an inline frame's salt and is never 0.
   void push_iteration(uint32_t salt) {
     frames_.push_back(Source_frame{lnast, current_nid, std::move(nid_stack), active_tag_, active_salt_});
-    nid_stack    = std::stack<Lnast_nid>{};
+    nid_stack = std::stack<Lnast_nid>{};
     active_salt_ = salt;
     frames_.back().iteration = true;
     // lnast, current_nid, active_tag_ deliberately unchanged.
@@ -286,8 +282,7 @@ public:
       return;
     }
     const auto raw = lnast->get_name(var);
-    frames_.back().locals.push_back({std::string(raw), intern(std::format("{}{}{}", active_tag_, raw, suffix)),
-                                     lnast->get_parent(current_nid)});
+    frames_.back().locals.push_back({std::string(raw), intern(std::format("{}{}{}", active_tag_, raw, suffix)), lnast->get_parent(current_nid)});
     ++iteration_state_count_;
   }
 
@@ -364,8 +359,8 @@ protected:
   // to a callee body and restore the caller afterward (1i). Holding a
   // shared_ptr copy is one refcount bump at construction — negligible.
   std::shared_ptr<Lnast> lnast;
-  std::stack<Lnast_nid>  nid_stack;
-  Lnast_nid              current_nid;
+  std::stack<Lnast_nid> nid_stack;
+  Lnast_nid current_nid;
 
   // Saved caller state for one level of inline-source nesting.
   struct Iteration_state {
@@ -376,16 +371,16 @@ protected:
   size_t iteration_state_count_{0};
   struct Source_frame {
     std::shared_ptr<Lnast> tree;
-    Lnast_nid              saved_cur;
-    std::stack<Lnast_nid>  saved_stack;
-    std::string            tag;
-    uint32_t               salt;
+    Lnast_nid saved_cur;
+    std::stack<Lnast_nid> saved_stack;
+    std::string tag;
+    uint32_t salt;
     bool iteration{false};
     std::vector<Iteration_state> locals{};
   };
   std::vector<Source_frame> frames_;
-  std::string               active_tag_;
-  uint32_t                  active_salt_{0};
+  std::string active_tag_;
+  uint32_t active_salt_{0};
 
   // Stable storage for renamed names so current_text()'s string_view stays
   // valid for the manager's lifetime. std::unordered_set is node-based, so
@@ -402,7 +397,7 @@ protected:
   // tmp_hash_occ_ counts same-hash repeats per manager (= per output lnast)
   // for rename_tmp's `___<hash>_i<n>` ids.
   mutable std::unordered_map<std::string, std::string> tmp_remap_;
-  mutable std::unordered_map<uint32_t, uint32_t>       tmp_hash_occ_;
+  mutable std::unordered_map<uint32_t, uint32_t> tmp_hash_occ_;
 
   // True when `nid` is the key (child 0) of an `assign` that is a field entry
   // of a tuple_add / tuple_concat — i.e. the `x` in `(x = v)`.
@@ -467,7 +462,7 @@ protected:
 
   std::string_view rename_tmp(std::string_view raw) const {
     std::string key = std::to_string(active_salt_) + ":" + std::string(raw);
-    auto        it  = tmp_remap_.find(key);
+    auto it = tmp_remap_.find(key);
     if (it != tmp_remap_.end()) {
       return std::string_view(it->second);
     }
@@ -476,7 +471,7 @@ protected:
       // same tree (an outer loop body's value read by an inner loop), or before any frame at all (then
       // it was never renamed). Minting a fresh name here would leave the read undefined.
       for (size_t i = frames_.size(); i-- > 0;) {
-        const auto&  f     = frames_[i];
+        const auto& f = frames_[i];
         const Lnast* inner = i + 1 == frames_.size() ? lnast.get() : frames_[i + 1].tree.get();
         if (f.tree.get() != inner) {
           break;  // crossed an inline call: the enclosing frames' tmps belong to another tree
@@ -490,9 +485,9 @@ protected:
         }
       }
     }
-    const auto  h     = lnast->tmp_site_hash(current_nid);
+    const auto h = lnast->tmp_site_hash(current_nid);
     std::string fresh = "%" + std::to_string(h) + "_i" + std::to_string(tmp_hash_occ_[h]++);
-    auto        ins   = tmp_remap_.emplace(std::move(key), std::move(fresh)).first;
+    auto ins = tmp_remap_.emplace(std::move(key), std::move(fresh)).first;
     return std::string_view(ins->second);
   }
 };

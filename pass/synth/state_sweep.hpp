@@ -16,14 +16,14 @@ namespace livehd::synth {
 // What the sweep of unobserved state did.
 struct State_sweep_stats {
   uint64_t registers_constant = 0;  // registers that only ever hold one constant, replaced by it
-  uint64_t constant_bits      = 0;  // their bits
-  uint64_t registers_removed = 0;  // Flop/Latch cells nothing observes, deleted
-  uint64_t register_bits     = 0;  // their bits
-  uint64_t registers_trimmed = 0;  // registers narrowed to the highest bit anything observes
-  uint64_t registers_split   = 0;  // registers replaced by one single-bit register per observed bit
-  uint64_t split_bits        = 0;  // the bits those single-bit registers keep
-  uint64_t trimmed_bits      = 0;  // the bits that narrowing or splitting dropped
-  uint64_t cells_removed     = 0;  // combinational cells nothing observes any more
+  uint64_t constant_bits = 0;       // their bits
+  uint64_t registers_removed = 0;   // Flop/Latch cells nothing observes, deleted
+  uint64_t register_bits = 0;       // their bits
+  uint64_t registers_trimmed = 0;   // registers narrowed to the highest bit anything observes
+  uint64_t registers_split = 0;     // registers replaced by one single-bit register per observed bit
+  uint64_t split_bits = 0;          // the bits those single-bit registers keep
+  uint64_t trimmed_bits = 0;        // the bits that narrowing or splitting dropped
+  uint64_t cells_removed = 0;       // combinational cells nothing observes any more
 };
 
 // Observability sweep over the private synthesis copy (synth.state_sweep, off by
@@ -44,8 +44,8 @@ struct State_sweep_stats {
 // `top` names the definition whose outputs are observed in full; a definition
 // no other body instantiates is a root as well. Definitions instantiated by a
 // compact loop are left alone. Returns no value when the budget refused.
-std::optional<State_sweep_stats> sweep_unobserved_state(std::span<const std::shared_ptr<hhds::Graph>> definitions,
-                                                        std::string_view top, Preparation_budget* budget);
+std::optional<State_sweep_stats> sweep_unobserved_state(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top,
+                                                        Preparation_budget* budget);
 
 // For each of `pins` (driver pins of `graph`), which of its declared bits something reads, with the per-bit demand of
 // the sweep above computed on this graph alone (its outputs and instance inputs read in full). No value when the
@@ -55,7 +55,7 @@ std::optional<std::vector<std::vector<bool>>> read_bits(hhds::Graph* graph, std:
 // What mask_unread_color_outputs trimmed.
 struct Unread_stats {
   uint64_t values = 0;  // crossing values handed to their readers through a mask
-  uint64_t bits   = 0;  // the bits those masks clear
+  uint64_t bits = 0;    // the bits those masks clear
 };
 
 // Dead code at color boundaries, on one colored graph right before it is cut into regions. A reading region asks only
@@ -72,7 +72,7 @@ std::optional<Unread_stats> mask_unread_color_outputs(hhds::Graph* graph);
 // swept on its own -- what flattening gives, without flattening. Repeats (a copy's children split in the next round)
 // up to `max_rounds`; at most `max_versions` copies per definition per round. Returns the copies made, or no value
 // when the budget refused.
-std::optional<int> split_by_demand(std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top,
-                                   Preparation_budget* budget, int max_rounds = 8, int max_versions = 16);
+std::optional<int> split_by_demand(std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top, Preparation_budget* budget, int max_rounds = 8,
+                                   int max_versions = 16);
 
 }  // namespace livehd::synth

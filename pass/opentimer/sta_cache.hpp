@@ -41,25 +41,25 @@ namespace livehd::opentimer {
 // One cached analysis. Every field is a pure function of (netlist, environment)
 // -- see the resynth note above for the deliberate exception.
 struct Sta_record {
-  std::string time_unit;        // "ns"/"ps"/"us" ("" = library declared none)
-  double      max_delay = 0.0;  // the summary line's delay
-  std::string max_pin;          // the summary line's pin ("" = no timed endpoint)
+  std::string time_unit;   // "ns"/"ps"/"us" ("" = library declared none)
+  double max_delay = 0.0;  // the summary line's delay
+  std::string max_pin;     // the summary line's pin ("" = no timed endpoint)
   std::string annotations, annotation_summary;
   std::string block;  // design JSON block, WITHOUT the `,"colors":[...]` tail and its closing brace
   // Per-color `--stats` rows, keyed by (module,color) on replay. `resynth` is
   // deliberately absent: the hit path takes it from the current graph.
   struct Color_row {
     std::string module;
-    int         color       = 0;
-    uint64_t    cells       = 0;
-    double      max_arrival = -1.0;
+    int color = 0;
+    uint64_t cells = 0;
+    double max_arrival = -1.0;
     std::string critical_pin;
     std::string critical_src;
   };
-  std::vector<Color_row>   colors;
+  std::vector<Color_row> colors;
   // `native-comb-boundary` warning payload (0 = the run emitted no warning).
-  uint64_t                 opaque_nodes    = 0;
-  uint64_t                 ambiguous_nodes = 0;
+  uint64_t opaque_nodes = 0;
+  uint64_t ambiguous_nodes = 0;
   std::vector<std::string> opaque_examples;
   std::vector<std::string> or_examples;
 };
@@ -71,7 +71,7 @@ public:
   Sta_cache(std::string dir, uint64_t salt);
 
   [[nodiscard]] const Sta_record* lookup(const std::string& key) const;
-  void                            insert(const std::string& key, Sta_record rec);
+  void insert(const std::string& key, Sta_record rec);
 
   // Persist (atomic tmp+rename). No-op when nothing was inserted.
   void save();
@@ -80,16 +80,15 @@ public:
 
   // The environment half of the key: file CONTENT (not path/mtime) of every
   // timing file, plus the option values that change the analysis.
-  [[nodiscard]] static uint64_t env_hash(const std::vector<std::string>& files, std::string_view top, std::string_view hier,
-                                         int margin, bool stats);
+  [[nodiscard]] static uint64_t env_hash(const std::vector<std::string>& files, std::string_view top, std::string_view hier, int margin, bool stats);
 
 private:
-  std::string                                  dir_;
-  uint64_t                                     salt_  = 0;
-  bool                                         dirty_ = false;
+  std::string dir_;
+  uint64_t salt_ = 0;
+  bool dirty_ = false;
   // Insertion order, for the size cap: an option-sweep loop over one design
   // mints a record per distinct netlist and nothing else would collect them.
-  std::vector<std::string>                     order_;
+  std::vector<std::string> order_;
   absl::flat_hash_map<std::string, Sta_record> recs_;
 };
 

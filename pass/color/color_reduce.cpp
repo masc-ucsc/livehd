@@ -45,7 +45,7 @@ namespace {
 namespace gu = livehd::graph_util;
 
 using Node = hhds::Node_class;
-using Pin  = hhds::Pin_class;
+using Pin = hhds::Pin_class;
 
 // Two-lane signatures use the shared deterministic hash primitives. A splice
 // on a colliding digest is a MISCOMPILE, so the verify walk below is
@@ -56,8 +56,8 @@ using hash_util::fnv1a64;
 using hash_util::mix64;
 
 struct Sig {
-  uint64_t    a = 0, b = 0;
-  friend bool operator==(const Sig& x, const Sig& y)  = default;
+  uint64_t a = 0, b = 0;
+  friend bool operator==(const Sig& x, const Sig& y) = default;
   friend auto operator<=>(const Sig& x, const Sig& y) = default;
 };
 constexpr uint64_t kLaneB = 0x9ae16a3b2f90404fULL;
@@ -97,17 +97,17 @@ Sig fold_operands(Sig base, absl::flat_hash_map<int, std::vector<Sig>>& by_port)
 // it changes what cgen emits for the pin, so two cones differing only in it are
 // NOT the same pattern.
 struct Pin_shape {
-  uint32_t    pid                                                 = 0;
-  int32_t     bits                                                = 0;
-  bool        sign                                                = false;
-  int64_t     off                                                 = 0;
-  friend bool operator==(const Pin_shape& x, const Pin_shape& y)  = default;
+  uint32_t pid = 0;
+  int32_t bits = 0;
+  bool sign = false;
+  int64_t off = 0;
+  friend bool operator==(const Pin_shape& x, const Pin_shape& y) = default;
   friend auto operator<=>(const Pin_shape& x, const Pin_shape& y) = default;
 };
 
 Pin_shape shape_of(const Pin& p) {
   Pin_shape s;
-  s.pid  = static_cast<uint32_t>(p.get_port_id());
+  s.pid = static_cast<uint32_t>(p.get_port_id());
   s.bits = gu::bits_of(p);
   s.sign = !gu::is_unsign(p);
   if (auto o = p.attr(livehd::attrs::pin_offset); o.has()) {
@@ -117,26 +117,24 @@ Pin_shape shape_of(const Pin& p) {
 }
 
 Sig fold_shape(Sig h, const Pin_shape& s) {
-  h = sig_u64(h,
-              (static_cast<uint64_t>(s.pid) << 33U) | (static_cast<uint64_t>(static_cast<uint32_t>(s.bits)) << 1U)
-                  | static_cast<uint64_t>(s.sign));
+  h = sig_u64(h, (static_cast<uint64_t>(s.pid) << 33U) | (static_cast<uint64_t>(static_cast<uint32_t>(s.bits)) << 1U) | static_cast<uint64_t>(s.sign));
   return sig_u64(h, static_cast<uint64_t>(s.off));
 }
 
 struct Cone {
-  hhds::Graph*                   g = nullptr;
-  Node                           root;
+  hhds::Graph* g = nullptr;
+  Node root;
   // Members in forward_class (topological) order; the root is the last member.
-  std::vector<Node>              members;
+  std::vector<Node> members;
   // Distinct non-const external driver pins, in deterministic first-use order.
-  std::vector<Pin>               leaves;
-  std::vector<Sig>               leaf_tok;  // final WL token per leaf (parallel to `leaves`)
+  std::vector<Pin> leaves;
+  std::vector<Sig> leaf_tok;  // final WL token per leaf (parallel to `leaves`)
   // Final per-member signatures (the verify walk's pairing key).
   absl::flat_hash_map<Node, Sig> sig;
   // The root's driven pins (deduped by pid, ascending) -- the pattern outputs.
-  std::vector<Pin_shape>         out_ports;
-  Sig                            digest{};
-  bool                           valid = false;
+  std::vector<Pin_shape> out_ports;
+  Sig digest{};
+  bool valid = false;
 };
 
 // A node may join a shared body only if it is a pure combinational PRIMITIVE
@@ -157,14 +155,14 @@ bool is_eligible(const Node& n) {
 // LUT, the attr is the function), and the shape of every pin it drives.
 Sig node_anchor(const Node& n) {
   Sig h = sig_seed(0xa2c40);
-  h     = sig_u64(h, static_cast<uint64_t>(gu::type_op_of(n)));
+  h = sig_u64(h, static_cast<uint64_t>(gu::type_op_of(n)));
   if (auto a = n.attr(livehd::attrs::lut); a.has()) {
     h = sig_str(h, std::string_view{a.get()});
   }
   std::vector<Pin_shape> pins;
   for (const auto& e : n.out_edges()) {
     const auto pid = static_cast<uint32_t>(e.driver.get_port_id());
-    bool       dup = false;
+    bool dup = false;
     for (const auto& s : pins) {
       if (s.pid == pid) {
         dup = true;
@@ -210,9 +208,9 @@ bool const_value_is_structural(const Node& n, const Pin& sink) {
 
 Sig const_token(const Pin& d, bool value_sensitive) {
   const auto& v = gu::const_of(d);
-  Sig         h = sig_seed(0xc0157e2ULL);
-  h             = sig_u64(h, static_cast<uint64_t>(v.get_signed_bits()));
-  h             = sig_u64(h, (v.is_negative() ? 2ULL : 0ULL) | (v.has_unknowns() ? 1ULL : 0ULL));
+  Sig h = sig_seed(0xc0157e2ULL);
+  h = sig_u64(h, static_cast<uint64_t>(v.get_signed_bits()));
+  h = sig_u64(h, (v.is_negative() ? 2ULL : 0ULL) | (v.has_unknowns() ? 1ULL : 0ULL));
   if (value_sensitive) {
     h = sig_str(h, v.serialize());
   }
@@ -222,8 +220,7 @@ Sig const_token(const Pin& d, bool value_sensitive) {
 // Leaf init token: width and sign only -- deliberately alpha-blind (no names,
 // no nids), so identical shapes bucket across defs and across renames.
 Sig leaf_init(const Pin& p) {
-  return sig_u64(sig_seed(0x1eaf0),
-                 (static_cast<uint64_t>(static_cast<uint32_t>(gu::bits_of(p))) << 1U) | (gu::is_unsign(p) ? 0U : 1U));
+  return sig_u64(sig_seed(0x1eaf0), (static_cast<uint64_t>(static_cast<uint32_t>(gu::bits_of(p))) << 1U) | (gu::is_unsign(p) ? 0U : 1U));
 }
 
 // Signatures + digest for one cone. `cone_of`/`cid` supply the membership test.
@@ -252,7 +249,7 @@ void compute_signatures(Cone& k, const absl::flat_hash_map<Node, int32_t>& cone_
   for (int round = 0; round < kRounds; ++round) {
     sig.clear();
     for (const auto& n : k.members) {
-      Sig                                        h = node_anchor(n);
+      Sig h = node_anchor(n);
       absl::flat_hash_map<int, std::vector<Sig>> by_port;
       for (auto e_sink : n.inp_sorted_pins()) {
         for (auto e_drv : e_sink.get_driver_pins()) {
@@ -293,8 +290,7 @@ void compute_signatures(Cone& k, const absl::flat_hash_map<Node, int32_t>& cone_
       for (auto e_sink : n.inp_sorted_pins()) {
         for (auto e_drv : e_sink.get_driver_pins()) {
           if (auto it = leaf_ix.find(e_drv); it != leaf_ix.end()) {
-            uses[it->second].emplace_back(sig.at(n),
-                                          static_cast<uint32_t>(Ntype::sink_bank(gu::type_op_of(n), e_sink.get_port_id())));
+            uses[it->second].emplace_back(sig.at(n), static_cast<uint32_t>(Ntype::sink_bank(gu::type_op_of(n), e_sink.get_port_id())));
           }
         }
       }
@@ -321,9 +317,9 @@ void compute_signatures(Cone& k, const absl::flat_hash_map<Node, int32_t>& cone_
   std::sort(ls.begin(), ls.end());
 
   Sig d = sig_seed(0x9edcce);
-  d     = sig_u64(d, k.members.size());
-  d     = sig_u64(d, k.leaves.size());
-  d     = sig_u64(d, k.out_ports.size());
+  d = sig_u64(d, k.members.size());
+  d = sig_u64(d, k.leaves.size());
+  d = sig_u64(d, k.out_ports.size());
   for (const auto& s : ms) {
     d = sig_comb(d, s);
   }
@@ -335,9 +331,9 @@ void compute_signatures(Cone& k, const absl::flat_hash_map<Node, int32_t>& cone_
   }
 
   k.leaf_tok = std::move(tok);
-  k.sig      = std::move(sig);
-  k.digest   = d;
-  k.valid    = true;
+  k.sig = std::move(sig);
+  k.digest = d;
+  k.valid = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -493,7 +489,7 @@ bool has_dup_edge(const Cone& k) {
 void mine_def(hhds::Graph* g, const Reduce_opts& opts, std::vector<Cone>& out, Reduce_stats& st) {
   // forward_class position for every eligible node (also the membership set).
   absl::flat_hash_map<Node, uint32_t> pos;
-  std::vector<Node>                   order;
+  std::vector<Node> order;
   for (auto n : g->body().nodes(hhds::Node_order::forward)) {
     if (is_eligible(n)) {
       pos.emplace(n, static_cast<uint32_t>(order.size()));
@@ -509,16 +505,16 @@ void mine_def(hhds::Graph* g, const Reduce_opts& opts, std::vector<Cone>& out, R
   // that is a flop/Sub/output/const-fed structure) roots its own cone. Every
   // eligible live node lands in exactly one cone => cones are disjoint.
   absl::flat_hash_map<Node, int32_t> cone_of;
-  std::vector<std::vector<Node>>     members;
-  std::vector<Node>                  roots;
+  std::vector<std::vector<Node>> members;
+  std::vector<Node> roots;
   cone_of.reserve(order.size());
   for (size_t i = order.size(); i-- > 0;) {
-    auto n    = order[i];
+    auto n = order[i];
     bool root = false;
-    bool any  = false;
+    bool any = false;
     Node single{};
     for (const auto& e : n.out_edges()) {
-      any     = true;
+      any = true;
       auto sn = e.sink.get_master_node();
       if (!pos.contains(sn)) {
         root = true;
@@ -541,8 +537,7 @@ void mine_def(hhds::Graph* g, const Reduce_opts& opts, std::vector<Cone>& out, R
     // word at the pattern boundary.  Cutting between them forces ABC to build
     // the full wide shift (Rob has hundreds of 10260 -> 20 bit selects) and
     // defeats the mapper's demand-width reduction.
-    const bool wide_sra_to_narrow_slice = !root && !single.is_invalid() && gu::type_op_of(n) == Ntype_op::SRA
-                                          && gu::type_op_of(single) == Ntype_op::Get_mask
+    const bool wide_sra_to_narrow_slice = !root && !single.is_invalid() && gu::type_op_of(n) == Ntype_op::SRA && gu::type_op_of(single) == Ntype_op::Get_mask
                                           && gu::bits_of(single.create_driver_pin(0)) > 0
                                           && gu::bits_of(n.create_driver_pin(0)) >= 4 * gu::bits_of(single.create_driver_pin(0));
     if (opts.max_nodes != 0 && is_wide_dynamic_shift_node(n) && !wide_sra_to_narrow_slice) {
@@ -561,8 +556,7 @@ void mine_def(hhds::Graph* g, const Reduce_opts& opts, std::vector<Cone>& out, R
       // shared definition and are synthesized once. This preference is only
       // active for explicitly bounded mining; the default maximal-cone
       // decomposition is unchanged.
-      const bool slice_before_expand
-          = opts.max_nodes != 0 && gu::type_op_of(n) == Ntype_op::Get_mask && gu::type_op_of(single) == Ntype_op::SHL;
+      const bool slice_before_expand = opts.max_nodes != 0 && gu::type_op_of(n) == Ntype_op::Get_mask && gu::type_op_of(single) == Ntype_op::SHL;
       if (slice_before_expand) {
         cid = static_cast<int32_t>(roots.size());
         roots.push_back(n);
@@ -601,8 +595,8 @@ void mine_def(hhds::Graph* g, const Reduce_opts& opts, std::vector<Cone>& out, R
       continue;
     }
     Cone k;
-    k.g       = g;
-    k.root    = roots[c];
+    k.g = g;
+    k.root = roots[c];
     k.members = std::move(members[c]);
     std::sort(k.members.begin(), k.members.end(), [&](const Node& x, const Node& y) { return pos.at(x) < pos.at(y); });
 
@@ -628,7 +622,7 @@ void mine_def(hhds::Graph* g, const Reduce_opts& opts, std::vector<Cone>& out, R
     // Outputs: the root's driven pins, deduped by pid.
     for (const auto& e : k.root.out_edges()) {
       const auto pid = static_cast<uint32_t>(e.driver.get_port_id());
-      bool       dup = false;
+      bool dup = false;
       for (const auto& s : k.out_ports) {
         if (s.pid == pid) {
           dup = true;
@@ -661,27 +655,25 @@ void mine_def(hhds::Graph* g, const Reduce_opts& opts, std::vector<Cone>& out, R
 
 // Operand of one member, classified for pairing.
 struct Opnd {
-  int         kind = 0;       // 0 = const, 1 = leaf, 2 = member
-  Sig         key{};          // pairing class: const shape token / leaf token / member sig
-  std::string cval;           // kind 0: serialized value (exact compare + tie order)
-  bool        cunk  = false;  // kind 0: value carries unknown (x) bits
+  int kind = 0;       // 0 = const, 1 = leaf, 2 = member
+  Sig key{};          // pairing class: const shape token / leaf token / member sig
+  std::string cval;   // kind 0: serialized value (exact compare + tie order)
+  bool cunk = false;  // kind 0: value carries unknown (x) bits
   // kind 0, the const's REAL facts. `key` is a HASH of these, and match_cones is
   // the walk that DECIDES a splice, so it must compare the facts themselves --
   // otherwise a 64-bit collision accepts two operands of different width or sign.
   // Worse, `key` is also what the bucket digest folds in (const_token at the
   // digest site), so filter and confirmation could not fail independently.
-  int32_t     cbits = 0;      // kind 0: get_signed_bits()
-  bool        cneg  = false;  // kind 0: is_negative()
-  bool        cvsen = false;  // kind 0: the value is STRUCTURAL here (Get_mask/Set_mask mask)
-  Pin         pin;            // any kind: the driver pin
-  Node        node;           // kind 2: the member
-  Pin_shape   shape{};        // kinds 1,2: driver-pin shape (bits/sign/offset; pid for 2)
-  uint64_t    tie = 0;        // deterministic tie-break inside equal keys (nid-based)
+  int32_t cbits = 0;   // kind 0: get_signed_bits()
+  bool cneg = false;   // kind 0: is_negative()
+  bool cvsen = false;  // kind 0: the value is STRUCTURAL here (Get_mask/Set_mask mask)
+  Pin pin;             // any kind: the driver pin
+  Node node;           // kind 2: the member
+  Pin_shape shape{};   // kinds 1,2: driver-pin shape (bits/sign/offset; pid for 2)
+  uint64_t tie = 0;    // deterministic tie-break inside equal keys (nid-based)
 };
 
-bool opnd_less(const Opnd& x, const Opnd& y) {
-  return std::tie(x.kind, x.key, x.cval, x.shape, x.tie) < std::tie(y.kind, y.key, y.cval, y.shape, y.tie);
-}
+bool opnd_less(const Opnd& x, const Opnd& y) { return std::tie(x.kind, x.key, x.cval, x.shape, x.tie) < std::tie(y.kind, y.key, y.cval, y.shape, y.tie); }
 
 // One const OPERAND EDGE of the representative, addressed content-canonically:
 // (member, sink pid, index in the group's sorted const prefix). The occurrence
@@ -690,31 +682,29 @@ bool opnd_less(const Opnd& x, const Opnd& y) {
 // agree stays an internal constant; a slot whose values differ becomes an
 // input port fed per site.
 struct Const_slot {
-  Node        member;
-  int         port = 0;
-  int         j    = 0;  // index within the sorted const prefix of the group
-  Pin         rep_pin;
+  Node member;
+  int port = 0;
+  int j = 0;  // index within the sorted const prefix of the group
+  Pin rep_pin;
   std::string rep_val;
 };
 // member -> (pid<<20 | j) -> global slot index. j and pid are tiny.
 using Slot_index = absl::flat_hash_map<Node, absl::flat_hash_map<uint64_t, size_t>>;
 
-uint64_t slot_key(int port, int j) {
-  return (static_cast<uint64_t>(static_cast<uint32_t>(port)) << 20U) | static_cast<uint64_t>(static_cast<uint32_t>(j));
-}
+uint64_t slot_key(int port, int j) { return (static_cast<uint64_t>(static_cast<uint32_t>(port)) << 20U) | static_cast<uint64_t>(static_cast<uint32_t>(j)); }
 
 struct Match {
-  absl::flat_hash_map<Pin, Pin> leaf_a2b;       // representative leaf -> occurrence leaf
-  std::vector<Pin>              occ_slot_pins;  // occurrence const pin per rep slot
-  bool                          ok = false;
+  absl::flat_hash_map<Pin, Pin> leaf_a2b;  // representative leaf -> occurrence leaf
+  std::vector<Pin> occ_slot_pins;          // occurrence const pin per rep slot
+  bool ok = false;
 };
 
 // Build the sorted, port-grouped operand lists of one member. Returns false on
 // an operand the miner never classified (bail out). `ports` is the group keys
 // in ASCENDING order -- pid order, never hash-map order, so every walk and the
 // slot enumeration see one deterministic sequence.
-bool operands_of(const Cone& K, const absl::flat_hash_map<Pin, Sig>& tok, const Node& n,
-                 absl::flat_hash_map<int, std::vector<Opnd>>& by_port, std::vector<int>& ports) {
+bool operands_of(const Cone& K, const absl::flat_hash_map<Pin, Sig>& tok, const Node& n, absl::flat_hash_map<int, std::vector<Opnd>>& by_port,
+                 std::vector<int>& ports) {
   for (auto e_sink : n.inp_pins_snapshot()) {
     for (auto e_drv : e_sink.get_driver_pins()) {
       const auto& d = e_drv;
@@ -723,35 +713,34 @@ bool operands_of(const Cone& K, const absl::flat_hash_map<Pin, Sig>& tok, const 
       }
       Opnd o;
       if (d.is_const()) {
-        const auto& v  = gu::const_of(d);
-        const bool  vs = const_value_is_structural(n, e_sink);
-        o.kind         = 0;
-        o.cval         = v.serialize();
-        o.cunk         = v.has_unknowns();
-        o.cbits        = static_cast<int32_t>(v.get_signed_bits());
-        o.cneg         = v.is_negative();
-        o.cvsen        = vs;
-        o.key          = const_token(d, vs);
-        o.pin          = d;
+        const auto& v = gu::const_of(d);
+        const bool vs = const_value_is_structural(n, e_sink);
+        o.kind = 0;
+        o.cval = v.serialize();
+        o.cunk = v.has_unknowns();
+        o.cbits = static_cast<int32_t>(v.get_signed_bits());
+        o.cneg = v.is_negative();
+        o.cvsen = vs;
+        o.key = const_token(d, vs);
+        o.pin = d;
       } else if (auto mn = d.get_master_node(); K.sig.contains(mn)) {
-        o.kind  = 2;
-        o.key   = K.sig.at(mn);
-        o.node  = mn;
-        o.pin   = d;
+        o.kind = 2;
+        o.key = K.sig.at(mn);
+        o.node = mn;
+        o.pin = d;
         o.shape = shape_of(d);
-        o.tie   = static_cast<uint64_t>(mn.get_debug_nid());
+        o.tie = static_cast<uint64_t>(mn.get_debug_nid());
       } else {
         auto it = tok.find(d);
         if (it == tok.end()) {
           return false;  // an operand the miner never saw: bail out
         }
-        o.kind      = 1;
-        o.key       = it->second;
-        o.pin       = d;
-        o.shape     = shape_of(d);
+        o.kind = 1;
+        o.key = it->second;
+        o.pin = d;
+        o.shape = shape_of(d);
         o.shape.pid = 0;  // a leaf's source pid is not part of the pattern
-        o.tie       = (static_cast<uint64_t>(d.get_master_node().get_debug_nid()) << 16U)
-                      ^ static_cast<uint64_t>(static_cast<uint32_t>(d.get_port_id()));
+        o.tie = (static_cast<uint64_t>(d.get_master_node().get_debug_nid()) << 16U) ^ static_cast<uint64_t>(static_cast<uint32_t>(d.get_port_id()));
       }
       // RAW sink pid, NOT the operand bank. This map's key is not just a match
       // key: enumerate_const_slots stores it in Const_slot::port and the pattern
@@ -788,10 +777,10 @@ absl::flat_hash_map<Pin, Sig> leaf_tok_map(const Cone& K) {
 // EDGE (duplicate parallel edges were refused at mining).
 std::vector<Const_slot> enumerate_const_slots(const Cone& K, Slot_index& ix) {
   std::vector<Const_slot> slots;
-  const auto              tok = leaf_tok_map(K);
+  const auto tok = leaf_tok_map(K);
   for (const auto& n : K.members) {
     absl::flat_hash_map<int, std::vector<Opnd>> by_port;
-    std::vector<int>                            ports;
+    std::vector<int> ports;
     if (!operands_of(K, tok, n, by_port, ports)) {
       continue;  // unreachable for a mined cone; keep enumeration total
     }
@@ -823,7 +812,7 @@ Match match_cones(const Cone& A, const Cone& B, const Slot_index& slot_ix, size_
   const auto tokB = leaf_tok_map(B);
 
   absl::flat_hash_map<Node, Node> a2b, b2a;
-  absl::flat_hash_map<Pin, Pin>   la2b, lb2a;
+  absl::flat_hash_map<Pin, Pin> la2b, lb2a;
 
   auto pair_nodes = [&](const Node& na, const Node& nb) -> int {
     // Returns: 1 = freshly paired (walk it), 0 = already consistently paired,
@@ -850,7 +839,7 @@ Match match_cones(const Cone& A, const Cone& B, const Slot_index& slot_ix, size_
   };
 
   std::vector<Pin> occ_slots(n_slots);
-  size_t           slots_seen = 0;
+  size_t slots_seen = 0;
 
   std::vector<std::pair<Node, Node>> work;
   if (pair_nodes(A.root, B.root) != 1) {
@@ -874,7 +863,7 @@ Match match_cones(const Cone& A, const Cone& B, const Slot_index& slot_ix, size_
     }
 
     absl::flat_hash_map<int, std::vector<Opnd>> pa, pb;
-    std::vector<int>                            ports_a, ports_b;
+    std::vector<int> ports_a, ports_b;
     if (!operands_of(A, tokA, na, pa, ports_a) || !operands_of(B, tokB, nb, pb, ports_b)) {
       return m;
     }
@@ -957,9 +946,9 @@ Match match_cones(const Cone& A, const Cone& B, const Slot_index& slot_ix, size_
     return m;
   }
 
-  m.leaf_a2b      = std::move(la2b);
+  m.leaf_a2b = std::move(la2b);
   m.occ_slot_pins = std::move(occ_slots);
-  m.ok            = true;
+  m.ok = true;
   return m;
 }
 
@@ -994,14 +983,14 @@ void carry_driver_attrs(const Pin& orig, const Pin& neo) { gu::carry_pin_attrs(o
 
 // Build the shared pattern def from the representative cone. Returns the
 // GraphIO, or nullptr after a fatal diag.
-std::shared_ptr<hhds::GraphIO> build_pattern_def(hhds::GraphLibrary* lib, const std::string& name, const Cone& rep,
-                                                 const Port_plan& plan, const std::vector<Const_slot>& slots, Reduce_stats& st) {
+std::shared_ptr<hhds::GraphIO> build_pattern_def(hhds::GraphLibrary* lib, const std::string& name, const Cone& rep, const Port_plan& plan,
+                                                 const std::vector<Const_slot>& slots, Reduce_stats& st) {
   auto gio = lib->create_io(name);
 
   hhds::Port_id pid = 1;
   for (size_t r = 0; r < plan.leaf_rank.size(); ++r) {
     const auto& leaf = rep.leaves[plan.leaf_rank[r]];
-    auto        nm   = std::format("i{}", r);
+    auto nm = std::format("i{}", r);
     gio->add_input(nm, pid++);
     if (auto b = gu::bits_of(leaf); b != 0) {
       gio->set_bits(nm, static_cast<uint32_t>(b));
@@ -1014,8 +1003,8 @@ std::shared_ptr<hhds::GraphIO> build_pattern_def(hhds::GraphLibrary* lib, const 
   std::vector<std::pair<uint32_t, bool>> cshape(plan.const_ports.size());
   for (size_t c = 0; c < plan.const_ports.size(); ++c) {
     const auto& v = gu::const_of(slots[plan.const_ports[c]].rep_pin);
-    cshape[c]     = {static_cast<uint32_t>(v.get_signed_bits()) + 1U, !v.is_negative()};
-    auto nm       = std::format("c{}", c);
+    cshape[c] = {static_cast<uint32_t>(v.get_signed_bits()) + 1U, !v.is_negative()};
+    auto nm = std::format("c{}", c);
     gio->add_input(nm, pid++);
     gio->set_bits(nm, cshape[c].first);
     gio->set_unsign(nm, cshape[c].second);
@@ -1036,7 +1025,7 @@ std::shared_ptr<hhds::GraphIO> build_pattern_def(hhds::GraphLibrary* lib, const 
   // attr (the pass.partition / tolg invariant).
   for (size_t r = 0; r < plan.leaf_rank.size(); ++r) {
     const auto& leaf = rep.leaves[plan.leaf_rank[r]];
-    auto        ip   = body->get_input_pin(std::format("i{}", r));
+    auto ip = body->get_input_pin(std::format("i{}", r));
     if (auto b = gu::bits_of(leaf); b != 0) {
       gu::set_bits(ip, b);
     }
@@ -1058,14 +1047,7 @@ std::shared_ptr<hhds::GraphIO> build_pattern_def(hhds::GraphLibrary* lib, const 
   node_map.reserve(rep.members.size());
   for (const auto& n : rep.members) {
     auto neo = gu::create_typed_node(*body, gu::type_op_of(n));
-    gu::carry_node_attrs(n,
-                         neo,
-                         {.colors           = false,
-                          .placement        = false,
-                          .analysis         = false,
-                          .synth_policy     = false,
-                          .aggregate_origin = false,
-                          .matches          = false});
+    gu::carry_node_attrs(n, neo, {.colors = false, .placement = false, .analysis = false, .synth_policy = false, .aggregate_origin = false, .matches = false});
     gu::carry_srcid(n, neo, rep.g->source_locator(), body->source_locator());
     node_map.emplace(n, neo);
     ++st.nodes_created;
@@ -1158,8 +1140,8 @@ void splice(const Cone& rep, const Cone& occ, const Match* match, const Port_pla
   // out_edges() is a lazy view and the loop below deletes the node under it.
   struct Reader {
     uint32_t pid;
-    Pin      driver;
-    Pin      sink;
+    Pin driver;
+    Pin sink;
   };
   std::vector<Reader> readers;
   for (const auto& e : occ.root.out_edges()) {
@@ -1180,24 +1162,24 @@ void splice(const Cone& rep, const Cone& occ, const Match* match, const Port_pla
   // representative's rank-r leaf.
   for (size_t r = 0; r < plan.leaf_rank.size(); ++r) {
     const auto& rep_leaf = rep.leaves[plan.leaf_rank[r]];
-    Pin         src      = match == nullptr ? rep_leaf : match->leaf_a2b.at(rep_leaf);
-    src                  = follow(fwd, src);
+    Pin src = match == nullptr ? rep_leaf : match->leaf_a2b.at(rep_leaf);
+    src = follow(fwd, src);
     src.connect_sink(sub.create_sink_pin(static_cast<hhds::Port_id>(r + 1)));
   }
   // Promoted const slots: each site feeds its OWN value (the site's const pin
   // still exists -- the dangling sweep below sees its new edge and keeps it).
   for (size_t c = 0; c < plan.const_ports.size(); ++c) {
-    const auto s   = plan.const_ports[c];
-    Pin        src = match == nullptr ? slots[s].rep_pin : match->occ_slot_pins[s];
+    const auto s = plan.const_ports[c];
+    Pin src = match == nullptr ? slots[s].rep_pin : match->occ_slot_pins[s];
     src.connect_sink(sub.create_sink_pin(static_cast<hhds::Port_id>(plan.leaf_rank.size() + 1 + c)));
   }
 
   // Outputs: rewire every reader of the old root to the instance, carrying the
   // occurrence's own wire name/shape so downstream naming does not shift.
   for (size_t j = 0; j < rep.out_ports.size(); ++j) {
-    const auto pid   = rep.out_ports[j].pid;
-    auto       dp    = sub.create_driver_pin(static_cast<hhds::Port_id>(plan.leaf_rank.size() + plan.const_ports.size() + 1 + j));
-    bool       first = true;
+    const auto pid = rep.out_ports[j].pid;
+    auto dp = sub.create_driver_pin(static_cast<hhds::Port_id>(plan.leaf_rank.size() + plan.const_ports.size() + 1 + j));
+    bool first = true;
     for (const auto& rd : readers) {
       if (rd.pid != pid) {
         continue;
@@ -1205,7 +1187,7 @@ void splice(const Cone& rep, const Cone& occ, const Match* match, const Port_pla
       if (first) {
         carry_driver_attrs(rd.driver, dp);
         fwd[rd.driver] = dp;
-        first          = false;
+        first = false;
       }
       dp.connect_sink(rd.sink);
     }
@@ -1220,7 +1202,7 @@ void splice(const Cone& rep, const Cone& occ, const Match* match, const Port_pla
 }  // namespace
 
 bool color_reduce(std::span<hhds::Graph* const> defs, const Reduce_opts& opts, Reduce_stats* stp) {
-  Reduce_stats  local;
+  Reduce_stats local;
   Reduce_stats& st = stp == nullptr ? local : *stp;
   if (defs.empty()) {
     return true;
@@ -1272,11 +1254,11 @@ bool color_reduce(std::span<hhds::Graph* const> defs, const Reduce_opts& opts, R
 
   // -------- verify + extract --------
   struct Job {
-    std::vector<Cone>       occs;        // [0] = representative
-    std::vector<Match>      matches;     // per non-rep occurrence
-    std::vector<Const_slot> slots;       // representative const slots, canonical order
-    std::vector<bool>       promoted;    // per slot: values diverge -> input port
-    Sig                     identity{};  // structural digest + slot decisions/values
+    std::vector<Cone> occs;         // [0] = representative
+    std::vector<Match> matches;     // per non-rep occurrence
+    std::vector<Const_slot> slots;  // representative const slots, canonical order
+    std::vector<bool> promoted;     // per slot: values diverge -> input port
+    Sig identity{};                 // structural digest + slot decisions/values
   };
   std::vector<Job> jobs;
   for (const auto& key : keys) {
@@ -1298,8 +1280,7 @@ bool color_reduce(std::span<hhds::Graph* const> defs, const Reduce_opts& opts, R
       ++st.port_heavy_skipped;
       continue;
     }
-    if (opts.max_pattern_ge != 0 && !is_synthesis_expensive_pattern(occs.front())
-        && est_mappable_ge(occs.front()) > opts.max_pattern_ge) {
+    if (opts.max_pattern_ge != 0 && !is_synthesis_expensive_pattern(occs.front()) && est_mappable_ge(occs.front()) > opts.max_pattern_ge) {
       ++st.oversize_skipped;
       continue;
     }
@@ -1308,7 +1289,7 @@ bool color_reduce(std::span<hhds::Graph* const> defs, const Reduce_opts& opts, R
     job.occs.reserve(occs.size());  // `rep` stays valid across the push_backs
     job.occs.push_back(std::move(occs.front()));
     const auto& rep = job.occs.front();
-    Slot_index  slot_ix;
+    Slot_index slot_ix;
     job.slots = enumerate_const_slots(rep, slot_ix);
     for (size_t i = 1; i < occs.size(); ++i) {
       auto m = match_cones(rep, occs[i], slot_ix, job.slots.size());
@@ -1339,8 +1320,8 @@ bool color_reduce(std::span<hhds::Graph* const> defs, const Reduce_opts& opts, R
     // The pattern's identity refines the value-blind digest with the slot
     // decisions and the internal values, so the content-addressed name still
     // uniquely determines body AND interface.
-    Sig    id         = sig_comb(sig_seed(0x9a77e51d), rep.digest);
-    id                = sig_u64(id, job.slots.size());
+    Sig id = sig_comb(sig_seed(0x9a77e51d), rep.digest);
+    id = sig_u64(id, job.slots.size());
     for (size_t s = 0; s < job.slots.size(); ++s) {
       if (job.promoted[s]) {
         id = sig_u64(id, 1);
@@ -1367,15 +1348,15 @@ bool color_reduce(std::span<hhds::Graph* const> defs, const Reduce_opts& opts, R
   // pins (plus the forwarding map for exactly that rewire), so once every body
   // exists the splice order is free.
   struct Ready {
-    Job*                           job;
-    Port_plan                      plan;
+    Job* job;
+    Port_plan plan;
     std::shared_ptr<hhds::GraphIO> gio;
   };
   std::vector<Ready> ready;
   ready.reserve(jobs.size());
   for (auto& job : jobs) {
-    const auto& rep  = job.occs.front();
-    auto        plan = plan_ports(rep);
+    const auto& rep = job.occs.front();
+    auto plan = plan_ports(rep);
     for (size_t s = 0; s < job.slots.size(); ++s) {
       if (job.promoted[s]) {
         plan.const_ports.push_back(s);
@@ -1387,13 +1368,10 @@ bool color_reduce(std::span<hhds::Graph* const> defs, const Reduce_opts& opts, R
     if (gio) {
       // Iterative rerun: the def is content-addressed, so an existing body IS
       // this pattern -- but check the interface before trusting a 128-bit name.
-      if (gio->get_input_pin_decls().size() != plan.leaf_rank.size() + plan.const_ports.size()
-          || gio->get_output_pin_decls().size() != rep.out_ports.size()) {
+      if (gio->get_input_pin_decls().size() != plan.leaf_rank.size() + plan.const_ports.size() || gio->get_output_pin_decls().size() != rep.out_ports.size()) {
         livehd::diag::err("pass.color", "reduce-pattern-collision", "internal")
-            .msg("existing def '{}' does not match the pattern identity that names it ({} in / {} out expected)",
-                 name,
-                 plan.leaf_rank.size() + plan.const_ports.size(),
-                 rep.out_ports.size())
+            .msg("existing def '{}' does not match the pattern identity that names it ({} in / {} out expected)", name,
+                 plan.leaf_rank.size() + plan.const_ports.size(), rep.out_ports.size())
             .fatal();
         return false;
       }
@@ -1420,14 +1398,8 @@ bool color_reduce(std::span<hhds::Graph* const> defs, const Reduce_opts& opts, R
 
     ++st.patterns;
     if (opts.verbose) {
-      std::print(stderr,
-                 "[color.reduce] pattern {} ({} nodes, {} in / {} const / {} out) x {} sites\n",
-                 name,
-                 rep.members.size(),
-                 plan.leaf_rank.size(),
-                 plan.const_ports.size(),
-                 rep.out_ports.size(),
-                 job.occs.size());
+      std::print(stderr, "[color.reduce] pattern {} ({} nodes, {} in / {} const / {} out) x {} sites\n", name, rep.members.size(), plan.leaf_rank.size(),
+                 plan.const_ports.size(), rep.out_ports.size(), job.occs.size());
     }
     ready.push_back({&job, std::move(plan), std::move(gio)});
   }

@@ -6,9 +6,7 @@
 
 #include "lean_format.hpp"
 namespace lean_export {
-std::string LegacyNames::flop_field(const FlopDriver& f) const {
-  return f.read_port ? read_registers.at({f.origin, *f.read_port}) : flops.at(f.origin);
-}
+std::string LegacyNames::flop_field(const FlopDriver& f) const { return f.read_port ? read_registers.at({f.origin, *f.read_port}) : flops.at(f.origin); }
 std::string LegacyNames::parameters() const { return "(i : " + base + "_in)" + (sequential ? " (s : " + base + "_state)" : ""); }
 std::string LegacyNames::arguments() const { return sequential ? "i s" : "i"; }
 std::string LegacyNames::edge_parameter() const { return edges.empty() ? "" : "(e : " + base + "_edges) "; }
@@ -17,10 +15,10 @@ LegacyNames legacy_names(const DesignScan& d, std::string_view top) {
   LegacyNames n;
   n.base = sanitize_lean(top.empty() ? d.name : top);
   std::set<std::string> used;
-  auto                  field = [&](std::string_view role, const std::string& raw) {
-    const auto base   = std::string(role) + sanitize_lean(raw);
-    auto       name   = base;
-    size_t     suffix = 0;
+  auto field = [&](std::string_view role, const std::string& raw) {
+    const auto base = std::string(role) + sanitize_lean(raw);
+    auto name = base;
+    size_t suffix = 0;
     while (!used.insert(name).second) {
       name = base + "_" + std::to_string(++suffix);
     }
@@ -39,7 +37,7 @@ LegacyNames legacy_names(const DesignScan& d, std::string_view top) {
     }
     return fields;
   };
-  n.inputs  = ports(d.inputs, "in_");
+  n.inputs = ports(d.inputs, "in_");
   n.outputs = ports(d.outputs, "out_");
   for (const auto& f : d.flops) {
     n.flops.emplace(f.id, field("st_", f.raw_name.empty() ? "flop_" + std::to_string(f.id) : f.raw_name));
@@ -56,7 +54,7 @@ LegacyNames legacy_names(const DesignScan& d, std::string_view top) {
       }
     }
   }
-  n.sequential    = !n.flops.empty() || !n.memories.empty() || !n.read_registers.empty();
+  n.sequential = !n.flops.empty() || !n.memories.empty() || !n.read_registers.empty();
   n.memory_values = !d.memories.empty();
   // Per-domain edges, only when there is more than one domain. The fields live
   // in their own record, so they are uniquified among themselves.
@@ -64,7 +62,7 @@ LegacyNames legacy_names(const DesignScan& d, std::string_view top) {
     std::set<std::string> edge_used;
     for (const auto& c : d.clocks) {
       const auto base = "edge_" + sanitize_lean(c.name);
-      auto       name = base;
+      auto name = base;
       for (size_t suffix = 0; !edge_used.insert(name).second;) {
         name = base + "_" + std::to_string(++suffix);
       }
@@ -129,8 +127,7 @@ void emit_legacy_schema(const DesignScan& d, const LegacyNames& n, std::ostream&
   std::string fields;
   for (const auto& [id, f] : flops) {
     if (f->initial != "0") {
-      fields += std::string(fields.empty() ? "" : ",\n    ") + n.flops.at(id) + " := BitVec.ofInt " + std::to_string(f->width)
-                + " (" + f->initial + ")";
+      fields += std::string(fields.empty() ? "" : ",\n    ") + n.flops.at(id) + " := BitVec.ofInt " + std::to_string(f->width) + " (" + f->initial + ")";
     }
   }
   // A WRITABLE memory's power-on words (DCERT3 `MemoryDesc.init`): word `a` is
@@ -143,8 +140,8 @@ void emit_legacy_schema(const DesignScan& d, const LegacyNames& n, std::ostream&
     for (size_t k = 0; k < m.init_contents.size(); ++k) {
       table += (k == 0 ? "" : ", ") + std::string("BitVec.ofNat ") + std::to_string(m.bits) + " " + m.init_contents[k];
     }
-    fields += std::string(fields.empty() ? "" : ",\n    ") + n.memories.at(id) + " := fun a => (#[" + table + "] : Array (BitVec "
-              + std::to_string(m.bits) + ")).getD a.toNat 0";
+    fields += std::string(fields.empty() ? "" : ",\n    ") + n.memories.at(id) + " := fun a => (#[" + table + "] : Array (BitVec " + std::to_string(m.bits)
+              + ")).getD a.toNat 0";
   }
   os << (fields.empty() ? std::string("  default") : "  { (default : " + n.base + "_state) with\n    " + fields + " }") << "\n\n";
 }

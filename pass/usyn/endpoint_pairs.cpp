@@ -9,8 +9,8 @@ namespace livehd::usyn {
 namespace {
 struct Labels {
   std::array<uint32_t, 2> endpoint{};
-  uint8_t                 size = 0;
-  void                    add(uint32_t id) {
+  uint8_t size = 0;
+  void add(uint32_t id) {
     if (size == 3 || (size > 0 && endpoint[0] == id) || (size > 1 && endpoint[1] == id)) {
       return;
     }
@@ -34,8 +34,8 @@ struct Labels {
 };
 }  // namespace
 
-Endpoint_pairs find_endpoint_pairs(const Xag& graph, std::span<const Pair_endpoint> endpoints, uint32_t max_pairs,
-                                   uint32_t max_nodes, Budget& work, bool shared_source_pairs) {
+Endpoint_pairs find_endpoint_pairs(const Xag& graph, std::span<const Pair_endpoint> endpoints, uint32_t max_pairs, uint32_t max_nodes, Budget& work,
+                                   bool shared_source_pairs) {
   Endpoint_pairs result;
   if (!max_nodes || !max_pairs || max_pairs > 4096) {
     return result;
@@ -119,11 +119,10 @@ Endpoint_pairs find_endpoint_pairs(const Xag& graph, std::span<const Pair_endpoi
   return result;
 }
 
-Pair_windows grow_pair_windows(const Xag& graph, std::array<Xsignal, 2> roots, const Window_limits& endpoint_limits,
-                               uint32_t joint_inputs, Budget& work) {
+Pair_windows grow_pair_windows(const Xag& graph, std::array<Xsignal, 2> roots, const Window_limits& endpoint_limits, uint32_t joint_inputs, Budget& work) {
   Pair_windows result;
-  if (!joint_inputs || joint_inputs > max_logical_inputs || !endpoint_limits.inputs || endpoint_limits.inputs > max_logical_inputs
-      || !endpoint_limits.nodes || roots[0].id >= graph.size() || roots[1].id >= graph.size()) {
+  if (!joint_inputs || joint_inputs > max_logical_inputs || !endpoint_limits.inputs || endpoint_limits.inputs > max_logical_inputs || !endpoint_limits.nodes
+      || roots[0].id >= graph.size() || roots[1].id >= graph.size()) {
     result.reason = "invalid pair window request";
     return result;
   }
@@ -132,7 +131,7 @@ Pair_windows grow_pair_windows(const Xag& graph, std::array<Xsignal, 2> roots, c
       result.status = Status::search_exhausted;
     }
     result.exhausted = true;
-    result.reason    = "pair window growth budget";
+    result.reason = "pair window growth budget";
     return std::move(result);
   };
   std::vector<Id> boundary;
@@ -146,13 +145,13 @@ Pair_windows grow_pair_windows(const Xag& graph, std::array<Xsignal, 2> roots, c
     if (leaves.size() > joint_inputs || !work.spend(8 * (leaves.size() + 1))) {
       return {};
     }
-    Pair_windows        candidate;
-    uint64_t            nodes = 0;
+    Pair_windows candidate;
+    uint64_t nodes = 0;
     const Window_limits limits{joint_inputs, endpoint_limits.nodes};
     for (size_t i = 0; i < roots.size(); ++i) {
-      candidate.windows[i]  = collect_subwindow(graph, roots[i], leaves, limits, work);
-      const auto& window    = candidate.windows[i];
-      nodes                += window.interior.size();
+      candidate.windows[i] = collect_subwindow(graph, roots[i], leaves, limits, work);
+      const auto& window = candidate.windows[i];
+      nodes += window.interior.size();
       if (window.status != Status::feasible || window.leaves.size() > endpoint_limits.inputs || nodes > endpoint_limits.nodes) {
         return {};
       }
@@ -175,7 +174,7 @@ Pair_windows grow_pair_windows(const Xag& graph, std::array<Xsignal, 2> roots, c
   // per round, with each traversal charged to the caller's pair work budget.
   while (!work.exhausted) {
     std::optional<Pair_windows> best;
-    Id                          best_id = 0;
+    Id best_id = 0;
     for (auto id : result.basis) {
       if (!work.spend(result.basis.size() + 3)) {
         return exhausted();
@@ -196,10 +195,8 @@ Pair_windows grow_pair_windows(const Xag& graph, std::array<Xsignal, 2> roots, c
       }
       std::sort(leaves.begin(), leaves.end());
       auto candidate = admit(leaves);
-      if (candidate
-          && (!best || candidate->basis.size() < best->basis.size()
-              || (candidate->basis.size() == best->basis.size() && id > best_id))) {
-        best    = std::move(candidate);
+      if (candidate && (!best || candidate->basis.size() < best->basis.size() || (candidate->basis.size() == best->basis.size() && id > best_id))) {
+        best = std::move(candidate);
         best_id = id;
       }
     }
@@ -215,27 +212,26 @@ Pair_windows grow_pair_windows(const Xag& graph, std::array<Xsignal, 2> roots, c
 }
 
 Pair_windows fanout_free_pair_windows(const Xag& graph, std::array<Xsignal, 2> roots, std::span<const Xsignal> outside_roots,
-                                      const Window_limits& endpoint_limits, uint32_t joint_inputs, uint32_t max_nodes,
-                                      Budget& work) {
+                                      const Window_limits& endpoint_limits, uint32_t joint_inputs, uint32_t max_nodes, Budget& work) {
   Pair_windows result;
-  if (!joint_inputs || joint_inputs > max_logical_inputs || !endpoint_limits.inputs || endpoint_limits.inputs > max_logical_inputs
-      || !endpoint_limits.nodes || !max_nodes || roots[0].id >= graph.size() || roots[1].id >= graph.size()) {
+  if (!joint_inputs || joint_inputs > max_logical_inputs || !endpoint_limits.inputs || endpoint_limits.inputs > max_logical_inputs || !endpoint_limits.nodes
+      || !max_nodes || roots[0].id >= graph.size() || roots[1].id >= graph.size()) {
     result.reason = "invalid fanout-free pair window request";
     return result;
   }
   const auto refuse = [&](std::string reason) {
     Pair_windows refused;
-    refused.status    = Status::search_exhausted;
+    refused.status = Status::search_exhausted;
     refused.exhausted = true;
-    refused.reason    = std::move(reason);
+    refused.reason = std::move(reason);
     return refused;
   };
   if (graph.size() > max_nodes || outside_roots.size() > max_nodes || !work.spend(2 * graph.size() + outside_roots.size())) {
     return refuse("fanout-free pair traversal budget");
   }
   std::vector<uint8_t> outside(graph.size()), seen(graph.size());
-  std::vector<Id>      pending;
-  const auto           push = [&](Id id, std::vector<uint8_t>& visited) {
+  std::vector<Id> pending;
+  const auto push = [&](Id id, std::vector<uint8_t>& visited) {
     if (id && !visited[id]) {
       visited[id] = true;
       pending.push_back(id);
@@ -299,10 +295,9 @@ Pair_windows fanout_free_pair_windows(const Xag& graph, std::array<Xsignal, 2> r
   std::sort(result.outside_boundary.begin(), result.outside_boundary.end());
   uint64_t nodes = 0;
   for (size_t i = 0; i < roots.size(); ++i) {
-    result.windows[i]  = collect_subwindow(graph, roots[i], result.basis, {joint_inputs, endpoint_limits.nodes}, work);
-    nodes             += result.windows[i].interior.size();
-    if (result.windows[i].status != Status::feasible || result.windows[i].leaves.size() > endpoint_limits.inputs
-        || nodes > endpoint_limits.nodes) {
+    result.windows[i] = collect_subwindow(graph, roots[i], result.basis, {joint_inputs, endpoint_limits.nodes}, work);
+    nodes += result.windows[i].interior.size();
+    if (result.windows[i].status != Status::feasible || result.windows[i].leaves.size() > endpoint_limits.inputs || nodes > endpoint_limits.nodes) {
       return refuse("fanout-free pair endpoint window limit");
     }
   }
@@ -310,8 +305,8 @@ Pair_windows fanout_free_pair_windows(const Xag& graph, std::array<Xsignal, 2> r
   return result;
 }
 
-Pair_dependents pair_dependents(const Xag& graph, std::span<const Xsignal> changed_inputs, std::span<const Pair_endpoint> endpoints,
-                                uint32_t max_nodes, Budget& work) {
+Pair_dependents pair_dependents(const Xag& graph, std::span<const Xsignal> changed_inputs, std::span<const Pair_endpoint> endpoints, uint32_t max_nodes,
+                                Budget& work) {
   Pair_dependents result;
   if (!max_nodes) {
     return result;
@@ -379,8 +374,7 @@ Status Pair_queue::refresh(std::span<const Endpoint_pair> candidates, std::span<
   if (!capacity || capacity > 4096 || !trial_limit || trial_limit > 4096) {
     return Status::invalid;
   }
-  if (candidates.size() > capacity
-      || !work.spend((pending.size() + candidates.size()) * (2 + std::bit_width(capacity) + std::bit_width(trial_limit)))) {
+  if (candidates.size() > capacity || !work.spend((pending.size() + candidates.size()) * (2 + std::bit_width(capacity) + std::bit_width(trial_limit)))) {
     stats.exhausted = true;
     return Status::search_exhausted;
   }

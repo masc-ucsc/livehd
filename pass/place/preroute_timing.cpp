@@ -8,10 +8,10 @@
 #include <stdexcept>
 
 namespace livehd::placement {
-double preroute_hold_margin(timing::Whatif& timer, const std::string& master, const std::string& input, const std::string& output,
-                            double nominal_slew_ps, double nominal_load_ff) {
-  if (master.empty() || input.empty() || output.empty() || input == output || !std::isfinite(nominal_slew_ps)
-      || !std::isfinite(nominal_load_ff) || nominal_slew_ps < 0 || nominal_load_ff < 0) {
+double preroute_hold_margin(timing::Whatif& timer, const std::string& master, const std::string& input, const std::string& output, double nominal_slew_ps,
+                            double nominal_load_ff) {
+  if (master.empty() || input.empty() || output.empty() || input == output || !std::isfinite(nominal_slew_ps) || !std::isfinite(nominal_load_ff)
+      || nominal_slew_ps < 0 || nominal_load_ff < 0) {
     throw std::invalid_argument("invalid HOLD_BUF nominal operating point");
   }
   const auto arc = timer.arc(master, input, output, nominal_slew_ps, nominal_load_ff);
@@ -46,8 +46,7 @@ std::set<std::string> endpoints(const physical::Rc_net& net) {
 Preroute_timing_trial check_preroute_timing(timing::Whatif& timer, const physical::Rc_net& original, const physical::Rc_net& routed,
                                             const std::vector<std::string>& locked, const Preroute_timing_limits& limits) {
   Preroute_timing_trial out;
-  if (!std::isfinite(limits.setup_margin_ps) || !std::isfinite(limits.hold_margin_ps) || limits.setup_margin_ps < 0
-      || limits.hold_margin_ps < 0) {
+  if (!std::isfinite(limits.setup_margin_ps) || !std::isfinite(limits.hold_margin_ps) || limits.setup_margin_ps < 0 || limits.hold_margin_ps < 0) {
     throw std::invalid_argument("pre-route setup and characterized hold margins are required");
   }
   auto pins = endpoints(original);
@@ -62,12 +61,12 @@ Preroute_timing_trial check_preroute_timing(timing::Whatif& timer, const physica
     pins.insert(pin);
   }
   const std::vector<std::string> labels(pins.begin(), pins.end());
-  const auto                     expired = [&] {
+  const auto expired = [&] {
     if (!limits.work.spend()) {
       return false;
     }
     out.work_exhausted = true;
-    out.reason         = "pre-route timing work budget";
+    out.reason = "pre-route timing work budget";
     return true;
   };
   if (expired()) {
@@ -86,23 +85,23 @@ Preroute_timing_trial check_preroute_timing(timing::Whatif& timer, const physica
       const auto value = timer.pin(pin);
       if (!value.slack || !value.hold_slack || !std::isfinite(*value.slack) || !std::isfinite(*value.hold_slack)) {
         out.reason = stage + "pin lacks constrained setup/hold slack";
-        out.pin    = pin;
+        out.pin = pin;
         return false;
       }
       if (net_pins.contains(pin)) {
         out.net_setup_slack_ps = out.net_setup_slack_ps ? std::min(*out.net_setup_slack_ps, *value.slack) : *value.slack;
-        out.net_hold_slack_ps  = out.net_hold_slack_ps ? std::min(*out.net_hold_slack_ps, *value.hold_slack) : *value.hold_slack;
+        out.net_hold_slack_ps = out.net_hold_slack_ps ? std::min(*out.net_hold_slack_ps, *value.hold_slack) : *value.hold_slack;
       }
       out.setup_slack_ps = out.setup_slack_ps ? std::min(*out.setup_slack_ps, *value.slack) : *value.slack;
-      out.hold_slack_ps  = out.hold_slack_ps ? std::min(*out.hold_slack_ps, *value.hold_slack) : *value.hold_slack;
+      out.hold_slack_ps = out.hold_slack_ps ? std::min(*out.hold_slack_ps, *value.hold_slack) : *value.hold_slack;
       if (*value.slack < limits.setup_margin_ps) {
         out.reason = stage + "setup margin";
-        out.pin    = pin;
+        out.pin = pin;
         return false;
       }
       if (*value.hold_slack < limits.hold_margin_ps) {
         out.reason = stage + "hold margin";
-        out.pin    = pin;
+        out.pin = pin;
         return false;
       }
     }
@@ -135,21 +134,20 @@ Preroute_timing_trial check_preroute_timing(timing::Whatif& timer, const physica
   }
   return out;
 }
-Preroute_timing_trial check_preroute_repeater_timing(timing::Whatif& timer, const physical::Rc_net& original,
-                                                     const std::vector<physical::Rc_net>&  branches,
-                                                     const std::vector<Preroute_repeater>& repeaters,
-                                                     const std::vector<std::string>& locked, const Preroute_timing_limits& limits) {
+Preroute_timing_trial check_preroute_repeater_timing(timing::Whatif& timer, const physical::Rc_net& original, const std::vector<physical::Rc_net>& branches,
+                                                     const std::vector<Preroute_repeater>& repeaters, const std::vector<std::string>& locked,
+                                                     const Preroute_timing_limits& limits) {
   const auto original_pins = endpoints(original);
   if (repeaters.empty() || branches.size() != repeaters.size() + 1) {
     throw std::invalid_argument("pre-route repeater tree requires one branch per driver");
   }
-  std::set<std::string>              names, expected_pins = original_pins;
+  std::set<std::string> names, expected_pins = original_pins;
   std::map<std::string, std::string> input_to_output;
-  std::set<std::string>              drivers{original.driver};
+  std::set<std::string> drivers{original.driver};
   for (const auto& cell : repeaters) {
     if (cell.instance.empty() || cell.master.empty() || cell.input.empty() || cell.output.empty() || cell.input == cell.output
-        || cell.instance.find(':') != std::string::npos || cell.input.find(':') != std::string::npos
-        || cell.output.find(':') != std::string::npos || !names.insert(cell.instance).second) {
+        || cell.instance.find(':') != std::string::npos || cell.input.find(':') != std::string::npos || cell.output.find(':') != std::string::npos
+        || !names.insert(cell.instance).second) {
       throw std::invalid_argument("invalid pre-route repeater identity");
     }
     const auto in = cell.instance + ":" + cell.input, out = cell.instance + ":" + cell.output;
@@ -163,7 +161,7 @@ Preroute_timing_trial check_preroute_repeater_timing(timing::Whatif& timer, cons
     input_to_output.emplace(in, out);
     drivers.insert(out);
   }
-  std::set<std::string>                           seen;
+  std::set<std::string> seen;
   std::map<std::string, std::vector<std::string>> children;
   for (const auto& branch : branches) {
     if (!drivers.contains(branch.driver) || children.contains(branch.driver)) {
@@ -182,7 +180,7 @@ Preroute_timing_trial check_preroute_repeater_timing(timing::Whatif& timer, cons
   if (seen != expected_pins) {
     throw std::invalid_argument("pre-route repeater tree loses endpoints");
   }
-  std::set<std::string>    reached;
+  std::set<std::string> reached;
   std::vector<std::string> pending{original.driver};
   while (!pending.empty()) {
     auto driver = std::move(pending.back());
@@ -221,9 +219,9 @@ Preroute_timing_trial check_preroute_repeater_timing(timing::Whatif& timer, cons
   }
   timer.rollback(mark);
   if (limits.work.exhausted()) {
-    trial.legal          = false;
+    trial.legal = false;
     trial.work_exhausted = true;
-    trial.reason         = "pre-route timing work budget";
+    trial.reason = "pre-route timing work budget";
   }
   return trial;
 }

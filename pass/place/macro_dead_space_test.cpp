@@ -14,21 +14,19 @@ namespace {
 pl::Dead_space_limits core() {
   pl::Dead_space_limits l;
   l.core_xh = l.core_yh = 1000;
-  l.pitch               = 10;
+  l.pitch = 10;
   l.channel_x = l.channel_y = 20;
   l.narrow_x = l.narrow_y = 100;
-  l.pocket_fraction       = 0.1;
+  l.pocket_fraction = 0.1;
   return l;
 }
-pl::Dead_space_rect   rect(int64_t x, int64_t y, int64_t w, int64_t h) { return {x, y, x + w, y + h}; }
-pl::Dead_space_object macro(int64_t x, int64_t y, int64_t w, int64_t h, bool movable = true) {
-  return {x, y, x + w, y + h, movable, true, 0};
-}
+pl::Dead_space_rect rect(int64_t x, int64_t y, int64_t w, int64_t h) { return {x, y, x + w, y + h}; }
+pl::Dead_space_object macro(int64_t x, int64_t y, int64_t w, int64_t h, bool movable = true) { return {x, y, x + w, y + h, movable, true, 0}; }
 pl::Dead_space_collapse_limits collapse_core() {
   pl::Dead_space_collapse_limits l;
-  l.metric  = core();
+  l.metric = core();
   l.space_x = l.space_y = 20;
-  l.grid                = 1;
+  l.grid = 1;
   l.wl_move_budget = l.wl_total_budget = 1e18;
   return l;
 }
@@ -40,17 +38,16 @@ void expect_legal(const std::vector<pl::Dead_space_object>& o, const pl::Dead_sp
     EXPECT_LE(o[i].yh + l.halo_y, l.metric.core_yh);
     for (size_t j = i + 1; j < o.size(); ++j) {
       const auto &a = o[i], &b = o[j];
-      EXPECT_TRUE(a.xh + l.space_x <= b.xl || b.xh + l.space_x <= a.xl || a.yh + l.space_y <= b.yl || b.yh + l.space_y <= a.yl)
-          << i << " " << j;
+      EXPECT_TRUE(a.xh + l.space_x <= b.xl || b.xh + l.space_x <= a.xl || a.yh + l.space_y <= b.yl || b.yh + l.space_y <= a.yl) << i << " " << j;
     }
   }
 }
 }  // namespace
 
 TEST(MacroDeadSpace, ARasterTooLargeForMemoryIsRefusedWithTheMinimumPitchNotAllocated) {
-  auto l   = core();
+  auto l = core();
   l.core_xh = l.core_yh = 3'600'000;
-  l.pitch  = 1;
+  l.pitch = 1;
   try {
     (void)pl::measure_dead_space({}, l, false);
     FAIL() << "a 1.3e13 cell raster was accepted";
@@ -94,11 +91,8 @@ TEST(MacroDeadSpace, CornerPocketBehindAChannel) {
 
 TEST(MacroDeadSpace, EnclosedPocketAndIsland) {
   // A ring of four macros around a 150 x 150 hole, with channel gaps at the ring corners.
-  std::vector<pl::Dead_space_rect> ring{rect(300, 300, 370, 100),
-                                        rect(300, 420, 100, 250),
-                                        rect(570, 420, 100, 250),
-                                        rect(420, 570, 130, 100)};
-  auto                             r = pl::measure_dead_space(ring, core());
+  std::vector<pl::Dead_space_rect> ring{rect(300, 300, 370, 100), rect(300, 420, 100, 250), rect(570, 420, 100, 250), rect(420, 570, 130, 100)};
+  auto r = pl::measure_dead_space(ring, core());
   // The hole x 400..570, y 400..570 minus the channels along its walls.
   EXPECT_GT(r.pocket_area, 0);
   EXPECT_LE(r.dead_area, 170 * 170);
@@ -107,12 +101,12 @@ TEST(MacroDeadSpace, EnclosedPocketAndIsland) {
   EXPECT_GE(r.components[0].bbox.xl, 400);
   EXPECT_LE(r.components[0].bbox.xh, 570);
   // Sealed and smaller than the island area: dead even where it is a channel.
-  auto limits     = core();
+  auto limits = core();
   limits.min_area = 200 * 200;
-  ring[3]         = rect(400, 570, 170, 100);
-  ring[1]         = rect(300, 400, 100, 270);
-  ring[2]         = rect(570, 400, 100, 270);
-  r               = pl::measure_dead_space(ring, limits);
+  ring[3] = rect(400, 570, 170, 100);
+  ring[1] = rect(300, 400, 100, 270);
+  ring[2] = rect(570, 400, 100, 270);
+  r = pl::measure_dead_space(ring, limits);
   EXPECT_EQ(r.island_area, 170 * 170);
 }
 
@@ -132,12 +126,9 @@ TEST(MacroDeadSpace, SliverAlongEdgeAndBetweenMacros) {
 
 TEST(MacroDeadSpace, CollapseSlidesColumnIntoEdgeSliver) {
   // A three-macro column 80 from the right edge: the sliver closes by sliding the whole column.
-  auto                               l = collapse_core();
-  std::vector<pl::Dead_space_object> objects{macro(820, 0, 100, 100),
-                                             macro(820, 120, 100, 100),
-                                             macro(820, 240, 100, 100),
-                                             macro(100, 600, 100, 100, false)};
-  const auto                         r = pl::collapse_dead_space(objects, l, nullptr);
+  auto l = collapse_core();
+  std::vector<pl::Dead_space_object> objects{macro(820, 0, 100, 100), macro(820, 120, 100, 100), macro(820, 240, 100, 100), macro(100, 600, 100, 100, false)};
+  const auto r = pl::collapse_dead_space(objects, l, nullptr);
   EXPECT_GT(r.before.dead_area, 0);
   EXPECT_EQ(r.after.dead_area, 0);
   EXPECT_EQ(r.moves, 1);
@@ -150,16 +141,13 @@ TEST(MacroDeadSpace, CollapseSlidesColumnIntoEdgeSliver) {
 }
 
 TEST(MacroDeadSpace, CollapseKeepsHaloChannelAndBudget) {
-  auto l   = collapse_core();
+  auto l = collapse_core();
   l.halo_x = l.halo_y = 5;
   l.space_x = l.space_y = 24;
   // A column 80 (plus the halo) from the right edge, already a channel apart, plus a fixed neighbor on its left.
-  std::vector<pl::Dead_space_object> objects{macro(815, 5, 100, 100),
-                                             macro(815, 129, 100, 100),
-                                             macro(815, 253, 100, 100),
-                                             macro(691, 5, 100, 300, false)};
-  auto                               copy = objects;
-  const auto                         r    = pl::collapse_dead_space(objects, l, nullptr);
+  std::vector<pl::Dead_space_object> objects{macro(815, 5, 100, 100), macro(815, 129, 100, 100), macro(815, 253, 100, 100), macro(691, 5, 100, 300, false)};
+  auto copy = objects;
+  const auto r = pl::collapse_dead_space(objects, l, nullptr);
   EXPECT_LT(r.after.dead_area, r.before.dead_area);
   for (int i = 0; i < 3; ++i) {
     EXPECT_EQ(objects[i].xh, 995) << i;  // the halo stays inside the core
@@ -176,11 +164,9 @@ TEST(MacroDeadSpace, CollapseKeepsHaloChannelAndBudget) {
 
 TEST(MacroDeadSpace, CollapseRelocatesRimMacroIntoWalledPocket) {
   // Fixed M1/M2 wall off the low-right corner; a free macro of the main region fills it instead.
-  auto                               l = collapse_core();
-  std::vector<pl::Dead_space_object> objects{macro(650, 0, 100, 200, false),
-                                             macro(650, 220, 350, 100, false),
-                                             macro(300, 600, 230, 200)};
-  const auto                         r = pl::collapse_dead_space(objects, l, nullptr);
+  auto l = collapse_core();
+  std::vector<pl::Dead_space_object> objects{macro(650, 0, 100, 200, false), macro(650, 220, 350, 100, false), macro(300, 600, 230, 200)};
+  const auto r = pl::collapse_dead_space(objects, l, nullptr);
   EXPECT_EQ(r.before.pocket_area, 250 * 220);
   EXPECT_LE(r.after.dead_area, 4 * 10 * 10);  // at most raster corners where two channels meet
   EXPECT_LE(r.after.stranded_area, 4 * 10 * 10);
@@ -216,23 +202,23 @@ TEST(MacroDeadSpace, OptionsParse) {
 // an accepted move, a candidate is priced from the committed position.
 TEST(MacroDeadSpace, CostPricesCandidatesAtTheCommittedPose) {
   DreamPlace::native::Design d;
-  d.layout      = {0, 0, 1000, 1000, 1, 1};
+  d.layout = {0, 0, 1000, 1000, 1, 1};
   d.num_movable = 1;
-  d.node_x      = {100, 180};  // a movable macro and a fixed IO
-  d.node_y      = {0, 0};
+  d.node_x = {100, 180};  // a movable macro and a fixed IO
+  d.node_y = {0, 0};
   d.node_size_x = d.node_size_y = {10, 0};
-  d.pin2node                    = {0, 1};
+  d.pin2node = {0, 1};
   d.pin_offset_x = d.pin_offset_y = {0, 0};
-  d.flat_net2pin                  = {0, 1};
-  d.flat_net2pin_start            = {0, 2};
-  d.node_macro                    = {1, 0};
+  d.flat_net2pin = {0, 1};
+  d.flat_net2pin_start = {0, 2};
+  d.node_macro = {1, 0};
   d.build_maps();
   std::vector<pl::Dead_space_object> objects{
       {100, 0, 110, 10, true, true, 0}
   };
   const std::vector<size_t> nodes{0};
-  double                    initial = 0;
-  const auto                cost    = pl::dead_space_hpwl_cost(d, nodes, objects, &initial);
+  double initial = 0;
+  const auto cost = pl::dead_space_hpwl_cost(d, nodes, objects, &initial);
   EXPECT_DOUBLE_EQ(initial, 80);
   EXPECT_DOUBLE_EQ(cost({0}, 100, 0), -60);  // 100 -> 200: |200-180| - |100-180|
   objects[0].xl += 100;                      // accepted: the macro now sits at x=200
@@ -242,18 +228,14 @@ TEST(MacroDeadSpace, CostPricesCandidatesAtTheCommittedPose) {
 
 TEST(MacroDeadSpace, CollapseIsIndependentOfThreads) {
   const auto frame = [] {
-    return std::vector<pl::Dead_space_object>{macro(820, 0, 100, 100),
-                                              macro(820, 120, 100, 100),
-                                              macro(820, 240, 100, 100),
-                                              macro(80, 600, 100, 100),
-                                              macro(400, 30, 120, 60),
-                                              macro(300, 880, 100, 80)};
+    return std::vector<pl::Dead_space_object>{macro(820, 0, 100, 100),  macro(820, 120, 100, 100), macro(820, 240, 100, 100),
+                                              macro(80, 600, 100, 100), macro(400, 30, 120, 60),   macro(300, 880, 100, 80)};
   };
   auto l = collapse_core();
   auto a = frame(), b = frame();
-  l.threads     = 1;
+  l.threads = 1;
   const auto r1 = pl::collapse_dead_space(a, l, nullptr);
-  l.threads     = 4;
+  l.threads = 4;
   const auto r4 = pl::collapse_dead_space(b, l, nullptr);
   EXPECT_EQ(r1.moves, r4.moves);
   EXPECT_EQ(r1.candidates, r4.candidates);

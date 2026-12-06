@@ -5,6 +5,5 @@
 
 #include "dreamplace/native/magnet.hpp"
 namespace livehd::placement {
-void write_magnet_report(const DreamPlace::native::MagnetReport&, const std::vector<std::string>& names, int64_t dbu,
-                         const std::string& directory);
+void write_magnet_report(const DreamPlace::native::MagnetReport&, const std::vector<std::string>& names, int64_t dbu, const std::string& directory);
 }

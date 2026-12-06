@@ -18,10 +18,10 @@ namespace gu = graph_util;
 
 class SourceState : public ::testing::Test {
 protected:
-  hhds::GraphLibrary            library;
-  std::shared_ptr<hhds::Graph>  graph;
+  hhds::GraphLibrary library;
+  std::shared_ptr<hhds::Graph> graph;
   std::vector<hhds::Node_class> nodes;
-  partition::Region_body        rb;
+  partition::Region_body rb;
 
   void SetUp() override {
     diag::sink().clear();
@@ -41,9 +41,9 @@ protected:
       p.src_driver = graph->get_input_pin(p.name);
       gu::set_ubits(p.src_driver, p.bits);
     }
-    rb.src         = graph.get();
+    rb.src = graph.get();
     rb.module_name = "test_region";
-    auto body_io   = library.create_io("region");
+    auto body_io = library.create_io("region");
     for (size_t i = 0; i < rb.inputs.size(); ++i) {
       body_io->add_input(rb.inputs[i].name, i + 1);
     }
@@ -59,12 +59,10 @@ protected:
     diag::sink().clear();
   }
   hhds::Pin_class in(std::string_view name) { return graph->get_input_pin(name); }
-  void            connect(hhds::Node_class n, std::string_view name, hhds::Pin_class driver) {
+  void connect(hhds::Node_class n, std::string_view name, hhds::Pin_class driver) {
     driver.connect_sink(gu::setup_sink_pid(n, Ntype::get_sink_pid(gu::type_op_of(n), name)));
   }
-  void constant(hhds::Node_class n, std::string_view name, int value) {
-    connect(n, name, gu::create_const(*graph, *Dlop::create_integer(value)));
-  }
+  void constant(hhds::Node_class n, std::string_view name, int value) { connect(n, name, gu::create_const(*graph, *Dlop::create_integer(value))); }
   hhds::Node_class node(Ntype_op op, std::string_view name, int bits = 1) {
     auto n = gu::create_typed_node(*graph, op);
     auto q = n.create_driver_pin(0);
@@ -92,7 +90,7 @@ protected:
     if (!output.is_invalid()) {
       // Region outputs originate in real edges. A detached synthetic Q is
       // absent from out_sorted_pins(), so it cannot describe a native boundary.
-      auto sink      = graph->get_output_pin("out");
+      auto sink = graph->get_output_pin("out");
       bool connected = false;
       for (auto driver : sink.get_driver_pins()) {
         connected |= driver == output;
@@ -176,7 +174,7 @@ TEST_F(SourceState, MappedRoutingConeStopsAtPreservedInputs) {
 }
 
 TEST_F(SourceState, RegisteredSynchronousResetKeepsItsRoleAfterDataMuxLowering) {
-  auto root    = flop("unrelated_name");
+  auto root = flop("unrelated_name");
   auto payload = flop("payload");
   connect(payload, "reset_pin", root.get_driver_pin(0));
   constant(payload, "initial", 0);
@@ -185,7 +183,7 @@ TEST_F(SourceState, RegisteredSynchronousResetKeepsItsRoleAfterDataMuxLowering) 
   for (bool logical : {false, true}) {
     Blast_options options;
     options.logical_state = logical;
-    const auto result     = blast(options);
+    const auto result = blast(options);
     ASSERT_EQ(result.status, Region_blast::Status::blasted);
     ASSERT_TRUE(result.source_state);
     ASSERT_EQ(result.control_signals.size(), 2);
@@ -216,7 +214,7 @@ TEST_F(SourceState, SourceClassificationDoesNotDependOnRegisterMapping) {
   ready(n.get_driver_pin(0));
   for (bool map : {false, true}) {
     Blast_options o;
-    o.map_register    = map;
+    o.map_register = map;
     const auto result = blast(o);
     ASSERT_EQ(result.status, Region_blast::Status::blasted);
     ASSERT_TRUE(result.source_state);
@@ -271,14 +269,14 @@ TEST_F(SourceState, LogicalStateCrossesDerivedClockAndDynamicAsyncResetWithoutCe
   ready(n.get_driver_pin(0));
   for (bool map : {false, true}) {
     Blast_options o;
-    o.logical_state  = true;
-    o.state_target   = State_target::domino;
-    o.map_register   = map;
-    o.qn_encode      = true;  // deliberately contradictory mapping knobs
-    o.icg            = map;
+    o.logical_state = true;
+    o.state_target = State_target::domino;
+    o.map_register = map;
+    o.qn_encode = true;  // deliberately contradictory mapping knobs
+    o.icg = map;
     o.areset_cell[0] = map ? 1 : -1;
     o.areset_cell[1] = map ? 1 : -1;
-    auto result      = blast_region(rb, o, {});  // logical mode implies capture_state
+    auto result = blast_region(rb, o, {});  // logical mode implies capture_state
     ASSERT_EQ(result.status, Region_blast::Status::blasted);
     ASSERT_TRUE(result.logical_state);
     ASSERT_TRUE(result.source_state);
@@ -301,8 +299,8 @@ TEST_F(SourceState, LogicalStateCrossesDerivedClockAndDynamicAsyncResetWithoutCe
           if (result.lnet.is_latch_source(id)) {
             values[id] = (x >> (5 + result.lnet.source_index(id))) & 1;
           } else {
-            const auto&    name = result.lnet.inputs()[result.lnet.source_index(id)].name;
-            const unsigned bit  = name == "a_b0" ? 0 : name == "a_b1" ? 1 : name == "en_b0" ? 2 : name == "rst_b0" ? 3 : 4;
+            const auto& name = result.lnet.inputs()[result.lnet.source_index(id)].name;
+            const unsigned bit = name == "a_b0" ? 0 : name == "a_b1" ? 1 : name == "en_b0" ? 2 : name == "rst_b0" ? 3 : 4;
             ASSERT_TRUE(name == "a_b0" || name == "a_b1" || name == "en_b0" || name == "rst_b0" || name == "clk_b0");
             values[id] = (x >> bit) & 1;
           }
@@ -315,7 +313,7 @@ TEST_F(SourceState, LogicalStateCrossesDerivedClockAndDynamicAsyncResetWithoutCe
         }
       }
       for (const auto& bit : table.bits) {
-        const bool q    = (x >> (5 + bit.stage * 2 + bit.bit)) & 1;
+        const bool q = (x >> (5 + bit.stage * 2 + bit.bit)) & 1;
         const bool data = (x >> (bit.stage == 0 ? bit.bit : 5 + bit.bit)) & 1;
         EXPECT_EQ(values[bit.d.node], (x & 4) ? data : q);  // async reset never enters D
       }
@@ -332,7 +330,7 @@ TEST_F(SourceState, LogicalStateCrossesDerivedClockAndDynamicAsyncResetWithoutCe
 }
 
 TEST_F(SourceState, LogicalStateKeepsRecognizedIcgNativeAndSharesClockOutputs) {
-  auto l    = latch("gate_latch", true);
+  auto l = latch("gate_latch", true);
   auto gate = node(Ntype_op::And, "gclk");
   in("clk").connect_sink(gu::setup_sink_pid(gate, 0));
   l.get_driver_pin(0).connect_sink(gu::setup_sink_pid(gate, 0));
@@ -343,11 +341,11 @@ TEST_F(SourceState, LogicalStateKeepsRecognizedIcgNativeAndSharesClockOutputs) {
   }
   ready(nodes.back().get_driver_pin(0));
   Blast_options o;
-  o.logical_state    = true;
-  o.state_target     = State_target::domino;
-  o.icg              = true;
+  o.logical_state = true;
+  o.state_target = State_target::domino;
+  o.icg = true;
   o.latch_cell[1][0] = 1;
-  auto result        = blast_region(rb, o, {});
+  auto result = blast_region(rb, o, {});
   ASSERT_EQ(result.status, Region_blast::Status::blasted);
   ASSERT_TRUE(result.source_state);
   ASSERT_EQ(result.bboxes.size(), 1U);
@@ -369,14 +367,14 @@ TEST_F(SourceState, LogicalTargetValidationPrecedesTranslationAndKeepsCmosState)
   ready(n.get_driver_pin(0));
   Blast_options o;
   o.logical_state = true;
-  o.map_register  = false;
-  auto cmos       = blast_region(rb, o, {});
+  o.map_register = false;
+  auto cmos = blast_region(rb, o, {});
   ASSERT_EQ(cmos.status, Region_blast::Status::blasted);
   ASSERT_EQ(cmos.flops.size(), 1U);
   EXPECT_TRUE(cmos.flops[0].neg_clock);
   EXPECT_EQ(cmos.bboxes.size(), 1U);
   o.state_target = State_target::domino;
-  auto domino    = blast_region(rb, o, {});
+  auto domino = blast_region(rb, o, {});
   EXPECT_EQ(domino.status, Region_blast::Status::refused);
   EXPECT_TRUE(domino.lnet.latches().empty());
   ASSERT_EQ(diag::sink().records().size(), 2U);
@@ -391,7 +389,7 @@ TEST_F(SourceState, LogicalStatePreservesSpecialScopesAndHonorsAdmission) {
   o.logical_state = true;
   for (auto scope : {State_scope::memory, State_scope::opaque}) {
     o.state_scope = scope;
-    auto result   = blast_region(rb, o, {});
+    auto result = blast_region(rb, o, {});
     ASSERT_EQ(result.status, Region_blast::Status::blasted);
     EXPECT_TRUE(result.flops.empty());
     ASSERT_TRUE(result.source_state);
@@ -399,7 +397,7 @@ TEST_F(SourceState, LogicalStatePreservesSpecialScopesAndHonorsAdmission) {
     EXPECT_TRUE(result.source_state->controls.empty());
     EXPECT_EQ(result.bboxes.size(), 1U);
   }
-  o.state_scope       = State_scope::logic;
+  o.state_scope = State_scope::logic;
   o.logical_max_nodes = 16;
   constant(n, "pipe_min", 1000);
   auto large = blast_region(rb, o, {});
@@ -412,7 +410,7 @@ TEST_F(SourceState, LogicalControlsAreValidatedAndCannotUseMappedWriter) {
   ready(n.get_driver_pin(0));
   Blast_options o;
   o.logical_state = true;
-  auto result     = blast_region(rb, o, {});
+  auto result = blast_region(rb, o, {});
   ASSERT_EQ(result.status, Region_blast::Status::blasted);
   ASSERT_TRUE(result.source_state);
   const auto table = *result.source_state;
@@ -428,7 +426,7 @@ TEST_F(SourceState, LogicalControlsAreValidatedAndCannotUseMappedWriter) {
     }
     EXPECT_FALSE(validate_state_controls(bad, result.lnet));
   }
-  Region_writer         writer;
+  Region_writer writer;
   Region_writer::Counts counts;
   EXPECT_FALSE(writer.write(rb, result, {}, {}, {}, counts, {}));
   ASSERT_FALSE(diag::sink().records().empty());
@@ -446,8 +444,8 @@ TEST_F(SourceState, LogicalMultiBitResetAndInitializationRemainControlConsumers)
   ready(n.get_driver_pin(0));
   Blast_options o;
   o.logical_state = true;
-  o.map_register  = false;
-  auto result     = blast_region(rb, o, {});
+  o.map_register = false;
+  auto result = blast_region(rb, o, {});
   ASSERT_EQ(result.status, Region_blast::Status::blasted);
   ASSERT_TRUE(result.source_state);
   const auto& table = *result.source_state;
@@ -468,8 +466,8 @@ TEST_F(SourceState, LogicalAdmissionChecksStateBeforeAllocation) {
   auto n = flop("r", 2);
   ready(n.get_driver_pin(0));
   Blast_options o;
-  o.logical_state   = true;
-  uint32_t    calls = 0;
+  o.logical_state = true;
+  uint32_t calls = 0;
   Blast_hooks hooks;
   hooks.over_budget = [&](uint64_t, size_t, size_t, size_t projected) {
     ++calls;
@@ -496,7 +494,7 @@ TEST_F(SourceState, SynchronousResetEnableAndQnEncodingHaveSemanticD) {
   ready(n.get_driver_pin(0));
   for (bool qn : {false, true}) {
     Blast_options o;
-    o.qn_encode       = qn;
+    o.qn_encode = qn;
     const auto result = blast(o);
     ASSERT_EQ(result.status, Region_blast::Status::blasted);
     ASSERT_TRUE(result.source_state);
@@ -542,8 +540,8 @@ TEST_F(SourceState, SynchronousResetEnableAndQnEncodingHaveSemanticD) {
         }
       }
       for (const auto& bit : table.bits) {
-        const bool q        = (x >> (4 + bit.stage * 2 + bit.bit)) & 1;
-        const bool data     = (x >> (bit.stage == 0 ? bit.bit : 4 + bit.bit)) & 1;
+        const bool q = (x >> (4 + bit.stage * 2 + bit.bit)) & 1;
+        const bool data = (x >> (bit.stage == 0 ? bit.bit : 4 + bit.bit)) & 1;
         const bool expected = (x & 8) == 0 ? bit.bit == 1 : (x & 4) ? data : q;
         EXPECT_EQ(values[bit.q.node] != bit.q.inverted, q);
         ASSERT_EQ(values[bit.d.node] != bit.d.inverted, expected) << x << ":" << bit.stage << ":" << bit.bit;
@@ -553,7 +551,7 @@ TEST_F(SourceState, SynchronousResetEnableAndQnEncodingHaveSemanticD) {
 }
 
 TEST_F(SourceState, IcgRecognitionSurvivesMissingCellAndNativeState) {
-  auto l    = latch("enable_storage", true);
+  auto l = latch("enable_storage", true);
   auto gate = node(Ntype_op::And, "clock_gate");
   in("clk").connect_sink(gu::setup_sink_pid(gate, 0));
   l.get_driver_pin(0).connect_sink(gu::setup_sink_pid(gate, 0));
@@ -566,8 +564,8 @@ TEST_F(SourceState, IcgRecognitionSurvivesMissingCellAndNativeState) {
   EXPECT_EQ(clocks.gates[0].latch, l);
   for (bool map : {false, true}) {
     Blast_options o;
-    o.map_register    = map;
-    o.icg             = false;
+    o.map_register = map;
+    o.icg = false;
     const auto result = blast(o);
     ASSERT_EQ(result.status, Region_blast::Status::blasted);
     ASSERT_TRUE(result.source_state);
@@ -586,7 +584,7 @@ TEST_F(SourceState, IcgRecognitionSurvivesMissingCellAndNativeState) {
 
 TEST_F(SourceState, IcgCannotHideADataLatchOrWrongTransparency) {
   for (bool low : {false, true}) {
-    auto l    = latch(low ? "data_use" : "wrong_phase", low);
+    auto l = latch(low ? "data_use" : "wrong_phase", low);
     auto gate = node(Ntype_op::And, "gate");
     in("clk").connect_sink(gu::setup_sink_pid(gate, 0));
     l.get_driver_pin(0).connect_sink(gu::setup_sink_pid(gate, 0));
@@ -635,16 +633,16 @@ TEST_F(SourceState, DiagnosticsUseCopiedSourceSpansAndNeverInventLines) {
   auto l = latch("locationless", false);
   (void)l;
   const std::array sources{graph};
-  auto             prepared = prepare_design(sources, false, "pass.usyn");
+  auto prepared = prepare_design(sources, false, "pass.usyn");
   ASSERT_TRUE(prepared);
   std::vector<hhds::Node_class> copied_nodes;
   for (auto n : prepared->roots.front()->body().nodes()) {
     copied_nodes.push_back(n);
   }
   partition::Region_body copied;
-  copied.src   = prepared->roots.front().get();
+  copied.src = prepared->roots.front().get();
   copied.nodes = copied_nodes;
-  auto table   = inspect_source_state(copied, {});
+  auto table = inspect_source_state(copied, {});
   EXPECT_FALSE(validate_state_target(table, State_target::domino));
   ASSERT_EQ(diag::sink().records().size(), 2U);
   for (const auto& d : diag::sink().records()) {
@@ -664,7 +662,7 @@ TEST_F(SourceState, DuplicateOrIncompleteBitCorrespondenceIsRefused) {
   auto result = blast();
   ASSERT_TRUE(result.source_state);
   ASSERT_EQ(result.source_state->bits.size(), 2U);
-  auto table               = *result.source_state;
+  auto table = *result.source_state;
   result.flops[0].latch[1] = result.flops[0].latch[0];
   EXPECT_FALSE(bind_source_state(table, result));
   EXPECT_EQ(table.bits.size(), 2U);  // no partially overwritten metadata

@@ -7,42 +7,40 @@
 namespace livehd::physical {
 namespace {
 struct Fixture {
-  Technology           tech;
-  Floorplan            fp;
-  Routing_occupancy    occupancy{64};
+  Technology tech;
+  Floorplan fp;
+  Routing_occupancy occupancy{64};
   std::array<Shape, 2> landings{
       {{"M2", {981, 991, 1019, 1009}}, {"M3", {991, 981, 1009, 1019}}}
   };
   Fixture() {
     tech.manufacturing_grid = .001;
-    tech.routing_layers     = {"M1", "M2", "M3"};
+    tech.routing_layers = {"M1", "M2", "M3"};
     for (const auto& name : tech.routing_layers) {
-      auto& layer         = tech.layers[name];
-      layer.width         = .018;
-      layer.direction     = name == "M2" ? "HORIZONTAL" : "VERTICAL";
-      layer.rules.loaded  = true;
-      layer.rules.area    = .000666;
+      auto& layer = tech.layers[name];
+      layer.width = .018;
+      layer.direction = name == "M2" ? "HORIZONTAL" : "VERTICAL";
+      layer.rules.loaded = true;
+      layer.rules.area = .000666;
       layer.rules.spacing = {
           {.018, {}, {}}
       };
       layer.rules.properties["LEF58_RIGHTWAYONGRIDONLY"] = {"RIGHTWAYONGRIDONLY ;"};
     }
-    tech.cut_layers["V2"].width   = .018;
+    tech.cut_layers["V2"].width = .018;
     tech.cut_layers["V2"].spacing = {.018};
-    tech.vias["VIA23"].shapes     = {
+    tech.vias["VIA23"].shapes = {
         {"M2", {-.014, -.009, .014, .009}},
         {"M3", {-.009, -.014, .009, .014}},
         {"V2", {-.009, -.009, .009, .009}}
     };
-    fp.die    = {0, 0, 2000, 2000};
+    fp.die = {0, 0, 2000, 2000};
     fp.tracks = {
         {"Y", "M2", 28, 55, 36},
         {"X", "M3", 28, 55, 36}
     };
   }
-  Rule_check check() const {
-    return check_signal_via(tech, fp, Signal_metal_rules(tech, fp), occupancy, {"VIA23"}, 1000, 1000, landings, "self");
-  }
+  Rule_check check() const { return check_signal_via(tech, fp, Signal_metal_rules(tech, fp), occupancy, {"VIA23"}, 1000, 1000, landings, "self"); }
   std::array<Shape, 2> relative_landings() const {
     auto relative = landings;
     for (auto& landing : relative) {
@@ -50,9 +48,7 @@ struct Fixture {
     }
     return relative;
   }
-  Signal_via_intrinsic_check intrinsic() const {
-    return check_signal_via_intrinsics(tech, fp.dbu, via_geometry(tech, fp, {"VIA23"}), relative_landings());
-  }
+  Signal_via_intrinsic_check intrinsic() const { return check_signal_via_intrinsics(tech, fp.dbu, via_geometry(tech, fp, {"VIA23"}), relative_landings()); }
 };
 }  // namespace
 TEST(SignalVia, ChecksWidthMapInStackOrderForSwappedLandings) {
@@ -60,9 +56,7 @@ TEST(SignalVia, ChecksWidthMapInStackOrderForSwappedLandings) {
   f.tech.width_via_rules["V2"].push_back({
       {.018, .018},
       {.018, .018},
-      "other",
-      false,
-      false
+      "other", false, false
   });
   EXPECT_EQ(f.check().reason, "metal width via map");
   std::swap(f.landings[0], f.landings[1]);
@@ -110,7 +104,7 @@ TEST(SignalVia, CutObstructionUsesExplicitSpacing) {
   // The candidate cut ends at x=1009 and the technology cut spacing is 18 DBU.
   const auto check = [](double spacing, int x) {
     Fixture f;
-    auto&   macro      = f.tech.macros["block"];
+    auto& macro = f.tech.macros["block"];
     macro.obstructions = {
         {"V2", {0, 0, .018, .018}, {Obstruction_rule::spacing, spacing}}
     };
@@ -128,33 +122,22 @@ TEST(SignalVia, CutObstructionUsesExplicitSpacing) {
 TEST(SignalVia, ExactOwnerContourRemovesOnlyCoveredLandingEol) {
   Fixture f;
   f.tech.layers["M3"].rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .01825 EXTENSION 0 0 .031 ;"};
-  f.landings[1].rect                                       = {991, 891, 1009, 1109};
+  f.landings[1].rect = {991, 891, 1009, 1109};
   const Shape cap{
-      "M3",
-      {959, 1091, 1009, 1109}
+      "M3", {959, 1091, 1009, 1109}
   };
   const Shape rail{
-      "M3",
-      {900, 1127, 1200, 1145}
+      "M3", {900, 1127, 1200, 1145}
   };
   f.occupancy.insert({rail, "VDD"});
   const std::vector<Shape> owner{f.landings[0], f.landings[1], cap};
-  const auto               check = [&](std::span<const Shape> context) {
-    return check_signal_via(f.tech,
-                            f.fp,
-                            Signal_metal_rules(f.tech, f.fp),
-                            f.occupancy,
-                            {"VIA23"},
-                            1000,
-                            1000,
-                            f.landings,
-                            "self",
-                            context);
+  const auto check = [&](std::span<const Shape> context) {
+    return check_signal_via(f.tech, f.fp, Signal_metal_rules(f.tech, f.fp), f.occupancy, {"VIA23"}, 1000, 1000, f.landings, "self", context);
   };
   ASSERT_EQ(f.check().reason, "LEF58 EOL keepout");
   EXPECT_TRUE(check(owner).legal) << check(owner).reason;
   EXPECT_FALSE(check(f.landings).legal);  // Exposed source end, no admitted cap.
-  auto uncovered       = owner;
+  auto uncovered = owner;
   uncovered[1].rect.yl = 900;
   EXPECT_EQ(check(uncovered).reason, "invalid native metal union context");
   f.occupancy.insert({
@@ -174,23 +157,14 @@ TEST(SignalVia, ExplicitOwnerContextRequiresCoverageEvenWithoutNearbyMetal) {
   Fixture f;
   ASSERT_EQ(f.occupancy.size(), 0u);
   const auto check = [&](std::span<const Shape> context) {
-    return check_signal_via(f.tech,
-                            f.fp,
-                            Signal_metal_rules(f.tech, f.fp),
-                            f.occupancy,
-                            {"VIA23"},
-                            1000,
-                            1000,
-                            f.landings,
-                            "self",
-                            context);
+    return check_signal_via(f.tech, f.fp, Signal_metal_rules(f.tech, f.fp), f.occupancy, {"VIA23"}, 1000, 1000, f.landings, "self", context);
   };
   EXPECT_TRUE(check({}).legal);  // No explicit context preserves the default.
   EXPECT_TRUE(check(f.landings).legal);
-  auto uncovered        = f.landings;
+  auto uncovered = f.landings;
   uncovered[1].rect.yl += 1;
   EXPECT_FALSE(check(uncovered).legal);
-  auto fractional        = f.landings;
+  auto fractional = f.landings;
   fractional[1].rect.yl -= .5;
   EXPECT_FALSE(check(fractional).legal);
   EXPECT_FALSE(check(std::span<const Shape>(f.landings.data(), 1)).legal);
@@ -201,7 +175,7 @@ TEST(SignalVia, ExplicitOwnerContextRequiresCoverageEvenWithoutNearbyMetal) {
   EXPECT_FALSE(check(split).legal);
 }
 TEST(SignalVia, NewCutSetKeepsSpacingBetweenProposalCuts) {
-  Fixture        f;
+  Fixture f;
   Signal_cut_set cuts(f.tech, f.fp);
   EXPECT_TRUE(cuts.add({"VIA23"}, 1000, 1000));
   EXPECT_TRUE(cuts.add({"VIA23"}, 1036, 1000));   // Exactly 18 DBU cut gap.
@@ -228,14 +202,13 @@ TEST(SignalVia, RejectsBadTemplatesTracksAndDie) {
 }
 TEST(SignalVia, RectangularCutClassSpacingAndEnclosureAreEnforced) {
   Fixture f;
-  auto&   cut = f.tech.cut_layers["V2"];
-  cut.width   = 0;
+  auto& cut = f.tech.cut_layers["V2"];
+  cut.width = 0;
   cut.spacing.clear();
-  cut.properties["LEF58_CUTCLASS"]     = {"CUTCLASS rect WIDTH 0.018 LENGTH 0.024 CUTS 1 ;"};
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS rect WIDTH 0.018 LENGTH 0.024 CUTS 1 ;"};
   cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect - - ;"};
-  cut.properties["LEF58_ENCLOSURE"]
-      = {"ENCLOSURE CUTCLASS rect BELOW EOL 0.019 0.005 0.0 ; ENCLOSURE CUTCLASS rect ABOVE EOL 0.025 0.011 0.0 ;"};
-  cut.unsupported             = {"PROPERTY LEF58_CUTCLASS", "PROPERTY LEF58_SPACINGTABLE", "PROPERTY LEF58_ENCLOSURE"};
+  cut.properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS rect BELOW EOL 0.019 0.005 0.0 ; ENCLOSURE CUTCLASS rect ABOVE EOL 0.025 0.011 0.0 ;"};
+  cut.unsupported = {"PROPERTY LEF58_CUTCLASS", "PROPERTY LEF58_SPACINGTABLE", "PROPERTY LEF58_ENCLOSURE"};
   f.tech.vias["VIA23"].shapes = {
       {"M2", {-.009, -.017, .009, .017}},
       {"M3", {-.020, -.012, .020, .012}},
@@ -243,8 +216,8 @@ TEST(SignalVia, RectangularCutClassSpacingAndEnclosureAreEnforced) {
   };
   f.tech.layers["M2"].direction = "VERTICAL";
   f.tech.layers["M3"].direction = "HORIZONTAL";
-  f.tech.layers["M3"].width     = .024;
-  f.fp.tracks                   = {
+  f.tech.layers["M3"].width = .024;
+  f.fp.tracks = {
       {"X", "M2", 28, 55, 36},
       {"Y", "M3", 28, 55, 36}
   };
@@ -272,8 +245,7 @@ TEST(SignalVia, RectangularCutClassSpacingAndEnclosureAreEnforced) {
   for (auto& landing : rotated) {
     landing.rect = landing.rect.translated(1000, 1000);
   }
-  const auto rotated_full
-      = check_signal_via(f.tech, f.fp, Signal_metal_rules(f.tech, f.fp), f.occupancy, rotated_via, 1000, 1000, rotated, "self");
+  const auto rotated_full = check_signal_via(f.tech, f.fp, Signal_metal_rules(f.tech, f.fp), f.occupancy, rotated_via, 1000, 1000, rotated, "self");
   EXPECT_EQ(rotated_full.legal, rotated_intrinsic.check.legal);
   EXPECT_EQ(rotated_full.reason, rotated_intrinsic.check.reason);
   // A table-only cut layer must not accidentally use zero cut spacing.
@@ -300,13 +272,13 @@ TEST(SignalVia, RectangularCutClassSpacingAndEnclosureAreEnforced) {
   cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect 0.035 ;"};
   EXPECT_FALSE(f.check().legal);
   cut.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT 0.034 CUTCLASS rect rect - - ;"};
-  cut.properties["LEF58_CUTCLASS"]     = {"CUTCLASS rect WIDTH 0.018 LENGTH 0.024 CUTS 4 ;"};
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS rect WIDTH 0.018 LENGTH 0.024 CUTS 4 ;"};
   EXPECT_FALSE(f.check().legal);
 }
 TEST(SignalVia, EolEnclosureUsesStrictWidthThreshold) {
   Fixture f;
-  auto&   cut                       = f.tech.cut_layers["V2"];
-  cut.properties["LEF58_CUTCLASS"]  = {"CUTCLASS square WIDTH 0.018 ;"};
+  auto& cut = f.tech.cut_layers["V2"];
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS square WIDTH 0.018 ;"};
   // Both 18 nm-wide landings have zero side enclosure. Requiring 1 nm
   // rejects them, but only when their width is strictly below the threshold.
   cut.properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS square EOL 0.01825 0.005 0.001 ;"};
@@ -324,8 +296,8 @@ TEST(SignalVia, EolEnclosureUsesStrictWidthThreshold) {
 }
 TEST(SignalVia, RejectsUnsupportedEnclosureOnOtherCutClass) {
   Fixture f;
-  auto&   cut                       = f.tech.cut_layers["V2"];
-  cut.properties["LEF58_CUTCLASS"]  = {"CUTCLASS square WIDTH 0.018 ; CUTCLASS other WIDTH 0.020 ;"};
+  auto& cut = f.tech.cut_layers["V2"];
+  cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS square WIDTH 0.018 ; CUTCLASS other WIDTH 0.020 ;"};
   cut.properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS other 0.005 0.001 ;"};
   ASSERT_TRUE(f.check().legal) << f.check().reason;
   cut.properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS other 0.005 0.001 EXTRA ;"};
@@ -334,9 +306,9 @@ TEST(SignalVia, RejectsUnsupportedEnclosureOnOtherCutClass) {
 }
 TEST(SignalVia, IntrinsicWidthPairsRespectStrictEolThresholdAcrossTranslations) {
   Fixture f;
-  auto&   cut                      = f.tech.cut_layers["V2"];
+  auto& cut = f.tech.cut_layers["V2"];
   cut.properties["LEF58_CUTCLASS"] = {"CUTCLASS square WIDTH 0.018 ;"};
-  const auto shapes                = via_geometry(f.tech, f.fp, {"VIA23"});
+  const auto shapes = via_geometry(f.tech, f.fp, {"VIA23"});
   for (const auto threshold : {"0.018", "0.01825", "0.020", "0.02025"}) {
     cut.properties["LEF58_ENCLOSURE"] = {std::string("ENCLOSURE CUTCLASS square EOL ") + threshold + " 0.005 0.002 ;"};
     for (const double width : {18, 20, 22, 24}) {
@@ -346,16 +318,15 @@ TEST(SignalVia, IntrinsicWidthPairsRespectStrictEolThresholdAcrossTranslations) 
       const auto intrinsic = check_signal_via_intrinsics(f.tech, f.fp.dbu, shapes, relative);
       // At/above the strict EOL threshold the side enclosure is inapplicable;
       // otherwise at least 2 DBU of side metal must surround the 18 DBU cut.
-      const bool expected  = width >= std::stod(threshold) * f.fp.dbu || width >= 22;
+      const bool expected = width >= std::stod(threshold) * f.fp.dbu || width >= 22;
       EXPECT_EQ(intrinsic.check.legal, expected) << threshold << " width=" << width;
       for (const int delta : {-72, -36, 0, 36, 72}) {
         const int x = 1000 + delta, y = 1000 - delta;
-        auto      placed = relative;
+        auto placed = relative;
         for (auto& landing : placed) {
           landing.rect = landing.rect.translated(x, y);
         }
-        const auto full
-            = check_signal_via(f.tech, f.fp, Signal_metal_rules(f.tech, f.fp), f.occupancy, {"VIA23"}, x, y, placed, "self");
+        const auto full = check_signal_via(f.tech, f.fp, Signal_metal_rules(f.tech, f.fp), f.occupancy, {"VIA23"}, x, y, placed, "self");
         if (full.legal) {
           EXPECT_TRUE(intrinsic.check.legal) << "intrinsic pruning must never discard a full-check accepted site";
         }
@@ -367,9 +338,9 @@ TEST(SignalVia, IntrinsicWidthPairsRespectStrictEolThresholdAcrossTranslations) 
 }
 TEST(SignalVia, IntrinsicSuccessStillRequiresEverySiteCheck) {
   const Fixture reference;
-  const auto    shapes                = via_geometry(reference.tech, reference.fp, {"VIA23"});
-  const auto    relative              = reference.relative_landings();
-  const auto    expect_site_rejection = [&](const Fixture& f, const std::string& reason) {
+  const auto shapes = via_geometry(reference.tech, reference.fp, {"VIA23"});
+  const auto relative = reference.relative_landings();
+  const auto expect_site_rejection = [&](const Fixture& f, const std::string& reason) {
     ASSERT_TRUE(check_signal_via_intrinsics(f.tech, f.fp.dbu, shapes, relative).check.legal);
     EXPECT_FALSE(f.check().legal);
     EXPECT_EQ(f.check().reason, reason);
@@ -384,17 +355,10 @@ TEST(SignalVia, IntrinsicSuccessStillRequiresEverySiteCheck) {
   for (auto& landing : shifted) {
     landing.rect = landing.rect.translated(1, 1);
   }
-  EXPECT_EQ(check_signal_via(off_grid.tech,
-                             off_grid.fp,
-                             Signal_metal_rules(off_grid.tech, off_grid.fp),
-                             off_grid.occupancy,
-                             {"VIA23"},
-                             1001,
-                             1001,
-                             shifted,
-                             "self")
-                .reason,
-            "off-grid via origin");
+  EXPECT_EQ(
+      check_signal_via(off_grid.tech, off_grid.fp, Signal_metal_rules(off_grid.tech, off_grid.fp), off_grid.occupancy, {"VIA23"}, 1001, 1001, shifted, "self")
+          .reason,
+      "off-grid via origin");
   Fixture outside_via;
   outside_via.fp.die.xh = 1010;
   expect_site_rejection(outside_via, "via outside die");
@@ -417,8 +381,7 @@ TEST(SignalVia, IntrinsicSuccessStillRequiresEverySiteCheck) {
   });
   expect_site_rejection(pg, "different-net metal touches or overlaps");
   Fixture eol;
-  eol.tech.layers["M2"].rules.properties["LEF58_SPACING"]
-      = {"SPACING .018 ENDOFLINE .025 WITHIN .02 ENDTOEND .031 PARALLELEDGE .025 WITHIN .02 ;"};
+  eol.tech.layers["M2"].rules.properties["LEF58_SPACING"] = {"SPACING .018 ENDOFLINE .025 WITHIN .02 ENDTOEND .031 PARALLELEDGE .025 WITHIN .02 ;"};
   eol.occupancy.insert({
       {"M2", {1049, 991, 1087, 1009}},
       "VDD"
@@ -431,7 +394,7 @@ TEST(SignalVia, FullCheckerPreservesCompetingFailureOrder) {
   Fixture f;
   // Failure on the first metal precedes the second metal's die violation.
   f.landings[0].rect = {987, 991, 1013, 1009};
-  f.fp.die.yh        = 1010;
+  f.fp.die.yh = 1010;
   EXPECT_EQ(f.check().reason, "via metal not enclosed by route landing");
   // Its own position is checked before containment.
   f.fp.die.xh = 1010;

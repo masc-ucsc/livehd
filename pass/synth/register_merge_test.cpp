@@ -16,9 +16,9 @@ namespace gu = livehd::graph_util;
 constexpr hhds::Port_id kClk = 1, kData = 2, kEnable = 3, kOutA = 4, kOutB = 5;
 
 struct Fixture {
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::GraphIO> io;
-  std::shared_ptr<hhds::Graph>   graph;
+  std::shared_ptr<hhds::Graph> graph;
 
   Fixture() {
     io = library.create_io("top");
@@ -39,8 +39,7 @@ struct Fixture {
     auto flop = gu::create_typed_node(*graph, Ntype_op::Flop, bits);
     gu::set_unsign(flop.create_driver_pin(0));
     din.connect_sink(gu::setup_sink_pid(flop, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
-    graph->get_input_pin("clk").connect_sink(
-        gu::setup_sink_pid(flop, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
+    graph->get_input_pin("clk").connect_sink(gu::setup_sink_pid(flop, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
     if (!enable.is_invalid()) {
       enable.connect_sink(gu::setup_sink_pid(flop, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "enable"))));
     }
@@ -67,8 +66,8 @@ std::optional<Register_merge_stats> merge(Fixture& f) {
 
 TEST(RegisterMerge, MergesRegistersWithTheSameInputs) {
   Fixture f;
-  auto    a = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8, 0);
-  auto    b = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8, 0);
+  auto a = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8, 0);
+  auto b = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8, 0);
   a.create_driver_pin(0).connect_sink(f.graph->get_output_pin("a"));
   b.create_driver_pin(0).connect_sink(f.graph->get_output_pin("b"));
   ASSERT_EQ(f.flops(), 2U);
@@ -92,10 +91,10 @@ TEST(RegisterMerge, MergesRegistersWithTheSameInputs) {
 
 TEST(RegisterMerge, KeepsRegistersThatDifferInResetValueEnableOrWidth) {
   Fixture f;
-  auto    base = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8, 0);
-  auto    other_reset = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8, 1);
-  auto    no_enable = f.reg(f.graph->get_input_pin("d"), {}, 8, 0);
-  auto    narrow = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 4, 0);
+  auto base = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8, 0);
+  auto other_reset = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8, 1);
+  auto no_enable = f.reg(f.graph->get_input_pin("d"), {}, 8, 0);
+  auto narrow = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 4, 0);
   base.create_driver_pin(0).connect_sink(f.graph->get_output_pin("a"));
   other_reset.create_driver_pin(0).connect_sink(f.graph->get_output_pin("b"));
   no_enable.create_driver_pin(0).connect_sink(f.graph->get_output_pin("b"));
@@ -119,10 +118,10 @@ TEST(RegisterMerge, DistinguishesDataPortsOnTheSameInputNode) {
 
 TEST(RegisterMerge, RegistersFedByMergedTwinsMergeToo) {
   Fixture f;
-  auto    a = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8);
-  auto    b = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8);
-  auto    c = f.reg(a.create_driver_pin(0), {}, 8);
-  auto    e = f.reg(b.create_driver_pin(0), {}, 8);
+  auto a = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8);
+  auto b = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8);
+  auto c = f.reg(a.create_driver_pin(0), {}, 8);
+  auto e = f.reg(b.create_driver_pin(0), {}, 8);
   c.create_driver_pin(0).connect_sink(f.graph->get_output_pin("a"));
   e.create_driver_pin(0).connect_sink(f.graph->get_output_pin("b"));
   ASSERT_EQ(f.flops(), 4U);

@@ -25,10 +25,10 @@ namespace livehd::timing::fast {
 namespace {
 struct Region_row {
   std::string module;
-  int         color   = 0;
-  size_t      cells   = 0;
-  bool        resynth = false;
-  float       arrival = -std::numeric_limits<float>::infinity();
+  int color = 0;
+  size_t cells = 0;
+  bool resynth = false;
+  float arrival = -std::numeric_limits<float>::infinity();
   std::string critical_pin, critical_src;
 };
 }  // namespace
@@ -36,10 +36,10 @@ struct Region_row {
 namespace {
 // The report of one timed design: everything below reads only the engine, the binding and these.
 struct Timed {
-  const Engine*                   engine = nullptr;
-  const Bound_graph*              bound  = nullptr;
-  std::optional<float>            wns, tns;
-  std::vector<std::string>        unsupported;    // the constraint reader's and the binding's
+  const Engine* engine = nullptr;
+  const Bound_graph* bound = nullptr;
+  std::optional<float> wns, tns;
+  std::vector<std::string> unsupported;                // the constraint reader's and the binding's
   const livehd::timing::Feedback* feedback = nullptr;  // the placed evaluation (physical_pins), else null
   // The module a cell belongs to (its region), with the color: false for a port cell.
   std::function<bool(uint32_t, const hhds::GraphIO*&, int&)> region;
@@ -55,9 +55,9 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
 // delay R * C_total (the wire plus the sink pins), and the impulse 2*beta - delta^2 equals delta^2, so the slew it adds
 // in quadrature is the delay itself.
 Wire_model star_wire(const Netlist& netlist, const Report_inputs& inputs) {
-  const auto&  types = netlist.types();
-  const size_t C     = types.corners();
-  Wire_model   wire;
+  const auto& types = netlist.types();
+  const size_t C = types.corners();
+  Wire_model wire;
   wire.net_cap_ff.assign(netlist.nets() * C, 0.f);
   wire.sink_delay_ps.assign(netlist.pins() * C, 0.f);
   wire.sink_slew_ps.assign(netlist.pins() * C, 0.f);
@@ -83,21 +83,21 @@ Wire_model star_wire(const Netlist& netlist, const Report_inputs& inputs) {
     if (sinks.empty() || netlist.driver_of(net) == no_index) {
       continue;
     }
-    const double um       = std::max(0.0, length(static_cast<unsigned>(sinks.size())));
-    const float  wire_cap = static_cast<float>(um * inputs.wire_cap_ff_um);
-    const float  res      = static_cast<float>(um * inputs.wire_res_ohm_um);
+    const double um = std::max(0.0, length(static_cast<unsigned>(sinks.size())));
+    const float wire_cap = static_cast<float>(um * inputs.wire_cap_ff_um);
+    const float res = static_cast<float>(um * inputs.wire_res_ohm_um);
     for (size_t k = 0; k < C; ++k) {
       float total = wire_cap;
       for (const auto sink : sinks) {
-        const auto type  = netlist.type_of(netlist.cell_of(sink));
+        const auto type = netlist.type_of(netlist.cell_of(sink));
         const auto local = netlist.local_of(sink);
         total += std::max(types.pin_cap(type, local, k, 0), types.pin_cap(type, local, k, 1));
       }
-      const float delay              = res * to_kohm * total;
+      const float delay = res * to_kohm * total;
       wire.net_cap_ff[net * C + k] = wire_cap;
       for (const auto sink : sinks) {
         wire.sink_delay_ps[static_cast<size_t>(sink) * C + k] = delay;
-        wire.sink_slew_ps[static_cast<size_t>(sink) * C + k]  = delay;
+        wire.sink_slew_ps[static_cast<size_t>(sink) * C + k] = delay;
       }
     }
   }
@@ -105,7 +105,7 @@ Wire_model star_wire(const Netlist& netlist, const Report_inputs& inputs) {
 }
 std::string pin_label(const Bound_graph& bound, uint32_t pin) {
   const auto& netlist = *bound.netlist;
-  const auto  cell    = netlist.cell_of(pin);
+  const auto cell = netlist.cell_of(pin);
   if (bound.cell_node[cell].is_invalid()) {
     for (const auto& port : netlist.ports()) {
       if (port.cell == cell) {
@@ -117,10 +117,9 @@ std::string pin_label(const Bound_graph& bound, uint32_t pin) {
   return std::format("{}:{}", bound.name(cell), netlist.pin_type(pin).name);
 }
 
-void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound,
-                      uint32_t endpoint, double unit_div) {
+void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, uint32_t endpoint, double unit_div) {
   const auto& netlist = *bound.netlist;
-  const auto& types   = netlist.types();
+  const auto& types = netlist.types();
   w.StartArray();
   float previous = 0;
   for (const auto& point : engine.worst_path(endpoint)) {
@@ -144,13 +143,12 @@ void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engin
 }
 
 // Setup evidence for the GUI. Walk all checks for coverage, then trace only the worst path.
-void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound,
-                         double unit_div) {
-  const auto& constraints     = engine.constraints();
-  const auto  period          = constraints.single_full_cycle_period();
-  uint32_t    worst_endpoint  = no_index;
-  float       worst_slack     = std::numeric_limits<float>::infinity();
-  bool        unbound_capture = false;
+void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound, double unit_div) {
+  const auto& constraints = engine.constraints();
+  const auto period = constraints.single_full_cycle_period();
+  uint32_t worst_endpoint = no_index;
+  float worst_slack = std::numeric_limits<float>::infinity();
+  bool unbound_capture = false;
   for (const auto pin : engine.endpoint_pins()) {
     const auto setup = engine.endpoint_setup_slack(pin);
     if (!std::isfinite(setup)) {
@@ -158,7 +156,7 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
     }
     if (setup < worst_slack) {
       worst_endpoint = pin;
-      worst_slack    = setup;
+      worst_slack = setup;
     }
     if (period && !unbound_capture) {
       unbound_capture = engine.endpoint_clock(pin) != constraints.clocks.front().name;
@@ -209,7 +207,7 @@ void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const En
 }  // namespace
 
 std::string setup_summary_json(const Engine& engine, const Bound_graph& bound) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   write_setup_summary(writer, engine, bound, 1.0);
   return buffer.GetString();
@@ -217,37 +215,31 @@ std::string setup_summary_json(const Engine& engine, const Bound_graph& bound) {
 
 struct Synth_timing::State {
   explicit State(Cell_types cell_types) : types(std::move(cell_types)) {}
-  Cell_types               types;  // the netlist points at it
-  Bound_graph              bound;
-  Constraints              constraints;
-  Options                  options;
-  Report_inputs            wire;  // the wire estimate of the inputs (no text)
+  Cell_types types;  // the netlist points at it
+  Bound_graph bound;
+  Constraints constraints;
+  Options options;
+  Report_inputs wire;  // the wire estimate of the inputs (no text)
   std::vector<std::string> unsupported;
-  std::unique_ptr<Engine>  engine;
+  std::unique_ptr<Engine> engine;
 };
 
 Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs) {
-  const auto                              liberty = liberty::timing::parse(inputs.liberty_text);
+  const auto liberty = liberty::timing::parse(inputs.liberty_text);
   std::optional<liberty::timing::Library> hold;
   if (!inputs.hold_liberty_text.empty()) {
     hold.emplace(liberty::timing::parse(inputs.hold_liberty_text));
   }
   const std::array<const liberty::timing::Library*, 2> libraries{&liberty, hold ? &*hold : nullptr};
-  const std::array<std::string, 2>                     corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name,
-                                                                    inputs.hold_corner_name};
-  const size_t                                         corners = hold ? 2 : 1;
+  const std::array<std::string, 2> corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name, inputs.hold_corner_name};
+  const size_t corners = hold ? 2 : 1;
   state_ = std::make_unique<State>(Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners)));
-  auto&           s = *state_;
+  auto& s = *state_;
   const Sdc_units units{liberty.time_unit_ps, liberty.capacitance_unit_ff};
   s.bound = bind_hier(top, s.types);
   const Bound_names names(s.bound);
   s.constraints = read_constraints(inputs.sdc_text, units, *s.bound.netlist, &names);
-  complete_constraints(s.constraints,
-                       *s.bound.netlist,
-                       inputs.sdc_text.empty(),
-                       true,
-                       Physical_ranker::Options{}.default_period_ps,
-                       inputs.io_load_ff);
+  complete_constraints(s.constraints, *s.bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps, inputs.io_load_ff);
   if (inputs.physical_clock_tree) {
     for (auto& clock : s.constraints.clocks) {
       clock.propagated = true;
@@ -255,12 +247,12 @@ Synth_timing::Synth_timing(hhds::Graph& top, const Report_inputs& inputs) {
   }
   s.unsupported = s.constraints.unsupported;
   s.unsupported.insert(s.unsupported.end(), s.bound.unsupported.begin(), s.bound.unsupported.end());
-  s.options.setup_corners    = 1;
+  s.options.setup_corners = 1;
   s.options.critical_targets = inputs.critical_targets;
-  s.wire.wire_cap_ff_um      = inputs.wire_cap_ff_um;
-  s.wire.wire_res_ohm_um     = inputs.wire_res_ohm_um;
-  s.wire.wire_slope_um       = inputs.wire_slope_um;
-  s.wire.wire_length_um      = inputs.wire_length_um;
+  s.wire.wire_cap_ff_um = inputs.wire_cap_ff_um;
+  s.wire.wire_res_ohm_um = inputs.wire_res_ohm_um;
+  s.wire.wire_slope_um = inputs.wire_slope_um;
+  s.wire.wire_length_um = inputs.wire_length_um;
   evaluate();
 }
 
@@ -277,8 +269,8 @@ void Synth_timing::evaluate() {
   s.engine->evaluate();
 }
 
-Engine&                         Synth_timing::engine() { return *state_->engine; }
-const Bound_graph&              Synth_timing::bound() const { return state_->bound; }
+Engine& Synth_timing::engine() { return *state_->engine; }
+const Bound_graph& Synth_timing::bound() const { return state_->bound; }
 const std::vector<std::string>& Synth_timing::unsupported() const { return state_->unsupported; }
 
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
@@ -294,23 +286,23 @@ std::string report_json(hhds::GraphLibrary& library, std::string_view top, const
   // numeric netlist (no flattened copy), the wire estimate goes straight into the engine's per-net arrays, and the
   // design is evaluated once.
   Synth_timing session(*io->get_graph(), inputs);
-  const auto&  engine = session.engine();
-  const auto&  bound  = session.bound();
-  Timed        timed;
-  timed.unsupported  = session.unsupported();
+  const auto& engine = session.engine();
+  const auto& bound = session.bound();
+  Timed timed;
+  timed.unsupported = session.unsupported();
   const auto& report = engine.report();
   if (report.endpoints != 0 && std::isfinite(report.wns_ps)) {
     timed.wns = report.wns_ps;
     timed.tns = report.tns_ps;
   }
   timed.engine = &engine;
-  timed.bound  = &bound;
+  timed.bound = &bound;
   timed.region = [&](uint32_t cell, const hhds::GraphIO*& def, int& color) {
     const auto& node = bound.cell_node[cell];
     if (node.is_invalid()) {
       return false;
     }
-    def   = node.get_graph()->get_io().get();
+    def = node.get_graph()->get_io().get();
     color = bound.cell_color[cell];
     return def != nullptr;
   };
@@ -331,27 +323,27 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   }
   options.engine.setup_corners = 1;
   options.engine.critical_targets = inputs.critical_targets;
-  options.sdc_text             = inputs.sdc_text;
+  options.sdc_text = inputs.sdc_text;
   options.default_constraints = true;
-  options.propagate_clocks    = inputs.physical_clock_tree;
-  options.output_load_ff      = inputs.io_load_ff;
+  options.propagate_clocks = inputs.physical_clock_tree;
+  options.output_load_ff = inputs.io_load_ff;
   Physical_ranker ranker(std::move(options));
   // The placement's timing cuts (pins the placed flow does not time through) apply to its report too.
   const auto feedback = ranker.evaluate(graph, placed, placed->timing_cuts);
-  Timed      timed;
-  timed.engine      = ranker.engine();
-  timed.bound       = ranker.bound();
-  timed.wns         = feedback.wns ? std::optional<float>(static_cast<float>(*feedback.wns)) : std::nullopt;
-  timed.tns         = feedback.tns ? std::optional<float>(static_cast<float>(*feedback.tns)) : std::nullopt;
+  Timed timed;
+  timed.engine = ranker.engine();
+  timed.bound = ranker.bound();
+  timed.wns = feedback.wns ? std::optional<float>(static_cast<float>(*feedback.wns)) : std::nullopt;
+  timed.tns = feedback.tns ? std::optional<float>(static_cast<float>(*feedback.tns)) : std::nullopt;
   timed.unsupported = ranker.unsupported();
-  timed.feedback    = &feedback;
+  timed.feedback = &feedback;
   const auto* bound = ranker.bound();
-  timed.region      = [&](uint32_t cell, const hhds::GraphIO*& def, int& color) {
+  timed.region = [&](uint32_t cell, const hhds::GraphIO*& def, int& color) {
     const auto& node = bound->cell_node[cell];
     if (node.is_invalid()) {
       return false;
     }
-    def   = node.get_graph()->get_io().get();
+    def = node.get_graph()->get_io().get();
     color = bound->hierarchical() ? bound->cell_color[cell] : 0;
     return def != nullptr;
   };
@@ -361,16 +353,16 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
 std::string write_report(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                          const std::shared_ptr<const physical::Parasitics>& placed, const Timed& timed) {
   (void)library;
-  const auto&     engine   = *timed.engine;
-  const auto&     bound    = *timed.bound;
-  const auto&     netlist  = *bound.netlist;
-  const auto&     types    = netlist.types();
+  const auto& engine = *timed.engine;
+  const auto& bound = *timed.bound;
+  const auto& netlist = *bound.netlist;
+  const auto& types = netlist.types();
   // All time fields in the report use the same unit. Unlabeled Liberty scales
   // are normalized to ps so readers can interpret them without the library.
-  const double    unit_div  = inputs.time_unit_ps == 1e6 || inputs.time_unit_ps == 1e3 ? inputs.time_unit_ps : 1.0;
-  const auto      unit_name = unit_div == 1e6 ? "us" : unit_div == 1e3 ? "ns" : "ps";
+  const double unit_div = inputs.time_unit_ps == 1e6 || inputs.time_unit_ps == 1e3 ? inputs.time_unit_ps : 1.0;
+  const auto unit_name = unit_div == 1e6 ? "us" : unit_div == 1e3 ? "ns" : "ps";
 
-  const auto label  = [&](uint32_t pin) { return pin_label(bound, pin); };
+  const auto label = [&](uint32_t pin) { return pin_label(bound, pin); };
   const auto src_of = [&](uint32_t pin) -> std::string {
     const auto cell = netlist.cell_of(pin);
     if (bound.cell_node[cell].is_invalid()) {
@@ -380,8 +372,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     if (!a.has() || a.get() == 0) {
       return {};
     }
-    const auto span
-        = bound.cell_node[cell].get_graph()->source_locator().resolve_spans(static_cast<hhds::SourceId>(a.get())).primary;
+    const auto span = bound.cell_node[cell].get_graph()->source_locator().resolve_spans(static_cast<hhds::SourceId>(a.get())).primary;
     return span.is_null() ? std::string{} : std::format("{}:{}", span.file, span.start_line.value_or(0));
   };
   const auto worst_arrival = [&](uint32_t pin) {
@@ -404,11 +395,11 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   std::sort(ends.begin(), ends.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
 
   // Region rows: the module each cell belongs to.
-  std::map<std::string, Region_row>                             rows;
-  absl::flat_hash_map<const hhds::GraphIO*, Region_row*>        row_of_def;
-  const auto                                                    region_of = [&](uint32_t cell) -> Region_row* {
-    const hhds::GraphIO* def   = nullptr;
-    int                  color = 0;
+  std::map<std::string, Region_row> rows;
+  absl::flat_hash_map<const hhds::GraphIO*, Region_row*> row_of_def;
+  const auto region_of = [&](uint32_t cell) -> Region_row* {
+    const hhds::GraphIO* def = nullptr;
+    int color = 0;
     if (!timed.region(cell, def, color)) {
       return nullptr;
     }
@@ -417,8 +408,8 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     }
     auto& row = rows[std::string(def->get_name())];
     if (row.module.empty()) {
-      row.module  = def->get_name();
-      row.color   = color;
+      row.module = def->get_name();
+      row.color = color;
       row.resynth = def->get_graph() && def->get_graph()->get_input_node().attr(livehd::attrs::resynth).has();
     }
     row_of_def.emplace(def, &row);
@@ -436,13 +427,13 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   }
   for (const auto& [arrival, pin] : ends) {
     if (auto* row = region_of(netlist.cell_of(pin)); row && arrival > row->arrival) {
-      row->arrival      = arrival;
+      row->arrival = arrival;
       row->critical_pin = label(pin);
       row->critical_src = src_of(pin);
     }
   }
 
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartObject();
   w.Key("schema_version");
@@ -473,7 +464,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   w.Bool(unsupported.empty() && engine.report().unsupported.empty());
   const auto delay_of = [&](float ps) { return static_cast<double>(ps) / unit_div; };
   const auto& constraints = engine.constraints();
-  const bool  propagated  = std::ranges::any_of(constraints.clocks, [](const Clock& clock) { return clock.propagated; });
+  const bool propagated = std::ranges::any_of(constraints.clocks, [](const Clock& clock) { return clock.propagated; });
   if (propagated) {
     const auto& derates = engine.constraints().clock_derates;
     w.Key("clock_delay_derates");
@@ -501,7 +492,10 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
         w.String(engine.clock_at(pin).name.c_str());
         w.Key("corner");
         w.String(types.corner_name(k).c_str());
-        for (const auto& [key, early] : {std::pair{"early", true}, std::pair{"late", false}}) {
+        for (const auto& [key, early] : {
+                 std::pair{"early",  true},
+                 std::pair{ "late", false}
+        }) {
           w.Key(key);
           w.StartObject();
           for (unsigned t = 0; t < 2; ++t) {
@@ -528,7 +522,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.StartArray();
     for (const auto pin : engine.endpoint_pins()) {
       const auto setup = engine.endpoint_setup_slack(pin);
-      const auto hold  = engine.hold_slack(pin);
+      const auto hold = engine.hold_slack(pin);
       if (!std::isfinite(setup) && !std::isfinite(hold)) {
         continue;
       }
@@ -608,8 +602,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   if (inputs.critical_targets) {
     const auto targets = timed.feedback && timed.feedback->critical_targets
                              ? timed.feedback->critical_targets
-                             : std::make_shared<const Critical_targets>(
-                                   select_critical_targets(*timed.engine, *timed.bound, *inputs.critical_targets));
+                             : std::make_shared<const Critical_targets>(select_critical_targets(*timed.engine, *timed.bound, *inputs.critical_targets));
     if (targets->relations() == 0) {
       throw std::runtime_error("synth.timing.targets found no supported setup timing relations");
     }
@@ -655,8 +648,8 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     }
     w.Key("time_unit_ps");
     w.Double(unit_div);
-    const double scale    = feedback.time_unit_ps / unit_div;
-    const auto   pin_json = [&](std::string_view name, const livehd::timing::Feedback::Pin& pin) {
+    const double scale = feedback.time_unit_ps / unit_div;
+    const auto pin_json = [&](std::string_view name, const livehd::timing::Feedback::Pin& pin) {
       w.StartObject();
       w.Key("pin");
       w.String(name.data(), static_cast<rapidjson::SizeType>(name.size()));

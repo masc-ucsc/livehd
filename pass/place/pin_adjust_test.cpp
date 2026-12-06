@@ -13,13 +13,13 @@ namespace livehd::placement {
 namespace dp = DreamPlace::native;
 namespace {
 struct Fixture {
-  dp::Design               d;
-  physical::Floorplan      fp;
+  dp::Design d;
+  physical::Floorplan fp;
   std::vector<std::string> bus;
-  std::vector<int>         bits;
+  std::vector<int> bits;
   explicit Fixture(int n = 5) {
-    fp.die        = {0, 0, 100, 100};
-    d.layout      = {0, 0, 100, 100, 1, 1};
+    fp.die = {0, 0, 100, 100};
+    d.layout = {0, 0, 100, 100, 1, 1};
     d.num_movable = n;
     for (int i = 0; i < 2 * n; ++i) {
       d.node_x.push_back(i < n ? 85 : 0);
@@ -35,10 +35,10 @@ struct Fixture {
       d.flat_net2pin.insert(d.flat_net2pin.end(), {2 * i, 2 * i + 1});
       d.flat_net2pin_start.push_back(2 * i + 2);
       physical::Terminal t;
-      t.name   = "data[" + std::to_string(i) + "]";
+      t.name = "data[" + std::to_string(i) + "]";
       t.status = physical::Status::PLACED;
-      t.x      = 0;
-      t.y      = 10 + 15 * i;
+      t.x = 0;
+      t.y = 10 + 15 * i;
       fp.terminals.push_back(t);
       bus.push_back("data");
       bits.push_back(i);
@@ -101,7 +101,7 @@ TEST(PinAdjust, OrderedInitializationAndMovementPreserveConnectivity) {
       f.d.node_x[i] = 10 + step * 20;
     }
     const auto before = f.fp.terminals;
-    auto       stats  = adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .05, .001, false);
+    auto stats = adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .05, .001, false);
     EXPECT_LE(stats.after, stats.before + 1e-10);
     for (size_t i = 0; i < before.size(); ++i) {
       EXPECT_LE(std::abs(before[i].x - f.fp.terminals[i].x) + std::abs(before[i].y - f.fp.terminals[i].y), 20);
@@ -116,11 +116,11 @@ TEST(PinAdjust, PartialFixedBusAndInterleavedScalarKeepPositions) {
   Fixture f;
   // LEF/DEF pin centers can be half a shape inside the die, not on its edge.
   f.fp.terminals[2].x = f.d.node_x[f.d.num_movable + 2] = 2;
-  f.fp.terminals[2].status                              = physical::Status::FIXED;
-  f.fp.terminals[4].status                              = physical::Status::FIXED;
-  f.bus[4]                                              = "scalar";
-  f.bits[4]                                             = 0;
-  const auto fixed                                      = f.fp.terminals;
+  f.fp.terminals[2].status = physical::Status::FIXED;
+  f.fp.terminals[4].status = physical::Status::FIXED;
+  f.bus[4] = "scalar";
+  f.bits[4] = 0;
+  const auto fixed = f.fp.terminals;
   adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .5, 0, true);
   for (int i = 0; i < 3; ++i) {
     adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .5, 0, false);
@@ -133,7 +133,7 @@ TEST(PinAdjust, PartialFixedBusAndInterleavedScalarKeepPositions) {
 }
 
 TEST(PinAdjust, WholeBusReversalAndCornerMovement) {
-  Fixture                                f(4);
+  Fixture f(4);
   // Two pins on either side of the top-left corner; reverse their desired
   // order. Interior lanes cannot individually cross, but a whole bus can flip.
   const std::vector<std::pair<int, int>> xy{
@@ -145,8 +145,8 @@ TEST(PinAdjust, WholeBusReversalAndCornerMovement) {
   for (int i = 0; i < 4; ++i) {
     f.fp.terminals[i].x = f.d.node_x[4 + i] = xy[i].first;
     f.fp.terminals[i].y = f.d.node_y[4 + i] = xy[i].second;
-    f.d.node_x[i]                           = xy[3 - i].first;
-    f.d.node_y[i]                           = xy[3 - i].second;
+    f.d.node_x[i] = xy[3 - i].first;
+    f.d.node_y[i] = xy[3 - i].second;
   }
   const auto stats = adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .5, 0, false);
   EXPECT_LT(stats.after, stats.before);
@@ -156,7 +156,7 @@ TEST(PinAdjust, WholeBusReversalAndCornerMovement) {
 
 TEST(PinAdjust, DetourAroundTheMacroBetweenPinAndLogic) {
   // A macro 5..40 x 20..80 stands next to the left edge of a 100x100 die.
-  Pin_blockers         blockers{{{5, 20, 40, 80, 1, 1}}};
+  Pin_blockers blockers{{{5, 20, 40, 80, 1, 1}}};
   const physical::Rect die{0, 0, 100, 100};
   EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 0, 50, 70, 45, 80, 55), 60);   // around either end and back
   EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 0, 70, 70, 45, 80, 55), 20);   // the nearer end
@@ -173,30 +173,30 @@ TEST(PinAdjust, DetourAroundTheMacroBetweenPinAndLogic) {
 TEST(PinAdjust, PinLeavesTheEdgeStretchAMacroShadows) {
   // Nodes: one cell at (45, 50), a fixed hard macro 5..40 x 20..80, one IO pin seeded on the left edge.
   const auto place = [](std::optional<std::pair<double, double>> capacity) {
-    dp::Design          d;
+    dp::Design d;
     physical::Floorplan fp;
-    fp.die                    = {0, 0, 100, 100};
-    d.layout                  = {0, 0, 100, 100, 1, 1};
-    d.num_movable             = 1;
-    d.node_x                  = {45, 5, 0};
-    d.node_y                  = {50, 20, 50};
-    d.node_size_x             = {1, 35, 0};
-    d.node_size_y             = {1, 60, 0};
-    d.node_macro              = {0, 1, 0};
+    fp.die = {0, 0, 100, 100};
+    d.layout = {0, 0, 100, 100, 1, 1};
+    d.num_movable = 1;
+    d.node_x = {45, 5, 0};
+    d.node_y = {50, 20, 50};
+    d.node_size_x = {1, 35, 0};
+    d.node_size_y = {1, 60, 0};
+    d.node_macro = {0, 1, 0};
     d.node_blocked_capacity_h = {0, 1, 0};
     d.node_blocked_capacity_v = {0, 1, 0};
-    d.pin2node                = {0, 2};
+    d.pin2node = {0, 2};
     d.pin_offset_x = d.pin_offset_y = {0, 0};
-    d.flat_net2pin                  = {0, 1};
-    d.flat_net2pin_start            = {0, 2};
-    d.net_mask                      = {1};
-    d.net_weights                   = {1};
+    d.flat_net2pin = {0, 1};
+    d.flat_net2pin_start = {0, 2};
+    d.net_mask = {1};
+    d.net_weights = {1};
     d.build_maps();
     physical::Terminal t;
-    t.name   = "in";
+    t.name = "in";
     t.status = physical::Status::PLACED;
-    t.x      = 0;
-    t.y      = 50;
+    t.x = 0;
+    t.y = 50;
     fp.terminals.push_back(t);
     adjust_fp_pins(d, fp, {"in"}, {0}, 5, .5, 0, true, capacity);
     return std::pair{fp.terminals[0].x, fp.terminals[0].y};
@@ -215,7 +215,7 @@ TEST(PinAdjust, RejectsInvalidMetadataAndLeavesFixedInteriorPins) {
   EXPECT_THROW(adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 0, .1, 0, true), std::invalid_argument);
   for (auto& p : f.fp.terminals) {
     p.status = physical::Status::FIXED;
-    p.x      = 50;
+    p.x = 50;
   }
   const auto before = f.fp.terminals;
   adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .1, 0, true);
@@ -231,30 +231,30 @@ namespace {
 // A single ideal-clock terminal, with a broadly spread or concentrated set of
 // sink access points. Clock nets remain masked from cell GP's HPWL objective.
 static std::pair<int64_t, int64_t> check_clock_io(bool concentrated, bool fixed, bool tall) {
-  dp::Design          d;
+  dp::Design d;
   physical::Floorplan fp;
-  fp.die        = tall ? physical::Rect{0, 0, 100, 200} : physical::Rect{0, 0, 200, 100};
-  d.layout      = {fp.die.xl, fp.die.yl, fp.die.xh, fp.die.yh, 1, 1};
+  fp.die = tall ? physical::Rect{0, 0, 100, 200} : physical::Rect{0, 0, 200, 100};
+  d.layout = {fp.die.xl, fp.die.yl, fp.die.xh, fp.die.yh, 1, 1};
   d.num_movable = 4;
-  d.node_x      = concentrated ? std::vector<double>{10, 15, 20, 15, 0} : std::vector<double>{20, 180, 20, 180, 0};
-  d.node_y      = concentrated ? std::vector<double>{10, 15, 20, 15, 0} : std::vector<double>{20, 20, 80, 80, 0};
+  d.node_x = concentrated ? std::vector<double>{10, 15, 20, 15, 0} : std::vector<double>{20, 180, 20, 180, 0};
+  d.node_y = concentrated ? std::vector<double>{10, 15, 20, 15, 0} : std::vector<double>{20, 20, 80, 80, 0};
   if (tall && !concentrated) {
     for (size_t i = 0; i < 4; ++i) {
       std::swap(d.node_x[i], d.node_y[i]);
     }
   }
   d.node_size_x = d.node_size_y = {1, 1, 1, 1, 0};
-  d.pin2node                    = {4, 0, 1, 2, 3};
+  d.pin2node = {4, 0, 1, 2, 3};
   d.pin_offset_x = d.pin_offset_y = {0, 0, 0, 0, 0};
-  d.flat_net2pin                  = {0, 1, 2, 3, 4};
-  d.flat_net2pin_start            = {0, 5};
-  d.net_mask                      = {0};
-  d.net_weights                   = {1};
+  d.flat_net2pin = {0, 1, 2, 3, 4};
+  d.flat_net2pin_start = {0, 5};
+  d.net_mask = {0};
+  d.net_weights = {1};
   d.build_maps();
   physical::Terminal clock;
-  clock.name      = "clk";
+  clock.name = "clk";
   clock.direction = "INPUT";
-  clock.status    = fixed ? physical::Status::FIXED : physical::Status::PLACED;
+  clock.status = fixed ? physical::Status::FIXED : physical::Status::PLACED;
   fp.terminals.push_back(clock);
   const auto connectivity = d.pin2node;
   adjust_fp_pins(d, fp, {"clk"}, {0}, 5, .5, 0, true);
@@ -281,7 +281,7 @@ TEST(PinAdjust, MaskedClockSinkLocationsDoNotAffectIoAssignment) {
 }  // namespace
 TEST(PinAdjust, CircularNeighborsHandleSmallBusesAndWraparound) {
   for (int lanes : {2, 3, 4, 9}) {
-    Fixture    f(lanes);
+    Fixture f(lanes);
     const auto point = [](double t) -> std::pair<int, int> {
       if (t < 100) {
         return {0, std::lround(t)};
@@ -295,18 +295,18 @@ TEST(PinAdjust, CircularNeighborsHandleSmallBusesAndWraparound) {
       return {std::lround(400 - t), 0};
     };
     for (int i = 0; i < lanes; ++i) {
-      const auto [x, y]   = point((i + .5) * 400 / lanes);
+      const auto [x, y] = point((i + .5) * 400 / lanes);
       f.fp.terminals[i].x = f.d.node_x[lanes + i] = x;
       f.fp.terminals[i].y = f.d.node_y[lanes + i] = y;
     }
     f.fp.terminals[1].status = physical::Status::FIXED;
-    const auto anchor        = f.fp.terminals[1];
+    const auto anchor = f.fp.terminals[1];
     for (int step = 0; step < 4; ++step) {
       // Preferred locations cross existing lanes and the perimeter origin.
       for (int i = 0; i < lanes; ++i) {
         const auto [x, y] = point(std::fmod((lanes - i + step + .5) * 400 / lanes, 400));
-        f.d.node_x[i]     = x;
-        f.d.node_y[i]     = y;
+        f.d.node_x[i] = x;
+        f.d.node_y[i] = y;
       }
       const auto stats = adjust_fp_pins(f.d, f.fp, f.bus, f.bits, 5, .5, 0, false);
       EXPECT_LE(stats.after, stats.before + 1e-10);

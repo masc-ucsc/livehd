@@ -43,29 +43,19 @@ const ::lefiGeometries* lefiObstruction_geometries(const ::lefiObstruction* obj)
 
 void lefiObstruction_print(const ::lefiObstruction* obj, FILE* f) { ((LefDefParser::lefiObstruction*)obj)->print(f); }
 
-int lefiPinAntennaModel_hasAntennaGateArea(const ::lefiPinAntennaModel* obj) {
-  return ((LefDefParser::lefiPinAntennaModel*)obj)->hasAntennaGateArea();
-}
+int lefiPinAntennaModel_hasAntennaGateArea(const ::lefiPinAntennaModel* obj) { return ((LefDefParser::lefiPinAntennaModel*)obj)->hasAntennaGateArea(); }
 
-int lefiPinAntennaModel_hasAntennaMaxAreaCar(const ::lefiPinAntennaModel* obj) {
-  return ((LefDefParser::lefiPinAntennaModel*)obj)->hasAntennaMaxAreaCar();
-}
+int lefiPinAntennaModel_hasAntennaMaxAreaCar(const ::lefiPinAntennaModel* obj) { return ((LefDefParser::lefiPinAntennaModel*)obj)->hasAntennaMaxAreaCar(); }
 
 int lefiPinAntennaModel_hasAntennaMaxSideAreaCar(const ::lefiPinAntennaModel* obj) {
   return ((LefDefParser::lefiPinAntennaModel*)obj)->hasAntennaMaxSideAreaCar();
 }
 
-int lefiPinAntennaModel_hasAntennaMaxCutCar(const ::lefiPinAntennaModel* obj) {
-  return ((LefDefParser::lefiPinAntennaModel*)obj)->hasAntennaMaxCutCar();
-}
+int lefiPinAntennaModel_hasAntennaMaxCutCar(const ::lefiPinAntennaModel* obj) { return ((LefDefParser::lefiPinAntennaModel*)obj)->hasAntennaMaxCutCar(); }
 
-char* lefiPinAntennaModel_antennaOxide(const ::lefiPinAntennaModel* obj) {
-  return ((LefDefParser::lefiPinAntennaModel*)obj)->antennaOxide();
-}
+char* lefiPinAntennaModel_antennaOxide(const ::lefiPinAntennaModel* obj) { return ((LefDefParser::lefiPinAntennaModel*)obj)->antennaOxide(); }
 
-int lefiPinAntennaModel_numAntennaGateArea(const ::lefiPinAntennaModel* obj) {
-  return ((LefDefParser::lefiPinAntennaModel*)obj)->numAntennaGateArea();
-}
+int lefiPinAntennaModel_numAntennaGateArea(const ::lefiPinAntennaModel* obj) { return ((LefDefParser::lefiPinAntennaModel*)obj)->numAntennaGateArea(); }
 
 double lefiPinAntennaModel_antennaGateArea(const ::lefiPinAntennaModel* obj, int index) {
   return ((LefDefParser::lefiPinAntennaModel*)obj)->antennaGateArea(index);
@@ -75,9 +65,7 @@ const char* lefiPinAntennaModel_antennaGateAreaLayer(const ::lefiPinAntennaModel
   return ((const LefDefParser::lefiPinAntennaModel*)obj)->antennaGateAreaLayer(index);
 }
 
-int lefiPinAntennaModel_numAntennaMaxAreaCar(const ::lefiPinAntennaModel* obj) {
-  return ((LefDefParser::lefiPinAntennaModel*)obj)->numAntennaMaxAreaCar();
-}
+int lefiPinAntennaModel_numAntennaMaxAreaCar(const ::lefiPinAntennaModel* obj) { return ((LefDefParser::lefiPinAntennaModel*)obj)->numAntennaMaxAreaCar(); }
 
 double lefiPinAntennaModel_antennaMaxAreaCar(const ::lefiPinAntennaModel* obj, int index) {
   return ((LefDefParser::lefiPinAntennaModel*)obj)->antennaMaxAreaCar(index);
@@ -99,9 +87,7 @@ const char* lefiPinAntennaModel_antennaMaxSideAreaCarLayer(const ::lefiPinAntenn
   return ((const LefDefParser::lefiPinAntennaModel*)obj)->antennaMaxSideAreaCarLayer(index);
 }
 
-int lefiPinAntennaModel_numAntennaMaxCutCar(const ::lefiPinAntennaModel* obj) {
-  return ((LefDefParser::lefiPinAntennaModel*)obj)->numAntennaMaxCutCar();
-}
+int lefiPinAntennaModel_numAntennaMaxCutCar(const ::lefiPinAntennaModel* obj) { return ((LefDefParser::lefiPinAntennaModel*)obj)->numAntennaMaxCutCar(); }
 
 double lefiPinAntennaModel_antennaMaxCutCar(const ::lefiPinAntennaModel* obj, int index) {
   return ((LefDefParser::lefiPinAntennaModel*)obj)->antennaMaxCutCar(index);
@@ -111,9 +97,7 @@ const char* lefiPinAntennaModel_antennaMaxCutCarLayer(const ::lefiPinAntennaMode
   return ((const LefDefParser::lefiPinAntennaModel*)obj)->antennaMaxCutCarLayer(index);
 }
 
-int lefiPinAntennaModel_hasReturn(const ::lefiPinAntennaModel* obj) {
-  return ((LefDefParser::lefiPinAntennaModel*)obj)->hasReturn();
-}
+int lefiPinAntennaModel_hasReturn(const ::lefiPinAntennaModel* obj) { return ((LefDefParser::lefiPinAntennaModel*)obj)->hasReturn(); }
 
 int lefiPin_hasForeign(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->hasForeign(); }
 
@@ -181,9 +165,7 @@ int lefiPin_hasAntennaMetalLength(const ::lefiPin* obj) { return ((LefDefParser:
 
 int lefiPin_hasAntennaPartialMetalArea(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->hasAntennaPartialMetalArea(); }
 
-int lefiPin_hasAntennaPartialMetalSideArea(const ::lefiPin* obj) {
-  return ((LefDefParser::lefiPin*)obj)->hasAntennaPartialMetalSideArea();
-}
+int lefiPin_hasAntennaPartialMetalSideArea(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->hasAntennaPartialMetalSideArea(); }
 
 int lefiPin_hasAntennaPartialCutArea(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->hasAntennaPartialCutArea(); }
 
@@ -207,9 +189,7 @@ const char* lefiPin_name(const ::lefiPin* obj) { return ((const LefDefParser::le
 
 int lefiPin_numPorts(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->numPorts(); }
 
-const ::lefiGeometries* lefiPin_port(const ::lefiPin* obj, int index) {
-  return (const ::lefiGeometries*)((LefDefParser::lefiPin*)obj)->port(index);
-}
+const ::lefiGeometries* lefiPin_port(const ::lefiPin* obj, int index) { return (const ::lefiGeometries*)((LefDefParser::lefiPin*)obj)->port(index); }
 
 int lefiPin_numForeigns(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->numForeigns(); }
 
@@ -219,9 +199,7 @@ const char* lefiPin_taperRule(const ::lefiPin* obj) { return ((const LefDefParse
 
 int lefiPin_foreignOrient(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->foreignOrient(index); }
 
-const char* lefiPin_foreignOrientStr(const ::lefiPin* obj, int index) {
-  return ((const LefDefParser::lefiPin*)obj)->foreignOrientStr(index);
-}
+const char* lefiPin_foreignOrientStr(const ::lefiPin* obj, int index) { return ((const LefDefParser::lefiPin*)obj)->foreignOrientStr(index); }
 
 double lefiPin_foreignX(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->foreignX(index); }
 
@@ -295,45 +273,31 @@ int lefiPin_numAntennaSize(const ::lefiPin* obj) { return ((LefDefParser::lefiPi
 
 double lefiPin_antennaSize(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->antennaSize(index); }
 
-const char* lefiPin_antennaSizeLayer(const ::lefiPin* obj, int index) {
-  return ((const LefDefParser::lefiPin*)obj)->antennaSizeLayer(index);
-}
+const char* lefiPin_antennaSizeLayer(const ::lefiPin* obj, int index) { return ((const LefDefParser::lefiPin*)obj)->antennaSizeLayer(index); }
 
 int lefiPin_numAntennaMetalArea(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->numAntennaMetalArea(); }
 
 double lefiPin_antennaMetalArea(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->antennaMetalArea(index); }
 
-const char* lefiPin_antennaMetalAreaLayer(const ::lefiPin* obj, int index) {
-  return ((const LefDefParser::lefiPin*)obj)->antennaMetalAreaLayer(index);
-}
+const char* lefiPin_antennaMetalAreaLayer(const ::lefiPin* obj, int index) { return ((const LefDefParser::lefiPin*)obj)->antennaMetalAreaLayer(index); }
 
 int lefiPin_numAntennaMetalLength(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->numAntennaMetalLength(); }
 
-double lefiPin_antennaMetalLength(const ::lefiPin* obj, int index) {
-  return ((LefDefParser::lefiPin*)obj)->antennaMetalLength(index);
-}
+double lefiPin_antennaMetalLength(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->antennaMetalLength(index); }
 
-const char* lefiPin_antennaMetalLengthLayer(const ::lefiPin* obj, int index) {
-  return ((const LefDefParser::lefiPin*)obj)->antennaMetalLengthLayer(index);
-}
+const char* lefiPin_antennaMetalLengthLayer(const ::lefiPin* obj, int index) { return ((const LefDefParser::lefiPin*)obj)->antennaMetalLengthLayer(index); }
 
 int lefiPin_numAntennaPartialMetalArea(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->numAntennaPartialMetalArea(); }
 
-double lefiPin_antennaPartialMetalArea(const ::lefiPin* obj, int index) {
-  return ((LefDefParser::lefiPin*)obj)->antennaPartialMetalArea(index);
-}
+double lefiPin_antennaPartialMetalArea(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->antennaPartialMetalArea(index); }
 
 const char* lefiPin_antennaPartialMetalAreaLayer(const ::lefiPin* obj, int index) {
   return ((const LefDefParser::lefiPin*)obj)->antennaPartialMetalAreaLayer(index);
 }
 
-int lefiPin_numAntennaPartialMetalSideArea(const ::lefiPin* obj) {
-  return ((LefDefParser::lefiPin*)obj)->numAntennaPartialMetalSideArea();
-}
+int lefiPin_numAntennaPartialMetalSideArea(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->numAntennaPartialMetalSideArea(); }
 
-double lefiPin_antennaPartialMetalSideArea(const ::lefiPin* obj, int index) {
-  return ((LefDefParser::lefiPin*)obj)->antennaPartialMetalSideArea(index);
-}
+double lefiPin_antennaPartialMetalSideArea(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->antennaPartialMetalSideArea(index); }
 
 const char* lefiPin_antennaPartialMetalSideAreaLayer(const ::lefiPin* obj, int index) {
   return ((const LefDefParser::lefiPin*)obj)->antennaPartialMetalSideAreaLayer(index);
@@ -341,9 +305,7 @@ const char* lefiPin_antennaPartialMetalSideAreaLayer(const ::lefiPin* obj, int i
 
 int lefiPin_numAntennaPartialCutArea(const ::lefiPin* obj) { return ((LefDefParser::lefiPin*)obj)->numAntennaPartialCutArea(); }
 
-double lefiPin_antennaPartialCutArea(const ::lefiPin* obj, int index) {
-  return ((LefDefParser::lefiPin*)obj)->antennaPartialCutArea(index);
-}
+double lefiPin_antennaPartialCutArea(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->antennaPartialCutArea(index); }
 
 const char* lefiPin_antennaPartialCutAreaLayer(const ::lefiPin* obj, int index) {
   return ((const LefDefParser::lefiPin*)obj)->antennaPartialCutAreaLayer(index);
@@ -353,9 +315,7 @@ int lefiPin_numAntennaDiffArea(const ::lefiPin* obj) { return ((LefDefParser::le
 
 double lefiPin_antennaDiffArea(const ::lefiPin* obj, int index) { return ((LefDefParser::lefiPin*)obj)->antennaDiffArea(index); }
 
-const char* lefiPin_antennaDiffAreaLayer(const ::lefiPin* obj, int index) {
-  return ((const LefDefParser::lefiPin*)obj)->antennaDiffAreaLayer(index);
-}
+const char* lefiPin_antennaDiffAreaLayer(const ::lefiPin* obj, int index) { return ((const LefDefParser::lefiPin*)obj)->antennaDiffAreaLayer(index); }
 
 const char* lefiPin_netExpr(const ::lefiPin* obj) { return ((const LefDefParser::lefiPin*)obj)->netExpr(); }
 
@@ -433,13 +393,9 @@ int lefiMacro_hasSize(const ::lefiMacro* obj) { return ((LefDefParser::lefiMacro
 
 int lefiMacro_hasForeign(const ::lefiMacro* obj) { return ((LefDefParser::lefiMacro*)obj)->hasForeign(); }
 
-int lefiMacro_hasForeignOrigin(const ::lefiMacro* obj, int index) {
-  return ((LefDefParser::lefiMacro*)obj)->hasForeignOrigin(index);
-}
+int lefiMacro_hasForeignOrigin(const ::lefiMacro* obj, int index) { return ((LefDefParser::lefiMacro*)obj)->hasForeignOrigin(index); }
 
-int lefiMacro_hasForeignOrient(const ::lefiMacro* obj, int index) {
-  return ((LefDefParser::lefiMacro*)obj)->hasForeignOrient(index);
-}
+int lefiMacro_hasForeignOrient(const ::lefiMacro* obj, int index) { return ((LefDefParser::lefiMacro*)obj)->hasForeignOrient(index); }
 
 int lefiMacro_hasForeignPoint(const ::lefiMacro* obj, int index) { return ((LefDefParser::lefiMacro*)obj)->hasForeignPoint(index); }
 
@@ -457,9 +413,7 @@ int lefiMacro_numProperties(const ::lefiMacro* obj) { return ((LefDefParser::lef
 
 const char* lefiMacro_propName(const ::lefiMacro* obj, int index) { return ((const LefDefParser::lefiMacro*)obj)->propName(index); }
 
-const char* lefiMacro_propValue(const ::lefiMacro* obj, int index) {
-  return ((const LefDefParser::lefiMacro*)obj)->propValue(index);
-}
+const char* lefiMacro_propValue(const ::lefiMacro* obj, int index) { return ((const LefDefParser::lefiMacro*)obj)->propValue(index); }
 
 double lefiMacro_propNum(const ::lefiMacro* obj, int index) { return ((LefDefParser::lefiMacro*)obj)->propNum(index); }
 
@@ -489,9 +443,7 @@ double lefiMacro_originY(const ::lefiMacro* obj) { return ((LefDefParser::lefiMa
 
 double lefiMacro_power(const ::lefiMacro* obj) { return ((LefDefParser::lefiMacro*)obj)->power(); }
 
-void lefiMacro_generate(const ::lefiMacro* obj, char** name1, char** name2) {
-  ((LefDefParser::lefiMacro*)obj)->generate(name1, name2);
-}
+void lefiMacro_generate(const ::lefiMacro* obj, char** name1, char** name2) { ((LefDefParser::lefiMacro*)obj)->generate(name1, name2); }
 
 const ::lefiSitePattern* lefiMacro_sitePattern(const ::lefiMacro* obj, int index) {
   return (const ::lefiSitePattern*)((LefDefParser::lefiMacro*)obj)->sitePattern(index);
@@ -507,16 +459,12 @@ int lefiMacro_numForeigns(const ::lefiMacro* obj) { return ((LefDefParser::lefiM
 
 int lefiMacro_foreignOrient(const ::lefiMacro* obj, int index) { return ((LefDefParser::lefiMacro*)obj)->foreignOrient(index); }
 
-const char* lefiMacro_foreignOrientStr(const ::lefiMacro* obj, int index) {
-  return ((const LefDefParser::lefiMacro*)obj)->foreignOrientStr(index);
-}
+const char* lefiMacro_foreignOrientStr(const ::lefiMacro* obj, int index) { return ((const LefDefParser::lefiMacro*)obj)->foreignOrientStr(index); }
 
 double lefiMacro_foreignX(const ::lefiMacro* obj, int index) { return ((LefDefParser::lefiMacro*)obj)->foreignX(index); }
 
 double lefiMacro_foreignY(const ::lefiMacro* obj, int index) { return ((LefDefParser::lefiMacro*)obj)->foreignY(index); }
 
-const char* lefiMacro_foreignName(const ::lefiMacro* obj, int index) {
-  return ((const LefDefParser::lefiMacro*)obj)->foreignName(index);
-}
+const char* lefiMacro_foreignName(const ::lefiMacro* obj, int index) { return ((const LefDefParser::lefiMacro*)obj)->foreignName(index); }
 
 void lefiMacro_print(const ::lefiMacro* obj, FILE* f) { ((LefDefParser::lefiMacro*)obj)->print(f); }

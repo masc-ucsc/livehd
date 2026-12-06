@@ -23,8 +23,8 @@ TEST(SubInline, FeedThroughChainRetainsItsExternalDriver) {
   // The instance appears cyclic as a node, but each output simply feeds the
   // next independent lane. Its final output is exactly the parent input.
   constexpr int count = 128;
-  auto&         lib   = livehd::Hhds_graph_library::instance("lgdb_inline_alias_chain");
-  auto          cio   = lib.create_io("lanes");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_inline_alias_chain");
+  auto cio = lib.create_io("lanes");
   for (int i = 0; i < count; ++i) {
     cio->add_input(std::format("x{}", i), static_cast<hhds::Port_id>(i));
     cio->add_output(std::format("y{}", i), static_cast<hhds::Port_id>(count + i));
@@ -41,13 +41,12 @@ TEST(SubInline, FeedThroughChainRetainsItsExternalDriver) {
   pio->set_bits("data", 8);
   pio->set_bits("result", 8);
   auto parent = pio->create_graph();
-  auto inst   = gu::create_typed_node(*parent, Ntype_op::Sub);
+  auto inst = gu::create_typed_node(*parent, Ntype_op::Sub);
   inst.set_subnode(cio);
   auto data = parent->get_input_pin("data");
   data.connect_sink(inst.create_sink_pin(0));
   for (int i = 1; i < count; ++i) {
-    inst.create_driver_pin(static_cast<hhds::Port_id>(count + i - 1))
-        .connect_sink(inst.create_sink_pin(static_cast<hhds::Port_id>(i)));
+    inst.create_driver_pin(static_cast<hhds::Port_id>(count + i - 1)).connect_sink(inst.create_sink_pin(static_cast<hhds::Port_id>(i)));
   }
   inst.create_driver_pin(static_cast<hhds::Port_id>(2 * count - 1)).connect_sink(parent->get_output_pin("result"));
   inst.attr(livehd::attrs::preroute_exclude).set();
@@ -74,12 +73,12 @@ namespace {
 struct Override_fixture {
   std::shared_ptr<hhds::Graph> parent;
   std::shared_ptr<hhds::Graph> model;
-  hhds::Node_class             inst;
+  hhds::Node_class inst;
 
   Override_fixture(std::string_view tag, std::string_view model_drop = "", uint32_t a_bits = 1) {
-    auto& lib  = livehd::Hhds_graph_library::instance(std::format("lgdb_inline_ovr_{}", tag));
+    auto& lib = livehd::Hhds_graph_library::instance(std::format("lgdb_inline_ovr_{}", tag));
     auto& side = livehd::Hhds_graph_library::instance(std::format("lgdb_inline_ovr_{}_side", tag));
-    auto  decl = lib.create_io("c");  // body-less: the netlist's own view of the cell
+    auto decl = lib.create_io("c");  // body-less: the netlist's own view of the cell
     decl->add_input("a", 0);
     decl->add_input("b", 1);
     decl->add_output("y", 2);
@@ -105,7 +104,7 @@ struct Override_fixture {
     for (const auto& d : mio->get_output_pin_decls()) {
       mio->set_unsign(d.name, true);
     }
-    model    = mio->create_graph();
+    model = mio->create_graph();
     auto inv = gu::create_typed_node(*model, Ntype_op::Not);
     model->get_input_pin("a").connect_sink(inv.create_sink_pin(0));
     auto ny = inv.create_driver_pin(0);
@@ -125,7 +124,7 @@ struct Override_fixture {
       pio->set_unsign(p, true);
     }
     parent = pio->create_graph();
-    inst   = gu::create_typed_node(*parent, Ntype_op::Sub);
+    inst = gu::create_typed_node(*parent, Ntype_op::Sub);
     inst.set_subnode(decl);
     parent->get_input_pin("pa").connect_sink(inst.create_sink_pin(0));
     parent->get_input_pin("pb").connect_sink(inst.create_sink_pin(1));
@@ -193,7 +192,7 @@ TEST(SubInline, PrerouteExclusionFollowsClonedCellsOnly) {
 TEST(SubInline, OverrideMissingPortRefusesUntouched) {
   for (const auto* drop : {"b", "z"}) {
     Override_fixture f(std::format("drop_{}", drop), drop);
-    const auto       why = gu::sub_def_port_mismatch(f.inst, f.model.get());
+    const auto why = gu::sub_def_port_mismatch(f.inst, f.model.get());
     EXPECT_NE(why.find(std::format("'{}'", drop)), std::string::npos) << why;
     EXPECT_FALSE(gu::inline_sub_instance(f.parent.get(), f.inst, "test", f.model.get()));
     EXPECT_EQ(f.subs(), 1);
@@ -210,7 +209,7 @@ namespace {
 // "<unnamed>".
 std::string spliced_state_name(std::string_view tag, Ntype_op op, const std::optional<std::string>& state_name, bool name_state) {
   auto& lib = livehd::Hhds_graph_library::instance(std::format("lgdb_inline_state_{}", tag));
-  auto  cio = lib.create_io("s");
+  auto cio = lib.create_io("s");
   cio->add_input("d", 0);
   cio->add_input("en", 1);
   cio->add_output("q", 2);
@@ -218,7 +217,7 @@ std::string spliced_state_name(std::string_view tag, Ntype_op op, const std::opt
     cio->set_bits(p, 1);
   }
   auto child = cio->create_graph();
-  auto st    = gu::create_typed_node(*child, op);
+  auto st = gu::create_typed_node(*child, op);
   st.attr(hhds::attrs::name).set(op == Ntype_op::Latch ? "latch_16" : "flop_16");
   child->get_input_pin("d").connect_sink(gu::setup_sink_by_name(st, "din"));
   child->get_input_pin("en").connect_sink(gu::setup_sink_by_name(st, op == Ntype_op::Latch ? "enable" : "clock_pin"));
@@ -234,7 +233,7 @@ std::string spliced_state_name(std::string_view tag, Ntype_op op, const std::opt
     pio->set_bits(p, 1);
   }
   auto parent = pio->create_graph();
-  auto inst   = gu::create_typed_node(*parent, Ntype_op::Sub);
+  auto inst = gu::create_typed_node(*parent, Ntype_op::Sub);
   inst.set_subnode(cio);
   inst.attr(hhds::attrs::name).set("u");
   parent->get_input_pin("pd").connect_sink(inst.create_sink_pin(0));
@@ -266,7 +265,7 @@ TEST(SubInline, StateNameOverride) {
 
 TEST(SubInline, OverrideWidthMismatchRefuses) {
   Override_fixture f("width", "", /*a_bits=*/4);
-  const auto       why = gu::sub_def_port_mismatch(f.inst, f.model.get());
+  const auto why = gu::sub_def_port_mismatch(f.inst, f.model.get());
   EXPECT_NE(why.find("1 bit(s) on the instance but 4"), std::string::npos) << why;
   EXPECT_FALSE(gu::inline_sub_instance(f.parent.get(), f.inst, "test", f.model.get()));
   EXPECT_EQ(f.subs(), 1);
@@ -281,12 +280,11 @@ namespace {
 // the instance with that constant instead of `x`.
 struct Fit_fixture {
   std::shared_ptr<hhds::Graph> parent;
-  hhds::Node_class             inst;
+  hhds::Node_class inst;
 
-  Fit_fixture(std::string_view tag, uint32_t a_bits, bool a_unsigned, uint32_t y_bits, std::optional<int64_t> x_const = {},
-              bool read_a = true) {
+  Fit_fixture(std::string_view tag, uint32_t a_bits, bool a_unsigned, uint32_t y_bits, std::optional<int64_t> x_const = {}, bool read_a = true) {
     auto& lib = livehd::Hhds_graph_library::instance(std::format("lgdb_inline_fit_{}", tag));
-    auto  cio = lib.create_io("narrow");
+    auto cio = lib.create_io("narrow");
     cio->add_input("a", 0);
     cio->set_bits("a", a_bits);
     cio->set_unsign("a", a_unsigned);
@@ -308,7 +306,7 @@ struct Fit_fixture {
     pio->set_bits("result", 8);
     pio->set_unsign("result", true);
     parent = pio->create_graph();
-    inst   = gu::create_typed_node(*parent, Ntype_op::Sub);
+    inst = gu::create_typed_node(*parent, Ntype_op::Sub);
     inst.set_subnode(cio);
     const auto x = x_const ? gu::create_const(*parent, *Dlop::create_integer(*x_const)) : parent->get_input_pin("x");
     x.connect_sink(inst.create_sink_pin(0));
@@ -381,7 +379,7 @@ TEST(SubInline, NarrowOutputIsFitToItsPort) {
 // (its driver is unobservable) all splice with no new node.
 TEST(SubInline, WellFormedBoundaryGetsNoFit) {
   Fit_fixture same("same", 8, true, 8);
-  const int   before = same.nodes();
+  const int before = same.nodes();
   ASSERT_TRUE(gu::inline_sub_instance(same.parent.get(), same.inst, "test"));
   EXPECT_EQ(same.result(), same.parent->get_input_pin("x"));
   EXPECT_EQ(same.nodes(), before - 1);  // only the instance is gone
@@ -392,7 +390,7 @@ TEST(SubInline, WellFormedBoundaryGetsNoFit) {
   EXPECT_EQ(gu::const_of(konst.result()).to_just_i64(), 3);
 
   Fit_fixture unread("unread", 1, true, 8, 2, false);
-  const int   unread_before = unread.nodes();
+  const int unread_before = unread.nodes();
   ASSERT_TRUE(gu::inline_sub_instance(unread.parent.get(), unread.inst, "test"));
   EXPECT_EQ(unread.nodes(), unread_before - 1);
 }
@@ -430,7 +428,7 @@ TEST(SubInline, BoundaryFitInheritsPrerouteExclusion) {
 // closed a silent self-loop instead of the inline-cycle error.
 TEST(SubInline, FeedThroughCycleThroughAFitIsStillACycle) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_inline_fit_cycle");
-  auto  cio = lib.create_io("thru");
+  auto cio = lib.create_io("thru");
   cio->add_input("a", 0);
   cio->set_unsign("a", true);  // width-less: a scalar
   cio->add_output("y", 1);
@@ -444,7 +442,7 @@ TEST(SubInline, FeedThroughCycleThroughAFitIsStillACycle) {
   pio->set_bits("result", 8);
   pio->set_unsign("result", true);
   auto parent = pio->create_graph();
-  auto inst   = gu::create_typed_node(*parent, Ntype_op::Sub);
+  auto inst = gu::create_typed_node(*parent, Ntype_op::Sub);
   inst.set_subnode(cio);
   auto y = inst.create_driver_pin(1);
   y.connect_sink(inst.create_sink_pin(0));
@@ -461,8 +459,8 @@ TEST(SubInline, FeedThroughCycleThroughAFitIsStillACycle) {
 // ambiguous logical state name (lhdtrack lec_netlist pyrope-vs-netlist,
 // br_arb_weighted_lru `value[0]`).
 TEST(SubInline, AnonymousNestedWrapperKeepsTheInstancePrefix) {
-  auto& lib  = livehd::Hhds_graph_library::instance("lgdb_inline_anon_nested");
-  auto  lio  = lib.create_io("leaf");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_inline_anon_nested");
+  auto lio = lib.create_io("leaf");
   lio->add_input("d", 0);
   lio->add_input("c", 1);
   lio->add_output("o", 2);
@@ -470,7 +468,7 @@ TEST(SubInline, AnonymousNestedWrapperKeepsTheInstancePrefix) {
     lio->set_bits(p, 1);
   }
   auto leaf = lio->create_graph();
-  auto st   = gu::create_typed_node(*leaf, Ntype_op::Flop);
+  auto st = gu::create_typed_node(*leaf, Ntype_op::Flop);
   st.attr(hhds::attrs::name).set("q");
   leaf->get_input_pin("d").connect_sink(gu::setup_sink_by_name(st, "din"));
   leaf->get_input_pin("c").connect_sink(gu::setup_sink_by_name(st, "clock_pin"));
@@ -501,7 +499,10 @@ TEST(SubInline, AnonymousNestedWrapperKeepsTheInstancePrefix) {
     pio->set_bits(p, 1);
   }
   auto parent = pio->create_graph();
-  for (const auto& [iname, out] : {std::pair{"a", "x"}, std::pair{"b", "y"}}) {
+  for (const auto& [iname, out] : {
+           std::pair{"a", "x"},
+           std::pair{"b", "y"}
+  }) {
     auto inst = gu::create_typed_node(*parent, Ntype_op::Sub);
     inst.set_subnode(wio);
     inst.attr(hhds::attrs::name).set(iname);
@@ -536,14 +537,14 @@ TEST(SubInline, AnonymousNestedWrapperKeepsTheInstancePrefix) {
 // the instance still there); an unset one never stops it.
 TEST(SubInline, HostInlinerStopsALongSpliceAtItsDeadline) {
   constexpr int chain = 20000;  // several 4096-step deadline checks into the splice
-  auto&         lib   = livehd::Hhds_graph_library::instance("lgdb_inline_deadline");
-  auto          cio   = lib.create_io("long_chain");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_inline_deadline");
+  auto cio = lib.create_io("long_chain");
   cio->add_input("a", 0);
   cio->add_output("y", 1);
   cio->set_bits("a", 1);
   cio->set_bits("y", 1);
-  auto            child = cio->create_graph();
-  hhds::Pin_class v     = child->get_input_pin("a");
+  auto child = cio->create_graph();
+  hhds::Pin_class v = child->get_input_pin("a");
   for (int i = 0; i < chain; ++i) {
     auto inv = gu::create_typed_node(*child, Ntype_op::Not);
     v.connect_sink(gu::setup_sink_pid(inv, 0));
@@ -558,7 +559,7 @@ TEST(SubInline, HostInlinerStopsALongSpliceAtItsDeadline) {
     pio->add_output("y", 1);
     pio->set_bits("a", 1);
     pio->set_bits("y", 1);
-    auto g    = pio->create_graph();
+    auto g = pio->create_graph();
     auto inst = gu::create_typed_node(*g, Ntype_op::Sub);
     inst.set_subnode(cio);
     inst.attr(hhds::attrs::name).set(std::string{name});

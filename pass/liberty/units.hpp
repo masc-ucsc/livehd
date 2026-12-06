@@ -10,8 +10,7 @@
 
 namespace livehd::liberty {
 
-inline std::optional<double> scaled_unit(double value, std::string_view suffix,
-                                         std::span<const std::pair<std::string_view, double>> scales) {
+inline std::optional<double> scaled_unit(double value, std::string_view suffix, std::span<const std::pair<std::string_view, double>> scales) {
   for (const auto& [unit, scale] : scales) {
     if (unit == suffix && value > 0 && std::isfinite(value * scale)) {
       return value * scale;
@@ -22,18 +21,18 @@ inline std::optional<double> scaled_unit(double value, std::string_view suffix,
 
 inline std::optional<double> time_unit_ps(std::string_view text) {
   constexpr std::string_view whitespace = " \t\r\n";
-  const auto                 first      = text.find_first_not_of(whitespace);
+  const auto first = text.find_first_not_of(whitespace);
   if (first == text.npos) {
     return std::nullopt;
   }
-  text                    = text.substr(first, text.find_last_not_of(whitespace) - first + 1);
-  double value            = 0;
+  text = text.substr(first, text.find_last_not_of(whitespace) - first + 1);
+  double value = 0;
   const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
   if (error != std::errc{}) {
     return std::nullopt;
   }
-  auto       suffix = text.substr(end - text.data());
-  const auto unit   = suffix.find_first_not_of(whitespace);
+  auto suffix = text.substr(end - text.data());
+  const auto unit = suffix.find_first_not_of(whitespace);
   if (unit == suffix.npos) {
     return std::nullopt;
   }

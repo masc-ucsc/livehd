@@ -25,7 +25,7 @@ namespace gu = livehd::graph_util;
 // reader's, repeat until a sweep colors nothing.
 void reference_inherit_colors(hhds::Graph& g, const absl::flat_hash_set<uint64_t>* existed) {
   std::vector<hhds::Node_class> open;
-  bool                          colored = false;
+  bool colored = false;
   for (auto n : g.body().nodes()) {
     if (gu::has_color(n)) {
       colored = true;
@@ -61,16 +61,16 @@ void reference_inherit_colors(hhds::Graph& g, const absl::flat_hash_set<uint64_t
 }
 
 struct Random_design {
-  hhds::GraphLibrary              library;
-  std::shared_ptr<hhds::Graph>    graph;
-  std::vector<hhds::Node_class>   nodes;
-  absl::flat_hash_set<uint64_t>   existed;
+  hhds::GraphLibrary library;
+  std::shared_ptr<hhds::Graph> graph;
+  std::vector<hhds::Node_class> nodes;
+  absl::flat_hash_set<uint64_t> existed;
 
   // The same seed builds the same graph: nodes, edges (forward and backward,
   // some from constants or graph inputs), initial colors and the `existed` set.
   explicit Random_design(uint32_t seed, int count) {
     std::mt19937 rng(seed);
-    auto         io = library.create_io("top");
+    auto io = library.create_io("top");
     io->add_input("a", 1);
     io->set_bits("a", 8);
     io->add_output("y", 2);
@@ -84,7 +84,7 @@ struct Random_design {
     for (int i = 0; i < count; ++i) {
       const int fanin = 1 + static_cast<int>(rng() % 3);
       for (int k = 0; k < fanin; ++k) {
-        auto       sink = nodes[i].create_sink_pin(static_cast<hhds::Port_id>(k));
+        auto sink = nodes[i].create_sink_pin(static_cast<hhds::Port_id>(k));
         const auto pick = rng() % 10;
         if (pick == 0) {
           sink.connect_driver(gu::create_const(*graph, *Dlop::create_integer(static_cast<int64_t>(rng() % 7))));
@@ -117,11 +117,11 @@ struct Random_design {
 TEST(InheritColors, MatchesTheSweepOnRandomGraphs) {
   size_t inherited = 0, conflicts = 0;
   for (uint32_t seed = 1; seed <= 200; ++seed) {
-    const int     count = 5 + static_cast<int>(seed % 60);
+    const int count = 5 + static_cast<int>(seed % 60);
     Random_design reference(seed, count);
     Random_design fast(seed, count);
-    const auto    before      = reference.colors();
-    const bool    use_existed = (seed % 3) != 0;
+    const auto before = reference.colors();
+    const bool use_existed = (seed % 3) != 0;
     reference_inherit_colors(*reference.graph, use_existed ? &reference.existed : nullptr);
     livehd::specialize::inherit_colors(*fast.graph, use_existed ? &fast.existed : nullptr);
     const auto after = reference.colors();
@@ -143,13 +143,13 @@ TEST(InheritColors, MatchesTheSweepOnRandomGraphs) {
 // the one after it, so the sweep colors one link per pass.
 TEST(InheritColors, BackwardChainIsLinear) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("top");
+  auto io = library.create_io("top");
   io->add_input("a", 1);
   io->set_bits("a", 8);
   io->add_output("y", 2);
   io->set_bits("y", 8);
-  auto                          graph = io->create_graph();
-  constexpr int                 kLinks = 50000;
+  auto graph = io->create_graph();
+  constexpr int kLinks = 50000;
   std::vector<hhds::Node_class> chain;
   for (int i = 0; i < kLinks; ++i) {
     auto node = gu::create_typed_node(*graph, Ntype_op::Or);
@@ -179,9 +179,9 @@ TEST(InheritColors, BackwardChainIsLinear) {
 // them with bit 1 set as well), so the copy they share reads bit 0 as 1; its output `a & 1` is then the constant 1,
 // which each instance's readers in the parent read. A partly constant input makes no copy in the per-binding mode.
 struct Bits_design {
-  hhds::GraphLibrary                        library;
-  std::shared_ptr<hhds::Graph>              child, parent;
-  hhds::Node_class                          first, second, reader;
+  hhds::GraphLibrary library;
+  std::shared_ptr<hhds::Graph> child, parent;
+  hhds::Node_class first, second, reader;
   std::vector<std::shared_ptr<hhds::Graph>> graphs;
   explicit Bits_design(bool stateful) {
     auto child_io = library.create_io("child");
@@ -194,9 +194,9 @@ struct Bits_design {
     }
     child_io->set_bits("clock", 1);
     child_io->set_unsign("clock", true);
-    child      = child_io->create_graph();
+    child = child_io->create_graph();
     gu::set_ubits(child->get_input_pin("a"), 8);
-    auto low   = gu::create_typed_node(*child, Ntype_op::And);
+    auto low = gu::create_typed_node(*child, Ntype_op::And);
     child->get_input_pin("a").connect_sink(gu::setup_sink_by_name(low, "as"));
     gu::create_const(*child, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(low, "as"));
     auto value = low.create_driver_pin(0);
@@ -239,7 +239,7 @@ struct Bits_design {
       gu::set_ubits(call.create_driver_pin(3), 8);
       return call;
     };
-    first  = instance(1);
+    first = instance(1);
     second = instance(3);
     reader = gu::create_typed_node(*parent, Ntype_op::Sum);
     first.create_driver_pin(3).connect_sink(gu::setup_sink_by_name(reader, "as"));
@@ -290,7 +290,7 @@ TEST(SpecializeConstants, AnActivationTiedToOneDropsItsValidChain) {
   for (const int max_versions : {1, 64}) {
     SCOPED_TRACE(max_versions);
     hhds::GraphLibrary library;
-    auto               child_io = library.create_io("child");
+    auto child_io = library.create_io("child");
     child_io->add_input("a", 1);
     child_io->add_input("__valid", 2);
     child_io->add_input("clock", 3);
@@ -326,7 +326,7 @@ TEST(SpecializeConstants, AnActivationTiedToOneDropsItsValidChain) {
       parent_io->set_unsign(name, true);
     }
     auto parent = parent_io->create_graph();
-    auto call   = gu::create_typed_node(*parent, Ntype_op::Sub);
+    auto call = gu::create_typed_node(*parent, Ntype_op::Sub);
     call.set_subnode(child_io);
     parent->get_input_pin("a").connect_sink(call.create_sink_pin(1));
     gu::create_const(*parent, *Dlop::create_integer(1)).connect_sink(call.create_sink_pin(2));
@@ -370,7 +370,7 @@ TEST(SpecializeBits, AStatefulDefinitionIsSkippedOrRefinedInPlace) {
       continue;
     }
     const auto din = gu::get_driver_of_sink_name(node, "din");
-    reads_one      = din.is_const() && gu::const_of(din).is_known_eq(*Dlop::create_integer(1));
+    reads_one = din.is_const() && gu::const_of(din).is_known_eq(*Dlop::create_integer(1));
   }
   EXPECT_TRUE(reads_one);
 }
@@ -382,11 +382,11 @@ TEST(SpecializeBits, AStatefulDefinitionIsSkippedOrRefinedInPlace) {
 TEST(SpecializeRefold, FoldsAndCountsUnderItsSite) {
   livehd::fold_counters_reset();
   hhds::GraphLibrary lib;
-  auto               io = lib.create_io("refold_site");
+  auto io = lib.create_io("refold_site");
   io->add_output("o0", 0);
   io->set_bits("o0", 8);
   io->set_unsign("o0", true);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto sum = gu::create_typed_node(*g, Ntype_op::Sum);
   gu::create_const(*g, *Dlop::create_integer(20)).connect_sink(gu::setup_sink_by_name(sum, "as"));
   gu::create_const(*g, *Dlop::create_integer(22)).connect_sink(gu::setup_sink_by_name(sum, "as"));
@@ -404,7 +404,7 @@ TEST(SpecializeConstants, RebuiltCallerRefreshesAnExistingVersion) {
   for (const int max_versions : {1, 64}) {
     SCOPED_TRACE(max_versions);
     hhds::GraphLibrary library;
-    auto               child_io = library.create_io("child");
+    auto child_io = library.create_io("child");
     child_io->add_input("a", 1);
     child_io->add_input("cfg", 2);
     child_io->add_output("y", 3);
@@ -413,7 +413,7 @@ TEST(SpecializeConstants, RebuiltCallerRefreshesAnExistingVersion) {
       child_io->set_unsign(name, true);
     }
     auto child = child_io->create_graph();
-    auto sum   = gu::create_typed_node(*child, Ntype_op::Sum);
+    auto sum = gu::create_typed_node(*child, Ntype_op::Sum);
     child->get_input_pin("a").connect_sink(gu::setup_sink_by_name(sum, "as"));
     child->get_input_pin("cfg").connect_sink(gu::setup_sink_by_name(sum, "as"));
     gu::set_ubits(sum.create_driver_pin(0), 8);
@@ -427,7 +427,7 @@ TEST(SpecializeConstants, RebuiltCallerRefreshesAnExistingVersion) {
       parent_io->set_unsign(name, true);
     }
     auto parent = parent_io->create_graph();
-    auto call   = gu::create_typed_node(*parent, Ntype_op::Sub);
+    auto call = gu::create_typed_node(*parent, Ntype_op::Sub);
     call.set_subnode(child_io);
     parent->get_input_pin("a").connect_sink(call.create_sink_pin(1));
     gu::create_const(*parent, *Dlop::create_integer(7)).connect_sink(call.create_sink_pin(2));
@@ -437,7 +437,7 @@ TEST(SpecializeConstants, RebuiltCallerRefreshesAnExistingVersion) {
     auto first = call.get_subnode_graph();
     ASSERT_TRUE(first);
     ASSERT_NE(first.get(), child.get());
-    const auto        gid = first->get_gid();
+    const auto gid = first->get_gid();
     const std::string name{first->get_name()};
 
     call.set_subnode(child_io);

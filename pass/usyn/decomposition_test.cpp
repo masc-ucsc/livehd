@@ -34,7 +34,7 @@ TEST(Decomposition, ExhaustiveThreeInputFunctionsAndAllProperPartitions) {
     Truth_table table(3);
     table.words[0] = bits;
     for (uint32_t mask = 1; mask < 7; ++mask) {
-      Budget     work{100000};
+      Budget work{100000};
       const auto d = decompose_function(table, mask, 3, work);
       ASSERT_FALSE(work.exhausted);
       if (d.status == Status::feasible) {
@@ -53,7 +53,7 @@ TEST(Decomposition, CreatesMultipleCodeBitsAndRejectsTooSmallAnInterface) {
     const auto b = x & 3;
     table.set(x, b == 3 || (b == 1 && (x & 4)) || (b == 2 && !(x & 4)));
   }
-  Budget     work{100000};
+  Budget work{100000};
   const auto d = decompose_function(table, 3, 3, work);
   ASSERT_EQ(d.divisors.size(), 2U);
   check_composition(table, d);
@@ -68,7 +68,7 @@ TEST(Decomposition, SixteenInputAnalysisRemainsBounded) {
   for (uint32_t x = 0; x < 65536; ++x) {
     table.set(x, (x & 255) == 255 && (x >> 8) != 0);
   }
-  Budget     work{2000000};
+  Budget work{2000000};
   const auto d = decompose_function(table, 255, 9, work);
   ASSERT_EQ(d.divisors.size(), 1U);
   check_composition(table, d);
@@ -85,7 +85,7 @@ TEST(Decomposition, JointCofactorsPreserveBothOutputsAndTheirSharedReachableImag
         functions[0].set(x, ((left >> (x & 3)) & 1) && (x & 4));
         functions[1].set(x, ((right >> (x & 3)) & 1) != bool(x & 4));
       }
-      Budget     work{100000};
+      Budget work{100000};
       const auto joint = decompose_pair(functions, 3, 3, work);
       ASSERT_FALSE(work.exhausted);
       if (joint.status == Status::feasible) {
@@ -99,8 +99,7 @@ TEST(Decomposition, JointCofactorsPreserveBothOutputsAndTheirSharedReachableImag
           }) {
             const auto recoded = recode_pair(joint, change, work);
             for (size_t i = 0; i < functions.size(); ++i) {
-              check_composition(functions[i],
-                                {recoded.status, recoded.bound, recoded.free, recoded.divisors, recoded.tops[i], recoded.top_care});
+              check_composition(functions[i], {recoded.status, recoded.bound, recoded.free, recoded.divisors, recoded.tops[i], recoded.top_care});
             }
             const auto restored = recode_pair(recoded, change, work);
             EXPECT_EQ(restored.divisors, joint.divisors);
@@ -122,7 +121,7 @@ TEST(Decomposition, RecodingThreeBitPartialImagesPreservesBothFunctionsAndRefuse
     functions[0].set(x, (cls >> ((x >> 3) & 1)) & 1);
     functions[1].set(x, cls & 4);
   }
-  Budget     work{100000};
+  Budget work{100000};
   const auto original = decompose_pair(functions, 7, 4, work);
   ASSERT_EQ(original.status, Status::feasible);
   ASSERT_EQ(original.divisors.size(), 3U);
@@ -133,8 +132,7 @@ TEST(Decomposition, RecodingThreeBitPartialImagesPreservesBothFunctionsAndRefuse
       }
       const auto changed = recode_pair(original, {target, source}, work);
       for (size_t i = 0; i < functions.size(); ++i) {
-        check_composition(functions[i],
-                          {changed.status, changed.bound, changed.free, changed.divisors, changed.tops[i], changed.top_care});
+        check_composition(functions[i], {changed.status, changed.bound, changed.free, changed.divisors, changed.tops[i], changed.top_care});
       }
     }
   }
@@ -143,8 +141,7 @@ TEST(Decomposition, RecodingThreeBitPartialImagesPreservesBothFunctionsAndRefuse
   Budget short_work{20};
   EXPECT_EQ(recode_pair(original, {0, 1}, short_work).status, Status::search_exhausted);
   for (size_t i = 0; i < functions.size(); ++i) {
-    check_composition(functions[i],
-                      {original.status, original.bound, original.free, original.divisors, original.tops[i], original.top_care});
+    check_composition(functions[i], {original.status, original.bound, original.free, original.divisors, original.tops[i], original.top_care});
   }
 }
 

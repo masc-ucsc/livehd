@@ -41,19 +41,13 @@ const char* defiRegion_name(const ::defiRegion* obj) { return ((const LefDefPars
 
 int defiRegion_numProps(const ::defiRegion* obj) { return ((LefDefParser::defiRegion*)obj)->numProps(); }
 
-const char* defiRegion_propName(const ::defiRegion* obj, int index) {
-  return ((const LefDefParser::defiRegion*)obj)->propName(index);
-}
+const char* defiRegion_propName(const ::defiRegion* obj, int index) { return ((const LefDefParser::defiRegion*)obj)->propName(index); }
 
-const char* defiRegion_propValue(const ::defiRegion* obj, int index) {
-  return ((const LefDefParser::defiRegion*)obj)->propValue(index);
-}
+const char* defiRegion_propValue(const ::defiRegion* obj, int index) { return ((const LefDefParser::defiRegion*)obj)->propValue(index); }
 
 double defiRegion_propNumber(const ::defiRegion* obj, int index) { return ((LefDefParser::defiRegion*)obj)->propNumber(index); }
 
-const char defiRegion_propType(const ::defiRegion* obj, int index) {
-  return ((const LefDefParser::defiRegion*)obj)->propType(index);
-}
+const char defiRegion_propType(const ::defiRegion* obj, int index) { return ((const LefDefParser::defiRegion*)obj)->propType(index); }
 
 int defiRegion_propIsNumber(const ::defiRegion* obj, int index) { return ((LefDefParser::defiRegion*)obj)->propIsNumber(index); }
 

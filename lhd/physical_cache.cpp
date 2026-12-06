@@ -26,7 +26,7 @@ std::string physical_file_digest(const fs::path& path) {
   if (!input) {
     throw std::runtime_error("cannot read physical cache input: " + path.string());
   }
-  llvm::SHA256            hash;
+  llvm::SHA256 hash;
   std::array<char, 65536> bytes;
   while (input.read(bytes.data(), bytes.size()) || input.gcount() > 0) {
     hash.update(llvm::StringRef(bytes.data(), input.gcount()));
@@ -119,10 +119,7 @@ void copy_tree(const fs::path& source, const fs::path& destination) {
 }  // namespace
 
 Physical_cache::Physical_cache(fs::path directory, fs::path compiled, std::string descriptor, std::vector<std::string> dependencies)
-    : directory_(std::move(directory))
-    , compiled_(std::move(compiled))
-    , descriptor_(std::move(descriptor))
-    , dependencies_(std::move(dependencies)) {}
+    : directory_(std::move(directory)), compiled_(std::move(compiled)), descriptor_(std::move(descriptor)), dependencies_(std::move(dependencies)) {}
 
 bool Physical_cache::restore(const fs::path& net, const fs::path& place, const fs::path& route) {
   reason_ = "no completed generation";
@@ -131,14 +128,13 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place, const f
     if (!input) {
       return false;
     }
-    const std::string   text{std::istreambuf_iterator<char>(input), {}};
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
     rapidjson::Document manifest;
     manifest.Parse(text.c_str());
     reason_ = "incompatible or incomplete generation";
-    if (manifest.HasParseError() || !manifest.IsObject() || !manifest.HasMember("schema") || !manifest["schema"].IsInt()
-        || manifest["schema"].GetInt() != 1 || !manifest.HasMember("descriptor") || !manifest["descriptor"].IsString()
-        || manifest["descriptor"].GetString() != descriptor_ || !manifest.HasMember("compiled")
-        || !manifest.HasMember("dependencies") || !manifest.HasMember("artifacts")) {
+    if (manifest.HasParseError() || !manifest.IsObject() || !manifest.HasMember("schema") || !manifest["schema"].IsInt() || manifest["schema"].GetInt() != 1
+        || !manifest.HasMember("descriptor") || !manifest["descriptor"].IsString() || manifest["descriptor"].GetString() != descriptor_
+        || !manifest.HasMember("compiled") || !manifest.HasMember("dependencies") || !manifest.HasMember("artifacts")) {
       return false;
     }
     reason_ = "compiled design changed";
@@ -149,7 +145,7 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place, const f
     if (!matches(manifest["dependencies"], dependencies(dependencies_))) {
       return false;
     }
-    reason_              = "damaged physical generation";
+    reason_ = "damaged physical generation";
     const auto artifacts = directory_ / "artifacts";
     if (!matches(manifest["artifacts"], inventory(artifacts)) || !fs::is_regular_file(artifacts / "net/library.txt")
         || !fs::is_regular_file(artifacts / "place/out.def") || !fs::is_regular_file(artifacts / "place/qor.json")
@@ -192,21 +188,20 @@ fs::path Physical_cache::placement_hint(fs::path* clock_report) const {
     if (!input) {
       return {};
     }
-    const std::string   text{std::istreambuf_iterator<char>(input), {}};
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
     rapidjson::Document manifest;
     manifest.Parse(text.c_str());
-    if (manifest.HasParseError() || !manifest.IsObject() || !manifest.HasMember("schema") || !manifest["schema"].IsInt()
-        || manifest["schema"].GetInt() != 1 || !manifest.HasMember("descriptor") || !manifest["descriptor"].IsString()
-        || manifest["descriptor"].GetString() != descriptor_ || !manifest.HasMember("dependencies")
-        || !matches(manifest["dependencies"], dependencies(dependencies_)) || !manifest.HasMember("artifacts")
+    if (manifest.HasParseError() || !manifest.IsObject() || !manifest.HasMember("schema") || !manifest["schema"].IsInt() || manifest["schema"].GetInt() != 1
+        || !manifest.HasMember("descriptor") || !manifest["descriptor"].IsString() || manifest["descriptor"].GetString() != descriptor_
+        || !manifest.HasMember("dependencies") || !matches(manifest["dependencies"], dependencies(dependencies_)) || !manifest.HasMember("artifacts")
         || !manifest["artifacts"].IsObject()) {
       return {};
     }
     const auto verified = [&](const char* artifact) -> fs::path {
       const auto found = manifest["artifacts"].FindMember(artifact);
-      const auto path  = directory_ / "artifacts" / artifact;
-      if (found == manifest["artifacts"].MemberEnd() || !found->value.IsString() || fs::is_symlink(path)
-          || !fs::is_regular_file(path) || physical_file_digest(path) != found->value.GetString()) {
+      const auto path = directory_ / "artifacts" / artifact;
+      if (found == manifest["artifacts"].MemberEnd() || !found->value.IsString() || fs::is_symlink(path) || !fs::is_regular_file(path)
+          || physical_file_digest(path) != found->value.GetString()) {
         return {};
       }
       return path;
@@ -242,8 +237,7 @@ void Physical_cache::publish(const fs::path& net, const fs::path& place, const f
   copy_tree(net, pending / "artifacts/net");
   if (!route.empty()) {
     fs::create_directories(pending / "artifacts/route");
-    for (const auto* file :
-         {"routed.def", "feedback.tsv", "findings.tsv", "stats.json", "worst_path.txt", "worst_path_timing.tsv", "rc_fallback.tsv"}) {
+    for (const auto* file : {"routed.def", "feedback.tsv", "findings.tsv", "stats.json", "worst_path.txt", "worst_path_timing.tsv", "rc_fallback.tsv"}) {
       const std::string_view name(file);
       if ((name == "worst_path.txt" || name == "worst_path_timing.tsv" || name == "rc_fallback.tsv") && !fs::is_regular_file(route / file)) {
         continue;
@@ -261,7 +255,7 @@ void Physical_cache::publish(const fs::path& net, const fs::path& place, const f
   if (!artifacts.contains("net/library.txt") || !artifacts.contains("place/out.def") || !artifacts.contains("place/qor.json")) {
     throw std::runtime_error("incomplete final physical state");
   }
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   writer.StartObject();
   writer.Key("schema");

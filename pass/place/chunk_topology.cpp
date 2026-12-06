@@ -1,11 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "fnv1a.hpp"
 #include "chunk_topology.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <tuple>
+
+#include "fnv1a.hpp"
 namespace livehd::placement {
 namespace {
 void check(bool ok, const std::string& why) {
@@ -20,7 +21,7 @@ std::string name(const rapidjson::Value& v) {
 }  // namespace
 std::vector<Home_edit> read_home_edits(const metadata::Bundle* input, const std::string& design) {
   std::vector<Home_edit> out;
-  bool                   seen = false;
+  bool seen = false;
   if (!input) {
     return out;
   }
@@ -30,16 +31,14 @@ std::vector<Home_edit> read_home_edits(const metadata::Bundle* input, const std:
       check(!seen && ops.IsArray(), "expected one ordered topology array");
       seen = true;
       for (const auto& op : ops.GetArray()) {
-        check(op.IsObject() && int(op.HasMember("split")) + op.HasMember("fuse") + op.HasMember("transfer") == 1,
-              "choose split, fuse or transfer");
+        check(op.IsObject() && int(op.HasMember("split")) + op.HasMember("fuse") + op.HasMember("transfer") == 1, "choose split, fuse or transfer");
         Home_edit e;
         e.kind = op.HasMember("split") ? Home_edit::split : op.HasMember("transfer") ? Home_edit::transfer : Home_edit::fuse;
         if (e.kind != Home_edit::fuse) {
           const bool split = e.kind == Home_edit::split;
-          check(
-              op.HasMember(split ? "new_id" : "to") && op.HasMember("members") && op["members"].IsArray() && !op["members"].Empty(),
-              "select members and a destination");
-          e.first  = name(op[split ? "split" : "transfer"]);
+          check(op.HasMember(split ? "new_id" : "to") && op.HasMember("members") && op["members"].IsArray() && !op["members"].Empty(),
+                "select members and a destination");
+          e.first = name(op[split ? "split" : "transfer"]);
           e.second = name(op[split ? "new_id" : "to"]);
           for (const auto& m : op["members"].GetArray()) {
             check(m.IsObject() && m.HasMember("id") && m.HasMember("macro") && m["macro"].IsBool(), "a member needs id and macro");
@@ -48,15 +47,14 @@ std::vector<Home_edit> read_home_edits(const metadata::Bundle* input, const std:
         } else {
           auto& pair = op["fuse"];
           check(pair.IsArray() && pair.Size() == 2, "fuse needs two physical chunk IDs");
-          e.first  = name(pair[0]);
+          e.first = name(pair[0]);
           e.second = name(pair[1]);
         }
         if (op.HasMember("before")) {
           const auto& rows = op["before"];
           check(rows.IsArray() && !rows.Empty(), "before needs a physical frame");
           for (const auto& row : rows.GetArray()) {
-            check(row.IsObject() && row.HasMember("id") && row.HasMember("box_dbu") && row["box_dbu"].IsArray()
-                      && row["box_dbu"].Size() == 4,
+            check(row.IsObject() && row.HasMember("id") && row.HasMember("box_dbu") && row["box_dbu"].IsArray() && row["box_dbu"].Size() == 4,
                   "invalid before rectangle");
             Chunk_box box;
             for (unsigned k = 0; k < 4; ++k) {
@@ -74,8 +72,8 @@ std::vector<Home_edit> read_home_edits(const metadata::Bundle* input, const std:
   }
   return out;
 }
-Home_history repartition(std::vector<Fp_chunk>& chunks, const std::vector<Home_edit>& edits,
-                         const std::vector<Chunk_object>& objects, Chunk_box core, std::array<double, 2> pitch) {
+Home_history repartition(std::vector<Fp_chunk>& chunks, const std::vector<Home_edit>& edits, const std::vector<Chunk_object>& objects, Chunk_box core,
+                         std::array<double, 2> pitch) {
   Home_history history;
   if (edits.empty()) {
     return history;
@@ -91,10 +89,10 @@ Home_history repartition(std::vector<Fp_chunk>& chunks, const std::vector<Home_e
     std::sort(ids.begin(), ids.end());
     if (auto it = original.find(ids); it != original.end()) {
       c.partition = it->second.first;
-      c.objects   = it->second.second;
+      c.objects = it->second.second;
       return;
     }
-    const auto&              first = objects[ids.front()];
+    const auto& first = objects[ids.front()];
     std::vector<std::string> roles;
     for (int i : ids) {
       const auto& o = objects[i];
@@ -114,15 +112,13 @@ Home_history repartition(std::vector<Fp_chunk>& chunks, const std::vector<Home_e
     c.partition = "@cut:" + std::to_string(first.module.size()) + ":" + first.module + ":" + std::to_string(h);
   };
   for (const auto& e : edits) {
-    auto index = [&](const std::string& name) {
-      return std::find_if(chunks.begin(), chunks.end(), [&](const auto& c) { return c.id == name; });
-    };
+    auto index = [&](const std::string& name) { return std::find_if(chunks.begin(), chunks.end(), [&](const auto& c) { return c.id == name; }); };
     auto a = index(e.first), b = index(e.second);
     check(a != chunks.end(), "unknown source " + e.first);
     if (&e == &edits.back() && !e.before.empty()) {
       check(e.before.size() == chunks.size(), "before frame must cover every current home");
       std::vector<std::tuple<double, bool, double, double>> events;
-      double                                                area = 0;
+      double area = 0;
       for (const auto& c : chunks) {
         check(e.before.contains(c.id), "missing before rectangle for " + c.id);
         auto box = e.before.at(c.id);
@@ -144,8 +140,7 @@ Home_history repartition(std::vector<Fp_chunk>& chunks, const std::vector<Home_e
           continue;
         }
         auto it = active.lower_bound(lo);
-        check((it == active.end() || it->first >= hi) && (it == active.begin() || std::prev(it)->second <= lo),
-              "overlapping before rectangles");
+        check((it == active.end() || it->first >= hi) && (it == active.begin() || std::prev(it)->second <= lo), "overlapping before rectangles");
         active.emplace(lo, hi);
       }
       check(std::abs(area - (core[2] - core[0]) * (core[3] - core[1])) <= 1e-12 * area, "before frame leaves uncovered area");
@@ -180,9 +175,8 @@ Home_history repartition(std::vector<Fp_chunk>& chunks, const std::vector<Home_e
       check(b != chunks.end(), "unknown fusion peer " + e.second);
       history[b->partition].insert(b->id);
       a->objects.insert(a->objects.end(), b->objects.begin(), b->objects.end());
-      std::sort(a->objects.begin(), a->objects.end(), [&](int i, int j) {
-        return std::tie(objects[i].macro, objects[i].id) < std::tie(objects[j].macro, objects[j].id);
-      });
+      std::sort(a->objects.begin(), a->objects.end(),
+                [&](int i, int j) { return std::tie(objects[i].macro, objects[i].id) < std::tie(objects[j].macro, objects[j].id); });
       classify(*a);
       chunks.erase(b);
     }

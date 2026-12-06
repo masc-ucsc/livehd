@@ -50,7 +50,7 @@ namespace {
 // direction for rule C (it can only fail to fire, never fire spuriously).
 template <typename Pin>
 struct Phase_t {
-  Pin  net;
+  Pin net;
   bool inverted = false;
 };
 using Phase = Phase_t<hhds::Pin_class>;
@@ -78,7 +78,7 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
     if (gu::is_graph_input_pin(ph.net) || ph.net.is_const()) {
       break;
     }
-    auto n  = ph.net.get_master_node();
+    auto n = ph.net.get_master_node();
     auto op = gu::type_op_of(n);
 
     if (op == Ntype_op::Mux) {
@@ -104,7 +104,7 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
         continue;
       }
       if (!const_is(arm0, 0) && const_is(arm1, 0)) {
-        ph.net      = sel;  // cond ? 0 : nonzero -> inverted
+        ph.net = sel;  // cond ? 0 : nonzero -> inverted
         ph.inverted = !ph.inverted;
         continue;
       }
@@ -137,7 +137,7 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
       }
       if (const_is(cst, 0)) {
         ph.inverted = !ph.inverted;
-        ph.net      = val;
+        ph.net = val;
         continue;
       }
       if (const_is(cst, 1)) {
@@ -151,7 +151,7 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
       // Named wires and emitted Verilog width adjustments can leave an Or
       // buffer between an inversion and its latch/clock. Only one live
       // operand plus zero constants is an identity; a real OR gate stays opaque.
-      Pin  live;
+      Pin live;
       bool identity = true;
       for (const auto& in : gu::inp_sink_drivers(n)) {
         if (const_is(in.driver, 0)) {
@@ -203,7 +203,7 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
       }
       if (const_is(cst, 1)) {
         ph.inverted = !ph.inverted;
-        ph.net      = val;
+        ph.net = val;
         continue;
       }
       if (const_is(cst, 0)) {
@@ -223,7 +223,7 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
         break;
       }
       ph.inverted = !ph.inverted;
-      ph.net      = a;
+      ph.net = a;
       continue;
     }
 
@@ -234,9 +234,9 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
       // the value and leave the parity alone. Deliberately narrow: an `And`
       // whose operands are BOTH real signals is an ICG cone (`clk & en`), and
       // treating that as an identity would silently drop the enable.
-      Pin  val;
+      Pin val;
       bool masked = false;
-      int  cnt    = 0;
+      int cnt = 0;
       for (const auto& in : gu::inp_sink_drivers(n)) {
         ++cnt;
         if (const_is(in.driver, 1) || const_is(in.driver, -1)) {
@@ -326,7 +326,7 @@ Phase_t<Pin> resolve_phase(Pin p, bool stop_at_clock_cell = false) {
 // flips the transparent level and therefore the phase.
 Phase latch_phase(const hhds::Node_class& n) {
   Phase ph = resolve_phase(gu::get_driver_of_sink_name(n, "enable"));
-  auto  pc = gu::get_driver_of_sink_name(n, "posclk");
+  auto pc = gu::get_driver_of_sink_name(n, "posclk");
   if (pc.is_known_false()) {
     ph.inverted = !ph.inverted;
   }
@@ -346,15 +346,15 @@ Phase latch_phase(const hhds::Node_class& n) {
 // contributes nothing. Rule C passes the destination latch's window root there
 // -- see its use below for why a path through that one pin cannot carry
 // anything into the value the latch passes while it is open.
-void comb_reach(const hhds::Pin_class& start, const hhds::Node_class& hold_owner,
-                absl::flat_hash_set<hhds::Class_index>& hit_state, const hhds::Pin_class& cut = {}) {
+void comb_reach(const hhds::Pin_class& start, const hhds::Node_class& hold_owner, absl::flat_hash_set<hhds::Class_index>& hit_state,
+                const hhds::Pin_class& cut = {}) {
   if (start.is_invalid()) {
     return;
   }
   absl::flat_hash_set<hhds::Class_index> seen;
-  std::vector<hhds::Pin_class>           work{start};
-  const bool                             has_owner = !hold_owner.is_invalid();
-  const auto                             owner_q   = has_owner ? hold_owner.get_driver_pin(0) : hhds::Pin_class{};
+  std::vector<hhds::Pin_class> work{start};
+  const bool has_owner = !hold_owner.is_invalid();
+  const auto owner_q = has_owner ? hold_owner.get_driver_pin(0) : hhds::Pin_class{};
   if (has_owner && !owner_q.is_invalid() && start.get_class_index() == owner_q.get_class_index()) {
     return;  // an unwritten latch holds its Q directly; no transparent update
   }
@@ -371,7 +371,7 @@ void comb_reach(const hhds::Pin_class& start, const hhds::Node_class& hold_owner
     if (!seen.insert(p.get_class_index()).second) {
       continue;
     }
-    auto n  = p.get_master_node();
+    auto n = p.get_master_node();
     auto op = gu::type_op_of(n);
     if (gu::is_type_register(n)) {
       hit_state.insert(n.get_class_index());
@@ -385,10 +385,8 @@ void comb_reach(const hhds::Pin_class& start, const hhds::Node_class& hold_owner
       auto drv = sink.get_driver_pin();
       // The hold-mux exemption applies to data arms of either mux encoding.
       const auto pid = sink.get_port_id();
-      const bool data_arm
-          = (op == Ntype_op::Mux && pid != 0) || (op == Ntype_op::Hotmux && !gu::is_hotmux_control(pid, control_end));
-      if (has_owner && data_arm && !owner_q.is_invalid() && !drv.is_invalid()
-          && drv.get_class_index() == owner_q.get_class_index()) {
+      const bool data_arm = (op == Ntype_op::Mux && pid != 0) || (op == Ntype_op::Hotmux && !gu::is_hotmux_control(pid, control_end));
+      if (has_owner && data_arm && !owner_q.is_invalid() && !drv.is_invalid() && drv.get_class_index() == owner_q.get_class_index()) {
         continue;
       }
       work.push_back(drv);
@@ -419,8 +417,7 @@ bool Design_clocks::name_looks_like_clock(std::string_view name) {
   // transparent-LOW latch (commits on the RISE, slot 0) into the LAST slot.
   // Hence the blocklist: a name that also carries an enable/gate word is a
   // gated or qualified signal, not the clock itself.
-  static constexpr std::string_view kNotClock[]
-      = {"en", "enable", "gate", "gated", "sel", "valid", "vld", "req", "ack", "data", "d", "q"};
+  static constexpr std::string_view kNotClock[] = {"en", "enable", "gate", "gated", "sel", "valid", "vld", "req", "ack", "data", "d", "q"};
 
   std::string lower;
   lower.reserve(name.size());
@@ -444,18 +441,18 @@ bool Design_clocks::name_looks_like_clock(std::string_view name) {
     return false;
   };
 
-  bool   saw_clock = false;
-  size_t pos       = 0;
+  bool saw_clock = false;
+  size_t pos = 0;
   while (pos <= lower.size()) {
     const size_t end = std::min(lower.find('_', pos), lower.size());
-    const auto   tok = std::string_view{lower}.substr(pos, end - pos);
+    const auto tok = std::string_view{lower}.substr(pos, end - pos);
     for (auto bad : kNotClock) {
       if (tok == bad) {
         return false;
       }
     }
     saw_clock = saw_clock || tok_is_clock(tok);
-    pos       = end + 1;
+    pos = end + 1;
   }
   return saw_clock;
 }
@@ -523,14 +520,14 @@ Design_clocks::Design_clocks(hhds::Graph* g, bool hier, const ankerl::unordered_
     // A domain may have no ungated flop to identify its primary clock. In a
     // latch-based gate one operand also opens/closes the latch producing the
     // other operand. This identifies the clock even after DEF port renaming.
-    const auto gate    = root.get_master_node();
+    const auto gate = root.get_master_node();
     const auto gate_op = gu::type_op_of(gate);
     if (gate_op != Ntype_op::And && gate_op != Ntype_op::Or) {
       return;
     }
     using Pin = std::decay_t<decltype(root)>;
     std::array<Pin, 2> operands;
-    size_t             count = 0;
+    size_t count = 0;
     for (const auto& edge : gu::inp_sink_drivers(gate)) {
       if (count == operands.size()) {
         return;
@@ -542,11 +539,10 @@ Design_clocks::Design_clocks(hhds::Graph* g, bool hier, const ankerl::unordered_
     }
     for (size_t i = 0; i < operands.size(); ++i) {
       const auto clock = resolve_phase(operands[i], true);
-      const auto held  = resolve_phase(operands[1 - i], true);
+      const auto held = resolve_phase(operands[1 - i], true);
       if (clock.net.is_invalid() || !gu::is_graph_input_pin(clock.net)
-          || gu::bits_of(clock.net, *clock.net.get_graph()->get_io(), gu::pin_name_of(clock.net)) != 1 || held.net.is_invalid()
-          || held.net.is_const() || gu::is_graph_input_pin(held.net)
-          || gu::type_op_of(held.net.get_master_node()) != Ntype_op::Latch) {
+          || gu::bits_of(clock.net, *clock.net.get_graph()->get_io(), gu::pin_name_of(clock.net)) != 1 || held.net.is_invalid() || held.net.is_const()
+          || gu::is_graph_input_pin(held.net) || gu::type_op_of(held.net.get_master_node()) != Ntype_op::Latch) {
         continue;
       }
       const auto window = resolve_phase(sink_driver_hier(held.net.get_master_node(), "enable"), true);
@@ -676,33 +672,33 @@ std::string Commit_class::net_key() const {
 // CLOCK as data (`we & (clk ? 0 : en)` on a memory write enable).
 template <typename Pin>
 struct Mux_arms {
-  bool ok        = false;  // exactly two arms, each with exactly one driver
+  bool ok = false;  // exactly two arms, each with exactly one driver
   bool has_q_arm = false;
-  int  n_arms    = 0;
-  int  x_index   = -1;  // -1 none, -2 ambiguous; else 0 = sel-FALSE arm, 1 = sel-TRUE
-  Pin  sel;
-  Pin  x_drv;
-  Pin  other;
+  int n_arms = 0;
+  int x_index = -1;  // -1 none, -2 ambiguous; else 0 = sel-FALSE arm, 1 = sel-TRUE
+  Pin sel;
+  Pin x_drv;
+  Pin other;
   // BOTH arms known constants (`Ror(clk) ? 0 : 1`: a latch whose input is a
   // tied constant, under setundef=zero). Constness cannot say which is the
   // hold arm; the window phase can -- see hold_arm_of.
   bool both_known = false;
-  Pin  arm[2];
+  Pin arm[2];
 };
 
 template <typename Node, typename Pin>
 [[nodiscard]] Mux_arms<Pin> classify_mux_arms(const Node& mux, const Pin& q) {
   Mux_arms<Pin> r;
-  int           n_sel_drv = 0;
-  int           n_known   = 0;  // arms driven by a KNOWN constant
-  int           n_value   = 0;  // arms driven by anything else (not Q, not X)
-  int           k_index   = -1;
-  Pin           k_drv;
-  Pin           v_drv;
+  int n_sel_drv = 0;
+  int n_known = 0;  // arms driven by a KNOWN constant
+  int n_value = 0;  // arms driven by anything else (not Q, not X)
+  int k_index = -1;
+  Pin k_drv;
+  Pin v_drv;
   for (auto sink : mux.inp_sorted_pins()) {  // read-only walk
     const auto pid = static_cast<int>(sink.get_port_id());
-    int        n_drv = 0;
-    Pin        only;
+    int n_drv = 0;
+    Pin only;
     for (auto driver : sink.get_driver_pins()) {
       ++n_drv;
       if (n_drv == 1) {
@@ -710,7 +706,7 @@ template <typename Node, typename Pin>
       }
     }
     if (pid == 0) {
-      r.sel     = only;
+      r.sel = only;
       n_sel_drv = n_drv;
       continue;
     }
@@ -728,13 +724,13 @@ template <typename Node, typename Pin>
     }
     if (only.is_const() && gu::const_of(only).has_unknowns()) {
       r.x_index = (r.x_index == -1) ? (pid - 1) : -2;  // pid1 -> 0, pid2 -> 1
-      r.x_drv   = only;
+      r.x_drv = only;
       continue;
     }
     if (only.is_const()) {
       ++n_known;
       k_index = pid - 1;
-      k_drv   = only;
+      k_drv = only;
     } else {
       ++n_value;
       v_drv = only;
@@ -748,8 +744,8 @@ template <typename Node, typename Pin>
   // NO Q arm, so every shape the X/Q logic already decides is untouched.
   if (r.ok && r.x_index == -1 && !r.has_q_arm && n_known == 1 && n_value == 1) {
     r.x_index = k_index;
-    r.x_drv   = k_drv;
-    r.other   = v_drv;
+    r.x_drv = k_drv;
+    r.other = v_drv;
   }
   r.both_known = r.ok && r.x_index == -1 && !r.has_q_arm && n_known == 2 && !r.arm[0].is_invalid() && !r.arm[1].is_invalid();
   return r;
@@ -768,11 +764,11 @@ template <typename Node, typename Pin>
   }
   // The window's OPEN level, in the root's terms, with the active-low flavour
   // folded in exactly as latch_window_at does.
-  const bool active_low   = sink_driver_hier(latch, "posclk").is_known_false();
-  const bool open_level   = active_low ? wr.inverted : !wr.inverted;
+  const bool active_low = sink_driver_hier(latch, "posclk").is_known_false();
+  const bool open_level = active_low ? wr.inverted : !wr.inverted;
   const bool closed_level = !open_level;
   // `sel` is 1 at root level L iff (L != sr.inverted).
-  const int  sel_at_close = (closed_level != sr.inverted) ? 1 : 0;
+  const int sel_at_close = (closed_level != sr.inverted) ? 1 : 0;
   return x_index == sel_at_close;
 }
 
@@ -803,7 +799,7 @@ hhds::Pin_class replicated_bit(const hhds::Pin_class& p) {
   if (p.is_invalid() || p.is_const() || gu::type_op_of(p.get_master_node()) != Ntype_op::Sext) {
     return {};
   }
-  const auto n   = p.get_master_node();
+  const auto n = p.get_master_node();
   const auto pos = gu::get_driver_of_sink_name(n, "b");
   if (!pos.is_const() || !gu::const_of(pos).is_just_i64() || gu::const_of(pos).to_just_i64() != 1) {
     return {};
@@ -848,9 +844,9 @@ hhds::Pin_class open_mask_data(const hhds::Node_class& latch, const hhds::Node_c
 // caller keeps din (today's answer). Fail closed.
 struct Open_bit {
   enum Kind : uint8_t { Zero, One, Ref, Unknown };
-  Kind               kind = Unknown;
-  hhds::Pin_class    pin;      // Ref: the pin
-  int                idx = 0;  // Ref: its bit
+  Kind kind = Unknown;
+  hhds::Pin_class pin;  // Ref: the pin
+  int idx = 0;          // Ref: its bit
   [[nodiscard]] bool same(const Open_bit& o) const { return kind == o.kind && (kind != Ref || (pin == o.pin && idx == o.idx)); }
 };
 using Open_bits = std::vector<Open_bit>;
@@ -939,10 +935,10 @@ public:
     if (--budget_ < 0) {
       return true;
     }
-    dep_[key]     = false;  // a combinational cycle reads as independent; budget still bounds it
-    const auto n  = p.get_master_node();
+    dep_[key] = false;  // a combinational cycle reads as independent; budget still bounds it
+    const auto n = p.get_master_node();
     const auto op = gu::type_op_of(n);
-    bool       d  = false;
+    bool d = false;
     if (op != Ntype_op::Flop && op != Ntype_op::Fflop && op != Ntype_op::Latch) {
       for (auto sink : n.inp_sorted_pins()) {  // read-only walk
         for (const auto& drv : sink.get_driver_pins()) {
@@ -970,7 +966,7 @@ public:
     }
     if (p.is_const()) {
       const auto& c = gu::const_of(p);
-      Open_bits   v(static_cast<size_t>(width));
+      Open_bits v(static_cast<size_t>(width));
       for (int i = 0; i < width; ++i) {
         if (!c.unknown_bit_test(i)) {
           v[static_cast<size_t>(i)] = {c.bit_test(i) ? Open_bit::One : Open_bit::Zero, {}, 0};
@@ -978,7 +974,7 @@ public:
       }
       return v;
     }
-    const int  own       = gu::bits_of(p);
+    const int own = gu::bits_of(p);
     const bool is_signed = !gu::is_unsign(p);
     if (own <= 0) {
       return Open_bits(static_cast<size_t>(width));
@@ -1004,7 +1000,7 @@ public:
     if (--budget_ < 0) {
       return Open_bits(static_cast<size_t>(width));
     }
-    auto v     = node_value(p, own);
+    auto v = node_value(p, own);
     memo_[key] = v;
     return open_ext(std::move(v), is_signed, width);
   }
@@ -1013,8 +1009,8 @@ private:
   // The value of the node driving `p`, at its own width `w`. Only nodes on a
   // path to the root get here.
   Open_bits node_value(const hhds::Pin_class& p, int w) {
-    Open_bits  unknown(static_cast<size_t>(w));
-    const auto n  = p.get_master_node();
+    Open_bits unknown(static_cast<size_t>(w));
+    const auto n = p.get_master_node();
     const auto op = gu::type_op_of(n);
     if (p.get_port_id() != 0) {
       return unknown;
@@ -1035,7 +1031,7 @@ private:
     };
     switch (op) {
       case Ntype_op::And:
-      case Ntype_op::Or:
+      case Ntype_op::Or :
       case Ntype_op::Xor: {
         if (ops.empty()) {
           return unknown;
@@ -1044,9 +1040,9 @@ private:
         for (size_t k = 1; k < ops.size(); ++k) {
           const auto o = eval(ops[k], w);
           for (int i = 0; i < w; ++i) {
-            auto&       b = v[static_cast<size_t>(i)];
+            auto& b = v[static_cast<size_t>(i)];
             const auto& c = o[static_cast<size_t>(i)];
-            b             = op == Ntype_op::And ? open_and(b, c) : op == Ntype_op::Or ? open_or(b, c) : open_xor(b, c);
+            b = op == Ntype_op::And ? open_and(b, c) : op == Ntype_op::Or ? open_or(b, c) : open_xor(b, c);
           }
         }
         return v;
@@ -1065,7 +1061,7 @@ private:
         if (ops.size() < 2) {
           return unknown;
         }
-        const int  sw  = gu::bits_of(ops[0]);
+        const int sw = gu::bits_of(ops[0]);
         const auto sel = eval(ops[0], sw > 0 ? std::min(sw, 30) : 0);
         if (sw <= 0 || sw > 30) {
           return unknown;
@@ -1090,7 +1086,7 @@ private:
           return unknown;
         }
         const auto a = eval(ops[0], w);
-        Open_bits  v(static_cast<size_t>(w), Open_bit{Open_bit::Zero, {}, 0});
+        Open_bits v(static_cast<size_t>(w), Open_bit{Open_bit::Zero, {}, 0});
         for (int i = *k; i < w; ++i) {
           v[static_cast<size_t>(i)] = a[static_cast<size_t>(i - *k)];
         }
@@ -1109,7 +1105,7 @@ private:
         // operand's own bits and replicate bit pos-1; pos 0 is 0, and a pos past
         // the operand zero-extends it.
         const auto pos = const_amount(1);
-        const int  aw  = gu::bits_of(ops.empty() ? hhds::Pin_class{} : ops[0]);
+        const int aw = gu::bits_of(ops.empty() ? hhds::Pin_class{} : ops[0]);
         if (!pos || aw <= 0) {
           return unknown;
         }
@@ -1133,7 +1129,7 @@ private:
           return unknown;
         }
         const auto a = eval(ops[0], rng->second);
-        Open_bits  v(static_cast<size_t>(w), Open_bit{Open_bit::Zero, {}, 0});
+        Open_bits v(static_cast<size_t>(w), Open_bit{Open_bit::Zero, {}, 0});
         for (int i = 0; i < w && rng->first + i < rng->second; ++i) {
           v[static_cast<size_t>(i)] = a[static_cast<size_t>(rng->first + i)];
         }
@@ -1148,9 +1144,9 @@ private:
         for (const auto& o : ops) {
           cw = std::max(cw, o.is_const() ? 64 : gu::bits_of(o));
         }
-        cw               += 1;  // room for a sign bit, so signed and unsigned operands compare as integers
-        const auto first  = eval(ops[0], cw);
-        bool       equal  = true;
+        cw += 1;  // room for a sign bit, so signed and unsigned operands compare as integers
+        const auto first = eval(ops[0], cw);
+        bool equal = true;
         for (size_t k = 0; k < ops.size(); ++k) {
           const auto o = eval(ops[k], cw);
           for (int i = 0; i < cw; ++i) {
@@ -1186,10 +1182,10 @@ private:
     }
   }
 
-  hhds::Pin_class                               root_;
-  bool                                          open_level_;
-  int                                           budget_ = 20000;
-  absl::flat_hash_map<hhds::Class_index, bool>  dep_;
+  hhds::Pin_class root_;
+  bool open_level_;
+  int budget_ = 20000;
+  absl::flat_hash_map<hhds::Class_index, bool> dep_;
   std::map<std::pair<uint64_t, int>, Open_bits> memo_;
 };
 
@@ -1217,7 +1213,7 @@ hhds::Pin_class open_value_by_evaluation(const hhds::Node_class& n, const hhds::
   // in exactly as x_arm_is_the_hold_arm does.
   const bool active_low = sink_driver_hier(n, "posclk").is_known_false();
   const bool open_level = active_low ? wr.inverted : !wr.inverted;
-  Open_eval  ev(wr.net, open_level);
+  Open_eval ev(wr.net, open_level);
   if (!ev.depends(din)) {
     return {};  // din does not read the window: it is already the through-value
   }
@@ -1247,7 +1243,7 @@ hhds::Pin_class latch_transparent_arm(const hhds::Node_class& n) {
   if (gu::type_op_of(n) != Ntype_op::Latch) {
     return {};
   }
-  auto q   = n.get_driver_pin(0);
+  auto q = n.get_driver_pin(0);
   auto din = gu::get_driver_of_sink_name(n, "din");
   if (q.is_invalid() || din.is_invalid()) {
     return {};
@@ -1320,7 +1316,7 @@ hhds::Pin_class latch_transparent_arm(const hhds::Node_class& n) {
       // phase's; a don't-care reached while the latch is OPEN is a value the
       // latch really passes, and a mapped netlist is full of ordinary
       // don't-care muxes that must keep their semantics.
-      const auto            arms  = classify_mux_arms(mux, q);
+      const auto arms = classify_mux_arms(mux, q);
       const hhds::Pin_class other = open_arm_of(n, arms);
       if (arms.has_q_arm || !other.is_invalid()) {
         // When the mux was reached THROUGH wrappers, the arm replaces a 1-bit
@@ -1351,13 +1347,13 @@ std::optional<Latch_hold_path> latch_hold_path(const hhds::Node_class& n) {
   if (gu::type_op_of(n) != Ntype_op::Latch) {
     return std::nullopt;
   }
-  const auto q   = n.get_driver_pin(0);
+  const auto q = n.get_driver_pin(0);
   const auto din = gu::get_driver_of_sink_name(n, "din");
   if (q.is_invalid() || din.is_invalid()) {
     return std::nullopt;
   }
   Latch_hold_path path;
-  auto            probe = din;
+  auto probe = din;
   for (int hop = 0; hop < 8; ++hop) {
     if (probe.is_invalid() || probe.is_const() || gu::is_graph_input_pin(probe)) {
       return std::nullopt;
@@ -1372,7 +1368,7 @@ std::optional<Latch_hold_path> latch_hold_path(const hhds::Node_class& n) {
       if (value.is_invalid()) {
         return std::nullopt;
       }
-      path.value   = value;
+      path.value = value;
       path.mux_out = probe;
       return path;
     }
@@ -1404,9 +1400,9 @@ std::optional<Latch_hold_path> latch_hold_path(const hhds::Node_class& n) {
 hhds::Pin_class rebuild_bit_select(hhds::Graph& g, const std::vector<hhds::Node_class>& chain, hhds::Pin_class bottom) {
   hhds::Pin_class below = bottom;
   for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-    const auto& orig  = *it;
-    auto        clone = gu::create_typed_node(g, gu::type_op_of(orig));
-    bool        value = true;  // ascending pid: the first sink is the value operand
+    const auto& orig = *it;
+    auto clone = gu::create_typed_node(g, gu::type_op_of(orig));
+    bool value = true;  // ascending pid: the first sink is the value operand
     // Wiring the cloned selector mutates this same graph body.
     for (auto sink : orig.inp_pins_snapshot()) {
       const auto pid = static_cast<int>(sink.get_port_id());
@@ -1416,7 +1412,7 @@ hhds::Pin_class rebuild_bit_select(hhds::Graph& g, const std::vector<hhds::Node_
       value = false;
     }
     const auto od = orig.get_driver_pin(0);
-    auto       cd = clone.create_driver_pin(0);
+    auto cd = clone.create_driver_pin(0);
     gu::set_bits(cd, gu::bits_of(od));
     if (gu::is_unsign(od)) {
       gu::set_unsign(cd);
@@ -1437,7 +1433,7 @@ std::optional<Two_arm_mux> two_arm_mux(const hhds::Pin_class& p) {
     return std::nullopt;
   }
   Two_arm_mux m;
-  int         n = 0;
+  int n = 0;
   for (const auto& in : gu::inp_sink_drivers(p.get_master_node())) {
     const auto pid = in.get_port_id();
     if (pid > 2) {
@@ -1483,9 +1479,9 @@ int lift_latch_level_resets(hhds::Graph* g) {
   }
   struct Lift {
     hhds::Node_class latch;
-    hhds::Pin_class  rst, gate, open_value;
-    bool             active_low = false;
-    Dlop             reset_value;
+    hhds::Pin_class rst, gate, open_value;
+    bool active_low = false;
+    Dlop reset_value;
     std::vector<hhds::Node_class> chain;
   };
   std::vector<Lift> lifts;
@@ -1518,8 +1514,8 @@ int lift_latch_level_resets(hhds::Graph* g) {
     // The DATA: a bit select of `Mux(rst, V, RV)` -- the SAME selector pin, RV a
     // known constant on the same (reset) arm.
     std::vector<hhds::Node_class> chain;
-    auto                          probe = gu::get_driver_of_sink_name(n, "din");
-    std::optional<Two_arm_mux>    dm;
+    auto probe = gu::get_driver_of_sink_name(n, "din");
+    std::optional<Two_arm_mux> dm;
     for (int hop = 0; hop < 8; ++hop) {
       if (probe.is_invalid() || probe.is_const() || gu::is_graph_input_pin(probe)) {
         break;
@@ -1550,13 +1546,13 @@ int lift_latch_level_resets(hhds::Graph* g) {
       continue;
     }
     const auto rv_pin = dm->arm[rst_arm];
-    const auto v_pin  = dm->arm[1 - rst_arm];
+    const auto v_pin = dm->arm[1 - rst_arm];
     if (!rv_pin.is_const() || gu::const_of(rv_pin).has_unknowns() || v_pin.is_invalid()) {
       continue;
     }
     // This bit's reset value: RV through the same bit select, folded exactly as
     // cprop folds the three wrappers.
-    Dlop rv   = gu::const_of(rv_pin);
+    Dlop rv = gu::const_of(rv_pin);
     bool fold = true;
     for (auto it = chain.rbegin(); it != chain.rend() && fold; ++it) {
       const auto op = gu::type_op_of(*it);
@@ -1604,7 +1600,7 @@ hhds::Occurrence_pin latch_transparent_arm(const hhds::Occurrence_node& n) {
   if (gu::type_op_of(n) != Ntype_op::Latch) {
     return {};
   }
-  auto q   = n.get_driver_pin(0);
+  auto q = n.get_driver_pin(0);
   auto din = gu::get_driver_of_sink_name(n, "din");
   if (q.is_invalid() || din.is_invalid()) {
     return {};
@@ -1658,7 +1654,7 @@ hhds::Occurrence_pin latch_transparent_arm(const hhds::Occurrence_node& n) {
       // and the same shared classifier. These two answer the same question and
       // had drifted apart once already, so neither the wrapper walk nor the
       // don't-care spelling lives in only one of them any more.
-      const auto                 arms  = classify_mux_arms(mux, q);
+      const auto arms = classify_mux_arms(mux, q);
       const hhds::Occurrence_pin other = open_arm_of(n, arms);
       if (arms.has_q_arm || !other.is_invalid()) {
         // Same width rule as the flat overload: when the mux was reached
@@ -1682,7 +1678,7 @@ namespace {
 // can only ever be told no by mistake, never yes.
 constexpr uint8_t kCan0 = 1;
 constexpr uint8_t kCan1 = 2;
-constexpr uint8_t kAny  = kCan0 | kCan1;
+constexpr uint8_t kAny = kCan0 | kCan1;
 
 uint8_t flip_vals(uint8_t v) { return static_cast<uint8_t>(((v & kCan0) != 0 ? kCan1 : 0) | ((v & kCan1) != 0 ? kCan0 : 0)); }
 
@@ -1720,8 +1716,8 @@ uint8_t values_with_root(const Pin& p, const Pin& root, bool level, int depth, c
   if (p.is_invalid() || depth > 24) {
     return kAny;
   }
-  const auto ph  = resolve_phase(p, /*stop_at_clock_cell=*/true);
-  auto       val = [&]() -> uint8_t {
+  const auto ph = resolve_phase(p, /*stop_at_clock_cell=*/true);
+  auto val = [&]() -> uint8_t {
     if (ph.net.is_invalid()) {
       return kAny;
     }
@@ -1746,12 +1742,12 @@ uint8_t values_with_root(const Pin& p, const Pin& root, bool level, int depth, c
     if (gu::is_graph_input_pin(ph.net)) {
       return kAny;
     }
-    const auto n  = ph.net.get_master_node();
+    const auto n = ph.net.get_master_node();
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::And || op == Ntype_op::Or) {
       const bool is_and = op == Ntype_op::And;
-      uint8_t    acc    = is_and ? kCan1 : kCan0;  // the operation's identity
-      int        n_ops  = 0;
+      uint8_t acc = is_and ? kCan1 : kCan0;  // the operation's identity
+      int n_ops = 0;
       for (const auto& in : gu::inp_sink_drivers(n)) {
         acc = is_and ? and_vals(acc, values_with_root(in.driver, root, level, depth + 1, assume))
                      : or_vals(acc, values_with_root(in.driver, root, level, depth + 1, assume));
@@ -1829,9 +1825,9 @@ uint8_t values_with_root(const Pin& p, const Pin& root, bool level, int depth, c
       // two-bit selector would come back "provably 1" while selector 3 yields
       // 0. Those forms return kAny instead of being analyzed; no out-of-range
       // reasoning is attempted here, so none has to be controlled for.
-      const auto       sel_pid = Ntype::get_sink_pid(Ntype_op::Mux, "s");
-      Pin              sel;
-      int              n_sel = 0;
+      const auto sel_pid = Ntype::get_sink_pid(Ntype_op::Mux, "s");
+      Pin sel;
+      int n_sel = 0;
       std::vector<Pin> arms;
       for (const auto& in : gu::inp_sink_drivers(n)) {
         if (in.sink.get_port_id() == sel_pid) {
@@ -1868,10 +1864,10 @@ uint8_t values_with_root(const Pin& p, const Pin& root, bool level, int depth, c
       if (!inv.is_invalid() && !inv.is_const()) {
         return kAny;
       }
-      const bool    invert = !inv.is_invalid() && !inv.is_known_false();
-      const auto    en     = sink_driver_hier(n, "en");
-      const uint8_t ev     = en.is_invalid() ? kCan1 : values_with_root(en, root, level, depth + 1, assume);
-      const uint8_t rv     = values_with_root(sink_driver_hier(n, "clk_ref"), root, level, depth + 1, assume);
+      const bool invert = !inv.is_invalid() && !inv.is_known_false();
+      const auto en = sink_driver_hier(n, "en");
+      const uint8_t ev = en.is_invalid() ? kCan1 : values_with_root(en, root, level, depth + 1, assume);
+      const uint8_t rv = values_with_root(sink_driver_hier(n, "clk_ref"), root, level, depth + 1, assume);
       return invert ? or_vals(rv, flip_vals(ev)) : and_vals(rv, ev);
     }
     return kAny;
@@ -1907,7 +1903,7 @@ bool gated_latch_masked_off_impl(const Node& latch) {
   if (en.is_invalid()) {
     return false;
   }
-  const auto cr        = resolve_phase(en, /*stop_at_clock_cell=*/true);
+  const auto cr = resolve_phase(en, /*stop_at_clock_cell=*/true);
   const bool active_lo = sink_driver_hier(latch, "posclk").is_known_false();
   if (cr.net.is_invalid() || cr.net.is_const() || gu::is_graph_input_pin(cr.net)) {
     return false;
@@ -1939,10 +1935,10 @@ bool gated_latch_masked_off_impl(const Node& latch) {
   if (!is_gate(g)) {
     return false;  // the window is not `!G` (or `!G & rest`) for an internal gate net G
   }
-  const Pin  q        = latch.get_driver_pin(0);
-  const auto en_pid   = Ntype::get_sink_pid(Ntype_op::Clock_cell, "en");
-  const auto din_pid  = Ntype::get_sink_pid(Ntype_op::Flop, "din");
-  const auto fen_pid  = Ntype::get_sink_pid(Ntype_op::Flop, "enable");
+  const Pin q = latch.get_driver_pin(0);
+  const auto en_pid = Ntype::get_sink_pid(Ntype_op::Clock_cell, "en");
+  const auto din_pid = Ntype::get_sink_pid(Ntype_op::Flop, "din");
+  const auto fen_pid = Ntype::get_sink_pid(Ntype_op::Flop, "enable");
   // A reader is MASKED when its value cannot depend on the latch while G is low.
   // `sink` is one edge out of Q, or out of the combinational cone Q feeds.
   auto masked_sink = [&](const Pin& from, const auto& sink) -> int {  // 1 masked, 0 not, -1 walk on
@@ -1965,11 +1961,9 @@ bool gated_latch_masked_off_impl(const Node& latch) {
         return 0;
       }
       const auto inv = sink_driver_hier(sn, "invert");
-      const auto d   = sink_driver_hier(sn, "div");
-      const auto r   = resolve_phase(sink_driver_hier(sn, "clk_ref"), /*stop_at_clock_cell=*/true);
-      return (inv.is_invalid() || inv.is_known_false()) && (d.is_invalid() || const_is(d, 1)) && !r.inverted && r.net == g
-                 ? 1
-                 : 0;
+      const auto d = sink_driver_hier(sn, "div");
+      const auto r = resolve_phase(sink_driver_hier(sn, "clk_ref"), /*stop_at_clock_cell=*/true);
+      return (inv.is_invalid() || inv.is_known_false()) && (d.is_invalid() || const_is(d, 1)) && !r.inverted && r.net == g ? 1 : 0;
     }
     if (op == Ntype_op::Flop) {
       // A FLOP ON G's FALLING EDGE, read through its din or enable. G does not
@@ -1984,7 +1978,7 @@ bool gated_latch_masked_off_impl(const Node& latch) {
       if (pid != din_pid && pid != fen_pid) {
         return 0;
       }
-      const auto r       = resolve_phase(sink_driver_hier(sn, "clock_pin"), /*stop_at_clock_cell=*/true);
+      const auto r = resolve_phase(sink_driver_hier(sn, "clock_pin"), /*stop_at_clock_cell=*/true);
       const bool falling = r.inverted != sink_driver_hier(sn, "posclk").is_known_false();
       return !r.net.is_invalid() && r.net == g && falling ? 1 : 0;
     }
@@ -2013,10 +2007,10 @@ bool gated_latch_masked_off_impl(const Node& latch) {
       return node.get_occurrence_index();
     }
   };
-  constexpr int                 kMaxCone = 4096;
-  std::vector<Pin>              work{q};
+  constexpr int kMaxCone = 4096;
+  std::vector<Pin> work{q};
   absl::flat_hash_set<decltype(node_key(latch))> seen;
-  int                           visits = 0;
+  int visits = 0;
   while (!work.empty()) {
     const Pin from = work.back();
     work.pop_back();
@@ -2045,13 +2039,9 @@ bool gated_latch_masked_off_impl(const Node& latch) {
 
 }  // namespace
 
-bool gated_latch_masked_off(const hhds::Node_class& latch) {
-  return gated_latch_masked_off_impl<hhds::Node_class, hhds::Pin_class>(latch);
-}
+bool gated_latch_masked_off(const hhds::Node_class& latch) { return gated_latch_masked_off_impl<hhds::Node_class, hhds::Pin_class>(latch); }
 
-bool gated_latch_masked_off(const hhds::Occurrence_node& latch) {
-  return gated_latch_masked_off_impl<hhds::Occurrence_node, hhds::Occurrence_pin>(latch);
-}
+bool gated_latch_masked_off(const hhds::Occurrence_node& latch) { return gated_latch_masked_off_impl<hhds::Occurrence_node, hhds::Occurrence_pin>(latch); }
 
 bool gated_latch_closed_at(const hhds::Node_class& latch, const hhds::Pin_class& root, bool closed_level) {
   return latch_window_at(latch, root, closed_level) == kCan0;
@@ -2066,12 +2056,9 @@ bool gated_latch_closed_assuming(const hhds::Node_class& latch, const hhds::Pin_
   return latch_window_at(latch, root, closed_level, &assume_true) == kCan0;
 }
 
-bool latch_open_at(const hhds::Node_class& latch, const hhds::Pin_class& root, bool level) {
-  return latch_window_at(latch, root, level) == kCan1;
-}
+bool latch_open_at(const hhds::Node_class& latch, const hhds::Pin_class& root, bool level) { return latch_window_at(latch, root, level) == kCan1; }
 
-bool latch_open_assuming(const hhds::Node_class& latch, const hhds::Pin_class& root, bool level,
-                         const std::vector<hhds::Pin_class>& assume_true) {
+bool latch_open_assuming(const hhds::Node_class& latch, const hhds::Pin_class& root, bool level, const std::vector<hhds::Pin_class>& assume_true) {
   return latch_window_at(latch, root, level, &assume_true) == kCan1;
 }
 
@@ -2081,21 +2068,21 @@ namespace {
 
 [[nodiscard]] Reset_expr make_reset_const(bool level) {
   Reset_expr e;
-  e.kind  = Reset_expr::Kind::Const;
+  e.kind = Reset_expr::Kind::Const;
   e.value = level;
   return e;
 }
 
 [[nodiscard]] Reset_expr make_reset_port(uint32_t pid, bool active_low) {
   Reset_expr e;
-  e.kind    = Reset_expr::Kind::Port;
-  e.value   = active_low;
+  e.kind = Reset_expr::Kind::Port;
+  e.value = active_low;
   e.port_id = pid;
   return e;
 }
 
 [[nodiscard]] Reset_expr make_reset_combine(Reset_expr::Kind op, std::vector<Reset_expr> items) {
-  const bool              absorbing = (op == Reset_expr::Kind::Or);
+  const bool absorbing = (op == Reset_expr::Kind::Or);
   std::vector<Reset_expr> flat;
   for (auto& item : items) {
     if (item.kind == Reset_expr::Kind::Const) {
@@ -2121,7 +2108,7 @@ namespace {
     return std::move(flat.front());
   }
   Reset_expr e;
-  e.kind     = op;
+  e.kind = op;
   e.children = std::move(flat);
   return e;
 }
@@ -2164,7 +2151,7 @@ namespace {
     return make_reset_port(static_cast<uint32_t>(driver.get_port_id()), active_low);
   }
 
-  const auto n  = driver.get_master_node();
+  const auto n = driver.get_master_node();
   const auto op = gu::type_op_of(n);
   if (op == Ntype_op::Ror) {
     for (auto sink : n.inp_sorted_pins()) {
@@ -2193,7 +2180,7 @@ namespace {
   }
   if (op == Ntype_op::Xor) {
     hhds::Pin_class val, cst;
-    int             cnt = 0;
+    int cnt = 0;
     for (const auto& in : gu::inp_sink_drivers(n)) {
       ++cnt;
       if (in.driver.is_const()) {
@@ -2241,9 +2228,9 @@ namespace {
       // and guard multi-input bitwise `And` to 1-bit operands so multi-bit masking isn't
       // conflated with logical `&&`.
       hhds::Pin_class val;
-      bool            masked   = false;
-      int             cnt      = 0;
-      bool            all_1bit = true;
+      bool masked = false;
+      int cnt = 0;
+      bool all_1bit = true;
       for (const auto& in : gu::inp_sink_drivers(n)) {
         ++cnt;
         if (const_is(in.driver, 1) || const_is(in.driver, -1)) {
@@ -2255,18 +2242,17 @@ namespace {
           }
         }
       }
-      if (cnt == 2 && masked && !val.is_invalid()
-          && (gu::bits_of(val) <= 1 || gu::type_op_of(val.get_master_node()) == Ntype_op::Not)) {
+      if (cnt == 2 && masked && !val.is_invalid() && (gu::bits_of(val) <= 1 || gu::type_op_of(val.get_master_node()) == Ntype_op::Not)) {
         return reset_expr_of(val, active_low, depth + 1);
       }
       if (!all_1bit) {
         return std::nullopt;
       }
     }
-    const Reset_expr::Kind  target_op = ((op == Ntype_op::Or) != active_low) ? Reset_expr::Kind::Or : Reset_expr::Kind::And;
-    const bool              absorbing = (target_op == Reset_expr::Kind::Or);
+    const Reset_expr::Kind target_op = ((op == Ntype_op::Or) != active_low) ? Reset_expr::Kind::Or : Reset_expr::Kind::And;
+    const bool absorbing = (target_op == Reset_expr::Kind::Or);
     std::vector<Reset_expr> children;
-    bool                    unresolved = false;
+    bool unresolved = false;
     for (auto sink : n.inp_sorted_pins()) {
       for (auto drv : sink.get_driver_pins()) {
         auto sub = reset_expr_of(drv, active_low, depth + 1);
@@ -2289,7 +2275,7 @@ namespace {
     // Only the 2-way, 1-bit-select form: a wider Mux selects among more than
     // two arms (pid 3+), which reading pids 1/2 alone would silently drop.
     hhds::Pin_class sel, f_arm, t_arm;
-    bool            extra = false;
+    bool extra = false;
     for (auto sink : n.inp_sorted_pins()) {
       const auto pid = sink.get_port_id();
       if (pid == 0) {
@@ -2306,12 +2292,12 @@ namespace {
       // One walk of the select: its negation is exact (De Morgan), and a second
       // walk would make nested mux selects exponential in the depth bound.
       auto s_pos = reset_expr_of(sel, false, depth + 1);
-      auto f_e   = s_pos ? reset_expr_of(f_arm, active_low, depth + 1) : std::nullopt;
-      auto t_e   = f_e ? reset_expr_of(t_arm, active_low, depth + 1) : std::nullopt;
+      auto f_e = s_pos ? reset_expr_of(f_arm, active_low, depth + 1) : std::nullopt;
+      auto t_e = f_e ? reset_expr_of(t_arm, active_low, depth + 1) : std::nullopt;
       if (s_pos && f_e && t_e) {
         auto s_neg = negate_reset_expr(*s_pos);
-        auto lhs   = make_reset_combine(Reset_expr::Kind::And, {std::move(*s_pos), std::move(*t_e)});
-        auto rhs   = make_reset_combine(Reset_expr::Kind::And, {std::move(s_neg), std::move(*f_e)});
+        auto lhs = make_reset_combine(Reset_expr::Kind::And, {std::move(*s_pos), std::move(*t_e)});
+        auto rhs = make_reset_combine(Reset_expr::Kind::And, {std::move(s_neg), std::move(*f_e)});
         return make_reset_combine(Reset_expr::Kind::Or, {std::move(lhs), std::move(rhs)});
       }
     }
@@ -2324,8 +2310,7 @@ namespace {
   return std::nullopt;
 }
 
-[[nodiscard]] std::optional<Reset_expr> subst_reset_expr(const Reset_expr&                               expr,
-                                                         const std::function<hhds::Pin_class(uint32_t)>& binding, int depth = 0) {
+[[nodiscard]] std::optional<Reset_expr> subst_reset_expr(const Reset_expr& expr, const std::function<hhds::Pin_class(uint32_t)>& binding, int depth = 0) {
   if (depth > 16) {
     return std::nullopt;
   }
@@ -2339,7 +2324,7 @@ namespace {
     }
     return reset_expr_of(pin, expr.value, 0);
   }
-  const bool              absorbing = (expr.kind == Reset_expr::Kind::Or);
+  const bool absorbing = (expr.kind == Reset_expr::Kind::Or);
   std::vector<Reset_expr> children;
   children.reserve(expr.children.size());
   bool unresolved = false;
@@ -2387,8 +2372,8 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
     return unknown;
   }
 
-  Clock_input_ports                                                   result;
-  const Design_clocks                                                 clocks(def.get(), /*hier=*/false);
+  Clock_input_ports result;
+  const Design_clocks clocks(def.get(), /*hier=*/false);
   std::function<std::optional<uint32_t>(const hhds::Pin_class&, int)> root_port;
   root_port = [&](const hhds::Pin_class& driver, int depth) -> std::optional<uint32_t> {
     if (driver.is_invalid() || depth > 16) {
@@ -2412,7 +2397,7 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
       const auto aggregate = root.get_master_node();
       if (gu::type_op_of(aggregate) == Ntype_op::Or) {
         hhds::Pin_class only;
-        int             live_inputs = 0;
+        int live_inputs = 0;
         for (auto sink : aggregate.inp_sorted_pins()) {  // read-only walk
           auto drv = sink.get_driver_pin();
           if (drv.is_invalid() || drv.is_const()) {
@@ -2434,15 +2419,14 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
     // its enable is timing control, not the clock root.  This is the same
     // structural match materialize_clock_cells uses later, but read-only here
     // so activation analysis does not depend on graph rewrite order.
-    const auto rn
-        = root.is_invalid() || root.is_const() || gu::is_graph_input_pin(root) ? hhds::Node_class{} : root.get_master_node();
+    const auto rn = root.is_invalid() || root.is_const() || gu::is_graph_input_pin(root) ? hhds::Node_class{} : root.get_master_node();
     if (!rn.is_invalid() && gu::type_op_of(rn) == Ntype_op::Sub) {
       auto gate_def = rn.get_subnode_graph();
-      auto gate_io  = rn.get_subnode_io();
-      auto gate     = match_icg_def(gate_def.get());
+      auto gate_io = rn.get_subnode_io();
+      auto gate = match_icg_def(gate_def.get());
       if (gate && gate_io && root.get_port_id() == gate->out.get_port_id()) {
         uint32_t clock_pid = 0;
-        bool     found_pid = false;
+        bool found_pid = false;
         for (const auto& decl : gate_io->get_input_pin_decls()) {
           if (decl.name == gu::pin_name_of(gate->clk_in)) {
             clock_pid = static_cast<uint32_t>(decl.port_id);
@@ -2544,8 +2528,7 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
       hhds::Pin_class sync_clear;
       if (is_async) {
         const auto din = gu::get_driver_of_sink_name(n, "din");
-        if (!din.is_invalid() && !din.is_const() && !gu::is_graph_input_pin(din)
-            && gu::type_op_of(din.get_master_node()) == Ntype_op::Mux) {
+        if (!din.is_invalid() && !din.is_const() && !gu::is_graph_input_pin(din) && gu::type_op_of(din.get_master_node()) == Ntype_op::Mux) {
           for (auto sink : din.get_master_node().inp_sorted_pins()) {  // read-only walk
             if (sink.get_port_id() == 0) {
               const auto sel = sink.get_driver_pin();
@@ -2557,8 +2540,7 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
           }
         }
       }
-      add_clock(gu::get_driver_of_sink_name(n, "clock_pin"),
-                is_async ? sync_clear : gu::get_driver_of_sink_name(n, "reset_pin"),
+      add_clock(gu::get_driver_of_sink_name(n, "clock_pin"), is_async ? sync_clear : gu::get_driver_of_sink_name(n, "reset_pin"),
                 !is_async && const_true(gu::get_driver_of_sink_name(n, "negreset")));
       continue;
     }
@@ -2574,11 +2556,11 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
     if (gu::is_property_marker(n)) {  // by name too: a loaded `lg:` may lose the primitive's binding
       continue;
     }
-    const auto  child_graph = n.get_subnode_graph();
-    const auto& child       = clock_input_interface(child_graph, cache);
-    result.complete         = result.complete && child.complete;
-    result.resets_complete  = result.resets_complete && child.resets_complete;
-    const auto binding      = [&](uint32_t pid) -> hhds::Pin_class {
+    const auto child_graph = n.get_subnode_graph();
+    const auto& child = clock_input_interface(child_graph, cache);
+    result.complete = result.complete && child.complete;
+    result.resets_complete = result.resets_complete && child.resets_complete;
+    const auto binding = [&](uint32_t pid) -> hhds::Pin_class {
       for (auto sink : n.inp_sorted_pins()) {
         if (static_cast<uint32_t>(sink.get_port_id()) == pid) {
           return sink.get_driver_pin();
@@ -2633,12 +2615,12 @@ int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass, const st
   // Mark every node on the short identity path back to the cell that produced
   // a clock. Activation gating may already have interposed a Clock_cell; hop
   // through its clk_ref so the design's own ICG instance remains visible.
-  const auto                             mark_clock_net = [&](hhds::Pin_class d) {
+  const auto mark_clock_net = [&](hhds::Pin_class d) {
     for (int hops = 0; hops < 16 && !d.is_invalid(); ++hops) {
       if (gu::is_graph_input_pin(d) || d.is_const()) {
         break;
       }
-      auto       dn = d.get_master_node();
+      auto dn = d.get_master_node();
       const auto op = gu::type_op_of(dn);
       clock_drivers.insert(dn.get_class_index());
       if (op == Ntype_op::Clock_cell) {
@@ -2672,8 +2654,8 @@ int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass, const st
     if (gu::type_op_of(n) != Ntype_op::Sub) {
       continue;
     }
-    const auto  child_graph = n.get_subnode_graph();
-    const auto& clk_pids    = clock_input_ports(child_graph, port_cache);
+    const auto child_graph = n.get_subnode_graph();
+    const auto& clk_pids = clock_input_ports(child_graph, port_cache);
     if (clk_pids.empty()) {
       continue;
     }
@@ -2716,15 +2698,14 @@ int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass, const st
     // "derived clock" for want of a latch nobody wrote. Inlining a state-free
     // callee cannot change state identity — the whole reason the latch test was
     // conservative — so the added arm carries none of that risk.
-    bool has_latch  = false;
+    bool has_latch = false;
     bool state_free = true;
     for (auto dn : def->body().nodes()) {
       const auto dop = gu::type_op_of(dn);
       if (dop == Ntype_op::Latch) {
         has_latch = true;
       }
-      if (dop == Ntype_op::Latch || dop == Ntype_op::Flop || dop == Ntype_op::Fflop || dop == Ntype_op::Memory
-          || dop == Ntype_op::Sub) {
+      if (dop == Ntype_op::Latch || dop == Ntype_op::Flop || dop == Ntype_op::Fflop || dop == Ntype_op::Memory || dop == Ntype_op::Sub) {
         state_free = false;  // a nested Sub is opaque here: treat it as state
       }
     }
@@ -2736,11 +2717,7 @@ int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass, const st
   for (const auto& c : cells) {  // never mutate while iterating fast_class
     const bool ok = gu::inline_sub_instance(g, c, from_pass);
     if (livehd::debug::env<"LHD_SIM_CLK_DEBUG">() != nullptr) {
-      std::fprintf(stderr,
-                   "[icgdbg] %s: inline cell %s -> %s\n",
-                   std::string{g->get_name()}.c_str(),
-                   gu::debug_name(c).c_str(),
-                   ok ? "ok" : "FAILED");
+      std::fprintf(stderr, "[icgdbg] %s: inline cell %s -> %s\n", std::string{g->get_name()}.c_str(), gu::debug_name(c).c_str(), ok ? "ok" : "FAILED");
     }
     if (ok) {
       ++done;
@@ -2765,16 +2742,14 @@ constexpr int kMaxGateChain = 16;
 // flop behind `gate(gate(clk, e0), e1)` commits only when e0 AND e1 are true.
 // `outer_inverted` is the inversion picked up between the two cells.
 void absorb_chain(Icg_cone& outer_cone, const Icg_cone& inner, bool outer_inverted) {
-  outer_cone.clock          = inner.clock;
+  outer_cone.clock = inner.clock;
   outer_cone.clock_inverted = inner.clock_inverted != outer_inverted;
-  outer_cone.div            = inner.div;  // v1 refuses div != 1 at every lowering
+  outer_cone.div = inner.div;  // v1 refuses div != 1 at every lowering
   outer_cone.enables.insert(outer_cone.enables.end(), inner.enables.begin(), inner.enables.end());
 }
 }  // namespace
 
-std::optional<Icg_cone> resolve_icg(const hhds::Pin_class& clock_pin, const Design_clocks& clocks) {
-  return resolve_icg_depth(clock_pin, clocks, 0);
-}
+std::optional<Icg_cone> resolve_icg(const hhds::Pin_class& clock_pin, const Design_clocks& clocks) { return resolve_icg_depth(clock_pin, clocks, 0); }
 
 namespace {
 std::optional<Icg_cone> resolve_icg_depth(const hhds::Pin_class& clock_pin, const Design_clocks& clocks, int depth) {
@@ -2795,7 +2770,7 @@ std::optional<Icg_cone> resolve_icg_depth(const hhds::Pin_class& clock_pin, cons
     return std::nullopt;
   }
   Icg_cone icg;
-  int      n_clock = 0;
+  int n_clock = 0;
   for (auto sink : n.inp_sorted_pins()) {  // read-only walk
     auto drv = sink.get_driver_pin();
     if (drv.is_invalid()) {
@@ -2816,9 +2791,9 @@ std::optional<Icg_cone> resolve_icg_depth(const hhds::Pin_class& clock_pin, cons
     // `Clock_cell(clk, a) & b` came out gated by `b` alone. Stop at the cell
     // and absorb it, as the non-clock branch further down does for an inline
     // inner gate.
-    if (const auto at_cell = resolve_phase(drv, /*stop_at_clock_cell=*/true);
-        depth < kMaxGateChain && !at_cell.net.is_invalid() && !at_cell.net.is_const() && !gu::is_graph_input_pin(at_cell.net)
-        && gu::type_op_of(at_cell.net.get_master_node()) == Ntype_op::Clock_cell) {
+    if (const auto at_cell = resolve_phase(drv, /*stop_at_clock_cell=*/true); depth < kMaxGateChain && !at_cell.net.is_invalid() && !at_cell.net.is_const()
+                                                                              && !gu::is_graph_input_pin(at_cell.net)
+                                                                              && gu::type_op_of(at_cell.net.get_master_node()) == Ntype_op::Clock_cell) {
       if (auto inner = clock_op_depth(drv, clocks, depth + 1)) {
         ++n_clock;
         absorb_chain(icg, *inner, outer.inverted);
@@ -2828,7 +2803,7 @@ std::optional<Icg_cone> resolve_icg_depth(const hhds::Pin_class& clock_pin, cons
     const auto ph = resolve_phase(drv);
     if (!ph.net.is_invalid() && clocks.is_clock(ph.net)) {
       ++n_clock;
-      icg.clock          = ph.net;
+      icg.clock = ph.net;
       // `~clk & en` gates the FALLING edge; an inversion on the way down to the
       // And (a latch's `Mux(cone,0,1)` shaping, or an explicit `!`) flips it too.
       icg.clock_inverted = ph.inverted != outer.inverted;
@@ -2891,7 +2866,7 @@ std::optional<Icg_cone> clock_cell_cone(const hhds::Node_class& n, const Design_
   if (gu::type_op_of(n) != Ntype_op::Clock_cell) {
     return std::nullopt;
   }
-  Icg_cone   c;
+  Icg_cone c;
   const auto ref = gu::get_driver_of_sink_name(n, "clk_ref");
   if (ref.is_invalid()) {
     return std::nullopt;
@@ -2899,15 +2874,15 @@ std::optional<Icg_cone> clock_cell_cone(const hhds::Node_class& n, const Design_
   // Fold any inversion picked up on the way to the reference into the cone's
   // edge, exactly as the inline path does -- so a Clock_cell fed `~clk` and one
   // carrying invert=true are the SAME operation and canonicalize together.
-  const Phase ph   = resolve_phase(ref);
-  c.clock          = ph.net.is_invalid() ? ref : ph.net;
+  const Phase ph = resolve_phase(ref);
+  c.clock = ph.net.is_invalid() ? ref : ph.net;
   // `invert` (the active-low gate flavour) does NOT change the reference edge a
   // consumer commits on -- see the note in resolve_phase. It only moves the
   // enable's sample point, which this cone type does not carry.
   c.clock_inverted = ph.inverted;
   if (const auto d = gu::get_driver_of_sink_name(n, "div"); d.is_const()) {
     const auto& dv = gu::const_of(d);
-    c.div         = (dv.is_just_i64() && dv.to_just_i64() > 0) ? static_cast<int>(dv.to_just_i64()) : 0;
+    c.div = (dv.is_just_i64() && dv.to_just_i64() > 0) ? static_cast<int>(dv.to_just_i64()) : 0;
   }
   if (const auto en = gu::get_driver_of_sink_name(n, "en"); !en.is_invalid() && !const_is(en, 1)) {
     c.enables.push_back(en);
@@ -2916,9 +2891,7 @@ std::optional<Icg_cone> clock_cell_cone(const hhds::Node_class& n, const Design_
   return c;
 }
 
-std::optional<Icg_cone> clock_op_of(const hhds::Pin_class& clock_pin, const Design_clocks& clocks) {
-  return clock_op_depth(clock_pin, clocks, 0);
-}
+std::optional<Icg_cone> clock_op_of(const hhds::Pin_class& clock_pin, const Design_clocks& clocks) { return clock_op_depth(clock_pin, clocks, 0); }
 
 namespace {
 
@@ -2937,8 +2910,8 @@ hhds::Pin_class peel_width_mask(hhds::Pin_class inner) {
       break;
     }
     hhds::Pin_class value;
-    int             values = 0;
-    bool            mask   = true;
+    int values = 0;
+    bool mask = true;
     for (auto sink : node.inp_sorted_pins()) {  // read-only walk
       auto drv = sink.get_driver_pin();
       if (drv.is_const()) {
@@ -2959,8 +2932,7 @@ hhds::Pin_class peel_width_mask(hhds::Pin_class inner) {
 // A def INPUT pin -> the parent pin driving that instance sink. Invalid when
 // `def_in` is not a graph input of the def, or when the parent left that port
 // dangling: only a port the PARENT already drives can be re-rooted read-only.
-hhds::Pin_class parent_driver_of(const hhds::Node_class& inst, const std::shared_ptr<hhds::GraphIO>& gio,
-                                 const hhds::Pin_class& def_in) {
+hhds::Pin_class parent_driver_of(const hhds::Node_class& inst, const std::shared_ptr<hhds::GraphIO>& gio, const hhds::Pin_class& def_in) {
   if (def_in.is_invalid() || !gio || !gu::is_graph_input_pin(def_in)) {
     return {};
   }
@@ -3050,7 +3022,7 @@ std::optional<Icg_cone> sub_icg_cone(const hhds::Pin_class& clock_pin, const Des
   }
 
   auto clk_src = parent_driver_of(inst, gio, gate->clk_in);
-  auto en_src  = parent_driver_of(inst, gio, gate->enable_cone);
+  auto en_src = parent_driver_of(inst, gio, gate->enable_cone);
   if (clk_src.is_invalid() || en_src.is_invalid()) {
     return std::nullopt;  // in-def enable cone: the caller refuses by name
   }
@@ -3077,8 +3049,8 @@ std::optional<Icg_cone> sub_icg_cone(const hhds::Pin_class& clock_pin, const Des
   // rise-vs-fall commit on `clock_inverted` alone, so the guards would fold into
   // the RISE pass and every flop behind that cell would commit half a period
   // early -- the same silent negedge-vs-posedge loss resolve_icg_depth calls out.
-  const Phase cph     = resolve_phase(clk_src);
-  cone.clock          = cph.net.is_invalid() ? clk_src : cph.net;
+  const Phase cph = resolve_phase(clk_src);
+  cone.clock = cph.net.is_invalid() ? clk_src : cph.net;
   cone.clock_inverted = cph.inverted;
   return cone;
 }
@@ -3092,8 +3064,7 @@ std::optional<Icg_cone> state_free_gate_cone(const hhds::Pin_class& clock_pin, c
   // the same test the inliner applied before it absorbed such a callee.
   for (auto dn : def->body().nodes()) {
     const auto dop = gu::type_op_of(dn);
-    if (dop == Ntype_op::Latch || dop == Ntype_op::Flop || dop == Ntype_op::Fflop || dop == Ntype_op::Memory
-        || dop == Ntype_op::Sub) {
+    if (dop == Ntype_op::Latch || dop == Ntype_op::Flop || dop == Ntype_op::Fflop || dop == Ntype_op::Memory || dop == Ntype_op::Sub) {
       return std::nullopt;
     }
   }
@@ -3113,7 +3084,7 @@ std::optional<Icg_cone> state_free_gate_cone(const hhds::Pin_class& clock_pin, c
     return std::nullopt;
   }
   hhds::Pin_class inner = opin.get_driver_pin();  // output pin is a sink: one driver
-  inner                 = peel_width_mask(inner);
+  inner = peel_width_mask(inner);
   if (inner.is_invalid() || inner.is_const() || gu::is_graph_input_pin(inner)) {
     return std::nullopt;
   }
@@ -3156,7 +3127,7 @@ std::optional<Icg_cone> state_free_gate_cone(const hhds::Pin_class& clock_pin, c
   }
   Icg_cone cone;
   cone.clock = c0 ? p0 : p1;
-  cone.div   = 1;
+  cone.div = 1;
   cone.enables.push_back(c0 ? p1 : p0);
   if (depth < kMaxGateChain) {
     if (auto chained_inner = clock_op_depth(cone.clock, clocks, depth + 1)) {
@@ -3223,15 +3194,15 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
   // one Clock_cell on a clock input port, the enable already its `en`.
   if (const auto cell = inner.get_master_node(); gu::type_op_of(cell) == Ntype_op::Clock_cell) {
     const auto ref = gu::get_driver_of_sink_name(cell, "clk_ref");
-    const auto en  = gu::get_driver_of_sink_name(cell, "en");
+    const auto en = gu::get_driver_of_sink_name(cell, "en");
     const auto div = gu::get_driver_of_sink_name(cell, "div");
     const auto inv = gu::get_driver_of_sink_name(cell, "invert");
     if (!ref.is_invalid() && gu::is_graph_input_pin(ref) && !en.is_invalid() && (div.is_invalid() || const_is(div, 1))
         && (inv.is_invalid() || inv.is_const())) {
       Icg_def_match m;
-      m.clk_in      = ref;
+      m.clk_in = ref;
       m.enable_cone = en;
-      m.invert      = !inv.is_invalid() && inv.is_known_true();
+      m.invert = !inv.is_invalid() && inv.is_known_true();
       return m;
     }
     return std::nullopt;
@@ -3240,7 +3211,7 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
   if (op_ph.net.is_invalid() || gu::is_graph_input_pin(op_ph.net) || op_ph.net.is_const()) {
     return std::nullopt;
   }
-  auto       gate        = op_ph.net.get_master_node();
+  auto gate = op_ph.net.get_master_node();
   const auto raw_gate_op = gu::type_op_of(gate);
   if (raw_gate_op != Ntype_op::And && raw_gate_op != Ntype_op::Or) {
     return std::nullopt;
@@ -3248,13 +3219,13 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
   // Technology mapping may spell clk & L as NOR(~clk, ~L). Normalize
   // De Morgan polarity before classifying the two operands. An inversion
   // of the actual clock still fails the operand-polarity check below.
-  const auto      gate_op = op_ph.inverted ? (raw_gate_op == Ntype_op::And ? Ntype_op::Or : Ntype_op::And) : raw_gate_op;
+  const auto gate_op = op_ph.inverted ? (raw_gate_op == Ntype_op::And ? Ntype_op::Or : Ntype_op::And) : raw_gate_op;
   // Split the And's operands into "the one holding a latch below it" (the
   // enable) and "the bare input port" (the clock). This is the STRUCTURAL
   // anchor that replaces the name heuristic: a gate cell's own body holds no
   // flop, so Design_clocks has no root to offer inside the def.
   hhds::Pin_class clk_port, latched;
-  int             n_ports = 0, n_latched = 0;
+  int n_ports = 0, n_latched = 0;
   for (auto sink : gate.inp_sorted_pins()) {  // read-only walk
     auto drv = sink.get_driver_pin();
     if (drv.is_invalid() || drv.is_const()) {
@@ -3297,8 +3268,8 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
   // requiring the whole expression to reduce to clk. Without the clock-phase
   // leaf check a module that ANDs a clock with an unrelated latched data bit
   // would match and sample its "enable" at an arbitrary time.
-  auto       latch_node              = latched.get_master_node();
-  const auto latch_enable            = gu::get_driver_of_sink_name(latch_node, "enable");
+  auto latch_node = latched.get_master_node();
+  const auto latch_enable = gu::get_driver_of_sink_name(latch_node, "enable");
   // EVERY leaf of that And cone is checked, not just "one of them is the
   // clock phase": the match result carries only `latch_transparent_arm`, so a
   // qualifier operand is DROPPED, and the Clock_cell built from it re-samples
@@ -3319,8 +3290,7 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
       return false;
     }
     const auto phase = resolve_phase(pin);
-    if (!phase.net.is_invalid() && phase.net.get_class_index() == clk_port.get_class_index()
-        && phase.inverted == (gate_op == Ntype_op::And)) {
+    if (!phase.net.is_invalid() && phase.net.get_class_index() == clk_port.get_class_index() && phase.inverted == (gate_op == Ntype_op::And)) {
       saw_clock = true;
       return true;
     }
@@ -3345,8 +3315,7 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
   // the latched enable while the clock is HIGH -- an extra edge on the gated
   // clock that a Clock_cell, which samples its enable at the reference edge
   // only, cannot express. Such a latch keeps its ordinary (exact) model.
-  if (const auto reset = gu::get_driver_of_sink_name(latch_node, "reset_pin");
-      !reset.is_invalid() && !(reset.is_const() && reset.is_known_false())) {
+  if (const auto reset = gu::get_driver_of_sink_name(latch_node, "reset_pin"); !reset.is_invalid() && !(reset.is_const() && reset.is_known_false())) {
     abort = true;
     return std::nullopt;
   }
@@ -3358,9 +3327,9 @@ std::optional<Icg_def_match> match_icg_driver(hhds::Pin_class inner, bool& abort
     return std::nullopt;
   }
   Icg_def_match m;
-  m.clk_in      = clk_port;
+  m.clk_in = clk_port;
   m.enable_cone = arm;
-  m.invert      = gate_op == Ntype_op::Or;
+  m.invert = gate_op == Ntype_op::Or;
   return m;
 }
 
@@ -3382,7 +3351,7 @@ std::optional<Icg_def_match> match_icg_def(hhds::Graph* def) {
       continue;
     }
     bool abort = false;
-    auto m     = match_icg_driver(opin.get_driver_pin(), abort);  // output pin is a sink: one driver
+    auto m = match_icg_driver(opin.get_driver_pin(), abort);  // output pin is a sink: one driver
     if (abort) {
       return std::nullopt;
     }
@@ -3405,8 +3374,7 @@ namespace {
 // cross, so no state and no new compare point comes with it.
 class Cone_cloner {
 public:
-  Cone_cloner(hhds::Graph* parent, hhds::Graph* def, const hhds::Node_class& inst,
-              const absl::flat_hash_map<std::string, uint32_t>& in_name2pid)
+  Cone_cloner(hhds::Graph* parent, hhds::Graph* def, const hhds::Node_class& inst, const absl::flat_hash_map<std::string, uint32_t>& in_name2pid)
       : parent_(parent), def_(def), inst_(inst), in_name2pid_(in_name2pid) {}
 
   [[nodiscard]] bool failed() const { return failed_; }
@@ -3436,7 +3404,7 @@ public:
       cache_[d] = res;
       return res;
     }
-    auto       n  = d.get_master_node();
+    auto n = d.get_master_node();
     const auto op = gu::type_op_of(n);
     // IO is listed explicitly: it is loop_FIRST, not loop_last, so the band test
     // alone would clone a boundary node into the parent graph. Every reachable
@@ -3453,7 +3421,7 @@ public:
     if (auto a = n.attr(hhds::attrs::srcid); a.has() && a.get() != 0 && def_ != nullptr) {
       neo.attr(hhds::attrs::srcid).set(parent_->source_locator().import_from(def_->source_locator(), a.get()));
     }
-    auto res  = neo.create_driver_pin(d.get_port_id());
+    auto res = neo.create_driver_pin(d.get_port_id());
     cache_[d] = res;  // before recursing: a diamond re-uses the clone, a cycle would recurse forever
     // SNAPSHOT: clone() recurses and creates nodes/pins/edges in the PARENT,
     // and driver_feeding() can clone a constant into it too, so a live pin view
@@ -3497,12 +3465,12 @@ private:
     return drv;
   }
 
-  hhds::Graph*                                          parent_;
-  hhds::Graph*                                          def_;
-  hhds::Node_class                                      inst_;
-  const absl::flat_hash_map<std::string, uint32_t>&     in_name2pid_;
+  hhds::Graph* parent_;
+  hhds::Graph* def_;
+  hhds::Node_class inst_;
+  const absl::flat_hash_map<std::string, uint32_t>& in_name2pid_;
   absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> cache_;
-  bool                                                  failed_ = false;
+  bool failed_ = false;
 };
 
 }  // namespace
@@ -3519,7 +3487,7 @@ hhds::Pin_class walk_to_graph_input(hhds::Pin_class p) {
     if (p.is_const()) {
       return {};
     }
-    auto       n  = p.get_master_node();
+    auto n = p.get_master_node();
     const auto op = gu::type_op_of(n);
     if (op != Ntype_op::Get_mask && op != Ntype_op::Sext && op != Ntype_op::Set_mask) {
       return {};
@@ -3634,7 +3602,7 @@ int materialize_clock_cells(hhds::Graph* g, std::string_view from_pass, const st
   //    node-keyed trap) as inline_clock_gate_cells: the SAME pin reached through
   //    an edge and through out_pins() does not compare equal.
   absl::flat_hash_set<hhds::Class_index> clock_drivers;
-  auto                                   note_clock_driver = [&clock_drivers](hhds::Pin_class d) {
+  auto note_clock_driver = [&clock_drivers](hhds::Pin_class d) {
     for (int hops = 0; hops < 8 && !d.is_invalid(); ++hops) {
       if (gu::is_graph_input_pin(d) || d.is_const()) {
         break;
@@ -3669,7 +3637,7 @@ int materialize_clock_cells(hhds::Graph* g, std::string_view from_pass, const st
       continue;
     }
     std::shared_ptr<hhds::Graph> keep;
-    auto* const                  def = def_of(n, keep);
+    auto* const def = def_of(n, keep);
     if (def == nullptr) {
       continue;
     }
@@ -3698,9 +3666,9 @@ int materialize_clock_cells(hhds::Graph* g, std::string_view from_pass, const st
   }
   // 2. Collect the instantiated gate cells (never mutate while walking).
   struct Gate_inst {
-    hhds::Node_class             inst;
-    Icg_def_match                m;
-    hhds::Graph*                 def = nullptr;
+    hhds::Node_class inst;
+    Icg_def_match m;
+    hhds::Graph* def = nullptr;
     std::shared_ptr<hhds::Graph> keep;
   };
   std::vector<Gate_inst> cells;
@@ -3709,7 +3677,7 @@ int materialize_clock_cells(hhds::Graph* g, std::string_view from_pass, const st
       continue;
     }
     std::shared_ptr<hhds::Graph> keep;
-    auto* const                  def = def_of(n, keep);
+    auto* const def = def_of(n, keep);
     if (def == nullptr) {
       continue;  // a body-less blackbox needs the DECLARED entry point (not implemented yet)
     }
@@ -3732,11 +3700,11 @@ int materialize_clock_cells(hhds::Graph* g, std::string_view from_pass, const st
       in_name2pid[d.name] = static_cast<uint32_t>(d.port_id);
     }
     uint32_t out_pid = 0;
-    bool     found   = false;
+    bool found = false;
     for (const auto& d : gio->get_output_pin_decls()) {
       if (d.name == gu::pin_name_of(m.out)) {
         out_pid = static_cast<uint32_t>(d.port_id);
-        found   = true;
+        found = true;
         break;
       }
     }
@@ -3757,7 +3725,7 @@ int materialize_clock_cells(hhds::Graph* g, std::string_view from_pass, const st
       continue;
     }
     Cone_cloner cc(g, def, inst, in_name2pid);
-    auto        en_src = cc.clone(m.enable_cone);
+    auto en_src = cc.clone(m.enable_cone);
     if (cc.failed() || en_src.is_invalid()) {
       continue;  // fail closed: leave the Sub alone and let the consumer refuse by name
     }
@@ -3810,14 +3778,14 @@ hhds::Pin_class inverted_operand(const hhds::Pin_class& p) {
   if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
     return {};
   }
-  const auto n  = p.get_master_node();
+  const auto n = p.get_master_node();
   const auto op = gu::type_op_of(n);
   if (op != Ntype_op::EQ && op != Ntype_op::Not) {
     return {};
   }
   hhds::Pin_class x;
-  int             values = 0;
-  bool            zero   = false;
+  int values = 0;
+  bool zero = false;
   for (auto sink : n.inp_sorted_pins()) {  // read-only walk
     for (const auto& d : sink.get_driver_pins()) {
       if (op == Ntype_op::EQ && d.is_const() && !zero) {
@@ -3887,8 +3855,8 @@ int canonicalize_inverted_clock_gates(hhds::Graph* g) {
   }
   int done = 0;
   for (const auto& sink : sinks) {
-    const auto      old = sink.get_driver_pin();
-    hhds::Pin_class d   = old;
+    const auto old = sink.get_driver_pin();
+    hhds::Pin_class d = old;
     for (int hops = 0; hops < 8; ++hops) {
       const auto x = inverted_operand(d);
       if (x.is_invalid()) {
@@ -3902,7 +3870,7 @@ int canonicalize_inverted_clock_gates(hhds::Graph* g) {
         break;
       }
       std::vector<hhds::Pin_class> operands;
-      bool                         all_inverted = true;
+      bool all_inverted = true;
       for (auto osink : x.get_master_node().inp_sorted_pins()) {  // read-only walk
         for (const auto& od : osink.get_driver_pins()) {
           const auto y = inverted_operand(od);
@@ -3945,19 +3913,19 @@ int materialize_inline_clock_gates(hhds::Graph* g, std::string_view from_pass) {
   //    driver, through 1-bit identity wrappers, is a recognized inline gate.
   //    Collected first: the rewrite below mutates edges.
   struct Hit {
-    hhds::Pin_class  sink;
-    hhds::Pin_class  driver;  // what the sink reads today
+    hhds::Pin_class sink;
+    hhds::Pin_class driver;  // what the sink reads today
     hhds::Node_class gate;
-    Icg_def_match    m;
+    Icg_def_match m;
   };
-  std::vector<Hit>                       hits;
+  std::vector<Hit> hits;
   absl::flat_hash_set<hhds::Class_index> path_nodes;  // gates and the wrappers between them and a rewired sink
-  auto                                   consider = [&](const hhds::Pin_class& sink) {
-    const auto                    driver = sink.get_driver_pin();
-    auto                          d      = driver;
+  auto consider = [&](const hhds::Pin_class& sink) {
+    const auto driver = sink.get_driver_pin();
+    auto d = driver;
     std::vector<hhds::Class_index> chain;
     for (int hops = 0; hops < 8 && !d.is_invalid() && !d.is_const() && !gu::is_graph_input_pin(d); ++hops) {
-      auto       dn  = d.get_master_node();
+      auto dn = d.get_master_node();
       const auto dop = gu::type_op_of(dn);
       if (livehd::debug::env<"LHD_SIM_CLK_DEBUG">() != nullptr) {
         std::fprintf(stderr, "[icgdbg] %s:   hop %d %s\n", std::string{g->get_name()}.c_str(), hops, gu::debug_name(dn).c_str());
@@ -3967,13 +3935,8 @@ int materialize_inline_clock_gates(hhds::Graph* g, std::string_view from_pass) {
         bool abort = false;
         auto m = match_icg_driver(d, abort);
         if (livehd::debug::env<"LHD_SIM_CLK_DEBUG">() != nullptr) {
-          std::fprintf(stderr,
-                       "[icgdbg] %s: inline gate %s match=%d abort=%d clk_input=%d\n",
-                       std::string{g->get_name()}.c_str(),
-                       gu::debug_name(dn).c_str(),
-                       m.has_value() ? 1 : 0,
-                       abort ? 1 : 0,
-                       m.has_value() && gu::is_graph_input_pin(m->clk_in) ? 1 : 0);
+          std::fprintf(stderr, "[icgdbg] %s: inline gate %s match=%d abort=%d clk_input=%d\n", std::string{g->get_name()}.c_str(), gu::debug_name(dn).c_str(),
+                       m.has_value() ? 1 : 0, abort ? 1 : 0, m.has_value() && gu::is_graph_input_pin(m->clk_in) ? 1 : 0);
         }
         if (m && !abort && gu::is_graph_input_pin(m->clk_in)) {
           hits.push_back({sink, driver, dn, *m});
@@ -4062,8 +4025,7 @@ int materialize_inline_clock_gates(hhds::Graph* g, std::string_view from_pass) {
     dead.pop_back();
     path_nodes.erase(node.get_class_index());
     const auto op = gu::type_op_of(node);
-    if (gu::is_builtin_node(node) || node.has_out_edges() || op == Ntype_op::Hotmux
-        || (Ntype::is_loop_last(op) && op != Ntype_op::Latch)) {
+    if (gu::is_builtin_node(node) || node.has_out_edges() || op == Ntype_op::Hotmux || (Ntype::is_loop_last(op) && op != Ntype_op::Latch)) {
       continue;
     }
     for (const auto& sink : node.inp_sorted_pins()) {
@@ -4111,8 +4073,7 @@ namespace {
     if (ins.size() != 2) {
       continue;
     }
-    if (!((same_pin(ins[0].driver, a) && same_pin(ins[1].driver, b))
-          || (same_pin(ins[0].driver, b) && same_pin(ins[1].driver, a)))) {
+    if (!((same_pin(ins[0].driver, a) && same_pin(ins[1].driver, b)) || (same_pin(ins[0].driver, b) && same_pin(ins[1].driver, a)))) {
       continue;
     }
     // A wider result over the same two operands is design data, not this
@@ -4180,8 +4141,7 @@ namespace {
   return out;
 }
 
-[[nodiscard]] hhds::Pin_class materialize_reset_expr(hhds::Graph* g, const Reset_expr& expr,
-                                                     const absl::flat_hash_map<uint32_t, hhds::Pin_class>& bound) {
+[[nodiscard]] hhds::Pin_class materialize_reset_expr(hhds::Graph* g, const Reset_expr& expr, const absl::flat_hash_map<uint32_t, hhds::Pin_class>& bound) {
   if (expr.kind == Reset_expr::Kind::Const) {
     return gu::create_const(*g, *Dlop::create_integer(expr.value ? 1 : 0));
   }
@@ -4192,7 +4152,7 @@ namespace {
   hhds::Pin_class acc;
   for (const auto& c : expr.children) {
     auto pin = materialize_reset_expr(g, c, bound);
-    acc      = (expr.kind == Reset_expr::Kind::Or) ? logical_or1(g, acc, pin) : logical_and1(g, acc, pin);
+    acc = (expr.kind == Reset_expr::Kind::Or) ? logical_or1(g, acc, pin) : logical_and1(g, acc, pin);
   }
   return acc;
 }
@@ -4214,12 +4174,12 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
   int done = 0;
   for (const auto& inst : instances) {
     auto def = inst.get_subnode_graph();
-    auto io  = inst.get_subnode_io();
+    auto io = inst.get_subnode_io();
     if (!def || !io) {
       continue;
     }
 
-    absl::flat_hash_map<uint32_t, std::string>     names;
+    absl::flat_hash_map<uint32_t, std::string> names;
     absl::flat_hash_map<uint32_t, hhds::Pin_class> bound;
     for (const auto& d : io->get_input_pin_decls()) {
       names.emplace(static_cast<uint32_t>(d.port_id), d.name);
@@ -4271,7 +4231,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
       continue;
     }
 
-    const auto&           clocks = clock_input_interface(def, cache);
+    const auto& clocks = clock_input_interface(def, cache);
     std::vector<uint32_t> clock_ports(clocks.ports.begin(), clocks.ports.end());
     std::sort(clock_ports.begin(), clock_ports.end());
     if (!clocks.complete) {
@@ -4280,9 +4240,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
       // advances on every cycle while __valid is false -- a silent miscompile
       // in both the emitted RTL and sim, not a missed optimization.
       livehd::diag::err(from_pass, "activation-clock-structural", "time")
-          .msg("conditional instance `{}` in `{}` has state whose clock cone is not reducible to a declared input",
-               gu::debug_name(inst),
-               g->get_name())
+          .msg("conditional instance `{}` in `{}` has state whose clock cone is not reducible to a declared input", gu::debug_name(inst), g->get_name())
           .hint(
               "activation gating can only withhold a clock that reaches the callee through one of its input ports; an "
               "internally derived clock, a body-less callee or a mutually instantiating pair leaves nothing to gate")
@@ -4295,9 +4253,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
 
     if (!clocks.resets_complete) {
       livehd::diag::err(from_pass, "activation-reset-structural", "time")
-          .msg("conditional instance `{}` in `{}` has reset state whose reset cone is not reducible to a declared input",
-               gu::debug_name(inst),
-               g->get_name())
+          .msg("conditional instance `{}` in `{}` has reset state whose reset cone is not reducible to a declared input", gu::debug_name(inst), g->get_name())
           .hint("make the callee's synchronous reset derive from input ports via boolean logic (or/and/not)")
           .emit();
       continue;
@@ -4317,8 +4273,8 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
     // state see the edge during a clear (or reset) it does not take -- the
     // 2026-11-25 ruling for reset. Two genuinely different resets stay
     // ambiguous.
-    const auto& clear_terms    = clocks.clear_terms;
-    const auto  only_by_clears = [&](const std::vector<Reset_expr>& resets) {
+    const auto& clear_terms = clocks.clear_terms;
+    const auto only_by_clears = [&](const std::vector<Reset_expr>& resets) {
       const auto is_clear = [&](const Reset_expr& e) { return std::binary_search(clear_terms.begin(), clear_terms.end(), e); };
       std::optional<Reset_expr> base;
       for (const auto& b : resets) {
@@ -4345,16 +4301,14 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
       return true;
     };
     std::map<uint32_t, Reset_expr> domain_reset;
-    bool                           valid = true;
+    bool valid = true;
     for (const auto& [clock, resets] : clocks.resets) {
       Reset_expr rexpr = resets.front();
       if (resets.size() > 1) {
         auto all = make_reset_combine(Reset_expr::Kind::Or, resets);
         if (!only_by_clears(resets)) {
           livehd::diag::err(from_pass, "activation-reset-ambiguous", "time")
-              .msg("conditional instance `{}` in `{}` clocks state with independent reset bindings on port `{}`",
-                   gu::debug_name(inst),
-                   g->get_name(),
+              .msg("conditional instance `{}` in `{}` clocks state with independent reset bindings on port `{}`", gu::debug_name(inst), g->get_name(),
                    port_name(clock))
               .hint("use a distinct clock port per reset domain for conditional activation")
               .emit();
@@ -4370,10 +4324,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
         const auto rit = bound.find(rpid);
         if (rit == bound.end() || rit->second.is_invalid()) {
           livehd::diag::err(from_pass, "activation-reset-unbound", "time")
-              .msg("conditional instance `{}` in `{}` leaves its reset input `{}` unbound",
-                   gu::debug_name(inst),
-                   g->get_name(),
-                   port_name(rpid))
+              .msg("conditional instance `{}` in `{}` leaves its reset input `{}` unbound", gu::debug_name(inst), g->get_name(), port_name(rpid))
               .emit();
           valid = false;
           break;
@@ -4403,7 +4354,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
           enable = gu::create_const(*g, *Dlop::create_integer(1));
         } else {
           auto asserted = materialize_reset_expr(g, rexpr, bound);
-          enable        = logical_or1(g, active, asserted);
+          enable = logical_or1(g, active, asserted);
         }
       }
 
@@ -4412,8 +4363,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
       // considered already inserted. Any other Clock_cell is wrapped, so the
       // two independent enables compose down the clock net.
       auto current = bit->second;
-      if (!gu::is_graph_input_pin(current) && !current.is_const()
-          && gu::type_op_of(current.get_master_node()) == Ntype_op::Clock_cell
+      if (!gu::is_graph_input_pin(current) && !current.is_const() && gu::type_op_of(current.get_master_node()) == Ntype_op::Clock_cell
           && same_pin(gu::get_driver_of_sink_name(current.get_master_node(), "en"), enable)) {
         continue;
       }
@@ -4455,8 +4405,7 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
 // code a flop does.  `rising_policy` is the cell's own edge declaration
 // (`!posclk_is_false(n)` for a flop); an inversion in the cone or an inverted
 // ICG clock flips it, as it does for a flop.
-std::optional<Commit_class> commit_class_of_clock(const hhds::Pin_class& clk_in, bool rising_policy,
-                                                  const Design_clocks* clocks) {
+std::optional<Commit_class> commit_class_of_clock(const hhds::Pin_class& clk_in, bool rising_policy, const Design_clocks* clocks) {
   std::optional<Design_clocks> owned;
   if (clocks == nullptr) {
     if (clk_in.is_invalid()) {
@@ -4467,12 +4416,12 @@ std::optional<Commit_class> commit_class_of_clock(const hhds::Pin_class& clk_in,
   }
   {
     Commit_class cc;
-    auto         clk          = clk_in;
-    bool         clk_inverted = false;
+    auto clk = clk_in;
+    bool clk_inverted = false;
     if (clk.is_invalid()) {
       // Implicitly clocked: a real class on the module clock, NOT "unresolvable".
       cc.implicit_clock = true;
-      cc.role           = Net_role::Clock;
+      cc.role = Net_role::Clock;
     } else {
       // An ICG cone (`clk & en`) commits on its CLOCK operand's edge, gated by
       // the enables -- so its commit CLASS is the clock's, and the enables are
@@ -4480,8 +4429,8 @@ std::optional<Commit_class> commit_class_of_clock(const hhds::Pin_class& clk_in,
       // the And node itself becomes the "net" and the flop looks like a second
       // clock domain, which is what made the canonical ICG refuse.
       if (auto icg = resolve_icg(clk, *clocks)) {
-        cc.net    = icg->clock;
-        cc.role   = Net_role::Clock;
+        cc.net = icg->clock;
+        cc.role = Net_role::Clock;
         cc.rising = rising_policy;
         if (icg->clock_inverted) {
           cc.rising = !cc.rising;  // `~clk & en`: gated, and on the FALLING edge
@@ -4489,7 +4438,7 @@ std::optional<Commit_class> commit_class_of_clock(const hhds::Pin_class& clk_in,
         return cc;
       }
       const Phase ph = resolve_phase(clk);
-      cc.net         = ph.net;
+      cc.net = ph.net;
       if (cc.net.is_invalid()) {
         return std::nullopt;
       }
@@ -4508,7 +4457,7 @@ std::optional<Commit_class> commit_class_of_clock(const hhds::Pin_class& clk_in,
       clk_inverted = ph.inverted;
       // A flop's clock_pin cone IS a clock by definition of the pin — even a
       // derived one (an ICG output). The role says "this is timing, not data".
-      cc.role      = Net_role::Clock;
+      cc.role = Net_role::Clock;
     }
     cc.rising = rising_policy;  // the cell's edge policy (a flop's `posclk`)
     if (clk_inverted) {
@@ -4543,8 +4492,8 @@ std::optional<Commit_class> commit_class_of(const hhds::Node_class& n, const Des
   // clock at all (`always @(posedge 'hx)`).
   if (auto icg = resolve_icg(gu::get_driver_of_sink_name(n, "enable"), *clocks)) {
     Commit_class cc;
-    cc.net    = icg->clock;
-    cc.role   = Net_role::Clock;
+    cc.net = icg->clock;
+    cc.role = Net_role::Clock;
     // Transparent while the gate is asserted, so it COMMITS when the gate
     // deasserts: gated on `!clk` (inverted) => commits on the clock's RISE.
     cc.rising = icg->clock_inverted;
@@ -4559,12 +4508,12 @@ std::optional<Commit_class> commit_class_of(const hhds::Node_class& n, const Des
     return std::nullopt;
   }
   Commit_class cc;
-  cc.net    = ph.net;
+  cc.net = ph.net;
   // Transparent while the enable is asserted, so it COMMITS when the enable
   // deasserts: an active-HIGH enable commits on the net's FALL, an active-LOW
   // (inverted) one on its RISE.
   cc.rising = ph.inverted;
-  cc.role   = clocks->is_clock(ph.net) ? Net_role::Clock : Net_role::Data;
+  cc.role = clocks->is_clock(ph.net) ? Net_role::Clock : Net_role::Data;
   return cc;
 }
 
@@ -4586,8 +4535,7 @@ Single_edge_need needs_single_edge(hhds::Graph* g, const Design_clocks* clocks) 
       return false;
     }
     const auto cr = control_root(control, /*stop_at_clock_cell=*/true);
-    return !cr.net.is_invalid() && !gu::is_graph_input_pin(cr.net) && !cr.net.is_const()
-           && gu::type_op_of(cr.net.get_master_node()) == Ntype_op::Clock_cell;
+    return !cr.net.is_invalid() && !gu::is_graph_input_pin(cr.net) && !cr.net.is_const() && gu::type_op_of(cr.net.get_master_node()) == Ntype_op::Clock_cell;
   };
   absl::flat_hash_set<std::string> clock_nets;
   for (auto n : g->body().nodes()) {
@@ -4601,7 +4549,7 @@ Single_edge_need needs_single_edge(hhds::Graph* g, const Design_clocks* clocks) 
     }
     if (op == Ntype_op::Memory) {
       {
-        const auto stride    = static_cast<uint32_t>(Ntype::Memory_port_stride);
+        const auto stride = static_cast<uint32_t>(Ntype::Memory_port_stride);
         const auto clock_pid = static_cast<uint32_t>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
         for (const auto& e : gu::inp_sink_drivers(n)) {
           if (static_cast<uint32_t>(e.get_port_id()) % stride == clock_pid && through_clock_cell(e.driver)) {
@@ -4620,10 +4568,10 @@ Single_edge_need needs_single_edge(hhds::Graph* g, const Design_clocks* clocks) 
         continue;
       }
       const bool rising_policy = !pc.is_known_false();
-      const auto stride        = static_cast<uint32_t>(Ntype::Memory_port_stride);
-      const auto clock_pid     = static_cast<uint32_t>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
-      bool       clocked       = false;
-      bool       falls         = false;
+      const auto stride = static_cast<uint32_t>(Ntype::Memory_port_stride);
+      const auto clock_pid = static_cast<uint32_t>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
+      bool clocked = false;
+      bool falls = false;
       for (const auto& e : gu::inp_sink_drivers(n)) {
         if (static_cast<uint32_t>(e.get_port_id()) % stride != clock_pid) {
           continue;
@@ -4684,7 +4632,7 @@ Single_edge_need needs_single_edge(hhds::Graph* g, const Design_clocks* clocks) 
     why += (why.empty() ? "" : ", ") + std::to_string(need.n_clock_nets) + " clock nets";
   }
   need.needed = !why.empty();
-  need.why    = std::move(why);
+  need.why = std::move(why);
   return need;
 }
 
@@ -4714,7 +4662,7 @@ bool check(hhds::Graph* g) {
   }
 
   const std::string gname{g->get_name()};
-  bool              ok = true;
+  bool ok = true;
 
   auto reject = [&](std::string_view rule, const std::string& msg, std::string_view hint) {
     ok = false;
@@ -4735,8 +4683,7 @@ bool check(hhds::Graph* g) {
       absl::flat_hash_set<hhds::Class_index> hit;
       comb_reach(gu::get_driver_of_sink_name(l, "enable"), hhds::Node_class{}, hit);
       if (hit.contains(self_ix)) {
-        reject("rule A, self-timed gate",
-               "latch `" + latch_label(l) + "` derives its own enable from its own Q",
+        reject("rule A, self-timed gate", "latch `" + latch_label(l) + "` derives its own enable from its own Q",
                "a latch whose gate closes itself has no commit edge independent of the value it commits, so the "
                "flop-with-enable model cannot represent it; drive the enable from a signal that does not depend on "
                "this latch");
@@ -4759,7 +4706,7 @@ bool check(hhds::Graph* g) {
     // CORE-ET's prim_clk_gate + preview register file at compile.
     {
       absl::flat_hash_set<hhds::Class_index> hit;
-      auto                                   d_open = latch_transparent_arm(l);
+      auto d_open = latch_transparent_arm(l);
       if (d_open.is_invalid()) {
         d_open = gu::get_driver_of_sink_name(l, "din");
       }
@@ -4771,8 +4718,7 @@ bool check(hhds::Graph* g) {
       }
       comb_reach(d_open, l, hit);
       if (hit.contains(self_ix)) {
-        reject("rule B, transparent self-update",
-               "latch `" + latch_label(l) + "` has a combinational path from its Q back to its own D",
+        reject("rule B, transparent self-update", "latch `" + latch_label(l) + "` has a combinational path from its Q back to its own D",
                "while the window is open a real latch would re-evaluate this path continuously; the "
                "commit-at-closing-edge model evaluates it once, so the two disagree. Break the loop with a second "
                "state element (a master/slave pair on OPPOSITE phases is fine)");
@@ -4818,8 +4764,7 @@ bool check(hhds::Graph* g) {
         if (a_it == cc_of.end() || b_it == cc_of.end()) {
           continue;
         }
-        if (a_it->second.net.get_class_index() != b_it->second.net.get_class_index()
-            || a_it->second.rising != b_it->second.rising) {
+        if (a_it->second.net.get_class_index() != b_it->second.net.get_class_index() || a_it->second.rising != b_it->second.rising) {
           continue;  // opposite phase (master/slave): the point of the whole walk
         }
         if (!hit_open) {
@@ -4834,12 +4779,12 @@ bool check(hhds::Graph* g) {
         if (!hit_open->contains(other_ix)) {
           continue;  // every path runs through the window root: fixed while this latch is open
         }
-        reject("rule C, simultaneously-transparent pair",
-               "latches `" + latch_label(other) + "` and `" + latch_label(l)
-                   + "` are transparent at the SAME time and there is a combinational path between them",
-               "both windows are open together, so logic straddles the boundary and the cycle a value lands in is "
-               "not well defined (this is time borrowing, which is out of scope). Put the two latches on OPPOSITE "
-               "phases of the gate, as a master/slave pair does");
+        reject(
+            "rule C, simultaneously-transparent pair",
+            "latches `" + latch_label(other) + "` and `" + latch_label(l) + "` are transparent at the SAME time and there is a combinational path between them",
+            "both windows are open together, so logic straddles the boundary and the cycle a value lands in is "
+            "not well defined (this is time borrowing, which is out of scope). Put the two latches on OPPOSITE "
+            "phases of the gate, as a master/slave pair does");
         break;  // one report per latch is enough to act on
       }
     }

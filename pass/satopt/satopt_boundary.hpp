@@ -15,15 +15,14 @@ namespace livehd::satopt {
 // readers inside its own color are untouched: no value changes its function.
 //
 // Inapplicable to an uncolored graph (the compile step, before pass.color).
-void prove_boundary_bits(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Profile profile, Stage_report& report,
-                         Meter& meter);
+void prove_boundary_bits(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Profile profile, Stage_report& report, Meter& meter);
 // The same proofs at the instance boundaries of a hierarchy (`definitions`: every definition of one private library,
 // `top` the one whose inputs are free): the bits of a definition output that are constant are read as such by every
 // instance's readers, and the bits of a definition input that EVERY instance drives with one constant are read as
 // such inside the definition, zeros and ones alike, to a fixpoint (a pass-through chain learns them round by round).
 // New cells take a neighbor's color (specialize::inherit_colors).
-void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top, Profile profile,
-                         Stage_report& report, Meter& meter);
+void prove_instance_bits(const std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top, Profile profile, Stage_report& report,
+                         Meter& meter);
 // A node of `graphs` carries a color: the stage has something to look at.
 [[nodiscard]] bool has_colors(const std::vector<std::shared_ptr<hhds::Graph>>& graphs);
 }  // namespace livehd::satopt

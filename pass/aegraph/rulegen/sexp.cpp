@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "sexp.hpp"
 
 #include <algorithm>
@@ -24,9 +24,7 @@ public:
   }
 
 private:
-  [[noreturn]] void fail(int line, const std::string& msg) const {
-    throw Syntax_error{std::string{file_} + ":" + std::to_string(line) + ": error: " + msg};
-  }
+  [[noreturn]] void fail(int line, const std::string& msg) const { throw Syntax_error{std::string{file_} + ":" + std::to_string(line) + ": error: " + msg}; }
 
   void skip() {
     while (pos_ < text_.size()) {
@@ -47,18 +45,17 @@ private:
   }
 
   static bool atom_char(char c) {
-    return std::isspace(static_cast<unsigned char>(c)) == 0 && c != '(' && c != ')' && c != '[' && c != ']' && c != '{' && c != '}'
-           && c != '"' && c != ';';
+    return std::isspace(static_cast<unsigned char>(c)) == 0 && c != '(' && c != ')' && c != '[' && c != ']' && c != '{' && c != '}' && c != '"' && c != ';';
   }
 
   Sexp one() {
     Sexp s;
-    s.line     = line_;
+    s.line = line_;
     const char c = text_[pos_];
     if (c == '(' || c == '[') {
       const char close = c == '(' ? ')' : ']';
-      s.kind           = Sexp::Kind::list;
-      s.open           = c;
+      s.kind = Sexp::Kind::list;
+      s.open = c;
       ++pos_;
       for (;;) {
         skip();
@@ -135,8 +132,8 @@ private:
 
   std::string_view text_;
   std::string_view file_;
-  size_t           pos_  = 0;
-  int              line_ = 1;
+  size_t pos_ = 0;
+  int line_ = 1;
 };
 
 }  // namespace
@@ -158,17 +155,16 @@ bool parse_integer(const std::string& t, int64_t& v, Integer_syntax syntax) {
   for (size_t j = i; j < t.size(); ++j) {
     if (std::isdigit(static_cast<unsigned char>(t[j])) == 0) {
       // 0x hex
-      if (syntax == Integer_syntax::decimal_or_hex && j == i + 1 && t[i] == '0' && (t[j] == 'x' || t[j] == 'X')
-          && j + 1 < t.size()) {
+      if (syntax == Integer_syntax::decimal_or_hex && j == i + 1 && t[i] == '0' && (t[j] == 'x' || t[j] == 'X') && j + 1 < t.size()) {
         char* end = nullptr;
-        v         = std::strtoll(t.c_str(), &end, 16);
+        v = std::strtoll(t.c_str(), &end, 16);
         return end == t.c_str() + t.size();
       }
       return false;
     }
   }
   char* end = nullptr;
-  v         = std::strtoll(t.c_str(), &end, 10);
+  v = std::strtoll(t.c_str(), &end, 10);
   return end == t.c_str() + t.size();
 }
 
@@ -188,7 +184,7 @@ std::string to_text(const Sexp& s) {
       return t;
     }
     case Sexp::Kind::str: return "\"" + s.text + "\"";
-    default: {
+    default             : {
       std::string t(1, s.open);
       for (size_t i = 0; i < s.items.size(); ++i) {
         t += (i != 0 ? " " : "") + to_text(s.items[i]);

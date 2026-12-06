@@ -1,4 +1,6 @@
 
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "eprp_method.hpp"
 
 #include <format>
@@ -9,7 +11,9 @@ Eprp_method::Eprp_method(std::string_view _name, std::string_view _help, const s
 bool Eprp_method::has_label(std::string_view label) const { return labels.find(label) != labels.end(); }
 
 void Eprp_method::add_label(std::string_view attr, std::string_view help_txt, bool required, std::string_view default_value) {
-  labels.insert({std::string(attr), {help_txt, required, default_value}});
+  labels.insert({
+      std::string(attr), {help_txt, required, default_value}
+  });
 }
 
 std::pair<bool, std::string> Eprp_method::check_labels(const Eprp_var& var) const {

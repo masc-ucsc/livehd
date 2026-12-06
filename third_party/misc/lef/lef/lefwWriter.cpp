@@ -163,34 +163,34 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 #define LEFW_ANTENNACUMDIFFSIDEAREARATIOPWL 113
 #define LEFW_ANTENNASIDEAREAFACTOR          114
 // ANTENNA for MACRO PIN
-#define LEFW_ANTENNAPARTIALMETALAREA     115
-#define LEFW_ANTENNAPARTIALMETALSIDEAREA 116
-#define LEFW_ANTENNAGATEAREA             117
-#define LEFW_ANTENNADIFFAREA             118
-#define LEFW_ANTENNAMAXAREACAR           119
-#define LEFW_ANTENNAMAXSIDEAREACAR       120
-#define LEFW_ANTENNAPARTIALCUTAREA       121
-#define LEFW_ANTENNAMAXCUTCAR            122
-#define LEFW_CLEARANCEMEASURE            123
-#define LEFW_DENSITYCHECKWINDOW          124
-#define LEFW_DENSITYCHECKSTEP            125
-#define LEFW_DESIGNRULEWIDTH             126
-#define LEFW_FILLACTIVESPACING           127
-#define LEFW_MANUFACTURINGGRID           128
-#define LEFW_MAXADJACENTSLOTSPACING      129
-#define LEFW_MAXCOAXIALSLOTSPACING       130
-#define LEFW_MAXEDGESLOTSPACING          131
-#define LEFW_MAXIMUMDENSITY              132
-#define LEFW_MINIMUMDENSITY              133
-#define LEFW_ROWABUTSPACING              134
-#define LEFW_ROWMINSPACING               135
-#define LEFW_SLOTWIREWIDTH               136
-#define LEFW_SLOTWIRELENGTH              137
-#define LEFW_SLOTWIDTH                   138
-#define LEFW_SLOTLENGTH                  139
-#define LEFW_SPLITWIREWIDTH              140
-#define LEFW_USEMINSPACING               141
-#define LEFW_FIXEDMASK                   142
+#define LEFW_ANTENNAPARTIALMETALAREA        115
+#define LEFW_ANTENNAPARTIALMETALSIDEAREA    116
+#define LEFW_ANTENNAGATEAREA                117
+#define LEFW_ANTENNADIFFAREA                118
+#define LEFW_ANTENNAMAXAREACAR              119
+#define LEFW_ANTENNAMAXSIDEAREACAR          120
+#define LEFW_ANTENNAPARTIALCUTAREA          121
+#define LEFW_ANTENNAMAXCUTCAR               122
+#define LEFW_CLEARANCEMEASURE               123
+#define LEFW_DENSITYCHECKWINDOW             124
+#define LEFW_DENSITYCHECKSTEP               125
+#define LEFW_DESIGNRULEWIDTH                126
+#define LEFW_FILLACTIVESPACING              127
+#define LEFW_MANUFACTURINGGRID              128
+#define LEFW_MAXADJACENTSLOTSPACING         129
+#define LEFW_MAXCOAXIALSLOTSPACING          130
+#define LEFW_MAXEDGESLOTSPACING             131
+#define LEFW_MAXIMUMDENSITY                 132
+#define LEFW_MINIMUMDENSITY                 133
+#define LEFW_ROWABUTSPACING                 134
+#define LEFW_ROWMINSPACING                  135
+#define LEFW_SLOTWIREWIDTH                  136
+#define LEFW_SLOTWIRELENGTH                 137
+#define LEFW_SLOTWIDTH                      138
+#define LEFW_SLOTLENGTH                     139
+#define LEFW_SPLITWIREWIDTH                 140
+#define LEFW_USEMINSPACING                  141
+#define LEFW_FIXEDMASK                      142
 
 #define LEFW_DONE 999
 
@@ -202,69 +202,69 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 typedef void (*LEFI_LOG_FUNCTION)(const char*);
 typedef void (*LEFI_WARNING_LOG_FUNCTION)(const char*);
 
-LEFI_LOG_FUNCTION         lefwErrorLogFunction;
+LEFI_LOG_FUNCTION lefwErrorLogFunction;
 LEFI_WARNING_LOG_FUNCTION lefwWarningLogFunction;
 
-FILE*         lefwFile = 0;                              // File to write to.
-int           lefwSynArray[MAXSYN];                      // array of syntax
-int           lefwLines                  = 0;            // number of lines written
-int           lefwState                  = LEFW_UNINIT;  // Current state of writer
-int           lefwDidInit                = 0;            // required section
-int           lefwDidLayer               = 0;            // required section
-int           lefwDidVia                 = 0;            // required section
-int           lefwDidViaRule             = 0;            // required section
-int           lefwDidViaSite             = 0;            // required section
-int           lefwDidViaMacro            = 0;            // required section
-int           lefwCounter                = 0;            // number of nets, components in section
-int           lefwLineItemCounter        = 0;            // number of items on current line
-int           lefwHasArrayReq            = 0;            // array required data
-int           lefwIsArrayFloorp          = 0;            // array floorplan flag
-int           lefwIsArrayDef             = 0;            // array default cap flag
-int           lefwIsCorrectTable         = 0;            // correctiontable flag
-int           lefwIsCut                  = 0;            // cut layer
-int           lefwIsEdgerate             = 0;            // edgerate within noisetable
-int           lefwIsFloorp               = 0;            // floorplan within array
-int           lefwIsImplant              = 0;            // implant layer
-int           lefwIsMacroDensity         = 0;            // macro density flag
-int           lefwIsMacroObs             = 0;            // macro obs flag
-int           lefwIsMacroObsLayer        = 0;            // macro obs layer within macro obs
-int           lefwIsMacroPin             = 0;            // macro pin flag
-int           lefwIsMacroPinPortLayer    = 0;            // macro pin port layer within macro pin port
-int           lefwIsMacroPinPort         = 0;            // macro pin port within macro pin
-int           lefwIsMacroTiming          = 0;            // macro timing flag
-int           lefwIsMacroTimingModel     = 0;            // macro timing model flag
-int           lefwIsMaxviastack          = 0;            // maximum stacked-via
-int           lefwIsNoiseTable           = 0;            // noisetable flag
-int           lefwIsNonDefaultRule       = 0;            // nondefaultrule flag
-int           lefwIsOutResist            = 0;            // outputResistance within edgerate
-int           lefwIsRouting              = 0;            // routing
-int           lefwIsRoutingMinCut        = 0;            // routing Minimumcut
-int           lefwIsRoutingMinCutDist    = 0;            // routing Minimumcut distance
-int           lefwIsRoutingMinCutLen     = 0;            // routing Minimumcut length within
-int           lefwIsRoutingReqData       = 0;            // layer routing required data are provided
-int           lefwNumViaRuleLayers       = 0;            // number of via rule in a via rule
-int           lefwOldState               = 0;            // the previous state
-int           lefwTableLen               = 0;            // width or cutarea for the tableEntries
-int           lefwHasInit                = 0;            // for lefwInit has called
-int           lefwHasInitCbk             = 0;            // for lefwInitCbk has called
-static int    lefwWriteEncrypt           = 0;            // for writing out encrypted file, default is 0
-static int    prtSemiColon               = 0;            // sometimes ; is not printed yet
-static int    prtNewLine                 = 0;            // sometimes need to print a new line
-static int    lefwHasLayerRoutingRange   = 0;            // mark if layer routing has range
-static int    lefwHasLayerRoutingSpacing = 0;            // layer routing is lengththreshold
-static int    lefwHasLayerRoutingEol     = 0;            // mark if layer routing is endofline
-static int    lefwIsLayerCutSpacing      = 0;            // mark if layer cut spacing
-static int    lefwAMaxAreaCar            = 0;            // only allow to define once per pin
-static int    lefwAMaxSideAreaCar        = 0;            // only allow to define once per pin
-static int    lefwAMaxCutCar             = 0;            // only allow to define once per pin
-static int    lefwSpacingVal             = 0;            // either this or lefwWidthVal
-static int    lefwWidthVal               = 0;            // is allowed
-static double versionNum                 = 5.7;          // default to 5.7
-static int    lefwAntenna54              = 0;            // to keep track 5.4 antenna is used
-static int    lefwAntenna53              = 0;            // to keep track 5.3 antenna is used
-static int    lefwObsoleteNum            = -1;           // keep track the obsolote syntax for error
-static int    lefw54Num                  = -1;           // keep track the 5.4 syntax for error
-static int    lefwViaHasVal              = 0;            // keep track only ViaRule or Resistance in a via
+FILE* lefwFile = 0;                         // File to write to.
+int lefwSynArray[MAXSYN];                   // array of syntax
+int lefwLines = 0;                          // number of lines written
+int lefwState = LEFW_UNINIT;                // Current state of writer
+int lefwDidInit = 0;                        // required section
+int lefwDidLayer = 0;                       // required section
+int lefwDidVia = 0;                         // required section
+int lefwDidViaRule = 0;                     // required section
+int lefwDidViaSite = 0;                     // required section
+int lefwDidViaMacro = 0;                    // required section
+int lefwCounter = 0;                        // number of nets, components in section
+int lefwLineItemCounter = 0;                // number of items on current line
+int lefwHasArrayReq = 0;                    // array required data
+int lefwIsArrayFloorp = 0;                  // array floorplan flag
+int lefwIsArrayDef = 0;                     // array default cap flag
+int lefwIsCorrectTable = 0;                 // correctiontable flag
+int lefwIsCut = 0;                          // cut layer
+int lefwIsEdgerate = 0;                     // edgerate within noisetable
+int lefwIsFloorp = 0;                       // floorplan within array
+int lefwIsImplant = 0;                      // implant layer
+int lefwIsMacroDensity = 0;                 // macro density flag
+int lefwIsMacroObs = 0;                     // macro obs flag
+int lefwIsMacroObsLayer = 0;                // macro obs layer within macro obs
+int lefwIsMacroPin = 0;                     // macro pin flag
+int lefwIsMacroPinPortLayer = 0;            // macro pin port layer within macro pin port
+int lefwIsMacroPinPort = 0;                 // macro pin port within macro pin
+int lefwIsMacroTiming = 0;                  // macro timing flag
+int lefwIsMacroTimingModel = 0;             // macro timing model flag
+int lefwIsMaxviastack = 0;                  // maximum stacked-via
+int lefwIsNoiseTable = 0;                   // noisetable flag
+int lefwIsNonDefaultRule = 0;               // nondefaultrule flag
+int lefwIsOutResist = 0;                    // outputResistance within edgerate
+int lefwIsRouting = 0;                      // routing
+int lefwIsRoutingMinCut = 0;                // routing Minimumcut
+int lefwIsRoutingMinCutDist = 0;            // routing Minimumcut distance
+int lefwIsRoutingMinCutLen = 0;             // routing Minimumcut length within
+int lefwIsRoutingReqData = 0;               // layer routing required data are provided
+int lefwNumViaRuleLayers = 0;               // number of via rule in a via rule
+int lefwOldState = 0;                       // the previous state
+int lefwTableLen = 0;                       // width or cutarea for the tableEntries
+int lefwHasInit = 0;                        // for lefwInit has called
+int lefwHasInitCbk = 0;                     // for lefwInitCbk has called
+static int lefwWriteEncrypt = 0;            // for writing out encrypted file, default is 0
+static int prtSemiColon = 0;                // sometimes ; is not printed yet
+static int prtNewLine = 0;                  // sometimes need to print a new line
+static int lefwHasLayerRoutingRange = 0;    // mark if layer routing has range
+static int lefwHasLayerRoutingSpacing = 0;  // layer routing is lengththreshold
+static int lefwHasLayerRoutingEol = 0;      // mark if layer routing is endofline
+static int lefwIsLayerCutSpacing = 0;       // mark if layer cut spacing
+static int lefwAMaxAreaCar = 0;             // only allow to define once per pin
+static int lefwAMaxSideAreaCar = 0;         // only allow to define once per pin
+static int lefwAMaxCutCar = 0;              // only allow to define once per pin
+static int lefwSpacingVal = 0;              // either this or lefwWidthVal
+static int lefwWidthVal = 0;                // is allowed
+static double versionNum = 5.7;             // default to 5.7
+static int lefwAntenna54 = 0;               // to keep track 5.4 antenna is used
+static int lefwAntenna53 = 0;               // to keep track 5.3 antenna is used
+static int lefwObsoleteNum = -1;            // keep track the obsolote syntax for error
+static int lefw54Num = -1;                  // keep track the 5.4 syntax for error
+static int lefwViaHasVal = 0;               // keep track only ViaRule or Resistance in a via
 
 char lefwStateStr[MAXSYN][80] = {
     "UNITS",                                          //  0
@@ -475,15 +475,15 @@ int lefwInit(FILE* f) {
     fprintf(lefwFile, "Writer Exit.\n");
     exit(LEFW_BAD_ORDER);
   }
-  lefwState   = LEFW_UNINIT;  // Current state of writer
-  lefwDidInit = 0;            // required section
+  lefwState = LEFW_UNINIT;  // Current state of writer
+  lefwDidInit = 0;          // required section
 
   for (i = 0; i < MAXSYN; i++) {
     lefwSynArray[i] = 0;
   }
 
   lefwDidInit = 1;
-  lefwState   = LEFW_INIT;
+  lefwState = LEFW_INIT;
   lefwHasInit = 1;
   return LEFW_OK;
 }
@@ -506,15 +506,15 @@ int lefwInitCbk(FILE* f) {
     }
     exit(LEFW_BAD_ORDER);
   }
-  lefwState   = LEFW_UNINIT;  // Current state of writer
-  lefwDidInit = 0;            // required section
+  lefwState = LEFW_UNINIT;  // Current state of writer
+  lefwDidInit = 0;          // required section
 
   for (i = 0; i < MAXSYN; i++) {
     lefwSynArray[i] = 0;
   }
 
-  lefwDidInit    = 1;
-  lefwState      = LEFW_INIT;
+  lefwDidInit = 1;
+  lefwState = LEFW_INIT;
   lefwHasInitCbk = 1;
   return LEFW_OK;
 }
@@ -804,7 +804,7 @@ int lefwFixedMask() {
 
 int lefwUseMinSpacing(const char* type, const char* onOff) {
   lefwObsoleteNum = LEFW_USEMINSPACING;
-  lefw54Num       = LEFW_USEMINSPACING;
+  lefw54Num = LEFW_USEMINSPACING;
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -886,7 +886,7 @@ int lefwStartUnits() {
   }
   lefwLines++;
   lefwSynArray[LEFW_UNITS_START] = 1;
-  lefwState                      = LEFW_UNITS_START;
+  lefwState = LEFW_UNITS_START;
   return LEFW_OK;
 }
 
@@ -951,10 +951,10 @@ int lefwUnits(double time,         // optional
   if (database) {
     databaseVal = (int)database;
     switch (databaseVal) {
-      case 100:
-      case 200:
-      case 1000:
-      case 2000:
+      case 100  :
+      case 200  :
+      case 1000 :
+      case 2000 :
       case 10000:
       case 20000:
         if (lefwWriteEncrypt) {
@@ -1032,7 +1032,7 @@ int lefwStartLayer(const char* layerName, const char* type) {
   } else if (strcmp(type, "IMPLANT") == 0) {  // IMPLANT is 5.5 syntax
     lefwIsImplant = 1;
   } else if (strcmp(type, "MASTERSLICE") && strcmp(type, "OVERLAP") && strcmp(type, "IMPLANT")) {  // IMPLANT is 5.5 syntax
-    return LEFW_BAD_DATA;  // type is CUT, MASTERSLICE or OVERLAP only
+    return LEFW_BAD_DATA;                                                                          // type is CUT, MASTERSLICE or OVERLAP only
   }
   if (lefwWriteEncrypt) {
     encPrint(lefwFile, (char*)"LAYER %s\n", layerName);
@@ -1042,8 +1042,8 @@ int lefwStartLayer(const char* layerName, const char* type) {
     fprintf(lefwFile, "   TYPE %s ;\n", type);
   }
   lefwIsRouting = 0;
-  lefwLines     = lefwLines + 2;
-  lefwState     = LEFW_LAYER_START;
+  lefwLines = lefwLines + 2;
+  lefwState = LEFW_LAYER_START;
   return LEFW_OK;
 }
 
@@ -1073,7 +1073,7 @@ int lefwLayerCutSpacing(double spacing) {
   }
 
   lefwLines++;
-  lefwState             = LEFW_LAYER;
+  lefwState = LEFW_LAYER;
   lefwIsLayerCutSpacing = 1;
   return LEFW_OK;
 }
@@ -1114,7 +1114,7 @@ int lefwLayerCutSpacingSameNet() {
 
 // 5.7
 int lefwLayerCutSpacingLayer(const char* name2,
-                             int         stack) {  // optional
+                             int stack) {  // optional
   if (!lefwIsLayerCutSpacing) {
     return LEFW_BAD_ORDER;  // has to be after
   }
@@ -1137,9 +1137,9 @@ int lefwLayerCutSpacingLayer(const char* name2,
 }
 
 // 5.7
-int lefwLayerCutSpacingAdjacent(int    viaCuts,  // either 2, 3 or 4, optional
+int lefwLayerCutSpacingAdjacent(int viaCuts,  // either 2, 3 or 4, optional
                                 double distance,
-                                int    except) {  // optional
+                                int except) {  // optional
   if (!lefwIsLayerCutSpacing) {
     return LEFW_BAD_ORDER;  // has to be after
   }
@@ -1310,8 +1310,7 @@ int lefwLayerCutSpacingTableOrtho(int numSpacing, double* cutWithins, double* or
 }
 
 // 5.7
-int lefwLayerArraySpacing(int longArray, double viaWidth, double cutSpacing, int numArrayCut, int* arrayCuts,
-                          double* arraySpacings) {
+int lefwLayerArraySpacing(int longArray, double viaWidth, double cutSpacing, int numArrayCut, int* arrayCuts, double* arraySpacings) {
   int i;
 
   if (!lefwFile) {
@@ -1598,8 +1597,8 @@ int lefwEndLayer(const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_LAYER_END;
-  lefwIsCut     = 0;
+  lefwState = LEFW_LAYER_END;
+  lefwIsCut = 0;
   lefwIsImplant = 0;
   return LEFW_OK;
 }
@@ -1624,10 +1623,10 @@ int lefwStartLayerRouting(const char* layerName) {
     fprintf(lefwFile, "LAYER %s\n", layerName);
     fprintf(lefwFile, "   TYPE ROUTING ;\n");
   }
-  lefwIsRouting                         = 1;
-  lefwIsRoutingReqData                  = 0;
-  lefwLines                             = lefwLines + 2;
-  lefwState                             = LEFW_LAYERROUTING_START;
+  lefwIsRouting = 1;
+  lefwIsRoutingReqData = 0;
+  lefwLines = lefwLines + 2;
+  lefwState = LEFW_LAYERROUTING_START;
   lefwSynArray[LEFW_LAYERROUTING_START] = 1;
 
   return LEFW_OK;
@@ -1661,8 +1660,7 @@ int lefwLayerRouting(const char* direction, double width) {
       encPrint(lefwFile, (char*)"DIRECTION is required in Layer(Routing).\n");
       return LEFW_BAD_DATA;
     }
-    if (strcmp(direction, "HORIZONTAL") && strcmp(direction, "VERTICAL") && strcmp(direction, "DIAG45")
-        && strcmp(direction, "DIAG135")) {
+    if (strcmp(direction, "HORIZONTAL") && strcmp(direction, "VERTICAL") && strcmp(direction, "DIAG45") && strcmp(direction, "DIAG135")) {
       encPrint(lefwFile, (char*)"DIRECTION in Layer(Routing) can only be HORIZONTAL, VERTICAL, DIAG45, DIAG135.\n");
       return LEFW_BAD_DATA;  // direction is either HORIZONTAL, VERTICAL, DIAG45, DIAG135 only
     }
@@ -1673,8 +1671,7 @@ int lefwLayerRouting(const char* direction, double width) {
       fprintf(lefwFile, "DIRECTION is required in Layer(Routing).\n");
       return LEFW_BAD_DATA;
     }
-    if (strcmp(direction, "HORIZONTAL") && strcmp(direction, "VERTICAL") && strcmp(direction, "DIAG45")
-        && strcmp(direction, "DIAG135")) {
+    if (strcmp(direction, "HORIZONTAL") && strcmp(direction, "VERTICAL") && strcmp(direction, "DIAG45") && strcmp(direction, "DIAG135")) {
       fprintf(lefwFile, "DIRECTION in Layer(Routing) can only be HORIZONTAL, VERTICAL, DIAG45, DIAG135.\n");
       return LEFW_BAD_DATA;  // direction is either HORIZONTAL, VERTICAL, DIAG45, DIAG135 only
     }
@@ -1683,9 +1680,9 @@ int lefwLayerRouting(const char* direction, double width) {
   }
 
   lefwLines += 2;
-  lefwIsRoutingReqData            = 1;
+  lefwIsRoutingReqData = 1;
   lefwSynArray[LEFW_LAYERROUTING] = 1;
-  lefwIsRoutingMinCut             = 0;
+  lefwIsRoutingMinCut = 0;
   return LEFW_OK;
 }
 
@@ -2041,10 +2038,10 @@ int lefwLayerRoutingMinimumcut(double numCuts, double minWidth) {
     fprintf(lefwFile, "   MINIMUMCUT %.11g WIDTH %.11g ", numCuts, minWidth);
   }
   lefwLines++;
-  prtSemiColon            = 1;
-  lefwIsRoutingMinCut     = 1;
+  prtSemiColon = 1;
+  lefwIsRoutingMinCut = 1;
   lefwIsRoutingMinCutDist = 0;
-  lefwIsRoutingMinCutLen  = 0;
+  lefwIsRoutingMinCutLen = 0;
   return LEFW_OK;
 }
 
@@ -2074,10 +2071,10 @@ int lefwLayerRoutingMinimumcutWithin(double numCuts, double minWidth, double cut
     fprintf(lefwFile, "   MINIMUMCUT %.11g WIDTH %.11g WITHIN %.11g ", numCuts, minWidth, cutDistance);
   }
   lefwLines++;
-  prtSemiColon            = 1;
-  lefwIsRoutingMinCut     = 1;
+  prtSemiColon = 1;
+  lefwIsRoutingMinCut = 1;
   lefwIsRoutingMinCutDist = 0;
-  lefwIsRoutingMinCutLen  = 0;
+  lefwIsRoutingMinCutLen = 0;
   return LEFW_OK;
 }
 
@@ -2096,7 +2093,7 @@ int lefwLayerRoutingMinimumcutConnections(const char* direction) {
     fprintf(lefwFile, "\n     %s ", direction);
   }
   lefwLines++;
-  prtSemiColon            = 1;
+  prtSemiColon = 1;
   lefwIsRoutingMinCutDist = 1;
   if (lefwIsRoutingMinCutLen) {  // both distance & length within has defined
     lefwIsRoutingMinCut = 0;
@@ -2119,7 +2116,7 @@ int lefwLayerRoutingMinimumcutLengthWithin(double length, double distance) {
     fprintf(lefwFile, "     LENGTH %.11g WITHIN %.11g ", length, distance);
   }
   lefwLines++;
-  prtSemiColon           = 1;
+  prtSemiColon = 1;
   lefwIsRoutingMinCutLen = 1;
   if (lefwIsRoutingMinCutDist) {  // both distance & length within has defined
     lefwIsRoutingMinCut = 0;
@@ -2152,11 +2149,11 @@ int lefwLayerRoutingSpacing(double spacing) {
     fprintf(lefwFile, "   SPACING %.11g ", spacing);
   }
   lefwLines++;
-  lefwHasLayerRoutingRange   = 0;  // initialization
+  lefwHasLayerRoutingRange = 0;    // initialization
   lefwHasLayerRoutingSpacing = 1;  // initialization
-  lefwHasLayerRoutingEol     = 0;  // initialization
-  prtNewLine                 = 1;
-  prtSemiColon               = 1;
+  lefwHasLayerRoutingEol = 0;      // initialization
+  prtNewLine = 1;
+  prtSemiColon = 1;
   return LEFW_OK;
 }
 
@@ -2180,7 +2177,7 @@ int lefwLayerRoutingSpacingRange(double leftRange, double rightRange) {
   }
   lefwHasLayerRoutingRange = 1;  // initialization
   lefwLines++;
-  prtNewLine   = 1;
+  prtNewLine = 1;
   prtSemiColon = 1;
   return LEFW_OK;
 }
@@ -2206,8 +2203,8 @@ int lefwLayerRoutingSpacingRangeUseLengthThreshold() {
   } else {
     fprintf(lefwFile, "\n     USELENGTHTHRESHOLD ");
   }
-  prtSemiColon             = 1;
-  prtNewLine               = 1;
+  prtSemiColon = 1;
+  prtNewLine = 1;
   lefwHasLayerRoutingRange = 0;  // reset to 0
   lefwLines++;
   return LEFW_OK;
@@ -2240,8 +2237,8 @@ int lefwLayerRoutingSpacingRangeInfluence(double infValue, double subMinWidth, d
       fprintf(lefwFile, (char*)"RANGE %.11g %.11g ", subMinWidth, subMaxWidth);
     }
   }
-  prtNewLine               = 1;
-  prtSemiColon             = 1;
+  prtNewLine = 1;
+  prtSemiColon = 1;
   lefwHasLayerRoutingRange = 0;  // reset to 0
   return LEFW_OK;
 }
@@ -2267,8 +2264,8 @@ int lefwLayerRoutingSpacingRangeRange(double minWidth, double maxWidth) {
   } else {
     fprintf(lefwFile, (char*)"RANGE %.11g %.11g ", minWidth, maxWidth);
   }
-  prtNewLine               = 1;
-  prtSemiColon             = 1;
+  prtNewLine = 1;
+  prtSemiColon = 1;
   lefwHasLayerRoutingRange = 0;  // reset to 0
   return LEFW_OK;
 }
@@ -2362,7 +2359,7 @@ int lefwLayerRoutingSpacingEndOfLine(double eolWidth, double eolWithin) {
   }
   lefwLines++;
   lefwHasLayerRoutingEol = 1;
-  prtSemiColon           = 1;
+  prtSemiColon = 1;
   return LEFW_OK;
 }
 
@@ -2386,7 +2383,7 @@ int lefwLayerRoutingSpacingEOLParallel(double parSpace, double parWithin, int tw
   }
   lefwLines++;
   lefwHasLayerRoutingEol = 0;
-  prtSemiColon           = 0;
+  prtSemiColon = 0;
   return LEFW_OK;
 }
 
@@ -2440,11 +2437,7 @@ int lefwLayerRoutingSpacingEndOfNotchWidth(double eonWidth, double minNSpacing, 
     prtSemiColon = 0;
   }
   if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"   ENDOFNOTCHWIDTH %.11g NOTCHSPACING %.11g NOTCHLENGTH %.11g ;\n",
-             eonWidth,
-             minNSpacing,
-             minNLength);
+    encPrint(lefwFile, (char*)"   ENDOFNOTCHWIDTH %.11g NOTCHSPACING %.11g NOTCHLENGTH %.11g ;\n", eonWidth, minNSpacing, minNLength);
   } else {
     fprintf(lefwFile, "    ENDOFNOTCHWIDTH %.11g NOTCHSPACING %.11g NOTCHLENGTH %.11g ;\n", eonWidth, minNSpacing, minNLength);
   }
@@ -3165,8 +3158,8 @@ int lefwEndLayerRouting(const char* layerName) {
 
   lefwLines++;
   lefwSynArray[LEFW_LAYERROUTING] = 0;
-  lefwState                       = LEFW_LAYERROUTING_END;
-  lefwIsRouting                   = 0;
+  lefwState = LEFW_LAYERROUTING_END;
+  lefwIsRouting = 0;
   return LEFW_OK;
 }
 
@@ -3174,8 +3167,7 @@ int lefwLayerACCurrentDensity(const char* type, double value) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   if (strcmp(type, "PEAK") && strcmp(type, "AVERAGE") && strcmp(type, "RMS")) {
@@ -3193,7 +3185,7 @@ int lefwLayerACCurrentDensity(const char* type, double value) {
       encPrint(lefwFile, (char*)"\n");
       // expect to have frequency & tableentries
       lefwOldState = lefwState;  // save the previous state
-      lefwState    = LEFW_LAYERACCURRENT;
+      lefwState = LEFW_LAYERACCURRENT;
     }
   } else {
     fprintf(lefwFile, "   ACCURRENTDENSITY %s", type);
@@ -3204,7 +3196,7 @@ int lefwLayerACCurrentDensity(const char* type, double value) {
     } else {
       fprintf(lefwFile, "\n");   //  expect to have frequency & tableentries
       lefwOldState = lefwState;  // save the previous state
-      lefwState    = LEFW_LAYERACCURRENT;
+      lefwState = LEFW_LAYERACCURRENT;
     }
   }
   return LEFW_OK;
@@ -3354,8 +3346,7 @@ int lefwLayerDCCurrentDensity(const char* type, double value) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   if (strcmp(type, "AVERAGE")) {
@@ -3373,7 +3364,7 @@ int lefwLayerDCCurrentDensity(const char* type, double value) {
       encPrint(lefwFile, (char*)"\n");
       // expect to have frequency & tableentries
       lefwOldState = lefwState;  // save the previous state
-      lefwState    = LEFW_LAYERDCCURRENT;
+      lefwState = LEFW_LAYERDCCURRENT;
     }
   } else {
     fprintf(lefwFile, "   DCCURRENTDENSITY %s", type);
@@ -3384,7 +3375,7 @@ int lefwLayerDCCurrentDensity(const char* type, double value) {
     } else {
       fprintf(lefwFile, "\n");   // expect to have frequency & tableentries
       lefwOldState = lefwState;  // save the previous state
-      lefwState    = LEFW_LAYERDCCURRENT;
+      lefwState = LEFW_LAYERDCCURRENT;
     }
   }
   return LEFW_OK;
@@ -3401,8 +3392,7 @@ int lefwLayerDCWidth(int numWidths, double* widths) {
   }
 
   // width is allowed in Layer routing only
-  if (lefwOldState != LEFW_LAYER_START && lefwOldState != LEFW_LAYER && lefwOldState != LEFW_LAYERROUTING_START
-      && lefwOldState != LEFW_LAYERROUTING) {
+  if (lefwOldState != LEFW_LAYER_START && lefwOldState != LEFW_LAYER && lefwOldState != LEFW_LAYERROUTING_START && lefwOldState != LEFW_LAYERROUTING) {
     return LEFW_BAD_DATA;
   }
 
@@ -3440,8 +3430,7 @@ int lefwLayerDCCutarea(int numCutareas, double* cutareas) {
   }
 
   // cutarea is allowed in Layer non-routing only
-  if (lefwOldState != LEFW_LAYER_START && lefwOldState != LEFW_LAYER && lefwOldState != LEFW_LAYERROUTING_START
-      && lefwOldState != LEFW_LAYERROUTING) {
+  if (lefwOldState != LEFW_LAYER_START && lefwOldState != LEFW_LAYER && lefwOldState != LEFW_LAYERROUTING_START && lefwOldState != LEFW_LAYERROUTING) {
     return LEFW_BAD_DATA;
   }
 
@@ -3515,8 +3504,7 @@ int lefwLayerAntennaModel(const char* oxide) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   // only routing or cut calls this func
@@ -3540,8 +3528,7 @@ int lefwLayerAntennaAreaRatio(double value) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   // only routing or cut calls this func
@@ -3565,8 +3552,7 @@ int lefwLayerAntennaDiffAreaRatio(double value) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   // only routing or cut calls this func
@@ -3592,8 +3578,7 @@ int lefwLayerAntennaDiffAreaRatioPwl(int numPwls, double* diffusions, double* ra
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   // only routing or cut calls this func
@@ -3625,8 +3610,7 @@ int lefwLayerAntennaCumAreaRatio(double value) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   // only routing or cut calls this func
@@ -3650,8 +3634,7 @@ int lefwLayerAntennaCumDiffAreaRatio(double value) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   // only routing or cut calls this func
@@ -3677,8 +3660,7 @@ int lefwLayerAntennaCumDiffAreaRatioPwl(int numPwls, double* diffusions, double*
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   // only routing or cut calls this func
@@ -3710,8 +3692,7 @@ int lefwLayerAntennaAreaFactor(double value, const char* diffUseOnly) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   // only routing or cut calls this func
@@ -3939,8 +3920,7 @@ int lefwLayerAntennaCumRoutingPlusCut() {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   if (!lefwIsRouting && !lefwIsCut) {
@@ -3965,8 +3945,7 @@ int lefwLayerAntennaGatePlusDiff(double plusDiffFactor) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   if (!lefwIsRouting && !lefwIsCut) {
@@ -3991,8 +3970,7 @@ int lefwLayerAntennaAreaMinusDiff(double minusDiffFactor) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   if (!lefwIsRouting && !lefwIsCut) {
@@ -4019,8 +3997,7 @@ int lefwLayerAntennaAreaDiffReducePwl(int numPwls, double* diffAreas, double* me
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START
-      && lefwState != LEFW_LAYER) {
+  if (lefwState != LEFW_LAYERROUTING_START && lefwState != LEFW_LAYERROUTING && lefwState != LEFW_LAYER_START && lefwState != LEFW_LAYER) {
     return LEFW_BAD_ORDER;
   }
   if (!lefwIsRouting && !lefwIsCut) {
@@ -4188,14 +4165,14 @@ int lefwStartPropDef() {
   }
 
   lefwLines++;
-  lefwState                            = LEFW_PROPERTYDEF_START;
+  lefwState = LEFW_PROPERTYDEF_START;
   lefwSynArray[LEFW_PROPERTYDEF_START] = 1;
   return LEFW_OK;
 }
 
 int lefwIntPropDef(const char* objType, const char* propName, double leftRange,
                    double rightRange,  // optional
-                   int    propValue    // optional
+                   int propValue       // optional
 ) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
@@ -4210,8 +4187,8 @@ int lefwIntPropDef(const char* objType, const char* propName, double leftRange,
     return LEFW_BAD_DATA;
   }
 
-  if (strcmp(objType, "LIBRARY") && strcmp(objType, "VIA") && strcmp(objType, "MACRO") && strcmp(objType, "PIN")
-      && strcmp(objType, "LAYER") && strcmp(objType, "NONDEFAULTRULE") && strcmp(objType, "VIARULE")) {
+  if (strcmp(objType, "LIBRARY") && strcmp(objType, "VIA") && strcmp(objType, "MACRO") && strcmp(objType, "PIN") && strcmp(objType, "LAYER")
+      && strcmp(objType, "NONDEFAULTRULE") && strcmp(objType, "VIARULE")) {
     return LEFW_BAD_DATA;
   }
 
@@ -4258,8 +4235,8 @@ int lefwRealPropDef(const char* objType, const char* propName, double leftRange,
     return LEFW_BAD_DATA;
   }
 
-  if (strcmp(objType, "LIBRARY") && strcmp(objType, "VIA") && strcmp(objType, "MACRO") && strcmp(objType, "PIN")
-      && strcmp(objType, "LAYER") && strcmp(objType, "NONDEFAULTRULE") && strcmp(objType, "VIARULE")) {
+  if (strcmp(objType, "LIBRARY") && strcmp(objType, "VIA") && strcmp(objType, "MACRO") && strcmp(objType, "PIN") && strcmp(objType, "LAYER")
+      && strcmp(objType, "NONDEFAULTRULE") && strcmp(objType, "VIARULE")) {
     return LEFW_BAD_DATA;
   }
 
@@ -4293,8 +4270,8 @@ int lefwRealPropDef(const char* objType, const char* propName, double leftRange,
 }
 
 int lefwStringPropDef(const char* objType, const char* propName, double leftRange,
-                      double      rightRange,  // optional
-                      const char* propValue    // optional
+                      double rightRange,     // optional
+                      const char* propValue  // optional
 ) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
@@ -4306,8 +4283,8 @@ int lefwStringPropDef(const char* objType, const char* propName, double leftRang
     return LEFW_BAD_DATA;
   }
 
-  if (strcmp(objType, "LIBRARY") && strcmp(objType, "VIA") && strcmp(objType, "MACRO") && strcmp(objType, "PIN")
-      && strcmp(objType, "LAYER") && strcmp(objType, "NONDEFAULTRULE") && strcmp(objType, "VIARULE")) {
+  if (strcmp(objType, "LIBRARY") && strcmp(objType, "VIA") && strcmp(objType, "MACRO") && strcmp(objType, "PIN") && strcmp(objType, "LAYER")
+      && strcmp(objType, "NONDEFAULTRULE") && strcmp(objType, "VIARULE")) {
     return LEFW_BAD_DATA;
   }
 
@@ -4407,9 +4384,9 @@ int lefwStartVia(const char* viaName,
   lefwLines++;
 
   lefwSynArray[LEFW_VIA_START] = 1;
-  lefwState                    = LEFW_VIA_START;
-  lefwDidLayer                 = 0;  // hasn't set the layer yet
-  lefwViaHasVal                = 0;
+  lefwState = LEFW_VIA_START;
+  lefwDidLayer = 0;  // hasn't set the layer yet
+  lefwViaHasVal = 0;
   return LEFW_OK;
 }
 
@@ -4434,9 +4411,9 @@ int lefwViaTopofstackonly() {
 }
 
 int lefwViaForeign(const char* foreignName,
-                   double      xl,        // optional
-                   double      yl,        // optional
-                   int         orient) {  // optional
+                   double xl,     // optional
+                   double yl,     // optional
+                   int orient) {  // optional
   lefwObsoleteNum = LEFW_VIAFOREIGN;
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
@@ -4480,8 +4457,8 @@ int lefwViaForeign(const char* foreignName,
 }
 
 int lefwViaForeignStr(const char* foreignName,
-                      double      xl,        // optional
-                      double      yl,        // optional
+                      double xl,             // optional
+                      double yl,             // optional
                       const char* orient) {  // optional
   lefwObsoleteNum = LEFW_VIAFOREIGN;
   if (!lefwFile) {
@@ -4544,7 +4521,7 @@ int lefwViaResistance(double resistance) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_VIA;
+  lefwState = LEFW_VIA;
   lefwViaHasVal = 1;
   return LEFW_OK;
 }
@@ -4564,7 +4541,7 @@ int lefwViaLayer(const char* layerName) {
   }
 
   lefwLines++;
-  lefwState    = LEFW_VIA;
+  lefwState = LEFW_VIA;
   lefwDidLayer = 1;
   return LEFW_OK;
 }
@@ -4678,9 +4655,8 @@ int lefwViaLayerPolygon(int num_polys, double* xl, double* yl, int mask) {
   return LEFW_OK;
 }
 
-int lefwViaViarule(const char* viaRuleName, double xCutSize, double yCutSize, const char* botMetalLayer, const char* cutLayer,
-                   const char* topMetalLayer, double xCutSpacing, double yCutSpacing, double xBotEnc, double yBotEnc,
-                   double xTopEnc, double yTopEnc) {
+int lefwViaViarule(const char* viaRuleName, double xCutSize, double yCutSize, const char* botMetalLayer, const char* cutLayer, const char* topMetalLayer,
+                   double xCutSpacing, double yCutSpacing, double xBotEnc, double yBotEnc, double xTopEnc, double yTopEnc) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -4706,7 +4682,7 @@ int lefwViaViarule(const char* viaRuleName, double xCutSize, double yCutSize, co
     fprintf(lefwFile, "     ENCLOSURE %.11g %.11g %.11g %.11g ;\n", xBotEnc, yBotEnc, xTopEnc, yTopEnc);
   }
   lefwLines++;
-  lefwState     = LEFW_VIAVIARULE;
+  lefwState = LEFW_VIAVIARULE;
   lefwViaHasVal = 1;
   return LEFW_OK;
 }
@@ -4782,10 +4758,9 @@ int lefwViaViarulePattern(const char* cutPattern) {
 }
 
 int lefwStringProperty(const char* propName, const char* propValue) {
-  if ((lefwState != LEFW_VIA) && (lefwState != LEFW_LAYER) && (lefwState != LEFW_VIARULE) && (lefwState != LEFW_MACRO_START)
-      && (lefwState != LEFW_MACRO) && (lefwState != LEFW_VIA_START) && (lefwState != LEFW_VIARULE_START)
-      && (lefwState != LEFW_LAYER_START) && (lefwState != LEFW_BEGINEXT) && (lefwState != LEFW_VIAVIARULE)
-      && (lefwState != LEFW_LAYERROUTING_START) && (lefwState != LEFW_LAYERROUTING)) {
+  if ((lefwState != LEFW_VIA) && (lefwState != LEFW_LAYER) && (lefwState != LEFW_VIARULE) && (lefwState != LEFW_MACRO_START) && (lefwState != LEFW_MACRO)
+      && (lefwState != LEFW_VIA_START) && (lefwState != LEFW_VIARULE_START) && (lefwState != LEFW_LAYER_START) && (lefwState != LEFW_BEGINEXT)
+      && (lefwState != LEFW_VIAVIARULE) && (lefwState != LEFW_LAYERROUTING_START) && (lefwState != LEFW_LAYERROUTING)) {
     return LEFW_BAD_ORDER;
   }
 
@@ -4799,9 +4774,9 @@ int lefwStringProperty(const char* propName, const char* propValue) {
 }
 
 int lefwRealProperty(const char* propName, double propValue) {
-  if ((lefwState != LEFW_VIA) && (lefwState != LEFW_LAYER) && (lefwState != LEFW_VIARULE) && (lefwState != LEFW_MACRO_START)
-      && (lefwState != LEFW_MACRO) && (lefwState != LEFW_VIA_START) && (lefwState != LEFW_VIARULE_START)
-      && (lefwState != LEFW_LAYER_START) && (lefwState != LEFW_BEGINEXT) && (lefwState != LEFW_VIAVIARULE)) {
+  if ((lefwState != LEFW_VIA) && (lefwState != LEFW_LAYER) && (lefwState != LEFW_VIARULE) && (lefwState != LEFW_MACRO_START) && (lefwState != LEFW_MACRO)
+      && (lefwState != LEFW_VIA_START) && (lefwState != LEFW_VIARULE_START) && (lefwState != LEFW_LAYER_START) && (lefwState != LEFW_BEGINEXT)
+      && (lefwState != LEFW_VIAVIARULE)) {
     return LEFW_BAD_ORDER;
   }
 
@@ -4815,9 +4790,9 @@ int lefwRealProperty(const char* propName, double propValue) {
 }
 
 int lefwIntProperty(const char* propName, int propValue) {
-  if ((lefwState != LEFW_VIA) && (lefwState != LEFW_LAYER) && (lefwState != LEFW_VIARULE) && (lefwState != LEFW_MACRO_START)
-      && (lefwState != LEFW_MACRO) && (lefwState != LEFW_VIA_START) && (lefwState != LEFW_VIARULE_START)
-      && (lefwState != LEFW_LAYER_START) && (lefwState != LEFW_BEGINEXT) && (lefwState != LEFW_VIAVIARULE)) {
+  if ((lefwState != LEFW_VIA) && (lefwState != LEFW_LAYER) && (lefwState != LEFW_VIARULE) && (lefwState != LEFW_MACRO_START) && (lefwState != LEFW_MACRO)
+      && (lefwState != LEFW_VIA_START) && (lefwState != LEFW_VIARULE_START) && (lefwState != LEFW_LAYER_START) && (lefwState != LEFW_BEGINEXT)
+      && (lefwState != LEFW_VIAVIARULE)) {
     return LEFW_BAD_ORDER;
   }
 
@@ -4844,14 +4819,13 @@ int lefwEndVia(const char* viaName) {
   }
 
   lefwLines++;
-  lefwState    = LEFW_VIA_END;
+  lefwState = LEFW_VIA_END;
   lefwDidLayer = 0;
   return LEFW_OK;
 }
 
 // internal function
-int lefwViaRulePrtLayer(const char* layerName, const char* direction, double minWidth, double maxWidth, double overhang,
-                        double metalOverhang) {
+int lefwViaRulePrtLayer(const char* layerName, const char* direction, double minWidth, double maxWidth, double overhang, double metalOverhang) {
   lefwObsoleteNum = LEFW_VIARULEGENERATE;
   if (!layerName || layerName == 0 || *layerName == 0) {
     return LEFW_BAD_DATA;
@@ -4934,9 +4908,9 @@ int lefwStartViaRule(const char* viaRuleName) {
   lefwLines++;
 
   lefwSynArray[LEFW_VIARULE_START] = 1;
-  lefwState                        = LEFW_VIARULE_START;
-  lefwDidLayer                     = 0;  // hasn't set the layer yet
-  lefwNumViaRuleLayers             = 0;
+  lefwState = LEFW_VIARULE_START;
+  lefwDidLayer = 0;  // hasn't set the layer yet
+  lefwNumViaRuleLayers = 0;
   return LEFW_OK;
 }
 
@@ -5005,8 +4979,8 @@ int lefwEndViaRule(const char* viaRuleName) {
   }
 
   lefwLines++;
-  lefwState            = LEFW_VIARULE_END;
-  lefwDidLayer         = 0;
+  lefwState = LEFW_VIARULE_END;
+  lefwDidLayer = 0;
   lefwNumViaRuleLayers = 0;
   return LEFW_OK;
 }
@@ -5036,9 +5010,9 @@ int lefwStartViaRuleGen(const char* viaRuleName) {
   lefwLines++;
 
   lefwSynArray[LEFW_VIARULEGEN_START] = 1;
-  lefwState                           = LEFW_VIARULEGEN_START;
-  lefwDidLayer                        = 0;  // hasn't set the layer yet
-  lefwNumViaRuleLayers                = 0;
+  lefwState = LEFW_VIARULEGEN_START;
+  lefwDidLayer = 0;  // hasn't set the layer yet
+  lefwNumViaRuleLayers = 0;
   return LEFW_OK;
 }
 
@@ -5189,8 +5163,8 @@ int lefwEndViaRuleGen(const char* viaRuleName) {
   }
 
   lefwLines++;
-  lefwState            = LEFW_VIARULEGEN_END;
-  lefwDidLayer         = 0;
+  lefwState = LEFW_VIARULEGEN_END;
+  lefwDidLayer = 0;
   lefwNumViaRuleLayers = 0;
   return LEFW_OK;
 }
@@ -5220,9 +5194,9 @@ int lefwStartNonDefaultRule(const char* ruleName) {
   lefwLines++;
 
   lefwSynArray[LEFW_NONDEFAULTRULE_START] = 1;
-  lefwState                               = LEFW_NONDEFAULTRULE_START;
-  lefwDidLayer                            = 0;  // hasn't set the layer yet
-  lefwIsNonDefaultRule                    = 1;
+  lefwState = LEFW_NONDEFAULTRULE_START;
+  lefwDidLayer = 0;  // hasn't set the layer yet
+  lefwIsNonDefaultRule = 1;
   return LEFW_OK;
 }
 
@@ -5251,8 +5225,7 @@ int lefwNonDefaultRuleStartVia(const char* viaName, const char* isDefault) {
   if (!lefwDidInit) {
     return LEFW_BAD_ORDER;
   }
-  if (lefwState == LEFW_VIA_START || lefwState == LEFW_VIA
-      || (lefwState != LEFW_NONDEFAULTRULE_START && lefwState != LEFW_NONDEFAULTRULE)) {
+  if (lefwState == LEFW_VIA_START || lefwState == LEFW_VIA || (lefwState != LEFW_NONDEFAULTRULE_START && lefwState != LEFW_NONDEFAULTRULE)) {
     return LEFW_BAD_ORDER;
   }
 
@@ -5273,8 +5246,8 @@ int lefwNonDefaultRuleStartVia(const char* viaName, const char* isDefault) {
   lefwViaHasVal = 0;
 
   lefwSynArray[LEFW_VIA_START] = 1;
-  lefwState                    = LEFW_VIA_START;
-  lefwDidLayer                 = 0;  // hasn't set the layer yet
+  lefwState = LEFW_VIA_START;
+  lefwDidLayer = 0;  // hasn't set the layer yet
   return LEFW_OK;
 }
 
@@ -5292,7 +5265,7 @@ int lefwNonDefaultRuleEndVia(const char* viaName) {
   }
 
   lefwLines++;
-  lefwState    = LEFW_NONDEFAULTRULE;
+  lefwState = LEFW_NONDEFAULTRULE;
   lefwDidLayer = 0;
   return LEFW_OK;
 }
@@ -5351,8 +5324,8 @@ int lefwNonDefaultRuleMinCuts(const char* layerName, int numCuts) {
   return LEFW_OK;
 }
 
-int lefwNonDefaultRuleLayer(const char* routingLayerName, double width, double minSpacing, double wireExtension, double resist,
-                            double capacitance, double edgeCap) {
+int lefwNonDefaultRuleLayer(const char* routingLayerName, double width, double minSpacing, double wireExtension, double resist, double capacitance,
+                            double edgeCap) {
   lefwObsoleteNum = LEFW_NONDEFAULTRULELAYER;
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
@@ -5413,9 +5386,9 @@ int lefwNonDefaultRuleLayer(const char* routingLayerName, double width, double m
     fprintf(lefwFile, "   END %s\n\n", routingLayerName);
   }
 
-  lefwLines                         = lefwLines + 4;
+  lefwLines = lefwLines + 4;
   lefwSynArray[LEFW_NONDEFAULTRULE] = 1;
-  lefwState                         = LEFW_NONDEFAULTRULE;
+  lefwState = LEFW_NONDEFAULTRULE;
   return LEFW_OK;
 }
 
@@ -5423,8 +5396,7 @@ int lefwEndNonDefaultRule(const char* ruleName) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
-  if (lefwState != LEFW_NONDEFAULTRULE_START && lefwState != LEFW_NONDEFAULTRULE && lefwState != LEFW_VIA_END
-      && lefwState != LEFW_SPACING_END) {
+  if (lefwState != LEFW_NONDEFAULTRULE_START && lefwState != LEFW_NONDEFAULTRULE && lefwState != LEFW_VIA_END && lefwState != LEFW_SPACING_END) {
     return LEFW_BAD_ORDER;
   }
   // can be right after a via or spacing defined in nondefaultrule
@@ -5435,8 +5407,8 @@ int lefwEndNonDefaultRule(const char* ruleName) {
   }
 
   lefwLines++;
-  lefwState            = LEFW_NONDEFAULTRULE_END;
-  lefwDidLayer         = 0;
+  lefwState = LEFW_NONDEFAULTRULE_END;
+  lefwDidLayer = 0;
   lefwIsNonDefaultRule = 0;
   return LEFW_OK;
 }
@@ -5649,9 +5621,9 @@ int lefwStartNoiseTable(int num) {
   }
 
   lefwLines++;
-  lefwState                           = LEFW_NOISETABLE_START;
-  lefwIsNoiseTable                    = 1;
-  lefwIsEdgerate                      = 0;
+  lefwState = LEFW_NOISETABLE_START;
+  lefwIsNoiseTable = 1;
+  lefwIsEdgerate = 0;
   lefwSynArray[LEFW_NOISETABLE_START] = 1;
   return LEFW_OK;
 }
@@ -5680,7 +5652,7 @@ int lefwEdgeRate(double num) {
   } else if (lefwState == LEFW_CORRECTTABLE_START) {
     lefwState = LEFW_CORRECTTABLE;
   }
-  lefwIsEdgerate  = 1;
+  lefwIsEdgerate = 1;
   lefwIsOutResist = 0;
   return LEFW_OK;
 }
@@ -5788,9 +5760,9 @@ int lefwEndNoiseTable() {
   }
   lefwLines++;
 
-  lefwState        = LEFW_NOISETABLE_END;
+  lefwState = LEFW_NOISETABLE_END;
   lefwIsNoiseTable = 0;
-  lefwIsOutResist  = 0;
+  lefwIsOutResist = 0;
   return LEFW_OK;
 }
 
@@ -5821,9 +5793,9 @@ int lefwStartCorrectTable(int num) {
   }
 
   lefwLines++;
-  lefwState                             = LEFW_CORRECTTABLE_START;
-  lefwIsCorrectTable                    = 1;
-  lefwIsEdgerate                        = 0;
+  lefwState = LEFW_CORRECTTABLE_START;
+  lefwIsCorrectTable = 1;
+  lefwIsEdgerate = 0;
   lefwSynArray[LEFW_CORRECTTABLE_START] = 1;
   return LEFW_OK;
 }
@@ -5843,7 +5815,7 @@ int lefwEndCorrectTable() {
   }
   lefwLines++;
 
-  lefwState        = LEFW_CORRECTTABLE_END;
+  lefwState = LEFW_CORRECTTABLE_END;
   lefwIsNoiseTable = 0;
   return LEFW_OK;
 }
@@ -5910,7 +5882,7 @@ int lefwStartIrdrop() {
   }
 
   lefwLines++;
-  lefwState                       = LEFW_IRDROP_START;
+  lefwState = LEFW_IRDROP_START;
   lefwSynArray[LEFW_IRDROP_START] = 1;
   return LEFW_OK;
 }
@@ -6000,9 +5972,9 @@ int lefwSite(const char* siteName, const char* classType, const char* symmetry, 
     // fprintf(lefwFile, "END %s\n\n", siteName);
   }
 
-  lefwLines               = lefwLines + 4;
+  lefwLines = lefwLines + 4;
   lefwSynArray[LEFW_SITE] = 1;
-  lefwState               = LEFW_SITE;
+  lefwState = LEFW_SITE;
   return LEFW_OK;
 }
 
@@ -6090,15 +6062,14 @@ int lefwStartArray(const char* arrayName) {
   }
 
   lefwLines++;
-  lefwState                      = LEFW_ARRAY_START;
+  lefwState = LEFW_ARRAY_START;
   lefwSynArray[LEFW_ARRAY_START] = 1;
-  lefwHasArrayReq                = 0;
-  lefwIsArrayFloorp              = 0;
+  lefwHasArrayReq = 0;
+  lefwIsArrayFloorp = 0;
   return LEFW_OK;
 }
 
-int lefwArraySite(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX,
-                  double spaceY) {
+int lefwArraySite(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX, double spaceY) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -6109,26 +6080,57 @@ int lefwArraySite(const char* name, double origX, double origY, int orient, doub
     return LEFW_BAD_DATA;
   }
   if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"   SITE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-             name,
-             origX,
-             origY,
-             lefwOrient(orient),
-             numX,
-             numY,
-             spaceX,
+    encPrint(lefwFile, (char*)"   SITE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, lefwOrient(orient), numX, numY, spaceX,
              spaceY);
   } else {
-    fprintf(lefwFile,
-            "   SITE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-            name,
-            origX,
-            origY,
-            lefwOrient(orient),
-            numX,
-            numY,
-            spaceX,
+    fprintf(lefwFile, "   SITE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, lefwOrient(orient), numX, numY, spaceX, spaceY);
+  }
+
+  lefwLines++;
+  lefwHasArrayReq = 1;
+
+  lefwState = LEFW_ARRAY;
+  return LEFW_OK;
+}
+
+int lefwArraySiteStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX, double spaceY) {
+  if (!lefwFile) {
+    return LEFW_UNINITIALIZED;
+  }
+  if (lefwState != LEFW_ARRAY_START && lefwState != LEFW_ARRAY) {
+    return LEFW_BAD_ORDER;
+  }
+  if (!name || name == 0 || *name == 0) {
+    return LEFW_BAD_DATA;
+  }
+  if (lefwWriteEncrypt) {
+    encPrint(lefwFile, (char*)"   SITE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, orient, numX, numY, spaceX, spaceY);
+  } else {
+    fprintf(lefwFile, "   SITE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, orient, numX, numY, spaceX, spaceY);
+  }
+
+  lefwLines++;
+  lefwHasArrayReq = 1;
+
+  lefwState = LEFW_ARRAY;
+  return LEFW_OK;
+}
+
+int lefwArrayCanplace(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX, double spaceY) {
+  if (!lefwFile) {
+    return LEFW_UNINITIALIZED;
+  }
+  if (lefwState != LEFW_ARRAY_START && lefwState != LEFW_ARRAY) {
+    return LEFW_BAD_ORDER;
+  }
+  if (!name || name == 0 || *name == 0) {
+    return LEFW_BAD_DATA;
+  }
+  if (lefwWriteEncrypt) {
+    encPrint(lefwFile, (char*)"   CANPLACE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, lefwOrient(orient), numX, numY,
+             spaceX, spaceY);
+  } else {
+    fprintf(lefwFile, "   CANPLACE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, lefwOrient(orient), numX, numY, spaceX,
             spaceY);
   }
 
@@ -6139,8 +6141,7 @@ int lefwArraySite(const char* name, double origX, double origY, int orient, doub
   return LEFW_OK;
 }
 
-int lefwArraySiteStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX,
-                     double spaceY) {
+int lefwArrayCanplaceStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX, double spaceY) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -6151,26 +6152,33 @@ int lefwArraySiteStr(const char* name, double origX, double origY, const char* o
     return LEFW_BAD_DATA;
   }
   if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"   SITE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-             name,
-             origX,
-             origY,
-             orient,
-             numX,
-             numY,
-             spaceX,
-             spaceY);
+    encPrint(lefwFile, (char*)"   CANPLACE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, orient, numX, numY, spaceX, spaceY);
   } else {
-    fprintf(lefwFile,
-            "   SITE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-            name,
-            origX,
-            origY,
-            orient,
-            numX,
-            numY,
-            spaceX,
+    fprintf(lefwFile, "   CANPLACE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, orient, numX, numY, spaceX, spaceY);
+  }
+
+  lefwLines++;
+  lefwHasArrayReq = 1;
+
+  lefwState = LEFW_ARRAY;
+  return LEFW_OK;
+}
+
+int lefwArrayCannotoccupy(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX, double spaceY) {
+  if (!lefwFile) {
+    return LEFW_UNINITIALIZED;
+  }
+  if (lefwState != LEFW_ARRAY_START && lefwState != LEFW_ARRAY) {
+    return LEFW_BAD_ORDER;
+  }
+  if (!name || name == 0 || *name == 0) {
+    return LEFW_BAD_DATA;
+  }
+  if (lefwWriteEncrypt) {
+    encPrint(lefwFile, (char*)"   CANNOTOCCUPY %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, lefwOrient(orient), numX, numY,
+             spaceX, spaceY);
+  } else {
+    fprintf(lefwFile, "   CANNOTOCCUPY %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, lefwOrient(orient), numX, numY, spaceX,
             spaceY);
   }
 
@@ -6181,8 +6189,7 @@ int lefwArraySiteStr(const char* name, double origX, double origY, const char* o
   return LEFW_OK;
 }
 
-int lefwArrayCanplace(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX,
-                      double spaceY) {
+int lefwArrayCannotoccupyStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX, double spaceY) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -6193,153 +6200,10 @@ int lefwArrayCanplace(const char* name, double origX, double origY, int orient, 
     return LEFW_BAD_DATA;
   }
   if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"   CANPLACE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-             name,
-             origX,
-             origY,
-             lefwOrient(orient),
-             numX,
-             numY,
-             spaceX,
+    encPrint(lefwFile, (char*)"   CANNOTOCCUPY %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, orient, numX, numY, spaceX,
              spaceY);
   } else {
-    fprintf(lefwFile,
-            "   CANPLACE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-            name,
-            origX,
-            origY,
-            lefwOrient(orient),
-            numX,
-            numY,
-            spaceX,
-            spaceY);
-  }
-
-  lefwLines++;
-  lefwHasArrayReq = 1;
-
-  lefwState = LEFW_ARRAY;
-  return LEFW_OK;
-}
-
-int lefwArrayCanplaceStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX,
-                         double spaceY) {
-  if (!lefwFile) {
-    return LEFW_UNINITIALIZED;
-  }
-  if (lefwState != LEFW_ARRAY_START && lefwState != LEFW_ARRAY) {
-    return LEFW_BAD_ORDER;
-  }
-  if (!name || name == 0 || *name == 0) {
-    return LEFW_BAD_DATA;
-  }
-  if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"   CANPLACE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-             name,
-             origX,
-             origY,
-             orient,
-             numX,
-             numY,
-             spaceX,
-             spaceY);
-  } else {
-    fprintf(lefwFile,
-            "   CANPLACE %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-            name,
-            origX,
-            origY,
-            orient,
-            numX,
-            numY,
-            spaceX,
-            spaceY);
-  }
-
-  lefwLines++;
-  lefwHasArrayReq = 1;
-
-  lefwState = LEFW_ARRAY;
-  return LEFW_OK;
-}
-
-int lefwArrayCannotoccupy(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX,
-                          double spaceY) {
-  if (!lefwFile) {
-    return LEFW_UNINITIALIZED;
-  }
-  if (lefwState != LEFW_ARRAY_START && lefwState != LEFW_ARRAY) {
-    return LEFW_BAD_ORDER;
-  }
-  if (!name || name == 0 || *name == 0) {
-    return LEFW_BAD_DATA;
-  }
-  if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"   CANNOTOCCUPY %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-             name,
-             origX,
-             origY,
-             lefwOrient(orient),
-             numX,
-             numY,
-             spaceX,
-             spaceY);
-  } else {
-    fprintf(lefwFile,
-            "   CANNOTOCCUPY %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-            name,
-            origX,
-            origY,
-            lefwOrient(orient),
-            numX,
-            numY,
-            spaceX,
-            spaceY);
-  }
-
-  lefwLines++;
-  lefwHasArrayReq = 1;
-
-  lefwState = LEFW_ARRAY;
-  return LEFW_OK;
-}
-
-int lefwArrayCannotoccupyStr(const char* name, double origX, double origY, const char* orient, double numX, double numY,
-                             double spaceX, double spaceY) {
-  if (!lefwFile) {
-    return LEFW_UNINITIALIZED;
-  }
-  if (lefwState != LEFW_ARRAY_START && lefwState != LEFW_ARRAY) {
-    return LEFW_BAD_ORDER;
-  }
-  if (!name || name == 0 || *name == 0) {
-    return LEFW_BAD_DATA;
-  }
-  if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"   CANNOTOCCUPY %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-             name,
-             origX,
-             origY,
-             orient,
-             numX,
-             numY,
-             spaceX,
-             spaceY);
-  } else {
-    fprintf(lefwFile,
-            "   CANNOTOCCUPY %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n",
-            name,
-            origX,
-            origY,
-            orient,
-            numX,
-            numY,
-            spaceX,
-            spaceY);
+    fprintf(lefwFile, "   CANNOTOCCUPY %s %.11g %.11g %s DO %.11g BY %.11g STEP %.11g %.11g ;\n", name, origX, origY, orient, numX, numY, spaceX, spaceY);
   }
 
   lefwLines++;
@@ -6398,13 +6262,12 @@ int lefwStartArrayFloorplan(const char* name) {
   }
 
   lefwLines++;
-  lefwHasArrayReq   = 1;
+  lefwHasArrayReq = 1;
   lefwIsArrayFloorp = 1;
   return LEFW_OK;
 }
 
-int lefwArrayFloorplan(const char* site, const char* name, double origX, double origY, int orient, int numX, int numY,
-                       double spaceX, double spaceY) {
+int lefwArrayFloorplan(const char* site, const char* name, double origX, double origY, int orient, int numX, int numY, double spaceX, double spaceY) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -6415,36 +6278,17 @@ int lefwArrayFloorplan(const char* site, const char* name, double origX, double 
     return LEFW_BAD_DATA;
   }
   if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"      %s %s %.11g %.11g %s DO %d BY %d STEP %.11g %.11g ;\n",
-             site,
-             name,
-             origX,
-             origY,
-             lefwOrient(orient),
-             numX,
-             numY,
-             spaceX,
+    encPrint(lefwFile, (char*)"      %s %s %.11g %.11g %s DO %d BY %d STEP %.11g %.11g ;\n", site, name, origX, origY, lefwOrient(orient), numX, numY, spaceX,
              spaceY);
   } else {
-    fprintf(lefwFile,
-            "      %s %s %.11g %.11g %s DO %d BY %d STEP %.11g %.11g ;\n",
-            site,
-            name,
-            origX,
-            origY,
-            lefwOrient(orient),
-            numX,
-            numY,
-            spaceX,
-            spaceY);
+    fprintf(lefwFile, "      %s %s %.11g %.11g %s DO %d BY %d STEP %.11g %.11g ;\n", site, name, origX, origY, lefwOrient(orient), numX, numY, spaceX, spaceY);
   }
   lefwLines++;
   return LEFW_OK;
 }
 
-int lefwArrayFloorplanStr(const char* site, const char* name, double origX, double origY, const char* orient, int numX, int numY,
-                          double spaceX, double spaceY) {
+int lefwArrayFloorplanStr(const char* site, const char* name, double origX, double origY, const char* orient, int numX, int numY, double spaceX,
+                          double spaceY) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -6455,29 +6299,9 @@ int lefwArrayFloorplanStr(const char* site, const char* name, double origX, doub
     return LEFW_BAD_DATA;
   }
   if (lefwWriteEncrypt) {
-    encPrint(lefwFile,
-             (char*)"      %s %s %.11g %.11g %s DO %d BY %d STEP %.11g %.11g ;\n",
-             site,
-             name,
-             origX,
-             origY,
-             orient,
-             numX,
-             numY,
-             spaceX,
-             spaceY);
+    encPrint(lefwFile, (char*)"      %s %s %.11g %.11g %s DO %d BY %d STEP %.11g %.11g ;\n", site, name, origX, origY, orient, numX, numY, spaceX, spaceY);
   } else {
-    fprintf(lefwFile,
-            "      %s %s %.11g %.11g %s DO %d BY %d STEP %.11g %.11g ;\n",
-            site,
-            name,
-            origX,
-            origY,
-            orient,
-            numX,
-            numY,
-            spaceX,
-            spaceY);
+    fprintf(lefwFile, "      %s %s %.11g %.11g %s DO %d BY %d STEP %.11g %.11g ;\n", site, name, origX, origY, orient, numX, numY, spaceX, spaceY);
   }
   lefwLines++;
   return LEFW_OK;
@@ -6626,11 +6450,11 @@ int lefwStartMacro(const char* macroName) {
   }
 
   lefwLines++;
-  lefwState          = LEFW_MACRO_START;
+  lefwState = LEFW_MACRO_START;
   lefwIsMacroDensity = 0;
-  lefwIsMacroPin     = 0;
-  lefwIsMacroObs     = 0;
-  lefwIsMacroTiming  = 0;
+  lefwIsMacroPin = 0;
+  lefwIsMacroObs = 0;
+  lefwIsMacroTiming = 0;
   return LEFW_OK;
 }
 
@@ -6670,8 +6494,8 @@ int lefwMacroClass(const char* value1, const char* value2) {
       }
     } else if (strcmp(value1, "PAD") == 0) {
       if (value2) {
-        if (strcmp(value2, "INPUT") && strcmp(value2, "OUTPUT") && strcmp(value2, "INOUT") && strcmp(value2, "POWER")
-            && strcmp(value2, "SPACER") && strcmp(value2, "AREAIO")) {
+        if (strcmp(value2, "INPUT") && strcmp(value2, "OUTPUT") && strcmp(value2, "INOUT") && strcmp(value2, "POWER") && strcmp(value2, "SPACER")
+            && strcmp(value2, "AREAIO")) {
           return LEFW_BAD_DATA;
         }
         encPrint(lefwFile, (char*)"   CLASS %s %s ;\n", value1, value2);
@@ -6680,8 +6504,8 @@ int lefwMacroClass(const char* value1, const char* value2) {
       }
     } else if (strcmp(value1, "CORE") == 0) {
       if (value2) {
-        if (strcmp(value2, "FEEDTHRU") && strcmp(value2, "TIEHIGH") && strcmp(value2, "TIELOW") && strcmp(value2, "SPACER")
-            && strcmp(value2, "ANTENNACELL") && strcmp(value2, "WELLTAP")) {
+        if (strcmp(value2, "FEEDTHRU") && strcmp(value2, "TIEHIGH") && strcmp(value2, "TIELOW") && strcmp(value2, "SPACER") && strcmp(value2, "ANTENNACELL")
+            && strcmp(value2, "WELLTAP")) {
           return LEFW_BAD_DATA;
         }
         encPrint(lefwFile, (char*)"   CLASS %s %s ;\n", value1, value2);
@@ -6690,8 +6514,8 @@ int lefwMacroClass(const char* value1, const char* value2) {
       }
     } else if (strcmp(value1, "ENDCAP") == 0) {
       if (value2) {
-        if (strcmp(value2, "PRE") && strcmp(value2, "POST") && strcmp(value2, "TOPLEFT") && strcmp(value2, "TOPRIGHT")
-            && strcmp(value2, "BOTTOMLEFT") && strcmp(value2, "BOTTOMRIGHT")) {
+        if (strcmp(value2, "PRE") && strcmp(value2, "POST") && strcmp(value2, "TOPLEFT") && strcmp(value2, "TOPRIGHT") && strcmp(value2, "BOTTOMLEFT")
+            && strcmp(value2, "BOTTOMRIGHT")) {
           return LEFW_BAD_DATA;
         }
         encPrint(lefwFile, (char*)"   CLASS %s %s ;\n", value1, value2);
@@ -6724,8 +6548,8 @@ int lefwMacroClass(const char* value1, const char* value2) {
       }
     } else if (strcmp(value1, "PAD") == 0) {
       if (value2) {
-        if (strcmp(value2, "INPUT") && strcmp(value2, "OUTPUT") && strcmp(value2, "INOUT") && strcmp(value2, "POWER")
-            && strcmp(value2, "SPACER") && strcmp(value2, "AREAIO")) {
+        if (strcmp(value2, "INPUT") && strcmp(value2, "OUTPUT") && strcmp(value2, "INOUT") && strcmp(value2, "POWER") && strcmp(value2, "SPACER")
+            && strcmp(value2, "AREAIO")) {
           return LEFW_BAD_DATA;
         }
         fprintf(lefwFile, "   CLASS %s %s ;\n", value1, value2);
@@ -6734,8 +6558,8 @@ int lefwMacroClass(const char* value1, const char* value2) {
       }
     } else if (strcmp(value1, "CORE") == 0) {
       if (value2) {
-        if (strcmp(value2, "FEEDTHRU") && strcmp(value2, "TIEHIGH") && strcmp(value2, "TIELOW") && strcmp(value2, "SPACER")
-            && strcmp(value2, "ANTENNACELL") && strcmp(value2, "WELLTAP")) {
+        if (strcmp(value2, "FEEDTHRU") && strcmp(value2, "TIEHIGH") && strcmp(value2, "TIELOW") && strcmp(value2, "SPACER") && strcmp(value2, "ANTENNACELL")
+            && strcmp(value2, "WELLTAP")) {
           return LEFW_BAD_DATA;
         }
         fprintf(lefwFile, "   CLASS %s %s ;\n", value1, value2);
@@ -6744,8 +6568,8 @@ int lefwMacroClass(const char* value1, const char* value2) {
       }
     } else if (strcmp(value1, "ENDCAP") == 0) {
       if (value2) {
-        if (strcmp(value2, "PRE") && strcmp(value2, "POST") && strcmp(value2, "TOPLEFT") && strcmp(value2, "TOPRIGHT")
-            && strcmp(value2, "BOTTOMLEFT") && strcmp(value2, "BOTTOMRIGHT")) {
+        if (strcmp(value2, "PRE") && strcmp(value2, "POST") && strcmp(value2, "TOPLEFT") && strcmp(value2, "TOPRIGHT") && strcmp(value2, "BOTTOMLEFT")
+            && strcmp(value2, "BOTTOMRIGHT")) {
           return LEFW_BAD_DATA;
         }
         fprintf(lefwFile, "   CLASS %s %s ;\n", value1, value2);
@@ -7055,8 +6879,7 @@ int lefwMacroSite(const char* siteName) {
   return LEFW_OK;
 }
 
-int lefwMacroSitePattern(const char* name, double origX, double origY, int orient, int numX, int numY, double spaceX,
-                         double spaceY) {
+int lefwMacroSitePattern(const char* name, double origX, double origY, int orient, int numX, int numY, double spaceX, double spaceY) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -7094,8 +6917,7 @@ int lefwMacroSitePattern(const char* name, double origX, double origY, int orien
   return LEFW_OK;
 }
 
-int lefwMacroSitePatternStr(const char* name, double origX, double origY, const char* orient, int numX, int numY, double spaceX,
-                            double spaceY) {
+int lefwMacroSitePatternStr(const char* name, double origX, double origY, const char* orient, int numX, int numY, double spaceX, double spaceY) {
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -7198,7 +7020,7 @@ int lefwStartMacroDensity(const char* layerName) {
     fprintf(lefwFile, "   DENSITY %s\n", layerName);
   }
 
-  lefwState          = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwIsMacroDensity = 1;
   lefwLines++;
   return LEFW_OK;
@@ -7258,12 +7080,12 @@ int lefwStartMacroPin(const char* pinName) {
     fprintf(lefwFile, "   PIN %s\n", pinName);
   }
 
-  lefwIsMacroPin     = 1;
+  lefwIsMacroPin = 1;
   lefwIsMacroPinPort = 0;  // port within macropin
   lefwLines++;
-  lefwAMaxAreaCar     = 0;  // reset
+  lefwAMaxAreaCar = 0;      // reset
   lefwAMaxSideAreaCar = 0;  // reset
-  lefwAMaxCutCar      = 0;  // reset
+  lefwAMaxCutCar = 0;       // reset
   return LEFW_OK;
 }
 
@@ -7341,7 +7163,7 @@ int lefwMacroPinForeign(const char* name, double xl, double yl,
 }
 
 int lefwMacroPinForeignStr(const char* name, double xl,
-                           double      yl,        // optional
+                           double yl,             // optional
                            const char* orient) {  // optional
   lefwObsoleteNum = LEFW_MACRO_PINFOREIGN;
   if (!lefwFile) {
@@ -8106,7 +7928,7 @@ int lefwMacroPinAntennasize(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna53 = 1;
   return LEFW_OK;
 }
@@ -8168,7 +7990,7 @@ int lefwMacroPinAntennaMetalLength(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna53 = 1;
   return LEFW_OK;
 }
@@ -8205,7 +8027,7 @@ int lefwMacroPinAntennaPartialMetalArea(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8242,7 +8064,7 @@ int lefwMacroPinAntennaPartialMetalSideArea(double value, const char* layerName)
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8279,7 +8101,7 @@ int lefwMacroPinAntennaPartialCutArea(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8316,7 +8138,7 @@ int lefwMacroPinAntennaDiffArea(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8345,7 +8167,7 @@ int lefwMacroPinAntennaModel(const char* oxide) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8382,7 +8204,7 @@ int lefwMacroPinAntennaGateArea(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8423,7 +8245,7 @@ int lefwMacroPinAntennaMaxAreaCar(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8464,7 +8286,7 @@ int lefwMacroPinAntennaMaxSideAreaCar(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8505,7 +8327,7 @@ int lefwMacroPinAntennaMaxCutCar(double value, const char* layerName) {
   }
 
   lefwLines++;
-  lefwState     = LEFW_MACRO;
+  lefwState = LEFW_MACRO;
   lefwAntenna54 = 1;
   return LEFW_OK;
 }
@@ -8560,10 +8382,10 @@ int lefwStartMacroPinPort(const char* classType) {  // optional
   }
 
   lefwLines++;
-  lefwIsMacroPinPort      = 1;
+  lefwIsMacroPinPort = 1;
   lefwIsMacroPinPortLayer = 0;
-  lefwSpacingVal          = 0;
-  lefwWidthVal            = 0;
+  lefwSpacingVal = 0;
+  lefwWidthVal = 0;
   return LEFW_OK;
 }
 
@@ -8598,7 +8420,7 @@ int lefwMacroPinPortLayer(const char* layerName, double spacing) {
   }
   lefwLines++;
   lefwIsMacroPinPortLayer = 1;
-  lefwSpacingVal          = 1;
+  lefwSpacingVal = 1;
   return LEFW_OK;
 }
 
@@ -8637,7 +8459,7 @@ int lefwMacroPinPortDesignRuleWidth(const char* layerName, double width) {
   }
   lefwLines++;
   lefwIsMacroPinPortLayer = 1;
-  lefwWidthVal            = 1;
+  lefwWidthVal = 1;
   return LEFW_OK;
 }
 
@@ -8662,10 +8484,10 @@ int lefwMacroPinPortLayerWidth(double width) {
 }
 
 int lefwMacroPinPortLayerPath(int num_paths, double* xl, double* yl, int numX,
-                              int    numY,  // optional
+                              int numY,  // optional
                               double spaceX,
                               double spaceY,  // optional
-                              int    mask) {  // optional
+                              int mask) {     // optional
   int i, numItem;
 
   if (!lefwFile) {
@@ -8764,10 +8586,10 @@ int lefwMacroPinPortLayerPath(int num_paths, double* xl, double* yl, int numX,
 }
 
 int lefwMacroPinPortLayerRect(double xl1, double yl1, double xl2, double yl2, int numX,
-                              int    numY,  // optional
+                              int numY,  // optional
                               double spaceX,
                               double spaceY,  // optional
-                              int    mask) {  // optional
+                              int mask) {     // optional
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -8824,10 +8646,10 @@ int lefwMacroPinPortLayerRect(double xl1, double yl1, double xl2, double yl2, in
 }
 
 int lefwMacroPinPortLayerPolygon(int num_polys, double* xl, double* yl, int numX,
-                                 int    numY,  // optional
+                                 int numY,  // optional
                                  double spaceX,
                                  double spaceY,  // optional
-                                 int    mask) {  // optional
+                                 int mask) {     // optional
   int i;
 
   if (!lefwFile) {
@@ -8921,10 +8743,10 @@ int lefwMacroPinPortLayerPolygon(int num_polys, double* xl, double* yl, int numX
 }
 
 int lefwMacroPinPortVia(double xl, double yl, const char* viaName, int numX,
-                        int    numY,  // optional
+                        int numY,  // optional
                         double spaceX,
                         double spaceY,  // optional
-                        int    mask) {  // optional
+                        int mask) {     // optional
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -9012,7 +8834,7 @@ int lefwStartMacroObs() {
 
   lefwIsMacroObs = 1;
   lefwSpacingVal = 0;
-  lefwWidthVal   = 0;
+  lefwWidthVal = 0;
   lefwLines++;
   return LEFW_OK;
 }
@@ -9048,7 +8870,7 @@ int lefwMacroObsLayer(const char* layerName, double spacing) {
   }
   lefwLines++;
   lefwIsMacroObsLayer = 1;
-  lefwSpacingVal      = 1;
+  lefwSpacingVal = 1;
   return LEFW_OK;
 }
 
@@ -9087,7 +8909,7 @@ int lefwMacroObsDesignRuleWidth(const char* layerName, double width) {
   }
   lefwLines++;
   lefwIsMacroObsLayer = 1;
-  lefwWidthVal        = 1;
+  lefwWidthVal = 1;
   return LEFW_OK;
 }
 
@@ -9118,7 +8940,7 @@ int lefwMacroExceptPGNet(const char* layerName) {
   }
   lefwLines++;
   lefwIsMacroObsLayer = 1;
-  lefwWidthVal        = 1;
+  lefwWidthVal = 1;
   return LEFW_OK;
 }
 
@@ -9143,10 +8965,10 @@ int lefwMacroObsLayerWidth(double width) {
 }
 
 int lefwMacroObsLayerPath(int num_paths, double* xl, double* yl, int numX,
-                          int    numY,  // optional
+                          int numY,  // optional
                           double spaceX,
                           double spaceY,  // optional
-                          int    mask) {  // optional
+                          int mask) {     // optional
   int i, numItem;
 
   if (!lefwFile) {
@@ -9245,10 +9067,10 @@ int lefwMacroObsLayerPath(int num_paths, double* xl, double* yl, int numX,
 }
 
 int lefwMacroObsLayerRect(double xl1, double yl1, double xl2, double yl2, int numX,
-                          int    numY,  // optional
+                          int numY,  // optional
                           double spaceX,
                           double spaceY,  // optional
-                          int    mask) {  // optional
+                          int mask) {     // optional
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -9305,10 +9127,10 @@ int lefwMacroObsLayerRect(double xl1, double yl1, double xl2, double yl2, int nu
 }
 
 int lefwMacroObsLayerPolygon(int num_polys, double* xl, double* yl, int numX,
-                             int    numY,  // optional
+                             int numY,  // optional
                              double spaceX,
                              double spaceY,  // optional
-                             int    mask) {  // optional
+                             int mask) {     // optional
   int i;
 
   if (!lefwFile) {
@@ -9402,10 +9224,10 @@ int lefwMacroObsLayerPolygon(int num_polys, double* xl, double* yl, int numX,
 }
 
 int lefwMacroObsVia(double xl, double yl, const char* viaName, int numX,
-                    int    numY,  // optional
+                    int numY,  // optional
                     double spaceX,
                     double spaceY,  // optional
-                    int    mask) {  // optional
+                    int mask) {     // optional
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
   }
@@ -9503,7 +9325,7 @@ int lefwStartMacroTiming() {
     fprintf(lefwFile, "   TIMING\n");
   }
 
-  lefwIsMacroTiming      = 1;
+  lefwIsMacroTiming = 1;
   lefwIsMacroTimingModel = 0;
   lefwLines++;
   return LEFW_OK;
@@ -9946,7 +9768,7 @@ int lefwBeginextCreator(const char* creatorName) {
 
 int lefwBeginextDate() {
   time_t todayTime;
-  char*  rettime;
+  char* rettime;
 
   if (!lefwFile) {
     return LEFW_UNINITIALIZED;
@@ -9958,9 +9780,9 @@ int lefwBeginextDate() {
     return LEFW_BAD_ORDER;
   }
 
-  todayTime                    = time(NULL);         // time in UTC
-  rettime                      = ctime(&todayTime);  // convert to string
-  rettime[strlen(rettime) - 1] = '\0';               // replace \n with \0
+  todayTime = time(NULL);               // time in UTC
+  rettime = ctime(&todayTime);          // convert to string
+  rettime[strlen(rettime) - 1] = '\0';  // replace \n with \0
   if (lefwWriteEncrypt) {
     encPrint(lefwFile, (char*)"\n   DATE \"%s\"", rettime);
   } else {

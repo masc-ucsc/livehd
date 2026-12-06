@@ -9,12 +9,11 @@
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 namespace livehd::placement {
-void write_magnet_report(const DreamPlace::native::MagnetReport& report, const std::vector<std::string>& names, int64_t dbu,
-                         const std::string& directory) {
+void write_magnet_report(const DreamPlace::native::MagnetReport& report, const std::vector<std::string>& names, int64_t dbu, const std::string& directory) {
   namespace dp = DreamPlace::native;
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
-  const auto                                 sources = [&](const std::vector<int>& members) {
+  const auto sources = [&](const std::vector<int>& members) {
     w.StartArray();
     for (auto i : members) {
       w.String(names.at(i).c_str());
@@ -276,7 +275,7 @@ void write_magnet_report(const DreamPlace::native::MagnetReport& report, const s
   w.EndArray();
   w.EndObject();
   const std::string data = buffer.GetString();
-  std::ofstream     json(directory + "/magnet.json");
+  std::ofstream json(directory + "/magnet.json");
   if (!(json << data << '\n')) {
     throw std::runtime_error("cannot write macro magnet report");
   }
@@ -286,8 +285,7 @@ void write_magnet_report(const DreamPlace::native::MagnetReport& report, const s
     embedded += c == '<' ? "\\u003c" : std::string(1, c);
   }
   std::ofstream html(directory + "/macro_animation.html");
-  html
-      << R"HTML(<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  html << R"HTML(<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Macro movement and regional cell density</title><style>
 body{font:15px system-ui;margin:24px;background:#101925;color:#e5edf5}button,input,select{font:inherit;margin:4px}canvas{display:block;background:#142236;max-width:100%;border:1px solid #567}#status{white-space:pre-wrap}label{margin-right:16px}.legend{background:linear-gradient(90deg,#142236,#24969c,#f3d35d,#ff4536);width:300px;height:12px}details{margin:12px 0}pre{max-height:240px;overflow:auto}</style>
 <h1>Macro movement and cell density</h1><p>Only macros are drawn. The background is movable standard-cell footprint density; macros, halos and fillers are excluded. Dashed outlines identify rigid groups.</p>
@@ -296,7 +294,7 @@ body{font:15px system-ui;margin:24px;background:#101925;color:#e5edf5}button,inp
 <p><label>Jump to feedback <select id="feedback"><option value="">None</option></select></label></p><p id="gate_status"></p>
 <p id="status"></p><canvas id="view" width="1100" height="800"></canvas><p>Cell density: 0 → target → 2× target</p><div class="legend"></div><details><summary>Feedback events and candidate decisions</summary><pre id="decisions"></pre></details>
 <script id="data" type="application/json">)HTML"
-      << embedded << R"HTML(</script><script>
+       << embedded << R"HTML(</script><script>
 const d=JSON.parse(document.getElementById('data').textContent),frames=d.frames;
 const $=id=>document.getElementById(id),c=$('view'),ctx=c.getContext('2d');let index=0,timer=null;
 const stabilityReference=d.macro_stability?.reference_peak_dbu??(d.motion_history||[]).reduce((peak,s)=>s.center_step_valid&&s.iteration>=1&&s.iteration<=50?Math.max(peak,s.center_step_sum_dbu):peak,0);

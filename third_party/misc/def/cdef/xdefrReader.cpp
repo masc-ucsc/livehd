@@ -71,21 +71,15 @@ defiUserData defrGetUserData() { return LefDefParser::defrGetUserData(); }
 
 void defrSetArrayNameCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetArrayNameCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetAssertionCbk(::defrAssertionCbkFnType p0) {
-  LefDefParser::defrSetAssertionCbk((LefDefParser::defrAssertionCbkFnType)p0);
-}
+void defrSetAssertionCbk(::defrAssertionCbkFnType p0) { LefDefParser::defrSetAssertionCbk((LefDefParser::defrAssertionCbkFnType)p0); }
 
-void defrSetAssertionsStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetAssertionsStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetAssertionsStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetAssertionsStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetAssertionsEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetAssertionsEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
 void defrSetBlockageCbk(::defrBlockageCbkFnType p0) { LefDefParser::defrSetBlockageCbk((LefDefParser::defrBlockageCbkFnType)p0); }
 
-void defrSetBlockageStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetBlockageStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetBlockageStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetBlockageStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetBlockageEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetBlockageEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
@@ -95,35 +89,21 @@ void defrSetCannotOccupyCbk(::defrSiteCbkFnType p0) { LefDefParser::defrSetCanno
 
 void defrSetCanplaceCbk(::defrSiteCbkFnType p0) { LefDefParser::defrSetCanplaceCbk((LefDefParser::defrSiteCbkFnType)p0); }
 
-void defrSetCaseSensitiveCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetCaseSensitiveCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetCaseSensitiveCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetCaseSensitiveCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
-void defrSetComponentCbk(::defrComponentCbkFnType p0) {
-  LefDefParser::defrSetComponentCbk((LefDefParser::defrComponentCbkFnType)p0);
-}
+void defrSetComponentCbk(::defrComponentCbkFnType p0) { LefDefParser::defrSetComponentCbk((LefDefParser::defrComponentCbkFnType)p0); }
 
-void defrSetComponentExtCbk(::defrStringCbkFnType p0) {
-  LefDefParser::defrSetComponentExtCbk((LefDefParser::defrStringCbkFnType)p0);
-}
+void defrSetComponentExtCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetComponentExtCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetComponentStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetComponentStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetComponentStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetComponentStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetComponentEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetComponentEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
-void defrSetConstraintCbk(::defrAssertionCbkFnType p0) {
-  LefDefParser::defrSetConstraintCbk((LefDefParser::defrAssertionCbkFnType)p0);
-}
+void defrSetConstraintCbk(::defrAssertionCbkFnType p0) { LefDefParser::defrSetConstraintCbk((LefDefParser::defrAssertionCbkFnType)p0); }
 
-void defrSetConstraintsStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetConstraintsStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetConstraintsStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetConstraintsStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
-void defrSetConstraintsEndCbk(::defrVoidCbkFnType p0) {
-  LefDefParser::defrSetConstraintsEndCbk((LefDefParser::defrVoidCbkFnType)p0);
-}
+void defrSetConstraintsEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetConstraintsEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
 void defrSetDefaultCapCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetDefaultCapCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
@@ -149,13 +129,9 @@ void defrSetFPCStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetFPCSta
 
 void defrSetFPCEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetFPCEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
-void defrSetFloorPlanNameCbk(::defrStringCbkFnType p0) {
-  LefDefParser::defrSetFloorPlanNameCbk((LefDefParser::defrStringCbkFnType)p0);
-}
+void defrSetFloorPlanNameCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetFloorPlanNameCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetGcellGridCbk(::defrGcellGridCbkFnType p0) {
-  LefDefParser::defrSetGcellGridCbk((LefDefParser::defrGcellGridCbkFnType)p0);
-}
+void defrSetGcellGridCbk(::defrGcellGridCbkFnType p0) { LefDefParser::defrSetGcellGridCbk((LefDefParser::defrGcellGridCbkFnType)p0); }
 
 void defrSetGroupNameCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetGroupNameCbk((LefDefParser::defrStringCbkFnType)p0); }
 
@@ -169,9 +145,7 @@ void defrSetGroupCbk(::defrGroupCbkFnType p0) { LefDefParser::defrSetGroupCbk((L
 
 void defrSetGroupExtCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetGroupExtCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetGroupsStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetGroupsStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetGroupsStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetGroupsStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetGroupsEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetGroupsEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
@@ -179,61 +153,41 @@ void defrSetHistoryCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetHistoryC
 
 void defrSetIOTimingCbk(::defrIOTimingCbkFnType p0) { LefDefParser::defrSetIOTimingCbk((LefDefParser::defrIOTimingCbkFnType)p0); }
 
-void defrSetIOTimingsStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetIOTimingsStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetIOTimingsStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetIOTimingsStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetIOTimingsEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetIOTimingsEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
-void defrSetIoTimingsExtCbk(::defrStringCbkFnType p0) {
-  LefDefParser::defrSetIoTimingsExtCbk((LefDefParser::defrStringCbkFnType)p0);
-}
+void defrSetIoTimingsExtCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetIoTimingsExtCbk((LefDefParser::defrStringCbkFnType)p0); }
 
 void defrSetNetCbk(::defrNetCbkFnType p0) { LefDefParser::defrSetNetCbk((LefDefParser::defrNetCbkFnType)p0); }
 
 void defrSetNetNameCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetNetNameCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetNetNonDefaultRuleCbk(::defrStringCbkFnType p0) {
-  LefDefParser::defrSetNetNonDefaultRuleCbk((LefDefParser::defrStringCbkFnType)p0);
-}
+void defrSetNetNonDefaultRuleCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetNetNonDefaultRuleCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetNetConnectionExtCbk(::defrStringCbkFnType p0) {
-  LefDefParser::defrSetNetConnectionExtCbk((LefDefParser::defrStringCbkFnType)p0);
-}
+void defrSetNetConnectionExtCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetNetConnectionExtCbk((LefDefParser::defrStringCbkFnType)p0); }
 
 void defrSetNetExtCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetNetExtCbk((LefDefParser::defrStringCbkFnType)p0); }
 
 void defrSetNetPartialPathCbk(::defrNetCbkFnType p0) { LefDefParser::defrSetNetPartialPathCbk((LefDefParser::defrNetCbkFnType)p0); }
 
-void defrSetNetSubnetNameCbk(::defrStringCbkFnType p0) {
-  LefDefParser::defrSetNetSubnetNameCbk((LefDefParser::defrStringCbkFnType)p0);
-}
+void defrSetNetSubnetNameCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetNetSubnetNameCbk((LefDefParser::defrStringCbkFnType)p0); }
 
 void defrSetNetStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetNetStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetNetEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetNetEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
-void defrSetNonDefaultCbk(::defrNonDefaultCbkFnType p0) {
-  LefDefParser::defrSetNonDefaultCbk((LefDefParser::defrNonDefaultCbkFnType)p0);
-}
+void defrSetNonDefaultCbk(::defrNonDefaultCbkFnType p0) { LefDefParser::defrSetNonDefaultCbk((LefDefParser::defrNonDefaultCbkFnType)p0); }
 
-void defrSetNonDefaultStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetNonDefaultStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetNonDefaultStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetNonDefaultStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetNonDefaultEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetNonDefaultEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
-void defrSetPartitionCbk(::defrPartitionCbkFnType p0) {
-  LefDefParser::defrSetPartitionCbk((LefDefParser::defrPartitionCbkFnType)p0);
-}
+void defrSetPartitionCbk(::defrPartitionCbkFnType p0) { LefDefParser::defrSetPartitionCbk((LefDefParser::defrPartitionCbkFnType)p0); }
 
-void defrSetPartitionsExtCbk(::defrStringCbkFnType p0) {
-  LefDefParser::defrSetPartitionsExtCbk((LefDefParser::defrStringCbkFnType)p0);
-}
+void defrSetPartitionsExtCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetPartitionsExtCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetPartitionsStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetPartitionsStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetPartitionsStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetPartitionsStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetPartitionsEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetPartitionsEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
@@ -247,9 +201,7 @@ void defrSetPinExtCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetPinExtCbk
 
 void defrSetPinPropCbk(::defrPinPropCbkFnType p0) { LefDefParser::defrSetPinPropCbk((LefDefParser::defrPinPropCbkFnType)p0); }
 
-void defrSetPinPropStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetPinPropStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetPinPropStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetPinPropStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetPinPropEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetPinPropEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
@@ -261,9 +213,7 @@ void defrSetPropDefStartCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetPropD
 
 void defrSetRegionCbk(::defrRegionCbkFnType p0) { LefDefParser::defrSetRegionCbk((LefDefParser::defrRegionCbkFnType)p0); }
 
-void defrSetRegionStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetRegionStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetRegionStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetRegionStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetRegionEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetRegionEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
@@ -275,23 +225,15 @@ void defrSetSNetStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetSNetS
 
 void defrSetSNetEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetSNetEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
-void defrSetSNetPartialPathCbk(::defrNetCbkFnType p0) {
-  LefDefParser::defrSetSNetPartialPathCbk((LefDefParser::defrNetCbkFnType)p0);
-}
+void defrSetSNetPartialPathCbk(::defrNetCbkFnType p0) { LefDefParser::defrSetSNetPartialPathCbk((LefDefParser::defrNetCbkFnType)p0); }
 
 void defrSetSNetWireCbk(::defrNetCbkFnType p0) { LefDefParser::defrSetSNetWireCbk((LefDefParser::defrNetCbkFnType)p0); }
 
-void defrSetScanChainExtCbk(::defrStringCbkFnType p0) {
-  LefDefParser::defrSetScanChainExtCbk((LefDefParser::defrStringCbkFnType)p0);
-}
+void defrSetScanChainExtCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetScanChainExtCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetScanchainCbk(::defrScanchainCbkFnType p0) {
-  LefDefParser::defrSetScanchainCbk((LefDefParser::defrScanchainCbkFnType)p0);
-}
+void defrSetScanchainCbk(::defrScanchainCbkFnType p0) { LefDefParser::defrSetScanchainCbk((LefDefParser::defrScanchainCbkFnType)p0); }
 
-void defrSetScanchainsStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetScanchainsStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetScanchainsStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetScanchainsStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetScanchainsEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetScanchainsEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
@@ -307,9 +249,7 @@ void defrSetStartPinsCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetStart
 
 void defrSetStylesCbk(::defrStylesCbkFnType p0) { LefDefParser::defrSetStylesCbk((LefDefParser::defrStylesCbkFnType)p0); }
 
-void defrSetStylesStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetStylesStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetStylesStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetStylesStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
 void defrSetStylesEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetStylesEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
@@ -317,17 +257,11 @@ void defrSetPinEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetPinEndCbk((
 
 void defrSetTechnologyCbk(::defrStringCbkFnType p0) { LefDefParser::defrSetTechnologyCbk((LefDefParser::defrStringCbkFnType)p0); }
 
-void defrSetTimingDisableCbk(::defrTimingDisableCbkFnType p0) {
-  LefDefParser::defrSetTimingDisableCbk((LefDefParser::defrTimingDisableCbkFnType)p0);
-}
+void defrSetTimingDisableCbk(::defrTimingDisableCbkFnType p0) { LefDefParser::defrSetTimingDisableCbk((LefDefParser::defrTimingDisableCbkFnType)p0); }
 
-void defrSetTimingDisablesStartCbk(::defrIntegerCbkFnType p0) {
-  LefDefParser::defrSetTimingDisablesStartCbk((LefDefParser::defrIntegerCbkFnType)p0);
-}
+void defrSetTimingDisablesStartCbk(::defrIntegerCbkFnType p0) { LefDefParser::defrSetTimingDisablesStartCbk((LefDefParser::defrIntegerCbkFnType)p0); }
 
-void defrSetTimingDisablesEndCbk(::defrVoidCbkFnType p0) {
-  LefDefParser::defrSetTimingDisablesEndCbk((LefDefParser::defrVoidCbkFnType)p0);
-}
+void defrSetTimingDisablesEndCbk(::defrVoidCbkFnType p0) { LefDefParser::defrSetTimingDisablesEndCbk((LefDefParser::defrVoidCbkFnType)p0); }
 
 void defrSetTrackCbk(::defrTrackCbkFnType p0) { LefDefParser::defrSetTrackCbk((LefDefParser::defrTrackCbkFnType)p0); }
 
@@ -555,9 +489,7 @@ void defrUnsetViaStartCbk() { LefDefParser::defrUnsetViaStartCbk(); }
 
 void defrUnsetViaEndCbk() { LefDefParser::defrUnsetViaEndCbk(); }
 
-void defrSetUnusedCallbacks(::defrVoidCbkFnType func) {
-  LefDefParser::defrSetUnusedCallbacks((LefDefParser::defrVoidCbkFnType)func);
-}
+void defrSetUnusedCallbacks(::defrVoidCbkFnType func) { LefDefParser::defrSetUnusedCallbacks((LefDefParser::defrVoidCbkFnType)func); }
 
 int defrLineNumber() { return LefDefParser::defrLineNumber(); }
 
@@ -587,9 +519,7 @@ void defrSetOpenLogFileAppend() { LefDefParser::defrSetOpenLogFileAppend(); }
 
 void defrUnsetOpenLogFileAppend() { LefDefParser::defrUnsetOpenLogFileAppend(); }
 
-void defrSetMagicCommentFoundFunction(::DEFI_MAGIC_COMMENT_FOUND_FUNCTION p0) {
-  LefDefParser::defrSetMagicCommentFoundFunction(p0);
-}
+void defrSetMagicCommentFoundFunction(::DEFI_MAGIC_COMMENT_FOUND_FUNCTION p0) { LefDefParser::defrSetMagicCommentFoundFunction(p0); }
 
 void defrSetMagicCommentString(char* p0) { LefDefParser::defrSetMagicCommentString(p0); }
 

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Constant-propagation-style evaluation of `.[attr]` reads.
 //
@@ -54,9 +54,9 @@ std::optional<Dlop> uPass_attributes::lookup_attr_value(std::string_view var, st
   if (runner_st == nullptr || var.empty()) {
     return std::nullopt;
   }
-  const auto root  = Bundle::get_first_level(var);
+  const auto root = Bundle::get_first_level(var);
   const auto field = Bundle::get_all_but_first_level(var);
-  const auto b     = runner_st->get_bundle(root);
+  const auto b = runner_st->get_bundle(root);
   if (!b) {
     return std::nullopt;
   }
@@ -85,7 +85,7 @@ const uPass_attributes::Type_info* uPass_attributes::lookup_type_info_bundle(std
     return nullptr;
   }
   const auto* ln = lm ? lm->get_lnast().get() : nullptr;
-  auto        f  = upass::decl_facts::lookup(*runner_st, ln, var);
+  auto f = upass::decl_facts::lookup(*runner_st, ln, var);
   // A field read through a compiler temp (`%t = req.addr` for
   // `req.addr.[bits]`) is typed by the field it read: follow the extraction
   // origin when the temp has no declared facts of its own.
@@ -102,14 +102,14 @@ const uPass_attributes::Type_info* uPass_attributes::lookup_type_info_bundle(std
   Type_info ti;
   // Numeric_kind IS decl_facts::Num and Decl_kind IS upass::Mode (aliases), so
   // these copy straight across with no per-enumerator mapping.
-  ti.kind          = f->kind;
-  ti.decl          = f->mode;
-  ti.bits          = f->bits;
-  ti.is_comptime   = f->is_comptime;
+  ti.kind = f->kind;
+  ti.decl = f->mode;
+  ti.bits = f->bits;
+  ti.is_comptime = f->is_comptime;
   ti.has_type_spec = f->has_type_spec;
-  ti.range_max     = f->range_max;
-  ti.range_min     = f->range_min;
-  ti_scratch_      = std::move(ti);
+  ti.range_max = f->range_max;
+  ti.range_min = f->range_min;
+  ti_scratch_ = std::move(ti);
   return &ti_scratch_;
 }
 
@@ -260,8 +260,8 @@ std::optional<Dlop> uPass_attributes::derive_bits(std::string_view base, std::st
   // width and stays nil, and a TYPED value keeps its declared width even when
   // that is unbounded (`:signed` reads nil). (lookup_type_info returns a
   // scratch slot that derive_comptime reuses: read it first.)
-  const auto* ti    = lookup_type_info(base);
-  const bool  typed = ti != nullptr && ti->has_type_spec;
+  const auto* ti = lookup_type_info(base);
+  const bool typed = ti != nullptr && ti->has_type_spec;
   if (const auto ct = derive_comptime(base, base); !typed && ct && !ct->is_known_zero()) {
     if (const auto v = resolve_value(base); v && v->is_integer() && !v->has_unknowns()) {
       return *Dlop::create_integer(upass::value_bits(*v));
@@ -311,12 +311,12 @@ std::optional<Dlop> uPass_attributes::derive_comptime(std::string_view base, std
   // legacy tuple_shapes/shape_source side-maps are gone).
   if (runner_st != nullptr && bundle_key::is_single_level(base)) {
     if (const auto b = runner_st->get_bundle(base); b && (b->has_named_top() || b->unnamed_top_count() > 0)) {
-      bool any          = false;
+      bool any = false;
       bool all_comptime = true;
       for (const auto& tl : b->top_levels()) {
-        any                   = true;
+        any = true;
         const std::string seg = tl.name.empty() ? std::to_string(tl.pos) : std::string(tl.name);
-        std::string       field_path;
+        std::string field_path;
         field_path.reserve(base.size() + 1 + seg.size());
         field_path.assign(base);
         field_path.push_back('.');
@@ -371,8 +371,7 @@ std::optional<Dlop> uPass_attributes::derive_valid(std::string_view base) const 
   return *Dlop::create_bool(true);
 }
 
-void uPass_attributes::evaluate_attr_get(std::string_view dst, std::string_view base_text, std::string_view base,
-                                         std::string_view attr) {
+void uPass_attributes::evaluate_attr_get(std::string_view dst, std::string_view base_text, std::string_view base, std::string_view attr) {
   if (attr == "fields" && runner_st != nullptr) {
     if (const auto b = runner_st->get_bundle(base); b) {
       auto fields = std::make_shared<Bundle>(std::string(dst));
@@ -437,8 +436,8 @@ void uPass_attributes::evaluate_attr_get(std::string_view dst, std::string_view 
         if (auto v = resolve_value(base); v) {
           if (v->is_string()) {
             // to_pyrope wraps strings in single quotes; strip both.
-            auto    repr = v->to_pyrope();
-            int64_t n    = 0;
+            auto repr = v->to_pyrope();
+            int64_t n = 0;
             if (repr.size() >= 2 && repr.front() == '\'' && repr.back() == '\'') {
               n = static_cast<int64_t>(repr.size() - 2);
             } else {
@@ -503,8 +502,8 @@ void uPass_attributes::evaluate_attr_get(std::string_view dst, std::string_view 
   // previously this leaned on constprop's undeclared-reads-as-nil fold,
   // now removed (undeclared reads are a prp2lnast compile error).
   if (!result) {
-    if (sticky_pattern || !is_builtin_attr(attr) || attr == "bits" || attr == "max" || attr == "min" || attr == "typename"
-        || attr == "bw_max" || attr == "bw_min") {
+    if (sticky_pattern || !is_builtin_attr(attr) || attr == "bits" || attr == "max" || attr == "min" || attr == "typename" || attr == "bw_max"
+        || attr == "bw_min") {
       result = *Dlop::nil();
     } else {
       return;
@@ -544,11 +543,11 @@ void uPass_attributes::process_type_spec() {
     move_to_parent();
     return;
   }
-  Numeric_kind        kind = Numeric_kind::none;
-  uint32_t            bits = 0;
+  Numeric_kind kind = Numeric_kind::none;
+  uint32_t bits = 0;
   std::optional<Dlop> range_max;
   std::optional<Dlop> range_min;
-  bool                is_real_type = false;
+  bool is_real_type = false;
   if (move_to_sibling()) {
     read_scalar_type_at_cursor(kind, bits, range_max, range_min, is_real_type);
   }
@@ -565,8 +564,8 @@ void uPass_attributes::process_type_spec() {
   (void)is_real_type;
 }
 
-void uPass_attributes::read_scalar_type_at_cursor(Numeric_kind& kind, uint32_t& bits, std::optional<Dlop>& range_max,
-                                                  std::optional<Dlop>& range_min, bool& is_real_type) {
+void uPass_attributes::read_scalar_type_at_cursor(Numeric_kind& kind, uint32_t& bits, std::optional<Dlop>& range_max, std::optional<Dlop>& range_min,
+                                                  bool& is_real_type) {
   auto t = get_raw_ntype();
   if (Lnast_ntype::is_prim_type_int(t)) {
     // The canonical integer type carries its `(max,min)` range as
@@ -604,10 +603,10 @@ void uPass_attributes::read_scalar_type_at_cursor(Numeric_kind& kind, uint32_t& 
       }
     }
   } else if (Lnast_ntype::is_prim_type_bool(t) || Lnast_ntype::is_prim_type_clock_or_reset(t)) {
-    kind         = Numeric_kind::boolean;  // `Clock`/`Reset`: 1-bit, Bool-shaped
+    kind = Numeric_kind::boolean;  // `Clock`/`Reset`: 1-bit, Bool-shaped
     is_real_type = true;
   } else if (Lnast_ntype::is_prim_type_string(t)) {
-    kind         = Numeric_kind::string;
+    kind = Numeric_kind::string;
     is_real_type = true;
   }
 }
@@ -629,22 +628,22 @@ void uPass_attributes::process_declare() {
     move_to_parent();
     return;
   }
-  Numeric_kind        kind = Numeric_kind::none;
-  uint32_t            bits = 0;
+  Numeric_kind kind = Numeric_kind::none;
+  uint32_t bits = 0;
   std::optional<Dlop> range_max;
   std::optional<Dlop> range_min;
-  bool                is_real_type = false;
-  Decl_kind           decl         = Decl_kind::unknown;
-  bool                comptime     = false;
+  bool is_real_type = false;
+  Decl_kind decl = Decl_kind::unknown;
+  bool comptime = false;
   if (move_to_sibling()) {  // TYPE
     read_scalar_type_at_cursor(kind, bits, range_max, range_min, is_real_type);
     if (move_to_sibling() && Lnast_ntype::is_const(get_raw_ntype())) {  // mode
-      auto   mode  = current_text();
+      auto mode = current_text();
       // Split on spaces; storage token first, optional "comptime".
       size_t start = 0;
       while (start <= mode.size()) {
-        size_t sp  = mode.find(' ', start);
-        auto   tok = mode.substr(start, sp == std::string_view::npos ? std::string_view::npos : sp - start);
+        size_t sp = mode.find(' ', start);
+        auto tok = mode.substr(start, sp == std::string_view::npos ? std::string_view::npos : sp - start);
         if (tok == "mut") {
           decl = Decl_kind::mut_kind;
         } else if (tok == "const") {

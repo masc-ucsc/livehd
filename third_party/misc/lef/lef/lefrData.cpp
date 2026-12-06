@@ -251,7 +251,7 @@ lefrData::lefrData()
   int i;
   ringPlace = 0;
   for (i = 0; i < RING_SIZE; i++) {
-    ring[i]      = (char*)lefMalloc(TOKEN_SIZE);
+    ring[i] = (char*)lefMalloc(TOKEN_SIZE);
     ringSizes[i] = TOKEN_SIZE;
   }
 
@@ -259,10 +259,10 @@ lefrData::lefrData()
     first = 0;
   }
 
-  lef_nlines   = 1;
-  last         = current_buffer - 1;
-  next         = current_buffer;
-  encrypted    = 0;
+  lef_nlines = 1;
+  last = current_buffer - 1;
+  next = current_buffer;
+  encrypted = 0;
   first_buffer = 1;
   // 12/08/1999 -- Wanda da Rosa
   // open the lefrLog to write
@@ -322,34 +322,34 @@ void lefrData::reset() {
 }
 
 void lefrData::initRead() {
-  hasVer           = 1;
-  hasBusBit        = 0;
-  hasDirection     = 0;
-  hasDivChar       = 0;
-  hasFixedMask     = 0;
-  hasGeoLayer      = 0;
-  hasInfluence     = 0;
-  hasLayerMincut   = 0;
-  hasManufactur    = 0;
-  hasMask          = 0;
-  hasMinfeature    = 0;
-  hasNameCase      = 0;
+  hasVer = 1;
+  hasBusBit = 0;
+  hasDirection = 0;
+  hasDivChar = 0;
+  hasFixedMask = 0;
+  hasGeoLayer = 0;
+  hasInfluence = 0;
+  hasLayerMincut = 0;
+  hasManufactur = 0;
+  hasMask = 0;
+  hasMinfeature = 0;
+  hasNameCase = 0;
   hasOpenedLogFile = 0;
-  hasPRP           = 0;
-  hasParallel      = 0;
-  hasPitch         = 0;
-  hasSamenet       = 0;
-  hasSite          = 0;
-  hasSiteClass     = 0;
-  hasSiteSize      = 0;
-  hasSpCenter      = 0;
-  hasSpLayer       = 0;
-  hasSpParallel    = 0;
-  hasSpSamenet     = 0;
-  hasTwoWidths     = 0;
-  hasType          = 0;
+  hasPRP = 0;
+  hasParallel = 0;
+  hasPitch = 0;
+  hasSamenet = 0;
+  hasSite = 0;
+  hasSiteClass = 0;
+  hasSiteSize = 0;
+  hasSpCenter = 0;
+  hasSpLayer = 0;
+  hasSpParallel = 0;
+  hasSpSamenet = 0;
+  hasTwoWidths = 0;
+  hasType = 0;
   hasViaRule_layer = 0;
-  hasWidth         = 0;
+  hasWidth = 0;
 }
 
 END_LEFDEF_PARSER_NAMESPACE

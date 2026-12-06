@@ -49,41 +49,41 @@ struct Region_qor;  // region_qor.hpp
 class Region_cache {
 public:
   struct Row {
-    std::string                        module;  // cache-lib name of the mapped body (== module_name)
-    std::string                        pre;     // cache-lib name of the pre-abc body ("p_"+module_name)
-    std::string                        recipe;  // verbatim resolved ABC recipe (the recipe gate)
-    std::string                        io_env;
-    std::vector<std::string>           in, out;  // cached module port names (existence-checked on reuse)
-    int                                gates       = 0;
-    double                             area        = 0.0;
-    int                                logic_depth = -1;
-    float                              delay       = -1.0f;
-    bool                               delay_ps    = false;
-    std::string                        crit_output;  // region output port with the worst arrival (a name)
-    std::string                        crit_src;
-    std::string                        structure;  // Region_qor::structure
-    std::vector<uint32_t>              cover;      // Region_qor::cover
-    int                                div_blackbox    = 0;
-    uint64_t                           digest0         = 0;
-    uint64_t                           digest1         = 0;
-    bool                               digest_valid    = false;
+    std::string module;  // cache-lib name of the mapped body (== module_name)
+    std::string pre;     // cache-lib name of the pre-abc body ("p_"+module_name)
+    std::string recipe;  // verbatim resolved ABC recipe (the recipe gate)
+    std::string io_env;
+    std::vector<std::string> in, out;  // cached module port names (existence-checked on reuse)
+    int gates = 0;
+    double area = 0.0;
+    int logic_depth = -1;
+    float delay = -1.0f;
+    bool delay_ps = false;
+    std::string crit_output;  // region output port with the worst arrival (a name)
+    std::string crit_src;
+    std::string structure;        // Region_qor::structure
+    std::vector<uint32_t> cover;  // Region_qor::cover
+    int div_blackbox = 0;
+    uint64_t digest0 = 0;
+    uint64_t digest1 = 0;
+    bool digest_valid = false;
     // Stored by THIS run: the mapped body still lives only in the output
     // library, because the copy into the cache library is deferred to save()
     // (see store()). Never persisted -- a loaded row's body is in lib().
-    bool                               in_outlib       = false;
+    bool in_outlib = false;
     // Stored by THIS run (store/store_pre): its cached pre-body's Sub child
     // decls are the ones this run declared. A row loaded from disk is only
     // trusted while none of the child decls its pre-body instantiates has been
     // refreshed (see copy_pre_children). Never persisted.
-    bool                               stored_this_run = false;
+    bool stored_this_run = false;
     std::shared_ptr<const std::string> evidence;
-    std::string                        evidence_file;
-    uint64_t                           evidence_bytes = 0, evidence_hash = 0;
+    std::string evidence_file;
+    uint64_t evidence_bytes = 0, evidence_hash = 0;
   };
 
   struct Compare_result {
-    bool        hit = false;
-    const Row*  row = nullptr;
+    bool hit = false;
+    const Row* row = nullptr;
     std::string crit_output;
   };
 
@@ -96,8 +96,7 @@ public:
   // is structurally identical to `pre_body` (semdiff::structural_identical,
   // matching_names), and named ports retain their numeric IDs for body copying.
   // Cross-name candidates instead compare using numeric IO identities.
-  [[nodiscard]] Compare_result lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body,
-                                              std::string_view recipe);
+  [[nodiscard]] Compare_result lookup_compare(const livehd::partition::Region_body& rb, hhds::Graph* pre_body, std::string_view recipe);
 
   // Snapshot a freshly mapped region: add the metadata row and copy `pre_body`
   // (in `pre_lib`, under `pre_name`) into the cache's pre library -- `pre_lib`
@@ -111,14 +110,13 @@ public:
   // save() flushes every deferred body from `outlib` into the cache library
   // instead, and same-run reuse reads it straight out of `outlib` (see
   // Row::in_outlib). Best-effort; returns false on failure.
-  bool store(const livehd::partition::Region_body& rb, hhds::GraphLibrary& pre_lib, std::string_view pre_name, const Region_qor& q,
-             std::string_view recipe, hhds::GraphLibrary* outlib);
+  bool store(const livehd::partition::Region_body& rb, hhds::GraphLibrary& pre_lib, std::string_view pre_name, const Region_qor& q, std::string_view recipe,
+             hhds::GraphLibrary* outlib);
 
   // Diagnostic (LHD_ABC_INCR_COMPARE_ONLY): snapshot ONLY the pre-abc body + a row
   // (no mapped body, no ABC), so a second compare-only run can exercise the
   // rebuild/copy/save/load/compare path without paying for ABC.
-  bool store_pre(const livehd::partition::Region_body& rb, hhds::GraphLibrary& pre_lib, std::string_view pre_name,
-                 std::string_view recipe);
+  bool store_pre(const livehd::partition::Region_body& rb, hhds::GraphLibrary& pre_lib, std::string_view pre_name, std::string_view recipe);
 
   // Fill rb.body (the freshly-partitioned region shell in `outlib`) IN PLACE from
   // the cached mapped body -- no clone, no port stitch, name-hash gid preserved.
@@ -127,7 +125,7 @@ public:
   // Lazy, bounded attachment loading. Missing/truncated/corrupt attachments are
   // unavailable; a hook client must remap rather than invent provenance.
   [[nodiscard]] std::shared_ptr<const std::string> read_evidence(const Row& row) const;
-  static constexpr uint64_t                        max_evidence_bytes = 64ULL << 20;
+  static constexpr uint64_t max_evidence_bytes = 64ULL << 20;
 
   // Copy every deferred mapped body out of the output library, then persist
   // abc_cache.json (atomic tmp+rename) and the cache libraries. No-op when
@@ -149,37 +147,37 @@ public:
 
   [[nodiscard]] int hits() const { return hits_; }
   [[nodiscard]] int misses() const { return misses_; }
-  void              note_miss() { ++misses_; }
+  void note_miss() { ++misses_; }
 
   [[nodiscard]] const std::string& dir() const { return dir_; }
-  [[nodiscard]] uint64_t           salt() const { return salt_; }
+  [[nodiscard]] uint64_t salt() const { return salt_; }
 
   // Salt for the whole cache: the global inputs the per-region compare does not
   // see. The caller's engine salt (its backend's generated source hash), library CONTENT, sequential-mapping mode, the RESOLVED DFF
   // cell (liberty::dff_descriptor -- name:d:clk:q:inverted -- of the auto-pick, not the raw `dff_cell` option, which is empty by
   // default: a cached mapped body names its DFF Sub decl and reads its QN pin as Q, so a different pick must be a different key),
   // plus a schema tag bumped when the mapper's read-back or the cache shape changes.
-  [[nodiscard]] static uint64_t make_salt(uint64_t engine_salt, std::string_view library_path, bool map_register,
-                                          Memory_fold memory_fold, uint64_t memory_max_bits, std::string_view dff_desc);
+  [[nodiscard]] static uint64_t make_salt(uint64_t engine_salt, std::string_view library_path, bool map_register, Memory_fold memory_fold,
+                                          uint64_t memory_max_bits, std::string_view dff_desc);
 
 private:
-  void                save_to(const std::string& directory, bool strict);
-  std::string         dir_;
-  std::string         pre_dir_;  // dir_ + "_pre": the pre-body library (see cached_pre_lib)
+  void save_to(const std::string& directory, bool strict);
+  std::string dir_;
+  std::string pre_dir_;  // dir_ + "_pre": the pre-body library (see cached_pre_lib)
   // The output library the deferred mapped bodies live in until save(). Set by
   // store(); null when this run mapped nothing.
   hhds::GraphLibrary* outlib_ = nullptr;
-  uint64_t            salt_   = 0;
-  bool                dirty_  = false;
-  int                 hits_ = 0, misses_ = 0;
+  uint64_t salt_ = 0;
+  bool dirty_ = false;
+  int hits_ = 0, misses_ = 0;
 
-  absl::flat_hash_map<std::string, Row>                      rows_;  // module_name -> row
+  absl::flat_hash_map<std::string, Row> rows_;  // module_name -> row
   // A semantic edit can give an old name to a new specialization before the
   // unchanged specialization is visited under a new name. Keep a lazy,
   // private view of the saved generation for exact cross-name comparison.
   // It is never written and is discarded before mapped bodies are frozen.
-  std::unique_ptr<Region_cache>                              loaded_snapshot_;
-  bool                                                       saved_generation_readable_ = true;
+  std::unique_ptr<Region_cache> loaded_snapshot_;
+  bool saved_generation_readable_ = true;
   // Canonical digest + recipe -> previously mapped region names. The digest is
   // only a discovery index: every candidate still passes the exact structural
   // comparison before its mapped body can be reused.
@@ -194,10 +192,10 @@ private:
   // partition-boundary names, pre = original def names), so merging them makes the
   // cached pre-body's Subs resolve to the wrong IO and the compare mismatches the
   // fresh side. Separate libs => both compare sides resolve the body-less decls.
-  bool                                scoped_libraries_ = false;
+  bool scoped_libraries_ = false;
   std::unique_ptr<hhds::GraphLibrary> scoped_mapped_, scoped_pre_;
-  [[nodiscard]] hhds::GraphLibrary&   lib();
-  [[nodiscard]] hhds::GraphLibrary&   cached_pre_lib();
+  [[nodiscard]] hhds::GraphLibrary& lib();
+  [[nodiscard]] hhds::GraphLibrary& cached_pre_lib();
 
   // Copy the pre-body's body-less Sub child decls into cached_pre_lib() next to the
   // pre-body, so the cached copy is self-contained (its Subs resolve
@@ -215,8 +213,8 @@ private:
   // boundary it was never mapped for. Such a row never hits (lookup_compare)
   // and is not persisted (drop_rows_on_refreshed_children).
   absl::flat_hash_set<std::string> refreshed_children_;
-  [[nodiscard]] bool               instantiates_refreshed_child(hhds::Graph* pre) const;
-  void                             drop_rows_on_refreshed_children();
+  [[nodiscard]] bool instantiates_refreshed_child(hhds::Graph* pre) const;
+  void drop_rows_on_refreshed_children();
 
   // Copy the MAPPED body's leaf-cell Sub child decls (liberty/DFF cells, declared
   // into `outlib` only lazily on a MISS by abc_map's blackbox_io) into lib() next

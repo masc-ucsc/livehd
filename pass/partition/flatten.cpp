@@ -25,8 +25,8 @@ namespace gu = livehd::graph_util;
 namespace livehd::partition {
 
 struct Flat_instance_path {
-  std::string                       prefix;
-  hhds::Gid                         root_gid;
+  std::string prefix;
+  hhds::Gid root_gid;
   std::vector<hhds::Hier_attr_step> steps;
 
   hhds::AttrRef<attrs::hier_color_t> color_attr(const hhds::Node_class& node) const {
@@ -37,16 +37,12 @@ struct Flat_instance_path {
       auto site = node.get_definition_index();
       node_steps.push_back({site.gid, site.value, std::nullopt});
     }
-    return {node.get_graph(),
-            hhds::make_node_attr_key(static_cast<uint64_t>(node.get_debug_nid() & ~static_cast<hhds::Nid>(3))),
-            root_gid,
+    return {node.get_graph(), hhds::make_node_attr_key(static_cast<uint64_t>(node.get_debug_nid() & ~static_cast<hhds::Nid>(3))), root_gid,
             std::move(node_steps)};
   }
 };
 
-std::string_view Flat_origin::occurrence_prefix() const {
-  return instance ? std::string_view(instance->prefix) : std::string_view{};
-}
+std::string_view Flat_origin::occurrence_prefix() const { return instance ? std::string_view(instance->prefix) : std::string_view{}; }
 
 int32_t Flat_origin::color() const {
   if (instance && src_node.get_graph()->has_attr(attrs::hier_color)) {
@@ -72,8 +68,8 @@ namespace {
 struct Flatten_refused {};
 
 struct Port_shape {
-  uint32_t bits   = 0;
-  bool     unsign = false;
+  uint32_t bits = 0;
+  bool unsign = false;
 };
 
 // One inlined instance of a def: the top graph is the root context (no parent);
@@ -81,24 +77,24 @@ struct Port_shape {
 // cloned independently (their node/pin maps must not alias — hhds Node/Pin
 // identity is nid-only, shared across instances of one def).
 struct Ictx {
-  hhds::Graph*                                                 src    = nullptr;  // the def body this context clones
-  Ictx*                                                        parent = nullptr;  // enclosing context (nullptr for top)
-  hhds::Node_class                                             inst;              // the Sub node in parent->src (invalid for top)
-  std::string                                                  prefix;            // dotted instance path ("" for top)
-  std::string                                                  inherited_color_group;
+  hhds::Graph* src = nullptr;  // the def body this context clones
+  Ictx* parent = nullptr;      // enclosing context (nullptr for top)
+  hhds::Node_class inst;       // the Sub node in parent->src (invalid for top)
+  std::string prefix;          // dotted instance path ("" for top)
+  std::string inherited_color_group;
   // Color groups are scoped to this instance path. Placement block names are shared across instances.
-  std::vector<uint32_t>                                        group_ids;
-  uint32_t                                                     inherited_group_id = 0;
-  uint32_t                                                     synth_region_id = 0;
-  bool                                                         preroute_excluded = false;
+  std::vector<uint32_t> group_ids;
+  uint32_t inherited_group_id = 0;
+  uint32_t synth_region_id = 0;
+  bool preroute_excluded = false;
   std::shared_ptr<const livehd::partition::Flat_instance_path> instance;
 
   // The context owns the source identity and all clones live in the same graph.
   // Store graph-local indices so each entry need not carry graph and hierarchy handles.
   absl::flat_hash_map<hhds::Class_index, hhds::Class_index> node_map;   // src node -> flat node (cloned nodes only)
   absl::flat_hash_map<hhds::Class_index, hhds::Class_index> pin_cache;  // src driver pin -> flat driver pin
-  absl::flat_hash_map<hhds::Node_class, Ictx*>              child_ctx;  // src design-Sub node -> child context
-  absl::flat_hash_set<hhds::Pin_class>                      resolving;  // cycle guard for resolve_driver
+  absl::flat_hash_map<hhds::Node_class, Ictx*> child_ctx;               // src design-Sub node -> child context
+  absl::flat_hash_set<hhds::Pin_class> resolving;                       // cycle guard for resolve_driver
 
   // Parent-side driver of each connected input port of `inst`, built ONCE on
   // the first hop-up (empty and unused for the top context).
@@ -109,12 +105,12 @@ struct Ictx {
   // `flatten_hierarchy` was 58% of whole-design `pass.opentimer` on the
   // XiangShan blocks (hundreds of mapped regions, hundreds of ports each).
   absl::flat_hash_map<uint32_t, hhds::Pin_class> inst_drivers;  // sink port id -> parent-side driver pin
-  bool                                           inst_drivers_built = false;
+  bool inst_drivers_built = false;
 
   // Child-decl port-id <-> name maps (lazy, per context; needed to hop a module
   // boundary: a Sub sink/driver port id pairs with the child GraphIO decl).
-  absl::flat_hash_map<std::string, uint32_t>   in_name2pid;   // this def's INPUT decls
-  absl::flat_hash_map<uint32_t, std::string>   out_pid2name;  // this def's OUTPUT decls
+  absl::flat_hash_map<std::string, uint32_t> in_name2pid;   // this def's INPUT decls
+  absl::flat_hash_map<uint32_t, std::string> out_pid2name;  // this def's OUTPUT decls
   absl::flat_hash_map<std::string, Port_shape> in_name2shape;
   absl::flat_hash_map<std::string, Port_shape> out_name2shape;
 };
@@ -134,24 +130,24 @@ public:
   std::shared_ptr<hhds::Graph> run(std::string_view flat_name);
 
 private:
-  hhds::Graph*                        top_;
-  hhds::GraphLibrary*                 lib_;
-  hhds::Graph*                        flat_ = nullptr;
+  hhds::Graph* top_;
+  hhds::GraphLibrary* lib_;
+  hhds::Graph* flat_ = nullptr;
   // The flat graph's shared texts (graph/shared_text.hpp): every group and block text is stored once.
-  std::optional<gu::Color_group::Writer>     groups_;
+  std::optional<gu::Color_group::Writer> groups_;
   std::optional<gu::Placement_block::Writer> blocks_;
   std::optional<gu::Placement_block::Translator> block_ids_;
-  std::deque<Ictx>                    arena_;  // stable pointers
-  bool                                failed_           = false;
-  bool                                preserve_modules_ = false;
-  bool                                physical_names_   = false;
+  std::deque<Ictx> arena_;  // stable pointers
+  bool failed_ = false;
+  bool preserve_modules_ = false;
+  bool physical_names_ = false;
   // Optional flat-node -> (def, source node) sink. Filled at the single site
   // that mints a clone, so it cannot drift from node_map.
-  livehd::partition::Flat_origin_map* origin_           = nullptr;
+  livehd::partition::Flat_origin_map* origin_ = nullptr;
 
   const std::unordered_set<hhds::Gid>& preserved_defs_;
-  const livehd::partition::Admission&  admission_;
-  void                                 admit(std::string_view stage, uint64_t work = 1) const {
+  const livehd::partition::Admission& admission_;
+  void admit(std::string_view stage, uint64_t work = 1) const {
     if (admission_ && !admission_(stage, work)) {
       throw Flatten_refused{};
     }
@@ -164,11 +160,11 @@ private:
   absl::flat_hash_set<hhds::Gid> io_checked_;
 
   Ictx* make_ctx(hhds::Graph* src, Ictx* parent, const hhds::Node_class& inst, std::string prefix);
-  void  create_nodes(Ictx* ctx);
-  void  wire_edges(Ictx* ctx);
-  void  wire_top_outputs(Ictx* top_ctx);
-  void  complete_bbox_outputs(Ictx* ctx);
-  void  drop_unneeded_transparent_scopes();
+  void create_nodes(Ictx* ctx);
+  void wire_edges(Ictx* ctx);
+  void wire_top_outputs(Ictx* top_ctx);
+  void complete_bbox_outputs(Ictx* ctx);
+  void drop_unneeded_transparent_scopes();
 
   [[nodiscard]] hhds::Pin_class resolve_driver(Ictx* ctx, const hhds::Pin_class& d);
   [[nodiscard]] hhds::Pin_class resolve_output_of(Ictx* cctx, std::string_view oname);
@@ -187,12 +183,8 @@ private:
 void check_io_port_ids(const hhds::GraphIO& gio, std::string_view instance) {
   if (const auto clash = gu::find_io_port_clash(gio)) {
     livehd::diag::err("pass.partition", "io-port-clash", "io")
-        .msg("flatten: '{}'{} declares ports '{}' and '{}' on the same port id {}: its GraphIO is out of sync with its body",
-             gio.get_name(),
-             instance.empty() ? std::string{} : std::format(" (instance '{}')", instance),
-             clash->first,
-             clash->second,
-             clash->id)
+        .msg("flatten: '{}'{} declares ports '{}' and '{}' on the same port id {}: its GraphIO is out of sync with its body", gio.get_name(),
+             instance.empty() ? std::string{} : std::format(" (instance '{}')", instance), clash->first, clash->second, clash->id)
         .hint("re-create the lg: library from source into a fresh --emit-dir lg: directory")
         .fatal();
   }
@@ -200,19 +192,19 @@ void check_io_port_ids(const hhds::GraphIO& gio, std::string_view instance) {
 
 Ictx* Flattener::make_ctx(hhds::Graph* src, Ictx* parent, const hhds::Node_class& inst, std::string prefix) {
   admit("flatten-make_ctx");
-  auto& c        = arena_.emplace_back();
-  c.src          = src;
-  c.parent       = parent;
-  c.inst         = inst;
-  c.prefix       = std::move(prefix);
-  auto path      = std::make_shared<livehd::partition::Flat_instance_path>();
+  auto& c = arena_.emplace_back();
+  c.src = src;
+  c.parent = parent;
+  c.inst = inst;
+  c.prefix = std::move(prefix);
+  auto path = std::make_shared<livehd::partition::Flat_instance_path>();
   path->root_gid = top_->get_gid();
   if (origin_) {
     path->prefix = c.prefix;
   }
   if (parent != nullptr) {
     path->steps = parent->instance->steps;
-    auto site   = inst.get_definition_index();
+    auto site = inst.get_definition_index();
     // Compact loops stay opaque; ordinary sites have no loop ordinal.
     path->steps.push_back({site.gid, site.value, std::nullopt});
   }
@@ -224,8 +216,8 @@ Ictx* Flattener::make_ctx(hhds::Graph* src, Ictx* parent, const hhds::Node_class
     }
   }
   auto input = src->get_input_node();
-  c.preroute_excluded = input.attr(livehd::attrs::preroute_exclude).has()
-                     || (parent && (parent->preroute_excluded || inst.attr(livehd::attrs::preroute_exclude).has()));
+  c.preroute_excluded
+      = input.attr(livehd::attrs::preroute_exclude).has() || (parent && (parent->preroute_excluded || inst.attr(livehd::attrs::preroute_exclude).has()));
   if (auto id = input.attr(livehd::attrs::synth_region_id); id.has()) {
     c.synth_region_id = id.get();
   }
@@ -235,13 +227,13 @@ Ictx* Flattener::make_ctx(hhds::Graph* src, Ictx* parent, const hhds::Node_class
     }
     for (const auto& d : gio->get_input_pin_decls()) {
       admit("flatten-make_ctx-step");
-      c.in_name2pid[d.name]   = static_cast<uint32_t>(d.port_id);
+      c.in_name2pid[d.name] = static_cast<uint32_t>(d.port_id);
       c.in_name2shape[d.name] = Port_shape{.bits = d.bits, .unsign = d.unsign};
     }
     for (const auto& d : gio->get_output_pin_decls()) {
       admit("flatten-make_ctx-step");
       c.out_pid2name[static_cast<uint32_t>(d.port_id)] = d.name;
-      c.out_name2shape[d.name]                         = Port_shape{.bits = d.bits, .unsign = d.unsign};
+      c.out_name2shape[d.name] = Port_shape{.bits = d.bits, .unsign = d.unsign};
     }
   }
   return &c;
@@ -287,15 +279,8 @@ hhds::Pin_class Flattener::apply_port_shape(const hhds::Pin_class& source, const
 
 void Flattener::carry_node_attrs(Ictx* ctx, const hhds::Node_class& orig, const hhds::Node_class& neo) {
   admit("flatten-carry_node_attrs");
-  gu::carry_node_attrs(orig,
-                       neo,
-                       {.names            = false,
-                        .colors           = false,
-                        .placement        = false,
-                        .analysis         = false,
-                        .synth_policy     = false,
-                        .aggregate_origin = false,
-                        .matches          = false});
+  gu::carry_node_attrs(
+      orig, neo, {.names = false, .colors = false, .placement = false, .analysis = false, .synth_policy = false, .aggregate_origin = false, .matches = false});
   if (ctx->preroute_excluded || orig.attr(livehd::attrs::preroute_exclude).has()) {
     neo.attr(livehd::attrs::preroute_exclude).set();
   }
@@ -307,11 +292,21 @@ void Flattener::carry_node_attrs(Ictx* ctx, const hhds::Node_class& orig, const 
     }
     groups_->set(neo, ctx->inherited_group_id);
   }
-  auto policy=orig.attr(livehd::attrs::synth_policy).has()?livehd::synth_attr::read(orig.attr(livehd::attrs::synth_policy).get()):livehd::synth_attr::Policy{};
-  for (auto* scope=ctx;scope!=nullptr;scope=scope->parent) {
-    if (!scope->inst.is_invalid()) if(auto a=scope->inst.attr(livehd::attrs::synth_policy);a.has()) {auto call=livehd::synth_attr::read(a.get());if(!call.contains("_specialized")) livehd::synth_attr::rescope(policy,call);}
+  auto policy
+      = orig.attr(livehd::attrs::synth_policy).has() ? livehd::synth_attr::read(orig.attr(livehd::attrs::synth_policy).get()) : livehd::synth_attr::Policy{};
+  for (auto* scope = ctx; scope != nullptr; scope = scope->parent) {
+    if (!scope->inst.is_invalid()) {
+      if (auto a = scope->inst.attr(livehd::attrs::synth_policy); a.has()) {
+        auto call = livehd::synth_attr::read(a.get());
+        if (!call.contains("_specialized")) {
+          livehd::synth_attr::rescope(policy, call);
+        }
+      }
+    }
   }
-  if (!policy.empty()) neo.attr(livehd::attrs::synth_policy).set(livehd::synth_attr::write(policy));
+  if (!policy.empty()) {
+    neo.attr(livehd::attrs::synth_policy).set(livehd::synth_attr::write(policy));
+  }
   if (gu::has_name(orig)) {
     auto nm = std::string{gu::node_name_of(orig)};
     // fproperty/lgassert marker Subs pack "<kind>\x1f<loc>\x1f<msg>" into the
@@ -383,16 +378,14 @@ void Flattener::create_nodes(Ictx* ctx) {
     if (op == Ntype_op::Sub && ctx->child_ctx.contains(n)) {
       continue;
     }
-    if (op == Ntype_op::Sub && n.is_loop_subnode() && n.get_subnode_graph() != nullptr
-        && !preserved_defs_.contains(n.get_subnode_gid())) {
+    if (op == Ntype_op::Sub && n.is_loop_subnode() && n.get_subnode_graph() != nullptr && !preserved_defs_.contains(n.get_subnode_gid())) {
       // A loop Sub stands for `count` occurrences in native HHDS structure.
       // Recursing would splice ONE body copy and dissolve the node, silently
       // dropping count-1 replicas (graph/inline_sub.cpp refuses for the same
       // reason). Callers that must flatten a rolled design materialize the
       // occurrences into their own scratch library first.
       livehd::diag::err("pass.partition", "flatten-replicated-sub", "unsupported")
-          .msg("flatten: instance '{}' is a replicated Sub (it stands for several occurrences)",
-               ctx->prefix + gu::default_instance_name(n))
+          .msg("flatten: instance '{}' is a replicated Sub (it stands for several occurrences)", ctx->prefix + gu::default_instance_name(n))
           .hint("materialize occurrences into a pass-private scratch library before flattening")
           .emit();
       failed_ = true;
@@ -409,15 +402,14 @@ void Flattener::create_nodes(Ictx* ctx) {
       auto cgid = n.get_subnode_gid();
       if (!inline_stack_.insert(cgid).second) {
         livehd::diag::err("pass.partition", "flatten-recursive", "unsupported")
-            .msg("flatten: recursive instantiation of '{}' (instance '{}')",
-                 std::string{n.get_subnode_io()->get_name()},
+            .msg("flatten: recursive instantiation of '{}' (instance '{}')", std::string{n.get_subnode_io()->get_name()},
                  ctx->prefix + gu::default_instance_name(n))
             .fatal();
         failed_ = true;
         return;
       }
       const auto prefix = physical_names_ ? gu::physical_instance_prefix(n) : gu::logical_instance_prefix(n);
-      auto*      child  = make_ctx(n.get_subnode_graph().get(), ctx, n, ctx->prefix + prefix);
+      auto* child = make_ctx(n.get_subnode_graph().get(), ctx, n, ctx->prefix + prefix);
       ctx->child_ctx[n] = child;
       create_nodes(child);
       inline_stack_.erase(cgid);
@@ -429,7 +421,7 @@ void Flattener::create_nodes(Ictx* ctx) {
       // stays an opaque instance; clone its IO decl into the flat graph's lib.
       // Admit a new opaque interface once, before its bulk clone. Repeated
       // instances reuse its destination declaration without rescanning ports.
-      auto       child           = n.get_subnode_io();
+      auto child = n.get_subnode_io();
       const bool clone_interface = admission_ && child && !lib_->find_io(child->get_name()) && !n.get_subnode_graph();
       if (clone_interface) {
         for (const auto& port : child->get_input_pin_decls()) {
@@ -458,8 +450,7 @@ void Flattener::create_nodes(Ictx* ctx) {
         }
       } else if (n.get_subnode_io()) {
         livehd::diag::err("pass.partition", "flatten-subdef", "unsupported")
-            .msg("flatten: cannot resolve black-box def '{}' for instance '{}'",
-                 std::string{n.get_subnode_io()->get_name()},
+            .msg("flatten: cannot resolve black-box def '{}' for instance '{}'", std::string{n.get_subnode_io()->get_name()},
                  ctx->prefix + gu::default_instance_name(n))
             .fatal();
         failed_ = true;
@@ -468,8 +459,7 @@ void Flattener::create_nodes(Ictx* ctx) {
     }
     ctx->node_map[n.get_class_index()] = neo.get_class_index();
     if (origin_ != nullptr) {
-      origin_->emplace(neo,
-                       livehd::partition::Flat_origin{.def_gid = ctx->src->get_gid(), .src_node = n, .instance = ctx->instance});
+      origin_->emplace(neo, livehd::partition::Flat_origin{.def_gid = ctx->src->get_gid(), .src_node = n, .instance = ctx->instance});
     }
     carry_node_attrs(ctx, n, neo);
   }
@@ -497,7 +487,7 @@ hhds::Pin_class Flattener::resolve_driver(Ictx* ctx, const hhds::Pin_class& d) {
   }
 
   hhds::Pin_class res;
-  auto            dn = d.get_master_node();
+  auto dn = d.get_master_node();
 
   if (gu::is_graph_input_pin(d)) {
     if (ctx->parent == nullptr) {
@@ -536,7 +526,7 @@ hhds::Pin_class Flattener::resolve_driver(Ictx* ctx, const hhds::Pin_class& d) {
     // child-internal driver of that output port.
     if (auto cit = ctx->child_ctx.find(dn); cit != ctx->child_ctx.end()) {
       auto* cctx = cit->second;
-      auto  oit  = cctx->out_pid2name.find(static_cast<uint32_t>(d.get_port_id()));
+      auto oit = cctx->out_pid2name.find(static_cast<uint32_t>(d.get_port_id()));
       if (oit != cctx->out_pid2name.end()) {
         res = resolve_output_of(cctx, oit->second);
       }
@@ -596,7 +586,7 @@ void Flattener::wire_edges(Ictx* ctx) {
     if (it == ctx->node_map.end()) {
       continue;  // design Subs, consts, builtins: not cloned
     }
-    auto                                                                neo = flat_->get_node(it->second);
+    auto neo = flat_->get_node(it->second);
     // Keep sink creation consecutive and ordered: resolving a driver can
     // create pins on another node and invalidate HHDS's ordered append cursor.
     // Interleaving that work makes wide sinks repeatedly scan their pin list.
@@ -672,16 +662,14 @@ std::shared_ptr<hhds::Graph> Flattener::run(std::string_view flat_name) {
   admit("flatten-run", 0);
   auto src_gio = top_->get_io();
   if (!src_gio) {
-    livehd::diag::err("pass.partition", "flatten-no-io", "unsupported")
-        .msg("flatten: top '{}' has no GraphIO", std::string{top_->get_name()})
-        .fatal();
+    livehd::diag::err("pass.partition", "flatten-no-io", "unsupported").msg("flatten: top '{}' has no GraphIO", std::string{top_->get_name()}).fatal();
     return nullptr;
   }
 
   auto gio = lib_->create_io(std::string{flat_name});
   gu::copy_io_decls(*src_gio, *gio, [&] { admit("flatten-run-step"); });
   auto flat = gio->create_graph();
-  flat_     = flat.get();
+  flat_ = flat.get();
   groups_.emplace(flat_);
   blocks_.emplace(flat_);
   block_ids_.emplace(*blocks_);
@@ -743,7 +731,7 @@ std::shared_ptr<hhds::Graph> Flattener::run(std::string_view flat_name) {
 // register, a macro placement script. Rename exactly those cells; a logical name two cells share (the ABC gates
 // of two regions, `g238_NAND2x1`) keeps the physical scope on both, so no name ever collides.
 void Flattener::drop_unneeded_transparent_scopes() {
-  absl::flat_hash_map<std::string, uint32_t>                  uses;
+  absl::flat_hash_map<std::string, uint32_t> uses;
   std::vector<std::pair<hhds::Node_class, std::string>> candidates;
   // A port name is taken too: Verilog shares one namespace between instances and nets, and a register named like
   // its output port (`q1`) would come out renamed (`q1_cgen1`) by the writer instead.
@@ -798,9 +786,8 @@ std::shared_ptr<hhds::GraphIO> resolve_or_clone_subdef(hhds::GraphLibrary* outli
   return io;
 }
 
-std::shared_ptr<hhds::Graph> flatten_hierarchy(hhds::Graph* top, hhds::GraphLibrary* lib, std::string_view flat_name,
-                                               Flat_origin_map* origin, bool preserve_modules,
-                                               const std::unordered_set<hhds::Gid>& preserved_defs, const Admission& admission,
+std::shared_ptr<hhds::Graph> flatten_hierarchy(hhds::Graph* top, hhds::GraphLibrary* lib, std::string_view flat_name, Flat_origin_map* origin,
+                                               bool preserve_modules, const std::unordered_set<hhds::Gid>& preserved_defs, const Admission& admission,
                                                bool physical_names) try {
   Flattener f(top, lib, origin, preserve_modules, preserved_defs, admission, physical_names);
   return f.run(flat_name);

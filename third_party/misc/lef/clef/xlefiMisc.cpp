@@ -59,25 +59,15 @@ struct ::lefiGeomPathIter* lefiGeometries_getPathIter(const ::lefiGeometries* ob
   return (::lefiGeomPathIter*)((LefDefParser::lefiGeometries*)obj)->getPathIter(index);
 }
 
-int lefiGeometries_hasLayerExceptPgNet(const ::lefiGeometries* obj, int index) {
-  return ((LefDefParser::lefiGeometries*)obj)->hasLayerExceptPgNet(index);
-}
+int lefiGeometries_hasLayerExceptPgNet(const ::lefiGeometries* obj, int index) { return ((LefDefParser::lefiGeometries*)obj)->hasLayerExceptPgNet(index); }
 
-char* lefiGeometries_getLayer(const ::lefiGeometries* obj, int index) {
-  return ((LefDefParser::lefiGeometries*)obj)->getLayer(index);
-}
+char* lefiGeometries_getLayer(const ::lefiGeometries* obj, int index) { return ((LefDefParser::lefiGeometries*)obj)->getLayer(index); }
 
-double lefiGeometries_getLayerMinSpacing(const ::lefiGeometries* obj, int index) {
-  return ((LefDefParser::lefiGeometries*)obj)->getLayerMinSpacing(index);
-}
+double lefiGeometries_getLayerMinSpacing(const ::lefiGeometries* obj, int index) { return ((LefDefParser::lefiGeometries*)obj)->getLayerMinSpacing(index); }
 
-double lefiGeometries_getLayerRuleWidth(const ::lefiGeometries* obj, int index) {
-  return ((LefDefParser::lefiGeometries*)obj)->getLayerRuleWidth(index);
-}
+double lefiGeometries_getLayerRuleWidth(const ::lefiGeometries* obj, int index) { return ((LefDefParser::lefiGeometries*)obj)->getLayerRuleWidth(index); }
 
-double lefiGeometries_getWidth(const ::lefiGeometries* obj, int index) {
-  return ((LefDefParser::lefiGeometries*)obj)->getWidth(index);
-}
+double lefiGeometries_getWidth(const ::lefiGeometries* obj, int index) { return ((LefDefParser::lefiGeometries*)obj)->getWidth(index); }
 
 struct ::lefiGeomPolygon* lefiGeometries_getPolygon(const ::lefiGeometries* obj, int index) {
   return (::lefiGeomPolygon*)((LefDefParser::lefiGeometries*)obj)->getPolygon(index);
@@ -87,9 +77,7 @@ struct ::lefiGeomPolygonIter* lefiGeometries_getPolygonIter(const ::lefiGeometri
   return (::lefiGeomPolygonIter*)((LefDefParser::lefiGeometries*)obj)->getPolygonIter(index);
 }
 
-char* lefiGeometries_getClass(const ::lefiGeometries* obj, int index) {
-  return ((LefDefParser::lefiGeometries*)obj)->getClass(index);
-}
+char* lefiGeometries_getClass(const ::lefiGeometries* obj, int index) { return ((LefDefParser::lefiGeometries*)obj)->getClass(index); }
 
 struct ::lefiGeomVia* lefiGeometries_getVia(const ::lefiGeometries* obj, int index) {
   return (::lefiGeomVia*)((LefDefParser::lefiGeometries*)obj)->getVia(index);
@@ -161,9 +149,7 @@ const char* lefiSitePattern_name(const ::lefiSitePattern* obj) { return ((const 
 
 int lefiSitePattern_orient(const ::lefiSitePattern* obj) { return ((LefDefParser::lefiSitePattern*)obj)->orient(); }
 
-const char* lefiSitePattern_orientStr(const ::lefiSitePattern* obj) {
-  return ((const LefDefParser::lefiSitePattern*)obj)->orientStr();
-}
+const char* lefiSitePattern_orientStr(const ::lefiSitePattern* obj) { return ((const LefDefParser::lefiSitePattern*)obj)->orientStr(); }
 
 double lefiSitePattern_x(const ::lefiSitePattern* obj) { return ((LefDefParser::lefiSitePattern*)obj)->x(); }
 
@@ -191,9 +177,7 @@ double lefiTrackPattern_space(const ::lefiTrackPattern* obj) { return ((LefDefPa
 
 int lefiTrackPattern_numLayers(const ::lefiTrackPattern* obj) { return ((LefDefParser::lefiTrackPattern*)obj)->numLayers(); }
 
-const char* lefiTrackPattern_layerName(const ::lefiTrackPattern* obj, int index) {
-  return ((const LefDefParser::lefiTrackPattern*)obj)->layerName(index);
-}
+const char* lefiTrackPattern_layerName(const ::lefiTrackPattern* obj, int index) { return ((const LefDefParser::lefiTrackPattern*)obj)->layerName(index); }
 
 void lefiTrackPattern_print(const ::lefiTrackPattern* obj, FILE* f) { ((LefDefParser::lefiTrackPattern*)obj)->print(f); }
 
@@ -215,16 +199,12 @@ void lefiUseMinSpacing_print(const ::lefiUseMinSpacing* obj, FILE* f) { ((LefDef
 
 int lefiMaxStackVia_maxStackVia(const ::lefiMaxStackVia* obj) { return ((LefDefParser::lefiMaxStackVia*)obj)->maxStackVia(); }
 
-int lefiMaxStackVia_hasMaxStackViaRange(const ::lefiMaxStackVia* obj) {
-  return ((LefDefParser::lefiMaxStackVia*)obj)->hasMaxStackViaRange();
-}
+int lefiMaxStackVia_hasMaxStackViaRange(const ::lefiMaxStackVia* obj) { return ((LefDefParser::lefiMaxStackVia*)obj)->hasMaxStackViaRange(); }
 
 const char* lefiMaxStackVia_maxStackViaBottomLayer(const ::lefiMaxStackVia* obj) {
   return ((const LefDefParser::lefiMaxStackVia*)obj)->maxStackViaBottomLayer();
 }
 
-const char* lefiMaxStackVia_maxStackViaTopLayer(const ::lefiMaxStackVia* obj) {
-  return ((const LefDefParser::lefiMaxStackVia*)obj)->maxStackViaTopLayer();
-}
+const char* lefiMaxStackVia_maxStackViaTopLayer(const ::lefiMaxStackVia* obj) { return ((const LefDefParser::lefiMaxStackVia*)obj)->maxStackViaTopLayer(); }
 
 void lefiMaxStackVia_print(const ::lefiMaxStackVia* obj, FILE* f) { ((LefDefParser::lefiMaxStackVia*)obj)->print(f); }

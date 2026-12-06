@@ -21,13 +21,11 @@ using livehd::lec::Ground_eval;
 
 struct Fixture {
   cvc5::TermManager tm;
-  cvc5::Term        x = tm.mkConst(tm.mkBitVectorSort(8), "x");
-  cvc5::Term        y = tm.mkConst(tm.mkBitVectorSort(8), "y");
+  cvc5::Term x = tm.mkConst(tm.mkBitVectorSort(8), "x");
+  cvc5::Term y = tm.mkConst(tm.mkBitVectorSort(8), "y");
 
   cvc5::Term bv(uint32_t w, uint64_t v) { return tm.mkBitVector(w, v); }
-  cvc5::Term ex(const cvc5::Term& t, uint32_t hi, uint32_t lo) {
-    return tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {hi, lo}), {t});
-  }
+  cvc5::Term ex(const cvc5::Term& t, uint32_t hi, uint32_t lo) { return tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {hi, lo}), {t}); }
   cvc5::Term zext(const cvc5::Term& t, uint32_t n) { return tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_ZERO_EXTEND, {n}), {t}); }
 
   // Demand `bits` of `root`; returns what reached x (target 0) and y (target 1).
@@ -49,7 +47,7 @@ struct Fixture {
 TEST(Observe, ExtractAndConcatRouteBitsExactly) {
   Fixture f;
   // concat(x[7:4], y[3:0]): bit 0..3 come from y[0..3], bits 4..7 from x[4..7].
-  auto    t     = f.tm.mkTerm(cvc5::Kind::BITVECTOR_CONCAT, {f.ex(f.x, 7, 4), f.ex(f.y, 3, 0)});
+  auto t = f.tm.mkTerm(cvc5::Kind::BITVECTOR_CONCAT, {f.ex(f.x, 7, 4), f.ex(f.y, 3, 0)});
   auto [xs, ys] = f.run(t, {1, 6});
   EXPECT_EQ(xs, (std::vector<int>{6}));
   EXPECT_EQ(ys, (std::vector<int>{1}));
@@ -58,12 +56,12 @@ TEST(Observe, ExtractAndConcatRouteBitsExactly) {
 TEST(Observe, ConstantAndMaskKillsBits) {
   Fixture f;
   // x & 0x0F: the high nibble of x cannot reach the result.
-  auto    t     = f.tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {f.x, f.bv(8, 0x0F)});
+  auto t = f.tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {f.x, f.bv(8, 0x0F)});
   auto [xs, ys] = f.run(t, {0, 1, 2, 3, 4, 5, 6, 7});
   EXPECT_EQ(xs, (std::vector<int>{0, 1, 2, 3}));
   EXPECT_TRUE(ys.empty());
   // x | 0xF0: same, for OR's dominating ones.
-  auto u        = f.tm.mkTerm(cvc5::Kind::BITVECTOR_OR, {f.x, f.bv(8, 0xF0)});
+  auto u = f.tm.mkTerm(cvc5::Kind::BITVECTOR_OR, {f.x, f.bv(8, 0xF0)});
   auto [xs2, _] = f.run(u, {0, 1, 2, 3, 4, 5, 6, 7});
   EXPECT_EQ(xs2, (std::vector<int>{0, 1, 2, 3}));
 }
@@ -72,12 +70,12 @@ TEST(Observe, GroundShiftAmountAndMaskAreFolded) {
   Fixture f;
   // The encoder spells comptime arithmetic as terms cvc5 does not fold:
   // a mask `(zext 4 #b1111) << (zext 5 #b100)` == 0xF0, and x >> (1+2).
-  auto    mask  = f.tm.mkTerm(cvc5::Kind::BITVECTOR_SHL, {f.zext(f.bv(4, 0xF), 4), f.zext(f.bv(3, 4), 5)});
-  auto    t     = f.tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {f.x, mask});
+  auto mask = f.tm.mkTerm(cvc5::Kind::BITVECTOR_SHL, {f.zext(f.bv(4, 0xF), 4), f.zext(f.bv(3, 4), 5)});
+  auto t = f.tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {f.x, mask});
   auto [xs, ys] = f.run(t, {0, 1, 2, 3, 4, 5, 6, 7});
   EXPECT_EQ(xs, (std::vector<int>{4, 5, 6, 7}));
-  auto amt      = f.tm.mkTerm(cvc5::Kind::BITVECTOR_ADD, {f.bv(8, 1), f.bv(8, 2)});
-  auto sh       = f.tm.mkTerm(cvc5::Kind::BITVECTOR_LSHR, {f.x, amt});
+  auto amt = f.tm.mkTerm(cvc5::Kind::BITVECTOR_ADD, {f.bv(8, 1), f.bv(8, 2)});
+  auto sh = f.tm.mkTerm(cvc5::Kind::BITVECTOR_LSHR, {f.x, amt});
   auto [xs2, _] = f.run(sh, {0});
   EXPECT_EQ(xs2, (std::vector<int>{3}));
 
@@ -89,20 +87,17 @@ TEST(Observe, GroundShiftAmountAndMaskAreFolded) {
 }
 
 TEST(Observe, GroundArithmeticAgreesWithCvc5AcrossWordBoundaries) {
-  Fixture      f;
+  Fixture f;
   cvc5::Solver oracle(f.tm);
-  Ground_eval  ground;
+  Ground_eval ground;
   for (uint32_t width : {3U, 64U, 65U, 129U}) {
     const auto high = f.tm.mkBitVector(width, "1" + std::string(width - 2, '0') + "1", 2);
     const auto zero = f.bv(width, 0);
     for (auto b : {zero, f.bv(width, 3), high}) {
-      for (auto op : {cvc5::Kind::BITVECTOR_ADD,
-                      cvc5::Kind::BITVECTOR_SUB,
-                      cvc5::Kind::BITVECTOR_MULT,
-                      cvc5::Kind::BITVECTOR_UDIV,
-                      cvc5::Kind::BITVECTOR_UREM}) {
-        auto        term = f.tm.mkTerm(op, {high, b});
-        const auto& got  = ground.eval(term);
+      for (auto op :
+           {cvc5::Kind::BITVECTOR_ADD, cvc5::Kind::BITVECTOR_SUB, cvc5::Kind::BITVECTOR_MULT, cvc5::Kind::BITVECTOR_UDIV, cvc5::Kind::BITVECTOR_UREM}) {
+        auto term = f.tm.mkTerm(op, {high, b});
+        const auto& got = ground.eval(term);
         ASSERT_TRUE(got);
         std::string binary;
         for (auto it = got->rbegin(); it != got->rend(); ++it) {
@@ -116,14 +111,14 @@ TEST(Observe, GroundArithmeticAgreesWithCvc5AcrossWordBoundaries) {
 
 TEST(Observe, IteWithComptimeConditionDemandsOneArm) {
   Fixture f;
-  auto    cond  = f.tm.mkTerm(cvc5::Kind::EQUAL, {f.bv(4, 3), f.bv(4, 3)});
-  auto    t     = f.tm.mkTerm(cvc5::Kind::ITE, {cond, f.x, f.y});
+  auto cond = f.tm.mkTerm(cvc5::Kind::EQUAL, {f.bv(4, 3), f.bv(4, 3)});
+  auto t = f.tm.mkTerm(cvc5::Kind::ITE, {cond, f.x, f.y});
   auto [xs, ys] = f.run(t, {2});
   EXPECT_EQ(xs, (std::vector<int>{2}));
   EXPECT_TRUE(ys.empty());
   // A runtime condition keeps both arms (and every bit of the condition).
-  auto rc         = f.tm.mkTerm(cvc5::Kind::EQUAL, {f.ex(f.x, 7, 7), f.bv(1, 1)});
-  auto t2         = f.tm.mkTerm(cvc5::Kind::ITE, {rc, f.x, f.y});
+  auto rc = f.tm.mkTerm(cvc5::Kind::EQUAL, {f.ex(f.x, 7, 7), f.bv(1, 1)});
+  auto t2 = f.tm.mkTerm(cvc5::Kind::ITE, {rc, f.x, f.y});
   auto [xs2, ys2] = f.run(t2, {2});
   EXPECT_EQ(xs2, (std::vector<int>{2, 7}));
   EXPECT_EQ(ys2, (std::vector<int>{2}));
@@ -132,21 +127,21 @@ TEST(Observe, IteWithComptimeConditionDemandsOneArm) {
 TEST(Observe, ArithmeticIsConservative) {
   Fixture f;
   // Carries move up: bit 3 of x + y needs bits 0..3 of both operands.
-  auto    t     = f.tm.mkTerm(cvc5::Kind::BITVECTOR_ADD, {f.x, f.y});
+  auto t = f.tm.mkTerm(cvc5::Kind::BITVECTOR_ADD, {f.x, f.y});
   auto [xs, ys] = f.run(t, {3});
   EXPECT_EQ(xs, (std::vector<int>{0, 1, 2, 3}));
   EXPECT_EQ(ys, (std::vector<int>{0, 1, 2, 3}));
   // An operator the analysis does not model needs every operand bit.
-  auto u          = f.tm.mkTerm(cvc5::Kind::BITVECTOR_UDIV, {f.x, f.y});
+  auto u = f.tm.mkTerm(cvc5::Kind::BITVECTOR_UDIV, {f.x, f.y});
   auto [xs2, ys2] = f.run(u, {0});
   EXPECT_EQ(xs2.size(), 8U);
   EXPECT_EQ(ys2.size(), 8U);
 }
 
 TEST(Observe, FreeUnkeptBitsKeepsTheSharedBitsAndExtracts) {
-  Fixture                f;
+  Fixture f;
   const livehd::lec::Val v{f.x, 8, false};
-  auto                   r = livehd::lec::free_unkept_bits(f.tm, v, 8, {0, 1, 5}, "fresh_");
+  auto r = livehd::lec::free_unkept_bits(f.tm, v, 8, {0, 1, 5}, "fresh_");
   EXPECT_EQ(r.width, 8);
   // The kept positions still read x; the rest are fresh symbols.
   auto [xs, _] = f.run(r.term, {0, 1, 2, 3, 4, 5, 6, 7});

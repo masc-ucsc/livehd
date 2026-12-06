@@ -23,8 +23,8 @@ Memory_accesses memory_accesses(const Ports& ports, Classify classify) {
   Memory_accesses order;
   for (size_t i = 0; i < ports.size(); ++i) {
     switch (classify(ports[i])) {
-      case Memory_access::read: order.reads.push_back(i); break;
-      case Memory_access::write: order.writes.push_back(i); break;
+      case Memory_access::read  : order.reads.push_back(i); break;
+      case Memory_access::write : order.writes.push_back(i); break;
       case Memory_access::absent: break;
     }
   }
@@ -33,14 +33,11 @@ Memory_accesses memory_accesses(const Ports& ports, Classify classify) {
 
 // Memory outputs follow the write slots even when read and write accesses
 // are interleaved in the cell's input blocks.
-constexpr hhds::Port_id memory_read_output(int writes, int read_ordinal) {
-  return static_cast<hhds::Port_id>(writes + read_ordinal);
-}
+constexpr hhds::Port_id memory_read_output(int writes, int read_ordinal) { return static_cast<hhds::Port_id>(writes + read_ordinal); }
 
 class Memory_forwarding_row {
 public:
-  Memory_forwarding_row(const Dlop& matrix, int writes, int read_ordinal)
-      : matrix_(matrix), first_(read_ordinal * writes), writes_(writes) {}
+  Memory_forwarding_row(const Dlop& matrix, int writes, int read_ordinal) : matrix_(matrix), first_(read_ordinal * writes), writes_(writes) {}
 
   bool selects(int write_ordinal) const { return matrix_.bit_test(first_ + write_ordinal); }
 

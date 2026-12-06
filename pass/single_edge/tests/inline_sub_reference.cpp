@@ -37,9 +37,8 @@ namespace {
 
 class Sub_inliner {
 public:
-  Sub_inliner(hhds::Graph* parent, const hhds::Node_class& inst, std::string_view from_pass, hhds::Graph* def = nullptr,
-              bool name_state = false, bool prefix_instance = true, bool inherit_color = false,
-              const std::optional<std::string>& state_name = std::nullopt)
+  Sub_inliner(hhds::Graph* parent, const hhds::Node_class& inst, std::string_view from_pass, hhds::Graph* def = nullptr, bool name_state = false,
+              bool prefix_instance = true, bool inherit_color = false, const std::optional<std::string>& state_name = std::nullopt)
       : parent_(parent)
       , inst_(inst)
       , from_pass_(from_pass)
@@ -52,53 +51,60 @@ public:
   bool run();
 
 private:
-  hhds::Graph*               parent_;
-  hhds::Node_class           inst_;
-  std::string_view           from_pass_;
+  hhds::Graph* parent_;
+  hhds::Node_class inst_;
+  std::string_view from_pass_;
   // Explicit body, for an instance whose def is NOT in the parent's own graph
   // library (a `lec --lib` cell model lives in a side library, so
   // get_subnode_graph() is null for it). nullptr = resolve the ordinary way.
-  hhds::Graph*               def_             = nullptr;
+  hhds::Graph* def_ = nullptr;
   // Name an UNNAMED spliced state node after the instance (see the header): a
   // cell model's internal flop carries no name attr, so the cut would otherwise
   // be keyed on a synthesized net name that corresponds to nothing.
-  bool                       name_state_      = false;
+  bool name_state_ = false;
   // False drops a NAMED instance's component too; an unnamed or `__flat___*`
   // instance adds none either way (logical_instance_prefix).
-  bool                       prefix_instance_ = true;
-  bool                       inherit_color_   = false;
+  bool prefix_instance_ = true;
+  bool inherit_color_ = false;
   // Replaces the body's own name on every spliced flop/latch (see the header):
   // non-empty is prefixed like any name, empty leaves the node unnamed.
   std::optional<std::string> state_name_;
-  hhds::Graph*               child_ = nullptr;
-  std::string                prefix_;
+  hhds::Graph* child_ = nullptr;
+  std::string prefix_;
 
-  absl::flat_hash_map<hhds::Node_class, hhds::Node_class> node_map_;   // child node -> parent clone
-  absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class>   pin_cache_;  // child driver -> parent driver
-  absl::flat_hash_map<std::string, uint32_t>              in_name2pid_;
-  absl::flat_hash_map<uint32_t, std::string>              out_pid2name_;
-  absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class>   fit_source_;  // fit_boundary driver -> the driver it fits
-  bool                                                    failed_ = false;
+  absl::flat_hash_map<hhds::Node_class, hhds::Node_class> node_map_;  // child node -> parent clone
+  absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> pin_cache_;   // child driver -> parent driver
+  absl::flat_hash_map<std::string, uint32_t> in_name2pid_;
+  absl::flat_hash_map<uint32_t, std::string> out_pid2name_;
+  absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> fit_source_;  // fit_boundary driver -> the driver it fits
+  bool failed_ = false;
 
-  void                          fit_boundary();
+  void fit_boundary();
   [[nodiscard]] hhds::Pin_class add_fit(const hhds::Pin_class& driver, int bits, bool is_signed);
-  [[nodiscard]] bool            fit_loops_back(hhds::Pin_class src, const hhds::Pin_class& sink) const;
-  [[noreturn]] void             report_cycle(const hhds::Pin_class& at);
-  void                          create_nodes();
-  void                          wire_edges();
-  void                          rewire_instance_outputs();
+  [[nodiscard]] bool fit_loops_back(hhds::Pin_class src, const hhds::Pin_class& sink) const;
+  [[noreturn]] void report_cycle(const hhds::Pin_class& at);
+  void create_nodes();
+  void wire_edges();
+  void rewire_instance_outputs();
   [[nodiscard]] hhds::Pin_class resolve_driver(const hhds::Pin_class& d);
   [[nodiscard]] hhds::Pin_class resolve_output_of(std::string_view oname);
   [[nodiscard]] hhds::Pin_class driver_feeding_inst_port(uint32_t pid);
-  void                          carry_node_attrs(const hhds::Node_class& orig, const hhds::Node_class& neo);
-  void                          carry_driver_attrs(const hhds::Pin_class& orig, const hhds::Pin_class& neo);
+  void carry_node_attrs(const hhds::Node_class& orig, const hhds::Node_class& neo);
+  void carry_driver_attrs(const hhds::Pin_class& orig, const hhds::Pin_class& neo);
 };
 
 void Sub_inliner::carry_node_attrs(const hhds::Node_class& orig, const hhds::Node_class& neo) {
   const auto op = type_op_of(orig);
   auto policy = orig.attr(livehd::attrs::synth_policy).has() ? synth_attr::read(orig.attr(livehd::attrs::synth_policy).get()) : synth_attr::Policy{};
-  if (auto a = inst_.attr(livehd::attrs::synth_policy); a.has()) {auto call=synth_attr::read(a.get()); if(!call.contains("_specialized")) synth_attr::rescope(policy,call);}
-  if (!policy.empty()) neo.attr(livehd::attrs::synth_policy).set(synth_attr::write(policy));
+  if (auto a = inst_.attr(livehd::attrs::synth_policy); a.has()) {
+    auto call = synth_attr::read(a.get());
+    if (!call.contains("_specialized")) {
+      synth_attr::rescope(policy, call);
+    }
+  }
+  if (!policy.empty()) {
+    neo.attr(livehd::attrs::synth_policy).set(synth_attr::write(policy));
+  }
   if (state_name_.has_value() && (is_type_flop(orig) || op == Ntype_op::Latch)) {
     if (!state_name_->empty()) {
       neo.attr(hhds::attrs::name).set(prefix_ + *state_name_);
@@ -202,7 +208,7 @@ void Sub_inliner::fit_boundary() {
   // normally agree). When that net is no wider than the port, only its low
   // bits survive and the port leaves those untouched, so the net alone decides.
   struct Out_fit {
-    hhds::Pin_class                   drv;    // the instance's output driver pin
+    hhds::Pin_class drv;                      // the instance's output driver pin
     std::vector<std::pair<int, bool>> steps;  // (bits, signed), applied in order
   };
   std::vector<Out_fit> out_fits;
@@ -211,16 +217,16 @@ void Sub_inliner::fit_boundary() {
     if (oit == out_pid2name_.end()) {
       continue;
     }
-    const auto opin  = child_->get_output_pin(oit->second);
+    const auto opin = child_->get_output_pin(oit->second);
     const auto inner = opin.is_invalid() ? hhds::Pin_class{} : opin.get_driver_pin();  // an output pin is a sink: one driver
     if (inner.is_invalid()) {
       continue;
     }
-    const int  bits      = sub_port_width(opin, *gio, oit->second);
+    const int bits = sub_port_width(opin, *gio, oit->second);
     const bool is_signed = !gio->is_unsign(oit->second);
-    const int  net_bits  = bits_of(drv);
-    const bool net_sign  = !is_unsign(drv);
-    Out_fit    f{drv, {}};
+    const int net_bits = bits_of(drv);
+    const bool net_sign = !is_unsign(drv);
+    Out_fit f{drv, {}};
     if (net_bits != 0 && net_bits <= bits) {
       if (!driver_fits_port(inner, net_bits, net_sign)) {
         f.steps.emplace_back(net_bits, net_sign);
@@ -231,8 +237,7 @@ void Sub_inliner::fit_boundary() {
         f.steps.emplace_back(bits, is_signed);
       }
       // A wider net extends the port's value by the port's sign.
-      if (net_bits != 0
-          && (port_step ? !range_fits_port(bits, is_signed, net_bits, net_sign) : !driver_fits_port(inner, net_bits, net_sign))) {
+      if (net_bits != 0 && (port_step ? !range_fits_port(bits, is_signed, net_bits, net_sign) : !driver_fits_port(inner, net_bits, net_sign))) {
         f.steps.emplace_back(net_bits, net_sign);
       }
     }
@@ -263,8 +268,8 @@ void Sub_inliner::fit_boundary() {
   struct In_fit {
     hhds::Pin_class driver;
     hhds::Pin_class sink;  // the instance's input sink pin
-    int             bits;
-    bool            is_signed;
+    int bits;
+    bool is_signed;
   };
   std::vector<In_fit> in_fits;
   for (auto sink : inst_.inp_sorted_pins()) {
@@ -276,7 +281,7 @@ void Sub_inliner::fit_boundary() {
     if (ipin.is_invalid() || !ipin.has_sink()) {
       continue;
     }
-    const int  bits      = sub_port_width(ipin, *gio, nit->second);
+    const int bits = sub_port_width(ipin, *gio, nit->second);
     const bool is_signed = !gio->is_unsign(nit->second);
     for (auto driver : sink.get_driver_pins()) {
       if (!driver_fits_port(driver, bits, is_signed)) {
@@ -320,10 +325,7 @@ bool Sub_inliner::fit_loops_back(hhds::Pin_class src, const hhds::Pin_class& sin
 void Sub_inliner::report_cycle(const hhds::Pin_class& at) {
   failed_ = true;
   livehd::diag::err(from_pass_, "inline-cycle", "unsupported")
-      .msg("inline: combinational feed-through cycle through instance '{}' at '{}{}'",
-           default_instance_name(inst_),
-           prefix_,
-           wire_name(at))
+      .msg("inline: combinational feed-through cycle through instance '{}' at '{}{}'", default_instance_name(inst_), prefix_, wire_name(at))
       .fatal();
 }
 
@@ -412,10 +414,10 @@ hhds::Pin_class Sub_inliner::resolve_driver(const hhds::Pin_class& d) {
   // the instance; retaining one of its own output pins would disconnect the
   // reader when del_node() removes that pin. This walk is per pin, so an
   // apparent cycle between independent lanes is resolved without recursion.
-  std::vector<hhds::Pin_class>         path;
+  std::vector<hhds::Pin_class> path;
   absl::flat_hash_set<hhds::Pin_class> seen;
-  hhds::Pin_class                      cur = d;
-  hhds::Pin_class                      res;
+  hhds::Pin_class cur = d;
+  hhds::Pin_class res;
   while (!cur.is_invalid()) {
     if (auto it = pin_cache_.find(cur); it != pin_cache_.end()) {
       res = it->second;
@@ -450,7 +452,7 @@ hhds::Pin_class Sub_inliner::resolve_driver(const hhds::Pin_class& d) {
       break;
     }
     auto output = child_->get_output_pin(oit->second);
-    cur         = {};
+    cur = {};
     if (!output.is_invalid()) {
       cur = output.get_driver_pin();  // a graph output pin is a sink: one driver
     }
@@ -563,19 +565,15 @@ bool Sub_inliner::run() {
   }
   auto cg = def_ != nullptr ? std::shared_ptr<hhds::Graph>(def_, [](hhds::Graph*) {}) : inst_.get_subnode_graph();
   if (!cg) {
-    livehd::diag::err(from_pass_, "inline-no-body", "internal")
-        .msg("inline: instance '{}' has no body to inline", default_instance_name(inst_))
-        .fatal();
+    livehd::diag::err(from_pass_, "inline-no-body", "internal").msg("inline: instance '{}' has no body to inline", default_instance_name(inst_)).fatal();
     return false;
   }
-  child_  = cg.get();
+  child_ = cg.get();
   prefix_ = prefix_instance_ ? logical_instance_prefix(inst_) : std::string{};
 
   auto gio = child_->get_io();
   if (!gio) {
-    livehd::diag::err(from_pass_, "inline-no-io", "internal")
-        .msg("inline: instance '{}' target has no GraphIO", default_instance_name(inst_))
-        .fatal();
+    livehd::diag::err(from_pass_, "inline-no-io", "internal").msg("inline: instance '{}' target has no GraphIO", default_instance_name(inst_)).fatal();
     return false;
   }
   // The two maps are keyed by the INSTANCE's port ids (its sink/driver pins)
@@ -588,10 +586,7 @@ bool Sub_inliner::run() {
   if (def_ != nullptr && iio.get() != gio.get()) {
     if (const auto why = sub_def_port_mismatch(inst_, def_); !why.empty()) {
       livehd::diag::err(from_pass_, "inline-port-mismatch", "unsupported")
-          .msg("inline: instance '{}' does not bind to the definition '{}' by port name: {}",
-               default_instance_name(inst_),
-               child_->get_name(),
-               why)
+          .msg("inline: instance '{}' does not bind to the definition '{}' by port name: {}", default_instance_name(inst_), child_->get_name(), why)
           .hint("the override would rewire the instance's edges onto other ports; nothing was spliced")
           .emit();
       return false;
@@ -622,12 +617,9 @@ bool Sub_inliner::run() {
   if (failed_) {
     return false;
   }
-  if (const auto program = child_->get_input_node().attr(livehd::attrs::simulation_init);
-      program.has() && !program.get().empty()) {
+  if (const auto program = child_->get_input_node().attr(livehd::attrs::simulation_init); program.has() && !program.get().empty()) {
     auto metadata = parent_->get_input_node().attr(livehd::attrs::simulation_init);
-    auto combined = metadata.has() && !metadata.get().empty()
-                        ? livehd::sim_ir::decode(metadata.get())
-                        : livehd::sim_ir::Node{"seq", "", 0, false, {}};
+    auto combined = metadata.has() && !metadata.get().empty() ? livehd::sim_ir::decode(metadata.get()) : livehd::sim_ir::Node{"seq", "", 0, false, {}};
     combined.kids.push_back(livehd::sim_ir::decode(program.get()));
     metadata.set(livehd::sim_ir::encode(combined));
   }
@@ -637,9 +629,7 @@ bool Sub_inliner::run() {
 
 }  // namespace
 
-int sub_port_width(const hhds::Pin_class& port, const hhds::GraphIO& io, std::string_view name) {
-  return std::max(1, bits_of(port, io, name));
-}
+int sub_port_width(const hhds::Pin_class& port, const hhds::GraphIO& io, std::string_view name) { return std::max(1, bits_of(port, io, name)); }
 
 bool driver_fits_port(const hhds::Pin_class& driver, int bits, bool is_signed) {
   if (driver.is_const()) {
@@ -649,27 +639,26 @@ bool driver_fits_port(const hhds::Pin_class& driver, int bits, bool is_signed) {
     }
     return is_signed ? value.get_signed_bits() <= bits : !value.is_negative() && value.get_payload_bits() <= bits;
   }
-  int  dbits   = bits_of(driver);
+  int dbits = bits_of(driver);
   bool dsigned = !is_unsign(driver);
   if (is_graph_input_pin(driver)) {
     const auto io = driver.get_graph()->get_io();
     if (io == nullptr) {
       return true;
     }
-    dbits   = sub_port_width(driver, *io, driver.get_pin_name());
+    dbits = sub_port_width(driver, *io, driver.get_pin_name());
     dsigned = !io->is_unsign(driver.get_pin_name());
   } else if (dbits == 0) {
     // An unstamped Sub output is as wide as the callee realizes that port.
     const auto sub = driver.get_master_node();
-    const auto io  = type_op_of(sub) == Ntype_op::Sub ? sub.get_subnode_io() : nullptr;
+    const auto io = type_op_of(sub) == Ntype_op::Sub ? sub.get_subnode_io() : nullptr;
     if (io == nullptr) {
       return true;
     }
     for (const auto& decl : io->get_output_pin_decls()) {
       if (decl.port_id == driver.get_port_id()) {
         const auto callee = sub.get_subnode_graph();
-        dbits
-            = callee ? sub_port_width(callee->get_output_pin(decl.name), *io, decl.name) : std::max(1, static_cast<int>(decl.bits));
+        dbits = callee ? sub_port_width(callee->get_output_pin(decl.name), *io, decl.name) : std::max(1, static_cast<int>(decl.bits));
         dsigned = !decl.unsign;
         break;
       }
@@ -741,8 +730,8 @@ std::string sub_def_port_mismatch(const hhds::Node_class& inst, hhds::Graph* def
   return {};
 }
 
-bool inline_sub_instance(hhds::Graph* parent, const hhds::Node_class& inst, std::string_view from_pass, hhds::Graph* def,
-                         bool name_state, bool prefix_instance, bool inherit_color, const std::optional<std::string>& state_name) {
+bool inline_sub_instance(hhds::Graph* parent, const hhds::Node_class& inst, std::string_view from_pass, hhds::Graph* def, bool name_state, bool prefix_instance,
+                         bool inherit_color, const std::optional<std::string>& state_name) {
   Sub_inliner s(parent, inst, from_pass, def, name_state, prefix_instance, inherit_color, state_name);
   return s.run();
 }

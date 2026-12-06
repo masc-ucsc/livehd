@@ -16,25 +16,25 @@
 #include "test_library.hpp"
 
 namespace fast = livehd::timing::fast;
-namespace gu   = livehd::graph_util;
-namespace lt   = livehd::liberty::timing;
+namespace gu = livehd::graph_util;
+namespace lt = livehd::liberty::timing;
 
 namespace {
 struct Library_fixture {
-  lt::Library      library = lt::parse(fast::test::library_text(1.0));
+  lt::Library library = lt::parse(fast::test::library_text(1.0));
   fast::Cell_types types;
   Library_fixture() {
     const lt::Library* pointers[] = {&library};
-    const std::string  names[]    = {"typ"};
-    types                         = fast::Cell_types::build(pointers, names);
+    const std::string names[] = {"typ"};
+    types = fast::Cell_types::build(pointers, names);
   }
 };
 }  // namespace
 
 TEST(BindGraph, WiringIsResolvedToTheDriverPinsAndPortBits) {
-  Library_fixture    cells;
+  Library_fixture cells;
   hhds::GraphLibrary library;
-  auto               inv = library.create_io("INV");
+  auto inv = library.create_io("INV");
   inv->add_input("A", 1);
   inv->add_output("Y", 2);
   auto nolib = library.create_io("NOLIB");  // a cell the Liberty model does not know
@@ -67,8 +67,8 @@ TEST(BindGraph, WiringIsResolvedToTheDriverPinsAndPortBits) {
   u2.create_driver_pin("Y").connect_sink(g->get_output_pin("y2"));
   u3.create_driver_pin("Y").connect_sink(g->get_output_pin("y3"));
 
-  const auto  bound = fast::bind_graph(*g, cells.types);
-  const auto& net   = *bound.netlist;
+  const auto bound = fast::bind_graph(*g, cells.types);
+  const auto& net = *bound.netlist;
   EXPECT_EQ(bound.mapped_cells, 3u);  // u3 has no model
   EXPECT_EQ(bound.opaque_cells, 1u);
   EXPECT_EQ(bound.constant_sinks, 1u);
@@ -136,9 +136,9 @@ TEST(BindGraph, WiringIsResolvedToTheDriverPinsAndPortBits) {
 // The hierarchy is bound in place: the same cells, names and drivers as binding a flattened copy, with the connections
 // resolved across the instance boundaries, and a declared port acting as a cast.
 TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
-  Library_fixture    cells;
+  Library_fixture cells;
   hhds::GraphLibrary library;
-  auto               inv = library.create_io("INV");
+  auto inv = library.create_io("INV");
   inv->add_input("A", 1);
   inv->add_output("Y", 2);
   const auto cell = [&](hhds::Graph& g, const char* name) {
@@ -189,8 +189,7 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
   top->add_output("o2", 4);
   top->add_output("o3", 5);
   auto tg = top->create_graph();
-  const auto s0 = instance(*tg, stage, "s0"), s1 = instance(*tg, stage, "s1"), nw = instance(*tg, narrow, "nw"),
-             sn = instance(*tg, snarrow, "sn");
+  const auto s0 = instance(*tg, stage, "s0"), s1 = instance(*tg, stage, "s1"), nw = instance(*tg, narrow, "nw"), sn = instance(*tg, snarrow, "sn");
   for (const auto& s : {s0, s1}) {
     tg->get_input_pin("d").connect_sink(s.create_sink_pin(1));
   }
@@ -203,8 +202,8 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
   nw.create_driver_pin(2).connect_sink(tg->get_output_pin("o2"));
   sn.create_driver_pin(2).connect_sink(tg->get_output_pin("o3"));
 
-  const auto  hier = fast::bind_hier(*tg, cells.types);
-  const auto& net  = *hier.netlist;
+  const auto hier = fast::bind_hier(*tg, cells.types);
+  const auto& net = *hier.netlist;
   EXPECT_TRUE(hier.hierarchical());
   EXPECT_EQ(hier.mapped_cells, 5u);
   EXPECT_EQ(hier.constant_sinks, 1u);  // w.A: bit 1 of a one-bit port
@@ -217,13 +216,13 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
     return fast::no_index;
   };
   const auto driver_name = [](const fast::Bound_graph& b, uint32_t at, const char* pin) -> std::string {
-    const auto& n      = *b.netlist;
-    const auto  net_id = n.net_of(n.pin(at, pin));
+    const auto& n = *b.netlist;
+    const auto net_id = n.net_of(n.pin(at, pin));
     if (net_id == fast::no_index) {
       return "-";
     }
     const auto driver = n.driver_of(net_id);
-    const auto owner  = n.cell_of(driver);
+    const auto owner = n.cell_of(driver);
     if (b.cell_node[owner].is_invalid()) {
       for (const auto& port : n.ports()) {
         if (port.cell == owner) {
@@ -238,7 +237,7 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
   }
   EXPECT_EQ(driver_name(hier, cell_named(hier, "s0.u"), "A"), "d[1]");
   EXPECT_EQ(driver_name(hier, cell_named(hier, "s1.u"), "A"), "d[1]");
-  EXPECT_EQ(driver_name(hier, cell_named(hier, "t"), "A"), "s0.u:Y");  // down into s0
+  EXPECT_EQ(driver_name(hier, cell_named(hier, "t"), "A"), "s0.u:Y");   // down into s0
   EXPECT_EQ(driver_name(hier, cell_named(hier, "nw.w"), "A"), "-");     // unsigned: a zero
   EXPECT_EQ(driver_name(hier, cell_named(hier, "sn.w"), "A"), "d[0]");  // signed: the sign bit
   for (const auto& port : net.ports()) {
@@ -266,16 +265,16 @@ TEST(BindGraph, HierarchyIsBoundInPlaceLikeAFlattenedCopy) {
 // numbered alike. Each then keeps the scope of its wrapper, as in a flattened copy with physical names, and a name
 // nothing else has stays as written.
 TEST(BindGraph, CellsOfUnnamedWrappersThatShareANameKeepTheirScope) {
-  Library_fixture    cells;
+  Library_fixture cells;
   hhds::GraphLibrary library;
-  auto               inv = library.create_io("INV");
+  auto inv = library.create_io("INV");
   inv->add_input("A", 1);
   inv->add_output("Y", 2);
   const auto region = [&](const char* module, std::initializer_list<const char*> gates) {
     auto io = library.create_io(module);
     io->add_input("a", 1);
     io->add_output("y", 2);
-    auto g      = io->create_graph();
+    auto g = io->create_graph();
     auto driver = g->get_input_pin("a");
     for (const char* name : gates) {
       auto node = gu::create_typed_node(*g, Ntype_op::Sub);
@@ -290,7 +289,7 @@ TEST(BindGraph, CellsOfUnnamedWrappersThatShareANameKeepTheirScope) {
   auto top = library.create_io("top");
   top->add_input("d", 1);
   top->add_output("o", 2);
-  auto tg     = top->create_graph();
+  auto tg = top->create_graph();
   auto driver = tg->get_input_pin("d");
   for (const auto& io : {region("r0", {"g0_INV", "only"}), region("r1", {"g0_INV"})}) {
     auto wrapper = gu::create_typed_node(*tg, Ntype_op::Sub);  // no name
@@ -310,7 +309,7 @@ TEST(BindGraph, CellsOfUnnamedWrappersThatShareANameKeepTheirScope) {
     std::sort(names.begin(), names.end());
     return names;
   };
-  const auto hier  = fast::bind_hier(*tg, cells.types);
+  const auto hier = fast::bind_hier(*tg, cells.types);
   const auto names = names_of(hier);
   ASSERT_EQ(names.size(), 3u);
   EXPECT_EQ(std::count(names.begin(), names.end(), "only"), 1);
@@ -356,13 +355,13 @@ library(bus) {
   }
 }
 )lib";
-  lt::Library        lib  = lt::parse(text);
+  lt::Library lib = lt::parse(text);
   const lt::Library* ps[] = {&lib};
-  const std::string  ns[] = {"typ"};
-  const auto         types = fast::Cell_types::build(ps, ns);
+  const std::string ns[] = {"typ"};
+  const auto types = fast::Cell_types::build(ps, ns);
 
   hhds::GraphLibrary library;
-  auto               ram = library.create_io("RAM");
+  auto ram = library.create_io("RAM");
   ram->add_input("CLK", 1);
   ram->add_input("D", 2);
   ram->set_bits("D", 2);
@@ -381,8 +380,8 @@ library(bus) {
   g->get_input_pin("d").connect_sink(u.create_sink_pin("D"));
   u.create_driver_pin("Q").connect_sink(g->get_output_pin("y"));
 
-  const auto  bound = fast::bind_graph(*g, types);
-  const auto& net   = *bound.netlist;
+  const auto bound = fast::bind_graph(*g, types);
+  const auto& net = *bound.netlist;
   for (const auto& line : bound.unsupported) {
     EXPECT_EQ(line.find("missing Liberty pin"), std::string::npos) << line;
   }

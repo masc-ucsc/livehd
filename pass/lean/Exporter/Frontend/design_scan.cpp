@@ -18,9 +18,7 @@ namespace lc = livehd::latch_contract;
 std::string decimal(const LeanCtx& ctx, const Node_pin& pin) {
   const auto value = pin_const_value(pin);
   if (value.has_unknowns()) {
-    fatal(ctx,
-          "Const node n_" + std::to_string(node_id(pin_node(pin)))
-              + " has X/Z bits; strict Lean certificate rejects four-valued logic.");
+    fatal(ctx, "Const node n_" + std::to_string(node_id(pin_node(pin))) + " has X/Z bits; strict Lean certificate rejects four-valued logic.");
   }
   return value.is_known_zero() ? "0" : value.is_just_i64() ? std::to_string(value.to_just_i64()) : value.to_decimal_string();
 }
@@ -36,23 +34,23 @@ std::string state_name(const Node& node, std::string_view prefix) {
 }
 
 PinRef capture_pin(const LeanCtx& ctx, const Node_pin& pin) {
-  PinRef     result;
+  PinRef result;
   const auto node = pin_node(pin);
-  result.id       = node_id(node);
-  result.port     = pin.get_port_id();
-  result.width    = raw_pin_width(pin);
+  result.id = node_id(node);
+  result.port = pin.get_port_id();
+  result.width = raw_pin_width(pin);
   if (pin_is_const(pin)) {
-    result.kind                = PinKind::Constant;
-    result.value               = decimal(ctx, pin);
-    result.intrinsic_width     = intrinsic_const_width(pin_const_value(pin));
+    result.kind = PinKind::Constant;
+    result.value = decimal(ctx, pin);
+    result.intrinsic_width = intrinsic_const_width(pin_const_value(pin));
     result.minimum_shift_width = minimal_unsigned_const_width(pin_const_value(pin));
   } else if (pin_is_input(pin)) {
     const auto name = input_name_for_pin(ctx, pin);
-    result.kind     = PinKind::Input;
-    result.id       = ctx.input_source_id.at(name);
-    result.width    = ctx.input_width.at(name);
+    result.kind = PinKind::Input;
+    result.id = ctx.input_source_id.at(name);
+    result.width = ctx.input_width.at(name);
   } else if (node_is_flop(node)) {
-    result.kind  = PinKind::Flop;
+    result.kind = PinKind::Flop;
     result.width = ctx.flop_width.at(result.id);
   } else if (node_is_memory(node)) {
     result.kind = PinKind::Memory;
@@ -88,7 +86,7 @@ std::optional<ScanOp> try_scan_op(const Node& node) {
     case Ntype_op::Get_mask: return ScanOp::GetMask;
     case Ntype_op::Set_mask: return ScanOp::SetMask;
     case Ntype_op::Memory  : return ScanOp::Memory;
-    default: return std::nullopt;
+    default                : return std::nullopt;
   }
 }
 
@@ -108,9 +106,7 @@ std::optional<ScanOp> try_scan_op(const Node& node) {
 void check_operand_arity(const LeanCtx& ctx, const Node& node, const DesignNode& n) {
   const auto binary = [&](std::string_view what) {
     if (n.operands.size() != 2) {
-      fatal(ctx,
-            std::string(what) + " node n_" + std::to_string(node_id(node)) + " is not binary ("
-                + std::to_string(n.operands.size()) + " operands).");
+      fatal(ctx, std::string(what) + " node n_" + std::to_string(node_id(node)) + " is not binary (" + std::to_string(n.operands.size()) + " operands).");
     }
   };
   switch (n.op) {
@@ -125,8 +121,8 @@ void check_operand_arity(const LeanCtx& ctx, const Node& node, const DesignNode&
 // Natural control operands for owned lowering nodes (never graph mutations).
 PinRef natural_operand(uint32_t value) {
   const auto number = *Dlop::create_integer(value);
-  PinRef     pin;
-  pin.kind  = PinKind::Constant;
+  PinRef pin;
+  pin.kind = PinKind::Constant;
   pin.value = std::to_string(value);
   pin.width = pin.intrinsic_width = pin.minimum_shift_width = minimal_unsigned_const_width(number);
   return pin;
@@ -136,7 +132,7 @@ void lower_concat(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
   const auto width = node_width(ctx, node);
   // Bound the sum before calling the canonical decoder, whose offsets are
   // int32_t. Widths are operands, not the possibly narrowed driver widths.
-  uint64_t   total = 0;
+  uint64_t total = 0;
   for (const auto& edge : inp_edges_ordered(node)) {
     if ((edge.sink.get_port_id() % 2) == 0) {
       continue;
@@ -173,25 +169,24 @@ void lower_concat(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
       fatal(ctx, "Concat lowering exhausted the graph-node ID range");
     }
     PinRef result;
-    result.id    = static_cast<uint32_t>(next_id++);
+    result.id = static_cast<uint32_t>(next_id++);
     result.width = bits;
     design.nodes.push_back({result.id, op, bits, false, std::move(operands)});
     return result;
   };
   DesignNode result;
-  result.id    = node_id(node);
-  result.op    = ScanOp::Or;
+  result.id = node_id(node);
+  result.op = ScanOp::Or;
   result.width = width;
   for (const auto& lane : lanes) {
-    auto       value      = capture_pin(ctx, lane.value);
+    auto value = capture_pin(ctx, lane.value);
     const auto lane_width = static_cast<uint32_t>(lane.width);
     if (value.kind == PinKind::Constant) {
       // Retain existing validation of graph-declared constant widths. The
       // explicit lane window then takes its two's-complement low bits.
       (void)pin_width(ctx, lane.value, node);
       if (value.value.starts_with('-') || value.minimum_shift_width > lane_width) {
-        value = emit(ScanOp::Or,
-                     lane_width,
+        value = emit(ScanOp::Or, lane_width,
                      {
                          {0, 0, value}
         });
@@ -202,8 +197,7 @@ void lower_concat(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
         fatal(ctx, "Concat lane source exceeds its declared window");
       }
       if (value.width < lane_width && !livehd::graph_util::is_unsign(lane.value)) {
-        value = emit(ScanOp::Sext,
-                     lane_width,
+        value = emit(ScanOp::Sext, lane_width,
                      {
                          {0, 0,                        value},
                          {1, 1, natural_operand(value.width)}
@@ -219,15 +213,13 @@ void lower_concat(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
     // final Or zero-extend it. The explicit Sext above stays: it fills a
     // signed source's own window, which is what the lane means.
     if (value.is_signed) {
-      value = emit(ScanOp::Or,
-                   lane_width,
+      value = emit(ScanOp::Or, lane_width,
                    {
                        {0, 0, value}
       });
     }
     if (lane.offset != 0) {
-      value = emit(ScanOp::SHL,
-                   layout_width,
+      value = emit(ScanOp::SHL, layout_width,
                    {
                        {0, 0,                                               value},
                        {1, 1, natural_operand(static_cast<uint32_t>(lane.offset))}
@@ -267,7 +259,7 @@ void lower_concat(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
 // chunked WF and compileDesign all operate on the same dependencies.
 void lower_hotmux(const LeanCtx& ctx, const Node& node, DesignScan& design, uint64_t& next_id) {
   const auto width = node_width(ctx, node);
-  const auto ins   = livehd::graph_util::hotmux_inputs(node);
+  const auto ins = livehd::graph_util::hotmux_inputs(node);
   if (ins.arms.empty()) {
     fatal(ctx, "Hotmux node n_" + std::to_string(node_id(node)) + " has no (control, value) arms");
   }
@@ -279,7 +271,7 @@ void lower_hotmux(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
       fatal(ctx, "Hotmux lowering exhausted the graph-node ID range");
     }
     PinRef result;
-    result.id    = static_cast<uint32_t>(next_id++);
+    result.id = static_cast<uint32_t>(next_id++);
     result.width = bits;
     design.nodes.push_back({result.id, op, bits, false, std::move(operands)});
     return result;
@@ -292,8 +284,7 @@ void lower_hotmux(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
     auto value = capture_pin(ctx, pin);
     if (value.kind != PinKind::Constant && value.width < width && !livehd::graph_util::is_unsign(pin)) {
       check_width(ctx, node, value.width, "Hotmux arm");
-      value = emit(ScanOp::Sext,
-                   width,
+      value = emit(ScanOp::Sext, width,
                    {
                        {0, 0,                        value},
                        {1, 1, natural_operand(value.width)}
@@ -308,7 +299,7 @@ void lower_hotmux(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
   // arm is the innermost alternative and arm 0 ends up outermost.
   for (size_t i = ins.arms.size(); i-- > 0;) {
     const auto& [control, value] = ins.arms[i];
-    auto        selector         = capture_pin(ctx, control);
+    auto selector = capture_pin(ctx, control);
     // Op_Ror's result width is pinned to 1 by the model's WF rule, and
     // CertificateBuilder::dep applies the requested width to a CONSTANT source
     // (a node or port keeps its own). A constant control fed straight into the
@@ -322,23 +313,21 @@ void lower_hotmux(const LeanCtx& ctx, const Node& node, DesignScan& design, uint
       // 0), and taking that width would store the constant at zero bits and
       // read every control as inactive.
       const auto bits = std::max({selector.width, selector.intrinsic_width, 1u});
-      selector        = emit(ScanOp::Or,
-                      bits,
+      selector = emit(ScanOp::Or, bits,
                       {
-                                 {0, 0, selector}
+                          {0, 0, selector}
       });
     }
-    auto predicate = emit(ScanOp::Ror,
-                          1,
+    auto predicate = emit(ScanOp::Ror, 1,
                           {
                               {0, 0, std::move(selector)}
     });
-    auto        arm              = normalize(value);
+    auto arm = normalize(value);
     // MuxBool operand order is {selector, false value, true value}.
     std::vector<Operand> operands{
         {0, 0, std::move(predicate)},
-        {1, 1,            std::move(acc)},
-        {2, 2,            std::move(arm)}
+        {1, 1,       std::move(acc)},
+        {2, 2,       std::move(arm)}
     };
     if (i == 0) {
       // The outermost alternative keeps the ORIGINAL graph id, so every
@@ -394,9 +383,7 @@ bool never_zero(const Node_pin& pin, int depth) {
   return any;
 }
 
-bool rem_constant_divisor(const Node& node) {
-  return never_zero(livehd::graph_util::get_driver_of_sink_name(node, "b"), 4);
-}
+bool rem_constant_divisor(const Node& node) { return never_zero(livehd::graph_util::get_driver_of_sink_name(node, "b"), 4); }
 
 // Lower `a % c` (c a nonzero constant) to `a - (a / c) * c`.
 //
@@ -422,48 +409,40 @@ void lower_rem(const LeanCtx& ctx, const Node& node, DesignScan& design, uint64_
     fatal(ctx, "Rem node n_" + std::to_string(node_id(node)) + " is not binary.");
   }
   const auto dividend = capture_pin(ctx, a);
-  const auto divisor  = capture_pin(ctx, b);
+  const auto divisor = capture_pin(ctx, b);
   const auto constant = [](const PinRef& p) { return p.kind == PinKind::Constant; };
   const auto negative = [&](const PinRef& p) { return constant(p) && p.value.starts_with('-'); };
-  const auto aw       = constant(dividend) ? std::max(dividend.width, dividend.intrinsic_width) : dividend.width;
-  const auto qw       = std::max<uint32_t>(w, aw + 1);
+  const auto aw = constant(dividend) ? std::max(dividend.width, dividend.intrinsic_width) : dividend.width;
+  const auto qw = std::max<uint32_t>(w, aw + 1);
   check_width(ctx, node, qw, "Rem quotient");
   // The same signedness rule the CertificateBuilder applies to a Div.
   const bool signed_math = negative(dividend) || negative(divisor) || (!constant(dividend) && dividend.is_signed);
-  const auto emit        = [&](ScanOp op, uint32_t bits, bool is_signed, std::vector<Operand> operands) {
+  const auto emit = [&](ScanOp op, uint32_t bits, bool is_signed, std::vector<Operand> operands) {
     // CertificateBuilder reserves IDs starting at 1e9 for owned sources and
     // memory lowering. Graph nodes and these adapter nodes stay below it.
     if (next_id >= 1000000000) {
       fatal(ctx, "Rem lowering exhausted the graph-node ID range");
     }
     PinRef result;
-    result.id        = static_cast<uint32_t>(next_id++);
-    result.width     = bits;
+    result.id = static_cast<uint32_t>(next_id++);
+    result.width = bits;
     result.is_signed = is_signed;
     design.nodes.push_back({result.id, op, bits, is_signed, std::move(operands)});
     return result;
   };
-  const auto quotient = emit(ScanOp::Div,
-                             qw,
-                             signed_math,
+  const auto quotient = emit(ScanOp::Div, qw, signed_math,
                              {
                                  {0, 0, dividend},
                                  {1, 1,  divisor}
   });
-  const auto product  = emit(ScanOp::Mult,
-                            w,
-                            false,
-                             {
+  const auto product = emit(ScanOp::Mult, w, false,
+                            {
                                 {0, 0, quotient},
                                 {1, 1,  divisor}
   });
   // Sum: bank 0 is added, bank 1 subtracted.
   design.nodes.push_back({
-      node_id(node),
-      ScanOp::Sum,
-      w,
-      node_output_is_signed(node),
-      {{0, 0, dividend}, {1, 1, product}}
+      node_id(node), ScanOp::Sum, w, node_output_is_signed(node), {{0, 0, dividend}, {1, 1, product}}
   });
 }
 
@@ -514,8 +493,9 @@ std::optional<std::string> clock_root_validity_refusal(const Node_pin& net) {
     return std::string("its clock cone does not reach a root at all");
   }
   if (net.is_const()) {
-    return std::string("its clock is a CONSTANT. A constant clock is not a domain: the element either never "
-                       "commits or commits unconditionally, and an edge ordinal expresses neither.");
+    return std::string(
+        "its clock is a CONSTANT. A constant clock is not a domain: the element either never "
+        "commits or commits unconditionally, and an edge ordinal expresses neither.");
   }
   // `Design_clocks::is_clock` is CIRCULAR for a flop and cannot be the test.
   // Its constructor records `resolve_phase(clock_pin).net` for EVERY flop,
@@ -549,9 +529,9 @@ std::optional<std::string> clock_root_bit_refusal(const LeanCtx& ctx, const Node
   // is 0 whenever the width lives on the IO declaration alone; a refusal keyed
   // to that silently never fires on exactly the designs it exists for. (It did
   // not fire on its own unit test, which is how this was caught.)
-  const auto  name = livehd::graph_util::pin_name_of(net);
-  const auto  it   = ctx.input_width.find(std::string(name));
-  const int32_t w  = it != ctx.input_width.end() ? static_cast<int32_t>(it->second) : livehd::graph_util::bits_of(net);
+  const auto name = livehd::graph_util::pin_name_of(net);
+  const auto it = ctx.input_width.find(std::string(name));
+  const int32_t w = it != ctx.input_width.end() ? static_cast<int32_t>(it->second) : livehd::graph_util::bits_of(net);
   if (w <= 1) {
     return std::nullopt;
   }
@@ -578,8 +558,7 @@ std::optional<std::string> clock_root_bit_refusal(const LeanCtx& ctx, const Node
 // inou/prp/tests/sim/chained_clock_gates.prp, the certificate loaded the flop
 // while a gate was closed (2 of 6 periods wrong against Icarus). A cell with
 // no enable and div 1 is a plain buffer of its reference and is not a gate.
-std::optional<std::string> gated_clock_refusal(const Node_pin& clock_pin, const lc::Design_clocks& clocks,
-                                               std::string_view what) {
+std::optional<std::string> gated_clock_refusal(const Node_pin& clock_pin, const lc::Design_clocks& clocks, std::string_view what) {
   if (clock_pin.is_invalid()) {
     return std::nullopt;
   }
@@ -587,8 +566,7 @@ std::optional<std::string> gated_clock_refusal(const Node_pin& clock_pin, const 
   if (!icg.has_value() || (icg->enables.empty() && icg->div == 1)) {
     return std::nullopt;
   }
-  std::string why = std::string(what) + " is clocked through an unnormalized clock gate (" + std::to_string(icg->enables.size())
-                    + " enable(s)";
+  std::string why = std::string(what) + " is clocked through an unnormalized clock gate (" + std::to_string(icg->enables.size()) + " enable(s)";
   if (icg->clock_inverted) {
     why += ", inverted";
   }
@@ -604,8 +582,7 @@ std::optional<std::string> gated_clock_refusal(const Node_pin& clock_pin, const 
 // follows graph traversal, so it is not yet deterministic -- `finalize_clocks`
 // below re-sorts by structural key and remaps every ordinal before the scan is
 // returned. Interning here only has to be consistent within one scan.
-uint32_t intern_domain(std::vector<ClockDomain>& table, std::map<std::string, uint32_t>& index, const lc::Commit_class& cc,
-                       const std::string& human) {
+uint32_t intern_domain(std::vector<ClockDomain>& table, std::map<std::string, uint32_t>& index, const lc::Commit_class& cc, const std::string& human) {
   const auto key = cc.key();
   if (const auto it = index.find(key); it != index.end()) {
     return it->second;
@@ -646,8 +623,8 @@ std::string domain_name(const lc::Commit_class& cc) {
 void join_and_restrict_domains(const LeanCtx& /*ctx*/, DesignScan& design, std::vector<ClockDomain>& table) {
   // Every domain actually USED by a committing element, design-wide.
   std::set<uint32_t> explicit_used;
-  bool               implicit_used = false;
-  auto               note          = [&](uint32_t ord) {
+  bool implicit_used = false;
+  auto note = [&](uint32_t ord) {
     if (table[ord].implicit) {
       implicit_used = true;
     } else {
@@ -723,7 +700,9 @@ void finalize_clocks(DesignScan& design, std::vector<ClockDomain> table) {
     // It still gets the single default entry, so `clock_ordinal == 0` is in
     // range and the emitted `_clock_bounds` obligation is discharged by a table
     // that is never read.
-    design.clocks = {{"\x01implicit", "clock", true, true}};
+    design.clocks = {
+        {"\x01implicit", "clock", true, true}
+    };
     return;
   }
   // DROP a domain nothing commits on. The join above remaps which ordinal an
@@ -743,7 +722,9 @@ void finalize_clocks(DesignScan& design, std::vector<ClockDomain> table) {
     }
   }
   if (used.empty()) {
-    design.clocks = {{"\x01implicit", "clock", true, true}};
+    design.clocks = {
+        {"\x01implicit", "clock", true, true}
+    };
     return;
   }
   std::vector<uint32_t> order(used.begin(), used.end());
@@ -770,28 +751,28 @@ void finalize_clocks(DesignScan& design, std::vector<ClockDomain> table) {
 
 DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
   DesignScan design;
-  design.name   = std::string(graph.get_name());
+  design.name = std::string(graph.get_name());
   design.policy = options;
   lean_pass::LeanCtx ctx;
-  ctx.g                 = &graph;
-  ctx.strict            = options.strict;
-  ctx.max_width         = options.max_width;
+  ctx.g = &graph;
+  ctx.strict = options.strict;
+  ctx.max_width = options.max_width;
   // ONE O(N) clock scan, handed to every classification below so resolving N
   // elements stays O(N). Non-hierarchical: pass.lean runs on a flattened body.
-  const lc::Design_clocks  clocks(&graph);
+  const lc::Design_clocks clocks(&graph);
   std::vector<ClockDomain> clock_table;
   // key -> ordinal. std::map, so the table is built in a deterministic order
   // that does not depend on hashing or on node traversal.
   std::map<std::string, uint32_t> clock_index;
 
-  const auto gio        = graph.get_io();
-  uint32_t   next_input = 2000000000;
+  const auto gio = graph.get_io();
+  uint32_t next_input = 2000000000;
   for (const auto& decl : gio->get_input_pin_decls()) {
-    const auto name  = std::string(decl.name);
-    const auto pin   = graph.get_input_pin(decl.name);
+    const auto name = std::string(decl.name);
+    const auto pin = graph.get_input_pin(decl.name);
     const auto width = static_cast<uint32_t>(livehd::graph_util::bits_of(pin, *gio, decl.name));
     check_width(ctx, pin_node(pin), width, "input port");
-    ctx.input_width[name]     = width;
+    ctx.input_width[name] = width;
     ctx.input_source_id[name] = next_input++;
   }
   for (const auto& [name, id] : ctx.input_source_id) {
@@ -799,13 +780,13 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
   }
   std::vector<Node_pin> roots;
   for (const auto& decl : gio->get_output_pin_decls()) {
-    const auto pin   = graph.get_output_pin(decl.name);
+    const auto pin = graph.get_output_pin(decl.name);
     const auto width = static_cast<uint32_t>(livehd::graph_util::bits_of(pin, *gio, decl.name));
     check_width(ctx, pin_node(pin), width, "output port");
     design.outputs.push_back({std::string(decl.name), static_cast<uint32_t>(design.outputs.size()), width, std::nullopt});
   }
   std::vector<Node> flop_nodes, memory_nodes;
-  uint64_t          next_lowered_id = 0;
+  uint64_t next_lowered_id = 0;
   for (const auto node : graph.body().nodes()) {
     next_lowered_id = std::max(next_lowered_id, static_cast<uint64_t>(node_id(node)) + 1);
     // `is_type_flop` counts Fflop too, and the pin walk below fatals only on a
@@ -828,23 +809,23 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
   }
   for (const auto& node : memory_nodes) {
     const auto info = parse_memory_info(ctx, node);
-    Memory     m;
-    m.id           = info.nid;
-    m.raw_name     = state_name(node, "mem_");
-    m.inst_name    = livehd::graph_util::default_instance_name(node);
-    m.bits         = info.bits;
-    m.addr_width   = info.addr_width;
-    m.size         = info.size;
-    m.wensize      = info.wensize;
-    m.type         = info.type;
-    m.fwd_rows     = info.fwd_rows;
-    m.posclk       = info.posclk;
-    m.sync         = info.sync;
-    m.is_rom       = info.is_rom;
+    Memory m;
+    m.id = info.nid;
+    m.raw_name = state_name(node, "mem_");
+    m.inst_name = livehd::graph_util::default_instance_name(node);
+    m.bits = info.bits;
+    m.addr_width = info.addr_width;
+    m.size = info.size;
+    m.wensize = info.wensize;
+    m.type = info.type;
+    m.fwd_rows = info.fwd_rows;
+    m.posclk = info.posclk;
+    m.sync = info.sync;
+    m.is_rom = info.is_rom;
     m.rom_contents = info.rom_contents;
     m.init_contents = info.init_contents;
-    m.whole_array   = info.whole_array;
-    m.undef_rows    = info.undef_rows;
+    m.whole_array = info.whole_array;
+    m.undef_rows = info.undef_rows;
     if (info.whole_array) {
       const auto opt = [&](const Node_pin& pin) -> std::optional<PinRef> {
         if (pin.is_invalid()) {
@@ -852,14 +833,14 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         }
         return capture_pin(ctx, pin);
       };
-      m.update        = opt(info.update_pin);
+      m.update = opt(info.update_pin);
       m.update_enable = opt(info.update_enable_pin);
-      m.bulk_reset    = opt(info.bulk_reset_pin);
-      m.reset_bus     = opt(info.reset_bus_pin);
-      m.async_reset   = info.async_reset;
+      m.bulk_reset = opt(info.bulk_reset_pin);
+      m.reset_bus = opt(info.reset_bus_pin);
+      m.async_reset = info.async_reset;
     }
-    m.read_ports   = info.read_ports;
-    m.write_ports  = info.write_ports;
+    m.read_ports = info.read_ports;
+    m.write_ports = info.write_ports;
     // A port with no clock pin of its own commits on the memory's BASE clock:
     // the first port that carries one. Every other reader of the cell applies
     // this rule -- cgen (`base_clock_dpin` for the wrapper, `clock_dpin` for an
@@ -884,7 +865,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     }
     for (const auto& port : info.ports) {
       MemoryPort p;
-      p.port_id    = port.port_id;
+      p.port_id = port.port_id;
       p.driver_pid = port.driver_pid;
       if (!port.addr.is_invalid()) {
         p.addr = capture_pin(ctx, port.addr);
@@ -905,8 +886,8 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
       // has no mutable MemoryDesc but does have registered reads.
       const bool commits = !port.rdport || info.sync;
       if (commits) {
-        const std::string what = "memory n_" + std::to_string(m.id) + " (`" + m.raw_name + "`) port "
-                                 + std::to_string(port.port_id) + (port.rdport ? " (sync read)" : " (write)");
+        const std::string what
+            = "memory n_" + std::to_string(m.id) + " (`" + m.raw_name + "`) port " + std::to_string(port.port_id) + (port.rdport ? " (sync read)" : " (write)");
         const Node_pin clock = port.clock.is_invalid() ? base_clock : port.clock;
         if (auto why = gated_clock_refusal(clock, clocks, what)) {
           fatal(ctx, *why);
@@ -915,7 +896,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         cc.role = lc::Net_role::Clock;
         if (clock.is_invalid()) {
           cc.implicit_clock = true;
-          cc.rising         = info.posclk != 0;
+          cc.rising = info.posclk != 0;
         } else {
           const auto root = lc::control_root(clock);
           if (root.net.is_invalid()) {
@@ -951,7 +932,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
                       "single_edge` first (it moves a falling-edge memory to the fall slot of a 2-step clock).");
         }
         p.clock_ordinal = intern_domain(clock_table, clock_index, cc, domain_name(cc));
-        p.has_domain    = true;
+        p.has_domain = true;
       }
       m.ports.push_back(p);
     }
@@ -963,14 +944,14 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         continue;
       }
       Port free;
-      free.name       = m.raw_name + "__undef_read" + std::to_string(r);
-      free.id         = next_input++;
-      free.width      = m.bits;
+      free.name = m.raw_name + "__undef_read" + std::to_string(r);
+      free.id = next_input++;
+      free.width = m.bits;
       free.free_value = true;
       design.inputs.push_back(free);
       PinRef ref;
-      ref.kind  = PinKind::Input;
-      ref.id    = free.id;
+      ref.kind = PinKind::Input;
+      ref.id = free.id;
       ref.width = m.bits;
       m.free_value.emplace(r, ref);
     }
@@ -987,18 +968,18 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
   std::sort(design.outputs.begin(), design.outputs.end(), [](const Port& a, const Port& b) { return a.name < b.name; });
   std::map<uint32_t, Node_pin> flop_din, flop_reset, flop_enable;
   for (const auto& node : flop_nodes) {
-    Flop    f;
+    Flop f;
     int64_t depth = 1;
-    f.id          = node_id(node);
+    f.id = node_id(node);
     f.raw_name = state_name(node, "flop_");
-    f.width    = ctx.flop_width.at(f.id);
+    f.width = ctx.flop_width.at(f.id);
     for (const auto& e : inp_edges_ordered(node)) {
       const auto name = sink_pin_name(e);
       if (name == "din") {
-        f.din          = capture_pin(ctx, e.driver);
+        f.din = capture_pin(ctx, e.driver);
         flop_din[f.id] = e.driver;
       } else if (name == "reset_pin") {
-        f.reset          = capture_pin(ctx, e.driver);
+        f.reset = capture_pin(ctx, e.driver);
         flop_reset[f.id] = e.driver;
         const auto input = resolve_resize_chain(e.driver);
         if (pin_is_input(input)) {
@@ -1006,11 +987,10 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         } else if (!input.is_invalid()) {
           // Record where the transparent walk gave up, so an asynchronous
           // flop's refusal can name it instead of only reporting the symptom.
-          f.reset_block = std::string(Ntype::get_name(node_op(pin_node(input)))) + " n_"
-                          + std::to_string(node_id(pin_node(input)));
+          f.reset_block = std::string(Ntype::get_name(node_op(pin_node(input)))) + " n_" + std::to_string(node_id(pin_node(input)));
         }
       } else if (name == "enable") {
-        f.enable          = capture_pin(ctx, e.driver);
+        f.enable = capture_pin(ctx, e.driver);
         flop_enable[f.id] = e.driver;
       } else if (name == "clock_pin") {
         f.clock = capture_pin(ctx, e.driver);
@@ -1025,8 +1005,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         f.initial = decimal(ctx, e.driver);
       } else if (name == "posclk") {
         if (const_pin_int_or(e.driver, 1) == 0) {
-          fatal(ctx,
-                "flop n_" + std::to_string(f.id) + " is a NEGEDGE flop (`posclk` = 0). pass.single_edge must normalize it first.");
+          fatal(ctx, "flop n_" + std::to_string(f.id) + " is a NEGEDGE flop (`posclk` = 0). pass.single_edge must normalize it first.");
         }
       } else if (name == "pipe_min") {
         if (!pin_is_const(e.driver)) {
@@ -1043,7 +1022,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     }
     // --- domain resolution (R13.3) -----------------------------------------
     const std::string what = "flop n_" + std::to_string(f.id) + " (`" + f.raw_name + "`)";
-    const auto        clk  = livehd::graph_util::get_driver_of_sink_name(node, "clock_pin");
+    const auto clk = livehd::graph_util::get_driver_of_sink_name(node, "clock_pin");
     if (auto why = gated_clock_refusal(clk, clocks, what)) {
       fatal(ctx, *why);
     }
@@ -1081,22 +1060,22 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     // stages get IDs above every graph node, like the lowered cells below.
     if (depth > 1) {
       const bool signed_q = !livehd::graph_util::is_unsign(node.get_driver_pin(0));
-      auto       prev     = f.din;
+      auto prev = f.din;
       for (int64_t i = 0; i < depth - 1; ++i) {
         if (next_lowered_id >= 1000000000) {
           fatal(ctx, "pipeline stages of flop n_" + std::to_string(f.id) + " exhausted the graph-node ID range");
         }
-        Flop stage     = f;
-        stage.id       = static_cast<uint32_t>(next_lowered_id++);
+        Flop stage = f;
+        stage.id = static_cast<uint32_t>(next_lowered_id++);
         stage.raw_name = f.raw_name + "___pipe" + std::to_string(i) + "_";
-        stage.din      = prev;
+        stage.din = prev;
         ctx.flop_width[stage.id] = f.width;
         PinRef q;
-        q.kind      = PinKind::Flop;
-        q.id        = stage.id;
-        q.width     = f.width;
+        q.kind = PinKind::Flop;
+        q.id = stage.id;
+        q.width = f.width;
         q.is_signed = signed_q;
-        prev        = q;
+        prev = q;
         design.flops.push_back(stage);
       }
       f.din = prev;
@@ -1198,9 +1177,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
   };
   // The visit key is (node, read ordinal); -1 is "not a memory read output",
   // which is every other node and its single result.
-  const auto vkey = [](uint32_t nid, int read_ordinal) {
-    return (static_cast<uint64_t>(nid) << 32) | static_cast<uint32_t>(read_ordinal + 1);
-  };
+  const auto vkey = [](uint32_t nid, int read_ordinal) { return (static_cast<uint64_t>(nid) << 32) | static_cast<uint32_t>(read_ordinal + 1); };
   const auto read_ordinal_of = [&](const Node_pin& pin) {
     const auto node = pin_node(pin);
     if (!node_is_memory(node)) {
@@ -1224,12 +1201,11 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     // A memory OUTPUT that is neither a decoded read port nor `read_all` -- a
     // pin the cell grew. There is no certificate value to bind it to, so refuse
     // it by name rather than join every input and emit something unrelated.
-    fatal(ctx,
-          "memory n_" + std::to_string(id) + " drives output pin " + std::to_string(pin.get_port_id())
-              + ", which is not a decoded read port. A certificate binds a value per READ PORT.");
+    fatal(ctx, "memory n_" + std::to_string(id) + " drives output pin " + std::to_string(pin.get_port_id())
+                   + ", which is not a decoded read port. A certificate binds a value per READ PORT.");
     return -1;
   };
-  std::set<uint64_t>                 reached, active;
+  std::set<uint64_t> reached, active;
   std::vector<std::tuple<Node, bool, int>> stack;
   // Traversal ceiling, scaled to the graph: one push per edge on an acyclic
   // walk, so this is slack of several hundred edges per node before it fires.
@@ -1239,11 +1215,11 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
   for ([[maybe_unused]] auto gn : graph.body().nodes(hhds::Node_order::forward)) {
     ++graph_nodes;
   }
-  const size_t push_cap    = 64 * (graph_nodes + 1024);
-  size_t       pushes      = 0;
+  const size_t push_cap = 64 * (graph_nodes + 1024);
+  size_t pushes = 0;
   // Operator census: name -> first node that used it, plus a total node count.
   std::map<std::string, std::string> unsupported;
-  size_t                             unsupported_nodes = 0;
+  size_t unsupported_nodes = 0;
   const auto leaf = [&](const Node_pin& pin) { return pin_is_input(pin) || pin_is_const(pin) || node_is_flop(pin_node(pin)); };
   for (const auto& pin : roots) {
     design.roots.push_back(capture_pin(ctx, pin));
@@ -1254,8 +1230,8 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     while (!stack.empty()) {
       // Own the frame: growing stack invalidates references to stack.back().
       const auto [node, visited, read_ordinal] = stack.back();
-      const auto id                            = node_id(node);
-      const auto key                           = vkey(id, read_ordinal);
+      const auto id = node_id(node);
+      const auto key = vkey(id, read_ordinal);
       if (visited) {
         if (reached.insert(key).second) {
           if (node_op(node) == Ntype_op::Concat) {
@@ -1281,7 +1257,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
               // One entry per READ PORT, at that port's own place in the order.
               n.memory_read = static_cast<uint32_t>(read_ordinal);
             } else {
-              n.width     = node_width(ctx, node);
+              n.width = node_width(ctx, node);
               n.is_signed = node_output_is_signed(node);
               if (n.op == ScanOp::GetMask || n.op == ScanOp::SetMask) {
                 // Master represents a contiguous window by constant [lo, hi)
@@ -1298,15 +1274,15 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
                   fatal(ctx, "Get_mask/Set_mask has no source operand");
                 }
                 const auto value = livehd::graph_util::mask_window_const(range->first, range->second);
-                PinRef     mask;
-                mask.kind                = PinKind::Constant;
-                mask.intrinsic_width     = intrinsic_const_width(value);
+                PinRef mask;
+                mask.kind = PinKind::Constant;
+                mask.intrinsic_width = intrinsic_const_width(value);
                 // This is an owned synthesized value, with no graph-declared
                 // width. Preserve the existing signed width convention for
                 // multiword constants instead of declaring an undersized pin.
-                mask.width               = std::max(static_cast<uint32_t>(range->second), mask.intrinsic_width);
+                mask.width = std::max(static_cast<uint32_t>(range->second), mask.intrinsic_width);
                 mask.minimum_shift_width = minimal_unsigned_const_width(value);
-                mask.value               = value.is_just_i64() ? std::to_string(value.to_just_i64()) : value.to_decimal_string();
+                mask.value = value.is_just_i64() ? std::to_string(value.to_just_i64()) : value.to_decimal_string();
                 auto a_pin = capture_pin(ctx, a);
                 // A SIGNED source under an OUT-OF-WIDTH window.
                 //
@@ -1348,28 +1324,25 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
                 // The mask here is always a FINITE window synthesized from
                 // `bit_range`, so the old `mask == -1` to-positive idiom -- which
                 // stays zero-extending -- cannot arise on this path.
-                if (n.op == ScanOp::GetMask && a_pin.kind != PinKind::Constant
-                    && a_pin.width < static_cast<uint32_t>(range->second)
+                if (n.op == ScanOp::GetMask && a_pin.kind != PinKind::Constant && a_pin.width < static_cast<uint32_t>(range->second)
                     && !livehd::graph_util::is_unsign(a)) {
                   if (next_lowered_id >= 1000000000) {
                     fatal(ctx, "Get_mask sign widening exhausted the graph-node ID range");
                   }
                   check_width(ctx, node, a_pin.width, "Get_mask signed source");
                   const auto target = static_cast<uint32_t>(range->second);
-                  PinRef     ext;
-                  ext.id    = static_cast<uint32_t>(next_lowered_id++);
+                  PinRef ext;
+                  ext.id = static_cast<uint32_t>(next_lowered_id++);
                   ext.width = target;
-                  design.nodes.push_back({ext.id,
-                                          ScanOp::Sext,
-                                          target,
-                                          false,
-                                          {{0, 0, a_pin}, {1, 1, natural_operand(a_pin.width)}}});
+                  design.nodes.push_back({
+                      ext.id, ScanOp::Sext, target, false, {{0, 0, a_pin}, {1, 1, natural_operand(a_pin.width)}}
+                  });
                   a_pin = ext;
                 }
                 // Get_mask/Set_mask are unbanked, so bank == port on each slot.
-                n.operands               = {
+                n.operands = {
                     {0, 0, std::move(a_pin)},
-                    {1, 1, std::move(mask)}
+                    {1, 1,  std::move(mask)}
                 };
                 if (n.op == ScanOp::SetMask) {
                   const auto replacement = livehd::graph_util::get_driver_of_sink_name(node, "value");
@@ -1381,9 +1354,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
               } else {
                 for (const auto& e : inp_edges_ordered(node)) {
                   const auto pid = static_cast<uint32_t>(e.sink.get_port_id());
-                  n.operands.push_back({pid,
-                                        static_cast<uint32_t>(Ntype::sink_bank(node_op(node), e.sink.get_port_id())),
-                                        capture_pin(ctx, e.driver)});
+                  n.operands.push_back({pid, static_cast<uint32_t>(Ntype::sink_bank(node_op(node), e.sink.get_port_id())), capture_pin(ctx, e.driver)});
                 }
               }
               check_operand_arity(ctx, node, n);
@@ -1407,10 +1378,9 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         // underneath, when there is one.
         std::string reader;
         if (stack.size() >= 2) {
-          const auto& parent    = stack[stack.size() - 2];
-          const auto  parent_nd = std::get<0>(parent);
-          reader                = ", which is read by n_" + std::to_string(node_id(parent_nd)) + " ("
-                   + std::string(livehd::graph_util::debug_name(parent_nd)) + ")";
+          const auto& parent = stack[stack.size() - 2];
+          const auto parent_nd = std::get<0>(parent);
+          reader = ", which is read by n_" + std::to_string(node_id(parent_nd)) + " (" + std::string(livehd::graph_util::debug_name(parent_nd)) + ")";
         }
         if (node.is_loop_subnode()) {
           // A ROLLED loop: one compact instance standing for every iteration,
@@ -1431,7 +1401,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
                     "surviving loop has no dependency order, so there is no certificate to emit.");
       }
       std::get<1>(stack.back()) = true;
-      const auto push           = [&](const Node_pin& drv) {
+      const auto push = [&](const Node_pin& drv) {
         if (drv.is_invalid() || leaf(drv)) {
           return;
         }
@@ -1465,10 +1435,8 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     }
   }
   if (options.max_nodes != 0 && design.nodes.size() > options.max_nodes) {
-    fatal(ctx,
-          "the design's combinational cone has " + std::to_string(design.nodes.size()) + " nodes, over the "
-              + std::to_string(options.max_nodes)
-              + "-node budget (formal.lean.max_nodes). Raise it, or emit a smaller block.");
+    fatal(ctx, "the design's combinational cone has " + std::to_string(design.nodes.size()) + " nodes, over the " + std::to_string(options.max_nodes)
+                   + "-node budget (formal.lean.max_nodes). Raise it, or emit a smaller block.");
   }
   // One refusal naming the COMPLETE census. The old behaviour fataled on the
   // first unsupported node, so a design needing two operators reported one and
@@ -1482,7 +1450,7 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         {"clock_cell",                              "a Clock_cell outside a clock pin has no value semantics here"},
         {       "rem",
          "only a nonzero CONSTANT divisor is supported (or an unsigned mux whose every data input is a positive constant); "
-         "`x % 0` is X in Verilog, so a divisor that can be zero has no certificate value"                                                                                                  },
+         "`x % 0` is X in Verilog, so a divisor that can be zero has no certificate value"                        },
         {      "rxor",                                                    "reduce-xor has no certificate encoding"},
         {  "popcount",                                                      "popcount has no certificate encoding"},
     };
@@ -1494,9 +1462,8 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
         hints += " " + name + ": " + it->second + ".";
       }
     }
-    fatal(ctx,
-          "unsupported certificate op(s): " + detail + ". " + std::to_string(unsupported_nodes)
-              + " node(s) in this design have no certificate encoding." + hints);
+    fatal(ctx, "unsupported certificate op(s): " + detail + ". " + std::to_string(unsupported_nodes) + " node(s) in this design have no certificate encoding."
+                   + hints);
   }
   join_and_restrict_domains(ctx, design, clock_table);
   finalize_clocks(design, std::move(clock_table));

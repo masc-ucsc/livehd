@@ -12,7 +12,7 @@ namespace {
 namespace fs = std::filesystem;
 struct Provenance : testing::Test {
   fs::path root;
-  void     SetUp() override {
+  void SetUp() override {
     auto pattern = (fs::temp_directory_path() / "synth-provenance-XXXXXX").string();
     ASSERT_NE(mkdtemp(pattern.data()), nullptr);
     root = pattern;
@@ -24,8 +24,8 @@ struct Provenance : testing::Test {
   }
   std::string context(const fs::path& path) { return "{\"inputs\":[\"" + path.string() + "\"],\"argv\":[\"lhd\",\"synth\"]}"; }
   rapidjson::Document manifest(std::string_view name) {
-    std::ifstream       input(root / name / "manifest.json");
-    const std::string   text{std::istreambuf_iterator<char>(input), {}};
+    std::ifstream input(root / name / "manifest.json");
+    const std::string text{std::istreambuf_iterator<char>(input), {}};
     rapidjson::Document doc;
     doc.Parse(text.c_str());
     EXPECT_FALSE(doc.HasParseError());
@@ -35,7 +35,7 @@ struct Provenance : testing::Test {
 TEST_F(Provenance, CapturesStableInputBytesWithSha256AndIndependentSnapshots) {
   put(root / "input/design.v", "abc");
   put(root / "input/nested/empty", "");
-  const auto          summary = livehd::usyn::archive_provenance(root / "archive", context(root / "input"), "mapper-v1");
+  const auto summary = livehd::usyn::archive_provenance(root / "archive", context(root / "input"), "mapper-v1");
   rapidjson::Document info;
   info.Parse(summary.c_str());
   ASSERT_FALSE(info.HasParseError());
@@ -47,7 +47,7 @@ TEST_F(Provenance, CapturesStableInputBytesWithSha256AndIndependentSnapshots) {
   EXPECT_EQ(std::string(doc["files"][1]["sha256"].GetString()), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
   put(root / "input/design.v", "semantic edit");
   std::ifstream copy(root / "archive" / doc["files"][0]["blob"].GetString());
-  std::string   value;
+  std::string value;
   copy >> value;
   EXPECT_EQ(value, "abc");
   EXPECT_FALSE(doc["dependency_closure_certified"].GetBool());

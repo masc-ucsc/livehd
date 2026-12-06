@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #pragma once
 
 #include <algorithm>
@@ -27,7 +29,7 @@ public:
   // `names_`); a Pin_vector must not outlive its Pin_tracker.
   struct Pin_pos {
     const Pin* id_ptr = nullptr;
-    int        pos    = -1;
+    int pos = -1;
 
     [[nodiscard]] const Pin& id() const {
       I(id_ptr != nullptr);  // every slot any add_* writes is interned
@@ -47,7 +49,7 @@ public:
     const Pin* self = intern(wname);  // ONE intern for the whole bus
     for (auto i = 0; i < bits; ++i) {
       pv[i].id_ptr = self;
-      pv[i].pos    = i;
+      pv[i].pos = i;
     }
   }
 
@@ -135,7 +137,7 @@ public:
   }
 
   void add_set_mask(Pin dst_pin, Pin a_pin, int32_t a_sbits, Pin v_pin, int lo, int hi) {
-    Pin_vector pv   = get_or_create_pv(a_pin, a_sbits);
+    Pin_vector pv = get_or_create_pv(a_pin, a_sbits);
     Pin_vector v_pv = get_or_create_pv(v_pin, hi - lo);
 
     if (pv.size() < v_pv.size()) {
@@ -170,7 +172,7 @@ public:
     const auto amount_i = amount.to_just_i64();
     I(amount_i >= 0);
 
-    const auto amount_u  = static_cast<size_t>(amount_i);
+    const auto amount_u = static_cast<size_t>(amount_i);
     const auto a_sbits_u = static_cast<size_t>(a_sbits);
 
     auto& pv = full_map[dst_pin];
@@ -178,7 +180,7 @@ public:
 
     for (size_t i = 0; i < amount_u; ++i) {
       pv[i].id_ptr = zero_;
-      pv[i].pos    = 0;
+      pv[i].pos = 0;
     }
 
     auto it = full_map.find(a_pin);
@@ -194,10 +196,10 @@ public:
     for (size_t i = 0; i < a_sbits_u; ++i) {
       if (i >= it->second.size()) {
         pv[amount_u + i].id_ptr = it->second.back().id_ptr;
-        pv[amount_u + i].pos    = it->second.back().pos;
+        pv[amount_u + i].pos = it->second.back().pos;
       } else {
         pv[amount_u + i].id_ptr = it->second[i].id_ptr;
-        pv[amount_u + i].pos    = it->second[i].pos;
+        pv[amount_u + i].pos = it->second[i].pos;
       }
     }
   }
@@ -213,7 +215,7 @@ public:
     const auto amount_i = amount.to_just_i64();
     I(amount_i >= 0);
 
-    const auto amount_u  = static_cast<size_t>(amount_i);
+    const auto amount_u = static_cast<size_t>(amount_i);
     const auto a_sbits_u = static_cast<size_t>(a_sbits);
 
     auto it = full_map.find(a_pin);
@@ -229,7 +231,7 @@ public:
     // Build locally: full_map[dst_pin] below may insert, and only the selected
     // window of the source is read (never a copy of the whole bus).
     const Pin_vector& source = it->second;
-    Pin_vector        pv(out_bits, {zero_, 0});
+    Pin_vector pv(out_bits, {zero_, 0});
     if (!source.empty()) {
       for (size_t i = 0; i < out_bits; ++i) {
         // Arithmetic right shift is wiring: output bit i comes from input bit
@@ -238,7 +240,7 @@ public:
         // unsigned/logical overshifts are represented by zero-fill wiring, not
         // by an SRA node.
         const auto src = std::min(amount_u + i, source.size() - 1);
-        pv[i]          = source[src];
+        pv[i] = source[src];
       }
     }
     full_map[dst_pin] = std::move(pv);
@@ -268,10 +270,10 @@ public:
     for (size_t i = 0; i < amount_u; ++i) {
       if (i >= it->second.size()) {
         pv[i].id_ptr = it->second.back().id_ptr;
-        pv[i].pos    = it->second.back().pos;
+        pv[i].pos = it->second.back().pos;
       } else {
         pv[i].id_ptr = it->second[i].id_ptr;
-        pv[i].pos    = it->second[i].pos;
+        pv[i].pos = it->second[i].pos;
       }
     }
   }
@@ -280,9 +282,9 @@ public:
   // of the result. `sbits` is the driver's own stamped width, used only to
   // synthesize a fresh pin vector when the lane has not been tracked yet.
   struct Concat_src {
-    Pin     pin;
-    int32_t sbits  = 0;
-    int32_t width  = 0;  // DECLARED window width
+    Pin pin;
+    int32_t sbits = 0;
+    int32_t width = 0;   // DECLARED window width
     int32_t offset = 0;  // LSB position of the window in the result
   };
 
@@ -319,7 +321,7 @@ public:
         // driver WIDER than its window cannot reach here (the caller rejects it
         // via graph_util::concat_lane_violation).
         const auto si = static_cast<size_t>(k) < src.size() ? static_cast<size_t>(k) : src.size() - 1;
-        pv[dst]       = src[si];
+        pv[dst] = src[si];
       }
     }
 
@@ -332,7 +334,7 @@ public:
       return;
     }
     auto& pv = full_map[dst_pin];
-    it       = full_map.find(a_pin);  // WARNING: insert could destroy iterator
+    it = full_map.find(a_pin);  // WARNING: insert could destroy iterator
 
     if (pv.size() < it->second.size()) {
       pv.resize(it->second.size(), {zero_, 0});
@@ -355,7 +357,7 @@ public:
       return;
     }
     auto& pv = full_map[dst_pin];
-    it       = full_map.find(a_pin);  // WARNING: insert could destroy iterator
+    it = full_map.find(a_pin);  // WARNING: insert could destroy iterator
 
     auto max_bits_i = a_mask.get_mask_range().second;
     I(max_bits_i >= 0);
@@ -421,10 +423,10 @@ protected:
 
     a_pv.resize(a_sbits, {zero_, -1});
     const Pin* self = intern(a_name);
-    int32_t    pos  = 0;
+    int32_t pos = 0;
     for (auto& e : a_pv) {
       e.id_ptr = self;
-      e.pos    = pos;
+      e.pos = pos;
       ++pos;
     }
 
@@ -432,7 +434,7 @@ protected:
   }
 
   static void clean_excess_pv(Pin_vector& pv) {
-    auto   rit  = pv.rbegin();
+    auto rit = pv.rbegin();
     size_t ndel = 0;
     while (rit != pv.rend()) {
       if (rit->pos >= 0) {
@@ -447,7 +449,7 @@ protected:
     }
   }
 
-  Pin                                  Zero_pin;
+  Pin Zero_pin;
   // WARNING: Pin_vector MUST have pointer stability on resize of full_map
   absl::node_hash_map<Pin, Pin_vector> full_map;
 
@@ -457,7 +459,7 @@ protected:
   // Interning touches only this set, so it can never invalidate a `full_map`
   // iterator or reference a caller is holding.
   absl::node_hash_set<Pin> names_;
-  const Pin*               zero_ = nullptr;
+  const Pin* zero_ = nullptr;
 
   const Pin* intern(const Pin& p) { return &*names_.insert(p).first; }
 

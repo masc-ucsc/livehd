@@ -8,11 +8,11 @@ namespace {
 Technology technology() {
   Technology tech;
   tech.manufacturing_grid = .001;
-  auto& layer             = tech.layers["M2"];
-  layer.width             = .018;
-  layer.rules.loaded      = true;
-  layer.rules.area        = .000666;
-  layer.rules.min_size    = {
+  auto& layer = tech.layers["M2"];
+  layer.width = .018;
+  layer.rules.loaded = true;
+  layer.rules.area = .000666;
+  layer.rules.min_size = {
       {.037, .018}
   };
   layer.rules.spacing.push_back({.018, {}, {}});
@@ -20,8 +20,7 @@ Technology technology() {
 }
 Shape metal(double xl, double yl, double xh, double yh) {
   return {
-      "M2",
-      {xl, yl, xh, yh}
+      "M2", {xl, yl, xh, yh}
   };
 }
 }  // namespace
@@ -34,9 +33,8 @@ TEST(RoutingRules, EnclosedAreaMeasuresConnectedVoidsAndExcludesOpenChannels) {
       {2, 2,  5,  5}
   };
   EXPECT_TRUE(small_enclosed_areas(metal, 27).empty());
-  EXPECT_EQ(small_enclosed_areas(metal, 28),
-            (std::vector<Rect>{
-                {2, 2, 8, 8}
+  EXPECT_EQ(small_enclosed_areas(metal, 28), (std::vector<Rect>{
+                                                 {2, 2, 8, 8}
   }));
   metal[1].xh = 7;
   EXPECT_TRUE(small_enclosed_areas(metal, 40).empty());
@@ -51,9 +49,9 @@ TEST(RoutingRules, EnclosedAreaMeasuresConnectedVoidsAndExcludesOpenChannels) {
   EXPECT_TRUE(small_enclosed_areas(open, 1000).empty());
 }
 TEST(RoutingRules, ObstructionLayerOverridesApplyOnlyToTheirShape) {
-  auto       tech = technology();
+  auto tech = technology();
   const auto wire = metal(0, 0, 100, 18);
-  auto       obs  = metal(0, 23, 100, 103);
+  auto obs = metal(0, 23, 100, 103);
   tech.layers["M2"].rules.spacing.push_back({.040, {{.050, .100}}, {}});
   EXPECT_FALSE(check_metal_spacing(tech, 1000, wire, obs).legal);
   obs.obstruction_rule = {Obstruction_rule::spacing, 0};
@@ -63,7 +61,7 @@ TEST(RoutingRules, ObstructionLayerOverridesApplyOnlyToTheirShape) {
   EXPECT_FALSE(check_metal_spacing(tech, 1000, wire, obs).legal);
   obs.obstruction_rule = {Obstruction_rule::spacing, .005};
   EXPECT_TRUE(check_metal_spacing(tech, 1000, obs, wire).legal);
-  obs.rect             = {0, 38, 100, 118};
+  obs.rect = {0, 38, 100, 118};
   obs.obstruction_rule = {};
   EXPECT_FALSE(check_metal_spacing(tech, 1000, wire, obs).legal);
   obs.obstruction_rule = {Obstruction_rule::design_rule_width, .020};
@@ -74,20 +72,19 @@ TEST(RoutingRules, FinalRouteChecksPinSpacingWidthAndOwnership) {
   tech.layers.at("M2").rules.spacing.push_back({.04, {{.05, .10}}, {}});
   auto& macro = tech.macros["inv"];
   macro.width = macro.height = .12;
-  auto& shape                = macro.pins["A"].shapes.emplace_back(Shape{
-      "M2",
-      {0, 0, .10, .018}
+  auto& shape = macro.pins["A"].shapes.emplace_back(Shape{
+      "M2", {0, 0, .10, .018}
   });
-  shape.obstruction_rule     = {Obstruction_rule::design_rule_width, .06, false, 2, true};
+  shape.obstruction_rule = {Obstruction_rule::design_rule_width, .06, false, 2, true};
   Floorplan fp;
   Ann_place location(0, 0, 120, 120);
   location.status = Status::PLACED;
   fp.components.push_back({"u", "inv", location});
   fp.nets.push_back({"pin_net", {{"u", "A"}}});
   fp.nets.push_back({"other"});
-  auto& wire            = fp.nets.back().wires.emplace_back();
-  auto& path            = wire.paths.emplace_back();
-  path.layer            = "M2";
+  auto& wire = fp.nets.back().wires.emplace_back();
+  auto& path = wire.paths.emplace_back();
+  path.layer = "M2";
   const auto violations = [&](int y) {
     path.steps = {
         Route_point{  0, y},
@@ -124,8 +121,8 @@ TEST(RoutingRules, RectangleWidthAreaSizeAndManufacturingGrid) {
   EXPECT_TRUE(check_metal_rectangle(tech, 1000, metal(0, 0, 38, 18)).legal);
 }
 TEST(RoutingRules, SpacingTouchRangeAndConservativeCorners) {
-  auto       tech = technology();
-  const auto a    = metal(0, 0, 100, 18);
+  auto tech = technology();
+  const auto a = metal(0, 0, 100, 18);
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, metal(0, 18, 100, 36)).legal);
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, metal(0, 35, 100, 53)).legal);
   EXPECT_TRUE(check_metal_spacing(tech, 1000, a, metal(0, 36, 100, 54)).legal);
@@ -134,23 +131,22 @@ TEST(RoutingRules, SpacingTouchRangeAndConservativeCorners) {
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, metal(117, 35, 200, 53)).legal);
   EXPECT_TRUE(check_metal_spacing(tech, 1000, a, metal(118, 35, 200, 53)).legal);
   tech.layers["M2"].rules.spacing.push_back({
-      .030,
-      std::array{.036, .100},
-      {}
+      .030, std::array{.036, .100},
+       {}
   });
   EXPECT_TRUE(check_metal_spacing(tech, 1000, a, metal(0, 36, 100, 54)).legal);
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, metal(0, 36, 100, 72)).legal);
   EXPECT_TRUE(check_metal_spacing(tech, 1000, a, metal(0, 48, 100, 84)).legal);
 }
 TEST(RoutingRules, ExactCappedSourceContourPreservesRealSpacingAndExposedEnds) {
-  auto tech                                              = technology();
+  auto tech = technology();
   tech.layers["M2"].rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .01825 EXTENSION 0 0 .031 ;"};
   Floorplan frame;
   frame.dbu = 1000;
   const Signal_metal_rules rules(tech, frame);
   // Exact translated DFF QN contour: 18-wide stem, 50-wide outer caps.
-  const auto               stem = metal(44, 27, 62, 243), rail = metal(-100, 261, 200, 279);
-  std::vector<Shape>       pin{stem, metal(12, 225, 62, 243), metal(12, 27, 62, 45)};
+  const auto stem = metal(44, 27, 62, 243), rail = metal(-100, 261, 200, 279);
+  std::vector<Shape> pin{stem, metal(12, 225, 62, 243), metal(12, 27, 62, 45)};
   ASSERT_EQ(rules.spacing(stem, rail).reason, "LEF58 EOL keepout");
   for (const auto& piece : pin) {
     EXPECT_TRUE(rules.spacing_with_union(piece, rail, pin).legal);
@@ -159,10 +155,10 @@ TEST(RoutingRules, ExactCappedSourceContourPreservesRealSpacingAndExposedEnds) {
   EXPECT_FALSE(rules.spacing_with_union(stem, metal(-100, 260, 200, 278), pin).legal);
   EXPECT_FALSE(rules.spacing_with_union(stem, rail, std::span<const Shape>(&stem, 1)).legal);
   EXPECT_FALSE(rules.spacing_with_union(stem, metal(-100, 240, 200, 258), pin).legal);
-  auto missing            = pin;
+  auto missing = pin;
   missing.front().rect.xh = 61;
   EXPECT_EQ(rules.spacing_with_union(stem, rail, missing).reason, "invalid native metal union context");
-  auto foreign_layer     = pin;
+  auto foreign_layer = pin;
   foreign_layer[1].layer = "M3";
   EXPECT_FALSE(rules.spacing_with_union(stem, rail, foreign_layer).legal);
   // Merely touching at a corner cannot supply a cap across the stem's end.
@@ -179,12 +175,12 @@ TEST(RoutingRules, ExactCappedSourceContourPreservesRealSpacingAndExposedEnds) {
 }
 
 TEST(RoutingRules, UnionContourRetainsPartialEndsNotchesAndTrueCapEnds) {
-  auto tech                                              = technology();
+  auto tech = technology();
   tech.layers["M2"].rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .025 EXTENSION 0 0 .040 ;"};
   Floorplan frame;
   frame.dbu = 1000;
   const Signal_metal_rules rules(tech, frame);
-  const auto               stem = metal(0, 0, 20, 100);
+  const auto stem = metal(0, 0, 20, 100);
   // A cap over only half the stem leaves a real 10-wide exposed end.
   const std::vector<Shape> partial{stem, metal(-30, 100, 10, 120)};
   EXPECT_FALSE(rules.spacing_with_union(stem, metal(15, 130, 45, 150), partial).legal);
@@ -196,7 +192,7 @@ TEST(RoutingRules, UnionContourRetainsPartialEndsNotchesAndTrueCapEnds) {
   EXPECT_FALSE(rules.spacing_with_union(cap.back(), metal(80, 100, 110, 120), cap).legal);
 }
 TEST(RoutingRules, ParallelRunTableAndConditionalEolBound) {
-  auto  tech  = technology();
+  auto tech = technology();
   auto& rules = tech.layers["M2"].rules;
   rules.parallel.push_back({
       {           0,         .036},
@@ -207,9 +203,8 @@ TEST(RoutingRules, ParallelRunTableAndConditionalEolBound) {
   EXPECT_FALSE(check_metal_spacing(tech, 1000, metal(0, 0, 100, 36), metal(0, 60, 100, 96)).legal);
   EXPECT_TRUE(check_metal_spacing(tech, 1000, metal(0, 0, 100, 36), metal(0, 68, 100, 104)).legal);
   rules.spacing.push_back({
-      .040,
-      {},
-      Eol_spacing{.025, .020, std::array{.045, .020}, false}
+      .040, {},
+       Eol_spacing{.025, .020, std::array{.045, .020}, false}
   });
   EXPECT_FALSE(check_metal_spacing(tech, 1000, metal(0, 0, 100, 18), metal(0, 62, 100, 80)).legal);
   EXPECT_TRUE(check_metal_spacing(tech, 1000, metal(0, 0, 100, 18), metal(0, 63, 100, 81)).legal);
@@ -217,16 +212,15 @@ TEST(RoutingRules, ParallelRunTableAndConditionalEolBound) {
 TEST(RoutingRules, EolWithinDistanceCannotBeIgnoredAtDiagonalSeparation) {
   auto tech = technology();
   tech.layers["M2"].rules.spacing.push_back({
-      .018,
-      {},
-      Eol_spacing{.025, .040, {}, false}
+      .018, {},
+       Eol_spacing{.025, .040, {}, false}
   });
   const auto a = metal(0, 0, 100, 18);
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, metal(130, 35, 230, 53)).legal);
   EXPECT_TRUE(check_metal_spacing(tech, 1000, a, metal(140, 35, 240, 53)).legal);
 }
 TEST(RoutingRules, UnsupportedOrMalformedRulesFailClosed) {
-  auto       tech = technology();
+  auto tech = technology();
   const auto a = metal(0, 0, 100, 18), b = metal(0, 100, 100, 118);
   tech.layers["M2"].rules.properties["LEF58_SPACING"] = {"SPACING .031 ENDOFLINE .025 ;"};
   EXPECT_FALSE(check_metal_rectangle(tech, 1000, a).legal);
@@ -246,9 +240,9 @@ TEST(RoutingRules, UnsupportedOrMalformedRulesFailClosed) {
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, {"M3", b.rect}).legal);
 }
 TEST(RoutingRules, CompiledAsap7ExtensionsRequireExplicitTracksAndWidths) {
-  auto  tech             = technology();
-  auto& layer            = tech.layers["M2"];
-  layer.direction        = "HORIZONTAL";
+  auto tech = technology();
+  auto& layer = tech.layers["M2"];
+  layer.direction = "HORIZONTAL";
   layer.rules.properties = {
       {           "LEF58_SPACING", {"SPACING .018 ENDOFLINE .025 WITHIN .02 ENDTOEND .031 PARALLELEDGE .025 WITHIN .02 ;"}},
       {        "LEF58_EOLKEEPOUT",                                 {"EOLKEEPOUT .025 EXTENSION 0 .0125 .031 CORNERONLY ;"}},
@@ -291,8 +285,8 @@ TEST(RoutingRules, CompiledAsap7ExtensionsRequireExplicitTracksAndWidths) {
   EXPECT_FALSE(Signal_metal_rules(tech, fp).rectangle(metal(0, 0, 100, 18)).legal);
 }
 TEST(RoutingRules, UnknownLef58SuffixCannotBeSilentlyAccepted) {
-  auto        tech  = technology();
-  auto&       rules = tech.layers["M2"].rules;
+  auto tech = technology();
+  auto& rules = tech.layers["M2"].rules;
   const Shape shape = metal(0, 0, 100, 18);
   for (const auto& text : {"RECTONLY EXCEPTNONCOREPINS ;", "RECTONLY ; RECTONLY ;", "RECTONLY"}) {
     rules.properties["LEF58_RECTONLY"] = {text};
@@ -313,7 +307,7 @@ TEST(RoutingRules, WidthCandidatesComeFromValidatedTechnology) {
   EXPECT_TRUE(Signal_metal_rules(tech, {}).candidate_widths("M2").empty());
 }
 TEST(RoutingRules, QueryClearanceIncludesAllTableEntriesAndFailsForUnknownRules) {
-  auto tech                        = technology();
+  auto tech = technology();
   tech.layers["M2"].rules.parallel = {
       {{0, .036}, {0, .100}, {{.018, .020}, {.024, .032}}}
   };
@@ -324,13 +318,13 @@ TEST(RoutingRules, QueryClearanceIncludesAllTableEntriesAndFailsForUnknownRules)
   EXPECT_FALSE(Signal_metal_rules(tech, {}).clearance("M2"));
 }
 TEST(RoutingRules, EolKeepoutUsesBackwardSideForwardOrderAndBothDirections) {
-  auto tech                       = technology();
+  auto tech = technology();
   tech.layers["M2"].rules.spacing = {
       {.001, {}, {}}
   };
   tech.layers["M2"].rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .025 EXTENSION .010 .005 .020 CORNERONLY ;"};
   const Signal_metal_rules rules(tech, {});
-  const auto               a = metal(0, 0, 100, 18), b = metal(95, 22, 130, 40), c = metal(95, 23, 130, 41);
+  const auto a = metal(0, 0, 100, 18), b = metal(95, 22, 130, 40), c = metal(95, 23, 130, 41);
   EXPECT_EQ(rules.spacing(a, b).reason, "LEF58 EOL keepout");
   EXPECT_EQ(rules.spacing(b, a).reason, "LEF58 EOL keepout");
   EXPECT_TRUE(rules.spacing(a, c).legal);
@@ -342,17 +336,16 @@ TEST(RoutingRules, EolKeepoutUsesBackwardSideForwardOrderAndBothDirections) {
 
 namespace livehd::physical {
 TEST(RoutingRules, ExistingSourceUsesEveryExactEolFootprintAndPreservesOtherChecks) {
-  auto tech                                                 = technology();
+  auto tech = technology();
   tech.layers.at("M2").rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .01825 EXTENSION 0 0 .031 ;"};
-  Floorplan                fp;
-  const auto               source = metal(720, 3814, 738, 3836);
-  const auto               target = metal(63, 3771, 11925, 3789);
+  Floorplan fp;
+  const auto source = metal(720, 3814, 738, 3836);
+  const auto target = metal(63, 3771, 11925, 3789);
   const Signal_metal_rules rules(tech, fp);
   EXPECT_EQ(rules.spacing(source, target).reason, "LEF58 EOL keepout");
   std::vector<Rect> footprints;
   EXPECT_TRUE(rules
-                  .spacing_with_existing_source(source,
-                                                target,
+                  .spacing_with_existing_source(source, target,
                                                 [&](const Rect& footprint) {
                                                   footprints.push_back(footprint);
                                                   return true;
@@ -366,8 +359,7 @@ TEST(RoutingRules, ExistingSourceUsesEveryExactEolFootprintAndPreservesOtherChec
   EXPECT_FALSE(rules.spacing_with_existing_source(target, source, [](const Rect&) { return true; }).legal);
   bool called = false;
   EXPECT_FALSE(rules
-                   .spacing_with_existing_source(source,
-                                                 metal(63, 3771, 11925, 3797),
+                   .spacing_with_existing_source(source, metal(63, 3771, 11925, 3797),
                                                  [&](const Rect&) {
                                                    called = true;
                                                    return true;
@@ -378,8 +370,7 @@ TEST(RoutingRules, ExistingSourceUsesEveryExactEolFootprintAndPreservesOtherChec
   const Signal_metal_rules two_rules(tech, fp);
   footprints.clear();
   EXPECT_FALSE(two_rules
-                   .spacing_with_existing_source(source,
-                                                 target,
+                   .spacing_with_existing_source(source, target,
                                                  [&](const Rect& footprint) {
                                                    footprints.push_back(footprint);
                                                    return footprint.xl >= 720 && footprint.xh <= 738;

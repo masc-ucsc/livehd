@@ -25,15 +25,15 @@
 namespace livehd::tmap {
 
 struct Gate {
-  std::string                   name;
-  double                        area  = 0;
-  uint64_t                      truth = 0;  // over its pins, in pin order
-  uint8_t                       pins  = 0;
+  std::string name;
+  double area = 0;
+  uint64_t truth = 0;  // over its pins, in pin order
+  uint8_t pins = 0;
   // Pin-to-output delay at the library reference point (ps), or 1 per pin when the library has no tables.
   std::array<float, kMaxLeaves> delay{};
   std::array<float, kMaxLeaves> cap{};  // input capacitance, fF
   // Worst-edge delay and output slew of each pin's arc; absent in an untimed library.
-  [[nodiscard]] float           loaded_delay(unsigned pin, float slew_ps, float load_ff) const;
+  [[nodiscard]] float loaded_delay(unsigned pin, float slew_ps, float load_ff) const;
   struct Arc {
     std::vector<liberty::timing::Table> delay, slew;  // every table of the arcs from this pin (rise, fall, each `when`)
   };
@@ -42,62 +42,59 @@ struct Gate {
 
 // A cell realizing a cut function: cut leaf i is read by pin leaf_pin[i], complemented when bit i of neg is set.
 struct Match {
-  uint32_t                        gate = 0;
+  uint32_t gate = 0;
   std::array<uint8_t, kMaxLeaves> leaf_pin{};
-  uint8_t                         neg = 0;
+  uint8_t neg = 0;
 };
 
 class Match_library {
 public:
   // `timing` may be null (or carry no table for these cells): every pin then has unit delay. nullopt with `why`
   // when the cells cannot map an AND/XOR graph at all (no inverter, or no cell for a two-input AND in either phase).
-  static std::optional<Match_library> build(std::span<const liberty::Comb_cell> cells, const liberty::timing::Library* timing,
-                                            std::string& why);
+  static std::optional<Match_library> build(std::span<const liberty::Comb_cell> cells, const liberty::timing::Library* timing, std::string& why);
 
-  [[nodiscard]] size_t                     size() const { return gates_.size(); }
-  [[nodiscard]] const Gate&                gate(uint32_t id) const { return gates_[id]; }
+  [[nodiscard]] size_t size() const { return gates_.size(); }
+  [[nodiscard]] const Gate& gate(uint32_t id) const { return gates_[id]; }
   // The matches of a function of exactly `leaves` variables (it depends on all of them), cheapest first.
-  [[nodiscard]] std::span<const Match>     matches(uint64_t truth, unsigned leaves) const;
+  [[nodiscard]] std::span<const Match> matches(uint64_t truth, unsigned leaves) const;
   // The cells that compute what `gate` computes on the same pins (its drive strengths), smallest area first; `gate`
   // is one of them. In a timed library only cells with a delay table on every pin are listed with others.
-  [[nodiscard]] std::span<const uint32_t>  sizes(uint32_t gate) const { return size_lists_[size_list_[gate]]; }
-  [[nodiscard]] uint32_t                   inverter() const { return inverter_; }
-  [[nodiscard]] std::optional<uint32_t>    buffer() const { return buffer_; }
+  [[nodiscard]] std::span<const uint32_t> sizes(uint32_t gate) const { return size_lists_[size_list_[gate]]; }
+  [[nodiscard]] uint32_t inverter() const { return inverter_; }
+  [[nodiscard]] std::optional<uint32_t> buffer() const { return buffer_; }
   // False: the library realizes no two-input XOR in either phase; the mapper lowers XOR nodes to ANDs.
-  [[nodiscard]] bool                       maps_xor() const { return maps_xor_; }
+  [[nodiscard]] bool maps_xor() const { return maps_xor_; }
   // Delays are picoseconds from the library tables (false: unit delays).
-  [[nodiscard]] bool                       timed() const { return timed_; }
-  [[nodiscard]] float                      reference_load_ff() const { return load_ff_; }
-  [[nodiscard]] float                      reference_slew_ps() const { return slew_ps_; }
+  [[nodiscard]] bool timed() const { return timed_; }
+  [[nodiscard]] float reference_load_ff() const { return load_ff_; }
+  [[nodiscard]] float reference_slew_ps() const { return slew_ps_; }
   // Cell type id == gate id; two more zero-input types follow for the constants.
   [[nodiscard]] const synth::Cell_library& cells() const { return cells_; }
-  [[nodiscard]] uint32_t                   constant(bool one) const { return static_cast<uint32_t>(gates_.size()) + (one ? 1 : 0); }
-  [[nodiscard]] size_t                     match_count() const { return matches_.size(); }
+  [[nodiscard]] uint32_t constant(bool one) const { return static_cast<uint32_t>(gates_.size()) + (one ? 1 : 0); }
+  [[nodiscard]] size_t match_count() const { return matches_.size(); }
 
 private:
   struct Key {
     uint64_t truth;
-    uint8_t  leaves;
-    bool     operator==(const Key&) const = default;
+    uint8_t leaves;
+    bool operator==(const Key&) const = default;
   };
   struct Key_hash {
-    size_t operator()(const Key& k) const {
-      return static_cast<size_t>((k.truth * 0x9E3779B97F4A7C15ULL) ^ (k.truth >> 29) ^ k.leaves);
-    }
+    size_t operator()(const Key& k) const { return static_cast<size_t>((k.truth * 0x9E3779B97F4A7C15ULL) ^ (k.truth >> 29) ^ k.leaves); }
   };
   struct Range {
     uint32_t begin = 0, count = 0;
   };
-  std::vector<Gate>                         gates_;
-  std::vector<std::vector<uint32_t>>        size_lists_;
-  std::vector<uint32_t>                     size_list_;  // per gate, its entry of size_lists_
-  std::vector<Match>                        matches_;
+  std::vector<Gate> gates_;
+  std::vector<std::vector<uint32_t>> size_lists_;
+  std::vector<uint32_t> size_list_;  // per gate, its entry of size_lists_
+  std::vector<Match> matches_;
   absl::flat_hash_map<Key, Range, Key_hash> index_;
-  synth::Cell_library                       cells_;
-  uint32_t                                  inverter_ = 0;
-  std::optional<uint32_t>                   buffer_;
-  bool                                      maps_xor_ = false, timed_ = false;
-  float                                     load_ff_ = 0, slew_ps_ = 0;
+  synth::Cell_library cells_;
+  uint32_t inverter_ = 0;
+  std::optional<uint32_t> buffer_;
+  bool maps_xor_ = false, timed_ = false;
+  float load_ff_ = 0, slew_ps_ = 0;
 };
 
 // The library of a Liberty file (a .gz is decompressed), cached by canonical path, size and modification time.

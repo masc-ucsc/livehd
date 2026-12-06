@@ -37,9 +37,9 @@
 #include "defwWriterCalls.hpp"
 
 // Global variables
-char  defaultOut[128];
+char defaultOut[128];
 FILE* fout;
-int   userData;
+int userData;
 
 #define CHECK_STATUS(status) \
   if (status) {              \
@@ -285,20 +285,20 @@ int rowCB(defwCallbackType_e c, defiUserData ud) {
 
 // TRACKS
 int trackCB(defwCallbackType_e c, defiUserData ud) {
-  int          status;
+  int status;
   const char** layers;
 
   checkType(c);
   if ((int)ud != userData) {
     dataError();
   }
-  layers    = (const char**)malloc(sizeof(char*) * 1);
+  layers = (const char**)malloc(sizeof(char*) * 1);
   layers[0] = strdup("M1");
-  status    = defwTracks("X", 3000, 40, 120, 1, layers);
+  status = defwTracks("X", 3000, 40, 120, 1, layers);
   CHECK_STATUS(status);
   free((char*)layers[0]);
   layers[0] = strdup("M2");
-  status    = defwTracks("Y", 5000, 10, 20, 1, layers);
+  status = defwTracks("Y", 5000, 10, 20, 1, layers);
   CHECK_STATUS(status);
   free((char*)layers[0]);
   free((char*)layers);
@@ -394,239 +394,42 @@ int regionCB(defwCallbackType_e c, defiUserData ud) {
 
 // COMPONENTS
 int componentCB(defwCallbackType_e c, defiUserData ud) {
-  int          status;
+  int status;
   const char** foreigns;
-  int *        foreignX, *foreignY, *foreignOrient;
+  int *foreignX, *foreignY, *foreignOrient;
 
   checkType(c);
   if ((int)ud != userData) {
     dataError();
   }
-  foreigns      = (const char**)malloc(sizeof(char*) * 1);
-  foreignX      = (int*)malloc(sizeof(int) * 1);
-  foreignY      = (int*)malloc(sizeof(int) * 1);
+  foreigns = (const char**)malloc(sizeof(char*) * 1);
+  foreignX = (int*)malloc(sizeof(int) * 1);
+  foreignY = (int*)malloc(sizeof(int) * 1);
   foreignOrient = (int*)malloc(sizeof(int) * 1);
-  status        = defwStartComponents(11);
+  status = defwStartComponents(11);
   CHECK_STATUS(status);
-  status = defwComponent("Z38A01",
-                         "DFF3",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "PLACED",
-                         18592,
-                         5400,
-                         6,
-                         0,
-                         NULL,
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("Z38A01", "DFF3", 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, "PLACED", 18592, 5400, 6, 0, NULL, 0, 0, 0, 0);
   CHECK_STATUS(status);
-  status = defwComponent("Z38A03",
-                         "DFF3",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "PLACED",
-                         16576,
-                         45600,
-                         6,
-                         0,
-                         NULL,
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("Z38A03", "DFF3", 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, "PLACED", 16576, 45600, 6, 0, NULL, 0, 0, 0, 0);
   CHECK_STATUS(status);
-  status = defwComponent("Z38A05",
-                         "DFF3",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "PLACED",
-                         51520,
-                         9600,
-                         6,
-                         0,
-                         NULL,
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("Z38A05", "DFF3", 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, "PLACED", 51520, 9600, 6, 0, NULL, 0, 0, 0, 0);
   CHECK_STATUS(status);
-  status = defwComponent("|i0",
-                         "INV_B",
-                         0,
-                         NULL,
-                         "INV",
-                         NULL,
-                         NULL,
-                         NULL,
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         0,
-                         0,
-                         -1,
-                         0,
-                         "region1",
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("|i0", "INV_B", 0, NULL, "INV", NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL, 0, 0, -1, 0, "region1", 0, 0, 0, 0);
   CHECK_STATUS(status);
-  status = defwComponent("|i1",
-                         "INV_B",
-                         0,
-                         NULL,
-                         "INV",
-                         NULL,
-                         NULL,
-                         NULL,
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "UNPLACED",
-                         1000,
-                         1000,
-                         0,
-                         0,
-                         NULL,
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("|i1", "INV_B", 0, NULL, "INV", NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, "UNPLACED", 1000, 1000, 0, 0, NULL, 0, 0, 0, 0);
   CHECK_STATUS(status);
-  status = defwComponent("cell1",
-                         "CHM6A",
-                         0,
-                         NULL,
-                         NULL,
-                         "generator",
-                         NULL,
-                         "USER",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "FIXED",
-                         0,
-                         10,
-                         0,
-                         100,
-                         NULL,
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("cell1", "CHM6A", 0, NULL, NULL, "generator", NULL, "USER", 0, NULL, NULL, NULL, NULL, "FIXED", 0, 10, 0, 100, NULL, 0, 0, 0, 0);
   CHECK_STATUS(status);
-  status = defwComponent("cell2",
-                         "CHM6A",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "NETLIST",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "COVER",
-                         120,
-                         10,
-                         4,
-                         2,
-                         NULL,
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("cell2", "CHM6A", 0, NULL, NULL, NULL, NULL, "NETLIST", 0, NULL, NULL, NULL, NULL, "COVER", 120, 10, 4, 2, NULL, 0, 0, 0, 0);
   CHECK_STATUS(status);
-  foreigns[0]      = strdup("gds2name");
-  foreignX[0]      = -500;
-  foreignY[0]      = -500;
+  foreigns[0] = strdup("gds2name");
+  foreignX[0] = -500;
+  foreignY[0] = -500;
   foreignOrient[0] = 3;
-  status           = defwComponent("cell3",
-                                   "CHM6A",
-                                   0,
-                                   NULL,
-                                   NULL,
-                                   NULL,
-                                   NULL,
-                                   "TIMING",
-                                   1,
-                                   foreigns,
-                                   foreignX,
-                                   foreignY,
-                                   foreignOrient,
-                                   "PLACED",
-                                   240,
-                                   10,
-                                   0,
-                                   0,
-                                   "region1",
-                                   0,
-                                   0,
-                                   0,
-                                   0);
+  status = defwComponent("cell3", "CHM6A", 0, NULL, NULL, NULL, NULL, "TIMING", 1, foreigns, foreignX, foreignY, foreignOrient, "PLACED", 240, 10, 0, 0,
+                         "region1", 0, 0, 0, 0);
   CHECK_STATUS(status);
-  status = defwComponent("cell4",
-                         "CHM3A",
-                         0,
-                         NULL,
-                         "CHM6A",
-                         NULL,
-                         NULL,
-                         "DIST",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "PLACED",
-                         360,
-                         10,
-                         1,
-                         0,
-                         "region2",
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("cell4", "CHM3A", 0, NULL, "CHM6A", NULL, NULL, "DIST", 0, NULL, NULL, NULL, NULL, "PLACED", 360, 10, 1, 0, "region2", 0, 0, 0, 0);
   CHECK_STATUS(status);
   status = defwStringProperty("cc", "This is the copy list");
   CHECK_STATUS(status);
@@ -634,53 +437,9 @@ int componentCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwRealProperty("size", 7.8);
   CHECK_STATUS(status);
-  status = defwComponent("scancell1",
-                         "CHK3A",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "PLACED",
-                         500,
-                         10,
-                         7,
-                         0,
-                         NULL,
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("scancell1", "CHK3A", 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, "PLACED", 500, 10, 7, 0, NULL, 0, 0, 0, 0);
   CHECK_STATUS(status);
-  status = defwComponent("scancell2",
-                         "CHK3A",
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         0,
-                         NULL,
-                         NULL,
-                         NULL,
-                         NULL,
-                         "PLACED",
-                         700,
-                         10,
-                         6,
-                         0,
-                         NULL,
-                         0,
-                         0,
-                         0,
-                         0);
+  status = defwComponent("scancell2", "CHK3A", 0, NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, "PLACED", 700, 10, 6, 0, NULL, 0, 0, 0, 0);
   CHECK_STATUS(status);
   status = defwEndComponents();
   CHECK_STATUS(status);
@@ -746,7 +505,7 @@ int pinpropCB(defwCallbackType_e c, defiUserData ud) {
 
 // SPECIALNETS
 int snetCB(defwCallbackType_e c, defiUserData ud) {
-  int          status;
+  int status;
   const char **coorX, **coorY;
 
   checkType(c);
@@ -807,15 +566,15 @@ int snetCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwSpecialNetPathShape("IOWIRE");
   CHECK_STATUS(status);
-  coorX    = (const char**)malloc(sizeof(char*) * 3);
-  coorY    = (const char**)malloc(sizeof(char*) * 3);
+  coorX = (const char**)malloc(sizeof(char*) * 3);
+  coorY = (const char**)malloc(sizeof(char*) * 3);
   coorX[0] = strdup("5");
   coorY[0] = strdup("15");
   coorX[1] = strdup("125");
   coorY[1] = strdup("*");
   coorX[2] = strdup("245");
   coorY[2] = strdup("*");
-  status   = defwSpecialNetPathPoint(3, coorX, coorY);
+  status = defwSpecialNetPathPoint(3, coorX, coorY);
   CHECK_STATUS(status);
   status = defwSpecialNetPathEnd();
   free((char*)coorX[0]);
@@ -833,7 +592,7 @@ int snetCB(defwCallbackType_e c, defiUserData ud) {
   coorY[0] = strdup("342440");
   coorX[1] = strdup("13920");
   coorY[1] = strdup("*");
-  status   = defwSpecialNetShieldPoint(2, coorX, coorY);
+  status = defwSpecialNetShieldPoint(2, coorX, coorY);
   CHECK_STATUS(status);
   status = defwSpecialNetShieldVia("M2_TURN");
   CHECK_STATUS(status);
@@ -841,7 +600,7 @@ int snetCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[0]);
   coorX[0] = strdup("*");
   coorY[0] = strdup("263200");
-  status   = defwSpecialNetShieldPoint(1, coorX, coorY);
+  status = defwSpecialNetShieldPoint(1, coorX, coorY);
   CHECK_STATUS(status);
   status = defwSpecialNetShieldVia("M1_M2");
   CHECK_STATUS(status);
@@ -849,7 +608,7 @@ int snetCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[0]);
   coorX[0] = strdup("2400");
   coorY[0] = strdup("*");
-  status   = defwSpecialNetShieldPoint(1, coorX, coorY);
+  status = defwSpecialNetShieldPoint(1, coorX, coorY);
   CHECK_STATUS(status);
   status = defwSpecialNetShieldEnd();
   CHECK_STATUS(status);
@@ -867,7 +626,7 @@ int snetCB(defwCallbackType_e c, defiUserData ud) {
   coorY[0] = strdup("342440");
   coorX[1] = strdup("13920");
   coorY[1] = strdup("*");
-  status   = defwSpecialNetShieldPoint(2, coorX, coorY);
+  status = defwSpecialNetShieldPoint(2, coorX, coorY);
   CHECK_STATUS(status);
   status = defwSpecialNetShieldVia("M2_TURN");
   CHECK_STATUS(status);
@@ -875,7 +634,7 @@ int snetCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[0]);
   coorX[0] = strdup("*");
   coorY[0] = strdup("263200");
-  status   = defwSpecialNetShieldPoint(1, coorX, coorY);
+  status = defwSpecialNetShieldPoint(1, coorX, coorY);
   CHECK_STATUS(status);
   status = defwSpecialNetShieldVia("M1_M2");
   CHECK_STATUS(status);
@@ -883,7 +642,7 @@ int snetCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[0]);
   coorX[0] = strdup("2400");
   coorY[0] = strdup("*");
-  status   = defwSpecialNetShieldPoint(1, coorX, coorY);
+  status = defwSpecialNetShieldPoint(1, coorX, coorY);
   CHECK_STATUS(status);
   status = defwSpecialNetShieldEnd();
   CHECK_STATUS(status);
@@ -908,7 +667,7 @@ int snetCB(defwCallbackType_e c, defiUserData ud) {
 
 // NETS
 int netCB(defwCallbackType_e c, defiUserData ud) {
-  int          status;
+  int status;
   const char **coorX, **coorY;
   const char** coorValue;
 
@@ -969,10 +728,10 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   status = defwNetEndOneNet();
   CHECK_STATUS(status);
 
-  coorX     = (const char**)malloc(sizeof(char*) * 5);
-  coorY     = (const char**)malloc(sizeof(char*) * 5);
+  coorX = (const char**)malloc(sizeof(char*) * 5);
+  coorY = (const char**)malloc(sizeof(char*) * 5);
   coorValue = (const char**)malloc(sizeof(char*) * 5);
-  status    = defwNet("my_net");
+  status = defwNet("my_net");
   CHECK_STATUS(status);
   status = defwNetConnection("I1", "A", 0);
   CHECK_STATUS(status);
@@ -988,25 +747,25 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M2", 0, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("14000");
-  coorY[0]     = strdup("341440");
+  coorX[0] = strdup("14000");
+  coorY[0] = strdup("341440");
   coorValue[0] = NULL;
-  coorX[1]     = strdup("9600");
-  coorY[1]     = strdup("*");
+  coorX[1] = strdup("9600");
+  coorY[1] = strdup("*");
   coorValue[1] = NULL;
-  coorX[2]     = strdup("*");
-  coorY[2]     = strdup("282400");
+  coorX[2] = strdup("*");
+  coorY[2] = strdup("282400");
   coorValue[2] = NULL;
-  status       = defwNetPathPoint(3, coorX, coorY, coorValue);
+  status = defwNetPathPoint(3, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
   status = defwNetPathVia("nd1VIA12");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("2400");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("2400");
+  coorY[0] = strdup("*");
   coorValue[0] = NULL;
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1016,13 +775,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M1", 1, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("2400");
-  coorY[0]     = strdup("282400");
+  coorX[0] = strdup("2400");
+  coorY[0] = strdup("282400");
   coorValue[0] = NULL;
-  coorX[1]     = strdup("240");
-  coorY[1]     = strdup("*");
+  coorX[1] = strdup("240");
+  coorY[1] = strdup("*");
   coorValue[1] = NULL;
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1036,7 +795,7 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   coorY[0] = strdup("341440");
   coorX[1] = strdup("14000");
   coorY[1] = strdup("*");
-  status   = defwNetNoshieldPoint(2, coorX, coorY);
+  status = defwNetNoshieldPoint(2, coorX, coorY);
   CHECK_STATUS(status);
   status = defwNetNoshieldEnd();
   CHECK_STATUS(status);
@@ -1095,13 +854,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M1", 0, "RULE1");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("54040");
-  coorY[0]     = strdup("30300");
+  coorX[0] = strdup("54040");
+  coorY[0] = strdup("30300");
   coorValue[0] = strdup("0");
-  coorX[1]     = strdup("*");
-  coorY[1]     = strdup("30900");
+  coorX[1] = strdup("*");
+  coorY[1] = strdup("30900");
   coorValue[1] = NULL;
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1110,13 +869,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[1]);
   status = defwNetPathVia("nd1VIA12");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("*");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("*");
+  coorY[0] = strdup("*");
   coorValue[0] = strdup("0");
-  coorX[1]     = strdup("56280");
-  coorY[1]     = strdup("*");
+  coorX[1] = strdup("56280");
+  coorY[1] = strdup("*");
   coorValue[1] = NULL;
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1125,13 +884,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[1]);
   status = defwNetPathVia("nd1VIA23");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("*");
-  coorY[0]     = strdup("31500");
+  coorX[0] = strdup("*");
+  coorY[0] = strdup("31500");
   coorValue[0] = NULL;
-  coorX[1]     = strdup("55160");
-  coorY[1]     = strdup("*");
+  coorX[1] = strdup("55160");
+  coorY[1] = strdup("*");
   coorValue[1] = NULL;
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1151,13 +910,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M1", 0, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("168280");
-  coorY[0]     = strdup("63300");
+  coorX[0] = strdup("168280");
+  coorY[0] = strdup("63300");
   coorValue[0] = strdup("7");
-  coorX[1]     = strdup("*");
-  coorY[1]     = strdup("64500");
+  coorX[1] = strdup("*");
+  coorY[1] = strdup("64500");
   coorValue[1] = NULL;
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1166,10 +925,10 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[1]);
   status = defwNetPathVia("M1_M2");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("169400");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("169400");
+  coorY[0] = strdup("*");
   coorValue[0] = strdup("8");
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   status = defwNetPathVia("M2_M3");
   CHECK_STATUS(status);
@@ -1190,13 +949,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M1", 0, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("188400");
-  coorY[0]     = strdup("26100");
+  coorX[0] = strdup("188400");
+  coorY[0] = strdup("26100");
   coorValue[0] = strdup("0");
-  coorX[1]     = strdup("*");
-  coorY[1]     = strdup("27300");
+  coorX[1] = strdup("*");
+  coorY[1] = strdup("27300");
   coorValue[1] = strdup("0");
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1206,10 +965,10 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorValue[1]);
   status = defwNetPathVia("M1_M2");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("189560");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("189560");
+  coorY[0] = strdup("*");
   coorValue[0] = strdup("0");
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1234,22 +993,22 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M3", 0, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("269400");
-  coorY[0]     = strdup("64500");
+  coorX[0] = strdup("269400");
+  coorY[0] = strdup("64500");
   coorValue[0] = strdup("0");
-  coorX[1]     = strdup("*");
-  coorY[1]     = strdup("54900");
+  coorX[1] = strdup("*");
+  coorY[1] = strdup("54900");
   coorValue[1] = NULL;
-  coorX[2]     = strdup("170520");
-  coorY[2]     = strdup("*");
+  coorX[2] = strdup("170520");
+  coorY[2] = strdup("*");
   coorValue[2] = NULL;
-  coorX[3]     = strdup("*");
-  coorY[3]     = strdup("37500");
+  coorX[3] = strdup("*");
+  coorY[3] = strdup("37500");
   coorValue[3] = NULL;
-  coorX[4]     = strdup("*");
-  coorY[4]     = strdup("30300");
+  coorX[4] = strdup("*");
+  coorY[4] = strdup("30300");
   coorValue[4] = NULL;
-  status       = defwNetPathPoint(5, coorX, coorY, coorValue);
+  status = defwNetPathPoint(5, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1264,13 +1023,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[4]);
   status = defwNetPathVia("nd1VIA23");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("171080");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("171080");
+  coorY[0] = strdup("*");
   coorValue[0] = NULL;
-  coorX[1]     = strdup("17440");
-  coorY[1]     = strdup("0");
+  coorX[1] = strdup("17440");
+  coorY[1] = strdup("0");
   coorValue[1] = strdup("0");
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1279,13 +1038,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorValue[1]);
   status = defwNetPathVia("nd1VIA23");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("*");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("*");
+  coorY[0] = strdup("*");
   coorValue[0] = NULL;
-  coorX[1]     = strdup("*");
-  coorY[1]     = strdup("26700");
+  coorX[1] = strdup("*");
+  coorY[1] = strdup("26700");
   coorValue[1] = strdup("8");
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1294,23 +1053,23 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorValue[1]);
   status = defwNetPathVia("nd1VIA23");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("177800");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("177800");
+  coorY[0] = strdup("*");
   coorValue[0] = NULL;
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
   free((char*)coorValue[1]);
   status = defwNetPathVia("nd1VIA23");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("*");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("*");
+  coorY[0] = strdup("*");
   coorValue[0] = strdup("8");
-  coorX[1]     = strdup("*");
-  coorY[1]     = strdup("30300");
+  coorX[1] = strdup("*");
+  coorY[1] = strdup("30300");
   coorValue[1] = strdup("8");
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   status = defwNetPathVia("nd1VIA23");
   CHECK_STATUS(status);
@@ -1322,20 +1081,20 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorValue[1]);
   status = defwNetPathVia("nd1VIA23");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("189560");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("189560");
+  coorY[0] = strdup("*");
   coorValue[0] = strdup("8");
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
   free((char*)coorValue[1]);
   status = defwNetPathVia("nd1VIA12");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("*");
-  coorY[0]     = strdup("27300");
+  coorX[0] = strdup("*");
+  coorY[0] = strdup("27300");
   coorValue[0] = strdup("0");
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1344,13 +1103,13 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M3", 1, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("55160");
-  coorY[0]     = strdup("31500");
+  coorX[0] = strdup("55160");
+  coorY[0] = strdup("31500");
   coorValue[0] = strdup("8");
-  coorX[1]     = strdup("*");
-  coorY[1]     = strdup("34500");
+  coorX[1] = strdup("*");
+  coorY[1] = strdup("34500");
   coorValue[1] = strdup("0");
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1360,23 +1119,23 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorValue[1]);
   status = defwNetPathVia("M2_M3");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("149800");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("149800");
+  coorY[0] = strdup("*");
   coorValue[0] = strdup("8");
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
   free((char*)coorValue[0]);
   status = defwNetPathVia("M2_M3");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("*");
-  coorY[0]     = strdup("35700");
+  coorX[0] = strdup("*");
+  coorY[0] = strdup("35700");
   coorValue[0] = NULL;
-  coorX[1]     = strdup("*");
-  coorY[1]     = strdup("37500");
+  coorX[1] = strdup("*");
+  coorY[1] = strdup("37500");
   coorValue[1] = NULL;
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1384,14 +1143,14 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   free((char*)coorY[1]);
   status = defwNetPathVia("M2_M3");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("*");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("*");
+  coorY[0] = strdup("*");
   coorValue[0] = strdup("8");
   ;
-  coorX[1]     = strdup("170520");
-  coorY[1]     = strdup("*");
+  coorX[1] = strdup("170520");
+  coorY[1] = strdup("*");
   coorValue[1] = strdup("0");
-  status       = defwNetPathPoint(2, coorX, coorY, coorValue);
+  status = defwNetPathPoint(2, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1429,10 +1188,10 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M1", 0, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("1288210");
-  coorY[0]     = strdup("580930");
+  coorX[0] = strdup("1288210");
+  coorY[0] = strdup("580930");
   coorValue[0] = NULL;
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1440,7 +1199,7 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   coorX[0] = strdup("*");
   coorY[0] = strdup("582820");
-  status   = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1450,10 +1209,10 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M3", 0, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("1141350");
-  coorY[0]     = strdup("582820");
+  coorX[0] = strdup("1141350");
+  coorY[0] = strdup("582820");
   coorValue[0] = NULL;
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1461,7 +1220,7 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   coorX[0] = strdup("*");
   coorY[0] = strdup("580930");
-  status   = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1471,10 +1230,10 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M1", 0, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("1278410");
-  coorY[0]     = strdup("275170");
+  coorX[0] = strdup("1278410");
+  coorY[0] = strdup("275170");
   coorValue[0] = NULL;
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1482,28 +1241,28 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
   CHECK_STATUS(status);
   status = defwNetPathLayer("M1", 0, NULL);
   CHECK_STATUS(status);
-  coorX[0]     = strdup("1141210");
-  coorY[0]     = strdup("271250");
+  coorX[0] = strdup("1141210");
+  coorY[0] = strdup("271250");
   coorValue[0] = NULL;
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
   status = defwNetPathVia("GETH1W1W1");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("*");
-  coorY[0]     = strdup("271460");
+  coorX[0] = strdup("*");
+  coorY[0] = strdup("271460");
   coorValue[0] = NULL;
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
   status = defwNetPathVia("GETH2W1W1");
   CHECK_STATUS(status);
-  coorX[0]     = strdup("1142820");
-  coorY[0]     = strdup("*");
+  coorX[0] = strdup("1142820");
+  coorY[0] = strdup("*");
   coorValue[0] = NULL;
-  status       = defwNetPathPoint(1, coorX, coorY, coorValue);
+  status = defwNetPathPoint(1, coorX, coorY, coorValue);
   CHECK_STATUS(status);
   free((char*)coorX[0]);
   free((char*)coorY[0]);
@@ -1523,7 +1282,7 @@ int netCB(defwCallbackType_e c, defiUserData ud) {
 
 // GROUPS
 int groupCB(defwCallbackType_e c, defiUserData ud) {
-  int          status;
+  int status;
   const char** groupExpr;
 
   checkType(c);
@@ -1531,11 +1290,11 @@ int groupCB(defwCallbackType_e c, defiUserData ud) {
     dataError();
   }
   groupExpr = (const char**)malloc(sizeof(char*) * 2);
-  status    = defwStartGroups(2);
+  status = defwStartGroups(2);
   CHECK_STATUS(status);
   groupExpr[0] = strdup("cell2");
   groupExpr[1] = strdup("cell3");
-  status       = defwGroup("group1", 2, groupExpr);
+  status = defwGroup("group1", 2, groupExpr);
   CHECK_STATUS(status);
   free((char*)groupExpr[0]);
   free((char*)groupExpr[1]);
@@ -1548,7 +1307,7 @@ int groupCB(defwCallbackType_e c, defiUserData ud) {
   status = defwRealProperty("maxarea", 5.6);
   CHECK_STATUS(status);
   groupExpr[0] = strdup("cell1");
-  status       = defwGroup("group2", 1, groupExpr);
+  status = defwGroup("group2", 1, groupExpr);
   CHECK_STATUS(status);
   free((char*)groupExpr[0]);
   status = defwGroupRegion(0, 10, 1000, 1010, NULL);
@@ -1604,13 +1363,13 @@ static int designendCB(defwCallbackType_e c, defiUserData ud) {
 
 main(int argc, char** argv) {
   char* outfile;
-  int   status;  // return code, if none 0 means error
-  int   res;
+  int status;  // return code, if none 0 means error
+  int res;
 
   // assign the default
   strcpy(defaultOut, "def.in");
-  outfile  = defaultOut;
-  fout     = stdout;
+  outfile = defaultOut;
+  fout = stdout;
   userData = 0x01020304;
 
   double* axis;

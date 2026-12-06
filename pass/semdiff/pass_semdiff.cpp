@@ -20,8 +20,7 @@ bool parse_bool(std::string_view v) { return v != "false" && v != "0" && !v.empt
 }  // namespace
 
 void Pass_semdiff::setup() {
-  Eprp_method m("pass.semdiff",
-                "Structural diff/match: mark corresponding nodes of ref=graph0 and impl=graph1 with a shared `match` id",
+  Eprp_method m("pass.semdiff", "Structural diff/match: mark corresponding nodes of ref=graph0 and impl=graph1 with a shared `match` id",
                 &Pass_semdiff::semdiff);
 
   m.add_label_optional("matching_names", "anchor internal flops/mems by hierarchical name", "false");
@@ -37,10 +36,7 @@ void Pass_semdiff::setup() {
                        "lowered-memory bits, inserted clock gates, or other",
                        "false");
   m.add_label_optional("dump_state", "print per-state-cell pairing outcome (matcher iteration aid)", "false");
-  m.add_label_optional(
-      "hier",
-      "sweep every def pair (entity-paired; --top scopes to its subtree) and aggregate state stats (false = one top pair)",
-      "true");
+  m.add_label_optional("hier", "sweep every def pair (entity-paired; --top scopes to its subtree) and aggregate state stats (false = one top pair)", "true");
   m.add_label_optional("save", "save both lg: libraries back (default: on; off under stats iteration sweeps)", "");
   m.add_label_optional("match",
                        "explicit state pairs 'ref=impl' (comma/newline-separated) or @FILE, the formal.lec.match "
@@ -72,12 +68,12 @@ void Pass_semdiff::semdiff(Eprp_var& var) {
   }
 
   semdiff::Semdiff_options o;
-  o.matching_names   = parse_bool(var.get("matching_names", "false"));
-  o.state_pairing    = parse_bool(var.get("state_pairing", "false"));
-  o.dump_state       = parse_bool(var.get("dump_state", "false"));
-  o.id_granularity   = std::string{var.get("id_granularity", "pair")};
-  o.name_noise       = std::strtod(std::string{var.get("name_noise", "0")}.c_str(), nullptr);
-  o.noise_seed       = std::strtoull(std::string{var.get("noise_seed", "1")}.c_str(), nullptr, 10);
+  o.matching_names = parse_bool(var.get("matching_names", "false"));
+  o.state_pairing = parse_bool(var.get("state_pairing", "false"));
+  o.dump_state = parse_bool(var.get("dump_state", "false"));
+  o.id_granularity = std::string{var.get("id_granularity", "pair")};
+  o.name_noise = std::strtod(std::string{var.get("name_noise", "0")}.c_str(), nullptr);
+  o.noise_seed = std::strtoull(std::string{var.get("noise_seed", "1")}.c_str(), nullptr, 10);
   o.synalign_maxiter = static_cast<uint32_t>(std::strtoul(std::string{var.get("synalign_maxiter", "64")}.c_str(), nullptr, 10));
 
   semdiff::structural_match(var.graphs[0].get(), var.graphs[1].get(), o);

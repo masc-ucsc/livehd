@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Simulation and source-level checking commands.
 
 #include <unistd.h>
@@ -11,8 +11,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
-#include <functional>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <limits>
@@ -24,7 +24,6 @@
 #include <sstream>
 #include <thread>
 
-#include "option_text.hpp"
 #include "absl/strings/str_join.h"
 #include "cgen_verilog.hpp"
 #include "diag.hpp"
@@ -33,22 +32,23 @@
 #include "file_utils.hpp"
 #include "graph_library_singleton.hpp"
 #include "job_manager.hpp"
-#include "lhd_kernel_internal.hpp"
 #include "lhd_compile_cache.hpp"
+#include "lhd_kernel_internal.hpp"
 #include "lhd_sim_fuzz.hpp"
 #include "lhd_sim_options.hpp"
 #include "lnast_sim.hpp"
+#include "option_text.hpp"
 #include "pass.hpp"
 #include "prp2lnast.hpp"
-#include "upass_tolg.hpp"
 #include "prp_sim.hpp"
-#include "run.hpp"
-#include "sim_driver_error.hpp"
-#include "source_path.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#include "run.hpp"
+#include "sim_driver_error.hpp"
+#include "source_path.hpp"
 #include "tb_abi.hpp"
+#include "upass_tolg.hpp"
 #include "worker_pool.hpp"  // livehd::run_workers (big-stack workers)
 
 namespace lhd {
@@ -72,11 +72,10 @@ std::string simrt_path() {
   throw Lhd_error{"dependency", "lhd_simrt (the LLVM testbench runtime) not found next to lhd", "build //lhd:lhd_simrt or set LHD_SIMRT=/path/to/lhd_simrt"};
 }
 
-
 namespace {
 
 uint32_t parse_u32(std::string_view key, const std::string& v, uint32_t lo, uint32_t hi) {
-  uint32_t out            = 0;
+  uint32_t out = 0;
   const auto [end, error] = std::from_chars(v.data(), v.data() + v.size(), out);
   if (error != std::errc{} || end != v.data() + v.size() || out < lo || out > hi) {
     throw Lhd_error{"usage", std::format("--set {} expects a whole number in [{}, {}], got '{}'", key, lo, hi, v), ""};
@@ -104,7 +103,7 @@ sim_fuzz::Config decode_fuzz(const Options& opts) {
   if (!c.golden.empty() && c.lambda.empty()) {
     throw Lhd_error{"usage", "--set sim.fuzz.golden needs --set sim.fuzz.lambda (the lambda under test)", ""};
   }
-  uint64_t   seed         = 0;
+  uint64_t seed = 0;
   const auto [end, error] = std::from_chars(opts.seed.data(), opts.seed.data() + opts.seed.size(), seed);
   if (error == std::errc{} && end == opts.seed.data() + opts.seed.size()) {
     c.seed = seed;
@@ -116,17 +115,17 @@ Lhd_error to_lhd_error(const livehd::sim::Driver_error& error) {
   using Kind = livehd::sim::Driver_error_kind;
   const char* cls = "internal";
   switch (error.kind) {
-    case Kind::usage: cls = "usage"; break;
+    case Kind::usage       : cls = "usage"; break;
     case Kind::missing_file: cls = "missing_file"; break;
-    case Kind::unsupported: cls = "unsupported"; break;
-    case Kind::config: cls = "config"; break;
-    case Kind::internal: cls = "internal"; break;
+    case Kind::unsupported : cls = "unsupported"; break;
+    case Kind::config      : cls = "config"; break;
+    case Kind::internal    : cls = "internal"; break;
   }
   return {cls, error.message, error.hint};
 }
 
-std::vector<std::shared_ptr<Lnast>> select_elaborated_tests(const Eprp_var& design, std::span<const std::string> sources,
-                                                          const std::string& selector, std::string& file) {
+std::vector<std::shared_ptr<Lnast>> select_elaborated_tests(const Eprp_var& design, std::span<const std::string> sources, const std::string& selector,
+                                                            std::string& file) {
   std::map<fs::path, std::vector<std::shared_ptr<Lnast>>> by_source;
   for (const auto& unit : design.lnasts) {
     if (unit && unit->is_test() && !unit->test_name().empty()) {
@@ -153,25 +152,20 @@ std::vector<std::shared_ptr<Lnast>> select_elaborated_tests(const Eprp_var& desi
     }
     break;
   }
-  throw Lhd_error{"usage",
-                  selector.empty() ? std::format("no test blocks found in {}", file)
-                                   : std::format("no test named '{}' in {}", selector, file),
-                  ""};
+  throw Lhd_error{"usage", selector.empty() ? std::format("no test blocks found in {}", file) : std::format("no test named '{}' in {}", selector, file), ""};
 }
 
 // The CLI supplies compile results and decoded options to the DUT package.
 std::vector<livehd::sim::Dut> setup_dut_kernels(Options& opts, Result& res, const Eprp_var& design, const std::string& dir,
-                                              std::span<const std::shared_ptr<Lnast>> tests,
-                                              std::span<const std::string> fuzz_roots, std::string_view test_selector) {
+                                                std::span<const std::shared_ptr<Lnast>> tests, std::span<const std::string> fuzz_roots,
+                                                std::string_view test_selector) {
   const auto artifact_key = compile_cache_sim_artifact_key(opts, res, test_selector);
   if (auto cached = compile_cache_restore_sim_artifact(artifact_key, res, dir)) {
     res.outputs.push_back(dir);
     return std::move(*cached);
   }
   if (design.graphs.empty()) {
-    throw Lhd_error{"config",
-                    "no synthesizable modules to emit as sim:",
-                    "the design produced no LGraphs (a pure-comptime program has no module IO)"};
+    throw Lhd_error{"config", "no synthesizable modules to emit as sim:", "the design produced no LGraphs (a pure-comptime program has no module IO)"};
   }
 
   livehd::lnast_llvm::Sim_request request;
@@ -266,8 +260,8 @@ std::vector<livehd::sim::Dut> setup_dut_kernels(Options& opts, Result& res, cons
   if (!emitted.ok) {
     throw Lhd_error{"unsupported", std::format("`lhd sim` does not cover this run: {}", emitted.why), ""};
   }
-  res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{}",
-                                           emitted.words, emitted.instructions, emitted.invalid_checks));
+  res.recipe_steps.emplace_back(
+      std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{}", emitted.words, emitted.instructions, emitted.invalid_checks));
   std::vector<Eprp_var::Emitted_file> manifest;
   std::vector<std::string> emitted_files;
   for (const auto& dut : emitted.duts) {
@@ -290,11 +284,10 @@ std::vector<livehd::sim::Dut> setup_dut_kernels(Options& opts, Result& res, cons
   return std::move(emitted.duts);
 }
 
-
 }  // namespace
 
 void sim_command(Options& opts, Result& res) {
-  res.command             = "sim pyrope";
+  res.command = "sim pyrope";
   if (opts.files.empty() && (!opts.sim_run_only || opts.list_tests)) {
     throw Lhd_error{"usage", "sim requires a .prp file", "e.g. `lhd sim foo.prp` or `lhd sim foo.prp test.name`"};
   }
@@ -311,7 +304,7 @@ void sim_command(Options& opts, Result& res) {
   // pre-compiled lg: library (`import("lg:Cpu")`) beside the testbench.
   // Run-only execution can get the testbench filename from setup metadata.
   std::vector<std::string> sources;
-  std::string              test_sel;
+  std::string test_sel;
   for (const auto& f : opts.files) {
     if (str_tools::ends_with(f, ".prp")) {
       sources.push_back(f);
@@ -329,7 +322,7 @@ void sim_command(Options& opts, Result& res) {
   std::string file = sources.empty() ? std::string{} : sources.back();
   if (opts.list_tests && sources.size() > 1) {
     std::vector<prp_sim::Test_info> probe;
-    std::string                     perr;
+    std::string perr;
     // A non-zero return means the probe FAILED — but list_tests conflates two
     // failures under rc=1: a real read/parse error (the user's problem, must
     // surface) and "parsed fine, holds no `test` block" (the REORDER SIGNAL —
@@ -338,8 +331,8 @@ void sim_command(Options& opts, Result& res) {
     // argument orders work; treating both as fatal made tb-first invocations
     // die with "no test blocks found in <dut>.prp" before the reorder scan
     // ever ran.
-    const int                       rc            = prp_sim::list_tests(file, "", probe, perr);
-    const bool                      last_testless = rc != 0 && perr.rfind("no test blocks found", 0) == 0;
+    const int rc = prp_sim::list_tests(file, "", probe, perr);
+    const bool last_testless = rc != 0 && perr.rfind("no test blocks found", 0) == 0;
     if (rc != 0 && !last_testless) {
       throw Lhd_error{"usage", perr.empty() ? std::format("cannot read `{}`", file) : perr, ""};
     }
@@ -355,9 +348,9 @@ void sim_command(Options& opts, Result& res) {
     }
   }
   const bool setup_only = opts.sim_setup_only;
-  const bool run_only   = opts.sim_run_only;
-  const bool list_only  = opts.list_tests;
-  const bool pretty     = opts.diag_fmt == Diag_fmt::pretty;
+  const bool run_only = opts.sim_run_only;
+  const bool list_only = opts.list_tests;
+  const bool pretty = opts.diag_fmt == Diag_fmt::pretty;
   if (setup_only && run_only) {
     throw Lhd_error{"usage", "--setup-only and --run-only are mutually exclusive", ""};
   }
@@ -370,12 +363,12 @@ void sim_command(Options& opts, Result& res) {
   // human-readable listing in pretty mode; `--diag-fmt` overrides the auto-pick.
   if (list_only) {
     std::vector<prp_sim::Test_info> tests;
-    std::string                     err;
+    std::string err;
     if (prp_sim::list_tests(file, test_sel, tests, err) != 0) {
-      res.status        = "fail";
-      res.error_class   = "usage";
+      res.status = "fail";
+      res.error_class = "usage";
       res.error_message = err;
-      res.exit_code     = exit_code_for(res.error_class);
+      res.exit_code = exit_code_for(res.error_class);
       return;
     }
     if (pretty) {
@@ -384,10 +377,7 @@ void sim_command(Options& opts, Result& res) {
         std::print("  {}", t.name);
         for (size_t i = 0; i < t.params.size(); ++i) {
           const auto& p = t.params[i];
-          std::print("{}{}{}",
-                     i == 0 ? "(" : ", ",
-                     p.name,
-                     p.required ? std::string(": required") : std::format(" = {}", p.default_text));
+          std::print("{}{}{}", i == 0 ? "(" : ", ", p.name, p.required ? std::string(": required") : std::format(" = {}", p.default_text));
         }
         if (!t.params.empty()) {
           std::print(")");
@@ -419,7 +409,7 @@ void sim_command(Options& opts, Result& res) {
     if (run_only) {
       throw Lhd_error{"usage", "--run-only needs --workdir pointing at a prior --setup-only build", ""};
     }
-    auto              tmpl = (fs::temp_directory_path() / "lhd_sim_XXXXXX").string();
+    auto tmpl = (fs::temp_directory_path() / "lhd_sim_XXXXXX").string();
     std::vector<char> buf(tmpl.c_str(), tmpl.c_str() + tmpl.size() + 1);
     if (::mkdtemp(buf.data()) == nullptr) {
       throw Lhd_error{"config", "could not create a temp dir for the sim build", "set $TMPDIR or pass --workdir"};
@@ -433,17 +423,16 @@ void sim_command(Options& opts, Result& res) {
   // failure (a missing driver source reads as a codegen bug, not a stale or
   // mistyped --workdir).
   if (run_only && !fs::exists(simdir)) {
-    throw Lhd_error{"missing_file",
-                    std::format("--run-only found no sim build in '{}'", simroot),
+    throw Lhd_error{"missing_file", std::format("--run-only found no sim build in '{}'", simroot),
                     "run `lhd sim <tb.prp> --setup-only --workdir <dir>` first, or check --workdir points at that dir"};
   }
 
   // --set sim.vcd=true / --vcd-from / --vcd-on-fail: the VCD is not the simulator's business. The setup also writes a
   // trace object (`drv.tb.trace.o`) and, after the run, lhd replays it from the nearest checkpoint (`lhd_simrt
   // --vcd-out`), one `<workdir>/<test>.vcd` per test.
-  bool        eval_counts  = false;
-  bool        compile_only = false;
-  bool        vcd_on       = false;
+  bool eval_counts = false;
+  bool compile_only = false;
+  bool vcd_on = false;
   std::string tune_profile = "auto";
   for (const auto& [k, v] : opts.sets) {
     if (k == "sim.compile_only") {
@@ -463,11 +452,11 @@ void sim_command(Options& opts, Result& res) {
   // runs consume it (hot-first JIT layout and branch weights). Otherwise (off/auto, or no --workdir) the profile is
   // neither collected nor consumed, even if a stale eval_kernels.txt sits in the workdir.
   const bool profile_use = !opts.workdir.empty() && (tune_profile == "on" || tune_profile == "true" || tune_profile == "1");
-  bool       profile_collect = false;
+  bool profile_collect = false;
   if (!run_only && !eval_counts && profile_use) {
     std::error_code pec;
     if (!fs::exists(fs::path(simdir) / "eval_kernels.txt", pec)) {
-      eval_counts     = true;
+      eval_counts = true;
       profile_collect = true;
     }
   }
@@ -484,33 +473,29 @@ void sim_command(Options& opts, Result& res) {
   }
   if (!fuzz.lambda.empty()) {
     if (!test_sel.empty()) {
-      throw Lhd_error{"usage",
-                      std::format("--set sim.fuzz.lambda runs only its generated harness; drop the test selector '{}'", test_sel),
-                      ""};
+      throw Lhd_error{"usage", std::format("--set sim.fuzz.lambda runs only its generated harness; drop the test selector '{}'", test_sel), ""};
     }
     file = sim_fuzz::harness_path(simroot, fuzz);
   }
   if (run_only && eval_counts) {
     const auto manifest = livehd::file_utils::read_file(simdir + "/" + std::string(prp_tb::kManifest));
     if (!manifest || manifest->find("\"eval_word\"") == std::string::npos) {
-      throw Lhd_error{"usage",
-                      "sim.eval_counts requires simulator setup",
-                      "rerun --setup-only with --set sim.eval_counts=true"};
+      throw Lhd_error{"usage", "sim.eval_counts requires simulator setup", "rerun --setup-only with --set sim.eval_counts=true"};
     }
   }
   if (opts.sim_vcd_from >= 0 || opts.sim_vcd_on_fail) {
     vcd_on = true;
   }
-  opts.sim_observe          = vcd_on || !opts.sim_probe.empty() || !opts.sim_break_when.empty() || !opts.sim_query.empty();
+  opts.sim_observe = vcd_on || !opts.sim_probe.empty() || !opts.sim_break_when.empty() || !opts.sim_query.empty();
   const std::string vcd_dir = vcd_on ? fs::absolute(simroot).string() : std::string{};
 
   // --set sim.checkpoint* : periodic native checkpoints of the DUT state and the testbench frame under
   // <simroot>/ckpt/<test>/c<cycle>/ (state.bin, frame.bin, meta.json). Default ON; a short run (< the min-secs floor)
   // writes none. The runtime owns the fork cadence and the prune.
-  bool        ckpt_on   = true;
-  bool        init_zero = false;
+  bool ckpt_on = true;
+  bool init_zero = false;
   std::string warn_undefined;
-  bool        unknown_zero = false;
+  bool unknown_zero = false;
   std::string ckpt_min_secs, ckpt_max, ckpt_max_overhead, ckpt_every;
   for (const auto& [k, v] : opts.sets) {
     if (k == "sim.checkpoint") {
@@ -528,8 +513,7 @@ void sim_command(Options& opts, Result& res) {
     } else if (k == "sim.warn_undefined") {
       warn_undefined = str_tools::parse_bool(v).value_or(false) ? "true" : "false";
     } else if (k == "compile.unknown_zero") {
-      unknown_zero
-          = str_tools::parse_bool(v).value_or(false);  // the testbench's `?` literals too (the DUT side gets the same flag)
+      unknown_zero = str_tools::parse_bool(v).value_or(false);  // the testbench's `?` literals too (the DUT side gets the same flag)
     }
   }
   const std::string ckpt_dir = ckpt_on ? (fs::absolute(simroot).string() + "/ckpt") : std::string{};
@@ -548,8 +532,7 @@ void sim_command(Options& opts, Result& res) {
     throw Lhd_error{"usage", "--probe-from is after --probe-to", ""};
   }
   if (ckpt_dir.empty() && opts.sim_restart_cycle >= 0) {
-    throw Lhd_error{"usage",
-                    "--restart-cycle needs checkpoints — do not combine it with --set sim.checkpoint=false",
+    throw Lhd_error{"usage", "--restart-cycle needs checkpoints — do not combine it with --set sim.checkpoint=false",
                     "run once with checkpointing on to create them, then --restart-cycle"};
   }
 
@@ -559,13 +542,13 @@ void sim_command(Options& opts, Result& res) {
   // the PREVIOUS setup's testbench object and report PASS for sources that no longer compile. A failing setup deletes
   // the old object and records its error in kSetupFailed, so --run-only can report the real setup error.
   static constexpr std::string_view kSetupFailed = "setup_failed.txt";
-  const std::string                 setup_failed = std::format("{}/{}", simdir, kSetupFailed);
+  const std::string setup_failed = std::format("{}/{}", simdir, kSetupFailed);
   struct Setup_outcome {
     const std::string& marker;
-    const Result&      res;
-    const int          uncaught = std::uncaught_exceptions();
-    std::string        thrown_cls;  // an exception the setup threw (it never reaches res here)
-    std::string        thrown_msg;
+    const Result& res;
+    const int uncaught = std::uncaught_exceptions();
+    std::string thrown_cls;  // an exception the setup threw (it never reaches res here)
+    std::string thrown_msg;
     ~Setup_outcome() {
       std::error_code ec;
       if (res.status == "pass" && std::uncaught_exceptions() == uncaught) {
@@ -577,11 +560,10 @@ void sim_command(Options& opts, Result& res) {
       fs::remove(dir / prp_tb::kTraceObject, ec);
       fs::remove(dir / prp_tb::kManifest, ec);
       std::ofstream out(marker, std::ios::trunc);
-      const bool    from_res = res.status != "pass";
-      const auto    cls      = from_res ? res.error_class : thrown_cls;
-      const auto    msg      = from_res ? res.error_message : thrown_msg;
-      out << (cls.empty() ? "internal" : cls) << '\n'
-          << (msg.empty() ? std::string{"the setup did not complete (see its diagnostics)"} : msg) << '\n';
+      const bool from_res = res.status != "pass";
+      const auto cls = from_res ? res.error_class : thrown_cls;
+      const auto msg = from_res ? res.error_message : thrown_msg;
+      out << (cls.empty() ? "internal" : cls) << '\n' << (msg.empty() ? std::string{"the setup did not complete (see its diagnostics)"} : msg) << '\n';
     }
   };
 
@@ -591,7 +573,7 @@ void sim_command(Options& opts, Result& res) {
     ensure_dir(simdir);
     setup_outcome.emplace(setup_failed, res);
     opts.language = "pyrope";
-    opts.files    = sources;  // compile ALL positional sources (imports resolve across them)
+    opts.files = sources;  // compile ALL positional sources (imports resolve across them)
     // `sim` is DYNAMIC verification: each `test` block's asserts are checked by running it, not formally. Skip
     // pass.formal — a `test` lowers to a never-instantiated comb whose runtime parameters become free inputs, so a
     // concrete-valued assert (`assert(acc == 22)`) would otherwise be "refuted" over those free inputs even though the
@@ -637,8 +619,17 @@ void sim_command(Options& opts, Result& res) {
             throw to_lhd_error(e);
           }
           Eprp_var harness;
-          run_step("inou.prp", harness, {{"files", file}}, opts, res);
-          run_step("pass.upass", harness, {{"toln", "true"}, {"elaborate_test_ticks", "true"}}, opts, res);
+          run_step("inou.prp", harness,
+                   {
+                       {"files", file}
+          },
+                   opts, res);
+          run_step("pass.upass", harness,
+                   {
+                       {                "toln", "true"},
+                       {"elaborate_test_ticks", "true"}
+          },
+                   opts, res);
           const std::array generated{file};
           elaborated_tests = select_elaborated_tests(harness, generated, test_sel, file);
         }
@@ -648,7 +639,7 @@ void sim_command(Options& opts, Result& res) {
       setup_outcome->thrown_msg = e.msg;
       throw;
     } catch (const std::exception& e) {
-      const auto classified     = classify_engine_failure(e.what());  // what lhd_main reports for it
+      const auto classified = classify_engine_failure(e.what());  // what lhd_main reports for it
       setup_outcome->thrown_cls = classified.cls;
       setup_outcome->thrown_msg = classified.msg;
       throw;
@@ -671,10 +662,10 @@ void sim_command(Options& opts, Result& res) {
       if (!result) {
         const auto& error = result.error();
         livehd::diag::err("sim.tbgen", error.code, error.category).at(error.span).msg("{}", error.message).emit();
-        res.status        = "fail";
-        res.error_class   = error.category == "type" ? "syntax" : "unsupported";
+        res.status = "fail";
+        res.error_class = error.category == "type" ? "syntax" : "unsupported";
         res.error_message = error.message;
-        res.exit_code     = exit_code_for(res.error_class);
+        res.exit_code = exit_code_for(res.error_class);
         return;
       }
     }
@@ -695,17 +686,17 @@ void sim_command(Options& opts, Result& res) {
   }
   if (run_only && fs::exists(setup_failed)) {
     std::ifstream fin(setup_failed);
-    std::string   klass;
+    std::string klass;
     std::getline(fin, klass);
     std::string msg{std::istreambuf_iterator<char>(fin), std::istreambuf_iterator<char>()};
     while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r')) {
       msg.pop_back();
     }
-    res.status        = "fail";
-    res.error_class   = klass.empty() ? "internal" : klass;
+    res.status = "fail";
+    res.error_class = klass.empty() ? "internal" : klass;
     res.error_message = std::format("the last --setup-only in {} failed: {}", simroot, msg);
-    res.error_hint    = "fix that error and rerun --setup-only; --run-only never runs a simulator older than the sources";
-    res.exit_code     = exit_code_for(res.error_class);
+    res.error_hint = "fix that error and rerun --setup-only; --run-only never runs a simulator older than the sources";
+    res.exit_code = exit_code_for(res.error_class);
     return;
   }
   if (compile_only) {
@@ -713,37 +704,37 @@ void sim_command(Options& opts, Result& res) {
   }
 
   livehd::sim::Run_request request;
-  request.runtime           = simrt_path();
-  request.file              = file;
-  request.simdir            = simdir;
-  request.workdir           = simroot;
-  request.test              = test_sel;
-  request.seed              = opts.seed_explicit ? opts.seed : std::string{};
-  request.plusargs          = opts.sim_plusargs;
-  request.init_zero         = init_zero;
-  request.unknown_zero      = unknown_zero;
-  request.use_profile       = profile_use;
-  request.pretty            = pretty;
-  request.warn_undefined    = warn_undefined;
-  request.ckpt_dir          = ckpt_dir;
-  request.ckpt_min_secs     = ckpt_min_secs;
-  request.ckpt_max          = ckpt_max;
+  request.runtime = simrt_path();
+  request.file = file;
+  request.simdir = simdir;
+  request.workdir = simroot;
+  request.test = test_sel;
+  request.seed = opts.seed_explicit ? opts.seed : std::string{};
+  request.plusargs = opts.sim_plusargs;
+  request.init_zero = init_zero;
+  request.unknown_zero = unknown_zero;
+  request.use_profile = profile_use;
+  request.pretty = pretty;
+  request.warn_undefined = warn_undefined;
+  request.ckpt_dir = ckpt_dir;
+  request.ckpt_min_secs = ckpt_min_secs;
+  request.ckpt_max = ckpt_max;
   request.ckpt_max_overhead = ckpt_max_overhead;
-  request.ckpt_every        = ckpt_every;
-  request.restart_cycle     = opts.sim_restart_cycle;
-  request.list_signals      = opts.sim_list_signals;
-  request.probe             = opts.sim_probe;
-  request.probe_from        = opts.sim_probe_from;
-  request.probe_to          = opts.sim_probe_to;
-  request.break_when        = opts.sim_break_when;
-  request.query             = opts.sim_query;
-  request.vcd_dir           = vcd_dir;
-  request.vcd_on            = vcd_on;
-  request.vcd_on_fail       = opts.sim_vcd_on_fail;
-  request.vcd_from          = opts.sim_vcd_from;
-  request.vcd_to            = opts.sim_vcd_to;
-  request.vcd_fail_window   = opts.sim_vcd_fail_window;
-  request.jobs              = livehd::Job_manager::global().ceiling();
+  request.ckpt_every = ckpt_every;
+  request.restart_cycle = opts.sim_restart_cycle;
+  request.list_signals = opts.sim_list_signals;
+  request.probe = opts.sim_probe;
+  request.probe_from = opts.sim_probe_from;
+  request.probe_to = opts.sim_probe_to;
+  request.break_when = opts.sim_break_when;
+  request.query = opts.sim_query;
+  request.vcd_dir = vcd_dir;
+  request.vcd_on = vcd_on;
+  request.vcd_on_fail = opts.sim_vcd_on_fail;
+  request.vcd_from = opts.sim_vcd_from;
+  request.vcd_to = opts.sim_vcd_to;
+  request.vcd_fail_window = opts.sim_vcd_fail_window;
+  request.jobs = livehd::Job_manager::global().ceiling();
   try {
     auto result = livehd::sim::run(request, [&res](std::string_view name, const std::function<void()>& task) {
       Phase_timer phase(res, name);
@@ -779,7 +770,7 @@ void sim_command(Options& opts, Result& res) {
     // The runtime writes eval_kernels.txt only when some kernel was profiled. Leave an empty marker otherwise, so the
     // next run does not collect again (the readers ignore an empty profile).
     std::error_code pec;
-    const auto      prof = fs::path(simdir) / "eval_kernels.txt";
+    const auto prof = fs::path(simdir) / "eval_kernels.txt";
     if (!fs::exists(prof, pec)) {
       std::ofstream{prof};
     }
@@ -801,18 +792,13 @@ std::string locate_lgcheck() {
     }
   }
   auto exe_dir = livehd::file_utils::get_exe_path();
-  for (const auto& cand : {std::string{"./inou/yosys/lgcheck"},
-                           std::string{"inou/yosys/lgcheck"},
-                           exe_dir + "/../inou/yosys/lgcheck",
-                           exe_dir + "/lhd.runfiles/_main/inou/yosys/lgcheck",
-                           exe_dir + "/lhd.runfiles/livehd/inou/yosys/lgcheck"}) {
+  for (const auto& cand : {std::string{"./inou/yosys/lgcheck"}, std::string{"inou/yosys/lgcheck"}, exe_dir + "/../inou/yosys/lgcheck",
+                           exe_dir + "/lhd.runfiles/_main/inou/yosys/lgcheck", exe_dir + "/lhd.runfiles/livehd/inou/yosys/lgcheck"}) {
     if (::access(cand.c_str(), X_OK) == 0) {
       return fs::absolute(cand).string();
     }
   }
-  throw Lhd_error{"dependency",
-                  "lgcheck (inou/yosys/lgcheck) not found",
-                  "run from the LiveHD repo root or set LHD_LGCHECK=/path/to/lgcheck"};
+  throw Lhd_error{"dependency", "lgcheck (inou/yosys/lgcheck) not found", "run from the LiveHD repo root or set LHD_LGCHECK=/path/to/lgcheck"};
 }
 
 // The yosys binary lgcheck shells out to. lgcheck's own fallbacks are
@@ -830,9 +816,7 @@ std::string locate_lgcheck_yosys() {
     }
   }
   auto exe_dir = livehd::file_utils::get_exe_path();
-  for (const auto& cand : {std::string{"bazel-bin/inou/yosys/yosys2"},
-                           exe_dir + "/../inou/yosys/yosys2",
-                           exe_dir + "/lhd.runfiles/_main/inou/yosys/yosys2",
+  for (const auto& cand : {std::string{"bazel-bin/inou/yosys/yosys2"}, exe_dir + "/../inou/yosys/yosys2", exe_dir + "/lhd.runfiles/_main/inou/yosys/yosys2",
                            exe_dir + "/lhd.runfiles/livehd/inou/yosys/yosys2"}) {
     if (::access(cand.c_str(), X_OK) == 0) {
       return fs::absolute(cand).string();
@@ -843,21 +827,19 @@ std::string locate_lgcheck_yosys() {
 
 // Load one --impl/--ref side into `var.graphs` (no cgen). Defined below; both
 // lec backends share it.
-void load_side_graphs(Options& opts, Result& res, const std::string& kind, const std::string& path, std::string_view side,
-                      Eprp_var& var);
+void load_side_graphs(Options& opts, Result& res, const std::string& kind, const std::string& path, std::string_view side, Eprp_var& var);
 
 // Return a verilog file for an --impl/--ref side (the lgyosys/lgcheck backend):
 // a verilog side passes straight through (lgcheck reads Verilog directly);
 // every other kind is loaded to graphs (load_side_graphs) and re-emitted with
 // cgen into the scratch workdir.
-std::string materialize_verilog(Options& opts, Result& res, const std::string& kind, const std::string& path,
-                                std::string_view side) {
+std::string materialize_verilog(Options& opts, Result& res, const std::string& kind, const std::string& path, std::string_view side) {
   // Concatenating with `ofs << ifs.rdbuf()` is wrong twice: inserting an EMPTY
   // streambuf sets failbit and silently drops every later module written to the
   // same stream, and a source without a trailing newline glues its `endmodule`
   // onto the next `module`.  Read, then append with a guaranteed separator.
   auto append_file = [](std::ofstream& ofs, const std::string& p) {
-    std::ifstream      ifs(p);
+    std::ifstream ifs(p);
     std::ostringstream oss;
     oss << ifs.rdbuf();
     const auto text = oss.str();
@@ -882,9 +864,9 @@ std::string materialize_verilog(Options& opts, Result& res, const std::string& k
   } else {
     Eprp_var var;
     load_side_graphs(opts, res, kind, path, side, var);  // lg/pyrope/ln -> graphs (throws if empty)
-    auto          scratch  = std::format("{}/check_{}", workdir(opts), side);
-    const auto&   side_top = side == "ref" ? opts.ref_top : opts.impl_top;
-    const auto    files    = cgen_into(opts, res, var, scratch, false, side_top.empty() ? opts.top : side_top);
+    auto scratch = std::format("{}/check_{}", workdir(opts), side);
+    const auto& side_top = side == "ref" ? opts.ref_top : opts.impl_top;
+    const auto files = cgen_into(opts, res, var, scratch, false, side_top.empty() ? opts.top : side_top);
     std::ofstream ofs(out);
     for (const auto& file : files) {
       append_file(ofs, std::format("{}/{}", scratch, file.relative_path));
@@ -905,10 +887,10 @@ std::string materialize_verilog(Options& opts, Result& res, const std::string& k
       throw Lhd_error{"usage", std::format("lec --lib expects lg:DIR, got '{}:'", lp.kind), ""};
     }
     Eprp_var lib_var;
-    auto     lib_side = std::format("{}_lib{}", side, i);
+    auto lib_side = std::format("{}_lib{}", side, i);
     load_side_graphs(lib_opts, res, lp.kind, lp.path, lib_side, lib_var);
-    auto          scratch = std::format("{}/check_{}", workdir(opts), lib_side);
-    const auto    files   = cgen_into(lib_opts, res, lib_var, scratch);
+    auto scratch = std::format("{}/check_{}", workdir(opts), lib_side);
+    const auto files = cgen_into(lib_opts, res, lib_var, scratch);
     std::ofstream ofs(out, std::ios::app);
     for (const auto& file : files) {
       append_file(ofs, std::format("{}/{}", scratch, file.relative_path));

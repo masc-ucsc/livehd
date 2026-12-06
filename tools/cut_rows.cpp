@@ -12,8 +12,8 @@ int main(int argc, char** argv) {
   namespace ph = livehd::physical;
   try {
     std::vector<std::string> lefs;
-    std::string              def, output, endcap, tap, tracks;
-    int64_t                  hx = -1, hy = -1, minimum = -1, distance = -1;
+    std::string def, output, endcap, tap, tracks;
+    int64_t hx = -1, hy = -1, minimum = -1, distance = -1;
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
       if (i + 1 == argc) {
@@ -33,8 +33,8 @@ int main(int argc, char** argv) {
       } else if (key == "--tracks") {
         tracks = value;
       } else {
-        size_t     consumed = 0;
-        const auto n        = std::stoll(value, &consumed);
+        size_t consumed = 0;
+        const auto n = std::stoll(value, &consumed);
         if (consumed != value.size()) {
           throw std::invalid_argument("expected integral DBU");
         }
@@ -55,7 +55,7 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("cut_rows requires --lef, --def, --output, --halo-x-dbu, --halo-y-dbu, --min-row-width-dbu");
     }
     const auto tech = ph::read_lef(lefs);
-    auto       fp   = ph::read_def(def);
+    auto fp = ph::read_def(def);
     if (!tracks.empty()) {
       std::ifstream file(tracks);
       if (!file) {

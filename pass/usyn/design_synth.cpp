@@ -30,10 +30,9 @@ namespace gu = graph_util;
 // equivalence check matches, with state names) and native barrier names.
 // Definition regions have no design IO; their port and net names, like every
 // other boundary-net name, stay out of the cache identity.
-Identity_names identity_names(const partition::Region_body& rb, const synth::Region_blast& blast, std::string_view top,
-                              Budget& io) {
+Identity_names identity_names(const partition::Region_body& rb, const synth::Region_blast& blast, std::string_view top, Budget& io) {
   Identity_names names;
-  const auto     source = rb.src ? rb.src->get_name() : std::string_view{};
+  const auto source = rb.src ? rb.src->get_name() : std::string_view{};
   // A whole-design flatten partitions a scratch copy that keeps top's IO.
   if (source == top || source == partition::flatten_scratch_name(top)) {
     std::vector<std::string> inputs, outputs;
@@ -125,8 +124,7 @@ Identity_names identity_names(const partition::Region_body& rb, const synth::Reg
 // identity_names, only the design-top region names inputs: a definition
 // region's ports are not design inputs (each instance may drive them from a
 // different clock root), so it gets no names at all.
-std::vector<std::string> region_input_names(const partition::Region_body& rb, const synth::Region_blast& blast,
-                                            std::string_view top) {
+std::vector<std::string> region_input_names(const partition::Region_body& rb, const synth::Region_blast& blast, std::string_view top) {
   const auto source = rb.src ? rb.src->get_name() : std::string_view{};
   if (source != top && source != partition::flatten_scratch_name(top)) {
     return {};
@@ -139,9 +137,9 @@ std::vector<std::string> region_input_names(const partition::Region_body& rb, co
     }
     const auto [port, lane] = blast.pi_order[origin.index];
     if (port < rb.inputs.size() && gu::is_graph_input_pin(rb.inputs[port].src_driver)) {
-      const auto& p    = rb.inputs[port];
-      const auto  name = gu::pin_name_of(p.src_driver);
-      names[i]         = p.bits > 1 ? std::format("{}[{}]", name, lane) : std::string{name};
+      const auto& p = rb.inputs[port];
+      const auto name = gu::pin_name_of(p.src_driver);
+      names[i] = p.bits > 1 ? std::format("{}[{}]", name, lane) : std::string{name};
     }
   }
   return names;
@@ -163,8 +161,8 @@ int32_t frozen_input_of(const partition::Region_body& rb, const synth::Region_bl
       }
     } else if (origin.kind == synth::Pi_kind::bbox_output && origin.index < blast.bbox_pi.size()) {
       const auto [bx, out, bit] = blast.bbox_pi[origin.index];
-      if (bit == 0 && bx >= 0 && static_cast<size_t>(bx) < blast.bboxes.size() && out >= 0
-          && static_cast<size_t>(out) < blast.bboxes[bx].outs.size() && blast.bboxes[bx].outs[out].src_pin == pin) {
+      if (bit == 0 && bx >= 0 && static_cast<size_t>(bx) < blast.bboxes.size() && out >= 0 && static_cast<size_t>(out) < blast.bboxes[bx].outs.size()
+          && blast.bboxes[bx].outs[out].src_pin == pin) {
         return static_cast<int32_t>(i);
       }
     }
@@ -175,8 +173,7 @@ int32_t frozen_input_of(const partition::Region_body& rb, const synth::Region_bl
 // The source graph's hints for every source row of the region (Physical_hint):
 // the clock-gate fold and, for a synchronous reset, the frozen input or state
 // its reset pin reads.
-std::vector<Physical_hint> region_hints(const partition::Region_body& rb, const synth::Region_blast& blast,
-                                        const Stateful_region&                                               region,
+std::vector<Physical_hint> region_hints(const partition::Region_body& rb, const synth::Region_blast& blast, const Stateful_region& region,
                                         const absl::flat_hash_map<hhds::Node_class, synth::Gated_fold_hint>& fold) {
   std::vector<Physical_hint> hints;
   if (!blast.source_state) {
@@ -198,8 +195,8 @@ std::vector<Physical_hint> region_hints(const partition::Region_body& rb, const 
     if (const auto hint = fold.find(node->second); hint != fold.end()) {
       hints[r].code = hint->second.code;
       if (hint->second.code == "fold") {
-        hints[r].root_input   = frozen_input_of(rb, blast, hint->second.root);
-        hints[r].gclk_input   = frozen_input_of(rb, blast, hint->second.gclk);
+        hints[r].root_input = frozen_input_of(rb, blast, hint->second.root);
+        hints[r].gclk_input = frozen_input_of(rb, blast, hint->second.gclk);
         hints[r].enable_input = frozen_input_of(rb, blast, hint->second.enable);
       }
     }
@@ -213,7 +210,7 @@ std::vector<Physical_hint> region_hints(const partition::Region_body& rb, const 
       continue;
     }
     hints[r].reset_inverted = root.inverted;
-    hints[r].reset_input    = frozen_input_of(rb, blast, root.net);
+    hints[r].reset_input = frozen_input_of(rb, blast, root.net);
     if (hints[r].reset_input >= 0 || root.net.get_port_id() != 0 || !region.frozen) {
       continue;
     }
@@ -249,8 +246,8 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
   // it; a hit also replays the region's recorded structural work, so warm
   // structural totals equal cold ones. Both ledgers share process/time
   // admission; any refusal is sticky.
-  uint64_t   search_left = work.remaining;
-  const auto exhausted   = [&] {
+  uint64_t search_left = work.remaining;
+  const auto exhausted = [&] {
     result.status = Status::search_exhausted;
     result.reason = "design preparation budget";
   };
@@ -260,30 +257,24 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
   }
   synth::Preparation_budget preparation;
   preparation.max_source_nodes = options.max_source_nodes;
-  preparation.admission        = [&](std::string_view, uint64_t amount) {
+  preparation.admission = [&](std::string_view, uint64_t amount) {
     if (!amount) {
       work.checkpoint_work = 0;  // force process/time admission around bulk copies
     }
     return work.spend(amount);
   };
   const std::array roots{top};
-  const synth::State_options state{.state_sweep         = options.state_sweep,
-                                   .merge_registers     = options.merge_registers,
-                                   .flat_sweep          = options.flat_sweep,
-                                   .clock_gate          = options.clock_gate,
+  const synth::State_options state{.state_sweep = options.state_sweep,
+                                   .merge_registers = options.merge_registers,
+                                   .flat_sweep = options.flat_sweep,
+                                   .clock_gate = options.clock_gate,
                                    .clock_gate_min_bits = options.clock_gate_min_bits,
-                                   .clock_gate_depth    = options.clock_gate_depth,
-                                   .top                 = top->get_name()};
+                                   .clock_gate_depth = options.clock_gate_depth,
+                                   .top = top->get_name()};
   // Merge only guarded-accumulation chains (Reassoc_trees::guarded): a plain
   // expanded chain maps well as written, but the chain the guard rewrite
   // leaves maps linearly unless it is balanced first.
-  auto prepared = synth::prepare_design(roots,
-                                        options.unroll_carry,
-                                        "pass.usyn",
-                                        &preparation,
-                                        options.specialize,
-                                        synth::Loop_reassoc::guarded,
-                                        state);
+  auto prepared = synth::prepare_design(roots, options.unroll_carry, "pass.usyn", &preparation, options.specialize, synth::Loop_reassoc::guarded, state);
   if (!prepared) {
     if (preparation.refused) {
       exhausted();
@@ -292,22 +283,22 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     }
     return result;
   }
-  auto output                         = std::make_unique<Logical_design>();
-  auto cache_options                  = options.cache;
-  cache_options.context              += options.mux_tree ? "/mux-tree" : "/mux-decode";
-  cache_options.context              += options.eq_balance ? "/eq-balanced" : "/eq-shared";
-  cache_options.limits.nodes          = options.logical.max_nodes;
-  cache_options.limits.formula_nodes  = options.logical.endpoint.functions.max_formula_nodes;
-  output->cache.enabled               = !cache_options.directory.empty();
-  bool       failed                   = false;
-  const auto fail                     = [&](Status status, std::string reason) {
-    failed        = true;
+  auto output = std::make_unique<Logical_design>();
+  auto cache_options = options.cache;
+  cache_options.context += options.mux_tree ? "/mux-tree" : "/mux-decode";
+  cache_options.context += options.eq_balance ? "/eq-balanced" : "/eq-shared";
+  cache_options.limits.nodes = options.logical.max_nodes;
+  cache_options.limits.formula_nodes = options.logical.endpoint.functions.max_formula_nodes;
+  output->cache.enabled = !cache_options.directory.empty();
+  bool failed = false;
+  const auto fail = [&](Status status, std::string reason) {
+    failed = true;
     result.status = status;
     result.reason = std::move(reason);
   };
   // U21: the folded registers of the flat design top, by flat source node.
   absl::flat_hash_map<hhds::Node_class, synth::Gated_fold_hint> fold_hints;
-  std::function<void(hhds::Graph*)>                             prepare_src;
+  std::function<void(hhds::Graph*)> prepare_src;
   if (options.gated_fold || options.boundary_bits) {
     prepare_src = [&](hhds::Graph* source) {
       if (options.boundary_bits) {
@@ -341,13 +332,13 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       return;
     }
     synth::Blast_options blast_options;
-    blast_options.usyn           = true;
+    blast_options.usyn = true;
     blast_options.reverse_barrel = options.reverse_barrel;
-    blast_options.adder          = options.adder;
-    blast_options.block_size     = options.adder_block;
-    blast_options.multiplier     = options.multiplier;
-    blast_options.mux_tree       = options.mux_tree;
-    blast_options.eq_balance     = options.eq_balance;
+    blast_options.adder = options.adder;
+    blast_options.block_size = options.adder_block;
+    blast_options.multiplier = options.multiplier;
+    blast_options.mux_tree = options.mux_tree;
+    blast_options.eq_balance = options.eq_balance;
     bool auto_adder = options.auto_sum_adder, auto_multiplier = options.auto_multiplier, auto_barrel = options.auto_barrel;
     bool allow_tune = true;
     bool abc_ignored_noted = false;
@@ -383,18 +374,18 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       }
       if (!auto_adder && synth_attr::get(p, "adder") == "auto") {
         blast_options.inherited_adder = blast_options.adder;
-        blast_options.adder           = synth::arith::Adder_kind::rca;
-        auto_adder                    = true;
+        blast_options.adder = synth::arith::Adder_kind::rca;
+        auto_adder = true;
       }
       if (!auto_multiplier && synth_attr::get(p, "multiplier") == "auto") {
         blast_options.inherited_multiplier = blast_options.multiplier;
-        blast_options.multiplier           = synth::arith::Mult_kind::csa;
-        auto_multiplier                    = true;
+        blast_options.multiplier = synth::arith::Mult_kind::csa;
+        auto_multiplier = true;
       }
       if (!auto_barrel && synth_attr::get(p, "barrel") == "auto") {
         blast_options.inherited_barrel = blast_options.reverse_barrel;
-        blast_options.reverse_barrel   = false;
-        auto_barrel                    = true;
+        blast_options.reverse_barrel = false;
+        auto_barrel = true;
       }
     }
     if (auto_adder) {
@@ -406,10 +397,10 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       // tree here (picorv32 6840 vs 7727 cells, 1050 vs 1092 ps; dino 19345 vs
       // 19878, 1594 vs 1671 ps), because the mapper cannot recover the area of
       // the redundant prefix cells.
-      blast_options.sum_adder                  = synth::arith::Adder_kind::brent;
-      blast_options.sum_adder_min_width        = 16;
-      blast_options.multiplier_adder           = synth::arith::Adder_kind::brent;
-      blast_options.comparator_adder           = synth::arith::Adder_kind::brent;
+      blast_options.sum_adder = synth::arith::Adder_kind::brent;
+      blast_options.sum_adder_min_width = 16;
+      blast_options.multiplier_adder = synth::arith::Adder_kind::brent;
+      blast_options.comparator_adder = synth::arith::Adder_kind::brent;
       blast_options.comparator_adder_min_width = 8;
     }
     if (auto it = options.region_opts.find(rb.color); it != options.region_opts.end()) {
@@ -426,8 +417,8 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       if (ro.adder) {
         blast_options.source_adder = false;
         blast_options.inherited_adder.reset();
-        auto_adder              = false;
-        blast_options.adder     = *ro.adder;
+        auto_adder = false;
+        blast_options.adder = *ro.adder;
         blast_options.sum_adder = blast_options.comparator_adder = blast_options.multiplier_adder = *ro.adder;
         blast_options.sum_adder_min_width = blast_options.comparator_adder_min_width = 0;
       }
@@ -435,17 +426,17 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
         blast_options.source_multiplier = false;
         blast_options.inherited_multiplier.reset();
         blast_options.multiplier = *ro.multiplier;
-        auto_multiplier          = false;
+        auto_multiplier = false;
       }
       if (ro.reverse_barrel) {
         blast_options.source_barrel = false;
         blast_options.inherited_barrel.reset();
         blast_options.reverse_barrel = *ro.reverse_barrel;
-        auto_barrel                  = false;
+        auto_barrel = false;
       }
       if (ro.block_size) {
         blast_options.source_block = false;
-        blast_options.block_size   = *ro.block_size;
+        blast_options.block_size = *ro.block_size;
       }
     }
     // A placed output is the stable link between a mapped root and the word graph. Subject literal
@@ -458,7 +449,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
         for (const auto& output_port : rb.outputs) {
           for (int bit = 0; bit < std::max(1, output_port.bits); ++bit) {
             const auto label = output_port.bits > 1 ? std::format("{}[{}]", output_port.name, bit) : output_port.name;
-            const auto at    = measured->second.ports.find(label);
+            const auto at = measured->second.ports.find(label);
             if (at != measured->second.ports.end() && at->second.slack_ps < 0
                 && options.measured->score(at->second.slack_ps, at->second.period_ps, *options.timing_window_percent) >= 0) {
               pending.push_back(output_port.src_driver.get_master_node());
@@ -486,12 +477,11 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
         }
       }
     }
-    blast_options.logical_state     = true;
-    blast_options.state_target      = synth::State_target::cmos;
+    blast_options.logical_state = true;
+    blast_options.state_target = synth::State_target::cmos;
     blast_options.logical_max_nodes = options.logical.max_nodes;
-    const auto encoded              = [](const synth::Blast_options& o) {
-      return synth::arith_choice_json(
-          o, std::format(",\"heuristic\":{}", o.sum_adder_min_width > 0 || o.comparator_adder_min_width > 0));
+    const auto encoded = [](const synth::Blast_options& o) {
+      return synth::arith_choice_json(o, std::format(",\"heuristic\":{}", o.sum_adder_min_width > 0 || o.comparator_adder_min_width > 0));
     };
     synth::Blast_hooks hooks;
     hooks.over_budget = [&](uint64_t, size_t, size_t, size_t) {
@@ -504,9 +494,8 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     if (blast.status == synth::Region_blast::Status::over_budget) {
       // Name the limit: a silent "translation failed" on a large region reads
       // as a source bug, while the fix is a larger pass.usyn.max_nodes.
-      fail(Status::search_exhausted,
-           "logical translation of " + rb.module_name + " exceeds the node/memory admission limit (pass.usyn.max_nodes="
-               + std::to_string(options.logical.max_nodes) + ")");
+      fail(Status::search_exhausted, "logical translation of " + rb.module_name
+                                         + " exceeds the node/memory admission limit (pass.usyn.max_nodes=" + std::to_string(options.logical.max_nodes) + ")");
       return;
     }
     if (blast.status != synth::Region_blast::Status::blasted || !blast.source_state) {
@@ -514,25 +503,17 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       return;
     }
     std::string tune_key;
-    bool        replay = false;
+    bool replay = false;
     if (options.tune_store && options.tune_profile != "off") {
       Budget identity_work{options.cache.entry_work};
       identity_work.admission = work.admission;
-      const auto  names       = identity_names(rb, blast, top->get_name(), identity_work);
-      auto        identity    = serialize_logical_identity(blast.lnet,
-                                                 *blast.source_state,
-                                                 names,
-                                                 options.logical,
-                                                 livehd::fold_salt_mix(kUsynSrcSalt),
-                                                 options.cache.context,
-                                                 identity_work,
-                                                 cache_options.limits);
-      std::string recipe
-          = identity.bytes + encoded(blast_options) + options.tune_context
-            + std::format("|inherited={}/{}/{}",
-                          blast_options.inherited_adder ? static_cast<int>(*blast_options.inherited_adder) : -1,
-                          blast_options.inherited_multiplier ? static_cast<int>(*blast_options.inherited_multiplier) : -1,
-                          blast_options.inherited_barrel ? static_cast<int>(*blast_options.inherited_barrel) : -1);
+      const auto names = identity_names(rb, blast, top->get_name(), identity_work);
+      auto identity = serialize_logical_identity(blast.lnet, *blast.source_state, names, options.logical, livehd::fold_salt_mix(kUsynSrcSalt),
+                                                 options.cache.context, identity_work, cache_options.limits);
+      std::string recipe = identity.bytes + encoded(blast_options) + options.tune_context
+                           + std::format("|inherited={}/{}/{}", blast_options.inherited_adder ? static_cast<int>(*blast_options.inherited_adder) : -1,
+                                         blast_options.inherited_multiplier ? static_cast<int>(*blast_options.inherited_multiplier) : -1,
+                                         blast_options.inherited_barrel ? static_cast<int>(*blast_options.inherited_barrel) : -1);
       for (auto n : rb.nodes) {
         if (auto a = n.attr(attrs::synth_policy); a.has()) {
           recipe += std::string(a.get());
@@ -549,7 +530,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
           const auto& o = doc["options"];
           if (auto_adder && (!o.HasMember("heuristic") || !o["heuristic"].GetBool())) {
             blast_options.sum_adder_min_width = blast_options.comparator_adder_min_width = 0;
-            blast_options.adder     = *synth::arith::parse_adder_kind(o["adder"].GetString());
+            blast_options.adder = *synth::arith::parse_adder_kind(o["adder"].GetString());
             blast_options.sum_adder = blast_options.comparator_adder = blast_options.multiplier_adder = blast_options.adder;
           }
           if (auto_multiplier) {
@@ -558,7 +539,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
           if (auto_barrel) {
             blast_options.reverse_barrel = std::string_view(o["barrel"].GetString()) == "reverse";
           }
-          blast  = synth::blast_region(rb, blast_options, hooks);
+          blast = synth::blast_region(rb, blast_options, hooks);
           replay = true;
           if (blast.status != synth::Region_blast::Status::blasted || !blast.source_state) {
             fail(Status::invalid, "tuning replay translation failed");
@@ -574,23 +555,16 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       return;
     }
     const uint64_t credits = search_left;
-    Budget         search{credits};
-    search.admission          = work.admission;
+    Budget search{credits};
+    search.admission = work.admission;
     search.admission_interval = work.admission_interval;
     Budget io{cache_options.entry_work};
-    io.admission          = work.admission;
+    io.admission = work.admission;
     io.admission_interval = work.admission_interval;
     Logical_cache_probe cached;
     if (output->cache.enabled) {
       const auto names = identity_names(rb, blast, top->get_name(), io);
-      cached           = probe_logical_cache(cache_options,
-                                   rb.module_name,
-                                   blast.lnet,
-                                   *blast.source_state,
-                                   names,
-                                   options.logical,
-                                   credits,
-                                   io);
+      cached = probe_logical_cache(cache_options, rb.module_name, blast.lnet, *blast.source_state, names, options.logical, credits, io);
     }
     if (io.resource_exhausted) {
       work.resource_exhausted = work.exhausted = true;
@@ -598,22 +572,21 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       return;
     }
     Stateful_result selected;
-    Credit_floor    credit;
-    uint64_t        structural = 0;
-    const bool      reused     = cached.record.has_value();
+    Credit_floor credit;
+    uint64_t structural = 0;
+    const bool reused = cached.record.has_value();
     if (reused) {
       // The record reproduces under these credits (the probe checked its
       // floor): it stands for the cold search, including its consumed work,
       // and for the cold structural steps, whose plain spends the replay
       // charges at once (refused exactly when the cold run would refuse).
-      credit     = cached.record->credit;
+      credit = cached.record->credit;
       structural = cached.record->structural;
       if (!work.spend(structural)) {
-        fail(Status::search_exhausted,
-             rb.module_name + (work.resource_exhausted ? ": region process admission" : ": region structural budget"));
+        fail(Status::search_exhausted, rb.module_name + (work.resource_exhausted ? ": region process admission" : ": region structural budget"));
         return;
       }
-      output->cache.replayed_search_work     += credit.work;
+      output->cache.replayed_search_work += credit.work;
       output->cache.replayed_structural_work += structural;
       ++output->cache.reused;
       selected.status = Status::feasible;
@@ -622,13 +595,12 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     } else {
       if (output->cache.enabled) {
         ++output->cache.misses;
-        output->cache.invalid       += cached.outcome == Cache_lookup::invalid;
-        output->cache.refused       += cached.outcome == Cache_lookup::refused;
+        output->cache.invalid += cached.outcome == Cache_lookup::invalid;
+        output->cache.refused += cached.outcome == Cache_lookup::refused;
         output->cache.credit_misses += cached.outcome == Cache_lookup::credit_miss;
       }
       const auto before = work.consumed;
-      selected
-          = synthesize_stateful_region(blast.lnet, *blast.source_state, synth::State_target::cmos, options.logical, work, search);
+      selected = synthesize_stateful_region(blast.lnet, *blast.source_state, synth::State_target::cmos, options.logical, work, search);
       structural = work.consumed - before;
       if (search.resource_exhausted || work.resource_exhausted) {
         // A process/time refusal is sticky for the design; its result is not a
@@ -649,51 +621,48 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       return;
     }
     if (options.tune_store) {
-      options.tune_store->applied(rb.module_name,
-                                  std::format("{{\"key\":{},\"options\":{},\"origin\":\"{}\",\"score_kind\":\"native_logic\"}}",
-                                              synth_attr::quote(tune_key),
-                                              encoded(blast_options),
-                                              replay ? "stored" : "source/default"));
+      options.tune_store->applied(rb.module_name, std::format("{{\"key\":{},\"options\":{},\"origin\":\"{}\",\"score_kind\":\"native_logic\"}}",
+                                                              synth_attr::quote(tune_key), encoded(blast_options), replay ? "stored" : "source/default"));
     }
     if (options.tune_store && options.tune_profile == "on" && allow_tune && !tune_key.empty()) {
       bool add = false, mult = false, barrel = false;
       for (auto n : rb.nodes) {
-        const auto op     = graph_util::type_op_of(n);
-        auto       a      = n.attr(attrs::synth_policy);
-        auto       p      = a.has() ? synth_attr::read(a.get()) : synth_attr::Policy{};
+        const auto op = graph_util::type_op_of(n);
+        auto a = n.attr(attrs::synth_policy);
+        auto p = a.has() ? synth_attr::read(a.get()) : synth_attr::Policy{};
         const auto pinned = [&](std::string_view key) {
           const auto v = synth_attr::get(p, key);
           return !v.empty() && v != "auto";
         };
-        add    |= auto_adder && !pinned("adder") && (op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT);
-        mult   |= auto_multiplier && !pinned("multiplier") && op == Ntype_op::Mult;
+        add |= auto_adder && !pinned("adder") && (op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT);
+        mult |= auto_multiplier && !pinned("multiplier") && op == Ntype_op::Mult;
         barrel |= auto_barrel && !pinned("barrel") && (op == Ntype_op::SHL || op == Ntype_op::SRA);
       }
       std::vector<synth::Blast_options> candidates;
       if (mult) {
         for (auto kind : synth::kMultiplierKinds) {
-          auto o       = blast_options;
+          auto o = blast_options;
           o.multiplier = kind;
           candidates.push_back(o);
         }
       }
       if (add) {
         for (auto kind : synth::kAdderKinds) {
-          auto o      = blast_options;
-          o.adder     = kind;
+          auto o = blast_options;
+          o.adder = kind;
           o.sum_adder = o.multiplier_adder = o.comparator_adder = kind;
           o.sum_adder_min_width = o.comparator_adder_min_width = 0;
           candidates.push_back(o);
         }
       }
       if (barrel) {
-        auto o           = blast_options;
+        auto o = blast_options;
         o.reverse_barrel = !o.reverse_barrel;
         candidates.push_back(o);
       }
       // Bounded by counts only (attempts, patience); synth.tune.time_ms was retired 2026-12-02 (load-dependent).
-      uint32_t   attempts = 0;
-      uint32_t   rejects  = 0;  // consecutive non-improving candidates
+      uint32_t attempts = 0;
+      uint32_t rejects = 0;  // consecutive non-improving candidates
       for (const auto& candidate : candidates) {
         if (options.tune_patience != 0 && rejects >= options.tune_patience) {
           break;
@@ -702,35 +671,28 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
           break;
         }
         const auto trial_start = std::chrono::steady_clock::now();
-        auto       trial_blast = synth::blast_region(rb, candidate, hooks);
+        auto trial_blast = synth::blast_region(rb, candidate, hooks);
         if (trial_blast.status != synth::Region_blast::Status::blasted || !trial_blast.source_state) {
           continue;
         }
-        Budget trial_work      = work.slice(work.remaining / 4), trial_search{credits};
+        Budget trial_work = work.slice(work.remaining / 4), trial_search{credits};
         trial_search.admission = work.admission;
-        auto       trial       = synthesize_stateful_region(trial_blast.lnet,
-                                                *trial_blast.source_state,
-                                                synth::State_target::cmos,
-                                                options.logical,
-                                                trial_work,
-                                                trial_search);
-        const auto used        = trial_work.consumed;
+        auto trial
+            = synthesize_stateful_region(trial_blast.lnet, *trial_blast.source_state, synth::State_target::cmos, options.logical, trial_work, trial_search);
+        const auto used = trial_work.consumed;
         work.absorb(trial_work);
         const bool keep = trial.region && trial.report.after.total() < selected.report.after.total();
-        rejects         = keep ? 0 : rejects + 1;
-        options.tune_store->history(std::format(
-            "{{\"region\":{},\"candidate\":{},\"kept\":{},\"native_logic\":{},\"validation\":\"structural\",\"time_ms\":{}}}",
-            synth_attr::quote(rb.module_name),
-            encoded(candidate),
-            keep,
-            trial.report.after.total(),
-            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - trial_start).count()));
+        rejects = keep ? 0 : rejects + 1;
+        options.tune_store->history(
+            std::format("{{\"region\":{},\"candidate\":{},\"kept\":{},\"native_logic\":{},\"validation\":\"structural\",\"time_ms\":{}}}",
+                        synth_attr::quote(rb.module_name), encoded(candidate), keep, trial.report.after.total(),
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - trial_start).count()));
         if (keep) {
-          selected      = std::move(trial);
-          blast         = std::move(trial_blast);
+          selected = std::move(trial);
+          blast = std::move(trial_blast);
           blast_options = candidate;
-          credit        = trial_search.credit_floor();
-          structural    = used;
+          credit = trial_search.credit_floor();
+          structural = used;
           cached.key.clear();
         }
         if (work.resource_exhausted) {
@@ -739,11 +701,8 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
         }
       }
       if (!candidates.empty()) {
-        const auto row = std::format(
-            "{{\"options\":{},\"validation\":\"structural\",\"native_logic\":{},\"region\":{},\"score_kind\":\"native_logic\"}}",
-            encoded(blast_options),
-            selected.report.after.total(),
-            synth_attr::quote(rb.module_name));
+        const auto row = std::format("{{\"options\":{},\"validation\":\"structural\",\"native_logic\":{},\"region\":{},\"score_kind\":\"native_logic\"}}",
+                                     encoded(blast_options), selected.report.after.total(), synth_attr::quote(rb.module_name));
         options.tune_store->put(tune_key, row);
         options.tune_store->applied(rb.module_name, row);
         output->tune_keys[rb.module_name] = tune_key;
@@ -754,9 +713,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
           }
           output->tune_refs[rb.module_name] = rb.pre_name;
         }
-        std::print("[synth.tune] mapper=usyn region={} selected={} native_logic={} validation=structural\n",
-                   rb.module_name,
-                   encoded(blast_options),
+        std::print("[synth.tune] mapper=usyn region={} selected={} native_logic={} validation=structural\n", rb.module_name, encoded(blast_options),
                    selected.report.after.total());
       }
     }
@@ -765,14 +722,9 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     // but consumes the same design-wide remainder before later regions run.
     std::vector<Literal_rewrite> literal_plan;
     if (!options.literal_stats.empty() || options.literal_extract) {
-      const auto line = literal_stats_region(rb,
-                                             blast,
-                                             selected.region->selected,
-                                             options.logical.endpoint,
-                                             options.literal_stats.empty() ? nullptr : options.literal_tmap.get(),
-                                             options.literal_tmap_provider,
-                                             options.literal_extract ? &literal_plan : nullptr,
-                                             options.literal_extract);
+      const auto line = literal_stats_region(rb, blast, selected.region->selected, options.logical.endpoint,
+                                             options.literal_stats.empty() ? nullptr : options.literal_tmap.get(), options.literal_tmap_provider,
+                                             options.literal_extract ? &literal_plan : nullptr, options.literal_extract);
       if (!options.literal_stats.empty()) {
         std::ofstream stats(options.literal_stats, std::ios::app);
         stats << line << "\n";
@@ -783,7 +735,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     std::optional<Physical_emission> physical;
     if (options.physical) {
       const auto gating = region_hints(rb, blast, *selected.region, fold_hints);
-      physical          = options.physical(*selected.region, region_input_names(rb, blast, top->get_name()), gating, work);
+      physical = options.physical(*selected.region, region_input_names(rb, blast, top->get_name()), gating, work);
       if (work.resource_exhausted) {
         fail(Status::search_exhausted, rb.module_name + ": physical selection process admission");
         return;
@@ -798,33 +750,19 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
         }
       }
       std::sort(physical->gate_boundaries.begin(), physical->gate_boundaries.end());
-      physical->gate_boundaries.erase(std::unique(physical->gate_boundaries.begin(), physical->gate_boundaries.end()),
-                                      physical->gate_boundaries.end());
+      physical->gate_boundaries.erase(std::unique(physical->gate_boundaries.begin(), physical->gate_boundaries.end()), physical->gate_boundaries.end());
     }
     Budget cmos_search{search_left};
-    cmos_search.admission          = work.admission;
+    cmos_search.admission = work.admission;
     cmos_search.admission_interval = work.admission_interval;
-    const Cmos_cleanup cleanup{options.logical.residual,
-                               &cmos_search,
-                               options.sop_tree,
-                               options.multi_rep,
-                               options.cost_model.get(),
-                               options.gate_objective};
-    auto               emitted  = emit_logical_region(rb,
-                                       blast,
-                                       *selected.region,
-                                       work,
-                                       options.logical.max_nodes,
-                                       options.cmos_cleanup || options.sop_tree || options.multi_rep ? &cleanup : nullptr,
-                                       literal_plan,
+    const Cmos_cleanup cleanup{options.logical.residual, &cmos_search, options.sop_tree, options.multi_rep, options.cost_model.get(), options.gate_objective};
+    auto emitted = emit_logical_region(rb, blast, *selected.region, work, options.logical.max_nodes,
+                                       options.cmos_cleanup || options.sop_tree || options.multi_rep ? &cleanup : nullptr, literal_plan,
                                        physical ? &*physical : nullptr);
-    search_left                -= std::min(search_left, cmos_search.consumed);
+    search_left -= std::min(search_left, cmos_search.consumed);
     if (options.literal_extract && !literal_plan.empty()) {
       livehd::diag::info("pass.usyn", "literal-extract", "progress")
-          .msg("{}: rebuilt {} next state(s) as literal network (depth {}) + template",
-               rb.module_name,
-               literal_plan.size(),
-               options.literal_extract)
+          .msg("{}: rebuilt {} next state(s) as literal network (depth {}) + template", rb.module_name, literal_plan.size(), options.literal_extract)
           .emit();
     }
 
@@ -841,14 +779,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     if (output->cache.enabled && !reused && !cached.key.empty()) {
       if (!replaces_stored_record(cached, credit)) {
         ++output->cache.kept;  // the missed unbound record is the more general one
-      } else if (store_logical_cache(cache_options,
-                                     cached.key,
-                                     rb.module_name,
-                                     *selected.region,
-                                     selected.report,
-                                     credit,
-                                     structural,
-                                     io)) {
+      } else if (store_logical_cache(cache_options, cached.key, rb.module_name, *selected.region, selected.report, credit, structural, io)) {
         ++output->cache.stored;
       } else {
         ++output->cache.store_failures;
@@ -860,18 +791,8 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       return;
     }
     output->cache.io_work += io.consumed;
-    output->regions.push_back({rb.module_name,
-                               std::move(*selected.region),
-                               std::move(selected.report),
-                               reused,
-                               std::move(cached.key),
-                               credits,
-                               credit,
-                               structural,
-                               std::move(emitted.cmos_cleanup),
-                               cmos_search.credit_floor(),
-                               std::move(emitted.choices),
-                               std::move(physical)});
+    output->regions.push_back({rb.module_name, std::move(*selected.region), std::move(selected.report), reused, std::move(cached.key), credits, credit,
+                               structural, std::move(emitted.cmos_cleanup), cmos_search.credit_floor(), std::move(emitted.choices), std::move(physical)});
   };
   const auto partition_admission = [&](std::string_view, uint64_t amount) {
     if (failed) {
@@ -886,18 +807,9 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     }
     return true;
   };
-  const bool partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs,
-                                                               &output->library,
-                                                               top->get_name(),
-                                                               false,
-                                                               build,
-                                                               options.flatten,
-                                                               options.tune_profile == "on" && options.tune_validate == "region",
-                                                               {},
-                                                               1,
-                                                               prepared->loops.preserved_defs,
-                                                               prepare_src,
-                                                               partition_admission);
+  const bool partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs, &output->library, top->get_name(), false, build, options.flatten,
+                                                               options.tune_profile == "on" && options.tune_validate == "region", {}, 1,
+                                                               prepared->loops.preserved_defs, prepare_src, partition_admission);
   if (failed) {
     return result;
   }
@@ -906,7 +818,7 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
     return result;
   }
   const auto io = output->library.find_io(top->get_name());
-  output->top   = io ? io->get_graph() : nullptr;
+  output->top = io ? io->get_graph() : nullptr;
   if (!output->top) {
     result.reason = "partition produced no top definition";
     return result;

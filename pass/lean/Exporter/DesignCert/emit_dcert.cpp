@@ -54,7 +54,7 @@ public:
 
 private:
   std::string buf_;
-  bool        first_ = true;
+  bool first_ = true;
 };
 
 void section_count(std::ostream& os, size_t n) { os << n << '\n'; }
@@ -258,7 +258,7 @@ void render_dcert(const CertificateIR& d, std::ostream& os) {
       r.field(std::to_string(mask));
       r.field(slot(d, img));
     }
-    r.field(m.async_img ? size_t{1} : size_t{0});                              // hasAsync
+    r.field(m.async_img ? size_t{1} : size_t{0});                                     // hasAsync
     r.field(m.async_img ? std::to_string(slot(d, *m.async_img)) : std::string("0"));  // asyncImg
     // DCERT4: the memory's real depth, last. Unset (0) is the whole table.
     if (m.depth == 0 && m.addr_w >= 64) {

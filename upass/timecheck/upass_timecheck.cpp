@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_timecheck.hpp"
 
@@ -21,34 +21,34 @@ namespace {
 // A derived cycle interval. fixed() intervals are checkable; wider intervals
 // (ranged stage decls) propagate but only fixed values discharge checks.
 struct Cyc {
-  int64_t            min = 0;
-  int64_t            max = 0;
+  int64_t min = 0;
+  int64_t max = 0;
   [[nodiscard]] bool fixed() const { return min == max; }
 };
 
 // Stage-decl pending info (declare seen, din store not yet).
 struct Stg {
-  int64_t   min = 0;
-  int64_t   max = 0;
-  bool      nil = false;  // stage[] — unconstrained, result UNKNOWN here
+  int64_t min = 0;
+  int64_t max = 0;
+  bool nil = false;  // stage[] — unconstrained, result UNKNOWN here
   Lnast_nid decl_nid;
 };
 
 // Call-result info: the aligned operand cycle + the callee's declared
 // interval. The following stage[N] binding REPLACES the interval with N.
 struct CallInfo {
-  Cyc     op;
-  bool    op_known = false;
-  int64_t cmin     = 0;
-  int64_t cmax     = 0;  // pipe convention: cmax < cmin = unconstrained upper
-  bool    is_pipe  = false;
+  Cyc op;
+  bool op_known = false;
+  int64_t cmin = 0;
+  int64_t cmax = 0;  // pipe convention: cmax < cmin = unconstrained upper
+  bool is_pipe = false;
 };
 
 [[nodiscard]] std::shared_ptr<Lnast> resolve_callee(std::string_view name, const uPass_timecheck::Registry& registry) {
   std::shared_ptr<Lnast> exact;
   std::shared_ptr<Lnast> suffix_hit;
-  int                    suffix_matches = 0;
-  const std::string      suffix         = "." + std::string(name);
+  int suffix_matches = 0;
+  const std::string suffix = "." + std::string(name);
   for (const auto& ln : registry) {
     if (!ln) {
       continue;
@@ -79,11 +79,10 @@ struct CallInfo {
 // equal-meet cycle.
 [[nodiscard]] bool is_meet_op(Lnast_ntype::Lnast_ntype_int t) {
   using N = Lnast_ntype;
-  return N::is_bit_and(t) || N::is_bit_or(t) || N::is_bit_not(t) || N::is_bit_xor(t) || N::is_red_or(t) || N::is_red_and(t)
-         || N::is_red_xor(t) || N::is_popcount(t) || N::is_log_and(t) || N::is_log_or(t) || N::is_log_not(t) || N::is_plus(t)
-         || N::is_minus(t) || N::is_mult(t) || N::is_div(t) || N::is_mod(t) || N::is_shl(t) || N::is_sra(t) || N::is_sext(t)
-         || N::is_set_mask(t) || N::is_get_mask(t) || N::is_concat(t) || N::is_ne(t) || N::is_eq(t) || N::is_lt(t) || N::is_le(t)
-         || N::is_gt(t) || N::is_ge(t);
+  return N::is_bit_and(t) || N::is_bit_or(t) || N::is_bit_not(t) || N::is_bit_xor(t) || N::is_red_or(t) || N::is_red_and(t) || N::is_red_xor(t)
+         || N::is_popcount(t) || N::is_log_and(t) || N::is_log_or(t) || N::is_log_not(t) || N::is_plus(t) || N::is_minus(t) || N::is_mult(t) || N::is_div(t)
+         || N::is_mod(t) || N::is_shl(t) || N::is_sra(t) || N::is_sext(t) || N::is_set_mask(t) || N::is_get_mask(t) || N::is_concat(t) || N::is_ne(t)
+         || N::is_eq(t) || N::is_lt(t) || N::is_le(t) || N::is_gt(t) || N::is_ge(t);
 }
 
 class Discharger {
@@ -99,12 +98,12 @@ public:
     auto msg = std::format(fmt, std::forward<Args>(args)...);
     livehd::diag::sink().stage(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "timecheck-error",
+        .code = "timecheck-error",
         .category = "type",
-        .pass     = "upass.timecheck",
-        .message  = msg,
-        .span     = ln_ ? ln_->span_of(nid) : livehd::diag::Span{},
-        .notes    = ln_ ? ln_->notes_of(nid, "reached via this site") : std::vector<livehd::diag::Note>{},
+        .pass = "upass.timecheck",
+        .message = msg,
+        .span = ln_ ? ln_->span_of(nid) : livehd::diag::Span{},
+        .notes = ln_ ? ln_->notes_of(nid, "reached via this site") : std::vector<livehd::diag::Note>{},
     });
     throw Eprp::parser_error(Pass::eprp, msg);
   }
@@ -164,7 +163,7 @@ private:
   }
 
   void do_declare(const Lnast_nid& nid) {
-    using N       = Lnast_ntype;
+    using N = Lnast_ntype;
     auto name_nid = ln_->get_first_child(nid);
     if (name_nid.is_invalid()) {
       return;
@@ -189,11 +188,11 @@ private:
         return;
       }
       auto mx = ln_->get_sibling_next(mn);
-      Stg  s;
-      s.decl_nid   = nid;
+      Stg s;
+      s.decl_nid = nid;
       auto min_txt = ln_->get_name(mn);
       auto max_txt = mx.is_invalid() ? min_txt : ln_->get_name(mx);
-      s.nil        = min_txt == "nil" || max_txt == "nil";
+      s.nil = min_txt == "nil" || max_txt == "nil";
       if (!s.nil) {
         s.min = const_of(mn);
         s.max = mx.is_invalid() ? s.min : const_of(mx);
@@ -209,7 +208,7 @@ private:
   }
 
   void do_store(const Lnast_nid& nid) {
-    using N  = Lnast_ntype;
+    using N = Lnast_ntype;
     auto lhs = ln_->get_first_child(nid);
     if (lhs.is_invalid()) {
       return;
@@ -255,7 +254,7 @@ private:
       return;
     }
     if (auto kit = known_.find(rname); kit != known_.end()) {
-      const Cyc v  = kit->second;  // copy BEFORE operator[] may rehash
+      const Cyc v = kit->second;  // copy BEFORE operator[] may rehash
       known_[name] = v;
     }
   }
@@ -276,31 +275,18 @@ private:
       if (ci.is_pipe) {
         if (n < ci.cmin || (ci.cmax >= ci.cmin && n > ci.cmax)) {
           if (ci.cmax >= ci.cmin) {
-            error_at(stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid,
-                     "{}: stage[{}] on '{}' is outside the callee's declared latency range [{}, {}]",
-                     loc_str(ln_, stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid),
-                     n,
-                     name,
-                     ci.cmin,
-                     ci.cmax);
+            error_at(stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid, "{}: stage[{}] on '{}' is outside the callee's declared latency range [{}, {}]",
+                     loc_str(ln_, stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid), n, name, ci.cmin, ci.cmax);
           } else {
-            error_at(stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid,
-                     "{}: stage[{}] on '{}' is below the callee's declared minimum latency {}",
-                     loc_str(ln_, stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid),
-                     n,
-                     name,
-                     ci.cmin);
+            error_at(stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid, "{}: stage[{}] on '{}' is below the callee's declared minimum latency {}",
+                     loc_str(ln_, stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid), n, name, ci.cmin);
           }
           return;
         }
       } else {
         if (ci.cmin != ci.cmax || n != ci.cmin) {
-          error_at(stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid,
-                   "{}: mod call result '{}' lands at its declared cycle {} — `stage[{}]` must match it",
-                   loc_str(ln_, stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid),
-                   name,
-                   ci.cmin,
-                   n);
+          error_at(stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid, "{}: mod call result '{}' lands at its declared cycle {} — `stage[{}]` must match it",
+                   loc_str(ln_, stg.decl_nid.is_invalid() ? store_nid : stg.decl_nid), name, ci.cmin, n);
           return;
         }
       }
@@ -318,7 +304,7 @@ private:
   }
 
   void do_call(const Lnast_nid& nid) {
-    using N  = Lnast_ntype;
+    using N = Lnast_ntype;
     auto dst = ln_->get_first_child(nid);
     if (dst.is_invalid()) {
       return;
@@ -347,8 +333,8 @@ private:
 
     // Equal-meet over the ref actuals (consts unify with anything). Two
     // KNOWN fixed operands at different cycles is the 06c misalignment.
-    Cyc  op{0, 0};
-    bool have        = false;
+    Cyc op{0, 0};
+    bool have = false;
     bool any_unknown = false;
     for (auto a = ln_->get_sibling_next(callee_n); !a.is_invalid(); a = ln_->get_sibling_next(a)) {
       Lnast_nid val = a;
@@ -371,29 +357,26 @@ private:
         continue;
       }
       if (have && kit->second.min != op.min) {
-        error_at(nid,
-                 "{}: call operands at different cycles ({} vs {}) — align them with a `stage[N]` binding first",
-                 loc_str(ln_, nid),
-                 op.min,
+        error_at(nid, "{}: call operands at different cycles ({} vs {}) — align them with a `stage[N]` binding first", loc_str(ln_, nid), op.min,
                  kit->second.min);
         return;
       }
-      op   = kit->second;
+      op = kit->second;
       have = true;
     }
 
     const auto& oe = callee->io_meta().outputs.front();
-    CallInfo    ci;
-    ci.op            = op;
-    ci.op_known      = have && !any_unknown;
-    ci.cmin          = oe.stages_min;
-    ci.cmax          = oe.stages_max;
-    ci.is_pipe       = kind == "pipe";
+    CallInfo ci;
+    ci.op = op;
+    ci.op_known = have && !any_unknown;
+    ci.cmin = oe.stages_min;
+    ci.cmax = oe.stages_max;
+    ci.is_pipe = kind == "pipe";
     calls_[dst_name] = ci;
   }
 
   void do_meet_op(const Lnast_nid& nid) {
-    using N  = Lnast_ntype;
+    using N = Lnast_ntype;
     auto dst = ln_->get_first_child(nid);
     if (dst.is_invalid() || !N::is_ref(ln_->get_type(dst))) {
       return;
@@ -401,8 +384,8 @@ private:
     const std::string dst_name(ln_->get_name(dst));
     forget(dst_name);
 
-    Cyc  meet{0, 0};
-    bool have        = false;
+    Cyc meet{0, 0};
+    bool have = false;
     bool any_unknown = false;
     for (auto a = ln_->get_sibling_next(dst); !a.is_invalid(); a = ln_->get_sibling_next(a)) {
       if (!N::is_ref(ln_->get_type(a))) {
@@ -414,12 +397,8 @@ private:
         continue;
       }
       if (have && kit->second.min != meet.min) {
-        error_at(nid,
-                 "{}: '{}' mixes operands at different cycles ({} vs {}) — align them with `stage[N]` or check with `@[N]`",
-                 loc_str(ln_, nid),
-                 dst_name,
-                 meet.min,
-                 kit->second.min);
+        error_at(nid, "{}: '{}' mixes operands at different cycles ({} vs {}) — align them with `stage[N]` or check with `@[N]`", loc_str(ln_, nid), dst_name,
+                 meet.min, kit->second.min);
         return;
       }
       meet = kit->second;
@@ -434,7 +413,7 @@ private:
   // derived state — a check is order-independent (the LHS form `x@[N] = …`
   // emits its timecheck BEFORE the store that defines x).
   void do_timecheck(const Lnast_nid& nid) {
-    using N  = Lnast_ntype;
+    using N = Lnast_ntype;
     auto ref = ln_->get_first_child(nid);
     if (ref.is_invalid()) {
       return;
@@ -466,13 +445,7 @@ private:
         continue;  // not statically derivable — stays as an LG pending check
       }
       if (kit->second.min != qc.asserted) {
-        error_at(qc.nid,
-                 "{}: '{}' lands at cycle {}, not {} as `@[{}]` asserts",
-                 loc_str(ln_, qc.nid),
-                 qc.name,
-                 kit->second.min,
-                 qc.asserted,
-                 qc.asserted);
+        error_at(qc.nid, "{}: '{}' lands at cycle {}, not {} as `@[{}]` asserts", loc_str(ln_, qc.nid), qc.name, kit->second.min, qc.asserted, qc.asserted);
         return;
       }
       ln_->add_child(qc.nid, Lnast_node::create_const("checked"));  // discharged
@@ -491,11 +464,7 @@ private:
         // Declared single cycle (N,N). The `@[]` opt-out harvests as -1 —
         // explicitly unchecked, skip it.
         if (oe.stages_min >= 0 && oe.stages_min == oe.stages_max && sigma != oe.stages_min) {
-          error_at(Lnast_nid{},
-                   "{}: mod output '{}' lands at cycle {} but its interface declares @[{}]",
-                   ln_->get_top_module_name(),
-                   oe.name,
-                   sigma,
+          error_at(Lnast_nid{}, "{}: mod output '{}' lands at cycle {} but its interface declares @[{}]", ln_->get_top_module_name(), oe.name, sigma,
                    oe.stages_min);
           return;
         }
@@ -503,11 +472,7 @@ private:
         // sigma <= declared min honesty (the body must support the ENTIRE
         // declared range; output padding fills the difference).
         if (oe.stages_min >= 1 && sigma > oe.stages_min) {
-          error_at(Lnast_nid{},
-                   "{}: pipe output '{}' lands at stage {} but the pipe declares a minimum of {}",
-                   ln_->get_top_module_name(),
-                   oe.name,
-                   sigma,
+          error_at(Lnast_nid{}, "{}: pipe output '{}' lands at stage {} but the pipe declares a minimum of {}", ln_->get_top_module_name(), oe.name, sigma,
                    oe.stages_min);
           return;
         }
@@ -521,7 +486,7 @@ private:
   }
 
   void forget_written(const Lnast_nid& nid) {
-    using N      = Lnast_ntype;
+    using N = Lnast_ntype;
     const auto t = ln_->get_type(nid);
     if (N::is_store(t) || N::is_declare(t) || is_meet_op(t) || N::is_func_call(t)) {
       auto c0 = ln_->get_first_child(nid);
@@ -541,18 +506,18 @@ private:
   }
 
   struct Queued_check {
-    Lnast_nid   nid;
+    Lnast_nid nid;
     std::string name;
-    int64_t     asserted = 0;
+    int64_t asserted = 0;
   };
 
-  std::shared_ptr<Lnast>                     ln_;
-  const uPass_timecheck::Registry&           registry_;
-  absl::flat_hash_map<std::string, Cyc>      known_;
-  absl::flat_hash_map<std::string, Stg>      pending_;
+  std::shared_ptr<Lnast> ln_;
+  const uPass_timecheck::Registry& registry_;
+  absl::flat_hash_map<std::string, Cyc> known_;
+  absl::flat_hash_map<std::string, Stg> pending_;
   absl::flat_hash_map<std::string, CallInfo> calls_;
-  absl::flat_hash_set<std::string>           plain_regs_;  // sigma owned by the LG checker
-  std::vector<Queued_check>                  queued_checks_;
+  absl::flat_hash_set<std::string> plain_regs_;  // sigma owned by the LG checker
+  std::vector<Queued_check> queued_checks_;
 };
 
 }  // namespace

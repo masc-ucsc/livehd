@@ -46,8 +46,8 @@ std::optional<Reason> barrier_reason(const synth::Source_state_table& table, con
   return std::nullopt;
 }
 
-std::vector<Eligibility> physical_eligibility(const usyn::Stateful_region& region, std::span<const std::string> input_names,
-                                              std::string_view clock, std::span<const usyn::Physical_hint> gating) {
+std::vector<Eligibility> physical_eligibility(const usyn::Stateful_region& region, std::span<const std::string> input_names, std::string_view clock,
+                                              std::span<const usyn::Physical_hint> gating) {
   if (!region.frozen || region.state_bits.size() != region.frozen->state.size()) {
     return {};
   }
@@ -59,13 +59,13 @@ std::vector<Eligibility> physical_eligibility(const usyn::Stateful_region& regio
   }
   std::vector<Eligibility> rows;
   for (uint32_t i = 0; i < region.state_bits.size(); ++i) {
-    const auto  owner  = source.bits[region.state_bits[i]].source;
-    const auto& s      = source.sources[owner];
-    auto&       row    = rows.emplace_back();
-    row.state          = i;
+    const auto owner = source.bits[region.state_bits[i]].source;
+    const auto& s = source.sources[owner];
+    auto& row = rows.emplace_back();
+    row.state = i;
     // A folded register keeps its original gated clock if it stays CMOS,
     // whatever retains it.
-    const bool folded  = owner < gating.size() && gating[owner].code == "fold";
+    const bool folded = owner < gating.size() && gating[owner].code == "fold";
     if (folded && gating[owner].gclk_input >= 0) {
       row.gated_clock = static_cast<uint32_t>(gating[owner].gclk_input);
     }
@@ -135,8 +135,7 @@ std::vector<Eligibility> physical_eligibility(const usyn::Stateful_region& regio
       continue;
     }
     const auto bit = source.bits[region.state_bits[i]].bit;
-    if (s.reset.bits != 1
-        || (s.initial.present && (!s.initial.constant || s.initial.value.unknown_bit_test(static_cast<int>(bit))))) {
+    if (s.reset.bits != 1 || (s.initial.present && (!s.initial.constant || s.initial.value.unknown_bit_test(static_cast<int>(bit))))) {
       row.reason = s.reset.bits != 1 ? Reason::reset_internal : Reason::reset_value;
       continue;
     }
@@ -151,8 +150,8 @@ std::vector<Eligibility> physical_eligibility(const usyn::Stateful_region& regio
         row.reason = Reason::reset_internal;
         continue;
       }
-      reset.source     = usyn::Physical_reset::Source::control;
-      reset.index      = control->outputs[0];  // the control's frozen output
+      reset.source = usyn::Physical_reset::Source::control;
+      reset.index = control->outputs[0];  // the control's frozen output
       reset.active_low = s.neg_reset;
     } else {
       const auto* hint = owner < gating.size() ? &gating[owner] : nullptr;
@@ -162,8 +161,8 @@ std::vector<Eligibility> physical_eligibility(const usyn::Stateful_region& regio
       }
       // The net level that asserts the reset pin, through its inversions.
       reset.active_low = s.neg_reset != hint->reset_inverted;
-      reset.source     = hint->reset_input >= 0 ? usyn::Physical_reset::Source::input : usyn::Physical_reset::Source::state;
-      reset.index      = static_cast<uint32_t>(hint->reset_input >= 0 ? hint->reset_input : hint->reset_state);
+      reset.source = hint->reset_input >= 0 ? usyn::Physical_reset::Source::input : usyn::Physical_reset::Source::state;
+      reset.index = static_cast<uint32_t>(hint->reset_input >= 0 ? hint->reset_input : hint->reset_state);
     }
     row.reset = reset;
   }

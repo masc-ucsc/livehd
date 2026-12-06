@@ -52,7 +52,7 @@ bool carry_self_edge(const hhds::Node_class& m, const hhds::Pin_class& sink, con
 // merge is exactly what turns a false loop back into a reported one.
 struct Range_set {
   static constexpr size_t kMax = 4096;
-  std::map<int, int>      iv;  // lo -> hi
+  std::map<int, int> iv;  // lo -> hi
 
   std::vector<std::pair<int, int>> add(int lo, int hi) {
     std::vector<std::pair<int, int>> fresh;
@@ -72,7 +72,7 @@ struct Range_set {
       cur = std::max(cur, it->second);
       nlo = std::min(nlo, it->first);
       nhi = std::max(nhi, it->second);
-      it  = iv.erase(it);
+      it = iv.erase(it);
     }
     if (cur < hi) {
       fresh.emplace_back(cur, hi);
@@ -80,10 +80,10 @@ struct Range_set {
     iv.emplace(nlo, nhi);
     while (iv.size() > kMax) {  // merge the closest neighbours
       auto best = iv.begin();
-      int  gap  = INT_MAX;
+      int gap = INT_MAX;
       for (auto a = iv.begin(), n = std::next(a); n != iv.end(); ++a, ++n) {
         if (n->first - a->second < gap) {
-          gap  = n->first - a->second;
+          gap = n->first - a->second;
           best = a;
         }
       }
@@ -161,9 +161,7 @@ public:
     // as a Memory always was here.
     if (op == Ntype_op::Memory) {
       auto [it, fresh] = memories_.try_emplace({m.get_graph(), m.get_class_index()}, m);
-      (void)it->second.deps(static_cast<hhds::Port_id>(d.get_port_id()),
-                            out,
-                            port_reach::Memory_deps::Read_dependencies::read_controls_only);
+      (void)it->second.deps(static_cast<hhds::Port_id>(d.get_port_id()), out, port_reach::Memory_deps::Read_dependencies::read_controls_only);
       return;
     }
     if (gu::is_type_register(m)) {
@@ -190,7 +188,7 @@ public:
       }
     }
     const auto& summary = reach_.callee_of(callee);
-    const auto  row     = summary.out2ins.find(static_cast<uint32_t>(d.get_port_id()));
+    const auto row = summary.out2ins.find(static_cast<uint32_t>(d.get_port_id()));
     if (row == summary.out2ins.end()) {
       return;  // a pure function of the callee's state
     }
@@ -238,11 +236,11 @@ private:
   // themselves -- a wide origin reached at other bits than the ones walked is
   // no loop. A loop through another bypassed pin is found from that pin's own
   // walk, which runs because every driver pin is an SCC vertex.
-  void range_deps(const hhds::Pin_class& p0, int lo0, int hi0, const std::function<void(const hhds::Pin_class&)>& out,
-                  const hhds::Pin_class& origin, Range_set* hits) {
-    absl::flat_hash_map<hhds::Class_index, Range_set>           seen;
-    absl::flat_hash_set<hhds::Class_index>                      emitted;
-    std::vector<std::tuple<hhds::Pin_class, int, int>>          work;
+  void range_deps(const hhds::Pin_class& p0, int lo0, int hi0, const std::function<void(const hhds::Pin_class&)>& out, const hhds::Pin_class& origin,
+                  Range_set* hits) {
+    absl::flat_hash_map<hhds::Class_index, Range_set> seen;
+    absl::flat_hash_set<hhds::Class_index> emitted;
+    std::vector<std::tuple<hhds::Pin_class, int, int>> work;
     const auto emit = [&](const hhds::Pin_class& p) {
       if (emitted.insert(p.get_class_index()).second) {
         out(p);
@@ -298,7 +296,7 @@ private:
         emit(p);
         continue;  // exhausted: every pin still queued is kept whole
       }
-      const auto m  = p.get_master_node();
+      const auto m = p.get_master_node();
       const auto op = gu::type_op_of(m);
       if (port_reach::step_bit_range(m, lo, hi, push, emit)) {
         continue;
@@ -322,8 +320,7 @@ private:
   // The parent drivers (and their bit ranges, [lo,hi); hi == 0 = whole) that
   // bits [lo, hi) of instance output `p` reach through the callee, or nullptr
   // when the callee gives no refinement (keep `p` and its port-level arc).
-  const std::vector<std::tuple<hhds::Pin_class, int, int>>* instance_atoms(const hhds::Node_class& m, const hhds::Pin_class& p,
-                                                                           int lo, int hi) {
+  const std::vector<std::tuple<hhds::Pin_class, int, int>>* instance_atoms(const hhds::Node_class& m, const hhds::Pin_class& p, int lo, int hi) {
     if (m.is_loop_subnode()) {
       return nullptr;
     }
@@ -346,16 +343,13 @@ private:
   void visit_atom_drivers(const hhds::Node_class& node, const std::vector<port_reach::In_atom>& atoms, const Visit& visit) {
     const auto& inputs = inputs_.try_emplace({node.get_graph(), node.get_class_index()}, node).first->second;
     for (const auto& atom : atoms) {
-      inputs.drivers(atom.pid, [&](const auto& driver) {
-        visit(driver, static_cast<int>(atom.lo), atom.len == 0 ? 0 : static_cast<int>(atom.lo + atom.len));
-      });
+      inputs.drivers(atom.pid, [&](const auto& driver) { visit(driver, static_cast<int>(atom.lo), atom.len == 0 ? 0 : static_cast<int>(atom.lo + atom.len)); });
     }
   }
 
   // Bits [lo, hi) of instance output `p`, resolved into the parent's own
   // drivers. false = no usable callee refinement (keep the port-level arc).
-  bool sub_range_deps(const hhds::Node_class& m, const hhds::Pin_class& p, int lo, int hi,
-                      const std::function<void(const hhds::Pin_class&)>& out) {
+  bool sub_range_deps(const hhds::Node_class& m, const hhds::Pin_class& p, int lo, int hi, const std::function<void(const hhds::Pin_class&)>& out) {
     if (instance_atoms(m, p, lo, hi) == nullptr) {
       return false;
     }
@@ -365,9 +359,9 @@ private:
       if (atoms == nullptr) {
         // No bit refinement for this piece (budget): its port-level row, every
         // input it lists read whole -- the same answer the port view gives.
-        const auto  callee = m.get_subnode_graph();
-        const auto& row    = reach_.callee_of(callee).out2ins;
-        const auto  it     = row.find(static_cast<uint32_t>(p.get_port_id()));
+        const auto callee = m.get_subnode_graph();
+        const auto& row = reach_.callee_of(callee).out2ins;
+        const auto it = row.find(static_cast<uint32_t>(p.get_port_id()));
         if (it == row.end()) {
           return;
         }
@@ -450,16 +444,16 @@ private:
     const auto key = std::make_tuple(g, out_pid, lo, hi);
     // An empty entry also guards recursion while this stable slot is built.
     auto [entry, inserted] = atoms_.try_emplace(key);
-    auto& slot             = entry->second;
+    auto& slot = entry->second;
     if (!inserted) {
       return slot ? &*slot : nullptr;
     }
-    absl::flat_hash_map<hhds::Class_index, Range_set>             seen;
-    std::vector<std::tuple<hhds::Pin_class, int, int>>            work;
-    absl::flat_hash_map<uint32_t, Range_set>                      in_bits;  // pid -> covered bits
-    absl::flat_hash_set<uint32_t>                                 in_whole;
-    int                                                           steps = 0;
-    bool                                                          ok    = true;
+    absl::flat_hash_map<hhds::Class_index, Range_set> seen;
+    std::vector<std::tuple<hhds::Pin_class, int, int>> work;
+    absl::flat_hash_map<uint32_t, Range_set> in_bits;  // pid -> covered bits
+    absl::flat_hash_set<uint32_t> in_whole;
+    int steps = 0;
+    bool ok = true;
     const auto push = [&](const hhds::Pin_class& drv, int plo, int phi) {
       if (drv.is_invalid() || drv.is_const() || phi <= plo) {
         return;
@@ -508,16 +502,14 @@ private:
       }
       const auto [p, plo, phi] = work.back();
       work.pop_back();
-      const auto m  = p.get_master_node();
+      const auto m = p.get_master_node();
       const auto op = gu::type_op_of(m);
       if (gu::is_type_register(m) && op != Ntype_op::Memory) {
         continue;  // last period's value
       }
       if (op == Ntype_op::Memory) {
         auto [mit, fresh] = memories_.try_emplace({m.get_graph(), m.get_class_index()}, m);
-        if (!mit->second.deps(static_cast<hhds::Port_id>(p.get_port_id()),
-                              whole,
-                              port_reach::Memory_deps::Read_dependencies::read_controls_only)) {
+        if (!mit->second.deps(static_cast<hhds::Port_id>(p.get_port_id()), whole, port_reach::Memory_deps::Read_dependencies::read_controls_only)) {
           for (const auto& sink : m.inp_sorted_pins()) {
             for (const auto& drv : sink.get_driver_pins()) {
               whole(drv);
@@ -599,14 +591,14 @@ private:
 
   static constexpr int kAtomBudget = 1 << 20;
 
-  port_reach::Cache&                                             reach_;
+  port_reach::Cache& reach_;
   // HHDS node indices are local to a definition. These walks enter callees.
   using Def_node = std::pair<hhds::Graph*, hhds::Class_index>;
-  absl::flat_hash_map<Def_node, port_reach::Instance_inputs>                     inputs_;
-  absl::node_hash_map<Def_node, port_reach::Memory_deps>                         memories_;
-  int                                                            budget_ = kRangeBudget;
-  bool                                                           bits_   = false;
-  std::vector<std::tuple<hhds::Pin_class, int, int>>                             scratch_;
+  absl::flat_hash_map<Def_node, port_reach::Instance_inputs> inputs_;
+  absl::node_hash_map<Def_node, port_reach::Memory_deps> memories_;
+  int budget_ = kRangeBudget;
+  bool bits_ = false;
+  std::vector<std::tuple<hhds::Pin_class, int, int>> scratch_;
   using Atom_key = std::tuple<hhds::Graph*, uint32_t, int, int>;
   absl::node_hash_map<Atom_key, std::optional<std::vector<port_reach::In_atom>>> atoms_;
 };
@@ -615,27 +607,25 @@ private:
 // non-null) restricts it to a vertex subset. Calls `component` with every
 // strongly connected component that is a real cycle (more than one pin, or
 // one pin that depends on itself).
-void comb_sccs(const std::vector<hhds::Pin_class>& roots, const absl::flat_hash_set<hhds::Class_index>* inside, bool refined,
-               Comb_deps& comb, const std::function<void(const std::vector<hhds::Pin_class>&)>& component) {
+void comb_sccs(const std::vector<hhds::Pin_class>& roots, const absl::flat_hash_set<hhds::Class_index>* inside, bool refined, Comb_deps& comb,
+               const std::function<void(const std::vector<hhds::Pin_class>&)>& component) {
   struct Info {
     uint32_t index;
     uint32_t low;
-    bool     on_stack;
+    bool on_stack;
   };
   absl::flat_hash_map<hhds::Class_index, Info> info;
-  std::vector<hhds::Pin_class>                 stack;
+  std::vector<hhds::Pin_class> stack;
   struct Frame {
-    hhds::Pin_class              pin;
+    hhds::Pin_class pin;
     std::vector<hhds::Pin_class> succ;
-    size_t                       next = 0;
-    bool                         self = false;
+    size_t next = 0;
+    bool self = false;
   };
   std::vector<Frame> frames;
-  uint32_t           counter = 0;
+  uint32_t counter = 0;
 
-  const auto admit = [&](const hhds::Pin_class& p) {
-    return !p.is_invalid() && !p.is_const() && (inside == nullptr || inside->contains(p.get_class_index()));
-  };
+  const auto admit = [&](const hhds::Pin_class& p) { return !p.is_invalid() && !p.is_const() && (inside == nullptr || inside->contains(p.get_class_index())); };
   const auto push = [&](const hhds::Pin_class& p) {
     info[p.get_class_index()] = Info{counter, counter, true};
     ++counter;
@@ -659,23 +649,23 @@ void comb_sccs(const std::vector<hhds::Pin_class>& roots, const absl::flat_hash_
     while (!frames.empty()) {
       auto& f = frames.back();
       if (f.next < f.succ.size()) {
-        const auto q  = f.succ[f.next++];
-        auto       it = info.find(q.get_class_index());
+        const auto q = f.succ[f.next++];
+        auto it = info.find(q.get_class_index());
         if (it == info.end()) {
           push(q);  // invalidates `f`
         } else if (it->second.on_stack) {
           auto& mine = info[f.pin.get_class_index()];
-          mine.low   = std::min(mine.low, it->second.index);
+          mine.low = std::min(mine.low, it->second.index);
         }
         continue;
       }
-      const auto pin  = f.pin;
+      const auto pin = f.pin;
       const bool self = f.self;
       frames.pop_back();
       const auto me = info[pin.get_class_index()];
       if (!frames.empty()) {
         auto& parent = info[frames.back().pin.get_class_index()];
-        parent.low   = std::min(parent.low, me.low);
+        parent.low = std::min(parent.low, me.low);
       }
       if (me.low != me.index) {
         continue;
@@ -755,7 +745,7 @@ private:
 // entry outlives its graph.
 struct Scan_ctx {
   port_reach::Cache reach{port_reach::Callee_reach{}, /*slices=*/false};
-  State_free        state_free;
+  State_free state_free;
 };
 
 struct Scc_scan {
@@ -779,14 +769,14 @@ struct Scc_scan {
 };
 
 Scc_scan scan(hhds::Graph* g, Scan_ctx& ctx) {
-  Comb_deps                    comb(ctx.reach);
+  Comb_deps comb(ctx.reach);
   std::vector<hhds::Pin_class> roots;
   for (auto node : g->body().nodes()) {
     for (auto drv : node.out_sorted_pins()) {
       roots.push_back(drv);
     }
   }
-  Scc_scan                              out;
+  Scc_scan out;
   absl::flat_hash_set<hhds::Node_class> seen;
   comb_sccs(roots, nullptr, /*refined=*/false, comb, [&](const std::vector<hhds::Pin_class>& members) {
     absl::flat_hash_set<hhds::Class_index> inside;
@@ -824,9 +814,7 @@ Scc_scan scan(hhds::Graph* g, Scan_ctx& ctx) {
         in_cycle.insert(p.get_class_index());
       }
       comb.set_bits(true);
-      comb_sccs(port_cycle, &in_cycle, /*refined=*/true, comb, [&](const std::vector<hhds::Pin_class>& arc) {
-        out.cycles.push_back(arc);
-      });
+      comb_sccs(port_cycle, &in_cycle, /*refined=*/true, comb, [&](const std::vector<hhds::Pin_class>& arc) { out.cycles.push_back(arc); });
       comb.set_bits(false);
     });
   });
@@ -840,7 +828,6 @@ std::string instance_label(const hhds::Node_class& m) {
   const auto callee = m.get_subnode_graph();
   return callee ? std::string{callee->get_name()} : std::string{"-"};
 }
-
 
 // ---------------------------------------------------------------------------
 // FALSE CYCLES: a full case's "no branch matched" hold arm.
@@ -879,12 +866,12 @@ struct Cond_model {
   // range). Enumerating exactly those bits of ONE variable per base keeps two
   // slices of one selector correlated: `sel[1:0] == 2` and `sel[1]` cannot
   // disagree. Unread bits are 0 in every assignment, and nothing reads them.
-  std::vector<hhds::Pin_class>                 vars;
-  std::vector<uint64_t>                        used;  // per var: the bits read
-  absl::flat_hash_map<hhds::Class_index, int>  var_of;
+  std::vector<hhds::Pin_class> vars;
+  std::vector<uint64_t> used;  // per var: the bits read
+  absl::flat_hash_map<hhds::Class_index, int> var_of;
   absl::flat_hash_map<hhds::Class_index, bool> evaluable;  // per pin: modelled as an op (true) or a var (false)
-  int                                          bits = 0;   // total bits enumerated
-  bool                                         ok   = true;
+  int bits = 0;                                            // total bits enumerated
+  bool ok = true;
 };
 
 int pin_w(const hhds::Pin_class& p) { return static_cast<int>(gu::bits_of(p)); }
@@ -946,25 +933,24 @@ void model_pin(const hhds::Pin_class& p, Cond_model& m, int depth) {
     add_var(p, m);
     return;
   }
-  const auto n   = p.get_master_node();
-  const auto op  = gu::type_op_of(n);
+  const auto n = p.get_master_node();
+  const auto op = gu::type_op_of(n);
   const auto ins = gu::inp_sink_drivers(n);
-  const int  w   = pin_w(p);
-  bool       as_op = false;
+  const int w = pin_w(p);
+  bool as_op = false;
   if (op == Ntype_op::EQ && ins.size() == 2) {
     const auto c0 = small_const(ins[0].driver), c1 = small_const(ins[1].driver);
     if (static_cast<bool>(c0) != static_cast<bool>(c1)) {
-      const auto& x  = c0 ? ins[1].driver : ins[0].driver;
-      const auto  c  = c0 ? *c0 : *c1;
-      const int   xw = pin_w(x);
-      as_op          = w == 1 && xw > 0 && xw <= 62 && c >= 0 && c < (int64_t{1} << xw);
+      const auto& x = c0 ? ins[1].driver : ins[0].driver;
+      const auto c = c0 ? *c0 : *c1;
+      const int xw = pin_w(x);
+      as_op = w == 1 && xw > 0 && xw <= 62 && c >= 0 && c < (int64_t{1} << xw);
       if (as_op) {
         model_pin(x, m, depth + 1);
       }
     } else if (!c0 && !c1) {
       // two VALUES of one width: unsigned equality is exact
-      as_op = w == 1 && pin_w(ins[0].driver) == pin_w(ins[1].driver) && pin_w(ins[0].driver) > 0
-              && pin_w(ins[0].driver) <= 62;
+      as_op = w == 1 && pin_w(ins[0].driver) == pin_w(ins[1].driver) && pin_w(ins[0].driver) > 0 && pin_w(ins[0].driver) <= 62;
       if (as_op) {
         model_pin(ins[0].driver, m, depth + 1);
         model_pin(ins[1].driver, m, depth + 1);
@@ -991,9 +977,8 @@ void model_pin(const hhds::Pin_class& p, Cond_model& m, int depth) {
     model_pin(ins[0].driver, m, depth + 1);
   } else if (op == Ntype_op::Get_mask) {
     const auto rng = gu::bit_range(n);
-    const auto a   = gu::get_driver_of_sink_name(n, "a");
-    as_op = rng && !a.is_invalid() && rng->first >= 0 && rng->second > rng->first && rng->second <= pin_w(a) && pin_w(a) <= 62
-            && w == rng->second - rng->first;
+    const auto a = gu::get_driver_of_sink_name(n, "a");
+    as_op = rng && !a.is_invalid() && rng->first >= 0 && rng->second > rng->first && rng->second <= pin_w(a) && pin_w(a) <= 62 && w == rng->second - rng->first;
     // A bit slice of something that would only be a VARIABLE (an input, state,
     // an op this model does not evaluate) is itself the variable: enumerate the
     // slice, not the word. Any pin may be a free variable -- that only adds
@@ -1002,9 +987,8 @@ void model_pin(const hhds::Pin_class& p, Cond_model& m, int depth) {
     if (as_op && !small_const(a) && !m.evaluable.contains(a.get_class_index())) {
       const auto ao = gu::is_graph_input_pin(a) || a.is_const() ? Ntype_op::Invalid : gu::type_op_of(a.get_master_node());
       const bool a_evaluable_kind = !gu::is_graph_input_pin(a) && !gu::is_type_register(a.get_master_node())
-                                    && (ao == Ntype_op::EQ || ao == Ntype_op::Or || ao == Ntype_op::And
-                                        || ao == Ntype_op::Xor || ao == Ntype_op::Not || ao == Ntype_op::Ror
-                                        || ao == Ntype_op::Get_mask || ao == Ntype_op::Sext || ao == Ntype_op::Mux);
+                                    && (ao == Ntype_op::EQ || ao == Ntype_op::Or || ao == Ntype_op::And || ao == Ntype_op::Xor || ao == Ntype_op::Not
+                                        || ao == Ntype_op::Ror || ao == Ntype_op::Get_mask || ao == Ntype_op::Sext || ao == Ntype_op::Mux);
       if (!a_evaluable_kind) {
         // the operand is a variable: read only this slice of it
         add_var(a, m, mask_w(rng->second) & ~mask_w(rng->first));
@@ -1017,7 +1001,7 @@ void model_pin(const hhds::Pin_class& p, Cond_model& m, int depth) {
     }
   } else if (op == Ntype_op::Sext && w == 1) {
     const auto a = gu::first_value_driver(n);
-    as_op        = !a.is_invalid() && pin_w(a) == 1;
+    as_op = !a.is_invalid() && pin_w(a) == 1;
     if (as_op) {
       model_pin(a, m, depth + 1);
     }
@@ -1039,15 +1023,13 @@ void model_pin(const hhds::Pin_class& p, Cond_model& m, int depth) {
 
 uint64_t mask_w(int w) { return w >= 64 ? ~uint64_t{0} : ((uint64_t{1} << w) - 1); }
 
-uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vector<uint64_t>& asg,
-                  absl::flat_hash_map<hhds::Class_index, uint64_t>& memo);
+uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vector<uint64_t>& asg, absl::flat_hash_map<hhds::Class_index, uint64_t>& memo);
 
 // The value of `p` restricted to its own width. A constant keeps its value: its pin
 // can report width 0 (an unsized or folded literal), and masking by that width made
 // `1'b1` read as false, so a cycle whose muxes all select the cycle arm through
 // constant selectors looked unsatisfiable and a real loop was unrolled away.
-uint64_t eval_masked(const hhds::Pin_class& p, const Cond_model& m, const std::vector<uint64_t>& asg,
-                     absl::flat_hash_map<hhds::Class_index, uint64_t>& memo) {
+uint64_t eval_masked(const hhds::Pin_class& p, const Cond_model& m, const std::vector<uint64_t>& asg, absl::flat_hash_map<hhds::Class_index, uint64_t>& memo) {
   const auto v = eval_pin(p, m, asg, memo);
   if (small_const(p)) {
     return v;
@@ -1056,8 +1038,7 @@ uint64_t eval_masked(const hhds::Pin_class& p, const Cond_model& m, const std::v
   return w > 0 ? (v & mask_w(w)) : v;
 }
 
-uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vector<uint64_t>& asg,
-                  absl::flat_hash_map<hhds::Class_index, uint64_t>& memo) {
+uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vector<uint64_t>& asg, absl::flat_hash_map<hhds::Class_index, uint64_t>& memo) {
   if (const auto c = small_const(p)) {
     return static_cast<uint64_t>(*c);
   }
@@ -1067,17 +1048,17 @@ uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vect
   if (auto it = memo.find(p.get_class_index()); it != memo.end()) {
     return it->second;
   }
-  const auto n   = p.get_master_node();
-  const auto op  = gu::type_op_of(n);
+  const auto n = p.get_master_node();
+  const auto op = gu::type_op_of(n);
   const auto ins = gu::inp_sink_drivers(n);
-  const int  w   = pin_w(p);
-  uint64_t   r   = 0;
+  const int w = pin_w(p);
+  uint64_t r = 0;
   if (op == Ntype_op::EQ) {
     const auto c0 = small_const(ins[0].driver), c1 = small_const(ins[1].driver);
     if (c0 || c1) {
       const auto& x = c0 ? ins[1].driver : ins[0].driver;
-      const auto  c = static_cast<uint64_t>(c0 ? *c0 : *c1);
-      r             = eval_masked(x, m, asg, memo) == c ? 1 : 0;
+      const auto c = static_cast<uint64_t>(c0 ? *c0 : *c1);
+      r = eval_masked(x, m, asg, memo) == c ? 1 : 0;
     } else {
       const auto mw = mask_w(pin_w(ins[0].driver));
       r = (eval_pin(ins[0].driver, m, asg, memo) & mw) == (eval_pin(ins[1].driver, m, asg, memo) & mw) ? 1 : 0;
@@ -1086,7 +1067,7 @@ uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vect
     r = op == Ntype_op::And ? mask_w(w) : 0;
     for (const auto& in : ins) {
       const auto v = eval_pin(in.driver, m, asg, memo) & mask_w(w);
-      r            = op == Ntype_op::And ? (r & v) : op == Ntype_op::Or ? (r | v) : (r ^ v);
+      r = op == Ntype_op::And ? (r & v) : op == Ntype_op::Or ? (r | v) : (r ^ v);
     }
   } else if (op == Ntype_op::Not) {
     r = (~eval_pin(ins[0].driver, m, asg, memo)) & mask_w(w);
@@ -1094,8 +1075,8 @@ uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vect
     r = eval_masked(ins[0].driver, m, asg, memo) != 0 ? 1 : 0;
   } else if (op == Ntype_op::Get_mask) {
     const auto rng = gu::bit_range(n);
-    const auto a   = gu::get_driver_of_sink_name(n, "a");
-    r              = (eval_masked(a, m, asg, memo) >> rng->first) & mask_w(w);
+    const auto a = gu::get_driver_of_sink_name(n, "a");
+    r = (eval_masked(a, m, asg, memo) >> rng->first) & mask_w(w);
   } else if (op == Ntype_op::Sext) {
     r = eval_pin(gu::first_value_driver(n), m, asg, memo) & 1;
   } else if (op == Ntype_op::Mux) {
@@ -1104,7 +1085,7 @@ uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vect
       (in.get_port_id() == 0 ? sel : in.get_port_id() == 1 ? a0 : a1) = in.driver;
     }
     const bool t = eval_masked(sel, m, asg, memo) != 0;
-    r            = eval_pin(t ? a1 : a0, m, asg, memo) & mask_w(w);
+    r = eval_pin(t ? a1 : a0, m, asg, memo) & mask_w(w);
   }
   memo.emplace(p.get_class_index(), r);
   return r;
@@ -1114,7 +1095,7 @@ uint64_t eval_pin(const hhds::Pin_class& p, const Cond_model& m, const std::vect
 // (selector, wanted-truth) holds? Exhaustive.
 bool conds_satisfiable(const std::vector<std::pair<hhds::Pin_class, bool>>& conds, const Cond_model& m) {
   std::vector<uint64_t> asg(m.vars.size(), 0);
-  const uint64_t        total = uint64_t{1} << m.bits;
+  const uint64_t total = uint64_t{1} << m.bits;
   for (uint64_t k = 0; k < total; ++k) {
     uint64_t rest = k;
     for (size_t i = 0; i < m.vars.size(); ++i) {
@@ -1128,7 +1109,7 @@ bool conds_satisfiable(const std::vector<std::pair<hhds::Pin_class, bool>>& cond
       asg[i] = v;
     }
     absl::flat_hash_map<hhds::Class_index, uint64_t> memo;
-    bool                                             all = true;
+    bool all = true;
     for (const auto& [sel, want] : conds) {
       const bool t = eval_masked(sel, m, asg, memo) != 0;
       if (t != want) {
@@ -1149,8 +1130,7 @@ bool conds_satisfiable(const std::vector<std::pair<hhds::Pin_class, bool>>& cond
 struct Cycle_hop {
   hhds::Pin_class sink, drv;
 };
-std::optional<std::vector<Cycle_hop>> simple_cycle(const hhds::Pin_class& start,
-                                                   const absl::flat_hash_set<hhds::Class_index>& inside) {
+std::optional<std::vector<Cycle_hop>> simple_cycle(const hhds::Pin_class& start, const absl::flat_hash_set<hhds::Class_index>& inside) {
   const auto start_node = start.get_master_node();
   absl::flat_hash_map<hhds::Class_index, std::pair<hhds::Pin_class, hhds::Pin_class>> parent;  // drv -> (prev drv, sink)
   std::vector<hhds::Pin_class> frontier{start};
@@ -1205,9 +1185,9 @@ bool break_false_cycle(hhds::Graph* g, const std::vector<hhds::Pin_class>& membe
     // path[k]: hop into node(path[k].drv) via path[k].sink; the LAST hop's drv
     // is `start` and its sink is the cycle arm of start's node.
     std::vector<std::pair<hhds::Pin_class, bool>> conds;
-    bool                                          ok = true;
+    bool ok = true;
     for (const auto& h : *cyc) {
-      const auto n  = h.sink.get_master_node();
+      const auto n = h.sink.get_master_node();
       const auto op = gu::type_op_of(n);
       if (op == Ntype_op::Mux) {
         const auto pid = h.sink.get_port_id();
@@ -1239,25 +1219,21 @@ bool break_false_cycle(hhds::Graph* g, const std::vector<hhds::Pin_class>& membe
     }
     // UNROLL at start: clone the path from start's output around to the driver
     // of start's cycle arm, with start's output replaced by a constant.
-    const auto&     arm_hop = cyc->back();
-    hhds::Pin_class prev    = gu::create_const(*g, *Dlop::create_integer(0));
+    const auto& arm_hop = cyc->back();
+    hhds::Pin_class prev = gu::create_const(*g, *Dlop::create_integer(0));
     for (size_t k = 0; k + 1 < cyc->size(); ++k) {
-      const auto& h   = (*cyc)[k];
-      const auto  n   = h.sink.get_master_node();
-      auto        neo = gu::create_typed_node(*g, gu::type_op_of(n));
+      const auto& h = (*cyc)[k];
+      const auto n = h.sink.get_master_node();
+      auto neo = gu::create_typed_node(*g, gu::type_op_of(n));
       // Wiring the clone mutates this same graph body.
       for (auto sink : n.inp_pins_snapshot()) {
         const auto pid = static_cast<int>(sink.get_port_id());
         for (const auto& drv : sink.get_driver_pins()) {
-          (sink.get_class_index() == h.sink.get_class_index() ? prev : drv)
-              .connect_sink(gu::setup_sink_pid(neo, pid));
+          (sink.get_class_index() == h.sink.get_class_index() ? prev : drv).connect_sink(gu::setup_sink_pid(neo, pid));
         }
       }
       auto out = neo.create_driver_pin(h.drv.get_port_id());
-      gu::carry_node_attrs(
-          n,
-          neo,
-          {.names = false, .colors = false, .placement = false, .analysis = false, .aggregate_origin = false, .matches = false});
+      gu::carry_node_attrs(n, neo, {.names = false, .colors = false, .placement = false, .analysis = false, .aggregate_origin = false, .matches = false});
       gu::carry_srcid(n, neo);
       gu::carry_pin_attrs(h.drv, out, {.names = false, .placement = false, .matches = false});
       prev = out;
@@ -1273,10 +1249,10 @@ bool break_false_cycle(hhds::Graph* g, const std::vector<hhds::Pin_class>& membe
 void report_cycles(const std::string& name, const std::vector<std::vector<hhds::Pin_class>>& cycles) {
   for (const auto& members : cycles) {
     std::string hops;
-    bool        loop_sub = false;
+    bool loop_sub = false;
     for (size_t i = 0; i < members.size(); ++i) {
-      const auto m  = members[i].get_master_node();
-      loop_sub     |= gu::type_op_of(m) == Ntype_op::Sub && m.is_loop_subnode();
+      const auto m = members[i].get_master_node();
+      loop_sub |= gu::type_op_of(m) == Ntype_op::Sub && m.is_loop_subnode();
       if (i < 16) {
         hops += (i == 0 ? "" : " -> ") + pin_name(members[i]);
       }
@@ -1312,11 +1288,11 @@ bool fold_window(hhds::Graph& graph, const hhds::Pin_class& output, bool allow_a
     return false;
   }
   const auto logic = input.get_master_node();
-  const auto op    = gu::type_op_of(logic);
+  const auto op = gu::type_op_of(logic);
   if (op != Ntype_op::Or && !(allow_and && op == Ntype_op::And)) {
     return false;
   }
-  const auto mask           = (uint64_t{1} << (range->second - range->first)) - 1;
+  const auto mask = (uint64_t{1} << (range->second - range->first)) - 1;
   const auto deciding_value = op == Ntype_op::Or ? mask : 0;
   for (const auto& operand : gu::inp_sink_drivers(logic)) {
     const auto value = small_const(operand.driver);
@@ -1324,7 +1300,7 @@ bool fold_window(hhds::Graph& graph, const hhds::Pin_class& output, bool allow_a
       continue;
     }
     const gu::Edge_vec readers(output.out_edges().begin(), output.out_edges().end());
-    const auto         constant = gu::create_const(graph, *Dlop::create_integer(static_cast<int64_t>(deciding_value)));
+    const auto constant = gu::create_const(graph, *Dlop::create_integer(static_cast<int64_t>(deciding_value)));
     for (const auto& edge : readers) {
       edge.sink.del_sink(output);
       constant.connect_sink(edge.sink);
@@ -1359,8 +1335,8 @@ bool fold_decided_window(hhds::Graph* graph, const std::vector<hhds::Pin_class>&
 
 Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Split_state& state, bool defer_inlined_loops,
                             const std::vector<std::shared_ptr<hhds::Graph>>& roots) {
-  Acyclic_result                          result;
-  Scan_ctx                                ctx;
+  Acyclic_result result;
+  Scan_ctx ctx;
   absl::flat_hash_set<const hhds::Graph*> instantiated;
   for (const auto& graph : graphs) {
     if (!graph || !graph->get_io()) {
@@ -1377,17 +1353,17 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
   for (const auto& root : roots) {
     instantiated.erase(root.get());
   }
-  absl::flat_hash_set<const hhds::Graph*>   unresolved;
+  absl::flat_hash_set<const hhds::Graph*> unresolved;
   std::vector<std::shared_ptr<hhds::Graph>> candidates;
   for (const auto& gp : callee_first(graphs)) {
-    auto*                 g    = gp.get();
-    const auto            name = std::string{g->get_name()};
-    auto&                 done = result.inlined[g];
+    auto* g = gp.get();
+    const auto name = std::string{g->get_name()};
+    auto& done = result.inlined[g];
     std::set<std::string> through_module;
-    bool                  changed = fold_constant_windows(g);
-    auto                  found   = scan(g, ctx);
+    bool changed = fold_constant_windows(g);
+    auto found = scan(g, ctx);
     for (int round = 0; round < 64; ++round) {
-      std::vector<hhds::Node_class>         subs = found.state_free;
+      std::vector<hhds::Node_class> subs = found.state_free;
       absl::flat_hash_set<hhds::Node_class> seen(subs.begin(), subs.end());
       // A child's internal candidate need not form an external SCC in its
       // caller. Inline just that child so the caller's bindings can resolve it.
@@ -1433,7 +1409,7 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
         break;
       }
       changed = true;
-      found   = scan(g, ctx);
+      found = scan(g, ctx);
     }
     if (!through_module.empty()) {
       std::string list;
@@ -1461,7 +1437,7 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
         }
         const auto io = callee->get_io();
         for (const auto& port : io->get_output_pin_decls()) {
-          const auto output       = node.get_driver_pin(port.port_id);
+          const auto output = node.get_driver_pin(port.port_id);
           const auto child_output = callee->get_output_pin(port.name);
           if (output.is_invalid() || child_output.is_invalid()) {
             continue;
@@ -1470,11 +1446,9 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
           if (value.is_invalid() || !value.is_const() || gu::const_of(value).has_unknowns()) {
             continue;
           }
-          auto fitted = gu::fit_to_port(*g,
-                                        gu::create_const(*g, gu::const_of(value)),
-                                        gu::sub_port_width(child_output, *io, port.name),
-                                        !io->is_unsign(port.name));
-          fitted      = gu::fit_to_port(*g, fitted, gu::sub_port_width(output, *io, port.name), !gu::is_unsign(output));
+          auto fitted
+              = gu::fit_to_port(*g, gu::create_const(*g, gu::const_of(value)), gu::sub_port_width(child_output, *io, port.name), !io->is_unsign(port.name));
+          fitted = gu::fit_to_port(*g, fitted, gu::sub_port_width(output, *io, port.name), !gu::is_unsign(output));
           const gu::Edge_vec readers(output.out_edges().begin(), output.out_edges().end());
           for (const auto& edge : readers) {
             edge.sink.del_sink(output);
@@ -1492,10 +1466,10 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
     // component with stateful instances), so split there too; the
     // splitter is a no-op on a body with no word-level cycle.
     if (!found.cycles.empty() || found.refined_away) {
-      const int rewired      = gu::split_packed_cycle_slices(g);
+      const int rewired = gu::split_packed_cycle_slices(g);
       result.slices_rewired += rewired;
-      changed               |= rewired != 0;
-      found                  = scan(g, ctx);
+      changed |= rewired != 0;
+      found = scan(g, ctx);
     }
     // A cycle no input can activate (a hold arm whose selectors are exhaustive
     // across several switches, which lhd_full_case cannot see) is unrolled once
@@ -1519,10 +1493,10 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
     if (result.false_cycles > false_before) {
       changed = true;
       diag::info(kAcyclicPass, "false-cycle-unrolled", "progress")
-          .msg("unrolled {} combinational cycle(s) in '{}' that no input can activate (a full case's hold arm under "
-               "`proc -ifx`)",
-               result.false_cycles - false_before,
-               name)
+          .msg(
+              "unrolled {} combinational cycle(s) in '{}' that no input can activate (a full case's hold arm under "
+              "`proc -ifx`)",
+              result.false_cycles - false_before, name)
           .emit();
     }
     result.loops += static_cast<int>(found.cycles.size());
@@ -1539,7 +1513,7 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
   if (defer_inlined_loops && !candidates.empty()) {
     // Keep the original roots. A cyclic generic body whose occurrences were
     // all inlined is no longer part of the instantiated design to validate.
-    absl::flat_hash_set<const hhds::Graph*>   reachable;
+    absl::flat_hash_set<const hhds::Graph*> reachable;
     std::vector<std::shared_ptr<hhds::Graph>> pending;
     for (const auto& graph : graphs) {
       if (graph && graph->get_io() && !instantiated.contains(graph.get())) {
@@ -1604,10 +1578,10 @@ Acyclic_result make_acyclic(const std::vector<std::shared_ptr<hhds::Graph>>& gra
 
 int check_comb_cycles(const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
   Scan_ctx ctx;
-  int      cycles = 0;
+  int cycles = 0;
   for (const auto& graph : callee_first(graphs)) {
-    const auto found  = scan(graph.get(), ctx);
-    cycles           += static_cast<int>(found.cycles.size());
+    const auto found = scan(graph.get(), ctx);
+    cycles += static_cast<int>(found.cycles.size());
     report_cycles(std::string{graph->get_name()}, found.cycles);
   }
   return cycles;
@@ -1615,7 +1589,7 @@ int check_comb_cycles(const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
 
 int count_comb_cycles(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::vector<std::string>* where) {
   Scan_ctx ctx;
-  int      cycles = 0;
+  int cycles = 0;
   for (const auto& gp : callee_first(graphs)) {
     for (const auto& members : scan(gp.get(), ctx).cycles) {
       ++cycles;

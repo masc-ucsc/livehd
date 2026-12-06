@@ -28,8 +28,6 @@ inline void mark_loop_index_port(Lnast& ln, std::string_view port) {
   ln.bw_meta().ranges.insert_or_assign(loop_index_key(port), BitwidthEntry{.min = 0, .max = 0, .unbounded = false});
 }
 
-[[nodiscard]] inline bool is_loop_index_port(const Lnast& ln, std::string_view port) {
-  return ln.bw_meta().ranges.contains(loop_index_key(port));
-}
+[[nodiscard]] inline bool is_loop_index_port(const Lnast& ln, std::string_view port) { return ln.bw_meta().ranges.contains(loop_index_key(port)); }
 
 }  // namespace upass

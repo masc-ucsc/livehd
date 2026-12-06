@@ -8,9 +8,9 @@ namespace livehd::usyn {
 namespace {
 Joint_decomposition partition(std::span<const Truth_table> functions, uint32_t bound_mask, uint32_t max_top_inputs, Budget& work) {
   Joint_decomposition out;
-  const auto&         function = functions.front();
-  if (!valid_truth_table(function) || function.inputs < 2 || bound_mask == 0 || bound_mask >= (1U << function.inputs) - 1
-      || max_top_inputs == 0 || max_top_inputs > max_logical_inputs) {
+  const auto& function = functions.front();
+  if (!valid_truth_table(function) || function.inputs < 2 || bound_mask == 0 || bound_mask >= (1U << function.inputs) - 1 || max_top_inputs == 0
+      || max_top_inputs > max_logical_inputs) {
     return out;
   }
   for (const auto& other : functions) {
@@ -45,8 +45,8 @@ Joint_decomposition partition(std::span<const Truth_table> functions, uint32_t b
     free[r] = expand(r, out.free);
   }
   std::map<std::vector<uint64_t>, uint32_t> classes;
-  std::vector<uint32_t>                     representatives;
-  const auto                                max_classes = 1U << (max_top_inputs - out.free.size());
+  std::vector<uint32_t> representatives;
+  const auto max_classes = 1U << (max_top_inputs - out.free.size());
   for (uint32_t b = 0; b < nb; ++b) {
     const auto words = (nr + 63) / 64;
     if (!work.spend(functions.size() * (nr + uint64_t{words} * (2 * std::bit_width(classes.size() + 1) + 1)))) {
@@ -102,26 +102,19 @@ Joint_decomposition partition(std::span<const Truth_table> functions, uint32_t b
 
 Decomposition decompose_function(const Truth_table& function, uint32_t bound_mask, uint32_t max_top_inputs, Budget& work) {
   auto joint = partition(std::span{&function, 1}, bound_mask, max_top_inputs, work);
-  return {joint.status,
-          std::move(joint.bound),
-          std::move(joint.free),
-          std::move(joint.divisors),
-          std::move(joint.tops[0]),
-          std::move(joint.top_care)};
+  return {joint.status, std::move(joint.bound), std::move(joint.free), std::move(joint.divisors), std::move(joint.tops[0]), std::move(joint.top_care)};
 }
 
-Joint_decomposition decompose_pair(const std::array<Truth_table, 2>& functions, uint32_t bound_mask, uint32_t max_top_inputs,
-                                   Budget& work) {
+Joint_decomposition decompose_pair(const std::array<Truth_table, 2>& functions, uint32_t bound_mask, uint32_t max_top_inputs, Budget& work) {
   return partition(functions, bound_mask, max_top_inputs, work);
 }
 
 Joint_decomposition recode_pair(const Joint_decomposition& original, Joint_code_change change, Budget& work) {
   Joint_decomposition out;
-  const auto          bits = original.divisors.size();
+  const auto bits = original.divisors.size();
   if (original.status != Status::feasible || bits < 2 || bits > max_logical_inputs || change.target >= bits || change.source >= bits
       || change.target == change.source || original.bound.empty() || original.bound.size() > max_logical_inputs
-      || bits + original.free.size() > max_logical_inputs || !valid_truth_table(original.top_care)
-      || original.top_care.inputs != bits + original.free.size()) {
+      || bits + original.free.size() > max_logical_inputs || !valid_truth_table(original.top_care) || original.top_care.inputs != bits + original.free.size()) {
     return out;
   }
   uint64_t words = 0;
@@ -140,10 +133,10 @@ Joint_decomposition recode_pair(const Joint_decomposition& original, Joint_code_
   if (!work.spend(words + original.bound.size() + original.free.size())) {
     return out;
   }
-  out.bound          = original.bound;
-  out.free           = original.free;
-  out.divisors       = original.divisors;
-  auto&       target = out.divisors[change.target];
+  out.bound = original.bound;
+  out.free = original.free;
+  out.divisors = original.divisors;
+  auto& target = out.divisors[change.target];
   const auto& source = original.divisors[change.source];
   for (size_t i = 0; i < target.words.size(); ++i) {
     if (!work.spend()) {

@@ -59,11 +59,11 @@ void emit_legacy_cert_wf(const CertificateIR& c, const LegacyNames& n, const Leg
   }
   // Eval is an explicit request for concrete local checks. It shares chunked
   // composition; it never evaluates global all_ids for each node/chunk.
-  const auto            size  = std::max<size_t>(1, o.cert_chunk_size);
-  const auto            count = (c.nodes.size() + size - 1) / size;
-  const auto            limit = o.cert_chunk_limit ? std::min(count, o.cert_chunk_limit) : count;
-  const auto            ids   = n.base + "_wf_ids";
-  const auto            slot  = n.base + "_wf_slot";
+  const auto size = std::max<size_t>(1, o.cert_chunk_size);
+  const auto count = (c.nodes.size() + size - 1) / size;
+  const auto limit = o.cert_chunk_limit ? std::min(count, o.cert_chunk_limit) : count;
+  const auto ids = n.base + "_wf_ids";
+  const auto slot = n.base + "_wf_slot";
   std::vector<uint32_t> all_ids;
   for (const auto& source : c.sources) {
     all_ids.push_back(source.id);
@@ -78,25 +78,23 @@ void emit_legacy_cert_wf(const CertificateIR& c, const LegacyNames& n, const Leg
   os << "def " << ids << " : Array Nat := " << nat_array(all_ids) << "\n";
   os << "def " << n.base << "_wf_slots : OpBridge.BT Nat :=\n  " << bst_literal(slots) << "\n";
   os << "def " << slot << " (id : Nat) : Nat := (OpBridge.BT.find " << n.base << "_wf_slots id).getD " << ids << ".size\n";
-  os << "theorem " << ids << "_enumeration : " << ids << ".toList = " << g << ".sources ++ " << g
-     << ".topo := by native_decide\n\n";
+  os << "theorem " << ids << "_enumeration : " << ids << ".toList = " << g << ".sources ++ " << g << ".topo := by native_decide\n\n";
   std::vector<std::string> chunks;
   for (size_t i = 0; i < limit; ++i) {
     const auto name = n.base + "_wf_chunk" + std::to_string(i);
     chunks.push_back(name);
-    const auto end       = std::min(c.nodes.size(), (i + 1) * size);
-    bool       constants = true, simple = true;
+    const auto end = std::min(c.nodes.size(), (i + 1) * size);
+    bool constants = true, simple = true;
     os << "def " << name << " : List NodeCert := [\n";
     for (size_t j = i * size; j < end; ++j) {
-      const auto& node  = c.nodes[j];
-      constants        &= node.op.kind == Operation::Const && node.deps.empty();
-      simple           &= simple_shape(node);
+      const auto& node = c.nodes[j];
+      constants &= node.op.kind == Operation::Const && node.deps.empty();
+      simple &= simple_shape(node);
       os << "  " << legacy_node_cert(node) << (j + 1 == end ? "" : ",") << '\n';
     }
     os << "]\n";
     if (!simple && o.cert_wf != LeanCertWFMode::Eval && o.cert_wf_fallback == LeanCertWFFallback::Fail) {
-      throw std::runtime_error("legacy cert_wf chunk " + std::to_string(i)
-                               + " has an unsupported simple proof shape; no fallback selected");
+      throw std::runtime_error("legacy cert_wf chunk " + std::to_string(i) + " has an unsupported simple proof shape; no fallback selected");
     }
     os << "theorem " << name << "_wf : LegacyCertWF.ChunkWf " << g << " (" << name << ".map NodeCert.nid) := by\n";
     if (!simple && o.cert_wf != LeanCertWFMode::Eval && o.cert_wf_fallback == LeanCertWFFallback::Sorry) {
@@ -114,8 +112,8 @@ void emit_legacy_cert_wf(const CertificateIR& c, const LegacyNames& n, const Leg
       }
       // Sparse-to-dense lookup is logarithmic; the actual ID check is an array
       // access. The generic lemma recovers semantic membership without scans.
-      os << "  · exact LegacyCertWF.deps_indexed " << g << " " << ids << " " << slot << " " << ids << "_enumeration (nodeCertDeps "
-         << name << ") (by native_decide)\n\n";
+      os << "  · exact LegacyCertWF.deps_indexed " << g << " " << ids << " " << slot << " " << ids << "_enumeration (nodeCertDeps " << name
+         << ") (by native_decide)\n\n";
     }
   }
   if (limit != count) {

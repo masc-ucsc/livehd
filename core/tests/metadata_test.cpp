@@ -34,7 +34,7 @@ TEST(Metadata, RejectAmbiguityAndMalformedInput) {
   EXPECT_EQ(duplicate.select("x", "").size(), 1);
 }
 TEST(Metadata, RoundTripPreservesForeignRecords) {
-  Bundle              b(R"([{"class":"foreign","payload":{"z":[1,true,null]}},{"class":"state","id":"out","x":1}])");
+  Bundle b(R"([{"class":"foreign","payload":{"z":[1,true,null]}},{"class":"state","id":"out","x":1}])");
   rapidjson::Document r;
   r.Parse(R"({"class":"state","id":"out","x":2})");
   b.replace(r);

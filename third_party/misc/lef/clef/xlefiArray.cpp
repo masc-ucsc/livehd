@@ -37,21 +37,15 @@
 #include "lefiArray.hpp"
 
 // Wrappers definitions.
-int lefiArrayFloorPlan_numPatterns(const ::lefiArrayFloorPlan* obj) {
-  return ((LefDefParser::lefiArrayFloorPlan*)obj)->numPatterns();
-}
+int lefiArrayFloorPlan_numPatterns(const ::lefiArrayFloorPlan* obj) { return ((LefDefParser::lefiArrayFloorPlan*)obj)->numPatterns(); }
 
 const ::lefiSitePattern* lefiArrayFloorPlan_pattern(const ::lefiArrayFloorPlan* obj, int index) {
   return (const ::lefiSitePattern*)((LefDefParser::lefiArrayFloorPlan*)obj)->pattern(index);
 }
 
-char* lefiArrayFloorPlan_typ(const ::lefiArrayFloorPlan* obj, int index) {
-  return ((LefDefParser::lefiArrayFloorPlan*)obj)->typ(index);
-}
+char* lefiArrayFloorPlan_typ(const ::lefiArrayFloorPlan* obj, int index) { return ((LefDefParser::lefiArrayFloorPlan*)obj)->typ(index); }
 
-const char* lefiArrayFloorPlan_name(const ::lefiArrayFloorPlan* obj) {
-  return ((const LefDefParser::lefiArrayFloorPlan*)obj)->name();
-}
+const char* lefiArrayFloorPlan_name(const ::lefiArrayFloorPlan* obj) { return ((const LefDefParser::lefiArrayFloorPlan*)obj)->name(); }
 
 int lefiArray_numSitePattern(const ::lefiArray* obj) { return ((LefDefParser::lefiArray*)obj)->numSitePattern(); }
 
@@ -91,17 +85,13 @@ int lefiArray_tableSize(const ::lefiArray* obj) { return ((LefDefParser::lefiArr
 
 int lefiArray_numDefaultCaps(const ::lefiArray* obj) { return ((LefDefParser::lefiArray*)obj)->numDefaultCaps(); }
 
-int lefiArray_defaultCapMinPins(const ::lefiArray* obj, int index) {
-  return ((LefDefParser::lefiArray*)obj)->defaultCapMinPins(index);
-}
+int lefiArray_defaultCapMinPins(const ::lefiArray* obj, int index) { return ((LefDefParser::lefiArray*)obj)->defaultCapMinPins(index); }
 
 double lefiArray_defaultCap(const ::lefiArray* obj, int index) { return ((LefDefParser::lefiArray*)obj)->defaultCap(index); }
 
 int lefiArray_numFloorPlans(const ::lefiArray* obj) { return ((LefDefParser::lefiArray*)obj)->numFloorPlans(); }
 
-const char* lefiArray_floorPlanName(const ::lefiArray* obj, int index) {
-  return ((const LefDefParser::lefiArray*)obj)->floorPlanName(index);
-}
+const char* lefiArray_floorPlanName(const ::lefiArray* obj, int index) { return ((const LefDefParser::lefiArray*)obj)->floorPlanName(index); }
 
 int lefiArray_numSites(const ::lefiArray* obj, int index) { return ((LefDefParser::lefiArray*)obj)->numSites(index); }
 

@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "physical.hpp"
 
 #include <algorithm>
@@ -18,7 +20,7 @@
 namespace livehd::physical {
 namespace {
 std::filesystem::path routing_lef() {
-  const auto    path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "routing.lef";
+  const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "routing.lef";
   std::ofstream out(path);
   out << R"(VERSION 5.8 ;
 UNITS DATABASE MICRONS 1000 ; END UNITS
@@ -72,7 +74,7 @@ END LIBRARY
 }
 }  // namespace
 TEST(Physical, GzipLibraryPreservesSitePatternsAndExcludesRegionFromRouting) {
-  const auto        path   = std::filesystem::path(testing::TempDir()) / "sites.lef.gz";
+  const auto path = std::filesystem::path(testing::TempDir()) / "sites.lef.gz";
   const std::string source = R"(VERSION 5.8 ;
 PROPERTYDEFINITIONS
  LAYER LEF58_REGION STRING ;
@@ -82,7 +84,7 @@ SITE child CLASS CORE ; SIZE 1 BY 2 ; SYMMETRY Y ; END child
 SITE hybrid CLASS CORE ; SIZE 1 BY 4 ; SYMMETRY X Y R90 ; ROWPATTERN child N child FS ; END hybrid
 END LIBRARY
 )";
-  const auto        file   = gzopen(path.c_str(), "wb");
+  const auto file = gzopen(path.c_str(), "wb");
   ASSERT_NE(file, nullptr);
   const auto bytes = gzwrite(file, source.data(), static_cast<unsigned>(source.size()));
   ASSERT_EQ(gzclose(file), Z_OK);
@@ -92,10 +94,9 @@ END LIBRARY
   const auto& site = tech.sites.at("hybrid");
   EXPECT_EQ(site.klass, "CORE");
   EXPECT_TRUE(site.symmetry_r90);
-  EXPECT_EQ(site.row_pattern,
-            (std::vector<std::pair<std::string, Orientation>>{
-                {"child",  Orientation::N},
-                {"child", Orientation::FS}
+  EXPECT_EQ(site.row_pattern, (std::vector<std::pair<std::string, Orientation>>{
+                                  {"child",  Orientation::N},
+                                  {"child", Orientation::FS}
   }));
   std::filesystem::resize_file(path, std::filesystem::file_size(path) - 5);
   EXPECT_THROW(read_lef({path.string()}), std::runtime_error);
@@ -181,9 +182,9 @@ MACRO c CLASS CORE ; SIZE 1 BY 1 ;
 END c
 END LIBRARY
 )";
-  const auto  tech  = read_lef({path.string()});
+  const auto tech = read_lef({path.string()});
   const auto& macro = tech.macros.at("c");
-  const auto& pin   = macro.pins.at("Z");
+  const auto& pin = macro.pins.at("Z");
   // A tristate output drives its net like any other output.
   EXPECT_EQ(pin.direction, "OUTPUT");
   EXPECT_TRUE(pin.tristate);
@@ -214,7 +215,7 @@ TEST(Physical, R90SymmetryOnlyAddsRotationsOfSquareMasters) {
   EXPECT_FALSE(orientation_allowed(m, Orientation::W));
   EXPECT_TRUE(orientation_allowed(m, Orientation::FS));
   m.symmetry_r90 = false;
-  m.width        = 1;
+  m.width = 1;
   EXPECT_FALSE(orientation_allowed(m, Orientation::E));
 }
 TEST(Physical, WidthViaMapAcceptsViaNamesThatDoNotStartWithALetter) {
@@ -227,20 +228,20 @@ TEST(Physical, WidthViaMapAcceptsViaNamesThatDoNotStartWithALetter) {
 }
 TEST(Physical, CellRowEdgesOfAMultiRowMasterUseTheCoreRowHeight) {
   Technology tech;
-  tech.sites["row"]                                = {0.19, 1.4};
-  tech.sites["row"].klass                          = "CORE";
-  tech.sites["double"]                             = {0.19, 2.8};
-  tech.sites["double"].klass                       = "core";
+  tech.sites["row"] = {0.19, 1.4};
+  tech.sites["row"].klass = "CORE";
+  tech.sites["double"] = {0.19, 2.8};
+  tech.sites["double"].klass = "core";
   tech.library_rules["LEF58_CELLEDGESPACINGTABLE"] = {"CELLEDGESPACINGTABLE EDGETYPE A B 0.4 ;"};
-  auto& tall                                       = tech.macros["tall"];
-  tall.width                                       = 0.76;
-  tall.height                                      = 2.8;
-  tall.site                                        = "double";
+  auto& tall = tech.macros["tall"];
+  tall.width = 0.76;
+  tall.height = 2.8;
+  tall.site = "double";
   tall.properties.push_back({"LEF58_EDGETYPE", "EDGETYPE LEFT A CELLROW 2 ;", 'S'});
-  auto& one  = tech.macros["one"];
-  one.width  = 0.76;
+  auto& one = tech.macros["one"];
+  one.width = 0.76;
   one.height = 1.4;
-  one.site   = "row";
+  one.site = "row";
   one.properties.push_back({"LEF58_EDGETYPE", "EDGETYPE RIGHT B ;", 'S'});
   Floorplan fp;
   fp.components.push_back({"u1", "one", Ann_place(40, 1400, 0, 0)});
@@ -276,8 +277,8 @@ LAYER V1 TYPE CUT ; WIDTH .02 ; SPACING .015 ;
 END V1
 END LIBRARY
 )";
-  const auto  tech = read_lef({path.string()});
-  const auto& cut  = tech.cut_layers.at("V1");
+  const auto tech = read_lef({path.string()});
+  const auto& cut = tech.cut_layers.at("V1");
   ASSERT_TRUE(cut.array_spacing);
   EXPECT_TRUE(cut.array_spacing->long_array);
   EXPECT_EQ(cut.array_spacing->cuts.size(), 2);
@@ -309,10 +310,8 @@ TEST(Physical, LefViaGeometryAndGenerationRules) {
   EXPECT_TRUE(via.is_default);
   EXPECT_DOUBLE_EQ(via.resistance, 5);
   ASSERT_EQ(via.shapes.size(), 3);
-  EXPECT_EQ(via.shapes[0],
-            (Shape{
-                "M1",
-                {-.009, -.011, .009, .011}
+  EXPECT_EQ(via.shapes[0], (Shape{
+                               "M1", {-.009, -.011, .009, .011}
   }));
   EXPECT_TRUE(via.unsupported.empty());
   const auto& rule = tech.via_rules.at("M2_M1");
@@ -328,23 +327,22 @@ TEST(Physical, LefViaGeometryAndGenerationRules) {
   EXPECT_EQ(rule.layers[2].spacing, (std::array<double, 2>{.036, .036}));
 }
 TEST(Physical, PortAndObstructionPathsAndVias) {
-  const auto        path = routing_lef();
-  std::ifstream     input(path);
+  const auto path = routing_lef();
+  std::ifstream input(path);
   const std::string original((std::istreambuf_iterator<char>(input)), {});
   input.close();
   for (const bool pin : {false, true}) {
     for (const std::string shape : {"PATH 0.01 0.01 0.08 0.01 ;", "VIA 0.04 0.04 VIA12 ;"}) {
-      auto       text     = original;
-      const auto geometry = (pin ? "PIN A\n DIRECTION INPUT ;\n PORT\n" : "OBS\n")
-                            + std::string(" LAYER M1 ;\n WIDTH 0.018 ;\n RECT 0.01 0.01 0.03 0.03 ;\n ") + shape + "\n END\n"
-                            + (pin ? "END A\n" : "");
+      auto text = original;
+      const auto geometry = (pin ? "PIN A\n DIRECTION INPUT ;\n PORT\n" : "OBS\n") + std::string(" LAYER M1 ;\n WIDTH 0.018 ;\n RECT 0.01 0.01 0.03 0.03 ;\n ")
+                            + shape + "\n END\n" + (pin ? "END A\n" : "");
       text.insert(text.find("END inv"), geometry);
       {
         std::ofstream output(path);
         output << text;
       }
-      const auto  tech   = read_lef({path.string()});
-      const auto& macro  = tech.macros.at("inv");
+      const auto tech = read_lef({path.string()});
+      const auto& macro = tech.macros.at("inv");
       const auto& shapes = pin ? macro.pins.at("A").shapes : macro.obstructions;
       ASSERT_EQ(shapes.size(), shape.starts_with("PATH") ? 2 : 4);
       if (shape.starts_with("PATH")) {
@@ -357,24 +355,21 @@ TEST(Physical, PortAndObstructionPathsAndVias) {
   }
 }
 TEST(Physical, PinAndObstructionGeometryRulesAreNotDiscarded) {
-  const auto        path = routing_lef();
-  std::ifstream     input(path);
+  const auto path = routing_lef();
+  std::ifstream input(path);
   const std::string original((std::istreambuf_iterator<char>(input)), {});
   input.close();
   for (const bool pin : {false, true}) {
-    for (const std::string rule : {"LAYER M1 SPACING 0.03 ; RECT 0 0 0.03 0.03 ;",
-                                   "LAYER M1 DESIGNRULEWIDTH 0.05 ; RECT 0 0 0.03 0.03 ;",
-                                   "LAYER M1 ; RECT MASK 1 0 0 0.03 0.03 ;",
-                                   "LAYER M1 ; POLYGON MASK 1 0 0 0.03 0 0.03 0.03 0 0.03 ;"}) {
+    for (const std::string rule : {"LAYER M1 SPACING 0.03 ; RECT 0 0 0.03 0.03 ;", "LAYER M1 DESIGNRULEWIDTH 0.05 ; RECT 0 0 0.03 0.03 ;",
+                                   "LAYER M1 ; RECT MASK 1 0 0 0.03 0.03 ;", "LAYER M1 ; POLYGON MASK 1 0 0 0.03 0 0.03 0.03 0 0.03 ;"}) {
       auto text = original;
-      text.insert(text.find("END inv"),
-                  (pin ? "PIN A\n DIRECTION INPUT ;\n PORT\n" : "OBS\n") + rule + "\n END\n" + (pin ? "END A\n" : ""));
+      text.insert(text.find("END inv"), (pin ? "PIN A\n DIRECTION INPUT ;\n PORT\n" : "OBS\n") + rule + "\n END\n" + (pin ? "END A\n" : ""));
       {
         std::ofstream output(path);
         output << text;
       }
-      const auto  tech   = read_lef({path.string()});
-      const auto& macro  = tech.macros.at("inv");
+      const auto tech = read_lef({path.string()});
+      const auto& macro = tech.macros.at("inv");
       const auto& shapes = pin ? macro.pins.at("A").shapes : macro.obstructions;
       ASSERT_EQ(shapes.size(), 1);
       const auto& qualifier = shapes.front().obstruction_rule;
@@ -389,9 +384,9 @@ TEST(Physical, PinAndObstructionGeometryRulesAreNotDiscarded) {
   }
 }
 TEST(Physical, ColoredPortArraysSurviveMirroringAndLefExport) {
-  const auto    path = routing_lef();
+  const auto path = routing_lef();
   std::ifstream source(path);
-  std::string   text((std::istreambuf_iterator<char>(source)), {});
+  std::string text((std::istreambuf_iterator<char>(source)), {});
   text.insert(text.find(" DIRECTION VERTICAL"), " MASK 2 ;");
   text.insert(text.find(" WIDTH 0.018", text.find("LAYER V1")), " MASK 2 ;");
   text.replace(text.find("RECT -0.009 -0.009 0.009 0.009"), 4, "RECT MASK 2");
@@ -413,8 +408,8 @@ TEST(Physical, ColoredPortArraysSurviveMirroringAndLefExport) {
   END A
 )");
   std::ofstream(path) << text;
-  const auto  tech   = read_lef({path.string()});
-  const auto& macro  = tech.macros.at("inv");
+  const auto tech = read_lef({path.string()});
+  const auto& macro = tech.macros.at("inv");
   const auto& shapes = macro.pins.at("A").shapes;
   ASSERT_TRUE(tech.vias.at("VIA12").unsupported.empty());
   const auto route_via = via_geometry(tech, Floorplan{}, {"VIA12"});
@@ -422,11 +417,9 @@ TEST(Physical, ColoredPortArraysSurviveMirroringAndLefExport) {
   ASSERT_EQ(shapes.size(), 15);
   EXPECT_TRUE(macro.blocked_layers.empty());
   EXPECT_TRUE(macro.obstructions.empty());
-  EXPECT_EQ(shapes[3],
-            (Shape{
-                "M1",
-                {.02, .03, .03, .05},
-                {Obstruction_rule::design_rule_width, .05, false, 2, true}
+  EXPECT_EQ(shapes[3], (Shape{
+                           "M1", {.02, .03, .03, .05},
+                            {Obstruction_rule::design_rule_width, .05, false, 2, true}
   }));
   EXPECT_NEAR(shapes[5].rect.xh, .079, 1e-12);  // default layer width, square end
   EXPECT_EQ(shapes[5].obstruction_rule.mask, 1);
@@ -442,20 +435,18 @@ TEST(Physical, ColoredPortArraysSurviveMirroringAndLefExport) {
 
   Floorplan fp;
   Ann_place location(100, 200, 108, 270);
-  location.status      = Status::PLACED;
+  location.status = Status::PLACED;
   location.orientation = Orientation::FN;
   fp.components.push_back({"u", "inv", location});
   fp.nets.push_back({"signal", {{"u", "A"}}});
   const auto occupancy = routing_occupancy(tech, fp, 64);
-  const auto ids       = occupancy.query("M1", {180, 235, 181, 236}, 0);
+  const auto ids = occupancy.query("M1", {180, 235, 181, 236}, 0);
   ASSERT_EQ(ids.size(), 1);
   const auto placed = occupancy.at(ids.front());
   EXPECT_EQ(placed.net, "signal");
-  EXPECT_EQ(placed.shape,
-            (Shape{
-                "M1",
-                {178, 230, 188, 250},
-                shapes[3].obstruction_rule
+  EXPECT_EQ(placed.shape, (Shape{
+                              "M1", {178, 230, 188, 250},
+                               shapes[3].obstruction_rule
   }));
 
   // Round-trip through a separate macro LEF, as a library consumer would.
@@ -465,30 +456,28 @@ TEST(Physical, ColoredPortArraysSurviveMirroringAndLefExport) {
           {"copy", macro}
   },
       tech.dbu);
-  const auto  back   = read_lef({path.string(), out.string()});
+  const auto back = read_lef({path.string(), out.string()});
   const auto& copied = back.macros.at("copy").pins.at("A").shapes;
   ASSERT_EQ(copied.size(), shapes.size());
   for (size_t i = 0; i < shapes.size(); ++i) {
     EXPECT_EQ(copied[i].layer, shapes[i].layer);
     EXPECT_EQ(copied[i].obstruction_rule, shapes[i].obstruction_rule);
-    EXPECT_EQ(snapped_dbu(placed_rect(macro, location, fp.dbu, copied[i].rect), 1e-6),
-              snapped_dbu(placed_rect(macro, location, fp.dbu, shapes[i].rect), 1e-6));
+    EXPECT_EQ(snapped_dbu(placed_rect(macro, location, fp.dbu, copied[i].rect), 1e-6), snapped_dbu(placed_rect(macro, location, fp.dbu, shapes[i].rect), 1e-6));
   }
   text.replace(text.find("RECT MASK 2 ITERATE"), 11, "RECT MASK 3");
   std::ofstream(path) << text;
   EXPECT_THROW(read_lef({path.string()}), std::runtime_error);
 }
 TEST(Physical, ObstructionTechnologyDefaultsArraysAndSpacingLimit) {
-  const auto        path = routing_lef();
-  std::ifstream     source(path);
+  const auto path = routing_lef();
+  std::ifstream source(path);
   const std::string base((std::istreambuf_iterator<char>(source)), {});
-  auto              text = base;
+  auto text = base;
   text.insert(text.find("LAYER M1"),
               "LAYER I1 TYPE IMPLANT ; WIDTH 0.05 ; SPACING 0.02 ; END I1\nLAYER I2 TYPE IMPLANT ; SPACING 0.03 LAYER I1 ; END "
               "I2\nLAYER FP TYPE OVERLAP ; END FP\n");
   text.replace(text.find("TYPE CUT ;"), 10, "TYPE CUT ; MASK 2 ;");
-  text.replace(text.find("LAYER V1 ; RECT -0.009 -0.009 0.009 0.009 ;"),
-               std::string_view("LAYER V1 ; RECT -0.009 -0.009 0.009 0.009 ;").size(),
+  text.replace(text.find("LAYER V1 ; RECT -0.009 -0.009 0.009 0.009 ;"), std::string_view("LAYER V1 ; RECT -0.009 -0.009 0.009 0.009 ;").size(),
                "LAYER V1 ; RECT MASK 1 -0.009 -0.009 0.009 0.009 ; RECT MASK 2 0.02 -0.009 0.038 0.009 ;");
   text.insert(text.find("VIA VIA12"),
               "LAYER M3 TYPE ROUTING ; DIRECTION HORIZONTAL ; WIDTH 0.018 ; PITCH 0.04 ; SPACING 0.018 ; SPACING 0.03 RANGE 0.05 "
@@ -515,19 +504,15 @@ TEST(Physical, ObstructionTechnologyDefaultsArraysAndSpacingLimit) {
   EXPECT_NE(abstract.find("RECT MASK 2"), std::string::npos);
   text.insert(text.find("UNITS"), "USEMINSPACING OBS OFF ;\nCLEARANCEMEASURE MAXXY ;\n");
   std::ofstream(path) << text;
-  const auto off         = read_lef({path.string()});
+  const auto off = read_lef({path.string()});
   const auto wire_clears = [&](const Technology& t) {
     Shape wide{
-        "M3",
-        {0, 0, 100, 100}
+        "M3", {0, 0, 100, 100}
     };
     wide.obstruction_rule = effective_obs_rule(t, wide);
-    return check_metal_spacing(t,
-                               t.dbu,
-                               wide,
+    return check_metal_spacing(t, t.dbu, wide,
                                {
-                                   "M3",
-                                   {120, 0, 138, 100}
+                                   "M3", {120, 0, 138, 100}
     })
         .legal;
   };
@@ -541,9 +526,9 @@ TEST(Physical, ObstructionTechnologyDefaultsArraysAndSpacingLimit) {
   EXPECT_THROW(read_lef({path.string()}), std::runtime_error);
 }
 TEST(Physical, GeneratedViaObstructionArrayKeepsCutAndLandingOffsets) {
-  const auto    path = routing_lef();
+  const auto path = routing_lef();
   std::ifstream source(path);
-  std::string   text((std::istreambuf_iterator<char>(source)), {});
+  std::string text((std::istreambuf_iterator<char>(source)), {});
   text.insert(text.find("SITE unit"), R"(VIA G
   VIARULE M2_M1 ;
   CUTSIZE 0.010 0.010 ;
@@ -555,7 +540,7 @@ TEST(Physical, GeneratedViaObstructionArrayKeepsCutAndLandingOffsets) {
 )");
   text.insert(text.find("END inv"), "OBS\n VIA ITERATE 0.1 0.1 G DO 1 BY 2 STEP 0 0.2 ;\n END\n");
   std::ofstream(path) << text;
-  const auto  t   = read_lef({path.string()});
+  const auto t = read_lef({path.string()});
   const auto& obs = t.macros.at("inv").obstructions;
   EXPECT_TRUE(t.vias.at("G").unsupported.empty());
   EXPECT_EQ(via_geometry(t, Floorplan{}, {"G"}).size(), 4u);
@@ -577,8 +562,8 @@ TEST(Physical, GeneratedViaObstructionArrayKeepsCutAndLandingOffsets) {
 }
 TEST(Physical, AbuttingImplantsShareWidthAndRespectBothSpacingDirections) {
   Technology tech;
-  tech.implant_layers["A"]      = {1., {{"A", .4}}};
-  tech.implant_layers["B"]      = {0., {{"A", .5}}};
+  tech.implant_layers["A"] = {1., {{"A", .4}}};
+  tech.implant_layers["B"] = {0., {{"A", .5}}};
   tech.macros["a"].obstructions = {
       {"A", {0, 0, .5, 1}}
   };
@@ -586,7 +571,7 @@ TEST(Physical, AbuttingImplantsShareWidthAndRespectBothSpacingDirections) {
       {"B", {0, 0, .5, 1}}
   };
   Floorplan fp;
-  fp.dbu        = 100;
+  fp.dbu = 100;
   fp.components = {
       { "first", "a",   Ann_place(0, 0, 50, 100)},
       {"filler", "a",  Ann_place(50, 0, 50, 100)},
@@ -605,9 +590,9 @@ TEST(Physical, AbuttingImplantsShareWidthAndRespectBothSpacingDirections) {
   EXPECT_NO_THROW(check_implant_rules(tech, fp));
 }
 TEST(Physical, PolygonPiecesContinueAcrossForeignLevelsAndLongDiagonalsUseTallerStrips) {
-  const auto    path = routing_lef();
+  const auto path = routing_lef();
   std::ifstream input(path);
-  std::string   text((std::istreambuf_iterator<char>(input)), {});
+  std::string text((std::istreambuf_iterator<char>(input)), {});
   input.close();
   // A U whose right arm narrows half way up: that level must not cut the left arm. Then a 5 um diagonal.
   text.insert(text.find("END inv"),
@@ -617,7 +602,7 @@ TEST(Physical, PolygonPiecesContinueAcrossForeignLevelsAndLongDiagonalsUseTaller
     std::ofstream output(path);
     output << text;
   }
-  const auto  tech   = read_lef({path.string()});
+  const auto tech = read_lef({path.string()});
   const auto& shapes = tech.macros.at("inv").obstructions;
   ASSERT_GT(shapes.size(), 4u);
   EXPECT_EQ(shapes[0].rect, (Rect{0, 0, .05, .02}));
@@ -667,21 +652,20 @@ END LIBRARY
   EXPECT_EQ(minimum_cuts(plain, "M2", "M3", 2.2, 2.2), 1);  // FROMBELOW does not count a via from above
 }
 TEST(Physical, PolygonExtensionsOutsideCellRemainBlocked) {
-  const auto        path = routing_lef();
-  std::ifstream     input(path);
+  const auto path = routing_lef();
+  std::ifstream input(path);
   const std::string original((std::istreambuf_iterator<char>(input)), {});
   input.close();
   for (const bool pin : {false, true}) {
     auto text = original;
-    text.insert(text.find("END inv"),
-                std::string(pin ? "PIN A\n DIRECTION INPUT ;\n PORT\n" : "OBS\n")
-                    + "LAYER M1 ; POLYGON -0.05 0.02 0.16 0.02 0.16 0.05 0.03 0.05 0.03 0.10 -0.05 0.10 ;\n END\n"
-                    + (pin ? "END A\n" : ""));
+    text.insert(text.find("END inv"), std::string(pin ? "PIN A\n DIRECTION INPUT ;\n PORT\n" : "OBS\n")
+                                          + "LAYER M1 ; POLYGON -0.05 0.02 0.16 0.02 0.16 0.05 0.03 0.05 0.03 0.10 -0.05 0.10 ;\n END\n"
+                                          + (pin ? "END A\n" : ""));
     {
       std::ofstream output(path);
       output << text;
     }
-    const auto  tech  = read_lef({path.string()});
+    const auto tech = read_lef({path.string()});
     const auto& macro = tech.macros.at("inv");
     const auto& shapes = pin ? macro.pins.at("A").shapes : macro.obstructions;
     ASSERT_EQ(shapes.size(), 2);
@@ -692,15 +676,15 @@ TEST(Physical, PolygonExtensionsOutsideCellRemainBlocked) {
     for (auto orientation : {Orientation::N, Orientation::FN}) {
       Floorplan fp;
       Ann_place location(100, 200, 108, 270);
-      location.status      = Status::PLACED;
+      location.status = Status::PLACED;
       location.orientation = orientation;
       fp.components.push_back({"u", "inv", location});
       if (pin) {
         fp.nets.push_back({"signal", {{"u", "A"}}});
       }
-      const auto   index   = routing_occupancy(tech, fp, 64);
-      const double x       = orientation == Orientation::N ? 250 : 50;
-      const auto   blocked = index.query("M1", {x, 225, x + 1, 226}, 0);
+      const auto index = routing_occupancy(tech, fp, 64);
+      const double x = orientation == Orientation::N ? 250 : 50;
+      const auto blocked = index.query("M1", {x, 225, x + 1, 226}, 0);
       ASSERT_FALSE(blocked.empty());
       for (auto id : blocked) {
         EXPECT_EQ(index.at(id).net, pin ? "signal" : "");
@@ -717,17 +701,17 @@ MACRO PAD
 END PAD
 END LIBRARY
 )";
-  const auto  tech = read_lef({path.string()});
-  const auto& pad  = tech.macros.at("PAD");
+  const auto tech = read_lef({path.string()});
+  const auto& pad = tech.macros.at("PAD");
   ASSERT_EQ(pad.line_obstructions.at(0), (Rect{0, .5, 1, .5}));
   EXPECT_LT(pad.obstructions.front().rect.yl, .5);
   EXPECT_GT(pad.obstructions.front().rect.yh, .5);
   EXPECT_NE(write_lef_macros(tech.macros, tech.dbu).find("RECT MASK 2 0 0.5 1 0.5"), std::string::npos);
 }
 TEST(Physical, DiagonalPinKeepsConservativeAccessAndLibraryFixedMask) {
-  const auto    path = routing_lef();
+  const auto path = routing_lef();
   std::ifstream source(path);
-  std::string   text((std::istreambuf_iterator<char>(source)), {});
+  std::string text((std::istreambuf_iterator<char>(source)), {});
   text.insert(text.find("MANUFACTURINGGRID"), "FIXEDMASK ;\n");
   text.insert(text.find("END inv"), R"(PIN A
     PORT
@@ -737,7 +721,7 @@ TEST(Physical, DiagonalPinKeepsConservativeAccessAndLibraryFixedMask) {
   END A
 )");
   std::ofstream(path) << text;
-  const auto  tech  = read_lef({path.string()});
+  const auto tech = read_lef({path.string()});
   const auto& macro = tech.macros.at("inv");
   EXPECT_TRUE(macro.fixed_mask);
   const auto& shapes = macro.pins.at("A").shapes;
@@ -756,8 +740,8 @@ TEST(Physical, DiagonalPinKeepsConservativeAccessAndLibraryFixedMask) {
   EXPECT_EQ(reread.macros.at("inv").pins.at("A").polygons.at(0).vertices, macro.pins.at("A").polygons.at(0).vertices);
 }
 TEST(Physical, LefBlockSoftAndBlackboxClasses) {
-  const auto        path = routing_lef();
-  std::ifstream     input(path);
+  const auto path = routing_lef();
+  std::ifstream input(path);
   const std::string original((std::istreambuf_iterator<char>(input)), {});
   input.close();
   auto text = original;
@@ -783,7 +767,7 @@ TEST(Physical, LefBlockSoftAndBlackboxClasses) {
   EXPECT_FALSE(hard_macro(tech.macros.at("inv")));
 }
 TEST(Physical, LefConflictingViaCannotReplaceGeometry) {
-  const auto base  = routing_lef();
+  const auto base = routing_lef();
   const auto extra = base.parent_path() / "extra_via.lef";
   const auto write = [&](double width) {
     std::ofstream out(extra);
@@ -810,29 +794,22 @@ LAYER M1 TYPE ROUTING ; WIDTH 0.02 ;
 END M1
 END LIBRARY
 )";
-  const auto  tech  = read_lef({path.string()});
+  const auto tech = read_lef({path.string()});
   const auto& table = tech.layers.at("M1").rules.two_widths.at(0);
   EXPECT_DOUBLE_EQ(table.spacing(.04, .05, .1), .03);
   EXPECT_DOUBLE_EQ(table.spacing(.05, .06, .099), .01);
   EXPECT_DOUBLE_EQ(table.spacing(.05, .06, .1), .08);
   const Shape wide{
-      "M1",
-      {0, 0, 120, 50}
+      "M1", {0, 0, 120, 50}
   };
-  EXPECT_FALSE(check_metal_spacing(tech,
-                                   1000,
-                                   wide,
+  EXPECT_FALSE(check_metal_spacing(tech, 1000, wide,
                                    {
-                                       "M1",
-                                       {0, 100, 120, 150}
+                                       "M1", {0, 100, 120, 150}
   })
                    .legal);
-  EXPECT_TRUE(check_metal_spacing(tech,
-                                  1000,
-                                  wide,
+  EXPECT_TRUE(check_metal_spacing(tech, 1000, wide,
                                   {
-                                      "M1",
-                                      {0, 100, 120, 125}
+                                      "M1", {0, 100, 120, 125}
   })
                   .legal);
 }
@@ -855,9 +832,8 @@ END LIBRARY
   const auto tech = read_lef({path.string()});
   ASSERT_EQ(tech.layers.at("M1").rules.parallel.size(), 2u);
   Signal_metal_rules rules(tech, Floorplan{});
-  Shape              a{
-      "M1",
-      {0, 0, 120, 20}
+  Shape a{
+      "M1", {0, 0, 120, 20}
   },
       b{"M1", {0, 50, 120, 70}};
   a.obstruction_rule.mask = 2;
@@ -868,18 +844,16 @@ END LIBRARY
   EXPECT_FALSE(rules.spacing(a, b).legal);
   EXPECT_EQ(rules.clearance("M1"), 60);
   Shape across{
-      "M1",
-      {0, 0, 30, 120}
+      "M1", {0, 0, 30, 120}
   },
       neighbour{"M1", {75, 0, 105, 120}};
-  across.obstruction_rule.mask    = 1;
+  across.obstruction_rule.mask = 1;
   neighbour.obstruction_rule.mask = 2;
   EXPECT_FALSE(rules.spacing(across, neighbour).legal);
   EXPECT_TRUE(rules.rectangle(a).legal);
   EXPECT_FALSE(rules
                    .rectangle({
-                       "M1",
-                       {0, 0, 20, 120}
+                       "M1", {0, 0, 20, 120}
   })
                    .legal);
   // Ends of preferred-direction wires face each other across wrong-direction edges. The 30 nm ends are not
@@ -888,8 +862,7 @@ END LIBRARY
     return rules
         .spacing(
             {
-                "M1",
-                {0, 0, 120, width}
+                "M1", {0, 0, 120, width}
     },
             {"M1", {120 + gap, 0, 240 + gap, width}})
         .legal;
@@ -899,8 +872,8 @@ END LIBRARY
   EXPECT_TRUE(ends(40, 20));  // a 20 nm projection is not longer than PRL
 }
 TEST(Physical, LefMetalRulesRetainConditionsAndUnknownExtensions) {
-  const auto  tech = read_lef({routing_lef().string()});
-  const auto& r    = tech.layers.at("M2").rules;
+  const auto tech = read_lef({routing_lef().string()});
+  const auto& r = tech.layers.at("M2").rules;
   EXPECT_TRUE(r.loaded);
   EXPECT_DOUBLE_EQ(r.area, .000666);
   EXPECT_EQ(r.min_width, .018);
@@ -916,14 +889,12 @@ TEST(Physical, LefMetalRulesRetainConditionsAndUnknownExtensions) {
   ASSERT_EQ(r.parallel.size(), 1);
   EXPECT_EQ(r.parallel[0].widths, (std::vector<double>{.018, .1}));
   EXPECT_EQ(r.parallel[0].lengths, (std::vector<double>{0, .2}));
-  EXPECT_EQ(r.parallel[0].spacing,
-            (std::vector<std::vector<double>>{
-                {.018, .020},
-                {.030, .040}
+  EXPECT_EQ(r.parallel[0].spacing, (std::vector<std::vector<double>>{
+                                       {.018, .020},
+                                       {.030, .040}
   }));
-  EXPECT_EQ(r.min_size,
-            (std::vector<std::array<double, 2>>{
-                {.037, .018}
+  EXPECT_EQ(r.min_size, (std::vector<std::array<double, 2>>{
+                            {.037, .018}
   }));
   ASSERT_EQ(r.min_step.size(), 1);
   EXPECT_DOUBLE_EQ(r.min_step[0].distance, .01);
@@ -954,15 +925,14 @@ TEST(Physical, DefNameWithDividerRoundtrip) {
   // gives the name back as it was.
   Floorplan fp;
   fp.design = "top";
-  fp.die    = {0, 0, 10000, 10000};
+  fp.die = {0, 0, 10000, 10000};
   fp.rows.push_back({"row0", "unithd", 0, 0, 10, 460, Orientation::FS});
   Ann_place place(460, 0, 1380, 2720);
   place.status = Status::FIXED;
   fp.components.push_back({"core/u0.gate[0]", "sky130_fd_sc_hd__inv_1", place});
   fp.terminals.push_back({"a", "wire/0", "INPUT", 0, 1360, Orientation::N, Status::FIXED, {{"met1", {0, -10, 10, 10}}}});
   fp.nets.push_back({
-      "wire/0",
-      {{"PIN", "a"}, {"core/u0.gate[0]", "A"}}
+      "wire/0", {{"PIN", "a"}, {"core/u0.gate[0]", "A"}}
   });
   const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "divider.def";
   write_def(fp, path.string());
@@ -974,16 +944,15 @@ TEST(Physical, DefNameWithDividerRoundtrip) {
 TEST(Physical, DefIdentityRoundtrip) {
   Floorplan fp;
   fp.design = "top";
-  fp.die    = {0, 0, 10000, 10000};
+  fp.die = {0, 0, 10000, 10000};
   fp.rows.push_back({"row0", "unithd", 0, 0, 10, 460, Orientation::FS});
   Ann_place place(460, 0, 1380, 2720);
   place.orientation = Orientation::FS;
-  place.status      = Status::FIXED;
+  place.status = Status::FIXED;
   fp.components.push_back({"block.gate[0]", "sky130_fd_sc_hd__inv_1", place});
   fp.terminals.push_back({"a[0]", "wire0", "INPUT", 0, 1360, Orientation::N, Status::FIXED, {{"met1", {0, -10, 10, 10}}}});
   fp.nets.push_back({
-      "wire0",
-      {{"PIN", "a[0]"}, {"block.gate[0]", "A"}}
+      "wire0", {{"PIN", "a[0]"}, {"block.gate[0]", "A"}}
   });
   const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "roundtrip.def";
   write_def(fp, path.string());
@@ -996,7 +965,7 @@ TEST(Physical, DefIdentityRoundtrip) {
 TEST(Physical, DefTracksAndMasksRoundtrip) {
   Floorplan fp;
   fp.design = "tracks";
-  fp.die    = {0, 0, 10000, 10000};
+  fp.die = {0, 0, 10000, 10000};
   fp.tracks = {
       {"X", "met2", 230, 20, 460},
       {"Y", "met1", 170, 30, 340, 1, true}
@@ -1012,8 +981,8 @@ TEST(Physical, DefTracksAndMasksRoundtrip) {
 }
 TEST(Physical, DefNonuniformGcellGridRoundtrip) {
   Floorplan fp;
-  fp.design     = "gcells";
-  fp.die        = {0, 0, 10300, 12000};
+  fp.design = "gcells";
+  fp.die = {0, 0, 10300, 12000};
   fp.gcell_grid = {
       {"X",     0, 11, 1000},
       {"X", 10000,  2,  300},
@@ -1032,10 +1001,10 @@ TEST(Physical, DefEscapedInstanceNames) {
   // The Si2 DEF reader retains escapes, as OpenDB does. Re-escaping these
   // names during export changes the instances referenced by their nets.
   Floorplan fp;
-  fp.design              = "top";
-  fp.die                 = {0, 0, 10000, 10000};
+  fp.design = "top";
+  fp.die = {0, 0, 10000, 10000};
   const std::string name = "delay_data\\[10\\]$_SDFF_PP0_";
-  Ann_place         place(460, 0, 1380, 2720);
+  Ann_place place(460, 0, 1380, 2720);
   place.status = Status::FIXED;
   fp.components.push_back({name, "sky130_fd_sc_hd__inv_1", place});
   fp.nets.push_back({"wire0", {{name, "A"}}});
@@ -1050,7 +1019,7 @@ TEST(Physical, DefPreEscapedSpecialNames) {
   // Names that already carry a retained escape before a special character must not be escaped twice.
   Floorplan fp;
   fp.design = "top";
-  fp.die    = {0, 0, 10000, 10000};
+  fp.die = {0, 0, 10000, 10000};
   Ann_place place(460, 0, 1380, 2720);
   place.status = Status::FIXED;
   for (const std::string name : {"a\\+b", "a\\(b", "a\\;b"}) {
@@ -1077,7 +1046,7 @@ TEST(Physical, DefPreEscapedSpecialNames) {
   EXPECT_EQ(restored.components.front().macro, "sky130_fd_sc_hd__inv_1");
 }
 TEST(Physical, DefSinglePortPinKeepsGeometryAndPlacement) {
-  const auto path  = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "port.def";
+  const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "port.def";
   const auto write = [&](const std::string& geometry) {
     std::ofstream out(path);
     out << "VERSION 5.8 ;\nDESIGN top ;\nUNITS DISTANCE MICRONS 1000 ;\n"
@@ -1130,8 +1099,8 @@ TEST(Physical, SharedGeometryHelpers) {
   }),
             (std::vector<std::pair<int, int>>{{0, 5}, {8, 9}}));
   Macro macro;
-  macro.width    = 1;
-  macro.height   = 2;
+  macro.width = 1;
+  macro.height = 2;
   macro.origin_x = 0.5;
   Ann_place place(100, 200, 0, 0);
   place.orientation = Orientation::FN;
@@ -1185,9 +1154,8 @@ END DESIGN
   EXPECT_TRUE(soft.soft);
   EXPECT_TRUE(soft.pushdown);
   EXPECT_EQ(soft.component, "u");
-  EXPECT_EQ(soft.rectangles,
-            (std::vector<Rect>{
-                {10, 20, 30, 40}
+  EXPECT_EQ(soft.rectangles, (std::vector<Rect>{
+                                 {10, 20, 30, 40}
   }));
   EXPECT_DOUBLE_EQ(snapshot.snapshot_blockages[1].partial_density, 37.5);
   EXPECT_EQ(snapshot.snapshot_blockages[2].rectangles.size(), 2);
@@ -1199,9 +1167,8 @@ END DESIGN
   EXPECT_EQ(routing.spacing, 50);
   EXPECT_TRUE(routing.except_pg);
   EXPECT_TRUE(routing.pushdown);
-  EXPECT_EQ(routing.polygons,
-            (std::vector<std::vector<std::pair<int64_t, int64_t>>>{
-                {{10, 10}, {50, 10}, {50, 50}, {10, 50}}
+  EXPECT_EQ(routing.polygons, (std::vector<std::vector<std::pair<int64_t, int64_t>>>{
+                                  {{10, 10}, {50, 10}, {50, 50}, {10, 50}}
   }));
   EXPECT_EQ(snapshot.snapshot_blockages[4].design_rule_width, 80);
   EXPECT_TRUE(snapshot.snapshot_blockages[4].slots);
@@ -1209,7 +1176,7 @@ END DESIGN
   EXPECT_NO_THROW(verify_def_roundtrip(snapshot, snapshot));
   EXPECT_TRUE(snapshot.blockages.empty());
   EXPECT_THROW(placement_exclusions(snapshot, snapshot.die), std::invalid_argument);
-  auto altered                            = snapshot;
+  auto altered = snapshot;
   altered.snapshot_blockages.front().soft = false;
   EXPECT_THROW(verify_def_roundtrip(snapshot, altered), std::runtime_error);
   // Reading a snapshot cannot enable unsupported placement on a later call.
@@ -1226,7 +1193,7 @@ END DESIGN
 TEST(Physical, PlacementBlockagesPreserveAssociationsAndRoundtrip) {
   Floorplan fp;
   fp.design = "blocked";
-  fp.die    = {0, 0, 10000, 10000};
+  fp.die = {0, 0, 10000, 10000};
   Ann_place fixed(1000, 1000, 1000, 1000);
   fixed.status = Status::FIXED;
   fp.components.push_back({"ram\\[0\\]", "RAM", fixed});
@@ -1240,16 +1207,16 @@ TEST(Physical, PlacementBlockagesPreserveAssociationsAndRoundtrip) {
   EXPECT_EQ(restored.blockages, fp.blockages);
   EXPECT_EQ(restored.components.size(), 1);
   EXPECT_NO_THROW(verify_def_roundtrip(fp, restored));
-  auto changed              = restored;
+  auto changed = restored;
   changed.blockages[0].soft = false;
   EXPECT_THROW(verify_def_roundtrip(fp, changed), std::runtime_error);
-  changed                        = restored;
+  changed = restored;
   changed.blockages[0].component = "missing";
   EXPECT_THROW(write_def(changed, path.string()), std::invalid_argument);
-  changed                               = restored;
+  changed = restored;
   changed.blockages[0].rectangles[0].xl = .5;
   EXPECT_THROW(write_def(changed, path.string()), std::invalid_argument);
-  changed                            = restored;
+  changed = restored;
   changed.components[0].place.status = Status::PLACED;
   EXPECT_THROW(placement_exclusions(changed, fp.die), std::invalid_argument);
 }
@@ -1261,20 +1228,17 @@ TEST(Physical, PlacementExclusionsClipUnionAndSubtractFixedOccupancy) {
   };
   const auto pieces = placement_exclusions(fp,
                                            {
-                                               0,
-                                               0,
-                                               10,
-                                               10
+                                               0, 0, 10, 10
   },
                                            {{2, 2, 8, 8}});
-  double     hard = 0, soft = 0;
+  double hard = 0, soft = 0;
   for (size_t i = 0; i < pieces.size(); ++i) {
     const auto& r = pieces[i].rect;
     EXPECT_GE(r.xl, 0);
     EXPECT_GE(r.yl, 0);
     EXPECT_LE(r.xh, 10);
     EXPECT_LE(r.yh, 10);
-    const auto area                                         = (r.xh - r.xl) * (r.yh - r.yl);
+    const auto area = (r.xh - r.xl) * (r.yh - r.yl);
     (pieces[i].kind == Placement_mask::hard ? hard : soft) += area;
     EXPECT_FALSE(r.xl < 8 && r.xh > 2 && r.yl < 8 && r.yh > 2);
     for (size_t j = 0; j < i; ++j) {
@@ -1301,9 +1265,9 @@ TEST(Physical, LargeExclusionSweepMatchesIndependentRaster) {
     const double x = (i * 7) % 32, y = (i * 13) % 24;
     fixed.push_back({x, y, x + 3, y + 2});
   }
-  const auto pieces        = placement_exclusions(fp, {0, 0, 32, 24}, fixed);
-  const auto contains      = [](const Rect& r, double x, double y) { return r.xl <= x && x < r.xh && r.yl <= y && y < r.yh; };
-  size_t     expected_area = 0;
+  const auto pieces = placement_exclusions(fp, {0, 0, 32, 24}, fixed);
+  const auto contains = [](const Rect& r, double x, double y) { return r.xl <= x && x < r.xh && r.yl <= y && y < r.yh; };
+  size_t expected_area = 0;
   for (double y = .5; y < 24; y += 1) {
     for (double x = .5; x < 32; x += 1) {
       auto expected = Placement_mask::none;
@@ -1319,8 +1283,8 @@ TEST(Physical, LargeExclusionSweepMatchesIndependentRaster) {
           expected = Placement_mask::none;
         }
       }
-      expected_area  += expected != Placement_mask::none;
-      size_t matches  = 0;
+      expected_area += expected != Placement_mask::none;
+      size_t matches = 0;
       for (const auto& p : pieces) {
         if (contains(p.rect, x, y)) {
           ++matches;
@@ -1330,8 +1294,8 @@ TEST(Physical, LargeExclusionSweepMatchesIndependentRaster) {
       EXPECT_EQ(matches, expected == Placement_mask::none ? 0 : 1) << x << ',' << y;
     }
   }
-  double area      = 0;
-  bool   seen_soft = false;
+  double area = 0;
+  bool seen_soft = false;
   for (const auto& p : pieces) {
     EXPECT_GE(p.rect.xl, 0);
     EXPECT_GE(p.rect.yl, 0);
@@ -1368,10 +1332,8 @@ TEST(Physical, LargeSparseFixedOccupancyDoesNotFillWhitespace) {
 }
 TEST(Physical, UnsupportedBlockagesFailBeforeTheyCanBeDropped) {
   const auto path = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "unsupported_blockage.def";
-  for (const std::string body : {"PLACEMENT + PARTIAL 50 RECT ( 0 0 ) ( 100 100 )",
-                                 "LAYER met1 RECT ( 0 0 ) ( 100 100 )",
-                                 "PLACEMENT POLYGON ( 0 0 ) ( 100 0 ) ( 100 100 )",
-                                 "PLACEMENT + COMPONENT absent RECT ( 0 0 ) ( 100 100 )"}) {
+  for (const std::string body : {"PLACEMENT + PARTIAL 50 RECT ( 0 0 ) ( 100 100 )", "LAYER met1 RECT ( 0 0 ) ( 100 100 )",
+                                 "PLACEMENT POLYGON ( 0 0 ) ( 100 0 ) ( 100 100 )", "PLACEMENT + COMPONENT absent RECT ( 0 0 ) ( 100 100 )"}) {
     {
       std::ofstream out(path);
       out << "VERSION 5.8 ;\nDESIGN top ;\nUNITS DISTANCE MICRONS 1000 ;\n"
@@ -1386,8 +1348,8 @@ TEST(Physical, SegmentedRowAdapterPreservesEveryAvailableSiteAndOrientation) {
   tech.sites["core"] = {1, 1, true};
   Floorplan fp;
   fp.design = "segmented";
-  fp.die    = {0, 0, 10000, 4000};
-  fp.rows   = {
+  fp.die = {0, 0, 10000, 4000};
+  fp.rows = {
       {"r0a", "core",    0,    0,  6, 1000,  Orientation::N},
       {"r0b", "core", 8000,    0,  2, 1000,  Orientation::N},
       {"r1a", "core",    0, 1000,  6, 1000, Orientation::FS},
@@ -1411,13 +1373,10 @@ TEST(Physical, SegmentedRowAdapterPreservesEveryAvailableSiteAndOrientation) {
       EXPECT_EQ(adapted.rows[row].orientation, row % 2 ? Orientation::FS : Orientation::N);
     }
     for (int site = 0; site < 10; ++site) {
-      const bool original = std::any_of(fp.rows.begin(), fp.rows.end(), [&](const auto& r) {
-        return r.y == row * 1000 && site * 1000 >= r.x && site * 1000 < r.x + r.count * r.step;
-      });
-      const bool masked
-          = std::any_of(adapted.blockages.back().rectangles.begin(), adapted.blockages.back().rectangles.end(), [&](const auto& r) {
-              return site * 1000 >= r.xl && site * 1000 < r.xh && row * 1000 >= r.yl && row * 1000 < r.yh;
-            });
+      const bool original = std::any_of(fp.rows.begin(), fp.rows.end(),
+                                        [&](const auto& r) { return r.y == row * 1000 && site * 1000 >= r.x && site * 1000 < r.x + r.count * r.step; });
+      const bool masked = std::any_of(adapted.blockages.back().rectangles.begin(), adapted.blockages.back().rectangles.end(),
+                                      [&](const auto& r) { return site * 1000 >= r.xl && site * 1000 < r.xh && row * 1000 >= r.yl && row * 1000 < r.yh; });
       EXPECT_EQ(original, !masked) << row << ':' << site;
     }
   }
@@ -1430,20 +1389,29 @@ TEST(Physical, PrecutRowsPreserveFixedMacroRoutingAndRealExclusions) {
   Technology tech;
   tech.sites["core"] = {1, 1, true};
   auto& bank = tech.macros["SRAM"];
-  bank.klass  = "BLOCK";
-  bank.width  = 1;
+  bank.klass = "BLOCK";
+  bank.width = 1;
   bank.height = 2;
   Floorplan fp;
   fp.die = {0, 0, 8000, 2000};
-  fp.rows = {{"a", "core", 0, 0, 1, 1000}, {"b", "core", 6000, 0, 2, 1000}, {"c", "core", 0, 1000, 8, 1000}};
+  fp.rows = {
+      {"a", "core",    0,    0, 1, 1000},
+      {"b", "core", 6000,    0, 2, 1000},
+      {"c", "core",    0, 1000, 8, 1000}
+  };
   Ann_place fixed(2000, 0, 0, 0);  // A read DEF supplies no dimensions; the rotated LEF footprint is authoritative.
   fixed.orientation = Orientation::E;
   fixed.status = Status::FIXED;
   auto movable = fixed;
   movable.status = Status::PLACED;
   movable.x = 4000;
-  fp.components = {{"sram", "SRAM", fixed}, {"trial", "SRAM", movable}};
-  fp.blockages = {{false, {}, {{2500, 0, 3000, 1000}}}};
+  fp.components = {
+      { "sram", "SRAM",   fixed},
+      {"trial", "SRAM", movable}
+  };
+  fp.blockages = {
+      {false, {}, {{2500, 0, 3000, 1000}}}
+  };
   std::vector<Rect> gaps;
   const auto solver = rectangular_placement_frame(fp, tech, &gaps);
   const auto covered = [](const std::vector<Rect>& rects, double x) {
@@ -1451,16 +1419,16 @@ TEST(Physical, PrecutRowsPreserveFixedMacroRoutingAndRealExclusions) {
   };
   EXPECT_TRUE(covered(solver.blockages.back().rectangles, 3500));  // No standard-cell site under the macro.
   EXPECT_FALSE(covered(gaps, 2250));
-  EXPECT_FALSE(covered(gaps, 3500));  // Routing there follows the actual rotated macro obstruction.
-  EXPECT_TRUE(covered(gaps, 1500));   // The true notch still excludes all routing.
-  EXPECT_TRUE(covered(gaps, 4750));   // A movable candidate cannot punch a hole in the notch.
+  EXPECT_FALSE(covered(gaps, 3500));                                // Routing there follows the actual rotated macro obstruction.
+  EXPECT_TRUE(covered(gaps, 1500));                                 // The true notch still excludes all routing.
+  EXPECT_TRUE(covered(gaps, 4750));                                 // A movable candidate cannot punch a hole in the notch.
   EXPECT_TRUE(covered(solver.blockages.front().rectangles, 2750));  // Explicit hard overlap is preserved.
 }
 TEST(Physical, SegmentedRowAdapterRejectsAmbiguousOrOffGridFrames) {
   Technology tech;
   tech.sites["core"] = {1, 1, true};
   Floorplan fp;
-  fp.die  = {0, 0, 10000, 4000};
+  fp.die = {0, 0, 10000, 4000};
   fp.rows = {
       {"r0", "core", 0,    0, 10, 1000,  Orientation::N},
       {"r1", "core", 0, 1000, 10, 1000, Orientation::FS}
@@ -1483,7 +1451,7 @@ TEST(Physical, SegmentedRowAdapterRejectsAmbiguousOrOffGridFrames) {
   }
 }
 TEST(Physical, DefFixedWiresSpecialNetsAndViasRoundtrip) {
-  const auto dir   = std::filesystem::path(std::getenv("TEST_TMPDIR"));
+  const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR"));
   const auto input = dir / "fixed_input.def";
   {
     std::ofstream out(input);
@@ -1558,7 +1526,7 @@ TEST(Physical, DefUnsupportedRouteMustNotDisappear) {
   }
 }
 TEST(Physical, SignalPatchRoundtrip) {
-  const auto dir   = std::filesystem::path(std::getenv("TEST_TMPDIR"));
+  const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR"));
   const auto input = dir / "patch.def";
   {
     std::ofstream out(input);
@@ -1566,14 +1534,14 @@ TEST(Physical, SignalPatchRoundtrip) {
            "NETS 1 ;\n- n + FIXED M1 ( 100 200 ) RECT ( -12 -38 12 -27 )"
            " ( 300 200 ) ;\nEND NETS\nEND DESIGN\n";
   }
-  const auto  fp    = read_def(input.string());
+  const auto fp = read_def(input.string());
   const auto& steps = fp.nets.at(0).wires.at(0).paths.at(0).steps;
   ASSERT_EQ(steps.size(), 3);
   EXPECT_EQ(std::get<Route_rect>(steps[1]), (Route_rect{-12, -38, 12, -27}));
   const auto output = dir / "patch_out.def";
   write_def(fp, output.string());
   EXPECT_NO_THROW(verify_def_roundtrip(fp, read_def(output.string())));
-  auto invalid                               = fp;
+  auto invalid = fp;
   invalid.nets[0].wires[0].paths[0].steps[1] = Route_rect{1, 0, 1, 10};
   EXPECT_THROW(write_def(invalid, output.string()), std::runtime_error);
   invalid = fp;
@@ -1581,7 +1549,7 @@ TEST(Physical, SignalPatchRoundtrip) {
   EXPECT_THROW(write_def(invalid, output.string()), std::runtime_error);
 }
 TEST(Physical, DefGeneratedViaRoundtrip) {
-  const auto dir  = std::filesystem::path(std::getenv("TEST_TMPDIR"));
+  const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR"));
   const auto path = dir / "generated_via.def";
   {
     std::ofstream out(path);
@@ -1610,7 +1578,7 @@ TEST(Physical, DefRejectsMalformedCustomWiresBeforeOpeningOutput) {
   fp.design = "bad_wire";
   Net net;
   net.name = "n";
-  Wire       wire;
+  Wire wire;
   Route_path route;
   route.layer = "M2";
   route.steps = {
@@ -1627,14 +1595,14 @@ TEST(Physical, DefRejectsMalformedCustomWiresBeforeOpeningOutput) {
   }
   EXPECT_THROW(write_def(fp, output.string()), std::runtime_error);
   std::ifstream in(output);
-  std::string   text;
+  std::string text;
   in >> text;
   EXPECT_EQ(text, "preserved");
   fp.nets[0].wires[0].paths[0].steps = {Route_via{"v12"}};
   EXPECT_THROW(write_def(fp, output.string()), std::runtime_error);
   fp.nets[0].wires[0].paths.clear();
   EXPECT_THROW(write_def(fp, output.string()), std::runtime_error);
-  fp.nets[0].wires[0]                = wire;
+  fp.nets[0].wires[0] = wire;
   fp.nets[0].wires[0].paths[0].steps = {
       Route_point{  0, 0, {}},
       Route_point{100, 0, {}}
@@ -1645,9 +1613,9 @@ TEST(Physical, DefRejectsMalformedCustomWiresBeforeOpeningOutput) {
 TEST(Physical, ViaOnlySpecialPathHasZeroWidth) {
   Floorplan fp;
   fp.design = "pg";
-  fp.die    = {0, 0, 1000, 1000};
+  fp.die = {0, 0, 1000, 1000};
   Via via;
-  via.name   = "v12";
+  via.name = "v12";
   via.shapes = {
       {"M1", {-10, -10, 10, 10}},
       {"V1",     {-5, -5, 5, 5}},
@@ -1664,7 +1632,7 @@ TEST(Physical, ViaOnlySpecialPathHasZeroWidth) {
   };
   Net net;
   net.name = "VDD";
-  net.use  = "POWER";
+  net.use = "POWER";
   net.wires.push_back({"ROUTED", {path}});
   fp.special_nets.push_back(net);
   const auto file = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "via_only.def";
@@ -1738,8 +1706,8 @@ END DESIGN
 }
 TEST(Physical, PathTaperRuleRoundtripAndRejection) {
   Floorplan fp;
-  fp.design                   = "wide";
-  fp.die                      = {0, 0, 1000, 1000};
+  fp.design = "wide";
+  fp.die = {0, 0, 1000, 1000};
   fp.nondefault_rules["wide"] = {
       {"M1", 40},
       {"M2", 80}
@@ -1751,14 +1719,14 @@ TEST(Physical, PathTaperRuleRoundtripAndRejection) {
   const auto file = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "taper.def";
   write_def(fp, file.string());
   EXPECT_NO_THROW(verify_def_roundtrip(fp, read_def(file.string())));
-  auto changed                           = fp;
+  auto changed = fp;
   changed.nondefault_rules["wide"]["M1"] = 42;
   EXPECT_THROW(verify_def_roundtrip(fp, changed), std::runtime_error);
   fp.nondefault_rules.clear();
   EXPECT_THROW(write_def(fp, file.string()), std::runtime_error);
   // Unsupported rule constraints must not disappear on import.
   std::ifstream input(file);
-  std::string   text((std::istreambuf_iterator<char>(input)), {});
+  std::string text((std::istreambuf_iterator<char>(input)), {});
   input.close();
   text.insert(text.find(" + LAYER M1"), " + HARDSPACING");
   {

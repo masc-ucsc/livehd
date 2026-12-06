@@ -39,20 +39,20 @@
 #endif /* not WIN32 */
 #include "defrReader.hpp"
 
-char       defaultName[64];
-char       defaultOut[64];
+char defaultName[64];
+char defaultOut[64];
 static int ignorePE = 0;
 static int ignoreRN = 0;
 static int ignoreVN = 0;
 static int netSeCmp = 0;
 
 // Global variables
-FILE*         fout;
-void*         userData;
-int           numObjs;
-int           isSumSet;    // to keep track if within SUM
-int           isProp = 0;  // for PROPDEF
-int           begOperand;  // to keep track for constraint, to print - as the 1st char
+FILE* fout;
+void* userData;
+int numObjs;
+int isSumSet;    // to keep track if within SUM
+int isProp = 0;  // for PROPDEF
+int begOperand;  // to keep track for constraint, to print - as the 1st char
 static double curVer = 5.7;
 
 // TX_DIR:TRANSLATION ON
@@ -164,7 +164,7 @@ int compf(defrCallbackType_e c, defiComponent* co, defiUserData ud) {
   }
   if (co->hasRegionBounds()) {
     int *xl, *yl, *xh, *yh;
-    int  size;
+    int size;
     co->regionBounds(&size, &xl, &yl, &xh, &yh);
     for (i = 0; i < size; i++) {
       fprintf(fout, "COMP %s REGION ( %d %d ) ( %d %d )\n", co->id(), xl[i], yl[i], xh[i], yh[i]);
@@ -199,14 +199,14 @@ int compf(defrCallbackType_e c, defiComponent* co, defiUserData ud) {
 // Net
 int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
   // For net and special net.
-  int         i, j, k, w, x, y, z, px, py, pz;
-  defiPath*   p;
+  int i, j, k, w, x, y, z, px, py, pz;
+  defiPath* p;
   defiSubnet* s;
-  int         path;
-  defiVpin*   vpin;
+  int path;
+  defiVpin* vpin;
   defiShield* noShield;
-  defiWire*   wire;
-  int         nline;
+  defiWire* wire;
+  int nline;
   const char* layerName = "N/A";
 
   checkType(c);
@@ -272,10 +272,8 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
               layerName = p->getLayer();
               px = py = pz = -99;  // reset the 1 set of point to 0
               break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_VIA:
               if (!netSeCmp) {
                 if (!ignoreVN) {
@@ -340,8 +338,8 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                   } else {  // px > x
                     fprintf(fout, " ( %d %d ) ( %d %d )", x, y, px, py);
                   }
-                  px    = x;
-                  py    = y;
+                  px = x;
+                  py = y;
                   nline = 1;
                 }
               }
@@ -390,14 +388,14 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                       fprintf(fout, " ( %d %d %d ) ( %d %d )", x, y, z, px, py);
                     }
                   }
-                  px    = x;
-                  py    = y;
-                  pz    = z;
+                  px = x;
+                  py = y;
+                  pz = z;
                   nline = 1;
                 }
               }
               break;
-            case DEFIPATH_TAPER: fprintf(fout, " TAPER"); break;
+            case DEFIPATH_TAPER    : fprintf(fout, " TAPER"); break;
             case DEFIPATH_TAPERRULE: fprintf(fout, " TAPERRULE %s", p->getTaperRule()); break;
           }
         }
@@ -425,10 +423,8 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
               fprintf(fout, " %s", p->getLayer());
               layerName = p->getLayer();
               break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_VIA:
               if (!ignoreVN) {
                 fprintf(fout, " %s", p->getVia());
@@ -459,7 +455,7 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                 fprintf(fout, "\nNET %s %s ( %d %d )", net->name(), layerName, x, y);
                 nline = 1;
               }
-            case DEFIPATH_TAPER: fprintf(fout, " TAPER"); break;
+            case DEFIPATH_TAPER    : fprintf(fout, " TAPER"); break;
             case DEFIPATH_TAPERRULE: fprintf(fout, " TAPERRULE %s", p->getTaperRule()); break;
           }
         }
@@ -491,17 +487,15 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
             p->initTraverse();
             fprintf(fout, "\nNET %s %s", s->name(), wire->wireType());
             nline = 0;
-            elem  = p->next();
+            elem = p->next();
             while (elem) {
               switch (elem) {
                 case DEFIPATH_LAYER:
                   fprintf(fout, " LAYER %s", p->getLayer());
                   layerName = p->getLayer();
                   break;
-                case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-                case DEFIPATH_VIAMASK:
-                  fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-                  break;
+                case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+                case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
                 case DEFIPATH_VIA:
                   if (!ignoreVN) {
                     fprintf(fout, " VIA %s", p->getVia());
@@ -533,8 +527,8 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                   //}
                   // break;
                 case DEFIPATH_TAPERRULE: fprintf(fout, " TAPERRULE %s", p->getTaperRule()); break;
-                case DEFIPATH_SHAPE: fprintf(fout, " SHAPE %s", p->getShape()); break;
-                case DEFIPATH_STYLE: fprintf(fout, " STYLE %d", p->getStyle()); break;
+                case DEFIPATH_SHAPE    : fprintf(fout, " SHAPE %s", p->getShape()); break;
+                case DEFIPATH_STYLE    : fprintf(fout, " STYLE %d", p->getStyle()); break;
               }
               elem = p->next();
             }
@@ -582,17 +576,17 @@ int netf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
 // Special Net
 int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
   // For net and special net.
-  int         i, j, x, y, z;
-  char*       layerName;
-  double      dist, left, right;
-  defiPath*   p;
+  int i, j, x, y, z;
+  char* layerName;
+  double dist, left, right;
+  defiPath* p;
   defiSubnet* s;
-  int         path;
+  int path;
   defiShield* shield;
-  defiWire*   wire;
-  int         nline;
+  defiWire* wire;
+  int nline;
   const char* sNLayerName = "N/A";
-  int         numX, numY, stepX, stepY;
+  int numX, numY, stepX, stepY;
 
   checkType(c);
   if (ud != userData) {
@@ -625,14 +619,7 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
         }
       }
       if (net->rectMask(i)) {
-        fprintf(fout,
-                "MASK %d RECT %s %d %d %d %d",
-                net->rectMask(i),
-                net->rectName(i),
-                net->xl(i),
-                net->yl(i),
-                net->xh(i),
-                net->yh(i));
+        fprintf(fout, "MASK %d RECT %s %d %d %d %d", net->rectMask(i), net->rectName(i), net->xl(i), net->yl(i), net->xh(i), net->yh(i));
       } else {
         fprintf(fout, "RECT %s %d %d %d %d", net->name(), net->xl(i), net->yl(i), net->xh(i), net->yh(i));
       }
@@ -711,10 +698,8 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
               fprintf(fout, " %s", p->getLayer());
               sNLayerName = p->getLayer();
               break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_VIA:
               if (!ignoreVN) {
                 fprintf(fout, " %s", p->getVia());
@@ -789,13 +774,11 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                     fprintf(fout, " %s", p->getVia());
                   }
                   break;
-                case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-                case DEFIPATH_VIAMASK:
-                  fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-                  break;
+                case DEFIPATH_MASK   : fprintf(fout, "MASK %d ", p->getMask()); break;
+                case DEFIPATH_VIAMASK: fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
 
                 case DEFIPATH_VIAROTATION: fprintf(fout, " %d", p->getViaRotation()); break;
-                case DEFIPATH_WIDTH: fprintf(fout, " %d", p->getWidth()); break;
+                case DEFIPATH_WIDTH      : fprintf(fout, " %d", p->getWidth()); break;
                 case DEFIPATH_POINT:
                   p->getPoint(&x, &y);
                   if (!nline) {
@@ -848,12 +831,10 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
                 fprintf(fout, " %s", p->getVia());
               }
               break;
-            case DEFIPATH_MASK: fprintf(fout, "MASK %d ", p->getMask()); break;
-            case DEFIPATH_VIAMASK:
-              fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask());
-              break;
+            case DEFIPATH_MASK       : fprintf(fout, "MASK %d ", p->getMask()); break;
+            case DEFIPATH_VIAMASK    : fprintf(fout, "MASK %d%d%d ", p->getViaTopMask(), p->getViaCutMask(), p->getViaBottomMask()); break;
             case DEFIPATH_VIAROTATION: fprintf(fout, " %d", p->getViaRotation()); break;
-            case DEFIPATH_WIDTH: fprintf(fout, " %d", p->getWidth()); break;
+            case DEFIPATH_WIDTH      : fprintf(fout, " %d", p->getWidth()); break;
             case DEFIPATH_POINT:
               p->getPoint(&x, &y);
               if (!nline) {
@@ -892,8 +873,7 @@ int snetf(defrCallbackType_e c, defiNet* net, defiUserData ud) {
     }
   }
 
-  if (net->hasVoltage() || net->hasWeight() || net->hasCap() || net->hasSource() || net->hasPattern() || net->hasOriginal()
-      || net->hasUse()) {
+  if (net->hasVoltage() || net->hasWeight() || net->hasCap() || net->hasSource() || net->hasPattern() || net->hasOriginal() || net->hasUse()) {
     fprintf(fout, "\nSNET %s", net->name());
     if (net->hasVoltage()) {
       fprintf(fout, " VOLTAGE %g", checkDouble(net->voltage()));
@@ -994,7 +974,7 @@ char* address(const char* in) { return ((char*)in); }
 
 // Assertion or Constraints
 void operand(defrCallbackType_e c, defiAssertion* a, int ind) {
-  int   i, first = 1;
+  int i, first = 1;
   char* netName;
   char *fromInst, *fromPin, *toInst, *toPin;
 
@@ -1002,7 +982,7 @@ void operand(defrCallbackType_e c, defiAssertion* a, int ind) {
     // Sum in operand, recursively call operand
     fprintf(fout, "ASSERTIONS/CONSTRAINTS SUM ( ");
     a->unsetSum();
-    isSumSet   = 1;
+    isSumSet = 1;
     begOperand = 0;
     operand(c, a, ind);
     fprintf(fout, ") ");
@@ -1052,7 +1032,7 @@ int constraint(defrCallbackType_e c, defiAssertion* a, defiUserData ud) {
     fprintf(fout, "ASSRT/CONSTR WIREDLOGIC %s + MAXDIST %g\n", a->netName(), checkDouble(a->fallMax()));
   } else {
     // Call the operand function
-    isSumSet   = 0;  // reset the global variable
+    isSumSet = 0;  // reset the global variable
     begOperand = 1;
     operand(c, a, 0);
     // Get the Rise and Fall
@@ -1185,42 +1165,42 @@ int casesens(defrCallbackType_e c, int d, defiUserData ud) {
 // Row, Gcellgrid, Track, Via, Scanchain, IOtiming, Flooplan,
 // Region, Group, TiminDisable, Pin property
 int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
-  defiSite*                    site;  // Site and Canplace and CannotOccupy
-  defiBox*                     box;   // DieArea and
-  defiPinCap*                  pc;
-  defiPin*                     pin;
-  int                          i, j, k;
-  defiRow*                     row;
-  defiTrack*                   track;
-  defiGcellGrid*               gcg;
-  defiVia*                     via;
-  defiRegion*                  re;
-  defiGroup*                   group;
+  defiSite* site;  // Site and Canplace and CannotOccupy
+  defiBox* box;    // DieArea and
+  defiPinCap* pc;
+  defiPin* pin;
+  int i, j, k;
+  defiRow* row;
+  defiTrack* track;
+  defiGcellGrid* gcg;
+  defiVia* via;
+  defiRegion* re;
+  defiGroup* group;
   defiComponentMaskShiftLayer* maskShiftLayer = NULL;
-  defiScanchain*               sc;
-  defiIOTiming*                iot;
-  defiFPC*                     fpc;
-  defiTimingDisable*           td;
-  defiPartition*               part;
-  defiPinProp*                 pprop;
-  defiBlockage*                block;
-  defiSlot*                    slot;
-  defiFill*                    fill;
-  defiStyles*                  styles;
-  int                          xl, yl, xh, yh;
-  char *                       name, *a1, *b1;
-  char **                      inst, **inPin, **outPin;
-  int*                         bits;
-  int                          size;
-  int                          corner, typ;
-  const char*                  itemT;
-  char                         dir;
-  defiPinAntennaModel*         aModel;
-  char*                        tmpPinName   = NULL;
-  char*                        extraPinName = NULL;
-  char*                        pName        = NULL;
-  char*                        tmpName      = NULL;
-  struct defiPoints            points;
+  defiScanchain* sc;
+  defiIOTiming* iot;
+  defiFPC* fpc;
+  defiTimingDisable* td;
+  defiPartition* part;
+  defiPinProp* pprop;
+  defiBlockage* block;
+  defiSlot* slot;
+  defiFill* fill;
+  defiStyles* styles;
+  int xl, yl, xh, yh;
+  char *name, *a1, *b1;
+  char **inst, **inPin, **outPin;
+  int* bits;
+  int size;
+  int corner, typ;
+  const char* itemT;
+  char dir;
+  defiPinAntennaModel* aModel;
+  char* tmpPinName = NULL;
+  char* extraPinName = NULL;
+  char* pName = NULL;
+  char* tmpName = NULL;
+  struct defiPoints points;
 
   checkType(c);
   if (ud != userData) {
@@ -1230,41 +1210,19 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
     case defrSiteCbkType:
       site = (defiSite*)cl;
       fprintf(fout, "SITE %s %g %g %s ", site->name(), checkDouble(site->x_orig()), checkDouble(site->y_orig()), site->orientStr());
-      fprintf(fout,
-              "DO %g BY %g STEP %g %g\n",
-              checkDouble(site->x_num()),
-              checkDouble(site->y_num()),
-              checkDouble(site->x_step()),
+      fprintf(fout, "DO %g BY %g STEP %g %g\n", checkDouble(site->x_num()), checkDouble(site->y_num()), checkDouble(site->x_step()),
               checkDouble(site->y_step()));
       break;
     case defrCanplaceCbkType:
       site = (defiSite*)cl;
-      fprintf(fout,
-              "CANPLACE %s %g %g %s ",
-              site->name(),
-              checkDouble(site->x_orig()),
-              checkDouble(site->y_orig()),
-              site->orientStr());
-      fprintf(fout,
-              "DO %g BY %g STEP %g %g\n",
-              checkDouble(site->x_num()),
-              checkDouble(site->y_num()),
-              checkDouble(site->x_step()),
+      fprintf(fout, "CANPLACE %s %g %g %s ", site->name(), checkDouble(site->x_orig()), checkDouble(site->y_orig()), site->orientStr());
+      fprintf(fout, "DO %g BY %g STEP %g %g\n", checkDouble(site->x_num()), checkDouble(site->y_num()), checkDouble(site->x_step()),
               checkDouble(site->y_step()));
       break;
     case defrCannotOccupyCbkType:
       site = (defiSite*)cl;
-      fprintf(fout,
-              "CANNOTOCCUPY %s %g %g %s ",
-              site->name(),
-              checkDouble(site->x_orig()),
-              checkDouble(site->y_orig()),
-              site->orientStr());
-      fprintf(fout,
-              "DO %g BY %g STEP %g %g\n",
-              checkDouble(site->x_num()),
-              checkDouble(site->y_num()),
-              checkDouble(site->x_step()),
+      fprintf(fout, "CANNOTOCCUPY %s %g %g %s ", site->name(), checkDouble(site->x_orig()), checkDouble(site->y_orig()), site->orientStr());
+      fprintf(fout, "DO %g BY %g STEP %g %g\n", checkDouble(site->x_num()), checkDouble(site->y_num()), checkDouble(site->x_step()),
               checkDouble(site->y_step()));
       break;
     case defrDieAreaCbkType:
@@ -1282,7 +1240,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
       --numObjs;
       break;
     case defrPinCbkType:
-      pin   = (defiPin*)cl;
+      pin = (defiPin*)cl;
       pName = strdup((char*)pin->pinName());  // get the pinName
       // check if there has .extra<n> in the pName and ignorePE
       // is set to 1
@@ -1292,10 +1250,10 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
           tmpPinName = pName;
         } else {
           // make sure name ends with .extraNNN
-          tmpName      = extraPinName;
+          tmpName = extraPinName;
           extraPinName = extraPinName + 6;
-          *tmpName     = '\0';
-          tmpPinName   = pName;
+          *tmpName = '\0';
+          tmpPinName = pName;
           if (extraPinName != NULL) {
             while (*extraPinName != '\0' && *extraPinName != '\n') {
               if (isdigit(*extraPinName++)) {
@@ -1359,13 +1317,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
         }
         for (i = 0; i < pin->numVias(); i++) {
           if (pin->viaTopMask(i) || pin->viaCutMask(i) || pin->viaBottomMask(i)) {
-            fprintf(fout,
-                    "\nVIA %s MASK %d%d%d %d %d ",
-                    pin->viaName(i),
-                    pin->viaTopMask(i),
-                    pin->viaCutMask(i),
-                    pin->viaBottomMask(i),
-                    pin->viaPtX(i),
+            fprintf(fout, "\nVIA %s MASK %d%d%d %d %d ", pin->viaName(i), pin->viaTopMask(i), pin->viaCutMask(i), pin->viaBottomMask(i), pin->viaPtX(i),
                     pin->viaPtY(i));
           } else {
             fprintf(fout, "\nVIA %s %d %d ", pin->viaName(i), pin->viaPtX(i), pin->viaPtY(i));
@@ -1391,7 +1343,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
 
       if (pin->hasPort()) {
         struct defiPoints points;
-        defiPinPort*      port;
+        defiPinPort* port;
         for (j = 0; j < pin->numPorts(); j++) {
           fprintf(fout, "PIN %s", tmpPinName);
           port = pin->pinPort(j);
@@ -1428,14 +1380,8 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
           }
           for (i = 0; i < port->numVias(); i++) {
             if (port->viaTopMask(i) || port->viaCutMask(i) || port->viaBottomMask(i)) {
-              fprintf(fout,
-                      "\n    VIA %s MASK %d%d%d ( %d %d ) ",
-                      port->viaName(i),
-                      port->viaTopMask(i),
-                      port->viaCutMask(i),
-                      port->viaBottomMask(i),
-                      port->viaPtX(i),
-                      port->viaPtY(i));
+              fprintf(fout, "\n    VIA %s MASK %d%d%d ( %d %d ) ", port->viaName(i), port->viaTopMask(i), port->viaCutMask(i), port->viaBottomMask(i),
+                      port->viaPtX(i), port->viaPtY(i));
             } else {
               fprintf(fout, " VIA %s ( %d %d ) ", port->viaName(i), port->viaPtX(i), port->viaPtY(i));
             }
@@ -1600,32 +1546,14 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
       for (i = 0; i < track->numLayers(); i++) {
         if (track->firstTrackMask()) {
           if (track->sameMask()) {
-            fprintf(fout,
-                    "TRACKS %s %g DO %g STEP %g MASK %d SAMEMASK LAYER %s\n",
-                    track->macro(),
-                    track->x(),
-                    track->xNum(),
-                    track->xStep(),
-                    track->firstTrackMask(),
-                    track->layer(i));
+            fprintf(fout, "TRACKS %s %g DO %g STEP %g MASK %d SAMEMASK LAYER %s\n", track->macro(), track->x(), track->xNum(), track->xStep(),
+                    track->firstTrackMask(), track->layer(i));
           } else {
-            fprintf(fout,
-                    "TRACKS %s %g DO %g STEP %g MASK %d LAYER %s\n",
-                    track->macro(),
-                    track->x(),
-                    track->xNum(),
-                    track->xStep(),
-                    track->firstTrackMask(),
+            fprintf(fout, "TRACKS %s %g DO %g STEP %g MASK %d LAYER %s\n", track->macro(), track->x(), track->xNum(), track->xStep(), track->firstTrackMask(),
                     track->layer(i));
           }
         } else {
-          fprintf(fout,
-                  "TRACKS %s %g DO %g STEP %g LAYER %s\n",
-                  track->macro(),
-                  track->x(),
-                  track->xNum(),
-                  track->xStep(),
-                  track->layer(i));
+          fprintf(fout, "TRACKS %s %g DO %g STEP %g LAYER %s\n", track->macro(), track->x(), track->xNum(), track->xStep(), track->layer(i));
         }
       }
       break;
@@ -1672,8 +1600,8 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
 
       if (via->hasViaRule()) {
         char *vrn, *bl, *cl, *tl;
-        int   xs, ys, xcs, ycs, xbe, ybe, xte, yte;
-        int   cr, cc, xo, yo, xbo, ybo, xto, yto;
+        int xs, ys, xcs, ycs, xbe, ybe, xte, yte;
+        int cr, cc, xo, yo, xbo, ybo, xto, yto;
         (void)via->viaRule(&vrn, &xs, &ys, &bl, &cl, &tl, &xcs, &ycs, &xbe, &ybe, &xte, &yte);
         fprintf(fout, "VIA %s VIARULE %s CUTSIZE %d %d LAYERS %s %s %s", via->name(), vrn, xs, ys, bl, cl, tl);
         fprintf(fout, " CUTSPACING %d %d ENCLOSURE %d %d %d %d", xcs, ycs, xbe, ybe, xte, yte);
@@ -1726,7 +1654,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
       }
       if (group->hasRegionBox()) {
         int *gxl, *gyl, *gxh, *gyh;
-        int  size;
+        int size;
         group->regionRects(&size, &gxl, &gyl, &gxh, &gyh);
         for (i = 0; i < size; i++) {
           fprintf(fout, "REGION (%d %d) (%d %d) ", gxl[i], gyl[i], gxh[i], gyh[i]);
@@ -1813,32 +1741,16 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
       iot = (defiIOTiming*)cl;
       fprintf(fout, "IOTIMING ( %s %s )\n", iot->inst(), iot->pin());
       if (iot->hasSlewRise()) {
-        fprintf(fout,
-                "IOTIMING %s RISE SLEWRATE %g %g\n",
-                iot->inst(),
-                checkDouble(iot->slewRiseMin()),
-                checkDouble(iot->slewRiseMax()));
+        fprintf(fout, "IOTIMING %s RISE SLEWRATE %g %g\n", iot->inst(), checkDouble(iot->slewRiseMin()), checkDouble(iot->slewRiseMax()));
       }
       if (iot->hasSlewFall()) {
-        fprintf(fout,
-                "IOTIMING %s FALL SLEWRATE %g %g\n",
-                iot->inst(),
-                checkDouble(iot->slewFallMin()),
-                checkDouble(iot->slewFallMax()));
+        fprintf(fout, "IOTIMING %s FALL SLEWRATE %g %g\n", iot->inst(), checkDouble(iot->slewFallMin()), checkDouble(iot->slewFallMax()));
       }
       if (iot->hasVariableRise()) {
-        fprintf(fout,
-                "IOTIMING %s RISE VARIABLE %g %g\n",
-                iot->inst(),
-                checkDouble(iot->variableRiseMin()),
-                checkDouble(iot->variableRiseMax()));
+        fprintf(fout, "IOTIMING %s RISE VARIABLE %g %g\n", iot->inst(), checkDouble(iot->variableRiseMin()), checkDouble(iot->variableRiseMax()));
       }
       if (iot->hasVariableFall()) {
-        fprintf(fout,
-                "IOTIMING %s FALL VARIABLE %g %g\n",
-                iot->inst(),
-                checkDouble(iot->variableFallMin()),
-                checkDouble(iot->variableFallMax()));
+        fprintf(fout, "IOTIMING %s FALL VARIABLE %g %g\n", iot->inst(), checkDouble(iot->variableFallMin()), checkDouble(iot->variableFallMax()));
       }
       if (iot->hasCapacitance()) {
         fprintf(fout, "IOTIMING %s CAPACITANCE %g\n", iot->inst(), checkDouble(iot->capacitance()));
@@ -1931,7 +1843,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
         }
       }
       itemT = part->itemType();
-      dir   = part->direction();
+      dir = part->direction();
       if (strcmp(itemT, "CLOCK") == 0) {
         if (dir == 'T') {  // toclockpin
           fprintf(fout, " TOCLOCKPIN %s %s ", part->instName(), part->pinName());
@@ -2014,13 +1926,7 @@ int cls(defrCallbackType_e c, void* cl, defiUserData ud) {
         }
         fprintf(fout, "\n");
         for (i = 0; i < block->numRectangles(); i++) {
-          fprintf(fout,
-                  "BLOCKAGE LAYER %s RECT %d %d %d %d\n",
-                  block->layerName(),
-                  block->xl(i),
-                  block->yl(i),
-                  block->xh(i),
-                  block->yh(i));
+          fprintf(fout, "BLOCKAGE LAYER %s RECT %d %d %d %d\n", block->layerName(), block->xl(i), block->yl(i), block->xh(i), block->yh(i));
         }
         for (i = 0; i < block->numPolygons(); i++) {
           fprintf(fout, "BLOCKAGE LAYER %s POLYGON", block->layerName());
@@ -2143,16 +2049,16 @@ int ext(defrCallbackType_e t, const char* c, defiUserData ud) {
   }
 
   switch (t) {
-    case defrNetExtCbkType: name = address("net"); break;
-    case defrComponentExtCbkType: name = address("component"); break;
-    case defrPinExtCbkType: name = address("pin"); break;
-    case defrViaExtCbkType: name = address("via"); break;
+    case defrNetExtCbkType          : name = address("net"); break;
+    case defrComponentExtCbkType    : name = address("component"); break;
+    case defrPinExtCbkType          : name = address("pin"); break;
+    case defrViaExtCbkType          : name = address("via"); break;
     case defrNetConnectionExtCbkType: name = address("net connection"); break;
-    case defrGroupExtCbkType: name = address("group"); break;
-    case defrScanChainExtCbkType: name = address("scanchain"); break;
-    case defrIoTimingsExtCbkType: name = address("io timing"); break;
-    case defrPartitionsExtCbkType: name = address("partition"); break;
-    default: name = address("BOGUS"); return 1;
+    case defrGroupExtCbkType        : name = address("group"); break;
+    case defrScanChainExtCbkType    : name = address("scanchain"); break;
+    case defrIoTimingsExtCbkType    : name = address("io timing"); break;
+    case defrPartitionsExtCbkType   : name = address("partition"); break;
+    default                         : name = address("BOGUS"); return 1;
   }
   fprintf(fout, "EXTENSION %s %s\n", name, c);
   return 0;
@@ -2162,7 +2068,7 @@ int ext(defrCallbackType_e t, const char* c, defiUserData ud) {
 
 int diffDefReadFile(char* inFile, char* outFile, char* ignorePinExtra, char* ignoreRowName, char* ignoreViaName, char* netSegComp) {
   FILE* f;
-  int   res;
+  int res;
 
   userData = (void*)0x01020304;
   defrInit();

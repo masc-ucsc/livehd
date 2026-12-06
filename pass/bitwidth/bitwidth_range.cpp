@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "bitwidth_range.hpp"
 
@@ -29,14 +29,14 @@ Dlop Bitwidth_range::to_lconst(bool overflow, int64_t val) {
 Bitwidth_range::Bitwidth_range(const Dlop& val) {
   if (val.is_just_i64()) {
     overflow = false;
-    max      = val.to_just_i64();
-    min      = val.to_just_i64();
+    max = val.to_just_i64();
+    min = val.to_just_i64();
   } else {
     // val.dump();
     if (val.is_negative()) {
       overflow = true;
-      max      = 0;
-      min      = -val.get_signed_bits();
+      max = 0;
+      min = -val.get_signed_bits();
     } else {
       // A finite non-negative value (an unsigned unknown such as 0ub? included)
       // contributes its PAYLOAD width, never the signed carrier: storing the
@@ -53,13 +53,13 @@ void Bitwidth_range::set_range(const Dlop& min_val, const Dlop& max_val) {
 
   if (max_val.is_just_i64() && min_val.is_just_i64()) {
     overflow = false;
-    max      = max_val.to_just_i64();
-    min      = min_val.to_just_i64();
+    max = max_val.to_just_i64();
+    min = min_val.to_just_i64();
     I(max >= min);
   } else {
     overflow = true;
-    min      = 0;
-    max      = 0;
+    min = 0;
+    max = 0;
     if (min_val.is_negative()) {
       min = -(min_val.get_signed_bits());
     }
@@ -100,19 +100,19 @@ void Bitwidth_range::set_wider_range(const Bitwidth_range& bw) {
 void Bitwidth_range::set_sbits_range(int32_t size) {
   if (size == 0) {
     overflow = true;
-    max      = 32768;
-    min      = -32768;
+    max = 32768;
+    min = -32768;
     return;
   }
 
   if (size > 63) {
     overflow = true;
-    max      = size - 1;                     // Use bits in overflow mode
-    min      = -static_cast<int64_t>(size);  // Signed width of the lower bound
+    max = size - 1;                     // Use bits in overflow mode
+    min = -static_cast<int64_t>(size);  // Signed width of the lower bound
   } else {
     overflow = false;
-    max      = (1ULL << (size - 1)) - 1;
-    min      = -(max + 1);
+    max = (1ULL << (size - 1)) - 1;
+    min = -(max + 1);
   }
   I(max >= min);
 }
@@ -120,8 +120,8 @@ void Bitwidth_range::set_sbits_range(int32_t size) {
 void Bitwidth_range::set_ubits_range(int32_t size) {
   if (size == 0) {
     overflow = true;
-    max      = 32768;
-    min      = 0;
+    max = 32768;
+    min = 0;
     return;
   }
   assert(size);
@@ -130,10 +130,10 @@ void Bitwidth_range::set_ubits_range(int32_t size) {
 
   if (size >= 62) {
     overflow = true;
-    max      = size;  // Payload width: get_max() reconstructs 2^max - 1
+    max = size;  // Payload width: get_max() reconstructs 2^max - 1
   } else {
     overflow = false;
-    max      = (1ULL << size) - 1;
+    max = (1ULL << size) - 1;
   }
 }
 
@@ -148,8 +148,8 @@ int32_t Bitwidth_range::get_sbits() const {
     return static_cast<int32_t>(bits);
   }
 
-  auto a    = Dlop::create_integer(max)->get_signed_bits();  // 15 -> 5sbits
-  auto b    = Dlop::create_integer(min)->get_signed_bits();
+  auto a = Dlop::create_integer(max)->get_signed_bits();  // 15 -> 5sbits
+  auto b = Dlop::create_integer(min)->get_signed_bits();
   auto bits = std::max(a, b);
 
   return bits;

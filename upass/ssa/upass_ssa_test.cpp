@@ -25,15 +25,15 @@ Lnast_nid add_scalar_port(const std::shared_ptr<Lnast>& ln, const Lnast_nid& tup
 
 struct Function_lnast {
   std::shared_ptr<Lnast> ln;
-  Lnast_nid              stmts;
+  Lnast_nid stmts;
 };
 
 Function_lnast make_function() {
-  auto ln   = std::make_shared<Lnast>("unit.f");
+  auto ln = std::make_shared<Lnast>("unit.f");
   auto root = ln->set_root(N::create_top());
-  auto io   = ln->add_child(root, N::create_io());
-  auto in   = ln->add_child(io, N::create_tuple_add());
-  auto out  = ln->add_child(io, N::create_tuple_add());
+  auto io = ln->add_child(root, N::create_io());
+  auto in = ln->add_child(io, N::create_tuple_add());
+  auto out = ln->add_child(io, N::create_tuple_add());
   add_scalar_port(ln, in, "a");
   add_scalar_port(ln, out, "z");
   auto stmts = ln->add_child(root, N::create_stmts());
@@ -41,11 +41,11 @@ Function_lnast make_function() {
 }
 
 Function_lnast make_tuple_input_function() {
-  auto ln   = std::make_shared<Lnast>("unit.tuple_f");
+  auto ln = std::make_shared<Lnast>("unit.tuple_f");
   auto root = ln->set_root(N::create_top());
-  auto io   = ln->add_child(root, N::create_io());
-  auto in   = ln->add_child(io, N::create_tuple_add());
-  auto out  = ln->add_child(io, N::create_tuple_add());
+  auto io = ln->add_child(root, N::create_io());
+  auto in = ln->add_child(io, N::create_tuple_add());
+  auto out = ln->add_child(io, N::create_tuple_add());
 
   auto ar = ln->add_child(in, N::create_store());
   ln->add_child(ar, Lnast_node::create_ref("ar"));
@@ -143,7 +143,7 @@ TEST(UpassSsa, PreflattenedTuplePortBodyKeepsSourceTree) {
 }
 
 TEST(UpassSsa, StaticTuplePortFieldUseStreamsWithoutRebuild) {
-  auto fn    = make_tuple_input_function();
+  auto fn = make_tuple_input_function();
   auto alias = fn.ln->add_child(fn.stmts, N::create_store());
   fn.ln->add_child(alias, Lnast_node::create_ref("%port"));
   fn.ln->add_child(alias, Lnast_node::create_ref("ar"));

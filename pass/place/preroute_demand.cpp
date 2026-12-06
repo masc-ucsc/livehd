@@ -6,13 +6,12 @@
 
 namespace livehd::placement {
 namespace dp = DreamPlace::native;
-Preroute_demand::Preroute_demand(const dp::Design& design, dp::RudyOptions options, const Route_capacity_grid& grid,
-                                 const std::vector<size_t>& realized_nets)
+Preroute_demand::Preroute_demand(const dp::Design& design, dp::RudyOptions options, const Route_capacity_grid& grid, const std::vector<size_t>& realized_nets)
     : design_(design), options_(std::move(options)) {
   design_.validate();
   const auto& l = design_.layout;
-  if (l.xl != grid.bounds.xl || l.yl != grid.bounds.yl || l.xh != grid.bounds.xh || l.yh != grid.bounds.yh || options_.bins_x <= 0
-      || options_.bins_y <= 0 || size_t(options_.bins_x) != grid.bins_x || size_t(options_.bins_y) != grid.bins_y) {
+  if (l.xl != grid.bounds.xl || l.yl != grid.bounds.yl || l.xh != grid.bounds.xh || l.yh != grid.bounds.yh || options_.bins_x <= 0 || options_.bins_y <= 0
+      || size_t(options_.bins_x) != grid.bins_x || size_t(options_.bins_y) != grid.bins_y) {
     throw std::invalid_argument("RSMT demand and route capacity grids differ");
   }
   if (options_.model != dp::RudyModel::rsmt || !options_.macro_blockages || !options_.pin_access) {
@@ -49,22 +48,22 @@ Preroute_demand_trial Preroute_demand::without(size_t net) {
   // explore another route without inheriting a failed candidate's removal.
   struct Restore {
     std::uint8_t& mask;
-    std::uint8_t  prior;
+    std::uint8_t prior;
     ~Restore() { mask = prior; }
   } restore{design_.net_mask[net], design_.net_mask[net]};
-  design_.net_mask[net]     = 0;
-  auto                  map = cursor_ ? cursor_->without(net) : dp::rudy(design_, options_);
+  design_.net_mask[net] = 0;
+  auto map = cursor_ ? cursor_->without(net) : dp::rudy(design_, options_);
   Preroute_demand_trial trial;
-  trial.owner                         = this;
-  trial.epoch                         = epoch_;
-  trial.net                           = net;
-  trial.remaining.horizontal          = std::move(map.horizontal);
-  trial.remaining.vertical            = std::move(map.vertical);
+  trial.owner = this;
+  trial.epoch = epoch_;
+  trial.net = net;
+  trial.remaining.horizontal = std::move(map.horizontal);
+  trial.remaining.vertical = std::move(map.vertical);
   trial.remaining.horizontal_capacity = options_.horizontal_capacity;
-  trial.remaining.vertical_capacity   = options_.vertical_capacity;
-  trial.remaining.pin_utilization     = std::move(map.pin_utilization);
-  trial.remaining.blocked_pins        = map.blocked_pins;
-  trial.remaining.unroutable_nets     = map.unroutable_nets;
+  trial.remaining.vertical_capacity = options_.vertical_capacity;
+  trial.remaining.pin_utilization = std::move(map.pin_utilization);
+  trial.remaining.blocked_pins = map.blocked_pins;
+  trial.remaining.unroutable_nets = map.unroutable_nets;
   return trial;
 }
 void Preroute_demand::commit(const Preroute_demand_trial& trial) {

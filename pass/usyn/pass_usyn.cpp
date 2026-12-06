@@ -56,27 +56,27 @@ bool parse(std::string_view text, T& value) {
 }
 
 struct Options {
-  livehd::usyn::Design_options     design;
-  livehd::synth::Tmap_options      mapping;
-  std::string                      tmap        = "abc";
-  uint64_t                         work        = 4000000000;
-  uint32_t                         tmap_trials = 2;
+  livehd::usyn::Design_options design;
+  livehd::synth::Tmap_options mapping;
+  std::string tmap = "abc";
+  uint64_t work = 4000000000;
+  uint32_t tmap_trials = 2;
   // The workdir physical record (todo 2t-tmap, step 5). It is always kept up to date; a mapping reads it only with
   // record_wires.
   std::shared_ptr<const livehd::synth::Physical_record> record;
-  bool                                                  record_wires = false;
+  bool record_wires = false;
   // The opt-in provisional physical profile (pass/domplace). The logical
   // target stays cmos; `none` changes nothing.
-  std::string                      physical    = "none";
+  std::string physical = "none";
   livehd::domplace::Select_options domino;
-  std::string                      domino_inverter, domino_register, lef, row_access;
-  uint32_t                         domino_aux = 4, domino_variants = 3;
+  std::string domino_inverter, domino_register, lef, row_access;
+  uint32_t domino_aux = 4, domino_variants = 3;
   // Stage and experiment knobs. Unset coefficients stay null in the bundle
   // sidecar: the stage timing reports that class unmeasured.
-  std::optional<double>            domino_eval_fo4, domino_precharge_fo4, domino_setup_eval_fo4, domino_precharge_margin_fo4;
-  std::optional<double>            domino_uncertainty_first_ps, domino_uncertainty_second_ps;
-  uint32_t                         domino_clock_devices = 2, domino_pair_area_pct = 100;
-  bool                             domino_fall_gates = false;
+  std::optional<double> domino_eval_fo4, domino_precharge_fo4, domino_setup_eval_fo4, domino_precharge_margin_fo4;
+  std::optional<double> domino_uncertainty_first_ps, domino_uncertainty_second_ps;
+  uint32_t domino_clock_devices = 2, domino_pair_area_pct = 100;
+  bool domino_fall_gates = false;
 };
 
 bool read_options(const Eprp_var& var, Options& options) {
@@ -85,25 +85,25 @@ bool read_options(const Eprp_var& var, Options& options) {
       livehd::diag::err("pass.usyn", "obsolete-option", "syntax")
           .msg("pass.usyn.{} belongs to the replaced whole-region cover", key)
           .hint(
-              "use logical_inputs, stack, branches, cut_inputs and clock_phases; tmap=none|abc|native selects optional mapping; use "
+              "use logical_inputs, stack, branches, cut_inputs and clock_phases; tmap=none|abc|native selects optional mapping; "
+              "use "
               "pass.abc for ABC synthesis")
           .emit();
       return false;
     }
   }
-  const auto read
-      = [&](std::string_view key, const char* fallback, auto& value) { return parse(var.get_stage(key, fallback), value); };
+  const auto read = [&](std::string_view key, const char* fallback, auto& value) { return parse(var.get_stage(key, fallback), value); };
   const auto flag = [&](std::string_view key, bool& value, const char* fallback = "true") {
     const auto text = var.get_stage(key, fallback);
-    value           = text == "true" || text == "1" || text == "on";
+    value = text == "true" || text == "1" || text == "on";
     return value || text == "false" || text == "0" || text == "off";
   };
-  auto&      logical            = options.design.logical;
-  auto&      endpoint           = logical.endpoint;
-  auto&      residual           = logical.residual;
-  const auto adder_text         = var.get_stage("adder", "auto");
+  auto& logical = options.design.logical;
+  auto& endpoint = logical.endpoint;
+  auto& residual = logical.residual;
+  const auto adder_text = var.get_stage("adder", "auto");
   options.design.auto_sum_adder = adder_text == "auto";
-  const auto adder              = livehd::synth::arith::parse_adder_kind(options.design.auto_sum_adder ? "rca" : adder_text);
+  const auto adder = livehd::synth::arith::parse_adder_kind(options.design.auto_sum_adder ? "rca" : adder_text);
   if (!adder) {
     livehd::diag::err("pass.usyn", "invalid-options", "syntax")
         .msg("invalid native USYN adder '{}'", adder_text)
@@ -118,9 +118,9 @@ bool read_options(const Eprp_var& var, Options& options) {
         .emit();
     return false;
   }
-  options.design.adder       = *adder;
+  options.design.adder = *adder;
   const auto multiplier_text = var.get_stage("multiplier", "auto");
-  const auto multiplier      = livehd::synth::arith::parse_mult_kind(multiplier_text == "auto" ? "tdm" : multiplier_text);
+  const auto multiplier = livehd::synth::arith::parse_mult_kind(multiplier_text == "auto" ? "tdm" : multiplier_text);
   if (!multiplier) {
     livehd::diag::err("pass.usyn", "invalid-options", "syntax")
         .msg("invalid native USYN multiplier '{}'", multiplier_text)
@@ -128,9 +128,9 @@ bool read_options(const Eprp_var& var, Options& options) {
         .emit();
     return false;
   }
-  options.design.multiplier      = *multiplier;
+  options.design.multiplier = *multiplier;
   options.design.auto_multiplier = multiplier_text == "auto";
-  const auto barrel              = var.get_stage("barrel", "auto");
+  const auto barrel = var.get_stage("barrel", "auto");
   if (barrel != "auto" && barrel != "log" && barrel != "reverse") {
     livehd::diag::err("pass.usyn", "invalid-options", "syntax").msg("barrel must be auto|log|reverse").emit();
     return false;
@@ -143,9 +143,8 @@ bool read_options(const Eprp_var& var, Options& options) {
     options.design.region_opts = std::move(*parsed);
   }
   options.design.reverse_barrel = barrel == "reverse";
-  options.design.auto_barrel    = barrel == "auto";
-  if (!var.get_stage("block_size", "").empty()
-      && (!parse(var.get_stage("block_size", ""), options.design.adder_block) || options.design.adder_block < 0)) {
+  options.design.auto_barrel = barrel == "auto";
+  if (!var.get_stage("block_size", "").empty() && (!parse(var.get_stage("block_size", ""), options.design.adder_block) || options.design.adder_block < 0)) {
     return false;
   }
   const auto mux_lowering = var.get_stage("mux_lowering", "decode");
@@ -157,9 +156,9 @@ bool read_options(const Eprp_var& var, Options& options) {
     return false;
   }
   options.design.mux_tree = mux_lowering == "tree";
-  options.tmap            = var.get_stage("tmap", "abc");
+  options.tmap = var.get_stage("tmap", "abc");
   options.mapping.library = var.get_stage("library", "");
-  const auto target       = var.get_stage("target", "cmos");
+  const auto target = var.get_stage("target", "cmos");
   if (target != "cmos") {
     livehd::diag::err("pass.usyn", "unsupported-target", "unsupported")
         .msg("USYN currently emits target=cmos; physical DominoLatch emission is not implemented")
@@ -174,37 +173,30 @@ bool read_options(const Eprp_var& var, Options& options) {
                            : flatten == "true" ? livehd::partition::Flatten_mode::on
                                                : livehd::partition::Flatten_mode::off;
   if ((options.tmap != "none" && options.tmap != "abc" && options.tmap != "native") || !read("logical_inputs", "8", endpoint.gates.logical_inputs)
-      || !read("stack", "4", endpoint.gates.stack) || !read("branches", "10", endpoint.gates.branches)
-      || !read("cut_inputs", "16", endpoint.window.inputs) || !read("window_nodes", "100000", endpoint.window.nodes)
-      || !read("clock_phases", "2", endpoint.clock_phases) || !read("boundaries", "32", endpoint.boundaries)
-      || !read("divisor_partitions", "32", endpoint.divisor_partitions) || !read("care_phases", "16", endpoint.care_phases)
-      || !read("local_divisors", "32", endpoint.local_divisors) || !read("local_candidates", "64", endpoint.local_candidates)
-      || !read("max_nodes", "8000000", logical.max_nodes) || logical.max_nodes == 0 || !read("work", "4000000000", options.work)
-      || options.work == 0 || !read("endpoint_work", "16000000", logical.endpoint_work) || logical.endpoint_work == 0
-      || !read("pair_candidates", "32", logical.pair_candidates) || logical.pair_candidates > 4096
+      || !read("stack", "4", endpoint.gates.stack) || !read("branches", "10", endpoint.gates.branches) || !read("cut_inputs", "16", endpoint.window.inputs)
+      || !read("window_nodes", "100000", endpoint.window.nodes) || !read("clock_phases", "2", endpoint.clock_phases)
+      || !read("boundaries", "32", endpoint.boundaries) || !read("divisor_partitions", "32", endpoint.divisor_partitions)
+      || !read("care_phases", "16", endpoint.care_phases) || !read("local_divisors", "32", endpoint.local_divisors)
+      || !read("local_candidates", "64", endpoint.local_candidates) || !read("max_nodes", "8000000", logical.max_nodes) || logical.max_nodes == 0
+      || !read("work", "4000000000", options.work) || options.work == 0 || !read("endpoint_work", "16000000", logical.endpoint_work)
+      || logical.endpoint_work == 0 || !read("pair_candidates", "32", logical.pair_candidates) || logical.pair_candidates > 4096
       || !read("pair_trials", "64", logical.pair_trials) || !logical.pair_trials || logical.pair_trials > 4096
-      || !read("pair_choices", "4", logical.pair_choices) || logical.pair_choices > 8
-      || !read("pair_inputs", "16", logical.pair_inputs) || logical.pair_inputs == 0 || logical.pair_inputs > 16
-      || !read("pair_work", "16000000", logical.pair_work) || logical.pair_work == 0
+      || !read("pair_choices", "4", logical.pair_choices) || logical.pair_choices > 8 || !read("pair_inputs", "16", logical.pair_inputs)
+      || logical.pair_inputs == 0 || logical.pair_inputs > 16 || !read("pair_work", "16000000", logical.pair_work) || logical.pair_work == 0
       || !read("static_and", "2", endpoint.cost.static_and) || !read("static_xor", "4", endpoint.cost.static_xor)
       || !read("static_not", "1", endpoint.cost.static_not) || !read("residual_inputs", "8", residual.resub_inputs)
       || !read("residual_divisors", "32", residual.divisors) || !read("residual_inserted", "2", residual.inserted)
       || !read("rewrite_cuts", "8", residual.rewrite_cuts) || !read("residual_depth_slack", "0", residual.depth_slack)
       || !read("balance_dup_limit", "0", residual.balance_dup_limit) || !read("sweep_inputs", "16", residual.sweep_inputs)
-      || !read("sweep_table_words", "1048576", residual.sweep_table_words)
-      || !read("p1_sweep_inputs", "6", residual.p1_sweep_inputs)
-      || !read("mux_balance_min_arms", "3", residual.mux_balance_min_arms)
-      || !read("mux_balance_area_pct", "25", residual.mux_balance_area_pct)
-      || !read("tmap_sharing_fanout", "16", options.mapping.sharing_fanout) || !read("tmap_trials", "2", options.tmap_trials)
-      || !options.tmap_trials || options.tmap_trials > 2
-      || (options.mapping.sharing_fanout && (options.mapping.sharing_fanout < 2 || options.mapping.sharing_fanout > 4096))
-      || !read("delay", "0", options.mapping.delay_ps)
-      || !std::isfinite(options.mapping.delay_ps) || options.mapping.delay_ps < 0 || !flag("residual", logical.optimize_residual)
-      || !flag("p1", logical.pre_optimize, "false") || !flag("sop_tree", options.design.sop_tree, "false")
+      || !read("sweep_table_words", "1048576", residual.sweep_table_words) || !read("p1_sweep_inputs", "6", residual.p1_sweep_inputs)
+      || !read("mux_balance_min_arms", "3", residual.mux_balance_min_arms) || !read("mux_balance_area_pct", "25", residual.mux_balance_area_pct)
+      || !read("tmap_sharing_fanout", "16", options.mapping.sharing_fanout) || !read("tmap_trials", "2", options.tmap_trials) || !options.tmap_trials
+      || options.tmap_trials > 2 || (options.mapping.sharing_fanout && (options.mapping.sharing_fanout < 2 || options.mapping.sharing_fanout > 4096))
+      || !read("delay", "0", options.mapping.delay_ps) || !std::isfinite(options.mapping.delay_ps) || options.mapping.delay_ps < 0
+      || !flag("residual", logical.optimize_residual) || !flag("p1", logical.pre_optimize, "false") || !flag("sop_tree", options.design.sop_tree, "false")
       || !flag("multi_rep", options.design.multi_rep, "false") || !flag("cmos_cleanup", options.design.cmos_cleanup, "true")
-      || !flag("npn4", residual.npn4, "true") || !flag("sweep", residual.sweep, "false")
-      || !flag("balance", residual.balance, "false") || !flag("mux_balance", residual.mux_balance, "true")
-      || !flag("feedback", logical.feedback) || !flag("fast_accept", endpoint.fast_accept)
+      || !flag("npn4", residual.npn4, "true") || !flag("sweep", residual.sweep, "false") || !flag("balance", residual.balance, "false")
+      || !flag("mux_balance", residual.mux_balance, "true") || !flag("feedback", logical.feedback) || !flag("fast_accept", endpoint.fast_accept)
       || !flag("eq_balance", options.design.eq_balance, "false") || !livehd::usyn::valid_endpoint_options(endpoint)
       || !livehd::usyn::valid_residual_options(residual)) {
     return false;
@@ -213,12 +205,9 @@ bool read_options(const Eprp_var& var, Options& options) {
   // ranges: buffering, gate sizing to the delay budget, the boundary
   // environment/re-size and the mapping-only slack-to-area re-map. No silent
   // fallback: a mistyped value would quietly move every mapped netlist.
-  auto&      mapping        = options.mapping;
+  auto& mapping = options.mapping;
   const auto invalid_option = [&](std::string_view key, std::string_view hint) {
-    livehd::diag::err("pass.usyn", "invalid-options", "syntax")
-        .msg("invalid pass.usyn.{} '{}'", key, var.get_stage(key, ""))
-        .hint(hint)
-        .emit();
+    livehd::diag::err("pass.usyn", "invalid-options", "syntax").msg("invalid pass.usyn.{} '{}'", key, var.get_stage(key, "")).hint(hint).emit();
     return false;
   };
   if (!read("max_fanout", "16", mapping.max_fanout)) {
@@ -272,13 +261,12 @@ bool read_options(const Eprp_var& var, Options& options) {
     return invalid_option("memory_max_bits", "a non-negative integer; 0 = no limit");
   }
   mapping.boundary_drive = std::string(var.get_stage("boundary_drive", ""));
-  mapping.reg_margin     = std::string(var.get_stage("reg_margin", "auto"));
-  if (double margin = 0;
-      mapping.reg_margin != "auto" && (!parse(mapping.reg_margin, margin) || !std::isfinite(margin) || margin < 0)) {
+  mapping.reg_margin = std::string(var.get_stage("reg_margin", "auto"));
+  if (double margin = 0; mapping.reg_margin != "auto" && (!parse(mapping.reg_margin, margin) || !std::isfinite(margin) || margin < 0)) {
     return invalid_option("reg_margin", "`auto` (the mapped DFF's clk->Q + setup) or a non-negative number of ps");
   }
   options.design.max_source_nodes = logical.max_nodes;
-  options.design.specialize       = std::string(var.get_stage("specialize", "true")) != "false";
+  options.design.specialize = std::string(var.get_stage("specialize", "true")) != "false";
   for (const auto& [switch_name, switch_value] : {
            std::pair{    "state_sweep",     &options.design.state_sweep},
            std::pair{"merge_registers", &options.design.merge_registers},
@@ -307,7 +295,7 @@ bool read_options(const Eprp_var& var, Options& options) {
     }
     options.design.unroll_carry = text == "true";
   }
-  options.design.cost_policy   = std::string(var.get_stage("cost_mode", "proxy"));
+  options.design.cost_policy = std::string(var.get_stage("cost_mode", "proxy"));
   // EXPERIMENT: literal-network statistics, one JSON line per region (literal_stats.hpp).
   options.design.literal_stats = std::string(var.get_stage("literal_stats", ""));
   {
@@ -324,17 +312,16 @@ bool read_options(const Eprp_var& var, Options& options) {
     return invalid_option("cost_mode", "proxy|cells|area; cells/area need a Liberty and imply multi_rep");
   }
   if (options.design.cost_policy != "proxy") {
-    options.design.multi_rep      = true;
+    options.design.multi_rep = true;
     options.design.gate_objective = options.design.cost_policy == "cells";
   }
   options.design.cache.directory = std::string(var.get_stage("cache_dir", ""));
   if (!options.design.cache.directory.empty()) {
     options.mapping.cache_directory = (options.design.cache.directory / "tmap").string();
   }
-  options.design.cache.context = std::string("unroll-")
-                                 + (options.design.unroll_carry ? "1" : "0");
-  endpoint.cost_nodes          = logical.max_nodes;
-  residual.max_nodes           = logical.max_nodes;
+  options.design.cache.context = std::string("unroll-") + (options.design.unroll_carry ? "1" : "0");
+  endpoint.cost_nodes = logical.max_nodes;
+  residual.max_nodes = logical.max_nodes;
 
   options.physical = std::string(var.get_stage("physical", "none"));
   if (options.physical != "none" && options.physical != "domino_provisional") {
@@ -344,8 +331,7 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (select != "area" && select != "all") {
     return invalid_option("domino_select", "area (convert when the domino estimate is smaller) or all");
   }
-  options.domino.policy
-      = select == "all" ? livehd::domplace::Select_options::Policy::all : livehd::domplace::Select_options::Policy::area;
+  options.domino.policy = select == "all" ? livehd::domplace::Select_options::Policy::all : livehd::domplace::Select_options::Policy::area;
   if (!flag("domino_identity", options.domino.identity, "false")) {
     return invalid_option("domino_identity", "true|false");
   }
@@ -353,10 +339,10 @@ bool read_options(const Eprp_var& var, Options& options) {
     return invalid_option("domino_fall_gates", "true|false");
   }
   options.domino.functions = endpoint.functions;
-  options.domino.clock     = std::string(var.get_stage("domino_clock", ""));
-  options.domino_inverter  = std::string(var.get_stage("domino_inverter", ""));
-  options.domino_register  = std::string(var.get_stage("domino_register", ""));
-  options.lef              = std::string(var.get_stage("lef", ""));
+  options.domino.clock = std::string(var.get_stage("domino_clock", ""));
+  options.domino_inverter = std::string(var.get_stage("domino_inverter", ""));
+  options.domino_register = std::string(var.get_stage("domino_register", ""));
+  options.lef = std::string(var.get_stage("lef", ""));
   if (!read("domino_aux", "4", options.domino_aux) || options.domino_aux > 64) {
     return invalid_option("domino_aux", "0..64 domino-only devices outside the register");
   }
@@ -366,8 +352,7 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!read("domino_clock_devices", "2", options.domino_clock_devices) || options.domino_clock_devices > 16) {
     return invalid_option("domino_clock_devices", "0..16 clocked domino devices (precharge, foot) on CLK");
   }
-  if (!read("domino_pair_area_pct", "100", options.domino_pair_area_pct) || options.domino_pair_area_pct < 25
-      || options.domino_pair_area_pct > 400) {
+  if (!read("domino_pair_area_pct", "100", options.domino_pair_area_pct) || options.domino_pair_area_pct < 25 || options.domino_pair_area_pct > 400) {
     return invalid_option("domino_pair_area_pct", "25..400 percent of the x * A_NOT pull-down term");
   }
   if (!read("domino_area_margin_pct", "0", options.domino.area_margin_pct) || options.domino.area_margin_pct > 1000) {
@@ -380,7 +365,7 @@ bool read_options(const Eprp_var& var, Options& options) {
            std::pair{"domino_precharge_margin_fo4", &options.domino_precharge_margin_fo4}
   }) {
     const auto text = var.get_stage(key, "");
-    double     fo4  = 0;
+    double fo4 = 0;
     if (!text.empty() && (!parse(text, fo4) || !std::isfinite(fo4) || fo4 <= 0)) {
       return invalid_option(key, "a positive multiple of the reference inverter's FO4 delay");
     }
@@ -393,7 +378,7 @@ bool read_options(const Eprp_var& var, Options& options) {
            std::pair{"domino_uncertainty_second_ps", &options.domino_uncertainty_second_ps}
   }) {
     const auto text = var.get_stage(key, "");
-    double     ps   = 0;
+    double ps = 0;
     if (!text.empty() && (!parse(text, ps) || !std::isfinite(ps) || ps < 0)) {
       return invalid_option(key, "a non-negative stage uncertainty in ps");
     }
@@ -401,7 +386,7 @@ bool read_options(const Eprp_var& var, Options& options) {
       *value = ps;
     }
   }
-  options.row_access       = std::string(var.get_stage("row_access", "default"));
+  options.row_access = std::string(var.get_stage("row_access", "default"));
   const auto profile_error = [&](std::string_view message, std::string_view hint) {
     livehd::diag::err("pass.usyn", "domino-profile", "syntax").msg("{}", message).hint(hint).emit();
     return false;
@@ -409,7 +394,7 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (options.physical == "none") {
     // A domino option spelled at its listed default (as `lhd options` prints
     // it) configures nothing; any other value needs the profile.
-    const Options                           defaults;
+    const Options defaults;
     const std::pair<std::string_view, bool> moved[] = {
         {               "domino_select",                   options.domino.policy != defaults.domino.policy},
         {             "domino_identity",               options.domino.identity != defaults.domino.identity},
@@ -443,8 +428,7 @@ bool read_options(const Eprp_var& var, Options& options) {
                          "the provisional profile has one domino evaluation phase per stage");
   }
   if (endpoint.gates.stack > 4) {
-    return profile_error("pass.usyn.physical=domino_provisional caps pass.usyn.stack at 4 devices",
-                         "use stack=1..4; excess logic stays in upstream CMOS");
+    return profile_error("pass.usyn.physical=domino_provisional caps pass.usyn.stack at 4 devices", "use stack=1..4; excess logic stays in upstream CMOS");
   }
   if (!options.design.literal_stats.empty() || options.design.literal_extract) {
     return profile_error("pass.usyn.literal_stats and literal_extract are not supported with physical=domino_provisional",
@@ -469,8 +453,8 @@ using livehd::usyn::hex_digest;
 
 // SHA-256 of a file's bytes; nullopt when it cannot be read.
 std::optional<std::string> file_digest(const std::string& path) {
-  std::ifstream           file(path, std::ios::binary);
-  llvm::SHA256            hash;
+  std::ifstream file(path, std::ios::binary);
+  llvm::SHA256 hash;
   std::array<char, 65536> bytes;
   while (file) {
     file.read(bytes.data(), bytes.size());
@@ -483,7 +467,7 @@ std::optional<std::string> file_digest(const std::string& path) {
 }
 
 void write_file(const std::filesystem::path& path, const std::string& contents) {
-  const auto    temporary = std::filesystem::path(path.string() + ".tmp");
+  const auto temporary = std::filesystem::path(path.string() + ".tmp");
   std::ofstream file(temporary);
   file << contents << '\n';
   file.close();
@@ -534,13 +518,11 @@ std::string shared_budget_suffix() {
 [[noreturn]] void fail_out_of_memory() {
   const uint64_t budget = livehd::cost::configured_budget_bytes();
   livehd::diag::err("pass.usyn", "memory-exhausted", "unsupported")
-      .msg("{}: pass.usyn ran out of memory (an allocation failed) under {}",
-           livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory),
+      .msg("{}: pass.usyn ran out of memory (an allocation failed) under {}", livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory),
            budget == 0 ? std::string{"the host's memory (no process memory budget could be computed)"}
                        : std::format("the process RAM ceiling of {} MiB (lhd.ram_max_mb, auto = 80% of physical RAM; "
                                      "also the RLIMIT_AS backstop){}",
-                                     budget >> 20,
-                                     shared_budget_suffix()))
+                                     budget >> 20, shared_budget_suffix()))
       .hint("color into smaller regions and synthesize those, or synthesize on a host with more memory")
       .fatal();
 }
@@ -590,9 +572,7 @@ void Pass_usyn::setup() {
                        "domino_provisional reference register (empty: the register-mapping pick); its drive ladder gives "
                        "the variants",
                        "");
-  m.add_label_optional("domino_aux",
-                       "domino_provisional domino-only devices outside the register (precharge, keeper, foot), 0..64",
-                       "4");
+  m.add_label_optional("domino_aux", "domino_provisional domino-only devices outside the register (precharge, keeper, foot), 0..64", "4");
   m.add_label_optional("domino_variants", "domino_provisional drive variants from the register ladder, 1..3", "3");
   m.add_label_optional("domino_eval_fo4",
                        "domino_provisional evaluate delay of every master in FO4 of the reference inverter (unset: the "
@@ -606,8 +586,7 @@ void Pass_usyn::setup() {
                        "domino_provisional rail setup before evaluate in FO4 of the reference inverter (unset: the estimate, "
                        "0.5 FO4)",
                        "");
-  m.add_label_optional("domino_precharge_margin_fo4",
-                       "domino_provisional precharge margin in FO4 of the reference inverter (unset: the estimate, 0.5 FO4)",
+  m.add_label_optional("domino_precharge_margin_fo4", "domino_provisional precharge margin in FO4 of the reference inverter (unset: the estimate, 0.5 FO4)",
                        "");
   m.add_label_optional("domino_uncertainty_first_ps",
                        "domino_provisional clock uncertainty at the T/2 rail capture in ps; replaces the clock uncertainty "
@@ -630,11 +609,10 @@ void Pass_usyn::setup() {
                        "the CMOS+DFF estimate, 0..1000 (0: equal areas convert as domino-tie, U25)",
                        "0");
   m.add_label_optional("lef", "INTERNAL technology and cell LEFs from synth.lef; required by physical=domino_provisional", "");
-  m.add_label_optional(
-      "row_access",
-      "INTERNAL odd/even placement-row access convention from positional livehd.physical.row_access metadata: default (the "
-      "stand-in) or serialized convention",
-      "default");
+  m.add_label_optional("row_access",
+                       "INTERNAL odd/even placement-row access convention from positional livehd.physical.row_access metadata: default (the "
+                       "stand-in) or serialized convention",
+                       "default");
   m.add_label_optional("unroll_carry",
                        "true|false: expand carry-dependent compact loops per ordinal before synthesis (default true, as "
                        "pass.abc). False maps one generic body and stitches the carry afterwards: the body keeps its "
@@ -663,10 +641,7 @@ void Pass_usyn::setup() {
                        "true|false: flatten the private copy and fold state that is constant across instance boundaries "
                        "(default false; the synth.flat_sweep spelling)",
                        "false");
-  m.add_label_optional(
-      "adder",
-      "Native arithmetic: auto (Brent-Kung wide sums, comparisons and multiplier carry), rca, cska, cla, prefix or brent",
-      "auto");
+  m.add_label_optional("adder", "Native arithmetic: auto (Brent-Kung wide sums, comparisons and multiplier carry), rca, cska, cla, prefix or brent", "auto");
   m.add_label_optional("tune_profile", "INTERNAL: synth.tune.profile", "auto");
   m.add_label_optional("tune_validate", "INTERNAL: synth.tune.validate", "structural");
   m.add_label_optional("tune_metadata", "INTERNAL class-tagged metadata", "[]");
@@ -684,9 +659,7 @@ void Pass_usyn::setup() {
                        "Native partial-product summation: auto (tdm by default; explored under synth.tune.profile=on), csa "
                        "(carry-save), tree, array or tdm (three-greedy column compression)",
                        "auto");
-  m.add_label_optional("mux_lowering",
-                       "Indexed mux lowering: decode or experimental tree; predicates retain nonzero semantics",
-                       "decode");
+  m.add_label_optional("mux_lowering", "Indexed mux lowering: decode or experimental tree; predicates retain nonzero semantics", "decode");
   m.add_label_optional("eq_balance", "Experimental balanced equality reduction; false retains shared prefix lowering", "false");
   m.add_label_optional("logical_inputs", "Maximum logical inputs of one selected gate, counting Q/!Q once (1..16)", "8");
   m.add_label_optional("stack", "Maximum series stack of a selected gate", "4");
@@ -699,9 +672,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("care_phases", "Input-phase trials for divisor care completions (0 disables, up to 64)", "16");
   m.add_label_optional("local_divisors", "Existing divisors retained for local endpoint search (1..256)", "32");
   m.add_label_optional("local_candidates", "Witness-guided divisor-set trials per endpoint (0 disables, up to 4096)", "64");
-  m.add_label_optional("fast_accept",
-                       "Stop after a competitive full-cone result; false continues bounded improvement search",
-                       "true");
+  m.add_label_optional("fast_accept", "Stop after a competitive full-cone result; false continues bounded improvement search", "true");
   m.add_label_optional("max_nodes", "Source-definition and per-region logical/emission node admission limit", "8000000");
   m.add_label_optional("work",
                        "Deterministic work limit: the structural allowance (preparation, partitioning, translation, "
@@ -711,18 +682,14 @@ void Pass_usyn::setup() {
   m.add_label_optional("endpoint_work", "Maximum search work per endpoint", "16000000");
   m.add_label_optional("pair_candidates", "Shared endpoint pairs retained per sharing snapshot (0 disables, up to 4096)", "32");
   m.add_label_optional("pair_trials", "Maximum pair trials including affected revisits and admission failures (1..4096)", "64");
-  m.add_label_optional("pair_choices",
-                       "Pair alternatives per endpoint and alternate code trials per partition (0 disables, up to 8)",
-                       "4");
+  m.add_label_optional("pair_choices", "Pair alternatives per endpoint and alternate code trials per partition (0 disables, up to 8)", "4");
   m.add_label_optional("pair_inputs", "Maximum joint independent support for a pair trial (1..16)", "16");
   m.add_label_optional("pair_work", "Maximum work for coordinated pair reselection per region", "16000000");
   m.add_label_optional("static_and", "Positive static AND cost proxy", "2");
   m.add_label_optional("static_xor", "Positive static XOR cost proxy", "4");
   m.add_label_optional("static_not", "Positive static inverter cost proxy", "1");
   m.add_label_optional("rewrite_cuts", "Maximum priority cuts per NPN4 root (1..32)", "8");
-  m.add_label_optional("tmap_sharing_fanout",
-                       "Complete shared-cone mapping boundary; default 16, 0 disables, otherwise 2..4096",
-                       "16");
+  m.add_label_optional("tmap_sharing_fanout", "Complete shared-cone mapping boundary; default 16, 0 disables, otherwise 2..4096", "16");
   m.add_label_optional("p1", "Bounded light native cleanup before unate endpoint selection", "false");
   m.add_label_optional("sop_tree", "Experimental symbolic SOP/mux alternative; implies final CMOS cleanup", "false");
   m.add_label_optional("literal_extract",
@@ -733,20 +700,14 @@ void Pass_usyn::setup() {
                        "EXPERIMENT: write per-region literal-network (mux-controlled DOMINO input) statistics as JSON lines "
                        "to this file; empty disables. Selection and output are unchanged",
                        "");
-  m.add_label_optional("multi_rep",
-                       "Experimental bounded SOP/BDD/XAG choices and sharing-aware selection; implies CMOS cleanup",
-                       "false");
-  m.add_label_optional("cost_mode",
-                       "Native choice ranking: proxy, cells or area; cells/area require Liberty and imply multi_rep",
-                       "proxy");
+  m.add_label_optional("multi_rep", "Experimental bounded SOP/BDD/XAG choices and sharing-aware selection; implies CMOS cleanup", "false");
+  m.add_label_optional("cost_mode", "Native choice ranking: proxy, cells or area; cells/area require Liberty and imply multi_rep", "proxy");
   m.add_label_optional("cmos_cleanup", "Optimize a private final behavioral CMOS expansion", "true");
   m.add_label_optional("npn4", "Complete native NPN4 rewrite templates", "true");
   m.add_label_optional("sweep", "Exact functional sweep on at most sweep_inputs boundary inputs", "false");
   m.add_label_optional("sweep_inputs", "Exact-sweep support width in boundary inputs (1..16)", "16");
   m.add_label_optional("p1_sweep_inputs", "Exact-sweep width of the light P1 pass before unate selection (1..16)", "6");
-  m.add_label_optional("sweep_table_words",
-                       "Exact-sweep truth-table budget in 64-bit words (>= 2); functions past it stay structural",
-                       "1048576");
+  m.add_label_optional("sweep_table_words", "Exact-sweep truth-table budget in 64-bit words (>= 2); functions past it stay structural", "1048576");
   m.add_label_optional("mux_balance",
                        "Rebuild priority-mux chains as order-preserving logarithmic trees when the critical depth drops "
                        "and the estimated cost grows by at most mux_balance_area_pct",
@@ -754,9 +715,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("mux_balance_min_arms", "Shortest priority-mux chain mux_balance rebuilds (2..256)", "3");
   m.add_label_optional("mux_balance_area_pct", "Largest estimated-cost growth mux_balance accepts, in percent (0..1000)", "25");
   m.add_label_optional("balance", "Bounded area-neutral native AND/XOR balancing", "false");
-  m.add_label_optional("balance_dup_limit",
-                       "Shared critical-edge crossings in balance (0..1024); full area/depth guard remains",
-                       "0");
+  m.add_label_optional("balance_dup_limit", "Shared critical-edge crossings in balance (0..1024); full area/depth guard remains", "0");
   m.add_label_optional("residual", "Run one native residual cleanup/rewrite/resubstitution round", "true");
   m.add_label_optional("feedback", "Reconsider affected endpoints once after residual optimization", "true");
   m.add_label_optional("residual_inputs", "Maximum independent inputs of a residual resubstitution window", "8");
@@ -770,9 +729,7 @@ void Pass_usyn::setup() {
                        "0");
   // Physical-only tmap knobs: the same meanings and defaults as pass.abc's.
   // They size and buffer mapped cells; none restructures the native network.
-  m.add_label_optional("max_fanout",
-                       "tmap fanout cap: `buffer -N <n>` plus down-sizing to the budget after mapping (0 disables)",
-                       "16");
+  m.add_label_optional("max_fanout", "tmap fanout cap: `buffer -N <n>` plus down-sizing to the budget after mapping (0 disables)", "16");
   m.add_label_optional("tmap_pre",
                        "`;`-separated ABC GIA commands run on the logic handed to the mapper just before `&nf` (default: "
                        "structural choices, so `&nf` can pick among equivalent structures). Empty maps the network as is. "
@@ -791,9 +748,7 @@ void Pass_usyn::setup() {
                        "size every tmap region against its partition environment, then re-size each in place against the "
                        "exact stitched loads/drivers (exact re-size needs delay and an NLDM Liberty)",
                        "false");
-  m.add_label_optional("boundary_buffer",
-                       "tree every tmap region input's fanout past max_fanout by declaring boundary_drive as its driver",
-                       "true");
+  m.add_label_optional("boundary_buffer", "tree every tmap region input's fanout past max_fanout by declaring boundary_drive as its driver", "true");
   m.add_label_optional("memory",
                        "false|true|auto: how the mapping step realizes a native memory. false keeps it a native block; true "
                        "lowers it to registers and decode and maps those (synth.memory=flops); auto lowers only storage within "
@@ -856,7 +811,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       livehd::graph_util::require_sized_design(*graph, "pass.usyn");
     }
   }
-  namespace fs   = std::filesystem;
+  namespace fs = std::filesystem;
   namespace usyn = livehd::usyn;
   Options options;
   if (!read_options(var, options)) {
@@ -875,19 +830,15 @@ void Pass_usyn::synthesize(Eprp_var& var) {
         .emit();
     return;
   }
-  options.design.tune_profile  = std::string(var.get_stage("tune_profile", "auto"));
+  options.design.tune_profile = std::string(var.get_stage("tune_profile", "auto"));
   options.design.tune_validate = std::string(var.get_stage("tune_validate", "structural"));
   options.design.tune_attempts = static_cast<uint32_t>(std::stoul(std::string(var.get_stage("tune_attempts", "24"))));
   options.design.tune_patience = static_cast<uint32_t>(std::stoul(std::string(var.get_stage("tune_patience", "3"))));
-  options.design.tune_store    = std::make_shared<livehd::synth::Tune_store>(std::string(var.get_stage("tune_dir", "")),
-                                                                             std::string(var.get_stage("tune_file", "")),
-                                                                             std::string(var.get_stage("tune_export", "")),
-                                                                             var.get_stage("tune_persist", "true") != "false",
-                                                                             options.design.tune_profile != "off",
-                                                                             options.design.tune_validate,
-                                                                             std::string(var.get_stage("tune_metadata", "[]")),
-                                                                             std::string(var.get_stage("tune_design", "")));
-  const auto                   requested_top = var.get("top", "");
+  options.design.tune_store = std::make_shared<livehd::synth::Tune_store>(
+      std::string(var.get_stage("tune_dir", "")), std::string(var.get_stage("tune_file", "")), std::string(var.get_stage("tune_export", "")),
+      var.get_stage("tune_persist", "true") != "false", options.design.tune_profile != "off", options.design.tune_validate,
+      std::string(var.get_stage("tune_metadata", "[]")), std::string(var.get_stage("tune_design", "")));
+  const auto requested_top = var.get("top", "");
   std::shared_ptr<hhds::Graph> top;
   for (const auto& graph : var.graphs) {
     if (graph && (requested_top.empty() || graph->get_name() == requested_top)) {
@@ -903,7 +854,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   // other name would quietly retain every register as clock-domain.
   if (options.physical == "domino_provisional") {
     const std::string_view clock = options.domino.clock;
-    const std::string      port{clock.substr(0, clock.find('['))};
+    const std::string port{clock.substr(0, clock.find('['))};
     if (!top->get_io() || !top->get_io()->has_input(port)) {
       livehd::diag::err("pass.usyn", "domino-profile", "syntax")
           .msg("pass.usyn.domino_clock={} names no input of the design top {}", clock, top->get_name())
@@ -931,7 +882,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     options.mapping.sharing_fanout = 0;
   }
   const auto output = std::string{var.get("out", "")};
-  auto       base   = std::string{var.get("qor", "")};
+  auto base = std::string{var.get("qor", "")};
   struct Scratch {
     fs::path path;
     ~Scratch() {
@@ -950,7 +901,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
         livehd::diag::err("pass.usyn", "scratch-create", "io").msg("cannot create report scratch directory").fatal();
       }
       scratch.path = pattern;
-      base         = (scratch.path / "qor.json").string();
+      base = (scratch.path / "qor.json").string();
     }
   }
   fs::create_directories(fs::absolute(base).parent_path());
@@ -958,23 +909,23 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   // published, so a failed invocation leaves the previous report's
   // provenance matching that report.
   const auto provenance_path = fs::path(base + ".provenance");
-  Scratch    provenance_staging;
+  Scratch provenance_staging;
   provenance_staging.path = fs::path(base + ".provenance.tmp");
   {
     std::error_code ec;
     fs::remove_all(provenance_staging.path, ec);
   }
-  const auto provenance = usyn::archive_provenance(provenance_staging.path,
-                                                   var.get("invocation_context", ""),
-                                                   std::to_string(livehd::fold_salt_mix(usyn::kUsynSrcSalt)));
-  const auto start      = std::chrono::steady_clock::now();
+  const auto provenance
+      = usyn::archive_provenance(provenance_staging.path, var.get("invocation_context", ""), std::to_string(livehd::fold_salt_mix(usyn::kUsynSrcSalt)));
+  const auto start = std::chrono::steady_clock::now();
   const auto elapsed = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
   usyn::Resource_budget resources;
-  resources.entry_bytes         = livehd::cost::process_footprint_bytes();
+  resources.entry_bytes = livehd::cost::process_footprint_bytes();
   resources.process_limit_bytes = livehd::cost::configured_budget_bytes();
   usyn::Budget work{options.work};
-  work.admission             = [&] {
-    resources.process_limit_bytes = livehd::cost::configured_budget_bytes();  // the fixed per-process ceiling (lhd.ram_max_mb; host-wide only under lhd.ram_host_share)
+  work.admission = [&] {
+    resources.process_limit_bytes = livehd::cost::configured_budget_bytes();  // the fixed per-process ceiling (lhd.ram_max_mb;
+                                                                              // host-wide only under lhd.ram_host_share)
     return resources.admit(elapsed(), livehd::cost::process_footprint_bytes());
   };
   // One Liberty content snapshot prices native cells. cost_mode ranks logical
@@ -985,16 +936,14 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       livehd::diag::err("pass.usyn", "native-cost-library", "io").msg("native cell costs require a readable Liberty file").emit();
       return std::nullopt;
     }
-    llvm::SHA256            hash;
-    std::string             library_contents;
+    llvm::SHA256 hash;
+    std::string library_contents;
     std::array<char, 65536> buffer;
     while (library) {
       library.read(buffer.data(), buffer.size());
       const auto length = static_cast<size_t>(library.gcount());
       if (length > 64 * 1024 * 1024 - library_contents.size()) {
-        livehd::diag::err("pass.usyn", "native-cost-library-limit", "unsupported")
-            .msg("Liberty content snapshot exceeds 64 MiB")
-            .emit();
+        livehd::diag::err("pass.usyn", "native-cost-library-limit", "unsupported").msg("Liberty content snapshot exceeds 64 MiB").emit();
         return std::nullopt;
       }
       if (!budget.spend(length)) {
@@ -1008,35 +957,32 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       livehd::diag::err("pass.usyn", "native-cost-library", "io").msg("cannot read Liberty contents").emit();
       return std::nullopt;
     }
-    auto identity   = hex_digest(hash);
+    auto identity = hex_digest(hash);
     auto model_work = budget.slice(100000000, 1, 4096);
-    auto model      = usyn::read_native_cost_text_model(library_contents, model_work);
+    auto model = usyn::read_native_cost_text_model(library_contents, model_work);
     budget.absorb(model_work);
     if (!model) {
-      livehd::diag::err("pass.usyn", "native-cost-refused", "unsupported")
-          .msg("native legal-cell cost table unavailable or over budget")
-          .emit();
+      livehd::diag::err("pass.usyn", "native-cost-refused", "unsupported").msg("native legal-cell cost table unavailable or over budget").emit();
       return std::nullopt;
     }
     return std::pair{std::move(*model), std::move(identity)};
   };
   std::shared_ptr<const usyn::Native_cost_model> native_model;
   if (options.design.cost_policy != "proxy") {
-    const auto model_work_before   = work.consumed;
-    auto       read                = read_cost_model(work);
+    const auto model_work_before = work.consumed;
+    auto read = read_cost_model(work);
     options.design.cost_model_work = work.consumed - model_work_before;
     if (!read) {
       return;
     }
-    native_model                  = std::make_shared<const usyn::Native_cost_model>(std::move(read->first));
-    options.design.cost_model     = native_model;
-    options.design.cache.context += "/native-cost-v1/" + options.design.cost_policy + "/" + read->second + "/delay-"
-                                    + std::to_string(options.mapping.delay_ps);
+    native_model = std::make_shared<const usyn::Native_cost_model>(std::move(read->first));
+    options.design.cost_model = native_model;
+    options.design.cache.context += "/native-cost-v1/" + options.design.cost_policy + "/" + read->second + "/delay-" + std::to_string(options.mapping.delay_ps);
   }
   // The domino profile's setup has its own allowance (sharing process/time
   // admission), so the logical run and its work accounting are unchanged.
   std::shared_ptr<const livehd::domplace::Domino_reference> domino_reference;
-  livehd::domplace::Physical_report_inputs                  domino_report;
+  livehd::domplace::Physical_report_inputs domino_report;
   if (options.physical == "domino_provisional") {
     usyn::Budget physical_work{options.work};
     physical_work.admission = work.admission;
@@ -1048,12 +994,8 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       native_model = std::make_shared<const usyn::Native_cost_model>(std::move(read->first));
     }
     std::string why;
-    auto        reference = livehd::domplace::resolve_domino_reference(options.mapping.library,
-                                                                       options.domino_inverter,
-                                                                       options.domino_register,
-                                                                       options.domino_aux,
-                                                                       options.domino_variants,
-                                                                       &why);
+    auto reference = livehd::domplace::resolve_domino_reference(options.mapping.library, options.domino_inverter, options.domino_register, options.domino_aux,
+                                                                options.domino_variants, &why);
     if (!reference) {
       livehd::diag::err("pass.usyn", "domino-reference", "unsupported")
           .msg("domino_provisional reference cells: {}", why)
@@ -1070,22 +1012,18 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     }
     reference->pair_area_pct = options.domino_pair_area_pct;
     reference->clock_devices = options.domino_clock_devices;
-    domino_reference         = std::make_shared<const livehd::domplace::Domino_reference>(std::move(*reference));
-    domino_report            = {domino_reference.get(), &options.domino, cmos->name, cmos->area, physical_work.consumed};
-    options.design.physical  = [reference = domino_reference, model = native_model, select = options.domino, area = cmos->area](
-                                   const usyn::Stateful_region& region,
-                                   std::span<const std::string>
-                                       names,
-                                   std::span<const usyn::Physical_hint>
-                                                 gating,
-                                   usyn::Budget& budget) {
-      return livehd::domplace::select_physical(region, names, select, {reference.get(), model.get(), area}, budget, gating);
-    };
+    domino_reference = std::make_shared<const livehd::domplace::Domino_reference>(std::move(*reference));
+    domino_report = {domino_reference.get(), &options.domino, cmos->name, cmos->area, physical_work.consumed};
+    options.design.physical
+        = [reference = domino_reference, model = native_model, select = options.domino, area = cmos->area](
+              const usyn::Stateful_region& region, std::span<const std::string> names, std::span<const usyn::Physical_hint> gating, usyn::Budget& budget) {
+            return livehd::domplace::select_physical(region, names, select, {reference.get(), model.get(), area}, budget, gating);
+          };
     // U21: registers on recognized clock gates of the domain become enable
     // registers on the root clock (their gate stays for the CMOS ones).
     livehd::synth::Gated_fold_options fold;
     fold.domain_clock = options.domino.clock;
-    fold.fall_sample  = options.domino_fall_gates;
+    fold.fall_sample = options.domino_fall_gates;
     for (const auto& icg : livehd::liberty::scan_icg_cells(options.mapping.library)) {
       fold.icg_cells.push_back({icg.name, icg.clk_pin, icg.en_pin, icg.test_pin, icg.out_pin});
     }
@@ -1104,12 +1042,11 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   // cache hits or search consumption. Reserve publication work in the parent.
   // Source graphs stay immutable; selection/artifacts and mapped output move
   // together, so the winner's correspondence is authoritative.
-  const bool compare
-      = options.tmap != "none" && options.tmap_trials == 2 && (!options.design.logical.pre_optimize || !options.design.multi_rep);
-  const auto trial_cap   = compare ? (work.remaining - work.remaining / 16) / 2 : work.remaining;
-  auto       native_work = work.slice(trial_cap);
+  const bool compare = options.tmap != "none" && options.tmap_trials == 2 && (!options.design.logical.pre_optimize || !options.design.multi_rep);
+  const auto trial_cap = compare ? (work.remaining - work.remaining / 16) / 2 : work.remaining;
+  auto native_work = work.slice(trial_cap);
   if (!options.design.literal_stats.empty() && options.tmap != "none") {
-    options.design.literal_tmap          = std::make_shared<livehd::synth::Tmap_options>(options.mapping);
+    options.design.literal_tmap = std::make_shared<livehd::synth::Tmap_options>(options.mapping);
     options.design.literal_tmap_provider = options.tmap;
     options.design.literal_tmap->cache_directory.clear();  // the experiment's cones must not pollute the mapped cache
   }
@@ -1128,35 +1065,31 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     options.mapping.physical = options.record;
   }
   if (options.mapping.timing_window_percent) {
-    options.design.measured              = options.record;
+    options.design.measured = options.record;
     options.design.timing_window_percent = options.mapping.timing_window_percent;
   }
   auto selected = usyn::synthesize_cmos_design(top, options.design, native_work);
   work.absorb(native_work);
   if (!selected.design) {
     livehd::diag::err("pass.usyn", "synthesis-refused", "unsupported")
-        .msg("{}native synthesis failed: {}{}",
-             refusal_prefix(resources),
-             selected.reason,
-             resources.reason.empty() ? "" : "; " + resources.reason)
+        .msg("{}native synthesis failed: {}{}", refusal_prefix(resources), selected.reason, resources.reason.empty() ? "" : "; " + resources.reason)
         .emit();
     return;
   }
   std::unique_ptr<livehd::synth::Mapped_design> mapped;
-  std::vector<usyn::Mapping_trial>              trials;
+  std::vector<usyn::Mapping_trial> trials;
   if (options.tmap != "none") {
     const auto mapping_cache_root = options.mapping.cache_directory;
     // Keep the incumbent's published generation at the existing tmap root.
     // The alternative uses its own generation below choices, so it cannot
     // make a cold invocation look warm by reading the first trial's stores.
-    options.mapping.admission     = [&](std::string_view) { return work.admission(); };
-    auto result                   = livehd::synth::technology_map(options.tmap, selected.design->top, options.mapping);
+    options.mapping.admission = [&](std::string_view) { return work.admission(); };
+    auto result = livehd::synth::technology_map(options.tmap, selected.design->top, options.mapping);
     if (!result.design) {
       // A memory refusal from the mapping regions (the lhd.ram_max_mb ceiling) carries the formal tools' word for it.
       const bool memory = result.reason.find("does not fit in memory") != std::string::npos;
       livehd::diag::err("pass.usyn", "tmap-refused", "unsupported")
-          .msg("{}technology mapping failed: {}",
-               memory ? livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory) + ": " : std::string{},
+          .msg("{}technology mapping failed: {}", memory ? livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory) + ": " : std::string{},
                result.reason)
           .emit();
       return;
@@ -1164,14 +1097,8 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     mapped = std::move(result.design);
     if (compare) {
       const auto price_admission = [&] { return work.spend(1024); };
-      auto       first_cost      = livehd::synth::mapped_cost(*mapped, price_admission, domino_cell_area(*selected.design));
-      trials.push_back({options.design.logical.pre_optimize,
-                        options.design.multi_rep,
-                        true,
-                        trial_cap,
-                        native_work.consumed,
-                        elapsed(),
-                        first_cost,
+      auto first_cost = livehd::synth::mapped_cost(*mapped, price_admission, domino_cell_area(*selected.design));
+      trials.push_back({options.design.logical.pre_optimize, options.design.multi_rep, true, trial_cap, native_work.consumed, elapsed(), first_cost,
                         first_cost ? "" : "mapped cost unavailable; keep incumbent"});
       for (const auto& region : selected.design->regions) {
         trials.back().search_used += region.search.work + region.cmos_search.work;
@@ -1179,12 +1106,12 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       // Without the incumbent's mapped cost no alternative can be selected:
       // do not spend the second native share and a second technology map.
       if (first_cost) {
-        auto alternative_options                 = options.design;
+        auto alternative_options = options.design;
         alternative_options.logical.pre_optimize = true;
-        alternative_options.multi_rep            = true;
-        auto       alternative_work              = work.slice(trial_cap);
-        const auto trial_start                   = elapsed();
-        auto       alternative                   = usyn::synthesize_cmos_design(top, alternative_options, alternative_work);
+        alternative_options.multi_rep = true;
+        auto alternative_work = work.slice(trial_cap);
+        const auto trial_start = elapsed();
+        auto alternative = usyn::synthesize_cmos_design(top, alternative_options, alternative_work);
         work.absorb(alternative_work);
         usyn::Mapping_trial trial{true, true, false, trial_cap, alternative_work.consumed, 0, {}, alternative.reason};
         if (alternative.design) {
@@ -1198,18 +1125,17 @@ void Pass_usyn::synthesize(Eprp_var& var) {
             alternative_mapping.cache_directory = (fs::path(mapping_cache_root) / "choices").string();
           }
           auto alternative_mapped = livehd::synth::technology_map(options.tmap, alternative.design->top, alternative_mapping);
-          trial.reason            = alternative_mapped.reason;
+          trial.reason = alternative_mapped.reason;
           if (alternative_mapped.design) {
-            trial.cost
-                = livehd::synth::mapped_cost(*alternative_mapped.design, price_admission, domino_cell_area(*alternative.design));
+            trial.cost = livehd::synth::mapped_cost(*alternative_mapped.design, price_admission, domino_cell_area(*alternative.design));
             if (!trial.cost) {
               trial.reason = "mapped cost unavailable; keep incumbent";
             } else if (mapped_better(*trial.cost, *first_cost)) {
               trials.front().selected = false;
-              trial.selected          = true;
-              selected                = std::move(alternative);
-              mapped                  = std::move(alternative_mapped.design);
-              options.design          = std::move(alternative_options);
+              trial.selected = true;
+              selected = std::move(alternative);
+              mapped = std::move(alternative_mapped.design);
+              options.design = std::move(alternative_options);
             }
           }
         }
@@ -1222,9 +1148,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     return;
   }
   if (!work.admission()) {
-    livehd::diag::err("pass.usyn", "publication-refused", "unsupported")
-        .msg("{}{}", refusal_prefix(resources), resources.reason)
-        .emit();
+    livehd::diag::err("pass.usyn", "publication-refused", "unsupported").msg("{}{}", refusal_prefix(resources), resources.reason).emit();
     return;
   }
   // The covers of the selected mapping go to the workdir physical record (todo 2t-tmap, step 5): a placement of
@@ -1234,9 +1158,9 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     const auto directory = options.design.cache.directory.string();
     // An unreadable record was not loaded for the mapping and starts again here: it is advice, never an input a
     // result needs.
-    auto       record    = options.record ? *options.record : livehd::synth::Physical_record{};
-    bool       changed   = false;
-    int        wired     = 0;
+    auto record = options.record ? *options.record : livehd::synth::Physical_record{};
+    bool changed = false;
+    int wired = 0;
     for (const auto& q : mapped->regions) {
       wired += q.wired;
       if (!q.structure.empty()) {
@@ -1269,20 +1193,13 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       }
     }
     const auto prove = [&](hhds::Graph* ref, hhds::Graph* impl, std::string_view name) {
-      return livehd::synth::validate_tune_equivalence(ref,
-                                                      impl,
-                                                      definitions,
-                                                      *options.design.tune_store,
-                                                      "pass.usyn",
-                                                      options.design.tune_validate,
-                                                      name);
+      return livehd::synth::validate_tune_equivalence(ref, impl, definitions, *options.design.tune_store, "pass.usyn", options.design.tune_validate, name);
     };
     if (options.design.tune_validate == "design") {
       options.design.tune_store->authorize_all(prove(top.get(), selected.design->top.get(), requested_top));
     } else {
       for (const auto& [name, key] : selected.design->tune_keys) {
-        auto ref  = selected.design->proof_library.find_io(selected.design->tune_refs[name]),
-             impl = selected.design->library.find_io(name);
+        auto ref = selected.design->proof_library.find_io(selected.design->tune_refs[name]), impl = selected.design->library.find_io(name);
         options.design.tune_store->authorize(key, ref && impl && prove(ref->get_graph().get(), impl->get_graph().get(), name));
       }
     }
@@ -1291,18 +1208,17 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   // The provisional model bundle: written to a staging directory now and
   // published with the report, so a refused bundle publishes nothing.
   const auto bundle_path = fs::path(base + ".domino");
-  Scratch    bundle_staging;
+  Scratch bundle_staging;
   if (domino_reference) {
-    const auto refuse_bundle = [](std::string_view reason) {
-      livehd::diag::err("pass.usyn", "domino-bundle", "unsupported").msg("domino_provisional bundle: {}", reason).emit();
-    };
+    const auto refuse_bundle
+        = [](std::string_view reason) { livehd::diag::err("pass.usyn", "domino-bundle", "unsupported").msg("domino_provisional bundle: {}", reason).emit(); };
     auto design = livehd::domplace::collect_domino_design(*selected.design, work);
     if (!design) {
       refuse_bundle("work budget");
       return;
     }
     livehd::domplace::Bundle_inputs inputs;
-    std::vector<std::string>        lefs;
+    std::vector<std::string> lefs;
     for (std::string_view rest = options.lef; !rest.empty();) {
       const auto comma = rest.find(',');
       lefs.emplace_back(rest.substr(0, comma));
@@ -1316,32 +1232,29 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       }
       inputs.provenance.emplace_back("lef", lef + " sha256:" + *digest);
     }
-    inputs.provenance.emplace_back("liberty",
-                                   options.mapping.library + " sha256:" + file_digest(options.mapping.library).value_or("?"));
+    inputs.provenance.emplace_back("liberty", options.mapping.library + " sha256:" + file_digest(options.mapping.library).value_or("?"));
     inputs.provenance.emplace_back("row_access", options.row_access);
     livehd::physical::Technology tech;
     try {
-      tech             = livehd::physical::read_lef(lefs);
+      tech = livehd::physical::read_lef(lefs);
       const auto route = livehd::domplace::domino_route_policy(tech, &inputs.technology);
-      inputs.geometry  = livehd::domplace::geometry_inputs(tech,
-                                                           domino_reference->inverter.name,
-                                                           route,
-                                                           livehd::physical::resolve_row_access(options.row_access));
+      inputs.geometry
+          = livehd::domplace::geometry_inputs(tech, domino_reference->inverter.name, route, livehd::physical::resolve_row_access(options.row_access));
     } catch (const std::exception& error) {
       refuse_bundle(error.what());
       return;
     }
-    inputs.reference                   = domino_reference.get();
-    inputs.stage.clock                 = options.domino.clock;
-    inputs.eval_fo4                    = options.domino_eval_fo4;
-    inputs.precharge_fo4               = options.domino_precharge_fo4;
-    inputs.setup_eval_fo4              = options.domino_setup_eval_fo4;
-    inputs.precharge_margin_fo4        = options.domino_precharge_margin_fo4;
-    inputs.stage.uncertainty_first_ps  = options.domino_uncertainty_first_ps;
+    inputs.reference = domino_reference.get();
+    inputs.stage.clock = options.domino.clock;
+    inputs.eval_fo4 = options.domino_eval_fo4;
+    inputs.precharge_fo4 = options.domino_precharge_fo4;
+    inputs.setup_eval_fo4 = options.domino_setup_eval_fo4;
+    inputs.precharge_margin_fo4 = options.domino_precharge_margin_fo4;
+    inputs.stage.uncertainty_first_ps = options.domino_uncertainty_first_ps;
     inputs.stage.uncertainty_second_ps = options.domino_uncertainty_second_ps;
-    inputs.area_margin_pct             = options.domino.area_margin_pct;
-    bundle_staging.path                = fs::path(base + ".domino.tmp");
-    auto bundle                        = livehd::domplace::generate_domino_bundle(*design, inputs, bundle_staging.path);
+    inputs.area_margin_pct = options.domino.area_margin_pct;
+    bundle_staging.path = fs::path(base + ".domino.tmp");
+    auto bundle = livehd::domplace::generate_domino_bundle(*design, inputs, bundle_staging.path);
     if (!bundle.ok) {
       refuse_bundle(bundle.reason);
       return;
@@ -1354,21 +1267,20 @@ void Pass_usyn::synthesize(Eprp_var& var) {
               "use a Liberty with NLDM tables for the reference inverter and register")
           .emit();
     }
-    domino_report.bundle             = bundle_path.filename().string();
-    domino_report.bundle_macros      = bundle.macros;
+    domino_report.bundle = bundle_path.filename().string();
+    domino_report.bundle_macros = bundle.macros;
     domino_report.bundle_diagnostics = std::move(bundle.diagnostics);
-    domino_report.footprints         = std::move(bundle.footprints);
+    domino_report.footprints = std::move(bundle.footprints);
   }
   const auto artifact_path = fs::path(base + ".usyn.artifacts");
   fs::create_directories(artifact_path);
   std::vector<std::string> artifact_paths;
-  usyn::Artifact_limits    artifact_limits;
-  artifact_limits.nodes         = options.design.logical.max_nodes;
+  usyn::Artifact_limits artifact_limits;
+  artifact_limits.nodes = options.design.logical.max_nodes;
   artifact_limits.formula_nodes = options.design.logical.endpoint.functions.max_formula_nodes;
   for (size_t i = 0; i < selected.design->regions.size(); ++i) {
     const auto& region = selected.design->regions[i];
-    auto        artifact
-        = usyn::serialize_artifact(region.module_name, livehd::synth::State_target::cmos, region.selected, work, artifact_limits);
+    auto artifact = usyn::serialize_artifact(region.module_name, livehd::synth::State_target::cmos, region.selected, work, artifact_limits);
     if (artifact.status != usyn::Status::feasible) {
       livehd::diag::err("pass.usyn", "artifact-refused", "unsupported").msg("{}: {}", region.module_name, artifact.reason).emit();
       return;
@@ -1381,9 +1293,9 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     }
     llvm::SHA256 hash;
     hash.update(llvm::StringRef(artifact.bytes));
-    const auto    digest    = hex_digest(hash);
-    const auto    path      = artifact_path / (digest + ".usyn");
-    const auto    temporary = fs::path(path.string() + ".tmp");
+    const auto digest = hex_digest(hash);
+    const auto path = artifact_path / (digest + ".usyn");
+    const auto temporary = fs::path(path.string() + ".tmp");
     std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
     file.write(artifact.bytes.data(), static_cast<std::streamsize>(artifact.bytes.size()));
     file.close();
@@ -1396,28 +1308,17 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     artifact_paths.push_back((artifact_path.filename() / path.filename()).generic_string());
   }
   if (!work.admission()) {
-    livehd::diag::err("pass.usyn", "publication-refused", "unsupported")
-        .msg("{}{}", refusal_prefix(resources), resources.reason)
-        .emit();
+    livehd::diag::err("pass.usyn", "publication-refused", "unsupported").msg("{}{}", refusal_prefix(resources), resources.reason).emit();
     return;
   }
-  const auto report
-      = usyn::native_report(*selected.design,
-                            options.design,
-                            options.tmap,
-                            elapsed(),
-                            resources.peak_bytes,
-                            provenance_path.filename().string(),
-                            provenance,
-                            artifact_paths,
-                            trials,
-                            options.physical,
-                            domino_reference ? livehd::domplace::physical_report(*selected.design, domino_report) : std::string{});
+  const auto report = usyn::native_report(*selected.design, options.design, options.tmap, elapsed(), resources.peak_bytes, provenance_path.filename().string(),
+                                          provenance, artifact_paths, trials, options.physical,
+                                          domino_reference ? livehd::domplace::physical_report(*selected.design, domino_report) : std::string{});
   {
     // rename() cannot replace a non-empty directory: move the old capture
     // aside (restored if the swap fails), then drop it once the new one is in.
     std::error_code ec;
-    const auto      previous = fs::path(base + ".provenance.old");
+    const auto previous = fs::path(base + ".provenance.old");
     fs::remove_all(previous, ec);
     bool moved_aside = false;
     if (fs::exists(provenance_path, ec)) {
@@ -1467,14 +1368,10 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   }
   if (!output.empty()) {
     auto& destination = livehd::Hhds_graph_library::instance(output);
-    auto& source      = mapped ? mapped->library : selected.design->library;
-    if (std::find_if(var.graphs.begin(),
-                     var.graphs.end(),
-                     [&](const auto& g) { return g && g->get_io()->get_library() == &destination; })
+    auto& source = mapped ? mapped->library : selected.design->library;
+    if (std::find_if(var.graphs.begin(), var.graphs.end(), [&](const auto& g) { return g && g->get_io()->get_library() == &destination; })
         != var.graphs.end()) {
-      livehd::diag::err("pass.usyn", "output-is-input", "io")
-          .msg("USYN output library must differ from the source library")
-          .fatal();
+      livehd::diag::err("pass.usyn", "output-is-input", "io").msg("USYN output library must differ from the source library").fatal();
     }
     for (const auto gid : destination.all_gids()) {
       destination.delete_graphio(destination.find_io(gid));
@@ -1483,22 +1380,16 @@ void Pass_usyn::synthesize(Eprp_var& var) {
       livehd::diag::err("pass.usyn", "publish-failed", "internal").msg("could not publish USYN output").fatal();
     }
   }
-  std::print("[pass.usyn] native synthesis: {} region(s), target=cmos, tmap={}, {:.1f} ms\n",
-             selected.design->regions.size(),
-             options.tmap,
-             elapsed());
+  std::print("[pass.usyn] native synthesis: {} region(s), target=cmos, tmap={}, {:.1f} ms\n", selected.design->regions.size(), options.tmap, elapsed());
   if (domino_reference) {
     uint64_t eligible = 0, converted = 0;
     for (const auto& region : selected.design->regions) {
       for (const auto& state : region.physical->states) {
-        eligible  += state.eligible;
+        eligible += state.eligible;
         converted += state.decision == usyn::Physical_decision::domino;
       }
     }
-    std::print("[pass.usyn] domino_provisional: {} of {} eligible state(s) are domino cell instances; bundle {} ({} macros)\n",
-               converted,
-               eligible,
-               bundle_path.string(),
-               domino_report.bundle_macros);
+    std::print("[pass.usyn] domino_provisional: {} of {} eligible state(s) are domino cell instances; bundle {} ({} macros)\n", converted, eligible,
+               bundle_path.string(), domino_report.bundle_macros);
   }
 }

@@ -10,7 +10,7 @@ std::vector<bool> evaluate(const synth::Lnet& net, uint32_t assignment) {
   for (synth::Lid id = 0; id < net.size(); ++id) {
     if (net.kind(id) == synth::Lnet::Kind::source) {
       const auto index = net.source_index(id) + (net.is_latch_source(id) ? net.inputs().size() : 0);
-      values[id]       = (assignment >> index) & 1;
+      values[id] = (assignment >> index) & 1;
     } else {
       uint32_t input = 0;
       for (uint32_t j = 0; j < net.fanin_count(id); ++j) {
@@ -53,7 +53,7 @@ void check_state_and_functions(const synth::Lnet& before, const synth::Lnet& aft
 
 TEST(EndpointLnet, OneCellExpansionPreservesOriginalAndUnselectedState) {
   using synth::Lnet;
-  Lnet       net;
+  Lnet net;
   const auto a = net.add_input("a"), b = net.add_input("b"), c = net.add_input("c");
   const auto r = net.add_latch("pipe.r[0]", '0'), s = net.add_latch("special", '1');
   const auto ab = net.add_lut({a, b}, Lnet::kOr2), ac = net.add_lut({a, c}, Lnet::kOr2);
@@ -64,11 +64,11 @@ TEST(EndpointLnet, OneCellExpansionPreservesOriginalAndUnselectedState) {
   net.add_output(nq, "nq");
   net.add_output(nq, "another_nq");
   net.add_output(net.latch(s).q, "special_q");
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto region = import_lnet(net, work);
   ASSERT_EQ(region.status, Status::feasible);
   const std::array protected_roots{region.state[s].d};
-  const auto       selected = select_endpoint(region.graph, region.state[r].d, region.state[r].name, protected_roots, {}, {}, work);
+  const auto selected = select_endpoint(region.graph, region.state[r].d, region.state[r].name, protected_roots, {}, {}, work);
   ASSERT_TRUE(selected.selected);
   const std::array endpoints{
       Cmos_endpoint{r, *selected.selected}
@@ -82,15 +82,15 @@ TEST(EndpointLnet, OneCellExpansionPreservesOriginalAndUnselectedState) {
 
 TEST(EndpointLnet, ParallelFirstPhaseCellsDoNotAddStateOrLatencyInCmos) {
   using synth::Lnet;
-  Lnet       net;
+  Lnet net;
   const auto a = net.add_input("a"), b = net.add_input("b"), c = net.add_input("c"), d = net.add_input("d");
   const auto r = net.add_latch("r", 'x');
   net.set_latch_input(r, net.add_lut({net.add_lut({a, b}, Lnet::kAnd2), net.add_lut({c, d}, Lnet::kAnd2)}, Lnet::kAnd2));
   net.add_output(net.latch(r).q, "out");
   Endpoint_options o;
-  o.gates           = {2, 2, 2};
+  o.gates = {2, 2, 2};
   o.cost.static_and = 20;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto region = import_lnet(net, work);
   ASSERT_EQ(region.status, Status::feasible);
   const auto selected = select_endpoint(region.graph, region.state[r].d, "r", {}, {}, o, work);
@@ -114,11 +114,11 @@ TEST(EndpointLnet, WideFunctionsLowerToSmallFaninWithoutWideningLnet) {
   const auto r = net.add_latch("wide", '0');
   net.set_latch_input(r, root);
   net.add_output(net.latch(r).q, "out");
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto region = import_lnet(net, work);
   ASSERT_EQ(region.status, Status::feasible);
   Endpoint_options o;
-  o.gates             = {9, 9, 10};
+  o.gates = {9, 9, 10};
   const auto selected = select_endpoint(region.graph, region.state[r].d, "wide", {}, {}, o, work);
   ASSERT_TRUE(selected.selected);
   ASSERT_TRUE(selected.selected->whole_cone);
@@ -137,16 +137,16 @@ TEST(EndpointLnet, WideFunctionsLowerToSmallFaninWithoutWideningLnet) {
 
 TEST(EndpointLnet, NewDivisorExpansionKeepsOriginalStateAndBothOutputPolarities) {
   using synth::Lnet;
-  Lnet       net;
+  Lnet net;
   const auto a = net.add_input("a"), b = net.add_input("b"), c = net.add_input("c");
   const auto r = net.add_latch("pipe.r[2]", '1');
   net.set_latch_input(r, net.add_lut({net.add_lut({a, b}, Lnet::kAnd2), net.add_lut({a, c}, Lnet::kAnd2)}, Lnet::kOr2));
   net.add_output(net.latch(r).q, "q");
   net.add_output(net.add_lut({net.latch(r).q}, Lnet::kNot), "nq");
   Endpoint_options o;
-  o.gates           = {2, 2, 2};
+  o.gates = {2, 2, 2};
   o.cost.static_and = 20;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto region = import_lnet(net, work);
   ASSERT_EQ(region.status, Status::feasible);
   const auto selected = select_endpoint(region.graph, region.state[r].d, region.state[r].name, {}, {}, o, work);
@@ -164,28 +164,28 @@ TEST(EndpointLnet, NewDivisorExpansionKeepsOriginalStateAndBothOutputPolarities)
 
 TEST(EndpointLnet, InvalidCorrespondenceAndBudgetRefusalNeverPublishPartialNetworks) {
   synth::Lnet net;
-  const auto  a = net.add_input("a"), r = net.add_latch("r", '0');
+  const auto a = net.add_input("a"), r = net.add_latch("r", '0');
   net.set_latch_input(r, a);
-  Budget     work{100000};
-  const auto region   = import_lnet(net, work);
+  Budget work{100000};
+  const auto region = import_lnet(net, work);
   const auto selected = select_endpoint(region.graph, region.state[r].d, "r", {}, {}, {}, work);
   ASSERT_TRUE(selected.selected);
   std::array endpoints{
       Cmos_endpoint{r, *selected.selected}
   };
   endpoints[0].solution.name = "wrong";
-  const auto mismatch        = expand_cmos(region, endpoints, {}, work);
+  const auto mismatch = expand_cmos(region, endpoints, {}, work);
   EXPECT_EQ(mismatch.status, Status::invalid);
   EXPECT_FALSE(mismatch.net);
-  endpoints[0].solution.name                  = "r";
-  auto function                               = std::make_shared<Endpoint_function>(*endpoints[0].solution.cells.back().function);
-  function->formula.output_inverted           = !function->formula.output_inverted;
+  endpoints[0].solution.name = "r";
+  auto function = std::make_shared<Endpoint_function>(*endpoints[0].solution.cells.back().function);
+  function->formula.output_inverted = !function->formula.output_inverted;
   endpoints[0].solution.cells.back().function = function;
-  const auto bad_function                     = expand_cmos(region, endpoints, {}, work);
+  const auto bad_function = expand_cmos(region, endpoints, {}, work);
   EXPECT_EQ(bad_function.status, Status::invalid);
   EXPECT_FALSE(bad_function.net);
   endpoints[0].solution = *selected.selected;
-  Budget     none{0};
+  Budget none{0};
   const auto exhausted = expand_cmos(region, endpoints, {}, none);
   EXPECT_EQ(exhausted.status, Status::search_exhausted);
   EXPECT_FALSE(exhausted.net);
@@ -196,19 +196,19 @@ TEST(EndpointLnet, InvalidCorrespondenceAndBudgetRefusalNeverPublishPartialNetwo
 
 TEST(EndpointLnet, ExportPrunesDeadLogicAndSupportsOutputOnlyNetworks) {
   synth::Lnet net;
-  const auto  a = net.add_input("a"), b = net.add_input("b");
+  const auto a = net.add_input("a"), b = net.add_input("b");
   net.add_lut({a, b}, synth::Lnet::kAnd2);  // dead
   net.add_output(net.add_lut({a, b}, synth::Lnet::kXor2), "parity");
   net.add_output(net.add_constant(true), "one");
-  Budget     work{10000};
-  const auto region   = import_lnet(net, work);
+  Budget work{10000};
+  const auto region = import_lnet(net, work);
   const auto expanded = expand_cmos(region, {}, {}, work);
   ASSERT_TRUE(expanded.net) << expanded.reason;
   check_state_and_functions(net, *expanded.net);
   EXPECT_LT(expanded.net->size(), net.size());
-  auto invalid      = region;
+  auto invalid = region;
   invalid.inputs[1] = invalid.inputs[0];
-  const auto bad    = export_lnet(invalid, work);
+  const auto bad = export_lnet(invalid, work);
   EXPECT_EQ(bad.status, Status::invalid);
   EXPECT_FALSE(bad.net);
 }

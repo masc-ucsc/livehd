@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "runtime/analyses.hpp"
 
 #include <algorithm>
@@ -63,8 +63,8 @@ void mult_range(Wide alo, Wide ahi, Wide blo, Wide bhi, Wide& lo, Wide& hi) {
     return;
   }
   const Wide c[4] = {alo * blo, alo * bhi, ahi * blo, ahi * bhi};
-  lo              = *std::ranges::min_element(c);
-  hi              = *std::ranges::max_element(c);
+  lo = *std::ranges::min_element(c);
+  hi = *std::ranges::max_element(c);
   if (lo <= -kInf || hi >= kInf) {  // the +/-kInf convention means "unbounded"; never claim a finite bound beyond it
     lo = -kInf;
     hi = kInf;
@@ -91,8 +91,8 @@ Facts top() { return {}; }
 Facts of_const(int64_t v) {
   Facts f;
   f.lo = f.hi = v;
-  f.kz        = ~static_cast<uint64_t>(v);
-  f.ko        = static_cast<uint64_t>(v);
+  f.kz = ~static_cast<uint64_t>(v);
+  f.ko = static_cast<uint64_t>(v);
   return f;
 }
 
@@ -166,11 +166,11 @@ Facts facts_rec(const Egraph& eg, Class_id c, int depth);
 Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
   const auto ops = eg.operands(n);
   const auto get = [&](Class_id c) { return facts_rec(eg, c, depth - 1); };
-  Facts      f;
+  Facts f;
   switch (n.op) {
     case Ntype_op::Sum: {
       f.lo = f.hi = 0;
-      int tz      = 64;
+      int tz = 64;
       for (const auto& o : ops) {
         const auto g = get(o.cls);
         if (o.bank == 0) {
@@ -187,36 +187,36 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
     }
     case Ntype_op::Mult: {
       f.lo = f.hi = 1;
-      int tz      = 0;
+      int tz = 0;
       for (const auto& o : ops) {
         const auto g = get(o.cls);
-        Wide       lo = 0, hi = 0;
+        Wide lo = 0, hi = 0;
         mult_range(f.lo, f.hi, g.lo, g.hi, lo, hi);
         f.lo = lo;
         f.hi = hi;
-        tz   = std::min(64, tz + trailing_known_zero(g.kz));
+        tz = std::min(64, tz + trailing_known_zero(g.kz));
       }
       f.kz = low_mask(tz);
       break;
     }
     case Ntype_op::And: {
-      f.kz                  = 0;
-      f.ko                  = ~uint64_t{0};
-      bool any_nonneg       = false;
-      bool all_bounded      = !ops.empty();
-      Wide cap              = kInf;
+      f.kz = 0;
+      f.ko = ~uint64_t{0};
+      bool any_nonneg = false;
+      bool all_bounded = !ops.empty();
+      Wide cap = kInf;
       Wide signed_magnitude = 0;
       for (const auto& o : ops) {
-        const auto g  = get(o.cls);
-        f.kz         |= g.kz;
-        f.ko         &= g.ko;
-        all_bounded   = all_bounded && g.bounded();
+        const auto g = get(o.cls);
+        f.kz |= g.kz;
+        f.ko &= g.ko;
+        all_bounded = all_bounded && g.bounded();
         if (g.bounded()) {
           signed_magnitude = std::max({signed_magnitude, g.hi, -g.lo - 1});
         }
         if (g.nonneg()) {
           any_nonneg = true;
-          cap        = std::min(cap, g.hi);
+          cap = std::min(cap, g.hi);
         }
       }
       if (any_nonneg) {
@@ -226,8 +226,8 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
         // All operands fit a common two's-complement width. Their AND has
         // the same sign extension above that width, including negative masks.
         const auto limit = Wide{1} << bitlen(signed_magnitude);
-        f.lo             = -limit;
-        f.hi             = limit - 1;
+        f.lo = -limit;
+        f.hi = limit - 1;
       }
       break;
     }
@@ -241,8 +241,8 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
         f.kz &= g.kz;
         f.ko |= g.ko;
         all_nonneg = all_nonneg && g.nonneg() && g.hi < kInf;
-        lo         = std::max(lo, g.lo);
-        hi         = std::max(hi, g.hi);
+        lo = std::max(lo, g.lo);
+        hi = std::max(hi, g.hi);
       }
       if (all_nonneg) {
         f.lo = lo;
@@ -252,14 +252,14 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
     }
     case Ntype_op::Xor: {
       uint64_t known = ~uint64_t{0}, value = 0;
-      bool     all_nonneg = true;
-      Wide     hi         = 0;
+      bool all_nonneg = true;
+      Wide hi = 0;
       for (const auto& o : ops) {
         const auto g = get(o.cls);
         known &= g.kz | g.ko;
         value ^= g.ko;
         all_nonneg = all_nonneg && g.nonneg() && g.hi < kInf;
-        hi         = std::max(hi, g.hi);
+        hi = std::max(hi, g.hi);
       }
       f.kz = known & ~value;
       f.ko = known & value;
@@ -280,11 +280,14 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
       f.ko = g.kz;
       break;
     }
-    case Ntype_op::EQ:
-    case Ntype_op::LT:
-    case Ntype_op::GT:
+    case Ntype_op::EQ :
+    case Ntype_op::LT :
+    case Ntype_op::GT :
     case Ntype_op::Ror:
-    case Ntype_op::Rxor: f.lo = 0; f.hi = 1; break;
+    case Ntype_op::Rxor:
+      f.lo = 0;
+      f.hi = 1;
+      break;
     case Ntype_op::Popcount: {
       f.lo = 0;
       if (const auto* amount = by_bank(ops, 1); amount != nullptr) {
@@ -303,10 +306,10 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
       if (!l || !h || *l < 0 || *h <= *l || *h > (int64_t{1} << 30)) {
         break;
       }
-      const int  w = static_cast<int>(std::min<int64_t>(*h - *l, 200));
+      const int w = static_cast<int>(std::min<int64_t>(*h - *l, 200));
       const auto g = get(a->cls);
-      f.lo         = 0;
-      f.hi         = mask_w(w);
+      f.lo = 0;
+      f.hi = mask_w(w);
       if (g.nonneg() && g.hi < kInf && *l < 100) {
         const Wide top_bits = g.hi >> *l;
         if (top_bits <= f.hi) {
@@ -343,12 +346,12 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
         break;
       }
       const auto ga = get(a->cls);
-      const auto k  = const_i64(eg, b->cls);
+      const auto k = const_i64(eg, b->cls);
       if (k && *k >= 0 && *k <= 4096) {
-        f.lo             = unb_lo(ga.lo) ? -kInf : shl_dn(ga.lo, *k);
-        f.hi             = unb_hi(ga.hi) ? kInf : shl_up(ga.hi, *k);
-        f.kz             = *k < 64 ? (ga.kz << *k) | low_mask(static_cast<int>(*k)) : ~uint64_t{0};
-        f.ko             = *k < 64 ? ga.ko << *k : 0;
+        f.lo = unb_lo(ga.lo) ? -kInf : shl_dn(ga.lo, *k);
+        f.hi = unb_hi(ga.hi) ? kInf : shl_up(ga.hi, *k);
+        f.kz = *k < 64 ? (ga.kz << *k) | low_mask(static_cast<int>(*k)) : ~uint64_t{0};
+        f.ko = *k < 64 ? ga.ko << *k : 0;
       } else if (ga.nonneg()) {
         f.lo = ga.lo;  // a shift left never shrinks a non-negative value
         f.kz = low_mask(trailing_known_zero(ga.kz));
@@ -361,13 +364,13 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
         break;
       }
       const auto ga = get(a->cls);
-      const auto k  = const_i64(eg, b->cls);
+      const auto k = const_i64(eg, b->cls);
       if (k && *k >= 0 && *k <= 4096) {
         const int s = static_cast<int>(std::min<int64_t>(*k, 126));
-        f.lo        = unb_lo(ga.lo) ? -kInf : ga.lo >> s;
-        f.hi        = unb_hi(ga.hi) ? kInf : ga.hi >> s;
-        f.kz        = *k < 64 ? ga.kz >> *k : 0;
-        f.ko        = *k < 64 ? ga.ko >> *k : 0;
+        f.lo = unb_lo(ga.lo) ? -kInf : ga.lo >> s;
+        f.hi = unb_hi(ga.hi) ? kInf : ga.hi >> s;
+        f.kz = *k < 64 ? ga.kz >> *k : 0;
+        f.ko = *k < 64 ? ga.ko >> *k : 0;
       } else if (ga.nonneg()) {
         f.lo = 0;
         f.hi = ga.hi;
@@ -384,11 +387,11 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
         break;
       }
       const auto ga = get(a->cls);
-      f.lo          = -(Wide{1} << (*bits - 1));
-      f.hi          = (Wide{1} << (*bits - 1)) - 1;
+      f.lo = -(Wide{1} << (*bits - 1));
+      f.hi = (Wide{1} << (*bits - 1)) - 1;
       const int low = static_cast<int>(std::min<int64_t>(*bits - 1, 64));
-      f.kz          = ga.kz & low_mask(low);
-      f.ko          = ga.ko & low_mask(low);
+      f.kz = ga.kz & low_mask(low);
+      f.ko = ga.ko & low_mask(low);
       if (ga.lo >= f.lo && ga.hi <= f.hi) {
         f = meet(f, ga);  // a already fits: Sext keeps it
       }
@@ -418,7 +421,7 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
         if (off >= 64) {
           continue;
         }
-        const auto     g      = get(ops[i].cls);
+        const auto g = get(ops[i].cls);
         const uint64_t window = low_mask(static_cast<int>(std::min<int64_t>(w, 64 - off)));
         f.kz |= (g.kz & window) << off;
         f.ko |= (g.ko & window) << off;
@@ -459,8 +462,8 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
         break;
       }
       const auto ga = get(a->cls);
-      f.lo          = unb_lo(ga.lo) ? -kInf : ga.lo / *c;
-      f.hi          = unb_hi(ga.hi) ? kInf : ga.hi / *c;
+      f.lo = unb_lo(ga.lo) ? -kInf : ga.lo / *c;
+      f.hi = unb_hi(ga.hi) ? kInf : ga.hi / *c;
       break;
     }
     case Ntype_op::Rem: {
@@ -472,10 +475,10 @@ Facts node_facts(const Egraph& eg, const Enode& n, int depth) {
       if (!c || *c == 0 || *c == std::numeric_limits<int64_t>::min()) {
         break;
       }
-      const Wide m  = (*c < 0 ? -*c : *c) - 1;
+      const Wide m = (*c < 0 ? -*c : *c) - 1;
       const auto ga = get(a->cls);
-      f.lo          = ga.lo >= 0 ? 0 : -m;
-      f.hi          = ga.hi < 0 ? 0 : m;
+      f.lo = ga.lo >= 0 ? 0 : -m;
+      f.hi = ga.hi < 0 ? 0 : m;
       if (ga.nonneg()) {
         f.hi = std::min(f.hi, ga.hi);  // the remainder never exceeds a non-negative dividend
       }
@@ -495,7 +498,7 @@ Facts facts_rec(const Egraph& eg, Class_id c, int depth) {
   if (const auto it = cache.find(c); it != cache.end() && it->second.depth >= depth) {
     return it->second.facts;
   }
-  Facts       f;
+  Facts f;
   const auto& cl = eg.cls(c);
   switch (cl.kind) {
     case Egraph::Kind::konst: {
@@ -512,7 +515,7 @@ Facts facts_rec(const Egraph& eg, Class_id c, int depth) {
       break;
     }
     case Egraph::Kind::node: f = node_facts(eg, eg.enode(cl.first), depth); break;
-    case Egraph::Kind::uni: f = meet(facts_rec(eg, cl.alt_a, depth - 1), facts_rec(eg, cl.alt_b, depth - 1)); break;
+    case Egraph::Kind::uni : f = meet(facts_rec(eg, cl.alt_a, depth - 1), facts_rec(eg, cl.alt_b, depth - 1)); break;
     case Egraph::Kind::leaf:
       if (const auto it = eg.analysis_cache().seeds.find(c); it != eg.analysis_cache().seeds.end()) {
         f = it->second;
@@ -591,10 +594,10 @@ int64_t unsigned_bits_rec(const Egraph& eg, Class_id c, int depth) {
           break;
         }
         int64_t total = 0;
-        bool    ok    = true;
+        bool ok = true;
         for (size_t i = 0; i < ops.size() && ok; i += 2) {
           const auto w = ops[i].bank == i && ops[i + 1].bank == i + 1 ? const_i64(eg, ops[i + 1].cls) : std::nullopt;
-          ok           = w && *w > 0 && *w <= kMaxLaneBit;
+          ok = w && *w > 0 && *w <= kMaxLaneBit;
           total += ok ? *w : 0;
         }
         if (ok && total <= kMaxLaneBit) {
@@ -602,7 +605,7 @@ int64_t unsigned_bits_rec(const Egraph& eg, Class_id c, int depth) {
         }
         break;
       }
-      case Ntype_op::Or:
+      case Ntype_op::Or :
       case Ntype_op::Xor: {
         int64_t widest = 0;
         for (const auto& o : ops) {
@@ -665,8 +668,8 @@ int64_t storage_bits_rec(const Egraph& eg, Class_id cls, int depth) {
   if (const auto it = cache.find(cls); it != cache.end() && it->second.depth >= depth) {
     return it->second.bits;
   }
-  int64_t     bits = -1;
-  const auto& cl   = eg.cls(cls);
+  int64_t bits = -1;
+  const auto& cl = eg.cls(cls);
   if (cl.kind == Egraph::Kind::leaf || cl.kind == Egraph::Kind::konst) {
     bits = unsigned_bits_rec(eg, cls, 0);
   } else if (depth > 0 && cl.kind == Egraph::Kind::uni) {
@@ -678,7 +681,7 @@ int64_t storage_bits_rec(const Egraph& eg, Class_id cls, int depth) {
     }
   } else if (depth > 0 && cl.kind == Egraph::Kind::node) {
     const auto& node = eg.enode(cl.first);
-    const auto  ops  = eg.operands(node);
+    const auto ops = eg.operands(node);
     switch (node.op) {
       case Ntype_op::Get_mask: {
         const auto *lo = by_bank(ops, 2), *hi = by_bank(ops, 3);
@@ -697,7 +700,7 @@ int64_t storage_bits_rec(const Egraph& eg, Class_id cls, int depth) {
           break;
         }
         int64_t total = 0;
-        bool    valid = true;
+        bool valid = true;
         for (size_t i = 0; i < ops.size(); i += 2) {
           if (ops[i].bank != i || ops[i + 1].bank != i + 1) {
             valid = false;
@@ -720,7 +723,7 @@ int64_t storage_bits_rec(const Egraph& eg, Class_id cls, int depth) {
       case Ntype_op::Xor:
       case Ntype_op::Mux: {
         int64_t widest = 0;
-        bool    valid  = false;
+        bool valid = false;
         for (const auto& operand : ops) {
           if (node.op == Ntype_op::Mux && operand.bank == 0) {
             continue;
@@ -730,7 +733,7 @@ int64_t storage_bits_rec(const Egraph& eg, Class_id cls, int depth) {
             valid = false;
             break;
           }
-          valid  = true;
+          valid = true;
           widest = std::max(widest, width);
         }
         if (valid) {
@@ -772,9 +775,7 @@ int64_t storage_bits_rec(const Egraph& eg, Class_id cls, int depth) {
 
 int64_t storage_unsigned_bits(const Egraph& eg, Class_id cls) { return storage_bits_rec(eg, cls, kDepth); }
 
-Facts facts_of(const Egraph& eg, Class_id cls) {
-  return facts_rec(eg, cls, kDepth);
-}
+Facts facts_of(const Egraph& eg, Class_id cls) { return facts_rec(eg, cls, kDepth); }
 
 // ---------------------------------------------------------------------------
 // (base, polarity)
@@ -799,7 +800,7 @@ Polarity polarity_of(const Egraph& eg, Class_id cls) {
       return false;
     }
     for (int side = 0; side < 2; ++side) {
-      const auto zero  = const_i64(eg, ops[side].cls);
+      const auto zero = const_i64(eg, ops[side].cls);
       const auto other = ops[1 - side].cls;
       if (!zero || *zero != 0) {
         continue;
@@ -812,7 +813,7 @@ Polarity polarity_of(const Egraph& eg, Class_id cls) {
       if (inner.base == cls) {
         continue;
       }
-      p.base     = inner.base;
+      p.base = inner.base;
       p.inverted = !inner.inverted;
       return true;
     }
@@ -838,7 +839,11 @@ namespace {
 
 constexpr size_t kMaxLayoutLanes = 256;
 
-Layout identity_layout(Class_id c) { return {Lane{0, kLaneInf, c, 0, false}}; }
+Layout identity_layout(Class_id c) {
+  return {
+      Lane{0, kLaneInf, c, 0, false}
+  };
+}
 
 // Replace the window [lo, hi) of `base` by `lane`.
 Layout overlay(const Layout& base, const Lane& lane) {
@@ -850,13 +855,13 @@ Layout overlay(const Layout& base, const Lane& lane) {
     }
     if (b.lo < lane.lo) {
       Lane left = b;
-      left.hi   = lane.lo;
+      left.hi = lane.lo;
       out.push_back(left);
     }
     if (b.hi > lane.hi) {
       Lane right = b;
-      right.lo   = lane.hi;
-      right.off  = b.off + (lane.hi - b.lo);
+      right.lo = lane.hi;
+      right.off = b.off + (lane.hi - b.lo);
       out.push_back(right);
     }
   }
@@ -894,10 +899,10 @@ std::optional<Layout> layout_rec(const Egraph& eg, Class_id c, int depth);
 std::optional<Layout> packed_layout(const Egraph& eg, std::span<const Operand> ops) {
   struct Field {
     Class_id cls;
-    int64_t  shift;
+    int64_t shift;
   };
   std::vector<Field> fields;
-  bool               has_base = false;
+  bool has_base = false;
   for (const auto& o : ops) {
     if (o.bank != 0) {
       return std::nullopt;
@@ -936,7 +941,7 @@ std::optional<Layout> packed_layout(const Egraph& eg, std::span<const Operand> o
         fits = g.hi <= mask_w(static_cast<int>(std::min<int64_t>(hi - lo, 100)));
       } else {
         const auto bits = unsigned_bits(eg, fields[i].cls);  // wider than the interval facts reach
-        fits            = bits >= 0 && bits <= hi - lo;
+        fits = bits >= 0 && bits <= hi - lo;
       }
       if (!fits) {
         return std::nullopt;  // the field could spill into the next one
@@ -965,7 +970,7 @@ std::optional<Layout> node_layout(const Egraph& eg, const Enode& n) {
         }
         total += *w;
       }
-      Layout  out;
+      Layout out;
       int64_t off = total;
       for (size_t i = 0; i < ops.size(); i += 2) {
         const int64_t w = *const_i64(eg, ops[i + 1].cls);
@@ -1004,15 +1009,15 @@ std::optional<Layout> node_layout(const Egraph& eg, const Enode& n) {
         return std::nullopt;
       }
       const auto base = layout_of(eg, a->cls);
-      Layout     out;
+      Layout out;
       for (const auto& lane : *base) {
         if (lane.hi != kLaneInf && lane.hi <= *k) {
           continue;
         }
         Lane moved = lane;
-        moved.lo   = std::max<int64_t>(lane.lo - *k, 0);
-        moved.hi   = lane.hi == kLaneInf ? kLaneInf : lane.hi - *k;
-        moved.off  = lane.zero ? 0 : lane.off + (moved.lo + *k - lane.lo);
+        moved.lo = std::max<int64_t>(lane.lo - *k, 0);
+        moved.hi = lane.hi == kLaneInf ? kLaneInf : lane.hi - *k;
+        moved.off = lane.zero ? 0 : lane.off + (moved.lo + *k - lane.lo);
         out.push_back(moved);
       }
       return out;
@@ -1026,11 +1031,14 @@ std::optional<Layout> node_layout(const Egraph& eg, const Enode& n) {
       if (!k || *k <= 0 || *k > kMaxLaneBit) {
         return std::nullopt;
       }
-      return Layout{Lane{0, *k, kNoClass, 0, true}, Lane{*k, kLaneInf, a->cls, 0, false}};
+      return Layout{
+          Lane{ 0,       *k, kNoClass, 0,  true},
+          Lane{*k, kLaneInf,   a->cls, 0, false}
+      };
     }
-    case Ntype_op::Or:
+    case Ntype_op::Or :
     case Ntype_op::Sum: return packed_layout(eg, ops);
-    default: break;
+    default           : break;
   }
   return std::nullopt;
 }
@@ -1067,7 +1075,7 @@ Class_id layout_base(const Egraph& eg, Class_id c) {
     return kNoClass;
   }
   const auto ops = eg.operands(n);
-  const auto* a  = by_bank(ops, 0);
+  const auto* a = by_bank(ops, 0);
   return a == nullptr ? kNoClass : a->cls;
 }
 
@@ -1232,8 +1240,8 @@ AEG_ANALYSIS(has_lane, 1, 2) {
   if (k[0] < 0 || k[1] <= k[0]) {
     return false;
   }
-  const auto  layout = layout_of(ctx.eg(), cls[0]);
-  const auto* lane   = find_lane(*layout, k[0], k[1]);
+  const auto layout = layout_of(ctx.eg(), cls[0]);
+  const auto* lane = find_lane(*layout, k[0], k[1]);
   return lane != nullptr && (lane->zero || lane->src != cls[0]);
 }
 
@@ -1252,8 +1260,7 @@ AEG_ANALYSIS(ge_always, 2, 0) {
 // x != y: disjoint intervals, or a bit that is a known 1 in one and a known 0 in the other.
 AEG_ANALYSIS(distinct, 2, 0) {
   const auto fx = facts_of(ctx.eg(), cls[0]), fy = facts_of(ctx.eg(), cls[1]);
-  return (fx.hi < kInf && fy.lo > -kInf && fx.hi < fy.lo) || (fy.hi < kInf && fx.lo > -kInf && fy.hi < fx.lo)
-         || ((fx.ko & fy.kz) | (fx.kz & fy.ko)) != 0;
+  return (fx.hi < kInf && fy.lo > -kInf && fx.hi < fy.lo) || (fy.hi < kInf && fx.lo > -kInf && fy.hi < fx.lo) || ((fx.ko & fy.kz) | (fx.kz & fy.ko)) != 0;
 }
 
 AEG_ANALYSIS(nonzero, 1, 0) {

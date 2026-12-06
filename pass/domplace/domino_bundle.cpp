@@ -42,8 +42,7 @@ void compare_areas(const std::string& cell, double liberty, std::optional<double
   if (!lef) {
     diagnostics.push_back(std::format("{} has no LEF footprint", cell));
   } else if (std::abs(*lef - liberty) > 0.01 * std::max(*lef, liberty)) {
-    diagnostics.push_back(
-        std::format("LEF ({:.6g} um^2) and Liberty ({:.6g}) areas of {} differ by more than 1%", *lef, liberty, cell));
+    diagnostics.push_back(std::format("LEF ({:.6g} um^2) and Liberty ({:.6g}) areas of {} differ by more than 1%", *lef, liberty, cell));
   }
 }
 
@@ -73,10 +72,10 @@ void drive(Writer& w, const std::optional<liberty::Output_drive>& d) {
 
 struct Variant {
   usyn::Physical_cell_interface cell;
-  Domino_variant_geometry       geometry;
-  Access_check                  access;
-  size_t                        rung = 0;  // index into the reference register ladder
-  std::string                   twin;      // the other rail template of this rung
+  Domino_variant_geometry geometry;
+  Access_check access;
+  size_t rung = 0;   // index into the reference register ladder
+  std::string twin;  // the other rail template of this rung
 };
 // Row orientations a rail template's bottom rail matches (template_rails).
 std::array<std::string_view, 2> start_orientations(uint32_t rail_template) {
@@ -85,7 +84,7 @@ std::array<std::string_view, 2> start_orientations(uint32_t rail_template) {
 }  // namespace
 
 std::optional<Bundle_design> collect_domino_design(const usyn::Logical_design& design, usyn::Budget& work) {
-  Bundle_design                 out;
+  Bundle_design out;
   std::map<std::string, size_t> masters;
   for (const auto& region : design.regions) {
     if (!region.physical) {
@@ -121,7 +120,7 @@ std::optional<Bundle_design> collect_domino_design(const usyn::Logical_design& d
 }
 
 Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_inputs& inputs, const fs::path& out_dir) {
-  Bundle_result   result;
+  Bundle_result result;
   std::error_code ec;
   fs::remove_all(out_dir, ec);
   try {
@@ -129,17 +128,17 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
       throw std::invalid_argument("a domino bundle needs the reference cells and the technology");
     }
     const auto& reference = *inputs.reference;
-    const auto& tech      = *inputs.geometry.tech;
-    auto&       notes     = result.diagnostics;
-    const auto& site      = inputs.geometry.footprint.site;  // checked when the footprint was resolved
+    const auto& tech = *inputs.geometry.tech;
+    auto& notes = result.diagnostics;
+    const auto& site = inputs.geometry.footprint.site;  // checked when the footprint was resolved
     fs::create_directories(out_dir);
 
     // FO4 and tau of the reference inverter on its NLDM tables, and the
     // logical-effort estimate of every coefficient no option sets
     // (domino_delay.hpp). Without FO4 they stay null with a diagnostic.
-    const auto&           inverter = reference.inverter;
-    const auto            delay    = domino_delay_model(reference, inputs.delay);
-    const auto            c_in     = delay.c_in_ff;
+    const auto& inverter = reference.inverter;
+    const auto delay = domino_delay_model(reference, inputs.delay);
+    const auto c_in = delay.c_in_ff;
     std::optional<double> fo4;
     if (delay.fo4) {
       fo4 = delay.fo4->fo4_ps;
@@ -147,19 +146,18 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
       result.delay_issue = "fo4_ps is null: " + delay.issue + "; the stage delays it scales are null (unmeasured)";
       notes.push_back(result.delay_issue);
     }
-    auto                               stage = inputs.stage;
+    auto stage = inputs.stage;
     std::map<std::string, std::string> sources;
     // The base variant's; each variant records its own register's setup.
     if (!stage.setup_capture_ps) {
       stage.setup_capture_ps = reference.registers.front().setup_ps;
     }
     sources["setup_capture_ps"] = "register-liberty: the base variant's register setup; each variant records its own";
-    sources["hold_capture_ps"]  = "unknown: setup-only model";
-    const auto fraction
-        = [&](const std::optional<double>& option, double fallback, const char* name, std::optional<double>& target) {
-            target        = fo4 ? std::optional<double>{option.value_or(fallback) * *fo4} : std::nullopt;
-            sources[name] = option ? "option" : std::string(kDelaySource);
-          };
+    sources["hold_capture_ps"] = "unknown: setup-only model";
+    const auto fraction = [&](const std::optional<double>& option, double fallback, const char* name, std::optional<double>& target) {
+      target = fo4 ? std::optional<double>{option.value_or(fallback) * *fo4} : std::nullopt;
+      sources[name] = option ? "option" : std::string(kDelaySource);
+    };
     fraction(inputs.setup_eval_fo4, inputs.delay.setup_eval_fo4, "setup_eval_ps", stage.setup_eval_ps);
     fraction(inputs.precharge_margin_fo4, inputs.delay.precharge_margin_fo4, "precharge_margin_ps", stage.precharge_margin_ps);
     // An unset uncertainty is the ideal clock, as the full-cycle
@@ -169,17 +167,16 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
              std::pair{"uncertainty_second_ps", &stage.uncertainty_second_ps}
     }) {
       sources[name] = *target ? "option" : "estimate: ideal clock (0 ps)";
-      *target       = target->value_or(0);
+      *target = target->value_or(0);
     }
     sources["eval_delay_ps"] = inputs.eval_fo4 ? "option" : std::string(kDelaySource);
-    sources["precharge_ps"]  = inputs.precharge_fo4 ? "option" : std::string(kDelaySource);
+    sources["precharge_ps"] = inputs.precharge_fo4 ? "option" : std::string(kDelaySource);
     // Every variant's CLK load, a labeled estimate: its register's CK input
     // plus the clocked domino devices (precharge, foot) at half an inverter
     // input each. Null when either input is unknown.
     std::vector<std::optional<double>> clock_ff;
     for (const auto& r : reference.registers) {
-      clock_ff.push_back(r.clock_ff && c_in ? std::optional<double>{*r.clock_ff + reference.clock_devices / 2.0 * *c_in}
-                                            : std::nullopt);
+      clock_ff.push_back(r.clock_ff && c_in ? std::optional<double>{*r.clock_ff + reference.clock_devices / 2.0 * *c_in} : std::nullopt);
       if (!clock_ff.back()) {
         notes.push_back("pin_caps.clock_ff of the " + r.name + " variants is null: no register CK or inverter input capacitance");
       }
@@ -210,18 +207,17 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
 
     // Abstracts, access checks and models of every master and variant.
     std::vector<std::vector<Variant>> variants(design.masters.size());
-    std::map<std::string, ph::Macro>  macros;
-    auto                              scratch = tech;  // every access check adds its master here
-    std::set<std::string>             unsupported;
-    std::string                       verilog
-        = std::format("// Provisional domino models (model v{}): cycle-level next state only.\n", kDominoModelVersion);
+    std::map<std::string, ph::Macro> macros;
+    auto scratch = tech;  // every access check adds its master here
+    std::set<std::string> unsupported;
+    std::string verilog = std::format("// Provisional domino models (model v{}): cycle-level next state only.\n", kDominoModelVersion);
     const auto models = (out_dir / kBundleModels).string();
     {
       Hhds_graph_library::Scoped_instance scope(models);
-      auto&                               library = Hhds_graph_library::instance(models);
+      auto& library = Hhds_graph_library::instance(models);
       for (size_t m = 0; m < design.masters.size(); ++m) {
-        const auto& master  = design.masters[m];
-        const auto  metrics = master.formula.metrics();
+        const auto& master = design.masters[m];
+        const auto metrics = master.formula.metrics();
         if (!metrics) {
           throw std::invalid_argument("invalid domino master formula: " + master.base);
         }
@@ -230,12 +226,12 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
           // same function, pins and drive.
           std::array<bool, 2> parity{};
           for (uint32_t rail_template = 0; rail_template < 2; ++rail_template) {
-            auto& variant    = variants[m].emplace_back();
-            variant.rung     = v;
-            variant.cell     = domino_interface(master, v, rail_template);
-            variant.twin     = domino_interface(master, v, 1 - rail_template).name;
+            auto& variant = variants[m].emplace_back();
+            variant.rung = v;
+            variant.cell = domino_interface(master, v, rail_template);
+            variant.twin = domino_interface(master, v, 1 - rail_template).name;
             variant.geometry = generate_domino_macro(variant.cell, *metrics, reference, v, inputs.geometry, {}, rail_template);
-            variant.access   = check_domino_access(inputs.geometry, variant.geometry.macro, variant.geometry.halves, scratch);
+            variant.access = check_domino_access(inputs.geometry, variant.geometry.macro, variant.geometry.halves, scratch);
             if (!variant.access.failures.empty()) {
               result.reason = std::format("{}: pin access check failed: {}", variant.cell.name, variant.access.failures.front());
               fs::remove_all(out_dir, ec);
@@ -252,8 +248,7 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
           }
           for (int p = 0; p < 2; ++p) {
             if (!parity[p]) {
-              result.reason
-                  = std::format("{}: no PG rail template fits {} start rows", variants[m].back().cell.name, p ? "odd" : "even");
+              result.reason = std::format("{}: no PG rail template fits {} start rows", variants[m].back().cell.name, p ? "odd" : "even");
               fs::remove_all(out_dir, ec);
               return result;
             }
@@ -271,7 +266,7 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
     write_file(out_dir / kBundleAccess, row_access);
 
     rapidjson::StringBuffer buffer;
-    Writer                  w(buffer);
+    Writer w(buffer);
     w.StartObject();
     number(w, "schema", kBundleSchema);
     number(w, "model_version", kDominoModelVersion);
@@ -390,16 +385,13 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
     w.Key("fo4_ps");
     w.StartObject();
     real(w, "value", fo4);
-    text(w,
-         "source",
-         "liberty-nldm: " + inverter.name + " driving 4 x its input capacitance at a self-consistent input slew (delay_model.fo4)");
+    text(w, "source", "liberty-nldm: " + inverter.name + " driving 4 x its input capacitance at a self-consistent input slew (delay_model.fo4)");
     w.EndObject();
     w.Key("delay_model");
     w.StartObject();
     text(w, "source", kDelaySource);
     text(w, "model", kDelayModel);
-    text(w,
-         "citation",
+    text(w, "citation",
          "I. Sutherland, R. Sproull, D. Harris, Logical Effort: Designing Fast CMOS Circuits (1999), circuit families: "
          "domino gates");
     text(w, "formula", kDelayFormula);
@@ -428,9 +420,7 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
       real(w, "delay_fall_ps", f.delay_fall_ps);
       real(w, "fo4_ps", f.fo4_ps);
       number(w, "iterations", f.iterations);
-      text(w,
-           "method",
-           "each edge's input slew is the opposite output transition at 4 x C_in (fixed point); FO4 is the mean of rise and fall");
+      text(w, "method", "each edge's input slew is the opposite output transition at 4 x C_in (fixed point); FO4 is the mean of rise and fall");
       w.EndObject();
     } else {
       w.Null();
@@ -460,8 +450,8 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
     w.Key("masters");
     w.StartArray();
     for (size_t m = 0; m < design.masters.size(); ++m) {
-      const auto& master  = design.masters[m];
-      const auto  metrics = *master.formula.metrics();
+      const auto& master = design.masters[m];
+      const auto metrics = *master.formula.metrics();
       w.StartObject();
       text(w, "base", master.base);
       text(w, "identity", std::format("{:016x}", master.identity));
@@ -552,8 +542,7 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
         w.EndArray();
         real(w, "reset_ff", c_in);
         real(w, "clock_ff", clock_ff[v]);
-        text(w,
-             "source",
+        text(w, "source",
              std::format("labeled-estimate (U26): a rail = its PDN devices x 1/2 reference-inverter input (the pull-down "
                          "device the delay estimate sizes); RST = one reference-inverter input (the storage reset "
                          "transistor, not characterized); CLK = the register's CK input + {}/2 reference-inverter inputs "
@@ -564,7 +553,7 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
         {
           // eval_delay_ps and precharge_ps: an FO4 option, else the estimate.
           std::string why;
-          const auto  estimate = estimate_stage_delay(delay, metrics, reference.registers[v].d_ff, &why);
+          const auto estimate = estimate_stage_delay(delay, metrics, reference.registers[v].d_ff, &why);
           if (!estimate && (!inputs.eval_fo4 || !inputs.precharge_fo4)) {
             delay_issues.insert(reference.registers[v].name + ": " + why);
           }
@@ -609,10 +598,8 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
           json::string(w, rule);
         }
         w.EndArray();
-        number(w,
-               "compatible_cases",
-               static_cast<uint64_t>(
-                   std::count_if(access.cases.begin(), access.cases.end(), [](const auto& c) { return c.compatible; })));
+        number(w, "compatible_cases",
+               static_cast<uint64_t>(std::count_if(access.cases.begin(), access.cases.end(), [](const auto& c) { return c.compatible; })));
         number(w, "x_phases", access.x_phases);
         json::flag(w, "even_starts", access.parity[0]);
         json::flag(w, "odd_starts", access.parity[1]);
@@ -661,7 +648,7 @@ Bundle_result generate_domino_bundle(const Bundle_design& design, const Bundle_i
     w.EndObject();
     write_file(out_dir / kBundleSidecar, std::string(buffer.GetString()) + "\n");
     result.macros = macros.size();
-    result.ok     = true;
+    result.ok = true;
   } catch (const std::exception& error) {
     result.reason = error.what();
     fs::remove_all(out_dir, ec);
@@ -677,7 +664,7 @@ std::optional<Domino_sidecar> read_domino_sidecar(const fs::path& dir, std::stri
     }
     return std::nullopt;
   }
-  const std::string   contents{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+  const std::string contents{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
   rapidjson::Document doc;
   doc.Parse(contents.c_str(), contents.size());
   return read_domino_sidecar(doc, dir, why);
@@ -697,9 +684,7 @@ std::optional<Domino_sidecar> read_domino_sidecar(const rapidjson::Document& doc
     return refuse(
         std::format("{} is schema {}; this build reads schema {} only (regenerate the bundle with pass.usyn "
                     "physical=domino_provisional)",
-                    kBundleSidecar,
-                    schema,
-                    kBundleSchema));
+                    kBundleSidecar, schema, kBundleSchema));
   }
   Domino_sidecar sidecar;
   sidecar.lef = dir / kBundleLef;
@@ -714,14 +699,12 @@ std::optional<Domino_sidecar> read_domino_sidecar(const rapidjson::Document& doc
   if (!doc.HasMember("masters") || !doc["masters"].IsArray() || !doc.HasMember("instances") || !doc["instances"].IsArray()) {
     return refuse("sidecar has no masters or instances");
   }
-  bool       malformed = false;
-  const auto estimate
-      = [&](const rapidjson::Value& object, const char* key) { return json::read_estimate(object, key, malformed); };
+  bool malformed = false;
+  const auto estimate = [&](const rapidjson::Value& object, const char* key) { return json::read_estimate(object, key, malformed); };
   const auto string = [&](const rapidjson::Value& object, const char* key) { return json::read_text(object, key, malformed); };
   // Each variant's register resolves to its clock and output pin names.
   std::map<std::string, std::pair<std::string, std::string>> register_pins;  // name -> (clk, q)
-  if (!doc.HasMember("reference") || !doc["reference"].IsObject() || !doc["reference"].HasMember("registers")
-      || !doc["reference"]["registers"].IsArray()) {
+  if (!doc.HasMember("reference") || !doc["reference"].IsObject() || !doc["reference"].HasMember("registers") || !doc["reference"]["registers"].IsArray()) {
     return refuse("sidecar has no reference registers");
   }
   for (const auto& r : doc["reference"]["registers"].GetArray()) {
@@ -731,11 +714,10 @@ std::optional<Domino_sidecar> read_domino_sidecar(const rapidjson::Document& doc
     register_pins[string(r, "name")] = {string(r["pins"], "clk"), string(r["pins"], "q")};
   }
   for (const auto& master : doc["masters"].GetArray()) {
-    if (!master.IsObject() || !master.HasMember("variants") || !master["variants"].IsArray() || !master.HasMember("rails")
-        || !master["rails"].IsArray()) {
+    if (!master.IsObject() || !master.HasMember("variants") || !master["variants"].IsArray() || !master.HasMember("rails") || !master["rails"].IsArray()) {
       return refuse("malformed master");
     }
-    const auto               base = string(master, "base");
+    const auto base = string(master, "base");
     std::vector<std::string> rails;
     for (const auto& rail : master["rails"].GetArray()) {
       rails.push_back(string(rail, "pin"));
@@ -747,24 +729,22 @@ std::optional<Domino_sidecar> read_domino_sidecar(const rapidjson::Document& doc
     }
     std::map<std::string, uint32_t> ranks;  // by family: the register ladder order
     for (const auto& variant : master["variants"].GetArray()) {
-      if (!variant.IsObject() || !variant.HasMember("name") || !variant["name"].IsString() || !variant.HasMember("halves")
-          || !variant["halves"].IsArray() || variant["halves"].Size() != 2 || !variant.HasMember("width_dbu")
-          || !variant["width_dbu"].IsUint64() || !variant.HasMember("pin_caps") || !variant.HasMember("drive")
-          || !variant.HasMember("timing") || !variant["timing"].IsObject()) {
+      if (!variant.IsObject() || !variant.HasMember("name") || !variant["name"].IsString() || !variant.HasMember("halves") || !variant["halves"].IsArray()
+          || variant["halves"].Size() != 2 || !variant.HasMember("width_dbu") || !variant["width_dbu"].IsUint64() || !variant.HasMember("pin_caps")
+          || !variant.HasMember("drive") || !variant.HasMember("timing") || !variant["timing"].IsObject()) {
         return refuse("malformed master variant");
       }
       Catalog_entry entry;
-      entry.name             = string(variant, "name");
-      entry.register_cell    = string(variant, "register");
-      entry.rails            = rails;
-      entry.reset_pin        = reset;
-      entry.width_dbu        = static_cast<int64_t>(variant["width_dbu"].GetUint64());
-      entry.a_footprint_um2  = estimate(variant, "a_footprint_um2").value_or(0);
-      entry.a_estimate_um2   = estimate(variant, "a_estimate_um2").value_or(0);
+      entry.name = string(variant, "name");
+      entry.register_cell = string(variant, "register");
+      entry.rails = rails;
+      entry.reset_pin = reset;
+      entry.width_dbu = static_cast<int64_t>(variant["width_dbu"].GetUint64());
+      entry.a_footprint_um2 = estimate(variant, "a_footprint_um2").value_or(0);
+      entry.a_estimate_um2 = estimate(variant, "a_estimate_um2").value_or(0);
       // U26: one capacitance per rail pin, in pin order.
-      const auto& caps       = variant["pin_caps"];
-      if (!caps.IsObject() || !caps.HasMember("rails_ff") || !caps["rails_ff"].IsArray()
-          || caps["rails_ff"].Size() != rails.size()) {
+      const auto& caps = variant["pin_caps"];
+      if (!caps.IsObject() || !caps.HasMember("rails_ff") || !caps["rails_ff"].IsArray() || caps["rails_ff"].Size() != rails.size()) {
         return refuse("variant " + entry.name + " has no per-rail pin capacitance");
       }
       for (const auto& value : caps["rails_ff"].GetArray()) {
@@ -776,11 +756,11 @@ std::optional<Domino_sidecar> read_domino_sidecar(const rapidjson::Document& doc
           return refuse("variant " + entry.name + " has a malformed rail pin capacitance");
         }
       }
-      entry.reset_ff         = estimate(caps, "reset_ff");
-      entry.clock_ff         = estimate(caps, "clock_ff");
+      entry.reset_ff = estimate(caps, "reset_ff");
+      entry.clock_ff = estimate(caps, "clock_ff");
       entry.setup_capture_ps = estimate(variant, "setup_capture_ps");
-      entry.eval_delay_ps    = estimate(variant["timing"], "eval_delay_ps");
-      entry.precharge_ps     = estimate(variant["timing"], "precharge_ps");
+      entry.eval_delay_ps = estimate(variant["timing"], "eval_delay_ps");
+      entry.precharge_ps = estimate(variant["timing"], "precharge_ps");
       if (const auto pins = register_pins.find(entry.register_cell); pins != register_pins.end()) {
         std::tie(entry.clk_pin, entry.q_pin) = pins->second;
       } else {
@@ -792,8 +772,8 @@ std::optional<Domino_sidecar> read_domino_sidecar(const rapidjson::Document& doc
         return refuse("variant " + entry.name + " is not named after its master " + base);
       }
       entry.family = base + entry.name.substr(tag);
-      entry.base   = base;
-      entry.rank   = ranks[entry.family]++;
+      entry.base = base;
+      entry.rank = ranks[entry.family]++;
       // The other PG rail template; without one, starts of the other rail
       // parity are refused at placement.
       if (variant.HasMember("rail_twin")) {
@@ -804,14 +784,14 @@ std::optional<Domino_sidecar> read_domino_sidecar(const rapidjson::Document& doc
       }
       if (const auto& d = variant["drive"]; !d.IsNull()) {
         liberty::Output_drive model;
-        model.sequential         = true;
-        model.name               = entry.name;
-        model.output             = "Q";
-        model.intrinsic_ps       = estimate(d, "intrinsic_ps").value_or(0);
-        model.resistance_ohm     = estimate(d, "resistance_ohm").value_or(0);
+        model.sequential = true;
+        model.name = entry.name;
+        model.output = "Q";
+        model.intrinsic_ps = estimate(d, "intrinsic_ps").value_or(0);
+        model.resistance_ohm = estimate(d, "resistance_ohm").value_or(0);
         model.max_capacitance_ff = estimate(d, "max_capacitance_ff");
-        model.max_transition_ps  = estimate(d, "max_transition_ps");
-        entry.drive              = model;
+        model.max_transition_ps = estimate(d, "max_transition_ps");
+        entry.drive = model;
       }
       if (malformed) {
         return refuse("malformed variant " + entry.name);

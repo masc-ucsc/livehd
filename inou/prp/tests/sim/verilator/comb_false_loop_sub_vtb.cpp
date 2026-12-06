@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 // Verilator twin of inou/prp/tests/sim/comb_false_loop_sub.prp.
 //
 // THIS ONE IS NOT A "LIVEHD FAILS, VERILATOR PASSES" DIFFERENTIAL — the fixture
@@ -56,32 +58,32 @@ int main(int argc, char** argv) {
 
   dut.clock = 0;
   dut.reset = 1;
-  dut.a     = 0;
-  dut.b     = 0;
-  dut.d     = 0;
-  dut.bump  = 0;
+  dut.a = 0;
+  dut.b = 0;
+  dut.d = 0;
+  dut.bump = 0;
   dut.eval();
   advance_clock(&dut);
   dut.reset = 0;
 
   for (int c = 0; c < 6; ++c) {
-    const uint32_t av   = 10 + c;
-    const uint32_t bv   = 20 + 2 * c;
-    const uint32_t dv   = 3 + c;
+    const uint32_t av = 10 + c;
+    const uint32_t bv = 20 + 2 * c;
+    const uint32_t dv = 3 + c;
     const uint32_t bump = 7;
 
-    dut.a    = av;
-    dut.b    = bv;
-    dut.d    = dv;
+    dut.a = av;
+    dut.b = bv;
+    dut.d = dv;
     dut.bump = bump;
     dut.eval();
     advance_clock(&dut);
 
     // The ONLY evaluation order that exists: o1, then the caller's back edge,
     // then o2. The fixture's Pyrope testbench computes exactly this.
-    const uint32_t g_o1   = av + bv;
+    const uint32_t g_o1 = av + bv;
     const uint32_t g_back = (g_o1 + bump) & 0xFF;
-    const uint32_t g_o2   = g_back * dv;
+    const uint32_t g_o2 = g_back * dv;
 
     check(c, "sum", dut.sum, g_o1);    // CONTROL: outside the false loop
     check(c, "prod", dut.prod, g_o2);  // the cone fed by the back edge
@@ -93,7 +95,8 @@ int main(int argc, char** argv) {
     std::printf("FAIL comb_false_loop_sub: %d mismatch(es) under verilator\n", failures);
     return 1;
   }
-  std::printf("PASS comb_false_loop_sub: the false loop through an atomic call "
-              "produces the same values under verilator as under lhd sim\n");
+  std::printf(
+      "PASS comb_false_loop_sub: the false loop through an atomic call "
+      "produces the same values under verilator as under lhd sim\n");
   return 0;
 }

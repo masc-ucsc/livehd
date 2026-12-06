@@ -28,24 +28,8 @@ void field(A& a, Macro_pin& v) {
 }
 template <class A>
 void field(A& a, Node& v) {
-  fields(a,
-         v.name,
-         v.kind,
-         v.movable,
-         v.w,
-         v.h,
-         v.seq,
-         v.master,
-         v.klass,
-         v.pins,
-         v.orient,
-         v.exclusion,
-         v.external_name,
-         v.signal_pins,
-         v.allowed_orientations,
-         v.group,
-         v.source_file_id,
-         v.source_line);
+  fields(a, v.name, v.kind, v.movable, v.w, v.h, v.seq, v.master, v.klass, v.pins, v.orient, v.exclusion, v.external_name, v.signal_pins,
+         v.allowed_orientations, v.group, v.source_file_id, v.source_line);
 }
 template <class A>
 void field(A& a, Macro_tracks& v) {
@@ -53,17 +37,7 @@ void field(A& a, Macro_tracks& v) {
 }
 template <class A>
 void field(A& a, Clock_net& v) {
-  fields(a,
-         v.name,
-         v.driver,
-         v.sinks,
-         v.sink_pins,
-         v.arrival_ps,
-         v.stage_delay_ps,
-         v.far_slew_ps,
-         v.load_ff,
-         v.drive_steps,
-         v.leaf);
+  fields(a, v.name, v.driver, v.sinks, v.sink_pins, v.arrival_ps, v.stage_delay_ps, v.far_slew_ps, v.load_ff, v.drive_steps, v.leaf);
 }
 template <class A>
 void field(A& a, Centroid& v) {
@@ -71,33 +45,9 @@ void field(A& a, Centroid& v) {
 }
 template <class A>
 void physical_scene_fields(A& a, Scene& v) {
-  fields(a,
-         v.design,
-         v.phase,
-         v.die,
-         v.frame_die,
-         v.halo_x,
-         v.halo_y,
-         v.channel_x,
-         v.channel_y,
-         v.row_height,
-         v.site_width,
-         v.cell_area,
-         v.macro_area,
-         v.dead_pitch,
-         v.dead_narrow_x,
-         v.dead_narrow_y,
-         v.dead_min_area,
-         v.dead_pocket_fraction,
-         v.dbu_per_um,
-         v.nodes,
-         v.source_files,
-         v.regions,
-         v.exclusions,
-         v.groups,
-         v.centroids,
-         v.topology_hash,
-         v.masters_hash);
+  fields(a, v.design, v.phase, v.die, v.frame_die, v.halo_x, v.halo_y, v.channel_x, v.channel_y, v.row_height, v.site_width, v.cell_area, v.macro_area,
+         v.dead_pitch, v.dead_narrow_x, v.dead_narrow_y, v.dead_min_area, v.dead_pocket_fraction, v.dbu_per_um, v.nodes, v.source_files, v.regions,
+         v.exclusions, v.groups, v.centroids, v.topology_hash, v.masters_hash);
 }
 template <class A>
 void field(A& a, Scene& v) {
@@ -122,19 +72,8 @@ void field(A& a, Stage_switch& v) {
 }
 template <class A>
 void field(A& a, Stats& v) {
-  fields(a,
-         v.iteration,
-         v.hpwl_um,
-         v.overflow,
-         v.wns_ps,
-         v.tns_ps,
-         v.has_timing,
-         v.timing_iteration,
-         v.centroids,
-         v.gp_steps,
-         v.optimizer_identity,
-         v.native_gp,
-         v.native_gp_reason);
+  fields(a, v.iteration, v.hpwl_um, v.overflow, v.wns_ps, v.tns_ps, v.has_timing, v.timing_iteration, v.centroids, v.gp_steps, v.optimizer_identity,
+         v.native_gp, v.native_gp_reason);
 }
 template <class A>
 void field(A& a, Frame& v) {
@@ -174,28 +113,8 @@ void field(A& a, Timing_trial& v) {
 }
 template <class A>
 void field(A& a, Timing_query& v) {
-  fields(a,
-         v.request_checkpoint,
-         v.checkpoint,
-         v.checkpoint_error,
-         v.native_endpoint,
-         v.rc_s,
-         v.sta_s,
-         v.hpwl_um,
-         v.hold_wns_ps,
-         v.trials,
-         v.rollback_verified,
-         v.baseline_failing,
-         v.wns_ps,
-         v.tns_ps,
-         v.want_critical,
-         v.n,
-         v.margin_ps,
-         v.critical,
-         v.full,
-         v.electrical_violations,
-         v.path,
-         v.endpoints);
+  fields(a, v.request_checkpoint, v.checkpoint, v.checkpoint_error, v.native_endpoint, v.rc_s, v.sta_s, v.hpwl_um, v.hold_wns_ps, v.trials, v.rollback_verified,
+         v.baseline_failing, v.wns_ps, v.tns_ps, v.want_critical, v.n, v.margin_ps, v.critical, v.full, v.electrical_violations, v.path, v.endpoints);
 }
 template <class A>
 void field(A& a, Restart_request& v) {
@@ -211,63 +130,13 @@ void field(A& a, Fork_launch& v) {
 }
 template <class A>
 void field(A& a, Config& v) {
-  fields(a,
-         v.intent,
-         v.input_identity,
-         v.source_identity,
-         v.centroid_strength,
-         v.score,
-         v.score_estimator,
-         v.policy,
-         v.port,
-         v.poll,
-         v.min_iters,
-         v.history_every,
-         v.history_mb,
-         v.timing_budget,
-         v.trace_path,
-         v.experiment_path,
-         v.token,
-         v.interactive,
-         v.feedback_dir,
-         v.start_paused,
-         v.shot_dir,
-         v.video_dir,
-         v.agent_socket,
-         v.replay_path,
-         v.resume_label,
-         v.resume_nth,
-         v.replay_limit_seq,
-         v.fork_dir,
-         v.hello,
-         v.worker_args,
-         v.region_args,
-         v.validation_args,
-         v.invocation_start_s,
-         v.target,
-         v.explore_timeout,
-         v.tier_timeout,
-         v.worker_memory_mb,
-         v.session_root_pid,
-         v.session_memory_bytes,
-         v.worker_disk_mb,
-         v.history_result_mb,
-         v.explore_open,
-         v.explore_queue,
-         v.explore_jobs,
-         v.explore_threads,
-         v.heavy_jobs,
-         v.snapshot_available,
-         v.explore_worker,
-         v.repair_available,
-         v.scoped_repair_worker,
-         v.batch_worker,
-         v.timing_call_limit,
-         v.resynthesis_available,
-         v.terminal_sizing,
-         v.terminal_buffering,
-         v.terminal_resynthesis,
-         v.repair_limit);
+  fields(a, v.intent, v.input_identity, v.source_identity, v.centroid_strength, v.score, v.score_estimator, v.policy, v.port, v.poll, v.min_iters,
+         v.history_every, v.history_mb, v.timing_budget, v.trace_path, v.experiment_path, v.token, v.interactive, v.feedback_dir, v.start_paused, v.shot_dir,
+         v.video_dir, v.agent_socket, v.replay_path, v.resume_label, v.resume_nth, v.replay_limit_seq, v.fork_dir, v.hello, v.worker_args, v.region_args,
+         v.validation_args, v.invocation_start_s, v.target, v.explore_timeout, v.tier_timeout, v.worker_memory_mb, v.session_root_pid, v.session_memory_bytes,
+         v.worker_disk_mb, v.history_result_mb, v.explore_open, v.explore_queue, v.explore_jobs, v.explore_threads, v.heavy_jobs, v.snapshot_available,
+         v.explore_worker, v.repair_available, v.scoped_repair_worker, v.batch_worker, v.timing_call_limit, v.resynthesis_available, v.terminal_sizing,
+         v.terminal_buffering, v.terminal_resynthesis, v.repair_limit);
 }
 namespace wire {
 using livehd::binary_message::field;

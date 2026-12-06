@@ -9,9 +9,9 @@ namespace livehd::usyn {
 TEST(XagLnet, AllThreeInputFunctionsSurviveImport) {
   for (uint32_t bits = 0; bits < 256; ++bits) {
     synth::Lnet net;
-    const auto  a = net.add_input("a"), b = net.add_input("b"), c = net.add_input("c");
+    const auto a = net.add_input("a"), b = net.add_input("b"), c = net.add_input("c");
     net.add_output(net.add_lut({a, b, c}, bits), "out");
-    Budget     work{100000};
+    Budget work{100000};
     const auto imported = import_lnet(net, work);
     ASSERT_EQ(imported.status, Status::feasible) << imported.reason;
     const auto exported = export_lnet(imported, work);
@@ -35,7 +35,7 @@ TEST(XagLnet, AllThreeInputFunctionsSurviveImport) {
     const std::array<Id, 3> leaves{imported.inputs[0].id, imported.inputs[1].id, imported.inputs[2].id};
     // Whole-cone collection removes unused inputs. Evaluate with their source
     // indices so constants and functions of a strict support subset count too.
-    const auto              cut = whole_cone(imported.graph, imported.outputs[0].signal, {}, work);
+    const auto cut = whole_cone(imported.graph, imported.outputs[0].signal, {}, work);
     ASSERT_EQ(cut.status, Status::feasible);
     const auto f = window_function(imported.graph, cut, work);
     ASSERT_EQ(f.status, Status::feasible);
@@ -55,12 +55,12 @@ TEST(XagLnet, AllThreeInputFunctionsSurviveImport) {
 
 TEST(XagLnet, StateNamesInitializationAndFeedbackRemainExplicit) {
   synth::Lnet net;
-  const auto  a   = net.add_input("a");
-  const auto  reg = net.add_latch("hier.counter[3]", '1');
-  const auto  q   = net.latch(reg).q;
+  const auto a = net.add_input("a");
+  const auto reg = net.add_latch("hier.counter[3]", '1');
+  const auto q = net.latch(reg).q;
   net.set_latch_input(reg, net.add_lut({a, q}, synth::Lnet::kXor2));
   net.add_output(q, "q");
-  Budget     work{10000};
+  Budget work{10000};
   const auto imported = import_lnet(net, work);
   ASSERT_EQ(imported.status, Status::feasible) << imported.reason;
   ASSERT_EQ(imported.state.size(), 1U);
@@ -70,13 +70,13 @@ TEST(XagLnet, StateNamesInitializationAndFeedbackRemainExplicit) {
   EXPECT_EQ(imported.outputs[0].signal, state.q);
   EXPECT_EQ(imported.graph.node(state.d.id).kind, Xag::Kind::xor_gate);
   const auto cut = whole_cone(imported.graph, state.d, {}, work);
-  const auto f   = window_function(imported.graph, cut, work);
+  const auto f = window_function(imported.graph, cut, work);
   ASSERT_EQ(f.status, Status::feasible);
   EXPECT_EQ(f.table.words[0], 6U);
 }
 
 TEST(XagLnet, WideLutAndExplicitAdmissionLimits) {
-  synth::Lnet             net;
+  synth::Lnet net;
   std::vector<synth::Lid> inputs;
   for (uint32_t j = 0; j < 8; ++j) {
     inputs.push_back(net.add_input(std::to_string(j)));
@@ -86,11 +86,11 @@ TEST(XagLnet, WideLutAndExplicitAdmissionLimits) {
     table[x / 64] |= static_cast<uint64_t>((std::popcount(x) & 1) != 0) << (x % 64);
   }
   net.add_output(net.add_lut(inputs, table), "parity");
-  Budget     work{10000};
+  Budget work{10000};
   const auto imported = import_lnet(net, work);
   ASSERT_EQ(imported.status, Status::feasible) << imported.reason;
   const auto cut = whole_cone(imported.graph, imported.outputs[0].signal, {}, work);
-  const auto f   = window_function(imported.graph, cut, work);
+  const auto f = window_function(imported.graph, cut, work);
   ASSERT_EQ(f.status, Status::feasible);
   EXPECT_EQ(f.table.words, (std::vector<uint64_t>{table.begin(), table.end()}));
   Budget none{0};

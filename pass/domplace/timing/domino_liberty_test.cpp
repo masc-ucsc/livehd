@@ -15,7 +15,7 @@ const model::Library& base() {
 }
 Domino_timing_view view(const test::Sidecar& sidecar, const std::string& name) {
   std::string why;
-  auto        read = read_domino_timing(sidecar.write(name), &why);
+  auto read = read_domino_timing(sidecar.write(name), &why);
   EXPECT_TRUE(read) << why;
   return read.value_or(Domino_timing_view{});
 }
@@ -29,9 +29,9 @@ double scalar_of(const std::optional<model::Table>& table) {
 // the rail setup moved from the T/2 capture to the next clock edge.
 TEST(DominoLiberty, RoundTripsTheCharacterizedCells) {
   test::Sidecar sidecar;
-  const auto    v    = view(sidecar, "liberty_round_trip");
-  const auto    text = domino_liberty(v, base(), 100);
-  const auto    lib  = model::parse(text);
+  const auto v = view(sidecar, "liberty_round_trip");
+  const auto text = domino_liberty(v, base(), 100);
+  const auto lib = model::parse(text);
   ASSERT_EQ(lib.cells.size(), 2U);
   for (const auto& name : {test::kDomino, test::kQn}) {
     ASSERT_TRUE(lib.cells.contains(name)) << name;
@@ -62,18 +62,18 @@ TEST(DominoLiberty, RoundTripsTheCharacterizedCells) {
 
 TEST(DominoLiberty, ShiftFollowsThePeriod) {
   test::Sidecar sidecar;
-  const auto    v   = view(sidecar, "liberty_period");
-  const auto    lib = model::parse(domino_liberty(v, base(), 700));
+  const auto v = view(sidecar, "liberty_period");
+  const auto lib = model::parse(domino_liberty(v, base(), 700));
   EXPECT_DOUBLE_EQ(scalar_of(lib.cells.at(test::kDomino).pins.at("R0").arcs.at(0).constraint[0]), 3 + 1 + 350);
 }
 
 TEST(DominoLiberty, RefusesWhatItCannotTimeInsteadOfWritingAZero) {
   test::Sidecar sidecar;
-  const auto    v = view(sidecar, "liberty_refuse");
+  const auto v = view(sidecar, "liberty_refuse");
   EXPECT_THROW(domino_liberty(v, base(), 0), std::runtime_error);
   test::Sidecar unmeasured;
   unmeasured.stage["setup_eval_ps"] = std::nullopt;
-  const auto u                      = view(unmeasured, "liberty_unmeasured");
+  const auto u = view(unmeasured, "liberty_unmeasured");
   EXPECT_THROW(domino_liberty(u, base(), 100), std::runtime_error);
 }
 }  // namespace livehd::domplace::timing

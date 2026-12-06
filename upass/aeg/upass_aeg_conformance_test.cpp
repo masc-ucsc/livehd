@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // The tree aegraph's import table against lnast.tolg. The rule fuzz/prove tests
 // check every rule on micro-LGraphs; what they cannot see is whether the tree
@@ -35,13 +35,13 @@ namespace {
 
 namespace fs = std::filesystem;
 namespace gu = livehd::graph_util;
-using N      = Lnast_ntype;
-using Ltype  = Lnast_ntype::Lnast_ntype_int;
+using N = Lnast_ntype;
+using Ltype = Lnast_ntype::Lnast_ntype_int;
 
 std::string fresh_lib_dir() {
-  static int  serial = 0;
-  const char* tmp    = std::getenv("TEST_TMPDIR");
-  auto        path   = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / std::format("treeaeg_conf_{}", serial++);
+  static int serial = 0;
+  const char* tmp = std::getenv("TEST_TMPDIR");
+  auto path = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / std::format("treeaeg_conf_{}", serial++);
   fs::remove_all(path);
   return path.string();
 }
@@ -53,8 +53,8 @@ bool is_const_text(std::string_view s) {
 // top -> stmts -> [op(%t, operands...), store(o, %t)] with ports `ins` (integer
 // unless named b*: boolean) and the output `o`.
 std::shared_ptr<Lnast> unit(std::string_view name, Ltype t, const std::vector<std::string>& ops, const std::vector<std::string>& ins) {
-  auto ln    = std::make_shared<Lnast>(name);
-  auto root  = ln->set_root(N::create_top());
+  auto ln = std::make_shared<Lnast>(name);
+  auto root = ln->set_root(N::create_top());
   auto stmts = ln->add_child(root, N::create_stmts());
   for (const auto& i : ins) {
     Lnast_io_entry e;
@@ -83,8 +83,8 @@ std::shared_ptr<Lnast> unit(std::string_view name, Ltype t, const std::vector<st
 }
 
 std::shared_ptr<hhds::Graph> lower(const std::shared_ptr<Lnast>& ln) {
-  const auto               lib = fresh_lib_dir();
-  uPass_tolg::Registry     reg{ln};
+  const auto lib = fresh_lib_dir();
+  uPass_tolg::Registry reg{ln};
   uPass_tolg::detect_lg_collisions(reg);
   uPass_tolg::register_io(ln, lib, reg);
   return uPass_tolg::run(ln, lib, reg);
@@ -111,7 +111,7 @@ std::optional<Dlop> eval_pin(const hhds::Pin_class& pin) {
     return gu::const_of(pin);
   }
   const auto node = pin.get_master_node();
-  const auto op   = gu::type_op_of(node);
+  const auto op = gu::type_op_of(node);
   std::vector<livehd::aegraph::Eval_arg> args;
   for (const auto& sink : node.inp_sorted_pins()) {
     const auto drivers = sink.get_driver_pins();
@@ -135,8 +135,8 @@ std::string describe(const hhds::Pin_class& pin) {
   if (gu::is_graph_input_pin(pin)) {
     return std::string(gu::pin_name_of(pin));
   }
-  const auto               node = pin.get_master_node();
-  const auto               op   = gu::type_op_of(node);
+  const auto node = pin.get_master_node();
+  const auto op = gu::type_op_of(node);
   std::vector<std::string> parts;
   for (const auto& sink : node.inp_sorted_pins()) {
     for (const auto& d : sink.get_driver_pins()) {
@@ -152,7 +152,7 @@ std::string describe(const hhds::Pin_class& pin) {
 }
 
 struct Case {
-  Ltype                    t;
+  Ltype t;
   std::vector<std::string> ops;
 };
 
@@ -166,7 +166,7 @@ std::string rand_value(std::mt19937_64& rng) {
     case 2 : return spell(-static_cast<int64_t>(rng() % 100000) - 1);
     default: {
       auto v = Dlop::create_integer(static_cast<int64_t>(rng() >> 1));
-      v      = v->shl_op(*Dlop::create_integer(static_cast<int64_t>(rng() % 40)));
+      v = v->shl_op(*Dlop::create_integer(static_cast<int64_t>(rng() % 40)));
       return (rng() % 2 == 0 ? v : v->sub_op(*Dlop::create_integer(0))->mult_op(*Dlop::create_integer(-1)))->to_pyrope();
     }
   }
@@ -177,38 +177,48 @@ std::vector<Case> value_cases(std::mt19937_64& rng) {
   for (int rep = 0; rep < 12; ++rep) {
     const auto a = rand_value(rng);
     const auto b = rand_value(rng);
-    for (const auto t : {N::Lnast_ntype_plus,
-                         N::Lnast_ntype_minus,
-                         N::Lnast_ntype_mult,
-                         N::Lnast_ntype_bit_and,
-                         N::Lnast_ntype_bit_or,
-                         N::Lnast_ntype_bit_xor,
-                         N::Lnast_ntype_eq,
-                         N::Lnast_ntype_ne,
-                         N::Lnast_ntype_lt,
-                         N::Lnast_ntype_le,
-                         N::Lnast_ntype_gt,
-                         N::Lnast_ntype_ge}) {
-      cases.push_back({t, {a, b}});
+    for (const auto t : {N::Lnast_ntype_plus, N::Lnast_ntype_minus, N::Lnast_ntype_mult, N::Lnast_ntype_bit_and, N::Lnast_ntype_bit_or, N::Lnast_ntype_bit_xor,
+                         N::Lnast_ntype_eq, N::Lnast_ntype_ne, N::Lnast_ntype_lt, N::Lnast_ntype_le, N::Lnast_ntype_gt, N::Lnast_ntype_ge}) {
+      cases.push_back({
+          t, {a, b}
+      });
     }
     if (b != "0") {
-      cases.push_back({N::Lnast_ntype_div, {a, b}});
+      cases.push_back({
+          N::Lnast_ntype_div, {a, b}
+      });
     }
     const auto amt = spell(static_cast<int64_t>(rng() % 20));
-    cases.push_back({N::Lnast_ntype_shl, {a, amt}});
-    cases.push_back({N::Lnast_ntype_sra, {a, amt}});
+    cases.push_back({
+        N::Lnast_ntype_shl, {a, amt}
+    });
+    cases.push_back({
+        N::Lnast_ntype_sra, {a, amt}
+    });
     cases.push_back({N::Lnast_ntype_bit_not, {a}});
     const auto bits = static_cast<int64_t>(rng() % 16) + 1;
-    cases.push_back({N::Lnast_ntype_bit_not, {spell(static_cast<int64_t>(rng() % (uint64_t{1} << bits))), spell(bits)}});
+    cases.push_back({
+        N::Lnast_ntype_bit_not, {spell(static_cast<int64_t>(rng() % (uint64_t{1} << bits))), spell(bits)}
+    });
     const auto lo = static_cast<int64_t>(rng() % 10);
-    cases.push_back({N::Lnast_ntype_get_mask, {a, spell(lo), spell(lo + static_cast<int64_t>(rng() % 12) - 2)}});
-    cases.push_back({N::Lnast_ntype_get_mask, {a, spell(lo)}});
-    cases.push_back({N::Lnast_ntype_sext, {a, spell(static_cast<int64_t>(rng() % 12))}});
+    cases.push_back({
+        N::Lnast_ntype_get_mask, {a, spell(lo), spell(lo + static_cast<int64_t>(rng() % 12) - 2)}
+    });
+    cases.push_back({
+        N::Lnast_ntype_get_mask, {a, spell(lo)}
+    });
+    cases.push_back({
+        N::Lnast_ntype_sext, {a, spell(static_cast<int64_t>(rng() % 12))}
+    });
     cases.push_back({N::Lnast_ntype_red_or, {a}});
     const std::string ba = rng() % 2 == 0 ? "true" : "false";
     const std::string bb = rng() % 2 == 0 ? "true" : "false";
-    cases.push_back({N::Lnast_ntype_log_and, {ba, bb}});
-    cases.push_back({N::Lnast_ntype_log_or, {ba, bb}});
+    cases.push_back({
+        N::Lnast_ntype_log_and, {ba, bb}
+    });
+    cases.push_back({
+        N::Lnast_ntype_log_or, {ba, bb}
+    });
     cases.push_back({N::Lnast_ntype_log_not, {ba}});
   }
   return cases;
@@ -218,15 +228,15 @@ std::vector<Case> value_cases(std::mt19937_64& rng) {
 
 TEST(TreeAegConformance, ConstantFoldsMatchTolg) {
   std::mt19937_64 rng(20261114);
-  size_t          checked = 0;
-  size_t          serial  = 0;
+  size_t checked = 0;
+  size_t serial = 0;
   for (const auto& c : value_cases(rng)) {
     const auto name = std::format("conf_v{}", serial++);
     // The tree side: the constant the step leaves in o's store.
     auto tree = unit(name, c.t, c.ops, {});
     (void)upass::aeg::rewrite_staging({*tree, tree->io_meta(), name});
     const auto store = tree->get_root().first_child().first_child().next_sibling();
-    const auto rhs   = store.first_child().next_sibling();
+    const auto rhs = store.first_child().next_sibling();
     // The graph side.
     auto g = lower(unit(name, c.t, c.ops, {}));
     ASSERT_TRUE(g) << name;
@@ -250,28 +260,45 @@ TEST(TreeAegConformance, ConstantFoldsMatchTolg) {
 
 TEST(TreeAegConformance, ImportedCellsMatchTolgSinkBySink) {
   const std::vector<Case> cases = {
-      {N::Lnast_ntype_plus, {"a", "c"}},      {N::Lnast_ntype_minus, {"a", "c"}},    {N::Lnast_ntype_mult, {"a", "c"}},
-      {N::Lnast_ntype_div, {"a", "c"}},       {N::Lnast_ntype_bit_and, {"a", "c"}},  {N::Lnast_ntype_bit_or, {"a", "c"}},
-      {N::Lnast_ntype_bit_xor, {"a", "c"}},   {N::Lnast_ntype_log_and, {"ba", "bc"}}, {N::Lnast_ntype_log_or, {"ba", "bc"}},
-      {N::Lnast_ntype_log_not, {"ba"}},       {N::Lnast_ntype_eq, {"a", "c"}},       {N::Lnast_ntype_ne, {"a", "c"}},
-      {N::Lnast_ntype_lt, {"a", "c"}},        {N::Lnast_ntype_le, {"a", "c"}},       {N::Lnast_ntype_gt, {"a", "c"}},
-      {N::Lnast_ntype_ge, {"a", "c"}},        {N::Lnast_ntype_shl, {"a", "c"}},      {N::Lnast_ntype_sra, {"a", "c"}},
-      {N::Lnast_ntype_bit_not, {"a"}},        {N::Lnast_ntype_bit_not, {"a", "8"}},  {N::Lnast_ntype_get_mask, {"a", "2", "9"}},
-      {N::Lnast_ntype_get_mask, {"a", "3"}},  {N::Lnast_ntype_sext, {"a", "5"}},     {N::Lnast_ntype_red_or, {"a"}},
-      {N::Lnast_ntype_minus, {"a", "c", "a"}}, {N::Lnast_ntype_plus, {"a", "c", "a"}},
+      {    N::Lnast_ntype_plus,      {"a", "c"}},
+      {   N::Lnast_ntype_minus,      {"a", "c"}},
+      {    N::Lnast_ntype_mult,      {"a", "c"}},
+      {     N::Lnast_ntype_div,      {"a", "c"}},
+      { N::Lnast_ntype_bit_and,      {"a", "c"}},
+      {  N::Lnast_ntype_bit_or,      {"a", "c"}},
+      { N::Lnast_ntype_bit_xor,      {"a", "c"}},
+      { N::Lnast_ntype_log_and,    {"ba", "bc"}},
+      {  N::Lnast_ntype_log_or,    {"ba", "bc"}},
+      { N::Lnast_ntype_log_not,          {"ba"}},
+      {      N::Lnast_ntype_eq,      {"a", "c"}},
+      {      N::Lnast_ntype_ne,      {"a", "c"}},
+      {      N::Lnast_ntype_lt,      {"a", "c"}},
+      {      N::Lnast_ntype_le,      {"a", "c"}},
+      {      N::Lnast_ntype_gt,      {"a", "c"}},
+      {      N::Lnast_ntype_ge,      {"a", "c"}},
+      {     N::Lnast_ntype_shl,      {"a", "c"}},
+      {     N::Lnast_ntype_sra,      {"a", "c"}},
+      { N::Lnast_ntype_bit_not,           {"a"}},
+      { N::Lnast_ntype_bit_not,      {"a", "8"}},
+      {N::Lnast_ntype_get_mask, {"a", "2", "9"}},
+      {N::Lnast_ntype_get_mask,      {"a", "3"}},
+      {    N::Lnast_ntype_sext,      {"a", "5"}},
+      {  N::Lnast_ntype_red_or,           {"a"}},
+      {   N::Lnast_ntype_minus, {"a", "c", "a"}},
+      {    N::Lnast_ntype_plus, {"a", "c", "a"}},
   };
   size_t serial = 0;
   for (const auto& c : cases) {
-    const auto              name = std::format("conf_s{}", serial++);
+    const auto name = std::format("conf_s{}", serial++);
     std::vector<std::string> ins;
     for (const auto& o : c.ops) {
       if (!is_const_text(o) && std::find(ins.begin(), ins.end(), o) == ins.end()) {
         ins.push_back(o);
       }
     }
-    auto       tree = unit(name, c.t, c.ops, ins);
+    auto tree = unit(name, c.t, c.ops, ins);
     const auto view = upass::aeg::import_view(*tree, tree->io_meta());
-    auto       g    = lower(unit(name, c.t, c.ops, ins));
+    auto g = lower(unit(name, c.t, c.ops, ins));
     ASSERT_TRUE(g) << name;
     EXPECT_EQ(view, describe(output_driver(g))) << N::to_sv(c.t);
   }
@@ -283,13 +310,13 @@ TEST(TreeAegConformance, ImportedCellsMatchTolgSinkBySink) {
 // one-bank cell's at 0, 1, 2, ... tolg hands them out without rescanning the
 // cell's pins per operand.
 TEST(TreeAegConformance, WideStatementTakesConsecutiveBankSlots) {
-  constexpr int            kWide = 64;
+  constexpr int kWide = 64;
   std::vector<std::string> ins;
   for (int i = 0; i < kWide; ++i) {
     ins.push_back(std::format("i{}", i));
   }
   struct Wide {
-    Ltype                 t;
+    Ltype t;
     std::vector<uint32_t> pids;
   };
   std::vector<Wide> cases = {

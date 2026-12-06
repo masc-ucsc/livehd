@@ -14,12 +14,11 @@ struct Edge {
 };
 
 void relax_axis(DreamPlace::native::Design& d, bool horizontal, bool move_macros, double clock_cohesion) {
-  auto&       pos = horizontal ? d.node_x : d.node_y;
+  auto& pos = horizontal ? d.node_x : d.node_y;
   const auto& offset = horizontal ? d.pin_offset_x : d.pin_offset_y;
   const auto& width = horizontal ? d.node_size_x : d.node_size_y;
-  const int   n = d.num_movable;
-  const auto  movable
-      = [&](int cell) { return !d.legalization_fixed(cell) && (move_macros || d.node_macro.empty() || !d.node_macro[cell]); };
+  const int n = d.num_movable;
+  const auto movable = [&](int cell) { return !d.legalization_fixed(cell) && (move_macros || d.node_macro.empty() || !d.node_macro[cell]); };
   const auto at = [&](int pin) { return pos[d.pin2node[pin]] + offset[pin]; };
   std::vector<Edge> edges;
   edges.reserve(d.flat_net2pin.size());

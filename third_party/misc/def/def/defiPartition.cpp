@@ -48,16 +48,16 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiPartition::defiPartition(defrData* data) : defData(data) { Init(); }
 
 void defiPartition::Init() {
-  name_       = 0;
+  name_ = 0;
   nameLength_ = 0;
-  pin_        = 0;
-  pinLength_  = 0;
-  inst_       = 0;
+  pin_ = 0;
+  pinLength_ = 0;
+  inst_ = 0;
   instLength_ = 0;
 
   pinsAllocated_ = 0;
-  numPins_       = 0;
-  pins_          = 0;
+  numPins_ = 0;
+  pins_ = 0;
 
   clear();
 }
@@ -68,17 +68,17 @@ void defiPartition::Destroy() {
   if (name_) {
     free(name_);
   }
-  name_       = 0;
+  name_ = 0;
   nameLength_ = 0;
   if (pin_) {
     free(pin_);
   }
-  pin_       = 0;
+  pin_ = 0;
   pinLength_ = 0;
   if (inst_) {
     free(inst_);
   }
-  inst_       = 0;
+  inst_ = 0;
   instLength_ = 0;
 
   clear();
@@ -86,17 +86,17 @@ void defiPartition::Destroy() {
   if (pins_) {
     free((char*)(pins_));
   }
-  pins_          = 0;
+  pins_ = 0;
   pinsAllocated_ = 0;
 }
 
 void defiPartition::clear() {
   int i;
 
-  setup_     = ' ';
-  hold_      = ' ';
+  setup_ = ' ';
+  hold_ = ' ';
   direction_ = ' ';
-  type_      = ' ';
+  type_ = ' ';
   if (name_) {
     *(name_) = '\0';
   }
@@ -116,10 +116,10 @@ void defiPartition::clear() {
     }
     numPins_ = 0;
   }
-  hasRiseMin_      = 0;
-  hasFallMin_      = 0;
-  hasRiseMax_      = 0;
-  hasFallMax_      = 0;
+  hasRiseMin_ = 0;
+  hasFallMin_ = 0;
+  hasRiseMax_ = 0;
+  hasFallMax_ = 0;
   hasRiseMinRange_ = 0;
   hasFallMinRange_ = 0;
   hasRiseMaxRange_ = 0;
@@ -136,7 +136,7 @@ void defiPartition::setName(const char* name) {
       free(name_);
     }
     nameLength_ = len;
-    name_       = (char*)malloc(len);
+    name_ = (char*)malloc(len);
   }
   strcpy(name_, defData->DEFCASE(name));
 }
@@ -254,8 +254,7 @@ void defiPartition::addTurnOff(const char* setup, const char* hold) {
   } else if (*setup == 'F') {
     setup_ = *setup;
   } else {
-    defiError(0,
-              6100,
+    defiError(0, 6100,
               "ERROR (DEFPARS-6100): The value spefified for PARTITION SETUP is invalid. The valid value for SETUP is 'R' or 'F'. "
               "Specify a valid value for SETUP and then try again.",
               defData);
@@ -268,8 +267,7 @@ void defiPartition::addTurnOff(const char* setup, const char* hold) {
   } else if (*hold == 'F') {
     hold_ = *hold;
   } else {
-    defiError(0,
-              6101,
+    defiError(0, 6101,
               "ERROR (DEFPARS-6101): The value spefified for PARTITION HOLD is invalid. The valid value for HOLD is 'R' or 'F'. "
               "Specify a valid value for HOLD and then try again.",
               defData);
@@ -281,15 +279,15 @@ void defiPartition::setFromClockPin(const char* inst, const char* pin) { set('F'
 void defiPartition::setToClockPin(const char* inst, const char* pin) { set('T', 'L', inst, pin); }
 
 void defiPartition::set(char dir, char typ, const char* inst, const char* pin) {
-  int len    = strlen(pin) + 1;
+  int len = strlen(pin) + 1;
   direction_ = dir;
-  type_      = typ;
+  type_ = typ;
 
   if (pinLength_ <= len) {
     if (pin_) {
       free(pin_);
     }
-    pin_       = (char*)malloc(len);
+    pin_ = (char*)malloc(len);
     pinLength_ = len;
   }
 
@@ -300,7 +298,7 @@ void defiPartition::set(char dir, char typ, const char* inst, const char* pin) {
     if (inst_) {
       free(inst_);
     }
-    inst_       = (char*)malloc(len);
+    inst_ = (char*)malloc(len);
     instLength_ = len;
   }
 
@@ -308,16 +306,16 @@ void defiPartition::set(char dir, char typ, const char* inst, const char* pin) {
 }
 
 void defiPartition::setMin(double min, double max) {
-  min_    = min;
-  max_    = max;
+  min_ = min;
+  max_ = max;
   hasMin_ = 1;
 }
 
 void defiPartition::setFromCompPin(const char* inst, const char* pin) { set('F', 'C', inst, pin); }
 
 void defiPartition::setMax(double min, double max) {
-  min_    = min;
-  max_    = max;
+  min_ = min;
+  max_ = max;
   hasMax_ = 1;
 }
 
@@ -326,13 +324,13 @@ void defiPartition::setToIOPin(const char* pin) { set('T', 'I', "", pin); }
 void defiPartition::setToCompPin(const char* inst, const char* pin) { set('T', 'C', inst, pin); }
 
 void defiPartition::addPin(const char* name) {
-  int    len;
-  int    i;
+  int len;
+  int i;
   char** newp;
 
   if (numPins_ >= pinsAllocated_) {
     pinsAllocated_ = pinsAllocated_ ? 2 * pinsAllocated_ : 8;
-    newp           = (char**)malloc(sizeof(char*) * pinsAllocated_);
+    newp = (char**)malloc(sizeof(char*) * pinsAllocated_);
     for (i = 0; i < numPins_; i++) {
       newp[i] = pins_[i];
     }
@@ -342,7 +340,7 @@ void defiPartition::addPin(const char* name) {
     pins_ = newp;
   }
 
-  len             = strlen(name) + 1;
+  len = strlen(name) + 1;
   pins_[numPins_] = (char*)malloc(len);
   strcpy(pins_[numPins_], defData->DEFCASE(name));
   numPins_ += 1;
@@ -398,46 +396,46 @@ double defiPartition::fallMaxRight() const { return fallMaxRight_; }
 
 void defiPartition::addRiseMin(double d) {
   hasRiseMin_ = 1;
-  riseMin_    = d;
+  riseMin_ = d;
 }
 
 void defiPartition::addRiseMax(double d) {
   hasRiseMax_ = 1;
-  riseMax_    = d;
+  riseMax_ = d;
 }
 
 void defiPartition::addFallMin(double d) {
   hasFallMin_ = 1;
-  fallMin_    = d;
+  fallMin_ = d;
 }
 
 void defiPartition::addFallMax(double d) {
   hasFallMax_ = 1;
-  fallMax_    = d;
+  fallMax_ = d;
 }
 
 void defiPartition::addRiseMinRange(double l, double h) {
   hasRiseMinRange_ = 1;
-  riseMinLeft_     = l;
-  riseMinRight_    = h;
+  riseMinLeft_ = l;
+  riseMinRight_ = h;
 }
 
 void defiPartition::addRiseMaxRange(double l, double h) {
   hasRiseMaxRange_ = 1;
-  riseMaxLeft_     = l;
-  riseMaxRight_    = h;
+  riseMaxLeft_ = l;
+  riseMaxRight_ = h;
 }
 
 void defiPartition::addFallMinRange(double l, double h) {
   hasFallMinRange_ = 1;
-  fallMinLeft_     = l;
-  fallMinRight_    = h;
+  fallMinLeft_ = l;
+  fallMinRight_ = h;
 }
 
 void defiPartition::addFallMaxRange(double l, double h) {
   hasFallMaxRange_ = 1;
-  fallMaxLeft_     = l;
-  fallMaxRight_    = h;
+  fallMaxLeft_ = l;
+  fallMaxRight_ = h;
 }
 
 END_LEFDEF_PARSER_NAMESPACE

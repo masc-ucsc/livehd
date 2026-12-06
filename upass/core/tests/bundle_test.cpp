@@ -45,7 +45,7 @@ TEST(BundleLookup, SparseInsertionOrderDoesNotAliasSlots) {
 TEST(BundleLookup, LargeSparseInsertionAndCopies) {
   Bundle values;
   for (int i = 0; i < 257; ++i) {
-    const int        pos = (i * 73) % 257;
+    const int pos = (i * 73) % 257;
     const std::array path{bundle_path::make_unnamed(pos)};
     values.set(path, *Dlop::create_integer(pos + 100));
   }

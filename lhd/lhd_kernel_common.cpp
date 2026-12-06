@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // Common kernel plumbing: diagnostics, pass execution, typed I/O, and emits.
 
 #include <fcntl.h>
@@ -53,12 +53,12 @@
 #include "liberty_merge.hpp"
 #include "liberty_slim.hpp"
 #include "liberty_text.hpp"
-#include "pass/liberty/liberty_expression.hpp"
 #include "lnast.hpp"
 #include "log.hpp"
 #include "node_util.hpp"
 #include "option_text.hpp"
 #include "pass.hpp"
+#include "pass/liberty/liberty_expression.hpp"
 #include "pass/place/sdc_subset.hpp"
 #include "pass/timing/sdc.hpp"
 #include "rapidjson/document.h"
@@ -82,7 +82,7 @@ Entity_canonicalizer::Entity_canonicalizer(const Eprp_var& var) {
 
 std::string Entity_canonicalizer::operator()(std::string_view full_name) const {
   auto entity = str_tools::canonical_entity_name(full_name);
-  auto it     = counts_.find(entity);
+  auto it = counts_.find(entity);
   if (it != counts_.end() && it->second == 1) {
     return entity;  // NRVO/move — the ternary form copied on the common path
   }
@@ -128,11 +128,10 @@ std::string resolve_top_name(const std::vector<std::string>& names, std::string_
   // header's `:pyrope_top:` — calls it `s\m`. Backticks are escape SYNTAX, not
   // part of the name, so `--top s\m` must find it without the caller having to
   // know LiveHD's internal spelling.
-  auto peel
-      = [](std::string_view s) { return (s.size() >= 2 && s.front() == '`' && s.back() == '`') ? s.substr(1, s.size() - 2) : s; };
+  auto peel = [](std::string_view s) { return (s.size() >= 2 && s.front() == '`' && s.back() == '`') ? s.substr(1, s.size() - 2) : s; };
   const std::string_view want_entity = peel(top_entity_of(want));
-  std::string            hit;
-  int                    n_hits = 0;
+  std::string hit;
+  int n_hits = 0;
   for (const auto& n : names) {
     if (peel(top_entity_of(n)) == want_entity) {
       hit = n;
@@ -148,9 +147,7 @@ std::string resolve_top_name(const std::vector<std::string>& names, std::string_
     // the user's behalf, so the fallback must not be announced. Routing such a
     // probe through this warning reported a false "top 'X' not found" for every
     // design that merely contained a generic template.
-    livehd::diag::warn(diag_pass, "top-entity-fallback", "name")
-        .msg("top '{}' not found; using '{}' (the unique entity-name match)", want, hit)
-        .emit();
+    livehd::diag::warn(diag_pass, "top-entity-fallback", "name").msg("top '{}' not found; using '{}' (the unique entity-name match)", want, hit).emit();
   }
   return hit;
 }
@@ -164,7 +161,7 @@ std::string resolve_top_name(const std::vector<std::string>& names, std::string_
 namespace {
 std::string top_candidates_hint(const Eprp_var& v, std::string_view flag) {
   absl::flat_hash_set<std::string> instantiated;
-  std::vector<std::string>         names;
+  std::vector<std::string> names;
   try {
     for (const auto& g : v.graphs) {
       if (!g) {
@@ -196,8 +193,8 @@ std::string top_candidates_hint(const Eprp_var& v, std::string_view flag) {
     return std::format("{} NAME names the design's root module", flag);
   }
   constexpr size_t kMaxShown = 8;
-  const size_t     shown     = std::min(roots.size(), kMaxShown);
-  std::string      list      = join_csv(std::vector<std::string>(roots.begin(), roots.begin() + static_cast<ptrdiff_t>(shown)));
+  const size_t shown = std::min(roots.size(), kMaxShown);
+  std::string list = join_csv(std::vector<std::string>(roots.begin(), roots.begin() + static_cast<ptrdiff_t>(shown)));
   if (roots.size() > shown) {
     list += std::format(", ... ({} more)", roots.size() - shown);
   }
@@ -208,8 +205,8 @@ std::string top_candidates_hint(const Eprp_var& v, std::string_view flag) {
 }
 }  // namespace
 
-std::shared_ptr<hhds::Graph> pick_top_graph(const Eprp_var& v, const std::string& side_top, const std::string& shared_top,
-                                            std::string_view side, std::string_view cmd, std::string_view diag_pass) {
+std::shared_ptr<hhds::Graph> pick_top_graph(const Eprp_var& v, const std::string& side_top, const std::string& shared_top, std::string_view side,
+                                            std::string_view cmd, std::string_view diag_pass) {
   const std::string& t = !side_top.empty() ? side_top : shared_top;
   if (!t.empty()) {
     std::vector<std::string> names;
@@ -235,12 +232,9 @@ std::shared_ptr<hhds::Graph> pick_top_graph(const Eprp_var& v, const std::string
     return v.graphs.front();
   }
   if (side.empty()) {
-    throw Lhd_error{"usage",
-                    std::format("{}: design has {} modules; pass --top", cmd, v.graphs.size()),
-                    top_candidates_hint(v, "--top")};
+    throw Lhd_error{"usage", std::format("{}: design has {} modules; pass --top", cmd, v.graphs.size()), top_candidates_hint(v, "--top")};
   }
-  throw Lhd_error{"usage",
-                  std::format("{}: {} has {} modules; pass --{}-top or --top", cmd, side, v.graphs.size(), side),
+  throw Lhd_error{"usage", std::format("{}: {} has {} modules; pass --{}-top or --top", cmd, side, v.graphs.size(), side),
                   top_candidates_hint(v, std::format("--{}-top", side))};
 }
 
@@ -255,8 +249,7 @@ void ensure_dir(const std::string& path) {
 void check_inputs_exist(const std::vector<std::string>& files) {
   for (const auto& f : files) {
     if (::access(f.c_str(), R_OK) != 0) {
-      throw Lhd_error{"missing_file",
-                      std::format("file not found: {}", f),
+      throw Lhd_error{"missing_file", std::format("file not found: {}", f),
                       "a source file the frontend cannot find within its declared inputs is an error (hermetic kernel)"};
     }
   }
@@ -291,11 +284,10 @@ void check_ir_body_magic(std::string_view dir, std::string_view subdir_prefix, u
       continue;
     }
     std::ifstream ifs(body, std::ios::binary);
-    uint32_t      m = 0;
+    uint32_t m = 0;
     ifs.read(reinterpret_cast<char*>(&m), sizeof(m));
     if (!ifs.good() || m != magic) {
-      throw Lhd_error{"config",
-                      std::format("{} input {} is corrupt ({}/body.bin has a bad or truncated header)", kind, dir, name),
+      throw Lhd_error{"config", std::format("{} input {} is corrupt ({}/body.bin has a bad or truncated header)", kind, dir, name),
                       "the directory was not produced by a matching lhd version, or a write was truncated"};
     }
   }
@@ -306,9 +298,7 @@ void check_lg_input_dir(std::string_view d) {
     throw Lhd_error{"missing_file", std::format("lg: input not found: {}", d), "an lg: input is a GraphLibrary directory"};
   }
   if (!fs::is_regular_file(fs::path(d) / "library.txt")) {
-    throw Lhd_error{"config",
-                    std::format("lg: input {} is not a GraphLibrary (no library.txt)", d),
-                    "produce one with `lhd compile ... --emit-dir lg:DIR/`"};
+    throw Lhd_error{"config", std::format("lg: input {} is not a GraphLibrary (no library.txt)", d), "produce one with `lhd compile ... --emit-dir lg:DIR/`"};
   }
   check_ir_body_magic(d, "graph_", kHhdsGraphBodyMagic, "lg:");
 }
@@ -326,15 +316,11 @@ const Typed_path* find_slot(const std::vector<Typed_path>& slots, std::string_vi
 // Dumps print to stderr: stdout stays protocol-clean (the result envelope),
 // and run_step captures pass stdout into the step logs regardless.
 
-bool wants_dump(const Options& opts, std::string_view what) {
-  return std::find(opts.dumps.begin(), opts.dumps.end(), what) != opts.dumps.end();
-}
+bool wants_dump(const Options& opts, std::string_view what) { return std::find(opts.dumps.begin(), opts.dumps.end(), what) != opts.dumps.end(); }
 
 void screen_dump_lnasts(const std::vector<std::shared_ptr<Lnast>>& units, std::string_view stage) {
   auto sorted = units;
-  std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
-    return a->get_top_module_name() < b->get_top_module_name();
-  });
+  std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a->get_top_module_name() < b->get_top_module_name(); });
   for (const auto& ln : sorted) {
     std::ostringstream oss;
     oss << std::format("//---- lnast {} ({})\n", ln->get_top_module_name(), stage);
@@ -356,15 +342,13 @@ void dump_graph_text(std::ostream& os, hhds::Graph* g) {
       return std::format("${}", pin.get_pin_name());
     }
     auto node = pin.get_master_node();
-    auto pn   = gu::pin_name_of(pin);
+    auto pn = gu::pin_name_of(pin);
     if (pn.empty()) {
       return std::format("{}.p{}", gu::debug_name(node), pin.get_port_id());
     }
     return std::format("{}.{}", gu::debug_name(node), pn);
   };
-  auto edge_line = [&](const auto& e) {
-    os << std::format("    {} -> {}  ({}b)\n", end_name(e.driver), end_name(e.sink), gu::bits_of(e.driver));
-  };
+  auto edge_line = [&](const auto& e) { os << std::format("    {} -> {}  ({}b)\n", end_name(e.driver), end_name(e.sink), gu::bits_of(e.driver)); };
   // Takes the SINK PIN. PLURAL driver read so the dump stays one line per
   // EDGE: a compact loop's carry-in sink holds two drivers
   // (pass/legalize/legalize.cpp:301).
@@ -434,7 +418,7 @@ Stdout_to_log::Stdout_to_log(const std::string& log_path) {
   std::fflush(stdout);
   std::cout.flush();
   saved_fd_ = ::dup(1);
-  int fd    = ::open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+  int fd = ::open(log_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
   if (fd >= 0) {
     ::dup2(fd, 1);
     ::close(fd);
@@ -454,12 +438,12 @@ std::string& workdir(Options& opts) {
   if (opts.workdir.empty()) {
     // Ephemeral scratch. The path never leaks into a declared artifact, so
     // the kernel's determinism invariant holds over output bytes.
-    auto        tmpl = (fs::temp_directory_path() / "lhd_work_XXXXXX").string();
+    auto tmpl = (fs::temp_directory_path() / "lhd_work_XXXXXX").string();
     std::string buf{tmpl};
     if (::mkdtemp(buf.data()) == nullptr) {
       throw Lhd_error{"config", std::format("could not create scratch workdir under {}", tmpl), "pass --workdir DIR"};
     }
-    opts.workdir         = buf;
+    opts.workdir = buf;
     opts.workdir_scratch = true;
   }
   ensure_dir(opts.workdir + "/logs");
@@ -559,7 +543,7 @@ namespace {
 constexpr size_t kCrashCtxMax = 1024;
 
 char crash_step_[kCrashCtxMax] = {0};
-char crash_log_[kCrashCtxMax]  = {0};
+char crash_log_[kCrashCtxMax] = {0};
 
 void copy_crash_ctx(char (&dst)[kCrashCtxMax], std::string_view src) {
   const size_t n = std::min(src.size(), kCrashCtxMax - 1);
@@ -568,27 +552,27 @@ void copy_crash_ctx(char (&dst)[kCrashCtxMax], std::string_view src) {
 }
 
 struct sigaction crash_prev_segv_{};  // the handler this one replaced (iassert's on glibc)
-bool             crash_prev_set_ = false;
-pid_t            crash_main_pid_ = 0;  // a different getpid() is a forked solver child
+bool crash_prev_set_ = false;
+pid_t crash_main_pid_ = 0;  // a different getpid() is a forked solver child
 
 void crash_write(const char* s) {
   if (s == nullptr || *s == '\0') {
     return;
   }
   const size_t n = std::strlen(s);
-  ssize_t      w = ::write(STDERR_FILENO, s, n);
+  ssize_t w = ::write(STDERR_FILENO, s, n);
   (void)w;  // a failed report cannot itself be reported
 }
 
 // Decimal MiB of `bytes`, async-signal-safe (no snprintf).
 void crash_write_mib(uint64_t bytes) {
-  char     buf[32];
-  size_t   i = sizeof(buf) - 1;
+  char buf[32];
+  size_t i = sizeof(buf) - 1;
   uint64_t v = bytes >> 20;
-  buf[i]     = '\0';
+  buf[i] = '\0';
   do {
-    buf[--i]  = static_cast<char>('0' + v % 10);
-    v        /= 10;
+    buf[--i] = static_cast<char>('0' + v % 10);
+    v /= 10;
   } while (v != 0 && i > 0);
   crash_write(buf + i);
   crash_write(" MiB");
@@ -597,7 +581,7 @@ void crash_write_mib(uint64_t bytes) {
 // The address space is at its RLIMIT_AS cap: within max(256 MiB, 1/16 of the
 // cap) of it, the size of the allocation a dying ABC/solver malloc asked for.
 bool crash_at_memory_cap(uint64_t& used, uint64_t& cap) {
-  cap  = livehd::cost::address_space_limit_bytes();
+  cap = livehd::cost::address_space_limit_bytes();
   used = cap != 0 ? livehd::cost::process_virtual_bytes() : 0;
   if (cap == 0 || used == 0) {
     return false;
@@ -638,8 +622,7 @@ static void crash_handler(int sig, siginfo_t* info, void* uctx) {
       crash_prev_segv_.sa_sigaction(sig, info, uctx);
       ::_exit(EXIT_FAILURE);
     }
-    if (crash_prev_segv_.sa_handler != SIG_DFL && crash_prev_segv_.sa_handler != SIG_IGN
-        && crash_prev_segv_.sa_handler != nullptr) {
+    if (crash_prev_segv_.sa_handler != SIG_DFL && crash_prev_segv_.sa_handler != SIG_IGN && crash_prev_segv_.sa_handler != nullptr) {
       crash_prev_segv_.sa_handler(sig);
       ::_exit(EXIT_FAILURE);
     }
@@ -687,14 +670,13 @@ static void crash_handler(int sig, siginfo_t* info, void* uctx) {
 // would have kept the log instead.
 void point_error_at_step_log(Lhd_error& e, const Options& opts, const std::string& log) {
   std::error_code ec;
-  const auto      sz = fs::file_size(log, ec);
+  const auto sz = fs::file_size(log, ec);
   if (ec || sz == 0) {
     return;
   }
-  const std::string where
-      = opts.workdir_scratch
-            ? std::string{"re-run with --workdir DIR to keep the per-pass logs; this step's own output explains the failure"}
-            : std::format("this step's own output is in {}", log);
+  const std::string where = opts.workdir_scratch
+                                ? std::string{"re-run with --workdir DIR to keep the per-pass logs; this step's own output explains the failure"}
+                                : std::format("this step's own output is in {}", log);
   if (e.hint.empty()) {
     e.hint = where;
   } else {
@@ -748,9 +730,9 @@ void remap_library_state_failure(Lhd_error& e) {
 // decomposition (graph/fflop.hpp). Each graph is scanned once per process: a
 // cell only appears through livehd::fflop::collapse_instances or an lg: input.
 void expand_fflop_cells(Eprp_var& var) {
-  static std::mutex                             mu;
+  static std::mutex mu;
   static absl::flat_hash_set<const hhds::Graph*> scanned;
-  std::lock_guard                               lock(mu);
+  std::lock_guard lock(mu);
   for (const auto& g : var.graphs) {
     if (g && scanned.insert(g.get()).second && livehd::fflop::has_fflop(*g)) {
       const int n = livehd::fflop::expand(*g);
@@ -771,7 +753,7 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
       Bitwidth::allow_unproven_mem_address = str_tools::parse_bool(v).value_or(false);
     }
   }
-  auto               log = next_log_path(opts, method);
+  auto log = next_log_path(opts, method);
   std::exception_ptr failure;
   // Named BEFORE the step runs: if it dies on a signal there is no later
   // opportunity, and the log is where its own output already is.
@@ -779,7 +761,7 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
   {
     // The phase time is the pass body alone, under the BARE method name (the
     // recipe line below adds the label decorations; "phases" stays keyable).
-    Phase_timer   phase(res, method);
+    Phase_timer phase(res, method);
     Stdout_to_log redirect(log);
     // Caught, not left to unwind: everything below (mirroring the log, naming
     // it in the hint) has to happen with fd 1 already restored, and the
@@ -790,8 +772,7 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
       expand_fflop_cells(var);
       // Reject unresolved compiled IR before codegen, mapping or proof. This
       // also covers lg: inputs and cache restores which skip bitwidth.
-      if (mapper_of_method(method) || method == "pass.formal" || method == "pass.lec"
-          || method == "inou.cgen.verilog") {
+      if (mapper_of_method(method) || method == "pass.formal" || method == "pass.lec" || method == "inou.cgen.verilog") {
         for (const auto& graph : var.graphs) {
           if (graph) {
             livehd::graph_util::require_sized_design(*graph, method);
@@ -800,7 +781,7 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
       }
       if (const auto* mapper = mapper_of_method(method); mapper != nullptr && !mapper->report.empty()) {
         // A mapper with its own report archives its provenance: the lhd invocation record.
-        auto contextual                  = labels;
+        auto contextual = labels;
         contextual["invocation_context"] = synth_invocation_context(opts, res, labels);
         Pass::eprp.run_method_now(method, var, contextual);
       } else {
@@ -846,7 +827,7 @@ void install_crash_reporter() {
   crash_main_pid_ = ::getpid();
   struct sigaction sa{};
   sa.sa_sigaction = crash_handler;
-  sa.sa_flags     = SA_RESTART | SA_SIGINFO;
+  sa.sa_flags = SA_RESTART | SA_SIGINFO;
   sigemptyset(&sa.sa_mask);
   crash_prev_set_ = ::sigaction(SIGSEGV, &sa, &crash_prev_segv_) == 0;
 }
@@ -928,7 +909,7 @@ namespace {
 // constraint reader the timers use, so variables, expressions, lists and control flow mean here what they mean
 // there. Times are in the units of the file.
 livehd::timing::fast::Sdc sdc_alone(const std::string& path) {
-  std::ifstream     in(path);
+  std::ifstream in(path);
   const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   return livehd::timing::fast::read_sdc(text);
 }
@@ -959,10 +940,10 @@ std::vector<std::string> comma_list(std::string_view value) {
 // A Liberty list as the files its readers take (pass/liberty/liberty_merge.hpp): one merged library group per
 // inferred corner, and the files kept apart because their units differ.
 struct Liberty_resolution {
-  std::string              setup;     // the slowest corner: what every single-Liberty reader maps to and times with
-  std::string              hold;      // the fastest corner when the list holds several, else empty
+  std::string setup;                  // the slowest corner: what every single-Liberty reader maps to and times with
+  std::string hold;                   // the fastest corner when the list holds several, else empty
   std::vector<std::string> separate;  // read by the timers like synth.macro_liberty
-  std::string              summary;
+  std::string summary;
   std::vector<std::string> notes, warnings;
 };
 
@@ -979,8 +960,8 @@ bool load_liberty_manifest(const fs::path& manifest, Liberty_resolution& out) {
   }
   bool complete = false;
   while (std::getline(in, line)) {
-    const auto tab   = line.find('\t');
-    const auto key   = line.substr(0, tab);
+    const auto tab = line.find('\t');
+    const auto key = line.substr(0, tab);
     const auto value = tab == std::string::npos ? std::string{} : line.substr(tab + 1);
     if (key == "setup") {
       out.setup = value;
@@ -1022,9 +1003,8 @@ void write_whole_file(const fs::path& path, std::string_view text) {
 // they are files of a per-user cache directory, so a rerun (or a worker process of this run) finds them instead of
 // making them again.
 fs::path liberty_artifact_dir(const Options& opts) {
-  return !opts.workdir.empty() && !opts.workdir_scratch
-             ? fs::path(opts.workdir) / "liberty"
-             : fs::temp_directory_path() / std::format("lhd_liberty_{}", static_cast<unsigned long>(::getuid()));
+  return !opts.workdir.empty() && !opts.workdir_scratch ? fs::path(opts.workdir) / "liberty"
+                                                        : fs::temp_directory_path() / std::format("lhd_liberty_{}", static_cast<unsigned long>(::getuid()));
 }
 
 // Below this size keep all groups and materialize a file only when expressions change it.
@@ -1032,10 +1012,10 @@ constexpr uint64_t kLibertySlimMinBytes = uint64_t{16} << 20;
 }  // namespace
 
 std::string slim_liberty(const Options& opts, const std::string& path) {
-  static std::mutex                         mutex;
+  static std::mutex mutex;
   static std::map<std::string, std::string> resolved;
-  std::error_code                           ec;
-  const auto                                size = fs::file_size(path, ec);
+  std::error_code ec;
+  const auto size = fs::file_size(path, ec);
   if (ec) {
     return path;  // the reader that needs it reports it
   }
@@ -1045,21 +1025,17 @@ std::string slim_liberty(const Options& opts, const std::string& path) {
   } else if (path.ends_with(".gz")) {
     least /= 8;  // the text is several times the file
   }
-  const auto             dir = liberty_artifact_dir(opts);
+  const auto dir = liberty_artifact_dir(opts);
   const std::scoped_lock lock(mutex);
   // Named by what a run can learn without opening the library: a later run goes straight to the copy.
-  std::error_code        unresolved;
-  const auto             canonical = fs::weakly_canonical(path, unresolved);
-  const auto             written   = fs::last_write_time(path, ec).time_since_epoch().count();
-  const auto             identity  = std::format("liberty-slim-{}|{}|{}|{}",
-                                                 livehd::liberty::kSlimVersion,
-                                                 unresolved ? path : canonical.string(),
-                                                 size,
-                                                 written);
-  const auto             id        = std::format("{:016x}", lh::woothash64(identity.data(), identity.size(), 1021));
-  const auto             slim      = dir / (id + ".slim.lib");
-  const auto             whole     = dir / (id + ".whole");  // an earlier run found nothing worth leaving out
-  const auto             memo      = identity + "\n" + dir.string();
+  std::error_code unresolved;
+  const auto canonical = fs::weakly_canonical(path, unresolved);
+  const auto written = fs::last_write_time(path, ec).time_since_epoch().count();
+  const auto identity = std::format("liberty-slim-{}|{}|{}|{}", livehd::liberty::kSlimVersion, unresolved ? path : canonical.string(), size, written);
+  const auto id = std::format("{:016x}", lh::woothash64(identity.data(), identity.size(), 1021));
+  const auto slim = dir / (id + ".slim.lib");
+  const auto whole = dir / (id + ".whole");  // an earlier run found nothing worth leaving out
+  const auto memo = identity + "\n" + dir.string();
   if (const auto it = resolved.find(memo); it != resolved.end()) {
     return it->second;
   }
@@ -1069,9 +1045,7 @@ std::string slim_liberty(const Options& opts, const std::string& path) {
   }
   if (fs::is_regular_file(slim, ec)) {
     const auto result = slim.string();
-    livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
-        .msg("synth.liberty: {} is read from its slim copy {}", path, result)
-        .emit();
+    livehd::diag::outcome("synth.liberty", "liberty-slim", "progress").msg("synth.liberty: {} is read from its slim copy {}", path, result).emit();
     return remember(result);
   }
   if (size < least) {
@@ -1092,10 +1066,10 @@ std::string slim_liberty(const Options& opts, const std::string& path) {
   bench_phase.begin_phase("synth.liberty");
   fs::create_directories(dir, ec);
   // Another lhd process may make the same copy: publish it with a rename.
-  const auto                  partial = slim.string() + std::format(".{}.tmp", ::getpid());
-  std::string                 why     = "cannot write " + partial;
+  const auto partial = slim.string() + std::format(".{}.tmp", ::getpid());
+  std::string why = "cannot write " + partial;
   livehd::liberty::Slim_stats stats;
-  bool                        made = false;
+  bool made = false;
   std::FILE* out = std::fopen(partial.c_str(), "wb");
   try {
     // Without a writable copy, only a library that needs no expression evaluation
@@ -1128,38 +1102,32 @@ std::string slim_liberty(const Options& opts, const std::string& path) {
     throw Lhd_error{"io", why, ""};
   }
   if (!made) {  // every reader takes the library as it is
-    livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
-        .msg("synth.liberty: {} is read whole, no slim copy was made ({})", path, why)
-        .emit();
+    livehd::diag::outcome("synth.liberty", "liberty-slim", "progress").msg("synth.liberty: {} is read whole, no slim copy was made ({})", path, why).emit();
     return path;
   }
   const auto result = slim.string();
   livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
-      .msg("synth.liberty: {} ({} MB) is read from its slim copy {} ({} MB): {} CCS, LVF and noise groups left out",
-           path,
-           stats.bytes_in >> 20U,
-           result,
-           stats.bytes_out >> 20U,
-           stats.groups_dropped)
+      .msg("synth.liberty: {} ({} MB) is read from its slim copy {} ({} MB): {} CCS, LVF and noise groups left out", path, stats.bytes_in >> 20U, result,
+           stats.bytes_out >> 20U, stats.groups_dropped)
       .emit();
   return remember(result);
 }
 
 namespace {
 const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::vector<std::string>& files) {
-  static std::mutex                                mutex;
+  static std::mutex mutex;
   static std::map<std::string, Liberty_resolution> resolved;
-  const fs::path                                   dir = liberty_artifact_dir(opts);
-  const std::scoped_lock                           lock(mutex);
-  const auto                                       memo = absl::StrJoin(files, ",") + "\n" + dir.string();
+  const fs::path dir = liberty_artifact_dir(opts);
+  const std::scoped_lock lock(mutex);
+  const auto memo = absl::StrJoin(files, ",") + "\n" + dir.string();
   if (const auto it = resolved.find(memo); it != resolved.end()) {
     return it->second;
   }
   livehd::bench::Scope bench_phase;  // reading the list and, the first time, merging it
   bench_phase.begin_phase("synth.liberty");
-  const std::string_view                       hint = "synth.liberty takes one Liberty file or a comma-separated list of them";
+  const std::string_view hint = "synth.liberty takes one Liberty file or a comma-separated list of them";
   std::vector<livehd::liberty::Liberty_source> sources;
-  std::string                                  digest{kLibertyMergeVersion};
+  std::string digest{kLibertyMergeVersion};
   for (const auto& path : files) {
     if (std::error_code ec; !fs::is_regular_file(path, ec)) {
       throw Lhd_error{"missing_file", std::format("Liberty cell library not found: {}", path), std::string(hint)};
@@ -1171,8 +1139,8 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
     digest += std::format("|{}:{:016x}", path, lh::woothash64(text->data(), text->size(), 1021));
     sources.push_back({path, std::move(*text)});
   }
-  const auto         id       = std::format("{:016x}", lh::woothash64(digest.data(), digest.size(), 1021));
-  const auto         manifest = dir / (id + ".txt");
+  const auto id = std::format("{:016x}", lh::woothash64(digest.data(), digest.size(), 1021));
+  const auto manifest = dir / (id + ".txt");
   Liberty_resolution out;
   if (!load_liberty_manifest(manifest, out)) {
     out = {};
@@ -1180,8 +1148,7 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
     try {
       plan = livehd::liberty::merge_liberty(sources);
     } catch (const std::invalid_argument& error) {
-      throw Lhd_error{"config",
-                      std::string("cannot read the synth.liberty list as one library: ") + error.what(),
+      throw Lhd_error{"config", std::string("cannot read the synth.liberty list as one library: ") + error.what(),
                       "a library of other units that models cells of several corners needs its own merge; a hard macro "
                       "library can also go in synth.macro_liberty"};
     }
@@ -1192,29 +1159,28 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
     }
     struct Corner {
       std::string path;
-      double      fo4_ps = 0;
-      double      volt   = 0;
+      double fo4_ps = 0;
+      double volt = 0;
     };
     std::vector<Corner> corners;
-    bool                measured = true, volted = true;
+    bool measured = true, volted = true;
     for (const auto& corner : plan.corners) {
       auto& c = corners.emplace_back();
-      c.path
-          = corner.verbatim ? slim_liberty(opts, corner.files.front()) : (dir / std::format("{}.{}.lib", id, corner.name)).string();
+      c.path = corner.verbatim ? slim_liberty(opts, corner.files.front()) : (dir / std::format("{}.{}.lib", id, corner.name)).string();
       if (!corner.verbatim) {
         write_whole_file(c.path, corner.text);
       }
       if (plan.corners.size() > 1) {  // rank the corners by the FO4 delay of their smallest inverter
-        const auto proxy  = livehd::liberty::tech_proxy(c.path);
-        c.fo4_ps          = proxy ? proxy->not_fo4_ps : 0;
-        c.volt            = proxy && proxy->voltage ? *proxy->voltage : 0;
-        measured         &= c.fo4_ps > 0;
-        volted           &= c.volt > 0;
+        const auto proxy = livehd::liberty::tech_proxy(c.path);
+        c.fo4_ps = proxy ? proxy->not_fo4_ps : 0;
+        c.volt = proxy && proxy->voltage ? *proxy->voltage : 0;
+        measured &= c.fo4_ps > 0;
+        volted &= c.volt > 0;
       }
     }
     // The slowest corner times setup (and is the one mapped to), the fastest hold. Without an inverter delay to
     // compare, the lower supply is the slower corner; without that either, the first listed is the setup corner.
-    size_t           setup = 0, hold = corners.size() - 1;
+    size_t setup = 0, hold = corners.size() - 1;
     std::string_view ranked_by = "list order";
     if (corners.size() > 1 && (measured || volted)) {
       const auto slowness = [&](const Corner& c) { return measured ? c.fo4_ps : -c.volt; };
@@ -1229,33 +1195,25 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
       ranked_by = measured ? "inverter FO4 delay" : "supply voltage";
     }
     out.setup = corners[setup].path;
-    out.hold  = corners.size() > 1 ? corners[hold].path : std::string{};
+    out.hold = corners.size() > 1 ? corners[hold].path : std::string{};
     for (const auto& path : plan.separate) {
       out.separate.push_back(slim_liberty(opts, path));
     }
-    out.notes    = plan.notes;
+    out.notes = plan.notes;
     out.warnings = plan.warnings;
     if (corners.size() == 1) {
-      out.summary = std::format("synth.liberty: {} files, one corner {} ({} cells) -> {}",
-                                files.size(),
-                                plan.corners[0].name,
-                                plan.corners[0].cells,
-                                out.setup);
+      out.summary
+          = std::format("synth.liberty: {} files, one corner {} ({} cells) -> {}", files.size(), plan.corners[0].name, plan.corners[0].cells, out.setup);
     } else {
       out.summary = std::format("synth.liberty: {} files, {} corners (ranked by {}):", files.size(), corners.size(), ranked_by);
       for (size_t i = 0; i < corners.size(); ++i) {
         out.summary += std::format(
-            "{} {}{} [{} cells{}; {}] -> {}",
-            i ? ";" : "",
-            plan.corners[i].name,
+            "{} {}{} [{} cells{}; {}] -> {}", i ? ";" : "", plan.corners[i].name,
             i == setup  ? " = setup, mapping and sizing"
             : i == hold ? " = hold"
                         : " = not timed",
-            plan.corners[i].cells,
-            measured ? std::format(", FO4 {:.2f} ps", corners[i].fo4_ps) : "",
-            absl::StrJoin(plan.corners[i].files,
-                          ",",
-                          [](std::string* text, const std::string& path) { text->append(fs::path(path).filename().string()); }),
+            plan.corners[i].cells, measured ? std::format(", FO4 {:.2f} ps", corners[i].fo4_ps) : "",
+            absl::StrJoin(plan.corners[i].files, ",", [](std::string* text, const std::string& path) { text->append(fs::path(path).filename().string()); }),
             corners[i].path);
       }
     }
@@ -1311,16 +1269,14 @@ std::string synth_liberty_or_default(const Options& opts) {
 std::string resolve_liberty(const Options& opts) {
   const auto files = liberty_option_files(opts);
   if (files.empty()) {
-    throw Lhd_error{"missing_file",
-                    "no Liberty cell library: neither --set synth.liberty nor $LHD_TECH_DIR is set",
+    throw Lhd_error{"missing_file", "no Liberty cell library: neither --set synth.liberty nor $LHD_TECH_DIR is set",
                     "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
   }
   if (files.size() > 1) {
     return resolve_liberty_list(opts, files).setup;
   }
   if (!fs::is_regular_file(files.front())) {
-    throw Lhd_error{"missing_file",
-                    std::format("Liberty cell library not found: {}", files.front()),
+    throw Lhd_error{"missing_file", std::format("Liberty cell library not found: {}", files.front()),
                     "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
   }
   return slim_liberty(opts, files.front());
@@ -1332,12 +1288,12 @@ std::string resolve_liberty_hold(const Options& opts) {
 }
 
 std::string resolve_macro_liberty(const Options& opts) {
-  auto                     macros = synth_set(opts, "macro_liberty", "");
+  auto macros = synth_set(opts, "macro_liberty", "");
   std::vector<std::string> paths;
   for (const auto part : absl::StrSplit(macros, absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
     paths.push_back(slim_liberty(opts, std::string(part)));
   }
-  macros           = absl::StrJoin(paths, ",");
+  macros = absl::StrJoin(paths, ",");
   const auto files = liberty_option_files(opts);
   if (files.size() > 1) {
     try {
@@ -1361,13 +1317,13 @@ livehd::placement::late::Sdc_units liberty_sdc_units(const std::string& liberty_
   static const std::regex unit_re(R"(time_unit\s*:\s*"?\s*([0-9.]+)\s*(fs|ps|ns|us)\s*"?)");
   if (std::smatch m; std::regex_search(head, m, unit_re)) {
     const double scale = std::strtod(m[1].str().c_str(), nullptr);
-    const auto   u     = m[2].str();
-    units.time_ps      = scale * (u == "fs" ? 1e-3 : u == "ps" ? 1.0 : u == "ns" ? 1e3 : 1e6);
+    const auto u = m[2].str();
+    units.time_ps = scale * (u == "fs" ? 1e-3 : u == "ps" ? 1.0 : u == "ns" ? 1e3 : 1e6);
   }
   static const std::regex cap_re(R"(capacitive_load_unit\s*\(\s*([0-9.]+)\s*,\s*"?\s*(af|ff|pf|nf)\s*"?\s*\))");
   if (std::smatch m; std::regex_search(head, m, cap_re)) {
-    const double scale   = std::strtod(m[1].str().c_str(), nullptr);
-    const auto   u       = m[2].str();
+    const double scale = std::strtod(m[1].str().c_str(), nullptr);
+    const auto u = m[2].str();
     units.capacitance_ff = scale * (u == "af" ? 1e-3 : u == "ff" ? 1.0 : u == "pf" ? 1e3 : 1e6);
   }
   return units;
@@ -1396,7 +1352,7 @@ bool domino_profile(const Eprp_var::Eprp_dict& usyn_labels) {
 }
 
 void domino_profile_labels(const Options& opts, const std::string& lefs, Eprp_var::Eprp_dict& labels) {
-  labels["lef"]        = lefs;
+  labels["lef"] = lefs;
   labels["row_access"] = "default";
   if (opts.metadata) {
     const auto records = opts.metadata->select("livehd.physical.row_access", opts.top);
@@ -1429,13 +1385,13 @@ void domino_profile_labels(const Options& opts, const std::string& lefs, Eprp_va
 std::vector<Sdc_clock> sdc_clocks(const std::string& sdc_path) {
   std::vector<Sdc_clock> found;
   for (const auto& clock : sdc_alone(sdc_path).clocks) {
-    auto& out  = found.emplace_back();
-    out.name   = clock.name;
+    auto& out = found.emplace_back();
+    out.name = clock.name;
     out.period = clock.period_ps;
     // The clock is on a port when its one source is a port (a generated clock's -source is where it comes
     // from, not where it is).
     if (clock.sources.size() == 1 && clock.sources.front().kind == livehd::timing::fast::Sdc_object::Kind::port) {
-      out.port          = clock.sources.front().name;
+      out.port = clock.sources.front().name;
       out.port_resolved = true;
     }
     if (clock.waveform_given) {
@@ -1463,9 +1419,9 @@ std::string resolve_io_load(const Options& opts, const std::string& liberty) {
     return v;  // validated by check_known_set_passes
   }
   // tech_proxy scans the whole Liberty: one scan per file per process.
-  static std::mutex                         mutex;
+  static std::mutex mutex;
   static std::map<std::string, std::string> cache;
-  std::lock_guard                           lock(mutex);
+  std::lock_guard lock(mutex);
   if (const auto it = cache.find(liberty); it != cache.end()) {
     return it->second;
   }
@@ -1490,8 +1446,7 @@ std::string effective_memory_mode(const Options& opts) {
     // (small, shallow, a many-ported register file, or one no macro can realize) folds to flops. It used to fold
     // EVERY memory, so a large array became millions of flops. Explicit macro instances (fakeram cells with a
     // Liberty view) are cells and stay macros either way.
-    if (const auto place = synth_set(opts, "place", "false");
-        !place.empty() && place != "false" && place != "0" && place != "off") {
+    if (const auto place = synth_set(opts, "place", "false"); !place.empty() && place != "false" && place != "0" && place != "off") {
       mode = "sram_fit";
     }
   }
@@ -1524,7 +1479,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   for (const auto& [k, v] : opts.sets) {
     if (k == "synth.delay" && !v.empty()) {
       labels["delay"] = v;
-      have_delay      = true;
+      have_delay = true;
     } else if (k == "synth.abc_pre" && method == "pass.abc" && !v.empty()) {
       labels["pre"] = v;
     }
@@ -1567,30 +1522,28 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   // Explicit mapper budgets win; an explicit fraction without a clock is an
   // error, while an untimed/default invocation remains supported.
   if (!have_delay) {
-    std::string frac              = "0.4", sdc, liberty;
-    bool        explicit_fraction = false;
+    std::string frac = "0.4", sdc, liberty;
+    bool explicit_fraction = false;
     for (const auto& [k, v] : opts.sets) {
       if (k == "synth.delay_frac") {
-        frac              = v;
+        frac = v;
         explicit_fraction = true;
       } else if (k == "synth.sdc") {
         sdc = v;
       }
     }
     if (!frac.empty()) {
-      char*        end = nullptr;
-      const double f   = std::strtod(frac.c_str(), &end);
+      char* end = nullptr;
+      const double f = std::strtod(frac.c_str(), &end);
       if (end == frac.c_str() || *end != '\0' || !std::isfinite(f) || !(f > 0.0)) {
         throw Lhd_error{"usage", std::format("synth.delay_frac expects a positive number, got '{}'", frac), ""};
       }
       // The SDC time unit is the Liberty unit of the library the mapper reads: synth.liberty, else the
       // $LHD_TECH_DIR default (an empty path silently meant ps: a 1 ns sky130 clock became 1 ps and `&nf -D 0.400`).
-      liberty           = synth_liberty_or_default(opts);
+      liberty = synth_liberty_or_default(opts);
       const auto period = sdc.empty() ? std::nullopt : sdc_min_clock_period_ps(sdc, liberty);
       if (!period && explicit_fraction) {
-        throw Lhd_error{"usage",
-                        "synth.delay_frac needs a synth.sdc with a resolvable create_clock -period",
-                        "set synth.sdc or use synth.delay"};
+        throw Lhd_error{"usage", "synth.delay_frac needs a synth.sdc with a resolvable create_clock -period", "set synth.sdc or use synth.delay"};
       }
       if (period) {
         labels["delay"] = std::format("{:.3f}", f * *period);
@@ -1627,10 +1580,12 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
     labels["io_load"] = resolve_io_load(opts, synth_liberty_or_default(opts));
   }
   // One default for both mappers where the passes used to differ (an explicit synth.<key> was forwarded above).
-  for (const auto& [key, def] : {std::pair{"area_relax", "100"},
-                                  std::pair{"boundary", "false"},
-                                  std::pair{"derived_clock", "true"},
-                                  std::pair{"flatten", "false"}}) {
+  for (const auto& [key, def] : {
+           std::pair{   "area_relax",   "100"},
+           std::pair{     "boundary", "false"},
+           std::pair{"derived_clock",  "true"},
+           std::pair{      "flatten", "false"}
+  }) {
     if (!labels.contains(key)) {
       labels[key] = synth_set(opts, key, def);
     }
@@ -1639,7 +1594,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   // color), only true forces the whole design into one region. There is no never-flatten mode.
   labels["flatten"] = flatten_label(opts);
   merge_sets(opts, method, labels);
-  const auto profile  = synth_set(opts, "tune.profile", "auto");
+  const auto profile = synth_set(opts, "tune.profile", "auto");
   const auto validate = synth_set(opts, "tune.validate", "structural");
   if (profile != "auto" && profile != "on" && profile != "off") {
     throw Lhd_error{"usage", "synth.tune.profile expects auto|on|off", ""};
@@ -1647,17 +1602,17 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   if (validate != "structural" && validate != "region" && validate != "design") {
     throw Lhd_error{"usage", "synth.tune.validate expects structural|region|design", ""};
   }
-  labels["tune_profile"]  = profile;
+  labels["tune_profile"] = profile;
   labels["tune_validate"] = validate;
   labels["tune_metadata"] = opts.metadata ? opts.metadata->json() : "[]";
-  labels["tune_design"]   = opts.top;
-  labels["tune_export"]   = synth_set(opts, "tune.export", "");
+  labels["tune_design"] = opts.top;
+  labels["tune_export"] = synth_set(opts, "tune.export", "");
   labels["tune_attempts"] = synth_set(opts, "tune.attempts", "24");
   labels["tune_patience"] = synth_set(opts, "tune.patience", "3");
   {
     const auto share = synth_set(opts, "tune.min_share", "0.02");
-    char*      end   = nullptr;
-    const auto v     = std::strtod(share.c_str(), &end);
+    char* end = nullptr;
+    const auto v = std::strtod(share.c_str(), &end);
     if (end == share.c_str() || *end != '\0' || v < 0.0 || v > 1.0) {
       throw Lhd_error{"usage", std::format("synth.tune.min_share expects a fraction in [0,1], got '{}'", share), ""};
     }
@@ -1677,7 +1632,7 @@ bool mapper_maps_cells(const Options& opts, std::string_view method) {
   }
   Eprp_var::Eprp_dict labels;
   merge_sets(opts, method, labels);
-  const auto it   = labels.find("tmap");
+  const auto it = labels.find("tmap");
   const auto mode = it == labels.end() ? std::string_view{"abc"} : std::string_view{it->second};
   if (mode != "none" && mode != "abc" && mode != "native") {
     throw Lhd_error{"usage", "pass.usyn.tmap expects none|abc|native", ""};
@@ -1695,7 +1650,7 @@ bool mapper_maps_cells(const Options& opts, std::string_view method) {
 // engine, so this is safe wherever validation runs.
 std::string leaf_match_hint(std::string_view flag) {
   std::string out;
-  int         n = 0;
+  int n = 0;
   for (const auto& o : list_set_options()) {
     auto pos = o.name.rfind('.');
     if (pos == std::string::npos || std::string_view{o.name}.substr(pos + 1) != flag) {
@@ -1708,9 +1663,9 @@ std::string leaf_match_hint(std::string_view flag) {
     // Render the candidates the way `lhd list options` would, INLINE -- the
     // reader should not have to run a second command we could have run for
     // them (one `name=default  # first-sentence` line per match).
-    auto             cut   = o.help.find(". ");
-    std::string      brief = cut == std::string::npos ? o.help : o.help.substr(0, cut);
-    constexpr size_t kMax  = 96;
+    auto cut = o.help.find(". ");
+    std::string brief = cut == std::string::npos ? o.help : o.help.substr(0, cut);
+    constexpr size_t kMax = 96;
     if (brief.size() > kMax) {
       brief.resize(kMax);
       while (!brief.empty() && (static_cast<unsigned char>(brief.back()) & 0xC0) == 0x80) {
@@ -1752,10 +1707,9 @@ void check_known_set_passes(const Options& opts) {
     }
     if (key.starts_with("pass.satopt.")) {
       const auto knob = std::string_view{key}.substr(std::string_view{"pass.satopt."}.size());
-      if (std::find(livehd::satopt::kBudgetKeys.begin(), livehd::satopt::kBudgetKeys.end(), knob)
-          != livehd::satopt::kBudgetKeys.end()) {
+      if (std::find(livehd::satopt::kBudgetKeys.begin(), livehd::satopt::kBudgetKeys.end(), knob) != livehd::satopt::kBudgetKeys.end()) {
         livehd::satopt::Budget budget;
-        std::string            error;
+        std::string error;
         if (!livehd::satopt::set_budget(budget, knob, value, &error)) {
           throw Lhd_error{"usage", std::format("--set {}", error), ""};
         }
@@ -1772,16 +1726,13 @@ void check_known_set_passes(const Options& opts) {
       // namespace orthogonal to the pass-flag registry: validate the channel
       // and the level here, then apply_log_settings() records it.
       if (!livehd::log::is_channel(pass)) {
-        throw Lhd_error{"usage",
-                        std::format("--set/--config references unknown log channel '{}'", pass),
+        throw Lhd_error{"usage", std::format("--set/--config references unknown log channel '{}'", pass),
                         "`lhd list log-channels` lists the channels you can enable"};
       }
       bool ok = false;
       (void)livehd::log::parse_level(value, ok);
       if (!ok) {
-        throw Lhd_error{"usage",
-                        std::format("--set/--config log level '{}={}' must be off|error|warn|info|debug|trace", key, value),
-                        ""};
+        throw Lhd_error{"usage", std::format("--set/--config log level '{}={}' must be off|error|warn|info|debug|trace", key, value), ""};
       }
       continue;
     }
@@ -1806,10 +1757,9 @@ void check_known_set_passes(const Options& opts) {
       // The `lhd.*` kernel namespace: shared, cross-pass settings folded into
       // Options by apply_lhd_settings (not consumed by any single pass). Keep
       // this list in sync with apply_lhd_settings / list_set_options.
-      if (flag != "seed" && flag != "top" && flag != "stats" && flag != "incremental" && flag != "jobs" && flag != "ram_max_mb"
-          && flag != "ram_budget_mb" && flag != "ram_host_share" && flag != "steps") {
-        throw Lhd_error{"usage",
-                        std::format("--set/--config references unknown kernel flag 'lhd.{}'", flag),
+      if (flag != "seed" && flag != "top" && flag != "stats" && flag != "incremental" && flag != "jobs" && flag != "ram_max_mb" && flag != "ram_budget_mb"
+          && flag != "ram_host_share" && flag != "steps") {
+        throw Lhd_error{"usage", std::format("--set/--config references unknown kernel flag 'lhd.{}'", flag),
                         "the lhd.* namespace takes: seed, top, stats, incremental, jobs, ram_max_mb, ram_budget_mb, "
                         "ram_host_share, steps (`lhd list options lhd`)"};
       }
@@ -1817,16 +1767,15 @@ void check_known_set_passes(const Options& opts) {
         throw Lhd_error{"usage", std::format("lhd.steps expects off|light|full, got '{}'", value), "see `lhd describe lhd.steps`"};
       }
       if (flag == "ram_max_mb" && value != "auto") {
-        uint64_t mb             = 0;
+        uint64_t mb = 0;
         const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), mb);
         if (error != std::errc{} || end != value.data() + value.size() || mb == 0) {
-          throw Lhd_error{"usage", "lhd.ram_max_mb expects auto or a positive number of MiB",
-                          "auto = min(80% of the machine's RAM, 96 GiB)"};
+          throw Lhd_error{"usage", "lhd.ram_max_mb expects auto or a positive number of MiB", "auto = min(80% of the machine's RAM, 96 GiB)"};
         }
       }
       if (flag == "ram_budget_mb") {
-        char*        end = nullptr;
-        const double mb  = std::strtod(value.c_str(), &end);
+        char* end = nullptr;
+        const double mb = std::strtod(value.c_str(), &end);
         if (value.empty() || *end != '\0' || !std::isfinite(mb) || mb < 0 || mb * 1048576.0 >= 0x1p64) {
           throw Lhd_error{"usage", "lhd.ram_budget_mb expects a non-negative number of MiB", "0 = no split by memory"};
         }
@@ -1835,7 +1784,7 @@ void check_known_set_passes(const Options& opts) {
         throw Lhd_error{"usage", std::format("--set/--config lhd.{} expects true|false, got '{}'", flag, value), ""};
       }
       if (flag == "jobs") {
-        unsigned jobs           = 0;
+        unsigned jobs = 0;
         const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), jobs);
         if (error != std::errc{} || end != value.data() + value.size() || jobs > 4096) {
           throw Lhd_error{"usage", "lhd.jobs expects an integer from 0 to 4096", "0 selects the available CPUs"};
@@ -1844,9 +1793,7 @@ void check_known_set_passes(const Options& opts) {
       continue;
     }
     if (mapper_of_method(pass) != nullptr && (flag == "tune_file" || flag == "tune_metadata" || flag == "tune_design")) {
-      throw Lhd_error{"usage",
-                      std::format("--set/--config '{}.{}' is INTERNAL", pass, flag),
-                      "pass class-tagged JSON metadata as a positional input"};
+      throw Lhd_error{"usage", std::format("--set/--config '{}.{}' is INTERNAL", pass, flag), "pass class-tagged JSON metadata as a positional input"};
     }
     if (mapper_of_method(pass) != nullptr && flag == "library") {
       // ONE Liberty spelling for the whole CLI: `synth.liberty`. Two knobs for
@@ -1854,25 +1801,20 @@ void check_known_set_passes(const Options& opts) {
       // tech-mapped against the DEFAULT sky130 library and still reported
       // success -- the typed flag named a real option, just not the one
       // pass.abc read. pass.abc now resolves synth.liberty like everyone else.
-      throw Lhd_error{"usage",
-                      std::format("--set/--config '{}.library' was removed", pass),
+      throw Lhd_error{"usage", std::format("--set/--config '{}.library' was removed", pass),
                       std::format("use --set synth.liberty={0} instead (the one Liberty every reader shares: pass.abc, "
                                   "pass.usyn, pass.opentimer and `lhd synth`)",
                                   value)};
     }
-    if (pass == "pass.usyn"
-        && (flag == "timing_files" || flag == "invocation_context" || flag == "cache_dir" || flag == "lef"
-            || flag == "row_access")) {
+    if (pass == "pass.usyn" && (flag == "timing_files" || flag == "invocation_context" || flag == "cache_dir" || flag == "lef" || flag == "row_access")) {
       // INTERNAL kernel-plumbed labels (synth.liberty/sdc/spef, the lhd
       // invocation record, the persistent cache root, and synth.lef /
       // positional livehd.physical.row_access metadata for the domino profile). A user --set either
       // did nothing or bypassed the one lhd.incremental switch; refuse it and
       // name the real spelling.
-      throw Lhd_error{"usage",
-                      std::format("--set/--config 'pass.usyn.{}' is INTERNAL", flag),
+      throw Lhd_error{"usage", std::format("--set/--config 'pass.usyn.{}' is INTERNAL", flag),
                       flag == "timing_files" ? "the timing environment comes from --set synth.liberty / synth.sdc / synth.spef"
-                      : flag == "cache_dir"
-                          ? "the logical/tmap cache lives under a named --workdir and follows --set lhd.incremental=true|false"
+                      : flag == "cache_dir"  ? "the logical/tmap cache lives under a named --workdir and follows --set lhd.incremental=true|false"
                       : flag == "lef"        ? "the LEFs come from --set synth.lef"
                       : flag == "row_access" ? "the row-access convention comes from positional livehd.physical.row_access metadata"
                                              : "the invocation record is captured by the lhd kernel, not by a --set"};
@@ -1882,28 +1824,22 @@ void check_known_set_passes(const Options& opts) {
       // read into a commented-out variable, so setting it changed nothing) and a
       // second `*.liberty` spelling on top of that. Deleted: synth.liberty is
       // the one Liberty knob, and pass.abc is what maps to cells.
-      throw Lhd_error{"usage",
-                      "--set/--config 'compile.yosys.liberty' was removed",
+      throw Lhd_error{"usage", "--set/--config 'compile.yosys.liberty' was removed",
                       std::format("it never reached yosys; tech-map with `lhd pass abc` / `lhd synth` and pick the cells "
                                   "with --set synth.liberty={}",
                                   value)};
     }
     if (pass == "compile.slang" && flag == "liberty") {
-      throw Lhd_error{"usage",
-                      "compile.slang.liberty is an internal label",
-                      "select the SRAM interfaces and mapper cells with --set synth.liberty=" + value};
+      throw Lhd_error{"usage", "compile.slang.liberty is an internal label", "select the SRAM interfaces and mapper cells with --set synth.liberty=" + value};
     }
     if (pass == "compile" && flag == "cache") {
       // The per-tier switch was folded into the one kernel knob: a directed
       // answer, not the generic unknown-flag guess.
-      throw Lhd_error{
-          "usage",
-          "--set/--config 'compile.cache' was removed",
-          std::format("use --set lhd.incremental={} instead (one switch for the compile, pass.abc and formal caches)", value)};
+      throw Lhd_error{"usage", "--set/--config 'compile.cache' was removed",
+                      std::format("use --set lhd.incremental={} instead (one switch for the compile, pass.abc and formal caches)", value)};
     }
     if (pass == "compile.upass" && (flag == "roll" || flag == "roll_arrays" || flag == "roll_cap" || flag == "unroll")) {
-      throw Lhd_error{"usage",
-                      std::format("--set/--config '{}' was removed", key),
+      throw Lhd_error{"usage", std::format("--set/--config '{}' was removed", key),
                       "use --set compile.unroll=false (the default) to preserve loops, or compile.unroll=true for benchmarking; "
                       "there are no per-array or trip-count controls"};
     }
@@ -1915,8 +1851,7 @@ void check_known_set_passes(const Options& opts) {
       continue;
     }
     if (pass == "compile"
-        && (flag == "lnast_fmt" || flag == "verify_frozen" || flag == "specialize_modules" || flag == "flatten"
-            || flag == "unknown_zero" || flag == "sweep")) {
+        && (flag == "lnast_fmt" || flag == "verify_frozen" || flag == "specialize_modules" || flag == "flatten" || flag == "unknown_zero" || flag == "sweep")) {
       // Kernel gates (not pass options): whether the pass.lnastfmt LNAST
       // self-check runs / whether pass.legalize freezes and re-checks the graphs.
       // Folded into a kernel decision; merge_sets never copies them into a pass
@@ -1945,26 +1880,21 @@ void check_known_set_passes(const Options& opts) {
           known += known.empty() ? "" : ", ";
           known += s.name;
         }
-        throw Lhd_error{"usage",
-                        std::format("--set/--config references unknown synth flag 'synth.{}'", flag),
+        throw Lhd_error{"usage", std::format("--set/--config references unknown synth flag 'synth.{}'", flag),
                         std::format("the synth.* namespace takes: {}; pass tuning rides the pass namespaces (abc.*, color.*, "
                                     "opentimer.*)",
                                     known)};
       }
       if (opt->kind == Synth_set_option::Kind::mapper && find_mapper(value) == nullptr) {
-        throw Lhd_error{"usage",
-                        std::format("synth.mapper expects abc|usyn, got '{}'", value),
+        throw Lhd_error{"usage", std::format("synth.mapper expects abc|usyn, got '{}'", value),
                         value == "synth" ? "the unate-synthesis mapper was renamed: use --set synth.mapper=usyn" : ""};
       }
       if (opt->kind == Synth_set_option::Kind::source_only) {
-        throw Lhd_error{
-            "usage",
-            std::format("synth.{} is a source attribute with no run-wide value", flag),
-            std::format("write ::[synth.{}=...] on a module, block, call or declaration; `lhd describe synth.{}`", flag, flag)};
+        throw Lhd_error{"usage", std::format("synth.{} is a source attribute with no run-wide value", flag),
+                        std::format("write ::[synth.{}=...] on a module, block, call or declaration; `lhd describe synth.{}`", flag, flag)};
       }
       if (flag == "abc_pre" && !livehd::synth_attr::valid_abc_pre(value)) {
-        throw Lhd_error{"usage",
-                        std::format("synth.abc_pre '{}' is not a ';'-separated list of allow-listed ABC optimization steps", value),
+        throw Lhd_error{"usage", std::format("synth.abc_pre '{}' is not a ';'-separated list of allow-listed ABC optimization steps", value),
                         "e.g. `dc2`, `fraig; dc2`, `resyn2`, `&dch -f`, `&synch2 -K 6 -C 500`"};
       }
       if (flag == "memory" && value != "auto" && value != "flops" && value != "macro" && value != "sram" && value != "sram_fit") {
@@ -1976,36 +1906,35 @@ void check_known_set_passes(const Options& opts) {
         (void)memory_max_bits(probe);  // throws the usage error
       }
       if (flag == "io_load" && value != "auto") {
-        char*        end = nullptr;
-        const double ff  = std::strtod(value.c_str(), &end);
+        char* end = nullptr;
+        const double ff = std::strtod(value.c_str(), &end);
         if (value.empty() || *end != '\0' || !std::isfinite(ff) || ff < 0) {
           throw Lhd_error{"usage", std::format("--set/--config synth.io_load expects auto or a non-negative load in fF, got '{}'", value), ""};
         }
       }
       if (flag == "delay" && !value.empty()) {
-        char*        end = nullptr;
-        const double ps  = std::strtod(value.c_str(), &end);
+        char* end = nullptr;
+        const double ps = std::strtod(value.c_str(), &end);
         if (end == value.c_str() || *end != '\0' || !std::isfinite(ps) || ps < 0) {
           throw Lhd_error{"usage", std::format("--set/--config synth.delay expects a non-negative number of ps, got '{}'", value), ""};
         }
       }
       if (flag == "partition" && value != "auto" && value != "fine" && value != "coarse") {
-        throw Lhd_error{"usage",
-                        std::format("synth.partition expects auto|fine|coarse, got '{}'", value),
+        throw Lhd_error{"usage", std::format("synth.partition expects auto|fine|coarse, got '{}'", value),
                         "fine = the abc profile, coarse = the usyn profile; auto follows synth.mapper"};
       }
       if (opt->kind == Synth_set_option::Kind::integer) {
-        unsigned parsed      = 0;
+        unsigned parsed = 0;
         const auto [end, ec] = std::from_chars(value.data(), value.data() + value.size(), parsed);
         if (ec != std::errc{} || end != value.data() + value.size()) {
-          throw Lhd_error{"usage",
-                          std::format("--set/--config synth.{} expects a non-negative integer, got '{}'", flag, value),
-                          ""};
+          throw Lhd_error{"usage", std::format("--set/--config synth.{} expects a non-negative integer, got '{}'", flag, value), ""};
         }
       }
       if ((opt->kind == Synth_set_option::Kind::boolean || (flag == "place.pcrs.balance" && value != "verified"))
           && !str_tools::parse_bool(value).has_value()) {
-        throw Lhd_error{"usage", std::format("--set/--config synth.{} expects {}, got '{}'", flag, flag == "place.pcrs.balance" ? "true|false|verified" : "true|false", value), ""};
+        throw Lhd_error{
+            "usage",
+            std::format("--set/--config synth.{} expects {}, got '{}'", flag, flag == "place.pcrs.balance" ? "true|false|verified" : "true|false", value), ""};
       }
       continue;
     }
@@ -2039,15 +1968,11 @@ void check_known_set_passes(const Options& opts) {
         // An old spelling (sim.color_dirty, sim.fence_ratio, sim.live_words,
         // sim.backend, sim.vcdfakedelay): a directed, copy-pasteable rename.
         if (const auto rn = renamed_sim_set(flag, value)) {
-          throw Lhd_error{"usage",
-                          std::format("--set/--config 'sim.{}' was renamed", flag),
-                          std::format("use --set {}={} instead", rn->first, rn->second)};
+          throw Lhd_error{"usage", std::format("--set/--config 'sim.{}' was renamed", flag), std::format("use --set {}={} instead", rn->first, rn->second)};
         }
         auto near = leaf_match_hint(std::string_view{flag}.substr(flag.rfind('.') + 1));
-        throw Lhd_error{"usage",
-                        std::format("--set/--config references unknown sim flag 'sim.{}'", flag),
-                        near.empty() ? std::format("the sim.* namespace takes: {}", known)
-                                     : std::format("{}\nthe sim.* namespace takes: {}", near, known)};
+        throw Lhd_error{"usage", std::format("--set/--config references unknown sim flag 'sim.{}'", flag),
+                        near.empty() ? std::format("the sim.* namespace takes: {}", known) : std::format("{}\nthe sim.* namespace takes: {}", near, known)};
       }
       // The value grammar of every Sim_set_option::Kind (lhd_sim_options.cpp).
       if (auto [msg, hint] = sim_set_value_error(*opt, value); !msg.empty()) {
@@ -2077,18 +2002,18 @@ void check_known_set_passes(const Options& opts) {
           }
           flag_full = std::format("{}.{}", pass.substr(rn.old_ns.size() + 1), flag);
         }
-        std::string_view f2  = renamed_flag(flag_full);
-        std::string      ns2 = std::string{rn.new_ns};
-        std::string      v2  = value;
+        std::string_view f2 = renamed_flag(flag_full);
+        std::string ns2 = std::string{rn.new_ns};
+        std::string v2 = value;
         // An old sim.* spelling reached through the removed namespace goes
         // straight to its CURRENT name: `compile.sim.color_dirty=1` -> use
         // sim.tune.dirty=on, never the rejected sim.color_dirty (a two-step dead end).
-        std::string      renamed_sim_flag;
+        std::string renamed_sim_flag;
         if (ns2 == "sim") {
           if (const auto r = renamed_sim_set(f2, value)) {
             renamed_sim_flag = r->first.substr(4);
-            v2               = r->second;
-            f2               = renamed_sim_flag;
+            v2 = r->second;
+            f2 = renamed_sim_flag;
           }
         }
         if (rn.formal_split) {
@@ -2127,10 +2052,8 @@ void check_known_set_passes(const Options& opts) {
             }
           }
         }
-        throw Lhd_error{
-            "usage",
-            std::format("--set/--config '{}.{}' was removed (the {}.* spelling no longer exists)", pass, flag, rn.old_ns),
-            std::format("use --set {}.{}={} instead", ns2, f2, v2)};
+        throw Lhd_error{"usage", std::format("--set/--config '{}.{}' was removed (the {}.* spelling no longer exists)", pass, flag, rn.old_ns),
+                        std::format("use --set {}.{}={} instead", ns2, f2, v2)};
       }
       std::string known;
       for (const auto& sp : kSetPasses) {
@@ -2141,10 +2064,8 @@ void check_known_set_passes(const Options& opts) {
         known += sp.set_name;
       }
       auto near = leaf_match_hint(flag);
-      throw Lhd_error{"usage",
-                      std::format("--set/--config references unknown pass '{}'", pass),
-                      near.empty() ? std::format("known passes: {} (`lhd list options`)", known)
-                                   : std::format("{}\nknown passes: {}", near, known)};
+      throw Lhd_error{"usage", std::format("--set/--config references unknown pass '{}'", pass),
+                      near.empty() ? std::format("known passes: {} (`lhd list options`)", known) : std::format("{}\nknown passes: {}", near, known)};
     }
     if (method == "pass.color") {
       // The synth coloring's own options live under pass.color.synth.* (and
@@ -2163,65 +2084,50 @@ void check_known_set_passes(const Options& opts) {
         const std::string_view want = set_flag_is_common(method, leaf) ? "pass.color" : "pass.color.synth";
         if (pass != want || leaf != flag) {
           throw Lhd_error{"usage",
-                          std::format("--set/--config '{}.{}' is {}spelled '{}.{}'",
-                                      pass,
-                                      flag,
+                          std::format("--set/--config '{}.{}' is {}spelled '{}.{}'", pass, flag,
                                       want == "pass.color" && leaf == flag ? "" : "now ",  // never lived there
-                                      want,
-                                      leaf),
+                                      want, leaf),
                           std::format("use --set {}.{}={} instead (options only the synth coloring reads live under "
                                       "pass.color.synth.*; everything else stays pass.color.*)",
-                                      want,
-                                      leaf,
-                                      value)};
+                                      want, leaf, value)};
         }
       }
     }
     if (pass == "compile.aegraph" && flag == "after_bitwidth") {
       // Kernel bookkeeping (which slot runs after pass.bitwidth), not a user knob.
-      throw Lhd_error{"usage",
-                      std::format("--set/--config '{}' is kernel-managed, not a pass option", key),
+      throw Lhd_error{"usage", std::format("--set/--config '{}' is kernel-managed, not a pass option", key),
                       "the kernel sets it on the pass.aegraph slot that runs after pass.bitwidth"};
     }
     if ((pass == "compile.cprop" || pass == "compile.aegraph") && (flag == "low_lanes" || flag == "loop_hoist")) {
-      throw Lhd_error{"usage",
-                      std::format("--set/--config '{}' was removed", key),
+      throw Lhd_error{"usage", std::format("--set/--config '{}' was removed", key),
                       "low-lane narrowing and the loop-invariant hoist always run in every pass.aegraph slot (before and after "
                       "pass.bitwidth); a design that needs one off is a bug to report"};
     }
     if ((pass == "compile.cprop" || pass == "compile.aegraph") && (flag == "engine" || flag == "engine_slots")) {
-      throw Lhd_error{"usage",
-                      std::format("--set/--config '{}' was removed", key),
+      throw Lhd_error{"usage", std::format("--set/--config '{}' was removed", key),
                       "the e-graph engine (pass.aegraph) is the only constant-propagation engine; the classic cprop engine and "
                       "its selectors are gone"};
     }
     if ((pass == "formal.lec" || pass == "formal") && flag == "preflight_engine") {
-      throw Lhd_error{"usage",
-                      std::format("--set/--config '{}' was removed", key),
-                      "the LEC preflight always folds with the e-graph engine (pass.aegraph)"};
+      throw Lhd_error{"usage", std::format("--set/--config '{}' was removed", key), "the LEC preflight always folds with the e-graph engine (pass.aegraph)"};
     }
     if (pass == "compile.cprop" || pass == "compile.aegraph") {
       // Both namespaces reach the one pass.aegraph method: every option has exactly ONE spelling.
       if (const auto* am = Pass::eprp.get_method("pass.aegraph"); am != nullptr && am->has_label(flag)) {
         const std::string_view want = set_flag_is_common("pass.aegraph", flag) ? "compile.cprop" : "compile.aegraph";
         if (pass != want) {
-          throw Lhd_error{"usage",
-                          std::format("--set/--config '{}' has one spelling", key),
-                          std::format("use --set {}.{}={} instead", want, flag, value)};
+          throw Lhd_error{"usage", std::format("--set/--config '{}' has one spelling", key), std::format("use --set {}.{}={} instead", want, flag, value)};
         }
       }
     }
     if (pass == "compile.aegraph" && flag == "cost") {
       if (value != "synth" && value != "sim" && value != "auto") {
-        throw Lhd_error{
-            "usage",
-            std::format("--set/--config compile.aegraph.cost expects synth|sim|auto, got '{}'", value),
-            "auto is the default: sim under `lhd sim`, synth for every other command; an explicit synth|sim overrides it"};
+        throw Lhd_error{"usage", std::format("--set/--config compile.aegraph.cost expects synth|sim|auto, got '{}'", value),
+                        "auto is the default: sim under `lhd sim`, synth for every other command; an explicit synth|sim overrides it"};
       }
     }
     if (is_kernel_label(flag)) {
-      throw Lhd_error{"usage",
-                      std::format("--set/--config flag '{}' is kernel-managed, not a pass option", key),
+      throw Lhd_error{"usage", std::format("--set/--config flag '{}' is kernel-managed, not a pass option", key),
                       "outputs ride typed slots (--emit/--emit-dir) and inputs are positional; see `lhd help`"};
     }
     const auto* m = Pass::eprp.get_method(method);
@@ -2238,10 +2144,9 @@ void check_known_set_passes(const Options& opts) {
         std::string extra;
         if (flag == "prpfail" && !str_tools::parse_bool(value).has_value()) {
           replacement_value = "true";
-          extra             = "\nsimfail filenames are derived from the formal test or resolved LEC top";
+          extra = "\nsimfail filenames are derived from the formal test or resolved LEC top";
         }
-        throw Lhd_error{"usage",
-                        std::format("--set/--config '{}.{}' was renamed", pass, flag),
+        throw Lhd_error{"usage", std::format("--set/--config '{}.{}' was renamed", pass, flag),
                         std::format("use --set {}.{}={} instead{}", replacement_pass, f2, replacement_value, extra)};
       }
       // A flag DELETED outright (not renamed) gets its own reason: the generic
@@ -2253,8 +2158,7 @@ void check_known_set_passes(const Options& opts) {
         }
       }
       auto near = leaf_match_hint(flag);
-      throw Lhd_error{"usage",
-                      std::format("--set/--config references unknown flag '{}' of pass '{}'", flag, pass),
+      throw Lhd_error{"usage", std::format("--set/--config references unknown flag '{}' of pass '{}'", flag, pass),
                       near.empty() ? std::format("`lhd list options {}\\..*` shows what {} accepts", pass, pass)
                                    : std::format("{}\n`lhd list options {}\\..*` shows what {} accepts", near, pass, pass)};
     }
@@ -2282,14 +2186,14 @@ void run_satopt_step(Eprp_var& var, Eprp_var::Eprp_dict labels, Options& opts, R
   }
   // Always harvested: workdir() makes the scratch one when none was named,
   // and only the report's content reaches the result.
-  const auto      report = (fs::path(workdir(opts)) / "satopt_report.json").string();
+  const auto report = (fs::path(workdir(opts)) / "satopt_report.json").string();
   std::error_code ec;
   fs::remove(report, ec);  // never harvest a previous run's report
   labels["report"] = report;
   run_step("pass.satopt", var, labels, opts, res);
   std::ifstream in(report, std::ios::binary);
-  std::string   text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  auto          current = livehd::satopt::Report::parse(text);
+  std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  auto current = livehd::satopt::Report::parse(text);
   if (!current) {
     return;
   }
@@ -2350,9 +2254,9 @@ bool debug_default_gate(const Options& opts, std::string_view wanted) {
 #endif
   for (const auto& [key, value] : opts.sets) {
     std::string_view k{key};
-    auto             pos  = k.rfind('.');
-    auto             flag = pos == std::string_view::npos ? k : k.substr(pos + 1);
-    auto             pass = pos == std::string_view::npos ? std::string_view{} : k.substr(0, pos);
+    auto pos = k.rfind('.');
+    auto flag = pos == std::string_view::npos ? k : k.substr(pos + 1);
+    auto pass = pos == std::string_view::npos ? std::string_view{} : k.substr(0, pos);
     if (flag == wanted && (pass.empty() || pass == "compile")) {
       enabled = str_tools::parse_bool(value).value_or(false);
     }
@@ -2371,9 +2275,9 @@ bool lnastfmt_enabled(const Options& opts) {
 #endif
   for (const auto& [key, value] : opts.sets) {
     std::string_view k{key};
-    auto             pos  = k.rfind('.');
-    auto             flag = pos == std::string_view::npos ? k : k.substr(pos + 1);
-    auto             pass = pos == std::string_view::npos ? std::string_view{} : k.substr(0, pos);
+    auto pos = k.rfind('.');
+    auto flag = pos == std::string_view::npos ? k : k.substr(pos + 1);
+    auto pass = pos == std::string_view::npos ? std::string_view{} : k.substr(0, pos);
     if (flag == "lnast_fmt" && (pass.empty() || pass == "compile")) {
       enabled = str_tools::parse_bool(value).value_or(false);
     }
@@ -2395,7 +2299,7 @@ void apply_log_settings(const Options& opts) {
     if (pos == std::string::npos || key.substr(pos + 1) != "log") {
       continue;
     }
-    bool ok  = false;
+    bool ok = false;
     auto lvl = livehd::log::parse_level(value, ok);
     if (ok) {
       livehd::log::configure(key.substr(0, pos), lvl);
@@ -2412,7 +2316,7 @@ void apply_log_settings(const Options& opts) {
 void apply_lhd_settings(Options& opts) {
   for (const auto& [key, value] : opts.sets) {
     if (key == "lhd.seed") {
-      opts.seed          = value;
+      opts.seed = value;
       opts.seed_explicit = true;
     } else if (key == "lhd.top" && opts.top.empty()) {
       opts.top = value;
@@ -2516,38 +2420,37 @@ struct Manifest_pub {
 // Lnast on load, the in-memory member doesn't ride the forest save), and the
 // synthesized pub wrapper ("pub"). Empty = omit (non-ln emit kinds).
 struct Manifest_unit {
-  std::string               name;
-  uint64_t                  hash{0};
-  std::string               unit_kind;
-  bool                      verilog_origin{false};  // durable: a Verilog-read tree (open ports legal, etc.)
-  std::vector<Manifest_pub> pubs;                   // file units only (the pub index)
+  std::string name;
+  uint64_t hash{0};
+  std::string unit_kind;
+  bool verilog_origin{false};      // durable: a Verilog-read tree (open ports legal, etc.)
+  std::vector<Manifest_pub> pubs;  // file units only (the pub index)
   // For `ln:` units: the live Lnast, so write_manifest can persist the
   // post-upass io_meta/bw_meta side-channels (otherwise empty on adopt, see
   // lnast.hpp). A loaded import restores them and skips re-elaboration.
-  const Lnast*              ln{nullptr};
-  std::string               relative_path;
+  const Lnast* ln{nullptr};
+  std::string relative_path;
 };
 
 // Persist the SSA io_meta side-channel as JSON. Each entry uses short keys to
 // keep big manifests compact; defaults are omitted on read.
 void write_io_entry(std::ofstream& ofs, const Lnast_io_entry& e) {
-  ofs << "{\"n\":\"" << json_escape_min(e.name) << "\",\"b\":" << e.bits << ",\"s\":" << (e.is_signed ? 1 : 0)
-      << ",\"r\":" << (e.is_ref ? 1 : 0) << ",\"v\":" << (e.is_varargs ? 1 : 0) << ",\"k\":" << static_cast<int>(e.kind)
-      << ",\"sg\":" << static_cast<int>(e.sig) << ",\"smin\":" << e.stages_min << ",\"smax\":" << e.stages_max << ",\"t\":\""
-      << json_escape_min(e.type_name) << "\",\"hr\":" << (e.has_range ? 1 : 0) << ",\"rmin\":" << e.range_min << ",\"rmax\":"
+  ofs << "{\"n\":\"" << json_escape_min(e.name) << "\",\"b\":" << e.bits << ",\"s\":" << (e.is_signed ? 1 : 0) << ",\"r\":" << (e.is_ref ? 1 : 0)
+      << ",\"v\":" << (e.is_varargs ? 1 : 0) << ",\"k\":" << static_cast<int>(e.kind) << ",\"sg\":" << static_cast<int>(e.sig) << ",\"smin\":" << e.stages_min
+      << ",\"smax\":" << e.stages_max << ",\"t\":\"" << json_escape_min(e.type_name) << "\",\"hr\":" << (e.has_range ? 1 : 0) << ",\"rmin\":" << e.range_min
+      << ",\"rmax\":"
       << e.range_max
       // has_default and the array-port view (`a:[N]T`) are as load-bearing as
       // the width: lnast.tolg builds its element view from array_size alone, so
       // dropping these three here silently re-lowers `a[i]` against the raw
       // packed bus on any unit restored from an ln: manifest.
-      << ",\"hd\":" << (e.has_default ? 1 : 0) << ",\"as\":" << e.array_size << ",\"eb\":" << e.elem_bits
-      << ",\"es\":" << (e.elem_signed ? 1 : 0) << ",\"ebool\":" << (e.elem_bool ? 1 : 0);
+      << ",\"hd\":" << (e.has_default ? 1 : 0) << ",\"as\":" << e.array_size << ",\"eb\":" << e.elem_bits << ",\"es\":" << (e.elem_signed ? 1 : 0)
+      << ",\"ebool\":" << (e.elem_bool ? 1 : 0);
   // The exact bounds of a port past an i64, the inner dims of a
   // multi-dimensional array port and a generic port's deferred bound texts: a
   // pre-elaborated import skips upass.ssa, so a caller reads them from here.
   if (e.wide_range_min && e.wide_range_max) {
-    ofs << ",\"wmin\":\"" << json_escape_min(e.wide_range_min->to_pyrope()) << "\",\"wmax\":\""
-        << json_escape_min(e.wide_range_max->to_pyrope()) << '"';
+    ofs << ",\"wmin\":\"" << json_escape_min(e.wide_range_min->to_pyrope()) << "\",\"wmax\":\"" << json_escape_min(e.wide_range_max->to_pyrope()) << '"';
   }
   if (!e.inner_dims.empty()) {
     ofs << ",\"dims\":[";
@@ -2567,10 +2470,8 @@ void write_unit_meta(std::ofstream& ofs, const Lnast& ln) {
   // template flag must survive independently of the tree, just as they do in
   // the compile cache; otherwise reload lowers an unspecialized body as hardware.
   ofs << ",\"template\":" << (ln.is_template() ? "true" : "false") << ",\"blackbox\":" << (ln.is_blackbox() ? "true" : "false")
-      << ",\"skip_timecheck\":" << (ln.get_skip_timecheck() ? "true" : "false")
-      << ",\"skip_validcheck\":" << (ln.get_skip_validcheck() ? "true" : "false")
-      << ",\"fluid\":" << (ln.is_fluid() ? "true" : "false")
-      << ",\"skip_fluidcheck\":" << (ln.get_skip_fluidcheck() ? "true" : "false") << ",\"lg_name\":\""
+      << ",\"skip_timecheck\":" << (ln.get_skip_timecheck() ? "true" : "false") << ",\"skip_validcheck\":" << (ln.get_skip_validcheck() ? "true" : "false")
+      << ",\"fluid\":" << (ln.is_fluid() ? "true" : "false") << ",\"skip_fluidcheck\":" << (ln.get_skip_fluidcheck() ? "true" : "false") << ",\"lg_name\":\""
       << json_escape_min(ln.get_lg_name()) << "\"";
   const auto write_strings = [&](std::string_view key, const std::vector<std::string>& values) {
     ofs << ",\"" << key << "\":[";
@@ -2614,8 +2515,7 @@ void write_unit_meta(std::ofstream& ofs, const Lnast& ln) {
         ofs << ',';
       }
       first = false;
-      ofs << "{\"n\":\"" << json_escape_min(name) << "\",\"mn\":" << e.min << ",\"mx\":" << e.max
-          << ",\"u\":" << (e.unbounded ? 1 : 0) << "}";
+      ofs << "{\"n\":\"" << json_escape_min(name) << "\",\"mn\":" << e.min << ",\"mx\":" << e.max << ",\"u\":" << (e.unbounded ? 1 : 0) << "}";
     }
     ofs << "]";
   }
@@ -2656,9 +2556,7 @@ void write_unit_meta(std::ofstream& ofs, const Lnast& ln) {
 namespace {
 constexpr std::string_view kManifestOwnedKeys[] = {"schema_version", "kind", "units"};
 
-bool manifest_owns(std::string_view key) {
-  return std::ranges::find(kManifestOwnedKeys, key) != std::end(kManifestOwnedKeys);
-}
+bool manifest_owns(std::string_view key) { return std::ranges::find(kManifestOwnedKeys, key) != std::end(kManifestOwnedKeys); }
 
 std::optional<rapidjson::Document> manifest_read(const std::string& dir) {
   const auto text = livehd::file_utils::read_file(dir + "/manifest.json");
@@ -2674,7 +2572,7 @@ std::optional<rapidjson::Document> manifest_read(const std::string& dir) {
 }
 
 void manifest_write(const std::string& dir, const rapidjson::Document& doc) {
-  rapidjson::StringBuffer                    sb;
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   doc.Accept(w);
   const auto json = std::string(sb.GetString(), sb.GetSize()) + '\n';
@@ -2716,7 +2614,7 @@ std::optional<std::string> manifest_get(const std::string& dir, std::string_view
   if (it == doc->MemberEnd()) {
     return std::nullopt;
   }
-  rapidjson::StringBuffer                    sb;
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   it->value.Accept(w);
   return std::string{sb.GetString(), sb.GetSize()};
@@ -2731,7 +2629,7 @@ void write_manifest(const std::string& dir, std::string_view kind, const std::ve
       if (manifest_owns(it->name.GetString())) {
         continue;
       }
-      rapidjson::StringBuffer                    sb;
+      rapidjson::StringBuffer sb;
       rapidjson::Writer<rapidjson::StringBuffer> w(sb);
       it->value.Accept(w);
       kept.emplace_back(it->name.GetString(), std::string{sb.GetString(), sb.GetSize()});
@@ -2805,7 +2703,7 @@ void write_manifest(const std::string& dir, std::string_view kind, const std::ve
 // appended to the recorded ones, so they win.
 void record_invocation(const Options& opts, std::string_view command, const std::string& workdir, const std::string& dir) {
   std::error_code ec;
-  rapidjson::StringBuffer                    sb;
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   w.StartObject();
   w.Key("command");
@@ -2850,24 +2748,18 @@ bool replay_recorded_invocation(Options& opts) {
   }
   std::error_code ec;
   // `lhd synth --workdir W --from/--only/--until/--list-steps` (and `lhd step`) with no sources: W's recorded run.
-  const bool      steps
-      = opts.command == "synth" && !opts.workdir.empty() && (opts.step_list || !opts.step_from.empty() || !opts.step_until.empty());
-  const auto cwd
-      = steps ? (std::filesystem::absolute(opts.workdir, ec) / "synth").string() : std::filesystem::current_path(ec).string();
+  const bool steps = opts.command == "synth" && !opts.workdir.empty() && (opts.step_list || !opts.step_from.empty() || !opts.step_until.empty());
+  const auto cwd = steps ? (std::filesystem::absolute(opts.workdir, ec) / "synth").string() : std::filesystem::current_path(ec).string();
   const auto record = manifest_get(cwd, "invocation");
   if (!record) {
     return false;
   }
   rapidjson::Document doc;
   doc.Parse(record->c_str());
-  const auto bad = [&] {
-    throw Lhd_error{"config",
-                    std::format("{}/manifest.json holds an unreadable recorded invocation", cwd),
-                    "rerun the original command"};
-  };
-  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("command") || !doc["command"].IsString() || !doc.HasMember("cwd")
-      || !doc["cwd"].IsString() || !doc.HasMember("workdir") || !doc["workdir"].IsString() || !doc.HasMember("argv")
-      || !doc["argv"].IsArray()) {
+  const auto bad
+      = [&] { throw Lhd_error{"config", std::format("{}/manifest.json holds an unreadable recorded invocation", cwd), "rerun the original command"}; };
+  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("command") || !doc["command"].IsString() || !doc.HasMember("cwd") || !doc["cwd"].IsString()
+      || !doc.HasMember("workdir") || !doc["workdir"].IsString() || !doc.HasMember("argv") || !doc["argv"].IsArray()) {
     bad();
   }
   if (opts.command != doc["command"].GetString()) {
@@ -2879,7 +2771,7 @@ bool replay_recorded_invocation(Options& opts) {
   bool after_separator = false;
   // A step restart applies its own --set on top of the recorded ones: a key given again here replaces the recorded value
   // (parse_args refuses one key with two values); it never writes over the recorded run's result file.
-  std::set<std::string>    overridden;
+  std::set<std::string> overridden;
   if (steps) {
     for (size_t i = 1; i + 1 < opts.invocation_argv.size(); ++i) {
       if (opts.invocation_argv[i] == "--set") {
@@ -2916,8 +2808,7 @@ bool replay_recorded_invocation(Options& opts) {
       command_word_skipped = true;
       continue;
     }
-    if (steps && (opts.invocation_argv[i] == "--workdir" || opts.invocation_argv[i] == "--result-json")
-        && i + 1 < opts.invocation_argv.size()) {
+    if (steps && (opts.invocation_argv[i] == "--workdir" || opts.invocation_argv[i] == "--result-json") && i + 1 < opts.invocation_argv.size()) {
       // the replay runs in the recorded cwd: a relative path typed here must keep meaning this directory
       args.push_back(opts.invocation_argv[i]);
       args.push_back(std::filesystem::absolute(opts.invocation_argv[++i], ec).string());
@@ -2931,15 +2822,14 @@ bool replay_recorded_invocation(Options& opts) {
   // Sources were recorded as typed, so they resolve from the original cwd.
   std::filesystem::current_path(doc["cwd"].GetString(), ec);
   if (ec) {
-    throw Lhd_error{"missing_file",
-                    std::format("the recorded invocation ran in {}, which cannot be entered: {}", doc["cwd"].GetString(), ec.message()),
+    throw Lhd_error{"missing_file", std::format("the recorded invocation ran in {}, which cannot be entered: {}", doc["cwd"].GetString(), ec.message()),
                     "rerun the original command"};
   }
   std::vector<char*> argv_ptrs;
   for (auto& a : args) {
     argv_ptrs.push_back(a.data());
   }
-  opts          = parse_args(static_cast<int>(argv_ptrs.size()), argv_ptrs.data());
+  opts = parse_args(static_cast<int>(argv_ptrs.size()), argv_ptrs.data());
   opts.replayed = true;
   return true;
 }
@@ -2996,13 +2886,11 @@ void save_ln_dir(Options& opts, Result& res, const std::vector<std::shared_ptr<L
       ++end;
     }
     if (end - i > 1) {
-      const auto& tmpl      = sorted[i];
-      const bool  defaulted = !tmpl->get_generics().empty() && tmpl->get_generic_defaults().size() == tmpl->get_generics().size()
-                              && std::none_of(tmpl->get_generic_defaults().begin(),
-                                              tmpl->get_generic_defaults().end(),
-                                              [](const auto& value) { return value.empty(); });
-      if (end - i != 2 || !tmpl->is_template() || sorted[i + 1]->is_template() || !defaulted
-          || tmpl->get_lambda_kind() != sorted[i + 1]->get_lambda_kind()) {
+      const auto& tmpl = sorted[i];
+      const bool defaulted
+          = !tmpl->get_generics().empty() && tmpl->get_generic_defaults().size() == tmpl->get_generics().size()
+            && std::none_of(tmpl->get_generic_defaults().begin(), tmpl->get_generic_defaults().end(), [](const auto& value) { return value.empty(); });
+      if (end - i != 2 || !tmpl->is_template() || sorted[i + 1]->is_template() || !defaulted || tmpl->get_lambda_kind() != sorted[i + 1]->get_lambda_kind()) {
         throw Lhd_error{"config", std::format("duplicate LNAST unit name '{}'", tmpl->get_top_module_name()), ""};
       }
       auto key = std::format("{}.__ln_template", tmpl->get_top_module_name());
@@ -3014,7 +2902,7 @@ void save_ln_dir(Options& opts, Result& res, const std::vector<std::shared_ptr<L
     i = end;
   }
 
-  auto                       forest = hhds::Forest::create();
+  auto forest = hhds::Forest::create();
   std::vector<Manifest_unit> manifest;
   for (const auto& ln : sorted) {
     std::string name{ln->get_top_module_name()};
@@ -3026,10 +2914,10 @@ void save_ln_dir(Options& opts, Result& res, const std::vector<std::shared_ptr<L
     ln->dump(oss);  // hash the canonical text form (deterministic)
     oss << ln->get_simulation_init();
     Manifest_unit u;
-    u.name           = name;
-    u.hash           = hash_bytes(oss.str());
+    u.name = name;
+    u.hash = hash_bytes(oss.str());
     u.verilog_origin = ln->is_verilog_origin();
-    u.ln             = ln.get();  // persist io_meta/bw_meta for fast import reuse
+    u.ln = ln.get();  // persist io_meta/bw_meta for fast import reuse
     // Durable unit metadata: the lambda kind (an in-memory Lnast
     // member, lost across the forest save) and the file unit's pub index.
     if (name.size() > 6 && name.ends_with(".__pub")) {
@@ -3103,24 +2991,24 @@ void restore_unit_meta(const rapidjson::Value& u, Lnast& ln) {
         continue;
       }
       Lnast_io_entry x;
-      x.name        = e["n"].GetString();
-      x.bits        = e.HasMember("b") ? e["b"].GetInt() : 0;
-      x.is_signed   = !e.HasMember("s") || e["s"].GetInt() != 0;
-      x.is_ref      = e.HasMember("r") && e["r"].GetInt() != 0;
-      x.is_varargs  = e.HasMember("v") && e["v"].GetInt() != 0;
-      x.kind        = e.HasMember("k") ? static_cast<Io_kind>(e["k"].GetInt()) : Io_kind::none;
-      x.sig         = e.HasMember("sg") ? static_cast<Io_sig>(e["sg"].GetInt()) : Io_sig::none;
-      x.stages_min  = e.HasMember("smin") ? e["smin"].GetInt() : 0;
-      x.stages_max  = e.HasMember("smax") ? e["smax"].GetInt() : 0;
-      x.type_name   = e.HasMember("t") ? e["t"].GetString() : "";
-      x.has_range   = e.HasMember("hr") && e["hr"].GetInt() != 0;
-      x.range_min   = e.HasMember("rmin") ? e["rmin"].GetInt64() : 0;
-      x.range_max   = e.HasMember("rmax") ? e["rmax"].GetInt64() : 0;
+      x.name = e["n"].GetString();
+      x.bits = e.HasMember("b") ? e["b"].GetInt() : 0;
+      x.is_signed = !e.HasMember("s") || e["s"].GetInt() != 0;
+      x.is_ref = e.HasMember("r") && e["r"].GetInt() != 0;
+      x.is_varargs = e.HasMember("v") && e["v"].GetInt() != 0;
+      x.kind = e.HasMember("k") ? static_cast<Io_kind>(e["k"].GetInt()) : Io_kind::none;
+      x.sig = e.HasMember("sg") ? static_cast<Io_sig>(e["sg"].GetInt()) : Io_sig::none;
+      x.stages_min = e.HasMember("smin") ? e["smin"].GetInt() : 0;
+      x.stages_max = e.HasMember("smax") ? e["smax"].GetInt() : 0;
+      x.type_name = e.HasMember("t") ? e["t"].GetString() : "";
+      x.has_range = e.HasMember("hr") && e["hr"].GetInt() != 0;
+      x.range_min = e.HasMember("rmin") ? e["rmin"].GetInt64() : 0;
+      x.range_max = e.HasMember("rmax") ? e["rmax"].GetInt64() : 0;
       x.has_default = e.HasMember("hd") && e["hd"].GetInt() != 0;
-      x.array_size  = e.HasMember("as") ? e["as"].GetInt64() : 0;
-      x.elem_bits   = e.HasMember("eb") ? e["eb"].GetInt() : 0;
+      x.array_size = e.HasMember("as") ? e["as"].GetInt64() : 0;
+      x.elem_bits = e.HasMember("eb") ? e["eb"].GetInt() : 0;
       x.elem_signed = e.HasMember("es") && e["es"].GetInt() != 0;
-      x.elem_bool   = e.HasMember("ebool") && e["ebool"].GetInt() != 0;
+      x.elem_bool = e.HasMember("ebool") && e["ebool"].GetInt() != 0;
       if (e.HasMember("wmin") && e["wmin"].IsString() && e.HasMember("wmax") && e["wmax"].IsString()) {
         const auto wmin = Dlop::from_pyrope(e["wmin"].GetString());
         const auto wmax = Dlop::from_pyrope(e["wmax"].GetString());
@@ -3159,8 +3047,8 @@ void restore_unit_meta(const rapidjson::Value& u, Lnast& ln) {
         continue;
       }
       BitwidthEntry be;
-      be.min       = e.HasMember("mn") ? e["mn"].GetInt64() : 0;
-      be.max       = e.HasMember("mx") ? e["mx"].GetInt64() : 0;
+      be.min = e.HasMember("mn") ? e["mn"].GetInt64() : 0;
+      be.max = e.HasMember("mx") ? e["mx"].GetInt64() : 0;
       be.unbounded = !e.HasMember("u") || e["u"].GetInt() != 0;
       ln.bw_meta().ranges.emplace(e["n"].GetString(), be);
     }
@@ -3193,8 +3081,7 @@ static bool unit_source_is_pyrope(const Lnast& ln) {
 // Load every unit of an `ln:` directory. The units share the loaded forest.
 std::vector<std::shared_ptr<Lnast>> load_ln_dir(const std::string& dir) {
   if (::access((dir + "/forest.txt").c_str(), R_OK) != 0) {
-    throw Lhd_error{"missing_file",
-                    std::format("ln: input is not a forest directory: {}", dir),
+    throw Lhd_error{"missing_file", std::format("ln: input is not a forest directory: {}", dir),
                     "expected a directory produced by --emit-dir ln:DIR/ (forest.txt + manifest.json)"};
   }
   const auto manifest_json = livehd::file_utils::read_file(dir + "/manifest.json");
@@ -3305,9 +3192,7 @@ void emit_lnast_dump_outputs(const std::vector<std::shared_ptr<Lnast>>& units, O
     ensure_dir(e.path);
 
     auto sorted = units;
-    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
-      return a->get_top_module_name() < b->get_top_module_name();
-    });
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a->get_top_module_name() < b->get_top_module_name(); });
     std::vector<std::pair<std::string, uint64_t>> manifest;
     for (const auto& ln : sorted) {
       std::string name{ln->get_top_module_name()};
@@ -3316,7 +3201,7 @@ void emit_lnast_dump_outputs(const std::vector<std::shared_ptr<Lnast>>& units, O
       }
       std::ostringstream oss;
       ln->dump(oss);
-      const auto    stem = livehd::unit_file_stem(name);
+      const auto stem = livehd::unit_file_stem(name);
       std::ofstream ofs(std::format("{}/{}.lnast", e.path, stem));
       if (!ofs.is_open()) {
         throw Lhd_error{"config", std::format("could not write {}/{}.lnast", e.path, stem), ""};
@@ -3334,13 +3219,12 @@ void emit_lnast_dump_outputs(const std::vector<std::shared_ptr<Lnast>>& units, O
 // --set is merged, so the directory emit path (where each `.map` lands adjacent
 // to its `.v`) ships the source map by default while `--set cgen.srcmap=0` can
 // still turn it off.
-std::vector<Eprp_var::Emitted_file> cgen_into(Options& opts, Result& res, Eprp_var& input, const std::string& odir,
-                                             bool default_srcmap, std::string_view top) {
+std::vector<Eprp_var::Emitted_file> cgen_into(Options& opts, Result& res, Eprp_var& input, const std::string& odir, bool default_srcmap, std::string_view top) {
   Eprp_var selected;
   if (!top.empty()) {
     const auto root = pick_top_graph(input, "", std::string(top), "", "compile", "inou.cgen.verilog");
     std::vector<std::shared_ptr<hhds::Graph>> pending{root};
-    absl::flat_hash_set<const hhds::Graph*>   seen;
+    absl::flat_hash_set<const hhds::Graph*> seen;
     while (!pending.empty()) {
       auto graph = std::move(pending.back());
       pending.pop_back();
@@ -3384,7 +3268,7 @@ std::vector<Eprp_var::Emitted_file> cgen_into(Options& opts, Result& res, Eprp_v
           continue;
         }
         const std::string gname{graph->get_name()};
-        const auto        dot = gname.rfind('.');
+        const auto dot = gname.rfind('.');
         if (own_units.contains(gname) || (dot != std::string::npos && own_units.contains(gname.substr(0, dot)))) {
           seen.insert(graph.get());
           selected.add(graph);
@@ -3416,8 +3300,7 @@ std::vector<Eprp_var::Emitted_file> cgen_into(Options& opts, Result& res, Eprp_v
   return files;
 }
 
-void write_emitted_manifest(const std::string& dir, std::string_view kind,
-                            const std::vector<Eprp_var::Emitted_file>& files) {
+void write_emitted_manifest(const std::string& dir, std::string_view kind, const std::vector<Eprp_var::Emitted_file>& files) {
   std::vector<Manifest_unit> manifest;
   manifest.reserve(files.size());
   for (const auto& file : files) {
@@ -3441,8 +3324,7 @@ void emit_verilog_outputs(Options& opts, Result& res, Eprp_var& var) {
     return;
   }
   if (var.graphs.empty()) {
-    throw Lhd_error{"config",
-                    "no synthesizable modules to emit as verilog",
+    throw Lhd_error{"config", "no synthesizable modules to emit as verilog",
                     "the design produced no LGraphs (e.g. a pure-comptime pyrope program has no module IO)"};
   }
 
@@ -3461,8 +3343,8 @@ void emit_verilog_outputs(Options& opts, Result& res, Eprp_var& var) {
     }
     // One declared file: per-module cgen into scratch, then a deterministic
     // (name-sorted) concatenation.
-    auto          scratch = std::format("{}/cgen_{:03d}", workdir(opts), ++step_counter);
-    const auto    files   = cgen_into(opts, res, var, scratch, /*default_srcmap=*/false, opts.top);
+    auto scratch = std::format("{}/cgen_{:03d}", workdir(opts), ++step_counter);
+    const auto files = cgen_into(opts, res, var, scratch, /*default_srcmap=*/false, opts.top);
     std::ofstream ofs(e.path);
     if (!ofs.is_open()) {
       throw Lhd_error{"config", std::format("could not write {}", e.path), ""};
@@ -3485,7 +3367,7 @@ void emit_verilog_outputs(Options& opts, Result& res, Eprp_var& var) {
 // from a repo-root cwd where ../hlop resolves.
 std::string find_header_in_runfiles(std::string_view header) {
   static absl::flat_hash_map<std::string, std::string> cache;
-  std::string                                          key{header};
+  std::string key{header};
   if (auto it = cache.find(key); it != cache.end()) {
     return it->second;
   }
@@ -3537,10 +3419,9 @@ std::string find_header_in_runfiles(std::string_view header) {
   // in bazel-out where that sibling also exists. Without it the sim runtime probes
   // silently miss (slop.hpp/iassert.hpp still resolve from the ../hlop dev layout).
   {
-    std::error_code   rec;
+    std::error_code rec;
     const std::string exe_dir = livehd::file_utils::get_exe_path();  // the DIRECTORY holding the binary
-    for (fs::directory_iterator it(exe_dir, fs::directory_options::skip_permission_denied, rec), end; !exe_dir.empty() && it != end;
-         it.increment(rec)) {
+    for (fs::directory_iterator it(exe_dir, fs::directory_options::skip_permission_denied, rec), end; !exe_dir.empty() && it != end; it.increment(rec)) {
       if (rec) {
         rec.clear();
         continue;
@@ -3554,11 +3435,10 @@ std::string find_header_in_runfiles(std::string_view header) {
   // <repo>/hlop/<h> (hlop), <repo>/src/<h> (iassert), or flat. Probe those bounded
   // candidates per child — access() follows any repo symlink, so no recursive walk
   // (the runfiles tree has symlink cycles a naive follow-symlinks recursion hangs on).
-  std::string     result;
+  std::string result;
   std::error_code ec;
   for (const auto& root : roots) {
-    for (fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; it != end && result.empty();
-         it.increment(ec)) {
+    for (fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; it != end && result.empty(); it.increment(ec)) {
       if (ec) {
         ec.clear();
         continue;
@@ -3638,9 +3518,7 @@ void emit_pyrope_outputs(Options& opts, Result& res, Eprp_var& var) {
       continue;
     }
     if (var.lnasts.empty()) {
-      throw Lhd_error{"unsupported",
-                      "no LNAST units to emit as pyrope",
-                      "pyrope output needs lnast/pyrope inputs (there is no LGraph -> LNAST decompiler)"};
+      throw Lhd_error{"unsupported", "no LNAST units to emit as pyrope", "pyrope output needs lnast/pyrope inputs (there is no LGraph -> LNAST decompiler)"};
     }
     ensure_dir(e.path);
     Eprp_var::Eprp_dict labels;
@@ -3663,9 +3541,7 @@ void emit_pyrope_single_file(Options& opts, Result& res, Eprp_var& var) {
     return;
   }
   if (var.lnasts.empty()) {
-    throw Lhd_error{"unsupported",
-                    "no LNAST units to emit as pyrope",
-                    "pyrope output needs source/ln: inputs (there is no LGraph -> LNAST decompiler)"};
+    throw Lhd_error{"unsupported", "no LNAST units to emit as pyrope", "pyrope output needs source/ln: inputs (there is no LGraph -> LNAST decompiler)"};
   }
   auto scratch = std::format("{}/prp_{:03d}", workdir(opts), ++step_counter);
   ensure_dir(scratch);
@@ -3674,12 +3550,10 @@ void emit_pyrope_single_file(Options& opts, Result& res, Eprp_var& var) {
   merge_sets(opts, "compile.prp_writer", labels);  // e.g. --set compile.prp_writer.debug=true
   run_step("pass.prp_writer", var, labels, opts, res);
   if (var.emitted_files.size() != 1) {
-    throw Lhd_error{"usage",
-                    std::format("--emit pyrope:{} requires one output file, but the design emitted {}", e->path,
-                                var.emitted_files.size()),
+    throw Lhd_error{"usage", std::format("--emit pyrope:{} requires one output file, but the design emitted {}", e->path, var.emitted_files.size()),
                     "use --emit-dir pyrope:DIR/ for a multi-file design"};
   }
-  const auto    src = std::format("{}/{}", scratch, var.emitted_files.front().relative_path);
+  const auto src = std::format("{}/{}", scratch, var.emitted_files.front().relative_path);
   std::ifstream ifs(src);
   if (!ifs.is_open()) {
     throw Lhd_error{"internal", std::format("pass.prp_writer did not produce {}", src), "check the step log in --workdir"};
@@ -3697,8 +3571,7 @@ void emit_pyrope_single_file(Options& opts, Result& res, Eprp_var& var) {
 // anything imports pulled in) — fold them into the depfile prerequisites.
 // Returns the harvested closure by itself (res.inputs also holds the declared
 // inputs) so write_unused_inputs can subtract it from the declared files.
-std::vector<std::string> harvest_source_files(Result& res, const std::vector<std::shared_ptr<Lnast>>& units,
-                                              std::vector<std::string> closure) {
+std::vector<std::string> harvest_source_files(Result& res, const std::vector<std::shared_ptr<Lnast>>& units, std::vector<std::string> closure) {
   // A deferred Pyrope forest may contain only edited roots, or no roots on a
   // total graph hit. Its source scan already resolved every file actually read.
   if (closure.empty()) {
@@ -3740,7 +3613,7 @@ void write_depfile(const Options& opts, Result& res) {
   // never absolute.
   auto relativize = [](const std::string& p) {
     std::error_code ec;
-    auto            r = fs::proximate(p, ec);
+    auto r = fs::proximate(p, ec);
     return (ec || r.empty()) ? p : r.string();
   };
   auto targets = res.outputs;
@@ -3793,7 +3666,7 @@ void write_unused_inputs(const Options& opts, Result& res, const std::vector<std
   }
   auto canon = [](const std::string& p) {
     std::error_code ec;
-    auto            c = fs::weakly_canonical(p, ec);
+    auto c = fs::weakly_canonical(p, ec);
     return (ec || c.empty()) ? p : c.string();
   };
   // Canonicalize both sides before subtracting: harvest paths are the
@@ -3815,7 +3688,7 @@ void write_unused_inputs(const Options& opts, Result& res, const std::vector<std
         continue;
       }
       std::error_code ec;
-      auto            r = fs::proximate(f, ec);  // same relativization as write_depfile
+      auto r = fs::proximate(f, ec);  // same relativization as write_depfile
       ofs << ((ec || r.empty()) ? f : r.string()) << '\n';
     }
   }

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // clang-format off
 
@@ -68,7 +68,7 @@ std::optional<std::string> find_ware_rtl_dir() {
   }
 
   // 2. `<exe>.runfiles/...` sitting next to the binary (direct ./bazel-bin run).
-  const fs::path  exe_dir = livehd::file_utils::get_exe_path();
+  const fs::path exe_dir = livehd::file_utils::get_exe_path();
   std::error_code ec;
   for (const auto& e : fs::directory_iterator(exe_dir, ec)) {
     if (e.path().extension() == ".runfiles") {
@@ -100,9 +100,8 @@ void Inou_slang::setup() {
   m1.add_label_optional("roll_loops",
                         "true to hand a canonical procedural `for` to LNAST as a LOOP (break/continue supported) instead of "
                         "unrolling it in the reader");
-  m1.add_label_optional(
-      "preserve_param_provenance",
-      "true to keep package params as `pkg.PARAM` refs + emit `pub comptime const` package units (readable Pyrope emission)");
+  m1.add_label_optional("preserve_param_provenance",
+                        "true to keep package params as `pkg.PARAM` refs + emit `pub comptime const` package units (readable Pyrope emission)");
   m1.add_label_optional("struct_port_bundles",
                         "false to flatten qualifying packed-struct ports into one bus (default true: LiveHD's representation of a "
                         "struct is a bundle)");
@@ -112,8 +111,7 @@ void Inou_slang::setup() {
   m1.add_label_optional("inout_as_driven",
                         "true to lower an inout port as an output when its module drives it (a z drive is a don't-care) and as an "
                         "input otherwise; the external value of a bidirectional pad is not modeled (default: inout is refused)");
-  m1.add_label_optional("slang_flags",
-                        "raw slang driver args ('\\x1f'-separated, e.g. -F filelist.f); supplied by `lhd --reader slang -- ...`");
+  m1.add_label_optional("slang_flags", "raw slang driver args ('\\x1f'-separated, e.g. -F filelist.f); supplied by `lhd --reader slang -- ...`");
   m1.add_label_optional("ignore_uninstantiated_modules",
                         "skip semantic elaboration of modules outside the --top hierarchy (same as the slang flag "
                         "--ignore-uninstantiated-modules; syntax errors are still reported everywhere); default true when "
@@ -130,8 +128,7 @@ void Inou_slang::setup() {
   m1.add_label_optional("liberty_cells",
                         "bind a module that only the selected synth.liberty defines (a standard cell instantiated by name) as a "
                         "typed, opaque cell instance (default true; false to report it as an unknown module)");
-  m1.add_label_optional("unconnected_input",
-                        "zero|one to read an unconnected instance input as that constant instead of the unknown 'x (default: x)");
+  m1.add_label_optional("unconnected_input", "zero|one to read an unconnected instance input as that constant instead of the unknown 'x (default: x)");
   m1.add_label_optional("blackbox_attribute",
                         "true to treat a module marked (* blackbox *) as an interface only: ports declared, no body, instances stay opaque");
   m1.add_label_optional("flatten_state_arrays",
@@ -148,9 +145,8 @@ void Inou_slang::setup() {
   m2.add_label_optional("roll_loops",
                         "true to hand a canonical procedural `for` to LNAST as a LOOP (break/continue supported) instead of "
                         "unrolling it in the reader");
-  m2.add_label_optional(
-      "preserve_param_provenance",
-      "true to keep package params as `pkg.PARAM` refs + emit `pub comptime const` package units (readable Pyrope emission)");
+  m2.add_label_optional("preserve_param_provenance",
+                        "true to keep package params as `pkg.PARAM` refs + emit `pub comptime const` package units (readable Pyrope emission)");
   m2.add_label_optional("struct_port_bundles",
                         "false to flatten qualifying packed-struct ports into one bus (default true: LiveHD's representation of a "
                         "struct is a bundle)");
@@ -160,8 +156,7 @@ void Inou_slang::setup() {
   m2.add_label_optional("inout_as_driven",
                         "true to lower an inout port as an output when its module drives it (a z drive is a don't-care) and as an "
                         "input otherwise; the external value of a bidirectional pad is not modeled (default: inout is refused)");
-  m2.add_label_optional("slang_flags",
-                        "raw slang driver args ('\\x1f'-separated, e.g. -F filelist.f); supplied by `lhd --reader slang -- ...`");
+  m2.add_label_optional("slang_flags", "raw slang driver args ('\\x1f'-separated, e.g. -F filelist.f); supplied by `lhd --reader slang -- ...`");
   m2.add_label_optional("ignore_uninstantiated_modules",
                         "skip semantic elaboration of modules outside the --top hierarchy (same as the slang flag "
                         "--ignore-uninstantiated-modules; syntax errors are still reported everywhere); default true when "
@@ -178,8 +173,7 @@ void Inou_slang::setup() {
   m2.add_label_optional("liberty_cells",
                         "bind a module that only the selected synth.liberty defines (a standard cell instantiated by name) as a "
                         "typed, opaque cell instance (default true; false to report it as an unknown module)");
-  m2.add_label_optional("unconnected_input",
-                        "zero|one to read an unconnected instance input as that constant instead of the unknown 'x (default: x)");
+  m2.add_label_optional("unconnected_input", "zero|one to read an unconnected instance input as that constant instead of the unknown 'x (default: x)");
   m2.add_label_optional("blackbox_attribute",
                         "true to treat a module marked (* blackbox *) as an interface only: ports declared, no body, instances stay opaque");
   m2.add_label_optional("flatten_state_arrays",
@@ -205,7 +199,7 @@ void Inou_slang::work(Eprp_var& var) {
   // options, so supplying one twice is a hard "more than one value provided"
   // error rather than a harmless repeat.
   std::vector<std::string> user_flags;
-  const bool               has_slang_flags = var.has_label("slang_flags");
+  const bool has_slang_flags = var.has_label("slang_flags");
   if (has_slang_flags) {
     auto txt = var.get("slang_flags");
     for (const auto f : absl::StrSplit(txt, '\x1f')) {
@@ -214,8 +208,7 @@ void Inou_slang::work(Eprp_var& var) {
       }
     }
   }
-  const auto user_has
-      = [&](std::string_view flag) { return std::find(user_flags.begin(), user_flags.end(), flag) != user_flags.end(); };
+  const auto user_has = [&](std::string_view flag) { return std::find(user_flags.begin(), user_flags.end(), flag) != user_flags.end(); };
 
   if (!user_has("-q") && !user_has("--quiet")) {
     argv.push_back(strdup("--quiet"));
@@ -238,17 +231,13 @@ void Inou_slang::work(Eprp_var& var) {
   // synthesis translate-off regions by default, as Yosys does; callers can
   // explicitly disable this with compile.slang.translate_off=false. Raw
   // translate-off formats override the built-in list.
-  const auto label_true = [&](std::string_view label) {
-    return var.has_label(label) && (var.get(label) == "true" || var.get(label) == "1");
-  };
-  const auto user_has_prefix = [&](std::string_view prefix) {
-    return std::any_of(user_flags.begin(), user_flags.end(), [&](const std::string& f) { return f.starts_with(prefix); });
-  };
+  const auto label_true = [&](std::string_view label) { return var.has_label(label) && (var.get(label) == "true" || var.get(label) == "1"); };
+  const auto user_has_prefix
+      = [&](std::string_view prefix) { return std::any_of(user_flags.begin(), user_flags.end(), [&](const std::string& f) { return f.starts_with(prefix); }); };
   // Default on whenever a top is given: modules outside its hierarchy are not the design (vendor bundles carry
   // unfinished or simulation-only modules); compile.slang.ignore_uninstantiated_modules=false elaborates them all.
-  const bool ignore_uninstantiated = var.has_label("ignore_uninstantiated_modules")
-                                         ? label_true("ignore_uninstantiated_modules")
-                                         : (var.has_label("top") && !var.get("top").empty()) || user_has("--top");
+  const bool ignore_uninstantiated = var.has_label("ignore_uninstantiated_modules") ? label_true("ignore_uninstantiated_modules")
+                                                                                    : (var.has_label("top") && !var.get("top").empty()) || user_has("--top");
   if (ignore_uninstantiated && !user_has("--ignore-uninstantiated-modules")) {
     argv.push_back(strdup("--ignore-uninstantiated-modules"));
   }
@@ -295,7 +284,7 @@ void Inou_slang::work(Eprp_var& var) {
   // own directory first, so these are pure fallbacks and never shadow a local
   // file. De-duplicated to keep the argv tidy.
   std::vector<std::string> inc_dirs;
-  const auto               add_inc = [&](std::string dir) {
+  const auto add_inc = [&](std::string dir) {
     if (dir.empty()) {
       return;
     }
@@ -331,7 +320,7 @@ void Inou_slang::work(Eprp_var& var) {
 
   Slang_context::Options opts;
   if (var.has_label("liberty") && !var.get("liberty").empty()) {
-    const auto memories       = livehd::liberty::scan_memory_cells(std::string(var.get("liberty")));
+    const auto memories = livehd::liberty::scan_memory_cells(std::string(var.get("liberty")));
     opts.liberty_declarations = livehd::liberty::memory_cell_declarations(memories);
     for (const auto& cell : memories) {
       opts.liberty_memories.insert(cell.name);
@@ -339,14 +328,12 @@ void Inou_slang::work(Eprp_var& var) {
   }
   const auto flag_true = [&](std::string_view name) { return var.has_label(name) && var.get(name) == "true"; };
   // Default-on flags: only an explicit false/0 turns them off.
-  const auto flag_default_true = [&](std::string_view name) {
-    return !var.has_label(name) || (var.get(name) != "false" && var.get(name) != "0");
-  };
-  opts.liberty_macro_precedence      = flag_default_true("liberty_macro_precedence");
-  opts.liberty_allow_truncation      = flag_true("liberty_allow_truncation");
-  opts.liberty_cells                 = flag_default_true("liberty_cells");
-  opts.blackbox_attribute            = flag_true("blackbox_attribute");
-  opts.flatten_state_arrays          = flag_true("flatten_state_arrays");
+  const auto flag_default_true = [&](std::string_view name) { return !var.has_label(name) || (var.get(name) != "false" && var.get(name) != "0"); };
+  opts.liberty_macro_precedence = flag_default_true("liberty_macro_precedence");
+  opts.liberty_allow_truncation = flag_true("liberty_allow_truncation");
+  opts.liberty_cells = flag_default_true("liberty_cells");
+  opts.blackbox_attribute = flag_true("blackbox_attribute");
+  opts.flatten_state_arrays = flag_true("flatten_state_arrays");
   if (var.has_label("unconnected_input")) {
     const auto value = std::string(var.get("unconnected_input"));
     if (value == "zero") {
@@ -354,35 +341,33 @@ void Inou_slang::work(Eprp_var& var) {
     } else if (value == "one") {
       opts.unconnected_input = '1';
     } else if (!value.empty() && value != "x") {
-      livehd::diag::err("inou.slang", "bad-unconnected-input", "io")
-          .msg("compile.slang.unconnected_input must be zero|one|x, got '{}'", value)
-          .fatal();
+      livehd::diag::err("inou.slang", "bad-unconnected-input", "io").msg("compile.slang.unconnected_input must be zero|one|x, got '{}'", value).fatal();
     }
   }
   if (var.has_label("liberty")) {
     opts.liberty_files = std::string(var.get("liberty"));
   }
-  opts.keep_timecheck            = keep_timecheck;
+  opts.keep_timecheck = keep_timecheck;
   // Only a USER-supplied --ignore-unknown-modules turns unknown modules into
   // blackbox sub-instances; the copy injected above (so slang itself never
   // hard-errors and the reader owns the diagnostic) does not.
-  opts.blackbox_unknown          = user_has("--ignore-unknown-modules");
+  opts.blackbox_unknown = user_has("--ignore-unknown-modules");
   // Explicit opt-in for synthesis (yosys-slang spells it the same way): drop
   // every immediate and concurrent assertion/assume/cover instead of lowering
   // it or refusing a temporal SVA property. Never the default, because a
   // dropped assertion proves nothing in a verification flow.
-  opts.ignore_assertions         = user_has("--ignore-assertions");
+  opts.ignore_assertions = user_has("--ignore-assertions");
   // Keep package-parameter references symbolic (`pkg.PARAM` + `pub comptime
   // const` package units) for provenance-preserving Pyrope emission.
   opts.preserve_param_provenance = var.has_label("preserve_param_provenance") && var.get("preserve_param_provenance") == "true";
   // Emit qualifying packed-struct ports as tuple/bundle ports (per-leaf dotted
   // io after SSA). Defaulted ON by the CLI for pyrope-emitting no-graphs
   // compiles, mirroring preserve_param_provenance.
-  opts.struct_port_bundles       = !var.has_label("struct_port_bundles") || var.get("struct_port_bundles") == "true";
+  opts.struct_port_bundles = !var.has_label("struct_port_bundles") || var.get("struct_port_bundles") == "true";
   // flat_top_io: keep ONLY the top module's ports packed (Verilog-vs-Verilog
   // equivalence needs the emitted top interface to match the source module's).
-  opts.flat_top_io               = var.has_label("flat_top_io") && var.get("flat_top_io") == "true";
-  opts.inout_as_driven           = var.has_label("inout_as_driven") && var.get("inout_as_driven") == "true";
+  opts.flat_top_io = var.has_label("flat_top_io") && var.get("flat_top_io") == "true";
+  opts.inout_as_driven = var.has_label("inout_as_driven") && var.get("inout_as_driven") == "true";
   if (var.has_label("unroll_limit")) {
     if (int v = atoi(std::string(var.get("unroll_limit")).c_str()); v > 0) {
       opts.unroll_limit = v;
@@ -427,16 +412,15 @@ void Inou_slang::work(Eprp_var& var) {
     argv_final.emplace_back(nullptr);
 
     const auto errors_before = livehd::diag::sink().count(livehd::diag::Severity::error);
-    const int  rc            = slang_main(argv_final.size() - 1, argv_final.data(), tree);  // compile to lnasts
+    const int rc = slang_main(argv_final.size() - 1, argv_final.data(), tree);  // compile to lnasts
     // slang reports command-line / -F filelist failures (e.g. a missing source)
     // straight to stderr, not through the diag sink. Never let such a failure
     // continue as an empty design that exits 0.
     if (rc != 0 && livehd::diag::sink().count(livehd::diag::Severity::error) == errors_before) {
       livehd::diag::err("inou.slang", "slang-frontend-failed", "io")
-          .msg("the slang front end failed ({}) before elaboration",
-               rc == 1   ? "invalid command line or -F filelist"
-               : rc == 2 ? "invalid options, or a missing or unreadable source file"
-                         : std::format("exit code {}", rc))
+          .msg("the slang front end failed ({}) before elaboration", rc == 1   ? "invalid command line or -F filelist"
+                                                                     : rc == 2 ? "invalid options, or a missing or unreadable source file"
+                                                                               : std::format("exit code {}", rc))
           .hint("slang's own message is on stderr above")
           .emit();
     }
@@ -453,9 +437,7 @@ void Inou_slang::work(Eprp_var& var) {
 
   if (file_list.empty()) {
     if (!has_slang_flags) {
-      livehd::diag::err("inou.slang", "no-input", "io")
-          .msg("inou.slang needs `files` or slang_flags supplying the sources (e.g. -F filelist.f)")
-          .fatal();
+      livehd::diag::err("inou.slang", "no-input", "io").msg("inou.slang needs `files` or slang_flags supplying the sources (e.g. -F filelist.f)").fatal();
     }
     // One slang Driver/Compilation; sources come from slang_flags.
     compile_unit({});

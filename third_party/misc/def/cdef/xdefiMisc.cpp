@@ -39,9 +39,7 @@
 // Wrappers definitions.
 int defiGeometries_numPoints(const ::defiGeometries* obj) { return ((LefDefParser::defiGeometries*)obj)->numPoints(); }
 
-void defiGeometries_points(const ::defiGeometries* obj, int index, int* x, int* y) {
-  ((LefDefParser::defiGeometries*)obj)->points(index, x, y);
-}
+void defiGeometries_points(const ::defiGeometries* obj, int index, int* x, int* y) { ((LefDefParser::defiGeometries*)obj)->points(index, x, y); }
 
 int defiStyles_style(const ::defiStyles* obj) { return ((LefDefParser::defiStyles*)obj)->style(); }
 

@@ -13,8 +13,7 @@ namespace lib = livehd::liberty;
 namespace {
 
 // One standard-cell view: `cells` single-input cells whose delay is `delay` ps, at one operating condition.
-std::string view(const std::string& name, double voltage, double temperature, const std::string& cells, double delay,
-                 const std::string& axis = "1, 2") {
+std::string view(const std::string& name, double voltage, double temperature, const std::string& cells, double delay, const std::string& axis = "1, 2") {
   std::string text = std::format(R"(/* a license header */
 library ({}) {{
   delay_model : table_lookup;
@@ -29,10 +28,7 @@ library ({}) {{
     index_1 ("{}");
   }}
 )",
-                                 name,
-                                 voltage,
-                                 temperature,
-                                 axis);
+                                 name, voltage, temperature, axis);
   for (size_t at = 0; at < cells.size(); ++at) {
     text += std::format(R"(  cell ("{}") {{
     area : 1;
@@ -45,11 +41,7 @@ library ({}) {{
     }}
   }}
 )",
-                        std::string(1, cells[at]),
-                        delay,
-                        delay * 2,
-                        delay,
-                        delay * 2);
+                        std::string(1, cells[at]), delay, delay * 2, delay, delay * 2);
   }
   return text + "}\n";
 }
@@ -83,8 +75,8 @@ TEST(LibertyMerge, OneOperatingConditionIsOneLibraryGroup) {
 
 TEST(LibertyMerge, ATemplateRedefinedWithOtherAxesKeepsItsOwnAxes) {
   // asap7: SEQ and SIMPLE give delay_template_7x7 other index values than the first library read.
-  auto              view_b = view("b", 0.77, 0, "B", 30, "4, 8");
-  const std::string pin    = "pin (A)";
+  auto view_b = view("b", 0.77, 0, "B", 30, "4, 8");
+  const std::string pin = "pin (A)";
   view_b.replace(view_b.find(pin), pin.size(), "pin (delay_template)");
   const auto plan = lib::merge_liberty({
       {"a.lib", view("a", 0.77, 0, "A", 10)},
@@ -108,7 +100,7 @@ TEST(LibertyMerge, TheSameCellAtAnotherOperatingConditionIsAnotherCorner) {
   // Two corners, each split into two views, in any order; the macro (no cell of either) joins both.
   const std::string macro = R"(library (ram) { time_unit : "1ps"; capacitive_load_unit (1,ff); nom_process : 1;
       nom_voltage : 0.7; nom_temperature : 25; cell (RAM) { area : 100; pin (CLK) { direction : input; capacitance : 2; } } })";
-  const auto        plan  = lib::merge_liberty({
+  const auto plan = lib::merge_liberty({
       {"ao_ff.lib", view("ao_ff", 0.77, 0, "AB", 10)},
       {"inv_ss.lib", view("inv_ss", 0.63, 100, "C", 60)},
       {"ram.lib", macro},
@@ -153,8 +145,7 @@ TEST(LibertyMerge, ACornerMissingAViewIsReported) {
       {"ss.lib", view("ss", 0.63, 100,  "AB", 30)}
   });
   ASSERT_EQ(partial.warnings.size(), 1);
-  EXPECT_NE(partial.warnings[0].find("corner P1_V0.63_T100 lacks 1 cell that corner P1_V0.77_T0 defines (C)"), std::string::npos)
-      << partial.warnings[0];
+  EXPECT_NE(partial.warnings[0].find("corner P1_V0.63_T100 lacks 1 cell that corner P1_V0.77_T0 defines (C)"), std::string::npos) << partial.warnings[0];
 }
 
 TEST(LibertyMerge, OneOperatingConditionHasOneModelPerCell) {
@@ -182,7 +173,7 @@ TEST(LibertyMerge, OneOperatingConditionHasOneModelPerCell) {
 TEST(LibertyMerge, ALibraryOfOtherUnitsStaysItsOwnFile) {
   const std::string macro = R"(library (ram) { time_unit : "1ns"; capacitive_load_unit (1,pf); nom_process : 1;
       nom_voltage : 0.77; nom_temperature : 25; cell (RAM) { area : 100; pin (CLK) { direction : input; capacitance : 0.002; } } })";
-  const auto        plan  = lib::merge_liberty({
+  const auto plan = lib::merge_liberty({
       {"ram.lib", macro},
       {"ao.lib", view("ao", 0.77, 0, "AB", 10)},
       {"inv.lib", view("inv", 0.77, 0, "C", 20)}
@@ -231,13 +222,11 @@ TEST(LibertyMerge, SeveralGroupsInOneFileAndMalformedText) {
 
 TEST(LibertyMerge, ExpressionsAreResolvedBeforeComparingCornersAndCellModels) {
   auto corner = [](const std::string& name, const char* rail) {
-    return lib::Liberty_source{name,
-                               std::format(R"(library({}) {{
+    return lib::Liberty_source{name, std::format(R"(library({}) {{
       nom_process : 1; nom_temperature : 25; VDD = {}; nom_voltage : 0.63 + VDD;
       cell(INV) {{ area : 2 * VDD; }}
     }})",
-                                           name,
-                                           rail)};
+                                                 name, rail)};
   };
   const auto plan = lib::merge_liberty({corner("slow", ".07"), corner("fast", ".17")});
   ASSERT_EQ(plan.corners.size(), 2);

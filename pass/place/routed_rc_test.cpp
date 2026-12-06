@@ -9,39 +9,55 @@ namespace {
 using namespace physical;
 struct Fixture {
   Technology tech;
-  Floorplan  fp;
-  Net        net;
+  Floorplan fp;
+  Net net;
   Fixture() {
-    tech.routing_layers         = {"M1", "M2"};
-    tech.layers["M1"].width     = .02;
-    tech.layers["M2"].width     = .02;
+    tech.routing_layers = {"M1", "M2"};
+    tech.layers["M1"].width = .02;
+    tech.layers["M2"].width = .02;
     tech.layers["M2"].direction = "HORIZONTAL";
     tech.cut_layers["V1"].width = .01;
-    tech.vias["via"].shapes = {{"M1", {-.01, -.01, .01, .01}}, {"V1", {-.005, -.005, .005, .005}}, {"M2", {-.01, -.01, .01, .01}}};
-    auto& master            = tech.macros["cell"];
-    master.width            = .2;
-    master.height           = .2;
-    master.pins["A"].shapes = {{"M1", {.09, .09, .11, .11}}};
-    for (auto [name, x] : {std::pair{"a", 0}, std::pair{"b", 1000}}) {
+    tech.vias["via"].shapes = {
+        {"M1",     {-.01, -.01, .01, .01}},
+        {"V1", {-.005, -.005, .005, .005}},
+        {"M2",     {-.01, -.01, .01, .01}}
+    };
+    auto& master = tech.macros["cell"];
+    master.width = .2;
+    master.height = .2;
+    master.pins["A"].shapes = {
+        {"M1", {.09, .09, .11, .11}}
+    };
+    for (auto [name, x] : {
+             std::pair{"a",    0},
+             std::pair{"b", 1000}
+    }) {
       Ann_place p(x, 0, 200, 200);
       p.status = Status::PLACED;
       fp.components.push_back({name, "cell", p});
       net.connections.push_back({name, "A"});
     }
-    net.wires.push_back({"FIXED",
-                         {{"M1", {}, {}, {Route_point{100, 100, {}}, Route_via{"via"}}},
-                          {"M1", {}, {}, {Route_point{1100, 100, {}}, Route_via{"via"}}},
-                          {"M2", {}, {}, {Route_point{100, 100, 0}, Route_point{1100, 100, 0}}}}});
+    net.wires.push_back({
+        "FIXED",
+        {{"M1", {}, {}, {Route_point{100, 100, {}}, Route_via{"via"}}},
+          {"M1", {}, {}, {Route_point{1100, 100, {}}, Route_via{"via"}}},
+          {"M2", {}, {}, {Route_point{100, 100, 0}, Route_point{1100, 100, 0}}}}
+    });
   }
 };
 Route_technology_rc model() {
   Route_technology_rc rc;
-  rc.layers["M2"]             = {2, 3};
+  rc.layers["M2"] = {2, 3};
   rc.cut_resistance_ohm["V1"] = 7;
   return rc;
 }
-std::vector<Route_rc_pin> pins() { return {{"a:A", "M1", 100, 100}, {"b:A", "M1", 1100, 100}}; }
-double                    capacitance(const Rc_net& net) {
+std::vector<Route_rc_pin> pins() {
+  return {
+      {"a:A", "M1",  100, 100},
+      {"b:A", "M1", 1100, 100}
+  };
+}
+double capacitance(const Rc_net& net) {
   double c = 0;
   for (const auto& n : net.nodes) {
     c += n.capacitance_ff;
@@ -58,9 +74,12 @@ double resistance(const Rc_net& net) {
 }  // namespace
 TEST(RoutedRc, PathWidthsUnionWithoutDoubleCounting) {
   Fixture f;
-  f.fp.nondefault_rules["wide"]      = {{"M1", 20}, {"M2", 40}};
+  f.fp.nondefault_rules["wide"] = {
+      {"M1", 20},
+      {"M2", 40}
+  };
   f.net.wires[0].paths[2].taper_rule = "wide";
-  const auto rc                      = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
+  const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_NEAR(rc.wire_length_um, 1, 1e-12);
   EXPECT_NEAR(capacitance(rc), 6, 1e-12);
   EXPECT_NEAR(resistance(rc), 15, 1e-12);
@@ -73,7 +92,9 @@ TEST(RoutedRc, ClockNetRuleAndTaperUseTheirActualWidths) {
   Fixture f;
   f.net.name = "clk";
   f.fp.snapshot_ndr.net_rules.emplace("clk", "CTS_NDR_0");
-  f.fp.nondefault_rules["CTS_NDR_0"] = {{"M2", 40}};
+  f.fp.nondefault_rules["CTS_NDR_0"] = {
+      {"M2", 40}
+  };
   const auto wide = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_DOUBLE_EQ(capacitance(wide), 6);
   EXPECT_DOUBLE_EQ(resistance(wide), 15);
@@ -84,7 +105,7 @@ TEST(RoutedRc, ClockNetRuleAndTaperUseTheirActualWidths) {
   EXPECT_DOUBLE_EQ(resistance(tapered), 16);
 }
 TEST(RoutedRc, RealWireLengthAndViaResistance) {
-  Fixture    f;
+  Fixture f;
   const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_DOUBLE_EQ(rc.wire_length_um, 1);
   EXPECT_DOUBLE_EQ(capacitance(rc), 3);
@@ -93,7 +114,7 @@ TEST(RoutedRc, RealWireLengthAndViaResistance) {
 }
 TEST(RoutedRc, OverlappingPatchUsesUnionAndWidthDependentEstimate) {
   Fixture f;
-  auto&   steps = f.net.wires[0].paths[2].steps;
+  auto& steps = f.net.wires[0].paths[2].steps;
   // A 0.2um section doubles in width; its resistance halves and its
   // area-equivalent effective capacitance doubles. No overlap is counted twice.
   steps.emplace_back(Route_rect{-650, -20, -450, 20});
@@ -106,7 +127,7 @@ TEST(RoutedRc, OverlappingPatchUsesUnionAndWidthDependentEstimate) {
   // An ordinary-width duplicate adds neither area nor capacitance.
   steps.back() = Route_rect{-650, -10, -450, 10};
   EXPECT_EQ(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), rc);
-  steps.back()      = Route_rect{-650, -30, -550, 30};
+  steps.back() = Route_rect{-650, -30, -550, 30};
   const auto nested = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_NEAR(nested.wire_length_um, 1, 1e-12);
   EXPECT_NEAR(resistance(nested), 14 + .8 * 2 + .1 + .1 * 2 / 3, 1e-12);
@@ -114,15 +135,19 @@ TEST(RoutedRc, OverlappingPatchUsesUnionAndWidthDependentEstimate) {
 }
 TEST(RoutedRc, VerticalPatchUsesLayerDirection) {
   Fixture f;
-  f.tech.layers["M2"].direction    = "VERTICAL";
-  f.fp.components[1].place.x       = 0;
-  f.fp.components[1].place.y       = 1000;
+  f.tech.layers["M2"].direction = "VERTICAL";
+  f.fp.components[1].place.x = 0;
+  f.fp.components[1].place.y = 1000;
   f.net.wires[0].paths[1].steps[0] = Route_point{100, 1100, {}};
-  f.net.wires[0].paths[2].steps    = {Route_point{100, 100, 0}, Route_point{100, 1100, 0}, Route_rect{-20, -650, 20, -450}};
-  auto accesses                    = pins();
-  accesses[1].x                    = 100;
-  accesses[1].y                    = 1100;
-  const auto rc                    = routed_rc(f.tech, f.fp, f.net, "a:A", accesses, model());
+  f.net.wires[0].paths[2].steps = {
+      Route_point{100, 100, 0},
+      Route_point{100, 1100, 0},
+      Route_rect{-20, -650, 20, -450}
+  };
+  auto accesses = pins();
+  accesses[1].x = 100;
+  accesses[1].y = 1100;
+  const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", accesses, model());
   EXPECT_NEAR(rc.wire_length_um, 1, 1e-12);
   EXPECT_NEAR(resistance(rc), 15.8, 1e-12);
   EXPECT_NEAR(capacitance(rc), 3.6, 1e-12);
@@ -135,15 +160,18 @@ TEST(RoutedRc, ViaLandingMayTouchAdjacentWidthSection) {
   EXPECT_NEAR(capacitance(rc), 3.03, 1e-12);
   // A wire that stops short of the via centre but inside its landing pad is connected through the pad's metal: the
   // via joins the nearest centerline point with the pad's own resistance (0.005 um of M2) instead of failing.
-  f.net.wires[0].paths[2].steps = {Route_point{100, 100, 0}, Route_point{1095, 100, 0}};
-  const auto short_end          = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
+  f.net.wires[0].paths[2].steps = {
+      Route_point{ 100, 100, 0},
+      Route_point{1095, 100, 0}
+  };
+  const auto short_end = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_NO_THROW(physical::validate_rc_tree(short_end));
   EXPECT_NEAR(resistance(short_end), 14 + .995 * 2 + .005 * 2, 1e-9);
   EXPECT_NEAR(capacitance(short_end), .995 * 3, 1e-9);
 }
 TEST(RoutedRc, UnsupportedPatchDoesNotSilentlyLoseElectricalImpact) {
   Fixture f;
-  auto&   steps = f.net.wires[0].paths[2].steps;
+  auto& steps = f.net.wires[0].paths[2].steps;
   steps.emplace_back(Route_rect{-650, -10, -450, 30});
   EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), std::invalid_argument);
   steps.back() = Route_rect{-650, -5, -450, 5};
@@ -154,12 +182,16 @@ TEST(RoutedRc, UnsupportedPatchDoesNotSilentlyLoseElectricalImpact) {
 }
 TEST(RoutedRc, SplitsAtThirdPinAndDeduplicatesMetal) {
   Fixture f;
-  auto    c = f.fp.components[0];
-  c.name    = "c";
+  auto c = f.fp.components[0];
+  c.name = "c";
   c.place.x = 500;
   f.fp.components.push_back(c);
   f.net.connections.push_back({"c", "A"});
-  f.net.wires[0].paths.push_back({"M1", {}, {}, {Route_point{600, 100, {}}, Route_via{"via"}}});
+  f.net.wires[0].paths.push_back({
+      "M1", {},
+       {},
+       {Route_point{600, 100, {}}, Route_via{"via"}}
+  });
   auto access = pins();
   access.push_back({"c:A", "M1", 600, 100});
   f.net.wires[0].paths.push_back(f.net.wires[0].paths[2]);
@@ -171,7 +203,7 @@ TEST(RoutedRc, SplitsAtThirdPinAndDeduplicatesMetal) {
 }
 TEST(RoutedRc, MissingCharacterizationAndMisboundPinsReject) {
   Fixture f;
-  auto    missing = model();
+  auto missing = model();
   missing.cut_resistance_ohm.clear();
   EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), missing), std::invalid_argument);
   missing = model();
@@ -183,12 +215,15 @@ TEST(RoutedRc, MissingCharacterizationAndMisboundPinsReject) {
 }
 TEST(RoutedRc, LoopBecomesItsMinimumResistanceTreeWithAllItsCapacitance) {
   Fixture f;
-  f.net.wires[0].paths.push_back(
-      {"M2", {}, {}, {Route_point{100, 100, 0}, Route_point{100, 200, 0}, Route_point{1100, 200, 0}, Route_point{1100, 100, 0}}});
+  f.net.wires[0].paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{100, 100, 0}, Route_point{100, 200, 0}, Route_point{1100, 200, 0}, Route_point{1100, 100, 0}}
+  });
   // Elmore delay never falls when a resistor opens, so the spanning tree is pessimistic: one of the two parallel
   // 1 um branches (2 ohm each) is dropped, every femtofarad of the 2.2 um of metal stays.
-  size_t     dropped = 0;
-  const auto rc      = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, &dropped);
+  size_t dropped = 0;
+  const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, &dropped);
   EXPECT_EQ(dropped, 1U);
   EXPECT_NO_THROW(physical::validate_rc_tree(rc));
   EXPECT_NEAR(capacitance(rc), 2.2 * 3, 1e-9);
@@ -196,22 +231,26 @@ TEST(RoutedRc, LoopBecomesItsMinimumResistanceTreeWithAllItsCapacitance) {
 }
 TEST(RoutedRc, NonCenterlineContactIsNotSilentlyOmitted) {
   Fixture f;
-  f.net.wires[0].paths.push_back({"M2", {}, {}, {Route_point{300, 120, 0}, Route_point{800, 120, 0}}});
+  f.net.wires[0].paths.push_back({
+      "M2", {},
+       {},
+       {Route_point{300, 120, 0}, Route_point{800, 120, 0}}
+  });
   EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), std::invalid_argument);
 }
 using namespace physical;
 TEST(RoutedRc, CouplingProfileFollowsAdjacentTrackOccupancy) {
   Fixture f;
   f.tech.layers["M2"].pitch_y = .05;  // 50 DBU between M2 tracks
-  f.net.name                  = "n";
+  f.net.name = "n";
   Net other;
   other.name = "m";
   other.wires.push_back({"FIXED", {{"M2", {}, {}, {Route_point{100, 150, 0}, Route_point{600, 150, 0}}}}});
-  f.fp.nets                    = {f.net, other};
-  auto coupled                 = model();
+  f.fp.nets = {f.net, other};
+  auto coupled = model();
   coupled.coupling_ff_um["M2"] = {1, 4};
-  coupled.via_ff               = .5;
-  const auto tracks            = route_tracks(f.tech, f.fp);
+  coupled.via_ff = .5;
+  const auto tracks = route_tracks(f.tech, f.fp);
   // Half of one adjacent track is another net's metal: 1 um x (1 + 4 x 0.5) fF/um, and 0.5 fF at each of the two vias.
   EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled, nullptr, nullptr, &tracks)), 4, 1e-9);
   // Without the tracks the platform's layer C stays.

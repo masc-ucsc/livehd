@@ -26,7 +26,6 @@ bool valid_table(const Truth_table& t) {
 bool covers(const Cube& c, uint32_t v) { return (v & c.care) == c.ones; }
 }  // namespace
 
-
 Truth_table::Truth_table(uint32_t n, bool value) : inputs(n) {
   if (n > max_logical_inputs) {
     throw std::invalid_argument("unate truth table exceeds supported 16 inputs");
@@ -39,9 +38,9 @@ Truth_table::Truth_table(uint32_t n, bool value) : inputs(n) {
 }
 bool Truth_table::get(uint32_t x) const { return ((words.at(x / 64) >> (x % 64)) & 1) != 0; }
 void Truth_table::set(uint32_t x, bool value) {
-  auto&      w    = words.at(x / 64);
+  auto& w = words.at(x / 64);
   const auto mask = uint64_t{1} << (x % 64);
-  w               = value ? w | mask : w & ~mask;
+  w = value ? w | mask : w & ~mask;
 }
 Truth_table Truth_table::complement() const {
   Truth_table result(inputs, true);
@@ -76,8 +75,8 @@ bool Budget::spend(uint64_t amount) {
     return false;
   }
   remaining -= amount;
-  consumed  += amount;
-  floor      = std::max(floor, consumed);
+  consumed += amount;
+  floor = std::max(floor, consumed);
   return true;
 }
 
@@ -91,11 +90,7 @@ bool Budget::has(uint64_t amount) {
 }
 
 Credit_share::Credit_share(Budget& budget, uint64_t cap, uint64_t divisor)
-    : budget_(budget)
-    , consumed_(budget.consumed)
-    , cap_(cap)
-    , divisor_(divisor)
-    , value_(std::min(cap, budget.remaining / divisor)) {}
+    : budget_(budget), consumed_(budget.consumed), cap_(cap), divisor_(divisor), value_(std::min(cap, budget.remaining / divisor)) {}
 
 void Credit_share::at_least(uint64_t y) {
   if (y) {  // y <= value_ <= remaining / divisor at the read
@@ -130,24 +125,24 @@ uint64_t Credit_share::clamp(uint64_t x) {
 
 Budget Budget::slice(uint64_t cap, uint64_t divisor, uint64_t reserve) const {
   const auto part = remaining > reserve ? (remaining - reserve) / divisor : 0;
-  Budget     child{std::min(cap, part)};
-  child.admission          = admission;
+  Budget child{std::min(cap, part)};
+  child.admission = admission;
   child.admission_interval = admission_interval;
-  child.checkpoint_work    = checkpoint_work;
-  child.exhausted          = exhausted;
+  child.checkpoint_work = checkpoint_work;
+  child.exhausted = exhausted;
   child.resource_exhausted = resource_exhausted;
   // An inherited exhaustion is this budget's (already recorded) fact.
-  child.bound              = exhausted;
-  child.origin             = {consumed, remaining, cap, divisor, reserve};
+  child.bound = exhausted;
+  child.origin = {consumed, remaining, cap, divisor, reserve};
   return child;
 }
 
 void Budget::absorb(const Budget& child) {
   // Reproduce the slice decision first: the child's size under other credits
   // is min(cap, (remaining' - reserve) / divisor) at the same consumption.
-  const auto& o    = child.origin;
-  const auto  part = o.remaining > o.reserve ? (o.remaining - o.reserve) / o.divisor : 0;
-  const auto  need = [&](uint64_t size) { return size ? o.consumed + o.reserve + o.divisor * size : 0; };
+  const auto& o = child.origin;
+  const auto part = o.remaining > o.reserve ? (o.remaining - o.reserve) / o.divisor : 0;
+  const auto need = [&](uint64_t size) { return size ? o.consumed + o.reserve + o.divisor * size : 0; };
   if (!child.bound) {
     floor = std::max(floor, need(child.floor));
   } else if (o.cap <= part) {
@@ -159,11 +154,11 @@ void Budget::absorb(const Budget& child) {
   if (spent > remaining) {
     exhausted = bound = true;
   }
-  const auto charged  = std::min(remaining, spent);
-  remaining          -= charged;
-  consumed           += charged;
-  floor               = std::max(floor, consumed);
-  checkpoint_work     = child.checkpoint_work;
+  const auto charged = std::min(remaining, spent);
+  remaining -= charged;
+  consumed += charged;
+  floor = std::max(floor, consumed);
+  checkpoint_work = child.checkpoint_work;
   if (child.resource_exhausted) {
     exhausted = resource_exhausted = true;
   }
@@ -188,7 +183,7 @@ Form make_form(const Truth_table& table, const Truth_table& care_mask, uint32_t 
   // the shared work budget permits completion. No depth-infeasibility claim is
   // made here: selection and the later decomposition are heuristic.
   using Key = std::pair<uint32_t, uint32_t>;
-  std::set<Key>  layer, primes;
+  std::set<Key> layer, primes;
   const uint32_t count = uint32_t{1} << table.inputs;
   for (uint32_t x = 0; x < count; ++x) {
     if (!budget.spend()) {
@@ -225,7 +220,7 @@ Form make_form(const Truth_table& table, const Truth_table& care_mask, uint32_t 
     }
   }
   while (!uncovered.empty()) {
-    Cube     best;
+    Cube best;
     uint32_t best_gain = 0;
     for (auto [care, ones] : primes) {
       uint32_t gain = 0;
@@ -236,7 +231,7 @@ Form make_form(const Truth_table& table, const Truth_table& care_mask, uint32_t 
         gain += covers({care, ones}, x);
       }
       if (gain > best_gain || (gain == best_gain && std::popcount(care) < std::popcount(best.care))) {
-        best      = {care, ones};
+        best = {care, ones};
         best_gain = gain;
       }
     }
@@ -245,7 +240,7 @@ Form make_form(const Truth_table& table, const Truth_table& care_mask, uint32_t 
     }
     result.cubes.push_back(best);
     result.literals += std::popcount(best.care);
-    result.series    = std::max(result.series, static_cast<uint32_t>(std::popcount(best.care)));
+    result.series = std::max(result.series, static_cast<uint32_t>(std::popcount(best.care)));
     result.positive |= best.ones;
     result.negative |= best.care & ~best.ones;
     if (result.literals > max_literals) {
@@ -271,7 +266,7 @@ bool same(const Cube& a, const Cube& b) { return a.care == b.care && a.ones == b
 // The literal (var, polarity) in the most cubes; count 0 when none repeats.
 std::tuple<uint32_t, uint32_t, bool> frequent_literal(const std::vector<Cube>& cubes) {
   uint32_t best_count = 0, best_var = 0;
-  bool     best_one   = false;
+  bool best_one = false;
   for (uint32_t j = 0; j < 32; ++j) {
     uint32_t pos = 0, neg = 0;
     for (const auto& c : cubes) {
@@ -300,7 +295,7 @@ uint32_t sop_literals(const std::vector<Cube>& cubes) {
 // Algebraic division F / D: the cubes q with q*d in F for every d in D.
 std::vector<Cube> divide(const std::vector<Cube>& f, const std::vector<Cube>& d) {
   std::vector<Cube> quotient;
-  bool              first = true;
+  bool first = true;
   for (const auto& dc : d) {
     std::vector<Cube> part;
     for (const auto& fc : f) {
@@ -310,11 +305,9 @@ std::vector<Cube> divide(const std::vector<Cube>& f, const std::vector<Cube>& d)
     }
     if (first) {
       quotient = std::move(part);
-      first    = false;
+      first = false;
     } else {
-      std::erase_if(quotient, [&](const Cube& q) {
-        return std::none_of(part.begin(), part.end(), [&](const Cube& p) { return same(p, q); });
-      });
+      std::erase_if(quotient, [&](const Cube& q) { return std::none_of(part.begin(), part.end(), [&](const Cube& p) { return same(p, q); }); });
     }
   }
   return quotient;
@@ -334,7 +327,7 @@ uint32_t literal_factor(const std::vector<Cube>& cubes) {
     return sop_literals(cubes);
   }
   std::vector<Cube> quotient, rest;
-  const Cube        lit{uint32_t{1} << var, one ? uint32_t{1} << var : 0};
+  const Cube lit{uint32_t{1} << var, one ? uint32_t{1} << var : 0};
   for (const auto& c : cubes) {
     (contains(c, lit) ? quotient : rest).push_back(contains(c, lit) ? strip(c, lit) : c);
   }
@@ -359,7 +352,7 @@ uint32_t kernel_factor(const std::vector<Cube>& cubes) {
     if (count == 0) {
       break;
     }
-    const Cube        lit{uint32_t{1} << var, one ? uint32_t{1} << var : 0};
+    const Cube lit{uint32_t{1} << var, one ? uint32_t{1} << var : 0};
     std::vector<Cube> next;
     for (const auto& c : kernel) {
       if (contains(c, lit)) {
@@ -418,11 +411,9 @@ struct Minterms {
     }
     return r;
   }
-  bool     operator==(const Minterms&) const = default;
-  bool     any() const { return (w[0] | w[1] | w[2] | w[3]) != 0; }
-  uint32_t count() const {
-    return static_cast<uint32_t>(std::popcount(w[0]) + std::popcount(w[1]) + std::popcount(w[2]) + std::popcount(w[3]));
-  }
+  bool operator==(const Minterms&) const = default;
+  bool any() const { return (w[0] | w[1] | w[2] | w[3]) != 0; }
+  uint32_t count() const { return static_cast<uint32_t>(std::popcount(w[0]) + std::popcount(w[1]) + std::popcount(w[2]) + std::popcount(w[3])); }
   bool get(uint32_t x) const { return ((w[x / 64] >> (x % 64)) & 1) != 0; }
   void set(uint32_t x) { w[x / 64] |= uint64_t{1} << (x % 64); }
 };
@@ -439,10 +430,10 @@ Form exact_form(const Truth_table& table, uint32_t max_literals, uint32_t max_se
     }
     return form;
   }
-  Form           result;
-  const uint32_t n     = table.inputs;
+  Form result;
+  const uint32_t n = table.inputs;
   const uint32_t count = uint32_t{1} << n;
-  Minterms       full, on;
+  Minterms full, on;
   for (uint32_t x = 0; x < count; ++x) {
     full.set(x);
     if (table.get(x)) {
@@ -470,20 +461,22 @@ Form exact_form(const Truth_table& table, uint32_t max_literals, uint32_t max_se
     result.cubes = std::move(cubes);
     for (const auto& c : result.cubes) {
       result.literals += std::popcount(c.care);
-      result.series    = std::max(result.series, static_cast<uint32_t>(std::popcount(c.care)));
+      result.series = std::max(result.series, static_cast<uint32_t>(std::popcount(c.care)));
       result.positive |= c.ones;
       result.negative |= c.care & ~c.ones;
     }
     result.factored = factor_literals(result.cubes);
     const bool fits = (factored ? result.factored : result.literals) <= max_literals && result.series <= max_series;
-    result.status   = fits && check_form(table, result, budget) ? Status::feasible : Status::search_exhausted;
+    result.status = fits && check_form(table, result, budget) ? Status::feasible : Status::search_exhausted;
     return result;
   };
   if (!on.any()) {
     return finish({});
   }
   if (on == full) {
-    return finish({Cube{0, 0}});
+    return finish({
+        Cube{0, 0}
+    });
   }
   // Every implicant of at most max_series literals, then the primes among them.
   struct Prime {
@@ -491,7 +484,7 @@ Form exact_form(const Truth_table& table, uint32_t max_literals, uint32_t max_se
     Minterms mask;
   };
   std::vector<Prime> primes;
-  const Minterms     off = ~on & full;
+  const Minterms off = ~on & full;
   for (uint32_t care = 1; care < count; ++care) {
     const auto lits = static_cast<uint32_t>(std::popcount(care));
     if (lits > max_series || !budget.spend(uint64_t{1} << lits)) {
@@ -507,7 +500,7 @@ Form exact_form(const Truth_table& table, uint32_t max_literals, uint32_t max_se
         for (uint32_t j = 0; j < n && prime; ++j) {
           if ((care >> j) & 1) {
             const auto bigger = cube_mask(care & ~(uint32_t{1} << j), ones & ~(uint32_t{1} << j));
-            prime             = (bigger & off).any();
+            prime = (bigger & off).any();
           }
         }
         if (prime) {
@@ -526,9 +519,8 @@ Form exact_form(const Truth_table& table, uint32_t max_literals, uint32_t max_se
   if (!((reachable & on) == on)) {
     return result;  // some minterm needs a product longer than max_series
   }
-  std::sort(primes.begin(), primes.end(), [](const Prime& a, const Prime& b) {
-    return a.literals != b.literals ? a.literals < b.literals : a.mask.count() > b.mask.count();
-  });
+  std::sort(primes.begin(), primes.end(),
+            [](const Prime& a, const Prime& b) { return a.literals != b.literals ? a.literals < b.literals : a.mask.count() > b.mask.count(); });
   // Branch and bound on the uncovered minterm with the fewest covering primes.
   std::vector<std::vector<uint32_t>> covering(count);
   for (uint32_t i = 0; i < primes.size(); ++i) {
@@ -539,9 +531,9 @@ Form exact_form(const Truth_table& table, uint32_t max_literals, uint32_t max_se
     }
   }
   std::vector<uint32_t> chosen, best;
-  uint64_t              best_cost = std::numeric_limits<uint64_t>::max();
-  uint64_t              nodes     = 0;
-  const auto            score     = [](uint64_t literals, uint64_t cubes) { return (literals << 16) | cubes; };
+  uint64_t best_cost = std::numeric_limits<uint64_t>::max();
+  uint64_t nodes = 0;
+  const auto score = [](uint64_t literals, uint64_t cubes) { return (literals << 16) | cubes; };
   {
     // Greedy seed (most new minterms, then fewest literals): an upper bound,
     // and the answer if the node limit stops the exact search.
@@ -556,7 +548,7 @@ Form exact_form(const Truth_table& table, uint32_t max_literals, uint32_t max_se
         }
       }
       best.push_back(pick);
-      covered   = covered | primes[pick].mask;
+      covered = covered | primes[pick].mask;
       literals += primes[pick].literals;
     }
     best_cost = score(literals, best.size());
@@ -568,12 +560,12 @@ Form exact_form(const Truth_table& table, uint32_t max_literals, uint32_t max_se
     if ((covered & on) == on) {
       if (score(literals, chosen.size()) < best_cost) {
         best_cost = score(literals, chosen.size());
-        best      = chosen;
+        best = chosen;
       }
       return;
     }
     const auto open = on & ~covered;
-    uint32_t   pick = count;
+    uint32_t pick = count;
     for (uint32_t x = 0; x < count; ++x) {
       if (open.get(x) && (pick == count || covering[x].size() < covering[pick].size())) {
         pick = x;
@@ -607,14 +599,14 @@ bool check_form(const Truth_table& table, const Truth_table& care_mask, const Fo
   if (!valid_table(table) || !valid_table(care_mask) || table.inputs != care_mask.inputs) {
     return false;
   }
-  const auto count    = uint32_t{1} << table.inputs;
-  uint32_t   literals = 0, series = 0, positive = 0, negative = 0;
+  const auto count = uint32_t{1} << table.inputs;
+  uint32_t literals = 0, series = 0, positive = 0, negative = 0;
   for (const auto& c : form.cubes) {
     if ((c.ones & ~c.care) || c.care >= count) {
       return false;
     }
     literals += std::popcount(c.care);
-    series    = std::max(series, static_cast<uint32_t>(std::popcount(c.care)));
+    series = std::max(series, static_cast<uint32_t>(std::popcount(c.care)));
     positive |= c.ones;
     negative |= c.care & ~c.ones;
   }

@@ -18,9 +18,9 @@ std::vector<int> sites(int lo, int hi, int step = 1) {
   return r;
 }
 Row_solution enumerate(const std::vector<Row_variable>& vars, const std::vector<Row_constraint>& rules) {
-  Row_solution     best;
+  Row_solution best;
   std::vector<int> x;
-  const auto       visit = [&](auto&& self, int64_t cost) -> void {
+  const auto visit = [&](auto&& self, int64_t cost) -> void {
     if (x.size() == vars.size()) {
       for (const auto& c : rules) {
         if (int64_t(x[c.to]) - x[c.from] < c.gap) {
@@ -90,8 +90,8 @@ TEST(RouteFirstRow, FixedFlopAndAlternativeAttachmentGiveACertificate) {
   auto fail = solve_row(vars, rules);
   EXPECT_FALSE(fail.feasible);
   EXPECT_NE(std::find(fail.conflict.begin(), fail.conflict.end(), "tip spacing"), fail.conflict.end());
-  auto repaired     = rules;
-  repaired[0]       = {0, 1, 2, "different M2 track"};
+  auto repaired = rules;
+  repaired[0] = {0, 1, 2, "different M2 track"};
   const auto solved = solve_row(vars, repaired);
   ASSERT_TRUE(solved.feasible);
   EXPECT_EQ(solved.x[1], 2);
@@ -141,26 +141,26 @@ TEST(RouteFirstRow, MinimumLengthPieceCanSlideBetweenDifferentNetTips) {
 TEST(RouteFirstRow, JitteredTwoAndThreePinNetsRecoverConnectedWitness) {
   // The checker fixture uses 1,000 DBU/um, M1 terminals and an explicit V1 cut.
   ph::Technology tech;
-  ph::Floorplan  frame;
-  frame.dbu                   = 1000;
-  tech.layers["M1"].width     = .02;
-  tech.layers["M2"].width     = .02;
+  ph::Floorplan frame;
+  frame.dbu = 1000;
+  tech.layers["M1"].width = .02;
+  tech.layers["M2"].width = .02;
   tech.cut_layers["V1"].width = .01;
-  tech.vias["via"].shapes     = {
+  tech.vias["via"].shapes = {
       {"M1",     {-.01, -.01, .01, .01}},
       {"V1", {-.005, -.005, .005, .005}},
       {"M2",     {-.01, -.01, .01, .01}}
   };
-  auto& gate            = tech.macros["gate"];
-  gate.width            = .10;
-  gate.height           = .25;
+  auto& gate = tech.macros["gate"];
+  gate.width = .10;
+  gate.height = .25;
   gate.pins["A"].shapes = {
       {"M1", {.04, .04, .06, .06}}
   };
   gate.pins["Y"].shapes = {
       {"M1", {.04, .14, .06, .16}}
   };
-  tech.macros["flop"]                    = gate;
+  tech.macros["flop"] = gate;
   tech.macros["flop"].pins["CLK"].shapes = {
       {"M1", {.08, .09, .10, .11}}
   };
@@ -195,22 +195,20 @@ TEST(RouteFirstRow, JitteredTwoAndThreePinNetsRecoverConnectedWitness) {
     ph::Wire wire;
     for (unsigned i = 0; i < count; ++i) {
       const auto& cell = frame.components[i];
-      auto        x    = int(cell.place.x) + 50;
+      auto x = int(cell.place.x) + 50;
       net.connections.push_back({cell.name, pin});
       wire.paths.push_back({
-          "M1",
-          {},
-          {},
-          {ph::Route_point{x, y, {}}, ph::Route_via{"via"}}
+          "M1", {},
+           {},
+           {ph::Route_point{x, y, {}}, ph::Route_via{"via"}}
       });
       // A shared three-pin branch has a junction at the middle tap.
       if (i) {
         int previous = int(frame.components[i - 1].place.x) + 50;
         wire.paths.push_back({
-            "M2",
-            {},
-            {},
-            {ph::Route_point{previous, y, 0}, ph::Route_point{x, y, 0}}
+            "M2", {},
+             {},
+             {ph::Route_point{previous, y, 0}, ph::Route_point{x, y, 0}}
         });
       }
     }

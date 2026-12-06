@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "bitwidth.hpp"
 
@@ -105,15 +105,14 @@ constexpr bool infer_internal_range(Ntype_op op) {
 
 }  // namespace
 
-Bitwidth::Bitwidth(int _max_iterations, bool _constrain_outputs)
-    : max_iterations(_max_iterations), constrain_outputs(_constrain_outputs) {}
+Bitwidth::Bitwidth(int _max_iterations, bool _constrain_outputs) : max_iterations(_max_iterations), constrain_outputs(_constrain_outputs) {}
 
 void Bitwidth::do_trans(const std::shared_ptr<hhds::Graph>& g) {
   if (!g) {
     return;
   }
 
-  auto gio  = g->get_io();
+  auto gio = g->get_io();
   auto name = gio ? std::string{gio->get_name()} : std::string{};
 
   LHD_BENCH("pass", "bitwidth", name);
@@ -181,7 +180,7 @@ void Bitwidth::set_bits_sign(const hhds::Pin_class& dpin, const Bitwidth_range& 
     // allowed to size it, and the stamped value is all any reader has.
   }
   const bool positive = bw.is_always_positive();
-  auto       b        = positive ? bw.get_ubits() : bw.get_sbits();
+  auto b = positive ? bw.get_ubits() : bw.get_sbits();
   // CELL CONTRACT ceiling. A finite Get_mask CLEARS every unselected bit, so
   // its result never needs more than popcount(mask) bits -- no matter what a
   // CONSUMER's back-propagation suggests (process_flop stamps the flop's merged
@@ -212,11 +211,10 @@ void Bitwidth::set_bits_sign(const hhds::Pin_class& dpin, const Bitwidth_range& 
   // Guarded like the Get_mask ceiling above: a driver pin's master can be the
   // IO / CONST singleton (or invalid), whose stored type is not a cell op.
   const auto master = dpin.get_master_node();
-  const auto op     = master.is_invalid() ? Ntype_op::Invalid : type_op_of(master);
-  if (constrain_outputs && current_graph && infer_internal_range(op) && op != Ntype_op::Concat
-      && !Ntype::has_multiple_driver_pins(op)) {
-    const auto gio         = current_graph->get_io();
-    int32_t    output_bits = 0;
+  const auto op = master.is_invalid() ? Ntype_op::Invalid : type_op_of(master);
+  if (constrain_outputs && current_graph && infer_internal_range(op) && op != Ntype_op::Concat && !Ntype::has_multiple_driver_pins(op)) {
+    const auto gio = current_graph->get_io();
+    int32_t output_bits = 0;
     for (const auto& e : dpin.out_edges()) {
       int32_t declared = 0;
       if (gio && is_graph_output_pin(e.sink)) {
@@ -254,11 +252,10 @@ void Bitwidth::adjust_bw(hhds::Pin_class dpin, const Bitwidth_range& bw) {
   // a constant. We approximate "single driver" by checking the node has no
   // multi-driver type.
   auto master = dpin.get_master_node();
-  auto op     = type_op_of(master);
+  auto op = type_op_of(master);
   // NOTE: this may DELETE dpin's master (the fold below); a caller that keeps
   // using the node afterwards must re-check node.is_invalid().
-  if (!not_finished && !bw.is_overflow() && !Ntype::has_multiple_driver_pins(op) && !dpin.is_const()
-      && !livehd::graph_util::is_builtin_node(master)) {
+  if (!not_finished && !bw.is_overflow() && !Ntype::has_multiple_driver_pins(op) && !dpin.is_const() && !livehd::graph_util::is_builtin_node(master)) {
     if (bw.get_min().same_repr(bw.get_max())) {
       // Range-proven constant: replace the whole cell by the CONST_NODE pin for
       // that value (the only constant representation): reconnect every consumer
@@ -309,7 +306,7 @@ void Bitwidth::process_flop(hhds::Node_class& node) {
   Dlop min_val;
 
   for (auto& cpin : flop_cpins) {
-    auto           it = bwmap.find(cpin.get_class_index());
+    auto it = bwmap.find(cpin.get_class_index());
     Bitwidth_range bw;
     if (it == bwmap.end()) {
       auto bits = bits_of(cpin);
@@ -344,7 +341,7 @@ void Bitwidth::process_flop(hhds::Node_class& node) {
     }
   }
 
-  auto           dpin = node.create_driver_pin(0);
+  auto dpin = node.create_driver_pin(0);
   Bitwidth_range bw(min_val, max_val);
   for (auto& cpin : flop_cpins) {
     adjust_bw(cpin, bw);
@@ -387,7 +384,7 @@ void Bitwidth::process_not(hhds::Node_class& node, Inp_pins& inp_edges) {
     if (!seeded) {
       min_val = lo;
       max_val = hi;
-      seeded  = true;
+      seeded = true;
       continue;
     }
     if (lo->lt_op(min_val)->is_known_true()) {
@@ -434,8 +431,8 @@ void Bitwidth::process_mux(hhds::Node_class& node, Inp_pins& inp_edges) {
       // count: a gapped Mux on pins 0,2,3 selects pin 3 with selector 2
       // (Q1: the disconnected pin 1 reads '?'), and [0..count-1] would stamp
       // a selector no other range widens 1 bit wide, truncating 2 to 0.
-      const auto n_data   = inp_edges.size() - 1;
-      size_t     max_port = 0;
+      const auto n_data = inp_edges.size() - 1;
+      size_t max_port = 0;
       for (const auto& arm : inp_edges) {
         max_port = std::max<size_t>(max_port, arm.get_port_id());
       }
@@ -468,8 +465,8 @@ void Bitwidth::process_mux(hhds::Node_class& node, Inp_pins& inp_edges) {
   adjust_bw(node.create_driver_pin(0), bw);
 }
 
-std::optional<Bitwidth_range> Bitwidth::refine_by_guard(const hhds::Pin_class& sel_driver, const hhds::Pin_class& arm_driver,
-                                                        bool true_arm, const Bitwidth_range& range) {
+std::optional<Bitwidth_range> Bitwidth::refine_by_guard(const hhds::Pin_class& sel_driver, const hhds::Pin_class& arm_driver, bool true_arm,
+                                                        const Bitwidth_range& range) {
   if (sel_driver.is_invalid() || sel_driver.is_const()) {
     return std::nullopt;
   }
@@ -535,8 +532,8 @@ std::optional<Bitwidth_range> Bitwidth::refine_by_guard(const hhds::Pin_class& s
   }
   // Keep boundary arithmetic wide: K +/- 1 and the additive offset may exceed int64.
   const __int128 bound = const_of(k).to_just_i64();
-  __int128       lo    = range.get_min().to_just_i64();
-  __int128       hi    = range.get_max().to_just_i64();
+  __int128 lo = range.get_min().to_just_i64();
+  __int128 hi = range.get_max().to_just_i64();
   if (cmp_op == Ntype_op::LT) {
     if (true_arm) {
       hi = std::min(hi, bound - 1 + offset);  // x < K  =>  x + c <= K - 1 + c
@@ -594,7 +591,7 @@ void Bitwidth::process_shl(hhds::Node_class& node, Inp_pins& inp_edges) {
   I(inp_edges.size() == 2);
 
   auto a_dpin = get_driver_of_sink_name(node, "a");
-  auto a_it   = bwmap.find(a_dpin.get_class_index());
+  auto a_it = bwmap.find(a_dpin.get_class_index());
 
   Bitwidth_range a_bw{};
   if (a_it == bwmap.end()) {
@@ -606,7 +603,7 @@ void Bitwidth::process_shl(hhds::Node_class& node, Inp_pins& inp_edges) {
 
   // SHL b is single-driver (the one-hot multi-shift form was removed).
   auto n_dpin = get_driver_of_sink_name(node, "b");
-  auto n_it   = bwmap.find(n_dpin.get_class_index());
+  auto n_it = bwmap.find(n_dpin.get_class_index());
   if (unlikely(n_it == bwmap.end())) {
     debug_unconstrained_msg(node, n_dpin);
     not_finished = true;
@@ -616,12 +613,12 @@ void Bitwidth::process_shl(hhds::Node_class& node, Inp_pins& inp_edges) {
   // constrains the actual count (notably a counted-loop body). Infer the
   // envelope of valid counts instead of depending on this output's old hint.
   // Include zero for the out-of-range hardware shift case as well.
-  const auto zero            = *Dlop::create_integer(0);
-  const auto n_min           = n_it->second.get_min();
-  const auto n_max           = n_it->second.get_max();
+  const auto zero = *Dlop::create_integer(0);
+  const auto n_min = n_it->second.get_min();
+  const auto n_max = n_it->second.get_max();
   const bool may_be_negative = n_min.is_negative();
-  const auto n_lo            = may_be_negative ? zero : n_min;
-  auto       n_hi            = n_max.is_negative() ? zero : n_max;
+  const auto n_lo = may_be_negative ? zero : n_min;
+  auto n_hi = n_max.is_negative() ? zero : n_max;
   // A negative count is its bit pattern read unsigned at the count's width,
   // as the emitted Verilog shifts (user ruling 2026-10-09: Icarus semantics;
   // `1 << i1` with i1:S2 == -1 shifts by 3). Bounding it by the signed max
@@ -636,8 +633,8 @@ void Bitwidth::process_shl(hhds::Node_class& node, Inp_pins& inp_edges) {
     }
   }
 
-  auto       max        = a_bw.get_max();
-  auto       min        = a_bw.get_min();
+  auto max = a_bw.get_max();
+  auto min = a_bw.get_min();
   // a<<n = a*2^n is monotonic in n per fixed operand (UP for a>0, MORE NEGATIVE
   // for a<0). The range envelope is the min/max over the four corner shifts —
   // NOT max<<nmax / min<<nmin, which leaves a negative `min` at min<<nmin and so
@@ -649,10 +646,10 @@ void Bitwidth::process_shl(hhds::Node_class& node, Inp_pins& inp_edges) {
   // its consumers read, as process_sra does for a possibly negative count.
   // Dropping the nil corners instead collapsed `1 << n` to the operand's one
   // bit, so a runtime bit write landed only at bit 0.
-  const bool unbounded  = std::any_of(std::begin(corners), std::end(corners), [](const Dlop& c) { return !c.is_integer(); });
+  const bool unbounded = std::any_of(std::begin(corners), std::end(corners), [](const Dlop& c) { return !c.is_integer(); });
   if (unbounded) {
-    auto           output = node.create_driver_pin(0);
-    const auto     bits   = bits_of(output);
+    auto output = node.create_driver_pin(0);
+    const auto bits = bits_of(output);
     Bitwidth_range fallback;
     if (bits <= 0) {
       fallback.set_sbits_range(0);  // no carrier: "could not bound"
@@ -705,8 +702,8 @@ void Bitwidth::process_sra(hhds::Node_class& node, Inp_pins& inp_edges) {
     // A possibly negative count is not an identity. Frontends can use this
     // for out-of-range part selects; preserve the carrier, never propagate a
     // constant operand's singleton range through the unresolved shift.
-    auto       output = node.create_driver_pin(0);
-    const auto bits   = bits_of(output);
+    auto output = node.create_driver_pin(0);
+    const auto bits = bits_of(output);
     if (bits <= 0) {
       // No carrier to preserve (an unstamped cell, or one pass.bitfuzz just
       // stripped). `bits_of` is the attribute THIS pass writes, so waiting for
@@ -752,12 +749,12 @@ void Bitwidth::process_sra(hhds::Node_class& node, Inp_pins& inp_edges) {
     // to `z = 1`.
     const auto a_max = a_bw.get_max();
     const auto a_min = a_bw.get_min();
-    const auto n_lo  = n_bw.get_min();
-    const auto n_hi  = n_bw.get_max();
+    const auto n_lo = n_bw.get_min();
+    const auto n_hi = n_bw.get_max();
 
     const Dlop corners[4] = {*a_max.sra_op(n_lo), *a_max.sra_op(n_hi), *a_min.sra_op(n_lo), *a_min.sra_op(n_hi)};
-    Dlop       max_val    = corners[0];
-    Dlop       min_val    = corners[0];
+    Dlop max_val = corners[0];
+    Dlop min_val = corners[0];
     for (int i = 1; i < 4; ++i) {
       if (corners[i].gt_op(max_val)->is_known_true()) {
         max_val = corners[i];
@@ -815,12 +812,12 @@ void Bitwidth::process_sum(hhds::Node_class& node, Inp_pins& inp_edges) {
 }
 
 void Bitwidth::process_memory(hhds::Node_class& node) {
-  int64_t                      mem_size              = 0;
-  int32_t                      mem_bits              = 0;
-  int32_t                      mem_din_bits          = 0;
-  bool                         mem_din_bits_missing  = false;
-  int32_t                      mem_addr_bits         = 0;
-  bool                         mem_addr_bits_missing = false;
+  int64_t mem_size = 0;
+  int32_t mem_bits = 0;
+  int32_t mem_din_bits = 0;
+  bool mem_din_bits_missing = false;
+  int32_t mem_addr_bits = 0;
+  bool mem_addr_bits_missing = false;
   std::vector<hhds::Pin_class> din_drivers;
   std::vector<hhds::Pin_class> addr_drivers;
 
@@ -829,9 +826,9 @@ void Bitwidth::process_memory(hhds::Node_class& node) {
   // structural mutation (it does not bump the body epoch), so nothing here can
   // invalidate the view.
   for (const auto& in_pin : node.inp_sorted_pins()) {
-    const auto in_drv  = in_pin.get_driver_pin();
-    auto       raw_pid = static_cast<int>(in_pin.get_port_id());
-    auto       n       = Ntype::get_sink_name(Ntype_op::Memory, raw_pid % Ntype::Memory_port_stride);
+    const auto in_drv = in_pin.get_driver_pin();
+    auto raw_pid = static_cast<int>(in_pin.get_port_id());
+    auto n = Ntype::get_sink_name(Ntype_op::Memory, raw_pid % Ntype::Memory_port_stride);
     if (str_tools::ends_with(n, "clock")) {
       auto it = bwmap.find(in_drv.get_class_index());
       if (it == bwmap.end()) {
@@ -859,10 +856,10 @@ void Bitwidth::process_memory(hhds::Node_class& node) {
         mem_size = v;
       }
     } else {
-      auto n_din  = str_tools::ends_with(n, "din");
+      auto n_din = str_tools::ends_with(n, "din");
       auto n_addr = str_tools::ends_with(n, "addr");
       if (n_din || n_addr) {
-        auto    it    = bwmap.find(in_drv.get_class_index());
+        auto it = bwmap.find(in_drv.get_class_index());
         int32_t dbits = 0;
         if (it != bwmap.end()) {
           dbits = it->second.get_sbits();
@@ -896,7 +893,7 @@ void Bitwidth::process_memory(hhds::Node_class& node) {
   // Declared geometry is part of the state/layout contract (including init,
   // update and read_all). Write-data ranges alone cannot shrink an element.
   if (mem_bits == 0 && mem_din_bits && !mem_din_bits_missing) {
-    mem_bits   = mem_din_bits;
+    mem_bits = mem_din_bits;
     auto cdpin = create_const(*current_graph, *Dlop::create_integer(mem_bits));
     setup_sink_by_name(node, "bits").connect_driver(cdpin);
   }
@@ -915,12 +912,10 @@ void Bitwidth::process_memory(hhds::Node_class& node) {
           // A dynamic or very wide address prevents deriving a size from its
           // value range, and there is no declared bound to fall back on here
           // (an explicitly sized cell never enters this block).
-          livehd::diag::err("pass.bitwidth", "mem-size-limit", "bitwidth")
-              .msg("memory {} size exceeds limit", debug_name(node))
-              .fatal();
+          livehd::diag::err("pass.bitwidth", "mem-size-limit", "bitwidth").msg("memory {} size exceeds limit", debug_name(node)).fatal();
           return;
         }
-        auto sz      = it->second.get_max().to_just_i64() + 1;
+        auto sz = it->second.get_max().to_just_i64() + 1;
         new_mem_size = std::max(sz, new_mem_size);
       }
     }
@@ -929,7 +924,7 @@ void Bitwidth::process_memory(hhds::Node_class& node) {
       Pass::info("memory {} could not infer memory size (trying again)", debug_name(node));
     } else {
       Pass::info("memory {} inferring size of {}", debug_name(node), new_mem_size);
-      mem_size   = new_mem_size;
+      mem_size = new_mem_size;
       auto cdpin = create_const(*current_graph, *Dlop::create_integer(mem_size));
       setup_sink_by_name(node, "size").connect_driver(cdpin);
     }
@@ -989,14 +984,14 @@ void Bitwidth::process_memory(hhds::Node_class& node) {
   // evidence at all. With no sized value pin anywhere, keep the signed default.
   // One signed value pin is enough to keep the memory signed (same conservative
   // AND that infer_memory_unsign applies downstream).
-  bool       saw_sized_value = false;
-  bool       all_unsigned    = true;
-  const auto vote_sign       = [&](const hhds::Pin_class& p) {
+  bool saw_sized_value = false;
+  bool all_unsigned = true;
+  const auto vote_sign = [&](const hhds::Pin_class& p) {
     if (p.is_invalid() || bits_of(p) <= 0) {
       return;
     }
     saw_sized_value = true;
-    all_unsigned    = all_unsigned && livehd::graph_util::is_unsign(p);
+    all_unsigned = all_unsigned && livehd::graph_util::is_unsign(p);
   };
   // OUTPUT pins decide, and only they. A din DRIVER is an arbitrary write-data
   // expression whose sign this very pass infers from a range -- evidence about
@@ -1075,12 +1070,10 @@ void Bitwidth::process_mult(hhds::Node_class& node, Inp_pins& inp_edges) {
     auto it = bwmap.find(e.get_driver_pin().get_class_index());
     if (it != bwmap.end()) {
       // All four interval corners matter when either operand crosses zero.
-      const Dlop products[] = {*min_val.mult_op(it->second.get_min()),
-                               *min_val.mult_op(it->second.get_max()),
-                               *max_val.mult_op(it->second.get_min()),
+      const Dlop products[] = {*min_val.mult_op(it->second.get_min()), *min_val.mult_op(it->second.get_max()), *max_val.mult_op(it->second.get_min()),
                                *max_val.mult_op(it->second.get_max())};
-      min_val               = products[0];
-      max_val               = products[0];
+      min_val = products[0];
+      max_val = products[0];
       for (const auto& product : products) {
         if (product.lt_op(min_val)->is_known_true()) {
           min_val = product;
@@ -1100,22 +1093,22 @@ void Bitwidth::process_mult(hhds::Node_class& node, Inp_pins& inp_edges) {
 }
 
 void Bitwidth::process_div(hhds::Node_class& node) {
-  const auto a  = get_driver_of_sink_name(node, "a");
-  const auto b  = get_driver_of_sink_name(node, "b");
+  const auto a = get_driver_of_sink_name(node, "a");
+  const auto b = get_driver_of_sink_name(node, "b");
   const auto ai = bwmap.find(a.get_class_index());
   const auto bi = bwmap.find(b.get_class_index());
   if (ai == bwmap.end() || bi == bwmap.end()) {
     not_finished = true;
     return;
   }
-  const auto        alo = ai->second.get_min();
-  const auto        ahi = ai->second.get_max();
-  const auto        blo = bi->second.get_min();
-  const auto        bhi = bi->second.get_max();
+  const auto alo = ai->second.get_min();
+  const auto ahi = ai->second.get_max();
+  const auto blo = bi->second.get_min();
+  const auto bhi = bi->second.get_max();
   std::vector<Dlop> divisors{blo, bhi};
-  const Dlop        one       = *Dlop::create_integer(1);
-  const Dlop        minus_one = *Dlop::create_integer(-1);
-  const auto        contains  = [&](const Dlop& v) { return !v.lt_op(blo)->is_known_true() && !v.gt_op(bhi)->is_known_true(); };
+  const Dlop one = *Dlop::create_integer(1);
+  const Dlop minus_one = *Dlop::create_integer(-1);
+  const auto contains = [&](const Dlop& v) { return !v.lt_op(blo)->is_known_true() && !v.gt_op(bhi)->is_known_true(); };
   if (contains(one)) {
     divisors.push_back(one);
   }
@@ -1123,7 +1116,7 @@ void Bitwidth::process_div(hhds::Node_class& node) {
     divisors.push_back(minus_one);
   }
   std::optional<Dlop> lo, hi;
-  const auto          include = [&](const Dlop& value) {
+  const auto include = [&](const Dlop& value) {
     if (!lo || value.lt_op(*lo)->is_known_true()) {
       lo = value;
     }
@@ -1252,7 +1245,7 @@ void Bitwidth::process_get_mask(hhds::Node_class& node) {
       res_max = tmp;
     }
     res_min = *Dlop::create_integer(0);
-    a_min   = a_min.neg_op();
+    a_min = a_min.neg_op();
   }
 
   Dlop val2;
@@ -1333,7 +1326,7 @@ void Bitwidth::process_sext(hhds::Node_class& node, Inp_pins& inp_edges) {
   // inp_edges may not be in pid order — sort by sink port_id so [0]==a, [1]==b.
   I(inp_edges.size() >= 2);
   auto wire_dpin = inp_edges[0].get_driver_pin();
-  auto pos_dpin  = inp_edges[1].get_driver_pin();
+  auto pos_dpin = inp_edges[1].get_driver_pin();
 
   bool no_wire = !bwmap.contains(wire_dpin.get_class_index());
 
@@ -1366,7 +1359,7 @@ void Bitwidth::process_sext(hhds::Node_class& node, Inp_pins& inp_edges) {
   {
     auto b = wire_it->second.get_sbits();
     if (b <= sign_max) {
-      sign_max         = b;
+      sign_max = b;
       const auto sinks = consumer_sinks(node);  // snapshot: the loop rewires what it walks
       if (!livehd::graph_util::closes_loop_self_edge(inp_edges[0].get_driver_pin(), sinks)) {
         // live-reconnect each consumer to the Sext source; del_node bulk-drops
@@ -1384,7 +1377,7 @@ void Bitwidth::process_sext(hhds::Node_class& node, Inp_pins& inp_edges) {
   }
 
   auto wire_node = wire_dpin.get_master_node();
-  auto wire_op   = type_op_of(wire_node);
+  auto wire_op = type_op_of(wire_node);
   if (wire_op == Ntype_op::Sext || wire_op == Ntype_op::And) {
     if (wire_it->second.get_sbits() <= sign_max) {
       const auto sinks = consumer_sinks(node);  // snapshot: the loop rewires what it walks
@@ -1458,9 +1451,9 @@ void Bitwidth::process_bit_or(hhds::Node_class& node, Inp_pins& inp_edges) {
   // once the RESULT has to be signed. Taking its unsigned width into the signed
   // range made `u16 | s4` stamp s16, so 0x800F read back negative (random
   // Pyrope round-trip fuzz, 2026-10-08).
-  int32_t max_bits     = 0;  // unsigned answer
-  int32_t max_sbits    = 0;  // signed answer
-  bool    any_negative = false;
+  int32_t max_bits = 0;   // unsigned answer
+  int32_t max_sbits = 0;  // signed answer
+  bool any_negative = false;
   // For nonnegative operands, bitwise OR cannot exceed their sum. This
   // retains a non-power-of-two bound when lowering an indexed array access
   // turns row*2 + lane into (row << 1) | lane.
@@ -1477,12 +1470,12 @@ void Bitwidth::process_bit_or(hhds::Node_class& node, Inp_pins& inp_edges) {
       constexpr uint64_t limit = std::numeric_limits<int64_t>::max();
       sum_bound = maximum.is_just_i64() ? std::min(limit, sum_bound + static_cast<uint64_t>(maximum.to_just_i64())) : limit;
       const int32_t ubits = it->second.get_ubits();
-      max_bits            = std::max(max_bits, ubits);
-      max_sbits           = std::max(max_sbits, ubits == 0 ? 0 : ubits + 1);
+      max_bits = std::max(max_bits, ubits);
+      max_sbits = std::max(max_sbits, ubits == 0 ? 0 : ubits + 1);
     } else {
       any_negative = true;
-      max_sbits    = std::max(max_sbits, it->second.get_sbits());
-      max_bits     = std::max(max_bits, it->second.get_sbits());
+      max_sbits = std::max(max_sbits, it->second.get_sbits());
+      max_bits = std::max(max_bits, it->second.get_sbits());
     }
   }
 
@@ -1525,9 +1518,9 @@ void Bitwidth::process_bit_xor(hhds::Node_class& node, Inp_pins& inp_edges) {
   // signed. Taking the unsigned width into a signed range makes `s4(-8) ^
   // u8(255)` (= -249) stamp s8, and every literal-width consumer truncates it
   // to +7.
-  int32_t max_ubits    = 0;
-  int32_t max_sbits    = 0;
-  bool    any_negative = false;
+  int32_t max_ubits = 0;
+  int32_t max_sbits = 0;
+  bool any_negative = false;
 
   for (auto e : inp_edges) {
     auto it = bwmap.find(e.get_driver_pin().get_class_index());
@@ -1538,10 +1531,10 @@ void Bitwidth::process_bit_xor(hhds::Node_class& node, Inp_pins& inp_edges) {
     }
     if (it->second.is_always_positive()) {
       const int32_t ubits = it->second.get_ubits();
-      max_ubits           = std::max(max_ubits, ubits);
-      max_sbits           = std::max(max_sbits, ubits + 1);
+      max_ubits = std::max(max_ubits, ubits);
+      max_sbits = std::max(max_sbits, ubits + 1);
     } else {
-      max_sbits    = std::max(max_sbits, it->second.get_sbits());
+      max_sbits = std::max(max_sbits, it->second.get_sbits());
       any_negative = true;
     }
   }
@@ -1572,7 +1565,7 @@ void Bitwidth::process_bit_and(hhds::Node_class& node, Inp_pins& inp_edges) {
         continue;
       }
       const auto data = inp_edges[1 - i].get_driver_pin();
-      const auto it   = bwmap.find(data.get_class_index());
+      const auto it = bwmap.find(data.get_class_index());
       if (it == bwmap.end()) {
         not_finished = true;
         return;
@@ -1588,15 +1581,15 @@ void Bitwidth::process_bit_and(hhds::Node_class& node, Inp_pins& inp_edges) {
   int32_t unk_max_sbits = 0;
 
   for (auto i = 0u; i < inp_edges.size(); ++i) {
-    const auto& e  = inp_edges[i];
-    auto        it = bwmap.find(e.get_driver_pin().get_class_index());
+    const auto& e = inp_edges[i];
+    auto it = bwmap.find(e.get_driver_pin().get_class_index());
     if (it == bwmap.end()) {
       // The operand has no range YET (a walk that met it before its driver: an acyclic body in a
       // storage order that is not topological, e.g. behind a false word-level loop through an
       // instance). adjust_bw only ever WIDENS, so committing a range derived from the other operand
       // alone would pin the And at that operand's width forever, even though this operand's own
       // stamp (every producer stamps its pin) bounds it tighter. Use the stamp as the operand's range.
-      const auto drv   = e.get_driver_pin();
+      const auto drv = e.get_driver_pin();
       const auto stamp = bits_of(drv);
       if (stamp > 0 && !drv.is_const()) {
         if (livehd::graph_util::is_unsign(drv)) {
@@ -1700,7 +1693,7 @@ void Bitwidth::process_attr_set_dp_assign(hhds::Node_class& node_dp) {
     return;
   }
 
-  const Bitwidth_range                   lhs_bw = it->second;
+  const Bitwidth_range lhs_bw = it->second;
   // Walk out_connected_pins (unique drivers from out_edges).
   absl::flat_hash_set<hhds::Class_index> seen_out;
   // read-only: records the driver bitwidth in a side map, once per DRIVER PIN
@@ -1724,18 +1717,18 @@ void Bitwidth::process_attr_set_dp_assign(hhds::Node_class& node_dp) {
 void Bitwidth::process_attr_set_bw(hhds::Node_class& node_attr, Bitwidth::Attr attr) {
   I(is_sink_connected(node_attr, "value"));
 
-  auto dpin_val  = get_driver_of_sink_name(node_attr, "value");
+  auto dpin_val = get_driver_of_sink_name(node_attr, "value");
   auto attr_dpin = node_attr.create_driver_pin("Y");
 
   Bitwidth_range bw;
-  bool           parent_pending = true;
+  bool parent_pending = true;
 
   hhds::Pin_class parent_dpin;
   if (is_sink_connected(node_attr, "parent")) {
     parent_dpin = get_driver_of_sink_name(node_attr, "parent");
-    auto it     = bwmap.find(parent_dpin.get_class_index());
+    auto it = bwmap.find(parent_dpin.get_class_index());
     if (it != bwmap.end()) {
-      bw             = it->second;
+      bw = it->second;
       parent_pending = false;
     }
   }
@@ -1743,9 +1736,7 @@ void Bitwidth::process_attr_set_bw(hhds::Node_class& node_attr, Bitwidth::Attr a
   I(dpin_val.is_const());
   const auto& val = const_of(dpin_val);
   if ((attr == Attr::Set_ubits || attr == Attr::Set_sbits) && !val.is_just_i64()) {
-    livehd::diag::err("pass.bitwidth", "bits-limit", "bitwidth")
-        .msg("Attr bits value of node:{} exceeds the supported limit", debug_name(node_attr))
-        .fatal();
+    livehd::diag::err("pass.bitwidth", "bits-limit", "bitwidth").msg("Attr bits value of node:{} exceeds the supported limit", debug_name(node_attr)).fatal();
     return;
   }
 
@@ -1765,7 +1756,7 @@ void Bitwidth::process_attr_set_bw(hhds::Node_class& node_attr, Bitwidth::Attr a
     // [0..7], losing the precision a later bound check (memory addresses) needs.
     if ((bw.is_always_positive() ? bw.get_ubits() : bw.get_sbits()) <= bits) {
       if (parent_dpin.is_invalid()) {
-        parent_dpin    = create_const(*current_graph, *Dlop::create_integer(0));
+        parent_dpin = create_const(*current_graph, *Dlop::create_integer(0));
         parent_pending = false;
       }
       // live-reconnect each consumer to parent_dpin; del_node bulk-drops
@@ -1871,9 +1862,7 @@ void Bitwidth::insert_tposs_nodes(hhds::Node_class& node_attr, int32_t ubits) {
       }
 
       if (ntposs.is_invalid()) {
-        ntposs = livehd::graph_util::create_get_mask(*current_graph,
-                                                     name_dpin,
-                                                     livehd::graph_util::mask_window(*mask).first,
+        ntposs = livehd::graph_util::create_get_mask(*current_graph, name_dpin, livehd::graph_util::mask_window(*mask).first,
                                                      livehd::graph_util::mask_window(*mask).second);
       }
 
@@ -1898,7 +1887,7 @@ void Bitwidth::process_attr_set(hhds::Node_class& node_attr) {
     not_finished = true;
     return;
   }
-  auto key  = const_of(dpin_key).to_field();
+  auto key = const_of(dpin_key).to_field();
   auto attr = get_key_attr(key);
 
   if (attr == Attr::Set_other) {
@@ -1980,15 +1969,15 @@ void Bitwidth::collect_loop_indices(hhds::Graph* g) {
       continue;
     }
     const __int128 first = desc->first;
-    const __int128 last  = first + static_cast<__int128>(desc->step) * (static_cast<__int128>(desc->count) - 1);
-    const auto     lo128 = std::min(first, last);
-    const auto     hi128 = std::max(first, last);
+    const __int128 last = first + static_cast<__int128>(desc->step) * (static_cast<__int128>(desc->count) - 1);
+    const auto lo128 = std::min(first, last);
+    const auto hi128 = std::max(first, last);
     if (lo128 < INT64_MIN || hi128 > INT64_MAX) {
       continue;
     }
     const auto gid = node.get_subnode_gid();
-    const auto lo  = static_cast<int64_t>(lo128);
-    const auto hi  = static_cast<int64_t>(hi128);
+    const auto lo = static_cast<int64_t>(lo128);
+    const auto hi = static_cast<int64_t>(hi128);
     std::string index_name;
     if (const auto io = node.get_subnode_io(); io) {
       for (const auto& d : io->get_input_pin_decls()) {
@@ -2002,7 +1991,7 @@ void Bitwidth::collect_loop_indices(hhds::Graph* g) {
     }
     if (const auto callee_io = node.get_subnode_io(); callee_io) {
       const std::string callee_name{callee_io->get_name()};
-      const auto        nit = loop_indices_by_name.find(callee_name);
+      const auto nit = loop_indices_by_name.find(callee_name);
       if (nit == loop_indices_by_name.end()) {
         loop_indices_by_name.emplace(callee_name, Loop_index{*desc->index_input, index_name, lo, hi});
       } else if (nit->second.name != index_name) {
@@ -2012,7 +2001,7 @@ void Bitwidth::collect_loop_indices(hhds::Graph* g) {
         nit->second.hi = std::max(nit->second.hi, hi);
       }
     }
-    const auto it  = loop_indices.find(gid);
+    const auto it = loop_indices.find(gid);
     if (it == loop_indices.end()) {
       loop_indices.emplace(gid, Loop_index{*desc->index_input, index_name, lo, hi});
     } else if (it->second.name != index_name) {
@@ -2066,31 +2055,25 @@ void Bitwidth::check_mem_address(const hhds::Node_class& node) {
         continue;
       }
       livehd::diag::Span span;
-      const auto         source = node.attr(hhds::attrs::srcid);
+      const auto source = node.attr(hhds::attrs::srcid);
       if (source.has() && source.get() != 0) {
         span = current_graph->source_locator().resolve_span(source.get());
       }
       livehd::diag::err("pass.bitwidth", "mem-address-overflow", "bitwidth")
           .at(span)
-          .msg("memory {} port '{}' address may fall outside [0, {}): its range is [{}..{}]; mask or bound the address",
-               debug_name(node),
-               name,
-               size,
-               range->get_min().to_pyrope(),
-               range->get_max().to_pyrope())
+          .msg("memory {} port '{}' address may fall outside [0, {}): its range is [{}..{}]; mask or bound the address", debug_name(node), name, size,
+               range->get_min().to_pyrope(), range->get_max().to_pyrope())
           .hint("mask the address (`mem[i & (N - 1)]`) or bound it (`mem[i % N]`) so its range fits the size")
           .note(std::format("in definition '{}'", current_graph->get_name()))
           .note([&] {
             // The address driver's own operands and their proven ranges: the
             // widening is always one link upstream of the memory.
-            std::string t = std::format("address driver {} ({})", debug_name(idx.get_master_node()),
-                                        Ntype::get_name(type_op_of(idx.get_master_node())));
+            std::string t = std::format("address driver {} ({})", debug_name(idx.get_master_node()), Ntype::get_name(type_op_of(idx.get_master_node())));
             for (const auto& sink : idx.get_master_node().inp_pins_snapshot()) {
               for (const auto& d : sink.get_driver_pins()) {
                 const auto it = bwmap.find(d.get_class_index());
                 t += std::format("; {}({}{})=[{}..{}]", debug_name(d.get_master_node()), Ntype::get_name(type_op_of(d.get_master_node())),
-                                 is_graph_input_pin(d) ? ",graph-input" : "",
-                                 it == bwmap.end() ? std::string{"?"} : it->second.get_min().to_pyrope(),
+                                 is_graph_input_pin(d) ? ",graph-input" : "", it == bwmap.end() ? std::string{"?"} : it->second.get_min().to_pyrope(),
                                  it == bwmap.end() ? std::string{"?"} : it->second.get_max().to_pyrope());
               }
             }
@@ -2116,7 +2099,7 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
   // module compiled alone vs. alongside others would otherwise differ.
   bwmap.clear();
   discovered_some_backward_nodes_try_again = true;
-  not_finished                             = false;
+  not_finished = false;
 
   // Concat lane drivers whose STAMPED width already honours the lane window on entry (see the lane check below).
   absl::flat_hash_set<hhds::Class_index> lane_stamp_fits;
@@ -2132,12 +2115,12 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
     }
   }
 
-  int  n_iterations = 0;
-  auto gio          = g->get_io();
+  int n_iterations = 0;
+  auto gio = g->get_io();
 
   while (discovered_some_backward_nodes_try_again || not_finished) {
     discovered_some_backward_nodes_try_again = false;
-    not_finished                             = false;
+    not_finished = false;
 
     // Seed bw from input pin declarations.
     if (gio) {
@@ -2162,10 +2145,10 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
         // decl 3 -> [0..7]. The old `b - 1` gave [0..3] and every value derived
         // from the port came out a bit too narrow, so cgen emitted a truncating
         // net -- `lhd lec` caught it as res(ref=8 impl=0) @ ar.x=7.
-        int32_t b      = static_cast<int32_t>(d.bits);
-        bool    unsign = d.unsign;
+        int32_t b = static_cast<int32_t>(d.bits);
+        bool unsign = d.unsign;
         if (b == 0) {
-          b      = bits_of(pin);
+          b = bits_of(pin);
           unsign = livehd::graph_util::is_unsign(pin);
         }
         // A compact-loop body's index input holds exactly the loop's own
@@ -2227,7 +2210,7 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
         continue;
       }
       auto inp_edges = node.inp_pins_snapshot();  // SNAPSHOT: every process_* below rewires while walking
-      auto op        = type_op_of(node);
+      auto op = type_op_of(node);
 
       if (inp_edges.empty() && op != Ntype_op::Sub && op != Ntype_op::LUT) {
         // Empty Sum/Or/Xor have value zero, as in the formal encoder and
@@ -2301,17 +2284,16 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
               const auto blo = rb->second.get_min();
               const auto bhi = rb->second.get_max();
               if ((!blo.is_negative() && !blo.is_known_zero()) || bhi.is_negative()) {
-                const auto magnitude      = bhi.is_negative() ? *blo.neg_op() : bhi;
-                const auto bound          = *magnitude.sub_op(*Dlop::create_integer(1));
+                const auto magnitude = bhi.is_negative() ? *blo.neg_op() : bhi;
+                const auto bound = *magnitude.sub_op(*Dlop::create_integer(1));
                 const auto negative_bound = *bound.neg_op();
-                const auto alo            = ra->second.get_min();
-                const auto ahi            = ra->second.get_max();
-                const auto zero           = *Dlop::create_integer(0);
+                const auto alo = ra->second.get_min();
+                const auto ahi = ra->second.get_max();
+                const auto zero = *Dlop::create_integer(0);
                 const auto lo = alo.is_negative() ? (alo.lt_op(negative_bound)->is_known_true() ? negative_bound : alo) : zero;
                 const auto hi = ahi.is_positive() ? (ahi.gt_op(bound)->is_known_true() ? bound : ahi) : zero;
                 const Bitwidth_range refined(lo, hi);
-                if (!refined.get_min().lt_op(bw.get_min())->is_known_true()
-                    && !refined.get_max().gt_op(bw.get_max())->is_known_true()) {
+                if (!refined.get_min().lt_op(bw.get_min())->is_known_true() && !refined.get_max().gt_op(bw.get_max())->is_known_true()) {
                   bw = refined;
                 }
               }
@@ -2497,12 +2479,12 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
         continue;
       }
       const auto lanes = livehd::graph_util::concat_lanes(node);
-      const auto bad   = livehd::graph_util::concat_lane_violation(lanes);
+      const auto bad = livehd::graph_util::concat_lane_violation(lanes);
       if (bad.empty()) {
         continue;
       }
       livehd::diag::Span span;
-      const auto         source = node.attr(hhds::attrs::srcid);
+      const auto source = node.attr(hhds::attrs::srcid);
       if (source.has() && source.get() != 0) {
         span = g->source_locator().resolve_span(source.get());
       }
@@ -2519,13 +2501,9 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
                             [&] {
                               std::string t;
                               for (size_t li = 0; li < lanes.size(); ++li) {
-                                const auto& l  = lanes[li];
-                                t             += std::format("{}[{}] drv={} bits={} window={}",
-                                                             t.empty() ? "" : ", ",
-                                                             li,
-                                                             livehd::graph_util::wire_name(l.value),
-                                                             livehd::graph_util::lane_value_bits(l.value),
-                                                             l.width);
+                                const auto& l = lanes[li];
+                                t += std::format("{}[{}] drv={} bits={} window={}", t.empty() ? "" : ", ", li, livehd::graph_util::wire_name(l.value),
+                                                 livehd::graph_util::lane_value_bits(l.value), l.width);
                               }
                               return t;
                             }()))
@@ -2543,52 +2521,40 @@ void Bitwidth::bw_pass(hhds::Graph* g) {
           .note(std::format("offending driver's cone (widest-operand chain): {}",
                             [&] {
                               constexpr int kConeDepth = 8;
-                              std::string   t;
-                              const auto    describe_pin = [&](const hhds::Pin_class& p) {
-                                const auto  it  = bwmap.find(p.get_class_index());
+                              std::string t;
+                              const auto describe_pin = [&](const hhds::Pin_class& p) {
+                                const auto it = bwmap.find(p.get_class_index());
                                 std::string rng = "unmapped";
                                 if (it != bwmap.end()) {
-                                  rng = std::format(
-                                      "[{}..{}] ubits={} sbits={} pos={}",
-                                      it->second.get_min().to_pyrope(),
-                                      it->second.get_max().to_pyrope(),
-                                      it->second.is_always_positive() ? std::to_string(it->second.get_ubits()) : "n/a",
-                                      it->second.get_sbits(),
-                                      it->second.is_always_positive());
+                                  rng = std::format("[{}..{}] ubits={} sbits={} pos={}", it->second.get_min().to_pyrope(), it->second.get_max().to_pyrope(),
+                                                    it->second.is_always_positive() ? std::to_string(it->second.get_ubits()) : "n/a", it->second.get_sbits(),
+                                                    it->second.is_always_positive());
                                 }
                                 if (p.is_const()) {
-                                  rng += std::format(" const={}{}",
-                                                     livehd::graph_util::const_of(p).to_pyrope(),
+                                  rng += std::format(" const={}{}", livehd::graph_util::const_of(p).to_pyrope(),
                                                      livehd::graph_util::const_of(p).has_unknowns() ? " (has unknown bits)" : "");
                                 }
-                                return std::format("drv={} bits={} unsign={} {}",
-                                                                         livehd::graph_util::wire_name(p),
-                                                                         livehd::graph_util::bits_of(p),
-                                                                         livehd::graph_util::is_unsign(p),
-                                                                         rng);
+                                return std::format("drv={} bits={} unsign={} {}", livehd::graph_util::wire_name(p), livehd::graph_util::bits_of(p),
+                                                   livehd::graph_util::is_unsign(p), rng);
                               };
-                              std::function<void(const hhds::Node_class&, int32_t, int)> walk
-                                  = [&](const hhds::Node_class& n, int32_t want_bits, int depth) {
-                                      if (n.is_invalid() || depth > kConeDepth) {
-                                        return;
-                                      }
-                                      t += std::format("\n    {} <= ", livehd::graph_util::debug_name(n));
-                                      hhds::Node_class next;
-                                      for (const auto& in_pin : n.inp_sorted_pins()) {
-                                        const auto in_drv = in_pin.get_driver_pin();
-                                        t += std::format("{{pid={} {}}} ",
-                                                         static_cast<int>(in_pin.get_port_id()),
-                                                         describe_pin(in_drv));
-                                        // The culprit chain: an operand already
-                                        // as wide as the result did not widen
-                                        // here, so keep walking into it.
-                                        if (next.is_invalid() && !in_drv.is_invalid() && !in_drv.is_const()
-                                            && livehd::graph_util::bits_of(in_drv) >= want_bits) {
-                                          next = in_drv.get_master_node();
-                                        }
-                                      }
-                                      walk(next, want_bits, depth + 1);
-                                    };
+                              std::function<void(const hhds::Node_class&, int32_t, int)> walk = [&](const hhds::Node_class& n, int32_t want_bits, int depth) {
+                                if (n.is_invalid() || depth > kConeDepth) {
+                                  return;
+                                }
+                                t += std::format("\n    {} <= ", livehd::graph_util::debug_name(n));
+                                hhds::Node_class next;
+                                for (const auto& in_pin : n.inp_sorted_pins()) {
+                                  const auto in_drv = in_pin.get_driver_pin();
+                                  t += std::format("{{pid={} {}}} ", static_cast<int>(in_pin.get_port_id()), describe_pin(in_drv));
+                                  // The culprit chain: an operand already
+                                  // as wide as the result did not widen
+                                  // here, so keep walking into it.
+                                  if (next.is_invalid() && !in_drv.is_invalid() && !in_drv.is_const() && livehd::graph_util::bits_of(in_drv) >= want_bits) {
+                                    next = in_drv.get_master_node();
+                                  }
+                                }
+                                walk(next, want_bits, depth + 1);
+                              };
                               for (const auto& l : lanes) {
                                 if (livehd::graph_util::concat_lane_fits(l)) {
                                   continue;
@@ -2619,9 +2585,9 @@ void Bitwidth::remove_mask_identities(hhds::Graph* g) {
   }
   for (auto node : masks) {
     hhds::Pin_class source;
-    Dlop            value;
+    Dlop value;
     if (type_op_of(node) == Ntype_op::Get_mask) {
-      source            = get_driver_of_sink_name(node, "a");
+      source = get_driver_of_sink_name(node, "a");
       const auto window = livehd::graph_util::bit_range(node);
       if (!window) {
         continue;
@@ -2633,12 +2599,12 @@ void Bitwidth::remove_mask_identities(hhds::Graph* g) {
       if (inputs.size() != 2) {
         continue;
       }
-      const auto pos  = inputs[0].get_driver_pin().is_const() ? 0 : 1;
+      const auto pos = inputs[0].get_driver_pin().is_const() ? 0 : 1;
       const auto mask = inputs[pos].get_driver_pin();
       if (!mask.is_const()) {
         continue;
       }
-      value  = const_of(mask);
+      value = const_of(mask);
       source = inputs[1 - pos].get_driver_pin();
     }
     if (source.is_invalid()) {
@@ -2653,10 +2619,9 @@ void Bitwidth::remove_mask_identities(hhds::Graph* g) {
     if (range == bwmap.end() || !range->second.is_always_positive() || !range->second.get_max().le_op(value)->is_known_true()) {
       continue;
     }
-    const auto source_bits = is_graph_input_pin(source)
-                                 ? static_cast<int32_t>(g->get_io()->get_bits(livehd::graph_util::pin_name_of(source)))
-                                 : bits_of(source);
-    bool       safe        = source_bits > 0;
+    const auto source_bits
+        = is_graph_input_pin(source) ? static_cast<int32_t>(g->get_io()->get_bits(livehd::graph_util::pin_name_of(source))) : bits_of(source);
+    bool safe = source_bits > 0;
     for (const auto& edge : node.out_edges()) {
       // REPEATED OPERAND refusal, restated for one-driver-per-sink-pin.
       //
@@ -2677,7 +2642,7 @@ void Bitwidth::remove_mask_identities(hhds::Graph* g) {
         safe = false;  // a ring closing over a compact loop keeps its mask
       }
       if (const auto consumer_node = edge.sink.get_master_node(); !consumer_node.is_invalid()) {
-        const auto consumer_op   = type_op_of(consumer_node);
+        const auto consumer_op = type_op_of(consumer_node);
         const auto consumer_bank = Ntype::sink_bank(consumer_op, edge.sink.get_port_id());
         for (const auto& other : consumer_node.inp_sorted_pins()) {
           if (other == edge.sink || Ntype::sink_bank(consumer_op, other.get_port_id()) != consumer_bank) {
@@ -2688,7 +2653,7 @@ void Bitwidth::remove_mask_identities(hhds::Graph* g) {
           }
         }
       }
-      int  declared    = 0;
+      int declared = 0;
       bool lane_window = false;  // a Concat window only forbids a WIDER driver
       if (is_graph_output_pin(edge.sink)) {
         declared = g->get_io()->get_bits(livehd::graph_util::pin_name_of(edge.sink));
@@ -2704,12 +2669,12 @@ void Bitwidth::remove_mask_identities(hhds::Graph* g) {
         if ((pid % 2) != 0) {
           safe = false;  // the width operand itself: never rewire
         } else {
-          const auto   lanes = livehd::graph_util::concat_lanes(consumer);
-          const size_t idx   = static_cast<size_t>(pid) / 2;
+          const auto lanes = livehd::graph_util::concat_lanes(consumer);
+          const size_t idx = static_cast<size_t>(pid) / 2;
           if (lanes.empty() || idx >= lanes.size()) {
             safe = false;  // malformed/undecodable table: keep the mask
           } else {
-            declared    = lanes[idx].width;
+            declared = lanes[idx].width;
             lane_window = true;
           }
         }
@@ -2759,7 +2724,7 @@ void Bitwidth::report_unbounded(hhds::Graph* g) {
   }
 
   constexpr size_t max_listed = 8;
-  std::string      list;
+  std::string list;
   for (size_t i = 0; i < unbounded.size() && i < max_listed; ++i) {
     absl::StrAppend(&list, i ? ", " : "", unbounded[i]);
   }
@@ -2767,25 +2732,22 @@ void Bitwidth::report_unbounded(hhds::Graph* g) {
     absl::StrAppend(&list, ", (+", unbounded.size() - max_listed, " more)");
   }
 
-  auto msg = std::format("bitwidth could not bound bits/sign for {} driver pin(s) after {} iteration(s): {}",
-                         unbounded.size(),
-                         max_iterations,
-                         list);
+  auto msg = std::format("bitwidth could not bound bits/sign for {} driver pin(s) after {} iteration(s): {}", unbounded.size(), max_iterations, list);
 
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::warning,
-      .code     = "bitwidth-unbounded",
+      .code = "bitwidth-unbounded",
       .category = "bitwidth",
-      .pass     = "pass.bitwidth",
-      .message  = msg,
-      .hint     = "annotate the value's width/type, or run a cprop pass before bitwidth to resolve constants",
+      .pass = "pass.bitwidth",
+      .message = msg,
+      .hint = "annotate the value's width/type, or run a cprop pass before bitwidth to resolve constants",
   });
 }
 
 void Bitwidth::dump(hhds::Graph* g) {
   for (auto node : g->body().nodes()) {
     auto dpin = node.create_driver_pin(0);
-    auto it   = bwmap.find(dpin.get_class_index());
+    auto it = bwmap.find(dpin.get_class_index());
     if (it == bwmap.end()) {
       std::print("node:{} UNKNOWN\n", debug_name(node));
     } else if (it->second.is_always_positive()) {
@@ -2817,8 +2779,8 @@ void Bitwidth::try_delete_attr_node(hhds::Node_class& node) {
   if (attr == Attr::Set_dp_assign) {
     auto dpin_lhs = get_driver_of_sink_name(node, "parent");
     auto dpin_rhs = get_driver_of_sink_name(node, "value");
-    auto it1      = bwmap.find(dpin_lhs.get_class_index());
-    auto it2      = bwmap.find(dpin_rhs.get_class_index());
+    auto it1 = bwmap.find(dpin_lhs.get_class_index());
+    auto it2 = bwmap.find(dpin_rhs.get_class_index());
 
     I(it1 != bwmap.end());
     I(it2 != bwmap.end());
@@ -2833,7 +2795,7 @@ void Bitwidth::try_delete_attr_node(hhds::Node_class& node) {
       auto mask_dpin = mask_node.create_driver_pin(0);
       set_bits(mask_dpin, bw_lhs_bits);
 
-      auto mask_const   = Dlop::get_mask_value(bw_lhs_bits);
+      auto mask_const = Dlop::get_mask_value(bw_lhs_bits);
       auto all_one_dpin = create_const(*current_graph, *mask_const);
 
       bwmap.insert_or_assign(mask_dpin.get_class_index(), Bitwidth_range(Dlop::create_integer(0), mask_const));
@@ -2900,7 +2862,7 @@ void Bitwidth::set_subgraph_boundary_bw(hhds::Node_class& node) {
 
   for (const auto& d : sub_gio2->get_output_pin_decls()) {
     Bitwidth_range bw;
-    auto           bits = static_cast<int32_t>(d.bits);
+    auto bits = static_cast<int32_t>(d.bits);
     if (bits == 0) {
       continue;
     }

@@ -8,8 +8,8 @@
 #include "gtest/gtest.h"
 #include "pass/place/timing_circuit_fixture.hpp"
 
-namespace tc    = livehd::placement::timeclosure;
-namespace late  = livehd::placement::late;
+namespace tc = livehd::placement::timeclosure;
+namespace late = livehd::placement::late;
 namespace model = livehd::liberty::timing;
 namespace {
 const std::string models = R"(
@@ -91,8 +91,8 @@ void same_observation(const late::Result& a, const late::Result& b) {
 TEST(ProxyObjective, CapturePreservesNativeObservationsAndAllReconvergentTransitionArcs) {
   Reconvergent c;
   late::Waveform_session proxy(*c.graph, c.library, c.constraints());
-  const auto   normal   = proxy.evaluate();
-  const auto   captured = proxy.evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto normal = proxy.evaluate();
+  const auto captured = proxy.evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(captured.certified);
   ASSERT_TRUE(captured.feasible_graph);
   EXPECT_FALSE(normal.feasible_graph);
@@ -100,12 +100,12 @@ TEST(ProxyObjective, CapturePreservesNativeObservationsAndAllReconvergentTransit
   const auto objective = tc::proxy_objective(captured);
   EXPECT_DOUBLE_EQ(objective.achievable_period, *normal.achievable_period_ps);
   EXPECT_NEAR(std::accumulate(objective.endpoint_mass.begin(), objective.endpoint_mass.end(), 0.), 1, 1e-12);
-  bool        direct = false, detour = false;
+  bool direct = false, detour = false;
   const auto& g = *captured.feasible_graph;
   for (size_t i = 0; i < g.arcs.size(); ++i) {
-    const auto& arc  = g.arcs[i];
+    const auto& arc = g.arcs[i];
     const auto& from = g.vertices[arc.from];
-    const auto& to   = g.vertices[arc.to];
+    const auto& to = g.vertices[arc.to];
     if (captured.pins[to.pin].name == "x:Y" && objective.arc_mass[i] > 0) {
       direct |= captured.pins[from.pin].name == "x:A";
       detour |= captured.pins[from.pin].name == "x:B";
@@ -122,10 +122,8 @@ TEST(ProxyObjective, CapturePreservesNativeObservationsAndAllReconvergentTransit
 }
 TEST(ProxyObjective, NamedAndLegacyClockCaptureGiveTheSamePeriodAndKeepEndpointSeeds) {
   Reconvergent c;
-  const auto   legacy
-      = late::Waveform_session(*c.graph, c.library, c.constraints()).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
-  const auto named = late::Waveform_session(*c.graph, c.library, c.constraints(true))
-                         .evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto legacy = late::Waveform_session(*c.graph, c.library, c.constraints()).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto named = late::Waveform_session(*c.graph, c.library, c.constraints(true)).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(named.certified);
   ASSERT_TRUE(named.feasible_graph);
   EXPECT_EQ(tc::proxy_objective(legacy).achievable_period, tc::proxy_objective(named).achievable_period);
@@ -143,7 +141,7 @@ TEST(ProxyObjective, NamedAndLegacyClockCaptureGiveTheSamePeriodAndKeepEndpointS
 }
 TEST(ProxyObjective, AsynchronousSlowDomainDoesNotReceiveEligibleEndpointMass) {
   Circuit c({"ca", "cb", "a", "b"}, {"z"});
-  auto    ff = c.cell("ff", "FF"), x = c.cell("x", "XOR");
+  auto ff = c.cell("ff", "FF"), x = c.cell("x", "XOR");
   ff.create_sink_pin("CLK").connect_driver(c.graph->get_input_pin("ca"));
   x.create_sink_pin("A").connect_driver(c.graph->get_input_pin("a"));
   x.create_sink_pin("B").connect_driver(c.graph->get_input_pin("b"));
@@ -156,14 +154,12 @@ TEST(ProxyObjective, AsynchronousSlowDomainDoesNotReceiveEligibleEndpointMass) {
   limits.inputs["a"] = {
       {10, 10},
       {},
-      std::nullopt,
-      "a"
+      std::nullopt, "a"
   };
   limits.inputs["b"] = {
       {500, 500},
       {},
-      std::nullopt,
-      "b"
+      std::nullopt, "b"
   };
   limits.outputs["z"] = {
       {100, 100},
@@ -188,35 +184,32 @@ TEST(ProxyObjective, AsynchronousSlowDomainDoesNotReceiveEligibleEndpointMass) {
   }
   EXPECT_TRUE(slow_domain);
   limits.asynchronous.clear();
-  const auto related
-      = late::Waveform_session(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto related = late::Waveform_session(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(related.certified);
   EXPECT_FALSE(related.achievable_period_ps);
   EXPECT_THROW(tc::proxy_objective(related), std::invalid_argument);
 }
 TEST(ProxyObjective, ConstantSensitizationKeepsOnlyFeasibleNonUnateTransitions) {
   Circuit c({"clk", "a", "enable"}, {"z"});
-  auto    x = c.cell("x", "XOR");
+  auto x = c.cell("x", "XOR");
   x.create_sink_pin("A").connect_driver(c.graph->get_input_pin("a"));
   x.create_sink_pin("B").connect_driver(c.graph->get_input_pin("enable"));
   c.graph->get_output_pin("z").connect_driver(x.create_driver_pin("Y"));
   late::Constraints limits;
   limits.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
-  limits.inputs["a"]    = {
+  limits.inputs["a"] = {
       {3, 7},
       {},
-      std::nullopt,
-      "main"
+      std::nullopt, "main"
   };
   limits.constants["enable"] = true;
-  limits.outputs["z"]        = {
+  limits.outputs["z"] = {
       {100, 100},
       {},
       "main"
   };
-  limits.complete   = true;
-  const auto result
-      = late::Waveform_session(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  limits.complete = true;
+  const auto result = late::Waveform_session(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(result.certified);
   ASSERT_TRUE(result.feasible_graph);
   const auto objective = tc::proxy_objective(result);
@@ -224,7 +217,7 @@ TEST(ProxyObjective, ConstantSensitizationKeepsOnlyFeasibleNonUnateTransitions) 
   bool checked = false;
   for (const auto& arc : result.feasible_graph->arcs) {
     const auto& from = result.feasible_graph->vertices[arc.from];
-    const auto& to   = result.feasible_graph->vertices[arc.to];
+    const auto& to = result.feasible_graph->vertices[arc.to];
     if (result.pins[to.pin].name == "x:Y") {
       EXPECT_EQ(result.pins[from.pin].name, "x:A");
       EXPECT_NE(from.transition, to.transition);
@@ -235,42 +228,41 @@ TEST(ProxyObjective, ConstantSensitizationKeepsOnlyFeasibleNonUnateTransitions) 
 }
 TEST(ProxyObjective, UnsupportedUncapturedOrInconsistentTimingCannotBecomeWeights) {
   Reconvergent c;
-  auto         r = late::Waveform_session(*c.graph, c.library, c.constraints()).evaluate();
+  auto r = late::Waveform_session(*c.graph, c.library, c.constraints()).evaluate();
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
   r = late::Waveform_session(*c.graph, c.library, c.constraints()).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   const auto saved = r;
-  r.certified      = false;
+  r.certified = false;
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
   r = saved;
   r.feasible_graph->reference_period_ps.reset();
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
-  r                                 = saved;
+  r = saved;
   r.feasible_graph->vertices[0].pin = r.pins.size();
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
-  r                                   = saved;
+  r = saved;
   r.feasible_graph->arcs[0].delay_ps += 10;
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
-  r                                    = saved;
+  r = saved;
   r.feasible_graph->vertices[0].domain = 99;
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
   // Fractional (half-cycle) captures have no feasible-graph form yet.
-  r                      = saved;
+  r = saved;
   r.fractional_endpoints = 1;
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
   EXPECT_NO_THROW(tc::proxy_objective(saved));
 }
 TEST(ProxyObjective, SerializedWireDelaysAndPinLoadsRemainInTheObjectiveGraph) {
   Circuit c({"clk", "a"}, {"z"});
-  auto    u = c.cell("u", "BUF");
+  auto u = c.cell("u", "BUF");
   u.create_sink_pin("A").connect_driver(c.graph->get_input_pin("a"));
   c.graph->get_output_pin("z").connect_driver(u.create_driver_pin("Y"));
   late::Constraints limits;
   limits.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
-  limits.inputs["a"]    = {
+  limits.inputs["a"] = {
       {0, 0},
       {},
-      std::nullopt,
-      "main"
+      std::nullopt, "main"
   };
   limits.outputs["z"] = {
       {100, 100},
@@ -284,8 +276,8 @@ TEST(ProxyObjective, SerializedWireDelaysAndPinLoadsRemainInTheObjectiveGraph) {
       {"u:Y", {{"u:Y", 0}, {"z", 10}}, {{0, 1, 1000}}}
   };
   late::Waveform_session proxy(*c.graph, c.library, limits);
-  const auto  zero  = proxy.evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
-  const auto  wired = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true});
+  const auto zero = proxy.evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto wired = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(wired.certified);
   const auto objective = tc::proxy_objective(wired);
   EXPECT_GT(objective.achievable_period, tc::proxy_objective(zero).achievable_period);

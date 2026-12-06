@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Value-oracle cases for the constant-propagation engine (born as the engine
 // parity suite of todo 2a-aegraph, milestone C, when a classic engine existed).
@@ -29,8 +29,8 @@ namespace {
 namespace gu = livehd::graph_util;
 using livehd::cprop_testing::build_guard_chain;
 using livehd::cprop_testing::Guard_chain;
-using livehd::cprop_testing::Mux_graph;
 using livehd::cprop_testing::mux_eval;
+using livehd::cprop_testing::Mux_graph;
 using livehd::cprop_testing::Test_pin;
 using livehd::cprop_testing::Test_values;
 
@@ -40,9 +40,7 @@ class Aeg_parity : public testing::TestWithParam<Engine> {
 protected:
   void SetUp() override { livehd::cprop_testing::mux_graph_library = lib_name("lgdb_aeg_parity_mux"); }
 
-  [[nodiscard]] std::string lib_name(const std::string& base) const {
-    return base + "_aegraph";
-  }
+  [[nodiscard]] std::string lib_name(const std::string& base) const { return base + "_aegraph"; }
 
   // One engine sweep over a graph body, as the compile schedule runs it.
   void run(Cprop& cp, const std::shared_ptr<hhds::Graph>& g) const {
@@ -75,7 +73,7 @@ protected:
 TEST_P(Aeg_parity, CpropMuxSharing_PriorityTreePreservesEveryControlCombination) {
   for (bool sign : {false, true}) {
     Mux_graph f(sign ? "priority_signed" : "priority_unsigned", 6, 32, sign, true);
-    auto      root = f.b;
+    auto root = f.b;
     for (int i = 5; i >= 0; --i) {
       root = f.mux(f.controls[i], root, i % 2 ? f.b : f.a);
     }
@@ -85,8 +83,8 @@ TEST_P(Aeg_parity, CpropMuxSharing_PriorityTreePreservesEveryControlCombination)
     // as a select tree is equal-cost, so A3 leaves it alone.
     for (uint64_t mask = 0; mask < 64; ++mask) {
       for (int64_t av : {0, 1, 127}) {
-        const int64_t bv       = sign ? -117 : 219;
-        int64_t       expected = bv;
+        const int64_t bv = sign ? -117 : 219;
+        int64_t expected = bv;
         for (int i = 0; i < 6; ++i) {
           if (mask & (uint64_t{1} << i)) {
             expected = i % 2 ? bv : av;
@@ -105,7 +103,7 @@ TEST_P(Aeg_parity, CpropMuxSharing_HotmuxGroupsOnlyEstablishedExclusiveControls)
   for (int proof : {0, 1, 2, 3}) {
     for (bool fallback : {false, true}) {
       Mux_graph f("hot_group_" + std::to_string(proof) + (fallback ? "_default" : "_zero"), 4);
-      auto      n = f.node(Ntype_op::Hotmux);
+      auto n = f.node(Ntype_op::Hotmux);
       for (int i = 0; i < 4; ++i) {
         // Proof 1 is a decode; proof 2 is an existing formal certificate;
         // proof 3 deliberately repeats a decoded constant and must be refused.
@@ -126,7 +124,7 @@ TEST_P(Aeg_parity, CpropMuxSharing_HotmuxGroupsOnlyEstablishedExclusiveControls)
         continue;
       }
       for (uint64_t selection = 0; selection < 5; ++selection) {
-        auto          values   = f.inputs(selection < 4 ? uint64_t{1} << selection : 0, selection, 211);
+        auto values = f.inputs(selection < 4 ? uint64_t{1} << selection : 0, selection, 211);
         const int64_t expected = selection == 4 ? (fallback ? 99 : 0) : (selection % 2 ? 211 : 17);
         EXPECT_EQ(mux_eval(f.output(), values), expected);
       }
@@ -137,8 +135,8 @@ TEST_P(Aeg_parity, CpropMuxSharing_HotmuxGroupsOnlyEstablishedExclusiveControls)
 TEST_P(Aeg_parity, CpropMuxSharing_DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop) {
   for (int variant : {0, 1, 2}) {
     Mux_graph f("distributed_hold_" + std::to_string(variant), 6);
-    auto      flop = f.node(Ntype_op::Flop);
-    auto      q    = flop.create_driver_pin(0);
+    auto flop = f.node(Ntype_op::Flop);
+    auto q = flop.create_driver_pin(0);
     gu::setup_sink_by_name(flop, "enable").connect_driver(f.en);
     gu::setup_sink_by_name(flop, "clock_pin").connect_driver(f.clock);
     gu::setup_sink_by_name(flop, "posclk").connect_driver(f.constant(1));
@@ -158,15 +156,15 @@ TEST_P(Aeg_parity, CpropMuxSharing_DistributedHoldExtractsEnableOnlyForSingleSta
     q.connect_sink(f.graph->get_output_pin("out"));
     optimize_state(f.graph);
     const auto enable = gu::get_driver_of_sink_name(flop, "enable");
-    const auto data   = gu::get_driver_of_sink_name(flop, "din");
+    const auto data = gu::get_driver_of_sink_name(flop, "din");
     EXPECT_EQ(enable == f.en, variant != 0);
     EXPECT_EQ(gu::get_driver_of_sink_name(flop, "reset_pin"), f.controls[5]);
     EXPECT_EQ(gu::const_of(gu::get_driver_of_sink_name(flop, "initial")).to_just_i64(), 37);
     for (uint64_t mask = 0; mask < 64; ++mask) {
       for (bool enabled : {false, true}) {
-        auto values                       = f.inputs(mask, 73, 211, enabled);
+        auto values = f.inputs(mask, 73, 211, enabled);
         values[q.get_class_index().value] = 149;
-        int64_t expected                  = 149;
+        int64_t expected = 149;
         if (enabled) {
           for (int i = 0; i < 5; ++i) {
             if (mask & (uint64_t{1} << i)) {
@@ -190,7 +188,7 @@ TEST_P(Aeg_parity, CpropMuxSharing_DistributedHoldExtractsEnableOnlyForSingleSta
 
 TEST_P(Aeg_parity, CpropMuxSharing_SharedSubconeRemainsAnOpaqueTerminal) {
   Mux_graph f("shared_boundary", 6);
-  auto      shared = f.mux(f.controls[0], f.a, f.b);
+  auto shared = f.mux(f.controls[0], f.a, f.b);
   shared.connect_sink(f.graph->get_output_pin("observe"));
   auto root = shared;
   for (int i = 5; i >= 1; --i) {
@@ -201,9 +199,9 @@ TEST_P(Aeg_parity, CpropMuxSharing_SharedSubconeRemainsAnOpaqueTerminal) {
   EXPECT_FALSE(shared.is_invalid());
   EXPECT_EQ(gu::type_op_of(shared.get_master_node()), Ntype_op::Mux);
   for (uint64_t mask = 0; mask < 64; ++mask) {
-    auto values          = f.inputs(mask, 71, 193);
+    auto values = f.inputs(mask, 71, 193);
     auto expected_shared = mask & 1 ? 193 : 71;
-    auto expected        = expected_shared;
+    auto expected = expected_shared;
     for (int i = 1; i < 6; ++i) {
       if (mask & (uint64_t{1} << i)) {
         expected = i % 2 ? expected_shared : 71;
@@ -222,14 +220,14 @@ TEST_P(Aeg_parity, CpropMuxSharing_SharedSubconeRemainsAnOpaqueTerminal) {
 // for every input.
 TEST_P(Aeg_parity, CpropBool_OneBitIfChainsBecomeAndOrLogic) {
   Mux_graph f("bool_if_chain", 4, 1);
-  auto      rst  = f.not_zero(f.controls[0]);
-  auto      upd  = f.not_zero(f.controls[1]);
-  auto      gi   = f.not_zero(f.controls[2]);
-  auto      gj   = f.not_zero(f.controls[3]);
-  auto      q    = f.not_zero(f.a);
-  auto      en   = f.mux(rst, f.mux(upd, f.constant(0), f.constant(1)), f.constant(1));
-  auto      next = f.mux(gi, f.mux(gj, q, f.constant(1)), f.constant(0));
-  auto      d    = f.mux(rst, f.mux(upd, q, next), f.constant(1));
+  auto rst = f.not_zero(f.controls[0]);
+  auto upd = f.not_zero(f.controls[1]);
+  auto gi = f.not_zero(f.controls[2]);
+  auto gj = f.not_zero(f.controls[3]);
+  auto q = f.not_zero(f.a);
+  auto en = f.mux(rst, f.mux(upd, f.constant(0), f.constant(1)), f.constant(1));
+  auto next = f.mux(gi, f.mux(gj, q, f.constant(1)), f.constant(0));
+  auto d = f.mux(rst, f.mux(upd, q, next), f.constant(1));
   en.connect_sink(f.graph->get_output_pin("out"));
   d.connect_sink(f.graph->get_output_pin("observe"));
   optimize_state(f.graph);
@@ -237,9 +235,9 @@ TEST_P(Aeg_parity, CpropBool_OneBitIfChainsBecomeAndOrLogic) {
   // negated-selector swap's Mux(x,1,0), which scalar_mux keeps on purpose.
   for (uint64_t mask = 0; mask < 16; ++mask) {
     for (int64_t qv : {0, 1}) {
-      const bool    r = mask & 1, u = mask & 2, i = mask & 4, j = mask & 8;
-      const int64_t nxt    = i ? 0 : (j ? 1 : qv);
-      auto          values = f.inputs(mask, qv, 0);
+      const bool r = mask & 1, u = mask & 2, i = mask & 4, j = mask & 8;
+      const int64_t nxt = i ? 0 : (j ? 1 : qv);
+      auto values = f.inputs(mask, qv, 0);
       EXPECT_EQ(mux_eval(f.output(), values), r || u ? 1 : 0) << mask;
       auto values2 = f.inputs(mask, qv, 0);
       EXPECT_EQ(mux_eval(f.observed(), values2), r ? 1 : (u ? nxt : qv)) << mask << " q=" << qv;
@@ -253,7 +251,7 @@ TEST_P(Aeg_parity, CpropBool_OneBitIfChainsBecomeAndOrLogic) {
 // sees a Mux directly on din; this one sits inside a Set_mask lane.
 TEST_P(Aeg_parity, CpropBool_EnableMakesLaneHoldMuxDead) {
   auto& lib = livehd::Hhds_graph_library::instance(lib_name("lgdb_cprop_flop_enable_lane"));
-  auto  io  = lib.create_io("lane_hold");
+  auto io = lib.create_io("lane_hold");
   io->add_input("rst", 1);
   io->set_bits("rst", 1);
   io->add_input("upd", 2);
@@ -264,7 +262,7 @@ TEST_P(Aeg_parity, CpropBool_EnableMakesLaneHoldMuxDead) {
   io->set_bits("clock", 1);
   io->add_output("q", 5);
   io->set_bits("q", 4);
-  auto g        = io->create_graph();
+  auto g = io->create_graph();
   auto constant = [&](int64_t v) { return gu::create_const(*g, *Dlop::create_integer(v)); };
   auto not_zero = [&](Test_pin x) {
     auto e = gu::create_typed_node(*g, Ntype_op::EQ, 1);
@@ -285,11 +283,11 @@ TEST_P(Aeg_parity, CpropBool_EnableMakesLaneHoldMuxDead) {
     gu::set_ubits(n.create_driver_pin(0), 1);
     return n.create_driver_pin(0);
   };
-  auto rst  = not_zero(g->get_input_pin("rst"));
-  auto upd  = not_zero(g->get_input_pin("upd"));
+  auto rst = not_zero(g->get_input_pin("rst"));
+  auto upd = not_zero(g->get_input_pin("upd"));
   auto next = not_zero(g->get_input_pin("g"));
   auto flop = gu::create_typed_node(*g, Ntype_op::Flop, 4);
-  auto q    = flop.create_driver_pin(0);
+  auto q = flop.create_driver_pin(0);
   gu::set_ubits(q, 4);
   q.connect_sink(g->get_output_pin("q"));
   g->get_input_pin("clock").connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
@@ -299,17 +297,12 @@ TEST_P(Aeg_parity, CpropBool_EnableMakesLaneHoldMuxDead) {
   gu::set_ubits(enable.create_driver_pin(0), 1);
   enable.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(flop, "enable"));
   auto lane_read = gu::create_typed_node(*g, Ntype_op::Get_mask);
-  gu::connect_mask_operands(lane_read,
-                            q,
-                            livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).first,
+  gu::connect_mask_operands(lane_read, q, livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).first,
                             livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).second);
   gu::set_ubits(lane_read.create_driver_pin(0), 1);
   auto lane = mux(rst, mux(upd, lane_read.create_driver_pin(0), next), constant(1));
-  auto din  = gu::create_set_mask(*g,
-                                  q,
-                                  lane,
-                                  livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).first,
-                                  livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).second);
+  auto din = gu::create_set_mask(*g, q, lane, livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).first,
+                                 livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).second);
   gu::set_ubits(din.create_driver_pin(0), 4);
   din.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(flop, "din"));
   optimize_state(g);
@@ -341,8 +334,8 @@ TEST_P(Aeg_parity, CpropBool_EnableMakesLaneHoldMuxDead) {
 // under a mask; likewise an Or of shifted per-bit Ands.
 TEST_P(Aeg_parity, CpropBool_BitSliceReductionsBecomeWordTests) {
   Mux_graph f("bool_reduce", 1, 16);
-  auto      bit = [&](Test_pin src, int pos) {
-    auto n   = gu::create_get_mask(*f.graph, src, pos, pos + 1);
+  auto bit = [&](Test_pin src, int pos) {
+    auto n = gu::create_get_mask(*f.graph, src, pos, pos + 1);
     auto out = n.create_driver_pin(0);
     gu::set_ubits(out, 1);
     return out;
@@ -364,12 +357,12 @@ TEST_P(Aeg_parity, CpropBool_BitSliceReductionsBecomeWordTests) {
   // One compare per family instead of a gate per bit.
   uint64_t rng = 0x9E3779B97F4A7C15ULL;
   for (int sample = 0; sample < 3000; ++sample) {
-    rng                        ^= rng << 13;
-    rng                        ^= rng >> 7;
-    rng                        ^= rng << 17;
-    const int64_t av            = static_cast<int64_t>(rng & 0xFFFF);
-    const int64_t bv            = static_cast<int64_t>((rng >> 16) & 0xFFFF);
-    int64_t       expected_can  = 1;
+    rng ^= rng << 13;
+    rng ^= rng >> 7;
+    rng ^= rng << 17;
+    const int64_t av = static_cast<int64_t>(rng & 0xFFFF);
+    const int64_t bv = static_cast<int64_t>((rng >> 16) & 0xFFFF);
+    int64_t expected_can = 1;
     for (int j = 0; j < 6; ++j) {
       if (j != 2) {
         expected_can &= (((av >> j) & 1) == 0 || ((bv >> (8 + j)) & 1) != 0) ? 1 : 0;
@@ -391,7 +384,7 @@ TEST_P(Aeg_parity, CpropBool_BitSliceReductionsBecomeWordTests) {
 // bits instead of computing a 17-bit value only to cut it back.
 TEST_P(Aeg_parity, CpropMasks_LowWindowNarrowsPrivateFold) {
   Mux_graph f("mask_narrow_fold", 1, 16);
-  auto      shl = f.node(Ntype_op::SHL, 17);
+  auto shl = f.node(Ntype_op::SHL, 17);
   gu::setup_sink_by_name(shl, "a").connect_driver(f.a);
   gu::setup_sink_by_name(shl, "b").connect_driver(f.constant(1));
   auto fold = f.logic(Ntype_op::Xor, {shl.create_driver_pin(0), f.constant(0x1A5A5)});
@@ -412,7 +405,7 @@ TEST_P(Aeg_parity, CpropMasks_LowWindowNarrowsPrivateFold) {
 // window with hi <= b reads no bit of the Sext above its kept bits.
 TEST_P(Aeg_parity, CpropMasks_SextAndLowWindowChainsCollapse) {
   Mux_graph f("sext_window_chain", 1, 12, true);
-  auto      s1 = f.node(Ntype_op::Sext);
+  auto s1 = f.node(Ntype_op::Sext);
   gu::setup_sink_by_name(s1, "a").connect_driver(f.a);
   gu::setup_sink_by_name(s1, "b").connect_driver(f.constant(12));
   auto m1 = gu::create_get_mask(*f.graph, s1.create_driver_pin(0), 0, 1);
@@ -440,7 +433,7 @@ TEST_P(Aeg_parity, CpropMasks_SextAndLowWindowChainsCollapse) {
 // (67 -> 167 Get_masks, a 1.25x slower sim). It must stay one word-level Xor.
 TEST_P(Aeg_parity, CpropMasks_LowWindowDoesNotSplitWordLogicIntoBits) {
   Mux_graph f("mask_no_bit_split", 1, 16);
-  auto      shift = [&](Ntype_op op, Test_pin x, int amount) {
+  auto shift = [&](Ntype_op op, Test_pin x, int amount) {
     auto n = f.node(op, 16);
     gu::setup_sink_by_name(n, "a").connect_driver(x);
     gu::setup_sink_by_name(n, "b").connect_driver(f.constant(amount));
@@ -455,8 +448,8 @@ TEST_P(Aeg_parity, CpropMasks_LowWindowDoesNotSplitWordLogicIntoBits) {
   cut.create_driver_pin(0).connect_sink(f.graph->get_output_pin("out"));
   optimize_state(f.graph);
   for (int64_t av : {0, 1, 2, 3, 5, 0x7FFF, 0x8000, 0xFFFF, 0x1234}) {
-    const int64_t yv     = av ^ (av >> 2);
-    auto          values = f.inputs(0, av, 0);
+    const int64_t yv = av ^ (av >> 2);
+    auto values = f.inputs(0, av, 0);
     EXPECT_EQ(mux_eval(f.output(), values), ((yv >> 1) ^ yv) & 1) << av;
   }
 }
@@ -465,17 +458,17 @@ TEST_P(Aeg_parity, CpropMasks_LowWindowDoesNotSplitWordLogicIntoBits) {
 // gates (one conjunction per path); the nest must stay Muxes, value-exact.
 TEST_P(Aeg_parity, CpropMuxSharing_ZeroOneSelectionsStayMuxes) {
   Mux_graph f("share_bool01", 5, 1);
-  auto      x  = f.not_zero(f.controls[2]);
-  auto      y  = f.not_zero(f.controls[3]);
-  auto      z  = f.not_zero(f.controls[4]);
-  auto      s0 = f.not_zero(f.controls[0]);
-  auto      s1 = f.not_zero(f.controls[1]);
+  auto x = f.not_zero(f.controls[2]);
+  auto y = f.not_zero(f.controls[3]);
+  auto z = f.not_zero(f.controls[4]);
+  auto s0 = f.not_zero(f.controls[0]);
+  auto s1 = f.not_zero(f.controls[1]);
   f.mux(s0, f.mux(s1, x, y), f.mux(s1, z, y)).connect_sink(f.graph->get_output_pin("out"));
   run(f.graph);
   for (uint64_t mask = 0; mask < 32; ++mask) {
     const bool b0 = mask & 1, b1 = mask & 2, bx = mask & 4, by = mask & 8, bz = mask & 16;
     const bool expected = b0 ? (b1 ? by : bz) : (b1 ? by : bx);
-    auto       values   = f.inputs(mask, 0, 0);
+    auto values = f.inputs(mask, 0, 0);
     EXPECT_EQ(mux_eval(f.output(), values), expected ? 1 : 0) << mask;
   }
 }
@@ -483,7 +476,7 @@ TEST_P(Aeg_parity, CpropMuxSharing_ZeroOneSelectionsStayMuxes) {
 TEST_P(Aeg_parity, CpropMuxSharing_TwoGroupSelectTreePreservesWideSignedControlsAndBooleanData) {
   for (bool boolean_data : {false, true}) {
     Mux_graph f("two_group_" + std::to_string(boolean_data), 3, 8, true, true);
-    auto      a = f.a, b = f.b;
+    auto a = f.a, b = f.b;
     if (boolean_data) {
       a = gu::create_get_mask(*f.graph, a, 0, 1).create_driver_pin(0);
       b = gu::create_get_mask(*f.graph, b, 0, 1).create_driver_pin(0);
@@ -493,11 +486,11 @@ TEST_P(Aeg_parity, CpropMuxSharing_TwoGroupSelectTreePreservesWideSignedControls
     for (int s : {-2, 0, 1, 4}) {
       for (int c : {-2, 0, 1, 4}) {
         for (int d : {-2, 0, 1, 4}) {
-          auto values                                   = f.inputs(0, -7, 26);
+          auto values = f.inputs(0, -7, 26);
           values[f.controls[0].get_class_index().value] = s;
           values[f.controls[1].get_class_index().value] = c;
           values[f.controls[2].get_class_index().value] = d;
-          const auto expected                           = (s ? d : c) ? 26 : -7;
+          const auto expected = (s ? d : c) ? 26 : -7;
           EXPECT_EQ(mux_eval(f.output(), values), boolean_data ? expected & 1 : expected);
         }
       }
@@ -509,7 +502,7 @@ TEST_P(Aeg_parity, CpropMuxSharing_TwoGroupHotmuxPreservesDefaultAndUnprovenObli
   for (bool exclusive : {false, true}) {
     for (bool default_is_b : {false, true}) {
       Mux_graph f("two_group_hot_" + std::to_string(exclusive) + std::to_string(default_is_b), 3);
-      auto      root = f.node(Ntype_op::Hotmux);
+      auto root = f.node(Ntype_op::Hotmux);
       root.create_sink_pin(0).connect_driver(exclusive ? f.eq(f.controls[0], 0) : f.controls[0]);
       root.create_sink_pin(1).connect_driver(f.mux(f.controls[1], f.a, f.b));
       root.create_sink_pin(2).connect_driver(exclusive ? f.eq(f.controls[0], 1) : f.controls[1]);
@@ -524,7 +517,7 @@ TEST_P(Aeg_parity, CpropMuxSharing_TwoGroupHotmuxPreservesDefaultAndUnprovenObli
       }
       for (unsigned mask = 0; mask < 8; ++mask) {
         for (int select : {0, 1, 2}) {
-          auto values                                   = f.inputs(mask, 37, 91);
+          auto values = f.inputs(mask, 37, 91);
           values[f.controls[0].get_class_index().value] = select;
           const bool choose_b = select == 0 ? bool(mask & 2) : select == 1 ? bool(mask & 4) : default_is_b;
           EXPECT_EQ(mux_eval(f.output(), values), choose_b ? 91 : 37);
@@ -537,15 +530,15 @@ TEST_P(Aeg_parity, CpropMuxSharing_TwoGroupHotmuxPreservesDefaultAndUnprovenObli
 // Indexed reads may resolve a shared writer, but must preserve both the
 // narrow observation and the complete word, including lane truncation.
 TEST_P(Aeg_parity, CpropMasks_StraddlingSlicePreservesSharedWord) {
-  auto& lib    = livehd::Hhds_graph_library::instance(lib_name("lgdb_cprop_gather_shared"));
-  auto  io     = lib.create_io("gather_shared");
+  auto& lib = livehd::Hhds_graph_library::instance(lib_name("lgdb_cprop_gather_shared"));
+  auto io = lib.create_io("gather_shared");
   io->add_input("d", 1);
   io->set_bits("d", 1);
   io->add_output("q", 2);
   io->set_bits("q", 2);
   io->add_output("w", 3);
   io->set_bits("w", 8);
-  auto g     = io->create_graph();
+  auto g = io->create_graph();
   auto value = gu::create_const(*g, *Dlop::create_integer(0));
   for (int i = 0; i < 8; ++i) {
     auto write = gu::create_typed_node(*g, Ntype_op::Set_mask);
@@ -578,16 +571,13 @@ TEST_P(Aeg_parity, CpropMasks_StraddlingSlicePreservesSharedWord) {
 // Each old version must retain its own overwritten value after later writes.
 TEST_P(Aeg_parity, CpropMasks_SharedOverwriteVersionsPreserveSignedSlices) {
   Mux_graph f("shared_overwrites", 0, 8, true);
-  auto      write = [&](Test_pin base, Test_pin value) {
-    return gu::create_set_mask(*f.graph,
-                               base,
-                               value,
-                               livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(6))).first,
+  auto write = [&](Test_pin base, Test_pin value) {
+    return gu::create_set_mask(*f.graph, base, value, livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(6))).first,
                                livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(6))).second)
         .create_driver_pin(0);
   };
   auto first = write(f.a, f.b);
-  auto last  = write(first, f.constant(1));
+  auto last = write(first, f.constant(1));
   first.connect_sink(f.graph->get_output_pin("observe"));
   last.connect_sink(f.graph->get_output_pin("out"));
   run(f.graph);
@@ -604,10 +594,10 @@ TEST_P(Aeg_parity, CpropMasks_SharedOverwriteVersionsPreserveSignedSlices) {
 // longer the expression entered into CSE at its earlier forward visit.
 TEST_P(Aeg_parity, CpropBool_SpecializedProducerInvalidatesItsCseEntry) {
   Mux_graph f("specialized_cse", 2, 1);
-  auto      x     = f.not_zero(f.controls[0]);
-  auto      nx    = f.eq(f.controls[0], 0);
-  auto      y     = f.not_zero(f.controls[1]);
-  auto      first = f.logic(Ntype_op::And, {nx, y});
+  auto x = f.not_zero(f.controls[0]);
+  auto nx = f.eq(f.controls[0], 0);
+  auto y = f.not_zero(f.controls[1]);
+  auto first = f.logic(Ntype_op::And, {nx, y});
   f.logic(Ntype_op::Or, {x, first}).connect_sink(f.graph->get_output_pin("out"));
   f.logic(Ntype_op::And, {nx, y}).connect_sink(f.graph->get_output_pin("observe"));
   optimize_state(f.graph);
@@ -622,7 +612,7 @@ TEST_P(Aeg_parity, CpropBool_XorInversionRequiresStructuralBooleanValue) {
   for (bool boolean : {false, true}) {
     for (bool bitwise_not : {false, true}) {
       Mux_graph f("inversion_domain_" + std::to_string(boolean) + std::to_string(bitwise_not), 1, 8, true, true);
-      auto      source = f.controls[0];
+      auto source = f.controls[0];
       if (boolean) {
         source = gu::create_get_mask(*f.graph, source, 0, 1).create_driver_pin(0);
       } else {
@@ -636,10 +626,10 @@ TEST_P(Aeg_parity, CpropBool_XorInversionRequiresStructuralBooleanValue) {
       f.mux(inversion.create_driver_pin(0), f.a, f.b).connect_sink(f.graph->get_output_pin("out"));
       run(f.graph);
       for (int64_t input : {-2, -1, 0, 1, 2, 127, 128}) {
-        auto values                                   = f.inputs(0, -7, 26);
+        auto values = f.inputs(0, -7, 26);
         values[f.controls[0].get_class_index().value] = input;
-        const auto value                              = boolean ? input & 1 : input;
-        const auto select                             = bitwise_not ? ~value : value ^ 1;
+        const auto value = boolean ? input & 1 : input;
+        const auto select = bitwise_not ? ~value : value ^ 1;
         EXPECT_EQ(mux_eval(f.output(), values), select ? 26 : -7);
       }
     }
@@ -647,18 +637,15 @@ TEST_P(Aeg_parity, CpropBool_XorInversionRequiresStructuralBooleanValue) {
 }
 
 TEST_P(Aeg_parity, CpropOpSharing_PositionalAndBankedOperatorsPreserveValues) {
-  for (auto op :
-       {Ntype_op::Sum,  Ntype_op::Mult, Ntype_op::And,      Ntype_op::Or,       Ntype_op::Xor,      Ntype_op::EQ,    Ntype_op::LT,
-        Ntype_op::GT,   Ntype_op::Ror,  Ntype_op::Not,      Ntype_op::SHL,      Ntype_op::SRA,      Ntype_op::Div,   Ntype_op::Rem,
-        Ntype_op::Sext, Ntype_op::Rxor, Ntype_op::Popcount, Ntype_op::Get_mask, Ntype_op::Set_mask, Ntype_op::Concat}) {
+  for (auto op : {Ntype_op::Sum,  Ntype_op::Mult, Ntype_op::And,      Ntype_op::Or,       Ntype_op::Xor,      Ntype_op::EQ,    Ntype_op::LT,
+                  Ntype_op::GT,   Ntype_op::Ror,  Ntype_op::Not,      Ntype_op::SHL,      Ntype_op::SRA,      Ntype_op::Div,   Ntype_op::Rem,
+                  Ntype_op::Sext, Ntype_op::Rxor, Ntype_op::Popcount, Ntype_op::Get_mask, Ntype_op::Set_mask, Ntype_op::Concat}) {
     SCOPED_TRACE(std::string{Ntype::get_name(op)});
-    Mux_graph  f("opshare_" + std::string{Ntype::get_name(op)}, 2, 8, false, true);
+    Mux_graph f("opshare_" + std::string{Ntype::get_name(op)}, 2, 8, false, true);
     const auto expr = [&](Test_pin value) {
       auto n = f.node(op);
       if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
-        gu::connect_mask_operands(n,
-                                  value,
-                                  livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).first,
+        gu::connect_mask_operands(n, value, livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).first,
                                   livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).second,
                                   op == Ntype_op::Set_mask ? f.controls[1] : Test_pin{});
       } else if (op == Ntype_op::Concat) {
@@ -705,7 +692,7 @@ TEST_P(Aeg_parity, CpropOpSharing_ConstantShiftAmountsAreNotShared) {
   for (auto op : {Ntype_op::SHL, Ntype_op::SRA}) {
     for (const bool variable : {false, true}) {
       SCOPED_TRACE(std::string{Ntype::get_name(op)} + (variable ? " variable" : " constant"));
-      Mux_graph  f(std::string{"opshare_amount_"} + std::string{Ntype::get_name(op)} + (variable ? "_v" : "_c"), 3, 8, false, true);
+      Mux_graph f(std::string{"opshare_amount_"} + std::string{Ntype::get_name(op)} + (variable ? "_v" : "_c"), 3, 8, false, true);
       const auto expr = [&](Test_pin value, int amount) {
         auto n = f.node(op);
         gu::setup_sink_pid(n, 0).connect_driver(value);
@@ -728,7 +715,7 @@ TEST_P(Aeg_parity, CpropOpSharing_ConstantShiftAmountsAreNotShared) {
 }
 
 TEST_P(Aeg_parity, CpropOpSharing_MultisetsRetainDuplicatesAndBothBanks) {
-  Mux_graph  f("opshare_banks", 2);
+  Mux_graph f("opshare_banks", 2);
   const auto expr = [&](bool second) {
     auto n = f.node(Ntype_op::Sum);
     for (auto p : {second ? f.b : f.a, second ? f.b : f.a, f.controls[1]}) {
@@ -770,8 +757,8 @@ TEST_P(Aeg_parity, CpropOpSharing_ConcatDoesNotCreateOverwideMixedSignLanes) {
 
 TEST_P(Aeg_parity, CpropOpSharing_IndexedSelectionPreservesAllInRangeOperandSlots) {
   Mux_graph f("opshare_index", 1, 8, false, true);
-  auto      mux           = f.node(Ntype_op::Mux);
-  auto      selected_bits = gu::create_get_mask(*f.graph, f.controls[0], 0, 2);
+  auto mux = f.node(Ntype_op::Mux);
+  auto selected_bits = gu::create_get_mask(*f.graph, f.controls[0], 0, 2);
   mux.create_sink_pin(0).connect_driver(selected_bits.create_driver_pin(0));
   for (int i = 0; i < 4; ++i) {
     auto n = f.node(Ntype_op::Sum);
@@ -782,7 +769,7 @@ TEST_P(Aeg_parity, CpropOpSharing_IndexedSelectionPreservesAllInRangeOperandSlot
   mux.create_driver_pin(0).connect_sink(f.graph->get_output_pin("out"));
   run(f.graph);
   for (int select : {-1, 0, 1, 2, 3, 4, 128}) {
-    auto values                                   = f.inputs(0, 7, 0);
+    auto values = f.inputs(0, 7, 0);
     values[f.controls[0].get_class_index().value] = select;
     EXPECT_EQ(mux_eval(f.output(), values), 17 + (select & 3));
   }
@@ -799,7 +786,11 @@ TEST_P(Aeg_parity, CpropMux_GuardedAccumulationBecomesOneOperator) {
       build_guard_chain(f, op, update_true);
       std::vector<int64_t> expected;
       for (uint64_t mask = 0; mask < 16; ++mask) {
-        for (const auto& [av, bv] : {std::pair{0x5a, 0x21}, std::pair{0xff, 0x0f}, std::pair{0x00, 0x7f}}) {
+        for (const auto& [av, bv] : {
+                 std::pair{0x5a, 0x21},
+                 std::pair{0xff, 0x0f},
+                 std::pair{0x00, 0x7f}
+        }) {
           auto values = f.inputs(mask, av, bv);
           expected.push_back(mux_eval(f.output(), values));
         }
@@ -807,7 +798,11 @@ TEST_P(Aeg_parity, CpropMux_GuardedAccumulationBecomesOneOperator) {
       optimize_lanes(f.graph, Cprop::whole_graph());
       size_t i = 0;
       for (uint64_t mask = 0; mask < 16; ++mask) {
-        for (const auto& [av, bv] : {std::pair{0x5a, 0x21}, std::pair{0xff, 0x0f}, std::pair{0x00, 0x7f}}) {
+        for (const auto& [av, bv] : {
+                 std::pair{0x5a, 0x21},
+                 std::pair{0xff, 0x0f},
+                 std::pair{0x00, 0x7f}
+        }) {
           auto values = f.inputs(mask, av, bv);
           EXPECT_EQ(mux_eval(f.output(), values), expected[i++]) << mask;
         }
@@ -840,11 +835,11 @@ TEST_P(Aeg_parity, CpropMux_GuardedAccumulationOnlyInsideTheGuardScope) {
     }
     {
       Mux_graph f(std::string{"guard_partial_"} + std::string{Ntype::get_name(op)}, 4, 8);
-      auto      chain = build_guard_chain(f, op, true);
+      auto chain = build_guard_chain(f, op, true);
       // Admit the last link only: its Mux and its update cell. A link whose
       // update cell is outside the scope stays a Mux even if its Mux is in.
       absl::flat_hash_set<hhds::Node_class> admitted{chain.muxes[3], chain.updates[3], chain.muxes[1]};
-      std::vector<int64_t>                  expected;
+      std::vector<int64_t> expected;
       for (uint64_t mask = 0; mask < 16; ++mask) {
         auto values = f.inputs(mask, 0x5a, 0x21);
         expected.push_back(mux_eval(f.output(), values));
@@ -869,7 +864,7 @@ TEST_P(Aeg_parity, CpropMux_GuardedAccumulationOnlyInsideTheGuardScope) {
 // value cell must end stamped, and both outputs keep their values.
 TEST_P(Aeg_parity, CpropMux_GuardedAccumulationNeverLeavesAnUnstampedCell) {
   Mux_graph f("guard_const_term", 1, 4);
-  auto      upd = f.node(Ntype_op::Xor);
+  auto upd = f.node(Ntype_op::Xor);
   gu::setup_sink_pid(upd, 0).connect_driver(f.a);
   gu::setup_sink_pid(upd, 0).connect_driver(f.constant(9));
   f.mux(f.controls[0], upd.create_driver_pin(0), f.a).connect_sink(f.graph->get_output_pin("out"));
@@ -895,9 +890,6 @@ TEST_P(Aeg_parity, CpropMux_GuardedAccumulationNeverLeavesAnUnstampedCell) {
   }
 }
 
-INSTANTIATE_TEST_SUITE_P(Engines,
-                         Aeg_parity,
-                         testing::Values(Engine::aegraph),
-                         [](const testing::TestParamInfo<Engine>&) { return std::string{"aegraph"}; });
+INSTANTIATE_TEST_SUITE_P(Engines, Aeg_parity, testing::Values(Engine::aegraph), [](const testing::TestParamInfo<Engine>&) { return std::string{"aegraph"}; });
 
 }  // namespace

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "bitwidth.hpp"
 
@@ -23,7 +23,7 @@ namespace {
 // leave Sext's data input absent and inflate a five-bit mux to 32769 bits.
 TEST(BitwidthInfer, EmptyZeroValuedOperatorsKeepTheirConsumersConnected) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_empty_zero_operators");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_empty_zero_operators");
   for (const auto op : {Ntype_op::Or, Ntype_op::Sum, Ntype_op::Xor}) {
     auto io = lib.create_io("empty_" + std::string(Ntype::get_name(op)));
     io->add_input("sel", 1);
@@ -70,7 +70,7 @@ TEST(BitwidthInfer, EmptyZeroValuedOperatorsKeepTheirConsumersConnected) {
     for (const auto sink : result.get_master_node().inp_sorted_pins()) {
       if (sink.get_port_id() == 2) {
         const auto driver = sink.get_driver_pin();
-        zero_arm          = driver.is_const() && gu::const_of(driver).is_known_zero();
+        zero_arm = driver.is_const() && gu::const_of(driver).is_known_zero();
       }
     }
     EXPECT_TRUE(zero_arm);
@@ -79,14 +79,14 @@ TEST(BitwidthInfer, EmptyZeroValuedOperatorsKeepTheirConsumersConnected) {
 
 TEST(BitwidthInfer, UnsizedShiftRecoversFromSignedCountRange) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_signed_count");
-  auto  io     = lib.create_io("signed_count");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_signed_count");
+  auto io = lib.create_io("signed_count");
   io->add_input("count", 1);
   io->set_bits("count", 4);
   io->set_unsign("count", false);
   io->add_output("out", 2);
   io->set_bits("out", 8);
-  auto g     = io->create_graph();
+  auto g = io->create_graph();
   auto shift = gu::create_typed_node(*g, Ntype_op::SHL);
   gu::setup_sink_by_name(shift, "a").connect_driver(gu::create_const(*g, *Dlop::create_integer(1)));
   gu::setup_sink_by_name(shift, "b").connect_driver(g->get_input_pin("count"));
@@ -103,8 +103,8 @@ TEST(BitwidthInfer, UnsizedShiftRecoversFromSignedCountRange) {
 // when 2 + 2 becomes an already-connected 4 (or 2 * 2 becomes 4).
 TEST(BitwidthInfer, FoldedConstantsPreserveOperandMultiplicity) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_BitwidthInfer_multiplicity");
-  int   index  = 0;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_BitwidthInfer_multiplicity");
+  int index = 0;
   for (const auto& [op, pid, expected] : {
            std::tuple{ Ntype_op::Xor, 0,  0},
            std::tuple{ Ntype_op::Sum, 0,  8},
@@ -115,7 +115,7 @@ TEST(BitwidthInfer, FoldedConstantsPreserveOperandMultiplicity) {
   }) {
     auto io = lib.create_io("multiplicity_" + std::to_string(index++));
     io->add_output("out", 1);
-    auto g        = io->create_graph();
+    auto g = io->create_graph();
     auto constant = [&](int value) { return gu::create_const(*g, *Dlop::create_integer(value)); };
     auto producer = gu::create_typed_node(*g, Ntype_op::SHL);
     constant(1).connect_sink(livehd::graph_util::setup_sink_pid(producer, 0));
@@ -138,7 +138,7 @@ TEST(BitwidthInfer, FoldedConstantsPreserveOperandMultiplicity) {
     // One driver per sink pin: a graph output is driven by exactly one pin.
     auto out_drv = g->get_output_pin("out").get_driver_pin();
     ASSERT_FALSE(out_drv.is_invalid());
-    auto    output = out_drv;
+    auto output = out_drv;
     int64_t actual = 0;
     if (output.is_const()) {
       actual = gu::const_of(output).to_just_i64();
@@ -146,10 +146,10 @@ TEST(BitwidthInfer, FoldedConstantsPreserveOperandMultiplicity) {
       // Bitwidth need not fold the consumer (e.g. XOR uses a conservative
       // interval). Evaluate its remaining constant operands independently.
       ASSERT_TRUE(producer.is_invalid());
-      int64_t    lhs           = op == Ntype_op::Mult ? 1 : 0;
-      int64_t    rhs           = 0;
+      int64_t lhs = op == Ntype_op::Mult ? 1 : 0;
+      int64_t rhs = 0;
       const auto consumer_node = output.get_master_node();
-      const auto consumer_op   = gu::type_op_of(consumer_node);
+      const auto consumer_op = gu::type_op_of(consumer_node);
       for (const auto& in_pin : consumer_node.inp_sorted_pins()) {
         const auto in_drv = in_pin.get_driver_pin();
         ASSERT_TRUE(in_drv.is_const());
@@ -207,7 +207,7 @@ TEST(BitwidthRange, UnsignedUnknownKeepsPayloadWidthWhenMerged) {
            std::pair{      "0ub?", 1},
            std::pair{"0ub???????", 7}
   }) {
-    const auto     unknown = Dlop::from_pyrope(literal);
+    const auto unknown = Dlop::from_pyrope(literal);
     Bitwidth_range range(*unknown);
     EXPECT_EQ(range.get_ubits(), payload_bits);
 
@@ -246,7 +246,7 @@ TEST(BitwidthRange, WideBoundsRemainStableWhenMerged) {
 // report_unbounded() must surface a `bitwidth-unbounded` warning.
 TEST(BitwidthUnbounded, WarnsOnUnboundedDriverPin) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_unbounded");
+  auto gio = lib.create_io("bw_unbounded");
   gio->add_input("a", 1);  // no set_bits -> declared width stays 0
   gio->add_input("b", 2);
   gio->add_output("o", 3);
@@ -272,7 +272,7 @@ TEST(BitwidthUnbounded, WarnsOnUnboundedDriverPin) {
 // A fully-typed design must NOT produce a bitwidth-unbounded warning.
 TEST(BitwidthUnbounded, NoWarnWhenAllBounded) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_bounded");
+  auto gio = lib.create_io("bw_bounded");
   gio->add_input("a", 1);
   gio->set_bits("a", 8);
   gio->add_input("b", 2);
@@ -303,14 +303,14 @@ TEST(BitwidthUnbounded, NoWarnWhenAllBounded) {
 // after inference has finished. The replacement must carry its own bound.
 TEST(BitwidthUnbounded, BroadcastRewritePublishesItsWidth) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_broadcast");
-  auto  io     = lib.create_io("broadcast");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_broadcast");
+  auto io = lib.create_io("broadcast");
   io->add_input("a", 1);
   io->set_bits("a", 8);
   io->set_unsign("a", true);
   io->add_output("o", 2);
   io->set_bits("o", 12);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto bit = gu::create_typed_node(*g, Ntype_op::Get_mask);
   gu::connect_mask_operands(bit, g->get_input_pin("a"), 0, 1);
   auto broadcast = gu::create_typed_node(*g, Ntype_op::Or);
@@ -343,8 +343,8 @@ TEST(BitwidthUnbounded, BroadcastRewritePublishesItsWidth) {
 
 TEST(BitwidthInfer, SignedProductKeepsCrossZeroRange) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio    = lib.create_io("bw_signed_product");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
+  auto gio = lib.create_io("bw_signed_product");
   gio->add_input("a", 1);
   gio->add_input("b", 2);
   for (auto name : {"a", "b"}) {
@@ -352,7 +352,7 @@ TEST(BitwidthInfer, SignedProductKeepsCrossZeroRange) {
     gio->set_unsign(name, false);
   }
   gio->add_output("o", 3);
-  auto g       = gio->create_graph();
+  auto g = gio->create_graph();
   auto product = gu::create_typed_node(*g, Ntype_op::Mult);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(product, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(product, 0));
@@ -366,8 +366,8 @@ TEST(BitwidthInfer, SignedProductKeepsCrossZeroRange) {
 // still seeds the instance output: `~pcie_us.x` reached pass.formal unsized on litepci.
 TEST(BitwidthInfer, BlackboxInstanceOutputSeedsItsReaders) {
   namespace gu = livehd::graph_util;
-  auto& lib   = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  stub  = lib.create_io("bw_blackbox_stub");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
+  auto stub = lib.create_io("bw_blackbox_stub");
   stub->add_input("i", 1);
   stub->set_bits("i", 1);
   stub->add_output("x", 2);
@@ -377,7 +377,7 @@ TEST(BitwidthInfer, BlackboxInstanceOutputSeedsItsReaders) {
   gio->add_input("a", 1);
   gio->set_bits("a", 1);
   gio->add_output("o", 2);
-  auto g    = gio->create_graph();
+  auto g = gio->create_graph();
   auto inst = gu::create_typed_node(*g, Ntype_op::Sub);
   inst.set_subnode(stub);
   ASSERT_EQ(inst.get_subnode_graph(), nullptr);
@@ -391,14 +391,14 @@ TEST(BitwidthInfer, BlackboxInstanceOutputSeedsItsReaders) {
 
 TEST(BitwidthInfer, MaskDoesNotFoldNonmonotoneInterval) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio    = lib.create_io("bw_nonmonotone_mask");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
+  auto gio = lib.create_io("bw_nonmonotone_mask");
   gio->add_input("a", 1);
   gio->set_bits("a", 1);
   gio->set_unsign("a", true);
   gio->add_output("o", 2);
   gio->set_bits("o", 1);
-  auto g   = gio->create_graph();
+  auto g = gio->create_graph();
   auto sum = gu::create_typed_node(*g, Ntype_op::Sum);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(sum, 0));
   auto one = gu::create_const(*g, *Dlop::create_integer(1));
@@ -419,7 +419,7 @@ TEST(BitwidthInfer, MaskDoesNotFoldNonmonotoneInterval) {
 namespace {
 std::shared_ptr<hhds::Graph> mem_graph_with_address(std::string_view name, uint32_t addr_bits, int64_t size) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io(name);
+  auto gio = lib.create_io(name);
   gio->add_input("addr", 1);
   gio->set_bits("addr", addr_bits);
   gio->set_unsign("addr", true);
@@ -472,7 +472,7 @@ TEST(BitwidthMemory, AddressThatFitsTheSizeIsAccepted) {
 // materialized Q width instead of silently widening the register.
 TEST(BitwidthState, PrestampedFlopKeepsDeclaredWidth) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_flop_declared_width");
+  auto gio = lib.create_io("bw_flop_declared_width");
   gio->add_input("d", 1);
   gio->set_bits("d", 4);
   gio->set_unsign("d", true);
@@ -494,7 +494,7 @@ TEST(BitwidthState, PrestampedFlopKeepsDeclaredWidth) {
 // Preserve the existing inference path for genuinely unsized state.
 TEST(BitwidthState, UnsizedFlopInfersFromDin) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_flop_inferred_width");
+  auto gio = lib.create_io("bw_flop_inferred_width");
   gio->add_input("d", 1);
   gio->set_bits("d", 4);
   gio->set_unsign("d", true);
@@ -512,12 +512,12 @@ TEST(BitwidthState, UnsizedFlopInfersFromDin) {
 
 struct Output_shift {
   std::shared_ptr<hhds::Graph> graph;
-  hhds::Node_class             shift;
+  hhds::Node_class shift;
 };
 
 Output_shift output_shift(const char* name, int output_bits, bool data_unsigned = true, int data_bits = 1024) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io(name);
+  auto gio = lib.create_io(name);
   gio->add_input("data", 1);
   gio->set_bits("data", data_bits);
   gio->set_unsign("data", data_unsigned);
@@ -527,7 +527,7 @@ Output_shift output_shift(const char* name, int output_bits, bool data_unsigned 
   gio->add_output("o", 3);
   gio->set_bits("o", output_bits);
   gio->set_unsign("o", true);
-  auto g   = gio->create_graph();
+  auto g = gio->create_graph();
   auto sra = livehd::graph_util::create_typed_node(*g, Ntype_op::SRA);
   g->get_input_pin("data").connect_sink(livehd::graph_util::setup_sink_by_name(sra, "a"));
   g->get_input_pin("sel").connect_sink(livehd::graph_util::setup_sink_by_name(sra, "b"));
@@ -537,7 +537,7 @@ Output_shift output_shift(const char* name, int output_bits, bool data_unsigned 
 
 TEST(BitwidthOutputs, NarrowUnsignedShiftAndKeepFullInput) {
   auto [g, sra] = output_shift("bw_output_shift_unsigned", 64);
-  auto result   = sra.create_driver_pin(0);
+  auto result = sra.create_driver_pin(0);
   // Start with a stale signed hint to ensure width and sign are set together.
   livehd::graph_util::set_sbits(result, 1024);
   Bitwidth bw(10);
@@ -553,7 +553,7 @@ TEST(BitwidthOutputs, NarrowUnsignedShiftAndKeepFullInput) {
 
 TEST(BitwidthOutputs, NarrowSignedShiftWithoutChangingItsSign) {
   auto [g, sra] = output_shift("bw_output_shift_signed", 4, false, 16);
-  auto result   = sra.create_driver_pin(0);
+  auto result = sra.create_driver_pin(0);
   livehd::graph_util::set_ubits(result, 16);
   Bitwidth bw(10);
   bw.do_trans(g);
@@ -580,7 +580,7 @@ TEST(BitwidthOutputs, InternalConsumerKeepsHighBits) {
   auto [g, sra] = output_shift("bw_output_internal_consumer", 8, true, 32);
   g->get_io()->add_output("high", 4);
   g->get_io()->set_bits("high", 8);
-  auto high   = livehd::graph_util::create_typed_node(*g, Ntype_op::SRA);
+  auto high = livehd::graph_util::create_typed_node(*g, Ntype_op::SRA);
   auto result = sra.create_driver_pin(0);
   result.connect_sink(livehd::graph_util::setup_sink_by_name(high, "a"));
   livehd::graph_util::create_const(*g, *Dlop::create_integer(24)).connect_sink(livehd::graph_util::setup_sink_by_name(high, "b"));
@@ -661,7 +661,7 @@ TEST(BitwidthInfer, SextReinterpretsUnsignedMask) {
 
 [[nodiscard]] static std::shared_ptr<hhds::Graph> bounded_inputs(const char* name, int abits, int bbits) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io(name);
+  auto gio = lib.create_io(name);
   gio->add_input("a", 1);
   gio->set_bits("a", abits);
   gio->add_input("b", 2);
@@ -687,7 +687,7 @@ TEST(BitwidthInfer, SextReinterpretsUnsignedMask) {
 // Mult of u8 * u4: multiplication widens, so the inferred product width must
 // exceed the wider 8-bit operand and stay bounded by the 8+4 magnitude sum.
 TEST(BitwidthInfer, MultProductWidth) {
-  auto g  = bounded_inputs("bw_mult", 8, 4);
+  auto g = bounded_inputs("bw_mult", 8, 4);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::Mult);  // no bits
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(op, 1));
@@ -709,7 +709,7 @@ TEST(BitwidthInfer, MultProductWidth) {
 // hit it before because every front end stamps a width on its Sum nodes, which
 // takes bw_pass's "pin already has bits" early-exit.
 TEST(BitwidthInfer, SumSubtractSurvivesAndKeepsWidth) {
-  auto g  = bounded_inputs("bw_sum", 8, 8);
+  auto g = bounded_inputs("bw_sum", 8, 8);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::Sum);  // no bits
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(op, 1));
@@ -723,7 +723,7 @@ TEST(BitwidthInfer, SumSubtractSurvivesAndKeepsWidth) {
 // Addition widens too: `as` is a multi-driver sink, so both operands land on
 // pid 0 and a+b over [-128..127] spans [-256..254] -- 9 signed bits.
 TEST(BitwidthInfer, SumAddWidens) {
-  auto g  = bounded_inputs("bw_sum_add", 8, 8);
+  auto g = bounded_inputs("bw_sum_add", 8, 8);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::Sum);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
@@ -740,7 +740,7 @@ TEST(BitwidthInfer, SumAddWidens) {
 // before that seed existed process_sum and friends bailed and `x + 1` was
 // uninferable even with x fully bounded.
 TEST(BitwidthInfer, SumWithConstantOperand) {
-  auto g  = bounded_inputs("bw_sum_const", 8, 8);
+  auto g = bounded_inputs("bw_sum_const", 8, 8);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::Sum);  // no bits
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   livehd::graph_util::create_const(*g, *Dlop::create_integer(1)).connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
@@ -753,7 +753,7 @@ TEST(BitwidthInfer, SumWithConstantOperand) {
 
 // Same for Mult, which takes the other constant-blind path.
 TEST(BitwidthInfer, MultWithConstantOperand) {
-  auto g  = bounded_inputs("bw_mult_const", 8, 8);
+  auto g = bounded_inputs("bw_mult_const", 8, 8);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::Mult);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   livehd::graph_util::create_const(*g, *Dlop::create_integer(2)).connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
@@ -765,7 +765,7 @@ TEST(BitwidthInfer, MultWithConstantOperand) {
 // ...and for Mux, whose data arms take the same lookup.
 TEST(BitwidthInfer, MuxWithConstantArm) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_mux_const");
+  auto gio = lib.create_io("bw_mux_const");
   gio->add_input("sel", 1);
   gio->set_bits("sel", 1);
   gio->add_input("d0", 2);
@@ -788,7 +788,7 @@ TEST(BitwidthInfer, MuxWithConstantArm) {
 // replace that stale annotation with their exact [0..1] range.
 TEST(BitwidthInfer, PrestampedMuxIsReinferredFromDataArms) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_mux_prestamped");
+  auto gio = lib.create_io("bw_mux_prestamped");
   gio->add_input("sel", 1);
   gio->set_bits("sel", 1);
   gio->add_output("o", 2);
@@ -808,7 +808,7 @@ TEST(BitwidthInfer, PrestampedMuxIsReinferredFromDataArms) {
 // spans [0..7] and needs exactly 3 unsigned bits.
 TEST(BitwidthInfer, GetMaskKeepsEverySelectedBitOfSignedInput) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_getmask_signed");
+  auto gio = lib.create_io("bw_getmask_signed");
   gio->add_input("a", 1);
   gio->set_bits("a", 3);
   gio->set_unsign("a", false);  // signed: [-4..3]
@@ -828,7 +828,7 @@ TEST(BitwidthInfer, GetMaskKeepsEverySelectedBitOfSignedInput) {
 // identity and the result is still u3.
 TEST(BitwidthInfer, GetMaskOverUnsignedInputKeepsWidth) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_getmask_unsigned");
+  auto gio = lib.create_io("bw_getmask_unsigned");
   gio->add_input("a", 1);
   gio->set_bits("a", 3);
   gio->set_unsign("a", true);  // unsigned: [0..7]
@@ -853,7 +853,7 @@ TEST(BitwidthInfer, GetMaskOverUnsignedInputKeepsWidth) {
 // The mask yields [0..7], so the sum spans [1..8] and needs u4.
 TEST(BitwidthInfer, MaskedInputPlusOneKeepsCarry) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_mask_plus1");
+  auto gio = lib.create_io("bw_mask_plus1");
   gio->add_input("a", 1);
   gio->set_bits("a", 3);
   gio->set_unsign("a", false);  // signed: [-4..3]
@@ -881,7 +881,7 @@ TEST(BitwidthInfer, MaskedInputPlusOneKeepsCarry) {
 // surviving source either way.
 TEST(BitwidthInfer, MaskThenSextThenPlusOneKeepsCarry) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_mask_sext_plus1");
+  auto gio = lib.create_io("bw_mask_sext_plus1");
   gio->add_input("a", 1);
   gio->set_bits("a", 3);
   gio->set_unsign("a", false);  // signed: [-4..3]
@@ -910,7 +910,7 @@ TEST(BitwidthInfer, MaskThenSextThenPlusOneKeepsCarry) {
 // 255, even though both 128 and 255 have the same significant-bit width.
 TEST(BitwidthInfer, AllOnesMaskOverSignedPortKeepsFullRange) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_allones_mask");
+  auto gio = lib.create_io("bw_allones_mask");
   gio->add_input("x", 1);
   gio->set_bits("x", 8);
   gio->set_unsign("x", false);  // signed: [-128..127]
@@ -937,7 +937,7 @@ TEST(BitwidthInfer, AllOnesMaskOverSignedPortKeepsFullRange) {
 // `packed_assign`'s array select into a constant.
 TEST(BitwidthInfer, VariableSraKeepsRangeAndSurvives) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_sra_var");
+  auto gio = lib.create_io("bw_sra_var");
   gio->add_input("n", 1);
   gio->set_bits("n", 3);
   gio->set_unsign("n", true);  // [0..7]
@@ -953,14 +953,12 @@ TEST(BitwidthInfer, VariableSraKeepsRangeAndSurvives) {
   livehd::graph_util::create_const(*g, *Dlop::create_integer(1)).connect_sink(livehd::graph_util::setup_sink_pid(amt, 0));
 
   auto sra = livehd::graph_util::create_typed_node(*g, Ntype_op::SRA);
-  livehd::graph_util::setup_sink_by_name(sra, "a").connect_driver(
-      livehd::graph_util::create_const(*g, *Dlop::create_integer(9345)));
+  livehd::graph_util::setup_sink_by_name(sra, "a").connect_driver(livehd::graph_util::create_const(*g, *Dlop::create_integer(9345)));
   livehd::graph_util::setup_sink_by_name(sra, "b").connect_driver(amt.create_driver_pin(0));
   sra.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
 
   int32_t bits = run_and_read_driver(g, sra);
-  EXPECT_EQ(livehd::graph_util::type_op_of(sra), Ntype_op::SRA)
-      << "a variable-amount SRA spans a real range and must not be const-folded";
+  EXPECT_EQ(livehd::graph_util::type_op_of(sra), Ntype_op::SRA) << "a variable-amount SRA spans a real range and must not be const-folded";
   EXPECT_GT(bits, 0);
 }
 
@@ -977,7 +975,7 @@ TEST(BitwidthInfer, VariableSraKeepsRangeAndSurvives) {
 // documented ~x == -x-1 contract abc and the LEC encoder both rely on.
 TEST(BitwidthInfer, NotOfBooleanIsTwoBitSignedNeverZero) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_not_bool");
+  auto gio = lib.create_io("bw_not_bool");
   gio->add_input("a", 1);
   gio->set_bits("a", 8);
   gio->add_input("b", 2);
@@ -994,8 +992,7 @@ TEST(BitwidthInfer, NotOfBooleanIsTwoBitSignedNeverZero) {
   nt.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
 
   EXPECT_EQ(run_and_read_driver(g, nt), 2) << "~{0,1} spans {-2,-1}: 2 signed bits";
-  EXPECT_FALSE(livehd::graph_util::is_unsign(nt.create_driver_pin(0)))
-      << "Not of a boolean is always negative -- it is NOT a logical negation";
+  EXPECT_FALSE(livehd::graph_util::is_unsign(nt.create_driver_pin(0))) << "Not of a boolean is always negative -- it is NOT a logical negation";
 }
 
 // Or of two 1-bit SIGNED values. Each spans [-1..0] (get_sbits 1); the old
@@ -1003,7 +1000,7 @@ TEST(BitwidthInfer, NotOfBooleanIsTwoBitSignedNeverZero) {
 // a bounded width instead.
 TEST(BitwidthInfer, BitOrOfOneBitSignedValues) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_or_1bit_signed");
+  auto gio = lib.create_io("bw_or_1bit_signed");
   gio->add_input("a", 1);
   gio->set_bits("a", 1);
   gio->set_unsign("a", false);  // signed 1 bit: [-1..0]
@@ -1023,7 +1020,7 @@ TEST(BitwidthInfer, BitOrOfOneBitSignedValues) {
 
 // Bitwise XOR of u8 ^ u8: the result spans the wider operand's signed width.
 TEST(BitwidthInfer, BitXorWidth) {
-  auto g  = bounded_inputs("bw_xor", 8, 8);
+  auto g = bounded_inputs("bw_xor", 8, 8);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::Xor);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(op, 1));
@@ -1034,7 +1031,7 @@ TEST(BitwidthInfer, BitXorWidth) {
 
 // Bitwise AND of u8 & u4: process_bit_and infers a bounded driver width.
 TEST(BitwidthInfer, BitAndWidth) {
-  auto g  = bounded_inputs("bw_and", 8, 4);
+  auto g = bounded_inputs("bw_and", 8, 4);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::And);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(op, 1));
@@ -1048,15 +1045,14 @@ TEST(BitwidthInfer, BitAndWidth) {
 // booleans get shifted into position when a `match` is lowered to a one-hot
 // selector, and a negative boolean sign-extends over the bits above it.
 TEST(BitwidthInfer, ComparatorIsUnsignedBoolean) {
-  auto g  = bounded_inputs("bw_cmp", 8, 8);
+  auto g = bounded_inputs("bw_cmp", 8, 8);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::LT);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(op, 1));
   op.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
 
   EXPECT_EQ(run_and_read_driver(g, op), 1) << "a boolean is [0..1]: u1";
-  EXPECT_TRUE(livehd::graph_util::is_unsign(op.create_driver_pin(0)))
-      << "a comparator result is non-negative; a signed {-1,0} boolean breaks `cmp << k`";
+  EXPECT_TRUE(livehd::graph_util::is_unsign(op.create_driver_pin(0))) << "a comparator result is non-negative; a signed {-1,0} boolean breaks `cmp << k`";
 }
 
 // The failure shape that made this matter: a boolean shifted into a one-hot
@@ -1064,7 +1060,7 @@ TEST(BitwidthInfer, ComparatorIsUnsignedBoolean) {
 // signed {-1,0} one it spans [-4..0], whose sign extension sets every bit above
 // bit 2 and destroys the one-hotness of the selector it is OR-ed into.
 TEST(BitwidthInfer, ShiftedComparatorStaysNonNegative) {
-  auto g   = bounded_inputs("bw_cmp_shl", 8, 8);
+  auto g = bounded_inputs("bw_cmp_shl", 8, 8);
   auto cmp = livehd::graph_util::create_typed_node(*g, Ntype_op::LT);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(cmp, 0));
   g->get_input_pin("b").connect_sink(livehd::graph_util::setup_sink_pid(cmp, 1));
@@ -1082,8 +1078,8 @@ TEST(BitwidthInfer, ZeroLeftShiftCountPreservesData) {
   namespace gu = livehd::graph_util;
   for (const auto value : {0, 1, -5}) {
     const auto name = "bw_shl_zero_" + std::to_string(value);
-    auto       g    = bounded_inputs(name.c_str(), 8, 8);
-    auto       shl  = gu::create_typed_node(*g, Ntype_op::SHL);
+    auto g = bounded_inputs(name.c_str(), 8, 8);
+    auto shl = gu::create_typed_node(*g, Ntype_op::SHL);
     gu::setup_sink_by_name(shl, "a").connect_driver(gu::create_const(*g, *Dlop::create_integer(value)));
     gu::setup_sink_by_name(shl, "b").connect_driver(gu::create_const(*g, *Dlop::create_integer(0)));
     shl.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
@@ -1094,7 +1090,7 @@ TEST(BitwidthInfer, ZeroLeftShiftCountPreservesData) {
     ASSERT_TRUE(drivers.front().is_const());
     EXPECT_EQ(gu::const_of(drivers.front()).to_just_i64(), value);
   }
-  auto g   = bounded_inputs("bw_shl_zero_variable", 8, 8);
+  auto g = bounded_inputs("bw_shl_zero_variable", 8, 8);
   auto shl = gu::create_typed_node(*g, Ntype_op::SHL);
   gu::setup_sink_by_name(shl, "a").connect_driver(g->get_input_pin("a"));
   gu::setup_sink_by_name(shl, "b").connect_driver(gu::create_const(*g, *Dlop::create_integer(0)));
@@ -1107,7 +1103,7 @@ TEST(BitwidthInfer, ZeroLeftShiftCountPreservesData) {
 // the data arms' ranges. Two u8 data arms -> at least 8 bits.
 TEST(BitwidthInfer, MuxUnionsDataArms) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_mux");
+  auto gio = lib.create_io("bw_mux");
   gio->add_input("sel", 1);
   gio->set_bits("sel", 1);
   gio->add_input("d0", 2);
@@ -1142,7 +1138,7 @@ TEST(BitwidthInfer, MuxUnionsDataArms) {
 // driver's bits_of -- which is why the drivers here are deliberately NOT the
 // same width as each other.
 TEST(BitwidthInfer, ConcatWidthIsSumOfDeclaredLanes) {
-  auto g  = bounded_inputs("bw_concat", 3, 5);
+  auto g = bounded_inputs("bw_concat", 3, 5);
   auto op = livehd::graph_util::create_typed_node(*g, Ntype_op::Concat);          // no bits
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(op, 0));  // lane 0 value (MSB lane)
   livehd::graph_util::create_const(*g, *Dlop::create_integer(3)).connect_sink(livehd::graph_util::setup_sink_pid(op, 1));
@@ -1151,8 +1147,7 @@ TEST(BitwidthInfer, ConcatWidthIsSumOfDeclaredLanes) {
   op.create_driver_pin(0).connect_sink(g->get_output_pin("o"));
 
   EXPECT_EQ(run_and_read_driver(g, op), 8) << "a concat is exactly the sum of its declared lane widths";
-  EXPECT_TRUE(livehd::graph_util::is_unsign(op.create_driver_pin(0)))
-      << "every lane is masked into its own window, so a concat result is never negative";
+  EXPECT_TRUE(livehd::graph_util::is_unsign(op.create_driver_pin(0))) << "every lane is masked into its own window, so a concat result is never negative";
 }
 
 // A sparse pack may have a wide declared lane but a much tighter settled
@@ -1202,7 +1197,7 @@ TEST(BitwidthInfer, LeadingZeroConcatLanesPreserveValueBound) {
   namespace gu = livehd::graph_util;
   for (int zero_lanes : {1, 2}) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_leading_zero_concat_" + std::to_string(zero_lanes));
-    auto  io  = lib.create_io("leading_zero_concat");
+    auto io = lib.create_io("leading_zero_concat");
     io->add_input("high", 1);
     io->set_bits("high", 24);
     io->set_unsign("high", true);
@@ -1211,10 +1206,10 @@ TEST(BitwidthInfer, LeadingZeroConcatLanesPreserveValueBound) {
     io->set_unsign("low", true);
     io->add_output("out", 3);
     io->set_bits("out", 26);
-    auto       graph    = io->create_graph();
+    auto graph = io->create_graph();
     const auto constant = [&](int value) { return gu::create_const(*graph, *Dlop::create_integer(value)); };
-    auto       inner    = gu::create_typed_node(*graph, Ntype_op::Concat);
-    uint32_t   port     = 0;
+    auto inner = gu::create_typed_node(*graph, Ntype_op::Concat);
+    uint32_t port = 0;
     for (int i = 0; i < zero_lanes; ++i) {
       constant(0).connect_sink(inner.create_sink_pin(port++));
       constant(i + 1).connect_sink(inner.create_sink_pin(port++));
@@ -1248,7 +1243,7 @@ TEST(BitwidthInfer, ConcatNarrowsOnlyProvenTopPadding) {
   for (bool signed_high : {false, true}) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_concat_top_" + std::to_string(signed_high));
     SCOPED_TRACE(signed_high);
-    auto  io  = lib.create_io("top_padding");
+    auto io = lib.create_io("top_padding");
     io->add_input("high", 1);
     io->set_bits("high", 2);
     io->set_unsign("high", !signed_high);
@@ -1256,11 +1251,9 @@ TEST(BitwidthInfer, ConcatNarrowsOnlyProvenTopPadding) {
     io->set_bits("low", 3);
     io->set_unsign("low", true);
     io->add_output("out", 3);
-    auto       graph    = io->create_graph();
-    auto       concat   = gu::create_typed_node(*graph, Ntype_op::Concat);
-    const auto constant = [&](int port, int value) {
-      gu::create_const(*graph, *Dlop::create_integer(value)).connect_sink(concat.create_sink_pin(port));
-    };
+    auto graph = io->create_graph();
+    auto concat = gu::create_typed_node(*graph, Ntype_op::Concat);
+    const auto constant = [&](int port, int value) { gu::create_const(*graph, *Dlop::create_integer(value)).connect_sink(concat.create_sink_pin(port)); };
     graph->get_input_pin("high").connect_sink(concat.create_sink_pin(0));
     constant(1, 8);
     constant(2, 0);
@@ -1284,7 +1277,7 @@ TEST(BitwidthInfer, ConcatNarrowsOnlyProvenTopPadding) {
 }
 
 TEST(BitwidthInfer, OversizedConcatLaneReportsError) {
-  auto g      = bounded_inputs("bw_concat_invalid", 8, 1);
+  auto g = bounded_inputs("bw_concat_invalid", 8, 1);
   auto select = livehd::graph_util::create_typed_node(*g, Ntype_op::Get_mask);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_by_name(select, "a"));
   livehd::graph_util::connect_bit_range(select, 0, 4);
@@ -1300,8 +1293,8 @@ TEST(BitwidthInfer, OversizedConcatLaneReportsError) {
 // failing the Concat contract. A driver that was already too wide on entry still reports the error (test above).
 TEST(BitwidthInfer, StampedLaneDriverWiderByInferenceIsMasked) {
   namespace gu = livehd::graph_util;
-  auto g       = bounded_inputs("bw_concat_stamped_lane", 8, 8);
-  auto sum     = gu::create_typed_node(*g, Ntype_op::Sum);
+  auto g = bounded_inputs("bw_concat_stamped_lane", 8, 8);
+  auto sum = gu::create_typed_node(*g, Ntype_op::Sum);
   g->get_input_pin("a").connect_sink(gu::setup_sink_pid(sum, 0));
   g->get_input_pin("b").connect_sink(gu::setup_sink_pid(sum, 0));
   auto sum_out = sum.create_driver_pin(0);
@@ -1319,7 +1312,7 @@ TEST(BitwidthInfer, StampedLaneDriverWiderByInferenceIsMasked) {
 
 TEST(BitwidthMasks, DropsOnlyFiniteLowMaskIdentities) {
   namespace gu = livehd::graph_util;
-  int id       = 0;
+  int id = 0;
   for (auto op : {Ntype_op::Get_mask, Ntype_op::And}) {
     for (auto mask : {15, 31, 12, 5}) {
       for (bool signed_input : {false, true}) {
@@ -1327,10 +1320,10 @@ TEST(BitwidthMasks, DropsOnlyFiniteLowMaskIdentities) {
           continue;
         }  // sparse bitwise AND only
         auto name = "bw_mask_identity_" + std::to_string(id++);
-        auto g    = bounded_inputs(name.c_str(), 4, 1);
+        auto g = bounded_inputs(name.c_str(), 4, 1);
         g->get_io()->set_unsign("a", !signed_input);
-        auto node     = gu::create_typed_node(*g, op);
-        auto src      = g->get_input_pin("a");
+        auto node = gu::create_typed_node(*g, op);
+        auto src = g->get_input_pin("a");
         auto constant = gu::create_const(*g, *Dlop::create_integer(mask));
         if (op == Ntype_op::Get_mask) {
           src.connect_sink(gu::setup_sink_by_name(node, "a"));
@@ -1360,7 +1353,7 @@ TEST(BitwidthMasks, KeepsDeclaredWidthAndDuplicateConsumers) {
   for (bool duplicate : {false, true}) {
     auto g = bounded_inputs(duplicate ? "bw_mask_duplicate" : "bw_mask_declared", 4, 1);
     g->get_io()->set_unsign("a", true);
-    auto src  = g->get_input_pin("a");
+    auto src = g->get_input_pin("a");
     auto node = gu::create_typed_node(*g, Ntype_op::Get_mask);
     src.connect_sink(gu::setup_sink_by_name(node, "a"));
     livehd::graph_util::connect_bit_range(node, 0, 4);
@@ -1381,8 +1374,8 @@ TEST(BitwidthMasks, KeepsDeclaredWidthAndDuplicateConsumers) {
 
 TEST(BitwidthMasks, KeepsInstancePortWidth) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  child  = lib.create_io("bw_mask_child");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
+  auto child = lib.create_io("bw_mask_child");
   child->add_input("a", 1);
   child->set_bits("a", 8);
   child->add_output("o", 2);
@@ -1419,7 +1412,7 @@ TEST(BitwidthInfer, SignedDivisionRetainsMinimumOverMinusOne) {
     gio->add_output("o", 3);
     gio->set_bits("o", width + 1);
     gio->set_unsign("o", false);
-    auto g   = gio->create_graph();
+    auto g = gio->create_graph();
     auto div = create_typed_node(*g, Ntype_op::Div);
     g->get_input_pin("a").connect_sink(setup_sink_by_name(div, "a"));
     g->get_input_pin("b").connect_sink(setup_sink_by_name(div, "b"));
@@ -1433,13 +1426,13 @@ TEST(BitwidthInfer, SignedDivisionRetainsMinimumOverMinusOne) {
 TEST(BitwidthInfer, DivisionByLargeConstantNarrowsQuotient) {
   using namespace livehd::graph_util;
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio = lib.create_io("bw_div_narrow");
+  auto gio = lib.create_io("bw_div_narrow");
   gio->add_input("a", 1);
   gio->set_bits("a", 5);
   gio->set_unsign("a", true);
   gio->add_output("o", 2);
   gio->set_bits("o", 1);
-  auto g   = gio->create_graph();
+  auto g = gio->create_graph();
   auto div = create_typed_node(*g, Ntype_op::Div);
   g->get_input_pin("a").connect_sink(setup_sink_by_name(div, "a"));
   create_const(*g, *Dlop::create_integer(17)).connect_sink(setup_sink_by_name(div, "b"));
@@ -1451,8 +1444,8 @@ TEST(BitwidthInfer, DivisionByLargeConstantNarrowsQuotient) {
 
 TEST(BitwidthMemory, BackwardAddressSeedPreservesUnsignedConcat) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio    = lib.create_io("bw_memory_concat_address");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
+  auto gio = lib.create_io("bw_memory_concat_address");
   gio->add_input("a", 1);
   gio->set_bits("a", 2);
   gio->set_unsign("a", true);
@@ -1462,10 +1455,10 @@ TEST(BitwidthMemory, BackwardAddressSeedPreservesUnsignedConcat) {
   gio->add_output("q", 3);
   gio->set_bits("q", 1);
   gio->set_unsign("q", true);
-  auto g      = gio->create_graph();
+  auto g = gio->create_graph();
   // Memory is a traversal cut, so it can seed addr before its producer runs.
   auto memory = gu::create_typed_node(*g, Ntype_op::Memory);
-  auto addr   = gu::create_typed_node(*g, Ntype_op::Concat, 3);
+  auto addr = gu::create_typed_node(*g, Ntype_op::Concat, 3);
   gu::set_ubits(addr.create_driver_pin(0), 3);
   g->get_input_pin("a").connect_sink(livehd::graph_util::setup_sink_pid(addr, 0));
   gu::create_const(*g, *Dlop::create_integer(2)).connect_sink(livehd::graph_util::setup_sink_pid(addr, 1));
@@ -1483,8 +1476,8 @@ TEST(BitwidthMemory, BackwardAddressSeedPreservesUnsignedConcat) {
 
 TEST(BitwidthMemory, WriteDataDoesNotWidenSharedMaskedExpression) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  io     = lib.create_io("memory_masked_write_range");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
+  auto io = lib.create_io("memory_masked_write_range");
   io->add_input("data", 1);
   io->set_bits("data", 32);
   io->set_unsign("data", true);
@@ -1495,10 +1488,10 @@ TEST(BitwidthMemory, WriteDataDoesNotWidenSharedMaskedExpression) {
   io->set_bits("q", 16);
   io->add_output("read", 4);
   io->set_bits("read", 32);
-  auto g        = io->create_graph();
+  auto g = io->create_graph();
   auto constant = [&](int value) { return gu::create_const(*g, *Dlop::create_integer(value)); };
   // A memory is a traversal cut and sees its write-data expression first.
-  auto memory   = gu::create_typed_node(*g, Ntype_op::Memory);
+  auto memory = gu::create_typed_node(*g, Ntype_op::Memory);
   constant(32).connect_sink(gu::setup_sink_by_name(memory, "bits"));
   constant(16).connect_sink(gu::setup_sink_by_name(memory, "size"));
   constant(0).connect_sink(gu::setup_sink_by_name(memory, "addr"));
@@ -1530,15 +1523,15 @@ TEST(BitwidthMemory, WriteDataDoesNotWidenSharedMaskedExpression) {
 // c must stay the only '?' constant, and the narrowed And must read it.
 TEST(BitwidthRewrite, WindowOfUnknownLiteralKeepsTheLiteral) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_literal_window");
-  auto  io     = lib.create_io("literal_window");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_literal_window");
+  auto io = lib.create_io("literal_window");
   io->add_input("x", 1);
   io->set_bits("x", 8);
   io->add_output("lo", 2);
   io->set_bits("lo", 2);
   io->add_output("all", 3);
   io->set_bits("all", 4);
-  auto       g = io->create_graph();
+  auto g = io->create_graph();
   const auto c = gu::create_const(*g, *Dlop::from_pyrope("0ub????"));
   c.connect_sink(g->get_output_pin("all"));
   auto conj = gu::create_typed_node(*g, Ntype_op::And);
@@ -1549,7 +1542,7 @@ TEST(BitwidthRewrite, WindowOfUnknownLiteralKeepsTheLiteral) {
 
   EXPECT_TRUE(g->get_output_pin("all").get_driver_pin() == c);
   std::vector<hhds::Pin_class> unknowns;
-  bool                         c_is_read_by_logic = false;
+  bool c_is_read_by_logic = false;
   for (auto n : g->body().nodes()) {
     for (auto sink : n.inp_sorted_pins()) {
       const auto d = sink.get_driver_pin();
@@ -1594,8 +1587,8 @@ TEST(BitwidthRewrite, WindowOfUnknownLiteralKeepsTheLiteral) {
 // which truncates selector 2 to 0 (the disconnected arm).
 TEST(BitwidthInfer, GappedMuxSelectorSpansHighestArmPort) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
-  auto  gio    = lib.create_io("bw_gapped_mux_selector");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_bitwidth_test");
+  auto gio = lib.create_io("bw_gapped_mux_selector");
   gio->add_input("d1", 1);
   gio->set_bits("d1", 8);
   gio->add_input("d2", 2);
@@ -1604,7 +1597,7 @@ TEST(BitwidthInfer, GappedMuxSelectorSpansHighestArmPort) {
   auto g = gio->create_graph();
 
   auto flop = gu::create_typed_node(*g, Ntype_op::Flop);
-  auto q    = flop.create_driver_pin(0);
+  auto q = flop.create_driver_pin(0);
   q.connect_sink(gu::setup_sink_by_name(flop, "din"));
   auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
   q.connect_sink(gu::setup_sink_pid(mux, 0));

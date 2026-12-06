@@ -12,8 +12,8 @@
 namespace livehd::domplace {
 namespace {
 namespace gu = graph_util;
-using Kind   = usyn::Gate_formula::Kind;
-using Node   = usyn::Gate_formula::Node;
+using Kind = usyn::Gate_formula::Kind;
+using Node = usyn::Gate_formula::Node;
 
 usyn::Gate_formula formula(std::vector<Node> nodes) {
   usyn::Gate_formula f;
@@ -26,7 +26,7 @@ Node parallel(uint32_t left, uint32_t right) { return {Kind::parallel, left, rig
 
 Domino_master master(const usyn::Gate_formula& f, uint32_t inputs) {
   usyn::Budget work{100000};
-  auto         result = make_domino_master(f, inputs, work);
+  auto result = make_domino_master(f, inputs, work);
   EXPECT_TRUE(result);
   return *result;
 }
@@ -45,12 +45,12 @@ bool evaluate(const hhds::Pin_class& pin, const Domino_master& m, const usyn::Ph
     return false;
   }
   const auto node = pin.get_master_node();
-  const auto op   = gu::type_op_of(node);
+  const auto op = gu::type_op_of(node);
   EXPECT_TRUE(op == Ntype_op::And || op == Ntype_op::Or);
   bool value = op == Ntype_op::And;
   for (const auto& operand : gu::inp_sink_drivers(node)) {
     const auto v = evaluate(operand.driver, m, cell, x);
-    value        = op == Ntype_op::And ? value && v : value || v;
+    value = op == Ntype_op::And ? value && v : value || v;
   }
   return value;
 }
@@ -58,7 +58,7 @@ bool evaluate(const hhds::Pin_class& pin, const Domino_master& m, const usyn::Ph
 
 TEST(DominoCell, IdentityIsExactBooleanAndStable) {
   // (a & b) | c and (a | b) & c: three devices, stack 2, two branches each.
-  const auto first  = master(formula({lit(0), lit(1), series(0, 1), lit(2), parallel(2, 3)}), 3);
+  const auto first = master(formula({lit(0), lit(1), series(0, 1), lit(2), parallel(2, 3)}), 3);
   const auto second = master(formula({lit(0), lit(1), parallel(0, 1), lit(2), series(2, 3)}), 3);
   const auto m1 = first.formula.metrics(), m2 = second.formula.metrics();
   ASSERT_TRUE(m1 && m2);
@@ -81,17 +81,16 @@ TEST(DominoCell, IdentityIsExactBooleanAndStable) {
 
   // Both polarities of one input are two rails, positive first.
   const auto mux = master(formula({lit(0), lit(1), series(0, 1), lit(0, true), lit(2), series(3, 4), parallel(2, 5)}), 3);
-  EXPECT_EQ(mux.rails,
-            (std::vector<usyn::Gate_rail>{
-                {0, false},
-                {0,  true},
-                {1, false},
-                {2, false}
+  EXPECT_EQ(mux.rails, (std::vector<usyn::Gate_rail>{
+                           {0, false},
+                           {0,  true},
+                           {1, false},
+                           {2, false}
   }));
 
   usyn::Budget none{0};
   EXPECT_FALSE(make_domino_master(first.formula, 3, none));
-  auto inverted            = first.formula;
+  auto inverted = first.formula;
   inverted.output_inverted = true;
   usyn::Budget work{1000};
   EXPECT_THROW((void)make_domino_master(inverted, 3, work), std::invalid_argument);
@@ -100,14 +99,14 @@ TEST(DominoCell, IdentityIsExactBooleanAndStable) {
 }
 
 TEST(DominoCell, DeclarationPortsLoopBreakAndCollision) {
-  const auto m    = master(formula({lit(0), lit(1, true), series(0, 1), lit(2), parallel(2, 3)}), 3);
+  const auto m = master(formula({lit(0), lit(1, true), series(0, 1), lit(2), parallel(2, 3)}), 3);
   const auto cell = domino_interface(m, 0);
   EXPECT_EQ(cell.name, m.base + "_v0_t0");
   EXPECT_EQ(domino_interface(m, 2, 1).name, m.base + "_v2_t1");
   EXPECT_EQ(cell.rails, (std::vector<std::string>{"R0", "R1", "R2"}));
 
   hhds::GraphLibrary library;
-  const auto         decl = usyn::declare_physical_cell(library, cell);
+  const auto decl = usyn::declare_physical_cell(library, cell);
   ASSERT_TRUE(decl);
   EXPECT_FALSE(decl->has_graph());
   for (const auto& [name, id] : {
@@ -134,14 +133,14 @@ TEST(DominoCell, ModelsImplementTheMasterFunction) {
   // (a & !b) | (!a & c): a binate, so both of its rails are pins.
   const auto m = master(formula({lit(0), lit(1, true), series(0, 1), lit(0, true), lit(2), series(3, 4), parallel(2, 5)}), 3);
   ASSERT_EQ(m.rails.size(), 4U);
-  const auto         cell = domino_interface(m, 0);
+  const auto cell = domino_interface(m, 0);
   hhds::GraphLibrary models;
   emit_domino_model(models, m, cell);
   emit_domino_model(models, m, cell);  // no-op
   const auto io = models.find_io(cell.name);
   ASSERT_TRUE(io && io->has_graph());
   hhds::GraphLibrary netlist;
-  const auto         decl = usyn::declare_physical_cell(netlist, cell);
+  const auto decl = usyn::declare_physical_cell(netlist, cell);
   ASSERT_EQ(io->get_input_pin_decls().size(), decl->get_input_pin_decls().size());
   for (size_t i = 0; i < decl->get_input_pin_decls().size(); ++i) {
     EXPECT_EQ(io->get_input_pin_decls()[i].name, decl->get_input_pin_decls()[i].name);
@@ -150,8 +149,8 @@ TEST(DominoCell, ModelsImplementTheMasterFunction) {
   EXPECT_TRUE(io->is_loop_break("Q"));
 
   const auto graph = io->get_graph();
-  const auto q     = graph->get_output_pin("Q").get_driver_pin();
-  const auto flop  = q.get_master_node();
+  const auto q = graph->get_output_pin("Q").get_driver_pin();
+  const auto flop = q.get_master_node();
   ASSERT_EQ(gu::type_op_of(flop), Ntype_op::Flop);
   EXPECT_EQ(gu::pin_name_of(gu::get_driver_of_sink_name(flop, "clock_pin")), "CLK");
   EXPECT_TRUE(gu::get_driver_of_sink_name(flop, "initial").is_invalid());

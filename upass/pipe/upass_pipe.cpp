@@ -1,11 +1,11 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_pipe.hpp"
 
 #include <string>
 
-#include "absl/container/flat_hash_set.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "lnast_ntype.hpp"
 
 void uPass_pipe::run(const std::shared_ptr<Lnast>& lnast) {
@@ -21,7 +21,7 @@ void uPass_pipe::run(const std::shared_ptr<Lnast>& lnast) {
     return;
   }
   const auto& outs = lnast->io_meta().outputs;
-  bool        any  = false;
+  bool any = false;
   for (const auto& e : outs) {
     if (e.stages_min > 0) {
       any = true;
@@ -33,7 +33,7 @@ void uPass_pipe::run(const std::shared_ptr<Lnast>& lnast) {
   }
 
   // Locate the top-level stmts (post-SSA shape: top -> stmts).
-  auto      root = lnast->get_root();
+  auto root = lnast->get_root();
   Lnast_nid stmts_nid;
   for (auto c = lnast->get_first_child(root); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
     if (Lnast_ntype::is_stmts(lnast->get_type(c))) {

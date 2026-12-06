@@ -45,19 +45,13 @@ const char* defiPinProp_pinName(const ::defiPinProp* obj) { return ((const LefDe
 
 int defiPinProp_numProps(const ::defiPinProp* obj) { return ((LefDefParser::defiPinProp*)obj)->numProps(); }
 
-const char* defiPinProp_propName(const ::defiPinProp* obj, int index) {
-  return ((const LefDefParser::defiPinProp*)obj)->propName(index);
-}
+const char* defiPinProp_propName(const ::defiPinProp* obj, int index) { return ((const LefDefParser::defiPinProp*)obj)->propName(index); }
 
-const char* defiPinProp_propValue(const ::defiPinProp* obj, int index) {
-  return ((const LefDefParser::defiPinProp*)obj)->propValue(index);
-}
+const char* defiPinProp_propValue(const ::defiPinProp* obj, int index) { return ((const LefDefParser::defiPinProp*)obj)->propValue(index); }
 
 double defiPinProp_propNumber(const ::defiPinProp* obj, int index) { return ((LefDefParser::defiPinProp*)obj)->propNumber(index); }
 
-const char defiPinProp_propType(const ::defiPinProp* obj, int index) {
-  return ((const LefDefParser::defiPinProp*)obj)->propType(index);
-}
+const char defiPinProp_propType(const ::defiPinProp* obj, int index) { return ((const LefDefParser::defiPinProp*)obj)->propType(index); }
 
 int defiPinProp_propIsNumber(const ::defiPinProp* obj, int index) { return ((LefDefParser::defiPinProp*)obj)->propIsNumber(index); }
 

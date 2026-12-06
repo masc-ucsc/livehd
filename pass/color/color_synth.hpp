@@ -60,32 +60,32 @@ private:
   enum class Mode : uint8_t { pipe, synth, cones };
 
   Color_opts opts;
-  Mode       mode   = Mode::synth;
+  Mode mode = Mode::synth;
   // Does this graph carry source-seeded (block-attribute) regions? Re-read per
   // def in label(): Pass_color::run_one constructs a fresh Color_synth per def,
   // but label() may also be called repeatedly by a direct caller.
-  bool       seeded = false;
+  bool seeded = false;
 
   int last_free_id = 1;
 
   absl::flat_hash_map<hhds::Node_class, int> flat_node2id;
-  Int_union_find                             uf;
+  Int_union_find uf;
 
-  int                       get_free_id() { return last_free_id++; }
-  void                      set_id(const hhds::Node_class& node, int id);
-  void                      force_id(const hhds::Node_class& node, int id);
-  [[nodiscard]] bool        is_cut(const hhds::Node_class& node) const;
+  int get_free_id() { return last_free_id++; }
+  void set_id(const hhds::Node_class& node, int id);
+  void force_id(const hhds::Node_class& node, int id);
+  [[nodiscard]] bool is_cut(const hhds::Node_class& node) const;
   // The ARITHMETIC half of is_cut (Mult/Div, Sum wider than 8), without the
   // loop-break arm. cones needs the two apart: a loop break stops a cone walk
   // dead, while an arithmetic cut is a root of its own color that still records
   // contact overlap with the cones that reach it.
   [[nodiscard]] static bool is_arith_cut(const hhds::Node_class& node);
-  [[nodiscard]] bool        is_arith_boundary(const hhds::Node_class& node) const;
-  [[nodiscard]] bool        is_seeded(const hhds::Node_class& node) const;
-  [[nodiscard]] int         data_cone_id(const hhds::Node_class& node);
-  void                      mark_ids(hhds::Graph* g);
-  void                      merge_ids();
-  void                      preserve_arith_cuts();
+  [[nodiscard]] bool is_arith_boundary(const hhds::Node_class& node) const;
+  [[nodiscard]] bool is_seeded(const hhds::Node_class& node) const;
+  [[nodiscard]] int data_cone_id(const hhds::Node_class& node);
+  void mark_ids(hhds::Graph* g);
+  void merge_ids();
+  void preserve_arith_cuts();
 
   // Driver-pin bits for a node, read off its out-edges. 0 means "width unknown
   // here". Private static so color_synth_cones.cpp can share it without

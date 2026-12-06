@@ -43,91 +43,49 @@ int lefiNonDefault_hasHardspacing(const ::lefiNonDefault* obj) { return ((LefDef
 
 int lefiNonDefault_numProps(const ::lefiNonDefault* obj) { return ((LefDefParser::lefiNonDefault*)obj)->numProps(); }
 
-const char* lefiNonDefault_propName(const ::lefiNonDefault* obj, int index) {
-  return ((const LefDefParser::lefiNonDefault*)obj)->propName(index);
-}
+const char* lefiNonDefault_propName(const ::lefiNonDefault* obj, int index) { return ((const LefDefParser::lefiNonDefault*)obj)->propName(index); }
 
-const char* lefiNonDefault_propValue(const ::lefiNonDefault* obj, int index) {
-  return ((const LefDefParser::lefiNonDefault*)obj)->propValue(index);
-}
+const char* lefiNonDefault_propValue(const ::lefiNonDefault* obj, int index) { return ((const LefDefParser::lefiNonDefault*)obj)->propValue(index); }
 
-double lefiNonDefault_propNumber(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->propNumber(index);
-}
+double lefiNonDefault_propNumber(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->propNumber(index); }
 
-const char lefiNonDefault_propType(const ::lefiNonDefault* obj, int index) {
-  return ((const LefDefParser::lefiNonDefault*)obj)->propType(index);
-}
+const char lefiNonDefault_propType(const ::lefiNonDefault* obj, int index) { return ((const LefDefParser::lefiNonDefault*)obj)->propType(index); }
 
-int lefiNonDefault_propIsNumber(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->propIsNumber(index);
-}
+int lefiNonDefault_propIsNumber(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->propIsNumber(index); }
 
-int lefiNonDefault_propIsString(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->propIsString(index);
-}
+int lefiNonDefault_propIsString(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->propIsString(index); }
 
 int lefiNonDefault_numLayers(const ::lefiNonDefault* obj) { return ((LefDefParser::lefiNonDefault*)obj)->numLayers(); }
 
-const char* lefiNonDefault_layerName(const ::lefiNonDefault* obj, int index) {
-  return ((const LefDefParser::lefiNonDefault*)obj)->layerName(index);
-}
+const char* lefiNonDefault_layerName(const ::lefiNonDefault* obj, int index) { return ((const LefDefParser::lefiNonDefault*)obj)->layerName(index); }
 
-int lefiNonDefault_hasLayerWidth(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->hasLayerWidth(index);
-}
+int lefiNonDefault_hasLayerWidth(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->hasLayerWidth(index); }
 
-double lefiNonDefault_layerWidth(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->layerWidth(index);
-}
+double lefiNonDefault_layerWidth(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->layerWidth(index); }
 
-int lefiNonDefault_hasLayerSpacing(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->hasLayerSpacing(index);
-}
+int lefiNonDefault_hasLayerSpacing(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->hasLayerSpacing(index); }
 
-double lefiNonDefault_layerSpacing(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->layerSpacing(index);
-}
+double lefiNonDefault_layerSpacing(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->layerSpacing(index); }
 
-int lefiNonDefault_hasLayerWireExtension(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->hasLayerWireExtension(index);
-}
+int lefiNonDefault_hasLayerWireExtension(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->hasLayerWireExtension(index); }
 
-double lefiNonDefault_layerWireExtension(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->layerWireExtension(index);
-}
+double lefiNonDefault_layerWireExtension(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->layerWireExtension(index); }
 
-int lefiNonDefault_hasLayerResistance(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->hasLayerResistance(index);
-}
+int lefiNonDefault_hasLayerResistance(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->hasLayerResistance(index); }
 
-double lefiNonDefault_layerResistance(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->layerResistance(index);
-}
+double lefiNonDefault_layerResistance(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->layerResistance(index); }
 
-int lefiNonDefault_hasLayerCapacitance(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->hasLayerCapacitance(index);
-}
+int lefiNonDefault_hasLayerCapacitance(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->hasLayerCapacitance(index); }
 
-double lefiNonDefault_layerCapacitance(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->layerCapacitance(index);
-}
+double lefiNonDefault_layerCapacitance(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->layerCapacitance(index); }
 
-int lefiNonDefault_hasLayerEdgeCap(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->hasLayerEdgeCap(index);
-}
+int lefiNonDefault_hasLayerEdgeCap(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->hasLayerEdgeCap(index); }
 
-double lefiNonDefault_layerEdgeCap(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->layerEdgeCap(index);
-}
+double lefiNonDefault_layerEdgeCap(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->layerEdgeCap(index); }
 
-int lefiNonDefault_hasLayerDiagWidth(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->hasLayerDiagWidth(index);
-}
+int lefiNonDefault_hasLayerDiagWidth(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->hasLayerDiagWidth(index); }
 
-double lefiNonDefault_layerDiagWidth(const ::lefiNonDefault* obj, int index) {
-  return ((LefDefParser::lefiNonDefault*)obj)->layerDiagWidth(index);
-}
+double lefiNonDefault_layerDiagWidth(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->layerDiagWidth(index); }
 
 int lefiNonDefault_numVias(const ::lefiNonDefault* obj) { return ((LefDefParser::lefiNonDefault*)obj)->numVias(); }
 
@@ -143,20 +101,14 @@ const ::lefiSpacing* lefiNonDefault_spacingRule(const ::lefiNonDefault* obj, int
 
 int lefiNonDefault_numUseVia(const ::lefiNonDefault* obj) { return ((LefDefParser::lefiNonDefault*)obj)->numUseVia(); }
 
-const char* lefiNonDefault_viaName(const ::lefiNonDefault* obj, int index) {
-  return ((const LefDefParser::lefiNonDefault*)obj)->viaName(index);
-}
+const char* lefiNonDefault_viaName(const ::lefiNonDefault* obj, int index) { return ((const LefDefParser::lefiNonDefault*)obj)->viaName(index); }
 
 int lefiNonDefault_numUseViaRule(const ::lefiNonDefault* obj) { return ((LefDefParser::lefiNonDefault*)obj)->numUseViaRule(); }
 
-const char* lefiNonDefault_viaRuleName(const ::lefiNonDefault* obj, int index) {
-  return ((const LefDefParser::lefiNonDefault*)obj)->viaRuleName(index);
-}
+const char* lefiNonDefault_viaRuleName(const ::lefiNonDefault* obj, int index) { return ((const LefDefParser::lefiNonDefault*)obj)->viaRuleName(index); }
 
 int lefiNonDefault_numMinCuts(const ::lefiNonDefault* obj) { return ((LefDefParser::lefiNonDefault*)obj)->numMinCuts(); }
 
-const char* lefiNonDefault_cutLayerName(const ::lefiNonDefault* obj, int index) {
-  return ((const LefDefParser::lefiNonDefault*)obj)->cutLayerName(index);
-}
+const char* lefiNonDefault_cutLayerName(const ::lefiNonDefault* obj, int index) { return ((const LefDefParser::lefiNonDefault*)obj)->cutLayerName(index); }
 
 int lefiNonDefault_numCuts(const ::lefiNonDefault* obj, int index) { return ((LefDefParser::lefiNonDefault*)obj)->numCuts(index); }

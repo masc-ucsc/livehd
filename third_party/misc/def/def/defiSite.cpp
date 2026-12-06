@@ -62,15 +62,15 @@ void defiSite::clear() {
   if (siteName_) {
     *siteName_ = '\0';
   }
-  x_num_  = 0.0;
-  y_num_  = 0.0;
+  x_num_ = 0.0;
+  y_num_ = 0.0;
   x_step_ = 0.0;
   y_step_ = 0.0;
   orient_ = 0;
 }
 
 void defiSite::setName(const char* name) {
-  int   len  = 1;
+  int len = 1;
   char* from = (char*)name;
   clear();
   while (*from++) {
@@ -90,8 +90,8 @@ void defiSite::setLocation(double xorg, double yorg) {
 void defiSite::setOrient(int orient) { orient_ = orient; }
 
 void defiSite::setDo(double x_num, double y_num, double x_step, double y_step) {
-  x_num_  = x_num;
-  y_num_  = y_num;
+  x_num_ = x_num;
+  y_num_ = y_num;
   x_step_ = x_step;
   y_step_ = y_step;
 }
@@ -116,8 +116,8 @@ const char* defiSite::name() const { return siteName_; }
 
 void defiSite::bumpName(int size) {
   free(siteName_);
-  siteName_  = (char*)malloc(size);
-  nameSize_  = size;
+  siteName_ = (char*)malloc(size);
+  nameSize_ = size;
   *siteName_ = '\0';
 }
 
@@ -138,10 +138,10 @@ void defiSite::print(FILE* f) const {
 defiBox::defiBox() { Init(); }
 
 void defiBox::Init() {
-  xl_     = 0;
-  yl_     = 0;
-  xh_     = 0;
-  yh_     = 0;
+  xl_ = 0;
+  yl_ = 0;
+  xh_ = 0;
+  yh_ = 0;
   points_ = 0;
 }
 
@@ -161,13 +161,13 @@ void defiBox::Destroy() {
 void defiBox::addPoint(defiGeometries* geom) {
   struct defiPoints* p;
   struct defiPoints* tp;
-  int                x, y;
-  int                i;
+  int x, y;
+  int i;
 
-  p            = (struct defiPoints*)malloc(sizeof(struct defiPoints));
+  p = (struct defiPoints*)malloc(sizeof(struct defiPoints));
   p->numPoints = geom->numPoints();
-  p->x         = (int*)malloc(sizeof(int) * p->numPoints);
-  p->y         = (int*)malloc(sizeof(int) * p->numPoints);
+  p->x = (int*)malloc(sizeof(int) * p->numPoints);
+  p->y = (int*)malloc(sizeof(int) * p->numPoints);
   for (i = 0; i < p->numPoints; i++) {
     geom->points(i, &x, &y);
     p->x[i] = x;

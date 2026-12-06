@@ -12,8 +12,8 @@ inline std::vector<std::pair<std::string, std::string>> parse_valid_outputs(std:
   std::vector<std::pair<std::string, std::string>> out;
   while (!spec.empty()) {
     const auto comma = spec.find(',');
-    auto       item  = spec.substr(0, comma);
-    spec             = comma == std::string_view::npos ? std::string_view{} : spec.substr(comma + 1);
+    auto item = spec.substr(0, comma);
+    spec = comma == std::string_view::npos ? std::string_view{} : spec.substr(comma + 1);
     while (!item.empty() && item.front() == ' ') {
       item.remove_prefix(1);
     }
@@ -32,36 +32,36 @@ inline std::vector<std::pair<std::string, std::string>> parse_valid_outputs(std:
 // Each entry point supplies its label lookup and its existing integer and Boolean conversions.
 inline Lec_options parse_formal_options(const auto& label, const auto& integer, const auto& boolean) {
   Lec_options o;
-  o.engine       = label("engine", "auto");
-  o.solver       = label("solver", "cvc5");
-  o.portfolio    = label("portfolio", "auto");
+  o.engine = label("engine", "auto");
+  o.solver = label("solver", "cvc5");
+  o.portfolio = label("portfolio", "auto");
   o.assume_check = boolean(label("assume_check", "true"));
-  o.bound        = integer(label("bound", "6"));
-  o.work_budget      = integer(label("work_budget", "120"));
-  o.witness      = boolean(label("witness", "true"));
-  o.phase        = label("phase", "after_reset");
+  o.bound = integer(label("bound", "6"));
+  o.work_budget = integer(label("work_budget", "120"));
+  o.witness = boolean(label("witness", "true"));
+  o.phase = label("phase", "after_reset");
   o.reset_cycles = integer(label("reset_cycles", "2"));
-  o.reset        = label("reset", "");
-  o.partitions   = integer(label("partitions", "4"));
-  o.split        = label("split", "auto");
+  o.reset = label("reset", "");
+  o.partitions = integer(label("partitions", "4"));
+  o.split = label("split", "auto");
   str_tools::append_csv_names(o.ignore_memory, label("ignore_memory", ""));
   return o;
 }
 
 inline void parse_comparison_options(Lec_options& o, const auto& label, const auto& integer, const auto& boolean) {
-  o.gold_x      = label("gold_x", "ignore");
-  o.decompose   = label("decompose", "auto");
-  o.cones       = label("cones", "auto");
-  o.conelimit   = integer(label("conelimit", "10000"));
+  o.gold_x = label("gold_x", "ignore");
+  o.decompose = label("decompose", "auto");
+  o.cones = label("cones", "auto");
+  o.conelimit = integer(label("conelimit", "10000"));
   o.phase_sched = boolean(label("phase_sched", "true"));
-  o.int_blast   = label("int_blast", "auto");
-  o.box_seq     = label("box_model", "seq") != "uf";
-  o.semdiff     = lec_canon_semdiff(label("semdiff", "structural"));
-  o.profile     = label("profile", "internal");
+  o.int_blast = label("int_blast", "auto");
+  o.box_seq = label("box_model", "seq") != "uf";
+  o.semdiff = lec_canon_semdiff(label("semdiff", "structural"));
+  o.profile = label("profile", "internal");
   str_tools::append_csv_names(o.collapse, label("collapse", ""));
   str_tools::append_csv_names(o.trust, label("trust", ""));
   o.valid_qualified = boolean(label("valid_qualified", "true"));
-  o.valid_outputs   = parse_valid_outputs(label("valid_outputs", ""));
+  o.valid_outputs = parse_valid_outputs(label("valid_outputs", ""));
 }
 
 inline bool engine_is_forced(const Lec_options& o) { return o.engine != "auto" || o.portfolio != "auto"; }

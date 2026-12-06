@@ -100,29 +100,24 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "(default false; the synth.state_sweep spelling). Yosys does the same by flattening and opt_clean; "
                        "pass/synth/state_sweep.hpp tracks the demand per bit across the instance hierarchy",
                        "false");
-  m.add_label_optional(
-      "clock_gate",
-      "true|false: infer clock gates on the private copy: registers on one clock whose enables share a conjunct move "
-      "behind one Clock_cell, and existing Clock_cells in a row whose enable the gates above already check collapse "
-      "(default false; the synth.clock_gate spelling; pass/synth/clock_gate.hpp)",
-      "false");
-  m.add_label_optional("clock_gate_min_bits",
-                       "the fewest register bits a new clock gate must cover (default 16; the synth.clock_gate_min_bits spelling)",
+  m.add_label_optional("clock_gate",
+                       "true|false: infer clock gates on the private copy: registers on one clock whose enables share a conjunct move "
+                       "behind one Clock_cell, and existing Clock_cells in a row whose enable the gates above already check collapse "
+                       "(default false; the synth.clock_gate spelling; pass/synth/clock_gate.hpp)",
+                       "false");
+  m.add_label_optional("clock_gate_min_bits", "the fewest register bits a new clock gate must cover (default 16; the synth.clock_gate_min_bits spelling)",
                        "16");
-  m.add_label_optional("clock_gate_depth",
-                       "how many clock gates may be chained (default 1; the synth.clock_gate_depth spelling)",
-                       "1");
+  m.add_label_optional("clock_gate_depth", "how many clock gates may be chained (default 1; the synth.clock_gate_depth spelling)", "1");
   m.add_label_optional("merge_registers",
                        "true|false: merge registers that are the same machine (same clock, enable, reset, reset value, width and "
                        "D driver) on the private copy, repeating until nothing merges (default false; the synth.merge_registers "
                        "spelling). Yosys's opt_merge on flops; pass/synth/register_merge.hpp",
                        "false");
-  m.add_label_optional(
-      "flat_sweep",
-      "true|false: flatten the private copy of the top and fold the registers that are constant jointly across the "
-      "instance boundaries (what compile.flatten + compile.sweep do, without touching the compiled graphs or their "
-      "incremental cache; default false; the synth.flat_sweep spelling)",
-      "false");
+  m.add_label_optional("flat_sweep",
+                       "true|false: flatten the private copy of the top and fold the registers that are constant jointly across the "
+                       "instance boundaries (what compile.flatten + compile.sweep do, without touching the compiled graphs or their "
+                       "incremental cache; default false; the synth.flat_sweep spelling)",
+                       "false");
   m.add_label_optional("reassoc",
                        "true|false: merge the And/Or/Xor chains an expanded carried loop leaves (`acc |= x` per "
                        "iteration, also the guarded `if c { acc |= x }`) into balanced n-ary cells before blasting "
@@ -135,34 +130,33 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "(empty => $LHD_TECH_DIR/sky130_fd_sc_hd__tt_025C_1v80.lib), so pass.abc, pass.opentimer and `lhd "
                        "synth` all read ONE Liberty. There is no `pass.abc.library` --set",
                        "");
-  m.add_label_optional(
-      "flow",
-      "ABC command string, run verbatim (empty => ABC9 flow2/K6 restructuring plus Liberty mapping when delay is set; "
-      "otherwise area_flow's baseline). Built-ins preserve registers, without sequential correlation or retiming. "
-      "Commands run in order, ';'-separated; {D}/{L} are substituted from the delay/load options, {F} is the bare "
-      "max_fanout number and {B} the region's delay BUDGET as `-D <ps>` (delay minus reg_margin when the region holds "
-      "flops; empty without a delay) for the SCL sizing commands. "
-      "A custom flow must still include a technology-mapping step (`&nf {D}`) so the result is a cell netlist. "
-      "The standard abc.rc synthesis scripts and their short-name building blocks are pre-registered as aliases, "
-      "so flow=\"resyn2\" works just like in an interactive ABC shell.\n"
-      "\n"
-      "building blocks:  b=balance  rw=rewrite  rwz=rewrite -z  rf=refactor  rfz=refactor -z  rs=resub  rsz=resub -z  "
-      "st=strash  f=fraig  dret=dretime\n"
-      "AIG opt scripts:  resyn  resyn2  resyn2a  resyn3  compress  compress2  choice  choice2\n"
-      "resub scripts:    resyn2rs  compress2rs  src_rw  src_rs  src_rws    (raw form: rs -K <cut-size> -N <max-nodes>)\n"
-      "GIA (& space):    &get/&put move the AIG in/out; &dch &fraig &if &nf &deepsyn &resub &mfs &dc3 &dc4\n"
-      "                  (the built-in flows end in `&put -o`: a gate feeding several outputs is then decoupled with a\n"
-      "                  buffer the read-back removes instead of a duplicated gate; a custom flow may do the same)\n"
-      "                  (bound &deepsyn with -J <no-improve> and/or -T <seconds>: with neither it runs ~1e5 passes)\n"
-      "\n"
-      "examples:\n"
-      "  flow=\"strash; resyn2; &get -n; &dch -f; &nf {D}; &put\"            (AIG opt then map)\n"
-      "  flow=\"strash; resyn2rs; &get -n; &nf {D}; &put\"                   (resub-heavy)\n"
-      "  flow=\"b; rs -K 6; rw; rs -K 6 -N 2; rf; rs -K 8; &get -n; &nf {D}; &put\"   (hand-rolled resub)\n"
-      "  flow=\"strash; &get -n; &deepsyn -I 4 -J 20; &dch -f; &nf {D}; &put\"   (deepsyn, bounded)\n"
-      "command/alias reference: https://github.com/berkeley-abc/abc/blob/master/abc.rc "
-      "(and `<cmd> -h` inside an ABC shell for each command's switches)",
-      "");
+  m.add_label_optional("flow",
+                       "ABC command string, run verbatim (empty => ABC9 flow2/K6 restructuring plus Liberty mapping when delay is set; "
+                       "otherwise area_flow's baseline). Built-ins preserve registers, without sequential correlation or retiming. "
+                       "Commands run in order, ';'-separated; {D}/{L} are substituted from the delay/load options, {F} is the bare "
+                       "max_fanout number and {B} the region's delay BUDGET as `-D <ps>` (delay minus reg_margin when the region holds "
+                       "flops; empty without a delay) for the SCL sizing commands. "
+                       "A custom flow must still include a technology-mapping step (`&nf {D}`) so the result is a cell netlist. "
+                       "The standard abc.rc synthesis scripts and their short-name building blocks are pre-registered as aliases, "
+                       "so flow=\"resyn2\" works just like in an interactive ABC shell.\n"
+                       "\n"
+                       "building blocks:  b=balance  rw=rewrite  rwz=rewrite -z  rf=refactor  rfz=refactor -z  rs=resub  rsz=resub -z  "
+                       "st=strash  f=fraig  dret=dretime\n"
+                       "AIG opt scripts:  resyn  resyn2  resyn2a  resyn3  compress  compress2  choice  choice2\n"
+                       "resub scripts:    resyn2rs  compress2rs  src_rw  src_rs  src_rws    (raw form: rs -K <cut-size> -N <max-nodes>)\n"
+                       "GIA (& space):    &get/&put move the AIG in/out; &dch &fraig &if &nf &deepsyn &resub &mfs &dc3 &dc4\n"
+                       "                  (the built-in flows end in `&put -o`: a gate feeding several outputs is then decoupled with a\n"
+                       "                  buffer the read-back removes instead of a duplicated gate; a custom flow may do the same)\n"
+                       "                  (bound &deepsyn with -J <no-improve> and/or -T <seconds>: with neither it runs ~1e5 passes)\n"
+                       "\n"
+                       "examples:\n"
+                       "  flow=\"strash; resyn2; &get -n; &dch -f; &nf {D}; &put\"            (AIG opt then map)\n"
+                       "  flow=\"strash; resyn2rs; &get -n; &nf {D}; &put\"                   (resub-heavy)\n"
+                       "  flow=\"b; rs -K 6; rw; rs -K 6 -N 2; rf; rs -K 8; &get -n; &nf {D}; &put\"   (hand-rolled resub)\n"
+                       "  flow=\"strash; &get -n; &deepsyn -I 4 -J 20; &dch -f; &nf {D}; &put\"   (deepsyn, bounded)\n"
+                       "command/alias reference: https://github.com/berkeley-abc/abc/blob/master/abc.rc "
+                       "(and `<cmd> -h` inside an ABC shell for each command's switches)",
+                       "");
   // Fanout cap for anything ABC MAPS. Without it ABC leaves nets far past the
   // Liberty's characterized load and pass.opentimer extrapolates off the end of
   // the NLDM table -- an `a21oi_1` measured 3090 ns against a ~0.05 ns intrinsic
@@ -281,14 +275,13 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "mapped function of every observed bit is unchanged. Memory modules are then built before ware "
                        "modules (true, the default; false keeps the historical ware-first order and full-width ports)",
                        "true");
-  m.add_label_optional(
-      "ware_zero_bits",
-      "true|false clear, inside an extracted ware shifter, the data-operand bits its parent provably drives "
-      "with 0 (a lane placed by a constant left shift, a value narrower than the port), so the mapper sees the "
-      "constants the module boundary hides; a data operand only when at least an eighth of its bits are provably 0, "
-      "the shift amount whenever any bit is (each is a whole barrel stage). The cleared-bit pattern is part "
-      "of the module identity (false, the default)",
-      "false");
+  m.add_label_optional("ware_zero_bits",
+                       "true|false clear, inside an extracted ware shifter, the data-operand bits its parent provably drives "
+                       "with 0 (a lane placed by a constant left shift, a value narrower than the port), so the mapper sees the "
+                       "constants the module boundary hides; a data operand only when at least an eighth of its bits are provably 0, "
+                       "the shift amount whenever any bit is (each is a whole barrel stage). The cleared-bit pattern is part "
+                       "of the module identity (false, the default)",
+                       "false");
   m.add_label_optional("dff_cell",
                        "explicit Liberty DFF cell name for register=true; unused asynchronous controls are tied inactive "
                        "(empty => auto-detect a plain posedge D-flop)",
@@ -329,11 +322,10 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
                        "-1");
   m.add_label_optional("verbose", "per-module ABC stats", "false");
   m.add_label_optional("stats", "report one mapped QoR row per (definition, color); incremental rows include resynth=1|0", "false");
-  m.add_label_optional(
-      "adder",
-      "auto|rca|cska|cla|prefix|brent: auto starts from rca (untimed) or brent (with a delay budget); it compares "
-      "mapped area or critical-path timing, including inlined arithmetic, only under synth.tune.profile=on",
-      "auto");
+  m.add_label_optional("adder",
+                       "auto|rca|cska|cla|prefix|brent: auto starts from rca (untimed) or brent (with a delay budget); it compares "
+                       "mapped area or critical-path timing, including inlined arithmetic, only under synth.tune.profile=on",
+                       "auto");
   m.add_label_optional("tune_profile", "INTERNAL: synth.tune.profile", "auto");
   m.add_label_optional("tune_validate", "INTERNAL: synth.tune.validate", "structural");
   m.add_label_optional("tune_metadata", "INTERNAL class-tagged metadata", "[]");
@@ -348,14 +340,11 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("tune_min_share", "INTERNAL: synth.tune.min_share", "0.02");
   m.add_label_optional("barrel", "auto|log|reverse: barrel mux stage order; explicit selection disables trials", "auto");
   m.add_label_optional("block_size", "CSKA skip-block / CLA lookahead-group width (0 => auto: W/4|W/2|W)", "0");
-  m.add_label_optional("threads",
-                       "INTERNAL: maximum concurrent ABC workers, set by the kernel from lhd.jobs; admission uses half of physical RAM",
-                       "1");
-  m.add_label_optional(
-      "multiplier",
-      "auto|array|tree|csa|tdm (alias sn): partial-product summation; auto trials a balanced tree on critical paths. An explicit "
-      "multiplier locks its internal adder too",
-      "auto");
+  m.add_label_optional("threads", "INTERNAL: maximum concurrent ABC workers, set by the kernel from lhd.jobs; admission uses half of physical RAM", "1");
+  m.add_label_optional("multiplier",
+                       "auto|array|tree|csa|tdm (alias sn): partial-product summation; auto trials a balanced tree on critical paths. An explicit "
+                       "multiplier locks its internal adder too",
+                       "auto");
   m.add_label_optional("qor",
                        "write per-region + total QoR JSON (mapped gates/area/critical delay, source-attributed) to this file "
                        "(`lhd pass abc` defaults it to <workdir>/qor.json when --workdir is set)",
@@ -435,21 +424,20 @@ absl::flat_hash_map<std::string, uint64_t> physical_instances(const Abc_hier& hi
       }
     }
     changed = next != inst;
-    inst    = std::move(next);
+    inst = std::move(next);
   }
   return inst;
 }
 
-void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view top, const livehd::abc::Map_options& opts,
-              const std::string& qor_path, const livehd::synth::Region_cache* incr, bool abc_started, const Abc_hier& hier,
-              const livehd::liberty::Dff_selection& dff_sel, const livehd::synth::Parallel_stats& parallel,
-              const std::vector<livehd::synth::Memory_row>& memories) {
+void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view top, const livehd::abc::Map_options& opts, const std::string& qor_path,
+              const livehd::synth::Region_cache* incr, bool abc_started, const Abc_hier& hier, const livehd::liberty::Dff_selection& dff_sel,
+              const livehd::synth::Parallel_stats& parallel, const std::vector<livehd::synth::Memory_row>& memories) {
   // PHYSICAL totals: a region's gates times the number of times its module is
   // instantiated (a replicated loop body N times, a shared `tap` 64 times).
   // The per-module sums are kept beside them as module_gates/module_area —
   // they answer "how much did abc map", not "how big is the chip".
   const auto instances = physical_instances(hier, top);
-  const auto inst_of   = [&](const livehd::abc::Region_qor& q) -> uint64_t {
+  const auto inst_of = [&](const livehd::abc::Region_qor& q) -> uint64_t {
     if (q.module == top) {
       return 1;
     }
@@ -459,46 +447,46 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     const auto it = instances.find(q.module);
     return it == instances.end() ? 0 : it->second;
   };
-  uint64_t tgates_phys       = 0;
-  double   tarea_phys        = 0.0;
-  int      tgates            = 0;
-  double   tarea             = 0.0;
-  int      tbypassed         = 0;
-  int      tarea_won         = 0;  // regions where the area candidate replaced the delay flow's netlist
-  int      tdelay_won        = 0;  // regions where the comparison ran and the delay flow stayed
-  int      tdivbb            = 0;  // blackboxed div/mod cones (the score under-reports)
-  int      tboundary_bits    = 0;  // port bits that cross a partition (exact refinement)
-  int      tboundary_resized = 0;  // cells the boundary re-size changed
-  uint64_t tinput_nodes      = 0;
-  uint64_t tinput_ge         = 0;
-  uint64_t tpred_aig         = 0;
-  uint64_t peak_rss_kb       = 0;
+  uint64_t tgates_phys = 0;
+  double tarea_phys = 0.0;
+  int tgates = 0;
+  double tarea = 0.0;
+  int tbypassed = 0;
+  int tarea_won = 0;          // regions where the area candidate replaced the delay flow's netlist
+  int tdelay_won = 0;         // regions where the comparison ran and the delay flow stayed
+  int tdivbb = 0;             // blackboxed div/mod cones (the score under-reports)
+  int tboundary_bits = 0;     // port bits that cross a partition (exact refinement)
+  int tboundary_resized = 0;  // cells the boundary re-size changed
+  uint64_t tinput_nodes = 0;
+  uint64_t tinput_ge = 0;
+  uint64_t tpred_aig = 0;
+  uint64_t peak_rss_kb = 0;
   uint64_t color_peak_rss_kb = 0;
-  int      max_region_depth  = -1;
-  int      worst             = -1;  // index of the region with the worst delay
+  int max_region_depth = -1;
+  int worst = -1;  // index of the region with the worst delay
   // Where the run's time went, split by what the cache did with each region.
   // hits/misses alone cannot distinguish "the cache saved nothing" from "the
   // cache saved everything there was to save" — these can.
-  double   hit_ms = 0.0, miss_ms = 0.0;
+  double hit_ms = 0.0, miss_ms = 0.0;
   for (size_t r = 0; r < qor.size(); ++r) {
     if (inst_of(qor[r]) > 0) {
       max_region_depth = std::max(max_region_depth, qor[r].logic_depth);
     }
-    tgates            += qor[r].gates;
-    tarea             += qor[r].area;
-    tbypassed         += qor[r].bypassed;
-    tarea_won         += qor[r].candidate == "area" ? 1 : 0;
-    tdelay_won        += qor[r].candidate == "delay" ? 1 : 0;
-    tgates_phys       += static_cast<uint64_t>(qor[r].gates) * inst_of(qor[r]);
-    tarea_phys        += qor[r].area * static_cast<double>(inst_of(qor[r]));
-    tdivbb            += qor[r].div_blackbox;
-    tboundary_bits    += qor[r].boundary_bits;
+    tgates += qor[r].gates;
+    tarea += qor[r].area;
+    tbypassed += qor[r].bypassed;
+    tarea_won += qor[r].candidate == "area" ? 1 : 0;
+    tdelay_won += qor[r].candidate == "delay" ? 1 : 0;
+    tgates_phys += static_cast<uint64_t>(qor[r].gates) * inst_of(qor[r]);
+    tarea_phys += qor[r].area * static_cast<double>(inst_of(qor[r]));
+    tdivbb += qor[r].div_blackbox;
+    tboundary_bits += qor[r].boundary_bits;
     tboundary_resized += qor[r].boundary_resized;
-    tinput_nodes      += qor[r].input_nodes;
-    tinput_ge         += qor[r].input_ge;
-    tpred_aig          = livehd::graph_util::sat_add(tpred_aig, qor[r].pred_aig);
+    tinput_nodes += qor[r].input_nodes;
+    tinput_ge += qor[r].input_ge;
+    tpred_aig = livehd::graph_util::sat_add(tpred_aig, qor[r].pred_aig);
     if (qor[r].resynth) {
-      peak_rss_kb       = std::max(peak_rss_kb, qor[r].peak_rss_kb);
+      peak_rss_kb = std::max(peak_rss_kb, qor[r].peak_rss_kb);
       color_peak_rss_kb = std::max(color_peak_rss_kb, qor[r].color_peak_rss_kb);
     }
     (std::string_view{qor[r].cache} == "hit" ? hit_ms : miss_ms) += qor[r].ms;
@@ -509,7 +497,7 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
   std::string crit;
   if (worst >= 0) {
     const auto& w = qor[static_cast<size_t>(worst)];
-    crit          = std::format(", max delay {:.2f} (region '{}'", w.delay, w.module);
+    crit = std::format(", max delay {:.2f} (region '{}'", w.delay, w.module);
     if (!w.crit_output.empty()) {
       crit += std::format(" output '{}'", w.crit_output);
     }
@@ -524,12 +512,7 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
   std::print(
       "pass.abc qor: {} region(s), {} gates, area {:.2f} (physical: every region x its instantiations; mapped once: {} gates, area "
       "{:.2f}){}{}\n",
-      qor.size(),
-      tgates_phys,
-      tarea_phys,
-      tgates,
-      tarea,
-      crit,
+      qor.size(), tgates_phys, tarea_phys, tgates, tarea, crit,
       tdivbb == 0 ? std::string{} : std::format(" [PARTIAL: {} blackboxed div/mod cone(s) unscored]", tdivbb));
 
   if (!memories.empty()) {
@@ -538,15 +521,7 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     // the area, so the design reads smaller or larger than it is.
     std::print("pass.abc memories: {}\n", memories.size());
     for (const auto& m : memories) {
-      std::print("  {}.{} {}x{}b {}p {}clk -> {} ({})\n",
-                 m.graph,
-                 m.name,
-                 m.size,
-                 m.bits,
-                 m.ports,
-                 m.clocks,
-                 m.realization,
-                 m.reason);
+      std::print("  {}.{} {}x{}b {}p {}clk -> {} ({})\n", m.graph, m.name, m.size, m.bits, m.ports, m.clocks, m.realization, m.reason);
     }
   }
 
@@ -554,25 +529,21 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     // The number that actually answers "did incremental help": what the
     // non-reused regions cost. A high hit RATE over cheap regions is not a
     // speedup, and only this line makes that visible.
-    std::print("pass.abc incremental: {} hit ({:.1f}s), {} miss ({:.1f}s)\n",
-               incr->hits(),
-               hit_ms / 1000.0,
-               incr->misses(),
-               miss_ms / 1000.0);
+    std::print("pass.abc incremental: {} hit ({:.1f}s), {} miss ({:.1f}s)\n", incr->hits(), hit_ms / 1000.0, incr->misses(), miss_ms / 1000.0);
   }
 
   if (qor_path.empty()) {
     return;
   }
-  std::string j  = "{";
+  std::string j = "{";
   // The shared technology-map report (the same core as pass.usyn's: kind, provider, top, library, delay target,
   // physical knobs, scope, total, regions, incremental); register/memory/dff/parallel are ABC's own fields.
-  j             += "\"schema_version\":2,\"kind\":\"technology-map\",\"mapper\":\"abc\",\"provider\":\"abc\",";
-  j             += std::format("\"top\":\"{}\",", jesc(top));
-  j             += std::format("\"library\":\"{}\",", jesc(opts.library));
+  j += "\"schema_version\":2,\"kind\":\"technology-map\",\"mapper\":\"abc\",\"provider\":\"abc\",";
+  j += std::format("\"top\":\"{}\",", jesc(top));
+  j += std::format("\"library\":\"{}\",", jesc(opts.library));
   {
-    char*        end = nullptr;
-    const double ps  = opts.delay.empty() ? 0.0 : std::strtod(opts.delay.c_str(), &end);
+    char* end = nullptr;
+    const double ps = opts.delay.empty() ? 0.0 : std::strtod(opts.delay.c_str(), &end);
     j += std::format("\"delay_target_ps\":{},\"delay_unit\":\"ps\",\"scope\":\"definition-regions\",",
                      opts.delay.empty() || end == opts.delay.c_str() ? std::string{"null"} : std::format("{:.6g}", ps));
     j += std::format(
@@ -580,19 +551,17 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
         "\"derived_clock\":{},\"memory\":\"{}\",\"boundary_drive\":\"{}\",\"io_load\":{:.6g},\"boundary_rounds\":{},"
         "\"reg_margin\":\"{}\",\"area_relax\":{},\"tmap_pre\":\"{}\"}},",
         opts.max_fanout, opts.boundary, opts.boundary_buffer, opts.port_bypass, opts.drop_init, opts.derived_clock,
-        livehd::synth::memory_fold_name(opts.memory_fold), jesc(opts.boundary_drive), opts.io_load, opts.boundary_rounds,
-        jesc(opts.reg_margin), opts.area_relax_pct, jesc(opts.pre));
+        livehd::synth::memory_fold_name(opts.memory_fold), jesc(opts.boundary_drive), opts.io_load, opts.boundary_rounds, jesc(opts.reg_margin),
+        opts.area_relax_pct, jesc(opts.pre));
   }
-  j             += std::format("\"register\":{},\"memory\":\"{}\",",
-                               opts.map_register ? "true" : "false",
-                               livehd::synth::memory_fold_name(opts.memory_fold));
+  j += std::format("\"register\":{},\"memory\":\"{}\",", opts.map_register ? "true" : "false", livehd::synth::memory_fold_name(opts.memory_fold));
   // The per-region register guard (0 = every flop maps), so a QoR reader can
   // tell "kept native by limit" from "kept native by contract" (an
   // asynchronous reset) without the diagnostics stream.
-  j             += std::format("\"register_max_bits\":{},", opts.register_max_bits);
+  j += std::format("\"register_max_bits\":{},", opts.register_max_bits);
   // The `auto` fold threshold, so a QoR reader can tell a memory kept native by
   // size from one kept native by contract (memory=false) without the diagnostics.
-  j             += std::format("\"memory_max_bits\":{},", opts.memory_max_bits);
+  j += std::format("\"memory_max_bits\":{},", opts.memory_max_bits);
   if (opts.map_register && dff_sel.base.has_value()) {
     // The register cell(s) the netlist was written with, and how many of each
     // it holds (PHYSICAL, weighted by instantiation like `gates`): counted off
@@ -609,7 +578,7 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
       dff_count.emplace(c.name, 0);
     }
     for (const auto& [src, kids] : hier.children) {
-      const auto     it   = instances.find(src);
+      const auto it = instances.find(src);
       const uint64_t mult = it == instances.end() ? 0 : it->second;
       for (const auto& [child, n] : kids) {
         if (auto dc = dff_count.find(child); dc != dff_count.end()) {
@@ -617,29 +586,25 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
         }
       }
     }
-    j += std::format("\"dff\":{{\"cell\":\"{}\",\"q_inverted\":{},\"ladder\":[",
-                     jesc(dff_sel.base->name),
-                     dff_sel.base->q_inverted ? "true" : "false");
+    j += std::format("\"dff\":{{\"cell\":\"{}\",\"q_inverted\":{},\"ladder\":[", jesc(dff_sel.base->name), dff_sel.base->q_inverted ? "true" : "false");
     for (size_t i = 0; i < dff_sel.ladder.size(); ++i) {
       j += std::format("{}\"{}\"", i != 0 ? "," : "", jesc(dff_sel.ladder[i].name));
     }
     // The asynchronous clear/preset picks (empty: that reset value stays native).
-    j          += std::format("],\"clear\":\"{}\",\"preset\":\"{}\"",
-                              dff_sel.areset_ladder[0].empty() ? "" : jesc(dff_sel.areset_ladder[0].front().name),
-                              dff_sel.areset_ladder[1].empty() ? "" : jesc(dff_sel.areset_ladder[1].front().name));
+    j += std::format("],\"clear\":\"{}\",\"preset\":\"{}\"", dff_sel.areset_ladder[0].empty() ? "" : jesc(dff_sel.areset_ladder[0].front().name),
+                     dff_sel.areset_ladder[1].empty() ? "" : jesc(dff_sel.areset_ladder[1].front().name));
     // The integrated clock-gate pick (empty: gated-clock registers stay native).
-    j          += std::format(",\"icg\":\"{}\"", dff_sel.icg_ladder.empty() ? "" : jesc(dff_sel.icg_ladder.front().name));
+    j += std::format(",\"icg\":\"{}\"", dff_sel.icg_ladder.empty() ? "" : jesc(dff_sel.icg_ladder.front().name));
     // The transparent data-latch picks, active-high / active-low enable
     // (empty: that latch polarity maps through the other one plus an inverter,
     // or stays native without either).
-    j          += std::format(",\"latch\":\"{}\",\"latch_n\":\"{}\"",
-                              dff_sel.latch_ladder[0][0].empty() ? "" : jesc(dff_sel.latch_ladder[0][0].front().name),
-                              dff_sel.latch_ladder[1][0].empty() ? "" : jesc(dff_sel.latch_ladder[1][0].front().name));
-    j          += ",\"cells\":{";
-    bool first  = true;
+    j += std::format(",\"latch\":\"{}\",\"latch_n\":\"{}\"", dff_sel.latch_ladder[0][0].empty() ? "" : jesc(dff_sel.latch_ladder[0][0].front().name),
+                     dff_sel.latch_ladder[1][0].empty() ? "" : jesc(dff_sel.latch_ladder[1][0].front().name));
+    j += ",\"cells\":{";
+    bool first = true;
     for (const auto& [name, n] : dff_count) {
-      j     += std::format("{}\"{}\":{}", first ? "" : ",", jesc(name), n);
-      first  = false;
+      j += std::format("{}\"{}\":{}", first ? "" : ",", jesc(name), n);
+      first = false;
     }
     j += "}},";
   }
@@ -648,14 +613,7 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
   j += std::format(
       "\"total\":{{\"regions\":{},\"input_nodes\":{},\"input_ge\":{},\"pred_aig\":{},\"gates\":{},\"area\":{:.4f},"
       "\"module_gates\":{},\"module_area\":{:.4f}",
-      qor.size(),
-      tinput_nodes,
-      tinput_ge,
-      tpred_aig,
-      tgates_phys,
-      tarea_phys,
-      tgates,
-      tarea);
+      qor.size(), tinput_nodes, tinput_ge, tpred_aig, tgates_phys, tarea_phys, tgates, tarea);
   if (max_region_depth >= 0) {
     j += std::format(",\"max_region_depth\":{}", max_region_depth);
   }
@@ -681,14 +639,11 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     // The partition-boundary refinement's scoreboard: crossing port bits seen
     // and cells whose drive strength it changed (0/0 when it could not run:
     // no delay target or no NLDM Liberty).
-    j += std::format(",\"boundary\":{{\"bits\":{},\"resized\":{},\"rounds\":{}}}",
-                     tboundary_bits,
-                     tboundary_resized,
-                     opts.boundary_rounds);
+    j += std::format(",\"boundary\":{{\"bits\":{},\"resized\":{},\"rounds\":{}}}", tboundary_bits, tboundary_resized, opts.boundary_rounds);
   }
   if (worst >= 0) {
-    const auto& w  = qor[static_cast<size_t>(worst)];
-    j             += std::format(",\"max_delay\":{:.4f},\"critical_region\":\"{}\"", w.delay, jesc(w.module));
+    const auto& w = qor[static_cast<size_t>(worst)];
+    j += std::format(",\"max_delay\":{:.4f},\"critical_region\":\"{}\"", w.delay, jesc(w.module));
     if (!w.crit_output.empty()) {
       j += std::format(",\"critical_output\":\"{}\"", jesc(w.crit_output));
     }
@@ -700,44 +655,28 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
   if (incr != nullptr) {
     // The agent loop reads its "did the edit change anything" answer here: a
     // NoChange edit is hits == regions, misses == 0, in O(#regions) lookups.
-    j += std::format(",\"incremental\":{{\"enabled\":true,\"regions\":{},\"hits\":{},\"misses\":{},\"hit_ms\":{:.1f},"
-                     "\"miss_ms\":{:.1f},\"abc_started\":{}}}",
-                     qor.size(),
-                     incr->hits(),
-                     incr->misses(),
-                     hit_ms,
-                     miss_ms,
-                     abc_started ? 1 : 0);
+    j += std::format(
+        ",\"incremental\":{{\"enabled\":true,\"regions\":{},\"hits\":{},\"misses\":{},\"hit_ms\":{:.1f},"
+        "\"miss_ms\":{:.1f},\"abc_started\":{}}}",
+        qor.size(), incr->hits(), incr->misses(), hit_ms, miss_ms, abc_started ? 1 : 0);
   } else {
     // The cache is off (no --workdir, or lhd.incremental=false): the same object, honestly disabled.
-    j += std::format(",\"incremental\":{{\"enabled\":false,\"regions\":{},\"hits\":0,\"misses\":0,\"hit_ms\":0,\"miss_ms\":0,"
-                     "\"abc_started\":1}}",
-                     qor.size());
+    j += std::format(
+        ",\"incremental\":{{\"enabled\":false,\"regions\":{},\"hits\":0,\"misses\":0,\"hit_ms\":0,\"miss_ms\":0,"
+        "\"abc_started\":1}}",
+        qor.size());
   }
   j += std::format(
       ",\"parallel\":{{\"requested\":{},\"limit\":{},\"peak_workers\":{},\"peak_abc\":{},\"memory_limit_bytes\":{},\"memory_"
       "waits\":{}}}",
-      opts.threads,
-      parallel.limit,
-      parallel.peak_workers,
-      parallel.peak_abc,
-      parallel.memory_limit,
-      parallel.memory_waits);
+      opts.threads, parallel.limit, parallel.peak_workers, parallel.peak_abc, parallel.memory_limit, parallel.memory_waits);
   j += ",\"memories\":[";
   for (size_t i = 0; i < memories.size(); ++i) {
-    const auto& m  = memories[i];
-    j             += std::format(
+    const auto& m = memories[i];
+    j += std::format(
         "{}{{\"module\":\"{}\",\"name\":\"{}\",\"bits\":{},\"size\":{},\"ports\":{},\"write_clocks\":{},"
         "\"realization\":\"{}\",\"reason\":\"{}\"}}",
-        i != 0 ? "," : "",
-        jesc(m.graph),
-        jesc(m.name),
-        m.bits,
-        m.size,
-        m.ports,
-        m.clocks,
-        m.realization,
-        jesc(m.reason));
+        i != 0 ? "," : "", jesc(m.graph), jesc(m.name), m.bits, m.size, m.ports, m.clocks, m.realization, jesc(m.reason));
   }
   j += "]";
   j += ",\"regions\":[";
@@ -749,16 +688,7 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     j += std::format(
         "{{\"module\":\"{}\",\"color\":{},\"input_nodes\":{},\"input_ge\":{},\"pred_aig\":{},\"gates\":{},"
         "\"area\":{:.4f},\"instances\":{},\"ms\":{:.1f},\"resynth\":{}",
-        jesc(q.module),
-        q.color,
-        q.input_nodes,
-        q.input_ge,
-        q.pred_aig,
-        q.gates,
-        q.area,
-        inst_of(q),
-        q.ms,
-        q.resynth ? 1 : 0);
+        jesc(q.module), q.color, q.input_nodes, q.input_ge, q.pred_aig, q.gates, q.area, inst_of(q), q.ms, q.resynth ? 1 : 0);
     j += std::format(",\"ctrl\":{}", q.ctrl ? 1 : 0);
     if (q.peak_rss_kb != 0) {
       j += std::format(",\"peak_rss_kb\":{}", q.peak_rss_kb);
@@ -803,11 +733,8 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
     if (q.boundary_delay_pre >= 0) {
       // The exact-environment view of the region before the boundary
       // re-size (its `delay`/`area` are the re-sized netlist's).
-      j += std::format(",\"boundary\":{{\"bits\":{},\"resized\":{},\"delay_pre\":{:.4f},\"area_pre\":{:.4f}}}",
-                       q.boundary_bits,
-                       q.boundary_resized,
-                       q.boundary_delay_pre,
-                       q.boundary_area_pre);
+      j += std::format(",\"boundary\":{{\"bits\":{},\"resized\":{},\"delay_pre\":{:.4f},\"area_pre\":{:.4f}}}", q.boundary_bits, q.boundary_resized,
+                       q.boundary_delay_pre, q.boundary_area_pre);
     } else if (q.boundary_bits > 0) {
       j += std::format(",\"boundary\":{{\"bits\":{}}}", q.boundary_bits);
     }
@@ -842,13 +769,11 @@ std::string shared_budget_suffix() {
 [[noreturn]] void fail_out_of_memory() {
   const uint64_t budget = livehd::cost::configured_budget_bytes();
   livehd::diag::err("pass.abc", "memory-exhausted", "unsupported")
-      .msg("{}: pass.abc ran out of memory (an allocation failed) under {}",
-           livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory),
+      .msg("{}: pass.abc ran out of memory (an allocation failed) under {}", livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory),
            budget == 0 ? std::string{"the host's memory (no process memory budget could be computed)"}
                        : std::format("the process RAM ceiling of {} MiB (lhd.ram_max_mb, auto = 80% of physical RAM; "
                                      "also the RLIMIT_AS backstop){}",
-                                     budget >> 20,
-                                     shared_budget_suffix()))
+                                     budget >> 20, shared_budget_suffix()))
       .hint(
           "color into smaller regions and map those (`lhd pass color synth --top <top> lg:... --stats` sizes them first), "
           "or synthesize on a host with more memory")
@@ -881,27 +806,21 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   livehd::debug::stage_memory("pass.abc", "entry");
   const auto unroll_carry_text = var.get("unroll_carry", "true");
-  if (unroll_carry_text != "true" && unroll_carry_text != "false" && unroll_carry_text != "1" && unroll_carry_text != "0"
-      && unroll_carry_text != "on" && unroll_carry_text != "off") {
-    livehd::diag::err("pass.abc", "bad-unroll-carry", "syntax")
-        .msg("synth.unroll_carry expects true|false, got '{}'", unroll_carry_text)
-        .emit();
+  if (unroll_carry_text != "true" && unroll_carry_text != "false" && unroll_carry_text != "1" && unroll_carry_text != "0" && unroll_carry_text != "on"
+      && unroll_carry_text != "off") {
+    livehd::diag::err("pass.abc", "bad-unroll-carry", "syntax").msg("synth.unroll_carry expects true|false, got '{}'", unroll_carry_text).emit();
     return;
   }
   const auto reassoc_text = var.get("reassoc", "true");
   if (reassoc_text != "true" && reassoc_text != "false") {
-    livehd::diag::err("pass.abc", "bad-reassoc", "syntax")
-        .msg("pass.abc.reassoc expects true|false, got '{}'", reassoc_text)
-        .emit();
+    livehd::diag::err("pass.abc", "bad-reassoc", "syntax").msg("pass.abc.reassoc expects true|false, got '{}'", reassoc_text).emit();
     return;
   }
   for (const char* name : {"state_sweep", "merge_registers", "flat_sweep", "clock_gate"}) {
     // A misspelt switch must not silently leave the dead state in the netlist.
     const auto text = var.get(name, "false");
     if (text != "true" && text != "false") {
-      livehd::diag::err("pass.abc", "bad-register-cleanup", "syntax")
-          .msg("pass.abc.{} expects true|false, got '{}'", name, text)
-          .emit();
+      livehd::diag::err("pass.abc", "bad-register-cleanup", "syntax").msg("pass.abc.{} expects true|false, got '{}'", name, text).emit();
       return;
     }
   }
@@ -910,77 +829,66 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
            std::pair{"clock_gate_min_bits", &clock_gate_min_bits},
            std::pair{   "clock_gate_depth",    &clock_gate_depth}
   }) {
-    const auto text      = std::string(var.get(name, std::to_string(*value)));
+    const auto text = std::string(var.get(name, std::to_string(*value)));
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), *value);
     if (ec != std::errc{} || end != text.data() + text.size() || *value == 0) {
-      livehd::diag::err("pass.abc", "bad-clock-gate", "syntax")
-          .msg("pass.abc.{} expects a positive 32-bit whole number, got '{}'", name, text)
-          .emit();
+      livehd::diag::err("pass.abc", "bad-clock-gate", "syntax").msg("pass.abc.{} expects a positive 32-bit whole number, got '{}'", name, text).emit();
       return;
     }
   }
-  auto prepared
-      = livehd::synth::prepare_design(var.graphs,
-                                      unroll_carry_text == "true" || unroll_carry_text == "1" || unroll_carry_text == "on",
-                                      "pass.abc",
-                                      nullptr,
-                                      var.get("specialize", "true") != "false",
-                                      reassoc_text == "true" ? livehd::synth::Loop_reassoc::all : livehd::synth::Loop_reassoc::none,
-                                      livehd::synth::State_options{.state_sweep     = var.get("state_sweep", "false") == "true",
-                                                                   .merge_registers = var.get("merge_registers", "false") == "true",
-                                                                   .flat_sweep      = var.get("flat_sweep", "false") == "true",
-                                                                   .clock_gate      = var.get("clock_gate", "false") == "true",
-                                                                   .clock_gate_min_bits = clock_gate_min_bits,
-                                                                   .clock_gate_depth    = clock_gate_depth,
-                                                                   .top                 = var.get("top", "")});
+  auto prepared = livehd::synth::prepare_design(var.graphs, unroll_carry_text == "true" || unroll_carry_text == "1" || unroll_carry_text == "on", "pass.abc",
+                                                nullptr, var.get("specialize", "true") != "false",
+                                                reassoc_text == "true" ? livehd::synth::Loop_reassoc::all : livehd::synth::Loop_reassoc::none,
+                                                livehd::synth::State_options{.state_sweep = var.get("state_sweep", "false") == "true",
+                                                                             .merge_registers = var.get("merge_registers", "false") == "true",
+                                                                             .flat_sweep = var.get("flat_sweep", "false") == "true",
+                                                                             .clock_gate = var.get("clock_gate", "false") == "true",
+                                                                             .clock_gate_min_bits = clock_gate_min_bits,
+                                                                             .clock_gate_depth = clock_gate_depth,
+                                                                             .top = var.get("top", "")});
   if (!prepared) {
     return;
   }
   auto& occurrence_graphs = prepared->roots;
-  auto& scratch_graphs    = prepared->definitions;
-  auto& resolve_graphs    = prepared->resolve_graphs;
-  auto& loops             = prepared->loops;
+  auto& scratch_graphs = prepared->definitions;
+  auto& resolve_graphs = prepared->resolve_graphs;
+  auto& loops = prepared->loops;
   if (truthy(var.get("stats", "false"))) {
-    std::print("pass.abc loops: independent={} carried={} expanded={} retained={} reassoc: guarded={} trees={} absorbed={}\n",
-               loops.independent,
-               loops.carried,
-               loops.expanded,
-               loops.independent + loops.carried - loops.expanded,
-               prepared->reassoc.guarded,
-               prepared->reassoc.roots,
+    std::print("pass.abc loops: independent={} carried={} expanded={} retained={} reassoc: guarded={} trees={} absorbed={}\n", loops.independent, loops.carried,
+               loops.expanded, loops.independent + loops.carried - loops.expanded, prepared->reassoc.guarded, prepared->reassoc.roots,
                prepared->reassoc.absorbed);
   }
 
-  auto       top                 = std::string{var.get("top", "")};
-  auto       out                 = std::string{var.get("out", "")};
-  auto       library             = std::string{var.get("library", "")};
-  auto       flow                = std::string{var.get("flow", "")};
-  auto       large_flow          = std::string{var.get("large_flow", "")};
-  auto       large_ge_s          = std::string{var.get("large_ge", "200000")};
-  bool       map_register        = truthy(var.get("register", "true"));
-  bool       drop_init           = truthy(var.get("drop_init", "false"));
-  bool       derived_clock       = truthy(var.get("derived_clock", "true"));
-  const bool memory_prune_reads  = truthy(var.get("memory_prune_reads", "true"));
-  const bool ware_zero_bits      = truthy(var.get("ware_zero_bits", "false"));
-  auto       memory_s            = std::string{var.get("memory", "auto")};
-  auto       memory_max_bits_s   = std::string{var.get("memory_max_bits", "1024")};
-  auto       register_max_bits_s = std::string{var.get("register_max_bits", "0")};
-  auto       delay               = std::string{var.get("delay", "")};
-  auto       load                = std::string{var.get("load", "")};
-  bool       boundary            = truthy(var.get("boundary", "false"));
-  auto       boundary_drive      = std::string{var.get("boundary_drive", "")};
-  bool       boundary_buffer     = truthy(var.get("boundary_buffer", "true"));
-  auto       io_load_s           = std::string{var.get("io_load", "-1")};
-  auto       boundary_rounds_s   = std::string{var.get("boundary_rounds", "1")};
-  bool       verbose             = truthy(var.get("verbose", "false"));
-  auto       adder_s             = std::string{var.get("adder", "auto")};
-  auto       bs_s                = std::string{var.get("block_size", "0")};
-  auto       mult_s              = std::string{var.get("multiplier", "auto")};
-  auto       qor_path            = std::string{var.get("qor", "")};
-  auto       region_opts_s       = std::string{var.get("region_opts", "")};
-  auto       area_flow           = std::string{var.get("area_flow", "")};
-  auto       reg_margin          = std::string{var.get("reg_margin", "auto")};
-  auto       flatten             = livehd::partition::parse_flatten_mode(var.get("flatten", "auto"), "pass.abc");
+  auto top = std::string{var.get("top", "")};
+  auto out = std::string{var.get("out", "")};
+  auto library = std::string{var.get("library", "")};
+  auto flow = std::string{var.get("flow", "")};
+  auto large_flow = std::string{var.get("large_flow", "")};
+  auto large_ge_s = std::string{var.get("large_ge", "200000")};
+  bool map_register = truthy(var.get("register", "true"));
+  bool drop_init = truthy(var.get("drop_init", "false"));
+  bool derived_clock = truthy(var.get("derived_clock", "true"));
+  const bool memory_prune_reads = truthy(var.get("memory_prune_reads", "true"));
+  const bool ware_zero_bits = truthy(var.get("ware_zero_bits", "false"));
+  auto memory_s = std::string{var.get("memory", "auto")};
+  auto memory_max_bits_s = std::string{var.get("memory_max_bits", "1024")};
+  auto register_max_bits_s = std::string{var.get("register_max_bits", "0")};
+  auto delay = std::string{var.get("delay", "")};
+  auto load = std::string{var.get("load", "")};
+  bool boundary = truthy(var.get("boundary", "false"));
+  auto boundary_drive = std::string{var.get("boundary_drive", "")};
+  bool boundary_buffer = truthy(var.get("boundary_buffer", "true"));
+  auto io_load_s = std::string{var.get("io_load", "-1")};
+  auto boundary_rounds_s = std::string{var.get("boundary_rounds", "1")};
+  bool verbose = truthy(var.get("verbose", "false"));
+  auto adder_s = std::string{var.get("adder", "auto")};
+  auto bs_s = std::string{var.get("block_size", "0")};
+  auto mult_s = std::string{var.get("multiplier", "auto")};
+  auto qor_path = std::string{var.get("qor", "")};
+  auto region_opts_s = std::string{var.get("region_opts", "")};
+  auto area_flow = std::string{var.get("area_flow", "")};
+  auto reg_margin = std::string{var.get("reg_margin", "auto")};
+  auto flatten = livehd::partition::parse_flatten_mode(var.get("flatten", "auto"), "pass.abc");
 
   livehd::abc::Region_opts_map region_opts;
   if (!region_opts_s.empty()) {
@@ -994,9 +902,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // `auto` starts from rca here; Region_driver picks Brent-Kung per region when that region has a delay budget.
   auto adder = livehd::synth::arith::parse_adder_kind(adder_s == "auto" ? "rca" : adder_s);
   if (!adder.has_value()) {
-    livehd::diag::err("pass.abc", "bad-adder", "io")
-        .msg("pass.abc: unknown adder '{}' (use rca|cska|cla|prefix|brent)", adder_s)
-        .fatal();
+    livehd::diag::err("pass.abc", "bad-adder", "io").msg("pass.abc: unknown adder '{}' (use rca|cska|cla|prefix|brent)", adder_s).fatal();
     return;
   }
   // `auto` starts from the three-greedy column compressor: across the corpus it
@@ -1004,19 +910,15 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // 0 losses, and a profile=on exploration still tries the others.
   auto multiplier = livehd::synth::arith::parse_mult_kind(mult_s == "auto" ? "tdm" : mult_s);
   if (!multiplier.has_value()) {
-    livehd::diag::err("pass.abc", "bad-multiplier", "io")
-        .msg("pass.abc: unknown multiplier '{}' (use auto|array|tree|csa|tdm)", mult_s)
-        .fatal();
+    livehd::diag::err("pass.abc", "bad-multiplier", "io").msg("pass.abc: unknown multiplier '{}' (use auto|array|tree|csa|tdm)", mult_s).fatal();
     return;
   }
   unsigned threads = 1;
   {
-    const auto text      = std::string{var.get("threads", "1")};
+    const auto text = std::string{var.get("threads", "1")};
     const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), threads);
     if (ec != std::errc{} || end != text.data() + text.size()) {
-      livehd::diag::err("pass.abc", "bad-threads", "io")
-          .msg("pass.abc: threads must be a non-negative integer, got '{}'", text)
-          .fatal();
+      livehd::diag::err("pass.abc", "bad-threads", "io").msg("pass.abc: threads must be a non-negative integer, got '{}'", text).fatal();
       return;
     }
   }
@@ -1024,23 +926,19 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   uint64_t ware_max_cells = 0;
   {
     const auto text = std::string{var.get("ware_max_cells", "200000")};
-    auto [p, ec]    = std::from_chars(text.data(), text.data() + text.size(), ware_max_cells);
+    auto [p, ec] = std::from_chars(text.data(), text.data() + text.size(), ware_max_cells);
     if (ec != std::errc{} || p != text.data() + text.size()) {
-      livehd::diag::err("pass.abc", "bad-ware-max-cells", "io")
-          .msg("pass.abc: ware_max_cells must be a non-negative integer, got '{}'", text)
-          .fatal();
+      livehd::diag::err("pass.abc", "bad-ware-max-cells", "io").msg("pass.abc: ware_max_cells must be a non-negative integer, got '{}'", text).fatal();
       return;
     }
   }
   uint64_t large_ge = 0;
   {
-    auto* b      = large_ge_s.data();
-    auto* e      = large_ge_s.data() + large_ge_s.size();
+    auto* b = large_ge_s.data();
+    auto* e = large_ge_s.data() + large_ge_s.size();
     auto [p, ec] = std::from_chars(b, e, large_ge);
     if (ec != std::errc{} || p != e) {
-      livehd::diag::err("pass.abc", "bad-large-ge", "io")
-          .msg("pass.abc: large_ge must be a non-negative integer, got '{}'", large_ge_s)
-          .fatal();
+      livehd::diag::err("pass.abc", "bad-large-ge", "io").msg("pass.abc: large_ge must be a non-negative integer, got '{}'", large_ge_s).fatal();
       return;
     }
   }
@@ -1050,19 +948,17 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   if (auto s = std::string{var.get("icg_fanout", "16")}; !s.empty()) {
     const char* b = s.data();
     const char* e = s.data() + s.size();
-    auto [p, ec]  = std::from_chars(b, e, icg_fanout);
+    auto [p, ec] = std::from_chars(b, e, icg_fanout);
     // 1 would never shrink a level (one buffer per sink): 0 disables, a tree needs >= 2.
     if (ec != std::errc{} || p != e || icg_fanout == 1 || icg_fanout > std::numeric_limits<uint32_t>::max()) {
-      livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax")
-          .msg("pass.abc.icg_fanout '{}' must be 0 (off) or an integer >= 2", s)
-          .fatal();
+      livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax").msg("pass.abc.icg_fanout '{}' must be 0 (off) or an integer >= 2", s).fatal();
     }
   }
   uint64_t input_clock_min = 8192;
   if (auto s = std::string{var.get("icg_input_min", "8192")}; !s.empty()) {
     const char* b = s.data();
     const char* e = s.data() + s.size();
-    auto [p, ec]  = std::from_chars(b, e, input_clock_min);
+    auto [p, ec] = std::from_chars(b, e, input_clock_min);
     if (ec != std::errc{} || p != e || input_clock_min > std::numeric_limits<uint32_t>::max()) {
       livehd::diag::err("pass.abc", "bad-icg-fanout", "syntax").msg("pass.abc.icg_input_min '{}' is not an integer", s).fatal();
     }
@@ -1070,9 +966,9 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   uint64_t max_fanout = 16;
   {
     const auto s_mf = std::string{var.get("max_fanout", "16")};
-    auto*      b    = s_mf.data();
-    auto*      e    = s_mf.data() + s_mf.size();
-    auto [p, ec]    = std::from_chars(b, e, max_fanout);
+    auto* b = s_mf.data();
+    auto* e = s_mf.data() + s_mf.size();
+    auto [p, ec] = std::from_chars(b, e, max_fanout);
     // The RANGE check is part of "no silent fallback": Map_options::max_fanout is
     // a uint32_t, so an out-of-range value would truncate -- 2^32 lands on 0,
     // which silently means "no fanout cap at all", the exact opposite of what was
@@ -1088,9 +984,9 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   uint64_t area_relax_pct = 0;
   {
     const auto s_ar = std::string{var.get("area_relax", "100")};
-    auto*      b    = s_ar.data();
-    auto*      e    = s_ar.data() + s_ar.size();
-    auto [p, ec]    = std::from_chars(b, e, area_relax_pct);
+    auto* b = s_ar.data();
+    auto* e = s_ar.data() + s_ar.size();
+    auto [p, ec] = std::from_chars(b, e, area_relax_pct);
     if (ec != std::errc{} || p != e || area_relax_pct > std::numeric_limits<uint32_t>::max()) {
       livehd::diag::err("pass.abc", "bad-area-relax", "io")
           .msg("pass.abc: area_relax must be an integer in [0, {}], got '{}'", std::numeric_limits<uint32_t>::max(), s_ar)
@@ -1104,8 +1000,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   if (reg_margin != "auto") {
     const auto* b = reg_margin.data();
     const auto* e = reg_margin.data() + reg_margin.size();
-    double      v = 0;
-    auto [p, ec]  = std::from_chars(b, e, v);
+    double v = 0;
+    auto [p, ec] = std::from_chars(b, e, v);
     if (ec != std::errc{} || p != e || v < 0) {
       livehd::diag::err("pass.abc", "bad-reg-margin", "io")
           .msg("pass.abc: reg_margin must be `auto` or a non-negative number of picoseconds, got '{}'", reg_margin)
@@ -1116,8 +1012,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   uint64_t register_max_bits = 0;
   {
-    auto* b      = register_max_bits_s.data();
-    auto* e      = register_max_bits_s.data() + register_max_bits_s.size();
+    auto* b = register_max_bits_s.data();
+    auto* e = register_max_bits_s.data() + register_max_bits_s.size();
     auto [p, ec] = std::from_chars(b, e, register_max_bits);
     if (ec != std::errc{} || p != e) {
       livehd::diag::err("pass.abc", "bad-register-max-bits", "io")
@@ -1133,8 +1029,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   uint64_t memory_max_bits = 1024;
   {
-    auto* b      = memory_max_bits_s.data();
-    auto* e      = memory_max_bits_s.data() + memory_max_bits_s.size();
+    auto* b = memory_max_bits_s.data();
+    auto* e = memory_max_bits_s.data() + memory_max_bits_s.size();
     auto [p, ec] = std::from_chars(b, e, memory_max_bits);
     if (ec != std::errc{} || p != e) {
       livehd::diag::err("pass.abc", "bad-memory-max-bits", "io")
@@ -1145,25 +1041,21 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   int block_size = 0;
   {
-    auto* b      = bs_s.data();
-    auto* e      = bs_s.data() + bs_s.size();
+    auto* b = bs_s.data();
+    auto* e = bs_s.data() + bs_s.size();
     auto [p, ec] = std::from_chars(b, e, block_size);
     if (ec != std::errc{} || p != e || block_size < 0) {
-      livehd::diag::err("pass.abc", "bad-block-size", "io")
-          .msg("pass.abc: block_size must be a non-negative integer, got '{}'", bs_s)
-          .fatal();
+      livehd::diag::err("pass.abc", "bad-block-size", "io").msg("pass.abc: block_size must be a non-negative integer, got '{}'", bs_s).fatal();
       return;
     }
   }
 
   float io_load = -1.0f;
   {
-    char*       end = nullptr;
-    const float v   = std::strtof(io_load_s.c_str(), &end);
+    char* end = nullptr;
+    const float v = std::strtof(io_load_s.c_str(), &end);
     if (io_load_s.empty() || end == io_load_s.c_str() || *end != '\0') {
-      livehd::diag::err("pass.abc", "bad-io-load", "io")
-          .msg("pass.abc: io_load must be a number in fF, got '{}'", io_load_s)
-          .fatal();
+      livehd::diag::err("pass.abc", "bad-io-load", "io").msg("pass.abc: io_load must be a number in fF, got '{}'", io_load_s).fatal();
       return;
     }
     io_load = v;
@@ -1171,8 +1063,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
 
   int boundary_rounds = 1;
   {
-    auto* b      = boundary_rounds_s.data();
-    auto* e      = boundary_rounds_s.data() + boundary_rounds_s.size();
+    auto* b = boundary_rounds_s.data();
+    auto* e = boundary_rounds_s.data() + boundary_rounds_s.size();
     auto [p, ec] = std::from_chars(b, e, boundary_rounds);
     if (ec != std::errc{} || p != e || boundary_rounds < 1 || boundary_rounds > 64) {
       livehd::diag::err("pass.abc", "bad-boundary-rounds", "io")
@@ -1184,67 +1076,63 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
 
   livehd::abc::Map_options opts;
   opts.io_feedback = var.synthesis_feedback;
-  opts.flow        = flow;
-  opts.pre         = std::string{var.get("pre", "")};
+  opts.flow = flow;
+  opts.pre = std::string{var.get("pre", "")};
   if (!livehd::synth_attr::valid_abc_pre(opts.pre)) {
     livehd::diag::err("pass.abc", "bad-pre", "syntax")
         .msg("pass.abc.pre '{}' is not a ';'-separated list of allow-listed ABC optimization steps", opts.pre)
         .fatal();
   }
-  opts.boundary           = boundary;
-  opts.boundary_buffer    = boundary_buffer;
-  opts.boundary_rounds    = boundary_rounds;
-  opts.boundary_drive     = boundary_drive;
-  opts.io_load            = io_load;
-  opts.max_fanout         = static_cast<uint32_t>(max_fanout);
-  opts.icg_fanout         = static_cast<uint32_t>(icg_fanout);
-  opts.input_clock_min    = static_cast<uint32_t>(input_clock_min);
-  opts.area_relax_pct     = static_cast<uint32_t>(area_relax_pct);
-  opts.area_flow          = area_flow;
-  opts.reg_margin         = reg_margin;
-  opts.large_flow         = large_flow;
+  opts.boundary = boundary;
+  opts.boundary_buffer = boundary_buffer;
+  opts.boundary_rounds = boundary_rounds;
+  opts.boundary_drive = boundary_drive;
+  opts.io_load = io_load;
+  opts.max_fanout = static_cast<uint32_t>(max_fanout);
+  opts.icg_fanout = static_cast<uint32_t>(icg_fanout);
+  opts.input_clock_min = static_cast<uint32_t>(input_clock_min);
+  opts.area_relax_pct = static_cast<uint32_t>(area_relax_pct);
+  opts.area_flow = area_flow;
+  opts.reg_margin = reg_margin;
+  opts.large_flow = large_flow;
   opts.large_flow_latches = truthy(var.get("large_flow_latches", "true")) && large_flow == kDefaultLargeFlow;
-  opts.large_ge           = large_ge;
-  opts.ware_max_cells     = ware_max_cells;
-  opts.map_register       = map_register;
-  opts.drop_init          = drop_init;
-  opts.port_bypass        = truthy(var.get("port_bypass", "false"));
-  opts.derived_clock      = derived_clock;
-  opts.memory_fold        = *memory_fold;
-  opts.memory_max_bits    = memory_max_bits;
-  opts.register_max_bits  = register_max_bits;
-  opts.dff_cell           = std::string{var.get("dff_cell", "")};
-  opts.delay              = delay;
-  opts.load               = load;
-  opts.verbose            = verbose;
-  opts.adder              = adder.value();
-  opts.auto_adder         = adder_s == "auto" && block_size == 0;
-  opts.force_remap        = truthy(var.get("tune_finalize", "false"));
-  opts.tune_profile       = std::string(var.get("tune_profile", "auto"));
-  opts.tune_validate      = std::string(var.get("tune_validate", "structural"));
-  opts.ware_trials        = opts.tune_profile == "on";
-  opts.tune_attempts      = static_cast<uint32_t>(std::stoul(std::string(var.get("tune_attempts", "24"))));
-  opts.tune_patience      = static_cast<uint32_t>(std::stoul(std::string(var.get("tune_patience", "3"))));
-  opts.tune_min_share     = std::stod(std::string(var.get("tune_min_share", "0.02")));
-  opts.tune_store         = std::make_shared<livehd::synth::Tune_store>(std::string(var.get("tune_dir", "")),
-                                                                        std::string(var.get("tune_file", "")),
-                                                                        std::string(var.get("tune_export", "")),
-                                                                        var.get("tune_persist", "true") != "false",
-                                                                        opts.tune_profile != "off",
-                                                                        opts.tune_validate,
-                                                                        std::string(var.get("tune_metadata", "[]")),
-                                                                        std::string(var.get("tune_design", "")));
-  opts.auto_multiplier    = mult_s == "auto";
-  auto barrel             = std::string{var.get("barrel", "auto")};
+  opts.large_ge = large_ge;
+  opts.ware_max_cells = ware_max_cells;
+  opts.map_register = map_register;
+  opts.drop_init = drop_init;
+  opts.port_bypass = truthy(var.get("port_bypass", "false"));
+  opts.derived_clock = derived_clock;
+  opts.memory_fold = *memory_fold;
+  opts.memory_max_bits = memory_max_bits;
+  opts.register_max_bits = register_max_bits;
+  opts.dff_cell = std::string{var.get("dff_cell", "")};
+  opts.delay = delay;
+  opts.load = load;
+  opts.verbose = verbose;
+  opts.adder = adder.value();
+  opts.auto_adder = adder_s == "auto" && block_size == 0;
+  opts.force_remap = truthy(var.get("tune_finalize", "false"));
+  opts.tune_profile = std::string(var.get("tune_profile", "auto"));
+  opts.tune_validate = std::string(var.get("tune_validate", "structural"));
+  opts.ware_trials = opts.tune_profile == "on";
+  opts.tune_attempts = static_cast<uint32_t>(std::stoul(std::string(var.get("tune_attempts", "24"))));
+  opts.tune_patience = static_cast<uint32_t>(std::stoul(std::string(var.get("tune_patience", "3"))));
+  opts.tune_min_share = std::stod(std::string(var.get("tune_min_share", "0.02")));
+  opts.tune_store = std::make_shared<livehd::synth::Tune_store>(std::string(var.get("tune_dir", "")), std::string(var.get("tune_file", "")),
+                                                                std::string(var.get("tune_export", "")), var.get("tune_persist", "true") != "false",
+                                                                opts.tune_profile != "off", opts.tune_validate, std::string(var.get("tune_metadata", "[]")),
+                                                                std::string(var.get("tune_design", "")));
+  opts.auto_multiplier = mult_s == "auto";
+  auto barrel = std::string{var.get("barrel", "auto")};
   if (barrel != "auto" && barrel != "log" && barrel != "reverse") {
     livehd::diag::err("pass.abc", "bad-barrel", "io").msg("barrel must be auto|log|reverse").fatal();
     return;
   }
-  opts.auto_barrel      = barrel == "auto";
-  opts.reverse_barrel   = barrel == "reverse";
-  opts.block_size       = block_size;
-  opts.multiplier       = multiplier.value();
-  opts.threads          = threads;
+  opts.auto_barrel = barrel == "auto";
+  opts.reverse_barrel = barrel == "reverse";
+  opts.block_size = block_size;
+  opts.multiplier = multiplier.value();
+  opts.threads = threads;
   if (configure) {
     configure(opts);
   }
@@ -1297,7 +1185,6 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   uint64_t dead_nodes = 0;
   for (const auto& graph : scratch_graphs) {
     dead_nodes += livehd::satopt::drop_dead_logic(graph.get());
-    livehd::synth::rewrite_unplaceable_latches(graph.get());
   }
   if (dead_nodes != 0) {
     std::print("[pass.abc] dropped {} dead combinational node(s) before mapping\n", dead_nodes);
@@ -1312,7 +1199,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     }
   }
   opts.ware_arith = ware_policy.arith;
-  opts.ware_cmp   = ware_policy.cmp;
+  opts.ware_cmp = ware_policy.cmp;
   opts.ware_shift = ware_policy.shift;
   std::set<int> option_colors;
   for (const auto& [color, ro] : region_opts) {
@@ -1322,14 +1209,13 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // memory's ports (a cprop `cond * lanes` enable, a constant lane pattern),
   // which a ware extraction would turn into an opaque instance. Without it the
   // historical order (ware first) is unchanged.
-  std::vector<livehd::synth::Memory_row>    memory_table;
+  std::vector<livehd::synth::Memory_row> memory_table;
   std::vector<std::shared_ptr<hhds::Graph>> memory_modules, ware_modules;
   if (memory_prune_reads) {
-    memory_modules
-        = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table, true);
+    memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table, true);
     ware_modules = livehd::synth::build_ware_modules(scratch_graphs, ware_policy, option_colors, ware_zero_bits);
   } else {
-    ware_modules   = livehd::synth::build_ware_modules(scratch_graphs, ware_policy, option_colors, ware_zero_bits);
+    ware_modules = livehd::synth::build_ware_modules(scratch_graphs, ware_policy, option_colors, ware_zero_bits);
     memory_modules = livehd::synth::build_memory_modules(scratch_graphs, opts.memory_fold, opts.memory_max_bits, &memory_table);
   }
   resolve_graphs.insert(resolve_graphs.end(), ware_modules.begin(), ware_modules.end());
@@ -1343,11 +1229,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
           .msg(
               "pass.abc: state sweep of the lowered memories removed {} unobserved register(s) and {} cell(s), narrowed {} and "
               "split {} register(s), dropping {} unobserved register bit(s)",
-              swept->registers_removed,
-              swept->cells_removed,
-              swept->registers_trimmed,
-              swept->registers_split,
-              swept->trimmed_bits)
+              swept->registers_removed, swept->cells_removed, swept->registers_trimmed, swept->registers_split, swept->trimmed_bits)
           .emit();
     }
   }
@@ -1362,7 +1244,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // mismatch (edited Liberty, different mapping mode) starts cold before any
   // region is digested. The out dir is wiped by the kernel every run, so a cache
   // living inside it would self-destruct -- refuse the overlap.
-  auto                                         cache_dir = std::string{var.get("cache_dir", "")};
+  auto cache_dir = std::string{var.get("cache_dir", "")};
   // The library ABC maps with is kept beside the mapped bodies, for the next run (abc_scl.hpp).
   opts.liberty_cache = cache_dir.empty() ? std::string{} : cache_dir + "_lib";
   // The cache's two graph libraries (mapped bodies, pre-mapping bodies) are opened through the
@@ -1377,7 +1259,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // the cache salt below needs the resolved pick (not the raw, usually empty,
   // `dff_cell` option) before any region is digested, and abc.json reports it
   // even on an all-hit run that never starts ABC. The mapper takes it as-is.
-  livehd::liberty::Dff_selection               dff_sel;
+  livehd::liberty::Dff_selection dff_sel;
   if (map_register) {
     dff_sel = livehd::liberty::resolve_dff_cells(opts.library, opts.dff_cell);
   }
@@ -1392,28 +1274,20 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
       for (size_t i = 0; i < skipped.size() && i < 3; ++i) {
         eg += (i == 0 ? "" : ", ") + skipped[i];
       }
-      livehd::diag::warn("pass.abc", "dont-use", "io")
-          .msg("pass.abc ignored {} Liberty cell(s) marked dont_use (e.g. {})", skipped.size(), eg)
-          .emit();
+      livehd::diag::warn("pass.abc", "dont-use", "io").msg("pass.abc ignored {} Liberty cell(s) marked dont_use (e.g. {})", skipped.size(), eg).emit();
     }
   }
-  opts.tune_salt = livehd::synth::Region_cache::make_salt(livehd::fold_salt_mix(livehd::abc::kAbcSrcSalt),
-                                                          opts.library,
-                                                          opts.map_register,
-                                                          opts.memory_fold,
-                                                          opts.memory_max_bits,
-                                                          livehd::liberty::dff_selection_descriptor(dff_sel, opts.dff_cell)
-                                                              + (opts.drop_init ? "+drop_init" : "")
-                                                              + (opts.port_bypass ? "+port_bypass" : "")
-                                                              + (opts.derived_clock ? "+derived_clock" : ""));
+  opts.tune_salt = livehd::synth::Region_cache::make_salt(
+      livehd::fold_salt_mix(livehd::abc::kAbcSrcSalt), opts.library, opts.map_register, opts.memory_fold, opts.memory_max_bits,
+      livehd::liberty::dff_selection_descriptor(dff_sel, opts.dff_cell) + (opts.drop_init ? "+drop_init" : "") + (opts.port_bypass ? "+port_bypass" : "")
+          + (opts.derived_clock ? "+derived_clock" : ""));
   if (!cache_dir.empty()) {
     std::error_code ec;
-    const auto      canon_cache = std::filesystem::weakly_canonical(cache_dir, ec);
-    const auto      canon_out   = std::filesystem::weakly_canonical(out, ec);
+    const auto canon_cache = std::filesystem::weakly_canonical(cache_dir, ec);
+    const auto canon_out = std::filesystem::weakly_canonical(out, ec);
     if (canon_cache == canon_out) {
       livehd::diag::err("pass.abc", "cache-dir", "io")
-          .msg("pass.abc: cache directory '{}' must differ from the --emit-dir lg: output (the output is purged every run)",
-               cache_dir)
+          .msg("pass.abc: cache directory '{}' must differ from the --emit-dir lg: output (the output is purged every run)", cache_dir)
           .fatal();
       return;
     }
@@ -1469,19 +1343,19 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   // pass.satopt's boundary stage, on each graph the partitioner is about to cut (its final colors are on it): what a
   // color's logic makes constant is otherwise a free input of the colors that read it.
-  livehd::satopt::Report               boundary_report;
-  double                               boundary_ms = 0, boundary_instances_ms = 0;
-  std::function<void(hhds::Graph*)>    boundary_stage;
+  livehd::satopt::Report boundary_report;
+  double boundary_ms = 0, boundary_instances_ms = 0;
+  std::function<void(hhds::Graph*)> boundary_stage;
   std::optional<livehd::satopt::Meter> boundary_meter;
   // synth.boundary_bits: the structural part, always on. No constant and no unread bit crosses a color.
-  livehd::synth::Color_boundary_stats  color_boundary;
-  const bool                           boundary_bits = var.get("boundary_bits", "true") != "false";
+  livehd::synth::Color_boundary_stats color_boundary;
+  const bool boundary_bits = var.get("boundary_bits", "true") != "false";
   if (boundary_bits) {
     boundary_stage = [&color_boundary](hhds::Graph* graph) { color_boundary.add(livehd::synth::trim_color_boundaries(graph)); };
   }
   if (var.get("satopt_boundary", "false") == "true") {
     std::string error;
-    const auto  budget = livehd::satopt::parse_budget(var.get("satopt_budget", ""), &error);
+    const auto budget = livehd::satopt::parse_budget(var.get("satopt_budget", ""), &error);
     if (!budget) {
       livehd::diag::err("pass.abc", "bad-option", "usage").msg("pass.abc: satopt_budget: {}", error).fatal();
     }
@@ -1491,56 +1365,45 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     {
       const auto start = std::chrono::steady_clock::now();
       boundary_meter->begin_stage(1);
-      livehd::satopt::prove_instance_bits(resolve_graphs, top, livehd::satopt::Profile::shared,
-                                          boundary_report.at(livehd::satopt::Stage::boundary), *boundary_meter);
+      livehd::satopt::prove_instance_bits(resolve_graphs, top, livehd::satopt::Profile::shared, boundary_report.at(livehd::satopt::Stage::boundary),
+                                          *boundary_meter);
       boundary_instances_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     }
-    boundary_stage = [&boundary_report, &boundary_ms, &boundary_meter, &color_boundary, boundary_bits,
-                      budget = *budget](hhds::Graph* graph) {
+    boundary_stage = [&boundary_report, &boundary_ms, &boundary_meter, &color_boundary, boundary_bits, budget = *budget](hhds::Graph* graph) {
       if (boundary_bits) {
         color_boundary.add(livehd::synth::trim_color_boundaries(graph));
       }
-      const auto              start = std::chrono::steady_clock::now();
+      const auto start = std::chrono::steady_clock::now();
       livehd::satopt::Options sat;
-      sat.stages  = livehd::satopt::Stage_set{livehd::satopt::Stage::boundary};
+      sat.stages = livehd::satopt::Stage_set{livehd::satopt::Stage::boundary};
       sat.profile = livehd::satopt::Profile::shared;
-      sat.budget  = budget;
+      sat.budget = budget;
       boundary_report.merge(livehd::satopt::run(graph, sat, &*boundary_meter));
       boundary_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     };
   }
-  bool       dbg         = false;
+  bool dbg = false;
   const bool partitioned = Pass_partition::build_decomposition(
-      resolve_graphs,
-      &outlib,
-      top,
-      dbg,
-      [&mapper](const livehd::partition::Region_body& rb) { mapper.map_region(rb); },
-      flatten,
-      /*want_pre_bodies=*/mapper.incremental() || opts.ware_trials || !var.get("tune_file", "").empty()
-          || opts.tune_store->imported(),
-      threads == 1 ? livehd::partition::Body_batch_builder{}
-                   : [&mapper](std::span<const livehd::partition::Region_body> batch) { mapper.map_regions(batch); },
-      2 * livehd::synth::synthesis_thread_limit(threads, std::thread::hardware_concurrency()),
-      loops.preserved_defs,
-      boundary_stage);
+      resolve_graphs, &outlib, top, dbg, [&mapper](const livehd::partition::Region_body& rb) { mapper.map_region(rb); }, flatten,
+      /*want_pre_bodies=*/mapper.incremental() || opts.ware_trials || !var.get("tune_file", "").empty() || opts.tune_store->imported(),
+      threads == 1 ? livehd::partition::Body_batch_builder{} : [&mapper](std::span<const livehd::partition::Region_body> batch) { mapper.map_regions(batch); },
+      2 * livehd::synth::synthesis_thread_limit(threads, std::thread::hardware_concurrency()), loops.preserved_defs, boundary_stage);
   if (boundary_bits && color_boundary.constant_values + color_boundary.unread_values > 0) {
     livehd::diag::stat("pass.abc", "boundary-bits", "progress")
-        .msg("pass.abc: color boundaries: {} constant bit(s) of {} value(s) read as constants by other colors, {} unread "
-             "bit(s) of {} value(s) cleared",
-             color_boundary.constant_bits, color_boundary.constant_values, color_boundary.unread_bits,
-             color_boundary.unread_values)
+        .msg(
+            "pass.abc: color boundaries: {} constant bit(s) of {} value(s) read as constants by other colors, {} unread "
+            "bit(s) of {} value(s) cleared",
+            color_boundary.constant_bits, color_boundary.constant_values, color_boundary.unread_bits, color_boundary.unread_values)
         .emit();
-    std::print("pass.abc boundary bits: {} constant bit(s) of {} value(s), {} unread bit(s) of {} value(s)\n",
-               color_boundary.constant_bits, color_boundary.constant_values, color_boundary.unread_bits,
-               color_boundary.unread_values);
+    std::print("pass.abc boundary bits: {} constant bit(s) of {} value(s), {} unread bit(s) of {} value(s)\n", color_boundary.constant_bits,
+               color_boundary.constant_values, color_boundary.unread_bits, color_boundary.unread_values);
   }
   if (var.get("satopt_boundary", "false") == "true") {
     const auto& r = boundary_report.at(livehd::satopt::Stage::boundary);
-    std::print("pass.abc satopt boundary: instances {:.1f} ms + colors {:.1f} ms over {} graph(s), {} candidate value(s), {} "
-               "queries, {} proven, {} refuted, {} unknown, {} constant bit(s), {} budget skip(s)\n",
-               boundary_instances_ms, boundary_ms, boundary_report.graphs, r.candidates, r.queries, r.proven, r.refuted,
-               r.unknown, r.bits, r.budget_skips);
+    std::print(
+        "pass.abc satopt boundary: instances {:.1f} ms + colors {:.1f} ms over {} graph(s), {} candidate value(s), {} "
+        "queries, {} proven, {} refuted, {} unknown, {} constant bit(s), {} budget skip(s)\n",
+        boundary_instances_ms, boundary_ms, boundary_report.graphs, r.candidates, r.queries, r.proven, r.refuted, r.unknown, r.bits, r.budget_skips);
   }
 
   mapper.finish_parallel();
@@ -1593,8 +1456,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     mapper.refine_boundaries(outlib, top);
   }
   mapper.stop();  // no-op when neither mapping nor ware trials need ABC
-  bool       canonical_final = false;
-  const auto canonical_qor   = out + "/tune_finalize_qor.json";
+  bool canonical_final = false;
+  const auto canonical_qor = out + "/tune_finalize_qor.json";
   if (opts.ware_trials && std::any_of(mapper.qor().begin(), mapper.qor().end(), [](const auto& q) { return q.ware_trials > 0; })
       && !mapper.admission_refusal()) {
     // Trials size one body against an evolving stitched environment. Reset
@@ -1618,11 +1481,11 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   if (opts.ware_trials && opts.tune_validate != "structural") {
     const auto model_path = out + "/tune_models";
-    Eprp_var   models;
+    Eprp_var models;
     models.add("files", library);
     models.add("out", model_path);
     Pass_liberty::gensim(models);
-    auto&                                        model_lib = livehd::Hhds_graph_library::instance(model_path);
+    auto& model_lib = livehd::Hhds_graph_library::instance(model_path);
     absl::flat_hash_map<hhds::Gid, hhds::Graph*> definitions;
     for (auto gid : model_lib.all_gids()) {
       if (auto g = model_lib.get_graph(gid)) {
@@ -1640,13 +1503,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
       }
     }
     const auto proof = [&](hhds::Graph* ref, hhds::Graph* impl, std::string_view name) {
-      return livehd::synth::validate_tune_equivalence(ref,
-                                                      impl,
-                                                      definitions,
-                                                      *opts.tune_store,
-                                                      "pass.abc",
-                                                      opts.tune_validate,
-                                                      name);
+      return livehd::synth::validate_tune_equivalence(ref, impl, definitions, *opts.tune_store, "pass.abc", opts.tune_validate, name);
     };
     if (opts.tune_validate == "region") {
       mapper.validate_tuning(proof);
@@ -1657,7 +1514,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
           ref = g.get();
         }
       }
-      auto       impl   = outlib.find_io(top);
+      auto impl = outlib.find_io(top);
       const bool proven = ref && impl && proof(ref, impl->get_graph().get(), top);
       opts.tune_store->authorize_all(proven);
       opts.tune_store->save();
@@ -1700,8 +1557,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
                           "coloring; under `--set pass.color.synth.mode=synth|pipe` the size window "
                           "`pass.color.synth.max_ge` is what splits a region instead",
                           top))
-        .hint(
-            "--set lhd.ram_max_mb=N raises or pins the measured process RAM ceiling (auto = 80% of the machine)")
+        .hint("--set lhd.ram_max_mb=N raises or pins the measured process RAM ceiling (auto = 80% of the machine)")
         .fatal();
   }
 
@@ -1710,19 +1566,10 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
 
   if (!canonical_final) {
-    emit_qor(mapper.qor(),
-             top,
-             opts,
-             qor_path,
-             incr.get(),
-             mapper.backend_started(),
-             hier,
-             dff_sel,
-             mapper.parallel_stats(),
-             memory_table);
+    emit_qor(mapper.qor(), top, opts, qor_path, incr.get(), mapper.backend_started(), hier, dff_sel, mapper.parallel_stats(), memory_table);
   } else if (!qor_path.empty()) {
-    std::ifstream       in(canonical_qor);
-    const std::string   contents{std::istreambuf_iterator<char>(in), {}};
+    std::ifstream in(canonical_qor);
+    const std::string contents{std::istreambuf_iterator<char>(in), {}};
     rapidjson::Document doc;
     doc.Parse(contents.c_str());
     if (!doc.IsObject() || !doc.HasMember("regions")) {

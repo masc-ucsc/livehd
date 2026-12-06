@@ -1,5 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "fnv1a.hpp"
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "fold_engine.hpp"
 
 #include <atomic>
@@ -8,6 +7,7 @@
 #include <mutex>
 
 #include "debug_env.hpp"
+#include "fnv1a.hpp"
 
 namespace livehd {
 
@@ -15,7 +15,7 @@ namespace {
 std::atomic<Fold_cost> g_cost{Fold_cost::synth};
 
 struct Rules_disable {
-  std::mutex  mutex;
+  std::mutex mutex;
   std::string list;
 };
 Rules_disable& rules_disable() {
@@ -24,7 +24,7 @@ Rules_disable& rules_disable() {
 }
 
 struct Counters {
-  std::mutex                      mutex;
+  std::mutex mutex;
   std::map<std::string, uint64_t> counts;
 };
 
@@ -41,17 +41,17 @@ bool log_enabled() {
 
 const char* fold_cost_name(Fold_cost cost) { return cost == Fold_cost::sim ? "sim" : "synth"; }
 
-void      set_fold_default_cost(Fold_cost cost) { g_cost.store(cost, std::memory_order_relaxed); }
+void set_fold_default_cost(Fold_cost cost) { g_cost.store(cost, std::memory_order_relaxed); }
 Fold_cost fold_default_cost() { return g_cost.load(std::memory_order_relaxed); }
 
 void set_fold_rules_disable(std::string list) {
-  auto&                 r = rules_disable();
+  auto& r = rules_disable();
   const std::lock_guard lock(r.mutex);
   r.list = std::move(list);
 }
 
 std::string fold_rules_disable() {
-  auto&                 r = rules_disable();
+  auto& r = rules_disable();
   const std::lock_guard lock(r.mutex);
   return r.list;
 }
@@ -66,13 +66,11 @@ std::string fold_descriptor() {
   return text;
 }
 
-uint64_t fold_salt_mix(uint64_t salt) {
-  return livehd::hash_util::fnv1a64(fold_descriptor(), salt ^ livehd::hash_util::kFnv1a64_offset);
-}
+uint64_t fold_salt_mix(uint64_t salt) { return livehd::hash_util::fnv1a64(fold_descriptor(), salt ^ livehd::hash_util::kFnv1a64_offset); }
 
 void fold_note(std::string_view site) {
   {
-    auto&                 c = counters();
+    auto& c = counters();
     const std::lock_guard lock(c.mutex);
     ++c.counts[std::string{site}];
   }
@@ -82,14 +80,14 @@ void fold_note(std::string_view site) {
 }
 
 uint64_t fold_count(std::string_view site) {
-  auto&                 c = counters();
+  auto& c = counters();
   const std::lock_guard lock(c.mutex);
-  const auto            it = c.counts.find(std::string{site});
+  const auto it = c.counts.find(std::string{site});
   return it == c.counts.end() ? 0 : it->second;
 }
 
 void fold_counters_reset() {
-  auto&                 c = counters();
+  auto& c = counters();
   const std::lock_guard lock(c.mutex);
   c.counts.clear();
 }

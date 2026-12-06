@@ -41,8 +41,7 @@ inline constexpr uint32_t kArray_blast_index_bits = 5;
 
 class Array_blaster {
 public:
-  explicit Array_blaster(cvc5::TermManager& tm, uint32_t max_index_bits = kArray_blast_index_bits)
-      : tm_(tm), max_index_bits_(max_index_bits) {}
+  explicit Array_blaster(cvc5::TermManager& tm, uint32_t max_index_bits = kArray_blast_index_bits) : tm_(tm), max_index_bits_(max_index_bits) {}
 
   // The rewrite of a non-array term (Boolean or bit-vector), or `t` itself
   // when it contains no small array. Null after a failure.
@@ -74,16 +73,16 @@ public:
 
 private:
   const std::vector<cvc5::Term>& entries(const cvc5::Term& a);
-  void                           visit(const cvc5::Term& root);
-  void                           finish(const cvc5::Term& t);
-  cvc5::Term                     index_eq(const cvc5::Term& idx, size_t e);
-  cvc5::Term                     array_value(const cvc5::Sort& sort, const std::vector<cvc5::Term>& vals);
+  void visit(const cvc5::Term& root);
+  void finish(const cvc5::Term& t);
+  cvc5::Term index_eq(const cvc5::Term& idx, size_t e);
+  cvc5::Term array_value(const cvc5::Sort& sort, const std::vector<cvc5::Term>& vals);
 
-  cvc5::TermManager&                                       tm_;
-  uint32_t                                                 max_index_bits_;
-  bool                                                     failed_          = false;
-  bool                                                     saw_large_array_ = false;
-  std::unordered_map<cvc5::Term, cvc5::Term>               memo_;      // non-array term -> rewrite
+  cvc5::TermManager& tm_;
+  uint32_t max_index_bits_;
+  bool failed_ = false;
+  bool saw_large_array_ = false;
+  std::unordered_map<cvc5::Term, cvc5::Term> memo_;                   // non-array term -> rewrite
   std::unordered_map<cvc5::Term, std::vector<cvc5::Term>> arr_memo_;  // small array term -> entries
 };
 

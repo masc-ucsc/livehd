@@ -11,7 +11,7 @@
 namespace livehd::muxctx {
 struct Bool_condition {
   hhds::Pin_class base;
-  bool            true_when_base = true;
+  bool true_when_base = true;
 };
 
 inline std::optional<bool> const_truth(const hhds::Pin_class& pin) {
@@ -34,13 +34,13 @@ std::optional<Bool_condition> compute_condition(const hhds::Pin_class& pin, cons
     return Bool_condition{pin, true};
   }
   const auto node = pin.get_master_node();
-  const auto op   = gu::type_op_of(node);
+  const auto op = gu::type_op_of(node);
   if (op != Ntype_op::Mux && op != Ntype_op::EQ && op != Ntype_op::Xor) {
     return Bool_condition{pin, true};
   }
-  const size_t                   count = op == Ntype_op::Mux ? 3 : 2;
+  const size_t count = op == Ntype_op::Mux ? 3 : 2;
   std::array<hhds::Pin_class, 3> inputs;
-  size_t                         used = 0;
+  size_t used = 0;
   for (auto sink : node.inp_sorted_pins()) {
     if (used == count || sink.get_port_id() != used) {
       return Bool_condition{pin, true};
@@ -51,13 +51,13 @@ std::optional<Bool_condition> compute_condition(const hhds::Pin_class& pin, cons
     return Bool_condition{pin, true};
   }
   hhds::Pin_class base;
-  bool            invert = true;
+  bool invert = true;
   if (op == Ntype_op::Mux) {
     const auto f = const_truth(inputs[1]), t = const_truth(inputs[2]);
     if (!f || !t || *f == *t) {
       return Bool_condition{pin, true};
     }
-    base   = inputs[0];
+    base = inputs[0];
     invert = !*t;
   } else {
     for (size_t i = 0; i < 2; ++i) {
@@ -66,12 +66,11 @@ std::optional<Bool_condition> compute_condition(const hhds::Pin_class& pin, cons
         continue;
       }
       const auto& value = gu::const_of(constant);
-      const auto  other = inputs[1 - i];
+      const auto other = inputs[1 - i];
       if (value.has_unknowns() || other.is_invalid()) {
         continue;
       }
-      if ((op == Ntype_op::EQ && value.is_known_zero())
-          || (op == Ntype_op::Xor && value.is_just_i64() && value.to_just_i64() == 1 && boolean(other))) {
+      if ((op == Ntype_op::EQ && value.is_known_zero()) || (op == Ntype_op::Xor && value.is_just_i64() && value.to_just_i64() == 1 && boolean(other))) {
         base = other;
         break;
       }
@@ -89,12 +88,12 @@ std::optional<Bool_condition> compute_condition(const hhds::Pin_class& pin, cons
 // Exact constant comparisons use integer values, never a result-width hint.
 struct Equality {
   hhds::Pin_class value;
-  int64_t         constant;
+  int64_t constant;
 };
 std::optional<Equality> equality(const hhds::Pin_class& pin);
-bool                    exclusive(const hhds::Node_class& node);
+bool exclusive(const hhds::Node_class& node);
 
-using Decode  = std::function<std::optional<Bool_condition>(const hhds::Pin_class&)>;
+using Decode = std::function<std::optional<Bool_condition>(const hhds::Pin_class&)>;
 using Boolean = std::function<bool(const hhds::Pin_class&)>;
 
 // A bounded path snapshot. Copying it for a sibling is rollback: neither
@@ -102,20 +101,20 @@ using Boolean = std::function<bool(const hhds::Pin_class&)>;
 class Path_facts {
   struct Fact {
     hhds::Pin_class value;
-    int64_t         constant;
-    bool            equal;
+    int64_t constant;
+    bool equal;
   };
   std::array<Fact, 16> facts{};
-  size_t               used     = 0;
-  bool                 possible = true;
-  std::optional<bool>  compare(hhds::Pin_class value, int64_t constant) const;
-  void                 add(hhds::Pin_class value, int64_t constant, bool equal);
+  size_t used = 0;
+  bool possible = true;
+  std::optional<bool> compare(hhds::Pin_class value, int64_t constant) const;
+  void add(hhds::Pin_class value, int64_t constant, bool equal);
 
 public:
-  bool                reachable() const { return possible; }
-  size_t              size() const { return used; }
+  bool reachable() const { return possible; }
+  size_t size() const { return used; }
   std::optional<bool> truth(hhds::Pin_class pin, const Decode& decode) const;
-  void                assume(hhds::Pin_class pin, bool truth, const Decode& decode);
+  void assume(hhds::Pin_class pin, bool truth, const Decode& decode);
 };
 
 // Disjoint, private data regions; no nodes created and no global substitution

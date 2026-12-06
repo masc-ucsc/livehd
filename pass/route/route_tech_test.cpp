@@ -15,14 +15,14 @@ namespace {
 Technology asap7_like() {
   Technology t;
   t.sites["asap7sc7p5t"] = {0.054, 0.27, true};
-  t.routing_layers       = {"M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"};
-  const auto metal       = [&](const char* name, bool horizontal, double width, double pitch, double area) -> auto& {
-    auto& l     = t.layers[name];
-    l.width     = width;
+  t.routing_layers = {"M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"};
+  const auto metal = [&](const char* name, bool horizontal, double width, double pitch, double area) -> auto& {
+    auto& l = t.layers[name];
+    l.width = width;
     l.direction = horizontal ? "HORIZONTAL" : "VERTICAL";
     l.pitch_x = l.pitch_y = pitch;
-    l.rules.loaded        = true;
-    l.rules.area          = area;
+    l.rules.loaded = true;
+    l.rules.area = area;
     l.rules.spacing.push_back({width, {}, {}});
     return l.rules;
   };
@@ -30,33 +30,45 @@ Technology asap7_like() {
   for (const char* name : {"M2", "M3"}) {
     auto& r = metal(name, name[1] == '2', .018, .036, .000666);
     r.min_size.push_back({.037, .018});
-    r.properties["LEF58_SPACING"]       = {"SPACING 0.018 ENDOFLINE 0.025 WITHIN 0.02 ENDTOEND 0.031 PARALLELEDGE 0.025 WITHIN 0.02 ;"};
-    r.properties["LEF58_EOLKEEPOUT"]    = {"EOLKEEPOUT 0.025 EXTENSION 0.0 0.0125 0.031 CORNERONLY ;"};
+    r.properties["LEF58_SPACING"] = {"SPACING 0.018 ENDOFLINE 0.025 WITHIN 0.02 ENDTOEND 0.031 PARALLELEDGE 0.025 WITHIN 0.02 ;"};
+    r.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT 0.025 EXTENSION 0.0 0.0125 0.031 CORNERONLY ;"};
     r.properties["LEF58_CORNERSPACING"] = {"CORNERSPACING CONVEXCORNER WIDTH 0.0 SPACING 0.02 ;"};
   }
   for (const char* name : {"M4", "M5"}) {
     auto& r = metal(name, name[1] == '4', .024, .048, .002);
-    r.properties["LEF58_SPACING"]       = {"SPACING 0.024 ENDOFLINE 0.025 WITHIN 0.04 ENDTOEND 0.04 ;"};
-    r.properties["LEF58_EOLKEEPOUT"]    = {"EOLKEEPOUT 0.025 EXTENSION 0.048 0.02425 0.048 CORNERONLY ;"};
+    r.properties["LEF58_SPACING"] = {"SPACING 0.024 ENDOFLINE 0.025 WITHIN 0.04 ENDTOEND 0.04 ;"};
+    r.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT 0.025 EXTENSION 0.048 0.02425 0.048 CORNERONLY ;"};
     r.properties["LEF58_CORNERSPACING"] = {"CORNERSPACING CONVEXCORNER CORNERONLY 0.048 WIDTH 0.0 SPACING 0.04 ;"};
-    r.parallel.push_back({{0, .025}, {0}, {{.024}, {.072}}});
+    r.parallel.push_back({
+        {0, .025},
+        {0},
+        {{.024}, {.072}}
+    });
     r.properties["LEF58_RECTONLY"] = {"RECTONLY ;"};
   }
   for (const char* name : {"M6", "M7"}) {
     auto& r = metal(name, name[1] == '6', .032, .064, .0021875);
-    r.properties["LEF58_SPACING"]       = {"SPACING 0.032 ENDOFLINE 0.0375 WITHIN 0.04 ENDTOEND 0.04 ;"};
-    r.properties["LEF58_EOLKEEPOUT"]    = {"EOLKEEPOUT 0.05 EXTENSION 0.048 0.03225 0.048 CORNERONLY ;"};
+    r.properties["LEF58_SPACING"] = {"SPACING 0.032 ENDOFLINE 0.0375 WITHIN 0.04 ENDTOEND 0.04 ;"};
+    r.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT 0.05 EXTENSION 0.048 0.03225 0.048 CORNERONLY ;"};
     r.properties["LEF58_CORNERSPACING"] = {"CORNERSPACING CONVEXCORNER CORNERONLY 0.048 WIDTH 0.0 SPACING 0.04 ;"};
-    r.parallel.push_back({{0, .033}, {0}, {{.032}, {.072}}});
+    r.parallel.push_back({
+        {0, .033},
+        {0},
+        {{.032}, {.072}}
+    });
   }
   metal("M8", true, .04, .08, 0);
-  const auto via = [&](const char* name, const char* lower, const char* cut, const char* upper, double lx, double ly, double cx,
-                       double cy, double ux, double uy, double spacing, bool table) {
+  const auto via = [&](const char* name, const char* lower, const char* cut, const char* upper, double lx, double ly, double cx, double cy, double ux,
+                       double uy, double spacing, bool table) {
     Lef_via v;
     v.is_default = true;
-    v.shapes     = {{lower, {-lx, -ly, lx, ly}}, {upper, {-ux, -uy, ux, uy}}, {cut, {-cx, -cy, cx, cy}}};
+    v.shapes = {
+        {lower, {-lx, -ly, lx, ly}},
+        {upper, {-ux, -uy, ux, uy}},
+        {  cut, {-cx, -cy, cx, cy}}
+    };
     t.vias[name] = v;
-    auto& c      = t.cut_layers[cut];
+    auto& c = t.cut_layers[cut];
     if (table) {
       c.properties["LEF58_CUTCLASS"] = {"CUTCLASS Vx WIDTH " + std::to_string(2 * cx) + " LENGTH " + std::to_string(2 * cy) + " ;"};
       c.properties["LEF58_SPACINGTABLE"] = {"SPACINGTABLE DEFAULT " + std::to_string(spacing) + " CUTCLASS Vx Vx - - ;"};
@@ -97,11 +109,18 @@ TEST(RouteTech, Asap7LimitsMatchTheCalibratedTable) {
     for (int k = 0; k < 6; ++k) {
       EXPECT_EQ(got[k], expected[i][k]) << l.name << " field " << k;
     }
-    EXPECT_EQ(l.bump, 0) << l.name;  // the pads are as wide as the wires
+    EXPECT_EQ(l.bump, 0) << l.name;                                      // the pads are as wide as the wires
     EXPECT_EQ(l.rect_only, l.name == "M4" || l.name == "M5") << l.name;  // the layers given LEF58_RECTONLY here
   }
   ASSERT_EQ(stack.cuts.size(), 6u);
-  const int cuts[6][3] = {{9, 9, 18}, {9, 9, 18}, {9, 12, 34}, {12, 12, 34}, {12, 16, 34}, {16, 16, 34}};
+  const int cuts[6][3] = {
+      { 9,  9, 18},
+      { 9,  9, 18},
+      { 9, 12, 34},
+      {12, 12, 34},
+      {12, 16, 34},
+      {16, 16, 34}
+  };
   for (size_t k = 0; k < 6; ++k) {
     const auto& c = stack.cuts[k];
     EXPECT_EQ(c.via, "VIA" + std::to_string(k + 1) + std::to_string(k + 2));
@@ -114,7 +133,7 @@ TEST(RouteTech, Asap7LimitsMatchTheCalibratedTable) {
 }
 
 TEST(RouteTech, WrongDirectionSpacingSeparatesWireEndsUnlessTheyAreEndOfLineEdges) {
-  auto  tech  = asap7_like();
+  auto tech = asap7_like();
   auto& rules = tech.layers.at("M2").rules;
   rules.spacing.push_back({.05, {}, {}, livehd::physical::Wrong_direction_spacing{}});
   const auto e2e = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }).layers.at(0).e2e; };
@@ -126,7 +145,7 @@ TEST(RouteTech, WrongDirectionSpacingSeparatesWireEndsUnlessTheyAreEndOfLineEdge
 }
 
 TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
-  auto       tech  = asap7_like();
+  auto tech = asap7_like();
   const auto stack = [&] { return derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; }); };
   // Default M6 wires (32 nm) are wider than the rule width: every via up to M6 needs two cuts.
   tech.layers.at("M6").rules.minimum_cut.push_back({2, .03, "FROMBELOW"});
@@ -143,15 +162,13 @@ TEST(RouteTech, MinimumCutEndsTheSingleCutStackBelowTheWideLayer) {
 }
 
 TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {
-  auto tech                            = asap7_like();
-  tech.vias["VIA23_MAP"]               = tech.vias.at("VIA23");
+  auto tech = asap7_like();
+  tech.vias["VIA23_MAP"] = tech.vias.at("VIA23");
   tech.vias.at("VIA23_MAP").is_default = false;
   tech.width_via_rules["V2"].push_back({
       {.018,  .05},
       {.017, .018},
-      "VIA23_MAP",
-      false,
-      false
+      "VIA23_MAP", false, false
   });
   const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
   EXPECT_EQ(stack.cuts.at(1).via, "VIA23_MAP");
@@ -161,7 +178,7 @@ TEST(RouteTech, WidthMapSelectsNamedNondefaultViaAtTheWidthBoundary) {
 
 // The trimmed Sky130 LEF does not detect the profile (no tap cell): the stack is the LEF's, pins on li1, wires on met1 to met5.
 TEST(RouteTech, Sky130StackComesFromTheLef) {
-  const auto tech  = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
+  const auto tech = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
   const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
   EXPECT_EQ(stack.pin_layer, "li1");
   EXPECT_EQ(stack.grid, 5);
@@ -199,8 +216,8 @@ TEST(RouteTech, Sky130StackComesFromTheLef) {
 // The sky130hd profile's routing policy states the stack the LEF gave without it: the same layers, cuts, rules and
 // dropped top layer, with and without route.upper_wide_pads, and with a layer missing its tracks.
 TEST(RouteTech, Sky130ProfileStackEqualsTheLefStack) {
-  const auto lef      = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
-  auto       profiled = lef;
+  const auto lef = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
+  auto profiled = lef;
   profiled.macros["sky130_fd_sc_hd__tapvpwrvgnd_1"];  // what detects the profile in the full library
   ASSERT_EQ(livehd::physical::detect_tech_profile(lef), nullptr);
   const auto* profile = livehd::physical::detect_tech_profile(profiled);
@@ -210,8 +227,8 @@ TEST(RouteTech, Sky130ProfileStackEqualsTheLefStack) {
     for (const char* missing : {"", "met4", "met5"}) {
       SCOPED_TRACE(std::string(keep ? "keep " : "drop ") + missing);
       const auto tracks = [&](const std::string& layer, bool) { return layer != missing; };
-      const auto a      = derive_tech_stack(lef, 1000, tracks, keep);
-      const auto b      = derive_tech_stack(profiled, 1000, tracks, keep);
+      const auto a = derive_tech_stack(lef, 1000, tracks, keep);
+      const auto b = derive_tech_stack(profiled, 1000, tracks, keep);
       EXPECT_EQ(a.pin_layer, b.pin_layer);
       EXPECT_EQ(a.grid, b.grid);
       EXPECT_EQ(a.unused, b.unused);

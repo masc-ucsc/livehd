@@ -27,17 +27,17 @@
 namespace livehd::timing::fast {
 
 struct Port {
-  uint32_t    cell = 0;
+  uint32_t cell = 0;
   std::string name;
-  bool        input = true;
+  bool input = true;
   // An endpoint inside the design (a bit a native memory samples), checked like an output: it is not a port of the
   // top, so it sees no external load (synth.io_load is the load of a primary output).
-  bool        internal = false;
+  bool internal = false;
 };
 
 struct Discrete_clock_gate {
   uint32_t clock, control, latch_clock, latch_data;
-  bool     inverted, enabled_high;
+  bool inverted, enabled_high;
 };
 class Netlist {
 public:
@@ -48,55 +48,55 @@ public:
   uint32_t add_cell(uint32_t type);
   uint32_t add_input_port(std::string name);
   uint32_t add_output_port(std::string name, bool internal = false);
-  void     connect(uint32_t driver_pin, uint32_t sink_pin);
-  void     finalize();
-  void        set_constant(uint32_t pin, bool value) { constants_[pin] = value; }
+  void connect(uint32_t driver_pin, uint32_t sink_pin);
+  void finalize();
+  void set_constant(uint32_t pin, bool value) { constants_[pin] = value; }
   const auto& constants() const { return constants_; }
   // After finalize: the same cell with another type of the same interface (a resize). The pins keep their
   // indices, so the order and the nets stay valid; it throws when the new type has other pins (names, order),
   // other arc connectivity or another untimed class, and the netlist is then unchanged.
-  void     retype(uint32_t cell, uint32_t type);
+  void retype(uint32_t cell, uint32_t type);
 
   // ---- What-if topology edits after finalize. They are undone in reverse order by edit_rollback; `order()`
   // does not know the new pins (the engine keeps its own keys for an edited netlist), and the sinks of an
   // edited net are kept apart from the compact arrays.
   [[nodiscard]] size_t edit_mark() const { return edit_log_.size(); }
-  void                 edit_rollback(size_t mark);
+  void edit_rollback(size_t mark);
   // A new cell without connections; its pins come after the existing ones.
-  uint32_t             append_cell(uint32_t type);
+  uint32_t append_cell(uint32_t type);
   // Make the net driven by `driver` have exactly `sinks` (a net is made when the driver has none). A sink that
   // was on another net leaves it, and a former sink that is not listed has no net. The nets that lost a sink
   // other than the returned one are appended to `touched`. A pin is either a driver or a sink.
-  uint32_t             set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks, std::vector<uint32_t>* touched);
+  uint32_t set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks, std::vector<uint32_t>* touched);
   // Keep the edits made so far as the netlist: the nets go back into the compact arrays (sinks in pin order) and the
   // pins are put in dependency order again, since an edit can leave order() behind (a sink moved to a net whose
   // driver comes later). Earlier marks are void, and no engine may be alive over the netlist.
-  void                 commit_edits();
+  void commit_edits();
 
   [[nodiscard]] const Cell_types& types() const { return *types_; }
-  [[nodiscard]] size_t            cells() const { return cell_type_.size(); }
-  [[nodiscard]] size_t            pins() const { return first_pin_.back(); }
-  [[nodiscard]] size_t            nets() const { return net_driver_.size(); }
-  [[nodiscard]] uint32_t          type_of(uint32_t cell) const { return cell_type_[cell]; }
-  [[nodiscard]] uint32_t          first_pin(uint32_t cell) const { return first_pin_[cell]; }
-  [[nodiscard]] uint32_t          pin(uint32_t cell, uint32_t local) const { return first_pin_[cell] + local; }
-  [[nodiscard]] uint32_t          pin(uint32_t cell, std::string_view name) const;
-  [[nodiscard]] uint32_t          cell_of(uint32_t pin) const { return pin_cell_[pin]; }
-  [[nodiscard]] uint32_t          local_of(uint32_t pin) const { return pin - first_pin_[pin_cell_[pin]]; }
-  [[nodiscard]] const Pin_type&   pin_type(uint32_t pin) const { return types_->pin(cell_type_[pin_cell_[pin]], local_of(pin)); }
+  [[nodiscard]] size_t cells() const { return cell_type_.size(); }
+  [[nodiscard]] size_t pins() const { return first_pin_.back(); }
+  [[nodiscard]] size_t nets() const { return net_driver_.size(); }
+  [[nodiscard]] uint32_t type_of(uint32_t cell) const { return cell_type_[cell]; }
+  [[nodiscard]] uint32_t first_pin(uint32_t cell) const { return first_pin_[cell]; }
+  [[nodiscard]] uint32_t pin(uint32_t cell, uint32_t local) const { return first_pin_[cell] + local; }
+  [[nodiscard]] uint32_t pin(uint32_t cell, std::string_view name) const;
+  [[nodiscard]] uint32_t cell_of(uint32_t pin) const { return pin_cell_[pin]; }
+  [[nodiscard]] uint32_t local_of(uint32_t pin) const { return pin - first_pin_[pin_cell_[pin]]; }
+  [[nodiscard]] const Pin_type& pin_type(uint32_t pin) const { return types_->pin(cell_type_[pin_cell_[pin]], local_of(pin)); }
   [[nodiscard]] const std::vector<Port>& ports() const { return ports_; }
 
   // A resolved latch/logic pair, shared with the census and clock propagation.
-  void                      publish_clock_driver(uint32_t pin) { published_clock_drivers_.insert(pin); }
-  [[nodiscard]] bool        has_published_clock() const { return !published_clock_drivers_.empty(); }
-  [[nodiscard]] bool        published_clock_driver(uint32_t pin) const { return published_clock_drivers_.contains(pin); }
+  void publish_clock_driver(uint32_t pin) { published_clock_drivers_.insert(pin); }
+  [[nodiscard]] bool has_published_clock() const { return !published_clock_drivers_.empty(); }
+  [[nodiscard]] bool published_clock_driver(uint32_t pin) const { return published_clock_drivers_.contains(pin); }
   [[nodiscard]] const auto& discrete_clock_gates() const { return discrete_gates_; }
-  [[nodiscard]] bool        has_unchecked_clock_gate() const { return unchecked_clock_gate_; }
-  [[nodiscard]] bool        gating_latch(uint32_t cell) const { return types_->type(type_of(cell)).latch && gate_enable_storage_.contains(cell); }
+  [[nodiscard]] bool has_unchecked_clock_gate() const { return unchecked_clock_gate_; }
+  [[nodiscard]] bool gating_latch(uint32_t cell) const { return types_->type(type_of(cell)).latch && gate_enable_storage_.contains(cell); }
 
   // After finalize.
-  [[nodiscard]] uint32_t                  net_of(uint32_t pin) const { return pin_net_[pin]; }
-  [[nodiscard]] uint32_t                  driver_of(uint32_t net) const { return net_driver_[net]; }
+  [[nodiscard]] uint32_t net_of(uint32_t pin) const { return pin_net_[pin]; }
+  [[nodiscard]] uint32_t driver_of(uint32_t net) const { return net_driver_[net]; }
   [[nodiscard]] std::span<const uint32_t> sinks_of(uint32_t net) const {
     if (!edited_.empty()) {
       if (const auto it = edited_.find(net); it != edited_.end()) {
@@ -108,39 +108,39 @@ public:
   // True for the driver pin of its net.
   [[nodiscard]] bool is_driver(uint32_t pin) const { return pin_net_[pin] != no_index && net_driver_[pin_net_[pin]] == pin; }
   // The pins in dependency order, and the pins at which a combinational loop was cut.
-  [[nodiscard]] std::span<const uint32_t>       order() const { return order_; }
-  [[nodiscard]] const std::vector<uint32_t>&    loop_pins() const { return loop_pins_; }
+  [[nodiscard]] std::span<const uint32_t> order() const { return order_; }
+  [[nodiscard]] const std::vector<uint32_t>& loop_pins() const { return loop_pins_; }
   [[nodiscard]] const std::vector<std::string>& diagnostics() const { return diagnostics_; }
   // Pins of cells the engine does not time (latches, memories, clock gates): never reached, never an endpoint.
-  [[nodiscard]] bool                            untimed(uint32_t pin) const { return untimed_[pin] != 0; }
-  [[nodiscard]] size_t                          untimed_cells() const { return untimed_cells_; }
-  [[nodiscard]] size_t                          bytes() const;
+  [[nodiscard]] bool untimed(uint32_t pin) const { return untimed_[pin] != 0; }
+  [[nodiscard]] size_t untimed_cells() const { return untimed_cells_; }
+  [[nodiscard]] size_t bytes() const;
 
 private:
-  void                                              find_discrete_clock_gates();
+  void find_discrete_clock_gates();
   std::unordered_map<uint32_t, Discrete_clock_gate> discrete_gates_;  // output pin to gate
-  bool                                              unchecked_clock_gate_ = false;
-  std::unordered_set<uint32_t>                      gate_enable_storage_, published_clock_drivers_;
-  std::map<uint32_t, bool>                          constants_;
-  const Cell_types*                          types_;
-  std::vector<uint32_t>                      cell_type_, first_pin_, pin_cell_;
-  std::vector<Port>                          ports_;
+  bool unchecked_clock_gate_ = false;
+  std::unordered_set<uint32_t> gate_enable_storage_, published_clock_drivers_;
+  std::map<uint32_t, bool> constants_;
+  const Cell_types* types_;
+  std::vector<uint32_t> cell_type_, first_pin_, pin_cell_;
+  std::vector<Port> ports_;
   std::vector<std::pair<uint32_t, uint32_t>> connections_;  // (driver, sink) while building
-  std::vector<uint32_t>                      pin_net_, net_driver_, net_sink_start_, net_sinks_, order_, loop_pins_;
-  std::vector<uint8_t>                       untimed_;
-  std::vector<std::string>                   diagnostics_;
-  size_t                                     untimed_cells_ = 0;
+  std::vector<uint32_t> pin_net_, net_driver_, net_sink_start_, net_sinks_, order_, loop_pins_;
+  std::vector<uint8_t> untimed_;
+  std::vector<std::string> diagnostics_;
+  size_t untimed_cells_ = 0;
 
   struct Edit {
     enum class Kind : uint8_t { append_cell, net_created, pin_net, net_sinks, constant } kind;
-    uint32_t              a = 0, b = 0;
-    bool                  had = false;
+    uint32_t a = 0, b = 0;
+    bool had = false;
     std::vector<uint32_t> sinks;
   };
-  std::vector<Edit>                                    edit_log_;
+  std::vector<Edit> edit_log_;
   std::unordered_map<uint32_t, std::vector<uint32_t>> edited_;
   void set_pin_net(uint32_t pin, uint32_t net);
-  void                                                 levelize();
+  void levelize();
   void set_edited_sinks(uint32_t net, std::vector<uint32_t> sinks);
 };
 

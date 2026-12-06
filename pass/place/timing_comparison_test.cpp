@@ -13,13 +13,13 @@ namespace livehd::placement::late {
 namespace {
 Result observation(const std::vector<double>& slacks) {
   Result result;
-  result.certified                      = true;
-  result.clocks["main"].period_ps       = 1000;
+  result.certified = true;
+  result.clocks["main"].period_ps = 1000;
   result.clocks["main"].timed_endpoints = slacks.size();
   for (size_t i = 0; i < slacks.size(); ++i) {
     Pin_result pin;
-    pin.name           = "e" + std::to_string(i);
-    pin.endpoint       = true;
+    pin.name = "e" + std::to_string(i);
+    pin.endpoint = true;
     pin.transitions[0] = {100., 100. + slacks[i], 20., 2., {}};
     result.pins.push_back(pin);
   }
@@ -40,16 +40,16 @@ TEST(TimingComparison, IdentityMatchingKeepsNumericalAndModelCoverageSeparate) {
   EXPECT_EQ(result.ranking.jaccard, 1);
   EXPECT_EQ(result.ranking.tau_b, 1);
   predicted.certified = false;
-  result              = compare_timing(predicted, reference);
+  result = compare_timing(predicted, reference);
   EXPECT_TRUE(result.comparison_gates_pass);
   EXPECT_FALSE(result.supported_coverage_pass);
 }
 TEST(TimingComparison, DeclaredLimitsAreAppliedToEveryCommonTransition) {
   auto reference = observation({0, 10, 20}), predicted = reference;
-  predicted.pins[0].transitions[0].arrival_ps  = 110;
+  predicted.pins[0].transitions[0].arrival_ps = 110;
   predicted.pins[1].transitions[0].required_ps = 118;
-  predicted.pins[2].transitions[0].slew_ps     = 22;
-  auto result                                  = compare_timing(predicted, reference);
+  predicted.pins[2].transitions[0].slew_ps = 22;
+  auto result = compare_timing(predicted, reference);
   EXPECT_EQ(result.fields[0].tolerance_failures, 1);
   EXPECT_EQ(result.fields[1].tolerance_failures, 1);
   EXPECT_EQ(result.fields[2].tolerance_failures, 0);
@@ -66,7 +66,7 @@ TEST(TimingComparison, DeclaredLimitsAreAppliedToEveryCommonTransition) {
 }
 TEST(TimingComparison, CriticalMembershipAndRankingAreIndependentOfWorstSlack) {
   const auto reference = observation({0, 10, 20});
-  const auto reversed  = compare_timing(observation({20, 10, 0}), reference);
+  const auto reversed = compare_timing(observation({20, 10, 0}), reference);
   EXPECT_EQ(reversed.ranking.jaccard, 1);
   EXPECT_EQ(reversed.ranking.tau_b, -1);
   EXPECT_FALSE(reversed.ranking_gates_pass);
@@ -98,10 +98,10 @@ TEST(TimingComparison, MissingValuesAndMultiplePeriodsRemainExplicit) {
   EXPECT_FALSE(result.ranking.jaccard);
   EXPECT_FALSE(result.ranking.tau_b);
   EXPECT_FALSE(result.comparison_gates_pass);
-  predicted                 = reference;
+  predicted = reference;
   reference.clocks["other"] = {.period_ps = 2000, .timed_endpoints = 1};
-  predicted.clocks          = reference.clocks;
-  result                    = compare_timing(predicted, reference);
+  predicted.clocks = reference.clocks;
+  result = compare_timing(predicted, reference);
   EXPECT_FALSE(result.ranking.period_ps);
   EXPECT_FALSE(result.ranking.jaccard);
   EXPECT_FALSE(result.comparison_gates_pass);
@@ -110,19 +110,19 @@ TEST(TimingComparison, RejectsInvalidNumericStatesAndPinIdentities) {
   auto reference = observation({0, 10, 20}), predicted = reference;
   predicted.pins[0].transitions[0].arrival_ps = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(compare_timing(predicted, reference), std::invalid_argument);
-  predicted                                = reference;
+  predicted = reference;
   predicted.pins[0].transitions[0].slew_ps = -1;
   EXPECT_THROW(compare_timing(predicted, reference), std::invalid_argument);
-  predicted              = reference;
+  predicted = reference;
   predicted.pins[0].name = "unknown";
   EXPECT_THROW(compare_timing(predicted, reference), std::invalid_argument);
   predicted = reference;
   predicted.pins.push_back(predicted.pins.back());
   EXPECT_THROW(compare_timing(predicted, reference), std::invalid_argument);
-  predicted                               = reference;
+  predicted = reference;
   predicted.characterized_boundary_policy = true;
   EXPECT_THROW(compare_timing(predicted, reference), std::invalid_argument);
-  predicted                         = reference;
+  predicted = reference;
   predicted.bounded_boundary_policy = true;
   EXPECT_THROW(compare_timing(predicted, reference), std::invalid_argument);
 }
@@ -134,19 +134,19 @@ TEST(TimingComparison, FenwickTauAgreesWithIndependentPairwiseOracleIncludingTie
       a[i] = generator() % 5;
       b[i] = generator() % 5;
     }
-    int        score = 0, tied_a = 0, tied_b = 0, count = 0;
+    int score = 0, tied_a = 0, tied_b = 0, count = 0;
     const auto sign = [](double x) { return (x > 0) - (x < 0); };
     for (unsigned i = 0; i < 8; ++i) {
       for (unsigned j = i + 1; j < 8; ++j) {
         const auto x = sign(a[i] - a[j]), y = sign(b[i] - b[j]);
-        score  += x * y;
+        score += x * y;
         tied_a += x == 0;
         tied_b += y == 0;
         ++count;
       }
     }
     const double denominator = std::sqrt(double(count - tied_a) * (count - tied_b));
-    const auto   result      = compare_timing(observation(b), observation(a));
+    const auto result = compare_timing(observation(b), observation(a));
     if (denominator) {
       ASSERT_TRUE(result.ranking.tau_b);
       EXPECT_NEAR(*result.ranking.tau_b, score / denominator, 1e-15);

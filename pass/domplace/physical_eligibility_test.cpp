@@ -15,19 +15,19 @@ using synth::State_role;
 // eligibility reads is populated: source rows, bits, clock controls, frozen
 // inputs/outputs, the native source kinds and the state init.
 struct Fixture {
-  usyn::Stateful_region    region;
+  usyn::Stateful_region region;
   std::vector<std::string> names{"clk", "other", "", "x"};
-  usyn::Xsignal            clk, other, gclk, x;
+  usyn::Xsignal clk, other, gclk, x;
   enum Control : uint32_t { direct, other_port, gated_output, inverted, logic, none };
 
   Fixture() {
     region.frozen.emplace();
-    auto& net   = *region.frozen;
-    clk         = net.native.input("clk_b0");
-    other       = net.native.input("other_b0");
-    gclk        = net.native.input("__icg0_gclk");
-    x           = net.native.input("x_b0");
-    net.inputs  = {clk, other, gclk, x};
+    auto& net = *region.frozen;
+    clk = net.native.input("clk_b0");
+    other = net.native.input("other_b0");
+    gclk = net.native.input("__icg0_gclk");
+    x = net.native.input("x_b0");
+    net.inputs = {clk, other, gclk, x};
     net.outputs = {
         {"c_clk", clk},
         {"c_other", other},
@@ -38,17 +38,17 @@ struct Fixture {
   }
   // One single-bit register row; `edit` adjusts its source semantics.
   void add(Control control, const std::function<void(synth::Source_state&)>& edit = {}, char init = 'x') {
-    auto&               net   = *region.frozen;
-    const auto          index = static_cast<uint32_t>(region.state_bits.size());
-    const auto          name  = "s" + std::to_string(index);
-    const auto          q     = net.native.input(name);
+    auto& net = *region.frozen;
+    const auto index = static_cast<uint32_t>(region.state_bits.size());
+    const auto name = "s" + std::to_string(index);
+    const auto q = net.native.input(name);
     synth::Source_state s;
-    s.name          = name;
-    s.role          = State_role::register_candidate;
-    s.bits          = 1;
-    s.stages        = 1;
+    s.name = name;
+    s.role = State_role::register_candidate;
+    s.bits = 1;
+    s.stages = 1;
     s.clock.present = true;
-    s.clock.bits    = 1;
+    s.clock.bits = 1;
     if (edit) {
       edit(s);
     }
@@ -63,7 +63,7 @@ struct Fixture {
   std::vector<Reason> reasons(std::string_view clock = "clk") const { return reasons_of(names, clock); }
   std::vector<Reason> reasons_of(std::span<const std::string> input_names, std::string_view clock) const {
     std::vector<Reason> result;
-    const auto          rows = physical_eligibility(region, input_names, clock);
+    const auto rows = physical_eligibility(region, input_names, clock);
     for (uint32_t i = 0; i < rows.size(); ++i) {
       EXPECT_EQ(rows[i].state, i);
       result.push_back(rows[i].reason);
@@ -79,11 +79,11 @@ TEST(PhysicalEligibility, EveryRetentionCodeHasItsOwnRow) {
   f.add(Fixture::direct, [](auto& s) { s.enable.present = true; });  // an enable is folded into D
   f.add(Fixture::direct, [](auto& s) {                               // an async reset whose control the region does not expose
     s.reset.present = true;
-    s.async_reset   = true;
+    s.async_reset = true;
   });
   f.add(Fixture::direct, [](auto& s) {
     s.initial.present = true;
-    s.power_on        = true;
+    s.power_on = true;
   });
   f.add(Fixture::direct, {}, '1');  // an initialized frozen state without a source flag
   f.add(Fixture::direct, [](auto& s) { s.neg_clock = true; });
@@ -102,27 +102,11 @@ TEST(PhysicalEligibility, EveryRetentionCodeHasItsOwnRow) {
   f.add(Fixture::direct, [](auto& s) { s.role = State_role::memory; });
   f.add(Fixture::direct, [](auto& s) { s.role = State_role::opaque; });
   f.add(Fixture::direct, [](auto& s) { s.role = State_role::hierarchy; });
-  const std::vector<Reason> expected{Reason::candidate,
-                                     Reason::candidate,
-                                     Reason::reset_internal,
-                                     Reason::initial_value,
-                                     Reason::initial_value,
-                                     Reason::negative_edge,
-                                     Reason::unknown_edge,
-                                     Reason::gated_clock,
-                                     Reason::derived_clock,
-                                     Reason::derived_clock,
-                                     Reason::derived_clock,
-                                     Reason::derived_clock,
-                                     Reason::multibit_clock,
-                                     Reason::constant_clock,
-                                     Reason::constant_clock,
-                                     Reason::clock_domain,
-                                     Reason::transparent_latch,
-                                     Reason::icg,
-                                     Reason::memory,
-                                     Reason::opaque,
-                                     Reason::opaque};
+  const std::vector<Reason> expected{
+      Reason::candidate,      Reason::candidate,      Reason::reset_internal, Reason::initial_value, Reason::initial_value,     Reason::negative_edge,
+      Reason::unknown_edge,   Reason::gated_clock,    Reason::derived_clock,  Reason::derived_clock, Reason::derived_clock,     Reason::derived_clock,
+      Reason::multibit_clock, Reason::constant_clock, Reason::constant_clock, Reason::clock_domain,  Reason::transparent_latch, Reason::icg,
+      Reason::memory,         Reason::opaque,         Reason::opaque};
   EXPECT_EQ(f.reasons(), expected);
 
   // The selected domain is a port name: selecting `other` swaps the two rows.
@@ -141,11 +125,7 @@ TEST(PhysicalEligibility, DefinitionRegionClocksAreNotTracedToTheDesignRoot) {
   f.add(Fixture::inverted);
   f.add(Fixture::direct, [](auto& s) { s.icg = 0; });
   f.add(Fixture::direct, [](auto& s) { s.async_reset = s.reset.present = true; });
-  const std::vector<Reason> expected{Reason::definition_clock,
-                                     Reason::definition_clock,
-                                     Reason::derived_clock,
-                                     Reason::gated_clock,
-                                     Reason::definition_clock};
+  const std::vector<Reason> expected{Reason::definition_clock, Reason::definition_clock, Reason::derived_clock, Reason::gated_clock, Reason::definition_clock};
   EXPECT_EQ(f.reasons_of({}, "clk"), expected);
   // A top-region input that is not a design input (a crossing) has no name.
   f.names[0].clear();
@@ -159,37 +139,37 @@ TEST(PhysicalEligibility, ResetsMoveToTheStorageResetPin) {
   Fixture f;
   f.add(Fixture::direct, [](auto& s) {
     s.reset.present = true;
-    s.reset.bits    = 1;
+    s.reset.bits = 1;
   });                                   // sync, hinted below
   f.add(Fixture::direct, [](auto& s) {  // sync, active low, inverted pin
-    s.reset.present    = true;
-    s.reset.bits       = 1;
-    s.neg_reset        = true;
-    s.initial.present  = true;
+    s.reset.present = true;
+    s.reset.bits = 1;
+    s.neg_reset = true;
+    s.initial.present = true;
     s.initial.constant = true;
-    s.initial.value    = *Dlop::create_integer(1);
+    s.initial.value = *Dlop::create_integer(1);
   });
   f.add(Fixture::direct, [](auto& s) {
     s.reset.present = true;
-    s.reset.bits    = 1;
+    s.reset.bits = 1;
   });                                   // sync, no hint
   f.add(Fixture::direct, [](auto& s) {  // async with its control
     s.reset.present = true;
-    s.reset.bits    = 1;
-    s.async_reset   = true;
+    s.reset.bits = 1;
+    s.async_reset = true;
   });
   f.add(Fixture::direct, [](auto& s) {  // a reset value that is not a constant
-    s.reset.present   = true;
-    s.reset.bits      = 1;
+    s.reset.present = true;
+    s.reset.bits = 1;
     s.initial.present = true;
   });
   f.region.source.controls.push_back({3, synth::State_control_kind::async_reset, {4}});
   std::vector<usyn::Physical_hint> hints(5);
-  hints[0].reset_input    = 3;
-  hints[1].reset_input    = 3;
+  hints[0].reset_input = 3;
+  hints[1].reset_input = 3;
   hints[1].reset_inverted = true;
-  hints[4].reset_input    = 3;
-  const auto rows         = physical_eligibility(f.region, f.names, "clk", hints);
+  hints[4].reset_input = 3;
+  const auto rows = physical_eligibility(f.region, f.names, "clk", hints);
   ASSERT_EQ(rows.size(), 5);
   EXPECT_EQ(rows[0].reason, Reason::candidate);
   ASSERT_TRUE(rows[0].reset);
@@ -214,7 +194,7 @@ TEST(PhysicalEligibility, ScopeBarriersAndMalformedCorrespondence) {
   f.region.source.scope = synth::State_scope::logic;
   EXPECT_EQ(f.reasons(), std::vector<Reason>{Reason::candidate});
 
-  auto broken          = f.region;
+  auto broken = f.region;
   broken.state_bits[0] = 7;
   EXPECT_TRUE(physical_eligibility(broken, f.names, "clk").empty());
   broken.state_bits.clear();
@@ -231,16 +211,16 @@ TEST(PhysicalEligibility, FoldedRegistersKeepOnlyAsynchronousResets) {
   for (const bool async : {false, true}) {
     f.add(Fixture::gated_output, [async](auto& s) {
       s.reset.present = true;
-      s.reset.bits    = 1;
-      s.async_reset   = async;
+      s.reset.bits = 1;
+      s.async_reset = async;
     });
   }
   f.region.source.controls.push_back({1, synth::State_control_kind::async_reset, {4}});
   std::vector<usyn::Physical_hint> hints(2);
   for (auto& hint : hints) {
-    hint.code        = "fold";
-    hint.root_input  = 0;
-    hint.gclk_input  = 2;
+    hint.code = "fold";
+    hint.root_input = 0;
+    hint.gclk_input = 2;
     hint.reset_input = 3;
   }
   const auto rows = physical_eligibility(f.region, f.names, "clk", hints);

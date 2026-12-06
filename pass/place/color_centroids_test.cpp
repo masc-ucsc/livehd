@@ -11,21 +11,21 @@ namespace dp = DreamPlace::native;
 namespace {
 dp::Design fixture() {
   dp::Design d;
-  d.layout               = {0, 0, 1000, 1000, 1, 1};
-  d.num_movable          = 5;
-  d.node_x               = {0, 0, 0, 0, 0, 0, 0};
-  d.node_y               = d.node_x;
-  d.node_size_x          = {50, 40, 41, 1, 1, 50, 1};
-  d.node_size_y          = {100, 100, 100, 1, 1, 100, 1};
-  d.node_macro           = {1, 1, 1, 0, 0, 1, 0};
-  d.centroid_node_area   = {5000, 4000, 4100, 1, 1, 5000, 1};
-  d.node_centroid_color  = {0, 1, 2, 0, 2, 3, 4};
+  d.layout = {0, 0, 1000, 1000, 1, 1};
+  d.num_movable = 5;
+  d.node_x = {0, 0, 0, 0, 0, 0, 0};
+  d.node_y = d.node_x;
+  d.node_size_x = {50, 40, 41, 1, 1, 50, 1};
+  d.node_size_y = {100, 100, 100, 1, 1, 100, 1};
+  d.node_macro = {1, 1, 1, 0, 0, 1, 0};
+  d.centroid_node_area = {5000, 4000, 4100, 1, 1, 5000, 1};
+  d.node_centroid_color = {0, 1, 2, 0, 2, 3, 4};
   d.centroid_color_names = {"eligible", "at_threshold", "hierarchy_owned", "fixed_macro", "logic_only"};
   dp::CentroidGroup g;
-  g.name              = "top.block";
-  g.colors            = {2};
+  g.name = "top.block";
+  g.colors = {2};
   g.copies_per_parent = 4;
-  d.centroid_groups   = {g};
+  d.centroid_groups = {g};
   d.build_maps();
   d.validate();
   return d;
@@ -76,7 +76,7 @@ TEST(ColorCentroids, RepulsionUsesCandidateParentInsteadOfType) {
   EXPECT_EQ(dp::detail::centroid_circle_overlaps(d, .5).pairs, 3);
   // One child and two root candidates: only the two roots may repel, even
   // though the child shares its original type family with one root.
-  d.centroid_groups[2].parent          = 0;
+  d.centroid_groups[2].parent = 0;
   d.centroid_groups[2].repulsion_scope = 1;
   d.validate();
   EXPECT_EQ(dp::detail::centroid_circle_overlaps(d, .5).pairs, 1);
@@ -91,7 +91,7 @@ TEST(ColorCentroids, RepulsionUsesCandidateParentInsteadOfType) {
 }
 
 TEST(ColorCentroids, UniqueColorsBypassSnapExactly) {
-  const dp::Layout                       layout{0, 0, 1000, 1000, 1, 1};
+  const dp::Layout layout{0, 0, 1000, 1000, 1, 1};
   const std::vector<dp::FloorplanCircle> circles = {
       {     "a", 100, 100, 10, 100, 0, -1},
       {     "b", 101, 400, 10, 100, 0, -1},
@@ -123,24 +123,24 @@ TEST(ColorCentroids, UniqueColorsBypassSnapExactly) {
 
 TEST(ColorCentroids, PlacementLeavesReserveAreaWithoutAttractingIt) {
   dp::Design d;
-  d.layout      = {0, 0, 100, 100, 1, 1};
+  d.layout = {0, 0, 100, 100, 1, 1};
   d.num_movable = 6;
-  d.node_x      = {10, 60, 12, 25, 30, 70};
-  d.node_y      = {10, 60, 12, 25, 30, 70};
+  d.node_x = {10, 60, 12, 25, 30, 70};
+  d.node_y = {10, 60, 12, 25, 30, 70};
   d.node_size_x = d.node_size_y = {10, 10, 1, 1, 1, 1};
-  d.node_macro                  = {1, 1, 0, 0, 0, 0};
-  d.centroid_node_area          = {100, 100, 1, 1, 1, 1};
-  d.node_centroid_color         = {0, 1, 0, -1, -1, -1};
-  d.centroid_color_names        = {"top.A.ram", "top.B.ram"};
+  d.node_macro = {1, 1, 0, 0, 0, 0};
+  d.centroid_node_area = {100, 100, 1, 1, 1, 1};
+  d.node_centroid_color = {0, 1, 0, -1, -1, -1};
+  d.centroid_color_names = {"top.A.ram", "top.B.ram"};
   dp::CentroidGroup a, b;
-  a.name   = "top.A";
-  b.name   = "top.B";
+  a.name = "top.A";
+  b.name = "top.B";
   a.family = b.family = 0;
-  a.nodes             = {0, 2, 3, 4};
-  b.nodes             = {1, 5};
-  d.centroid_groups   = {a, b};
+  a.nodes = {0, 2, 3, 4};
+  b.nodes = {1, 5};
+  d.centroid_groups = {a, b};
   color::Floorplan_coloring coloring;
-  coloring.owner  = d.node_centroid_color;
+  coloring.owner = d.node_centroid_color;
   coloring.colors = {
       {"top.A.ram", {0, 2}, 101, 1},
       {"top.B.ram",    {1}, 100, 1}
@@ -182,7 +182,7 @@ TEST(ColorCentroids, PlacementLeavesReserveAreaWithoutAttractingIt) {
   EXPECT_EQ(d.centroid_groups[3].repulsion_scope, 2);
   // Rebuild after cell sizing keeps identities and recomputes physical budgets.
   d.centroid_node_area[2] = 2;
-  d.node_size_x[2]        = 2;
+  d.node_size_x[2] = 2;
   coloring.colors[0].area = 102;
   placement_color_centroids(d, paths, coloring, 10, true);
   d.validate();
@@ -194,7 +194,7 @@ TEST(ColorCentroids, BelowThresholdRecipientsDoNotConsumeReservation) {
   auto d = fixture();
   d.centroid_groups.clear();
   color::Floorplan_coloring coloring;
-  coloring.owner  = d.node_centroid_color;
+  coloring.owner = d.node_centroid_color;
   coloring.colors = {
       {"eligible", {0, 3}, 5001, 1},
       {   "small",    {1}, 4000, 1},
@@ -203,8 +203,8 @@ TEST(ColorCentroids, BelowThresholdRecipientsDoNotConsumeReservation) {
       {   "logic",    {6},    1, 0}
   };
   coloring.owner[3] = d.node_centroid_color[3] = -1;
-  coloring.colors[0].members                   = {0};
-  coloring.colors[0].area                      = 5000;
+  coloring.colors[0].members = {0};
+  coloring.colors[0].area = 5000;
   coloring.recipients.resize(d.node_x.size());
   coloring.recipients[3] = {0, 1, 2};
   placement_color_centroids(d, std::vector<std::string>(7), coloring, 4500, false);
@@ -216,23 +216,23 @@ TEST(ColorCentroids, BelowThresholdRecipientsDoNotConsumeReservation) {
 
 TEST(ColorCentroids, SharedColorPortionsStayInsideTheirHierarchy) {
   dp::Design d;
-  d.layout      = {0, 0, 1000, 1000, 1, 1};
+  d.layout = {0, 0, 1000, 1000, 1, 1};
   d.num_movable = 7;
-  d.node_x      = {10, 700, 40, 900, 20, 710, 50};
-  d.node_y      = d.node_x;
+  d.node_x = {10, 700, 40, 900, 20, 710, 50};
+  d.node_y = d.node_x;
   d.node_size_x = d.node_size_y = {10, 10, 10, 1, 1, 1, 1};
-  d.node_macro                  = {1, 1, 1, 0, 0, 0, 0};
-  d.centroid_node_area          = {100, 100, 100, 1, 1, 1, 1};
+  d.node_macro = {1, 1, 1, 0, 0, 0, 0};
+  d.centroid_node_area = {100, 100, 100, 1, 1, 1, 1};
   dp::CentroidGroup a, b, child;
-  a.name            = "A";
-  b.name            = "B";
-  child.name        = "A.child";
-  child.parent      = 0;
+  a.name = "A";
+  b.name = "B";
+  child.name = "A.child";
+  child.parent = 0;
   d.centroid_groups = {a, b, child};
   const std::vector<std::string> paths{"A.ram", "B.ram", "A.child.ram", "shared", "A.logic", "B.logic", "A.child.logic"};
-  const auto                     scopes = centroid_node_scopes(d, paths);
+  const auto scopes = centroid_node_scopes(d, paths);
   EXPECT_EQ(scopes, std::vector<int>({0, 1, 2, -1, 0, 1, 2}));
-  using K                                        = color::Floorplan_kind;
+  using K = color::Floorplan_kind;
   const std::vector<color::Floorplan_node> nodes = {
       {paths[0], K::macro, 100},
       {paths[1], K::macro, 100},
@@ -252,7 +252,7 @@ TEST(ColorCentroids, SharedColorPortionsStayInsideTheirHierarchy) {
   };
   auto global = color::floorplan_color(nodes, edges, nullptr, {true, 10});
   EXPECT_THROW(placement_color_centroids(d, paths, global, 10, false), std::invalid_argument);
-  auto local            = color::floorplan_color(nodes, edges, nullptr, {true, 10, scopes});
+  auto local = color::floorplan_color(nodes, edges, nullptr, {true, 10, scopes});
   d.node_centroid_color = local.owner;
   for (const auto& c : local.colors) {
     d.centroid_color_names.push_back(c.name);
@@ -319,7 +319,9 @@ TEST(ColorCentroids, ColorLeafInheritsParentSnapTranslationOnly) {
 TEST(ColorCentroids, InfeasibleSiblingSeparationStillContainsFittableCircles) {
   const dp::Layout layout{0, 0, 100, 100, 1, 1};
   const std::vector<dp::FloorplanCircle> circles = {
-      {"left", -10, 50, 46, 100, 0, -1}, {"right", 95, 50, 46, 100, 0, -1}};
+      { "left", -10, 50, 46, 100, 0, -1},
+      {"right",  95, 50, 46, 100, 0, -1}
+  };
   const auto result = snap_centroid_targets(circles, circles.size(), layout, {});
   EXPECT_FALSE(result.feasible);
   EXPECT_GT(result.maximum_overlap, 0);
@@ -327,7 +329,7 @@ TEST(ColorCentroids, InfeasibleSiblingSeparationStillContainsFittableCircles) {
 }
 
 TEST(ColorCentroids, WholeCirclesFitCoreAfterParentTranslation) {
-  const dp::Layout                       layout{0, 0, 100, 100, 1, 1};
+  const dp::Layout layout{0, 0, 100, 100, 1, 1};
   const std::vector<dp::FloorplanCircle> circles = {
       {"parent0",  2, 30, 10, 100, 0, -1},
       {"parent1",  5, 70, 10, 100, 0, -1},
@@ -352,9 +354,7 @@ TEST(ColorCentroids, WholeCirclesFitCoreAfterParentTranslation) {
                    {
                        {"large", 50, 50, 60, 3600, 0, -1}
   },
-                   1,
-                   layout,
-                   {}),
+                   1, layout, {}),
                std::runtime_error);
 }
 }  // namespace livehd::placement

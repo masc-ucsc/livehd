@@ -29,8 +29,7 @@ Term Array_blaster::array_value(const cvc5::Sort& sort, const std::vector<Term>&
   Term out = tm_.mkConstArray(sort, vals.front());
   for (size_t e = 1; e < vals.size(); ++e) {
     if (vals[e] != vals.front()) {
-      out = tm_.mkTerm(Kind::STORE,
-                       {out, tm_.mkBitVector(sort.getArrayIndexSort().getBitVectorSize(), static_cast<uint64_t>(e)), vals[e]});
+      out = tm_.mkTerm(Kind::STORE, {out, tm_.mkBitVector(sort.getArrayIndexSort().getBitVectorSize(), static_cast<uint64_t>(e)), vals[e]});
     }
   }
   return out;
@@ -95,8 +94,8 @@ void Array_blaster::visit(const Term& root) {
 void Array_blaster::finish(const Term& t) {
   const Kind k = t.getKind();
   if (is_small_array(t.getSort())) {
-    const auto   sort = t.getSort();
-    const size_t n    = size_t{1} << sort.getArrayIndexSort().getBitVectorSize();
+    const auto sort = t.getSort();
+    const size_t n = size_t{1} << sort.getArrayIndexSort().getBitVectorSize();
     std::vector<Term> es;
     es.reserve(n);
     if (t.getNumChildren() == 0) {
@@ -114,9 +113,9 @@ void Array_blaster::finish(const Term& t) {
       }
     } else if (k == Kind::STORE) {
       const auto& base = arr_memo_.at(t[0]);
-      const Term  idx  = memo_.at(t[1]);
-      const Term  val  = memo_.at(t[2]);
-      es               = base;
+      const Term idx = memo_.at(t[1]);
+      const Term val = memo_.at(t[2]);
+      es = base;
       if (idx.isBitVectorValue()) {
         es[static_cast<size_t>(std::stoull(idx.getBitVectorValue(10)))] = val;
       } else {
@@ -125,7 +124,7 @@ void Array_blaster::finish(const Term& t) {
         }
       }
     } else if (k == Kind::ITE) {
-      const Term  c = memo_.at(t[0]);
+      const Term c = memo_.at(t[0]);
       const auto& a = arr_memo_.at(t[1]);
       const auto& b = arr_memo_.at(t[2]);
       for (size_t e = 0; e < n; ++e) {
@@ -147,9 +146,9 @@ void Array_blaster::finish(const Term& t) {
     return;
   }
   if (k == Kind::SELECT && is_small_array(t[0].getSort())) {
-    const auto& a   = arr_memo_.at(t[0]);
-    const Term  idx = memo_.at(t[1]);
-    Term        out;
+    const auto& a = arr_memo_.at(t[0]);
+    const Term idx = memo_.at(t[1]);
+    Term out;
     if (idx.isBitVectorValue()) {
       out = a[static_cast<size_t>(std::stoull(idx.getBitVectorValue(10)))];
     } else {
@@ -166,8 +165,8 @@ void Array_blaster::finish(const Term& t) {
       failed_ = true;
       return;
     }
-    const auto&       a = arr_memo_.at(t[0]);
-    const auto&       b = arr_memo_.at(t[1]);
+    const auto& a = arr_memo_.at(t[0]);
+    const auto& b = arr_memo_.at(t[1]);
     std::vector<Term> eqs;
     for (size_t e = 0; e < a.size(); ++e) {
       if (a[e] != b[e]) {
@@ -189,7 +188,7 @@ void Array_blaster::finish(const Term& t) {
       failed_ = true;
       return;
     }
-    Term r  = memo_.at(c);
+    Term r = memo_.at(c);
     changed = changed || r != c;
     kids.push_back(std::move(r));
   }

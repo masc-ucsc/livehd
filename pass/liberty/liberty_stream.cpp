@@ -15,7 +15,7 @@ namespace livehd::liberty {
 
 namespace {
 constexpr size_t kBlock = size_t{1} << 20;
-constexpr auto   npos   = std::string_view::npos;
+constexpr auto npos = std::string_view::npos;
 
 bool is_space(char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }
 bool ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; }
@@ -61,8 +61,8 @@ Liberty_input::~Liberty_input() {
 
 std::string_view Liberty_input::read() {
   if (from_memory_) {
-    const auto block  = memory_.substr(std::min(offset_, memory_.size()), memory_block_);
-    offset_          += block.size();
+    const auto block = memory_.substr(std::min(offset_, memory_.size()), memory_block_);
+    offset_ += block.size();
     return block;
   }
   if (!ok_) {
@@ -72,7 +72,7 @@ std::string_view Liberty_input::read() {
     return {block_.data(), std::fread(block_.data(), 1, block_.size(), plain_)};
   }
   const auto file = static_cast<gzFile>(gz_);
-  const int  got  = gzread(file, block_.data(), static_cast<unsigned>(block_.size()));
+  const int got = gzread(file, block_.data(), static_cast<unsigned>(block_.size()));
   if (got > 0) {
     return {block_.data(), static_cast<size_t>(got)};
   }
@@ -103,8 +103,8 @@ namespace {
 // takes the rest of the input.
 class Comment_filter {
   enum class State { code, slash, quote, quote_escape, block, block_star, line };
-  State state_    = State::code;
-  bool  separate_ = false, previous_word_ = false;
+  State state_ = State::code;
+  bool separate_ = false, previous_word_ = false;
 
 public:
   template <class Out>
@@ -122,12 +122,12 @@ public:
           if (text[j] == '"') {
             out(text.substr(i, j + 1 - i));
             previous_word_ = false;
-            state_         = State::quote;
+            state_ = State::quote;
           } else {
             out(text.substr(i, j - i));
-            separate_      = j == 0 ? previous_word_ : ident_char(text[j - 1]) || text[j - 1] == '.';
+            separate_ = j == 0 ? previous_word_ : ident_char(text[j - 1]) || text[j - 1] == '.';
             previous_word_ = false;
-            state_         = State::slash;
+            state_ = State::slash;
           }
           i = j + 1;
           break;
@@ -152,7 +152,7 @@ public:
           }
           out(text.substr(i, j + 1 - i));
           state_ = text[j] == '"' ? State::code : State::quote_escape;
-          i      = j + 1;
+          i = j + 1;
           break;
         }
         case State::quote_escape:
@@ -166,7 +166,7 @@ public:
             return;
           }
           state_ = State::block_star;
-          i      = j + 1;
+          i = j + 1;
           break;
         }
         case State::block_star:
@@ -183,7 +183,7 @@ public:
             return;
           }
           state_ = State::code;
-          i      = j;  // the newline stays
+          i = j;  // the newline stays
           break;
         }
       }
@@ -210,7 +210,7 @@ bool take_head(std::string& text, std::string_view keyword, std::string& args) {
     return false;
   }
   const size_t close = end - 1;
-  const size_t prev  = close == 0 ? npos : text.rfind(')', close - 1);
+  const size_t prev = close == 0 ? npos : text.rfind(')', close - 1);
   for (size_t open = text.find('(', prev == npos ? 0 : prev + 1); open != npos && open < close; open = text.find('(', open + 1)) {
     size_t word = open;
     while (word > 0 && is_space(text[word - 1])) {
@@ -255,7 +255,7 @@ public:
         }
         emit(text.substr(i, j + 1 - i));
         quote_ = text[j] == '"' ? Quote::none : Quote::escape;
-        i      = j + 1;
+        i = j + 1;
         continue;
       }
       const auto j = find_any<'"', '{', '}'>(text, i);
@@ -265,7 +265,7 @@ public:
       }
       emit(text.substr(i, j - i));
       const char c = text[j];
-      i            = j + 1;
+      i = j + 1;
       if (c == '"') {
         emit(std::string_view{"\""});
         quote_ = Quote::open;
@@ -280,7 +280,7 @@ public:
   // The end of the input: a cell still open is dropped, as an unclosed one always was.
   stream_detail::Outcome finish() {
     const bool unclosed = in_library_;
-    in_cell_            = false;
+    in_cell_ = false;
     if (unclosed) {
       resolve_header();
     }
@@ -307,13 +307,12 @@ private:
 
   [[nodiscard]] Liberty_cursor cursor() const {
     Liberty_cursor at;
-    at.in_library  = in_library_;
-    at.libraries   = before_ + opened_;
+    at.in_library = in_library_;
+    at.libraries = before_ + opened_;
     at.file_so_far = file_;
     if (in_library_) {
       at.library_so_far = library_;
-      at.library_text
-          = known_ != nullptr && opened_ - 1 < known_->size() ? std::string_view{(*known_)[opened_ - 1]} : at.library_so_far;
+      at.library_text = known_ != nullptr && opened_ - 1 < known_->size() ? std::string_view{(*known_)[opened_ - 1]} : at.library_so_far;
     }
     return at;
   }
@@ -332,19 +331,19 @@ private:
         if (in_library_) {
           resolve_header();
         }
-        in_cell_    = true;
+        in_cell_ = true;
         cell_depth_ = 0;
         body_.clear();
         store_ = visitor_.wants(args_);
         if (store_ && in_library_ && !visited_) {
           visited_ = true;
-          mark_    = library_.size();
+          mark_ = library_.size();
         }
         return;
       }
       if (nest_ == 0 && !in_library_ && take_head(text, "library", args_)) {
         in_library_ = true;
-        visited_    = false;
+        visited_ = false;
         library_.clear();
         expressions_.enter("library");
         header_seen_ = 0;
@@ -368,7 +367,7 @@ private:
       outcome_.library_texts.push_back(std::move(library_));
       library_.clear();
       in_library_ = false;
-      stop_       = visitor_.done();
+      stop_ = visitor_.done();
     } else {
       text.push_back('}');
     }
@@ -397,16 +396,16 @@ private:
     }
   }
 
-  Liberty_expressions             expressions_;
-  size_t                          header_seen_ = 0;
-  Liberty_visitor&                visitor_;
-  size_t                          before_;
+  Liberty_expressions expressions_;
+  size_t header_seen_ = 0;
+  Liberty_visitor& visitor_;
+  size_t before_;
   const std::vector<std::string>* known_;
-  stream_detail::Outcome          outcome_;
-  std::string                     file_, library_, body_, args_;
-  Quote                           quote_      = Quote::none;
-  bool                            in_library_ = false, in_cell_ = false, store_ = false, visited_ = false, stop_ = false;
-  size_t                          nest_ = 0, cell_depth_ = 0, opened_ = 0, mark_ = 0;
+  stream_detail::Outcome outcome_;
+  std::string file_, library_, body_, args_;
+  Quote quote_ = Quote::none;
+  bool in_library_ = false, in_cell_ = false, store_ = false, visited_ = false, stop_ = false;
+  size_t nest_ = 0, cell_depth_ = 0, opened_ = 0, mark_ = 0;
 };
 
 }  // namespace
@@ -414,9 +413,9 @@ private:
 namespace stream_detail {
 Outcome scan(Liberty_input& input, Liberty_visitor& visitor, size_t libraries_before, const std::vector<std::string>* known) {
   LHD_BENCH("liberty", "liberty.scan");  // one pass over a library: `lhd --bench` shows how many a run makes
-  Scanner        scanner(visitor, libraries_before, known);
+  Scanner scanner(visitor, libraries_before, known);
   Comment_filter filter;
-  const auto     feed = [&](std::string_view text) { scanner.feed(text); };
+  const auto feed = [&](std::string_view text) { scanner.feed(text); };
   while (!scanner.stopped()) {
     const auto block = input.read();
     if (block.empty()) {
@@ -425,7 +424,7 @@ Outcome scan(Liberty_input& input, Liberty_visitor& visitor, size_t libraries_be
     filter.strip(block, feed);
   }
   if (!input.ok()) {
-    auto outcome    = scanner.take();
+    auto outcome = scanner.take();
     outcome.read_ok = false;
     return outcome;
   }

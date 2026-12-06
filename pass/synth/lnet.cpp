@@ -12,7 +12,7 @@ Lnet::Lnet() { add_node(Kind::constant, {}, 0, 0); }  // node 0: the constant 0
 
 Lid Lnet::add_node(Kind kind, std::span<const Lid> fanins, uint64_t fn, uint32_t aux) {
   I(fanins.size() <= kMaxFanin);
-  const auto               id = static_cast<Lid>(kind_.size());
+  const auto id = static_cast<Lid>(kind_.size());
   std::array<Lid, kMaxFanin> slots;
   slots.fill(kConst0);  // unused slots hold the constant-0 id
   uint32_t level = 0;
@@ -123,14 +123,14 @@ std::optional<Lnet> strash(const Lnet& raw, const Strash_options& options) {
   // a complemented output gets an explicit inverter.
   using Lit = uint64_t;
   struct Gate {
-    Lid      a, b;  // work nodes
+    Lid a, b;  // work nodes
     uint64_t fn;
   };
   constexpr Lit zero = 0, one = 1;
-  const auto    sources = raw.inputs().size() + raw.latches().size();
+  const auto sources = raw.inputs().size() + raw.latches().size();
   std::vector<Gate> gates;  // work node sources + 1 + i
   absl::flat_hash_map<Lit, Lid> and_nodes, xor_nodes;
-  const auto key  = [](Lit a, Lit b) { return (a << 32) | b; };
+  const auto key = [](Lit a, Lit b) { return (a << 32) | b; };
   const auto gate = [&](Lit a, Lit b, bool is_xor) -> Lit {
     auto& nodes = is_xor ? xor_nodes : and_nodes;
     if (auto it = nodes.find(key(a, b)); it != nodes.end()) {
@@ -190,14 +190,14 @@ std::optional<Lnet> strash(const Lnet& raw, const Strash_options& options) {
     }
     switch (raw.kind(i)) {
       case Lnet::Kind::constant: lit[i] = raw.fn(i) != 0 ? one : zero; break;
-      case Lnet::Kind::source: {
+      case Lnet::Kind::source  : {
         const auto index = raw.is_latch_source(i) ? raw.inputs().size() + raw.source_index(i) : raw.source_index(i);
-        lit[i]           = Lit{1 + index} << 1;
+        lit[i] = Lit{1 + index} << 1;
         break;
       }
       case Lnet::Kind::lut: {
         const auto fn = raw.fn(i);
-        const auto k  = raw.fanin_count(i);
+        const auto k = raw.fanin_count(i);
         if (k == 1 && fn == Lnet::kNot) {
           lit[i] = lit[raw.fanin(i, 0)] ^ 1;
         } else if (k == 2 && fn == Lnet::kAnd2) {
@@ -221,7 +221,7 @@ std::optional<Lnet> strash(const Lnet& raw, const Strash_options& options) {
     outs.push_back(lit[co]);
   }
   // Drop gates no output reaches.
-  const auto        first_gate = sources + 1;
+  const auto first_gate = sources + 1;
   std::vector<bool> live(first_gate + gates.size(), false);
   for (const auto out : outs) {
     live[out >> 1] = true;
@@ -232,25 +232,25 @@ std::optional<Lnet> strash(const Lnet& raw, const Strash_options& options) {
       live[gates[i - first_gate].b] = true;
     }
   }
-  Lnet             net;
+  Lnet net;
   std::vector<Lid> ids(live.size(), Lnet::kNone);
   ids[0] = Lnet::kConst0;
   for (const auto& in : raw.inputs()) {
     const auto work = net.size();  // the sources keep their work numbering
-    ids[work]       = net.add_input(in.name);
+    ids[work] = net.add_input(in.name);
   }
   for (const auto& l : raw.latches()) {
     const auto work = net.size();
-    ids[work]       = net.latch(net.add_latch(l.name, l.init)).q;
+    ids[work] = net.latch(net.add_latch(l.name, l.init)).q;
   }
   for (size_t i = first_gate; i < live.size(); ++i) {
     if (live[i]) {
       const auto& g = gates[i - first_gate];
-      ids[i]        = net.add_lut({ids[g.a], ids[g.b]}, g.fn);
+      ids[i] = net.add_lut({ids[g.a], ids[g.b]}, g.fn);
     }
   }
   absl::flat_hash_map<Lid, Lid> inverters;
-  const auto                    driver = [&](Lit out) {
+  const auto driver = [&](Lit out) {
     auto id = ids[out >> 1];
     if (out & 1) {
       auto [it, fresh] = inverters.try_emplace(id, Lnet::kNone);

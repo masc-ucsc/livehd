@@ -45,7 +45,7 @@ namespace {
 struct Val {
   bool can0 = false;
   bool can1 = false;
-  bool unk  = false;
+  bool unk = false;
 
   static Val zero() { return Val{.can0 = true}; }
   static Val one() { return Val{.can1 = true}; }
@@ -70,9 +70,7 @@ Val tri_or(const Val& a, const Val& b) {
   }
   return a.known() && b.known() ? Val::zero() : Val::anything();
 }
-Val tri_xor(const Val& a, const Val& b) {
-  return a.known() && b.known() ? (a.is_one() != b.is_one() ? Val::one() : Val::zero()) : Val::anything();
-}
+Val tri_xor(const Val& a, const Val& b) { return a.known() && b.known() ? (a.is_one() != b.is_one() ? Val::one() : Val::zero()) : Val::anything(); }
 
 using Vec = std::vector<Val>;
 
@@ -118,10 +116,10 @@ bool affine_amounts(const livehd::synth::Affine_chain& chain, int max_bits, std:
 // One flop under analysis.
 struct Flop_info {
   hhds::Node_class node;
-  int32_t          width    = 0;
-  bool             is_signed = false;
-  bool             has_reset = false;
-  int32_t          group     = 0;  // flops sharing a reset net are evaluated together (0: no reset)
+  int32_t width = 0;
+  bool is_signed = false;
+  bool has_reset = false;
+  int32_t group = 0;          // flops sharing a reset net are evaluated together (0: no reset)
   std::vector<int8_t> reset;  // per bit: 0, 1, or -1 unknown / not constant
   std::vector<int8_t> klass;  // per bit: 0/1 = hypothesised (then proven) constant, -1 live
 };
@@ -158,7 +156,7 @@ public:
       return Val::anything();
     }
     const auto& v = vec(pin, depth);
-    const int   w = static_cast<int>(v.size());
+    const int w = static_cast<int>(v.size());
     if (i < w) {
       return v[static_cast<size_t>(i)];
     }
@@ -178,7 +176,7 @@ private:
     // Insert a placeholder first: a combinational loop (there should be none
     // after pass.legalize) reads "anything" instead of recursing forever.
     const int w = std::max(gu::bits_of(pin), 0);
-    auto&     slot = memo_[key];
+    auto& slot = memo_[key];
     slot.assign(static_cast<size_t>(w), Val::anything());
     if (depth > 160 || w == 0 || budget_ == 0) {
       return slot;
@@ -197,11 +195,11 @@ private:
       return all_unknown(w);
     }
     const auto node = pin.get_master_node();
-    const auto op   = gu::type_op_of(node);
+    const auto op = gu::type_op_of(node);
     if (op == Ntype_op::Flop) {
       // a candidate flop bit still hypothesised constant reads its constant
       auto it = flop_of_.find(node.get_class_index());
-      Vec  v  = all_unknown(w);
+      Vec v = all_unknown(w);
       if (it != flop_of_.end() && pin.get_port_id() == 0) {
         const auto& k = flops_[static_cast<size_t>(it->second)].klass;
         for (int i = 0; i < w && i < static_cast<int>(k.size()); ++i) {
@@ -213,20 +211,20 @@ private:
       return v;
     }
     switch (op) {
-      case Ntype_op::Mux: return mux(node, w, depth);
-      case Ntype_op::Hotmux: return hotmux(node, w, depth);
+      case Ntype_op::Mux     : return mux(node, w, depth);
+      case Ntype_op::Hotmux  : return hotmux(node, w, depth);
       case Ntype_op::Get_mask: return get_mask(node, w, depth);
-      case Ntype_op::Concat: return concat(node, w, depth);
-      case Ntype_op::And:
-      case Ntype_op::Or: return andor(node, w, depth, op == Ntype_op::And);
-      case Ntype_op::Sum: return sum_op(node, w, depth);
-      case Ntype_op::SHL: return shift_op(node, w, depth, true);
-      case Ntype_op::SRA: return shift_op(node, w, depth, false);
-      case Ntype_op::Not: return not_op(node, w, depth);
-      case Ntype_op::Xor: return xor_op(node, w, depth);
-      case Ntype_op::Ror: return ror_op(node, w, depth);
-      case Ntype_op::EQ: return eq_op(node, w, depth);
-      default: return all_unknown(w);
+      case Ntype_op::Concat  : return concat(node, w, depth);
+      case Ntype_op::And     :
+      case Ntype_op::Or      : return andor(node, w, depth, op == Ntype_op::And);
+      case Ntype_op::Sum     : return sum_op(node, w, depth);
+      case Ntype_op::SHL     : return shift_op(node, w, depth, true);
+      case Ntype_op::SRA     : return shift_op(node, w, depth, false);
+      case Ntype_op::Not     : return not_op(node, w, depth);
+      case Ntype_op::Xor     : return xor_op(node, w, depth);
+      case Ntype_op::Ror     : return ror_op(node, w, depth);
+      case Ntype_op::EQ      : return eq_op(node, w, depth);
+      default                : return all_unknown(w);
     }
   }
 
@@ -240,7 +238,7 @@ private:
 
   Vec mux(const hhds::Node_class& node, int w, int depth) {
     std::vector<hhds::Pin_class> arms;
-    hhds::Pin_class              sel;
+    hhds::Pin_class sel;
     for (const auto& sink : node.inp_sorted_pins()) {
       auto d = drivers_of(sink);
       if (d.size() != 1) {
@@ -263,7 +261,7 @@ private:
       const auto s0 = bit(sel, 0, depth);
       if (s0.known()) {
         const auto& arm = s0.is_zero() ? arms[0] : arms[1];
-        Vec         v(static_cast<size_t>(w));
+        Vec v(static_cast<size_t>(w));
         for (int i = 0; i < w; ++i) {
           v[static_cast<size_t>(i)] = bit(arm, i, depth);
         }
@@ -276,8 +274,8 @@ private:
       bool first = true;
       for (const auto& arm : arms) {
         const auto b = bit(arm, i, depth);
-        acc          = first ? b : join(acc, b);
-        first        = false;
+        acc = first ? b : join(acc, b);
+        first = false;
       }
       v[static_cast<size_t>(i)] = acc;
     }
@@ -298,15 +296,15 @@ private:
     // Controls are mutually exclusive: a control known 0 drops its arm, one known 1
     // selects it (nothing else can be active).
     std::vector<size_t> live;  // indices of value pins that can still be selected
-    bool                forced       = false;
-    size_t              forced_value = 0;
+    bool forced = false;
+    size_t forced_value = 0;
     for (size_t k = 0; k + 1 < pins.size(); k += 2) {
       const auto c = bit(pins[k], 0, depth);
       if (c.is_zero()) {
         continue;
       }
       if (c.is_one()) {
-        forced       = true;
+        forced = true;
         forced_value = k + 1;
         break;
       }
@@ -328,7 +326,7 @@ private:
   }
 
   Vec get_mask(const hhds::Node_class& node, int w, int depth) {
-    const auto a     = gu::get_driver_of_sink_name(node, "a");
+    const auto a = gu::get_driver_of_sink_name(node, "a");
     const auto range = gu::bit_range(node);  // the half-open window [lo, hi), lo >= 0
     if (a.is_invalid() || !range) {
       return all_unknown(w);
@@ -344,7 +342,7 @@ private:
   Vec concat(const hhds::Node_class& node, int w, int depth) {
     // (value, width) pairs, most significant lane first.
     std::vector<std::pair<hhds::Pin_class, int>> lanes;
-    hhds::Pin_class                              pending;
+    hhds::Pin_class pending;
     for (const auto& sink : node.inp_sorted_pins()) {
       auto d = drivers_of(sink);
       if (d.size() != 1) {
@@ -394,7 +392,7 @@ private:
           const Val a = acc[static_cast<size_t>(i)];
           const Val axb = tri_xor(a, x);
           acc[static_cast<size_t>(i)] = tri_xor(axb, carry);
-          carry                       = tri_or(tri_and(a, x), tri_and(carry, axb));
+          carry = tri_or(tri_and(a, x), tri_and(carry, axb));
         }
       }
     }
@@ -407,7 +405,7 @@ private:
   Vec shift_op(const hhds::Node_class& node, int w, int depth, bool left) {
     const auto a = gu::get_driver_of_sink_name(node, "a");
     const auto b = gu::get_driver_of_sink_name(node, "b");
-    Vec        v = all_unknown(w);
+    Vec v = all_unknown(w);
     if (a.is_invalid() || b.is_invalid()) {
       return v;
     }
@@ -455,7 +453,7 @@ private:
         } else {
           x = bit(a, static_cast<int>(j + k), depth);
         }
-        acc   = first ? x : join(acc, x);
+        acc = first ? x : join(acc, x);
         first = false;
       }
       v[static_cast<size_t>(j)] = acc;
@@ -475,7 +473,7 @@ private:
 
   Vec not_op(const hhds::Node_class& node, int w, int depth) {
     const auto ops = all_drivers(node);
-    Vec        v   = all_unknown(w);
+    Vec v = all_unknown(w);
     if (ops.size() != 1) {
       return v;
     }
@@ -490,10 +488,10 @@ private:
 
   Vec xor_op(const hhds::Node_class& node, int w, int depth) {
     const auto ops = all_drivers(node);
-    Vec        v   = all_unknown(w);
+    Vec v = all_unknown(w);
     for (int i = 0; i < w; ++i) {
       bool parity = false;
-      bool known  = true;
+      bool known = true;
       for (const auto& op : ops) {
         const auto b = bit(op, i, depth);
         if (!b.known()) {
@@ -512,7 +510,7 @@ private:
   // Reduce-or of the operands' bits: 1 when a bit is known set, 0 when every bit is known clear.
   Vec ror_op(const hhds::Node_class& node, int w, int depth) {
     const auto ops = all_drivers(node);
-    Vec        v   = all_unknown(w);
+    Vec v = all_unknown(w);
     if (ops.size() != 1 || w < 1) {
       return v;
     }
@@ -544,7 +542,7 @@ private:
   // a == b over the wider operand: 0 as soon as one bit pair is known to differ, 1 when every pair is known equal.
   Vec eq_op(const hhds::Node_class& node, int w, int depth) {
     const auto ops = all_drivers(node);
-    Vec        v   = all_unknown(w);
+    Vec v = all_unknown(w);
     if (ops.size() != 2 || w < 1) {
       return v;
     }
@@ -594,8 +592,8 @@ private:
     for (int i = 0; i < w; ++i) {
       // And: a zero operand wins, ones are identities; Or the other way round.
       std::optional<Val> rest;
-      bool               forced = false;
-      bool               multi  = false;
+      bool forced = false;
+      bool multi = false;
       for (const auto& op : ops) {
         const auto b = bit(op, i, depth);
         if (is_and ? b.is_zero() : b.is_one()) {
@@ -624,10 +622,10 @@ private:
   }
 
   const absl::flat_hash_map<hhds::Class_index, int32_t>& flop_of_;
-  const std::vector<Flop_info>&                          flops_;
-  size_t                                                 budget_;
-  const absl::flat_hash_map<hhds::Class_index, Val>&     assumed_;
-  absl::flat_hash_map<hhds::Class_index, Vec>            memo_;
+  const std::vector<Flop_info>& flops_;
+  size_t budget_;
+  const absl::flat_hash_map<hhds::Class_index, Val>& assumed_;
+  absl::flat_hash_map<hhds::Class_index, Vec> memo_;
 };
 
 // ---------------------------------------------------------------- flop access
@@ -661,17 +659,17 @@ hhds::Pin_class const_bits(hhds::Graph& g, const std::vector<int8_t>& bits, int 
 
 struct Lane {
   hhds::Pin_class value;
-  int             width = 0;
+  int width = 0;
 };
 
 // Concat of lanes given LSB first; the result is unsigned and exactly the sum of the widths.
 hhds::Pin_class make_concat(hhds::Graph& g, const std::vector<Lane>& lanes_lsb_first) {
-  auto       cat = gu::create_typed_node(g, Ntype_op::Concat);
-  const auto n   = static_cast<int>(lanes_lsb_first.size());
-  int        total = 0;
+  auto cat = gu::create_typed_node(g, Ntype_op::Concat);
+  const auto n = static_cast<int>(lanes_lsb_first.size());
+  int total = 0;
   for (int i = n - 1; i >= 0; --i) {
     const auto& lane = lanes_lsb_first[static_cast<size_t>(n - 1 - i)];
-    const auto  pid  = static_cast<hhds::Port_id>(2 * i);
+    const auto pid = static_cast<hhds::Port_id>(2 * i);
     gu::create_const(g, *Dlop::create_integer(lane.width)).connect_sink(cat.create_sink_pin(pid + 1));
     lane.value.connect_sink(cat.create_sink_pin(pid));
     total += lane.width;
@@ -687,12 +685,12 @@ hhds::Pin_class make_concat(hhds::Graph& g, const std::vector<Lane>& lanes_lsb_f
 struct State_sweeper {
   explicit State_sweeper(hhds::Graph& graph, const State_options& options) : g(graph), opt(options) {}
 
-  hhds::Graph&         g;
-  State_options        opt;
+  hhds::Graph& g;
+  State_options opt;
   // Name what a rebuild keeps the way synth's hierarchical state sweep does (a kept prefix keeps the register's
   // name, every other kept bit is a single-bit flop named after its source bit), so LEC pairs it bit by bit.
-  bool                 bit_names = false;
-  State_stats          stats;
+  bool bit_names = false;
+  State_stats stats;
   std::vector<Flop_info> flops;
   absl::flat_hash_map<hhds::Class_index, int32_t> flop_of;
   // The nets that reset flops. While a group's next states are evaluated its reset is
@@ -701,9 +699,9 @@ struct State_sweeper {
   // is evaluated with the net at ITS inactive level.
   struct Reset_group {
     hhds::Class_index reset_net;
-    Val               inactive;
+    Val inactive;
   };
-  std::vector<Reset_group>                                      groups;
+  std::vector<Reset_group> groups;
   absl::flat_hash_map<std::pair<hhds::Class_index, bool>, int32_t> group_of_reset;
 
   // ------------------------------------------------------------ collection
@@ -717,8 +715,8 @@ struct State_sweeper {
         continue;
       }
       Flop_info info;
-      info.node      = node;
-      info.width     = gu::bits_of(q);
+      info.node = node;
+      info.width = gu::bits_of(q);
       info.is_signed = !gu::is_unsign(q);
       if (info.width <= 0) {
         continue;
@@ -726,16 +724,16 @@ struct State_sweeper {
       if (gu::get_driver_of_sink_name(node, "din").is_invalid() || gu::get_driver_of_sink_name(node, "clock_pin").is_invalid()) {
         continue;
       }
-      const auto rst     = gu::get_driver_of_sink_name(node, "reset_pin");
+      const auto rst = gu::get_driver_of_sink_name(node, "reset_pin");
       const auto initial = gu::get_driver_of_sink_name(node, "initial");
-      info.has_reset     = !rst.is_invalid();
+      info.has_reset = !rst.is_invalid();
       if (info.has_reset) {
         // the inactive level of the reset net must be known to evaluate the next state at it
         const auto neg = gu::get_driver_of_sink_name(node, "negreset");
         if (!neg.is_invalid() && (!neg.is_const() || gu::const_of(neg).has_unknowns())) {
           continue;
         }
-        const bool negated  = !neg.is_invalid() && gu::const_of(neg).is_known_true();
+        const bool negated = !neg.is_invalid() && gu::const_of(neg).is_known_true();
         auto [it, inserted] = group_of_reset.emplace(std::pair{rst.get_class_index(), negated}, static_cast<int32_t>(groups.size() + 1));
         if (inserted) {
           groups.push_back({.reset_net = rst.get_class_index(), .inactive = negated ? Val::one() : Val::zero()});
@@ -785,10 +783,10 @@ struct State_sweeper {
     }
     // The next-state value of bit i of a flop under the current hypothesis.
     const auto next_of = [&](Evaluator& ev, const Flop_info& info, int i) {
-      const auto din    = gu::get_driver_of_sink_name(info.node, "din");
+      const auto din = gu::get_driver_of_sink_name(info.node, "din");
       const auto enable = gu::get_driver_of_sink_name(info.node, "enable");
-      const Val  hold   = info.klass[static_cast<size_t>(i)] == 1 ? Val::one() : Val::zero();
-      Val        load   = ev.bit(din, i);
+      const Val hold = info.klass[static_cast<size_t>(i)] == 1 ? Val::one() : Val::zero();
+      Val load = ev.bit(din, i);
       if (enable.is_invalid()) {
         return load;
       }
@@ -807,7 +805,7 @@ struct State_sweeper {
     std::vector<std::vector<int32_t>> dependents(flops.size());
     {
       absl::flat_hash_set<hhds::Class_index> seen;
-      std::vector<hhds::Node_class>          stack;
+      std::vector<hhds::Node_class> stack;
       for (size_t f = 0; f < flops.size(); ++f) {
         seen.clear();
         stack.clear();
@@ -874,7 +872,7 @@ struct State_sweeper {
               const auto next = next_of(ev, info, i);
               if (!(next.known() && next.is_one() == (k == 1))) {
                 info.klass[static_cast<size_t>(i)] = -1;
-                dropped                            = true;
+                dropped = true;
               }
             }
             if (dropped) {
@@ -931,8 +929,8 @@ struct State_sweeper {
   // that are not kept read `replace[i]` (a constant, 0/1) -- or 0 when unobserved.
   // Returns true when the graph changed.
   bool rebuild(const Flop_info& info, const std::vector<bool>& keep, const std::vector<int8_t>& replace, bool unobserved = false) {
-    const int  w = info.width;
-    int        kept = 0;
+    const int w = info.width;
+    int kept = 0;
     for (int i = 0; i < w; ++i) {
       kept += keep[static_cast<size_t>(i)] ? 1 : 0;
     }
@@ -940,7 +938,7 @@ struct State_sweeper {
       return false;
     }
     const auto old_q = info.node.get_driver_pin(0);
-    const auto name  = std::string(gu::node_name_of(info.node));
+    const auto name = std::string(gu::node_name_of(info.node));
 
     if (opt.on_fold) {
       for (int i = 0; i < w; ++i) {
@@ -955,7 +953,7 @@ struct State_sweeper {
     } else {
       // Lanes LSB first: runs of kept bits become narrower flops, the rest constants.
       std::vector<Lane> lanes;
-      int               i = 0;
+      int i = 0;
       while (i < w) {
         int j = i;
         if (keep[static_cast<size_t>(i)]) {
@@ -1022,7 +1020,7 @@ struct State_sweeper {
         if (lo != 0 || hi != w) {
           if (sname == "din") {
             auto get = gu::create_get_mask(g, drv, lo, hi);
-            driver   = get.create_driver_pin(0);
+            driver = get.create_driver_pin(0);
             gu::set_ubits(driver, hi - lo);
           } else if (sname == "initial" && drv.is_const()) {
             driver = gu::create_const(g, *gu::const_of(drv).get_mask_op_opt(lo, hi));
@@ -1048,9 +1046,9 @@ struct State_sweeper {
   // outputs are observed. State that is only read by itself or by other
   // unobserved state is never demanded.
   absl::flat_hash_map<hhds::Class_index, std::vector<bool>> demand;
-  absl::flat_hash_set<hhds::Class_index>                    full;  // width unknown: every bit
-  std::deque<hhds::Node_class>                              queue;
-  absl::flat_hash_set<hhds::Class_index>                    queued;
+  absl::flat_hash_set<hhds::Class_index> full;  // width unknown: every bit
+  std::deque<hhds::Node_class> queue;
+  absl::flat_hash_set<hhds::Class_index> queued;
 
   void schedule(const hhds::Node_class& n) {
     if (queued.insert(n.get_class_index()).second) {
@@ -1064,7 +1062,7 @@ struct State_sweeper {
       return;
     }
     const auto node = drv.get_master_node();
-    const int  w    = gu::bits_of(drv);
+    const int w = gu::bits_of(drv);
     if (w <= 0) {
       if (full.insert(drv.get_class_index()).second) {
         schedule(node);
@@ -1079,13 +1077,13 @@ struct State_sweeper {
     for (int i = std::max(lo, 0); i < std::min(hi, w); ++i) {
       if (!d[static_cast<size_t>(i)]) {
         d[static_cast<size_t>(i)] = true;
-        grew                      = true;
+        grew = true;
       }
     }
     // a signed value read past its width reads its sign bit
     if (hi > w && !gu::is_unsign(drv) && !d[static_cast<size_t>(w - 1)]) {
       d[static_cast<size_t>(w - 1)] = true;
-      grew                          = true;
+      grew = true;
     }
     if (grew) {
       schedule(node);
@@ -1174,7 +1172,7 @@ struct State_sweeper {
   }
 
   void process(const hhds::Node_class& n) {
-    const auto op  = gu::type_op_of(n);
+    const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Memory) {
       // any read port observed => every input (address, data, enable, clock) is
       for (const auto& port : n.out_sorted_pins()) {
@@ -1192,7 +1190,7 @@ struct State_sweeper {
     const int w = std::max(gu::bits_of(out), 1);
     switch (op) {
       case Ntype_op::And:
-      case Ntype_op::Or:
+      case Ntype_op::Or :
       case Ntype_op::Xor:
       case Ntype_op::Not:
         for (const auto& sink : n.inp_sorted_pins()) {
@@ -1201,11 +1199,11 @@ struct State_sweeper {
           }
         }
         return;
-      case Ntype_op::Mux:
+      case Ntype_op::Mux   :
       case Ntype_op::Hotmux: {
         const auto end = op == Ntype_op::Hotmux ? gu::hotmux_control_end(n) : size_t{1};
         for (const auto& sink : n.inp_sorted_pins()) {
-          const auto pid     = sink.get_port_id();
+          const auto pid = sink.get_port_id();
           const bool control = op == Ntype_op::Hotmux ? gu::is_hotmux_control(pid, end) : pid == 0;
           for (const auto& d : sink.get_driver_pins()) {
             if (control) {
@@ -1218,7 +1216,7 @@ struct State_sweeper {
         return;
       }
       case Ntype_op::Get_mask: {
-        const auto a     = gu::get_driver_of_sink_name(n, "a");
+        const auto a = gu::get_driver_of_sink_name(n, "a");
         const auto range = gu::bit_range(n);
         if (!range) {
           need_all_inputs(n);
@@ -1232,7 +1230,7 @@ struct State_sweeper {
         return;
       }
       case Ntype_op::Set_mask: {
-        const auto a     = gu::get_driver_of_sink_name(n, "a");
+        const auto a = gu::get_driver_of_sink_name(n, "a");
         const auto value = gu::get_driver_of_sink_name(n, "value");
         const auto range = gu::bit_range(n);
         if (!range) {
@@ -1254,8 +1252,8 @@ struct State_sweeper {
       }
       case Ntype_op::Concat: {
         std::vector<std::pair<hhds::Pin_class, int>> lanes;  // MSB first
-        hhds::Pin_class                              pending;
-        bool                                         ok = true;
+        hhds::Pin_class pending;
+        bool ok = true;
         for (const auto& sink : n.inp_sorted_pins()) {
           const auto d = sink.get_driver_pin();
           if (sink.get_port_id() % 2 == 0) {
@@ -1285,8 +1283,7 @@ struct State_sweeper {
         // sext(a, b): b is the kept bit COUNT; output bit j reads a[min(j, b-1)]
         const auto a = gu::get_driver_of_sink_name(n, "a");
         const auto b = gu::get_driver_of_sink_name(n, "b");
-        if (a.is_invalid() || b.is_invalid() || !b.is_const() || !gu::const_of(b).is_just_i64()
-            || gu::const_of(b).to_just_i64() <= 0) {
+        if (a.is_invalid() || b.is_invalid() || !b.is_const() || !gu::const_of(b).is_just_i64() || gu::const_of(b).to_just_i64() <= 0) {
           need_all_inputs(n);
           return;
         }
@@ -1300,7 +1297,7 @@ struct State_sweeper {
         return;
       }
       case Ntype_op::Mult:  // like a sum: product bits [0, top) read only operand bits [0, top)
-      case Ntype_op::Sum: {
+      case Ntype_op::Sum : {
         const int top = top_demand(out);
         for (const auto& sink : n.inp_sorted_pins()) {
           for (const auto& d : sink.get_driver_pins()) {
@@ -1312,8 +1309,8 @@ struct State_sweeper {
       case Ntype_op::SRA:
       case Ntype_op::SHL: {
         const bool left = op == Ntype_op::SHL;
-        const auto a    = gu::get_driver_of_sink_name(n, "a");
-        const auto b    = gu::get_driver_of_sink_name(n, "b");
+        const auto a = gu::get_driver_of_sink_name(n, "a");
+        const auto b = gu::get_driver_of_sink_name(n, "b");
         std::vector<int64_t> amounts;
         if (a.is_invalid() || b.is_invalid() || !possible_shift_amounts(b, amounts)) {
           need_all_inputs(n);
@@ -1355,30 +1352,30 @@ struct State_sweeper {
 
   static bool is_pure(Ntype_op op) {
     switch (op) {
-      case Ntype_op::Sum:
-      case Ntype_op::Mult:
-      case Ntype_op::Div:
-      case Ntype_op::Rem:
-      case Ntype_op::And:
-      case Ntype_op::Or:
-      case Ntype_op::Xor:
-      case Ntype_op::Ror:
-      case Ntype_op::Not:
+      case Ntype_op::Sum     :
+      case Ntype_op::Mult    :
+      case Ntype_op::Div     :
+      case Ntype_op::Rem     :
+      case Ntype_op::And     :
+      case Ntype_op::Or      :
+      case Ntype_op::Xor     :
+      case Ntype_op::Ror     :
+      case Ntype_op::Not     :
       case Ntype_op::Get_mask:
       case Ntype_op::Set_mask:
-      case Ntype_op::Sext:
-      case Ntype_op::Concat:
-      case Ntype_op::LT:
-      case Ntype_op::GT:
-      case Ntype_op::EQ:
-      case Ntype_op::SHL:
-      case Ntype_op::SRA:
-      case Ntype_op::LUT:
-      case Ntype_op::Mux:
-      case Ntype_op::Hotmux:
-      case Ntype_op::Rxor:
+      case Ntype_op::Sext    :
+      case Ntype_op::Concat  :
+      case Ntype_op::LT      :
+      case Ntype_op::GT      :
+      case Ntype_op::EQ      :
+      case Ntype_op::SHL     :
+      case Ntype_op::SRA     :
+      case Ntype_op::LUT     :
+      case Ntype_op::Mux     :
+      case Ntype_op::Hotmux  :
+      case Ntype_op::Rxor    :
       case Ntype_op::Popcount: return true;
-      default: return false;
+      default                : return false;
     }
   }
 
@@ -1444,8 +1441,8 @@ struct State_sweeper {
       if (gu::get_driver_of_sink_name(node, "din").is_invalid()) {
         continue;
       }
-      std::vector<bool>   keep(static_cast<size_t>(w), false);
-      size_t              dead = 0;
+      std::vector<bool> keep(static_cast<size_t>(w), false);
+      size_t dead = 0;
       for (int i = 0; i < w; ++i) {
         keep[static_cast<size_t>(i)] = is_demanded(q, i);
         dead += keep[static_cast<size_t>(i)] ? 0 : 1;
@@ -1454,8 +1451,8 @@ struct State_sweeper {
         continue;
       }
       Flop_info info;
-      info.node      = node;
-      info.width     = w;
+      info.node = node;
+      info.width = w;
       info.is_signed = !gu::is_unsign(q);
       std::vector<int8_t> zeros(static_cast<size_t>(w), 0);
       if (rebuild(info, keep, zeros, /*unobserved=*/true)) {
@@ -1502,12 +1499,12 @@ struct State_sweeper {
   bool apply_constants() {
     bool changed = false;
     for (auto& info : flops) {
-      std::vector<bool>   keep(static_cast<size_t>(info.width), true);
+      std::vector<bool> keep(static_cast<size_t>(info.width), true);
       std::vector<int8_t> replace(static_cast<size_t>(info.width), 0);
-      size_t              n = 0;
+      size_t n = 0;
       for (int i = 0; i < info.width; ++i) {
         if (info.klass[static_cast<size_t>(i)] >= 0) {
-          keep[static_cast<size_t>(i)]    = false;
+          keep[static_cast<size_t>(i)] = false;
           replace[static_cast<size_t>(i)] = info.klass[static_cast<size_t>(i)];
           ++n;
         }
@@ -1541,19 +1538,19 @@ bool fold_flop_bits(hhds::Graph& g, const hhds::Node_class& flop, const std::vec
   if (!initial.is_invalid() && !initial.is_const()) {
     return false;
   }
-  std::vector<bool>   keep(static_cast<size_t>(w), true);
+  std::vector<bool> keep(static_cast<size_t>(w), true);
   std::vector<int8_t> value(static_cast<size_t>(w), 0);
   for (int i = 0; i < w; ++i) {
     if (replace[static_cast<size_t>(i)] >= 0) {
-      keep[static_cast<size_t>(i)]  = false;
+      keep[static_cast<size_t>(i)] = false;
       value[static_cast<size_t>(i)] = replace[static_cast<size_t>(i)] != 0 ? 1 : 0;
     }
   }
   State_sweeper s(g, {});
   s.bit_names = true;
-  Flop_info     info;
-  info.node      = flop;
-  info.width     = w;
+  Flop_info info;
+  info.node = flop;
+  info.width = w;
   info.is_signed = !gu::is_unsign(q);
   return s.rebuild(info, keep, value);
 }

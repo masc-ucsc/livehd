@@ -63,7 +63,7 @@ namespace {
 
 std::string read_sim_sidecar(const std::string& path) {
   std::ifstream in(path);
-  std::string   json{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+  std::string json{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
   if (const auto last = json.find_last_not_of(" \t\r\n"); last != std::string::npos) {
     json.resize(last + 1);
   } else {
@@ -76,7 +76,7 @@ std::string prepare_query_file(const std::string& spec, const std::string& simdi
   if (spec.empty()) {
     return {};
   }
-  const auto first     = spec.find_first_not_of(" \t\r\n");
+  const auto first = spec.find_first_not_of(" \t\r\n");
   const bool is_inline = first != std::string::npos && spec[first] == '{';
   if (!is_inline && spec != "-") {
     if (!fs::is_regular_file(spec)) {
@@ -84,7 +84,7 @@ std::string prepare_query_file(const std::string& spec, const std::string& simdi
     }
     return fs::absolute(spec).string();
   }
-  const auto    path = simdir + "/sim_query_request.json";
+  const auto path = simdir + "/sim_query_request.json";
   std::ofstream out(path);
   if (is_inline) {
     out << spec;
@@ -100,7 +100,7 @@ std::string prepare_query_file(const std::string& spec, const std::string& simdi
 
 std::pair<int, std::string> run_sim_replay(const std::string& command) {
   std::string out;
-  FILE*       stream = ::popen((command + " 2>&1").c_str(), "r");
+  FILE* stream = ::popen((command + " 2>&1").c_str(), "r");
   if (stream == nullptr) {
     return {-1, "could not launch the replay runtime"};
   }
@@ -163,11 +163,11 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
   for (const auto& arg : request.plusargs) {
     run_config += " " + shell_quote(arg);
   }
-  const auto  selection      = test.empty() ? std::string{} : " --test " + shell_quote(test);
-  const auto  sim_tests_path = simdir + "/sim_tests.json";
-  const auto  sim_debug_path = simdir + "/sim_debug.json";
-  const auto  sim_query_path = simdir + "/sim_query.json";
-  const bool  observe        = request.list_signals || !request.probe.empty() || !request.break_when.empty() || !request.query.empty();
+  const auto selection = test.empty() ? std::string{} : " --test " + shell_quote(test);
+  const auto sim_tests_path = simdir + "/sim_tests.json";
+  const auto sim_debug_path = simdir + "/sim_debug.json";
+  const auto sim_query_path = simdir + "/sim_query.json";
+  const bool observe = request.list_signals || !request.probe.empty() || !request.break_when.empty() || !request.query.empty();
   std::string observation_args;
   if (observe) {
     std::error_code ec;
@@ -177,8 +177,8 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
       observation_args += " --list-signals";
     }
     if (!request.probe.empty()) {
-      observation_args += " --probe " + shell_quote(request.probe) + " --probe-from " + std::to_string(request.probe_from)
-                          + " --probe-to " + std::to_string(request.probe_to);
+      observation_args += " --probe " + shell_quote(request.probe) + " --probe-from " + std::to_string(request.probe_from) + " --probe-to "
+                          + std::to_string(request.probe_to);
     }
     if (!request.break_when.empty()) {
       observation_args += " --break-when " + shell_quote(request.break_when);
@@ -186,9 +186,8 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
     if (!request.query.empty()) {
       observation_args += " --query-file " + shell_quote(prepare_query_file(request.query, simdir));
     }
-    const auto listed_only
-        = request.list_signals && !request.vcd_on && request.probe.empty() && request.break_when.empty() && request.query.empty();
-    const std::string mode   = listed_only ? " --debug-json " + shell_quote(sim_debug_path) : " --check-observation";
+    const auto listed_only = request.list_signals && !request.vcd_on && request.probe.empty() && request.break_when.empty() && request.query.empty();
+    const std::string mode = listed_only ? " --debug-json " + shell_quote(sim_debug_path) : " --check-observation";
     const auto [status, msg] = run_sim_replay(runtime + selection + observation_args + mode);
     if (status != 0) {
       throw Driver_error{Driver_error_kind::usage, msg.empty() ? "the simulator could not prepare observation" : msg, ""};
@@ -223,51 +222,50 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
   if (request.restart_cycle >= 0) {
     run_args += " --restart-cycle " + std::to_string(request.restart_cycle);
   }
-  int         rc        = 0;
-  int         killed_by = 0;
+  int rc = 0;
+  int killed_by = 0;
   std::string out;
   with_phase("sim.run", [&] {
-    FILE*       p = ::popen(run_args.c_str(), "r");
+    FILE* p = ::popen(run_args.c_str(), "r");
     if (p == nullptr) {
       rc = -1;
     } else {
-      char   buf[4096];
+      char buf[4096];
       size_t n = 0;
       while ((n = std::fread(buf, 1, sizeof buf, p)) > 0) {
         out.append(buf, n);
       }
       const int st = ::pclose(p);
-      rc           = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-      killed_by    = terminating_signal(st);
+      rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+      killed_by = terminating_signal(st);
     }
   });
   result.tests_json = read_sim_sidecar(sim_tests_path);
   if ((observe || request.vcd_on) && (rc == 0 || rc == 1)) {
     with_phase("sim.replay", [&] {
-      const auto  jobs          = request.jobs;
-      const auto  replay_config = run_config + " --jobs " + std::to_string(jobs) + " --replay-results " + shell_quote(sim_tests_path);
+      const auto jobs = request.jobs;
+      const auto replay_config = run_config + " --jobs " + std::to_string(jobs) + " --replay-results " + shell_quote(sim_tests_path);
       rapidjson::Document recorded;
       recorded.Parse(result.tests_json.c_str());
       if (!recorded.IsArray()) {
         throw Driver_error{Driver_error_kind::internal, "the simulation did not write results for replay", ""};
       }
       for (const auto& test_entry : recorded.GetArray()) {
-        const std::string      name   = test_entry["test"].GetString();
+        const std::string name = test_entry["test"].GetString();
         const std::string_view status = test_entry["status"].GetString();
         if (status == "error") {
           continue;
         }
-        std::string cmd         = runtime + " --test " + shell_quote(name) + replay_config + observation_args;
-        const bool  failure_vcd = request.vcd_on && request.vcd_on_fail && test_entry.HasMember("cycle") && test_entry["cycle"].GetInt64() >= 0;
-        const bool  vcd         = request.vcd_on && (!request.vcd_on_fail || failure_vcd);
-        long        from = std::max(0L, request.vcd_from), to = request.vcd_to;
+        std::string cmd = runtime + " --test " + shell_quote(name) + replay_config + observation_args;
+        const bool failure_vcd = request.vcd_on && request.vcd_on_fail && test_entry.HasMember("cycle") && test_entry["cycle"].GetInt64() >= 0;
+        const bool vcd = request.vcd_on && (!request.vcd_on_fail || failure_vcd);
+        long from = std::max(0L, request.vcd_from), to = request.vcd_to;
         if (failure_vcd) {
-          to   = test_entry["cycle"].GetInt64();
+          to = test_entry["cycle"].GetInt64();
           from = std::max(0L, to - request.vcd_fail_window);
         }
         if (vcd) {
-          cmd += " --vcd-out " + shell_quote(request.vcd_dir + "/" + name + ".vcd") + " --vcd-from " + std::to_string(from) + " --vcd-to "
-                 + std::to_string(to);
+          cmd += " --vcd-out " + shell_quote(request.vcd_dir + "/" + name + ".vcd") + " --vcd-from " + std::to_string(from) + " --vcd-to " + std::to_string(to);
         } else if (!observe) {
           continue;
         }
@@ -284,12 +282,7 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
           out += message + "\n";
         }
         if (failure_vcd) {
-          std::fprintf(stderr,
-                       "lhd sim: %s failed at clock %ld -> wrote failure VCD (cycles %ld..%ld)\n",
-                       name.c_str(),
-                       to,
-                       from,
-                       to);
+          std::fprintf(stderr, "lhd sim: %s failed at clock %ld -> wrote failure VCD (cycles %ld..%ld)\n", name.c_str(), to, from, to);
         }
       }
       if (observe) {
@@ -298,11 +291,11 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
       }
     });
   }
-  int    n_fail = 0;
-  size_t n_run  = 0;
+  int n_fail = 0;
+  size_t n_run = 0;
   {
     std::istringstream iss(out);
-    std::string        ln;
+    std::string ln;
     while (std::getline(iss, ln)) {
       const bool pass = ln.rfind("PASS ", 0) == 0;
       const bool fail = ln.rfind("FAIL ", 0) == 0;
@@ -328,13 +321,12 @@ Run_result run(const Run_request& request, const Run_phase& with_phase) {
   result.status = rc == 2 ? Run_status::usage_error : Run_status::assertion_failed;
   if (rc == 2) {
     result.message = (!test.empty() && n_run == 0) ? std::format("no test matched '{}' in {}", test, file)
-                                                    : std::format("the sim runtime rejected an argument in {}", file);
+                                                   : std::format("the sim runtime rejected an argument in {}", file);
   } else if (killed_by != 0) {
-    result.message = std::format("the sim runtime was killed by signal {} ({}) after {} test verdict(s)", signal_name(killed_by),
-                                    signal_description(killed_by), n_run);
+    result.message
+        = std::format("the sim runtime was killed by signal {} ({}) after {} test verdict(s)", signal_name(killed_by), signal_description(killed_by), n_run);
   } else {
-    result.message = (n_fail > 0 && n_run > 0) ? std::format("{} of {} test(s) failed", n_fail, n_run)
-                                                  : std::format("the sim runtime exited with code {}", rc);
+    result.message = (n_fail > 0 && n_run > 0) ? std::format("{} of {} test(s) failed", n_fail, n_run) : std::format("the sim runtime exited with code {}", rc);
   }
   return result;
 }

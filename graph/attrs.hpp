@@ -30,7 +30,7 @@ namespace livehd::attrs {
 // Resolved source hints, retained independently of temporary numeric colors.
 struct synth_policy_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr synth_policy_t synth_policy{};
 
@@ -66,7 +66,7 @@ enum class Attr_kind { node, driver_pin, edge, any_pin };
 // "none" for all of them, which is the dense layout's absent state.
 struct bits_t {
   using value_type = int32_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr bits_t bits{};
 
@@ -74,7 +74,7 @@ inline constexpr bits_t bits{};
 // Replaces Lgraph_attributes::node_pin_offset_map.
 struct pin_offset_t {
   using value_type = int32_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr pin_offset_t pin_offset{};
 
@@ -83,7 +83,7 @@ inline constexpr pin_offset_t pin_offset{};
 // "find pin by name", it walks all pins or maintains its own side index.
 struct pin_name_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr pin_name_t pin_name{};
 
@@ -91,14 +91,14 @@ inline constexpr pin_name_t pin_name{};
 // Replaces Lgraph_attributes::node_pin_delay_map.
 struct pin_delay_t {
   using value_type = float;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr pin_delay_t pin_delay{};
 
 // Arrivals depend on the instance's input timing and output load.
 struct hier_pin_delay_t {
   using value_type = float;
-  using storage    = hhds::hier_storage;
+  using storage = hhds::hier_storage;
 };
 inline constexpr hier_pin_delay_t hier_pin_delay{};
 
@@ -108,7 +108,7 @@ inline constexpr hier_pin_delay_t hier_pin_delay{};
 // instead of touching this attr directly.
 struct pin_signed_t {
   using value_type = hhds::flag;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr pin_signed_t pin_signed{};
 
@@ -116,8 +116,8 @@ inline constexpr pin_signed_t pin_signed{};
 // Replaces Lgraph_attributes::node_color_map.
 struct color_t {
   using value_type = int32_t;
-  using storage    = hhds::flat_storage;
-  using layout     = hhds::dense_layout;
+  using storage = hhds::flat_storage;
+  using layout = hhds::dense_layout;
 };
 inline constexpr color_t color{};
 
@@ -126,7 +126,7 @@ inline constexpr color_t color{};
 // evidence as JSON; on the graph input node it stores the analysis descriptor.
 struct critical_t {
   using value_type = hhds::flag;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr critical_t critical{};
 // Physical routing exclusion, independent of synthesis optimization policy.
@@ -134,18 +134,18 @@ inline constexpr critical_t critical{};
 // on a mapped cell it excludes every incident net from pre-routing.
 struct preroute_exclude_t {
   using value_type = hhds::flag;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr preroute_exclude_t preroute_exclude{};
 // Net-level exclusion on its driver, including aliases without a physical cell.
 struct preroute_net_exclude_t {
   using value_type = hhds::flag;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr preroute_net_exclude_t preroute_net_exclude{};
 struct sta_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr sta_t sta{};
 
@@ -153,12 +153,12 @@ inline constexpr sta_t sta{};
 // owner); the partition reader parses a list. Cleared on every recoloring.
 struct ctrl_members_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr ctrl_members_t ctrl_members{};
 struct ctrl_stats_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr ctrl_stats_t ctrl_stats{};
 
@@ -167,7 +167,7 @@ inline constexpr ctrl_stats_t ctrl_stats{};
 inline constexpr uint8_t signal_clock = 1, signal_reset = 2;
 struct signal_roles_t {
   using value_type = uint8_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr signal_roles_t signal_roles{};
 
@@ -177,7 +177,7 @@ inline constexpr signal_roles_t signal_roles{};
 // without parsing generated instance names.
 struct synth_region_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr synth_region_t synth_region{};
 
@@ -187,8 +187,8 @@ inline constexpr synth_region_t synth_region{};
 // name string on every mapped cell.
 struct synth_region_id_t {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
-  using layout     = hhds::dense_layout;
+  using storage = hhds::flat_storage;
+  using layout = hhds::dense_layout;
 };
 inline constexpr synth_region_id_t synth_region_id{};
 
@@ -201,13 +201,13 @@ inline constexpr synth_region_id_t synth_region_id{};
 // something only inside its own graph: a copy to another graph goes through the text.
 struct synth_color_group_id_t {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
-  using layout     = hhds::dense_layout;
+  using storage = hhds::flat_storage;
+  using layout = hhds::dense_layout;
 };
 inline constexpr synth_color_group_id_t synth_color_group_id{};
 struct synth_color_group_names_t {
   using value_type = std::vector<std::string>;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr synth_color_group_names_t synth_color_group_names{};
 
@@ -227,7 +227,9 @@ inline constexpr resynth_t resynth{};
 // A native CTS distribution buffer. Functional clock gates and inserted data
 // delay cells retain their own identities when the tree is stripped for replanning.
 struct pcrs_clock_buffer_t {
-  struct value_type { uint8_t marker = 1; };
+  struct value_type {
+    uint8_t marker = 1;
+  };
   using storage = hhds::flat_storage;
 };
 inline constexpr pcrs_clock_buffer_t pcrs_clock_buffer{};
@@ -265,25 +267,25 @@ inline constexpr user_cell_t user_cell{};
 // Replaces Lgraph_attributes::node_place_map.
 struct place_t {
   using value_type = Ann_place;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr place_t place{};
 struct placement_rc_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr placement_rc_t placement_rc{};
 // Persistent physical block ownership, including cells introduced by ECOs. Stored like the color group:
 // an id per node and the texts once per graph (graph_util::Placement_block in graph/shared_text.hpp).
 struct placement_block_id_t {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
-  using layout     = hhds::dense_layout;
+  using storage = hhds::flat_storage;
+  using layout = hhds::dense_layout;
 };
 inline constexpr placement_block_id_t placement_block_id{};
 struct placement_block_names_t {
   using value_type = std::vector<std::string>;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr placement_block_names_t placement_block_names{};
 
@@ -292,7 +294,7 @@ inline constexpr placement_block_names_t placement_block_names{};
 // only these named inputs, and only while the graph still leaves them open.
 struct physical_open_inputs_t {
   using value_type = std::vector<std::string>;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr physical_open_inputs_t physical_open_inputs{};
 
@@ -302,24 +304,24 @@ inline constexpr physical_open_inputs_t physical_open_inputs{};
 // belongs here. Rebuilding connectivity invalidates these two tags.
 struct route_records_v1_t {
   using value_type = std::vector<std::array<int64_t, 6>>;
-  using storage    = hhds::flat_storage;
-  using layout     = hhds::dense_layout;
+  using storage = hhds::flat_storage;
+  using layout = hhds::dense_layout;
 };
 inline constexpr route_records_v1_t route_records_v1{};
 struct route_strings_v1_t {
   using value_type = std::vector<std::string>;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr route_strings_v1_t route_strings_v1{};
 
 struct pin_place_t {
   using value_type = Ann_place;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr pin_place_t pin_place{};
 struct place_weight_t {
   using value_type = double;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr place_weight_t place_weight{};
 
@@ -331,7 +333,7 @@ inline constexpr place_weight_t place_weight{};
 // overrides when projecting regions back onto shared module definitions.
 struct hier_color_t {
   using value_type = int32_t;
-  using storage    = hhds::hier_storage;
+  using storage = hhds::hier_storage;
 };
 inline constexpr hier_color_t hier_color{};
 
@@ -341,7 +343,7 @@ inline constexpr hier_color_t hier_color{};
 // so it persists inside the graph_library with the body. See 2c-color.
 struct coloring_info_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr coloring_info_t coloring_info{};
 
@@ -349,7 +351,7 @@ inline constexpr coloring_info_t coloring_info{};
 // first. pass/partition/nest_regions.hpp moves each child region into its parent region's module and clears it.
 struct region_nesting_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr region_nesting_t region_nesting{};
 
@@ -357,7 +359,7 @@ inline constexpr region_nesting_t region_nesting{};
 // stored on the module input node. It has no circuit-net references.
 struct simulation_init_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr simulation_init_t simulation_init{};
 
@@ -368,7 +370,7 @@ inline constexpr simulation_init_t simulation_init{};
 // whatever its spelling.
 struct valid_port_inputs_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr valid_port_inputs_t valid_port_inputs{};
 
@@ -380,7 +382,7 @@ inline constexpr valid_port_inputs_t valid_port_inputs{};
 // change.
 struct legalize_inlined_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr legalize_inlined_t legalize_inlined{};
 
@@ -392,7 +394,7 @@ inline constexpr legalize_inlined_t legalize_inlined{};
 // cache (an optimization can drop a dependence the lowered body still has).
 struct comb_reach_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr comb_reach_t comb_reach{};
 
@@ -404,7 +406,7 @@ inline constexpr comb_reach_t comb_reach{};
 // Recorded by lnast.tolg when it finishes the body; persists with it.
 struct stage_tokens_t {
   using value_type = uint8_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr stage_tokens_t stage_tokens{};
 
@@ -418,7 +420,7 @@ inline constexpr stage_tokens_t stage_tokens{};
 // greppable value (the unmatched marker `match=0`), so it stays sparse.
 struct match_t {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr match_t match{};
 
@@ -431,13 +433,13 @@ inline constexpr match_t match{};
 // keeps emitting the check. Values are small enums (see graph_util below).
 struct proven_t {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr proven_t proven{};
 
 struct runtime_check_t {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr runtime_check_t runtime_check{};
 
@@ -449,7 +451,7 @@ inline constexpr runtime_check_t runtime_check{};
 // proven"; the value is unused.
 struct mem_address_proven_t {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr mem_address_proven_t mem_address_proven{};
 
@@ -461,7 +463,7 @@ inline constexpr mem_address_proven_t mem_address_proven{};
 // not part of the design's meaning. Absence means an ordinary state element.
 struct pcrs_stage_t {
   using value_type = uint32_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr pcrs_stage_t pcrs_stage{};
 
@@ -470,7 +472,7 @@ inline constexpr pcrs_stage_t pcrs_stage{};
 // Synthesis preserves this boundary; STA/LEC may flatten the implementation.
 struct ware_module_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr ware_module_t ware_module{};
 
@@ -479,7 +481,7 @@ inline constexpr ware_module_t ware_module{};
 // does not become an accidental new root merely because its callers are warm.
 struct specialization_origin_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr specialization_origin_t specialization_origin{};
 
@@ -487,7 +489,7 @@ inline constexpr specialization_origin_t specialization_origin{};
 // module boundary; consumers such as STA may explicitly flatten its body.
 struct memory_module_t {
   using value_type = uint8_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr memory_module_t memory_module{};
 
@@ -496,21 +498,21 @@ inline constexpr memory_module_t memory_module{};
 // the node rather than being overloaded onto an unrelated config pin.
 struct memory_async_reset_t {
   using value_type = uint8_t;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr memory_async_reset_t memory_async_reset{};
 
 // Reversible scalar-replacement provenance for expanded aggregates.
 struct aggregate_origin_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr aggregate_origin_t aggregate_origin{};
 
 #define LIVEHD_AGGREGATE_INT_ATTR(tag_name) \
   struct tag_name##_t {                     \
     using value_type = int32_t;             \
-    using storage    = hhds::flat_storage;  \
+    using storage = hhds::flat_storage;     \
   };                                        \
   inline constexpr tag_name##_t tag_name {}
 
@@ -531,7 +533,7 @@ LIVEHD_AGGREGATE_INT_ATTR(aggregate_extent);
 // Replaces Lgraph_attributes::lut_map.
 struct lut_t {
   using value_type = std::string;
-  using storage    = hhds::flat_storage;
+  using storage = hhds::flat_storage;
 };
 inline constexpr lut_t lut{};
 
@@ -641,7 +643,7 @@ struct Attr_traits;
 #define LIVEHD_ATTR_TRAITS(_, tag, role, group)           \
   template <>                                             \
   struct Attr_traits<tag##_t> {                           \
-    static constexpr auto kind    = Attr_kind::role;      \
+    static constexpr auto kind = Attr_kind::role;         \
     static constexpr auto rebuild = Rebuild_group::group; \
   };
 LIVEHD_ATTR_REGISTRY(LIVEHD_ATTR_TRAITS, _)

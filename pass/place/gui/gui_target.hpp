@@ -19,20 +19,20 @@
 
 namespace livehd::placement::gui {
 struct Target_view {
-  const Scene&                    scene;
-  std::span<const double>         x = {}, y = {};       // lower-left DBU of a frame of this scene; empty: no geometry terms
+  const Scene& scene;
+  std::span<const double> x = {}, y = {};               // lower-left DBU of a frame of this scene; empty: no geometry terms
   const std::vector<std::string>* selection = nullptr;  // the page's selection
-  const std::vector<std::string>* path      = nullptr;  // the worst setup path: "instance:pin" labels, launch to capture
+  const std::vector<std::string>* path = nullptr;       // the worst setup path: "instance:pin" labels, launch to capture
 };
 struct Target_term {
   std::string key, value;
-  bool        negate = false;
+  bool negate = false;
 };
 // Both report a problem in `error` and return nothing useful then.
 std::vector<Target_term> parse_target(std::string_view spec, std::string& error);
-std::vector<int>         resolve_target(const Target_view& view, const std::vector<Target_term>& terms, std::string& error);
+std::vector<int> resolve_target(const Target_view& view, const std::vector<Target_term>& terms, std::string& error);
 // Grouping of a resolved set (find by=...): the key of one node, or nothing for an unknown `by`.
-bool        target_group_known(std::string_view by);
+bool target_group_known(std::string_view by);
 std::string target_group_key(const Scene& scene, int node, std::string_view by);
 std::string target_help();  // a JSON object: the syntax and each selector
 }  // namespace livehd::placement::gui

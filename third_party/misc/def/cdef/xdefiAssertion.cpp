@@ -79,8 +79,6 @@ void defiAssertion_path(const ::defiAssertion* obj, int index, char** fromInst, 
   ((LefDefParser::defiAssertion*)obj)->path(index, fromInst, fromPin, toInst, toPin);
 }
 
-void defiAssertion_net(const ::defiAssertion* obj, int index, char** netName) {
-  ((LefDefParser::defiAssertion*)obj)->net(index, netName);
-}
+void defiAssertion_net(const ::defiAssertion* obj, int index, char** netName) { ((LefDefParser::defiAssertion*)obj)->net(index, netName); }
 
 void defiAssertion_print(const ::defiAssertion* obj, FILE* f) { ((LefDefParser::defiAssertion*)obj)->print(f); }

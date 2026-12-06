@@ -1,5 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for
-//  details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "cell.hpp"
 
@@ -128,8 +127,8 @@ Ntype::_init::_init() {
 constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id pid) {
   switch (op) {
     case Ntype_op::Invalid: return "invalid"; break;
-    case Ntype_op::Sum:
-    case Ntype_op::LT:
+    case Ntype_op::Sum    :
+    case Ntype_op::LT     :
     case Ntype_op::GT:
       // a,b are multi-driver sinks (drivers folded: Sum sums, LT/GT reduce) ->
       // 's'-suffixed names. Keep in sync with Ntype::is_sink_single_driver.
@@ -141,10 +140,10 @@ constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id 
       return "invalid";
       break;
     case Ntype_op::Mult:
-    case Ntype_op::And:
-    case Ntype_op::Or:
-    case Ntype_op::Xor:
-    case Ntype_op::Ror:
+    case Ntype_op::And :
+    case Ntype_op::Or  :
+    case Ntype_op::Xor :
+    case Ntype_op::Ror :
     case Ntype_op::EQ:
       // single multi-driver sink a -> "as".
       if (pid == 0) {
@@ -158,12 +157,12 @@ constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id 
       }
       return "invalid";
       break;
-    case Ntype_op::Rxor:
+    case Ntype_op::Rxor    :
     case Ntype_op::Popcount:
-    case Ntype_op::Sext:
-    case Ntype_op::Div:
-    case Ntype_op::Rem:
-    case Ntype_op::SRA:
+    case Ntype_op::Sext    :
+    case Ntype_op::Div     :
+    case Ntype_op::Rem     :
+    case Ntype_op::SRA     :
     case Ntype_op::SHL:
       // a,b are single-driver positional operands -> plain names. (SHL no longer
       // folds multiple one-hot shift amounts on b; that runtime form was
@@ -181,9 +180,9 @@ constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id 
         return "s";
       }
       [[fallthrough]];
-    case Ntype_op::IO:
-    case Ntype_op::LUT:     // unlimited case: 1,2,3,4,5....
-    case Ntype_op::Sub:     // unlimited case: 1,2,3,4,5....
+    case Ntype_op::IO    :
+    case Ntype_op::LUT   :  // unlimited case: 1,2,3,4,5....
+    case Ntype_op::Sub   :  // unlimited case: 1,2,3,4,5....
     case Ntype_op::Hotmux:  // (control, value) pairs, optional trailing default
     case Ntype_op::Concat:  // unlimited case: INTERLEAVED (value, width) pairs;
                             // lane i at 2i/2i+1

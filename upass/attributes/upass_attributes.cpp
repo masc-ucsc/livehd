@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_attributes.hpp"
 
@@ -133,7 +133,7 @@ void uPass_attributes::on_assign_like(bool is_assign_node) {
   // Phase 5 — bookkeeping for any assignment-shaped op. The `nil` rvalue
   // is an explicit invalidation per spec and is not counted as a binding.
   // Detect by checking the single rhs ref or const text.
-  bool                rhs_is_nil = false;
+  bool rhs_is_nil = false;
   std::optional<Dlop> rhs_value;  // direct LNAST-source value, when scalar
 
   // rhs_value is only consumed by the wrap/sat narrowing block below, which
@@ -145,17 +145,16 @@ void uPass_attributes::on_assign_like(bool is_assign_node) {
   // unsigned bit pattern (e.g. `v:u8 = 0sb1001_0111` ⇒ 151). Checked via the
   // already-resolved view.lhs; null/typed-tmp LHS keeps the bulk fast path.
   const auto* lhs_ti_for_coerce = is_assign_node ? lookup_type_info(view.lhs) : nullptr;
-  const bool  lhs_unsigned      = lhs_ti_for_coerce != nullptr && lhs_ti_for_coerce->has_type_spec
-                            && lhs_ti_for_coerce->kind == Numeric_kind::unsigned_int && lhs_ti_for_coerce->bits != 0;
+  const bool lhs_unsigned = lhs_ti_for_coerce != nullptr && lhs_ti_for_coerce->has_type_spec && lhs_ti_for_coerce->kind == Numeric_kind::unsigned_int
+                            && lhs_ti_for_coerce->bits != 0;
   // Also materialize the RHS for a SIGNED-int / bounded LHS so the
   // first-write range-fit check (below) can run on it. An unbounded `int`/
   // `uint` (no concrete width or range) has no envelope, so it stays on the
   // fast path (and a present-but-nil range Dlop must not be treated as a
   // bound — that crashes Dlop arithmetic).
-  const bool lhs_signed_bounded
-      = lhs_ti_for_coerce != nullptr && lhs_ti_for_coerce->has_type_spec && lhs_ti_for_coerce->kind == Numeric_kind::signed_int
-        && (lhs_ti_for_coerce->bits != 0 || (lhs_ti_for_coerce->range_max && lhs_ti_for_coerce->range_max->is_integer())
-            || (lhs_ti_for_coerce->range_min && lhs_ti_for_coerce->range_min->is_integer()));
+  const bool lhs_signed_bounded = lhs_ti_for_coerce != nullptr && lhs_ti_for_coerce->has_type_spec && lhs_ti_for_coerce->kind == Numeric_kind::signed_int
+                                  && (lhs_ti_for_coerce->bits != 0 || (lhs_ti_for_coerce->range_max && lhs_ti_for_coerce->range_max->is_integer())
+                                      || (lhs_ti_for_coerce->range_min && lhs_ti_for_coerce->range_min->is_integer()));
   const bool need_rhs_value = is_assign_node && (lhs_unsigned || lhs_signed_bounded);
   if (is_assign_node) {
     move_to_child();
@@ -263,7 +262,7 @@ void uPass_attributes::on_assign_like(bool is_assign_node) {
     // Phase 3 — shape / typename / range inheritance through direct aliases.
     // When `assign foo bar` and bar carries a tuple shape (or range), foo
     // takes on the same shape so aggregate reads `foo.[size]` etc. resolve.
-    const auto&       rhs = view.rhs_refs.front();
+    const auto& rhs = view.rhs_refs.front();
     // Fast path: when the rhs has no tracked state anywhere AND sticky has
     // nothing to propagate AND there's no chained narrowing value, every
     // arm of the alias body is a no-op. Skip — saves the migrate_alias
@@ -273,7 +272,7 @@ void uPass_attributes::on_assign_like(bool is_assign_node) {
     // Shape/attr/alias state rides the shared binding slot; the
     // only alias bookkeeping left is the range-source chain (h.[size] on a
     // var assigned from a `range` tmp) and the handler notification.
-    const bool        rhs_has_state = range_bounds.contains(rhs_s) || (!tmp_fold.empty() && tmp_fold.contains(rhs_s));
+    const bool rhs_has_state = range_bounds.contains(rhs_s) || (!tmp_fold.empty() && tmp_fold.contains(rhs_s));
     if (!rhs_has_state) {
       reg.for_each_handler([&](upass::attributes::Attribute_handler& h) { h.on_alias_assign(*this, view.lhs, rhs); });
       return;
@@ -299,8 +298,7 @@ void uPass_attributes::on_assign_like(bool is_assign_node) {
         m_it->second = it->second;
       }
     }
-    reg.for_each_handler(
-        [&](upass::attributes::Attribute_handler& h) { h.on_alias_assign(*this, view.lhs, view.rhs_refs.front()); });
+    reg.for_each_handler([&](upass::attributes::Attribute_handler& h) { h.on_alias_assign(*this, view.lhs, view.rhs_refs.front()); });
     return;
   }
   // view.rhs_refs is already a contiguous span of string_views — pass
@@ -366,9 +364,9 @@ void uPass_attributes::set_binding_attr(std::string_view target, std::string_vie
   if (runner_st == nullptr || target.empty()) {
     return;
   }
-  const auto root  = Bundle::get_first_level(target);
+  const auto root = Bundle::get_first_level(target);
   const auto fpath = Bundle::get_all_but_first_level(target);
-  auto       wb    = runner_st->get_bundle_for_write(root);
+  auto wb = runner_st->get_bundle_for_write(root);
   if (!wb) {
     (void)runner_st->set(std::string(root), std::make_shared<Bundle>(std::string(root)));
     wb = runner_st->get_bundle_for_write(root);
@@ -383,11 +381,10 @@ void uPass_attributes::set_binding_attr(std::string_view target, std::string_vie
   if (!existing.is_invalid() && !existing.same_repr(v)) {
     livehd::diag::sink().emit(livehd::diag::Diagnostic{
         .severity = livehd::diag::Severity::error,
-        .code     = "attr-conflict",
+        .code = "attr-conflict",
         .category = "type",
-        .pass     = "upass.attributes",
-        .message
-        = std::format("attribute `{}` of `{}` is already set to a different value (attributes are add-only)", attr, target),
+        .pass = "upass.attributes",
+        .message = std::format("attribute `{}` of `{}` is already set to a different value (attributes are add-only)", attr, target),
         .hint = "attributes bind once; remove the second assignment or use a different attribute",
     });
     return;
@@ -402,7 +399,7 @@ void uPass_attributes::set_binding_attr(std::string_view target, std::string_vie
   // echo onto the source field so aggregate reads (`t.b.[poison]`) resolve.
   if (fpath.empty()) {
     if (auto oit = runner_st->tget_origin.find(root); oit != runner_st->tget_origin.end()) {
-      const auto src_root  = Bundle::get_first_level(oit->second);
+      const auto src_root = Bundle::get_first_level(oit->second);
       const auto src_fpath = Bundle::get_all_but_first_level(oit->second);
       if (!src_fpath.empty()) {
         if (auto sb = runner_st->get_bundle_for_write(src_root); sb) {
@@ -429,9 +426,9 @@ void uPass_attributes::process_attr_set() {
   }
   std::string attr_name{current_text()};
   std::string value_text;
-  bool        value_is_ref = false;
+  bool value_is_ref = false;
   if (move_to_sibling()) {
-    value_text   = std::string{current_text()};
+    value_text = std::string{current_text()};
     value_is_ref = Lnast_ntype::is_ref(get_raw_ntype());
   }
   move_to_parent();
@@ -440,8 +437,7 @@ void uPass_attributes::process_attr_set() {
   // not immutable value/type facts. In particular, a variable's synthesis
   // policy anchors its defining cone; copying it through scalar/tuple aliases
   // both changes its scope and makes dotted synth keys look like field facts.
-  if (attr_name == "__store_clock_pin" || attr_name == "__store_posclk" || attr_name == "__synth_scope"
-      || attr_name.starts_with("synth.")) {
+  if (attr_name == "__store_clock_pin" || attr_name == "__store_posclk" || attr_name == "__synth_scope" || attr_name.starts_with("synth.")) {
     return;
   }
   // 3f-fluid E: `x.[retry] = c` is a runtime handshake write tolg binds to a
@@ -481,9 +477,9 @@ void uPass_attributes::process_attr_set() {
         if (runner_st != nullptr) {
           // Decl_kind IS upass::Mode (same enum); the outer guard already
           // excluded unknown.
-          upass::Mode m     = kind;
-          const auto  root  = Bundle::get_first_level(target);
-          const auto  fpath = Bundle::get_all_but_first_level(target);
+          upass::Mode m = kind;
+          const auto root = Bundle::get_first_level(target);
+          const auto fpath = Bundle::get_all_but_first_level(target);
           if (auto wb = runner_st->get_bundle_for_write(root); wb && m != upass::Mode::unknown) {
             if (fpath.empty()) {
               if (wb->get_mode() == upass::Mode::unknown) {
@@ -491,7 +487,7 @@ void uPass_attributes::process_attr_set() {
               }
             } else if (wb->has_trivial(bundle_path::of_string(fpath))) {
               Bundle::Entry fe = wb->get_entry(bundle_path::of_string(fpath));
-              fe.immutable     = false;
+              fe.immutable = false;
               if (fe.mode == upass::Mode::unknown) {
                 fe.mode = m;
               }
@@ -505,15 +501,15 @@ void uPass_attributes::process_attr_set() {
         // Comptime onto the binding's entry (existing
         // scalar entries only — same no-fact-only-entry rule as above).
         if (runner_st != nullptr) {
-          const auto root  = Bundle::get_first_level(target);
+          const auto root = Bundle::get_first_level(target);
           const auto fpath = Bundle::get_all_but_first_level(target);
           if (auto wb = runner_st->get_bundle_for_write(root); wb) {
-            const auto key   = fpath.empty() ? std::string_view{"0"} : fpath;
+            const auto key = fpath.empty() ? std::string_view{"0"} : fpath;
             const bool multi = fpath.empty() && (wb->has_named_top() || wb->unnamed_top_count() > 1);
             if (!multi && wb->has_trivial(bundle_path::of_string(key))) {
               Bundle::Entry fe = wb->get_entry(bundle_path::of_string(key));
-              fe.immutable     = false;
-              fe.comptime      = true;
+              fe.immutable = false;
+              fe.comptime = true;
               wb->set(bundle_path::of_string(key), std::move(fe));
             }
           }
@@ -521,9 +517,7 @@ void uPass_attributes::process_attr_set() {
       }
       // Still record the explicit value (true/false) so a `.[comptime]`
       // read returns the explicit answer.
-      set_binding_attr(target,
-                       attr_name,
-                       (value_text == "false" || value_text == "0") ? *Dlop::create_integer(0) : *Dlop::create_integer(1));
+      set_binding_attr(target, attr_name, (value_text == "false" || value_text == "0") ? *Dlop::create_integer(0) : *Dlop::create_integer(1));
     } else if (attr_name == "bits" && !value_is_ref) {
       // `[bits=N]` — explicit width, no signedness. Recorded as an attr
       // value; lookup_type_info_bundle folds it into the answer (`uN`/`sN`
@@ -557,7 +551,7 @@ void uPass_attributes::process_attr_set() {
         // sticky buckets propagate too.
         if (attr_name == "typename" && value_text.size() >= 2 && value_text.front() == '\'' && value_text.back() == '\'') {
           std::string src{value_text.substr(1, value_text.size() - 2)};
-          const auto  src_b = (runner_st != nullptr && !src.empty()) ? runner_st->get_bundle(src) : nullptr;
+          const auto src_b = (runner_st != nullptr && !src.empty()) ? runner_st->get_bundle(src) : nullptr;
           if (!src.empty() && src != target && ((src_b && !src_b->get_attrs().empty()) || lookup_type_info(src) != nullptr)) {
             // Attr values ride the binding: copy the type var's attrs onto
             // the target's binding (fill-if-absent), then notify handlers.
@@ -568,12 +562,12 @@ void uPass_attributes::process_attr_set() {
             // field typed by a type with attributes inherits them just like a
             // bare name does (never a silent drop; owner ruling 2026-09-30).
             if (src_b && bundle_key::find_top_dot(target) != std::string_view::npos) {
-              const auto top  = bundle_key::find_top_dot(target);
+              const auto top = bundle_key::find_top_dot(target);
               const auto root = std::string{target.substr(0, top)};
-              const auto fld  = std::string{target.substr(top + 1)};
+              const auto fld = std::string{target.substr(top + 1)};
               if (auto rb = runner_st->get_bundle_for_write(root); rb) {
                 for (const auto& [k, e] : src_b->get_attrs()) {
-                  const auto dot  = k.rfind('.');
+                  const auto dot = k.rfind('.');
                   const auto leaf = dot == std::string::npos ? std::string_view{k} : std::string_view{k}.substr(dot + 1);
                   if (leaf == "vbound") {
                     continue;
@@ -591,7 +585,7 @@ void uPass_attributes::process_attr_set() {
                   // Bind-tracking is a NAME fact of the SOURCE, never
                   // inherited (a used type var's "vbound" would make the
                   // target's first store read as a const rebind).
-                  const auto dot  = k.rfind('.');
+                  const auto dot = k.rfind('.');
                   const auto leaf = dot == std::string::npos ? std::string_view{k} : std::string_view{k}.substr(dot + 1);
                   if (leaf == "vbound") {
                     continue;
@@ -627,7 +621,7 @@ void uPass_attributes::process_attr_get() {
     return;
   }
   std::string base_text{lm->current_raw_text()};
-  auto        base = normalize_name(current_text());
+  auto base = normalize_name(current_text());
   std::string attr_name;
   if (move_to_sibling()) {
     attr_name = std::string{current_text()};
@@ -666,7 +660,7 @@ void uPass_attributes::process_if() {
       // This stmts is an arm body (then/else/elif). Record the most-recent
       // cond's refs against this stmts nid (1i: salt-qualified so callee
       // arm bodies don't alias caller nids during a source-swap).
-      const auto  nid_key = lm->current_scope_uid();
+      const auto nid_key = lm->current_scope_uid();
       Pending_arm arm;
       arm.cond_refs = running_cond_refs;  // empty for bare-else stmts
       pending_arms.emplace(nid_key, std::move(arm));
@@ -689,7 +683,7 @@ void uPass_attributes::process_if() {
 
 void uPass_attributes::process_stmts() {
   const auto nid_key = lm->current_scope_uid();
-  auto       it      = pending_arms.find(nid_key);
+  auto it = pending_arms.find(nid_key);
   if (it == pending_arms.end()) {
     return;
   }

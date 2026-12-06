@@ -46,7 +46,7 @@ bool cvc5_says_unsat(TermManager& tm, const Term& diff) {
 
 // Assert the blaster and cvc5 reach the SAME conclusion about `diff`.
 void expect_agree(TermManager& tm, const Term& diff, const std::string& what) {
-  const bool         unsat = cvc5_says_unsat(tm, diff);
+  const bool unsat = cvc5_says_unsat(tm, diff);
   livehd::lec::Cone_stats st;
   const Cone_verdict v = abc_prove_unsat(diff, kLimit, &st);
   ASSERT_NE(v, Cone_verdict::Unsupported) << what << ": blaster bailed on " << st.why;
@@ -62,8 +62,7 @@ Term distinct(TermManager& tm, const Term& a, const Term& b) { return tm.mkTerm(
 
 // An independent gate-level array multiplier. The faulty version drops one
 // carry term, so arithmetic proof must never equate its output to MUL.
-Term gate_product(TermManager& tm, const Term& a, const Term& b, uint32_t width, bool signed_a, bool signed_b,
-                  bool faulty_carry = false) {
+Term gate_product(TermManager& tm, const Term& a, const Term& b, uint32_t width, bool signed_a, bool signed_b, bool faulty_carry = false) {
   const auto bit = [&](const Term& value, uint32_t index, bool sign) {
     const auto n = value.getSort().getBitVectorSize();
     if (index >= n && !sign) {
@@ -76,14 +75,11 @@ Term gate_product(TermManager& tm, const Term& a, const Term& b, uint32_t width,
   for (uint32_t j = 0; j < width; ++j) {
     Term carry = tm.mkBitVector(1, 0);
     for (uint32_t i = 0; i < width; ++i) {
-      const Term part
-          = i < j ? tm.mkBitVector(1, 0) : tm.mkTerm(Kind::BITVECTOR_AND, {bit(a, i - j, signed_a), bit(b, j, signed_b)});
+      const Term part = i < j ? tm.mkBitVector(1, 0) : tm.mkTerm(Kind::BITVECTOR_AND, {bit(a, i - j, signed_a), bit(b, j, signed_b)});
       const Term propagate = tm.mkTerm(Kind::BITVECTOR_XOR, {sum[i], part});
-      const Term generate  = tm.mkTerm(Kind::BITVECTOR_AND, {sum[i], part});
-      sum[i]               = tm.mkTerm(Kind::BITVECTOR_XOR, {propagate, carry});
-      carry                = faulty_carry && j == 1 && i == 2
-                                 ? generate
-                                 : tm.mkTerm(Kind::BITVECTOR_OR, {generate, tm.mkTerm(Kind::BITVECTOR_AND, {propagate, carry})});
+      const Term generate = tm.mkTerm(Kind::BITVECTOR_AND, {sum[i], part});
+      sum[i] = tm.mkTerm(Kind::BITVECTOR_XOR, {propagate, carry});
+      carry = faulty_carry && j == 1 && i == 2 ? generate : tm.mkTerm(Kind::BITVECTOR_OR, {generate, tm.mkTerm(Kind::BITVECTOR_AND, {propagate, carry})});
     }
   }
   Term product = sum.back();
@@ -98,19 +94,15 @@ Term gate_product(TermManager& tm, const Term& a, const Term& b, uint32_t width,
 // ---- identities the blaster must reproduce exactly (all UNSAT) --------------
 TEST(ConeAbc, ArithmeticIdentities) {
   TermManager tm;
-  Sort        bv8 = tm.mkBitVectorSort(8);
-  Term        a   = tm.mkConst(bv8, "a");
-  Term        b   = tm.mkConst(bv8, "b");
-  Term        one = tm.mkBitVector(8, 1);
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Term a = tm.mkConst(bv8, "a");
+  Term b = tm.mkConst(bv8, "b");
+  Term one = tm.mkBitVector(8, 1);
 
   expect_agree(tm, distinct(tm, a, a), "a == a");
-  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), tm.mkTerm(Kind::BITVECTOR_ADD, {b, a})),
-               "add commutes");
-  expect_agree(tm,
-               distinct(tm, tm.mkTerm(Kind::BITVECTOR_SUB, {tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), b}), a),
-               "(a+b)-b == a");
-  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_MULT, {a, b}), tm.mkTerm(Kind::BITVECTOR_MULT, {b, a})),
-               "mul commutes");
+  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), tm.mkTerm(Kind::BITVECTOR_ADD, {b, a})), "add commutes");
+  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_SUB, {tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), b}), a), "(a+b)-b == a");
+  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_MULT, {a, b}), tm.mkTerm(Kind::BITVECTOR_MULT, {b, a})), "mul commutes");
   expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_NOT, {tm.mkTerm(Kind::BITVECTOR_NOT, {a})}), a), "~~a == a");
   expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_NEG, {tm.mkTerm(Kind::BITVECTOR_NEG, {a})}), a), "--a == a");
   // A real difference: a != a+1 for every a (bvadd wraps, so this is UNSAT-free).
@@ -121,9 +113,9 @@ TEST(ConeAbc, ArithmeticTreesPreserveSignednessTruncationAndCarryFaults) {
   for (const uint32_t width : {5U, 9U, 17U}) {
     for (int signs = 0; signs < 4; ++signs) {
       TermManager tm;
-      const Term  a      = tm.mkConst(tm.mkBitVectorSort(4), "a");
-      const Term  b      = tm.mkConst(tm.mkBitVectorSort(4), "b");
-      const auto  extend = [&](const Term& value, bool sign) {
+      const Term a = tm.mkConst(tm.mkBitVectorSort(4), "a");
+      const Term b = tm.mkConst(tm.mkBitVectorSort(4), "b");
+      const auto extend = [&](const Term& value, bool sign) {
         return tm.mkTerm(tm.mkOp(sign ? Kind::BITVECTOR_SIGN_EXTEND : Kind::BITVECTOR_ZERO_EXTEND, {width - 4}), {value});
       };
       const Term product = tm.mkTerm(Kind::BITVECTOR_MULT, {extend(a, signs & 1), extend(b, signs & 2)});
@@ -138,61 +130,47 @@ TEST(ConeAbc, ArithmeticTreesPreserveSignednessTruncationAndCarryFaults) {
 // ---- shifts: the saturating >= width semantics are easy to get wrong --------
 TEST(ConeAbc, Shifts) {
   TermManager tm;
-  Sort        bv8 = tm.mkBitVectorSort(8);
-  Term        a   = tm.mkConst(bv8, "a");
-  Term        s   = tm.mkConst(bv8, "s");
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Term a = tm.mkConst(bv8, "a");
+  Term s = tm.mkConst(bv8, "s");
 
   expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_SHL, {a, tm.mkBitVector(8, 0)}), a), "a<<0 == a");
   // Every dynamic shift amount, including the >= width saturation cases.
-  expect_agree(tm,
-               distinct(tm, tm.mkTerm(Kind::BITVECTOR_SHL, {a, s}), tm.mkTerm(Kind::BITVECTOR_SHL, {a, s})),
-               "shl self");
-  expect_agree(tm,
-               distinct(tm, tm.mkTerm(Kind::BITVECTOR_LSHR, {a, s}), tm.mkTerm(Kind::BITVECTOR_LSHR, {a, s})),
-               "lshr self");
-  expect_agree(tm,
-               distinct(tm, tm.mkTerm(Kind::BITVECTOR_ASHR, {a, s}), tm.mkTerm(Kind::BITVECTOR_ASHR, {a, s})),
-               "ashr self");
+  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_SHL, {a, s}), tm.mkTerm(Kind::BITVECTOR_SHL, {a, s})), "shl self");
+  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_LSHR, {a, s}), tm.mkTerm(Kind::BITVECTOR_LSHR, {a, s})), "lshr self");
+  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_ASHR, {a, s}), tm.mkTerm(Kind::BITVECTOR_ASHR, {a, s})), "ashr self");
   // shl by 1 == a+a (exercises the barrel shifter against the adder)
-  expect_agree(tm,
-               distinct(tm, tm.mkTerm(Kind::BITVECTOR_SHL, {a, tm.mkBitVector(8, 1)}), tm.mkTerm(Kind::BITVECTOR_ADD, {a, a})),
-               "a<<1 == a+a");
+  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_SHL, {a, tm.mkBitVector(8, 1)}), tm.mkTerm(Kind::BITVECTOR_ADD, {a, a})), "a<<1 == a+a");
   // Not equal in general: lshr vs ashr differ exactly when a is negative.
-  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_LSHR, {a, s}), tm.mkTerm(Kind::BITVECTOR_ASHR, {a, s})),
-               "lshr vs ashr");
+  expect_agree(tm, distinct(tm, tm.mkTerm(Kind::BITVECTOR_LSHR, {a, s}), tm.mkTerm(Kind::BITVECTOR_ASHR, {a, s})), "lshr vs ashr");
 }
 
 // ---- signed vs unsigned comparison boundaries ------------------------------
 TEST(ConeAbc, Comparisons) {
   TermManager tm;
-  Sort        bv6 = tm.mkBitVectorSort(6);
-  Term        a   = tm.mkConst(bv6, "a");
-  Term        b   = tm.mkConst(bv6, "b");
+  Sort bv6 = tm.mkBitVectorSort(6);
+  Term a = tm.mkConst(bv6, "a");
+  Term b = tm.mkConst(bv6, "b");
 
+  expect_agree(
+      tm,
+      distinct(tm, tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_ULT, {a, b}), a, b}), tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_UGT, {b, a}), a, b})),
+      "ult(a,b) == ugt(b,a)");
   expect_agree(tm,
-               distinct(tm,
-                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_ULT, {a, b}), a, b}),
-                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_UGT, {b, a}), a, b})),
-               "ult(a,b) == ugt(b,a)");
-  expect_agree(tm,
-               distinct(tm,
-                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_ULE, {a, b}), a, b}),
+               distinct(tm, tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_ULE, {a, b}), a, b}),
                         tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::NOT, {tm.mkTerm(Kind::BITVECTOR_ULT, {b, a})}), a, b})),
                "ule(a,b) == !ult(b,a)");
-  expect_agree(tm,
-               distinct(tm,
-                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SLT, {a, b}), a, b}),
-                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SGT, {b, a}), a, b})),
-               "slt(a,b) == sgt(b,a)");
+  expect_agree(
+      tm,
+      distinct(tm, tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SLT, {a, b}), a, b}), tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SGT, {b, a}), a, b})),
+      "slt(a,b) == sgt(b,a)");
   // signed and unsigned MUST disagree somewhere (the sign-bit boundary)
+  expect_agree(
+      tm,
+      distinct(tm, tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SLT, {a, b}), a, b}), tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_ULT, {a, b}), a, b})),
+      "slt vs ult");
   expect_agree(tm,
-               distinct(tm,
-                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SLT, {a, b}), a, b}),
-                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_ULT, {a, b}), a, b})),
-               "slt vs ult");
-  expect_agree(tm,
-               distinct(tm,
-                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SGE, {a, b}), a, b}),
+               distinct(tm, tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SGE, {a, b}), a, b}),
                         tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::NOT, {tm.mkTerm(Kind::BITVECTOR_SLT, {a, b})}), a, b})),
                "sge(a,b) == !slt(a,b)");
 }
@@ -200,26 +178,23 @@ TEST(ConeAbc, Comparisons) {
 // ---- extract / concat / extend: the bit-order traps -------------------------
 TEST(ConeAbc, SliceAndExtend) {
   TermManager tm;
-  Sort        bv8 = tm.mkBitVectorSort(8);
-  Term        a   = tm.mkConst(bv8, "a");
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Term a = tm.mkConst(bv8, "a");
 
-  Op   hi  = tm.mkOp(Kind::BITVECTOR_EXTRACT, {7, 4});
-  Op   lo  = tm.mkOp(Kind::BITVECTOR_EXTRACT, {3, 0});
+  Op hi = tm.mkOp(Kind::BITVECTOR_EXTRACT, {7, 4});
+  Op lo = tm.mkOp(Kind::BITVECTOR_EXTRACT, {3, 0});
   Term rebuilt = tm.mkTerm(Kind::BITVECTOR_CONCAT, {tm.mkTerm(hi, {a}), tm.mkTerm(lo, {a})});
   expect_agree(tm, distinct(tm, rebuilt, a), "concat(a[7:4],a[3:0]) == a");
 
   // zero_extend then extract the pad must be 0; sign_extend must copy bit 7.
-  Op   ze  = tm.mkOp(Kind::BITVECTOR_ZERO_EXTEND, {4});
-  Op   se  = tm.mkOp(Kind::BITVECTOR_SIGN_EXTEND, {4});
-  Op   top = tm.mkOp(Kind::BITVECTOR_EXTRACT, {11, 8});
+  Op ze = tm.mkOp(Kind::BITVECTOR_ZERO_EXTEND, {4});
+  Op se = tm.mkOp(Kind::BITVECTOR_SIGN_EXTEND, {4});
+  Op top = tm.mkOp(Kind::BITVECTOR_EXTRACT, {11, 8});
   expect_agree(tm, distinct(tm, tm.mkTerm(top, {tm.mkTerm(ze, {a})}), tm.mkBitVector(4, 0)), "zero_extend pad == 0");
   expect_agree(tm,
-               distinct(tm,
-                        tm.mkTerm(top, {tm.mkTerm(se, {a})}),
-                        tm.mkTerm(Kind::ITE,
-                                  {tm.mkTerm(Kind::EQUAL, {tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {7, 7}), {a}), tm.mkBitVector(1, 1)}),
-                                   tm.mkBitVector(4, 15),
-                                   tm.mkBitVector(4, 0)})),
+               distinct(tm, tm.mkTerm(top, {tm.mkTerm(se, {a})}),
+                        tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::EQUAL, {tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {7, 7}), {a}), tm.mkBitVector(1, 1)}),
+                                              tm.mkBitVector(4, 15), tm.mkBitVector(4, 0)})),
                "sign_extend pad == replicated a[7]");
   // The classic trap: sign_extend != zero_extend whenever a is negative.
   expect_agree(tm, distinct(tm, tm.mkTerm(ze, {a}), tm.mkTerm(se, {a})), "zero_extend vs sign_extend");
@@ -228,13 +203,13 @@ TEST(ConeAbc, SliceAndExtend) {
 // ---- the fragment boundary: arrays are ABSTRACTED, one way only -------------
 TEST(ConeAbc, ArraySelectIsAbstractedSoundly) {
   TermManager tm;
-  Sort        bv4 = tm.mkBitVectorSort(4);
-  Sort        arr = tm.mkArraySort(bv4, bv4);
-  Term        m   = tm.mkConst(arr, "m");
-  Term        m2  = tm.mkConst(arr, "m2");
-  Term        i   = tm.mkConst(bv4, "i");
-  Term        rd  = tm.mkTerm(Kind::SELECT, {m, i});
-  Term        rd2 = tm.mkTerm(Kind::SELECT, {m2, i});
+  Sort bv4 = tm.mkBitVectorSort(4);
+  Sort arr = tm.mkArraySort(bv4, bv4);
+  Term m = tm.mkConst(arr, "m");
+  Term m2 = tm.mkConst(arr, "m2");
+  Term i = tm.mkConst(bv4, "i");
+  Term rd = tm.mkTerm(Kind::SELECT, {m, i});
+  Term rd2 = tm.mkTerm(Kind::SELECT, {m2, i});
 
   livehd::lec::Cone_stats st;
   // SELECT is outside the blastable fragment, so it becomes a free input KEYED
@@ -267,19 +242,19 @@ Term random_expr(TermManager& tm, std::mt19937& rng, const std::vector<Term>& le
     return leaves[leaf_pick(rng)];
   }
   std::uniform_int_distribution<int> op_pick(0, 12);
-  const Term                         x = random_expr(tm, rng, leaves, depth - 1);
-  const Term                         y = random_expr(tm, rng, leaves, depth - 1);
+  const Term x = random_expr(tm, rng, leaves, depth - 1);
+  const Term y = random_expr(tm, rng, leaves, depth - 1);
   switch (op_pick(rng)) {
-    case 0: return tm.mkTerm(Kind::BITVECTOR_ADD, {x, y});
-    case 1: return tm.mkTerm(Kind::BITVECTOR_SUB, {x, y});
-    case 2: return tm.mkTerm(Kind::BITVECTOR_AND, {x, y});
-    case 3: return tm.mkTerm(Kind::BITVECTOR_OR, {x, y});
-    case 4: return tm.mkTerm(Kind::BITVECTOR_XOR, {x, y});
-    case 5: return tm.mkTerm(Kind::BITVECTOR_NOT, {x});
-    case 6: return tm.mkTerm(Kind::BITVECTOR_NEG, {x});
-    case 7: return tm.mkTerm(Kind::BITVECTOR_MULT, {x, y});
-    case 8: return tm.mkTerm(Kind::BITVECTOR_SHL, {x, y});
-    case 9: return tm.mkTerm(Kind::BITVECTOR_LSHR, {x, y});
+    case 0 : return tm.mkTerm(Kind::BITVECTOR_ADD, {x, y});
+    case 1 : return tm.mkTerm(Kind::BITVECTOR_SUB, {x, y});
+    case 2 : return tm.mkTerm(Kind::BITVECTOR_AND, {x, y});
+    case 3 : return tm.mkTerm(Kind::BITVECTOR_OR, {x, y});
+    case 4 : return tm.mkTerm(Kind::BITVECTOR_XOR, {x, y});
+    case 5 : return tm.mkTerm(Kind::BITVECTOR_NOT, {x});
+    case 6 : return tm.mkTerm(Kind::BITVECTOR_NEG, {x});
+    case 7 : return tm.mkTerm(Kind::BITVECTOR_MULT, {x, y});
+    case 8 : return tm.mkTerm(Kind::BITVECTOR_SHL, {x, y});
+    case 9 : return tm.mkTerm(Kind::BITVECTOR_LSHR, {x, y});
     case 10: return tm.mkTerm(Kind::BITVECTOR_ASHR, {x, y});
     case 11: return tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_ULT, {x, y}), x, y});
     default: return tm.mkTerm(Kind::ITE, {tm.mkTerm(Kind::BITVECTOR_SLT, {x, y}), y, x});
@@ -292,13 +267,8 @@ Term random_expr(TermManager& tm, std::mt19937& rng, const std::vector<Term>& le
 // (5-bit) so the oracle stays instant while still crossing every sign boundary.
 TEST(ConeAbc, RandomDifferentialFuzz) {
   TermManager tm;
-  Sort        bv5 = tm.mkBitVectorSort(5);
-  std::vector<Term> leaves{tm.mkConst(bv5, "a"),
-                           tm.mkConst(bv5, "b"),
-                           tm.mkConst(bv5, "c"),
-                           tm.mkBitVector(5, 0),
-                           tm.mkBitVector(5, 1),
-                           tm.mkBitVector(5, 31)};
+  Sort bv5 = tm.mkBitVectorSort(5);
+  std::vector<Term> leaves{tm.mkConst(bv5, "a"), tm.mkConst(bv5, "b"), tm.mkConst(bv5, "c"), tm.mkBitVector(5, 0), tm.mkBitVector(5, 1), tm.mkBitVector(5, 31)};
   std::mt19937 rng(12345);  // fixed seed: a failure must be reproducible
   for (int i = 0; i < 120; ++i) {
     const Term t1 = random_expr(tm, rng, leaves, 3);
@@ -314,9 +284,9 @@ TEST(ConeAbc, RandomDifferentialFuzz) {
 // one of these (the shape a matched cone takes once both sides agree).
 TEST(ConeAbc, RandomSelfEquivalenceAlwaysProven) {
   TermManager tm;
-  Sort        bv5 = tm.mkBitVectorSort(5);
+  Sort bv5 = tm.mkBitVectorSort(5);
   std::vector<Term> leaves{tm.mkConst(bv5, "a"), tm.mkConst(bv5, "b"), tm.mkBitVector(5, 3)};
-  std::mt19937      rng(777);
+  std::mt19937 rng(777);
   for (int i = 0; i < 40; ++i) {
     const Term t = random_expr(tm, rng, leaves, 3);
     EXPECT_EQ(abc_prove_unsat(distinct(tm, t, t), kLimit, nullptr), Cone_verdict::Proven) << "self-equivalence #" << i;
@@ -334,10 +304,10 @@ TEST(ConeDigest, StableAcrossProcesses) {
   // same obligation must land on the same key. Computed in a forked child with
   // its own TermManager (and its own term ids) and compared to the parent's.
   TermManager tm;
-  Sort        bv8 = tm.mkBitVectorSort(8);
-  Term        a   = tm.mkConst(bv8, "s_flop_a");
-  Term        b   = tm.mkConst(bv8, "port_b");
-  Term        t   = distinct(tm, tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), tm.mkTerm(Kind::BITVECTOR_MULT, {b, a}));
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Term a = tm.mkConst(bv8, "s_flop_a");
+  Term b = tm.mkConst(bv8, "port_b");
+  Term t = distinct(tm, tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), tm.mkTerm(Kind::BITVECTOR_MULT, {b, a}));
   const std::string parent = livehd::lec::cone_digest(t);
   ASSERT_EQ(parent.size(), 32u) << "a named-symbol cone must be digestable";
 
@@ -348,11 +318,10 @@ TEST(ConeDigest, StableAcrossProcesses) {
   if (pid == 0) {
     close(fds[0]);
     TermManager ctm;  // a DIFFERENT term universe: ids/pointers cannot match
-    Sort        cbv = ctm.mkBitVectorSort(8);
-    Term        ca  = ctm.mkConst(cbv, "s_flop_a");
-    Term        cb  = ctm.mkConst(cbv, "port_b");
-    Term        ct  = ctm.mkTerm(Kind::DISTINCT, {ctm.mkTerm(Kind::BITVECTOR_ADD, {ca, cb}),
-                                                  ctm.mkTerm(Kind::BITVECTOR_MULT, {cb, ca})});
+    Sort cbv = ctm.mkBitVectorSort(8);
+    Term ca = ctm.mkConst(cbv, "s_flop_a");
+    Term cb = ctm.mkConst(cbv, "port_b");
+    Term ct = ctm.mkTerm(Kind::DISTINCT, {ctm.mkTerm(Kind::BITVECTOR_ADD, {ca, cb}), ctm.mkTerm(Kind::BITVECTOR_MULT, {cb, ca})});
     const std::string d = livehd::lec::cone_digest(ct);
     (void)!write(fds[1], d.c_str(), d.size());
     close(fds[1]);
@@ -360,7 +329,7 @@ TEST(ConeDigest, StableAcrossProcesses) {
   }
   close(fds[1]);
   std::string child;
-  char        buf[64];
+  char buf[64];
   for (ssize_t n = 0; (n = read(fds[0], buf, sizeof buf)) > 0;) {
     child.append(buf, static_cast<size_t>(n));
   }
@@ -372,10 +341,10 @@ TEST(ConeDigest, StableAcrossProcesses) {
 
 TEST(ConeDigest, DiscriminatesSymbolsAndIndices) {
   TermManager tm;
-  Sort        bv8 = tm.mkBitVectorSort(8);
-  Term        p   = tm.mkConst(bv8, "s_p");
-  Term        q   = tm.mkConst(bv8, "s_q");
-  Term        r   = tm.mkConst(bv8, "s_r");
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Term p = tm.mkConst(bv8, "s_p");
+  Term q = tm.mkConst(bv8, "s_q");
+  Term r = tm.mkConst(bv8, "s_r");
 
   // Same SHAPE, different boundary symbol => a different obligation.
   EXPECT_NE(livehd::lec::cone_digest(distinct(tm, p, q)), livehd::lec::cone_digest(distinct(tm, p, r)));
@@ -385,11 +354,10 @@ TEST(ConeDigest, DiscriminatesSymbolsAndIndices) {
   // Operator INDICES are part of the term: a[3:0] and a[7:4] are not the same cut.
   Term lo = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {3, 0}), {p});
   Term hi = tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {7, 4}), {p});
-  Term z  = tm.mkBitVector(4, 0);
+  Term z = tm.mkBitVector(4, 0);
   EXPECT_NE(livehd::lec::cone_digest(distinct(tm, lo, z)), livehd::lec::cone_digest(distinct(tm, hi, z)));
   // Constants are part of the term.
-  EXPECT_NE(livehd::lec::cone_digest(distinct(tm, p, tm.mkBitVector(8, 1))),
-            livehd::lec::cone_digest(distinct(tm, p, tm.mkBitVector(8, 2))));
+  EXPECT_NE(livehd::lec::cone_digest(distinct(tm, p, tm.mkBitVector(8, 1))), livehd::lec::cone_digest(distinct(tm, p, tm.mkBitVector(8, 2))));
   // ... and the same obligation twice agrees with itself.
   EXPECT_EQ(livehd::lec::cone_digest(distinct(tm, p, q)), livehd::lec::cone_digest(distinct(tm, p, q)));
 }
@@ -400,9 +368,9 @@ TEST(ConeDigest, RefusesAnonymousSymbols) {
   // two DIFFERENT cones. cone_digest must decline (empty = do not cache) rather
   // than mint an unstable key.
   TermManager tm;
-  Sort        bv8  = tm.mkBitVectorSort(8);
-  Term        anon = tm.mkConst(bv8);  // no symbol
-  Term        named = tm.mkConst(bv8, "s_named");
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Term anon = tm.mkConst(bv8);  // no symbol
+  Term named = tm.mkConst(bv8, "s_named");
   ASSERT_FALSE(anon.hasSymbol());
   EXPECT_TRUE(livehd::lec::cone_digest(distinct(tm, anon, named)).empty());
   EXPECT_TRUE(livehd::lec::cone_digest(distinct(tm, tm.mkTerm(Kind::BITVECTOR_ADD, {anon, named}), named)).empty())
@@ -417,9 +385,9 @@ TEST(ConeDigest, RefusesAnonymousSymbols) {
 // do. Same name must NOT imply same symbol.
 TEST(ConeDigest, DistinguishesDistinctSymbolsSharingAName) {
   TermManager tm;
-  Sort        bv8 = tm.mkBitVectorSort(8);
-  Term        a   = tm.mkConst(bv8, "m:32x64#0:rd0");
-  Term        b   = tm.mkConst(bv8, "m:32x64#0:rd0");  // exactly what the two sides do
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Term a = tm.mkConst(bv8, "m:32x64#0:rd0");
+  Term b = tm.mkConst(bv8, "m:32x64#0:rd0");  // exactly what the two sides do
   ASSERT_NE(a, b) << "cvc5 mkConst must mint a fresh symbol per call";
 
   // DISTINCT(a,b) is SAT (two free vars); DISTINCT(a,a) is UNSAT. If these ever
@@ -446,20 +414,20 @@ TEST(ConeDigest, DistinguishesDistinctSymbolsSharingAName) {
 // cones behind it (owner rule 2026-12-02: the same cones are proven on any host).
 TEST(ConeAbc, BatchSettlesEveryConeWithinItsCounts) {
   TermManager tm;
-  Sort        wide = tm.mkBitVectorSort(32);
-  Sort        bv8  = tm.mkBitVectorSort(8);
-  Term        x    = tm.mkConst(wide, "x");
-  Term        y    = tm.mkConst(wide, "y");
-  Term        a    = tm.mkConst(bv8, "a");
-  Term        b    = tm.mkConst(bv8, "b");
-  const Term  hard = distinct(tm, tm.mkTerm(Kind::BITVECTOR_MULT, {x, y}), tm.mkTerm(Kind::BITVECTOR_MULT, {y, x}));
-  const Term  add  = distinct(tm, tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), tm.mkTerm(Kind::BITVECTOR_ADD, {b, a}));
-  const Term  sat  = distinct(tm, a, tm.mkTerm(Kind::BITVECTOR_ADD, {a, tm.mkBitVector(8, 1)}));
-  const Term  inv  = distinct(tm, tm.mkTerm(Kind::BITVECTOR_NOT, {tm.mkTerm(Kind::BITVECTOR_NOT, {a})}), a);
+  Sort wide = tm.mkBitVectorSort(32);
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Term x = tm.mkConst(wide, "x");
+  Term y = tm.mkConst(wide, "y");
+  Term a = tm.mkConst(bv8, "a");
+  Term b = tm.mkConst(bv8, "b");
+  const Term hard = distinct(tm, tm.mkTerm(Kind::BITVECTOR_MULT, {x, y}), tm.mkTerm(Kind::BITVECTOR_MULT, {y, x}));
+  const Term add = distinct(tm, tm.mkTerm(Kind::BITVECTOR_ADD, {a, b}), tm.mkTerm(Kind::BITVECTOR_ADD, {b, a}));
+  const Term sat = distinct(tm, a, tm.mkTerm(Kind::BITVECTOR_ADD, {a, tm.mkBitVector(8, 1)}));
+  const Term inv = distinct(tm, tm.mkTerm(Kind::BITVECTOR_NOT, {tm.mkTerm(Kind::BITVECTOR_NOT, {a})}), a);
 
   std::vector<livehd::lec::Cone_stats> stats;
-  const auto                           verdicts = abc_prove_unsat_batch({hard, add, hard, sat, inv}, kLimit, 0, &stats);
-  const auto                           again    = abc_prove_unsat_batch({hard, add, hard, sat, inv}, kLimit, 0, nullptr);
+  const auto verdicts = abc_prove_unsat_batch({hard, add, hard, sat, inv}, kLimit, 0, &stats);
+  const auto again = abc_prove_unsat_batch({hard, add, hard, sat, inv}, kLimit, 0, nullptr);
 
   ASSERT_EQ(verdicts.size(), 5U);
   EXPECT_NE(verdicts[0], Cone_verdict::Refuted) << "commutativity is UNSAT";
@@ -471,8 +439,8 @@ TEST(ConeAbc, BatchSettlesEveryConeWithinItsCounts) {
 }
 
 TEST(ConeAbc, WideMemoryReadMuxesPreserveDataAndAddress) {
-  TermManager       tm;
-  const Term        address = tm.mkConst(tm.mkBitVectorSort(4), "read_address");
+  TermManager tm;
+  const Term address = tm.mkConst(tm.mkBitVectorSort(4), "read_address");
   std::vector<Term> words;
   for (unsigned i = 0; i < 16; ++i) {
     words.push_back(tm.mkConst(tm.mkBitVectorSort(32), "word" + std::to_string(i)));
@@ -483,8 +451,7 @@ TEST(ConeAbc, WideMemoryReadMuxesPreserveDataAndAddress) {
   }
   auto level = words;
   for (unsigned bit = 0; bit < 4; ++bit) {
-    const Term selector
-        = tm.mkTerm(Kind::EQUAL, {tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {bit, bit}), {address}), tm.mkBitVector(1, 1)});
+    const Term selector = tm.mkTerm(Kind::EQUAL, {tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {bit, bit}), {address}), tm.mkBitVector(1, 1)});
     std::vector<Term> next;
     for (size_t i = 0; i < level.size(); i += 2) {
       next.push_back(tm.mkTerm(Kind::ITE, {selector, level[i + 1], level[i]}));
@@ -498,13 +465,13 @@ TEST(ConeAbc, WideMemoryReadMuxesPreserveDataAndAddress) {
 
 TEST(ConeAbc, ArithmeticPortfolioPreservesCounterexamples) {
   TermManager tm;
-  const auto  input   = tm.mkBitVectorSort(4);
-  const auto  a       = tm.mkConst(input, "portfolio_a");
-  const auto  b       = tm.mkConst(input, "portfolio_b");
-  const auto  extend  = [&](const Term& t) { return tm.mkTerm(tm.mkOp(Kind::BITVECTOR_SIGN_EXTEND, {5}), {t}); };
-  const auto  product = tm.mkTerm(Kind::BITVECTOR_MULT, {extend(a), extend(b)});
-  const auto  good    = distinct(tm, product, gate_product(tm, a, b, 9, true, true));
-  const auto  bad     = distinct(tm, product, gate_product(tm, a, b, 9, true, true, true));
+  const auto input = tm.mkBitVectorSort(4);
+  const auto a = tm.mkConst(input, "portfolio_a");
+  const auto b = tm.mkConst(input, "portfolio_b");
+  const auto extend = [&](const Term& t) { return tm.mkTerm(tm.mkOp(Kind::BITVECTOR_SIGN_EXTEND, {5}), {t}); };
+  const auto product = tm.mkTerm(Kind::BITVECTOR_MULT, {extend(a), extend(b)});
+  const auto good = distinct(tm, product, gate_product(tm, a, b, 9, true, true));
+  const auto bad = distinct(tm, product, gate_product(tm, a, b, 9, true, true, true));
   ASSERT_TRUE(cvc5_says_unsat(tm, good));
   ASSERT_FALSE(cvc5_says_unsat(tm, bad));
   // Two arithmetic cones receive 1000 ms each and exercise the bounded race.

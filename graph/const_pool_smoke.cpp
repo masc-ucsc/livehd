@@ -20,8 +20,8 @@ Dlop integer(int64_t v) { return *Dlop::create_integer(v); }
 
 TEST(ConstPin, CanonicalizesAtMint) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_const_pin_canon");
-  auto  gio = lib.create_io("canon");
-  auto  g   = gio->create_graph();
+  auto gio = lib.create_io("canon");
+  auto g = gio->create_graph();
 
   // A Boolean is minted VERBATIM: hlop already stores it as the hardware u1
   // (`true` = 1, `false` = 0, non-negative, one payload bit), so no consumer
@@ -55,7 +55,7 @@ TEST(ConstPin, CanonicalizesAtMint) {
 
 TEST(ConstPin, ProbesAnswerFromThePool) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_const_pin_probe");
-  auto  gio = lib.create_io("probe");
+  auto gio = lib.create_io("probe");
   gio->add_input("a", 4);
   auto g = gio->create_graph();
 
@@ -95,12 +95,12 @@ TEST(ConstPin, WideValuesSurviveGrowthAndThreadTeardown) {
   // reaches during process teardown: the graph outlives the minting thread.
   std::thread worker([] {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_const_pin_growth");
-    auto  gio = lib.create_io("wide_constants");
-    auto  g   = gio->create_graph();
+    auto gio = lib.create_io("wide_constants");
+    auto g = gio->create_graph();
 
-    constexpr int                count = 32768;
+    constexpr int count = 32768;
     std::vector<hhds::Pin_class> pins;
-    std::vector<std::string>     serialized;
+    std::vector<std::string> serialized;
     pins.reserve(count);
     serialized.reserve(count);
 
@@ -123,7 +123,7 @@ TEST(ConstPin, WideValuesSurviveGrowthAndThreadTeardown) {
   });
   worker.join();
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_const_pin_growth");
-  auto  g   = lib.find_io("wide_constants")->get_graph();
+  auto g = lib.find_io("wide_constants")->get_graph();
   EXPECT_EQ(g->constant_count(), 32768u);
   EXPECT_TRUE(gu::const_of(gu::create_const(*g, *Dlop::from_pyrope("0x10000000000000007"))).has_unknowns() == false);
 }

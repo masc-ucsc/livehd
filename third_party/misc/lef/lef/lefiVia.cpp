@@ -59,18 +59,18 @@ lefiViaLayer::lefiViaLayer()
 }
 
 void lefiViaLayer::Init() {
-  name_           = 0;
+  name_ = 0;
   rectsAllocated_ = 2;
-  numRects_       = 0;
-  rectColorMask_  = (int*)lefMalloc(sizeof(int) * 2);
-  polyColorMask_  = (int*)lefMalloc(sizeof(int) * 2);
-  xl_             = (double*)lefMalloc(sizeof(double) * 2);
-  yl_             = (double*)lefMalloc(sizeof(double) * 2);
-  xh_             = (double*)lefMalloc(sizeof(double) * 2);
-  yh_             = (double*)lefMalloc(sizeof(double) * 2);
+  numRects_ = 0;
+  rectColorMask_ = (int*)lefMalloc(sizeof(int) * 2);
+  polyColorMask_ = (int*)lefMalloc(sizeof(int) * 2);
+  xl_ = (double*)lefMalloc(sizeof(double) * 2);
+  yl_ = (double*)lefMalloc(sizeof(double) * 2);
+  xh_ = (double*)lefMalloc(sizeof(double) * 2);
+  yh_ = (double*)lefMalloc(sizeof(double) * 2);
   polysAllocated_ = 2;
-  numPolys_       = 0;
-  polygons_       = ((lefiGeomPolygon**)lefMalloc(sizeof(lefiGeomPolygon*) * 2));
+  numPolys_ = 0;
+  polygons_ = ((lefiGeomPolygon**)lefMalloc(sizeof(lefiGeomPolygon*) * 2));
 }
 
 void lefiViaLayer::Destroy() {
@@ -103,31 +103,31 @@ lefiViaLayer::~lefiViaLayer() { Destroy(); }
 
 void lefiViaLayer::setName(const char* name) {
   int len = strlen(name) + 1;
-  name_   = (char*)lefMalloc(len);
+  name_ = (char*)lefMalloc(len);
   strcpy(name_, CASE(name));
 }
 
 void lefiViaLayer::addRect(int colorMask, double xl, double yl, double xh, double yh) {
   if (numRects_ == rectsAllocated_) {
-    int     i;
+    int i;
     double* newxl;
     double* newyl;
     double* newxh;
     double* newyh;
-    int*    rectMask;
+    int* rectMask;
 
     rectsAllocated_ = (rectsAllocated_ == 0) ? 2 : rectsAllocated_ * 2;
-    newxl           = (double*)lefMalloc(sizeof(double) * rectsAllocated_);
-    newyl           = (double*)lefMalloc(sizeof(double) * rectsAllocated_);
-    newxh           = (double*)lefMalloc(sizeof(double) * rectsAllocated_);
-    newyh           = (double*)lefMalloc(sizeof(double) * rectsAllocated_);
-    rectMask        = (int*)lefMalloc(sizeof(int) * rectsAllocated_);
+    newxl = (double*)lefMalloc(sizeof(double) * rectsAllocated_);
+    newyl = (double*)lefMalloc(sizeof(double) * rectsAllocated_);
+    newxh = (double*)lefMalloc(sizeof(double) * rectsAllocated_);
+    newyh = (double*)lefMalloc(sizeof(double) * rectsAllocated_);
+    rectMask = (int*)lefMalloc(sizeof(int) * rectsAllocated_);
 
     for (i = 0; i < numRects_; i++) {
-      newxl[i]    = xl_[i];
-      newyl[i]    = yl_[i];
-      newxh[i]    = xh_[i];
-      newyh[i]    = yh_[i];
+      newxl[i] = xl_[i];
+      newyl[i] = yl_[i];
+      newxh[i] = xh_[i];
+      newyh[i] = yh_[i];
       rectMask[i] = rectColorMask_[i];
     }
 
@@ -139,17 +139,17 @@ void lefiViaLayer::addRect(int colorMask, double xl, double yl, double xh, doubl
       lefFree((char*)(rectColorMask_));
     }
 
-    xl_            = newxl;
-    yl_            = newyl;
-    xh_            = newxh;
-    yh_            = newyh;
+    xl_ = newxl;
+    yl_ = newyl;
+    xh_ = newxh;
+    yh_ = newyh;
     rectColorMask_ = rectMask;
   }
 
-  xl_[numRects_]            = xl;
-  yl_[numRects_]            = yl;
-  xh_[numRects_]            = xh;
-  yh_[numRects_]            = yh;
+  xl_[numRects_] = xl;
+  yl_[numRects_] = yl;
+  xh_[numRects_] = xh;
+  yh_[numRects_] = yh;
   rectColorMask_[numRects_] = colorMask;
 
   numRects_ += 1;
@@ -157,16 +157,16 @@ void lefiViaLayer::addRect(int colorMask, double xl, double yl, double xh, doubl
 
 void lefiViaLayer::addPoly(int colorMask, lefiGeometries* geom) {
   if (numPolys_ == polysAllocated_) {
-    int               i;
+    int i;
     lefiGeomPolygon** poly;
-    int*              polyMask;
+    int* polyMask;
 
     polysAllocated_ = (polysAllocated_ == 0) ? 2 : polysAllocated_ * 2;
-    poly            = (lefiGeomPolygon**)lefMalloc(sizeof(lefiGeomPolygon*) * polysAllocated_);
-    polyMask        = (int*)lefMalloc(sizeof(int) * polysAllocated_);
+    poly = (lefiGeomPolygon**)lefMalloc(sizeof(lefiGeomPolygon*) * polysAllocated_);
+    polyMask = (int*)lefMalloc(sizeof(int) * polysAllocated_);
 
     for (i = 0; i < numPolys_; i++) {
-      poly[i]     = polygons_[i];
+      poly[i] = polygons_[i];
       polyMask[i] = polyColorMask_[i];
     }
 
@@ -175,11 +175,11 @@ void lefiViaLayer::addPoly(int colorMask, lefiGeometries* geom) {
       lefFree((char*)(polyColorMask_));
     }
 
-    polygons_      = poly;
+    polygons_ = poly;
     polyColorMask_ = polyMask;
   }
 
-  polygons_[numPolys_]      = geom->getPolygon(0);
+  polygons_[numPolys_] = geom->getPolygon(0);
   polyColorMask_[numPolys_] = colorMask;
 
   numPolys_ += 1;
@@ -191,36 +191,36 @@ int lefiViaLayer::numPolygons() { return numPolys_; }
 
 lefiViaLayer* lefiViaLayer::clone() {
   lefiViaLayer* vl = (lefiViaLayer*)lefMalloc(sizeof(lefiViaLayer));
-  int           i, j;
+  int i, j;
   if (numRects_ > 0) {
-    vl->xl_             = (double*)lefMalloc(sizeof(double) * numRects_);
-    vl->yl_             = (double*)lefMalloc(sizeof(double) * numRects_);
-    vl->xh_             = (double*)lefMalloc(sizeof(double) * numRects_);
-    vl->yh_             = (double*)lefMalloc(sizeof(double) * numRects_);
-    vl->rectColorMask_  = (int*)lefMalloc(sizeof(int) * numRects_);
-    vl->numRects_       = numRects_;
+    vl->xl_ = (double*)lefMalloc(sizeof(double) * numRects_);
+    vl->yl_ = (double*)lefMalloc(sizeof(double) * numRects_);
+    vl->xh_ = (double*)lefMalloc(sizeof(double) * numRects_);
+    vl->yh_ = (double*)lefMalloc(sizeof(double) * numRects_);
+    vl->rectColorMask_ = (int*)lefMalloc(sizeof(int) * numRects_);
+    vl->numRects_ = numRects_;
     vl->rectsAllocated_ = rectsAllocated_;
 
     for (i = 0; i < numRects_; i++) {
-      vl->xl_[i]            = xl_[i];
-      vl->yl_[i]            = yl_[i];
-      vl->xh_[i]            = xh_[i];
-      vl->yh_[i]            = yh_[i];
+      vl->xl_[i] = xl_[i];
+      vl->yl_[i] = yl_[i];
+      vl->xh_[i] = xh_[i];
+      vl->yh_[i] = yh_[i];
       vl->rectColorMask_[i] = rectColorMask_[i];
     }
   } else {
-    vl->xl_             = 0;
-    vl->yl_             = 0;
-    vl->xh_             = 0;
-    vl->yh_             = 0;
-    vl->rectColorMask_  = 0;
-    vl->numRects_       = numRects_;
+    vl->xl_ = 0;
+    vl->yl_ = 0;
+    vl->xh_ = 0;
+    vl->yh_ = 0;
+    vl->rectColorMask_ = 0;
+    vl->numRects_ = numRects_;
     vl->rectsAllocated_ = rectsAllocated_;
   }
 
-  vl->numPolys_       = numPolys_;
+  vl->numPolys_ = numPolys_;
   vl->polysAllocated_ = polysAllocated_;
-  vl->polygons_       = (lefiGeomPolygon**)lefMalloc(sizeof(lefiGeomPolygon*) * polysAllocated_);
+  vl->polygons_ = (lefiGeomPolygon**)lefMalloc(sizeof(lefiGeomPolygon*) * polysAllocated_);
 
   if (numPolys_ > 0) {
     vl->polyColorMask_ = (int*)lefMalloc(sizeof(int) * numPolys_);
@@ -229,12 +229,12 @@ lefiViaLayer* lefiViaLayer::clone() {
   }
 
   for (i = 0; i < numPolys_; i++) {
-    vl->polygons_[i]            = (lefiGeomPolygon*)lefMalloc(sizeof(lefiGeomPolygon));
+    vl->polygons_[i] = (lefiGeomPolygon*)lefMalloc(sizeof(lefiGeomPolygon));
     vl->polygons_[i]->numPoints = polygons_[i]->numPoints;
-    vl->polygons_[i]->x         = (double*)lefMalloc(sizeof(double) * polygons_[i]->numPoints);
-    vl->polygons_[i]->y         = (double*)lefMalloc(sizeof(double) * polygons_[i]->numPoints);
+    vl->polygons_[i]->x = (double*)lefMalloc(sizeof(double) * polygons_[i]->numPoints);
+    vl->polygons_[i]->y = (double*)lefMalloc(sizeof(double) * polygons_[i]->numPoints);
     vl->polygons_[i]->colorMask = polygons_[i]->colorMask;
-    vl->polyColorMask_[i]       = polyColorMask_[i];
+    vl->polyColorMask_[i] = polyColorMask_[i];
 
     for (j = 0; j < polygons_[i]->numPoints; j++) {
       vl->polygons_[i]->x[j] = polygons_[i]->x[j];
@@ -255,10 +255,7 @@ int lefiViaLayer::rectColorMask(int index) {
   char msg[160];
 
   if (index < 0 || index >= numRects_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d",
-            index,
-            numRects_);
+    sprintf(msg, "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d", index, numRects_);
     lefiError(0, 1420, msg);
     return 0;
   }
@@ -270,10 +267,7 @@ int lefiViaLayer::polyColorMask(int index) {
   char msg[160];
 
   if (index < 0 || index >= numPolys_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER POLYGON is invalid.\nValid index is from 0 to %d",
-            index,
-            numPolys_);
+    sprintf(msg, "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER POLYGON is invalid.\nValid index is from 0 to %d", index, numPolys_);
     lefiError(0, 1420, msg);
     return 0;
   }
@@ -284,10 +278,7 @@ int lefiViaLayer::polyColorMask(int index) {
 double lefiViaLayer::xl(int index) {
   char msg[160];
   if (index < 0 || index >= numRects_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d",
-            index,
-            numRects_);
+    sprintf(msg, "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d", index, numRects_);
     lefiError(0, 1420, msg);
     return 0;
   }
@@ -297,10 +288,7 @@ double lefiViaLayer::xl(int index) {
 double lefiViaLayer::yl(int index) {
   char msg[160];
   if (index < 0 || index >= numRects_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d",
-            index,
-            numRects_);
+    sprintf(msg, "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d", index, numRects_);
     lefiError(0, 1420, msg);
     return 0;
   }
@@ -310,10 +298,7 @@ double lefiViaLayer::yl(int index) {
 double lefiViaLayer::xh(int index) {
   char msg[160];
   if (index < 0 || index >= numRects_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d",
-            index,
-            numRects_);
+    sprintf(msg, "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d", index, numRects_);
     lefiError(0, 1420, msg);
     return 0;
   }
@@ -323,10 +308,7 @@ double lefiViaLayer::xh(int index) {
 double lefiViaLayer::yh(int index) {
   char msg[160];
   if (index < 0 || index >= numRects_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d",
-            index,
-            numRects_);
+    sprintf(msg, "ERROR (LEFPARS-1420): The index number %d given for the VIA LAYER RECTANGLE is invalid.\nValid index is from 0 to %d", index, numRects_);
     lefiError(0, 1420, msg);
     return 0;
   }
@@ -386,14 +368,14 @@ lefiVia::lefiVia()
 }
 
 void lefiVia::Init() {
-  nameSize_        = 16;
-  name_            = (char*)lefMalloc(16);
-  foreign_         = 0;
-  numProps_        = 0;
-  propsAllocated_  = 0;
+  nameSize_ = 16;
+  name_ = (char*)lefMalloc(16);
+  foreign_ = 0;
+  numProps_ = 0;
+  propsAllocated_ = 0;
   layersAllocated_ = 3;
-  layers_          = (lefiViaLayer**)lefMalloc(sizeof(lefiViaLayer*) * 3);
-  numLayers_       = 0;
+  layers_ = (lefiViaLayer**)lefMalloc(sizeof(lefiViaLayer*) * 3);
+  numLayers_ = 0;
   clear();
   viaRuleName_ = 0;
 }
@@ -432,42 +414,42 @@ void lefiVia::Destroy() {
   if (cutPattern_) {
     lefFree((char*)(cutPattern_));
   }
-  propName_    = 0;
-  propValue_   = 0;
-  propDValue_  = 0;
-  propType_    = 0;
+  propName_ = 0;
+  propValue_ = 0;
+  propDValue_ = 0;
+  propType_ = 0;
   viaRuleName_ = 0;
-  botLayer_    = 0;
-  cutLayer_    = 0;
-  topLayer_    = 0;
-  cutPattern_  = 0;
+  botLayer_ = 0;
+  cutLayer_ = 0;
+  topLayer_ = 0;
+  cutPattern_ = 0;
 }
 
 lefiVia::~lefiVia() { Destroy(); }
 
 lefiVia* lefiVia::clone() {
-  int           i;
+  int i;
   lefiViaLayer* l;
-  lefiVia*      v = (lefiVia*)lefMalloc(sizeof(lefiVia));
-  v->nameSize_    = strlen(name_) + 1;
-  v->name_        = (char*)lefMalloc(v->nameSize_);
+  lefiVia* v = (lefiVia*)lefMalloc(sizeof(lefiVia));
+  v->nameSize_ = strlen(name_) + 1;
+  v->name_ = (char*)lefMalloc(v->nameSize_);
   strcpy(v->name_, name_);
   v->foreign_ = 0;
   if (hasForeign()) {
     v->setForeign(foreign_, hasForeignPnt(), foreignX_, foreignY_, foreignOrient_);
   }
-  v->hasDefault_     = hasDefault_;
-  v->hasGenerated_   = hasGenerated_;
-  v->hasResistance_  = hasResistance_;
-  v->hasForeignPnt_  = hasForeignPnt_;
-  v->hasTopOfStack_  = hasTopOfStack_;
-  v->numProps_       = numProps_;
+  v->hasDefault_ = hasDefault_;
+  v->hasGenerated_ = hasGenerated_;
+  v->hasResistance_ = hasResistance_;
+  v->hasForeignPnt_ = hasForeignPnt_;
+  v->hasTopOfStack_ = hasTopOfStack_;
+  v->numProps_ = numProps_;
   v->propsAllocated_ = numProps_;
   if (numProps_ > 0) {
-    v->propName_   = (char**)lefMalloc(sizeof(char*) * numProps_);
-    v->propValue_  = (char**)lefMalloc(sizeof(char*) * numProps_);
+    v->propName_ = (char**)lefMalloc(sizeof(char*) * numProps_);
+    v->propValue_ = (char**)lefMalloc(sizeof(char*) * numProps_);
     v->propDValue_ = (double*)lefMalloc(sizeof(double) * numProps_);
-    v->propType_   = (char*)lefMalloc(sizeof(char) * numProps_);
+    v->propType_ = (char*)lefMalloc(sizeof(char) * numProps_);
     for (i = 0; i < numProps_; i++) {
       v->propName_[i] = (char*)lefMalloc(strlen(propName_[i]) + 1);
       strcpy(v->propName_[i], propName_[i]);
@@ -480,23 +462,23 @@ lefiVia* lefiVia::clone() {
         v->propValue_[i] = 0;
       }
       v->propDValue_[i] = propDValue_[i];
-      v->propType_[i]   = propType_[i];
+      v->propType_[i] = propType_[i];
     }
   } else {
-    v->propName_   = 0;
-    v->propValue_  = 0;
+    v->propName_ = 0;
+    v->propValue_ = 0;
     v->propDValue_ = 0;
-    v->propType_   = 0;
+    v->propType_ = 0;
   }
   v->layersAllocated_ = layersAllocated_;
-  v->numLayers_       = numLayers_;
+  v->numLayers_ = numLayers_;
   if (numLayers_ > 0) {
     v->layers_ = (lefiViaLayer**)lefMalloc(sizeof(lefiViaLayer*) * numLayers_);
   } else {  // still malloc the memory because lefiVia::Init does
     v->layers_ = (lefiViaLayer**)lefMalloc(sizeof(lefiViaLayer*) * 2);
   }
   for (i = 0; i < numLayers_; i++) {
-    l             = layers_[i];
+    l = layers_[i];
     v->layers_[i] = l->clone();
   }
   v->resistance_ = resistance_;
@@ -507,10 +489,10 @@ lefiVia* lefiVia::clone() {
   }
 
   v->viaRuleName_ = 0;
-  v->botLayer_    = 0;
-  v->cutLayer_    = 0;
-  v->topLayer_    = 0;
-  v->cutPattern_  = 0;
+  v->botLayer_ = 0;
+  v->cutLayer_ = 0;
+  v->topLayer_ = 0;
+  v->cutPattern_ = 0;
   if (viaRuleName_) {
     v->viaRuleName_ = strdup(viaRuleName_);
   }
@@ -527,18 +509,18 @@ lefiVia* lefiVia::clone() {
   }
   v->xSpacing_ = xSpacing_;
   v->ySpacing_ = ySpacing_;
-  v->xBotEnc_  = xBotEnc_;
-  v->yBotEnc_  = yBotEnc_;
-  v->xTopEnc_  = xTopEnc_;
-  v->yTopEnc_  = yTopEnc_;
-  v->numRows_  = numRows_;
-  v->numCols_  = numCols_;
-  v->xOffset_  = xOffset_;
-  v->yOffset_  = yOffset_;
-  v->xBotOs_   = xBotOs_;
-  v->yBotOs_   = yBotOs_;
-  v->xTopOs_   = xTopOs_;
-  v->yTopOs_   = yTopOs_;
+  v->xBotEnc_ = xBotEnc_;
+  v->yBotEnc_ = yBotEnc_;
+  v->xTopEnc_ = xTopEnc_;
+  v->yTopEnc_ = yTopEnc_;
+  v->numRows_ = numRows_;
+  v->numCols_ = numCols_;
+  v->xOffset_ = xOffset_;
+  v->yOffset_ = yOffset_;
+  v->xBotOs_ = xBotOs_;
+  v->yBotOs_ = yBotOs_;
+  v->xTopOs_ = xTopOs_;
+  v->yTopOs_ = yTopOs_;
   if (cutPattern_) {
     v->cutPattern_ = strdup(cutPattern_);
   }
@@ -555,9 +537,9 @@ void lefiVia::clear() {
   if (foreign_) {
     lefFree(foreign_);
   }
-  foreign_       = 0;
-  hasDefault_    = 0;
-  hasGenerated_  = 0;
+  foreign_ = 0;
+  hasDefault_ = 0;
+  hasGenerated_ = 0;
   hasResistance_ = 0;
   hasForeignPnt_ = 0;
   hasTopOfStack_ = 0;
@@ -570,7 +552,7 @@ void lefiVia::clear() {
       lefFree(propValue_[i]);
     }
     propValue_[i] = 0;
-    propType_[i]  = ' ';
+    propType_[i] = ' ';
   }
   numProps_ = 0;
 
@@ -585,8 +567,8 @@ void lefiVia::clear() {
     lefFree(viaRuleName_);
   }
   viaRuleName_ = 0;
-  xSize_       = 0;
-  ySize_       = 0;
+  xSize_ = 0;
+  ySize_ = 0;
   if (botLayer_) {
     lefFree(botLayer_);
   }
@@ -601,18 +583,18 @@ void lefiVia::clear() {
   topLayer_ = 0;
   xSpacing_ = 0;
   ySpacing_ = 0;
-  xBotEnc_  = 0;
-  yBotEnc_  = 0;
-  xTopEnc_  = 0;
-  yTopEnc_  = 0;
-  numRows_  = 0;
-  numCols_  = 0;
-  xOffset_  = 0;
-  yOffset_  = 0;
-  xBotOs_   = 0;
-  yBotOs_   = 0;
-  xTopOs_   = 0;
-  yTopOs_   = 0;
+  xBotEnc_ = 0;
+  yBotEnc_ = 0;
+  xTopEnc_ = 0;
+  yTopEnc_ = 0;
+  numRows_ = 0;
+  numCols_ = 0;
+  xOffset_ = 0;
+  yOffset_ = 0;
+  xBotOs_ = 0;
+  yBotOs_ = 0;
+  xTopOs_ = 0;
+  yTopOs_ = 0;
   if (cutPattern_) {
     lefFree(cutPattern_);
   }
@@ -633,7 +615,7 @@ void lefiVia::setName(const char* name, int viaType) {
   len = strlen(name) + 1;
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
@@ -641,15 +623,15 @@ void lefiVia::setName(const char* name, int viaType) {
 
 void lefiVia::setResistance(double num) {
   hasResistance_ = 1;
-  resistance_    = num;
+  resistance_ = num;
 }
 
 void lefiVia::bumpProps() {
-  int     i;
+  int i;
   double* d;
-  char**  n;
-  char**  v;
-  char*   t;
+  char** n;
+  char** v;
+  char* t;
 
   if (propsAllocated_ == 0) {
     propsAllocated_ = 2;
@@ -677,9 +659,9 @@ void lefiVia::bumpProps() {
   }
 
   propDValue_ = d;
-  propName_   = n;
-  propValue_  = v;
-  propType_   = t;
+  propName_ = n;
+  propValue_ = v;
+  propType_ = t;
 }
 
 void lefiVia::addProp(const char* name, const char* value, const char type) {
@@ -692,7 +674,7 @@ void lefiVia::addProp(const char* name, const char* value, const char type) {
   propName_[numProps_] = (char*)lefMalloc(len);
   strcpy(propName_[numProps_], CASE(name));
 
-  len                   = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValue_[numProps_] = (char*)lefMalloc(len);
   strcpy(propValue_[numProps_], CASE(value));
 
@@ -713,7 +695,7 @@ void lefiVia::addNumProp(const char* name, double d, const char* value, const ch
   propName_[numProps_] = (char*)lefMalloc(len);
   strcpy(propName_[numProps_], CASE(name));
 
-  len                   = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValue_[numProps_] = (char*)lefMalloc(len);
   strcpy(propValue_[numProps_], CASE(value));
 
@@ -730,8 +712,8 @@ void lefiVia::setForeign(const char* name, int hasPnt, double x, double y, int o
 
   hasForeignPnt_ = hasPnt;
   foreignOrient_ = orient;
-  foreignX_      = x;
-  foreignY_      = y;
+  foreignX_ = x;
+  foreignY_ = y;
 
   foreign_ = (char*)lefMalloc(len);
   strcpy(foreign_, CASE(name));
@@ -742,7 +724,7 @@ void lefiVia::setTopOfStack() { hasTopOfStack_ = 1; }
 void lefiVia::addLayer(const char* name) {
   lefiViaLayer* newl;
   if (numLayers_ == layersAllocated_) {
-    int            i;
+    int i;
     lefiViaLayer** l;
     if (layersAllocated_ == 0) {
       layersAllocated_ = 2;
@@ -763,27 +745,24 @@ void lefiVia::addLayer(const char* name) {
   numLayers_ += 1;
 }
 
-void lefiVia::addRectToLayer(int mask, double xl, double yl, double xh, double yh) {
-  layers_[numLayers_ - 1]->addRect(mask, xl, yl, xh, yh);
-}
+void lefiVia::addRectToLayer(int mask, double xl, double yl, double xh, double yh) { layers_[numLayers_ - 1]->addRect(mask, xl, yl, xh, yh); }
 
 void lefiVia::addPolyToLayer(int mask, lefiGeometries* geom) { layers_[numLayers_ - 1]->addPoly(mask, geom); }
 
-void lefiVia::setViaRule(const char* viaRuleName, double xSize, double ySize, const char* botLayer, const char* cutLayer,
-                         const char* topLayer, double xCut, double yCut, double xBotEnc, double yBotEnc, double xTopEnc,
-                         double yTopEnc) {
+void lefiVia::setViaRule(const char* viaRuleName, double xSize, double ySize, const char* botLayer, const char* cutLayer, const char* topLayer, double xCut,
+                         double yCut, double xBotEnc, double yBotEnc, double xTopEnc, double yTopEnc) {
   viaRuleName_ = strdup(viaRuleName);
-  xSize_       = xSize;
-  ySize_       = ySize;
-  botLayer_    = strdup(botLayer);
-  cutLayer_    = strdup(cutLayer);
-  topLayer_    = strdup(topLayer);
-  xSpacing_    = xCut;
-  ySpacing_    = yCut;
-  xBotEnc_     = xBotEnc;
-  yBotEnc_     = yBotEnc;
-  xTopEnc_     = xTopEnc;
-  yTopEnc_     = yTopEnc;
+  xSize_ = xSize;
+  ySize_ = ySize;
+  botLayer_ = strdup(botLayer);
+  cutLayer_ = strdup(cutLayer);
+  topLayer_ = strdup(topLayer);
+  xSpacing_ = xCut;
+  ySpacing_ = yCut;
+  xBotEnc_ = xBotEnc;
+  yBotEnc_ = yBotEnc;
+  xTopEnc_ = xTopEnc;
+  yTopEnc_ = yTopEnc;
 }
 
 void lefiVia::setRowCol(int numRows, int numCols) {
@@ -855,12 +834,9 @@ int lefiVia::numLayers() const { return numLayers_; }
 
 char* lefiVia::layerName(int layerNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -870,12 +846,9 @@ char* lefiVia::layerName(int layerNum) const {
 
 int lefiVia::numRects(int layerNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -885,12 +858,9 @@ int lefiVia::numRects(int layerNum) const {
 
 double lefiVia::xl(int layerNum, int rectNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -900,12 +870,9 @@ double lefiVia::xl(int layerNum, int rectNum) const {
 
 double lefiVia::yl(int layerNum, int rectNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -915,12 +882,9 @@ double lefiVia::yl(int layerNum, int rectNum) const {
 
 double lefiVia::xh(int layerNum, int rectNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -930,12 +894,9 @@ double lefiVia::xh(int layerNum, int rectNum) const {
 
 double lefiVia::yh(int layerNum, int rectNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -945,13 +906,10 @@ double lefiVia::yh(int layerNum, int rectNum) const {
 
 int lefiVia::rectColorMask(int layerNum, int rectNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
 
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -963,13 +921,10 @@ int lefiVia::rectColorMask(int layerNum, int rectNum) const {
 
 int lefiVia::polyColorMask(int layerNum, int polyNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
 
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -981,12 +936,9 @@ int lefiVia::polyColorMask(int layerNum, int polyNum) const {
 
 int lefiVia::numPolygons(int layerNum) const {
   lefiViaLayer* vl;
-  char          msg[160];
+  char msg[160];
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return 0;
   }
@@ -995,20 +947,17 @@ int lefiVia::numPolygons(int layerNum) const {
 }
 
 lefiGeomPolygon lefiVia::getPolygon(int layerNum, int polyNum) const {
-  lefiViaLayer*   vl;
-  char            msg[160];
+  lefiViaLayer* vl;
+  char msg[160];
   lefiGeomPolygon tempPoly;
 
   tempPoly.numPoints = 0;
-  tempPoly.x         = 0;
-  tempPoly.y         = 0;
+  tempPoly.x = 0;
+  tempPoly.y = 0;
   tempPoly.colorMask = 0;
 
   if (layerNum < 0 || layerNum >= numLayers_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d",
-            layerNum,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1421): The layer number %d given for the VIA LAYER is invalid.\nValid number is from 0 to %d", layerNum, numLayers_);
     lefiError(0, 1421, msg);
     return tempPoly;
   }
@@ -1029,10 +978,7 @@ int lefiVia::numProperties() const { return numProps_; }
 char* lefiVia::propName(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d", index, numLayers_);
     lefiError(0, 1422, msg);
     return 0;
   }
@@ -1042,10 +988,7 @@ char* lefiVia::propName(int index) const {
 char* lefiVia::propValue(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d", index, numLayers_);
     lefiError(0, 1422, msg);
     return 0;
   }
@@ -1055,10 +998,7 @@ char* lefiVia::propValue(int index) const {
 double lefiVia::propNumber(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d", index, numLayers_);
     lefiError(0, 1422, msg);
     return 0;
   }
@@ -1068,10 +1008,7 @@ double lefiVia::propNumber(int index) const {
 char lefiVia::propType(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d", index, numLayers_);
     lefiError(0, 1422, msg);
     return 0;
   }
@@ -1081,10 +1018,7 @@ char lefiVia::propType(int index) const {
 int lefiVia::propIsNumber(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d", index, numLayers_);
     lefiError(0, 1422, msg);
     return 0;
   }
@@ -1094,10 +1028,7 @@ int lefiVia::propIsNumber(int index) const {
 int lefiVia::propIsString(int index) const {
   char msg[160];
   if (index < 0 || index >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d",
-            index,
-            numLayers_);
+    sprintf(msg, "ERROR (LEFPARS-1422): The layer number %d given for the VIA PROPERTY is invalid.\nValid number is from 0 to %d", index, numLayers_);
     lefiError(0, 1422, msg);
     return 0;
   }

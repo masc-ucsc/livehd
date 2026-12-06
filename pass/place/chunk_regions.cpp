@@ -16,8 +16,8 @@ void require(bool ok, const std::string& reason) {
   }
 }
 double area(const Chunk_box& b) { return (b[2] - b[0]) * (b[3] - b[1]); }
-bool   overlaps(const Chunk_box& a, const Chunk_box& b) { return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]; }
-bool   joined(const Chunk_box& a, const Chunk_box& b) {
+bool overlaps(const Chunk_box& a, const Chunk_box& b) { return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]; }
+bool joined(const Chunk_box& a, const Chunk_box& b) {
   for (int k : {0, 1}) {
     int j = 1 - k;
     if ((a[k] == b[k + 2] || a[k + 2] == b[k]) && std::max(a[j], b[j]) < std::min(a[j + 2], b[j + 2])) {
@@ -40,8 +40,8 @@ void edges(Fp_chunk& c) {
   }
   c.perimeter.clear();
   for (const auto& [key, line] : events) {
-    int    active = 0;
-    double start  = 0;
+    int active = 0;
+    double start = 0;
     for (auto [pos, delta] : line) {
       if (active == 1 && delta != 0) {
         c.perimeter.push_back({double(key.first), key.second, start, pos});
@@ -54,7 +54,7 @@ void edges(Fp_chunk& c) {
   }
 }
 void exclusions(Fp_chunk& c) {
-  const auto          box = c.worker_box();
+  const auto box = c.worker_box();
   std::vector<double> cuts{box[0], box[2]};
   for (const auto& t : c.region) {
     cuts.push_back(t[0]);
@@ -85,8 +85,8 @@ void exclusions(Fp_chunk& c) {
 }
 }  // namespace
 
-void apply_chunk_regions(Chunk_plan& plan, const std::map<std::string, Tiles>& masks, const std::vector<Chunk_object>& objects,
-                         Chunk_box core, std::array<double, 2> pitch) {
+void apply_chunk_regions(Chunk_plan& plan, const std::map<std::string, Tiles>& masks, const std::vector<Chunk_object>& objects, Chunk_box core,
+                         std::array<double, 2> pitch) {
   if (masks.empty()) {
     return;
   }
@@ -116,7 +116,7 @@ void apply_chunk_regions(Chunk_plan& plan, const std::map<std::string, Tiles>& m
       available += area(t);
     }
     require(available + 1e-7 >= c.reserved, "insufficient usable area for " + c.id);
-    std::vector<bool>   reached(tiles.size());
+    std::vector<bool> reached(tiles.size());
     std::vector<size_t> pending{0};
     reached[0] = true;
     for (size_t i = 0; i < pending.size(); ++i) {
@@ -138,7 +138,7 @@ void apply_chunk_regions(Chunk_plan& plan, const std::map<std::string, Tiles>& m
       }
       auto body = o.fixed ? *o.fixed : o.macro_footprint(plan.seeds[obj]);
       for (int k : {0, 1}) {
-        body[k]     -= o.worker_halo[k];
+        body[k] -= o.worker_halo[k];
         body[k + 2] += o.worker_halo[k];
       }
       const auto frame = c.worker_box();
@@ -150,8 +150,7 @@ void apply_chunk_regions(Chunk_plan& plan, const std::map<std::string, Tiles>& m
       const auto next = c.project_port(port.xy);
       if (auto fixed = plan.fixed_contacts.find(port.net_index); fixed != plan.fixed_contacts.end()) {
         const auto& b = fixed->second;
-        require(next == port.xy || b != Chunk_box{port.xy[0], port.xy[1], port.xy[0], port.xy[1]},
-                "mask displaces a fixed terminal");
+        require(next == port.xy || b != Chunk_box{port.xy[0], port.xy[1], port.xy[0], port.xy[1]}, "mask displaces a fixed terminal");
       }
       port.xy = next;
     }
@@ -166,9 +165,8 @@ void apply_chunk_regions(Chunk_plan& plan, const std::map<std::string, Tiles>& m
         continue;
       }
       for (const auto& tile : c.region) {
-        const bool claim = peer.region.empty()
-                               ? overlaps(tile, peer.box)
-                               : std::ranges::any_of(peer.region, [&](const auto& other) { return overlaps(tile, other); });
+        const bool claim
+            = peer.region.empty() ? overlaps(tile, peer.box) : std::ranges::any_of(peer.region, [&](const auto& other) { return overlaps(tile, other); });
         require(!claim, "tile claimed by both " + c.id + " and " + peer.id);
       }
     }

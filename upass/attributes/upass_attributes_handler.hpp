@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <functional>
@@ -52,8 +52,7 @@ struct Attribute_handler {
   // Sticky attrs migrate; non-sticky drop.
   // `rhs_refs` is a span so callers can pass any contiguous storage (e.g.
   // absl::InlinedVector) without materializing an intermediate std::vector.
-  virtual void on_expr_assign(uPass_attributes& /*owner*/, std::string_view /*lhs*/,
-                              std::span<const std::string_view> /*rhs_refs*/) {}
+  virtual void on_expr_assign(uPass_attributes& /*owner*/, std::string_view /*lhs*/, std::span<const std::string_view> /*rhs_refs*/) {}
 
   // Entering a conditional arm whose condition reads the listed refs. Sticky
   // control taint flows from these into any assignment performed inside the arm.
@@ -101,9 +100,9 @@ private:
   void rebuild_unique_handlers();
 
   std::map<std::string, std::shared_ptr<Attribute_handler>> exact;
-  std::shared_ptr<Attribute_handler>                        sticky_pattern;  // for `_*`
-  std::shared_ptr<Attribute_handler>                        default_handler;
-  std::vector<Attribute_handler*>                           unique_handlers;
+  std::shared_ptr<Attribute_handler> sticky_pattern;  // for `_*`
+  std::shared_ptr<Attribute_handler> default_handler;
+  std::vector<Attribute_handler*> unique_handlers;
 };
 
 }  // namespace attributes

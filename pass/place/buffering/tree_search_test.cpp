@@ -16,62 +16,52 @@ namespace m = livehd::liberty::timing;
 namespace {
 m::Table table(double base, double slew, double cap) {
   return {
-      m::Variable::input_slew,
-      m::Variable::output_load,
-      {0, 128},
-      {0, 128},
-      {base, base + 128 * cap, base + 128 * slew, base + 128 * (slew + cap)}
+      m::Variable::input_slew, m::Variable::output_load, {0, 128},
+        {0, 128},
+        {base, base + 128 * cap, base + 128 * slew, base + 128 * (slew + cap)}
   };
 }
 struct Oracle {
-  std::array<double, 2>              required{}, root_slew{};
+  std::array<double, 2> required{}, root_slew{};
   std::vector<std::array<double, 2>> arrival, slew;
-  double                             margin = 0, cost = 0, area = 0;
-  std::array<bool, 100>              occupied{};
+  double margin = 0, cost = 0, area = 0;
+  std::array<bool, 100> occupied{};
 };
 struct Fixture {
-  m::Library              lib;
-  b::Context              c;
-  b::Routing_tree         route;
+  m::Library lib;
+  b::Context c;
+  b::Routing_tree route;
   b::Tree_search_settings settings;
-  b::Site_reservations    sites{
+  b::Site_reservations sites{
       b::build_legal_sites({{"r", {0, 0, 100, 1}, 1}},
       {                       }
       )
   };
   explicit Fixture(size_t n = 1) {
     const auto add_cell = [&](std::string name, double cin, double d, double ds, double dc, double s, double ss, double sc) {
-      lib.cells.emplace(name,
-                        b::test_fixture::buffer_cell(name,
-                                                     {cin, cin + 1},
-                                                     100,
-                                                     {table(d, ds, dc), table(d + 1, ds, dc)},
-                                                     {table(s, ss, sc), table(s + 1, ss, sc)}));
+      lib.cells.emplace(
+          name, b::test_fixture::buffer_cell(name, {cin, cin + 1}, 100, {table(d, ds, dc), table(d + 1, ds, dc)}, {table(s, ss, sc), table(s + 1, ss, sc)}));
     };
     add_cell("D", 1, 5, .5, 1, 2, .25, 2);
     add_cell("B1", 1, 2, .25, .25, 1, .125, .5);
     add_cell("B2", 2, 1, .125, .125, .5, .0625, .25);
     add_cell("S", 4, 0, 0, 0, 0, 0, 0);
     c.driver = {
-        "d",
-        {"D", "A", "Y"},
-        {0, .5},
-        {10, 20},
-        {3, 7}
+        "d", {"D", "A", "Y"},
+         {0, .5},
+         {10, 20},
+         {3, 7}
     };
-    c.core                    = {0, 0, 100, 1};
-    c.capacity["gap"]         = 100;
+    c.core = {0, 0, 100, 1};
+    c.capacity["gap"] = 100;
     c.normalization_period_ps = 128;
     route.vertices.push_back({c.driver.output, {}, {}});
     for (size_t i = 0; i < n; ++i) {
       const double x = 10 + 10 * double(i);
       c.sinks.push_back({
-          "s" + std::to_string(i),
-          "S",
-          "A",
-          {80 + 3 * double(i),              .5},
-          {               100,             120},
-          {   i == 0 ? .5 : 0, i == 0 ? .5 : 0}
+          "s" + std::to_string(i), "S", "A", {80 + 3 * double(i),              .5},
+               {               100,             120},
+               {   i == 0 ? .5 : 0, i == 0 ? .5 : 0}
       });
       b::Tree_vertex cut{
           {x, .5},
@@ -89,9 +79,8 @@ struct Fixture {
             {{"gap", type}}
         };
         cut.options.push_back({
-            buffer,
-            {"r", uint64_t(x) - type, type},
-            true
+            buffer, {"r", uint64_t(x) - type, type},
+             true
         });
       }
       const auto vertex = route.vertices.size();
@@ -100,13 +89,13 @@ struct Fixture {
       route.segments.push_back({0, vertex, 0, 0, x, true});
       route.segments.push_back({vertex, vertex + 1, 0, 0, c.sinks.back().position.x - x, true});
     }
-    settings.dbu_per_um  = 1;
+    settings.dbu_per_um = 1;
     settings.max_seconds = 10;
   }
   b::Tree_search_result search() const { return b::search_tree(lib, c, route, sites, "net", settings); }
   // Independent stage equations for this ideal-wire star; no producer or
   // waveform library is called. Each branch has one of two real cell types.
-  Oracle                oracle(const std::vector<size_t>& choices) const {
+  Oracle oracle(const std::vector<size_t>& choices) const {
     Oracle out;
     out.arrival.resize(c.sinks.size());
     out.slew.resize(c.sinks.size());
@@ -117,20 +106,18 @@ struct Fixture {
         load += choices[1 + 2 * i] ? double(choices[1 + 2 * i]) + t : 4 + t;
       }
       const double delay = 5 + t + .5 * c.driver.input_slew_ps[t] + load;
-      out.root_slew[t]   = 2 + t + .25 * c.driver.input_slew_ps[t] + 2 * load;
-      out.required[t]    = std::numeric_limits<double>::infinity();
+      out.root_slew[t] = 2 + t + .25 * c.driver.input_slew_ps[t] + 2 * load;
+      out.required[t] = std::numeric_limits<double>::infinity();
       for (size_t i = 0; i < c.sinks.size(); ++i) {
-        const auto   type   = choices[1 + 2 * i];
-        const double extra  = type == 1   ? 2 + t + .25 * out.root_slew[t] + .25 * (4 + t)
-                                             : type == 2 ? 1 + t + .125 * out.root_slew[t] + .125 * (4 + t)
-                                                         : 0;
-        const double slew   = type == 1   ? 1 + t + .125 * out.root_slew[t] + .5 * (4 + t)
-                                             : type == 2 ? .5 + t + .0625 * out.root_slew[t] + .25 * (4 + t)
-                                                         : out.root_slew[t];
-        out.arrival[i][t]   = c.driver.input_arrival_ps[t] + delay + extra;
-        out.slew[i][t]      = slew;
-        out.required[t]     = std::min(out.required[t], *c.sinks[i].required_ps[t] - delay - extra);
-        out.cost           += c.sinks[i].multiplier[t] * (delay + extra) / c.normalization_period_ps;
+        const auto type = choices[1 + 2 * i];
+        const double extra = type == 1 ? 2 + t + .25 * out.root_slew[t] + .25 * (4 + t) : type == 2 ? 1 + t + .125 * out.root_slew[t] + .125 * (4 + t) : 0;
+        const double slew = type == 1   ? 1 + t + .125 * out.root_slew[t] + .5 * (4 + t)
+                            : type == 2 ? .5 + t + .0625 * out.root_slew[t] + .25 * (4 + t)
+                                        : out.root_slew[t];
+        out.arrival[i][t] = c.driver.input_arrival_ps[t] + delay + extra;
+        out.slew[i][t] = slew;
+        out.required[t] = std::min(out.required[t], *c.sinks[i].required_ps[t] - delay - extra);
+        out.cost += c.sinks[i].multiplier[t] * (delay + extra) / c.normalization_period_ps;
         if (t == 0) {
           out.area += double(type);
           if (type) {
@@ -187,20 +174,20 @@ void close(const b::Tree_solution& actual, const Oracle& expected, const b::Cont
 TEST(BufferTreeSearch, AllFanoutOneThroughFourChoicesMatchIndependentStageEquations) {
   size_t total = 0;
   for (size_t n = 1; n <= 4; ++n) {
-    Fixture    f(n);
-    auto       result  = f.search();
-    const auto count   = size_t(std::pow(3, n));
-    total             += count;
+    Fixture f(n);
+    auto result = f.search();
+    const auto count = size_t(std::pow(3, n));
+    total += count;
     ASSERT_EQ(result.status, b::Tree_search_status::complete);
     ASSERT_TRUE(result.assignment_space_exhausted);
     EXPECT_EQ(result.assignments, count);
     EXPECT_EQ(result.evaluated, count);
     ASSERT_TRUE(result.best);
     ASSERT_FALSE(result.frontier.empty());
-    std::vector<size_t>                                 choices(f.route.vertices.size());
+    std::vector<size_t> choices(f.route.vertices.size());
     std::vector<std::pair<std::vector<size_t>, Oracle>> alternatives;
-    double                                              best = -std::numeric_limits<double>::infinity();
-    std::function<void(size_t)>                         walk = [&](size_t i) {
+    double best = -std::numeric_limits<double>::infinity();
+    std::function<void(size_t)> walk = [&](size_t i) {
       if (i < n) {
         for (size_t type = 0; type <= 2; ++type) {
           choices[1 + 2 * i] = type;
@@ -224,8 +211,7 @@ TEST(BufferTreeSearch, AllFanoutOneThroughFourChoicesMatchIndependentStageEquati
         if (i == j) {
           continue;
         }
-        if (oracle_dominates(alternatives[j].second, alternatives[i].second)
-            && (!oracle_dominates(alternatives[i].second, alternatives[j].second) || j < i)) {
+        if (oracle_dominates(alternatives[j].second, alternatives[i].second) && (!oracle_dominates(alternatives[i].second, alternatives[j].second) || j < i)) {
           dominated = true;
         }
       }
@@ -248,31 +234,31 @@ TEST(BufferTreeSearch, AllFanoutOneThroughFourChoicesMatchIndependentStageEquati
 TEST(BufferTreeSearch, ShortNetCannotOverrideAnActualCapacitanceViolation) {
   Fixture f;
   f.lib.cells.at("D").pins.at("Y").max_capacitance_ff = 3;
-  f.settings.prefer_unbuffered_if_feasible            = true;
+  f.settings.prefer_unbuffered_if_feasible = true;
   // A very short geometry with the same nonzero physical pin load.
   for (auto& vertex : f.route.vertices) {
     vertex.position.x /= 1000;
     vertex.position.y /= 1000;
     for (auto& option : vertex.options) {
-      auto& p     = option.buffer;
-      p.input.x  /= 1000;
-      p.input.y  /= 1000;
+      auto& p = option.buffer;
+      p.input.x /= 1000;
+      p.input.y /= 1000;
       p.output.x /= 1000;
       p.output.y /= 1000;
-      p.body.xl  /= 1000;
-      p.body.xh  /= 1000;
-      p.body.yl  /= 1000;
-      p.body.yh  /= 1000;
+      p.body.xl /= 1000;
+      p.body.xh /= 1000;
+      p.body.yl /= 1000;
+      p.body.yh /= 1000;
     }
   }
   for (auto& e : f.route.segments) {
     e.length_um /= 1000;
   }
-  f.c.driver.output     = f.route.vertices[0].position;
+  f.c.driver.output = f.route.vertices[0].position;
   f.c.sinks[0].position = f.route.vertices.back().position;
-  f.c.core              = {0, 0, .1, .001};
+  f.c.core = {0, 0, .1, .001};
   f.settings.dbu_per_um = 1000;
-  auto result           = f.search();
+  auto result = f.search();
   ASSERT_EQ(result.status, b::Tree_search_status::complete);
   ASSERT_TRUE(result.best);
   EXPECT_EQ(result.electrical_rejected, 1);
@@ -280,7 +266,7 @@ TEST(BufferTreeSearch, ShortNetCannotOverrideAnActualCapacitanceViolation) {
   EXPECT_EQ(result.best->candidate.buffers.size(), 1);
   Fixture feasible;
   feasible.settings.prefer_unbuffered_if_feasible = true;
-  result                                          = feasible.search();
+  result = feasible.search();
   ASSERT_TRUE(result.best);
   EXPECT_EQ(result.status, b::Tree_search_status::unbuffered_retained);
   EXPECT_EQ(result.assignments, 1);
@@ -299,8 +285,8 @@ TEST(BufferTreeSearch, OutsideWindowSelectsAreaOnlyAfterPhysicalRequirementsPass
   ASSERT_TRUE(result.best);
   EXPECT_GT(result.required_rejected, 0);
   ASSERT_TRUE(result.best->timing.meets_required.value());
-  std::vector<size_t>         choice(f.route.vertices.size());
-  double                      area = 100;
+  std::vector<size_t> choice(f.route.vertices.size());
+  double area = 100;
   std::function<void(size_t)> walk = [&](size_t i) {
     if (i < 4) {
       for (size_t type = 0; type <= 2; ++type) {
@@ -337,7 +323,7 @@ TEST(BufferTreeSearch, SharedSitesRespectCompetingOwnersAndAllowOwnReplacementWi
                 .status,
             b::Reservation_status::reserved);
   const auto before = f.sites.reservations();
-  auto       result = f.search();
+  auto result = f.search();
   EXPECT_EQ(result.status, b::Tree_search_status::complete);
   EXPECT_EQ(result.site_rejected, 1);
   ASSERT_TRUE(result.best);
@@ -355,11 +341,11 @@ TEST(BufferTreeSearch, SharedSitesRespectCompetingOwnersAndAllowOwnReplacementWi
 TEST(BufferTreeSearch, EqualTimingUsesTheSmallerReservationInsteadOfTheEarlierLargerOne) {
   Fixture f;
   f.lib.cells.at("D").pins.at("Y").max_capacitance_ff = 3;
-  auto& options                                       = f.route.vertices[1].options;
-  options[0].site                                     = {"r", 8, 2};
-  options[1].buffer                                   = options[0].buffer;
-  options[1].site                                     = {"r", 9, 1};
-  const auto result                                   = f.search();
+  auto& options = f.route.vertices[1].options;
+  options[0].site = {"r", 8, 2};
+  options[1].buffer = options[0].buffer;
+  options[1].site = {"r", 9, 1};
+  const auto result = f.search();
   ASSERT_TRUE(result.best);
   ASSERT_EQ(result.frontier.size(), 1);
   EXPECT_EQ(result.frontier[0].choices[1], 2);
@@ -368,14 +354,14 @@ TEST(BufferTreeSearch, EqualTimingUsesTheSmallerReservationInsteadOfTheEarlierLa
 
 TEST(BufferTreeSearch, HighFanoutIsolationKeepsTheCriticalSinkDirectAndChecksEveryOtherLoad) {
   Fixture f(4);
-  auto    cut    = f.route.vertices[1];
+  auto cut = f.route.vertices[1];
   cut.position.x = 20;
   for (auto& option : cut.options) {
-    option.buffer.input.x  += 10;
+    option.buffer.input.x += 10;
     option.buffer.output.x += 10;
-    option.buffer.body.xl  += 10;
-    option.buffer.body.xh  += 10;
-    option.site.first      += 10;
+    option.buffer.body.xl += 10;
+    option.buffer.body.xh += 10;
+    option.site.first += 10;
   }
   f.c.sinks[0].required_ps = {50, 60};
   for (size_t i = 1; i < 4; ++i) {
@@ -401,7 +387,7 @@ TEST(BufferTreeSearch, HighFanoutIsolationKeepsTheCriticalSinkDirectAndChecksEve
   const auto& e = result.best->timing;
   for (unsigned t = 0; t < 2; ++t) {
     const double delay = 5 + t + .5 * f.c.driver.input_slew_ps[t] + 5 + 2 * t;
-    const double slew  = 2 + t + .25 * f.c.driver.input_slew_ps[t] + 2 * (5 + 2 * t);
+    const double slew = 2 + t + .25 * f.c.driver.input_slew_ps[t] + 2 * (5 + 2 * t);
     EXPECT_NEAR(e.pins.at("s0").arrival_ps[t], f.c.driver.input_arrival_ps[t] + delay, 1e-8);
     const double other_delay = 2 + t + .25 * slew + .25 * (3 * (4 + t));
     for (size_t i = 1; i < 4; ++i) {
@@ -411,7 +397,7 @@ TEST(BufferTreeSearch, HighFanoutIsolationKeepsTheCriticalSinkDirectAndChecksEve
   // An isolation buffer must drive all three off-window pin loads, including
   // the fall capacitances. It cannot borrow a zero-load timing boundary.
   f.lib.cells.at("B1").pins.at("Y").max_capacitance_ff = 10;
-  result                                               = f.search();
+  result = f.search();
   ASSERT_TRUE(result.best);
   EXPECT_EQ(result.best->choices[2], 2);
   EXPECT_EQ(result.electrical_rejected, 1);
@@ -420,30 +406,30 @@ TEST(BufferTreeSearch, HighFanoutIsolationKeepsTheCriticalSinkDirectAndChecksEve
 TEST(BufferTreeSearch, BudgetExhaustionRetainsFeasibleEvidenceWithoutAnOptimumClaim) {
   Fixture f;
   f.settings.max_assignments = 1;
-  auto result                = f.search();
+  auto result = f.search();
   EXPECT_EQ(result.status, b::Tree_search_status::budget_exhausted);
   EXPECT_FALSE(result.assignment_space_exhausted);
   EXPECT_EQ(result.assignments, 1);
   ASSERT_TRUE(result.best);
   EXPECT_TRUE(result.best->candidate.buffers.empty());
   f.settings.max_assignments = 0;
-  result                     = f.search();
+  result = f.search();
   EXPECT_EQ(result.assignments, 0);
   EXPECT_FALSE(result.best);
   f.settings.max_assignments = 100;
-  f.settings.max_frontier    = 1;
-  result                     = f.search();
+  f.settings.max_frontier = 1;
+  result = f.search();
   EXPECT_EQ(result.status, b::Tree_search_status::budget_exhausted);
   EXPECT_EQ(result.frontier.size(), 1);
   ASSERT_TRUE(result.best);
-  f.settings.max_frontier      = 100;
+  f.settings.max_frontier = 100;
   f.settings.max_waveform_fits = 2;
-  result                       = f.search();
+  result = f.search();
   EXPECT_EQ(result.status, b::Tree_search_status::budget_exhausted);
   EXPECT_LE(result.waveform_fits, 2);
   ASSERT_TRUE(result.best);
   f.settings.max_topology_vertices = 0;
-  result                           = f.search();
+  result = f.search();
   EXPECT_EQ(result.assignments, 0);
   EXPECT_FALSE(result.best);
 }
@@ -464,14 +450,14 @@ TEST(BufferTreeSearch, UnsupportedModelsRemainDistinctFromProvenFiniteSpaceInfea
   EXPECT_EQ(result.status, b::Tree_search_status::incomplete_models);
   Fixture blocked;
   blocked.route.segments[0].routing_allowed = false;
-  result                                    = blocked.search();
+  result = blocked.search();
   EXPECT_EQ(result.status, b::Tree_search_status::complete);
   EXPECT_TRUE(result.assignment_space_exhausted);
   EXPECT_EQ(result.resource_rejected, 3);
   EXPECT_FALSE(result.best);
   Fixture zero;
   zero.c.capacity["gap"] = 0;
-  result                 = zero.search();
+  result = zero.search();
   EXPECT_EQ(result.resource_rejected, 2);
   ASSERT_TRUE(result.best);
   EXPECT_TRUE(result.best->candidate.buffers.empty());
@@ -479,16 +465,16 @@ TEST(BufferTreeSearch, UnsupportedModelsRemainDistinctFromProvenFiniteSpaceInfea
 
 TEST(BufferTreeSearch, ExpansionPreservesWireCapAndAddsDirectionalPhysicalPinAttachments) {
   Fixture f;
-  f.route.attachment_rc              = {2, 3, 5, 7};
+  f.route.attachment_rc = {2, 3, 5, 7};
   f.route.segments[0].resistance_ohm = 11;
   f.route.segments[0].capacitance_ff = 13;
   f.route.segments[1].resistance_ohm = 17;
   f.route.segments[1].capacitance_ff = 19;
-  auto& buffer                       = f.route.vertices[1].options[0].buffer;
-  buffer.body                        = {8, 0, 12, 2};
-  buffer.input                       = {9, 1};
-  buffer.output                      = {11, 1.5};
-  auto candidate                     = b::expand_tree(f.c, f.route, {0, 1, 0});
+  auto& buffer = f.route.vertices[1].options[0].buffer;
+  buffer.body = {8, 0, 12, 2};
+  buffer.input = {9, 1};
+  buffer.output = {11, 1.5};
+  auto candidate = b::expand_tree(f.c, f.route, {0, 1, 0});
   ASSERT_EQ(candidate.buffers.size(), 1);
   ASSERT_EQ(candidate.trees.size(), 2);
   double cap = 0, length = 0, resistance = 0;
@@ -514,7 +500,7 @@ TEST(BufferTreeSearch, ExpansionPreservesWireCapAndAddsDirectionalPhysicalPinAtt
   EXPECT_FALSE(candidate.trees[1].terminals[0].buffer);
   EXPECT_EQ(candidate.trees[1].rc.nodes[candidate.trees[1].terminals[0].node].pin, f.c.sinks[0].name);
   const auto unbuffered = b::expand_tree(f.c, f.route, {0, 0, 0});
-  cap                   = 0;
+  cap = 0;
   for (const auto& node : unbuffered.trees[0].rc.nodes) {
     cap += node.capacitance_ff;
   }
@@ -523,29 +509,29 @@ TEST(BufferTreeSearch, ExpansionPreservesWireCapAndAddsDirectionalPhysicalPinAtt
 
 TEST(BufferTreeSearch, CascadedSearchUsesActualIncomingSlewAtEveryStage) {
   Fixture f;
-  auto    extra  = f.route.vertices[1];
+  auto extra = f.route.vertices[1];
   extra.position = {20, .5};
   for (auto& option : extra.options) {
-    option.buffer.name     += "extra";
-    option.buffer.input.x  += 10;
+    option.buffer.name += "extra";
+    option.buffer.input.x += 10;
     option.buffer.output.x += 10;
-    option.buffer.body.xl  += 10;
-    option.buffer.body.xh  += 10;
-    option.site.first      += 10;
+    option.buffer.body.xl += 10;
+    option.buffer.body.xh += 10;
+    option.site.first += 10;
   }
   f.route.vertices.push_back(extra);
   f.route.segments[1] = {1, 3, 0, 0, 10, true};
   f.route.segments.push_back({3, 2, 0, 0, 60, true});
-  const auto candidate  = b::expand_tree(f.c, f.route, {0, 1, 0, 2});
+  const auto candidate = b::expand_tree(f.c, f.route, {0, 1, 0, 2});
   const auto evaluation = b::evaluate(f.lib, f.c, candidate);
   ASSERT_EQ(evaluation.status, b::Status::evaluated);
   ASSERT_TRUE(evaluation.feasible());
   for (unsigned t = 0; t < 2; ++t) {
-    const double driver_slew  = 2 + t + .25 * f.c.driver.input_slew_ps[t] + 2 * (1 + t);
-    const double first_slew   = 1 + t + .125 * driver_slew + .5 * (2 + t);
+    const double driver_slew = 2 + t + .25 * f.c.driver.input_slew_ps[t] + 2 * (1 + t);
+    const double first_slew = 1 + t + .125 * driver_slew + .5 * (2 + t);
     const double second_delay = 1 + t + .125 * first_slew + .125 * (4 + t);
-    const auto&  input        = evaluation.pins.at(extra.options[1].buffer.name + ":A");
-    const auto&  output       = evaluation.pins.at(extra.options[1].buffer.name + ":Y");
+    const auto& input = evaluation.pins.at(extra.options[1].buffer.name + ":A");
+    const auto& output = evaluation.pins.at(extra.options[1].buffer.name + ":Y");
     EXPECT_NEAR(input.slew_ps[t], first_slew, 1e-8);
     EXPECT_NEAR(output.arrival_ps[t] - input.arrival_ps[t], second_delay, 1e-8);
   }
@@ -555,19 +541,19 @@ TEST(BufferTreeSearch, CascadedSearchUsesActualIncomingSlewAtEveryStage) {
 }
 
 TEST(BufferTreeSearch, InvalidTopologyGeometrySitesAndSettingsCannotMutateReservations) {
-  Fixture    f;
-  const auto before       = f.sites.reservations();
-  auto       route        = f.route;
+  Fixture f;
+  const auto before = f.sites.reservations();
+  auto route = f.route;
   route.segments[1].child = 1;
   EXPECT_THROW(b::search_tree(f.lib, f.c, route, f.sites, "net", f.settings), std::invalid_argument);
   route = f.route;
   route.vertices[2].sinks.clear();
   EXPECT_THROW(b::expand_tree(f.c, route, {0, 0, 0}), std::invalid_argument);
-  route                        = f.route;
+  route = f.route;
   route.vertices[0].position.x = 1;
   EXPECT_THROW(b::expand_tree(f.c, route, {0, 0, 0}), std::invalid_argument);
   EXPECT_THROW(b::expand_tree(f.c, f.route, {0, 3, 0}), std::invalid_argument);
-  route                                       = f.route;
+  route = f.route;
   route.vertices[1].options[0].buffer.body.xl = 7;
   EXPECT_THROW(b::search_tree(f.lib, f.c, route, f.sites, "net", f.settings), std::invalid_argument);
   f.settings.dbu_per_um = 0;

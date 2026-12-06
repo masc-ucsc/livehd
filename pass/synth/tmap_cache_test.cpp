@@ -6,9 +6,8 @@
 #include <fstream>
 #include <vector>
 
-#include "hash_util.hpp"
-
 #include "gtest/gtest.h"
+#include "hash_util.hpp"
 
 namespace livehd::synth {
 namespace {
@@ -16,7 +15,7 @@ namespace fs = std::filesystem;
 class TmapCache : public ::testing::Test {
 protected:
   fs::path directory;
-  void     SetUp() override {
+  void SetUp() override {
     auto path = (fs::temp_directory_path() / "tmap-cache-XXXXXX").string();
     ASSERT_NE(mkdtemp(path.data()), nullptr);
     directory = path;
@@ -28,8 +27,8 @@ TEST_F(TmapCache, DisabledAndCancelledCachesDoNotCreateStorage) {
   Tmap_cache disabled("", 1, 1024);
   EXPECT_EQ(disabled.regions(), nullptr);
   EXPECT_FALSE(disabled.save());
-  unsigned   calls = 0;
-  const auto path  = directory / "cancelled";
+  unsigned calls = 0;
+  const auto path = directory / "cancelled";
   Tmap_cache refused(path.string(), 1, 1024, [&](std::string_view) {
     ++calls;
     return false;
@@ -62,7 +61,7 @@ TEST_F(TmapCache, MalformedPointerIsAColdMissWithoutChangingPublishedData) {
 // below is rejected by exactly one admission check, not by a bad checksum.
 std::string integrity_of(const fs::path& generation) {
   std::vector<fs::path> files;
-  uint64_t              total = 0;
+  uint64_t total = 0;
   for (const auto name : {"mapped", "mapped_pre"}) {
     for (const auto& entry : fs::recursive_directory_iterator(generation / name)) {
       if (entry.is_regular_file()) {
@@ -75,7 +74,7 @@ std::string integrity_of(const fs::path& generation) {
   uint64_t hash = hash_util::fnv1a64("tmap-cache-v1");
   for (const auto& relative : files) {
     hash = hash_util::fnv1a64(relative.generic_string(), hash);
-    std::ifstream     in(generation / relative, std::ios::binary);
+    std::ifstream in(generation / relative, std::ios::binary);
     const std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     hash = hash_util::fnv1a64_u64(body.size(), hash);
     hash = hash_util::fnv1a64(body, hash);

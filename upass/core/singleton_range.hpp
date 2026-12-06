@@ -21,7 +21,7 @@ inline void set_singleton_range(Lnast& ln, std::string_view name, int64_t value)
 
 inline std::optional<int64_t> singleton_range(const Lnast& ln, std::string_view name) {
   const auto& ranges = ln.bw_meta().ranges;
-  const auto  it     = ranges.find(singleton_range_key(name));
+  const auto it = ranges.find(singleton_range_key(name));
   return it == ranges.end() ? std::nullopt : std::optional<int64_t>{it->second.min};
 }
 

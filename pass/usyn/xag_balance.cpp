@@ -7,8 +7,8 @@
 #include <unordered_map>
 
 namespace livehd::usyn {
-Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes,
-                           uint32_t group_limit, uint32_t duplication_limit) {
+Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t group_limit,
+                           uint32_t duplication_limit) {
   Balance_result result;
   if (!max_nodes || group_limit < 2 || duplication_limit > 1024 || source.size() > max_nodes || outputs.size() > max_nodes) {
     return result;
@@ -18,19 +18,19 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
     return result;
   }
   std::vector<uint64_t> refs(source.size());
-  std::vector<bool>     live(source.size());
-  std::vector<bool>     protected_root(source.size());
+  std::vector<bool> live(source.size());
+  std::vector<bool> protected_root(source.size());
   for (auto output : outputs) {
     if (output.id >= source.size()) {
       return result;
     }
-    live[output.id]           = true;
+    live[output.id] = true;
     protected_root[output.id] = true;
     ++refs[output.id];
   }
   for (size_t end = source.size(); end > 0; --end) {
-    const auto  id = static_cast<Id>(end - 1);
-    const auto& n  = source.node(id);
+    const auto id = static_cast<Id>(end - 1);
+    const auto& n = source.node(id);
     if (!live[id] || n.kind == Xag::Kind::source || n.kind == Xag::Kind::constant) {
       continue;
     }
@@ -45,15 +45,15 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
   // one traversal instead of one group per chain node.
   struct Group {
     std::vector<Xsignal> leaves;  // source-graph signals, translated in phase 2
-    bool                 phase = false;
+    bool phase = false;
   };
-  std::vector<bool>  needed(source.size());
+  std::vector<bool> needed(source.size());
   std::vector<Group> groups(source.size());
   for (auto output : outputs) {
     needed[output.id] = true;
   }
   for (size_t end = source.size(); end > 1; --end) {
-    const auto  id   = static_cast<Id>(end - 1);
+    const auto id = static_cast<Id>(end - 1);
     const auto& node = source.node(id);
     if (!needed[id] || node.kind == Xag::Kind::source || node.kind == Xag::Kind::constant) {
       continue;
@@ -62,7 +62,7 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
       result.status = Status::search_exhausted;
       return result;
     }
-    auto&                                     group = groups[id];
+    auto& group = groups[id];
     std::vector<std::pair<Xsignal, uint32_t>> pending{
         {node.inputs[0], 1},
         {node.inputs[1], 1}
@@ -75,14 +75,13 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
       auto [signal, distance] = pending.back();
       pending.pop_back();
       if (node.kind == Xag::Kind::xor_gate) {
-        group.phase     ^= signal.inverted;
-        signal.inverted  = false;
+        group.phase ^= signal.inverted;
+        signal.inverted = false;
       }
-      const auto& child       = source.node(signal.id);
-      uint32_t    duplication = 0;
-      if ((protected_root[id] || refs[id] > 1) && refs[signal.id] > 1 && !protected_root[signal.id]
-          && child.level + distance == node.level && child.kind == node.kind && !signal.inverted
-          && result.duplications < duplication_limit) {
+      const auto& child = source.node(signal.id);
+      uint32_t duplication = 0;
+      if ((protected_root[id] || refs[id] > 1) && refs[signal.id] > 1 && !protected_root[signal.id] && child.level + distance == node.level
+          && child.kind == node.kind && !signal.inverted && result.duplications < duplication_limit) {
         std::vector<Id> cone{signal.id};
         while (!cone.empty() && duplication <= 4) {
           if (!work.spend()) {
@@ -93,8 +92,7 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
           cone.pop_back();
           ++duplication;
           for (auto input : source.node(gate).inputs) {
-            if ((!input.inverted || node.kind == Xag::Kind::xor_gate) && source.node(input.id).kind == node.kind
-                && refs[input.id] == 1) {
+            if ((!input.inverted || node.kind == Xag::Kind::xor_gate) && source.node(input.id).kind == node.kind && refs[input.id] == 1) {
               cone.push_back(input.id);
             }
           }
@@ -104,8 +102,7 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
         }
       }
       const bool duplicate = duplication != 0;
-      if (child.kind == node.kind && !signal.inverted && (refs[signal.id] == 1 || duplicate)
-          && group.leaves.size() + pending.size() + 2 <= group_limit) {
+      if (child.kind == node.kind && !signal.inverted && (refs[signal.id] == 1 || duplicate) && group.leaves.size() + pending.size() + 2 <= group_limit) {
         result.duplications += duplication;
         pending.push_back({child.inputs[0], distance + 1});
         pending.push_back({child.inputs[1], distance + 1});
@@ -117,9 +114,9 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
   }
   // Phase 2, in source order: rebuild every needed root from its translated
   // leaves (lower ids, so already built) by arrival-time pairing.
-  Xag                  candidate;
+  Xag candidate;
   std::vector<Xsignal> map(source.size());
-  const auto           translated = [&](Xsignal signal) { return signal.inverted ? ~map[signal.id] : map[signal.id]; };
+  const auto translated = [&](Xsignal signal) { return signal.inverted ? ~map[signal.id] : map[signal.id]; };
   for (Id id = 1; id < source.size(); ++id) {
     if (!work.spend()) {
       result.status = Status::search_exhausted;
@@ -147,7 +144,7 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
     std::vector<Xsignal>{}.swap(group.leaves);
     std::sort(leaves.begin(), leaves.end());
     std::vector<Xsignal> terms;
-    bool                 contradiction = false;
+    bool contradiction = false;
     for (size_t i = 0; i < leaves.size();) {
       auto j = i + 1;
       while (j < leaves.size() && leaves[j] == leaves[i]) {
@@ -184,7 +181,7 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
         heap.push(node.kind == Xag::Kind::and_gate ? candidate.land(a, b) : candidate.lxor(a, b));
       }
       auto root = heap.empty() ? candidate.constant(node.kind == Xag::Kind::and_gate) : heap.top();
-      map[id]   = phase ? ~root : root;
+      map[id] = phase ? ~root : root;
     }
     if (leaves.size() > 2) {
       ++result.groups;
@@ -193,7 +190,7 @@ Balance_result balance_xag(const Xag& source, std::span<const Xsignal> outputs, 
   for (auto output : outputs) {
     result.outputs.push_back(translated(output));
   }
-  result.graph  = std::move(candidate);
+  result.graph = std::move(candidate);
   result.status = Status::feasible;
   return result;
 }
@@ -207,8 +204,7 @@ std::optional<Mux_match> match_mux(const Xag& graph, Id id) {
     // x = ~A & ~B with A = s & t, B = ~s & f (one variable in opposite phases):
     // ~x = A | B = s ? t : f, so x is the complemented mux.
     const auto a = x.inputs[0], b = x.inputs[1];
-    if (!a.inverted || !b.inverted || graph.node(a.id).kind != Xag::Kind::and_gate
-        || graph.node(b.id).kind != Xag::Kind::and_gate) {
+    if (!a.inverted || !b.inverted || graph.node(a.id).kind != Xag::Kind::and_gate || graph.node(b.id).kind != Xag::Kind::and_gate) {
       return std::nullopt;
     }
     const auto& an = graph.node(a.id);
@@ -229,13 +225,13 @@ std::optional<Mux_match> match_mux(const Xag& graph, Id id) {
   // x = p ^ q, q = s & w, w = u ^ v with u the same node as p. As values:
   // W = P ^ T for T = v ^ (w, u, p edge phases), so x = (s ? T : P) ^ q.inverted.
   for (int qi = 0; qi < 2; ++qi) {
-    const auto  p = x.inputs[1 - qi], q = x.inputs[qi];
+    const auto p = x.inputs[1 - qi], q = x.inputs[qi];
     const auto& qn = graph.node(q.id);
     if (qn.kind != Xag::Kind::and_gate) {
       continue;
     }
     for (int wi = 0; wi < 2; ++wi) {
-      const auto  s = qn.inputs[1 - wi], w = qn.inputs[wi];
+      const auto s = qn.inputs[1 - wi], w = qn.inputs[wi];
       const auto& wn = graph.node(w.id);
       if (wn.kind != Xag::Kind::xor_gate) {
         continue;
@@ -245,7 +241,7 @@ std::optional<Mux_match> match_mux(const Xag& graph, Id id) {
         if (u.id != p.id || s.id == 0) {
           continue;
         }
-        Xsignal t   = v;
+        Xsignal t = v;
         t.inverted ^= w.inverted ^ u.inverted ^ p.inverted;
         return Mux_match{s, t, p, q.inverted};
       }
@@ -254,8 +250,8 @@ std::optional<Mux_match> match_mux(const Xag& graph, Id id) {
   return std::nullopt;
 }
 
-Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes,
-                                      uint32_t min_arms, uint32_t chain_limit) {
+Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes, uint32_t min_arms,
+                                      uint32_t chain_limit) {
   Mux_balance_result result;
   if (!max_nodes || min_arms < 2 || chain_limit < min_arms || source.size() > max_nodes || outputs.size() > max_nodes) {
     return result;
@@ -265,18 +261,18 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
     return result;
   }
   std::vector<uint64_t> refs(source.size());
-  std::vector<bool>     live(source.size()), protected_root(source.size());
+  std::vector<bool> live(source.size()), protected_root(source.size());
   for (auto output : outputs) {
     if (output.id >= source.size()) {
       return result;
     }
-    live[output.id]           = true;
+    live[output.id] = true;
     protected_root[output.id] = true;
     ++refs[output.id];
   }
   for (size_t end = source.size(); end > 0; --end) {
-    const auto  id = static_cast<Id>(end - 1);
-    const auto& n  = source.node(id);
+    const auto id = static_cast<Id>(end - 1);
+    const auto& n = source.node(id);
     if (!live[id] || n.kind == Xag::Kind::source || n.kind == Xag::Kind::constant) {
       continue;
     }
@@ -318,18 +314,18 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
       m->inverted = !m->inverted;
     }
     if (m->inverted) {
-      m->when_true  = ~m->when_true;
+      m->when_true = ~m->when_true;
       m->when_false = ~m->when_false;
-      m->inverted   = false;
+      m->inverted = false;
     }
     return m;
   };
   struct Chain {
     std::vector<std::pair<Xsignal, Xsignal>> arms;  // (condition, value), highest priority first
-    Xsignal                                  fallback;
-    bool                                     inverted = false;
+    Xsignal fallback;
+    bool inverted = false;
   };
-  std::vector<bool>             needed(source.size());
+  std::vector<bool> needed(source.size());
   std::unordered_map<Id, Chain> chains;  // lookup only; never iterated
   for (auto output : outputs) {
     needed[output.id] = true;
@@ -337,7 +333,7 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
   // Phase 1, consumers first: a needed mux root collects its chain; absorbed
   // nested muxes are never needed on their own (their only reader is the chain).
   for (size_t end = source.size(); end > 1; --end) {
-    const auto  id   = static_cast<Id>(end - 1);
+    const auto id = static_cast<Id>(end - 1);
     const auto& node = source.node(id);
     if (!needed[id] || node.kind == Xag::Kind::source || node.kind == Xag::Kind::constant) {
       continue;
@@ -349,7 +345,7 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
     Chain chain;
     if (auto root = match_mux(source, id)) {
       chain.inverted = root->inverted;
-      auto current   = *root;
+      auto current = *root;
       for (;;) {
         if (!work.spend()) {
           result.status = Status::search_exhausted;
@@ -379,8 +375,8 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
       for (const auto& [c, v] : chain.arms) {
         needed[c.id] = needed[v.id] = true;
       }
-      needed[chain.fallback.id]  = true;
-      result.arms               += chain.arms.size();
+      needed[chain.fallback.id] = true;
+      result.arms += chain.arms.size();
       ++result.chains;
       chains.emplace(id, std::move(chain));
     } else {
@@ -391,14 +387,14 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
   }
   // Phase 2, in source order: copy every needed gate, and rebuild each chain
   // root as an order-preserving tree over its (already translated) arms.
-  Xag                  candidate;
+  Xag candidate;
   std::vector<Xsignal> map(source.size());
-  const auto           translated = [&](Xsignal signal) { return signal.inverted ? ~map[signal.id] : map[signal.id]; };
-  const auto           level      = [&](Xsignal signal) { return candidate.node(signal.id).level; };
+  const auto translated = [&](Xsignal signal) { return signal.inverted ? ~map[signal.id] : map[signal.id]; };
+  const auto level = [&](Xsignal signal) { return candidate.node(signal.id).level; };
   // Rebuilt muxes use the AND/OR form: three AND gates and two levels from any
   // operand, where Xag::mux's XOR form is three levels deep on the else arm and
   // pays an XOR. Constant and equal arms still fold through land/lor.
-  const auto           mux2       = [&](Xsignal s, Xsignal t, Xsignal f) {
+  const auto mux2 = [&](Xsignal s, Xsignal t, Xsignal f) {
     if (t == f) {
       return t;
     }
@@ -424,7 +420,7 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
       continue;
     }
     struct Item {
-      Xsignal  condition, value;
+      Xsignal condition, value;
       uint32_t arrival;
     };
     std::vector<Item> items;
@@ -434,7 +430,7 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
     }
     // Greedy alphabetic pairing: merge the adjacent pair that is ready first.
     while (items.size() > 1) {
-      size_t   best = 0;
+      size_t best = 0;
       uint32_t when = UINT32_MAX;
       for (size_t i = 0; i + 1 < items.size(); ++i) {
         if (!work.spend()) {
@@ -453,9 +449,9 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
       }
       const auto& hi = items[best];
       const auto& lo = items[best + 1];
-      const auto  c  = candidate.lor(hi.condition, lo.condition);
-      const auto  v  = mux2(hi.condition, hi.value, lo.value);
-      items[best]    = {c, v, std::max(level(c), level(v))};
+      const auto c = candidate.lor(hi.condition, lo.condition);
+      const auto v = mux2(hi.condition, hi.value, lo.value);
+      items[best] = {c, v, std::max(level(c), level(v))};
       items.erase(items.begin() + static_cast<std::ptrdiff_t>(best) + 1);
     }
     if (!work.spend(3) || candidate.size() + 3 > max_nodes) {
@@ -463,12 +459,12 @@ Mux_balance_result balance_mux_chains(const Xag& source, std::span<const Xsignal
       return result;
     }
     const auto root = mux2(items[0].condition, items[0].value, translated(found->second.fallback));
-    map[id]         = found->second.inverted ? ~root : root;
+    map[id] = found->second.inverted ? ~root : root;
   }
   for (auto output : outputs) {
     result.outputs.push_back(translated(output));
   }
-  result.graph  = std::move(candidate);
+  result.graph = std::move(candidate);
   result.status = Status::feasible;
   return result;
 }

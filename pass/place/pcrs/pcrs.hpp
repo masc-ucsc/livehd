@@ -52,11 +52,11 @@ using Position_of = std::function<std::optional<std::pair<double, double>>(std::
 
 struct Domain_stats {
   std::string name;
-  unsigned    depth   = 0;
-  unsigned    sinks   = 0;
-  unsigned    flops   = 0;
-  unsigned    buffers = 0;
-  bool        kept    = false;  // already at this depth: the tree was not rebuilt
+  unsigned depth = 0;
+  unsigned sinks = 0;
+  unsigned flops = 0;
+  unsigned buffers = 0;
+  bool kept = false;  // already at this depth: the tree was not rebuilt
   // Full instance names of the cells serving this domain, for mapping a timing path back to its
   // domain. Flops are exact; buffers of a network with several domains are listed with its first domain.
   std::vector<std::string> cells;
@@ -68,18 +68,18 @@ struct Domain_stats {
 // the synthesized logic gave it, and no flop level of the tree reaches it.
 struct Opaque_sink {
   std::string name, reason;
-  unsigned    loads = 0;
+  unsigned loads = 0;
 };
 struct Stats {
-  std::vector<Opaque_sink>  opaque;       // see Opaque_sink
-  unsigned                  fanout   = 0;  // the cap the trees were built with
-  unsigned                  networks = 0;  // reset roots rebuilt
-  unsigned                  sinks    = 0;
-  unsigned                  flops    = 0;
-  unsigned                  buffers  = 0;
-  unsigned                  removed  = 0;  // cells of the previous distribution deleted
-  unsigned                  skipped  = 0;  // roots left alone (multi-bit, multi-driver or tied)
-  double                    flop_um2 = 0;  // LEF area of the flop master (0: none placeable)
+  std::vector<Opaque_sink> opaque;  // see Opaque_sink
+  unsigned fanout = 0;              // the cap the trees were built with
+  unsigned networks = 0;            // reset roots rebuilt
+  unsigned sinks = 0;
+  unsigned flops = 0;
+  unsigned buffers = 0;
+  unsigned removed = 0;  // cells of the previous distribution deleted
+  unsigned skipped = 0;  // roots left alone (multi-bit, multi-driver or tied)
+  double flop_um2 = 0;   // LEF area of the flop master (0: none placeable)
   std::vector<Domain_stats> domains;
 };
 
@@ -99,7 +99,7 @@ class Depth_state {
 public:
   unsigned max_depth = 8;  // 0: no flop levels (synth.place.pcrs.reset_pipeline=false), a balanced buffer tree
   [[nodiscard]] std::optional<unsigned> get(std::string_view domain) const;
-  void                                  set(std::string_view domain, unsigned depth);
+  void set(std::string_view domain, unsigned depth);
   // Explicit entry first, else the depth already in the graph, else the default start.
   [[nodiscard]] Depth_policy policy(unsigned fanout) const;
   [[nodiscard]] const std::map<std::string, unsigned, std::less<>>& all() const { return depth_; }
@@ -136,17 +136,16 @@ std::vector<std::string> retarget_shrink(const Stats& stats, const Timing_of& ti
 // GP iterations (final legalization, region refinement) cannot place a new tree, so a tree in the graph keeps
 // its depth there.
 struct Place_call {
-  unsigned                   fanout           = 16;
-  Depth_state*               depth            = nullptr;
-  const physical::Floorplan* seed             = nullptr;
-  bool                       no_gp            = false;
-  double                     wire_ff_per_unit = 0;
+  unsigned fanout = 16;
+  Depth_state* depth = nullptr;
+  const physical::Floorplan* seed = nullptr;
+  bool no_gp = false;
+  double wire_ff_per_unit = 0;
 };
-Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,
-                        const Place_call& call);
+Stats distribute_resets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, const Place_call& call);
 
 // A cell minted by this pass, by its instance name (leaf segment after the hierarchy prefix).
 std::string_view instance_leaf(std::string_view instance);
-bool             is_pcrs_cell(std::string_view instance);
+bool is_pcrs_cell(std::string_view instance);
 
 }  // namespace livehd::pcrs

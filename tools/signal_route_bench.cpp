@@ -18,12 +18,12 @@
 namespace {
 namespace ph = livehd::physical;
 namespace pl = livehd::placement;
-using Clock  = std::chrono::steady_clock;
-double  seconds(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
+using Clock = std::chrono::steady_clock;
+double seconds(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
 int64_t timestamp() { return std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count(); }
 template <class Fn>
 void emit(Fn fn) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartObject();
   fn(w);
@@ -42,9 +42,9 @@ double quantile(std::vector<double> values, double fraction) {
 int main(int argc, char** argv) {
   try {
     std::vector<std::string> lefs;
-    std::string              def, guard = "shared", occupancy_index = "auto";
-    size_t                   samples = 200, seed = 1, access = 10000, patterns = 10000, work = 400000;
-    size_t                   min_sinks = 1, max_sinks = std::numeric_limits<size_t>::max(), bitmap_grid = 0;
+    std::string def, guard = "shared", occupancy_index = "auto";
+    size_t samples = 200, seed = 1, access = 10000, patterns = 10000, work = 400000;
+    size_t min_sinks = 1, max_sinks = std::numeric_limits<size_t>::max(), bitmap_grid = 0;
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
       if (++i == argc) {
@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
       } else if (key == "--occupancy-index") {
         occupancy_index = value;
       } else {
-        size_t     n      = 0;
+        size_t n = 0;
         const auto parsed = std::from_chars(value.data(), value.data() + value.size(), n);
         if (parsed.ec != std::errc{} || parsed.ptr != value.data() + value.size() || (!n && key != "--seed")) {
           throw std::invalid_argument("invalid unsigned argument: " + key);
@@ -92,18 +92,18 @@ int main(int argc, char** argv) {
     if (occupancy_index != "auto" && occupancy_index != "exact") {
       throw std::invalid_argument("--occupancy-index is auto or exact");
     }
-    const auto start        = Clock::now();
-    const auto tech         = ph::read_lef(lefs);
-    const auto frame        = ph::read_def(def);
+    const auto start = Clock::now();
+    const auto tech = ph::read_lef(lefs);
+    const auto frame = ph::read_def(def);
     const auto read_seconds = seconds(start);
     std::cerr << "loaded " << frame.components.size() << " cells, " << frame.nets.size() << " nets\n";
-    const ph::Route_components         components(frame);
+    const ph::Route_components components(frame);
     std::map<std::string, std::string> ports;
     for (const auto& port : frame.terminals) {
       ports.emplace(port.name, port.direction);
     }
     struct Target {
-      size_t      net;
+      size_t net;
       std::string driver;
     };
     std::vector<Target> targets;
@@ -117,12 +117,12 @@ int main(int argc, char** argv) {
         bool drives = false;
         if (pin.instance == "PIN") {
           const auto p = ports.find(pin.pin);
-          drives       = p != ports.end() && p->second == "INPUT";
+          drives = p != ports.end() && p->second == "INPUT";
         } else if (const auto cell = components.find(pin.instance); cell != components.end()) {
           const auto master = tech.macros.find(cell->second->macro);
           if (master != tech.macros.end()) {
             const auto p = master->second.pins.find(pin.pin);
-            drives       = p != master->second.pins.end() && p->second.direction == "OUTPUT";
+            drives = p != master->second.pins.end() && p->second.direction == "OUTPUT";
           }
         }
         if (drives) {
@@ -136,10 +136,10 @@ int main(int argc, char** argv) {
     if (targets.empty()) {
       throw std::runtime_error("no single-driver nets with sinks");
     }
-    auto       phase             = Clock::now();
-    auto       occupancy         = ph::routing_occupancy(tech, frame, frame.dbu);
+    auto phase = Clock::now();
+    auto occupancy = ph::routing_occupancy(tech, frame, frame.dbu);
     const auto occupancy_seconds = seconds(phase);
-    phase                        = Clock::now();
+    phase = Clock::now();
     if (bitmap_grid) {
       std::set<std::string> vertical;
       for (const auto& [name, layer] : tech.layers) {
@@ -153,28 +153,24 @@ int main(int argc, char** argv) {
       occupancy.disable_bitmap();
     }
     const auto bitmap_seconds = seconds(phase);
-    phase                     = Clock::now();
+    phase = Clock::now();
     const ph::Signal_metal_rules rules(tech, frame);
-    const auto                   profile       = pl::signal_route_profile(ph::resolve_tech_profile(tech), tech);
-    const auto                   rules_seconds = seconds(phase);
-    phase                                      = Clock::now();
+    const auto profile = pl::signal_route_profile(ph::resolve_tech_profile(tech), tech);
+    const auto rules_seconds = seconds(phase);
+    phase = Clock::now();
     std::unique_ptr<pl::Pin_escape_guard> escapes;
     if (guard == "shared") {
       const auto deadline = Clock::now() + std::chrono::minutes(5);
-      escapes             = std::make_unique<pl::Pin_escape_guard>(
-          tech,
-          frame,
-          occupancy,
-          access,
+      escapes = std::make_unique<pl::Pin_escape_guard>(
+          tech, frame, occupancy, access,
           [&] {
             if (Clock::now() >= deadline) {
               throw std::runtime_error("shared guard setup exceeded five minutes");
             }
           },
-          profile.access,
-          &rules);
+          profile.access, &rules);
     }
-    const auto        guard_seconds = seconds(phase);
+    const auto guard_seconds = seconds(phase);
     pl::Signal_router router(tech, frame, occupancy, rules, profile, escapes.get());
     emit([&](auto& w) {
       w.Key("type");
@@ -230,37 +226,36 @@ int main(int argc, char** argv) {
       w.Key("route_start_ns");
       w.Int64(timestamp());
     });
-    std::mt19937_64               random(seed);
+    std::mt19937_64 random(seed);
     // Rejection sampling avoids modulo bias and keeps the sequence independent
     // of a standard library's uniform_int_distribution implementation.
-    const uint64_t                threshold = -uint64_t(targets.size()) % targets.size();
-    std::vector<double>           all, successful, failed;
-    size_t                        budget_exhausted = 0;
-    uint64_t                      work_used        = 0;
-    double                        total    = 0;
+    const uint64_t threshold = -uint64_t(targets.size()) % targets.size();
+    std::vector<double> all, successful, failed;
+    size_t budget_exhausted = 0;
+    uint64_t work_used = 0;
+    double total = 0;
     std::map<std::string, size_t> reasons;
     for (size_t i = 0; i < samples; ++i) {
       uint64_t draw;
       do {
         draw = random();
       } while (draw < threshold);
-      const auto& target   = targets[draw % targets.size()];
-      const auto& net      = frame.nets[target.net];
-      const auto  before   = Clock::now();
+      const auto& target = targets[draw % targets.size()];
+      const auto& net = frame.nets[target.net];
+      const auto before = Clock::now();
       const pl::Work_budget budget("signal_route_bench", work);
-      const auto  result   = router.try_route(net,
-                                              {
-                                                  {access, patterns, budget},
-                                                  {},
-                                                  false
+      const auto result = router.try_route(net, {
+                                                    {access, patterns, budget},
+                                                    {},
+                                                    false
       });
-      const auto  elapsed  = seconds(before);
-      total               += elapsed;
+      const auto elapsed = seconds(before);
+      total += elapsed;
       all.push_back(elapsed);
       const bool success = !result.candidates.empty();
       (success ? successful : failed).push_back(elapsed);
       budget_exhausted += result.work_exhausted;
-      work_used        += budget.used();
+      work_used += budget.used();
       if (!success) {
         ++reasons[result.reason];
       }

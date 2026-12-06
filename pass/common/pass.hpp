@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <format>
@@ -60,7 +60,7 @@ public:
 
 class Pass_plugin {
 public:
-  using Setup_fn  = std::function<void()>;
+  using Setup_fn = std::function<void()>;
   using Map_setup = std::map<std::string, Setup_fn>;
 
 protected:

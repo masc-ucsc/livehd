@@ -38,8 +38,8 @@ constexpr std::string_view kPass = "pass.legalize";
 // ---------------------------------------------------------------------------
 
 struct Frozen_entry {
-  bool                              owned = false;  // `owner` is meaningful (shared_ptr overload)
-  std::weak_ptr<hhds::Graph>        owner;
+  bool owned = false;  // `owner` is meaningful (shared_ptr overload)
+  std::weak_ptr<hhds::Graph> owner;
   livehd::semdiff::Canonical_digest digest;
 };
 
@@ -48,9 +48,7 @@ absl::flat_hash_map<const hhds::Graph*, Frozen_entry>& frozen_ledger() {
   return ledger;
 }
 
-livehd::semdiff::Canonical_digest structure_of(hhds::Graph* g) {
-  return livehd::semdiff::canonical_digest(g, {}, livehd::semdiff::Sub_fold::interface);
-}
+livehd::semdiff::Canonical_digest structure_of(hhds::Graph* g) { return livehd::semdiff::canonical_digest(g, {}, livehd::semdiff::Sub_fold::interface); }
 
 // A graph whose library entry was deleted keeps its object alive for whoever
 // still holds it, but its IO is gone and its body asserts on access.
@@ -108,8 +106,7 @@ void copy_body(hhds::Graph* src, hhds::Graph* dst, hhds::GraphLibrary* rebind, c
   auto* dst_lib = dst->get_io() ? dst->get_io()->get_library() : nullptr;
 
   const auto accepted = [&](const hhds::Node_class& n) {
-    return !n.is_invalid() && !gu::is_builtin_node(n) && gu::type_op_of(n) != Ntype_op::Invalid
-           && (keep == nullptr || keep->contains(n));
+    return !n.is_invalid() && !gu::is_builtin_node(n) && gu::type_op_of(n) != Ntype_op::Invalid && (keep == nullptr || keep->contains(n));
   };
 
   // ---- pass 1: create every node, in FORWARD order.
@@ -124,8 +121,8 @@ void copy_body(hhds::Graph* src, hhds::Graph* dst, hhds::GraphLibrary* rebind, c
     if (!accepted(n)) {
       continue;
     }
-    const auto op  = gu::type_op_of(n);
-    auto       neo = gu::create_typed_node(*dst, op);
+    const auto op = gu::type_op_of(n);
+    auto neo = gu::create_typed_node(*dst, op);
     if (op == Ntype_op::Sub) {
       if (auto src_sub_io = n.get_subnode_io()) {
         auto bind = rebind != nullptr ? rebind->find_io(src_sub_io->get_name()) : nullptr;
@@ -182,7 +179,7 @@ void copy_body(hhds::Graph* src, hhds::Graph* dst, hhds::GraphLibrary* rebind, c
   absl::flat_hash_set<hhds::Pin_class> stamped;
   const auto wire_edge = [&](const hhds::Pin_class& sink, const hhds::Pin_class& driver) {
     auto neo_sink = map_pin(sink, /*want_driver=*/false);
-    auto neo_drv  = map_pin(driver, /*want_driver=*/true);
+    auto neo_drv = map_pin(driver, /*want_driver=*/true);
     if (neo_sink.is_invalid() || neo_drv.is_invalid()) {
       return;
     }
@@ -249,7 +246,7 @@ bool verify_frozen(hhds::Graph* g, std::string_view who) {
     return true;
   }
   auto& ledger = frozen_ledger();
-  auto  it     = ledger.find(g);
+  auto it = ledger.find(g);
   if (it == ledger.end()) {
     return true;  // never frozen: nothing claimed, nothing to check
   }
@@ -334,8 +331,7 @@ int verify_single_driver_sinks(hhds::Graph* g, std::string_view who) {
       if (drivers.size() <= 1) {
         continue;
       }
-      if (loop_sub && drivers.size() == 2
-          && std::any_of(drivers.begin(), drivers.end(), [&](const auto& d) { return d.get_master_node() == node; })) {
+      if (loop_sub && drivers.size() == 2 && std::any_of(drivers.begin(), drivers.end(), [&](const auto& d) { return d.get_master_node() == node; })) {
         continue;  // seed + previous-ordinal self edge
       }
       ++bad;
@@ -348,14 +344,8 @@ int verify_single_driver_sinks(hhds::Graph* g, std::string_view who) {
       }
       const auto op = gu::type_op_of(node);
       livehd::diag::err(kPass, "sink-multi-driver", "internal")
-          .msg("'{}': sink pin {} ('{}') of {} in '{}' has {} drivers ({})",
-               who,
-               static_cast<uint32_t>(pid),
-               Ntype::get_sink_name(op, pid),
-               gu::debug_name(node),
-               std::string{g->get_name()},
-               drivers.size(),
-               names)
+          .msg("'{}': sink pin {} ('{}') of {} in '{}' has {} drivers ({})", who, static_cast<uint32_t>(pid), Ntype::get_sink_name(op, pid),
+               gu::debug_name(node), std::string{g->get_name()}, drivers.size(), names)
           .hint(
               "a sink pin takes EXACTLY one driver. A commutative cell spends one sink pid PER OPERAND -- append with "
               "graph_util::setup_sink_by_name / append_sink_operand instead of connecting twice to the same pin "
@@ -393,9 +383,7 @@ std::shared_ptr<hhds::Graph> rebuild_def(hhds::Graph* src, const std::shared_ptr
   }
   auto dst = dst_gio->create_graph();
   if (!dst) {
-    livehd::diag::err(kPass, "rebuild-no-body", "internal")
-        .msg("legalize: could not create a body for '{}'", std::string{dst_gio->get_name()})
-        .emit();
+    livehd::diag::err(kPass, "rebuild-no-body", "internal").msg("legalize: could not create a body for '{}'", std::string{dst_gio->get_name()}).emit();
     return nullptr;
   }
   copy_body(src, dst.get(), dst_gio->get_library(), nullptr, nullptr);
@@ -412,16 +400,16 @@ namespace {
 // ports it owns (in/out paired by index).
 struct Half {
   absl::flat_hash_set<hhds::Node_class> nodes;
-  absl::flat_hash_set<hhds::Port_id>    reads_inputs;
-  std::vector<hhds::Port_id>            carry_in;
-  std::vector<hhds::Port_id>            carry_out;
+  absl::flat_hash_set<hhds::Port_id> reads_inputs;
+  std::vector<hhds::Port_id> carry_in;
+  std::vector<hhds::Port_id> carry_out;
 };
 
 // Backward cone of the driver feeding `out_port` on `body`'s output node, down
 // to the body inputs (recorded by port) and constants. Used to test whether the
 // two halves share logic or read each other's carries.
 void cone_of_output(hhds::Graph* body, hhds::Port_id out_port, Half& half) {
-  const auto                   in_node = body->get_input_node();
+  const auto in_node = body->get_input_node();
   std::vector<hhds::Pin_class> work;
   for (auto e_sink : body->get_output_node().inp_sorted_pins()) {
     auto e_drv = e_sink.get_driver_pin();
@@ -460,8 +448,7 @@ void cone_of_output(hhds::Graph* body, hhds::Port_id out_port, Half& half) {
 // declaration set (an unused input is harmless and keeps port ids stable), and
 // only `half`'s carry outputs. A same-named def already in the library is a
 // STALE half from an earlier compile and is replaced.
-std::shared_ptr<hhds::Graph> make_half(hhds::GraphLibrary& lib, hhds::Graph* body, const Half& half, const std::string& name,
-                                       Split_state& state) {
+std::shared_ptr<hhds::Graph> make_half(hhds::GraphLibrary& lib, hhds::Graph* body, const Half& half, const std::string& name, Split_state& state) {
   if (auto stale = lib.find_io(name)) {
     if (auto g = stale->get_graph()) {
       state.removed.push_back(g);
@@ -485,9 +472,7 @@ std::shared_ptr<hhds::Graph> make_half(hhds::GraphLibrary& lib, hhds::Graph* bod
 }
 
 void refuse(hhds::Graph* host, std::string_view code, std::string_view why) {
-  livehd::diag::info(kPass, code, "progress")
-      .msg("legalize: loop in '{}' not split; {}", std::string{host->get_name()}, why)
-      .emit();
+  livehd::diag::info(kPass, code, "progress").msg("legalize: loop in '{}' not split; {}", std::string{host->get_name()}, why).emit();
 }
 
 }  // namespace
@@ -498,8 +483,8 @@ void refuse(hhds::Graph* host, std::string_view code, std::string_view why) {
 // whole, with a progress diagnostic) when the cones share logic, a half reads
 // the other's carry, or the body has a non-carry output. The halves are named
 // `<body><suffix_a>` / `<body><suffix_b>`, stable across runs.
-static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, const hhds::Node_class& sub, Half a, Half b,
-                                 std::string_view suffix_a, std::string_view suffix_b, Split_state* state) {
+static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, const hhds::Node_class& sub, Half a, Half b, std::string_view suffix_a,
+                                   std::string_view suffix_b, Split_state* state) {
   auto body = sub.get_subnode_graph();
   auto desc = sub.subnode_loop();
   if (!body || !body->get_io() || !desc.has_value()) {
@@ -547,7 +532,7 @@ static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, c
   // belt-and-braces check on the split itself.
   const absl::flat_hash_set<hhds::Port_id> a_in(a.carry_in.begin(), a.carry_in.end());
   const absl::flat_hash_set<hhds::Port_id> b_in(b.carry_in.begin(), b.carry_in.end());
-  bool                                     crossed = false;
+  bool crossed = false;
   for (const auto port : a.reads_inputs) {
     crossed = crossed || b_in.contains(port);
   }
@@ -563,7 +548,7 @@ static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, c
   // so a name that reshuffles when an unrelated loop appears would invalidate
   // entries that did not change. One pair per body per run: two loops may
   // share one body def.
-  const auto                   body_gid = body->get_gid();
+  const auto body_gid = body->get_gid();
   std::shared_ptr<hhds::Graph> a_body;
   std::shared_ptr<hhds::Graph> b_body;
   if (auto it = state->halves.find(std::make_pair(body_gid, std::string{suffix_a})); it != state->halves.end()) {
@@ -571,8 +556,8 @@ static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, c
     b_body = it->second.second;
   } else {
     const std::string base = std::string{body->get_name()};
-    a_body               = make_half(lib, body.get(), a, base + std::string{suffix_a}, *state);
-    b_body               = make_half(lib, body.get(), b, base + std::string{suffix_b}, *state);
+    a_body = make_half(lib, body.get(), a, base + std::string{suffix_a}, *state);
+    b_body = make_half(lib, body.get(), b, base + std::string{suffix_b}, *state);
     if (a_body && b_body) {
       state->halves.emplace(std::make_pair(body_gid, std::string{suffix_a}), std::make_pair(a_body, b_body));
     }
@@ -607,8 +592,8 @@ static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, c
   // the instance is treated atomically -- exactly the false ring a split
   // through acyclic.hpp exists to remove. Port ids are unchanged either way.
   const auto uses = [&](const Half& h, hhds::Port_id pid) {
-    return h.reads_inputs.contains(pid) || std::ranges::find(h.carry_in, pid) != h.carry_in.end()
-           || (desc->index_input && *desc->index_input == pid) || (desc->activation_input && *desc->activation_input == pid);
+    return h.reads_inputs.contains(pid) || std::ranges::find(h.carry_in, pid) != h.carry_in.end() || (desc->index_input && *desc->index_input == pid)
+           || (desc->activation_input && *desc->activation_input == pid);
   };
   for (auto e_sink : sub.inp_pins_snapshot()) {
     for (auto e_drv : e_sink.get_driver_pins()) {
@@ -653,12 +638,12 @@ static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, c
     }
   }
   const absl::flat_hash_set<hhds::Port_id> a_out(a.carry_out.begin(), a.carry_out.end());
-  std::vector<Rewire>                      rewires;
+  std::vector<Rewire> rewires;
   rewires.reserve(readers.size());
   for (const auto& e : readers) {
-    const auto pid   = e.driver.get_port_id();
-    auto       owner = a_out.contains(pid) ? a_sub : b_sub;
-    auto       d     = owner.create_driver_pin(pid);
+    const auto pid = e.driver.get_port_id();
+    auto owner = a_out.contains(pid) ? a_sub : b_sub;
+    auto d = owner.create_driver_pin(pid);
     gu::carry_pin_attrs(e.driver, d);
     rewires.push_back(Rewire{.driver = d, .sink = e.sink});
   }
@@ -670,13 +655,13 @@ static bool split_loop_into_halves(hhds::Graph* host, hhds::GraphLibrary& lib, c
   return true;
 }
 
-bool split_loop_by_ring(hhds::Graph* host, hhds::GraphLibrary& lib, const hhds::Node_class& sub,
-                        const absl::flat_hash_set<hhds::Port_id>& ring_inputs, Split_state* state) {
+bool split_loop_by_ring(hhds::Graph* host, hhds::GraphLibrary& lib, const hhds::Node_class& sub, const absl::flat_hash_set<hhds::Port_id>& ring_inputs,
+                        Split_state* state) {
   if (host == nullptr || sub.is_invalid() || !sub.is_loop_subnode()) {
     return false;
   }
   auto body = sub.get_subnode_graph();
-  auto cls  = gu::classify_loop(sub);
+  auto cls = gu::classify_loop(sub);
   if (!body || !cls.valid) {
     return false;
   }
@@ -702,7 +687,7 @@ bool split_loop_by_ring(hhds::Graph* host, hhds::GraphLibrary& lib, const hhds::
       for (size_t j = 0; j < cls.carries.size() && !on_ring[i]; ++j) {
         if (on_ring[j] && (reads[i].contains(cls.carries[j].in_port) || reads[j].contains(cls.carries[i].in_port))) {
           on_ring[i] = true;
-          grew       = true;
+          grew = true;
         }
       }
     }
@@ -796,8 +781,8 @@ std::vector<std::shared_ptr<hhds::Graph>> loop_body_order(const std::vector<std:
     }
   }
   std::vector<std::shared_ptr<hhds::Graph>> order;
-  absl::flat_hash_set<hhds::Gid>            done;
-  const auto                                visit = [&](auto& self, const std::shared_ptr<hhds::Graph>& g) -> void {
+  absl::flat_hash_set<hhds::Gid> done;
+  const auto visit = [&](auto& self, const std::shared_ptr<hhds::Graph>& g) -> void {
     if (!done.insert(g->get_gid()).second) {
       return;
     }
@@ -821,10 +806,10 @@ std::vector<std::shared_ptr<hhds::Graph>> loop_body_order(const std::vector<std:
 
 }  // namespace
 
-Legalize_result legalize_design(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, bool freeze_graphs,
-                                bool defer_inlined_loops, const std::vector<std::shared_ptr<hhds::Graph>>& roots) {
+Legalize_result legalize_design(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, bool freeze_graphs, bool defer_inlined_loops,
+                                const std::vector<std::shared_ptr<hhds::Graph>>& roots) {
   Legalize_result out;
-  Split_state     state;
+  Split_state state;
 
   // 1. ACYCLIC REPAIR (acyclic.hpp): the one place that handles combinational
   //    loops. Every instance on an arc-level combinational cycle (a path
@@ -833,10 +818,10 @@ Legalize_result legalize_design(const std::vector<std::shared_ptr<hhds::Graph>>&
   //    instances atomic (no state moves); packed slices left inside a body are
   //    resolved, and a true loop is an error. Before any split, so a half is
   //    copied from a repaired body.
-  const auto acyclic   = make_acyclic(graphs, state, defer_inlined_loops, roots);
+  const auto acyclic = make_acyclic(graphs, state, defer_inlined_loops, roots);
   out.needs_loop_check = acyclic.needs_loop_check;
   for (const auto& graph : state.removed) {
-    auto*             library = graph->get_io()->get_library();
+    auto* library = graph->get_io()->get_library();
     const std::string name{graph->get_name()};
     library->delete_graph(graph);
     library->delete_graphio(name);
@@ -877,7 +862,7 @@ Legalize_result legalize_design(const std::vector<std::shared_ptr<hhds::Graph>>&
   //    legitimately be a top.
   if (!state.split_bodies.empty()) {
     absl::flat_hash_set<hhds::Gid> still_used;
-    const auto                     count_uses = [&](const std::shared_ptr<hhds::Graph>& g) {
+    const auto count_uses = [&](const std::shared_ptr<hhds::Graph>& g) {
       if (!is_live(g.get())) {
         return;
       }
@@ -946,9 +931,7 @@ int seal_design(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, bool fr
     std::vector<std::string> where;
     cycles = count_comb_cycles(graphs, &where);
     for (const auto& w : where) {
-      livehd::diag::err(kAcyclicPass, "acyclic-invariant", "internal")
-          .msg("a pass after pass.legalize re-created a combinational cycle in {}", w)
-          .emit();
+      livehd::diag::err(kAcyclicPass, "acyclic-invariant", "internal").msg("a pass after pass.legalize re-created a combinational cycle in {}", w).emit();
     }
   }
   if (freeze_graphs) {

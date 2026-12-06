@@ -15,14 +15,14 @@ namespace livehd::liberty {
 class Liberty_expressions {
 public:
   std::optional<std::string> rewrite(std::string_view text);
-  void                       enter(std::string_view group);
-  void                       leave();
+  void enter(std::string_view group);
+  void leave();
 
 private:
   enum class Attribute_type { opaque, floating, integer };
   struct Scope {
-    std::string                                                   group;
-    std::map<std::string, double, std::less<>>                    variables;
+    std::string group;
+    std::map<std::string, double, std::less<>> variables;
     std::map<std::pair<std::string, std::string>, Attribute_type> defined_types;
   };
   std::vector<Scope> scopes_{1};

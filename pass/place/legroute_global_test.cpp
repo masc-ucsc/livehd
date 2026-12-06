@@ -42,15 +42,15 @@ void check_tree(const Grid& g, const Global_tree& tree, const std::vector<int>& 
 }
 TEST(LegrouteGlobal, NegotiationStopsWhenARoundCutsLittleOverflow) {
   // a detour row exists for one of the two nets (3x2 grid, one-track share, search margin 1): negotiation resolves it
-  const auto       g = grid(3, 2);
+  const auto g = grid(3, 2);
   std::vector<int> cap(g.size(), 2);
-  Global_net       net;
-  net.endpoints     = {0, 2};
+  Global_net net;
+  net.endpoints = {0, 2};
   const auto result = global_route(g, cap, cap, .5, {net, net}, 1, 16);
   EXPECT_EQ(result.overflow_tracks, 0u);
   EXPECT_FALSE(result.stalled);
   // a one-track edge cannot hold both nets and has no detour: the negotiation stops after three flat rounds
-  const auto line  = grid(3, 1);
+  const auto line = grid(3, 1);
   std::vector<int> one(line.size(), 1);
   const auto stuck = global_route(line, one, one, 1, {net, net}, 0, 16);
   EXPECT_EQ(stuck.overflow_tracks, 2u);  // one over on each of the two edges
@@ -64,17 +64,17 @@ TEST(LegrouteGlobal, RipWindowLetsARippedNetDetourBeyondTheFirstWindow) {
   // three nets from (0,0) to (2,0); rows 0 and 1 hold one track each, rows 2-3 none (a macro), row 4 one: the third
   // net's only fit is row 4, outside the first window (margin 1). rip_window 0 keeps it over row 0/1 (the stall);
   // rip_window 1 searches the second window (margin 4) for the ripped net and finds the detour (p5g, Sky130 liteeth).
-  const auto       g = grid(3, 5);
+  const auto g = grid(3, 5);
   std::vector<int> cap_h(g.size(), 0), cap_v(g.size(), 0);
   for (int r = 0; r < g.rows; ++r) {
     for (int c = 0; c < g.cols; ++c) {
       const auto t = size_t(r * g.cols + c);
-      cap_h[t]     = r <= 1 || r == 4 ? 1 : 0;
-      cap_v[t]     = c == 1 ? 0 : 10;
+      cap_h[t] = r <= 1 || r == 4 ? 1 : 0;
+      cap_v[t] = c == 1 ? 0 : 10;
     }
   }
   Global_net net;
-  net.endpoints   = {0, 2};
+  net.endpoints = {0, 2};
   const auto none = global_route(g, cap_h, cap_v, 1, {net, net, net}, 1, 16, 0, 1, false, 0);
   EXPECT_GT(none.overflow_tracks, 0u);
   const auto wide = global_route(g, cap_h, cap_v, 1, {net, net, net}, 1, 16, 0, 1, false, 1);
@@ -86,9 +86,9 @@ TEST(LegrouteGlobal, RipWindowLetsARippedNetDetourBeyondTheFirstWindow) {
 }
 
 TEST(LegrouteGlobal, DenseBroadcastDoesNotRebuildTheTreeForEverySink) {
-  const auto       g = grid(64, 32);
+  const auto g = grid(64, 32);
   std::vector<int> cap(g.size(), 8);
-  Global_net       net;
+  Global_net net;
   net.endpoints.resize(g.size());
   std::iota(net.endpoints.begin(), net.endpoints.end(), 0);
   const auto r = global_route(g, cap, cap, .5, {net}, 0, 0);
@@ -107,14 +107,14 @@ TEST(LegrouteGlobal, DenseBroadcastDoesNotRebuildTheTreeForEverySink) {
 }
 
 TEST(LegrouteGlobal, PatternDisabledPreservesMazeOrderingAndAccounting) {
-  auto g   = grid(6, 1);
+  auto g = grid(6, 1);
   g.tile_w = 800;
   g.tile_h = 500;
   std::vector<int> cap(g.size(), 2);
-  Global_net       net;
-  net.endpoints                                   = {0, 5};
-  const auto                             baseline = global_route(g, cap, cap, 1, {net}, 0, 0);
-  const auto                             disabled = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1, false);
+  Global_net net;
+  net.endpoints = {0, 5};
+  const auto baseline = global_route(g, cap, cap, 1, {net}, 0, 0);
+  const auto disabled = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1, false);
   const std::vector<std::pair<int, int>> expected{
       {4, 5},
       {3, 4},
@@ -131,14 +131,14 @@ TEST(LegrouteGlobal, PatternDisabledPreservesMazeOrderingAndAccounting) {
 }
 
 TEST(LegrouteGlobal, PatternUsesZWhenBothLsAreBlockedAndCommitsOnlyAvailableCapacity) {
-  auto g   = grid(5, 5);
+  auto g = grid(5, 5);
   g.tile_w = 300;
   g.tile_h = 100;
   std::vector<int> h(g.size(), 1), v(g.size(), 1);
   h[size_t(g.tile(1, 0))] = h[size_t(g.tile(1, 4))] = 0;
   Global_net net;
   net.endpoints = {g.tile(0, 0), g.tile(4, 4)};
-  const auto z  = global_route(g, h, v, 1, {net}, 0, 0, 0, 1, true);
+  const auto z = global_route(g, h, v, 1, {net}, 0, 0, 0, 1, true);
   ASSERT_EQ(z.pattern_completed, 1u);
   EXPECT_EQ(z.pattern_fallbacks, 0u);
   EXPECT_EQ(z.search_pops, 0u);
@@ -150,7 +150,7 @@ TEST(LegrouteGlobal, PatternUsesZWhenBothLsAreBlockedAndCommitsOnlyAvailableCapa
 
   g = grid(6, 1);
   h.assign(g.size(), 1);
-  net.endpoints   = {0, 5};
+  net.endpoints = {0, 5};
   const auto full = global_route(g, h, h, 1, {net, net}, 0, 0, 0, 1, true);
   EXPECT_EQ(full.pattern_attempts, 2u);
   EXPECT_EQ(full.pattern_completed, 1u);
@@ -161,14 +161,14 @@ TEST(LegrouteGlobal, PatternUsesZWhenBothLsAreBlockedAndCommitsOnlyAvailableCapa
 }
 
 TEST(LegrouteGlobal, PatternFallbackPreservesMazeDetourAndLeavesNoPartialReservations) {
-  const auto       g = grid(9, 9);
+  const auto g = grid(9, 9);
   std::vector<int> h(g.size(), 1), v(g.size(), 1);
   for (int c = 1; c < g.cols; ++c) {
     v[size_t(g.tile(c, 4))] = 0;
   }
   Global_net detour, next;
-  detour.endpoints    = {g.tile(3, 3), g.tile(3, 6)};
-  const auto maze     = global_route(g, h, v, 1, {detour}, 0, 0);
+  detour.endpoints = {g.tile(3, 3), g.tile(3, 6)};
+  const auto maze = global_route(g, h, v, 1, {detour}, 0, 0);
   const auto fallback = global_route(g, h, v, 1, {detour}, 0, 0, 0, 1, true);
   ASSERT_EQ(fallback.pattern_fallbacks, 1u);
   EXPECT_EQ(fallback.pattern_work_limited, 0u);
@@ -178,9 +178,9 @@ TEST(LegrouteGlobal, PatternFallbackPreservesMazeDetourAndLeavesNoPartialReserva
 
   detour.crit = 1;
   detour.endpoints.insert(detour.endpoints.begin() + 1, g.tile(4, 3));
-  next.endpoints     = {g.tile(3, 3), g.tile(4, 3)};
+  next.endpoints = {g.tile(3, 3), g.tile(4, 3)};
   const auto bounded = global_route(g, h, v, 1, {detour, next}, 0, 0, 12, 1, true);
-  const auto before  = global_route(g, h, v, 1, {detour, next}, 0, 0, 12);
+  const auto before = global_route(g, h, v, 1, {detour, next}, 0, 0, 12);
   EXPECT_FALSE(bounded.trees[0].routed);
   EXPECT_TRUE(bounded.trees[0].edges.empty());
   EXPECT_TRUE(bounded.trees[0].search_limited);
@@ -194,14 +194,14 @@ TEST(LegrouteGlobal, PatternFallbackPreservesMazeDetourAndLeavesNoPartialReserva
 
 TEST(LegrouteGlobal, RescueSearchesASearchLimitedNetOnceMoreWithItsOwnBudget) {
   // a wall across row 4 with a gap at column 0: the detour round it needs more pops than a budget of 12
-  const auto       g = grid(9, 9);
+  const auto g = grid(9, 9);
   std::vector<int> h(g.size(), 1), v(g.size(), 1);
   for (int c = 1; c < g.cols; ++c) {
     v[size_t(g.tile(c, 4))] = 0;
   }
   Global_net net, easy;
-  net.endpoints    = {g.tile(3, 3), g.tile(3, 6)};
-  easy.endpoints   = {g.tile(6, 0), g.tile(7, 0)};
+  net.endpoints = {g.tile(3, 3), g.tile(3, 6)};
+  easy.endpoints = {g.tile(6, 0), g.tile(7, 0)};
   const auto plain = global_route(g, h, v, 1, {net, easy}, 0, 0, 12);
   ASSERT_FALSE(plain.trees[0].routed);
   ASSERT_TRUE(plain.trees[0].search_limited);
@@ -220,11 +220,11 @@ TEST(LegrouteGlobal, RescueSearchesASearchLimitedNetOnceMoreWithItsOwnBudget) {
 }
 
 TEST(LegrouteGlobal, PatternWorkLimitDoesNotBecomeAMazeSearchLimit) {
-  const auto       g = grid(24, 1);
+  const auto g = grid(24, 1);
   std::vector<int> cap(g.size(), 4);
-  Global_net       net;
+  Global_net net;
   net.endpoints = {0, 23};
-  const auto r  = global_route(g, cap, cap, 1, {net}, 0, 0, 64, 1, true);
+  const auto r = global_route(g, cap, cap, 1, {net}, 0, 0, 64, 1, true);
   EXPECT_EQ(r.pattern_work_limited, 1u);
   EXPECT_EQ(r.pattern_fallbacks, 1u);
   EXPECT_EQ(r.pattern_work, 64u);
@@ -235,12 +235,12 @@ TEST(LegrouteGlobal, PatternWorkLimitDoesNotBecomeAMazeSearchLimit) {
 }
 
 TEST(LegrouteGlobal, PatternBypassesLargeFanoutRequests) {
-  auto             g = grid(7, 5);
+  auto g = grid(7, 5);
   std::vector<int> cap(g.size(), 4);
-  Global_net       net;
+  Global_net net;
   net.endpoints.resize(33);
   std::iota(net.endpoints.begin(), net.endpoints.end(), 0);
-  const auto before  = global_route(g, cap, cap, 1, {net}, 0, 0);
+  const auto before = global_route(g, cap, cap, 1, {net}, 0, 0);
   const auto enabled = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1, true);
   EXPECT_EQ(enabled.pattern_attempts, 0u);
   EXPECT_EQ(enabled.search_pops, before.search_pops);
@@ -248,9 +248,9 @@ TEST(LegrouteGlobal, PatternBypassesLargeFanoutRequests) {
 }
 
 TEST(LegrouteGlobal, SparseBroadcastFitsPatternInsideMazeBudget) {
-  const auto       g = grid(256, 96);
+  const auto g = grid(256, 96);
   std::vector<int> cap(g.size(), 4);
-  Global_net       net;
+  Global_net net;
   net.endpoints.resize(32);
   std::iota(net.endpoints.begin(), net.endpoints.end(), 0);
   net.endpoints.push_back(g.tile(255, 95));
@@ -266,9 +266,9 @@ TEST(LegrouteGlobal, SparseBroadcastFitsPatternInsideMazeBudget) {
 }
 
 TEST(LegrouteGlobal, CompactBroadcastCanFinishAfterMazeExhaustsItsBudget) {
-  const auto       g = grid(160, 96);
+  const auto g = grid(160, 96);
   std::vector<int> cap(g.size(), 1);
-  Global_net       net;
+  Global_net net;
   for (int x = 0; x < 32; ++x) {
     net.endpoints.push_back(g.tile(x, 20));
   }
@@ -289,14 +289,14 @@ TEST(LegrouteGlobal, CompactBroadcastCanFinishAfterMazeExhaustsItsBudget) {
 }
 
 TEST(LegrouteGlobal, PatternTreesAreAcyclicAndPrunedForArbitraryTerminalTopologies) {
-  auto g   = grid(8, 8);
+  auto g = grid(8, 8);
   g.tile_w = 800;
   g.tile_h = 50;
   std::vector<int> cap(g.size(), 8);
-  std::mt19937     random(57);
-  bool             aspect_changed_tree = false;
+  std::mt19937 random(57);
+  bool aspect_changed_tree = false;
   for (int trial = 0; trial < 40; ++trial) {
-    Global_net    net;
+    Global_net net;
     std::set<int> endpoints;
     while (endpoints.size() < 8) {
       endpoints.insert(int(random() % g.size()));
@@ -327,14 +327,14 @@ TEST(LegrouteGlobal, PatternTreesAreAcyclicAndPrunedForArbitraryTerminalTopologi
 }
 
 TEST(LegrouteGlobal, GrowingTheWindowRetainsPreviouslyConnectedBranches) {
-  const auto       g = grid(9, 9);
+  const auto g = grid(9, 9);
   std::vector<int> h(g.size(), 4), v(g.size(), 4);
   for (int c = 1; c < g.cols; ++c) {
     v[size_t(g.tile(c, 4))] = 0;  // the sole passage through the horizontal wall is at column zero
   }
   Global_net net;
   net.endpoints = {g.tile(3, 3), g.tile(4, 3), g.tile(3, 6)};
-  const auto r  = global_route(g, h, v, 1, {net}, 0, 0);
+  const auto r = global_route(g, h, v, 1, {net}, 0, 0);
   ASSERT_EQ(r.unrouted, 0u);
   EXPECT_EQ(r.search_restarts, 3u);
   check_tree(g, r.trees[0], net.endpoints);
@@ -342,16 +342,16 @@ TEST(LegrouteGlobal, GrowingTheWindowRetainsPreviouslyConnectedBranches) {
 }
 
 TEST(LegrouteGlobal, AnUnreachableSinkDoesNotReserveItsPartialTree) {
-  const auto       g = grid(7, 7);
+  const auto g = grid(7, 7);
   std::vector<int> h(g.size(), 1), v(g.size(), 1);
   for (int c = 0; c < g.cols; ++c) {
     v[size_t(g.tile(c, 3))] = 0;
   }
   Global_net blocked, next;
-  blocked.crit      = 1;
+  blocked.crit = 1;
   blocked.endpoints = {g.tile(2, 2), g.tile(3, 2), g.tile(2, 5)};
-  next.endpoints    = {g.tile(2, 2), g.tile(3, 2)};
-  const auto r      = global_route(g, h, v, 1, {blocked, next}, 2, 0);
+  next.endpoints = {g.tile(2, 2), g.tile(3, 2)};
+  const auto r = global_route(g, h, v, 1, {blocked, next}, 2, 0);
   EXPECT_EQ(r.unrouted, 1u);
   EXPECT_EQ(r.topology_disconnected, 1u);
   EXPECT_TRUE(r.trees[0].topology_disconnected);
@@ -371,7 +371,7 @@ TEST(LegrouteGlobal, AnUnreachableSinkDoesNotReserveItsPartialTree) {
 }
 
 TEST(LegrouteGlobal, TopologyPrecheckDistinguishesZeroCapacityFromSearchBudget) {
-  const auto       g = grid(80, 60);
+  const auto g = grid(80, 60);
   std::vector<int> h(g.size(), 2), v(g.size(), 2);
   for (int c = 0; c < g.cols; ++c) {
     v[size_t(g.tile(c, 30))] = 0;
@@ -391,10 +391,10 @@ TEST(LegrouteGlobal, TopologyPrecheckDistinguishesZeroCapacityFromSearchBudget) 
 }
 
 TEST(LegrouteGlobal, TopologyPrecheckCountsAShareRoundedToZero) {
-  const auto       g = grid(3, 1);
+  const auto g = grid(3, 1);
   std::vector<int> h(g.size(), 1), v(g.size(), 0);
-  Global_net       net;
-  net.endpoints     = {0, 2};
+  Global_net net;
+  net.endpoints = {0, 2};
   const auto closed = global_route(g, h, v, .5, {net}, 0, 0);
   EXPECT_EQ(closed.topology_disconnected, 1u);  // the share rounds one track to zero
   const auto open = global_route(g, h, v, 1, {net}, 0, 0);
@@ -404,13 +404,13 @@ TEST(LegrouteGlobal, TopologyPrecheckCountsAShareRoundedToZero) {
 }
 
 TEST(LegrouteGlobal, NegotiationStillRespectsPerEdgeCapacity) {
-  const auto       g = grid(3, 2);
+  const auto g = grid(3, 2);
   std::vector<int> cap(g.size(), 2);
-  Global_net       net;
+  Global_net net;
   net.endpoints = {0, 2};
   // Both rows must be in the initial window: negotiation can use an overflowing path, so it need not
   // trigger the disconnected-search window expansion exercised separately above.
-  const auto r  = global_route(g, cap, cap, .5, {net, net}, 1, 4);
+  const auto r = global_route(g, cap, cap, .5, {net, net}, 1, 4);
   ASSERT_EQ(r.unrouted, 0u);
   EXPECT_EQ(r.overflow_edges, 0u);
   std::set<std::pair<int, int>> used;
@@ -423,12 +423,12 @@ TEST(LegrouteGlobal, NegotiationStillRespectsPerEdgeCapacity) {
 }
 
 TEST(LegrouteGlobal, DistantTwoPinSearchFollowsTheGoal) {
-  const auto       g = grid(160, 160);
+  const auto g = grid(160, 160);
   std::vector<int> cap(g.size(), 8);
-  Global_net       net;
+  Global_net net;
   net.endpoints = {g.tile(8, 8), g.tile(148, 148)};
   // An empty edge of eight tracks costs 1.25: with the heuristic weighted to that cost the search is exact here.
-  const auto r  = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1.25);
+  const auto r = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1.25);
   ASSERT_EQ(r.unrouted, 0u);
   check_tree(g, r.trees[0], net.endpoints);
   EXPECT_EQ(r.trees[0].edges.size(), 280u);
@@ -437,11 +437,11 @@ TEST(LegrouteGlobal, DistantTwoPinSearchFollowsTheGoal) {
 }
 
 TEST(LegrouteGlobal, RemainingGoalsRekeyAfterEachAttachment) {
-  const auto       g = grid(80, 80);
+  const auto g = grid(80, 80);
   std::vector<int> cap(g.size(), 8);
-  Global_net       net;
+  Global_net net;
   net.endpoints = {g.tile(10, 10), g.tile(60, 10), g.tile(10, 60), g.tile(60, 60)};
-  const auto r  = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1.25);
+  const auto r = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1.25);
   ASSERT_EQ(r.unrouted, 0u);
   check_tree(g, r.trees[0], net.endpoints);
   EXPECT_EQ(r.trees[0].edges.size(), 150u);
@@ -449,13 +449,13 @@ TEST(LegrouteGlobal, RemainingGoalsRekeyAfterEachAttachment) {
   EXPECT_LT(r.search_pops, 1200u);
 }
 TEST(LegrouteGlobal, SearchBudgetLeavesNoPartialReservation) {
-  const auto       g = grid(20, 20);
+  const auto g = grid(20, 20);
   std::vector<int> cap(g.size(), 1);
-  Global_net       far, near;
-  far.crit       = 1;
-  far.endpoints  = {0, 399};
+  Global_net far, near;
+  far.crit = 1;
+  far.endpoints = {0, 399};
   near.endpoints = {0, 1};
-  const auto r   = global_route(g, cap, cap, 1, {far, near}, 0, 0, 4);
+  const auto r = global_route(g, cap, cap, 1, {far, near}, 0, 0, 4);
   EXPECT_EQ(r.search_limited, 1u);
   EXPECT_EQ(r.unrouted, 1u);
   EXPECT_TRUE(r.trees[0].search_limited);
@@ -465,7 +465,7 @@ TEST(LegrouteGlobal, SearchBudgetLeavesNoPartialReservation) {
 }
 
 TEST(LegrouteGlobal, GuidedPathsMatchIndependentWeightedShortestPaths) {
-  const auto   g = grid(12, 10);
+  const auto g = grid(12, 10);
   std::mt19937 random(71);
   for (int sample = 0; sample < 20; ++sample) {
     std::vector<int> cap(g.size());
@@ -494,10 +494,7 @@ TEST(LegrouteGlobal, GuidedPathsMatchIndependentWeightedShortestPaths) {
       if (d != distance[size_t(t)]) {
         continue;
       }
-      for (int q : {g.col(t) ? t - 1 : -1,
-                    g.col(t) + 1 < g.cols ? t + 1 : -1,
-                    g.row(t) ? t - g.cols : -1,
-                    g.row(t) + 1 < g.rows ? t + g.cols : -1}) {
+      for (int q : {g.col(t) ? t - 1 : -1, g.col(t) + 1 < g.cols ? t + 1 : -1, g.row(t) ? t - g.cols : -1, g.row(t) + 1 < g.rows ? t + g.cols : -1}) {
         if (q >= 0 && d + cost(t, q) < distance[size_t(q)]) {
           distance[size_t(q)] = d + cost(t, q);
           queue.emplace(distance[size_t(q)], q);
@@ -534,13 +531,13 @@ TEST(LegrouteGlobal, GuidedPathsMatchIndependentWeightedShortestPaths) {
 }
 
 TEST(LegrouteGlobal, WeightedSearchReducesExpansionsWithoutChangingDefault) {
-  const auto       g = grid(160, 160);
+  const auto g = grid(160, 160);
   std::vector<int> cap(g.size(), 8);
-  Global_net       net;
-  net.endpoints               = {g.tile(8, 8), g.tile(148, 148)};
+  Global_net net;
+  net.endpoints = {g.tile(8, 8), g.tile(148, 148)};
   // Counted interior edges cost 1.25. Unit Manhattan is conservative and can
   // expand much of the grid even though an unobstructed route is available.
-  const auto baseline         = global_route(g, cap, cap, 1, {net}, 0, 0);
+  const auto baseline = global_route(g, cap, cap, 1, {net}, 0, 0);
   const auto explicit_default = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1);
   EXPECT_EQ(baseline.trees[0].edges, explicit_default.trees[0].edges);
   EXPECT_EQ(baseline.search_pops, explicit_default.search_pops);
@@ -556,9 +553,9 @@ TEST(LegrouteGlobal, WeightedSearchReducesExpansionsWithoutChangingDefault) {
 }
 
 TEST(LegrouteGlobal, WeightedSearchLeavesBroadcastsUnguided) {
-  const auto       g = grid(40, 1);
+  const auto g = grid(40, 1);
   std::vector<int> cap(g.size(), 4);
-  Global_net       broadcast;
+  Global_net broadcast;
   broadcast.endpoints.resize(40);
   std::iota(broadcast.endpoints.begin(), broadcast.endpoints.end(), 0);
   const auto baseline = global_route(g, cap, cap, 1, {broadcast}, 0, 0);
@@ -572,11 +569,11 @@ TEST(LegrouteGlobal, WeightedSearchLeavesBroadcastsUnguided) {
 }
 
 TEST(LegrouteGlobal, WeightedSearchRetainsHardCapacityAndBudgetFailures) {
-  const auto       g = grid(20, 1);
+  const auto g = grid(20, 1);
   std::vector<int> cap(g.size(), 1);
-  Global_net       far, near;
-  far.crit       = 1;
-  far.endpoints  = {0, 19};
+  Global_net far, near;
+  far.crit = 1;
+  far.endpoints = {0, 19};
   near.endpoints = {0, 1};
   for (double weight : {1., 2., 4., 8.}) {
     const auto bounded = global_route(g, cap, cap, 1, {far, near}, 0, 0, 4, weight);
@@ -598,7 +595,7 @@ TEST(LegrouteGlobal, WeightedSearchRetainsHardCapacityAndBudgetFailures) {
 }
 
 TEST(LegrouteGlobal, InvalidWeightsAreRejectedBeforeSearching) {
-  const auto       g = grid(1, 1);
+  const auto g = grid(1, 1);
   std::vector<int> cap(1, 1);
   for (double weight : {0., .5, double(INFINITY), double(NAN)}) {
     EXPECT_THROW(global_route(g, cap, cap, 1, {}, 0, 0, 0, weight), std::invalid_argument);
@@ -609,10 +606,10 @@ TEST(LegrouteGlobal, InvalidWeightsAreRejectedBeforeSearching) {
 }
 
 TEST(LegrouteGlobal, PerNetWorkCountsAllAttemptsAndKeepsLastAttemptSeparate) {
-  const auto       g = grid(2, 1);
+  const auto g = grid(2, 1);
   std::vector<int> cap(g.size(), 1);
-  Global_net       net;
-  net.endpoints     = {0, 1};
+  Global_net net;
+  net.endpoints = {0, 1};
   const auto result = global_route(g, cap, cap, 1, {net, net}, 0, 3);
   EXPECT_EQ(result.unrouted, 0u);
   EXPECT_EQ(result.overflow_tracks, 1u);
@@ -666,10 +663,10 @@ TEST(LegrouteGlobal, PolishedAssignmentChargesEveryTreeAndAvoidsBlockedEdges) {
   size_t measured = 0;
   for (size_t t = 0; t < g.size(); ++t) {
     if (g.col(int(t)) + 1 < g.cols) {
-      measured += std::max(0, charged_h[t] - std::min(h[t], h[t+1]));
+      measured += std::max(0, charged_h[t] - std::min(h[t], h[t + 1]));
     }
     if (g.row(int(t)) + 1 < g.rows) {
-      measured += std::max(0, charged_v[t] - std::min(v[t], v[t+g.cols]));
+      measured += std::max(0, charged_v[t] - std::min(v[t], v[t + g.cols]));
     }
   }
   EXPECT_EQ(r.search_pops, pops);
@@ -677,9 +674,9 @@ TEST(LegrouteGlobal, PolishedAssignmentChargesEveryTreeAndAvoidsBlockedEdges) {
 }
 
 TEST(LegrouteGlobal, BoundedNegotiationPreservesTheConnectedTree) {
-  const auto       g = grid(4, 4);
+  const auto g = grid(4, 4);
   std::vector<int> cap(g.size(), 1);
-  Global_net       net;
+  Global_net net;
   net.endpoints = {0, 1};
   // Both routes can join in two pops in the initial one-row window. Trying
   // a detour in a wider window exhausts that budget before reaching the sink.

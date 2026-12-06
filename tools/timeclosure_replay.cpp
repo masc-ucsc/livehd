@@ -25,8 +25,8 @@ rapidjson::Document parse(const std::string& contents) {
 tc::Settings settings(const rapidjson::Value& config) {
   tc::Settings result;
   for (const auto& field : config.GetObject()) {
-    const std::string key     = field.name.GetString();
-    const auto        integer = [&](int& target) {
+    const std::string key = field.name.GetString();
+    const auto integer = [&](int& target) {
       if (!field.value.IsInt()) {
         throw std::invalid_argument(key + " must be an integer");
       }
@@ -89,11 +89,8 @@ tc::Sample sample(const rapidjson::Value& object) {
   if (!object.HasMember("iteration") || !object["iteration"].IsInt()) {
     throw std::invalid_argument("sample requires an integer iteration");
   }
-  result.iteration        = object["iteration"].GetInt();
-  result.values           = {number(object, "period_ns"),
-                             number(object, "window_tns_ns"),
-                             number(object, "hpwl_um"),
-                             number(object, "opaque_route_overflow")};
+  result.iteration = object["iteration"].GetInt();
+  result.values = {number(object, "period_ns"), number(object, "window_tns_ns"), number(object, "hpwl_um"), number(object, "opaque_route_overflow")};
   result.density_overflow = number(object, "density_overflow");
   for (const auto& [key, target] : {
            std::pair{    "topology",     &result.topology},
@@ -165,7 +162,7 @@ void trends(Writer& out, const std::array<tc::Trend, tc::metric_count>& values) 
 }
 void write(std::ostream& output, int at, const std::optional<tc::Sample>& observation, const tc::Decision& decision) {
   rapidjson::OStreamWrapper stream(output);
-  Writer                    out(stream);
+  Writer out(stream);
   if (observation) {
     out.StartObject();
     out.Key("kind");
@@ -245,8 +242,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("cannot create replay output");
     }
     tc::Controller controller(config);
-    std::string    line;
-    int            at = 0, observed_until = -1, last_input = -1, ignored = 0;
+    std::string line;
+    int at = 0, observed_until = -1, last_input = -1, ignored = 0;
     while (std::getline(input, line)) {
       if (line.empty()) {
         continue;
@@ -277,7 +274,7 @@ int main(int argc, char** argv) {
       }
     }
     rapidjson::OStreamWrapper stream(output);
-    Writer                    out(stream);
+    Writer out(stream);
     out.StartObject();
     out.Key("kind");
     out.String("summary");

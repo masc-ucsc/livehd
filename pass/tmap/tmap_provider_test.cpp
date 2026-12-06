@@ -24,11 +24,11 @@ namespace {
 namespace gu = graph_util;
 class NativeTmap : public ::testing::Test {
 protected:
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> top;
-  hhds::Node_class             flop;
-  std::string                  directory;
-  void                         SetUp() override {
+  hhds::Node_class flop;
+  std::string directory;
+  void SetUp() override {
     directory = (std::filesystem::temp_directory_path() / "native-tmap-XXXXXX").string();
     ASSERT_NE(mkdtemp(directory.data()), nullptr);
     diag::sink().clear();
@@ -43,7 +43,7 @@ protected:
       io->set_bits(name, 1);
       io->set_unsign(name, true);
     }
-    top    = io->create_graph();
+    top = io->create_graph();
     auto x = gu::create_typed_node(*top, Ntype_op::Xor);
     top->get_input_pin("a").connect_sink(x.create_sink_pin(0));
     top->get_input_pin("b").connect_sink(x.create_sink_pin(1));
@@ -73,13 +73,13 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
   ASSERT_TRUE(synth::has_tmap_provider("native"));
   EXPECT_FALSE(synth::has_tmap_provider("abc"));  // this test links no ABC
   usyn::Budget work{100000000};
-  auto         logical = usyn::synthesize_cmos_design(top, {}, work);
+  auto logical = usyn::synthesize_cmos_design(top, {}, work);
   ASSERT_TRUE(logical.design) << logical.reason;
   std::vector<std::string> stages;
-  synth::Tmap_options      options;
-  options.library         = "inou/prp/tests/abc/test.lib";
+  synth::Tmap_options options;
+  options.library = "inou/prp/tests/abc/test.lib";
   options.cache_directory = directory + "/mapping";
-  options.admission       = [&](std::string_view stage) {
+  options.admission = [&](std::string_view stage) {
     stages.emplace_back(stage);
     return true;
   };
@@ -136,12 +136,12 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
       }
     }
     std::string why;
-    const auto  cells = shared_match_library(options.library, why);
+    const auto cells = shared_match_library(options.library, why);
     ASSERT_TRUE(cells) << why;
-    auto measured            = options;
+    auto measured = options;
     measured.cache_directory = directory + "/measured";
-    measured.physical        = record;
-    auto again               = synth::technology_map("native", logical.design->top, measured);
+    measured.physical = record;
+    auto again = synth::technology_map("native", logical.design->top, measured);
     ASSERT_TRUE(again.design) << again.reason;
     int wired = 0;
     for (const auto& row : again.design->regions) {
@@ -150,16 +150,16 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
     EXPECT_EQ(wired, cells->timed() ? 1 : 0);  // an untimed library has no loads to add a wire to
     // Another structure of the region has no root in common with the record: nothing is read ...
     record->regions.begin()->second.structure = "0000000000000000";
-    measured.cache_directory                  = directory + "/other";
-    again                                     = synth::technology_map("native", logical.design->top, measured);
+    measured.cache_directory = directory + "/other";
+    again = synth::technology_map("native", logical.design->top, measured);
     ASSERT_TRUE(again.design) << again.reason;
     for (const auto& row : again.design->regions) {
       EXPECT_EQ(row.wired, 0);
     }
     // ... but the mean wire of the region, which then loads every cell.
     record->regions.begin()->second.wire_ff = 5;
-    measured.cache_directory                = directory + "/mean";
-    again                                   = synth::technology_map("native", logical.design->top, measured);
+    measured.cache_directory = directory + "/mean";
+    again = synth::technology_map("native", logical.design->top, measured);
     ASSERT_TRUE(again.design) << again.reason;
     wired = 0;
     for (const auto& row : again.design->regions) {
@@ -169,10 +169,10 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
   }
   mapped = std::move(warm);  // independently evaluate the restored netlist below
   hhds::GraphLibrary flat_library;
-  auto               flat = partition::flatten_hierarchy(mapped.design->top.get(), &flat_library, "flat");
+  auto flat = partition::flatten_hierarchy(mapped.design->top.get(), &flat_library, "flat");
   ASSERT_TRUE(flat);
   hhds::Node_class state;
-  unsigned         registers = 0;
+  unsigned registers = 0;
   for (auto node : flat->body().nodes()) {
     if (gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_io()->get_name() == "DFFx1") {
       state = node;
@@ -208,7 +208,7 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
         return false;
       }
       const auto cell = node.get_subnode_io()->get_name();
-      bool       a    = eval(sink_driver(node, "A"));
+      bool a = eval(sink_driver(node, "A"));
       if (cell == "INVx1") {
         return !a;
       }
@@ -237,8 +237,8 @@ TEST_F(NativeTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
 TEST_F(NativeTmap, DeclarationsBelongToEachMappingSession) {
   Backend_options options;
   options.library = "inou/prp/tests/abc/test.lib";
-  partition::Region_body            body;
-  synth::Region_ctx                 ctx(body, options);
+  partition::Region_body body;
+  synth::Region_ctx ctx(body, options);
   std::optional<hhds::GraphLibrary> output;
   for (int run = 0; run < 2; ++run) {
     output.emplace();  // a fresh library at the same address
@@ -253,16 +253,16 @@ TEST_F(NativeTmap, DeclarationsBelongToEachMappingSession) {
 
 TEST_F(NativeTmap, RefusalsAndBadLibrariesAreResults) {
   usyn::Budget work{100000000};
-  auto         logical = usyn::synthesize_cmos_design(top, {}, work);
+  auto logical = usyn::synthesize_cmos_design(top, {}, work);
   ASSERT_TRUE(logical.design) << logical.reason;
   synth::Tmap_options options;
   options.library = directory + "/missing.lib";
   EXPECT_EQ(synth::technology_map("native", logical.design->top, options).status, synth::Tmap_status::invalid);
-  options.library  = "inou/prp/tests/abc/test.lib";
+  options.library = "inou/prp/tests/abc/test.lib";
   options.delay_ps = std::numeric_limits<double>::max();
   EXPECT_EQ(synth::technology_map("native", logical.design->top, options).status, synth::Tmap_status::invalid);
-  options.delay_ps   = 0;
-  options.admission  = [](std::string_view stage) { return stage != "native-map"; };
+  options.delay_ps = 0;
+  options.admission = [](std::string_view stage) { return stage != "native-map"; };
   const auto refused = synth::technology_map("native", logical.design->top, options);
   EXPECT_FALSE(refused.design);
   {
@@ -270,8 +270,8 @@ TEST_F(NativeTmap, RefusalsAndBadLibrariesAreResults) {
     out << "library(x) {\n  cell(NAND2) { area : 1; pin(A) { direction : input; } pin(B) { direction : input; }\n"
            "    pin(Y) { direction : output; function : \"!(A&B)\"; } }\n}\n";
   }
-  options.admission   = {};
-  options.library     = directory + "/no_inverter.lib";
+  options.admission = {};
+  options.library = directory + "/no_inverter.lib";
   const auto unusable = synth::technology_map("native", logical.design->top, options);
   EXPECT_FALSE(unusable.design);
   bool reported = false;
@@ -287,7 +287,7 @@ TEST_F(NativeTmap, ConeProvidersMapAPlacedCut) {
   ASSERT_TRUE(synth::has_cone_provider("native.color"));
   ASSERT_TRUE(synth::has_cone_provider("native.color.delay"));
   synth::Lnet logic;
-  const auto  a = logic.add_input("a"), b = logic.add_input("b"), c = logic.add_input("c");
+  const auto a = logic.add_input("a"), b = logic.add_input("b"), c = logic.add_input("c");
   logic.add_output(logic.add_lut({logic.add_lut({a, b}, synth::Lnet::kAnd2), c}, synth::Lnet::kXor2), "y");
   synth::Cone_boundary boundary;
   boundary.inputs = {
@@ -312,14 +312,13 @@ TEST_F(NativeTmap, ConeProvidersMapAPlacedCut) {
           return (x >> s.index) & 1U;
         }
         const auto& cell = mapped->netlist.cells[s.index];
-        unsigned    pins = 0;
+        unsigned pins = 0;
         for (size_t p = 0; p < cell.fanins.size(); ++p) {
           pins |= static_cast<unsigned>(eval(cell.fanins[p])) << p;
         }
         return (mapped->cells.type(cell.type).truth >> pins) & 1U;
       };
-      EXPECT_EQ(eval(mapped->netlist.outputs[0]), bool((((x & 1U) && (x & 2U)) ? 1U : 0U) ^ ((x >> 2U) & 1U)))
-          << provider << " " << x;
+      EXPECT_EQ(eval(mapped->netlist.outputs[0]), bool((((x & 1U) && (x & 2U)) ? 1U : 0U) ^ ((x >> 2U) & 1U))) << provider << " " << x;
     }
   }
   boundary.inputs.pop_back();  // a boundary that does not match the cut maps nothing

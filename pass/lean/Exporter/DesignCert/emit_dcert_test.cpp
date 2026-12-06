@@ -43,85 +43,84 @@ CertificateIR full_fixture() {
   CertificateIR c;
 
   Source in;
-  in.id      = 10;
-  in.kind    = SourceKind::Input;
+  in.id = 10;
+  in.kind = SourceKind::Input;
   in.ordinal = 0;
-  in.width   = 8;
+  in.width = 8;
   c.sources.push_back(in);
 
   Source k;
-  k.id        = 11;
-  k.kind      = SourceKind::Const;
-  k.width     = 16;
+  k.id = 11;
+  k.kind = SourceKind::Const;
+  k.width = 16;
   k.const_int = "-00042";  // normalised to -42
   c.sources.push_back(k);
 
   Source en;
-  en.id              = 12;
-  en.kind            = SourceKind::Const;
-  en.width           = 1;
-  en.const_int       = "99";  // overridden by implicit_enable
+  en.id = 12;
+  en.kind = SourceKind::Const;
+  en.width = 1;
+  en.const_int = "99";  // overridden by implicit_enable
   en.implicit_enable = true;
   c.sources.push_back(en);
 
   Source q;
-  q.id      = 13;
-  q.kind    = SourceKind::Flop;
+  q.id = 13;
+  q.kind = SourceKind::Flop;
   q.ordinal = 1;
-  q.width   = 8;
+  q.width = 8;
   c.sources.push_back(q);
 
   Source qa;
-  qa.id               = 14;
-  qa.kind             = SourceKind::Flop;
-  qa.ordinal          = 2;
-  qa.width            = 4;
-  qa.async_reset      = true;
-  qa.reset_input      = 3;
-  qa.reset_value      = "-7";
+  qa.id = 14;
+  qa.kind = SourceKind::Flop;
+  qa.ordinal = 2;
+  qa.width = 4;
+  qa.async_reset = true;
+  qa.reset_input = 3;
+  qa.reset_value = "-7";
   qa.reset_active_low = true;
   c.sources.push_back(qa);
 
   Source mi;
-  mi.id      = 15;
-  mi.kind    = SourceKind::MemImage;
+  mi.id = 15;
+  mi.kind = SourceKind::MemImage;
   mi.ordinal = 5;
-  mi.addr_w  = 3;
-  mi.width   = 16;
+  mi.addr_w = 3;
+  mi.width = 16;
   c.sources.push_back(mi);
 
   Source rom;
-  rom.id     = 16;
-  rom.kind   = SourceKind::RomConst;
+  rom.id = 16;
+  rom.kind = SourceKind::RomConst;
   rom.addr_w = 2;
-  rom.width  = 8;
+  rom.width = 8;
   // Arbitrary precision: the IR carries decimal STRINGS and the format does
   // too, so a 128-bit constant is not a special case.
-  rom.rom_contents = {"0", "255", "-1", "0007", "340282366920938463463374607431768211455",
-                      "-340282366920938463463374607431768211456"};
+  rom.rom_contents = {"0", "255", "-1", "0007", "340282366920938463463374607431768211455", "-340282366920938463463374607431768211456"};
   c.sources.push_back(rom);
 
   CertNode sum;
-  sum.id           = 200;
-  sum.op.kind      = Operation::Sum;
+  sum.id = 200;
+  sum.op.kind = Operation::Sum;
   sum.op.parameter = 3;
-  sum.width        = 8;
-  sum.deps         = {10, 11};
+  sum.width = 8;
+  sum.deps = {10, 11};
   c.nodes.push_back(sum);
 
   CertNode wbe;
-  wbe.id           = 201;
-  wbe.op.kind      = Operation::MemWriteBE;
+  wbe.id = 201;
+  wbe.op.kind = Operation::MemWriteBE;
   wbe.op.parameter = 4;
-  wbe.width        = 16;
-  wbe.deps         = {15, 10, 200};
+  wbe.width = 16;
+  wbe.deps = {15, 10, 200};
   c.nodes.push_back(wbe);
 
   CertNode kn;
-  kn.id        = 202;
-  kn.op.kind   = Operation::Const;
-  kn.op.value  = "-123";
-  kn.width     = 12;
+  kn.id = 202;
+  kn.op.kind = Operation::Const;
+  kn.op.value = "-123";
+  kn.width = 12;
   c.nodes.push_back(kn);
 
   c.outputs.push_back({202, 12});
@@ -129,29 +128,32 @@ CertificateIR full_fixture() {
 
   FlopDriver f0;
   f0.width = 8;
-  f0.din   = 200;
+  f0.din = 200;
   c.flops.push_back(f0);
 
   FlopDriver f1;
-  f1.width            = 4;
-  f1.din              = 11;
-  f1.enable           = 12;
-  f1.reset_pin        = 13;
-  f1.reset_value      = "-00005";  // normalised to -5
+  f1.width = 4;
+  f1.din = 11;
+  f1.enable = 12;
+  f1.reset_pin = 13;
+  f1.reset_value = "-00005";  // normalised to -5
   f1.reset_active_low = true;
-  f1.clock            = 2;
-  f1.async_reset      = true;
+  f1.clock = 2;
+  f1.async_reset = true;
   c.flops.push_back(f1);
 
   MemoryDriver m;
-  m.addr_w   = 3;
-  m.data_w   = 16;
+  m.addr_w = 3;
+  m.data_w = 16;
   m.next_img = 201;
-  m.clock    = 1;
-  m.init     = {"5", "0", "65535"};  // DCERT3 power-on words, 0 past the end
+  m.clock = 1;
+  m.init = {"5", "0", "65535"};  // DCERT3 power-on words, 0 past the end
   // DCERT3 commit table (decision #9): the memory on domains 1 and 2, one entry
   // per proper non-empty subset -- {1} -> node 200, {2} -> node 202.
-  m.commits  = {{uint64_t{1} << 1, 200}, {uint64_t{1} << 2, 202}};
+  m.commits = {
+      {uint64_t{1} << 1, 200},
+      {uint64_t{1} << 2, 202}
+  };
   c.memories.push_back(m);
 
   c.clocks = {{"clock"}, {""}, {"two words\nand a newline"}, {"clk_\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e"}};
@@ -160,34 +162,34 @@ CertificateIR full_fixture() {
   return c;
 }
 
-const char* const kGolden =
-    "DCERT4\n"
-    "7\n"
-    "0 0 8\n"
-    "1 16 -42\n"
-    "1 1 1\n"
-    "2 1 8\n"
-    "3 2 4 3 -7 1\n"
-    "4 5 3 16\n"
-    "5 2 8 6 0 255 -1 7 340282366920938463463374607431768211455 "
-    "-340282366920938463463374607431768211456\n"
-    "3\n"
-    "1 3 8 2 0 1 200\n"
-    "28 4 16 3 5 0 7 201\n"
-    "0 -123 12 0 202\n"
-    "2\n"
-    "9 12\n"
-    "0 8\n"
-    "2\n"
-    "8 7 0 0 0 0 0 0 0 0\n"
-    "4 1 1 2 1 3 -5 1 2 1\n"
-    "1\n"
-    "3 16 8 1 3 5 0 65535 2 2 7 4 9 0 0 8\n"
-    "4\n"
-    "5 clock\n"
-    "0 \n"
-    "23 two words\nand a newline\n"
-    "13 clk_\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n";
+const char* const kGolden
+    = "DCERT4\n"
+      "7\n"
+      "0 0 8\n"
+      "1 16 -42\n"
+      "1 1 1\n"
+      "2 1 8\n"
+      "3 2 4 3 -7 1\n"
+      "4 5 3 16\n"
+      "5 2 8 6 0 255 -1 7 340282366920938463463374607431768211455 "
+      "-340282366920938463463374607431768211456\n"
+      "3\n"
+      "1 3 8 2 0 1 200\n"
+      "28 4 16 3 5 0 7 201\n"
+      "0 -123 12 0 202\n"
+      "2\n"
+      "9 12\n"
+      "0 8\n"
+      "2\n"
+      "8 7 0 0 0 0 0 0 0 0\n"
+      "4 1 1 2 1 3 -5 1 2 1\n"
+      "1\n"
+      "3 16 8 1 3 5 0 65535 2 2 7 4 9 0 0 8\n"
+      "4\n"
+      "5 clock\n"
+      "0 \n"
+      "23 two words\nand a newline\n"
+      "13 clk_\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\n";
 
 // ---------------------------------------------------------------------------
 // An INDEPENDENT reader.  Deliberately written against the format description
@@ -233,17 +235,15 @@ public:
 
 private:
   std::string_view text_;
-  size_t           at_ = 0;
+  size_t at_ = 0;
 };
 
-TEST(DcertParity, GoldenBytes) {
-  EXPECT_EQ(render_dcert(full_fixture()), kGolden);
-}
+TEST(DcertParity, GoldenBytes) { EXPECT_EQ(render_dcert(full_fixture()), kGolden); }
 
 TEST(DcertParity, IndependentReaderAgreesFieldByField) {
-  const CertificateIR c    = full_fixture();
-  const std::string   text = render_dcert(c);
-  Reader              r(text);
+  const CertificateIR c = full_fixture();
+  const std::string text = render_dcert(c);
+  Reader r(text);
   r.expect_magic();
 
   ASSERT_EQ(r.count(), c.sources.size());
@@ -337,7 +337,7 @@ TEST(DcertParity, IndependentReaderAgreesFieldByField) {
       EXPECT_EQ(r.count(), mask);
       EXPECT_EQ(r.count(), c.slot_of.at(img));
     }
-    EXPECT_EQ(r.count(), m.async_img ? 1u : 0u);                    // hasAsync
+    EXPECT_EQ(r.count(), m.async_img ? 1u : 0u);                          // hasAsync
     EXPECT_EQ(r.count(), m.async_img ? c.slot_of.at(*m.async_img) : 0u);  // asyncImg
     // DCERT4: the real depth, last; unset is the whole 2^aw table.
     EXPECT_EQ(r.count(), m.depth != 0 ? m.depth : (uint64_t{1} << m.addr_w));  // depth
@@ -360,17 +360,17 @@ TEST(DcertParity, ClockNameLengthIsBytesNotCharacters) {
 }
 
 TEST(DcertParity, ClockMetadataIsCarriedNotDefaulted) {
-  CertificateIR c    = full_fixture();
+  CertificateIR c = full_fixture();
   const std::string a = render_dcert(c);
-  c.flops[1].clock    = 0;  // the only change
+  c.flops[1].clock = 0;  // the only change
   const std::string b = render_dcert(c);
   EXPECT_NE(a, b) << "a flop's clock ordinal does not reach the certificate";
 
-  CertificateIR d      = full_fixture();
-  d.memories[0].clock  = 0;
+  CertificateIR d = full_fixture();
+  d.memories[0].clock = 0;
   EXPECT_NE(render_dcert(d), a) << "a memory's clock ordinal does not reach the certificate";
 
-  CertificateIR e       = full_fixture();
+  CertificateIR e = full_fixture();
   e.flops[1].async_reset = false;
   EXPECT_NE(render_dcert(e), a) << "asyncReset does not reach the certificate";
 
@@ -378,15 +378,15 @@ TEST(DcertParity, ClockMetadataIsCarriedNotDefaulted) {
   f.clocks.push_back({"second"});
   EXPECT_NE(render_dcert(f), a) << "the clock table does not reach the certificate";
 
-  CertificateIR g     = full_fixture();
+  CertificateIR g = full_fixture();
   g.memories[0].init[2] = "65534";
   EXPECT_NE(render_dcert(g), a) << "a memory's power-on words do not reach the certificate";
 
-  CertificateIR h                = full_fixture();
+  CertificateIR h = full_fixture();
   h.memories[0].commits[1].first = uint64_t{1} << 3;
   EXPECT_NE(render_dcert(h), a) << "a commit-table mask does not reach the certificate";
 
-  CertificateIR k                 = full_fixture();
+  CertificateIR k = full_fixture();
   k.memories[0].commits[0].second = 201;
   EXPECT_NE(render_dcert(k), a) << "a commit-table image does not reach the certificate";
 }
@@ -398,8 +398,7 @@ TEST(DcertParity, DecimalsAreCanonicalisedNotGuessed) {
   EXPECT_EQ(canonical_decimal("-000"), "0");
   EXPECT_EQ(canonical_decimal("007"), "7");
   EXPECT_EQ(canonical_decimal("-007"), "-7");
-  EXPECT_EQ(canonical_decimal("340282366920938463463374607431768211455"),
-            "340282366920938463463374607431768211455");
+  EXPECT_EQ(canonical_decimal("340282366920938463463374607431768211455"), "340282366920938463463374607431768211455");
   EXPECT_THROW(canonical_decimal(""), std::invalid_argument);
   EXPECT_THROW(canonical_decimal("-"), std::invalid_argument);
   EXPECT_THROW(canonical_decimal("+3"), std::invalid_argument);
@@ -426,7 +425,7 @@ TEST(DcertParity, WholeArrayOperatorsCarryTheirEntryCount) {
 // `asyncImg := some <slot>`. Without one it ends `0 0 <depth>` and the literal
 // has no `asyncImg`.
 TEST(DcertParity, AsyncResetImageIsCarried) {
-  CertificateIR c         = full_fixture();
+  CertificateIR c = full_fixture();
   c.memories[0].async_img = 201;  // the MemWriteBE node, slot 8
   EXPECT_NE(render_dcert(c).find("\n3 16 8 1 3 5 0 65535 2 2 7 4 9 1 8 8\n"), std::string::npos);
   EXPECT_NE(render_dcert(full_fixture()).find("\n3 16 8 1 3 5 0 65535 2 2 7 4 9 0 0 8\n"), std::string::npos);
@@ -446,7 +445,7 @@ TEST(DcertParity, AsyncResetImageIsCarried) {
 // when it is not the whole 2^aw table (here 6 of 8 words). Unset (0) is the
 // whole table in both.
 TEST(DcertParity, DepthIsCarried) {
-  CertificateIR c     = full_fixture();
+  CertificateIR c = full_fixture();
   c.memories[0].depth = 6;
   EXPECT_NE(render_dcert(c).find("\n3 16 8 1 3 5 0 65535 2 2 7 4 9 0 0 6\n"), std::string::npos);
   std::ostringstream literal;
@@ -478,7 +477,7 @@ TEST(DcertParity, EmptyCertificateStillStatesEverySection) {
 // DCERT2 and DCERT3 added.
 TEST(DcertParity, AgreesWithTheLeanLiteralEmitterOnClockMetadata) {
   const CertificateIR c = full_fixture();
-  std::ostringstream  literal;
+  std::ostringstream literal;
   emit_design_cert("fixture", c, literal);
   const std::string lit = literal.str();
 
@@ -535,15 +534,15 @@ protected:
   }
 
 private:
-  size_t limit_   = 0;
+  size_t limit_ = 0;
   size_t written_ = 0;
 };
 
 TEST(DcertStreamFailure, HealthyStreamWritesEverything) {
-  const CertificateIR c    = full_fixture();
-  const std::string   want = render_dcert(c);
-  CappedBuf           buf(want.size() + 1024);
-  std::ostream        os(&buf);
+  const CertificateIR c = full_fixture();
+  const std::string want = render_dcert(c);
+  CappedBuf buf(want.size() + 1024);
+  std::ostream os(&buf);
   os.exceptions(std::ios::badbit | std::ios::failbit);
   EXPECT_NO_THROW(render_dcert(c, os));
   EXPECT_EQ(buf.written(), want.size());
@@ -554,7 +553,7 @@ TEST(DcertStreamFailure, MidRecordFailurePropagatesInsteadOfTerminating) {
   // 12 bytes is part way through the first source record -- the exact cap the
   // independent control used to reproduce the abort.
   for (size_t limit : {size_t{0}, size_t{7}, size_t{12}, size_t{40}, size_t{200}}) {
-    CappedBuf    buf(limit);
+    CappedBuf buf(limit);
     std::ostream os(&buf);
     os.exceptions(std::ios::badbit | std::ios::failbit);
     // The requirement is an ORDINARY exception reaching the caller. If the

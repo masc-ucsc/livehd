@@ -18,7 +18,7 @@ hhds::Pin_class constant(hhds::Graph& g, int64_t v) { return gu::create_const(g,
 
 std::shared_ptr<hhds::Graph> make_graph(const char* lib_name) {
   auto& lib = livehd::Hhds_graph_library::instance(lib_name);
-  auto  io  = lib.create_io("top");
+  auto io = lib.create_io("top");
   io->add_input("d", 1);
   io->set_bits("d", 8);
   io->add_input("c", 2);
@@ -30,8 +30,7 @@ std::shared_ptr<hhds::Graph> make_graph(const char* lib_name) {
   return graph;
 }
 
-hhds::Pin_class cell(hhds::Graph& g, Ntype_op op, int bits, std::initializer_list<hhds::Pin_class> inputs,
-                     const char* sink = "as") {
+hhds::Pin_class cell(hhds::Graph& g, Ntype_op op, int bits, std::initializer_list<hhds::Pin_class> inputs, const char* sink = "as") {
   auto node = gu::create_typed_node(g, op);
   for (const auto& in : inputs) {
     gu::setup_sink_by_name(node, sink).connect_driver(in);
@@ -50,7 +49,7 @@ std::vector<bool> expect(const char* msb_first) {  // 'z' = known zero
 }
 
 TEST(BitFacts, ConstantWindowOfAValueIsZeroAboveTheWindow) {
-  auto g   = make_graph("lgdb_bit_facts_window");
+  auto g = make_graph("lgdb_bit_facts_window");
   auto get = gu::create_get_mask(*g, g->get_input_pin("d"), 2, 5);
   auto pin = get.create_driver_pin(0);
   gu::set_ubits(pin, 3);
@@ -59,7 +58,7 @@ TEST(BitFacts, ConstantWindowOfAValueIsZeroAboveTheWindow) {
 }
 
 TEST(BitFacts, ProductAndSumKeepTheLowZerosOfTheirConstantFactors) {
-  auto g    = make_graph("lgdb_bit_facts_lowzeros");
+  auto g = make_graph("lgdb_bit_facts_lowzeros");
   auto mult = cell(*g, Ntype_op::Mult, 13, {g->get_input_pin("d"), constant(*g, 32)});
   EXPECT_EQ(bf::known_zero_bits(mult, 13), expect("????????zzzzz"));
   auto sum = cell(*g, Ntype_op::Sum, 14, {mult, constant(*g, 32)});
@@ -67,13 +66,13 @@ TEST(BitFacts, ProductAndSumKeepTheLowZerosOfTheirConstantFactors) {
 }
 
 TEST(BitFacts, OneBitConditionTimesAConstantIsZeroWhereTheConstantIs) {
-  auto g    = make_graph("lgdb_bit_facts_cond");
+  auto g = make_graph("lgdb_bit_facts_cond");
   auto mult = cell(*g, Ntype_op::Mult, 8, {g->get_input_pin("c"), constant(*g, 0x2a)});
   EXPECT_EQ(bf::known_zero_bits(mult, 8), expect("zz?z?z?z"));
 }
 
 TEST(BitFacts, HotmuxWithoutDefaultIsZeroWhereEveryValueIs) {
-  auto g   = make_graph("lgdb_bit_facts_hotmux");
+  auto g = make_graph("lgdb_bit_facts_hotmux");
   auto hot = gu::create_typed_node(*g, Ntype_op::Hotmux);
   g->get_input_pin("c").connect_sink(hot.create_sink_pin(0));
   constant(*g, 0x0c).connect_sink(hot.create_sink_pin(1));
@@ -115,7 +114,7 @@ TEST(BitFacts, KnownOnesComeThroughOrAndAndConstantWindows) {
 // are 0. The amount is the affine `idx * 4` of a word select.
 TEST(BitFacts, AWordSelectKeepsWhatEveryLaneAgreesOn) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_bit_facts_wordsel");
-  auto  io  = lib.create_io("top");
+  auto io = lib.create_io("top");
   io->add_input("v", 1);
   io->set_bits("v", 16);
   io->add_input("idx", 2);
@@ -124,26 +123,23 @@ TEST(BitFacts, AWordSelectKeepsWhatEveryLaneAgreesOn) {
   auto g = io->create_graph();
   gu::set_ubits(g->get_input_pin("v"), 16);
   gu::set_ubits(g->get_input_pin("idx"), 2);
-  auto packed = cell(*g,
-                     Ntype_op::Or,
-                     16,
-                     {cell(*g, Ntype_op::And, 16, {g->get_input_pin("v"), constant(*g, 0x8888)}), constant(*g, 0x1111)});
+  auto packed = cell(*g, Ntype_op::Or, 16, {cell(*g, Ntype_op::And, 16, {g->get_input_pin("v"), constant(*g, 0x8888)}), constant(*g, 0x1111)});
   auto amount = cell(*g, Ntype_op::Mult, 4, {g->get_input_pin("idx"), constant(*g, 4)});
-  auto shift  = gu::create_typed_node(*g, Ntype_op::SRA);
+  auto shift = gu::create_typed_node(*g, Ntype_op::SRA);
   gu::setup_sink_by_name(shift, "a").connect_driver(packed);
   gu::setup_sink_by_name(shift, "b").connect_driver(amount);
   auto shifted = shift.create_driver_pin(0);
   gu::set_ubits(shifted, 16);
-  auto get  = gu::create_get_mask(*g, shifted, 0, 4);
+  auto get = gu::create_get_mask(*g, shifted, 0, 4);
   auto lane = get.create_driver_pin(0);
   gu::set_ubits(lane, 4);
   EXPECT_EQ(text(bf::known_bits(lane, 4)), "?001");
 }
 
 TEST(BitFacts, KnownPinSpellsOutTheKnownBits) {
-  auto g       = make_graph("lgdb_bit_facts_known_pin");
-  auto d       = g->get_input_pin("d");
-  auto v       = cell(*g, Ntype_op::Or, 8, {cell(*g, Ntype_op::And, 8, {d, constant(*g, 0xF0)}), constant(*g, 0x05)});
+  auto g = make_graph("lgdb_bit_facts_known_pin");
+  auto d = g->get_input_pin("d");
+  auto v = cell(*g, Ntype_op::Or, 8, {cell(*g, Ntype_op::And, 8, {d, constant(*g, 0xF0)}), constant(*g, 0x05)});
   // Reading the rebuilt value tells the same facts through one And and one Or.
   auto rebuilt = bf::known_pin(*g, v, bf::known_bits(v, 8));
   EXPECT_EQ(gu::type_op_of(rebuilt.get_master_node()), Ntype_op::Or);
@@ -157,21 +153,20 @@ TEST(BitFacts, KnownPinSpellsOutTheKnownBits) {
 // color-1 cell), so color 1 exports four constant zeros; and the half of the value that is a known constant is read as
 // one by color 2 through a cell of its own.
 TEST(ColorBoundary, UnreadBitsAreClearedAndKnownBitsAreReadAsConstants) {
-  auto       g       = make_graph("lgdb_color_boundary");
-  auto       d       = g->get_input_pin("d");
+  auto g = make_graph("lgdb_color_boundary");
+  auto d = g->get_input_pin("d");
   const auto colored = [](const hhds::Pin_class& p, int color) {
     gu::set_color(p.get_master_node(), color);
     return p;
   };
   // unread bits
   auto wide = colored(cell(*g, Ntype_op::Xor, 8, {d, constant(*g, 0xFF)}), 1);
-  auto get  = gu::create_get_mask(*g, wide, 0, 4);
+  auto get = gu::create_get_mask(*g, wide, 0, 4);
   gu::set_color(get, 2);
   auto low = get.create_driver_pin(0);
   gu::set_ubits(low, 4);
   // known bits: (d & 0xF0) | 1, read whole by a color-2 Xor
-  auto known
-      = colored(cell(*g, Ntype_op::Or, 8, {colored(cell(*g, Ntype_op::And, 8, {d, constant(*g, 0xF0)}), 1), constant(*g, 1)}), 1);
+  auto known = colored(cell(*g, Ntype_op::Or, 8, {colored(cell(*g, Ntype_op::And, 8, {d, constant(*g, 0xF0)}), 1), constant(*g, 1)}), 1);
   auto reader = colored(cell(*g, Ntype_op::Xor, 8, {known, low}), 2);
   reader.connect_sink(g->get_output_pin("o"));
 

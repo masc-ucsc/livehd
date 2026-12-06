@@ -23,8 +23,8 @@ int main(int argc, char** argv) {
   }
   namespace ph = livehd::physical;
   std::vector<std::string> lefs(argv + 3, argv + argc);
-  const auto               tech = ph::read_lef(lefs);
-  auto                     fp   = ph::read_def(argv[1]);
+  const auto tech = ph::read_lef(lefs);
+  auto fp = ph::read_def(argv[1]);
   if (const char* path = std::getenv("TREE_LEDGER")) {
     // The wire ledger's trees, TREE_LEDGER=gcell.hints: per signal net of the DEF, a TSV row on stdout
     // with its HPWL, the tree the global route followed (from the hints; empty for a maze tree), the Prim-Dijkstra tree
@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
     }
     livehd::placement::initialize_flute_tables();
     std::unordered_map<std::string_view, const ph::Component*> comps;
-    std::unordered_map<std::string_view, const ph::Terminal*>  terms;
+    std::unordered_map<std::string_view, const ph::Terminal*> terms;
     for (const auto& c : fp.components) {
       comps.emplace(std::string_view(c.name), &c);
     }
@@ -47,8 +47,7 @@ int main(int argc, char** argv) {
     const auto length = [](const livehd::placement::Steiner_topology& st) {
       int64_t sum = 0;
       for (const auto& [a, b] : st.edges) {
-        sum += std::llabs(st.locations[a].first - st.locations[b].first)
-               + std::llabs(st.locations[a].second - st.locations[b].second);
+        sum += std::llabs(st.locations[a].first - st.locations[b].first) + std::llabs(st.locations[a].second - st.locations[b].second);
       }
       return sum;
     };
@@ -58,8 +57,8 @@ int main(int argc, char** argv) {
         continue;
       }
       std::vector<livehd::placement::Steiner_location> pins;
-      size_t                                           driver = 0;
-      bool                                             clock  = net.use == "CLOCK";
+      size_t driver = 0;
+      bool clock = net.use == "CLOCK";
       for (const auto& conn : net.connections) {
         if (std::string_view(conn.instance) == "PIN") {
           const auto t = terms.find(std::string_view(conn.pin));
@@ -76,15 +75,15 @@ int main(int argc, char** argv) {
         if (c == comps.end()) {
           continue;
         }
-        double     x = double(c->second->place.x), y = double(c->second->place.y);
+        double x = double(c->second->place.x), y = double(c->second->place.y);
         const auto m = tech.macros.find(c->second->macro.str());
         if (m != tech.macros.end()) {
           const auto p = m->second.pins.find(conn.pin.str());
           if (p != m->second.pins.end() && !p->second.shapes.empty()) {
-            const auto [ox, oy]  = ph::oriented_center(m->second, p->second.shapes.front().rect, c->second->place.orientation);
-            x                   += ox * double(fp.dbu);
-            y                   += oy * double(fp.dbu);
-            clock                = clock || p->second.use == "CLOCK";
+            const auto [ox, oy] = ph::oriented_center(m->second, p->second.shapes.front().rect, c->second->place.orientation);
+            x += ox * double(fp.dbu);
+            y += oy * double(fp.dbu);
+            clock = clock || p->second.use == "CLOCK";
             if (p->second.direction == "OUTPUT") {
               driver = pins.size();
             }
@@ -118,11 +117,11 @@ int main(int argc, char** argv) {
       } catch (const std::exception&) {
       }
       int64_t built = -1, gr = -1;
-      int     kind = -1, no_pattern = 0;
+      int kind = -1, no_pattern = 0;
       if (const auto h = hints.nets.find(std::string(net.name)); h != hints.nets.end()) {
         const auto& hn = h->second;
-        kind           = hn.kind;
-        no_pattern     = hn.no_pattern;
+        kind = hn.kind;
+        no_pattern = hn.no_pattern;
         if (!hn.tree_edges.empty()) {
           built = 0;
           for (size_t e = 0; e + 1 < hn.tree_edges.size(); e += 2) {
@@ -137,17 +136,8 @@ int main(int argc, char** argv) {
           gr += std::abs(hn.edges[e] - hn.edges[e + 1]) == 1 ? hints.tile_w : hints.tile_h;
         }
       }
-      std::printf("%s\t%zu\t%d\t%lld\t%lld\t%lld\t%lld\t%lld\t%d\t%d\n",
-                  net.name.str().c_str(),
-                  pins.size(),
-                  int(clock),
-                  (long long)(xh - xl + yh - yl),
-                  (long long)built,
-                  (long long)pd,
-                  (long long)flute,
-                  (long long)gr,
-                  kind,
-                  no_pattern);
+      std::printf("%s\t%zu\t%d\t%lld\t%lld\t%lld\t%lld\t%lld\t%d\t%d\n", net.name.str().c_str(), pins.size(), int(clock), (long long)(xh - xl + yh - yl),
+                  (long long)built, (long long)pd, (long long)flute, (long long)gr, kind, no_pattern);
     }
     return 0;
   }
@@ -156,18 +146,22 @@ int main(int argc, char** argv) {
     (void)ph::rectangular_placement_frame(fp, tech, &gaps);
     std::printf("routing gaps %zu\n", gaps.size());
     double area = 0;
-    for (const auto& r : gaps) area += (r.xh - r.xl) * (r.yh - r.yl);
+    for (const auto& r : gaps) {
+      area += (r.xh - r.xl) * (r.yh - r.yl);
+    }
     std::printf("gap area %.4g of die %.4g\n", area, (fp.die.xh - fp.die.xl) * (fp.die.yh - fp.die.yl));
     std::sort(gaps.begin(), gaps.end(), [](const auto& a, const auto& b) { return (a.xh - a.xl) > (b.xh - b.xl); });
     for (size_t i = 0; i < gaps.size() && i < 12; ++i) {
-      std::printf("gap %.0f %.0f %.0f %.0f (w %.1f um h %.1f um)\n", gaps[i].xl, gaps[i].yl, gaps[i].xh, gaps[i].yh,
-                  (gaps[i].xh - gaps[i].xl) / fp.dbu, (gaps[i].yh - gaps[i].yl) / fp.dbu);
+      std::printf("gap %.0f %.0f %.0f %.0f (w %.1f um h %.1f um)\n", gaps[i].xl, gaps[i].yl, gaps[i].xh, gaps[i].yh, (gaps[i].xh - gaps[i].xl) / fp.dbu,
+                  (gaps[i].yh - gaps[i].yl) / fp.dbu);
     }
     size_t n = 0;
     for (const auto& c : fp.components) {
       const auto m = tech.macros.find(c.macro.str());
-      if (m != tech.macros.end() && ph::hard_macro(m->second) && n++ < 6)
-        std::printf("macro %s %s status %d at %.0f %.0f\n", c.name.str().c_str(), c.macro.str().c_str(), int(c.place.status), double(c.place.x), double(c.place.y));
+      if (m != tech.macros.end() && ph::hard_macro(m->second) && n++ < 6) {
+        std::printf("macro %s %s status %d at %.0f %.0f\n", c.name.str().c_str(), c.macro.str().c_str(), int(c.place.status), double(c.place.x),
+                    double(c.place.y));
+      }
     }
   }
   livehd::placement::Legroute_options lopt;
@@ -192,40 +186,60 @@ int main(int argc, char** argv) {
   }
   lopt.capacity_share = std::stod(argv[2]);
   lopt.global_pattern = true;
-  if (const char* v = std::getenv("PIN_CHARGE")) lopt.pin_charge = std::atof(v);           // pin-aware capacity (default 1, 0 off)
-  if (const char* v = std::getenv("HARD_PIN_LIMIT")) lopt.hard_pin_limit = std::atof(v);
-  if (const char* v = std::getenv("DENSITY_LIMIT")) lopt.cell_density_limit = std::atof(v);   // per-gcell limits (0 off)
-  if (const char* v = std::getenv("INTERNAL_PIN_LIMIT")) lopt.internal_pin_limit = std::atof(v);
-  if (const char* v = std::getenv("EXTERNAL_PIN_LIMIT")) lopt.external_pin_limit = std::atof(v);   // hard pins per gcell (default 12, -1 auto, 0 off)
+  if (const char* v = std::getenv("PIN_CHARGE")) {
+    lopt.pin_charge = std::atof(v);  // pin-aware capacity (default 1, 0 off)
+  }
+  if (const char* v = std::getenv("HARD_PIN_LIMIT")) {
+    lopt.hard_pin_limit = std::atof(v);
+  }
+  if (const char* v = std::getenv("DENSITY_LIMIT")) {
+    lopt.cell_density_limit = std::atof(v);  // per-gcell limits (0 off)
+  }
+  if (const char* v = std::getenv("INTERNAL_PIN_LIMIT")) {
+    lopt.internal_pin_limit = std::atof(v);
+  }
+  if (const char* v = std::getenv("EXTERNAL_PIN_LIMIT")) {
+    lopt.external_pin_limit = std::atof(v);  // hard pins per gcell (default 12, -1 auto, 0 off)
+  }
   // place.legroute.local_soft (flow default keep_hard_pins): LOCAL_SOFT unset = false, keep_hard_pins, else true
-  lopt.local_soft           = std::getenv("LOCAL_SOFT") != nullptr;
+  lopt.local_soft = std::getenv("LOCAL_SOFT") != nullptr;
   lopt.local_soft_keep_hard = lopt.local_soft && std::string_view(std::getenv("LOCAL_SOFT")) == "keep_hard_pins";
-  if (const char* v = std::getenv("TILE_ROWS")) lopt.tile_rows = unsigned(std::atoi(v));    // gcell size (defaults 2 x 2)
-  if (const char* v = std::getenv("TILE_FLOPS")) lopt.tile_flops = unsigned(std::atoi(v));
-  lopt.clock_charge   = std::getenv("NO_CLOCK") == nullptr;
+  if (const char* v = std::getenv("TILE_ROWS")) {
+    lopt.tile_rows = unsigned(std::atoi(v));  // gcell size (defaults 2 x 2)
+  }
+  if (const char* v = std::getenv("TILE_FLOPS")) {
+    lopt.tile_flops = unsigned(std::atoi(v));
+  }
+  lopt.clock_charge = std::getenv("NO_CLOCK") == nullptr;
   lopt.exclusions_block_routing = std::getenv("EXCL") != nullptr;
-  lopt.route_escape             = argc > 0 && std::getenv("NO_ESCAPE") == nullptr;  // the flow routes on the escape layer too
+  lopt.route_escape = argc > 0 && std::getenv("NO_ESCAPE") == nullptr;  // the flow routes on the escape layer too
   // place.legroute.capacity_model=real (p5g): PG shapes take tracks by length, the routed share from the profile
   // (CAPACITY_SHARE argument ignored then); REAL_SHARE: the real capacity check's share (default: the profile's)
-  lopt.pg_partial_tracks  = std::getenv("MODEL_REAL") != nullptr || std::getenv("PG_PARTIAL") != nullptr;
+  lopt.pg_partial_tracks = std::getenv("MODEL_REAL") != nullptr || std::getenv("PG_PARTIAL") != nullptr;
   lopt.share_from_profile = std::getenv("MODEL_REAL") != nullptr || std::getenv("SHARE_PROFILE") != nullptr;
-  if (const char* v = std::getenv("REAL_SHARE")) lopt.real_share = std::atof(v);
-  if (const char* v = std::getenv("RIP_WINDOW")) lopt.global_rip_window = unsigned(std::atoi(v));  // place.legroute.global_rip_window
+  if (const char* v = std::getenv("REAL_SHARE")) {
+    lopt.real_share = std::atof(v);
+  }
+  if (const char* v = std::getenv("RIP_WINDOW")) {
+    lopt.global_rip_window = unsigned(std::atoi(v));  // place.legroute.global_rip_window
+  }
   if (const char* v = std::getenv("HALO_DBU")) {  // the flow's macro halo in DBU, "x,y" (the gate plans with it)
     lopt.macro_halo_x_dbu = std::atoll(v);
-    const char* comma     = std::strchr(v, ',');
+    const char* comma = std::strchr(v, ',');
     lopt.macro_halo_y_dbu = comma ? std::atoll(comma + 1) : lopt.macro_halo_x_dbu;
   }
   if (const char* path = std::getenv("FEEDBACK")) {  // the router's gcell report: FEEDBACK_K tracks cut per failed net
-    const int     k = std::getenv("FEEDBACK_K") ? std::atoi(std::getenv("FEEDBACK_K")) : 1;
+    const int k = std::getenv("FEEDBACK_K") ? std::atoi(std::getenv("FEEDBACK_K")) : 1;
     std::ifstream in(path);
-    std::string   line;
-    size_t        cut = 0;
+    std::string line;
+    size_t cut = 0;
     while (std::getline(in, line)) {
-      if (line.empty() || line[0] == '#' || line.rfind("col", 0) == 0) continue;
+      if (line.empty() || line[0] == '#' || line.rfind("col", 0) == 0) {
+        continue;
+      }
       std::istringstream ls(line);
-      int                col = 0, row = 0, gcell = 0, count = 0;
-      std::string        kind;
+      int col = 0, row = 0, gcell = 0, count = 0;
+      std::string kind;
       if (ls >> col >> row >> gcell >> kind >> count && gcell >= 0 && kind != "no_site" && kind != "unattempted") {
         lopt.gcell_cuts.emplace_back(gcell, k * count);
         cut += size_t(k * count);
@@ -234,20 +248,12 @@ int main(int argc, char** argv) {
     std::printf("feedback %zu gcells, %zu tracks cut\n", lopt.gcell_cuts.size(), cut);
   }
   livehd::placement::Legroute_congestion cg;
-  livehd::placement::Legroute_cut_check  cut;
-  livehd::gcell::Hints                   hints;  // env HINTS=path: the gcell hints file for `lhd route --set route.gcell_hints=path`
-  const auto                             plan = livehd::placement::legroute_plan(tech,
-                                                     fp,
-                                                     livehd::timing::Feedback{},
-                                                     lopt,
-                                                                                 {},
-                                                     ph::detect_tech_profile(tech),
-                                                     100000,
-                                                     &cg,
-                                                     nullptr,
+  livehd::placement::Legroute_cut_check cut;
+  livehd::gcell::Hints hints;  // env HINTS=path: the gcell hints file for `lhd route --set route.gcell_hints=path`
+  const auto plan = livehd::placement::legroute_plan(tech, fp, livehd::timing::Feedback{}, lopt, {}, ph::detect_tech_profile(tech), 100000, &cg, nullptr,
                                                      std::getenv("HINTS") ? &hints : nullptr, &cut);
-  std::printf("signal cut: %zu nets across %s %d, %zu admitted tracks, ratio %.3f\n",
-              cut.cut_nets, cut.cut_vertical ? "column" : "row", cut.cut_index, cut.cut_tracks, cut.cut_ratio);
+  std::printf("signal cut: %zu nets across %s %d, %zu admitted tracks, ratio %.3f\n", cut.cut_nets, cut.cut_vertical ? "column" : "row", cut.cut_index,
+              cut.cut_tracks, cut.cut_ratio);
   if (pin_spread_def) {
     for (const auto& move : plan.pin_moves) {
       fp.components.at(move.component).place.x = move.x;
@@ -267,16 +273,23 @@ int main(int argc, char** argv) {
   for (int h : {1, 0}) {
     const auto& dem = h ? cg.demand_h : cg.demand_v;
     const auto& lim = h ? cg.limit_h : cg.limit_v;
-    double sd = 0, sl = 0; size_t n = 0, over = 0; std::vector<double> util;
+    double sd = 0, sl = 0;
+    size_t n = 0, over = 0;
+    std::vector<double> util;
     for (size_t i = 0; i < dem.size() && i < lim.size(); ++i) {
-      if (lim[i] <= 0 && dem[i] == 0) continue;
-      sd += double(dem[i]); sl += double(lim[i]); ++n; over += dem[i] > size_t(std::max(0, lim[i]));
+      if (lim[i] <= 0 && dem[i] == 0) {
+        continue;
+      }
+      sd += double(dem[i]);
+      sl += double(lim[i]);
+      ++n;
+      over += dem[i] > size_t(std::max(0, lim[i]));
       util.push_back(lim[i] > 0 ? double(dem[i]) / lim[i] : 9);
     }
     std::sort(util.begin(), util.end());
     auto q = [&](double f) { return util.empty() ? 0.0 : util[size_t(f * (util.size() - 1))]; };
-    std::printf("%s edges %zu mean demand %.2f mean limit %.2f over %zu util p50 %.2f p90 %.2f p99 %.2f max %.2f\n", h ? "H" : "V", n,
-                n ? sd / n : 0, n ? sl / n : 0, over, q(.5), q(.9), q(.99), q(1));
+    std::printf("%s edges %zu mean demand %.2f mean limit %.2f over %zu util p50 %.2f p90 %.2f p99 %.2f max %.2f\n", h ? "H" : "V", n, n ? sd / n : 0,
+                n ? sl / n : 0, over, q(.5), q(.9), q(.99), q(1));
   }
   std::printf("%s\n", livehd::placement::legroute_plan_json(plan).c_str());
   {  // the B5 stop rule on this placement, as the flow would judge it with no core growth left
@@ -284,7 +297,9 @@ int main(int argc, char** argv) {
     std::printf("failure %s\n%s\n", failure.json().c_str(), failure.line().c_str());
   }
   if (std::getenv("FAILS")) {
-    for (size_t i = 0; i < plan.failures.size() && i < 400; ++i) std::printf("FAIL %s\n", plan.failures[i].net_name.c_str());
+    for (size_t i = 0; i < plan.failures.size() && i < 400; ++i) {
+      std::printf("FAIL %s\n", plan.failures[i].net_name.c_str());
+    }
   }
   if (const char* path = std::getenv("HINTS")) {
     std::ofstream f(path);
@@ -293,28 +308,40 @@ int main(int argc, char** argv) {
   }
   if (const char* dump = std::getenv("DUMP")) {  // cols rows, then limit_h and limit_v per tile (grid order)
     FILE* f = std::fopen(dump, "w");
-    std::fprintf(f, "%d %d %lld %lld %lld %lld\n", plan.cols, plan.rows, (long long)cg.bounds.xl, (long long)cg.bounds.yl,
-                 (long long)plan.tile_width_dbu, (long long)plan.tile_height_dbu);
-    for (int v : cg.limit_h) std::fprintf(f, "%d ", v);
+    std::fprintf(f, "%d %d %lld %lld %lld %lld\n", plan.cols, plan.rows, (long long)cg.bounds.xl, (long long)cg.bounds.yl, (long long)plan.tile_width_dbu,
+                 (long long)plan.tile_height_dbu);
+    for (int v : cg.limit_h) {
+      std::fprintf(f, "%d ", v);
+    }
     std::fprintf(f, "\n");
-    for (int v : cg.limit_v) std::fprintf(f, "%d ", v);
+    for (int v : cg.limit_v) {
+      std::fprintf(f, "%d ", v);
+    }
     std::fprintf(f, "\n");
-    for (auto v : cg.demand_h) std::fprintf(f, "%zu ", v);  // x-major, like the limits
+    for (auto v : cg.demand_h) {
+      std::fprintf(f, "%zu ", v);  // x-major, like the limits
+    }
     std::fprintf(f, "\n");
-    for (auto v : cg.demand_v) std::fprintf(f, "%zu ", v);
+    for (auto v : cg.demand_v) {
+      std::fprintf(f, "%zu ", v);
+    }
     std::fprintf(f, "\n");
-    for (double v : cg.pin_utilization) std::fprintf(f, "%.4g ", v);
+    for (double v : cg.pin_utilization) {
+      std::fprintf(f, "%.4g ", v);
+    }
     std::fprintf(f, "\n");
     std::fprintf(f, "\n");  // the layered route's line (retired): empty, so the readers keep their line numbers
-    for (double v : cg.hard_pin_use) std::fprintf(f, "%.4g ", v);  // the gcell limits: hard pins, density, pins (x-major)
+    for (double v : cg.hard_pin_use) {
+      std::fprintf(f, "%.4g ", v);  // the gcell limits: hard pins, density, pins (x-major)
+    }
     std::fprintf(f, "\n");
     std::fclose(f);
   }
   std::printf("rescue: %zu search-limited nets searched again, %zu connected\n", plan.rescue_attempts, plan.rescue_connected);
-  std::printf("maze (no pattern fit) %zu of %zu nets that cross a gcell edge, %zu gcells with a tenth or more of such edges\n", plan.maze_nets, plan.crossing_nets,
-              plan.maze_gcells);
-  std::printf("signals %zu unrouted %zu disconnected %zu overflow edges %zu tracks %zu (H %zu V %zu) tiles %dx%d tile %lldx%lld dbu\n",
-              plan.signals, plan.unrouted, plan.topology_disconnected, plan.overflow_edges, plan.overflow_tracks, plan.overflow_tracks_h,
-              plan.overflow_tracks_v, plan.cols, plan.rows, (long long)plan.tile_width_dbu, (long long)plan.tile_height_dbu);
+  std::printf("maze (no pattern fit) %zu of %zu nets that cross a gcell edge, %zu gcells with a tenth or more of such edges\n", plan.maze_nets,
+              plan.crossing_nets, plan.maze_gcells);
+  std::printf("signals %zu unrouted %zu disconnected %zu overflow edges %zu tracks %zu (H %zu V %zu) tiles %dx%d tile %lldx%lld dbu\n", plan.signals,
+              plan.unrouted, plan.topology_disconnected, plan.overflow_edges, plan.overflow_tracks, plan.overflow_tracks_h, plan.overflow_tracks_v, plan.cols,
+              plan.rows, (long long)plan.tile_width_dbu, (long long)plan.tile_height_dbu);
   return 0;
 }

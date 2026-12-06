@@ -63,22 +63,15 @@ int defiScanchain_hasCommonOutPin(const ::defiScanchain* obj) { return ((LefDefP
 
 int defiScanchain_hasPartition(const ::defiScanchain* obj) { return ((LefDefParser::defiScanchain*)obj)->hasPartition(); }
 
-int defiScanchain_hasPartitionMaxBits(const ::defiScanchain* obj) {
-  return ((LefDefParser::defiScanchain*)obj)->hasPartitionMaxBits();
-}
+int defiScanchain_hasPartitionMaxBits(const ::defiScanchain* obj) { return ((LefDefParser::defiScanchain*)obj)->hasPartitionMaxBits(); }
 
-void defiScanchain_start(const ::defiScanchain* obj, char** inst, char** pin) {
-  ((LefDefParser::defiScanchain*)obj)->start(inst, pin);
-}
+void defiScanchain_start(const ::defiScanchain* obj, char** inst, char** pin) { ((LefDefParser::defiScanchain*)obj)->start(inst, pin); }
 
-void defiScanchain_stop(const ::defiScanchain* obj, char** inst, char** pin) {
-  ((LefDefParser::defiScanchain*)obj)->stop(inst, pin);
-}
+void defiScanchain_stop(const ::defiScanchain* obj, char** inst, char** pin) { ((LefDefParser::defiScanchain*)obj)->stop(inst, pin); }
 
 int defiScanchain_numOrderedLists(const ::defiScanchain* obj) { return ((LefDefParser::defiScanchain*)obj)->numOrderedLists(); }
 
-void defiScanchain_ordered(const ::defiScanchain* obj, int index, int* size, char*** inst, char*** inPin, char*** outPin,
-                           int** bits) {
+void defiScanchain_ordered(const ::defiScanchain* obj, int index, int* size, char*** inst, char*** inPin, char*** outPin, int** bits) {
   ((LefDefParser::defiScanchain*)obj)->ordered(index, size, inst, inPin, outPin, bits);
 }
 
@@ -86,17 +79,11 @@ void defiScanchain_floating(const ::defiScanchain* obj, int* size, char*** inst,
   ((LefDefParser::defiScanchain*)obj)->floating(size, inst, inPin, outPin, bits);
 }
 
-const char* defiScanchain_commonInPin(const ::defiScanchain* obj) {
-  return ((const LefDefParser::defiScanchain*)obj)->commonInPin();
-}
+const char* defiScanchain_commonInPin(const ::defiScanchain* obj) { return ((const LefDefParser::defiScanchain*)obj)->commonInPin(); }
 
-const char* defiScanchain_commonOutPin(const ::defiScanchain* obj) {
-  return ((const LefDefParser::defiScanchain*)obj)->commonOutPin();
-}
+const char* defiScanchain_commonOutPin(const ::defiScanchain* obj) { return ((const LefDefParser::defiScanchain*)obj)->commonOutPin(); }
 
-const char* defiScanchain_partitionName(const ::defiScanchain* obj) {
-  return ((const LefDefParser::defiScanchain*)obj)->partitionName();
-}
+const char* defiScanchain_partitionName(const ::defiScanchain* obj) { return ((const LefDefParser::defiScanchain*)obj)->partitionName(); }
 
 int defiScanchain_partitionMaxBits(const ::defiScanchain* obj) { return ((LefDefParser::defiScanchain*)obj)->partitionMaxBits(); }
 

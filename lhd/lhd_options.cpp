@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <unistd.h>
 
 #include <algorithm>
@@ -27,9 +27,7 @@ double placement_search_density(double utilization, double max_density) {
   }
   const double target = std::min(utilization + .05, std::nextafter(max_density, 0.0));
   if (!(target > 0)) {
-    throw Lhd_error{"usage",
-                    "hard bin cap is too small for a positive target density",
-                    "increase synth.place.legalize.bin.max_density"};
+    throw Lhd_error{"usage", "hard bin cap is too small for a positive target density", "increase synth.place.legalize.bin.max_density"};
   }
   return target;
 }
@@ -40,20 +38,8 @@ namespace {
 // LNAST units of a design); `lg:` is an hhds::GraphLibrary::save directory
 // (the LGraphs of a design). The long spellings stay accepted as aliases.
 const std::vector<std::string_view> kInputKinds{"ln", "lg", "verilog", "pyrope"};
-const std::vector<std::string_view> kOutputKinds{"ln",
-                                                 "lg",
-                                                 "verilog",
-                                                 "pyrope",
-                                                 "lnast-dump",
-                                                 "isabelle",
-                                                 "lean",
-                                                 "sim",
-                                                 "graphviz",
-                                                 "metadata",
-                                                 "results",
-                                                 "report",
-                                                 "def",
-                                                 "diagnostics"};
+const std::vector<std::string_view> kOutputKinds{"ln",  "lg",       "verilog",  "pyrope",  "lnast-dump", "isabelle", "lean",
+                                                 "sim", "graphviz", "metadata", "results", "report",     "def",      "diagnostics"};
 
 std::string canonical_kind(std::string_view kind) {
   if (kind == "lnast") {
@@ -71,18 +57,7 @@ bool is_known_kind(std::string_view kind, bool output) {
 }
 
 bool is_route_input(std::string_view kind) {
-  for (auto name : {"def",
-                    "lef",
-                    "plan",
-                    "route",
-                    "reuse",
-                    "timing",
-                    "timing-eco",
-                    "targets",
-                    "protect-failures",
-                    "only",
-                    "clock-nets",
-                    "reserve-cells"}) {
+  for (auto name : {"def", "lef", "plan", "route", "reuse", "timing", "timing-eco", "targets", "protect-failures", "only", "clock-nets", "reserve-cells"}) {
     if (kind == name) {
       return true;
     }
@@ -94,14 +69,11 @@ bool is_route_input(std::string_view kind) {
 Typed_path parse_typed(std::string_view flag, std::string_view arg, bool output) {
   auto pos = arg.find(':');
   if (pos == std::string_view::npos || pos == 0 || pos + 1 >= arg.size()) {
-    throw Lhd_error{"usage",
-                    std::format("{} expects KIND:PATH, got '{}'", flag, arg),
-                    "see `lhd list emit-kinds` for the KIND vocabulary"};
+    throw Lhd_error{"usage", std::format("{} expects KIND:PATH, got '{}'", flag, arg), "see `lhd list emit-kinds` for the KIND vocabulary"};
   }
   Typed_path tp{canonical_kind(arg.substr(0, pos)), std::string(arg.substr(pos + 1))};
   if (!is_known_kind(tp.kind, output) && (output || !is_route_input(tp.kind))) {
-    throw Lhd_error{"usage",
-                    std::format("unknown {} kind '{}' in '{}'", output ? "output" : "input", tp.kind, arg),
+    throw Lhd_error{"usage", std::format("unknown {} kind '{}' in '{}'", output ? "output" : "input", tp.kind, arg),
                     "see `lhd list emit-kinds` for the KIND vocabulary"};
   }
   return tp;
@@ -137,8 +109,8 @@ bool route_positional(Options& opts, std::string_view a) {
 // a flag that never asks for it rejects the `=value` after dispatch.
 struct Inline_value {
   std::string_view value;
-  bool             present  = false;
-  bool             consumed = false;
+  bool present = false;
+  bool consumed = false;
 };
 
 std::string_view need_value(std::string_view flag, int& i, int argc, char** argv, Inline_value& inl) {
@@ -156,7 +128,7 @@ std::string_view need_value(std::string_view flag, int& i, int argc, char** argv
 // A non-negative integer flag value (cycle counts: --restart-cycle/--vcd-from/-to).
 long parse_nonneg(std::string_view flag, std::string_view val) {
   size_t consumed = 0;
-  long   n        = 0;
+  long n = 0;
   try {
     n = std::stol(std::string{val}, &consumed, 0);  // base 0: decimal or 0x..
   } catch (const std::exception&) {
@@ -168,9 +140,7 @@ long parse_nonneg(std::string_view flag, std::string_view val) {
   return n;
 }
 
-bool ends_with(std::string_view s, std::string_view suffix) {
-  return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix;
-}
+bool ends_with(std::string_view s, std::string_view suffix) { return s.size() >= suffix.size() && s.substr(s.size() - suffix.size()) == suffix; }
 
 // --impl/--ref sides: KIND:PATH, or a bare source path whose kind is
 // inferred from the extension (.prp -> pyrope, .v/.sv -> verilog).
@@ -185,9 +155,7 @@ Typed_path parse_check_side(std::string_view flag, std::string_view arg) {
   if (ends_with(arg, ".v") || ends_with(arg, ".sv")) {
     return {"verilog", std::string{arg}};
   }
-  throw Lhd_error{"usage",
-                  std::format("{} expects KIND:PATH or a .prp/.v/.sv file, got '{}'", flag, arg),
-                  "input kinds: verilog, pyrope, ln, lg"};
+  throw Lhd_error{"usage", std::format("{} expects KIND:PATH or a .prp/.v/.sv file, got '{}'", flag, arg), "input kinds: verilog, pyrope, ln, lg"};
 }
 
 void add_cli_set(Options& opts, std::string key, std::string val) {
@@ -200,8 +168,7 @@ void add_cli_set(Options& opts, std::string key, std::string val) {
   // accepted — a script may legitimately pass a default twice.
   for (const auto& [k, v] : opts.sets) {
     if (k == key && v != val) {
-      throw Lhd_error{"usage",
-                      std::format("--set {} given twice with different values ('{}' then '{}')", key, v, val),
+      throw Lhd_error{"usage", std::format("--set {} given twice with different values ('{}' then '{}')", key, v, val),
                       "drop one — repeating a flag with the SAME value is fine, but two values are ambiguous"};
     }
   }
@@ -291,13 +258,10 @@ std::string toml_value(const std::string& file, int lineno, std::string_view raw
   if (!digits.empty() && digits.front() == '-') {
     digits.remove_prefix(1);
   }
-  if (!digits.empty()
-      && std::all_of(digits.begin(), digits.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) {
+  if (!digits.empty() && std::all_of(digits.begin(), digits.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) {
     return std::string{raw};
   }
-  throw Lhd_error{"config",
-                  std::format("{}:{}: unsupported value '{}'", file, lineno, raw),
-                  "config values are \"quoted strings\", true/false, or integers"};
+  throw Lhd_error{"config", std::format("{}:{}: unsupported value '{}'", file, lineno, raw), "config values are \"quoted strings\", true/false, or integers"};
 }
 
 // Read `opts.config` and fold it into opts.sets. Strict subset; see
@@ -313,9 +277,9 @@ void load_config(Options& opts) {
   }
 
   std::vector<std::pair<std::string, std::string>> file_sets;
-  std::string                                      table;  // current [pass] table ("" = top level)
-  std::string                                      line;
-  int                                              lineno = 0;
+  std::string table;  // current [pass] table ("" = top level)
+  std::string line;
+  int lineno = 0;
   while (std::getline(ifs, line)) {
     ++lineno;
     // Strip comments. The subset has no '#' inside strings to worry about
@@ -339,8 +303,7 @@ void load_config(Options& opts) {
       }
       auto name = trim(t.substr(1, t.size() - 2));
       if (!is_table_name(name)) {
-        throw Lhd_error{"config",
-                        std::format("{}:{}: unsupported table '[{}]'", opts.config, lineno, name),
+        throw Lhd_error{"config", std::format("{}:{}: unsupported table '[{}]'", opts.config, lineno, name),
                         "config tables are command-path pass names: [upass], [cgen], [pass.abc] (`lhd list options`)"};
       }
       table = name;
@@ -355,10 +318,9 @@ void load_config(Options& opts) {
       throw Lhd_error{"config", std::format("{}:{}: malformed key '{}'", opts.config, lineno, key), ""};
     }
     const bool timing_percent = table == "synth.timing" && (key == "window_percent" || key == "max_cell_percent");
-    auto       value          = toml_value(opts.config, lineno, trim(t.substr(eq + 1)), timing_percent);
+    auto value = toml_value(opts.config, lineno, trim(t.substr(eq + 1)), timing_percent);
     if (table.empty()) {
-      throw Lhd_error{"config",
-                      std::format("{}:{}: unknown top-level key '{}'", opts.config, lineno, key),
+      throw Lhd_error{"config", std::format("{}:{}: unknown top-level key '{}'", opts.config, lineno, key),
                       "pass flags go under [upass]/[cprop]/[bitwidth]/[cgen]; the compile pipeline is fixed"};
     }
     // Canonicalize against the `compile` context: a config table is portable
@@ -380,8 +342,7 @@ void load_config(Options& opts) {
 void load_metadata(Options& opts) {
   for (const auto& [key, value] : opts.sets) {
     if (key == "synth.metadata" || key == "synth.tune.file" || key == "sim.tune.file" || key == "synth.place.row_access") {
-      throw Lhd_error{"usage",
-                      std::format("{} was removed; pass '{}' as a positional JSON input", key, value),
+      throw Lhd_error{"usage", std::format("{} was removed; pass '{}' as a positional JSON input", key, value),
                       "record classes select placement hints, tuning, or row-access conventions"};
     }
   }
@@ -396,8 +357,7 @@ void load_metadata(Options& opts) {
     try {
       bundle->merge(livehd::metadata::Bundle::read(path));
     } catch (const std::exception& e) {
-      throw Lhd_error{"config",
-                      std::format("metadata '{}': {}", path, e.what()),
+      throw Lhd_error{"config", std::format("metadata '{}': {}", path, e.what()),
                       "use an array of class-tagged records; conflicting identities are not overridden"};
     }
   }
@@ -413,15 +373,14 @@ std::vector<std::string> option_file_tokens(const std::string& path) {
     in.open(path, std::ios::binary);
   }
   if (!in.is_open()) {
-    throw Lhd_error{"missing_file",
-                    std::format("options file not found: {}", path),
+    throw Lhd_error{"missing_file", std::format("options file not found: {}", path),
                     "an argument that starts with @ names a file of command-line options (`lhd @run.opts`)"};
   }
-  const std::string        text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   std::vector<std::string> tokens;
-  std::string              token;
-  bool                     open  = false;  // a token is being read (an empty quoted one counts)
-  char                     quote = 0;
+  std::string token;
+  bool open = false;  // a token is being read (an empty quoted one counts)
+  char quote = 0;
   for (size_t at = 0; at < text.size(); ++at) {
     const char c = text[at];
     if (quote != 0) {
@@ -434,7 +393,7 @@ std::vector<std::string> option_file_tokens(const std::string& path) {
       }
     } else if (c == '\'' || c == '"') {
       quote = c;
-      open  = true;
+      open = true;
     } else if (c == '\\' && at + 1 < text.size()) {
       ++at;
       if (text[at] == '\r' && at + 1 < text.size() && text[at + 1] == '\n') {
@@ -472,9 +431,9 @@ void expand_option_arg(const std::string& arg, bool& raw, std::vector<std::strin
     out.push_back(arg);
     return;
   }
-  const auto      path = arg.substr(1);
+  const auto path = arg.substr(1);
   std::error_code ec;
-  const auto      id = std::filesystem::weakly_canonical(path, ec).string();
+  const auto id = std::filesystem::weakly_canonical(path, ec).string();
   if (std::ranges::find(active, id) != active.end() || active.size() >= 32) {
     throw Lhd_error{"usage", std::format("options file {} includes itself", path), "remove the @FILE cycle"};
   }
@@ -488,7 +447,7 @@ void expand_option_arg(const std::string& arg, bool& raw, std::vector<std::strin
 
 std::vector<std::string> expand_option_files(const std::vector<std::string>& args) {
   std::vector<std::string> out, active;
-  bool                     raw = false;
+  bool raw = false;
   for (size_t i = 0; i < args.size(); ++i) {
     if (i == 0) {
       out.push_back(args[i]);
@@ -521,8 +480,8 @@ Options parse_args(int argc, char** argv) {
   // may come before or after it (`lhd --diag-fmt json list options` ==
   // `lhd list options --diag-fmt json`). Value-taking flags consume their
   // value wherever they sit (`lhd --top foo synth ...` keeps foo with --top).
-  bool        raw_mode  = false;
-  bool        want_help = false;
+  bool raw_mode = false;
+  bool want_help = false;
   // The command-path established by the command words seen so far, dotted
   // (2h-set_path): "" before the command word, the command after it, and
   // "pass.<sub>" once a `pass` sub-command is read. Each --set key to its
@@ -531,7 +490,7 @@ Options parse_args(int argc, char** argv) {
   // Count the logical tokens the user typed (one per loop turn; a value-flag's
   // value is consumed via ++i, so it is not counted separately). A command word
   // is one token, so `n_user_tokens == 1` means the command was typed bare.
-  int         n_user_tokens = 0;
+  int n_user_tokens = 0;
   for (int i = 1; i < argc; ++i) {
     std::string_view a{argv[i]};
     ++n_user_tokens;
@@ -549,9 +508,9 @@ Options parse_args(int argc, char** argv) {
     Inline_value inl;
     if (a.starts_with("--")) {
       if (auto eq = a.find('='); eq != std::string_view::npos && eq > 2) {
-        inl.value   = a.substr(eq + 1);
+        inl.value = a.substr(eq + 1);
         inl.present = true;
-        a           = a.substr(0, eq);
+        a = a.substr(0, eq);
       }
     }
 
@@ -565,9 +524,9 @@ Options parse_args(int argc, char** argv) {
       opts.libs.emplace_back(parse_typed(a, need_value(a, i, argc, argv, inl), false));
     } else if (a == "--collapse") {  // lec: proven def(s) to force-blackbox (repeatable / comma-sep)
       std::string v{need_value(a, i, argc, argv, inl)};
-      size_t      pos = 0;
+      size_t pos = 0;
       while (pos < v.size()) {
-        size_t c   = v.find(',', pos);
+        size_t c = v.find(',', pos);
         size_t end = c == std::string::npos ? v.size() : c;
         if (end > pos) {
           opts.collapse.emplace_back(v.substr(pos, end - pos));
@@ -576,9 +535,9 @@ Options parse_args(int argc, char** argv) {
       }
     } else if (a == "--trust") {  // lec: def(s) ASSUMED equal without proof (latch escape hatch; repeatable / comma-sep)
       std::string v{need_value(a, i, argc, argv, inl)};
-      size_t      pos = 0;
+      size_t pos = 0;
       while (pos < v.size()) {
-        size_t c   = v.find(',', pos);
+        size_t c = v.find(',', pos);
         size_t end = c == std::string::npos ? v.size() : c;
         if (end > pos) {
           opts.trust.emplace_back(v.substr(pos, end - pos));
@@ -606,9 +565,9 @@ Options parse_args(int argc, char** argv) {
     } else if (a == "--structural") {  // `tool diff --structural`: strict compile-cache H5 comparison
       opts.tool_structural = true;
     } else if (a == "--max" || a == "-C" || a == "--context") {  // row cap / diff context
-      auto   v        = std::string{need_value(a, i, argc, argv, inl)};
+      auto v = std::string{need_value(a, i, argc, argv, inl)};
       size_t consumed = 0;
-      long   n        = 0;
+      long n = 0;
       try {
         n = std::stol(v, &consumed);
       } catch (const std::exception&) {
@@ -647,8 +606,7 @@ Options parse_args(int argc, char** argv) {
         opts.reader = "yosys-slang";
       }
       if (opts.reader != "yosys-verilog" && opts.reader != "yosys-slang" && opts.reader != "slang") {
-        throw Lhd_error{"usage",
-                        std::format("--reader must be slang, yosys, yosys-slang, or yosys-verilog, got '{}'", opts.reader),
+        throw Lhd_error{"usage", std::format("--reader must be slang, yosys, yosys-slang, or yosys-verilog, got '{}'", opts.reader),
                         "yosys-* elaborate to LGraphs via yosys; slang is the direct SV -> LNAST front-end"};
       }
     } else if (a == "--config") {
@@ -669,7 +627,7 @@ Options parse_args(int argc, char** argv) {
     } else if (a == "--stats") {
       add_cli_set(opts, "lhd.stats", "true");
     } else if (a == "--set") {
-      auto kv  = std::string{need_value(a, i, argc, argv, inl)};
+      auto kv = std::string{need_value(a, i, argc, argv, inl)};
       auto pos = kv.find('=');
       if (pos == std::string::npos || pos == 0) {
         throw Lhd_error{"usage", std::format("--set expects pass.flag=value, got '{}'", kv), ""};
@@ -683,16 +641,15 @@ Options parse_args(int argc, char** argv) {
     } else if (a == "--dump") {
       // Repeatable, comma-separable: --dump parse --dump lg == --dump parse,lg
       std::string v{need_value(a, i, argc, argv, inl)};
-      size_t      start = 0;
+      size_t start = 0;
       while (start <= v.size()) {
-        auto        end  = v.find(',', start);
+        auto end = v.find(',', start);
         std::string what = v.substr(start, end == std::string::npos ? std::string::npos : end - start);
         if (what == "lgraph") {  // mirror the lg: kind alias
           what = "lg";
         }
         if (what != "parse" && what != "lnast" && what != "lg") {
-          throw Lhd_error{"usage",
-                          std::format("--dump expects parse|lnast|lg, got '{}'", what),
+          throw Lhd_error{"usage", std::format("--dump expects parse|lnast|lg, got '{}'", what),
                           "parse = post-frontend LNAST, lnast = post-upass LNAST, lg = textual LGraph dump (all to stderr)"};
         }
         opts.dumps.push_back(what);
@@ -706,12 +663,11 @@ Options parse_args(int argc, char** argv) {
       // `--impl p2/fz.prp --impl p2/h0.prp` checked only h0 and reported the
       // top missing (random Pyrope round-trip fuzz, 2026-10-08): the same
       // ambiguity add_cli_set rejects for --set.
-      const bool  impl = a == "--impl";
-      auto        tp   = parse_check_side(a, need_value(a, i, argc, argv, inl));
+      const bool impl = a == "--impl";
+      auto tp = parse_check_side(a, need_value(a, i, argc, argv, inl));
       const auto& prev = impl ? opts.impl_path : opts.ref_path;
       if (!prev.empty() && prev != tp.path) {
-        throw Lhd_error{"usage",
-                        std::format("{} given twice ('{}' then '{}'): each side is one source", a, prev, tp.path),
+        throw Lhd_error{"usage", std::format("{} given twice ('{}' then '{}'): each side is one source", a, prev, tp.path),
                         "a Pyrope top resolves its import()s from its own directory, pyrope:DIR/ loads every .prp in it, "
                         "and a multi-file Verilog side compiles to lg:DIR first"};
       }
@@ -731,7 +687,7 @@ Options parse_args(int argc, char** argv) {
     } else if (a == "--until") {  // `synth`: stop the flow after a step
       opts.step_until = need_value(a, i, argc, argv, inl);
     } else if (a == "--only") {  // `synth`: --from STEP --until STEP
-      opts.step_from  = need_value(a, i, argc, argv, inl);
+      opts.step_from = need_value(a, i, argc, argv, inl);
       opts.step_until = opts.step_from;
     } else if (a == "--list-steps") {  // `synth`: the steps of the workdir and their status; no flow runs
       opts.step_list = true;
@@ -744,9 +700,7 @@ Options parse_args(int argc, char** argv) {
       } else if (v == "pretty") {
         opts.diag_fmt = Diag_fmt::pretty;
       } else if (v != "auto") {  // auto = keep the isatty-resolved default
-        throw Lhd_error{"usage",
-                        std::format("--diag-fmt expects auto|json|pretty, got '{}'", v),
-                        "auto = pretty on a terminal, json when piped/captured"};
+        throw Lhd_error{"usage", std::format("--diag-fmt expects auto|json|pretty, got '{}'", v), "auto = pretty on a terminal, json when piped/captured"};
       }
     } else if (a == "--gui") {
       opts.gui = true;
@@ -756,12 +710,12 @@ Options parse_args(int argc, char** argv) {
       opts.gui = opts.gui_no_open = true;
     } else if (a == "--gui-port") {
       const std::string v{need_value(a, i, argc, argv, inl)};
-      char*             end  = nullptr;
-      const long        port = std::strtol(v.c_str(), &end, 10);
+      char* end = nullptr;
+      const long port = std::strtol(v.c_str(), &end, 10);
       if (v.empty() || *end != '\0' || port < 0 || port > 65535) {
         throw Lhd_error{"usage", std::format("--gui-port expects 0..65535, got '{}'", v), "0 picks a free port"};
       }
-      opts.gui      = true;
+      opts.gui = true;
       opts.gui_port = int(port);
     } else if (a == "--gui-resume" || a == "--gui-replay" || a == "--gui-token" || a == "--gui-replay-seq") {
       const std::string v{need_value(a, i, argc, argv, inl)};
@@ -776,7 +730,7 @@ Options parse_args(int argc, char** argv) {
         opts.gui_replay_seq = std::strtoull(v.c_str(), nullptr, 10);
       }
     } else if (a == "--gui-trace") {
-      opts.gui       = true;
+      opts.gui = true;
       opts.gui_trace = need_value(a, i, argc, argv, inl);
     } else if (a == "--workdir") {
       opts.workdir = need_value(a, i, argc, argv, inl);
@@ -820,12 +774,10 @@ Options parse_args(int argc, char** argv) {
     } else if (a == "--list-tests") {  // `sim`/`formal verify`: print the test units as JSON, then exit (no build/proof)
       opts.list_tests = true;
     } else if (a == "--arg") {  // `sim`: bind a test parameter, repeatable: --arg key=value
-      auto v  = std::string{need_value(a, i, argc, argv, inl)};
+      auto v = std::string{need_value(a, i, argc, argv, inl)};
       auto eq = v.find('=');
       if (eq == std::string::npos || eq == 0) {
-        throw Lhd_error{"usage",
-                        std::format("--arg expects key=value, got '{}'", v),
-                        "e.g. `lhd sim foo.prp foo.bar --arg max_cycles=30`"};
+        throw Lhd_error{"usage", std::format("--arg expects key=value, got '{}'", v), "e.g. `lhd sim foo.prp foo.bar --arg max_cycles=30`"};
       }
       opts.sim_plusargs.emplace_back("+" + v);
     } else if (a == "--restart-cycle") {  // `sim`: resume from the nearest checkpoint <= N
@@ -853,12 +805,11 @@ Options parse_args(int argc, char** argv) {
       // An empty value would silently read as "no query at all", so reject it.
       opts.sim_query = need_value(a, i, argc, argv, inl);
       if (opts.sim_query.empty()) {
-        throw Lhd_error{"usage",
-                        "--query expects a file path, `-` for stdin, or an inline JSON object",
+        throw Lhd_error{"usage", "--query expects a file path, `-` for stdin, or an inline JSON object",
                         "e.g. --query q.json, --query -, or --query '{\"schema_version\":1,\"kind\":\"sim_query\",...}'"};
       }
     } else if (a == "--seed") {  // shared RNG seed (alias for `--set lhd.seed=N`); `sim` forwards it to drivers
-      auto   v        = std::string{need_value(a, i, argc, argv, inl)};
+      auto v = std::string{need_value(a, i, argc, argv, inl)};
       size_t consumed = 0;
       try {
         (void)std::stoull(v, &consumed, 0);  // base 0: decimal or 0x.. ; validate the whole token
@@ -870,7 +821,7 @@ Options parse_args(int argc, char** argv) {
       if (v.empty() || consumed != v.size() || v.front() == '-') {
         throw Lhd_error{"usage", std::format("--seed expects a non-negative integer, got '{}'", v), ""};
       }
-      opts.seed          = v;
+      opts.seed = v;
       opts.seed_explicit = true;
     } else if (a == "-i" || a == "--inplace") {  // `pyrope fmt`: rewrite the input file(s) in place
       opts.fmt_inplace = true;
@@ -883,9 +834,9 @@ Options parse_args(int argc, char** argv) {
       }
       opts.fmt_human = v == "human";
     } else if (a == "--indent" || a == "--width") {  // `pyrope fmt`: indent size / wrap column
-      auto   v        = std::string{need_value(a, i, argc, argv, inl)};
+      auto v = std::string{need_value(a, i, argc, argv, inl)};
       size_t consumed = 0;
-      long   n        = 0;
+      long n = 0;
       try {
         n = std::stol(v, &consumed);
       } catch (const std::exception&) {
@@ -900,9 +851,9 @@ Options parse_args(int argc, char** argv) {
         opts.fmt_width = static_cast<int>(n);
       }
     } else if (a == "--min-repeats" || a == "--max-block-statements" || a == "--max-findings") {
-      auto   v        = std::string{need_value(a, i, argc, argv, inl)};
+      auto v = std::string{need_value(a, i, argc, argv, inl)};
       size_t consumed = 0;
-      long   n        = 0;
+      long n = 0;
       try {
         n = std::stol(v, &consumed);
       } catch (const std::exception&) {
@@ -930,32 +881,25 @@ Options parse_args(int argc, char** argv) {
       }
       opts.sim_plusargs.emplace_back(a);
     } else if (!a.empty() && a[0] == '-') {
-      throw Lhd_error{"usage",
-                      std::format("unknown option '{}'", a),
-                      opts.command.empty() ? "run `lhd help`" : std::format("run `lhd help {}`", opts.command)};
+      throw Lhd_error{"usage", std::format("unknown option '{}'", a), opts.command.empty() ? "run `lhd help`" : std::format("run `lhd help {}`", opts.command)};
     } else if (opts.command.empty()) {
       if (a == "check") {
         // `check` merged into `lec` (the lgcheck/yosys backend is now a solver).
-        throw Lhd_error{"usage",
-                        "the `check` command merged into `lec` — use `lhd lec ... --set formal.solver=lgyosys`",
+        throw Lhd_error{"usage", "the `check` command merged into `lec` — use `lhd lec ... --set formal.solver=lgyosys`",
                         "lec defaults to the in-process cvc5 solver; lgyosys is the yosys/lgcheck backend"};
       }
       if (a == "semdiff") {
         // `semdiff` is now a `pass` subcommand (it runs a single graph pass over
         // two lg: libraries), not a top-level command.
-        throw Lhd_error{"usage",
-                        "`semdiff` is now a `pass` subcommand — use `lhd pass semdiff --ref lg:… --impl lg:…`",
+        throw Lhd_error{"usage", "`semdiff` is now a `pass` subcommand — use `lhd pass semdiff --ref lg:… --impl lg:…`",
                         "e.g. `lhd pass semdiff --ref lg:gold --impl lg:opt --top adder`"};
       }
       if (a == "lsp") {
         // The LSP server is now a `pyrope` subcommand (next to `pyrope fmt`).
-        throw Lhd_error{"usage",
-                        "the LSP server is now `lhd pyrope lsp` (not `lhd lsp`)",
-                        "run `lhd pyrope lsp` (or point your editor's launcher at it)"};
+        throw Lhd_error{"usage", "the LSP server is now `lhd pyrope lsp` (not `lhd lsp`)", "run `lhd pyrope lsp` (or point your editor's launcher at it)"};
       }
-      if (a == "compile" || a == "lec" || a == "scan" || a == "pyrope" || a == "list" || a == "describe" || a == "version"
-          || a == "help" || a == "tool" || a == "tools" || a == "pass" || a == "sim" || a == "synth" || a == "route"
-          || a == "formal") {
+      if (a == "compile" || a == "lec" || a == "scan" || a == "pyrope" || a == "list" || a == "describe" || a == "version" || a == "help" || a == "tool"
+          || a == "tools" || a == "pass" || a == "sim" || a == "synth" || a == "route" || a == "formal") {
         // tool keeps its positionals raw and ORDERED in opts.files: the verb
         // (cat/grep/diff/tree), the filter terms (name:/color:/from:…), and the
         // ln:/lg: inputs all keep their place — tool_command classifies them.
@@ -968,7 +912,7 @@ Options parse_args(int argc, char** argv) {
         // prefix — canonical_set_key keeps it verbatim). `lec` is `formal lec`
         // under its own command word, so its root is `formal.lec` too: `--set
         // engine=ind` resolves identically after either spelling.
-        cmd_path     = (a == "synth") ? std::string{"pass"} : (a == "lec") ? std::string{"formal.lec"} : opts.command;
+        cmd_path = (a == "synth") ? std::string{"pass"} : (a == "lec") ? std::string{"formal.lec"} : opts.command;
       } else {
         throw Lhd_error{"usage", std::format("unknown command '{}'", a), "run `lhd help` for the command list"};
       }
@@ -1007,7 +951,7 @@ Options parse_args(int argc, char** argv) {
       // formal-block sources (lg:DIR routed to opts.ins by route_positional).
       if (opts.files.empty() && a == "lec") {
         opts.command = "lec";
-        cmd_path     = "formal.lec";  // --set abbreviations resolve under the formal root
+        cmd_path = "formal.lec";  // --set abbreviations resolve under the formal root
       } else if (opts.files.empty() && a == "verify") {
         cmd_path = "formal.verify";
         opts.files.emplace_back(a);
@@ -1018,9 +962,7 @@ Options parse_args(int argc, char** argv) {
       opts.files.emplace_back(a);
     }
     if (inl.present && !inl.consumed) {
-      throw Lhd_error{"usage",
-                      std::format("option '{}' does not take a value (got '{}={}')", a, a, inl.value),
-                      std::format("drop the '={}'", inl.value)};
+      throw Lhd_error{"usage", std::format("option '{}' does not take a value (got '{}={}')", a, a, inl.value), std::format("drop the '={}'", inl.value)};
     }
   }
 
@@ -1031,9 +973,8 @@ Options parse_args(int argc, char** argv) {
   // above, and a stray positional leaves n_user_tokens > 1, so the command runs
   // and reports its own real error.
   if (!want_help && n_user_tokens == 1
-      && (opts.command == "compile" || opts.command == "lec" || opts.command == "scan" || opts.command == "tool"
-          || opts.command == "pass" || opts.command == "sim" || opts.command == "synth" || opts.command == "route"
-          || opts.command == "formal")) {
+      && (opts.command == "compile" || opts.command == "lec" || opts.command == "scan" || opts.command == "tool" || opts.command == "pass"
+          || opts.command == "sim" || opts.command == "synth" || opts.command == "route" || opts.command == "formal")) {
     want_help = true;
   }
 
@@ -1048,10 +989,8 @@ Options parse_args(int argc, char** argv) {
     return opts;
   }
 
-  if (opts.command != "synth" && opts.command != "help"
-      && (opts.step_list || opts.step_strict_binary || !opts.step_from.empty() || !opts.step_until.empty())) {
-    throw Lhd_error{"usage",
-                    "--from/--until/--only/--list-steps/--strict-binary belong to lhd synth",
+  if (opts.command != "synth" && opts.command != "help" && (opts.step_list || opts.step_strict_binary || !opts.step_from.empty() || !opts.step_until.empty())) {
+    throw Lhd_error{"usage", "--from/--until/--only/--list-steps/--strict-binary belong to lhd synth",
                     "e.g. `lhd synth --workdir W --only pass.timing` (or `lhd step pass.timing --workdir W`)"};
   }
   if (opts.command != "route" && opts.command != "help") {
@@ -1080,13 +1019,12 @@ Options parse_args(int argc, char** argv) {
   }
 
   // Infer the source language from the file extensions when not given.
-  if ((opts.command == "compile" || opts.command == "sim" || opts.command == "synth") && opts.language.empty()
-      && !opts.files.empty()) {
+  if ((opts.command == "compile" || opts.command == "sim" || opts.command == "synth") && opts.language.empty() && !opts.files.empty()) {
     bool any_prp = false;
-    bool any_v   = false;
+    bool any_v = false;
     for (const auto& f : opts.files) {
       any_prp |= ends_with(f, ".prp");
-      any_v   |= ends_with(f, ".v") || ends_with(f, ".sv");
+      any_v |= ends_with(f, ".v") || ends_with(f, ".sv");
     }
     if (any_prp && any_v) {
       throw Lhd_error{"usage", "cannot mix pyrope and verilog sources in one invocation", "split into two compiles"};
@@ -1096,15 +1034,13 @@ Options parse_args(int argc, char** argv) {
     } else if (any_v) {
       opts.language = "verilog";
     } else {
-      throw Lhd_error{"usage",
-                      std::format("cannot infer the source language of '{}'", opts.files.front()),
+      throw Lhd_error{"usage", std::format("cannot infer the source language of '{}'", opts.files.front()),
                       "use `lhd compile pyrope|verilog ...` or .prp/.v/.sv extensions"};
     }
   }
 
   if (opts.reader != "slang" && opts.command != "compile") {
-    throw Lhd_error{"usage",
-                    "Yosys readers are only supported by lhd compile; source inputs otherwise use Slang",
+    throw Lhd_error{"usage", "Yosys readers are only supported by lhd compile; source inputs otherwise use Slang",
                     "for a debug comparison, run lhd compile --reader yosys SOURCE --emit-dir lg:DIR, then lhd lec with lg:DIR"};
   }
 

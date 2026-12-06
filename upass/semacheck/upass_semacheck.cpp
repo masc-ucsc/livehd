@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_semacheck.hpp"
 
@@ -52,17 +52,17 @@ std::string_view derived_attr_violation(std::string_view attr) {
 
 }  // namespace
 
-void uPass_semacheck::emit_sema_error(std::string_view code, std::string_view category, const std::string& msg,
-                                      std::string_view hint, const Lnast* ln, const Lnast_nid& nid) {
+void uPass_semacheck::emit_sema_error(std::string_view code, std::string_view category, const std::string& msg, std::string_view hint, const Lnast* ln,
+                                      const Lnast_nid& nid) {
   auto span = ln->span_of(nid);  // SourceId resolved through the Lnast's locator
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = std::string{code},
+      .code = std::string{code},
       .category = std::string{category},
-      .pass     = "upass.semacheck",
-      .message  = msg,
-      .span     = std::move(span),
-      .hint     = std::string{hint},
+      .pass = "upass.semacheck",
+      .message = msg,
+      .span = std::move(span),
+      .hint = std::string{hint},
   });
 }
 
@@ -82,10 +82,10 @@ void uPass_semacheck::check_attr_writes(const Lnast* ln) {
     if (c0.is_invalid() || c1.is_invalid() || c2.is_invalid()) {
       continue;  // malformed shape — lnastfmt's structural validator owns that
     }
-    auto attr_nid  = c1;
+    auto attr_nid = c1;
     auto value_nid = c2;
     for (auto n = ln->get_sibling_next(c2); !n.is_invalid(); n = ln->get_sibling_next(n)) {
-      attr_nid  = value_nid;
+      attr_nid = value_nid;
       value_nid = n;
     }
     if (!Lnast_ntype::is_const(ln->get_type(attr_nid))) {
@@ -93,12 +93,8 @@ void uPass_semacheck::check_attr_writes(const Lnast* ln) {
     }
     auto attr = ln->get_name(attr_nid);
     if (auto why = derived_attr_violation(attr); !why.empty()) {
-      emit_sema_error("read-only-attr-write",
-                      "type",
-                      std::format("cannot write attribute `.[{}]` — `{}` is {}", attr, attr, why),
-                      "read it with `.[attr]`; set max/min by declaring a type, e.g. `:U8` or `:Signed(max=,min=)`",
-                      ln,
-                      it);
+      emit_sema_error("read-only-attr-write", "type", std::format("cannot write attribute `.[{}]` — `{}` is {}", attr, attr, why),
+                      "read it with `.[attr]`; set max/min by declaring a type, e.g. `:U8` or `:Signed(max=,min=)`", ln, it);
       return;  // first violation only — matches the relocated lnastfmt behavior
     }
   }
@@ -123,15 +119,15 @@ void uPass_semacheck::check_scope(const Lnast* ln, const Lnast_nid& scope_stmts,
   // (firtool / XSCore output: thousands of declares × thousands of nested
   // if/case scopes) is quadratic and looked like a multi-minute hang. This is
   // now O(total declares).
-  absl::flat_hash_set<std::string>               here;   // names declared in THIS scope (redeclaration check)
-  std::vector<std::string> added;  // names THIS scope pushed into `visible` (undo on return)
+  absl::flat_hash_set<std::string> here;  // names declared in THIS scope (redeclaration check)
+  std::vector<std::string> added;         // names THIS scope pushed into `visible` (undo on return)
 
   // Restore `visible` to the caller's state on EVERY exit path — including the
   // early returns on a first violation — so siblings and the parent never see
   // this scope's names. erase() of an already-absent name (e.g. one released by
   // `store nil` below, or pushed twice across a release+redeclare) is a no-op.
   struct Scope_undo {
-    absl::flat_hash_set<std::string>&                     visible;
+    absl::flat_hash_set<std::string>& visible;
     const std::vector<std::string>& added;
     ~Scope_undo() {
       for (const auto& n : added) {
@@ -147,24 +143,16 @@ void uPass_semacheck::check_scope(const Lnast* ln, const Lnast_nid& scope_stmts,
       if (!c0.is_invalid() && Lnast_ntype::is_ref(ln->get_type(c0))) {
         auto name = std::string(ln->get_name(c0));
         if (here.contains(name)) {
-          emit_sema_error("redeclaration",
-                          "name",
-                          std::format("redeclaration of variable '{}' in the same scope (declare it only once)", name),
-                          std::format("to change its value, reassign (`{} = …`) instead of re-declaring", name),
-                          ln,
-                          c);
+          emit_sema_error("redeclaration", "name", std::format("redeclaration of variable '{}' in the same scope (declare it only once)", name),
+                          std::format("to change its value, reassign (`{} = …`) instead of re-declaring", name), ln, c);
           return;
         }
         // Not in `here`, so a hit in `visible` can only come from an ENCLOSING
         // frame (this scope's own names are all in `here`) — i.e. shadowing.
         if (visible.contains(name)) {
-          emit_sema_error(
-              "variable-shadowing",
-              "name",
-              std::format("declaration of '{}' shadows an outer-scope variable (variable shadowing is not allowed)", name),
-              "rename the inner variable",
-              ln,
-              c);
+          emit_sema_error("variable-shadowing", "name",
+                          std::format("declaration of '{}' shadows an outer-scope variable (variable shadowing is not allowed)", name),
+                          "rename the inner variable", ln, c);
           return;
         }
         here.insert(name);

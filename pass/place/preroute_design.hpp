@@ -14,13 +14,13 @@ namespace livehd::placement {
 // same pin index as design.pin2node, not the CSR traversal index. Retain only
 // when requested; ordinary placement must not copy its whole design for this.
 struct Preroute_design {
-  DreamPlace::native::Design                       design;
-  std::vector<std::string>                         pin_labels;
+  DreamPlace::native::Design design;
+  std::vector<std::string> pin_labels;
   // Exact physical pin identities of characterized constant-source instances.
-  std::set<std::string>                            tie_pins;
+  std::set<std::string> tie_pins;
   // Host-resolved exclusions belong to this exact final netlist snapshot.
   // Preserve them when constructing speculative repeater/demand views.
-  std::set<std::string>                            dont_touch_pins;
+  std::set<std::string> dont_touch_pins;
   // Retained SAT witnesses keyed by complete endpoint identities, not mutable net names.
   std::map<std::set<std::string>, physical::Shape> sat_routes;
 
@@ -28,8 +28,7 @@ struct Preroute_design {
     if (dont_touch_pins.empty()) {
       return false;
     }
-    return std::ranges::any_of(net.connections,
-                               [&](const auto& pin) { return dont_touch_pins.contains(physical::connection_label(pin)); });
+    return std::ranges::any_of(net.connections, [&](const auto& pin) { return dont_touch_pins.contains(physical::connection_label(pin)); });
   }
 };
 }  // namespace livehd::placement

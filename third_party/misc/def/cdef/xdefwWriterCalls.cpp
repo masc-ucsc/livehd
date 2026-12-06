@@ -113,9 +113,7 @@ void defwSetVersionCbk(::defwVoidCbkFnType p0) { LefDefParser::defwSetVersionCbk
 
 void defwSetViaCbk(::defwVoidCbkFnType p0) { LefDefParser::defwSetViaCbk((LefDefParser::defwVoidCbkFnType)p0); }
 
-void defwSetUnusedCallbacks(::defwVoidCbkFnType func) {
-  LefDefParser::defwSetUnusedCallbacks((LefDefParser::defwVoidCbkFnType)func);
-}
+void defwSetUnusedCallbacks(::defwVoidCbkFnType func) { LefDefParser::defwSetUnusedCallbacks((LefDefParser::defwVoidCbkFnType)func); }
 
 void defwSetLogFunction(::DEFI_LOG_FUNCTION p0) { LefDefParser::defwSetLogFunction(p0); }
 

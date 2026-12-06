@@ -30,13 +30,13 @@ namespace livehd::color {
 
 // What the window did -- for `--stats` and for the tests that pin the invariant.
 struct Size_window_stats {
-  uint64_t regions_in  = 0;  // regions before the window (connected components)
+  uint64_t regions_in = 0;   // regions before the window (connected components)
   uint64_t regions_out = 0;  // regions after
-  uint64_t merges      = 0;  // merge-small steps taken
-  uint64_t splits      = 0;  // regions that were split
-  uint64_t packed      = 0;  // isolated under-min regions folded into misc bins
-  uint64_t left_under  = 0;  // regions still under min: the def's whole body is below it
-  uint64_t left_over   = 0;  // regions still over max: indivisible (one huge node)
+  uint64_t merges = 0;       // merge-small steps taken
+  uint64_t splits = 0;       // regions that were split
+  uint64_t packed = 0;       // isolated under-min regions folded into misc bins
+  uint64_t left_under = 0;   // regions still under min: the def's whole body is below it
+  uint64_t left_over = 0;    // regions still over max: indivisible (one huge node)
 };
 
 // Reshape `node2id` so each region (= connected component of equal-id nodes)
@@ -77,7 +77,7 @@ struct Size_window_stats {
 // `name_weight` (default 1 = off) tilts the merge toward absorbing anonymous
 // (nid-named) crossings so surviving boundaries land on stable names -- see
 // Color_opts::name_weight. Direct callers/tests get the neutral default.
-[[nodiscard]] Node2Id apply_size_window(hhds::Graph* g, const Node2Id& node2id, uint64_t min_ge, uint64_t max_ge,
-                                        Size_window_stats* st = nullptr, int name_weight = 1);
+[[nodiscard]] Node2Id apply_size_window(hhds::Graph* g, const Node2Id& node2id, uint64_t min_ge, uint64_t max_ge, Size_window_stats* st = nullptr,
+                                        int name_weight = 1);
 
 }  // namespace livehd::color

@@ -14,21 +14,20 @@
 
 namespace livehd::placement {
 namespace {
-using Edge               = std::pair<int, int>;
+using Edge = std::pair<int, int>;
 constexpr double blocked = std::numeric_limits<double>::infinity();
 
 // Independent candidate oracle: explicitly walk all four-corner HVH/VHV
 // polylines, rather than using the implementation's rectangle sums/prefixes.
 double oracle(int cols, int a, int b, const std::map<Edge, double>& weights, bool l_only = false) {
-  const int  ax = a % cols, ay = a / cols, bx = b % cols, by = b / cols;
-  double     best      = blocked;
+  const int ax = a % cols, ay = a / cols, bx = b % cols, by = b / cols;
+  double best = blocked;
   const auto candidate = [&](std::vector<int> corners) {
     std::set<Edge> edges;
     for (size_t i = 1; i < corners.size(); ++i) {
       int cursor = corners[i - 1];
       while (cursor != corners[i]) {
-        const int next = cursor / cols == corners[i] / cols ? cursor + (cursor < corners[i] ? 1 : -1)
-                                                            : cursor + (cursor < corners[i] ? cols : -cols);
+        const int next = cursor / cols == corners[i] / cols ? cursor + (cursor < corners[i] ? 1 : -1) : cursor + (cursor < corners[i] ? cols : -cols);
         edges.emplace(std::minmax(cursor, next));
         cursor = next;
       }
@@ -68,8 +67,7 @@ std::map<Edge, double> weights(int cols, int rows, double horizontal = 1, double
   return result;
 }
 
-void check_connected(const Pattern_route& route, int cols, int rows, const std::vector<int>& vertices,
-                     const std::map<Edge, double>& weights) {
+void check_connected(const Pattern_route& route, int cols, int rows, const std::vector<int>& vertices, const std::map<Edge, double>& weights) {
   ASSERT_EQ(route.status, Pattern_route_status::complete);
   EXPECT_TRUE(std::ranges::is_sorted(route.edges));
   EXPECT_EQ(std::set<Edge>(route.edges.begin(), route.edges.end()).size(), route.edges.size());
@@ -88,8 +86,8 @@ void check_connected(const Pattern_route& route, int cols, int rows, const std::
     ASSERT_LT(b, cols * rows);
     EXPECT_EQ(std::abs(a % cols - b % cols) + std::abs(a / cols - b / cols), 1);
     ASSERT_TRUE(std::isfinite(weights.at({a, b})));
-    cost                    += weights.at({a, b});
-    parent[size_t(root(a))]  = root(b);
+    cost += weights.at({a, b});
+    parent[size_t(root(a))] = root(b);
   }
   for (int t : vertices) {
     EXPECT_EQ(root(t), root(vertices.front()));
@@ -99,7 +97,7 @@ void check_connected(const Pattern_route& route, int cols, int rows, const std::
 }  // namespace
 
 TEST(FastRoutePattern, CandidateCostMatchesIndependentRectangularGridOracle) {
-  std::mt19937                                 random(1729);
+  std::mt19937 random(1729);
   const std::vector<std::pair<size_t, size_t>> branches{
       {0, 1}
   };
@@ -117,8 +115,8 @@ TEST(FastRoutePattern, CandidateCostMatchesIndependentRectangularGridOracle) {
       for (int a = 0; a < cols * rows; ++a) {
         for (int b = a + 1; b < cols * rows; ++b) {
           const std::vector<int> vertices{a, b};
-          const auto             result   = fast_route_pattern(cols, rows, vertices, branches, cost, 10000);
-          const double           expected = oracle(cols, a, b, grid);
+          const auto result = fast_route_pattern(cols, rows, vertices, branches, cost, 10000);
+          const double expected = oracle(cols, a, b, grid);
           if (std::isfinite(expected)) {
             ASSERT_EQ(result.status, Pattern_route_status::complete) << cols << 'x' << rows << ' ' << a << ' ' << b;
             EXPECT_DOUBLE_EQ(result.cost, expected);
@@ -129,12 +127,12 @@ TEST(FastRoutePattern, CandidateCostMatchesIndependentRectangularGridOracle) {
             EXPECT_EQ(result.cost, 0);
           }
           const std::vector<int> reverse{b, a};
-          const auto             reversed = fast_route_pattern(cols, rows, reverse, branches, cost, 10000);
+          const auto reversed = fast_route_pattern(cols, rows, reverse, branches, cost, 10000);
           EXPECT_EQ(result.status, reversed.status);
           EXPECT_EQ(result.edges, reversed.edges);
           EXPECT_EQ(result.cost, reversed.cost);
-          const auto   fast          = fast_route_pattern(cols, rows, vertices, branches, cost, 10000, Pattern_route_mode::l_first);
-          const double l_cost        = oracle(cols, a, b, grid, true);
+          const auto fast = fast_route_pattern(cols, rows, vertices, branches, cost, 10000, Pattern_route_mode::l_first);
+          const double l_cost = oracle(cols, a, b, grid, true);
           const double fast_expected = std::isfinite(l_cost) ? l_cost : expected;
           if (std::isfinite(fast_expected)) {
             ASSERT_EQ(fast.status, Pattern_route_status::complete);
@@ -154,10 +152,10 @@ TEST(FastRoutePattern, CandidateCostMatchesIndependentRectangularGridOracle) {
 }
 
 TEST(FastRoutePattern, InteriorZRoutesAroundBothForbiddenLBends) {
-  auto grid      = weights(5, 5);
-  grid[{0, 1}]   = blocked;
+  auto grid = weights(5, 5);
+  grid[{0, 1}] = blocked;
   grid[{20, 21}] = blocked;
-  const std::vector<int>                       vertices{0, 24};
+  const std::vector<int> vertices{0, 24};
   const std::vector<std::pair<size_t, size_t>> branches{
       {0, 1}
   };
@@ -165,26 +163,19 @@ TEST(FastRoutePattern, InteriorZRoutesAroundBothForbiddenLBends) {
   check_connected(result, 5, 5, vertices, grid);
   EXPECT_EQ(result.cost, 8);
   EXPECT_EQ(result.edges.size(), 8);
-  const auto l_first = fast_route_pattern(
-      5,
-      5,
-      vertices,
-      branches,
-      [&](int a, int b) { return grid.at({a, b}); },
-      1000,
-      Pattern_route_mode::l_first);
+  const auto l_first = fast_route_pattern(5, 5, vertices, branches, [&](int a, int b) { return grid.at({a, b}); }, 1000, Pattern_route_mode::l_first);
   check_connected(l_first, 5, 5, vertices, grid);
   EXPECT_EQ(l_first.cost, result.cost);
 }
 
 TEST(FastRoutePattern, LFirstAvoidsScanningTheRectangle) {
-  constexpr int                                cols = 1024, rows = 511;
-  const std::vector<int>                       vertices{0, cols * rows - 1};
+  constexpr int cols = 1024, rows = 511;
+  const std::vector<int> vertices{0, cols * rows - 1};
   const std::vector<std::pair<size_t, size_t>> branches{
       {0, 1}
   };
-  size_t     calls = 0;
-  const auto cost  = [&](int a, int b) {
+  size_t calls = 0;
+  const auto cost = [&](int a, int b) {
     ++calls;
     EXPECT_TRUE(b - a == 1 || b - a == cols);
     return b - a == cols ? 2.0 : 3.0;
@@ -208,12 +199,12 @@ TEST(FastRoutePattern, LFirstQualityTradeoffIsExplicit) {
       value = 10;
     }
   }
-  const std::vector<int>                       vertices{0, 24};
+  const std::vector<int> vertices{0, 24};
   const std::vector<std::pair<size_t, size_t>> branches{
       {0, 1}
   };
-  const auto cost       = [&](int a, int b) { return grid.at({a, b}); };
-  const auto fast       = fast_route_pattern(5, 5, vertices, branches, cost, 1000, Pattern_route_mode::l_first);
+  const auto cost = [&](int a, int b) { return grid.at({a, b}); };
+  const auto fast = fast_route_pattern(5, 5, vertices, branches, cost, 1000, Pattern_route_mode::l_first);
   const auto exhaustive = fast_route_pattern(5, 5, vertices, branches, cost, 1000);
   check_connected(fast, 5, 5, vertices, grid);
   check_connected(exhaustive, 5, 5, vertices, grid);
@@ -223,9 +214,9 @@ TEST(FastRoutePattern, LFirstQualityTradeoffIsExplicit) {
 }
 
 TEST(FastRoutePattern, ArbitraryDegreeTopologySharesMetalOncePerNet) {
-  const auto                                   grid = weights(7, 7, 3, 2);
+  const auto grid = weights(7, 7, 3, 2);
   // Degree six, beyond FastRoute's fixed three-neighbor Steiner node layout.
-  const std::vector<int>                       vertices{24, 0, 6, 42, 48, 3, 45, 24};
+  const std::vector<int> vertices{24, 0, 6, 42, 48, 3, 45, 24};
   const std::vector<std::pair<size_t, size_t>> branches{
       {0, 1},
       {0, 2},
@@ -237,11 +228,8 @@ TEST(FastRoutePattern, ArbitraryDegreeTopologySharesMetalOncePerNet) {
       {1, 0}
   };
   std::map<Edge, size_t> calls;
-  const auto             result = fast_route_pattern(
-      7,
-      7,
-      vertices,
-      branches,
+  const auto result = fast_route_pattern(
+      7, 7, vertices, branches,
       [&](int a, int b) {
         ++calls[{a, b}];
         return grid.at({a, b});
@@ -258,9 +246,9 @@ TEST(FastRoutePattern, ArbitraryDegreeTopologySharesMetalOncePerNet) {
 }
 
 TEST(FastRoutePattern, FailedLaterBranchNeverPublishesEarlierPartialRoute) {
-  auto grid    = weights(6, 3);
+  auto grid = weights(6, 3);
   grid[{1, 2}] = std::numeric_limits<double>::quiet_NaN();
-  const std::vector<int>                       vertices{0, 1, 2};
+  const std::vector<int> vertices{0, 1, 2};
   const std::vector<std::pair<size_t, size_t>> branches{
       {0, 1},
       {1, 2}
@@ -274,8 +262,8 @@ TEST(FastRoutePattern, FailedLaterBranchNeverPublishesEarlierPartialRoute) {
 }
 
 TEST(FastRoutePattern, ExhaustionNeverPublishesPartialOrUnscoredSuccess) {
-  const auto                                   grid = weights(8, 7);
-  const std::vector<int>                       vertices{0, 1, 55};
+  const auto grid = weights(8, 7);
+  const std::vector<int> vertices{0, 1, 55};
   const std::vector<std::pair<size_t, size_t>> branches{
       {0, 1},
       {1, 2}
@@ -298,9 +286,9 @@ TEST(FastRoutePattern, ExhaustionNeverPublishesPartialOrUnscoredSuccess) {
 }
 
 TEST(FastRoutePattern, CoincidentVerticesAndDisconnectedCallerTopology) {
-  const auto             cost = [](int, int) { return 1.0; };
+  const auto cost = [](int, int) { return 1.0; };
   const std::vector<int> coincident{3, 3, 3}, separated{3, 5};
-  const auto             zero = fast_route_pattern(9, 2, coincident, {}, cost, 10);
+  const auto zero = fast_route_pattern(9, 2, coincident, {}, cost, 10);
   EXPECT_EQ(zero.status, Pattern_route_status::complete);
   EXPECT_TRUE(zero.edges.empty());
   EXPECT_EQ(zero.cost, 0);
@@ -310,8 +298,8 @@ TEST(FastRoutePattern, CoincidentVerticesAndDisconnectedCallerTopology) {
 }
 
 TEST(FastRoutePattern, RejectsMalformedInputAndNegativeCosts) {
-  const auto                                   cost = [](int, int) { return 1.0; };
-  const std::vector<int>                       vertices{0, 1}, outside{0, 4};
+  const auto cost = [](int, int) { return 1.0; };
+  const std::vector<int> vertices{0, 1}, outside{0, 4};
   const std::vector<std::pair<size_t, size_t>> branches{
       {0, 1}
   },

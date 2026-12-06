@@ -20,14 +20,14 @@ namespace gu = livehd::graph_util;
 // The sized test library (INVx1/x2/x4: 10 ps + 4/2/1 ps per fF, 1/2/4 fF pins, area 1/2/4) over a mapped graph
 // library, with one virtual clock: inputs launch at 0, outputs are checked at the period with 100 fF behind them.
 struct Design {
-  hhds::GraphLibrary          library;
-  tmap::Match_library         cells = tmap::test::timed_library_of(tmap::test::sized_library());
+  hhds::GraphLibrary library;
+  tmap::Match_library cells = tmap::test::timed_library_of(tmap::test::sized_library());
   timing::fast::Report_inputs inputs;
 
   explicit Design(double period_ps, bool select = true) {
     inputs.liberty_text = tmap::test::sized_library();
-    inputs.sdc_text     = std::format("create_clock -name v -period {}\n", period_ps);
-    inputs.io_load_ff   = 100;
+    inputs.sdc_text = std::format("create_clock -name v -period {}\n", period_ps);
+    inputs.io_load_ff = 100;
     inputs.time_unit_ps = 1;
     if (select) {
       inputs.critical_targets = timing::fast::Critical_target_policy{10, 100};
@@ -52,7 +52,7 @@ struct Design {
     auto top = library.create_io("top");
     top->add_input("a", 1);
     top->add_output("y", 2);
-    auto       g  = top->create_graph();
+    auto g = top->create_graph();
     const auto u1 = cell(*g, first, "g0_" + first), u2 = cell(*g, second, "g1_" + second);
     g->get_input_pin("a").connect_sink(u1.create_sink_pin("A"));
     u1.create_driver_pin("Y").connect_sink(u2.create_sink_pin("A"));
@@ -74,8 +74,8 @@ std::string cell_of(hhds::Graph& g, std::string_view prefix) {
 
 TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
   // 14 + 410 ps against 300: the last inverter drives 100 fF. x2 meets it (18 + 210); x4 would only add slack.
-  Design     d(300);
-  const auto g     = d.chain("INVx1", "INVx1");
+  Design d(300);
+  const auto g = d.chain("INVx1", "INVx1");
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
   EXPECT_EQ(stats.population, 2u);
   EXPECT_EQ(stats.violating, 2u);
@@ -96,8 +96,8 @@ TEST(DesignSizer, AViolatingPathTakesTheSmallestSizeThatMeetsIt) {
 TEST(DesignSizer, SlackBeyondTheGuardBandIsTradedForArea) {
   // 11 + 110 ps against 480 with a 48 ps guard: x1 would leave 480 - 424 = 56... the last cell at x1 is 14 + 410,
   // at x2 18 + 210. Both clear the guard, so the smallest wins.
-  Design     d(480);
-  const auto g     = d.chain("INVx1", "INVx4");
+  Design d(480);
+  const auto g = d.chain("INVx1", "INVx4");
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
   EXPECT_EQ(stats.violating, 0u);
   EXPECT_EQ(stats.downsized, 1u);
@@ -106,8 +106,8 @@ TEST(DesignSizer, SlackBeyondTheGuardBandIsTradedForArea) {
 }
 
 TEST(DesignSizer, AreaOnlySweepMeasuresItsInitialViolation) {
-  Design     d(300);
-  const auto g     = d.chain("INVx1", "INVx1");
+  Design d(300);
+  const auto g = d.chain("INVx1", "INVx1");
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, {.delay_sweeps = 0});
   EXPECT_NEAR(stats.wns_before_ps, -124, 0.5);
   EXPECT_NEAR(stats.tns_before_ps, stats.tns_after_ps, 0.01);
@@ -117,8 +117,8 @@ TEST(DesignSizer, AreaOnlySweepMeasuresItsInitialViolation) {
 
 TEST(DesignSizer, AnAreaMoveStopsAtTheGuardBand) {
   // Against 450 the guard is 45 ps: x1 leaves 450 - 424 = 26, inside it; x2 leaves 222.
-  Design     d(450);
-  const auto g     = d.chain("INVx1", "INVx4");
+  Design d(450);
+  const auto g = d.chain("INVx1", "INVx4");
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
   EXPECT_EQ(stats.downsized, 1u);
   EXPECT_EQ(cell_of(*g, "g1_"), "INVx2");
@@ -127,7 +127,7 @@ TEST(DesignSizer, AnAreaMoveStopsAtTheGuardBand) {
 
 TEST(DesignSizer, TheOccurrencesOfOneDefinitionCellChangeTogether) {
   Design d(300);
-  auto   stage = d.library.create_io("stage");
+  auto stage = d.library.create_io("stage");
   stage->add_input("a", 1);
   stage->add_output("y", 2);
   auto sg = stage->create_graph();
@@ -161,8 +161,8 @@ TEST(DesignSizer, TheOccurrencesOfOneDefinitionCellChangeTogether) {
 }
 
 TEST(DesignSizer, NothingIsSelectedWithoutAPolicy) {
-  Design     d(300, false);
-  const auto g     = d.chain("INVx1", "INVx1");
+  Design d(300, false);
+  const auto g = d.chain("INVx1", "INVx1");
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
   EXPECT_EQ(stats.trials, 0u);
   EXPECT_EQ(stats.upsized + stats.downsized, 0u);
@@ -170,10 +170,10 @@ TEST(DesignSizer, NothingIsSelectedWithoutAPolicy) {
 }
 
 TEST(DesignSizer, ARefusedAdmissionKeepsTheDesign) {
-  Design                    d(300);
-  const auto                g = d.chain("INVx1", "INVx1");
+  Design d(300);
+  const auto g = d.chain("INVx1", "INVx1");
   tmap::Design_size_options options;
-  options.admit    = [] { return false; };
+  options.admit = [] { return false; };
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells, options);
   EXPECT_TRUE(stats.stopped);
   EXPECT_EQ(stats.trials, 0u);
@@ -184,18 +184,17 @@ TEST(DesignSizer, ALateInputTakesTheFasterOfTwoPinsThatReadTheSameWay) {
   // NAND2: pin A is 20 ps faster than pin B. The inverted input is late (14 ps) and sits on B: 14 + 30 + 400 against
   // b on A at 10 + 400. After the trade the worst is b on B, 30 + 400; then x2 halves the 400.
   Design d(200);
-  auto   top = d.library.create_io("top");
+  auto top = d.library.create_io("top");
   top->add_input("a", 1);
   top->add_input("b", 2);
   top->add_output("y", 3);
-  auto       g   = top->create_graph();
+  auto g = top->create_graph();
   const auto inv = d.cell(*g, "INVx1", "g0_INVx1"), nand = d.cell(*g, "NAND2x1", "g1_NAND2x1");
   g->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
   g->get_input_pin("b").connect_sink(nand.create_sink_pin("A"));
   inv.create_driver_pin("Y").connect_sink(nand.create_sink_pin("B"));
   nand.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
-  const auto late  = nand.get_sink_pin("B").get_driver_pin().get_class_index(),
-             early = nand.get_sink_pin("A").get_driver_pin().get_class_index();
+  const auto late = nand.get_sink_pin("B").get_driver_pin().get_class_index(), early = nand.get_sink_pin("A").get_driver_pin().get_class_index();
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
   EXPECT_NEAR(stats.wns_before_ps, 200 - 444, 0.5);
   EXPECT_EQ(stats.swapped, 1u);
@@ -213,17 +212,17 @@ TEST(DesignSizer, ALateInputTakesTheFasterOfTwoPinsThatReadTheSameWay) {
 TEST(DesignSizer, TwoPinsTradeOnlyWhenTheLateOneGains) {
   // The late input is already on the faster pin.
   Design d(200);
-  auto   top = d.library.create_io("top");
+  auto top = d.library.create_io("top");
   top->add_input("a", 1);
   top->add_input("b", 2);
   top->add_output("y", 3);
-  auto       g   = top->create_graph();
+  auto g = top->create_graph();
   const auto inv = d.cell(*g, "INVx1", "g0_INVx1"), nand = d.cell(*g, "NAND2x1", "g1_NAND2x1");
   g->get_input_pin("a").connect_sink(inv.create_sink_pin("A"));
   g->get_input_pin("b").connect_sink(nand.create_sink_pin("B"));
   inv.create_driver_pin("Y").connect_sink(nand.create_sink_pin("A"));
   nand.create_driver_pin("Y").connect_sink(g->get_output_pin("y"));
-  const auto late  = nand.get_sink_pin("A").get_driver_pin().get_class_index();
+  const auto late = nand.get_sink_pin("A").get_driver_pin().get_class_index();
   const auto stats = tmap::size_design(d.library, "top", d.inputs, d.cells);
   EXPECT_EQ(stats.swapped, 0u);
   EXPECT_TRUE(nand.get_sink_pin("A").get_driver_pin().get_class_index() == late);

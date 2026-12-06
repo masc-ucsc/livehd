@@ -45,25 +45,25 @@ namespace livehd::cprop_summary {
 
 struct Record {
   std::string graph;
-  size_t      nodes_in    = 0;
-  size_t      nodes_out   = 0;
+  size_t nodes_in = 0;
+  size_t nodes_out = 0;
   std::string by_op;
-  double      ms          = 0;
-  size_t      rules_fired = 0;
-  size_t      creates     = 0;
-  size_t      aeg_bytes   = 0;
-  size_t      aeg_cap_bytes = 0;
-  size_t      lg_bytes    = 0;
-  size_t      lg_bytes_v1 = 0;
+  double ms = 0;
+  size_t rules_fired = 0;
+  size_t creates = 0;
+  size_t aeg_bytes = 0;
+  size_t aeg_cap_bytes = 0;
+  size_t lg_bytes = 0;
+  size_t lg_bytes_v1 = 0;
 };
 
 // Measures one body transform: construct before the engine runs, call finish()
 // after. A disabled probe does nothing and costs nothing.
 class Probe {
-  bool                                  enabled_;
-  absl::flat_hash_set<uint64_t>         before_;
-  size_t                                nodes_in_ = 0;
-  size_t                                edges_in_ = 0;
+  bool enabled_;
+  absl::flat_hash_set<uint64_t> before_;
+  size_t nodes_in_ = 0;
+  size_t edges_in_ = 0;
   std::chrono::steady_clock::time_point start_;
 
 public:
@@ -91,13 +91,13 @@ public:
       return r;
     }
     r.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_).count();
-    r.graph       = std::string{name};
-    r.nodes_in    = nodes_in_;
+    r.graph = std::string{name};
+    r.nodes_in = nodes_in_;
     r.rules_fired = rules_fired;
-    r.aeg_bytes   = aeg_bytes;
+    r.aeg_bytes = aeg_bytes;
     r.aeg_cap_bytes = aeg_cap_bytes;
     std::map<std::string, size_t> ops;
-    size_t                        edges = 0;
+    size_t edges = 0;
     for (auto node : g.body().nodes()) {
       ++r.nodes_out;
       if (!before_.contains(static_cast<uint64_t>(node.get_class_index().value))) {

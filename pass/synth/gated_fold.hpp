@@ -19,13 +19,13 @@ struct Icg_cell_pins {
 };
 
 struct Gated_fold_options {
-  std::string                domain_clock;  // the design input whose gated registers fold
+  std::string domain_clock;  // the design input whose gated registers fold
   std::vector<Icg_cell_pins> icg_cells;
-  uint32_t                   max_enable_nodes = 256;  // the largest enable cone cloned per gate
+  uint32_t max_enable_nodes = 256;  // the largest enable cone cloned per gate
   // Fold the gates whose enable storage samples at the falling edge
   // (negedge-and, latch-or) too: cycle-equivalent only under the half-cycle
   // enable contract. Otherwise they retain with gated-fall-sample.
-  bool                       fall_sample      = false;
+  bool fall_sample = false;
 };
 
 // One register's clock-gate outcome. `code` is "fold" for a folded register,
@@ -33,15 +33,15 @@ struct Gated_fold_options {
 // input and the original gated clock its new clock AND reads (folded only);
 // `gate` is what region emission may drop once nothing reads it.
 struct Gated_fold_hint {
-  std::string      code;
-  hhds::Pin_class  root, gclk, enable;  // enable: the gate's cycle-level enable net in the flat top
-  hhds::Node_class gate;                // the gate's top-level instance or enable latch, when it has one
+  std::string code;
+  hhds::Pin_class root, gclk, enable;  // enable: the gate's cycle-level enable net in the flat top
+  hhds::Node_class gate;               // the gate's top-level instance or enable latch, when it has one
 };
 
 struct Gated_fold_result {
   absl::flat_hash_map<hhds::Node_class, Gated_fold_hint> registers;  // every register on a non-input clock
-  std::map<std::string, uint64_t>                        gates;      // folded registers by recognized gate kind
-  std::map<std::string, uint64_t>                        refused;    // gated registers left alone, by reason code
+  std::map<std::string, uint64_t> gates;                             // folded registers by recognized gate kind
+  std::map<std::string, uint64_t> refused;                           // gated registers left alone, by reason code
 };
 
 // The 2d-domplace gated-clock fold (U21), on the flat source of the design top

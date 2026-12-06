@@ -11,10 +11,10 @@ using cvc5::Kind;
 namespace {
 struct Fixture {
   cvc5::TermManager tm;
-  cvc5::Sort        idx  = tm.mkBitVectorSort(2);
-  cvc5::Sort        elem = tm.mkBitVectorSort(8);
-  cvc5::Sort        arr  = tm.mkArraySort(idx, elem);
-  cvc5::Term        t(Kind k, std::initializer_list<cvc5::Term> a) { return tm.mkTerm(k, std::vector<cvc5::Term>(a)); }
+  cvc5::Sort idx = tm.mkBitVectorSort(2);
+  cvc5::Sort elem = tm.mkBitVectorSort(8);
+  cvc5::Sort arr = tm.mkArraySort(idx, elem);
+  cvc5::Term t(Kind k, std::initializer_list<cvc5::Term> a) { return tm.mkTerm(k, std::vector<cvc5::Term>(a)); }
   // A blasted and a plain Fresh_solver must agree on `f`.
   void same_result(const cvc5::Term& f, bool expect_sat) {
     for (uint32_t bits : {0u, 5u}) {
@@ -33,13 +33,11 @@ struct Fixture {
 
 TEST(ArrayBlast, ReadOverWriteAndExtensionalityAreValid) {
   Fixture f;
-  auto    a = f.tm.mkConst(f.arr, "a"), b = f.tm.mkConst(f.arr, "b");
-  auto    i = f.tm.mkConst(f.idx, "i"), j = f.tm.mkConst(f.idx, "j"), v = f.tm.mkConst(f.elem, "v");
-  auto    c = f.tm.mkConst(f.tm.getBooleanSort(), "c");
+  auto a = f.tm.mkConst(f.arr, "a"), b = f.tm.mkConst(f.arr, "b");
+  auto i = f.tm.mkConst(f.idx, "i"), j = f.tm.mkConst(f.idx, "j"), v = f.tm.mkConst(f.elem, "v");
+  auto c = f.tm.mkConst(f.tm.getBooleanSort(), "c");
   // select(store(a,i,v),j) == ite(i==j, v, select(a,j))
-  auto rw = f.t(Kind::EQUAL,
-                {f.t(Kind::SELECT, {f.t(Kind::STORE, {a, i, v}), j}),
-                 f.t(Kind::ITE, {f.t(Kind::EQUAL, {i, j}), v, f.t(Kind::SELECT, {a, j})})});
+  auto rw = f.t(Kind::EQUAL, {f.t(Kind::SELECT, {f.t(Kind::STORE, {a, i, v}), j}), f.t(Kind::ITE, {f.t(Kind::EQUAL, {i, j}), v, f.t(Kind::SELECT, {a, j})})});
   f.same_result(f.t(Kind::NOT, {rw}), false);
   // a == store(a, i, select(a, i))
   f.same_result(f.t(Kind::DISTINCT, {a, f.t(Kind::STORE, {a, i, f.t(Kind::SELECT, {a, i})})}), false);
@@ -58,21 +56,19 @@ TEST(ArrayBlast, ReadOverWriteAndExtensionalityAreValid) {
 
 TEST(ArrayBlast, ConstantArraysAndSatisfiableQueries) {
   Fixture f;
-  auto    zero = f.tm.mkConstArray(f.arr, f.tm.mkBitVector(8, 0));
-  auto    a = f.tm.mkConst(f.arr, "a"), i = f.tm.mkConst(f.idx, "i"), v = f.tm.mkConst(f.elem, "v");
-  auto    st = f.t(Kind::STORE, {zero, f.tm.mkBitVector(2, 1), f.tm.mkBitVector(8, 7)});
+  auto zero = f.tm.mkConstArray(f.arr, f.tm.mkBitVector(8, 0));
+  auto a = f.tm.mkConst(f.arr, "a"), i = f.tm.mkConst(f.idx, "i"), v = f.tm.mkConst(f.elem, "v");
+  auto st = f.t(Kind::STORE, {zero, f.tm.mkBitVector(2, 1), f.tm.mkBitVector(8, 7)});
   // the stored constant reads back, every other entry stays 0
-  f.same_result(f.t(Kind::AND,
-                    {f.t(Kind::EQUAL, {f.t(Kind::SELECT, {st, i}), v}), f.t(Kind::DISTINCT, {v, f.tm.mkBitVector(8, 0)}),
-                     f.t(Kind::DISTINCT, {v, f.tm.mkBitVector(8, 7)})}),
+  f.same_result(f.t(Kind::AND, {f.t(Kind::EQUAL, {f.t(Kind::SELECT, {st, i}), v}), f.t(Kind::DISTINCT, {v, f.tm.mkBitVector(8, 0)}),
+                                f.t(Kind::DISTINCT, {v, f.tm.mkBitVector(8, 7)})}),
                 false);
-  f.same_result(f.t(Kind::AND, {f.t(Kind::EQUAL, {a, st}), f.t(Kind::EQUAL, {f.t(Kind::SELECT, {a, i}), f.tm.mkBitVector(8, 7)})}),
-                true);
+  f.same_result(f.t(Kind::AND, {f.t(Kind::EQUAL, {a, st}), f.t(Kind::EQUAL, {f.t(Kind::SELECT, {a, i}), f.tm.mkBitVector(8, 7)})}), true);
 }
 
 TEST(ArrayBlast, ModelsAndValuesFollowTheRewrite) {
-  Fixture      f;
-  auto         a = f.tm.mkConst(f.arr, "a"), i = f.tm.mkConst(f.idx, "i"), v = f.tm.mkConst(f.elem, "v");
+  Fixture f;
+  auto a = f.tm.mkConst(f.arr, "a"), i = f.tm.mkConst(f.idx, "i"), v = f.tm.mkConst(f.elem, "v");
   Fresh_solver s(f.tm);
   s.setLogic("QF_ABV");
   s.set_profile("internal", Solver_query_ctx{.has_mem = true, .witness = true});
@@ -94,10 +90,10 @@ TEST(ArrayBlast, ModelsAndValuesFollowTheRewrite) {
 
 TEST(ArrayBlast, LargeArraysStayArrays) {
   cvc5::TermManager tm;
-  Array_blaster     blaster(tm, 5);
-  auto              big = tm.mkConst(tm.mkArraySort(tm.mkBitVectorSort(8), tm.mkBitVectorSort(8)), "big");
-  auto              i   = tm.mkConst(tm.mkBitVectorSort(8), "i");
-  auto              rd  = tm.mkTerm(Kind::SELECT, {big, i});
+  Array_blaster blaster(tm, 5);
+  auto big = tm.mkConst(tm.mkArraySort(tm.mkBitVectorSort(8), tm.mkBitVectorSort(8)), "big");
+  auto i = tm.mkConst(tm.mkBitVectorSort(8), "i");
+  auto rd = tm.mkTerm(Kind::SELECT, {big, i});
   EXPECT_EQ(blaster.rewrite(rd), rd);
   EXPECT_TRUE(blaster.saw_large_array());
   EXPECT_FALSE(blaster.failed());
@@ -106,12 +102,11 @@ TEST(ArrayBlast, LargeArraysStayArrays) {
 // Random store/select/ite programs over two 4-entry arrays: the blasted and the
 // array-theory solvers must agree on every query.
 TEST(ArrayBlast, RandomProgramsAgree) {
-  Fixture                         f;
-  std::mt19937                    rng(7);
-  std::vector<cvc5::Term>         arrays = {f.tm.mkConst(f.arr, "a"), f.tm.mkConst(f.arr, "b"),
-                                            f.tm.mkConstArray(f.arr, f.tm.mkBitVector(8, 3))};
-  std::vector<cvc5::Term>         idxs   = {f.tm.mkConst(f.idx, "i"), f.tm.mkConst(f.idx, "j"), f.tm.mkBitVector(2, 1)};
-  std::vector<cvc5::Term>         vals   = {f.tm.mkConst(f.elem, "x"), f.tm.mkConst(f.elem, "y"), f.tm.mkBitVector(8, 5)};
+  Fixture f;
+  std::mt19937 rng(7);
+  std::vector<cvc5::Term> arrays = {f.tm.mkConst(f.arr, "a"), f.tm.mkConst(f.arr, "b"), f.tm.mkConstArray(f.arr, f.tm.mkBitVector(8, 3))};
+  std::vector<cvc5::Term> idxs = {f.tm.mkConst(f.idx, "i"), f.tm.mkConst(f.idx, "j"), f.tm.mkBitVector(2, 1)};
+  std::vector<cvc5::Term> vals = {f.tm.mkConst(f.elem, "x"), f.tm.mkConst(f.elem, "y"), f.tm.mkBitVector(8, 5)};
   std::uniform_int_distribution<> pick(0, 2);
   for (int round = 0; round < 12; ++round) {
     std::vector<cvc5::Term> pool = arrays;

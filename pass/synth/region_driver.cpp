@@ -46,8 +46,8 @@ namespace gu = livehd::graph_util;
 
 float ware_delay_target(std::string_view value) {
   const std::string text{value};
-  char*             end    = nullptr;
-  const float       target = std::strtof(text.c_str(), &end);
+  char* end = nullptr;
+  const float target = std::strtof(text.c_str(), &end);
   return end != text.c_str() && *end == '\0' && std::isfinite(target) && target > 0 ? target : 0.0f;
 }
 
@@ -108,8 +108,8 @@ double Region_driver::reg_margin_ps() const {
     // region's budget.
     return dff_.has_value() ? dff_->clk_to_q_ps + dff_->setup_ps : 0.0;
   }
-  char*        end = nullptr;
-  const double v   = std::strtod(opts_.reg_margin.c_str(), &end);
+  char* end = nullptr;
+  const double v = std::strtod(opts_.reg_margin.c_str(), &end);
   return (end != opts_.reg_margin.c_str() && *end == '\0' && v > 0.0) ? v : 0.0;
 }
 
@@ -132,9 +132,7 @@ bool Region_driver::timing_requested() const {
     return true;
   }
   const auto timed = [](const Region_opts_map& map) {
-    return std::any_of(map.begin(), map.end(), [](const auto& kv) {
-      return kv.second.delay.has_value() && !kv.second.delay->empty();
-    });
+    return std::any_of(map.begin(), map.end(), [](const auto& kv) { return kv.second.delay.has_value() && !kv.second.delay->empty(); });
   };
   if (timed(region_opts_cli_)) {
     return true;
@@ -150,12 +148,12 @@ void Region_driver::ensure_dff_cells() {
   if (!startup_opts_.map_register || dff_preset_) {
     return;
   }
-  auto sel          = liberty::resolve_dff_cells(startup_opts_.library, startup_opts_.dff_cell);
-  dff_              = sel.base;
-  dff_ladder_       = sel.ladder;
+  auto sel = liberty::resolve_dff_cells(startup_opts_.library, startup_opts_.dff_cell);
+  dff_ = sel.base;
+  dff_ladder_ = sel.ladder;
   areset_ladder_[0] = sel.areset_ladder[0];
   areset_ladder_[1] = sel.areset_ladder[1];
-  icg_ladder_       = sel.icg_ladder;
+  icg_ladder_ = sel.icg_ladder;
   copy_latch_ladders(sel);
   if (dff_.has_value() && dff_ladder_.empty()) {
     dff_ladder_.push_back(*dff_);  // a ladder always has its base rung
@@ -173,24 +171,13 @@ void Region_driver::report_register_cell() const {
       std::print(
           "[pass.abc] register cell: {} (d={}, clk={}, {}={}{}); drive ladder: {}; overhead clk->Q {:.1f} + setup {:.1f} ps "
           "(reg_margin={} -> {:.1f} ps)\n",
-          dff_->name,
-          dff_->d_pin,
-          dff_->clk_pin,
-          dff_->q_inverted ? "qn" : "q",
-          dff_->q_pin,
-          dff_->q_inverted ? ", output inverted" : "",
-          rungs,
-          dff_->clk_to_q_ps,
-          dff_->setup_ps,
-          startup_opts_.reg_margin,
-          reg_margin_ps(),
-          opts_.reverse_barrel);
+          dff_->name, dff_->d_pin, dff_->clk_pin, dff_->q_inverted ? "qn" : "q", dff_->q_pin, dff_->q_inverted ? ", output inverted" : "", rungs,
+          dff_->clk_to_q_ps, dff_->setup_ps, startup_opts_.reg_margin, reg_margin_ps(), opts_.reverse_barrel);
     }
     if (!dff_.has_value()) {
       livehd::diag::warn("pass.abc", "no-dff-cell", "unsupported")
           .msg("pass.abc register=true: no {} in '{}' — keeping flops native (no DFF-cell mapping)",
-               startup_opts_.dff_cell.empty() ? "plain posedge D-flop cell" : std::format("cell '{}'", startup_opts_.dff_cell),
-               startup_opts_.library)
+               startup_opts_.dff_cell.empty() ? "plain posedge D-flop cell" : std::format("cell '{}'", startup_opts_.dff_cell), startup_opts_.library)
           .emit();
     }
   }
@@ -211,7 +198,7 @@ bool parse_region_opts_entry(const rapidjson::Value& v, Region_opts& ro, std::st
   }
   for (const auto& mem : v.GetObject()) {
     const std::string_view key{mem.name.GetString(), mem.name.GetStringLength()};
-    const auto&            val = mem.value;
+    const auto& val = mem.value;
     if (key == "ware") {
       if (!val.IsBool()) {
         return bad("'ware' must be true or false");
@@ -275,21 +262,17 @@ bool parse_region_opts_entry(const rapidjson::Value& v, Region_opts& ro, std::st
 
 bool parse_region_opts_object(const rapidjson::Value& obj, Region_opts_map& out, std::string_view where) {
   if (!obj.IsObject()) {
-    livehd::diag::err("pass.abc", "region-opts", "io")
-        .msg("{}: region_opts must be a JSON object keyed by color id", where)
-        .fatal();
+    livehd::diag::err("pass.abc", "region-opts", "io").msg("{}: region_opts must be a JSON object keyed by color id", where).fatal();
     return false;
   }
   for (const auto& mem : obj.GetObject()) {
     const std::string_view key{mem.name.GetString(), mem.name.GetStringLength()};
-    int                    color = 0;
-    const auto*            b     = key.data();
-    const auto*            e     = key.data() + key.size();
-    auto [p, ec]                 = std::from_chars(b, e, color);
+    int color = 0;
+    const auto* b = key.data();
+    const auto* e = key.data() + key.size();
+    auto [p, ec] = std::from_chars(b, e, color);
     if (ec != std::errc{} || p != e || color < 0) {
-      livehd::diag::err("pass.abc", "region-opts", "io")
-          .msg("{}: region_opts key '{}' is not a color id (non-negative integer)", where, key)
-          .fatal();
+      livehd::diag::err("pass.abc", "region-opts", "io").msg("{}: region_opts key '{}' is not a color id (non-negative integer)", where, key).fatal();
       return false;
     }
     Region_opts ro;
@@ -305,7 +288,7 @@ bool parse_region_opts_object(const rapidjson::Value& obj, Region_opts_map& out,
 
 static Region_opts_map graph_region_options(const hhds::Graph& graph) {
   Region_opts_map options;
-  const auto      doc = coloring_info::read(graph);
+  const auto doc = coloring_info::read(graph);
   if (const auto* value = coloring_info::member(doc, "region_opts")) {
     parse_region_opts_object(*value, options, "coloring_info");
   }
@@ -316,9 +299,7 @@ std::optional<Region_opts_map> parse_region_opts(std::string_view json, std::str
   rapidjson::Document d;
   d.Parse(json.data(), json.size());
   if (d.HasParseError()) {
-    livehd::diag::err("pass.abc", "region-opts", "io")
-        .msg("{}: region_opts is not valid JSON (offset {})", where, d.GetErrorOffset())
-        .fatal();
+    livehd::diag::err("pass.abc", "region-opts", "io").msg("{}: region_opts is not valid JSON (offset {})", where, d.GetErrorOffset()).fatal();
     return std::nullopt;
   }
   Region_opts_map m;
@@ -331,7 +312,7 @@ std::optional<Region_opts_map> parse_region_opts(std::string_view json, std::str
 void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::Graph>>& graphs) {
   // Register bits of every graph including its instantiated children, once per
   // definition: the largest is the design's total (the primary clock's fanout).
-  absl::flat_hash_map<hhds::Gid, uint64_t>                          total;
+  absl::flat_hash_map<hhds::Gid, uint64_t> total;
   std::function<uint64_t(const std::shared_ptr<hhds::Graph>&, int)> count = [&](const std::shared_ptr<hhds::Graph>& g, int depth) {
     if (auto it = total.find(g->get_gid()); it != total.end()) {
       return it->second;
@@ -357,7 +338,7 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
   // directly or through the parent's own derived port: inside that module the
   // port is a derived clock, not the primary one (region_writer clock tree).
   absl::flat_hash_map<std::pair<hhds::Gid, std::string>, std::vector<std::pair<hhds::Gid, std::string>>> feeds;
-  std::vector<std::pair<hhds::Gid, std::string>>                                                         work;
+  std::vector<std::pair<hhds::Gid, std::string>> work;
   for (const auto& g : graphs) {
     if (!g) {
       continue;
@@ -399,8 +380,7 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
     if (!g || graph_region_opts_.contains(g.get())) {
       continue;
     }
-    graph_ware_policy_.emplace(g.get(),
-                               ware_policy(*g, {startup_opts_.ware_arith, startup_opts_.ware_cmp, startup_opts_.ware_shift}));
+    graph_ware_policy_.emplace(g.get(), ware_policy(*g, {startup_opts_.ware_arith, startup_opts_.ware_cmp, startup_opts_.ware_shift}));
     graph_region_opts_.emplace(g.get(), graph_region_options(*g));
   }
 }
@@ -408,20 +388,19 @@ void Region_driver::prepare_region_opts(const std::vector<std::shared_ptr<hhds::
 bool Region_driver::apply_region_overrides(const livehd::partition::Region_body& rb, Backend_overrides& overrides) {
   auto policy_it = graph_ware_policy_.find(rb.src);
   if (policy_it == graph_ware_policy_.end()) {
-    policy_it
-        = graph_ware_policy_.emplace(rb.src, ware_policy(*rb.src, {opts_.ware_arith, opts_.ware_cmp, opts_.ware_shift})).first;
+    policy_it = graph_ware_policy_.emplace(rb.src, ware_policy(*rb.src, {opts_.ware_arith, opts_.ware_cmp, opts_.ware_shift})).first;
   }
-  const auto policy    = policy_it->second;
-  opts_.ware_arith     = policy.arith;
-  opts_.ware_cmp       = policy.cmp;
-  opts_.ware_shift     = policy.shift;
+  const auto policy = policy_it->second;
+  opts_.ware_arith = policy.arith;
+  opts_.ware_cmp = policy.cmp;
+  opts_.ware_shift = policy.shift;
   bool flow_overridden = false;
-  auto apply           = [&](const Region_opts& ro, std::string_view src) {
+  auto apply = [&](const Region_opts& ro, std::string_view src) {
     if (ro.ware.has_value()) {
       opts_.ware = *ro.ware;
     }
     if (ro.flow.has_value()) {
-      overrides.flow  = *ro.flow;
+      overrides.flow = *ro.flow;
       flow_overridden = !ro.flow->empty();
     }
     if (ro.delay.has_value()) {
@@ -448,7 +427,7 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
       }
     }
     if (ro.adder.has_value()) {
-      opts_.adder      = *ro.adder;
+      opts_.adder = *ro.adder;
       opts_.auto_adder = false;
     }
     if (ro.block_size.has_value()) {
@@ -457,12 +436,12 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
     }
     if (ro.reverse_barrel.has_value()) {
       opts_.reverse_barrel = *ro.reverse_barrel;
-      opts_.auto_barrel    = false;
+      opts_.auto_barrel = false;
     }
     if (ro.multiplier.has_value()) {
-      opts_.multiplier      = *ro.multiplier;
+      opts_.multiplier = *ro.multiplier;
       opts_.auto_multiplier = false;
-      opts_.auto_adder      = false;
+      opts_.auto_adder = false;
     }
     std::print("[pass.abc] region '{}': color {} options override applied ({})\n", rb.module_name, rb.color, src);
   };
@@ -475,7 +454,7 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
   // explicit values among the cells of one color are therefore an error whatever
   // their source precedence (a module default plus a block pin would otherwise
   // silently change the whole region). Cells without the key inherit the value.
-  livehd::synth_attr::Policy                                                 source;
+  livehd::synth_attr::Policy source;
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, size_t>> seen;  // key -> value -> cells
   for (const auto& node : rb.nodes) {
     if (auto a = node.attr(livehd::attrs::synth_policy); a.has()) {
@@ -509,7 +488,7 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
     opts_.ware = livehd::synth_attr::get(source, "ware") == "true";
   }
   if (source.contains("abc")) {
-    overrides.flow  = livehd::synth_attr::get(source, "abc");
+    overrides.flow = livehd::synth_attr::get(source, "abc");
     flow_overridden = true;
   }
   if (source.contains("abc_pre")) {
@@ -540,18 +519,18 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
     const auto p = synth_attr::read(a.get());
     if (opts_.source_adder && !opts_.auto_adder && synth_attr::get(p, "adder") == "auto") {
       opts_.inherited_adder = opts_.adder;
-      opts_.adder           = arith::Adder_kind::rca;
-      opts_.auto_adder      = true;
+      opts_.adder = arith::Adder_kind::rca;
+      opts_.auto_adder = true;
     }
     if (opts_.source_multiplier && !opts_.auto_multiplier && synth_attr::get(p, "multiplier") == "auto") {
       opts_.inherited_multiplier = opts_.multiplier;
-      opts_.multiplier           = arith::Mult_kind::array;
-      opts_.auto_multiplier      = true;
+      opts_.multiplier = arith::Mult_kind::array;
+      opts_.auto_multiplier = true;
     }
     if (opts_.source_barrel && !opts_.auto_barrel && synth_attr::get(p, "barrel") == "auto") {
       opts_.inherited_barrel = opts_.reverse_barrel;
-      opts_.reverse_barrel   = false;
-      opts_.auto_barrel      = true;
+      opts_.reverse_barrel = false;
+      opts_.auto_barrel = true;
     }
   }
   // An `auto` adder starts from ripple carry in an untimed region and from Brent-Kung under a delay budget: a ripple
@@ -559,10 +538,10 @@ bool Region_driver::apply_region_overrides(const livehd::partition::Region_body&
   // log-depth Brent-Kung tree recovered most of the timing gap to Yosys+ABC for a few percent of area (Kogge-Stone
   // `prefix` was faster only on the widest adders and larger everywhere). Decided per region, after its own delay.
   if (opts_.auto_adder) {
-    char*        end = nullptr;
-    const double ps  = opts_.delay.empty() ? 0.0 : std::strtod(opts_.delay.c_str(), &end);
+    char* end = nullptr;
+    const double ps = opts_.delay.empty() ? 0.0 : std::strtod(opts_.delay.c_str(), &end);
     const bool timed = !opts_.delay.empty() && end != opts_.delay.c_str() && std::isfinite(ps) && ps > 0.0;
-    opts_.adder      = timed ? arith::Adder_kind::brent : arith::Adder_kind::rca;
+    opts_.adder = timed ? arith::Adder_kind::brent : arith::Adder_kind::rca;
   }
   return flow_overridden;
 }
@@ -573,7 +552,7 @@ namespace {
 // leaves crit_src empty — the QoR row is still useful without provenance.
 void qor_src_of_output(const livehd::partition::Region_body& rb, size_t po, Region_qor& q) {
   q.crit_output = rb.outputs[po].name;
-  auto drv      = rb.outputs[po].src_driver;
+  auto drv = rb.outputs[po].src_driver;
   if (drv.is_invalid()) {
     return;
   }
@@ -596,8 +575,7 @@ void qor_src_of_output(const livehd::partition::Region_body& rb, size_t po, Regi
 // refuses only once it crosses lhd.ram_max_mb (configured_budget_bytes) or comes
 // within a margin of the RLIMIT_AS backstop. lhd.ram_budget_mb is a sizing
 // target elsewhere, never a refusal here.
-bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, size_t blasted, size_t total,
-                                uint64_t pending_bytes) {
+bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, size_t blasted, size_t total, uint64_t pending_bytes) {
   if (blasted == 0) {
     return false;
   }
@@ -609,39 +587,36 @@ bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, si
   if (sampled == 0) {
     return false;
   }
-  const uint64_t rss           = sampled + pending_bytes;
-  uint64_t       total_ceiling = cost::configured_budget_bytes();
+  const uint64_t rss = sampled + pending_bytes;
+  uint64_t total_ceiling = cost::configured_budget_bytes();
   if (coordinator_ && coordinator_->parallel_stats_.memory_limit != 0) {
-    total_ceiling = total_ceiling ? std::min(total_ceiling, coordinator_->parallel_stats_.memory_limit)
-                                  : coordinator_->parallel_stats_.memory_limit;
+    total_ceiling = total_ceiling ? std::min(total_ceiling, coordinator_->parallel_stats_.memory_limit) : coordinator_->parallel_stats_.memory_limit;
   }
   const bool over_total = total_ceiling != 0 && rss > total_ceiling;
   // The backstop itself: RLIMIT_AS caps VIRTUAL address space, which is always
   // above the footprint (malloc arenas, stacks, reservations), and ABC does not
   // null-check its mallocs, so an allocation the backstop denies is a bare
   // SIGSEGV. Refuse while a margin is still left below the cap.
-  const uint64_t as_cap    = cost::address_space_limit_bytes();
-  const uint64_t as_used   = as_cap != 0 ? cost::process_virtual_bytes() : 0;
+  const uint64_t as_cap = cost::address_space_limit_bytes();
+  const uint64_t as_used = as_cap != 0 ? cost::process_virtual_bytes() : 0;
   const uint64_t as_margin = std::max<uint64_t>(uint64_t{256} << 20, cost::configured_budget_bytes() / 8);
   const bool over_va = as_cap != 0 && as_used != 0 && gu::sat_add(gu::sat_add(as_used, pending_bytes), as_margin) > as_cap;
   if (!over_total && !over_va) {
     return false;
   }
 
-  const auto        mib = [](uint64_t b) { return b >> 20; };
+  const auto mib = [](uint64_t b) { return b >> 20; };
   const std::string budget_desc
       = over_va && !over_total
             ? std::format(
                   "process address space {} MiB{} is within {} MiB of the RLIMIT_AS memory backstop {} MiB (virtual "
                   "memory, above the footprint: malloc arenas, stacks, reservations) -- a further allocation there "
                   "would crash ABC instead of failing cleanly",
-                  mib(as_used),
-                  pending_bytes ? std::format(" (+{} MiB pending)", mib(pending_bytes)) : std::string{},
-                  mib(as_margin),
-                  mib(as_cap))
-        : coordinator_ ? std::format("parallel process RAM ceiling {} MiB (half of physical RAM or lhd.ram_max_mb, whichever "
-                                     "is smaller)",
-                                     mib(total_ceiling))
+                  mib(as_used), pending_bytes ? std::format(" (+{} MiB pending)", mib(pending_bytes)) : std::string{}, mib(as_margin), mib(as_cap))
+        : coordinator_ ? std::format(
+                             "parallel process RAM ceiling {} MiB (half of physical RAM or lhd.ram_max_mb, whichever "
+                             "is smaller)",
+                             mib(total_ceiling))
                        : std::format("process RAM ceiling {} MiB (lhd.ram_max_mb){}", mib(total_ceiling), [] {
                            const auto note = cost::host_budget_note();  // the host-wide budget: who else holds it
                            return note.empty() ? std::string{} : "; " + note;
@@ -649,27 +624,20 @@ bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, si
   // Once earlier colors exist to blame, say so: their retained memory is the
   // cost, and the stock `pass.color.synth.max_gate=<smaller>` hint is then the
   // wrong advice.
-  const std::string cause = coordinator_ || qor_.empty()
-                                ? std::string{}
-                                : std::format(" (after {} completed color(s), whose retained memory is the cost)", qor_.size());
-  refusal_ = std::format("region '{}' does not fit in memory: {} of {} node(s) translated ({:.0f}%), RSS {} MiB{} (was {} MiB at "
-                         "entry), {}{}",
-                         region,
-                         blasted,
-                         total,
-                         100.0 * static_cast<double>(blasted) / static_cast<double>(total),
-                         mib(rss),
-                         pending_bytes ? std::format(" (incl. {} MiB estimated for the ABC netlist not yet built)", mib(pending_bytes))
-                                       : std::string{},
-                         mib(rss_before),
-                         budget_desc,
-                         cause);
+  const std::string cause
+      = coordinator_ || qor_.empty() ? std::string{} : std::format(" (after {} completed color(s), whose retained memory is the cost)", qor_.size());
+  refusal_ = std::format(
+      "region '{}' does not fit in memory: {} of {} node(s) translated ({:.0f}%), RSS {} MiB{} (was {} MiB at "
+      "entry), {}{}",
+      region, blasted, total, 100.0 * static_cast<double>(blasted) / static_cast<double>(total), mib(rss),
+      pending_bytes ? std::format(" (incl. {} MiB estimated for the ABC netlist not yet built)", mib(pending_bytes)) : std::string{}, mib(rss_before),
+      budget_desc, cause);
   return true;
 }
 
 namespace {
 uint64_t parallel_memory_limit() {
-  const auto half       = cost::physical_ram_bytes() / 2;
+  const auto half = cost::physical_ram_bytes() / 2;
   const auto configured = cost::configured_budget_bytes();
   return configured && half ? std::min(half, configured) : half;
 }
@@ -679,9 +647,9 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
   if (!refusal_.empty()) {
     return;
   }
-  const auto     ware_begin    = ware_regions_.size();
-  const unsigned limit         = synthesis_thread_limit(opts_.threads, std::thread::hardware_concurrency());
-  parallel_stats_.limit        = limit;
+  const auto ware_begin = ware_regions_.size();
+  const unsigned limit = synthesis_thread_limit(opts_.threads, std::thread::hardware_concurrency());
+  parallel_stats_.limit = limit;
   parallel_stats_.memory_limit = parallel_memory_limit();
   if (limit == 1 || regions.size() < 2 || parallel_stats_.memory_limit == 0) {
     for (const auto& rb : regions) {
@@ -693,7 +661,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
   // The partitioner owns every span/pre-body until this synchronous batch
   // returns. Workers share graph storage only while holding graph_mutex_.
   backend_->stop();  // release THIS driver's serial session; the lanes keep theirs
-  const uint64_t        baseline = cost::process_footprint_bytes();
+  const uint64_t baseline = cost::process_footprint_bytes();
   std::vector<uint64_t> projections;
   for (const auto& rb : regions) {
     uint64_t aig = 0;
@@ -702,37 +670,37 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
     }
     projections.push_back(backend_->projected_memory(aig));
   }
-  const uint32_t first_id  = next_region_id_;
-  next_region_id_         += static_cast<uint32_t>(regions.size());
+  const uint32_t first_id = next_region_id_;
+  next_region_id_ += static_cast<uint32_t>(regions.size());
   struct Lane {
-    Region_driver*       driver = nullptr;
+    Region_driver* driver = nullptr;
     // NOT std::async/std::thread: Darwin gives a secondary thread 512 KiB and
     // both ABC's recursive DFS/mapping helpers and the HHDS read-back walk
     // overflow that in -c dbg (see core/worker_pool.hpp kWorkerStackBytes).
     livehd::Async_worker result;
-    size_t               job        = 0;
-    uint64_t             projection = 0;
+    size_t job = 0;
+    uint64_t projection = 0;
   };
   std::vector<Lane> lanes(std::min<size_t>(limit, regions.size()));
   for (size_t i = 0; i < lanes.size() && i < parallel_drivers_.size(); ++i) {
     lanes[i].driver = parallel_drivers_[i].get();
   }
   std::vector<std::optional<Region_qor>> results(regions.size());
-  std::exception_ptr                     failure;
-  size_t                                 next     = 0;
-  unsigned                               active   = 0;
-  uint64_t                               reserved = 0;
-  std::mutex                             done_mutex;
-  std::condition_variable                done;
+  std::exception_ptr failure;
+  size_t next = 0;
+  unsigned active = 0;
+  uint64_t reserved = 0;
+  std::mutex done_mutex;
+  std::condition_variable done;
   // A refusal is a ROOT CAUSE, so the one the run reports must be the FIRST
   // region's in partition order -- not whichever lane happened to finish first.
-  size_t                                 refusal_job = regions.size();
-  std::string                            first_refusal;
-  auto                                   note_refusal = [&](size_t job, const std::string& refusal) {
+  size_t refusal_job = regions.size();
+  std::string first_refusal;
+  auto note_refusal = [&](size_t job, const std::string& refusal) {
     if (refusal.empty() || job >= refusal_job) {
       return;
     }
-    refusal_job   = job;
+    refusal_job = job;
     first_refusal = refusal;
   };
   // Even a failed thread creation must join existing jobs before their captured
@@ -769,8 +737,8 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
   // process memory limits instead of spinning on the admission gate.
   auto map_serially = [&](size_t job) {
     const auto saved_id = next_region_id_;
-    next_region_id_     = first_id + static_cast<uint32_t>(job);
-    const auto n        = qor_.size();
+    next_region_id_ = first_id + static_cast<uint32_t>(job);
+    const auto n = qor_.size();
     map_region(regions[job]);
     if (qor_.size() != n) {
       results[job] = std::move(qor_.back());
@@ -791,8 +759,8 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         if (lane.result.valid()) {
           continue;
         }
-        const uint64_t actual     = cost::process_footprint_bytes();
-        const auto     projection = projections[next];
+        const uint64_t actual = cost::process_footprint_bytes();
+        const auto projection = projections[next];
         if (!admit_abc_worker(parallel_stats_.memory_limit, actual, baseline, reserved, projection)) {
           ++parallel_stats_.memory_waits;
           if (active == 0) {
@@ -803,28 +771,28 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         }
         if (!lane.driver) {
           std::lock_guard lock(graph_mutex_);
-          auto            worker     = std::make_unique<Region_driver>(startup_opts_, backend_->lane());
-          worker->coordinator_       = this;
-          worker->outlib_            = outlib_;
-          worker->flat_              = flat_;
-          worker->incr_              = incr_;
-          worker->region_opts_cli_   = region_opts_cli_;
+          auto worker = std::make_unique<Region_driver>(startup_opts_, backend_->lane());
+          worker->coordinator_ = this;
+          worker->outlib_ = outlib_;
+          worker->flat_ = flat_;
+          worker->incr_ = incr_;
+          worker->region_opts_cli_ = region_opts_cli_;
           worker->graph_region_opts_ = graph_region_opts_;
           worker->graph_ware_policy_ = graph_ware_policy_;
           worker->design_state_bits_ = design_state_bits_;
-          worker->derived_ports_     = derived_ports_;
-          worker->dff_               = dff_;
-          worker->dff_ladder_        = dff_ladder_;
-          worker->areset_ladder_[0]  = areset_ladder_[0];
-          worker->areset_ladder_[1]  = areset_ladder_[1];
-          worker->icg_ladder_        = icg_ladder_;
+          worker->derived_ports_ = derived_ports_;
+          worker->dff_ = dff_;
+          worker->dff_ladder_ = dff_ladder_;
+          worker->areset_ladder_[0] = areset_ladder_[0];
+          worker->areset_ladder_[1] = areset_ladder_[1];
+          worker->icg_ladder_ = icg_ladder_;
           for (int low = 0; low < 2; ++low) {
             for (int kind = 0; kind < 3; ++kind) {
               worker->latch_ladder_[low][kind] = latch_ladder_[low][kind];
             }
           }
           worker->dff_preset_ = dff_preset_;
-          lane.driver         = worker.get();
+          lane.driver = worker.get();
           parallel_drivers_.push_back(std::move(worker));
         }
         // Creating the worker's graph state may have waited for translation
@@ -839,12 +807,12 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         }
         // Nothing is committed until the thread actually starts: a failed
         // pthread_create must not leave a phantom reservation behind.
-        lane.job                     = next;
-        lane.projection              = projection;
+        lane.job = next;
+        lane.projection = projection;
         lane.driver->next_region_id_ = first_id + static_cast<uint32_t>(lane.job);
         lane.result.start([&, worker = lane.driver, job = lane.job] {
           struct Notify {
-            std::mutex&              mu;
+            std::mutex& mu;
             std::condition_variable& cv;
             ~Notify() {
               {
@@ -863,7 +831,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
         reserved += projection;
         ++active;
         parallel_stats_.peak_workers = std::max(parallel_stats_.peak_workers, active);
-        launched                     = true;
+        launched = true;
         break;  // resample actual memory before each additional admission
       }
     }
@@ -880,7 +848,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
     if (!lane.driver) {
       continue;
     }
-    auto& worker    = *lane.driver;
+    auto& worker = *lane.driver;
     lanes_started_ |= worker.backend_->started();
     region_delay_targets_.insert(worker.region_delay_targets_.begin(), worker.region_delay_targets_.end());
     worker.region_delay_targets_.clear();
@@ -896,8 +864,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
   const auto order = [&](std::string_view module) {
     return std::find_if(regions.begin(), regions.end(), [&](const auto& rb) { return rb.module_name == module; }) - regions.begin();
   };
-  std::stable_sort(ware_regions_.begin() + static_cast<std::ptrdiff_t>(ware_begin),
-                   ware_regions_.end(),
+  std::stable_sort(ware_regions_.begin() + static_cast<std::ptrdiff_t>(ware_begin), ware_regions_.end(),
                    [&](const auto& a, const auto& b) { return order(a.rb.module_name) < order(b.rb.module_name); });
   if (failure) {
     std::rethrow_exception(failure);
@@ -907,29 +874,28 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
 namespace {
 std::string tune_options(const Driver_options& o) { return arith_choice_json(o); }
 std::string applied_operations(std::span<const hhds::Node_class> nodes, const Driver_options& options, std::string_view origin) {
-  std::string         rows = "[";
+  std::string rows = "[";
   rapidjson::Document defaults;
-  const auto          encoded = tune_options(options);
+  const auto encoded = tune_options(options);
   defaults.Parse(encoded.c_str());
   for (const auto& node : nodes) {
-    const auto op  = gu::type_op_of(node);
+    const auto op = gu::type_op_of(node);
     const bool add = op == Ntype_op::Sum || op == Ntype_op::LT || op == Ntype_op::GT, mult = op == Ntype_op::Mult,
                shift = op == Ntype_op::SHL || op == Ntype_op::SRA;
     if (!add && !mult && !shift) {
       continue;
     }
-    auto       a      = node.attr(attrs::synth_policy);
+    auto a = node.attr(attrs::synth_policy);
     const auto policy = a.has() ? synth_attr::read(a.get()) : synth_attr::Policy{};
     if (rows.size() > 1) {
       rows += ",";
     }
-    rows       += std::format("{{\"node\":{},\"source_id\":{},\"operation\":\"{}\",\"choices\":{{",
-                              node.get_debug_nid(),
-                              node.attr(hhds::attrs::srcid).has() ? node.attr(hhds::attrs::srcid).get() : 0,
-                              mult    ? "multiplier"
-                              : shift ? "barrel"
-                                      : "adder");
-    bool first  = true;
+    rows += std::format("{{\"node\":{},\"source_id\":{},\"operation\":\"{}\",\"choices\":{{", node.get_debug_nid(),
+                        node.attr(hhds::attrs::srcid).has() ? node.attr(hhds::attrs::srcid).get() : 0,
+                        mult    ? "multiplier"
+                        : shift ? "barrel"
+                                : "adder");
+    bool first = true;
     for (const auto* key : {"adder", "multiplier", "barrel", "block_size"}) {
       if ((std::string_view(key) == "adder" && !add && !mult) || (std::string_view(key) == "multiplier" && !mult)
           || (std::string_view(key) == "barrel" && !shift) || (std::string_view(key) == "block_size" && shift)) {
@@ -939,9 +905,9 @@ std::string applied_operations(std::span<const hhds::Node_class> nodes, const Dr
                           : std::string_view(key) == "multiplier" ? options.source_multiplier
                           : std::string_view(key) == "barrel"     ? options.source_barrel
                                                                   : options.source_block;
-      auto       it     = policy.find(key);
+      auto it = policy.find(key);
       const bool pinned = source && it != policy.end() && synth_attr::text(it->second.value) != "auto";
-      auto       value  = pinned ? it->second.value : synth_attr::json(defaults[key]);
+      auto value = pinned ? it->second.value : synth_attr::json(defaults[key]);
       if (!pinned && (it == policy.end() || synth_attr::text(it->second.value) != "auto")) {
         auto fixed = options;
         if (options.inherited_adder) {
@@ -954,7 +920,7 @@ std::string applied_operations(std::span<const hhds::Node_class> nodes, const Dr
           fixed.reverse_barrel = *options.inherited_barrel;
         }
         rapidjson::Document inherited;
-        const auto          data = tune_options(fixed);
+        const auto data = tune_options(fixed);
         inherited.Parse(data.c_str());
         value = synth_attr::json(inherited[key]);
       }
@@ -967,15 +933,14 @@ std::string applied_operations(std::span<const hhds::Node_class> nodes, const Dr
       if (!first) {
         rows += ",";
       }
-      first  = false;
-      rows  += synth_attr::quote(key) + ":{\"value\":" + value + ",\"origin\":" + synth_attr::quote(provenance) + "}";
+      first = false;
+      rows += synth_attr::quote(key) + ":{\"value\":" + value + ",\"origin\":" + synth_attr::quote(provenance) + "}";
     }
     rows += "}}";
   }
   return rows + "]";
 }
-std::string tune_key(const partition::Region_body& rb, const Driver_options& options, std::string_view flow, std::string_view load,
-                     uint64_t salt) {
+std::string tune_key(const partition::Region_body& rb, const Driver_options& options, std::string_view flow, std::string_view load, uint64_t salt) {
   if (!rb.pre_body) {
     return {};
   }
@@ -990,29 +955,16 @@ std::string tune_key(const partition::Region_body& rb, const Driver_options& opt
     }
   }
   std::sort(hints.begin(), hints.end());
-  std::string recipe  = tune_options(options) + options.delay + options.region_hook_recipe
-                        + std::format("|inherited={}/{}/{}",
-                                      options.inherited_adder ? static_cast<int>(*options.inherited_adder) : -1,
-                                      options.inherited_multiplier ? static_cast<int>(*options.inherited_multiplier) : -1,
-                                      options.inherited_barrel ? static_cast<int>(*options.inherited_barrel) : -1);
-  recipe             += std::format("|source={}/{}/{}/{}|auto={}/{}/{}",
-                                    options.source_adder,
-                                    options.source_multiplier,
-                                    options.source_barrel,
-                                    options.source_block,
-                                    options.auto_adder,
-                                    options.auto_multiplier,
-                                    options.auto_barrel);
+  std::string recipe = tune_options(options) + options.delay + options.region_hook_recipe
+                       + std::format("|inherited={}/{}/{}", options.inherited_adder ? static_cast<int>(*options.inherited_adder) : -1,
+                                     options.inherited_multiplier ? static_cast<int>(*options.inherited_multiplier) : -1,
+                                     options.inherited_barrel ? static_cast<int>(*options.inherited_barrel) : -1);
+  recipe += std::format("|source={}/{}/{}/{}|auto={}/{}/{}", options.source_adder, options.source_multiplier, options.source_barrel, options.source_block,
+                        options.auto_adder, options.auto_multiplier, options.auto_barrel);
   // Equal arithmetic cones can belong to differently constrained regions.
   // The ID alone is not semantic, but ware/flow/load are part of the policy:
   // a selected implementation must never leak into a disabled sibling.
-  recipe             += std::format("|ware={}/{}/{}/{}|flow={}|load={}",
-                                    options.ware,
-                                    options.ware_arith,
-                                    options.ware_cmp,
-                                    options.ware_shift,
-                                    flow,
-                                    load);
+  recipe += std::format("|ware={}/{}/{}/{}|flow={}|load={}", options.ware, options.ware_arith, options.ware_cmp, options.ware_shift, flow, load);
   for (const auto& hint : hints) {
     recipe += hint;
   }
@@ -1040,7 +992,7 @@ void replay_tune(Driver_options& o, std::string_view row) {
 void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   std::unique_lock graph_lock(coordinator_ ? coordinator_->graph_mutex_ : graph_mutex_);
   if (!coordinator_) {
-    parallel_stats_.limit        = synthesis_thread_limit(opts_.threads, std::thread::hardware_concurrency());
+    parallel_stats_.limit = synthesis_thread_limit(opts_.threads, std::thread::hardware_concurrency());
     parallel_stats_.memory_limit = parallel_memory_limit();
   }
   const auto backend_scope = backend_->region_scope();  // whatever the backend enters, it leaves
@@ -1066,18 +1018,17 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // cache that saves time. A hit on a 200ms region and a miss on a 200s one
   // count the same in hits/misses and nothing alike in the total.
   const auto t_start = std::chrono::steady_clock::now();
-  const auto since
-      = [&t_start] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start).count(); };
+  const auto since = [&t_start] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start).count(); };
   const uint64_t process_peak_before = cost::process_peak_rss_bytes();
-  uint64_t       sampled_peak_rss    = cost::process_footprint_bytes();
+  uint64_t sampled_peak_rss = cost::process_footprint_bytes();
   // The ACCOUNTING baseline for color_peak_rss_kb: this region's footprint on
   // entry, captured unconditionally. Deliberately not the admission baseline
   // `rss_before` below, which is pinned to 0 when no admission sampling runs --
   // reusing it made every color report the whole sticky process peak as its
   // own growth, exactly in the large-design mode the per-color number exists
   // to explain.
-  const uint64_t rss_entry           = sampled_peak_rss;
-  const auto     trace_stage         = [&](std::string_view stage) {
+  const uint64_t rss_entry = sampled_peak_rss;
+  const auto trace_stage = [&](std::string_view stage) {
     sampled_peak_rss = std::max(sampled_peak_rss, cost::process_footprint_bytes());
     if (!opts_.verbose) {
       return;
@@ -1092,12 +1043,12 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // reuse_hit may have replaced the complete body. Do not duplicate the region
   // string on every mapped cell; physical flattening propagates the compact id
   // only into its transient scratch nodes for OpenTimer.
-  bool           resynthesized = incr_ == nullptr;
-  const uint32_t region_id     = next_region_id_++;
+  bool resynthesized = incr_ == nullptr;
+  const uint32_t region_id = next_region_id_++;
   struct Region_report_stamp {
     const livehd::partition::Region_body* rb;
-    uint32_t                              region_id;
-    const bool*                           resynthesized;
+    uint32_t region_id;
+    const bool* resynthesized;
     ~Region_report_stamp() {
       auto input = rb->body->get_input_node();
       input.attr(livehd::attrs::synth_region).set(rb->module_name);
@@ -1106,7 +1057,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       if (rb->color > 0) {
         // One group for the whole region: its text is stored once, each node holds the id.
         gu::Color_group::Writer groups(rb->body);
-        const auto              group = groups.id(rb->module_name + ":color:" + std::to_string(rb->color));
+        const auto group = groups.id(rb->module_name + ":color:" + std::to_string(rb->color));
         for (auto node : rb->body->body().nodes()) {
           if (!gu::is_builtin_node(node)) {
             groups.set(node, group);
@@ -1126,7 +1077,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // restored on every exit path.
   const Driver_options saved_opts = opts_;
   struct Opts_restore {
-    Driver_options*       dst;
+    Driver_options* dst;
     const Driver_options* src;
     ~Opts_restore() { *dst = *src; }
   } opts_restore{&opts_, &saved_opts};
@@ -1135,11 +1086,11 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // mapped gates are only known after ABC and can move with the very recipe
   // being compared, while these two values describe the invariant input cone.
   const uint64_t input_nodes = rb.nodes.size();
-  uint64_t       input_ge    = 0;
-  uint64_t       pred_aig    = 0;
+  uint64_t input_ge = 0;
+  uint64_t pred_aig = 0;
   for (const auto& node : rb.nodes) {
     input_ge += gu::synthesis_ge_weight(node);
-    pred_aig  = gu::sat_add(pred_aig, gu::predict_abc_size(node));
+    pred_aig = gu::sat_add(pred_aig, gu::predict_abc_size(node));
   }
 
   uint64_t register_bits = 0;
@@ -1147,8 +1098,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     if (!gu::is_type_flop(node)) {
       continue;
     }
-    const int bits  = gu::bits_of(node.create_driver_pin(0));
-    register_bits  += static_cast<uint64_t>(std::max(bits, 1)) * pipeline_depth(node);
+    const int bits = gu::bits_of(node.create_driver_pin(0));
+    register_bits += static_cast<uint64_t>(std::max(bits, 1)) * pipeline_depth(node);
   }
   // Off by default (register_max_bits=0): every flop maps, as yosys does. The
   // old 4096-bit default was tripped by a single bit-blasted 64x64 memory
@@ -1163,9 +1114,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
         .msg(
             "pass.abc region '{}': keeping {} register bits native (above register_max_bits={}); the data cones are still "
             "mapped",
-            rb.module_name,
-            register_bits,
-            opts_.register_max_bits)
+            rb.module_name, register_bits, opts_.register_max_bits)
         .emit();
   }
 
@@ -1176,16 +1125,11 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     (void)apply_region_overrides(rb, overrides);
   }
   if (!ware_trial_) {
-    auto  key                         = tune_key(rb,
-                                                 opts_,
-                                                 overrides.flow.value_or(""),
-                                                 overrides.load.value_or("") + "|pre=" + overrides.pre.value_or(""),
-                                                 opts_.tune_salt);
-    auto* owner                       = coordinator_ ? coordinator_ : this;
+    auto key = tune_key(rb, opts_, overrides.flow.value_or(""), overrides.load.value_or("") + "|pre=" + overrides.pre.value_or(""), opts_.tune_salt);
+    auto* owner = coordinator_ ? coordinator_ : this;
     owner->tune_keys_[rb.module_name] = key;
-    bool replay                       = false;
-    if (opts_.tune_store && opts_.tune_profile == "auto"
-        && !key.empty()) {  // `on` explores afresh from the defaults; `off` ignores the store
+    bool replay = false;
+    if (opts_.tune_store && opts_.tune_profile == "auto" && !key.empty()) {  // `on` explores afresh from the defaults; `off` ignores the store
       const auto stored = opts_.tune_store->find(key);
       if (!stored.empty()) {
         replay_tune(opts_, stored);
@@ -1194,11 +1138,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     }
     if (opts_.tune_store) {
       opts_.tune_store->applied(rb.module_name,
-                                std::format("{{\"key\":{},\"options\":{},\"origin\":\"{}\",\"operations\":{}}}",
-                                            synth_attr::quote(key),
-                                            tune_options(opts_),
-                                            replay ? "stored" : "source/default",
-                                            applied_operations(rb.nodes, opts_, replay ? "stored" : "global")));
+                                std::format("{{\"key\":{},\"options\":{},\"origin\":\"{}\",\"operations\":{}}}", synth_attr::quote(key), tune_options(opts_),
+                                            replay ? "stored" : "source/default", applied_operations(rb.nodes, opts_, replay ? "stored" : "global")));
     }
   }
   region_delay_targets_[rb.module_name] = ware_delay_target(opts_.delay);
@@ -1210,10 +1151,10 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // recipe below therefore carries it verbatim. ABC's `-D` is an integer
   // (atoi), so the budget is floored to whole picoseconds and the ladder below
   // compares against the same value it sized to.
-  float delay_target                    = 0.0f;
+  float delay_target = 0.0f;
   {
-    char*       end = nullptr;
-    const float t   = std::strtof(opts_.delay.c_str(), &end);
+    char* end = nullptr;
+    const float t = std::strtof(opts_.delay.c_str(), &end);
     if (!opts_.delay.empty() && end != opts_.delay.c_str() && *end == '\0' && t > 0.0f) {
       delay_target = t;
     }
@@ -1222,23 +1163,23 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   const float budget = delay_target > 0.0f ? std::floor(region_budget(delay_target, register_bits > 0)) : -1.0f;
 
   Region_ctx ctx{rb, opts_};
-  ctx.flow             = overrides.flow;
-  ctx.load             = overrides.load;
-  ctx.pre              = overrides.pre;
-  ctx.ware_trial       = ware_trial_;
+  ctx.flow = overrides.flow;
+  ctx.load = overrides.load;
+  ctx.pre = overrides.pre;
+  ctx.ware_trial = ware_trial_;
   ctx.timing_requested = timing_requested();
-  ctx.input_ge         = input_ge;
-  ctx.budget           = budget;
-  ctx.margin_ps        = reg_margin_ps();
-  ctx.rss_entry        = rss_entry;
-  ctx.trace_stage      = trace_stage;
-  ctx.elapsed_ms       = since;
-  const auto plan      = backend_->plan(ctx);
+  ctx.input_ge = input_ge;
+  ctx.budget = budget;
+  ctx.margin_ps = reg_margin_ps();
+  ctx.rss_entry = rss_entry;
+  ctx.trace_stage = trace_stage;
+  ctx.elapsed_ms = since;
+  const auto plan = backend_->plan(ctx);
   if (opts_.io_feedback) {
     opts_.io_feedback->mapping(rb.module_name, {plan.resolved_flow, ctx.budget, plan.custom_flow});
   }
   if (opts_.verbose) {
-    uint64_t input_bits  = 0;
+    uint64_t input_bits = 0;
     uint64_t output_bits = 0;
     for (const auto& port : rb.inputs) {
       input_bits += static_cast<uint64_t>(std::max(port.bits, 1));
@@ -1246,16 +1187,8 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     for (const auto& port : rb.outputs) {
       output_bits += static_cast<uint64_t>(std::max(port.bits, 1));
     }
-    std::print("[pass.abc] mapping region '{}': {} nodes, {} GE, {} register bits\n",
-               rb.module_name,
-               input_nodes,
-               input_ge,
-               register_bits);
-    std::print("[pass.abc] region '{}': {} input port(s)/{} bits, {} output port(s)/{} bits\n",
-               rb.module_name,
-               rb.inputs.size(),
-               input_bits,
-               rb.outputs.size(),
+    std::print("[pass.abc] mapping region '{}': {} nodes, {} GE, {} register bits\n", rb.module_name, input_nodes, input_ge, register_bits);
+    std::print("[pass.abc] region '{}': {} input port(s)/{} bits, {} output port(s)/{} bits\n", rb.module_name, rb.inputs.size(), input_bits, rb.outputs.size(),
                output_bits);
     std::fflush(stdout);
   }
@@ -1281,13 +1214,11 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // carries them: nothing fact-specific reaches the blaster or the cache key.
   // The backend's recipe for this region, and the hook's, verbatim in the
   // cache key.
-  std::string recipe  = opts_.region_hook ? std::format("{}|hook={}", plan.recipe, opts_.region_hook_recipe) : plan.recipe;
-  recipe             += std::format("|inherited={}/{}/{}",
-                                    opts_.inherited_adder ? static_cast<int>(*opts_.inherited_adder) : -1,
-                                    opts_.inherited_multiplier ? static_cast<int>(*opts_.inherited_multiplier) : -1,
-                                    opts_.inherited_barrel ? static_cast<int>(*opts_.inherited_barrel) : -1);
-  recipe
-      += std::format("|source={}/{}/{}/{}", opts_.source_adder, opts_.source_multiplier, opts_.source_barrel, opts_.source_block);
+  std::string recipe = opts_.region_hook ? std::format("{}|hook={}", plan.recipe, opts_.region_hook_recipe) : plan.recipe;
+  recipe += std::format("|inherited={}/{}/{}", opts_.inherited_adder ? static_cast<int>(*opts_.inherited_adder) : -1,
+                        opts_.inherited_multiplier ? static_cast<int>(*opts_.inherited_multiplier) : -1,
+                        opts_.inherited_barrel ? static_cast<int>(*opts_.inherited_barrel) : -1);
+  recipe += std::format("|source={}/{}/{}/{}", opts_.source_adder, opts_.source_multiplier, opts_.source_barrel, opts_.source_block);
   // The clock tree is written after mapping and cached with the body.
   recipe += std::format("|clktree={}/{}", opts_.icg_fanout, design_state_bits_ >= opts_.input_clock_min ? 1 : 0);
   if (opts_.derived_clock) {
@@ -1318,29 +1249,27 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
       hit = incr_->lookup_compare(rb, pre_g, recipe).hit;
       incr_->store_pre(rb, *rb.pre_lib, rb.pre_name, recipe);
     }
-    std::print("COMPARE {} {}\n",
-               rb.module_name,
-               !rb.reuse_eligible ? "INELIGIBLE" : (pre_g == nullptr ? "REBUILD-FAIL" : (hit ? "HIT" : "MISS")));
+    std::print("COMPARE {} {}\n", rb.module_name, !rb.reuse_eligible ? "INELIGIBLE" : (pre_g == nullptr ? "REBUILD-FAIL" : (hit ? "HIT" : "MISS")));
     Region_qor q;
-    q.module      = rb.module_name;
-    q.color       = rb.color;
-    q.ctrl        = rb.ctrl;
+    q.module = rb.module_name;
+    q.color = rb.color;
+    q.ctrl = rb.ctrl;
     q.input_nodes = input_nodes;
-    q.input_ge    = input_ge;
-    q.pred_aig    = pred_aig;
-    q.cache       = hit ? "hit" : "miss";
-    q.resynth     = !hit;
+    q.input_ge = input_ge;
+    q.pred_aig = pred_aig;
+    q.cache = hit ? "hit" : "miss";
+    q.resynth = !hit;
     qor_.push_back(std::move(q));
     report_completion(qor_.back());
     return;
   }
   if (incr_ != nullptr && rb.reuse_eligible) {
     if (pre_g != nullptr && !opts_.force_remap) {
-      auto                               res = incr_->lookup_compare(rb, pre_g, recipe);
+      auto res = incr_->lookup_compare(rb, pre_g, recipe);
       std::shared_ptr<const std::string> evidence;
       if (res.hit && opts_.evidence_valid) {
         evidence = incr_->read_evidence(*res.row);
-        res.hit  = evidence && opts_.evidence_valid(res.row->module, *evidence);
+        res.hit = evidence && opts_.evidence_valid(res.row->module, *evidence);
       }
       const bool incr_dbg = livehd::debug::env<"LHD_ABC_INCR_DEBUG">() != nullptr;
       if (incr_dbg && res.hit && opts_.evidence_valid && !evidence) {
@@ -1357,25 +1286,25 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
           opts_.evidence_replay(rb.module_name, res.row->module, *evidence);
         }
         Region_qor q;
-        q.module       = rb.module_name;
-        q.color        = rb.color;
-        q.ctrl         = rb.ctrl;
-        q.input_nodes  = input_nodes;
-        q.input_ge     = input_ge;
-        q.pred_aig     = pred_aig;
-        q.gates        = res.row->gates;
-        q.area         = res.row->area;
-        q.delay        = res.row->delay;
-        q.delay_ps     = res.row->delay_ps;
-        q.logic_depth  = res.row->logic_depth;
-        q.crit_src     = res.row->crit_src;
-        q.crit_output  = res.crit_output;
-        q.structure    = res.row->structure;
-        q.cover        = res.row->cover;
+        q.module = rb.module_name;
+        q.color = rb.color;
+        q.ctrl = rb.ctrl;
+        q.input_nodes = input_nodes;
+        q.input_ge = input_ge;
+        q.pred_aig = pred_aig;
+        q.gates = res.row->gates;
+        q.area = res.row->area;
+        q.delay = res.row->delay;
+        q.delay_ps = res.row->delay_ps;
+        q.logic_depth = res.row->logic_depth;
+        q.crit_src = res.row->crit_src;
+        q.crit_output = res.crit_output;
+        q.structure = res.row->structure;
+        q.cover = res.row->cover;
         q.div_blackbox = res.row->div_blackbox;
-        q.cache        = "hit";
-        q.resynth      = false;
-        q.ms           = since();
+        q.cache = "hit";
+        q.resynth = false;
+        q.ms = since();
         if (opts_.io_feedback && q.delay_ps && q.delay > ctx.budget && ctx.budget > 0 && !q.div_blackbox) {
           opts_.io_feedback->failed_target(rb.module_name, mapped_identity(*rb.body), ctx.budget);
         }
@@ -1427,18 +1356,18 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
 
   if (rewrite_single_shift(rb)) {
     Region_qor q;
-    q.module      = rb.module_name;
-    q.color       = rb.color;
-    q.ctrl        = rb.ctrl;
+    q.module = rb.module_name;
+    q.color = rb.color;
+    q.ctrl = rb.ctrl;
     q.input_nodes = input_nodes;
-    q.input_ge    = input_ge;
-    q.pred_aig    = pred_aig;
-    q.gates       = 0;
-    q.area        = 0;
-    q.delay       = 0;
-    q.cache       = "miss";
-    q.resynth     = true;
-    q.ms          = since();
+    q.input_ge = input_ge;
+    q.pred_aig = pred_aig;
+    q.gates = 0;
+    q.area = 0;
+    q.delay = 0;
+    q.cache = "miss";
+    q.resynth = true;
+    q.ms = since();
     qor_.push_back(std::move(q));
     // The rewritten wiring is a pure function of the region: cache it like a mapped body. Without
     // this the region re-ran, and counted as a miss, on every otherwise fully warm run.
@@ -1451,23 +1380,23 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
 
   // The region's logic, translated onto a backend-neutral RAW Lnet.
   Blast_options blast_options;
-  blast_options.capture_state        = static_cast<bool>(opts_.region_hook);
-  blast_options.source_adder         = opts_.source_adder;
-  blast_options.source_multiplier    = opts_.source_multiplier;
-  blast_options.source_barrel        = opts_.source_barrel;
-  blast_options.source_block         = opts_.source_block;
-  blast_options.inherited_adder      = opts_.inherited_adder;
+  blast_options.capture_state = static_cast<bool>(opts_.region_hook);
+  blast_options.source_adder = opts_.source_adder;
+  blast_options.source_multiplier = opts_.source_multiplier;
+  blast_options.source_barrel = opts_.source_barrel;
+  blast_options.source_block = opts_.source_block;
+  blast_options.inherited_adder = opts_.inherited_adder;
   blast_options.inherited_multiplier = opts_.inherited_multiplier;
-  blast_options.inherited_barrel     = opts_.inherited_barrel;
-  blast_options.adder                = opts_.adder;
-  blast_options.block_size           = opts_.block_size;
-  blast_options.multiplier           = opts_.multiplier;
-  blast_options.reverse_barrel       = opts_.reverse_barrel;
-  blast_options.map_register         = opts_.map_register;
+  blast_options.inherited_barrel = opts_.inherited_barrel;
+  blast_options.adder = opts_.adder;
+  blast_options.block_size = opts_.block_size;
+  blast_options.multiplier = opts_.multiplier;
+  blast_options.reverse_barrel = opts_.reverse_barrel;
+  blast_options.map_register = opts_.map_register;
   // A QN-only DFF cell under a flow that keeps every latch: the latch carries
   // ~next_state and the mapper folds the inversion into its phase assignment
   // (Seq_flop::d_inverted).
-  blast_options.qn_encode            = dff_.has_value() && dff_->q_inverted && plan.preserves_latches;
+  blast_options.qn_encode = dff_.has_value() && dff_->q_inverted && plan.preserves_latches;
   // Asynchronous-reset registers cross as latches only under a flow that keeps
   // every latch as crossed: the read-back attributes each cell's reset pin to
   // its source register by latch position (Seq_flop::async_reset).
@@ -1475,30 +1404,30 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     blast_options.areset_cell[v] = dff_.has_value() && plan.preserves_latches && !areset_ladder_[v].empty()
                                        ? static_cast<int8_t>(areset_ladder_[v].front().q_inverted ? 1 : 0)
                                        : static_cast<int8_t>(-1);
-    blast_options.areset_low[v]  = !areset_ladder_[v].empty() && areset_ladder_[v].front().reset_low(v != 0);
+    blast_options.areset_low[v] = !areset_ladder_[v].empty() && areset_ladder_[v].front().reset_low(v != 0);
   }
   blast_options.areset_flow_ok = plan.preserves_latches;
   // Registers on a latch+AND clock gate cross as latches clocked by an
   // integrated clock-gate cell -- under a latch-preserving flow, for the same
   // per-latch attribution reason as the async cells.
-  blast_options.icg            = dff_.has_value() && plan.preserves_latches && !icg_ladder_.empty();
-  blast_options.icg_flow_ok    = plan.preserves_latches;
+  blast_options.icg = dff_.has_value() && plan.preserves_latches && !icg_ladder_.empty();
+  blast_options.icg_flow_ok = plan.preserves_latches;
   // synth.derived_clock: a register on any other derived clock maps to a DFF cell too (needs a DFF cell
   // and the same latch-preserving flow as the ICG/async cells).
-  blast_options.derived_clock  = opts_.derived_clock && dff_.has_value() && plan.preserves_latches;
+  blast_options.derived_clock = opts_.derived_clock && dff_.has_value() && plan.preserves_latches;
   // Level-sensitive latches never cross ABC (they stay boundaries), so any
   // flow may map them onto the Liberty's latch cells.
   for (int low = 0; low < 2; ++low) {
     for (int kind = 0; kind < 3; ++kind) {
-      const auto& l                       = latch_ladder_[low][kind];
+      const auto& l = latch_ladder_[low][kind];
       blast_options.latch_cell[low][kind] = l.empty() ? static_cast<int8_t>(-1) : static_cast<int8_t>(l.front().q_inverted ? 1 : 0);
       blast_options.latch_reset_low[low][kind] = !l.empty() && kind != 0 && l.front().reset_low(kind == 2);
     }
   }
   blast_options.verbose = opts_.verbose;
   Blast_hooks hooks;
-  hooks.stage       = trace_stage;
-  hooks.elapsed_ms  = since;
+  hooks.stage = trace_stage;
+  hooks.elapsed_ms = since;
   hooks.over_budget = [&](uint64_t rss_before, size_t blasted, size_t total, size_t net_nodes) {
     // The Lnet is small; the backend network built from it is what costs
     // memory, so count it as already allocated (measured 250-300 bytes per
@@ -1523,13 +1452,13 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // publication stay under graph_lock.
   struct Graph_pause {
     std::unique_lock<std::mutex>& lock;
-    Region_driver*                owner;
-    bool                          paused = false;
-    void                          pause() {
+    Region_driver* owner;
+    bool paused = false;
+    void pause() {
       if (owner && !paused) {
-        const auto active               = owner->active_backend_.fetch_add(1) + 1;
+        const auto active = owner->active_backend_.fetch_add(1) + 1;
         owner->parallel_stats_.peak_abc = std::max(owner->parallel_stats_.peak_abc, active);
-        paused                          = true;
+        paused = true;
         lock.unlock();
       }
     }
@@ -1550,18 +1479,18 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     }
     return !over_budget(rb.module_name, blast.rss_before, blast.blast_total, blast.blast_total);
   };
-  ctx.refuse_memory   = [&](std::string why) { refusal_ = std::format("region '{}': {}", rb.module_name, why); };
-  ctx.pause_graph     = [&] { graph_pause.pause(); };
-  ctx.resume_graph    = [&] { graph_pause.resume(); };
+  ctx.refuse_memory = [&](std::string why) { refusal_ = std::format("region '{}': {}", rb.module_name, why); };
+  ctx.pause_graph = [&] { graph_pause.pause(); };
+  ctx.resume_graph = [&] { graph_pause.resume(); };
   ctx.critical_output = [&](size_t po, Region_qor& q) { qor_src_of_output(rb, po, q); };
 
   Region_qor q;
-  q.module      = rb.module_name;
-  q.color       = rb.color;
-  q.ctrl        = rb.ctrl;
+  q.module = rb.module_name;
+  q.color = rb.color;
+  q.ctrl = rb.ctrl;
   q.input_nodes = input_nodes;
-  q.input_ge    = input_ge;
-  q.pred_aig    = pred_aig;
+  q.input_ge = input_ge;
+  q.pred_aig = pred_aig;
   for (const auto& bb : blast.bboxes) {
     if (bb.op == Ntype_op::Div || bb.op == Ntype_op::Rem) {
       // Div/Rem are bit-blasted; only one caught in a comb-cycle remainder
@@ -1587,7 +1516,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   qor_.push_back(std::move(q));
 
   // --- read back: the mapped cells -> the region body ---
-  Region_writer::Counts    counts{qor_.back().gates, qor_.back().area, qor_.back().bypassed};
+  Region_writer::Counts counts{qor_.back().gates, qor_.back().area, qor_.back().bypassed};
   Region_writer::Registers registers{opts_.map_register,
                                      &dff_,
                                      &dff_ladder_,
@@ -1598,15 +1527,15 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
                                      opts_.icg_fanout,
                                      design_state_bits_ >= opts_.input_clock_min,
                                      &derived_ports_};
-  registers.drop_init    = opts_.drop_init;
-  registers.port_bypass  = opts_.port_bypass;
+  registers.drop_init = opts_.drop_init;
+  registers.port_bypass = opts_.port_bypass;
   writer_.set_outlib(outlib_);
   writer_.set_flat(flat_);
   if (!writer_.write(rb, blast, *cells, backend_->cells(), registers, counts, trace_stage)) {
     return;
   }
-  qor_.back().gates    = counts.gates;
-  qor_.back().area     = counts.area;
+  qor_.back().gates = counts.gates;
+  qor_.back().area = counts.area;
   qor_.back().bypassed = counts.bypassed;
   if (opts_.io_feedback && qor_.back().delay_ps && qor_.back().delay > ctx.budget && ctx.budget > 0 && !qor_.back().div_blackbox) {
     opts_.io_feedback->failed_target(rb.module_name, mapped_identity(*rb.body), ctx.budget);
@@ -1619,15 +1548,15 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   if (incr_ != nullptr && pre_g != nullptr) {
     incr_->store(rb, *rb.pre_lib, rb.pre_name, qor_.back(), recipe, outlib_);
   }
-  qor_.back().cache             = "miss";
-  qor_.back().ms                = since();
-  const uint64_t process_peak   = cost::process_peak_rss_bytes();
-  qor_.back().peak_rss_kb       = process_peak >> 10;
+  qor_.back().cache = "miss";
+  qor_.back().ms = since();
+  const uint64_t process_peak = cost::process_peak_rss_bytes();
+  qor_.back().peak_rss_kb = process_peak >> 10;
   // A process HWM is sticky across colors. Charge this color the new HWM only
   // when it advanced; otherwise use the largest live-RSS stage sample. This
   // avoids attributing an early large color's retained HWM to every later tiny
   // color while still capturing peaks at the end of ABC's blocking flow.
-  const uint64_t color_peak     = process_peak > process_peak_before ? process_peak : sampled_peak_rss;
+  const uint64_t color_peak = process_peak > process_peak_before ? process_peak : sampled_peak_rss;
   qor_.back().color_peak_rss_kb = coordinator_ == nullptr && color_peak > rss_entry ? (color_peak - rss_entry) >> 10 : 0;
   backend_->end_region();  // release the region's workspace, keep the session
   // Publish the completed color before allocator housekeeping: a pressure scan
@@ -1647,13 +1576,13 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // Trim every 64 colors, or whenever the process is near its memory ceiling.
   {
     constexpr uint64_t kTrimInterval = 64;
-    const uint64_t     ceiling       = cost::configured_budget_bytes();
-    const bool         due           = !pressure_relief_done_ || completed_regions_ - last_pressure_relief_region_ >= kTrimInterval;
-    const bool         tight         = ceiling != 0 && cost::process_footprint_bytes() > ceiling - ceiling / 4;
+    const uint64_t ceiling = cost::configured_budget_bytes();
+    const bool due = !pressure_relief_done_ || completed_regions_ - last_pressure_relief_region_ >= kTrimInterval;
+    const bool tight = ceiling != 0 && cost::process_footprint_bytes() > ceiling - ceiling / 4;
     if (due || tight) {
       (void)malloc_trim(0);
       last_pressure_relief_region_ = completed_regions_;
-      pressure_relief_done_        = true;
+      pressure_relief_done_ = true;
     }
   }
 #elif defined(__APPLE__)
@@ -1677,14 +1606,14 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // physical ceiling at color 3,240. The nonzero goal bounds virtual-address
   // churn, and host_mem's Darwin VA allowance leaves room for the holes, while
   // retaining ample physical headroom between scans.
-  const uint64_t     pressure_ceiling        = cost::configured_budget_bytes();
+  const uint64_t pressure_ceiling = cost::configured_budget_bytes();
   constexpr uint64_t kPressureReliefInterval = 64;
-  constexpr size_t   kPressureReliefGoal     = size_t{2} << 30;
+  constexpr size_t kPressureReliefGoal = size_t{2} << 30;
   const bool relief_due = !pressure_relief_done_ || completed_regions_ - last_pressure_relief_region_ >= kPressureReliefInterval;
   if (pressure_ceiling != 0 && relief_due && cost::process_footprint_bytes() > pressure_ceiling - pressure_ceiling / 4) {
     (void)malloc_zone_pressure_relief(nullptr, kPressureReliefGoal);
     last_pressure_relief_region_ = completed_regions_;
-    pressure_relief_done_        = true;
+    pressure_relief_done_ = true;
   }
 #endif
 }
@@ -1701,21 +1630,13 @@ void Region_driver::report_completion(const Region_qor& q) {
 
   ++completed_regions_;
   const std::string_view cache = q.cache == nullptr || q.cache[0] == '\0' ? "none" : q.cache;
-  std::string line = std::format("PROGRESS pass.abc completed={} region='{}' color={} resynth={} cache={} ge={} gates={} ms={:.1f}",
-                                 completed_regions_,
-                                 q.module,
-                                 q.color,
-                                 q.resynth ? 1 : 0,
-                                 cache,
-                                 q.input_ge,
-                                 q.gates,
-                                 q.ms);
+  std::string line = std::format("PROGRESS pass.abc completed={} region='{}' color={} resynth={} cache={} ge={} gates={} ms={:.1f}", completed_regions_,
+                                 q.module, q.color, q.resynth ? 1 : 0, cache, q.input_ge, q.gates, q.ms);
   std::print("{}\n", line);  // captured in the pass's complete internal step log
   std::fflush(stdout);
   // The live heartbeat on stderr is a `-d pass.abc` log; the step log above always has every region.
   if (livehd::diag::enabled("pass.abc")) {
-    livehd::diag::sink().progress("pass.abc",
-                                  line,
+    livehd::diag::sink().progress("pass.abc", line,
                                   {
                                       {"completed", std::to_string(completed_regions_)},
                                       {"region", q.module},
@@ -1741,34 +1662,33 @@ void Region_driver::report_completion(const Region_qor& q) {
 // `options` are the REGION's resolved options (map_region's per-region overlay),
 // which is not this driver's opts_ when a parallel worker records into the
 // coordinator -- pass them explicitly rather than swapping a shared member.
-void Region_driver::remember_ware(const livehd::partition::Region_body& rb, const Driver_options& options,
-                                  const Backend_overrides& overrides) {
+void Region_driver::remember_ware(const livehd::partition::Region_body& rb, const Driver_options& options, const Backend_overrides& overrides) {
   if (!options.ware_trials || !options.ware || rb.nodes.empty()) {
     return;
   }
   Ware_region w;
-  uint64_t    ge = 0;
+  uint64_t ge = 0;
   for (auto n : rb.nodes) {
-    ge                += gu::synthesis_ge_weight(n);
-    auto       op      = gu::type_op_of(n);
-    auto       a       = n.attr(attrs::synth_policy);
-    auto       hints   = a.has() ? synth_attr::read(a.get()) : synth_attr::Policy{};
-    const auto pinned  = [&](std::string_view key) {
+    ge += gu::synthesis_ge_weight(n);
+    auto op = gu::type_op_of(n);
+    auto a = n.attr(attrs::synth_policy);
+    auto hints = a.has() ? synth_attr::read(a.get()) : synth_attr::Policy{};
+    const auto pinned = [&](std::string_view key) {
       const auto v = synth_attr::get(hints, key);
       return !v.empty() && v != "auto";
     };
-    w.add  |= options.auto_adder && !pinned("adder")
-              && ((options.ware_arith && op == Ntype_op::Sum) || (options.ware_cmp && (op == Ntype_op::LT || op == Ntype_op::GT)));
+    w.add |= options.auto_adder && !pinned("adder")
+             && ((options.ware_arith && op == Ntype_op::Sum) || (options.ware_cmp && (op == Ntype_op::LT || op == Ntype_op::GT)));
     w.mult |= options.ware_arith && options.auto_multiplier && !pinned("multiplier") && op == Ntype_op::Mult;
     w.barrel |= options.ware_shift && options.auto_barrel && !pinned("barrel") && (op == Ntype_op::SHL || op == Ntype_op::SRA);
   }
   if ((!w.add && !w.mult && !w.barrel) || (options.large_ge && ge >= options.large_ge)) {
     return;
   }
-  w.rb          = rb;
+  w.rb = rb;
   // These are callback-lifetime views, not owned snapshots.
   w.rb.pre_body = nullptr;
-  w.rb.pre_lib  = nullptr;
+  w.rb.pre_lib = nullptr;
   w.rb.pre_name.clear();
   w.nodes.assign(rb.nodes.begin(), rb.nodes.end());
   w.source = rb.src->get_io()->get_graph();
@@ -1798,20 +1718,19 @@ void Region_driver::remember_ware(const livehd::partition::Region_body& rb, cons
   // datapath region -- picorv32's comment-only rerun spent 5.5 s of an 8.1 s
   // cold map on them, failing lhdsuite's synth_incremental gate.
   constexpr uint64_t kTrialPreRegionNodes = 200000;
-  constexpr uint64_t kTrialPreTotalNodes  = 2000000;
-  const bool         primitive            = rb.src->get_input_node().attr(attrs::ware_module).has();
-  const uint64_t     region_nodes         = rb.nodes.size();
-  const bool         keep_pre
-      = primitive || (region_nodes <= kTrialPreRegionNodes && ware_pre_inlined_nodes_ + region_nodes <= kTrialPreTotalNodes);
+  constexpr uint64_t kTrialPreTotalNodes = 2000000;
+  const bool primitive = rb.src->get_input_node().attr(attrs::ware_module).has();
+  const uint64_t region_nodes = rb.nodes.size();
+  const bool keep_pre = primitive || (region_nodes <= kTrialPreRegionNodes && ware_pre_inlined_nodes_ + region_nodes <= kTrialPreTotalNodes);
   if (keep_pre && rb.pre_body && rb.pre_lib && ware_pre_.copy_from(*rb.pre_lib, rb.pre_name)) {
     w.rb.pre_name = rb.pre_name;
-    w.rb.pre_lib  = &ware_pre_;
+    w.rb.pre_lib = &ware_pre_;
     w.rb.pre_body = ware_pre_.find_io(rb.pre_name)->get_graph().get();
     if (!primitive) {
       ware_pre_inlined_nodes_ += region_nodes;
     }
   }
-  w.options   = options;
+  w.options = options;
   w.overrides = overrides;
   if (!ware_shells_.copy_from(*outlib_, rb.module_name)) {
     return;
@@ -1829,7 +1748,7 @@ void Region_driver::validate_tuning(const std::function<bool(hhds::Graph*, hhds:
     return;
   }
   for (const auto& w : ware_regions_) {
-    auto       io     = outlib_->find_io(w.rb.module_name);
+    auto io = outlib_->find_io(w.rb.module_name);
     const bool proven = w.rb.pre_body && io && proof(w.rb.pre_body, io->get_graph().get(), w.rb.module_name);
     startup_opts_.tune_store->authorize(tune_keys_[w.rb.module_name], proven);
   }
@@ -1849,34 +1768,30 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
       // Every trial below re-imports and re-times the WHOLE stitched design, so
       // the loop costs trials x design: minion (~600k cells, ~1000 trials)
       // spent over an hour here against a 5-minute baseline map.
-      std::print("[pass.abc] ware: {} mapped cells exceed ware_max_cells={}; skipping {} ware trial region(s)\n",
-                 cells,
-                 startup_opts_.ware_max_cells,
+      std::print("[pass.abc] ware: {} mapped cells exceed ware_max_cells={}; skipping {} ware trial region(s)\n", cells, startup_opts_.ware_max_cells,
                  ware_regions_.size());
       return;
     }
   }
   const float global_target = ware_delay_target(startup_opts_.delay);
-  auto        score         = score_ware(outlib, top);
+  auto score = score_ware(outlib, top);
   if (!score.valid) {
     std::print("[pass.abc] ware: stitched QoR unavailable; retaining baseline implementations\n");
     return;
   }
-  std::sort(ware_regions_.begin(), ware_regions_.end(), [](const auto& a, const auto& b) {
-    return a.rb.module_name < b.rb.module_name;
-  });
-  auto  saved_options = opts_;
-  auto* saved_cache   = incr_;
-  incr_               = nullptr;  // trials must never overwrite an independent baseline cache
-  ware_trial_         = true;
+  std::sort(ware_regions_.begin(), ware_regions_.end(), [](const auto& a, const auto& b) { return a.rb.module_name < b.rb.module_name; });
+  auto saved_options = opts_;
+  auto* saved_cache = incr_;
+  incr_ = nullptr;  // trials must never overwrite an independent baseline cache
+  ware_trial_ = true;
   struct Restore {
     Region_driver& m;
     Driver_options options;
-    Region_cache*  cache;
+    Region_cache* cache;
     ~Restore() {
-      m.opts_            = std::move(options);
-      m.incr_            = cache;
-      m.ware_trial_      = false;
+      m.opts_ = std::move(options);
+      m.incr_ = cache;
+      m.ware_trial_ = false;
       m.trial_overrides_ = {};
     }
   } restore{*this, saved_options, saved_cache};
@@ -1885,7 +1800,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
   // region's weight is its stitched path delay over the worst path; with an area
   // objective it is its share of the mapped gates. A region under the area
   // share floor is not worth a trial (each trial re-times the whole design).
-  double                           total_gates = 0;
+  double total_gates = 0;
   for (const auto& q : qor_) {
     total_gates += std::max(q.gates, 0);
   }
@@ -1899,7 +1814,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
   };
   size_t explored = 0, skipped_share = 0, stopped_patience = 0, trials_total = 0;
   while (true) {
-    auto   next      = ware_regions_.end();
+    auto next = ware_regions_.end();
     double best_rank = -1.0;
     for (auto it = ware_regions_.begin(); it != ware_regions_.end(); ++it) {
       const auto& cand = *it;
@@ -1907,11 +1822,10 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
         continue;
       }
       const float target = ware_delay_target(cand.options.delay);
-      double      rank   = 0.0;
+      double rank = 0.0;
       if (target > 0) {
         const auto pd = score.region_path_delay.find(cand.rb.module_name);
-        if (pd == score.region_path_delay.end() || score.delays.empty()
-            || pd->second < std::min(target, score.delays.front()) - 0.001f) {
+        if (pd == score.region_path_delay.end() || score.delays.empty() || pd->second < std::min(target, score.delays.front()) - 0.001f) {
           continue;  // off the critical path: nothing to gain
         }
         rank = static_cast<double>(pd->second) / std::max(1e-9, static_cast<double>(score.delays.front()));
@@ -1920,28 +1834,25 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
         if (startup_opts_.tune_min_share > 0 && share < startup_opts_.tune_min_share) {
           visited.insert(cand.rb.module_name);  // counted once, never revisited
           ++skipped_share;
-          std::print("[pass.abc] ware region='{}' skipped: {:.2f}% of mapped area < min_share {:.2f}%\n",
-                     cand.rb.module_name,
-                     100.0 * share,
+          std::print("[pass.abc] ware region='{}' skipped: {:.2f}% of mapped area < min_share {:.2f}%\n", cand.rb.module_name, 100.0 * share,
                      100.0 * startup_opts_.tune_min_share);
           continue;
         }
         rank = share;
       }
-      if (rank > best_rank + 1e-12
-          || (std::abs(rank - best_rank) <= 1e-12 && next != ware_regions_.end() && cand.rb.module_name < next->rb.module_name)) {
+      if (rank > best_rank + 1e-12 || (std::abs(rank - best_rank) <= 1e-12 && next != ware_regions_.end() && cand.rb.module_name < next->rb.module_name)) {
         best_rank = rank;
-        next      = it;
+        next = it;
       }
     }
     if (next == ware_regions_.end()) {
       break;
     }
     ++explored;
-    auto&       w      = *next;
-    const auto& name   = w.rb.module_name;
+    auto& w = *next;
+    const auto& name = w.rb.module_name;
     const float target = ware_delay_target(w.options.delay);
-    const bool  timing = target > 0;
+    const bool timing = target > 0;
     visited.insert(name);
     auto row_it = std::find_if(qor_.begin(), qor_.end(), [&](const auto& q) { return q.module == name; });
     if (row_it == qor_.end()) {
@@ -1950,7 +1861,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
     const size_t row = static_cast<size_t>(row_it - qor_.begin());
     struct Candidate {
       Driver_options options;
-      std::string    label;
+      std::string label;
     };
     // Enumerate the small local selector product (at most 3 * 2 * 2).
     // Otherwise a later barrel/multiplier trial could discard a faster adder,
@@ -1960,7 +1871,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
     };
     if (w.add || (w.mult && w.options.auto_adder)) {
       for (auto kind : kAdderKinds) {
-        auto o  = w.options;
+        auto o = w.options;
         o.adder = kind;
         candidates.push_back({o, "adder=" + synth_attr::text(synth_attr::quote(adder_name(kind)))});
       }
@@ -1976,7 +1887,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
       const auto count = candidates.size();
       for (size_t i = 0; i < count; ++i) {
         for (auto kind : kMultiplierKinds) {
-          auto o       = candidates[i].options;
+          auto o = candidates[i].options;
           o.multiplier = kind;
           candidates.push_back({o, append(candidates[i].label, "multiplier=" + std::string(multiplier_name(kind)))});
         }
@@ -1985,7 +1896,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
     if (w.barrel) {
       const auto count = candidates.size();
       for (size_t i = 0; i < count; ++i) {
-        auto o           = candidates[i].options;
+        auto o = candidates[i].options;
         o.reverse_barrel = !o.reverse_barrel;
         candidates.push_back({o, append(candidates[i].label, o.reverse_barrel ? "barrel=reverse" : "barrel=log")});
       }
@@ -2008,11 +1919,11 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
     }
     const auto baseline = tune_options(w.options);
     std::erase_if(candidates, [&](const auto& c) { return tune_options(c.options) == baseline; });
-    auto       selected   = w.options;
+    auto selected = w.options;
     // Bounded by counts only (attempts, patience): a wall-clock cap made the kept candidate depend on machine load
     // (synth.tune.time_ms, retired 2026-12-02).
-    uint32_t   attempts   = 0;
-    uint32_t   rejects    = 0;  // consecutive non-improving candidates
+    uint32_t attempts = 0;
+    uint32_t rejects = 0;  // consecutive non-improving candidates
     for (const auto& candidate : candidates) {
       if (startup_opts_.tune_patience != 0 && rejects >= startup_opts_.tune_patience) {
         ++stopped_patience;
@@ -2026,11 +1937,11 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
       if (!backup.copy_from(outlib, name)) {
         break;
       }
-      auto  previous = qor_[row];
-      auto* shell    = ware_shells_.find_io(name)->get_graph().get();
+      auto previous = qor_[row];
+      auto* shell = ware_shells_.find_io(name)->get_graph().get();
       // Preserve primary-input/constant passthroughs installed by the
       // partitioner AFTER the original callback returned.
-      auto  old_body = outlib.find_io(name)->get_graph();
+      auto old_body = outlib.find_io(name)->get_graph();
       for (const auto& od : old_body->get_io()->get_output_pin_decls()) {
         if (std::any_of(w.rb.outputs.begin(), w.rb.outputs.end(), [&](const auto& p) { return p.name == od.name; })) {
           continue;
@@ -2052,21 +1963,16 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
       if (!outlib.replace_body_from(name, *shell)) {
         break;
       }
-      opts_              = candidate.options;
-      trial_overrides_   = w.overrides;
-      w.rb.nodes         = w.nodes;
+      opts_ = candidate.options;
+      trial_overrides_ = w.overrides;
+      w.rb.nodes = w.nodes;
       const size_t count = qor_.size();
-      incr_              = nullptr;
+      incr_ = nullptr;
       std::unique_ptr<Region_cache> candidate_cache;
       if (saved_cache && w.rb.pre_body) {
-        const auto& o   = candidate.options;
-        const auto  key = std::format("a{}_b{}_m{}_s{}",
-                                      static_cast<int>(o.adder),
-                                      o.block_size,
-                                      static_cast<int>(o.multiplier),
-                                      o.reverse_barrel);
-        candidate_cache
-            = std::make_unique<Region_cache>(saved_cache->dir() + "/ware/" + name + "/" + key, saved_cache->salt(), true);
+        const auto& o = candidate.options;
+        const auto key = std::format("a{}_b{}_m{}_s{}", static_cast<int>(o.adder), o.block_size, static_cast<int>(o.multiplier), o.reverse_barrel);
+        candidate_cache = std::make_unique<Region_cache>(saved_cache->dir() + "/ware/" + name + "/" + key, saved_cache->salt(), true);
         incr_ = candidate_cache.get();
       }
       map_region(w.rb);
@@ -2076,38 +1982,33 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
       if (incr_) {
         incr_->save();
       }
-      const bool mapped  = qor_.size() == count + 1 && refusal_.empty();
-      auto       trial_q = mapped ? qor_.back() : previous;
+      const bool mapped = qor_.size() == count + 1 && refusal_.empty();
+      auto trial_q = mapped ? qor_.back() : previous;
       if (qor_.size() > count) {
         qor_.resize(count);
       }
-      auto       trial_score      = mapped ? score_ware(outlib, top) : Ware_score{};
-      const bool keep             = trial_score.valid
-                                    && ware_qor_better(score, trial_score, timing)
-                                    // Area-only sections must not degrade another section's
-                                    // constrained stitched paths.
-                                    && (timing || score.delays.empty() || !ware_qor_better(trial_score, score, true));
-      trial_q.ware_trials         = previous.ware_trials + 1;
-      const bool   candidate_hit  = mapped && !trial_q.resynth;
-      const double trial_ms       = mapped ? trial_q.ms : 0.0;
-      trial_q.ms                 += previous.ms;
+      auto trial_score = mapped ? score_ware(outlib, top) : Ware_score{};
+      const bool keep = trial_score.valid
+                        && ware_qor_better(score, trial_score, timing)
+                        // Area-only sections must not degrade another section's
+                        // constrained stitched paths.
+                        && (timing || score.delays.empty() || !ware_qor_better(trial_score, score, true));
+      trial_q.ware_trials = previous.ware_trials + 1;
+      const bool candidate_hit = mapped && !trial_q.resynth;
+      const double trial_ms = mapped ? trial_q.ms : 0.0;
+      trial_q.ms += previous.ms;
       if (keep) {
         trial_q.ware_selected = candidate.label;
-        qor_[row]             = std::move(trial_q);
+        qor_[row] = std::move(trial_q);
       } else {
         (void)outlib.replace_body_from(name, *backup.find_io(name)->get_graph());
         qor_[row] = previous;
         ++qor_[row].ware_trials;
         qor_[row].ms += trial_ms;
       }
-      std::print("[pass.abc] ware region='{}' {} objective={} delay_ps={:.3f}->{:.3f} area={:.6f}->{:.6f} {}\n",
-                 name,
-                 candidate.label,
-                 timing ? "timing" : "area",
-                 score.delays.empty() ? 0.0f : score.delays.front(),
-                 trial_score.delays.empty() ? -1.0f : trial_score.delays.front(),
-                 score.area,
-                 trial_score.valid ? trial_score.area : -1.0,
+      std::print("[pass.abc] ware region='{}' {} objective={} delay_ps={:.3f}->{:.3f} area={:.6f}->{:.6f} {}\n", name, candidate.label,
+                 timing ? "timing" : "area", score.delays.empty() ? 0.0f : score.delays.front(),
+                 trial_score.delays.empty() ? -1.0f : trial_score.delays.front(), score.area, trial_score.valid ? trial_score.area : -1.0,
                  keep ? "keep" : "reject");
       if (incr_) {
         std::print("[pass.abc] ware candidate cache {}\n", candidate_hit ? "hit" : "miss");
@@ -2116,18 +2017,13 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
         startup_opts_.tune_store->history(
             std::format("{{\"region\":{},\"candidate\":{},\"kept\":{},\"cells\":{},\"delay_ps\":{},\"time_ms\":{},\"validation\":"
                         "\"structural\"}}",
-                        synth_attr::quote(name),
-                        tune_options(candidate.options),
-                        keep,
-                        trial_q.gates,
-                        trial_q.delay,
-                        trial_ms));
+                        synth_attr::quote(name), tune_options(candidate.options), keep, trial_q.gates, trial_q.delay, trial_ms));
       }
       ++trials_total;
       rejects = keep ? 0 : rejects + 1;
       if (keep) {
         selected = candidate.options;
-        score    = std::move(trial_score);
+        score = std::move(trial_score);
       }
       incr_ = nullptr;  // candidate_cache releases its libraries at the end of this iteration
       if (!refusal_.empty()) {
@@ -2137,11 +2033,8 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
       }
     }
     if (startup_opts_.tune_store && !tune_keys_[name].empty()) {
-      const auto record = std::format("{{\"options\":{},\"validation\":\"structural\",\"cells\":{},\"delay_ps\":{},\"region\":{}}}",
-                                      tune_options(selected),
-                                      qor_[row].gates,
-                                      qor_[row].delay,
-                                      synth_attr::quote(name));
+      const auto record = std::format("{{\"options\":{},\"validation\":\"structural\",\"cells\":{},\"delay_ps\":{},\"region\":{}}}", tune_options(selected),
+                                      qor_[row].gates, qor_[row].delay, synth_attr::quote(name));
       startup_opts_.tune_store->put(tune_keys_[name], record);
       auto applied = record;
       applied.pop_back();
@@ -2158,9 +2051,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
             pin += std::format(", synth.block_size={}", selected.block_size);
           }
         } else if (kind == "mult") {
-          pin = std::format("synth.multiplier=\"{}\", synth.adder=\"{}\"",
-                            multiplier_name(selected.multiplier),
-                            adder_name(selected.adder));
+          pin = std::format("synth.multiplier=\"{}\", synth.adder=\"{}\"", multiplier_name(selected.multiplier), adder_name(selected.adder));
         } else if (kind == "shl" || kind == "sra") {
           pin = std::format("synth.barrel=\"{}\"", barrel_name(selected.reverse_barrel));
         }
@@ -2168,11 +2059,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
           for (const auto& site : ware_sites(name)) {
             livehd::diag::stat("pass.abc", "synth-tune-pin", "unsupported")
                 .at(site)
-                .msg("exploration chose this for the {} here ({} cells, {} ps); pin it with ::[{}]",
-                     kind,
-                     qor_[row].gates,
-                     qor_[row].delay,
-                     pin)
+                .msg("exploration chose this for the {} here ({} cells, {} ps); pin it with ::[{}]", kind, qor_[row].gates, qor_[row].delay, pin)
                 .emit();
           }
         }
@@ -2180,8 +2067,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
       std::print(
           "[synth.tune] region={} selected={} validation=structural; source pin hint: ::[synth.adder=\"{}\", "
           "synth.multiplier=\"{}\", synth.barrel=\"{}\"]\n",
-          name,
-          tune_options(selected),
+          name, tune_options(selected),
           selected.adder == arith::Adder_kind::rca      ? "rca"
           : selected.adder == arith::Adder_kind::cla    ? "cla"
           : selected.adder == arith::Adder_kind::cska   ? "cska"
@@ -2194,30 +2080,21 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
           selected.reverse_barrel ? "reverse" : "log");
     }
   }
-  std::print("[pass.abc] ware explore: {} region(s) ranked, {} explored, {} below min_share, {} stopped by patience, {} trial(s)\n",
-             ware_regions_.size(),
-             explored,
-             skipped_share,
-             stopped_patience,
-             trials_total);
+  std::print("[pass.abc] ware explore: {} region(s) ranked, {} explored, {} below min_share, {} stopped by patience, {} trial(s)\n", ware_regions_.size(),
+             explored, skipped_share, stopped_patience, trials_total);
   if (startup_opts_.tune_store) {
     startup_opts_.tune_store->save();
   }
   if (global_target > 0 && !score.delays.empty()) {
-    std::print("[pass.abc] ware: selected stitched delay={:.3f} ps target={:.3f} ps {}\n",
-               score.delays.front(),
-               global_target,
+    std::print("[pass.abc] ware: selected stitched delay={:.3f} ps target={:.3f} ps {}\n", score.delays.front(), global_target,
                score.delays.front() <= global_target ? "met" : "missed (fastest measured retained)");
   }
   if (global_target <= 0) {
     for (const auto& w : ware_regions_) {
       const float target = ware_delay_target(w.options.delay);
-      const auto  it     = score.region_path_delay.find(w.rb.module_name);
+      const auto it = score.region_path_delay.find(w.rb.module_name);
       if (target > 0 && it != score.region_path_delay.end()) {
-        std::print("[pass.abc] ware region='{}': selected stitched path={:.3f} ps target={:.3f} ps {}\n",
-                   w.rb.module_name,
-                   it->second,
-                   target,
+        std::print("[pass.abc] ware region='{}': selected stitched path={:.3f} ps target={:.3f} ps {}\n", w.rb.module_name, it->second, target,
                    it->second <= target ? "met" : "missed (fastest measured retained)");
       }
     }
@@ -2259,52 +2136,46 @@ uint64_t Region_driver::refine_boundaries(hhds::GraphLibrary& outlib, std::strin
   return changed;
 }
 
-Ware_score Region_driver::score_ware(hhds::GraphLibrary& outlib, std::string_view top) {
-  return backend_->score(outlib, top, design_ctx());
-}
+Ware_score Region_driver::score_ware(hhds::GraphLibrary& outlib, std::string_view top) { return backend_->score(outlib, top, design_ctx()); }
 
 void report_stats(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view top, const Driver_options& opts) {
-  std::print("pass.abc stats: top='{}' library='{}' register={} memory={}\n",
-             top,
-             opts.library,
-             opts.map_register,
-             memory_fold_name(opts.memory_fold));
+  std::print("pass.abc stats: top='{}' library='{}' register={} memory={}\n", top, opts.library, opts.map_register, memory_fold_name(opts.memory_fold));
   struct Op_stats {
-    uint64_t nodes  = 0;
-    uint64_t ge     = 0;
+    uint64_t nodes = 0;
+    uint64_t ge = 0;
     uint64_t max_ge = 0;
   };
   struct Region_stats {
-    uint64_t                               nodes         = 0;
-    uint64_t                               ge            = 0;
-    uint64_t                               register_bits = 0;
+    uint64_t nodes = 0;
+    uint64_t ge = 0;
+    uint64_t register_bits = 0;
     absl::btree_map<std::string, uint64_t> op_ge;
   };
-  absl::btree_map<std::string, Op_stats>                     by_op;
+  absl::btree_map<std::string, Op_stats> by_op;
   absl::btree_map<std::pair<std::string, int>, Region_stats> by_region;
-  uint64_t                                                   total_nodes = 0;
-  uint64_t                                                   total_ge    = 0;
+  uint64_t total_nodes = 0;
+  uint64_t total_ge = 0;
   for (const auto& graph : graphs) {
     for (const auto& node : graph->body().nodes()) {
       if (gu::is_builtin_node(node)) {
         continue;
       }
-      const auto ge      = gu::synthesis_ge_weight(node);
+      const auto ge = gu::synthesis_ge_weight(node);
       const auto op_name = std::string{Ntype::get_name(gu::type_op_of(node))};
-      auto&      s       = by_op[op_name];
+      auto& s = by_op[op_name];
       ++s.nodes;
-      s.ge     += ge;
-      s.max_ge  = std::max(s.max_ge, ge);
+      s.ge += ge;
+      s.max_ge = std::max(s.max_ge, ge);
       ++total_nodes;
-      total_ge        += ge;
+      total_ge += ge;
       // pass.partition treats an uncolored node as color zero, so the read-only
       // report must do the same. Newly extracted pattern definitions are
       // intentionally uncolored until the next color pass; omitting them here
       // hid exactly the shared body an optimization run needed to inspect.
-      const int color  = gu::has_color(node) ? gu::color_of(node) : 0;
-      auto&     rs     = by_region[{std::string{graph->get_name()}, color}];
+      const int color = gu::has_color(node) ? gu::color_of(node) : 0;
+      auto& rs = by_region[{std::string{graph->get_name()}, color}];
       ++rs.nodes;
-      rs.ge             += ge;
+      rs.ge += ge;
       rs.op_ge[op_name] += ge;
       if (gu::is_type_flop(node)) {
         rs.register_bits += static_cast<uint64_t>(std::max(gu::bits_of(node.create_driver_pin(0)), 1)) * pipeline_depth(node);
@@ -2329,20 +2200,12 @@ void report_stats(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::
       for (const auto& [name, ge] : stats.op_ge) {
         ops.emplace_back(name, ge);
       }
-      std::ranges::sort(ops, [](const auto& lhs, const auto& rhs) {
-        return lhs.second != rhs.second ? lhs.second > rhs.second : lhs.first < rhs.first;
-      });
+      std::ranges::sort(ops, [](const auto& lhs, const auto& rhs) { return lhs.second != rhs.second ? lhs.second > rhs.second : lhs.first < rhs.first; });
       std::string leaders;
       for (size_t i = 0; i < std::min<size_t>(ops.size(), 6); ++i) {
         leaders += std::format("{}{}={}", i == 0 ? "" : ",", ops[i].first, ops[i].second);
       }
-      std::print("    {} c{}: nodes {}  GE {}  reg_bits {}  {}\n",
-                 key.first,
-                 key.second,
-                 stats.nodes,
-                 stats.ge,
-                 stats.register_bits,
-                 leaders);
+      std::print("    {} c{}: nodes {}  GE {}  reg_bits {}  {}\n", key.first, key.second, stats.nodes, stats.ge, stats.register_bits, leaders);
     }
   }
   std::print("  (run with --emit-dir lg:DIR to produce the mapped netlist library)\n");

@@ -12,8 +12,8 @@ namespace livehd::physical {
 namespace {
 double scale(const std::string& units, const std::map<std::string, double>& factors) {
   std::istringstream in(units);
-  double             magnitude;
-  std::string        unit, extra;
+  double magnitude;
+  std::string unit, extra;
   if (!(in >> magnitude >> unit) || in >> extra || !factors.contains(unit) || !std::isfinite(magnitude) || magnitude <= 0) {
     throw std::invalid_argument("unsupported SPEF units: " + units);
   }
@@ -32,9 +32,8 @@ std::string unescape(std::string_view name) {
 }
 
 Rc_net read_net(const spef::Net& source, const Net& def, char delimiter, double cap_scale, double res_scale,
-                const std::unordered_map<std::string, const Macro*>& instances,
-                const std::unordered_map<std::string, std::string>&  ports) {
-  Rc_net                                             net;
+                const std::unordered_map<std::string, const Macro*>& instances, const std::unordered_map<std::string, std::string>& ports) {
+  Rc_net net;
   std::unordered_map<std::string, const Connection*> endpoints;
   for (const auto& c : def.connections) {
     const auto name = c.instance == "PIN" ? unescape(c.pin.str()) : unescape(c.instance.str()) + delimiter + unescape(c.pin.str());
@@ -43,7 +42,7 @@ Rc_net read_net(const spef::Net& source, const Net& def, char delimiter, double 
     }
   }
   std::unordered_map<std::string, uint32_t> ids;
-  const auto                                node = [&](const std::string& key) {
+  const auto node = [&](const std::string& key) {
     const auto [it, inserted] = ids.emplace(key, net.nodes.size());
     if (inserted) {
       net.nodes.emplace_back();
@@ -51,19 +50,17 @@ Rc_net read_net(const spef::Net& source, const Net& def, char delimiter, double 
     return it->second;
   };
   for (const auto& connection : source.connections) {
-    const auto name  = unescape(connection.name);
+    const auto name = unescape(connection.name);
     const auto label = endpoints.find(name);
     if (label == endpoints.end()) {
       throw std::invalid_argument("SPEF pin absent or duplicated on " + def.name + ": " + name);
     }
-    const auto& endpoint  = *label->second;
-    const auto  pin_label = connection_label(endpoint);
-    const bool  port      = endpoint.instance == "PIN";
-    const auto& direction
-        = port ? ports.at(endpoint.pin.str()) : instances.at(endpoint.instance.str())->pins.at(endpoint.pin).direction;
+    const auto& endpoint = *label->second;
+    const auto pin_label = connection_label(endpoint);
+    const bool port = endpoint.instance == "PIN";
+    const auto& direction = port ? ports.at(endpoint.pin.str()) : instances.at(endpoint.instance.str())->pins.at(endpoint.pin).direction;
     const auto expected = direction == "INPUT" ? spef::ConnectionDirection::INPUT : spef::ConnectionDirection::OUTPUT;
-    if ((direction != "INPUT" && direction != "OUTPUT") || connection.direction != expected
-        || port != (connection.type == spef::ConnectionType::EXTERNAL)) {
+    if ((direction != "INPUT" && direction != "OUTPUT") || connection.direction != expected || port != (connection.type == spef::ConnectionType::EXTERNAL)) {
       throw std::invalid_argument("SPEF direction disagrees with DEF/LEF on " + def.name + ": " + name);
     }
     net.nodes[node(connection.name)].pin = pin_label;
@@ -95,7 +92,7 @@ Rc_net read_net(const spef::Net& source, const Net& def, char delimiter, double 
       for (const auto* plate : {&first, &second}) {
         if (const auto it = ids.find(*plate); it != ids.end()) {
           net.nodes[it->second].capacitance_ff += cap * cap_scale;
-          local                                 = true;
+          local = true;
         }
       }
       if (!local) {
@@ -108,30 +105,25 @@ Rc_net read_net(const spef::Net& source, const Net& def, char delimiter, double 
 }
 }  // namespace
 
-Parasitics clock_report_spef(const std::string& path, const Floorplan& fp, const Technology& tech,
-                             const std::set<std::string>* selected_nets) {
+Parasitics clock_report_spef(const std::string& path, const Floorplan& fp, const Technology& tech, const std::set<std::string>* selected_nets) {
   spef::Spef spef;
   if (!spef.read(path) || spef.error) {
-    throw std::runtime_error("cannot read SPEF " + path
-                             + (spef.error ? " at line " + std::to_string(spef.error->line_number) : ""));
+    throw std::runtime_error("cannot read SPEF " + path + (spef.error ? " at line " + std::to_string(spef.error->line_number) : ""));
   }
-  if (spef.delimiter.size() != 1
-      || (spef.design_flow.find("PIN_CAP ") != std::string::npos && spef.design_flow.find("PIN_CAP NONE") == std::string::npos)) {
+  if (spef.delimiter.size() != 1 || (spef.design_flow.find("PIN_CAP ") != std::string::npos && spef.design_flow.find("PIN_CAP NONE") == std::string::npos)) {
     throw std::invalid_argument("SPEF requires one pin delimiter and wire-only capacitances");
   }
   spef.expand_name();
-  const double                                cap_scale = scale(spef.capacitance_unit,
-                                                                {
-                                     {"FF",    1},
-                                     {"PF", 1000},
-                                     {"NF",  1e6},
-                                     { "F", 1e15}
+  const double cap_scale = scale(spef.capacitance_unit, {
+                                                            {"FF",    1},
+                                                            {"PF", 1000},
+                                                            {"NF",  1e6},
+                                                            { "F", 1e15}
   });
-  const double                                res_scale = scale(spef.resistance_unit,
-                                                                {
-                                     { "OHM",    1},
-                                     {"KOHM", 1000},
-                                     {"MOHM",  1e6}
+  const double res_scale = scale(spef.resistance_unit, {
+                                                           { "OHM",    1},
+                                                           {"KOHM", 1000},
+                                                           {"MOHM",  1e6}
   });
   std::unordered_map<std::string, const Net*> nets;
   for (const auto& net : fp.nets) {
@@ -151,7 +143,7 @@ Parasitics clock_report_spef(const std::string& path, const Floorplan& fp, const
     ports.emplace(terminal.name, terminal.direction);
   }
   Parasitics rc;
-  rc.identity    = path;
+  rc.identity = path;
   rc.approximate = false;
   std::set<std::string> selected;
   if (selected_nets) {

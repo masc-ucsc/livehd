@@ -33,20 +33,18 @@ namespace dp = DreamPlace::native;
 namespace fs = std::filesystem;
 
 namespace {
-thread_local int                          branch_channel    = -1;
-thread_local uint64_t                     branch_identity   = 0;
+thread_local int branch_channel = -1;
+thread_local uint64_t branch_identity = 0;
 thread_local const std::function<bool()>* branch_idle_pulls = nullptr;
 struct Poll_channel {
-  int                          old;
-  uint64_t                     identity;
+  int old;
+  uint64_t identity;
   const std::function<bool()>* previous_pulls;
   Poll_channel(int fd, uint64_t id, const std::function<bool()>* idle)
-      : old(std::exchange(branch_channel, fd))
-      , identity(std::exchange(branch_identity, id))
-      , previous_pulls(std::exchange(branch_idle_pulls, idle)) {}
+      : old(std::exchange(branch_channel, fd)), identity(std::exchange(branch_identity, id)), previous_pulls(std::exchange(branch_idle_pulls, idle)) {}
   ~Poll_channel() {
-    branch_channel    = old;
-    branch_identity   = identity;
+    branch_channel = old;
+    branch_identity = identity;
     branch_idle_pulls = previous_pulls;
   }
 };
@@ -83,9 +81,9 @@ bool retain_native_gp(const std::string& endpoint, uint64_t identity) {
   return true;
 }
 void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& children, bool (*single_thread)(), bool hosted) {
-  dp::Design  design;
+  dp::Design design;
   dp::Options o;
-  unsigned    hooks = 0;
+  unsigned hooks = 0;
   if (hosted) {
     wire::unpack(inputs, design, o, hooks);
   } else {
@@ -97,14 +95,14 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
   if (hooks & ~(observe | progress | before | after | pulls | flute | check_idle_pulls)) {
     throw std::invalid_argument("invalid native GP host hooks");
   }
-  const pid_t                     owner_pid = getpid();
-  bool                            child     = false;
-  fs::path                        result_dir;
-  int                             target        = 0;
-  bool                            pulls_changed = false;
+  const pid_t owner_pid = getpid();
+  bool child = false;
+  fs::path result_dir;
+  int target = 0;
+  bool pulls_changed = false;
   std::optional<Native_gp_resume> resumed;
-  std::set<pid_t>                 retained;
-  const auto                      reap_retained = [&](bool block) {
+  std::set<pid_t> retained;
+  const auto reap_retained = [&](bool block) {
     for (auto it = retained.begin(); it != retained.end();) {
       pid_t found;
       do {
@@ -123,7 +121,7 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
       send_message(fd, "error", "unknown native GP branch");
       return;
     }
-    int   status;
+    int status;
     pid_t found;
     do {
       found = waitpid(pid, &status, WNOHANG);
@@ -178,20 +176,15 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
       if (!first_check && !pulls_changed && (hooks & check_idle_pulls) && wire::read<bool>(call("idle_pulls", {}))) {
         return std::optional<std::vector<dp::MacroPull>>{};
       }
-      first_check    = false;
-      auto update    = wire::read<std::optional<std::vector<dp::MacroPull>>>(call("pulls", wire::pack(d, i)));
+      first_check = false;
+      auto update = wire::read<std::optional<std::vector<dp::MacroPull>>>(call("pulls", wire::pack(d, i)));
       pulls_changed |= update.has_value();
       return update;
     };
   }
   o.interact = [&](const dp::InteractView& v) {
-    const auto sample = [&] {
-      return wire::pack(v.optimizer_identity,
-                        v.iteration,
-                        v.finishing,
-                        std::span(v.x, size_t(v.count)),
-                        std::span(v.y, size_t(v.count)));
-    };
+    const auto sample
+        = [&] { return wire::pack(v.optimizer_identity, v.iteration, v.finishing, std::span(v.x, size_t(v.count)), std::span(v.y, size_t(v.count))); };
     if (resumed) {
       if (v.finishing) {
         resumed->finish(v);
@@ -201,7 +194,7 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
     }
     if (child) {
       if ((target && v.iteration >= target) || v.finishing) {
-        const auto    bytes = sample();
+        const auto bytes = sample();
         std::ofstream output(result_dir / "native.tmp", std::ios::binary);
         output.exceptions(std::ios::badbit | std::ios::failbit);
         output.write(bytes.data(), bytes.size());
@@ -213,13 +206,8 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
     }
     reap_retained(false);
     if (hosted) {
-      send_message(fd,
-                   "host_frame",
-                   wire::pack(sample(),
-                              v.first,
-                              pulls_changed,
-                              bool(v.centroids),
-                              v.centroids ? *v.centroids : std::vector<dp::CentroidSample>{}));
+      send_message(fd, "host_frame",
+                   wire::pack(sample(), v.first, pulls_changed, bool(v.centroids), v.centroids ? *v.centroids : std::vector<dp::CentroidSample>{}));
     } else {
       send_message(fd, "frame", sample());
     }
@@ -234,7 +222,7 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
       }
       if (op == "retain") {
         std::string endpoint;
-        uint64_t    expected;
+        uint64_t expected;
         wire::unpack(data, endpoint, expected);
         sockaddr_un addr{};
         addr.sun_family = AF_UNIX;
@@ -273,7 +261,7 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
             _exit(2);
 #endif
           pollfd pfd{listener, POLLIN, 0};
-          int    ready;
+          int ready;
           do {
             ready = poll(&pfd, 1, 15000);
           } while (ready < 0 && errno == EINTR);
@@ -291,7 +279,7 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
             int status = serve_frozen_owner(channel, owner_pid, v.optimizer_identity);
             _exit(status);
           } catch (Native_gp_resume& continuation) {
-            child   = true;
+            child = true;
             resumed = std::move(continuation);
             return std::move(resumed->patch);
           }
@@ -305,12 +293,11 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
         send_message(fd, "error", "unknown native GP operation");
         continue;
       }
-      std::string        dir;
-      uint64_t           expected = 0;
+      std::string dir;
+      uint64_t expected = 0;
       dp::InteractUpdate patch;
       wire::unpack(data, expected, dir, target, patch);
-      if ((hooks & pulls) || !expected || expected != v.optimizer_identity || v.finishing || target < 0
-          || (target && target <= v.iteration) || patch.extend) {
+      if ((hooks & pulls) || !expected || expected != v.optimizer_identity || v.finishing || target < 0 || (target && target <= v.iteration) || patch.extend) {
         send_message(fd, "error", "stale baseline or invalid native GP stop");
         continue;
       }
@@ -346,10 +333,7 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
     if (child) {
       _exit(2);
     }  // No callback reached its declared stop.
-    send_message(
-        fd,
-        "done",
-        hosted ? wire::pack(result, design, !retained.empty()) : wire::pack(result.iterations, design.node_x, design.node_y));
+    send_message(fd, "done", hosted ? wire::pack(result, design, !retained.empty()) : wire::pack(result.iterations, design.node_x, design.node_y));
     while (!children.empty()) {
       auto [op, data] = receive_message(fd);
       if (op == "reap") {
@@ -373,8 +357,8 @@ void serve_native_gp(int fd, const std::string& inputs, std::set<pid_t>& childre
     throw;
   }
 }
-std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Design& design, const dp::Options& host,
-                                        std::string& why, const std::function<bool()>& idle_pulls) {
+std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Design& design, const dp::Options& host, std::string& why,
+                                        const std::function<bool()>& idle_pulls) {
   why = unsupported(host);
   if (!why.empty()) {
     return {};
@@ -384,11 +368,11 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
     return {};
   }
   dp::Options recipe = host;
-  unsigned    hooks  = 0;
-  const auto  take   = [&](auto& cb, unsigned bit) {
+  unsigned hooks = 0;
+  const auto take = [&](auto& cb, unsigned bit) {
     if (cb) {
       hooks |= bit;
-      cb     = {};
+      cb = {};
     }
   };
   recipe.interact = {};
@@ -463,7 +447,7 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
     throw std::system_error(errno, std::generic_category(), "native GP channel");
   }
   struct Channel {
-    int   local, remote;
+    int local, remote;
     pid_t pid = -1;
     ~Channel() {
       if (local >= 0) {
@@ -490,19 +474,15 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
       throw std::system_error(errno, std::generic_category(), "native GP close-on-exec");
     }
   }
-  const int                  link   = std::max(pair[0], pair[1]) + 1;
-  std::string                number = std::to_string(link), parent = std::to_string(getpid());
-  char*                      argv[] = {const_cast<char*>(executable.c_str()),
-                                       const_cast<char*>("--placement-snapshot-owner"),
-                                       number.data(),
-                                       parent.data(),
-                                       nullptr};
+  const int link = std::max(pair[0], pair[1]) + 1;
+  std::string number = std::to_string(link), parent = std::to_string(getpid());
+  char* argv[] = {const_cast<char*>(executable.c_str()), const_cast<char*>("--placement-snapshot-owner"), number.data(), parent.data(), nullptr};
   posix_spawn_file_actions_t actions;
-  int                        rc = posix_spawn_file_actions_init(&actions);
+  int rc = posix_spawn_file_actions_init(&actions);
   if (rc) {
     throw std::system_error(rc, std::generic_category(), "initialize native GP spawn");
   }
-  rc        = posix_spawn_file_actions_adddup2(&actions, ch.remote, link);
+  rc = posix_spawn_file_actions_adddup2(&actions, ch.remote, link);
   pid_t pid = -1;
   if (!rc) {
     rc = posix_spawnp(&pid, argv[0], &actions, nullptr, argv, environ);
@@ -521,25 +501,23 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
     auto [op, bytes] = receive_message(ch.local);
     std::string reply;
     if (op == "host_frame") {
-      std::string                     sample;
-      bool                            first, changed_pulls, has_centroids;
+      std::string sample;
+      bool first, changed_pulls, has_centroids;
       std::vector<dp::CentroidSample> centroids;
       wire::unpack(bytes, sample, first, changed_pulls, has_centroids, centroids);
       std::vector<double> x, y;
-      dp::InteractView    v;
+      dp::InteractView v;
       wire::unpack(sample, v.optimizer_identity, v.iteration, v.finishing, x, y);
       if (x.size() != design.node_x.size() || x.size() != y.size()) {
         throw std::runtime_error("native GP frame topology changed");
       }
-      v.design    = &design;
-      v.x         = x.data();
-      v.y         = y.data();
-      v.count     = int(x.size());
-      v.first     = first;
+      v.design = &design;
+      v.x = x.data();
+      v.y = y.data();
+      v.count = int(x.size());
+      v.first = first;
       v.centroids = has_centroids ? &centroids : nullptr;
-      Poll_channel scope(!first && !v.finishing && !changed_pulls ? ch.local : -1,
-                         v.optimizer_identity,
-                         (hooks & pulls) ? &idle_pulls : nullptr);
+      Poll_channel scope(!first && !v.finishing && !changed_pulls ? ch.local : -1, v.optimizer_identity, (hooks & pulls) ? &idle_pulls : nullptr);
       const auto update = host.interact(v);
       for (const auto& moved : update.fixed_moves) {  // the frames the host draws read fixed bodies from this design
         design.node_x.at(size_t(moved.node)) = moved.x;
@@ -548,9 +526,9 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
       send_message(ch.local, "advance", wire::pack(update));
       continue;
     } else if (op == "observe") {
-      dp::Design         physical;
+      dp::Design physical;
       dp::PlacementStage stage;
-      int                iter;
+      int iter;
       wire::unpack(bytes, physical, stage, iter);
       host.observer(physical, stage, iter);
     } else if (op == "progress") {
@@ -563,7 +541,7 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
       reply = wire::pack(idle_pulls && idle_pulls());
     } else if (op == "pulls") {
       dp::Design physical;
-      int        iter;
+      int iter;
       wire::unpack(bytes, physical, iter);
       reply = wire::pack(host.macro_pull_update(physical, iter));
     } else if (op == "done") {
@@ -579,7 +557,7 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
         ch.pid = -1;
         return result;
       }
-      int   status;
+      int status;
       pid_t found;
       do {
         found = waitpid(ch.pid, &status, 0);

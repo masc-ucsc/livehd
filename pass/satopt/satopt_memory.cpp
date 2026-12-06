@@ -23,15 +23,15 @@
 
 namespace livehd::satopt {
 namespace {
-namespace gu         = livehd::graph_util;
-using Pin            = hhds::Pin_class;
-using Node           = hhds::Node_class;
-using Verdict        = livehd::formal::Verdict;
+namespace gu = livehd::graph_util;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
+using Verdict = livehd::formal::Verdict;
 constexpr int stride = Ntype::Memory_port_stride;
 struct Port {
-  Pin              a, d, en, clk;
+  Pin a, d, en, clk;
   std::vector<int> original;
-  int              block = -1;  // the memory's pin block (shared profile: edits in place)
+  int block = -1;  // the memory's pin block (shared profile: edits in place)
 };
 struct Build : detail::Arm_builder {
   Pin konst(int64_t v) { return gu::create_const(g, *Dlop::create_integer(v)); }
@@ -59,9 +59,7 @@ struct Build : detail::Arm_builder {
     b.connect_sink(livehd::graph_util::setup_sink_pid(n, 2));
     return output(n, width);
   }
-  static int pin_width(Pin p) {
-    return p.is_const() ? std::max(1, gu::const_of(p).get_signed_bits()) : std::max(1, gu::real_width(p));
-  }
+  static int pin_width(Pin p) { return p.is_const() ? std::max(1, gu::const_of(p).get_signed_bits()) : std::max(1, gu::real_width(p)); }
   Pin zero_extend(Pin p, int target) {
     const int source = pin_width(p);
     if (source >= target) {
@@ -85,8 +83,8 @@ struct Build : detail::Arm_builder {
     const int address_width = std::max(pin_width(address), bit + 1);
     if (address.is_const()) {
       const auto& value = gu::const_of(address);
-      const auto  low   = value.get_mask_op_opt(0, bit);
-      const auto  high  = value.get_mask_op_opt(bit + 1, address_width);
+      const auto low = value.get_mask_op_opt(0, bit);
+      const auto high = value.get_mask_op_opt(bit + 1, address_width);
       return gu::create_const(g, *low->or_op(*high->shl_op(*Dlop::create_integer(bit))));
     }
     if (bit >= pin_width(address)) {
@@ -131,7 +129,7 @@ int literal(Pin p, int fallback) {
   const auto value = c.to_just_i64();
   return value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max() ? static_cast<int>(value) : fallback;
 }
-int  width(Pin p) { return p.is_const() ? std::max(1, gu::const_of(p).get_signed_bits()) : std::max(1, gu::bits_of(p)); }
+int width(Pin p) { return p.is_const() ? std::max(1, gu::const_of(p).get_signed_bits()) : std::max(1, gu::bits_of(p)); }
 bool same(Pin a, Pin b) { return a == b || (a.is_const() && b.is_const() && gu::const_of(a).is_known_eq(gu::const_of(b))); }
 
 // Each answer stands alone, so a run the budget cut short keeps (and caches)
@@ -141,14 +139,14 @@ bool same(Pin a, Pin b) { return a == b || (a.is_const() && b.is_const() && gu::
 // cold runs leave the same budget to what follows.
 constexpr int kMemoryCacheVersion = 3;
 struct Memory_answer {
-  bool     value = false;
-  uint64_t work  = 0;
+  bool value = false;
+  uint64_t work = 0;
 };
 struct Memory_queries {
-  std::string                          source, options;
+  std::string source, options;
   std::map<std::string, Memory_answer> answers;
-  Meter*                               meter = nullptr;
-  uint64_t                             asked = 0, proven = 0, reused = 0, budget_skips = 0;
+  Meter* meter = nullptr;
+  uint64_t asked = 0, proven = 0, reused = 0, budget_skips = 0;
   template <class Query>
   bool ask(const std::string& key, const formal::Prover& prover, const Query& query) {
     if (auto it = answers.find(key); it != answers.end()) {
@@ -171,7 +169,7 @@ struct Memory_queries {
     ++asked;
     const auto before = prover.work();
     const bool result = query();
-    const auto work   = prover.work() - before;
+    const auto work = prover.work() - before;
     if (meter) {
       meter->work(work);
     }
@@ -181,17 +179,16 @@ struct Memory_queries {
   }
 };
 std::map<std::string, Memory_queries> query_cache;
-std::mutex                            query_cache_mutex;
+std::mutex query_cache_mutex;
 void read_queries(const std::string& path, Memory_queries& queries, const std::string& source, const std::string& options) {
   queries = {source, options, {}};
-  std::ifstream       input(path);
-  std::string         text((std::istreambuf_iterator<char>(input)), {});
+  std::ifstream input(path);
+  std::string text((std::istreambuf_iterator<char>(input)), {});
   rapidjson::Document doc;
   doc.Parse(text.c_str());
-  if (!doc.IsObject() || !doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt() != kMemoryCacheVersion
-      || !doc.HasMember("source") || !doc["source"].IsString() || doc["source"].GetString() != source || !doc.HasMember("options")
-      || !doc["options"].IsString() || doc["options"].GetString() != options || !doc.HasMember("answers")
-      || !doc["answers"].IsObject()) {
+  if (!doc.IsObject() || !doc.HasMember("version") || !doc["version"].IsInt() || doc["version"].GetInt() != kMemoryCacheVersion || !doc.HasMember("source")
+      || !doc["source"].IsString() || doc["source"].GetString() != source || !doc.HasMember("options") || !doc["options"].IsString()
+      || doc["options"].GetString() != options || !doc.HasMember("answers") || !doc["answers"].IsObject()) {
     return;
   }
   for (const auto& member : doc["answers"].GetObject()) {
@@ -202,62 +199,52 @@ void read_queries(const std::string& path, Memory_queries& queries, const std::s
   }
 }
 void write_queries(const std::string& path, const Memory_queries& queries) {
-  auto        text      = std::format("{{\"version\":{},\"source\":\"{}\",\"options\":\"{}\",\"answers\":{{",
-                                      kMemoryCacheVersion,
-                                      json_util::escape(queries.source),
-                                      json_util::escape(queries.options));
+  auto text = std::format("{{\"version\":{},\"source\":\"{}\",\"options\":\"{}\",\"answers\":{{", kMemoryCacheVersion, json_util::escape(queries.source),
+                          json_util::escape(queries.options));
   const char* separator = "";
   for (const auto& [key, answer] : queries.answers) {
-    text      += std::format("{}\"{}\":[{},{}]", separator, json_util::escape(key), answer.value ? "true" : "false", answer.work);
-    separator  = ",";
+    text += std::format("{}\"{}\":[{},{}]", separator, json_util::escape(key), answer.value ? "true" : "false", answer.work);
+    separator = ",";
   }
   detail::write_atomic(path, text + "}}\n");
 }
 
 // Prefilter only: an unavailable seed never rules a candidate in or proves it.
 struct Proofs {
-  Memory_queries&                       cache;
+  Memory_queries& cache;
   absl::flat_hash_map<Pin, std::string> identities;
-  std::string                           identity(Pin p) {
+  std::string identity(Pin p) {
     if (p.is_const()) {
       return "const:" + satopt_constant_key(gu::const_of(p));
     }
     if (auto it = identities.find(p); it != identities.end()) {
       return it->second;
     }
-    auto        n   = p.get_master_node();
-    std::string key = std::format("{}:{}:{}:{}:{}",
-                                  n.get_debug_nid(),
-                                  p.get_port_id(),
-                                  static_cast<int>(gu::type_op_of(n)),
-                                  width(p),
-                                  gu::is_unsign(p));
+    auto n = p.get_master_node();
+    std::string key = std::format("{}:{}:{}:{}:{}", n.get_debug_nid(), p.get_port_id(), static_cast<int>(gu::type_op_of(n)), width(p), gu::is_unsign(p));
     // The whole source descriptor gates the original graph. Include the direct
     // inputs too so generated enable/address helpers cannot share a query key
     // merely because their allocation order gave them the same node id.
     for (const auto& in_pin : n.inp_sorted_pins()) {
-      const auto in_drv  = in_pin.get_driver_pin();
-      key               += std::format("|{}:{}:{}",
-                                       in_pin.get_port_id(),
-                                       in_drv.get_debug_pid(),
-                                       in_drv.is_const() ? satopt_constant_key(gu::const_of(in_drv)) : "");
+      const auto in_drv = in_pin.get_driver_pin();
+      key += std::format("|{}:{}:{}", in_pin.get_port_id(), in_drv.get_debug_pid(), in_drv.is_const() ? satopt_constant_key(gu::const_of(in_drv)) : "");
     }
     identities[p] = key;
     return key;
   }
-  int            address_bits;
-  Satopt_seeds   seeds;
+  int address_bits;
+  Satopt_seeds seeds;
   formal::Prover prover;
-  std::string    prefix;  // shared-profile answers (unstamped widths rejected) keep their own keys
+  std::string prefix;  // shared-profile answers (unstamped widths rejected) keep their own keys
   explicit Proofs(hhds::Graph* graph, int depth, Memory_queries& queries, bool shared = false)
       : cache(queries)
       , address_bits(std::max(1, static_cast<int>(std::bit_width(static_cast<unsigned>(depth - 1)))))
       , seeds(queries.meter ? queries.meter->budget().samples : Budget{}.samples)
       , prover(graph, detail::prove_options(queries.meter ? queries.meter->budget() : Budget{}, false, shared))
       , prefix(shared ? "shared:" : "") {}
-  Proofs(const Proofs&)            = delete;
+  Proofs(const Proofs&) = delete;
   Proofs& operator=(const Proofs&) = delete;
-  bool    dead(Pin en) {
+  bool dead(Pin en) {
     if (en.is_known_false()) {
       return true;
     }
@@ -280,9 +267,7 @@ struct Proofs {
         }
       }
     }
-    return cache.ask("exclusive:" + identity(a) + ":" + identity(b), prover, [&] {
-      return prover.are_exclusive({a, b}).verdict == Verdict::Proven;
-    });
+    return cache.ask("exclusive:" + identity(a) + ":" + identity(b), prover, [&] { return prover.are_exclusive({a, b}).verdict == Verdict::Proven; });
   }
   bool relation(const Port& a, const Port& b, bool equal) {
     if (equal && same(a.a, b.a)) {
@@ -299,16 +284,10 @@ struct Proofs {
         }
       }
     }
-    auto key = std::format("relation:{}:{}:{}:{}:{}:{}",
-                           address_bits,
-                           equal,
-                           identity(a.a),
-                           identity(b.a),
-                           identity(a.en),
-                           identity(b.en));
+    auto key = std::format("relation:{}:{}:{}:{}:{}:{}", address_bits, equal, identity(a.a), identity(b.a), identity(a.en), identity(b.en));
     return cache.ask(key, prover, [&] {
-      auto result = equal ? prover.equal_when(a.a, b.a, {a.en, b.en}, std::max(width(a.a), width(b.a)))
-                          : prover.never_collide(a.a, b.a, {a.en, b.en}, address_bits);
+      auto result
+          = equal ? prover.equal_when(a.a, b.a, {a.en, b.en}, std::max(width(a.a), width(b.a))) : prover.never_collide(a.a, b.a, {a.en, b.en}, address_bits);
       return result.verdict == Verdict::Proven;
     });
   }
@@ -321,17 +300,15 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
     return;
   }
   const auto memory_pid = [](std::string_view name) { return static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, name)); };
-  const int  addr = memory_pid("addr"), bits = memory_pid("bits"), clock = memory_pid("clock_pin"), din = memory_pid("din"),
-             enable = memory_pid("enable");
-  const int  fwd = memory_pid("fwd"), posclk = memory_pid("posclk"), type = memory_pid("type"), wensize = memory_pid("wensize"),
-             size  = memory_pid("size");
+  const int addr = memory_pid("addr"), bits = memory_pid("bits"), clock = memory_pid("clock_pin"), din = memory_pid("din"), enable = memory_pid("enable");
+  const int fwd = memory_pid("fwd"), posclk = memory_pid("posclk"), type = memory_pid("type"), wensize = memory_pid("wensize"), size = memory_pid("size");
   const int rdport = memory_pid("rdport"), init = memory_pid("initial"), update = memory_pid("update"), reset = memory_pid("reset"),
             undef = memory_pid("undef");
-  std::map<int, Pin>                globals;
+  std::map<int, Pin> globals;
   std::map<int, std::map<int, Pin>> blocks;
   for (const auto& in_pin : mem.inp_sorted_pins()) {
     const auto in_drv = in_pin.get_driver_pin();
-    int        raw = in_pin.get_port_id(), off = raw % stride;
+    int raw = in_pin.get_port_id(), off = raw % stride;
     if (off == addr || off == clock || off == din || off == enable || off == rdport) {
       blocks[raw / stride][off] = in_drv;
     } else {
@@ -340,8 +317,8 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
   }
   const int word = literal(globals[bits], 0), depth = literal(globals[size], 0), lanes = literal(globals[wensize], 1);
   const int kind = literal(globals[type], 0);
-  if (word <= 0 || word > 65536 || depth <= 0 || lanes <= 0 || word % lanes || kind == Ntype::Memory_type_array
-      || !globals[update].is_invalid() || !globals[reset].is_invalid() || literal(globals[posclk], 1) != 1) {
+  if (word <= 0 || word > 65536 || depth <= 0 || lanes <= 0 || word % lanes || kind == Ntype::Memory_type_array || !globals[update].is_invalid()
+      || !globals[reset].is_invalid() || literal(globals[posclk], 1) != 1) {
     return;
   }
   if (auto attr = mem.attr(livehd::attrs::memory_async_reset); attr.has() && attr.get() != 0) {
@@ -355,7 +332,7 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
   Build B{
       {g, mem}
   };
-  Pin   shared_clock;
+  Pin shared_clock;
   for (const auto& [block, fields] : blocks) {
     (void)block;
     if (auto it = fields.find(clock); it != fields.end()) {
@@ -415,8 +392,8 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
     }
     return;
   }
-  const auto                     original_reads = reads;
-  const size_t                   old_writes     = writes.size();
+  const auto original_reads = reads;
+  const size_t old_writes = writes.size();
   std::vector<std::vector<bool>> forward(reads.size(), std::vector<bool>(writes.size())), unknown = forward;
   for (size_t r = 0; r < reads.size(); ++r) {
     for (size_t w = 0; w < writes.size(); ++w) {
@@ -425,11 +402,11 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
     }
   }
   Proofs proof(&g, depth, queries);
-  bool   changed     = false;
+  bool changed = false;
   // Remove a fixed address dimension only when every access has that same
   // bit, the depth is a power of two, and no whole-array view can observe the
   // discarded entries. Preserve the selected initialization words exactly.
-  bool   has_readall = false;
+  bool has_readall = false;
   for (const auto& out_pin : mem.out_sorted_pins()) {  // a port test: pins, not consumers
     has_readall |= out_pin.get_port_id() == Ntype::Memory_readall_pid;
   }
@@ -437,7 +414,7 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
       && (globals[init].is_invalid() || (globals[init].is_const() && !gu::const_of(globals[init]).has_unknowns()))) {
     for (int bit = 0; (uint64_t{1} << bit) < static_cast<uint64_t>(depth); ++bit) {
       std::optional<bool> fixed;
-      bool                agrees = !writes.empty() || !reads.empty();
+      bool agrees = !writes.empty() || !reads.empty();
       for (const auto* ports : {&writes, &reads}) {
         for (const auto& port : *ports) {
           auto values = proof.seeds.sample(port.a);
@@ -461,9 +438,8 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
           } else if (bit >= width(port.a)) {
             agrees &= !value;
           } else {
-            agrees &= queries.ask(std::format("bit:{}:{}:{}", proof.identity(port.a), bit, value), proof.prover, [&] {
-              return proof.prover.constant_bit(port.a, bit, value).verdict == Verdict::Proven;
-            });
+            agrees &= queries.ask(std::format("bit:{}:{}:{}", proof.identity(port.a), bit, value), proof.prover,
+                                  [&] { return proof.prover.constant_bit(port.a, bit, value).verdict == Verdict::Proven; });
           }
         }
       }
@@ -471,7 +447,7 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
         continue;
       }
       if (globals[init].is_const()) {
-        const auto&       old = gu::const_of(globals[init]);
+        const auto& old = gu::const_of(globals[init]);
         std::vector<Dlop> words;
         words.reserve(depth / 2);
         for (int entry = depth / 2 - 1; entry >= 0; --entry) {
@@ -509,7 +485,7 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
       if ((forward[r][w] || unknown[r][w]) && proof.relation(observed, writes[w], false)) {
         stats.collision_bits += forward[r][w] + unknown[r][w];
         forward[r][w] = unknown[r][w] = false;
-        changed                       = true;
+        changed = true;
       }
     }
   }
@@ -540,9 +516,9 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
   for (size_t a = 0; a < writes.size(); ++a) {
     for (size_t b = a + 1; b < writes.size() && pairs < 4096;) {
       ++pairs;
-      auto& x          = writes[a];
-      auto& y          = writes[b];
-      bool  compatible = true;
+      auto& x = writes[a];
+      auto& y = writes[b];
+      bool compatible = true;
       for (const auto& r : reads) {
         for (int rr : r.original) {
           for (int xx : x.original) {
@@ -554,15 +530,14 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
       }
       // Only adjacent write groups may be merged: moving a lower-priority write
       // past an intervening conflicting write would change last-writer-wins.
-      bool adjacent   = b == a + 1;
-      bool structural = same(x.a, y.a) && x.en.is_const() && y.en.is_const() && !gu::const_of(x.en).has_unknowns()
-                        && !gu::const_of(y.en).has_unknowns();
+      bool adjacent = b == a + 1;
+      bool structural = same(x.a, y.a) && x.en.is_const() && y.en.is_const() && !gu::const_of(x.en).has_unknowns() && !gu::const_of(y.en).has_unknowns();
       if (!compatible || !adjacent || (!structural && !proof.exclusive(x.en, y.en))) {
         ++b;
         continue;
       }
       auto select = B.boolean(y.en);
-      x.a         = B.address_mux(select, x.a, y.a);
+      x.a = B.address_mux(select, x.a, y.a);
       if (structural && lanes > 1) {
         std::vector<Pin> values;
         for (int lane = 0; lane < lanes; ++lane) {
@@ -583,9 +558,9 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
   for (size_t a = 0; a < reads.size(); ++a) {
     for (size_t b = a + 1; b < reads.size() && pairs < 4096;) {
       ++pairs;
-      auto& x          = reads[a];
-      auto& y          = reads[b];
-      bool  compatible = x.clk == y.clk;
+      auto& x = reads[a];
+      auto& y = reads[b];
+      bool compatible = x.clk == y.clk;
       for (const auto& w : writes) {
         for (int ww : w.original) {
           for (int xx : x.original) {
@@ -609,7 +584,7 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
         ++b;
         continue;
       }
-      x.a  = B.address_mux(B.boolean(y.en), x.a, y.a);
+      x.a = B.address_mux(B.boolean(y.en), x.a, y.a);
       x.en = B.binary(Ntype_op::Or, B.boolean(x.en), B.boolean(y.en), 1);
       x.original.insert(x.original.end(), y.original.begin(), y.original.end());
       reads.erase(reads.begin() + static_cast<std::ptrdiff_t>(b));
@@ -704,8 +679,8 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
   // Rebuild the prover after port rewrites: its memo must never outlive a
   // mutation of a memory output it previously cut to a free symbol.
   Proofs priority(&g, literal(globals[size], depth), queries);
-  auto&  independent = stats.independent[{std::string(g.get_name()), static_cast<uint64_t>(result.get_debug_nid())}];
-  pairs              = 0;
+  auto& independent = stats.independent[{std::string(g.get_name()), static_cast<uint64_t>(result.get_debug_nid())}];
+  pairs = 0;
   for (size_t a = 0; a < writes.size(); ++a) {
     for (size_t b = a + 1; b < writes.size() && pairs < 4096; ++b) {
       ++pairs;
@@ -716,11 +691,10 @@ void optimize(hhds::Graph& g, Node mem, Memory_satopt& stats, Memory_queries& qu
   }
 }
 }  // namespace
-Memory_satopt optimize_memories(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view cache_dir,
-                                Profile profile, Meter* meter) {
-  Meter         unlimited;
-  auto&         m       = meter ? *meter : unlimited;
-  const auto    options = m.budget().proof_key();
+Memory_satopt optimize_memories(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view cache_dir, Profile profile, Meter* meter) {
+  Meter unlimited;
+  auto& m = meter ? *meter : unlimited;
+  const auto options = m.budget().proof_key();
   Memory_satopt result;
   for (const auto& graph : graphs) {
     if (!graph) {
@@ -735,37 +709,36 @@ Memory_satopt optimize_memories(const std::vector<std::shared_ptr<hhds::Graph>>&
     if (memories.empty()) {
       continue;
     }
-    const auto source  = satopt_source_key(graph.get());
-    const bool shared  = profile == Profile::shared;
-    const auto     path    = detail::cache_path(cache_dir, graph->get_name(), shared ? "-memory-shared" : "-memory");
-    const auto     key     = std::string(graph->get_name()) + (shared ? "\x01shared" : "");
+    const auto source = satopt_source_key(graph.get());
+    const bool shared = profile == Profile::shared;
+    const auto path = detail::cache_path(cache_dir, graph->get_name(), shared ? "-memory-shared" : "-memory");
+    const auto key = std::string(graph->get_name()) + (shared ? "\x01shared" : "");
     Memory_queries queries;
     {
       std::lock_guard lock(query_cache_mutex);
-      if (auto it = query_cache.find(key);
-          it != query_cache.end() && it->second.source == source && it->second.options == options) {
+      if (auto it = query_cache.find(key); it != query_cache.end() && it->second.source == source && it->second.options == options) {
         queries = it->second;
       }
     }
     if (queries.source != source || queries.options != options) {
       read_queries(path, queries, source, options);
     }
-    queries.meter        = &m;
-    queries.asked        = 0;
-    queries.proven       = 0;
-    queries.reused       = 0;
+    queries.meter = &m;
+    queries.asked = 0;
+    queries.proven = 0;
+    queries.reused = 0;
     queries.budget_skips = 0;
     for (const auto& node : memories) {
       optimize(*graph, node, result, queries, profile);
     }
-    queries.meter        = nullptr;
-    result.queries      += queries.asked;
-    result.proven       += queries.proven;
-    result.reused       += queries.reused;
+    queries.meter = nullptr;
+    result.queries += queries.asked;
+    result.proven += queries.proven;
+    result.reused += queries.reused;
     result.budget_skips += queries.budget_skips;
     {
       std::lock_guard lock(query_cache_mutex);
-      auto&           entry = query_cache[key];
+      auto& entry = query_cache[key];
       if (entry.source == source && entry.options == options) {
         queries.answers.merge(entry.answers);
       }
@@ -773,11 +746,8 @@ Memory_satopt optimize_memories(const std::vector<std::shared_ptr<hhds::Graph>>&
       entry = std::move(queries);
     }
   }
-  std::print("[pass.satopt] memory: {} write merges, {} read merges, {} dead ports, {} unreachable collision bits\n",
-             result.merged_writes,
-             result.merged_reads,
-             result.dead_ports,
-             result.collision_bits);
+  std::print("[pass.satopt] memory: {} write merges, {} read merges, {} dead ports, {} unreachable collision bits\n", result.merged_writes, result.merged_reads,
+             result.dead_ports, result.collision_bits);
   return result;
 }
 }  // namespace livehd::satopt

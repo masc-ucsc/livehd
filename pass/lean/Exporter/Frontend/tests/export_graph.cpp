@@ -12,8 +12,8 @@ int main(int argc, char** argv) {
     return 2;
   }
   try {
-    auto&      library = livehd::Hhds_graph_library::instance(argv[1]);
-    const auto io      = library.find_io(argv[2]);
+    auto& library = livehd::Hhds_graph_library::instance(argv[1]);
+    const auto io = library.find_io(argv[2]);
     if (!io) {
       throw std::runtime_error("graph not found: " + std::string(argv[2]));
     }
@@ -29,7 +29,7 @@ int main(int argc, char** argv) {
     var.add("max_width", "unlimited");
     for (int i = 5; i < argc; ++i) {
       const std::string label = argv[i];
-      const auto        eq    = label.find('=');
+      const auto eq = label.find('=');
       if (eq == std::string::npos) {
         throw std::invalid_argument("expected LABEL=VALUE: " + label);
       }

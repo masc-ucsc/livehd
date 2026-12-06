@@ -52,7 +52,7 @@ TEST(PrectsNetworks, DistributionClosureExcludesSiblingsButPreservesDataAndGateE
   ASSERT_EQ(roles.links["invert"].size(), 1);
   ASSERT_EQ(roles.links["gate"].size(), 1);
   physical::Technology tech;
-  physical::Floorplan  fp;
+  physical::Floorplan fp;
   for (const auto& [name, master] : std::vector<std::pair<std::string, std::string>>{
            {  "u0",  "unary"},
            {  "u1",  "unary"},
@@ -88,10 +88,9 @@ TEST(PrectsNetworks, DistributionClosureExcludesSiblingsButPreservesDataAndGateE
       timing.pin(pin.instance == "PIN" ? pin.pin.str() : pin.instance + ":" + pin.pin).slack = -100;
     }
   }
-  const auto before   = fp;
+  const auto before = fp;
   const auto excluded = prects_networks(tech, fp, roles, timing);
-  EXPECT_EQ(excluded.ignored,
-            (std::vector<bool>{true, true, true, true, true, true, true, true, false, false, false, false, true, true}));
+  EXPECT_EQ(excluded.ignored, (std::vector<bool>{true, true, true, true, true, true, true, true, false, false, false, false, true, true}));
   EXPECT_TRUE(excluded.timing_cuts.contains("unknown_reset"));
   EXPECT_TRUE(excluded.timing_cuts.contains("r0:o"));
   EXPECT_TRUE(excluded.timing_cuts.contains("ff:r"));
@@ -110,8 +109,8 @@ TEST(PrectsNetworks, DistributionClosureExcludesSiblingsButPreservesDataAndGateE
   EXPECT_EQ(fp.nets, before.nets);
   EXPECT_EQ(fp.components, before.components);
   const auto* retained = &timing.at_pin("ff:d");
-  timing.path         = {"r0:o", "ff:d"};
-  const auto moved    = prects_data_timing(std::move(timing), excluded);
+  timing.path = {"r0:o", "ff:d"};
+  const auto moved = prects_data_timing(std::move(timing), excluded);
   EXPECT_EQ(&moved.at_pin("ff:d"), retained);
   EXPECT_FALSE(moved.find_label("r0:o"));
   EXPECT_FALSE(moved.find_label("ff:c"));
@@ -121,9 +120,9 @@ TEST(PrectsNetworks, DistributionClosureExcludesSiblingsButPreservesDataAndGateE
 TEST(PrectsNetworks, DataThatAlsoClocksOneStateCellStaysData) {
   // An FSM state behind its fanout buffers, whose last buffer also clocks one state cell: the closure walks the
   // buffers back to the flop like a clock tree, but every net mostly feeds logic.
-  auto                 roles = library();
+  auto roles = library();
   physical::Technology tech;
-  physical::Floorplan  fp;
+  physical::Floorplan fp;
   for (const auto& [name, master] : std::vector<std::pair<std::string, std::string>>{
            {"fsm",  "state"},
            { "b0",  "unary"},
@@ -141,14 +140,14 @@ TEST(PrectsNetworks, DataThatAlsoClocksOneStateCellStaysData) {
     fp.components.push_back({name, master, {}});
   }
   fp.nets = {
-      {    "state",                             {{"fsm", "q"}, {"b0", "i"}}},
-      {    "near", {{"b0", "o"}, {"b1", "i"}, {"g0", "a"}, {"g1", "a"}}},
+      {   "state",                                        {{"fsm", "q"}, {"b0", "i"}}},
+      {    "near",               {{"b0", "o"}, {"b1", "i"}, {"g0", "a"}, {"g1", "a"}}},
       {     "far", {{"b1", "o"}, {"lat", "c"}, {"g2", "a"}, {"g3", "a"}, {"g4", "a"}}},
-      {"clk_root",                         {{"PIN", "clk"}, {"ck", "i"}}},
+      {"clk_root",                                      {{"PIN", "clk"}, {"ck", "i"}}},
       {"clk_leaf", {{"ck", "o"}, {"fsm", "c"}, {"f0", "c"}, {"f1", "c"}, {"g4", "b"}}},
       // one logic load beside the clocked state cell, and an inverter to one more: no net has a majority of its own
-      {    "xor",              {{"g0", "y"}, {"lat2", "c"}, {"g1", "b"}, {"i0", "i"}}},
-      {   "xor_n",                                    {{"i0", "o"}, {"g2", "b"}}},
+      {     "xor",             {{"g0", "y"}, {"lat2", "c"}, {"g1", "b"}, {"i0", "i"}}},
+      {   "xor_n",                                         {{"i0", "o"}, {"g2", "b"}}},
   };
   fp.components.push_back({"lat2", "state", {}});
   fp.components.push_back({"i0", "invert", {}});
@@ -169,7 +168,7 @@ TEST(PrectsNetworks, DataThatAlsoClocksOneStateCellStaysData) {
   // STA flags every state cell's clock pin: that is the same structural evidence, and changes nothing.
   timing::Feedback timing;
   timing.pin("lat:c").clock = true;
-  excluded                  = prects_networks(tech, fp, roles, timing);
+  excluded = prects_networks(tech, fp, roles, timing);
   EXPECT_EQ(excluded.ignored, (std::vector<bool>{false, false, false, true, true, false, false}));
   // A named clock root keeps its whole network a distribution whatever else it feeds.
   roles.clock_pins.insert("b0:o");
@@ -179,9 +178,9 @@ TEST(PrectsNetworks, DataThatAlsoClocksOneStateCellStaysData) {
 }
 
 TEST(PrectsNetworks, MissingDistributionEndpointsDoNotJoinDataToResetOrClock) {
-  auto                 roles = library();
+  auto roles = library();
   physical::Technology tech;
-  physical::Floorplan  fp;
+  physical::Floorplan fp;
   fp.components = {
       { "missing_input",  "unary", {}},
       {"missing_output", "invert", {}},
@@ -211,7 +210,7 @@ TEST(PrectsNetworks, MissingDistributionEndpointsDoNotJoinDataToResetOrClock) {
 }
 
 TEST(PrectsNetworks, LefAndTimingEvidenceNeedNoFiniteSlack) {
-  auto                 roles = library();
+  auto roles = library();
   physical::Technology tech;
   tech.macros["opaque"].pins["K"].use = "CLOCK";
   physical::Floorplan fp;
@@ -227,15 +226,15 @@ TEST(PrectsNetworks, LefAndTimingEvidenceNeedNoFiniteSlack) {
       {"n3", {{"t", "o"}, {"PIN", "c"}}}
   };
   timing::Feedback timing;
-  timing.pin("t/o").clock  = true;
-  const auto excluded      = prects_networks(tech, fp, roles, timing);
+  timing.pin("t/o").clock = true;
+  const auto excluded = prects_networks(tech, fp, roles, timing);
   EXPECT_EQ(excluded.ignored, (std::vector<bool>{true, true, true, true}));
   EXPECT_TRUE(excluded.timing_cuts.empty());
 }
 TEST(PrectsNetworks, DenseRankingClocksAndFilteringMatchNamedFeedback) {
-  auto                 roles = library();
+  auto roles = library();
   physical::Technology tech;
-  physical::Floorplan  fp;
+  physical::Floorplan fp;
   fp.components = {
       {"b", "unary", {}},
       {"t", "unary", {}}
@@ -250,16 +249,16 @@ TEST(PrectsNetworks, DenseRankingClocksAndFilteringMatchNamedFeedback) {
   named.pin("t:i").slack = -1;
   timing::Feedback dense;
   dense.ranking_only = true;
-  auto layout        = std::make_shared<timing::Feedback::Ranking::Layout>();
-  layout->labels     = {"b/o", "t:i"};
-  auto& rank         = dense.make_ranking();
-  rank.layout        = layout;
-  rank.values        = {
+  auto layout = std::make_shared<timing::Feedback::Ranking::Layout>();
+  layout->labels = {"b/o", "t:i"};
+  auto& rank = dense.make_ranking();
+  rank.layout = layout;
+  rank.values = {
       {std::numeric_limits<double>::infinity(),  true},
       {                                     -1, false}
   };
   const auto expected = prects_networks(tech, fp, roles, named);
-  const auto actual   = prects_networks(tech, fp, roles, dense);
+  const auto actual = prects_networks(tech, fp, roles, dense);
   EXPECT_EQ(actual.ignored, expected.ignored);
   EXPECT_EQ(actual.pins, expected.pins);
   EXPECT_EQ(actual.timing_cuts, expected.timing_cuts);
@@ -267,8 +266,8 @@ TEST(PrectsNetworks, DenseRankingClocksAndFilteringMatchNamedFeedback) {
   EXPECT_FALSE(filtered.is_clock_pin("b", "o"));
   EXPECT_TRUE(dense.is_clock_pin("b", "o"));
   EXPECT_EQ(filtered.pin_rank("t", "i").slack, -1);
-  const auto* storage  = dense.ranking()->values.data();
-  const auto moved    = prects_data_timing(std::move(dense), actual);
+  const auto* storage = dense.ranking()->values.data();
+  const auto moved = prects_data_timing(std::move(dense), actual);
   EXPECT_EQ(moved.ranking()->values.data(), storage);
   EXPECT_FALSE(moved.is_clock_pin("b", "o"));
   EXPECT_EQ(moved.pin_rank("t", "i").slack, -1);
@@ -277,7 +276,7 @@ TEST(PrectsNetworks, ExplicitPortsReplaceOptionalMetadataAndLibraryRoots) {
   auto roles = library();
   roles.pins.insert("registered:q");
   physical::Technology tech;
-  physical::Floorplan  fp;
+  physical::Floorplan fp;
   fp.components = {
       {"registered", "state", {}},
       {      "sink", "state", {}},
@@ -289,39 +288,42 @@ TEST(PrectsNetworks, ExplicitPortsReplaceOptionalMetadataAndLibraryRoots) {
       {"functional",   {{"PIN", "chosen"}, {"data", "i"}}}
   };
   EXPECT_EQ(prects_networks(tech, fp, roles).ignored, (std::vector<bool>{true, true, false}));
-  auto override           = prects_library("", "chosen");
-  roles.ports             = override.ports;
+  auto override = prects_library("", "chosen");
+  roles.ports = override.ports;
   roles.override_controls = override.override_controls;
   timing::Feedback timing;
   timing.pin("sink:c").clock = true;
   EXPECT_EQ(prects_networks(tech, fp, roles, timing).ignored, (std::vector<bool>{false, false, true}));
-  roles.ports               = {"clk"};
+  roles.ports = {"clk"};
   const auto clock_override = prects_networks(tech, fp, roles, timing);
   EXPECT_EQ(clock_override.ignored, (std::vector<bool>{true, false, false}));
   EXPECT_TRUE(clock_override.timing_cuts.empty());  // clock is still needed for launch/capture
 }
 
 TEST(PrectsNetworks, ExplicitPortsCannotDisableRecognizedResetFalsePaths) {
-  auto roles              = library();
-  roles.ports             = {"chosen"};
+  auto roles = library();
+  roles.ports = {"chosen"};
   roles.override_controls = true;
   ASSERT_TRUE(roles.resets.at("state").contains("r"));
   roles.reset_ports.insert("trigger");
   roles.reset_pins.insert("registered:q");
   physical::Technology tech;
-  physical::Floorplan  fp;
+  physical::Floorplan fp;
   fp.components = {
-      {"r0", "unary", {}}, {"r1", "invert", {}}, {"ff", "state", {}}, {"data", "functional_logic", {}}
+      {  "r0",            "unary", {}},
+      {  "r1",           "invert", {}},
+      {  "ff",            "state", {}},
+      {"data", "functional_logic", {}}
   };
   fp.nets = {
-      {"root", {{"PIN", "unlisted"}, {"r0", "i"}}},
-      {"leaf", {{"r0", "o"}, {"r1", "i"}, {"ff", "r"}}},
-      {"sibling", {{"r1", "o"}, {"PIN", "out"}}},
-      {"sync", {{"registered", "q"}, {"ff", "d"}}},
-      {"port", {{"PIN", "trigger"}, {"data", "i"}}},
-      {"functional", {{"data", "o"}, {"PIN", "result"}}},
-      {"clock", {{"PIN", "clk"}, {"ff", "c"}}},
-      {"explicit", {{"PIN", "chosen"}}}
+      {      "root",      {{"PIN", "unlisted"}, {"r0", "i"}}},
+      {      "leaf", {{"r0", "o"}, {"r1", "i"}, {"ff", "r"}}},
+      {   "sibling",           {{"r1", "o"}, {"PIN", "out"}}},
+      {      "sync",      {{"registered", "q"}, {"ff", "d"}}},
+      {      "port",     {{"PIN", "trigger"}, {"data", "i"}}},
+      {"functional",      {{"data", "o"}, {"PIN", "result"}}},
+      {     "clock",           {{"PIN", "clk"}, {"ff", "c"}}},
+      {  "explicit",                     {{"PIN", "chosen"}}}
   };
   const auto excluded = prects_networks(tech, fp, roles);
   EXPECT_EQ(excluded.ignored, (std::vector<bool>{true, true, true, true, true, false, false, true}));
@@ -334,22 +336,22 @@ TEST(PrectsNetworks, ExplicitPortsCannotDisableRecognizedResetFalsePaths) {
 
 TEST(PrectsNetworks, DenseFeedbackFilteringPreservesSnapshotsAndLookup) {
   timing::Feedback sparse;
-  sparse.pin("data").arrival  = 0;
-  sparse.pin("u:A").slack     = -10;
-  sparse.pin("u:B").slack     = -20;
-  sparse.pin("u:CLK").clock   = true;
-  sparse.pin("u:CLK").slack   = -100;
-  sparse.pin("v/B").required  = 50;
-  sparse.path                 = {"data", "u:A", "u:CLK", "v/B"};
-  auto             index      = std::make_shared<timing::Feedback::Pin_index>();
+  sparse.pin("data").arrival = 0;
+  sparse.pin("u:A").slack = -10;
+  sparse.pin("u:B").slack = -20;
+  sparse.pin("u:CLK").clock = true;
+  sparse.pin("u:CLK").slack = -100;
+  sparse.pin("v/B").required = 50;
+  sparse.path = {"data", "u:A", "u:CLK", "v/B"};
+  auto index = std::make_shared<timing::Feedback::Pin_index>();
   timing::Feedback dense;
-  auto&            values = dense.make_detailed();
+  auto& values = dense.make_detailed();
   sparse.for_each_pin([&](const auto& name, const auto& pin) {
     index->labels.push_back(name);
     values.values.push_back(pin);
   });
   values.layout = index;
-  dense.path   = sparse.path;
+  dense.path = sparse.path;
   EXPECT_TRUE(dense.detailed()->names.empty());
   EXPECT_EQ(dense.pin_count(), sparse.pin_count());
   EXPECT_EQ(dense.cell_slack("u"), sparse.cell_slack("u"));
@@ -385,7 +387,7 @@ TEST(PrectsNetworks, DenseFeedbackFilteringPreservesSnapshotsAndLookup) {
   EXPECT_EQ(dense.at_pin("u:A").slack, -10);
 
   const auto* retained = &dense.at_pin("u:A");
-  auto        moved    = prects_data_timing(std::move(dense), controls);
+  auto moved = prects_data_timing(std::move(dense), controls);
   EXPECT_EQ(&moved.at_pin("u:A"), retained);
   for (const auto& name : index->labels) {
     moved.erase_pin(name);

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Tests the `flat` coloring: every partitionable node in a def is marked with a
 // single color, regardless of structure -- the coloring equivalent of
@@ -58,7 +58,7 @@ int colored_node_cnt(hhds::Graph* g) {
 // Two independent outputs (x=a+b, y=c+d): cgen would give 2 colors, flat gives 1.
 TEST(ColorFlat, IndependentConesOneColor) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_flat_test");
-  auto  gio = lib.create_io("flat_two_out");
+  auto gio = lib.create_io("flat_two_out");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_input("c", 8);
@@ -88,7 +88,7 @@ TEST(ColorFlat, IndependentConesOneColor) {
 // disconnected sub-circuits stay one color even with continuous requested.
 TEST(ColorFlat, ContinuousForcedOff) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_flat_test");
-  auto  gio = lib.create_io("flat_continuous");
+  auto gio = lib.create_io("flat_continuous");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_input("c", 8);
@@ -117,7 +117,7 @@ TEST(ColorFlat, ContinuousForcedOff) {
 // A deeper connected cone (fan-out, multiple levels) is also a single color.
 TEST(ColorFlat, ConnectedLogicOneColor) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_flat_test");
-  auto  gio = lib.create_io("flat_deep");
+  auto gio = lib.create_io("flat_deep");
   gio->add_input("a", 8);
   gio->add_input("b", 8);
   gio->add_output("o", 12);

@@ -7,23 +7,23 @@
 #include <fstream>
 #include <sstream>
 
+#include "design_io_meta.hpp"
+#include "design_scan.hpp"
 #include "emit_design_cert.hpp"
 #include "emit_legacy_fast_model.hpp"
+#include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
 #include "lean_format.hpp"
-#include "design_scan.hpp"
-#include "graph_library_singleton.hpp"
 #include "node_util.hpp"
-#include "design_io_meta.hpp"
 namespace lean_export {
 namespace {
 using livehd::graph_util::create_typed_node;
 using livehd::graph_util::set_bits;
-PinRef     input(uint32_t id, uint32_t width) { return {PinKind::Input, id, 0, width, 0, {}}; }
-PinRef     constant(std::string value, uint32_t width) { return {PinKind::Constant, 3, 0, 0, width, std::move(value), width}; }
+PinRef input(uint32_t id, uint32_t width) { return {PinKind::Input, id, 0, width, 0, {}}; }
+PinRef constant(std::string value, uint32_t width) { return {PinKind::Constant, 3, 0, 0, width, std::move(value), width}; }
 DesignScan binary(ScanOp op, uint32_t width) {
   DesignScan d;
-  d.name   = "owned";
+  d.name = "owned";
   d.inputs = {
       {"a", 2000000000, 8, {}},
       {"b", 2000000001, 8, {}}
@@ -54,7 +54,7 @@ TEST(LegacyModel, UsesOwnedCertificateRatherThanScanNodeSemantics) {
 // before multi-domain support.
 DesignScan two_domain_counter() {
   DesignScan d;
-  d.name   = "twoclk";
+  d.name = "twoclk";
   d.inputs = {
       {"rst", 2000000000, 1, {}},
       {  "a", 2000000001, 8, {}}
@@ -64,35 +64,35 @@ DesignScan two_domain_counter() {
       {"k_b", "clk_b", true, false}
   };
   Flop qa;
-  qa.id            = 10;
-  qa.width         = 8;
-  qa.raw_name      = "qa";
-  qa.din           = input(2000000001, 8);
-  qa.reset         = input(2000000000, 1);
-  qa.asynchronous  = true;
-  qa.initial       = "5";
-  qa.reset_input   = 2000000000;
+  qa.id = 10;
+  qa.width = 8;
+  qa.raw_name = "qa";
+  qa.din = input(2000000001, 8);
+  qa.reset = input(2000000000, 1);
+  qa.asynchronous = true;
+  qa.initial = "5";
+  qa.reset_input = 2000000000;
   qa.clock_ordinal = 0;
   Flop qb;
-  qb.id            = 11;
-  qb.width         = 8;
-  qb.raw_name      = "qb";
-  qb.din           = input(2000000001, 8);
+  qb.id = 11;
+  qb.width = 8;
+  qb.raw_name = "qb";
+  qb.din = input(2000000001, 8);
   qb.clock_ordinal = 1;
-  d.flops          = {qa, qb};
-  d.outputs        = {
+  d.flops = {qa, qb};
+  d.outputs = {
       {"ya", 0, 8, PinRef{PinKind::Flop, 10, 0, 8, 0, {}}},
       {"yb", 1, 8, PinRef{PinKind::Flop, 11, 0, 8, 0, {}}}
   };
   return d;
 }
 TEST(LegacyModel, TwoClockDomainsGuardEachFlopByItsOwnEdge) {
-  auto              d = two_domain_counter();
-  const auto        c = build_certificate(d, {});
+  auto d = two_domain_counter();
+  const auto c = build_certificate(d, {});
   LegacyEmitOptions o;
-  o.emit_cert        = true;
+  o.emit_cert = true;
   o.emit_fast_bridge = true;
-  o.cert_wf          = LeanCertWFMode::Chunked;
+  o.cert_wf = LeanCertWFMode::Chunked;
   std::ostringstream os;
   ASSERT_NO_THROW(emit_legacy_model(d, c, o, os));
   const auto text = os.str();
@@ -128,9 +128,12 @@ TEST(LegacyModel, CommitTableMemoryNextIsTheCertificateRule) {
   LegacyNames n;
   n.edges = {"edge_a", "edge_b", "edge_c"};
   MemoryDriver m;
-  m.next_img     = 30;
-  m.clock        = 0;
-  m.commits      = {{uint64_t{1} << 0, 31}, {uint64_t{1} << 2, 32}};
+  m.next_img = 30;
+  m.clock = 0;
+  m.commits = {
+      {uint64_t{1} << 0, 31},
+      {uint64_t{1} << 2, 32}
+  };
   const auto img = [](uint32_t id) { return "img" + std::to_string(id); };
   EXPECT_EQ(legacy_memory_next(m, n, img, "held"),
             "if e.edge_a && e.edge_c then img30 else if e.edge_a && !e.edge_c then img31 "
@@ -150,18 +153,18 @@ TEST(LegacyModel, AsyncResetMemoryHoldsTheResetImage) {
   LegacyNames n;
   n.edges = {"edge_a", "edge_b"};
   MemoryDriver m;
-  m.next_img     = 30;
-  m.clock        = 1;
-  m.async_img    = 33;
+  m.next_img = 30;
+  m.clock = 1;
+  m.async_img = 33;
   const auto img = [](uint32_t id) { return "img" + std::to_string(id); };
   EXPECT_EQ(legacy_memory_next(m, n, img, "stored"), "if e.edge_b then img30 else img33");
-  m.commits = {{uint64_t{1} << 0, 31}};
-  m.clock   = 1;
-  EXPECT_EQ(legacy_memory_next(m, n, img, "stored"),
-            "if e.edge_a && e.edge_b then img30 else if e.edge_a && !e.edge_b then img31 else img33");
+  m.commits = {
+      {uint64_t{1} << 0, 31}
+  };
+  m.clock = 1;
+  EXPECT_EQ(legacy_memory_next(m, n, img, "stored"), "if e.edge_a && e.edge_b then img30 else if e.edge_a && !e.edge_b then img31 else img33");
   m.async_img.reset();
-  EXPECT_EQ(legacy_memory_next(m, n, img, "stored"),
-            "if e.edge_a && e.edge_b then img30 else if e.edge_a && !e.edge_b then img31 else stored");
+  EXPECT_EQ(legacy_memory_next(m, n, img, "stored"), "if e.edge_a && e.edge_b then img30 else if e.edge_a && !e.edge_b then img31 else stored");
   m.async_img = 33;
   m.commits.clear();
   n.edges.clear();
@@ -172,40 +175,39 @@ TEST(LegacyModel, AsyncResetMemoryHoldsTheResetImage) {
 // `mem_load_bridge` / `mem_to_bus_bridge` (Translation/WholeArrayBridge).
 TEST(LegacyModel, WholeArrayMemoryUsesLoadAndToBus) {
   DesignScan d;
-  d.name   = "wa";
+  d.name = "wa";
   d.inputs = {
       {"upd", 2000000000, 24, {}},
       {"rst", 2000000001,  1, {}}
   };
   Memory m;
-  m.id          = 10;
-  m.bits        = 8;
-  m.addr_width  = 2;
-  m.size        = 3;
+  m.id = 10;
+  m.bits = 8;
+  m.addr_width = 2;
+  m.size = 3;
   m.whole_array = true;
-  m.update      = input(2000000000, 24);
-  m.bulk_reset  = input(2000000001, 1);
+  m.update = input(2000000000, 24);
+  m.bulk_reset = input(2000000001, 1);
   m.ports.push_back({0, 0, constant("1", 2), {}, constant("1", 1), std::nullopt});
   m.read_ports = {0};
-  m.fwd_rows   = {{}};
+  m.fwd_rows = {{}};
   d.memories.emplace(10, m);
   d.nodes.push_back({10, ScanOp::Memory, 0, false, {}});
   d.nodes.push_back({10, ScanOp::Memory, 0, false, {}});
   d.nodes.back().memory_read = kMemoryReadAll;
-  d.outputs                  = {
+  d.outputs = {
       {  "q", 0,  8,                  PinRef{PinKind::Memory, 10, 0, 8, 0, {}}},
       {"all", 1, 24, PinRef{PinKind::Memory, 10, kMemoryReadAllPid, 24, 0, {}}}
   };
   const auto c = build_certificate(d, {});
   for (const bool bridge : {false, true}) {
     LegacyEmitOptions o;
-    o.emit_cert        = bridge;
+    o.emit_cert = bridge;
     o.emit_fast_bridge = bridge;
     std::ostringstream out;
     ASSERT_NO_THROW(emit_legacy_model(d, c, o, out));
     const auto text = out.str();
-    EXPECT_NE(text.find(bridge ? "import LeanSemanticPrimitives.Translation.WholeArrayBridge"
-                               : "import LeanSemanticPrimitives.Translation.WholeArray\n"),
+    EXPECT_NE(text.find(bridge ? "import LeanSemanticPrimitives.Translation.WholeArrayBridge" : "import LeanSemanticPrimitives.Translation.WholeArray\n"),
               std::string::npos);
     // The let chain writes each mux as an `lmux` call; the bridge's per-node
     // functions keep the inline `if` (finding AC).
@@ -227,20 +229,22 @@ TEST(LegacyModel, WholeArrayMemoryUsesLoadAndToBus) {
 // result reads; the main definition calls part 0. A short chain is one def.
 TEST(LegacyModel, LongLetChainIsSplitIntoParts) {
   DesignScan d;
-  d.name         = "chain";
-  d.inputs       = {
+  d.name = "chain";
+  d.inputs = {
       {"a", 2000000000, 8, {}}
   };
   const uint32_t len = 4100;
   for (uint32_t k = 0; k < len; ++k) {
     const PinRef prev = k == 0 ? input(2000000000, 8) : PinRef{PinKind::Node, 10 + k - 1, 0, 8, 0, {}};
-    d.nodes.push_back({10 + k, ScanOp::Sum, 8, false, {{0, 0, prev}, {1, 1, input(2000000000, 8)}}});
+    d.nodes.push_back({
+        10 + k, ScanOp::Sum, 8, false, {{0, 0, prev}, {1, 1, input(2000000000, 8)}}
+    });
   }
   d.outputs = {
       {"y", 0, 8, PinRef{PinKind::Node, 10 + len - 1, 0, 8, 0, {}}},
-      {"z", 1, 8,                 PinRef{PinKind::Node, 15, 0, 8, 0, {}}}
+      {"z", 1, 8,           PinRef{PinKind::Node, 15, 0, 8, 0, {}}}
   };
-  const auto        c = build_certificate(d, {});
+  const auto c = build_certificate(d, {});
   LegacyEmitOptions o;
   o.emit_cert = false;
   std::ostringstream out;
@@ -272,13 +276,15 @@ TEST(LegacyModel, LongLetChainIsSplitIntoParts) {
 // keeps the `if n = ..` source chain and the node list.
 TEST(LegacyModel, LargeCertificateUsesLookupTrees) {
   DesignScan d;
-  d.name   = "big";
+  d.name = "big";
   d.inputs = {
       {"a", 2000000000, 8, {}}
   };
   for (uint32_t k = 0; k < 2100; ++k) {
     const PinRef prev = k == 0 ? input(2000000000, 8) : PinRef{PinKind::Node, 10 + k - 1, 0, 8, 0, {}};
-    d.nodes.push_back({10 + k, ScanOp::Sum, 8, false, {{0, 0, prev}, {1, 1, input(2000000000, 8)}}});
+    d.nodes.push_back({
+        10 + k, ScanOp::Sum, 8, false, {{0, 0, prev}, {1, 1, input(2000000000, 8)}}
+    });
   }
   d.outputs = {
       {"y", 0, 8, PinRef{PinKind::Node, 10 + 2099, 0, 8, 0, {}}}
@@ -296,8 +302,8 @@ TEST(LegacyModel, LargeCertificateUsesLookupTrees) {
   EXPECT_NE(text.find("open OpBridge"), std::string::npos);
   size_t longest = 0;
   for (size_t at = 0, end; at < text.size(); at = end + 1) {
-    end     = text.find('\n', at);
-    end     = end == std::string::npos ? text.size() : end;
+    end = text.find('\n', at);
+    end = end == std::string::npos ? text.size() : end;
     longest = std::max(longest, end - at);
   }
   EXPECT_LT(longest, 20000u) << "a literal was written on one long line";
@@ -315,16 +321,16 @@ TEST(LegacyModel, LargeCertificateUsesLookupTrees) {
 }
 TEST(LegacyModel, UnreadMemoryHoldsItsField) {
   DesignScan d;
-  d.name   = "wro";
+  d.name = "wro";
   d.inputs = {
       {"p", 2000000000, 8, {}}
   };
   Memory m;
-  m.id         = 10;
-  m.bits       = 8;
+  m.id = 10;
+  m.bits = 8;
   m.addr_width = 2;
-  m.size       = 4;
-  m.raw_name   = "t";
+  m.size = 4;
+  m.raw_name = "t";
   m.ports.push_back({0, 0, constant("1", 2), constant("5", 8), constant("1", 1), std::nullopt});
   m.write_ports = {0};
   d.memories.emplace(10, m);
@@ -338,18 +344,18 @@ TEST(LegacyModel, UnreadMemoryHoldsItsField) {
   std::ostringstream out;
   ASSERT_NO_THROW(emit_legacy_model(d, c, o, out));
   const auto text = out.str();
-  size_t     held = 0;
+  size_t held = 0;
   for (size_t at = text.find("let new_st_t := s.st_t"); at != std::string::npos; at = text.find("let new_st_t := s.st_t", at + 1)) {
     ++held;
   }
   EXPECT_EQ(held, 2u) << "both _next and _nextStateFromCert hold the field";
 }
 TEST(LegacyModel, PreservesGlobalSelectorUniquenessAndEscapesMappingComments) {
-  auto d            = binary(ScanOp::Or, 8);
-  d.inputs[0].name  = "a-b";
-  d.inputs[1].name  = "a_x2d_b";
+  auto d = binary(ScanOp::Or, 8);
+  d.inputs[0].name = "a-b";
+  d.inputs[1].name = "a_x2d_b";
   d.outputs[0].name = "a-b\nend";
-  const auto n      = legacy_names(d, {});
+  const auto n = legacy_names(d, {});
   EXPECT_NE(n.inputs[0], n.inputs[1]);
   EXPECT_TRUE(n.outputs[0].starts_with("out_"));
   std::ostringstream out;
@@ -358,24 +364,24 @@ TEST(LegacyModel, PreservesGlobalSelectorUniquenessAndEscapesMappingComments) {
 }
 TEST(LegacyModel, ResetPolarityAndReadRegisterProvenanceAreOwned) {
   DesignScan d;
-  d.name   = "reset";
+  d.name = "reset";
   d.inputs = {
       {"rst", 2000000000, 1, {}},
       { "en", 2000000001, 1, {}}
   };
   Flop f;
-  f.id           = 10;
-  f.width        = 8;
-  f.raw_name     = "q";
-  f.din          = constant("12", 4);
-  f.enable       = input(2000000001, 1);
-  f.reset        = input(2000000000, 1);
+  f.id = 10;
+  f.width = 8;
+  f.raw_name = "q";
+  f.din = constant("12", 4);
+  f.enable = input(2000000001, 1);
+  f.reset = input(2000000000, 1);
   f.asynchronous = true;
-  f.active_low   = true;
-  f.initial      = "7";
-  f.reset_input  = 2000000000;
-  d.flops        = {f};
-  d.outputs      = {
+  f.active_low = true;
+  f.initial = "7";
+  f.reset_input = 2000000000;
+  d.flops = {f};
+  d.outputs = {
       {"q", 0, 8, PinRef{PinKind::Flop, 10, 0, 8, 0, {}}}
   };
   const auto c = build_certificate(d, {});
@@ -390,25 +396,25 @@ TEST(LegacyModel, LoweringReadsSemanticWidthsAndSextAmount) {
   auto d = binary(ScanOp::Div, 4);
   auto c = build_certificate(d, {});
   EXPECT_NE(lower_fast_expr(c, c.nodes.front()).text.find("BitVec 8"), std::string::npos);
-  d.nodes.front().op                 = ScanOp::Sext;
+  d.nodes.front().op = ScanOp::Sext;
   d.nodes.front().operands[1].driver = constant("3", 2);
-  c                                  = build_certificate(d, {});
+  c = build_certificate(d, {});
   EXPECT_NE(lower_fast_expr(c, c.nodes.front()).text.find("BitVec.toNat @1@"), std::string::npos);
   // A comparison is signed because its OPERANDS are, not its 1-bit result.
-  d.nodes.front().op                           = ScanOp::LT;
+  d.nodes.front().op = ScanOp::LT;
   d.nodes.front().operands[0].driver.is_signed = true;
-  d.nodes.front().operands[1].driver           = input(2000000001, 8);
+  d.nodes.front().operands[1].driver = input(2000000001, 8);
   d.nodes.front().operands[1].driver.is_signed = true;
-  c                                            = build_certificate(d, {});
+  c = build_certificate(d, {});
   EXPECT_NE(lower_fast_expr(c, c.nodes.front()).text.find("BitVec.toInt @0@"), std::string::npos);
 }
 TEST(LegacyModel, NaryMixedWidthBridgeFixtures) {
   struct Shape {
     const char* name;
-    ScanOp      op;
-    uint32_t    arity;
-    uint32_t    addends;
-    uint32_t    width;
+    ScanOp op;
+    uint32_t arity;
+    uint32_t addends;
+    uint32_t width;
   };
   const std::vector<Shape> shapes{
       {         "and_one", ScanOp::And,  1,  0,  5},
@@ -428,26 +434,23 @@ TEST(LegacyModel, NaryMixedWidthBridgeFixtures) {
     SCOPED_TRACE(shape.name);
     DesignScan d;
     d.name = shape.name;
-    DesignNode                  node{10, shape.op, shape.width, false, {}};
+    DesignNode node{10, shape.op, shape.width, false, {}};
     const std::vector<uint32_t> widths{17, 1, 3, 9};
     for (uint32_t i = 0; i < shape.arity; ++i) {
-      const auto id    = 2000000000 + i;
+      const auto id = 2000000000 + i;
       const auto width = widths[i % widths.size()];
       d.inputs.push_back({"x" + std::to_string(i), id, width, {}});
       node.operands.push_back({i, shape.op == ScanOp::Sum ? uint32_t(i >= shape.addends) : i, input(id, width)});
     }
     d.nodes.push_back(node);
     d.outputs.push_back({
-        "y",
-        0,
-        shape.width,
-        PinRef{PinKind::Node, 10, 0, shape.width, 0, {}}
+        "y", 0, shape.width, PinRef{PinKind::Node, 10, 0, shape.width, 0, {}}
     });
-    const auto        certificate = build_certificate(d, {});
+    const auto certificate = build_certificate(d, {});
     LegacyEmitOptions options;
     options.emit_fast_bridge = true;
-    options.cert_wf          = LeanCertWFMode::Chunked;
-    options.cert_chunk_size  = 2;
+    options.cert_wf = LeanCertWFMode::Chunked;
+    options.cert_chunk_size = 2;
     std::ostringstream out;
     ASSERT_NO_THROW(emit_legacy_model(d, certificate, options, out));
     EXPECT_NE(out.str().find("import LeanSemanticPrimitives.Translation.NaryBridge"), std::string::npos);
@@ -463,8 +466,8 @@ TEST(LegacyModel, NaryMixedWidthBridgeFixtures) {
 TEST(LegacyModel, LargeOrBridgeFixtures) {
   struct Shape {
     const char* name;
-    uint32_t    arity;
-    uint32_t    width;
+    uint32_t arity;
+    uint32_t width;
   };
   for (const auto& shape : {
            Shape{      "or_six",  6,   8},
@@ -481,15 +484,12 @@ TEST(LegacyModel, LargeOrBridgeFixtures) {
     }
     d.nodes.push_back(node);
     d.outputs.push_back({
-        "y",
-        0,
-        shape.width,
-        PinRef{PinKind::Node, 10, 0, shape.width, 0, {}}
+        "y", 0, shape.width, PinRef{PinKind::Node, 10, 0, shape.width, 0, {}}
     });
-    const auto        c = build_certificate(d, {});
+    const auto c = build_certificate(d, {});
     LegacyEmitOptions options;
     options.emit_fast_bridge = true;
-    options.cert_wf          = LeanCertWFMode::Chunked;
+    options.cert_wf = LeanCertWFMode::Chunked;
     std::ostringstream out;
     emit_legacy_model(d, c, options, out);
     EXPECT_NE(out.str().find("import LeanSemanticPrimitives.Translation.OrBridge"), std::string::npos);
@@ -507,10 +507,10 @@ TEST(LegacyModel, LargeOrBridgeFixtures) {
 }
 
 TEST(LegacyModel, UnsupportedProofShapeFailsAtomicallyAndRequiresExplicitFallback) {
-  const auto        d = binary(ScanOp::Mult, 8);
-  const auto        c = build_certificate(d, {});
+  const auto d = binary(ScanOp::Mult, 8);
+  const auto c = build_certificate(d, {});
   LegacyEmitOptions o;
-  o.cert_wf       = LeanCertWFMode::Chunked;
+  o.cert_wf = LeanCertWFMode::Chunked;
   const auto path = (std::filesystem::current_path() / "legacy_atomic.lean").string();
   {
     std::ofstream out(path);
@@ -518,7 +518,7 @@ TEST(LegacyModel, UnsupportedProofShapeFailsAtomicallyAndRequiresExplicitFallbac
   }
   EXPECT_THROW(write_atomic(path, [&](std::ostream& out) { emit_legacy_model(d, c, o, out); }), std::runtime_error);
   std::ifstream existing(path);
-  std::string   text;
+  std::string text;
   existing >> text;
   EXPECT_EQ(text, "previous");
   EXPECT_FALSE(std::filesystem::exists(path + ".tmp"));
@@ -528,7 +528,7 @@ TEST(LegacyModel, UnsupportedProofShapeFailsAtomicallyAndRequiresExplicitFallbac
   EXPECT_NO_THROW(emit_legacy_model(d, c, o, out));
   EXPECT_EQ(out.str().find("by eval"), std::string::npos);
   EXPECT_EQ(out.str().find("by sorry"), std::string::npos);
-  o.cert_wf          = LeanCertWFMode::Skip;
+  o.cert_wf = LeanCertWFMode::Skip;
   o.emit_fast_bridge = true;
   // A two-operand Mult has a bridge (mul2_bridge); a three-operand one does not.
   EXPECT_NO_THROW(emit_legacy_model(d, c, o, out));
@@ -542,8 +542,8 @@ TEST(LegacyModel, UnsupportedProofShapeFailsAtomicallyAndRequiresExplicitFallbac
 TEST(LegacyModel, MulBridgeFixtures) {
   struct Shape {
     const char* name;
-    uint32_t    wa, wb, width;
-    uint64_t    a, b, product;  // product mod 2^width
+    uint32_t wa, wb, width;
+    uint64_t a, b, product;  // product mod 2^width
   };
   for (const auto& shape : {
            Shape{"mul_wide", 17, 9, 26, 131071, 511, 66977281}, // no wrap: (2^17-1)(2^9-1) < 2^26
@@ -556,22 +556,15 @@ TEST(LegacyModel, MulBridgeFixtures) {
     d.inputs.push_back({"x0", 2000000000, shape.wa, {}});
     d.inputs.push_back({"x1", 2000000001, shape.wb, {}});
     d.nodes.push_back({
-        10,
-        ScanOp::Mult,
-        shape.width,
-        false,
-        {{0, 0, input(2000000000, shape.wa)}, {1, 1, input(2000000001, shape.wb)}}
+        10, ScanOp::Mult, shape.width, false, {{0, 0, input(2000000000, shape.wa)}, {1, 1, input(2000000001, shape.wb)}}
     });
     d.outputs.push_back({
-        "y",
-        0,
-        shape.width,
-        PinRef{PinKind::Node, 10, 0, shape.width, 0, {}}
+        "y", 0, shape.width, PinRef{PinKind::Node, 10, 0, shape.width, 0, {}}
     });
-    const auto        c = build_certificate(d, {});
+    const auto c = build_certificate(d, {});
     LegacyEmitOptions options;
     options.emit_fast_bridge = true;
-    options.cert_wf          = LeanCertWFMode::Chunked;
+    options.cert_wf = LeanCertWFMode::Chunked;
     options.cert_wf_fallback = LeanCertWFFallback::Eval;  // no simple WF lemma for Mult
     std::ostringstream out;
     ASSERT_NO_THROW(emit_legacy_model(d, c, options, out));
@@ -579,8 +572,8 @@ TEST(LegacyModel, MulBridgeFixtures) {
     EXPECT_NE(out.str().find("mul2_bridge"), std::string::npos);
     EXPECT_EQ(out.str().find("by sorry"), std::string::npos);
     out << "\nnamespace " << d.name << "_Lgraph\n"
-        << "example : (" << d.name << "_comb { (default : " << d.name << "_in) with in_x0 := " << shape.a
-        << ", in_x1 := " << shape.b << " }).out_y = " << shape.product << " := by native_decide\n"
+        << "example : (" << d.name << "_comb { (default : " << d.name << "_in) with in_x0 := " << shape.a << ", in_x1 := " << shape.b
+        << " }).out_y = " << shape.product << " := by native_decide\n"
         << "end " << d.name << "_Lgraph\n";
     if (const char* destination = std::getenv("LHD_LEAN_MUL_BRIDGE_OUTPUT")) {
       const auto path = std::filesystem::path(destination) / (d.name + "_Lgraph.lean");
@@ -594,10 +587,10 @@ TEST(LegacyModel, MulBridgeFixtures) {
 // memory) had no fast-model proof.
 TEST(LegacyModel, SextBridgeFixtures) {
   struct Shape {
-    const char*        name;
-    uint32_t           width;
+    const char* name;
+    uint32_t width;
     std::optional<int> position;  // a constant sign position; none: the amount is input b
-    uint64_t           a, b, result;
+    uint64_t a, b, result;
   };
   for (const auto& shape : {
            Shape{     "sext_interior",  8,            3, 0x0C, 0,   0xFC}, // low 3 bits 100: negative
@@ -607,17 +600,17 @@ TEST(LegacyModel, SextBridgeFixtures) {
            Shape{      "sext_runtime",  8, std::nullopt, 0x0C, 3,   0xFC},
   }) {
     SCOPED_TRACE(shape.name);
-    auto d                              = binary(ScanOp::Sext, shape.width);
-    d.name                              = shape.name;
-    d.inputs[1].width                   = 4;
+    auto d = binary(ScanOp::Sext, shape.width);
+    d.name = shape.name;
+    d.inputs[1].width = 4;
     d.nodes[0].operands[1].driver.width = 4;
     if (shape.position) {
       d.nodes[0].operands[1].driver = constant(std::to_string(*shape.position), 4);
     }
-    const auto        c = build_certificate(d, {});
+    const auto c = build_certificate(d, {});
     LegacyEmitOptions options;
     options.emit_fast_bridge = true;
-    options.cert_wf          = LeanCertWFMode::Chunked;
+    options.cert_wf = LeanCertWFMode::Chunked;
     std::ostringstream out;
     ASSERT_NO_THROW(emit_legacy_model(d, c, options, out));
     EXPECT_NE(out.str().find("import LeanSemanticPrimitives.Translation.SextBridge"), std::string::npos);
@@ -633,9 +626,9 @@ TEST(LegacyModel, SextBridgeFixtures) {
     }
   }
   // The operand's own width keeps the OpBridge lemmas and needs no new import.
-  auto d                        = binary(ScanOp::Sext, 16);
+  auto d = binary(ScanOp::Sext, 16);
   d.nodes[0].operands[1].driver = constant("8", 4);
-  const auto        c           = build_certificate(d, {});
+  const auto c = build_certificate(d, {});
   LegacyEmitOptions options;
   options.emit_fast_bridge = true;
   std::ostringstream out;
@@ -646,10 +639,10 @@ TEST(LegacyModel, SextBridgeFixtures) {
 TEST(LegacyModel, PartialChunkExperimentMakesNoWholeGraphClaim) {
   auto d = binary(ScanOp::Or, 8);
   d.nodes.push_back({11, ScanOp::Or, 8, false, {{0, 0, PinRef{PinKind::Node, 10, 0, 8, 0, {}}}}});
-  auto              c = build_certificate(d, {});
+  auto c = build_certificate(d, {});
   LegacyEmitOptions o;
-  o.cert_wf          = LeanCertWFMode::Chunked;
-  o.cert_chunk_size  = 1;
+  o.cert_wf = LeanCertWFMode::Chunked;
+  o.cert_chunk_size = 1;
   o.cert_chunk_limit = 1;
   std::ostringstream out;
   emit_legacy_model(d, c, o, out);
@@ -660,7 +653,7 @@ TEST(LegacyModel, PartialChunkExperimentMakesNoWholeGraphClaim) {
 // Optional saved artifacts use a caller-supplied project-local directory. They
 // exercise semantic deltas with an independent Lean interpreter/compiler oracle.
 TEST(LegacyModel, ArithmeticAndSimultaneousStateOracleFixtures) {
-  const char*             destination = std::getenv("LHD_LEAN_LEGACY_OUTPUT");
+  const char* destination = std::getenv("LHD_LEAN_LEGACY_OUTPUT");
   std::vector<DesignScan> designs;
   for (const auto& [name, op, width] : std::vector<std::tuple<std::string, ScanOp, uint32_t>>{
            {  "tiny_div_narrow",  ScanOp::Div,  4},
@@ -669,9 +662,9 @@ TEST(LegacyModel, ArithmeticAndSimultaneousStateOracleFixtures) {
            {   "tiny_sgt_mixed",   ScanOp::GT,  1},
            {    "tiny_sra_wide",  ScanOp::SRA, 16}
   }) {
-    auto d                              = binary(op, width);
-    d.name                              = name;
-    d.inputs[1].width                   = 4;
+    auto d = binary(op, width);
+    d.name = name;
+    d.inputs[1].width = 4;
     d.nodes[0].operands[1].driver.width = 4;
     // signed comparisons: the OPERANDS are signed (the result never decides)
     d.nodes[0].operands[0].driver.is_signed = op == ScanOp::LT || op == ScanOp::GT;
@@ -684,17 +677,17 @@ TEST(LegacyModel, ArithmeticAndSimultaneousStateOracleFixtures) {
            {  "tiny_sext_same32",  32, 32},
            {"tiny_sext_memory64", 127, 64}
   }) {
-    auto d                              = binary(ScanOp::Sext, result_width);
-    d.name                              = name;
-    d.inputs[0].width                   = operand_width;
+    auto d = binary(ScanOp::Sext, result_width);
+    d.name = name;
+    d.inputs[0].width = operand_width;
     d.nodes[0].operands[0].driver.width = operand_width;
-    d.nodes[0].operands[1].driver       = constant(std::to_string(result_width), result_width == 32 ? 6 : 7);
+    d.nodes[0].operands[1].driver = constant(std::to_string(result_width), result_width == 32 ? 6 : 7);
     if (name == "tiny_sext_memory64") {
       Memory memory;
-      memory.id         = 20;
-      memory.bits       = operand_width;
+      memory.id = 20;
+      memory.bits = operand_width;
       memory.addr_width = 1;
-      memory.size       = 2;
+      memory.size = 2;
       memory.ports.push_back({0, 0, constant("0", 1), {}, constant("1", 1), std::nullopt});
       memory.read_ports = {0};
       d.memories.emplace(memory.id, memory);
@@ -706,22 +699,22 @@ TEST(LegacyModel, ArithmeticAndSimultaneousStateOracleFixtures) {
   DesignScan swap;
   swap.name = "tiny_swap";
   Flop a, b;
-  a.id    = 10;
-  b.id    = 11;
+  a.id = 10;
+  b.id = 11;
   a.width = b.width = 8;
-  a.din             = PinRef{PinKind::Flop, 11, 0, 8, 0, {}};
-  b.din             = PinRef{PinKind::Flop, 10, 0, 8, 0, {}};
-  swap.flops        = {a, b};
-  swap.outputs      = {
+  a.din = PinRef{PinKind::Flop, 11, 0, 8, 0, {}};
+  b.din = PinRef{PinKind::Flop, 10, 0, 8, 0, {}};
+  swap.flops = {a, b};
+  swap.outputs = {
       {"y", 0, 8, *b.din}
   };
   designs.push_back(swap);
   for (const auto& d : designs) {
-    const auto         c = build_certificate(d, {});
+    const auto c = build_certificate(d, {});
     std::ostringstream legacy, verified;
-    LegacyEmitOptions  options;
-    const bool         signed_compare = d.name == "tiny_slt_mixed" || d.name == "tiny_sgt_mixed";
-    options.emit_fast_bridge          = signed_compare || (d.name.starts_with("tiny_sext_") && d.name != "tiny_sext_dynamic");
+    LegacyEmitOptions options;
+    const bool signed_compare = d.name == "tiny_slt_mixed" || d.name == "tiny_sgt_mixed";
+    options.emit_fast_bridge = signed_compare || (d.name.starts_with("tiny_sext_") && d.name != "tiny_sext_dynamic");
     emit_legacy_model(d, c, options, legacy);
     if (signed_compare) {
       EXPECT_NE(legacy.str().find(d.name == "tiny_slt_mixed" ? "slt_widths_bridge" : "sgt_widths_bridge"), std::string::npos);
@@ -749,7 +742,7 @@ TEST(LegacyModel, ArithmeticAndSimultaneousStateOracleFixtures) {
 
 TEST(LegacyModel, ConstantChunksUseSymbolicComposition) {
   DesignScan d;
-  d.name    = "tiny_const_chunk";
+  d.name = "tiny_const_chunk";
   d.outputs = {
       {"y", 0, 2, PinRef{PinKind::Node, 10, 0, 2, 0, {}}}
   };
@@ -785,25 +778,25 @@ TEST(LegacyModel, ConstantChunksUseSymbolicComposition) {
 // Graph-out-of-scope coverage for the LEGACY emitter as well. Both emitters are
 // wired to `publish_pair`, so both must hold the property.
 TEST(DesignIoMeta, LegacyEmissionAlsoOutlivesTheGraph) {
-  DesignScan    design;
+  DesignScan design;
   CertificateIR cert;
   {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_io_meta_legacy_life");
-    auto  io  = lib.create_io("legacylife");
+    auto io = lib.create_io("legacylife");
     io->add_input("a", 1);
     io->set_bits("a", 8);
     io->add_output("z", 1);
     io->set_bits("z", 8);
-    auto g  = io->create_graph();
+    auto g = io->create_graph();
     auto op = create_typed_node(*g, Ntype_op::Or);
     set_bits(op.create_driver_pin(0), 8);
     g->get_input_pin("a").connect_sink(op.create_sink_pin(0));
     op.create_driver_pin(0).connect_sink(g->get_output_pin("z"));
     design = scan_design(*g, {});
-    cert   = build_certificate(design, {});
+    cert = build_certificate(design, {});
   }
   const LegacyEmitOptions options{};  // defaults: emit_cert, Skip WF
-  std::ostringstream      out;
+  std::ostringstream out;
   emit_legacy_model(design, cert, options, out);
   EXPECT_NE(out.str().find("legacylife"), std::string::npos);
   EXPECT_FALSE(io_meta_json(build_io_meta(design, cert)).empty());

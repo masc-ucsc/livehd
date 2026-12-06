@@ -34,22 +34,22 @@ struct Stage_values {
 
 // The timing part of a bundle sidecar (kBundleSchema).
 struct Domino_timing_view {
-  std::string                        producer_salt, corner, clock, digest;  // digest: of the sidecar bytes
-  uint32_t                           model_version = 0, stage_version = 0, bundle_schema = 0;
-  std::optional<double>              fo4_ps;
-  std::optional<int64_t>             dbu;
-  Stage_values                       stage;
+  std::string producer_salt, corner, clock, digest;  // digest: of the sidecar bytes
+  uint32_t model_version = 0, stage_version = 0, bundle_schema = 0;
+  std::optional<double> fo4_ps;
+  std::optional<int64_t> dbu;
+  Stage_values stage;
   // coefficient -> the sidecar's source ("logical-effort-estimate", "option",
   // ...) or "override"
   std::map<std::string, std::string> sources;
-  using Variant = Catalog_entry;               // the sidecar's own variant record
+  using Variant = Catalog_entry;  // the sidecar's own variant record
   std::vector<Variant> variants;
   struct Instance {
     std::string region, state, master;
-    uint32_t    state_index = 0;
+    uint32_t state_index = 0;
   };
   std::vector<Instance> instances;
-  const Variant*        find(std::string_view name) const;
+  const Variant* find(std::string_view name) const;
 };
 // nullopt with the reason in `why` for a missing, malformed or other-schema
 // bundle (read_domino_sidecar validates the placement view first).
@@ -62,8 +62,8 @@ std::optional<Domino_timing_view> read_domino_timing(const std::filesystem::path
 // an FO4 multiple without an FO4 estimate throws std::invalid_argument.
 struct Model_overrides {
   std::map<std::string, double> stage_ps;
-  std::optional<double>         eval_fo4, precharge_fo4, setup_eval_fo4, precharge_margin_fo4;
-  bool                          empty() const;
+  std::optional<double> eval_fo4, precharge_fo4, setup_eval_fo4, precharge_margin_fo4;
+  bool empty() const;
 };
 void apply_overrides(Domino_timing_view& view, const Model_overrides& overrides);
 
@@ -79,8 +79,7 @@ void apply_overrides(Domino_timing_view& view, const Model_overrides& overrides)
 // register missing from `base` becomes Cell::unsupported, a null capacitance
 // stays absent, so the proxy never certifies a silent zero. `generation`
 // hashes the sidecar digest, the effective coefficients and the cells.
-std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_timing_view&       view,
-                                                                   const liberty::timing::Library& base, uint64_t* generation,
+std::shared_ptr<const late::Provisional_cells> domino_timing_cells(const Domino_timing_view& view, const liberty::timing::Library& base, uint64_t* generation,
                                                                    std::vector<std::string>* diagnostics);
 
 // The coefficient names in report order with their effective values.

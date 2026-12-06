@@ -40,9 +40,7 @@ const Critical_target* Critical_targets::find(uint32_t ctx, hhds::Definition_ind
   return found == by_node_.end() ? nullptr : &cells_[found->second];
 }
 
-const Critical_target* Critical_targets::find(const hhds::Node_class& cell) const {
-  return cell.is_valid() ? find(0, cell.get_definition_index()) : nullptr;
-}
+const Critical_target* Critical_targets::find(const hhds::Node_class& cell) const { return cell.is_valid() ? find(0, cell.get_definition_index()) : nullptr; }
 
 const Critical_target* Critical_targets::find(const hhds::Occurrence_node& cell) const {
   if (!cell.is_valid()) {
@@ -68,21 +66,19 @@ float Critical_targets::pin_score(const hhds::Pin_class& sink) const {
 
 float Critical_targets::pin_score(const hhds::Occurrence_pin& sink) const {
   return sink.is_valid() && sink.is_sink()
-             ? pin_score(context(sink.path(), sink.base_pin().get_master_node().get_definition_index()),
-                         sink.get_definition_index())
+             ? pin_score(context(sink.path(), sink.base_pin().get_master_node().get_definition_index()), sink.get_definition_index())
              : -1.f;
 }
 
-Critical_targets select_critical_targets(const fast::Engine& engine, const fast::Bound_graph& bound,
-                                         Critical_target_policy policy) {
+Critical_targets select_critical_targets(const fast::Engine& engine, const fast::Bound_graph& bound, Critical_target_policy policy) {
   if (!std::isfinite(policy.max_cell_percent) || policy.max_cell_percent < 0 || policy.max_cell_percent > 100) {
     throw std::invalid_argument("max_cell_percent must be in [0, 100]");
   }
   Critical_targets result;
-  result.root_        = bound.root;
-  result.relations_   = engine.critical_relations();
+  result.root_ = bound.root;
+  result.relations_ = engine.critical_relations();
   result.approximate_ = engine.approximate_criticality();
-  const auto arcs     = engine.cell_criticality();
+  const auto arcs = engine.cell_criticality();
   if (arcs.empty()) {
     return result;
   }
@@ -92,10 +88,10 @@ Critical_targets select_critical_targets(const fast::Engine& engine, const fast:
       parent = result.contexts_.try_emplace({parent, step.site_gid, step.site_value, step.ordinal}, ctx).first->second;
     }
   }
-  const auto&           netlist = *bound.netlist;
+  const auto& netlist = *bound.netlist;
   std::vector<uint32_t> levels(netlist.cells()), pin_levels(netlist.pins());
   for (const auto pin : netlist.order()) {
-    const auto net  = netlist.net_of(pin);
+    const auto net = netlist.net_of(pin);
     const auto cell = netlist.cell_of(pin);
     if (net != fast::no_index && !netlist.is_driver(pin)) {
       pin_levels[pin] = pin_levels[netlist.driver_of(net)];
@@ -110,13 +106,13 @@ Critical_targets select_critical_targets(const fast::Engine& engine, const fast:
     levels[cell] = std::max(levels[cell], pin_levels[pin]);
   }
   std::vector<uint32_t> candidates;
-  const bool            has_graph = bound.cell_node.size() == netlist.cells();
+  const bool has_graph = bound.cell_node.size() == netlist.cells();
   for (uint32_t c = 0; c < netlist.cells(); ++c) {
     const auto& type = netlist.types().type(netlist.type_of(c));
     if (has_graph && bound.cell_node[c].is_valid()) {
       const auto node = bound.cell_node[c];
       for (uint32_t local = 0; local < type.pin_count; ++local) {
-        const auto pin   = netlist.pin(c, local);
+        const auto pin = netlist.pin(c, local);
         const auto value = engine.criticality(pin);
         if (value < 0 || netlist.pin_type(pin).direction != fast::Direction::input) {
           continue;
@@ -140,9 +136,9 @@ Critical_targets select_critical_targets(const fast::Engine& engine, const fast:
     }
   }
   result.candidates_ = candidates.size();
-  const auto limit   = std::min(candidates.size(), size_t(std::floor(result.population_ * policy.max_cell_percent / 100)));
-  const auto before  = [&](uint32_t a, uint32_t b) {
-    const auto left  = std::tie(arcs[a].score, levels[a], arcs[a].relative_delay);
+  const auto limit = std::min(candidates.size(), size_t(std::floor(result.population_ * policy.max_cell_percent / 100)));
+  const auto before = [&](uint32_t a, uint32_t b) {
+    const auto left = std::tie(arcs[a].score, levels[a], arcs[a].relative_delay);
     const auto right = std::tie(arcs[b].score, levels[b], arcs[b].relative_delay);
     return left != right ? left > right : bound.name(a) < bound.name(b);
   };
@@ -153,22 +149,21 @@ Critical_targets select_critical_targets(const fast::Engine& engine, const fast:
     selected[c] = true;
   }
   for (const auto c : candidates) {
-    bool        root  = false;
-    unsigned    sinks = 0;
-    const auto& type  = netlist.types().type(netlist.type_of(c));
+    bool root = false;
+    unsigned sinks = 0;
+    const auto& type = netlist.types().type(netlist.type_of(c));
     for (uint32_t local = 0; local < type.pin_count; ++local) {
       const auto pin = netlist.pin(c, local);
       if (!netlist.is_driver(pin)) {
         continue;
       }
       for (const auto sink : netlist.sinks_of(netlist.net_of(pin))) {
-        root  |= !selected[netlist.cell_of(sink)];
+        root |= !selected[netlist.cell_of(sink)];
         sinks += std::isfinite(engine.slack(sink));
       }
     }
     const uint32_t id = result.cells_.size();
-    const auto     node
-        = has_graph && bound.cell_node[c].is_valid() ? bound.cell_node[c].get_definition_index() : hhds::Definition_index{};
+    const auto node = has_graph && bound.cell_node[c].is_valid() ? bound.cell_node[c].get_definition_index() : hhds::Definition_index{};
     result.names_.emplace_back(bound.name(c));
     result.by_name_.emplace(result.names_.back(), id);
     if (has_graph) {

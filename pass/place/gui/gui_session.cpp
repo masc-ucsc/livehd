@@ -32,12 +32,11 @@
 namespace livehd::placement::gui {
 
 namespace {
-constexpr std::array<std::string_view, 2> hint_class{"livehd.placement.hints","livehd.placement.chunk_guidance"};
+constexpr std::array<std::string_view, 2> hint_class{"livehd.placement.hints", "livehd.placement.chunk_guidance"};
 // These inputs may change the graph, the legal sites, or the initial macro poses.
 constexpr std::array<std::string_view, 7> synthesis_placement_classes{
-    "livehd.physical.power_grid",
-    "livehd.synth.tuning", "livehd.physical.row_access", "livehd.placement.hints", "livehd.placement.state",
-    "livehd.placement.constraints", "livehd.placement.chunk_guidance"};
+    "livehd.physical.power_grid", "livehd.synth.tuning",          "livehd.physical.row_access",     "livehd.placement.hints",
+    "livehd.placement.state",     "livehd.placement.constraints", "livehd.placement.chunk_guidance"};
 
 // Workers may have a different thread allowance and RSS model. Those observations
 // are not placement, but a different partition, pose, or pin location is.
@@ -69,7 +68,7 @@ std::string esc(const std::string& s) {
   out.reserve(s.size() + 2);
   for (const unsigned char c : s) {
     switch (c) {
-      case '"': out += "\\\""; break;
+      case '"' : out += "\\\""; break;
       case '\\': out += "\\\\"; break;
       case '\n': out += "\\n"; break;
       case '\r': out += "\\r"; break;
@@ -92,7 +91,7 @@ std::string num(double v) {
 }
 std::string make_token() {
   std::random_device rd;
-  std::string        t;
+  std::string t;
   for (int i = 0; i < 4; ++i) {
     t += std::format("{:08x}", rd());
   }
@@ -100,10 +99,12 @@ std::string make_token() {
 }
 // macro_move orientations, as Ann_place::Orientation values (N, W, S, E, FN, FW, FS, FE). A fixed macro keeps its axes:
 // only the mirrors and the 180-degree turn are accepted, which a square memory proxy can always take.
-constexpr std::array<std::pair<std::string_view, int>, 4> macro_move_orientations{{{"N", 0}, {"S", 2}, {"FN", 4}, {"FS", 6}}};
+constexpr std::array<std::pair<std::string_view, int>, 4> macro_move_orientations{
+    {{"N", 0}, {"S", 2}, {"FN", 4}, {"FS", 6}}
+};
 // GP steps a solve keeps running after a fixed macro was moved inside it, so the cells leave the macro's new place
 // before legalization (the density weight is already high at that point of a solve).
-constexpr int                                             kFixedMoveSettle = 100;
+constexpr int kFixedMoveSettle = 100;
 // The flow thread is inside a poll or gate whose edits go to a running (or about to run) GP.
 struct Live_solver {
   bool& flag;
@@ -129,8 +130,8 @@ std::string_view macro_move_orientation_name(double value) {
 }  // namespace
 
 std::string Evaluation_work::json() const {
-  return std::format(R"({{"timing_calls":{},"full_calls":{},"ranking_calls":{},"gp_iterations":{}}})",
-                     full_calls + ranking_calls, full_calls, ranking_calls, gp_iterations);
+  return std::format(R"({{"timing_calls":{},"full_calls":{},"ranking_calls":{},"gp_iterations":{}}})", full_calls + ranking_calls, full_calls, ranking_calls,
+                     gp_iterations);
 }
 std::string Session::evaluation_work_json() const {
   std::lock_guard lock(m_);
@@ -205,10 +206,10 @@ Session::Session(Config c) : cfg_(std::move(c)) {
   epoch_ = make_token().substr(0, 8);
   record_timeline_ = cfg_.replay_path.empty() || !cfg_.resume_label.empty();  // a batch replay (video) keeps no history
   if (!cfg_.replay_path.empty()) {
-    paused_        = false;
+    paused_ = false;
     replay_active_ = true;
     std::ifstream in(cfg_.replay_path);
-    std::string   line;
+    std::string line;
     while (std::getline(in, line)) {
       rapidjson::Document d;
       d.Parse<rapidjson::kParseFullPrecisionFlag>(line.c_str());
@@ -257,14 +258,14 @@ Session::Session(Config c) : cfg_(std::move(c)) {
       }
       Replay_item item;
       item.phase = d.HasMember("phase") && d["phase"].IsString() ? d["phase"].GetString() : "";
-      item.iter  = d.HasMember("iter") && d["iter"].IsInt() ? d["iter"].GetInt() : 0;
+      item.iter = d.HasMember("iter") && d["iter"].IsInt() ? d["iter"].GetInt() : 0;
       const std::string cmd = d["cmd"].GetString();
       if (cmd == "extend") {
-        item.cmd.cmd   = cmd;
+        item.cmd.cmd = cmd;
         item.cmd.count = d.HasMember("count") && d["count"].IsInt() ? d["count"].GetInt() : 0;
         replay_.push_back(std::move(item));
-      } else if (cmd == "move" || cmd == "place_positions" || cmd == "pin" || cmd == "stage" || cmd == "policy"
-                 || cmd == "intent_apply" || cmd == "unpin" || cmd == "centroid" || cmd == "centroid_release" || cmd == "macro_move"
+      } else if (cmd == "move" || cmd == "place_positions" || cmd == "pin" || cmd == "stage" || cmd == "policy" || cmd == "intent_apply" || cmd == "unpin"
+                 || cmd == "centroid" || cmd == "centroid_release" || cmd == "macro_move"
                  || cmd == "timing") {  // run/pause/stage/finish/screenshot have no effect without a user
         if (parse_command(line, item.cmd).empty()) {
           item.cmd.live = live_move;  // the only macro_move that reaches here
@@ -286,8 +287,8 @@ Session::Session(Config c) : cfg_(std::move(c)) {
     std::vector<std::pair<std::string, std::array<double, 4>>> by_age(macro_moves_.begin(), macro_moves_.end());
     std::sort(by_age.begin(), by_age.end(), [](const auto& a, const auto& b) { return a.second[2] < b.second[2]; });
     for (const auto& [name, p] : by_age) {  // oldest first, so the next parse reads the same order
-      trace_ << std::format(R"({{"seq":{},"phase":"fp","iter":0,"cmd":"macro_move","nodes":["{}"],"x":[{}],"y":[{}],"orientation":["{}"]}})",
-                            ++seq_, esc(name), num(p[0]), num(p[1]), macro_move_orientation_name(p[3]))
+      trace_ << std::format(R"({{"seq":{},"phase":"fp","iter":0,"cmd":"macro_move","nodes":["{}"],"x":[{}],"y":[{}],"orientation":["{}"]}})", ++seq_, esc(name),
+                            num(p[0]), num(p[1]), macro_move_orientation_name(p[3]))
              << "\n";
     }
     trace_.flush();
@@ -296,8 +297,7 @@ Session::Session(Config c) : cfg_(std::move(c)) {
 
 // Replay: apply the recorded commands of this phase whose iteration has been reached, in file order.
 void Session::replay_locked(int iteration, Edits& edits, std::unique_lock<std::mutex>& lock) {
-  while (!replay_.empty() && replay_.front().phase == stage_name_ && replay_.front().iter <= iteration
-         && replay_.front().cmd.cmd != "extend") {
+  while (!replay_.empty() && replay_.front().phase == stage_name_ && replay_.front().iter <= iteration && replay_.front().cmd.cmd != "extend") {
     auto command = std::move(replay_.front().cmd);
     replay_.pop_front();
     if (command.cmd == "intent_apply") {
@@ -336,20 +336,20 @@ std::string Session::url() const { return url_; }
 // deterministic for the same flags, which is how a resumed run finds the same point again.
 void Session::checkpoint_locked(const std::string& label) {
   const bool pure_replay = !cfg_.replay_path.empty() && cfg_.resume_label.empty();
-  const int  nth         = ++label_count_[label];
+  const int nth = ++label_count_[label];
   if (label == exploration_stop_) {
     paused_ = true;
     exploration_stop_.clear();
   }
   if (!pure_replay) {
     Checkpoint cp;
-    cp.label     = label;
-    cp.phase     = stage_name_;
-    cp.nth       = nth;
+    cp.label = label;
+    cp.phase = stage_name_;
+    cp.nth = nth;
     cp.iteration = iteration_;
-    cp.seq       = seq_;
-    cp.scene     = scene_;
-    cp.frame     = frame_;
+    cp.seq = seq_;
+    cp.scene = scene_;
+    cp.frame = frame_;
     checkpoints_.push_back(std::move(cp));
     if (checkpoints_.size() > 40) {  // older snapshots are released; their restart keys stay
       checkpoints_[checkpoints_.size() - 41].frame.reset();
@@ -367,9 +367,9 @@ void Session::checkpoint_locked(const std::string& label) {
       }
     }
     replay_active_ = false;  // the replay reached the checkpoint: from here the user drives
-    resumed_       = true;
-    paused_        = true;
-    note_          = std::format("replayed to checkpoint {} #{}", label, nth);
+    resumed_ = true;
+    paused_ = true;
+    note_ = std::format("replayed to checkpoint {} #{}", label, nth);
   }
   bump_locked();
 }
@@ -387,8 +387,8 @@ void Session::set_options_json(std::string json) {
     if (options.IsArray()) {
       for (const auto& opt : options.GetArray()) {
         if (opt.IsObject() && opt.HasMember("name") && opt["name"].IsString()) {
-          flag_specs_[opt["name"].GetString()]
-              = {opt.HasMember("kind") && opt["kind"].IsString() ? opt["kind"].GetString() : "text", opt.HasMember("ro") && opt["ro"].IsBool() && opt["ro"].GetBool()};
+          flag_specs_[opt["name"].GetString()] = {opt.HasMember("kind") && opt["kind"].IsString() ? opt["kind"].GetString() : "text",
+                                                  opt.HasMember("ro") && opt["ro"].IsBool() && opt["ro"].GetBool()};
         }
       }
     }
@@ -445,16 +445,16 @@ void Session::record_timeline_locked(bool force) {
     }
   }
   Tl_entry e;
-  e.scene     = scene_;
-  e.scene_id  = scene_version_;
-  e.phase     = stage_name_;
+  e.scene = scene_;
+  e.scene_id = scene_version_;
+  e.phase = stage_name_;
   e.iteration = frame_->iteration;
-  const size_t n  = frame_->x.size();
-  const auto&  die = scene_->die;
+  const size_t n = frame_->x.size();
+  const auto& die = scene_->die;
   const double kx = 65535.0 / std::max(1e-9, die.xh - die.xl), ky = 65535.0 / std::max(1e-9, die.yh - die.yl);
-  auto         q = std::make_shared<std::vector<std::uint16_t>>(2 * n);
+  auto q = std::make_shared<std::vector<std::uint16_t>>(2 * n);
   for (size_t i = 0; i < n; ++i) {
-    (*q)[i]     = std::uint16_t(std::clamp(std::lround((frame_->x[i] - die.xl) * kx), 0L, 65535L));
+    (*q)[i] = std::uint16_t(std::clamp(std::lround((frame_->x[i] - die.xl) * kx), 0L, 65535L));
     (*q)[n + i] = std::uint16_t(std::clamp(std::lround((frame_->y[i] - die.yl) * ky), 0L, 65535L));
   }
   e.q = std::move(q);
@@ -496,13 +496,13 @@ void Session::record_timeline_locked(bool force) {
 }
 
 std::string Session::timeline_json() const {
-  std::lock_guard          lk(m_);
+  std::lock_guard lk(m_);
   std::vector<std::string> phases;
-  std::string              out = std::format(R"({{"v":{},"phases":[)", tl_version_);
-  std::string              entries;
+  std::string out = std::format(R"({{"v":{},"phases":[)", tl_version_);
+  std::string entries;
   for (size_t i = 0; i < timeline_.size(); ++i) {
-    const auto& e   = timeline_[i];
-    size_t      idx = 0;
+    const auto& e = timeline_[i];
+    size_t idx = 0;
     while (idx < phases.size() && phases[idx] != e.phase) {
       ++idx;
     }
@@ -525,9 +525,8 @@ std::string Session::placement_identity_locked() const {
 }
 
 bool Session::native_pause_locked() const {
-  return frame_ && frame_->stats.native_gp && state_name_ == "paused" && native_poll_frame_ == frame_->id && !pending_repair_
-         && pending_moves_.empty() && dirty_pins_.empty() && released_.empty() && dirty_cpins_.empty() && !release_c_
-         && native_poll_baseline_ == baseline_identity_locked();
+  return frame_ && frame_->stats.native_gp && state_name_ == "paused" && native_poll_frame_ == frame_->id && !pending_repair_ && pending_moves_.empty()
+         && dirty_pins_.empty() && released_.empty() && dirty_cpins_.empty() && !release_c_ && native_poll_baseline_ == baseline_identity_locked();
 }
 
 std::string Session::native_gp_reason_locked() const {
@@ -559,19 +558,9 @@ std::string Session::baseline_identity_locked() const {
   if (!frame_ || !scene_) {
     return {};
   }
-  return std::format("{:016x}",
-                     hash_util::fnv1a64(wire::pack(cfg_.input_identity,
-                                                   hint_hash_,
-                                                   cfg_.policy,
-                                                   pins_,
-                                                   cpins_,
-                                                   stages_,
-                                                   frame_->iteration,
-                                                   frame_->stats.optimizer_identity,
-                                                   frame_->cx,
-                                                   frame_->cy,
-                                                   frame_->cr),
-                                        pose_hash_));
+  return std::format("{:016x}", hash_util::fnv1a64(wire::pack(cfg_.input_identity, hint_hash_, cfg_.policy, pins_, cpins_, stages_, frame_->iteration,
+                                                              frame_->stats.optimizer_identity, frame_->cx, frame_->cy, frame_->cr),
+                                                   pose_hash_));
 }
 
 void Session::push_frame_locked(std::shared_ptr<const Frame> f) {
@@ -701,10 +690,10 @@ void Session::set_final_timing_locked(double wns_ps, double tns_ps, std::string 
     return;
   }
   set_timing_locked(wns_ps, tns_ps, iteration_);
-  evaluated_frame_       = frame_->id;
-  endpoint_report_       = std::move(endpoints);
-  final_timing_model_    = std::move(model);
-  hold_wns_ps_           = std::numeric_limits<double>::quiet_NaN();
+  evaluated_frame_ = frame_->id;
+  endpoint_report_ = std::move(endpoints);
+  final_timing_model_ = std::move(model);
+  hold_wns_ps_ = std::numeric_limits<double>::quiet_NaN();
   electrical_violations_ = -1;
   worst_path_.clear();
   rapidjson::Document report;
@@ -729,11 +718,11 @@ void Session::service_inline(std::unique_lock<std::mutex>& lock, const Timing_pr
   if (inline_requests_.empty()) {
     return;
   }
-  auto         pending = std::exchange(inline_requests_, {});
-  auto         frame   = frame_;
+  auto pending = std::exchange(inline_requests_, {});
+  auto frame = frame_;
   Timing_query query;
   query.frame = frame.get();
-  query.full  = true;
+  query.full = true;
   for (auto& request : pending) {
     if (!frame || request->frame != frame->id || (state_name_ != "gate" && state_name_ != "paused")) {
       request->error = "stale placement gate";
@@ -760,8 +749,8 @@ void Session::service_inline(std::unique_lock<std::mutex>& lock, const Timing_pr
       request->error = error;
       if (error.empty()) {
         std::copy_n(query.trials.begin() + offset, request->trials.size(), request->trials.begin());
-        request->wns_ps  = query.wns_ps;
-        request->tns_ps  = query.tns_ps;
+        request->wns_ps = query.wns_ps;
+        request->tns_ps = query.tns_ps;
         request->failing = query.baseline_failing;
       }
       offset += request->trials.size();
@@ -778,20 +767,20 @@ void Session::service_timing(std::unique_lock<std::mutex>& lk, const Timing_prov
   if (!tp) {
     if (!snapshot_requested_.empty()) {
       snapshot_attempt_ = std::exchange(snapshot_requested_, {});
-      snapshot_reason_  = "no timing provider at this gate";
+      snapshot_reason_ = "no timing provider at this gate";
       jobs_changed_.notify_all();
     }
     if (timing_wanted_ || crit_pending_) {
       if (full_timing_wanted_) {
-        note_             = "timing unavailable at this gate";
-        evaluated_frame_  = frame_ ? frame_->id : 0;
+        note_ = "timing unavailable at this gate";
+        evaluated_frame_ = frame_ ? frame_->id : 0;
         stats_.has_timing = has_timing_ = timing_est_ = false;
         ++evaluation_seq_;
       }
       timing_wanted_ = full_timing_wanted_ = false;
       if (crit_pending_) {
         crit_pending_ = false;
-        crit_error_   = "timing unavailable at this gate";
+        crit_error_ = "timing unavailable at this gate";
         ++crit_seq_;
         crit_cv_.notify_all();
       }
@@ -802,13 +791,13 @@ void Session::service_timing(std::unique_lock<std::mutex>& lk, const Timing_prov
   const auto now = std::chrono::steady_clock::now();
   if (!t_start_set_) {
     t_start_set_ = true;
-    t_start_     = now;
+    t_start_ = now;
   }
   bool automatic = false;
   if (running && !cfg_.batch_worker && !replaying() && cfg_.timing_budget > 0) {
     ++polls_since_timing_;
     const double elapsed = std::chrono::duration<double>(now - t_start_).count();
-    automatic            = polls_since_timing_ >= 5 && timing_spent_s_ <= cfg_.timing_budget / 100.0 * elapsed;
+    automatic = polls_since_timing_ >= 5 && timing_spent_s_ <= cfg_.timing_budget / 100.0 * elapsed;
   }
   auto checkpoint_baseline = std::exchange(snapshot_requested_, {});
   if (!checkpoint_baseline.empty() && (checkpoint_baseline != baseline_identity_locked() || checkpoint_baseline == snapshot_attempt_)) {
@@ -828,28 +817,28 @@ void Session::service_timing(std::unique_lock<std::mutex>& lk, const Timing_prov
   if (!timing_wanted_ && !automatic && !crit_pending_ && checkpoint_baseline.empty()) {
     return;
   }
-  const bool   critical = crit_pending_;
+  const bool critical = crit_pending_;
   Timing_query q;
   if (critical) {
     q = crit_request_;
   }
-  q.full               = std::exchange(full_timing_wanted_, false) || !checkpoint_baseline.empty();
+  q.full = std::exchange(full_timing_wanted_, false) || !checkpoint_baseline.empty();
   q.request_checkpoint = !checkpoint_baseline.empty();
   if (q.request_checkpoint && native_pause_locked()) {
     q.native_endpoint = (std::filesystem::path(scratch_root_locked()) / std::format("g{:x}", frame_->id)).string();
   }
-  q.want_critical      = critical || (q.full && !checkpoint_only);
+  q.want_critical = critical || (q.full && !checkpoint_only);
   if (q.full && !critical) {
     q.n = 500;
   }
-  timing_wanted_       = false;
+  timing_wanted_ = false;
   if (!checkpoint_only) {
     polls_since_timing_ = 0;
   }
-  const auto started   = std::chrono::steady_clock::now();
+  const auto started = std::chrono::steady_clock::now();
   const auto evaluated_frame = frame_;
-  q.frame                    = evaluated_frame.get();
-  timing_operation_          = q.request_checkpoint ? "snapshot_setup" : q.full ? "full_timing" : "ranking_timing";
+  q.frame = evaluated_frame.get();
+  timing_operation_ = q.request_checkpoint ? "snapshot_setup" : q.full ? "full_timing" : "ranking_timing";
   const bool admitted = admit_timing_locked(q.full);
   bump_locked();
   lk.unlock();
@@ -865,23 +854,22 @@ void Session::service_timing(std::unique_lock<std::mutex>& lk, const Timing_prov
   }
   lk.lock();
   if (!checkpoint_only) {
-    last_timing_s_   = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    last_rc_s_       = q.rc_s;
-    last_sta_s_      = q.sta_s;
+    last_timing_s_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    last_rc_s_ = q.rc_s;
+    last_sta_s_ = q.sta_s;
     timing_spent_s_ += last_timing_s_;
   }
   if (q.request_checkpoint && frame_ == evaluated_frame) {
     snapshot_owner_.reset();
     snapshot_baseline_.clear();
-    snapshot_reason_
-        = q.checkpoint_error.empty() ? "no constrained fast timing checkpoint for the selected geometry" : q.checkpoint_error;
+    snapshot_reason_ = q.checkpoint_error.empty() ? "no constrained fast timing checkpoint for the selected geometry" : q.checkpoint_error;
     if (ok && !q.checkpoint.empty()) {
       const auto document = result_snapshot_locked();
       lk.unlock();
       std::shared_ptr<Snapshot_owner> owner;
-      std::string                     error;
+      std::string error;
       try {
-        owner = std::make_shared<Snapshot_owner>(cfg_, q.checkpoint, document,q.native_endpoint);
+        owner = std::make_shared<Snapshot_owner>(cfg_, q.checkpoint, document, q.native_endpoint);
       } catch (const std::exception& ex) {
         error = ex.what();
       }
@@ -889,7 +877,7 @@ void Session::service_timing(std::unique_lock<std::mutex>& lk, const Timing_prov
       if (checkpoint_baseline == baseline_identity_locked()) {
         snapshot_reason_ = error;
         if (owner) {
-          snapshot_owner_    = std::move(owner);
+          snapshot_owner_ = std::move(owner);
           snapshot_baseline_ = checkpoint_baseline;
         }
       }
@@ -910,29 +898,29 @@ void Session::service_timing(std::unique_lock<std::mutex>& lk, const Timing_prov
     }
     set_timing_locked(q.wns_ps, q.tns_ps, iteration_);
     evaluated_frame_ = evaluated_frame ? evaluated_frame->id : 0;
-    timing_est_      = !q.full;  // a ranking refresh is an estimate: the worst pin slack, no TNS
+    timing_est_ = !q.full;  // a ranking refresh is an estimate: the worst pin slack, no TNS
   }
   if (q.full) {
     ++evaluation_seq_;
-    hold_wns_ps_           = q.hold_wns_ps;
+    hold_wns_ps_ = q.hold_wns_ps;
     electrical_violations_ = q.electrical_violations;
-    worst_path_            = std::move(q.path);
-    endpoint_report_       = std::move(q.endpoints);
+    worst_path_ = std::move(q.path);
+    endpoint_report_ = std::move(q.endpoints);
     if (ok && frame_ == evaluated_frame && resumed_ && cfg_.target != "main" && !cfg_.batch_worker && !cfg_.agent_socket.empty()) {
       save_foreground_measurement_locked();
     }
   }
   if (!ok && q.full) {
-    timing_est_       = false;
-    evaluated_frame_  = evaluated_frame ? evaluated_frame->id : 0;
+    timing_est_ = false;
+    evaluated_frame_ = evaluated_frame ? evaluated_frame->id : 0;
     stats_.has_timing = has_timing_ = false;
-    note_                           = q.checkpoint_error.empty() ? "full timing unavailable for this placement" : q.checkpoint_error;
+    note_ = q.checkpoint_error.empty() ? "full timing unavailable for this placement" : q.checkpoint_error;
     bump_locked();
   }
   if (critical || q.full) {
     crit_pending_ = false;
-    crit_error_   = ok ? "" : "timing is not available at this point of the flow";
-    crit_result_  = std::move(q.critical);
+    crit_error_ = ok ? "" : "timing is not available at this point of the flow";
+    crit_result_ = std::move(q.critical);
     ++crit_seq_;
     crit_cv_.notify_all();
   }
@@ -940,16 +928,16 @@ void Session::service_timing(std::unique_lock<std::mutex>& lk, const Timing_prov
 
 void Session::set_timing_locked(double wns_ps, double tns_ps, int iteration) {
   final_timing_model_.clear();
-  evaluated_frame_        = 0;  // A solver sample has no GUI frame identity. A frame callback sets its exact id.
-  timing_est_  = false;
-  has_timing_  = true;
-  wns_ps_      = wns_ps;
-  tns_ps_      = tns_ps;
+  evaluated_frame_ = 0;  // A solver sample has no GUI frame identity. A frame callback sets its exact id.
+  timing_est_ = false;
+  has_timing_ = true;
+  wns_ps_ = wns_ps;
+  tns_ps_ = tns_ps;
   timing_iter_ = iteration < 0 ? iteration_ : iteration;
-  iteration    = timing_iter_;
-  stats_.has_timing       = true;
-  stats_.wns_ps           = wns_ps;
-  stats_.tns_ps           = tns_ps;
+  iteration = timing_iter_;
+  stats_.has_timing = true;
+  stats_.wns_ps = wns_ps;
+  stats_.tns_ps = tns_ps;
   stats_.timing_iteration = iteration;
   bump_locked();
 }
@@ -958,17 +946,17 @@ void Session::publish_locked(const double* x, const double* y, size_t n, const S
   last_flow_ = std::chrono::steady_clock::now();  // the flow is alive and polling (see state.since_flow_s)
   Stats st = st_in;
   if (has_timing_) {  // timing is sampled by the flow's checkpoints, not by every poll
-    st.has_timing       = true;
-    st.wns_ps           = wns_ps_;
-    st.tns_ps           = tns_ps_;
+    st.has_timing = true;
+    st.wns_ps = wns_ps_;
+    st.tns_ps = tns_ps_;
     st.timing_iteration = timing_iter_;
   }
-  auto f       = std::make_shared<Frame>();
-  f->id        = ++frame_id_;
-  f->phase     = stage_name_;
-  f->state     = state;
+  auto f = std::make_shared<Frame>();
+  f->id = ++frame_id_;
+  f->phase = stage_name_;
+  f->state = state;
   f->iteration = st.iteration;
-  f->stats     = st;
+  f->stats = st;
   if (x && y) {
     const size_t m = scene_ ? std::min(n, scene_->nodes.size()) : n;
     f->x.resize(m);
@@ -988,9 +976,9 @@ void Session::publish_locked(const double* x, const double* y, size_t n, const S
     f->cr.resize(m);
     for (size_t i = 0; i < m; ++i) {
       const bool live = i < st.centroids.size();
-      f->cx[i]        = float(live ? st.centroids[i][0] : (frame_ && i < frame_->cx.size() ? frame_->cx[i] : scene_->centroids[i].x));
-      f->cy[i]        = float(live ? st.centroids[i][1] : (frame_ && i < frame_->cy.size() ? frame_->cy[i] : scene_->centroids[i].y));
-      f->cr[i]        = float(live ? st.centroids[i][2] : scene_->centroids[i].radius);
+      f->cx[i] = float(live ? st.centroids[i][0] : (frame_ && i < frame_->cx.size() ? frame_->cx[i] : scene_->centroids[i].x));
+      f->cy[i] = float(live ? st.centroids[i][1] : (frame_ && i < frame_->cy.size() ? frame_->cy[i] : scene_->centroids[i].y));
+      f->cr[i] = float(live ? st.centroids[i][2] : scene_->centroids[i].radius);
     }
     for (const auto& [name, pin] : cpins_) {  // a dragged centroid shows at its target until the solver reports it
       if (const auto it = scene_->centroid_index.find(name); it != scene_->centroid_index.end() && st.centroids.empty()) {
@@ -1008,8 +996,8 @@ void Session::publish_locked(const double* x, const double* y, size_t n, const S
   }
   push_frame_locked(std::move(f));
   record_timeline_locked(false);
-  stats_      = st;
-  iteration_  = st.iteration;
+  stats_ = st;
+  iteration_ = st.iteration;
   state_name_ = state;
   if (replaying() && !cfg_.video_dir.empty() && scene_ && frame_ && !frame_->x.empty()) {
     std::set<int> pinned;
@@ -1029,8 +1017,8 @@ void Session::publish_locked(const double* x, const double* y, size_t n, const S
 std::string Session::screenshot_png(int w, int h, const std::string& layers, const Box* view) const {
   std::shared_ptr<const Scene> scene;
   std::shared_ptr<const Frame> frame;
-  std::shared_ptr<const Grid>  routing;
-  std::set<int>                pinned;
+  std::shared_ptr<const Grid> routing;
+  std::set<int> pinned;
   {
     std::lock_guard lk(m_);
     scene = scene_;
@@ -1049,32 +1037,32 @@ std::string Session::screenshot_png(int w, int h, const std::string& layers, con
   if (!scene || !frame) {
     return "";
   }
-  auto ro   = parse_layers(layers);
-  ro.width  = w > 0 ? w : ro.width;
+  auto ro = parse_layers(layers);
+  ro.width = w > 0 ? w : ro.width;
   ro.height = h > 0 ? h : ro.height;
   if (view) {
     ro.has_view = true;
-    ro.view     = *view;
+    ro.view = *view;
   }
   return render_png(*scene, *frame, pinned, ro, routing.get());
 }
 
 void Session::begin_phase(std::shared_ptr<const Scene> scene, const double* x, const double* y, size_t n, bool mark_pins_dirty) {
   if (controller_) {
-    fork_builder_         = {};
-    legalizer_            = {};
-    intent_provider_      = {};
+    fork_builder_ = {};
+    legalizer_ = {};
+    intent_provider_ = {};
     orientation_provider_ = {};
-    controller_->scene    = scene;
+    controller_->scene = scene;
     controller_->call("scene", wire::pack(*scene, std::span(x, n), std::span(y, n), mark_pins_dirty));
     return;
   }
   {
     std::lock_guard lk(m_);
-    legalizer_            = {};
-    intent_provider_      = {};
+    legalizer_ = {};
+    intent_provider_ = {};
     orientation_provider_ = {};
-    legalize_available_   = false;
+    legalize_available_ = false;
     fork_builder_ = nullptr;  // belongs to the previous phase's data; the placement installs this phase's
   }
   std::unique_lock lk(m_);
@@ -1092,7 +1080,7 @@ void Session::begin_phase(std::shared_ptr<const Scene> scene, const double* x, c
     }
     hint_hash_ = hash_util::fnv1a64(bundle.identity(hint_class, scene->design));
   }
-  scene_      = std::move(scene);
+  scene_ = std::move(scene);
   design_hash_ = physical_scene_identity(*scene_);
   stage_name_ = scene_->phase;
   if (stage_name_ == "fp" || stage_name_ == "macro") {
@@ -1190,7 +1178,7 @@ Edits Session::take_edits_locked() {
   }
   if (release_c_) {  // the solver restores its own targets, then takes the ones still held
     out.release_centroids = true;
-    release_c_            = false;
+    release_c_ = false;
     out.centroids.clear();
     for (const auto& [name, p] : cpins_) {
       if (const auto found = scene_->centroid_index.find(name); found != scene_->centroid_index.end()) {
@@ -1247,7 +1235,7 @@ std::shared_ptr<const Chunk_frame> Session::chunk_frame_of(const std::shared_ptr
   }
   std::lock_guard lk(chunk_frame_m_);
   if (chunk_frame_scene_.lock() != scene) {
-    chunk_frame_       = Chunk_frame::parse(scene->chunk_plan);
+    chunk_frame_ = Chunk_frame::parse(scene->chunk_plan);
     chunk_frame_scene_ = scene;
   }
   return chunk_frame_;
@@ -1333,13 +1321,13 @@ void Session::trace_locked(const Command& c) {
     if (!foreground_segment_.is_open()) {
       const auto dir = std::filesystem::path(cfg_.agent_socket).parent_path();
       foreground_segment_.open(dir / "foreground-segment.jsonl", std::ios::app);
-      foreground_segment_ << std::format(R"({{"cmd":"checkpoint","epoch":"{}","gate":"{}","nth":{},"input_identity":"{}"}})",
-                                         esc(epoch_), esc(cfg_.resume_label), cfg_.resume_nth, esc(cfg_.input_identity)) << '\n';
+      foreground_segment_ << std::format(R"({{"cmd":"checkpoint","epoch":"{}","gate":"{}","nth":{},"input_identity":"{}"}})", esc(epoch_),
+                                         esc(cfg_.resume_label), cfg_.resume_nth, esc(cfg_.input_identity))
+                          << '\n';
     }
     foreground_segment_ << line << std::flush;
   }
 }
-
 
 // `area`: move one edge of the placement area (or set the whole core). The frame is a flag (synth.place.die/core, um),
 // so this is a restart at the latest checkpoint with the new frame; recorded pins are replayed (moved along when the
@@ -1349,12 +1337,12 @@ void Session::area_locked(const Command& c) {
     note_ = "area: no placement area yet";
     return;
   }
-  const auto&  sc  = *scene_;
+  const auto& sc = *scene_;
   const double dbu = sc.dbu_per_um > 0 ? sc.dbu_per_um : 1;
-  const Box    old = sc.die;
-  const bool   has_die = sc.frame_die.xh > sc.frame_die.xl && sc.frame_die.yh > sc.frame_die.yl;
-  const Box    fd      = has_die ? sc.frame_die : old;  // the die keeps its margin around the core
-  Box          nc      = old;
+  const Box old = sc.die;
+  const bool has_die = sc.frame_die.xh > sc.frame_die.xl && sc.frame_die.yh > sc.frame_die.yl;
+  const Box fd = has_die ? sc.frame_die : old;  // the die keeps its margin around the core
+  Box nc = old;
   if (c.has_box) {
     nc = {c.box.xl * dbu, c.box.yl * dbu, c.box.xh * dbu, c.box.yh * dbu};
   } else {
@@ -1372,7 +1360,7 @@ void Session::area_locked(const Command& c) {
   Box nd = {fd.xl + (nc.xl - old.xl), fd.yl + (nc.yl - old.yl), fd.xh + (nc.xh - old.xh), fd.yh + (nc.yh - old.yh)};
   // The flow takes nonnegative frames: a frame that would start below the origin moves up instead, with its content.
   const double sx = std::max(0.0, -std::min(nd.xl, nc.xl)), sy = std::max(0.0, -std::min(nd.yl, nc.yl));
-  double       max_w = 0, max_h = 0;
+  double max_w = 0, max_h = 0;
   for (const auto& n : sc.nodes) {
     if (n.movable) {
       max_w = std::max(max_w, n.w);
@@ -1381,8 +1369,8 @@ void Session::area_locked(const Command& c) {
   }
   const double w = nc.xh - nc.xl, h = nc.yh - nc.yl;
   if (w < max_w || h < max_h || w <= 0 || h <= 0) {
-    note_ = std::format("area: the new core {:.1f} x {:.1f} um cannot hold the largest cell or macro ({:.1f} x {:.1f} um)", w / dbu, h / dbu,
-                        max_w / dbu, max_h / dbu);
+    note_ = std::format("area: the new core {:.1f} x {:.1f} um cannot hold the largest cell or macro ({:.1f} x {:.1f} um)", w / dbu, h / dbu, max_w / dbu,
+                        max_h / dbu);
     return;
   }
   const auto capacity = usable_area(nc, sc.exclusions);
@@ -1393,8 +1381,7 @@ void Session::area_locked(const Command& c) {
   if (sc.cell_area > 0) {
     const double util = sc.cell_area / capacity;
     if (util > 0.98) {
-      note_ = std::format("area: the new core {:.1f} x {:.1f} um would be {:.0f}% full of cells; it must stay below 98%", w / dbu, h / dbu,
-                          100 * util);
+      note_ = std::format("area: the new core {:.1f} x {:.1f} um would be {:.0f}% full of cells; it must stay below 98%", w / dbu, h / dbu, 100 * util);
       return;
     }
   }
@@ -1402,10 +1389,7 @@ void Session::area_locked(const Command& c) {
     note_ = std::format(
         "area: the macros and memories need {:.0f}% of the new core {:.1f} x {:.1f} um with their spacing; they cannot be packed "
         "above {:.0f}%",
-        100 * sc.macro_area / capacity,
-        w / dbu,
-        h / dbu,
-        100 * Scene::kMacroFillLimit);
+        100 * sc.macro_area / capacity, w / dbu, h / dbu, 100 * Scene::kMacroFillLimit);
     return;
   }
   for (const auto& [name, pin] : pins_) {
@@ -1424,15 +1408,15 @@ void Session::area_locked(const Command& c) {
   };
   Restart_request r;
   r.set["synth.place.core"] = um(nc, sx, sy);
-  r.set["synth.place.die"]  = um(nd, sx, sy);
-  r.shift_x                 = sx;
-  r.shift_y                 = sy;
+  r.set["synth.place.die"] = um(nd, sx, sy);
+  r.shift_x = sx;
+  r.shift_y = sy;
   if (checkpoints_.empty()) {
     r.from_start = true;
   } else {
     const auto& cp = checkpoints_.back();
-    r.label        = cp.label;
-    r.nth          = cp.nth;
+    r.label = cp.label;
+    r.nth = cp.nth;
     // Paused at that checkpoint's gate: what was done there (pins, switches) is part of the state to come back to.
     r.seq = gate_name_ == cp.label ? seq_ : cp.seq;
   }
@@ -1440,9 +1424,7 @@ void Session::area_locked(const Command& c) {
     note_ = "area: restart is not available in this session";
     return;
   }
-  note_ = std::format("area: core {:.1f} x {:.1f} um{}",
-                      w / dbu,
-                      h / dbu,
+  note_ = std::format("area: core {:.1f} x {:.1f} um{}", w / dbu, h / dbu,
                       sc.cell_area > 0 ? std::format(", {:.0f}% full of cells", 100 * sc.cell_area / capacity) : std::string{});
   if (trace_.is_open()) {
     trace_.flush();
@@ -1466,7 +1448,7 @@ void Session::restart_for_macros_locked(Command& c) const {
     return;
   }
   std::vector<size_t> macros;
-  bool                held = gate_name_ == "post_cts" || finished_;
+  bool held = gate_name_ == "post_cts" || finished_;
   for (const auto& name : c.nodes) {
     const auto i = scene_->node_index(name);
     if (i < 0) {
@@ -1491,7 +1473,7 @@ void Session::restart_for_macros_locked(Command& c) const {
     }
   }
   c.from_move = c.cmd == "move";
-  c.cmd       = "macro_move";
+  c.cmd = "macro_move";
 }
 
 // A dragged macro_move the running solver can take: every node is a fixed macro of this phase, in its own orientation.
@@ -1506,8 +1488,7 @@ bool Session::fixed_move_live_locked(const Command& c) const {
       return false;
     }
     const auto& node = scene_->nodes[size_t(found->second)];
-    if (node.kind != Kind::fixed || node.movable || node.exclusion
-        || (!c.orientations.empty() && c.orientations[i] != node.orient)) {
+    if (node.kind != Kind::fixed || node.movable || node.exclusion || (!c.orientations.empty() && c.orientations[i] != node.orient)) {
       return false;
     }
   }
@@ -1522,7 +1503,7 @@ void Session::settle_fixed_move_locked(End_result& out, int iteration) {
   }
   out.extend = fixed_settle_until_ - iteration;
   Command e;
-  e.cmd   = "extend";
+  e.cmd = "extend";
   e.count = out.extend;
   trace_locked(e);
 }
@@ -1538,11 +1519,11 @@ void Session::macro_restart_locked() {
     return;
   }
   Restart_request r;
-  const auto&     cp = checkpoints_.back();
-  r.label            = cp.label;
-  r.nth              = cp.nth;
-  r.seq              = gate_name_ == cp.label ? seq_ : cp.seq;
-  note_              = "macro moved: re-running the flow with it there";
+  const auto& cp = checkpoints_.back();
+  r.label = cp.label;
+  r.nth = cp.nth;
+  r.seq = gate_name_ == cp.label ? seq_ : cp.seq;
+  note_ = "macro moved: re-running the flow with it there";
   if (trace_.is_open()) {
     trace_.flush();
   }
@@ -1569,7 +1550,9 @@ void Session::set_intent_provider(Intent_provider provider) {
   intent_provider_ = std::move(provider);
 }
 std::vector<std::string> Session::selected_names() const {
-  if (controller_) return wire::read<std::vector<std::string>>(controller_->call("selected_names"));
+  if (controller_) {
+    return wire::read<std::vector<std::string>>(controller_->call("selected_names"));
+  }
   std::lock_guard lock(m_);
   return selection_;
 }
@@ -1581,39 +1564,37 @@ std::string Session::intent() const {
   return cfg_.intent;
 }
 void Session::intent_unlocked(const Command& cmd, std::unique_lock<std::mutex>& lock) {
-  intent_report_frame_    = frame_ ? frame_->id : 0;
+  intent_report_frame_ = frame_ ? frame_->id : 0;
   intent_report_sequence_ = cmd.sequence;
-  intent_report_          = "{}";
+  intent_report_ = "{}";
   if (!intent_provider_ || !frame_) {
     intent_status_ = "intent unavailable at this gate";
     bump_locked();
     return;
   }
-  auto       provider = intent_provider_;
-  auto       frame    = frame_;
-  auto       current  = cfg_.intent;
-  const auto design   = scene_->design;
-  const bool chunks   = scene_->phase == "fp" && !scene_->chunk_plan.empty();
-  const bool apply    = cmd.cmd == "intent_apply";
+  auto provider = intent_provider_;
+  auto frame = frame_;
+  auto current = cfg_.intent;
+  const auto design = scene_->design;
+  const bool chunks = scene_->phase == "fp" && !scene_->chunk_plan.empty();
+  const bool apply = cmd.cmd == "intent_apply";
   lock.unlock();
   std::string report, error;
-  uint64_t    hint_hash = 0;
+  uint64_t hint_hash = 0;
   try {
-    metadata::Bundle       bundle(current);
+    metadata::Bundle bundle(current);
     const metadata::Bundle incoming(cmd.file);
     // replace_selected erases the whole class first: a hints-only payload at the chunk gate would silently drop
     // every chunk edit and still report "applied".
-    if (chunks && incoming.select("livehd.placement.chunk_guidance", design).empty()
-        && !incoming.select("livehd.placement.hints", design).empty()) {
-      throw std::runtime_error(
-          "placement hints do not apply at the chunk floorplan gate; send livehd.placement.chunk_guidance records");
+    if (chunks && incoming.select("livehd.placement.chunk_guidance", design).empty() && !incoming.select("livehd.placement.hints", design).empty()) {
+      throw std::runtime_error("placement hints do not apply at the chunk floorplan gate; send livehd.placement.chunk_guidance records");
     }
     bundle.replace_selected(chunks ? "livehd.placement.chunk_guidance" : "livehd.placement.hints", design, incoming);
     if (apply) {
       hint_hash = hash_util::fnv1a64(bundle.identity(hint_class, design));
     }
     current = bundle.json();
-    report  = provider(current, *frame, apply);
+    report = provider(current, *frame, apply);
   } catch (const std::exception& ex) {
     error = ex.what();
   }
@@ -1630,13 +1611,13 @@ void Session::intent_unlocked(const Command& cmd, std::unique_lock<std::mutex>& 
       // Replace only the live coarse scene. Historical scenes retain the boundaries of their own frame.
       rapidjson::Document plan;
       plan.Parse<rapidjson::kParseFullPrecisionFlag>(intent_report_.c_str());
-      auto updated          = std::make_shared<Scene>(*scene_);
-      updated->chunk_plan   = intent_report_;
+      auto updated = std::make_shared<Scene>(*scene_);
+      updated->chunk_plan = intent_report_;
       std::vector<double> x = frame->x, y = frame->y;
       for (const auto& c : plan["chunks"].GetArray()) {
         for (const auto& member : c["members"].GetArray()) {
           bool macro = member["macro"].GetBool();
-          int  i     = updated->node_index(std::string(macro ? "macro:" : "color:") + member["id"].GetString());
+          int i = updated->node_index(std::string(macro ? "macro:" : "color:") + member["id"].GetString());
           if (i < 0) {
             continue;
           }
@@ -1645,11 +1626,11 @@ void Session::intent_unlocked(const Command& cmd, std::unique_lock<std::mutex>& 
             continue;  // Density edits move slot boundaries; the imported macro retains its physical pose.
           }
           const auto& box = member["box_dbu"];
-          double      w = box[2].GetDouble() - box[0].GetDouble(), h = box[3].GetDouble() - box[1].GetDouble();
+          double w = box[2].GetDouble() - box[0].GetDouble(), h = box[3].GetDouble() - box[1].GetDouble();
           if (!macro) {
             const double area = member["reserved_dbu2"].GetDouble();
-            node.w            = std::min(w, std::sqrt(area));
-            node.h            = std::min(h, area / node.w);
+            node.w = std::min(w, std::sqrt(area));
+            node.h = std::min(h, area / node.w);
           }
           x[i] = box[0].GetDouble() + (w - node.w) / 2;
           y[i] = box[1].GetDouble() + (h - node.h) / 2;
@@ -1662,7 +1643,7 @@ void Session::intent_unlocked(const Command& cmd, std::unique_lock<std::mutex>& 
       intent_report_frame_ = frame_->id;
     }
     cfg_.intent = std::move(current);
-    hint_hash_  = hint_hash;
+    hint_hash_ = hint_hash;
     ++intent_revision_;
     trace_locked(cmd);
   }
@@ -1700,7 +1681,7 @@ void Session::legalize_unlocked(const Command& c, std::unique_lock<std::mutex>& 
     bump_locked();
     return;
   }
-  const auto       frame = frame_;
+  const auto frame = frame_;
   Legalize_request req{frame->x, frame->y, {}, {}, c.scoped, c.iterations};
   const bool restore_anchors = !c.scoped && !c.has_box && c.cmd == "legalize";
   const auto held = pins_locked(restore_anchors);
@@ -1714,26 +1695,25 @@ void Session::legalize_unlocked(const Command& c, std::unique_lock<std::mutex>& 
   for (const auto& name : c.scope_nodes) {
     if (!scene_->index.contains(name)) {
       legalization_status_ = "failed";
-      legalization_error_  = "unknown scope member " + name;
+      legalization_error_ = "unknown scope member " + name;
       bump_locked();
       return;
     }
     req.active.push_back(scene_->index.at(name));
   }
   req.bounded_window = c.has_box;
-  req.window         = c.box;
+  req.window = c.box;
   req.full_reference = c.full_reference;
   if (c.has_box && !c.bound_only) {
     for (size_t i = 0; i < frame->x.size(); ++i) {
       const auto& node = scene_->nodes[i];
-      if (frame->x[i] >= c.box.xl && frame->y[i] >= c.box.yl && frame->x[i] + node.w <= c.box.xh
-          && frame->y[i] + node.h <= c.box.yh) {
+      if (frame->x[i] >= c.box.xl && frame->y[i] >= c.box.yl && frame->x[i] + node.w <= c.box.xh && frame->y[i] + node.h <= c.box.yh) {
         req.active.push_back(int(i));
       }
     }
   }
   relaxation_iterations_ = 0;
-  legalization_status_   = "running";
+  legalization_status_ = "running";
   legalization_error_.clear();
   legalized_moves_.clear();
   bump_locked();
@@ -1772,12 +1752,12 @@ void Session::legalize_unlocked(const Command& c, std::unique_lock<std::mutex>& 
       }
       next->id = ++frame_id_;
       push_frame_locked(std::move(next));
-      legalized_moves_  = std::move(r.moved);
+      legalized_moves_ = std::move(r.moved);
       stats_.has_timing = has_timing_ = false;
       stats_.hpwl_um = stats_.overflow = -1;
-      map_dirty_                       = !wanted_map_.empty();
-      regions_dirty_                   = regions_wanted_;
-      legalization_status_             = "applied";
+      map_dirty_ = !wanted_map_.empty();
+      regions_dirty_ = regions_wanted_;
+      legalization_status_ = "applied";
       // Record realized moves as one-shot positions, including the legalizer's displacements.
       Command realized;
       realized.cmd = "place_positions";
@@ -1791,10 +1771,9 @@ void Session::legalize_unlocked(const Command& c, std::unique_lock<std::mutex>& 
   }
   if (!r.error.empty()) {
     legalization_status_ = "failed";
-    legalization_error_  = r.error;
+    legalization_error_ = r.error;
   }
-  note_
-      = r.error.empty() ? std::format("legalization moved {} objects", legalized_moves_.size()) : "legalization failed: " + r.error;
+  note_ = r.error.empty() ? std::format("legalization moved {} objects", legalized_moves_.size()) : "legalization failed: " + r.error;
   bump_locked();
 }
 void Session::set_fork_builder(Fork_builder b) {
@@ -1814,9 +1793,9 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
     note_ = "fork: no placement yet";
     return;
   }
-  const auto   scene = scene_;
-  const auto   frame = frame_;
-  const double dbu   = scene->dbu_per_um > 0 ? scene->dbu_per_um : 1;
+  const auto scene = scene_;
+  const auto frame = frame_;
+  const double dbu = scene->dbu_per_um > 0 ? scene->dbu_per_um : 1;
   Fork_request req;
   req.scene = scene;
   req.frame = frame;
@@ -1830,9 +1809,9 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
     for (size_t i = 0; i < scene->nodes.size(); ++i) {
       const auto [cx, cy] = center(i);
       const auto& node = scene->nodes[i];
-      const bool macro_inside = node.kind != Kind::fixed
-                             || (frame->x[i] >= req.box.xl && frame->y[i] >= req.box.yl
-                                 && frame->x[i] + node.w <= req.box.xh && frame->y[i] + node.h <= req.box.yh);
+      const bool macro_inside
+          = node.kind != Kind::fixed
+            || (frame->x[i] >= req.box.xl && frame->y[i] >= req.box.yl && frame->x[i] + node.w <= req.box.xh && frame->y[i] + node.h <= req.box.yh);
       if (takes(i) && macro_inside && cx >= req.box.xl && cx < req.box.xh && cy >= req.box.yl && cy < req.box.yh) {
         req.cells.push_back(scene->nodes[i].name);
       }
@@ -1859,14 +1838,13 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
     return;
   }
   const auto id = std::format("fork_{}", next_region_++);
-  Job_slot   slot;
+  Job_slot slot;
   if (supervised) {
     size_t running = 0;
     for (const auto& [unused, j] : background_) {
       running += j.worker && !j.worker->terminal();
     }
-    if (running >= size_t(cfg_.explore_jobs)
-        || background_.size() + geometry_results_.size() + bool(foreground_) >= size_t(cfg_.explore_open)) {
+    if (running >= size_t(cfg_.explore_jobs) || background_.size() + geometry_results_.size() + bool(foreground_) >= size_t(cfg_.explore_open)) {
       note_ = "fork: exploration limit reached";
       return;
     }
@@ -1887,15 +1865,15 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
       return;
     }
     Background job;
-    job.id        = id;
-    job.label     = id;
-    job.tier      = "region";
-    job.state     = "starting";
-    job.frame     = frame->id;
-    job.baseline  = placement_identity_locked();
+    job.id = id;
+    job.label = id;
+    job.tier = "region";
+    job.state = "starting";
+    job.frame = frame->id;
+    job.baseline = placement_identity_locked();
     job.submitted = job.admitted = std::chrono::steady_clock::now();
-    job.active_cells             = req.cells.size();
-    job.reserved_bytes           = prediction;
+    job.active_cells = req.cells.size();
+    job.reserved_bytes = prediction;
     background_.emplace(id, std::move(job));
   }
   req.dir = std::filesystem::path(supervised ? region_root_ : cfg_.fork_dir) / id;
@@ -1904,7 +1882,7 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
   if (ec) {
     note_ = "fork: cannot create " + req.dir + ": " + ec.message();
     if (supervised) {
-      background_.at(id).state  = "failed";
+      background_.at(id).state = "failed";
       background_.at(id).reason = note_;
     }
     return;
@@ -1912,16 +1890,16 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
   note_ = std::format("fork: extracting {} cells...", req.cells.size());
   bump_locked();
   const auto builder = fork_builder_;
-  const auto launch  = cfg_.fork;
+  const auto launch = cfg_.fork;
   lk.unlock();
-  Fork_files  files;
+  Fork_files files;
   Fork_launch started;
   std::shared_ptr<Replay_worker> worker;
   try {
     files = builder(req);
     if (files.error.empty()) {
       if (supervised) {
-        worker      = std::make_shared<Replay_worker>(cfg_, id, files, req, std::move(slot));
+        worker = std::make_shared<Replay_worker>(cfg_, id, files, req, std::move(slot));
         started.url = worker->await_region_page();
       } else {
         started = launch(files, req);
@@ -1938,10 +1916,10 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
   if (!files.error.empty() || !started.error.empty()) {
     if (supervised) {
       std::filesystem::remove_all(req.dir, ec);
-      auto& job    = background_.at(id);
+      auto& job = background_.at(id);
       job.finished = std::chrono::steady_clock::now();
-      job.state    = "failed";
-      job.reason   = files.error.empty() ? started.error : files.error;
+      job.state = "failed";
+      job.reason = files.error.empty() ? started.error : files.error;
     }
     note_ = "fork: " + (files.error.empty() ? started.error : files.error);
     return;
@@ -1967,7 +1945,7 @@ bool shift_trace(const std::string& path, double dx, double dy) {
       continue;
     }
     const std::string cmd = d["cmd"].GetString();
-    const auto        rewrite = [&](const char* key, double by) {
+    const auto rewrite = [&](const char* key, double by) {
       if (d.HasMember(key) && d[key].IsArray()) {
         for (auto& v : d[key].GetArray()) {
           if (v.IsNumber()) {
@@ -1981,7 +1959,7 @@ bool shift_trace(const std::string& path, double dx, double dy) {
     if (cmd == "move" || cmd == "place_positions" || cmd == "centroid" || cmd == "macro_move") {
       rewrite("x", dx);
       rewrite("y", dy);
-      rapidjson::StringBuffer                    buf;
+      rapidjson::StringBuffer buf;
       rapidjson::Writer<rapidjson::StringBuffer> w(buf);
       d.Accept(w);
       out += std::string(buf.GetString(), buf.GetSize()) + "\n";
@@ -1997,7 +1975,7 @@ bool shift_trace(const std::string& path, double dx, double dy) {
 void Session::apply_locked(const Command& c, Edits& edits) {
   if (c.cmd == "macro_move" && c.from_move && !c.live && fixed_move_live_locked(c)) {
     Command live = c;  // the running solver takes it: recorded and replayed as such
-    live.live    = true;
+    live.live = true;
     apply_locked(live, edits);
     return;
   }
@@ -2008,10 +1986,10 @@ void Session::apply_locked(const Command& c, Edits& edits) {
   }
   if (!c.orientations.empty() && c.cmd != "macro_move") {  // a macro_move orientation is applied by the restart
     Orientation_edits flips;
-    auto              updated = std::make_shared<Scene>(*scene_);
+    auto updated = std::make_shared<Scene>(*scene_);
     for (size_t i = 0; i < c.nodes.size(); ++i) {
-      const auto  index  = updated->index.at(c.nodes[i]);
-      auto&       node   = updated->nodes[index];
+      const auto index = updated->index.at(c.nodes[i]);
+      auto& node = updated->nodes[index];
       const auto& orient = c.orientations[i];
       if (orient == node.orient) {
         continue;
@@ -2059,8 +2037,7 @@ void Session::apply_locked(const Command& c, Edits& edits) {
     }
   } else if (c.cmd == "run" || c.cmd == "continue" || c.cmd == "run_until" || c.cmd == "repair_scope") {
     if (c.cmd == "repair_scope") {
-      pending_repair_.emplace(Repair_scope{c.scope_nodes, frame_->x, frame_->y, c.has_box ? std::optional(c.box) : std::nullopt,
-                                          unsigned(c.count)});
+      pending_repair_.emplace(Repair_scope{c.scope_nodes, frame_->x, frame_->y, c.has_box ? std::optional(c.box) : std::nullopt, unsigned(c.count)});
     }
     if (c.cmd == "run_until") {
       exploration_stop_ = c.name;
@@ -2075,18 +2052,18 @@ void Session::apply_locked(const Command& c, Edits& edits) {
         }
       }
     }
-    paused_        = false;
+    paused_ = false;
     gate_released_ = true;
     if (at_edit_) {
       edit_decided_ = true;
     }
     if (at_gp_end_) {
       gp_decided_ = true;
-      gp_extend_  = c.cmd == "run" ? cfg_.min_iters : 0;
-      repause_    = false;
+      gp_extend_ = c.cmd == "run" ? cfg_.min_iters : 0;
+      repause_ = false;
       if (gp_extend_ > 0) {  // the replay needs the decision itself, not the key that made it
         Command e;
-        e.cmd   = "extend";
+        e.cmd = "extend";
         e.count = gp_extend_;
         trace_locked(e);
       }
@@ -2099,7 +2076,7 @@ void Session::apply_locked(const Command& c, Edits& edits) {
         s.on = c.on;
         if (at_gp_end_ && s.name == "legalize" && c.on) {
           gp_decided_ = true;
-          gp_extend_  = 0;
+          gp_extend_ = 0;
         }
       }
     }
@@ -2117,9 +2094,9 @@ void Session::apply_locked(const Command& c, Edits& edits) {
       r.from_start = true;
     } else {
       const auto& cp = checkpoints_[size_t(c.cp)];
-      r.label        = cp.label;
-      r.nth          = cp.nth;
-      r.seq          = cp.seq;
+      r.label = cp.label;
+      r.nth = cp.nth;
+      r.seq = cp.seq;
     }
     if (!cfg_.restart) {
       note_ = "restart is not available in this session";
@@ -2136,8 +2113,8 @@ void Session::apply_locked(const Command& c, Edits& edits) {
     if (scene_ && scene_->centroid_index.contains(c.name) && !c.x.empty() && !c.y.empty()) {
       cpins_[c.name] = {-1, c.x[0], c.y[0]};
       dirty_cpins_.insert(c.name);
-      auto       next = frame_ ? std::make_shared<Frame>(*frame_) : std::make_shared<Frame>();
-      const auto i    = size_t(scene_->centroid_index.at(c.name));
+      auto next = frame_ ? std::make_shared<Frame>(*frame_) : std::make_shared<Frame>();
+      const auto i = size_t(scene_->centroid_index.at(c.name));
       if (i < next->cx.size()) {
         next->cx[i] = float(c.x[0]);
         next->cy[i] = float(c.y[0]);
@@ -2157,15 +2134,15 @@ void Session::apply_locked(const Command& c, Edits& edits) {
     dirty_cpins_.clear();
   } else if (c.cmd == "regions") {
     regions_wanted_ = c.on;
-    regions_dirty_  = c.on;
+    regions_dirty_ = c.on;
     if (!c.on) {
       regions_.reset();
       ++regions_version_;
     }
   } else if (c.cmd == "map") {
     all_maps_wanted_ = c.name == "all";
-    wanted_map_      = all_maps_wanted_ ? cfg_.score_estimator : c.name == "none" ? "" : c.name;
-    map_dirty_  = true;
+    wanted_map_ = all_maps_wanted_ ? cfg_.score_estimator : c.name == "none" ? "" : c.name;
+    map_dirty_ = true;
     if (wanted_map_.empty()) {
       map_.reset();
       map_frame_ = 0;
@@ -2217,8 +2194,8 @@ void Session::apply_locked(const Command& c, Edits& edits) {
       }
     }
     stats_.hpwl_um = stats_.overflow = -1;
-    map_dirty_                       = !wanted_map_.empty();
-    regions_dirty_                   = regions_wanted_;
+    map_dirty_ = !wanted_map_.empty();
+    regions_dirty_ = regions_wanted_;
     stats_.has_timing = has_timing_ = false;
     if (c.final_ && !cfg_.batch_worker) {
       timing_wanted_ = true;  // show what a released edit did to the timing
@@ -2226,7 +2203,7 @@ void Session::apply_locked(const Command& c, Edits& edits) {
   } else if (c.cmd == "macro_move") {
     // Remember where the macro goes and re-run the flow with it held there: the placer moves the rest around it.
     auto next = frame_ ? std::make_shared<Frame>(*frame_) : std::make_shared<Frame>();
-    bool any  = false;
+    bool any = false;
     for (size_t i = 0; scene_ && i < c.nodes.size() && i < c.x.size() && i < c.y.size(); ++i) {
       const auto found = scene_->index.find(c.nodes[i]);
       if (found == scene_->index.end()) {
@@ -2245,7 +2222,7 @@ void Session::apply_locked(const Command& c, Edits& edits) {
           held->second[2] = ++macro_order_;
         }
       } else {
-        const double orient      = c.orientations.empty() ? 0 : std::max(0, macro_move_orientation(c.orientations[i]));
+        const double orient = c.orientations.empty() ? 0 : std::max(0, macro_move_orientation(c.orientations[i]));
         macro_moves_[c.nodes[i]] = {c.x[i], c.y[i], ++macro_order_, orient};
       }
       if (size_t(found->second) < next->x.size()) {
@@ -2261,8 +2238,8 @@ void Session::apply_locked(const Command& c, Edits& edits) {
         // Nothing restarts: the solver gets the new place at the end of this poll or gate and goes on from the cells
         // it has. What was measured with the macro at its old place is stale.
         stats_.hpwl_um = stats_.overflow = -1;
-        map_dirty_                       = !wanted_map_.empty();
-        regions_dirty_                   = regions_wanted_;
+        map_dirty_ = !wanted_map_.empty();
+        regions_dirty_ = regions_wanted_;
         stats_.has_timing = has_timing_ = false;
         if (!cfg_.batch_worker && !replaying()) {
           timing_wanted_ = true;
@@ -2270,9 +2247,9 @@ void Session::apply_locked(const Command& c, Edits& edits) {
             // The placer had stopped at its end: it takes the move, goes on for the cells to leave the new place, and
             // stops here again (what run does). Recorded as the decision, so a replay extends by the same count.
             gp_decided_ = true;
-            gp_extend_  = std::max(cfg_.min_iters, kFixedMoveSettle);
+            gp_extend_ = std::max(cfg_.min_iters, kFixedMoveSettle);
             Command e;
-            e.cmd   = "extend";
+            e.cmd = "extend";
             e.count = gp_extend_;
             trace_locked(e);
           }
@@ -2320,12 +2297,12 @@ void Session::apply_locked(const Command& c, Edits& edits) {
           pinned.insert(f->second);
         }
       }
-      auto ro   = parse_layers(c.layers);
-      ro.width  = c.w > 0 ? c.w : ro.width;
+      auto ro = parse_layers(c.layers);
+      ro.width = c.w > 0 ? c.w : ro.width;
       ro.height = c.h > 0 ? c.h : ro.height;
       if (c.has_view) {
         ro.has_view = true;
-        ro.view     = c.view;
+        ro.view = c.view;
       }
       std::error_code ec;
       std::filesystem::create_directories(cfg_.shot_dir, ec);
@@ -2339,7 +2316,7 @@ void Session::apply_locked(const Command& c, Edits& edits) {
     }
   } else if (c.cmd == "finish") {
     finishing_ = true;
-    paused_    = false;
+    paused_ = false;
     for (auto& s : stages_) {
       s.on = true;
     }
@@ -2352,7 +2329,7 @@ void Session::drain_locked(Edits& edits, std::unique_lock<std::mutex>& lk) {
     auto c = std::move(queue_.front());
     queue_.pop_front();
     std::string status = "processed", reason;
-    const auto  execute = [&] {
+    const auto execute = [&] {
       if (adder_trial_ && !c.cmd.starts_with("adder_") && c.cmd != "evaluate" && c.cmd != "timing" && c.cmd != "finish") {
         status = "rejected";
         reason = "apply or discard the adder preview first";
@@ -2419,8 +2396,8 @@ void Session::drain_locked(Edits& edits, std::unique_lock<std::mutex>& lk) {
     };
     execute();
     completed_sequence_ = c.sequence;
-    std::string result = std::format(R"({{"ok":true,"sequence":{},"status":"{}","frame":{},"baseline":"{}","reason":"{}")",
-                                     c.sequence, status, frame_ ? frame_->id : 0, baseline_identity_locked(), esc(reason));
+    std::string result = std::format(R"({{"ok":true,"sequence":{},"status":"{}","frame":{},"baseline":"{}","reason":"{}")", c.sequence, status,
+                                     frame_ ? frame_->id : 0, baseline_identity_locked(), esc(reason));
     if (status == "applied" && (c.cmd == "move" || c.cmd == "place_positions" || c.cmd == "batch")) {
       std::string resolved;
       std::set<std::string> reported;
@@ -2433,8 +2410,8 @@ void Session::drain_locked(Edits& edits, std::unique_lock<std::mutex>& lk) {
           if (!resolved.empty()) {
             resolved += ',';
           }
-          resolved += std::format(R"({{"name":"{}","x":{},"y":{},"pinned":{},"conflicts":[)",
-                                  esc(name), num(frame_->x[i]), num(frame_->y[i]), pins_.contains(name) && !suspended_pins_.contains(name));
+          resolved += std::format(R"({{"name":"{}","x":{},"y":{},"pinned":{},"conflicts":[)", esc(name), num(frame_->x[i]), num(frame_->y[i]),
+                                  pins_.contains(name) && !suspended_pins_.contains(name));
           if (const auto found = geometry_conflicts_.find(name); found != geometry_conflicts_.end()) {
             for (size_t k = 0; k < found->second.size(); ++k) {
               resolved += std::format(R"({}"{}")", k ? "," : "", esc(found->second[k]));
@@ -2454,8 +2431,8 @@ void Session::drain_locked(Edits& edits, std::unique_lock<std::mutex>& lk) {
     }
     result += "}";
     if (!c.trial_id.empty()) {
-      const auto data = std::format(R"({{"branch":"{}","base_revision":"{}","receipt":{}}})",
-                                    esc(c.trial_branch), esc(c.expected_baseline.value_or("")), result);
+      const auto data
+          = std::format(R"({{"branch":"{}","base_revision":"{}","receipt":{}}})", esc(c.trial_branch), esc(c.expected_baseline.value_or("")), result);
       const auto event = c.trial_branch.empty() ? "undo" : "apply";
       if (auto error = record_trial_event(event, c.trial_id, c.trial_tier, data); !error.empty()) {
         note_ = std::move(error);
@@ -2486,7 +2463,7 @@ void Session::service_map(std::unique_lock<std::mutex>& lk, const Map_provider* 
         grid.note = "map unavailable at this gate";
       }
     } catch (const std::exception& e) {
-      grid      = {};
+      grid = {};
       grid.note = e.what();
     }
     lk.lock();
@@ -2495,8 +2472,8 @@ void Session::service_map(std::unique_lock<std::mutex>& lk, const Map_provider* 
   if (regions_wanted_ && (every || regions_dirty_)) {
     regions_dirty_ = false;
     regions_frame_ = frame_ ? frame_->id : 0;
-    auto grid      = compute("regions");
-    regions_       = std::make_shared<const Grid>(std::move(grid));
+    auto grid = compute("regions");
+    regions_ = std::make_shared<const Grid>(std::move(grid));
     ++regions_version_;
     bump_locked();
   }
@@ -2507,8 +2484,7 @@ void Session::service_map(std::unique_lock<std::mutex>& lk, const Map_provider* 
   }
   const bool display = !wanted_map_.empty() && (every || map_dirty_);
   const auto estimator = cfg_.score_estimator;
-  if (frame_id && score_map_wanted_ && !measured_maps_.contains(estimator)
-      && !(display && (all_maps_wanted_ || wanted_map_ == estimator))) {
+  if (frame_id && score_map_wanted_ && !measured_maps_.contains(estimator) && !(display && (all_maps_wanted_ || wanted_map_ == estimator))) {
     auto grid = compute(estimator);
     if (frame_ && frame_->id == frame_id) {
       measured_maps_[estimator] = std::move(grid);
@@ -2519,8 +2495,8 @@ void Session::service_map(std::unique_lock<std::mutex>& lk, const Map_provider* 
     return;
   }
   const std::string kind = wanted_map_;
-  map_dirty_             = false;
-  map_frame_             = frame_id;
+  map_dirty_ = false;
+  map_frame_ = frame_id;
   if (all_maps_wanted_ && scene_ && frame_) {
     for (const std::string tag : {"rudy", "rsmt"}) {
       if (tag != kind) {
@@ -2529,29 +2505,30 @@ void Session::service_map(std::unique_lock<std::mutex>& lk, const Map_provider* 
     }
     measured_maps_["density"] = occupancy_grid(*scene_, *frame_, 32);
   }
-  auto grid            = compute(kind);
+  auto grid = compute(kind);
   measured_maps_[kind] = grid;
   map_kind_ = kind;
   map_note_ = grid.note;
-  map_      = std::make_shared<const Grid>(std::move(grid));
+  map_ = std::make_shared<const Grid>(std::move(grid));
   ++map_version_;
   bump_locked();
 }
 
 std::string Session::regions_json() const {
   std::shared_ptr<const Grid> g;
-  std::uint64_t               v  = 0;
-  bool                        on = false;
+  std::uint64_t v = 0;
+  bool on = false;
   {
     std::lock_guard lk(m_);
-    g  = regions_;
-    v  = regions_version_;
+    g = regions_;
+    v = regions_version_;
     on = regions_wanted_;
   }
   std::string out = std::format(R"({{"v":{},"on":{},"note":"{}","rects":[)", v, on ? "true" : "false", esc(g ? g->note : std::string{}));
   if (g) {
     for (size_t i = 0; i + 4 < g->rects.size(); i += 5) {
-      out += std::format("{}[{},{},{},{},{}]", i ? "," : "", num(g->rects[i]), num(g->rects[i + 1]), num(g->rects[i + 2]), num(g->rects[i + 3]), num(g->rects[i + 4]));
+      out += std::format("{}[{},{},{},{},{}]", i ? "," : "", num(g->rects[i]), num(g->rects[i + 1]), num(g->rects[i + 2]), num(g->rects[i + 3]),
+                         num(g->rects[i + 4]));
     }
   }
   out += R"(],"pins":[)";
@@ -2588,7 +2565,7 @@ std::string Session::map_binary(const std::string& kind, uint64_t expected_frame
   std::string out(24, '\0');
   std::memcpy(out.data(), "LHM1", 4);
   const std::uint32_t bx = g ? std::uint32_t(g->bx) : 0, by = g ? std::uint32_t(g->by) : 0;
-  const float         peak = g ? float(g->peak) : 0, ovf = g ? float(g->overflow) : 0;
+  const float peak = g ? float(g->peak) : 0, ovf = g ? float(g->overflow) : 0;
   std::memcpy(out.data() + 4, &bx, 4);
   std::memcpy(out.data() + 8, &by, 4);
   std::memcpy(out.data() + 12, &peak, 4);
@@ -2599,49 +2576,39 @@ std::string Session::map_binary(const std::string& kind, uint64_t expected_frame
   return out;
 }
 
-Edits Session::poll(int iteration, const double* x, const double* y, size_t n, const Stats& st, const Map_provider* maps,
-                    const Timing_provider* timing) {
+Edits Session::poll(int iteration, const double* x, const double* y, size_t n, const Stats& st, const Map_provider* maps, const Timing_provider* timing) {
   if (controller_) {
-    auto stats         = st;
-    stats.iteration    = iteration;
-    const auto payload = wire::pack(std::string{},
-                                    std::span(x, n),
-                                    std::span(y, n),
-                                    stats,
-                                    bool(maps),
-                                    bool(timing),
-                                    bool(fork_builder_),
-                                    bool(legalizer_),
-                                    bool(intent_provider_),
-                                    bool(orientation_provider_));
-    const auto data
-        = controller_->call("poll", payload, maps, timing, &fork_builder_, &legalizer_, &intent_provider_, &orientation_provider_);
+    auto stats = st;
+    stats.iteration = iteration;
+    const auto payload = wire::pack(std::string{}, std::span(x, n), std::span(y, n), stats, bool(maps), bool(timing), bool(fork_builder_), bool(legalizer_),
+                                    bool(intent_provider_), bool(orientation_provider_));
+    const auto data = controller_->call("poll", payload, maps, timing, &fork_builder_, &legalizer_, &intent_provider_, &orientation_provider_);
     if (cfg_.evaluator_policy) {
       *cfg_.evaluator_policy = policy();
     }
     return wire::read<Edits>(data);
   }
   std::unique_lock lk(m_);
-  Live_solver      live(solver_live_, stage_name_ == "macro" || (stage_name_ == "final" && !placed_));
+  Live_solver live(solver_live_, stage_name_ == "macro" || (stage_name_ == "final" && !placed_));
   work_.gp_iterations += st.gp_steps;
-  Stats            s = st;
-  s.iteration        = iteration;
+  Stats s = st;
+  s.iteration = iteration;
   Edits discard;
   drain_locked(discard, lk);
   replay_locked(iteration, discard, lk);
   // A mid-GP pause can be reproduced without a timing-dependent GUI pause command.
-  const auto pause_label  = std::format("pause_{}_{}", stage_name_, iteration);
-  const bool pause_point  = paused_ && !finishing_ && !replaying();
+  const auto pause_label = std::format("pause_{}_{}", stage_name_, iteration);
+  const bool pause_point = paused_ && !finishing_ && !replaying();
   const bool resume_point = replaying() && cfg_.resume_label == pause_label;
-  const int  poll_nth     = ++poll_counts_[pause_label];
+  const int poll_nth = ++poll_counts_[pause_label];
   if (resume_point && cfg_.resume_nth == poll_nth) {
     paused_ = true;
   }
   publish_locked(x, y, n, s, paused_ && !finishing_ ? "paused" : "running");
   if (pause_point || (resume_point && cfg_.resume_nth == poll_nth)) {
-    native_poll_frame_        = frame_->id;
-    native_poll_baseline_     = s.native_gp ? baseline_identity_locked() : std::string{};
-    gate_name_                = pause_label;
+    native_poll_frame_ = frame_->id;
+    native_poll_baseline_ = s.native_gp ? baseline_identity_locked() : std::string{};
+    gate_name_ = pause_label;
     label_count_[pause_label] = poll_nth - 1;
     checkpoint_locked(pause_label);
     legalize_available_ = bool(legalizer_);
@@ -2649,9 +2616,8 @@ Edits Session::poll(int iteration, const double* x, const double* y, size_t n, c
   service_map(lk, maps, true);
   service_timing(lk, timing, true);
   while (paused_ && !finishing_ && !exit_.load()) {
-    cv_.wait_for(lk, std::chrono::milliseconds(200), [&] {
-      return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load();
-    });
+    cv_.wait_for(lk, std::chrono::milliseconds(200),
+                 [&] { return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load(); });
     const bool had = !queue_.empty();
     drain_locked(discard, lk);
     service_map(lk, maps, false);
@@ -2670,24 +2636,13 @@ Edits Session::poll(int iteration, const double* x, const double* y, size_t n, c
   return take_edits_locked();
 }
 
-Session::End_result Session::gp_end(const double* x, const double* y, size_t n, const Stats& st, const Map_provider* maps,
-                                    const Timing_provider* timing) {
+Session::End_result Session::gp_end(const double* x, const double* y, size_t n, const Stats& st, const Map_provider* maps, const Timing_provider* timing) {
   if (controller_) {
     auto stats = st;
 
-    const auto payload = wire::pack(std::string{},
-                                    std::span(x, n),
-                                    std::span(y, n),
-                                    stats,
-                                    bool(maps),
-                                    bool(timing),
-                                    bool(fork_builder_),
-                                    bool(legalizer_),
-                                    bool(intent_provider_),
-                                    bool(orientation_provider_));
-    const auto data
-        = controller_
-              ->call("gp_end", payload, maps, timing, &fork_builder_, &legalizer_, &intent_provider_, &orientation_provider_);
+    const auto payload = wire::pack(std::string{}, std::span(x, n), std::span(y, n), stats, bool(maps), bool(timing), bool(fork_builder_), bool(legalizer_),
+                                    bool(intent_provider_), bool(orientation_provider_));
+    const auto data = controller_->call("gp_end", payload, maps, timing, &fork_builder_, &legalizer_, &intent_provider_, &orientation_provider_);
     if (cfg_.evaluator_policy) {
       *cfg_.evaluator_policy = policy();
     }
@@ -2696,8 +2651,8 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
     return r;
   }
   std::unique_lock lk(m_);
-  Live_solver      live(solver_live_, stage_name_ == "macro" || (stage_name_ == "final" && !placed_));
-  Edits            discard;
+  Live_solver live(solver_live_, stage_name_ == "macro" || (stage_name_ == "final" && !placed_));
+  Edits discard;
   drain_locked(discard, lk);
   End_result out;
   work_.gp_iterations += st.gp_steps;
@@ -2708,13 +2663,12 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
   }
   if (replaying()) {  // the recorded decision: extend by the same count at the same phase and iteration
     replay_locked(st.iteration, discard, lk);
-    if (!replay_.empty() && replay_.front().cmd.cmd == "extend" && replay_.front().phase == stage_name_
-        && replay_.front().iter <= st.iteration) {
+    if (!replay_.empty() && replay_.front().cmd.cmd == "extend" && replay_.front().phase == stage_name_ && replay_.front().iter <= st.iteration) {
       out.extend = replay_.front().cmd.count;
       replay_.pop_front();
     }
     out.edits = take_edits_locked();
-    gp_open_  = out.extend > 0;
+    gp_open_ = out.extend > 0;
     return out;
   }
   const bool block = !finishing_ && !replaying() && (paused_ || repause_ || !switch_on_locked("legalize"));
@@ -2724,18 +2678,17 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
     gp_open_ = out.extend > 0;
     return out;
   }
-  at_gp_end_  = true;
+  at_gp_end_ = true;
   gp_decided_ = false;
-  gp_extend_  = 0;
-  gate_name_  = "gp_end";
+  gp_extend_ = 0;
+  gate_name_ = "gp_end";
   legalize_available_ = bool(legalizer_);
   publish_locked(x, y, n, st, "gate");
   service_map(lk, maps, true);
   service_timing(lk, timing, false);
   while (!gp_decided_ && !finishing_ && !exit_.load()) {
-    cv_.wait_for(lk, std::chrono::milliseconds(200), [&] {
-      return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load();
-    });
+    cv_.wait_for(lk, std::chrono::milliseconds(200),
+                 [&] { return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load(); });
     drain_locked(discard, lk);
     service_map(lk, maps, false);
     service_timing(lk, timing, false);
@@ -2744,8 +2697,8 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
   gate_name_.clear();
   legalize_available_ = false;
   if (gp_decided_ && gp_extend_ > 0) {
-    paused_  = false;  // the extra iterations run free ...
-    repause_ = true;   // ... and the session stops again at their end
+    paused_ = false;  // the extra iterations run free ...
+    repause_ = true;  // ... and the session stops again at their end
     out.extend = gp_extend_;
   }
   state_name_ = "running";
@@ -2760,7 +2713,7 @@ std::map<std::string, std::pair<double, double>> Session::pin_positions() const 
   if (controller_) {
     return wire::read<decltype(pin_positions())>(controller_->call("anchors"));
   }
-  std::lock_guard                                  lk(m_);
+  std::lock_guard lk(m_);
   std::map<std::string, std::pair<double, double>> out;
   for (const auto& [name, p] : pins_) {
     if (suspended_pins_.contains(name)) {
@@ -2824,23 +2777,13 @@ void Session::set_note(const std::string& note) {
   bump_locked();
 }
 
-Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t n, const Stats& st, const Map_provider* maps,
-                                        const Timing_provider* timing) {
+Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t n, const Stats& st, const Map_provider* maps, const Timing_provider* timing) {
   if (controller_) {
     auto stats = st;
 
-    const auto payload = wire::pack(std::string{},
-                                    std::span(x, n),
-                                    std::span(y, n),
-                                    stats,
-                                    bool(maps),
-                                    bool(timing),
-                                    bool(fork_builder_),
-                                    bool(legalizer_),
-                                    bool(intent_provider_),
-                                    bool(orientation_provider_));
-    const auto data
-        = controller_->call("edit", payload, maps, timing, &fork_builder_, &legalizer_, &intent_provider_, &orientation_provider_);
+    const auto payload = wire::pack(std::string{}, std::span(x, n), std::span(y, n), stats, bool(maps), bool(timing), bool(fork_builder_), bool(legalizer_),
+                                    bool(intent_provider_), bool(orientation_provider_));
+    const auto data = controller_->call("edit", payload, maps, timing, &fork_builder_, &legalizer_, &intent_provider_, &orientation_provider_);
     if (cfg_.evaluator_policy) {
       *cfg_.evaluator_policy = policy();
     }
@@ -2849,7 +2792,7 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
     return r;
   }
   std::unique_lock lk(m_);
-  Edits            discard;
+  Edits discard;
   drain_locked(discard, lk);
   Edit_result out;
   if (edit_left_) {  // the flow re-runs final passes (retries, region experiments): edit once
@@ -2860,7 +2803,7 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
   if (replaying()) {
     replay_locked(0, discard, lk);
     out.edits = take_edits_locked();
-    out.again  = !out.edits.moves.empty() || !out.edits.pins.empty() || !out.edits.exact_positions.empty();
+    out.again = !out.edits.moves.empty() || !out.edits.pins.empty() || !out.edits.exact_positions.empty();
     edit_left_ = !out.again;
     return out;
   }
@@ -2870,17 +2813,16 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
     edit_left_ = true;
     return out;
   }
-  at_edit_      = true;
+  at_edit_ = true;
   edit_decided_ = false;
-  gate_name_    = "edit";
+  gate_name_ = "edit";
   legalize_available_ = bool(legalizer_);
   publish_locked(x, y, n, st, "gate");
   service_map(lk, maps, true);
   service_timing(lk, timing, false);
   while (!edit_decided_ && !finishing_ && !exit_.load()) {
-    cv_.wait_for(lk, std::chrono::milliseconds(200), [&] {
-      return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load();
-    });
+    cv_.wait_for(lk, std::chrono::milliseconds(200),
+                 [&] { return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load(); });
     drain_locked(discard, lk);
     service_map(lk, maps, false);
     service_timing(lk, timing, false);
@@ -2907,18 +2849,9 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
   if (controller_) {
     auto stats = st;
 
-    const auto payload = wire::pack(stage,
-                                    std::span(x, n),
-                                    std::span(y, n),
-                                    stats,
-                                    bool(maps),
-                                    bool(timing),
-                                    bool(fork_builder_),
-                                    bool(legalizer_),
-                                    bool(intent_provider_),
-                                    bool(orientation_provider_));
-    const auto data
-        = controller_->call("gate", payload, maps, timing, &fork_builder_, &legalizer_, &intent_provider_, &orientation_provider_);
+    const auto payload = wire::pack(stage, std::span(x, n), std::span(y, n), stats, bool(maps), bool(timing), bool(fork_builder_), bool(legalizer_),
+                                    bool(intent_provider_), bool(orientation_provider_));
+    const auto data = controller_->call("gate", payload, maps, timing, &fork_builder_, &legalizer_, &intent_provider_, &orientation_provider_);
     if (cfg_.evaluator_policy) {
       *cfg_.evaluator_policy = policy();
     }
@@ -2926,15 +2859,14 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
   }
   std::unique_lock lk(m_);
   // The gate that opens the macro or final GP: what is moved here is the solver's starting point.
-  Live_solver      live(solver_live_, stage == stage_name_ && (stage == "macro" || (stage == "final" && !placed_)));
+  Live_solver live(solver_live_, stage == stage_name_ && (stage == "macro" || (stage == "final" && !placed_)));
   gate_released_ = false;
   Edits discard;
   drain_locked(discard, lk);
   replay_locked(0, discard, lk);
   const auto blocked
-      = [&] { return stage == "repair_result"
-                    || (!finishing_ && (paused_ || ((stage == "post_cts" || !switch_on_locked(stage)) && !gate_released_))); };
-  gate_name_         = stage;
+      = [&] { return stage == "repair_result" || (!finishing_ && (paused_ || ((stage == "post_cts" || !switch_on_locked(stage)) && !gate_released_))); };
+  gate_name_ = stage;
   legalize_available_ = bool(legalizer_);
   publish_locked(x, y, n, st, "running");
   checkpoint_locked(stage);
@@ -2942,17 +2874,16 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
     // Pins that reach the solver only when this gate lets go (replayed ones, or macros pinned in an earlier phase) are
     // already where the user put them: the page shows them there.
     auto next = std::make_shared<Frame>(*frame_);
-    bool any  = false;
+    bool any = false;
     for (const auto& name : dirty_pins_) {
-      const auto pin   = pins_.find(name);
+      const auto pin = pins_.find(name);
       const auto found = scene_->index.find(name);
-      if (pin == pins_.end() || found == scene_->index.end() || !scene_->nodes[size_t(found->second)].movable
-          || size_t(found->second) >= next->x.size()) {
+      if (pin == pins_.end() || found == scene_->index.end() || !scene_->nodes[size_t(found->second)].movable || size_t(found->second) >= next->x.size()) {
         continue;
       }
       next->x[size_t(found->second)] = pin->second.x;
       next->y[size_t(found->second)] = pin->second.y;
-      any                            = true;
+      any = true;
     }
     if (any) {
       next->id = ++frame_id_;
@@ -2969,9 +2900,8 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
   service_map(lk, maps, true);
   service_timing(lk, timing, false);
   while (blocked() && !exit_.load()) {
-    cv_.wait_for(lk, std::chrono::milliseconds(200), [&] {
-      return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load();
-    });
+    cv_.wait_for(lk, std::chrono::milliseconds(200),
+                 [&] { return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load(); });
     drain_locked(discard, lk);
     service_map(lk, maps, false);
     service_timing(lk, timing, false);
@@ -3004,7 +2934,7 @@ void Session::set_result(const std::vector<std::tuple<std::string, double, doubl
       next->y[size_t(f->second)] = y;
     }
   }
-  next->id    = ++frame_id_;
+  next->id = ++frame_id_;
   next->state = "result";
   push_frame_locked(std::move(next));
   bump_locked();
@@ -3020,19 +2950,18 @@ void Session::fail(const std::string& title, const std::string& detail) {
     fork_builder_ = nullptr;  // the placement data it reads is gone or going
   }
   std::unique_lock lk(m_);
-  failed_      = true;
-  error_       = detail.empty() ? title : title + "\n" + detail;
+  failed_ = true;
+  error_ = detail.empty() ? title : title + "\n" + detail;
   gate_name_.clear();
   legalize_available_ = false;
   replay_active_ = false;
-  state_name_  = "failed";
-  paused_      = false;
+  state_name_ = "failed";
+  paused_ = false;
   bump_locked();
   Edits discard;
   while (!finishing_ && !exit_.load()) {
-    cv_.wait_for(lk, std::chrono::milliseconds(200), [&] {
-      return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load();
-    });
+    cv_.wait_for(lk, std::chrono::milliseconds(200),
+                 [&] { return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load(); });
     drain_locked(discard, lk);
   }
 }
@@ -3050,12 +2979,12 @@ void Session::show_adder_view_locked(const Adder_view& view) {
   scene_ = std::make_shared<const Scene>(view.scene);
   ++scene_version_;
   design_hash_ = physical_scene_identity(*scene_);
-  stage_name_  = scene_->phase;
+  stage_name_ = scene_->phase;
   map_.reset();
   measured_maps_.clear();
   ++map_version_;
   routed_summary_.clear();
-  has_timing_      = false;
+  has_timing_ = false;
   evaluated_frame_ = 0;
   publish_locked(view.x.data(), view.y.data(), view.x.size(), view.stats, "finished");
   if (view.stats.has_timing) {
@@ -3074,7 +3003,7 @@ void Session::adder_command_unlocked(const Command& c, std::unique_lock<std::mut
     adder_status_ = c.cmd == "adder_a" ? "A" : "B";
   } else {
     const bool preview = c.cmd == "adder_preview";
-    adder_status_      = preview ? "running" : adder_status_;
+    adder_status_ = preview ? "running" : adder_status_;
     bump_locked();
     lk.unlock();
     Adder_trial result;
@@ -3091,18 +3020,18 @@ void Session::adder_command_unlocked(const Command& c, std::unique_lock<std::mut
         adder_status_.clear();
       }
     } else if (preview) {
-      auto stats              = stats_;
-      stats.has_timing        = evaluated_frame_ == frame_->id && has_timing_ && !timing_est_;
-      adder_original_         = Adder_view{*scene_, std::move(stats), frame_->x, frame_->y, endpoint_report_, final_timing_model_};
+      auto stats = stats_;
+      stats.has_timing = evaluated_frame_ == frame_->id && has_timing_ && !timing_est_;
+      adder_original_ = Adder_view{*scene_, std::move(stats), frame_->x, frame_->y, endpoint_report_, final_timing_model_};
       adder_original_routing_ = routed_summary_;
-      adder_trial_            = std::move(result);
+      adder_trial_ = std::move(result);
       show_adder_view_locked(adder_trial_->b);
       adder_status_ = "B";
     } else {
       if (c.cmd == "adder_apply") {
         show_adder_view_locked(adder_trial_->b);
         adder_status_ = "applied";
-        note_         = "Accepted placed candidate: " + result.artifact;
+        note_ = "Accepted placed candidate: " + result.artifact;
       } else {
         show_adder_view_locked(*adder_original_);
         routed_summary_ = std::move(adder_original_routing_);
@@ -3117,15 +3046,7 @@ void Session::adder_command_unlocked(const Command& c, std::unique_lock<std::mut
 
 void Session::wait_finish(std::string adder_scopes, Adder_provider adder_provider) {
   if (controller_) {
-    controller_->call("finish",
-                      wire::pack(adder_scopes, bool(adder_provider)),
-                      nullptr,
-                      nullptr,
-                      nullptr,
-                      nullptr,
-                      nullptr,
-                      nullptr,
-                      &adder_provider);
+    controller_->call("finish", wire::pack(adder_scopes, bool(adder_provider)), nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, &adder_provider);
     return;
   }
   {
@@ -3138,11 +3059,11 @@ void Session::wait_finish(std::string adder_scopes, Adder_provider adder_provide
     }
     std::lock_guard lk(m_);  // a resumed run that never reached its checkpoint: hand control to the user
     replay_active_ = false;
-    note_          = std::format("checkpoint {} #{} was not reached with these flags", cfg_.resume_label, cfg_.resume_nth);
+    note_ = std::format("checkpoint {} #{} was not reached with these flags", cfg_.resume_label, cfg_.resume_nth);
   }
   std::unique_lock lk(m_);
   finished_ = true;
-  adder_scopes_   = adder_scopes.empty() ? "[]" : std::move(adder_scopes);
+  adder_scopes_ = adder_scopes.empty() ? "[]" : std::move(adder_scopes);
   adder_provider_ = std::move(adder_provider);
   Edits discard;
   const bool carry_timing = frame_ && evaluated_frame_ == frame_->id;
@@ -3152,9 +3073,8 @@ void Session::wait_finish(std::string adder_scopes, Adder_provider adder_provide
   }
   checkpoint_locked("finished");
   while (!finishing_ && !exit_.load()) {
-    cv_.wait_for(lk, std::chrono::milliseconds(200), [&] {
-      return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load();
-    });
+    cv_.wait_for(lk, std::chrono::milliseconds(200),
+                 [&] { return !queue_.empty() || !inline_requests_.empty() || !snapshot_requested_.empty() || exit_.load(); });
     drain_locked(discard, lk);
   }
   adder_provider_ = {};
@@ -3234,9 +3154,10 @@ std::uint64_t Session::wait_version(std::uint64_t since, int timeout_ms) const {
 
 std::string Session::design_json(int cp, int tl, bool plan_only) const {
   std::lock_guard lk(m_);
-  std::string     out;
-  const auto      sc = tl >= 0 ? (size_t(tl) < timeline_.size() ? timeline_[size_t(tl)].scene : nullptr)
-                       : cp >= 0 ? (size_t(cp) < checkpoints_.size() ? checkpoints_[size_t(cp)].scene : nullptr) : scene_;
+  std::string out;
+  const auto sc = tl >= 0   ? (size_t(tl) < timeline_.size() ? timeline_[size_t(tl)].scene : nullptr)
+                  : cp >= 0 ? (size_t(cp) < checkpoints_.size() ? checkpoints_[size_t(cp)].scene : nullptr)
+                            : scene_;
   if (plan_only) {
     return R"({"chunk_plan":)" + (!sc || sc->chunk_plan.empty() ? std::string("null") : sc->chunk_plan) + R"(,"chunk_results":)"
            + (!sc || sc->chunk_results.empty() ? std::string("null") : sc->chunk_results) + "}";
@@ -3246,17 +3167,11 @@ std::string Session::design_json(int cp, int tl, bool plan_only) const {
   }
   const auto& s = *sc;
   out += std::format(R"({{"scene":{},"phase":"{}","dbu":{},"die":[{},{},{},{}],"cell_area":{},"macro_area":{},"macro_limit":{},"n":{},"kinds":")",
-                     tl >= 0 ? timeline_[size_t(tl)].scene_id : cp >= 0 ? 0 : scene_version_,
-                     esc(s.phase),
-                     num(s.dbu_per_um),
-                     num(s.die.xl),
-                     num(s.die.yl),
-                     num(s.die.xh),
-                     num(s.die.yh),
-                     num(s.cell_area),
-                     num(s.macro_area),
-                     num(Scene::kMacroFillLimit),
-                     s.nodes.size());
+                     tl >= 0   ? timeline_[size_t(tl)].scene_id
+                     : cp >= 0 ? 0
+                               : scene_version_,
+                     esc(s.phase), num(s.dbu_per_um), num(s.die.xl), num(s.die.yl), num(s.die.xh), num(s.die.yh), num(s.cell_area), num(s.macro_area),
+                     num(Scene::kMacroFillLimit), s.nodes.size());
   for (const auto& n : s.nodes) {
     out += char('0' + int(n.kind) + (n.movable ? 0 : 5));
   }
@@ -3298,26 +3213,21 @@ std::string Session::design_json(int cp, int tl, bool plan_only) const {
   }
   out += R"(],"has_chunk_plan":)" + std::string(s.chunk_plan.empty() ? "false" : "true") + R"(,"exclusions":[)";
   for (size_t i = 0; i < s.exclusions.size(); ++i) {
-    const auto& b  = s.exclusions[i];
-    out           += std::format("{}[{},{},{},{}]", i ? "," : "", b.xl, b.yl, b.xh, b.yh);
+    const auto& b = s.exclusions[i];
+    out += std::format("{}[{},{},{},{}]", i ? "," : "", b.xl, b.yl, b.xh, b.yh);
   }
-  out            += R"(],"macro_pins":[)";
-  bool first_pin  = true;
+  out += R"(],"macro_pins":[)";
+  bool first_pin = true;
   for (size_t i = 0; i < s.nodes.size(); ++i) {
     for (const auto& pin : s.nodes[i].signal_pins) {
-      out       += std::format("{}[{},{},{}]", first_pin ? "" : ",", i, num(pin.x), num(pin.y));
-      first_pin  = false;
+      out += std::format("{}[{},{},{}]", first_pin ? "" : ",", i, num(pin.x), num(pin.y));
+      first_pin = false;
     }
   }
   out += R"(],"centroids":[)";
   for (size_t i = 0; i < s.centroids.size(); ++i) {
     const auto& c = s.centroids[i];
-    out += std::format(R"({}{{"name":"{}","x":{},"y":{},"r":{},"movable":{}}})",
-                       i ? "," : "",
-                       esc(c.name),
-                       num(c.x),
-                       num(c.y),
-                       num(c.radius),
+    out += std::format(R"({}{{"name":"{}","x":{},"y":{},"r":{},"movable":{}}})", i ? "," : "", esc(c.name), num(c.x), num(c.y), num(c.radius),
                        c.movable ? "true" : "false");
   }
   out += "]}";
@@ -3326,21 +3236,15 @@ std::string Session::design_json(int cp, int tl, bool plan_only) const {
 
 std::string Session::node_json(int index, int cp, int tl) const {
   std::lock_guard lk(m_);
-  const auto      sc = tl >= 0   ? (size_t(tl) < timeline_.size() ? timeline_[size_t(tl)].scene : nullptr)
-                       : cp >= 0 ? (size_t(cp) < checkpoints_.size() ? checkpoints_[size_t(cp)].scene : nullptr)
-                                 : scene_;
+  const auto sc = tl >= 0   ? (size_t(tl) < timeline_.size() ? timeline_[size_t(tl)].scene : nullptr)
+                  : cp >= 0 ? (size_t(cp) < checkpoints_.size() ? checkpoints_[size_t(cp)].scene : nullptr)
+                            : scene_;
   if (!sc || index < 0 || size_t(index) >= sc->nodes.size()) {
     return "{}";
   }
   const auto& n = sc->nodes[size_t(index)];
-  return std::format(R"({{"i":{},"name":"{}","kind":{},"movable":{},"w":{},"h":{},"pinned":{}}})",
-                     index,
-                     esc(n.name),
-                     int(n.kind),
-                     n.movable ? "true" : "false",
-                     num(n.w),
-                     num(n.h),
-                     pins_.contains(n.name) ? "true" : "false");
+  return std::format(R"({{"i":{},"name":"{}","kind":{},"movable":{},"w":{},"h":{},"pinned":{}}})", index, esc(n.name), int(n.kind),
+                     n.movable ? "true" : "false", num(n.w), num(n.h), pins_.contains(n.name) ? "true" : "false");
 }
 
 std::string Session::query_json(const std::string& name, const Box* box, int limit) const {
@@ -3350,16 +3254,14 @@ std::string Session::query_json(const std::string& name, const Box* box, int lim
   }
   const auto& s = *scene_;
   const auto& f = *frame_;
-  const auto  one = [&](size_t i) {
-    return std::format(R"({{"i":{},"name":"{}","kind":"{}","movable":{},"x":{},"y":{},"w":{},"h":{},"pinned":{}}})",
-                       i,
-                       esc(s.nodes[i].name),
-                       s.nodes[i].kind == Kind::cell ? "cell" : s.nodes[i].kind == Kind::macro ? "macro" : s.nodes[i].kind == Kind::fixed ? "fixed" : s.nodes[i].kind == Kind::io ? "io" : "blockage",
-                       s.nodes[i].movable ? "true" : "false",
-                       num(f.x[i]),
-                       num(f.y[i]),
-                       num(s.nodes[i].w),
-                       num(s.nodes[i].h),
+  const auto one = [&](size_t i) {
+    return std::format(R"({{"i":{},"name":"{}","kind":"{}","movable":{},"x":{},"y":{},"w":{},"h":{},"pinned":{}}})", i, esc(s.nodes[i].name),
+                       s.nodes[i].kind == Kind::cell    ? "cell"
+                       : s.nodes[i].kind == Kind::macro ? "macro"
+                       : s.nodes[i].kind == Kind::fixed ? "fixed"
+                       : s.nodes[i].kind == Kind::io    ? "io"
+                                                        : "blockage",
+                       s.nodes[i].movable ? "true" : "false", num(f.x[i]), num(f.y[i]), num(s.nodes[i].w), num(s.nodes[i].h),
                        pins_.contains(s.nodes[i].name) ? "true" : "false");
   };
   if (!name.empty()) {
@@ -3373,7 +3275,7 @@ std::string Session::query_json(const std::string& name, const Box* box, int lim
     return R"({"error":"give name= or x0,y0,x1,y1"})";
   }
   std::string out = R"({"nodes":[)";
-  size_t      count = 0, shown = 0;
+  size_t count = 0, shown = 0;
   for (size_t i = 0; i < std::min(s.nodes.size(), f.x.size()); ++i) {
     if (f.x[i] + s.nodes[i].w < box->xl || f.x[i] > box->xh || f.y[i] + s.nodes[i].h < box->yl || f.y[i] > box->yh) {
       continue;
@@ -3391,88 +3293,20 @@ std::string Session::query_json(const std::string& name, const Box* box, int lim
 // release their evaluator and load these private result bytes only for readers.
 template <class Archive>
 void Session::result_fields(Archive& archive) {
-  wire::fields(archive,
-               work_.full_calls,
-               work_.ranking_calls,
-               work_.gp_iterations,
-               replay_work_.full_calls,
-               replay_work_.ranking_calls,
-               replay_work_.gp_iterations,
-               timing_budget_exhausted_,
-               cfg_.timing_call_limit,
-               cfg_.repair_trials,
-               cfg_.repair_limit,
-               cfg_.terminal_sizing,
-               cfg_.terminal_buffering,
-               cfg_.terminal_resynthesis,
-               last_rc_s_,
-               last_sta_s_,
-               last_timing_s_,
-               scoped_resize_changes_,
-               initial_policy_,
-               cfg_.input_identity,
-               cfg_.source_identity,
-               cfg_.intent,
-               intent_revision_,
-               hint_hash_,
-               intent_report_,
-               intent_report_frame_,
-               intent_report_sequence_,
-               intent_status_,
-               cfg_.target,
-               cfg_.hello,
-               cfg_.policy,
-               cfg_.score,
-               cfg_.score_estimator,
-               options_json_,
-               epoch_,
-               version_,
-               frame_id_,
-               scene_version_,
-               design_hash_,
-               stage_name_,
-               stats_,
-               pins_,
-               cpins_,
-               queued_sequence_,
-               completed_sequence_,
-               command_results_,
-               relationships_,
-               stages_,
-               seq_,
-               period_ps_,
-               has_timing_,
-               timing_est_,
-               wns_ps_,
-               tns_ps_,
-               timing_iter_,
-               evaluated_frame_,
-               evaluation_seq_,
-               measured_maps_,
-               measured_maps_frame_,
-               wanted_map_,
-               map_kind_,
-               map_note_,
-               map_frame_,
-               map_version_,
-               regions_wanted_,
-               regions_version_,
-               regions_frame_,
-               crit_result_,
-               crit_error_,
-               hold_wns_ps_,
-               electrical_violations_,
-               worst_path_,
-               endpoint_report_,
-               legalization_status_,
-               legalization_error_,
-               legalized_moves_,
-               relaxation_iterations_);
+  wire::fields(archive, work_.full_calls, work_.ranking_calls, work_.gp_iterations, replay_work_.full_calls, replay_work_.ranking_calls,
+               replay_work_.gp_iterations, timing_budget_exhausted_, cfg_.timing_call_limit, cfg_.repair_trials, cfg_.repair_limit, cfg_.terminal_sizing,
+               cfg_.terminal_buffering, cfg_.terminal_resynthesis, last_rc_s_, last_sta_s_, last_timing_s_, scoped_resize_changes_, initial_policy_,
+               cfg_.input_identity, cfg_.source_identity, cfg_.intent, intent_revision_, hint_hash_, intent_report_, intent_report_frame_,
+               intent_report_sequence_, intent_status_, cfg_.target, cfg_.hello, cfg_.policy, cfg_.score, cfg_.score_estimator, options_json_, epoch_, version_,
+               frame_id_, scene_version_, design_hash_, stage_name_, stats_, pins_, cpins_, queued_sequence_, completed_sequence_, command_results_,
+               relationships_, stages_, seq_, period_ps_, has_timing_, timing_est_, wns_ps_, tns_ps_, timing_iter_, evaluated_frame_, evaluation_seq_,
+               measured_maps_, measured_maps_frame_, wanted_map_, map_kind_, map_note_, map_frame_, map_version_, regions_wanted_, regions_version_,
+               regions_frame_, crit_result_, crit_error_, hold_wns_ps_, electrical_violations_, worst_path_, endpoint_report_, legalization_status_,
+               legalization_error_, legalized_moves_, relaxation_iterations_);
 }
 std::string Session::capture_baseline() const {
   std::lock_guard lock(m_);
-  if (cfg_.target == "main" || !frame_ || (state_name_ != "gate" && state_name_ != "paused")
-      || !queue_.empty() || checkpoints_.empty()) {
+  if (cfg_.target == "main" || !frame_ || (state_name_ != "gate" && state_name_ != "paused") || !queue_.empty() || checkpoints_.empty()) {
     throw std::runtime_error("foreground must be at a stable placement boundary");
   }
   std::ifstream segment(cfg_.trace_path);
@@ -3480,8 +3314,8 @@ std::string Session::capture_baseline() const {
     throw std::runtime_error("foreground replay segment is unavailable");
   }
   const std::string trace{std::istreambuf_iterator<char>(segment), {}};
-  return wire::pack(result_snapshot_locked(), trace, gate_name_, checkpoints_.back().nth,
-                    legalize_available_, bool(intent_provider_), bool(orientation_provider_));
+  return wire::pack(result_snapshot_locked(), trace, gate_name_, checkpoints_.back().nth, legalize_available_, bool(intent_provider_),
+                    bool(orientation_provider_));
 }
 std::string Session::result_snapshot() const {
   std::lock_guard lock(m_);
@@ -3491,13 +3325,13 @@ void Session::save_foreground_measurement_locked() {
   // The supervisor may discard or reap this worker before its next poll. Publish
   // only complete measurements beside the worker socket, in its private directory.
   const auto path = std::filesystem::path(cfg_.agent_socket).parent_path() / "foreground-measurement.json";
-  const auto tmp  = path.string() + ".tmp";
+  const auto tmp = path.string() + ".tmp";
   std::ofstream out(tmp);
-  out << std::format(R"({{"frame":{},"epoch":"{}","trace_seq":{},"gate":"{}","iteration":{},"identity":"{}","input_identity":"{}","topology":"{:016x}","masters":"{:016x}","geometry_status":"{}","policy":{{"no_sizing":{},"no_buffer_edits":{},"no_resynthesis":{}}},"summary":{}}})",
-                     frame_->id, esc(epoch_), seq_, esc(gate_name_), iteration_, placement_identity_locked(),
-                     esc(cfg_.input_identity), scene_->topology_hash, scene_->masters_hash,
-                     geometry_conflicts_.empty() ? "clear" : "illegal", cfg_.policy.no_sizing,
-                     cfg_.policy.no_buffer_edits, cfg_.policy.no_resynthesis, summary_locked());
+  out << std::format(
+      R"({{"frame":{},"epoch":"{}","trace_seq":{},"gate":"{}","iteration":{},"identity":"{}","input_identity":"{}","topology":"{:016x}","masters":"{:016x}","geometry_status":"{}","policy":{{"no_sizing":{},"no_buffer_edits":{},"no_resynthesis":{}}},"summary":{}}})",
+      frame_->id, esc(epoch_), seq_, esc(gate_name_), iteration_, placement_identity_locked(), esc(cfg_.input_identity), scene_->topology_hash,
+      scene_->masters_hash, geometry_conflicts_.empty() ? "clear" : "illegal", cfg_.policy.no_sizing, cfg_.policy.no_buffer_edits, cfg_.policy.no_resynthesis,
+      summary_locked());
   out.close();
   std::error_code error;
   if (out) {
@@ -3524,11 +3358,11 @@ std::string Session::result_snapshot_locked() const {
   return std::move(encoder.bytes);
 }
 std::unique_ptr<Session> Session::read_result_snapshot(std::string_view bytes, std::string routed_summary) {
-  auto          doc = std::make_unique<Session>(Config{});
+  auto doc = std::make_unique<Session>(Config{});
   wire::Decoder decoder{bytes};
   doc->result_fields(decoder);
-  auto scene  = std::make_shared<Scene>();
-  auto frame  = std::make_shared<Frame>();
+  auto scene = std::make_shared<Scene>();
+  auto frame = std::make_shared<Frame>();
   bool mapped = false, regions = false;
   wire::fields(decoder, *scene, *frame, mapped);
   if (mapped) {
@@ -3550,31 +3384,31 @@ std::unique_ptr<Session> Session::read_result_snapshot(std::string_view bytes, s
   doc->dirty_pins_.clear();
   doc->released_.clear();
   doc->state_name_ = "done";
-  doc->finished_   = true;
-  doc->paused_     = false;
+  doc->finished_ = true;
+  doc->paused_ = false;
   doc->routed_summary_ = std::move(routed_summary);
   return doc;
 }
 
 Edits Session::prepare_frozen(const std::string& id, const std::string& patch, const std::string& score, bool fixed_translation) {
-  cfg_.target            = id;
-  cfg_.batch_worker      = true;
+  cfg_.target = id;
+  cfg_.batch_worker = true;
   cfg_.timing_call_limit = 1;
-  work_ = replay_work_     = {};
+  work_ = replay_work_ = {};
   timing_budget_exhausted_ = false;
   relationships_.clear();
   command_results_.clear();
   command_result_bytes_ = queued_sequence_ = completed_sequence_ = 0;
-  cfg_.policy                                                    = {true, true, true};
+  cfg_.policy = {true, true, true};
   if (agent_call(score).find(R"("ok":true)") == std::string::npos) {
     throw std::runtime_error("invalid snapshot score configuration");
   }
   rapidjson::Document inputs;
   inputs.Parse<rapidjson::kParseFullPrecisionFlag>(patch.c_str());
   std::unique_lock lock(m_);
-  Edits            edits;
-  const auto       apply = [&](const rapidjson::Value& entry) {
-    rapidjson::StringBuffer                    buffer;
+  Edits edits;
+  const auto apply = [&](const rapidjson::Value& entry) {
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
     entry.Accept(writer);
     Command c;
@@ -3612,9 +3446,8 @@ Edits Session::prepare_frozen(const std::string& id, const std::string& patch, c
   }
   return take_edits_locked();
 }
-std::string Session::run_frozen_timing(const std::string& id, const std::string& patch, const std::string& score,
-                                       const Map_provider& maps, const Timing_provider& timing, const std::string& relax,
-                                       const Legalizer& legalize) {
+std::string Session::run_frozen_timing(const std::string& id, const std::string& patch, const std::string& score, const Map_provider& maps,
+                                       const Timing_provider& timing, const std::string& relax, const Legalizer& legalize) {
   prepare_frozen(id, patch, score, true);
   std::unique_lock lock(m_);
   if (!relax.empty()) {
@@ -3625,7 +3458,7 @@ std::string Session::run_frozen_timing(const std::string& id, const std::string&
     if (command.cmd != "relax") {
       throw std::runtime_error("snapshot relaxation requires an iteration budget");
     }
-    legalizer_          = legalize;
+    legalizer_ = legalize;
     legalize_available_ = true;
     legalize_unlocked(command, lock);
     legalizer_ = {};
@@ -3635,24 +3468,24 @@ std::string Session::run_frozen_timing(const std::string& id, const std::string&
   }
   return finish_frozen(lock, maps, timing);
 }
-std::string Session::finish_native_gp(const std::vector<double>& x, const std::vector<double>& y, const Stats& final,
-                                      const Map_provider& maps, const Timing_provider& timing) {
+std::string Session::finish_native_gp(const std::vector<double>& x, const std::vector<double>& y, const Stats& final, const Map_provider& maps,
+                                      const Timing_provider& timing) {
   std::unique_lock lock(m_);
   if (!frame_ || x.size() != frame_->x.size() || y.size() != x.size() || final.iteration < frame_->iteration) {
     throw std::runtime_error("inconsistent native GP end frame");
   }
   work_.gp_iterations = final.iteration - frame_->iteration;
-  gate_name_          = "gp_end";
-  at_gp_end_          = true;
+  gate_name_ = "gp_end";
+  at_gp_end_ = true;
   publish_locked(x.data(), y.data(), x.size(), final, "gate");
   return finish_frozen(lock, maps, timing);
 }
 std::string Session::finish_frozen(std::unique_lock<std::mutex>& lock, const Map_provider& maps, const Timing_provider& timing) {
   if (maps) {
     regions_wanted_ = regions_dirty_ = true;
-    all_maps_wanted_                 = true;
-    wanted_map_                      = cfg_.score_estimator;
-    map_dirty_                       = true;
+    all_maps_wanted_ = true;
+    wanted_map_ = cfg_.score_estimator;
+    map_dirty_ = true;
     service_map(lock, &maps, true);
   } else {
     map_.reset();
@@ -3689,13 +3522,13 @@ std::string Session::repair_advice_locked() const {
   if (electrical_violations_ > 0) {
     add("electrical_violations");
   }
-  return std::format(R"({{"recommended":{},"reasons":[{}],"mutations_frozen":{}}})",
-                     !reasons.empty(), reasons, cfg_.policy.no_sizing && cfg_.policy.no_buffer_edits && cfg_.policy.no_resynthesis);
+  return std::format(R"({{"recommended":{},"reasons":[{}],"mutations_frozen":{}}})", !reasons.empty(), reasons,
+                     cfg_.policy.no_sizing && cfg_.policy.no_buffer_edits && cfg_.policy.no_resynthesis);
 }
 
 std::string measurement_summary(const Summary_metrics& m, const Score_components& config, const std::string& estimator) {
-  const auto finite   = [](const std::optional<double>& v) { return v && std::isfinite(*v); };
-  const auto value    = [&](const std::optional<double>& v) { return finite(v) ? num(*v) : std::string{"null"}; };
+  const auto finite = [](const std::optional<double>& v) { return v && std::isfinite(*v); };
+  const auto value = [&](const std::optional<double>& v) { return finite(v) ? num(*v) : std::string{"null"}; };
   const auto validity = [&](bool present, bool estimate = false) {
     return !present ? "unavailable" : estimate || m.geometry == "illegal" ? "approximate" : "meaningful";
   };
@@ -3716,76 +3549,40 @@ std::string measurement_summary(const Summary_metrics& m, const Score_components
     losses["hpwl_um"] = *m.hpwl;
   }
   std::string terms;
-  double      score = 100;
-  bool        valid = !config.empty();
+  double score = 100;
+  bool valid = !config.empty();
   for (const auto& [metric, params] : config) {
     const auto [weight, half] = params;
-    const auto it             = losses.find(metric);
+    const auto it = losses.find(metric);
     if (it != losses.end()) {
       score *= std::pow(1 + it->second / half, -weight);
     } else if (weight > 0) {
       valid = false;
     }
-    terms += std::format(R"({}{{"loss":"{}","value":{},"weight":{},"half":{},"validity":"{}"}})",
-                         terms.empty() ? "" : ",",
-                         metric,
-                         it == losses.end() ? "null" : num(it->second),
-                         weight,
-                         half,
+    terms += std::format(R"({}{{"loss":"{}","value":{},"weight":{},"half":{},"validity":"{}"}})", terms.empty() ? "" : ",", metric,
+                         it == losses.end() ? "null" : num(it->second), weight, half,
                          validity(it != losses.end(), metric == "overflow_bin_share" || metric == "routing_overflow"));
   }
-  const auto metric = [&](const std::optional<double>& current,
-                          const std::optional<double>& previous,
-                          std::string_view             unit,
-                          std::string_view             model,
-                          uint64_t                     measured_frame,
-                          bool                         estimate) {
-    return std::format(R"({{"value":{},"previous":{},"unit":"{}","estimator":"{}","scope":"{}","frame":{},"validity":"{}"}})",
-                       value(current),
-                       value(previous),
-                       unit,
-                       model,
-                       esc(m.scope),
-                       measured_frame,
-                       finite(previous) ? "stale" : validity(finite(current), estimate));
+  const auto metric = [&](const std::optional<double>& current, const std::optional<double>& previous, std::string_view unit, std::string_view model,
+                          uint64_t measured_frame, bool estimate) {
+    return std::format(R"({{"value":{},"previous":{},"unit":"{}","estimator":"{}","scope":"{}","frame":{},"validity":"{}"}})", value(current), value(previous),
+                       unit, model, esc(m.scope), measured_frame, finite(previous) ? "stale" : validity(finite(current), estimate));
   };
-  const auto records = std::format(R"({{"wns":{},"tns":{},"hpwl":{},"routing_over_capacity_share":{},"cell_area":{},"core_area":{}}})",
-                                   metric(m.wns, m.previous_wns, "ps", m.timing_model, m.timing_frame, m.timing_estimate),
-                                   metric(m.tns, m.previous_tns, "ps", m.timing_model, m.timing_frame, m.timing_estimate),
-                                   metric(m.hpwl, {}, "um", "pin_hpwl", m.frame, false),
-                                   metric(m.over_share, {}, "ratio", estimator, m.routing_frame, true),
-                                   metric(m.cell_area, {}, "um2", "component_bodies", m.frame, false),
-                                   metric(m.core_area, {}, "um2", "core_bounds", m.frame, false));
+  const auto records
+      = std::format(R"({{"wns":{},"tns":{},"hpwl":{},"routing_over_capacity_share":{},"cell_area":{},"core_area":{}}})",
+                    metric(m.wns, m.previous_wns, "ps", m.timing_model, m.timing_frame, m.timing_estimate),
+                    metric(m.tns, m.previous_tns, "ps", m.timing_model, m.timing_frame, m.timing_estimate),
+                    metric(m.hpwl, {}, "um", "pin_hpwl", m.frame, false), metric(m.over_share, {}, "ratio", estimator, m.routing_frame, true),
+                    metric(m.cell_area, {}, "um2", "component_bodies", m.frame, false), metric(m.core_area, {}, "um2", "core_bounds", m.frame, false));
   return std::format(
       R"({{"metrics":{},"geometry_status":"{}","timing":{{"wns_ps":{},"tns_ps":{},"hold_wns_ps":{},"electrical_violations":{},"repair_advice":{},"model":"{}","frame":{},"endpoints":{}}},"routing":{{"estimator":"{}","overflow_bin_share":{},"overflow":{},"peak":{},"frame":{}}},"quality":{{"score":{},"status":"{}","estimator":"{}","components":[{}]}},"validity":{{"wns_ps":"{}","tns_ps":"{}","hold_wns_ps":"{}","electrical_violations":"{}","overflow_bin_share":"{}","overflow":"{}","peak":"{}","score":"{}"}}}})",
-      records,
-      m.geometry,
-      value(m.wns),
-      value(m.tns),
-      value(m.hold),
-      m.electrical ? std::to_string(*m.electrical) : "null",
-      m.advice,
-      m.timing_model,
-      m.timing_frame,
-      m.endpoints,
-      esc(estimator),
-      value(m.over_share),
-      value(m.overflow),
-      value(m.peak),
-      m.routing_frame,
-      valid ? num(score) : "null",
+      records, m.geometry, value(m.wns), value(m.tns), value(m.hold), m.electrical ? std::to_string(*m.electrical) : "null", m.advice, m.timing_model,
+      m.timing_frame, m.endpoints, esc(estimator), value(m.over_share), value(m.overflow), value(m.peak), m.routing_frame, valid ? num(score) : "null",
       config.empty() ? "not_configured"
       : valid        ? "available"
                      : "unavailable",
-      esc(estimator),
-      terms,
-      validity(finite(m.wns), m.timing_estimate),
-      validity(finite(m.tns), m.timing_estimate),
-      validity(finite(m.hold)),
-      validity(m.electrical.has_value()),
-      validity(finite(m.over_share), true),
-      validity(finite(m.overflow), true),
-      validity(finite(m.peak), true),
+      esc(estimator), terms, validity(finite(m.wns), m.timing_estimate), validity(finite(m.tns), m.timing_estimate), validity(finite(m.hold)),
+      validity(m.electrical.has_value()), validity(finite(m.over_share), true), validity(finite(m.overflow), true), validity(finite(m.peak), true),
       validity(valid, true));  // A composite score is informational, even when all inputs are measured.
 }
 
@@ -3793,17 +3590,17 @@ std::string Session::summary_locked() const {
   if (!routed_summary_.empty()) {
     return routed_summary_;
   }
-  const auto      frame = frame_ ? frame_->id : 0;
+  const auto frame = frame_ ? frame_->id : 0;
   Summary_metrics m;
   m.frame = frame;
   if (cfg_.target.starts_with("fork_")) {
     m.scope = "region";
   }
-  m.geometry        = !frame ? "unavailable" : geometry_conflicts_.empty() ? "clear" : "illegal";
+  m.geometry = !frame ? "unavailable" : geometry_conflicts_.empty() ? "clear" : "illegal";
   m.timing_estimate = timing_est_;
-  m.timing_model    = !final_timing_model_.empty() ? final_timing_model_ : timing_est_ ? "ranking" : "placement_rc";
-  m.timing_frame    = evaluated_frame_;
-  m.advice          = repair_advice_locked();
+  m.timing_model = !final_timing_model_.empty() ? final_timing_model_ : timing_est_ ? "ranking" : "placement_rc";
+  m.timing_frame = evaluated_frame_;
+  m.advice = repair_advice_locked();
   if (frame && evaluated_frame_ == frame && has_timing_) {
     m.wns = wns_ps_;
     m.tns = tns_ps_;
@@ -3822,10 +3619,10 @@ std::string Session::summary_locked() const {
   if (const auto map = measured_maps_.find(cfg_.score_estimator);
       frame && measured_maps_frame_ == frame && map != measured_maps_.end() && !map->second.v.empty()) {
     const auto& grid = map->second;
-    m.over_share     = double(std::ranges::count_if(grid.v, [](float v) { return v > 1; })) / grid.v.size();
-    m.routing_frame  = frame;
-    m.overflow       = grid.overflow;
-    m.peak           = grid.peak;
+    m.over_share = double(std::ranges::count_if(grid.v, [](float v) { return v > 1; })) / grid.v.size();
+    m.routing_frame = frame;
+    m.overflow = grid.overflow;
+    m.peak = grid.peak;
   }
   if (frame && stats_.hpwl_um >= 0) {
     m.hpwl = stats_.hpwl_um;
@@ -3845,63 +3642,30 @@ std::string Session::summary_locked() const {
 
 std::string Session::state_json() const {
   std::lock_guard lk(m_);
-  std::string     out = std::format(
+  std::string out = std::format(
       R"({{"v":{},"frame":{},"scene":{},"phase":"{}","state":"{}","gate":"{}","paused":{},"finished":{},"iter":{},"hpwl":{},"overflow":{},)"
-          R"("has_timing":{},"timing_est":{},"period":{},"wns":{},"tns":{},"timing_iter":{},"poll":{},"min_iters":{},"map":"{}","map_v":{},"map_note":"{}","regions_on":{},"regions_v":{},"note":"{}","epoch":"{}","error":"{}","tl_n":{},"tl_v":{},"hl_v":{},"sel_v":{},"cps":[{}],"stages":[)",
-      version_,
-      frame_ ? frame_->id : 0,
-      scene_version_,
-      esc(stage_name_),
-      esc(state_name_),
-      esc(gate_name_),
-      paused_ ? "true" : "false",
-      finished_ ? "true" : "false",
-      iteration_,
-      num(stats_.hpwl_um),
-      num(stats_.overflow),
-      stats_.has_timing ? "true" : "false",
-      timing_est_ ? "true" : "false",
-      period_ps_ > 0 ? num(period_ps_) : "null",
-      stats_.has_timing ? num(stats_.wns_ps) : "null",
-      stats_.has_timing ? num(stats_.tns_ps) : "null",
-      stats_.timing_iteration,
-      cfg_.poll,
-      cfg_.min_iters,
-      esc(wanted_map_),
-      map_version_,
-      esc(map_note_),
-      regions_wanted_ ? "true" : "false",
-      regions_version_,
-      esc(note_),
-      epoch_,
-      esc(error_),
-      timeline_.size(),
-      tl_version_,
-      hl_version_,
-      sel_version_,
-      [&] {
+      R"("has_timing":{},"timing_est":{},"period":{},"wns":{},"tns":{},"timing_iter":{},"poll":{},"min_iters":{},"map":"{}","map_v":{},"map_note":"{}","regions_on":{},"regions_v":{},"note":"{}","epoch":"{}","error":"{}","tl_n":{},"tl_v":{},"hl_v":{},"sel_v":{},"cps":[{}],"stages":[)",
+      version_, frame_ ? frame_->id : 0, scene_version_, esc(stage_name_), esc(state_name_), esc(gate_name_), paused_ ? "true" : "false",
+      finished_ ? "true" : "false", iteration_, num(stats_.hpwl_um), num(stats_.overflow), stats_.has_timing ? "true" : "false", timing_est_ ? "true" : "false",
+      period_ps_ > 0 ? num(period_ps_) : "null", stats_.has_timing ? num(stats_.wns_ps) : "null", stats_.has_timing ? num(stats_.tns_ps) : "null",
+      stats_.timing_iteration, cfg_.poll, cfg_.min_iters, esc(wanted_map_), map_version_, esc(map_note_), regions_wanted_ ? "true" : "false", regions_version_,
+      esc(note_), epoch_, esc(error_), timeline_.size(), tl_version_, hl_version_, sel_version_, [&] {
         std::string cps;
         for (size_t i = 0; i < checkpoints_.size(); ++i) {
           const auto& c = checkpoints_[i];
-          cps += std::format(R"({}{{"label":"{}","nth":{},"seq":{},"phase":"{}","iter":{},"snap":{}}})", i ? "," : "", esc(c.label), c.nth,
-                             c.seq, esc(c.phase), c.iteration, c.frame ? "true" : "false");
+          cps += std::format(R"({}{{"label":"{}","nth":{},"seq":{},"phase":"{}","iter":{},"snap":{}}})", i ? "," : "", esc(c.label), c.nth, c.seq, esc(c.phase),
+                             c.iteration, c.frame ? "true" : "false");
         }
         return cps;
       }());
 
   for (size_t i = 0; i < stages_.size(); ++i) {
-    out += std::format(R"({}{{"name":"{}","on":{},"available":{}}})",
-                       i ? "," : "",
-                       esc(stages_[i].name),
-                       stages_[i].on ? "true" : "false",
+    out += std::format(R"({}{{"name":"{}","on":{},"available":{}}})", i ? "," : "", esc(stages_[i].name), stages_[i].on ? "true" : "false",
                        stages_[i].available ? "true" : "false");
   }
-  out += std::format(R"(],"policy":{{"no_resynthesis":{},"no_sizing":{},"no_buffer_edits":{}}})",
-                     cfg_.policy.no_resynthesis,
-                     cfg_.policy.no_sizing,
+  out += std::format(R"(],"policy":{{"no_resynthesis":{},"no_sizing":{},"no_buffer_edits":{}}})", cfg_.policy.no_resynthesis, cfg_.policy.no_sizing,
                      cfg_.policy.no_buffer_edits);
-  out += std::format(R"(,"work":{},"replay_work":{},"timing_budget_exhausted":{})",
-                     work_.json(), replay_work_.json(), timing_budget_exhausted_);
+  out += std::format(R"(,"work":{},"replay_work":{},"timing_budget_exhausted":{})", work_.json(), replay_work_.json(), timing_budget_exhausted_);
   // Seconds since the flow last published a frame. While it is "running" and this keeps growing the flow is inside a stage
   // that does not poll (chunked floorplan placement on a large design runs for tens of minutes): a queued pause, stage
   // switch or timing request waits for the next poll, and `iter` and `hpwl` do not move.
@@ -3912,7 +3676,9 @@ std::string Session::state_json() const {
   };
   const auto seconds = [](double value) { return value < 0 ? std::string("null") : num(value); };
   out += std::format(R"(,"slow_work":{{"timing":"{}","last_timing_s":{},"last_rc_s":{},"last_sta_s":{},"remaining_repair_trials":{},"operations":[{},{},{}]}})",
-                     timing_operation_ != "idle" ? timing_operation_ : timing_wanted_ ? "timing_queued" : "idle",
+                     timing_operation_ != "idle" ? timing_operation_
+                     : timing_wanted_            ? "timing_queued"
+                                                 : "idle",
                      seconds(last_timing_s_), seconds(last_rc_s_), seconds(last_sta_s_),
                      cfg_.repair_limit ? std::to_string(cfg_.repair_limit - std::min(cfg_.repair_limit, cfg_.repair_trials)) : "null",
                      operation("sizing", cfg_.terminal_sizing, cfg_.policy.no_sizing),
@@ -3926,64 +3692,37 @@ std::string Session::state_json() const {
   if (!resynthesis_report_.empty()) {
     out += ",\"resynthesis_report\":" + resynthesis_report_;
   }
-  out += std::format(R"(,"baseline_identity":"{}","input_identity":"{}","source_identity":"{}")",
-                     baseline_identity_locked(),
-                     cfg_.input_identity,
+  out += std::format(R"(,"baseline_identity":"{}","input_identity":"{}","source_identity":"{}")", baseline_identity_locked(), cfg_.input_identity,
                      cfg_.source_identity);
-  const auto gp_reason  = native_gp_reason_locked();
-  out                  += std::format(R"(,"native_gp_snapshot":{},"native_gp_reason":"{}")", gp_reason.empty(), esc(gp_reason));
-  out += R"(,"optimizer_identity":)" + (frame_ && frame_->stats.optimizer_identity
-                                            ? std::format(R"("{:016x}")", frame_->stats.optimizer_identity)
-                                            : std::string{"null"});
-  out += std::format(R"(,"intent_revision":{},"intent_status":"{}","intent_available":{})",
-                     intent_revision_,
-                     esc(intent_status_),
+  const auto gp_reason = native_gp_reason_locked();
+  out += std::format(R"(,"native_gp_snapshot":{},"native_gp_reason":"{}")", gp_reason.empty(), esc(gp_reason));
+  out += R"(,"optimizer_identity":)"
+         + (frame_ && frame_->stats.optimizer_identity ? std::format(R"("{:016x}")", frame_->stats.optimizer_identity) : std::string{"null"});
+  out += std::format(R"(,"intent_revision":{},"intent_status":"{}","intent_available":{})", intent_revision_, esc(intent_status_),
                      bool(intent_provider_) && state_name_ == "gate");
   out += R"(,"summary":)" + summary_locked() + R"(,"exploration_limits":)" + exploration_limits_locked();
   if (adder_provider_) {
-    out += std::format(R"(,"adder_trial":{{"scopes":{},"status":"{}","error":"{}","comparison":{}}})",
-                       adder_scopes_,
-                       esc(adder_status_),
-                       esc(adder_error_),
+    out += std::format(R"(,"adder_trial":{{"scopes":{},"status":"{}","error":"{}","comparison":{}}})", adder_scopes_, esc(adder_status_), esc(adder_error_),
                        adder_trial_ ? adder_trial_->comparison : "null");
   }
   out += std::format(R"(,"worker_selection":{{"configured":"{}","snapshot_available":{},"snapshot_ready":{},"setup_s":{},"reason":"{}"}})",
-                     esc(cfg_.explore_worker),
-                     cfg_.snapshot_available,
-                     bool(snapshot_owner_) && snapshot_baseline_ == baseline_identity_locked(),
-                     snapshot_attempt_ == baseline_identity_locked() ? snapshot_setup_s_ : 0,
-                     esc(snapshot_reason_locked()));
-  out += std::format(R"(,"topology":"{:016x}","masters":"{:016x}")",
-                     scene_ ? scene_->topology_hash : 0,
-                     scene_ ? scene_->masters_hash : 0);
+                     esc(cfg_.explore_worker), cfg_.snapshot_available, bool(snapshot_owner_) && snapshot_baseline_ == baseline_identity_locked(),
+                     snapshot_attempt_ == baseline_identity_locked() ? snapshot_setup_s_ : 0, esc(snapshot_reason_locked()));
+  out += std::format(R"(,"topology":"{:016x}","masters":"{:016x}")", scene_ ? scene_->topology_hash : 0, scene_ ? scene_->masters_hash : 0);
   out += std::format(R"(,"relaxation_iterations":{})", relaxation_iterations_);
-  out += std::format(R"(,"legalize_available":{},"legalization":{{"status":"{}","error":"{}","moved":[)",
-                     legalize_available_,
-                     esc(legalization_status_),
+  out += std::format(R"(,"legalize_available":{},"legalization":{{"status":"{}","error":"{}","moved":[)", legalize_available_, esc(legalization_status_),
                      esc(legalization_error_));
   for (size_t k = 0; k < legalized_moves_.size(); ++k) {
-    const auto& m  = legalized_moves_[k];
-    out           += std::format("{}[{},{},{}]", k ? "," : "", m.node, m.x, m.y);
+    const auto& m = legalized_moves_[k];
+    out += std::format("{}[{},{},{}]", k ? "," : "", m.node, m.x, m.y);
   }
   out += "]}";
   out += std::format(R"(,"evaluation_seq":{},"map_frame":{})", evaluation_seq_, map_frame_);
-  out += std::format(
-      R"(,"target":"{}","placement_identity":"{}","foreground":"{}","evaluation_frame":{},"trace_seq":{},"controller_pid":{},"forks":[)",
-      esc(cfg_.target),
-      placement_identity_locked(),
-      esc(foreground_id_),
-      evaluated_frame_,
-      seq_,
-      ::getpid());
+  out += std::format(R"(,"target":"{}","placement_identity":"{}","foreground":"{}","evaluation_frame":{},"trace_seq":{},"controller_pid":{},"forks":[)",
+                     esc(cfg_.target), placement_identity_locked(), esc(foreground_id_), evaluated_frame_, seq_, ::getpid());
   for (size_t i = 0; i < forks_.size(); ++i) {
-    out += std::format(R"({}{{"url":"{}","top":"{}","dir":"{}","cells":{},"inputs":{},"outputs":{}}})",
-                       i ? "," : "",
-                       esc(forks_[i].url),
-                       esc(forks_[i].top),
-                       esc(forks_[i].dir),
-                       forks_[i].cells,
-                       forks_[i].inputs,
-                       forks_[i].outputs);
+    out += std::format(R"({}{{"url":"{}","top":"{}","dir":"{}","cells":{},"inputs":{},"outputs":{}}})", i ? "," : "", esc(forks_[i].url), esc(forks_[i].top),
+                       esc(forks_[i].dir), forks_[i].cells, forks_[i].inputs, forks_[i].outputs);
   }
   out += R"(],"pins":[)";
   bool first = true;
@@ -3996,33 +3735,26 @@ std::string Session::state_json() const {
       }
     }
   }
-  out   += std::format(R"(],"geometry_status":"{}","geometry_conflicts":{{)", geometry_conflicts_.empty() ? "clear" : "illegal");
-  first  = true;
+  out += std::format(R"(],"geometry_status":"{}","geometry_conflicts":{{)", geometry_conflicts_.empty() ? "clear" : "illegal");
+  first = true;
   for (const auto& [name, causes] : geometry_conflicts_) {
-    out   += std::format(R"({}"{}":[)", first ? "" : ",", esc(name));
-    first  = false;
+    out += std::format(R"({}"{}":[)", first ? "" : ",", esc(name));
+    first = false;
     for (size_t i = 0; i < causes.size(); ++i) {
       out += std::format(R"({}"{}")", i ? "," : "", esc(causes[i]));
     }
     out += "]";
   }
-  out   += R"(},"pin_intent":[)";
-  first  = true;
+  out += R"(},"pin_intent":[)";
+  first = true;
   for (const auto& [name, pin] : pins_) {
-    out   += std::format(R"({}{{"name":"{}","x":{},"y":{},"suspended":{}}})",
-                       first ? "" : ",",
-                       esc(name),
-                       pin.x,
-                       pin.y,
-                       suspended_pins_.contains(name));
-    first  = false;
+    out += std::format(R"({}{{"name":"{}","x":{},"y":{},"suspended":{}}})", first ? "" : ",", esc(name), pin.x, pin.y, suspended_pins_.contains(name));
+    first = false;
   }
   // The native clock tree of this phase (the agent's `clock`) and the decisions staged for its rebuild (`clock_edit`).
   out += std::format(R"(],"clock":{{"nets":{},"estimates":{},"staged":{}}},"pending":{},"completed_command":{}}})",
-                     scene_ ? scene_->clock_nets.size() : size_t(0),
-                     scene_ && !scene_->clock_report.empty(),
-                     clock_edits_.drive.size() + clock_edits_.wanted_ps.size() + clock_edits_.options.size(),
-                     dirty_pins_.size() + released_.size(),
+                     scene_ ? scene_->clock_nets.size() : size_t(0), scene_ && !scene_->clock_report.empty(),
+                     clock_edits_.drive.size() + clock_edits_.wanted_ps.size() + clock_edits_.options.size(), dirty_pins_.size() + released_.size(),
                      completed_sequence_);
   return out;
 }
@@ -4046,11 +3778,11 @@ std::string Session::frame_binary(std::uint64_t* id, bool q16, std::uint64_t sin
   {
     std::lock_guard lk(m_);
     if (tl >= 0 && q16 && size_t(tl) < timeline_.size()) {  // a recorded snapshot as it is stored: 16 bits, no expansion
-      const auto&         e   = timeline_[size_t(tl)];
-      const std::uint32_t n   = std::uint32_t(e.q->size() / 2);
-      const auto&         die = e.scene->die;
-      const float         box[4] = {float(die.xl), float(die.yl), float(die.xh), float(die.yh)};
-      std::string         out(32 + size_t(n) * 4, '\0');
+      const auto& e = timeline_[size_t(tl)];
+      const std::uint32_t n = std::uint32_t(e.q->size() / 2);
+      const auto& die = e.scene->die;
+      const float box[4] = {float(die.xl), float(die.yl), float(die.xh), float(die.yh)};
+      std::string out(32 + size_t(n) * 4, '\0');
       std::memcpy(out.data(), "LHQ1", 4);
       std::memcpy(out.data() + 4, &n, 4);
       const std::uint64_t fid = std::uint64_t(tl) + 1;
@@ -4068,11 +3800,11 @@ std::string Session::frame_binary(std::uint64_t* id, bool q16, std::uint64_t sin
       return out;
     }
     if (tl >= 0 && size_t(tl) < timeline_.size()) {  // a recorded 16-bit snapshot, expanded to a normal frame
-      const auto& e   = timeline_[size_t(tl)];
-      auto        fr  = std::make_shared<Frame>();
-      const size_t n  = e.q->size() / 2;
+      const auto& e = timeline_[size_t(tl)];
+      auto fr = std::make_shared<Frame>();
+      const size_t n = e.q->size() / 2;
       const auto& die = e.scene->die;
-      fr->id          = size_t(tl) + 1;
+      fr->id = size_t(tl) + 1;
       fr->x.resize(n);
       fr->y.resize(n);
       for (size_t i = 0; i < n; ++i) {
@@ -4085,17 +3817,17 @@ std::string Session::frame_binary(std::uint64_t* id, bool q16, std::uint64_t sin
         fr->cy.assign(e.cent->begin() + long(m), e.cent->begin() + long(2 * m));
         fr->cr.assign(e.cent->begin() + long(2 * m), e.cent->end());
       }
-      f     = fr;
-      sc    = e.scene;
+      f = fr;
+      sc = e.scene;
       since = 0;
     } else if (cp >= 0) {
       if (size_t(cp) < checkpoints_.size()) {
-        f  = checkpoints_[size_t(cp)].frame;
+        f = checkpoints_[size_t(cp)].frame;
         sc = checkpoints_[size_t(cp)].scene;
       }
       since = 0;
     } else {
-      f  = frame_;
+      f = frame_;
       sc = scene_;
     }
     if (since) {
@@ -4116,19 +3848,19 @@ std::string Session::frame_binary(std::uint64_t* id, bool q16, std::uint64_t sin
     }
     if (changed.size() * 12 < f->x.size() * 8) {
       const std::uint32_t n = std::uint32_t(f->x.size()), m = std::uint32_t(changed.size());
-      std::string         out(32 + size_t(m) * 12, '\0');
+      std::string out(32 + size_t(m) * 12, '\0');
       std::memcpy(out.data(), "LHD1", 4);
       std::memcpy(out.data() + 4, &n, 4);
       std::memcpy(out.data() + 8, &f->id, 8);
       std::memcpy(out.data() + 16, &base->id, 8);
       std::memcpy(out.data() + 24, &m, 4);
       auto* idx = reinterpret_cast<std::uint32_t*>(out.data() + 32);
-      auto* px  = reinterpret_cast<float*>(out.data() + 32 + size_t(m) * 4);
-      auto* py  = px + m;
+      auto* px = reinterpret_cast<float*>(out.data() + 32 + size_t(m) * 4);
+      auto* py = px + m;
       for (std::uint32_t k = 0; k < m; ++k) {
         idx[k] = changed[k];
-        px[k]  = f->x[changed[k]];
-        py[k]  = f->y[changed[k]];
+        px[k] = f->x[changed[k]];
+        py[k] = f->y[changed[k]];
       }
       append_centroids(out, f.get());
       if (id) {
@@ -4138,9 +3870,9 @@ std::string Session::frame_binary(std::uint64_t* id, bool q16, std::uint64_t sin
     }
   }
   if (q16 && f && sc) {
-    const std::uint32_t n   = std::uint32_t(f->x.size());
-    const float         box[4] = {float(sc->die.xl), float(sc->die.yl), float(sc->die.xh), float(sc->die.yh)};
-    std::string         out(32 + size_t(n) * 4, '\0');
+    const std::uint32_t n = std::uint32_t(f->x.size());
+    const float box[4] = {float(sc->die.xl), float(sc->die.yl), float(sc->die.xh), float(sc->die.yh)};
+    std::string out(32 + size_t(n) * 4, '\0');
     std::memcpy(out.data(), "LHQ1", 4);
     std::memcpy(out.data() + 4, &n, 4);
     std::memcpy(out.data() + 8, &f->id, 8);
@@ -4283,7 +4015,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
     if (!d.HasMember("records") || !d["records"].IsArray()) {
       return "intent requires a complete array of authored records";
     }
-    rapidjson::StringBuffer                    buf;
+    rapidjson::StringBuffer buf;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
     d["records"].Accept(writer);
     c.file = buf.GetString();
@@ -4294,11 +4026,11 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
       return "batch needs 1..4096 moves";
     }
     for (const auto& entry : d["moves"].GetArray()) {
-      if (!entry.IsObject() || !entry.HasMember("cmd") || !entry["cmd"].IsString()
-          || std::string_view(entry["cmd"].GetString()) != "move" || entry.HasMember("expect")) {
+      if (!entry.IsObject() || !entry.HasMember("cmd") || !entry["cmd"].IsString() || std::string_view(entry["cmd"].GetString()) != "move"
+          || entry.HasMember("expect")) {
         return "batch entries must be moves with one common expected frame";
       }
-      rapidjson::StringBuffer                    text;
+      rapidjson::StringBuffer text;
       rapidjson::Writer<rapidjson::StringBuffer> writer(text);
       entry.Accept(writer);
       Command move;
@@ -4338,15 +4070,14 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
     return true;
   };
   if (c.cmd == "repair_scope") {
-    if (!d.HasMember("trials") || !d["trials"].IsUint() || d["trials"].GetUint() < 1 || d["trials"].GetUint() > 64
-        || !d.HasMember("scope") || !d["scope"].IsObject() || !d["scope"].HasMember("nodes")) {
+    if (!d.HasMember("trials") || !d["trials"].IsUint() || d["trials"].GetUint() < 1 || d["trials"].GetUint() > 64 || !d.HasMember("scope")
+        || !d["scope"].IsObject() || !d["scope"].HasMember("nodes")) {
       return "a scoped repair needs bounded trials and exact membership";
     }
     c.count = int(d["trials"].GetUint());
   }
   if (c.cmd == "relax") {
-    if (!d.HasMember("iterations") || !d["iterations"].IsInt() || d["iterations"].GetInt() < 1
-        || d["iterations"].GetInt() > 10000) {
+    if (!d.HasMember("iterations") || !d["iterations"].IsInt() || d["iterations"].GetInt() < 1 || d["iterations"].GetInt() > 10000) {
       return "relax requires iterations in [1,10000]";
     }
     c.iterations = d["iterations"].GetInt();
@@ -4381,7 +4112,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
       if (!scope["box"].IsArray() || scope["box"].Size() != 4) {
         return "scope box needs four DBU coordinates";
       }
-      c.bound_only    = scope.HasMember("nodes");
+      c.bound_only = scope.HasMember("nodes");
       const auto& box = scope["box"];
       for (const auto& v : box.GetArray()) {
         if (!v.IsNumber() || !std::isfinite(v.GetDouble())) {
@@ -4444,7 +4175,8 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
     }
     if (d.HasMember("frame")) {
       if (!d["frame"].IsString() || (std::string_view(d["frame"].GetString()) != "die" && std::string_view(d["frame"].GetString()) != "chunk")) {
-        return "frame must be \"die\" (x and y are die DBU, the default) or \"chunk\" (relative to the lower-left corner of the chunk)";
+        return "frame must be \"die\" (x and y are die DBU, the default) or \"chunk\" (relative to the lower-left corner of the "
+               "chunk)";
       }
       c.in_chunk = std::string_view(d["frame"].GetString()) == "chunk";
     }
@@ -4467,12 +4199,11 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
       }
       c.halo_edges = edges == "halo";
     }
-    if (c.cmd == "macro_move" && !c.orientations.empty()
-        && std::ranges::any_of(c.orientations, [](const auto& o) { return macro_move_orientation(o) < 0; })) {
+    if (c.cmd == "macro_move" && !c.orientations.empty() && std::ranges::any_of(c.orientations, [](const auto& o) { return macro_move_orientation(o) < 0; })) {
       return "macro_move orientation must be N, S, FN or FS";
     }
-    if (c.cmd != "macro_move" && !c.orientations.empty() && !d.HasMember("align") && !d.HasMember("x") && !d.HasMember("y")
-        && !d.HasMember("dx") && !d.HasMember("dy")) {
+    if (c.cmd != "macro_move" && !c.orientations.empty() && !d.HasMember("align") && !d.HasMember("x") && !d.HasMember("y") && !d.HasMember("dx")
+        && !d.HasMember("dy")) {
       c.relative = true;
       c.x.resize(c.nodes.size());
       c.y.resize(c.nodes.size());
@@ -4480,7 +4211,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
       if (!d["align"].IsString() || !d.HasMember("reference") || !d["reference"].IsString()) {
         return "alignment needs align and reference";
       }
-      c.align     = d["align"].GetString();
+      c.align = d["align"].GetString();
       c.reference = d["reference"].GetString();
       if (d.HasMember("gap")) {
         if (!d["gap"].IsNumber() || !std::isfinite(d["gap"].GetDouble())) {
@@ -4491,8 +4222,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
       if (d.HasMember("x") || d.HasMember("y") || d.HasMember("dx") || d.HasMember("dy")) {
         return "ambiguous move coordinates";
       }
-      static const std::set<std::string>
-          modes{"left", "right", "top", "bottom", "left_of", "right_of", "above", "below", "center_x", "center_y"};
+      static const std::set<std::string> modes{"left", "right", "top", "bottom", "left_of", "right_of", "above", "below", "center_x", "center_y"};
       if (!modes.contains(c.align)) {
         return "unknown alignment";
       }
@@ -4501,8 +4231,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
       if (c.relative && (d.HasMember("x") || d.HasMember("y"))) {
         return "ambiguous move coordinates";
       }
-      if (!numbers(c.relative ? "dx" : "x", c.x) || !numbers(c.relative ? "dy" : "y", c.y) || c.x.size() != c.nodes.size()
-          || c.y.size() != c.nodes.size()) {
+      if (!numbers(c.relative ? "dx" : "x", c.x) || !numbers(c.relative ? "dy" : "y", c.y) || c.x.size() != c.nodes.size() || c.y.size() != c.nodes.size()) {
         return "move needs nodes[] with x and y, or dx and dy: one number for every node or one number per node";
       }
     }
@@ -4514,13 +4243,12 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
       return "unpin needs nodes[]";
     }
   } else if (c.cmd == "centroid") {
-    if (!d.HasMember("name") || !d["name"].IsString() || !d.HasMember("x") || !d["x"].IsNumber() || !d.HasMember("y")
-        || !d["y"].IsNumber()) {
+    if (!d.HasMember("name") || !d["name"].IsString() || !d.HasMember("x") || !d["x"].IsNumber() || !d.HasMember("y") || !d["y"].IsNumber()) {
       return "centroid needs name, x, y";
     }
     c.name = d["name"].GetString();
-    c.x    = {d["x"].GetDouble()};
-    c.y    = {d["y"].GetDouble()};
+    c.x = {d["x"].GetDouble()};
+    c.y = {d["y"].GetDouble()};
     if (d.HasMember("final") && d["final"].IsBool()) {
       c.final_ = d["final"].GetBool();
     }
@@ -4533,7 +4261,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
         return "fork box needs [xl, yl, xh, yh] um with xh > xl and yh > yl";
       }
       c.has_box = true;
-      c.box     = {box[0], box[1], box[2], box[3]};
+      c.box = {box[0], box[1], box[2], box[3]};
     } else if (!strings("nodes", c.nodes) || c.nodes.empty()) {
       return "fork needs box [xl, yl, xh, yh] (um) or nodes[] (the cells to take)";
     }
@@ -4544,7 +4272,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
         return "area box needs [xl, yl, xh, yh] um with xh > xl and yh > yl";
       }
       c.has_box = true;
-      c.box     = {box[0], box[1], box[2], box[3]};
+      c.box = {box[0], box[1], box[2], box[3]};
     } else {
       c.edge = d.HasMember("edge") && d["edge"].IsString() ? d["edge"].GetString() : "";
       if (c.edge != "left" && c.edge != "right" && c.edge != "bottom" && c.edge != "top") {
@@ -4586,7 +4314,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
       return "stage needs name and on";
     }
     c.name = d["name"].GetString();
-    c.on   = d["on"].GetBool();
+    c.on = d["on"].GetBool();
   } else if (c.cmd == "screenshot") {
     if (d.HasMember("file") && d["file"].IsString()) {
       c.file = d["file"].GetString();
@@ -4602,7 +4330,7 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
     }
     if (d.HasMember("view") && d["view"].IsArray() && d["view"].Size() == 4) {
       c.has_view = true;
-      c.view     = {d["view"][0].GetDouble(), d["view"][1].GetDouble(), d["view"][2].GetDouble(), d["view"][3].GetDouble()};
+      c.view = {d["view"][0].GetDouble(), d["view"][1].GetDouble(), d["view"][2].GetDouble(), d["view"][3].GetDouble()};
     }
   }
   return "";
@@ -4678,7 +4406,7 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
     c.relationship = R"({"cmd":"move")" + c.move_fields_json() + (c.final_ ? "}" : R"(,"final":false})");
   }
   std::shared_ptr<const Chunk_frame> chunks;
-  const Chunk_frame::Chunk*          named = nullptr;
+  const Chunk_frame::Chunk* named = nullptr;
   if (c.in_chunk) {
     chunks = chunk_frame_of(scene_);
     if (!chunks) {
@@ -4705,20 +4433,20 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
     }
     if (c.cmd == "move" && !proposed && !object.movable && object.kind == Kind::fixed && state_name_ != "done") {
       // The solver cannot move a placed macro: `move` used to skip it and still answer "applied" with its old pose.
-      return c.nodes[k] + " is a placed macro at this gate and move cannot move it: use macro_move (it re-runs the flow to the latest gate with the macro there)";
+      return c.nodes[k]
+             + " is a placed macro at this gate and move cannot move it: use macro_move (it re-runs the flow to the latest gate with the macro there)";
     }
     if ((c.relative || !c.align.empty()) && c.cmd != "macro_move" && !proposed && !object.movable && state_name_ != "done") {
       return "a relative or aligned move needs a movable node and " + c.nodes[k]
              + " is fixed at this gate (a placed macro): give it absolute x and y, or move it at the fp or macro gate";
     }
     if (!c.orientations.empty() && c.cmd != "macro_move") {  // the restarted placer checks a macro_move orientation
-      const auto& node     = scene_->nodes[i];
-      const bool  proposal = state_name_ == "done";
+      const auto& node = scene_->nodes[i];
+      const bool proposal = state_name_ == "done";
       if (!proposal && ((!orientation_provider_ && !captured_orientation) || state_name_ != "gate" || (gate_name_ != "fp" && gate_name_ != "macro"))) {
         return "macro orientation requires a floorplan or macro gate";
       }
-      if ((!proposal && !node.movable)
-          || std::ranges::find(node.allowed_orientations, c.orientations[k]) == node.allowed_orientations.end()) {
+      if ((!proposal && !node.movable) || std::ranges::find(node.allowed_orientations, c.orientations[k]) == node.allowed_orientations.end()) {
         return "orientation unsupported for " + node.name;
       }
     }
@@ -4735,7 +4463,7 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
       c.y[k] += home->box[1];
     }
     if (!c.align.empty()) {
-      const size_t j  = ref;
+      const size_t j = ref;
       const auto& node = scene_->nodes[i];
       const auto& reference = scene_->nodes[j];
       const auto has_halo = [&](const Node& n) { return c.halo_edges && (n.kind == Kind::macro || n.kind == Kind::fixed) && !n.exclusion; };
@@ -4773,9 +4501,7 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
     }
     if (c.strict_pose) {
       const auto& die = scene_->die;
-      const auto in_bounds = [&] {
-        return c.x[k] >= die.xl && c.y[k] >= die.yl && c.x[k] + object.w <= die.xh && c.y[k] + object.h <= die.yh;
-      };
+      const auto in_bounds = [&] { return c.x[k] >= die.xl && c.y[k] >= die.yl && c.x[k] + object.w <= die.xh && c.y[k] + object.h <= die.yh; };
       if (!in_bounds() || std::round(c.x[k]) != c.x[k] || std::round(c.y[k]) != c.y[k]) {
         return "pose must use integer DBU body coordinates inside the core: " + object.name;
       }
@@ -4788,14 +4514,13 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
           return "nearest track-aligned pose leaves the core: " + object.name;
         }
       }
-    } else if (c.cmd == "move" && !c.trial_exact && object.kind == Kind::macro && object.movable && !object.exclusion
-               && !scene_->track_lattices.empty()) {
+    } else if (c.cmd == "move" && !c.trial_exact && object.kind == Kind::macro && object.movable && !object.exclusion && !scene_->track_lattices.empty()) {
       // A macro the placer still moves is held where it is dropped, and a drop is wherever the mouse stopped: it goes
       // to the nearest origin that puts its signal pins on the routing tracks (whole DBU), the pose a hold needs.
       const auto& orient = c.orientations.empty() ? object.orient : c.orientations[k];
-      const auto  pose   = track_nearest(*scene_, i, orient, std::round(c.x[k]), std::round(c.y[k]));
-      c.x[k]             = pose[0];
-      c.y[k]             = pose[1];
+      const auto pose = track_nearest(*scene_, i, orient, std::round(c.x[k]), std::round(c.y[k]));
+      c.x[k] = pose[0];
+      c.y[k] = pose[1];
     }
   }
   c.relative = false;
@@ -4839,10 +4564,10 @@ std::string Session::submit(const std::string& json, uint64_t* sequence) {
   {
     std::lock_guard lk(m_);
     restart_for_macros_locked(c);
-    if (gate_name_ == "post_cts" && (c.cmd == "move" || c.cmd == "batch" || c.cmd == "pin"
-        || (c.cmd == "unpin" && !std::ranges::all_of(c.nodes, [&](const auto& n) { return macro_moves_.contains(n); }))
-        || c.cmd == "legalize" || c.cmd == "relax" || c.cmd == "centroid" || c.cmd == "centroid_release"
-        || c.cmd == "intent_apply")) {
+    if (gate_name_ == "post_cts"
+        && (c.cmd == "move" || c.cmd == "batch" || c.cmd == "pin"
+            || (c.cmd == "unpin" && !std::ranges::all_of(c.nodes, [&](const auto& n) { return macro_moves_.contains(n); })) || c.cmd == "legalize"
+            || c.cmd == "relax" || c.cmd == "centroid" || c.cmd == "centroid_release" || c.cmd == "intent_apply")) {
       return "post_cts holds no running placer for cells: move macros (the flow restarts around them), or try the edit in a trial";
     }
     if (c.cmd == "repair_scope" && (!cfg_.scoped_repair_worker || !frame_ || (state_name_ != "gate" && state_name_ != "paused"))) {

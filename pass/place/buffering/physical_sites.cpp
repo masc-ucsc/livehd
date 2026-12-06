@@ -15,10 +15,10 @@ using detail::Clock;
 using detail::elapsed;
 using detail::finite;
 constexpr int64_t exact_limit = detail::exact_dbu_limit;
-double            manhattan(Point lhs, Point rhs) { return std::abs(lhs.x - rhs.x) + std::abs(lhs.y - rhs.y); }
-Point             pin_position(int64_t x, int64_t y, Point offset) {
+double manhattan(Point lhs, Point rhs) { return std::abs(lhs.x - rhs.x) + std::abs(lhs.y - rhs.y); }
+Point pin_position(int64_t x, int64_t y, Point offset) {
   const long double px = static_cast<long double>(x) + offset.x, py = static_cast<long double>(y) + offset.y;
-  const Point       result{double(px), double(py)};
+  const Point result{double(px), double(py)};
   require(std::isfinite(result.x) && std::isfinite(result.y) && std::abs(static_cast<long double>(result.x) - px) <= 1e-6
               && std::abs(static_cast<long double>(result.y) - py) <= 1e-6,
           "physical buffer pin loses DBU precision");
@@ -26,8 +26,7 @@ Point             pin_position(int64_t x, int64_t y, Point offset) {
 }
 Point microns(Point dbu_point, int64_t scale) {
   const Point result{dbu_point.x / scale, dbu_point.y / scale};
-  require(std::isfinite(result.x) && std::isfinite(result.y)
-              && std::abs(static_cast<long double>(result.x) * scale - dbu_point.x) <= 1e-6
+  require(std::isfinite(result.x) && std::isfinite(result.y) && std::abs(static_cast<long double>(result.x) * scale - dbu_point.x) <= 1e-6
               && std::abs(static_cast<long double>(result.y) * scale - dbu_point.y) <= 1e-6,
           "physical buffer conversion loses DBU precision");
   return result;
@@ -39,39 +38,35 @@ int64_t dimension(double microns, int64_t dbu) {
   require(rounded > 0 && std::abs(value - rounded) <= 1e-6, "physical dimension is not integer DBU");
   return rounded;
 }
-void coordinate(int64_t value) {
-  require(value >= -exact_limit && value <= exact_limit, "physical site coordinate outside exact DBU range");
-}
+void coordinate(int64_t value) { require(value >= -exact_limit && value <= exact_limit, "physical site coordinate outside exact DBU range"); }
 Site_rect grow(Site_rect r, int64_t margin) {
   require(margin >= 0 && r.xl < r.xh && r.yl < r.yh, "invalid physical placement mask/halo");
   coordinate(r.xl);
   coordinate(r.yl);
   coordinate(r.xh);
   coordinate(r.yh);
-  require(r.xl >= -exact_limit + margin && r.yl >= -exact_limit + margin && r.xh <= exact_limit - margin
-              && r.yh <= exact_limit - margin,
+  require(r.xl >= -exact_limit + margin && r.yl >= -exact_limit + margin && r.xh <= exact_limit - margin && r.yh <= exact_limit - margin,
           "physical halo coordinate overflow");
   return {r.xl - margin, r.yl - margin, r.xh + margin, r.yh + margin};
 }
 Site_rect mask(physical::Rect rect) {
-  require(std::isfinite(rect.xl) && std::isfinite(rect.yl) && std::isfinite(rect.xh) && std::isfinite(rect.yh) && rect.xl < rect.xh
-              && rect.yl < rect.yh && rect.xl >= -double(exact_limit) && rect.yl >= -double(exact_limit)
-              && rect.xh <= double(exact_limit) && rect.yh <= double(exact_limit),
+  require(std::isfinite(rect.xl) && std::isfinite(rect.yl) && std::isfinite(rect.xh) && std::isfinite(rect.yh) && rect.xl < rect.xh && rect.yl < rect.yh
+              && rect.xl >= -double(exact_limit) && rect.yl >= -double(exact_limit) && rect.xh <= double(exact_limit) && rect.yh <= double(exact_limit),
           "invalid physical blockage rectangle");
   return {int64_t(std::floor(rect.xl)), int64_t(std::floor(rect.yl)), int64_t(std::ceil(rect.xh)), int64_t(std::ceil(rect.yh))};
 }
 }  // namespace
-Physical_sites build_physical_sites(const physical::Technology& tech, const physical::Floorplan& frame,
-                                    const std::vector<Site_rect>& extra, const Physical_site_settings& settings) {
+Physical_sites build_physical_sites(const physical::Technology& tech, const physical::Floorplan& frame, const std::vector<Site_rect>& extra,
+                                    const Physical_site_settings& settings) {
   require(tech.dbu > 0 && tech.dbu == frame.dbu, "physical site LEF/DEF units differ");
   require(settings.macro_halo_dbu >= 0 && settings.legalization_margin_dbu >= 0 && settings.macro_halo_dbu <= exact_limit
               && settings.legalization_margin_dbu <= exact_limit,
           "invalid physical site halo/margin");
-  auto                   die = mask(frame.die);
-  std::vector<Site_row>  rows;
+  auto die = mask(frame.die);
+  std::vector<Site_row> rows;
   std::vector<Site_rect> exclusions;
-  Physical_sites         result;
-  result.dbu              = tech.dbu;
+  Physical_sites result;
+  result.dbu = tech.dbu;
   result.occupies_movable = settings.occupy_movable;
   for (const auto& row : frame.rows) {
     const auto site = tech.sites.find(row.site);
@@ -82,8 +77,7 @@ Physical_sites build_physical_sites(const physical::Technology& tech, const phys
             "unsupported physical placement row");
     coordinate(row.x);
     coordinate(row.y);
-    require(row.count <= exact_limit / width && row.x <= exact_limit - row.count * width && row.y <= exact_limit - height,
-            "physical row coordinate overflow");
+    require(row.count <= exact_limit / width && row.x <= exact_limit - row.count * width && row.y <= exact_limit - height, "physical row coordinate overflow");
     Site_rect body{row.x, row.y, row.x + row.count * width, row.y + height};
     require(body.xl >= die.xl && body.yl >= die.yl && body.xh <= die.xh && body.yh <= die.yh, "physical row outside die");
     require(result.rows.emplace(row.name, row).second, "duplicate physical row name");
@@ -97,11 +91,11 @@ Physical_sites build_physical_sites(const physical::Technology& tech, const phys
     const auto model = tech.macros.find(cell.macro);
     require(model != tech.macros.end() && !model->second.virtual_proxy, "physical component master missing or virtual");
     const auto& macro = model->second;
-    int64_t     width = dimension(macro.width, tech.dbu), height = dimension(macro.height, tech.dbu);
+    int64_t width = dimension(macro.width, tech.dbu), height = dimension(macro.height, tech.dbu);
     using O = physical::Orientation;
     switch (cell.place.orientation) {
-      case O::N:
-      case O::S:
+      case O::N :
+      case O::S :
       case O::FN:
       case O::FS: break;
       case O::W :
@@ -114,8 +108,7 @@ Physical_sites build_physical_sites(const physical::Technology& tech, const phys
       ++result.skipped_movable;
       continue;
     }
-    require(cell.place.status == physical::Status::PLACED || cell.place.status == physical::Status::FIXED
-                || cell.place.status == physical::Status::LOCKED,
+    require(cell.place.status == physical::Status::PLACED || cell.place.status == physical::Status::FIXED || cell.place.status == physical::Status::LOCKED,
             "physical occupancy includes an unplaced/invalid component");
     coordinate(cell.place.x);
     coordinate(cell.place.y);
@@ -131,8 +124,7 @@ Physical_sites build_physical_sites(const physical::Technology& tech, const phys
       auto it = components.find(blockage.component);
       require(it != components.end(), "placement blockage component missing");
       auto status = it->second->place.status;
-      require(status == physical::Status::FIXED || status == physical::Status::LOCKED,
-              "placement blockage follows a movable component");
+      require(status == physical::Status::FIXED || status == physical::Status::LOCKED, "placement blockage follows a movable component");
     }
     for (auto r : blockage.rectangles) {
       exclusions.push_back(mask(r));
@@ -146,8 +138,7 @@ Physical_sites build_physical_sites(const physical::Technology& tech, const phys
   result.legal = build_legal_sites(rows, exclusions, 0, settings.legalization_margin_dbu);
   return result;
 }
-Physical_model_result physical_buffer_model(const physical::Technology& tech, const liberty::timing::Library& library,
-                                            const Cell_ports& ports) {
+Physical_model_result physical_buffer_model(const physical::Technology& tech, const liberty::timing::Library& library, const Cell_ports& ports) {
   const auto fail = [](std::string reason) { return Physical_model_result{{}, std::move(reason)}; };
   const auto lm = tech.macros.find(ports.cell), unused = tech.macros.end();
   if (lm == unused || lm->second.virtual_proxy || !lm->second.klass.starts_with("CORE")) {
@@ -156,7 +147,7 @@ Physical_model_result physical_buffer_model(const physical::Technology& tech, co
   const auto& macro = lm->second;
   // The evaluator's stage model, plus no other output arc and a finite load.
   std::string why;
-  const auto  stage = stage_model(library, ports, true, &why);
+  const auto stage = stage_model(library, ports, true, &why);
   if (!stage) {
     return fail("buffer: " + why);
   }
@@ -172,12 +163,12 @@ Physical_model_result physical_buffer_model(const physical::Technology& tech, co
     return fail("buffer SITE is missing");
   }
   Physical_buffer_model result;
-  result.ports    = ports;
-  result.site     = macro.site;
+  result.ports = ports;
+  result.site = macro.site;
   result.mirror_x = macro.symmetry_x;
   try {
     require(tech.dbu > 0, "invalid technology units");
-    result.width_dbu  = dimension(macro.width, tech.dbu);
+    result.width_dbu = dimension(macro.width, tech.dbu);
     result.height_dbu = dimension(macro.height, tech.dbu);
   } catch (const std::invalid_argument& error) {
     return fail(error.what());
@@ -191,8 +182,7 @@ Physical_model_result physical_buffer_model(const physical::Technology& tech, co
       return fail("buffer LEF pin geometry missing");
     }
     const auto& r = pin->second.shapes[0].rect;
-    if (!std::isfinite(r.xl) || !std::isfinite(r.yl) || !std::isfinite(r.xh) || !std::isfinite(r.yh) || r.xl >= r.xh
-        || r.yl >= r.yh) {
+    if (!std::isfinite(r.xl) || !std::isfinite(r.yl) || !std::isfinite(r.xh) || !std::isfinite(r.yh) || r.xl >= r.xh || r.yl >= r.yh) {
       return fail("invalid buffer pin shape");
     }
     const bool input = item.first == ports.input;
@@ -207,10 +197,9 @@ Physical_model_result physical_buffer_model(const physical::Technology& tech, co
   }
   return {result, {}};
 }
-Site_option_result physical_site_options(const Physical_sites& physical, const Site_reservations& reservations,
-                                         const std::string& owner, const std::vector<Route_point>& vertices,
-                                         const std::vector<Physical_buffer_model>& models, const std::vector<Site_rect>& routing,
-                                         const Site_option_settings& settings) {
+Site_option_result physical_site_options(const Physical_sites& physical, const Site_reservations& reservations, const std::string& owner,
+                                         const std::vector<Route_point>& vertices, const std::vector<Physical_buffer_model>& models,
+                                         const std::vector<Site_rect>& routing, const Site_option_settings& settings) {
   const auto start = Clock::now();
   require(physical.dbu > 0 && !owner.empty() && settings.max_attachment_dbu >= 0 && settings.max_attachment_dbu <= exact_limit
               && std::isfinite(settings.max_seconds) && settings.max_seconds > 0,
@@ -221,21 +210,19 @@ Site_option_result physical_site_options(const Physical_sites& physical, const S
   }
   int64_t max_height = 0;
   for (const auto& model : models) {
-    require(model.width_dbu > 0 && model.width_dbu <= exact_limit && model.height_dbu > 0 && model.height_dbu <= exact_limit
-                && !model.site.empty() && !model.ports.cell.empty() && !model.ports.input.empty() && !model.ports.output.empty()
-                && finite(model.input_offset_dbu) && finite(model.output_offset_dbu) && model.input_offset_dbu.x >= 0
-                && model.input_offset_dbu.x <= model.width_dbu && model.input_offset_dbu.y >= 0
-                && model.input_offset_dbu.y <= model.height_dbu && model.output_offset_dbu.x >= 0
-                && model.output_offset_dbu.x <= model.width_dbu && model.output_offset_dbu.y >= 0
-                && model.output_offset_dbu.y <= model.height_dbu,
+    require(model.width_dbu > 0 && model.width_dbu <= exact_limit && model.height_dbu > 0 && model.height_dbu <= exact_limit && !model.site.empty()
+                && !model.ports.cell.empty() && !model.ports.input.empty() && !model.ports.output.empty() && finite(model.input_offset_dbu)
+                && finite(model.output_offset_dbu) && model.input_offset_dbu.x >= 0 && model.input_offset_dbu.x <= model.width_dbu
+                && model.input_offset_dbu.y >= 0 && model.input_offset_dbu.y <= model.height_dbu && model.output_offset_dbu.x >= 0
+                && model.output_offset_dbu.x <= model.width_dbu && model.output_offset_dbu.y >= 0 && model.output_offset_dbu.y <= model.height_dbu,
             "invalid physical buffer model");
     max_height = std::max(max_height, model.height_dbu);
   }
-  const auto         available = reservations.available_sites(owner);
+  const auto available = reservations.available_sites(owner);
   Site_option_result result;
   result.options.resize(vertices.size());
   const auto finish = [&](Site_option_status status) {
-    result.status  = status;
+    result.status = status;
     result.seconds = elapsed(start);
     return result;
   };
@@ -244,22 +231,21 @@ Site_option_result physical_site_options(const Physical_sites& physical, const S
       result.capacity["sites:" + name] += gap.count;
     }
   }
-  const auto radius           = static_cast<long double>(settings.max_attachment_dbu);
+  const auto radius = static_cast<long double>(settings.max_attachment_dbu);
   const auto enumerate_vertex = [&](size_t vertex) {
     std::vector<size_t> model_emitted(models.size());
-    auto                anchor = vertices[vertex];
+    auto anchor = vertices[vertex];
     coordinate(anchor.x);
     coordinate(anchor.y);
-    const long double low  = static_cast<long double>(anchor.y) - radius - max_height,
-                      high = static_cast<long double>(anchor.y) + radius;
-    auto row               = physical.rows_by_y.lower_bound(low <= -exact_limit ? -exact_limit : int64_t(std::floor(low)));
+    const long double low = static_cast<long double>(anchor.y) - radius - max_height, high = static_cast<long double>(anchor.y) + radius;
+    auto row = physical.rows_by_y.lower_bound(low <= -exact_limit ? -exact_limit : int64_t(std::floor(low)));
     for (; row != physical.rows_by_y.end() && row->first <= high; ++row) {
       for (const auto& name : row->second) {
         if (elapsed(start) >= settings.max_seconds) {
           return false;
         }
-        const auto& meta     = physical.rows.at(name);
-        const auto& free     = available.at(name);
+        const auto& meta = physical.rows.at(name);
+        const auto& free = available.at(name);
         const auto& geometry = free.row;
         for (const auto& model : models) {
           if (model.site != meta.site || model.height_dbu != geometry.body.yh - geometry.body.yl
@@ -273,18 +259,18 @@ Site_option_result physical_site_options(const Physical_sites& physical, const S
           }
           auto input = model.input_offset_dbu, output = model.output_offset_dbu;
           if (meta.orientation == physical::Orientation::FS) {
-            input.y  = model.height_dbu - input.y;
+            input.y = model.height_dbu - input.y;
             output.y = model.height_dbu - output.y;
           }
           long double left = -exact_limit, right = exact_limit;
           for (auto pin : {input, output}) {
             const auto slack = radius - std::abs(static_cast<long double>(anchor.y) - meta.y - pin.y);
             if (slack < 0) {
-              left  = 1;
+              left = 1;
               right = 0;
               break;
             }
-            left  = std::max(left, static_cast<long double>(anchor.x) - pin.x - slack);
+            left = std::max(left, static_cast<long double>(anchor.x) - pin.x - slack);
             right = std::min(right, static_cast<long double>(anchor.x) - pin.x + slack);
           }
           if (left > right) {
@@ -299,17 +285,14 @@ Site_option_result physical_site_options(const Physical_sites& physical, const S
             if (gap.count < width) {
               continue;
             }
-            const long double lo
-                = std::max(left, static_cast<long double>(geometry.body.xl) + static_cast<long double>(gap.first) * geometry.pitch);
-            const long double hi = std::min(right,
-                                            static_cast<long double>(geometry.body.xl)
-                                                + static_cast<long double>(gap.first + gap.count - width) * geometry.pitch);
+            const long double lo = std::max(left, static_cast<long double>(geometry.body.xl) + static_cast<long double>(gap.first) * geometry.pitch);
+            const long double hi
+                = std::min(right, static_cast<long double>(geometry.body.xl) + static_cast<long double>(gap.first + gap.count - width) * geometry.pitch);
             if (lo > hi) {
               continue;
             }
             const auto first = uint64_t(std::max<long double>(gap.first, std::ceil((lo - geometry.body.xl) / geometry.pitch)));
-            const auto last  = uint64_t(
-                std::min<long double>(gap.first + gap.count - width, std::floor((hi - geometry.body.xl) / geometry.pitch)));
+            const auto last = uint64_t(std::min<long double>(gap.first + gap.count - width, std::floor((hi - geometry.body.xl) / geometry.pitch)));
             if (first > last) {
               continue;
             }
@@ -322,9 +305,9 @@ Site_option_result physical_site_options(const Physical_sites& physical, const S
                 return false;
               }
               ++result.candidate_checks;
-              const auto  x = geometry.body.xl + int64_t(column) * geometry.pitch;
-              const auto  y = geometry.body.yl;
-              const auto  a = pin_position(x, y, input), b = pin_position(x, y, output);
+              const auto x = geometry.body.xl + int64_t(column) * geometry.pitch;
+              const auto y = geometry.body.yl;
+              const auto a = pin_position(x, y, input), b = pin_position(x, y, output);
               const Point at{double(anchor.x), double(anchor.y)};
               if (manhattan(at, a) <= settings.max_attachment_dbu && manhattan(at, b) <= settings.max_attachment_dbu) {
                 if (!rectilinear_clear(at, a, routing) || !rectilinear_clear(b, at, routing)) {
@@ -335,17 +318,16 @@ Site_option_result physical_site_options(const Physical_sites& physical, const S
                     return true;
                   }
                   const double dbu = double(physical.dbu);
-                  Buffer       buffer{owner + "__vb_" + std::to_string(vertex),
+                  Buffer buffer{owner + "__vb_" + std::to_string(vertex),
                                 model.ports,
                                 microns(a, physical.dbu),
                                 microns(b, physical.dbu),
                                 micron_rect({x, y, x + model.width_dbu, y + model.height_dbu}, dbu),
                                 true,
-                                      {{"sites:" + name, width}}};
+                                {{"sites:" + name, width}}};
                   result.options[vertex].push_back({
-                      std::move(buffer),
-                      {name, column, width},
-                      true
+                      std::move(buffer), {name, column, width},
+                       true
                   });
                   ++result.emitted;
                   ++model_emitted[model_index];

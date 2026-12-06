@@ -68,8 +68,8 @@ void stamp(const hhds::Pin_class& pin, uint32_t bits, bool unsign) {
 bool nest_one(hhds::GraphLibrary& lib, hhds::Graph& top, std::string_view child, std::string_view parent) {
   const auto sub_c = only_instance(top, child);
   const auto sub_p = only_instance(top, parent);
-  const auto c_io  = lib.find_io(child);
-  const auto p_io  = lib.find_io(parent);
+  const auto c_io = lib.find_io(child);
+  const auto p_io = lib.find_io(parent);
   if (!sub_c || !sub_p || !c_io || !p_io) {
     return false;
   }
@@ -100,8 +100,8 @@ bool nest_one(hhds::GraphLibrary& lib, hhds::Graph& top, std::string_view child,
   }
   for (const auto& s : c_sinks) {
     const std::string name{s.get_pin_name()};
-    const auto        drv  = s.get_driver_pin();
-    auto              sink = inner.create_sink_pin(name);
+    const auto drv = s.get_driver_pin();
+    auto sink = inner.create_sink_pin(name);
     if (drv.is_invalid()) {
       continue;
     }
@@ -135,9 +135,9 @@ bool nest_one(hhds::GraphLibrary& lib, hhds::Graph& top, std::string_view child,
   std::vector<std::string> dead_parent_inputs;
   for (const auto& d : c_drivers) {
     const std::string name{d.get_pin_name()};
-    const auto        bits   = c_io->get_bits(name);
-    const auto        unsign = c_io->is_unsign(name);
-    auto              src    = inner.create_driver_pin(name);
+    const auto bits = c_io->get_bits(name);
+    const auto unsign = c_io->is_unsign(name);
+    auto src = inner.create_driver_pin(name);
     stamp(src, bits, unsign);
     std::vector<hhds::Pin_class> sinks;
     for (const auto& e : d.out_edges()) {
@@ -148,7 +148,7 @@ bool nest_one(hhds::GraphLibrary& lib, hhds::Graph& top, std::string_view child,
       if (s.get_master_node() == *sub_p) {
         // Child -> parent: whatever read that parent input inside now reads the child directly.
         const std::string pin{s.get_pin_name()};
-        const auto        pin_in = p_body->get_input_pin(pin);
+        const auto pin_in = p_body->get_input_pin(pin);
         std::vector<hhds::Edge_class> readers;
         for (const auto& e : pin_in.out_edges()) {
           readers.push_back(e);
@@ -196,12 +196,11 @@ bool nest_one(hhds::GraphLibrary& lib, hhds::Graph& top, std::string_view child,
 }
 }  // namespace
 
-void record_region_index(hhds::Graph& top, const std::vector<std::pair<std::string, std::string>>& child_parent,
-                         const std::vector<Region_entry>& regions) {
+void record_region_index(hhds::Graph& top, const std::vector<std::pair<std::string, std::string>>& child_parent, const std::vector<Region_entry>& regions) {
   if (child_parent.empty() && regions.empty()) {
     return;
   }
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartObject();
   w.Key("nesting");
@@ -244,11 +243,11 @@ void record_region_index(hhds::Graph& top, const std::vector<std::pair<std::stri
 
 std::vector<Region_entry> region_entries(hhds::Graph& top) {
   std::vector<Region_entry> out;
-  auto                      attr = top.get_input_node().attr(livehd::attrs::region_nesting);
+  auto attr = top.get_input_node().attr(livehd::attrs::region_nesting);
   if (!attr.has()) {
     return out;
   }
-  const std::string   text{attr.get()};
+  const std::string text{attr.get()};
   rapidjson::Document doc;
   doc.Parse(text.c_str());
   if (!doc.IsObject() || !doc.HasMember("regions") || !doc["regions"].IsArray()) {
@@ -257,7 +256,7 @@ std::vector<Region_entry> region_entries(hhds::Graph& top) {
   for (const auto& r : doc["regions"].GetArray()) {
     Region_entry e;
     e.module = r["module"].GetString();
-    e.color  = r["color"].GetInt();
+    e.color = r["color"].GetInt();
     e.parent = r["parent"].GetString();
     for (const auto& p : r["path"].GetArray()) {
       e.path.emplace_back(p.GetString());
@@ -275,7 +274,7 @@ size_t nest_regions(hhds::GraphLibrary& lib, hhds::Graph& top) {
   if (!attr.has()) {
     return 0;
   }
-  const std::string   text{attr.get()};
+  const std::string text{attr.get()};
   rapidjson::Document doc;
   doc.Parse(text.c_str());
   size_t moved = 0;

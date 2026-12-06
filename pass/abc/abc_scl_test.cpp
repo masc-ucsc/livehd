@@ -256,12 +256,11 @@ TEST(AbcScl, TheViewIsTheLibraryAbcReads) {
   for (const auto& lib : libraries()) {
     scl_forget();
     std::string why;
-    const auto  whole  = scl_image_of_file(lib, why);
+    const auto whole = scl_image_of_file(lib, why);
     ASSERT_NE(whole, nullptr) << lib << ": " << why;
     const auto viewed = scl_image(lib, "", why);
     ASSERT_NE(viewed, nullptr) << lib << ": " << why;
-    EXPECT_TRUE(*whole == *viewed) << lib << ": ABC reads " << whole->size() << " bytes of library from the file and "
-                                   << viewed->size() << " from its view";
+    EXPECT_TRUE(*whole == *viewed) << lib << ": ABC reads " << whole->size() << " bytes of library from the file and " << viewed->size() << " from its view";
     EXPECT_EQ(scl_image_bytes(lib), viewed->size());
     EXPECT_EQ(scl_image(lib, "", why), viewed) << "held for the next session";
   }
@@ -270,45 +269,34 @@ TEST(AbcScl, TheViewIsTheLibraryAbcReads) {
 // The kernel hands the mapper the slim copy of a signoff library (pass/liberty/liberty_slim.hpp): ABC reads the
 // same library from it, through its view, as from the file.
 TEST(AbcScl, TheSlimCopyIsTheLibraryAbcReads) {
-  const auto dir  = fresh_dir("abc_scl_slim");
-  auto       libs = libraries();
+  const auto dir = fresh_dir("abc_scl_slim");
+  auto libs = libraries();
   libs.push_back((dir / "rich.lib").string());
   std::ofstream(libs.back()) << kRich;
   size_t n = 0;
   for (const auto& lib : libs) {
     scl_forget();
     const auto slim = (dir / ("slim" + std::to_string(n++) + ".lib")).string();
-    std::FILE* out  = std::fopen(slim.c_str(), "wb");
+    std::FILE* out = std::fopen(slim.c_str(), "wb");
     ASSERT_NE(out, nullptr);
     std::string why;
-    const bool  written = livehd::liberty::write_slim(lib, out, nullptr, &why);
+    const bool written = livehd::liberty::write_slim(lib, out, nullptr, &why);
     std::fclose(out);
     ASSERT_TRUE(written) << lib << ": " << why;
     const auto whole = scl_image_of_file(lib, why);
     ASSERT_NE(whole, nullptr) << lib << ": " << why;
     const auto slimmed = scl_image(slim, "", why);
     ASSERT_NE(slimmed, nullptr) << lib << ": " << why;
-    EXPECT_TRUE(*whole == *slimmed) << lib << ": ABC reads " << whole->size() << " bytes of library from the file and "
-                                    << slimmed->size() << " from its slim copy";
+    EXPECT_TRUE(*whole == *slimmed) << lib << ": ABC reads " << whole->size() << " bytes of library from the file and " << slimmed->size()
+                                    << " from its slim copy";
   }
 }
 
 TEST(AbcScl, WhatAbcNeverReadsIsNotInTheView) {
   const auto view = livehd::liberty::abc_view(kRich);
   ASSERT_TRUE(view.has_value());
-  for (const auto* dropped : {"output_current",
-                              "vector",
-                              "receiver_capacitance",
-                              "ocv_sigma",
-                              "ccsn_",
-                              "dc_current",
-                              "pg_pin",
-                              "normalized_driver_waveform",
-                              "rise_constraint",
-                              "my_attr",
-                              "define",
-                              "header comment",
-                              "clocked_on"}) {
+  for (const auto* dropped : {"output_current", "vector", "receiver_capacitance", "ocv_sigma", "ccsn_", "dc_current", "pg_pin", "normalized_driver_waveform",
+                              "rise_constraint", "my_attr", "define", "header comment", "clocked_on"}) {
     EXPECT_EQ(view->find(dropped), std::string::npos) << dropped << "\n" << *view;
   }
   for (const auto* kept : {"library (rich)", "lu_table_template (tmpl)", "cell (NAND2)", "cell_rise (tmpl)", "ff (IQ, IQN)", "when : \"B\";"}) {
@@ -316,11 +304,11 @@ TEST(AbcScl, WhatAbcNeverReadsIsNotInTheView) {
   }
   EXPECT_LT(view->size(), kRich.size() * 3 / 4);
 
-  const auto dir  = fresh_dir("abc_scl_rich");
+  const auto dir = fresh_dir("abc_scl_rich");
   const auto rich = (dir / "rich.lib").string();
   std::ofstream(rich) << kRich;
   std::string why;
-  const auto  whole  = scl_image_of_file(rich, why);
+  const auto whole = scl_image_of_file(rich, why);
   ASSERT_NE(whole, nullptr) << why;
   const auto viewed = scl_image(rich, "", why);
   ASSERT_NE(viewed, nullptr) << why;
@@ -334,8 +322,8 @@ TEST(AbcScl, WhatAbcNeverReadsIsNotInTheView) {
 
 std::vector<std::string> gate_names() {
   std::vector<std::string> names;
-  auto*                    lib  = static_cast<Mio_Library_t*>(Abc_FrameReadLibGen());
-  Mio_Gate_t*              gate = nullptr;
+  auto* lib = static_cast<Mio_Library_t*>(Abc_FrameReadLibGen());
+  Mio_Gate_t* gate = nullptr;
   if (lib != nullptr) {
     Mio_LibraryForEachGate(lib, gate) { names.emplace_back(Mio_GateReadName(gate)); }
   }
@@ -346,12 +334,12 @@ TEST(AbcScl, ASessionLoadsWhatReadLibLoads) {
   const auto dir = fresh_dir("abc_scl_load");
   for (const auto& lib : libraries()) {
     scl_forget();
-    auto* read     = Abc_FrameCreate();
+    auto* read = Abc_FrameCreate();
     auto* previous = Abc_FrameEnter(read);
     ASSERT_EQ(Cmd_CommandExecute(read, ("read_lib -s " + lib).c_str()), 0) << lib;
     const auto read_gates = gate_names();
-    auto*      read_scl   = static_cast<SC_Lib*>(Abc_FrameReadLibScl());
-    auto       read_file  = (dir / "read.scl").string();
+    auto* read_scl = static_cast<SC_Lib*>(Abc_FrameReadLibScl());
+    auto read_file = (dir / "read.scl").string();
     if (read_scl != nullptr) {
       Abc_SclWriteScl(read_file.data(), read_scl);
     }
@@ -359,7 +347,7 @@ TEST(AbcScl, ASessionLoadsWhatReadLibLoads) {
     auto* loaded = Abc_FrameCreate();
     Abc_FrameEnter(loaded);
     std::string why;
-    const auto  image = scl_image(lib, "", why);
+    const auto image = scl_image(lib, "", why);
     ASSERT_NE(image, nullptr) << lib << ": " << why;
     ASSERT_TRUE(load_scl(loaded, *image, lib, why)) << lib << ": " << why;
     auto* loaded_scl = static_cast<SC_Lib*>(Abc_FrameReadLibScl());
@@ -388,8 +376,8 @@ std::vector<fs::path> files_of(const fs::path& dir) {
 
 TEST(AbcScl, TheImageIsKeptBetweenRuns) {
   const std::string timing = "inou/prp/tests/abc/timing.lib", other = "inou/prp/tests/abc/test.lib";
-  const auto        dir = fresh_dir("abc_scl_cache"), other_dir = fresh_dir("abc_scl_cache_other");
-  std::string       why;
+  const auto dir = fresh_dir("abc_scl_cache"), other_dir = fresh_dir("abc_scl_cache_other");
+  std::string why;
   scl_forget();
   const auto first = scl_image(timing, dir.string(), why);
   ASSERT_NE(first, nullptr) << why;
@@ -427,7 +415,7 @@ TEST(AbcScl, AnUnreadableLibrarySaysWhy) {
   std::string why;
   EXPECT_EQ(scl_image("no/such/file.lib", "", why), nullptr);
   EXPECT_FALSE(why.empty());
-  const auto dir   = fresh_dir("abc_scl_bad");
+  const auto dir = fresh_dir("abc_scl_bad");
   const auto empty = (dir / "empty.lib").string();
   std::ofstream(empty) << "/* nothing */\n";
   why.clear();

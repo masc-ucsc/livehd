@@ -199,7 +199,7 @@ private:
 template <int TYPE = PERF_TYPE_HARDWARE>
 class LinuxEvents {
 public:
-  void        setup(const std::vector<int>& /* config_vec */) {}
+  void setup(const std::vector<int>& /* config_vec */) {}
   inline void start() {}
 
   inline void sample(std::vector<uint64_t>& /* results */) {}

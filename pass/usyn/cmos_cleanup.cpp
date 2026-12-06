@@ -4,8 +4,8 @@
 #include "sop_factor.hpp"
 
 namespace livehd::usyn {
-Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residual_options& options, Budget& search, bool sop_tree,
-                                         bool multi_rep, const Native_cost_model* cost_model, bool gate_objective) {
+Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residual_options& options, Budget& search, bool sop_tree, bool multi_rep,
+                                         const Native_cost_model* cost_model, bool gate_objective) {
   Cmos_cleanup_result result;
   if (source.status != Status::feasible) {
     result.reason = "invalid CMOS expansion";
@@ -24,9 +24,9 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
     roots.push_back({state.d, false});
   }
   auto optimized = optimize_residual(source.graph, roots, options, search);
-  result.status  = optimized.status;
-  result.reason  = std::move(optimized.reason);
-  result.report  = std::move(optimized.report);
+  result.status = optimized.status;
+  result.reason = std::move(optimized.reason);
+  result.report = std::move(optimized.report);
   if (!optimized.network) {
     return result;
   }
@@ -37,12 +37,12 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
       outputs.push_back(output.signal);
     }
     Choice_options choice_options;
-    choice_options.max_nodes      = options.max_nodes;
-    choice_options.and_cost       = options.and_cost;
-    choice_options.xor_cost       = options.xor_cost;
+    choice_options.max_nodes = options.max_nodes;
+    choice_options.and_cost = options.and_cost;
+    choice_options.xor_cost = options.xor_cost;
     choice_options.gate_objective = gate_objective;
-    auto trial_work               = search.slice(options.stage_work, 1, 16 * network.graph.size() + 32);
-    auto trial                    = optimize_choices(network.graph, outputs, choice_options, trial_work, cost_model);
+    auto trial_work = search.slice(options.stage_work, 1, 16 * network.graph.size() + 32);
+    auto trial = optimize_choices(network.graph, outputs, choice_options, trial_work, cost_model);
     search.absorb(trial_work);
     result.choices = std::move(trial.report);
     if (trial.status == Status::invalid) {
@@ -54,13 +54,11 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
       for (size_t i = 0; i < network.outputs.size(); ++i) {
         network.outputs[i].signal = trial.network->outputs[i];
       }
-      network.graph            = std::move(trial.network->graph);
+      network.graph = std::move(trial.network->graph);
       result.report.cost_after = 0;
       for (Id id = 0; id < network.graph.size(); ++id) {
-        const auto kind           = network.graph.node(id).kind;
-        result.report.cost_after += kind == Xag::Kind::and_gate   ? options.and_cost
-                                    : kind == Xag::Kind::xor_gate ? options.xor_cost
-                                                                  : 0;
+        const auto kind = network.graph.node(id).kind;
+        result.report.cost_after += kind == Xag::Kind::and_gate ? options.and_cost : kind == Xag::Kind::xor_gate ? options.xor_cost : 0;
       }
     }
     if (result.choices.limited || trial.status != Status::feasible) {
@@ -95,7 +93,7 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
   }
   for (size_t i = 0; i < source.state.size(); ++i) {
     const auto& state = source.state[i];
-    const auto  q     = port(state.q);
+    const auto q = port(state.q);
     if (!q) {
       result.status = Status::invalid;
       result.reason = "invalid CMOS cleanup state correspondence";
@@ -112,9 +110,9 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
       outputs.push_back(output.signal);
     }
     auto trial_work = search.slice(options.stage_work, 1, 4 * network.graph.size() + outputs.size() + 32);
-    auto trial      = factor_sop(network.graph, outputs, trial_work, options.max_nodes);
+    auto trial = factor_sop(network.graph, outputs, trial_work, options.max_nodes);
     search.absorb(trial_work);
-    result.report.sop_roots     = trial.roots;
+    result.report.sop_roots = trial.roots;
     result.report.sop_cofactors = trial.cofactors;
     if (trial.status == Status::feasible) {
       // An explicitly selected complete alternative, rather than a claim of
@@ -133,16 +131,16 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
       }
       result.report.cost_after = 0;
       if (!search.spend(network.graph.size() + trial.outputs.size())) {
-        result.status            = Status::search_exhausted;
+        result.status = Status::search_exhausted;
         result.report.cost_after = result.report.cost_before;
-        result.report.sop_roots  = 0;
-        result.report.exhausted  = true;
+        result.report.sop_roots = 0;
+        result.report.exhausted = true;
         result.report.limits.push_back("SOP choice pricing budget");
         result.reason = "SOP choice pricing budget";
         return result;
       }
       for (size_t end = network.graph.size(); end > 0; --end) {
-        const auto  id   = static_cast<Id>(end - 1);
+        const auto id = static_cast<Id>(end - 1);
         const auto& node = network.graph.node(id);
         if (live[id] && (node.kind == Xag::Kind::and_gate || node.kind == Xag::Kind::xor_gate)) {
           result.report.cost_after += node.kind == Xag::Kind::and_gate ? options.and_cost : options.xor_cost;
@@ -155,7 +153,7 @@ Cmos_cleanup_result clean_cmos_expansion(const Xag_region& source, const Residua
       result.report.limits.push_back("SOP choice bound");
     }
   }
-  region.graph  = std::move(network.graph);
+  region.graph = std::move(network.graph);
   // original_nodes referred to the import snapshot, not this expansion. Raw
   // source/control Lids remain authoritative in the owner's Source_state_table.
   region.status = Status::feasible;

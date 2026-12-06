@@ -8,19 +8,19 @@ namespace livehd::usyn {
 struct Choice_options {
   uint32_t classes = 128, max_nodes = 2000000;
   uint32_t and_cost = 2, xor_cost = 4;
-  bool     gate_objective = true;
+  bool gate_objective = true;
 };
 struct Choice_report {
-  uint64_t        classes = 0, candidates = 0, retained = 0, selections = 0, cycles = 0, extractions = 0;
-  uint64_t        bdd_nodes = 0, sop_cubes = 0, dsd_blocks = 0, scratch_nodes = 0;
-  uint64_t        rejected = 0;
-  bool            limited  = false;
+  uint64_t classes = 0, candidates = 0, retained = 0, selections = 0, cycles = 0, extractions = 0;
+  uint64_t bdd_nodes = 0, sop_cubes = 0, dsd_blocks = 0, scratch_nodes = 0;
+  uint64_t rejected = 0;
+  bool limited = false;
   Native_estimate before, after;
 };
 struct Choice_result {
-  Status                           status = Status::invalid;
+  Status status = Status::invalid;
   std::optional<Choice_extraction> network;
-  Choice_report                    report;
+  Choice_report report;
 };
 // Bounded local multi-representation ownership followed by at most two complete
 // initial area/depth extractions from the same immutable snapshot and eight

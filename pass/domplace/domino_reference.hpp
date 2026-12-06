@@ -16,39 +16,39 @@ namespace livehd::domplace {
 // One drive variant's output storage: a register of the reference family.
 // Timing values are Liberty samples (Dff_cell); absent data stays nullopt.
 struct Domino_register {
-  std::string                          name;
-  std::string                          d_pin, clk_pin, q_pin;  // the register's own pin names (Dff_cell)
-  double                               area = 0;               // the full register, charged once per variant
-  std::optional<double>                clk_to_q_ps, setup_ps, hold_ps;
-  std::optional<double>                clock_ff;  // CK input capacitance, the larger of rise and fall
-  std::optional<double>                d_ff;      // D input capacitance, the larger of rise and fall
+  std::string name;
+  std::string d_pin, clk_pin, q_pin;  // the register's own pin names (Dff_cell)
+  double area = 0;                    // the full register, charged once per variant
+  std::optional<double> clk_to_q_ps, setup_ps, hold_ps;
+  std::optional<double> clock_ff;  // CK input capacitance, the larger of rise and fall
+  std::optional<double> d_ff;      // D input capacitance, the larger of rise and fall
   std::optional<liberty::Output_drive> drive;
-  bool                                 q_inverted = false;
+  bool q_inverted = false;
 };
 
 // The named technology cells the provisional area model is expressed in. Each
 // pick records how it was made: "explicit" (named by an option) or
 // "liberty-function" (the smallest NOT cell; the register-mapping pick).
 struct Domino_reference {
-  std::string                  inverter_source, register_source;
-  liberty::Comb_cell           inverter;
+  std::string inverter_source, register_source;
+  liberty::Comb_cell inverter;
   // The inverter's NLDM model (FO4, domino_delay.hpp); absent when the
   // Liberty has none for it.
   std::optional<liberty::timing::Cell> inverter_timing;
   std::vector<Domino_register> registers;  // the drive ladder from the base register up, area order
-  std::string                  corner;     // the Liberty library group holding every reference cell
-  uint32_t                     aux_nonregister = 4;
+  std::string corner;                      // the Liberty library group holding every reference cell
+  uint32_t aux_nonregister = 4;
   // Experiment knobs: the integer percent applied to the PDN term x * A_NOT
   // only (100 leaves every area unchanged), and the clocked domino devices
   // (precharge and foot) that load CLK, in reference-inverter inputs.
-  uint32_t                     pair_area_pct = 100, clock_devices = 2;
+  uint32_t pair_area_pct = 100, clock_devices = 2;
   // U22: what a reset adds to a stage's output storage. From the Liberty's
   // smallest asynchronous-reset register (its area minus the base register's)
   // when it has one, else a labeled estimate of one reference inverter (the
   // reset's pull device pair). Charged once per stage whose storage has RST.
-  std::string                          reset_register;  // empty: the estimate
-  double                               reset_area = 0;
-  std::string                          reset_source;
+  std::string reset_register;  // empty: the estimate
+  double reset_area = 0;
+  std::string reset_source;
 };
 
 // Resolve the reference inverter and register family from the
@@ -58,8 +58,8 @@ struct Domino_reference {
 // at most `variants` rungs. A missing cell, a missing area or cells from
 // different library groups return nullopt with the reason in `why`; nothing
 // defaults to zero.
-std::optional<Domino_reference> resolve_domino_reference(const std::string& liberty_files, std::string_view inverter,
-                                                         std::string_view reg, uint32_t aux, uint32_t variants, std::string* why);
+std::optional<Domino_reference> resolve_domino_reference(const std::string& liberty_files, std::string_view inverter, std::string_view reg, uint32_t aux,
+                                                         uint32_t variants, std::string* why);
 
 // The devices behind the inverter-equivalent count x: the literal devices of
 // the formula (metrics.transistors, repeats included) and the domino-only
@@ -84,7 +84,6 @@ struct Domino_area {
 // PDN term is shared by every variant; the drive changes only the register
 // area (the register keeps its own P/N area).
 // A stage whose storage has a reset (U22) adds reference.reset_area.
-Domino_area domino_area(const usyn::Gate_formula::Metrics& metrics, const Domino_reference& reference, size_t variant,
-                        bool reset = false);
+Domino_area domino_area(const usyn::Gate_formula::Metrics& metrics, const Domino_reference& reference, size_t variant, bool reset = false);
 
 }  // namespace livehd::domplace

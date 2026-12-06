@@ -7,21 +7,21 @@ namespace livehd::physical {
 namespace {
 struct Fixture {
   Technology tech;
-  Floorplan  fp;
-  Net        net;
+  Floorplan fp;
+  Net net;
   Fixture() {
-    tech.routing_layers         = {"M1", "M2"};
-    tech.layers["M1"].width     = .02;
-    tech.layers["M2"].width     = .02;
+    tech.routing_layers = {"M1", "M2"};
+    tech.layers["M1"].width = .02;
+    tech.layers["M2"].width = .02;
     tech.cut_layers["V1"].width = .01;
-    tech.vias["via"].shapes     = {
+    tech.vias["via"].shapes = {
         {"M1",     {-.01, -.01, .01, .01}},
         {"V1", {-.005, -.005, .005, .005}},
         {"M2",     {-.01, -.01, .01, .01}}
     };
-    auto& master            = tech.macros["cell"];
-    master.width            = .2;
-    master.height           = .2;
+    auto& master = tech.macros["cell"];
+    master.width = .2;
+    master.height = .2;
     master.pins["A"].shapes = {
         {"M1", {.09, .09, .11, .11}}
     };
@@ -45,7 +45,7 @@ struct Fixture {
 }  // namespace
 TEST(RoutingConnectivity, TwoPlacementsOfOneViaInTheSamePath) {
   Fixture f;
-  auto&   paths = f.net.wires.front().paths;
+  auto& paths = f.net.wires.front().paths;
   paths.resize(1);
   auto& steps = paths.front().steps;
   steps.emplace_back(Route_point{1100, 100, 0});
@@ -59,10 +59,9 @@ TEST(RoutingConnectivity, TwoPlacementsOfOneViaInTheSamePath) {
 
 TEST(RoutingConnectivity, MustJoinAllPortsRequiresAnExternalConnectionToEachPort) {
   Fixture f;
-  auto&   pin = f.tech.macros.at("cell").pins.at("A");
+  auto& pin = f.tech.macros.at("cell").pins.at("A");
   pin.shapes.push_back({
-      "M1",
-      {.09, .15, .11, .17}
+      "M1", {.09, .15, .11, .17}
   });
   pin.ports = {
       {0, {}},
@@ -74,20 +73,18 @@ TEST(RoutingConnectivity, MustJoinAllPortsRequiresAnExternalConnectionToEachPort
   auto& paths = f.net.wires.front().paths;
   for (int x : {100, 1100}) {
     paths.push_back({
-        "M1",
-        {},
-        {},
-        {Route_point{x, 100, 0}, Route_point{x, 160, 0}}
+        "M1", {},
+         {},
+         {Route_point{x, 100, 0}, Route_point{x, 160, 0}}
     });
   }
   EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
 }
 TEST(RoutingConnectivity, SingleConnectionNeedsARouteOnlyToJoinKnownPorts) {
   Fixture f;
-  auto&   pin = f.tech.macros.at("cell").pins.at("A");
+  auto& pin = f.tech.macros.at("cell").pins.at("A");
   pin.shapes.push_back({
-      "M1",
-      {.09, .15, .11, .17}
+      "M1", {.09, .15, .11, .17}
   });
   pin.ports = {
       {0, {}},
@@ -95,7 +92,7 @@ TEST(RoutingConnectivity, SingleConnectionNeedsARouteOnlyToJoinKnownPorts) {
   };
   pin.must_join_all_ports = true;
   const Route_components cells(f.fp);
-  Net                    net;
+  Net net;
   net.connections = {
       {"a", "A"}
   };
@@ -116,7 +113,7 @@ TEST(RoutingConnectivity, FullTraceAndBrokenWireOrVia) {
   broken.wires[0].paths.erase(broken.wires[0].paths.begin());
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, broken).connected);
   f.tech.vias["via"].shapes[1].rect = {.02, .02, .03, .03};
-  const auto malformed              = check_route_connectivity(f.tech, f.fp, f.net);
+  const auto malformed = check_route_connectivity(f.tech, f.fp, f.net);
   EXPECT_FALSE(malformed.connected);
   EXPECT_EQ(malformed.reason, "cut does not contact both via landings");
 }
@@ -134,21 +131,21 @@ TEST(RoutingConnectivity, RectanglesConnectOnCurrentLayerAndPreserveAnchor) {
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
 }
 TEST(RoutingConnectivity, ReusableIndexTracksPlacementAndRejectsForeignOrResizedFrames) {
-  Fixture          f;
+  Fixture f;
   Route_components index(f.fp);
   EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net, &index).connected);
   f.fp.components[1].place.x += 500;
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net, &index).connected);
   f.fp.components[1].place.x -= 500;
-  auto copy                   = f.fp;
+  auto copy = f.fp;
   EXPECT_FALSE(check_route_connectivity(f.tech, copy, f.net, &index).connected);
   f.fp.components.push_back(f.fp.components.front());
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net, &index).connected);
   EXPECT_THROW(Route_components{f.fp}, std::invalid_argument);
 }
 TEST(RoutingConnectivity, TrialRulesReuseTheComponentIndex) {
-  Fixture                 f;
-  Route_components        index(f.fp);
+  Fixture f;
+  Route_components index(f.fp);
   const Route_width_rules trial{
       {"wide", {{"M1", 40}, {"M2", 40}}}
   };
@@ -168,25 +165,22 @@ TEST(RoutingConnectivity, TrialRulesReuseTheComponentIndex) {
 TEST(RoutingConnectivity, IslandsAndPointContactDoNotConnect) {
   Fixture f;
   f.net.wires[0].paths.push_back({
-      "M2",
-      {},
-      {},
-      {Route_point{300, 300, 0}, Route_point{400, 300, 0}}
+      "M2", {},
+       {},
+       {Route_point{300, 300, 0}, Route_point{400, 300, 0}}
   });
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
   // Via landing corner at (1110,110) only touches this island at that point.
   f.net.wires[0].paths.back() = {
-      "M2",
-      {},
-      {},
-      {Route_point{1110, 120, 0}, Route_point{1200, 120, 0}}
+      "M2", {},
+       {},
+       {Route_point{1110, 120, 0}, Route_point{1200, 120, 0}}
   };
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
   f.net.wires[0].paths.back() = {
-      "M2",
-      {},
-      {},
-      {Route_point{1090, 120, 0}, Route_point{1200, 120, 0}}
+      "M2", {},
+       {},
+       {Route_point{1090, 120, 0}, Route_point{1200, 120, 0}}
   };
   EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
 }
@@ -194,20 +188,20 @@ TEST(RoutingConnectivity, UnsupportedAndMissingEndpointsFailClosed) {
   Fixture f;
   f.net.connections[1].instance = "PIN";
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
-  f.net.connections[1].instance                     = "b";
+  f.net.connections[1].instance = "b";
   f.tech.macros["cell"].pins["A"].shapes[0].rect.xh = .09;
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
 }
 
 TEST(RoutingConnectivity, RotatedDieTerminalMustTouchTheRoute) {
-  Fixture  f;
+  Fixture f;
   Terminal terminal;
-  terminal.name        = "out";
-  terminal.x           = 1100;
-  terminal.y           = 150;
-  terminal.status      = Status::FIXED;
+  terminal.name = "out";
+  terminal.x = 1100;
+  terminal.y = 150;
+  terminal.status = Status::FIXED;
   terminal.orientation = Orientation::E;
-  terminal.shapes      = {
+  terminal.shapes = {
       {"M2", {40, -10, 60, 10}}
   };
   f.fp.terminals.push_back(terminal);
@@ -217,17 +211,17 @@ TEST(RoutingConnectivity, RotatedDieTerminalMustTouchTheRoute) {
   // Without the rotation, the pin sits above the wire and must not connect.
   f.fp.terminals[0].orientation = Orientation::N;
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
-  f.fp.terminals[0].orientation  = Orientation::E;
-  f.fp.terminals[0].x           += 100;
+  f.fp.terminals[0].orientation = Orientation::E;
+  f.fp.terminals[0].x += 100;
   EXPECT_FALSE(check_route_connectivity(f.tech, f.fp, f.net).connected);
 }
 
 TEST(RoutingConnectivity, DieTerminalRequiresUniquePlacedRectangularGeometry) {
-  Fixture  f;
+  Fixture f;
   Terminal terminal;
-  terminal.name   = "out";
-  terminal.x      = 1100;
-  terminal.y      = 100;
+  terminal.name = "out";
+  terminal.x = 1100;
+  terminal.y = 100;
   terminal.status = Status::FIXED;
   terminal.shapes = {
       {"M1", {-10, -10, 10, 10}}
@@ -248,8 +242,8 @@ TEST(RoutingConnectivity, DieTerminalRequiresUniquePlacedRectangularGeometry) {
 }
 
 TEST(RoutingConnectivity, ConductorsRequireEveryRealIncomingComponent) {
-  Fixture                  f;
-  auto                     paths = f.net.wires.front().paths;
+  Fixture f;
+  auto paths = f.net.wires.front().paths;
   const std::vector<Shape> incoming{
       {"M1",    {90, 90, 110, 110}},
       {"M1", {1090, 90, 1110, 110}}
@@ -261,10 +255,9 @@ TEST(RoutingConnectivity, ConductorsRequireEveryRealIncomingComponent) {
   EXPECT_FALSE(check_conductor_connectivity(f.tech, f.fp, paths, incoming, {}).connected);
   paths = f.net.wires.front().paths;
   paths.push_back({
-      "M2",
-      {},
-      {},
-      {Route_point{300, 300, 0}, Route_point{400, 300, 0}}
+      "M2", {},
+       {},
+       {Route_point{300, 300, 0}, Route_point{400, 300, 0}}
   });
   EXPECT_FALSE(check_conductor_connectivity(f.tech, f.fp, paths, incoming, {}).connected);
   // The existing whole-net API still requires its original source endpoints.
@@ -273,7 +266,7 @@ TEST(RoutingConnectivity, ConductorsRequireEveryRealIncomingComponent) {
 }
 
 TEST(RoutingConnectivity, ConductorLayersNeedAnActualNativeVia) {
-  Fixture                  f;
+  Fixture f;
   const std::vector<Shape> incoming{
       {"M1", {90, 90, 110, 110}},
       {"M2", {90, 90, 110, 110}}
@@ -286,7 +279,7 @@ TEST(RoutingConnectivity, ConductorLayersNeedAnActualNativeVia) {
 }
 
 TEST(RoutingConnectivity, OnlyActualPhysicalPinsHaveIntrinsicShapeEquivalence) {
-  Fixture                  f;
+  Fixture f;
   const std::vector<Shape> pieces{
       {"M1",    {90, 90, 110, 110}},
       {"M1", {1090, 90, 1110, 110}}
@@ -309,8 +302,7 @@ TEST(RoutingConnectivity, ConductorInputMustBeNonemptyNativeMetal) {
   };
   EXPECT_TRUE(check_conductor_connectivity(f.tech, f.fp, {}, metal, {}).connected);
   metal.push_back({
-      "M1",
-      {20, 10, 30, 20}
+      "M1", {20, 10, 30, 20}
   });
   EXPECT_TRUE(check_conductor_connectivity(f.tech, f.fp, {}, metal, {}).connected);
   metal.back().rect = {20, 20, 30, 30};
@@ -319,8 +311,7 @@ TEST(RoutingConnectivity, ConductorInputMustBeNonemptyNativeMetal) {
   metal.front().rect.xl = 10.5;
   EXPECT_FALSE(check_conductor_connectivity(f.tech, f.fp, {}, metal, {}).connected);
   metal.front() = {
-      "V1",
-      {10, 10, 20, 20}
+      "V1", {10, 10, 20, 20}
   };
   EXPECT_FALSE(check_conductor_connectivity(f.tech, f.fp, {}, metal, {}).connected);
 }

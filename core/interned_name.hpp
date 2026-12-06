@@ -32,28 +32,28 @@ namespace livehd {
 class Name {
 public:
   Name() noexcept : s_(&empty_text()) {}
-  Name(std::string_view text) : s_(intern(text)) {}    // NOLINT(google-explicit-constructor)
-  Name(const std::string& text) : s_(intern(text)) {}  // NOLINT(google-explicit-constructor)
+  Name(std::string_view text) : s_(intern(text)) {}                                                      // NOLINT(google-explicit-constructor)
+  Name(const std::string& text) : s_(intern(text)) {}                                                    // NOLINT(google-explicit-constructor)
   Name(const char* text) : s_(intern(text == nullptr ? std::string_view{} : std::string_view{text})) {}  // NOLINT
 
   [[nodiscard]] const std::string& str() const noexcept { return *s_; }
-  [[nodiscard]] std::string_view   view() const noexcept { return *s_; }
+  [[nodiscard]] std::string_view view() const noexcept { return *s_; }
   operator const std::string&() const noexcept { return *s_; }  // NOLINT(google-explicit-constructor)
   operator std::string_view() const noexcept { return *s_; }    // NOLINT(google-explicit-constructor)
   const std::string* operator->() const noexcept { return s_; }
   const std::string& operator*() const noexcept { return *s_; }
 
   // The read-only part of std::string that callers use directly.
-  [[nodiscard]] bool        empty() const noexcept { return s_->empty(); }
-  [[nodiscard]] size_t      size() const noexcept { return s_->size(); }
-  [[nodiscard]] size_t      length() const noexcept { return s_->size(); }
+  [[nodiscard]] bool empty() const noexcept { return s_->empty(); }
+  [[nodiscard]] size_t size() const noexcept { return s_->size(); }
+  [[nodiscard]] size_t length() const noexcept { return s_->size(); }
   [[nodiscard]] const char* c_str() const noexcept { return s_->c_str(); }
   [[nodiscard]] const char* data() const noexcept { return s_->data(); }
-  [[nodiscard]] auto        begin() const noexcept { return s_->begin(); }
-  [[nodiscard]] auto        end() const noexcept { return s_->end(); }
-  [[nodiscard]] char        front() const { return s_->front(); }
-  [[nodiscard]] char        back() const { return s_->back(); }
-  [[nodiscard]] char        operator[](size_t i) const { return (*s_)[i]; }
+  [[nodiscard]] auto begin() const noexcept { return s_->begin(); }
+  [[nodiscard]] auto end() const noexcept { return s_->end(); }
+  [[nodiscard]] char front() const { return s_->front(); }
+  [[nodiscard]] char back() const { return s_->back(); }
+  [[nodiscard]] char operator[](size_t i) const { return (*s_)[i]; }
   template <class... A>
   [[nodiscard]] bool starts_with(A&&... a) const {
     return s_->starts_with(std::forward<A>(a)...);
@@ -101,10 +101,8 @@ public:
 
   // Comparison and concatenation are hidden friends: they are found only when an operand IS a Name, so text
   // compared with text never converts to one.
-  friend bool                 operator==(const Name& a, const Name& b) noexcept { return a.s_ == b.s_; }
-  friend std::strong_ordering operator<=>(const Name& a, const Name& b) noexcept {
-    return a.s_ == b.s_ ? std::strong_ordering::equal : order(*a.s_, *b.s_);
-  }
+  friend bool operator==(const Name& a, const Name& b) noexcept { return a.s_ == b.s_; }
+  friend std::strong_ordering operator<=>(const Name& a, const Name& b) noexcept { return a.s_ == b.s_ ? std::strong_ordering::equal : order(*a.s_, *b.s_); }
   // Against text (a literal, a std::string, a std::string_view) the comparison is by content and builds no Name.
   template <class T>
     requires(std::convertible_to<const T&, std::string_view> && !std::same_as<std::remove_cvref_t<T>, Name>)
@@ -139,7 +137,7 @@ public:
     return std::move(a);
   }
 
-  friend std::ostream&    operator<<(std::ostream& os, const Name& name) { return os << name.str(); }
+  friend std::ostream& operator<<(std::ostream& os, const Name& name) { return os << name.str(); }
   // fmt finds this by argument-dependent lookup.
   friend std::string_view format_as(const Name& name) noexcept { return name.view(); }
 
@@ -179,17 +177,17 @@ public:
       assign(instance + ":" + pin);
     } else {
       instance_ = instance;
-      pin_      = pin;
+      pin_ = pin;
     }
   }
 
-  [[nodiscard]] bool        empty() const noexcept { return bare() && pin_.empty(); }
+  [[nodiscard]] bool empty() const noexcept { return bare() && pin_.empty(); }
   // A top-level terminal (or any text without ':').
-  [[nodiscard]] bool        bare() const noexcept { return instance_ == bare_marker(); }
+  [[nodiscard]] bool bare() const noexcept { return instance_ == bare_marker(); }
   // The part before the last ':' (empty for a bare label) and the part after it (the whole text for a bare label).
-  [[nodiscard]] Name        instance() const noexcept { return bare() ? Name() : instance_; }
+  [[nodiscard]] Name instance() const noexcept { return bare() ? Name() : instance_; }
   [[nodiscard]] const Name& pin() const noexcept { return pin_; }
-  [[nodiscard]] size_t      size() const noexcept { return bare() ? pin_.size() : instance_.size() + 1 + pin_.size(); }
+  [[nodiscard]] size_t size() const noexcept { return bare() ? pin_.size() : instance_.size() + 1 + pin_.size(); }
   [[nodiscard]] std::string str() const {
     if (bare()) {
       return pin_.str();
@@ -223,7 +221,7 @@ public:
     const auto at = pin_.find(c);
     return at == std::string::npos ? at : instance_.size() + 1 + at;
   }
-  [[nodiscard]] bool        starts_with(std::string_view prefix) const { return str().starts_with(prefix); }
+  [[nodiscard]] bool starts_with(std::string_view prefix) const { return str().starts_with(prefix); }
   [[nodiscard]] std::string substr(size_t pos = 0, size_t count = std::string::npos) const {
     if (!bare() && pos == 0 && count == instance_.size()) {
       return instance_.str();
@@ -269,18 +267,16 @@ public:
     return a ^ (b + 0x9e3779b97f4a7c15ULL + (a << 6) + (a >> 2));
   }
   friend std::ostream& operator<<(std::ostream& os, const Pin_label& label) { return os << label.str(); }
-  friend std::string   format_as(const Pin_label& label) { return label.str(); }
+  friend std::string format_as(const Pin_label& label) { return label.str(); }
 
 private:
   // The text as up to three pieces, compared as if joined.
   struct Parts {
     std::string_view piece[3];
   };
-  [[nodiscard]] Parts parts() const noexcept {
-    return bare() ? Parts{pin_.view(), {}, {}} : Parts{instance_.view(), std::string_view(":"), pin_.view()};
-  }
+  [[nodiscard]] Parts parts() const noexcept { return bare() ? Parts{pin_.view(), {}, {}} : Parts{instance_.view(), std::string_view(":"), pin_.view()}; }
   static std::strong_ordering order(const Parts& a, const Parts& b) noexcept {
-    size_t           ia = 0, ib = 0;
+    size_t ia = 0, ib = 0;
     std::string_view sa = a.piece[0], sb = b.piece[0];
     for (;;) {
       while (sa.empty() && ia < 2) {
@@ -290,9 +286,7 @@ private:
         sb = b.piece[++ib];
       }
       if (sa.empty() || sb.empty()) {
-        return sa.empty() && sb.empty() ? std::strong_ordering::equal
-               : sa.empty()             ? std::strong_ordering::less
-                                        : std::strong_ordering::greater;
+        return sa.empty() && sb.empty() ? std::strong_ordering::equal : sa.empty() ? std::strong_ordering::less : std::strong_ordering::greater;
       }
       const size_t n = std::min(sa.size(), sb.size());
       if (const int c = std::char_traits<char>::compare(sa.data(), sb.data(), n); c != 0) {
@@ -305,10 +299,10 @@ private:
   void assign(std::string_view text) {
     if (const auto colon = text.rfind(':'); colon == std::string_view::npos) {
       instance_ = bare_marker();
-      pin_      = Name(text);
+      pin_ = Name(text);
     } else {
       instance_ = Name(text.substr(0, colon));
-      pin_      = Name(text.substr(colon + 1));
+      pin_ = Name(text.substr(colon + 1));
     }
   }
   static Name bare_marker() noexcept;

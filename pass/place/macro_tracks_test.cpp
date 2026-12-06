@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "macro_tracks.hpp"
 
 #include <algorithm>
@@ -9,40 +11,39 @@ namespace livehd::placement {
 namespace {
 std::pair<physical::Technology, physical::Floorplan> track_fixture() {
   physical::Technology tech;
-  tech.dbu           = 1;
+  tech.dbu = 1;
   tech.sites["grid"] = {6, 10, true};
-  auto& vertical     = tech.layers["V"];
+  auto& vertical = tech.layers["V"];
   vertical.direction = "VERTICAL";
-  vertical.width     = 2;
+  vertical.width = 2;
   vertical.pitch_x = vertical.pitch_y = 4;
   vertical.offset_x = vertical.offset_y = 1;
-  vertical.has_offset                   = true;
-  auto& horizontal                      = tech.layers["H"];
-  horizontal.direction                  = "HORIZONTAL";
-  horizontal.width                      = 2;
+  vertical.has_offset = true;
+  auto& horizontal = tech.layers["H"];
+  horizontal.direction = "HORIZONTAL";
+  horizontal.width = 2;
   horizontal.pitch_x = horizontal.pitch_y = 6;
   horizontal.offset_x = horizontal.offset_y = 3;
-  horizontal.has_offset                     = true;
-  auto& macro                               = tech.macros["ram"];
-  macro.klass                               = "BLOCK";
-  macro.width                               = 11;
-  macro.height                              = 13;
+  horizontal.has_offset = true;
+  auto& macro = tech.macros["ram"];
+  macro.klass = "BLOCK";
+  macro.width = 11;
+  macro.height = 13;
   macro.symmetry_x = macro.symmetry_y = true;
-  macro.pins["A"]                     = {"INPUT", "SIGNAL", {{"V", {1, 0, 3, 4}}}};
-  macro.pins["B"]                     = {"INPUT", "SIGNAL", {{"V", {5, 0, 7, 4}}}};
-  macro.pins["Y"]                     = {"OUTPUT", "SIGNAL", {{"H", {0, 2, 6, 4}}}};
-  macro.pins["power"]                 = {"INOUT", "POWER", {{"V", {3, 0, 5, 4}}}};
-  auto& core                          = tech.macros["cell"];
-  core.klass                          = "CORE";
-  core.width                          = 6;
-  core.height                         = 10;
-  core.site                           = "grid";
+  macro.pins["A"] = {"INPUT", "SIGNAL", {{"V", {1, 0, 3, 4}}}};
+  macro.pins["B"] = {"INPUT", "SIGNAL", {{"V", {5, 0, 7, 4}}}};
+  macro.pins["Y"] = {"OUTPUT", "SIGNAL", {{"H", {0, 2, 6, 4}}}};
+  macro.pins["power"] = {"INOUT", "POWER", {{"V", {3, 0, 5, 4}}}};
+  auto& core = tech.macros["cell"];
+  core.klass = "CORE";
+  core.width = 6;
+  core.height = 10;
+  core.site = "grid";
   physical::Floorplan fp;
   fp.dbu = 1;
   fp.die = {0, 0, 120, 100};
   for (int row = 0; row < 10; ++row) {
-    fp.rows.push_back(
-        {"r" + std::to_string(row), "grid", 0, 10 * row, 20, 6, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+    fp.rows.push_back({"r" + std::to_string(row), "grid", 0, 10 * row, 20, 6, row % 2 ? physical::Orientation::FS : physical::Orientation::N});
   }
   fp.tracks = {
       {"X", "V", 3, 30, 4},
@@ -52,15 +53,14 @@ std::pair<physical::Technology, physical::Floorplan> track_fixture() {
 }
 physical::Component track_macro(physical::Orientation orientation = physical::Orientation::N) {
   Ann_place p(30, 30, 11, 13);
-  p.status      = Ann_place::Status::PLACED;
+  p.status = Ann_place::Status::PLACED;
   p.orientation = orientation;
   return {"ram0", "ram", p};
 }
 }  // namespace
 TEST(Placement, MacroTrackAlignmentUsesOrientedPinsAndImportedTrackPhase) {
   const auto [tech, fp] = track_fixture();
-  for (auto orientation :
-       {physical::Orientation::N, physical::Orientation::S, physical::Orientation::FN, physical::Orientation::FS}) {
+  for (auto orientation : {physical::Orientation::N, physical::Orientation::S, physical::Orientation::FN, physical::Orientation::FS}) {
     std::vector<physical::Component> cells{track_macro(orientation)};
     legalize_macro_tracks(tech, fp, cells, 2, 2, true);
     const auto& p = cells.front().place;
@@ -84,8 +84,7 @@ TEST(Placement, MacroTrackLatticeAgreesWithWhatTheLegalizerDemandsOfAFixedMacro)
     };
     return hit(l.phases[0], l.period[0], x) && hit(l.phases[1], l.period[1], y);
   };
-  for (auto orientation :
-       {physical::Orientation::N, physical::Orientation::S, physical::Orientation::FN, physical::Orientation::FS}) {
+  for (auto orientation : {physical::Orientation::N, physical::Orientation::S, physical::Orientation::FN, physical::Orientation::FS}) {
     const auto lattice = macro_track_lattice(tech, fp, "ram", orientation);
     ASSERT_TRUE(lattice.has_value());
     EXPECT_EQ(lattice->pins, 3u);  // the power pin does not constrain
@@ -99,8 +98,8 @@ TEST(Placement, MacroTrackLatticeAgreesWithWhatTheLegalizerDemandsOfAFixedMacro)
       for (int dy = 0; dy < 12; ++dy) {
         const auto x = 30 + dx, y = 30 + dy;
         std::vector<physical::Component> fixed{track_macro(orientation)};
-        fixed.front().place.x      = x;
-        fixed.front().place.y      = y;
+        fixed.front().place.x = x;
+        fixed.front().place.y = y;
         fixed.front().place.status = Ann_place::Status::FIXED;
         if (on(*lattice, x, y)) {
           any_hit = true;
@@ -213,9 +212,7 @@ TEST(Placement, DenseSignalFaceLeavesRowsForBuffersAcrossTheBank) {
   auto& m = tech.macros.at("ram");
   m.width = 48;
   m.pins.clear();
-  const auto pin = [&](int x) {
-    return physical::Pin{"OUTPUT", "SIGNAL", {{"V", {double(x - 1), 0, double(x + 1), 3}}}};
-  };
+  const auto pin = [&](int x) { return physical::Pin{"OUTPUT", "SIGNAL", {{"V", {double(x - 1), 0, double(x + 1), 3}}}}; };
   for (int x : {6, 10, 14, 18, 22, 26, 30, 34, 38}) {
     m.pins.emplace(std::to_string(x), pin(x));
   }
@@ -306,7 +303,7 @@ TEST(Placement, DeepBoundaryColumnKeepsAnEntranceToItsInnerBanks) {
       }
       for (int i : {1, 3}) {
         const auto inward = (trial[i].place.x - bank[i].place.x) * (left ? 1 : -1);
-        EXPECT_GE(inward, 39);  // Keep row ends for both nearby cells and post-CTS buffers.
+        EXPECT_GE(inward, 39);     // Keep row ends for both nearby cells and post-CTS buffers.
         EXPECT_EQ(inward % 6, 0);  // Keep the horizontal site phase.
         EXPECT_EQ(trial[i].place.y, bank[i].place.y);
       }
@@ -319,23 +316,22 @@ TEST(Placement, DeepBoundaryColumnKeepsAnEntranceToItsInnerBanks) {
 
 TEST(Placement, InteriorOfTallCoreBankKeepsAnAccessibleSideChannel) {
   auto [tech, fp] = track_fixture();
-  auto& ram       = tech.macros.at("ram");
+  auto& ram = tech.macros.at("ram");
   ram.pins.clear();
-  ram.width  = 32;
+  ram.width = 32;
   ram.height = 26;
-  fp.die.yh  = 300;
+  fp.die.yh = 300;
   for (int r = 10; r < 30; ++r) {
-    fp.rows.push_back(
-        {"r" + std::to_string(r), "grid", 0, r * 10, 20, 6, r % 2 ? physical::Orientation::FS : physical::Orientation::N});
+    fp.rows.push_back({"r" + std::to_string(r), "grid", 0, r * 10, 20, 6, r % 2 ? physical::Orientation::FS : physical::Orientation::N});
   }
   std::vector<physical::Component> bank;
   for (int i = 0; i < 3; ++i) {
-    auto c         = track_macro();
-    c.name         = "bank" + std::to_string(i);
-    c.place.width  = 32;
+    auto c = track_macro();
+    c.name = "bank" + std::to_string(i);
+    c.place.width = 32;
     c.place.height = 26;
-    c.place.x      = 85;
-    c.place.y      = 82 + 31 * i;
+    c.place.x = 85;
+    c.place.y = 82 + 31 * i;
     bank.push_back(c);
   }
   // The three halos cover 92 of 300 DBU. The middle SRAM is 46 DBU from either
@@ -350,7 +346,7 @@ TEST(Placement, InteriorOfTallCoreBankKeepsAnAccessibleSideChannel) {
 
   // With a full row between the banks, all three already have an entrance.
   bank.back().place.y += 10;
-  trial                = bank;
+  trial = bank;
   legalize_macro_tracks(tech, fp, trial, 2, 2, true);
   EXPECT_EQ(trial, bank);
 }
@@ -391,15 +387,15 @@ TEST(Placement, WideSideHaloNeverClosesAnExistingChannel) {
 TEST(Placement, MacroTrackAlignmentKeepsTheMacroChannel) {
   const auto [tech, fp] = track_fixture();
   for (const int64_t channel : {0, 5}) {
-    auto right    = track_macro();
-    right.name    = "ram1";
+    auto right = track_macro();
+    right.name = "ram1";
     right.place.x = 30 + 11;  // abutting on the right
     std::vector<physical::Component> cells{track_macro(), right};
     legalize_macro_tracks(tech, fp, cells, 0, 0, true, channel, channel);
-    const auto& a     = cells[0].place;
-    const auto& b     = cells[1].place;
-    const auto  gap_x = std::max(b.x - (a.x + a.width), a.x - (b.x + b.width));
-    const auto  gap_y = std::max(b.y - (a.y + a.height), a.y - (b.y + b.height));
+    const auto& a = cells[0].place;
+    const auto& b = cells[1].place;
+    const auto gap_x = std::max(b.x - (a.x + a.width), a.x - (b.x + b.width));
+    const auto gap_y = std::max(b.y - (a.y + a.height), a.y - (b.y + b.height));
     EXPECT_GE(std::max(gap_x, gap_y), channel) << gap_x << ' ' << gap_y;
     if (channel) {
       // Exact clearance on the track lattice: at most one track period (4 in x, 6 in y) beyond the channel.
@@ -409,7 +405,7 @@ TEST(Placement, MacroTrackAlignmentKeepsTheMacroChannel) {
 }
 
 TEST(Placement, VirtualMemoryTrackAlignmentPreservesExplicitFixedOrigins) {
-  auto [tech, fp]                     = track_fixture();
+  auto [tech, fp] = track_fixture();
   tech.macros.at("ram").virtual_proxy = true;
   std::vector<physical::Component> cells{track_macro()};
   cells.front().place.status = Ann_place::Status::FIXED;
@@ -426,17 +422,17 @@ TEST(Placement, VirtualMemoryTrackAlignmentPreservesExplicitFixedOrigins) {
 
 namespace {
 void check_distant_track_aligned_space(bool virtual_proxy) {
-  auto [tech, fp]                     = track_fixture();
+  auto [tech, fp] = track_fixture();
   tech.macros.at("ram").virtual_proxy = virtual_proxy;
-  fp.die                             = {0, 0, 1200, 1200};
+  fp.die = {0, 0, 1200, 1200};
   fp.rows.clear();
   for (int y = 0; y < 1200; y += 10) {
     fp.rows.push_back({"r" + std::to_string(y), "grid", 0, y, 200, 6, physical::Orientation::N});
   }
   fp.tracks[0].count = 280;  // Finite tracks end before the far edge of the die.
   fp.tracks[1].count = 190;
-  auto& blocked      = fp.blockages.emplace_back().rectangles;
-  blocked            = {
+  auto& blocked = fp.blockages.emplace_back().rectangles;
+  blocked = {
       {  0, 0,  990, 1200},
       {990, 0, 1200,  990}
   };
@@ -444,13 +440,13 @@ void check_distant_track_aligned_space(bool virtual_proxy) {
   for (int i = 70; i < 690; i += 6) {
     blocked.push_back({double(i), double(i), double(i + 1), double(i + 1)});
   }
-  auto fixed         = track_macro();
-  fixed.name         = "fixed";
-  fixed.place.x      = 1001;
-  fixed.place.y      = 995;
+  auto fixed = track_macro();
+  fixed.name = "fixed";
+  fixed.place.x = 1001;
+  fixed.place.y = 995;
   fixed.place.status = Ann_place::Status::FIXED;
-  auto second        = track_macro();
-  second.name        = "ram1";
+  auto second = track_macro();
+  second.name = "ram1";
   std::vector<physical::Component> cells{track_macro(), fixed, second};
   ASSERT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 2, 2, true, 12, 12));
   EXPECT_EQ(cells[1], fixed);
@@ -464,9 +460,9 @@ void check_distant_track_aligned_space(bool virtual_proxy) {
     EXPECT_EQ((p.y + 3 - 2) % 6, 0);
     for (int j = 0; j < 3; ++j) {
       if (i != j) {
-        const auto& q     = cells[j].place;
-        const auto  gap_x = std::max(p.x - q.x - q.width, q.x - p.x - p.width);
-        const auto  gap_y = std::max(p.y - q.y - q.height, q.y - p.y - p.height);
+        const auto& q = cells[j].place;
+        const auto gap_x = std::max(p.x - q.x - q.width, q.x - p.x - p.width);
+        const auto gap_y = std::max(p.y - q.y - q.height, q.y - p.y - p.height);
         EXPECT_GE(std::max(gap_x, gap_y), 12);
       }
     }
@@ -481,25 +477,21 @@ void check_distant_track_aligned_space(bool virtual_proxy) {
   EXPECT_THROW(legalize_macro_tracks(tech, fp, cells, 2, 2, true, 12, 12), Macro_placement_no_space);
   EXPECT_EQ(cells, saved);
 }
-}
+}  // namespace
 
-TEST(Placement, VirtualMemoryFindsDistantTrackAlignedSpaceWithClearance) {
-  check_distant_track_aligned_space(true);
-}
+TEST(Placement, VirtualMemoryFindsDistantTrackAlignedSpaceWithClearance) { check_distant_track_aligned_space(true); }
 
-TEST(Placement, HardMacroFindsDistantTrackAlignedSpaceWithClearance) {
-  check_distant_track_aligned_space(false);
-}
+TEST(Placement, HardMacroFindsDistantTrackAlignedSpaceWithClearance) { check_distant_track_aligned_space(false); }
 
 TEST(Placement, RigidMacroTrackAlignmentUsesOneTranslationAcrossMastersAndOrientations) {
-  auto [tech, fp]             = track_fixture();
+  auto [tech, fp] = track_fixture();
   tech.macros.at("ram").width = 12;
   tech.macros.emplace("different_master", tech.macros.at("ram"));
   auto a = track_macro(), b = track_macro(physical::Orientation::FN);
-  a.place.width = b.place.width  = 12;
-  b.name                         = "other_hierarchy/ram1";
-  b.macro                        = "different_master";
-  b.place.x                     += 16;
+  a.place.width = b.place.width = 12;
+  b.name = "other_hierarchy/ram1";
+  b.macro = "different_master";
+  b.place.x += 16;
   std::vector<physical::Component> cells{a, b};
   ASSERT_NO_THROW(legalize_rigid_macro_tracks(tech, fp, cells, {1, 1}, 2, 2, true));
   EXPECT_EQ(cells[1].place.x - cells[0].place.x, 16);
@@ -513,15 +505,15 @@ TEST(Placement, RigidMacroTrackAlignmentUsesOneTranslationAcrossMastersAndOrient
   EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 2, 2, false));
   // An incompatible frozen internal pitch must reject rather than splitting
   // the block to put individual pins on different track phases.
-  cells              = {a, b};
-  cells[1].place.x  -= 1;
-  const auto before  = cells;
+  cells = {a, b};
+  cells[1].place.x -= 1;
+  const auto before = cells;
   EXPECT_THROW(legalize_rigid_macro_tracks(tech, fp, cells, {1, 1}, 2, 2, true), std::runtime_error);
   EXPECT_EQ(cells, before);
 }
 TEST(Placement, RigidMacroTrackAlignmentPreservesEachMembersSupportedPins) {
-  auto [tech, fp]             = track_fixture();
-  fp.tracks.front().start     = 0;
+  auto [tech, fp] = track_fixture();
+  fp.tracks.front().start = 0;
   tech.macros.at("ram").width = 12;
   tech.macros.at("ram").pins.clear();
   const auto pin = [](std::initializer_list<int> phases) {
@@ -529,8 +521,7 @@ TEST(Placement, RigidMacroTrackAlignmentPreservesEachMembersSupportedPins) {
     for (const int phase : phases) {
       const double center = 4 - phase;
       p.shapes.push_back({
-          "V",
-          {center - .4, 1, center + .4, 2}
+          "V", {center - .4, 1, center + .4, 2}
       });
     }
     return p;
@@ -540,15 +531,15 @@ TEST(Placement, RigidMacroTrackAlignmentPreservesEachMembersSupportedPins) {
   tech.macros.emplace("other", tech.macros.at("ram"));
   auto& other = tech.macros.at("other");
   other.pins.clear();
-  other.pins["D"]         = pin({0, 1});
-  other.pins["E"]         = pin({0, 1});
+  other.pins["D"] = pin({0, 1});
+  other.pins["E"] = pin({0, 1});
   other.pins["ignored_F"] = pin({2});
   other.pins["ignored_G"] = pin({2});
   auto a = track_macro(), b = track_macro();
-  a.place.width = b.place.width  = 12;
-  b.name                         = "ram1";
-  b.macro                        = "other";
-  b.place.x                     += 18;
+  a.place.width = b.place.width = 12;
+  b.name = "ram1";
+  b.macro = "other";
+  b.place.x += 18;
   std::vector<physical::Component> cells{a, b};
   // Each standalone abstract selects its supported pins. Combining all raw
   // pins would tie at another phase and silently discard D/E from the union.
@@ -561,17 +552,17 @@ TEST(Placement, RigidMacroTrackAlignmentPreservesEachMembersSupportedPins) {
   EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 2, 2, false));
 }
 TEST(Placement, RigidTrackPreflightIntersectsMemberPhasesWithoutMovingThem) {
-  auto [tech, fp]             = track_fixture();
+  auto [tech, fp] = track_fixture();
   tech.macros.at("ram").width = 12;
   tech.macros.emplace("other", tech.macros.at("ram"));
   auto a = track_macro(), b = track_macro(physical::Orientation::FN);
-  a.place.width = b.place.width           = 12;
-  b.name                                  = "ram1";
-  b.macro                                 = "other";
-  b.place.x                              += 16;
-  auto                             check  = make_rigid_macro_track_checker(tech, fp);
+  a.place.width = b.place.width = 12;
+  b.name = "ram1";
+  b.macro = "other";
+  b.place.x += 16;
+  auto check = make_rigid_macro_track_checker(tech, fp);
   std::vector<physical::Component> cells{a, b};
-  const auto                       before = cells;
+  const auto before = cells;
   EXPECT_TRUE(check(cells));
   EXPECT_EQ(cells, before);
   // Translation and member ordering do not alter relative phase feasibility.
@@ -588,26 +579,24 @@ TEST(Placement, RigidTrackPreflightIntersectsMemberPhasesWithoutMovingThem) {
 }
 TEST(Placement, RigidTrackPreflightCombinesMixedLayerCoverageAcrossAxes) {
   auto [tech, fp] = track_fixture();
-  auto& macro     = tech.macros.at("ram");
+  auto& macro = tech.macros.at("ram");
   macro.pins.clear();
   const auto mixed = [](double x, double y) {
     return physical::Pin{
-        "INPUT",
-        "SIGNAL",
-        {{"V", {x - .4, 0, x + .4, 1}}, {"H", {0, y - .4, 1, y + .4}}}
+        "INPUT", "SIGNAL", {{"V", {x - .4, 0, x + .4, 1}}, {"H", {0, y - .4, 1, y + .4}}}
     };
   };
-  macro.pins["P"]      = mixed(2, 2);  // x phase 1 or y phase 0
-  macro.pins["Q"]      = mixed(1, 1);  // x phase 2 or y phase 1
-  auto other           = macro;
-  other.pins["P"]      = mixed(3, 2);  // x phase 0 or y phase 0
-  other.pins["Q"]      = mixed(4, 1);  // x phase 3 or y phase 1
+  macro.pins["P"] = mixed(2, 2);  // x phase 1 or y phase 0
+  macro.pins["Q"] = mixed(1, 1);  // x phase 2 or y phase 1
+  auto other = macro;
+  other.pins["P"] = mixed(3, 2);  // x phase 0 or y phase 0
+  other.pins["Q"] = mixed(4, 1);  // x phase 3 or y phase 1
   tech.macros["other"] = other;
   auto a = track_macro(), b = track_macro();
-  b.macro     = "other";
-  b.name      = "ram1";
-  b.place.x  += 16;
-  auto check  = make_rigid_macro_track_checker(tech, fp);
+  b.macro = "other";
+  b.name = "ram1";
+  b.place.x += 16;
+  auto check = make_rigid_macro_track_checker(tech, fp);
   // Each macro alone can serve both mixed pins. Their union has no shared
   // X/Y phase pair, despite both independent single-axis domains being full.
   EXPECT_TRUE(check({a}));
@@ -618,27 +607,26 @@ TEST(Placement, RigidTrackPreflightCombinesMixedLayerCoverageAcrossAxes) {
   EXPECT_TRUE(check({a, b}));
 }
 TEST(Placement, MacroTrackAlignmentRespectsFixedGeometryAndReportsConflicts) {
-  auto [tech, fp]       = track_fixture();
-  auto obstacle         = physical::Component{"obstacle", "cell", Ann_place(24, 20, 6, 10)};
+  auto [tech, fp] = track_fixture();
+  auto obstacle = physical::Component{"obstacle", "cell", Ann_place(24, 20, 6, 10)};
   obstacle.place.status = Ann_place::Status::FIXED;
   std::vector<physical::Component> cells{track_macro(), obstacle};
   legalize_macro_tracks(tech, fp, cells, 2, 2, true);
   EXPECT_EQ(cells.back(), obstacle);
   EXPECT_TRUE(cells.front().place.x - 2 >= 30 || cells.front().place.y - 2 >= 30);
-  auto bad         = track_macro();
+  auto bad = track_macro();
   bad.place.status = Ann_place::Status::FIXED;
-  cells            = {bad};
+  cells = {bad};
   EXPECT_THROW(legalize_macro_tracks(tech, fp, cells, 0, 0, true), std::runtime_error);
   EXPECT_EQ(cells.front(), bad);
-  cells                                  = {track_macro()};
+  cells = {track_macro()};
   tech.macros.at("ram").pins["conflict"] = {"INPUT", "SIGNAL", {{"V", {3, 0, 5, 4}}}};
   // No phase serves all three V pins: keep the phase serving A and B.
   EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 0, 0, true));
   EXPECT_EQ((cells.front().place.x + 2 - 3) % 4, 0);
   cells = {track_macro()};
   tech.macros.at("ram").pins["conflict"].shapes.push_back({
-      "H",
-      {0, 2, 6, 4}
+      "H", {0, 2, 6, 4}
   });
   EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 0, 0, true));
 }
@@ -650,16 +638,16 @@ TEST(Placement, MacroTrackAlignmentHonorsManufacturingGridAndExplicitLefFallback
   EXPECT_EQ((cells.front().place.x + 2 - 1) % 4, 0);
   EXPECT_EQ(cells.front().place.y % 6, 0);
   tech.layers.at("V").has_offset = tech.layers.at("H").has_offset = false;
-  cells                                                           = {track_macro()};
+  cells = {track_macro()};
   legalize_macro_tracks(tech, fp, cells, 0, 0, true);
   EXPECT_EQ(cells.front(), track_macro());
-  auto fixture            = track_fixture();
-  tech                    = fixture.first;
-  fp                      = fixture.second;
+  auto fixture = track_fixture();
+  tech = fixture.first;
+  fp = fixture.second;
   tech.manufacturing_grid = 2;
   fp.tracks.front().start = 2;
-  fp.tracks.back().start  = 1;
-  cells                   = {track_macro()};
+  fp.tracks.back().start = 1;
+  cells = {track_macro()};
   cells.front().place.x = cells.front().place.y = 31;
   legalize_macro_tracks(tech, fp, cells, 0, 0, true);
   EXPECT_EQ(cells.front().place.x % 2, 0);
@@ -668,27 +656,27 @@ TEST(Placement, MacroTrackAlignmentHonorsManufacturingGridAndExplicitLefFallback
 TEST(Placement, MacroTrackHookUsesPhysicalHaloGeometryBeforeCellPacking) {
   namespace dp = DreamPlace::native;
   dp::Design d;
-  d.layout      = {0, 0, 24, 12, 2, 2};
+  d.layout = {0, 0, 24, 12, 2, 2};
   d.num_movable = 2;
-  d.node_x      = {8, 8};
-  d.node_y      = {4, 4};
+  d.node_x = {8, 8};
+  d.node_y = {4, 4};
   d.node_size_x = {2, 5};
   d.node_size_y = {2, 5};
-  d.node_macro  = {0, 1};
+  d.node_macro = {0, 1};
   d.node_halo_x = d.node_halo_y = {0, 2};
-  d.flat_net2pin_start          = {0, 2};
-  d.flat_net2pin                = {0, 1};
-  d.pin2node                    = {0, 1};
+  d.flat_net2pin_start = {0, 2};
+  d.flat_net2pin = {0, 1};
+  d.pin2node = {0, 1};
   d.pin_offset_x = d.pin_offset_y = {0, 0};
-  d.net_weights                   = {1};
-  d.net_mask                      = {1};
+  d.net_weights = {1};
+  d.net_mask = {1};
   d.build_maps();
   dp::Options options;
   options.max_iterations = 0;
-  options.add_fillers    = false;
+  options.add_fillers = false;
   options.bins_x = options.bins_y = 2;
-  unsigned calls                  = 0;
-  options.after_macro_legalize    = [&](dp::Design& physical) {
+  unsigned calls = 0;
+  options.after_macro_legalize = [&](dp::Design& physical) {
     ++calls;
     EXPECT_EQ(physical.node_size_x[1], 5);
     EXPECT_EQ(physical.node_size_y[1], 5);
@@ -707,12 +695,10 @@ TEST(Placement, MacroTrackHookUsesPhysicalHaloGeometryBeforeCellPacking) {
 namespace livehd::placement {
 TEST(Placement, MacroMixedAccessKeepsDistantUsefulPhaseAfterCandidateTruncation) {
   auto [tech, fp] = track_fixture();
-  auto& macro     = tech.macros.at("ram");
+  auto& macro = tech.macros.at("ram");
   macro.pins.clear();
   macro.pins["optional"] = {
-      "INPUT",
-      "SIGNAL",
-      {{"V", {1, 0, 3, 4}}, {"H", {0, 2, 6, 4}}}
+      "INPUT", "SIGNAL", {{"V", {1, 0, 3, 4}}, {"H", {0, 2, 6, 4}}}
   };
   fp.tracks = {
       {"X", "V", 3, 1, 400},
@@ -727,13 +713,13 @@ TEST(Placement, MacroMixedAccessKeepsDistantUsefulPhaseAfterCandidateTruncation)
 TEST(Placement, NativeMacroLegalityUsesExactRectanglesWithOffRowOrigins) {
   namespace dp = DreamPlace::native;
   dp::Design d;
-  d.layout             = {0, 0, 20, 10, 2, 2};
-  d.num_movable        = 2;
-  d.node_x             = {2, 2, 16};
-  d.node_y             = {1, 3.1, 0};
-  d.node_size_x        = {5, 5, 2};
-  d.node_size_y        = {2, 2, 2};
-  d.node_macro         = {1, 1, 0};
+  d.layout = {0, 0, 20, 10, 2, 2};
+  d.num_movable = 2;
+  d.node_x = {2, 2, 16};
+  d.node_y = {1, 3.1, 0};
+  d.node_size_x = {5, 5, 2};
+  d.node_size_y = {2, 2, 2};
+  d.node_macro = {1, 1, 0};
   d.flat_net2pin_start = {0};
   d.build_maps();
   EXPECT_TRUE(dp::is_legal(d));
@@ -793,8 +779,8 @@ TEST(Placement, CompactMacroStripMovesCoherentlyOntoTracksOrFailsAtomically) {
   }
   std::vector<physical::Component> cells;
   for (unsigned i = 0; i < 6; ++i) {
-    auto c    = track_macro();
-    c.name    = "ram" + std::to_string(i);
+    auto c = track_macro();
+    c.name = "ram" + std::to_string(i);
     c.place.x = 2 + 15 * i;
     c.place.y = 4;
     cells.push_back(c);
@@ -818,25 +804,25 @@ TEST(Placement, CompactMacroStripMovesCoherentlyOntoTracksOrFailsAtomically) {
 TEST(Placement, OneRowMacroRemainsAnExactObstacleThroughAllDetailedKernels) {
   namespace dp = DreamPlace::native;
   dp::Design d;
-  d.layout             = {0, 0, 24, 12, 2, 2};
-  d.num_movable        = 3;
-  d.node_x             = {8, 8, 8};
-  d.node_y             = {4, 4, 4};
-  d.node_size_x        = {2, 5, 2};
-  d.node_size_y        = {2, 2, 2};
-  d.node_macro         = {0, 1, 0};
+  d.layout = {0, 0, 24, 12, 2, 2};
+  d.num_movable = 3;
+  d.node_x = {8, 8, 8};
+  d.node_y = {4, 4, 4};
+  d.node_size_x = {2, 5, 2};
+  d.node_size_y = {2, 2, 2};
+  d.node_macro = {0, 1, 0};
   d.flat_net2pin_start = {0, 3};
-  d.flat_net2pin       = {0, 1, 2};
-  d.pin2node           = {0, 1, 2};
+  d.flat_net2pin = {0, 1, 2};
+  d.pin2node = {0, 1, 2};
   d.pin_offset_x = d.pin_offset_y = {0, 0, 0};
-  d.net_weights                   = {1};
-  d.net_mask                      = {1};
+  d.net_weights = {1};
+  d.net_mask = {1};
   d.build_maps();
   dp::Options options;
   options.max_iterations = 0;
-  options.add_fillers    = false;
+  options.add_fillers = false;
   options.bins_x = options.bins_y = 2;
-  options.after_macro_legalize    = [](dp::Design& frame) {
+  options.after_macro_legalize = [](dp::Design& frame) {
     frame.node_x[1] = 9;
     frame.node_y[1] = 3;
   };
@@ -855,26 +841,26 @@ TEST(Placement, CoherentRecoveryCannotBypassALaterFixedMacroPinFailure) {
   for (auto& row : fp.rows) {
     row.count = 17;
   }
-  auto mini   = tech.macros.at("ram");
-  mini.width  = 3;
+  auto mini = tech.macros.at("ram");
+  mini.width = 3;
   mini.height = 1;
   mini.pins.clear();
   mini.pins["P"] = {"INPUT", "SIGNAL", {{"V", {0, 0, 2, 1}}}};
   tech.macros.emplace("mini", mini);
   std::vector<physical::Component> cells;
   for (unsigned i = 0; i < 6; ++i) {
-    auto c    = track_macro();
-    c.name    = "ram" + std::to_string(i);
+    auto c = track_macro();
+    c.name = "ram" + std::to_string(i);
     c.place.x = 2 + 15 * i;
     c.place.y = 4;
     cells.push_back(c);
   }
-  auto immutable         = track_macro();
-  immutable.name         = "fixed_late";
-  immutable.macro        = "mini";
-  immutable.place.x      = 99;
-  immutable.place.y      = 29;
-  immutable.place.width  = 3;
+  auto immutable = track_macro();
+  immutable.name = "fixed_late";
+  immutable.macro = "mini";
+  immutable.place.x = 99;
+  immutable.place.y = 29;
+  immutable.place.width = 3;
   immutable.place.height = 1;
   immutable.place.status = physical::Status::FIXED;
   cells.push_back(immutable);
@@ -887,7 +873,7 @@ TEST(Placement, CoherentRecoveryCannotBypassALaterFixedMacroPinFailure) {
   }
   EXPECT_EQ(cells, original);
   cells.back().place.x = 98;
-  const auto fixed     = cells.back();
+  const auto fixed = cells.back();
   EXPECT_NO_THROW(legalize_macro_tracks(tech, fp, cells, 2, 2, true));
   EXPECT_EQ(cells.back(), fixed);
 }
@@ -899,16 +885,16 @@ namespace livehd::placement {
 TEST(Placement, MacroTrackAlignmentFollowsThePowerGridLattice) {
   const auto [tech, fp] = track_fixture();
   Pg_edge_lattice lattice;
-  lattice.period  = 30;
+  lattice.period = 30;
   lattice.channel = 12;
-  lattice.margin  = 1;
-  lattice.groups  = {{{3, 8}}};
+  lattice.margin = 1;
+  lattice.groups = {{{3, 8}}};
   Pg_macro_alignment pdn;
   pdn.axis[1] = std::move(lattice);
   std::vector<physical::Component> plain{track_macro()};
   legalize_macro_tracks(tech, fp, plain, 2, 2, true);
   std::vector<physical::Component> cells{track_macro()};
-  bool                             aligned = false;
+  bool aligned = false;
   legalize_macro_tracks(tech, fp, cells, 2, 2, true, 0, 0, &pdn, &aligned);
   EXPECT_TRUE(aligned);
   const auto& p = cells.front().place;
@@ -918,13 +904,13 @@ TEST(Placement, MacroTrackAlignmentFollowsThePowerGridLattice) {
   EXPECT_NE(p.y, plain.front().place.y);  // the plain alignment lands off the lattice here
   // A group wider than the channel admits no edge: keep the plain alignment, report the fallback.
   pdn.axis[1]->groups = {{{0, 20}}};
-  cells               = {track_macro()};
+  cells = {track_macro()};
   legalize_macro_tracks(tech, fp, cells, 2, 2, true, 0, 0, &pdn, &aligned);
   EXPECT_FALSE(aligned);
   EXPECT_EQ(cells.front().place, plain.front().place);
   // Fixed macros are never moved or checked against the lattice.
-  cells                      = {track_macro()};
-  cells.front().place        = plain.front().place;
+  cells = {track_macro()};
+  cells.front().place = plain.front().place;
   cells.front().place.status = Ann_place::Status::FIXED;
   legalize_macro_tracks(tech, fp, cells, 2, 2, false, 0, 0, &pdn, &aligned);
   EXPECT_FALSE(aligned);
@@ -936,26 +922,24 @@ TEST(Placement, MacroTrackAlignmentFollowsThePowerGridLattice) {
 TEST(Placement, RigidMacroGroupsAlignEveryMemberToThePowerGridLattice) {
   const auto [tech, fp] = track_fixture();
   Pg_edge_lattice lattice;
-  lattice.period  = 30;
+  lattice.period = 30;
   lattice.channel = 12;
-  lattice.margin  = 1;
-  lattice.groups  = {{{3, 8}}};
+  lattice.margin = 1;
+  lattice.groups = {{{3, 8}}};
   Pg_macro_alignment pdn;
   pdn.axis[1] = std::move(lattice);
   const auto stacked = [&](int64_t pitch) {
     auto a = track_macro(), b = track_macro();
-    b.name     = "ram1";
+    b.name = "ram1";
     b.place.y += pitch;  // a whole number of routing periods: one phase for the group
     return std::vector<physical::Component>{a, b};
   };
   const auto members_ok = [&](const std::vector<physical::Component>& cells) {
-    return std::all_of(cells.begin(), cells.end(), [&](const auto& c) {
-      return pdn.axis[1]->allows(c.place.y, c.place.y + c.place.height, 0, 100);
-    });
+    return std::all_of(cells.begin(), cells.end(), [&](const auto& c) { return pdn.axis[1]->allows(c.place.y, c.place.y + c.place.height, 0, 100); });
   };
   // Pitch 30: both members land on admitted edges together.
   auto aligned_cells = stacked(30);
-  bool aligned       = false;
+  bool aligned = false;
   legalize_rigid_macro_tracks(tech, fp, aligned_cells, {1, 1}, 2, 2, true, 0, 0, &pdn, &aligned);
   EXPECT_TRUE(aligned);
   EXPECT_TRUE(members_ok(aligned_cells));

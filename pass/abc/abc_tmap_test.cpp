@@ -21,11 +21,11 @@ namespace {
 namespace gu = graph_util;
 class AbcTmap : public ::testing::Test {
 protected:
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> top;
-  hhds::Node_class             flop;
-  std::string                  directory;
-  void                         SetUp() override {
+  hhds::Node_class flop;
+  std::string directory;
+  void SetUp() override {
     directory = (std::filesystem::temp_directory_path() / "abc-tmap-XXXXXX").string();
     ASSERT_NE(mkdtemp(directory.data()), nullptr);
     diag::sink().clear();
@@ -40,7 +40,7 @@ protected:
       io->set_bits(name, 1);
       io->set_unsign(name, true);
     }
-    top    = io->create_graph();
+    top = io->create_graph();
     auto x = gu::create_typed_node(*top, Ntype_op::Xor);
     top->get_input_pin("a").connect_sink(x.create_sink_pin(0));
     top->get_input_pin("b").connect_sink(x.create_sink_pin(1));
@@ -69,13 +69,13 @@ protected:
 TEST_F(AbcTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
   ASSERT_TRUE(synth::has_tmap_provider("abc"));
   usyn::Budget work{100000000};
-  auto         logical = usyn::synthesize_cmos_design(top, {}, work);
+  auto logical = usyn::synthesize_cmos_design(top, {}, work);
   ASSERT_TRUE(logical.design) << logical.reason;
   std::vector<std::string> stages;
-  synth::Tmap_options      options;
-  options.library         = "inou/prp/tests/abc/test.lib";
+  synth::Tmap_options options;
+  options.library = "inou/prp/tests/abc/test.lib";
   options.cache_directory = directory + "/mapping";
-  options.admission       = [&](std::string_view stage) {
+  options.admission = [&](std::string_view stage) {
     stages.emplace_back(stage);
     return true;
   };
@@ -106,10 +106,10 @@ TEST_F(AbcTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
   }
   mapped = std::move(warm);  // independently evaluate the restored netlist below
   hhds::GraphLibrary flat_library;
-  auto               flat = partition::flatten_hierarchy(mapped.design->top.get(), &flat_library, "flat");
+  auto flat = partition::flatten_hierarchy(mapped.design->top.get(), &flat_library, "flat");
   ASSERT_TRUE(flat);
   hhds::Node_class state;
-  unsigned         registers = 0;
+  unsigned registers = 0;
   for (auto node : flat->body().nodes()) {
     if (gu::type_op_of(node) == Ntype_op::Sub && node.get_subnode_io()->get_name() == "DFFx1") {
       state = node;
@@ -145,7 +145,7 @@ TEST_F(AbcTmap, MapsNativeUsynResultAndPreservesItsStateFunction) {
         return false;
       }
       const auto cell = node.get_subnode_io()->get_name();
-      bool       a    = eval(sink_driver(node, "A"));
+      bool a = eval(sink_driver(node, "A"));
       if (cell == "INVx1") {
         return !a;
       }
@@ -191,7 +191,7 @@ TEST_F(AbcTmap, DominoCellsArePreservedBoundaries) {
     io->set_bits(name, 1);
     io->set_unsign(name, true);
   }
-  auto       hold = io->create_graph();
+  auto hold = io->create_graph();
   const auto gate = [&](Ntype_op op, hhds::Pin_class x, hhds::Pin_class y) {
     auto node = gu::create_typed_node(*hold, op);
     x.connect_sink(gu::setup_sink_pid(node, 0));
@@ -206,9 +206,8 @@ TEST_F(AbcTmap, DominoCellsArePreservedBoundaries) {
   gu::set_ubits(q, 1);
   gu::set_pin_name(q, "state");
   const auto enable = hold->get_input_pin("b");
-  const auto nb     = gate(Ntype_op::Xor, enable, gu::create_const(*hold, *Dlop::create_integer(1)));
-  gate(Ntype_op::Or, gate(Ntype_op::And, enable, hold->get_input_pin("a")), gate(Ntype_op::And, nb, q))
-      .connect_sink(gu::setup_sink_by_name(state, "din"));
+  const auto nb = gate(Ntype_op::Xor, enable, gu::create_const(*hold, *Dlop::create_integer(1)));
+  gate(Ntype_op::Or, gate(Ntype_op::And, enable, hold->get_input_pin("a")), gate(Ntype_op::And, nb, q)).connect_sink(gu::setup_sink_by_name(state, "din"));
   hold->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(state, "clock_pin"));
   q.connect_sink(hold->get_output_pin("q"));
 
@@ -218,19 +217,13 @@ TEST_F(AbcTmap, DominoCellsArePreservedBoundaries) {
   reference.registers.push_back({.name = "DFFx1", .area = 4});
   domplace::Select_options select;
   select.policy = domplace::Select_options::Policy::all;
-  select.clock  = "clk";
+  select.clock = "clk";
   usyn::Design_options design;
   design.logical.endpoint.clock_phases = 1;
-  design.physical                      = [&](const usyn::Stateful_region& region,
-                        std::span<const std::string>
-                            names,
-                        std::span<const usyn::Physical_hint>
-                                      hints,
-                        usyn::Budget& budget) {
-    return domplace::select_physical(region, names, select, {&reference, nullptr, 0}, budget, hints);
-  };
+  design.physical = [&](const usyn::Stateful_region& region, std::span<const std::string> names, std::span<const usyn::Physical_hint> hints,
+                        usyn::Budget& budget) { return domplace::select_physical(region, names, select, {&reference, nullptr, 0}, budget, hints); };
   usyn::Budget work{100000000};
-  auto         logical = usyn::synthesize_cmos_design(hold, design, work);
+  auto logical = usyn::synthesize_cmos_design(hold, design, work);
   ASSERT_TRUE(logical.design) << logical.reason;
   const auto& emitted = logical.design->regions.front().physical;
   ASSERT_TRUE(emitted);
@@ -239,19 +232,19 @@ TEST_F(AbcTmap, DominoCellsArePreservedBoundaries) {
   ASSERT_EQ(emitted->cells.size(), 1U);
   synth::Tmap_options options;
   options.library = "inou/prp/tests/abc/test.lib";
-  auto mapped     = synth::technology_map("abc", logical.design->top, options);
+  auto mapped = synth::technology_map("abc", logical.design->top, options);
   ASSERT_EQ(mapped.status, synth::Tmap_status::mapped) << mapped.reason;
   hhds::GraphLibrary flat_library;
-  auto               flat = partition::flatten_hierarchy(mapped.design->top.get(), &flat_library, "flat");
+  auto flat = partition::flatten_hierarchy(mapped.design->top.get(), &flat_library, "flat");
   ASSERT_TRUE(flat);
   std::vector<hhds::Node_class> cells;
-  unsigned                      registers = 0;
+  unsigned registers = 0;
   for (auto node : flat->body().nodes()) {
     if (gu::type_op_of(node) != Ntype_op::Sub) {
       continue;
     }
-    const auto name  = node.get_subnode_io()->get_name();
-    registers       += name == "DFFx1";
+    const auto name = node.get_subnode_io()->get_name();
+    registers += name == "DFFx1";
     if (is_provisional_domino_cell(name)) {
       cells.push_back(node);
     }
@@ -264,9 +257,8 @@ TEST_F(AbcTmap, DominoCellsArePreservedBoundaries) {
   EXPECT_TRUE(decl->is_loop_break("Q"));
   EXPECT_NE(gu::node_name_of(cell).find("state"), std::string_view::npos);
   EXPECT_EQ(decl->get_name(), emitted->cells[0].name);
-  const auto sink_driver = [](hhds::Node_class node, std::string_view name) {
-    return node.get_sink_pin(node.get_subnode_io()->get_input_port_id(name)).get_driver_pin();
-  };
+  const auto sink_driver
+      = [](hhds::Node_class node, std::string_view name) { return node.get_sink_pin(node.get_subnode_io()->get_input_port_id(name)).get_driver_pin(); };
   // CLK stays native from the region input; Q still drives the output.
   EXPECT_EQ(sink_driver(cell, "CLK"), flat->get_input_pin("clk"));
   EXPECT_EQ(flat->get_output_pin("q").get_driver_pin(), cell.get_driver_pin(decl->get_output_port_id("Q")));
@@ -283,7 +275,7 @@ TEST_F(AbcTmap, DominoCellsArePreservedBoundaries) {
       return x & 4;
     }
     const auto name = node.get_subnode_io()->get_name();
-    const bool a    = eval(sink_driver(node, "A"), x);
+    const bool a = eval(sink_driver(node, "A"), x);
     if (name == "INVx1" || name == "BUFx1") {
       return name == "BUFx1" ? a : !a;
     }
@@ -306,8 +298,8 @@ TEST_F(AbcTmap, MissingLibraryAndResourceRefusalPublishNoMappedDesign) {
   EXPECT_EQ(result.status, synth::Tmap_status::invalid);
   EXPECT_FALSE(result.design);
   synth::Tmap_options options;
-  options.library   = "inou/prp/tests/abc/test.lib";
-  bool refused      = false;
+  options.library = "inou/prp/tests/abc/test.lib";
+  bool refused = false;
   options.admission = [&](std::string_view stage) {
     if (stage == "&nf") {
       refused = true;
@@ -328,13 +320,13 @@ TEST_F(AbcTmap, CacheInvalidationCorruptionAndDisabledReuse) {
   options.library = directory + "/cells.lib";
   fs::copy_file("inou/prp/tests/abc/test.lib", options.library);
   options.cache_directory = directory + "/mapping";
-  unsigned commands       = 0;
-  options.admission       = [&](std::string_view stage) {
+  unsigned commands = 0;
+  options.admission = [&](std::string_view stage) {
     commands += stage.starts_with("&nf");
     return true;
   };
   const auto map = [&](bool hit, bool invalid) {
-    commands    = 0;
+    commands = 0;
     auto result = synth::technology_map("abc", top, options);
     EXPECT_EQ(result.status, synth::Tmap_status::mapped) << result.reason;
     if (!result.design) {
@@ -365,15 +357,14 @@ TEST_F(AbcTmap, CacheInvalidationCorruptionAndDisabledReuse) {
   EXPECT_NE(current(), first);
   map(true, false);
 
-  bool       damaged  = false;
+  bool damaged = false;
   const auto snapshot = fs::path(options.cache_directory) / current() / "mapped";
   for (const auto& entry : fs::recursive_directory_iterator(snapshot)) {
-    if (!entry.is_regular_file() || entry.path().filename() == "library.txt" || entry.path().filename() == "abc_cache.json"
-        || entry.file_size() == 0) {
+    if (!entry.is_regular_file() || entry.path().filename() == "library.txt" || entry.path().filename() == "abc_cache.json" || entry.file_size() == 0) {
       continue;
     }
     std::fstream file(entry.path(), std::ios::in | std::ios::out | std::ios::binary);
-    char         byte;
+    char byte;
     file.read(&byte, 1);
     byte ^= 1;
     file.seekp(0);
@@ -384,7 +375,7 @@ TEST_F(AbcTmap, CacheInvalidationCorruptionAndDisabledReuse) {
   ASSERT_TRUE(damaged);
   map(false, true);  // no malformed HHDS body reaches the graph loader
   map(true, false);
-  first            = current();
+  first = current();
   const auto cache = options.cache_directory;
   options.cache_directory.clear();
   map(false, false);
@@ -395,15 +386,15 @@ TEST_F(AbcTmap, CacheInvalidationCorruptionAndDisabledReuse) {
 
 TEST_F(AbcTmap, PhysicalOptionsEnterCacheIdentityAndUntimedDelayIsNotPs) {
   synth::Tmap_options options;
-  options.library         = "inou/prp/tests/abc/test.lib";
+  options.library = "inou/prp/tests/abc/test.lib";
   options.cache_directory = directory + "/mapping";
-  unsigned commands       = 0;
-  options.admission       = [&](std::string_view stage) {
+  unsigned commands = 0;
+  options.admission = [&](std::string_view stage) {
     commands += stage.starts_with("&nf");
     return true;
   };
   const auto map = [&](bool hit) {
-    commands    = 0;
+    commands = 0;
     auto result = synth::technology_map("abc", top, options);
     EXPECT_EQ(result.status, synth::Tmap_status::mapped) << result.reason;
     if (result.design) {
@@ -418,15 +409,9 @@ TEST_F(AbcTmap, PhysicalOptionsEnterCacheIdentityAndUntimedDelayIsNotPs) {
   // Each physical-only knob changes buffering/sizing, so none may reuse a
   // body mapped under another setting.
   const std::vector<std::function<void()>> changes{
-      [&] { options.max_fanout = 4; },
-      [&] { options.boundary = false; },
-      [&] { options.boundary_buffer = false; },
-      [&] { options.boundary_drive = "none"; },
-      [&] { options.io_load = 2.5f; },
-      [&] { options.boundary_rounds = 2; },
-      [&] { options.reg_margin = "10"; },
-      [&] { options.area_relax_pct = 0; },
-      [&] { options.delay_ps = 1000; },
+      [&] { options.max_fanout = 4; },          [&] { options.boundary = false; },   [&] { options.boundary_buffer = false; },
+      [&] { options.boundary_drive = "none"; }, [&] { options.io_load = 2.5f; },     [&] { options.boundary_rounds = 2; },
+      [&] { options.reg_margin = "10"; },       [&] { options.area_relax_pct = 0; }, [&] { options.delay_ps = 1000; },
   };
   for (const auto& change : changes) {
     change();
@@ -438,22 +423,22 @@ TEST_F(AbcTmap, PhysicalOptionsEnterCacheIdentityAndUntimedDelayIsNotPs) {
 TEST_F(AbcTmap, CacheAdmissionAndIoFailurePreservePriorSnapshot) {
   namespace fs = std::filesystem;
   synth::Tmap_options options;
-  options.library         = "inou/prp/tests/abc/test.lib";
+  options.library = "inou/prp/tests/abc/test.lib";
   options.cache_directory = directory + "/mapping";
-  auto cold               = synth::technology_map("abc", top, options);
+  auto cold = synth::technology_map("abc", top, options);
   ASSERT_TRUE(cold.design) << cold.reason;
   const auto current = [&] {
     std::ifstream in(fs::path(options.cache_directory) / "current");
     return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
   };
-  const auto first  = current();
+  const auto first = current();
   options.admission = [](std::string_view stage) { return stage != "mapping-cache"; };
-  auto refused      = synth::technology_map("abc", top, options);
+  auto refused = synth::technology_map("abc", top, options);
   EXPECT_EQ(refused.status, synth::Tmap_status::refused);
   EXPECT_FALSE(refused.design);
   EXPECT_EQ(current(), first);
-  bool mapped       = false;
-  options.delay_ps  = 1000;
+  bool mapped = false;
+  options.delay_ps = 1000;
   options.admission = [&](std::string_view stage) {
     mapped |= stage.starts_with("&nf");
     return !(mapped && stage == "mapping-cache");
@@ -463,7 +448,7 @@ TEST_F(AbcTmap, CacheAdmissionAndIoFailurePreservePriorSnapshot) {
   EXPECT_EQ(refused.status, synth::Tmap_status::refused);
   EXPECT_FALSE(refused.design);
   EXPECT_EQ(current(), first);
-  options.admission       = {};
+  options.admission = {};
   options.cache_directory = directory + "/regular-file";
   std::ofstream(options.cache_directory) << "not a directory";
   auto fresh = synth::technology_map("abc", top, options);
@@ -472,20 +457,18 @@ TEST_F(AbcTmap, CacheAdmissionAndIoFailurePreservePriorSnapshot) {
 }
 
 TEST_F(AbcTmap, EmbeddedSynthesisFlowCannotOverrideTmapAndLateRefusalCanRetry) {
-  top->get_input_node()
-      .attr(attrs::coloring_info)
-      .set(R"({"region_opts":{"0":{"flow":"deliberately_invalid_synthesis_command"}}})");
+  top->get_input_node().attr(attrs::coloring_info).set(R"({"region_opts":{"0":{"flow":"deliberately_invalid_synthesis_command"}}})");
   synth::Tmap_options options;
-  options.library   = "inou/prp/tests/abc/test.lib";
-  unsigned puts     = 0;
+  options.library = "inou/prp/tests/abc/test.lib";
+  unsigned puts = 0;
   options.admission = [&](std::string_view stage) { return stage != "&put -o" || ++puts < 2; };
-  auto result       = synth::technology_map("abc", top, options);
+  auto result = synth::technology_map("abc", top, options);
   EXPECT_EQ(result.status, synth::Tmap_status::refused) << result.reason;
   EXPECT_EQ(puts, 2U);
   EXPECT_FALSE(result.design);
   EXPECT_FALSE(diag::sink().has_halting_errors());
   options.admission = {};
-  result            = synth::technology_map("abc", top, options);
+  result = synth::technology_map("abc", top, options);
   ASSERT_EQ(result.status, synth::Tmap_status::mapped) << result.reason;
   ASSERT_TRUE(result.design);
   EXPECT_EQ(top->get_output_pin("q").get_driver_pin(), flop.get_driver_pin(0));

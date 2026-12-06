@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <algorithm>
@@ -26,7 +26,7 @@
 struct Lnast_range {
   int64_t min{0};
   int64_t max{0};
-  bool    unbounded{true};
+  bool unbounded{true};
 
   // ── Constructors / named factories ────────────────────────────────────────
 
@@ -38,8 +38,8 @@ struct Lnast_range {
 
   static constexpr Lnast_range constant(int64_t v) noexcept {
     Lnast_range r;
-    r.min       = v;
-    r.max       = v;
+    r.min = v;
+    r.max = v;
     r.unbounded = false;
     return r;
   }
@@ -274,13 +274,13 @@ struct Lnast_range {
     if (unbounded || b.unbounded) {
       return make_unbounded();
     }
-    using i128          = __int128;
-    i128           c0   = (i128)min * b.min;
-    i128           c1   = (i128)min * b.max;
-    i128           c2   = (i128)max * b.min;
-    i128           c3   = (i128)max * b.max;
-    i128           lo   = std::min({c0, c1, c2, c3});
-    i128           hi   = std::max({c0, c1, c2, c3});
+    using i128 = __int128;
+    i128 c0 = (i128)min * b.min;
+    i128 c1 = (i128)min * b.max;
+    i128 c2 = (i128)max * b.min;
+    i128 c3 = (i128)max * b.max;
+    i128 lo = std::min({c0, c1, c2, c3});
+    i128 hi = std::max({c0, c1, c2, c3});
     constexpr i128 kMin = (i128)std::numeric_limits<int64_t>::min();
     constexpr i128 kMax = (i128)std::numeric_limits<int64_t>::max();
     if (lo < kMin || hi > kMax) {
@@ -310,8 +310,7 @@ struct Lnast_range {
     // Two known endpoints fold the quotient exactly (mirrors band/bor/bxor);
     // the loose [-|a|,|a|] bound below otherwise rejects e.g. (-9)/3 against a
     // declared int(-3,3). Guard the INT64_MIN/-1 overflow corner.
-    if (!b.unbounded && is_constant() && b.is_constant() && b.min != 0
-        && !(min == std::numeric_limits<int64_t>::min() && b.min == -1)) {
+    if (!b.unbounded && is_constant() && b.is_constant() && b.min != 0 && !(min == std::numeric_limits<int64_t>::min() && b.min == -1)) {
       return constant(min / b.min);  // truncated integer division, any sign
     }
     // A divisor range that excludes 0: truncating division is monotone in each
@@ -343,8 +342,7 @@ struct Lnast_range {
   // follows the dividend (truncated semantics). Falls back to the dividend's
   // magnitude when the divisor is unknown.
   Lnast_range mod(const Lnast_range& b) const noexcept {
-    if (!unbounded && !b.unbounded && is_constant() && b.is_constant() && b.min != 0
-        && !(min == std::numeric_limits<int64_t>::min() && b.min == -1)) {
+    if (!unbounded && !b.unbounded && is_constant() && b.is_constant() && b.min != 0 && !(min == std::numeric_limits<int64_t>::min() && b.min == -1)) {
       return constant(min % b.min);
     }
     int64_t bound;
@@ -382,10 +380,10 @@ struct Lnast_range {
     if (amt.min > 62 || amt.max > 62) {
       return make_unbounded();
     }
-    using i128          = __int128;
-    const i128     c[4] = {(i128)min << amt.min, (i128)min << amt.max, (i128)max << amt.min, (i128)max << amt.max};
-    i128           lo   = c[0];
-    i128           hi   = c[0];
+    using i128 = __int128;
+    const i128 c[4] = {(i128)min << amt.min, (i128)min << amt.max, (i128)max << amt.min, (i128)max << amt.max};
+    i128 lo = c[0];
+    i128 hi = c[0];
     for (int i = 1; i < 4; ++i) {
       lo = c[i] < lo ? c[i] : lo;
       hi = c[i] > hi ? c[i] : hi;
@@ -410,8 +408,8 @@ struct Lnast_range {
     const int64_t s_lo = amt.min > 63 ? 63 : amt.min;
     const int64_t s_hi = amt.max > 63 ? 63 : amt.max;
     const int64_t c[4] = {min >> s_lo, min >> s_hi, max >> s_lo, max >> s_hi};
-    int64_t       lo   = c[0];
-    int64_t       hi   = c[0];
+    int64_t lo = c[0];
+    int64_t hi = c[0];
     for (int i = 1; i < 4; ++i) {
       lo = std::min(lo, c[i]);
       hi = std::max(hi, c[i]);
@@ -424,8 +422,8 @@ private:
 
   static constexpr Lnast_range bounded(int64_t lo, int64_t hi) noexcept {
     Lnast_range r;
-    r.min       = lo;
-    r.max       = hi;
+    r.min = lo;
+    r.max = hi;
     r.unbounded = false;
     return r;
   }
@@ -451,7 +449,7 @@ private:
 
   static bool add_overflow(int64_t a, int64_t b, int64_t& result) noexcept {
     using i128 = __int128;
-    i128 r     = (i128)a + b;
+    i128 r = (i128)a + b;
     if (r < std::numeric_limits<int64_t>::min() || r > std::numeric_limits<int64_t>::max()) {
       return true;
     }
@@ -461,7 +459,7 @@ private:
 
   static bool sub_overflow(int64_t a, int64_t b, int64_t& result) noexcept {
     using i128 = __int128;
-    i128 r     = (i128)a - b;
+    i128 r = (i128)a - b;
     if (r < std::numeric_limits<int64_t>::min() || r > std::numeric_limits<int64_t>::max()) {
       return true;
     }

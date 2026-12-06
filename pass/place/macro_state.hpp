@@ -13,15 +13,15 @@
 namespace livehd::placement {
 struct Macro_pose {
   std::string name, master, orientation;
-  double      x_um, y_um;
+  double x_um, y_um;
 };
 
 // Absolute physical names are single path components: hierarchy separators can be literal characters in a DEF name.
 inline rapidjson::Document macro_state(const std::string& design, const std::vector<Macro_pose>& poses) {
   rapidjson::Document record(rapidjson::kObjectType);
-  auto&               a = record.GetAllocator();
-  using V               = rapidjson::Value;
-  auto string           = [&](const std::string& s) { return V(s.c_str(), s.size(), a); };
+  auto& a = record.GetAllocator();
+  using V = rapidjson::Value;
+  auto string = [&](const std::string& s) { return V(s.c_str(), s.size(), a); };
   record.AddMember("class", "livehd.placement.state", a);
   record.AddMember("schema_version", 1, a);
   record.AddMember("id", "macro-positions", a);
@@ -51,16 +51,16 @@ inline rapidjson::Document macro_state(const std::string& design, const std::vec
 
 inline std::vector<Macro_pose> read_macro_state(const metadata::Bundle& input, const std::string& design) {
   std::vector<Macro_pose> result;
-  std::set<std::string>   names;
-  const auto              string = [](const rapidjson::Value& obj, const char* key) -> std::string {
+  std::set<std::string> names;
+  const auto string = [](const rapidjson::Value& obj, const char* key) -> std::string {
     if (!obj.IsObject() || !obj.HasMember(key) || !obj[key].IsString() || !obj[key].GetStringLength()) {
       throw std::invalid_argument(std::string("placement state needs a string: ") + key);
     }
     return {obj[key].GetString(), obj[key].GetStringLength()};
   };
   for (const auto* r : input.select("livehd.placement.state", design)) {
-    if (!r->HasMember("schema_version") || !(*r)["schema_version"].IsUint() || (*r)["schema_version"].GetUint() != 1
-        || string(*r, "design") != design || !r->HasMember("templates") || !(*r)["templates"].IsArray()) {
+    if (!r->HasMember("schema_version") || !(*r)["schema_version"].IsUint() || (*r)["schema_version"].GetUint() != 1 || string(*r, "design") != design
+        || !r->HasMember("templates") || !(*r)["templates"].IsArray()) {
       throw std::invalid_argument("invalid placement state for " + design);
     }
     for (const auto& t : (*r)["templates"].GetArray()) {
@@ -68,9 +68,8 @@ inline std::vector<Macro_pose> read_macro_state(const metadata::Bundle& input, c
         throw std::invalid_argument("placement state needs the top module and its macro positions");
       }
       for (const auto& p : t["hints"].GetArray()) {
-        if (string(p, "kind") != "position" || string(p, "frame") != "floorplan" || string(p, "anchor") != "lower_left"
-            || !p.HasMember("subject") || !p["subject"].IsArray() || p["subject"].Size() != 1 || !p["subject"][0].IsString()
-            || !p["subject"][0].GetStringLength()) {
+        if (string(p, "kind") != "position" || string(p, "frame") != "floorplan" || string(p, "anchor") != "lower_left" || !p.HasMember("subject")
+            || !p["subject"].IsArray() || p["subject"].Size() != 1 || !p["subject"][0].IsString() || !p["subject"][0].GetStringLength()) {
           throw std::invalid_argument("placement state needs one exact macro name and a floorplan lower-left position");
         }
         std::string name(p["subject"][0].GetString(), p["subject"][0].GetStringLength());
@@ -83,11 +82,7 @@ inline std::vector<Macro_pose> read_macro_state(const metadata::Bundle& input, c
           }
           return p[key].GetDouble();
         };
-        result.push_back({name,
-                          p.HasMember("master") ? string(p, "master") : "",
-                          string(p, "orientation"),
-                          coordinate("x_um"),
-                          coordinate("y_um")});
+        result.push_back({name, p.HasMember("master") ? string(p, "master") : "", string(p, "orientation"), coordinate("x_um"), coordinate("y_um")});
       }
     }
   }
@@ -99,18 +94,18 @@ inline std::vector<Macro_pose> read_macro_state(const metadata::Bundle& input, c
     return result;
   }
   const auto& record = *constraints.front();
-  const auto  number = [](const rapidjson::Value& value) {
+  const auto number = [](const rapidjson::Value& value) {
     if (!value.IsNumber() || !std::isfinite(value.GetDouble())) {
       throw std::invalid_argument("placement constraints need finite coordinates");
     }
     return value.GetDouble();
   };
-  if (!record.HasMember("schema_version") || record["schema_version"] != 1 || !record.HasMember("macros")
-      || !record["macros"].IsArray() || !record.HasMember("dbu_per_um") || number(record["dbu_per_um"]) <= 0) {
+  if (!record.HasMember("schema_version") || record["schema_version"] != 1 || !record.HasMember("macros") || !record["macros"].IsArray()
+      || !record.HasMember("dbu_per_um") || number(record["dbu_per_um"]) <= 0) {
     throw std::invalid_argument("invalid placement constraints for " + design);
   }
-  const double                                 dbu   = number(record["dbu_per_um"]);
-  const auto                                   plans = input.select("livehd.placement.chunk_plan", design);
+  const double dbu = number(record["dbu_per_um"]);
+  const auto plans = input.select("livehd.placement.chunk_plan", design);
   std::map<std::string, std::array<double, 2>> origins;
   if (record.HasMember("chunks") && record["chunks"].IsObject() && record["chunks"].HasMember("origins_dbu")) {
     const auto& saved = record["chunks"]["origins_dbu"];
@@ -128,14 +123,14 @@ inline std::vector<Macro_pose> read_macro_state(const metadata::Bundle& input, c
     if (plans.size() != 1 || !plans.front()->HasMember("chunks") || !(*plans.front())["chunks"].IsArray()) {
       throw std::invalid_argument("expected one usable placement chunk plan for " + design);
     }
-    const auto&  plan     = *plans.front();
+    const auto& plan = *plans.front();
     const double plan_dbu = plan.HasMember("dbu_per_um") ? number(plan["dbu_per_um"]) : dbu;
     if (plan_dbu <= 0) {
       throw std::invalid_argument("invalid units in placement chunk plan");
     }
     origins.clear();
     for (const auto& home : plan["chunks"].GetArray()) {
-      const auto  id  = string(home, "id");
+      const auto id = string(home, "id");
       const auto* key = home.HasMember("worker_box_dbu") ? "worker_box_dbu" : "box_dbu";
       if (!home.HasMember(key) || !home[key].IsArray() || home[key].Size() != 4) {
         throw std::invalid_argument("missing chunk bounds for " + id);
@@ -149,10 +144,10 @@ inline std::vector<Macro_pose> read_macro_state(const metadata::Bundle& input, c
     if (!names.insert(name).second || string(p, "mode") != "fixed" || !p.HasMember("x_um") || !p.HasMember("y_um")) {
       throw std::invalid_argument("expected one fixed placement constraint for " + name);
     }
-    auto       x = number(p["x_um"]), y = number(p["y_um"]);
+    auto x = number(p["x_um"]), y = number(p["y_um"]);
     const auto frame = string(p, "frame");
     if (frame == "chunk") {
-      const auto home  = string(p, "chunk");
+      const auto home = string(p, "chunk");
       const auto found = origins.find(home);
       if (found == origins.end()) {
         throw std::invalid_argument("placement constraint for " + name + " refers to missing chunk " + home);

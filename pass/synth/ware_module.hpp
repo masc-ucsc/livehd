@@ -17,11 +17,11 @@ std::vector<hhds::Source_span> ware_sites(std::string_view module);
 
 struct Ware_policy {
   bool arith = true;
-  bool cmp   = true;
+  bool cmp = true;
   bool shift = true;
 };
 // Persisted pass.color options, independent of the stop_* boundary controls.
-Ware_policy                               ware_policy(const hhds::Graph& graph, Ware_policy fallback = {});
+Ware_policy ware_policy(const hhds::Graph& graph, Ware_policy fallback = {});
 // Specialize arithmetic definitions by all operand/result widths and signs.
 // Constants and source section options belong to the specialization as well.
 // The section COLOR is part of the identity only for a color with its own
@@ -36,8 +36,6 @@ Ware_policy                               ware_policy(const hhds::Graph& graph, 
 // the mapper sees the constants the module boundary would otherwise hide (only when at
 // least an eighth of the operand's bits are provably 0). The
 // cleared-bit pattern is part of the module's identity.
-std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                                             Ware_policy                                      fallback      = {},
-                                                             const std::set<int>&                             option_colors = {},
-                                                             bool                                             zero_bits     = false);
+std::vector<std::shared_ptr<hhds::Graph>> build_ware_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Ware_policy fallback = {},
+                                                             const std::set<int>& option_colors = {}, bool zero_bits = false);
 }  // namespace livehd::synth

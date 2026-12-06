@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "worker_pool.hpp"
 
@@ -9,7 +9,7 @@
 #include "gtest/gtest.h"
 
 TEST(WorkerPool, RunsEveryWorkerOnce) {
-  constexpr size_t                 count = 4;
+  constexpr size_t count = 4;
   std::vector<std::atomic<size_t>> visits(count);
 
   livehd::run_workers(count, [&](size_t worker) { ++visits[worker]; });

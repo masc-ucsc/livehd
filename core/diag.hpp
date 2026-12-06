@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // Unified compile error/warning surface. See the LiveHD docs.
@@ -46,7 +46,7 @@ using Span = hhds::Source_span;
 
 struct Note {
   std::string message;
-  Span        span;
+  Span span;
 };
 
 // The related (secondary) anchors of a resolved combined id as notes — the
@@ -96,21 +96,21 @@ inline constexpr std::array<std::string_view, 10> kCategories
 }
 
 struct Diagnostic {
-  Severity                 severity = Severity::error;
-  std::string              code     = "error";     // stable, greppable id (kebab-case)
-  std::string              category = "internal";  // syntax|name|type|bitwidth|unsupported|internal
-  std::string              pass;                   // dotted origin, e.g. "upass.attributes"
-  std::string              message;                // one line, no trailing period, no location
-  Span                     span{};
-  std::string              hint{};   // optional one-line suggestion
-  std::vector<std::string> see{};    // optional doc/spec pointers
-  std::vector<Note>        notes{};  // optional secondary locations
+  Severity severity = Severity::error;
+  std::string code = "error";         // stable, greppable id (kebab-case)
+  std::string category = "internal";  // syntax|name|type|bitwidth|unsupported|internal
+  std::string pass;                   // dotted origin, e.g. "upass.attributes"
+  std::string message;                // one line, no trailing period, no location
+  Span span{};
+  std::string hint{};              // optional one-line suggestion
+  std::vector<std::string> see{};  // optional doc/spec pointers
+  std::vector<Note> notes{};       // optional secondary locations
   // A "deferred" error is recorded and fails the build (counts in has_errors /
   // count(error)) but does NOT halt the pass pipeline: the pipeline runs to
   // completion (e.g. cgen still emits) instead of aborting after the step. Used
   // for a refuted formal property — see pass/formal (the FAIL is reported and
   // the design still compiles, with the failing check kept as a runtime check).
-  bool                     deferred = false;
+  bool deferred = false;
 
   // Optional structured payload for machine-readable records. A long-running
   // pass can emit progress fields here, and an error can keep verbose context
@@ -125,9 +125,9 @@ struct Diagnostic {
   //   attrs       - any extra key/value (bound, witness path, candidate list,
   //                 node count, per-engine times) so the struct need not grow
   //                 per consumer
-  std::string                                      verdict{};
-  std::string                                      engine{};
-  int64_t                                          duration_ms = -1;
+  std::string verdict{};
+  std::string engine{};
+  int64_t duration_ms = -1;
   std::vector<std::pair<std::string, std::string>> attrs{};
 };
 
@@ -172,23 +172,19 @@ void set_stats(bool on);
 namespace detail {
 extern std::atomic<bool> g_debug_any;
 extern std::atomic<bool> g_stats;
-bool                     debug_match(std::string_view pass);
+bool debug_match(std::string_view pass);
 }  // namespace detail
 
 [[nodiscard]] inline bool stats_enabled() { return detail::g_stats.load(std::memory_order_relaxed); }
 
 // True when a `-d` word matches `pass`. The no-`-d` fast path is one atomic load.
-[[nodiscard]] inline bool enabled(std::string_view pass) {
-  return detail::g_debug_any.load(std::memory_order_relaxed) && detail::debug_match(pass);
-}
+[[nodiscard]] inline bool enabled(std::string_view pass) { return detail::g_debug_any.load(std::memory_order_relaxed) && detail::debug_match(pass); }
 
 // A record may also be selected by its stable diagnostic code.
 [[nodiscard]] inline bool enabled(std::string_view pass, std::string_view code) { return enabled(pass) || enabled(code); }
 
 // True for collecting a stat-level record: `--stats` or a matching `-d`.
-[[nodiscard]] inline bool stat_enabled(std::string_view pass, std::string_view code = {}) {
-  return stats_enabled() || enabled(pass, code);
-}
+[[nodiscard]] inline bool stat_enabled(std::string_view pass, std::string_view code = {}) { return stats_enabled() || enabled(pass, code); }
 
 // Process-global diagnostic collector. Mirrors how `Pass::eprp` is a static
 // singleton reachable from every pass.
@@ -220,12 +216,12 @@ public:
   void flush(Severity sev, std::string_view text);
 
   // Any recorded error (halting or deferred) -> the build is a failure.
-  [[nodiscard]] bool   has_errors() const { return error_count_ > 0; }
+  [[nodiscard]] bool has_errors() const { return error_count_ > 0; }
   // Errors that abort the pass pipeline (excludes deferred errors, which are
   // recorded + fail the build but let the pipeline run to completion). The
   // per-step pipeline gate uses this so a refuted formal property does not
   // suppress later passes / emits.
-  [[nodiscard]] bool   has_halting_errors() const { return error_count_ - deferred_error_count_ > 0; }
+  [[nodiscard]] bool has_halting_errors() const { return error_count_ - deferred_error_count_ > 0; }
   [[nodiscard]] size_t count(Severity s) const;
 
   // Accumulated records this run (for tests, the verifier, and the renderer).
@@ -243,7 +239,7 @@ public:
     size_t records = 0;
   };
   [[nodiscard]] Mark mark() const;
-  void               rollback(const Mark& m);
+  void rollback(const Mark& m);
 
   // A trial that will be inspected and rolled back must not reach the output
   // channels at all: while muted, emit() still records, counts and dedups (so
@@ -270,14 +266,13 @@ public:
   // synthesis can complete thousands of colors. It follows the stderr policy
   // (`-q` suppresses it; jsonl mode gets a structured object) and flushes every
   // record so wrappers can provide a live heartbeat.
-  void progress(std::string_view pass, std::string_view message,
-                std::initializer_list<std::pair<std::string_view, std::string>> attrs = {});
+  void progress(std::string_view pass, std::string_view message, std::initializer_list<std::pair<std::string_view, std::string>> attrs = {});
 
   // Source-excerpt provider for the human channel. The pointed-to locator must
   // outlive its registration — prefer the RAII Locator_scope below, which the
   // emitting stages (parse, upass, tolg) wrap around their per-artifact
   // locator. Null = no excerpts (locations still print).
-  void                                      set_locator(const hhds::Source_locator* sl) noexcept;
+  void set_locator(const hhds::Source_locator* sl) noexcept;
   [[nodiscard]] const hhds::Source_locator* locator() const noexcept;
 
 private:
@@ -285,28 +280,28 @@ private:
   void open_json_file();
   void write_json(const std::string& line);
 
-  std::vector<Diagnostic>     records_;
+  std::vector<Diagnostic> records_;
   absl::flat_hash_set<size_t> seen_;  // per-step dedup keys
-  std::string                 step_;
-  uint64_t                    seq_                  = 0;
-  uint64_t                    progress_seq_         = 0;
+  std::string step_;
+  uint64_t seq_ = 0;
+  uint64_t progress_seq_ = 0;
   // Counters are written under mutex_ but READ by has_errors()/count() without
   // it (those are on hot per-node paths). Atomics keep such a read well-defined
   // while a bounded parallel step (parse / cprop / prp_writer) is emitting.
-  std::atomic<size_t>         error_count_          = 0;  // all errors (halting + deferred); drives has_errors / count
-  std::atomic<size_t>         deferred_error_count_ = 0;  // subset of error_count_ that does NOT halt the pipeline
-  std::atomic<size_t>         warn_count_           = 0;
-  std::atomic<size_t>         note_count_           = 0;
-  std::atomic<size_t>         info_count_           = 0;  // progress/info records (never an error)
+  std::atomic<size_t> error_count_ = 0;           // all errors (halting + deferred); drives has_errors / count
+  std::atomic<size_t> deferred_error_count_ = 0;  // subset of error_count_ that does NOT halt the pipeline
+  std::atomic<size_t> warn_count_ = 0;
+  std::atomic<size_t> note_count_ = 0;
+  std::atomic<size_t> info_count_ = 0;  // progress/info records (never an error)
 
   enum class Json { uninit, none, stderr_, file };
-  Json        json_out_ = Json::uninit;
+  Json json_out_ = Json::uninit;
   std::string json_path_;
-  std::FILE*  json_fp_      = nullptr;  // owned when json_out_ == file
-  bool        human_stderr_ = false;
-  bool        stderr_jsonl_ = false;  // stderr channel renders JSONL, not text
-  bool        configured_   = false;  // env read or setter called
-  int         muted_        = 0;      // push_mute() depth; > 0 keeps records off the output channels
+  std::FILE* json_fp_ = nullptr;  // owned when json_out_ == file
+  bool human_stderr_ = false;
+  bool stderr_jsonl_ = false;  // stderr channel renders JSONL, not text
+  bool configured_ = false;    // env read or setter called
+  int muted_ = 0;              // push_mute() depth; > 0 keeps records off the output channels
 
   // emit() is shared by the bounded parallel source parser.  Parse-local
   // staged diagnostics and excerpt locators are thread_local (diag.cpp); this
@@ -321,7 +316,7 @@ Sink& sink();
 class Mute_scope {
 public:
   explicit Mute_scope(Sink& s = sink()) : s_(s) { s_.push_mute(); }
-  Mute_scope(const Mute_scope&)            = delete;
+  Mute_scope(const Mute_scope&) = delete;
   Mute_scope& operator=(const Mute_scope&) = delete;
   ~Mute_scope() { s_.pop_mute(); }
 
@@ -336,7 +331,7 @@ private:
 class Locator_scope {
 public:
   explicit Locator_scope(const hhds::Source_locator* sl) : prev_(sink().locator()) { sink().set_locator(sl); }
-  Locator_scope(const Locator_scope&)            = delete;
+  Locator_scope(const Locator_scope&) = delete;
   Locator_scope& operator=(const Locator_scope&) = delete;
   ~Locator_scope() { sink().set_locator(prev_); }
 
@@ -365,8 +360,8 @@ public:
       return;
     }
     d_.severity = sev;
-    d_.pass     = std::string(pass);
-    d_.code     = std::string(code);
+    d_.pass = std::string(pass);
+    d_.code = std::string(code);
     d_.category = std::string(category);
   }
 
@@ -468,22 +463,18 @@ public:
   Diagnostic build() { return std::move(d_); }
   [[nodiscard]] bool active() const { return on_; }
 
-  void              emit();
+  void emit();
   [[noreturn]] void fatal();
-  void              stage();
+  void stage();
 
 private:
   Diagnostic d_;
-  bool       on_ = true;
+  bool on_ = true;
 };
 
-inline Builder err(std::string_view pass, std::string_view code, std::string_view category) {
-  return Builder(Severity::error, pass, code, category);
-}
+inline Builder err(std::string_view pass, std::string_view code, std::string_view category) { return Builder(Severity::error, pass, code, category); }
 
-inline Builder warn(std::string_view pass, std::string_view code, std::string_view category) {
-  return Builder(Severity::warning, pass, code, category);
-}
+inline Builder warn(std::string_view pass, std::string_view code, std::string_view category) { return Builder(Severity::warning, pass, code, category); }
 
 // A standalone detail record (below warning: never an error, never an exit-code
 // change). Shown ONLY when a `-d` word matches `pass` or `code` (see the filter block above);
@@ -500,8 +491,6 @@ inline Builder stat(std::string_view pass, std::string_view code, std::string_vi
 
 // A very short outcome, always collected (a fallback taken, a file written).
 // Stderr requires a matching `-d`. For per-item progress/counts use stat()/info().
-inline Builder outcome(std::string_view pass, std::string_view code, std::string_view category) {
-  return Builder(Severity::info, pass, code, category);
-}
+inline Builder outcome(std::string_view pass, std::string_view code, std::string_view category) { return Builder(Severity::info, pass, code, category); }
 
 }  // namespace livehd::diag

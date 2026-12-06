@@ -99,9 +99,7 @@ int lefwLayerCutSpacingSameNet() { return LefDefParser::lefwLayerCutSpacingSameN
 
 int lefwLayerCutSpacingLayer(const char* name2, int stack) { return LefDefParser::lefwLayerCutSpacingLayer(name2, stack); }
 
-int lefwLayerCutSpacingAdjacent(int viaCuts, double distance, int stack) {
-  return LefDefParser::lefwLayerCutSpacingAdjacent(viaCuts, distance, stack);
-}
+int lefwLayerCutSpacingAdjacent(int viaCuts, double distance, int stack) { return LefDefParser::lefwLayerCutSpacingAdjacent(viaCuts, distance, stack); }
 
 int lefwLayerCutSpacingParallel() { return LefDefParser::lefwLayerCutSpacingParallel(); }
 
@@ -113,8 +111,7 @@ int lefwLayerCutSpacingTableOrtho(int numSpacing, double* cutWithins, double* or
   return LefDefParser::lefwLayerCutSpacingTableOrtho(numSpacing, cutWithins, orthoSpacings);
 }
 
-int lefwLayerArraySpacing(int longArray, double viaWidth, double cutSpacing, int numArrayCut, int* arrayCuts,
-                          double* arraySpacings) {
+int lefwLayerArraySpacing(int longArray, double viaWidth, double cutSpacing, int numArrayCut, int* arrayCuts, double* arraySpacings) {
   return LefDefParser::lefwLayerArraySpacing(longArray, viaWidth, cutSpacing, numArrayCut, arrayCuts, arraySpacings);
 }
 
@@ -144,9 +141,7 @@ int lefwLayerRouting(const char* direction, double width) { return LefDefParser:
 
 int lefwLayerRoutingPitch(double pitch) { return LefDefParser::lefwLayerRoutingPitch(pitch); }
 
-int lefwLayerRoutingPitchXYDistance(double xDistance, double yDistance) {
-  return LefDefParser::lefwLayerRoutingPitchXYDistance(xDistance, yDistance);
-}
+int lefwLayerRoutingPitchXYDistance(double xDistance, double yDistance) { return LefDefParser::lefwLayerRoutingPitchXYDistance(xDistance, yDistance); }
 
 int lefwLayerRoutingDiagPitch(double distance) { return LefDefParser::lefwLayerRoutingDiagPitch(distance); }
 
@@ -162,37 +157,25 @@ int lefwLayerRoutingDiagMinEdgeLength(double diagLength) { return LefDefParser::
 
 int lefwLayerRoutingOffset(double offset) { return LefDefParser::lefwLayerRoutingOffset(offset); }
 
-int lefwLayerRoutingOffsetXYDistance(double xDistance, double yDistance) {
-  return LefDefParser::lefwLayerRoutingOffsetXYDistance(xDistance, yDistance);
-}
+int lefwLayerRoutingOffsetXYDistance(double xDistance, double yDistance) { return LefDefParser::lefwLayerRoutingOffsetXYDistance(xDistance, yDistance); }
 
 int lefwLayerRoutingArea(double area) { return LefDefParser::lefwLayerRoutingArea(area); }
 
-int lefwLayerRoutingMinsize(int numRect, double* minWidth, double* minLength) {
-  return LefDefParser::lefwLayerRoutingMinsize(numRect, minWidth, minLength);
-}
+int lefwLayerRoutingMinsize(int numRect, double* minWidth, double* minLength) { return LefDefParser::lefwLayerRoutingMinsize(numRect, minWidth, minLength); }
 
-int lefwLayerRoutingMinimumcut(double numCuts, double minWidth) {
-  return LefDefParser::lefwLayerRoutingMinimumcut(numCuts, minWidth);
-}
+int lefwLayerRoutingMinimumcut(double numCuts, double minWidth) { return LefDefParser::lefwLayerRoutingMinimumcut(numCuts, minWidth); }
 
 int lefwLayerRoutingMinimumcutWithin(double numCuts, double minWidth, double cutDistance) {
   return LefDefParser::lefwLayerRoutingMinimumcutWithin(numCuts, minWidth, cutDistance);
 }
 
-int lefwLayerRoutingMinimumcutConnections(const char* direction) {
-  return LefDefParser::lefwLayerRoutingMinimumcutConnections(direction);
-}
+int lefwLayerRoutingMinimumcutConnections(const char* direction) { return LefDefParser::lefwLayerRoutingMinimumcutConnections(direction); }
 
-int lefwLayerRoutingMinimumcutLengthWithin(double length, double distance) {
-  return LefDefParser::lefwLayerRoutingMinimumcutLengthWithin(length, distance);
-}
+int lefwLayerRoutingMinimumcutLengthWithin(double length, double distance) { return LefDefParser::lefwLayerRoutingMinimumcutLengthWithin(length, distance); }
 
 int lefwLayerRoutingSpacing(double spacing) { return LefDefParser::lefwLayerRoutingSpacing(spacing); }
 
-int lefwLayerRoutingSpacingRange(double minWidth, double maxWidth) {
-  return LefDefParser::lefwLayerRoutingSpacingRange(minWidth, maxWidth);
-}
+int lefwLayerRoutingSpacingRange(double minWidth, double maxWidth) { return LefDefParser::lefwLayerRoutingSpacingRange(minWidth, maxWidth); }
 
 int lefwLayerRoutingSpacingRangeUseLengthThreshold() { return LefDefParser::lefwLayerRoutingSpacingRangeUseLengthThreshold(); }
 
@@ -200,9 +183,7 @@ int lefwLayerRoutingSpacingRangeInfluence(double infValue, double subMinWidth, d
   return LefDefParser::lefwLayerRoutingSpacingRangeInfluence(infValue, subMinWidth, subMaxWidth);
 }
 
-int lefwLayerRoutingSpacingRangeRange(double minWidth, double maxWidth) {
-  return LefDefParser::lefwLayerRoutingSpacingRangeRange(minWidth, maxWidth);
-}
+int lefwLayerRoutingSpacingRangeRange(double minWidth, double maxWidth) { return LefDefParser::lefwLayerRoutingSpacingRangeRange(minWidth, maxWidth); }
 
 int lefwLayerRoutingSpacingLengthThreshold(double lengthValue, double minWidth, double maxWidth) {
   return LefDefParser::lefwLayerRoutingSpacingLengthThreshold(lengthValue, minWidth, maxWidth);
@@ -210,9 +191,7 @@ int lefwLayerRoutingSpacingLengthThreshold(double lengthValue, double minWidth, 
 
 int lefwLayerRoutingSpacingSameNet(int PGOnly) { return LefDefParser::lefwLayerRoutingSpacingSameNet(PGOnly); }
 
-int lefwLayerRoutingSpacingEndOfLine(double eolWidth, double eolWithin) {
-  return LefDefParser::lefwLayerRoutingSpacingEndOfLine(eolWidth, eolWithin);
-}
+int lefwLayerRoutingSpacingEndOfLine(double eolWidth, double eolWithin) { return LefDefParser::lefwLayerRoutingSpacingEndOfLine(eolWidth, eolWithin); }
 
 int lefwLayerRoutingSpacingEOLParallel(double parSpace, double parWithin, int twoEdges) {
   return LefDefParser::lefwLayerRoutingSpacingEOLParallel(parSpace, parWithin, twoEdges);
@@ -258,13 +237,9 @@ int lefwLayerRoutingMinstepWithOptions(double distance, const char* rule, double
   return LefDefParser::lefwLayerRoutingMinstepWithOptions(distance, rule, maxLength);
 }
 
-int lefwLayerRoutingMinstepMaxEdges(double distance, double maxEdges) {
-  return LefDefParser::lefwLayerRoutingMinstepMaxEdges(distance, maxEdges);
-}
+int lefwLayerRoutingMinstepMaxEdges(double distance, double maxEdges) { return LefDefParser::lefwLayerRoutingMinstepMaxEdges(distance, maxEdges); }
 
-int lefwLayerRoutingProtrusion(double width1, double length, double width2) {
-  return LefDefParser::lefwLayerRoutingProtrusion(width1, length, width2);
-}
+int lefwLayerRoutingProtrusion(double width1, double length, double width2) { return LefDefParser::lefwLayerRoutingProtrusion(width1, length, width2); }
 
 int lefwLayerRoutingStartSpacingtableParallel(int numLength, double* length) {
   return LefDefParser::lefwLayerRoutingStartSpacingtableParallel(numLength, length);
@@ -292,9 +267,7 @@ int lefwEndLayerRouting(const char* layerName) { return LefDefParser::lefwEndLay
 
 int lefwLayerACCurrentDensity(const char* type, double value) { return LefDefParser::lefwLayerACCurrentDensity(type, value); }
 
-int lefwLayerACFrequency(int numFrequency, double* frequency) {
-  return LefDefParser::lefwLayerACFrequency(numFrequency, frequency);
-}
+int lefwLayerACFrequency(int numFrequency, double* frequency) { return LefDefParser::lefwLayerACFrequency(numFrequency, frequency); }
 
 int lefwLayerACWidth(int numWidths, double* widths) { return LefDefParser::lefwLayerACWidth(numWidths, widths); }
 
@@ -328,9 +301,7 @@ int lefwLayerAntennaCumDiffAreaRatioPwl(int numPwls, double* diffusions, double*
   return LefDefParser::lefwLayerAntennaCumDiffAreaRatioPwl(numPwls, diffusions, ratios);
 }
 
-int lefwLayerAntennaAreaFactor(double value, const char* diffUseOnly) {
-  return LefDefParser::lefwLayerAntennaAreaFactor(value, diffUseOnly);
-}
+int lefwLayerAntennaAreaFactor(double value, const char* diffUseOnly) { return LefDefParser::lefwLayerAntennaAreaFactor(value, diffUseOnly); }
 
 int lefwLayerAntennaSideAreaRatio(double value) { return LefDefParser::lefwLayerAntennaSideAreaRatio(value); }
 
@@ -348,9 +319,7 @@ int lefwLayerAntennaCumDiffSideAreaRatioPwl(int numPwls, double* diffusions, dou
   return LefDefParser::lefwLayerAntennaCumDiffSideAreaRatioPwl(numPwls, diffusions, ratios);
 }
 
-int lefwLayerAntennaSideAreaFactor(double value, const char* diffUseOnly) {
-  return LefDefParser::lefwLayerAntennaSideAreaFactor(value, diffUseOnly);
-}
+int lefwLayerAntennaSideAreaFactor(double value, const char* diffUseOnly) { return LefDefParser::lefwLayerAntennaSideAreaFactor(value, diffUseOnly); }
 
 int lefwLayerAntennaCumRoutingPlusCut() { return LefDefParser::lefwLayerAntennaCumRoutingPlusCut(); }
 
@@ -374,9 +343,7 @@ int lefwDensityCheckStep(double checkStepValue) { return LefDefParser::lefwDensi
 
 int lefwFillActiveSpacing(double fillToActiveSpacing) { return LefDefParser::lefwFillActiveSpacing(fillToActiveSpacing); }
 
-int lefwMaxviastack(int value, const char* bottomLayer, const char* topLayer) {
-  return LefDefParser::lefwMaxviastack(value, bottomLayer, topLayer);
-}
+int lefwMaxviastack(int value, const char* bottomLayer, const char* topLayer) { return LefDefParser::lefwMaxviastack(value, bottomLayer, topLayer); }
 
 int lefwStartPropDef() { return LefDefParser::lefwStartPropDef(); }
 
@@ -398,9 +365,7 @@ int lefwStartVia(const char* viaName, const char* isDefault) { return LefDefPars
 
 int lefwViaTopofstackonly() { return LefDefParser::lefwViaTopofstackonly(); }
 
-int lefwViaForeign(const char* foreignName, double xl, double yl, int orient) {
-  return LefDefParser::lefwViaForeign(foreignName, xl, yl, orient);
-}
+int lefwViaForeign(const char* foreignName, double xl, double yl, int orient) { return LefDefParser::lefwViaForeign(foreignName, xl, yl, orient); }
 
 int lefwViaForeignStr(const char* foreignName, double xl, double yl, const char* orient) {
   return LefDefParser::lefwViaForeignStr(foreignName, xl, yl, orient);
@@ -410,29 +375,14 @@ int lefwViaResistance(double resistance) { return LefDefParser::lefwViaResistanc
 
 int lefwViaLayer(const char* layerName) { return LefDefParser::lefwViaLayer(layerName); }
 
-int lefwViaLayerRect(double x1l, double y1l, double x2l, double y2l, int mask) {
-  return LefDefParser::lefwViaLayerRect(x1l, y1l, x2l, y2l, mask);
-}
+int lefwViaLayerRect(double x1l, double y1l, double x2l, double y2l, int mask) { return LefDefParser::lefwViaLayerRect(x1l, y1l, x2l, y2l, mask); }
 
-int lefwViaLayerPolygon(int num_polys, double* xl, double* yl, int mask) {
-  return LefDefParser::lefwViaLayerPolygon(num_polys, xl, yl, mask);
-}
+int lefwViaLayerPolygon(int num_polys, double* xl, double* yl, int mask) { return LefDefParser::lefwViaLayerPolygon(num_polys, xl, yl, mask); }
 
-int lefwViaViarule(const char* viaRuleName, double xCutSize, double yCutSize, const char* botMetalLayer, const char* cutLayer,
-                   const char* topMetalLayer, double xCutSpacing, double yCutSpacing, double xBotEnc, double yBotEnc,
-                   double xTopEnc, double yTopEnc) {
-  return LefDefParser::lefwViaViarule(viaRuleName,
-                                      xCutSize,
-                                      yCutSize,
-                                      botMetalLayer,
-                                      cutLayer,
-                                      topMetalLayer,
-                                      xCutSpacing,
-                                      yCutSpacing,
-                                      xBotEnc,
-                                      yBotEnc,
-                                      xTopEnc,
-                                      yTopEnc);
+int lefwViaViarule(const char* viaRuleName, double xCutSize, double yCutSize, const char* botMetalLayer, const char* cutLayer, const char* topMetalLayer,
+                   double xCutSpacing, double yCutSpacing, double xBotEnc, double yBotEnc, double xTopEnc, double yTopEnc) {
+  return LefDefParser::lefwViaViarule(viaRuleName, xCutSize, yCutSize, botMetalLayer, cutLayer, topMetalLayer, xCutSpacing, yCutSpacing, xBotEnc, yBotEnc,
+                                      xTopEnc, yTopEnc);
 }
 
 int lefwViaViaruleRowCol(int numCutRows, int numCutCols) { return LefDefParser::lefwViaViaruleRowCol(numCutRows, numCutCols); }
@@ -445,9 +395,7 @@ int lefwViaViaruleOffset(double xBotOffset, double yBotOffset, double xTopOffset
 
 int lefwViaViarulePattern(const char* cutPattern) { return LefDefParser::lefwViaViarulePattern(cutPattern); }
 
-int lefwStringProperty(const char* propName, const char* propValue) {
-  return LefDefParser::lefwStringProperty(propName, propValue);
-}
+int lefwStringProperty(const char* propName, const char* propValue) { return LefDefParser::lefwStringProperty(propName, propValue); }
 
 int lefwRealProperty(const char* propName, double propValue) { return LefDefParser::lefwRealProperty(propName, propValue); }
 
@@ -457,8 +405,7 @@ int lefwEndVia(const char* viaName) { return LefDefParser::lefwEndVia(viaName); 
 
 int lefwStartViaRule(const char* viaRuleName) { return LefDefParser::lefwStartViaRule(viaRuleName); }
 
-int lefwViaRuleLayer(const char* layerName, const char* direction, double minWidth, double maxWidth, double overhang,
-                     double metalOverhang) {
+int lefwViaRuleLayer(const char* layerName, const char* direction, double minWidth, double maxWidth, double overhang, double metalOverhang) {
   return LefDefParser::lefwViaRuleLayer(layerName, direction, minWidth, maxWidth, overhang, metalOverhang);
 }
 
@@ -470,8 +417,7 @@ int lefwStartViaRuleGen(const char* viaRuleName) { return LefDefParser::lefwStar
 
 int lefwViaRuleGenDefault() { return LefDefParser::lefwViaRuleGenDefault(); }
 
-int lefwViaRuleGenLayer(const char* layerName, const char* direction, double minWidth, double maxWidth, double overhang,
-                        double metalOverhang) {
+int lefwViaRuleGenLayer(const char* layerName, const char* direction, double minWidth, double maxWidth, double overhang, double metalOverhang) {
   return LefDefParser::lefwViaRuleGenLayer(layerName, direction, minWidth, maxWidth, overhang, metalOverhang);
 }
 
@@ -479,8 +425,7 @@ int lefwViaRuleGenLayerEnclosure(const char* layerName, double overhang1, double
   return LefDefParser::lefwViaRuleGenLayerEnclosure(layerName, overhang1, overhang2, minWidth, maxWidth);
 }
 
-int lefwViaRuleGenLayer3(const char* layerName, double xl, double yl, double xh, double yh, double xSpacing, double ySpacing,
-                         double resistance) {
+int lefwViaRuleGenLayer3(const char* layerName, double xl, double yl, double xh, double yh, double xSpacing, double ySpacing, double resistance) {
   return LefDefParser::lefwViaRuleGenLayer3(layerName, xl, yl, xh, yh, xSpacing, ySpacing, resistance);
 }
 
@@ -488,22 +433,14 @@ int lefwEndViaRuleGen(const char* viaRuleName) { return LefDefParser::lefwEndVia
 
 int lefwStartNonDefaultRule(const char* ruleName) { return LefDefParser::lefwStartNonDefaultRule(ruleName); }
 
-int lefwNonDefaultRuleLayer(const char* routingLayerName, double width, double minSpacing, double wireExtension, double resistance,
-                            double capacitance, double edgeCap) {
-  return LefDefParser::lefwNonDefaultRuleLayer(routingLayerName,
-                                               width,
-                                               minSpacing,
-                                               wireExtension,
-                                               resistance,
-                                               capacitance,
-                                               edgeCap);
+int lefwNonDefaultRuleLayer(const char* routingLayerName, double width, double minSpacing, double wireExtension, double resistance, double capacitance,
+                            double edgeCap) {
+  return LefDefParser::lefwNonDefaultRuleLayer(routingLayerName, width, minSpacing, wireExtension, resistance, capacitance, edgeCap);
 }
 
 int lefwNonDefaultRuleHardspacing() { return LefDefParser::lefwNonDefaultRuleHardspacing(); }
 
-int lefwNonDefaultRuleStartVia(const char* viaName, const char* isDefault) {
-  return LefDefParser::lefwNonDefaultRuleStartVia(viaName, isDefault);
-}
+int lefwNonDefaultRuleStartVia(const char* viaName, const char* isDefault) { return LefDefParser::lefwNonDefaultRuleStartVia(viaName, isDefault); }
 
 int lefwNonDefaultRuleEndVia(const char* viaName) { return LefDefParser::lefwNonDefaultRuleEndVia(viaName); }
 
@@ -511,9 +448,7 @@ int lefwNonDefaultRuleUseVia(const char* viaName) { return LefDefParser::lefwNon
 
 int lefwNonDefaultRuleUseViaRule(const char* viaRuleName) { return LefDefParser::lefwNonDefaultRuleUseViaRule(viaRuleName); }
 
-int lefwNonDefaultRuleMinCuts(const char* layerName, int numCuts) {
-  return LefDefParser::lefwNonDefaultRuleMinCuts(layerName, numCuts);
-}
+int lefwNonDefaultRuleMinCuts(const char* layerName, int numCuts) { return LefDefParser::lefwNonDefaultRuleMinCuts(layerName, numCuts); }
 
 int lefwEndNonDefaultRule(const char* ruleName) { return LefDefParser::lefwEndNonDefaultRule(ruleName); }
 
@@ -551,9 +486,7 @@ int lefwMinFeature(double x, double y) { return LefDefParser::lefwMinFeature(x, 
 
 int lefwStartIrdrop() { return LefDefParser::lefwStartIrdrop(); }
 
-int lefwIrdropTable(const char* tableName, const char* currentsNvolts) {
-  return LefDefParser::lefwIrdropTable(tableName, currentsNvolts);
-}
+int lefwIrdropTable(const char* tableName, const char* currentsNvolts) { return LefDefParser::lefwIrdropTable(tableName, currentsNvolts); }
 
 int lefwEndIrdrop() { return LefDefParser::lefwEndIrdrop(); }
 
@@ -563,41 +496,33 @@ int lefwSite(const char* siteName, const char* classType, const char* symmetry, 
 
 int lefwSiteRowPattern(const char* siteName, int orient) { return LefDefParser::lefwSiteRowPattern(siteName, orient); }
 
-int lefwSiteRowPatternStr(const char* siteName, const char* orient) {
-  return LefDefParser::lefwSiteRowPatternStr(siteName, orient);
-}
+int lefwSiteRowPatternStr(const char* siteName, const char* orient) { return LefDefParser::lefwSiteRowPatternStr(siteName, orient); }
 
 int lefwEndSite(const char* siteName) { return LefDefParser::lefwEndSite(siteName); }
 
 int lefwStartArray(const char* arrayName) { return LefDefParser::lefwStartArray(arrayName); }
 
-int lefwArraySite(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX,
-                  double spaceY) {
+int lefwArraySite(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX, double spaceY) {
   return LefDefParser::lefwArraySite(name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
-int lefwArraySiteStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX,
-                     double spaceY) {
+int lefwArraySiteStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX, double spaceY) {
   return LefDefParser::lefwArraySiteStr(name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
-int lefwArrayCanplace(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX,
-                      double spaceY) {
+int lefwArrayCanplace(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX, double spaceY) {
   return LefDefParser::lefwArrayCanplace(name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
-int lefwArrayCanplaceStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX,
-                         double spaceY) {
+int lefwArrayCanplaceStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX, double spaceY) {
   return LefDefParser::lefwArrayCanplaceStr(name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
-int lefwArrayCannotoccupy(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX,
-                          double spaceY) {
+int lefwArrayCannotoccupy(const char* name, double origX, double origY, int orient, double numX, double numY, double spaceX, double spaceY) {
   return LefDefParser::lefwArrayCannotoccupy(name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
-int lefwArrayCannotoccupyStr(const char* name, double origX, double origY, const char* orient, double numX, double numY,
-                             double spaceX, double spaceY) {
+int lefwArrayCannotoccupyStr(const char* name, double origX, double origY, const char* orient, double numX, double numY, double spaceX, double spaceY) {
   return LefDefParser::lefwArrayCannotoccupyStr(name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
@@ -607,21 +532,18 @@ int lefwArrayTracks(const char* xy, double start, int numTracks, double space, c
 
 int lefwStartArrayFloorplan(const char* name) { return LefDefParser::lefwStartArrayFloorplan(name); }
 
-int lefwArrayFloorplan(const char* site, const char* name, double origX, double origY, int orient, int numX, int numY,
-                       double spaceX, double spaceY) {
+int lefwArrayFloorplan(const char* site, const char* name, double origX, double origY, int orient, int numX, int numY, double spaceX, double spaceY) {
   return LefDefParser::lefwArrayFloorplan(site, name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
-int lefwArrayFloorplanStr(const char* site, const char* name, double origX, double origY, const char* orient, int numX, int numY,
-                          double spaceX, double spaceY) {
+int lefwArrayFloorplanStr(const char* site, const char* name, double origX, double origY, const char* orient, int numX, int numY, double spaceX,
+                          double spaceY) {
   return LefDefParser::lefwArrayFloorplanStr(site, name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
 int lefwEndArrayFloorplan(const char* name) { return LefDefParser::lefwEndArrayFloorplan(name); }
 
-int lefwArrayGcellgrid(const char* xy, double startXY, int colRows, double spaceXY) {
-  return LefDefParser::lefwArrayGcellgrid(xy, startXY, colRows, spaceXY);
-}
+int lefwArrayGcellgrid(const char* xy, double startXY, int colRows, double spaceXY) { return LefDefParser::lefwArrayGcellgrid(xy, startXY, colRows, spaceXY); }
 
 int lefwStartArrayDefaultCap(int size) { return LefDefParser::lefwStartArrayDefaultCap(size); }
 
@@ -639,13 +561,9 @@ int lefwMacroFixedMask() { return LefDefParser::lefwMacroFixedMask(); }
 
 int lefwMacroSource(const char* value1) { return LefDefParser::lefwMacroSource(value1); }
 
-int lefwMacroForeign(const char* name, double xl, double yl, int orient) {
-  return LefDefParser::lefwMacroForeign(name, xl, yl, orient);
-}
+int lefwMacroForeign(const char* name, double xl, double yl, int orient) { return LefDefParser::lefwMacroForeign(name, xl, yl, orient); }
 
-int lefwMacroForeignStr(const char* name, double xl, double yl, const char* orient) {
-  return LefDefParser::lefwMacroForeignStr(name, xl, yl, orient);
-}
+int lefwMacroForeignStr(const char* name, double xl, double yl, const char* orient) { return LefDefParser::lefwMacroForeignStr(name, xl, yl, orient); }
 
 int lefwMacroOrigin(double xl, double yl) { return LefDefParser::lefwMacroOrigin(xl, yl); }
 
@@ -659,13 +577,11 @@ int lefwMacroSymmetry(const char* symmetry) { return LefDefParser::lefwMacroSymm
 
 int lefwMacroSite(const char* siteName) { return LefDefParser::lefwMacroSite(siteName); }
 
-int lefwMacroSitePattern(const char* name, double origX, double origY, int orient, int numX, int numY, double spaceX,
-                         double spaceY) {
+int lefwMacroSitePattern(const char* name, double origX, double origY, int orient, int numX, int numY, double spaceX, double spaceY) {
   return LefDefParser::lefwMacroSitePattern(name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
-int lefwMacroSitePatternStr(const char* name, double origX, double origY, const char* orient, int numX, int numY, double spaceX,
-                            double spaceY) {
+int lefwMacroSitePatternStr(const char* name, double origX, double origY, const char* orient, int numX, int numY, double spaceX, double spaceY) {
   return LefDefParser::lefwMacroSitePatternStr(name, origX, origY, orient, numX, numY, spaceX, spaceY);
 }
 
@@ -685,13 +601,9 @@ int lefwStartMacroPin(const char* pinName) { return LefDefParser::lefwStartMacro
 
 int lefwMacroPinTaperRule(const char* ruleName) { return LefDefParser::lefwMacroPinTaperRule(ruleName); }
 
-int lefwMacroPinForeign(const char* name, double xl, double yl, int orient) {
-  return LefDefParser::lefwMacroPinForeign(name, xl, yl, orient);
-}
+int lefwMacroPinForeign(const char* name, double xl, double yl, int orient) { return LefDefParser::lefwMacroPinForeign(name, xl, yl, orient); }
 
-int lefwMacroPinForeignStr(const char* name, double xl, double yl, const char* orient) {
-  return LefDefParser::lefwMacroPinForeignStr(name, xl, yl, orient);
-}
+int lefwMacroPinForeignStr(const char* name, double xl, double yl, const char* orient) { return LefDefParser::lefwMacroPinForeignStr(name, xl, yl, orient); }
 
 int lefwMacroPinLEQ(const char* pinName) { return LefDefParser::lefwMacroPinLEQ(pinName); }
 
@@ -745,53 +657,33 @@ int lefwMacroPinFallsatcur(double current) { return LefDefParser::lefwMacroPinFa
 
 int lefwMacroPinCurrentsource(const char* name) { return LefDefParser::lefwMacroPinCurrentsource(name); }
 
-int lefwMacroPinIV_Tables(const char* lowName, const char* highName) {
-  return LefDefParser::lefwMacroPinIV_Tables(lowName, highName);
-}
+int lefwMacroPinIV_Tables(const char* lowName, const char* highName) { return LefDefParser::lefwMacroPinIV_Tables(lowName, highName); }
 
 int lefwMacroPinAntennasize(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennasize(value, layerName); }
 
-int lefwMacroPinAntennaMetalArea(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaMetalArea(value, layerName);
-}
+int lefwMacroPinAntennaMetalArea(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaMetalArea(value, layerName); }
 
-int lefwMacroPinAntennaMetalLength(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaMetalLength(value, layerName);
-}
+int lefwMacroPinAntennaMetalLength(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaMetalLength(value, layerName); }
 
-int lefwMacroPinAntennaPartialMetalArea(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaPartialMetalArea(value, layerName);
-}
+int lefwMacroPinAntennaPartialMetalArea(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaPartialMetalArea(value, layerName); }
 
 int lefwMacroPinAntennaPartialMetalSideArea(double value, const char* layerName) {
   return LefDefParser::lefwMacroPinAntennaPartialMetalSideArea(value, layerName);
 }
 
-int lefwMacroPinAntennaPartialCutArea(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaPartialCutArea(value, layerName);
-}
+int lefwMacroPinAntennaPartialCutArea(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaPartialCutArea(value, layerName); }
 
-int lefwMacroPinAntennaDiffArea(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaDiffArea(value, layerName);
-}
+int lefwMacroPinAntennaDiffArea(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaDiffArea(value, layerName); }
 
 int lefwMacroPinAntennaModel(const char* oxide) { return LefDefParser::lefwMacroPinAntennaModel(oxide); }
 
-int lefwMacroPinAntennaGateArea(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaGateArea(value, layerName);
-}
+int lefwMacroPinAntennaGateArea(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaGateArea(value, layerName); }
 
-int lefwMacroPinAntennaMaxAreaCar(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaMaxAreaCar(value, layerName);
-}
+int lefwMacroPinAntennaMaxAreaCar(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaMaxAreaCar(value, layerName); }
 
-int lefwMacroPinAntennaMaxSideAreaCar(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaMaxSideAreaCar(value, layerName);
-}
+int lefwMacroPinAntennaMaxSideAreaCar(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaMaxSideAreaCar(value, layerName); }
 
-int lefwMacroPinAntennaMaxCutCar(double value, const char* layerName) {
-  return LefDefParser::lefwMacroPinAntennaMaxCutCar(value, layerName);
-}
+int lefwMacroPinAntennaMaxCutCar(double value, const char* layerName) { return LefDefParser::lefwMacroPinAntennaMaxCutCar(value, layerName); }
 
 int lefwEndMacroPin(const char* pinName) { return LefDefParser::lefwEndMacroPin(pinName); }
 
@@ -799,9 +691,7 @@ int lefwStartMacroPinPort(const char* classType) { return LefDefParser::lefwStar
 
 int lefwMacroPinPortLayer(const char* layerName, double spacing) { return LefDefParser::lefwMacroPinPortLayer(layerName, spacing); }
 
-int lefwMacroPinPortDesignRuleWidth(const char* layerName, double width) {
-  return LefDefParser::lefwMacroPinPortDesignRuleWidth(layerName, width);
-}
+int lefwMacroPinPortDesignRuleWidth(const char* layerName, double width) { return LefDefParser::lefwMacroPinPortDesignRuleWidth(layerName, width); }
 
 int lefwMacroPinPortLayerWidth(double width) { return LefDefParser::lefwMacroPinPortLayerWidth(width); }
 
@@ -809,13 +699,11 @@ int lefwMacroPinPortLayerPath(int num_paths, double* xl, double* yl, int numX, i
   return LefDefParser::lefwMacroPinPortLayerPath(num_paths, xl, yl, numX, numY, spaceX, spaceY, mask);
 }
 
-int lefwMacroPinPortLayerRect(double xl1, double yl1, double xl2, double yl2, int numX, int numY, double spaceX, double spaceY,
-                              int mask) {
+int lefwMacroPinPortLayerRect(double xl1, double yl1, double xl2, double yl2, int numX, int numY, double spaceX, double spaceY, int mask) {
   return LefDefParser::lefwMacroPinPortLayerRect(xl1, yl1, xl2, yl2, numX, numY, spaceX, spaceY, mask);
 }
 
-int lefwMacroPinPortLayerPolygon(int num_polys, double* xl, double* yl, int numX, int numY, double spaceX, double spaceY,
-                                 int mask) {
+int lefwMacroPinPortLayerPolygon(int num_polys, double* xl, double* yl, int numX, int numY, double spaceX, double spaceY, int mask) {
   return LefDefParser::lefwMacroPinPortLayerPolygon(num_polys, xl, yl, numX, numY, spaceX, spaceY, mask);
 }
 
@@ -829,9 +717,7 @@ int lefwStartMacroObs() { return LefDefParser::lefwStartMacroObs(); }
 
 int lefwMacroObsLayer(const char* layerName, double spacing) { return LefDefParser::lefwMacroObsLayer(layerName, spacing); }
 
-int lefwMacroObsDesignRuleWidth(const char* layerName, double width) {
-  return LefDefParser::lefwMacroObsDesignRuleWidth(layerName, width);
-}
+int lefwMacroObsDesignRuleWidth(const char* layerName, double width) { return LefDefParser::lefwMacroObsDesignRuleWidth(layerName, width); }
 
 int lefwMacroExceptPGNet(const char* layerName) { return LefDefParser::lefwMacroExceptPGNet(layerName); }
 
@@ -841,8 +727,7 @@ int lefwMacroObsLayerPath(int num_paths, double* xl, double* yl, int numX, int n
   return LefDefParser::lefwMacroObsLayerPath(num_paths, xl, yl, numX, numY, spaceX, spaceY, mask);
 }
 
-int lefwMacroObsLayerRect(double xl1, double yl1, double xl2, double yl2, int numX, int numY, double spaceX, double spaceY,
-                          int mask) {
+int lefwMacroObsLayerRect(double xl1, double yl1, double xl2, double yl2, int numX, int numY, double spaceX, double spaceY, int mask) {
   return LefDefParser::lefwMacroObsLayerRect(xl1, yl1, xl2, yl2, numX, numY, spaceX, spaceY, mask);
 }
 
@@ -860,20 +745,9 @@ int lefwStartMacroTiming() { return LefDefParser::lefwStartMacroTiming(); }
 
 int lefwMacroTimingPin(const char* fromPin, const char* toPin) { return LefDefParser::lefwMacroTimingPin(fromPin, toPin); }
 
-int lefwMacroTimingIntrinsic(const char* riseFall, double min, double max, double slewT1, double slewT1Min, double slewT1Max,
-                             double slewT2, double slewT2Min, double slewT2Max, double slewT3, double varMin, double varMax) {
-  return LefDefParser::lefwMacroTimingIntrinsic(riseFall,
-                                                min,
-                                                max,
-                                                slewT1,
-                                                slewT1Min,
-                                                slewT1Max,
-                                                slewT2,
-                                                slewT2Min,
-                                                slewT2Max,
-                                                slewT3,
-                                                varMin,
-                                                varMax);
+int lefwMacroTimingIntrinsic(const char* riseFall, double min, double max, double slewT1, double slewT1Min, double slewT1Max, double slewT2, double slewT2Min,
+                             double slewT2Max, double slewT3, double varMin, double varMax) {
+  return LefDefParser::lefwMacroTimingIntrinsic(riseFall, min, max, slewT1, slewT1Min, slewT1Max, slewT2, slewT2Min, slewT2Max, slewT3, varMin, varMax);
 }
 
 int lefwMacroTimingRisers(double min, double max) { return LefDefParser::lefwMacroTimingRisers(min, max); }

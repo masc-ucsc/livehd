@@ -48,35 +48,35 @@ namespace livehd::single_edge {
 // common, healthy case: the design had nothing to normalize.
 struct Result {
   bool applied = false;  // the graph was rewritten
-  bool error   = false;  // a hard, diagnosed refusal (the caller must not proceed)
-  int  slots   = 1;      // P: sub-steps per source clock period after the rewrite
-  int  latches_retyped = 0;
-  int  flops_slotted   = 0;
+  bool error = false;    // a hard, diagnosed refusal (the caller must not proceed)
+  int slots = 1;         // P: sub-steps per source clock period after the rewrite
+  int latches_retyped = 0;
+  int flops_slotted = 0;
   // write ports gated to their memory's slot (a whole-vector select, not a
   // 1-bit AND: a write enable is `wensize` bits, one per lane)
-  int  mem_ports_slotted = 0;
+  int mem_ports_slotted = 0;
   // Write ports whose GATED clock was folded into the write enable and whose
   // clock_pin was rebound to the gate root.
-  int  mem_ports_ungated = 0;
-  int  mems_slotted      = 0;  // memories with at least one gated write port
+  int mem_ports_ungated = 0;
+  int mems_slotted = 0;  // memories with at least one gated write port
   // FALLING-edge memories retyped to posedge, their ports rebound to the
   // reference clock and gated to the fall slot (as a negedge flop is).
-  int  mems_retyped      = 0;
-  int  icg_folded      = 0;  // gated clocks rewritten into a flop enable
+  int mems_retyped = 0;
+  int icg_folded = 0;  // gated clocks rewritten into a flop enable
   // Consumers served by a SAMPLED gate guard: a falling consumer of a
   // low-transparent ICG, whose gate condition is the value held across the high
   // phase rather than the live arm. One guard is shared per gate.
-  int  icg_held        = 0;
+  int icg_held = 0;
   // GATED LATCHES whose gate is steady over their whole open window (the
   // enable latch shut on that phase): they read the enable latch's held Q.
-  int  icg_window_held = 0;
+  int icg_window_held = 0;
   // Decision 3A: same-edge readers given the latch's value AT the edge (see
   // apply_reader_forwards) instead of a rule-4 refusal.
-  int  reader_forwards = 0;
+  int reader_forwards = 0;
   // DATA-gated latches made transparent (see make_data_latch_transparent), and
   // the reader inputs moved from the held Q onto the open value.
-  int  data_latches_transparent = 0;
-  int  data_latch_reads         = 0;
+  int data_latches_transparent = 0;
+  int data_latch_reads = 0;
   // Identity of the REFERENCE clock the slots are expressed against (a graph
   // input's name when there is one; "" when the design has no clock at all).
   // A miter whose two sides normalize against DIFFERENT reference clocks is
@@ -134,14 +134,14 @@ struct Options {
   // formal` keep refusing a falling-edge memory exactly as before (that verdict
   // is pinned by inou/slang/tests/memory_clock_diagnostic.sh); `lhd pass
   // single_edge` turns it on.
-  bool negedge_memory         = false;
+  bool negedge_memory = false;
   // Fold a gate that reaches state as a `Clock_cell` (Pyrope `Clock(...)`,
   // tolg's activation gate, a gated `__memory` port) as the inline `clk & en`
   // gate is folded. The fold already reads a Clock_cell (clock_op_of); this
   // makes the TRIGGER and the memory port scan see one. Off by default for the
   // same reason as `negedge_memory`: `lhd lec` keeps its own Clock_cell model
   // (pass/lec/phase_sched.cpp) until its corpus is measured with this on.
-  bool clock_cell_gates       = false;
+  bool clock_cell_gates = false;
 };
 
 // Normalize `g` in place. `defs` (may be empty) are the resolution-library

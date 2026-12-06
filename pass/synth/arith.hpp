@@ -87,15 +87,15 @@ inline int default_block_size(int w) {
 template <class Bit>
 struct Add_result {
   std::vector<Bit> sum;
-  Bit              carry_out;
+  Bit carry_out;
 };
 
 // sum = a ^ b ^ cin ; cout = majority(a,b,cin) = (a&b) | (cin & (a^b)).
 template <class Bit, class Ops>
 inline void full_adder(Ops& ops, Bit a, Bit b, Bit cin, Bit& sum, Bit& cout) {
   Bit axb = ops.xor_(a, b);
-  sum     = ops.xor_(axb, cin);
-  cout    = ops.or_(ops.and_(a, b), ops.and_(cin, axb));
+  sum = ops.xor_(axb, cin);
+  cout = ops.or_(ops.and_(a, b), ops.and_(cin, axb));
 }
 
 template <class Bit, class Ops>
@@ -111,7 +111,7 @@ inline std::vector<Bit> bv_invert(Ops& ops, const std::vector<Bit>& v) {
 // Ripple-carry: one full-adder per bit, carry chained LSB -> MSB.
 template <class Bit, class Ops>
 inline Add_result<Bit> rca_add(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin) {
-  int             w = static_cast<int>(a.size());
+  int w = static_cast<int>(a.size());
   Add_result<Bit> r;
   r.sum.resize(w);
   Bit carry = cin;
@@ -120,7 +120,7 @@ inline Add_result<Bit> rca_add(Ops& ops, const std::vector<Bit>& a, const std::v
     Bit c;
     full_adder(ops, a[i], b[i], carry, s, c);
     r.sum[i] = s;
-    carry    = c;
+    carry = c;
   }
   r.carry_out = carry;
   return r;
@@ -141,9 +141,9 @@ inline Add_result<Bit> cska_add(Ops& ops, const std::vector<Bit>& a, const std::
   r.sum.resize(w);
   Bit block_cin = cin;
   for (int base = 0; base < w; base += block_size) {
-    int  hi    = std::min(base + block_size, w);
-    Bit  carry = block_cin;
-    Bit  pall{};  // value-init: inner loop always runs (hi>base), so this is overwritten before use; silences -Wmaybe-uninitialized
+    int hi = std::min(base + block_size, w);
+    Bit carry = block_cin;
+    Bit pall{};  // value-init: inner loop always runs (hi>base), so this is overwritten before use; silences -Wmaybe-uninitialized
     bool first = true;
     for (int i = base; i < hi; ++i) {
       Bit p = ops.xor_(a[i], b[i]);
@@ -151,9 +151,9 @@ inline Add_result<Bit> cska_add(Ops& ops, const std::vector<Bit>& a, const std::
       Bit c;
       full_adder(ops, a[i], b[i], carry, s, c);
       r.sum[i] = s;
-      carry    = c;
-      pall     = first ? p : ops.and_(pall, p);
-      first    = false;
+      carry = c;
+      pall = first ? p : ops.and_(pall, p);
+      first = false;
     }
     // block carry-out = ripple carry-out OR (all-propagate AND block carry-in)
     block_cin = ops.or_(carry, ops.and_(pall, block_cin));
@@ -176,8 +176,8 @@ inline Add_result<Bit> cla_add(Ops& ops, const std::vector<Bit>& a, const std::v
   r.sum.resize(w);
   Bit block_cin = cin;
   for (int base = 0; base < w; base += block_size) {
-    int              hi = std::min(base + block_size, w);
-    int              n  = hi - base;
+    int hi = std::min(base + block_size, w);
+    int n = hi - base;
     std::vector<Bit> g(n);
     std::vector<Bit> p(n);
     for (int k = 0; k < n; ++k) {
@@ -188,10 +188,10 @@ inline Add_result<Bit> cla_add(Ops& ops, const std::vector<Bit>& a, const std::v
     for (int k = 0; k < n; ++k) {
       r.sum[base + k] = ops.xor_(p[k], carry);
       // c_{k+1} = g_k | (p_k & g_{k-1}) | ... | (p_k..p_1 & g_0) | (p_k..p_0 & block_cin)
-      Bit acc         = g[k];
-      Bit prodp       = p[k];
+      Bit acc = g[k];
+      Bit prodp = p[k];
       for (int j = k - 1; j >= 0; --j) {
-        acc   = ops.or_(acc, ops.and_(prodp, g[j]));
+        acc = ops.or_(acc, ops.and_(prodp, g[j]));
         prodp = ops.and_(prodp, p[j]);
       }
       carry = ops.or_(acc, ops.and_(prodp, block_cin));
@@ -208,7 +208,7 @@ inline Add_result<Bit> cla_add(Ops& ops, const std::vector<Bit>& a, const std::v
 // Boolean construction only; it does not call an optimizer or mapper.
 template <class Bit, class Ops>
 inline Add_result<Bit> prefix_add(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin) {
-  const size_t    w = a.size();
+  const size_t w = a.size();
   Add_result<Bit> r;
   r.sum.resize(w);
   if (w == 0) {
@@ -230,7 +230,7 @@ inline Add_result<Bit> prefix_add(Ops& ops, const std::vector<Bit>& a, const std
   }
   for (size_t i = 0; i < w; ++i) {
     const auto carry = i == 0 ? cin : ops.or_(g[i - 1], ops.and_(p[i - 1], cin));
-    r.sum[i]         = ops.xor_(bit_p[i], carry);
+    r.sum[i] = ops.xor_(bit_p[i], carry);
   }
   r.carry_out = ops.or_(g.back(), ops.and_(p.back(), cin));
   return r;
@@ -242,7 +242,7 @@ inline Add_result<Bit> prefix_add(Ops& ops, const std::vector<Bit>& a, const std
 // carry-in into bit zero's generate; sums retain the original bit propagates.
 template <class Bit, class Ops>
 inline Add_result<Bit> brent_add(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin) {
-  const size_t    w = a.size();
+  const size_t w = a.size();
   Add_result<Bit> r;
   r.sum.resize(w);
   if (w == 0) {
@@ -254,8 +254,8 @@ inline Add_result<Bit> brent_add(Ops& ops, const std::vector<Bit>& a, const std:
     p[i] = ops.xor_(a[i], b[i]);
     g[i] = ops.and_(a[i], b[i]);
   }
-  const auto bit_p   = p;
-  g[0]               = ops.or_(g[0], ops.and_(p[0], cin));
+  const auto bit_p = p;
+  g[0] = ops.or_(g[0], ops.and_(p[0], cin));
   const auto combine = [&](size_t hi, size_t lo) {
     g[hi] = ops.or_(g[hi], ops.and_(p[hi], g[lo]));
     p[hi] = ops.and_(p[hi], p[lo]);
@@ -281,8 +281,7 @@ inline Add_result<Bit> brent_add(Ops& ops, const std::vector<Bit>& a, const std:
 // Dispatch on the selected architecture. `a`, `b` equal length; `cin` the
 // incoming carry (one() for the +1 of a two's-complement subtract).
 template <class Bit, class Ops>
-inline Add_result<Bit> build_add(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b,
-                                 Bit cin) {
+inline Add_result<Bit> build_add(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, Bit cin) {
   switch (kind) {
     case Adder_kind::cska  : return cska_add(ops, a, b, cin, block_size);
     case Adder_kind::cla   : return cla_add(ops, a, b, cin, block_size);
@@ -298,8 +297,8 @@ inline Add_result<Bit> build_add(Adder_kind kind, int block_size, Ops& ops, cons
 template <class Bit>
 struct Sum_operand {
   std::vector<Bit> bits;
-  bool             is_signed = false;
-  bool             subtract  = false;
+  bool is_signed = false;
+  bool subtract = false;
 };
 
 // A single modular n-input adder realization. Compress triples without carry
@@ -307,19 +306,18 @@ struct Sum_operand {
 // Width extension/truncation belongs here, so callers need not pad every input
 // to the largest source width. Each output realization requests its own width.
 template <class Bit, class Ops>
-inline std::vector<Bit> build_sum(Adder_kind kind, int block_size, Ops& ops, const std::vector<Sum_operand<Bit>>& operands,
-                                  int out_w) {
+inline std::vector<Bit> build_sum(Adder_kind kind, int block_size, Ops& ops, const std::vector<Sum_operand<Bit>>& operands, int out_w) {
   if (out_w <= 0) {
     return {};
   }
   std::vector<std::vector<Bit>> rows;
-  size_t                        negatives = 0;
+  size_t negatives = 0;
   for (const auto& operand : operands) {
-    Bit              fill = operand.is_signed && !operand.bits.empty() ? operand.bits.back() : ops.zero();
+    Bit fill = operand.is_signed && !operand.bits.empty() ? operand.bits.back() : ops.zero();
     std::vector<Bit> row(out_w);
     for (int i = 0; i < out_w; ++i) {
       Bit bit = static_cast<size_t>(i) < operand.bits.size() ? operand.bits[i] : fill;
-      row[i]  = operand.subtract ? ops.inv(bit) : bit;
+      row[i] = operand.subtract ? ops.inv(bit) : bit;
     }
     negatives += operand.subtract;
     rows.push_back(std::move(row));
@@ -340,7 +338,7 @@ inline std::vector<Bit> build_sum(Adder_kind kind, int block_size, Ops& ops, con
   }
   while (rows.size() > 2) {
     std::vector<std::vector<Bit>> next;
-    size_t                        i = 0;
+    size_t i = 0;
     for (; i + 2 < rows.size(); i += 3) {
       std::vector<Bit> sum(out_w), carry(out_w, ops.zero());
       for (int bit = 0; bit < out_w; ++bit) {
@@ -367,13 +365,13 @@ inline std::vector<Bit> build_sum(Adder_kind kind, int block_size, Ops& ops, con
 // that subtraction only if it did not borrow. The extra remainder bit prevents
 // overflow when the divisor occupies the full input width.
 template <class Bit, class Ops>
-inline std::vector<Bit> build_div(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b,
-                                  bool a_signed, bool b_signed, bool remainder = false) {
+inline std::vector<Bit> build_div(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, bool a_signed, bool b_signed,
+                                  bool remainder = false) {
   const int w = static_cast<int>(a.size());
   if (w == 0) {
     return {};
   }
-  const auto select             = [&](Bit sel, Bit yes, Bit no) { return ops.or_(ops.and_(sel, yes), ops.and_(ops.inv(sel), no)); };
+  const auto select = [&](Bit sel, Bit yes, Bit no) { return ops.or_(ops.and_(sel, yes), ops.and_(ops.inv(sel), no)); };
   const auto conditional_negate = [&](const std::vector<Bit>& value, Bit negative) {
     std::vector<Bit> toggled;
     toggled.reserve(value.size());
@@ -382,20 +380,20 @@ inline std::vector<Bit> build_div(Adder_kind kind, int block_size, Ops& ops, con
     }
     return build_add(kind, block_size, ops, toggled, std::vector<Bit>(value.size(), ops.zero()), negative).sum;
   };
-  const Bit  aneg     = a_signed ? a.back() : ops.zero();
-  const Bit  bneg     = b_signed ? b.back() : ops.zero();
+  const Bit aneg = a_signed ? a.back() : ops.zero();
+  const Bit bneg = b_signed ? b.back() : ops.zero();
   const auto dividend = conditional_negate(a, aneg);
-  auto       divisor  = conditional_negate(b, bneg);
+  auto divisor = conditional_negate(b, bneg);
   divisor.push_back(ops.zero());
-  const auto       inverse = bv_invert(ops, divisor);
+  const auto inverse = bv_invert(ops, divisor);
   std::vector<Bit> rem(w + 1, ops.zero());
   std::vector<Bit> quotient(w, ops.zero());
   for (int i = w; i-- > 0;) {
     for (int j = w; j > 0; --j) {
       rem[j] = rem[j - 1];
     }
-    rem[0]      = dividend[i];
-    auto diff   = build_add(kind, block_size, ops, rem, inverse, ops.one());
+    rem[0] = dividend[i];
+    auto diff = build_add(kind, block_size, ops, rem, inverse, ops.one());
     quotient[i] = diff.carry_out;
     for (int j = 0; j <= w; ++j) {
       rem[j] = select(diff.carry_out, diff.sum[j], rem[j]);
@@ -413,8 +411,8 @@ inline std::vector<Bit> build_div(Adder_kind kind, int block_size, Ops& ops, con
 }
 
 template <class Bit, class Ops>
-inline std::vector<Bit> build_rem(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b,
-                                  bool a_signed, bool b_signed) {
+inline std::vector<Bit> build_rem(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, bool a_signed,
+                                  bool b_signed) {
   return build_div(kind, block_size, ops, a, b, a_signed, b_signed, true);
 }
 
@@ -425,8 +423,7 @@ inline std::vector<Bit> build_rem(Adder_kind kind, int block_size, Ops& ops, con
 // comparison result (mixed sign works: an unsigned operand zero-extends into a
 // non-negative signed value).
 template <class Bit, class Ops>
-inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b,
-                    bool is_unsigned) {
+inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, bool is_unsigned) {
   if (kind == Adder_kind::prefix) {
     // Compare high groups before low groups. Equality propagates the lower
     // group's result; signed order reverses only the sign-bit ordering.
@@ -474,25 +471,24 @@ inline Bit build_lt(Adder_kind kind, int block_size, Ops& ops, const std::vector
 // result. Needs only zero/inv/and_/or_ from Ops (mux built inline). A constant
 // amount works too (the muxes fold), but abc_map wires constants directly.
 template <class Bit, class Ops>
-inline std::vector<Bit> build_shl(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& amount, int out_w,
-                                  bool reverse = false) {
+inline std::vector<Bit> build_shl(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& amount, int out_w, bool reverse = false) {
   std::vector<Bit> data(out_w);
-  int              aw = static_cast<int>(a.size());
+  int aw = static_cast<int>(a.size());
   for (int i = 0; i < out_w; ++i) {
     data[i] = i < aw ? a[i] : ops.zero();  // a, zero-extended to the result width
   }
   int nb = static_cast<int>(amount.size());
   for (int stage = 0; stage < nb; ++stage) {
-    const int        k    = reverse ? nb - 1 - stage : stage;
+    const int k = reverse ? nb - 1 - stage : stage;
     // sh = 2^k, capped to out_w (any shift >= out_w shifts everything out). The
     // k >= 31 guard keeps 1<<k from overflowing int before the >= out_w compare.
-    int              sh   = (k >= 31 || (int64_t{1} << k) >= out_w) ? out_w : static_cast<int>(int64_t{1} << k);
-    Bit              sel  = amount[k];
-    Bit              nsel = ops.inv(sel);
+    int sh = (k >= 31 || (int64_t{1} << k) >= out_w) ? out_w : static_cast<int>(int64_t{1} << k);
+    Bit sel = amount[k];
+    Bit nsel = ops.inv(sel);
     std::vector<Bit> next(out_w);
     for (int i = 0; i < out_w; ++i) {
-      Bit shifted = (i - sh) >= 0 ? data[i - sh] : ops.zero();                 // i-sh < out_w always (sh >= 1)
-      next[i]     = ops.or_(ops.and_(sel, shifted), ops.and_(nsel, data[i]));  // sel ? shifted : data
+      Bit shifted = (i - sh) >= 0 ? data[i - sh] : ops.zero();             // i-sh < out_w always (sh >= 1)
+      next[i] = ops.or_(ops.and_(sel, shifted), ops.and_(nsel, data[i]));  // sel ? shifted : data
     }
     data = std::move(next);
   }
@@ -511,11 +507,10 @@ inline std::vector<Bit> build_shl(Ops& ops, const std::vector<Bit>& a, const std
 // retains every count bit and requests only the observed output prefix. Needs only
 // zero/inv/and_/or_ from Ops (mux built inline).
 template <class Bit, class Ops>
-inline std::vector<Bit> build_shr_prefix(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& amount, Bit fill, int out_w,
-                                         bool reverse = false) {
-  const int w  = static_cast<int>(a.size());
+inline std::vector<Bit> build_shr_prefix(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& amount, Bit fill, int out_w, bool reverse = false) {
+  const int w = static_cast<int>(a.size());
   const int nb = static_cast<int>(amount.size());
-  out_w        = std::clamp(out_w, 0, w);
+  out_w = std::clamp(out_w, 0, w);
 
   // Work backwards from the demanded low prefix. At stage k, producing N bits
   // after a possible shift by 2^k needs only N+2^k bits from the preceding
@@ -525,24 +520,23 @@ inline std::vector<Bit> build_shr_prefix(Ops& ops, const std::vector<Bit>& a, co
   std::vector<int> need(static_cast<size_t>(nb) + 1);
   need[static_cast<size_t>(nb)] = out_w;
   for (int stage = nb - 1; stage >= 0; --stage) {
-    const int k  = reverse ? nb - 1 - stage : stage;
+    const int k = reverse ? nb - 1 - stage : stage;
     const int sh = (k >= 31 || (int64_t{1} << k) >= w) ? w : static_cast<int>(int64_t{1} << k);
-    need[static_cast<size_t>(stage)]
-        = sh >= w ? need[static_cast<size_t>(stage + 1)] : std::min(w, need[static_cast<size_t>(stage + 1)] + sh);
+    need[static_cast<size_t>(stage)] = sh >= w ? need[static_cast<size_t>(stage + 1)] : std::min(w, need[static_cast<size_t>(stage + 1)] + sh);
   }
 
   std::vector<Bit> data(a.begin(), a.begin() + need[0]);
   for (int stage = 0; stage < nb; ++stage) {
-    const int        k    = reverse ? nb - 1 - stage : stage;
+    const int k = reverse ? nb - 1 - stage : stage;
     // sh = 2^k, capped to w (any shift >= w pulls everything past the MSB). The
     // k >= 31 guard keeps 1<<k from overflowing int before the >= w compare.
-    int              sh   = (k >= 31 || (int64_t{1} << k) >= w) ? w : static_cast<int>(int64_t{1} << k);
-    Bit              sel  = amount[k];
-    Bit              nsel = ops.inv(sel);
+    int sh = (k >= 31 || (int64_t{1} << k) >= w) ? w : static_cast<int>(int64_t{1} << k);
+    Bit sel = amount[k];
+    Bit nsel = ops.inv(sel);
     std::vector<Bit> next(need[static_cast<size_t>(stage + 1)]);
     for (int i = 0; i < static_cast<int>(next.size()); ++i) {
-      Bit shifted = (i + sh) < w ? data[i + sh] : fill;                        // bit i takes bit i+sh, or fill past the top
-      next[i]     = ops.or_(ops.and_(sel, shifted), ops.and_(nsel, data[i]));  // sel ? shifted : data
+      Bit shifted = (i + sh) < w ? data[i + sh] : fill;                    // bit i takes bit i+sh, or fill past the top
+      next[i] = ops.or_(ops.and_(sel, shifted), ops.and_(nsel, data[i]));  // sel ? shifted : data
     }
     data = std::move(next);
   }
@@ -567,19 +561,19 @@ inline std::vector<Bit> build_shr(Ops& ops, const std::vector<Bit>& a, const std
 template <class Bit, class Ops>
 inline std::vector<Bit> build_table_shr_prefix(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& index, Bit fill,
                                                const std::vector<uint64_t>& amounts, int out_w) {
-  const int w              = static_cast<int>(a.size());
-  out_w                    = std::clamp(out_w, 0, w);
-  const size_t     choices = size_t{1} << index.size();
+  const int w = static_cast<int>(a.size());
+  out_w = std::clamp(out_w, 0, w);
+  const size_t choices = size_t{1} << index.size();
   std::vector<Bit> result(static_cast<size_t>(out_w));
   for (int bit = 0; bit < out_w; ++bit) {
     std::vector<Bit> level(choices);
     for (size_t v = 0; v < choices; ++v) {
       const uint64_t amt = v < amounts.size() ? amounts[v] : static_cast<uint64_t>(w);
-      level[v]           = amt < static_cast<uint64_t>(w - bit) ? a[static_cast<size_t>(bit) + amt] : fill;
+      level[v] = amt < static_cast<uint64_t>(w - bit) ? a[static_cast<size_t>(bit) + amt] : fill;
     }
     for (size_t k = 0; k < index.size(); ++k) {
-      const Bit        sel  = index[k];
-      const Bit        nsel = ops.inv(sel);
+      const Bit sel = index[k];
+      const Bit nsel = ops.inv(sel);
       std::vector<Bit> next(level.size() / 2);
       for (size_t j = 0; j < next.size(); ++j) {
         next[j] = ops.or_(ops.and_(sel, level[2 * j + 1]), ops.and_(nsel, level[2 * j]));
@@ -592,12 +586,12 @@ inline std::vector<Bit> build_table_shr_prefix(Ops& ops, const std::vector<Bit>&
 }
 
 template <class Bit, class Ops>
-inline std::vector<Bit> build_affine_shr_prefix(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& index, Bit fill,
-                                                int64_t scale, int64_t bias, int out_w) {
+inline std::vector<Bit> build_affine_shr_prefix(Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& index, Bit fill, int64_t scale, int64_t bias,
+                                                int out_w) {
   std::vector<uint64_t> amounts(size_t{1} << index.size());
   for (size_t v = 0; v < amounts.size(); ++v) {
     const int64_t amt = bias + scale * static_cast<int64_t>(v);
-    amounts[v]        = amt < 0 ? static_cast<uint64_t>(a.size()) : static_cast<uint64_t>(amt);
+    amounts[v] = amt < 0 ? static_cast<uint64_t>(a.size()) : static_cast<uint64_t>(amt);
   }
   return build_table_shr_prefix(ops, a, index, fill, amounts, out_w);
 }
@@ -609,8 +603,8 @@ inline std::vector<Bit> build_affine_shr_prefix(Ops& ops, const std::vector<Bit>
 // retain their native widths; signed extension happens only after multiplication.
 // Mixed signedness is handled by adding a zero sign bit to the unsigned input.
 template <class Bit, class Ops>
-inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, int out_w,
-                               bool a_signed, bool b_signed, bool squared = false) {
+inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std::vector<Bit> a, std::vector<Bit> b, int out_w, bool a_signed, bool b_signed,
+                                bool squared = false) {
   if (out_w <= 0) {
     return {};
   }
@@ -626,14 +620,14 @@ inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std:
   }
   const size_t aw = a.size(), bw = b.size(), width = aw + bw;
   struct Term {
-    Bit      bit;
+    Bit bit;
     uint32_t level;
   };
   using Column = std::vector<Term>;
   std::vector<Column> columns(width + 1);
   // Descending depth, stable ties: popping from the back selects the least
   // deep signals in the same order as SN, including carries from the left.
-  const auto          push = [](Column& column, Bit bit, uint32_t level) {
+  const auto push = [](Column& column, Bit bit, uint32_t level) {
     auto at = std::find_if(column.begin(), column.end(), [level](const Term& t) { return t.level < level; });
     column.insert(at, {bit, level});
   };
@@ -664,11 +658,11 @@ inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std:
         column.pop_back();
         return t;
       };
-      auto       x = pop(), y = pop(), z = pop();
-      const auto level      = std::max({x.level, y.level, z.level});
+      auto x = pop(), y = pop(), z = pop();
+      const auto level = std::max({x.level, y.level, z.level});
       // Complement all three inputs when a one is present. Complementing
       // both outputs restores the full-adder identity and exposes constants.
-      bool       complement = false;
+      bool complement = false;
       if constexpr (requires { x.bit == ops.one(); }) {
         complement = x.bit == ops.one() || y.bit == ops.one() || z.bit == ops.one();
       }
@@ -677,15 +671,15 @@ inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std:
         y.bit = ops.inv(y.bit);
         z.bit = ops.inv(z.bit);
       }
-      const auto ab     = ops.and_(x.bit, y.bit);
-      const auto nab    = ops.and_(ops.inv(x.bit), ops.inv(y.bit));
+      const auto ab = ops.and_(x.bit, y.bit);
+      const auto nab = ops.and_(ops.inv(x.bit), ops.inv(y.bit));
       const auto parity = ops.and_(ops.inv(ab), ops.inv(nab));
-      const auto pc     = ops.and_(parity, z.bit);
-      const auto npc    = ops.and_(ops.inv(parity), ops.inv(z.bit));
-      auto       sum    = ops.and_(ops.inv(pc), ops.inv(npc));
-      auto       carry  = ops.or_(ab, pc);
+      const auto pc = ops.and_(parity, z.bit);
+      const auto npc = ops.and_(ops.inv(parity), ops.inv(z.bit));
+      auto sum = ops.and_(ops.inv(pc), ops.inv(npc));
+      auto carry = ops.or_(ab, pc);
       if (complement) {
-        sum   = ops.inv(sum);
+        sum = ops.inv(sum);
         carry = ops.inv(carry);
       }
       push(column, sum, level + 2);
@@ -698,8 +692,8 @@ inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std:
       row1[i] = column[1].bit;
     }
   }
-  auto       result = build_add(adder, block_size, ops, row0, row1, ops.zero()).sum;
-  const auto fill   = signed_matrix ? result.back() : ops.zero();
+  auto result = build_add(adder, block_size, ops, row0, row1, ops.zero()).sum;
+  const auto fill = signed_matrix ? result.back() : ops.zero();
   result.resize(out_w, fill);
   return result;
 }
@@ -714,16 +708,15 @@ inline std::vector<Bit> tdm_mul(Adder_kind adder, int block_size, Ops& ops, std:
 // selects serial or balanced partial-product summation; `adder`/`block_size`
 // pick the architecture of the internal partial-product additions.
 template <class Bit, class Ops>
-inline std::vector<Bit> build_mul(Mult_kind kind, Adder_kind adder, int block_size, Ops& ops, const std::vector<Bit>& a,
-                                  const std::vector<Bit>& b, int out_w, bool a_signed = false, bool b_signed = false,
-                                  bool squared = false) {
+inline std::vector<Bit> build_mul(Mult_kind kind, Adder_kind adder, int block_size, Ops& ops, const std::vector<Bit>& a, const std::vector<Bit>& b, int out_w,
+                                  bool a_signed = false, bool b_signed = false, bool squared = false) {
   if (kind == Mult_kind::tdm) {
     return tdm_mul(adder, block_size, ops, a, b, out_w, a_signed, b_signed, squared && a.size() == b.size());
   }
   std::vector<std::vector<Bit>> rows;
-  int                           aw = static_cast<int>(a.size());
-  int                           bw = static_cast<int>(b.size());
-  std::vector<Bit>              acc(out_w, ops.zero());
+  int aw = static_cast<int>(a.size());
+  int bw = static_cast<int>(b.size());
+  std::vector<Bit> acc(out_w, ops.zero());
   for (int k = 0; k < bw && k < out_w; ++k) {
     // partial product k = (b[k] ? a : 0) shifted up by k, within out_w bits
     std::vector<Bit> pp(out_w);
@@ -748,8 +741,7 @@ inline std::vector<Bit> build_mul(Mult_kind kind, Adder_kind adder, int block_si
   while (rows.size() > 1) {
     std::vector<std::vector<Bit>> next;
     for (size_t i = 0; i < rows.size(); i += 2) {
-      next.push_back(i + 1 == rows.size() ? std::move(rows[i])
-                                          : build_add(adder, block_size, ops, rows[i], rows[i + 1], ops.zero()).sum);
+      next.push_back(i + 1 == rows.size() ? std::move(rows[i]) : build_add(adder, block_size, ops, rows[i], rows[i + 1], ops.zero()).sum);
     }
     rows = std::move(next);
   }

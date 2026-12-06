@@ -12,8 +12,8 @@ namespace livehd::satopt::detail {
 namespace {
 uint64_t splitmix(uint64_t x) {
   x += 0x9e3779b97f4a7c15ULL;
-  x  = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-  x  = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
   return x ^ (x >> 31);
 }
 
@@ -50,8 +50,7 @@ bool Word_sim::is_leaf(const Key& k) const { return gu::is_graph_input_pin(k.sec
 uint32_t Word_sim::child(uint32_t scope, const Node& inst) {
   const auto [it, fresh] = children_.try_emplace({scope, inst}, static_cast<uint32_t>(scopes_.size()));
   if (fresh) {
-    scopes_.push_back(
-        {scope, inst, scopes_[scope].depth + 1, splitmix(scopes_[scope].path ^ static_cast<uint64_t>(inst.get_debug_nid()))});
+    scopes_.push_back({scope, inst, scopes_[scope].depth + 1, splitmix(scopes_[scope].path ^ static_cast<uint64_t>(inst.get_debug_nid()))});
   }
   return it->second;
 }
@@ -103,11 +102,11 @@ std::optional<Dlop> Word_sim::leaf(const Key& k, uint32_t j) {
     };
     return fit(from_bits(w, corner), p);
   }
-  const auto n    = p.get_master_node();
+  const auto n = p.get_master_node();
   const auto seed = splitmix(opts_.salt ^ scopes_[k.first].path ^ splitmix(static_cast<uint64_t>(n.get_debug_nid()))
                              ^ (static_cast<uint64_t>(p.get_port_id()) << 48) ^ (static_cast<uint64_t>(j) << 32));
-  uint64_t   word = 0;
-  const auto bit  = [&](int b) {
+  uint64_t word = 0;
+  const auto bit = [&](int b) {
     if (b % 64 == 0) {
       word = splitmix(seed + static_cast<uint64_t>(b / 64));
     }
@@ -130,8 +129,7 @@ bool Word_sim::deps(const Key& k, std::vector<Key>& out) {
     out.push_back(from);
     return true;
   }
-  if (opts_.reject_unstamped && !gu::is_graph_input_pin(p) && gu::bits_of(p) <= 0
-      && gu::type_op_of(p.get_master_node()) != Ntype_op::Sub) {
+  if (opts_.reject_unstamped && !gu::is_graph_input_pin(p) && gu::bits_of(p) <= 0 && gu::type_op_of(p.get_master_node()) != Ntype_op::Sub) {
     return false;
   }
   if (is_leaf(k)) {
@@ -163,12 +161,12 @@ std::optional<Dlop> Word_sim::column(const Key& k, uint32_t j) {
   if (is_leaf(k)) {
     return leaf(k, j);
   }
-  const auto                              n  = p.get_master_node();
-  const auto                              op = gu::type_op_of(n);
+  const auto n = p.get_master_node();
+  const auto op = gu::type_op_of(n);
   // Operands by BANK (a commutative cell spends one sink pid per operand), in
   // pid order; each operand's column j.
   std::map<int, std::vector<const Dlop*>> ins;
-  const auto                              value_of = [&](const Pin& d) -> const Dlop* {
+  const auto value_of = [&](const Pin& d) -> const Dlop* {
     if (d.is_const()) {
       return &gu::const_of(d);
     }
@@ -249,7 +247,7 @@ std::optional<Dlop> Word_sim::column(const Key& k, uint32_t j) {
       return std::nullopt;
     }
     const auto selected = a->get_mask_op_opt(0, gu::reduction_count(n));
-    v                   = *(op == Ntype_op::Rxor ? selected->rxor_op() : selected->popcount_op());
+    v = *(op == Ntype_op::Rxor ? selected->rxor_op() : selected->popcount_op());
   } else if (op == Ntype_op::Not) {
     const auto* a = arg(0);
     if (a == nullptr) {
@@ -302,17 +300,16 @@ std::optional<Dlop> Word_sim::column(const Key& k, uint32_t j) {
         break;
       default: {
         const auto amount_pin = gu::get_driver_of_sink_name(n, "b");
-        const auto amount_width
-            = std::max(1, amount_pin.is_const() ? gu::const_of(amount_pin).get_signed_bits() : gu::bits_of(amount_pin));
+        const auto amount_width = std::max(1, amount_pin.is_const() ? gu::const_of(amount_pin).get_signed_bits() : gu::bits_of(amount_pin));
         const auto amount = b->and_op(*Dlop::get_mask_value(amount_width));
-        const auto limit  = op == Ntype_op::SHL ? width(p) : std::max(1, a->get_signed_bits());
-        const auto count  = Dlop::create_integer(amount->is_just_i64() ? std::min<int64_t>(amount->to_just_i64(), limit) : limit);
-        v                 = op == Ntype_op::SHL ? *a->shl_op(*count) : *a->sra_op(*count);
+        const auto limit = op == Ntype_op::SHL ? width(p) : std::max(1, a->get_signed_bits());
+        const auto count = Dlop::create_integer(amount->is_just_i64() ? std::min<int64_t>(amount->to_just_i64(), limit) : limit);
+        v = op == Ntype_op::SHL ? *a->shl_op(*count) : *a->sra_op(*count);
         break;
       }
     }
-  } else if (op == Ntype_op::Sum || op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Mult
-             || op == Ntype_op::EQ || op == Ntype_op::Ror) {
+  } else if (op == Ntype_op::Sum || op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Xor || op == Ntype_op::Mult || op == Ntype_op::EQ
+             || op == Ntype_op::Ror) {
     bool first = true;
     Dlop equal_to;
     for (const auto& [bank, operands] : ins) {
@@ -325,7 +322,7 @@ std::optional<Dlop> Word_sim::column(const Key& k, uint32_t j) {
         } else if (op == Ntype_op::EQ) {
           if (first) {
             equal_to = x;
-            v        = *Dlop::create_integer(1);
+            v = *Dlop::create_integer(1);
           } else {
             v = *v.and_op(equal_to.eq_op(x));
           }
@@ -367,12 +364,12 @@ const std::vector<Dlop>* Word_sim::values(uint32_t scope, const Pin& start) {
   // frame is expanded once (its operands pushed above it) and computed when it
   // surfaces again; an operand still being expanded below it is a loop.
   struct Frame {
-    Key  key;
+    Key key;
     bool expanded = false;
   };
-  std::vector<Frame>       stack{{root}};
+  std::vector<Frame> stack{{root}};
   absl::flat_hash_set<Key> on_stack;
-  std::vector<Key>         operands;
+  std::vector<Key> operands;
   while (!stack.empty()) {
     const auto key = stack.back().key;
     if (memo_.contains(key) || failed_.contains(key)) {
@@ -418,7 +415,7 @@ const std::vector<Dlop>* Word_sim::values(uint32_t scope, const Pin& start) {
     bool ok = true;
     for (uint32_t j = 0; j < columns_ && ok; ++j) {
       auto c = column(key, j);
-      ok     = c.has_value();
+      ok = c.has_value();
       if (ok) {
         v.push_back(std::move(*c));
       }
@@ -443,7 +440,7 @@ bool Word_sim::add_model(const formal::Model& model) {
     return false;
   }
   const uint32_t j = columns_;
-  auto&          m = models_[j];
+  auto& m = models_[j];
   for (const auto& leaf : model) {
     uint32_t scope = 0;
     for (const auto& inst : leaf.path) {
@@ -459,7 +456,7 @@ bool Word_sim::add_model(const formal::Model& model) {
   keep.reserve(order_.size());
   for (const auto& key : order_) {
     auto it = memo_.find(key);
-    auto c  = column(key, j);
+    auto c = column(key, j);
     ++work_;
     if (!c) {
       failed_.insert(key);
@@ -473,8 +470,8 @@ bool Word_sim::add_model(const formal::Model& model) {
   return true;
 }
 
-std::optional<bool> Word_sim::unchanged_under(const Pin& target, const Dlop& mask, const Dlop& value,
-                                              const std::vector<Node>& window, const std::vector<Pin>& exits) {
+std::optional<bool> Word_sim::unchanged_under(const Pin& target, const Dlop& mask, const Dlop& value, const std::vector<Node>& window,
+                                              const std::vector<Pin>& exits) {
   const auto* tv = values(target);
   if (tv == nullptr) {
     return std::nullopt;
@@ -503,16 +500,16 @@ std::optional<bool> Word_sim::unchanged_under(const Pin& target, const Dlop& mas
     }
     before.push_back(v);
   }
-  const int                                   w    = width(target);
-  const auto                                  keep = *Dlop::get_mask_value(w)->xor_op(mask);
+  const int w = width(target);
+  const auto keep = *Dlop::get_mask_value(w)->xor_op(mask);
   absl::flat_hash_map<Key, std::vector<Dlop>> overlay;
-  auto&                                       t = overlay[{0, target}];
+  auto& t = overlay[{0, target}];
   for (const auto& x : *tv) {
     t.push_back(fit(*x.and_op(keep)->or_op(*value.and_op(mask)), target));
   }
-  work_    += columns_;
-  overlay_  = &overlay;
-  bool ok   = true;
+  work_ += columns_;
+  overlay_ = &overlay;
+  bool ok = true;
   for (const auto& node : window) {
     for (const auto& e : node.out_edges()) {
       const Key k{0, e.driver};
@@ -522,7 +519,7 @@ std::optional<bool> Word_sim::unchanged_under(const Pin& target, const Dlop& mas
       std::vector<Dlop> v;
       for (uint32_t j = 0; j < columns_ && ok; ++j) {
         auto c = column(k, j);
-        ok     = c.has_value();
+        ok = c.has_value();
         if (ok) {
           v.push_back(std::move(*c));
         }

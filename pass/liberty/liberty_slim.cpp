@@ -84,7 +84,7 @@ public:
 
   void feed(std::string_view text) {
     stats_.bytes_in += text.size();
-    size_t i         = 0;
+    size_t i = 0;
     while (i < text.size()) {
       switch (lex_) {
         case Lex::code: {
@@ -143,7 +143,7 @@ public:
           }
           break;
         case Lex::quote: {
-          const auto j    = find_any<'"', '\\'>(text, i);
+          const auto j = find_any<'"', '\\'>(text, i);
           const auto stop = j == npos ? text.size() : j + 1;
           if (depth_ == 0) {
             out_.append(text, i, stop - i);
@@ -166,7 +166,7 @@ public:
           if (j == npos) {
             i = text.size();
           } else {
-            i    = j + 1;
+            i = j + 1;
             lex_ = Lex::block_star;
           }
           break;
@@ -188,7 +188,7 @@ public:
           if (j == npos) {
             i = text.size();
           } else {
-            i    = j;  // the newline stays
+            i = j;  // the newline stays
             lex_ = Lex::code;
           }
           break;
@@ -244,9 +244,9 @@ private:
       --end;
     }
     if (end > statement_ && out_[end - 1] == ')') {
-      size_t at    = end - 1;
-      size_t nest  = 0;
-      bool   found = false;
+      size_t at = end - 1;
+      size_t nest = 0;
+      bool found = false;
       while (at > statement_ && !found) {
         const char c = out_[--at];
         if (c == '"') {  // back over the string to the quote that opens it
@@ -298,9 +298,9 @@ private:
       return;
     }
     std::string_view chunk(out_.data(), statement_);
-    const auto       resolved = expressions_.rewrite(chunk);
+    const auto resolved = expressions_.rewrite(chunk);
     if (resolved) {
-      chunk                       = *resolved;
+      chunk = *resolved;
       stats_.expressions_resolved = true;
     }
     stats_.bytes_out += chunk.size();
@@ -313,14 +313,14 @@ private:
     statement_ = 0;
   }
 
-  std::FILE*          file_;
-  std::string*        text_;
-  std::string         out_;            // kept text not written yet
-  size_t              statement_ = 0;  // in out_: just after the last ';', '{' or '}' kept
-  size_t              depth_     = 0;  // open braces of the group being dropped, 0 while keeping
-  Lex                 lex_       = Lex::code;
-  bool                failed_    = false;
-  Slim_stats          stats_;
+  std::FILE* file_;
+  std::string* text_;
+  std::string out_;       // kept text not written yet
+  size_t statement_ = 0;  // in out_: just after the last ';', '{' or '}' kept
+  size_t depth_ = 0;      // open braces of the group being dropped, 0 while keeping
+  Lex lex_ = Lex::code;
+  bool failed_ = false;
+  Slim_stats stats_;
   Liberty_expressions expressions_;
 };
 
@@ -360,9 +360,9 @@ bool write_slim(const std::string& path, std::FILE* out, Slim_stats* stats, std:
 }
 
 std::optional<std::string> slim_text(std::string_view liberty, size_t block) {
-  std::string   text;
+  std::string text;
   Liberty_input input(liberty, block);
-  Slimmer       slimmer(nullptr, &text);
+  Slimmer slimmer(nullptr, &text);
   if (!run(input, slimmer, nullptr, nullptr)) {
     return std::nullopt;
   }

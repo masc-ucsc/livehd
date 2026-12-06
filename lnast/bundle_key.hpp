@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // Dotted-key string helpers shared by Bundle (upass/core) and the few
@@ -44,8 +44,8 @@ inline size_t find_top_dot(std::string_view key) {
 }
 
 inline size_t find_last_top_dot(std::string_view key) {
-  bool   in_quote = false;
-  size_t last     = std::string_view::npos;
+  bool in_quote = false;
+  size_t last = std::string_view::npos;
   for (size_t i = 0; i < key.size(); ++i) {
     const char c = key[i];
     if (in_quote) {

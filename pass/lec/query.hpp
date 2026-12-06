@@ -36,38 +36,38 @@ namespace livehd::lec {
 // empty (and the `auto` portfolio only trusts a BMC-Refuted, so a REFUTED verdict
 // always carries a BMC trace).
 struct Witness_in {
-  std::string name;       // primary-input name (implicit `clock`/`reset` included)
-  std::string value;      // satisfying value, decimal (unsigned magnitude)
-  int         width = 1;  // symbol bit-width
+  std::string name;   // primary-input name (implicit `clock`/`reset` included)
+  std::string value;  // satisfying value, decimal (unsigned magnitude)
+  int width = 1;      // symbol bit-width
 };
 struct Witness_cycle {
-  bool                    reset_asserted = false;  // a reset-hold prologue cycle
-  std::vector<Witness_in> inputs;                  // every primary input this cycle
+  bool reset_asserted = false;     // a reset-hold prologue cycle
+  std::vector<Witness_in> inputs;  // every primary input this cycle
 };
 struct Witness_trace {
-  int                        reset_cycles  = 0;   // leading reset-hold cycles
-  int                        diverge_cycle = -1;  // index into `cycles` of the first output divergence
-  std::vector<std::string>   diverge_outputs;     // "name(ref=X impl=Y)" tokens at diverge_cycle
-  std::vector<Witness_cycle> cycles;              // driven sequence (reset prologue first)
+  int reset_cycles = 0;                      // leading reset-hold cycles
+  int diverge_cycle = -1;                    // index into `cycles` of the first output divergence
+  std::vector<std::string> diverge_outputs;  // "name(ref=X impl=Y)" tokens at diverge_cycle
+  std::vector<Witness_cycle> cycles;         // driven sequence (reset prologue first)
   // F7 root cut — the FIRST diverging STATE cut (the state the diverging output
   // inherits), for the machine-readable simfail JSON and the source-mapped root
   // clause. `root_src` is "file:line" of the flop's declaration (empty if the
   // node carried no source id). All empty when the trace has no state cut.
-  std::string                root_key;             // canonical flop key (display-stripped in the clause)
-  int                        root_cycle = -1;      // checked step of the diverging cut
-  std::string                root_ref, root_impl;  // paired current values (unsigned-magnitude decimal)
-  std::string                root_src;             // "file:line" of the flop decl, or ""
-  bool                       empty() const { return cycles.empty(); }
+  std::string root_key;             // canonical flop key (display-stripped in the clause)
+  int root_cycle = -1;              // checked step of the diverging cut
+  std::string root_ref, root_impl;  // paired current values (unsigned-magnitude decimal)
+  std::string root_src;             // "file:line" of the flop decl, or ""
+  bool empty() const { return cycles.empty(); }
 };
 
 struct Portfolio_arm_stats {
   std::string engine, profile, verdict;
-  int64_t     elapsed_work = 0;
-  bool        won = false, killed = false, queued = false;
+  int64_t elapsed_work = 0;
+  bool won = false, killed = false, queued = false;
 };
 struct Query_result {
   std::vector<Portfolio_arm_stats> arms;
-  Verdict     verdict = Verdict::Undecided;
+  Verdict verdict = Verdict::Undecided;
   std::string witness;  // satisfying input assignment when Refuted
   std::string detail;   // engine / bound / encode error, for diagnostics
 
@@ -106,7 +106,7 @@ struct Query_result {
   // composition: a bounded child makes the composed result bounded too.
   bool bounded = false;
 
-  bool          tested = false;  // sampled effort level reached; NOT an equivalence theorem
+  bool tested = false;  // sampled effort level reached; NOT an equivalence theorem
   Sample_report sampling;
 
   // A name-independent packed-register <-> scalar-replica relation can prove
@@ -125,7 +125,7 @@ struct Query_result {
   // deadline to the run. (The isolated worker's hard_timeout_mult backstop
   // keeps its own, pre-existing retry policy.) Parent-side only: never set
   // inside a child, so not on the wire.
-  bool budget_killed     = false;
+  bool budget_killed = false;
   // Narrower: the IND racer itself was wall-killed (make_undecided keeps
   // budget_killed = either leg). The int-blast retry exists to turn an ind
   // SOLVER give-up into a proof, so it gates on this one: a bmc-only wall kill
@@ -151,7 +151,7 @@ struct Query_result {
   // (inductive-Proven or BMC-Refuted) — and for an undecided auto run it lists
   // the attempted engines. `elapsed_work` is that engine's wall-clock (-1 = unset).
   std::string engine;
-  long long   elapsed_work = -1;
+  long long elapsed_work = -1;
 
   // Time spent inside formal solver calls only. Unlike elapsed_work, this excludes
   // parsing, graph transforms, encoding, and CVC5 term construction. Hierarchical
@@ -175,7 +175,7 @@ struct Query_result {
   // deepest pipeline's latency (pipeline_flush_latency). A collapsed-box
   // counterexample can surface flat up to this many cycles later than it did
   // under the boxes, which is how the kernel sizes a deepened confirmation.
-  int reset_hold    = 0;
+  int reset_hold = 0;
 
   // Structural-correspondence report (so `lhd lec` can ITERATE instead of bailing
   // on the first unmatched cut point). When the two designs don't expose the same
@@ -239,18 +239,17 @@ bool internal_state_only(const Ref_range& unmatched_ref, const Impl_range& unmat
     return false;
   }
   auto is_state = [](const std::string& name) { return name.starts_with("nxt:") || name.starts_with("mem:"); };
-  return std::all_of(unmatched_ref.begin(), unmatched_ref.end(), is_state)
-         && std::all_of(unmatched_impl.begin(), unmatched_impl.end(), is_state);
+  return std::all_of(unmatched_ref.begin(), unmatched_ref.end(), is_state) && std::all_of(unmatched_impl.begin(), unmatched_impl.end(), is_state);
 }
 
 struct Monitor;
 
 // Discharge / engine knobs (filled from the lec.* set-options).
 struct Lec_options {
-  livehd::work_clock::time_point        _work_end{};                 // one parent-owned deadline, inherited by every arm
-  std::string                           profile       = "internal";  // fresh-solver configuration / portfolio arm
-  std::string                           portfolio     = "auto";
-  Effort   effort        = Effort::Legacy;
+  livehd::work_clock::time_point _work_end{};  // one parent-owned deadline, inherited by every arm
+  std::string profile = "internal";            // fresh-solver configuration / portfolio arm
+  std::string portfolio = "auto";
+  Effort effort = Effort::Legacy;
   // Canonical assumption policy shared by compile, verify, and LEC.
   // true: checked assumptions are proof obligations before use. A checked
   // assumption over the selected top's primary IO is necessarily uncheckable
@@ -272,10 +271,10 @@ struct Lec_options {
   // "zero": legacy behavior — '?' bits silently concretized to 0 on BOTH sides.
   std::string gold_x = "ignore";
 
-  std::string engine              = "bmc";   // bmc | ind (k-induction) | ic3 | auto (portfolio). This is
-                                             // the programmatic-API fallback (a single, fork-free engine for
-                                             // in-pass design-queries); the `lhd lec` CLI defaults to `auto`.
-  std::string solver              = "cvc5";  // cvc5 | bitwuzla (not yet built)
+  std::string engine = "bmc";   // bmc | ind (k-induction) | ic3 | auto (portfolio). This is
+                                // the programmatic-API fallback (a single, fork-free engine for
+                                // in-pass design-queries); the `lhd lec` CLI defaults to `auto`.
+  std::string solver = "cvc5";  // cvc5 | bitwuzla (not yet built)
   // cvc5 int-blasting (solve-bv-as-int): translate the BV encoding to unbounded
   // integer arithmetic inside cvc5 (VMCAI'22 "iand" lazy refinement). Measured
   // split: arithmetic-rewrite miters (reassociated / distributed / commuted
@@ -290,8 +289,8 @@ struct Lec_options {
   //   iand | sum | bitwise | bv — force that cvc5 mode from the first solve.
   // Verdicts stay sound either way (the translation is equisatisfiable).
   // Main lec solve path only (the verify engine never int-blasts).
-  std::string int_blast           = "auto";
-  int         bound               = 6;  // BMC / induction depth
+  std::string int_blast = "auto";
+  int bound = 6;  // BMC / induction depth
   // formal.work_budget: the deterministic WORK allowance (livehd::work_clock
   // "seconds" = work units: 250,000 counted cvc5 resource units / charged
   // encoder, sampler and ABC steps each; owner rule 2026-12-02 -- no verdict
@@ -302,7 +301,7 @@ struct Lec_options {
   // to its parent. Legacy property verification retains its soft solver-work
   // budget and per-unit floor. 0 means unbounded. Compiler-private resource
   // budgets remain independent of public formal effort settings.
-  int         work_budget            = 0;
+  int work_budget = 0;
   // FLOOR, in seconds, under the soft total: once `timeout` is spent, a unit
   // that has NO verdict yet still gets at least this much solver time so it
   // earns a real Undecided/CEX instead of a silent "not checked". A "unit" is one
@@ -331,7 +330,7 @@ struct Lec_options {
   // Lower it to trade undecided results back for a tighter overrun; the bound is still
   // `timeout + (unsettled units x min_work)` and the run always reports
   // target/actual/units/floored, so the overrun is never silent.
-  int         min_work               = 20;
+  int min_work = 20;
   // Hierarchical top-down driver: wall budget (seconds) for ONE in-context
   // confirmation of a refuted block (a parent re-proved with the refuted child
   // INLINED). The block CEX was found in milliseconds and every ancestor already
@@ -341,7 +340,7 @@ struct Lec_options {
   // whole run on it, then on every larger ancestor, hid the known counterexample
   // behind a TIMEOUT. The effective cap is max(confirm_work, 2 x the parent's
   // own boxed proof time), never above a third of `timeout`. 0 = uncapped.
-  int         confirm_work           = 30;
+  int confirm_work = 30;
   // Independent budget (seconds, 0 = off) for the SPECULATIVE post-run phase:
   // the hier straggler list, the cvc5 timeout-CORE diagnosis (which subset of
   // still-Undecided obligations is jointly toxic), and P3 invariant MINING. All
@@ -349,54 +348,54 @@ struct Lec_options {
   // which is why they share one budget that is never drawn from `timeout`
   // (mining's induction rung must be able to open even when the main run is
   // exhausted, which is the normal mining scenario).
-  int         spec_mining_work       = 0;
+  int spec_mining_work = 0;
   // Deterministic per-query budget (cvc5 `rlimit-per`): a machine-/wall-clock-
   // independent internal resource counter, so the SAME config yields the SAME
   // verdict on every machine and build mode. The compile tier (2f-formal) sets
   // this (with timeout=0) so a verdict that ELIDES a runtime check is
   // reproducible across `-c dbg`/`-c opt` binaries; the verify/lec CLIs default
   // to wall-clock `timeout`. 0 = off. Both may be set (each bounds a checkSat).
-  int         compile_resource_limit = 0;
-  bool        witness             = true;    // print counterexample on Refuted
-  std::string decompose           = "auto";  // prove each cut/output diff as a separate UNSAT query
-                                             // instead of one monolithic OR-miter. Same proof (an OR
-                                             // is UNSAT iff every disjunct is), but each query is a
-                                             // small focused cone, so the easy cuts discharge instantly
-                                             // and only the genuinely-hard one is the bottleneck.
-                                             //   auto  (default): run the per-cut sweep AND fall back
-                                             //          to the monolithic solve on any cut that does not
-                                             //          discharge — fast when it proves, definitive (+a
-                                             //          witness on a real diff) otherwise. The intended
-                                             //          everyday mode: same verdict as monolithic, but it
-                                             //          turns a 60s monolithic miter into ~1s when the cuts
-                                             //          are easy (a name-matched register-correspondence
-                                             //          proof of two large front-end netlists is the case).
-                                             //   true  : decompose ONLY — report "N/M cuts PROVEN" + the
-                                             //          unresolved residue as Undecided, NEVER run the
-                                             //          monolithic solve (the diagnostic mode to isolate the
-                                             //          hard cone fast, e.g. a wide ALU/barrel-shift cone
-                                             //          that needs SAT-sweeping). LHD_LEC_DECOMP_LOG=1 logs each
-                                             //          cut's PROVEN/DIFF/unknown verdict.
-                                             //   false : monolithic OR-miter only (one big checkSat).
-                                             // on/1 == true, off/0 == false.
-  std::string cones               = "auto";  // register-cone decomposition: before cvc5 sees the induction
-                                             // step, try to discharge each per-cut obligation by bit-blasting
-                                             // it into an AIG and proving it with ABC (see cone_abc.hpp). Every
-                                             // cut ABC proves is SUBTRACTED from the cvc5 obligation, so only
-                                             // the cones ABC could not settle are ever handed to the SMT
-                                             // solver. This is the classic compare-point decomposition: cutting
-                                             // at name-matched registers makes each next-state cone an
-                                             // independent combinational miter, which is what a bit-level
-                                             // engine is good at (cvc5 chokes on the monolithic OR of a
-                                             // tech-mapped pipeline). ABC NEVER decides a verdict on its own:
-                                             // only Proven subtracts; a refuted/unknown/unsupported cone stays
-                                             // with cvc5, which owns every verdict and witness exactly as
-                                             // before.
-                                             //   auto (default): subtract what ABC proves, cvc5 does the rest.
-                                             //   true : same, and report each cone's outcome (diagnostic).
-                                             //   false: skip the ABC pass entirely.
-  int         conelimit           = 10000;   // per-cone ABC SAT conflict budget (0 = ABC's own default).
-                                             // Bounds a hard cone so it falls back to cvc5 instead of hanging.
+  int compile_resource_limit = 0;
+  bool witness = true;             // print counterexample on Refuted
+  std::string decompose = "auto";  // prove each cut/output diff as a separate UNSAT query
+                                   // instead of one monolithic OR-miter. Same proof (an OR
+                                   // is UNSAT iff every disjunct is), but each query is a
+                                   // small focused cone, so the easy cuts discharge instantly
+                                   // and only the genuinely-hard one is the bottleneck.
+                                   //   auto  (default): run the per-cut sweep AND fall back
+                                   //          to the monolithic solve on any cut that does not
+                                   //          discharge — fast when it proves, definitive (+a
+                                   //          witness on a real diff) otherwise. The intended
+                                   //          everyday mode: same verdict as monolithic, but it
+                                   //          turns a 60s monolithic miter into ~1s when the cuts
+                                   //          are easy (a name-matched register-correspondence
+                                   //          proof of two large front-end netlists is the case).
+                                   //   true  : decompose ONLY — report "N/M cuts PROVEN" + the
+                                   //          unresolved residue as Undecided, NEVER run the
+                                   //          monolithic solve (the diagnostic mode to isolate the
+                                   //          hard cone fast, e.g. a wide ALU/barrel-shift cone
+                                   //          that needs SAT-sweeping). LHD_LEC_DECOMP_LOG=1 logs each
+                                   //          cut's PROVEN/DIFF/unknown verdict.
+                                   //   false : monolithic OR-miter only (one big checkSat).
+                                   // on/1 == true, off/0 == false.
+  std::string cones = "auto";      // register-cone decomposition: before cvc5 sees the induction
+                                   // step, try to discharge each per-cut obligation by bit-blasting
+                                   // it into an AIG and proving it with ABC (see cone_abc.hpp). Every
+                                   // cut ABC proves is SUBTRACTED from the cvc5 obligation, so only
+                                   // the cones ABC could not settle are ever handed to the SMT
+                                   // solver. This is the classic compare-point decomposition: cutting
+                                   // at name-matched registers makes each next-state cone an
+                                   // independent combinational miter, which is what a bit-level
+                                   // engine is good at (cvc5 chokes on the monolithic OR of a
+                                   // tech-mapped pipeline). ABC NEVER decides a verdict on its own:
+                                   // only Proven subtracts; a refuted/unknown/unsupported cone stays
+                                   // with cvc5, which owns every verdict and witness exactly as
+                                   // before.
+                                   //   auto (default): subtract what ABC proves, cvc5 does the rest.
+                                   //   true : same, and report each cone's outcome (diagnostic).
+                                   //   false: skip the ABC pass entirely.
+  int conelimit = 10000;           // per-cone ABC SAT conflict budget (0 = ABC's own default).
+                                   // Bounds a hard cone so it falls back to cvc5 instead of hanging.
 
   // There is no design-size gate: every design is attempted. A run that
   // outgrows memory is caught (std::bad_alloc, cvc5 MEMOUT, a forked worker
@@ -415,8 +414,8 @@ struct Lec_options {
   //   full : run BOTH just_reset and after_reset and require equivalence in each.
   // A primary reset input is one that drives some flop's reset_pin directly;
   // its asserted level follows the flop's negreset attribute (active-low -> 0).
-  std::string phase        = "after_reset";  // after_reset | just_reset | free_toreset | full
-  int         reset_cycles = 2;              // after_reset phase: reset-hold prologue length
+  std::string phase = "after_reset";  // after_reset | just_reset | free_toreset | full
+  int reset_cycles = 2;               // after_reset phase: reset-hold prologue length
 
   // Optional explicit reset-input spec (lec.reset), comma-separated, each
   // `name` (polarity inferred from a _n/_ni suffix) or `name:lo` / `name:hi`.
@@ -461,7 +460,7 @@ struct Lec_options {
   // Semdiff proposals, revalidated against the encoded state and proved by
   // the packed-state portfolio (induction plus reset-reachable base).
   std::vector<livehd::state_match::Register_projection> _state_projections;
-  std::vector<livehd::state_match::Memory_projection>   _memory_projections;
+  std::vector<livehd::state_match::Memory_projection> _memory_projections;
 
   // Confident MEMORY correspondence (2f-lec diverged-use collapse guard; produced
   // by pass/semdiff's full-match signature pass, the mem entries of state_pairs).
@@ -518,7 +517,7 @@ struct Lec_options {
   // full equality is, and the step still proves every output: SOUND for any
   // choice of guarded cut (a wrong guess only costs the proof). BMC compares
   // outputs, never state, so it is unaffected.
-  bool                                             valid_qualified = false;
+  bool valid_qualified = false;
   // Valid-qualified TOP outputs (formal.lec.valid_outputs=payload:valid,...):
   // each listed payload output is compared only in cycles where its valid
   // output is non-zero (both sides encode it as `valid ? payload : 0`; the
@@ -636,14 +635,14 @@ struct Lec_options {
   // slice), turning one intractable monolithic miter into many trivial cubes.
   // Only applied to purely combinational pairs (no unreachable-state concern, so
   // any SAT cube is a genuine counterexample). v1: combinational only.
-  int         partitions = 4;
-  int         jobs       = 4;  // shared formal worker-pool bound (hier proof DAG)
-  std::string split      = "auto";
+  int partitions = 4;
+  int jobs = 4;  // shared formal worker-pool bound (hier proof DAG)
+  std::string split = "auto";
 
   // Internal (set by run_case_split, not a user knob): when `_split_values` is
   // non-empty, prove_equal's ind path runs the cube sweep over exactly these
   // selector values of input `_split_name` instead of the monolithic solve.
-  std::string           _split_name;
+  std::string _split_name;
   std::vector<uint64_t> _split_values;
 
   // Cone digests already known PROVEN (from the driver's verdict cache). Read
@@ -651,23 +650,23 @@ struct Lec_options {
   // by-value Lec_options copy into every fork, so a worker never touches the
   // cache file -- it just checks membership. A hit skips abc for that cone.
   absl::flat_hash_set<std::string> _cone_cache;
-  bool                             _isolated_worker            = false;  // one global-pool job: no concurrent solver forks
+  bool _isolated_worker = false;  // one global-pool job: no concurrent solver forks
   // Preserve BMC's original share when a collapsed induction attempt precedes
   // flat auto recovery. 0 uses the ordinary half-budget reservation.
-  int                              _bmc_reserved_work          = 0;
+  int _bmc_reserved_work = 0;
   // Internal recursion guard: prove_equal() has already copied the design into
   // private scratch, summarized every admissible matched compact loop, and
   // materialized the remaining loop occurrences. Portfolio/tier retries must
   // reuse that prepared graph rather than copying and expanding it again.
-  bool                             _loop_prepared              = false;
-  bool                             _ports_fitted               = false;  // every unfit Sub port is spelled (scratch)
+  bool _loop_prepared = false;
+  bool _ports_fitted = false;  // every unfit Sub port is spelled (scratch)
   // Internal-only mode for the speculative-pair recovery leg. With a detected
   // reset it is inert. Without one, otherwise-uninitialized reference flop state
   // gets a full '?' plane under gold_x=ignore (implementation power-on remains
   // arbitrary); gold_x=zero instead gives both sides canonical zero. This avoids
   // an adversarial independent-state CEX while keeping the chosen no-reset/X
   // contract explicit in the verdict detail.
-  bool                             _init_no_reset              = false;
+  bool _init_no_reset = false;
 
   // lhd.stats / --stats: capture + report cvc5 solve statistics (also
   // registers the cvc5::Plugin -- makes the solve ~8x slower). OFF by default
@@ -688,11 +687,11 @@ struct Lec_options {
   // environment constraints, and unchecked facts carry a distinct warning and
   // verdict disclosure. `assumption_key` participates in the verdict-cache key.
   const std::vector<Monitor>* assumptions = nullptr;
-  std::string                 assumption_key;
-  int                         proven_helpers    = 0;
-  int                         input_assumes     = 0;
-  int                         unchecked_assumes = 0;
-  int                         proven_assumes    = 0;  // design `assume`s pass.formal proved (disclosed apart from contracts)
+  std::string assumption_key;
+  int proven_helpers = 0;
+  int input_assumes = 0;
+  int unchecked_assumes = 0;
+  int proven_assumes = 0;  // design `assume`s pass.formal proved (disclosed apart from contracts)
 
   // Compile tier (2f-formal): treat design `assume` fproperties as NO-OPs — never
   // asserted as constraints, never induction hypotheses (they still occupy an occ
@@ -712,24 +711,24 @@ struct Lec_options {
   // of encoding; the CLI supplies the persistent store without coupling this
   // reusable library to lhd/formal_cache.
   std::function<bool(std::string_view)> verify_cache_lookup;
-  std::function<void(std::string)>      verify_cache_store;
+  std::function<void(std::string)> verify_cache_store;
 
   // Cross-version reuse in the ABC pre-pass (formal.reuse): bits of
   // kReuseEquiv | kReuseCex | kReuseInv, each property's store under
   // `reuse_dir` (one directory per property identity). `pdr` adds an
   // all-cycles PDR proof; `abc_mem` lets designs with memories into the
   // pre-pass with memory reads abstracted (inexact: refutes go to cvc5).
-  unsigned    seq_reuse    = 0;
+  unsigned seq_reuse = 0;
   std::string reuse_dir;
-  bool        abc          = false;  // ABC bmc3 pre-pass (also on with reuse equiv/cex/inv, pdr, abc_mem)
-  bool        pdr          = false;
-  bool        abc_mem      = false;
+  bool abc = false;  // ABC bmc3 pre-pass (also on with reuse equiv/cex/inv, pdr, abc_mem)
+  bool pdr = false;
+  bool abc_mem = false;
   // ABC sequential tier, deterministic counts (owner rule 2026-12-02; the
   // retired formal.pdr_timeout / sec_timeout / abc_budget were seconds).
-  int         pdr_conflicts = 1'000'000;  // formal.pdr_conflicts: PDR total SAT conflicts per property
-  int         sec_conflicts = 150'000;    // formal.sec_conflicts: dsec global induction conflicts per property
-  int64_t     abc_conflicts = 1'000'000;  // formal.abc_conflicts: bmc3 conflicts per SAT call (both rounds)
-  std::string reuse_run;         // this lhd run (its own stored answers are not reuse)
+  int pdr_conflicts = 1'000'000;      // formal.pdr_conflicts: PDR total SAT conflicts per property
+  int sec_conflicts = 150'000;        // formal.sec_conflicts: dsec global induction conflicts per property
+  int64_t abc_conflicts = 1'000'000;  // formal.abc_conflicts: bmc3 conflicts per SAT call (both rounds)
+  std::string reuse_run;              // this lhd run (its own stored answers are not reuse)
 
   // P3 mining tier. Mining itself is gated by spec_mining_work>0 (it spends that
   // budget, never `timeout`). "" = report only the inductive survivors;
@@ -809,19 +808,17 @@ inline std::string lec_options_range_error(const Lec_options& o) {
   if (o.semdiff != "none" && o.semdiff != "structural") {
     return "formal.lec.semdiff unknown '" + o.semdiff + "' (none | structural)";
   }
-  if (o.decompose != "auto" && o.decompose != "true" && o.decompose != "false" && o.decompose != "on" && o.decompose != "off"
-      && o.decompose != "1" && o.decompose != "0") {
+  if (o.decompose != "auto" && o.decompose != "true" && o.decompose != "false" && o.decompose != "on" && o.decompose != "off" && o.decompose != "1"
+      && o.decompose != "0") {
     return "formal.lec.decompose unknown '" + o.decompose + "' (auto | true | false)";
   }
-  if (o.cones != "auto" && o.cones != "true" && o.cones != "false" && o.cones != "on" && o.cones != "off" && o.cones != "1"
-      && o.cones != "0") {
+  if (o.cones != "auto" && o.cones != "true" && o.cones != "false" && o.cones != "on" && o.cones != "off" && o.cones != "1" && o.cones != "0") {
     return "formal.lec.cones unknown '" + o.cones + "' (auto | true | false)";
   }
   if (o.conelimit < 0) {
     return "formal.lec.conelimit must be >= 0 (0 = ABC default), got " + std::to_string(o.conelimit);
   }
-  if (o.int_blast != "auto" && o.int_blast != "off" && o.int_blast != "iand" && o.int_blast != "sum" && o.int_blast != "bitwise"
-      && o.int_blast != "bv") {
+  if (o.int_blast != "auto" && o.int_blast != "off" && o.int_blast != "iand" && o.int_blast != "sum" && o.int_blast != "bitwise" && o.int_blast != "bv") {
     return "formal.lec.int_blast unknown '" + o.int_blast + "' (auto | off | iand | sum | bitwise | bv)";
   }
   return {};
@@ -934,9 +931,9 @@ std::string match_names_error(hhds::Graph* ref, hhds::Graph* impl, const std::ve
 // already taken by an earlier pair, and the reset/init values are equal (a
 // both-init-less pair qualifies; init is never paired with init-less). Each
 // dropped pair contributes one "ref<->impl: reason" line to `reasons`.
-std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(
-    hhds::Graph* ref, hhds::Graph* impl, const Lec_options& base, const std::vector<std::pair<std::string, std::string>>& pairs,
-    std::vector<std::string>* reasons = nullptr);
+std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& base,
+                                                                          const std::vector<std::pair<std::string, std::string>>& pairs,
+                                                                          std::vector<std::string>* reasons = nullptr);
 
 // ── 2f-verify: single-design property BMC (`lhd formal verify`) ─────────────
 //
@@ -946,22 +943,22 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(
 // 0..reset_hold-1; plain `assert` is checked only in the run window,
 // `assert_always` at every cycle, and in just_reset every cycle is checked).
 struct Prop_result {
-  std::string   kind;   // assert | assert_always | assume
-  std::string   loc;    // source location ("" when tolg carried none)
-  std::string   msg;    // user message ("")
-  std::string   block;  // formal-block dotted name + "@instance" ("" = an fproperty in the design itself)
+  std::string kind;   // assert | assert_always | assume
+  std::string loc;    // source location ("" when tolg carried none)
+  std::string msg;    // user message ("")
+  std::string block;  // formal-block dotted name + "@instance" ("" = an fproperty in the design itself)
   // Design-body property occurrence path. Empty for a statement authored in
   // the selected top and for sidecar monitors (whose `block` already carries
   // @instance). This makes repeated child contracts independently attributable
   // now and is the identity seam a future hierarchical-verify driver can reuse.
-  std::string   instance;
+  std::string instance;
   // The obligation's ASSUME SCOPE: the formal block's dotted name WITHOUT the
   // "@instance" suffix, so every instance context of one authored block shares
   // it ("" = the design tier). Blocks are independent tests: an obligation
   // is discharged under exactly its own scope's
   // assumes plus the always-in-force design-tier ones, never under a sibling
   // block's. See prove_properties' per-scope activation literals.
-  std::string   scope;
+  std::string scope;
   // kind==assume classification (P1 assume discipline; "" for asserts and under
   // ignore_assumes). Every assume except an unchecked class is a PROOF OBLIGATION,
   // prove-then-use: checked per cycle like a plain assert; only a just-PROVEN
@@ -978,26 +975,26 @@ struct Prop_result {
   //                 assume_nocheck_formal): a free constraint by explicit user
   //                 fiat; never checked, disclosed distinctly.
   //   "check_disabled" — formal.assume_check=false; active and unchecked.
-  std::string   aclass;
-  Verdict       verdict       = Verdict::Undecided;
+  std::string aclass;
+  Verdict verdict = Verdict::Undecided;
   // V3 verdict ladder: a bounded-proven assert that also survives the
   // simultaneous-induction step is PROVEN UNBOUNDED — true at every cycle of
   // every bound (the conjunction of survivors is inductive; the BMC run is its
   // base case), eligible as an unconditional helper everywhere.
-  bool          unbounded     = false;
-  int           proven_to     = -1;  // deepest checked cycle proven (every checked cycle <= it is UNSAT)
-  std::string   cone_digest;         // structural digest of the property's cone ("" = not measured)
-  bool          cone_reused = false; // verdict taken from the per-property cone cache this run
-  std::string   cone_key;            // per-property cone cache key for a proof to this depth ("" = not cacheable)
-  std::string   cone_key_any;        // same cone, any depth: stored only for an all-cycles proof
-  bool          cone_reused_any = false;  // reused from an all-cycles proof
-  bool          abc_proven      = false;  // ABC bmc3 pre-pass: cannot fail within the bound
-  bool          abc_unbounded   = false;  // ABC pre-pass: holds in every cycle (PDR or reused)
-  std::string   reuse_by;                 // "" | hash | equiv | cex | inv | pdr+inv: what settled it
-  int           abc_first_fail  = -1;     // ABC bmc3 pre-pass: cannot fail before this cycle
-  int           refuted_at    = -1;  // first cycle with a reachable violation (SAT)
-  int           undecided_at  = -1;  // first cycle where the solver gave up (a limit / no answer);
-                                     // later cycles were not attempted for this property
+  bool unbounded = false;
+  int proven_to = -1;            // deepest checked cycle proven (every checked cycle <= it is UNSAT)
+  std::string cone_digest;       // structural digest of the property's cone ("" = not measured)
+  bool cone_reused = false;      // verdict taken from the per-property cone cache this run
+  std::string cone_key;          // per-property cone cache key for a proof to this depth ("" = not cacheable)
+  std::string cone_key_any;      // same cone, any depth: stored only for an all-cycles proof
+  bool cone_reused_any = false;  // reused from an all-cycles proof
+  bool abc_proven = false;       // ABC bmc3 pre-pass: cannot fail within the bound
+  bool abc_unbounded = false;    // ABC pre-pass: holds in every cycle (PDR or reused)
+  std::string reuse_by;          // "" | hash | equiv | cex | inv | pdr+inv: what settled it
+  int abc_first_fail = -1;       // ABC bmc3 pre-pass: cannot fail before this cycle
+  int refuted_at = -1;           // first cycle with a reachable violation (SAT)
+  int undecided_at = -1;         // first cycle where the solver gave up (a limit / no answer);
+                                 // later cycles were not attempted for this property
   // WHY an undecided obligation is open, in the shared classifier's vocabulary
   // (undecided_outcome): the solver's own reason at `undecided_at` ("solver
   // gave up at cycle N (hit formal.work_budget ...)"), a strategy that never
@@ -1005,11 +1002,11 @@ struct Prop_result {
   // whose window/past() history is deeper than formal.bound (checked at no
   // cycle), or a contradictory / undecided assume scope that voided its proof.
   // "" only when none of those applies (a bug: REFUTED-unexplained).
-  std::string   undecided_why;
+  std::string undecided_why;
   // Cumulative cvc5 time spent on THIS obligation's checks (BMC per-cycle checks
   // + its induction-rung candidate checks; cache hits cost ~0). P2 agent-report
   // signal — the report ranks stragglers by it. Serialized by the wire codec.
-  long long     solve_work    = 0;
+  long long solve_work = 0;
   // R1 Phase 2 — antecedent (guard) diagnostics. `guarded` = the property was
   // written inside an `if`/`match` arm, so the obligation is `guard implies
   // cond`, not `cond`. `vacuous_guard` = that antecedent is UNSAT over every
@@ -1022,13 +1019,13 @@ struct Prop_result {
   // undecided vacuity query leaves `vacuous_guard` false rather than accusing
   // (the opposite of the conservative direction the per-scope check takes, and
   // deliberately so).
-  bool          guarded       = false;
-  bool          vacuous_guard = false;
+  bool guarded = false;
+  bool vacuous_guard = false;
   // Cone of influence: design nodes the property's cond depends on, and how
   // many of those are state. -1 = not measured.
-  int           cone_nodes    = -1;
-  int           cone_state    = -1;
-  std::string   witness;  // per-cycle input assignment reaching the violation (Refuted)
+  int cone_nodes = -1;
+  int cone_state = -1;
+  std::string witness;  // per-cycle input assignment reaching the violation (Refuted)
   // Structured, uncapped input trace for witness reproduction (Refuted only):
   // the same shape the lec engine fills, so `lhd formal verify --workdir` can
   // emit a simfail_<formal-test>.prp testbench + VCD exactly like LEC.
@@ -1041,29 +1038,29 @@ struct Prop_result {
 // failure, an obligation deeper than formal.bound); else Proven — a BOUNDED
 // verdict (no violation within `checked_steps` cycles), or nothing_to_check.
 struct Verify_result {
-  Verdict                  verdict = Verdict::Undecided;
-  std::string              detail;
-  bool                     unsupported      = false;  // encoder REFUSED a cell/shape (see Query_result::unsupported)
+  Verdict verdict = Verdict::Undecided;
+  std::string detail;
+  bool unsupported = false;  // encoder REFUSED a cell/shape (see Query_result::unsupported)
   // Proven because there was NOTHING to check: no assert/assert_always
   // obligation exists (and no checked assume is refuted or open). REFUTED-vacuous
   // at the top level (nothing to check), never a silent PROVEN-full.
-  bool                     nothing_to_check = false;
+  bool nothing_to_check = false;
   // Refuted while the design holds FREE blackbox outputs (a body-less Sub that
   // nothing flattens): the counterexample may rely on a free box output value.
   // It is still REFUTED-cex (the boxed model is the contract), but a
   // source-level replay (the simfail testbench) cannot drive that output, so a
   // driver must skip the replay and disclose it instead.
-  bool                     cex_free_box     = false;
-  int                      checked_steps    = 0;      // bound actually run
-  int                      reset_hold       = 0;      // after_reset prologue length (incl. pipeline flush)
+  bool cex_free_box = false;
+  int checked_steps = 0;  // bound actually run
+  int reset_hold = 0;     // after_reset prologue length (incl. pipeline flush)
   // Deepest history any formal block reads (`past(x, n)`). A run whose
   // checked_steps does not exceed it never exercised those properties.
-  int                      max_history      = 0;
-  bool                     reset_detected   = false;  // a reset prologue actually pinned state[0] (a primary reset input
-                                                      // was found/applied). When false, the BMC starts from FREE flop
-                                                      // state, so a refute may rest on an unreachable initial state — the
-                                                      // compile tier must NOT treat it as reachable-from-reset (no hard error).
-  int                      n_assumes        = 0;      // user assumes in force (verdicts are conditional on them)
+  int max_history = 0;
+  bool reset_detected = false;  // a reset prologue actually pinned state[0] (a primary reset input
+                                // was found/applied). When false, the BMC starts from FREE flop
+                                // state, so a refute may rest on an unreachable initial state — the
+                                // compile tier must NOT treat it as reachable-from-reset (no hard error).
+  int n_assumes = 0;            // user assumes in force (verdicts are conditional on them)
   // An assume set was PROVEN contradictory (UNSAT), so the proofs it governed
   // were vacuous (REFUTED-vacuous: a check that proves nothing is a problem). With per-scope assume scoping this is a
   // PER-SCOPE property: `vacuous` is the roll-up (true if ANY scope was
@@ -1073,23 +1070,23 @@ struct Verify_result {
   // scope sits on the design frame). An UNDECIDED consistency check is not a
   // contradiction: it leaves these unset and demotes the proofs it governs with
   // the check's own cause in their undecided_why (a limit stays a TIMEOUT).
-  bool                     vacuous          = false;
+  bool vacuous = false;
   std::vector<std::string> vacuous_scopes;
   // Soft-budget accounting (formal.work_budget is a TARGET, not a cap). What was
   // actually spent against it, over how many units, and how many of those ran on
   // the the per-unit min_work floor — the floored ones ARE the overrun, so the two
   // numbers together say whether to raise the target or lower the floor.
   // budget_target_s == 0 means no budget was in force (unbounded / rlimit tier).
-  int                      budget_target_s = 0;
-  long long                budget_spent_ms = 0;
-  int                      budget_units    = 0;  // obligations (verify) actually put to the solver
-  int                      budget_floored  = 0;  // of those, how many ran on the floor
-  int                      budget_floor_s  = 0;
+  int budget_target_s = 0;
+  long long budget_spent_ms = 0;
+  int budget_units = 0;    // obligations (verify) actually put to the solver
+  int budget_floored = 0;  // of those, how many ran on the floor
+  int budget_floor_s = 0;
   std::vector<Prop_result> props;  // one entry per fproperty, walk order
   // STRUCTURED timeout core (formal.spec_mining_work): indices into `props` of the
   // obligations cvc5 named as the toxic subset (the same set res.detail spells
   // in prose). Empty when the diagnosis is off / unavailable / found nothing.
-  std::vector<int>         budget_core;
+  std::vector<int> budget_core;
   // P3 mining output. Every entry passed the BASE proof (holds at every checked
   // BMC cycle, under the env assumes); `inductive` entries also survived the
   // joint Houdini induction step, so they are GENUINE invariants — safe to
@@ -1099,15 +1096,15 @@ struct Verify_result {
   // over state symbols, and range/equality templates over the registers in the
   // still-Undecided obligations' cones, seeded from a reachable model sample.
   struct Mined_invariant {
-    std::string              pyrope;      // ready-to-paste block expression ("" = shape not expressible)
-    std::string              smt2;        // solver-term rendering (debug / non-expressible shapes)
-    std::string              provenance;  // "learned-literal@cyc N" | "template:range(key)" | ...
-    std::vector<std::string> keys;        // state keys mentioned
-    std::vector<int>         targets;     // indices of still-Undecided props whose cone overlaps
-    bool                     inductive = false;
+    std::string pyrope;             // ready-to-paste block expression ("" = shape not expressible)
+    std::string smt2;               // solver-term rendering (debug / non-expressible shapes)
+    std::string provenance;         // "learned-literal@cyc N" | "template:range(key)" | ...
+    std::vector<std::string> keys;  // state keys mentioned
+    std::vector<int> targets;       // indices of still-Undecided props whose cone overlaps
+    bool inductive = false;
   };
   std::vector<Mined_invariant> mined;
-  long long                    elapsed_work = -1;
+  long long elapsed_work = -1;
 
   // cvc5 solve-insight accounting (lhd.stats / --stats) — the verify twin of
   // Query_result::cvc5, with the same TAIL-of-the-wire-codec discipline: the F3
@@ -1158,7 +1155,7 @@ struct Verify_result {
   if (r.unmatched_ref.empty() == r.unmatched_impl.empty()) {
     return false;  // nothing unmatched (not this case), or unmatched points on both sides
   }
-  const auto box  = [](const std::string& n) { return n.starts_with("bbin:") || n.starts_with("bbox:"); };
+  const auto box = [](const std::string& n) { return n.starts_with("bbin:") || n.starts_with("bbox:"); };
   const auto& one = r.unmatched_ref.empty() ? r.unmatched_impl : r.unmatched_ref;
   return std::all_of(one.begin(), one.end(), box) && r.detail.find("matched portion DIFFERS") != std::string::npos;
 }
@@ -1241,15 +1238,15 @@ struct Verify_result {
   if (v.verdict == Verdict::Proven && v.nothing_to_check) {
     return Outcome::Refuted_vacuous;
   }
-  bool    any  = false;
+  bool any = false;
   Outcome fold = Outcome::Proven_full;
   for (const auto& p : v.props) {
     if (p.kind == "assume" && (is_unchecked_assume_class(p.aclass) || p.verdict != Verdict::Refuted)) {
       continue;
     }
     const Outcome o = prop_outcome(p, engine_forced);
-    fold            = any ? worse(fold, o) : o;
-    any             = true;
+    fold = any ? worse(fold, o) : o;
+    any = true;
   }
   if (v.verdict == Verdict::Proven) {
     return any ? fold : Outcome::Refuted_vacuous;
@@ -1278,7 +1275,7 @@ struct Verify_result {
   for (const auto& p : v.props) {
     if (p.kind != "assume" && p.verdict == Verdict::Proven && !p.unbounded) {
       const int64_t d = prop_bounded_depth(p, v.reset_hold);
-      n               = n < 0 ? d : std::min(n, d);
+      n = n < 0 ? d : std::min(n, d);
     }
   }
   return n < 0 ? v.checked_steps : n;
@@ -1292,18 +1289,18 @@ struct Verify_result {
 // join the verdict table under the block's dotted name.
 struct Monitor {
   hhds::Graph* graph = nullptr;  // the compiled monitor comb (caller owns lifetime)
-  std::string  block;            // dotted block name + "@instance" (filter/report handle)
+  std::string block;             // dotted block name + "@instance" (filter/report handle)
   // Assume SCOPE: the block's dotted name with no "@instance" suffix. Every
   // instance context of one authored block shares a scope, so a block that
   // binds to N instances still has ONE assume set (all N in force together —
   // that is one test), while a DIFFERENT block never sees it. Leave empty only
   // for a monitor that should share the design tier's always-in-force assumes.
-  std::string  scope;
+  std::string scope;
   // One input binding: the monitor's input port name <- a design signal.
   struct Bind {
     enum class Src { input, output, state };
     std::string ident;  // monitor input port
-    Src         src = Src::state;
+    Src src = Src::state;
     std::string key;  // input/output port name, or the canon flop-state key
     // HISTORY sample: bind to the signal's value `delay` cycles EARLIER
     // (`past(x, delay)`), not this cycle's. 0 = the current cycle, the ordinary
@@ -1315,9 +1312,9 @@ struct Monitor {
     // `cyc - delay`. An obligation is SKIPPED for cycles with cyc < delay
     // (there is no such history yet) rather than binding a free symbol, which
     // would manufacture counterexamples out of unconstrained history.
-    int         delay = 0;
+    int delay = 0;
   };
-  std::vector<Bind>                     binds;
+  std::vector<Bind> binds;
   // Generated-source line -> original "file:line" (fproperty locs point into
   // the generated monitor file; the report shows the user's formal block).
   absl::flat_hash_map<int, std::string> line2loc;
@@ -1326,7 +1323,7 @@ struct Monitor {
   // so the monitor compiles): the engine classifies these props "unchecked" —
   // a free constraint by user fiat, never a proof obligation, disclosed
   // distinctly. Every other `assume` is a proof obligation (prove-then-use).
-  absl::flat_hash_set<int>              nocheck_lines;
+  absl::flat_hash_set<int> nocheck_lines;
 };
 
 // Prove the fproperty obligations of ONE design (plus any formal-block
@@ -1337,8 +1334,7 @@ struct Monitor {
 // Lec_options bound / timeout / phase / reset_cycles / reset / witness; engine
 // must be "bmc" (the only property engine). `sub_lib` resolves Sub instances
 // exactly as in prove_equal.
-Verify_result prove_properties(hhds::Graph* design, const Lec_options& opts = {},
-                               const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib  = nullptr,
-                               const std::vector<Monitor>*                         monitors = nullptr);
+Verify_result prove_properties(hhds::Graph* design, const Lec_options& opts = {}, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib = nullptr,
+                               const std::vector<Monitor>* monitors = nullptr);
 
 }  // namespace livehd::lec

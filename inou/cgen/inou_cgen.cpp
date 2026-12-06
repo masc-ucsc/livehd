@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "inou_cgen.hpp"
 
@@ -33,7 +33,7 @@ namespace {
 // is a silently mis-selected top, not a compile error.
 std::pair<std::string, std::string> split_entity(std::string_view name) {
   std::string full(name);
-  const auto  pos    = full.find_last_of("./");
+  const auto pos = full.find_last_of("./");
   std::string entity = pos == std::string::npos ? full : full.substr(pos + 1);
   return {std::move(full), std::move(entity)};
 }
@@ -57,7 +57,7 @@ void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
   var.emitted_files.clear();
   Inou_cgen pp(var);
 
-  auto dir    = pp.get_odir(var);
+  auto dir = pp.get_odir(var);
   auto srcmap = pp.srcmap;
 
   // Consume var.graphs (HHDS handle): Eprp_var::add(Lgraph*) pushes the paired
@@ -111,9 +111,7 @@ void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
     const auto path = Cgen_verilog::output_filename(name);
     const auto [it, inserted] = paths.try_emplace(path, name);
     if (!inserted && it->second != name) {
-      livehd::diag::err("inou.cgen", "output-file-collision", "io")
-          .msg("modules `{}` and `{}` both map to `{}`", it->second, name, path)
-          .fatal();
+      livehd::diag::err("inou.cgen", "output-file-collision", "io").msg("modules `{}` and `{}` both map to `{}`", it->second, name, path).fatal();
     }
   }
 

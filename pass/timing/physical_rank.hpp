@@ -14,8 +14,8 @@
 #include "bind_graph.hpp"
 #include "core/interned_name.hpp"
 #include "core/physical_rc.hpp"
-#include "core/timing_whatif.hpp"
 #include "core/timing_feedback.hpp"
+#include "core/timing_whatif.hpp"
 #include "engine.hpp"
 #include "sdc.hpp"
 #include "wire.hpp"
@@ -36,19 +36,19 @@ namespace livehd::timing::fast {
 // tree (a net with at least two pins) its pins by label, and which of them drives. Pointer identity tells the ranker
 // that the labels are the same as last time.
 struct Tree_topology {
-  std::vector<uint32_t>  net_pin_start;  // [tree] first pin; one more entry at the end
-  std::vector<Pin_label> pin_label;      // per tree pin
-  std::vector<uint32_t>  driver_index;   // per tree: the index of the driver among its pins
-  [[nodiscard]] size_t   trees() const { return driver_index.size(); }
+  std::vector<uint32_t> net_pin_start;  // [tree] first pin; one more entry at the end
+  std::vector<Pin_label> pin_label;     // per tree pin
+  std::vector<uint32_t> driver_index;   // per tree: the index of the driver among its pins
+  [[nodiscard]] size_t trees() const { return driver_index.size(); }
 };
 // The wire of every tree of one placement state as numbers (no labels, no strings): the nodes of tree k are the pins of
 // the topology in order, then the junctions; the edges are the resistors between nodes of the tree.
 struct Wire_trees {
   std::shared_ptr<const Tree_topology> topology;
-  std::vector<uint32_t>                node_start, edge_start;  // [tree], one more entry at the end
-  std::vector<float>                   node_cap_ff;             // the wire capacitance at each node
-  std::vector<Wire_edge>               edges;
-  [[nodiscard]] size_t                 bytes() const {
+  std::vector<uint32_t> node_start, edge_start;  // [tree], one more entry at the end
+  std::vector<float> node_cap_ff;                // the wire capacitance at each node
+  std::vector<Wire_edge> edges;
+  [[nodiscard]] size_t bytes() const {
     return (node_start.capacity() + edge_start.capacity()) * 4 + node_cap_ff.capacity() * 4 + edges.capacity() * sizeof(Wire_edge);
   }
 };
@@ -58,24 +58,24 @@ struct Wire_trees {
 // one input is an ideal clock of `default_period_ps` (a virtual clock for a combinational design). With
 // `default_constraints`, an output no constraint checks is checked against the first clock with a zero output delay. An
 // output with no load sees `output_load_ff`.
-void complete_constraints(Constraints& constraints, const Netlist& netlist, bool sdc_empty, bool default_constraints,
-                          float default_period_ps, float output_load_ff);
+void complete_constraints(Constraints& constraints, const Netlist& netlist, bool sdc_empty, bool default_constraints, float default_period_ps,
+                          float output_load_ff);
 
 class Physical_ranker {
 public:
   struct Options {
     std::vector<std::string> liberty_texts;  // one concatenated Liberty text per corner; the first is the setup corner
     std::vector<std::string> corner_names;   // optional, same length
-    std::string              sdc_text;
+    std::string sdc_text;
     // Unit-less SDC numbers are in the units of the first Liberty (as every SDC consumer reads them).
-    fast::Options            engine;
+    fast::Options engine;
     // Without an SDC (`sdc_text` empty): every input port whose net reaches a Liberty clock pin, through cells with
     // one input, is an ideal clock of `default_period_ps`; inputs launch at 0 and every output port is an endpoint.
-    bool                     default_constraints = false;
-    bool                     propagate_clocks    = false;  // after physical clock construction, including inferred clocks
-    float                    default_period_ps   = 1e6f;
+    bool default_constraints = false;
+    bool propagate_clocks = false;  // after physical clock construction, including inferred clocks
+    float default_period_ps = 1e6f;
     // The load of an output port the constraints give none (synth.io_load, shared with the mappers), in fF.
-    float                    output_load_ff      = 0;
+    float output_load_ff = 0;
   };
   struct Statistics {
     size_t binds = 0, ranks = 0, evaluations = 0, remaps = 0, bad_trees = 0, unresolved_labels = 0;
@@ -90,25 +90,22 @@ public:
     }
   }
   static std::unique_ptr<Physical_ranker> from_frozen_checkpoint(std::string_view);
-  livehd::timing::Feedback                evaluate_frozen(const std::vector<physical::Rc_net>& changed);
+  livehd::timing::Feedback evaluate_frozen(const std::vector<physical::Rc_net>& changed);
   ~Physical_ranker();
 
-  [[nodiscard]] livehd::timing::Feedback rank(const std::shared_ptr<hhds::Graph>&                  graph,
-                                              const std::shared_ptr<const physical::Parasitics>& rc,
-                                              const std::set<std::string>&                       cuts);
+  [[nodiscard]] livehd::timing::Feedback rank(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
+                                              const std::set<std::string>& cuts);
 
   // The same ranking from numeric wire trees (see Wire_trees). `skeleton` is what the caller keeps as its parasitics: its
   // nets are the trees, in order (only the driver label of each is read), and the ranking refers to it.
   [[nodiscard]] livehd::timing::Feedback rank_trees(const std::shared_ptr<hhds::Graph>& graph, const Wire_trees& trees,
-                                                    const std::shared_ptr<const physical::Parasitics>& skeleton,
-                                                    const std::set<std::string>&                       cuts);
+                                                    const std::shared_ptr<const physical::Parasitics>& skeleton, const std::set<std::string>& cuts);
 
   // The detailed evaluation: everything `rank` does, then true requirements, hold, the electrical limits, and the
   // per-pin arrival, required, slack, hold slack, slew, load and capacitance (`Feedback::dense`), the worst path and
   // the totals, as OpenTimer's detailed physical evaluation returns them.
-  [[nodiscard]] livehd::timing::Feedback evaluate(const std::shared_ptr<hhds::Graph>&                  graph,
-                                                  const std::shared_ptr<const physical::Parasitics>& rc,
-                                                  const std::set<std::string>&                       cuts);
+  [[nodiscard]] livehd::timing::Feedback evaluate(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
+                                                  const std::set<std::string>& cuts);
 
   // Transient edits on top of the last evaluate(), answered incrementally by the engine (see Engine's edit
   // sessions). Valid after an evaluate(); the next rank() or evaluate() discards what is pending. Endpoint hold
@@ -121,11 +118,11 @@ public:
   // over its driver's limits is timed as the balanced tree (Wire_model::Virtual_tree). nullptr clears them.
   struct Virtual_root {
     std::string master;
-    unsigned    fanout = 16;
+    unsigned fanout = 16;
   };
   void set_virtual_roots(std::shared_ptr<const std::map<std::string, Virtual_root>> roots) { virtual_roots_ = std::move(roots); }
 
-  [[nodiscard]] const Statistics&  statistics() const { return stats_; }
+  [[nodiscard]] const Statistics& statistics() const { return stats_; }
   [[nodiscard]] Engine::Hold_path worst_hold_path(uint32_t endpoint) { return engine_->worst_hold_path(endpoint); }
   // Post-route hold repair (synth.route.hold_repair): per endpoint label (after an evaluate()), the physical driver labels
   // of the nets its worst hold path may start from: the output pins of the launch flop of that path found in its fan-in cone
@@ -133,11 +130,11 @@ public:
   // (Engine::hold_port_origin), else every input port of the cone. Empty for an unknown label or an empty cone.
   [[nodiscard]] std::vector<std::vector<std::string>> hold_starts(std::span<const std::string> endpoints, unsigned depth = 8);
   void evaluate_edits() { engine_->evaluate_edits(); }
-  [[nodiscard]] const Engine*      engine() const { return engine_.get(); }
+  [[nodiscard]] const Engine* engine() const { return engine_.get(); }
   [[nodiscard]] const Bound_graph* bound() const { return bound_.get(); }
   // The binding is current for `graph`: the next rank() or evaluate() on it does not bind again (lhd flow steps: a
   // restarted flow's fresh ranker binds once where the recorded one did not, and reports the recorded counters).
-  [[nodiscard]] bool                                  binding_current(const hhds::Graph& graph) const {
+  [[nodiscard]] bool binding_current(const hhds::Graph& graph) const {
     return bound_ && bound_graph_.lock().get() == &graph && bound_epoch_ == binding_epoch(graph);
   }
   // What the constraint reader and the binding could not honor, for the log.
@@ -147,23 +144,22 @@ private:
   livehd::timing::Feedback detailed_feedback();
   class Whatif_impl;
   struct Mapping {
-    std::vector<Pin_label> labels;      // per RC node of every net, in order (empty for a junction)
-    std::vector<uint32_t>  pin;         // the engine pin of each, no_index for a junction or an unmapped label
-    std::vector<uint32_t>  net_start;   // per RC net: first entry; plus one more
-    std::vector<uint32_t>  net_driver;  // per RC net: engine pin of the driver, no_index when unmapped
-    std::vector<uint32_t>  net_root;    // per RC net: the node of the driver
-    const void*                                                      source = nullptr;  // the Tree_topology of a tree mapping
+    std::vector<Pin_label> labels;     // per RC node of every net, in order (empty for a junction)
+    std::vector<uint32_t> pin;         // the engine pin of each, no_index for a junction or an unmapped label
+    std::vector<uint32_t> net_start;   // per RC net: first entry; plus one more
+    std::vector<uint32_t> net_driver;  // per RC net: engine pin of the driver, no_index when unmapped
+    std::vector<uint32_t> net_root;    // per RC net: the node of the driver
+    const void* source = nullptr;      // the Tree_topology of a tree mapping
     std::shared_ptr<const livehd::timing::Feedback::Ranking::Layout> layout;
-    std::vector<uint32_t>                                            layout_pin;  // per label of the layout
+    std::vector<uint32_t> layout_pin;  // per label of the layout
   };
 
-  void     prepare(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
-                   const std::set<std::string>& cuts);
-  void     bind(const std::shared_ptr<hhds::Graph>& graph);
+  void prepare(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc, const std::set<std::string>& cuts);
+  void bind(const std::shared_ptr<hhds::Graph>& graph);
   uint64_t binding_epoch(const hhds::Graph& graph) const;
-  void     build_engine(const std::set<std::string>& cuts, const physical::Parasitics& rc);
-  bool     mapping_valid(const physical::Parasitics& rc) const;
-  void     remap(const physical::Parasitics& rc);
+  void build_engine(const std::set<std::string>& cuts, const physical::Parasitics& rc);
+  bool mapping_valid(const physical::Parasitics& rc) const;
+  void remap(const physical::Parasitics& rc);
   uint32_t resolve_label(const Pin_label& label) const;
   Wire_model wire_model(const physical::Parasitics& rc);
   struct Solved {
@@ -171,41 +167,41 @@ private:
   };
   void install_net(Wire_model&, const physical::Rc_net&, std::span<const uint32_t> pins, uint32_t root, uint32_t driver, Solved&);
   bool solve_net(const physical::Rc_net& net, std::span<const uint32_t> node_pins, uint32_t root, uint32_t driver, Solved& out);
-  bool solve_arrays(std::span<const float> wire_cap, std::span<const Wire_edge> edges, std::span<const uint32_t> node_pins,
-                    uint32_t root, uint32_t driver, Solved& out);
+  bool solve_arrays(std::span<const float> wire_cap, std::span<const Wire_edge> edges, std::span<const uint32_t> node_pins, uint32_t root, uint32_t driver,
+                    Solved& out);
   livehd::timing::Feedback ranking_feedback(const std::shared_ptr<const physical::Parasitics>& rc);
   void build_layout(Mapping& m, std::vector<std::pair<Pin_label, uint32_t>>& named, std::span<const Pin_label> labels, size_t nets);
   void remap_trees(const std::shared_ptr<const Tree_topology>& topology);
   Wire_model wire_model_trees(const Wire_trees& trees);
 
-  std::vector<std::string>                        frozen_names_;
-  std::unordered_map<std::string, uint32_t>       frozen_cells_;
-  Options                    options_;
+  std::vector<std::string> frozen_names_;
+  std::unordered_map<std::string, uint32_t> frozen_cells_;
+  Options options_;
   std::vector<liberty::timing::Library> libraries_;
-  Cell_types                 types_;
-  Sdc_units                  sdc_units_;
+  Cell_types types_;
+  Sdc_units sdc_units_;
   std::unique_ptr<Bound_graph> bound_;
   // Rejected placement trials can free their graph and reuse its address for the next trial.
   std::weak_ptr<hhds::Graph> bound_graph_;
-  uint64_t                   bound_epoch_ = 0;
-  std::unique_ptr<Engine>    engine_;
-  Constraints                constraints_;
-  std::set<std::string>      engine_cuts_;
+  uint64_t bound_epoch_ = 0;
+  std::unique_ptr<Engine> engine_;
+  Constraints constraints_;
+  std::set<std::string> engine_cuts_;
   // Views into the graph (valid while it is bound): instance name -> cell, bare port name -> its pin.
   absl::flat_hash_map<std::string_view, uint32_t> port_index_;
-  std::unique_ptr<Bound_names>                    names_;
-  Mapping                    mapping_;
-  bool                       mapping_bound_ = false;
-  Statistics                 stats_;
+  std::unique_ptr<Bound_names> names_;
+  Mapping mapping_;
+  bool mapping_bound_ = false;
+  Statistics stats_;
   // The cells an open what-if added, by instance name, and the other way round.
   std::unordered_map<std::string, uint32_t> added_cells_;
   std::unordered_map<uint32_t, std::string> added_names_;
-  std::unique_ptr<Whatif_impl>              whatif_;
+  std::unique_ptr<Whatif_impl> whatif_;
   std::shared_ptr<const physical::Parasitics> rc_;  // the snapshot the engine was last evaluated with
-  size_t                                    mapping_generation_ = 0;
-  Elmore                     solver_;
-  std::vector<Wire_edge>     edges_;
-  std::vector<float>         node_cap_, node_wire_cap_;
+  size_t mapping_generation_ = 0;
+  Elmore solver_;
+  std::vector<Wire_edge> edges_;
+  std::vector<float> node_cap_, node_wire_cap_;
   std::shared_ptr<const Tree_topology> mapping_topology_;  // keeps the topology of a tree mapping alive
   std::shared_ptr<const std::map<std::string, Virtual_root>> virtual_roots_;
   void fill_virtual(Wire_model& wire) const;

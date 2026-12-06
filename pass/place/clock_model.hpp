@@ -7,13 +7,13 @@
 namespace livehd::placement {
 struct Clock_planning_model {
   std::vector<pcrs::Clock_driver> drivers;
-  Net_wire_rc                     wires;
-  Wire_rc                         leaf_rc, trunk_rc;
-  pcrs::Clock_limits              limits;
+  Net_wire_rc wires;
+  Wire_rc leaf_rc, trunk_rc;
+  pcrs::Clock_limits limits;
 };
 Clock_planning_model clock_planning_model(const Options&, const liberty::timing::Library&, double dbu);
 struct Clock_chunk_homes {
-  std::map<std::pair<bool, std::string>, std::string>       members;
+  std::map<std::pair<bool, std::string>, std::string> members;
   std::map<std::string, std::vector<std::array<double, 4>>> regions;
   explicit Clock_chunk_homes(const std::shared_ptr<const std::string>& plan);
   std::string_view member(bool macro, std::string_view key) const;

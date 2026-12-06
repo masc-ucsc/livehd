@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // LiveHD-flavored conveniences on top of hhds::Node_class / hhds::Pin_class.
@@ -183,8 +183,8 @@ template <typename Edges, typename Less>
 inline void sort_drivers_within_pin(Edges& edges, Less less) {
   auto it = edges.begin();
   while (it != edges.end()) {
-    const auto pid     = it->sink.get_port_id();
-    auto       run_end = it;
+    const auto pid = it->sink.get_port_id();
+    auto run_end = it;
     while (run_end != edges.end() && run_end->sink.get_port_id() == pid) {
       ++run_end;
     }
@@ -202,7 +202,7 @@ inline void sort_drivers_within_pin(Edges& edges, Less less) {
 template <typename Pin>
 struct Hotmux_inputs {
   std::vector<std::pair<Pin, Pin>> arms;
-  Pin                              fallback;
+  Pin fallback;
 };
 
 template <typename Node>
@@ -211,11 +211,11 @@ template <typename Node>
   // the pairs come out in pin order. inp_sink_drivers serves BOTH the flat and
   // the hierarchical handle -- see its note -- which is why this stays a
   // template over `Node`.
-  auto ins  = inp_sink_drivers(node);
+  auto ins = inp_sink_drivers(node);
   using Pin = std::decay_t<decltype(ins[0].driver)>;
   Hotmux_inputs<Pin> result;
-  Pin                pending;
-  size_t             pid = 0;
+  Pin pending;
+  size_t pid = 0;
   for (const auto& in : ins) {
     I(in.get_port_id() == pid);
     if (pid % 2 == 0) {
@@ -277,7 +277,7 @@ inline constexpr std::string_view lgundef_invalid_read = "invalid read";
 // by the module's graph name and a space. The simulator drops such a site
 // unless its module is the top (an instance body spliced into its parent keeps
 // its module's name) and strips the prefix.
-inline constexpr std::string_view lgundef_top_only     = "@top ";
+inline constexpr std::string_view lgundef_top_only = "@top ";
 
 // Reserved sub-module name for a materialized user property (pass/formal, task
 // 2f-formal): an `fproperty` Sub instance carries a 1-bit `cond` plus, packed in
@@ -308,21 +308,19 @@ inline constexpr std::string_view single_edge_phase_name = "single_edge_phase";
 // check mid-period and refute an equivalent design. The phase divider is
 // TOOL-SYNTHESIZED with a known concrete start, so it keeps its init — which is
 // also what makes every slot predicate const-fold at unroll step j.
-[[nodiscard]] inline bool is_single_edge_phase_key(std::string_view key) {
-  return key.find(single_edge_phase_name) != std::string_view::npos;
-}
+[[nodiscard]] inline bool is_single_edge_phase_key(std::string_view key) { return key.find(single_edge_phase_name) != std::string_view::npos; }
 
 // pass/formal obligation-kind codes stored in the proven / runtime_check attrs.
-inline constexpr uint32_t kFormalOnehot          = 1;
-inline constexpr uint32_t kFormalAssert          = 2;
-inline constexpr uint32_t kFormalAssume          = 3;
-inline constexpr uint32_t kFormalAssertAlways    = 4;
+inline constexpr uint32_t kFormalOnehot = 1;
+inline constexpr uint32_t kFormalAssert = 2;
+inline constexpr uint32_t kFormalAssume = 3;
+inline constexpr uint32_t kFormalAssertAlways = 4;
 // An input assume discharged by the HIERARCHY: proven at every occurrence this
 // design has, under the parents' actual bindings. That is a proof about the
 // design, not about the child def alone, so cgen elides the runtime check but
 // pass/lec must NOT seed a hypothesis from it when the child is compared on its
 // own (see pass/lec/encode.cpp).
-inline constexpr uint32_t kFormalAssumeHier      = 5;
+inline constexpr uint32_t kFormalAssumeHier = 5;
 // An assume ACCEPTED without proof: `assume_nocheck`, or any assume under
 // formal.assume_check=false. Still an active hypothesis (pass/lec/encode.cpp),
 // but `lhd lec` discloses it as UNCHECKED, not proven -- the stamp, not the lec
@@ -353,9 +351,7 @@ inline constexpr uint32_t kFormalAssumeUnchecked = 6;
 [[nodiscard]] inline hhds::Pin_class create_const(hhds::Graph& g, const Dlop& value) { return g.create_constant(value); }
 
 [[noreturn]] inline void not_a_constant(const hhds::Pin_class& pin) {
-  std::fprintf(stderr,
-               "livehd: const_of: pin %llu (%s) is not a constant\n",
-               static_cast<unsigned long long>(pin.get_debug_pid()),
+  std::fprintf(stderr, "livehd: const_of: pin %llu (%s) is not a constant\n", static_cast<unsigned long long>(pin.get_debug_pid()),
                pin.is_invalid() ? "invalid" : "driven by a cell");
   std::abort();
 }
@@ -375,8 +371,8 @@ inline constexpr uint32_t kFormalAssumeUnchecked = 6;
 }
 [[nodiscard]] LIVEHD_NO_DANGLING inline const Dlop& const_of(const hhds::Occurrence_pin& pin) { return const_of(pin.base_pin()); }
 // Nodes never carry a value: probing one is a compile error, not a silent 0.
-const Dlop&                                         const_of(const hhds::Node_class&)      = delete;
-const Dlop&                                         const_of(const hhds::Occurrence_node&) = delete;
+const Dlop& const_of(const hhds::Node_class&) = delete;
+const Dlop& const_of(const hhds::Occurrence_node&) = delete;
 
 // hhds `NodeEntry::type` is 16 bits whose bit 0 is hhds's own per-node
 // `is_loop_break` cut flag. LiveHD stores `(op << 1) | loop_last` (see
@@ -384,9 +380,7 @@ const Dlop&                                         const_of(const hhds::Occurre
 // rewrites ONLY bit 0 (per instance: set iff the child body holds state), so
 // the op survives it and a Sub reads as Sub with no link check. Returns
 // Ntype_op::Invalid (== 0) for nodes that were never typed.
-[[nodiscard]] inline Ntype_op type_op_of(const hhds::Node_class& node) {
-  return static_cast<Ntype_op>(static_cast<uint16_t>(node.get_type()) >> 1);
-}
+[[nodiscard]] inline Ntype_op type_op_of(const hhds::Node_class& node) { return static_cast<Ntype_op>(static_cast<uint16_t>(node.get_type()) >> 1); }
 
 [[nodiscard]] inline Ntype_op type_op_of(const hhds::Occurrence_node& node) { return type_op_of(node.base_node()); }
 
@@ -426,9 +420,7 @@ const Dlop&                                         const_of(const hhds::Occurre
 // del_node drops the old edge immediately after -- and is legal DURING a
 // mutation; the one-driver-per-sink-pin check is a legalize pass, not an
 // invariant that holds mid-rewrite.
-inline void connect_folded_const([[maybe_unused]] hhds::Graph& graph, hhds::Pin_class value, const hhds::Pin_class& sink) {
-  value.connect_sink(sink);
-}
+inline void connect_folded_const([[maybe_unused]] hhds::Graph& graph, hhds::Pin_class value, const hhds::Pin_class& sink) { value.connect_sink(sink); }
 
 [[nodiscard]] inline bool is_type_sub(const hhds::Node_class& node) { return type_op_of(node) == Ntype_op::Sub; }
 [[nodiscard]] inline bool is_type_sub(const hhds::Occurrence_node& node) { return type_op_of(node) == Ntype_op::Sub; }
@@ -590,9 +582,7 @@ template <typename Node_like>
 // to logical hierarchy. Their physical names/occurrence paths remain intact.
 inline constexpr std::string_view transparent_instance_prefix = "__flat___";
 
-[[nodiscard]] inline bool is_transparent_instance_name(std::string_view name) {
-  return name.starts_with(transparent_instance_prefix);
-}
+[[nodiscard]] inline bool is_transparent_instance_name(std::string_view name) { return name.starts_with(transparent_instance_prefix); }
 
 // Canonical logical path shared by matching and hierarchy transformations.
 // Reader quoting is not identity. Only INSTANCE components are transparent:
@@ -608,7 +598,7 @@ inline constexpr std::string_view transparent_instance_prefix = "__flat___";
   }
   std::string out;
   for (size_t begin = 0; begin < raw.size();) {
-    const auto end  = raw.find('.', begin);
+    const auto end = raw.find('.', begin);
     const auto part = std::string_view{raw}.substr(begin, end == std::string::npos ? raw.size() - begin : end - begin);
     if (!((instance || end != std::string::npos) && is_transparent_instance_name(part))) {
       if (!out.empty()) {
@@ -642,7 +632,7 @@ inline constexpr std::string_view transparent_instance_prefix = "__flat___";
 
 // LiveHD's `debug_name` (cell+nid+name) — used in error messages.
 [[nodiscard]] inline std::string debug_name(const hhds::Node_class& node) {
-  auto n    = node_name_of(node);
+  auto n = node_name_of(node);
   auto base = std::string{Ntype::get_name(type_op_of(node))} + "_" + std::to_string(static_cast<uint64_t>(node.get_debug_nid()));
   if (!n.empty()) {
     base.append(":").append(n);
@@ -663,11 +653,11 @@ inline constexpr std::string_view transparent_instance_prefix = "__flat___";
   if (pin.is_invalid()) {
     return {};
   }
-  auto master  = pin.get_master_node();
+  auto master = pin.get_master_node();
   // Graph-IO pins never reach this fallback: pin_name_of resolves their declared
   // port name above. For internal pins we generate a synthetic name from the
   // master node + port_id.
-  auto base    = default_instance_name(master);
+  auto base = default_instance_name(master);
   auto port_id = pin.get_port_id();
   if (port_id == 0) {
     return base;
@@ -704,7 +694,7 @@ inline constexpr std::string_view transparent_instance_prefix = "__flat___";
 template <class Source>
 [[nodiscard]] bool has_single_consumer(const Source& source) {
   auto edges = source.out_edges();
-  auto iter  = edges.begin();
+  auto iter = edges.begin();
   return iter != edges.end() && ++iter == edges.end();
 }
 
@@ -712,7 +702,7 @@ template <class Source>
 [[nodiscard]] constexpr bool is_computed_comb_op(Ntype_op op) { return Ntype::is_comb(op) && op != Ntype_op::Clock_cell; }
 
 [[nodiscard]] inline hhds::Pin_class get_driver_of_sink_name(const hhds::Node_class& node, std::string_view name);
-[[nodiscard]] inline int32_t         concat_total_width(const hhds::Node_class& node);
+[[nodiscard]] inline int32_t concat_total_width(const hhds::Node_class& node);
 
 // ---------------------------------------------------------------------------
 // Debug-only attribute self-checks (-c dbg). Tier 1: a constant driver pin must
@@ -750,30 +740,20 @@ inline void debug_check_pin_hint([[maybe_unused]] const hhds::Pin_class& dpin) {
     // (1) An unsigned pin must never carry a negative value (its upper bits
     // were not cleared -- a missing get_mask / zero-extend in translation).
     I(!is_uns || !c.is_negative(),
-      std::format("unsigned const pin '{}' (declared {} bits) holds a negative value -- missing get_mask/zext?",
-                  wire_name(dpin),
-                  nbits)
-          .c_str());
+      std::format("unsigned const pin '{}' (declared {} bits) holds a negative value -- missing get_mask/zext?", wire_name(dpin), nbits).c_str());
 
     // (2) The value must fit the declared literal container. An unsigned b-bit
     // hint represents [0,2^b-1]; a signed one represents
     // [-2^(b-1),2^(b-1)-1].
     const int need = is_uns ? c.get_last_bit_set() + 1 : static_cast<int>(c.get_signed_bits());
-    I(need <= nbits,
-      std::format("const pin '{}' needs {} bits but is declared {} {}signed bits", wire_name(dpin), need, nbits, is_uns ? "un" : "")
-          .c_str());
+    I(need <= nbits, std::format("const pin '{}' needs {} bits but is declared {} {}signed bits", wire_name(dpin), need, nbits, is_uns ? "un" : "").c_str());
     return;
   }
 
   const auto op = type_op_of(dpin.get_master_node());
-  if (op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::EQ || op == Ntype_op::Ror || op == Ntype_op::Rxor
-      || op == Ntype_op::Clock_cell) {
+  if (op == Ntype_op::LT || op == Ntype_op::GT || op == Ntype_op::EQ || op == Ntype_op::Ror || op == Ntype_op::Rxor || op == Ntype_op::Clock_cell) {
     I(is_uns && nbits == 1,
-      std::format("pin '{}' from {} must carry the structural u1 hint, got {} {}signed bits",
-                  wire_name(dpin),
-                  Ntype::get_name(op),
-                  nbits,
-                  is_uns ? "un" : "")
+      std::format("pin '{}' from {} must carry the structural u1 hint, got {} {}signed bits", wire_name(dpin), Ntype::get_name(op), nbits, is_uns ? "un" : "")
           .c_str());
   } else if (op == Ntype_op::Concat) {
     // The lane table fixes bit positions, while the pin is a realization
@@ -786,8 +766,7 @@ inline void debug_check_pin_hint([[maybe_unused]] const hhds::Pin_class& dpin) {
     const auto hi = get_driver_of_sink_name(dpin.get_master_node(), "hi");
     if (lo.is_const() && hi.is_const()) {
       const auto capacity = const_of(hi).to_just_i64() - const_of(lo).to_just_i64();
-      I(capacity > 0 && nbits <= capacity,
-        std::format("Get_mask pin '{}' selects {} bits but is hinted at {}", wire_name(dpin), capacity, nbits).c_str());
+      I(capacity > 0 && nbits <= capacity, std::format("Get_mask pin '{}' selects {} bits but is hinted at {}", wire_name(dpin), capacity, nbits).c_str());
     }
   }
 #endif
@@ -826,22 +805,17 @@ inline void debug_assert_cells_sized([[maybe_unused]] hhds::Graph& g, [[maybe_un
         }
         inputs += std::format("p{}:{}b", edge.sink.get_port_id(), bits_of(edge.driver));
         if (edge.driver.is_const()) {
-          const auto& value  = const_of(edge.driver);
-          inputs            += std::format(":const({}b,{})", value.get_signed_bits(), value.is_negative() ? "neg" : "nonneg");
+          const auto& value = const_of(edge.driver);
+          inputs += std::format(":const({}b,{})", value.get_signed_bits(), value.is_negative() ? "neg" : "nonneg");
         } else if (is_graph_input_pin(edge.driver)) {
           inputs += ":$" + std::string(edge.driver.get_pin_name());
         } else {
           inputs += ":" + std::string(Ntype::get_name(type_op_of(edge.driver.get_master_node())));
         }
       }
-      I(false,
-        std::format("{} left cell '{}' ({}) in def '{}' at bits==0 -- unbounded width (front-end did not size it); inputs [{}]",
-                    where,
-                    debug_name(node),
-                    Ntype::get_name(op),
-                    std::string_view{g.get_name()},
-                    inputs)
-            .c_str());
+      I(false, std::format("{} left cell '{}' ({}) in def '{}' at bits==0 -- unbounded width (front-end did not size it); inputs [{}]", where, debug_name(node),
+                           Ntype::get_name(op), std::string_view{g.get_name()}, inputs)
+                   .c_str());
     }
   }
 #endif
@@ -881,8 +855,7 @@ inline void debug_assert_cells_sized([[maybe_unused]] hhds::Graph& g, [[maybe_un
 // unrelated pin, which no later pass can detect.
 template <typename Tag>
 inline void assert_pin_attr_role([[maybe_unused]] const hhds::Pin_class& pin) {
-  static_assert(livehd::attrs::attr_kind<Tag> != livehd::attrs::Attr_kind::node,
-                "node attribute set through a pin setter — use the node overload");
+  static_assert(livehd::attrs::attr_kind<Tag> != livehd::attrs::Attr_kind::node, "node attribute set through a pin setter — use the node overload");
   if constexpr (livehd::attrs::attr_kind<Tag> == livehd::attrs::Attr_kind::driver_pin) {
     if (!pin.is_driver()) [[unlikely]] {
       std::fprintf(stderr,
@@ -911,13 +884,11 @@ inline void add_signal_roles(const hhds::Pin_class& pin, uint8_t roles) {
   assert_pin_attr_role<attrs::signal_roles_t>(pin);
   pin.attr(attrs::signal_roles).set(signal_roles_of(pin) | roles);
 }
-inline bool is_published_clock_driver(const hhds::Pin_class& pin) {
-  return !pin.is_invalid() && !pin.is_const() && pin.attr(attrs::pcrs_clock_driver).has();
-}
+inline bool is_published_clock_driver(const hhds::Pin_class& pin) { return !pin.is_invalid() && !pin.is_const() && pin.attr(attrs::pcrs_clock_driver).has(); }
 template <class Visit>
 bool visit_published_clock_drivers(hhds::Graph& graph, Visit visit) {
-  bool       found = false;
-  const auto scan  = [&](const hhds::Node_class& node) {
+  bool found = false;
+  const auto scan = [&](const hhds::Node_class& node) {
     for (const auto& pin : node.out_sorted_pins()) {
       if (is_published_clock_driver(pin)) {
         found = true;
@@ -999,9 +970,7 @@ inline void set_sbits(const hhds::Pin_class& pin, int32_t bits) {
 
 [[nodiscard]] inline int32_t real_width(const hhds::Pin_class& pin) { return bits_of(pin); }
 [[nodiscard]] inline int32_t real_width(const hhds::Occurrence_pin& pin) { return bits_of(pin); }
-[[nodiscard]] inline int32_t real_width(const hhds::Pin_class& pin, const hhds::GraphIO& gio, std::string_view io_name) {
-  return bits_of(pin, gio, io_name);
-}
+[[nodiscard]] inline int32_t real_width(const hhds::Pin_class& pin, const hhds::GraphIO& gio, std::string_view io_name) { return bits_of(pin, gio, io_name); }
 [[nodiscard]] inline int32_t real_width(const hhds::Occurrence_pin& pin, const hhds::GraphIO& gio, std::string_view io_name) {
   return bits_of(pin, gio, io_name);
 }
@@ -1018,7 +987,7 @@ inline void del_color(const hhds::Node_class& node) {
 
 // Per-hierarchical-instance color (pass/color hier_color mode). Only valid in
 // hier traversal context (the attr resolves through the node's hier_pos).
-[[nodiscard]] inline bool    has_hier_color(const hhds::Node_class& node) { return node.attr(livehd::attrs::hier_color).has(); }
+[[nodiscard]] inline bool has_hier_color(const hhds::Node_class& node) { return node.attr(livehd::attrs::hier_color).has(); }
 [[nodiscard]] inline int32_t hier_color_of(const hhds::Node_class& node) {
   auto a = node.attr(livehd::attrs::hier_color);
   return a.has() ? a.get() : 0;
@@ -1052,14 +1021,12 @@ inline void set_match(const hhds::Pin_class& pin, uint32_t id) {
     pin.attr(livehd::attrs::match).set(id);
   }
 }
-[[nodiscard]] inline bool     has_match(const hhds::Node_class& node) { return node.attr(livehd::attrs::match).has(); }
+[[nodiscard]] inline bool has_match(const hhds::Node_class& node) { return node.attr(livehd::attrs::match).has(); }
 [[nodiscard]] inline uint32_t match_of(const hhds::Node_class& node) {
   auto a = node.attr(livehd::attrs::match);
   return a.has() ? a.get() : 0;
 }
-[[nodiscard]] inline bool has_match(const hhds::Pin_class& pin) {
-  return !pin.is_invalid() && pin.attr(livehd::attrs::match).has();
-}
+[[nodiscard]] inline bool has_match(const hhds::Pin_class& pin) { return !pin.is_invalid() && pin.attr(livehd::attrs::match).has(); }
 [[nodiscard]] inline uint32_t match_of(const hhds::Pin_class& pin) {
   if (pin.is_invalid()) {
     return 0;
@@ -1070,11 +1037,11 @@ inline void set_match(const hhds::Pin_class& pin, uint32_t id) {
 
 // Per-node formal-verification status. 0 == absent;
 // pass.formal sets a small non-zero enum (see Formal_status in pass/formal).
-inline void                   set_proven(const hhds::Node_class& node, uint32_t v) { node.attr(livehd::attrs::proven).set(v); }
+inline void set_proven(const hhds::Node_class& node, uint32_t v) { node.attr(livehd::attrs::proven).set(v); }
 // Every consumer tests PRESENCE (has_proven / `if (auto a = ...; a.has())`), so
 // retracting a proof must DELETE the attribute; set(0) would still read as proven.
-inline void                   clear_proven(const hhds::Node_class& node) { node.attr(livehd::attrs::proven).del(); }
-[[nodiscard]] inline bool     has_proven(const hhds::Node_class& node) { return node.attr(livehd::attrs::proven).has(); }
+inline void clear_proven(const hhds::Node_class& node) { node.attr(livehd::attrs::proven).del(); }
+[[nodiscard]] inline bool has_proven(const hhds::Node_class& node) { return node.attr(livehd::attrs::proven).has(); }
 [[nodiscard]] inline uint32_t proven_of(const hhds::Node_class& node) {
   auto a = node.attr(livehd::attrs::proven);
   return a.has() ? a.get() : 0;
@@ -1137,7 +1104,7 @@ inline void set_pin_name(const hhds::Pin_class& pin, std::string_view name) {
   if (node.is_invalid()) {
     return {};
   }
-  auto          op  = type_op_of(node);
+  auto op = type_op_of(node);
   hhds::Port_id pid = hhds::Port_invalid;
   if (op == Ntype_op::Sub) {
     auto sub_io = node.get_subnode_io();
@@ -1246,9 +1213,7 @@ inline void set_pin_name(const hhds::Pin_class& pin, std::string_view name) {
   return {};
 }
 
-[[nodiscard]] inline bool is_sink_connected(const hhds::Node_class& node, std::string_view name) {
-  return !find_sink_pin(node, name).is_invalid();
-}
+[[nodiscard]] inline bool is_sink_connected(const hhds::Node_class& node, std::string_view name) { return !find_sink_pin(node, name).is_invalid(); }
 
 // Driver of the input edge with the LOWEST SINK port id — the VALUE operand of
 // a single-value wrapper cell (Not / Get_mask / Sext / passthrough Or), skipping
@@ -1260,7 +1225,7 @@ inline void set_pin_name(const hhds::Pin_class& pin, std::string_view name) {
 // clock-cone walk one hop early.
 [[nodiscard]] inline hhds::Pin_class first_value_driver(const hhds::Node_class& node) {
   hhds::Pin_class a;
-  uint32_t        best = 0;
+  uint32_t best = 0;
   for (auto sink : node.inp_sorted_pins()) {  // read-only walk, ascending pid
     const auto sp = static_cast<uint32_t>(sink.get_port_id());
     // Compare INSIDE the driver loop so the first driver of the lowest pid still
@@ -1268,7 +1233,7 @@ inline void set_pin_name(const hhds::Pin_class& pin, std::string_view name) {
     // same, and the two overloads must not disagree on which reader they trust.
     for (auto drv : sink.get_driver_pins()) {
       if (a.is_invalid() || sp < best) {
-        a    = drv;
+        a = drv;
         best = sp;
       }
     }
@@ -1287,12 +1252,12 @@ inline void set_pin_name(const hhds::Pin_class& pin, std::string_view name) {
 // SHARED (templated) walker uses instead of either overload.
 [[nodiscard]] inline hhds::Occurrence_pin first_value_driver(const hhds::Occurrence_node& node) {
   hhds::Occurrence_pin a;
-  uint32_t             best = 0;
+  uint32_t best = 0;
   for (auto sink : node.inp_sorted_pins()) {
     const auto sp = static_cast<uint32_t>(sink.get_port_id());
     for (auto driver : sink.get_driver_pins()) {
       if (a.is_invalid() || sp < best) {
-        a    = driver;
+        a = driver;
         best = sp;
       }
     }
@@ -1359,8 +1324,8 @@ template <class Node>
   const auto& h = const_of(hi);
   // A bool literal (`false` out of a folded comparison) is a valid 0/1 endpoint: the e-graph engine interns constants by
   // value, so the first spelling of 0 it met (a folded `==`, a bool) is the one it realizes for every use of 0.
-  if (!l.is_numeric() || !h.is_numeric() || !l.is_just_i64() || !h.is_just_i64() || l.has_unknowns() || h.has_unknowns()
-      || l.to_just_i64() < 0 || h.to_just_i64() <= l.to_just_i64() || h.to_just_i64() > std::numeric_limits<int>::max()) {
+  if (!l.is_numeric() || !h.is_numeric() || !l.is_just_i64() || !h.is_just_i64() || l.has_unknowns() || h.has_unknowns() || l.to_just_i64() < 0
+      || h.to_just_i64() <= l.to_just_i64() || h.to_just_i64() > std::numeric_limits<int>::max()) {
     return std::nullopt;
   }
   return std::pair{static_cast<int>(l.to_just_i64()), static_cast<int>(h.to_just_i64())};
@@ -1385,8 +1350,7 @@ template <class Node>
     throw std::invalid_argument("Rxor/Popcount requires a constant bit count");
   }
   const auto& value = const_of(count);
-  if (value.has_unknowns() || !value.is_just_i64() || value.to_just_i64() < 0
-      || value.to_just_i64() > std::numeric_limits<int>::max()) {
+  if (value.has_unknowns() || !value.is_just_i64() || value.to_just_i64() < 0 || value.to_just_i64() > std::numeric_limits<int>::max()) {
     throw std::invalid_argument("Rxor/Popcount requires a non-negative bit count");
   }
   return static_cast<int>(value.to_just_i64());
@@ -1565,12 +1529,10 @@ inline void connect_bit_range(const hhds::Node_class& node, int lo, int hi) {
   setup_sink_by_name(node, "hi").connect_driver(create_const(graph, *Dlop::create_integer(hi)));
 }
 
-inline void connect_mask_operands(const hhds::Node_class& node, const hhds::Pin_class& value, int lo, int hi,
-                                  const hhds::Pin_class& replacement = {}) {
+inline void connect_mask_operands(const hhds::Node_class& node, const hhds::Pin_class& value, int lo, int hi, const hhds::Pin_class& replacement = {}) {
   require_bit_range(lo, hi);
   const auto op = type_op_of(node);
-  if ((op != Ntype_op::Get_mask && op != Ntype_op::Set_mask) || value.is_invalid()
-      || (op == Ntype_op::Set_mask && replacement.is_invalid())) {
+  if ((op != Ntype_op::Get_mask && op != Ntype_op::Set_mask) || value.is_invalid() || (op == Ntype_op::Set_mask && replacement.is_invalid())) {
     throw std::invalid_argument("invalid Get_mask/Set_mask operands");
   }
   setup_sink_by_name(node, "a").connect_driver(value);
@@ -1597,8 +1559,7 @@ inline void connect_mask_operands(const hhds::Node_class& node, const hhds::Pin_
   return create_get_mask(graph, value, bit, bit + 1);
 }
 
-[[nodiscard]] inline hhds::Node_class create_set_mask(hhds::Graph& graph, const hhds::Pin_class& value,
-                                                      const hhds::Pin_class& replacement, int lo, int hi) {
+[[nodiscard]] inline hhds::Node_class create_set_mask(hhds::Graph& graph, const hhds::Pin_class& value, const hhds::Pin_class& replacement, int lo, int hi) {
   require_bit_range(lo, hi);
   if (value.is_invalid() || replacement.is_invalid()) {
     throw std::invalid_argument("invalid Set_mask operands");
@@ -1608,8 +1569,7 @@ inline void connect_mask_operands(const hhds::Node_class& node, const hhds::Pin_
   return node;
 }
 
-[[nodiscard]] inline hhds::Node_class create_set_mask(hhds::Graph& graph, const hhds::Pin_class& value,
-                                                      const hhds::Pin_class& replacement, int bit) {
+[[nodiscard]] inline hhds::Node_class create_set_mask(hhds::Graph& graph, const hhds::Pin_class& value, const hhds::Pin_class& replacement, int bit) {
   if (bit < 0 || bit == std::numeric_limits<int>::max()) {
     throw std::invalid_argument("invalid bit position");
   }
@@ -1709,8 +1669,8 @@ inline constexpr uint64_t large_design_nodes_default = 1'000'000;
 
 [[nodiscard]] inline uint64_t large_design_node_threshold() {
   if (const char* env = std::getenv("LHD_LARGE_DESIGN_NODES"); env != nullptr && *env != '\0') {
-    char*                    end = nullptr;
-    const unsigned long long v   = std::strtoull(env, &end, 10);
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(env, &end, 10);
     if (end != env && *end == '\0') {
       // 0 disables the gate; the count can never exceed UINT64_MAX.
       return v == 0 ? UINT64_MAX : static_cast<uint64_t>(v);
@@ -1750,7 +1710,7 @@ template <typename Resolve>
     return 0;
   }
   std::unordered_map<hhds::Gid, uint64_t> per_def;  // memoize: a def may recur
-  auto                                    count_def = [&](hhds::Gid gid, hhds::Graph* g) -> uint64_t {
+  auto count_def = [&](hhds::Gid gid, hhds::Graph* g) -> uint64_t {
     auto it = per_def.find(gid);
     if (it != per_def.end()) {
       return it->second;
@@ -1784,7 +1744,7 @@ template <typename Resolve, typename IsOpaque>
     return 0;
   }
   std::unordered_map<hhds::Gid, uint64_t> memo;
-  auto                                    count = [&](auto&& self, hhds::Graph* g) -> uint64_t {
+  auto count = [&](auto&& self, hhds::Graph* g) -> uint64_t {
     if (auto it = memo.find(g->get_gid()); it != memo.end()) {
       return it->second;  // 0 while in progress = cycle guard (hier is a DAG; a back-edge undercounts, never loops)
     }
@@ -1872,8 +1832,8 @@ namespace ge_detail {
 // anywhere (ABC folds it).
 [[nodiscard]] inline uint64_t port_bits_sum(const hhds::Node_class& node) {
   std::vector<uint32_t> seen;
-  uint64_t              sum  = 0;
-  auto                  once = [&](uint32_t pid, const hhds::Pin_class& width_pin) {
+  uint64_t sum = 0;
+  auto once = [&](uint32_t pid, const hhds::Pin_class& width_pin) {
     if (std::find(seen.begin(), seen.end(), pid) != seen.end()) {
       return;
     }
@@ -1933,8 +1893,8 @@ namespace ge_detail {
 // bits silently shifts every lane above the one it got wrong.
 struct Concat_lane {
   hhds::Pin_class value;
-  int32_t         width{0};   // DECLARED window width, always > 0
-  int32_t         offset{0};  // LSB position of this lane in the result
+  int32_t width{0};   // DECLARED window width, always > 0
+  int32_t offset{0};  // LSB position of this lane in the result
 };
 
 // Lanes MSB-first (index 0 is the most significant, matching Verilog `{a,b,c}`
@@ -1955,7 +1915,7 @@ struct Concat_lane {
   // `emplace` keeps the FIRST driver per pid deliberately: a Concat lane is one
   // operand, so a second driver on one pid is a malformed cell, not a lane.
   absl::flat_hash_map<hhds::Port_id, hhds::Pin_class> by_pid;
-  hhds::Port_id                                       max_pid = 0;
+  hhds::Port_id max_pid = 0;
   for (auto sink : node.inp_sorted_pins()) {
     const auto pid = sink.get_port_id();
     for (auto drv : sink.get_driver_pins()) {
@@ -1988,8 +1948,8 @@ struct Concat_lane {
   // from the tail.
   int32_t off = 0;
   for (auto it = lanes.rbegin(); it != lanes.rend(); ++it) {
-    it->offset  = off;
-    off        += it->width;
+    it->offset = off;
+    off += it->width;
   }
   return lanes;
 }
@@ -2049,11 +2009,7 @@ struct Concat_lane {
         "internal: Concat lane {} (of {}, MSB-first) driver '{}' occupies {} bits but its declared window is {} -- a lane "
         "driver may only be NARROWER than its window (LGraph may narrow, never widen); truncating it would shift every "
         "lane above it",
-        i,
-        lanes.size(),
-        wire_name(l.value),
-        lane_value_bits(l.value),
-        l.width);
+        i, lanes.size(), wire_name(l.value), lane_value_bits(l.value), l.width);
   }
   return {};
 }

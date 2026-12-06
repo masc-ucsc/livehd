@@ -16,19 +16,19 @@ namespace livehd::usyn {
 // must connect their bit ports and rebuild those native structures separately.
 // Own the library until the caller copies/embeds the graph in its output.
 struct Logical_module {
-  hhds::GraphLibrary            library;
-  std::shared_ptr<hhds::Graph>  graph;
-  std::vector<std::string>      inputs, outputs;
+  hhds::GraphLibrary library;
+  std::shared_ptr<hhds::Graph> graph;
+  std::vector<std::string> inputs, outputs;
   std::vector<hhds::Node_class> state;
 };
 
 struct Logical_module_result {
-  Status                          status = Status::invalid;
+  Status status = Status::invalid;
   std::unique_ptr<Logical_module> module;
-  std::string                     reason;
-  Residual_report                 cmos_cleanup{};
-  Choice_report                   choices{};
-  uint32_t                        literal_rewrites = 0;
+  std::string reason;
+  Residual_report cmos_cleanup{};
+  Choice_report choices{};
+  uint32_t literal_rewrites = 0;
 };
 
 // Emit the complete behavioral CMOS expansion, retaining every original
@@ -39,9 +39,8 @@ struct Logical_module_result {
 // Refusal destroys the private partial module and publishes no graph.
 // max_nodes bounds the input and a conservative emitted-node reservation.
 struct Literal_rewrite;  // literal_stats.hpp (EXPERIMENT: pass.usyn.literal_extract)
-Logical_module_result write_logical_module(const Stateful_region& region, std::string_view name, Budget& work,
-                                           uint32_t max_nodes = 2000000, const Cmos_cleanup* cleanup = nullptr,
-                                           std::span<const Literal_rewrite> literal = {});
+Logical_module_result write_logical_module(const Stateful_region& region, std::string_view name, Budget& work, uint32_t max_nodes = 2000000,
+                                           const Cmos_cleanup* cleanup = nullptr, std::span<const Literal_rewrite> literal = {});
 // Replay a validated standalone artifact. The output is behavioral CMOS even
 // when the recorded target is DOMINO; this is not a physical cell emitter.
 Logical_module_result write_logical_module(const Frozen_region& region, Budget& work, uint32_t max_nodes = 2000000);
@@ -55,8 +54,8 @@ Logical_module_result write_logical_module(const Frozen_region& region, Budget& 
 // pin is driven by its frozen native producer (a complemented producer through
 // an explicit inverter) and CLK by the state's clock control. Retained states
 // keep their Flops. Ports are those of write_logical_module.
-Logical_module_result write_physical_module(const Stateful_region& region, const Physical_emission& physical, std::string_view name,
-                                            Budget& work, uint32_t max_nodes = 2000000, const Cmos_cleanup* cleanup = nullptr);
+Logical_module_result write_physical_module(const Stateful_region& region, const Physical_emission& physical, std::string_view name, Budget& work,
+                                            uint32_t max_nodes = 2000000, const Cmos_cleanup* cleanup = nullptr);
 
 // The body-less declaration of a physical cell in `library`: port ids rails
 // 1..k, the clock k+1 and the output k+2 as a loop break, through the named

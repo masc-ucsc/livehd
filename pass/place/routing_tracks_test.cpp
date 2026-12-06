@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "routing_tracks.hpp"
 
 #include <algorithm>
@@ -9,7 +11,7 @@
 namespace livehd::placement {
 TEST(RoutingTracks, AutomaticIoShapesReachStaggeredTracksOnEveryDieEdge) {
   physical::Technology tech;
-  tech.dbu                = 1000;
+  tech.dbu = 1000;
   tech.layers["M2"].width = .018;
   physical::Floorplan fp;
   fp.die = {1000, 2000, 20000, 22000};
@@ -22,18 +24,17 @@ TEST(RoutingTracks, AutomaticIoShapesReachStaggeredTracksOnEveryDieEdge) {
   ASSERT_FALSE(slots.empty());
   for (auto [x, y] : slots) {
     physical::Terminal terminal;
-    terminal.x      = std::llround(x);
-    terminal.y      = std::llround(y);
+    terminal.x = std::llround(x);
+    terminal.y = std::llround(y);
     terminal.status = physical::Status::PLACED;
     terminal.shapes.push_back({
-        "M2",
-        {-9, -9, 9, 9}
+        "M2", {-9, -9, 9, 9}
     });
     fp.terminals.push_back(terminal);
   }
-  auto fixed                = fp.terminals.front();
-  fixed.name                = "fixed";
-  fixed.status              = physical::Status::FIXED;
+  auto fixed = fp.terminals.front();
+  fixed.name = "fixed";
+  fixed.status = physical::Status::FIXED;
   fixed.shapes.front().rect = {-5, -7, 15, 17};
   fp.terminals.push_back(fixed);
   shape_io_perimeter_pins(fp);
@@ -46,10 +47,9 @@ TEST(RoutingTracks, AutomaticIoShapesReachStaggeredTracksOnEveryDieEdge) {
     EXPECT_LE(t.x + r.xh, fp.die.xh);
     EXPECT_LE(t.y + r.yh, fp.die.yh);
     for (const auto* axis : {"X", "Y"}) {
-      const bool   x  = std::string_view(axis) == "X";
+      const bool x = std::string_view(axis) == "X";
       const double lo = x ? t.x + r.xl : t.y + r.yl, hi = x ? t.x + r.xh : t.y + r.yh;
-      EXPECT_TRUE(std::any_of(fp.tracks.begin(),
-                              fp.tracks.end(),
+      EXPECT_TRUE(std::any_of(fp.tracks.begin(), fp.tracks.end(),
                               [&](const auto& track) {
                                 if (track.axis != axis) {
                                   return false;
@@ -67,8 +67,8 @@ TEST(RoutingTracks, AutomaticIoShapesReachStaggeredTracksOnEveryDieEdge) {
 
 TEST(RoutingTracks, IoSlotsKeepLegacySpreadWithoutKnownTracks) {
   physical::Technology tech;
-  physical::Floorplan  fp;
-  fp.die           = {0, 0, 100, 100};
+  physical::Floorplan fp;
+  fp.die = {0, 0, 100, 100};
   const auto slots = io_perimeter_slots(tech, fp, "unknown", 20);
   ASSERT_EQ(slots.size(), 20);
   EXPECT_EQ(slots.front(), (std::pair<double, double>{10, 0}));
@@ -82,7 +82,7 @@ TEST(RoutingTracks, TopAndBottomIoSlotsUseVerticalLayerTrackPhase) {
   tech.layers["M2"].width = .018;
   tech.layers["M3"].width = .018;
   physical::Floorplan fp;
-  fp.die    = {0, 0, 1000, 1000};
+  fp.die = {0, 0, 1000, 1000};
   fp.tracks = {
       {"X", "M2", 27, 20,  48},
       {"Y", "M2", 45,  4, 270},
@@ -101,13 +101,12 @@ TEST(RoutingTracks, TopAndBottomIoSlotsUseVerticalLayerTrackPhase) {
 
 TEST(RoutingTracks, ExplicitPhaseSurvivesDieTranslationAndWireMargin) {
   physical::Technology tech;
-  tech.dbu                = 1000;
+  tech.dbu = 1000;
   tech.layers["M3"].width = .018;
   tech.layers["M6"].width = .032;
   physical::Floorplan fp;
   fp.die = {1000, 2000, 250000, 250000};
-  apply_routing_tracks(tech,
-                       fp,
+  apply_routing_tracks(tech, fp,
                        "# Explicit grid from platform data\n"
                        "make_tracks M3 -x_offset .009 -x_pitch .036 \\\n -y_offset .009 -y_pitch .036\n"
                        "make_tracks M6 -x_offset .012 -x_pitch .048 -y_offset .016 -y_pitch .064\n");
@@ -120,9 +119,9 @@ TEST(RoutingTracks, ExplicitPhaseSurvivesDieTranslationAndWireMargin) {
 
 TEST(RoutingTracks, DefaultPlatformGridPreservesImportedTracksAndMakesSramPinsAccessible) {
   physical::Technology tech;
-  tech.dbu                = 1000;
+  tech.dbu = 1000;
   tech.layers["M2"].width = tech.layers["M3"].width = .018;
-  tech.layers["M3"].direction                       = "VERTICAL";
+  tech.layers["M3"].direction = "VERTICAL";
   physical::Floorplan fp;
   fp.dbu = 1000;
   fp.die = {0, 0, 250000, 250000};
@@ -146,7 +145,7 @@ TEST(RoutingTracks, DefaultPlatformGridPreservesImportedTracksAndMakesSramPinsAc
   auto& m = tech.macros["sram"];
   m.klass = "BLOCK";
   m.width = m.height = 1;
-  m.pins["clock"]    = {"INPUT", "SIGNAL", {{"M3", {.207, 0, .225, .054}}}};
+  m.pins["clock"] = {"INPUT", "SIGNAL", {{"M3", {.207, 0, .225, .054}}}};
   fp.rows.push_back({"row", "asap7sc7p5t", 0, 0, 4600, 54, physical::Orientation::N});
   fp.rows.push_back({"last", "asap7sc7p5t", 0, 249480, 4600, 54, physical::Orientation::N});
   Ann_place pose(36000, 36000, 1000, 1000);
@@ -164,22 +163,19 @@ TEST(RoutingTracks, DefaultPlatformGridPreservesImportedTracksAndMakesSramPinsAc
 
 TEST(RoutingTracks, MalformedOrExecutableInputLeavesExistingGridUnchanged) {
   physical::Technology tech;
-  tech.dbu                = 1000;
+  tech.dbu = 1000;
   tech.layers["M3"].width = .018;
   physical::Floorplan fp;
-  fp.die    = {0, 0, 1000, 1000};
+  fp.die = {0, 0, 1000, 1000};
   fp.tracks = {
       {"X", "old", 0, 5, 10}
   };
   const auto original = fp.tracks;
-  for (const auto* bad : {"",
-                          "source other.tcl",
-                          "make_tracks absent -x_offset 0 -x_pitch 1 -y_offset 0 -y_pitch 1",
-                          "make_tracks M3 -x_offset $x -x_pitch .036 -y_offset .009 -y_pitch .036",
-                          "make_tracks M3 -x_offset .009 -x_pitch 0 -y_offset .009 -y_pitch .036",
-                          "make_tracks M3 -x_offset .009 -x_pitch .036 -y_offset .009",
-                          "make_tracks M3 -x_offset .009 -x_pitch .036 -y_offset .009 -y_pitch .036; exec touch x",
-                          "make_tracks M3 -x_offset .0001 -x_pitch .036 -y_offset .009 -y_pitch .036"}) {
+  for (const auto* bad :
+       {"", "source other.tcl", "make_tracks absent -x_offset 0 -x_pitch 1 -y_offset 0 -y_pitch 1",
+        "make_tracks M3 -x_offset $x -x_pitch .036 -y_offset .009 -y_pitch .036", "make_tracks M3 -x_offset .009 -x_pitch 0 -y_offset .009 -y_pitch .036",
+        "make_tracks M3 -x_offset .009 -x_pitch .036 -y_offset .009", "make_tracks M3 -x_offset .009 -x_pitch .036 -y_offset .009 -y_pitch .036; exec touch x",
+        "make_tracks M3 -x_offset .0001 -x_pitch .036 -y_offset .009 -y_pitch .036"}) {
     EXPECT_THROW(apply_routing_tracks(tech, fp, bad), std::invalid_argument) << bad;
     EXPECT_EQ(fp.tracks, original);
   }
@@ -187,16 +183,16 @@ TEST(RoutingTracks, MalformedOrExecutableInputLeavesExistingGridUnchanged) {
 
 TEST(RoutingTracks, MacroAlignmentUsesRouterPhaseInsteadOfLefOffset) {
   physical::Technology tech;
-  tech.dbu        = 1000;
-  auto& layer     = tech.layers["M3"];
+  tech.dbu = 1000;
+  auto& layer = tech.layers["M3"];
   layer.direction = "VERTICAL";
-  layer.width     = .018;
+  layer.width = .018;
   layer.pitch_x = layer.pitch_y = .036;
-  layer.has_offset              = true;
-  auto& ram                     = tech.macros["ram"];
-  ram.klass                     = "BLOCK";
+  layer.has_offset = true;
+  auto& ram = tech.macros["ram"];
+  ram.klass = "BLOCK";
   ram.width = ram.height = 1;
-  ram.pins["D"]          = {"INPUT", "SIGNAL", {{"M3", {.207, 0, .225, .054}}}};
+  ram.pins["D"] = {"INPUT", "SIGNAL", {{"M3", {.207, 0, .225, .054}}}};
   physical::Floorplan fp;
   fp.die = {0, 0, 250000, 250000};
   apply_routing_tracks(tech, fp, "make_tracks M3 -x_offset .009 -x_pitch .036 -y_offset .009 -y_pitch .036\n");
@@ -219,7 +215,7 @@ namespace livehd::placement {
 // Edge-pin spacing: two tracks between pins, no pin near a corner, and a pitch floor that spreads a bus.
 TEST(RoutingTracks, IoSlotSpacingHonorsTracksCornersAndSpread) {
   physical::Technology tech;
-  tech.dbu                = 1000;
+  tech.dbu = 1000;
   tech.layers["M4"].width = .024;
   tech.layers["M5"].width = .024;
   physical::Floorplan fp;

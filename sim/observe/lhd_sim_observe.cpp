@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "lhd_sim_observe.hpp"
 
 #include <algorithm>
@@ -20,7 +20,7 @@
 namespace lhd::sim_observe {
 namespace {
 
-namespace rj      = rapidjson;
+namespace rj = rapidjson;
 using Json_writer = rj::Writer<rj::StringBuffer>;
 
 [[noreturn]] void query_usage(const std::string& msg, const std::string& hint = "") {
@@ -28,9 +28,9 @@ using Json_writer = rj::Writer<rj::StringBuffer>;
 }
 
 struct Q_fail {
-  std::string              cls;
-  std::string              msg;
-  std::string              hint;
+  std::string cls;
+  std::string msg;
+  std::string hint;
   std::vector<std::string> suggestions;
 };
 
@@ -45,7 +45,7 @@ bool glob_match(std::string_view pat, std::string_view s) {
       ++si;
     } else if (pi < pat.size() && pat[pi] == '*') {
       star = pi++;
-      ss   = si;
+      ss = si;
     } else if (star != std::string_view::npos) {
       pi = star + 1;
       si = ++ss;
@@ -114,7 +114,7 @@ std::string literal_to_hex(std::string_view lit, long bits, std::string& err) {
     auto hx = lit.substr(2);
     for (size_t k = 0; k < hx.size(); ++k) {
       const char c = hx[hx.size() - 1 - k];
-      int        d = 0;
+      int d = 0;
       if (c >= '0' && c <= '9') {
         d = c - '0';
       } else if (c >= 'a' && c <= 'f') {
@@ -139,8 +139,8 @@ std::string literal_to_hex(std::string_view lit, long bits, std::string& err) {
       unsigned carry = static_cast<unsigned>(c - '0');
       for (auto& b : mag) {
         const unsigned t = static_cast<unsigned>(b) * 10U + carry;
-        b                = static_cast<uint8_t>(t & 0xffU);
-        carry            = t >> 8;
+        b = static_cast<uint8_t>(t & 0xffU);
+        carry = t >> 8;
       }
       while (carry != 0) {
         mag.push_back(static_cast<uint8_t>(carry & 0xffU));
@@ -157,7 +157,7 @@ std::string literal_to_hex(std::string_view lit, long bits, std::string& err) {
   for (size_t i = mag.size(); i-- > 0;) {
     if (mag[i] != 0) {
       unsigned v = mag[i];
-      bitlen     = i * 8;
+      bitlen = i * 8;
       while (v != 0) {
         ++bitlen;
         v >>= 1;
@@ -175,27 +175,27 @@ std::string literal_to_hex(std::string_view lit, long bits, std::string& err) {
     unsigned carry = 1;
     for (auto& b : mag) {
       const unsigned t = static_cast<unsigned>(static_cast<uint8_t>(~b)) + carry;
-      b                = static_cast<uint8_t>(t & 0xffU);
-      carry            = t >> 8;
+      b = static_cast<uint8_t>(t & 0xffU);
+      carry = t >> 8;
     }
   }
   if (const long rem = bits % 8; rem != 0 && nbytes != 0) {
     mag[nbytes - 1] &= static_cast<uint8_t>((1U << rem) - 1U);
   }
   const size_t ndig = static_cast<size_t>((bits + 3) / 4);
-  std::string  out;
+  std::string out;
   out.reserve(ndig);
   for (size_t k = ndig; k-- > 0;) {
-    const unsigned nib  = (mag[k / 2] >> (4 * (k % 2))) & 0xfU;
-    out                += "0123456789abcdef"[nib];
+    const unsigned nib = (mag[k / 2] >> (4 * (k % 2))) & 0xfU;
+    out += "0123456789abcdef"[nib];
   }
   return out;
 }
 
 struct Q_time {
-  long cycle    = -1;  // -1 = unbounded on this side
+  long cycle = -1;  // -1 = unbounded on this side
   bool is_event = false;
-  long offset   = 0;
+  long offset = 0;
 };
 
 void reject_unknown_members(const rj::Value& obj, std::initializer_list<std::string_view> known, std::string_view where) {
@@ -251,8 +251,8 @@ Q_time parse_time(const rj::Value& v, std::string_view where) {
 
 // A selector: an exact name, or any AND-combination of scope/glob/regex/kind.
 struct Q_sel {
-  bool        has     = false;
-  bool        by_name = false;
+  bool has = false;
+  bool by_name = false;
   std::string signal;  // exact name (or alias), possibly `mem[3]`
   std::string scope;
   std::string glob;
@@ -262,7 +262,7 @@ struct Q_sel {
 
 Q_sel parse_selector(const rj::Value& q, std::string_view where) {
   Q_sel s;
-  auto  str = [&](const char* k) -> std::string {
+  auto str = [&](const char* k) -> std::string {
     if (!q[k].IsString()) {
       query_usage(std::format("{}.{} must be a string", where, k));
     }
@@ -270,7 +270,7 @@ Q_sel parse_selector(const rj::Value& q, std::string_view where) {
     return q[k].GetString();
   };
   if (q.HasMember("signal")) {
-    s.signal  = str("signal");
+    s.signal = str("signal");
     s.by_name = true;
   }
   if (q.HasMember("scope")) {
@@ -283,11 +283,10 @@ Q_sel parse_selector(const rj::Value& q, std::string_view where) {
     s.regex = str("regex");
   }
   if (q.HasMember("kind")) {
-    s.kind                                     = str("kind");
+    s.kind = str("kind");
     static constexpr std::string_view kKinds[] = {"flop", "pipe", "memrd", "input", "output", "memory"};
     if (std::find(std::begin(kKinds), std::end(kKinds), std::string_view{s.kind}) == std::end(kKinds)) {
-      query_usage(std::format("{}.kind '{}' is not a v1 signal kind", where, s.kind),
-                  "flop | pipe | memrd | input | output | memory");
+      query_usage(std::format("{}.kind '{}' is not a v1 signal kind", where, s.kind), "flop | pipe | memrd | input | output | memory");
     }
   }
   return s;
@@ -341,10 +340,8 @@ size_t resolve_one(const Q_sel& sel, const Catalog& cat, std::string_view where)
     for (size_t k = 0; k < hits.size() && k < 5; ++k) {
       some.push_back(cat.sigs[hits[k]].name);
     }
-    throw Q_fail{"ambiguous_selector",
-                 std::format("{} matches {} signals; this operation needs exactly one", where, hits.size()),
-                 "narrow the selector, or use `values`/`snapshot` for a set",
-                 some};
+    throw Q_fail{"ambiguous_selector", std::format("{} matches {} signals; this operation needs exactly one", where, hits.size()),
+                 "narrow the selector, or use `values`/`snapshot` for a set", some};
   }
   return hits.front();
 }
@@ -361,7 +358,7 @@ size_t resolve_name(const std::string& name, const Catalog& cat) {
 }
 
 std::string q_error_result(const std::string& id, const Q_fail& f) {
-  rj::StringBuffer             sb;
+  rj::StringBuffer sb;
   rj::Writer<rj::StringBuffer> w(sb);
   w.StartObject();
   w.Key("id");
@@ -443,8 +440,8 @@ void write_signal(Json_writer& w, const Signal& c) {
 // `signals` is answered ENTIRELY HERE: the catalog is static, so enumeration
 // never needs a simulation. (The query still keeps its request position.)
 std::string q_signals_result(const std::string& id, const std::vector<size_t>& hits, const Catalog& cat, long max_results) {
-  const bool                   truncated = static_cast<long>(hits.size()) > max_results;
-  rj::StringBuffer             sb;
+  const bool truncated = static_cast<long>(hits.size()) > max_results;
+  rj::StringBuffer sb;
   rj::Writer<rj::StringBuffer> w(sb);
   w.StartObject();
   w.Key("id");
@@ -492,7 +489,7 @@ std::vector<uint8_t> hex_to_bytes(std::string_view hx) {
   std::vector<uint8_t> v;
   for (size_t k = 0; k < hx.size(); ++k) {
     const char c = hx[hx.size() - 1 - k];
-    int        d = 0;
+    int d = 0;
     if (c >= '0' && c <= '9') {
       d = c - '0';
     } else if (c >= 'a' && c <= 'f') {
@@ -520,8 +517,8 @@ std::string bytes_to_dec(std::vector<uint8_t> v) {
     unsigned rem = 0;
     for (size_t i = v.size(); i-- > 0;) {
       const unsigned cur = (rem << 8) | v[i];
-      v[i]               = static_cast<uint8_t>(cur / 10);
-      rem                = cur % 10;
+      v[i] = static_cast<uint8_t>(cur / 10);
+      rem = cur % 10;
     }
     s += static_cast<char>('0' + rem);
   }
@@ -540,7 +537,7 @@ std::string hex_to_dec(std::string_view hx, long bits, long declared_bits, bool 
     return {};
   }
   long width = (declared_bits > 0 && declared_bits <= bits) ? declared_bits : bits;
-  auto bit   = [&](long i) {
+  auto bit = [&](long i) {
     const size_t byte = static_cast<size_t>(i) / 8;
     return byte < v.size() && ((v[byte] >> (i % 8)) & 1U) != 0;
   };
@@ -560,8 +557,8 @@ std::string hex_to_dec(std::string_view hx, long bits, long declared_bits, bool 
     unsigned carry = 1;
     for (auto& b : v) {
       const unsigned t = static_cast<unsigned>(static_cast<uint8_t>(~b)) + carry;
-      b                = static_cast<uint8_t>(t & 0xffU);
-      carry            = t >> 8;
+      b = static_cast<uint8_t>(t & 0xffU);
+      carry = t >> 8;
     }
     if (const long rem = width % 8; rem != 0 && nbytes != 0) {
       v[nbytes - 1] &= static_cast<uint8_t>((1U << rem) - 1U);
@@ -571,33 +568,33 @@ std::string hex_to_dec(std::string_view hx, long bits, long declared_bits, bool 
 }
 
 struct Predicate {
-  std::string           op;
-  size_t                arity            = 0;
-  size_t                lhs              = 0;
-  std::optional<size_t> rhs              = std::nullopt;
-  std::string           literal          = {};
-  bool                  literal_negative = false;
+  std::string op;
+  size_t arity = 0;
+  size_t lhs = 0;
+  std::optional<size_t> rhs = std::nullopt;
+  std::string literal = {};
+  bool literal_negative = false;
 };
 
 struct Query {
-  std::string              id;
-  std::string              op;
-  std::string              answer;  // a catalog response or an in-band validation error
-  int64_t                  from       = -1;
-  int64_t                  to         = -1;
-  bool                     count_only = false;
-  bool                     backward   = false;
-  std::vector<Column>      signals;
-  std::vector<Predicate>   expr;
+  std::string id;
+  std::string op;
+  std::string answer;  // a catalog response or an in-band validation error
+  int64_t from = -1;
+  int64_t to = -1;
+  bool count_only = false;
+  bool backward = false;
+  std::vector<Column> signals;
+  std::vector<Predicate> expr;
   std::vector<std::string> at_from;
   std::vector<std::string> at_to;
-  int64_t                  hit   = -1;
-  size_t                   count = 0;
-  std::string              changes;
+  int64_t hit = -1;
+  size_t count = 0;
+  std::string changes;
 };
 
 struct Query_plan {
-  size_t             max_results = 1000;
+  size_t max_results = 1000;
   std::vector<Query> entries;
 };
 
@@ -627,8 +624,8 @@ void parse_expr(const rj::Value& n, const Catalog& cat, std::vector<Predicate>& 
     query_usage("find.expr nodes must be objects");
   }
   if (n.HasMember("all") || n.HasMember("any")) {
-    const bool  is_all = n.HasMember("all");
-    const char* key    = is_all ? "all" : "any";
+    const bool is_all = n.HasMember("all");
+    const char* key = is_all ? "all" : "any";
     reject_unknown_members(n, {key}, "find.expr");
     if (!n[key].IsArray() || n[key].Empty()) {
       query_usage(std::format("find.expr.{} needs a non-empty array of sub-expressions", key));
@@ -653,17 +650,14 @@ void parse_expr(const rj::Value& n, const Catalog& cat, std::vector<Predicate>& 
     throw Q_fail{"unsupported", "find.expr leaf `slice` is not supported in v1", "compare the whole signal", {}};
   }
   const std::string cmp = n["cmp"].GetString();
-  const size_t      lhs = resolve_name(n["sig"].GetString(), cat);
-  const auto&       c   = cat.sigs[lhs];
+  const size_t lhs = resolve_name(n["sig"].GetString(), cat);
+  const auto& c = cat.sigs[lhs];
   if (c.size >= 0) {
     throw Q_fail{"unsupported", "find predicates need scalar signals", "", {}};
   }
   if (cmp == "changed" || cmp == "rising" || cmp == "falling") {
     if (cmp != "changed" && c.bits != 1) {
-      throw Q_fail{"unsupported",
-                   std::format("`{}` is only defined on a 1-bit signal ({} is {} bits)", cmp, c.name, c.bits),
-                   "",
-                   {}};
+      throw Q_fail{"unsupported", std::format("`{}` is only defined on a 1-bit signal ({} is {} bits)", cmp, c.name, c.bits), "", {}};
     }
     if (n.HasMember("value") || n.HasMember("sig2")) {
       query_usage(std::format("find.expr `{}` takes no value/sig2", cmp));
@@ -709,7 +703,7 @@ void parse_expr(const rj::Value& n, const Catalog& cat, std::vector<Predicate>& 
     query_usage(std::format("find.expr leaf on '{}': a negative literal against an unsigned {}-bit signal", c.name, c.bits));
   }
   std::string err;
-  const auto  hex = literal_to_hex(lit, static_cast<long>(lit.size() + 1) * 4, err);
+  const auto hex = literal_to_hex(lit, static_cast<long>(lit.size() + 1) * 4, err);
   if (!err.empty()) {
     query_usage(std::format("find.expr leaf on '{}': {}", c.name, err));
   }
@@ -766,16 +760,16 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
     if (!q.HasMember("op") || !q["op"].IsString()) {
       query_usage(std::format("query '{}' needs a string \"op\"", id));
     }
-    const std::string op    = q["op"].GetString();
+    const std::string op = q["op"].GetString();
     const std::string where = std::format("query '{}'", id);
-    auto&             entry = plan.entries.emplace_back();
-    entry.id                = id;
-    entry.op                = op;
+    auto& entry = plan.entries.emplace_back();
+    entry.id = id;
+    entry.op = op;
     try {
       if (op == "signals") {
         reject_unknown_members(q, {"id", "op", "signal", "scope", "glob", "regex", "kind"}, where);
-        const auto sel  = parse_selector(q, where);
-        auto       hits = resolve_sel(sel, cat, where);
+        const auto sel = parse_selector(q, where);
+        auto hits = resolve_sel(sel, cat, where);
         if (hits.empty() && sel.by_name) {
           throw Q_fail{"unknown_signal", std::format("no signal named '{}'", sel.signal), "", nearest_names(cat, sel.signal)};
         }
@@ -794,7 +788,7 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
           auto [base, parsed] = split_index(sel.signal);
           if (parsed >= 0) {
             sel.signal = base;
-            idx        = parsed;
+            idx = parsed;
           }
         }
         if (q.HasMember("index")) {
@@ -807,13 +801,10 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
           idx = q["index"].GetInt64();
         }
         const size_t signal = resolve_one(sel, cat, where);
-        const auto&  c      = cat.sigs[signal];
-        const auto   t      = parse_time(q["at"], std::format("{}.at", where));
+        const auto& c = cat.sigs[signal];
+        const auto t = parse_time(q["at"], std::format("{}.at", where));
         if (c.kind == "memory" && idx < 0) {
-          throw Q_fail{"unsupported",
-                       std::format("'{}' is a memory: read a WORD ({}[K]) — whole-memory reads are not in v1", c.name, c.name),
-                       "",
-                       {}};
+          throw Q_fail{"unsupported", std::format("'{}' is a memory: read a WORD ({}[K]) — whole-memory reads are not in v1", c.name, c.name), "", {}};
         }
         if (c.kind != "memory" && idx >= 0) {
           throw Q_fail{"unsupported", std::format("'{}' is a {}, not a memory — it takes no index", c.name, c.kind), "", {}};
@@ -825,7 +816,7 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
             {signal, idx}
         };
         entry.from = resolve_time(t, fail_cycle);
-        entry.to   = entry.from;
+        entry.to = entry.from;
       } else if (op == "values" || op == "snapshot") {
         reject_unknown_members(q, {"id", "op", "signal", "scope", "glob", "regex", "kind", "at"}, where);
         const auto sel = parse_selector(q, where);
@@ -836,20 +827,18 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
         if (!q.HasMember("at")) {
           query_usage(std::format("{}: `{}` needs an \"at\"", where, op));
         }
-        const auto t    = parse_time(q["at"], std::format("{}.at", where));
-        auto       hits = resolve_sel(sel, cat, where);
+        const auto t = parse_time(q["at"], std::format("{}.at", where));
+        auto hits = resolve_sel(sel, cat, where);
         std::erase_if(hits, [&](size_t i) { return cat.sigs[i].kind == "memory"; });  // selectors never enumerate memory words
         if (hits.empty()) {
-          throw Q_fail{"unknown_signal",
-                       std::format("{} selects no signal", where),
-                       "",
+          throw Q_fail{"unknown_signal", std::format("{} selects no signal", where), "",
                        sel.by_name ? nearest_names(cat, sel.signal) : std::vector<std::string>{}};
         }
         for (size_t i : hits) {
           entry.signals.push_back({i});
         }
         entry.from = resolve_time(t, fail_cycle);
-        entry.to   = entry.from;
+        entry.to = entry.from;
       } else if (op == "diff") {
         reject_unknown_members(q, {"id", "op", "signal", "scope", "glob", "regex", "kind", "from", "to"}, where);
         const auto sel = parse_selector(q, where);
@@ -873,11 +862,11 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
           entry.signals.push_back({i});
         }
         entry.from = resolve_time(f, fail_cycle);
-        entry.to   = resolve_time(t, fail_cycle);
+        entry.to = resolve_time(t, fail_cycle);
       } else if (op == "changes") {
         reject_unknown_members(q, {"id", "op", "signal", "scope", "glob", "regex", "kind", "from", "to", "count_only"}, where);
         const auto sel = parse_selector(q, where);
-        Q_time     f, t;
+        Q_time f, t;
         if (q.HasMember("from")) {
           f = parse_time(q["from"], std::format("{}.from", where));
         }
@@ -897,14 +886,14 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
         // The plan carries ONE signal per `changes`, so a scope expansion has no
         // wire form yet. Say so per-query rather than silently answering about
         // whichever signal happened to sort first.
-        entry.signals    = {{resolve_scalar(sel, cat, where)}};
-        entry.from       = resolve_time(f, fail_cycle);
-        entry.to         = resolve_time(t, fail_cycle);
+        entry.signals = {{resolve_scalar(sel, cat, where)}};
+        entry.from = resolve_time(f, fail_cycle);
+        entry.to = resolve_time(t, fail_cycle);
         entry.count_only = count_only;
       } else if (op == "next_change") {
         reject_unknown_members(q, {"id", "op", "signal", "scope", "glob", "regex", "kind", "after", "to"}, where);
         const auto sel = parse_selector(q, where);
-        Q_time     a, t;
+        Q_time a, t;
         if (q.HasMember("after")) {
           a = parse_time(q["after"], std::format("{}.after", where));
         }
@@ -915,8 +904,8 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
           query_usage(std::format("{}: after {} is past to {}", where, a.cycle, t.cycle));
         }
         entry.signals = {{resolve_scalar(sel, cat, where)}};
-        entry.from    = resolve_time(a, fail_cycle);
-        entry.to      = resolve_time(t, fail_cycle);
+        entry.from = resolve_time(a, fail_cycle);
+        entry.to = resolve_time(t, fail_cycle);
       } else if (op == "find") {
         reject_unknown_members(q, {"id", "op", "dir", "from", "to", "expr", "sample"}, where);
 
@@ -959,10 +948,9 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
           }
         }
         entry.from = resolve_time(f, fail_cycle);
-        entry.to   = resolve_time(t, fail_cycle);
+        entry.to = resolve_time(t, fail_cycle);
       } else {
-        query_usage(std::format("{}: unknown op '{}'", where, op),
-                    "signals | value | values | changes | next_change | find | snapshot | diff");
+        query_usage(std::format("{}: unknown op '{}'", where, op), "signals | value | values | changes | next_change | find | snapshot | diff");
       }
       if (entry.to >= 0 && entry.from > entry.to) {
         throw Q_fail{"invalid_range", "the start cycle is after the end cycle", "", {}};
@@ -978,7 +966,7 @@ Query_plan plan_sim_query(const std::string& request, const Catalog& cat, int64_
 template <typename Emit>
 std::string json(Emit emit) {
   rj::StringBuffer sb;
-  Json_writer      w(sb);
+  Json_writer w(sb);
   emit(w);
   return sb.GetString();
 }
@@ -1016,8 +1004,8 @@ unsigned nibble(char c) { return static_cast<unsigned>(c <= '9' ? c - '0' : c - 
 
 struct Number {
   const std::string& hex;
-  bool               negative;
-  unsigned           high;  // sign-extended high nibble
+  bool negative;
+  unsigned high;  // sign-extended high nibble
 
   unsigned digit(size_t i) const {
     if (i >= hex.size()) {
@@ -1028,9 +1016,9 @@ struct Number {
 };
 
 Number number(const Signal& signal, const std::string& hex) {
-  const unsigned used     = static_cast<unsigned>((signal.bits - 1) % 4 + 1);
-  const unsigned high     = nibble(hex.front());
-  const bool     negative = signal.is_signed && (high & (1u << (used - 1))) != 0;
+  const unsigned used = static_cast<unsigned>((signal.bits - 1) % 4 + 1);
+  const unsigned high = nibble(hex.front());
+  const bool negative = signal.is_signed && (high & (1u << (used - 1))) != 0;
   return {hex, negative, negative ? high | (15u & (15u << used)) : high};
 }
 
@@ -1071,15 +1059,15 @@ std::string trim(std::string_view s) {
 
 std::optional<Predicate> parse_break(const Catalog& cat, const std::string& expression) {
   static const std::regex split(R"((.*?)(==|!=|<=|>=|<|>)(.*))");
-  std::smatch             match;
+  std::smatch match;
   if (!std::regex_match(expression, match, split) || trim(match[1].str()).empty() || trim(match[3].str()).empty()) {
     throw std::invalid_argument("--break-when needs a signal, a comparator and an integer or signal");
   }
-  const auto  lhs_name = trim(match[1].str());
-  const auto  rhs_text = trim(match[3].str());
-  const auto  op       = match[2].str();
+  const auto lhs_name = trim(match[1].str());
+  const auto rhs_text = trim(match[3].str());
+  const auto op = match[2].str();
   std::string hex;
-  bool        negative = false;
+  bool negative = false;
   if (rhs_text.front() == '-' || rhs_text.front() == '+' || (rhs_text.front() >= '0' && rhs_text.front() <= '9')) {
     std::string error;
     // Four bits per input character, rounded up to a full nibble for a sign bit.
@@ -1106,26 +1094,25 @@ constexpr int64_t kLastCycle = std::numeric_limits<int64_t>::max();
 }  // namespace
 
 struct Observer::Impl {
-  const Catalog&                              catalog;
-  Request                                     request;
-  int64_t                                     fail_cycle;
-  uint64_t                                    seed;
-  Query_plan                                  plan;
-  std::vector<Range>                          ranges;
-  std::vector<Column>                         columns;
-  std::map<Column, size_t>                    slots;
+  const Catalog& catalog;
+  Request request;
+  int64_t fail_cycle;
+  uint64_t seed;
+  Query_plan plan;
+  std::vector<Range> ranges;
+  std::vector<Column> columns;
+  std::map<Column, size_t> slots;
   std::vector<std::pair<std::string, Column>> probes;
-  std::string                                 probe_rows;
-  std::optional<Predicate>                    break_predicate;
-  int64_t                                     break_cycle = -1;
-  std::string                                 break_state;
-  int64_t                                     first = -1, last = -1, samples = 0, replay_steps = 0, checkpoint = -1;
-  std::vector<int64_t>                        checkpoints;
-  std::vector<std::string>                    prior;
-  std::vector<bool>                           stack;
+  std::string probe_rows;
+  std::optional<Predicate> break_predicate;
+  int64_t break_cycle = -1;
+  std::string break_state;
+  int64_t first = -1, last = -1, samples = 0, replay_steps = 0, checkpoint = -1;
+  std::vector<int64_t> checkpoints;
+  std::vector<std::string> prior;
+  std::vector<bool> stack;
 
-  Impl(const Catalog& c, const Request& req, int64_t failure, uint64_t run_seed)
-      : catalog(c), request(req), fail_cycle(failure), seed(run_seed) {
+  Impl(const Catalog& c, const Request& req, int64_t failure, uint64_t run_seed) : catalog(c), request(req), fail_cycle(failure), seed(run_seed) {
     if (!request.query.empty()) {
       plan = plan_sim_query(request.query, catalog, fail_cycle);
     }
@@ -1155,7 +1142,7 @@ struct Observer::Impl {
     }
     if (!request.probe.empty()) {
       std::istringstream names(request.probe);
-      std::string        name;
+      std::string name;
       while (std::getline(names, name, ',')) {
         name = trim(name);
         if (name.empty()) {
@@ -1240,9 +1227,9 @@ struct Observer::Impl {
       } else if (node.op == "not") {
         stack.back() = !stack.back();
       } else {
-        const auto start  = stack.end() - static_cast<std::ptrdiff_t>(node.arity);
-        const bool result = node.op == "all" ? std::all_of(start, stack.end(), [](bool b) { return b; })
-                                             : std::any_of(start, stack.end(), [](bool b) { return b; });
+        const auto start = stack.end() - static_cast<std::ptrdiff_t>(node.arity);
+        const bool result
+            = node.op == "all" ? std::all_of(start, stack.end(), [](bool b) { return b; }) : std::any_of(start, stack.end(), [](bool b) { return b; });
         stack.resize(stack.size() - node.arity);
         stack.push_back(result);
       }
@@ -1251,8 +1238,8 @@ struct Observer::Impl {
   }
 
   void decimal(Json_writer& w, Column c, const std::string& hex) const {
-    const auto& s   = catalog.sigs[c.signal];
-    const auto  dec = hex_to_dec(hex, s.bits, s.declared_bits, s.is_signed);
+    const auto& s = catalog.sigs[c.signal];
+    const auto dec = hex_to_dec(hex, s.bits, s.declared_bits, s.is_signed);
     w.RawValue(dec.data(), dec.size(), rj::kNumberType);
   }
 
@@ -1267,7 +1254,7 @@ struct Observer::Impl {
       }
       if (q.op == "find") {
         if ((q.hit < 0 || q.backward) && matches(q.expr, row, adjacent)) {
-          q.hit     = cycle;
+          q.hit = cycle;
           q.at_from = select(row, q.signals);
         }
       } else if (q.op == "changes" || q.op == "next_change") {
@@ -1275,9 +1262,9 @@ struct Observer::Impl {
         if (!adjacent || (next && (cycle == q.from || q.count != 0))) {
           continue;
         }
-        const Column c         = q.signals.front();
-        const auto&  old_value = value(prior, c);
-        const auto&  new_value = value(row, c);
+        const Column c = q.signals.front();
+        const auto& old_value = value(prior, c);
+        const auto& new_value = value(row, c);
         if (old_value == new_value) {
           continue;
         }
@@ -1344,9 +1331,9 @@ struct Observer::Impl {
       return q.answer;
     }
     const bool change = q.op == "changes" || q.op == "next_change";
-    const bool find   = q.op == "find";
-    const bool diff   = q.op == "diff";
-    const bool one    = q.op == "value";
+    const bool find = q.op == "find";
+    const bool diff = q.op == "diff";
+    const bool one = q.op == "value";
     if (!change && !find && (q.at_from.empty() || (diff && q.at_to.empty()))) {
       return q_error_result(q.id, {"invalid_range", "a requested cycle was not sampled", "", {}});
     }
@@ -1375,7 +1362,7 @@ struct Observer::Impl {
         truncated = !q.count_only && q.count > plan.max_results;
       } else if (one) {
         const Column col = q.signals.front();
-        const auto&  s   = catalog.sigs[col.signal];
+        const auto& s = catalog.sigs[col.signal];
         w.Key("signal");
         w.String(s.name.c_str());
         if (col.index >= 0) {
@@ -1446,7 +1433,7 @@ Observer::Observer(const Catalog& catalog, const Request& request, int64_t fail_
 Observer::~Observer() = default;
 
 const std::vector<Column>& Observer::columns() const { return impl_->columns; }
-const std::vector<Range>&  Observer::ranges() const { return impl_->ranges; }
+const std::vector<Range>& Observer::ranges() const { return impl_->ranges; }
 
 bool Observer::wants_sample(int64_t cycle) const {
   const auto it = std::ranges::lower_bound(impl_->ranges, cycle, {}, &Range::to);
@@ -1590,9 +1577,7 @@ std::string Observer::query_json() const {
 }
 
 std::string Observer::break_summary() const {
-  return impl_->break_cycle < 0
-             ? std::string{}
-             : std::format("break-when '{}' first held at clock {}", impl_->request.break_when, impl_->break_cycle);
+  return impl_->break_cycle < 0 ? std::string{} : std::format("break-when '{}' first held at clock {}", impl_->request.break_when, impl_->break_cycle);
 }
 
 }  // namespace lhd::sim_observe

@@ -12,28 +12,28 @@ namespace livehd::usyn {
 struct Xag_region {
   struct State {
     std::string name;
-    char        init = 'x';
-    Xsignal     q, d;
+    char init = 'x';
+    Xsignal q, d;
   };
   struct Output {
     std::string name;
-    Xsignal     signal;
+    Xsignal signal;
   };
-  Xag                  graph;
+  Xag graph;
   std::vector<Xsignal> inputs;
-  std::vector<State>   state;
-  std::vector<Output>  outputs;
+  std::vector<State> state;
+  std::vector<Output> outputs;
   std::vector<Xsignal> original_nodes;
-  Status               status = Status::invalid;
-  std::string          reason;
+  Status status = Status::invalid;
+  std::string reason;
 };
 
 Xag_region import_lnet(const synth::Lnet& net, Budget& work, uint32_t max_nodes = 2000000);
 
 struct Lnet_result {
-  Status                     status = Status::invalid;
+  Status status = Status::invalid;
   std::optional<synth::Lnet> net;
-  std::string                reason;
+  std::string reason;
 };
 
 // Logical CMOS emission, with the original state boundary and port order.

@@ -16,7 +16,7 @@
 namespace livehd::placement {
 namespace {
 namespace gu = graph_util;
-using Pin    = hhds::Pin_class;
+using Pin = hhds::Pin_class;
 
 // BUFx1 and an ASAP7-shaped clear+preset QN flop (clear "!SETN", preset "!RESETN").
 constexpr const char* kLib = R"(library(rst_tree) {
@@ -44,8 +44,8 @@ constexpr const char* kLib = R"(library(rst_tree) {
 
 physical::Macro core_macro(std::initializer_list<const char*> pins) {
   physical::Macro m;
-  m.klass  = "CORE";
-  m.width  = 1;
+  m.klass = "CORE";
+  m.width = 1;
   m.height = 1;
   for (const auto* pin : pins) {
     m.pins[pin] = {};
@@ -55,21 +55,21 @@ physical::Macro core_macro(std::initializer_list<const char*> pins) {
 
 class Reset_tree : public ::testing::Test {
 protected:
-  hhds::GraphLibrary           library;
+  hhds::GraphLibrary library;
   std::shared_ptr<hhds::Graph> graph;
-  physical::Technology         tech;
-  std::string                  liberty;
-  Pin                          reset, clock, tie;
-  void                         SetUp() override {
+  physical::Technology tech;
+  std::string liberty;
+  Pin reset, clock, tie;
+  void SetUp() override {
     const char* tmp = std::getenv("TEST_TMPDIR");
-    const auto  dir = (tmp ? std::filesystem::path(tmp) : std::filesystem::temp_directory_path())
-                     / ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    const auto dir
+        = (tmp ? std::filesystem::path(tmp) : std::filesystem::temp_directory_path()) / ::testing::UnitTest::GetInstance()->current_test_info()->name();
     std::filesystem::create_directories(dir);
     liberty = (dir / "rst_tree.lib").string();
     std::ofstream(liberty) << kLib;
-    tech.macros["BUFx1"]      = core_macro({"A", "Y"});
-    tech.macros["INVx1"]      = core_macro({"A", "Y"});
-    tech.macros["DFFASRNx1"]  = core_macro({"CLK", "D", "RESETN", "SETN", "QN"});
+    tech.macros["BUFx1"] = core_macro({"A", "Y"});
+    tech.macros["INVx1"] = core_macro({"A", "Y"});
+    tech.macros["DFFASRNx1"] = core_macro({"CLK", "D", "RESETN", "SETN", "QN"});
     const auto io = library.create_io("top");
     for (const auto* name : {"clk", "rst", "tie"}) {
       io->add_input(name, io->get_input_pin_decls().size());
@@ -78,7 +78,7 @@ protected:
     graph = io->create_graph();
     clock = graph->get_input_pin("clk");
     reset = graph->get_input_pin("rst");
-    tie   = graph->get_input_pin("tie");
+    tie = graph->get_input_pin("tie");
     gu::set_bits(clock, 1);
     gu::set_bits(reset, 1);
     gu::set_bits(tie, 1);
@@ -160,7 +160,7 @@ TEST_F(Reset_tree, PortFeedthroughsGetTheirOwnNet) {
   reg.set_name("reg");
   reg.create_sink_pin("CLK").connect_driver(gated);
   const liberty::Cell_library cells(liberty);
-  const auto                  stats = buffer_port_feedthroughs(*graph, tech, cells);
+  const auto stats = buffer_port_feedthroughs(*graph, tech, cells);
   EXPECT_EQ(stats.buffers, 2);
   const auto driver_master = [&](const char* port) {
     const auto d = graph->get_output_pin(port).get_driver_pins().front();
@@ -170,8 +170,8 @@ TEST_F(Reset_tree, PortFeedthroughsGetTheirOwnNet) {
   EXPECT_EQ(driver_master("o_cell"), "INVx1");
   EXPECT_EQ(driver_master("o_shared"), "INVx1");
   EXPECT_EQ(driver_master("o_clk"), "BUFx1");
-  EXPECT_EQ(root_of(graph->get_output_pin("o_feed")), clock);  // the same logical net
-  EXPECT_EQ(fanout(gated), 2);                                  // the register and the port buffer
+  EXPECT_EQ(root_of(graph->get_output_pin("o_feed")), clock);           // the same logical net
+  EXPECT_EQ(fanout(gated), 2);                                          // the register and the port buffer
   EXPECT_EQ(buffer_port_feedthroughs(*graph, tech, cells).buffers, 0);  // idempotent
 }
 
@@ -187,10 +187,7 @@ TEST_F(Reset_tree, SharedLibraryBuffersResetAndRailsWithoutReopeningFile) {
   EXPECT_EQ(resets.sinks, 40u);
   EXPECT_LE(fanout(reset), 8u);
   EXPECT_EQ(fanout(tie), 20u);
-  const auto rails = buffer_pin_nets(*graph,
-                                     tech,
-                                     cells,
-                                     8,
+  const auto rails = buffer_pin_nets(*graph, tech, cells, 8,
                                      {
                                          {"INVx1", {"A"}}
   },
@@ -208,10 +205,7 @@ TEST_F(Reset_tree, SharedLibraryBuffersResetAndRailsWithoutReopeningFile) {
     }
   }
   EXPECT_EQ(buffer_reset_nets(*graph, tech, cells, 8).buffers, 0u);
-  EXPECT_EQ(buffer_pin_nets(*graph,
-                            tech,
-                            cells,
-                            8,
+  EXPECT_EQ(buffer_pin_nets(*graph, tech, cells, 8,
                             {
                                 {"INVx1", {"A"}}
   },
@@ -245,8 +239,7 @@ TEST_F(Reset_tree, BoundsAWideResetNetAndKeepsEveryLoad) {
       EXPECT_NE(std::string(n.get_name()).find("__place_rsttree"), std::string::npos);
       continue;
     }
-    const std::vector<const char*> pins = io->get_name() == "DFFASRNx1" ? std::vector<const char*>{"SETN", "RESETN"}
-                                                                          : std::vector<const char*>{"A"};
+    const std::vector<const char*> pins = io->get_name() == "DFFASRNx1" ? std::vector<const char*>{"SETN", "RESETN"} : std::vector<const char*>{"A"};
     for (const auto* pin : pins) {
       EXPECT_TRUE(root_of(n.get_sink_pin(pin)) == reset) << n.get_name() << ":" << pin;
       ++loads;
@@ -302,7 +295,7 @@ TEST_F(Reset_tree, LeavesADriverThatResolvesToAConstant) {
 TEST_F(Reset_tree, LeavesATieCellAlone) {
   // The placer materializes a tie as an input-less library cell; a later pass over the placed graph must not tree it.
   tech.macros["TIEHIx1"] = core_macro({"H"});
-  auto tie_io            = library.create_io("TIEHIx1");
+  auto tie_io = library.create_io("TIEHIx1");
   tie_io->add_output("H", 0);
   tie_io->set_bits("H", 1);
   auto tie_cell = gu::create_typed_node(*graph, Ntype_op::Sub);
@@ -361,10 +354,7 @@ TEST_F(Reset_tree, ExtraResetPinsJoinTheLibraryResets) {
   }
   EXPECT_EQ(buffer_reset_nets(*graph, tech, liberty, 8).nets, 1u);  // the flops only
   EXPECT_EQ(fanout(tie), 20u);
-  const auto stats = buffer_reset_nets(*graph,
-                                       tech,
-                                       liberty,
-                                       8,
+  const auto stats = buffer_reset_nets(*graph, tech, liberty, 8,
                                        {
   },
                                        {{"DOM", {"RST"}}});
@@ -385,10 +375,7 @@ TEST_F(Reset_tree, PinNetsTreeOnlyTheNamedPinsUnderTheirTag) {
     flop("r" + std::to_string(i), reset);
   }
   gu::add_signal_roles(reset, attrs::signal_reset);
-  const auto stats = buffer_pin_nets(*graph,
-                                     tech,
-                                     liberty,
-                                     8,
+  const auto stats = buffer_pin_nets(*graph, tech, liberty, 8,
                                      {
                                          {"DOM", {"R0"}}
   },

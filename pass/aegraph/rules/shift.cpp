@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // Hand-written rules, milestone D: shift composition. All are exact under the
 // unlimited-precision signed semantics (SHL never drops bits, SRA is floor
@@ -17,7 +17,7 @@ AEG_RULE_GROUP(shift);
 namespace {
 
 constexpr int64_t kAmountCap = int64_t{1} << 28;  // the bound classic's const_shl_amount enforces
-constexpr int64_t kMaskCap   = int64_t{1} << 16;  // the biggest -(2^a) mask worth minting
+constexpr int64_t kMaskCap = int64_t{1} << 16;    // the biggest -(2^a) mask worth minting
 
 [[nodiscard]] bool two_banks(std::span<const Operand> ops) { return ops.size() == 2 && ops[0].bank == 0 && ops[1].bank == 1; }
 
@@ -64,8 +64,11 @@ AEG_NATIVE_RULE(shift_compose, simplify, 30, Ntype_op::SHL, Ntype_op::SRA) {
       return false;
     }
     const Class_id x = in_ops[0].cls;
-    const auto     shift = [&](Ntype_op op, int64_t amount) {
-      return ctx.make(op, {Operand{0, x}, Operand{1, ctx.konst(amount)}});
+    const auto shift = [&](Ntype_op op, int64_t amount) {
+      return ctx.make(op, {
+                              Operand{0,                 x},
+                              Operand{1, ctx.konst(amount)}
+      });
     };
     if (n->op == root.op) {  // SRA(SRA) and SHL(SHL): the amounts add; shl_shl / sra_sra in shift.rules
       return false;
@@ -85,8 +88,10 @@ AEG_NATIVE_RULE(shift_compose, simplify, 30, Ntype_op::SHL, Ntype_op::SRA) {
     }
     Dlop mask;
     mask = Dlop::get_mask_value(static_cast<int>(*inner))->not_op();  // ~(2^a - 1) == -(2^a)
-    out.subsume(ctx.make(Ntype_op::And, {Operand{0, x}, Operand{0, ctx.konst(mask)}}));
+    out.subsume(ctx.make(Ntype_op::And, {
+                                            Operand{0,               x},
+                                            Operand{0, ctx.konst(mask)}
+    }));
     return true;
   });
 }
-

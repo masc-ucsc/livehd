@@ -10,12 +10,8 @@
 namespace livehd::usyn {
 
 namespace {
-constexpr std::array<uint64_t, 6> variable_words{0xaaaaaaaaaaaaaaaaULL,
-                                                 0xccccccccccccccccULL,
-                                                 0xf0f0f0f0f0f0f0f0ULL,
-                                                 0xff00ff00ff00ff00ULL,
-                                                 0xffff0000ffff0000ULL,
-                                                 0xffffffff00000000ULL};
+constexpr std::array<uint64_t, 6> variable_words{0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL, 0xf0f0f0f0f0f0f0f0ULL,
+                                                 0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
 uint64_t tail_mask(uint32_t inputs) { return inputs >= 6 ? ~uint64_t{0} : (uint64_t{1} << (1U << inputs)) - 1; }
 
 // Swap the two cofactors of each complemented variable, within words for
@@ -24,7 +20,7 @@ uint64_t phase_word(uint64_t value, uint32_t phase) {
   for (uint32_t j = 0; j < variable_words.size(); ++j) {
     if (phase & (1U << j)) {
       const auto shift = 1U << j;
-      value            = ((value & ~variable_words[j]) << shift) | ((value & variable_words[j]) >> shift);
+      value = ((value & ~variable_words[j]) << shift) | ((value & variable_words[j]) >> shift);
     }
   }
   return value;
@@ -54,7 +50,7 @@ Function_analysis analyze_function(const Truth_table& t, Budget& work) {
           return result;
         }
         const auto lo = word & mask, hi = (word >> (1U << j)) & mask;
-        up   |= (~lo & hi) != 0;
+        up |= (~lo & hi) != 0;
         down |= (lo & ~hi) != 0;
         if (up && down) {
           break;
@@ -68,7 +64,7 @@ Function_analysis analyze_function(const Truth_table& t, Budget& work) {
             return result;
           }
           const auto lo = t.words[base + k], hi = t.words[base + k + stride];
-          up   |= (~lo & hi) != 0;
+          up |= (~lo & hi) != 0;
           down |= (lo & ~hi) != 0;
           if (up && down) {
             break;
@@ -91,11 +87,11 @@ std::optional<Gate_formula::Metrics> Gate_formula::metrics() const {
   if (nodes.empty()) {
     return std::nullopt;
   }
-  std::vector<Metrics>  m(nodes.size());
+  std::vector<Metrics> m(nodes.size());
   std::vector<uint32_t> refs(nodes.size());
   for (size_t i = 0; i < nodes.size(); ++i) {
-    const auto& n   = nodes[i];
-    auto&       out = m[i];
+    const auto& n = nodes[i];
+    auto& out = m[i];
     switch (n.kind) {
       case Kind::constant: break;
       case Kind::literal:
@@ -103,7 +99,7 @@ std::optional<Gate_formula::Metrics> Gate_formula::metrics() const {
           return std::nullopt;
         }
         out.transistors = out.stack = out.branches = 1;
-        out.support                                = 1U << n.variable;
+        out.support = 1U << n.variable;
         (n.inverted ? out.negative : out.positive) = out.support;
         break;
       case Kind::series  :
@@ -111,14 +107,14 @@ std::optional<Gate_formula::Metrics> Gate_formula::metrics() const {
         if (n.left >= i || n.right >= i || ++refs[n.left] > 1 || ++refs[n.right] > 1) {
           return std::nullopt;
         }
-        const auto& a   = m[n.left];
-        const auto& b   = m[n.right];
+        const auto& a = m[n.left];
+        const auto& b = m[n.right];
         out.transistors = a.transistors + b.transistors;
-        out.stack       = n.kind == Kind::series ? a.stack + b.stack : std::max(a.stack, b.stack);
-        out.branches    = n.kind == Kind::parallel ? a.branches + b.branches : std::max(a.branches, b.branches);
-        out.support     = a.support | b.support;
-        out.positive    = a.positive | b.positive;
-        out.negative    = a.negative | b.negative;
+        out.stack = n.kind == Kind::series ? a.stack + b.stack : std::max(a.stack, b.stack);
+        out.branches = n.kind == Kind::parallel ? a.branches + b.branches : std::max(a.branches, b.branches);
+        out.support = a.support | b.support;
+        out.positive = a.positive | b.positive;
+        out.negative = a.negative | b.negative;
         break;
       }
       default: return std::nullopt;
@@ -161,7 +157,7 @@ std::optional<Truth_table> Gate_formula::evaluate_table(uint32_t inputs, Budget&
   if (!shape || (shape->support >> inputs) != 0) {
     return {};
   }
-  Truth_table           table(inputs);
+  Truth_table table(inputs);
   std::vector<uint64_t> values(nodes.size());
   for (size_t word = 0; word < table.words.size(); ++word) {
     if (!work.spend(nodes.size())) {
@@ -173,7 +169,7 @@ std::optional<Truth_table> Gate_formula::evaluate_table(uint32_t inputs, Budget&
         case Kind::constant: values[i] = n.inverted ? ~uint64_t{0} : 0; break;
         case Kind::literal : {
           auto value = n.variable < 6 ? variable_words[n.variable] : ((word >> (n.variable - 6)) & 1) ? ~uint64_t{0} : 0;
-          values[i]  = n.inverted ? ~value : value;
+          values[i] = n.inverted ? ~value : value;
           break;
         }
         case Kind::series  : values[i] = values[n.left] & values[n.right]; break;
@@ -208,15 +204,15 @@ void remove_redundant_cubes(std::vector<Cube>& cubes, uint32_t inputs, Budget& w
   }
   // Optional irredundancy must leave work for factoring. A refused reduction
   // keeps the complete original cover; no partially edited cover is exposed.
-  Budget     local    = work.slice(unlimited_work, 4);
+  Budget local = work.slice(unlimited_work, 4);
   const bool complete = [&] {
     const auto count = 1U << inputs;
     if (!local.spend(count + cubes.size())) {
       return false;
     }
     std::vector<uint32_t> references(count);
-    std::vector<bool>     removed(cubes.size());
-    const auto            assignments = [&](const Cube& cube, auto&& visit) {
+    std::vector<bool> removed(cubes.size());
+    const auto assignments = [&](const Cube& cube, auto&& visit) {
       const auto free = (count - 1) & ~cube.care;
       for (uint32_t sub = free;; sub = (sub - 1) & free) {
         if (!local.spend()) {
@@ -258,11 +254,10 @@ void remove_redundant_cubes(std::vector<Cube>& cubes, uint32_t inputs, Budget& w
   exhausted |= !complete;
 }
 
-std::optional<std::vector<Cube>> cover(const Truth_table& t, const Function_analysis& a, Budget& work, uint32_t max_cubes,
-                                       bool& exhausted) {
+std::optional<std::vector<Cube>> cover(const Truth_table& t, const Function_analysis& a, Budget& work, uint32_t max_cubes, bool& exhausted) {
   std::vector<Cube> cubes;
-  const auto        count = 1U << t.inputs;
-  Truth_table       covered(t.inputs);
+  const auto count = 1U << t.inputs;
+  Truth_table covered(t.inputs);
   for (uint32_t x = 0; x < count; ++x) {
     if (!work.spend()) {
       return std::nullopt;
@@ -299,10 +294,10 @@ std::optional<std::vector<Cube>> cover(const Truth_table& t, const Function_anal
         if (!(cube.care & (1U << j))) {
           continue;
         }
-        const auto care  = cube.care & ~(1U << j);
-        const auto ones  = cube.ones & care;
-        const auto free  = (count - 1) & ~care;
-        bool       valid = true;
+        const auto care = cube.care & ~(1U << j);
+        const auto ones = cube.ones & care;
+        const auto free = (count - 1) & ~care;
+        bool valid = true;
         for (uint32_t sub = free;; sub = (sub - 1) & free) {
           if (!work.spend()) {
             return std::nullopt;
@@ -349,7 +344,7 @@ public:
   bool run(const std::vector<Cube>& cubes, int preference) { return build(cubes, preference).has_value(); }
 
 private:
-  Budget&  work;
+  Budget& work;
   uint32_t max_nodes;
 
   std::optional<uint32_t> add(Gate_formula::Node n) {
@@ -384,8 +379,8 @@ private:
     if (preference >= 0 && counts[static_cast<size_t>(preference)] != 0) {
       choice = static_cast<uint32_t>(preference);
     }
-    const auto        bit      = 1U << (choice / 2);
-    const auto        positive = choice & 1;
+    const auto bit = 1U << (choice / 2);
+    const auto positive = choice & 1;
     std::vector<Cube> quotient, remainder;
     for (const auto& c : cubes) {
       if ((c.care & bit) && ((c.ones & bit) != 0) == (positive != 0)) {
@@ -417,12 +412,11 @@ private:
 };
 }  // namespace
 
-Gate_candidate synthesize_gate(const Truth_table& table, const Gate_constraints& constraints, Budget& work,
-                               const Function_search_limits& limits) {
+Gate_candidate synthesize_gate(const Truth_table& table, const Gate_constraints& constraints, Budget& work, const Function_search_limits& limits) {
   Gate_candidate result;
-  if (!valid_truth_table(table) || constraints.logical_inputs > max_logical_inputs || constraints.logical_inputs == 0
-      || constraints.stack == 0 || constraints.branches == 0 || limits.max_cubes == 0 || limits.max_formula_nodes == 0
-      || limits.factoring_choices == 0 || limits.factoring_choices > 2 * max_logical_inputs + 1) {
+  if (!valid_truth_table(table) || constraints.logical_inputs > max_logical_inputs || constraints.logical_inputs == 0 || constraints.stack == 0
+      || constraints.branches == 0 || limits.max_cubes == 0 || limits.max_formula_nodes == 0 || limits.factoring_choices == 0
+      || limits.factoring_choices > 2 * max_logical_inputs + 1) {
     result.status = Status::invalid;
     result.reason = "invalid function or limits";
     return result;
@@ -430,7 +424,7 @@ Gate_candidate synthesize_gate(const Truth_table& table, const Gate_constraints&
   const auto analysis = analyze_function(table, work);
   if (analysis.status != Status::feasible) {
     result.search_exhausted = true;
-    result.reason           = "function analysis budget";
+    result.reason = "function analysis budget";
     return result;
   }
   if (static_cast<uint32_t>(std::popcount(analysis.support)) > constraints.logical_inputs) {
@@ -458,7 +452,7 @@ Gate_candidate synthesize_gate(const Truth_table& table, const Gate_constraints&
         continue;
       }
       for (uint32_t dual = 0; dual < 2; ++dual) {
-        auto candidate            = f.formula;
+        auto candidate = f.formula;
         candidate.output_inverted = (polarity != 0) != (dual != 0);
         if (limits.output == Output_polarity::positive && candidate.output_inverted) {
           continue;
@@ -487,9 +481,9 @@ Gate_candidate synthesize_gate(const Truth_table& table, const Gate_constraints&
           throw std::logic_error("USYN factoring changed the logical function");
         }
         if (evaluated) {
-          result.cost    = *cost;
+          result.cost = *cost;
           result.formula = std::move(candidate);
-          result.status  = Status::feasible;
+          result.status = Status::feasible;
         }
       }
     }
@@ -499,17 +493,14 @@ Gate_candidate synthesize_gate(const Truth_table& table, const Gate_constraints&
   return result;
 }
 
-Divisor_function derive_divisor_function(const Truth_table& root, std::span<const Truth_table> divisors, Budget& work,
-                                         bool conflict_witness) {
+Divisor_function derive_divisor_function(const Truth_table& root, std::span<const Truth_table> divisors, Budget& work, bool conflict_witness) {
   Divisor_function result;
   if (!valid_truth_table(root) || divisors.size() > max_logical_inputs
-      || std::any_of(divisors.begin(), divisors.end(), [&](const auto& d) {
-           return d.inputs != root.inputs || !valid_truth_table(d);
-         })) {
+      || std::any_of(divisors.begin(), divisors.end(), [&](const auto& d) { return d.inputs != root.inputs || !valid_truth_table(d); })) {
     return result;
   }
   result.function = Truth_table(static_cast<uint32_t>(divisors.size()));
-  result.care     = Truth_table(static_cast<uint32_t>(divisors.size()));
+  result.care = Truth_table(static_cast<uint32_t>(divisors.size()));
   for (uint32_t x = 0; x < (1U << root.inputs); ++x) {
     if (!work.spend(divisors.size() + 1)) {
       result.status = Status::search_exhausted;
@@ -551,22 +542,20 @@ Divisor_function derive_divisor_function(const Truth_table& root, std::span<cons
   return result;
 }
 
-Function_completion monotone_completion(const Truth_table& function, const Truth_table& care, uint32_t negative_mask,
-                                        Budget& work) {
+Function_completion monotone_completion(const Truth_table& function, const Truth_table& care, uint32_t negative_mask, Budget& work) {
   Function_completion result;
-  if (!valid_truth_table(function) || !valid_truth_table(care) || function.inputs != care.inputs
-      || negative_mask >= (1U << function.inputs)) {
+  if (!valid_truth_table(function) || !valid_truth_table(care) || function.inputs != care.inputs || negative_mask >= (1U << function.inputs)) {
     return result;
   }
   Truth_table closure(function.inputs);
-  result.status         = Status::search_exhausted;
+  result.status = Status::search_exhausted;
   const auto word_phase = negative_mask >> 6;
   for (size_t w = 0; w < closure.words.size(); ++w) {
     if (!work.spend(1 + std::popcount(negative_mask & 63U))) {
       return result;
     }
     const auto original = w ^ word_phase;
-    closure.words[w]    = phase_word(care.words[original] & function.words[original], negative_mask);
+    closure.words[w] = phase_word(care.words[original] & function.words[original], negative_mask);
   }
   // Upward closure of required true points; compare against required zeros
   // only after restoring the original input phases.
@@ -606,15 +595,13 @@ Function_completion monotone_completion(const Truth_table& function, const Truth
   return result;
 }
 
-Function_completions function_completions(const Truth_table& function, const Truth_table& care, uint32_t phase_limit,
-                                          Budget& work) {
+Function_completions function_completions(const Truth_table& function, const Truth_table& care, uint32_t phase_limit, Budget& work) {
   Function_completions out;
-  if (!valid_truth_table(function) || !valid_truth_table(care) || function.inputs != care.inputs
-      || phase_limit > max_completion_phases) {
+  if (!valid_truth_table(function) || !valid_truth_table(care) || function.inputs != care.inputs || phase_limit > max_completion_phases) {
     return out;
   }
-  out.status        = Status::search_exhausted;
-  const auto count  = 1U << function.inputs;
+  out.status = Status::search_exhausted;
+  const auto count = 1U << function.inputs;
   const auto retain = [&](Truth_table table) {
     if (!work.spend(table.words.size() * (out.tables.size() + 1))) {
       out.search_exhausted = true;
@@ -627,23 +614,23 @@ Function_completions function_completions(const Truth_table& function, const Tru
     return true;
   };
   Truth_table zero(function.inputs), one(function.inputs);
-  bool        partial = false;
+  bool partial = false;
   for (size_t w = 0; w < function.words.size(); ++w) {
     if (!work.spend()) {
       out.search_exhausted = true;
       return out;
     }
-    const auto mask  = tail_mask(function.inputs);
-    zero.words[w]    = care.words[w] & function.words[w];
-    one.words[w]     = (~care.words[w] | function.words[w]) & mask;
-    partial         |= care.words[w] != mask;
+    const auto mask = tail_mask(function.inputs);
+    zero.words[w] = care.words[w] & function.words[w];
+    one.words[w] = (~care.words[w] | function.words[w]) & mask;
+    partial |= care.words[w] != mask;
   }
 
   if (!retain(std::move(zero)) || !partial || !retain(std::move(one))) {
     return out;
   }
   std::vector<uint32_t> phases;
-  const auto            visit = [&](uint32_t phase) {
+  const auto visit = [&](uint32_t phase) {
     if (phases.size() >= phase_limit || std::find(phases.begin(), phases.end(), phase) != phases.end()) {
       return true;
     }
@@ -656,8 +643,7 @@ Function_completions function_completions(const Truth_table& function, const Tru
       }
       // Complementing the result reverses the order. Reverse the input order
       // too, so both extrema obey the same requested phase assignment.
-      auto completed
-          = monotone_completion(inverted ? function.complement() : function, care, inverted ? phase ^ (count - 1) : phase, work);
+      auto completed = monotone_completion(inverted ? function.complement() : function, care, inverted ? phase ^ (count - 1) : phase, work);
       if (completed.status == Status::search_exhausted) {
         out.search_exhausted = true;
         return false;

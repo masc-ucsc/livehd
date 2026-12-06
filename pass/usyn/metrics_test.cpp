@@ -7,12 +7,12 @@
 namespace livehd::usyn {
 TEST(Metrics, EndpointOccurrencesExcludeOnlyDirectSourcesAndSourceFreeConstants) {
   using livehd::synth::Lnet;
-  Lnet       g;
-  const auto a        = g.add_input("a");
-  const auto b        = g.add_input("b");
-  const auto logic    = g.add_lut({a, b}, Lnet::kAnd2);
+  Lnet g;
+  const auto a = g.add_input("a");
+  const auto b = g.add_input("b");
+  const auto logic = g.add_lut({a, b}, Lnet::kAnd2);
   const auto constant = g.add_constant(true);
-  const auto unused   = g.add_input("unused");
+  const auto unused = g.add_input("unused");
   (void)g.add_lut({unused, unused}, Lnet::kAnd2);
   g.add_output(a, "a");
   g.add_output(logic, "l0");

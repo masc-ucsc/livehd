@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // The rule runtime (runtime/match.hpp): registry, counters, knobs, union nodes
 // and the check= modes. It registers a few TEST-ONLY rules (group `uniontest`),
@@ -41,16 +41,28 @@ std::optional<Class_id> other_than_const(Ctx& ctx, const Root& root, int64_t k) 
 // Mult(x, 3) alt Sum(SHL(x, 1), x): two e-nodes against one, so extraction keeps the Mult.
 AEG_RULE(ut_mult3_alt, alt, 0, Ntype_op::Mult) {
   if (const auto x = other_than_const(ctx, root, 3)) {
-    const auto shl = ctx.make(Ntype_op::SHL, {Operand{0, *x}, Operand{1, ctx.konst(1)}});
-    out.add(ctx.make(Ntype_op::Sum, {Operand{0, shl}, Operand{0, *x}}));
+    const auto shl = ctx.make(Ntype_op::SHL, {
+                                                 Operand{0,           *x},
+                                                 Operand{1, ctx.konst(1)}
+    });
+    out.add(ctx.make(Ntype_op::Sum, {
+                                        Operand{0, shl},
+                                        Operand{0,  *x}
+    }));
   }
 }
 
 // A second alt on the same root: Mult(x, 3) alt Sum(Mult(x, 2), x).
 AEG_RULE(ut_mult3_alt2, alt, -1, Ntype_op::Mult) {
   if (const auto x = other_than_const(ctx, root, 3)) {
-    const auto twice = ctx.make(Ntype_op::Mult, {Operand{0, *x}, Operand{0, ctx.konst(2)}});
-    out.add(ctx.make(Ntype_op::Sum, {Operand{0, twice}, Operand{0, *x}}));
+    const auto twice = ctx.make(Ntype_op::Mult, {
+                                                    Operand{0,           *x},
+                                                    Operand{0, ctx.konst(2)}
+    });
+    out.add(ctx.make(Ntype_op::Sum, {
+                                        Operand{0, twice},
+                                        Operand{0,    *x}
+    }));
   }
 }
 
@@ -69,7 +81,10 @@ AEG_RULE(ut_sum_shl_alt, alt, 0, Ntype_op::Sum) {
           const auto ops = ctx.operands_of(*n);
           return ops.size() == 2 && ops[0].cls == x && ctx.is_int(ops[1].cls, 1);
         })) {
-      out.add(ctx.make(Ntype_op::Mult, {Operand{0, x}, Operand{0, ctx.konst(3)}}));
+      out.add(ctx.make(Ntype_op::Mult, {
+                                           Operand{0,            x},
+                                           Operand{0, ctx.konst(3)}
+      }));
       return;
     }
   }
@@ -88,8 +103,8 @@ AEG_RULE(ut_xor_self, simplify, 10, Ntype_op::Xor) {
 namespace {
 
 std::shared_ptr<hhds::Graph> io_graph(hhds::GraphLibrary& lib, std::string_view name, int inputs, int outputs) {
-  auto io  = lib.create_io(std::string{name});
-  int  pid = 0;
+  auto io = lib.create_io(std::string{name});
+  int pid = 0;
   for (int i = 0; i < inputs; ++i) {
     io->add_input("i" + std::to_string(i), pid++);
     io->set_bits("i" + std::to_string(i), 8);
@@ -138,14 +153,12 @@ size_t count_op(const std::shared_ptr<hhds::Graph>& g, Ntype_op op) {
   return n;
 }
 
-hhds::Pin_class out_driver(const std::shared_ptr<hhds::Graph>& g, const char* name) {
-  return g->get_output_pin(name).get_driver_pin();
-}
+hhds::Pin_class out_driver(const std::shared_ptr<hhds::Graph>& g, const char* name) { return g->get_output_pin(name).get_driver_pin(); }
 
 Options scoped(std::string only) {
   Options o;
   o.rules_only = std::move(only);
-  o.check      = Options::Check::full;
+  o.check = Options::Check::full;
   return o;
 }
 
@@ -184,11 +197,11 @@ TEST(AegUnion, RegistryIsSortedAndDispatchesByRootOp) {
   EXPECT_FALSE(reg.has_group("nonesuch"));
   EXPECT_FALSE(reg.find("nonesuch").has_value());
   // Every hand rule of the parity-gap list is there.
-  for (const char* name : {"const_fold_bank", "annihilate", "ident_drop", "single_operand", "idempotent", "xor_pair_cancel",
-                           "sum_cancel", "flatten", "or_absorb", "and_absorb", "bool_complement", "xor_bool_one", "mult_pow2_shl",
-                           "not_not", "not_xor_alt", "cmp_same", "eq_bool_chain", "shift_zero", "shift_compose", "shl_shl",
-                           "sra_sra", "sext_sext", "sext_getmask", "and_mask_get_mask", "mux_bool_const_arms", "mux_sel_arm",
-                           "mux_sel_not", "mux_const_arm_logic"}) {
+  for (const char* name :
+       {"const_fold_bank", "annihilate",   "ident_drop",        "single_operand",      "idempotent",    "xor_pair_cancel", "sum_cancel",
+        "flatten",         "or_absorb",    "and_absorb",        "bool_complement",     "xor_bool_one",  "mult_pow2_shl",   "not_not",
+        "not_xor_alt",     "cmp_same",     "eq_bool_chain",     "shift_zero",          "shift_compose", "shl_shl",         "sra_sra",
+        "sext_sext",       "sext_getmask", "and_mask_get_mask", "mux_bool_const_arms", "mux_sel_arm",   "mux_sel_not",     "mux_const_arm_logic"}) {
     EXPECT_TRUE(reg.find(name).has_value()) << name;
   }
 }
@@ -229,9 +242,12 @@ TEST(AegUnion, OptionStringsAreValidated) {
 TEST(AegUnion, UnionsAndAliasesAreAcyclicAndOrdered) {
   Egraph eg;
   const auto a = eg.add_leaf(), b = eg.add_leaf();
-  const Operand ops[2] = {{0, a}, {0, b}};
-  bool          created = false;
-  const auto    x       = eg.intern(Ntype_op::Sum, {}, ops, created);
+  const Operand ops[2] = {
+      {0, a},
+      {0, b}
+  };
+  bool created = false;
+  const auto x = eg.intern(Ntype_op::Sum, {}, ops, created);
   EXPECT_TRUE(created);
   const auto y = eg.intern(Ntype_op::Mult, {}, ops, created);
   const auto z = eg.intern(Ntype_op::Xor, {}, ops, created);
@@ -269,8 +285,8 @@ TEST(AegUnion, UnionsAndAliasesAreAcyclicAndOrdered) {
 // Mult(x, 3) alt Sum(SHL(x,1), x): the alternative is bigger, so the graph keeps the Mult.
 TEST(AegUnion, AnAltThatLosesLeavesTheGraphAlone) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "alt_loses", 1, 1);
-  auto               m = binop(g, Ntype_op::Mult, g->get_input_pin("i0"), konst(g, 3));
+  auto g = io_graph(lib, "alt_loses", 1, 1);
+  auto m = binop(g, Ntype_op::Mult, g->get_input_pin("i0"), konst(g, 3));
   m.connect_sink(g->get_output_pin("o0"));
   const auto stats = optimize(g, {}, scoped("ut_mult3_alt"));
   EXPECT_EQ(count_op(g, Ntype_op::Mult), 1u);
@@ -291,8 +307,8 @@ TEST(AegUnion, AnAltThatLosesLeavesTheGraphAlone) {
 // extracted; `synth` prices both at one adder, a tie, and a tie keeps the original.
 namespace {
 std::shared_ptr<hhds::Graph> sum_shl_graph(hhds::GraphLibrary& lib, const char* name) {
-  auto g   = io_graph(lib, name, 1, 1);
-  auto x   = g->get_input_pin("i0");
+  auto g = io_graph(lib, name, 1, 1);
+  auto x = g->get_input_pin("i0");
   auto shl = shift(g, Ntype_op::SHL, x, 1);
   auto sum = binop(g, Ntype_op::Sum, shl, x);
   sum.get_master_node().set_name("keep_my_name");
@@ -303,10 +319,10 @@ std::shared_ptr<hhds::Graph> sum_shl_graph(hhds::GraphLibrary& lib, const char* 
 
 TEST(AegUnion, AnAltThatWinsUnderTheSimProfileIsExtracted) {
   hhds::GraphLibrary lib;
-  auto               g = sum_shl_graph(lib, "alt_wins");
-  auto               o = scoped("ut_sum_shl_alt");
-  o.cost               = Options::Cost::sim;
-  const auto stats     = optimize(g, {}, o);
+  auto g = sum_shl_graph(lib, "alt_wins");
+  auto o = scoped("ut_sum_shl_alt");
+  o.cost = Options::Cost::sim;
+  const auto stats = optimize(g, {}, o);
   EXPECT_EQ(count_op(g, Ntype_op::Mult), 1u);
   EXPECT_EQ(count_op(g, Ntype_op::Sum), 0u);
   EXPECT_EQ(count_op(g, Ntype_op::SHL), 0u) << "the dead SHL is swept";
@@ -322,8 +338,8 @@ TEST(AegUnion, AnAltThatWinsUnderTheSimProfileIsExtracted) {
 
 TEST(AegUnion, TheSameAltTiesUnderTheSynthProfileAndTheOriginalStays) {
   hhds::GraphLibrary lib;
-  auto               g     = sum_shl_graph(lib, "alt_ties");
-  const auto         stats = optimize(g, {}, scoped("ut_sum_shl_alt"));
+  auto g = sum_shl_graph(lib, "alt_ties");
+  const auto stats = optimize(g, {}, scoped("ut_sum_shl_alt"));
   EXPECT_EQ(count_op(g, Ntype_op::Mult), 0u);
   EXPECT_EQ(count_op(g, Ntype_op::Sum), 1u);
   EXPECT_EQ(count_op(g, Ntype_op::SHL), 1u);
@@ -337,10 +353,10 @@ TEST(AegUnion, TheSameAltTiesUnderTheSynthProfileAndTheOriginalStays) {
 // Sum(SHL, x) costs one add (the SHL is free here), the Mult alternative one multiply, a tie, and the original stays.
 TEST(AegUnion, TheExtractionIsSharingAware) {
   hhds::GraphLibrary lib;
-  auto               g   = io_graph(lib, "alt_shared", 1, 2);
-  auto               x   = g->get_input_pin("i0");
-  auto               shl = shift(g, Ntype_op::SHL, x, 1);
-  auto               sum = binop(g, Ntype_op::Sum, shl, x);
+  auto g = io_graph(lib, "alt_shared", 1, 2);
+  auto x = g->get_input_pin("i0");
+  auto shl = shift(g, Ntype_op::SHL, x, 1);
+  auto sum = binop(g, Ntype_op::Sum, shl, x);
   sum.connect_sink(g->get_output_pin("o0"));
   shl.connect_sink(g->get_output_pin("o1"));
   auto o = scoped("ut_sum_shl_alt");
@@ -362,36 +378,36 @@ TEST(AegUnion, TheUnionLimitsAreCountedAsRejections) {
   const auto a = id_of("ut_mult3_alt"), b = id_of("ut_mult3_alt2");
   {
     hhds::GraphLibrary lib;
-    auto               g = build(lib, "limits_default");
-    const auto         stats = optimize(g, {}, scoped("ut_mult3_alt+ut_mult3_alt2"));
+    auto g = build(lib, "limits_default");
+    const auto stats = optimize(g, {}, scoped("ut_mult3_alt+ut_mult3_alt2"));
     EXPECT_EQ(stats.unions, 2u);
     EXPECT_EQ(stats.rule_counts[a].applied + stats.rule_counts[b].applied, 2u);
   }
   {
     hhds::GraphLibrary lib;
-    auto               g = build(lib, "limits_matches");
-    auto               o = scoped("ut_mult3_alt+ut_mult3_alt2");
-    o.matches_limit      = 1;
-    const auto stats     = optimize(g, {}, o);
+    auto g = build(lib, "limits_matches");
+    auto o = scoped("ut_mult3_alt+ut_mult3_alt2");
+    o.matches_limit = 1;
+    const auto stats = optimize(g, {}, o);
     EXPECT_EQ(stats.unions, 1u);
     EXPECT_EQ(stats.rule_counts[a].applied, 1u);  // priority 0 runs before priority -1
     EXPECT_EQ(stats.rule_counts[b].limit_rejected, 1u);
   }
   {
     hhds::GraphLibrary lib;
-    auto               g = build(lib, "limits_eclass");
-    auto               o = scoped("ut_mult3_alt+ut_mult3_alt2");
-    o.eclass_limit       = 2;  // the class plus ONE alternative
-    const auto stats     = optimize(g, {}, o);
+    auto g = build(lib, "limits_eclass");
+    auto o = scoped("ut_mult3_alt+ut_mult3_alt2");
+    o.eclass_limit = 2;  // the class plus ONE alternative
+    const auto stats = optimize(g, {}, o);
     EXPECT_EQ(stats.unions, 1u);
     EXPECT_EQ(stats.rule_counts[b].limit_rejected, 1u);
   }
   {
     hhds::GraphLibrary lib;
-    auto               g = build(lib, "limits_depth");
-    auto               o = scoped("ut_mult3_alt");
-    o.rewrite_depth      = 0;  // no e-node meets a rule
-    const auto stats     = optimize(g, {}, o);
+    auto g = build(lib, "limits_depth");
+    auto o = scoped("ut_mult3_alt");
+    o.rewrite_depth = 0;  // no e-node meets a rule
+    const auto stats = optimize(g, {}, o);
     EXPECT_EQ(stats.unions, 0u);
     EXPECT_EQ(stats.rule_counts[a].tried, 0u);
     EXPECT_GE(stats.depth_limited, 1u);
@@ -402,9 +418,9 @@ TEST(AegUnion, TheUnionLimitsAreCountedAsRejections) {
 
 TEST(AegUnion, CheckUnionsNamesTheWrongRule) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "wrong", 2, 1);
+  auto g = io_graph(lib, "wrong", 2, 1);
   posop(g, Ntype_op::Rem, g->get_input_pin("i0"), g->get_input_pin("i1")).connect_sink(g->get_output_pin("o0"));
-  auto o  = scoped("ut_wrong_rem");
+  auto o = scoped("ut_wrong_rem");
   o.check = Options::Check::unions;
   try {
     (void)optimize(g, {}, o);
@@ -416,9 +432,9 @@ TEST(AegUnion, CheckUnionsNamesTheWrongRule) {
 
 TEST(AegUnion, CheckOffLetsTheSameRuleThrough) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "wrong_off", 2, 1);
+  auto g = io_graph(lib, "wrong_off", 2, 1);
   posop(g, Ntype_op::Rem, g->get_input_pin("i0"), g->get_input_pin("i1")).connect_sink(g->get_output_pin("o0"));
-  auto o  = scoped("ut_wrong_rem");
+  auto o = scoped("ut_wrong_rem");
   o.check = Options::Check::off;
   const auto stats = optimize(g, {}, o);
   EXPECT_TRUE(out_driver(g, "o0").is_const());
@@ -427,7 +443,7 @@ TEST(AegUnion, CheckOffLetsTheSameRuleThrough) {
 
 TEST(AegUnion, SimplifyReplacesTheClassAndCountsSubsumed) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "xor_self", 1, 1);
+  auto g = io_graph(lib, "xor_self", 1, 1);
   // The two-operand Xor of one class: a hash-consed Xor(x, x) is 0.
   binop(g, Ntype_op::Xor, g->get_input_pin("i0"), g->get_input_pin("i0")).connect_sink(g->get_output_pin("o0"));
   const auto stats = optimize(g, {}, scoped("ut_xor_self"));
@@ -461,45 +477,45 @@ std::shared_ptr<hhds::Graph> knob_graph(hhds::GraphLibrary& lib, const char* nam
 TEST(AegUnion, RulesDisableAndRulesOnlyUseNamesAndGroups) {
   {
     hhds::GraphLibrary lib;
-    auto               g     = knob_graph(lib, "knobs_all");
-    Options            o;
-    o.check              = Options::Check::full;
-    const auto stats     = optimize(g, {}, o);
+    auto g = knob_graph(lib, "knobs_all");
+    Options o;
+    o.check = Options::Check::full;
+    const auto stats = optimize(g, {}, o);
     EXPECT_TRUE(out_driver(g, "o0").is_const()) << "annihilate";
     EXPECT_EQ(count_op(g, Ntype_op::Sext), 1u) << "sext_sext";
     EXPECT_GE(stats.rules_fired, 2u);
   }
   {
     hhds::GraphLibrary lib;
-    auto               g = knob_graph(lib, "knobs_disable_name");
-    Options            o;
-    o.check          = Options::Check::full;
-    o.rules_disable  = "annihilate";
+    auto g = knob_graph(lib, "knobs_disable_name");
+    Options o;
+    o.check = Options::Check::full;
+    o.rules_disable = "annihilate";
     (void)optimize(g, {}, o);
     EXPECT_FALSE(out_driver(g, "o0").is_const());
     EXPECT_EQ(count_op(g, Ntype_op::Sext), 1u);
   }
   {
     hhds::GraphLibrary lib;
-    auto               g = knob_graph(lib, "knobs_disable_group");
-    Options            o;
-    o.check          = Options::Check::full;
-    o.rules_disable  = "group:shift";
+    auto g = knob_graph(lib, "knobs_disable_group");
+    Options o;
+    o.check = Options::Check::full;
+    o.rules_disable = "group:shift";
     (void)optimize(g, {}, o);
     EXPECT_TRUE(out_driver(g, "o0").is_const());
     EXPECT_EQ(count_op(g, Ntype_op::Sext), 2u);
   }
   {
     hhds::GraphLibrary lib;
-    auto               g = knob_graph(lib, "knobs_only");
+    auto g = knob_graph(lib, "knobs_only");
     (void)optimize(g, {}, scoped("sext_sext"));
     EXPECT_FALSE(out_driver(g, "o0").is_const());
     EXPECT_EQ(count_op(g, Ntype_op::Sext), 1u);
   }
   {
     hhds::GraphLibrary lib;
-    auto               g = knob_graph(lib, "knobs_none");
-    Options            o;
+    auto g = knob_graph(lib, "knobs_none");
+    Options o;
     o.rules_disable = "group:arith+group:shift+group:mux+group:uniontest";
     const auto stats = optimize(g, {}, o);
     EXPECT_EQ(stats.rules_fired, 0u);
@@ -510,41 +526,41 @@ TEST(AegUnion, RulesDisableAndRulesOnlyUseNamesAndGroups) {
 
 TEST(AegUnion, MaxRewritesStopsAfterNRewritesAndLogsTheLastRule) {
   hhds::GraphLibrary lib;
-  auto               g = knob_graph(lib, "bisect");
-  Options            o;
-  o.check         = Options::Check::full;
-  o.max_rewrites  = 1;
-  o.bisect_graph  = "bisect";
+  auto g = knob_graph(lib, "bisect");
+  Options o;
+  o.check = Options::Check::full;
+  o.max_rewrites = 1;
+  o.bisect_graph = "bisect";
   testing::internal::CaptureStderr();
   const auto stats = optimize(g, {}, o);
-  const auto log   = testing::internal::GetCapturedStderr();
+  const auto log = testing::internal::GetCapturedStderr();
   EXPECT_EQ(stats.rules_fired, 1u);
   EXPECT_NE(log.find("aegraph-bisect graph=bisect rewrite=1 rule="), std::string::npos) << log;
   // Rewrite-by-rewrite the graph is the same graph: N=2 applies both.
   hhds::GraphLibrary lib2;
-  auto               g2 = knob_graph(lib2, "bisect");
-  o.max_rewrites        = 2;
+  auto g2 = knob_graph(lib2, "bisect");
+  o.max_rewrites = 2;
   EXPECT_EQ(optimize(g2, {}, o).rules_fired, 2u);
 }
 
 TEST(AegUnion, ExplainPrintsTheChainOfAnExtractedNode) {
   hhds::GraphLibrary lib;
-  auto               g = io_graph(lib, "explain", 3, 1);
+  auto g = io_graph(lib, "explain", 3, 1);
   // Mux(s, 1, t) over two 0/1 values is Or(EQ(s, 0), t): the Mux is rebuilt in place as the Or
   // (same cell), the EQ(s, 0) is the one cell the rule creates.
-  auto s   = binop(g, Ntype_op::EQ, g->get_input_pin("i0"), g->get_input_pin("i1"));
-  auto t   = binop(g, Ntype_op::EQ, g->get_input_pin("i1"), g->get_input_pin("i2"));
+  auto s = binop(g, Ntype_op::EQ, g->get_input_pin("i0"), g->get_input_pin("i1"));
+  auto t = binop(g, Ntype_op::EQ, g->get_input_pin("i1"), g->get_input_pin("i2"));
   auto mux = gu::create_typed_node(*g, Ntype_op::Mux);
   s.connect_sink(mux.create_sink_pin(0));
   konst(g, 1).connect_sink(mux.create_sink_pin(1));
   t.connect_sink(mux.create_sink_pin(2));
   mux.create_driver_pin(0).connect_sink(g->get_output_pin("o0"));
   Options o;
-  o.check   = Options::Check::full;
+  o.check = Options::Check::full;
   o.explain = "mux_const_arm_logic";
   testing::internal::CaptureStderr();
   const auto stats = optimize(g, {}, o);
-  const auto log   = testing::internal::GetCapturedStderr();
+  const auto log = testing::internal::GetCapturedStderr();
   EXPECT_EQ(count_op(g, Ntype_op::Mux), 0u);
   EXPECT_EQ(count_op(g, Ntype_op::Or), 1u);
   EXPECT_EQ(count_op(g, Ntype_op::EQ), 3u);
@@ -554,7 +570,6 @@ TEST(AegUnion, ExplainPrintsTheChainOfAnExtractedNode) {
   EXPECT_EQ(stats.rule_counts[id].applied, 1u);
   EXPECT_EQ(stats.rule_counts[id].extracted, 2u) << "the new EQ cell and the Or the Mux became";
 }
-
 
 // ---- one example per hand rule -----------------------------------------------------
 
@@ -589,9 +604,7 @@ TEST(AegUnion, EveryHandRuleHasAnExampleThatFiresIt) {
     std::function<void(const hhds::Pin_class&, const std::shared_ptr<hhds::Graph>&)> expect;
   };
   const auto i = [](const std::shared_ptr<hhds::Graph>& g, int k) { return g->get_input_pin("i" + std::to_string(k)); };
-  const auto is_input = [](const hhds::Pin_class& p, const std::shared_ptr<hhds::Graph>& g, int k) {
-    return p == g->get_input_pin("i" + std::to_string(k));
-  };
+  const auto is_input = [](const hhds::Pin_class& p, const std::shared_ptr<hhds::Graph>& g, int k) { return p == g->get_input_pin("i" + std::to_string(k)); };
   const auto ne = [&](const std::shared_ptr<hhds::Graph>& g, int a, int b) {  // a 0/1 value: EQ(ia, ib)
     return binop(g, Ntype_op::EQ, i(g, a), i(g, b));
   };
@@ -601,14 +614,13 @@ TEST(AegUnion, EveryHandRuleHasAnExampleThatFiresIt) {
                         EXPECT_EQ(op_of(p), Ntype_op::Xor);
                         EXPECT_EQ(inputs_of(p), 2u) << "x ^ 5 ^ 3 = x ^ 6";
                       }});
-  examples.push_back({"annihilate", [&](auto g) { return nary(g, Ntype_op::Mult, {i(g, 0), konst(g, 0), i(g, 1)}); },
-                      [&](auto p, auto) { EXPECT_TRUE(p.is_const()); }});
-  examples.push_back({"ident_drop", [&](auto g) { return nary(g, Ntype_op::Or, {i(g, 0), konst(g, 0), i(g, 1)}); },
-                      [&](auto p, auto) { EXPECT_EQ(inputs_of(p), 2u); }});
-  examples.push_back({"single_operand", [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0)}); },
-                      [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 0)); }});
-  examples.push_back({"idempotent", [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0), i(g, 0), i(g, 1)}); },
-                      [&](auto p, auto) { EXPECT_EQ(inputs_of(p), 2u); }});
+  examples.push_back(
+      {"annihilate", [&](auto g) { return nary(g, Ntype_op::Mult, {i(g, 0), konst(g, 0), i(g, 1)}); }, [&](auto p, auto) { EXPECT_TRUE(p.is_const()); }});
+  examples.push_back(
+      {"ident_drop", [&](auto g) { return nary(g, Ntype_op::Or, {i(g, 0), konst(g, 0), i(g, 1)}); }, [&](auto p, auto) { EXPECT_EQ(inputs_of(p), 2u); }});
+  examples.push_back({"single_operand", [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0)}); }, [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 0)); }});
+  examples.push_back(
+      {"idempotent", [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0), i(g, 0), i(g, 1)}); }, [&](auto p, auto) { EXPECT_EQ(inputs_of(p), 2u); }});
   examples.push_back({"xor_pair_cancel", [&](auto g) { return nary(g, Ntype_op::Xor, {i(g, 0), i(g, 0), i(g, 1)}); },
                       [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 1)); }});
   examples.push_back({"sum_cancel",
@@ -620,29 +632,25 @@ TEST(AegUnion, EveryHandRuleHasAnExampleThatFiresIt) {
                         return n.create_driver_pin(0);
                       },
                       [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 1)); }});
-  examples.push_back({"flatten",
-                      [&](auto g) { return nary(g, Ntype_op::Xor, {nary(g, Ntype_op::Xor, {i(g, 0), i(g, 1)}), i(g, 2)}); },
+  examples.push_back({"flatten", [&](auto g) { return nary(g, Ntype_op::Xor, {nary(g, Ntype_op::Xor, {i(g, 0), i(g, 1)}), i(g, 2)}); },
                       [&](auto p, auto g) {
                         EXPECT_EQ(op_of(p), Ntype_op::Xor);
                         EXPECT_EQ(inputs_of(p), 3u);
                         EXPECT_EQ(count_op(g, Ntype_op::Xor), 1u);
                       }});
-  examples.push_back({"or_absorb",
-                      [&](auto g) { return nary(g, Ntype_op::Or, {i(g, 0), nary(g, Ntype_op::And, {i(g, 0), i(g, 1)})}); },
+  examples.push_back({"or_absorb", [&](auto g) { return nary(g, Ntype_op::Or, {i(g, 0), nary(g, Ntype_op::And, {i(g, 0), i(g, 1)})}); },
                       [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 0)); }});
-  examples.push_back({"and_absorb",
-                      [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0), nary(g, Ntype_op::Or, {i(g, 0), i(g, 1)})}); },
+  examples.push_back({"and_absorb", [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0), nary(g, Ntype_op::Or, {i(g, 0), i(g, 1)})}); },
                       [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 0)); }});
-  examples.push_back({"bool_complement",
-                      [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0), binop(g, Ntype_op::EQ, i(g, 0), konst(g, 0))}); },
+  examples.push_back({"bool_complement", [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0), binop(g, Ntype_op::EQ, i(g, 0), konst(g, 0))}); },
                       [&](auto p, auto) {
                         ASSERT_TRUE(p.is_const());
                         EXPECT_EQ(gu::const_of(p).to_just_i64(), 0);
                       }});
-  examples.push_back({"xor_bool_one", [&](auto g) { return nary(g, Ntype_op::Xor, {ne(g, 0, 1), konst(g, 1)}); },
-                      [&](auto p, auto) { EXPECT_EQ(op_of(p), Ntype_op::EQ); }});
-  examples.push_back({"mult_pow2_shl", [&](auto g) { return nary(g, Ntype_op::Mult, {i(g, 0), konst(g, 8)}); },
-                      [&](auto p, auto) { EXPECT_EQ(op_of(p), Ntype_op::SHL); }});
+  examples.push_back(
+      {"xor_bool_one", [&](auto g) { return nary(g, Ntype_op::Xor, {ne(g, 0, 1), konst(g, 1)}); }, [&](auto p, auto) { EXPECT_EQ(op_of(p), Ntype_op::EQ); }});
+  examples.push_back(
+      {"mult_pow2_shl", [&](auto g) { return nary(g, Ntype_op::Mult, {i(g, 0), konst(g, 8)}); }, [&](auto p, auto) { EXPECT_EQ(op_of(p), Ntype_op::SHL); }});
   examples.push_back({"not_not",
                       [&](auto g) {
                         auto inner = gu::create_typed_node(*g, Ntype_op::Not);
@@ -658,11 +666,13 @@ TEST(AegUnion, EveryHandRuleHasAnExampleThatFiresIt) {
                         EXPECT_EQ(gu::const_of(p).to_just_i64(), 1);
                       }});
   examples.push_back({"eq_bool_chain", [&](auto g) { return binop(g, Ntype_op::EQ, ne(g, 0, 1), konst(g, 1)); },
-                      [&](auto p, auto) { EXPECT_EQ(op_of(p), Ntype_op::EQ); EXPECT_EQ(inputs_of(p), 2u); }});
+                      [&](auto p, auto) {
+                        EXPECT_EQ(op_of(p), Ntype_op::EQ);
+                        EXPECT_EQ(inputs_of(p), 2u);
+                      }});
   examples.push_back({"and_mask_get_mask", [&](auto g) { return nary(g, Ntype_op::And, {i(g, 0), konst(g, 15)}); },
                       [&](auto p, auto) { EXPECT_EQ(op_of(p), Ntype_op::Get_mask); }});
-  examples.push_back({"shift_zero", [&](auto g) { return shift(g, Ntype_op::SHL, i(g, 0), 0); },
-                      [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 0)); }});
+  examples.push_back({"shift_zero", [&](auto g) { return shift(g, Ntype_op::SHL, i(g, 0), 0); }, [&](auto p, auto g) { EXPECT_TRUE(is_input(p, g, 0)); }});
   // The same-direction chains are pattern rules (shift.rules); the mixed ones are native.
   examples.push_back({"sra_sra", [&](auto g) { return shift(g, Ntype_op::SRA, shift(g, Ntype_op::SRA, i(g, 0), 2), 3); },
                       [&](auto p, auto g) {
@@ -718,13 +728,13 @@ TEST(AegUnion, EveryHandRuleHasAnExampleThatFiresIt) {
   for (const auto& ex : examples) {
     SCOPED_TRACE(ex.rule);
     hhds::GraphLibrary lib;
-    auto               g = io_graph(lib, ex.rule, 3, 1);
+    auto g = io_graph(lib, ex.rule, 3, 1);
     ex.build(g).connect_sink(g->get_output_pin("o0"));
     Options o;
-    o.check          = Options::Check::full;
-    o.rules_only     = ex.rule;  // the example is for THIS rule: another rule with the same effect must not steal it
+    o.check = Options::Check::full;
+    o.rules_only = ex.rule;  // the example is for THIS rule: another rule with the same effect must not steal it
     const auto stats = optimize(g, {}, o);
-    const auto id    = id_of(ex.rule);
+    const auto id = id_of(ex.rule);
     EXPECT_GE(stats.rule_counts[id].applied, 1u) << ex.rule << " did not fire on its example";
     ex.expect(out_driver(g, "o0"), g);
   }
@@ -734,14 +744,14 @@ TEST(AegUnion, CheckerSamplesWideUnsignedLeavesInsideTheirDeclaredDomain) {
   for (int width : {1, 8, 63, 64, 65, 96, 98, 99, 128, 1024}) {
     SCOPED_TRACE(width);
     hhds::GraphLibrary lib;
-    auto               io = lib.create_io("unsigned_window_" + std::to_string(width));
+    auto io = lib.create_io("unsigned_window_" + std::to_string(width));
     io->add_input("a", 0);
     io->set_bits("a", width);
     io->set_unsign("a", true);
     io->add_output("y", 1);
     io->set_bits("y", width);
     io->set_unsign("y", true);
-    auto g   = io->create_graph();
+    auto g = io->create_graph();
     auto cat = gu::create_typed_node(*g, Ntype_op::Concat);
     g->get_input_pin("a").connect_sink(cat.create_sink_pin(0));
     konst(g, width).connect_sink(cat.create_sink_pin(1));
@@ -750,8 +760,8 @@ TEST(AegUnion, CheckerSamplesWideUnsignedLeavesInsideTheirDeclaredDomain) {
     gu::set_ubits(window.create_driver_pin(0), width);
     window.get_driver_pin(0).connect_sink(g->get_output_pin("y"));
     Options o;
-    o.check          = Options::Check::full;
-    o.rules_only     = "getmask_lane";
+    o.check = Options::Check::full;
+    o.rules_only = "getmask_lane";
     // The lane is exactly the declared input. The old checker fed it negative
     // samples above 63 bits, falsely rejecting this valid identity.
     const auto stats = optimize(g, {}, o);
@@ -762,17 +772,17 @@ TEST(AegUnion, CheckerSamplesWideUnsignedLeavesInsideTheirDeclaredDomain) {
 
 TEST(AegUnion, CheckerStillRejectsWrongRewritesOnWideUnsignedLeaves) {
   hhds::GraphLibrary lib;
-  auto               io = lib.create_io("bad_wide_rewrite");
+  auto io = lib.create_io("bad_wide_rewrite");
   io->add_input("a", 0);
   io->set_bits("a", 128);
   io->set_unsign("a", true);
   io->add_output("y", 1);
   io->set_bits("y", 8);
-  auto g   = io->create_graph();
+  auto g = io->create_graph();
   auto rem = posop(g, Ntype_op::Rem, g->get_input_pin("a"), konst(g, 3));
   rem.connect_sink(g->get_output_pin("y"));
   Options o;
-  o.check      = Options::Check::full;
+  o.check = Options::Check::full;
   o.rules_only = "ut_wrong_rem";
   EXPECT_THROW(optimize(g, {}, o), std::logic_error);
 }
@@ -782,8 +792,8 @@ TEST(AegUnion, CheckerStillRejectsWrongRewritesOnWideUnsignedLeaves) {
 TEST(AegUnion, TheEngineIsDeterministicWithRulesOn) {
   const auto run = [](const char* name) {
     hhds::GraphLibrary lib;
-    auto               g = knob_graph(lib, name);
-    Options            o;
+    auto g = knob_graph(lib, name);
+    Options o;
     o.check = Options::Check::full;
     const auto stats = optimize(g, {}, o);
     std::string sig;

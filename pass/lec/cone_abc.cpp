@@ -78,9 +78,9 @@ enum class Arithmetic_engine { correspondence, ivy, sweep, ripple, tree, array }
 int cec_counted(Gia_Man_t* init, int bt_limit, int final_conflicts) {
   Cec_ParCec_t pars;
   Cec_ManCecSetDefaultParams(&pars);
-  pars.fSilent  = 1;
+  pars.fSilent = 1;
   pars.nBTLimit = bt_limit;
-  int rv        = Cec_ManHandleSpecialCases(init, &pars);
+  int rv = Cec_ManHandleSpecialCases(init, &pars);
   if (rv == 0 || rv == 1) {
     return rv;
   }
@@ -90,11 +90,11 @@ int cec_counted(Gia_Man_t* init, int bt_limit, int final_conflicts) {
   Gia_ManStop(dup);
   Cec_ParFra_t fra;
   Cec_ManFraSetDefaultParams(&fra);
-  fra.nItersMax   = 20;
-  fra.nBTLimit    = bt_limit;
-  fra.TimeLimit   = 0;
+  fra.nItersMax = 20;
+  fra.nBTLimit = bt_limit;
+  fra.TimeLimit = 0;
   fra.fCheckMiter = 1;
-  fra.fDualOut    = 1;
+  fra.fDualOut = 1;
   Gia_Man_t* swept = Cec_ManSatSweeping(miter, &fra, 1);
   if (swept == nullptr) {
     const bool cex = miter->pCexComb != nullptr;
@@ -109,7 +109,7 @@ int cec_counted(Gia_Man_t* init, int bt_limit, int final_conflicts) {
   rv = Cec_ManHandleSpecialCases(swept, &pars);
   if (rv != 0 && rv != 1) {
     Gia_Man_t* xored = Gia_ManTransformMiter(swept);
-    Aig_Man_t* aig   = Gia_ManToAig(xored, 0);
+    Aig_Man_t* aig = Gia_ManToAig(xored, 0);
     Gia_ManStop(xored);
     rv = Fra_FraigSat(aig, static_cast<ABC_INT64_T>(final_conflicts), 0, 0, 0, 0, 1, 0, 0, 0);
     Aig_ManStop(aig);
@@ -140,9 +140,7 @@ using Bit = Abc_Obj_t*;  // AIG signal: node pointer with the complement bit in 
 // Never Abc_Stop() here: those passes may share the frame within one lhd
 // process, and lec's engine forks each get their own copy-on-write image that
 // dies with the child.
-void ensure_abc_started() {
-  Abc_Start();
-}
+void ensure_abc_started() { Abc_Start(); }
 
 std::string kind_name(cvc5::Kind k) {
   std::ostringstream os;
@@ -151,7 +149,7 @@ std::string kind_name(cvc5::Kind k) {
 }
 
 bool has_multiply(const cvc5::Term& root) {
-  std::vector<cvc5::Term>        pending{root};
+  std::vector<cvc5::Term> pending{root};
   std::unordered_set<cvc5::Term> seen;
   while (!pending.empty()) {
     auto term = pending.back();
@@ -215,15 +213,15 @@ public:
     return it == sym_pi_.end() ? nullptr : &it->second;
   }
 
-  [[nodiscard]] bool               bad() const { return bad_; }
+  [[nodiscard]] bool bad() const { return bad_; }
   [[nodiscard]] const std::string& why() const { return why_; }
-  [[nodiscard]] int                pis() const { return npi_; }
+  [[nodiscard]] int pis() const { return npi_; }
   // True when some subterm was replaced by a free input (opaque_leaf). The AIG
   // is then an OVER-approximation: UNSAT still transfers, but SAT does NOT --
   // the counterexample may assign the abstracted leaves inconsistently. Callers
   // must degrade such a SAT to Unknown, never report it as a difference.
-  [[nodiscard]] bool               abstracted() const { return abstracted_; }
-  [[nodiscard]] bool               arithmetic() const { return native_arithmetic_; }
+  [[nodiscard]] bool abstracted() const { return abstracted_; }
+  [[nodiscard]] bool arithmetic() const { return native_arithmetic_; }
 
   std::vector<std::pair<Bit, Bit>> comparison_bits(const cvc5::Term& root) const {
     std::vector<std::pair<Bit, Bit>> result;
@@ -254,11 +252,11 @@ private:
   // Named after the symbol (or, for an abstracted subterm, its structural
   // digest) so the same input keeps its name in the next design version.
   Bit new_pi(const cvc5::Term& rep, uint32_t bit) {
-    Abc_Obj_t*  pi   = Abc_NtkCreatePi(ntk_);
+    Abc_Obj_t* pi = Abc_NtkCreatePi(ntk_);
     std::string base = rep.hasSymbol() ? rep.getSymbol() : std::string{};
     if (base.empty()) {
       const std::string d = cone_digest(rep);
-      base                = d.empty() ? "v" + std::to_string(rep.getId()) : "o" + d;
+      base = d.empty() ? "v" + std::to_string(rep.getId()) : "o" + d;
     }
     std::string name = base + "_b" + std::to_string(bit);
     Abc_ObjAssignName(pi, const_cast<char*>(name.c_str()), nullptr);
@@ -285,12 +283,12 @@ private:
   // ---- multi-bit helpers (all vectors are LSB-first) ------------------------
   struct Ops {
     Blaster& b;
-    Bit      zero() { return b.zero(); }
-    Bit      one() { return b.one(); }
-    Bit      inv(Bit a) { return b.inv(a); }
-    Bit      and_(Bit a, Bit c) { return b.and2(a, c); }
-    Bit      or_(Bit a, Bit c) { return b.or2(a, c); }
-    Bit      xor_(Bit a, Bit c) { return b.xor2(a, c); }
+    Bit zero() { return b.zero(); }
+    Bit one() { return b.one(); }
+    Bit inv(Bit a) { return b.inv(a); }
+    Bit and_(Bit a, Bit c) { return b.and2(a, c); }
+    Bit or_(Bit a, Bit c) { return b.or2(a, c); }
+    Bit xor_(Bit a, Bit c) { return b.xor2(a, c); }
   };
 
   bool ripple_arithmetic() const { return engine_ == Arithmetic_engine::tree || engine_ == Arithmetic_engine::array; }
@@ -301,11 +299,11 @@ private:
       return synth::arith::prefix_add(ops, a, b, cin).sum;
     }
     std::vector<Bit> r(a.size());
-    Bit              c = cin;
+    Bit c = cin;
     for (size_t i = 0; i < a.size(); ++i) {
       Bit ab = xor2(a[i], b[i]);
-      r[i]   = xor2(ab, c);
-      c      = or2(and2(a[i], b[i]), and2(c, ab));
+      r[i] = xor2(ab, c);
+      c = or2(and2(a[i], b[i]), and2(c, ab));
     }
     return r;
   }
@@ -324,16 +322,12 @@ private:
 
   std::vector<Bit> mul(const std::vector<Bit>& a, const std::vector<Bit>& b) {
     Ops ops{*this};
-    return synth::arith::build_mul(engine_ == Arithmetic_engine::tree    ? synth::arith::Mult_kind::tree
-                                   : engine_ == Arithmetic_engine::array ? synth::arith::Mult_kind::array
-                                                                         : synth::arith::Mult_kind::csa,
-                                   (engine_ == Arithmetic_engine::ripple || ripple_arithmetic()) ? synth::arith::Adder_kind::rca
-                                                                                                 : synth::arith::Adder_kind::prefix,
-                                   0,
-                                   ops,
-                                   a,
-                                   b,
-                                   static_cast<int>(a.size()));
+    return synth::arith::build_mul(
+        engine_ == Arithmetic_engine::tree    ? synth::arith::Mult_kind::tree
+        : engine_ == Arithmetic_engine::array ? synth::arith::Mult_kind::array
+                                              : synth::arith::Mult_kind::csa,
+        (engine_ == Arithmetic_engine::ripple || ripple_arithmetic()) ? synth::arith::Adder_kind::rca : synth::arith::Adder_kind::prefix, 0, ops, a, b,
+        static_cast<int>(a.size()));
   }
 
   // Barrel shifter. `fill` is what enters the vacated positions (0 for shl/lshr,
@@ -341,13 +335,13 @@ private:
   // amount is >= the width -- the SMT-LIB semantics.
   std::vector<Bit> shift(const std::vector<Bit>& a, const std::vector<Bit>& amt, bool left, Bit fill) {
     const size_t w = a.size();
-    size_t       stages = 0;
+    size_t stages = 0;
     while ((size_t{1} << stages) < w) {
       ++stages;
     }
     std::vector<Bit> cur = a;
     for (size_t k = 0; k < stages && k < amt.size(); ++k) {
-      const size_t     sh = size_t{1} << k;
+      const size_t sh = size_t{1} << k;
       std::vector<Bit> nxt(w);
       for (size_t i = 0; i < w; ++i) {
         Bit src;
@@ -410,9 +404,9 @@ private:
     switch (a.getKind()) {
       case cvc5::Kind::CONSTANT:
       case cvc5::Kind::VARIABLE: ok = arr_.contains(canon(a)); break;
-      case cvc5::Kind::STORE: ok = arr_ok(a[0]); break;
-      case cvc5::Kind::ITE: ok = arr_ok(a[1]) && arr_ok(a[2]); break;
-      default: break;
+      case cvc5::Kind::STORE   : ok = arr_ok(a[0]); break;
+      case cvc5::Kind::ITE     : ok = arr_ok(a[1]) && arr_ok(a[2]); break;
+      default                  : break;
     }
     arr_okm_[a] = ok;
     return ok;
@@ -436,24 +430,24 @@ private:
       return false;  // an Array-sorted term is not a value: let supported() refuse it
     }
     switch (t.getKind()) {
-      case cvc5::Kind::SELECT: return !arr_ok(t[0]);
-      case cvc5::Kind::APPLY_UF:
+      case cvc5::Kind::SELECT        : return !arr_ok(t[0]);
+      case cvc5::Kind::APPLY_UF      :
       case cvc5::Kind::BITVECTOR_UDIV:
       case cvc5::Kind::BITVECTOR_UREM:
       case cvc5::Kind::BITVECTOR_SDIV:
       case cvc5::Kind::BITVECTOR_SREM:
       case cvc5::Kind::BITVECTOR_SMOD: return true;
-      default: return false;
+      default                        : return false;
     }
   }
 
   void emit_opaque(const cvc5::Term& t) {
-    abstracted_        = true;
+    abstracted_ = true;
     const cvc5::Term rep = canon(t);
     if (t.getSort().isBitVector()) {
       auto it = sym_pi_.find(rep);
       if (it == sym_pi_.end()) {
-        const uint32_t   w = t.getSort().getBitVectorSize();
+        const uint32_t w = t.getSort().getBitVectorSize();
         std::vector<Bit> r(w);
         for (uint32_t i = 0; i < w; ++i) {
           r[i] = new_pi(rep, i);
@@ -483,44 +477,44 @@ private:
       return false;
     }
     switch (t.getKind()) {
-      case cvc5::Kind::CONSTANT:
-      case cvc5::Kind::VARIABLE:
-      case cvc5::Kind::CONST_BITVECTOR:
-      case cvc5::Kind::CONST_BOOLEAN:
-      case cvc5::Kind::ITE:
-      case cvc5::Kind::NOT:
-      case cvc5::Kind::AND:
-      case cvc5::Kind::OR:
-      case cvc5::Kind::XOR:
-      case cvc5::Kind::IMPLIES:
-      case cvc5::Kind::EQUAL:
-      case cvc5::Kind::DISTINCT:
-      case cvc5::Kind::BITVECTOR_NOT:
-      case cvc5::Kind::BITVECTOR_AND:
-      case cvc5::Kind::BITVECTOR_OR:
-      case cvc5::Kind::BITVECTOR_XOR:
-      case cvc5::Kind::BITVECTOR_NAND:
-      case cvc5::Kind::BITVECTOR_NOR:
-      case cvc5::Kind::BITVECTOR_XNOR:
-      case cvc5::Kind::BITVECTOR_CONCAT:
-      case cvc5::Kind::BITVECTOR_EXTRACT:
+      case cvc5::Kind::CONSTANT             :
+      case cvc5::Kind::VARIABLE             :
+      case cvc5::Kind::CONST_BITVECTOR      :
+      case cvc5::Kind::CONST_BOOLEAN        :
+      case cvc5::Kind::ITE                  :
+      case cvc5::Kind::NOT                  :
+      case cvc5::Kind::AND                  :
+      case cvc5::Kind::OR                   :
+      case cvc5::Kind::XOR                  :
+      case cvc5::Kind::IMPLIES              :
+      case cvc5::Kind::EQUAL                :
+      case cvc5::Kind::DISTINCT             :
+      case cvc5::Kind::BITVECTOR_NOT        :
+      case cvc5::Kind::BITVECTOR_AND        :
+      case cvc5::Kind::BITVECTOR_OR         :
+      case cvc5::Kind::BITVECTOR_XOR        :
+      case cvc5::Kind::BITVECTOR_NAND       :
+      case cvc5::Kind::BITVECTOR_NOR        :
+      case cvc5::Kind::BITVECTOR_XNOR       :
+      case cvc5::Kind::BITVECTOR_CONCAT     :
+      case cvc5::Kind::BITVECTOR_EXTRACT    :
       case cvc5::Kind::BITVECTOR_ZERO_EXTEND:
       case cvc5::Kind::BITVECTOR_SIGN_EXTEND:
-      case cvc5::Kind::BITVECTOR_ADD:
-      case cvc5::Kind::BITVECTOR_SUB:
-      case cvc5::Kind::BITVECTOR_NEG:
-      case cvc5::Kind::BITVECTOR_MULT:
-      case cvc5::Kind::BITVECTOR_SHL:
-      case cvc5::Kind::BITVECTOR_LSHR:
-      case cvc5::Kind::BITVECTOR_ASHR:
-      case cvc5::Kind::BITVECTOR_ULT:
-      case cvc5::Kind::BITVECTOR_ULE:
-      case cvc5::Kind::BITVECTOR_UGT:
-      case cvc5::Kind::BITVECTOR_UGE:
-      case cvc5::Kind::BITVECTOR_SLT:
-      case cvc5::Kind::BITVECTOR_SLE:
-      case cvc5::Kind::BITVECTOR_SGT:
-      case cvc5::Kind::BITVECTOR_SGE: return true;
+      case cvc5::Kind::BITVECTOR_ADD        :
+      case cvc5::Kind::BITVECTOR_SUB        :
+      case cvc5::Kind::BITVECTOR_NEG        :
+      case cvc5::Kind::BITVECTOR_MULT       :
+      case cvc5::Kind::BITVECTOR_SHL        :
+      case cvc5::Kind::BITVECTOR_LSHR       :
+      case cvc5::Kind::BITVECTOR_ASHR       :
+      case cvc5::Kind::BITVECTOR_ULT        :
+      case cvc5::Kind::BITVECTOR_ULE        :
+      case cvc5::Kind::BITVECTOR_UGT        :
+      case cvc5::Kind::BITVECTOR_UGE        :
+      case cvc5::Kind::BITVECTOR_SLT        :
+      case cvc5::Kind::BITVECTOR_SLE        :
+      case cvc5::Kind::BITVECTOR_SGT        :
+      case cvc5::Kind::BITVECTOR_SGE        : return true;
       default:
         // Arrays (SELECT/STORE), uninterpreted functions and division live
         // outside the blastable fragment: the cut stays with cvc5.
@@ -591,10 +585,10 @@ private:
     switch (t.getKind()) {
       case cvc5::Kind::CONSTANT:
       case cvc5::Kind::VARIABLE: r = arr_.at(canon(t)); break;
-      case cvc5::Kind::STORE: {
-        r              = arr_.at(t[0]);
+      case cvc5::Kind::STORE   : {
+        r = arr_.at(t[0]);
         const auto& ix = bits_of(t[1]);
-        const auto& v  = bits_of(t[2]);
+        const auto& v = bits_of(t[2]);
         for (size_t k = 0; k < r.size() && !bad_; ++k) {
           const Bit hit = index_is(ix, k);
           for (size_t i = 0; i < r[k].size() && i < v.size(); ++i) {
@@ -605,7 +599,7 @@ private:
       }
       case cvc5::Kind::ITE: {
         const Bit c = bool_of(t[0]);
-        r           = arr_.at(t[1]);
+        r = arr_.at(t[1]);
         const auto& e = arr_.at(t[2]);
         for (size_t k = 0; k < r.size(); ++k) {
           for (size_t i = 0; i < r[k].size(); ++i) {
@@ -644,7 +638,7 @@ private:
     switch (t.getKind()) {
       case cvc5::Kind::CONST_BITVECTOR: {
         const std::string s = t.getBitVectorValue(2);  // MSB-first, exactly w chars
-        std::vector<Bit>  r(w);
+        std::vector<Bit> r(w);
         for (uint32_t i = 0; i < w; ++i) {
           r[i] = s[w - 1 - i] == '1' ? one() : zero();
         }
@@ -667,25 +661,25 @@ private:
         sym_pi_.emplace(rep, r);
         return r;
       }
-      case cvc5::Kind::BITVECTOR_NOT: return bv_not(bits_of(t[0]));
-      case cvc5::Kind::BITVECTOR_NEG: return neg(bits_of(t[0]));
-      case cvc5::Kind::BITVECTOR_AND:
-      case cvc5::Kind::BITVECTOR_OR:
-      case cvc5::Kind::BITVECTOR_XOR:
+      case cvc5::Kind::BITVECTOR_NOT : return bv_not(bits_of(t[0]));
+      case cvc5::Kind::BITVECTOR_NEG : return neg(bits_of(t[0]));
+      case cvc5::Kind::BITVECTOR_AND :
+      case cvc5::Kind::BITVECTOR_OR  :
+      case cvc5::Kind::BITVECTOR_XOR :
       case cvc5::Kind::BITVECTOR_NAND:
-      case cvc5::Kind::BITVECTOR_NOR:
+      case cvc5::Kind::BITVECTOR_NOR :
       case cvc5::Kind::BITVECTOR_XNOR: {
-        const auto       k = t.getKind();
+        const auto k = t.getKind();
         std::vector<Bit> acc = bits_of(t[0]);
         for (size_t c = 1; c < t.getNumChildren(); ++c) {
           const auto& o = bits_of(t[c]);
           for (uint32_t i = 0; i < w; ++i) {
             switch (k) {
-              case cvc5::Kind::BITVECTOR_AND:
+              case cvc5::Kind::BITVECTOR_AND :
               case cvc5::Kind::BITVECTOR_NAND: acc[i] = and2(acc[i], o[i]); break;
-              case cvc5::Kind::BITVECTOR_OR:
-              case cvc5::Kind::BITVECTOR_NOR: acc[i] = or2(acc[i], o[i]); break;
-              default: acc[i] = xor2(acc[i], o[i]); break;
+              case cvc5::Kind::BITVECTOR_OR  :
+              case cvc5::Kind::BITVECTOR_NOR : acc[i] = or2(acc[i], o[i]); break;
+              default                        : acc[i] = xor2(acc[i], o[i]); break;
             }
           }
         }
@@ -707,7 +701,7 @@ private:
       case cvc5::Kind::BITVECTOR_EXTRACT: {
         const uint32_t hi = t.getOp()[0].getUInt32Value();
         const uint32_t lo = t.getOp()[1].getUInt32Value();
-        const auto&    a  = bits_of(t[0]);
+        const auto& a = bits_of(t[0]);
         if (bad_ || hi >= a.size() || lo > hi) {
           fail("extract-range");
           return {};
@@ -738,12 +732,8 @@ private:
           operands.push_back({bits_of(t[c]), false, false});
         }
         Ops ops{*this};
-        return synth::arith::build_sum(
-            w >= 16 && !ripple_arithmetic() ? synth::arith::Adder_kind::prefix : synth::arith::Adder_kind::rca,
-            0,
-            ops,
-            operands,
-            static_cast<int>(w));
+        return synth::arith::build_sum(w >= 16 && !ripple_arithmetic() ? synth::arith::Adder_kind::prefix : synth::arith::Adder_kind::rca, 0, ops, operands,
+                                       static_cast<int>(w));
       }
       case cvc5::Kind::BITVECTOR_SUB: {
         std::vector<Bit> acc = bits_of(t[0]);
@@ -759,7 +749,7 @@ private:
         }
         return acc;
       }
-      case cvc5::Kind::BITVECTOR_SHL: return shift(bits_of(t[0]), bits_of(t[1]), /*left=*/true, zero());
+      case cvc5::Kind::BITVECTOR_SHL : return shift(bits_of(t[0]), bits_of(t[1]), /*left=*/true, zero());
       case cvc5::Kind::BITVECTOR_LSHR: return shift(bits_of(t[0]), bits_of(t[1]), /*left=*/false, zero());
       case cvc5::Kind::BITVECTOR_ASHR: {
         const auto& a = bits_of(t[0]);
@@ -770,7 +760,7 @@ private:
         return shift(a, bits_of(t[1]), /*left=*/false, a.back());
       }
       case cvc5::Kind::ITE: {
-        const Bit   c = bool_of(t[0]);
+        const Bit c = bool_of(t[0]);
         const auto& x = bits_of(t[1]);
         const auto& y = bits_of(t[2]);
         if (bad_) {
@@ -783,7 +773,7 @@ private:
         return r;
       }
       case cvc5::Kind::SELECT: {  // a preset memory: a mux over its entries
-        const auto& e  = arr_.at(t[0]);
+        const auto& e = arr_.at(t[0]);
         const auto& ix = bits_of(t[1]);
         std::vector<Bit> r(w, zero());
         for (size_t k = 0; k < e.size() && !bad_; ++k) {
@@ -801,10 +791,10 @@ private:
   Bit emit_bool(const cvc5::Term& t) {
     switch (t.getKind()) {
       case cvc5::Kind::CONST_BOOLEAN: return t.getBooleanValue() ? one() : zero();
-      case cvc5::Kind::CONSTANT:
-      case cvc5::Kind::VARIABLE: {
+      case cvc5::Kind::CONSTANT     :
+      case cvc5::Kind::VARIABLE     : {
         const cvc5::Term rep = canon(t);
-        auto             it  = sym_bit_.find(rep);
+        auto it = sym_bit_.find(rep);
         if (it == sym_bit_.end()) {
           it = sym_bit_.emplace(rep, new_pi(rep, 0)).first;
         }
@@ -832,9 +822,9 @@ private:
         }
         return acc;
       }
-      case cvc5::Kind::IMPLIES: return or2(inv(bool_of(t[0])), bool_of(t[1]));
-      case cvc5::Kind::ITE: return mux(bool_of(t[0]), bool_of(t[1]), bool_of(t[2]));
-      case cvc5::Kind::EQUAL:
+      case cvc5::Kind::IMPLIES : return or2(inv(bool_of(t[0])), bool_of(t[1]));
+      case cvc5::Kind::ITE     : return mux(bool_of(t[0]), bool_of(t[1]), bool_of(t[2]));
+      case cvc5::Kind::EQUAL   :
       case cvc5::Kind::DISTINCT: {
         if (t.getNumChildren() != 2) {
           fail("nary-equality");  // n-ary DISTINCT is pairwise; the encoder never builds one
@@ -865,27 +855,27 @@ private:
       case cvc5::Kind::BITVECTOR_SGT: return slt(bits_of(t[1]), bits_of(t[0]));
       case cvc5::Kind::BITVECTOR_SLE: return inv(slt(bits_of(t[1]), bits_of(t[0])));
       case cvc5::Kind::BITVECTOR_SGE: return inv(slt(bits_of(t[0]), bits_of(t[1])));
-      default: fail(kind_name(t.getKind())); return zero();
+      default                       : fail(kind_name(t.getKind())); return zero();
     }
   }
 
-  Abc_Ntk_t*  ntk_ = nullptr;
-  Abc_Aig_t*  man_ = nullptr;
-  Bit         one_ = nullptr;
-  bool        bad_        = false;
-  bool        abstracted_ = false;
-  bool              native_arithmetic_ = false;
-  Arithmetic_engine engine_            = Arithmetic_engine::correspondence;
-  int         npi_ = 0;
+  Abc_Ntk_t* ntk_ = nullptr;
+  Abc_Aig_t* man_ = nullptr;
+  Bit one_ = nullptr;
+  bool bad_ = false;
+  bool abstracted_ = false;
+  bool native_arithmetic_ = false;
+  Arithmetic_engine engine_ = Arithmetic_engine::correspondence;
+  int npi_ = 0;
   std::string why_;
 
-  const Cone_merge_map*                           merge_ = nullptr;
+  const Cone_merge_map* merge_ = nullptr;
   std::unordered_map<cvc5::Term, std::vector<Bit>> bv_;
-  std::unordered_map<cvc5::Term, Bit>              bl_;
-  std::unordered_map<cvc5::Term, std::vector<Bit>> sym_pi_;   // representative -> its PIs
-  std::unordered_map<cvc5::Term, Bit>              sym_bit_;  // representative -> its PI (bool)
-  std::unordered_map<cvc5::Term, Entries>          arr_;      // memory terms, as entries
-  std::unordered_map<cvc5::Term, bool>             arr_okm_;
+  std::unordered_map<cvc5::Term, Bit> bl_;
+  std::unordered_map<cvc5::Term, std::vector<Bit>> sym_pi_;  // representative -> its PIs
+  std::unordered_map<cvc5::Term, Bit> sym_bit_;              // representative -> its PI (bool)
+  std::unordered_map<cvc5::Term, Entries> arr_;              // memory terms, as entries
+  std::unordered_map<cvc5::Term, bool> arr_okm_;
 };
 
 }  // namespace
@@ -905,10 +895,10 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   ensure_abc_started();
 
   Abc_Ntk_t* ntk = Abc_NtkAlloc(ABC_NTK_STRASH, ABC_FUNC_AIG, 1);
-  ntk->pName     = Extra_UtilStrsav(const_cast<char*>("lec_cone"));
+  ntk->pName = Extra_UtilStrsav(const_cast<char*>("lec_cone"));
 
   Blaster b(ntk, merge, engine);
-  Bit     po_bit = b.run(diff);
+  Bit po_bit = b.run(diff);
   if (b.bad() || po_bit == nullptr) {
     if (st != nullptr) {
       st->why = b.why();
@@ -920,7 +910,7 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   Abc_ObjAddFanin(po, po_bit);
   Abc_ObjAssignName(po, const_cast<char*>("diff"), nullptr);
   if (st != nullptr) {
-    st->pis  = b.pis();
+    st->pis = b.pis();
     st->ands = Abc_NtkNodeNum(ntk);
   }
   if (Abc_NtkCheck(ntk) == 0) {
@@ -934,7 +924,7 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   // EXACT: with an abstracted subterm the AIG over-approximates, so SAT proves
   // nothing (see Blaster::abstracted). Proven transfers either way.
   const bool exact = !b.abstracted();
-  const int  cst   = Abc_NtkMiterIsConstant(ntk);
+  const int cst = Abc_NtkMiterIsConstant(ntk);
   if (cst == 1) {
     Abc_NtkDelete(ntk);
     return Cone_verdict::Proven;
@@ -961,21 +951,21 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
     // The current CEC engine finds internal correspondences before solving the
     // output miter. The legacy Ivy prover below can miss those correspondences
     // between a mapped multiplier and its exact arithmetic expansion.
-    Gia_Man_t*       gia = Gia_ManStart(Abc_NtkObjNumMax(ntk));
+    Gia_Man_t* gia = Gia_ManStart(Abc_NtkObjNumMax(ntk));
     std::vector<int> literals(static_cast<size_t>(Abc_NtkObjNumMax(ntk)));
     literals[Abc_ObjId(Abc_AigConst1(ntk))] = 1;
     Abc_Obj_t* obj;
-    int        index;
+    int index;
     Abc_NtkForEachPi(ntk, obj, index) { literals[Abc_ObjId(obj)] = Gia_ManAppendCi(gia); }
     Abc_NtkForEachNode(ntk, obj, index) {
-      const int a              = literals[Abc_ObjFaninId0(obj)] ^ Abc_ObjFaninC0(obj);
-      const int c              = literals[Abc_ObjFaninId1(obj)] ^ Abc_ObjFaninC1(obj);
+      const int a = literals[Abc_ObjFaninId0(obj)] ^ Abc_ObjFaninC0(obj);
+      const int c = literals[Abc_ObjFaninId1(obj)] ^ Abc_ObjFaninC1(obj);
       literals[Abc_ObjId(obj)] = Gia_ManAppendAnd(gia, a, c);
     }
     if (engine == Arithmetic_engine::sweep) {
       Gia_Man_t* single = Gia_ManDup(gia);
       Gia_ManAppendCo(single, literals[Abc_ObjId(Abc_ObjRegular(po_bit))] ^ Abc_ObjIsComplement(po_bit));
-      Gia_Man_t* swept  = Cec5_ManSimulateTest3(single, backtrack_limit > 0 ? static_cast<int>(backtrack_limit) : 10000, 0);
+      Gia_Man_t* swept = Cec5_ManSimulateTest3(single, backtrack_limit > 0 ? static_cast<int>(backtrack_limit) : 10000, 0);
       const bool proven = swept != nullptr && Gia_ManPoNum(swept) == 1 && Gia_ManPoIsConst0(swept, 0);
       if (swept != nullptr) {
         Gia_ManStop(swept);
@@ -1001,7 +991,7 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
     }
     Cec_ParCec_t cec;
     Cec_ManCecSetDefaultParams(&cec);
-    cec.fSilent             = 1;
+    cec.fSilent = 1;
     // Start with cheap correspondence checks. CEC raises this limit as needed;
     // spending the entire cone limit on each initial candidate can stall large
     // multipliers before their useful internal correspondences are found.
@@ -1033,7 +1023,7 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   params.nItersMax = 1;
   params.nMiteringLimitLast = static_cast<int>(backtrack_limit);
   if (backtrack_limit > 0) {
-    params.nMiteringLimitStart  = static_cast<int>(backtrack_limit);
+    params.nMiteringLimitStart = static_cast<int>(backtrack_limit);
     params.nTotalBacktrackLimit = backtrack_limit;
   }
   // Fraiging's node inspections, a deterministic count (it replaced the wall
@@ -1048,52 +1038,40 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
 }
 struct Arithmetic_result {
   Cone_verdict verdict = Cone_verdict::Unknown;
-  Cone_stats   stats;
+  Cone_stats stats;
 };
 
-Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* stats,
-                                        const Cone_merge_map* merge) {
+Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* stats, const Cone_merge_map* merge) {
   // Each engine sees the original exact obligation, bounded by its conflict
   // limits; the LOWEST-index engine that settles wins (fork_race reveals in
   // index order), so the answer never depends on which engine is quicker on
   // this host. No candidate match or simulation result is itself sufficient to
   // prove equivalence.
-  const std::array engines{Arithmetic_engine::correspondence,
-                           Arithmetic_engine::ivy,
-                           Arithmetic_engine::sweep,
-                           Arithmetic_engine::ripple,
-                           Arithmetic_engine::tree,
-                           Arithmetic_engine::array};
-  const auto       race = fork_race<Arithmetic_result>(
+  const std::array engines{Arithmetic_engine::correspondence, Arithmetic_engine::ivy,  Arithmetic_engine::sweep,
+                           Arithmetic_engine::ripple,         Arithmetic_engine::tree, Arithmetic_engine::array};
+  const auto race = fork_race<Arithmetic_result>(
       static_cast<int>(engines.size()),
       [&](int i) {
         Arithmetic_result result;
         // A tenth of the cone's conflict limit per engine: six engines share
         // what the retired 250 ms wall stall used to allow one cone.
-        result.verdict = prove_one(diff,
-                                   std::max<int64_t>(100, (backtrack_limit > 0 ? backtrack_limit : kDefaultConeConflicts) / kArithmeticConflictShare),
-                                   &result.stats,
-                                   merge,
-                                   engines[i]);
+        result.verdict = prove_one(diff, std::max<int64_t>(100, (backtrack_limit > 0 ? backtrack_limit : kDefaultConeConflicts) / kArithmeticConflictShare),
+                                   &result.stats, merge, engines[i]);
         return result;
       },
       [](const Arithmetic_result& result) {
-        return std::to_string(static_cast<int>(result.verdict)) + " " + std::to_string(result.stats.pis) + " "
-               + std::to_string(result.stats.ands);
+        return std::to_string(static_cast<int>(result.verdict)) + " " + std::to_string(result.stats.pis) + " " + std::to_string(result.stats.ands);
       },
       [](std::string_view blob, Arithmetic_result& result) {
         std::istringstream input{std::string{blob}};
-        int                verdict;
-        if (!(input >> verdict >> result.stats.pis >> result.stats.ands) || verdict < 0
-            || verdict > static_cast<int>(Cone_verdict::Unknown)) {
+        int verdict;
+        if (!(input >> verdict >> result.stats.pis >> result.stats.ands) || verdict < 0 || verdict > static_cast<int>(Cone_verdict::Unknown)) {
           return false;
         }
         result.verdict = static_cast<Cone_verdict>(verdict);
         return true;
       },
-      [](int, const Arithmetic_result& result) {
-        return result.verdict == Cone_verdict::Proven || result.verdict == Cone_verdict::Refuted;
-      });
+      [](int, const Arithmetic_result& result) { return result.verdict == Cone_verdict::Proven || result.verdict == Cone_verdict::Refuted; });
   if (!race.forked) {
     return prove_one(diff, backtrack_limit, stats, merge);
   }
@@ -1109,9 +1087,7 @@ Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrac
 
 }  // namespace
 
-Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* st) {
-  return prove_one(diff, backtrack_limit, st, nullptr);
-}
+Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* st) { return prove_one(diff, backtrack_limit, st, nullptr); }
 
 // One streamed result: which cone, what verdict, and its size (diagnostics).
 namespace {
@@ -1129,24 +1105,20 @@ void put_u32(unsigned char* p, uint32_t v) {
 }
 
 uint32_t get_u32(const unsigned char* p) {
-  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U) | (static_cast<uint32_t>(p[2]) << 16U)
-         | (static_cast<uint32_t>(p[3]) << 24U);
+  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8U) | (static_cast<uint32_t>(p[2]) << 16U) | (static_cast<uint32_t>(p[3]) << 24U);
 }
 
 // One batch: every cone in a forked ABC child, in order, to completion.
-std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, std::vector<Cone_stats>* st,
-                                     const Cone_merge_map* merge);
+std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, std::vector<Cone_stats>* st, const Cone_merge_map* merge);
 }  // namespace
 
-std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t                    backtrack_limit,
-                                                int64_t /*work_ticks: see the header*/, std::vector<Cone_stats>* st,
-                                                const Cone_merge_map* merge) {
+std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t /*work_ticks: see the header*/,
+                                                std::vector<Cone_stats>* st, const Cone_merge_map* merge) {
   return batch_pass(diffs, backtrack_limit, st, merge);
 }
 
 namespace {
-std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, std::vector<Cone_stats>* st,
-                                     const Cone_merge_map* merge) {
+std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, std::vector<Cone_stats>* st, const Cone_merge_map* merge) {
   // Unknown = "not proven" = the cut stays in the cvc5 obligation, so every
   // early return below degrades soundly.
   std::vector<Cone_verdict> out(diffs.size(), Cone_verdict::Unknown);
@@ -1193,10 +1165,10 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
     }
     ensure_abc_started();
     for (size_t i = 0; i < diffs.size(); ++i) {
-      Cone_stats         one;
-      const Cone_verdict v = arithmetic[i] ? prove_arithmetic_portfolio(diffs[i], backtrack_limit, &one, merge)
-                                           : prove_one(diffs[i], backtrack_limit, &one, merge);
-      unsigned char      rec[kRecord];
+      Cone_stats one;
+      const Cone_verdict v
+          = arithmetic[i] ? prove_arithmetic_portfolio(diffs[i], backtrack_limit, &one, merge) : prove_one(diffs[i], backtrack_limit, &one, merge);
+      unsigned char rec[kRecord];
       put_u32(rec, static_cast<uint32_t>(i));
       rec[4] = static_cast<unsigned char>(v);
       put_u32(rec + 5, static_cast<uint32_t>(one.pis));
@@ -1212,7 +1184,7 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
   // ---- parent: collect every record until the child closes its pipe -------
   close(fds[1]);
   unsigned char rec[kRecord];
-  size_t        have = 0;
+  size_t have = 0;
   for (;;) {
     const ssize_t n = read(fds[0], rec + have, kRecord - have);
     if (n < 0 && errno == EINTR) {
@@ -1225,16 +1197,16 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
     if (have < kRecord) {
       continue;
     }
-    have               = 0;
+    have = 0;
     const uint32_t idx = get_u32(rec);
-    const auto     v   = static_cast<Cone_verdict>(rec[4]);
+    const auto v = static_cast<Cone_verdict>(rec[4]);
     if (idx < out.size() && rec[4] <= static_cast<unsigned char>(Cone_verdict::Unknown)) {
       out[idx] = v;
     }
-    const auto pis  = static_cast<int>(get_u32(rec + 5));
+    const auto pis = static_cast<int>(get_u32(rec + 5));
     const auto ands = static_cast<int>(get_u32(rec + 9));
     if (st != nullptr && idx < st->size()) {
-      (*st)[idx].pis  = pis;
+      (*st)[idx].pis = pis;
       (*st)[idx].ands = ands;
     }
     // Counted work for the caller's shared allowance (livehd::work_clock): a
@@ -1248,10 +1220,8 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
   // Nothing kills this child: any signal or a non-zero exit is an ABC crash, and
   // it must not read as "every cone stays Unknown".
   if (WIFSIGNALED(status) || (WIFEXITED(status) && WEXITSTATUS(status) != 0)) {
-    std::fprintf(stderr,
-                 "livehd:error: lec ABC cone-proof child died (%s %d): this is a crash, not an undecided proof\n",
-                 WIFSIGNALED(status) ? "signal" : "exit",
-                 WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
+    std::fprintf(stderr, "livehd:error: lec ABC cone-proof child died (%s %d): this is a crash, not an undecided proof\n",
+                 WIFSIGNALED(status) ? "signal" : "exit", WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
     std::abort();
   }
   return out;
@@ -1264,9 +1234,9 @@ std::vector<Bit> const_bits(Abc_Ntk_t* ntk, const cvc5::Term& t) {
   if (t.isNull() || t.getKind() != cvc5::Kind::CONST_BITVECTOR) {
     return {};
   }
-  const std::string v   = t.getBitVectorValue(2);
-  Bit               one = Abc_AigConst1(ntk);
-  std::vector<Bit>  r(v.size());
+  const std::string v = t.getBitVectorValue(2);
+  Bit one = Abc_AigConst1(ntk);
+  std::vector<Bit> r(v.size());
   for (size_t i = 0; i < v.size(); ++i) {
     r[i] = v[v.size() - 1 - i] == '1' ? one : Abc_ObjNot(one);
   }
@@ -1278,14 +1248,14 @@ std::vector<Bit> const_bits(Abc_Ntk_t* ntk, const cvc5::Term& t) {
 // and registers named after design signals so a later version can be matched
 // by name. Literal 2*v+c; var 0 is constant 0; then inputs, registers, ANDs.
 struct Lit_model {
-  std::vector<std::string>        pis, regs;  // sorted names
-  std::vector<int>                next;       // per register
+  std::vector<std::string> pis, regs;  // sorted names
+  std::vector<int> next;               // per register
   std::vector<std::array<int, 2>> ands;
-  int                             target = 0;  // bad: assumes held so far, property fails
-  int                             ok     = 1;  // assumes held so far
-  bool                            exact  = false;
-  int  nvars() const { return 1 + static_cast<int>(pis.size() + regs.size() + ands.size()); }
-  int  reg_var(size_t i) const { return 1 + static_cast<int>(pis.size() + i); }
+  int target = 0;  // bad: assumes held so far, property fails
+  int ok = 1;      // assumes held so far
+  bool exact = false;
+  int nvars() const { return 1 + static_cast<int>(pis.size() + regs.size() + ands.size()); }
+  int reg_var(size_t i) const { return 1 + static_cast<int>(pis.size() + i); }
 };
 
 std::string esc_name(std::string_view s) {
@@ -1301,8 +1271,7 @@ std::string esc_name(std::string_view s) {
 }
 
 std::string model_text(const Lit_model& m) {
-  std::string s = std::format("lhdm1 {} {} {} {} {} {}\n", m.pis.size(), m.regs.size(), m.ands.size(), m.target, m.ok,
-                              m.exact ? 1 : 0);
+  std::string s = std::format("lhdm1 {} {} {} {} {} {}\n", m.pis.size(), m.regs.size(), m.ands.size(), m.target, m.ok, m.exact ? 1 : 0);
   for (const auto& p : m.pis) {
     s += esc_name(p) + "\n";
   }
@@ -1318,8 +1287,7 @@ std::string model_text(const Lit_model& m) {
 std::string unesc_name(std::string_view s) {  // inverse of esc_name
   std::string o;
   for (size_t i = 0; i < s.size(); ++i) {
-    if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i + 1]))
-        && std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
+    if (s[i] == '%' && i + 2 < s.size() && std::isxdigit(static_cast<unsigned char>(s[i + 1])) && std::isxdigit(static_cast<unsigned char>(s[i + 2]))) {
       o += static_cast<char>(std::stoi(std::string{s.substr(i + 1, 2)}, nullptr, 16));
       i += 2;
     } else {
@@ -1331,9 +1299,9 @@ std::string unesc_name(std::string_view s) {  // inverse of esc_name
 
 bool model_parse(const std::string& s, Lit_model& m) {
   std::istringstream in{s};
-  std::string        tag;
-  size_t             np = 0, nr = 0, na = 0;
-  int                ex = 0;
+  std::string tag;
+  size_t np = 0, nr = 0, na = 0;
+  int ex = 0;
   if (!(in >> tag >> np >> nr >> na >> m.target >> m.ok >> ex) || tag != "lhdm1") {
     return false;
   }
@@ -1362,8 +1330,8 @@ std::string read_file(const std::string& path) {
     return {};
   }
   std::string s;
-  char        buf[65536];
-  size_t      n;
+  char buf[65536];
+  size_t n;
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) {
     s.append(buf, n);
   }
@@ -1373,7 +1341,7 @@ std::string read_file(const std::string& path) {
 
 void write_file(const std::string& path, const std::string& s) {  // atomic: tmp + rename
   const std::string tmp = path + ".tmp" + std::to_string(getpid());
-  std::FILE*        f   = std::fopen(tmp.c_str(), "wb");
+  std::FILE* f = std::fopen(tmp.c_str(), "wb");
   if (f == nullptr) {
     return;
   }
@@ -1387,11 +1355,10 @@ void write_file(const std::string& path, const std::string& s) {  // atomic: tmp
 
 // The cone of `target` (and `ok`) in `ntk`. `reg_name` names each latch
 // output; a name used twice makes the model unusable (empty).
-std::optional<Lit_model> extract_model(Abc_Ntk_t* ntk, Bit target, Bit ok,
-                                       const std::unordered_map<Abc_Obj_t*, std::string>& reg_name, bool exact) {
-  const Abc_Obj_t*                  c1 = Abc_AigConst1(ntk);
-  std::vector<Abc_Obj_t*>           pis, bos, ands;
-  std::unordered_set<Abc_Obj_t*>    seen;
+std::optional<Lit_model> extract_model(Abc_Ntk_t* ntk, Bit target, Bit ok, const std::unordered_map<Abc_Obj_t*, std::string>& reg_name, bool exact) {
+  const Abc_Obj_t* c1 = Abc_AigConst1(ntk);
+  std::vector<Abc_Obj_t*> pis, bos, ands;
+  std::unordered_set<Abc_Obj_t*> seen;
   std::vector<std::pair<Abc_Obj_t*, bool>> st;  // (object, fanins done)
   auto push = [&](Bit b) {
     Abc_Obj_t* o = Abc_ObjRegular(b);
@@ -1427,7 +1394,7 @@ std::optional<Lit_model> extract_model(Abc_Ntk_t* ntk, Bit target, Bit ok,
       return std::nullopt;
     }
   }
-  Lit_model                               m;
+  Lit_model m;
   std::unordered_map<const Abc_Obj_t*, int> var;
   std::vector<std::pair<std::string, Abc_Obj_t*>> pn, rn;
   for (auto* p : pis) {
@@ -1463,7 +1430,7 @@ std::optional<Lit_model> extract_model(Abc_Ntk_t* ntk, Bit target, Bit ok,
   }
   auto lit = [&](Bit b) {
     const Abc_Obj_t* o = Abc_ObjRegular(b);
-    const int        c = Abc_ObjIsComplement(b) ? 1 : 0;
+    const int c = Abc_ObjIsComplement(b) ? 1 : 0;
     return o == c1 ? 1 ^ c : 2 * var.at(o) + c;
   };
   for (auto* a : ands) {  // post-order: fanins first
@@ -1474,19 +1441,18 @@ std::optional<Lit_model> extract_model(Abc_Ntk_t* ntk, Bit target, Bit ok,
     m.next.push_back(lit(Abc_ObjChild0(Abc_ObjFanin0(Abc_ObjFanin0(o)))));
   }
   m.target = lit(target);
-  m.ok     = lit(ok);
-  m.exact  = exact;
+  m.ok = lit(ok);
+  m.exact = exact;
   return m;
 }
 
 // Builds an ABC network from models that share inputs by name. `out` gets the
 // literal-to-AIG map of each model and returns the single output.
-Abc_Ntk_t* build_ntk(const std::vector<const Lit_model*>& ms,
-                     const std::function<Bit(Abc_Aig_t*, const std::vector<std::vector<Bit>>&)>& out) {
+Abc_Ntk_t* build_ntk(const std::vector<const Lit_model*>& ms, const std::function<Bit(Abc_Aig_t*, const std::vector<std::vector<Bit>>&)>& out) {
   Abc_Ntk_t* ntk = Abc_NtkAlloc(ABC_NTK_STRASH, ABC_FUNC_AIG, 1);
-  ntk->pName     = Extra_UtilStrsav(const_cast<char*>("lhd_reuse"));
-  auto*      man = static_cast<Abc_Aig_t*>(ntk->pManFunc);
-  const Bit  one = Abc_AigConst1(ntk);
+  ntk->pName = Extra_UtilStrsav(const_cast<char*>("lhd_reuse"));
+  auto* man = static_cast<Abc_Aig_t*>(ntk->pManFunc);
+  const Bit one = Abc_AigConst1(ntk);
   std::map<std::string, Bit> pi;
   for (const auto* m : ms) {
     for (const auto& n : m->pis) {
@@ -1497,20 +1463,20 @@ Abc_Ntk_t* build_ntk(const std::vector<const Lit_model*>& ms,
       }
     }
   }
-  std::vector<std::vector<Bit>>        val(ms.size());
+  std::vector<std::vector<Bit>> val(ms.size());
   std::vector<std::vector<Abc_Obj_t*>> bis(ms.size());
   for (size_t k = 0; k < ms.size(); ++k) {
     const auto& m = *ms[k];
     val[k].assign(static_cast<size_t>(m.nvars()), nullptr);
     val[k][0] = Abc_ObjNot(one);
-    size_t v  = 1;
+    size_t v = 1;
     for (const auto& n : m.pis) {
       val[k][v++] = pi[n];
     }
     for (size_t i = 0; i < m.regs.size(); ++i) {
-      Abc_Obj_t*        l  = Abc_NtkCreateLatch(ntk);
-      Abc_Obj_t*        bi = Abc_NtkCreateBi(ntk);
-      Abc_Obj_t*        bo = Abc_NtkCreateBo(ntk);
+      Abc_Obj_t* l = Abc_NtkCreateLatch(ntk);
+      Abc_Obj_t* bi = Abc_NtkCreateBi(ntk);
+      Abc_Obj_t* bo = Abc_NtkCreateBo(ntk);
       const std::string nm = "m" + std::to_string(k) + ":" + m.regs[i];
       Abc_ObjAddFanin(l, bi);
       Abc_ObjAddFanin(bo, l);
@@ -1547,12 +1513,12 @@ using Cube = std::vector<std::pair<int, bool>>;
 
 Bit inv_bit(Abc_Aig_t* man, const std::vector<Bit>& val, const Lit_model& m, const std::vector<Cube>& inv) {
   const Bit one = Abc_ObjNot(val[0]);  // var 0 is constant 0
-  Bit       all = one;
+  Bit all = one;
   for (const auto& c : inv) {
     Bit cube = one;
     for (auto [r, v] : c) {
       const Bit q = val[static_cast<size_t>(m.reg_var(static_cast<size_t>(r)))];
-      cube        = Abc_AigAnd(man, cube, v ? q : Abc_ObjNot(q));
+      cube = Abc_AigAnd(man, cube, v ? q : Abc_ObjNot(q));
     }
     all = Abc_AigAnd(man, all, Abc_ObjNot(cube));
   }
@@ -1571,17 +1537,17 @@ std::vector<Cube> inv_parse(const std::string& s, const Lit_model& m) {
   for (size_t i = 0; i < m.regs.size(); ++i) {
     ix[esc_name(m.regs[i])] = static_cast<int>(i);
   }
-  std::vector<Cube>  out;
+  std::vector<Cube> out;
   std::istringstream in{s};
-  std::string        line;
+  std::string line;
   while (std::getline(in, line)) {
     if (line.starts_with("#")) {
       continue;
     }
     std::istringstream ls{line};
-    std::string        tok;
-    Cube               c;
-    bool               known = true;
+    std::string tok;
+    Cube c;
+    bool known = true;
     while (ls >> tok) {
       auto it = tok.size() > 2 ? ix.find(tok.substr(2)) : ix.end();
       if (it == ix.end()) {
@@ -1624,8 +1590,7 @@ bool houdini(const Lit_model& m, std::vector<Cube>& inv) {
   Aig_Man_t* aig = Abc_NtkToDar(ntk, 0, 1);
   Abc_NtkDelete(ntk);
   // LHD_TEST_HOUDINI_ABORT forces this path (test only)
-  if (aig == nullptr || Aig_ManRegNum(aig) != static_cast<int>(m.regs.size())
-      || std::getenv("LHD_TEST_HOUDINI_ABORT") != nullptr) {
+  if (aig == nullptr || Aig_ManRegNum(aig) != static_cast<int>(m.regs.size()) || std::getenv("LHD_TEST_HOUDINI_ABORT") != nullptr) {
     if (aig != nullptr) {
       Aig_ManStop(aig);
     }
@@ -1635,12 +1600,12 @@ bool houdini(const Lit_model& m, std::vector<Cube>& inv) {
   // One frame as a combinational circuit: latch outputs become inputs and
   // latch inputs outputs, so each output gets its own variable, none forced.
   const int nreg = Aig_ManRegNum(aig);
-  const int npi  = Saig_ManPiNum(aig);
-  const int npo  = Saig_ManPoNum(aig);
+  const int npi = Saig_ManPiNum(aig);
+  const int npo = Saig_ManPoNum(aig);
   Aig_ManSetRegNum(aig, 0);
-  Cnf_Dat_t*  cnf = Cnf_Derive(aig, Aig_ManCoNum(aig));
-  auto*       s   = static_cast<sat_solver*>(Cnf_DataWriteIntoSolver(cnf, 1, 0));
-  bool        proved = false;
+  Cnf_Dat_t* cnf = Cnf_Derive(aig, Aig_ManCoNum(aig));
+  auto* s = static_cast<sat_solver*>(Cnf_DataWriteIntoSolver(cnf, 1, 0));
+  bool proved = false;
   if (s != nullptr && nreg == static_cast<int>(m.regs.size())) {
     auto lo = [&](int r) { return cnf->pVarNums[Aig_ObjId(Aig_ManCi(aig, npi + r))]; };
     auto li = [&](int r) { return cnf->pVarNums[Aig_ObjId(Aig_ManCo(aig, npo + r))]; };
@@ -1671,12 +1636,12 @@ bool houdini(const Lit_model& m, std::vector<Cube>& inv) {
         }
         if (sat_solver_solve(s, as.data(), as.data() + as.size(), 100000, 0, 0, 0) != l_False) {
           alive[j] = 0;
-          changed  = true;
+          changed = true;
         }
       }
     }
     std::vector<Cube> keep;
-    std::vector<lit>  as;
+    std::vector<lit> as;
     for (size_t k = 0; k < inv.size(); ++k) {
       if (alive[k]) {
         keep.push_back(inv[k]);
@@ -1685,7 +1650,7 @@ bool houdini(const Lit_model& m, std::vector<Cube>& inv) {
     }
     as.push_back(Abc_Var2Lit(cnf->pVarNums[Aig_ObjId(Aig_ManCo(aig, 0))], 0));
     proved = sat_solver_solve(s, as.data(), as.data() + as.size(), 100000, 0, 0, 0) == l_False;
-    inv    = std::move(keep);
+    inv = std::move(keep);
   } else {
     inv.clear();
   }
@@ -1711,18 +1676,18 @@ bool pdr_prove(const Lit_model& m, std::vector<Cube>& inv, int conflicts) {
   }
   Pdr_Par_t pars;
   Pdr_ManSetDefaultParams(&pars);
-  pars.nTimeOut   = 0;  // never a wall clock (owner rule 2026-12-02): a total conflict count
+  pars.nTimeOut = 0;  // never a wall clock (owner rule 2026-12-02): a total conflict count
   pars.nConfLimit = std::max(1, conflicts);
-  pars.fSilent    = 1;
+  pars.fSilent = 1;
   Abc_FrameSetInv(nullptr);
   const int rv = Pdr_ManSolve(aig, &pars);
   if (rv == 1) {
     if (Vec_Int_t* v = Abc_FrameGetGlobalFrame()->pAbcWlcInv; v != nullptr && Vec_IntSize(v) > 0) {
       int* p = Vec_IntArray(v);
-      int  n = p[0], at = 1;
+      int n = p[0], at = 1;
       for (int c = 0; c < n; ++c) {
         const int len = p[at++];
-        Cube      cube;
+        Cube cube;
         for (int i = 0; i < len; ++i, ++at) {
           if (p[at] >= 0) {
             cube.emplace_back(Abc_Lit2Var(p[at]), !Abc_LitIsCompl(p[at]));
@@ -1763,7 +1728,7 @@ int comb_equal(const Lit_model& a, const Lit_model& b) {
   };
   auto blast = [&](const Lit_model& m) {
     std::vector<int> val(static_cast<size_t>(m.nvars()));
-    val[0]   = 0;
+    val[0] = 0;
     size_t v = 1;
     for (const auto& n : m.pis) {
       val[v++] = input("i:" + n);
@@ -1783,7 +1748,7 @@ int comb_equal(const Lit_model& a, const Lit_model& b) {
   };
   const auto oa = blast(a);
   const auto ob = blast(b);
-  bool       same = true;
+  bool same = true;
   for (size_t i = 0; i < oa.size() && same; ++i) {
     same = oa[i] == ob[i];  // structural hashing already merged it
   }
@@ -1848,14 +1813,14 @@ int dsec_equal(const Lit_model& a, const Lit_model& b, int conflicts) {
   } else if (Aig_Man_t* aig = Abc_NtkToDar(ntk, 0, 1); aig != nullptr) {
     Fra_Sec_t sp;
     Fra_SecSetDefaultParams(&sp);
-    sp.TimeLimit      = 0;  // never a wall clock: the global induction conflict count bounds it
+    sp.TimeLimit = 0;  // never a wall clock: the global induction conflict count bounds it
     sp.nBTLimitGlobal = std::max(1, conflicts);
-    sp.fSilent        = 1;
-    sp.fVerbose       = 0;
-    sp.fUsePdr        = 0;  // SAT sweeping + induction only: PDR, interpolation and
+    sp.fSilent = 1;
+    sp.fVerbose = 0;
+    sp.fUsePdr = 0;         // SAT sweeping + induction only: PDR, interpolation and
     sp.fInterpolation = 0;  // BDD reachability would re-prove the property itself
-    sp.fReachability  = 0;
-    rv           = Fra_FraigSec(aig, &sp, nullptr);
+    sp.fReachability = 0;
+    rv = Fra_FraigSec(aig, &sp, nullptr);
     Aig_ManStop(aig);
   }
   Abc_NtkDelete(ntk);
@@ -1883,7 +1848,7 @@ int dsec_bounded(const Lit_model& a, const Lit_model& b, int conflicts) {
   }
   close(fds[1]);
   unsigned char r = 0;
-  ssize_t       n = 0;
+  ssize_t n = 0;
   while ((n = read(fds[0], &r, 1)) < 0 && errno == EINTR) {
   }
   if (n != 1) {
@@ -1899,23 +1864,23 @@ constexpr int kKeepModels = 3;  // past models kept per property for reuse=equiv
 
 // One stored answer: what a run concluded for this model.
 struct Stored_answer {
-  int         frame     = kSeqUnknown;
-  int         frames    = 0;
-  bool        unbounded = false;
-  bool        exact     = false;
+  int frame = kSeqUnknown;
+  int frames = 0;
+  bool unbounded = false;
+  bool exact = false;
   std::string run;  // the lhd run that stored it
 };
 
 std::optional<Stored_answer> answer_parse(const std::string& s) {
   std::istringstream in{s};
-  Stored_answer      a;
-  int                u = 0, e = 0;
+  Stored_answer a;
+  int u = 0, e = 0;
   if (!(in >> a.frame >> a.frames >> u >> e)) {
     return std::nullopt;
   }
   in >> a.run;
   a.unbounded = u != 0;
-  a.exact     = e != 0;
+  a.exact = e != 0;
   return a;
 }
 
@@ -1923,12 +1888,12 @@ std::optional<Stored_answer> answer_parse(const std::string& s) {
 using Trace = std::vector<std::unordered_set<std::string>>;
 
 Trace trace_parse(const std::string& s) {
-  Trace              t;
+  Trace t;
   std::istringstream in{s};
-  std::string        line;
+  std::string line;
   while (std::getline(in, line)) {
     std::istringstream ls{line};
-    std::string        tok;
+    std::string tok;
     t.emplace_back();
     while (ls >> tok) {
       t.back().insert(tok);
@@ -1947,7 +1912,7 @@ int replay(const Lit_model& m, const Trace& tr, int frames) {
     pn.push_back(esc_name(p));
   }
   auto bit = [&](int l) { return static_cast<uint8_t>(v[static_cast<size_t>(l >> 1)] ^ (l & 1)); };
-  int  hit = -1;
+  int hit = -1;
   for (int f = 0; f < frames; ++f) {
     size_t x = 1;
     for (const auto& p : pn) {
@@ -1984,10 +1949,10 @@ bool model_bmc_clean(const Lit_model& m, int frames, int conflicts) {
   Saig_ParBmc_t pars;
   Saig_ParBmcSetDefaultParams(&pars);
   pars.nFramesMax = frames;
-  pars.nTimeOut   = 0;  // a conflict count, never a wall clock
+  pars.nTimeOut = 0;  // a conflict count, never a wall clock
   pars.nConfLimit = conflicts;
-  pars.fSilent    = 1;
-  const int rv    = Abc_NtkDarBmc3(ntk, &pars, 0);
+  pars.fSilent = 1;
+  const int rv = Abc_NtkDarBmc3(ntk, &pars, 0);
   Abc_NtkDelete(ntk);
   return rv == 1 || (rv == -1 && pars.iFrame + 1 >= frames);
 }
@@ -1997,14 +1962,14 @@ bool model_bmc_clean(const Lit_model& m, int frames, int conflicts) {
 // registers whose value differs from the one cvc5 chose.
 void replay_debug(const Lit_model& m, const char* file, const std::string& name, int frames) {
   std::istringstream in{read_file(file)};
-  std::string        line, want = esc_name(name);
-  bool               mine = false;
-  int                at   = -1;
+  std::string line, want = esc_name(name);
+  bool mine = false;
+  int at = -1;
   std::map<std::pair<int, std::string>, char> pi_bit, reg_bit;  // (cycle, escaped bit name) -> '0'/'1'
   while (std::getline(in, line)) {
     std::istringstream ls{line};
-    std::string        tag, nm, val;
-    int                c = 0;
+    std::string tag, nm, val;
+    int c = 0;
     ls >> tag;
     if (tag == "P") {
       ls >> nm >> c;
@@ -2012,7 +1977,7 @@ void replay_debug(const Lit_model& m, const char* file, const std::string& name,
         break;
       }
       mine = nm == want;
-      at   = c;
+      at = c;
       continue;
     }
     if (!mine || !(ls >> c >> nm >> val)) {
@@ -2043,15 +2008,15 @@ void replay_debug(const Lit_model& m, const char* file, const std::string& name,
   }
   std::vector<uint8_t> v(static_cast<size_t>(m.nvars()), 0), st(m.regs.size(), 0);
   auto bit = [&](int l) { return static_cast<uint8_t>(v[static_cast<size_t>(l >> 1)] ^ (l & 1)); };
-  int  shown = 0;
+  int shown = 0;
   for (int f = 0; f <= at && f < frames; ++f) {
     size_t x = 1;
     for (const auto& p : pn) {
       auto it = pi_bit.find({f, p});
-      v[x++]  = it != pi_bit.end() && it->second == '1' ? 1 : 0;
+      v[x++] = it != pi_bit.end() && it->second == '1' ? 1 : 0;
     }
     std::string diff;
-    int         nd = 0;
+    int nd = 0;
     for (size_t i = 0; i < st.size(); ++i) {
       v[x++] = st[i];
       auto it = reg_bit.find({f, rn[i]});
@@ -2078,14 +2043,14 @@ void replay_debug(const Lit_model& m, const char* file, const std::string& name,
 Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   Seq_answer ans;
   Abc_Ntk_t* ntk = Abc_NtkAlloc(ABC_NTK_STRASH, ABC_FUNC_AIG, 1);
-  ntk->pName     = Extra_UtilStrsav(const_cast<char*>("lhd_bmc"));
-  auto*     man  = static_cast<Abc_Aig_t*>(ntk->pManFunc);
-  const Bit one  = Abc_AigConst1(ntk);
+  ntk->pName = Extra_UtilStrsav(const_cast<char*>("lhd_bmc"));
+  auto* man = static_cast<Abc_Aig_t*>(ntk->pManFunc);
+  const Bit one = Abc_AigConst1(ntk);
   const Bit zero = Abc_ObjNot(one);
-  std::vector<std::pair<Abc_Obj_t*, Bit>> next;  // latch input, its next value
+  std::vector<std::pair<Abc_Obj_t*, Bit>> next;          // latch input, its next value
   std::unordered_map<Abc_Obj_t*, std::string> reg_name;  // latch output -> stable name
   auto latch = [&](std::string name) {
-    Abc_Obj_t* l  = Abc_NtkCreateLatch(ntk);
+    Abc_Obj_t* l = Abc_NtkCreateLatch(ntk);
     Abc_Obj_t* bi = Abc_NtkCreateBi(ntk);
     Abc_Obj_t* bo = Abc_NtkCreateBo(ntk);
     Abc_ObjAddFanin(l, bi);
@@ -2109,7 +2074,7 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     while ((1 << kb) <= limit) {
       ++kb;
     }
-    std::vector<Bit>        cnt;
+    std::vector<Bit> cnt;
     std::vector<Abc_Obj_t*> cnt_bi;
     for (int i = 0; i < kb; ++i) {
       auto [bi, bo] = latch(nm + std::to_string(i));
@@ -2122,7 +2087,7 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     Bit lt = zero;  // unsigned, LSB to MSB
     for (size_t i = 0; i < cnt.size(); ++i) {
       const Bit h = ((k >> i) & 1) ? one : zero;
-      lt          = Abc_AigMux(man, Abc_AigXor(man, cnt[i], h), Abc_AigAnd(man, Abc_ObjNot(cnt[i]), h), lt);
+      lt = Abc_AigMux(man, Abc_AigXor(man, cnt[i], h), Abc_AigAnd(man, Abc_ObjNot(cnt[i]), h), lt);
     }
     return lt;
   };
@@ -2149,7 +2114,7 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   Bit in_reset = zero;
   if (m.reset_hold > 0) {
     auto [cnt, cnt_bi] = counter(m.reset_hold, "_rc");
-    in_reset           = less(cnt, m.reset_hold);
+    in_reset = less(cnt, m.reset_hold);
     step(cnt, cnt_bi, in_reset);
   }
   const Seq_prop& p = m.props[pix];
@@ -2157,8 +2122,8 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   Bit is_last = one, at_now = zero;
   if (p.mode != 0) {
     auto [fc, fc_bi] = counter(m.frames, "_fc");
-    is_last          = equal(fc, m.frames - 1);
-    at_now           = p.at >= 0 ? equal(fc, p.at) : zero;
+    is_last = equal(fc, m.frames - 1);
+    at_now = p.at >= 0 ? equal(fc, p.at) : zero;
     step(fc, fc_bi, Abc_ObjNot(is_last));
   }
 
@@ -2174,16 +2139,16 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     }
     b.preset(pin.sym, std::move(r));
   }
-  std::vector<std::vector<Bit>>        cur(m.regs.size());
+  std::vector<std::vector<Bit>> cur(m.regs.size());
   std::vector<std::vector<Abc_Obj_t*>> cur_bi(m.regs.size());
   for (size_t ri = 0; ri < m.regs.size(); ++ri) {
-    const auto&    r    = m.regs[ri];
-    const uint32_t w    = r.cur.getSort().getBitVectorSize();
-    auto           init = const_bits(ntk, r.init);
-    const std::string rn   = r.cur.hasSymbol() ? r.cur.getSymbol() : "r" + std::to_string(ri);
+    const auto& r = m.regs[ri];
+    const uint32_t w = r.cur.getSort().getBitVectorSize();
+    auto init = const_bits(ntk, r.init);
+    const std::string rn = r.cur.hasSymbol() ? r.cur.getSymbol() : "r" + std::to_string(ri);
     for (uint32_t i = 0; i < w; ++i) {
       auto [bi, bo] = latch(rn + "_b" + std::to_string(i));
-      const Bit iv  = i < init.size() ? init[i] : pi("init:" + rn + "_b" + std::to_string(i));
+      const Bit iv = i < init.size() ? init[i] : pi("init:" + rn + "_b" + std::to_string(i));
       cur[ri].push_back(Abc_AigMux(man, started, bo, iv));
       cur_bi[ri].push_back(bi);
     }
@@ -2192,17 +2157,17 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   // Memories: one latch per entry bit, free initial contents (as in cvc5).
   std::vector<std::vector<std::vector<Abc_Obj_t*>>> mem_bi(m.mems.size());
   for (size_t mi = 0; mi < m.mems.size(); ++mi) {
-    const auto&       mm = m.mems[mi];
-    const auto        so = mm.cur.getSort();
-    const uint32_t    aw = so.getArrayIndexSort().getBitVectorSize();
-    const uint32_t    dw = so.getArrayElementSort().getBitVectorSize();
+    const auto& mm = m.mems[mi];
+    const auto so = mm.cur.getSort();
+    const uint32_t aw = so.getArrayIndexSort().getBitVectorSize();
+    const uint32_t dw = so.getArrayElementSort().getBitVectorSize();
     const std::string nm = mm.cur.hasSymbol() ? mm.cur.getSymbol() : "mem" + std::to_string(mi);
-    Blaster::Entries  ent(size_t{1} << aw);
+    Blaster::Entries ent(size_t{1} << aw);
     mem_bi[mi].resize(ent.size());
     for (size_t k = 0; k < ent.size(); ++k) {
       for (uint32_t i = 0; i < dw; ++i) {
         const std::string bn = nm + "[" + std::to_string(k) + "]_b" + std::to_string(i);
-        auto [bi, bo]        = latch(bn);
+        auto [bi, bo] = latch(bn);
         ent[k].push_back(Abc_AigMux(man, started, bo, pi("init:" + bn)));
         mem_bi[mi][k].push_back(bi);
       }
@@ -2228,8 +2193,8 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     }
   }
   for (size_t ri = 0; ri < m.regs.size(); ++ri) {
-    const auto& r  = m.regs[ri];
-    auto        nb = b.run_bv(r.next);
+    const auto& r = m.regs[ri];
+    auto nb = b.run_bv(r.next);
     if (b.bad() || nb.size() != cur[ri].size()) {
       return fail(b.bad() ? b.why() : "next-state width");
     }
@@ -2249,9 +2214,9 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   }
   auto [v_bi, viol] = latch("_viol");
   next.emplace_back(v_bi, Abc_AigOr(man, viol, Abc_ObjNot(e_now)));
-  const Bit ok     = Abc_AigAnd(man, Abc_ObjNot(viol), e_now);
+  const Bit ok = Abc_AigAnd(man, Abc_ObjNot(viol), e_now);
   const Bit window = p.always ? one : Abc_ObjNot(in_reset);
-  Bit       target = zero;
+  Bit target = zero;
   if (p.mode == 1) {
     target = Abc_AigAnd(man, ok, is_last);
   } else {
@@ -2264,7 +2229,7 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
       target = Abc_AigAnd(man, ok, failing);
     } else {
       auto [f_bi, failed] = latch("_failed");  // failed exactly at cycle `at`, envs still holding
-      const Bit hit       = Abc_AigAnd(man, Abc_AigAnd(man, at_now, failing), ok);
+      const Bit hit = Abc_AigAnd(man, Abc_AigAnd(man, at_now, failing), ok);
       next.emplace_back(f_bi, Abc_AigOr(man, failed, hit));
       target = Abc_AigAnd(man, Abc_AigAnd(man, ok, is_last), Abc_AigOr(man, failed, hit));
     }
@@ -2313,20 +2278,20 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
 
   // Cross-version reuse and PDR (mode 0), on the property's own cone.
   std::optional<Lit_model> lm;
-  const bool               dbg         = livehd::debug::env<"LHD_REUSE_DEBUG">() != nullptr;
-  const char*              replay_file = livehd::debug::env<"LHD_REPLAY">();
+  const bool dbg = livehd::debug::env<"LHD_REUSE_DEBUG">() != nullptr;
+  const char* replay_file = livehd::debug::env<"LHD_REPLAY">();
   if (p.mode == 0 && (!p.store.empty() || p.pdr || replay_file != nullptr)) {
     lm = extract_model(ntk, target, ok, reg_name, ans.exact);
     if (dbg) {
-      std::fprintf(stderr, "reuse[%zu]: model %s pis=%zu regs=%zu ands=%zu store=%s\n", pix, lm ? "ok" : "none",
-                   lm ? lm->pis.size() : 0, lm ? lm->regs.size() : 0, lm ? lm->ands.size() : 0, p.store.c_str());
+      std::fprintf(stderr, "reuse[%zu]: model %s pis=%zu regs=%zu ands=%zu store=%s\n", pix, lm ? "ok" : "none", lm ? lm->pis.size() : 0,
+                   lm ? lm->regs.size() : 0, lm ? lm->ands.size() : 0, p.store.c_str());
     }
   }
   if (lm && replay_file != nullptr && !p.name.empty()) {
     replay_debug(*lm, replay_file, p.name, m.frames);
   }
   const std::string& dir = p.store;
-  std::vector<Cube>  seed;  // cubes of the old invariant that are still inductive
+  std::vector<Cube> seed;            // cubes of the old invariant that are still inductive
   auto finish = [&](Seq_answer a) {  // keep what this run concluded for the next version
     if (lm && !dir.empty() && a.frame != kSeqUnknown) {
       const std::string txt = model_text(*lm);
@@ -2338,8 +2303,8 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
         }
       }
       write_file(dir + "/model.txt", txt);
-      write_file(dir + "/answer.txt", std::format("{} {} {} {} {}\n", a.frame, m.frames, a.unbounded ? 1 : 0, a.exact ? 1 : 0,
-                                                  m.run_id.empty() ? "-" : m.run_id));
+      write_file(dir + "/answer.txt",
+                 std::format("{} {} {} {} {}\n", a.frame, m.frames, a.unbounded ? 1 : 0, a.exact ? 1 : 0, m.run_id.empty() ? "-" : m.run_id));
     }
     Abc_NtkDelete(ntk);
     return a;
@@ -2350,19 +2315,19 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     // 1. Counterexample replay: the old trace still fails (first failure).
     if ((p.reuse & kReuseCex) && lm->exact) {
       const Trace tr = trace_parse(read_file(dir + "/cex.txt"));
-      const int   f  = tr.empty() ? -1 : replay(*lm, tr, m.frames);
-      const int   w0 = p.always ? 0 : m.reset_hold;  // nothing can fail earlier
+      const int f = tr.empty() ? -1 : replay(*lm, tr, m.frames);
+      const int w0 = p.always ? 0 : m.reset_hold;  // nothing can fail earlier
       if (f >= 0 && (f <= w0 || model_bmc_clean(*lm, f, conflicts))) {
         Seq_answer a;
         a.frame = f;
         a.exact = true;
-        a.how   = "cex";
+        a.how = "cex";
         for (int c = 0; c <= f; ++c) {
           std::vector<std::string> row;
           for (const auto& w : m.watch) {
-            const uint32_t    wd = w.getSort().getBitVectorSize();
+            const uint32_t wd = w.getSort().getBitVectorSize();
             const std::string nm = w.hasSymbol() ? w.getSymbol() : std::string{};
-            std::string       v(wd, '0');
+            std::string v(wd, '0');
             for (uint32_t bit = 0; bit < wd && !nm.empty(); ++bit) {
               if (tr[static_cast<size_t>(c)].contains(esc_name(nm + "_b" + std::to_string(bit)))) {
                 v[wd - 1 - bit] = '1';
@@ -2378,11 +2343,11 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     // 2. Equivalence: an old model (the last 3 kept) is sequentially equal, so
     // its answer holds. The cheap tiers try all; SAT sweeping only the newest.
     std::optional<Stored_answer> old_ans;
-    int                          tier = 0;  // which check proved it: 1 structure, 2 CEC, 3 dsec
+    int tier = 0;  // which check proved it: 1 structure, 2 CEC, 3 dsec
     for (int k = 0; k < kKeepModels && !old_ans && (p.reuse & kReuseEquiv); ++k) {
       const std::string sfx = k == 0 ? "" : std::to_string(k);
-      Lit_model         old;
-      auto              oa = answer_parse(read_file(dir + "/answer" + sfx + ".txt"));
+      Lit_model old;
+      auto oa = answer_parse(read_file(dir + "/answer" + sfx + ".txt"));
       if (oa && (m.run_id.empty() || oa->run != m.run_id) && model_parse(read_file(dir + "/model" + sfx + ".txt"), old)
           && (tier = k == 0                               ? seq_equal(old, *lm, m.sec_conflicts)
                      : model_text(old) == model_text(*lm) ? 1
@@ -2394,9 +2359,9 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     if (old_ans) {
       Seq_answer a;
       a.exact = lm->exact;
-      a.how   = tier == 1 ? "equiv:struct" : tier == 2 ? "equiv:cec" : "equiv:dsec";
+      a.how = tier == 1 ? "equiv:struct" : tier == 2 ? "equiv:cec" : "equiv:dsec";
       if (old_ans->unbounded) {
-        a.frame     = kSeqClean;
+        a.frame = kSeqClean;
         a.unbounded = true;
       } else if (old_ans->frame >= 0 && old_ans->frame < m.frames) {
         a.frame = old_ans->frame;
@@ -2410,14 +2375,14 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     // 3. Invariant: the old PDR invariant, Houdini-filtered, still blocks it.
     if (p.reuse & kReuseInv) {
       const std::string it = read_file(dir + "/inv.txt");
-      seed                 = inv_parse(it, *lm);
+      seed = inv_parse(it, *lm);
       if (!it.empty() && houdini(*lm, seed)) {
         write_file(dir + "/inv.txt", inv_text(seed, *lm));
         Seq_answer a;
-        a.frame     = kSeqClean;
+        a.frame = kSeqClean;
         a.unbounded = true;
-        a.exact     = ans.exact;
-        a.how       = "inv";
+        a.exact = ans.exact;
+        a.how = "inv";
         return finish(a);
       }
     }
@@ -2426,29 +2391,27 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   Saig_ParBmc_t pars;
   Saig_ParBmcSetDefaultParams(&pars);
   pars.nFramesMax = m.frames;
-  pars.nTimeOut   = 0;  // a conflict count, never a wall clock
+  pars.nTimeOut = 0;  // a conflict count, never a wall clock
   pars.nConfLimit = conflicts;
-  pars.fSilent    = 1;
-  const int rv    = Abc_NtkDarBmc3(ntk, &pars, 0);
+  pars.fSilent = 1;
+  const int rv = Abc_NtkDarBmc3(ntk, &pars, 0);
   if (rv == 0 && ntk->pSeqModel != nullptr) {
     const Abc_Cex_t* cex = ntk->pSeqModel;
-    ans.frame            = p.mode == 2 ? p.at : cex->iFrame;
+    ans.frame = p.mode == 2 ? p.at : cex->iFrame;
     if (p.mode == 2) {
       // Inputs the failure does not depend on read as 0 (as in a cvc5 model).
-      Aig_Man_t* aig  = Abc_NtkToDar(ntk, 0, 1);
+      Aig_Man_t* aig = Abc_NtkToDar(ntk, 0, 1);
       Abc_Cex_t* care = aig != nullptr ? Bmc_CexCareMinimize(aig, Saig_ManPiNum(aig), const_cast<Abc_Cex_t*>(cex), 4, 0, 0) : nullptr;
-      auto       is_1 = [&](int idx) {
-        return Abc_InfoHasBit(const_cast<unsigned*>(cex->pData), idx) && (care == nullptr || Abc_InfoHasBit(care->pData, idx));
-      };
-      std::unordered_map<Abc_Obj_t*, int>  pi_ix;
-      Abc_Obj_t*                           obj;
-      int                                  k;
+      auto is_1 = [&](int idx) { return Abc_InfoHasBit(const_cast<unsigned*>(cex->pData), idx) && (care == nullptr || Abc_InfoHasBit(care->pData, idx)); };
+      std::unordered_map<Abc_Obj_t*, int> pi_ix;
+      Abc_Obj_t* obj;
+      int k;
       Abc_NtkForEachPi(ntk, obj, k) { pi_ix[obj] = k; }
       for (int f = 0; f <= p.at; ++f) {
         std::vector<std::string> row;
         for (size_t wi = 0; wi < m.watch.size(); ++wi) {
           const uint32_t w = m.watch[wi].getSort().getBitVectorSize();
-          std::string    v(w, '0');
+          std::string v(w, '0');
           for (uint32_t bit = 0; wbits[wi] != nullptr && bit < w && bit < wbits[wi]->size(); ++bit) {
             auto it = pi_ix.find(Abc_ObjRegular((*wbits[wi])[bit]));
             if (it != pi_ix.end() && is_1(cex->nRegs + f * cex->nPis + it->second)) {
@@ -2463,8 +2426,8 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
       }
       if (!p.store.empty() && (p.reuse & kReuseCex)) {  // the trace, for replay on the next version
         std::string tr;
-        Abc_Obj_t*  tr_pi;
-        int         k2;
+        Abc_Obj_t* tr_pi;
+        int k2;
         for (int f = 0; f <= cex->iFrame; ++f) {
           Abc_NtkForEachPi(ntk, tr_pi, k2) {
             if (is_1(cex->nRegs + f * cex->nPis + k2)) {
@@ -2493,7 +2456,7 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
     std::vector<Cube> inv = seed;
     if (pdr_prove(*lm, inv, m.pdr_conflicts)) {
       ans.unbounded = true;
-      ans.how       = seed.empty() ? "pdr" : "pdr+inv";
+      ans.how = seed.empty() ? "pdr" : "pdr+inv";
       if (!dir.empty()) {
         write_file(dir + "/inv.txt", inv_text(inv, *lm));
       }
@@ -2503,8 +2466,8 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
 }
 
 std::string pack(const Seq_answer& a) {
-  std::string s = std::to_string(a.frame) + " " + (a.exact ? "1" : "0") + " " + std::to_string(a.values.size()) + " "
-                  + (a.unbounded ? "1" : "0") + " " + (a.how.empty() ? std::string{"-"} : a.how) + "\n";
+  std::string s = std::to_string(a.frame) + " " + (a.exact ? "1" : "0") + " " + std::to_string(a.values.size()) + " " + (a.unbounded ? "1" : "0") + " "
+                  + (a.how.empty() ? std::string{"-"} : a.how) + "\n";
   for (const auto& row : a.values) {
     for (const auto& v : row) {
       s += v + " ";
@@ -2516,12 +2479,12 @@ std::string pack(const Seq_answer& a) {
 
 bool unpack(std::string_view s, size_t nwatch, Seq_answer& a) {
   std::istringstream in{std::string{s}};
-  int                ex = 0, ub = 0;
-  size_t             nrow = 0;
+  int ex = 0, ub = 0;
+  size_t nrow = 0;
   if (!(in >> a.frame >> ex >> nrow >> ub >> a.how)) {
     return false;
   }
-  a.exact     = ex != 0;
+  a.exact = ex != 0;
   a.unbounded = ub != 0;
   if (a.how == "-") {
     a.how.clear();
@@ -2564,11 +2527,10 @@ std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t conflicts) {
     const int climit = static_cast<int>(std::clamp<int64_t>(conflicts, 0, INT32_MAX));
     for (size_t i = 0; i < m.props.size(); ++i) {
       const std::string body = pack(seq_bmc_one(m, i, climit));
-      unsigned char     hdr[8];
+      unsigned char hdr[8];
       put_u32(hdr, static_cast<uint32_t>(i));
       put_u32(hdr + 4, static_cast<uint32_t>(body.size()));
-      if (write(fds[1], hdr, sizeof hdr) != static_cast<ssize_t>(sizeof hdr)
-          || write(fds[1], body.data(), body.size()) != static_cast<ssize_t>(body.size())) {
+      if (write(fds[1], hdr, sizeof hdr) != static_cast<ssize_t>(sizeof hdr) || write(fds[1], body.data(), body.size()) != static_cast<ssize_t>(body.size())) {
         break;
       }
     }
@@ -2590,7 +2552,7 @@ std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t conflicts) {
       }
       buf.erase(0, 8 + static_cast<size_t>(len));
     }
-    pollfd    pf{fds[0], POLLIN, 0};
+    pollfd pf{fds[0], POLLIN, 0};
     const int pr = poll(&pf, 1, -1);
     if (pr == 0) {
       continue;
@@ -2601,7 +2563,7 @@ std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t conflicts) {
       }
       break;
     }
-    char          chunk[4096];
+    char chunk[4096];
     const ssize_t n = read(fds[0], chunk, sizeof chunk);
     if (n <= 0) {
       break;

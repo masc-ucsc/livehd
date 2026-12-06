@@ -22,7 +22,7 @@ constexpr hhds::Port_id kClk = 1, kData = 2, kOut = 3;
 // One definition `name`: inputs clk (1 bit) and d (`d_bits`), output o (`o_bits`).
 struct Module {
   std::shared_ptr<hhds::GraphIO> io;
-  std::shared_ptr<hhds::Graph>   graph;
+  std::shared_ptr<hhds::Graph> graph;
 };
 
 Module make_module(hhds::GraphLibrary& library, const std::string& name, int d_bits, int o_bits) {
@@ -75,10 +75,10 @@ std::optional<State_sweep_stats> sweep(const std::vector<std::shared_ptr<hhds::G
 
 TEST(StateSweep, RemovesStateThatOnlyFeedsItself) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 8, 8);
-  auto&              g   = *m.graph;
-  auto               sum = gu::create_typed_node(g, Ntype_op::Sum, 16);
-  auto               reg = make_reg(g, sum.create_driver_pin(0), g.get_input_pin("clk"), 16, "counter");
+  auto m = make_module(library, "top", 8, 8);
+  auto& g = *m.graph;
+  auto sum = gu::create_typed_node(g, Ntype_op::Sum, 16);
+  auto reg = make_reg(g, sum.create_driver_pin(0), g.get_input_pin("clk"), 16, "counter");
   reg.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(sum, "as"));
   gu::create_const(g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(sum, "as"));
   g.get_input_pin("d").connect_sink(g.get_output_pin("o"));
@@ -94,9 +94,9 @@ TEST(StateSweep, RemovesStateThatOnlyFeedsItself) {
 
 TEST(StateSweep, KeepsRegistersAnOutputObserves) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 8, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "r");
+  auto m = make_module(library, "top", 8, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "r");
   reg.create_driver_pin(0).connect_sink(g.get_output_pin("o"));
 
   const auto stats = sweep({m.graph}, "top");
@@ -108,9 +108,9 @@ TEST(StateSweep, KeepsRegistersAnOutputObserves) {
 
 TEST(StateSweep, NarrowsARegisterToItsHighestObservedBit) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 32, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "r");
+  auto m = make_module(library, "top", 32, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "r");
   slice(g, reg.create_driver_pin(0), 0, 8).connect_sink(g.get_output_pin("o"));
 
   const auto stats = sweep({m.graph}, "top");
@@ -125,9 +125,9 @@ TEST(StateSweep, NarrowsARegisterToItsHighestObservedBit) {
 
 TEST(StateSweep, NarrowsARegisterToTheRangeOfItsInput) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 14, 33);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 33, "size");
+  auto m = make_module(library, "top", 14, 33);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 33, "size");
   reg.create_driver_pin(0).connect_sink(g.get_output_pin("o"));
 
   const auto stats = sweep({m.graph}, "top");
@@ -140,9 +140,9 @@ TEST(StateSweep, NarrowsARegisterToTheRangeOfItsInput) {
 
 TEST(StateSweep, AResetValueWiderThanTheInputKeepsTheBitsItNeeds) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 14, 33);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 33, "size");
+  auto m = make_module(library, "top", 14, 33);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 33, "size");
   gu::create_const(g, *Dlop::create_integer(1 << 20))
       .connect_sink(gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "initial"))));
   reg.create_driver_pin(0).connect_sink(g.get_output_pin("o"));
@@ -155,8 +155,8 @@ TEST(StateSweep, AResetValueWiderThanTheInputKeepsTheBitsItNeeds) {
 
 TEST(StateSweep, SplitsAScatteredRegisterIntoNamedSingleBitRegisters) {
   hhds::GraphLibrary library;
-  auto               m = make_module(library, "top", 64, 8);
-  auto&              g = *m.graph;
+  auto m = make_module(library, "top", 64, 8);
+  auto& g = *m.graph;
   // sr <= {sr[55:0], d[7:0]}: the far end is read, so only the top byte of the
   // chain is observed at the output; the shifted-in bits below it are not.
   auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 64, "sr");
@@ -181,21 +181,19 @@ TEST(StateSweep, SplitsAScatteredRegisterIntoNamedSingleBitRegisters) {
 
 TEST(StateSweep, FollowsTheDemandThroughAShiftingRegister) {
   hhds::GraphLibrary library;
-  auto               m = make_module(library, "top", 8, 8);
-  auto&              g = *m.graph;
+  auto m = make_module(library, "top", 8, 8);
+  auto& g = *m.graph;
   // sr <= {sr[23:0], d}: reading the top byte needs every stage below it.
   auto reg = gu::create_typed_node(g, Ntype_op::Flop, 32);
   gu::set_unsign(reg.create_driver_pin(0));
-  g.get_input_pin("clk").connect_sink(
-      gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
+  g.get_input_pin("clk").connect_sink(gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin"))));
   auto cat = gu::create_typed_node(g, Ntype_op::Concat);
   gu::set_ubits(cat.create_driver_pin(0), 32);
   slice(g, reg.create_driver_pin(0), 0, 24).connect_sink(gu::setup_sink_pid(cat, 0));
   gu::create_const(g, *Dlop::create_integer(24)).connect_sink(gu::setup_sink_pid(cat, 1));
   g.get_input_pin("d").connect_sink(gu::setup_sink_pid(cat, 2));
   gu::create_const(g, *Dlop::create_integer(8)).connect_sink(gu::setup_sink_pid(cat, 3));
-  cat.create_driver_pin(0).connect_sink(
-      gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
+  cat.create_driver_pin(0).connect_sink(gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"))));
   slice(g, reg.create_driver_pin(0), 24, 32).connect_sink(g.get_output_pin("o"));
 
   const auto stats = sweep({m.graph}, "top");
@@ -207,13 +205,13 @@ TEST(StateSweep, FollowsTheDemandThroughAShiftingRegister) {
 
 TEST(StateSweep, NarrowsAChildRegisterTheParentReadsInPart) {
   hhds::GraphLibrary library;
-  auto               child = make_module(library, "child", 16, 16);
-  auto               reg   = make_reg(*child.graph, child.graph->get_input_pin("d"), child.graph->get_input_pin("clk"), 16, "r");
+  auto child = make_module(library, "child", 16, 16);
+  auto reg = make_reg(*child.graph, child.graph->get_input_pin("d"), child.graph->get_input_pin("clk"), 16, "r");
   reg.create_driver_pin(0).connect_sink(child.graph->get_output_pin("o"));
 
-  auto  parent = make_module(library, "top", 16, 4);
-  auto& top    = *parent.graph;
-  auto  inst   = gu::create_typed_node(top, Ntype_op::Sub);
+  auto parent = make_module(library, "top", 16, 4);
+  auto& top = *parent.graph;
+  auto inst = gu::create_typed_node(top, Ntype_op::Sub);
   inst.set_subnode(child.io);
   top.get_input_pin("clk").connect_sink(inst.create_sink_pin(kClk));
   top.get_input_pin("d").connect_sink(inst.create_sink_pin(kData));
@@ -222,7 +220,7 @@ TEST(StateSweep, NarrowsAChildRegisterTheParentReadsInPart) {
   slice(top, out, 0, 4).connect_sink(top.get_output_pin("o"));
 
   const std::vector<std::shared_ptr<hhds::Graph>> defs{parent.graph, child.graph};
-  const auto                                      stats = sweep(defs, "top");
+  const auto stats = sweep(defs, "top");
   ASSERT_TRUE(stats);
   EXPECT_EQ(stats->registers_trimmed, 1U);
   ASSERT_EQ(nodes_of(*child.graph, Ntype_op::Flop).size(), 1U);
@@ -231,20 +229,20 @@ TEST(StateSweep, NarrowsAChildRegisterTheParentReadsInPart) {
 
 TEST(StateSweep, DropsAChildRegisterTheParentNeverReads) {
   hhds::GraphLibrary library;
-  auto               child = make_module(library, "child", 16, 16);
-  auto               reg   = make_reg(*child.graph, child.graph->get_input_pin("d"), child.graph->get_input_pin("clk"), 16, "r");
+  auto child = make_module(library, "child", 16, 16);
+  auto reg = make_reg(*child.graph, child.graph->get_input_pin("d"), child.graph->get_input_pin("clk"), 16, "r");
   reg.create_driver_pin(0).connect_sink(child.graph->get_output_pin("o"));
 
-  auto  parent = make_module(library, "top", 16, 16);
-  auto& top    = *parent.graph;
-  auto  inst   = gu::create_typed_node(top, Ntype_op::Sub);
+  auto parent = make_module(library, "top", 16, 16);
+  auto& top = *parent.graph;
+  auto inst = gu::create_typed_node(top, Ntype_op::Sub);
   inst.set_subnode(child.io);
   top.get_input_pin("clk").connect_sink(inst.create_sink_pin(kClk));
   top.get_input_pin("d").connect_sink(inst.create_sink_pin(kData));
   top.get_input_pin("d").connect_sink(top.get_output_pin("o"));
 
   const std::vector<std::shared_ptr<hhds::Graph>> defs{parent.graph, child.graph};
-  const auto                                      stats = sweep(defs, "top");
+  const auto stats = sweep(defs, "top");
   ASSERT_TRUE(stats);
   EXPECT_EQ(stats->registers_removed, 1U);
   EXPECT_TRUE(nodes_of(*child.graph, Ntype_op::Flop).empty());
@@ -255,12 +253,12 @@ TEST(StateSweep, DropsAChildRegisterTheParentNeverReads) {
 // own copy, whose register the sweep then drops while the read one keeps it.
 TEST(StateSweep, SplitByDemandDropsStateOnlyAnUnreadInstanceCarries) {
   hhds::GraphLibrary library;
-  auto               child = make_module(library, "child", 16, 16);
-  auto               reg   = make_reg(*child.graph, child.graph->get_input_pin("d"), child.graph->get_input_pin("clk"), 16, "r");
+  auto child = make_module(library, "child", 16, 16);
+  auto reg = make_reg(*child.graph, child.graph->get_input_pin("d"), child.graph->get_input_pin("clk"), 16, "r");
   reg.create_driver_pin(0).connect_sink(child.graph->get_output_pin("o"));
 
-  auto                          parent = make_module(library, "top", 16, 16);
-  auto&                         top    = *parent.graph;
+  auto parent = make_module(library, "top", 16, 16);
+  auto& top = *parent.graph;
   std::vector<hhds::Node_class> insts;
   for (int i = 0; i < 2; ++i) {
     auto inst = gu::create_typed_node(top, Ntype_op::Sub);
@@ -274,10 +272,10 @@ TEST(StateSweep, SplitByDemandDropsStateOnlyAnUnreadInstanceCarries) {
 
   {  // without the split the shared register survives
     hhds::GraphLibrary lib2;
-    auto               c2 = make_module(lib2, "child", 16, 16);
-    auto               r2 = make_reg(*c2.graph, c2.graph->get_input_pin("d"), c2.graph->get_input_pin("clk"), 16, "r");
+    auto c2 = make_module(lib2, "child", 16, 16);
+    auto r2 = make_reg(*c2.graph, c2.graph->get_input_pin("d"), c2.graph->get_input_pin("clk"), 16, "r");
     r2.create_driver_pin(0).connect_sink(c2.graph->get_output_pin("o"));
-    auto  p2 = make_module(lib2, "top", 16, 16);
+    auto p2 = make_module(lib2, "top", 16, 16);
     auto& t2 = *p2.graph;
     for (int i = 0; i < 2; ++i) {
       auto inst = gu::create_typed_node(t2, Ntype_op::Sub);
@@ -295,7 +293,7 @@ TEST(StateSweep, SplitByDemandDropsStateOnlyAnUnreadInstanceCarries) {
   }
 
   std::vector<std::shared_ptr<hhds::Graph>> defs{parent.graph, child.graph};
-  const auto                                made = split_by_demand(defs, "top", nullptr);
+  const auto made = split_by_demand(defs, "top", nullptr);
   ASSERT_TRUE(made);
   EXPECT_EQ(*made, 1);
   ASSERT_EQ(defs.size(), 3U);
@@ -322,8 +320,8 @@ TEST(StateSweep, SplitByDemandDropsStateOnlyAnUnreadInstanceCarries) {
 // give the copy the colors of the path now pointing at it, or the whole subtree reads uncolored (one color-0 region).
 TEST(StateSweep, RehomedCopiesKeepTheirInstancePathColors) {
   hhds::GraphLibrary library;
-  auto               leaf = make_module(library, "leaf", 4, 4);
-  auto               reg  = make_reg(*leaf.graph, leaf.graph->get_input_pin("d"), leaf.graph->get_input_pin("clk"), 4, "r");
+  auto leaf = make_module(library, "leaf", 4, 4);
+  auto reg = make_reg(*leaf.graph, leaf.graph->get_input_pin("d"), leaf.graph->get_input_pin("clk"), 4, "r");
   reg.create_driver_pin(0).connect_sink(leaf.graph->get_output_pin("o"));
 
   const auto instance = [](hhds::Graph& g, const std::shared_ptr<hhds::GraphIO>& callee) {
@@ -334,18 +332,16 @@ TEST(StateSweep, RehomedCopiesKeepTheirInstancePathColors) {
     gu::set_ubits(inst.create_driver_pin(kOut), 4);
     return inst;
   };
-  auto mid      = make_module(library, "mid", 4, 4);
+  auto mid = make_module(library, "mid", 4, 4);
   auto mid_leaf = instance(*mid.graph, leaf.io);
   mid_leaf.get_driver_pin(kOut).connect_sink(mid.graph->get_output_pin("o"));
   auto top = make_module(library, "top", 4, 4);
-  auto a   = instance(*top.graph, mid.io);
-  auto b   = instance(*top.graph, mid.io);
+  auto a = instance(*top.graph, mid.io);
+  auto b = instance(*top.graph, mid.io);
   a.get_driver_pin(kOut).connect_sink(top.graph->get_output_pin("o"));
 
   const auto top_gid = top.graph->get_gid();
-  const auto key     = [](const hhds::Node_class& n) {
-    return hhds::make_node_attr_key(static_cast<uint64_t>(n.get_debug_nid() & ~static_cast<hhds::Nid>(3)));
-  };
+  const auto key = [](const hhds::Node_class& n) { return hhds::make_node_attr_key(static_cast<uint64_t>(n.get_debug_nid() & ~static_cast<hhds::Nid>(3))); };
   const auto step = [](const hhds::Node_class& sub) {
     const auto site = sub.get_definition_index();
     return hhds::Hier_attr_step{site.gid, site.value, std::nullopt};
@@ -355,24 +351,18 @@ TEST(StateSweep, RehomedCopiesKeepTheirInstancePathColors) {
     return ref.has() ? std::optional<int32_t>{ref.get()} : std::nullopt;
   };
   hhds::AttrRef<livehd::attrs::hier_color_t>{
-      leaf.graph.get(),
-      key(reg),
-      top_gid,
-      {step(a), step(mid_leaf)}
+      leaf.graph.get(), key(reg), top_gid, {step(a), step(mid_leaf)}
   }
       .set(3);
   hhds::AttrRef<livehd::attrs::hier_color_t>{
-      leaf.graph.get(),
-      key(reg),
-      top_gid,
-      {step(b), step(mid_leaf)}
+      leaf.graph.get(), key(reg), top_gid, {step(b), step(mid_leaf)}
   }
       .set(4);
 
   // Instance b gets its own copies of mid and leaf, as fold_flat_state / split_by_demand make them after coloring.
   std::vector<std::shared_ptr<hhds::Graph>> defs{top.graph, mid.graph, leaf.graph};
-  auto                                      mid_copy  = specialize::clone_definition(defs, mid.graph, "mid__copy");
-  auto                                      leaf_copy = specialize::clone_definition(defs, leaf.graph, "leaf__copy");
+  auto mid_copy = specialize::clone_definition(defs, mid.graph, "mid__copy");
+  auto leaf_copy = specialize::clone_definition(defs, leaf.graph, "leaf__copy");
   b.set_subnode(mid_copy->get_io());
   hhds::Node_class copy_leaf_inst;
   for (auto n : mid_copy->body().nodes()) {
@@ -387,8 +377,7 @@ TEST(StateSweep, RehomedCopiesKeepTheirInstancePathColors) {
   const std::vector<hhds::Hier_attr_step> b_path{step(b), step(copy_leaf_inst)};
   EXPECT_FALSE(color(leaf_copy.get(), copy_reg[0], b_path));  // the copy under the copied parent reads uncolored
 
-  rehome_hier_colors(defs,
-                     top.graph,
+  rehome_hier_colors(defs, top.graph,
                      {
                          { mid_copy.get(),  mid.graph.get()},
                          {leaf_copy.get(), leaf.graph.get()}
@@ -399,13 +388,13 @@ TEST(StateSweep, RehomedCopiesKeepTheirInstancePathColors) {
 
 TEST(StateSweep, AnInstanceOfABodyLessCellObservesItsInputs) {
   hhds::GraphLibrary library;
-  auto               cell = library.create_io("cell");
+  auto cell = library.create_io("cell");
   cell->add_input("a", 1);
   cell->add_output("y", 2);
-  auto  parent = make_module(library, "top", 8, 8);
-  auto& top    = *parent.graph;
-  auto  reg    = make_reg(top, top.get_input_pin("d"), top.get_input_pin("clk"), 8, "r");
-  auto  inst   = gu::create_typed_node(top, Ntype_op::Sub);
+  auto parent = make_module(library, "top", 8, 8);
+  auto& top = *parent.graph;
+  auto reg = make_reg(top, top.get_input_pin("d"), top.get_input_pin("clk"), 8, "r");
+  auto inst = gu::create_typed_node(top, Ntype_op::Sub);
   inst.set_subnode(cell);
   reg.create_driver_pin(0).connect_sink(inst.create_sink_pin(1));
   top.get_input_pin("d").connect_sink(top.get_output_pin("o"));
@@ -418,9 +407,9 @@ TEST(StateSweep, AnInstanceOfABodyLessCellObservesItsInputs) {
 
 TEST(StateSweep, EveryOutputOfADefinitionNobodyInstantiatesIsObserved) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "orphan", 8, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "r");
+  auto m = make_module(library, "orphan", 8, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "r");
   reg.create_driver_pin(0).connect_sink(g.get_output_pin("o"));
 
   const auto stats = sweep({m.graph}, "");
@@ -431,10 +420,10 @@ TEST(StateSweep, EveryOutputOfADefinitionNobodyInstantiatesIsObserved) {
 
 TEST(StateSweep, ACounterReadAtItsLowBitsKeepsOnlyThoseBits) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 8, 4);
-  auto&              g   = *m.graph;
-  auto               sum = gu::create_typed_node(g, Ntype_op::Sum, 17);
-  auto               reg = make_reg(g, sum.create_driver_pin(0), g.get_input_pin("clk"), 16, "count");
+  auto m = make_module(library, "top", 8, 4);
+  auto& g = *m.graph;
+  auto sum = gu::create_typed_node(g, Ntype_op::Sum, 17);
+  auto reg = make_reg(g, sum.create_driver_pin(0), g.get_input_pin("clk"), 16, "count");
   reg.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(sum, "as"));
   gu::create_const(g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_by_name(sum, "as"));
   slice(g, reg.create_driver_pin(0), 0, 4).connect_sink(g.get_output_pin("o"));
@@ -448,9 +437,9 @@ TEST(StateSweep, ACounterReadAtItsLowBitsKeepsOnlyThoseBits) {
 
 TEST(StateSweep, AWordTheSetMaskOverwritesIsNotObserved) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 8, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "base");
+  auto m = make_module(library, "top", 8, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "base");
   // o = Set_mask(base, d, 8, 16)[15:8]: the window is all of the result that is read.
   auto set = gu::create_set_mask(g, reg.create_driver_pin(0), g.get_input_pin("d"), 8, 16);
   gu::set_ubits(set.create_driver_pin(0), 32);
@@ -467,12 +456,12 @@ TEST(StateSweep, AWordTheSetMaskOverwritesIsNotObserved) {
 
 TEST(StateSweep, AMuxSelectIsObservedInFullButItsArmsOnlyWhereTheOutputIs) {
   hhds::GraphLibrary library;
-  auto               m = make_module(library, "top", 32, 4);
-  auto&              g = *m.graph;
-  auto               sel = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "sel");
-  auto               arm0 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "arm0");
-  auto               arm1 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "arm1");
-  auto               mux  = gu::create_typed_node(g, Ntype_op::Mux, 32);
+  auto m = make_module(library, "top", 32, 4);
+  auto& g = *m.graph;
+  auto sel = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "sel");
+  auto arm0 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "arm0");
+  auto arm1 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "arm1");
+  auto mux = gu::create_typed_node(g, Ntype_op::Mux, 32);
   sel.create_driver_pin(0).connect_sink(gu::setup_sink_pid(mux, 0));
   arm0.create_driver_pin(0).connect_sink(gu::setup_sink_pid(mux, 1));
   arm1.create_driver_pin(0).connect_sink(gu::setup_sink_pid(mux, 2));
@@ -490,10 +479,10 @@ TEST(StateSweep, AMuxSelectIsObservedInFullButItsArmsOnlyWhereTheOutputIs) {
 
 TEST(StateSweep, SignExtensionKeepsTheDemandOfTheBitsItPassesThrough) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 32, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "word");
-  auto               ext = gu::create_typed_node(g, Ntype_op::Sext);
+  auto m = make_module(library, "top", 32, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "word");
+  auto ext = gu::create_typed_node(g, Ntype_op::Sext);
   reg.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(ext, "a"));
   gu::create_const(g, *Dlop::create_integer(32)).connect_sink(gu::setup_sink_by_name(ext, "b"));
   gu::set_sbits(ext.create_driver_pin(0), 40);
@@ -508,10 +497,10 @@ TEST(StateSweep, SignExtensionKeepsTheDemandOfTheBitsItPassesThrough) {
 
 TEST(StateSweep, SignExtensionAboveTheKeptBitsDemandsTheSignBit) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 32, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "word");
-  auto               ext = gu::create_typed_node(g, Ntype_op::Sext);
+  auto m = make_module(library, "top", 32, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "word");
+  auto ext = gu::create_typed_node(g, Ntype_op::Sext);
   reg.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(ext, "a"));
   gu::create_const(g, *Dlop::create_integer(16)).connect_sink(gu::setup_sink_by_name(ext, "b"));
   gu::set_sbits(ext.create_driver_pin(0), 32);
@@ -527,10 +516,10 @@ TEST(StateSweep, SignExtensionAboveTheKeptBitsDemandsTheSignBit) {
 
 TEST(StateSweep, ConstantArithmeticShiftsMoveTheDemandUp) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 32, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "word");
-  auto               sra = gu::create_typed_node(g, Ntype_op::SRA);
+  auto m = make_module(library, "top", 32, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "word");
+  auto sra = gu::create_typed_node(g, Ntype_op::SRA);
   reg.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(sra, "a"));
   gu::create_const(g, *Dlop::create_integer(8)).connect_sink(gu::setup_sink_by_name(sra, "b"));
   gu::set_ubits(sra.create_driver_pin(0), 24);
@@ -551,10 +540,10 @@ TEST(StateSweep, ConstantArithmeticShiftsMoveTheDemandUp) {
 
 TEST(StateSweep, AHugeConstantOperandDemandsEveryBitInsteadOfAllocatingABitmap) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 32, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "word");
-  auto               sra = gu::create_typed_node(g, Ntype_op::SRA);
+  auto m = make_module(library, "top", 32, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "word");
+  auto sra = gu::create_typed_node(g, Ntype_op::SRA);
   reg.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(sra, "a"));
   gu::create_const(g, *Dlop::create_integer(int64_t{1} << 40)).connect_sink(gu::setup_sink_by_name(sra, "b"));
   gu::set_ubits(sra.create_driver_pin(0), 8);
@@ -569,9 +558,9 @@ TEST(StateSweep, AHugeConstantOperandDemandsEveryBitInsteadOfAllocatingABitmap) 
 
 TEST(StateSweep, ARegisterThatOnlyEverLoadsItsResetConstantIsThatConstant) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 8, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, gu::create_const(g, *Dlop::create_integer(5)), g.get_input_pin("clk"), 8, "five");
+  auto m = make_module(library, "top", 8, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, gu::create_const(g, *Dlop::create_integer(5)), g.get_input_pin("clk"), 8, "five");
   gu::create_const(g, *Dlop::create_integer(5))
       .connect_sink(gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "initial"))));
   g.get_input_pin("d").connect_sink(gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "enable"))));
@@ -586,9 +575,9 @@ TEST(StateSweep, ARegisterThatOnlyEverLoadsItsResetConstantIsThatConstant) {
 
 TEST(StateSweep, ARegisterWhoseResetValueDiffersFromWhatItLoadsStaysARegister) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 8, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, gu::create_const(g, *Dlop::create_integer(5)), g.get_input_pin("clk"), 8, "five");
+  auto m = make_module(library, "top", 8, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, gu::create_const(g, *Dlop::create_integer(5)), g.get_input_pin("clk"), 8, "five");
   gu::create_const(g, *Dlop::create_integer(0))
       .connect_sink(gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "initial"))));
   g.get_input_pin("d").connect_sink(gu::setup_sink_pid(reg, static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "enable"))));
@@ -602,13 +591,13 @@ TEST(StateSweep, ARegisterWhoseResetValueDiffersFromWhatItLoadsStaysARegister) {
 
 TEST(StateSweep, HotmuxControlsAreObservedInFullAndItsValuesWhereTheOutputIs) {
   hhds::GraphLibrary library;
-  auto               m = make_module(library, "top", 32, 4);
-  auto&              g = *m.graph;
-  auto               c0 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 1, "c0");
-  auto               c1 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 1, "c1");
-  auto               v0 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "v0");
-  auto               v1 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "v1");
-  auto               hot = gu::create_typed_node(g, Ntype_op::Hotmux, 32);
+  auto m = make_module(library, "top", 32, 4);
+  auto& g = *m.graph;
+  auto c0 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 1, "c0");
+  auto c1 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 1, "c1");
+  auto v0 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "v0");
+  auto v1 = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 32, "v1");
+  auto hot = gu::create_typed_node(g, Ntype_op::Hotmux, 32);
   c0.create_driver_pin(0).connect_sink(gu::setup_sink_pid(hot, 0));
   v0.create_driver_pin(0).connect_sink(gu::setup_sink_pid(hot, 1));
   c1.create_driver_pin(0).connect_sink(gu::setup_sink_pid(hot, 2));
@@ -627,10 +616,10 @@ TEST(StateSweep, HotmuxControlsAreObservedInFullAndItsValuesWhereTheOutputIs) {
 
 TEST(StateSweep, ARegisterWhoseResetIsTiedActiveIsItsResetValue) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 8, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "stuck");
-  const auto         pid = [](const char* name) { return static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, name)); };
+  auto m = make_module(library, "top", 8, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "stuck");
+  const auto pid = [](const char* name) { return static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, name)); };
   gu::create_const(g, *Dlop::create_integer(1)).connect_sink(gu::setup_sink_pid(reg, pid("reset_pin")));  // active high, held
   gu::create_const(g, *Dlop::create_integer(9)).connect_sink(gu::setup_sink_pid(reg, pid("initial")));
   reg.create_driver_pin(0).connect_sink(g.get_output_pin("o"));
@@ -643,10 +632,10 @@ TEST(StateSweep, ARegisterWhoseResetIsTiedActiveIsItsResetValue) {
 
 TEST(StateSweep, ARegisterWhoseResetIsTiedInactiveKeepsLoadingItsInput) {
   hhds::GraphLibrary library;
-  auto               m   = make_module(library, "top", 8, 8);
-  auto&              g   = *m.graph;
-  auto               reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "live");
-  const auto         pid = [](const char* name) { return static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, name)); };
+  auto m = make_module(library, "top", 8, 8);
+  auto& g = *m.graph;
+  auto reg = make_reg(g, g.get_input_pin("d"), g.get_input_pin("clk"), 8, "live");
+  const auto pid = [](const char* name) { return static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, name)); };
   gu::create_const(g, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_pid(reg, pid("reset_pin")));  // active high, never
   gu::create_const(g, *Dlop::create_integer(9)).connect_sink(gu::setup_sink_pid(reg, pid("initial")));
   reg.create_driver_pin(0).connect_sink(g.get_output_pin("o"));
@@ -659,7 +648,7 @@ TEST(StateSweep, ARegisterWhoseResetIsTiedInactiveKeepsLoadingItsInput) {
 
 TEST(StateSweep, AnAdmissionRefusalIsReported) {
   hhds::GraphLibrary library;
-  auto               m = make_module(library, "top", 8, 8);
+  auto m = make_module(library, "top", 8, 8);
   m.graph->get_input_pin("d").connect_sink(m.graph->get_output_pin("o"));
   Preparation_budget budget;
   budget.admission = [](std::string_view, uint64_t) { return false; };

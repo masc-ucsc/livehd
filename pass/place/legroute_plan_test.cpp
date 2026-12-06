@@ -23,7 +23,10 @@ TEST(LegroutePlan, FixedLogicPinsUseTheirOccupiedSitesAndMovablePinsStillNeedFre
     }
   }
   for (size_t i = 0; i < cells.size(); ++i) {
-    f.net({{cells[i], "Y"}, {cells[(i + 1) % cells.size()], "A"}});
+    f.net({
+        {                     cells[i], "Y"},
+        {cells[(i + 1) % cells.size()], "A"}
+    });
   }
   Legroute_options opt;
   opt.tile_flops = 32;
@@ -47,17 +50,20 @@ TEST(LegroutePlan, SpreadsOnlyMovableCellsFromPinFullGcellsAndRemeasuresThePropo
   }
   f.fp.components.front().place.status = ph::Status::FIXED;
   for (size_t i = 0; i < cells.size(); ++i) {
-    f.net({{cells[i], "Y"}, {cells[(i + 1) % cells.size()], "A"}});
+    f.net({
+        {                     cells[i], "Y"},
+        {cells[(i + 1) % cells.size()], "A"}
+    });
   }
   Legroute_options opt;
-  opt.tile_rows   = 2;
-  opt.tile_flops  = 1;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
   opt.clock_charge = false;
   const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_GT(before.pin_full_gcells, 0u);
   EXPECT_TRUE(before.pin_moves.empty());
   opt.spread_full_pins = true;
-  const auto proposal  = legroute_plan(f.tech, f.fp, f.timing, opt);
+  const auto proposal = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_FALSE(proposal.pin_moves.empty());
   for (const auto& m : proposal.pin_moves) {
     ASSERT_NE(m.component, cells.front());
@@ -74,7 +80,7 @@ TEST(LegroutePlan, SpreadsOnlyMovableCellsFromPinFullGcellsAndRemeasuresThePropo
 }
 
 TEST(LegroutePlan, LocalRepairClearsPinFullGcellsWithMovableCellsOnly) {
-  Fixture             f(64, 8);
+  Fixture f(64, 8);
   std::vector<size_t> cells;
   for (int i = 0; i < 8; ++i) {
     cells.push_back(f.cell("inv", 800, 500));
@@ -87,15 +93,15 @@ TEST(LegroutePlan, LocalRepairClearsPinFullGcellsWithMovableCellsOnly) {
     });
   }
   Legroute_options opt;
-  opt.tile_rows     = 2;
-  opt.tile_flops    = 1;
-  opt.clock_charge  = false;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
   const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_GT(before.pin_full_gcells, 0u);
   EXPECT_TRUE(before.repairs.empty());  // no proposal unless asked
-  opt.repair_moves    = 100;
+  opt.repair_moves = 100;
   const auto proposal = legroute_plan(f.tech, f.fp, f.timing, opt);
-  const auto again    = legroute_plan(f.tech, f.fp, f.timing, opt);
+  const auto again = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_FALSE(proposal.repairs.empty());
   EXPECT_EQ(proposal.repair_left, 0u);
   ASSERT_EQ(again.repairs.size(), proposal.repairs.size());  // deterministic
@@ -107,8 +113,8 @@ TEST(LegroutePlan, LocalRepairClearsPinFullGcellsWithMovableCellsOnly) {
   for (const auto& m : proposal.repairs) {
     ASSERT_NE(m.component, cells.front());
     auto& pos = f.fp.components.at(m.component).place;
-    pos.x     = m.x;
-    pos.y     = m.y;
+    pos.x = m.x;
+    pos.y = m.y;
   }
   const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_EQ(after.pin_full_gcells, 0u);
@@ -127,7 +133,7 @@ TEST(LegroutePlan, LocalRepairClearsPinFullGcellsWithMovableCellsOnly) {
         {(i + 1) % 8, "A"}
     });
   }
-  opt.repair_moves   = 1;
+  opt.repair_moves = 1;
   const auto bounded = legroute_plan(g.tech, g.fp, g.timing, opt);
   EXPECT_EQ(bounded.repairs.size(), 1u);
 }
@@ -153,18 +159,18 @@ TEST(LegroutePlan, LocalRepairUsesGcellsWithAFewSitesTakenByFixedCells) {
     });
   }
   Legroute_options opt;
-  opt.tile_rows     = 2;
-  opt.tile_flops    = 1;
-  opt.clock_charge  = false;
-  opt.repair_moves  = 100;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
+  opt.repair_moves = 100;
   const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_GT(before.pin_full_gcells, 0u);
   ASSERT_FALSE(before.repairs.empty());
   for (const auto& m : before.repairs) {
     EXPECT_EQ((m.x - before.repairs.front().x) % before.tile_width_dbu, 0);  // every cell at a gcell's centre
     auto& pos = f.fp.components.at(m.component).place;
-    pos.x     = m.x;
-    pos.y     = m.y;
+    pos.x = m.x;
+    pos.y = m.y;
   }
   const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_EQ(after.pin_full_gcells, 0u);
@@ -174,7 +180,7 @@ TEST(LegroutePlan, LocalRepairUsesGcellsWithAFewSitesTakenByFixedCells) {
 TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
   // 25 x 8 gcells of 8 sites x 2 rows; 80 two-site cells piled in the corner gcell: its 3 x 3 window (the 5 x 5 window
   // clipped by the corner) holds 160 sites of cells over 144 free sites
-  Fixture             f(200, 16);
+  Fixture f(200, 16);
   std::vector<size_t> cells;
   for (int i = 0; i < 80; ++i) {
     cells.push_back(f.cell("inv", 100, 0));
@@ -184,10 +190,10 @@ TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
       {cells[1], "A"}
   });
   Legroute_options opt;
-  opt.tile_rows     = 2;
-  opt.tile_flops    = 1;
-  opt.clock_charge  = false;
-  opt.repair_moves  = 1000;
+  opt.tile_rows = 2;
+  opt.tile_flops = 1;
+  opt.clock_charge = false;
+  opt.repair_moves = 1000;
   const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_GT(before.density_full_gcells, 0u);
   ASSERT_FALSE(before.repairs.empty());
@@ -209,8 +215,14 @@ TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
 TEST(LegroutePlan, TreeReportKeepsEveryPinOfASingleTileNet) {
   Fixture f(64, 4);
   const auto a = f.cell("inv", 0, 0), b = f.cell("inv", 0, 0), c = f.cell("inv", 2500, 250);
-  f.net({{a, "Y"}, {b, "A"}});
-  f.net({{b, "Y"}, {c, "A"}});
+  f.net({
+      {a, "Y"},
+      {b, "A"}
+  });
+  f.net({
+      {b, "Y"},
+      {c, "A"}
+  });
   std::ostringstream trees;
   const auto plan = legroute_plan(f.tech, f.fp, f.timing, {}, {}, nullptr, 100000, nullptr, &trees);
   const auto dump = trees.str();
@@ -223,7 +235,7 @@ TEST(LegroutePlan, TreeReportKeepsEveryPinOfASingleTileNet) {
 }
 
 TEST(LegroutePlan, AcceptsOverlappingCellsAndLeavesThePlacementUnchanged) {
-  Fixture    f(64, 4);
+  Fixture f(64, 4);
   const auto a = f.cell("inv", 100, 0), b = f.cell("inv", 100, 0), c = f.cell("inv", 2500, 250);
   f.net({
       {a, "Y"},
@@ -234,9 +246,9 @@ TEST(LegroutePlan, AcceptsOverlappingCellsAndLeavesThePlacementUnchanged) {
       {c, "Y"}
   });
   Legroute_options opt;
-  opt.clock_charge  = false;
+  opt.clock_charge = false;
   const auto before = f.fp.components;
-  const auto plan   = legroute_plan(f.tech, f.fp, f.timing, opt);
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_TRUE(plan.pg_missing);
   EXPECT_EQ(plan.signals, 2u);
   EXPECT_EQ(plan.timed_signals, 2u);
@@ -244,8 +256,7 @@ TEST(LegroutePlan, AcceptsOverlappingCellsAndLeavesThePlacementUnchanged) {
   EXPECT_EQ(plan.overflow_tracks, 0u);
   EXPECT_EQ(plan.residual(), 0u);
   EXPECT_EQ(plan.hot_tiles, 0u);
-  EXPECT_TRUE(std::ranges::all_of(plan.component_hot_distance,
-                                  [](unsigned distance) { return distance == std::numeric_limits<unsigned>::max(); }));
+  EXPECT_TRUE(std::ranges::all_of(plan.component_hot_distance, [](unsigned distance) { return distance == std::numeric_limits<unsigned>::max(); }));
   for (size_t i = 0; i < before.size(); ++i) {
     EXPECT_EQ(f.fp.components[i].place.x, before[i].place.x);
     EXPECT_EQ(f.fp.components[i].place.y, before[i].place.y);
@@ -254,11 +265,11 @@ TEST(LegroutePlan, AcceptsOverlappingCellsAndLeavesThePlacementUnchanged) {
 }
 
 TEST(LegroutePlan, CongestionPressuresMovableCellsWithoutInflatingFixedCells) {
-  Fixture    f(200, 16);
-  const auto fixed                    = f.cell("inv", 1400, 750);
+  Fixture f(200, 16);
+  const auto fixed = f.cell("inv", 1400, 750);
   f.fp.components[fixed].place.status = ph::Status::FIXED;
-  const auto resident                 = f.cell("inv", 100, 0);  // no signal endpoint: transit pressure still identifies this cell
-  const auto distant                  = f.cell("inv", 9000, 3500);
+  const auto resident = f.cell("inv", 100, 0);  // no signal endpoint: transit pressure still identifies this cell
+  const auto distant = f.cell("inv", 9000, 3500);
   for (int i = 0; i < 12; ++i) {
     const auto a = f.cell("inv", 100, 0), b = f.cell("inv", 2500, 0);
     f.net({
@@ -267,11 +278,11 @@ TEST(LegroutePlan, CongestionPressuresMovableCellsWithoutInflatingFixedCells) {
     });
   }
   Legroute_options opt;
-  opt.clock_charge   = false;
-  opt.pin_charge     = 0;  // this fixture counts transit tracks exactly; the pin charge has its own check
+  opt.clock_charge = false;
+  opt.pin_charge = 0;  // this fixture counts transit tracks exactly; the pin charge has its own check
   opt.capacity_share = .1;
-  opt.global_rounds  = 2;
-  const auto plan    = legroute_plan(f.tech, f.fp, f.timing, opt);
+  opt.global_rounds = 2;
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_GT(plan.overflow_tracks + plan.unrouted, 0u);
   EXPECT_GT(plan.residual(), 0u);
   EXPECT_EQ(plan.overflow_edges, plan.overflow_edges_h + plan.overflow_edges_v);
@@ -305,18 +316,19 @@ TEST(LegroutePlan, ReportsOverflowPerDirectionAndCapacityPerLayer) {
   }
   Legroute_options opt;
   opt.tile_rows = 2;  // the capacity counts below are for 2-row tiles
-  opt.clock_charge   = false;
+  opt.clock_charge = false;
   opt.capacity_share = .1;
-  opt.global_rounds  = 0;  // one pass: a full edge is closed, so nothing overflows and nets are left unrouted
-  const auto closed  = legroute_plan(f.tech, f.fp, f.timing, opt);
+  opt.global_rounds = 0;  // one pass: a full edge is closed, so nothing overflows and nets are left unrouted
+  const auto closed = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_EQ(closed.overflow_tracks, 0u);
   EXPECT_GT(closed.unrouted, 0u);
-  EXPECT_EQ(closed.residual(), closed.unrouted + closed.hard_pin_excess);  // this many nets on one tile also pass its hard-pin limit
+  EXPECT_EQ(closed.residual(),
+            closed.unrouted + closed.hard_pin_excess);  // this many nets on one tile also pass its hard-pin limit
   opt.global_rounds = 2;
   opt.global_margin = 0;  // the nets cannot leave their row: the negotiation ends with horizontal overflow
   Legroute_congestion map;
-  Legroute_cut_check  cut;
-  const auto          plan = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 100000, &map, nullptr, nullptr, &cut);
+  Legroute_cut_check cut;
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 100000, &map, nullptr, nullptr, &cut);
   EXPECT_EQ(cut.cut_nets, 12u);
   EXPECT_TRUE(cut.cut_vertical);
   EXPECT_DOUBLE_EQ(cut.span_ratio_v, 0.);
@@ -376,8 +388,7 @@ TEST(LegroutePlan, ClockChargeAndPowerMetalComeOffTheCapacity) {
   // a planned power stripe (not yet in the floorplan) takes its M4 track across the die
   Legroute_power power;
   power.obstacles.push_back({
-      "M4",
-      {0, 1065, 3200, 1085}
+      "M4", {0, 1065, 3200, 1085}
   });
   ph::Net vdd{"VDD", {}};
   vdd.use = "POWER";
@@ -394,7 +405,7 @@ TEST(LegroutePlan, ClockChargeAndPowerMetalComeOffTheCapacity) {
 }
 
 TEST(LegroutePlan, PatternSeedsReportTheirWork) {
-  Fixture    f(64, 4);
+  Fixture f(64, 4);
   const auto a = f.cell("dff", 100, 0), b = f.cell("dff", 2500, 500);
   f.net({
       {a, "Q"},
@@ -402,11 +413,11 @@ TEST(LegroutePlan, PatternSeedsReportTheirWork) {
   });
   Legroute_options opt;
   opt.clock_charge = false;
-  const auto maze  = legroute_plan(f.tech, f.fp, f.timing, opt);
+  const auto maze = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_EQ(maze.pattern_attempts, 0u);
   EXPECT_GT(maze.search_pops, 0u);
   opt.global_pattern = true;
-  const auto plan    = legroute_plan(f.tech, f.fp, f.timing, opt);
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, opt);
   EXPECT_EQ(plan.residual(), 0u);
   EXPECT_EQ(plan.pattern_attempts, 1u);
   EXPECT_EQ(plan.pattern_completed, 1u);
@@ -416,7 +427,7 @@ TEST(LegroutePlan, PatternSeedsReportTheirWork) {
 }
 
 TEST(LegroutePlan, ReportsTopologyDisconnectionSeparatelyFromBudgetExhaustion) {
-  Fixture    f(100, 8);
+  Fixture f(100, 8);
   const auto a = f.cell("inv", 0, 0), b = f.cell("inv", 3000, 0), c = f.cell("inv", 4500, 1000);
   f.net({
       {a, "Y"},
@@ -427,10 +438,10 @@ TEST(LegroutePlan, ReportsTopologyDisconnectionSeparatelyFromBudgetExhaustion) {
       {c, "A"}
   });
   Legroute_options options;
-  options.clock_charge   = false;
+  options.clock_charge = false;
   options.capacity_share = .001;  // Every shared edge rounds down to zero capacity.
-  options.global_rounds  = 4;
-  const auto plan        = legroute_plan(f.tech, f.fp, f.timing, options, {}, nullptr, 1);
+  options.global_rounds = 4;
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, options, {}, nullptr, 1);
   EXPECT_EQ(plan.signals, 2u);
   EXPECT_EQ(plan.unrouted, 2u);
   EXPECT_EQ(plan.topology_disconnected, 2u);
@@ -451,7 +462,7 @@ TEST(LegroutePlan, ReportsTopologyDisconnectionSeparatelyFromBudgetExhaustion) {
   const auto path = std::filesystem::path(testing::TempDir()) / "legroute_plan_topology.tsv";
   write_legroute_plan_failures(plan, path.string());
   std::ifstream file(path);
-  std::string   line;
+  std::string line;
   ASSERT_TRUE(bool(std::getline(file, line)));
   EXPECT_TRUE(line.ends_with("search_limited\ttopology_disconnected\tlast_attempt_pops\tsearch_pops\tsearch_attempts"));
   for (size_t k = 0; k < plan.failures.size(); ++k) {
@@ -463,7 +474,7 @@ TEST(LegroutePlan, ReportsTopologyDisconnectionSeparatelyFromBudgetExhaustion) {
 }
 
 TEST(LegroutePlan, FailuresKeepOriginalNetIdsAndActualRoutingEndpoints) {
-  Fixture    f(100, 8);
+  Fixture f(100, 8);
   const auto ff = f.cell("dff", 4500, 1000);
   const auto a = f.cell("inv", 0, 0), nearby = f.cell("inv", 100, 0), far = f.cell("inv", 3000, 0);
   f.net(
@@ -471,15 +482,13 @@ TEST(LegroutePlan, FailuresKeepOriginalNetIdsAndActualRoutingEndpoints) {
           {  a, "Y"},
           {far, "A"}
   },
-      1,
-      "POWER");
+      1, "POWER");
   f.net(
       {
           { a,   "Y"},
           {ff, "CLK"}
   },
-      1,
-      "CLOCK");
+      1, "CLOCK");
   f.net({
       {     a, "Y"},
       {nearby, "A"}
@@ -496,9 +505,9 @@ TEST(LegroutePlan, FailuresKeepOriginalNetIdsAndActualRoutingEndpoints) {
   f.fp.nets[3].name = "hard_a";
   f.fp.nets[4].name = "hard_b";
   Legroute_options options;
-  options.clock_charge  = false;
+  options.clock_charge = false;
   options.global_rounds = 0;
-  const auto plan       = legroute_plan(f.tech, f.fp, f.timing, options, {}, nullptr, 1);
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, options, {}, nullptr, 1);
   EXPECT_EQ(plan.signals, 3u);
   EXPECT_EQ(plan.unrouted, 2u);
   ASSERT_EQ(plan.failures.size(), plan.unrouted);
@@ -518,7 +527,7 @@ TEST(LegroutePlan, FailuresKeepOriginalNetIdsAndActualRoutingEndpoints) {
   }
   const auto path = std::filesystem::path(testing::TempDir()) / "legroute_plan_failures.tsv";
   write_legroute_plan_failures(plan, path.string());
-  std::ifstream            file(path);
+  std::ifstream file(path);
   std::vector<std::string> lines;
   for (std::string line; std::getline(file, line);) {
     lines.push_back(std::move(line));
@@ -545,7 +554,7 @@ TEST(LegroutePlan, RejectsInvalidOptionsAndUnsupportedFrames) {
   options = {};
   // a stack with one direction above the escape layer cannot be routed
   ph::Tech_profile profile;
-  profile.route.access        = {"M1", "M4", "V3"};
+  profile.route.access = {"M1", "M4", "V3"};
   profile.route.signal_layers = {"M4", "M5"};
   EXPECT_THROW(legroute_plan(f.tech, f.fp, f.timing, options, {}, &profile), std::invalid_argument);
   auto no_rows = f.fp;
@@ -566,14 +575,14 @@ TEST(LegroutePlan, LocalSoftKeepsGcellTermsOutOfTheResidual) {
     });
   }
   Legroute_options opt;
-  opt.clock_charge       = false;
+  opt.clock_charge = false;
   EXPECT_TRUE(opt.local_soft && opt.local_soft_keep_hard);
-  opt.cell_density_limit   = 0.05;
-  opt.local_soft           = false;
+  opt.cell_density_limit = 0.05;
+  opt.local_soft = false;
   opt.local_soft_keep_hard = false;
-  const auto hard          = legroute_plan(f.tech, f.fp, f.timing, opt);
-  opt.local_soft           = true;
-  const auto soft        = legroute_plan(f.tech, f.fp, f.timing, opt);
+  const auto hard = legroute_plan(f.tech, f.fp, f.timing, opt);
+  opt.local_soft = true;
+  const auto soft = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_GT(hard.density_gcells, 0u);
   EXPECT_EQ(soft.density_gcells, hard.density_gcells);
   EXPECT_EQ(hard.residual(), hard.routing_residual() + hard.local_residual());
@@ -586,8 +595,8 @@ namespace livehd::placement {
 TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
   // p5g: OpenROAD derates every layer by the platform's fastroute.tcl adjustment (asap7 0.25, sky130hd 0.2); the real
   // check admits the rest, and share_from_profile routes with it instead of the asap7 fallback of capacity_share=auto
-  const auto&      asap7 = physical::tech_profile("asap7");
-  const auto&      sky   = physical::tech_profile("sky130hd");
+  const auto& asap7 = physical::tech_profile("asap7");
+  const auto& sky = physical::tech_profile("sky130hd");
   Legroute_options o;
   o.capacity_share = .75;
   EXPECT_DOUBLE_EQ(legroute_real_share(o, &asap7), .75);
@@ -614,8 +623,8 @@ TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
 TEST(LegroutePlan, PartialPowerTracksFromTheProfileOnSky130Only) {
   // place.legroute.pg_partial_tracks=auto: the technology profile decides; asap7 keeps the whole-track
   // count (byte-identical), an explicit true always wins
-  const auto&      asap7 = physical::tech_profile("asap7");
-  const auto&      sky   = physical::tech_profile("sky130hd");
+  const auto& asap7 = physical::tech_profile("asap7");
+  const auto& sky = physical::tech_profile("sky130hd");
   Legroute_options o;
   EXPECT_FALSE(resolved_legroute_options(o, &sky).pg_partial_tracks);  // not asked: unchanged
   o.pg_partial_from_profile = true;

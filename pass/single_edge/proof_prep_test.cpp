@@ -66,15 +66,14 @@ enum class Split_order {
 // boundary that made each pin lookup on a clone a list walk. The builder
 // itself stays linear: pins in ascending port order, 2-input Or chains.
 struct Design {
-  std::unique_ptr<hhds::GraphLibrary>       lib = std::make_unique<hhds::GraphLibrary>();
-  std::shared_ptr<hhds::Graph>              top;
+  std::unique_ptr<hhds::GraphLibrary> lib = std::make_unique<hhds::GraphLibrary>();
+  std::shared_ptr<hhds::Graph> top;
   std::vector<std::shared_ptr<hhds::Graph>> graphs;
 };
 
-std::shared_ptr<hhds::GraphIO> make_io(hhds::GraphLibrary& lib, std::string_view name,
-                                       const std::vector<std::pair<std::string, int>>& ins,
+std::shared_ptr<hhds::GraphIO> make_io(hhds::GraphLibrary& lib, std::string_view name, const std::vector<std::pair<std::string, int>>& ins,
                                        const std::vector<std::pair<std::string, int>>& outs) {
-  auto          io   = lib.create_io(std::string{name});
+  auto io = lib.create_io(std::string{name});
   hhds::Port_id port = 0;
   for (const auto& [n, bits] : ins) {
     io->add_input(n, port++);
@@ -93,14 +92,14 @@ std::shared_ptr<hhds::GraphIO> make_io(hhds::GraphLibrary& lib, std::string_view
 // outputs and the input names.
 struct Split_def {
   std::shared_ptr<hhds::GraphIO> io;
-  std::shared_ptr<hhds::Graph>   graph;
-  std::vector<std::string>       inputs;
-  std::string                    out_a, out_b;
+  std::shared_ptr<hhds::Graph> graph;
+  std::vector<std::string> inputs;
+  std::string out_a, out_b;
 };
 
 Split_def make_split(hhds::GraphLibrary& lib, Split_order order) {
   Split_def s;
-  s.io        = lib.create_io("split");
+  s.io = lib.create_io("split");
   auto add_in = [&](const std::string& n, hhds::Port_id port, int bits) {
     s.io->add_input(n, port);
     s.io->set_bits(n, bits);
@@ -169,9 +168,14 @@ hhds::Pin_class or_chain(hhds::Graph& g, const hhds::Pin_class& acc, const hhds:
 
 Design build(int wraps, int ports, int wides = 1, Split_order split_order = Split_order::splitter) {
   Design d;
-  auto&  lib = *d.lib;
+  auto& lib = *d.lib;
 
-  auto lio  = make_io(lib, "leaf", {{"a", 8}, {"c", 1}}, {{"y", 8}, {"z", 8}});
+  auto lio = make_io(lib, "leaf",
+                     {
+                         {"a", 8},
+                         {"c", 1}
+  },
+                     {{"y", 8}, {"z", 8}});
   auto leaf = lio->create_graph();
   {
     auto sum = gu::create_typed_node(*leaf, Ntype_op::Sum);
@@ -187,14 +191,17 @@ Design build(int wraps, int ports, int wides = 1, Split_order split_order = Spli
     auto qo = q.create_driver_pin(0);
     gu::set_ubits(qo, 8);
     qo.connect_sink(leaf->get_output_pin("z"));
-    leaf->get_input_node()
-        .attr(livehd::attrs::simulation_init)
-        .set(livehd::sim_ir::encode(livehd::sim_ir::Node{"seq", "leaf", 0, false, {}}));
+    leaf->get_input_node().attr(livehd::attrs::simulation_init).set(livehd::sim_ir::encode(livehd::sim_ir::Node{"seq", "leaf", 0, false, {}}));
   }
 
   const auto split = make_split(lib, split_order);
 
-  auto wio  = make_io(lib, "wrap", {{"x", 8}, {"c", 1}}, {{"o", 8}, {"p", 4}, {"s", 1}});
+  auto wio = make_io(lib, "wrap",
+                     {
+                         {"x", 8},
+                         {"c", 1}
+  },
+                     {{"o", 8}, {"p", 4}, {"s", 1}});
   auto wrap = wio->create_graph();
   {
     auto l0 = make_inst(*wrap, lio, "l0");
@@ -219,10 +226,10 @@ Design build(int wraps, int ports, int wides = 1, Split_order split_order = Spli
     lanes_in.emplace_back(std::format("i{}", k), 1);
     lanes_out.emplace_back(std::format("o{}", k), 1);
   }
-  auto wlio      = make_io(lib, "wide_leaf", lanes_in, lanes_out);
+  auto wlio = make_io(lib, "wide_leaf", lanes_in, lanes_out);
   auto wide_leaf = wlio->create_graph();
-  auto wdio      = make_io(lib, "wide", lanes_in, lanes_out);
-  auto wide      = wdio->create_graph();
+  auto wdio = make_io(lib, "wide", lanes_in, lanes_out);
+  auto wide = wdio->create_graph();
   {
     auto core = make_inst(*wide, wlio, "core");
     for (int k = 0; k < ports; ++k) {
@@ -238,7 +245,12 @@ Design build(int wraps, int ports, int wides = 1, Split_order split_order = Spli
     }
   }
 
-  auto kio  = make_io(lib, "kept", {{"x", 8}, {"c", 1}}, {{"o", 8}});
+  auto kio = make_io(lib, "kept",
+                     {
+                         {"x", 8},
+                         {"c", 1}
+  },
+                     {{"o", 8}});
   auto kept = kio->create_graph();
   {
     auto k0 = make_inst(*kept, wio, "k0");
@@ -250,9 +262,15 @@ Design build(int wraps, int ports, int wides = 1, Split_order split_order = Spli
     out_of(k1, "o").connect_sink(kept->get_output_pin("o"));
   }
 
-  auto tio = make_io(lib, "top", {{"x", 8}, {"c", 1}, {"w", 1}}, {{"o", 8}, {"pr", 4}, {"r", 1}, {"k", 8}, {"s", 1}});
-  d.top    = tio->create_graph();
-  auto&           top   = *d.top;
+  auto tio = make_io(lib, "top",
+                     {
+                         {"x", 8},
+                         {"c", 1},
+                         {"w", 1}
+  },
+                     {{"o", 8}, {"pr", 4}, {"r", 1}, {"k", 8}, {"s", 1}});
+  d.top = tio->create_graph();
+  auto& top = *d.top;
   hhds::Pin_class chain = top.get_input_pin("x");
   hhds::Pin_class pr, s;
   for (int i = 0; i < wraps; ++i) {
@@ -262,8 +280,8 @@ Design build(int wraps, int ports, int wides = 1, Split_order split_order = Spli
     chain = out_of(w, "o");
     auto p = out_of(w, "p");
     auto q = out_of(w, "s");
-    pr     = or_chain(top, pr, p, 4);
-    s      = or_chain(top, s, q, 1);
+    pr = or_chain(top, pr, p, 4);
+    s = or_chain(top, s, q, 1);
   }
   chain.connect_sink(top.get_output_pin("o"));
   pr.connect_sink(top.get_output_pin("pr"));
@@ -301,16 +319,14 @@ std::vector<std::shared_ptr<hhds::Graph>> other_side(hhds::GraphLibrary& lib) {
 // rework, driving the inliner as it stood then (tests/inline_sub_reference):
 // splice the FIRST candidate of a fresh scan of the host, then scan again.
 // The reference the worklist and the live inliner must reproduce exactly.
-size_t rescan_reference(const std::vector<std::shared_ptr<hhds::Graph>>& side_graphs,
-                        const std::vector<std::shared_ptr<hhds::Graph>>& other_graphs, hhds::Graph* side_g) {
+size_t rescan_reference(const std::vector<std::shared_ptr<hhds::Graph>>& side_graphs, const std::vector<std::shared_ptr<hhds::Graph>>& other_graphs,
+                        hhds::Graph* side_g) {
   absl::flat_hash_set<std::string> other_defs;
   for (const auto& sp : other_graphs) {
     other_defs.insert(std::string{sp->get_name()});
     other_defs.insert(str_tools::canonical_entity_name(sp->get_name()));
   }
-  auto other_has_def = [&](std::string_view n) {
-    return other_defs.contains(std::string{n}) || other_defs.contains(str_tools::canonical_entity_name(n));
-  };
+  auto other_has_def = [&](std::string_view n) { return other_defs.contains(std::string{n}) || other_defs.contains(str_tools::canonical_entity_name(n)); };
   std::vector<hhds::Graph*> hosts{side_g};
   for (const auto& sp : side_graphs) {
     if (sp.get() != side_g && other_has_def(sp->get_name())) {
@@ -328,8 +344,7 @@ size_t rescan_reference(const std::vector<std::shared_ptr<hhds::Graph>>& side_gr
         }
         auto sio = n.get_subnode_io();
         auto def = n.get_subnode_graph();
-        if (sio == nullptr || other_has_def(sio->get_name()) || n.is_loop_subnode() || !def
-            || livehd::latch_contract::match_icg_def(def.get()).has_value()) {
+        if (sio == nullptr || other_has_def(sio->get_name()) || n.is_loop_subnode() || !def || livehd::latch_contract::match_icg_def(def.get()).has_value()) {
           continue;
         }
         if (livehd::graph_util_reference::inline_sub_instance(host, n, "pass.lec")) {
@@ -367,17 +382,10 @@ std::string dump(hhds::Graph& g, bool raw_pins = true) {
     if (auto a = p.attr(livehd::attrs::pin_name); a.has()) {
       nm = std::string{a.get()};
     }
-    out += std::format("  pin {} port {} bits {} unsign {} name '{}'\n",
-                       pin_id(p),
-                       p.get_port_id(),
-                       gu::bits_of(p),
-                       gu::is_unsign(p),
-                       nm);
+    out += std::format("  pin {} port {} bits {} unsign {} name '{}'\n", pin_id(p), p.get_port_id(), gu::bits_of(p), gu::is_unsign(p), nm);
   };
   for (auto n : g.body().nodes()) {
-    out += std::format("node {} op {} name '{}'",
-                       n.get_debug_nid(),
-                       static_cast<int>(gu::type_op_of(n)),
+    out += std::format("node {} op {} name '{}'", n.get_debug_nid(), static_cast<int>(gu::type_op_of(n)),
                        gu::has_name(n) ? std::string{gu::node_name_of(n)} : std::string{});
     if (gu::type_op_of(n) == Ntype_op::Sub) {
       out += std::format(" sub {}", n.get_subnode_io()->get_name());
@@ -416,15 +424,15 @@ std::vector<std::pair<std::string, std::string>> splice_both(Split_order order, 
   constexpr int wraps = 9;
   constexpr int ports = 37;
   constexpr int wides = 2;
-  auto          a     = build(wraps, ports, wides, order);
-  auto          b     = build(wraps, ports, wides, order);
+  auto a = build(wraps, ports, wides, order);
+  auto b = build(wraps, ports, wides, order);
   EXPECT_EQ(dump(*a.top), dump(*b.top));
 
-  hhds::GraphLibrary               other_lib;
-  const auto                       other = other_side(other_lib);
+  hhds::GraphLibrary other_lib;
+  const auto other = other_side(other_lib);
   absl::flat_hash_set<std::string> absorbed;
-  const size_t                     got = se::inline_instances_missing_from_other_side({}, a.graphs, other, a.top.get(), &absorbed);
-  const size_t                     ref = rescan_reference(b.graphs, other, b.top.get());
+  const size_t got = se::inline_instances_missing_from_other_side({}, a.graphs, other, a.top.get(), &absorbed);
+  const size_t ref = rescan_reference(b.graphs, other, b.top.get());
   // top: the wraps, their two leaves each, the wides and their cores; kept: 2 wraps + 4 leaves.
   EXPECT_EQ(got, static_cast<size_t>(3 * wraps + 2 * wides + 6));
   EXPECT_EQ(got, ref);
@@ -450,12 +458,12 @@ std::vector<std::pair<std::string, std::string>> splice_both(Split_order order, 
 double inline_cpu_secs(int wraps, int ports, int reps) {
   double best = 0;
   for (int rep = 0; rep < reps; ++rep) {
-    auto               d = build(wraps, ports, 8);
+    auto d = build(wraps, ports, 8);
     hhds::GraphLibrary other_lib;
-    const auto         other = other_side(other_lib);
-    const auto         start = std::clock();
-    const size_t       got   = se::inline_instances_missing_from_other_side({}, d.graphs, other, d.top.get());
-    const auto         end   = std::clock();
+    const auto other = other_side(other_lib);
+    const auto start = std::clock();
+    const size_t got = se::inline_instances_missing_from_other_side({}, d.graphs, other, d.top.get());
+    const auto end = std::clock();
     EXPECT_NE(start, static_cast<std::clock_t>(-1));
     EXPECT_NE(end, static_cast<std::clock_t>(-1));
     const double secs = static_cast<double>(end - start) / CLOCKS_PER_SEC;
@@ -508,15 +516,15 @@ TEST(ProofPrep, OneSidedInlineMatchesTheReferenceOnASkewedKeptBoundary) {
 TEST(ProofPrep, OneSidedInlineIsLinearInTheSplicedSize) {
 #ifdef NDEBUG
   constexpr int scale = 10;
-  constexpr int reps  = 2;
+  constexpr int reps = 2;
 #else
   constexpr int scale = 1;
-  constexpr int reps  = 1;
+  constexpr int reps = 1;
 #endif
   constexpr int wraps = 500 * scale;
   constexpr int ports = 250 * scale;
-  const double  small = inline_cpu_secs(wraps, ports, reps);
-  const double  large = inline_cpu_secs(4 * wraps, 4 * ports, reps);
+  const double small = inline_cpu_secs(wraps, ports, reps);
+  const double large = inline_cpu_secs(4 * wraps, 4 * ports, reps);
   std::cout << std::format("one-sided inline CPU time: {:.3f}s at 1x, {:.3f}s at 4x (ratio {:.1f})\n", small, large, large / small);
 #ifdef NDEBUG
   EXPECT_LT(large, 8.0 * small) << "one-sided inlining grows faster than linearly";
@@ -526,30 +534,20 @@ TEST(ProofPrep, OneSidedInlineIsLinearInTheSplicedSize) {
 // formal.timeout covers proof preparation: a deadline already passed splices
 // nothing and says so, and the caller reports TIMEOUT-budget.
 TEST(ProofPrep, OneSidedInlineHonoursTheDeadline) {
-  auto               d = build(4, 4);
+  auto d = build(4, 4);
   hhds::GraphLibrary other_lib;
-  const auto         other     = other_side(other_lib);
-  bool               budget_spent = false;
-  const size_t       got       = se::inline_instances_missing_from_other_side({},
-                                                                  d.graphs,
-                                                                  other,
-                                                                  d.top.get(),
-                                                                  nullptr,
-                                                                  livehd::work_clock::now() - std::chrono::seconds(1),
-                                                                  &budget_spent);
+  const auto other = other_side(other_lib);
+  bool budget_spent = false;
+  const size_t got = se::inline_instances_missing_from_other_side({}, d.graphs, other, d.top.get(), nullptr,
+                                                                  livehd::work_clock::now() - std::chrono::seconds(1), &budget_spent);
   EXPECT_TRUE(budget_spent);
   EXPECT_EQ(got, 0U);
   EXPECT_GT(count_op(*d.top, Ntype_op::Sub), 0);
 
   budget_spent = true;  // reset by the call
-  EXPECT_EQ(se::inline_instances_missing_from_other_side({},
-                                                         d.graphs,
-                                                         other,
-                                                         d.top.get(),
-                                                         nullptr,
-                                                         livehd::work_clock::now() + std::chrono::hours(1),
-                                                         &budget_spent),
-            static_cast<size_t>(3 * 4 + 2 + 6));
+  EXPECT_EQ(
+      se::inline_instances_missing_from_other_side({}, d.graphs, other, d.top.get(), nullptr, livehd::work_clock::now() + std::chrono::hours(1), &budget_spent),
+      static_cast<size_t>(3 * 4 + 2 + 6));
   EXPECT_FALSE(budget_spent);
 }
 
@@ -558,15 +556,15 @@ TEST(ProofPrep, OneSidedInlineHonoursTheDeadline) {
 // sides untouched), and one in the future changes nothing about what it does.
 TEST(ProofPrep, TimeBasePreparationHonoursTheDeadline) {
   auto prepare = [](livehd::work_clock::time_point deadline) {
-    auto                      ref  = build(2, 3);
-    auto                      impl = build(2, 3);
+    auto ref = build(2, 3);
+    auto impl = build(2, 3);
     std::vector<hhds::Graph*> ref_defs, impl_defs;
     for (size_t i = 1; i < ref.graphs.size(); ++i) {
       ref_defs.push_back(ref.graphs[i].get());
       impl_defs.push_back(impl.graphs[i].get());
     }
     const auto before = dump(*ref.top) + dump(*impl.top);
-    const auto tb     = se::prepare_time_base({}, ref.top.get(), ref_defs, impl.top.get(), impl_defs, true, {}, deadline);
+    const auto tb = se::prepare_time_base({}, ref.top.get(), ref_defs, impl.top.get(), impl_defs, true, {}, deadline);
     return std::tuple{tb, before, dump(*ref.top) + dump(*impl.top)};
   };
   const auto [late, late_before, late_after] = prepare(livehd::work_clock::now() - std::chrono::seconds(1));
@@ -575,7 +573,7 @@ TEST(ProofPrep, TimeBasePreparationHonoursTheDeadline) {
   EXPECT_FALSE(late.applied);
   EXPECT_EQ(late_before, late_after) << "stopped before the first step: nothing rewritten";
 
-  const auto [none, none_before, none_after]       = prepare({});
+  const auto [none, none_before, none_after] = prepare({});
   const auto [on_time, on_time_before, on_time_after] = prepare(livehd::work_clock::now() + std::chrono::hours(1));
   EXPECT_FALSE(none.budget_spent);
   EXPECT_FALSE(on_time.budget_spent);
@@ -595,8 +593,8 @@ TEST(ProofPrep, HierClockConeWalksEveryOccurrence) {
   // The netlist declares its cells body-less; their behavior is the --lib
   // models, in a library of their own.
   hhds::GraphLibrary lib, cell_lib;
-  se::Cell_models    models;
-  const auto         cell = [&](const char* name, Ntype_op op) {
+  se::Cell_models models;
+  const auto cell = [&](const char* name, Ntype_op op) {
     for (auto* l : {&lib, &cell_lib}) {
       auto io = l->create_io(name);
       io->add_input("A", 1);
@@ -666,8 +664,8 @@ TEST(ProofPrep, HierClockConeWalksEveryOccurrence) {
   const auto cells = [&](hhds::Graph& g) {
     int n = 0;
     for (auto node : g.body().nodes()) {
-      const auto io  = node.get_subnode_io();
-      n             += io && (io->get_name() == "BUF" || io->get_name() == "INV");
+      const auto io = node.get_subnode_io();
+      n += io && (io->get_name() == "BUF" || io->get_name() == "INV");
     }
     return n;
   };

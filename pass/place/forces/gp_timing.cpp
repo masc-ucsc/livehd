@@ -14,9 +14,9 @@ Gp_timing_settings checked(Gp_timing_settings value) {
 bool covered(const late::Result& timing) { return timing.certified && timing.achievable_period_ps && !timing.fractional_endpoints; }
 // Legal-frame comparisons use their own density stage, never the GP epoch.
 Objective_epoch legal_epoch(const late::Result& timing) {
-  auto epoch          = timing_epoch(timing);
+  auto epoch = timing_epoch(timing);
   epoch.density_stage = 1;
-  epoch.legal         = true;
+  epoch.legal = true;
   return epoch;
 }
 // The diagnostic, extended by the first unsupported timing construct.
@@ -31,22 +31,21 @@ void Gp_timing_settings::validate() const {
     throw std::invalid_argument("native legalization priorities require the final legal timing guard");
   }
   if (!models || !constraints.complete || !constraints.unsupported.empty() || interval <= 0 || start < 0 || correction_max_age <= 0
-      || !std::isfinite(correction_overflow_drop) || correction_overflow_drop <= 0 || !std::isfinite(coefficient)
-      || coefficient < 0) {
+      || !std::isfinite(correction_overflow_drop) || correction_overflow_drop <= 0 || !std::isfinite(coefficient) || coefficient < 0) {
     throw std::invalid_argument("invalid native GP timing models/constraints/cadence/force policy");
   }
   if (maximum_density_overflow && (!std::isfinite(*maximum_density_overflow) || *maximum_density_overflow < 0)) {
     throw std::invalid_argument("invalid native GP density acceptance bound");
   }
-  if (!std::isfinite(startup_coefficient) || startup_coefficient < 0 || startup_coefficient > coefficient
-      || !std::isfinite(startup_path_fraction) || startup_path_fraction <= 0 || startup_path_fraction > 1) {
+  if (!std::isfinite(startup_coefficient) || startup_coefficient < 0 || startup_coefficient > coefficient || !std::isfinite(startup_path_fraction)
+      || startup_path_fraction <= 0 || startup_path_fraction > 1) {
     throw std::invalid_argument("invalid native startup timing bias");
   }
   if (startup_average_wire_um && (!std::isfinite(*startup_average_wire_um) || *startup_average_wire_um < 0)) {
     throw std::invalid_argument("invalid startup average wire length");
   }
   Period_guard_settings limits;
-  limits.repeatability_noise  = repeatability_noise_ps;
+  limits.repeatability_noise = repeatability_noise_ps;
   limits.regression_tolerance = regression_tolerance_ps;
   limits.temperature_fraction = weights.objective.temperature_fraction;
   limits.validate();
@@ -55,30 +54,29 @@ Gp_timing_session::Gp_timing_session(const hhds::Graph& graph, Gp_timing_setting
     : settings(checked(std::move(config)))
     , waveforms(graph, settings.models, settings.constraints)
     , bank(settings.weights)
-    , guard({.repeatability_noise  = settings.repeatability_noise_ps,
+    , guard({.repeatability_noise = settings.repeatability_noise_ps,
              .regression_tolerance = settings.regression_tolerance_ps,
              .temperature_fraction = settings.weights.objective.temperature_fraction}) {
   settings.validate();
-  star.policy  = std::move(policy);
+  star.policy = std::move(policy);
   star.options = settings.wire;
 }
 Startup_weights Gp_timing_session::startup_weights(const physical::Parasitics& rc) const {
   if (last_iteration >= 0) {
     throw std::invalid_argument("startup bias must precede GP timing updates");
   }
-  const double mean
-      = settings.startup_average_wire_um ? *settings.startup_average_wire_um : startup_mean_branch_length(rc, star.policy.per_um);
-  const auto prior  = startup_average_parasitics(rc, star.policy.per_um, mean);
+  const double mean = settings.startup_average_wire_um ? *settings.startup_average_wire_um : startup_mean_branch_length(rc, star.policy.per_um);
+  const auto prior = startup_average_parasitics(rc, star.policy.per_um, mean);
   const auto timing = waveforms.evaluate(&prior, nullptr, {.capture_feasible_graph = true, .driver = settings.driver});
   if (!covered(timing) || !timing.feasible_graph) {
     Startup_weights result;
-    result.driver_fit_failures   = timing.driver_fit_failures;
+    result.driver_fit_failures = timing.driver_fit_failures;
     result.mean_branch_length_um = mean;
-    result.reason                = coverage_message("startup prior lacks certified period coverage", timing);
+    result.reason = coverage_message("startup prior lacks certified period coverage", timing);
     return result;
   }
-  auto result                  = startup_path_weights(timing, settings.startup_path_fraction);
-  result.driver_fit_failures   = timing.driver_fit_failures;
+  auto result = startup_path_weights(timing, settings.startup_path_fraction);
+  result.driver_fit_failures = timing.driver_fit_failures;
   result.mean_branch_length_um = mean;
   return result;
 }
@@ -87,24 +85,23 @@ Gp_legalization_update Gp_timing_session::legalization_weights(const physical::P
   if (!covered(timing)) {
     throw std::invalid_argument(coverage_message("native legalization timing lacks supported period coverage", timing));
   }
-  auto config                           = settings.weights;
+  auto config = settings.weights;
   config.objective.temperature_fraction = guard.temperature_fraction();
   Pin_weight_bank fresh(config);
   return {fresh.update(timing), *timing.achievable_period_ps};
 }
-Gp_timing_update Gp_timing_session::update(const physical::Parasitics& rc, const physical::Pin_locations& locations, int iteration,
-                                           double overflow, const Gp_timing_rejection_observer& rejected,
-                                           const Gp_timing_prepare& prepare) {
+Gp_timing_update Gp_timing_session::update(const physical::Parasitics& rc, const physical::Pin_locations& locations, int iteration, double overflow,
+                                           const Gp_timing_rejection_observer& rejected, const Gp_timing_prepare& prepare) {
   if (iteration < 0 || iteration <= last_iteration || !std::isfinite(overflow) || overflow < 0) {
     throw std::invalid_argument("native GP timing requires increasing iterations and finite density overflow");
   }
   if (settings.maximum_density_overflow && overflow > *settings.maximum_density_overflow) {
     Gp_timing_update result;
-    result.deferred             = !guard.best_period();
-    result.rollback             = !result.deferred;
-    result.reason               = "density_overflow";
-    result.decision             = Period_decision::incomparable;
-    result.retained_period_ps   = guard.best_period().value_or(0);
+    result.deferred = !guard.best_period();
+    result.rollback = !result.deferred;
+    result.reason = "density_overflow";
+    result.decision = Period_decision::incomparable;
+    result.retained_period_ps = guard.best_period().value_or(0);
     result.temperature_fraction = guard.temperature_fraction();
     if (result.rollback && !settings.continuing_rollback) {
       throw std::invalid_argument("native GP density acceptance bound rejected checkpoint; trial aborted");
@@ -121,13 +118,13 @@ Gp_timing_update Gp_timing_session::update(const physical::Parasitics& rc, const
   };
   const auto reference = waveforms.evaluate(&rc, nullptr, {.driver = settings.driver});
   supported(reference);
-  auto next_star      = star;
+  auto next_star = star;
   next_star.locations = locations;
-  next_star.refresh   = corrected_at < 0 || iteration - corrected_at >= settings.correction_max_age
+  next_star.refresh = corrected_at < 0 || iteration - corrected_at >= settings.correction_max_age
                       || (corrected_overflow && *corrected_overflow - overflow >= settings.correction_overflow_drop);
   auto continuous = waveforms.evaluate(&rc, &next_star, {.capture_feasible_graph = true, .driver = settings.driver});
   supported(continuous);
-  auto comparison   = late::compare_timing(continuous, reference);
+  auto comparison = late::compare_timing(continuous, reference);
   bool recalibrated = false;
   if (!comparison.comparison_gates_pass || !comparison.supported_coverage_pass) {
     if (rejected) {
@@ -139,9 +136,9 @@ Gp_timing_update Gp_timing_session::update(const physical::Parasitics& rc, const
       // coordinates. Native coverage, every numerical/ranking gate, and the
       // stationary Steiner period guard remain mandatory.
       next_star.refresh = true;
-      continuous        = waveforms.evaluate(&rc, &next_star, {.capture_feasible_graph = true, .driver = settings.driver});
+      continuous = waveforms.evaluate(&rc, &next_star, {.capture_feasible_graph = true, .driver = settings.driver});
       supported(continuous);
-      comparison   = late::compare_timing(continuous, reference);
+      comparison = late::compare_timing(continuous, reference);
       recalibrated = true;
       if ((!comparison.comparison_gates_pass || !comparison.supported_coverage_pass) && rejected) {
         rejected({reference, continuous, comparison, next_star, 1, false});
@@ -151,34 +148,33 @@ Gp_timing_update Gp_timing_session::update(const physical::Parasitics& rc, const
       throw std::invalid_argument("native GP continuous/Steiner numerical, ranking or coverage gate failed");
     }
   }
-  auto            next_guard = guard;
-  const auto      epoch      = timing_epoch(reference);
-  Period_decision decision   = Period_decision::improve;
+  auto next_guard = guard;
+  const auto epoch = timing_epoch(reference);
+  Period_decision decision = Period_decision::improve;
   if (!next_guard.best_period()) {
     next_guard.rebase(*reference.achievable_period_ps, epoch, true);
   } else {
     decision = next_guard.consider(*reference.achievable_period_ps, epoch, true);
   }
   Gp_timing_update result;
-  result.reference_period_ps         = *reference.achievable_period_ps;
-  result.continuous_period_ps        = *continuous.achievable_period_ps;
-  result.calibration                 = next_star.stats;
-  result.decision                    = decision;
-  result.retained_period_ps          = *next_guard.best_period();
-  result.temperature_fraction        = next_guard.temperature_fraction();
+  result.reference_period_ps = *reference.achievable_period_ps;
+  result.continuous_period_ps = *continuous.achievable_period_ps;
+  result.calibration = next_star.stats;
+  result.decision = decision;
+  result.retained_period_ps = *next_guard.best_period();
+  result.temperature_fraction = next_guard.temperature_fraction();
   result.recalibrated_after_mismatch = recalibrated;
   if (decision == Period_decision::regression && settings.continuing_rollback) {
     auto next_bank = bank;
     next_bank.set_temperature_fraction(result.temperature_fraction);
-    bank            = std::move(next_bank);
-    guard           = std::move(next_guard);
-    last_iteration  = iteration;
+    bank = std::move(next_bank);
+    guard = std::move(next_guard);
+    last_iteration = iteration;
     result.rollback = true;
-    result.reason   = "hard_period";
+    result.reason = "hard_period";
     return result;
   }
-  if (decision == Period_decision::regression || decision == Period_decision::incomparable
-      || decision == Period_decision::unsupported) {
+  if (decision == Period_decision::regression || decision == Period_decision::incomparable || decision == Period_decision::unsupported) {
     throw std::invalid_argument("native GP hard-period guard rejected checkpoint; trial aborted without accepting placement");
   }
   auto next_bank = bank;
@@ -188,12 +184,12 @@ Gp_timing_update Gp_timing_session::update(const physical::Parasitics& rc, const
     prepare(continuous, result.weights);
   }
   if (next_star.refresh) {
-    corrected_at       = iteration;
+    corrected_at = iteration;
     corrected_overflow = overflow;
   }
-  star           = std::move(next_star);
-  bank           = std::move(next_bank);
-  guard          = std::move(next_guard);
+  star = std::move(next_star);
+  bank = std::move(next_bank);
+  guard = std::move(next_guard);
   last_iteration = iteration;
   ++successful_updates;
   if (first_force_iteration < 0) {
@@ -212,27 +208,26 @@ double Gp_timing_session::set_legal_reference(const physical::Parasitics& rc, bo
     throw std::invalid_argument(coverage_message("native legal reference lacks supported period coverage", timing));
   }
   legal_reference_period = *timing.achievable_period_ps;
-  legal_reference_epoch  = legal_epoch(timing);
+  legal_reference_epoch = legal_epoch(timing);
   return *legal_reference_period;
 }
 Legal_timing_check Gp_timing_session::check_legal_output(const physical::Parasitics& rc, bool legal) const {
   Legal_timing_check result;
-  result.reference_period_ps        = legal_reference_period;
-  result.supported_gp_updates       = successful_updates;
+  result.reference_period_ps = legal_reference_period;
+  result.supported_gp_updates = successful_updates;
   result.response_interval_complete = response_evaluated;
   if (!legal || !legal_reference_period) {
     result.decision = Period_decision::incomparable;
-    result.reason   = "legal output requires a compatible proven legal reference and candidate";
+    result.reason = "legal output requires a compatible proven legal reference and candidate";
     return result;
   }
-  const auto timing          = waveforms.evaluate(&rc, nullptr, {.driver = settings.driver});
+  const auto timing = waveforms.evaluate(&rc, nullptr, {.driver = settings.driver});
   result.candidate_period_ps = timing.achievable_period_ps;
   if (!covered(timing)) {
     result.reason = coverage_message("native legal output lacks supported period coverage", timing);
     return result;
   }
-  Period_guard legal_guard(
-      {.repeatability_noise = settings.repeatability_noise_ps, .regression_tolerance = settings.regression_tolerance_ps});
+  Period_guard legal_guard({.repeatability_noise = settings.repeatability_noise_ps, .regression_tolerance = settings.regression_tolerance_ps});
   legal_guard.rebase(*legal_reference_period, legal_reference_epoch, true);
   result.decision = legal_guard.consider(*timing.achievable_period_ps, legal_epoch(timing), true);
   if (!result.passed()) {
@@ -240,7 +235,7 @@ Legal_timing_check Gp_timing_session::check_legal_output(const physical::Parasit
   }
   if (result.passed() && !response_evaluated) {
     result.decision = Period_decision::unsupported;
-    result.reason   = "native GP feedback has not had a supported response interval";
+    result.reason = "native GP feedback has not had a supported response interval";
   }
   return result;
 }

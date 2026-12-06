@@ -85,9 +85,9 @@ std::regex make_regex(const std::string& pattern, bool nocase) {
 
 bool match(std::string_view p, std::string_view s, bool nocase) {
   const auto eq = [&](char a, char b) { return nocase ? lower(a) == lower(b) : a == b; };
-  size_t     pi = 0, si = 0, star = std::string_view::npos, mark = 0;
+  size_t pi = 0, si = 0, star = std::string_view::npos, mark = 0;
   while (si < s.size()) {
-    bool   ok   = false;
+    bool ok = false;
     size_t next = pi;
     if (pi < p.size()) {
       char c = p[pi];
@@ -97,11 +97,11 @@ bool match(std::string_view p, std::string_view s, bool nocase) {
         continue;
       }
       if (c == '?') {
-        ok   = true;
+        ok = true;
         next = pi + 1;
       } else if (c == '[') {
-        size_t j   = pi + 1;
-        bool   hit = false;
+        size_t j = pi + 1;
+        bool hit = false;
         while (j < p.size() && p[j] != ']') {
           char lo = p[j];
           if (lo == '\\' && j + 1 < p.size()) {
@@ -109,8 +109,8 @@ bool match(std::string_view p, std::string_view s, bool nocase) {
           }
           char hi = lo;
           if (j + 2 < p.size() && p[j + 1] == '-' && p[j + 2] != ']') {
-            hi  = p[j + 2];
-            j  += 2;
+            hi = p[j + 2];
+            j += 2;
           }
           const char x = nocase ? lower(s[si]) : s[si];
           if (x >= (nocase ? lower(lo) : lo) && x <= (nocase ? lower(hi) : hi)) {
@@ -119,16 +119,16 @@ bool match(std::string_view p, std::string_view s, bool nocase) {
           ++j;
         }
         if (j < p.size()) {
-          ok   = hit;
+          ok = hit;
           next = j + 1;
         } else {
-          ok   = eq('[', s[si]);
+          ok = eq('[', s[si]);
           next = pi + 1;
         }
       } else {
         next = pi + 1;
         if (c == '\\' && pi + 1 < p.size()) {
-          c    = p[pi + 1];
+          c = p[pi + 1];
           next = pi + 2;
         }
         ok = eq(c, s[si]);
@@ -152,7 +152,7 @@ bool match(std::string_view p, std::string_view s, bool nocase) {
 
 std::vector<std::string> list_split(std::string_view s) {
   std::vector<std::string> out;
-  size_t                   i = 0;
+  size_t i = 0;
   while (true) {
     while (i < s.size() && white(s[i])) {
       ++i;
@@ -162,7 +162,7 @@ std::vector<std::string> list_split(std::string_view s) {
     }
     std::string element;
     if (s[i] == '{') {
-      int          depth = 1;
+      int depth = 1;
       const size_t begin = ++i;
       for (; i < s.size() && depth > 0; ++i) {
         if (s[i] == '\\' && i + 1 < s.size()) {
@@ -209,7 +209,7 @@ std::string list_quote(std::string_view e) {
     return "{}";
   }
   bool needs = e.front() == '#';
-  int  depth = 0;
+  int depth = 0;
   bool balanced = true;
   for (size_t i = 0; i < e.size(); ++i) {
     const char c = e[i];
@@ -260,7 +260,7 @@ std::string number_text(double value, bool integer) {
   if (!std::isfinite(value)) {
     return std::isnan(value) ? "NaN" : value > 0 ? "Inf" : "-Inf";
   }
-  const auto  r = std::to_chars(buffer, buffer + sizeof buffer, value);
+  const auto r = std::to_chars(buffer, buffer + sizeof buffer, value);
   std::string text(buffer, r.ptr);
   if (text.find_first_of(".en") == std::string::npos) {
     text += ".0";
@@ -283,7 +283,7 @@ bool to_number(std::string_view text, double& value, bool* integer) {
   }
   if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
     unsigned long long v = 0;
-    const auto         r = std::from_chars(text.data() + 2, text.data() + text.size(), v, 16);
+    const auto r = std::from_chars(text.data() + 2, text.data() + text.size(), v, 16);
     if (r.ec != std::errc() || r.ptr != text.data() + text.size()) {
       return false;
     }
@@ -296,7 +296,7 @@ bool to_number(std::string_view text, double& value, bool* integer) {
   if (!(std::isdigit(static_cast<unsigned char>(text.front())) || text.front() == '.')) {
     return false;  // no inf, nan or names
   }
-  double     v = 0;
+  double v = 0;
   const auto r = std::from_chars(text.data(), text.data() + text.size(), v);
   if (r.ec != std::errc() || r.ptr != text.data() + text.size()) {
     return false;
@@ -327,8 +327,8 @@ public:
 
 private:
   struct Value {
-    bool        number = false, integer = false;
-    double      v      = 0;
+    bool number = false, integer = false;
+    double v = 0;
     std::string text;
   };
   static Value num(double v, bool integer) { return {true, integer, integer ? std::trunc(v) : v, {}}; }
@@ -342,7 +342,7 @@ private:
     return value;
   }
   static std::string text_of(const Value& v) { return v.number ? number_text(v.v, v.integer) : v.text; }
-  static bool        truth(const Value& v) {
+  static bool truth(const Value& v) {
     if (v.number) {
       return v.v != 0;
     }
@@ -379,7 +379,8 @@ private:
   }
   bool take_word(std::string_view op) {
     blanks();
-    if (s_.substr(i_).starts_with(op) && (i_ + op.size() == s_.size() || !(std::isalnum(static_cast<unsigned char>(s_[i_ + op.size()])) || s_[i_ + op.size()] == '_'))) {
+    if (s_.substr(i_).starts_with(op)
+        && (i_ + op.size() == s_.size() || !(std::isalnum(static_cast<unsigned char>(s_[i_ + op.size()])) || s_[i_ + op.size()] == '_'))) {
       i_ += op.size();
       return true;
     }
@@ -391,7 +392,7 @@ private:
       return condition;
     }
     const bool chosen = skip || truth(condition);
-    auto       a      = ternary(skip || !chosen);
+    auto a = ternary(skip || !chosen);
     if (!take(":")) {
       throw Error("expr: missing ':'");
     }
@@ -402,7 +403,7 @@ private:
     auto a = logical_and(skip);
     while (take("||")) {
       const bool known = !skip && truth(a);
-      auto       b     = logical_and(skip || known);
+      auto b = logical_and(skip || known);
       if (!skip) {
         a = num(known || truth(b), true);
       }
@@ -413,7 +414,7 @@ private:
     auto a = equality(skip);
     while (take("&&")) {
       const bool known = !skip && !truth(a);
-      auto       b     = equality(skip || known);
+      auto b = equality(skip || known);
       if (!skip) {
         a = num(!known && truth(b), true);
       }
@@ -487,12 +488,12 @@ private:
         return a;
       }
       const char op = s_[i_++];
-      auto       b  = multiplicative(skip);
+      auto b = multiplicative(skip);
       if (skip) {
         continue;
       }
       const double x = number(a, "+ or -"), y = number(b, "+ or -");
-      a              = num(op == '+' ? x + y : x - y, a.integer && b.integer);
+      a = num(op == '+' ? x + y : x - y, a.integer && b.integer);
     }
   }
   Value multiplicative(bool skip) {
@@ -503,12 +504,12 @@ private:
         return a;
       }
       const char op = s_[i_++];
-      auto       b  = unary(skip);
+      auto b = unary(skip);
       if (skip) {
         continue;
       }
       const double x = number(a, "* / %"), y = number(b, "* / %");
-      const bool   integer = a.integer && b.integer;
+      const bool integer = a.integer && b.integer;
       if (op == '*') {
         a = num(x * y, integer);
       } else if (y == 0 && (integer || op == '%')) {
@@ -524,7 +525,7 @@ private:
     blanks();
     if (i_ < s_.size() && (s_[i_] == '-' || s_[i_] == '+' || s_[i_] == '!')) {
       const char op = s_[i_++];
-      auto       a  = unary(skip);
+      auto a = unary(skip);
       if (skip) {
         return a;
       }
@@ -541,7 +542,7 @@ private:
       auto b = unary(skip);
       if (!skip) {
         const double x = number(a, "**"), y = number(b, "**");
-        a              = num(std::pow(x, y), a.integer && b.integer && y >= 0);
+        a = num(std::pow(x, y), a.integer && b.integer && y >= 0);
       }
     }
     return a;
@@ -577,8 +578,8 @@ private:
     }
     if (c == '[') {
       const size_t end = Interp::skip_bracket(s_, i_);
-      const auto   inner = s_.substr(i_ + 1, end - i_ - 2);
-      i_                 = end;
+      const auto inner = s_.substr(i_ + 1, end - i_ - 2);
+      i_ = end;
       return skip ? Value{} : from(interp_.eval(inner));
     }
     if (c == '"') {
@@ -599,9 +600,9 @@ private:
     }
     if (c == '{') {
       const size_t end = Interp::skip_brace(s_, i_);
-      Value        v;
+      Value v;
       v.text = std::string(s_.substr(i_ + 1, end - i_ - 2));
-      i_     = end;
+      i_ = end;
       return v;
     }
     if (std::isdigit(static_cast<unsigned char>(c)) || c == '.') {
@@ -658,17 +659,20 @@ private:
       if (args.empty()) {
         throw Error("expr: " + name + " needs an argument");
       }
-      double best    = x(0);
-      bool   integer = args[0].integer;
+      double best = x(0);
+      bool integer = args[0].integer;
       for (size_t i = 1; i < args.size(); ++i) {
-        best    = name == "min" ? std::min(best, x(i)) : std::max(best, x(i));
+        best = name == "min" ? std::min(best, x(i)) : std::max(best, x(i));
         integer = integer && args[i].integer;
       }
       return num(best, integer);
     }
     if (name == "pow" || name == "fmod" || name == "hypot" || name == "atan2") {
       need(2);
-      return num(name == "pow" ? std::pow(x(0), x(1)) : name == "fmod" ? std::fmod(x(0), x(1)) : name == "hypot" ? std::hypot(x(0), x(1)) : std::atan2(x(0), x(1)),
+      return num(name == "pow"     ? std::pow(x(0), x(1))
+                 : name == "fmod"  ? std::fmod(x(0), x(1))
+                 : name == "hypot" ? std::hypot(x(0), x(1))
+                                   : std::atan2(x(0), x(1)),
                  false);
     }
     need(1);
@@ -689,17 +693,25 @@ private:
       return num(truth(args[0]), true);
     }
     static const std::unordered_map<std::string, double (*)(double)> table{
-        {"floor", std::floor}, {"ceil", std::ceil}, {"sqrt", std::sqrt}, {"exp", std::exp}, {"log", std::log}, {"log10", std::log10},
-        {"sin", std::sin},     {"cos", std::cos},   {"tan", std::tan}};
+        {"floor", std::floor},
+        { "ceil",  std::ceil},
+        { "sqrt",  std::sqrt},
+        {  "exp",   std::exp},
+        {  "log",   std::log},
+        {"log10", std::log10},
+        {  "sin",   std::sin},
+        {  "cos",   std::cos},
+        {  "tan",   std::tan}
+    };
     if (const auto it = table.find(name); it != table.end()) {
       return num(it->second(v), false);
     }
     throw Error("expr: unknown function " + name);
   }
 
-  Interp&          interp_;
+  Interp& interp_;
   std::string_view s_;
-  size_t           i_ = 0;
+  size_t i_ = 0;
 };
 
 // ---- the interpreter ------------------------------------------------------------------------------------
@@ -707,8 +719,8 @@ private:
 Interp::Interp(Host host, Plain plain) : host_(std::move(host)), plain_(std::move(plain)) { frames_.emplace_back(); }
 
 size_t Interp::skip_brace(std::string_view text, size_t open) {
-  int    depth = 0;
-  size_t i     = open;
+  int depth = 0;
+  size_t i = open;
   for (; i < text.size(); ++i) {
     if (text[i] == '\\') {
       ++i;
@@ -816,7 +828,7 @@ bool Interp::scan(std::string_view s, size_t& i, std::vector<Raw>& words) {
           i = skip_bracket(s, i);
         } else if (s[i] == '$' && i + 1 < s.size() && s[i + 1] == '{') {
           const auto close = s.find('}', i);
-          i                = close == std::string_view::npos ? s.size() : close + 1;
+          i = close == std::string_view::npos ? s.size() : close + 1;
         } else {
           ++i;
         }
@@ -843,9 +855,9 @@ bool Interp::has_variable(std::string_view name) const {
 }
 
 const std::string& Interp::variable(std::string_view name) const {
-  const auto  given = name;
+  const auto given = name;
   const auto& frame = frame_of(name);
-  const auto  it    = frame.variables.find(std::string(name));
+  const auto it = frame.variables.find(std::string(name));
   if (it == frame.variables.end()) {
     throw Error("can't read \"" + std::string(given) + "\": no such variable");
   }
@@ -853,23 +865,23 @@ const std::string& Interp::variable(std::string_view name) const {
 }
 
 void Interp::set_variable(std::string_view name, std::string value) {
-  auto& frame                         = frame_of(name);
+  auto& frame = frame_of(name);
   frame.variables[std::string(name)] = std::move(value);
 }
 
 std::string Interp::substitute(std::string_view s) {
   std::string out;
-  size_t      i = 0;
+  size_t i = 0;
   while (i < s.size()) {
     const char c = s[i];
     if (c == '\\') {
       out += unescape(s, i);
     } else if (c == '[') {
-      const size_t end  = skip_bracket(s, i);
-      out              += eval(s.substr(i + 1, end - i - 2));
-      i                 = end;
+      const size_t end = skip_bracket(s, i);
+      out += eval(s.substr(i + 1, end - i - 2));
+      i = end;
     } else if (c == '$') {
-      size_t           j = i + 1;
+      size_t j = i + 1;
       std::string_view name;
       if (j < s.size() && s[j] == '{') {
         const auto close = s.find('}', j);
@@ -877,7 +889,7 @@ std::string Interp::substitute(std::string_view s) {
           throw Error("missing close-brace for variable name");
         }
         name = s.substr(j + 1, close - j - 1);
-        j    = close + 1;
+        j = close + 1;
       } else {
         while (j < s.size() && (std::isalnum(static_cast<unsigned char>(s[j])) || s[j] == '_' || (s[j] == ':' && j + 1 < s.size() && s[j + 1] == ':'))) {
           j += s[j] == ':' ? 2 : 1;
@@ -892,7 +904,7 @@ std::string Interp::substitute(std::string_view s) {
         ++i;
       } else {
         out += variable(name);
-        i    = j;
+        i = j;
       }
     } else {
       out += c;
@@ -930,9 +942,9 @@ std::string Interp::eval(std::string_view script) {
     unsigned& depth;
     ~Leave() { --depth; }
   } leave{depth_};
-  std::string      result;
+  std::string result;
   std::vector<Raw> raw;
-  size_t           i = 0;
+  size_t i = 0;
   while (scan(script, i, raw)) {
     if (raw.empty()) {
       continue;
@@ -949,13 +961,13 @@ std::string Interp::eval(std::string_view script) {
 
 void Interp::run(std::string_view script, const std::function<void(const std::string&, const std::string&)>& on_error) {
   std::vector<Raw> raw;
-  size_t           i = 0, counted = 0;
-  line_              = 1;
+  size_t i = 0, counted = 0;
+  line_ = 1;
   while (true) {
     std::string name;
     try {
       const size_t before = i;
-      bool         more   = false;
+      bool more = false;
       try {
         more = scan(script, i, raw);
       } catch (const Error&) {
@@ -964,8 +976,8 @@ void Interp::run(std::string_view script, const std::function<void(const std::st
         while (at < script.size() && (white(script[at]) || script[at] == ';')) {
           ++at;
         }
-        line_   += static_cast<size_t>(std::count(script.begin() + static_cast<long>(counted), script.begin() + static_cast<long>(at), '\n'));
-        counted  = at;
+        line_ += static_cast<size_t>(std::count(script.begin() + static_cast<long>(counted), script.begin() + static_cast<long>(at), '\n'));
+        counted = at;
         throw;
       }
       if (!more) {
@@ -975,9 +987,9 @@ void Interp::run(std::string_view script, const std::function<void(const std::st
         continue;
       }
       const auto start = static_cast<size_t>(raw.front().text.data() - script.data());
-      line_   += static_cast<size_t>(std::count(script.begin() + static_cast<long>(counted), script.begin() + static_cast<long>(start), '\n'));
-      counted  = start;
-      name     = std::string(raw.front().text);
+      line_ += static_cast<size_t>(std::count(script.begin() + static_cast<long>(counted), script.begin() + static_cast<long>(start), '\n'));
+      counted = start;
+      name = std::string(raw.front().text);
       Words words;
       for (const auto& r : raw) {
         words.push_back(word(r));
@@ -1001,8 +1013,8 @@ void Interp::run(std::string_view script, const std::function<void(const std::st
 std::string Interp::expression(std::string_view text) { return Expression(*this, text).run(); }
 
 bool Interp::truth(std::string_view text) {
-  const auto  value = expression(text);
-  double      v     = 0;
+  const auto value = expression(text);
+  double v = 0;
   if (to_number(value, v)) {
     return v != 0;
   }
@@ -1026,7 +1038,7 @@ std::string Interp::call(const Proc& proc, Words& w) {
     const auto& [name, fallback] = proc.parameters[p];
     if (name == "args" && p + 1 == proc.parameters.size()) {
       frame.variables["args"] = list_join({w.begin() + static_cast<long>(std::min(at, w.size())), w.end()});
-      at                      = w.size();
+      at = w.size();
     } else if (at < w.size()) {
       frame.variables[name] = w[at++];
     } else if (fallback != no_default) {
@@ -1051,7 +1063,7 @@ std::string Interp::call(const Proc& proc, Words& w) {
 }
 
 std::string Interp::invoke(Words& w) {
-  bool known  = true;
+  bool known = true;
   auto result = builtin(w, known);
   if (known) {
     return result;
@@ -1104,7 +1116,7 @@ std::string Interp::do_foreach(Words& w) {
     throw Error("wrong # args: foreach varList list ?varList list ...? body");
   }
   std::vector<std::vector<std::string>> names, values;
-  size_t                                rounds = 0;
+  size_t rounds = 0;
   for (size_t i = 1; i + 1 < w.size(); i += 2) {
     names.push_back(list_split(w[i]));
     values.push_back(list_split(w[i + 1]));
@@ -1131,7 +1143,7 @@ std::string Interp::do_foreach(Words& w) {
 }
 
 std::string Interp::do_lsearch(Words& w) {
-  bool   exact = false, regexp = false, inline_ = false, all = false, not_ = false, nocase = false;
+  bool exact = false, regexp = false, inline_ = false, all = false, not_ = false, nocase = false;
   size_t i = 1;
   for (; i + 2 < w.size(); ++i) {
     const auto& o = w[i];
@@ -1156,18 +1168,18 @@ std::string Interp::do_lsearch(Words& w) {
   if (i + 2 != w.size()) {
     throw Error("wrong # args: lsearch ?options? list pattern");
   }
-  const auto  list    = list_split(w[i]);
+  const auto list = list_split(w[i]);
   // An object handle is compared as an object, by its name; any other pattern as Tcl does.
-  const bool  object  = plain_ && plain(w[i + 1]) != w[i + 1];
-  const auto  pattern = plain(w[i + 1]);
-  std::regex  re;
+  const bool object = plain_ && plain(w[i + 1]) != w[i + 1];
+  const auto pattern = plain(w[i + 1]);
+  std::regex re;
   if (regexp && !object) {
     re = make_regex(pattern, nocase);
   }
   std::vector<std::string> found;
   for (size_t k = 0; k < list.size(); ++k) {
     const auto text = plain(list[k]);
-    bool       hit;
+    bool hit;
     if (exact || object) {
       hit = text == pattern;
     } else if (regexp) {
@@ -1231,7 +1243,7 @@ std::string Interp::do_string(Words& w) {
     throw Error("wrong # args: string subcommand arg ?arg ...?");
   }
   const auto& sub = w[1];
-  const auto  fold = [](std::string s) {
+  const auto fold = [](std::string s) {
     for (auto& c : s) {
       c = lower(c);
     }
@@ -1252,7 +1264,7 @@ std::string Interp::do_string(Words& w) {
   }
   if (sub == "trim" || sub == "trimleft" || sub == "trimright") {
     const std::string chars = w.size() > 3 ? w[3] : " \t\n\r";
-    std::string_view  s     = w[2];
+    std::string_view s = w[2];
     while (sub != "trimright" && !s.empty() && chars.find(s.front()) != std::string::npos) {
       s.remove_prefix(1);
     }
@@ -1262,8 +1274,8 @@ std::string Interp::do_string(Words& w) {
     return std::string(s);
   }
   if (sub == "equal" || sub == "compare" || sub == "match") {
-    bool   nocase = false;
-    size_t i      = 2;
+    bool nocase = false;
+    size_t i = 2;
     while (i + 2 < w.size()) {
       if (w[i] == "-nocase") {
         nocase = true;
@@ -1291,7 +1303,7 @@ std::string Interp::do_string(Words& w) {
   }
   if (sub == "index" && w.size() == 4) {
     const auto size = static_cast<long long>(w[2].size());
-    const auto a    = index_of(w[3], size);
+    const auto a = index_of(w[3], size);
     return a < 0 || a >= size ? std::string() : std::string(1, w[2][static_cast<size_t>(a)]);
   }
   if ((sub == "first" || sub == "last") && w.size() == 4) {
@@ -1306,15 +1318,15 @@ std::string Interp::do_string(Words& w) {
     return out;
   }
   if (sub == "map" && w.size() == 4) {
-    const auto  pairs = list_split(w[2]);
+    const auto pairs = list_split(w[2]);
     std::string out;
     for (size_t i = 0; i < w[3].size();) {
       bool hit = false;
       for (size_t k = 0; k + 1 < pairs.size(); k += 2) {
         if (!pairs[k].empty() && std::string_view(w[3]).substr(i).starts_with(pairs[k])) {
           out += pairs[k + 1];
-          i   += pairs[k].size();
-          hit  = true;
+          i += pairs[k].size();
+          hit = true;
           break;
         }
       }
@@ -1333,7 +1345,7 @@ std::string Interp::do_format(Words& w) {
   }
   const auto& f = w[1];
   std::string out;
-  size_t      arg = 2;
+  size_t arg = 2;
   for (size_t i = 0; i < f.size();) {
     if (f[i] != '%') {
       out += f[i++];
@@ -1341,7 +1353,7 @@ std::string Interp::do_format(Words& w) {
     }
     if (i + 1 < f.size() && f[i + 1] == '%') {
       out += '%';
-      i   += 2;
+      i += 2;
       continue;
     }
     size_t j = i + 1;
@@ -1360,13 +1372,14 @@ std::string Interp::do_format(Words& w) {
     }
     std::string spec = f.substr(i, j - i);
     std::erase_if(spec, [](char c) { return c == 'l' || c == 'h' || c == '*'; });
-    char   buffer[512];
+    char buffer[512];
     double v = 0;
     if (conversion == 's') {
       spec += 's';
       const int n = std::snprintf(buffer, sizeof buffer, spec.c_str(), w[arg].c_str());
       out += n >= 0 && static_cast<size_t>(n) < sizeof buffer ? std::string(buffer) : w[arg];
-    } else if (conversion == 'd' || conversion == 'i' || conversion == 'u' || conversion == 'x' || conversion == 'X' || conversion == 'o' || conversion == 'c') {
+    } else if (conversion == 'd' || conversion == 'i' || conversion == 'u' || conversion == 'x' || conversion == 'X' || conversion == 'o'
+               || conversion == 'c') {
       if (!to_number(w[arg], v)) {
         throw Error("format: expected an integer but got \"" + w[arg] + "\"");
       }
@@ -1395,8 +1408,8 @@ std::string Interp::do_format(Words& w) {
 }
 
 std::string Interp::do_regexp(Words& w) {
-  bool   nocase = false;
-  size_t i      = 1;
+  bool nocase = false;
+  size_t i = 1;
   for (; i < w.size() && w[i].starts_with("-"); ++i) {
     if (w[i] == "--") {
       ++i;
@@ -1411,9 +1424,9 @@ std::string Interp::do_regexp(Words& w) {
   if (i + 2 > w.size()) {
     throw Error("wrong # args: regexp ?options? exp string ?matchVar? ?subMatchVar ...?");
   }
-  const auto  re = make_regex(w[i], nocase);
+  const auto re = make_regex(w[i], nocase);
   std::smatch m;
-  const bool  hit = std::regex_search(w[i + 1], m, re);
+  const bool hit = std::regex_search(w[i + 1], m, re);
   if (hit) {
     for (size_t k = i + 2; k < w.size(); ++k) {
       const size_t group = k - (i + 2);
@@ -1424,7 +1437,7 @@ std::string Interp::do_regexp(Words& w) {
 }
 
 std::string Interp::do_regsub(Words& w) {
-  bool   nocase = false, all = false;
+  bool nocase = false, all = false;
   size_t i = 1;
   for (; i < w.size() && w[i].starts_with("-"); ++i) {
     if (w[i] == "--") {
@@ -1442,7 +1455,7 @@ std::string Interp::do_regsub(Words& w) {
   if (i + 3 > w.size() || i + 4 < w.size()) {
     throw Error("wrong # args: regsub ?options? exp string subSpec ?varName?");
   }
-  const auto  re = make_regex(w[i], nocase);
+  const auto re = make_regex(w[i], nocase);
   std::string replacement;
   for (size_t k = 0; k < w[i + 2].size(); ++k) {
     const char c = w[i + 2][k];
@@ -1467,7 +1480,7 @@ std::string Interp::do_regsub(Words& w) {
 
 std::string Interp::builtin(Words& w, bool& known) {
   const auto& name = w[0];
-  const auto  args = [&](size_t low, size_t high, const char* usage) {
+  const auto args = [&](size_t low, size_t high, const char* usage) {
     if (w.size() < low + 1 || w.size() > high + 1) {
       throw Error(std::string("wrong # args: ") + usage);
     }
@@ -1506,7 +1519,7 @@ std::string Interp::builtin(Words& w, bool& known) {
       return w[1];
     }
     const auto list = list_split(w[1]);
-    const auto at   = index_of(w[2], static_cast<long long>(list.size()));
+    const auto at = index_of(w[2], static_cast<long long>(list.size()));
     return at < 0 || at >= static_cast<long long>(list.size()) ? std::string() : list[static_cast<size_t>(at)];
   }
   if (name == "lrange") {
@@ -1565,7 +1578,7 @@ std::string Interp::builtin(Words& w, bool& known) {
   }
   if (name == "join") {
     args(1, 2, "join list ?joinString?");
-    const auto  list = list_split(w[1]);
+    const auto list = list_split(w[1]);
     std::string out;
     for (size_t i = 0; i < list.size(); ++i) {
       out += (i != 0 ? (w.size() > 2 ? w[2] : std::string(" ")) : std::string()) + list[i];
@@ -1574,7 +1587,7 @@ std::string Interp::builtin(Words& w, bool& known) {
   }
   if (name == "split") {
     args(1, 2, "split string ?splitChars?");
-    const std::string        chars = w.size() > 2 ? w[2] : " \t\n\r";
+    const std::string chars = w.size() > 2 ? w[2] : " \t\n\r";
     std::vector<std::string> out(1);
     for (const char c : w[1]) {
       if (chars.empty()) {
@@ -1604,8 +1617,8 @@ std::string Interp::builtin(Words& w, bool& known) {
     return variable(w[1]);
   }
   if (name == "unset") {
-    size_t i       = 1;
-    bool   lenient = false;
+    size_t i = 1;
+    bool lenient = false;
     if (i < w.size() && w[i] == "-nocomplain") {
       lenient = true;
       ++i;
@@ -1615,7 +1628,7 @@ std::string Interp::builtin(Words& w, bool& known) {
     }
     for (; i < w.size(); ++i) {
       std::string_view variable_name = w[i];
-      auto&            frame         = frame_of(variable_name);
+      auto& frame = frame_of(variable_name);
       if (frame.variables.erase(std::string(variable_name)) == 0 && !lenient) {
         throw Error("can't unset \"" + w[i] + "\": no such variable");
       }
@@ -1682,15 +1695,15 @@ std::string Interp::builtin(Words& w, bool& known) {
   if (name == "catch") {
     args(1, 2, "catch script ?resultVarName?");
     std::string result;
-    int         code = 0;
+    int code = 0;
     try {
       result = eval(w[1]);
     } catch (const Error& e) {
       result = e.what();
-      code   = 1;
+      code = 1;
     } catch (Return& r) {
       result = std::move(r.value);
-      code   = 2;
+      code = 2;
     } catch (const Break&) {
       code = 3;
     } catch (const Continue&) {
@@ -1738,7 +1751,7 @@ std::string Interp::builtin(Words& w, bool& known) {
       }
       proc.parameters.emplace_back(parts[0], parts.size() == 2 ? parts[1] : std::string(no_default));
     }
-    proc.body    = w[3];
+    proc.body = w[3];
     procs_[w[1]] = std::move(proc);
     return {};
   }

@@ -21,7 +21,7 @@ std::string small_file(const fs::path& path, uint64_t cap) {
     throw std::runtime_error("invalid mapping cache metadata");
   }
   std::ifstream in(path, std::ios::binary);
-  std::string   value(fs::file_size(path), '\0');
+  std::string value(fs::file_size(path), '\0');
   in.read(value.data(), static_cast<std::streamsize>(value.size()));
   if (!in || in.peek() != std::char_traits<char>::eof()) {
     throw std::runtime_error("incomplete mapping cache metadata");
@@ -50,7 +50,7 @@ fs::path Tmap_cache::make_generation() {
 }
 std::string Tmap_cache::inventory(const fs::path& directory) {
   std::vector<fs::path> files;
-  uint64_t              total = 0, entries = 0;
+  uint64_t total = 0, entries = 0;
   for (const auto name : {"mapped", "mapped_pre"}) {
     const auto path = directory / name;
     if (fs::is_symlink(fs::symlink_status(path)) || !fs::is_directory(path)) {
@@ -75,27 +75,27 @@ std::string Tmap_cache::inventory(const fs::path& directory) {
     }
   }
   std::sort(files.begin(), files.end());
-  uint64_t                hash = hash_util::fnv1a64("tmap-cache-v1"), read_total = 0;
+  uint64_t hash = hash_util::fnv1a64("tmap-cache-v1"), read_total = 0;
   std::array<char, 65536> bytes;
   for (const auto& relative : files) {
-    hash            = hash_util::fnv1a64(relative.generic_string(), hash);
+    hash = hash_util::fnv1a64(relative.generic_string(), hash);
     const auto path = directory / relative;
     const auto size = fs::file_size(path);
     if (size > byte_limit - read_total) {
       throw std::runtime_error("mapping cache changed during inventory");
     }
     read_total += size;
-    hash        = hash_util::fnv1a64_u64(size, hash);
+    hash = hash_util::fnv1a64_u64(size, hash);
     std::ifstream in(path, std::ios::binary);
-    uint64_t      read = 0;
+    uint64_t read = 0;
     while (in && read < size) {
       if (!admit()) {
         throw std::runtime_error("mapping cache process admission");
       }
       in.read(bytes.data(), static_cast<std::streamsize>(std::min<uint64_t>(bytes.size(), size - read)));
-      const auto count  = static_cast<size_t>(in.gcount());
-      hash              = hash_util::fnv1a64(std::string_view(bytes.data(), count), hash);
-      read             += count;
+      const auto count = static_cast<size_t>(in.gcount());
+      hash = hash_util::fnv1a64(std::string_view(bytes.data(), count), hash);
+      read += count;
     }
     if (!in || read != size || in.peek() != std::char_traits<char>::eof()) {
       throw std::runtime_error("incomplete mapping cache body");
@@ -136,7 +136,7 @@ Tmap_cache::Tmap_cache(std::string directory, uint64_t salt, uint64_t max_bytes,
   }
   try {
     pending = make_generation();
-    cache   = std::make_unique<Region_cache>((pending / "mapped").string(), salt, true);
+    cache = std::make_unique<Region_cache>((pending / "mapped").string(), salt, true);
   } catch (const std::exception&) {
     // Ordinary cache I/O failure leaves technology mapping available.
   }

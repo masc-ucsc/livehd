@@ -8,7 +8,7 @@ namespace livehd::abc {
 namespace {
 synth::Io_mapper make_mapper(const std::map<std::string, std::string>& values) {
   Map_options options;
-  options.library   = values.at("library");
+  options.library = values.at("library");
   const auto string = [&](const char* key, std::string& target) {
     if (auto it = values.find(key); it != values.end()) {
       target = it->second;
@@ -30,25 +30,22 @@ synth::Io_mapper make_mapper(const std::map<std::string, std::string>& values) {
   integer("max_fanout", options.max_fanout);
   integer("area_relax", options.area_relax_pct);
   integer("large_ge", options.large_ge);
-  auto             shared_options = std::make_shared<Map_options>(options);
-  auto             backend        = std::make_shared<Abc_backend>(options);
+  auto shared_options = std::make_shared<Map_options>(options);
+  auto backend = std::make_shared<Abc_backend>(options);
   synth::Io_mapper result;
-  result.bindings     = [backend](hhds::Graph& graph) { return backend->io_region(graph, {}, {}, 1, 0, false, true).bindings; };
+  result.bindings = [backend](hhds::Graph& graph) { return backend->io_region(graph, {}, {}, 1, 0, false, true).bindings; };
   result.attach_store = [backend, shared_options](std::shared_ptr<synth::Io_store> store) {
     shared_options->io_feedback = store;
     backend->set_io_feedback(std::move(store));
   };
-  result.check  = [backend](hhds::Graph&                 graph,
-                            const synth::Io_environment& env,
-                            const synth::Io_environment& used,
-                            double                       period,
-                            double                       percent,
-                            bool apply) { return backend->io_region(graph, env, used, period, percent, apply); };
+  result.check = [backend](hhds::Graph& graph, const synth::Io_environment& env, const synth::Io_environment& used, double period, double percent, bool apply) {
+    return backend->io_region(graph, env, used, period, percent, apply);
+  };
   result.refine = [shared_options](hhds::GraphLibrary& library, const std::string& top) {
-    auto refine_options               = *shared_options;
+    auto refine_options = *shared_options;
     refine_options.io_boundary_timing = true;
-    refine_options.reg_margin         = "0";  // recorded mapping budgets already include it
-    Mapper                       driver(refine_options);
+    refine_options.reg_margin = "0";  // recorded mapping budgets already include it
+    Mapper driver(refine_options);
     std::map<std::string, float> budgets;
     if (refine_options.io_feedback) {
       for (const auto& [name, mapping] : refine_options.io_feedback->mappings) {

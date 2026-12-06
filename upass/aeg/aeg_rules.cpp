@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "aeg_rules.hpp"
 
@@ -76,94 +76,96 @@ constexpr std::array<std::string_view, 55> kAllowed = {
     "getmask_above",
 };
 
-constexpr std::string_view kAlt      = "alt: needs extraction with a cost model (graph engine only)";
-constexpr std::string_view kNotImp   = "matches a Mux, Set_mask, Concat or Rem node, which the tree never imports";
-constexpr std::string_view kRange    = "post-bitwidth range guard (todo 2a-treeaeg step 4; upass README invariant #6)";
+constexpr std::string_view kAlt = "alt: needs extraction with a cost model (graph engine only)";
+constexpr std::string_view kNotImp = "matches a Mux, Set_mask, Concat or Rem node, which the tree never imports";
+constexpr std::string_view kRange = "post-bitwidth range guard (todo 2a-treeaeg step 4; upass README invariant #6)";
 constexpr std::string_view kLaneFits = "lane/fits native: guard reads widths the tree does not seed; pending audit";
 
-constexpr std::array<Excluded_rule, 72> kExcluded = {{
-    {"or_factor_common", kAlt},
-    {"or_consensus", kAlt},
-    {"and_factor_common", kAlt},
-    {"and_consensus", kAlt},
-    {"sum_factor_products", kAlt},
-    {"diff_factor_products", kAlt},
-    {"and_parity", kAlt},
-    {"and_parity_window", kAlt},
-    {"and_bool_parity", kAlt},
-    {"or_bool_parity", kAlt},
-    {"or_bool_equal", kAlt},
-    {"or_bool_mux", kAlt},
-    {"and_bool_mux", kAlt},
-    {"mux_gate_word", kAlt},
-    {"mux_gate_word_false", kAlt},
-    {"or_mask_mux", kAlt},
-    {"product_move_zero_gate", kAlt},
-    {"product_move_mask_gate", kAlt},
-    {"bit_run_reduction", kAlt},
-    {"div_mulshift16", kAlt},
-    {"div_mulshift31", kAlt},
-    {"div_mulshift8", kAlt},
-    {"div_pow2_trunc", kAlt},
-    {"eq_masked_diff_zero", kAlt},
-    {"eq_sum_const_add", kAlt},
-    {"getmask_not_bit", kAlt},
-    {"getmask_not_fits", kAlt},
-    {"getmask_shl_straddle", kAlt},
-    {"gt_sum_const_add", kAlt},
-    {"gt_sum_const_sub", kAlt},
-    {"lt_sum_const_add", kAlt},
-    {"lt_sum_const_sub", kAlt},
-    {"mux_lane_vector", kAlt},
-    {"mux_oob_sel", kAlt},
-    {"mux_setmask_arm", kAlt},
-    {"mux_setmask_pair", kAlt},
-    {"not_xor_alt", kAlt},
-    {"or_pack_to_concat", kAlt},
-    {"or_shifted_windows", kAlt},
-    {"rem_via_div", kAlt},
-    {"sum_double", kAlt},
-    {"concat_merge_slices", kNotImp},
-    {"getmask_setmask_inside", kNotImp},
-    {"getmask_setmask_outside", kNotImp},
-    {"setmask_overwrite", kNotImp},
-    {"setmask_own_bits", kNotImp},
-    {"rem_one", kNotImp},
-    {"rem_self", kNotImp},
-    {"rem_idempotent", kNotImp},
-    {"div_rem_reconstruct", kNotImp},
-    {"mux_sel_arm", kNotImp},
-    {"getmask_concat_straddle", kNotImp},
-    {"mux_guard_accumulation", kNotImp},
-    {"setmask_zero_noop", kNotImp},
-    {"mux_nonzero_sel", kNotImp},
-    {"mux_zero_sel", kNotImp},
-    {"mux_sel_not", kNotImp},
-    {"mux_bool_const_arms", kNotImp},
-    {"mux_const_arm_logic", kNotImp},
-    {"div_pow2", kRange},
-    {"rem_pow2", kRange},
-    {"div_shl_pow2", kRange},
-    {"concat_single_fits", kRange},
-    {"concat_zero_top", kRange},
-    {"sext_fits", kRange},
-    {"getmask_fits", kLaneFits},
-    {"getmask_lane", kLaneFits},
-    {"sra_lane", kLaneFits},
-    {"getmask_sum_chain", kLaneFits},
-    {"getmask_drop_terms", kLaneFits},
-    {"concat_lanes", kLaneFits},
-    {"setmask_to_concat", kLaneFits},
-}};
+constexpr std::array<Excluded_rule, 72> kExcluded = {
+    {
+     {"or_factor_common", kAlt},
+     {"or_consensus", kAlt},
+     {"and_factor_common", kAlt},
+     {"and_consensus", kAlt},
+     {"sum_factor_products", kAlt},
+     {"diff_factor_products", kAlt},
+     {"and_parity", kAlt},
+     {"and_parity_window", kAlt},
+     {"and_bool_parity", kAlt},
+     {"or_bool_parity", kAlt},
+     {"or_bool_equal", kAlt},
+     {"or_bool_mux", kAlt},
+     {"and_bool_mux", kAlt},
+     {"mux_gate_word", kAlt},
+     {"mux_gate_word_false", kAlt},
+     {"or_mask_mux", kAlt},
+     {"product_move_zero_gate", kAlt},
+     {"product_move_mask_gate", kAlt},
+     {"bit_run_reduction", kAlt},
+     {"div_mulshift16", kAlt},
+     {"div_mulshift31", kAlt},
+     {"div_mulshift8", kAlt},
+     {"div_pow2_trunc", kAlt},
+     {"eq_masked_diff_zero", kAlt},
+     {"eq_sum_const_add", kAlt},
+     {"getmask_not_bit", kAlt},
+     {"getmask_not_fits", kAlt},
+     {"getmask_shl_straddle", kAlt},
+     {"gt_sum_const_add", kAlt},
+     {"gt_sum_const_sub", kAlt},
+     {"lt_sum_const_add", kAlt},
+     {"lt_sum_const_sub", kAlt},
+     {"mux_lane_vector", kAlt},
+     {"mux_oob_sel", kAlt},
+     {"mux_setmask_arm", kAlt},
+     {"mux_setmask_pair", kAlt},
+     {"not_xor_alt", kAlt},
+     {"or_pack_to_concat", kAlt},
+     {"or_shifted_windows", kAlt},
+     {"rem_via_div", kAlt},
+     {"sum_double", kAlt},
+     {"concat_merge_slices", kNotImp},
+     {"getmask_setmask_inside", kNotImp},
+     {"getmask_setmask_outside", kNotImp},
+     {"setmask_overwrite", kNotImp},
+     {"setmask_own_bits", kNotImp},
+     {"rem_one", kNotImp},
+     {"rem_self", kNotImp},
+     {"rem_idempotent", kNotImp},
+     {"div_rem_reconstruct", kNotImp},
+     {"mux_sel_arm", kNotImp},
+     {"getmask_concat_straddle", kNotImp},
+     {"mux_guard_accumulation", kNotImp},
+     {"setmask_zero_noop", kNotImp},
+     {"mux_nonzero_sel", kNotImp},
+     {"mux_zero_sel", kNotImp},
+     {"mux_sel_not", kNotImp},
+     {"mux_bool_const_arms", kNotImp},
+     {"mux_const_arm_logic", kNotImp},
+     {"div_pow2", kRange},
+     {"rem_pow2", kRange},
+     {"div_shl_pow2", kRange},
+     {"concat_single_fits", kRange},
+     {"concat_zero_top", kRange},
+     {"sext_fits", kRange},
+     {"getmask_fits", kLaneFits},
+     {"getmask_lane", kLaneFits},
+     {"sra_lane", kLaneFits},
+     {"getmask_sum_chain", kLaneFits},
+     {"getmask_drop_terms", kLaneFits},
+     {"concat_lanes", kLaneFits},
+     {"setmask_to_concat", kLaneFits},
+     }
+};
 
 }  // namespace
 
 std::span<const std::string_view> allowed_rules() { return kAllowed; }
-std::span<const Excluded_rule>    excluded_rules() { return kExcluded; }
+std::span<const Excluded_rule> excluded_rules() { return kExcluded; }
 
 const std::vector<uint8_t>& allowed_rule_mask() {
   static const std::vector<uint8_t> mask = [] {
-    auto&                reg = rt::Registry::instance();
+    auto& reg = rt::Registry::instance();
     std::vector<uint8_t> m(reg.size() + 1, 0);
     for (const auto name : kAllowed) {
       if (const auto id = reg.find(name)) {

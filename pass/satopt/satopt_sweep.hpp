@@ -52,7 +52,7 @@ enum class Sweep : uint8_t {
 // odc kind is contextual: each rewrite is proven on the graph the previous
 // ones left and applied at once, never batched.
 
-void sweep_values(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Sweep kind, Profile profile,
-                  std::string_view cache_dir, Stage_report& report, Meter& meter);
+void sweep_values(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Sweep kind, Profile profile, std::string_view cache_dir, Stage_report& report,
+                  Meter& meter);
 
 }  // namespace livehd::satopt

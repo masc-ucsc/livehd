@@ -26,12 +26,12 @@ struct Domino_reset {
 };
 
 struct Domino_master {
-  uint64_t                     identity = 0;
-  usyn::Truth_table            function;
-  usyn::Gate_formula           formula;
+  uint64_t identity = 0;
+  usyn::Truth_table function;
+  usyn::Gate_formula formula;
   std::vector<usyn::Gate_rail> rails;  // pin order R0..R{k-1}
-  std::optional<Domino_reset>  reset;  // the storage's RST pin and what it does
-  std::string                  base;   // __lhd_domino_<h16>
+  std::optional<Domino_reset> reset;   // the storage's RST pin and what it does
+  std::string base;                    // __lhd_domino_<h16>
 };
 
 // identity = hash(model version, input count, postorder formula, rails, truth

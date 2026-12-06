@@ -9,15 +9,14 @@
 #include "node_util.hpp"
 
 namespace livehd::synth {
-std::optional<Mapped_cost> mapped_cost(const Mapped_design& design, const std::function<bool()>& admission,
-                                       const std::map<std::string, double>& cell_area) {
+std::optional<Mapped_cost> mapped_cost(const Mapped_design& design, const std::function<bool()>& admission, const std::map<std::string, double>& cell_area) {
   if (!design.top) {
     return {};
   }
   std::map<std::string, std::map<std::string, uint64_t>> children;
-  std::vector<std::shared_ptr<hhds::Graph>>              pending{design.top};
-  std::set<std::string>                                  visited;
-  uint64_t                                               visits = 0;
+  std::vector<std::shared_ptr<hhds::Graph>> pending{design.top};
+  std::set<std::string> visited;
+  uint64_t visits = 0;
   while (!pending.empty()) {
     auto graph = std::move(pending.back());
     pending.pop_back();
@@ -69,7 +68,7 @@ std::optional<Mapped_cost> mapped_cost(const Mapped_design& design, const std::f
     ready.pop_back();
     ++definitions;
     const auto current = instances[name];
-    const auto found   = children.find(name);
+    const auto found = children.find(name);
     if (found == children.end()) {
       continue;
     }
@@ -94,8 +93,7 @@ std::optional<Mapped_cost> mapped_cost(const Mapped_design& design, const std::f
     if (!count) {
       continue;
     }
-    if (!priced.insert(row.module).second || row.gates < 0 || !std::isfinite(row.area) || row.area < 0 || !std::isfinite(row.delay)
-        || row.div_blackbox) {
+    if (!priced.insert(row.module).second || row.gates < 0 || !std::isfinite(row.area) || row.area < 0 || !std::isfinite(row.delay) || row.div_blackbox) {
       return {};
     }
     const auto gates = static_cast<uint64_t>(row.gates);
@@ -103,7 +101,7 @@ std::optional<Mapped_cost> mapped_cost(const Mapped_design& design, const std::f
       return {};
     }
     result.gates += count * gates;
-    result.area  += static_cast<double>(count) * row.area;
+    result.area += static_cast<double>(count) * row.area;
     if (count && std::isfinite(row.delay) && row.delay > result.maximum_region_delay) {
       result.maximum_region_delay = row.delay;
     }
@@ -114,7 +112,7 @@ std::optional<Mapped_cost> mapped_cost(const Mapped_design& design, const std::f
       return {};
     }
     result.gates += count;
-    result.area  += static_cast<double>(count) * area;
+    result.area += static_cast<double>(count) * area;
   }
   if (!std::isfinite(result.area)) {
     return {};

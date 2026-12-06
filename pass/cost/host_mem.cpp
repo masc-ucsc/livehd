@@ -34,8 +34,8 @@ static uint64_t cgroup_limit_bytes() {
     if (f == nullptr) {
       continue;
     }
-    unsigned long long v   = 0;
-    const int          got = std::fscanf(f, "%llu", &v);
+    unsigned long long v = 0;
+    const int got = std::fscanf(f, "%llu", &v);
     std::fclose(f);
     // A v1 "unlimited" is a sentinel near UINT64_MAX rather than a word, so
     // treat an implausibly large reading as no limit.
@@ -50,20 +50,20 @@ static uint64_t cgroup_limit_bytes() {
 uint64_t physical_ram_bytes() {
 #if defined(__APPLE__)
   uint64_t bytes = 0;
-  size_t   len   = sizeof(bytes);
+  size_t len = sizeof(bytes);
   if (::sysctlbyname("hw.memsize", &bytes, &len, nullptr, 0) != 0) {
     return 0;
   }
   return bytes;
 #else
-  const long pages     = ::sysconf(_SC_PHYS_PAGES);
+  const long pages = ::sysconf(_SC_PHYS_PAGES);
   const long page_size = ::sysconf(_SC_PAGE_SIZE);
   if (pages <= 0 || page_size <= 0) {
     return 0;
   }
   const uint64_t host = static_cast<uint64_t>(pages) * static_cast<uint64_t>(page_size);
   // Whatever actually kills us first is the real "physical" memory here.
-  const uint64_t cg   = cgroup_limit_bytes();
+  const uint64_t cg = cgroup_limit_bytes();
   return cg != 0 && cg < host ? cg : host;
 #endif
 }
@@ -73,7 +73,7 @@ uint64_t process_rss_bytes() {
   // getrusage's ru_maxrss is the PEAK, so it cannot answer "how much am I using
   // now" -- it never goes down after a network is freed. mach task_info does.
   mach_task_basic_info_data_t info{};
-  mach_msg_type_number_t      count = MACH_TASK_BASIC_INFO_COUNT;
+  mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
   if (::task_info(::mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) {
     return 0;
   }
@@ -85,7 +85,7 @@ uint64_t process_rss_bytes() {
     return 0;
   }
   unsigned long total = 0, resident = 0;
-  const int     got = std::fscanf(f, "%lu %lu", &total, &resident);
+  const int got = std::fscanf(f, "%lu %lu", &total, &resident);
   std::fclose(f);
   if (got != 2) {
     return 0;
@@ -126,7 +126,7 @@ uint64_t process_footprint_bytes() {
 #if defined(__APPLE__)
   // phys_footprint is what jetsam kills on, and it counts compressed/paged pages
   // that resident_size drops -- so it does not undercount under pressure.
-  task_vm_info_data_t    info{};
+  task_vm_info_data_t info{};
   mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
   if (::task_info(::mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) {
     return 0;
@@ -143,7 +143,7 @@ uint64_t process_footprint_bytes() {
 // This is the FLOOR that RLIMIT_AS cannot be set below on Darwin.
 static uint64_t process_virtual_size() {
   mach_task_basic_info_data_t info{};
-  mach_msg_type_number_t      count = MACH_TASK_BASIC_INFO_COUNT;
+  mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
   if (::task_info(::mach_task_self(), MACH_TASK_BASIC_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) {
     return 0;
   }
@@ -161,14 +161,14 @@ uint64_t process_virtual_bytes() {
   if (fd < 0) {
     return 0;
   }
-  char          buf[64];
+  char buf[64];
   const ssize_t n = ::read(fd, buf, sizeof(buf));
   ::close(fd);
   uint64_t pages = 0;
-  bool     any   = false;
+  bool any = false;
   for (ssize_t i = 0; i < n && buf[i] >= '0' && buf[i] <= '9'; ++i) {
     pages = pages * 10 + static_cast<uint64_t>(buf[i] - '0');
-    any   = true;
+    any = true;
   }
   const long page_size = ::sysconf(_SC_PAGE_SIZE);
   return !any || page_size <= 0 ? 0 : pages * static_cast<uint64_t>(page_size);
@@ -241,13 +241,13 @@ std::atomic<uint64_t> ram_max_mb{0};
 void set_ram_max_mb(uint64_t mb) { ram_max_mb.store(mb, std::memory_order_relaxed); }
 
 uint64_t host_budget_bytes() {
-  const uint64_t mb      = ram_max_mb.load(std::memory_order_relaxed);
+  const uint64_t mb = ram_max_mb.load(std::memory_order_relaxed);
   const uint64_t ceiling = default_ram_max_bytes();
   if (mb == 0) {
     return ceiling;
   }
   const uint64_t requested = mb > (UINT64_MAX >> 20) ? UINT64_MAX : mb << 20;
-  const uint64_t phys      = physical_ram_bytes();
+  const uint64_t phys = physical_ram_bytes();
   return phys == 0 ? requested : std::min(requested, phys);
 }
 

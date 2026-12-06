@@ -34,21 +34,21 @@ namespace livehd::semdiff {
 [[nodiscard]] bool is_persistent_state(const hhds::Node_class& node);
 
 struct Semdiff_options {
-  bool                                             matching_names    = false;  // anchor internal flops/mems by hier name
+  bool matching_names = false;  // anchor internal flops/mems by hier name
   // Region-netlist reuse may rename only the enclosing module's boundary. In
   // that mode graph IO is paired by port id/shape; internal state and Sub-cell
   // interfaces retain their normal name-based identity.
-  bool                                             matching_io_names = true;
-  bool                                             state_pairing     = false;  // tier-2: full-match (SRP/ERP signature) pairing
-                                                                               // of name-unmatched state cells (2f-lec consumer)
+  bool matching_io_names = true;
+  bool state_pairing = false;  // tier-2: full-match (SRP/ERP signature) pairing
+                               // of name-unmatched state cells (2f-lec consumer)
   // Report correspondence of retained register bits after mapping prunes some
   // bits. A projected pair is never a structural identity proof; LEC must
   // discharge its retained-bit transition relation and all output obligations.
-  bool                                             project_state_bits = false;
+  bool project_state_bits = false;
   // Ask structural_identical to resolve any signature-level false miss with
   // the exact node/edge traversal. Intended for strict artifact validation
   // (compile-cache H5), where completeness matters more than the fast reject.
-  bool                                             exact_fallback    = false;
+  bool exact_fallback = false;
   // Treat EVERY Sub as an opaque blackbox cut point (not just is_loop_break ones):
   // its outputs are seeded sources, its inputs still folded as a compare-point
   // obligation. Breaks combinational loops that run THROUGH a submodule and keys
@@ -56,7 +56,7 @@ struct Semdiff_options {
   // region reuse ONLY -- a child body is a separate cache entry, so a child edit
   // must not invalidate the parent (mirrors the digest path's interface mode).
   // UNSOUND for general LEC, where a comb Sub's input->output relation matters.
-  bool                                             blackbox_subs     = false;
+  bool blackbox_subs = false;
   // When false, structural_match runs the byte-identical analysis and returns the
   // byte-identical Match_result, but writes NO `match` attribute on either graph:
   // the call becomes strictly READ-ONLY on its two inputs. Required by any caller
@@ -65,23 +65,23 @@ struct Semdiff_options {
   // attr_stores_ vector, which is not safe against a concurrent reader.
   // id_granularity=="region" needs the stamps to read ids back, so it is a no-op
   // when this is false.
-  bool                                             stamp_matches     = true;
+  bool stamp_matches = true;
   // Explicit cross-side state correspondence supplied by the caller (lec.match):
   // {a_name, b_name} raw hier names. Each resolvable pair becomes a tier-1
   // anchor (a resolved point) exactly like a name match, so the tier-2
   // signatures build on the user's certain pairs. Unresolvable names are
   // ignored (the consumer validates its own inputs).
   std::vector<std::pair<std::string, std::string>> seed_pairs;
-  std::string                                      id_granularity   = "pair";  // pair | region
-  bool                                             verbose          = false;   // print per-side statistics
-  bool                                             dump_state       = false;   // per-state-cell listing (algorithm iteration aid)
-  double                                           name_noise       = 0.0;     // NL2NL-style experiment: destroy this fraction of
-                                                                               // impl-side state keys before tier-1 (0 = off)
-  uint64_t                                         noise_seed       = 1;       // selects WHICH keys are destroyed (deterministic)
-  uint32_t                                         synalign_maxiter = 64;      // tier-2 fixed-point round cap (64 ~ run to
-                                                                               // convergence; 1 = single pass, no propagation)
-  uint32_t                                         explain_noise    = 0;       // deep-dump up to N noised-but-unrecovered cells:
-                                                                               // ground-truth twin's vs the cell's SRP/ERP with
+  std::string id_granularity = "pair";  // pair | region
+  bool verbose = false;                 // print per-side statistics
+  bool dump_state = false;              // per-state-cell listing (algorithm iteration aid)
+  double name_noise = 0.0;              // NL2NL-style experiment: destroy this fraction of
+                                        // impl-side state keys before tier-1 (0 = off)
+  uint64_t noise_seed = 1;              // selects WHICH keys are destroyed (deterministic)
+  uint32_t synalign_maxiter = 64;       // tier-2 fixed-point round cap (64 ~ run to
+                                        // convergence; 1 = single pass, no propagation)
+  uint32_t explain_noise = 0;           // deep-dump up to N noised-but-unrecovered cells:
+                                        // ground-truth twin's vs the cell's SRP/ERP with
   // named anchors + distances, set diff, bucket members
 };
 
@@ -98,9 +98,9 @@ struct State_stats {
   // one logical aggregate may correspond to several physical leaves.
   uint32_t a_paired = 0, b_paired = 0;
   uint32_t a_paired_mems = 0, b_paired_mems = 0;
-  uint32_t name_pairs     = 0;                      // tier-1: state_key 1:1 across the sides
+  uint32_t name_pairs = 0;                          // tier-1: state_key 1:1 across the sides
   uint32_t a_name_grouped = 0, b_name_grouped = 0;  // key on both sides but colliding within one
-  uint32_t seed_pairs     = 0;                      // caller-supplied seed_pairs that resolved (anchored) a cell pair
+  uint32_t seed_pairs = 0;                          // caller-supplied seed_pairs that resolved (anchored) a cell pair
   // Tier-1 keys that matched across the sides only because a bus_name
   // reconstruction rewrote one side's key (`x[i]` bits regrouped as `x`, or a
   // lone `x.flop_16` / `x_cgen1.l` renamed `x`). Such a pair is a naming HINT:
@@ -110,21 +110,21 @@ struct State_stats {
   uint32_t memory_projection_candidates = 0;
   // Memories lowered to registers on the other side that keep their names with some storage bits removed (columns or
   // entries nothing reads): the name relation, not a correspondence (state_match::memory_bank_coverage).
-  uint32_t memory_partial_candidates    = 0;
+  uint32_t memory_partial_candidates = 0;
   uint64_t memory_partial_kept_bits = 0, memory_partial_removed_bits = 0;
   // Storage bits of the other side that a memory bank (total or partial) accounts for: lowered-memory registers.
   uint64_t a_bank_bits = 0, b_bank_bits = 0;
   // Integrated clock-gate latches synthesis inserted (`<gate>__icg`): state with no source counterpart by design.
   uint32_t a_clock_gates = 0, b_clock_gates = 0;
-  uint32_t projection_candidates        = 0;                      // renamed packed/bit relations needing a solver
-  uint32_t projected_name_pairs         = 0;                      // name-paired registers with eliminated bits
-  uint32_t full_pairs     = 0;                      // tier-2 full-match pairs (state_pairing)
+  uint32_t projection_candidates = 0;  // renamed packed/bit relations needing a solver
+  uint32_t projected_name_pairs = 0;   // name-paired registers with eliminated bits
+  uint32_t full_pairs = 0;             // tier-2 full-match pairs (state_pairing)
   // Memory subset of the pair counts (a_mems/b_mems are the memory subset of the
   // TOTALS). regs-vs-mems is the split a design health check reports, and only
   // these two make it derivable: paired_regs = name_pairs+full_pairs - these.
   uint32_t name_pairs_mem = 0;                // tier-1 pairs that are Memory
   uint32_t full_pairs_mem = 0;                // tier-2 pairs that are Memory
-  uint32_t rounds         = 0;                // fixed-point rounds that added a pair
+  uint32_t rounds = 0;                        // fixed-point rounds that added a pair
   uint32_t a_ambiguous = 0, b_ambiguous = 0;  // unpaired: signature shared by >1 candidate
   uint32_t a_unpaired = 0, b_unpaired = 0;    // unpaired at every tier (includes ambiguous)
   // name_noise experiment: ground truth is known (the destroyed key), so tier-2
@@ -133,41 +133,41 @@ struct State_stats {
   uint32_t explained = 0;  // explain_noise budget consumed by this def
 
   State_stats& operator+=(const State_stats& o) {
-    a_total          += o.a_total;
-    b_total          += o.b_total;
-    a_mems           += o.a_mems;
-    b_mems           += o.b_mems;
-    a_paired         += o.a_paired;
-    b_paired         += o.b_paired;
-    a_paired_mems    += o.a_paired_mems;
-    b_paired_mems    += o.b_paired_mems;
-    name_pairs       += o.name_pairs;
-    a_name_grouped   += o.a_name_grouped;
-    b_name_grouped   += o.b_name_grouped;
-    seed_pairs       += o.seed_pairs;
+    a_total += o.a_total;
+    b_total += o.b_total;
+    a_mems += o.a_mems;
+    b_mems += o.b_mems;
+    a_paired += o.a_paired;
+    b_paired += o.b_paired;
+    a_paired_mems += o.a_paired_mems;
+    b_paired_mems += o.b_paired_mems;
+    name_pairs += o.name_pairs;
+    a_name_grouped += o.a_name_grouped;
+    b_name_grouped += o.b_name_grouped;
+    seed_pairs += o.seed_pairs;
     name_reconstructed += o.name_reconstructed;
-    projected_name_pairs         += o.projected_name_pairs;
-    projection_candidates        += o.projection_candidates;
+    projected_name_pairs += o.projected_name_pairs;
+    projection_candidates += o.projection_candidates;
     memory_projection_candidates += o.memory_projection_candidates;
-    memory_partial_candidates    += o.memory_partial_candidates;
-    memory_partial_kept_bits     += o.memory_partial_kept_bits;
-    memory_partial_removed_bits  += o.memory_partial_removed_bits;
-    a_bank_bits                  += o.a_bank_bits;
-    b_bank_bits                  += o.b_bank_bits;
-    a_clock_gates                += o.a_clock_gates;
-    b_clock_gates                += o.b_clock_gates;
-    full_pairs       += o.full_pairs;
-    name_pairs_mem   += o.name_pairs_mem;
-    full_pairs_mem   += o.full_pairs_mem;
-    rounds           += o.rounds;
-    a_ambiguous      += o.a_ambiguous;
-    b_ambiguous      += o.b_ambiguous;
-    a_unpaired       += o.a_unpaired;
-    b_unpaired       += o.b_unpaired;
-    noised           += o.noised;
+    memory_partial_candidates += o.memory_partial_candidates;
+    memory_partial_kept_bits += o.memory_partial_kept_bits;
+    memory_partial_removed_bits += o.memory_partial_removed_bits;
+    a_bank_bits += o.a_bank_bits;
+    b_bank_bits += o.b_bank_bits;
+    a_clock_gates += o.a_clock_gates;
+    b_clock_gates += o.b_clock_gates;
+    full_pairs += o.full_pairs;
+    name_pairs_mem += o.name_pairs_mem;
+    full_pairs_mem += o.full_pairs_mem;
+    rounds += o.rounds;
+    a_ambiguous += o.a_ambiguous;
+    b_ambiguous += o.b_ambiguous;
+    a_unpaired += o.a_unpaired;
+    b_unpaired += o.b_unpaired;
+    noised += o.noised;
     noised_recovered += o.noised_recovered;
-    noised_correct   += o.noised_correct;
-    explained        += o.explained;
+    noised_correct += o.noised_correct;
+    explained += o.explained;
     return *this;
   }
 };
@@ -179,17 +179,17 @@ struct State_stats {
 // name pairs are not exported — their names already agree, so an alias entry
 // would be a no-op.
 struct State_pair {
-  std::string a_name;          // ref-side state-cell hier name
-  std::string b_name;          // impl-side state-cell hier name
-  bool        is_mem = false;  // Memory pair: lec's name_alias covers flops only (v1)
-  uint32_t    round  = 0;      // fixed-point round that decided it (diagnostics)
+  std::string a_name;   // ref-side state-cell hier name
+  std::string b_name;   // impl-side state-cell hier name
+  bool is_mem = false;  // Memory pair: lec's name_alias covers flops only (v1)
+  uint32_t round = 0;   // fixed-point round that decided it (diagnostics)
 };
 
 struct Match_result {
-  uint32_t                 regions   = 0;  // distinct match ids assigned (> 0)
-  uint32_t                 a_matched = 0, a_unmatched = 0;
-  uint32_t                 b_matched = 0, b_unmatched = 0;
-  double                   similarity      = 0;  // matched / total (both sides)
+  uint32_t regions = 0;  // distinct match ids assigned (> 0)
+  uint32_t a_matched = 0, a_unmatched = 0;
+  uint32_t b_matched = 0, b_unmatched = 0;
+  double similarity = 0;  // matched / total (both sides)
   // COMPARE-POINT OBLIGATIONS. `a_unmatched == 0 && b_unmatched == 0` establishes a
   // node-set BIJECTION, not an edge-preserving isomorphism: a state cell's fsig is a
   // hash of its NAME and the pass short-circuits before folding its din, so swapping
@@ -205,23 +205,23 @@ struct Match_result {
   // a physical-name bridge, a tier-2 or a caller-seeded pair), never by its raw
   // name: the two must agree, or a pair the node set matched through the shared
   // seed would have two one-sided obligations and neither would be checked.
-  uint32_t                 cut_obligations = 0;  // compare points checked
-  uint32_t                 cut_discharged  = 0;  // ... proven equal
-  uint32_t                 cut_violated    = 0;  // ... proven DIFFERENT (a real diff the node set hides)
-  uint32_t                 cut_unknown     = 0;  // ... undecidable: an operand had no forward signature
-  std::vector<std::string> cut_violations;       // the violated compare points, for diagnostics
-  State_stats              state;                // filled when matching_names or state_pairing is set
+  uint32_t cut_obligations = 0;             // compare points checked
+  uint32_t cut_discharged = 0;              // ... proven equal
+  uint32_t cut_violated = 0;                // ... proven DIFFERENT (a real diff the node set hides)
+  uint32_t cut_unknown = 0;                 // ... undecidable: an operand had no forward signature
+  std::vector<std::string> cut_violations;  // the violated compare points, for diagnostics
+  State_stats state;                        // filled when matching_names or state_pairing is set
   // state_pairing only: the concrete tier-2 pairs, and the still-unpaired state
   // cells as "name (reason)" lines — reason is one of `ambiguous` (signature
   // shared by >1 same-kind candidate), `kind/init mismatch` (a cross-side cell
   // has the same SRP/ERP but a different op/bits/init fold — the pair
   // precondition refuses), or `no full match` (no cross-side counterpart).
-  std::vector<State_pair>  state_pairs;
+  std::vector<State_pair> state_pairs;
   // Shape candidates for retained bits of renamed registers; never identity proofs.
   std::vector<livehd::state_match::Register_projection> state_projections;
-  std::vector<livehd::state_match::Memory_projection>   memory_projections;
+  std::vector<livehd::state_match::Memory_projection> memory_projections;
   // Partial banks (Memory_projection::removed_bits > 0): kept apart, a proof must not consume them as they stand.
-  std::vector<livehd::state_match::Memory_projection>   memory_partial_projections;
+  std::vector<livehd::state_match::Memory_projection> memory_partial_projections;
   std::vector<std::string> a_state_unpaired, b_state_unpaired;
   // Memories whose correspondence GENUINELY diverges — unpaired with a kind/init
   // mismatch or no counterpart, NOT mere symmetric `ambiguous` (which is
@@ -253,9 +253,9 @@ struct Match_result {
 //     I skip real work because these are provably the same?", and for empty
 //     graphs the honest answer is no.
 [[nodiscard]] inline bool is_structural_identity(const Match_result& m) {
-  return m.a_matched > 0 && m.a_unmatched == 0 && m.b_unmatched == 0 && m.cut_violated == 0 && m.cut_unknown == 0
-         && m.state.full_pairs == 0 && m.state.seed_pairs == 0 && m.state.projected_name_pairs == 0 && m.state_projections.empty()
-         && m.memory_projections.empty() && m.memory_partial_projections.empty();
+  return m.a_matched > 0 && m.a_unmatched == 0 && m.b_unmatched == 0 && m.cut_violated == 0 && m.cut_unknown == 0 && m.state.full_pairs == 0
+         && m.state.seed_pairs == 0 && m.state.projected_name_pairs == 0 && m.state_projections.empty() && m.memory_projections.empty()
+         && m.memory_partial_projections.empty();
 }
 
 // Stamp the `match` attribute on nodes + driver pins of BOTH graphs: a shared id
@@ -312,8 +312,7 @@ Match_result structural_match(hhds::Graph* a, hhds::Graph* b, const Semdiff_opti
 // An optional read-only check extends the exact proof to caller-owned node/pin
 // annotations. It is checked on every paired node, including graph IO nodes.
 using Node_pair_check = std::function<bool(const hhds::Node_class&, const hhds::Node_class&)>;
-[[nodiscard]] bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts = {},
-                                                  const Node_pair_check& node_check = {});
+[[nodiscard]] bool structural_equivalent_traversal(hhds::Graph* a, hhds::Graph* b, const Semdiff_options& opts = {}, const Node_pair_check& node_check = {});
 
 // A process-independent 128-bit structural digest of a module def: op kinds,
 // pin widths, connectivity (commutative-normalized within each sink port,
@@ -342,10 +341,10 @@ using Node_pair_check = std::function<bool(const hhds::Node_class&, const hhds::
 // different graphs — swap the fan-outs of two anonymous flops — to one digest),
 // or the instance graph is cyclic.
 struct Canonical_digest {
-  uint64_t h0                                        = 0;
-  uint64_t h1                                        = 0;  // two independent chains: a 64-bit collision is a wrong verdict
-  bool     valid                                     = false;
-  bool     operator==(const Canonical_digest&) const = default;
+  uint64_t h0 = 0;
+  uint64_t h1 = 0;  // two independent chains: a 64-bit collision is a wrong verdict
+  bool valid = false;
+  bool operator==(const Canonical_digest&) const = default;
 };
 
 // How a Sub instance folds into the digest.
@@ -368,8 +367,7 @@ enum class Sub_fold { merkle, interface };
 // instance DAG, so shared children are computed once.
 using Digest_resolver = std::function<hhds::Graph*(hhds::Gid)>;
 
-Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve = {}, Sub_fold sub_fold = Sub_fold::merkle,
-                                  bool matching_io_names = true);
+Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve = {}, Sub_fold sub_fold = Sub_fold::merkle, bool matching_io_names = true);
 
 // Batch form: `memo` (keyed by def gid) persists ACROSS calls, so a driver
 // digesting every def of one library (the hier-LEC loop) computes each subtree
@@ -378,9 +376,8 @@ Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve
 // to one body), and one memo per Sub_fold mode. A matching_io_names=false root
 // deliberately bypasses the memo in BOTH directions (the key has no room for the
 // mode, and only a root is ever port-id-keyed); its children still share it.
-Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve,
-                                  absl::flat_hash_map<hhds::Gid, Canonical_digest>& memo, Sub_fold sub_fold = Sub_fold::merkle,
-                                  bool matching_io_names = true);
+Canonical_digest canonical_digest(hhds::Graph* g, const Digest_resolver& resolve, absl::flat_hash_map<hhds::Gid, Canonical_digest>& memo,
+                                  Sub_fold sub_fold = Sub_fold::merkle, bool matching_io_names = true);
 
 // Integrity of one serialized definition. Can key feedback by its persisted
 // node indices. The caller must validate every other definition in the same

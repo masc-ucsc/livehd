@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Ported from the old pass/label mincut test (2c-color) onto the current hhds::Graph
 // API. VieCut runs file-based (METIS in, partition out), so this only asserts
@@ -31,7 +31,7 @@ Color_opts flat_opts() {
 // VieCut colors every non-const/non-IO node with a nonzero partition id.
 TEST(ColorMincut, AllNodesColored) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_mincut_test");
-  auto  gio = lib.create_io("mincut_simple");
+  auto gio = lib.create_io("mincut_simple");
   gio->add_input("a", 1);
   gio->add_input("b", 2);
   gio->add_input("c", 3);
@@ -59,7 +59,7 @@ TEST(ColorMincut, AllNodesColored) {
   Color_mincut labeler(flat_opts(), /*iters=*/1, /*seed=*/0, "vc");
   labeler.label(g.get());
 
-  int total   = 0;
+  int total = 0;
   int colored = 0;
   for (auto n : g->body().nodes(hhds::Node_order::forward)) {
     if (!is_partitionable(n)) {

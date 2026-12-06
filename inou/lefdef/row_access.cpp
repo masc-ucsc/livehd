@@ -12,7 +12,7 @@
 namespace livehd::physical {
 namespace {
 constexpr int kRowAccessSchema = 1;
-Row_access    parse_access(std::string_view text, const std::string& where) {
+Row_access parse_access(std::string_view text, const std::string& where) {
   for (auto access : {Row_access::horizontal, Row_access::vertical}) {
     if (text == row_access_name(access)) {
       return access;
@@ -22,10 +22,10 @@ Row_access    parse_access(std::string_view text, const std::string& where) {
 }
 }  // namespace
 std::string_view row_access_name(Row_access access) { return access == Row_access::horizontal ? "horizontal" : "vertical"; }
-std::string      Row_access_convention::identity() const {
-  rapidjson::StringBuffer                    buffer;
+std::string Row_access_convention::identity() const {
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
-  const auto                                 text = [&](std::string_view value) { json.String(value.data(), value.size()); };
+  const auto text = [&](std::string_view value) { json.String(value.data(), value.size()); };
   json.StartObject();
   json.Key("schema");
   json.Int(kRowAccessSchema);
@@ -45,7 +45,7 @@ std::string      Row_access_convention::identity() const {
   return buffer.GetString();
 }
 Row_access_convention read_row_access(const std::string& path) {
-  const auto    where = "row access " + path;
+  const auto where = "row access " + path;
   std::ifstream file(path);
   if (!file) {
     throw std::invalid_argument(where + ": cannot open");
@@ -54,7 +54,7 @@ Row_access_convention read_row_access(const std::string& path) {
   return parse_row_access(text);
 }
 Row_access_convention parse_row_access(std::string_view text) {
-  const std::string   where = "row access metadata";
+  const std::string where = "row access metadata";
   rapidjson::Document doc;
   doc.Parse(text.data(), text.size());
   if (doc.HasParseError() || !doc.IsObject()) {
@@ -72,8 +72,7 @@ Row_access_convention parse_row_access(std::string_view text) {
   };
   for (const auto& member : doc.GetObject()) {
     const std::string_view key(member.name.GetString(), member.name.GetStringLength());
-    if (key != "schema" && key != "name" && key != "version" && key != "origin" && key != "index_base" && key != "even"
-        && key != "odd") {
+    if (key != "schema" && key != "name" && key != "version" && key != "origin" && key != "index_base" && key != "even" && key != "odd") {
       throw std::invalid_argument(where + ": unknown key \"" + std::string(key) + "\"");
     }
   }
@@ -81,7 +80,7 @@ Row_access_convention parse_row_access(std::string_view text) {
     throw std::invalid_argument(where + ": \"schema\" must be 1");
   }
   Row_access_convention convention;
-  convention.name    = string("name");
+  convention.name = string("name");
   convention.version = string("version");
   if (doc.HasMember("origin") && string("origin") != "first_core_row") {
     throw std::invalid_argument(where + ": \"origin\" must be \"first_core_row\"");
@@ -93,7 +92,7 @@ Row_access_convention parse_row_access(std::string_view text) {
     convention.index_base = doc["index_base"].GetUint();
   }
   convention.even = parse_access(string("even"), where);
-  convention.odd  = parse_access(string("odd"), where);
+  convention.odd = parse_access(string("odd"), where);
   return convention;
 }
 Row_access_convention resolve_row_access(std::string_view option) {
@@ -114,8 +113,7 @@ size_t placed_row_of_half(size_t start_row, size_t rows, size_t half, Orientatio
     default             : throw std::invalid_argument("multi-row masters support only N, FN, FS and S orientations");
   }
 }
-bool row_access_matches(const Row_access_convention& convention, size_t start_row, Orientation o,
-                        std::span<const Row_access> halves) {
+bool row_access_matches(const Row_access_convention& convention, size_t start_row, Orientation o, std::span<const Row_access> halves) {
   for (size_t half = 0; half < halves.size(); ++half) {
     if (convention.at(placed_row_of_half(start_row, halves.size(), half, o)) != halves[half]) {
       return false;

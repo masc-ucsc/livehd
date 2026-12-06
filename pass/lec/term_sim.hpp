@@ -17,8 +17,7 @@ namespace livehd::lec {
 // of the unrolled miter, and on the fpu (~300k nodes, ~20k symbols) that one
 // call ran past formal.work_budget. Iterative, so a deep DAG cannot overflow the
 // stack. A node is rebuilt only when one of its children changed.
-cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from,
-                          const std::vector<cvc5::Term>& to);
+cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from, const std::vector<cvc5::Term>& to);
 
 // Concrete simulation of an SMT miter (the sampled-effort engine, effort.cpp).
 //
@@ -51,11 +50,11 @@ class Term_sim {
 public:
   struct Leaf {
     cvc5::Term term;
-    uint32_t   node        = 0;
-    uint32_t   width       = 0;  // BV width (Bool: 1); array leaf: element width
-    uint32_t   index_width = 0;  // array leaf only
-    bool       is_bool     = false;
-    bool       is_array    = false;
+    uint32_t node = 0;
+    uint32_t width = 0;        // BV width (Bool: 1); array leaf: element width
+    uint32_t index_width = 0;  // array leaf only
+    bool is_bool = false;
+    bool is_array = false;
   };
 
   explicit Term_sim(cvc5::TermManager& tm) : tm_(tm) {}
@@ -64,25 +63,25 @@ public:
   // order). Returns false, with `why`, on an unsupported term.
   bool build(const std::vector<cvc5::Term>& assertions, const std::vector<cvc5::Term>& roots, std::string& why);
 
-  [[nodiscard]] size_t                   nodes() const { return nodes_.size(); }
-  [[nodiscard]] size_t                   constraints() const { return constraint_nodes_.size(); }
-  [[nodiscard]] bool                     has_arrays() const { return has_arrays_; }
+  [[nodiscard]] size_t nodes() const { return nodes_.size(); }
+  [[nodiscard]] size_t constraints() const { return constraint_nodes_.size(); }
+  [[nodiscard]] bool has_arrays() const { return has_arrays_; }
   [[nodiscard]] const std::vector<Leaf>& leaves() const { return leaves_; }
   // Leaf index of a free symbol of the cone, -1 when `t` is none.
-  [[nodiscard]] int                      leaf_index(const cvc5::Term& t) const;
+  [[nodiscard]] int leaf_index(const cvc5::Term& t) const;
 
   // Leaf values. A BV/Bool leaf owns (width+63)/64 words (LSB first; bits
   // above the width are ignored). An array leaf takes a content seed.
   [[nodiscard]] uint64_t* leaf_words(size_t leaf);
-  [[nodiscard]] uint32_t  leaf_nwords(size_t leaf) const;
-  void                    set_array_seed(size_t leaf, uint64_t seed);
+  [[nodiscard]] uint32_t leaf_nwords(size_t leaf) const;
+  void set_array_seed(size_t leaf, uint64_t seed);
   // Set a BV/Bool leaf from a cvc5 value (a model's getValue).
-  void                    set_leaf_value(size_t leaf, const cvc5::Term& value);
+  void set_leaf_value(size_t leaf, const cvc5::Term& value);
 
   // Evaluate the whole tape. True when every constraint holds. With
   // `record_reads` the free-array reads are kept for pins().
-  bool                     eval(bool record_reads = false);
-  [[nodiscard]] bool       root(size_t r) const;
+  bool eval(bool record_reads = false);
+  [[nodiscard]] bool root(size_t r) const;
   // Root r's value (Bool or BV) as a cvc5 constant.
   [[nodiscard]] cvc5::Term root_value(size_t r) const;
 
@@ -100,7 +99,7 @@ public:
   };
   [[nodiscard]] Substitution substitution() const;
   // One BV/Bool leaf's current value as a cvc5 constant.
-  [[nodiscard]] cvc5::Term   leaf_value(size_t leaf) const;
+  [[nodiscard]] cvc5::Term leaf_value(size_t leaf) const;
 
   // The design's input-decoding constants: every EQUAL / DISTINCT /
   // BITVECTOR_COMP of a constant (up to 64 bits) with a contiguous bit field
@@ -110,21 +109,21 @@ public:
   // biased toward these values decodes as a real opcode with probability
   // ~1/#opcodes instead of 2^-width.
   struct Field {
-    int                   port  = -1;
-    uint32_t              lo    = 0;
-    uint32_t              width = 0;
+    int port = -1;
+    uint32_t lo = 0;
+    uint32_t width = 0;
     std::vector<uint64_t> values;
   };
   // Runs one eval() (constant subterms need their values).
   [[nodiscard]] std::vector<Field> fields(const std::vector<int>& leaf_port, size_t max_values = 64);
 
   struct Reduced {
-    std::vector<cvc5::Term> assertions;           // symbolic definitions + symbolic constraints
-    std::vector<cvc5::Term> roots;                // per requested root: its reduced term (a constant when folded)
-    bool                    vacuous     = false;  // a concrete constraint is false: no trace is admitted
-    bool                    has_arrays  = false;
-    bool                    constrained = false;  // a constraint survived (depends on symbolic leaves)
-    size_t                  terms       = 0;      // rebuilt nodes
+    std::vector<cvc5::Term> assertions;  // symbolic definitions + symbolic constraints
+    std::vector<cvc5::Term> roots;       // per requested root: its reduced term (a constant when folded)
+    bool vacuous = false;                // a concrete constraint is false: no trace is admitted
+    bool has_arrays = false;
+    bool constrained = false;  // a constraint survived (depends on symbolic leaves)
+    size_t terms = 0;          // rebuilt nodes
   };
   // Requires a prior eval(true): pinned leaves keep the values it used.
   [[nodiscard]] Reduced reduce(const std::vector<bool>& symbolic_leaf, const std::vector<size_t>& root_ids);
@@ -187,60 +186,60 @@ private:
   };
   enum Sort : uint8_t { kBool = 0, kBv = 1, kArray = 2 };
   struct Node {
-    Op       op    = Op::Leaf;
-    uint8_t  sort  = kBv;
+    Op op = Op::Leaf;
+    uint8_t sort = kBv;
     uint32_t width = 0;  // Bool: 1; BV: width; array: element width
-    uint32_t nw    = 0;  // value words (arrays: 0)
-    uint32_t off   = 0;  // first value word (arrays: array slot)
-    uint32_t c0    = 0;  // first child in kids_
-    uint32_t nc    = 0;
-    uint32_t p0    = 0;  // extract hi / extend amount / repeat count / rotate amount / array index width
-    uint32_t p1    = 0;  // extract lo
-    int32_t  leaf  = -1;
+    uint32_t nw = 0;     // value words (arrays: 0)
+    uint32_t off = 0;    // first value word (arrays: array slot)
+    uint32_t c0 = 0;     // first child in kids_
+    uint32_t nc = 0;
+    uint32_t p0 = 0;  // extract hi / extend amount / repeat count / rotate amount / array index width
+    uint32_t p1 = 0;  // extract lo
+    int32_t leaf = -1;
   };
   // A per-evaluation array value: a free leaf, a constant array, or a store.
   struct Arr {
-    uint8_t  kind   = 0;  // 0 free leaf, 1 constant, 2 store
+    uint8_t kind = 0;  // 0 free leaf, 1 constant, 2 store
     uint32_t parent = 0;
-    uint32_t leaf   = 0;
-    uint32_t idx    = 0;  // words in arr_words_
-    uint32_t val    = 0;  // words in arr_words_
+    uint32_t leaf = 0;
+    uint32_t idx = 0;  // words in arr_words_
+    uint32_t val = 0;  // words in arr_words_
   };
   struct Read {
-    uint32_t              leaf;
+    uint32_t leaf;
     std::vector<uint64_t> idx, val;
   };
 
-  bool                     add_node(const cvc5::Term& t, std::string& why);
-  void                     eval_node(uint32_t n);
-  void                     select(const Node& n, uint32_t arr, const uint64_t* idx, uint64_t* out);
+  bool add_node(const cvc5::Term& t, std::string& why);
+  void eval_node(uint32_t n);
+  void select(const Node& n, uint32_t arr, const uint64_t* idx, uint64_t* out);
   [[nodiscard]] cvc5::Term const_of(uint32_t n) const;
 
-  cvc5::TermManager&                        tm_;
-  std::vector<Node>                         nodes_;
-  std::vector<cvc5::Term>                   orig_;  // per node: the term it evaluates
-  std::vector<uint32_t>                     kids_;
-  std::vector<uint64_t>                     words_;
-  std::vector<Leaf>                         leaves_;
-  std::vector<uint64_t>                     leaf_seed_;
-  absl::flat_hash_map<uint64_t, uint32_t>   node_of_;  // term id -> node
-  absl::flat_hash_map<uint64_t, int>        leaf_of_;  // term id -> leaf
-  absl::flat_hash_map<uint64_t, cvc5::Term> defs_;     // symbol id -> defining term
-  std::vector<uint32_t>                     root_nodes_;
-  std::vector<uint32_t>                     constraint_nodes_;
-  bool                                      has_arrays_ = false;
-  uint32_t                                  arr_slots_  = 0;
+  cvc5::TermManager& tm_;
+  std::vector<Node> nodes_;
+  std::vector<cvc5::Term> orig_;  // per node: the term it evaluates
+  std::vector<uint32_t> kids_;
+  std::vector<uint64_t> words_;
+  std::vector<Leaf> leaves_;
+  std::vector<uint64_t> leaf_seed_;
+  absl::flat_hash_map<uint64_t, uint32_t> node_of_;  // term id -> node
+  absl::flat_hash_map<uint64_t, int> leaf_of_;       // term id -> leaf
+  absl::flat_hash_map<uint64_t, cvc5::Term> defs_;   // symbol id -> defining term
+  std::vector<uint32_t> root_nodes_;
+  std::vector<uint32_t> constraint_nodes_;
+  bool has_arrays_ = false;
+  uint32_t arr_slots_ = 0;
   // Per evaluation.
-  std::vector<uint32_t>                     arr_ref_;  // array slot -> arrs_ index
-  std::vector<Arr>                          arrs_;
-  std::vector<uint64_t>                     arr_words_;
-  bool                                      record_ = false;
-  std::vector<Read>                         reads_;
-  std::vector<uint64_t>                     scratch_;
+  std::vector<uint32_t> arr_ref_;  // array slot -> arrs_ index
+  std::vector<Arr> arrs_;
+  std::vector<uint64_t> arr_words_;
+  bool record_ = false;
+  std::vector<Read> reads_;
+  std::vector<uint64_t> scratch_;
   // reduce() memo
-  std::vector<cvc5::Term>                   built_;
-  std::vector<uint32_t>                     built_gen_;
-  uint32_t                                  gen_ = 0;
+  std::vector<cvc5::Term> built_;
+  std::vector<uint32_t> built_gen_;
+  uint32_t gen_ = 0;
 };
 
 }  // namespace livehd::lec

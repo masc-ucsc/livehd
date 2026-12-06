@@ -17,8 +17,8 @@
 namespace livehd::placement {
 namespace {
 namespace gu = graph_util;
-using Node   = hhds::Node_class;
-using Pin    = hhds::Pin_class;
+using Node = hhds::Node_class;
+using Pin = hhds::Pin_class;
 
 // The smallest identity buffer the LEF can place (area, then name: deterministic).
 std::optional<liberty::Comb_cell> smallest_buffer(const std::vector<liberty::Comb_cell>& cells, const physical::Technology& tech) {
@@ -64,9 +64,8 @@ bool is_core_cell(Node n, const physical::Technology& tech) {
 
 // Every driver of a trigger pin (and, with `roles`, every driver carrying the synthesis reset role) in
 // graph order (the minted names follow it), then the tree under each one with more than `cap` loads.
-Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tech, const std::vector<liberty::Comb_cell>& cells,
-                             unsigned cap, const Constant_test& is_constant, const Reset_pins& trigger_pins, bool roles,
-                             std::string_view tag) {
+Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tech, const std::vector<liberty::Comb_cell>& cells, unsigned cap,
+                             const Constant_test& is_constant, const Reset_pins& trigger_pins, bool roles, std::string_view tag) {
   Reset_tree_stats stats;
   if (cap < 2 || (trigger_pins.empty() && !roles)) {
     return stats;
@@ -76,11 +75,11 @@ Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tec
     return stats;
   }
   const auto& minted = tech.macros.at(buffer->name);
-  stats.buffer_um2   = minted.width * minted.height;
+  stats.buffer_um2 = minted.width * minted.height;
 
-  std::vector<Pin>                        drivers;
+  std::vector<Pin> drivers;
   std::set<std::pair<uint64_t, uint64_t>> seen;
-  const auto                              add_driver = [&](const Pin& driver, bool count_skip) {
+  const auto add_driver = [&](const Pin& driver, bool count_skip) {
     if (driver.is_invalid() || driver.is_const()) {
       return;
     }
@@ -142,16 +141,16 @@ Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tec
     }
   }
 
-  const auto            prefix = std::format("__place_{}", tag);
-  const auto            io     = buffer_io(graph, *buffer);
+  const auto prefix = std::format("__place_{}", tag);
+  const auto io = buffer_io(graph, *buffer);
   std::set<std::string> names;  // a rerun over a graph that already holds trees must not reuse a minted name
-  bool                  names_read = false;
-  unsigned              serial     = 0;
+  bool names_read = false;
+  unsigned serial = 0;
   for (const auto& driver : drivers) {
     // The cell pins this net feeds. A graph output, a bus-wiring alias or a macro keeps its direct
     // connection to the driver; only a pin whose single driver is this net can move.
     std::vector<Pin> loads;
-    size_t           total = 0;
+    size_t total = 0;
     for (const auto& edge : driver.out_edges()) {
       ++total;
       const auto sink = edge.sink;
@@ -166,7 +165,10 @@ Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tec
       std::vector<std::pair<std::pair<std::string, uint64_t>, Pin>> keyed;
       keyed.reserve(loads.size());
       for (const auto& load : loads) {
-        keyed.push_back({{std::string(load.get_master_node().get_name()), load.get_port_id()}, load});
+        keyed.push_back({
+            {std::string(load.get_master_node().get_name()), load.get_port_id()},
+            load
+        });
       }
       std::stable_sort(keyed.begin(), keyed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
       for (size_t i = 0; i < keyed.size(); ++i) {
@@ -190,20 +192,16 @@ Reset_tree_stats buffer_nets(hhds::Graph& graph, const physical::Technology& tec
     while (loads.size() > cap) {
       std::vector<Pin> next;
       for (size_t lo = 0; lo < loads.size(); lo += cap) {
-        const size_t hi    = std::min(loads.size(), lo + cap);
-        const auto   owner = loads[lo].get_master_node();
-        auto         cell  = gu::create_typed_node(graph, Ntype_op::Sub);
+        const size_t hi = std::min(loads.size(), lo + cap);
+        const auto owner = loads[lo].get_master_node();
+        auto cell = gu::create_typed_node(graph, Ntype_op::Sub);
         cell.set_subnode(io);
         // The buffer lives in its first load's hierarchy, so the placer's block of that load fits it.
-        const auto  load_name = std::string(owner.get_name());
-        const auto  dot       = load_name.rfind('.');
+        const auto load_name = std::string(owner.get_name());
+        const auto dot = load_name.rfind('.');
         std::string name;
         do {
-          name = std::format("{}{}{}_{}",
-                             dot == std::string::npos ? std::string{} : load_name.substr(0, dot + 1),
-                             prefix,
-                             level,
-                             serial++);
+          name = std::format("{}{}{}_{}", dot == std::string::npos ? std::string{} : load_name.substr(0, dot + 1), prefix, level, serial++);
         } while (!names.insert(name).second);
         ++stats.buffers;
         cell.set_name(name);
@@ -253,43 +251,36 @@ Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technolog
   return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, true, "rsttree");
 }
 
-Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,
-                                   unsigned cap, const Constant_test& is_constant, const Reset_pins& extra_reset_pins) {
+Reset_tree_stats buffer_reset_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap,
+                                   const Constant_test& is_constant, const Reset_pins& extra_reset_pins) {
   if (cap < 2) {
     return {};
   }
-  return buffer_nets(graph,
-                     tech,
-                     cells.combinational,
-                     cap,
-                     is_constant,
-                     reset_pins_for(cells.async_dffs, extra_reset_pins),
-                     true,
-                     "rsttree");
+  return buffer_nets(graph, tech, cells.combinational, cap, is_constant, reset_pins_for(cells.async_dffs, extra_reset_pins), true, "rsttree");
 }
 
-Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap,
-                                 const Reset_pins& pins, std::string_view tag, const Constant_test& is_constant) {
+Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const std::string& liberty, unsigned cap, const Reset_pins& pins,
+                                 std::string_view tag, const Constant_test& is_constant) {
   if (cap < 2 || pins.empty()) {
     return {};
   }
   return buffer_nets(graph, tech, liberty::scan_comb_cells(liberty), cap, is_constant, pins, false, tag);
 }
 
-Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells,
-                                 unsigned cap, const Reset_pins& pins, std::string_view tag, const Constant_test& is_constant) {
+Reset_tree_stats buffer_pin_nets(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells, unsigned cap, const Reset_pins& pins,
+                                 std::string_view tag, const Constant_test& is_constant) {
   return buffer_nets(graph, tech, cells.combinational, cap, is_constant, pins, false, tag);
 }
 
 Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Technology& tech, const liberty::Cell_library& cells) {
   Reset_tree_stats stats;
-  const auto       buffer = smallest_buffer(cells.combinational, tech);
+  const auto buffer = smallest_buffer(cells.combinational, tech);
   if (!buffer) {
     return stats;
   }
   const auto& minted = tech.macros.at(buffer->name);
-  stats.buffer_um2   = minted.width * minted.height;
-  const auto            prefix = std::string("__place_portbuf");
+  stats.buffer_um2 = minted.width * minted.height;
+  const auto prefix = std::string("__place_portbuf");
   std::set<std::string> names;
   for (auto n : graph.body().nodes()) {
     if (const auto name = std::string(n.get_name()); name.find(prefix) != std::string::npos) {
@@ -316,17 +307,17 @@ Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Te
     }
     return false;
   };
-  std::shared_ptr<hhds::GraphIO>          io;
+  std::shared_ptr<hhds::GraphIO> io;
   std::set<std::pair<uint64_t, uint64_t>> feeding;  // drivers that already feed one graph output directly
-  unsigned                                serial = 0;
+  unsigned serial = 0;
   for (const auto& decl : graph.get_io()->get_output_pin_decls()) {
-    auto       out     = graph.get_output_pin(decl.name);
+    auto out = graph.get_output_pin(decl.name);
     const auto drivers = out.get_driver_pins();
     if (drivers.size() != 1 || drivers.front().is_invalid() || drivers.front().is_const()) {
       continue;
     }
     const auto driver = drivers.front();
-    const auto key    = std::make_pair(driver.get_master_node().get_debug_nid(), uint64_t(driver.get_port_id()));
+    const auto key = std::make_pair(driver.get_master_node().get_debug_nid(), uint64_t(driver.get_port_id()));
     const bool shared = !feeding.insert(key).second;
     if (!gu::is_graph_input_pin(driver) && !shared && !clocks_registers(driver)) {
       continue;  // a cell drives this output (and maybe logic): an ordinary output net, as synthesis leaves it
@@ -342,7 +333,7 @@ Reset_tree_stats buffer_port_feedthroughs(hhds::Graph& graph, const physical::Te
     if (!io) {
       io = buffer_io(graph, *buffer);
     }
-    auto        cell = gu::create_typed_node(graph, Ntype_op::Sub);
+    auto cell = gu::create_typed_node(graph, Ntype_op::Sub);
     std::string name;
     do {
       name = std::format("{}{}", prefix, serial++);

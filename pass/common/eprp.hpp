@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cassert>
@@ -28,13 +28,10 @@ public:
   class parser_error : public std::runtime_error {
   public:
     template <typename... Args>
-    parser_error(const Eprp& eprp, std::format_string<Args...> format, Args&&... args)
-        : std::runtime_error(std::format(format, args...)) {
+    parser_error(const Eprp& eprp, std::format_string<Args...> format, Args&&... args) : std::runtime_error(std::format(format, args...)) {
       eprp.parser_error_int(what());
     };
-    parser_error(const Eprp& eprp, std::string_view txt) : std::runtime_error(std::string(txt)) {
-      eprp.parser_error_int(what());
-    };
+    parser_error(const Eprp& eprp, std::string_view txt) : std::runtime_error(std::string(txt)) { eprp.parser_error_int(what()); };
   };
 
   void register_method(const Eprp_method& method) {

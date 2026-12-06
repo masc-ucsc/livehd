@@ -12,8 +12,8 @@
 namespace livehd::routefirst {
 namespace {
 struct Bound {
-  size_t      from, to;
-  int64_t     gap;
+  size_t from, to;
+  int64_t gap;
   std::string reason;
 };
 
@@ -21,7 +21,7 @@ struct Bound {
 // for lower and upper bounds. Disjoint site classes can also cause a conflict
 // without a positive cycle; the cut then identifies the incompatible implications.
 std::vector<std::string> positive_cycle(const std::vector<Row_variable>& vars, const std::vector<Row_constraint>& rules) {
-  const size_t       ref = vars.size();
+  const size_t ref = vars.size();
   std::vector<Bound> edges;
   for (const auto& c : rules) {
     edges.push_back({c.from, c.to, c.gap, c.reason});
@@ -31,18 +31,18 @@ std::vector<std::string> positive_cycle(const std::vector<Row_variable>& vars, c
     edges.push_back({i, ref, -int64_t(vars[i].sites.back()), vars[i].name + " upper bound"});
   }
   std::vector<int64_t> value(ref + 1);
-  std::vector<size_t>  prior(ref + 1);
-  size_t               changed = 0;
+  std::vector<size_t> prior(ref + 1);
+  size_t changed = 0;
   for (size_t pass = 0; pass <= ref; ++pass) {
     bool relaxed = false;
     for (size_t i = 0; i < edges.size(); ++i) {
       const auto& edge = edges[i];
-      const auto  next = value[edge.from] + edge.gap;
+      const auto next = value[edge.from] + edge.gap;
       if (next > value[edge.to]) {
         value[edge.to] = next;
         prior[edge.to] = i;
-        changed        = edge.to;
-        relaxed        = true;
+        changed = edge.to;
+        relaxed = true;
       }
     }
     if (!relaxed) {
@@ -53,7 +53,7 @@ std::vector<std::string> positive_cycle(const std::vector<Row_variable>& vars, c
     changed = edges[prior[changed]].from;
   }
   std::vector<std::string> cycle;
-  auto                     at = changed;
+  auto at = changed;
   do {
     const auto& edge = edges[prior[at]];
     cycle.push_back(edge.reason);
@@ -66,18 +66,18 @@ std::vector<std::string> positive_cycle(const std::vector<Row_variable>& vars, c
 
 Row_solution solve_row(const std::vector<Row_variable>& vars, const std::vector<Row_constraint>& rules) {
   using Graph = lemon::ListDigraph;
-  Graph                  graph;
-  const auto             source = graph.addNode();
-  const auto             sink   = graph.addNode();
+  Graph graph;
+  const auto source = graph.addNode();
+  const auto sink = graph.addNode();
   Graph::ArcMap<int64_t> capacities(graph);
-  const auto             edge = [&](Graph::Node a, Graph::Node b, int64_t cap) {
-    const auto arc  = graph.addArc(a, b);
+  const auto edge = [&](Graph::Node a, Graph::Node b, int64_t cap) {
+    const auto arc = graph.addArc(a, b);
     capacities[arc] = cap;
   };
   // Threshold node k is on the source side iff x is at least sites[k].
   // The first threshold is always selected. Forbidden phases have no node.
   std::vector<std::vector<Graph::Node>> thresholds(vars.size());
-  int64_t                               magnitude = 0;
+  int64_t magnitude = 0;
   for (size_t i = 0; i < vars.size(); ++i) {
     const auto& v = vars[i];
     if (v.sites.empty()) {
@@ -85,9 +85,9 @@ Row_solution solve_row(const std::vector<Row_variable>& vars, const std::vector<
     }
     thresholds[i].push_back(source);
     // Bound both the signed objective and the total finite cut capacity.
-    const int64_t span  = int64_t(v.sites.back()) - v.sites.front();
-    const auto    bound = std::max({std::abs(int64_t(v.sites.front())), std::abs(int64_t(v.sites.back())), span});
-    const auto    coeff = std::abs(int64_t(v.cost));
+    const int64_t span = int64_t(v.sites.back()) - v.sites.front();
+    const auto bound = std::max({std::abs(int64_t(v.sites.front())), std::abs(int64_t(v.sites.back())), span});
+    const auto coeff = std::abs(int64_t(v.cost));
     if (coeff && bound > (std::numeric_limits<int64_t>::max() / 4 - magnitude) / coeff) {
       throw std::overflow_error("row objective exceeds capacity representation");
     }
@@ -115,7 +115,7 @@ Row_solution solve_row(const std::vector<Row_variable>& vars, const std::vector<
   }
   for (const auto& c : rules) {
     const auto& from = vars.at(c.from).sites;
-    const auto& to   = vars.at(c.to).sites;
+    const auto& to = vars.at(c.to).sites;
     for (size_t k = 0; k < from.size(); ++k) {
       const auto j = std::lower_bound(to.begin(), to.end(), int64_t(from[k]) + c.gap);
       if (j == to.begin()) {
@@ -149,13 +149,13 @@ Row_solution solve_row(const std::vector<Row_variable>& vars, const std::vector<
           }
           result.conflict.push_back(c.reason);
           const auto& sites = vars[c.to].sites;
-          auto        site  = std::lower_bound(sites.begin(), sites.end(), need);
+          auto site = std::lower_bound(sites.begin(), sites.end(), need);
           if (site == sites.end()) {
             result.conflict.push_back(vars[c.to].name + " legal sites exhausted");
             return result;
           }
           lower[c.to] = *site;
-          changed     = true;
+          changed = true;
         }
       } while (changed);
       throw std::logic_error("inconsistent row feasibility checks");

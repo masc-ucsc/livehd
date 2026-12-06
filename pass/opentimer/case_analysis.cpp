@@ -14,9 +14,9 @@ void Pass_opentimer::apply_case_analysis() {
     return;
   }
   struct Function {
-    std::vector<std::string>                       inputs;
-    std::string                                    output;
-    uint64_t                                       truth;
+    std::vector<std::string> inputs;
+    std::string output;
+    uint64_t truth;
     std::map<std::string, std::optional<uint64_t>> conditions;
   };
   std::map<std::string, std::vector<Function>> functions;
@@ -36,8 +36,8 @@ void Pass_opentimer::apply_case_analysis() {
         continue;
       }
       livehd::liberty::Comb_cell description;
-      description.inputs   = inputs;
-      description.output   = pin_name;
+      description.inputs = inputs;
+      description.output = pin_name;
       description.function = *pin.function;
       if (description.inputs.empty()) {
         // The shared truth-table API requires one variable. Use a name absent
@@ -64,11 +64,11 @@ void Pass_opentimer::apply_case_analysis() {
   }
   struct Model {
     std::vector<const ot::Pin*> inputs;
-    const ot::Pin*              output;
-    uint64_t                    truth;
-    const Function*             function;
+    const ot::Pin* output;
+    uint64_t truth;
+    const Function* function;
   };
-  std::vector<Model>                                       models;
+  std::vector<Model> models;
   absl::flat_hash_map<const ot::Net*, std::vector<size_t>> consumers;
   for (const auto& [name, gate] : timer.gates()) {
     const auto found = functions.find(gate.cell_name());
@@ -88,15 +88,15 @@ void Pass_opentimer::apply_case_analysis() {
     }
   }
   absl::flat_hash_map<const ot::Net*, bool> known;
-  std::deque<size_t>                        pending;
-  std::vector<bool>                         queued(models.size(), true);
+  std::deque<size_t> pending;
+  std::vector<bool> queued(models.size(), true);
   for (size_t i = 0; i < models.size(); ++i) {
     pending.push_back(i);
   }
   const auto fixed = [&](const Model& model) {
     unsigned mask = 0, value = 0;
     for (unsigned i = 0; i < model.inputs.size(); ++i) {
-      const auto*         pin = model.inputs[i];
+      const auto* pin = model.inputs[i];
       std::optional<bool> bit;
       if (const auto it = timing_constant_pins_.find(pin->name()); it != timing_constant_pins_.end()) {
         bit = it->second;
@@ -104,7 +104,7 @@ void Pass_opentimer::apply_case_analysis() {
         bit = net->second;
       }
       if (bit) {
-        mask  |= 1U << i;
+        mask |= 1U << i;
         value |= unsigned(*bit) << i;
       }
     }
@@ -113,7 +113,7 @@ void Pass_opentimer::apply_case_analysis() {
   while (!pending.empty()) {
     const auto index = pending.front();
     pending.pop_front();
-    queued[index]     = false;
+    queued[index] = false;
     const auto& model = models[index];
     if (!model.output->net() || known.contains(model.output->net())) {
       continue;
@@ -123,7 +123,7 @@ void Pass_opentimer::apply_case_analysis() {
       continue;
     }
     std::optional<bool> constant;
-    bool                varies = false;
+    bool varies = false;
     for (unsigned row = 0; row < (1U << model.inputs.size()); ++row) {
       if ((row & mask) != value) {
         continue;
@@ -156,8 +156,8 @@ void Pass_opentimer::apply_case_analysis() {
       continue;
     }
     for (unsigned input = 0; input < model.inputs.size(); ++input) {
-      const auto bit  = 1U << input;
-      uint8_t    mask = 0;
+      const auto bit = 1U << input;
+      uint8_t mask = 0;
       if (!(fixed_mask & bit)) {
         for (unsigned row = 0; row < (1U << model.inputs.size()); ++row) {
           if ((row & bit) || (row & fixed_mask) != fixed_value) {
@@ -212,7 +212,7 @@ void Pass_opentimer::apply_case_analysis() {
     if (found == by_output.end()) {
       continue;
     }
-    const auto  view   = arc.timing_view();
+    const auto view = arc.timing_view();
     const auto* timing = view[ot::MAX] ? view[ot::MAX] : view[ot::MIN];
     if (!timing || timing->is_constraint()) {
       continue;
@@ -220,7 +220,7 @@ void Pass_opentimer::apply_case_analysis() {
     bool disabled = false;
     if (timing->when) {
       const auto value = condition_value(*found->second, *timing->when);
-      disabled         = value && !*value;
+      disabled = value && !*value;
     } else {
       // A default arc is suppressed when a conditional alternative from the
       // same input is definitely selected. Unknown conditions stay active.

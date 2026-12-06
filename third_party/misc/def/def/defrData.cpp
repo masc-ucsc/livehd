@@ -182,7 +182,7 @@ defrData::defrData(const defrCallbacks* pCallbacks, const defrSettings* pSetting
     , uc_token((char*)malloc(TOKEN_SIZE))
     , pv_deftoken((char*)malloc(TOKEN_SIZE))
     , File(0) {
-  magic[0]    = '\0';
+  magic[0] = '\0';
   deftoken[0] = '\0';
   History_text.push_back('\0');
 
@@ -196,13 +196,13 @@ defrData::defrData(const defrCallbacks* pCallbacks, const defrSettings* pSetting
   int i;
   ringPlace = 0;
   for (i = 0; i < RING_SIZE; i++) {
-    ring[i]      = (char*)malloc(TOKEN_SIZE);
+    ring[i] = (char*)malloc(TOKEN_SIZE);
     ringSizes[i] = TOKEN_SIZE;
   }
 
-  nlines       = 1;
-  last         = buffer - 1;
-  next         = buffer;
+  nlines = 1;
+  last = buffer - 1;
+  next = buffer;
   first_buffer = 1;
 
   lVal = strtod("-2147483648", &ch);
@@ -258,32 +258,30 @@ void defrData::defiError(int check, int msgNum, const char* mess) {
 
 const char* defrData::upperCase(const char* str) {
   const static char defiShift[]
-      = {'\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
-         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', ' ',  '!',  '"',  '#',  '$',  '%',  '&',  '\'',
-         '(',  ')',  '*',  '+',  ',',  '-',  '.',  '/',  '0',  '1',  '2',  '3',  '4',  '5',  '6',  '7',  '8',  '9',  ':',  ';',
-         '<',  '=',  '>',  '?',  '@',  'A',  'B',  'C',  'D',  'E',  'F',  'G',  'H',  'I',  'J',  'K',  'L',  'M',  'N',  'O',
-         'P',  'Q',  'R',  'S',  'T',  'U',  'V',  'W',  'X',  'Y',  'Z',  '[',  '\\', ']',  '^',  '_',  '`',  'A',  'B',  'C',
-         'D',  'E',  'F',  'G',  'H',  'I',  'J',  'K',  'l',  'M',  'N',  'O',  'P',  'Q',  'R',  'S',  'T',  'U',  'V',  'W',
-         'X',  'Y',  'Z',  '{',  '|',  '}',  '~',  '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
-         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
-         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
-         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
-         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
-         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
+      = {'\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
+         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', ' ',  '!',  '"',  '#',  '$',  '%',  '&',  '\'', '(',  ')',  '*',  '+',  ',',  '-',  '.',  '/',
+         '0',  '1',  '2',  '3',  '4',  '5',  '6',  '7',  '8',  '9',  ':',  ';',  '<',  '=',  '>',  '?',  '@',  'A',  'B',  'C',  'D',  'E',  'F',  'G',
+         'H',  'I',  'J',  'K',  'L',  'M',  'N',  'O',  'P',  'Q',  'R',  'S',  'T',  'U',  'V',  'W',  'X',  'Y',  'Z',  '[',  '\\', ']',  '^',  '_',
+         '`',  'A',  'B',  'C',  'D',  'E',  'F',  'G',  'H',  'I',  'J',  'K',  'l',  'M',  'N',  'O',  'P',  'Q',  'R',  'S',  'T',  'U',  'V',  'W',
+         'X',  'Y',  'Z',  '{',  '|',  '}',  '~',  '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
+         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
+         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
+         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
+         '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0',
          '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0'};
 
   char* place = (char*)str;
   char* to;
-  int   len = strlen(str) + 1;
+  int len = strlen(str) + 1;
 
   if (len > shiftBufLength) {
     if (shiftBuf == 0) {
-      len            = len < 64 ? 64 : len;
-      shiftBuf       = (char*)malloc(len);
+      len = len < 64 ? 64 : len;
+      shiftBuf = (char*)malloc(len);
       shiftBufLength = len;
     } else {
       free(shiftBuf);
-      shiftBuf       = (char*)malloc(len);
+      shiftBuf = (char*)malloc(len);
       shiftBufLength = len;
     }
   }
@@ -303,9 +301,7 @@ int defrData::validateMaskInput(int input, int warningIndex, int getWarningsInde
   if (VersionNum < 5.8 && input > 0) {
     if (warningIndex++ < getWarningsIndex) {
       defMsg = (char*)malloc(1000);
-      sprintf(defMsg,
-              "The MASK statement is available in version 5.8 and later.\nHowever, your DEF file is defined with version %g",
-              VersionNum);
+      sprintf(defMsg, "The MASK statement is available in version 5.8 and later.\nHowever, your DEF file is defined with version %g", VersionNum);
       defError(7415, defMsg);
       free(defMsg);
       if (checkErrors()) {
@@ -320,8 +316,8 @@ int defrData::validateMaskInput(int input, int warningIndex, int getWarningsInde
 
 int defrData::validateMaskShiftInput(const char* shiftMask, int warningIndex, int getWarningsIndex) {
   int shiftMaskLength = strlen(shiftMask);
-  int hasShiftData    = 0;
-  int hasError        = 0;
+  int hasShiftData = 0;
+  int hasError = 0;
 
   // Verification of the mask string
   for (int i = 0; i < shiftMaskLength; i++) {
@@ -339,9 +335,7 @@ int defrData::validateMaskShiftInput(const char* shiftMask, int warningIndex, in
   if (hasError) {
     char* msg = (char*)malloc(1000);
 
-    sprintf(msg,
-            "The MASKSHIFT value '%s' is not valid. The value should be a string consisting of decimal digits ('0' - '9').",
-            shiftMask);
+    sprintf(msg, "The MASKSHIFT value '%s' is not valid. The value should be a string consisting of decimal digits ('0' - '9').", shiftMask);
     defError(7416, msg);
     free(msg);
 
@@ -356,9 +350,7 @@ int defrData::validateMaskShiftInput(const char* shiftMask, int warningIndex, in
     if (warningIndex++ < getWarningsIndex) {
       char* msg = (char*)malloc(1000);
 
-      sprintf(msg,
-              "The MASKSHIFT statement can be used only in DEF version 5.8 and later. This DEF file version is '%g'.",
-              VersionNum);
+      sprintf(msg, "The MASKSHIFT statement can be used only in DEF version 5.8 and later. This DEF file version is '%g'.", VersionNum);
       defError(7417, msg);
       free(msg);
       if (checkErrors()) {
@@ -373,10 +365,10 @@ int defrData::validateMaskShiftInput(const char* shiftMask, int warningIndex, in
 }
 
 double defrData::convert_defname2num(char* versionName) {
-  char  majorNm[80];
-  char  minorNm[80];
+  char majorNm[80];
+  char minorNm[80];
   char* subMinorNm = NULL;
-  char* versionNm  = strdup(versionName);
+  char* versionNm = strdup(versionName);
 
   double major = 0, minor = 0, subMinor = 0;
   double version;
@@ -386,7 +378,7 @@ double defrData::convert_defname2num(char* versionName) {
   char* p1 = strchr(minorNm, '.');
   if (p1) {
     subMinorNm = p1 + 1;
-    *p1        = '\0';
+    *p1 = '\0';
   }
   major = atof(majorNm);
   minor = atof(minorNm);
@@ -419,14 +411,14 @@ int defrData::numIsInt(char* volt) {
 int defrData::defValidNum(int values) {
   char* outMsg;
   switch (values) {
-    case 100:
-    case 200:
-    case 1000:
-    case 2000: return 1;
-    case 400:
-    case 800:
-    case 4000:
-    case 8000:
+    case 100  :
+    case 200  :
+    case 1000 :
+    case 2000 : return 1;
+    case 400  :
+    case 800  :
+    case 4000 :
+    case 8000 :
     case 10000:
     case 20000:
       if (VersionNum < 5.6) {
@@ -436,8 +428,7 @@ int defrData::defValidNum(int values) {
             sprintf(outMsg,
                     "An error has been found while processing the DEF file '%s'\nUnit %d is a 5.6 or later syntax. Define the DEF "
                     "file as 5.6 and then try again.",
-                    session->FileName,
-                    values);
+                    session->FileName, values);
             defError(6501, outMsg);
             free(outMsg);
           }

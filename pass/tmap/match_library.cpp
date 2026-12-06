@@ -19,9 +19,9 @@ constexpr uint64_t kXor2 = kVar[0] ^ kVar[1];
 // Worst value over the tables of one arc group at a slew and a load.
 float worst(const std::vector<liberty::timing::Table>& tables, float slew_ps, float load_ff) {
   liberty::timing::Query query;
-  query.input_slew_ps  = slew_ps;
+  query.input_slew_ps = slew_ps;
   query.output_load_ff = load_ff;
-  double value         = 0;
+  double value = 0;
   for (const auto& table : tables) {
     value = std::max(value, table.lookup(query));
   }
@@ -30,8 +30,8 @@ float worst(const std::vector<liberty::timing::Table>& tables, float slew_ps, fl
 
 struct Entry {
   uint64_t truth;
-  Match    match;
-  uint8_t  leaves;
+  Match match;
+  uint8_t leaves;
 };
 
 }  // namespace
@@ -40,13 +40,12 @@ float Gate::loaded_delay(unsigned pin, float slew_ps, float load_ff) const {
   return arcs[pin].delay.empty() ? delay[pin] : worst(arcs[pin].delay, slew_ps, load_ff);
 }
 
-std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_cell> cells, const liberty::timing::Library* timing,
-                                                  std::string& why) {
+std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_cell> cells, const liberty::timing::Library* timing, std::string& why) {
   Match_library lib;
   // --- the usable cells: an exact truth table that depends on every pin ---
   for (const auto& cell : cells) {
     const auto truth = liberty::cell_truth(cell);
-    const auto pins  = cell.inputs.size();
+    const auto pins = cell.inputs.size();
     if (!truth || pins == 0 || pins > kMaxLeaves || cell.physical_barrier) {
       continue;
     }
@@ -58,10 +57,10 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
       continue;
     }
     Gate gate;
-    gate.name  = cell.name;
-    gate.area  = cell.area;
+    gate.name = cell.name;
+    gate.area = cell.area;
     gate.truth = *truth;
-    gate.pins  = static_cast<uint8_t>(pins);
+    gate.pins = static_cast<uint8_t>(pins);
     for (unsigned i = 0; i < pins; ++i) {
       gate.cap[i] = i < cell.input_capacitance_ff.size() ? static_cast<float>(cell.input_capacitance_ff[i]) : 0.0F;
     }
@@ -87,20 +86,20 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
       }
     }
     synth::Cell_type type;
-    type.name   = cell.name;
+    type.name = cell.name;
     type.inputs = cell.inputs;
     type.output = cell.output;
-    type.area   = cell.area;
-    type.truth  = *truth;
+    type.area = cell.area;
+    type.truth = *truth;
     lib.cells_.add(std::move(type));
     lib.gates_.push_back(std::move(gate));
   }
   // Start with the minimum area of each function to establish the FO4 reference.
   std::map<std::pair<unsigned, uint64_t>, uint32_t> classes;
-  std::optional<uint32_t>                           timing_inverter;
+  std::optional<uint32_t> timing_inverter;
   for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
-    const auto& gate       = lib.gates_[id];
-    const auto  key        = std::pair<unsigned, uint64_t>{gate.pins, gate.truth};
+    const auto& gate = lib.gates_[id];
+    const auto key = std::pair<unsigned, uint64_t>{gate.pins, gate.truth};
     const auto [it, fresh] = classes.emplace(key, id);
     if (gate.pins == 1 && gate.truth == ~kVar[0] && !gate.arcs[0].delay.empty() && !gate.arcs[0].slew.empty()
         && (!timing_inverter || gate.area < lib.gates_[*timing_inverter].area)) {
@@ -119,10 +118,10 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   // --- the reference point of the load-independent delays: an inverter driving four of itself ---
   {
     const auto& inv = lib.gates_[timing_inverter.value_or(inverter->second)];
-    lib.timed_      = timing_inverter.has_value();
+    lib.timed_ = timing_inverter.has_value();
     if (lib.timed_) {
       lib.load_ff_ = 4.0F * (inv.cap[0] > 0 ? inv.cap[0] : 1.0F);
-      float slew   = 10.0F;
+      float slew = 10.0F;
       for (int round = 0; round < 3; ++round) {
         slew = worst(inv.arcs[0].slew, slew, lib.load_ff_);
       }
@@ -131,11 +130,11 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
       auto& gate = lib.gates_[id];
       for (unsigned pin = 0; pin < gate.pins; ++pin) {
-        const bool tables  = lib.timed_ && !gate.arcs[pin].delay.empty();
+        const bool tables = lib.timed_ && !gate.arcs[pin].delay.empty();
         // A cell with no table for a pin in a timed library is timed like the inverter, so it is neither free nor banned.
-        gate.delay[pin]    = !lib.timed_ ? 1.0F
-                             : tables    ? worst(gate.arcs[pin].delay, lib.slew_ps_, lib.load_ff_)
-                                         : worst(inv.arcs[0].delay, lib.slew_ps_, lib.load_ff_);
+        gate.delay[pin] = !lib.timed_ ? 1.0F
+                          : tables    ? worst(gate.arcs[pin].delay, lib.slew_ps_, lib.load_ff_)
+                                      : worst(inv.arcs[0].delay, lib.slew_ps_, lib.load_ff_);
         pin_delay_sum[id] += lib.timed_ && !tables ? std::numeric_limits<float>::infinity() : gate.delay[pin];
       }
     }
@@ -145,7 +144,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   // A missing arc cannot win a timing comparison with a characterized cell.
   for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
     const auto& gate = lib.gates_[id];
-    auto&       rep  = classes.at({gate.pins, gate.truth});
+    auto& rep = classes.at({gate.pins, gate.truth});
     if (gate.area == lib.gates_[rep].area && pin_delay_sum[id] < pin_delay_sum[rep]) {
       rep = id;
     }
@@ -160,8 +159,8 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     std::map<std::pair<unsigned, uint64_t>, uint32_t> lists;
     lib.size_list_.resize(lib.gates_.size());
     for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
-      const auto& gate  = lib.gates_[id];
-      bool        timed = true;
+      const auto& gate = lib.gates_[id];
+      bool timed = true;
       for (unsigned pin = 0; pin < gate.pins; ++pin) {
         timed = timed && !gate.arcs[pin].delay.empty();
       }
@@ -170,8 +169,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
         lib.size_lists_.push_back({id});
         continue;
       }
-      const auto [it, fresh]
-          = lists.emplace(std::pair<unsigned, uint64_t>{gate.pins, gate.truth}, static_cast<uint32_t>(lib.size_lists_.size()));
+      const auto [it, fresh] = lists.emplace(std::pair<unsigned, uint64_t>{gate.pins, gate.truth}, static_cast<uint32_t>(lib.size_lists_.size()));
       if (fresh) {
         lib.size_lists_.emplace_back();
       }
@@ -185,8 +183,8 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   // --- every input permutation and negation of every representative ---
   struct Slot {
     uint64_t truth;
-    uint8_t  leaves, neg;
-    bool     operator==(const Slot&) const = default;
+    uint8_t leaves, neg;
+    bool operator==(const Slot&) const = default;
   };
   struct Slot_hash {
     size_t operator()(const Slot& s) const {
@@ -194,7 +192,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     }
   };
   absl::flat_hash_map<Slot, Match, Slot_hash> best;
-  const auto                                  cheaper = [&](const Match& a, const Match& b) {
+  const auto cheaper = [&](const Match& a, const Match& b) {
     const auto& ga = lib.gates_[a.gate];
     const auto& gb = lib.gates_[b.gate];
     if (ga.area != gb.area) {
@@ -210,7 +208,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
       continue;  // inverters and buffers are the mapper's own moves
     }
     uint64_t truth = key.second;
-    Match    match;
+    Match match;
     match.gate = id;
     for (unsigned i = 0; i < k; ++i) {
       match.leaf_pin[i] = static_cast<uint8_t>(i);
@@ -226,8 +224,8 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
       record();
       for (unsigned step = 1; step < (1U << k); ++step) {
         const auto bit = static_cast<unsigned>(std::countr_zero(step));  // Gray code: one leaf flips per step
-        truth          = flip_var(truth, bit);
-        match.neg      = static_cast<uint8_t>(match.neg ^ (1U << bit));
+        truth = flip_var(truth, bit);
+        match.neg = static_cast<uint8_t>(match.neg ^ (1U << bit));
         record();
       }
     };
@@ -237,7 +235,7 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     for (unsigned i = 1; i < k;) {
       if (count[i] < i) {
         const unsigned a = i % 2 == 0 ? 0 : count[i];
-        truth            = swap_vars(truth, a, i);
+        truth = swap_vars(truth, a, i);
         std::swap(match.leaf_pin[a], match.leaf_pin[i]);
         const unsigned na = (match.neg >> a) & 1U, ni = (match.neg >> i) & 1U;
         match.neg = static_cast<uint8_t>((match.neg & ~((1U << a) | (1U << i))) | (ni << a) | (na << i));
@@ -284,9 +282,9 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
   // The constants: zero-input types the region writer turns into graph constants.
   for (const bool one : {false, true}) {
     synth::Cell_type type;
-    type.name   = one ? "_const1_" : "_const0_";
+    type.name = one ? "_const1_" : "_const0_";
     type.output = "Y";
-    type.truth  = one ? ~uint64_t{0} : 0;
+    type.truth = one ? ~uint64_t{0} : 0;
     lib.cells_.add(std::move(type));
   }
   return lib;
@@ -303,15 +301,15 @@ std::span<const Match> Match_library::matches(uint64_t truth, unsigned leaves) c
 std::shared_ptr<const Match_library> shared_match_library(const std::string& liberty, std::string& why) {
   namespace fs = std::filesystem;
   struct Cached_library {
-    fs::file_time_type                   modified;
-    uintmax_t                            size;
+    fs::file_time_type modified;
+    uintmax_t size;
     std::shared_ptr<const Match_library> library;
   };
-  static std::mutex                         mutex;
+  static std::mutex mutex;
   static std::map<fs::path, Cached_library> libraries;
-  const std::lock_guard                     lock(mutex);
-  std::error_code                           ec;
-  const auto                                path = fs::canonical(liberty, ec);
+  const std::lock_guard lock(mutex);
+  std::error_code ec;
+  const auto path = fs::canonical(liberty, ec);
   if (ec) {
     why = ec.message();
     return nullptr;
@@ -334,7 +332,7 @@ std::shared_ptr<const Match_library> shared_match_library(const std::string& lib
     why = "cannot read the Liberty file";
     return nullptr;
   }
-  const auto                              cells = liberty::scan_comb_cells_text(*text);
+  const auto cells = liberty::scan_comb_cells_text(*text);
   std::optional<liberty::timing::Library> timing;
   try {
     timing = liberty::timing::parse(*text);

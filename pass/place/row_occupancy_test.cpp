@@ -14,7 +14,7 @@
 namespace livehd::placement {
 namespace {
 namespace ph = physical;
-using Gaps   = std::map<int64_t, int64_t>;
+using Gaps = std::map<int64_t, int64_t>;
 std::string text(const Gaps& gaps) {
   std::string result;
   for (const auto& [lo, hi] : gaps) {
@@ -24,13 +24,13 @@ std::string text(const Gaps& gaps) {
 }
 ph::Technology technology() {
   ph::Technology tech;
-  tech.dbu           = 100;
+  tech.dbu = 100;
   tech.sites["site"] = {1, 1, true};
   for (const char* klass : {"CORE", "CORE WELLTAP", "BLOCK"}) {
     auto& m = tech.macros[klass];
     m.width = m.height = 2;
-    m.klass            = klass;
-    m.site             = "site";
+    m.klass = klass;
+    m.site = "site";
   }
   return tech;
 }
@@ -55,10 +55,10 @@ TEST(RowOccupancy, SubtractGapsSplitsTrimsAndIgnoresDisjointRanges) {
 }
 
 TEST(RowOccupancy, RowsClipInwardToTheDieSortAndRejectMalformedFrames) {
-  const auto    tech = technology();
+  const auto tech = technology();
   ph::Floorplan fp;
-  fp.dbu  = 100;
-  fp.die  = {50, 0, 1000, 300};
+  fp.dbu = 100;
+  fp.die = {50, 0, 1000, 300};
   fp.rows = {
       {   "top", "site", 0, 200, 8, 100,  ph::Orientation::N},
       {"bottom", "site", 0,   0, 8, 100,  ph::Orientation::N},
@@ -73,12 +73,12 @@ TEST(RowOccupancy, RowsClipInwardToTheDieSortAndRejectMalformedFrames) {
   EXPECT_EQ(gap_rect(rows[1], 1, 8), (ph::Rect{100, 200, 800, 300}));
   EXPECT_EQ(gaps_extent(rows), (ph::Rect{100, 0, 800, 300}));
 
-  auto unknown          = fp;
-  unknown.rows[0].site  = "missing";
-  auto overlapping      = fp;
+  auto unknown = fp;
+  unknown.rows[0].site = "missing";
+  auto overlapping = fp;
   overlapping.rows[0].y = 50;
-  auto outside          = fp;
-  outside.die           = {0, 0, 1000, 50};
+  auto outside = fp;
+  outside.die = {0, 0, 1000, 50};
   for (const auto& [frame, message] : {
            std::pair{    &unknown,                    "owner requires valid row sites"},
            std::pair{&overlapping, "owner does not accept overlapping row definitions"},
@@ -94,7 +94,7 @@ TEST(RowOccupancy, RowsClipInwardToTheDieSortAndRejectMalformedFrames) {
 }
 
 TEST(RowOccupancy, ReservationCoversEveryOverlappedRowAndPartialSite) {
-  const auto    tech = technology();
+  const auto tech = technology();
   ph::Floorplan fp;
   fp.dbu = 100;
   fp.die = {0, 0, 1000, 300};
@@ -149,8 +149,10 @@ TEST(RowOccupancy, TallEarlierSegmentStillReservesSitesAboveShorterRows) {
   ph::Floorplan fp;
   fp.dbu = 100;
   fp.die = {0, 0, 3000, 300};
-  fp.rows = {{"t", "tall", 0, 0, 10, 100, ph::Orientation::N},
-             {"s", "site", 1000, 100, 10, 100, ph::Orientation::N}};
+  fp.rows = {
+      {"t", "tall",    0,   0, 10, 100, ph::Orientation::N},
+      {"s", "site", 1000, 100, 10, 100, ph::Orientation::N}
+  };
   auto rows = row_gaps(tech, fp, "owner");
   reserve_gaps(rows, {300, 220, 500, 230});
   EXPECT_EQ(text(rows.front().free), "0-3 5-10");
@@ -158,12 +160,12 @@ TEST(RowOccupancy, TallEarlierSegmentStillReservesSitesAboveShorterRows) {
 }
 
 TEST(RowOccupancy, FrameRolesAndReservedRectangles) {
-  auto tech                 = technology();
+  auto tech = technology();
   tech.macros["mask"].klass = "BLOCK";
   ph::Component soft{"__lhd_frame_mask_soft_0", "mask", Ann_place(0, 0, 100, 100)};
   soft.place.status = ph::Status::FIXED;
-  auto hard         = soft;
-  hard.name         = "__lhd_frame_mask_hard_0";
+  auto hard = soft;
+  hard.name = "__lhd_frame_mask_hard_0";
   EXPECT_EQ(frame_role(tech, soft), Frame_role::ignored);
   EXPECT_EQ(frame_role(tech, hard), Frame_role::obstacle);
   EXPECT_EQ(obstacle_rect(tech, hard, 30, 40), (ph::Rect{0, 0, 100, 100}));  // masks carry no halo
@@ -186,22 +188,20 @@ TEST(RowOccupancy, FrameRolesAndReservedRectangles) {
 }
 
 TEST(RowOccupancy, ObstaclesTakeCapacityWhileFixedLogicAndBlockagesTakeSites) {
-  const auto    tech = technology();
+  const auto tech = technology();
   ph::Floorplan fp;
   fp.dbu = 100;
   fp.die = {0, 0, 1000, 300};
   for (int y = 0; y < 3; ++y) {
     fp.rows.push_back({"r" + std::to_string(y), "site", 0, y * 100, 10, 100, ph::Orientation::N});
   }
-  fp.components            = {component("m", "BLOCK", ph::Status::FIXED),
-                              component("f", "CORE", ph::Status::FIXED),
-                              component("p", "CORE", ph::Status::PLACED)};
+  fp.components = {component("m", "BLOCK", ph::Status::FIXED), component("f", "CORE", ph::Status::FIXED), component("p", "CORE", ph::Status::PLACED)};
   fp.components[1].place.x = 700;
   fp.blockages.push_back({false, "", {{0, 0, 200, 100}}});
   Occupancy_controls controls;
   controls.bins_x = controls.bins_y = 1;
-  double     seen                   = 0;
-  const auto occupancy              = row_occupancy(tech, fp, controls, "owner", true, [&](size_t bin, size_t row, double area) {
+  double seen = 0;
+  const auto occupancy = row_occupancy(tech, fp, controls, "owner", true, [&](size_t bin, size_t row, double area) {
     EXPECT_EQ(bin, 0U);
     EXPECT_LT(row, 3U);
     seen += area;

@@ -42,10 +42,10 @@
 namespace livehd {
 
 struct work_clock {
-  using rep                       = int64_t;
-  using period                    = std::milli;
-  using duration                  = std::chrono::duration<rep, period>;
-  using time_point                = std::chrono::time_point<work_clock>;
+  using rep = int64_t;
+  using period = std::milli;
+  using duration = std::chrono::duration<rep, period>;
+  using time_point = std::chrono::time_point<work_clock>;
   static constexpr bool is_steady = true;
 
   // Counted units per tick. Calibration (2026-12-02, the 128-core reference
@@ -70,16 +70,16 @@ struct work_clock {
     return total;
   }
   static time_point now() noexcept { return time_point(duration(tls_units() / kUnitsPerTick)); }
-  static int64_t    units() noexcept { return tls_units(); }
-  static void       charge(int64_t units) noexcept {
+  static int64_t units() noexcept { return tls_units(); }
+  static void charge(int64_t units) noexcept {
     if (units > 0) {
       tls_units() += units;
       total_units().fetch_add(units, std::memory_order_relaxed);
     }
   }
   // Charge a number of ticks (a duration of this clock).
-  static void              charge(duration d) noexcept { charge(d.count() * kUnitsPerTick); }
-  static void              set_units(int64_t units) noexcept { tls_units() = units; }
+  static void charge(duration d) noexcept { charge(d.count() * kUnitsPerTick); }
+  static void set_units(int64_t units) noexcept { tls_units() = units; }
   // Units for a duration of this clock (rlimit-per values, budgets).
   static constexpr int64_t units_of(duration d) noexcept { return d.count() * kUnitsPerTick; }
   static constexpr int64_t units_of_ms(int64_t ticks) noexcept { return ticks * kUnitsPerTick; }
@@ -93,8 +93,8 @@ class Work_scope {
 public:
   explicit Work_scope(int64_t base) : saved_(work_clock::units()), base_(base) { work_clock::set_units(base); }
   ~Work_scope() { work_clock::set_units(saved_); }
-  Work_scope(const Work_scope&)                      = delete;
-  Work_scope&           operator=(const Work_scope&) = delete;
+  Work_scope(const Work_scope&) = delete;
+  Work_scope& operator=(const Work_scope&) = delete;
   [[nodiscard]] int64_t spent() const noexcept { return work_clock::units() - base_; }
 
 private:
@@ -125,28 +125,26 @@ public:
     }
   }
   // Name the stage a firing watchdog reports (a short literal-like label).
-  static void                    stage(std::string_view name) { copy(state().stage, name); }
+  static void stage(std::string_view name) { copy(state().stage, name); }
   // Extra counter text for the message (e.g. "def 3/12, 40 racers"); optional.
-  static void                    detail(std::string_view text) { copy(state().detail, text); }
+  static void detail(std::string_view text) { copy(state().detail, text); }
   [[nodiscard]] static long long limit_s() { return state().limit_s.load(std::memory_order_relaxed); }
 
 private:
   struct State {
     std::atomic<long long> limit_s{0};
     std::atomic<long long> start_ns{0};
-    std::atomic<bool>      started{false};
-    pid_t                  pid = 0;
-    char                   option[64]{};
-    char                   stage[96]{};
-    char                   detail[160]{};
+    std::atomic<bool> started{false};
+    pid_t pid = 0;
+    char option[64]{};
+    char stage[96]{};
+    char detail[160]{};
   };
   static State& state() {
     static State* s = new State;  // leaked: the detached thread may run during exit
     return *s;
   }
-  static long long now_ns() {
-    return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-  }
+  static long long now_ns() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
   template <size_t N>
   static void copy(char (&dst)[N], std::string_view src) {
     const size_t n = std::min(src.size(), N - 1);
@@ -165,20 +163,14 @@ private:
       if (elapsed_s < limit) {
         continue;
       }
-      char      msg[640];
-      const int n = std::snprintf(msg,
-                                  sizeof msg,
-                                  "error: watchdog %s=%lld fired after %lld s of wall time in stage '%s' (%lld work units "
-                                  "counted%s%s). This is a livelock/freeze guard, NOT a verdict and not a budget: the run "
-                                  "FAILS. Raise %s only if the work is legitimately that long; otherwise report a bug.\n",
-                                  s.option,
-                                  limit,
-                                  elapsed_s,
-                                  s.stage[0] ? s.stage : "unnamed",
-                                  static_cast<long long>(work_clock::total_units().load(std::memory_order_relaxed)),
-                                  s.detail[0] ? "; " : "",
-                                  s.detail,
-                                  s.option);
+      char msg[640];
+      const int n
+          = std::snprintf(msg, sizeof msg,
+                          "error: watchdog %s=%lld fired after %lld s of wall time in stage '%s' (%lld work units "
+                          "counted%s%s). This is a livelock/freeze guard, NOT a verdict and not a budget: the run "
+                          "FAILS. Raise %s only if the work is legitimately that long; otherwise report a bug.\n",
+                          s.option, limit, elapsed_s, s.stage[0] ? s.stage : "unnamed",
+                          static_cast<long long>(work_clock::total_units().load(std::memory_order_relaxed)), s.detail[0] ? "; " : "", s.detail, s.option);
       if (n > 0) {
         [[maybe_unused]] auto w = ::write(2, msg, static_cast<size_t>(std::min<int>(n, sizeof msg - 1)));
       }

@@ -40,16 +40,16 @@ double crossing(double voltage, double d, double tau) {
 }
 }  // namespace
 
-Wire_waveform ramp_wire(double driver_slew_ps, double elmore_ps, const liberty::timing::Thresholds& driver,
-                        const liberty::timing::Thresholds& receiver, unsigned transition) {
+Wire_waveform ramp_wire(double driver_slew_ps, double elmore_ps, const liberty::timing::Thresholds& driver, const liberty::timing::Thresholds& receiver,
+                        unsigned transition) {
   if (transition > 1 || !std::isfinite(driver_slew_ps) || driver_slew_ps < 0 || !std::isfinite(elmore_ps) || elmore_ps < 0) {
     throw std::invalid_argument("invalid wire waveform input");
   }
-  const double  duration = driver_slew_ps * driver.slew_derate / (driver.upper[transition] - driver.lower[transition]);
-  const double  source   = transition == 0 ? driver.output[transition] : 1 - driver.output[transition];
-  const double  target   = transition == 0 ? receiver.input[transition] : 1 - receiver.input[transition];
-  const double  lower    = transition == 0 ? receiver.lower[transition] : 1 - receiver.upper[transition];
-  const double  upper    = transition == 0 ? receiver.upper[transition] : 1 - receiver.lower[transition];
+  const double duration = driver_slew_ps * driver.slew_derate / (driver.upper[transition] - driver.lower[transition]);
+  const double source = transition == 0 ? driver.output[transition] : 1 - driver.output[transition];
+  const double target = transition == 0 ? receiver.input[transition] : 1 - receiver.input[transition];
+  const double lower = transition == 0 ? receiver.lower[transition] : 1 - receiver.upper[transition];
+  const double upper = transition == 0 ? receiver.upper[transition] : 1 - receiver.lower[transition];
   Wire_waveform result{crossing(target, duration, elmore_ps) - source * duration,
                        (crossing(upper, duration, elmore_ps) - crossing(lower, duration, elmore_ps)) / receiver.slew_derate};
   if (!std::isfinite(result.delay_ps) || !std::isfinite(result.slew_ps)) {

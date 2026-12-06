@@ -17,7 +17,7 @@
 namespace livehd::placement::gui {
 namespace {
 std::string error(const std::string& why) {
-  rapidjson::StringBuffer                    buf;
+  rapidjson::StringBuffer buf;
   rapidjson::Writer<rapidjson::StringBuffer> w(buf);
   w.StartObject();
   w.Key("ok");
@@ -29,9 +29,9 @@ std::string error(const std::string& why) {
 }
 
 struct Candidate {
-  double      x = 0, y = 0;
+  double x = 0, y = 0;
   std::string orient;
-  double      wl = 0, occupied = 0, score = 0;
+  double wl = 0, occupied = 0, score = 0;
 };
 
 bool mirrors_x(const std::string& s) { return s == "FN" || s == "S"; }
@@ -40,8 +40,7 @@ bool mirrors_y(const std::string& s) { return s == "FS" || s == "S"; }
 bool finite_number(const rapidjson::Value& v) { return v.IsNumber() && std::isfinite(v.GetDouble()); }
 }  // namespace
 
-Macro_screen_delta macro_screen_delta(const Scene& scene, const Frame& accepted, const Frame& candidate,
-                                      const std::set<std::string>& edited) {
+Macro_screen_delta macro_screen_delta(const Scene& scene, const Frame& accepted, const Frame& candidate, const std::set<std::string>& edited) {
   Macro_screen_delta result;
   constexpr int bins = 16;
   const auto& core = scene.die;
@@ -69,9 +68,7 @@ Macro_screen_delta macro_screen_delta(const Scene& scene, const Frame& accepted,
     box.xh = std::max(box.xh, box.xl + 1);
     box.yh = std::max(box.yh, box.yl + 1);
     const double demand = length / ((box.xh - box.xl) * (box.yh - box.yl) * (dx + dy));
-    const auto bin = [](double c, double origin, double step) {
-      return int(std::clamp((c - origin) / step, 0., double(bins - 1)));
-    };
+    const auto bin = [](double c, double origin, double step) { return int(std::clamp((c - origin) / step, 0., double(bins - 1))); };
     for (int i = bin(box.xl, core.xl, dx); i <= bin(box.xh, core.xl, dx); ++i) {
       const double wx = std::max(0., std::min(box.xh, core.xl + (i + 1) * dx) - std::max(box.xl, core.xl + i * dx));
       for (int j = bin(box.yl, core.yl, dy); j <= bin(box.yh, core.yl, dy); ++j) {
@@ -98,8 +95,10 @@ Macro_screen_delta macro_screen_delta(const Scene& scene, const Frame& accepted,
 }
 
 std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::Value& request, bool orientation_editable, const Chunk_frame* chunks) {
-  const auto string_of = [&](const char* key) { return request.HasMember(key) && request[key].IsString() ? std::string(request[key].GetString(), request[key].GetStringLength()) : std::string{}; };
-  auto       name      = string_of("node");
+  const auto string_of = [&](const char* key) {
+    return request.HasMember(key) && request[key].IsString() ? std::string(request[key].GetString(), request[key].GetStringLength()) : std::string{};
+  };
+  auto name = string_of("node");
   if (name.empty()) {
     return error("macro_scan needs node (a macro name or #index)");
   }
@@ -123,14 +122,15 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
       return error("this scene has no chunk plan: the design is one home, so use die coordinates");
     }
     const auto named = string_of("chunk");
-    home             = named.empty() ? chunks->of(macro.name) : chunks->find(named);
+    home = named.empty() ? chunks->of(macro.name) : chunks->find(named);
     if (!home) {
-      return error(named.empty() ? macro.name + " belongs to no chunk of the plan: name one with chunk" : "unknown chunk " + named + " (export chunks lists the ids)");
+      return error(named.empty() ? macro.name + " belongs to no chunk of the plan: name one with chunk"
+                                 : "unknown chunk " + named + " (export chunks lists the ids)");
     }
   } else if (chunks) {
     home = chunks->of(macro.name);  // reported, not used
   }
-  const bool   in_chunk = frame_name == "chunk";
+  const bool in_chunk = frame_name == "chunk";
   const double ox = in_chunk ? home->box[0] : 0, oy = in_chunk ? home->box[1] : 0;  // origin of the positions given and of the grid
 
   // The candidate orientations: the current one unless asked; the mirrored ones a macro may take.
@@ -172,7 +172,7 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
 
   // The candidate positions (lower-left, DBU): explicit ones, or a grid over the core, never both.
   std::vector<std::array<double, 2>> positions;
-  double                             grid_step = 0;
+  double grid_step = 0;
   if (request.HasMember("positions")) {
     if (request.HasMember("grid")) {
       return error("give positions or grid, not both");
@@ -200,7 +200,7 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
       nx = g["nx"].GetInt();
       ny = g["ny"].GetInt();
     }
-    const Box    area = in_chunk ? Box{home->box[0], home->box[1], home->box[2], home->box[3]} : scene.die;
+    const Box area = in_chunk ? Box{home->box[0], home->box[1], home->box[2], home->box[3]} : scene.die;
     const double xs = area.xh - area.xl - macro.w, ys = area.yh - area.yl - macro.h;
     if (xs < 0 || ys < 0) {
       return error(macro.name + (in_chunk ? " does not fit in its chunk " + home->id : " does not fit in the core"));
@@ -229,11 +229,11 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
   // about the same wherever the macro goes: it does not drown the nets that pull the macro somewhere.
   struct Net {
     const Macro_pin* pin;
-    double           xl = INFINITY, yl = INFINITY, xh = -INFINITY, yh = -INFINITY;
-    size_t           peers = 0;
+    double xl = INFINITY, yl = INFINITY, xh = -INFINITY, yh = -INFINITY;
+    size_t peers = 0;
   };
   std::vector<Net> nets;
-  size_t           peers = 0;
+  size_t peers = 0;
   for (const auto& pin : macro.signal_pins) {
     Net net{&pin};
     for (int peer : pin.logic) {
@@ -280,9 +280,7 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
   }
   constexpr int bins = 32;
   const auto& core = scene.die;
-  const auto bin = [](double position, double lo, double hi) {
-    return int(std::clamp((position - lo) / std::max(1., hi - lo) * bins, 0., double(bins - 1)));
-  };
+  const auto bin = [](double position, double lo, double hi) { return int(std::clamp((position - lo) / std::max(1., hi - lo) * bins, 0., double(bins - 1))); };
   std::vector<std::vector<size_t>> cells;
   double widest = 0, tallest = 0;
   if (cell_weight > 0) {
@@ -305,7 +303,7 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
           for (const auto i : cells[bx * bins + by]) {
             const auto& node = scene.nodes[i];
             occupied += std::max(0., std::min(body.xh, frame.x[i] + node.w) - std::max(body.xl, frame.x[i]))
-                      * std::max(0., std::min(body.yh, frame.y[i] + node.h) - std::max(body.yl, frame.y[i]));
+                        * std::max(0., std::min(body.yh, frame.y[i] + node.h) - std::max(body.yl, frame.y[i]));
           }
         }
       }
@@ -320,7 +318,7 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
   // four-million-cell design one check took 66 ms, a 16 x 16 grid 17 s.
   Scene reduced;
   Frame scratch;
-  int   self = -1;
+  int self = -1;
   {
     reduced.die = scene.die;
     reduced.halo_x = scene.halo_x;
@@ -337,12 +335,12 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
         self = int(reduced.nodes.size());
       }
       Node copy;  // what macro_geometry reads: not the pins, whose logic lists are long
-      copy.name      = n.name;
-      copy.kind      = n.kind;
-      copy.movable   = n.movable;
+      copy.name = n.name;
+      copy.kind = n.kind;
+      copy.movable = n.movable;
       copy.exclusion = n.exclusion;
-      copy.w         = n.w;
-      copy.h         = n.h;
+      copy.w = n.w;
+      copy.h = n.h;
       reduced.nodes.push_back(std::move(copy));
       scratch.x.push_back(frame.x[i]);
       scratch.y.push_back(frame.y[i]);
@@ -351,7 +349,7 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
   const auto legal = [&](double x, double y, const std::string& orient, std::string* why = nullptr) {
     scratch.x[size_t(self)] = x;
     scratch.y[size_t(self)] = y;
-    bool                  ok = true;
+    bool ok = true;
     std::set<std::string> causes;
     for (const auto& issue : macro_geometry(reduced, scratch)) {
       if (issue.node == self || issue.other == self) {
@@ -380,12 +378,12 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
   };
   // A scan that moves the macro by orientation changes its pin offsets only; the body is the same rectangle.
   const double here_x = frame.x[size_t(index)], here_y = frame.y[size_t(index)];
-  std::string  here_why;
-  const bool   here_legal = legal(here_x, here_y, macro.orient, &here_why);
-  const double here_wl    = wirelength(here_x, here_y, macro.orient);
+  std::string here_why;
+  const bool here_legal = legal(here_x, here_y, macro.orient, &here_why);
+  const double here_wl = wirelength(here_x, here_y, macro.orient);
 
   std::vector<Candidate> kept;
-  size_t                 evaluated = 0, illegal = 0, snapped = 0;
+  size_t evaluated = 0, illegal = 0, snapped = 0;
   positions.push_back({here_x, here_y});  // staying is a candidate: `best` is never worse than the current pose
   std::set<std::tuple<double, double, std::string>> seen;
   for (const auto& position : positions) {
@@ -421,11 +419,11 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
     refine = request["refine"].GetBool();
   }
   std::optional<Candidate> refined;
-  size_t                   refine_checks = 0;
+  size_t refine_checks = 0;
   if (refine && !kept.empty()) {
-    Candidate    at   = kept.front();
+    Candidate at = kept.front();
     const double stop = std::max({scene.row_height, scene.site_width, 1.0});
-    double       step = std::max(grid_step > 0 ? grid_step / 2 : (scene.die.xh - scene.die.xl) / 64, stop);
+    double step = std::max(grid_step > 0 ? grid_step / 2 : (scene.die.xh - scene.die.xl) / 64, stop);
     while (step >= stop && refine_checks < 600) {
       Candidate better = at;
       for (int dy = -1; dy <= 1; ++dy) {
@@ -458,16 +456,19 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
     }
   }
 
-  rapidjson::StringBuffer                    buf;
+  rapidjson::StringBuffer buf;
   rapidjson::Writer<rapidjson::StringBuffer> w(buf);
-  const auto                                 text = [&](const char* key, const std::string& value) {
+  const auto text = [&](const char* key, const std::string& value) {
     w.Key(key);
     w.String(value.c_str(), rapidjson::SizeType(value.size()));
   };
   w.StartObject();
   w.Key("ok");
   w.Bool(true);
-  text("model", "sum over the macro's connected pins of the net half-perimeter: the pin joined with the box of the logic cells on its net, those cells staying where they are now. No timing, no congestion, no re-placement, other macros' pins and top ports not counted: verify the best few with whatif or explore");
+  text("model",
+       "sum over the macro's connected pins of the net half-perimeter: the pin joined with the box of the logic cells on its net, "
+       "those cells staying where they are now. No timing, no congestion, no re-placement, other macros' pins and top ports not "
+       "counted: verify the best few with whatif or explore");
   text("units", "dbu");
   if (cell_weight > 0) {
     w.Key("cell_overlap_weight");

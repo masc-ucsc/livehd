@@ -32,7 +32,7 @@ std::vector<Pg_rail> master_edge_rails(const ph::Technology& tech, const ph::Mac
     return {};
   }
   const std::set<std::string> routing(tech.routing_layers.begin(), tech.routing_layers.end());
-  std::vector<Pg_rail>        edges(size_t(height / row) + 1, Pg_rail::none);
+  std::vector<Pg_rail> edges(size_t(height / row) + 1, Pg_rail::none);
   for (const auto& [name, pin] : m.pins) {
     const auto rail = pin.use == "POWER" ? Pg_rail::power : pin.use == "GROUND" ? Pg_rail::ground : Pg_rail::none;
     if (rail == Pg_rail::none) {
@@ -49,8 +49,7 @@ std::vector<Pg_rail> master_edge_rails(const ph::Technology& tech, const ph::Mac
       }
       auto& edge = edges[size_t(twice / (2 * row))];
       if (edge != Pg_rail::none && edge != rail) {
-        throw std::invalid_argument(
-            std::format("power and ground rails share local row edge {} (pin {})", twice / (2 * row), name));
+        throw std::invalid_argument(std::format("power and ground rails share local row edge {} (pin {})", twice / (2 * row), name));
       }
       edge = rail;
     }
@@ -105,8 +104,7 @@ const std::optional<std::array<Pg_rail, 2>>& Pg_rail_model::site(const std::stri
   return it->second;
 }
 
-Rail_fit Pg_rail_model::fit(const std::string& master, ph::Orientation o, std::span<const ph::Orientation> rows,
-                            std::string* why) const {
+Rail_fit Pg_rail_model::fit(const std::string& master, ph::Orientation o, std::span<const ph::Orientation> rows, std::string* why) const {
   const auto& cell = edges(master);
   if (std::all_of(cell.begin(), cell.end(), [](Pg_rail r) { return r == Pg_rail::none; })) {
     return Rail_fit::unknown;
@@ -138,13 +136,8 @@ Rail_fit Pg_rail_model::fit(const std::string& master, ph::Orientation o, std::s
              std::pair{edge - 1,  true}
     }) {
       if (r < k && row_edge(r, top) != rail) {  // edge - 1 wraps past k at edge 0
-        return mismatch(std::format("{} {} rail at local row edge {} lands on the {} of a {} row with a {} rail",
-                                    master,
-                                    pg_rail_name(rail),
-                                    j,
-                                    top ? "top" : "bottom",
-                                    flips_y(rows[r]) ? "flipped" : "N",
-                                    pg_rail_name(row_edge(r, top))));
+        return mismatch(std::format("{} {} rail at local row edge {} lands on the {} of a {} row with a {} rail", master, pg_rail_name(rail), j,
+                                    top ? "top" : "bottom", flips_y(rows[r]) ? "flipped" : "N", pg_rail_name(row_edge(r, top))));
       }
     }
   }

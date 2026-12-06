@@ -8,14 +8,14 @@
 TEST(GraphToLnast, BooleanConstantUsedAsConcatWidth) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary library;
-  const auto         io = library.create_io("join_bits");
+  const auto io = library.create_io("join_bits");
   io->add_input("high", 0);
   io->add_input("low", 1);
   io->add_output("result", 2);
   io->set_bits("high", 1);
   io->set_bits("low", 3);
   io->set_bits("result", 4);
-  const auto graph  = io->create_graph();
+  const auto graph = io->create_graph();
   const auto concat = gu::create_typed_node(*graph, Ntype_op::Concat, 4);
   graph->get_input_pin("high").connect_sink(concat.create_sink_pin(0));
   gu::create_const(*graph, *Dlop::create_bool(true)).connect_sink(concat.create_sink_pin(1));
@@ -45,7 +45,7 @@ TEST(GraphToLnast, BooleanConstantUsedAsConcatWidth) {
 TEST(GraphToLnast, MultiplyThreeFactors) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary library;
-  const auto         io = library.create_io("product");
+  const auto io = library.create_io("product");
   io->add_input("a", 0);
   io->add_input("b", 1);
   io->add_input("c", 2);
@@ -54,9 +54,9 @@ TEST(GraphToLnast, MultiplyThreeFactors) {
     io->set_bits(name, 4);
   }
   io->set_bits("p", 12);
-  const auto graph   = io->create_graph();
+  const auto graph = io->create_graph();
   const auto product = gu::create_typed_node(*graph, Ntype_op::Mult, 12);
-  int        i       = 0;
+  int i = 0;
   for (auto name : {"a", "b", "c"}) {
     graph->get_input_pin(name).connect_sink(product.create_sink_pin(i++));
   }

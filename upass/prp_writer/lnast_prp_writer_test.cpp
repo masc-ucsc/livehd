@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "lnast_prp_writer.hpp"
 
@@ -21,7 +21,7 @@ namespace {
 // Run upass with the given pass names on `ln`, take the staging LNAST,
 // and return the Pyrope 3.0 text produced by Lnast_prp_writer.
 static std::string run_and_emit(std::shared_ptr<Lnast> ln, const std::vector<std::string>& passes = {}) {
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, passes);
   runner.run();
   auto staging = runner.take_staging();
@@ -30,18 +30,17 @@ static std::string run_and_emit(std::shared_ptr<Lnast> ln, const std::vector<std
   }
 
   std::ostringstream oss;
-  Lnast_prp_writer   writer(oss, staging);
+  Lnast_prp_writer writer(oss, staging);
   writer.write_all();
   return oss.str();
 }
 
 // Build:  top → stmts → assign(lhs, rhs_const)
-static std::shared_ptr<Lnast> make_assign_lnast(std::string_view lhs, std::string_view rhs_val,
-                                                std::string_view top_name = "test") {
+static std::shared_ptr<Lnast> make_assign_lnast(std::string_view lhs, std::string_view rhs_val, std::string_view top_name = "test") {
   auto ln = std::make_shared<Lnast>(std::string(top_name));
   ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
-  auto asgn  = ln->add_child(stmts, Lnast_ntype::create_store());
+  auto asgn = ln->add_child(stmts, Lnast_ntype::create_store());
   ln->add_child(asgn, Lnast_node::create_ref(lhs));
   ln->add_child(asgn, Lnast_node::create_const(rhs_val));
   return ln;
@@ -51,7 +50,7 @@ static std::shared_ptr<Lnast> make_assign_lnast(std::string_view lhs, std::strin
 
 // ── Test 1: plain assign survives and is emitted as `mut x = 3` ─────────────
 TEST(LnastPrpWriter, AssignEmittedAsMut) {
-  auto ln     = make_assign_lnast("out", "3", "assign_test");
+  auto ln = make_assign_lnast("out", "3", "assign_test");
   auto output = run_and_emit(ln, {"noop"});
   EXPECT_NE(output.find("out"), std::string::npos) << output;
   EXPECT_NE(output.find("3"), std::string::npos) << output;
@@ -172,7 +171,7 @@ TEST(LnastPrpWriter, VerificationKindRoundTrips) {
     auto ln = std::make_shared<Lnast>("kind_test");
     ln->set_root(Lnast_ntype::create_top());
     auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
-    auto ca    = ln->add_child(stmts, Lnast_ntype::create_cassert());
+    auto ca = ln->add_child(stmts, Lnast_ntype::create_cassert());
     ln->add_child(ca, Lnast_node::create_ref("cond"));
     if (c.sentinel != nullptr) {
       ln->add_child(ca, Lnast_node::create_const(c.sentinel));
@@ -191,7 +190,7 @@ TEST(LnastPrpWriter, MessageCannotSpoofKind) {
   auto ln = std::make_shared<Lnast>("spoof_test");
   ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
-  auto ca    = ln->add_child(stmts, Lnast_ntype::create_cassert());
+  auto ca = ln->add_child(stmts, Lnast_ntype::create_cassert());
   ln->add_child(ca, Lnast_node::create_ref("cond"));
   ln->add_child(ca, Lnast_node::create_const("'see __fkind__assume in the manual'"));
 
@@ -211,7 +210,7 @@ TEST(LnastPrpWriter, TrueIfPrunedInOutput) {
   auto if_nid = ln->add_child(stmts, Lnast_ntype::create_if());
   ln->add_child(if_nid, Lnast_node::create_const("true"));
   auto then_s = ln->add_child(if_nid, Lnast_ntype::create_stmts());
-  auto asgn   = ln->add_child(then_s, Lnast_ntype::create_store());
+  auto asgn = ln->add_child(then_s, Lnast_ntype::create_store());
   ln->add_child(asgn, Lnast_node::create_ref("out"));
   ln->add_child(asgn, Lnast_node::create_ref("src"));
 
@@ -296,12 +295,12 @@ TEST(LnastPrpWriter, UnknownCondIfElsePreserved) {
   ln->add_child(if_nid, Lnast_node::create_ref("cond"));
 
   auto then_s = ln->add_child(if_nid, Lnast_ntype::create_stmts());
-  auto asgn1  = ln->add_child(then_s, Lnast_ntype::create_store());
+  auto asgn1 = ln->add_child(then_s, Lnast_ntype::create_store());
   ln->add_child(asgn1, Lnast_node::create_ref("out"));
   ln->add_child(asgn1, Lnast_node::create_ref("then_v"));
 
   auto else_s = ln->add_child(if_nid, Lnast_ntype::create_stmts());
-  auto asgn2  = ln->add_child(else_s, Lnast_ntype::create_store());
+  auto asgn2 = ln->add_child(else_s, Lnast_ntype::create_store());
   ln->add_child(asgn2, Lnast_node::create_ref("out"));
   ln->add_child(asgn2, Lnast_node::create_ref("else_v"));
 
@@ -329,8 +328,8 @@ TEST(LnastPrpWriter, MultipleStatementsInOrder) {
   ln->add_child(a2, Lnast_node::create_const("2"));
 
   auto output = run_and_emit(ln, {"noop"});
-  auto px     = output.find("x");
-  auto py     = output.find("y");
+  auto px = output.find("x");
+  auto py = output.find("y");
   EXPECT_NE(px, std::string::npos) << output;
   EXPECT_NE(py, std::string::npos) << output;
   // x must appear before y (emission order preserved)
@@ -434,8 +433,8 @@ TEST(LnastPrpWriter, TupleAddEmitted) {
 
 // Write `src` to $TEST_TMPDIR/<name>.prp and return the path.
 static std::string write_prp(std::string_view name, std::string_view src) {
-  const char*   tmpdir = std::getenv("TEST_TMPDIR");
-  std::string   path   = (tmpdir ? std::string(tmpdir) : std::string("/tmp")) + "/" + std::string(name) + ".prp";
+  const char* tmpdir = std::getenv("TEST_TMPDIR");
+  std::string path = (tmpdir ? std::string(tmpdir) : std::string("/tmp")) + "/" + std::string(name) + ".prp";
   std::ofstream f(path);
   f << src;
   return path;
@@ -443,9 +442,9 @@ static std::string write_prp(std::string_view name, std::string_view src) {
 
 // Parse a .prp file → run uPass → emit Pyrope 3.0 text.
 static std::string round_trip(std::string_view name, std::string_view src, const std::vector<std::string>& passes = {"noop"}) {
-  auto      path = write_prp(name, src);
+  auto path = write_prp(name, src);
   Prp2lnast converter(path, std::string(name));
-  auto      ln = converter.get_lnast();
+  auto ln = converter.get_lnast();
 
   // Prp2lnast streams each named lambda directly into its final per-function
   // LNAST. Production publishes these siblings before pass.upass; mirror that
@@ -457,7 +456,7 @@ static std::string round_trip(std::string_view name, std::string_view src, const
     ln = std::move(streamed.front());
   }
 
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, passes);
   runner.run();
   auto staging = runner.take_staging();
@@ -466,7 +465,7 @@ static std::string round_trip(std::string_view name, std::string_view src, const
   }
 
   std::ostringstream oss;
-  Lnast_prp_writer   writer(oss, staging);
+  Lnast_prp_writer writer(oss, staging);
   writer.write_all();
   return oss.str();
 }
@@ -517,7 +516,7 @@ TEST(LnastPrpWriter, AttrSetTypeAnnotationSuppressed) {
   auto ln = std::make_shared<Lnast>("suppress_attr");
   ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
-  auto aset  = ln->add_child(stmts, Lnast_ntype::create_attr_set());
+  auto aset = ln->add_child(stmts, Lnast_ntype::create_attr_set());
   ln->add_child(aset, Lnast_node::create_ref("x"));
   ln->add_child(aset, Lnast_node::create_const("type"));
   ln->add_child(aset, Lnast_node::create_const("mut"));
@@ -749,7 +748,7 @@ static std::shared_ptr<Lnast> make_nil_reg_lnast(bool verilog_origin) {
   ln->set_verilog_origin(verilog_origin);
   ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
-  auto decl  = ln->add_child(stmts, Lnast_ntype::create_declare());
+  auto decl = ln->add_child(stmts, Lnast_ntype::create_declare());
   ln->add_child(decl, Lnast_node::create_ref("e"));
   auto type = ln->add_child(decl, Lnast_ntype::create_prim_type_int());
   ln->add_child(type, Lnast_node::create_const("255"));
@@ -766,7 +765,7 @@ static std::shared_ptr<Lnast> make_nil_reg_lnast(bool verilog_origin) {
 // tree is a fresh Lnast, while pass.prp_writer hands the writer the unit (whose
 // body the staging replaces) with its origin and opt-out flags.
 static std::string run_and_emit_with_flags(const std::shared_ptr<Lnast>& ln) {
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"noop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -776,7 +775,7 @@ static std::string run_and_emit_with_flags(const std::shared_ptr<Lnast>& ln) {
   staging->set_verilog_origin(ln->is_verilog_origin());
   staging->set_skip_validcheck(ln->get_skip_validcheck());
   std::ostringstream oss;
-  Lnast_prp_writer   writer(oss, staging);
+  Lnast_prp_writer writer(oss, staging);
   writer.write_all();
   return oss.str();
 }

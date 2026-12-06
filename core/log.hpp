@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // LHD_LOG — developer trace logging that is compiled out entirely in `-c opt`.
@@ -30,7 +30,7 @@ namespace livehd::log {
 enum class Level : uint8_t { off = 0, error, warn, info, debug, trace };
 
 // "off|error|warn|warning|info|debug|trace" -> Level; sets ok=false on a bad name.
-Level            parse_level(std::string_view name, bool& ok);
+Level parse_level(std::string_view name, bool& ok);
 std::string_view level_name(Level lvl);
 
 // Is `channel` a registered logging channel (a node in kChannels)?
@@ -60,12 +60,12 @@ void emit(std::string_view channel, std::string_view level, std::string_view msg
 }  // namespace livehd::log
 
 #ifdef LIVEHD_LOGGING
-#define LHD_LOG(chan, lvl, ...)                                            \
-  do {                                                                     \
-    static const int _lhd_log_id = ::livehd::log::id(chan);                \
-    if (::livehd::log::enabled(_lhd_log_id, ::livehd::log::Level::lvl)) {   \
-      ::livehd::log::emit((chan), #lvl, std::format(__VA_ARGS__));          \
-    }                                                                      \
+#define LHD_LOG(chan, lvl, ...)                                           \
+  do {                                                                    \
+    static const int _lhd_log_id = ::livehd::log::id(chan);               \
+    if (::livehd::log::enabled(_lhd_log_id, ::livehd::log::Level::lvl)) { \
+      ::livehd::log::emit((chan), #lvl, std::format(__VA_ARGS__));        \
+    }                                                                     \
   } while (false)
 #else
 #define LHD_LOG(chan, lvl, ...) \

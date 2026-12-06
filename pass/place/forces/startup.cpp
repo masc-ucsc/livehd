@@ -18,8 +18,8 @@ double startup_mean_branch_length(const physical::Parasitics& original, const st
     }
   }
   const double cap_per_um = (rc[1] + rc[3]) * .5, res_per_um = (rc[0] + rc[2]) * .5;
-  double       total_length = 0;
-  size_t       total_sinks  = 0;
+  double total_length = 0;
+  size_t total_sinks = 0;
   for (const auto& net : original.nets) {
     double cap = 0, res = 0;
     size_t sinks = 0;
@@ -27,7 +27,7 @@ double startup_mean_branch_length(const physical::Parasitics& original, const st
       if (!std::isfinite(node.capacitance_ff) || node.capacitance_ff < 0) {
         throw std::invalid_argument("invalid startup wire capacitance");
       }
-      cap   += node.capacitance_ff;
+      cap += node.capacitance_ff;
       sinks += !node.pin.empty() && node.pin != net.driver;
     }
     for (const auto& edge : net.edges) {
@@ -55,8 +55,7 @@ double startup_mean_branch_length(const physical::Parasitics& original, const st
   }
   return total_sinks ? total_length / total_sinks : 0;
 }
-physical::Parasitics startup_average_parasitics(const physical::Parasitics& original, const std::array<double, 4>& rc,
-                                                double length) {
+physical::Parasitics startup_average_parasitics(const physical::Parasitics& original, const std::array<double, 4>& rc, double length) {
   if (!std::isfinite(length) || length < 0) {
     throw std::invalid_argument("invalid startup mean wire length");
   }
@@ -66,10 +65,10 @@ physical::Parasitics startup_average_parasitics(const physical::Parasitics& orig
     }
   }
   physical::Parasitics result;
-  result.identity         = original.identity + ":startup-mean-wire-v1";
-  result.approximate      = true;
-  result.cells            = original.cells;
-  result.terminals        = original.terminals;
+  result.identity = original.identity + ":startup-mean-wire-v1";
+  result.approximate = true;
+  result.cells = original.cells;
+  result.terminals = original.terminals;
   const double resistance = (rc[0] + rc[2]) * .5 * length, capacitance = (rc[1] + rc[3]) * .5 * length;
   if (!std::isfinite(resistance) || !std::isfinite(capacitance)) {
     throw std::invalid_argument("startup mean wire RC overflow");
@@ -78,9 +77,8 @@ physical::Parasitics startup_average_parasitics(const physical::Parasitics& orig
     if (net.nodes.size() > std::numeric_limits<unsigned>::max()) {
       throw std::invalid_argument("startup prior exceeds RC index capacity");
     }
-    const bool ideal
-        = std::all_of(net.edges.begin(), net.edges.end(), [](const auto& e) { return e.resistance_ohm <= contact_resistance_ohm; })
-          && std::all_of(net.nodes.begin(), net.nodes.end(), [](const auto& n) { return n.capacitance_ff == 0; });
+    const bool ideal = std::all_of(net.edges.begin(), net.edges.end(), [](const auto& e) { return e.resistance_ohm <= contact_resistance_ohm; })
+                       && std::all_of(net.nodes.begin(), net.nodes.end(), [](const auto& n) { return n.capacitance_ff == 0; });
     if (ideal) {
       result.nets.push_back(net);
       continue;
@@ -89,7 +87,7 @@ physical::Parasitics startup_average_parasitics(const physical::Parasitics& orig
     prior.driver = net.driver;
     prior.nodes.push_back({net.driver, 0});
     std::set<std::string> pins;
-    bool                  driver = false;
+    bool driver = false;
     for (const auto& node : net.nodes) {
       if (node.pin.empty()) {
         continue;
@@ -117,22 +115,20 @@ Startup_weights startup_path_weights(const late::Result& timing, double fraction
   if (!std::isfinite(fraction) || fraction <= 0 || fraction > 1) {
     throw std::invalid_argument("startup path fraction must be in (0,1]");
   }
-  const auto                             objective = proxy_objective(timing);
-  const auto&                            g         = *timing.feasible_graph;
-  const auto                             incoming  = incoming_arcs(g);
+  const auto objective = proxy_objective(timing);
+  const auto& g = *timing.feasible_graph;
+  const auto incoming = incoming_arcs(g);
   std::vector<std::pair<double, size_t>> endpoints;
   for (size_t i = 0; i < g.vertices.size(); ++i) {
     if (g.vertices[i].endpoint_required_ps) {
       endpoints.emplace_back(endpoint_cost(g, objective, i), i);
     }
   }
-  std::sort(endpoints.begin(), endpoints.end(), [](const auto& a, const auto& b) {
-    return a.first != b.first ? a.first > b.first : a.second < b.second;
-  });
+  std::sort(endpoints.begin(), endpoints.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
   Startup_weights result;
   result.supported = true;
   result.endpoints = endpoints.size();
-  result.selected  = std::min(endpoints.size(), size_t(std::ceil(fraction * endpoints.size())));
+  result.selected = std::min(endpoints.size(), size_t(std::ceil(fraction * endpoints.size())));
   for (size_t i = 0; i < result.selected; ++i) {
     std::vector<size_t> wires;
     for (const auto id : worst_path_arcs(timing, objective, incoming, endpoints[i].second)) {
@@ -142,15 +138,15 @@ Startup_weights startup_path_weights(const late::Result& timing, double fraction
       }
     }
     for (auto id : wires) {
-      const auto& arc    = g.arcs[id];
-      const auto& name   = timing.pins[g.vertices[arc.to].pin].name;
+      const auto& arc = g.arcs[id];
+      const auto& name = timing.pins[g.vertices[arc.to].pin].name;
       const auto& driver = timing.pins[g.vertices[arc.from].pin].name;
-      auto&       weight = result.weights.pins[name];
+      auto& weight = result.weights.pins[name];
       if (!weight.driver.empty() && weight.driver != driver) {
         throw std::invalid_argument("startup physical pin has inconsistent drivers");
       }
-      weight.driver  = driver;
-      weight.raw    += 1. / wires.size();
+      weight.driver = driver;
+      weight.raw += 1. / wires.size();
     }
   }
   double largest = 0;
@@ -161,7 +157,7 @@ Startup_weights startup_path_weights(const late::Result& timing, double fraction
   for (auto& [pin, w] : result.weights.pins) {
     (void)pin;
     w.graph = w.weight = w.raw / largest;
-    w.blend            = 1;
+    w.blend = 1;
   }
   return result;
 }

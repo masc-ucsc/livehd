@@ -37,9 +37,9 @@
 #include "lefwWriterCalls.hpp"
 
 // Global variables
-char  defaultOut[128];
+char defaultOut[128];
 FILE* fout;
-int   userData;
+int userData;
 
 #define CHECK_STATUS(status) \
   if (status) {              \
@@ -170,7 +170,7 @@ int propDefCB(lefwCallbackType_e c, lefiUserData ud) {
 
 // LAYERS
 int layerCB(lefwCallbackType_e c, lefiUserData ud) {
-  int     status;
+  int status;
   double* current;
 
   checkType(c);
@@ -230,74 +230,74 @@ int layerCB(lefwCallbackType_e c, lefiUserData ud) {
   current[0] = 1E6;
   current[1] = 100E6;
   current[2] = 400E6;
-  status     = lefwLayerACFrequency(3, current);
+  status = lefwLayerACFrequency(3, current);
   CHECK_STATUS(status);
   current[0] = 0.4;
   current[1] = 0.8;
   current[2] = 10.0;
   current[3] = 50.0;
   current[4] = 100.0;
-  status     = lefwLayerACWidth(5, current);
+  status = lefwLayerACWidth(5, current);
   CHECK_STATUS(status);
-  current[0]  = 2.0E-6;
-  current[1]  = 1.9E-6;
-  current[2]  = 1.8E-6;
-  current[3]  = 1.7E-6;
-  current[4]  = 1.5E-6;
-  current[5]  = 1.4E-6;
-  current[6]  = 1.3E-6;
-  current[7]  = 1.2E-6;
-  current[8]  = 1.1E-6;
-  current[9]  = 1.0E-6;
+  current[0] = 2.0E-6;
+  current[1] = 1.9E-6;
+  current[2] = 1.8E-6;
+  current[3] = 1.7E-6;
+  current[4] = 1.5E-6;
+  current[5] = 1.4E-6;
+  current[6] = 1.3E-6;
+  current[7] = 1.2E-6;
+  current[8] = 1.1E-6;
+  current[9] = 1.0E-6;
   current[10] = 0.9E-6;
   current[11] = 0.8E-6;
   current[12] = 0.7E-6;
   current[13] = 0.6E-6;
   current[14] = 0.4E-6;
-  status      = lefwLayerACTableEntries(15, current);
+  status = lefwLayerACTableEntries(15, current);
   CHECK_STATUS(status);
   status = lefwLayerACCurrentDensity("AVERAGE", 0);
   CHECK_STATUS(status);
   current[0] = 1E6;
   current[1] = 100E6;
   current[2] = 400E6;
-  status     = lefwLayerACFrequency(3, current);
+  status = lefwLayerACFrequency(3, current);
   CHECK_STATUS(status);
   current[0] = 0.6E-6;
   current[1] = 0.5E-6;
   current[2] = 0.4E-6;
-  status     = lefwLayerACTableEntries(3, current);
+  status = lefwLayerACTableEntries(3, current);
   CHECK_STATUS(status);
   status = lefwLayerACCurrentDensity("RMS", 0);
   CHECK_STATUS(status);
   current[0] = 1E6;
   current[1] = 400E6;
   current[2] = 800E6;
-  status     = lefwLayerACFrequency(3, current);
+  status = lefwLayerACFrequency(3, current);
   CHECK_STATUS(status);
   current[0] = 0.4;
   current[1] = 0.8;
   current[2] = 10.0;
   current[3] = 50.0;
   current[4] = 100.0;
-  status     = lefwLayerACWidth(5, current);
+  status = lefwLayerACWidth(5, current);
   CHECK_STATUS(status);
-  current[0]  = 2.0E-6;
-  current[1]  = 1.9E-6;
-  current[2]  = 1.8E-6;
-  current[3]  = 1.7E-6;
-  current[4]  = 1.5E-6;
-  current[5]  = 1.4E-6;
-  current[6]  = 1.3E-6;
-  current[7]  = 1.2E-6;
-  current[8]  = 1.1E-6;
-  current[9]  = 1.0E-6;
+  current[0] = 2.0E-6;
+  current[1] = 1.9E-6;
+  current[2] = 1.8E-6;
+  current[3] = 1.7E-6;
+  current[4] = 1.5E-6;
+  current[5] = 1.4E-6;
+  current[6] = 1.3E-6;
+  current[7] = 1.2E-6;
+  current[8] = 1.1E-6;
+  current[9] = 1.0E-6;
   current[10] = 0.9E-6;
   current[11] = 0.8E-6;
   current[12] = 0.7E-6;
   current[13] = 0.6E-6;
   current[14] = 0.4E-6;
-  status      = lefwLayerACTableEntries(15, current);
+  status = lefwLayerACTableEntries(15, current);
   CHECK_STATUS(status);
   status = lefwEndLayerRouting("RX");
   CHECK_STATUS(status);
@@ -308,31 +308,31 @@ int layerCB(lefwCallbackType_e c, lefiUserData ud) {
   CHECK_STATUS(status);
   current[0] = 1E6;
   current[1] = 100E6;
-  status     = lefwLayerACFrequency(2, current);
+  status = lefwLayerACFrequency(2, current);
   CHECK_STATUS(status);
   current[0] = 0.5E-6;
   current[1] = 0.4E-6;
-  status     = lefwLayerACTableEntries(2, current);
+  status = lefwLayerACTableEntries(2, current);
   CHECK_STATUS(status);
   status = lefwLayerACCurrentDensity("AVERAGE", 0);
   CHECK_STATUS(status);
   current[0] = 1E6;
   current[1] = 100E6;
-  status     = lefwLayerACFrequency(2, current);
+  status = lefwLayerACFrequency(2, current);
   CHECK_STATUS(status);
   current[0] = 0.6E-6;
   current[1] = 0.5E-6;
-  status     = lefwLayerACTableEntries(2, current);
+  status = lefwLayerACTableEntries(2, current);
   CHECK_STATUS(status);
   status = lefwLayerACCurrentDensity("RMS", 0);
   CHECK_STATUS(status);
   current[0] = 100E6;
   current[1] = 800E6;
-  status     = lefwLayerACFrequency(2, current);
+  status = lefwLayerACFrequency(2, current);
   CHECK_STATUS(status);
   current[0] = 0.5E-6;
   current[1] = 0.4E-6;
-  status     = lefwLayerACTableEntries(2, current);
+  status = lefwLayerACTableEntries(2, current);
   CHECK_STATUS(status);
   status = lefwEndLayer("CUT12");
   CHECK_STATUS(status);
@@ -356,12 +356,12 @@ int layerCB(lefwCallbackType_e c, lefiUserData ud) {
   current[0] = 20.0;
   current[1] = 50.0;
   current[2] = 100.0;
-  status     = lefwLayerDCWidth(3, current);
+  status = lefwLayerDCWidth(3, current);
   CHECK_STATUS(status);
   current[0] = 1.0E-6;
   current[1] = 0.7E-6;
   current[2] = 0.5E-6;
-  status     = lefwLayerDCTableEntries(3, current);
+  status = lefwLayerDCTableEntries(3, current);
   CHECK_STATUS(status);
   status = lefwEndLayerRouting("PC");
   CHECK_STATUS(status);
@@ -373,12 +373,12 @@ int layerCB(lefwCallbackType_e c, lefiUserData ud) {
   current[0] = 2.0;
   current[1] = 5.0;
   current[2] = 10.0;
-  status     = lefwLayerDCWidth(3, current);
+  status = lefwLayerDCWidth(3, current);
   CHECK_STATUS(status);
   current[0] = 0.6E-6;
   current[1] = 0.5E-6;
   current[2] = 0.4E-6;
-  status     = lefwLayerDCTableEntries(3, current);
+  status = lefwLayerDCTableEntries(3, current);
   CHECK_STATUS(status);
   status = lefwEndLayer("CA");
   CHECK_STATUS(status);
@@ -659,7 +659,7 @@ int siteCB(lefwCallbackType_e c, lefiUserData ud) {
 
 // MACRO
 int macroCB(lefwCallbackType_e c, lefiUserData ud) {
-  int     status;
+  int status;
   double* xpath;
   double* ypath;
 
@@ -821,8 +821,8 @@ int macroCB(lefwCallbackType_e c, lefiUserData ud) {
   CHECK_STATUS(status);
   status = lefwMacroPinPortLayer("M2", 5.6);
   CHECK_STATUS(status);
-  xpath    = (double*)malloc(sizeof(double) * 7);
-  ypath    = (double*)malloc(sizeof(double) * 7);
+  xpath = (double*)malloc(sizeof(double) * 7);
+  ypath = (double*)malloc(sizeof(double) * 7);
   xpath[0] = 30.8;
   ypath[0] = 9;
   xpath[1] = 42;
@@ -837,7 +837,7 @@ int macroCB(lefwCallbackType_e c, lefiUserData ud) {
   ypath[5] = 9;
   xpath[6] = 30.8;
   ypath[6] = 9;
-  status   = lefwMacroPinPortLayerPath(7, xpath, ypath, 0, 0, 0, 0);
+  status = lefwMacroPinPortLayerPath(7, xpath, ypath, 0, 0, 0, 0);
   CHECK_STATUS(status);
   status = lefwEndMacroPinPort();
   CHECK_STATUS(status);
@@ -851,25 +851,25 @@ int macroCB(lefwCallbackType_e c, lefiUserData ud) {
   CHECK_STATUS(status);
   status = lefwMacroObsLayerRect(24.1, 1.5, 43.5, 208.5, 0, 0, 0, 0);
   CHECK_STATUS(status);
-  xpath    = (double*)malloc(sizeof(double) * 2);
-  ypath    = (double*)malloc(sizeof(double) * 2);
+  xpath = (double*)malloc(sizeof(double) * 2);
+  ypath = (double*)malloc(sizeof(double) * 2);
   xpath[0] = 8.4;
   ypath[0] = 3;
   xpath[1] = 8.4;
   ypath[1] = 124;
-  status   = lefwMacroObsLayerPath(2, xpath, ypath, 0, 0, 0, 0);
+  status = lefwMacroObsLayerPath(2, xpath, ypath, 0, 0, 0, 0);
   CHECK_STATUS(status);
   xpath[0] = 58.8;
   ypath[0] = 3;
   xpath[1] = 58.8;
   ypath[1] = 123;
-  status   = lefwMacroObsLayerPath(2, xpath, ypath, 0, 0, 0, 0);
+  status = lefwMacroObsLayerPath(2, xpath, ypath, 0, 0, 0, 0);
   CHECK_STATUS(status);
   xpath[0] = 64.4;
   ypath[0] = 3;
   xpath[1] = 64.4;
   ypath[1] = 123;
-  status   = lefwMacroObsLayerPath(2, xpath, ypath, 0, 0, 0, 0);
+  status = lefwMacroObsLayerPath(2, xpath, ypath, 0, 0, 0, 0);
   CHECK_STATUS(status);
   free((char*)xpath);
   free((char*)ypath);
@@ -923,13 +923,13 @@ int endLibCB(lefwCallbackType_e c, lefiUserData ud) {
 
 main(int argc, char** argv) {
   char* outfile;
-  int   status;  // return code, if none 0 means error
-  int   res;
+  int status;  // return code, if none 0 means error
+  int res;
 
   // assign the default
   strcpy(defaultOut, "lef.in");
-  outfile  = defaultOut;
-  fout     = stdout;
+  outfile = defaultOut;
+  fout = stdout;
   userData = 0x01020304;
 
   double* axis;

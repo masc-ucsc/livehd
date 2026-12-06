@@ -13,9 +13,9 @@
 #include "cprop_value.hpp"
 
 namespace {
-namespace gu            = livehd::graph_util;
-using Pin               = hhds::Pin_class;
-using Node              = hhds::Node_class;
+namespace gu = livehd::graph_util;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
 constexpr size_t absent = std::numeric_limits<size_t>::max();
 
 // Compare constants by representation; other terminals by pin identity. The
@@ -24,9 +24,7 @@ struct Value_hash {
   size_t operator()(const Pin& p) const { return p.is_const() ? gu::const_of(p).hash() : p.get_class_index().value; }
 };
 struct Value_equal {
-  bool operator()(const Pin& a, const Pin& b) const {
-    return a == b || (a.is_const() && b.is_const() && gu::const_of(a).same_repr(gu::const_of(b)));
-  }
+  bool operator()(const Pin& a, const Pin& b) const { return a == b || (a.is_const() && b.is_const() && gu::const_of(a).same_repr(gu::const_of(b))); }
 };
 
 // The ONE consumer of `node`, or nothing when it has zero or several. hhds
@@ -34,7 +32,7 @@ struct Value_equal {
 // net has a 100k-edge fan-out), so stop at the second edge and reuse the first.
 [[nodiscard]] std::optional<hhds::Edge_class> sole_consumer(const Node& node) {
   auto range = node.out_edges();
-  auto it    = range.begin();
+  auto it = range.begin();
   if (it == range.end()) {
     return std::nullopt;
   }
@@ -47,67 +45,67 @@ struct Value_equal {
 
 class Mux_sharing {
   struct Candidate {
-    Node                             node;
+    Node node;
     std::vector<std::pair<Pin, Pin>> arms;
-    Pin                              fallback;
-    size_t                           parent = absent;
+    Pin fallback;
+    size_t parent = absent;
   };
   struct Target {
     size_t index;
-    bool   internal;
+    bool internal;
   };
   // One conjunct of a path condition: the control of ONE arm (positive), or the negated OR of the controls of
   // every arm that was passed over (negative). Keeping the conjuncts, not just their AND, lets a later positive
   // equality drop the negative ones it already implies.
   struct Literal {
-    std::vector<Pin>                        arms;
-    bool                                    positive;
-    std::optional<livehd::muxctx::Equality> equal;    // positive: the single arm is `v == k`
-    std::vector<livehd::muxctx::Equality>   unequal;  // negative: every arm is `v == k`
-    bool                                    unequal_all = false;
-    Pin                                     uniform;  // negative over ONE value v (every arm `v == k_i`): v
+    std::vector<Pin> arms;
+    bool positive;
+    std::optional<livehd::muxctx::Equality> equal;  // positive: the single arm is `v == k`
+    std::vector<livehd::muxctx::Equality> unequal;  // negative: every arm is `v == k`
+    bool unequal_all = false;
+    Pin uniform;  // negative over ONE value v (every arm `v == k_i`): v
   };
   // A path is a persistent list: siblings share their prefix, and each node memoizes the conjunction up to it.
   struct Path_node {
     size_t literal;
     size_t parent;
-    Pin    condition;
+    Pin condition;
     // The trailing run of negatives over this node's `uniform` value (a decode
     // chain's `!(v == 0) & !(v == 1) & ...`): its first node above. Lets
     // extend_path skip a whole implied run at once.
     size_t run_top = absent;
     // Skew-binary jump pointer (O(log depth) ancestor queries, O(1) per append).
     size_t depth = 0;
-    size_t jump  = absent;
+    size_t jump = absent;
   };
   struct Visit {
-    size_t                     candidate;
-    std::vector<Target>        targets;
-    size_t                     path = absent;
+    size_t candidate;
+    std::vector<Target> targets;
+    size_t path = absent;
     livehd::muxctx::Path_facts facts;
   };
   struct Group {
-    Pin              value;
+    Pin value;
     std::vector<Pin> conditions;
   };
 
-  hhds::Graph&                                              graph;
-  bool                                                      state_context;
-  bool                                                      hotmux_trees;
-  std::function<bool(const Pin&)>                           boolean_fact;
-  Pin                                                       zero;
-  Pin                                                       one;
-  std::vector<Candidate>                                    candidates;
-  absl::flat_hash_map<hhds::Class_index, size_t>            candidate_ids;
-  absl::flat_hash_map<hhds::Class_index, size_t>            value_ids;
+  hhds::Graph& graph;
+  bool state_context;
+  bool hotmux_trees;
+  std::function<bool(const Pin&)> boolean_fact;
+  Pin zero;
+  Pin one;
+  std::vector<Candidate> candidates;
+  absl::flat_hash_map<hhds::Class_index, size_t> candidate_ids;
+  absl::flat_hash_map<hhds::Class_index, size_t> value_ids;
   absl::flat_hash_map<Pin, size_t, Value_hash, Value_equal> values;
 
   bool exclusive(const Candidate& c) { return livehd::muxctx::exclusive(c.node); }
 
   std::map<std::pair<bool, std::vector<size_t>>, size_t> literal_ids;
-  std::vector<Literal>                                   literals;
-  std::vector<Pin>                                       literal_pins;
-  std::vector<Path_node>                                 path_nodes;
+  std::vector<Literal> literals;
+  std::vector<Pin> literal_pins;
+  std::vector<Path_node> path_nodes;
   absl::flat_hash_map<std::pair<size_t, size_t>, size_t> path_ids;  // (parent, literal) -> path node
   // (run_top, v, k) -> the path nodes of that run whose literal is a uniform
   // negative over v naming k. Keyed by run: a lookup sees only the nodes that
@@ -155,7 +153,7 @@ class Mux_sharing {
 
   Pin literal_pin(size_t id) {
     if (literal_pins[id].is_invalid()) {
-      const auto& lit  = literals[id];
+      const auto& lit = literals[id];
       literal_pins[id] = lit.positive ? lit.arms.front() : negate(lit.arms.size() == 1 ? lit.arms.front() : disjunction(lit.arms));
     }
     return literal_pins[id];
@@ -184,14 +182,13 @@ class Mux_sharing {
     const auto [it, fresh] = path_ids.try_emplace({parent, literal}, path_nodes.size());
     if (fresh) {
       const size_t id = path_nodes.size();
-      Path_node    node{literal, parent, {}};
+      Path_node node{literal, parent, {}};
       node.run_top = parent;
       if (parent != absent) {
         const auto& p = path_nodes[parent];
-        node.depth    = p.depth + 1;
-        const bool skew
-            = p.jump != absent && path_nodes[p.jump].jump != absent
-              && p.depth - path_nodes[p.jump].depth == path_nodes[p.jump].depth - path_nodes[path_nodes[p.jump].jump].depth;
+        node.depth = p.depth + 1;
+        const bool skew = p.jump != absent && path_nodes[p.jump].jump != absent
+                          && p.depth - path_nodes[p.jump].depth == path_nodes[p.jump].depth - path_nodes[path_nodes[p.jump].jump].depth;
         node.jump = skew ? path_nodes[p.jump].jump : parent;
       }
       if (const auto& lit = literals[literal]; !lit.uniform.is_invalid()) {
@@ -215,7 +212,7 @@ class Mux_sharing {
     }
     while (path_nodes[at].depth > target) {
       const auto j = path_nodes[at].jump;
-      at           = j != absent && path_nodes[j].depth >= target ? j : path_nodes[at].parent;
+      at = j != absent && path_nodes[j].depth >= target ? j : path_nodes[at].parent;
     }
     return at == x;
   }
@@ -231,13 +228,13 @@ class Mux_sharing {
   size_t extend_path(size_t path, size_t literal) {
     const auto& lit = literals[literal];
     if (lit.equal) {
-      const auto          v    = lit.equal->value;
-      const auto          vkey = v.get_class_index().value;
-      bool                redundant = false;
+      const auto v = lit.equal->value;
+      const auto vkey = v.get_class_index().value;
+      bool redundant = false;
       std::vector<size_t> kept;
       for (size_t at = path; at != absent;) {
         const auto& node = path_nodes[at];
-        const auto& cur  = literals[node.literal];
+        const auto& cur = literals[node.literal];
         if (!cur.uniform.is_invalid() && cur.uniform == v) {
           bool contra = false;
           if (const auto hit = negated_at.find({node.run_top, vkey, lit.equal->constant}); hit != negated_at.end()) {
@@ -250,7 +247,7 @@ class Mux_sharing {
           }
           if (!contra) {
             redundant = true;  // no `!(v == k)` in this run: all of it is implied
-            at        = node.run_top;
+            at = node.run_top;
             continue;
           }
           if (implies_negation(lit, cur)) {
@@ -283,9 +280,9 @@ class Mux_sharing {
       pending.push_back(at);
     }
     for (size_t i = pending.size(); i-- > 0;) {
-      auto&      node   = path_nodes[pending[i]];
+      auto& node = path_nodes[pending[i]];
       const auto before = node.parent == absent ? one : path_nodes[node.parent].condition;
-      node.condition    = conjunction(before, literal_pin(node.literal));
+      node.condition = conjunction(before, literal_pin(node.literal));
     }
     return path_nodes[path].condition;
   }
@@ -356,8 +353,8 @@ class Mux_sharing {
     // A fresh cell: operand k sits on slot k * stride. setup_sink_pid scans the
     // pins already there for the next free slot, O(m^2) on an m-arm OR (a
     // value group's conditions, a Hotmux none-of literal).
-    const auto    stride = static_cast<hhds::Port_id>(Ntype::sink_bank_count(Ntype_op::Or));
-    hhds::Port_id slot   = 0;
+    const auto stride = static_cast<hhds::Port_id>(Ntype::sink_bank_count(Ntype_op::Or));
+    hhds::Port_id slot = 0;
     for (auto p : pins) {
       n.create_sink_pin(slot).connect_driver(p);
       slot = static_cast<hhds::Port_id>(slot + stride);
@@ -390,8 +387,7 @@ class Mux_sharing {
         continue;
       }
       const auto op = gu::type_op_of(node);
-      if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || !node.has_out_edges() || gu::has_color(node)
-          || gu::has_runtime_check(node)) {
+      if ((op != Ntype_op::Mux && op != Ntype_op::Hotmux) || !node.has_out_edges() || gu::has_color(node) || gu::has_runtime_check(node)) {
         continue;
       }
       // Dense pid indexing avoids sorting high-fanin Hotmuxes. Reject malformed
@@ -403,12 +399,11 @@ class Mux_sharing {
         ++n_in;
       }
       std::vector<Pin> pins(n_in);
-      bool             valid = true;
+      bool valid = true;
       for (auto isnk : node.inp_sorted_pins()) {
-        const auto pid  = isnk.get_port_id();
-        auto       idrv = isnk.get_driver_pin();
-        if (pid >= pins.size() || !pins[pid].is_invalid() || idrv.is_invalid()
-            || (idrv.is_const() && gu::const_of(idrv).has_unknowns())) {
+        const auto pid = isnk.get_port_id();
+        auto idrv = isnk.get_driver_pin();
+        if (pid >= pins.size() || !pins[pid].is_invalid() || idrv.is_invalid() || (idrv.is_const() && gu::const_of(idrv).has_unknowns())) {
           valid = false;
           break;
         }
@@ -462,8 +457,8 @@ class Mux_sharing {
         continue;
       }
       const auto& parent = candidates[it->second];
-      const auto  pid    = consumer->sink.get_port_id();
-      const bool  data = gu::type_op_of(parent.node) == Ntype_op::Mux ? pid != 0 : (pid % 2 != 0 || pid == parent.arms.size() * 2);
+      const auto pid = consumer->sink.get_port_id();
+      const bool data = gu::type_op_of(parent.node) == Ntype_op::Mux ? pid != 0 : (pid % 2 != 0 || pid == parent.arms.size() * 2);
       if (data) {
         c.parent = it->second;
       }
@@ -476,8 +471,7 @@ class Mux_sharing {
       return {};
     }
     auto flop = consumer->sink.get_master_node();
-    if (gu::type_op_of(flop) != Ntype_op::Flop || gu::has_color(flop)
-        || consumer->sink.get_port_id() != Ntype::get_sink_pid(Ntype_op::Flop, "din")) {
+    if (gu::type_op_of(flop) != Ntype_op::Flop || gu::has_color(flop) || consumer->sink.get_port_id() != Ntype::get_sink_pid(Ntype_op::Flop, "din")) {
       return {};
     }
     // A depth-d Flop is a shift register. Feeding back its LAST Q is not the
@@ -501,24 +495,24 @@ class Mux_sharing {
   // mux(mux(s,c,d),a,b) without introducing gratuitous boolean gates.
   void two_group_tree(Candidate& root, const std::vector<Visit>& visits, const std::vector<Group>& groups) {
     struct Ref {
-      Pin    pin;
+      Pin pin;
       size_t expression = absent;
-      bool   operator==(const Ref& other) const { return expression == other.expression && pin == other.pin; }
+      bool operator==(const Ref& other) const { return expression == other.expression && pin == other.pin; }
     };
     struct Expression {
-      Ntype_op         op;
+      Ntype_op op;
       std::vector<Ref> inputs;
     };
     struct Plan {
       std::vector<Expression> expressions;
-      std::vector<bool>       live;
-      Ref                     result;
-      size_t                  cost = 0;
-      size_t                  true_group;
+      std::vector<bool> live;
+      Ref result;
+      size_t cost = 0;
+      size_t true_group;
     };
-    const Ref  z{zero}, o{one};
+    const Ref z{zero}, o{one};
     const auto plan_for = [&](size_t true_group) {
-      Plan       plan{{}, {}, {}, 0, true_group};
+      Plan plan{{}, {}, {}, 0, true_group};
       const auto add = [&](Ntype_op op, std::vector<Ref> inputs) {
         const auto id = plan.expressions.size();
         plan.expressions.push_back({op, std::move(inputs)});
@@ -541,9 +535,9 @@ class Mux_sharing {
       };
       std::vector<Ref> predicates(visits.size());
       for (size_t i = visits.size(); i-- > 0;) {
-        const auto& visit  = visits[i];
-        const auto& c      = candidates[visit.candidate];
-        const auto  target = [&](size_t j) {
+        const auto& visit = visits[i];
+        const auto& c = candidates[visit.candidate];
+        const auto target = [&](size_t j) {
           const auto t = visit.targets[j];
           return t.internal ? predicates[t.index] : t.index == true_group ? o : z;
         };
@@ -551,12 +545,12 @@ class Mux_sharing {
           predicates[i] = mux(c.arms[0].first, target(1), target(0));
           continue;
         }
-        const auto       fallback = target(c.arms.size());
-        bool             same     = true;
+        const auto fallback = target(c.arms.size());
+        bool same = true;
         std::vector<Ref> inputs;
         for (size_t j = 0; j < c.arms.size(); ++j) {
           auto value = target(j);
-          same       = same && value == fallback;
+          same = same && value == fallback;
           inputs.push_back({c.arms[j].first});
           inputs.push_back(value);
         }
@@ -579,7 +573,7 @@ class Mux_sharing {
       }
       return plan;
     };
-    auto plan     = plan_for(0);
+    auto plan = plan_for(0);
     auto inverted = plan_for(1);
     if (inverted.cost < plan.cost) {
       plan = std::move(inverted);
@@ -590,13 +584,13 @@ class Mux_sharing {
       return;
     }
     std::vector<Pin> emitted(plan.expressions.size());
-    const auto       pin = [&](Ref ref) { return ref.expression == absent ? ref.pin : emitted[ref.expression]; };
+    const auto pin = [&](Ref ref) { return ref.expression == absent ? ref.pin : emitted[ref.expression]; };
     for (size_t i = 0; i < plan.expressions.size(); ++i) {
       if (!plan.live[i]) {
         continue;
       }
       const auto& expression = plan.expressions[i];
-      auto        node       = livehd::cprop_value::make_node(graph, expression.op);
+      auto node = livehd::cprop_value::make_node(graph, expression.op);
       for (size_t j = 0; j < expression.inputs.size(); ++j) {
         gu::setup_sink_pid(node, j).connect_driver(pin(expression.inputs[j]));
       }
@@ -614,7 +608,7 @@ class Mux_sharing {
         // alone and requires every cell sized), so stamp it losslessly: unsigned
         // at the widest data input, which keeps every nonzero input nonzero.
         // An unsized input leaves the predicate for bitwidth, as before.
-        int  bits  = 1;
+        int bits = 1;
         bool sized = true;
         for (size_t j = 0; j < expression.inputs.size() && sized; ++j) {
           const bool data = expression.op == Ntype_op::Mux ? j != 0 : (j % 2 == 1 || j + 1 == expression.inputs.size());
@@ -622,12 +616,12 @@ class Mux_sharing {
             continue;
           }
           const auto p = pin(expression.inputs[j]);
-          int        w = p.is_const() ? livehd::cprop_value::unsigned_width(p) : gu::bits_of(p);
+          int w = p.is_const() ? livehd::cprop_value::unsigned_width(p) : gu::bits_of(p);
           if (w == 0 && gu::is_graph_input_pin(p) && graph.get_io()) {
             w = static_cast<int>(graph.get_io()->get_bits(p.get_pin_name()));  // an input's width is its io decl
           }
           sized = w >= 0 && (p.is_const() || w > 0);
-          bits  = std::max(bits, w);
+          bits = std::max(bits, w);
         }
         if (sized) {
           gu::set_ubits(emitted[i], bits);
@@ -660,16 +654,16 @@ class Mux_sharing {
     std::vector<Visit> visits{
         {root_id, {}, absent, {}}
     };
-    std::vector<Group>                  groups;
+    std::vector<Group> groups;
     absl::flat_hash_map<size_t, size_t> group_ids;
-    size_t                              old_cost  = 0;
-    size_t                              terminals = 0;
+    size_t old_cost = 0;
+    size_t terminals = 0;
     for (size_t i = 0; i < visits.size(); ++i) {
-      const auto  id  = visits[i].candidate;
-      const auto& c   = candidates[id];
-      old_cost       += c.arms.size();
+      const auto id = visits[i].candidate;
+      const auto& c = candidates[id];
+      old_cost += c.arms.size();
       std::vector<Target> targets;
-      auto                append = [&](Pin p) {
+      auto append = [&](Pin p) {
         auto child = candidate_ids.find(p.get_master_node().get_class_index());
         if (!p.is_const() && child != candidate_ids.end() && candidates[child->second].parent == id) {
           targets.push_back({visits.size(), true});
@@ -702,7 +696,7 @@ class Mux_sharing {
         }
       }
     }
-    auto   flop = hold_flop(root);
+    auto flop = hold_flop(root);
     size_t hold = absent;
     if (!flop.is_invalid()) {
       for (size_t k = 0; k < groups.size(); ++k) {
@@ -751,13 +745,11 @@ class Mux_sharing {
 
     const livehd::muxctx::Decode condition = [&](const Pin& p) {
       return livehd::muxctx::compute_condition(
-          p,
-          [](const Pin& q) -> std::optional<livehd::muxctx::Bool_condition> { return livehd::muxctx::Bool_condition{q, true}; },
-          boolean_fact);
+          p, [](const Pin& q) -> std::optional<livehd::muxctx::Bool_condition> { return livehd::muxctx::Bool_condition{q, true}; }, boolean_fact);
     };
     for (size_t i = 0; i < visits.size(); ++i) {
-      auto&            visit = visits[i];
-      const auto&      c     = candidates[visit.candidate];
+      auto& visit = visits[i];
+      const auto& c = candidates[visit.candidate];
       std::vector<Pin> controls;
       for (const auto& [control, value] : c.arms) {
         (void)value;
@@ -765,10 +757,10 @@ class Mux_sharing {
         controls.push_back(known ? (*known ? one : zero) : boolean(control));
       }
       for (size_t j = 0; j <= controls.size(); ++j) {
-        auto             facts = visit.facts;
+        auto facts = visit.facts;
         // The conjunct this branch adds to the path: nothing when it always holds, `dead` when it never can.
         std::vector<Pin> arms;
-        bool             dead = false;
+        bool dead = false;
         if (j < c.arms.size()) {
           facts.assume(c.arms[j].first, true, condition);
           dead = controls[j] == zero;
@@ -787,13 +779,13 @@ class Mux_sharing {
           }
         }
         const bool reachable = facts.reachable() && !dead;
-        size_t     path      = visit.path;
+        size_t path = visit.path;
         if (reachable && !arms.empty()) {
           path = extend_path(path, literal_id(std::move(arms), j < c.arms.size()));
         }
         const auto target = visit.targets[j];
         if (target.internal) {
-          visits[target.index].path  = path;
+          visits[target.index].path = path;
           visits[target.index].facts = facts;
         } else {
           groups[target.index].conditions.push_back(reachable ? path_condition(path) : zero);
@@ -810,7 +802,7 @@ class Mux_sharing {
       data.push_back(groups[k].value);
     }
     if (hold != absent) {
-      auto en     = gu::get_driver_of_sink_name(flop, "enable");
+      auto en = gu::get_driver_of_sink_name(flop, "enable");
       auto update = disjunction(controls);
       if (!en.is_invalid()) {
         update = conjunction(boolean(en), update);
@@ -836,9 +828,8 @@ class Mux_sharing {
       }
       old_sinks[pid] = spin;
     }
-    const auto sink_at = [&](hhds::Port_id pid) {
-      return pid < old_sinks.size() && !old_sinks[pid].is_invalid() ? old_sinks[pid] : root.node.create_sink_pin(pid);
-    };
+    const auto sink_at
+        = [&](hhds::Port_id pid) { return pid < old_sinks.size() && !old_sinks[pid].is_invalid() ? old_sinks[pid] : root.node.create_sink_pin(pid); };
     gu::clear_proven(root.node);
     if (data.size() == 1) {
       gu::set_type_op(root.node, Ntype_op::Or);
@@ -867,7 +858,7 @@ public:
   explicit Mux_sharing(hhds::Graph& g, bool state, const std::function<bool(const Pin&)>& proof, bool hotmux)
       : graph(g), state_context(state), hotmux_trees(hotmux), boolean_fact(proof ? proof : livehd::cprop_value::is_bool01) {
     zero = gu::create_const(graph, *Dlop::create_integer(0));
-    one  = gu::create_const(graph, *Dlop::create_integer(1));
+    one = gu::create_const(graph, *Dlop::create_integer(1));
   }
   void run() {
     collect();
@@ -885,7 +876,6 @@ void Cprop::mux_share_pass() {
   livehd::share_mux_regions(*current_graph, false, {}, hotmux_trees_);
 }
 
-void livehd::share_mux_regions(hhds::Graph& graph, bool state_context, const std::function<bool(const Pin&)>& boolean_fact,
-                               bool hotmux_trees) {
+void livehd::share_mux_regions(hhds::Graph& graph, bool state_context, const std::function<bool(const Pin&)>& boolean_fact, bool hotmux_trees) {
   Mux_sharing(graph, state_context, boolean_fact, hotmux_trees).run();
 }

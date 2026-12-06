@@ -76,7 +76,7 @@ namespace livehd::lec {
 using Lib_cell_models = absl::flat_hash_map<hhds::Gid, hhds::Graph*>;
 
 struct Lib_cell_prep_result {
-  size_t      spliced = 0;
+  size_t spliced = 0;
   std::string error;  // non-empty: a splice was refused; the caller must not query
 };
 

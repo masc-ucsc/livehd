@@ -60,8 +60,7 @@ std::vector<std::string> Color_path::parse_instance_names(std::string_view insta
   return names;
 }
 
-Color_path::Color_path(Color_opts opts_, std::string_view instance_csv)
-    : opts(opts_), instance_names(parse_instance_names(instance_csv)) {}
+Color_path::Color_path(Color_opts opts_, std::string_view instance_csv) : opts(opts_), instance_names(parse_instance_names(instance_csv)) {}
 
 bool Color_path::should_stop_fwd(const hhds::Node_class& node, int color) const {
   if (instance_names.empty()) {
@@ -169,7 +168,7 @@ void Color_path::label(hhds::Graph* g) {
         continue;
       }
       auto& colors = node2colors[node];
-      int   color  = colors.empty() ? get_free_id() : colors.front();
+      int color = colors.empty() ? get_free_id() : colors.front();
       if (colors.empty()) {
         colors.push_back(color);
       }
@@ -183,7 +182,7 @@ void Color_path::label(hhds::Graph* g) {
         continue;
       }
       auto& colors = node2colors[node];
-      int   color  = colors.empty() ? get_free_id() : colors.front();
+      int color = colors.empty() ? get_free_id() : colors.front();
       if (colors.empty()) {
         colors.push_back(color);
       }

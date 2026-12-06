@@ -28,7 +28,7 @@ hhds::Pin_class sub_body_driver(const hhds::Pin_class& sub_output) {
     return {};
   }
   const auto def = inst.get_subnode_graph();
-  const auto io  = inst.get_subnode_io();
+  const auto io = inst.get_subnode_io();
   if (def == nullptr || io == nullptr) {
     return {};
   }
@@ -42,7 +42,7 @@ hhds::Pin_class sub_body_driver(const hhds::Pin_class& sub_output) {
 }
 
 hhds::Pin_class sub_input_driver(const hhds::Node_class& inst, const hhds::Pin_class& def_input) {
-  const auto io   = inst.get_subnode_io();
+  const auto io = inst.get_subnode_io();
   const auto name = def_input.get_pin_name();
   if (io == nullptr || name.empty()) {
     return {};
@@ -76,8 +76,8 @@ Prover::Prover(hhds::Graph* g, const Prove_options& opts) : g_(g), opts_(opts) {
     if (w == 0) {
       w = 1;
     }
-    bool sgn                           = !gio->is_unsign(d.name);
-    Term t                             = tm_.mkConst(tm_.mkBitVectorSort(w < 1 ? 1 : w), std::string(d.name));
+    bool sgn = !gio->is_unsign(d.name);
+    Term t = tm_.mkConst(tm_.mkBitVectorSort(w < 1 ? 1 : w), std::string(d.name));
     memo_[{0, dpin.get_class_index()}] = Val{t, w, sgn};
     inputs_.emplace_back(std::string(d.name), t);
     leaf(t, 0, dpin);
@@ -93,8 +93,8 @@ void Prover::leaf(const Term& t, uint32_t scope, const hhds::Pin_class& pin) {
 // The value of every leaf the refuted formula (plus the standing assumptions
 // and memory ties) mentions, at most 4096 of them.
 Model Prover::model(cvc5::Solver& solver, const Term& refute) {
-  Model                    out;
-  std::vector<Term>        pending{refute};
+  Model out;
+  std::vector<Term> pending{refute};
   std::unordered_set<Term> seen;
   for (const auto& a : assumes_) {
     pending.push_back(a);
@@ -121,7 +121,7 @@ Model Prover::model(cvc5::Solver& solver, const Term& refute) {
           l.path.push_back(scopes_[s].inst);
         }
         std::reverse(l.path.begin(), l.path.end());
-        l.pin   = it->second.second;
+        l.pin = it->second.second;
         l.value = *Dlop::from_binary(bits, true);
         out.push_back(std::move(l));
       } catch (...) {
@@ -144,10 +144,7 @@ std::optional<uint32_t> Prover::child_scope(uint32_t scope, const hhds::Node_cla
     return std::nullopt;
   }
   const auto id = static_cast<uint32_t>(scopes_.size());
-  scopes_.push_back({inst.get_subnode_graph().get(),
-                     scope,
-                     inst,
-                     std::format("{}{}.", scopes_[scope].prefix, static_cast<uint64_t>(inst.get_debug_nid())),
+  scopes_.push_back({inst.get_subnode_graph().get(), scope, inst, std::format("{}{}.", scopes_[scope].prefix, static_cast<uint64_t>(inst.get_debug_nid())),
                      scopes_[scope].depth + 1});
   child_scopes_.emplace(key, id);
   return id;
@@ -161,8 +158,8 @@ std::optional<std::pair<uint32_t, hhds::Pin_class>> Prover::cross(uint32_t scope
     if (scope == 0) {
       return std::nullopt;
     }
-    const auto& here   = scopes_[scope];
-    const auto  driver = sub_input_driver(here.inst, pin);
+    const auto& here = scopes_[scope];
+    const auto driver = sub_input_driver(here.inst, pin);
     if (driver.is_invalid()) {
       return std::nullopt;
     }
@@ -195,8 +192,7 @@ Term Prover::bv_extract(const Term& t, int hi, int lo) {
 Term Prover::pred_to_bv(const Term& b) { return tm_.mkTerm(Kind::ITE, {b, bv_const(1, 1), bv_const(1, 0)}); }
 
 // ---- Demand-driven cone walk (no term building): count + classify the cone.
-void Prover::cone_walk(uint32_t scope, const hhds::Pin_class& pin, absl::flat_hash_set<Key>& seen, int& n, bool& stateful,
-                       bool& unsupported) {
+void Prover::cone_walk(uint32_t scope, const hhds::Pin_class& pin, absl::flat_hash_set<Key>& seen, int& n, bool& stateful, bool& unsupported) {
   if (pin.is_invalid()) {
     unsupported = true;
     return;
@@ -220,7 +216,7 @@ void Prover::cone_walk(uint32_t scope, const hhds::Pin_class& pin, absl::flat_ha
     return;  // primary input leaf
   }
   auto node = pin.get_master_node();
-  auto op   = gu::type_op_of(node);
+  auto op = gu::type_op_of(node);
   if (opts_.reject_unstamped && op != Ntype_op::Sub && gu::bits_of(pin) <= 0) {
     unsupported = true;
     return;
@@ -230,7 +226,7 @@ void Prover::cone_walk(uint32_t scope, const hhds::Pin_class& pin, absl::flat_ha
     return;
   }
   if (op == Ntype_op::Memory) {
-    stateful     = true;
+    stateful = true;
     unsupported |= !opts_.memory_as_symbols;  // synthesis can use a free-word cut
     return;
   }
@@ -260,7 +256,7 @@ void Prover::cone_walk(uint32_t scope, const hhds::Pin_class& pin, absl::flat_ha
 
 int Prover::cone_info(const hhds::Pin_class& pin, bool& stateful, bool& unsupported) {
   absl::flat_hash_set<Key> seen;
-  int                      n = 0;
+  int n = 0;
   cone_walk(0, pin, seen, n, stateful, unsupported);
   work_ += static_cast<uint64_t>(n);
   return n;
@@ -288,8 +284,8 @@ std::optional<Val> Prover::val_of(uint32_t scope, const hhds::Pin_class& dpin) {
       enc_unsupported_ = true;
       return std::nullopt;
     }
-    int  width = std::max(1, c.get_signed_bits());
-    bool sgn   = c.is_negative();
+    int width = std::max(1, c.get_signed_bits());
+    bool sgn = c.is_negative();
     Term t;
     if (c.is_just_i64()) {
       t = bv_const(width, static_cast<uint64_t>(c.to_just_i64()));
@@ -304,7 +300,7 @@ std::optional<Val> Prover::val_of(uint32_t scope, const hhds::Pin_class& dpin) {
         bin = "0";
       }
       width = static_cast<int>(bin.size());
-      t     = tm_.mkBitVector(static_cast<uint32_t>(width), bin, 2);
+      t = tm_.mkBitVector(static_cast<uint32_t>(width), bin, 2);
     }
     return Val{t, width, sgn};
   }
@@ -316,19 +312,16 @@ std::optional<Val> Prover::val_of(uint32_t scope, const hhds::Pin_class& dpin) {
 
   // A definition input or a descendable Sub output: the value is whatever
   // drives it on the other side of the instance boundary.
-  if ((scope != 0 && gu::is_graph_input_pin(dpin))
-      || (!gu::is_graph_input_pin(dpin) && gu::type_op_of(dpin.get_master_node()) == Ntype_op::Sub)) {
+  if ((scope != 0 && gu::is_graph_input_pin(dpin)) || (!gu::is_graph_input_pin(dpin) && gu::type_op_of(dpin.get_master_node()) == Ntype_op::Sub)) {
     // subs_as_symbols: an instance output that cannot be entered is a free word.
     const bool sub_output = !gu::is_graph_input_pin(dpin);
-    const auto free_word  = [&]() -> std::optional<Val> {
-      const int w    = std::max(1, gu::real_width(dpin));
-      auto      term = tm_.mkConst(tm_.mkBitVectorSort(static_cast<uint32_t>(w)),
-                                   std::format("{}sub_{}_{}",
-                                               scopes_[scope].prefix,
-                                               static_cast<uint64_t>(dpin.get_master_node().get_debug_nid()),
-                                               static_cast<uint64_t>(dpin.get_port_id())));
-      Val       value{term, w, !gu::is_unsign(dpin)};
-      memo_[ci]     = value;
+    const auto free_word = [&]() -> std::optional<Val> {
+      const int w = std::max(1, gu::real_width(dpin));
+      auto term = tm_.mkConst(tm_.mkBitVectorSort(static_cast<uint32_t>(w)),
+                              std::format("{}sub_{}_{}", scopes_[scope].prefix, static_cast<uint64_t>(dpin.get_master_node().get_debug_nid()),
+                                          static_cast<uint64_t>(dpin.get_port_id())));
+      Val value{term, w, !gu::is_unsign(dpin)};
+      memo_[ci] = value;
       enc_stateful_ = true;
       leaf(term, scope, dpin);
       return value;
@@ -362,10 +355,10 @@ std::optional<Val> Prover::val_of(uint32_t scope, const hhds::Pin_class& dpin) {
     if (w == 0) {
       w = 1;
     }
-    bool        sgn = !gu::is_unsign(dpin);
+    bool sgn = !gu::is_unsign(dpin);
     std::string sym = "\x01in:" + std::to_string(static_cast<uint64_t>(dpin.get_debug_pid()));
-    Term        t   = tm_.mkConst(tm_.mkBitVectorSort(w < 1 ? 1 : w), sym);
-    Val         v{t, w, sgn};
+    Term t = tm_.mkConst(tm_.mkBitVectorSort(w < 1 ? 1 : w), sym);
+    Val v{t, w, sgn};
     memo_[ci] = v;
     inputs_.emplace_back(sym, t);
     leaf(t, scope, dpin);
@@ -373,34 +366,33 @@ std::optional<Val> Prover::val_of(uint32_t scope, const hhds::Pin_class& dpin) {
   }
 
   auto node = dpin.get_master_node();
-  auto op   = gu::type_op_of(node);
+  auto op = gu::type_op_of(node);
 
   if (op == Ntype_op::Flop) {
     int w = gu::real_width(dpin);
     if (w == 0) {
       w = 1;
     }
-    bool sgn       = !gu::is_unsign(dpin);
-    enc_stateful_  = true;
+    bool sgn = !gu::is_unsign(dpin);
+    enc_stateful_ = true;
     std::string nm = scopes_[scope].prefix + lec::flop_state_key(*scopes_[scope].graph, node);
-    Term        t  = tm_.mkConst(tm_.mkBitVectorSort(w < 1 ? 1 : w), nm);
-    Val         v{t, w, sgn};
+    Term t = tm_.mkConst(tm_.mkBitVectorSort(w < 1 ? 1 : w), nm);
+    Val v{t, w, sgn};
     memo_[ci] = v;
     leaf(t, scope, dpin);
     return v;
   }
   if (op == Ntype_op::Memory && opts_.memory_as_symbols) {
-    const int w    = std::max(1, gu::real_width(dpin));
-    auto      term = tm_.mkConst(tm_.mkBitVectorSort(w),
-                                 std::format("{}memory_{}_{}", scopes_[scope].prefix, node.get_debug_nid(), dpin.get_port_id()));
-    Val       value{term, w, !gu::is_unsign(dpin)};
-    memo_[ci]     = value;
+    const int w = std::max(1, gu::real_width(dpin));
+    auto term = tm_.mkConst(tm_.mkBitVectorSort(w), std::format("{}memory_{}_{}", scopes_[scope].prefix, node.get_debug_nid(), dpin.get_port_id()));
+    Val value{term, w, !gu::is_unsign(dpin)};
+    memo_[ci] = value;
     enc_stateful_ = true;
     leaf(term, scope, dpin);
     return value;
   }
   if (op == Ntype_op::Memory) {
-    enc_stateful_    = true;
+    enc_stateful_ = true;
     enc_unsupported_ = true;
     return std::nullopt;
   }
@@ -424,17 +416,17 @@ std::optional<Val> Prover::val_of(uint32_t scope, const hhds::Pin_class& dpin) {
 
 std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& node, const hhds::Pin_class& dpin) {
   auto op = gu::type_op_of(node);
-  int  W  = gu::real_width(dpin);
+  int W = gu::real_width(dpin);
   if (W == 0) {
     W = 1;  // comparisons / reductions are 1-bit
   }
   bool out_signed = !gu::is_unsign(dpin);
 
   absl::flat_hash_map<hhds::Port_id, std::vector<Val>> by_pid;
-  std::vector<Val>                                     all;
+  std::vector<Val> all;
   for (const auto& in_pin : node.inp_sorted_pins()) {
     const auto in_drv = in_pin.get_driver_pin();
-    auto       v      = val_of(scope, in_drv);
+    auto v = val_of(scope, in_drv);
     if (!v) {
       return std::nullopt;
     }
@@ -446,25 +438,25 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
   }
   auto pid = [&](hhds::Port_id p) -> std::vector<Val>& {
     static std::vector<Val> empty;
-    auto                    it = by_pid.find(p);
+    auto it = by_pid.find(p);
     return it == by_pid.end() ? empty : it->second;
   };
 
   Term result;
   switch (op) {
-    case Ntype_op::And:
+    case Ntype_op::And :
     case Ntype_op::Or  :
     case Ntype_op::Xor :
     case Ntype_op::Mult: {
       const auto folded = lec::encode_fold(tm_, op, all, W, out_signed, gu::bits_of(dpin) == 0);
-      result            = folded.term;
-      out_signed        = folded.is_signed;
+      result = folded.term;
+      out_signed = folded.is_signed;
       break;
     }
     case Ntype_op::Sum: {
       Term add_acc;
       for (const auto& v : pid(0)) {
-        Term t  = lec::fit_to(tm_, v, W);
+        Term t = lec::fit_to(tm_, v, W);
         add_acc = add_acc.isNull() ? t : tm_.mkTerm(Kind::BITVECTOR_ADD, {add_acc, t});
       }
       if (add_acc.isNull()) {
@@ -484,7 +476,7 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
       }
       // A rewrite proof must hold for every value of an undefined result.
       const auto undefined = tm_.mkConst(tm_.mkBitVectorSort(static_cast<uint32_t>(W)));
-      result               = lec::encode_div(tm_, pid(0)[0], pid(1)[0], W, op == Ntype_op::Rem, undefined).value;
+      result = lec::encode_div(tm_, pid(0)[0], pid(1)[0], W, op == Ntype_op::Rem, undefined).value;
       break;
     }
     case Ntype_op::Not: {
@@ -498,7 +490,7 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
     case Ntype_op::Rxor    :
     case Ntype_op::Popcount: {
       const int count = gu::reduction_count(node);
-      result          = lec::encode_count(tm_, op, pid(0), count, W);
+      result = lec::encode_count(tm_, op, pid(0), count, W);
       if (result.isNull()) {
         enc_unsupported_ = true;
         return std::nullopt;
@@ -507,10 +499,10 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
     }
     case Ntype_op::Ror: {
       Term concat;
-      int  cw = 0;
+      int cw = 0;
       for (const auto& v : all) {
-        concat  = concat.isNull() ? v.term : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {concat, v.term});
-        cw     += v.width;
+        concat = concat.isNull() ? v.term : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {concat, v.term});
+        cw += v.width;
       }
       if (concat.isNull()) {
         enc_unsupported_ = true;
@@ -541,8 +533,8 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
       // loop only keeps the zero-driver identity (no amount => `a`), as in
       // pass/lec/encode.cpp and pass/abc/abc_blast.hpp.
       for (const auto& b : pid(1)) {
-        Term sh    = lec::encode_shift(tm_, pid(0)[0], b, W, /*left=*/true);
-        acc        = acc.isNull() ? sh : tm_.mkTerm(Kind::BITVECTOR_OR, {acc, sh});
+        Term sh = lec::encode_shift(tm_, pid(0)[0], b, W, /*left=*/true);
+        acc = acc.isNull() ? sh : tm_.mkTerm(Kind::BITVECTOR_OR, {acc, sh});
       }
       result = acc.isNull() ? a : acc;
       break;
@@ -560,7 +552,7 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
         enc_unsupported_ = true;
         return std::nullopt;
       }
-      const Val&      a = pid(0)[0];
+      const Val& a = pid(0)[0];
       hhds::Pin_class pos_pin;
       for (const auto& in_pin : node.inp_sorted_pins()) {
         const auto in_drv = in_pin.get_driver_pin();
@@ -583,13 +575,13 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
         enc_unsupported_ = true;
         return std::nullopt;
       }
-      Term aw  = (pos > a.width) ? lec::fit_to(tm_, a, pos) : a.term;
+      Term aw = (pos > a.width) ? lec::fit_to(tm_, a, pos) : a.term;
       Term low = (pos == a.width) ? a.term : bv_extract(aw, pos - 1, 0);
       if (W <= pos) {
         result = (W == pos) ? low : bv_extract(low, W - 1, 0);
       } else {
         auto op2 = tm_.mkOp(Kind::BITVECTOR_SIGN_EXTEND, {static_cast<uint32_t>(W - pos)});
-        result   = tm_.mkTerm(op2, {low});
+        result = tm_.mkTerm(op2, {low});
       }
       break;
     }
@@ -598,16 +590,16 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
         enc_unsupported_ = true;
         return std::nullopt;
       }
-      const Val& a     = pid(0)[0];
+      const Val& a = pid(0)[0];
       const auto range = gu::bit_range(node);
       if (!range) {
         enc_unsupported_ = true;
         return std::nullopt;
       }
       const auto [rb, re] = *range;
-      Term aw             = re > a.width ? lec::fit_to(tm_, a, re) : a.term;
-      Term slice          = bv_extract(aw, re - 1, rb);
-      result              = lec::fit_to(tm_, Val{slice, re - rb, false}, W);
+      Term aw = re > a.width ? lec::fit_to(tm_, a, re) : a.term;
+      Term slice = bv_extract(aw, re - 1, rb);
+      result = lec::fit_to(tm_, Val{slice, re - rb, false}, W);
       break;
     }
     case Ntype_op::Set_mask: {
@@ -616,8 +608,8 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
         enc_unsupported_ = true;
         return std::nullopt;
       }
-      const Val& a        = pid(0)[0];
-      const int  Wm       = std::max(1, W);
+      const Val& a = pid(0)[0];
+      const int Wm = std::max(1, W);
       const auto [rb, re] = *range;
       if (rb >= Wm) {
         result = lec::fit_to(tm_, a, Wm);
@@ -628,8 +620,8 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
         enc_unsupported_ = true;
         return std::nullopt;
       }
-      int               re_c = std::min(re, Wm);
-      Term              aw   = lec::fit_to(tm_, a, Wm);
+      int re_c = std::min(re, Wm);
+      Term aw = lec::fit_to(tm_, a, Wm);
       std::vector<Term> parts;
       if (re_c < Wm) {
         parts.push_back(bv_extract(aw, Wm - 1, re_c));
@@ -661,7 +653,7 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
         return std::nullopt;
       }
       Term acc;
-      int  total = 0;
+      int total = 0;
       for (size_t i = 0; i < lanes.size(); ++i) {
         auto& lv = pid(static_cast<hhds::Port_id>(2 * i));  // lane i value = sink pid 2i
         if (lv.empty()) {
@@ -672,18 +664,18 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
         // its OWN window, so a negative lane lands as its two's-complement pattern
         // and an over-wide one truncates. fit_to extends per the lane's own sign,
         // which IS `mod 2^w`.
-        Term lt  = lec::fit_to(tm_, lv[0], lanes[i].width);
-        acc      = acc.isNull() ? lt : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {acc, lt});
-        total   += lanes[i].width;
+        Term lt = lec::fit_to(tm_, lv[0], lanes[i].width);
+        acc = acc.isNull() ? lt : tm_.mkTerm(Kind::BITVECTOR_CONCAT, {acc, lt});
+        total += lanes[i].width;
       }
       // The result is ALWAYS non-negative: the pin carries the literal sum(w)
       // width, so the graph width already equals sum(w) for the unsigned pin
       // and this fit is a no-op there. Widen-only: an
       // under-stamped pin (or an unstamped one, defaulted to W=1 above) would
       // otherwise silently drop the most significant lanes.
-      W          = std::max(W, total);
+      W = std::max(W, total);
       out_signed = false;
-      result     = lec::fit_to(tm_, Val{acc, total, false}, W);
+      result = lec::fit_to(tm_, Val{acc, total, false}, W);
       break;
     }
     case Ntype_op::AttrSet: {
@@ -709,11 +701,10 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
           return std::nullopt;
         }
       }
-      result = inputs.fallback.is_invalid() ? bv_const(W, 0)
-                                            : lec::fit_to(tm_, pid(static_cast<hhds::Port_id>(2 * inputs.arms.size()))[0], W);
+      result = inputs.fallback.is_invalid() ? bv_const(W, 0) : lec::fit_to(tm_, pid(static_cast<hhds::Port_id>(2 * inputs.arms.size()))[0], W);
       for (size_t k = inputs.arms.size(); k-- > 0;) {
         const auto& control = pid(static_cast<hhds::Port_id>(2 * k))[0];
-        auto        cond    = tm_.mkTerm(Kind::DISTINCT, {control.term, bv_const(control.width, 0)});
+        auto cond = tm_.mkTerm(Kind::DISTINCT, {control.term, bv_const(control.width, 0)});
         result = tm_.mkTerm(Kind::ITE, {cond, lec::fit_to(tm_, pid(static_cast<hhds::Port_id>(2 * k + 1))[0], W), result});
       }
       break;
@@ -723,7 +714,7 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
         enc_unsupported_ = true;
         return std::nullopt;
       }
-      const Val&       sel = pid(0)[0];
+      const Val& sel = pid(0)[0];
       std::vector<Val> arms;
       for (hhds::Port_id p = 1;; ++p) {
         auto it = by_pid.find(p);
@@ -739,7 +730,7 @@ std::optional<Val> Prover::encode_comb(uint32_t scope, const hhds::Node_class& n
       result = lec::fit_to(tm_, arms.back(), W);
       for (int k = static_cast<int>(arms.size()) - 2; k >= 0; --k) {
         auto cond = tm_.mkTerm(Kind::EQUAL, {sel.term, bv_const(sel.width, static_cast<uint64_t>(k))});
-        result    = tm_.mkTerm(Kind::ITE, {cond, lec::fit_to(tm_, arms[k], W), result});
+        result = tm_.mkTerm(Kind::ITE, {cond, lec::fit_to(tm_, arms[k], W), result});
       }
       break;
     }
@@ -785,7 +776,7 @@ Query_out Prover::solve(const Term& refute, int cone_nodes, bool stateful) {
   } else if (r.isSat()) {
     out.verdict = Verdict::Refuted;
     std::string w;
-    int         shown = 0;
+    int shown = 0;
     for (const auto& [name, term] : inputs_) {
       if (shown >= 8) {
         break;
@@ -814,42 +805,42 @@ Query_out Prover::solve(const Term& refute, int cone_nodes, bool stateful) {
 
 Query_out Prover::is_true(const hhds::Pin_class& cond) {
   bool st = false, unsup = false;
-  int  n = cone_info(cond, st, unsup);
+  int n = cone_info(cond, st, unsup);
   if (unsup || (opts_.cone_max > 0 && n > opts_.cone_max)) {
     return {Verdict::Undecided, st, "", {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
-  auto v           = val_of(cond);
+  enc_stateful_ = false;
+  auto v = val_of(cond);
   if (!v || enc_unsupported_) {
     return {Verdict::Undecided, st || enc_stateful_, "", {}};
   }
-  int  w      = static_cast<int>(v->term.getSort().getBitVectorSize());
+  int w = static_cast<int>(v->term.getSort().getBitVectorSize());
   Term refute = tm_.mkTerm(Kind::EQUAL, {v->term, bv_const(w, 0)});  // cond == 0 falsifies "always true"
   return solve(refute, n, st || enc_stateful_);
 }
 
 Query_out Prover::is_false(const hhds::Pin_class& cond) {
   bool st = false, unsup = false;
-  int  n = cone_info(cond, st, unsup);
+  int n = cone_info(cond, st, unsup);
   if (unsup || (opts_.cone_max > 0 && n > opts_.cone_max)) {
     return {Verdict::Undecided, st, "", {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
-  auto v           = val_of(cond);
+  enc_stateful_ = false;
+  auto v = val_of(cond);
   if (!v || enc_unsupported_) {
     return {Verdict::Undecided, st || enc_stateful_, "", {}};
   }
-  int  w      = static_cast<int>(v->term.getSort().getBitVectorSize());
+  int w = static_cast<int>(v->term.getSort().getBitVectorSize());
   Term refute = tm_.mkTerm(Kind::DISTINCT, {v->term, bv_const(w, 0)});  // cond != 0 falsifies "always false"
   return solve(refute, n, st || enc_stateful_);
 }
 
 Query_out Prover::truth_when(const hhds::Pin_class& cond, bool truth, const std::vector<std::pair<hhds::Pin_class, bool>>& path) {
   absl::flat_hash_set<Key> seen;
-  int                      n        = 0;
-  bool                     stateful = false, unsupported = false;
+  int n = 0;
+  bool stateful = false, unsupported = false;
   cone_walk(0, cond, seen, n, stateful, unsupported);
   for (const auto& [pin, active] : path) {
     (void)active;
@@ -860,7 +851,7 @@ Query_out Prover::truth_when(const hhds::Pin_class& cond, bool truth, const std:
     return {Verdict::Undecided, stateful, {}, {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
+  enc_stateful_ = false;
   const auto value = val_of(cond);
   if (!value || enc_unsupported_) {
     return {Verdict::Undecided, stateful || enc_stateful_, {}, {}};
@@ -872,15 +863,15 @@ Query_out Prover::truth_when(const hhds::Pin_class& cond, bool truth, const std:
       return {Verdict::Undecided, stateful || enc_stateful_, {}, {}};
     }
     auto term = tm_.mkTerm(active ? Kind::DISTINCT : Kind::EQUAL, {premise->term, bv_const(premise->width, 0)});
-    refute    = tm_.mkTerm(Kind::AND, {refute, term});
+    refute = tm_.mkTerm(Kind::AND, {refute, term});
   }
   return solve(refute, n, stateful || enc_stateful_);
 }
 
 Query_out Prover::equal(const hhds::Pin_class& a, const hhds::Pin_class& b) {
   absl::flat_hash_set<Key> seen;
-  int                      n  = 0;
-  bool                     st = false, unsup = false;
+  int n = 0;
+  bool st = false, unsup = false;
   cone_walk(0, a, seen, n, st, unsup);
   cone_walk(0, b, seen, n, st, unsup);
   work_ += static_cast<uint64_t>(n);
@@ -888,9 +879,9 @@ Query_out Prover::equal(const hhds::Pin_class& a, const hhds::Pin_class& b) {
     return {Verdict::Undecided, st, "", {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
-  auto va          = val_of(a);
-  auto vb          = val_of(b);
+  enc_stateful_ = false;
+  auto va = val_of(a);
+  auto vb = val_of(b);
   if (!va || !vb || enc_unsupported_) {
     return {Verdict::Undecided, st || enc_stateful_, "", {}};
   }
@@ -898,11 +889,11 @@ Query_out Prover::equal(const hhds::Pin_class& a, const hhds::Pin_class& b) {
   return solve(refute, n, st || enc_stateful_);
 }
 
-Query_out Prover::address_relation(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables,
-                                   bool equal, int address_bits) {
+Query_out Prover::address_relation(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables, bool equal,
+                                   int address_bits) {
   absl::flat_hash_set<Key> seen;
-  int                      nodes    = 0;
-  bool                     stateful = false, unsupported = false;
+  int nodes = 0;
+  bool stateful = false, unsupported = false;
   cone_walk(0, a, seen, nodes, stateful, unsupported);
   cone_walk(0, b, seen, nodes, stateful, unsupported);
   for (const auto& enable : enables) {
@@ -913,15 +904,14 @@ Query_out Prover::address_relation(const hhds::Pin_class& a, const hhds::Pin_cla
     return {Verdict::Undecided, stateful, {}, {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
+  enc_stateful_ = false;
   auto va = val_of(a), vb = val_of(b);
   if (!va || !vb || enc_unsupported_) {
     return {Verdict::Undecided, stateful, {}, {}};
   }
   const int w = address_bits > 0 ? address_bits : std::max(va->width, vb->width);
   // Memory indices zero-extend before truncation, regardless of source sign.
-  auto      fit_address
-      = [&](const lec::Val& v) { return lec::fit_to(tm_, lec::Val{v.term, v.width, address_bits > 0 ? false : v.is_signed}, w); };
+  auto fit_address = [&](const lec::Val& v) { return lec::fit_to(tm_, lec::Val{v.term, v.width, address_bits > 0 ? false : v.is_signed}, w); };
   auto refute = tm_.mkTerm(equal ? Kind::DISTINCT : Kind::EQUAL, {fit_address(*va), fit_address(*vb)});
   for (const auto& enable : enables) {
     auto v = val_of(enable);
@@ -932,23 +922,21 @@ Query_out Prover::address_relation(const hhds::Pin_class& a, const hhds::Pin_cla
   }
   return solve(refute, nodes, stateful || enc_stateful_);
 }
-Query_out Prover::equal_when(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables,
-                             int address_bits) {
+Query_out Prover::equal_when(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables, int address_bits) {
   return address_relation(a, b, enables, true, address_bits);
 }
-Query_out Prover::never_collide(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables,
-                                int address_bits) {
+Query_out Prover::never_collide(const hhds::Pin_class& a, const hhds::Pin_class& b, const std::vector<hhds::Pin_class>& enables, int address_bits) {
   return address_relation(a, b, enables, false, address_bits);
 }
 Query_out Prover::constant_bit(const hhds::Pin_class& pin, int bit, bool value) {
   bool stateful = false, unsupported = false;
-  int  nodes = cone_info(pin, stateful, unsupported);
+  int nodes = cone_info(pin, stateful, unsupported);
   if (bit < 0 || unsupported || (opts_.cone_max > 0 && nodes > opts_.cone_max)) {
     return {Verdict::Undecided, stateful, {}, {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
-  auto v           = val_of(pin);
+  enc_stateful_ = false;
+  auto v = val_of(pin);
   if (!v || enc_unsupported_ || bit >= v->width) {
     return {Verdict::Undecided, stateful, {}, {}};
   }
@@ -964,11 +952,10 @@ Term Prover::bv_of(int width, const Dlop& v) {
 }
 
 // Encode every pin's cone, fit each to `width`, and solve refute_of(terms).
-Query_out Prover::masked(const std::vector<hhds::Pin_class>&                                 pins,
-                         const std::function<std::optional<Term>(const std::vector<Term>&)>& refute_of, int width) {
+Query_out Prover::masked(const std::vector<hhds::Pin_class>& pins, const std::function<std::optional<Term>(const std::vector<Term>&)>& refute_of, int width) {
   absl::flat_hash_set<Key> seen;
-  int                      n  = 0;
-  bool                     st = false, unsup = false;
+  int n = 0;
+  bool st = false, unsup = false;
   for (const auto& p : pins) {
     cone_walk(0, p, seen, n, st, unsup);
   }
@@ -977,7 +964,7 @@ Query_out Prover::masked(const std::vector<hhds::Pin_class>&                    
     return {Verdict::Undecided, st, "", {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
+  enc_stateful_ = false;
   std::vector<Term> terms;
   for (const auto& p : pins) {
     auto v = val_of(p);
@@ -999,33 +986,30 @@ Query_out Prover::masked_const(const hhds::Pin_class& pin, int width, const Dlop
       {pin},
       [&](const std::vector<Term>& t) -> std::optional<Term> {
         const auto m = bv_of(width, mask);
-        return tm_.mkTerm(Kind::DISTINCT,
-                          {tm_.mkTerm(Kind::BITVECTOR_AND, {t[0], m}), tm_.mkTerm(Kind::BITVECTOR_AND, {bv_of(width, value), m})});
+        return tm_.mkTerm(Kind::DISTINCT, {tm_.mkTerm(Kind::BITVECTOR_AND, {t[0], m}), tm_.mkTerm(Kind::BITVECTOR_AND, {bv_of(width, value), m})});
       },
       width);
 }
 
-Query_out Prover::masked_relation(const hhds::Pin_class& a, const hhds::Pin_class& b, int width, const Dlop& mask,
-                                  bool complement) {
+Query_out Prover::masked_relation(const hhds::Pin_class& a, const hhds::Pin_class& b, int width, const Dlop& mask, bool complement) {
   return masked(
       {a, b},
       [&](const std::vector<Term>& t) -> std::optional<Term> {
-        const auto m    = bv_of(width, mask);
+        const auto m = bv_of(width, mask);
         const auto diff = tm_.mkTerm(Kind::BITVECTOR_AND, {tm_.mkTerm(Kind::BITVECTOR_XOR, {t[0], t[1]}), m});
         return tm_.mkTerm(Kind::DISTINCT, {diff, complement ? m : bv_const(width, 0)});
       },
       width);
 }
 
-Query_out Prover::bit_gate(const hhds::Pin_class& t, Ntype_op op, const hhds::Pin_class& a, const hhds::Pin_class& b,
-                           bool invert_b) {
+Query_out Prover::bit_gate(const hhds::Pin_class& t, Ntype_op op, const hhds::Pin_class& a, const hhds::Pin_class& b, bool invert_b) {
   if (op != Ntype_op::And && op != Ntype_op::Or && op != Ntype_op::Xor) {
     return {Verdict::Undecided, false, "", {}};
   }
   return masked(
       {t, a, b},
       [&](const std::vector<Term>& v) -> std::optional<Term> {
-        const auto rhs  = invert_b ? tm_.mkTerm(Kind::BITVECTOR_NOT, {v[2]}) : v[2];
+        const auto rhs = invert_b ? tm_.mkTerm(Kind::BITVECTOR_NOT, {v[2]}) : v[2];
         const auto kind = op == Ntype_op::And ? Kind::BITVECTOR_AND : op == Ntype_op::Or ? Kind::BITVECTOR_OR : Kind::BITVECTOR_XOR;
         return tm_.mkTerm(Kind::DISTINCT, {v[0], tm_.mkTerm(kind, {v[1], rhs})});
       },
@@ -1057,11 +1041,11 @@ Query_out Prover::bit_function(const hhds::Pin_class& target, const std::vector<
       1);
 }
 
-Query_out Prover::unchanged_under(const hhds::Pin_class& target, int width, const Dlop& mask, const Dlop& value,
-                                  const std::vector<hhds::Node_class>& window, const std::vector<hhds::Pin_class>& exits) {
+Query_out Prover::unchanged_under(const hhds::Pin_class& target, int width, const Dlop& mask, const Dlop& value, const std::vector<hhds::Node_class>& window,
+                                  const std::vector<hhds::Pin_class>& exits) {
   absl::flat_hash_set<Key> seen;
-  int                      n  = 0;
-  bool                     st = false, unsup = false;
+  int n = 0;
+  bool st = false, unsup = false;
   for (const auto& e : exits) {
     cone_walk(0, e, seen, n, st, unsup);
   }
@@ -1070,10 +1054,10 @@ Query_out Prover::unchanged_under(const hhds::Pin_class& target, int width, cons
     return {Verdict::Undecided, st, "", {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
+  enc_stateful_ = false;
   // The window's outputs: the only values re-encoded below.
   absl::flat_hash_set<hhds::Pin_class> inside;
-  std::vector<hhds::Pin_class>         outputs;
+  std::vector<hhds::Pin_class> outputs;
   for (const auto& node : window) {
     for (const auto& e : node.out_edges()) {
       if (inside.insert(e.driver).second) {
@@ -1110,9 +1094,9 @@ Query_out Prover::unchanged_under(const hhds::Pin_class& target, int width, cons
     }
   }
   // Replace, re-encode the window in order, read the exits, restore.
-  const auto                                   key_of = [](const hhds::Pin_class& p) { return Key{0, p.get_class_index()}; };
+  const auto key_of = [](const hhds::Pin_class& p) { return Key{0, p.get_class_index()}; };
   absl::flat_hash_map<Key, std::optional<Val>> saved;
-  const auto                                   save = [&](const hhds::Pin_class& p) {
+  const auto save = [&](const hhds::Pin_class& p) {
     const auto k = key_of(p);
     if (!saved.contains(k)) {
       const auto it = memo_.find(k);
@@ -1124,13 +1108,11 @@ Query_out Prover::unchanged_under(const hhds::Pin_class& target, int width, cons
     save(p);
   }
   const auto m = bv_of(width, mask);
-  const auto t
-      = lec::fit_to(tm_, lec::Val{tv->term, static_cast<int>(tv->term.getSort().getBitVectorSize()), tv->is_signed}, width);
-  const auto replaced   = tm_.mkTerm(Kind::BITVECTOR_OR,
-                                     {tm_.mkTerm(Kind::BITVECTOR_AND, {t, tm_.mkTerm(Kind::BITVECTOR_NOT, {m})}),
-                                      tm_.mkTerm(Kind::BITVECTOR_AND, {bv_of(width, value), m})});
+  const auto t = lec::fit_to(tm_, lec::Val{tv->term, static_cast<int>(tv->term.getSort().getBitVectorSize()), tv->is_signed}, width);
+  const auto replaced = tm_.mkTerm(Kind::BITVECTOR_OR, {tm_.mkTerm(Kind::BITVECTOR_AND, {t, tm_.mkTerm(Kind::BITVECTOR_NOT, {m})}),
+                                                        tm_.mkTerm(Kind::BITVECTOR_AND, {bv_of(width, value), m})});
   memo_[key_of(target)] = Val{replaced, width, tv->is_signed};
-  bool ok               = true;
+  bool ok = true;
   for (const auto& node : window) {
     for (const auto& e : node.out_edges()) {
       if (!ok) {
@@ -1166,18 +1148,17 @@ Query_out Prover::unchanged_under(const hhds::Pin_class& target, int width, cons
   for (size_t i = 0; i < exits.size(); ++i) {
     const int wa = static_cast<int>(before[i].term.getSort().getBitVectorSize());
     const int wb = static_cast<int>(after[i].term.getSort().getBitVectorSize());
-    const int w  = std::max(wa, wb);
-    differ.push_back(tm_.mkTerm(Kind::DISTINCT,
-                                {lec::fit_to(tm_, lec::Val{before[i].term, wa, before[i].is_signed}, w),
-                                 lec::fit_to(tm_, lec::Val{after[i].term, wb, after[i].is_signed}, w)}));
+    const int w = std::max(wa, wb);
+    differ.push_back(tm_.mkTerm(Kind::DISTINCT, {lec::fit_to(tm_, lec::Val{before[i].term, wa, before[i].is_signed}, w),
+                                                 lec::fit_to(tm_, lec::Val{after[i].term, wb, after[i].is_signed}, w)}));
   }
   const auto refute = differ.size() == 1 ? differ.front() : tm_.mkTerm(Kind::OR, differ);
   return solve(refute, n, st || enc_stateful_);
 }
 
 Query_out Prover::are_exclusive(const std::vector<hhds::Pin_class>& controls) {
-  bool                     st = false, unsup = false;
-  int                      n = 0;
+  bool st = false, unsup = false;
+  int n = 0;
   absl::flat_hash_set<Key> seen_pins;
   for (const auto& control : controls) {
     cone_walk(0, control, seen_pins, n, st, unsup);
@@ -1187,66 +1168,66 @@ Query_out Prover::are_exclusive(const std::vector<hhds::Pin_class>& controls) {
     return {Verdict::Undecided, st, "", {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
-  auto seen        = tm_.mkBoolean(false);
-  auto overlap     = tm_.mkBoolean(false);
+  enc_stateful_ = false;
+  auto seen = tm_.mkBoolean(false);
+  auto overlap = tm_.mkBoolean(false);
   for (const auto& control : controls) {
     auto value = val_of(control);
     if (!value || enc_unsupported_) {
       return {Verdict::Undecided, st || enc_stateful_, "", {}};
     }
     auto active = tm_.mkTerm(Kind::DISTINCT, {value->term, bv_const(value->width, 0)});
-    overlap     = tm_.mkTerm(Kind::OR, {overlap, tm_.mkTerm(Kind::AND, {seen, active})});
-    seen        = tm_.mkTerm(Kind::OR, {seen, active});
+    overlap = tm_.mkTerm(Kind::OR, {overlap, tm_.mkTerm(Kind::AND, {seen, active})});
+    seen = tm_.mkTerm(Kind::OR, {seen, active});
   }
   return solve(overlap, n, st || enc_stateful_);
 }
 
 Query_out Prover::is_onehot0(const hhds::Pin_class& sel) {
   bool st = false, unsup = false;
-  int  n = cone_info(sel, st, unsup);
+  int n = cone_info(sel, st, unsup);
   if (unsup || (opts_.cone_max > 0 && n > opts_.cone_max)) {
     return {Verdict::Undecided, st, "", {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
-  auto v           = val_of(sel);
+  enc_stateful_ = false;
+  auto v = val_of(sel);
   if (!v || enc_unsupported_) {
     return {Verdict::Undecided, st || enc_stateful_, "", {}};
   }
-  Term s      = v->term;
-  int  w      = static_cast<int>(s.getSort().getBitVectorSize());
-  Term sm1    = tm_.mkTerm(Kind::BITVECTOR_SUB, {s, bv_const(w, 1)});
-  Term andv   = tm_.mkTerm(Kind::BITVECTOR_AND, {s, sm1});
+  Term s = v->term;
+  int w = static_cast<int>(s.getSort().getBitVectorSize());
+  Term sm1 = tm_.mkTerm(Kind::BITVECTOR_SUB, {s, bv_const(w, 1)});
+  Term andv = tm_.mkTerm(Kind::BITVECTOR_AND, {s, sm1});
   Term refute = tm_.mkTerm(Kind::DISTINCT, {andv, bv_const(w, 0)});  // (sel & (sel-1)) != 0 -> >=2 bits set
   return solve(refute, n, st || enc_stateful_);
 }
 
 Query_out Prover::is_onehot(const hhds::Pin_class& sel) {
   bool st = false, unsup = false;
-  int  n = cone_info(sel, st, unsup);
+  int n = cone_info(sel, st, unsup);
   if (unsup || (opts_.cone_max > 0 && n > opts_.cone_max)) {
     return {Verdict::Undecided, st, "", {}};
   }
   enc_unsupported_ = false;
-  enc_stateful_    = false;
-  auto v           = val_of(sel);
+  enc_stateful_ = false;
+  auto v = val_of(sel);
   if (!v || enc_unsupported_) {
     return {Verdict::Undecided, st || enc_stateful_, "", {}};
   }
-  Term s       = v->term;
-  int  w       = static_cast<int>(s.getSort().getBitVectorSize());
-  Term sm1     = tm_.mkTerm(Kind::BITVECTOR_SUB, {s, bv_const(w, 1)});
-  Term andv    = tm_.mkTerm(Kind::BITVECTOR_AND, {s, sm1});
+  Term s = v->term;
+  int w = static_cast<int>(s.getSort().getBitVectorSize());
+  Term sm1 = tm_.mkTerm(Kind::BITVECTOR_SUB, {s, bv_const(w, 1)});
+  Term andv = tm_.mkTerm(Kind::BITVECTOR_AND, {s, sm1});
   Term not_oh0 = tm_.mkTerm(Kind::DISTINCT, {andv, bv_const(w, 0)});
   Term is_zero = tm_.mkTerm(Kind::EQUAL, {s, bv_const(w, 0)});
-  Term refute  = tm_.mkTerm(Kind::OR, {not_oh0, is_zero});  // >=2 bits OR 0 bits falsifies exactly-one
+  Term refute = tm_.mkTerm(Kind::OR, {not_oh0, is_zero});  // >=2 bits OR 0 bits falsifies exactly-one
   return solve(refute, n, st || enc_stateful_);
 }
 
 bool Prover::assume(const hhds::Pin_class& cond) {
   enc_unsupported_ = false;
-  auto v           = val_of(cond);
+  auto v = val_of(cond);
   if (!v || enc_unsupported_) {
     return false;
   }

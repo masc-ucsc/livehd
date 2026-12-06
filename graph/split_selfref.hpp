@@ -29,9 +29,8 @@ using Comb_dependency_cache = absl::flat_hash_map<std::pair<hhds::Gid, uint32_t>
 // `cycle_gone` (optional) is set when the splitter's own stop check (comb_pin_depends_on, after the
 // last rewrite round) already proved that `driver` no longer reaches `buffer`: the caller needs no second
 // check of the same pair on the same graph. False means the cycle may remain (nothing proved it).
-int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, const hhds::Pin_class& driver,
-                              const std::vector<hhds::Node_class>& early_readers, Comb_dependency_cache* dependencies = nullptr,
-                              bool* cycle_gone = nullptr);
+int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, const hhds::Pin_class& driver, const std::vector<hhds::Node_class>& early_readers,
+                              Comb_dependency_cache* dependencies = nullptr, bool* cycle_gone = nullptr);
 
 // Does `driver`'s backward cone still reach `target` COMBINATIONALLY? State and
 // memories are scheduling boundaries. A `Sub` is NOT: a pure-comb call is seen
@@ -45,8 +44,7 @@ int split_packed_selfref_wire(hhds::Graph* g, const hhds::Node_class& buffer, co
 // uses to decide whether to ATTEMPT a split (there an over-approximation only
 // widens the cone it hands the splitter). A wire can therefore be split and then
 // correctly report no residual self dependency here.
-[[nodiscard]] bool comb_pin_depends_on(const hhds::Pin_class& driver, const hhds::Node_class& target,
-                                       Comb_dependency_cache* dependencies = nullptr);
+[[nodiscard]] bool comb_pin_depends_on(const hhds::Pin_class& driver, const hhds::Node_class& target, Comb_dependency_cache* dependencies = nullptr);
 
 // Break a false combinational loop that runs THROUGH a pure-comb sub-instance:
 // inline the offending instance into `g` so the cycle becomes ordinary logic
@@ -116,7 +114,7 @@ void word_level_cycle_nodes(hhds::Graph* g, bool strict, absl::flat_hash_set<hhd
 // those nodes are ALSO appended to `order` (that same ascending tail), because
 // a writer must still emit them: omitting a statement is worse than emitting it
 // out of order. A caller that wants to refuse instead inspects `residual`.
-void comb_emit_order(hhds::Graph* g, std::vector<hhds::Node_class>& order,
-                     absl::flat_hash_set<hhds::Node_class>* cut_subs = nullptr, std::vector<hhds::Node_class>* residual = nullptr);
+void comb_emit_order(hhds::Graph* g, std::vector<hhds::Node_class>& order, absl::flat_hash_set<hhds::Node_class>* cut_subs = nullptr,
+                     std::vector<hhds::Node_class>* residual = nullptr);
 
 }  // namespace livehd::graph_util

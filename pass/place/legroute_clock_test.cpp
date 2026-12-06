@@ -8,13 +8,13 @@
 namespace livehd::placement::lr {
 TEST(LegrouteClock, ChargeIsTheSpineTreeOfTheClockSinkTiles) {
   physical::Technology tech;
-  physical::Floorplan  fp;
-  Legroute_options     options;
-  Design               design{tech, fp, options};
-  Grid                 grid;
-  fp.dbu      = 1;
-  grid.cols   = 2;
-  grid.rows   = 5;
+  physical::Floorplan fp;
+  Legroute_options options;
+  Design design{tech, fp, options};
+  Grid grid;
+  fp.dbu = 1;
+  grid.cols = 2;
+  grid.rows = 5;
   grid.tile_w = 100;
   grid.tile_h = 2;
   Net clk;
@@ -25,12 +25,12 @@ TEST(LegrouteClock, ChargeIsTheSpineTreeOfTheClockSinkTiles) {
   clk.driver = 0;
   // flops in rows 1, 2, 3 of column 0 and row 1 of column 1
   for (const int tile : {2, 4, 6, 3}) {
-    const auto index  = fp.components.size();
-    const auto name   = "flop" + std::to_string(index);
-    auto&      master = tech.macros[name];
-    master.width      = 10;
-    master.height     = 1;
-    master.klass      = "CORE";
+    const auto index = fp.components.size();
+    const auto name = "flop" + std::to_string(index);
+    auto& master = tech.macros[name];
+    master.width = 10;
+    master.height = 1;
+    master.klass = "CORE";
     Ann_place pose(double(grid.left(grid.col(tile)) + 10), double(grid.bottom(grid.row(tile))), 10, 1);
     pose.status = physical::Status::PLACED;
     fp.components.push_back({name, name, pose});
@@ -53,15 +53,15 @@ TEST(LegrouteClock, ChargeIsTheSpineTreeOfTheClockSinkTiles) {
   EXPECT_EQ(charge.h, (std::vector<int>{0, 0, 0, 0, 0, 0, 1, 1, 0, 0}));
   // a signal net, a power net and a clock net with a single pin are not charged
   Design other{tech, fp, options};
-  other.macro   = design.macro;
-  other.cell    = design.cell;
+  other.macro = design.macro;
+  other.cell = design.cell;
   other.movable = design.movable;
-  Net signal    = clk, power = clk, lone;
-  signal.clock  = false;
-  power.power   = true;
-  lone.clock    = true;
-  lone.pins     = {clk.pins[1]};
-  other.nets    = {signal, power, lone};
+  Net signal = clk, power = clk, lone;
+  signal.clock = false;
+  power.power = true;
+  lone.clock = true;
+  lone.pins = {clk.pins[1]};
+  other.nets = {signal, power, lone};
   const auto none = clock_tree_charge(other, grid, 4);
   EXPECT_EQ(none.v, std::vector<int>(grid.size(), 0));
   EXPECT_EQ(none.h, std::vector<int>(grid.size(), 0));

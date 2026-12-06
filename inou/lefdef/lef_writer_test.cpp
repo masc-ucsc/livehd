@@ -9,8 +9,8 @@
 namespace livehd::physical {
 namespace {
 constexpr const char* kTlef = "inou/lefdef/tests/data/sky130hd.tlef";
-constexpr const char* kLef  = "inou/lefdef/tests/data/sky130hd.lef";
-std::string           temp_lef(const std::string& name, const std::string& text) {
+constexpr const char* kLef = "inou/lefdef/tests/data/sky130hd.lef";
+std::string temp_lef(const std::string& name, const std::string& text) {
   const auto path = std::filesystem::path(testing::TempDir()) / name;
   std::ofstream(path) << text;
   return path.string();
@@ -52,31 +52,29 @@ void expect_same_macro(const Macro& a, const Macro& b) {
 }
 Macro block() {
   Macro m;
-  m.klass        = "BLOCK";
-  m.width        = 2.5;
-  m.height       = 1.25;
-  m.origin_x     = -0.005;
-  m.origin_y     = 0.01;
-  m.symmetry_x   = true;
-  m.fixed_mask   = true;
+  m.klass = "BLOCK";
+  m.width = 2.5;
+  m.height = 1.25;
+  m.origin_x = -0.005;
+  m.origin_y = 0.01;
+  m.symmetry_x = true;
+  m.fixed_mask = true;
   m.pins["d[0]"] = {
-      "OUTPUT",
-      "SIGNAL",
-      {{"met2", {0.1, 0.2, 0.24, 1.0}}, {"met1", {-0.05, 0.3, 0.2, 0.44}}}
+      "OUTPUT", "SIGNAL", {{"met2", {0.1, 0.2, 0.24, 1.0}}, {"met1", {-0.05, 0.3, 0.2, 0.44}}}
   };
-  m.pins["VSS"]           = {"INOUT", "GROUND", {}};
-  m.pins["zero_area"]     = {"INPUT", "SIGNAL", {{"met1", {0.1, 0.2, 0.1, 0.25}}}};
-  m.symmetry_r90          = true;
-  auto& pin               = m.pins.at("d[0]");
+  m.pins["VSS"] = {"INOUT", "GROUND", {}};
+  m.pins["zero_area"] = {"INPUT", "SIGNAL", {{"met1", {0.1, 0.2, 0.1, 0.25}}}};
+  m.symmetry_r90 = true;
+  auto& pin = m.pins.at("d[0]");
   pin.must_join_all_ports = true;
-  pin.tristate            = true;
+  pin.tristate = true;
   // The parser unescapes quoted strings, so quotes and backslashes must be written escaped.
   m.properties.push_back({"LHD_NOTE", R"(a\b "quoted" c:\)", 'S'});
   pin.ports = {
       {0, "CORE"},
       {1, "BUMP"}
   };
-  pin.shape       = "ABUTMENT";
+  pin.shape = "ABUTMENT";
   pin.antenna[""] = {
       {"ANTENNADIFFAREA", "", 0.000003}
   };
@@ -97,7 +95,7 @@ Macro block() {
 }
 }  // namespace
 TEST(LefWriter, RoundTripsLibraryMacrosThroughTheParser) {
-  const auto                   library = read_lef({kTlef, kLef});
+  const auto library = read_lef({kTlef, kLef});
   std::map<std::string, Macro> written;
   for (const auto& [name, macro] : library.macros) {
     written.emplace("__lhd_rt_" + name, macro);
@@ -122,10 +120,10 @@ TEST(LefWriter, RoundTripsLibraryMacrosThroughTheParser) {
 }
 TEST(LefWriter, PrintsExactDecimalMicrons) {
   Macro m;
-  m.klass         = "CORE";
-  m.width         = 1.23425;
-  m.height        = 0.27;
-  m.pins["A"]     = {"INPUT", "SIGNAL", {{"M1", {-0.0025, 0.00025, 0.018, 0.25}}}};
+  m.klass = "CORE";
+  m.width = 1.23425;
+  m.height = 0.27;
+  m.pins["A"] = {"INPUT", "SIGNAL", {{"M1", {-0.0025, 0.00025, 0.018, 0.25}}}};
   const auto asap = write_lef_macros(
       {
           {"cell", m}
@@ -143,8 +141,8 @@ TEST(LefWriter, PrintsExactDecimalMicrons) {
                    1000),
                std::invalid_argument);
   m.pins["A"].shapes.front().rect = {-0.002, 0.001, 0.018, 0.25};
-  m.width                         = 6.44;
-  const auto hd                   = write_lef_macros(
+  m.width = 6.44;
+  const auto hd = write_lef_macros(
       {
           {"cell", m}
   },
@@ -184,13 +182,12 @@ TEST(LefWriter, RefusesGeometryItCannotWriteExactly) {
                std::invalid_argument);
 }
 TEST(LefWriter, DuplicateMacroNameAbortsTheLibraryRead) {
-  auto       library = read_lef({kTlef, kLef});
-  const auto path    = temp_lef("duplicate.lef",
-                             write_lef_macros(
-                                 {
-                                     {"sky130_fd_sc_hd__inv_1", library.macros.at("sky130_fd_sc_hd__inv_1")}
+  auto library = read_lef({kTlef, kLef});
+  const auto path = temp_lef("duplicate.lef", write_lef_macros(
+                                                  {
+                                                      {"sky130_fd_sc_hd__inv_1", library.macros.at("sky130_fd_sc_hd__inv_1")}
   },
-                                 1000));
+                                                  1000));
   try {
     (void)read_lef({kTlef, kLef, path});
     FAIL() << "duplicate macro accepted";

@@ -1,7 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "gui_render.hpp"
 #include "gui_session.hpp"
-#include "gui_worker.hpp"
 
 #include <arpa/inet.h>
 #include <netinet/in.h>
@@ -23,6 +21,8 @@
 #include <thread>
 
 #include "gtest/gtest.h"
+#include "gui_render.hpp"
+#include "gui_worker.hpp"
 #include "rapidjson/document.h"
 
 using namespace livehd::placement::gui;
@@ -34,14 +34,14 @@ int port_of(const std::string& url) { return std::stoi(url.substr(url.find("127.
 std::string http(int port, const std::string& method, const std::string& target, const std::string& body = "") {
   const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
   sockaddr_in a{};
-  a.sin_family      = AF_INET;
-  a.sin_port        = htons(uint16_t(port));
+  a.sin_family = AF_INET;
+  a.sin_port = htons(uint16_t(port));
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
   EXPECT_EQ(::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof(a)), 0);
   const std::string req = method + " " + target + " HTTP/1.1\r\nHost: x\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
   EXPECT_EQ(::send(fd, req.data(), req.size(), 0), ssize_t(req.size()));
   std::string out;
-  char        buf[4096];
+  char buf[4096];
   for (;;) {
     const auto n = ::recv(fd, buf, sizeof(buf), 0);
     if (n <= 0) {
@@ -55,22 +55,27 @@ std::string http(int port, const std::string& method, const std::string& target,
 std::string body_of(const std::string& r) { return r.substr(r.find("\r\n\r\n") + 4); }
 
 std::shared_ptr<Scene> scene() {
-  auto s        = std::make_shared<Scene>();
-  s->phase      = "final";
-  s->die        = {0, 0, 1000, 1000};
+  auto s = std::make_shared<Scene>();
+  s->phase = "final";
+  s->die = {0, 0, 1000, 1000};
   s->dbu_per_um = 1000;
-  s->nodes      = {{"c0", Kind::cell, true, 10, 10}, {"c1", Kind::cell, true, 10, 10}, {"ram", Kind::macro, true, 100, 100}, {"a", Kind::io, false, 0, 0}};
+  s->nodes = {
+      { "c0",  Kind::cell,  true,  10,  10},
+      { "c1",  Kind::cell,  true,  10,  10},
+      {"ram", Kind::macro,  true, 100, 100},
+      {  "a",    Kind::io, false,   0,   0}
+  };
   s->build_index();
   return s;
 }
 }  // namespace
 
 TEST(GuiSession, ServesPageStateAndRejectsMissingToken) {
-  Session     s(Config{.open_browser = false, .interactive = true});
+  Session s(Config{.open_browser = false, .interactive = true});
   std::string err;
   ASSERT_TRUE(s.start(&err)) << err;
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   EXPECT_NE(http(port, "GET", "/", "").find("403"), std::string::npos);
   EXPECT_NE(http(port, "GET", "/?t=wrong", "").find("403"), std::string::npos);
   const auto page = http(port, "GET", "/?" + t, "");
@@ -119,7 +124,9 @@ TEST(GuiSession, StopsAnAdmittedWorkerWhenTheCombinedSessionExceedsItsBudget) {
 TEST(GuiSession, RoutedWorkerRequiresPositivePoseAndLegalityChecks) {
   Config proposal_config;
   proposal_config.open_browser = false;
-  proposal_config.score = {{"negative_wns_ps", {1., 250.}}};
+  proposal_config.score = {
+      {"negative_wns_ps", {1., 250.}}
+  };
   auto proposal = std::make_shared<Session>(proposal_config);
   const double x[] = {0, 100, 124, 900}, y[] = {0, 100, 397, 900};
   proposal->begin_phase(scene(), x, y, 4);
@@ -144,8 +151,9 @@ exit 1
     std::string_view which(stage);
     std::string checks;
     if (which != "missing") {
-      checks = std::format(R"(,"placement_checks":{{"applied_macro_poses":"passed","routed_macro_poses":"{}","final_legality":"{}","legalization_failure_counts":[0,1,0]}})",
-                           which == "moved" ? "failed" : "passed", which == "illegal" ? "not_run" : "passed");
+      checks = std::format(
+          R"(,"placement_checks":{{"applied_macro_poses":"passed","routed_macro_poses":"{}","final_legality":"{}","legalization_failure_counts":[0,1,0]}})",
+          which == "moved" ? "failed" : "passed", which == "illegal" ? "not_run" : "passed");
     }
     std::string_view row_metrics, timing;
     if (which == "measured" || which == "stale_timing" || which == "wrong_timing") {
@@ -159,7 +167,8 @@ exit 1
       timing = R"(,"setup_timing":{"status":"unavailable","reason":"no constrained setup path"})";
     }
     const char* drc = which == "missing_drc" ? "" : which == "cutoff" ? R"(,"drc":1000)" : R"(,"drc":0)";
-    ASSERT_TRUE(std::ofstream(root / "input.json") << R"({"row":{"status":"routed")" << drc << row_metrics << R"(},"inputs":{},"openroad_exit":0)" << checks << timing << "}");
+    ASSERT_TRUE(std::ofstream(root / "input.json") << R"({"row":{"status":"routed")" << drc << row_metrics << R"(},"inputs":{},"openroad_exit":0)" << checks
+                                                   << timing << "}");
     Replay_worker worker(cfg, root, stage, proposal, 1, {});
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (!worker.terminal() && std::chrono::steady_clock::now() < deadline) {
@@ -173,7 +182,7 @@ exit 1
     EXPECT_EQ(row["result"].IsNull(), !valid);
     if (valid) {
       const auto& summary = row["result"]["summary"];
-      const auto& q       = summary["quality"];
+      const auto& q = summary["quality"];
       EXPECT_STREQ(summary["timing"]["model"].GetString(), "final_downstream_sta");
       EXPECT_TRUE(summary["routing"]["overflow_bin_share"].IsNull());
       if (which == "measured") {
@@ -191,8 +200,11 @@ exit 1
     }
     if (!valid) {
       const std::string reason = row["reason"].GetString();
-      const auto expected = which == "missing" ? "missing placement checks" : which == "moved" ? "routed_macro_poses"
-                            : which == "illegal" ? "final_legality" : (which == "missing_drc" || which == "cutoff") ? "final DRC" : "final setup measurement";
+      const auto expected = which == "missing"                              ? "missing placement checks"
+                            : which == "moved"                              ? "routed_macro_poses"
+                            : which == "illegal"                            ? "final_legality"
+                            : (which == "missing_drc" || which == "cutoff") ? "final DRC"
+                                                                            : "final setup measurement";
       EXPECT_NE(reason.find(expected), std::string::npos) << reason;
     }
   }
@@ -205,8 +217,8 @@ TEST(GuiSession, StopServingAnswersWhatIsInFlightAndStartServesAgainOnTheSamePor
   // the exec fails).
   Session s(Config{.open_browser = false, .interactive = true});
   ASSERT_TRUE(s.start());
-  const int  port = port_of(s.url());
-  const auto t    = "t=" + s.token();
+  const int port = port_of(s.url());
+  const auto t = "t=" + s.token();
   std::vector<std::string> answers(16);
   std::vector<std::thread> clients;
   for (auto& answer : answers) {
@@ -221,10 +233,10 @@ TEST(GuiSession, StopServingAnswersWhatIsInFlightAndStartServesAgainOnTheSamePor
     EXPECT_EQ(body_of(answer), R"({"ok":true})");
   }
   {  // stopped: the port refuses a connection
-    const int   fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};
-    a.sin_family      = AF_INET;
-    a.sin_port        = htons(uint16_t(port));
+    a.sin_family = AF_INET;
+    a.sin_port = htons(uint16_t(port));
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     EXPECT_NE(::connect(fd, reinterpret_cast<sockaddr*>(&a), sizeof(a)), 0);
     ::close(fd);
@@ -240,7 +252,7 @@ TEST(GuiSession, QuantizedFramesCoverTheDieInFourBytesPerNode) {
   Session s(Config{.open_browser = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {0, 500, 1000, 250}, y[4] = {0, 500, 1000, 750};  // die 0..1000
   s.begin_phase(scene(), x, y, 4);
   const auto q = body_of(http(port, "GET", "/frame?q=16&" + t));
@@ -259,7 +271,7 @@ TEST(GuiSession, HashIndexNamesResolveToNodeNames) {
   Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
   const auto moved = http(port, "POST", "/cmd?" + t, R"({"cmd":"move","nodes":["#1"],"x":[50],"y":[60],"final":true})");
@@ -279,7 +291,8 @@ TEST(GuiSession, HashIndexNamesResolveToNodeNames) {
 TEST(GuiSession, MacroMetadataJoinsTheSelectedFrameWithOtherPassRecords) {
   Config cfg;
   cfg.open_browser = false;
-  cfg.intent = R"([{"class":"livehd.sim.tuning","design":"chip","knobs":{"dirty":true},"source_cookie":18446744073709551615},{"class":"livehd.placement.state","design":"chip","id":"old"}])";
+  cfg.intent
+      = R"([{"class":"livehd.sim.tuning","design":"chip","knobs":{"dirty":true},"source_cookie":18446744073709551615},{"class":"livehd.placement.state","design":"chip","id":"old"}])";
   Session session(cfg);
   auto model = scene();
   model->design = "chip";
@@ -326,13 +339,17 @@ TEST(GuiSession, ReplayIdentityUsesThisDesignsPlacementInputs) {
     s.begin_phase(model, x, y, 4);
     rapidjson::Document d;
     d.Parse(s.state_json().c_str());
-    return std::array<std::string, 3>{
-        d["source_identity"].GetString(), d["input_identity"].GetString(), d["baseline_identity"].GetString()};
+    return std::array<std::string, 3>{d["source_identity"].GetString(), d["input_identity"].GetString(), d["baseline_identity"].GetString()};
   };
   const std::string hint = R"({"class":"livehd.placement.hints","design":"chip","id":"arrangement"})";
   const std::string state = R"({"class":"livehd.placement.state","design":"chip","id":"poses"})";
   const auto expected = identities("[" + hint + "," + state + "]");
-  EXPECT_EQ(expected, identities("[" + state + R"(,{"class":"livehd.sim.tuning","id":"sim"},{"class":"livehd.placement.hints","design":"elsewhere"},{"class":"livehd.placement.hint_results","design":"chip"},)" + hint + "]"));
+  EXPECT_EQ(
+      expected,
+      identities(
+          "[" + state
+          + R"(,{"class":"livehd.sim.tuning","id":"sim"},{"class":"livehd.placement.hints","design":"elsewhere"},{"class":"livehd.placement.hint_results","design":"chip"},)"
+          + hint + "]"));
   for (const auto& changed : {identities("[" + hint + "]"), identities("[" + state + "]")}) {
     for (size_t i = 0; i < expected.size(); ++i) {
       EXPECT_NE(changed[i], expected[i]);
@@ -343,7 +360,8 @@ TEST(GuiSession, ReplayIdentityUsesThisDesignsPlacementInputs) {
 TEST(GuiSession, ClearingPlacementIntentPreservesOtherDesignMetadata) {
   Config cfg;
   cfg.open_browser = false;
-  cfg.intent = R"([{"class":"sim","id":"keep","z":[2,1]},{"class":"livehd.placement.hints","design":"chip","id":"obsolete"},{"class":"livehd.placement.hints","design":"other","id":"untouched"}])";
+  cfg.intent
+      = R"([{"class":"sim","id":"keep","z":[2,1]},{"class":"livehd.placement.hints","design":"chip","id":"obsolete"},{"class":"livehd.placement.hints","design":"other","id":"untouched"}])";
   Session session(cfg);
   auto model = scene();
   model->design = "chip";
@@ -388,10 +406,14 @@ TEST(GuiSession, MacroMeshUsesExactHierarchyAndRequestedSlots) {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
   }
   rapidjson::Document selection, screened;
-  selection.Parse(session.agent_call(R"({"cmd":"inspect","what":"members","kind":"macros","hierarchy":"core0",
-                                         "chunk":"west","source_file":"Bank.prp","highlight":true})").c_str());
-  screened.Parse(session.agent_call(R"({"cmd":"screen","branches":{"banks":{"mesh":{"columns":2,"origin_dbu":[300,600],
-                                        "gap_dbu":[20,0],"members":{"kind":"macros","chunk":"west","hierarchy":"core0"}}}}})").c_str());
+  selection.Parse(session
+                      .agent_call(R"({"cmd":"inspect","what":"members","kind":"macros","hierarchy":"core0",
+                                         "chunk":"west","source_file":"Bank.prp","highlight":true})")
+                      .c_str());
+  screened.Parse(session
+                     .agent_call(R"({"cmd":"screen","branches":{"banks":{"mesh":{"columns":2,"origin_dbu":[300,600],
+                                        "gap_dbu":[20,0],"members":{"kind":"macros","chunk":"west","hierarchy":"core0"}}}}})")
+                     .c_str());
   session.submit(R"({"cmd":"finish"})");
   ASSERT_TRUE(selection.IsObject() && selection["ok"] == true);
   EXPECT_EQ(selection["count"].GetUint(), 2u);
@@ -405,11 +427,11 @@ TEST(GuiSession, MacroMeshUsesExactHierarchyAndRequestedSlots) {
 
 TEST(GuiSession, FrontDoorShapesRepliesResolvesTargetsAndFixesCriteria) {
   auto s = scene();  // c0, c1 (cells), ram (macro), a (io)
-  s->nodes[0].name   = "core.alu.g1";
+  s->nodes[0].name = "core.alu.g1";
   s->nodes[0].master = "XOR2x1";
   s->set_source(s->nodes[0], "rtl/ALU.prp", 12);
   s->nodes[1].name = "core.q";
-  s->nodes[1].seq  = true;
+  s->nodes[1].seq = true;
   s->set_source(s->nodes[1], "rtl/ALU.prp", 20);
   s->build_index();
   const double x[] = {100, 200, 400, 500}, y[] = {100, 200, 400, 0};
@@ -496,8 +518,7 @@ TEST(GuiSession, FrontDoorShapesRepliesResolvesTargetsAndFixesCriteria) {
   refused(R"({"cmd":"try","where":"name:ghost","action":"move","dx_um":1})", "at least one object");
   refused(R"({"cmd":"try","where":"regs","action":"move"})", "dx_um, dy_um or to_um");
   refused(R"({"cmd":"try","where":"src:ALU.prp:12","action":"adder","adder":"brent"})", "let the flow finish");
-  refused(R"({"cmd":"try","candidates":{"x":{"action":"move","dx_um":1},"y":{"action":"adder","adder":"rca"}},"where":"regs"})",
-          "share an engine");
+  refused(R"({"cmd":"try","candidates":{"x":{"action":"move","dx_um":1},"y":{"action":"adder","adder":"rca"}},"where":"regs"})", "share an engine");
 }
 
 TEST(GuiSession, QueuedRelationshipsBindNamesAndResolveInOrder) {
@@ -510,9 +531,7 @@ TEST(GuiSession, QueuedRelationshipsBindNamesAndResolveInOrder) {
     reply.Parse<rapidjson::kParseFullPrecisionFlag>(session.agent_call(command).c_str());
     return reply;
   };
-  auto status = [&](uint64_t sequence) {
-    return call(s, std::format(R"({{"cmd":"command_status","sequence":{}}})", sequence));
-  };
+  auto status = [&](uint64_t sequence) { return call(s, std::format(R"({{"cmd":"command_status","sequence":{}}})", sequence)); };
   const auto placed = call(s, R"({"cmd":"cmd","command":{"cmd":"place_positions","nodes":["c1"],"x":[200],"y":[200]}})")["sequence"].GetUint64();
   s.poll(0, x, y, 4, {});
   const auto once = status(placed);
@@ -525,7 +544,12 @@ TEST(GuiSession, QueuedRelationshipsBindNamesAndResolveInOrder) {
   EXPECT_FALSE(call(s, R"({"cmd":"batch","moves":[{"cmd":"move","nodes":["#1"],"align":"right","reference":"#oops"}]})")["ok"].GetBool());
   const auto first = call(s, R"({"cmd":"move","nodes":["#1"],"dx":[10.25],"dy":[0],"final":false})")["sequence"].GetUint64();
   const auto stale = call(s, std::format(R"({{"cmd":"cmd","expect":{{"frame":{}}},"command":{{"cmd":"policy","fast":true}}}})", frame))["sequence"].GetUint64();
-  const auto second = call(s, R"({"cmd":"batch","moves":[{"cmd":"move","nodes":["#1"],"dx":[3.5],"dy":[-1]},{"cmd":"move","nodes":["ram"],"align":"right_of","reference":"#1","gap":1.25}]})")["sequence"].GetUint64();
+  const auto second
+      = call(
+            s,
+            R"({"cmd":"batch","moves":[{"cmd":"move","nodes":["#1"],"dx":[3.5],"dy":[-1]},{"cmd":"move","nodes":["ram"],"align":"right_of","reference":"#1","gap":1.25}]})")
+            ["sequence"]
+                .GetUint64();
   EXPECT_STREQ(status(second)["status"].GetString(), "queued");
   EXPECT_TRUE(call(s, R"({"cmd":"export","what":"relationships"})")["moves"].Empty());
   s.poll(1, x, y, 4, {});
@@ -549,7 +573,8 @@ TEST(GuiSession, QueuedRelationshipsBindNamesAndResolveInOrder) {
   halos->halo_y = 9;
   Session other(Config{.open_browser = false, .start_paused = false});
   other.begin_phase(halos, x, y, 4);
-  const auto proposal = call(other, R"({"cmd":"explore","tier":"T0","patch":{"cmd":"move","nodes":["c0"],"align":"right_of","reference":"ram","edges":"halo","gap":5}})");
+  const auto proposal
+      = call(other, R"({"cmd":"explore","tier":"T0","patch":{"cmd":"move","nodes":["c0"],"align":"right_of","reference":"ram","edges":"halo","gap":5}})");
   ASSERT_TRUE(proposal["ok"].GetBool());
   const auto id = proposal["id"].GetString();
   const auto cell = call(other, std::format(R"({{"cmd":"describe","target":"{}","name":"c0"}})", id));
@@ -567,7 +592,7 @@ TEST(GuiSession, AgentQueryAndScreenshot) {
   Session s(Config{.open_browser = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 200, 300, 400}, y[4] = {5, 600, 700, 800};
   s.begin_phase(scene(), x, y, 4);
   const auto one = body_of(http(port, "GET", "/query?name=ram&" + t));
@@ -585,7 +610,7 @@ TEST(GuiSession, StartsPausedAndRunReleasesGate) {
   Session s(Config{.open_browser = false, .interactive = true});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
   std::atomic<bool> through{false};
@@ -658,23 +683,26 @@ TEST(GuiSession, SamePoseAndIterationCannotReuseAnotherOptimizerState) {
   const auto second = read();
   EXPECT_STREQ(first["placement_identity"].GetString(), second["placement_identity"].GetString());
   EXPECT_STRNE(first["baseline_identity"].GetString(), second["baseline_identity"].GetString());
-  auto request = std::format(R"({{"cmd":"explore","tier":"T0","patch":[],"expect":{{"frame":{},"baseline":"{}"}}}})",
-                             second["frame"].GetUint64(), first["baseline_identity"].GetString());
+  auto request = std::format(R"({{"cmd":"explore","tier":"T0","patch":[],"expect":{{"frame":{},"baseline":"{}"}}}})", second["frame"].GetUint64(),
+                             first["baseline_identity"].GetString());
   auto reply = session.agent_call(request);
   EXPECT_NE(reply.find("stale baseline"), std::string::npos) << reply;
 }
 
 TEST(GuiSession, MovePinsByNameApplyAtPollAndTraceKeepsOnlyFinalMoves) {
   const auto trace = std::filesystem::temp_directory_path() / ("gui_trace_" + std::to_string(::getpid()) + ".jsonl");
-  Session    s(Config{.open_browser = false, .interactive = true, .trace_path = trace.string(), .start_paused = false});
+  Session s(Config{.open_browser = false, .interactive = true, .trace_path = trace.string(), .start_paused = false});
   ASSERT_TRUE(s.start());
-  const int    port = port_of(s.url());
-  const auto   t    = "t=" + s.token();
+  const int port = port_of(s.url());
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
   EXPECT_EQ(http(port, "POST", "/cmd?" + t, R"({"cmd":"move","nodes":["c1"],"x":[500],"y":[600],"final":false})").find("200 OK") != std::string::npos, true);
-  EXPECT_EQ(http(port, "POST", "/cmd?" + t, R"({"cmd":"move","nodes":["c1","ram"],"x":[510,20],"y":[610,30],"final":true})").find("200 OK") != std::string::npos, true);
-  EXPECT_EQ(http(port, "POST", "/cmd?" + t, R"({"cmd":"move","nodes":["a"],"x":[1],"y":[1]})").find("200 OK") != std::string::npos, true);  // IO: ignored
+  EXPECT_EQ(
+      http(port, "POST", "/cmd?" + t, R"({"cmd":"move","nodes":["c1","ram"],"x":[510,20],"y":[610,30],"final":true})").find("200 OK") != std::string::npos,
+      true);
+  EXPECT_EQ(http(port, "POST", "/cmd?" + t, R"({"cmd":"move","nodes":["a"],"x":[1],"y":[1]})").find("200 OK") != std::string::npos,
+            true);  // IO: ignored
   const auto edits = s.poll(10, x, y, 4, {});
   ASSERT_EQ(edits.pins.size(), 2u);
   for (const auto& p : edits.pins) {
@@ -711,7 +739,11 @@ TEST(GuiSession, DragAcrossPinnedMacrosPreservesTheirAnchorsAndRestoresEnforceme
   Session s(Config{.open_browser = false, .start_paused = false});
   auto sc = scene();
   sc->phase = "macro";
-  sc->nodes = {{"drag", Kind::macro, true, 60, 60}, {"a", Kind::macro, true, 60, 60}, {"b", Kind::macro, true, 60, 60}};
+  sc->nodes = {
+      {"drag", Kind::macro, true, 60, 60},
+      {   "a", Kind::macro, true, 60, 60},
+      {   "b", Kind::macro, true, 60, 60}
+  };
   sc->halo_x = sc->halo_y = 10;
   sc->build_index();
   double x[] = {100, 300, 600}, y[] = {100, 100, 100};
@@ -750,9 +782,8 @@ TEST(GuiSession, DragAcrossPinnedMacrosPreservesTheirAnchorsAndRestoresEnforceme
     }
     if (iter >= 3) {
       const int restored = iter == 3 ? 1 : 2;
-      EXPECT_TRUE(std::any_of(edits.pins.begin(), edits.pins.end(), [&](const auto& p) {
-        return p.node == restored && p.x == x[restored] && p.y == y[restored];
-      }));
+      EXPECT_TRUE(
+          std::any_of(edits.pins.begin(), edits.pins.end(), [&](const auto& p) { return p.node == restored && p.x == x[restored] && p.y == y[restored]; }));
     }
   };
   step(2, 300, "a");  // body overlap
@@ -773,11 +804,13 @@ TEST(GuiSession, DragAcrossPinnedMacrosPreservesTheirAnchorsAndRestoresEnforceme
 TEST(GuiSession, AMacroPinnedInTheMacroPhaseIsNotSentToThePhaseWhereItIsFixed) {
   Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
   ASSERT_TRUE(s.start());
-  const int    port = port_of(s.url());
-  const auto   t    = "t=" + s.token();
+  const int port = port_of(s.url());
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
-  EXPECT_EQ(http(port, "POST", "/cmd?" + t, R"({"cmd":"move","nodes":["c1","ram"],"x":[510,20],"y":[610,30],"final":true})").find("200 OK") != std::string::npos, true);
+  EXPECT_EQ(
+      http(port, "POST", "/cmd?" + t, R"({"cmd":"move","nodes":["c1","ram"],"x":[510,20],"y":[610,30],"final":true})").find("200 OK") != std::string::npos,
+      true);
   ASSERT_EQ(s.poll(10, x, y, 4, {}).pins.size(), 2u);
   // The final phase: the macro is a fixed obstacle now (the solver rejects a pin on it), the cell is still held.
   auto fixed = scene();
@@ -798,9 +831,12 @@ TEST(GuiSession, StageSwitchOffBlocksAndTogglingOnReleases) {
   Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
-  s.set_stages({{"fp", true, true}, {"final", false, true}});
+  s.set_stages({
+      {   "fp",  true, true},
+      {"final", false, true}
+  });
   s.begin_phase(scene(), x, y, 4);
   s.gate("fp", x, y, 4, {});  // on: passes
   std::atomic<bool> through{false};
@@ -820,7 +856,7 @@ TEST(GuiSession, FinishUnblocksEverything) {
   Session s(Config{.open_browser = false, .interactive = true});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
   std::thread flow([&] {
@@ -836,9 +872,12 @@ TEST(GuiSession, RunAtGpEndExtendsThenPausesAgainAndContinueMovesOn) {
   Session s(Config{.open_browser = false, .interactive = true, .min_iters = 20, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
-  s.set_stages({{"final", true, true}, {"legalize", false, true}});  // stop before legalize
+  s.set_stages({
+      {   "final",  true, true},
+      {"legalize", false, true}
+  });  // stop before legalize
   s.begin_phase(scene(), x, y, 4);
   std::vector<int> extends;
   std::thread flow([&] {
@@ -871,15 +910,15 @@ TEST(GuiSession, DeltaFramesCarryOnlyTheChangedNodes) {
   Session s(Config{.open_browser = false, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
   s.poll(5, x, y, 4, {});
   std::uint64_t base = 0;
-  const auto    full = s.frame_binary(&base);
+  const auto full = s.frame_binary(&base);
   ASSERT_GT(base, 0u);
   double x2[4] = {1, 2, 3, 4};
-  x2[1]        = 99;  // one node moves
+  x2[1] = 99;  // one node moves
   s.poll(10, x2, y, 4, {});
   // 1 of 4 nodes changed: 12 bytes beats 32, so the server answers with a delta
   const auto delta = body_of(http(port, "GET", "/frame?since=" + std::to_string(base) + "&" + t));
@@ -888,7 +927,7 @@ TEST(GuiSession, DeltaFramesCarryOnlyTheChangedNodes) {
   std::memcpy(&m, delta.data() + 24, 4);
   EXPECT_EQ(m, 1u);
   std::uint32_t idx = 0;
-  float         nx = 0;
+  float nx = 0;
   std::memcpy(&idx, delta.data() + 32, 4);
   std::memcpy(&nx, delta.data() + 32 + 4, 4);
   EXPECT_EQ(idx, 1u);
@@ -901,9 +940,9 @@ TEST(GuiSession, DeltaFramesCarryOnlyTheChangedNodes) {
 // test is not flaky; the numbers are printed (bazel test -c opt --test_output=all).
 TEST(GuiSession, MillionNodeFrameCosts) {
   constexpr size_t n = 1'000'000;
-  auto             sc = std::make_shared<Scene>();
-  sc->phase           = "final";
-  sc->die             = {0, 0, 1e7, 1e7};
+  auto sc = std::make_shared<Scene>();
+  sc->phase = "final";
+  sc->die = {0, 0, 1e7, 1e7};
   sc->nodes.resize(n);
   for (size_t i = 0; i < n; ++i) {
     sc->nodes[i].name = "c" + std::to_string(i);
@@ -917,31 +956,33 @@ TEST(GuiSession, MillionNodeFrameCosts) {
   }
   Session s(Config{.open_browser = false, .start_paused = false});
   const auto ms = [](auto from) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); };
-  auto       t0 = std::chrono::steady_clock::now();
+  auto t0 = std::chrono::steady_clock::now();
   s.begin_phase(sc, x.data(), y.data(), n);
   const double begin_ms = ms(t0);
   t0 = std::chrono::steady_clock::now();
   s.poll(5, x.data(), y.data(), n, {});
   const double poll_ms = ms(t0);
-  t0                      = std::chrono::steady_clock::now();
-  const auto   design     = s.design_json();
-  const double design_ms  = ms(t0);
+  t0 = std::chrono::steady_clock::now();
+  const auto design = s.design_json();
+  const double design_ms = ms(t0);
   std::uint64_t base = 0;
-  t0                 = std::chrono::steady_clock::now();
-  const auto full    = s.frame_binary(&base, false);
+  t0 = std::chrono::steady_clock::now();
+  const auto full = s.frame_binary(&base, false);
   const double full_ms = ms(t0);
-  t0                   = std::chrono::steady_clock::now();
-  const auto q16       = s.frame_binary(nullptr, true);
-  const double q16_ms  = ms(t0);
+  t0 = std::chrono::steady_clock::now();
+  const auto q16 = s.frame_binary(nullptr, true);
+  const double q16_ms = ms(t0);
   for (size_t i = 0; i < n; i += 100) {  // 1% of the nodes move
     x[i] += 10;
   }
   s.poll(10, x.data(), y.data(), n, {});
-  t0                   = std::chrono::steady_clock::now();
-  const auto delta     = s.frame_binary(nullptr, false, base);
+  t0 = std::chrono::steady_clock::now();
+  const auto delta = s.frame_binary(nullptr, false, base);
   const double delta_ms = ms(t0);
-  std::printf("1M nodes: design.json %.1f ms (%zu B), begin_phase %.1f ms, poll(publish) %.1f ms, full %.1f ms (%zu B), 16-bit %.1f ms (%zu B), delta %.1f ms (%zu B)\n",
-              design_ms, design.size(), begin_ms, poll_ms, full_ms, full.size(), q16_ms, q16.size(), delta_ms, delta.size());
+  std::printf(
+      "1M nodes: design.json %.1f ms (%zu B), begin_phase %.1f ms, poll(publish) %.1f ms, full %.1f ms (%zu B), 16-bit %.1f ms "
+      "(%zu B), delta %.1f ms (%zu B)\n",
+      design_ms, design.size(), begin_ms, poll_ms, full_ms, full.size(), q16_ms, q16.size(), delta_ms, delta.size());
   EXPECT_EQ(full.size(), 16 + n * 8 + 4);
   EXPECT_EQ(q16.size(), 32 + n * 4 + 4);
   EXPECT_EQ(delta.substr(0, 4), "LHD1");
@@ -956,7 +997,7 @@ TEST(GuiSession, CheckpointsAreRecordedAndReviewable) {
   Session s(Config{.open_browser = false, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
   s.gate("final", x, y, 4, {});
@@ -971,8 +1012,8 @@ TEST(GuiSession, CheckpointsAreRecordedAndReviewable) {
   EXPECT_NE(state.find(R"("epoch":")"), std::string::npos);
   // checkpoint 0 (before the placer moved cell 0) and checkpoint 2 (after) hold their own frames
   const auto before = body_of(http(port, "GET", "/frame?cp=0&" + t));
-  const auto after  = body_of(http(port, "GET", "/frame?cp=2&" + t));
-  float      b = 0, a = 0;
+  const auto after = body_of(http(port, "GET", "/frame?cp=2&" + t));
+  float b = 0, a = 0;
   std::memcpy(&b, before.data() + 16, 4);
   std::memcpy(&a, after.data() + 16, 4);
   EXPECT_EQ(b, 1.f);
@@ -983,8 +1024,8 @@ TEST(GuiSession, CheckpointsAreRecordedAndReviewable) {
 
 TEST(GuiSession, RestartCommandPassesTheCheckpointAndTheEditedFlagsToTheHost) {
   Restart_request got;
-  int             calls = 0;
-  Config          cfg{.open_browser = false, .interactive = true, .start_paused = false};
+  int calls = 0;
+  Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request& r) {
     got = r;
     ++calls;
@@ -993,7 +1034,7 @@ TEST(GuiSession, RestartCommandPassesTheCheckpointAndTheEditedFlagsToTheHost) {
   Session s(cfg);
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
   s.gate("final", x, y, 4, {});
@@ -1020,15 +1061,11 @@ TEST(GuiSession, ResumeReplaysTheTraceThenBecomesInteractiveAtTheCheckpoint) {
     f << R"({"seq":1,"phase":"final","iter":5,"cmd":"move","nodes":["c1"],"x":[500],"y":[600]})" << "\n";
     f << R"({"seq":2,"phase":"final","iter":9,"cmd":"move","nodes":["c0"],"x":[7],"y":[8]})" << "\n";  // after the checkpoint
   }
-  Session s(Config{.open_browser     = false,
-                   .interactive      = true,
-                   .replay_path      = trace.string(),
-                   .resume_label     = "gp_end",
-                   .resume_nth       = 1,
-                   .replay_limit_seq = 1});
+  Session s(
+      Config{.open_browser = false, .interactive = true, .replay_path = trace.string(), .resume_label = "gp_end", .resume_nth = 1, .replay_limit_seq = 1});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   EXPECT_TRUE(s.replaying());
   s.begin_phase(scene(), x, y, 4);
@@ -1037,7 +1074,7 @@ TEST(GuiSession, ResumeReplaysTheTraceThenBecomesInteractiveAtTheCheckpoint) {
   ASSERT_EQ(edits.pins.size(), 1u);  // the recorded move is applied at its iteration
   EXPECT_EQ(edits.pins[0].node, 1);
   std::atomic<bool> through{false};
-  std::thread       flow([&] {
+  std::thread flow([&] {
     s.gp_end(x, y, 4, {});
     through = true;
   });
@@ -1057,7 +1094,7 @@ TEST(GuiSession, TimelineKeepsASnapshotPerPublishAndMarksCheckpoints) {
   Session s(Config{.open_browser = false, .history_every = 1, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   double x[4] = {100, 200, 300, 400}, y[4] = {500, 600, 700, 800};
   s.begin_phase(scene(), x, y, 4);
   s.gate("final", x, y, 4, {});
@@ -1091,9 +1128,9 @@ TEST(GuiSession, TimelineKeepsASnapshotPerPublishAndMarksCheckpoints) {
 TEST(GuiSession, TimelineIsThinnedWithinItsMemoryBudgetButKeepsCheckpoints) {
   Session s(Config{.open_browser = false, .history_every = 1, .history_mb = 1, .start_paused = false});
   constexpr size_t n = 100000;  // 400 KB of 16-bit positions per snapshot: the 1 MB budget holds two
-  auto             sc = std::make_shared<Scene>();
-  sc->phase           = "final";
-  sc->die             = {0, 0, 1000, 1000};
+  auto sc = std::make_shared<Scene>();
+  sc->phase = "final";
+  sc->die = {0, 0, 1000, 1000};
   sc->nodes.resize(n);
   for (size_t i = 0; i < n; ++i) {
     sc->nodes[i].name = "c" + std::to_string(i);
@@ -1123,8 +1160,8 @@ TEST(GuiSession, RegistersAreFlaggedAndNamedInTheDesignDocument) {
   Session s(Config{.open_browser = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
-  auto       sc  = scene();
+  const auto t = "t=" + s.token();
+  auto sc = scene();
   sc->nodes[1].seq = true;  // c1 is a flop
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(sc, x, y, 4);
@@ -1138,7 +1175,7 @@ TEST(GuiSession, TimelineRecordsEveryFiftyIterationsAndAlwaysAtGatesAndServesSto
   Session s(Config{.open_browser = false, .start_paused = false});  // history_every = 50
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   double x[4] = {100, 200, 300, 400}, y[4] = {500, 600, 700, 800};
   s.begin_phase(scene(), x, y, 4);
   s.gate("final", x, y, 4, {});
@@ -1172,12 +1209,12 @@ std::shared_ptr<Scene> agent_scene() {
   auto s = scene();
   s->nodes[0].master = "sky130_fd_sc_hd__nand2_1";
   s->nodes[1].master = "sky130_fd_sc_hd__dfxtp_1";
-  s->nodes[1].seq    = true;
-  s->nodes[1].pins   = 4;
+  s->nodes[1].seq = true;
+  s->nodes[1].pins = 4;
   s->nodes[2].master = "sram_16x32";
-  s->nodes[2].klass  = "BLOCK";
-  s->nodes[2].pins   = 40;
-  s->dbu_per_um      = 1000;
+  s->nodes[2].klass = "BLOCK";
+  s->nodes[2].pins = 40;
+  s->dbu_per_um = 1000;
   return s;
 }
 bool ok(const std::string& reply) { return reply.find("\"ok\":true") != std::string::npos; }
@@ -1213,12 +1250,12 @@ TEST(GuiAgent, FindAndHighlightByRegexScopeAndField) {
 TEST(GuiAgent, RegexSearchRunsInLinearTimeAndRefusesWhatRe2CannotMatch) {
   Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
-  auto         sc = agent_scene();
+  auto sc = agent_scene();
   sc->nodes[0].name = std::string(4000, 'a');  // (a*)*c over this takes forever with a backtracking engine
   sc->build_index();
   s.begin_phase(sc, x, y, 4);
-  const auto t0    = std::chrono::steady_clock::now();
-  const auto nest  = s.agent_call(R"({"cmd":"find","regex":"^(a*)*c$","scope":"all"})");
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto nest = s.agent_call(R"({"cmd":"find","regex":"^(a*)*c$","scope":"all"})");
   const auto nest2 = s.agent_call(R"({"cmd":"find","regex":"^(.*)*Q$","field":"any"})");
   EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(5));
   EXPECT_TRUE(ok(nest)) << nest;
@@ -1269,10 +1306,10 @@ TEST(GuiAgent, ColourValidationAcceptsOnlyHexAndNames) {
 }
 
 TEST(GuiAgent, MoveRefusesAPlacedMacroInsteadOfSkippingItSilently) {
-  auto sc               = scene();
-  sc->phase             = "edit";  // no placer runs here (in the macro and final GP the solver takes the move)
-  sc->nodes[2].movable  = false;
-  sc->nodes[2].kind     = Kind::fixed;  // a macro the macro stage already placed
+  auto sc = scene();
+  sc->phase = "edit";  // no placer runs here (in the macro and final GP the solver takes the move)
+  sc->nodes[2].movable = false;
+  sc->nodes[2].kind = Kind::fixed;  // a macro the macro stage already placed
   Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {1, 2, 500, 0}, y[4] = {5, 6, 200, 0};
   s.begin_phase(sc, x, y, 4);
@@ -1288,13 +1325,13 @@ TEST(GuiAgent, AFixedMacroMovedWhileItsPlacerRunsGoesToThatSolverWithoutARestart
   const auto trace = std::filesystem::temp_directory_path() / ("gui_fixed_move_" + std::to_string(::getpid()) + ".jsonl");
   std::filesystem::remove(trace);
   const auto placed = [] {
-    auto sc              = scene();
+    auto sc = scene();
     sc->nodes[2].movable = false;
-    sc->nodes[2].kind    = Kind::fixed;  // the macro stage placed it; the final GP holds it
+    sc->nodes[2].kind = Kind::fixed;  // the macro stage placed it; the final GP holds it
     return sc;
   };
   const double x[4] = {1, 2, 500, 0}, y[4] = {5, 6, 200, 0};
-  int          restarts = 0;
+  int restarts = 0;
   {
     Config cfg{.open_browser = false, .trace_path = trace.string(), .start_paused = false};
     cfg.restart = [&](const Restart_request&) {
@@ -1328,7 +1365,7 @@ TEST(GuiAgent, AFixedMacroMovedWhileItsPlacerRunsGoesToThatSolverWithoutARestart
     EXPECT_EQ(s.macro_moves().at("ram")[0], 320);
     // Past the placement (edit mode, buffers, the clock tree), a short re-placement of the cells does not own the
     // macros: what was built around them needs the flow re-run.
-    auto edit   = placed();
+    auto edit = placed();
     edit->phase = "edit";
     s.begin_phase(edit, x, y, 4);
     s.begin_phase(placed(), x, y, 4);
@@ -1361,7 +1398,7 @@ TEST(GuiAgent, AFixedMacroMovedWhileItsPlacerRunsGoesToThatSolverWithoutARestart
   // A restart replays the move inside the same solve, at its iteration.
   std::string recorded;
   {
-    std::ifstream     f(trace);
+    std::ifstream f(trace);
     std::stringstream text;
     text << f.rdbuf();
     recorded = text.str();
@@ -1392,11 +1429,11 @@ TEST(GuiAgent, AFixedMacroMovedWhileItsPlacerRunsGoesToThatSolverWithoutARestart
 }
 
 TEST(GuiAgent, AFixedMacroMovedAtTheEndOfItsPlacerResumesThatPlacer) {
-  auto sc              = scene();
-  sc->phase            = "macro";
+  auto sc = scene();
+  sc->phase = "macro";
   sc->nodes[2].movable = false;
-  sc->nodes[2].kind    = Kind::fixed;  // held by an earlier macro_move
-  int    restarts      = 0;
+  sc->nodes[2].kind = Kind::fixed;  // held by an earlier macro_move
+  int restarts = 0;
   Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request&) {
     ++restarts;
@@ -1411,10 +1448,10 @@ TEST(GuiAgent, AFixedMacroMovedAtTheEndOfItsPlacerResumesThatPlacer) {
   });  // the session stops at the end of the GP
   s.begin_phase(sc, x, y, 4);
   Session::End_result end;
-  std::thread         flow([&] {
+  std::thread flow([&] {
     Stats st;
     st.iteration = 1500;
-    end          = s.gp_end(x, y, 4, st);
+    end = s.gp_end(x, y, 4, st);
   });
   for (int i = 0; i < 200 && s.agent_call(R"({"cmd":"state"})").find(R"("gate":"gp_end")") == std::string::npos; ++i) {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1429,9 +1466,9 @@ TEST(GuiAgent, AFixedMacroMovedAtTheEndOfItsPlacerResumesThatPlacer) {
 }
 
 TEST(GuiAgent, AnyMacroMovesAndPinsAtAnyGateByRestartingTheFlow) {
-  auto sc              = scene();
+  auto sc = scene();
   sc->nodes[2].movable = false;
-  sc->nodes[2].kind    = Kind::fixed;  // a placed LEF macro, not a memory proxy
+  sc->nodes[2].kind = Kind::fixed;  // a placed LEF macro, not a memory proxy
   Config cfg{.open_browser = false, .start_paused = false};
   cfg.restart = [](const Restart_request&) { return std::string{}; };
   Session s(cfg);
@@ -1452,16 +1489,15 @@ TEST(GuiAgent, AnyMacroMovesAndPinsAtAnyGateByRestartingTheFlow) {
 }
 
 TEST(GuiAgent, MacroMoveCarriesAMirrorToTheRestartedPlacer) {
-  auto sc              = scene();
+  auto sc = scene();
   sc->nodes[2].movable = false;
-  sc->nodes[2].kind    = Kind::fixed;  // a memory proxy the packer placed
+  sc->nodes[2].kind = Kind::fixed;  // a memory proxy the packer placed
   sc->nodes[2].master = "__livehd_memory_fixture";
   Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {1, 2, 500, 0}, y[4] = {5, 6, 200, 0};
   s.begin_phase(sc, x, y, 4);
   // a quarter turn would swap the proxy's axes; only mirrors and the half turn are accepted
-  EXPECT_NE(s.submit(R"({"cmd":"macro_move","nodes":["ram"],"x":[300],"y":[300],"orientation":"W"})").find("N, S, FN or FS"),
-            std::string::npos);
+  EXPECT_NE(s.submit(R"({"cmd":"macro_move","nodes":["ram"],"x":[300],"y":[300],"orientation":"W"})").find("N, S, FN or FS"), std::string::npos);
   EXPECT_TRUE(s.macro_moves().empty());
   EXPECT_EQ(s.submit(R"({"cmd":"macro_move","nodes":["ram"],"x":[300],"y":[300],"orientation":["FS"]})"), "");
   s.poll(1, x, y, 4, {});  // the page thread applies queued commands
@@ -1492,7 +1528,7 @@ TEST(GuiSession, MoveTakesOneNumberForEveryNodeOrOnePerNode) {
 }
 
 TEST(GuiSession, RestartRefusesFlagsAndCheckpointsThatWouldKillOrEraseTheSession) {
-  int    calls = 0;
+  int calls = 0;
   Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request&) {
     ++calls;
@@ -1501,7 +1537,7 @@ TEST(GuiSession, RestartRefusesFlagsAndCheckpointsThatWouldKillOrEraseTheSession
   Session s(cfg);
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
-  const auto t   = "t=" + s.token();
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(scene(), x, y, 4);
   s.gate("final", x, y, 4, {});
@@ -1529,7 +1565,9 @@ TEST(GuiSession, RestartRefusesFlagsAndCheckpointsThatWouldKillOrEraseTheSession
   EXPECT_EQ(calls, 0);
   EXPECT_NE(body_of(http(port, "GET", "/state?" + t)).find("no checkpoint 99"), std::string::npos);
   // valid ones pass, with or without the synth. prefix and with boolean spellings
-  EXPECT_NE(restart(R"({"cmd":"restart","checkpoint":1,"set":{"synth.place.iterations":"60","place.timing_driven":"false","synth.wire_rc":"/x/y.tcl"}})").find("200 OK"), std::string::npos);
+  EXPECT_NE(restart(R"({"cmd":"restart","checkpoint":1,"set":{"synth.place.iterations":"60","place.timing_driven":"false","synth.wire_rc":"/x/y.tcl"}})")
+                .find("200 OK"),
+            std::string::npos);
   s.poll(30, x, y, 4, {});
   EXPECT_EQ(calls, 1);
 }
@@ -1552,7 +1590,7 @@ std::string decode_fixed_png(const std::string& png, int width, int height) {
   size_t pos = 16;  // two zlib header bytes, in bits
   const auto bit = [&] {
     const size_t byte = pos / 8;
-    const int    value = byte < idat.size() ? (static_cast<unsigned char>(idat[byte]) >> (pos % 8)) & 1 : 0;
+    const int value = byte < idat.size() ? (static_cast<unsigned char>(idat[byte]) >> (pos % 8)) & 1 : 0;
     ++pos;
     return value;
   };
@@ -1571,7 +1609,7 @@ std::string decode_fixed_png(const std::string& png, int width, int height) {
     return v;
   };
   static constexpr unsigned base[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-  static constexpr int      extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+  static constexpr int extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
   EXPECT_EQ(bits(1), 1u);  // final block
   EXPECT_EQ(bits(2), 1u);  // fixed Huffman
   std::string raw;
@@ -1596,11 +1634,12 @@ std::string decode_fixed_png(const std::string& png, int width, int height) {
       raw += char(sym);
       continue;
     }
-    static constexpr unsigned dist_base[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-    static constexpr int      dist_extra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
-    const auto k   = sym - 257;
+    static constexpr unsigned dist_base[30]
+        = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+    static constexpr int dist_extra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+    const auto k = sym - 257;
     const auto len = base[k] + bits(extra[k]);
-    const auto dc  = code(5);
+    const auto dc = code(5);
     EXPECT_LT(dc, 30u);
     if (dc >= 30) {
       break;
@@ -1629,9 +1668,9 @@ std::string decode_fixed_png(const std::string& png, int width, int height) {
 }  // namespace
 
 TEST(GuiRender, PngIsCompressedAndRoundTripsExactly) {
-  const int   w = 64, h = 48;
+  const int w = 64, h = 48;
   std::string flat(size_t(w) * h * 3, '\x10');
-  const auto  png = encode_png(w, h, flat);
+  const auto png = encode_png(w, h, flat);
   ASSERT_GT(png.size(), 8u);
   EXPECT_EQ(png.substr(1, 3), "PNG");
   EXPECT_LT(png.size(), flat.size() / 10);  // a flat picture: the stored (uncompressed) form was larger than the pixels
@@ -1639,7 +1678,7 @@ TEST(GuiRender, PngIsCompressedAndRoundTripsExactly) {
   EXPECT_EQ(decode_fixed_png(png, w, h), flat);
   // every byte value, long runs and noise: all of the literal and match codes
   std::string mixed;
-  unsigned    seed = 12345;
+  unsigned seed = 12345;
   for (size_t i = 0; i < size_t(w) * h * 3; ++i) {
     seed = seed * 1664525u + 1013904223u;
     mixed += (i / 300) % 3 == 0 ? char(seed >> 24) : char((i / 7) % 251);
@@ -1648,7 +1687,7 @@ TEST(GuiRender, PngIsCompressedAndRoundTripsExactly) {
   EXPECT_EQ(decode_fixed_png(png2, w, h), mixed);
   EXPECT_EQ(decode_fixed_png(encode_png(1, 1, std::string("\xff\x80\x00", 3)), 1, 1), std::string("\xff\x80\x00", 3));
   // a picture of rectangles: whole rows repeat, so a row-up match makes it far smaller than runs alone
-  const int   pw = 200, ph = 150;
+  const int pw = 200, ph = 150;
   std::string picture(size_t(pw) * ph * 3, '\x0a');
   for (int y = 20; y < 120; ++y) {
     for (int x = 30; x < 170; ++x) {
@@ -1664,10 +1703,12 @@ TEST(GuiRender, PngIsCompressedAndRoundTripsExactly) {
 
 TEST(GuiAgent, MacroScanRanksLegalPositionsAndOrientationsByPinWirelength) {
   Session s(Config{.open_browser = false, .start_paused = false});
-  auto    sc = agent_scene();
+  auto sc = agent_scene();
   // the macro's one pin sits near its left edge and talks to both cells, which are far to the right
-  sc->nodes[2].signal_pins = {{"d0", 10, 50, {0, 1}}};
-  sc->nodes[2].orient      = "N";
+  sc->nodes[2].signal_pins = {
+      {"d0", 10, 50, {0, 1}}
+  };
+  sc->nodes[2].orient = "N";
   s.begin_phase(sc, std::array<double, 4>{800, 820, 100, 0}.data(), std::array<double, 4>{800, 820, 100, 0}.data(), 4);
   const auto grid = s.agent_call(R"({"cmd":"macro_scan","node":"ram","grid":{"nx":10,"ny":10},"top":3})");
   ASSERT_TRUE(ok(grid)) << grid;
@@ -1682,7 +1723,7 @@ TEST(GuiAgent, MacroScanRanksLegalPositionsAndOrientationsByPinWirelength) {
   const double here = d["current"]["hpwl_dbu"].GetDouble();
   EXPECT_LT(d["best"][0]["hpwl_dbu"].GetDouble(), here);
   EXPECT_LT(d["best"][0]["delta_dbu"].GetDouble(), 0);
-  EXPECT_GE(d["best"][0]["x"].GetDouble(), 600);  // next to the cells, not at the far corner
+  EXPECT_GE(d["best"][0]["x"].GetDouble(), 600);                                          // next to the cells, not at the far corner
   EXPECT_LE(d["best"][0]["hpwl_dbu"].GetDouble(), d["best"][1]["hpwl_dbu"].GetDouble());  // ranked
   // the net's half-perimeter is exact for one pin: macro at (500,500), pin at (510,550), peer centers (805,805) and (825,825)
   const auto exact = s.agent_call(R"({"cmd":"macro_scan","node":"ram","positions":[[500,500]]})");
@@ -1723,20 +1764,22 @@ namespace {
 // One macro master (the "ram" macro, orientation N): origins are accepted on a 100 DBU lattice in both axes.
 void add_lattice_100(Scene& sc) {
   Macro_tracks t;
-  t.orient   = "N";
+  t.orient = "N";
   t.period_x = t.period_y = 100;
   t.phases_x.push_back(0);
   t.phases_y.push_back(0);
-  t.pins     = 1;
+  t.pins = 1;
   sc.track_lattices[sc.nodes[2].master].push_back(t);
 }
 }  // namespace
 
 TEST(GuiAgent, MacroPosesMustLandOnRoutingTracksOrAreNotPinnedAndNotOffered) {
-  auto sc                  = agent_scene();
+  auto sc = agent_scene();
   add_lattice_100(*sc);
-  sc->nodes[2].signal_pins = {{"d0", 10, 50, {0, 1}}};
-  Session      s(Config{.open_browser = false, .start_paused = false});
+  sc->nodes[2].signal_pins = {
+      {"d0", 10, 50, {0, 1}}
+  };
+  Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {800, 820, 100, 0}, y[4] = {800, 820, 100, 0};
   s.begin_phase(sc, x, y, 4);
   // the scan snaps what it is given onto the lattice and never offers an off-track pose
@@ -1772,10 +1815,10 @@ TEST(GuiAgent, MacroPosesMustLandOnRoutingTracksOrAreNotPinnedAndNotOffered) {
 
 TEST(GuiAgent, GeometryOnAHugeCoreWithAnUnsetPitchAnswersInsteadOfAllocatingTheRaster) {
   // 3.6 mm of 1 DBU raster cells is 1.3e13 bytes: this used to end the process with std::bad_alloc at the fp gate.
-  auto sc         = agent_scene();
-  sc->die         = {0, 0, 3.6e6, 3.6e6};
-  sc->dead_pitch  = 1;
-  Session      s(Config{.open_browser = false, .start_paused = false});
+  auto sc = agent_scene();
+  sc->die = {0, 0, 3.6e6, 3.6e6};
+  sc->dead_pitch = 1;
+  Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(sc, x, y, 4);
   const auto reply = s.agent_call(R"({"cmd":"geometry"})");
@@ -1791,7 +1834,7 @@ TEST(GuiAgent, GeometryOnAHugeCoreWithAnUnsetPitchAnswersInsteadOfAllocatingTheR
 TEST(GuiAgent, StateSaysHowLongTheFlowHasNotPublished) {
   // A stage that does not poll (chunked floorplan placement on a large design) leaves iter and hpwl frozen for tens of
   // minutes and a queued pause waiting; since_flow_s is the sign an agent can read.
-  Session      s(Config{.open_browser = false, .start_paused = false});
+  Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(agent_scene(), x, y, 4);
   s.poll(1, x, y, 4, {});
@@ -1810,7 +1853,7 @@ TEST(GuiAgent, StateSaysHowLongTheFlowHasNotPublished) {
 namespace {
 // Two chunks: A (lower left, 500 x 500) owns the macro "ram" and the cell c0; B owns c1. "a" (an IO) belongs to none.
 std::shared_ptr<Scene> chunked_scene() {
-  auto sc        = agent_scene();
+  auto sc = agent_scene();
   sc->chunk_plan = R"({"chunks":[{"id":"A","box_dbu":[100,100,600,600],"members":[{"id":"ram","macro":true},{"id":"c0","macro":false}]},)"
                    R"({"id":"B","box_dbu":[600,100,1000,600],"members":[{"id":"c1","macro":false}]}]})";
   return sc;
@@ -1818,7 +1861,7 @@ std::shared_ptr<Scene> chunked_scene() {
 }  // namespace
 
 TEST(GuiAgent, PosesAreRelativeToTheHomeChunkWhenAskedAndStayRecordedThatWay) {
-  Session      s(Config{.open_browser = false, .start_paused = false});
+  Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {200, 700, 150, 0}, y[4] = {200, 200, 200, 0};
   s.begin_phase(chunked_scene(), x, y, 4);
   // every macro row says where it lives and where it sits inside it
@@ -1845,7 +1888,7 @@ TEST(GuiAgent, PosesAreRelativeToTheHomeChunkWhenAskedAndStayRecordedThatWay) {
   // one number for every node, and a named chunk
   ASSERT_EQ(s.submit(R"({"cmd":"move","nodes":["c0","c1"],"frame":"chunk","chunk":"B","x":5,"y":6})", &sequence), "");
   const auto both = s.poll(20, x, y, 4, {});
-  bool       found = false;
+  bool found = false;
   for (const auto& p : both.pins) {
     EXPECT_EQ(p.x, 605);
     EXPECT_EQ(p.y, 106);
@@ -1868,8 +1911,10 @@ TEST(GuiAgent, PosesAreRelativeToTheHomeChunkWhenAskedAndStayRecordedThatWay) {
 
 TEST(GuiAgent, MacroScanInAChunkFrameSpansAndStaysInsideItsHome) {
   Session s(Config{.open_browser = false, .start_paused = false});
-  auto    sc = chunked_scene();
-  sc->nodes[2].signal_pins = {{"d0", 10, 50, {0, 1}}};
+  auto sc = chunked_scene();
+  sc->nodes[2].signal_pins = {
+      {"d0", 10, 50, {0, 1}}
+  };
   const double x[4] = {500, 520, 150, 0}, y[4] = {400, 420, 200, 0};
   s.begin_phase(sc, x, y, 4);
   const auto reply = s.agent_call(R"({"cmd":"macro_scan","node":"ram","frame":"chunk","grid":{"nx":5,"ny":5},"top":3,"refine":false})");
@@ -1881,7 +1926,7 @@ TEST(GuiAgent, MacroScanInAChunkFrameSpansAndStaysInsideItsHome) {
   EXPECT_STREQ(d["frame"].GetString(), "chunk");
   EXPECT_DOUBLE_EQ(d["current"]["chunk_x"].GetDouble(), 50);   // 150 - 100
   EXPECT_DOUBLE_EQ(d["current"]["chunk_y"].GetDouble(), 100);  // 200 - 100
-  EXPECT_EQ(d["evaluated"].GetUint64(), 26u);  // the 5 x 5 grid over the chunk and the current pose
+  EXPECT_EQ(d["evaluated"].GetUint64(), 26u);                  // the 5 x 5 grid over the chunk and the current pose
   for (const auto& b : d["best"].GetArray()) {
     EXPECT_GE(b["x"].GetDouble(), 100);
     EXPECT_LE(b["x"].GetDouble() + 100, 600);  // the 100 x 100 body stays in chunk A (100..600)
@@ -1935,16 +1980,17 @@ TEST(GuiAgent, FrozenRepairAdviceRequiresMeasuredViolationsOnTheCurrentFrame) {
   ASSERT_TRUE(evidence()["repair_advice"].IsNull());
   unsigned measurements = 0;
   const auto measure = [&](double setup, double hold, int electrical) {
-    s.run_frozen_timing("scratch", "[]", R"({"cmd":"score_config","components":[]})",
-                        [](const std::string&, const Frame&) { return Grid{}; },
-                        [&](Timing_query& q) {
-                          EXPECT_TRUE(q.full);
-                          ++measurements;
-                          q.wns_ps = q.tns_ps = setup;
-                          q.hold_wns_ps = hold;
-                          q.electrical_violations = electrical;
-                          return true;
-                        }, "", {});
+    s.run_frozen_timing(
+        "scratch", "[]", R"({"cmd":"score_config","components":[]})", [](const std::string&, const Frame&) { return Grid{}; },
+        [&](Timing_query& q) {
+          EXPECT_TRUE(q.full);
+          ++measurements;
+          q.wns_ps = q.tns_ps = setup;
+          q.hold_wns_ps = hold;
+          q.electrical_violations = electrical;
+          return true;
+        },
+        "", {});
   };
   measure(-12, -3, 2);
   const auto frozen = evidence();
@@ -1956,7 +2002,9 @@ TEST(GuiAgent, FrozenRepairAdviceRequiresMeasuredViolationsOnTheCurrentFrame) {
   EXPECT_STREQ(advice["reasons"][0].GetString(), "negative_setup_slack");
   EXPECT_STREQ(advice["reasons"][1].GetString(), "negative_hold_slack");
   EXPECT_STREQ(advice["reasons"][2].GetString(), "electrical_violations");
-  s.set_result({{"c1", 22, 23}});
+  s.set_result({
+      {"c1", 22, 23}
+  });
   EXPECT_TRUE(evidence()["repair_advice"].IsNull());
   measure(5, std::nan(""), -1);
   const auto positive = evidence();
@@ -1970,13 +2018,16 @@ TEST(GuiAgent, CriticalCellsAreAnsweredByTheFlowThreadAndPainted) {
   double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(agent_scene(), x, y, 4);
   std::atomic<bool> stop{false};
-  Timing_query      seen;
-  std::thread       flow([&] {
+  Timing_query seen;
+  std::thread flow([&] {
     const Timing_provider provider = [&](Timing_query& q) {
-      seen        = q;
-      q.wns_ps    = -120;
-      q.tns_ps    = std::nan("");
-      q.critical  = {{"c1", -120.0}, {"c0", -80.0}};
+      seen = q;
+      q.wns_ps = -120;
+      q.tns_ps = std::nan("");
+      q.critical = {
+          {"c1", -120.0},
+          {"c0",  -80.0}
+      };
       return true;
     };
     for (int it = 1; !stop.load(); ++it) {
@@ -1985,7 +2036,7 @@ TEST(GuiAgent, CriticalCellsAreAnsweredByTheFlowThreadAndPainted) {
     }
   });
   const auto reply = s.agent_call(R"({"cmd":"critical","n":2,"margin_ps":50})", 5000);
-  stop             = true;
+  stop = true;
   flow.join();
   EXPECT_TRUE(ok(reply)) << reply;
   EXPECT_TRUE(seen.want_critical);
@@ -2001,18 +2052,17 @@ TEST(GuiAgent, CriticalCellsAreAnsweredByTheFlowThreadAndPainted) {
 }
 
 TEST(GuiAgent, FeedbackSurvivesSessionRestart) {
-  const auto  dir = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "placement-feedback";
+  const auto dir = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "placement-feedback";
   std::string id;
   {
-    Session             first(Config{.open_browser = false, .feedback_dir = dir.string()});
+    Session first(Config{.open_browser = false, .feedback_dir = dir.string()});
     rapidjson::Document receipt;
-    receipt.Parse(
-        first.agent_call(R"({"cmd":"feedback","op":"submit","text":"Why here?","view":{"frame":17,"names":["ram"]}})").c_str());
+    receipt.Parse(first.agent_call(R"({"cmd":"feedback","op":"submit","text":"Why here?","view":{"frame":17,"names":["ram"]}})").c_str());
     ASSERT_TRUE(receipt.IsObject() && receipt.HasMember("id"));
     id = receipt["id"].GetString();
   }
   Session reopened(Config{.open_browser = false, .feedback_dir = dir.string()});
-  auto    post = [&](std::string_view op, std::string_view extra) {
+  auto post = [&](std::string_view op, std::string_view extra) {
     return reopened.agent_call(std::format(R"({{"cmd":"feedback","op":"{}","id":"{}"{}}})", op, id, extra));
   };
   EXPECT_NE(post("reply", R"(,"text":"Keeps the bus short","status":"resolved")").find(R"("ok":true)"), std::string::npos);
@@ -2025,7 +2075,7 @@ TEST(GuiAgent, FeedbackSurvivesSessionRestart) {
 
 TEST(GuiAgent, UnixSocketNeedsNoTokenAndIsOwnerOnly) {
   const std::string path = "/tmp/lhd-gui-test-" + std::to_string(::getpid()) + ".sock";
-  Session           s(Config{.open_browser = false, .start_paused = false, .agent_socket = path});
+  Session s(Config{.open_browser = false, .start_paused = false, .agent_socket = path});
   ASSERT_TRUE(s.start());
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(agent_scene(), x, y, 4);
@@ -2038,21 +2088,20 @@ TEST(GuiAgent, UnixSocketNeedsNoTokenAndIsOwnerOnly) {
   std::strncpy(ua.sun_path, path.c_str(), sizeof(ua.sun_path) - 1);
   ASSERT_EQ(::connect(fd, reinterpret_cast<sockaddr*>(&ua), sizeof(ua)), 0);
   const std::string body = R"({"cmd":"find","regex":"^c","scope":"cells"})";
-  const std::string req  = "POST /agent HTTP/1.1\r\nHost: x\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+  const std::string req = "POST /agent HTTP/1.1\r\nHost: x\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
   ASSERT_EQ(::send(fd, req.data(), req.size(), 0), ssize_t(req.size()));
   std::string reply;
-  char        buf[4096];
+  char buf[4096];
   for (ssize_t n; (n = ::recv(fd, buf, sizeof(buf), 0)) > 0;) {
     reply.append(buf, size_t(n));
   }
   ::close(fd);
   EXPECT_NE(reply.find("200 OK"), std::string::npos) << reply;
   EXPECT_NE(body_of(reply).find("\"count\":2"), std::string::npos);
-  const auto t    = "?t=" + s.token();
-  const int  port = port_of(s.url());
+  const auto t = "?t=" + s.token();
+  const int port = port_of(s.url());
   EXPECT_NE(http(port, "POST", "/cmd" + t, R"({"cmd":"restart"})").find("403 Forbidden"), std::string::npos);
-  EXPECT_NE(http(port, "POST", "/agent" + t, R"({"cmd":"cmd","command":{"cmd":"finish"}})").find("403 Forbidden"),
-            std::string::npos);
+  EXPECT_NE(http(port, "POST", "/agent" + t, R"({"cmd":"cmd","command":{"cmd":"finish"}})").find("403 Forbidden"), std::string::npos);
   EXPECT_NE(http(port, "POST", "/cmd" + t, R"({"cmd":"select","names":["#1"]})").find("200 OK"), std::string::npos);
   EXPECT_NE(http(port, "GET", "/node" + t + "&i=xyz").find("400 Bad Request"), std::string::npos);
   EXPECT_NE(http(port, "GET", "/screenshot.png" + t + "&w=-1").find("400 Bad Request"), std::string::npos);
@@ -2063,21 +2112,21 @@ TEST(GuiAgent, UnixSocketNeedsNoTokenAndIsOwnerOnly) {
 namespace {
 // A 400 x 400 um core inside a 420 x 420 um die (1000 dbu per um), 4000 um2 of cells (2.5% full).
 std::shared_ptr<Scene> area_scene() {
-  auto s       = scene();
-  s->die       = {10000, 10000, 410000, 410000};
+  auto s = scene();
+  s->die = {10000, 10000, 410000, 410000};
   s->frame_die = {0, 0, 420000, 420000};
   s->cell_area = 4e9;
   return s;
 }
 struct Area_host {
   Restart_request got;
-  int             calls = 0;
+  int calls = 0;
 };
 }  // namespace
 
 TEST(GuiSession, AreaMovesOneEdgeAndRestartsAtTheLatestCheckpointWithTheNewFrame) {
   Area_host host;
-  Config    cfg{.open_browser = false, .interactive = true, .start_paused = false};
+  Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request& r) {
     host.got = r;
     ++host.calls;
@@ -2085,8 +2134,8 @@ TEST(GuiSession, AreaMovesOneEdgeAndRestartsAtTheLatestCheckpointWithTheNewFrame
   };
   Session s(cfg);
   ASSERT_TRUE(s.start());
-  const int    port = port_of(s.url());
-  const auto   t    = "t=" + s.token();
+  const int port = port_of(s.url());
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   s.begin_phase(area_scene(), x, y, 4);
   s.gate("final", x, y, 4, {});
@@ -2120,7 +2169,7 @@ TEST(GuiSession, AreaMovesOneEdgeAndRestartsAtTheLatestCheckpointWithTheNewFrame
 
 TEST(GuiSession, AreaRefusesAFrameTheDesignCannotUseAndNeverRestarts) {
   Area_host host;
-  Config    cfg{.open_browser = false, .interactive = true, .start_paused = false};
+  Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request& r) {
     host.got = r;
     ++host.calls;
@@ -2128,11 +2177,11 @@ TEST(GuiSession, AreaRefusesAFrameTheDesignCannotUseAndNeverRestarts) {
   };
   Session s(cfg);
   ASSERT_TRUE(s.start());
-  const int    port = port_of(s.url());
-  const auto   t    = "t=" + s.token();
+  const int port = port_of(s.url());
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
-  auto         with_macros = area_scene();
-  with_macros->macro_area  = 5e10;  // 500 um x 100 um worth of macros and memory proxies, spacing included
+  auto with_macros = area_scene();
+  with_macros->macro_area = 5e10;  // 500 um x 100 um worth of macros and memory proxies, spacing included
   s.begin_phase(with_macros, x, y, 4);
   s.gate("final", x, y, 4, {});
   const auto note = [&] { return body_of(http(port, "GET", "/state?" + t)); };
@@ -2173,7 +2222,7 @@ TEST(GuiSession, ShiftTraceMovesPositionsAndLeavesOtherActionsAlone) {
   }
   ASSERT_TRUE(shift_trace(trace.string(), 50, 10));
   std::ifstream in(trace);
-  std::string   l1, l2, l3;
+  std::string l1, l2, l3;
   std::getline(in, l1);
   std::getline(in, l2);
   std::getline(in, l3);
@@ -2188,22 +2237,22 @@ TEST(GuiSession, ShiftTraceMovesPositionsAndLeavesOtherActionsAlone) {
 
 TEST(GuiSession, ForkTakesTheCellsInsideTheBoxHandsThemToThePlacerAndLaunchesTheChild) {
   const auto dir = std::filesystem::temp_directory_path() / ("gui_fork_" + std::to_string(::getpid()));
-  Fork_request   built;
-  Fork_files     got;
-  int            builds = 0, launches = 0;
-  Config         cfg{.open_browser = false, .interactive = true, .start_paused = false};
+  Fork_request built;
+  Fork_files got;
+  int builds = 0, launches = 0;
+  Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.fork_dir = dir.string();
-  cfg.fork     = [&](const Fork_files& f, const Fork_request&) {
+  cfg.fork = [&](const Fork_files& f, const Fork_request&) {
     got = f;
     ++launches;
     return Fork_launch{"http://127.0.0.1:1/?t=x", ""};
   };
   Session s(cfg);
   ASSERT_TRUE(s.start());
-  const int    port = port_of(s.url());
-  const auto   t    = "t=" + s.token();
+  const int port = port_of(s.url());
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
-  const auto   state = [&] { return body_of(http(port, "GET", "/state?" + t)); };
+  const auto state = [&] { return body_of(http(port, "GET", "/state?" + t)); };
   s.begin_phase(scene(), x, y, 4);
   s.set_fork_builder([&](const Fork_request& r) {
     built = r;
@@ -2261,19 +2310,19 @@ TEST(GuiSession, ForkTakesTheCellsInsideTheBoxHandsThemToThePlacerAndLaunchesThe
 
 TEST(GuiSession, ForkFailuresBecomeANoteAndNeverAForkEntry) {
   const auto dir = std::filesystem::temp_directory_path() / ("gui_fork_fail_" + std::to_string(::getpid()));
-  int        launches = 0;
-  Config     cfg{.open_browser = false, .interactive = true, .start_paused = false};
+  int launches = 0;
+  Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.fork_dir = dir.string();
-  cfg.fork     = [&](const Fork_files&, const Fork_request&) {
+  cfg.fork = [&](const Fork_files&, const Fork_request&) {
     ++launches;
     return Fork_launch{"", "the new session exited before it started"};
   };
   Session s(cfg);
   ASSERT_TRUE(s.start());
-  const int    port = port_of(s.url());
-  const auto   t    = "t=" + s.token();
+  const int port = port_of(s.url());
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
-  const auto   state = [&] { return body_of(http(port, "GET", "/state?" + t)); };
+  const auto state = [&] { return body_of(http(port, "GET", "/state?" + t)); };
   s.begin_phase(scene(), x, y, 4);
   s.gate("final", x, y, 4, {});
   // no builder installed (no placement data): not available
@@ -2317,18 +2366,18 @@ TEST(GuiSession, ForkFailuresBecomeANoteAndNeverAForkEntry) {
 TEST(GuiSession, RegionsOverlayIsComputedOnRequestAndServedSeparatelyFromTheMap) {
   Session s(Config{.open_browser = false, .start_paused = false});
   ASSERT_TRUE(s.start());
-  const int    port = port_of(s.url());
-  const auto   t    = "t=" + s.token();
+  const int port = port_of(s.url());
+  const auto t = "t=" + s.token();
   const double x[4] = {1, 2, 3, 4}, y[4] = {5, 6, 7, 8};
   std::vector<std::string> asked;
-  const Map_provider       maps = [&](const std::string& kind, const Frame&) {
+  const Map_provider maps = [&](const std::string& kind, const Frame&) {
     asked.push_back(kind);
     Grid g;
     if (kind == "regions") {
-      g.rects          = {0, 0, 500, 1000, 30, 500, 0, 1000, 1000, 12};
-      g.crossings      = {500, 100, 0, 500, 900, 0};
+      g.rects = {0, 0, 500, 1000, 30, 500, 0, 1000, 1000, 12};
+      g.crossings = {500, 100, 0, 500, 900, 0};
       g.crossing_total = 7;
-      g.note           = "2 regions, 7 net crossings of their borders";
+      g.note = "2 regions, 7 net crossings of their borders";
     }
     return g;
   };
@@ -2363,15 +2412,14 @@ TEST(GuiSession, RegionsOverlayIsComputedOnRequestAndServedSeparatelyFromTheMap)
   EXPECT_NE(off.find(R"("rects":[])"), std::string::npos) << off;
   // a provider that throws gives an empty overlay with the reason
   EXPECT_NE(http(port, "POST", "/cmd?" + t, R"({"cmd":"regions"})").find("200 OK"), std::string::npos);
-  const Map_provider broken
-      = [](const std::string&, const Frame&) -> Grid { throw std::runtime_error("region mesh requires fixed macros"); };
+  const Map_provider broken = [](const std::string&, const Frame&) -> Grid { throw std::runtime_error("region mesh requires fixed macros"); };
   s.poll(8, x, y, 4, {}, &broken);
   EXPECT_NE(body_of(http(port, "GET", "/regions?" + t)).find("region mesh requires fixed macros"), std::string::npos);
 }
 
 TEST(GuiSession, FloorplanOutlineExcludesOverlappingCornersAndInteriorHoles) {
-  auto design        = scene();
-  design->die        = {0, 0, 100, 100};
+  auto design = scene();
+  design->die = {0, 0, 100, 100};
   design->exclusions = {
       {40, 60, 105, 105},
       {60, 40, 110, 100},
@@ -2389,10 +2437,10 @@ TEST(GuiSession, FloorplanOutlineExcludesOverlappingCornersAndInteriorHoles) {
     }
   }
   EXPECT_DOUBLE_EQ(twice_area, 2 * design->usable_area);
-  Session      session(Config{.open_browser = false});
+  Session session(Config{.open_browser = false});
   const double x[4] = {1, 2, 80, 4}, y[4] = {5, 6, 80, 8};
   session.begin_phase(design, x, y, 4);
-  const auto          text = session.agent_call(R"({"cmd":"geometry"})");
+  const auto text = session.agent_call(R"({"cmd":"geometry"})");
   rapidjson::Document findings;
   findings.Parse(text.c_str());
   ASSERT_TRUE(findings.IsObject()) << text;
@@ -2404,7 +2452,9 @@ TEST(GuiSession, FloorplanOutlineExcludesOverlappingCornersAndInteriorHoles) {
 TEST(GuiSession, CongestionPicturesRespectExcludedFloorplanArea) {
   Scene scene;
   scene.die = {0, 0, 100, 100};
-  scene.exclusions = {{50, 50, 100, 100}};
+  scene.exclusions = {
+      {50, 50, 100, 100}
+  };
   Render_options options;
   options.congestion = true;
   Grid map;
@@ -2420,13 +2470,17 @@ TEST(GuiSession, CongestionPicturesRespectExcludedFloorplanArea) {
 
 TEST(GuiSession, BoundaryClearanceUsesHaloAndPitchOfTheMeasuredSide) {
   auto sc = std::make_shared<Scene>();
-  sc->die         = {0, 0, 100, 100};
-  sc->halo_x      = 3;
-  sc->halo_y      = 5;
-  sc->site_width  = 2;
-  sc->row_height  = 4;
-  sc->nodes       = {{"top", Kind::macro, true, 10, 10}, {"left", Kind::macro, true, 10, 10},
-                     {"overhang", Kind::macro, true, 10, 10}, {"corner", Kind::macro, true, 10, 10}};
+  sc->die = {0, 0, 100, 100};
+  sc->halo_x = 3;
+  sc->halo_y = 5;
+  sc->site_width = 2;
+  sc->row_height = 4;
+  sc->nodes = {
+      {     "top", Kind::macro, true, 10, 10},
+      {    "left", Kind::macro, true, 10, 10},
+      {"overhang", Kind::macro, true, 10, 10},
+      {  "corner", Kind::macro, true, 10, 10}
+  };
   sc->build_index();
   Session s(Config{.open_browser = false});
   const double x[] = {45, 8, 75, 4}, y[] = {84, 45, 2, 85};
@@ -2457,7 +2511,9 @@ TEST(GuiSession, BoundaryClearanceUsesHaloAndPitchOfTheMeasuredSide) {
   // A later publication can leave the scene unchanged while moving the same macro.
   // A client polling the inspector must then see the new gap and frame.
   const auto before = findings["frame"].GetUint64();
-  s.set_result({{"top", 45, 76}});
+  s.set_result({
+      {"top", 45, 76}
+  });
   findings.Parse(s.agent_call(R"({"cmd":"geometry"})").c_str());
   EXPECT_GT(findings["frame"].GetUint64(), before);
   EXPECT_DOUBLE_EQ(findings["macros"][0]["pin_access_proxy"]["top"]["edge_halo_clearance_dbu"].GetDouble(), 9);
@@ -2467,11 +2523,18 @@ TEST(GuiSession, MacroStripsMeasureIntersectingCellBodiesAndExcludeObstacles) {
   for (bool transpose : {false, true}) {
     auto sc = std::make_shared<Scene>();
     sc->die = {0, 0, 100, 100};
-    sc->nodes = {{"left", Kind::macro, true, 10, 55}, {"right", Kind::macro, true, 10, 50},
-                 {"partial", Kind::cell, true, 15, 10}, {"fixed_std", Kind::cell, false, 10, 10},
-                 {"in_mask", Kind::cell, true, 5, 20}, {"outside", Kind::cell, true, 4, 4},
-                 {"pad", Kind::io, false, 4, 4}};
-    sc->exclusions = {{20, 20, 25, 50}};
+    sc->nodes = {
+        {     "left", Kind::macro,  true, 10, 55},
+        {    "right", Kind::macro,  true, 10, 50},
+        {  "partial",  Kind::cell,  true, 15, 10},
+        {"fixed_std",  Kind::cell, false, 10, 10},
+        {  "in_mask",  Kind::cell,  true,  5, 20},
+        {  "outside",  Kind::cell,  true,  4,  4},
+        {      "pad",    Kind::io, false,  4,  4}
+    };
+    sc->exclusions = {
+        {20, 20, 25, 50}
+    };
     sc->groups["logic"] = {2, 3};
     std::array<double, 7> x{10, 40, 15, 25, 20, 35, 30}, y{-5, 0, 15, 10, 20, 60, 10};
     if (transpose) {
@@ -2509,8 +2572,10 @@ TEST(GuiSession, MacroStripsMeasureIntersectingCellBodiesAndExcludeObstacles) {
     EXPECT_DOUBLE_EQ(baseline["clusters"][0]["half_perimeter_dbu"].GetDouble(), 35);
 
     rapidjson::Document proposal;
-    proposal.Parse(session.agent_call(std::format(R"({{"cmd":"explore","tier":"T0","patch":{{"cmd":"move","nodes":["partial"],"dx":[{}],"dy":[{}]}}}})",
-                                                  transpose ? 0 : 20, transpose ? 20 : 0)).c_str());
+    proposal.Parse(session
+                       .agent_call(std::format(R"({{"cmd":"explore","tier":"T0","patch":{{"cmd":"move","nodes":["partial"],"dx":[{}],"dy":[{}]}}}})",
+                                               transpose ? 0 : 20, transpose ? 20 : 0))
+                       .c_str());
     ASSERT_TRUE(proposal["ok"].GetBool());
     const auto candidate = measure(proposal["id"].GetString());
     EXPECT_DOUBLE_EQ(candidate["strips"][0]["standard_cell_area_dbu2"].GetDouble(), 150);
@@ -2535,14 +2600,14 @@ TEST(GuiSession, MacroStripsMeasureIntersectingCellBodiesAndExcludeObstacles) {
 }
 
 TEST(GuiSession, OrientationProposalMirrorsPinOffsetsAndPreservesMain) {
-  auto sc                           = scene();
+  auto sc = scene();
   sc->nodes[2].allowed_orientations = {"N", "FN"};
-  sc->nodes[2].signal_pins          = {
+  sc->nodes[2].signal_pins = {
       {"A", 10, 80}
   };
   Session s(Config{.open_browser = false});
   ASSERT_TRUE(s.start());
-  double  x[] = {1, 2, 500, 0}, y[] = {1, 2, 200, 0};
+  double x[] = {1, 2, 500, 0}, y[] = {1, 2, 200, 0};
   s.begin_phase(sc, x, y, 4);
   rapidjson::Document reply;
   reply.Parse(s.agent_call(R"({"cmd":"explore","tier":"T0","patch":{"cmd":"move","nodes":["ram"],"orientation":"FN"}})").c_str());
@@ -2556,9 +2621,7 @@ TEST(GuiSession, OrientationProposalMirrorsPinOffsetsAndPreservesMain) {
   EXPECT_STREQ(proposal["node"]["orient"].GetString(), "FN");
   EXPECT_DOUBLE_EQ(proposal["node"]["signal_pins_dbu"][0]["x"].GetDouble(), 590);
   EXPECT_DOUBLE_EQ(get("main")["node"]["signal_pins_dbu"][0]["x"].GetDouble(), 510);
-  const auto get_png = [&](const std::string& query) {
-    return body_of(http(port_of(s.url()), "GET", "/screenshot.png?t=" + s.token() + "&" + query));
-  };
+  const auto get_png = [&](const std::string& query) { return body_of(http(port_of(s.url()), "GET", "/screenshot.png?t=" + s.token() + "&" + query)); };
   const auto id = std::string(reply["id"].GetString());
   const auto layers = "w=320&h=240&layers=-cells,pin_sides";
   const auto image = get_png("x=" + id + "&" + layers);

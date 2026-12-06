@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "bus_name.hpp"
 
@@ -21,7 +21,7 @@ std::optional<Piece> parse_bus_piece(std::string_view name, bool allow_model_suf
       return std::nullopt;
     }
     const auto dot = close + 1;
-    suffix         = head.substr(dot + 1);
+    suffix = head.substr(dot + 1);
     if (suffix.empty() || suffix.find_first_of(".[]") != std::string_view::npos) {
       return std::nullopt;
     }
@@ -52,8 +52,7 @@ std::optional<Piece> parse_bus_piece(std::string_view name, bool allow_model_suf
 
 std::optional<std::string_view> cell_state_owner(std::string_view name) {
   const auto dot = name.rfind('.');
-  if (dot == std::string_view::npos || dot == 0 || dot + 1 >= name.size()
-      || name.find_first_of("[]", dot + 1) != std::string_view::npos) {
+  if (dot == std::string_view::npos || dot == 0 || dot + 1 >= name.size() || name.find_first_of("[]", dot + 1) != std::string_view::npos) {
     return std::nullopt;
   }
   auto owner = name.substr(0, dot);
@@ -74,14 +73,14 @@ std::optional<Memory_storage> parse_memory_storage(std::string_view name, char s
     return std::nullopt;
   }
   const auto hex_begin = pos + memory_instance_marker.size();
-  const auto hex_end   = name.find("_e", hex_begin);
+  const auto hex_end = name.find("_e", hex_begin);
   if (hex_end == std::string_view::npos || hex_end == hex_begin || ((hex_end - hex_begin) & 1U) != 0) {
     return std::nullopt;
   }
   auto rest = name.substr(hex_end + 2);
   if (rest.size() > 1 && rest.front() == '_' && rest[1] >= '0' && rest[1] <= '9') {
     const auto digits_end = rest.find_first_not_of("0123456789", 1);
-    rest                  = digits_end == std::string_view::npos ? std::string_view{} : rest.substr(digits_end);
+    rest = digits_end == std::string_view::npos ? std::string_view{} : rest.substr(digits_end);
   }
   if (rest.size() != 5 || (rest.front() != separator && rest.front() != '_') || rest.substr(1) != "data") {
     return std::nullopt;
@@ -118,14 +117,14 @@ std::optional<std::string> decode_memory_instance(std::string_view name, char se
     return std::nullopt;
   }
   const auto hex_begin = pos + memory_instance_marker.size();
-  const auto hex_end   = name.find("_e", hex_begin);
+  const auto hex_end = name.find("_e", hex_begin);
   if (hex_end == std::string_view::npos || hex_end == hex_begin || ((hex_end - hex_begin) & 1U) != 0) {
     return std::nullopt;
   }
   auto rest = name.substr(hex_end + 2);
   if (rest.size() > 1 && rest.front() == '_' && rest[1] >= '0' && rest[1] <= '9') {  // a declaration uniquifier
     const auto digits_end = rest.find_first_not_of("0123456789", 1);
-    rest                  = digits_end == std::string_view::npos ? std::string_view{} : rest.substr(digits_end);
+    rest = digits_end == std::string_view::npos ? std::string_view{} : rest.substr(digits_end);
   }
   if (rest.size() < 2 || rest.front() != separator) {
     return std::nullopt;  // the wrapper itself, or its `_data` register: not a name below it

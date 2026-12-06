@@ -15,12 +15,12 @@
 
 namespace livehd::placement::gui {
 namespace {
-using Writer              = rapidjson::Writer<rapidjson::StringBuffer>;
+using Writer = rapidjson::Writer<rapidjson::StringBuffer>;
 constexpr double kUnknown = std::numeric_limits<double>::quiet_NaN();
 
 std::string error(const std::string& why) {
   rapidjson::StringBuffer buf;
-  Writer                  w(buf);
+  Writer w(buf);
   w.StartObject();
   w.Key("ok");
   w.Bool(false);
@@ -42,9 +42,8 @@ void number(Writer& w, double v) {
 void rounded(Writer& w, double v) { number(w, std::isfinite(v) ? std::round(v * 1000) / 1000 : v); }
 
 std::string string_of(const rapidjson::Value& request, const char* key, const std::string& fallback = {}) {
-  return request.IsObject() && request.HasMember(key) && request[key].IsString()
-             ? std::string(request[key].GetString(), request[key].GetStringLength())
-             : fallback;
+  return request.IsObject() && request.HasMember(key) && request[key].IsString() ? std::string(request[key].GetString(), request[key].GetStringLength())
+                                                                                 : fallback;
 }
 size_t limit_of(const rapidjson::Value& request, size_t fallback) {
   if (request.IsObject() && request.HasMember("limit") && request["limit"].IsUint()) {
@@ -57,9 +56,9 @@ size_t limit_of(const rapidjson::Value& request, size_t fallback) {
 struct Places {
   const Scene& scene;
   const Frame& frame;
-  double       dbu;
+  double dbu;
   Places(const Scene& s, const Frame& f) : scene(s), frame(f), dbu(s.dbu_per_um > 0 ? s.dbu_per_um : 1) {}
-  bool   has(int node) const { return node >= 0 && size_t(node) < frame.x.size() && size_t(node) < scene.nodes.size(); }
+  bool has(int node) const { return node >= 0 && size_t(node) < frame.x.size() && size_t(node) < scene.nodes.size(); }
   double x(int node) const { return (frame.x[size_t(node)] + scene.nodes[size_t(node)].w / 2) / dbu; }
   double y(int node) const { return (frame.y[size_t(node)] + scene.nodes[size_t(node)].h / 2) / dbu; }
 };
@@ -71,8 +70,8 @@ struct Net_geometry {
 };
 Net_geometry geometry(const Clock_net& net, const Places& at) {
   Net_geometry g;
-  double       xl = 1e300, yl = 1e300, xh = -1e300, yh = -1e300;
-  const auto   grow = [&](int node) {
+  double xl = 1e300, yl = 1e300, xh = -1e300, yh = -1e300;
+  const auto grow = [&](int node) {
     xl = std::min(xl, at.x(node));
     xh = std::max(xh, at.x(node));
     yl = std::min(yl, at.y(node));
@@ -89,9 +88,9 @@ Net_geometry geometry(const Clock_net& net, const Places& at) {
     ++g.placed;
     grow(sink);
     if (rooted) {
-      const double d  = std::abs(at.x(sink) - at.x(net.driver)) + std::abs(at.y(sink) - at.y(net.driver));
-      g.star_um      += d;
-      g.radius_um     = std::max(g.radius_um, d);
+      const double d = std::abs(at.x(sink) - at.x(net.driver)) + std::abs(at.y(sink) - at.y(net.driver));
+      g.star_um += d;
+      g.radius_um = std::max(g.radius_um, d);
     }
   }
   if (xh >= xl) {
@@ -103,7 +102,7 @@ Net_geometry geometry(const Clock_net& net, const Places& at) {
 struct Span {
   double lo = std::numeric_limits<double>::infinity(), hi = -std::numeric_limits<double>::infinity();
   size_t n = 0;
-  void   add(double v) {
+  void add(double v) {
     if (std::isfinite(v)) {
       lo = std::min(lo, v);
       hi = std::max(hi, v);
@@ -111,9 +110,9 @@ struct Span {
     }
   }
   void merge(const Span& o) {
-    lo  = std::min(lo, o.lo);
-    hi  = std::max(hi, o.hi);
-    n  += o.n;
+    lo = std::min(lo, o.lo);
+    hi = std::max(hi, o.hi);
+    n += o.n;
   }
   double width() const { return n ? hi - lo : kUnknown; }
 };
@@ -130,9 +129,7 @@ void write(Writer& w, const Span& s) {
   w.EndObject();
 }
 
-bool endpoint(const Clock_tree& tree, int node) {
-  return node < 0 || size_t(node) >= tree.driven.size() || tree.driven[size_t(node)] < 0;
-}
+bool endpoint(const Clock_tree& tree, int node) { return node < 0 || size_t(node) >= tree.driven.size() || tree.driven[size_t(node)] < 0; }
 
 const std::string& node_name(const Scene& scene, int node) {
   static const std::string none;
@@ -148,7 +145,7 @@ int root_filter(const Scene& scene, const Clock_tree& tree, const rapidjson::Val
   const auto& value = request["root"];
   if (value.IsInt()) {
     const int net = value.GetInt();
-    known         = net >= 0 && size_t(net) < scene.clock_nets.size();
+    known = net >= 0 && size_t(net) < scene.clock_nets.size();
     return known ? tree.root[size_t(net)] : -1;
   }
   const auto name = string_of(request, "root");
@@ -181,12 +178,12 @@ std::optional<std::pair<int, size_t>> find_sink(const Scene& scene, const Clock_
       }
     }
   }
-  const int   net = tree.load_of[size_t(node)];
-  const auto& n   = scene.clock_nets[size_t(net)];
-  const auto  it  = std::ranges::find(n.sinks, node);
+  const int net = tree.load_of[size_t(node)];
+  const auto& n = scene.clock_nets[size_t(net)];
+  const auto it = std::ranges::find(n.sinks, node);
   return std::pair{net, size_t(it - n.sinks.begin())};
 }
-double             arrival_of(const Clock_net& net, size_t k) { return k < net.arrival_ps.size() ? net.arrival_ps[k] : kUnknown; }
+double arrival_of(const Clock_net& net, size_t k) { return k < net.arrival_ps.size() ? net.arrival_ps[k] : kUnknown; }
 // The name a clock decision uses for a load: the handoff's pin label. A load the handoff does not name cannot be scheduled.
 const std::string& pin_of(const Clock_net& net, size_t k) {
   static const std::string none;
@@ -195,7 +192,7 @@ const std::string& pin_of(const Clock_net& net, size_t k) {
 }  // namespace
 
 Clock_tree clock_tree(const Scene& scene) {
-  Clock_tree   tree;
+  Clock_tree tree;
   const size_t nets = scene.clock_nets.size();
   tree.parent.assign(nets, -1);
   tree.root.assign(nets, -1);
@@ -218,19 +215,19 @@ Clock_tree clock_tree(const Scene& scene) {
   for (size_t net = 0; net < nets; ++net) {
     const int driver = scene.clock_nets[net].driver;
     if (driver >= 0 && size_t(driver) < tree.load_of.size()) {
-      const int up     = tree.load_of[size_t(driver)];
+      const int up = tree.load_of[size_t(driver)];
       // An IO terminal or a self-loop is not an upstream stage.
       tree.parent[net] = up == int(net) ? -1 : up;
     }
   }
   for (size_t net = 0; net < nets; ++net) {
-    int    at = int(net), depth = 0;
+    int at = int(net), depth = 0;
     size_t steps = 0;
     while (tree.parent[size_t(at)] >= 0 && steps++ < nets) {  // bounded: a malformed scene must not hang the controller
       at = tree.parent[size_t(at)];
       ++depth;
     }
-    tree.root[net]  = at;
+    tree.root[net] = at;
     tree.level[net] = depth;
   }
   return tree;
@@ -262,8 +259,7 @@ std::optional<std::vector<int>> clock_branch_flops(const Scene& scene, const rap
     for (int net = int(i); net >= 0 && tree.level[net] >= tree.level[root]; net = tree.parent[net]) {
       if (net == root) {
         for (const int sink : scene.clock_nets[i].sinks) {
-          if (sink >= 0 && size_t(sink) < scene.nodes.size() && endpoint(tree, sink)
-              && scene.nodes[sink].seq && scene.nodes[sink].kind == Kind::cell) {
+          if (sink >= 0 && size_t(sink) < scene.nodes.size() && endpoint(tree, sink) && scene.nodes[sink].seq && scene.nodes[sink].kind == Kind::cell) {
             flops.push_back(sink);
           }
         }
@@ -281,8 +277,7 @@ std::optional<std::vector<int>> clock_branch_flops(const Scene& scene, const rap
 
 size_t annotate_clock(Scene& scene, std::string_view handoff_json, const std::string& path) {
   rapidjson::Document doc;
-  if (doc.Parse(handoff_json.data(), handoff_json.size()).HasParseError() || !doc.IsObject() || !doc.HasMember("networks")
-      || !doc["networks"].IsArray()) {
+  if (doc.Parse(handoff_json.data(), handoff_json.size()).HasParseError() || !doc.IsObject() || !doc.HasMember("networks") || !doc["networks"].IsArray()) {
     return 0;
   }
   scene.build_index();
@@ -298,11 +293,9 @@ size_t annotate_clock(Scene& scene, std::string_view handoff_json, const std::st
   }
   const auto net_of = [&](const std::string& instance) -> Clock_net* {
     const int node = scene.node_index(instance);
-    return node >= 0 && size_t(node) < driven.size() && driven[size_t(node)] >= 0 ? &scene.clock_nets[size_t(driven[size_t(node)])]
-                                                                                  : nullptr;
+    return node >= 0 && size_t(node) < driven.size() && driven[size_t(node)] >= 0 ? &scene.clock_nets[size_t(driven[size_t(node)])] : nullptr;
   };
-  const auto get
-      = [](const rapidjson::Value& v, const char* key) { return v.HasMember(key) && v[key].IsNumber() ? v[key].GetDouble() : -1.; };
+  const auto get = [](const rapidjson::Value& v, const char* key) { return v.HasMember(key) && v[key].IsNumber() ? v[key].GetDouble() : -1.; };
   // children[i] with arrivals[i]; a child is "instance:pin" on a leaf and a bare buffer instance on a trunk.
   const auto loads = [&](Clock_net& net, const rapidjson::Value& children, const rapidjson::Value* arrivals) {
     std::vector<bool> used(net.sinks.size(), false);
@@ -311,7 +304,7 @@ size_t annotate_clock(Scene& scene, std::string_view handoff_json, const std::st
         continue;
       }
       const std::string label(children[i].GetString(), children[i].GetStringLength());
-      int               node = scene.node_index(label);
+      int node = scene.node_index(label);
       if (node < 0) {
         if (const auto colon = label.rfind(':'); colon != std::string::npos) {
           node = scene.node_index(label.substr(0, colon));
@@ -319,7 +312,7 @@ size_t annotate_clock(Scene& scene, std::string_view handoff_json, const std::st
       }
       for (size_t k = 0; node >= 0 && k < net.sinks.size(); ++k) {
         if (net.sinks[k] == node && !used[k]) {
-          used[k]          = true;
+          used[k] = true;
           net.sink_pins[k] = label;
           if (arrivals && i < arrivals->Size() && (*arrivals)[i].IsNumber()) {
             net.arrival_ps[k] = (*arrivals)[i].GetDouble();
@@ -345,10 +338,10 @@ size_t annotate_clock(Scene& scene, std::string_view handoff_json, const std::st
         }
         ++annotated;
         net->stage_delay_ps = get(branch, "estimated_stage_delay_ps");
-        net->far_slew_ps    = get(branch, "estimated_far_slew_ps");
-        net->load_ff        = get(branch, "load_ff");
-        net->leaf           = branch.HasMember("leaf") && branch["leaf"].IsBool() && branch["leaf"].GetBool();
-        net->drive_steps    = branch.HasMember("drive_steps") && branch["drive_steps"].IsInt() ? branch["drive_steps"].GetInt() : 0;
+        net->far_slew_ps = get(branch, "estimated_far_slew_ps");
+        net->load_ff = get(branch, "load_ff");
+        net->leaf = branch.HasMember("leaf") && branch["leaf"].IsBool() && branch["leaf"].GetBool();
+        net->drive_steps = branch.HasMember("drive_steps") && branch["drive_steps"].IsInt() ? branch["drive_steps"].GetInt() : 0;
         if (branch.HasMember("children") && branch["children"].IsArray()) {
           const bool timed = branch.HasMember("estimated_sink_arrivals_ps") && branch["estimated_sink_arrivals_ps"].IsArray();
           loads(*net, branch["children"], timed ? &branch["estimated_sink_arrivals_ps"] : nullptr);
@@ -362,12 +355,10 @@ size_t annotate_clock(Scene& scene, std::string_view handoff_json, const std::st
         continue;
       }
       const std::string instance = network["source_instance"].GetString();
-      auto*             net      = net_of(instance == "PIN" && network.HasMember("source_pin") && network["source_pin"].IsString()
-                             ? network["source_pin"].GetString()
-                             : instance);
+      auto* net
+          = net_of(instance == "PIN" && network.HasMember("source_pin") && network["source_pin"].IsString() ? network["source_pin"].GetString() : instance);
       if (net) {
-        const bool timed
-            = network.HasMember("estimated_direct_sink_arrivals_ps") && network["estimated_direct_sink_arrivals_ps"].IsArray();
+        const bool timed = network.HasMember("estimated_direct_sink_arrivals_ps") && network["estimated_direct_sink_arrivals_ps"].IsArray();
         loads(*net, network[key], timed ? &network["estimated_direct_sink_arrivals_ps"] : nullptr);
       }
     }
@@ -388,8 +379,8 @@ size_t annotate_clock(Scene& scene, std::string_view handoff_json, const std::st
 
 std::vector<Clock_segment> clock_segments(const Scene& scene, const Frame& frame) {
   std::vector<Clock_segment> out;
-  const auto                 tree = clock_tree(scene);
-  const Places               at(scene, frame);
+  const auto tree = clock_tree(scene);
+  const Places at(scene, frame);
   for (size_t net = 0; net < scene.clock_nets.size(); ++net) {
     const auto& n = scene.clock_nets[net];
     if (!at.has(n.driver)) {
@@ -397,12 +388,7 @@ std::vector<Clock_segment> clock_segments(const Scene& scene, const Frame& frame
     }
     for (const int sink : n.sinks) {
       if (at.has(sink)) {
-        out.push_back({at.x(n.driver) * at.dbu,
-                       at.y(n.driver) * at.dbu,
-                       at.x(sink) * at.dbu,
-                       at.y(sink) * at.dbu,
-                       tree.level[net],
-                       endpoint(tree, sink)});
+        out.push_back({at.x(n.driver) * at.dbu, at.y(n.driver) * at.dbu, at.x(sink) * at.dbu, at.y(sink) * at.dbu, tree.level[net], endpoint(tree, sink)});
       }
     }
   }
@@ -411,10 +397,10 @@ std::vector<Clock_segment> clock_segments(const Scene& scene, const Frame& frame
 
 namespace {
 struct Net_row {
-  int          net = 0;
+  int net = 0;
   Net_geometry geo;
-  Span         arrival;
-  size_t       endpoints = 0;
+  Span arrival;
+  size_t endpoints = 0;
 };
 std::vector<Net_row> net_rows(const Scene& scene, const Clock_tree& tree, const Places& at, int root) {
   std::vector<Net_row> rows;
@@ -423,7 +409,7 @@ std::vector<Net_row> net_rows(const Scene& scene, const Clock_tree& tree, const 
       continue;
     }
     const auto& n = scene.clock_nets[net];
-    Net_row     row;
+    Net_row row;
     row.net = int(net);
     row.geo = geometry(n, at);
     for (size_t k = 0; k < n.sinks.size(); ++k) {
@@ -481,21 +467,21 @@ void write_net(Writer& w, const Scene& scene, const Clock_tree& tree, const Net_
 }
 
 std::string summary(const Scene& scene, const Frame& frame, const rapidjson::Value& request) {
-  const auto   tree = clock_tree(scene);
+  const auto tree = clock_tree(scene);
   const Places at(scene, frame);
-  const auto   rows = net_rows(scene, tree, at, -1);
+  const auto rows = net_rows(scene, tree, at, -1);
   struct Domain {
-    size_t                        nets = 0, buffers = 0, endpoints = 0, leaves = 0, fanout_max = 0, fanout_sum = 0;
-    int                           depth_min = std::numeric_limits<int>::max(), depth_max = 0;
-    double                        star_um = 0, hpwl_um = 0, slew_ps = -1, load_ff = -1, radius_um = 0;
-    int                           slew_net = -1, radius_net = -1;
-    Span                          arrival;
+    size_t nets = 0, buffers = 0, endpoints = 0, leaves = 0, fanout_max = 0, fanout_sum = 0;
+    int depth_min = std::numeric_limits<int>::max(), depth_max = 0;
+    double star_um = 0, hpwl_um = 0, slew_ps = -1, load_ff = -1, radius_um = 0;
+    int slew_net = -1, radius_net = -1;
+    Span arrival;
     std::map<std::string, size_t> masters;
   };
   std::map<int, Domain> domains;
   for (const auto& row : rows) {
     const auto& n = scene.clock_nets[size_t(row.net)];
-    auto&       d = domains[tree.root[size_t(row.net)]];
+    auto& d = domains[tree.root[size_t(row.net)]];
     ++d.nets;
     d.star_um += row.geo.star_um;
     d.hpwl_um += row.geo.hpwl_um;
@@ -505,28 +491,28 @@ std::string summary(const Scene& scene, const Frame& frame, const rapidjson::Val
     }
     if (row.endpoints) {
       // Depth counts the driver stages an endpoint sees: unequal depth is skew the tree has by construction.
-      d.depth_min  = std::min(d.depth_min, tree.level[size_t(row.net)]);
-      d.depth_max  = std::max(d.depth_max, tree.level[size_t(row.net)]);
+      d.depth_min = std::min(d.depth_min, tree.level[size_t(row.net)]);
+      d.depth_max = std::max(d.depth_max, tree.level[size_t(row.net)]);
       d.endpoints += row.endpoints;
       if (row.endpoints == n.sinks.size()) {
         ++d.leaves;
-        d.fanout_max  = std::max(d.fanout_max, n.sinks.size());
+        d.fanout_max = std::max(d.fanout_max, n.sinks.size());
         d.fanout_sum += n.sinks.size();
       }
     }
     if (n.far_slew_ps > d.slew_ps) {
-      d.slew_ps  = n.far_slew_ps;
+      d.slew_ps = n.far_slew_ps;
       d.slew_net = row.net;
     }
     d.load_ff = std::max(d.load_ff, n.load_ff);
     if (row.geo.radius_um > d.radius_um) {
-      d.radius_um  = row.geo.radius_um;
+      d.radius_um = row.geo.radius_um;
       d.radius_net = row.net;
     }
     d.arrival.merge(row.arrival);
   }
   rapidjson::StringBuffer buf;
-  Writer                  w(buf);
+  Writer w(buf);
   w.StartObject();
   w.Key("ok");
   w.Bool(true);
@@ -539,13 +525,10 @@ std::string summary(const Scene& scene, const Frame& frame, const rapidjson::Val
   w.Key("handoff");
   text(w, scene.clock_report);
   w.Key("note");
-  text(w,
-       scene.clock_nets.empty()
-           ? "no native clock tree in this phase (synth.place.pcrs.clock=true builds one after placement optimization)"
-       : scene.clock_report.empty()
-           ? "topology only: no clock handoff was found, so delays, slews and arrivals are unknown"
-           : "wire lengths are measured at this frame; delays, slews and arrivals are the handoff's estimates at "
-             "the positions the tree was planned at");
+  text(w, scene.clock_nets.empty()     ? "no native clock tree in this phase (synth.place.pcrs.clock=true builds one after placement optimization)"
+          : scene.clock_report.empty() ? "topology only: no clock handoff was found, so delays, slews and arrivals are unknown"
+                                       : "wire lengths are measured at this frame; delays, slews and arrivals are the handoff's estimates at "
+                                         "the positions the tree was planned at");
   w.Key("domains");
   w.StartArray();
   for (const auto& [root, d] : domains) {
@@ -620,15 +603,15 @@ std::string summary(const Scene& scene, const Frame& frame, const rapidjson::Val
 }
 
 std::string nets(const Scene& scene, const Frame& frame, const rapidjson::Value& request) {
-  const auto tree  = clock_tree(scene);
-  bool       known = true;
-  const int  root  = root_filter(scene, tree, request, known);
+  const auto tree = clock_tree(scene);
+  bool known = true;
+  const int root = root_filter(scene, tree, request, known);
   if (!known) {
     return error("no such clock root (see clock what=summary: domains[].root)");
   }
-  auto       rows = net_rows(scene, tree, Places(scene, frame), root);
+  auto rows = net_rows(scene, tree, Places(scene, frame), root);
   const auto sort = string_of(request, "sort", "slew");
-  const auto key  = [&](const Net_row& r) -> double {
+  const auto key = [&](const Net_row& r) -> double {
     const auto& n = scene.clock_nets[size_t(r.net)];
     if (sort == "radius") {
       return r.geo.radius_um;
@@ -650,15 +633,14 @@ std::string nets(const Scene& scene, const Frame& frame, const rapidjson::Value&
     }
     return n.far_slew_ps;
   };
-  if (sort != "radius" && sort != "skew" && sort != "load" && sort != "fanout" && sort != "wire" && sort != "delay"
-      && sort != "slew") {
+  if (sort != "radius" && sort != "skew" && sort != "load" && sort != "fanout" && sort != "wire" && sort != "delay" && sort != "slew") {
     return error("sort is one of radius, skew, slew, load, fanout, wire, delay");
   }
   std::ranges::stable_sort(rows, [&](const Net_row& a, const Net_row& b) { return key(a) > key(b); });
   const size_t total = rows.size();
   rows.resize(std::min(rows.size(), limit_of(request, 50)));
   rapidjson::StringBuffer buf;
-  Writer                  w(buf);
+  Writer w(buf);
   w.StartObject();
   w.Key("ok");
   w.Bool(true);
@@ -677,9 +659,9 @@ std::string nets(const Scene& scene, const Frame& frame, const rapidjson::Value&
 }
 
 std::string sinks(const Scene& scene, const Frame& frame, const rapidjson::Value& request) {
-  const auto tree  = clock_tree(scene);
-  bool       known = true;
-  const int  root  = root_filter(scene, tree, request, known);
+  const auto tree = clock_tree(scene);
+  bool known = true;
+  const int root = root_filter(scene, tree, request, known);
   if (!known) {
     return error("no such clock root (see clock what=summary: domains[].root)");
   }
@@ -688,12 +670,12 @@ std::string sinks(const Scene& scene, const Frame& frame, const rapidjson::Value
     return error("order is late or early");
   }
   struct Row {
-    int    net;
+    int net;
     size_t k;
     double arrival;
   };
   std::vector<Row> rows;
-  size_t           unknown = 0;
+  size_t unknown = 0;
   for (size_t net = 0; net < scene.clock_nets.size(); ++net) {
     if (root >= 0 && tree.root[net] != root) {
       continue;
@@ -710,14 +692,12 @@ std::string sinks(const Scene& scene, const Frame& frame, const rapidjson::Value
       }
     }
   }
-  std::ranges::stable_sort(rows, [&](const Row& a, const Row& b) {
-    return order == "late" ? a.arrival > b.arrival : a.arrival < b.arrival;
-  });
+  std::ranges::stable_sort(rows, [&](const Row& a, const Row& b) { return order == "late" ? a.arrival > b.arrival : a.arrival < b.arrival; });
   const size_t total = rows.size();
   rows.resize(std::min(rows.size(), limit_of(request, 50)));
-  const Places            at(scene, frame);
+  const Places at(scene, frame);
   rapidjson::StringBuffer buf;
-  Writer                  w(buf);
+  Writer w(buf);
   w.StartObject();
   w.Key("ok");
   w.Bool(true);
@@ -730,8 +710,8 @@ std::string sinks(const Scene& scene, const Frame& frame, const rapidjson::Value
   w.Key("sinks");
   w.StartArray();
   for (const auto& row : rows) {
-    const auto& n    = scene.clock_nets[size_t(row.net)];
-    const int   node = n.sinks[row.k];
+    const auto& n = scene.clock_nets[size_t(row.net)];
+    const int node = n.sinks[row.k];
     w.StartObject();
     w.Key("name");
     text(w, node_name(scene, node));
@@ -780,11 +760,11 @@ std::string pair(const Scene& scene, const Frame& frame, const rapidjson::Value&
       ++stages_b;
     }
   }
-  const bool   common = na == nb && na >= 0;
+  const bool common = na == nb && na >= 0;
   const Places at(scene, frame);
-  const auto   side = [&](Writer& w, const std::pair<int, size_t>& s, int stages) {
-    const auto& n    = scene.clock_nets[size_t(s.first)];
-    const int   node = n.sinks[s.second];
+  const auto side = [&](Writer& w, const std::pair<int, size_t>& s, int stages) {
+    const auto& n = scene.clock_nets[size_t(s.first)];
+    const int node = n.sinks[s.second];
     w.StartObject();
     w.Key("name");
     text(w, node_name(scene, node));
@@ -803,7 +783,7 @@ std::string pair(const Scene& scene, const Frame& frame, const rapidjson::Value&
     w.EndObject();
   };
   rapidjson::StringBuffer buf;
-  Writer                  w(buf);
+  Writer w(buf);
   w.StartObject();
   w.Key("ok");
   w.Bool(true);
@@ -821,12 +801,10 @@ std::string pair(const Scene& scene, const Frame& frame, const rapidjson::Value&
     w.Key("common_level");
     w.Int(tree.level[size_t(na)]);
   }
-  const double ta = arrival_of(scene.clock_nets[size_t(a->first)], a->second),
-               tb = arrival_of(scene.clock_nets[size_t(b->first)], b->second);
+  const double ta = arrival_of(scene.clock_nets[size_t(a->first)], a->second), tb = arrival_of(scene.clock_nets[size_t(b->first)], b->second);
   w.Key("skew_ps");  // b later than a is positive: setup margin for a path a -> b, hold risk for it
   rounded(w, common ? tb - ta : kUnknown);
-  const int node_a = scene.clock_nets[size_t(a->first)].sinks[a->second],
-            node_b = scene.clock_nets[size_t(b->first)].sinks[b->second];
+  const int node_a = scene.clock_nets[size_t(a->first)].sinks[a->second], node_b = scene.clock_nets[size_t(b->first)].sinks[b->second];
   if (at.has(node_a) && at.has(node_b)) {
     w.Key("distance_um");
     rounded(w, std::abs(at.x(node_a) - at.x(node_b)) + std::abs(at.y(node_a) - at.y(node_b)));
@@ -842,7 +820,7 @@ std::string map(const Scene& scene, const Frame& frame, const rapidjson::Value& 
     return error("metric is one of skew, arrival, sinks, slew");
   }
   const auto tree = clock_tree(scene);
-  int        bins = 0;
+  int bins = 0;
   if (request.IsObject() && request.HasMember("bins") && request["bins"].IsInt()) {
     bins = std::clamp(request["bins"].GetInt(), 2, 256);
   } else {
@@ -858,11 +836,11 @@ std::string map(const Scene& scene, const Frame& frame, const rapidjson::Value& 
   if (!(xh > xl) || !(yh > yl)) {
     return error("the scene has no die");
   }
-  const int           bx = bins, by = bins;
-  std::vector<Span>   spans(size_t(bx) * size_t(by));
+  const int bx = bins, by = bins;
+  std::vector<Span> spans(size_t(bx) * size_t(by));
   std::vector<double> slew(size_t(bx) * size_t(by), -1);
   std::vector<size_t> count(size_t(bx) * size_t(by), 0);
-  Span                all;
+  Span all;
   for (size_t net = 0; net < scene.clock_nets.size(); ++net) {
     const auto& n = scene.clock_nets[net];
     for (size_t k = 0; k < n.sinks.size(); ++k) {
@@ -870,8 +848,8 @@ std::string map(const Scene& scene, const Frame& frame, const rapidjson::Value& 
       if (!endpoint(tree, node) || !at.has(node)) {
         continue;
       }
-      const int    i   = std::clamp(int((at.x(node) - xl) / (xh - xl) * bx), 0, bx - 1);
-      const int    j   = std::clamp(int((at.y(node) - yl) / (yh - yl) * by), 0, by - 1);
+      const int i = std::clamp(int((at.x(node) - xl) / (xh - xl) * bx), 0, bx - 1);
+      const int j = std::clamp(int((at.y(node) - yl) / (yh - yl) * by), 0, by - 1);
       const size_t bin = size_t(i) * size_t(by) + size_t(j);
       ++count[bin];
       spans[bin].add(arrival_of(n, k));
@@ -918,7 +896,7 @@ std::string map(const Scene& scene, const Frame& frame, const rapidjson::Value& 
     range.add(value);
   }
   rapidjson::StringBuffer buf;
-  Writer                  w(buf);
+  Writer w(buf);
   w.StartObject();
   w.Key("ok");
   w.Bool(true);
@@ -941,10 +919,8 @@ std::string map(const Scene& scene, const Frame& frame, const rapidjson::Value& 
   w.Key("max");
   rounded(w, range.n ? range.hi : kUnknown);
   if (range.n) {
-    const auto   peak = std::ranges::max_element(v, [](double a, double b) {
-      return (std::isfinite(a) ? a : -1e300) < (std::isfinite(b) ? b : -1e300);
-    });
-    const size_t bin  = size_t(peak - v.begin());
+    const auto peak = std::ranges::max_element(v, [](double a, double b) { return (std::isfinite(a) ? a : -1e300) < (std::isfinite(b) ? b : -1e300); });
+    const size_t bin = size_t(peak - v.begin());
     w.Key("peak_um");  // the centre of the worst bin
     w.StartArray();
     rounded(w, xl + (double(bin / size_t(by)) + .5) * (xh - xl) / bx);
@@ -963,11 +939,11 @@ std::string map(const Scene& scene, const Frame& frame, const rapidjson::Value& 
 
 // The page's copy of the tree: per net [driver, level, [sinks], [arrival or null], stage_delay, far_slew, load, drive_steps].
 std::string view(const Scene& scene, const Frame& frame) {
-  const auto              tree = clock_tree(scene);
-  Span                    all, slews;
-  int                     levels = 0;
+  const auto tree = clock_tree(scene);
+  Span all, slews;
+  int levels = 0;
   rapidjson::StringBuffer buf;
-  Writer                  w(buf);
+  Writer w(buf);
   w.StartObject();
   w.Key("ok");
   w.Bool(true);
@@ -981,7 +957,7 @@ std::string view(const Scene& scene, const Frame& frame) {
   w.StartArray();
   for (size_t net = 0; net < scene.clock_nets.size(); ++net) {
     const auto& n = scene.clock_nets[net];
-    levels        = std::max(levels, tree.level[net] + 1);
+    levels = std::max(levels, tree.level[net] + 1);
     w.StartObject();
     w.Key("d");
     w.Int(n.driver);
@@ -1068,7 +1044,7 @@ std::string clock_query(const Scene& scene, const Frame& frame, const rapidjson:
 
 std::string clock_edits_json(const Clock_edits& edits) {
   rapidjson::StringBuffer buf;
-  Writer                  w(buf);
+  Writer w(buf);
   w.StartObject();
   w.Key("drive");
   w.StartObject();
@@ -1096,11 +1072,10 @@ std::string clock_edits_json(const Clock_edits& edits) {
 }
 
 std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::Value& request, bool& changed) {
-  changed       = false;
+  changed = false;
   const auto op = string_of(request, "op", "show");
   const auto ok = [&](const std::string& note = {}) {
-    return std::format(R"({{"ok":true,"staged":{},"note":"{}"}})",
-                       clock_edits_json(edits),
+    return std::format(R"({{"ok":true,"staged":{},"note":"{}"}})", clock_edits_json(edits),
                        note.empty() ? "staged only: clock_edit op=apply restarts the flow with these decisions" : note);
   };
   if (op == "show") {
@@ -1108,27 +1083,15 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
   }
   if (op == "clear") {
     changed = !edits.empty();
-    edits   = {};
+    edits = {};
     return ok("cleared");
   }
   if (op == "option") {
     // The scalar knobs of the tree build. File-valued inputs are written from the staged decisions at apply.
-    static const std::set<std::string> knobs{"balance",
-                                             "source_fork",
-                                             "leaf_fanout",
-                                             "leaf_radius_um",
-                                             "max_slew_ps",
-                                             "leaf_drive_steps",
-                                             "skew_rounds",
-                                             "skew_period_fraction",
-                                             "skew_hold_margin_ps",
-                                             "hold_area_um2",
-                                             "leaf_pull",
-                                             "gate_merge_trials",
-                                             "gate_leaf_trials",
-                                             "gate_clone_trials",
-                                             "gate_raise_trials"};
-    auto                               key = string_of(request, "key");
+    static const std::set<std::string> knobs{"balance",          "source_fork",       "leaf_fanout",          "leaf_radius_um",      "max_slew_ps",
+                                             "leaf_drive_steps", "skew_rounds",       "skew_period_fraction", "skew_hold_margin_ps", "hold_area_um2",
+                                             "leaf_pull",        "gate_merge_trials", "gate_leaf_trials",     "gate_clone_trials",   "gate_raise_trials"};
+    auto key = string_of(request, "key");
     for (const char* prefix : {"synth.place.pcrs.", "place.pcrs.", "pcrs."}) {
       if (key.starts_with(prefix)) {
         key = key.substr(std::string_view(prefix).size());
@@ -1154,20 +1117,19 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
       spelled = std::to_string(value.GetInt64());
     } else if (value.IsNumber() && std::isfinite(value.GetDouble())) {
       spelled = std::format("{}", value.GetDouble());
-    } else if (value.IsString() && value.GetStringLength()
-               && std::string_view(value.GetString()).find_first_of(" \t\n=") == std::string_view::npos) {
+    } else if (value.IsString() && value.GetStringLength() && std::string_view(value.GetString()).find_first_of(" \t\n=") == std::string_view::npos) {
       spelled = value.GetString();
     } else {
       return error("option value must be a boolean, a number or a plain word");
     }
     edits.options["synth.place.pcrs." + key] = spelled;
-    changed                                  = true;
+    changed = true;
     return ok();
   }
   if (scene.clock_nets.empty()) {
     return error("no native clock tree in this phase: there is no leaf or pin to schedule");
   }
-  const auto                          tree = clock_tree(scene);
+  const auto tree = clock_tree(scene);
   // The loads an edit names: `pins` (clock loads) or `leaf` (a leaf driver instance or a net index: all its loads).
   std::vector<std::pair<int, size_t>> targets;
   if (request.HasMember("leaf")) {
@@ -1176,7 +1138,7 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
       net = request["leaf"].GetInt();
     } else if (request["leaf"].IsString()) {
       const int node = scene.node_index(request["leaf"].GetString());
-      net            = node >= 0 && size_t(node) < tree.driven.size() ? tree.driven[size_t(node)] : -1;
+      net = node >= 0 && size_t(node) < tree.driven.size() ? tree.driven[size_t(node)] : -1;
     }
     if (net < 0 || size_t(net) >= scene.clock_nets.size()) {
       return error("leaf names no clock net (a leaf driver instance, or the net index from clock what=nets)");
@@ -1249,8 +1211,8 @@ std::string clock_edit(const Scene& scene, Clock_edits& edits, const rapidjson::
   }
   if (op == "remove") {
     for (const auto& [net, k] : targets) {
-      const auto& pin  = pin_of(scene.clock_nets[size_t(net)], k);
-      changed         |= edits.wanted_ps.erase(pin) > 0;
+      const auto& pin = pin_of(scene.clock_nets[size_t(net)], k);
+      changed |= edits.wanted_ps.erase(pin) > 0;
     }
     std::set<int> leaves;
     for (const auto& [net, k] : targets) {
@@ -1271,8 +1233,8 @@ Clock_restart clock_restart(const Scene& scene, const Clock_edits& edits, const 
   out.set = edits.options;
   if (!edits.drive.empty()) {
     // The schedule the tree was built with stays, except on leaves the staged edits name.
-    auto       schedule = scene.clock_schedule;
-    const auto tree     = clock_tree(scene);
+    auto schedule = scene.clock_schedule;
+    const auto tree = clock_tree(scene);
     for (const auto& [pin, step] : edits.drive) {
       if (const auto found = find_sink(scene, tree, pin)) {
         const auto& n = scene.clock_nets[size_t(found->first)];
@@ -1285,7 +1247,7 @@ Clock_restart clock_restart(const Scene& scene, const Clock_edits& edits, const 
       schedule[pin] = step;
     }
     rapidjson::StringBuffer buf;
-    Writer                  w(buf);
+    Writer w(buf);
     w.StartObject();
     for (const auto& [pin, step] : schedule) {
       w.Key(pin.c_str());
@@ -1298,7 +1260,7 @@ Clock_restart clock_restart(const Scene& scene, const Clock_edits& edits, const 
   }
   if (!edits.wanted_ps.empty()) {
     rapidjson::StringBuffer buf;
-    Writer                  w(buf);
+    Writer w(buf);
     w.StartObject();
     auto targets = scene.clock_arrival_targets;
     for (const auto& [pin, ps] : edits.wanted_ps) {

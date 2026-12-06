@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <algorithm>
@@ -11,7 +11,7 @@ class File_output {
   std::string filename;
 
   size_t sz;
-  bool   aborted;
+  bool aborted;
 
   std::vector<std::string> sequence;
 
@@ -19,7 +19,7 @@ class File_output {
   // generated positions reads `append_line()` while emitting. Prepends land
   // before every append in the final file, so a recorded append-relative line
   // becomes absolute by adding `prepend_lines()` once emission is complete.
-  size_t append_newlines_  = 0;
+  size_t append_newlines_ = 0;
   size_t prepend_newlines_ = 0;
 
   static size_t count_nl(std::string_view s) { return static_cast<size_t>(std::count(s.begin(), s.end(), '\n')); }
@@ -66,8 +66,7 @@ public:
     append(s4);
     append(s5);
   }
-  void append(std::string_view s1, std::string_view s2, std::string_view s3, std::string_view s4, std::string_view s5,
-              std::string_view s6) {
+  void append(std::string_view s1, std::string_view s2, std::string_view s3, std::string_view s4, std::string_view s5, std::string_view s6) {
     append(s1);
     append(s2);
     append(s3);
@@ -87,7 +86,7 @@ public:
   // rewrites the text, and appends the result back. A mark is only valid while
   // nothing is prepend()ed -- a prepend shifts every index.
   [[nodiscard]] size_t mark() const noexcept { return sequence.size(); }
-  std::string          detach_from(size_t m) {
+  std::string detach_from(size_t m) {
     std::string out;
     if (m >= sequence.size()) {
       return out;

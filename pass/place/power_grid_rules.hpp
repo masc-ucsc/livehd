@@ -48,14 +48,14 @@ double pg_layer_spacing(const physical::Layer& layer, double width);
 double pg_feeder_spacing(const physical::Layer& layer, const physical::Pg_stripe& stripe);
 struct Pg_gap_rule {
   enum class Kind { none, feeder, lattice };
-  Kind                               kind = Kind::none;
-  std::string                        source, feed;   // crossing (blocked) layer and the layer that feeds it
-  double                             any_phase = 0;  // microns: spacing that is always buildable
-  double                             aligned   = 0;  // microns: spacing buildable with aligned edges (== any_phase unless lattice)
-  double                             margin    = 0;  // microns per side: macro-grid halo plus via-stack clearance
+  Kind kind = Kind::none;
+  std::string source, feed;  // crossing (blocked) layer and the layer that feeds it
+  double any_phase = 0;      // microns: spacing that is always buildable
+  double aligned = 0;        // microns: spacing buildable with aligned edges (== any_phase unless lattice)
+  double margin = 0;         // microns per side: macro-grid halo plus via-stack clearance
   // lattice only, microns relative to the strap grid origin: the feed strap family's pitch and, within one pitch,
   // every group of consecutive straps that holds one strap of each net, as [low edge, high edge].
-  double                             period    = 0;
+  double period = 0;
   std::vector<std::array<double, 2>> groups;
 };
 struct Pg_macro_rules {
@@ -77,21 +77,20 @@ const physical::Pg_strategy* pg_macro_strategy(const physical::Technology&, std:
 // of at most zero length (the macro within its margin of the core edge) have
 // no rails to feed and pass.
 struct Pg_edge_lattice {
-  int64_t                             origin = 0, period = 0, channel = 0, margin = 0;
-  std::vector<std::array<int64_t, 2>> groups;                              // relative to origin, low edge in [0, period)
-  bool                                fits(int64_t lo, int64_t hi) const;  // a group lies inside [lo, hi]
-  bool                                allows(int64_t low_edge, int64_t high_edge, int64_t core_lo, int64_t core_hi) const;
+  int64_t origin = 0, period = 0, channel = 0, margin = 0;
+  std::vector<std::array<int64_t, 2>> groups;  // relative to origin, low edge in [0, period)
+  bool fits(int64_t lo, int64_t hi) const;     // a group lies inside [lo, hi]
+  bool allows(int64_t low_edge, int64_t high_edge, int64_t core_lo, int64_t core_hi) const;
 };
 // Per-axis lattices for macro alignment; an axis without a lattice rule is unconstrained.
 struct Pg_macro_alignment {
   std::array<std::optional<Pg_edge_lattice>, 2> axis;
-  bool                                          active() const { return axis[0] || axis[1]; }
+  bool active() const { return axis[0] || axis[1]; }
 };
 // `channel` is the resolved macro spacing per axis (DBU), `origin` the strap grid origin (DBU, normally the core
 // lower-left corner). `tolerance` (DBU) widens the margin on each side so a downstream tool that re-snaps the
 // coordinates (to its manufacturing grid, through floating-point offsets) cannot push an edge off the lattice.
-Pg_macro_alignment pg_macro_alignment(const Pg_macro_rules&, std::array<int64_t, 2> channel, std::array<int64_t, 2> origin,
-                                      int64_t dbu, int64_t tolerance = 0);
+Pg_macro_alignment pg_macro_alignment(const Pg_macro_rules&, std::array<int64_t, 2> channel, std::array<int64_t, 2> origin, int64_t dbu, int64_t tolerance = 0);
 // macro.pdn levels, strongest first. gap: the any-phase spacing (buildable wherever the macros land). align: the
 // aligned spacing plus a tenth of the feed strap pitch (a window of lattice-aligned edge positions; the placer also
 // snaps edges onto the lattice). off: no power-grid requirement (only the metal-spacing channel). macro.pdn=auto
@@ -99,7 +98,7 @@ Pg_macro_alignment pg_macro_alignment(const Pg_macro_rules&, std::array<int64_t,
 enum class Pg_macro_level { gap, align, off };
 const char* pg_macro_level_name(Pg_macro_level);
 // Spacing (microns) one axis needs at `level` (0 for off and for an axis without a rule).
-double      pg_macro_requirement(const Pg_gap_rule&, Pg_macro_level);
+double pg_macro_requirement(const Pg_gap_rule&, Pg_macro_level);
 // A macro footprint for the level feasibility check (DBU): the padded box a legalizer must keep disjoint.
 struct Pg_macro_box {
   int64_t width = 0, height = 0;

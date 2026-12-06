@@ -7,7 +7,7 @@
 namespace livehd::usyn {
 
 struct Cmos_endpoint {
-  uint32_t          state_index = 0;
+  uint32_t state_index = 0;
   Endpoint_solution solution;
 };
 
@@ -18,7 +18,7 @@ struct Cmos_endpoint {
 // is preserved, allowing the caller's explicitly classified state barriers.
 // Eligibility/clock/reset metadata belongs to the region driver, not Lnet.
 // Invalid correspondence or resource refusal returns no partial netlist.
-Lnet_result expand_cmos(const Xag_region& region, std::span<const Cmos_endpoint> endpoints, const Endpoint_options& options,
-                        Budget& work, uint32_t max_nodes = 2000000);
+Lnet_result expand_cmos(const Xag_region& region, std::span<const Cmos_endpoint> endpoints, const Endpoint_options& options, Budget& work,
+                        uint32_t max_nodes = 2000000);
 
 }  // namespace livehd::usyn

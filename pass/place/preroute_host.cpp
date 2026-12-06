@@ -30,7 +30,7 @@
 namespace livehd::placement {
 namespace {
 std::string json_text(const rapidjson::Value& value) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   value.Accept(writer);
   return buffer.GetString();
@@ -56,30 +56,29 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     throw std::invalid_argument("satlegalize.route.pg_after requires satlegalize.route");
   }
   const auto& cfg = options.preroute;
-  if (!placed.graph || !placed.parasitics || !placed.preroute_design || !options.whatif || !evaluate || !options.full
-      || !options.handoff_taps || options.pg == "none" || options.pg == "off" || placed.floorplan.special_nets.empty()) {
+  if (!placed.graph || !placed.parasitics || !placed.preroute_design || !options.whatif || !evaluate || !options.full || !options.handoff_taps
+      || options.pg == "none" || options.pg == "off" || placed.floorplan.special_nets.empty()) {
     throw std::invalid_argument("pre-routing requires completed final placement, timing, taps and native power grid");
   }
   if (!cfg.net_work || !cfg.stage_work || cfg.bins <= 0 || cfg.bins > 512 || !std::isfinite(cfg.setup_margin_ps)
-      || (cfg.setup_margin_ps < 0 && cfg.setup_margin_ps != -1) || !std::isfinite(cfg.hold_margin_ps)
-      || (cfg.hold_margin_ps < 0 && cfg.hold_margin_ps != -1) || !std::isfinite(cfg.nominal_slew_ps)
-      || (cfg.nominal_slew_ps < 0 && cfg.nominal_slew_ps != -1) || !std::isfinite(cfg.capacity_fraction)
+      || (cfg.setup_margin_ps < 0 && cfg.setup_margin_ps != -1) || !std::isfinite(cfg.hold_margin_ps) || (cfg.hold_margin_ps < 0 && cfg.hold_margin_ps != -1)
+      || !std::isfinite(cfg.nominal_slew_ps) || (cfg.nominal_slew_ps < 0 && cfg.nominal_slew_ps != -1) || !std::isfinite(cfg.capacity_fraction)
       || cfg.capacity_fraction < 0 || cfg.capacity_fraction > 1 || cfg.max_rows < 0 || cfg.max_sites < 0) {
     throw std::invalid_argument("invalid pre-route budgets, grid or margins");
   }
   auto tech = physical::read_lef(options.lefs);
   memory_proxies(*placed.graph, tech, options.liberty);
-  const auto&      tech_profile   = physical::resolve_tech_profile(tech, options.pg);
-  auto&            timer          = *options.whatif;
-  const auto       initial_timing = evaluate(placed);  // Repaired netlist and final legalized pin coordinates.
+  const auto& tech_profile = physical::resolve_tech_profile(tech, options.pg);
+  auto& timer = *options.whatif;
+  const auto initial_timing = evaluate(placed);  // Repaired netlist and final legalized pin coordinates.
   Preroute_options route;
-  route.tech_profile           = tech_profile.name;
-  route.per_net_work           = cfg.net_work;
+  route.tech_profile = tech_profile.name;
+  route.per_net_work = cfg.net_work;
   route.timing.setup_margin_ps = cfg.setup_margin_ps;
-  route.timing.hold_margin_ps  = cfg.hold_margin_ps;
+  route.timing.hold_margin_ps = cfg.hold_margin_ps;
   if (cfg.setup_margin_ps == -1) {
     std::string why;
-    const auto  proxy = liberty::tech_proxy(options.liberty, &why);
+    const auto proxy = liberty::tech_proxy(options.liberty, &why);
     if (!proxy || !(proxy->not_fo4_ps > 0)) {
       throw std::invalid_argument("preroute.setup_margin=auto needs an FO4 estimate of the Liberty's smallest NOT cell ("
                                   + (proxy ? proxy->not_cell + " has no delay tables" : why) + "); set preroute.setup_margin");
@@ -87,11 +86,11 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     route.timing.setup_margin_ps = kPrerouteSetupFo4 * proxy->not_fo4_ps;
   }
   std::string buffer_name;
-  double      nominal_load = 0;
-  double      nominal_slew = cfg.nominal_slew_ps;
+  double nominal_load = 0;
+  double nominal_slew = cfg.nominal_slew_ps;
   if (cfg.hold_margin_ps < 0) {
     buffer_name = cfg.hold_buffer == "auto" ? tech_profile.hold_buffer : cfg.hold_buffer;
-    bool found  = false;
+    bool found = false;
     for (const auto& cell : liberty::scan_comb_cells(options.liberty)) {
       if (cell.name != buffer_name) {
         continue;
@@ -113,14 +112,13 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
             throw std::invalid_argument("HOLD_BUF has no characterized output slew; set preroute.nominal_slew");
           }
           const bool settled = std::abs(arc->second - nominal_slew) < 0.01;
-          nominal_slew       = arc->second;
+          nominal_slew = arc->second;
           if (settled) {
             break;
           }
         }
       }
-      route.timing.hold_margin_ps
-          = preroute_hold_margin(timer, cell.name, cell.inputs.front(), cell.output, nominal_slew, nominal_load);
+      route.timing.hold_margin_ps = preroute_hold_margin(timer, cell.name, cell.inputs.front(), cell.output, nominal_slew, nominal_load);
       found = true;
       break;
     }
@@ -128,21 +126,21 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
       throw std::invalid_argument("HOLD_BUF absent from Liberty; specify preroute.hold_buffer or hold_margin");
     }
   }
-  const auto& layout                   = placed.preroute_design->design.layout;
-  route.capacity.bounds                = {layout.xl, layout.yl, layout.xh, layout.yh};
+  const auto& layout = placed.preroute_design->design.layout;
+  route.capacity.bounds = {layout.xl, layout.yl, layout.xh, layout.yh};
   route.capacity.max_preroute_fraction = cfg.capacity_fraction;
-  route.max_rows                       = cfg.max_rows;
-  route.max_sites                      = cfg.max_sites;
+  route.max_rows = cfg.max_rows;
+  route.max_sites = cfg.max_sites;
   route.capacity.bins_x = route.capacity.bins_y = cfg.bins;
   route.demand.bins_x = route.demand.bins_y = cfg.bins;
-  route.demand.model                        = DreamPlace::native::RudyModel::rsmt;
+  route.demand.model = DreamPlace::native::RudyModel::rsmt;
   route.demand.macro_blockages = route.demand.pin_access = true;
-  route.demand.degree                                    = options.route_degree;
-  route.demand.accuracy                                  = options.route_accuracy;
-  route.demand.initialize                                = initialize_route_tables;
-  route.straight_only                                    = options.satlegalize_route;
-  route.critical_fraction                                = options.satlegalize_route_critical_fraction;
-  route.capacity.count_only_usable_tracks                = route.straight_only;
+  route.demand.degree = options.route_degree;
+  route.demand.accuracy = options.route_accuracy;
+  route.demand.initialize = initialize_route_tables;
+  route.straight_only = options.satlegalize_route;
+  route.critical_fraction = options.satlegalize_route_critical_fraction;
+  route.capacity.count_only_usable_tracks = route.straight_only;
   if (route.straight_only) {
     if (initial_timing.critical_targets) {
       route.critical_nets.emplace();
@@ -156,8 +154,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
       if (net.connections.size() == 2 && witness != placed.preroute_design->sat_routes.end()) {
         route.straight_routes.emplace(net.name, witness->second);
         if (route.critical_nets && std::ranges::any_of(net.connections, [&](const auto& pin) {
-              return initial_timing.critical_targets->find(pin.instance)
-                     && initial_timing.pin_rank(pin.instance, pin.pin).criticality >= 0;
+              return initial_timing.critical_targets->find(pin.instance) && initial_timing.pin_rank(pin.instance, pin.pin).criticality >= 0;
             })) {
           route.critical_nets->insert(net.name);
         }
@@ -165,16 +162,16 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     }
   }
   // Straight pin-layer segments are accounted alongside the signal layers.
-  const auto route_layers    = signal_route_profile(tech_profile, tech);
-  auto       capacity_layers = route_layers.signal_layers;
+  const auto route_layers = signal_route_profile(tech_profile, tech);
+  auto capacity_layers = route_layers.signal_layers;
   if (route.straight_only) {
     capacity_layers.insert(capacity_layers.begin(), route_layers.access.pin);
   }
   route.capacity.layers = capacity_layers;
   for (const auto& name : capacity_layers) {
-    const auto& layer      = tech.layers.at(name);
-    const bool  horizontal = layer.direction == "HORIZONTAL" && layer.pitch_y > 0;
-    const bool  vertical   = layer.direction == "VERTICAL" && layer.pitch_x > 0;
+    const auto& layer = tech.layers.at(name);
+    const bool horizontal = layer.direction == "HORIZONTAL" && layer.pitch_y > 0;
+    const bool vertical = layer.direction == "VERTICAL" && layer.pitch_x > 0;
     if (!horizontal && !vertical) {
       throw std::invalid_argument("pre-route signal layer lacks preferred pitch");
     }
@@ -182,10 +179,10 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   std::tie(route.demand.horizontal_capacity, route.demand.vertical_capacity) = lef_track_capacity(tech, capacity_layers);
   std::optional<Result> signal_first;
   if (options.satlegalize_pg_after) {
-    route.deferred_pg           = options.tuned_pg ? *options.tuned_pg : power_grid_profile(tech_profile);
+    route.deferred_pg = options.tuned_pg ? *options.tuned_pg : power_grid_profile(tech_profile);
     route.deferred_pg->channels = options.pg_channels;
-    signal_first                = placed;
-    auto&                 base  = signal_first->floorplan;
+    signal_first = placed;
+    auto& base = signal_first->floorplan;
     std::set<std::string> supplies;
     for (const auto& net : base.special_nets) {
       supplies.insert(net.name);
@@ -210,20 +207,16 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     std::erase_if(base.vias, [&](const auto& via) { return pg_vias.contains(via.name) && !signal_vias.contains(via.name); });
     base.special_nets.clear();
   }
-  const auto wire        = technology_route_rc(tech, options.liberty, options.tech_rc_file);
-  const auto bindings    = bind_preroute(placed.floorplan, *placed.parasitics, *placed.preroute_design);
-  route.timing.work      = Work_budget("pre-route stage", cfg.stage_work);
+  const auto wire = technology_route_rc(tech, options.liberty, options.tech_rc_file);
+  const auto bindings = bind_preroute(placed.floorplan, *placed.parasitics, *placed.preroute_design);
+  route.timing.work = Work_budget("pre-route stage", cfg.stage_work);
   const auto route_start = std::chrono::steady_clock::now();
-  auto       stage
-      = detail::preroute_stage(signal_first ? *signal_first : placed, tech, wire, bindings, timer, options, route, initial_timing);
-  auto                candidate = std::move(stage.placed);
-  Preroute_result     routed{std::move(candidate.floorplan),
-                             *candidate.parasitics,
-                             std::move(stage.records),
-                             std::move(stage.timings_ms)};
-  const double        route_ms = elapsed_ms(route_start);
+  auto stage = detail::preroute_stage(signal_first ? *signal_first : placed, tech, wire, bindings, timer, options, route, initial_timing);
+  auto candidate = std::move(stage.placed);
+  Preroute_result routed{std::move(candidate.floorplan), *candidate.parasitics, std::move(stage.records), std::move(stage.timings_ms)};
+  const double route_ms = elapsed_ms(route_start);
   rapidjson::Document report(rapidjson::kObjectType);
-  auto&               alloc = report.GetAllocator();
+  auto& alloc = report.GetAllocator();
   report.AddMember("schema_version", 2, alloc);
   report.AddMember("runtime_ms", route_ms, alloc);
   // The deterministic allowance actually spent (work steps) beside its limits; runtime_ms is a statistic only.
@@ -269,13 +262,13 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   report.AddMember("nominal_slew_ps", nominal_slew, alloc);
   report.AddMember("nominal_load_ff", nominal_load, alloc);
   rapidjson::Value records(rapidjson::kArrayType);
-  size_t           accepted = 0, attempted = 0, via_count = 0;
+  size_t accepted = 0, attempted = 0, via_count = 0;
   using Counts = std::array<size_t, 3>;  // mapped nets, search attempted, accepted
-  std::map<std::string, Counts>   pin_buckets, length_buckets;
+  std::map<std::string, Counts> pin_buckets, length_buckets;
   std::map<std::string, uint64_t> rejections;
-  std::map<std::string, double>   layer_lengths;
+  std::map<std::string, double> layer_lengths;
   // A string-keyed map of lengths, times or counts as one JSON object.
-  const auto                      map_json = [&](const auto& values) {
+  const auto map_json = [&](const auto& values) {
     rapidjson::Value object(rapidjson::kObjectType);
     for (const auto& [key, value] : values) {
       object.AddMember(rapidjson::Value(key.c_str(), alloc), rapidjson::Value(value), alloc);
@@ -291,18 +284,15 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     if (record.attempted) {
       entry.AddMember("runtime_ms", map_json(record.timings_ms), alloc);
     }
-    entry.AddMember("estimated_length_um",
-                    std::isfinite(record.estimated_length_um) ? rapidjson::Value(record.estimated_length_um) : rapidjson::Value(),
+    entry.AddMember("estimated_length_um", std::isfinite(record.estimated_length_um) ? rapidjson::Value(record.estimated_length_um) : rapidjson::Value(),
                     alloc);
     entry.AddMember("layer_wire_length_um", map_json(record.layer_wire_length_um), alloc);
     entry.AddMember("accepted", record.accepted, alloc);
     if (record.timing_at_acceptance) {
-      const auto&      trial = *record.timing_at_acceptance;
+      const auto& trial = *record.timing_at_acceptance;
       rapidjson::Value timing(rapidjson::kObjectType);
-      const auto       metric = [&](const char* key, const std::optional<double>& value) {
-        timing.AddMember(rapidjson::Value(key, alloc),
-                         value && std::isfinite(*value) ? rapidjson::Value(*value) : rapidjson::Value(),
-                         alloc);
+      const auto metric = [&](const char* key, const std::optional<double>& value) {
+        timing.AddMember(rapidjson::Value(key, alloc), value && std::isfinite(*value) ? rapidjson::Value(*value) : rapidjson::Value(), alloc);
       };
       metric("net_setup_slack_ps", trial.net_setup_slack_ps);
       metric("net_hold_slack_ps", trial.net_hold_slack_ps);
@@ -320,20 +310,20 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     entry.AddMember("critical_layer_search", record.critical_layer_search, alloc);
     entry.AddMember("layer_candidates", uint64_t(record.layer_candidates), alloc);
     records.PushBack(entry, alloc);
-    accepted                 += record.accepted;
-    attempted                += record.attempted;
-    via_count                += record.vias;
-    const auto pin_bucket     = record.pin_count <= 2    ? "2"
-                                : record.pin_count <= 4  ? "3-4"
-                                : record.pin_count <= 8  ? "5-8"
-                                : record.pin_count <= 16 ? "9-16"
-                                                         : "17+";
-    const auto length         = record.estimated_length_um;
-    const auto length_bucket  = !std::isfinite(length) || length < 0 ? "unknown"
-                                : length < 1                         ? "[0,1)"
-                                : length < 10                        ? "[1,10)"
-                                : length < 100                       ? "[10,100)"
-                                                                     : "[100,inf)";
+    accepted += record.accepted;
+    attempted += record.attempted;
+    via_count += record.vias;
+    const auto pin_bucket = record.pin_count <= 2    ? "2"
+                            : record.pin_count <= 4  ? "3-4"
+                            : record.pin_count <= 8  ? "5-8"
+                            : record.pin_count <= 16 ? "9-16"
+                                                     : "17+";
+    const auto length = record.estimated_length_um;
+    const auto length_bucket = !std::isfinite(length) || length < 0 ? "unknown"
+                               : length < 1                         ? "[0,1)"
+                               : length < 10                        ? "[1,10)"
+                               : length < 100                       ? "[10,100)"
+                                                                    : "[100,inf)";
     for (auto* counts : {&pin_buckets[pin_bucket], &length_buckets[length_bucket]}) {
       ++(*counts)[0];
       (*counts)[1] += record.attempted;
@@ -353,9 +343,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
       entry.AddMember("nets", uint64_t(counts[0]), alloc);
       entry.AddMember("attempted", uint64_t(counts[1]), alloc);
       entry.AddMember("accepted", uint64_t(counts[2]), alloc);
-      entry.AddMember("accepted_fraction_of_attempted",
-                      counts[1] ? rapidjson::Value(double(counts[2]) / counts[1]) : rapidjson::Value(),
-                      alloc);
+      entry.AddMember("accepted_fraction_of_attempted", counts[1] ? rapidjson::Value(double(counts[2]) / counts[1]) : rapidjson::Value(), alloc);
       object.AddMember(rapidjson::Value(bucket.c_str(), alloc), entry, alloc);
     }
     return object;
@@ -381,13 +369,13 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     throw std::invalid_argument("invalid pre-route placement status");
   };
   std::map<std::string, Ann_place> locks;
-  rapidjson::Value                 endpoint_locks(rapidjson::kArrayType);
+  rapidjson::Value endpoint_locks(rapidjson::kArrayType);
   if (routed.frame.components.size() < placed.floorplan.components.size()) {
     throw std::invalid_argument("pre-routing removed original components");
   }
   for (size_t i = 0; i < routed.frame.components.size(); ++i) {
-    const auto& cell     = routed.frame.components[i];
-    const bool  inserted = i >= placed.floorplan.components.size();
+    const auto& cell = routed.frame.components[i];
+    const bool inserted = i >= placed.floorplan.components.size();
     if (!inserted && cell.name != placed.floorplan.components[i].name) {
       throw std::invalid_argument("pre-routing changed original component order");
     }
@@ -400,10 +388,8 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     rapidjson::Value entry(rapidjson::kObjectType);
     entry.AddMember("instance", rapidjson::Value(cell.name.c_str(), alloc), alloc);
     entry.AddMember("inserted", inserted, alloc);
-    entry.AddMember(
-        "original_status",
-        inserted ? rapidjson::Value() : rapidjson::Value(status_name(placed.floorplan.components[i].place.status), alloc),
-        alloc);
+    entry.AddMember("original_status", inserted ? rapidjson::Value() : rapidjson::Value(status_name(placed.floorplan.components[i].place.status), alloc),
+                    alloc);
     entry.AddMember("final_status", rapidjson::Value(status_name(cell.place.status), alloc), alloc);
     endpoint_locks.PushBack(entry, alloc);
   }
@@ -417,10 +403,9 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   qor.AddMember("preroute", rapidjson::Value(report, qor.GetAllocator()), qor.GetAllocator());
   const auto store_timing = [&](const Timing_feedback& feedback) {
     rapidjson::Value timing(rapidjson::kObjectType);
-    const auto       metric = [&](const char* key, const std::optional<double>& value) {
+    const auto metric = [&](const char* key, const std::optional<double>& value) {
       timing.AddMember(rapidjson::Value(key, qor.GetAllocator()),
-                       value && std::isfinite(*value) ? rapidjson::Value(*value * feedback.time_unit_ps) : rapidjson::Value(),
-                       qor.GetAllocator());
+                       value && std::isfinite(*value) ? rapidjson::Value(*value * feedback.time_unit_ps) : rapidjson::Value(), qor.GetAllocator());
     };
     metric("wns_ps", feedback.wns);
     metric("tns_ps", feedback.tns);
@@ -444,16 +429,15 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   // before applying endpoint locks, so failed emission cannot alter the input.
   if (candidate.graph == placed.graph) {
     auto library = std::make_shared<hhds::GraphLibrary>();
-    auto graph   = copy_with_callees(*library, *candidate.graph);
+    auto graph = copy_with_callees(*library, *candidate.graph);
     if (!graph) {
       throw std::runtime_error("cannot clone pre-route handoff graph");
     }
-    candidate.graph      = std::move(graph);
+    candidate.graph = std::move(graph);
     candidate.fp_library = std::move(library);
   }
   if (routed.parasitics.identity.empty()) {
-    routed.parasitics.identity
-        = std::format("preroute-{:016x}", hash_util::fnv1a64(physical::serialize_parasitics(routed.parasitics)));
+    routed.parasitics.identity = std::format("preroute-{:016x}", hash_util::fnv1a64(physical::serialize_parasitics(routed.parasitics)));
   }
   qor.RemoveMember("rc_identity");
   qor.AddMember("rc_identity", rapidjson::Value(routed.parasitics.identity.c_str(), qor.GetAllocator()), qor.GetAllocator());
@@ -470,7 +454,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   const auto def = options.output_dir + "/out.def.preroute";
   physical::write_def(routed.frame, def);
   physical::verify_def_roundtrip(routed.frame, physical::read_def(def));
-  auto       parasitics = std::make_shared<physical::Parasitics>(std::move(routed.parasitics));
+  auto parasitics = std::make_shared<physical::Parasitics>(std::move(routed.parasitics));
   parasitics->timing_cuts.clear();
   for (const auto& net : parasitics->nets) {
     if (timing_controls.timing_cuts.contains(net.driver)) {
@@ -484,7 +468,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   }
   physical::publish_routes(*candidate.graph, routed.frame, physical::route_technology_identity(options.lefs));
   candidate.graph->get_input_node().attr(attrs::placement_rc).set(physical::serialize_parasitics(*parasitics));
-  candidate.floorplan  = std::move(routed.frame);
+  candidate.floorplan = std::move(routed.frame);
   candidate.parasitics = std::move(parasitics);
   if (stage.repeater_cells) {
     for (const auto* key : {"cells", "nets"}) {
@@ -517,6 +501,6 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
     throw;
   }
   const auto previous_owner = placed.fp_library;
-  placed                    = std::move(candidate);
+  placed = std::move(candidate);
 }
 }  // namespace livehd::placement

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
 #include <array>
 #include <cctype>
@@ -46,29 +46,29 @@ const Analysis* Analyses::find(std::string_view name) const {
 
 bool is_rule_op(Ntype_op op) {
   switch (op) {
-    case Ntype_op::Sum:
-    case Ntype_op::Mult:
-    case Ntype_op::Div:
-    case Ntype_op::Rem:
-    case Ntype_op::And:
-    case Ntype_op::Or:
-    case Ntype_op::Xor:
-    case Ntype_op::Ror:
-    case Ntype_op::Rxor:
+    case Ntype_op::Sum     :
+    case Ntype_op::Mult    :
+    case Ntype_op::Div     :
+    case Ntype_op::Rem     :
+    case Ntype_op::And     :
+    case Ntype_op::Or      :
+    case Ntype_op::Xor     :
+    case Ntype_op::Ror     :
+    case Ntype_op::Rxor    :
     case Ntype_op::Popcount:
-    case Ntype_op::Not:
+    case Ntype_op::Not     :
     case Ntype_op::Get_mask:
     case Ntype_op::Set_mask:
-    case Ntype_op::Sext:
-    case Ntype_op::Concat:
-    case Ntype_op::LT:
-    case Ntype_op::GT:
-    case Ntype_op::EQ:
-    case Ntype_op::SHL:
-    case Ntype_op::SRA:
-    case Ntype_op::Mux:
-    case Ntype_op::Hotmux: return true;
-    default: return false;
+    case Ntype_op::Sext    :
+    case Ntype_op::Concat  :
+    case Ntype_op::LT      :
+    case Ntype_op::GT      :
+    case Ntype_op::EQ      :
+    case Ntype_op::SHL     :
+    case Ntype_op::SRA     :
+    case Ntype_op::Mux     :
+    case Ntype_op::Hotmux  : return true;
+    default                : return false;
   }
 }
 
@@ -86,9 +86,9 @@ std::string op_spelling(Ntype_op op) {
 
 Op_shape shape_of(Ntype_op op) {
   Op_shape s;
-  s.banked     = Ntype::is_banked_sink_op(op);
+  s.banked = Ntype::is_banked_sink_op(op);
   s.bank_count = Ntype::sink_bank_count(op);
-  s.unlimited  = Ntype::is_unlimited_sink(op);
+  s.unlimited = Ntype::is_unlimited_sink(op);
   if (!s.banked && !s.unlimited) {
     std::vector<std::pair<uint32_t, std::string>> pins;
     for (const auto& name : Ntype::sink_names(op)) {
@@ -107,7 +107,7 @@ std::string expr_text(const Expr& e) {
   switch (e.kind) {
     case Expr::Kind::num: return std::to_string(e.num);
     case Expr::Kind::var: return e.name;
-    default: {
+    default             : {
       std::string t = "(" + e.name;
       for (const auto& a : e.args) {
         t += " " + expr_text(a);
@@ -119,12 +119,12 @@ std::string expr_text(const Expr& e) {
 
 std::string pat_text(const Pat& p) {
   switch (p.kind) {
-    case Pat::Kind::wild: return "_";
-    case Pat::Kind::var: return p.name;
-    case Pat::Kind::num: return std::to_string(p.num);
-    case Pat::Kind::lit: return p.name;
+    case Pat::Kind::wild : return "_";
+    case Pat::Kind::var  : return p.name;
+    case Pat::Kind::num  : return std::to_string(p.num);
+    case Pat::Kind::lit  : return p.name;
     case Pat::Kind::konst: return "(k " + (p.expr ? expr_text(*p.expr) : (p.name.empty() ? std::string{"_"} : p.name)) + ")";
-    default: break;
+    default              : break;
   }
   std::string t = "(" + op_spelling(p.op);
   if (!p.attrs.empty()) {
@@ -202,7 +202,7 @@ void rename_vars(Pat& p, std::map<std::string, std::string>& names) {
 }  // namespace
 
 std::string canonical_text(const Pat& p) {
-  Pat                                copy = p;
+  Pat copy = p;
   std::map<std::string, std::string> names;
   rename_vars(copy, names);
   return pat_text(copy);
@@ -211,8 +211,8 @@ std::string canonical_text(const Pat& p) {
 std::string proof_tier(const Rule& r) { return r.proof == "none" ? "none" : "bv-swept"; }
 
 std::string rule_text(const Rule& r) {
-  std::string t = "(" + std::string{r.tag == Rule::Tag::simplify ? "simplify" : (r.tag == Rule::Tag::alt ? "alt" : "choice")} + " "
-                  + r.name + " " + std::to_string(r.prio) + " " + pat_text(r.lhs);
+  std::string t = "(" + std::string{r.tag == Rule::Tag::simplify ? "simplify" : (r.tag == Rule::Tag::alt ? "alt" : "choice")} + " " + r.name + " "
+                  + std::to_string(r.prio) + " " + pat_text(r.lhs);
   if (!r.lets.empty()) {
     t += " :let";
     for (const auto& [n, e] : r.lets) {
@@ -294,7 +294,7 @@ public:
         p.kind = Pat::Kind::wild;
       } else if (parse_integer(t, v, Integer_syntax::decimal_or_hex)) {
         p.kind = Pat::Kind::num;
-        p.num  = v;
+        p.num = v;
       } else if (t.starts_with("..")) {
         err(s.line, "`" + t + "` is only valid inside an (as ...) or (bs ...) bank");
       } else if (t[0] == '?') {
@@ -323,10 +323,10 @@ public:
       p.expr = std::make_shared<const Expr>(expr(s.items[1]));
       return p;
     }
-    p.kind    = Pat::Kind::op;
+    p.kind = Pat::Kind::op;
     p.op_text = std::string{head};
-    p.op      = Ntype::get_op(lowercase(head));
-    p.attrs   = s.items[0].attrs;
+    p.op = Ntype::get_op(lowercase(head));
+    p.attrs = s.items[0].attrs;
     if (p.op == Ntype_op::Invalid) {
       err(s.line, "unknown op `" + std::string{head} + "`");
       return p;
@@ -342,7 +342,7 @@ public:
 
   void operands(const Sexp& s, Pat& p) {
     const auto shape = shape_of(p.op);
-    bool       any_bank = false, any_named = false;
+    bool any_bank = false, any_named = false;
     for (size_t i = 1; i < s.items.size(); ++i) {
       const auto& it = s.items[i];
       any_bank = any_bank || (it.is_list() && (it.head() == "as" || it.head() == "bs"));
@@ -366,7 +366,7 @@ public:
           continue;
         }
         Bank b;
-        b.id   = it.head() == "as" ? 0 : 1;
+        b.id = it.head() == "as" ? 0 : 1;
         b.line = it.line;
         if (b.id >= static_cast<uint32_t>(shape.bank_count)) {
           err(it.line, "`" + op_spelling(p.op) + "` has no (bs ...) bank");
@@ -383,7 +383,7 @@ public:
               err(e.line, "a bank has at most one ..rest");
             }
             b.has_rest = true;
-            b.rest     = e.text.substr(2);
+            b.rest = e.text.substr(2);
           } else {
             b.elems.push_back(pat(e));
           }
@@ -406,10 +406,10 @@ public:
         return;
       }
       Bank b0;
-      b0.id   = 0;
+      b0.id = 0;
       b0.line = s.line;
       Bank b1;
-      b1.id   = 1;
+      b1.id = 1;
       b1.line = s.line;
       for (size_t i = 1; i < s.items.size(); ++i) {
         if (s.items[i].is_atom() && s.items[i].text.starts_with("..")) {
@@ -501,9 +501,9 @@ public:
 
     // Clauses: keyword (":let", ":when", "=>", ":example", ...) followed by its items.
     struct Clause {
-      std::string               kw;
-      int                       line = 0;
-      std::vector<const Sexp*>  args;
+      std::string kw;
+      int line = 0;
+      std::vector<const Sexp*> args;
     };
     std::vector<Clause> clauses;
     for (; i < s.items.size(); ++i) {
@@ -596,11 +596,10 @@ public:
       }
       Choice_arm arm;
       arm.line = seg[0]->line;
-      arm.rhs  = pat(*seg[0]);
+      arm.rhs = pat(*seg[0]);
       for (size_t i = 1; i < seg.size(); ++i) {
         const auto& b = *seg[i];
-        if (!b.is_list() || b.open != '[' || b.items.size() != 3 || !b.items[0].is_atom() || !b.items[1].is_atom(":=")
-            || !b.items[2].is_atom()) {
+        if (!b.is_list() || b.open != '[' || b.items.size() != 3 || !b.items[0].is_atom() || !b.items[1].is_atom(":=") || !b.items[2].is_atom()) {
           err(b.line, "an assignment is [?q := C]");
           continue;
         }
@@ -609,8 +608,8 @@ public:
           continue;
         }
         arm.has_assign = true;
-        arm.lit        = b.items[0].text;
-        int64_t v      = 0;
+        arm.lit = b.items[0].text;
+        int64_t v = 0;
         if (b.items[2].text == "NONZERO") {
           arm.nonzero = true;
         } else if (parse_integer(b.items[2].text, v, Integer_syntax::decimal_or_hex)) {
@@ -630,7 +629,7 @@ public:
       return;
     }
     Analysis a;
-    a.line    = s.line;
+    a.line = s.line;
     a.is_pred = head == "pred";
     if (s.items.size() < 3 || !s.items[1].is_atom() || !s.items[2].is_list()) {
       err(s.line, "(analysis NAME (params) :type T :spec S)");
@@ -670,7 +669,7 @@ public:
 
 private:
   std::string path_;
-  Diags&      diags_;
+  Diags& diags_;
 };
 
 }  // namespace
@@ -678,11 +677,11 @@ private:
 Rules_file parse_rules(std::string_view text, std::string_view path, std::string_view group, Diags& diags) {
   Rules_file f;
   f.group = std::string{group};
-  f.path  = std::string{path};
-  f.text  = std::string{text};
+  f.path = std::string{path};
+  f.text = std::string{text};
   try {
     const auto top = parse_sexps(text, path);
-    Parser     parser(std::string{path}, diags);
+    Parser parser(std::string{path}, diags);
     for (const auto& s : top) {
       parser.rule(s, f);
     }
@@ -698,7 +697,7 @@ Analyses parse_analyses(std::string_view text, std::string_view path, Diags& dia
   a.text = std::string{text};
   try {
     const auto top = parse_sexps(text, path);
-    Parser     parser(std::string{path}, diags);
+    Parser parser(std::string{path}, diags);
     for (const auto& s : top) {
       parser.analysis(s, a);
     }
@@ -715,9 +714,9 @@ Analyses parse_analyses(std::string_view text, std::string_view path, Diags& dia
 std::vector<std::string> scan_analysis_impls(std::string_view cpp) {
   std::vector<std::string> out;
   for (size_t pos = 0; pos < cpp.size();) {
-    const auto nl   = cpp.find('\n', pos);
-    auto       line = cpp.substr(pos, nl == std::string_view::npos ? std::string_view::npos : nl - pos);
-    pos             = nl == std::string_view::npos ? cpp.size() : nl + 1;
+    const auto nl = cpp.find('\n', pos);
+    auto line = cpp.substr(pos, nl == std::string_view::npos ? std::string_view::npos : nl - pos);
+    pos = nl == std::string_view::npos ? cpp.size() : nl + 1;
     if (!line.starts_with("AEG_ANALYSIS(")) {
       continue;
     }
@@ -731,9 +730,9 @@ std::vector<std::string> scan_analysis_impls(std::string_view cpp) {
 
 std::vector<Native_rule> scan_native(std::string_view cpp, std::string_view path) {
   std::vector<Native_rule> out;
-  std::string              group;
-  const auto               slash = path.find_last_of('/');
-  const auto               base  = std::string{path.substr(slash == std::string_view::npos ? 0 : slash + 1)};
+  std::string group;
+  const auto slash = path.find_last_of('/');
+  const auto base = std::string{path.substr(slash == std::string_view::npos ? 0 : slash + 1)};
 
   std::vector<std::string_view> lines;
   for (size_t pos = 0; pos <= cpp.size();) {
@@ -757,28 +756,28 @@ std::vector<Native_rule> scan_native(std::string_view cpp, std::string_view path
     const auto line = trim(lines[ln]);
     if (line.starts_with("AEG_RULE_GROUP(")) {
       const auto close = line.find(')');
-      group            = std::string{trim(line.substr(15, close - 15))};
+      group = std::string{trim(line.substr(15, close - 15))};
       continue;
     }
     bool native = false;
-    bool bits   = false;
+    bool bits = false;
     if (line.starts_with("AEG_NATIVE_RULE(")) {
       native = true;
     } else if (line.starts_with("AEG_NATIVE_BIT_RULE(")) {
       native = true;
-      bits   = true;
+      bits = true;
     } else if (line.starts_with("AEG_BIT_RULE(")) {
       bits = true;
     } else if (!line.starts_with("AEG_RULE(")) {
       continue;
     }
-    const auto open  = line.find('(');
+    const auto open = line.find('(');
     const auto close = line.find(')');
     if (close == std::string_view::npos) {
       continue;
     }
     std::vector<std::string> args;
-    std::string              cur;
+    std::string cur;
     for (const char c : line.substr(open + 1, close - open - 1)) {
       if (c == ',') {
         args.emplace_back(trim(cur));
@@ -792,14 +791,14 @@ std::vector<Native_rule> scan_native(std::string_view cpp, std::string_view path
       continue;
     }
     Native_rule n;
-    n.name   = args[0];
-    n.tag    = args[1];
-    n.group  = group;
-    n.file   = base;
-    n.line   = static_cast<int>(ln + 1);
-    n.prio   = std::atoi(args[2].c_str());
+    n.name = args[0];
+    n.tag = args[1];
+    n.group = group;
+    n.file = base;
+    n.line = static_cast<int>(ln + 1);
+    n.prio = std::atoi(args[2].c_str());
     n.native = native;
-    n.bits   = bits;
+    n.bits = bits;
     for (size_t i = 3; i < args.size(); ++i) {
       auto r = args[i];
       if (r.starts_with("Ntype_op::")) {
@@ -835,15 +834,15 @@ namespace {
 int price(Ntype_op op) {
   switch (op) {
     case Ntype_op::Get_mask:
-    case Ntype_op::Sext:
+    case Ntype_op::Sext    :
     case Ntype_op::Not     : return 0;
-    case Ntype_op::Sum:
-    case Ntype_op::LT:
-    case Ntype_op::GT:
-    case Ntype_op::Hotmux:
+    case Ntype_op::Sum     :
+    case Ntype_op::LT      :
+    case Ntype_op::GT      :
+    case Ntype_op::Hotmux  :
     case Ntype_op::Popcount: return 2;
     case Ntype_op::Mult    : return 3;
-    case Ntype_op::Div:
+    case Ntype_op::Div     :
     case Ntype_op::Rem     : return 4;
     default                : return 1;
   }
@@ -864,7 +863,6 @@ int max_price(const Pat& p) {
   }
   return m;
 }
-
 
 // ---- per-profile cost of a rule (the cost lint) -------------------------------------------------------------------
 
@@ -902,7 +900,7 @@ rt::ex::Num eval_sample(const Expr& e, const Binding& env, bool& unknown) {
 
 int64_t bits_of_value(int64_t v) {
   uint64_t m = v < 0 ? ~static_cast<uint64_t>(v) : static_cast<uint64_t>(v);
-  int64_t  n = 1;
+  int64_t n = 1;
   while (m > 1) {
     m >>= 1;
     ++n;
@@ -911,11 +909,11 @@ int64_t bits_of_value(int64_t v) {
 }
 
 struct Priced {
-  int64_t width    = 0;
-  int64_t total    = 0;
-  bool    is_const = false;
-  int64_t value    = 0;
-  bool    ok       = true;  // false: a constant the sample could not evaluate
+  int64_t width = 0;
+  int64_t total = 0;
+  bool is_const = false;
+  int64_t value = 0;
+  bool ok = true;  // false: a constant the sample could not evaluate
 };
 
 // The tree price of a pattern or term: every operator node once per occurrence, variables are leaves of width
@@ -924,8 +922,8 @@ Priced price_pat(const cost::Profile& prof, const Pat& p, int64_t w, const Bindi
   Priced out;
   switch (p.kind) {
     case Pat::Kind::wild:
-    case Pat::Kind::var:
-    case Pat::Kind::lit: out.width = w; return out;
+    case Pat::Kind::var :
+    case Pat::Kind::lit : out.width = w; return out;
     case Pat::Kind::num:
       out.width = bits_of_value(p.num);
       out.is_const = true;
@@ -934,7 +932,7 @@ Priced price_pat(const cost::Profile& prof, const Pat& p, int64_t w, const Bindi
     case Pat::Kind::konst: {
       out.is_const = true;
       if (p.expr) {
-        bool       unknown = false;
+        bool unknown = false;
         const auto v = eval_sample(*p.expr, env, unknown);
         out.ok = v.ok && !unknown;
         out.value = v.v;
@@ -969,10 +967,10 @@ Priced price_pat(const cost::Profile& prof, const Pat& p, int64_t w, const Bindi
   }
   int64_t width = w;
   switch (p.op) {
-    case Ntype_op::EQ:
-    case Ntype_op::LT:
-    case Ntype_op::GT:
-    case Ntype_op::Ror:
+    case Ntype_op::EQ  :
+    case Ntype_op::LT  :
+    case Ntype_op::GT  :
+    case Ntype_op::Ror :
     case Ntype_op::Rxor: width = 1; break;
     case Ntype_op::Get_mask:
       if (ops.size() == 3 && ops[1].is_const && ops[2].is_const && ops[2].value > ops[1].value) {
@@ -1003,15 +1001,10 @@ void collect_binders(const Pat& p, std::vector<std::string>& names) {
 
 class Linter {
 public:
-  Linter(const Analyses& an, Diags& diags, const std::vector<cost::Profile>* profiles = nullptr)
-      : analyses_(an), diags_(diags), profiles_(profiles) {}
+  Linter(const Analyses& an, Diags& diags, const std::vector<cost::Profile>* profiles = nullptr) : analyses_(an), diags_(diags), profiles_(profiles) {}
 
-  void err(const std::string& path, int line, const std::string& msg) {
-    diags_.push_back(path + ":" + std::to_string(line) + ": error: " + msg);
-  }
-  void warn(const std::string& path, int line, const std::string& msg) {
-    diags_.push_back(path + ":" + std::to_string(line) + ": warning: " + msg);
-  }
+  void err(const std::string& path, int line, const std::string& msg) { diags_.push_back(path + ":" + std::to_string(line) + ": error: " + msg); }
+  void warn(const std::string& path, int line, const std::string& msg) { diags_.push_back(path + ":" + std::to_string(line) + ": warning: " + msg); }
 
   // A scope: name -> kind. c = class, k = (k c) constant, q = ? literal, r = rest, l = :let value.
   using Scope = std::map<std::string, char>;
@@ -1035,7 +1028,7 @@ public:
   void lhs(const Pat& p, Scope& sc) {
     switch (p.kind) {
       case Pat::Kind::wild:
-      case Pat::Kind::num: break;
+      case Pat::Kind::num : break;
       case Pat::Kind::var:
         if (!is_ident(p.name)) {
           err(path_, p.line, "bad variable name `" + p.name + "`");
@@ -1112,8 +1105,8 @@ public:
           const int n = static_cast<int>(e.args.size());
           if (n < b->min_args || (b->max_args >= 0 && n > b->max_args)) {
             err(path_, e.line,
-                "builtin `" + e.name + "` takes " + std::to_string(b->min_args) + (b->max_args == b->min_args ? "" : "+")
-                    + " arguments, not " + std::to_string(n));
+                "builtin `" + e.name + "` takes " + std::to_string(b->min_args) + (b->max_args == b->min_args ? "" : "+") + " arguments, not "
+                    + std::to_string(n));
           }
           for (const auto& a : e.args) {
             expr(a, sc);
@@ -1156,8 +1149,8 @@ public:
   void term(const Pat& p, const Scope& sc, bool allow_attrs) {
     switch (p.kind) {
       case Pat::Kind::wild: err(path_, p.line, "`_` has no value on the right-hand side"); break;
-      case Pat::Kind::num: break;
-      case Pat::Kind::var: {
+      case Pat::Kind::num : break;
+      case Pat::Kind::var : {
         if (p.name.find('?') != std::string::npos) {
           err(path_, p.line, "`" + p.name + "`: a ?-bearing constant cannot be created (create_const of ? is forbidden, P7)");
           break;
@@ -1182,8 +1175,7 @@ public:
         break;
       case Pat::Kind::lit:
         if (!sc.contains(p.name)) {
-          err(path_, p.line,
-              "fresh `" + p.name + "`: a rule may not mint a ? literal (it would split the literal); bind it on the left");
+          err(path_, p.line, "fresh `" + p.name + "`: a rule may not mint a ? literal (it would split the literal); bind it on the left");
         }
         break;
       case Pat::Kind::op:
@@ -1269,16 +1261,16 @@ public:
     collect_binders(r.lhs, binders);
     static constexpr std::array<int64_t, 14> kPool{0, 1, 2, 3, 4, 5, 7, 8, 16, 31, 32, 63, 64, 100};
     std::vector<Binding> instances;
-    std::vector<size_t>  idx(binders.size(), 0);
+    std::vector<size_t> idx(binders.size(), 0);
     for (size_t tries = 0; tries < 20000 && instances.size() < 6; ++tries) {
       Binding env;
-      bool    ok = true;
+      bool ok = true;
       for (size_t i = 0; i < binders.size(); ++i) {
         env[binders[i]] = kPool[idx[i]];
       }
       for (const auto& [n, e] : r.lets) {
-        bool       unknown = false;
-        const auto v       = eval_sample(e, env, unknown);
+        bool unknown = false;
+        const auto v = eval_sample(e, env, unknown);
         if (!v.ok || unknown) {
           ok = false;
           break;
@@ -1289,9 +1281,9 @@ public:
         if (!ok) {
           break;
         }
-        bool       unknown = false;
-        const auto v       = eval_sample(w, env, unknown);
-        ok                 = v.ok && (unknown || v.v != 0);
+        bool unknown = false;
+        const auto v = eval_sample(w, env, unknown);
+        ok = v.ok && (unknown || v.v != 0);
       }
       if (ok) {
         instances.push_back(std::move(env));
@@ -1319,8 +1311,8 @@ public:
               at += (at.empty() ? " with " : ", ") + n + "=" + std::to_string(v);
             }
             err(path_, r.line,
-                "simplify `" + r.name + "` costs more than it replaces under profile `" + prof.name + "` (" + std::to_string(h.total)
-                    + " against " + std::to_string(l.total) + " at width " + std::to_string(w) + at + "): make it alt");
+                "simplify `" + r.name + "` costs more than it replaces under profile `" + prof.name + "` (" + std::to_string(h.total) + " against "
+                    + std::to_string(l.total) + " at width " + std::to_string(w) + at + "): make it alt");
             return;
           }
         }
@@ -1388,8 +1380,7 @@ public:
       const int lhs_nodes = op_count(r.lhs), rhs_nodes = op_count(r.arms[0].rhs);
       if (rhs_nodes > lhs_nodes) {
         err(path_, r.line,
-            "simplify `" + r.name + "` grows the graph (" + std::to_string(rhs_nodes) + " nodes against "
-                + std::to_string(lhs_nodes) + "): make it alt");
+            "simplify `" + r.name + "` grows the graph (" + std::to_string(rhs_nodes) + " nodes against " + std::to_string(lhs_nodes) + "): make it alt");
       } else if (profiles_ == nullptr || profiles_->empty()) {
         if (max_price(r.arms[0].rhs) > price(r.lhs.op)) {
           err(path_, r.line, "simplify `" + r.name + "` builds an op priced above its left-hand root: make it alt");
@@ -1454,10 +1445,10 @@ public:
   }
 
 private:
-  const Analyses&                  analyses_;
-  Diags&                           diags_;
+  const Analyses& analyses_;
+  Diags& diags_;
   const std::vector<cost::Profile>* profiles_;
-  std::string                      path_;
+  std::string path_;
 };
 
 }  // namespace
@@ -1466,8 +1457,8 @@ void lint(const std::vector<Rules_file>& files, const Analyses& analyses, const 
   lint(files, analyses, natives, {}, diags);
 }
 
-void lint(const std::vector<Rules_file>& files, const Analyses& analyses, const std::vector<Native_rule>& natives,
-          const std::vector<cost::Profile>& profiles, Diags& diags) {
+void lint(const std::vector<Rules_file>& files, const Analyses& analyses, const std::vector<Native_rule>& natives, const std::vector<cost::Profile>& profiles,
+          Diags& diags) {
   // An analysis :spec is documentation, hypothesis and sampler; it may name the fact's own parameters (LO, HI,
   // MASK) and operators, so it is not linted as a guard.
   Linter l(analyses, diags, &profiles);

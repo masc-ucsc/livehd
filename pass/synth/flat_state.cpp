@@ -25,9 +25,9 @@ namespace gu = livehd::graph_util;
 namespace {
 
 struct Bit_origin {
-  int32_t   context = -1;
-  hhds::Nid nid     = 0;
-  int       bit     = -1;
+  int32_t context = -1;
+  hhds::Nid nid = 0;
+  int bit = -1;
 };
 
 // Body nodes of `g` by debug nid (a content-named copy keeps its source's nids).
@@ -50,12 +50,11 @@ private:
 
 }  // namespace
 
-std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top,
-                                                Preparation_budget* budget) {
+std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top, Preparation_budget* budget) {
   if (top.empty() || livehd::debug::env<"LHD_NO_FLAT_STATE">() != nullptr) {
     return std::nullopt;
   }
-  std::shared_ptr<hhds::Graph>                                 root;
+  std::shared_ptr<hhds::Graph> root;
   absl::flat_hash_map<hhds::Gid, std::shared_ptr<hhds::Graph>> by_gid;
   for (const auto& graph : definitions) {
     if (!graph) {
@@ -82,16 +81,16 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   const bool debug = livehd::debug::env<"LHD_FLAT_STATE_DEBUG">() != nullptr;
 
   // ---- the flat analysis copy, swept like synth.flat_sweep sweeps the real one ----
-  auto*                                     library = root->get_io()->get_library();
+  auto* library = root->get_io()->get_library();
   std::vector<std::shared_ptr<hhds::Graph>> scratch;
-  std::string                               analysis_name = std::format("__flat_state_{}", top);
+  std::string analysis_name = std::format("__flat_state_{}", top);
   for (int n = 1; library->find_io(analysis_name); ++n) {
     analysis_name = std::format("__flat_state_{}_{}", top, n);
   }
-  auto       analysis     = specialize::clone_definition(scratch, root, analysis_name);
+  auto analysis = specialize::clone_definition(scratch, root, analysis_name);
   const auto analysis_gid = analysis->get_gid();
 
-  Flat_state_stats   stats;
+  Flat_state_stats stats;
   sweep::Flat_origin origin;
   (void)sweep::flatten({analysis}, &origin);
   stats.contexts = origin.contexts.size();
@@ -100,7 +99,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   }
 
   absl::flat_hash_map<hhds::Class_index, std::vector<Bit_origin>> provenance;
-  absl::flat_hash_map<std::pair<int32_t, hhds::Nid>, int>         width_of;  // definition flop width
+  absl::flat_hash_map<std::pair<int32_t, hhds::Nid>, int> width_of;  // definition flop width
   for (auto node : analysis->body().nodes()) {
     if (gu::type_op_of(node) != Ntype_op::Flop) {
       continue;
@@ -123,8 +122,8 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
 
   // (context, definition flop nid) -> per-bit verdict (-1: state, 0/1: reads that constant)
   absl::flat_hash_map<std::pair<int32_t, hhds::Nid>, std::vector<int8_t>> verdicts;
-  sweep::State_options                                                    options{.observe_markers = false};
-  absl::flat_hash_set<std::pair<int32_t, hhds::Nid>>                      dropped_memories;  // (context, definition memory nid)
+  sweep::State_options options{.observe_markers = false};
+  absl::flat_hash_set<std::pair<int32_t, hhds::Nid>> dropped_memories;  // (context, definition memory nid)
   options.on_memory_dropped = [&](const hhds::Node_class& mem) {
     if (auto it = origin.memories.find(mem.get_class_index()); it != origin.memories.end()) {
       dropped_memories.insert(it->second);
@@ -134,14 +133,13 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   options.on_fold = [&](const hhds::Node_class& old, int bit, int8_t value) {
     rebuilt.insert(old.get_class_index());
     auto it = provenance.find(old.get_class_index());
-    if (it == provenance.end() || bit < 0 || static_cast<size_t>(bit) >= it->second.size()
-        || it->second[static_cast<size_t>(bit)].bit < 0) {
+    if (it == provenance.end() || bit < 0 || static_cast<size_t>(bit) >= it->second.size() || it->second[static_cast<size_t>(bit)].bit < 0) {
       ++stats.lost_bits;
       return;
     }
-    const auto& o   = it->second[static_cast<size_t>(bit)];
-    const auto  key = std::pair{o.context, o.nid};
-    auto&       v   = verdicts[key];
+    const auto& o = it->second[static_cast<size_t>(bit)];
+    const auto key = std::pair{o.context, o.nid};
+    auto& v = verdicts[key];
     if (v.empty()) {
       v.assign(static_cast<size_t>(width_of[key]), -1);
     }
@@ -202,7 +200,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   }
 
   // ---- instance signatures: equal signature, equal facts in the whole subtree ----
-  const auto                                                   n = static_cast<int32_t>(origin.contexts.size());
+  const auto n = static_cast<int32_t>(origin.contexts.size());
   std::vector<std::vector<std::tuple<hhds::Nid, int, int8_t>>> own(static_cast<size_t>(n));
   for (const auto& [key, v] : verdicts) {
     for (size_t i = 0; i < v.size(); ++i) {
@@ -216,14 +214,12 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   }
   std::vector<std::vector<std::pair<hhds::Nid, int32_t>>> children(static_cast<size_t>(n));
   for (int32_t c = 1; c < n; ++c) {
-    children[static_cast<size_t>(origin.contexts[static_cast<size_t>(c)].parent)].emplace_back(
-        origin.contexts[static_cast<size_t>(c)].sub,
-        c);
+    children[static_cast<size_t>(origin.contexts[static_cast<size_t>(c)].parent)].emplace_back(origin.contexts[static_cast<size_t>(c)].sub, c);
   }
   absl::flat_hash_map<std::vector<int64_t>, int32_t> interned;
-  std::vector<uint64_t>                              sig_digest;
-  std::vector<bool>                                  sig_has;
-  std::vector<int32_t>                               sig(static_cast<size_t>(n), -1);
+  std::vector<uint64_t> sig_digest;
+  std::vector<bool> sig_has;
+  std::vector<int32_t> sig(static_cast<size_t>(n), -1);
   for (int32_t c = n - 1; c >= 0; --c) {  // a child's context comes after its parent's
     auto& mine = own[static_cast<size_t>(c)];
     std::ranges::sort(mine);
@@ -246,9 +242,9 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     if (added) {
       // Graph IDs and interned signature indices depend on other modules in this invocation.
       // Placement uses definition names to identify colors across source edits.
-      const auto io     = library->find_io(origin.contexts[static_cast<size_t>(c)].def);
-      auto       digest = hash_util::fnv1a64(io ? io->get_name() : std::string_view{});
-      digest            = hash_util::combine64(digest, mine.size());
+      const auto io = library->find_io(origin.contexts[static_cast<size_t>(c)].def);
+      auto digest = hash_util::fnv1a64(io ? io->get_name() : std::string_view{});
+      digest = hash_util::combine64(digest, mine.size());
       for (const auto& [nid, bit, value] : mine) {
         digest = hash_util::combine64(hash_util::combine64(hash_util::combine64(digest, nid), bit), value);
       }
@@ -293,8 +289,8 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   // Re-point each instance in a copy at its own signature's copy.
   for (int32_t c = 1; c < n; ++c) {
     const auto& ctx = origin.contexts[static_cast<size_t>(c)];
-    const auto  ps  = static_cast<size_t>(sig[static_cast<size_t>(ctx.parent)]);
-    const auto  s   = static_cast<size_t>(sig[static_cast<size_t>(c)]);
+    const auto ps = static_cast<size_t>(sig[static_cast<size_t>(ctx.parent)]);
+    const auto s = static_cast<size_t>(sig[static_cast<size_t>(c)]);
     if (!sig_has[ps] || !graph_of[ps] || !graph_of[s]) {
       continue;
     }
@@ -314,7 +310,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
   absl::flat_hash_set<const hhds::Graph*> done;
   for (int32_t c = 0; c < n; ++c) {
     const auto s = static_cast<size_t>(sig[static_cast<size_t>(c)]);
-    auto&      g = graph_of[s];
+    auto& g = graph_of[s];
     if (!g || own[static_cast<size_t>(c)].empty() || !done.insert(g.get()).second) {
       continue;
     }
@@ -350,7 +346,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
         continue;
       }
       std::vector<int8_t> replace(static_cast<size_t>(w), -1);
-      uint64_t            count = 0;
+      uint64_t count = 0;
       for (const auto& [bit, value] : bits) {
         if (bit < w) {
           replace[static_cast<size_t>(bit)] = value > 1 ? int8_t{0} : value;  // an unobserved bit reads 0
@@ -359,14 +355,9 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
       }
       if (sweep::fold_flop_bits(*g, flop, replace)) {
         stats.folded_bits += count;
-        changed            = true;
+        changed = true;
       } else if (debug) {
-        std::print(stderr,
-                   "flat-state refused {} {} w={} bits={} signed={}\n",
-                   g->get_name(),
-                   gu::node_name_of(flop),
-                   w,
-                   count,
+        std::print(stderr, "flat-state refused {} {} w={} bits={} signed={}\n", g->get_name(), gu::node_name_of(flop), w, count,
                    !gu::is_unsign(flop.get_driver_pin(0)));
       }
     }
@@ -393,7 +384,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
       for (auto node : g->body().nodes()) {
         existed.insert(node.get_debug_nid());
       }
-      bool                          changed = false;
+      bool changed = false;
       std::vector<hhds::Node_class> subs;
       for (auto node : g->body().nodes()) {
         if (gu::type_op_of(node) == Ntype_op::Sub) {
@@ -402,7 +393,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
       }
       for (const auto& node : subs) {
         auto callee = node.get_subnode_graph();
-        auto io     = callee ? callee->get_io() : std::shared_ptr<hhds::GraphIO>{};
+        auto io = callee ? callee->get_io() : std::shared_ptr<hhds::GraphIO>{};
         if (!io || node.subnode_loop()) {
           continue;
         }
@@ -415,7 +406,7 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
           if (drv.is_invalid() || !drv.is_const() || gu::const_of(drv).has_unknowns()) {
             continue;
           }
-          const auto value  = gu::create_const(*g, gu::const_of(drv));
+          const auto value = gu::create_const(*g, gu::const_of(drv));
           const auto fitted = gu::fit_to_port(*g, value, std::max<int>(1, static_cast<int>(decl.bits)), !decl.unsign);
           for (const auto& e : gu::Edge_vec(out.out_edges().begin(), out.out_edges().end())) {
             e.sink.del_sink(out);
@@ -436,17 +427,8 @@ std::optional<Flat_state_stats> fold_flat_state(std::vector<std::shared_ptr<hhds
     }
   }
   if (debug) {
-    std::print(
-        stderr,
-        "flat-state contexts={} signatures={} copies={} folded_bits={} memories={} graphs={} lost_bits={} outputs_folded={}\n",
-        stats.contexts,
-        sig_digest.size(),
-        stats.copies,
-        stats.folded_bits,
-        stats.memories_dropped,
-        stats.graphs_folded,
-        stats.lost_bits,
-        stats.outputs_folded);
+    std::print(stderr, "flat-state contexts={} signatures={} copies={} folded_bits={} memories={} graphs={} lost_bits={} outputs_folded={}\n", stats.contexts,
+               sig_digest.size(), stats.copies, stats.folded_bits, stats.memories_dropped, stats.graphs_folded, stats.lost_bits, stats.outputs_folded);
   }
   return stats;
 }
@@ -468,9 +450,7 @@ void rehome_hier_colors(const std::vector<std::shared_ptr<hhds::Graph>>& definit
   };
   // Each original's entries grouped by path (root + steps), so a reached (copy, path) pair copies its group at once.
   using Path_key = hhds::Hier_attr_key;
-  absl::flat_hash_map<const hhds::Graph*,
-                      absl::flat_hash_map<Path_key, std::vector<std::pair<hhds::Attr_key, int32_t>>, hhds::Hier_attr_key_hash>>
-             grouped;
+  absl::flat_hash_map<const hhds::Graph*, absl::flat_hash_map<Path_key, std::vector<std::pair<hhds::Attr_key, int32_t>>, hhds::Hier_attr_key_hash>> grouped;
   const auto groups_of = [&](const hhds::Graph* orig) -> const auto& {
     auto [it, added] = grouped.try_emplace(orig);
     if (added) {
@@ -485,7 +465,7 @@ void rehome_hier_colors(const std::vector<std::shared_ptr<hhds::Graph>>& definit
   };
   const auto root_gid = root->get_gid();
   struct Frame {
-    hhds::Graph*                      graph;
+    hhds::Graph* graph;
     std::vector<hhds::Hier_attr_step> new_steps;
     std::vector<hhds::Hier_attr_step> old_steps;
   };
@@ -498,7 +478,7 @@ void rehome_hier_colors(const std::vector<std::shared_ptr<hhds::Graph>>& definit
     if (++guard > 50'000'000) {
       break;  // a malformed (cyclic) hierarchy: leave the rest as is
     }
-    auto*      g    = frame.graph;
+    auto* g = frame.graph;
     const auto orig = original(g);
     if (orig != g || frame.new_steps != frame.old_steps) {
       const auto& groups = groups_of(orig);
@@ -517,7 +497,7 @@ void rehome_hier_colors(const std::vector<std::shared_ptr<hhds::Graph>>& definit
         continue;
       }
       const auto site = node.get_definition_index();
-      Frame      next{callee.get(), frame.new_steps, frame.old_steps};
+      Frame next{callee.get(), frame.new_steps, frame.old_steps};
       next.new_steps.push_back({site.gid, site.value, std::nullopt});
       next.old_steps.push_back({orig->get_gid(), site.value, std::nullopt});
       work.push_back(std::move(next));

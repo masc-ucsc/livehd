@@ -24,9 +24,9 @@
 #include "absl/container/flat_hash_set.h"
 #include "attrs.hpp"
 #include "core/debug_env.hpp"
+#include "graph_library_singleton.hpp"
 #include "growth_budget.hpp"
 #include "handoff_rows.hpp"
-#include "graph_library_singleton.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/partition/flatten.hpp"
@@ -44,12 +44,12 @@ namespace gu = graph_util;
 namespace fs = std::filesystem;
 struct Edit {
   std::string kind, node, master;
-  unsigned    fanout  = 4;
-  double      gain_ps = 0;
+  unsigned fanout = 4;
+  double gain_ps = 0;
   std::string driver{};
   std::string reason{};  // why a tree was proposed: the clauses of edits() that held, for the report
-  double      effort = 1;  // how many of the planner's alternatives to try (see plan_buffer_choices)
-  double      stress = 0;  // electrical stress of the net (1 + worst excess ratio at its driver or sinks; 0 within limits)
+  double effort = 1;     // how many of the planner's alternatives to try (see plan_buffer_choices)
+  double stress = 0;     // electrical stress of the net (1 + worst excess ratio at its driver or sinks; 0 within limits)
 };
 const Buffer* combinational(Node n, const Inventory& cells) {
   const auto io = n.get_subnode_io();
@@ -61,9 +61,8 @@ const Buffer* combinational(Node n, const Inventory& cells) {
 }
 bool identity(const Buffer& cell) { return cell.inputs.size() == 1 && liberty::cell_truth(cell) == uint64_t{0xaaaaaaaaaaaaaaaa}; }
 bool matches_dont_use(const std::string& name, const Options& options) {
-  return std::any_of(options.resize_dont_use.begin(), options.resize_dont_use.end(), [&](const auto& pattern) {
-    return fnmatch(pattern.c_str(), name.c_str(), 0) == 0;
-  });
+  return std::any_of(options.resize_dont_use.begin(), options.resize_dont_use.end(),
+                     [&](const auto& pattern) { return fnmatch(pattern.c_str(), name.c_str(), 0) == 0; });
 }
 const Buffer* buffer(Node n, const Inventory& cells) {
   const auto* cell = combinational(n, cells);
@@ -73,8 +72,8 @@ bool fixed(Node n) {
   const auto p = n.attr(attrs::place);
   return p.has() && (p.get().status == Ann_place::Status::FIXED || p.get().status == Ann_place::Status::LOCKED);
 }
-Pin              input(Node n, const Buffer& cell) { return n.get_sink_pin(cell.inputs.front()).get_driver_pin(); }
-Pin              output(Node n, const Buffer& cell) { return n.get_driver_pin(cell.output); }
+Pin input(Node n, const Buffer& cell) { return n.get_sink_pin(cell.inputs.front()).get_driver_pin(); }
+Pin output(Node n, const Buffer& cell) { return n.get_driver_pin(cell.output); }
 std::vector<Pin> sinks(Pin driver) {
   std::vector<Pin> result;
   for (const auto& e : driver.out_edges()) {
@@ -102,13 +101,11 @@ Inventory inventory(const Options& options, const physical::Technology& tech) {
 // matching covers uncharacterized macros and primary clocks too. Pre-CTS
 // callers always protect reset cones; the old repair-reset override is rejected.
 // Liberty parses are expensive and independent of the graph: floorplan repair scans once.
-Special_pins scan_special_pins(const std::string& libs, bool protect_reset) {
-  return scan_special_pins(liberty::Cell_library(libs), protect_reset);
-}
+Special_pins scan_special_pins(const std::string& libs, bool protect_reset) { return scan_special_pins(liberty::Cell_library(libs), protect_reset); }
 Special_pins scan_special_pins(const liberty::Cell_library& library, bool protect_reset) {
   Special_pins special;
-  auto         state = library.dffs;
-  const auto   async = library.async_dffs;
+  auto state = library.dffs;
+  const auto async = library.async_dffs;
   state.insert(state.end(), async.begin(), async.end());
   const auto latch = library.latches;
   state.insert(state.end(), latch.begin(), latch.end());
@@ -145,7 +142,7 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
   // Protection is keyed by instance name, but control trees pass through unnamed wiring nodes. Every unnamed node
   // keyed as "" made one shared entry: once any control tree crossed an unnamed node, every buffer driven by ANY
   // unnamed node was protected, and repair could never touch it (litepci: a BUFx2 driving a 2 mm, 8-SRAM data net).
-  const auto            key = [](const Node& n) {
+  const auto key = [](const Node& n) {
     const auto name = n.get_name();
     return name.empty() ? std::format("#unnamed:{}", n.get_debug_nid()) : std::string(name);
   };
@@ -153,12 +150,12 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
     const auto node = pin.get_master_node();
     protected_names.insert(node.is_input_node() ? "@port:" + std::string(pin.get_pin_name()) : key(node));
   });
-  const auto            roots = prects_library("", control_ports);
+  const auto roots = prects_library("", control_ports);
   for (const auto& port : roots.ports) {
     protected_names.insert("@port:" + port);
   }
   std::set<uint64_t> visited;
-  const auto         protect = [&](auto&& self, Pin driver) -> void {
+  const auto protect = [&](auto&& self, Pin driver) -> void {
     if (driver.is_invalid() || driver.is_const()) {
       return;
     }
@@ -169,13 +166,15 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
     }
     // The physical tree identifies every driver. Walking through a published gate
     // would wrongly protect the logic driving its enable as clock distribution.
-    if (gu::is_published_clock_driver(driver)) return;
+    if (gu::is_published_clock_driver(driver)) {
+      return;
+    }
     const auto* b = combinational(n, cells);
     if (!visited.insert(n.get_debug_nid()).second) {
       return;
     }
     protected_names.emplace(key(n));
-    const auto op     = gu::type_op_of(n);
+    const auto op = gu::type_op_of(n);
     const bool wiring = !n.get_subnode_io() && op != Ntype_op::Flop && op != Ntype_op::Latch && op != Ntype_op::Memory;
     if (b || wiring) {
       for (auto sink : n.inp_sorted_pins()) {
@@ -212,7 +211,7 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
           }
         }
       }
-      const auto op  = gu::type_op_of(n);
+      const auto op = gu::type_op_of(n);
       const auto off = sink.get_port_id() % Ntype::Memory_port_stride;
       const auto* timed = timing == nullptr ? nullptr : timing->find_label(std::string(n.get_name()) + ":" + name);
       if ((timed != nullptr && timed->clock)
@@ -221,8 +220,7 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
                   || ((op == Ntype_op::Flop || op == Ntype_op::Latch)
                       && (Ntype::get_sink_name(op, sink.get_port_id()) == "clock_pin"
                           || (protect_reset && Ntype::get_sink_name(op, sink.get_port_id()) == "reset_pin")))
-                  || (io && special.contains(std::string(io->get_name()))
-                      && special.at(std::string(io->get_name())).contains(name))))) {
+                  || (io && special.contains(std::string(io->get_name())) && special.at(std::string(io->get_name())).contains(name))))) {
         for (auto driver : sink.get_driver_pins()) {
           protect(protect, driver);
         }
@@ -265,9 +263,7 @@ std::set<std::string> protected_buffers(hhds::Graph& graph, const Inventory& cel
 }
 void write_eco_floorplan(const physical::Floorplan& floorplan, const std::string& path) {
   auto frame = floorplan;
-  std::erase_if(frame.components, [](const auto& c) {
-    return c.place.status != Ann_place::Status::FIXED && c.place.status != Ann_place::Status::LOCKED;
-  });
+  std::erase_if(frame.components, [](const auto& c) { return c.place.status != Ann_place::Status::FIXED && c.place.status != Ann_place::Status::LOCKED; });
   for (auto& port : frame.terminals) {
     port.status = Ann_place::Status::FIXED;
   }
@@ -275,12 +271,7 @@ void write_eco_floorplan(const physical::Floorplan& floorplan, const std::string
 }
 
 std::pair<double, double> wire_rc(const Options& options, const physical::Technology& tech) {
-  const auto rc = technology_wire_rc(tech,
-                                     options.liberty,
-                                     options.tech_rc_file,
-                                     options.resistance_ohm_um,
-                                     options.capacitance_ff_um,
-                                     options.rc_pessimism,
+  const auto rc = technology_wire_rc(tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
                                      options.technology().cells.contents);
   return {std::max(rc.horizontal_r, rc.vertical_r), std::max(rc.horizontal_c, rc.vertical_c)};
 }
@@ -288,9 +279,9 @@ double wire_limit(const Buffer& b, double r, double c) {
   if (!(r > 0 && c > 0 && b.intrinsic_ps > 0)) {
     return std::numeric_limits<double>::infinity();
   }
-  const double cap       = b.input_capacitance_ff.empty() ? 0 : b.input_capacitance_ff.front();
+  const double cap = b.input_capacitance_ff.empty() ? 0 : b.input_capacitance_ff.front();
   const double intrinsic = b.intrinsic_ps + b.resistance_ohm * cap * 1e-3;
-  double       length    = std::sqrt(2 * intrinsic / (r * c * 1e-3));
+  double length = std::sqrt(2 * intrinsic / (r * c * 1e-3));
   if (b.max_capacitance_ff && *b.max_capacitance_ff > cap) {
     length = std::min(length, (*b.max_capacitance_ff * 0.9 - cap) / c);
   }
@@ -312,8 +303,7 @@ std::string physical_label(Pin p) {
   return {};
 }
 using Rc_index = std::unordered_map<Pin_label, const physical::Rc_net*>;
-bool needs_repair(Node n, const Inventory& cells, const Timing_feedback& timing, const Result& state, double limit_dbu,
-                  const Rc_index& nets) {
+bool needs_repair(Node n, const Inventory& cells, const Timing_feedback& timing, const Result& state, double limit_dbu, const Rc_index& nets) {
   const auto io = n.get_subnode_io();
   if (!io || io->get_output_pin_decls().size() != 1) {
     return false;
@@ -328,8 +318,7 @@ bool needs_repair(Node n, const Inventory& cells, const Timing_feedback& timing,
     return false;
   }
   const auto* physical = found->second;
-  if (physical->nodes.size()
-      && std::count_if(physical->nodes.begin(), physical->nodes.end(), [](const auto& p) { return !p.pin.empty(); }) > 4) {
+  if (physical->nodes.size() && std::count_if(physical->nodes.begin(), physical->nodes.end(), [](const auto& p) { return !p.pin.empty(); }) > 4) {
     return true;
   }
   const auto point = state.pin_locations.find(label);
@@ -342,8 +331,8 @@ bool needs_repair(Node n, const Inventory& cells, const Timing_feedback& timing,
       }
     }
   }
-  const auto* c   = combinational(n, cells);
-  const auto  pin = timing.find_label(label);
+  const auto* c = combinational(n, cells);
+  const auto pin = timing.find_label(label);
   if (c && pin != nullptr) {
     const auto& p = *pin;
     if (c->max_capacitance_ff && p.load_ff && *p.load_ff > *c->max_capacitance_ff) {
@@ -406,8 +395,7 @@ std::unordered_map<std::string, double> input_resistance(hhds::Graph& graph, con
     }
     std::vector<std::vector<std::pair<unsigned, double>>> adjacent(net.nodes.size());
     for (const auto& edge : net.edges) {
-      if (edge.from >= adjacent.size() || edge.to >= adjacent.size() || edge.resistance_ohm < 0
-          || !std::isfinite(edge.resistance_ohm)) {
+      if (edge.from >= adjacent.size() || edge.to >= adjacent.size() || edge.resistance_ohm < 0 || !std::isfinite(edge.resistance_ohm)) {
         throw std::runtime_error("invalid repair RC-tree edge");
       }
       adjacent[edge.from].emplace_back(edge.to, edge.resistance_ohm);
@@ -417,9 +405,9 @@ std::unordered_map<std::string, double> input_resistance(hhds::Graph& graph, con
     if (root == net.nodes.end()) {
       throw std::runtime_error("repair RC tree has no driver");
     }
-    const auto            source  = drivers.find(net.driver);
-    const double          drive_r = source == drivers.end() ? 0 : source->second;
-    std::vector<double>   resistance(net.nodes.size(), -1);
+    const auto source = drivers.find(net.driver);
+    const double drive_r = source == drivers.end() ? 0 : source->second;
+    std::vector<double> resistance(net.nodes.size(), -1);
     std::vector<unsigned> pending{static_cast<unsigned>(root - net.nodes.begin())};
     resistance[pending.front()] = drive_r;
     for (size_t i = 0; i < pending.size(); ++i) {
@@ -437,16 +425,12 @@ std::unordered_map<std::string, double> input_resistance(hhds::Graph& graph, con
   }
   return result;
 }
-std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing_feedback& timing,
-                        const std::set<std::string>& protected_names, const Result& placed, const Options& options,
-                        const physical::Technology& tech, const std::vector<liberty::Output_drive>* scanned_drives = nullptr,
-                        bool repair_only = false) {
+std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing_feedback& timing, const std::set<std::string>& protected_names,
+                        const Result& placed, const Options& options, const physical::Technology& tech,
+                        const std::vector<liberty::Output_drive>* scanned_drives = nullptr, bool repair_only = false) {
   const bool repair_violations = repair_only && timing.electrical_pin_feedback;
-  const auto output_drives     = !timing.has_pins() ? std::vector<liberty::Output_drive>{}
-                                 : scanned_drives   ? *scanned_drives
-                                                    : options.technology().cells.drives;
-  const auto input_r
-      = !timing.has_pins() ? std::unordered_map<std::string, double>{} : input_resistance(graph, cells, placed, output_drives);
+  const auto output_drives = !timing.has_pins() ? std::vector<liberty::Output_drive>{} : scanned_drives ? *scanned_drives : options.technology().cells.drives;
+  const auto input_r = !timing.has_pins() ? std::unordered_map<std::string, double>{} : input_resistance(graph, cells, placed, output_drives);
   std::vector<Node> buffers;
   for (auto n : graph.body().nodes()) {
     if (combinational(n, cells) && !fixed(n) && !protected_names.contains(std::string(n.get_name()))) {
@@ -455,9 +439,8 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
   }
   const auto critical = [&](const Node& n) {
     const auto stem = std::format("{}__n{}:", gu::default_instance_name(n), n.get_debug_nid());
-    return std::any_of(timing.path.begin(), timing.path.end(), [&](const auto& p) {
-      return p.starts_with(stem) || p.starts_with(std::string(n.get_name()) + ":");
-    });
+    return std::any_of(timing.path.begin(), timing.path.end(),
+                       [&](const auto& p) { return p.starts_with(stem) || p.starts_with(std::string(n.get_name()) + ":"); });
   };
   std::set<uint64_t> critical_nodes;
   for (auto n : buffers) {
@@ -467,8 +450,8 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
   }
   struct Node_priority {
     std::pair<double, double> score;
-    bool                      critical;
-    std::string               name;
+    bool critical;
+    std::string name;
   };
   Rc_index nets;
   nets.reserve(placed.parasitics->nets.size());
@@ -480,7 +463,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
   // times the library limit; ranking by the driver pin alone let the budget go to milder nets first and left
   // the worst ones (588/146-load decode nets) with nothing.
   const auto sink_stress = [&](const std::string& label) {
-    double     worst = 0;
+    double worst = 0;
     const auto found = nets.find(label);
     if (found == nets.end()) {
       return worst;
@@ -502,15 +485,13 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
   // Keep sorting the original Node vector with the same comparison sequence,
   // including its name tie-break, so equivalent keys retain the old permutation.
   for (const auto& n : buffers) {
-    const auto*  c      = combinational(n, cells);
-    const auto   p      = timing.find_label(physical_label(output(n, *c)));
+    const auto* c = combinational(n, cells);
+    const auto p = timing.find_label(physical_label(output(n, *c)));
     const double stress = p == nullptr ? 0 : drive_stress(*c, *p, timing.time_unit_ps);
-    const double slack  = p == nullptr ? 0 : -p->slack.value_or(0);
-    priorities.emplace(n.get_debug_nid(),
-                       Node_priority{
-                           {stress > 1 ? stress : 0, slack},
-                           critical_nodes.contains(n.get_debug_nid()),
-                           std::string(n.get_name())
+    const double slack = p == nullptr ? 0 : -p->slack.value_or(0);
+    priorities.emplace(n.get_debug_nid(), Node_priority{
+                                              {stress > 1 ? stress : 0, slack},
+                                              critical_nodes.contains(n.get_debug_nid()), std::string(n.get_name())
     });
   }
   std::sort(buffers.begin(), buffers.end(), [&](const auto& a, const auto& b) {
@@ -522,42 +503,39 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
     return pa.critical != pb.critical ? pa.critical > pb.critical : pa.name < pb.name;
   });
   std::map<std::string, std::vector<const Buffer*>> ladders;
-  std::map<std::string, std::optional<uint64_t>>    truths;  // one truth table per cell, not per pair
+  std::map<std::string, std::optional<uint64_t>> truths;  // one truth table per cell, not per pair
   for (const auto& [name, c] : cells) {
     truths.emplace(name, liberty::cell_truth(c));
   }
   for (const auto& [master, current] : cells) {
-    auto&      ladder = ladders[master];
-    const auto truth  = truths.at(master);
+    auto& ladder = ladders[master];
+    const auto truth = truths.at(master);
     for (const auto& [name, c] : cells) {
-      if (name != master && c.inputs == current.inputs && c.output == current.output && c.footprint == current.footprint
-          && truths.at(name) == truth && !matches_dont_use(name, options)) {
+      if (name != master && c.inputs == current.inputs && c.output == current.output && c.footprint == current.footprint && truths.at(name) == truth
+          && !matches_dont_use(name, options)) {
         ladder.push_back(&c);
       }
     }
-    std::sort(ladder.begin(), ladder.end(), [](const auto* a, const auto* b) {
-      return std::tie(a->area, a->name) < std::tie(b->area, b->name);
-    });
+    std::sort(ladder.begin(), ladder.end(), [](const auto* a, const auto* b) { return std::tie(a->area, a->name) < std::tie(b->area, b->name); });
   }
   const Buffer* preferred = nullptr;
   for (const auto& [name, c] : cells) {
-    if (identity(c) && !matches_dont_use(name, options)
-        && (!preferred || std::tie(c.area, name) < std::tie(preferred->area, preferred->name))) {
+    if (identity(c) && !matches_dont_use(name, options) && (!preferred || std::tie(c.area, name) < std::tie(preferred->area, preferred->name))) {
       preferred = &c;
     }
   }
   const auto [wire_r, wire_c] = wire_rc(options, tech);
   const double limit_dbu = preferred ? wire_limit(*preferred, wire_r, wire_c) * tech.dbu : std::numeric_limits<double>::infinity();
   const double min_effort = std::clamp(options.repair_tree_min_effort, 0.0, 1.0);
-  const double wns_native   = timing.wns ? *timing.wns : 0.0;
+  const double wns_native = timing.wns ? *timing.wns : 0.0;
   std::vector<Edit> result;
   // Interleave action classes so a bounded search does not spend its entire
   // budget sizing a long chain before it ever considers removing/rebuilding it.
   for (auto n : buffers) {
-    const auto* current  = combinational(n, cells);
-    const auto  feedback = timing.find_label(physical_label(output(n, *current)));
-    if (repair_violations && feedback != nullptr && feedback->slack && *feedback->slack >= 0 && feedback->violations == 0
-        && feedback->electrical_excess <= 1e-6 && drive_stress(*current, *feedback, timing.time_unit_ps) <= 1) {
+    const auto* current = combinational(n, cells);
+    const auto feedback = timing.find_label(physical_label(output(n, *current)));
+    if (repair_violations && feedback != nullptr && feedback->slack && *feedback->slack >= 0 && feedback->violations == 0 && feedback->electrical_excess <= 1e-6
+        && drive_stress(*current, *feedback, timing.time_unit_ps) <= 1) {
       // An unrelated electrical violation must not launch hundreds of area
       // recovery edits on otherwise healthy gates. Explicit recovery keeps
       // its separate path; ordinary repair spends work on actual violations.
@@ -567,34 +545,31 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
     if (is_buffer) {
       result.push_back({"remove", std::string(n.get_name()), {}, 0});
     }
-    auto                ladder = ladders.at(current->name);
+    auto ladder = ladders.at(current->name);
     std::vector<double> upstream;
     for (const auto& pin : current->inputs) {
       const auto r = input_r.find(physical_label(n.get_sink_pin(pin)));
       upstream.push_back(r == input_r.end() ? 0 : r->second);
     }
-    const auto pin            = timing.find_label(physical_label(output(n, *current)));
-    const auto load           = pin != nullptr ? pin->load_ff.value_or(0) : 0;
+    const auto pin = timing.find_label(physical_label(output(n, *current)));
+    const auto load = pin != nullptr ? pin->load_ff.value_or(0) : 0;
     const auto candidate_cost = [&](const Buffer* c) {
       double input_delay = -std::numeric_limits<double>::infinity();
       for (size_t i = 0; i < upstream.size(); ++i) {
         const auto from = i < current->input_capacitance_ff.size() ? current->input_capacitance_ff[i] : 0;
-        const auto to   = i < c->input_capacitance_ff.size() ? c->input_capacitance_ff[i] : from;
-        input_delay     = std::max(input_delay, (to - from) * upstream[i] * 1e-3);
+        const auto to = i < c->input_capacitance_ff.size() ? c->input_capacitance_ff[i] : from;
+        input_delay = std::max(input_delay, (to - from) * upstream[i] * 1e-3);
       }
       return drive_cost(*c, load) + (upstream.empty() ? 0 : input_delay);
     };
     if (pin != nullptr && pin->load_ff) {
       std::stable_sort(ladder.begin(), ladder.end(), [&](const auto* a, const auto* b) {
-        const bool   recover_area = pin->slack.value_or(0) > 0 && drive_stress(*current, *pin, timing.time_unit_ps) <= 1;
-        const double budget       = .5 * pin->slack.value_or(0) * timing.time_unit_ps;
-        const auto   cost   = [&](const Buffer* c) {
+        const bool recover_area = pin->slack.value_or(0) > 0 && drive_stress(*current, *pin, timing.time_unit_ps) <= 1;
+        const double budget = .5 * pin->slack.value_or(0) * timing.time_unit_ps;
+        const auto cost = [&](const Buffer* c) {
           const auto delay = candidate_cost(c);
-          return std::tuple{bool(c->max_capacitance_ff && load > *c->max_capacitance_ff)
-                                || (recover_area && delay > drive_cost(*current, load) + budget),
-                            recover_area ? c->area : delay,
-                            recover_area ? delay : c->area,
-                            c->name};
+          return std::tuple{bool(c->max_capacitance_ff && load > *c->max_capacitance_ff) || (recover_area && delay > drive_cost(*current, load) + budget),
+                            recover_area ? c->area : delay, recover_area ? delay : c->area, c->name};
         };
         return cost(a) < cost(b);
       });
@@ -606,9 +581,9 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       // routing problem to solve on its own.
       const double deficit = -pin->slack.value_or(0) * timing.time_unit_ps;
       if (options.resize_pick == "cover" && deficit > 0 && !ladder.empty()) {
-        const double now     = drive_cost(*current, load);
-        const auto   legal   = [&](const Buffer* c) { return !(c->max_capacitance_ff && load > *c->max_capacitance_ff); };
-        double       best    = 0;
+        const double now = drive_cost(*current, load);
+        const auto legal = [&](const Buffer* c) { return !(c->max_capacitance_ff && load > *c->max_capacitance_ff); };
+        double best = 0;
         for (const auto* c : ladder) {
           if (legal(c)) {
             best = std::max(best, now - candidate_cost(c));
@@ -629,7 +604,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
             }
             const double ratio = gain / std::max(c->area - current->area, 1e-9);
             if (ratio > pick_ratio + 1e-12 || (std::abs(ratio - pick_ratio) <= 1e-12 && c->area < pick->area)) {
-              pick       = c;
+              pick = c;
               pick_ratio = ratio;
             }
           }
@@ -675,13 +650,13 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       }
     }
     std::unordered_map<std::string, bool> forest_needed;
-    const auto                            needs_forest_repair = [&](const physical::Rc_net& root) {
+    const auto needs_forest_repair = [&](const physical::Rc_net& root) {
       if (const auto known = forest_needed.find(root.driver); known != forest_needed.end()) {
         return known->second;
       }
       std::vector<const physical::Rc_net*> pending{&root};
-      std::set<std::string>                visited;
-      const auto                           needed = [&] {
+      std::set<std::string> visited;
+      const auto needed = [&] {
         for (size_t cursor = 0; cursor < pending.size(); ++cursor) {
           const auto& net = *pending[cursor];
           if (!visited.insert(net.driver).second) {
@@ -696,8 +671,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
                 return true;
               }
               const auto exceeds = [&](const auto& model) {
-                const auto fanout
-                    = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
+                const auto fanout = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
                 return (model.max_fanout && fanout > *model.max_fanout) || drive_stress(model, *pin, timing.time_unit_ps) > 1;
               };
               if (const auto* cell = combinational(node->second, cells); cell && exceeds(*cell)) {
@@ -754,8 +728,8 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       if (repair_violations && timing.wns && *timing.wns >= 0 && !needs_forest_repair(net)) {
         continue;
       }
-      const auto    colon = net.driver.rfind(':');
-      std::string   owner;
+      const auto colon = net.driver.rfind(':');
+      std::string owner;
       const Buffer* cell = nullptr;
       if (colon == std::string::npos) {
         owner = "__port_" + net.driver;
@@ -763,7 +737,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
           continue;
         }
       } else {
-        owner           = net.driver.substr(0, colon);
+        owner = net.driver.substr(0, colon);
         const auto node = nodes.find(owner);
         if (node == nodes.end() || protected_names.contains(owner)) {
           continue;
@@ -779,35 +753,35 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       if (pin != nullptr && pin->clock) {
         continue;
       }
-      const bool                   critical_net = pin != nullptr && pin->slack.value_or(0) < 0;
-      const liberty::Output_drive* state_drive  = nullptr;
+      const bool critical_net = pin != nullptr && pin->slack.value_or(0) < 0;
+      const liberty::Output_drive* state_drive = nullptr;
       if (!cell && colon != std::string::npos) {
-        const auto node  = nodes.find(owner);
-        const auto io    = node == nodes.end() ? nullptr : node->second.get_subnode_io();
+        const auto node = nodes.find(owner);
+        const auto io = node == nodes.end() ? nullptr : node->second.get_subnode_io();
         const auto model = io ? state_drives.find({std::string(io->get_name()), net.driver.substr(colon + 1)}) : state_drives.end();
         if (model != state_drives.end()) {
           state_drive = model->second;
         }
       }
       const bool characterize_source = cell || state_drive;
-      const auto sink_count  = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
+      const auto sink_count = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
       // A characterized gate or state output does not need a fanout-four tree merely because
       // it has several loads. Repair electrical violations, critical long
       // wires, or removable existing chains; leave healthy positive-slack nets
       // alone. Unknown sources retain the conservative fanout fallback.
       std::string reason;
-      const auto  why = [&](const char* clause) {
+      const auto why = [&](const char* clause) {
         if (reason.find(clause) == std::string::npos) {
           reason += reason.empty() ? clause : std::string(",") + clause;
         }
       };
       // How critical this net is: 0 (no slack problem) to 1 (the worst slack of the design).
       const double crit = pin != nullptr && pin->slack && *pin->slack < 0 && wns_native < 0 ? std::clamp(*pin->slack / wns_native, 0.0, 1.0) : 0.0;
-      bool       needed      = (!characterize_source || critical_net) && sink_count > 3;
+      bool needed = (!characterize_source || critical_net) && sink_count > 3;
       if (needed) {
         why("fanout4");
       }
-      const auto max_fanout  = cell ? cell->max_fanout : state_drive ? state_drive->max_fanout : std::nullopt;
+      const auto max_fanout = cell ? cell->max_fanout : state_drive ? state_drive->max_fanout : std::nullopt;
       if (max_fanout && sink_count > *max_fanout) {
         needed = true;
         why("max_fanout");
@@ -818,7 +792,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       }
       double net_stress = 0;
       if (cell && pin != nullptr && drive_stress(*cell, *pin, timing.time_unit_ps) > 1) {
-        needed     = true;
+        needed = true;
         net_stress = drive_stress(*cell, *pin, timing.time_unit_ps);
         why("stress");
       }
@@ -828,7 +802,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       // A far sink past its max_transition (a long, heavily loaded net whose strong driver keeps its own output
       // slew low) needs a tree as much as an overloaded driver does.
       if (const double s = sink_stress(net.driver); s > 1) {
-        needed     = true;
+        needed = true;
         net_stress = std::max(net_stress, s);
         why("sink_slew");
       }
@@ -846,8 +820,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
           }
         }
         const auto xy = placed.pin_locations.find(p.pin);
-        if (root != placed.pin_locations.end() && xy != placed.pin_locations.end()
-            && (!characterize_source || critical_net)
+        if (root != placed.pin_locations.end() && xy != placed.pin_locations.end() && (!characterize_source || critical_net)
             && std::abs(xy->second.first - root->second.first) + std::abs(xy->second.second - root->second.second) > limit_dbu) {
           needed = true;
           why("long");
@@ -855,9 +828,9 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       }
       if (needed) {
         // Nets that break an electrical limit keep every alternative; the others get fewer as they matter less.
-        const bool   electrical = reason.find("stress") != std::string::npos || reason.find("max_fanout") != std::string::npos
-                                || reason.find("sink_slew") != std::string::npos;
-        const double effort     = electrical ? 1.0 : min_effort + (1.0 - min_effort) * crit;
+        const bool electrical
+            = reason.find("stress") != std::string::npos || reason.find("max_fanout") != std::string::npos || reason.find("sink_slew") != std::string::npos;
+        const double effort = electrical ? 1.0 : min_effort + (1.0 - min_effort) * crit;
         result.push_back({"tree", owner, preferred->name, 4, 0, net.driver, reason, effort, net_stress});
       }
     }
@@ -870,11 +843,10 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       if (io->get_output_pin_decls().size() != 1) {
         continue;
       }
-      auto       p             = n.try_get_driver_pin(io->get_output_pin_decls().front().port_id);
-      const auto targets       = p.is_invalid() ? std::vector<Pin>{} : sinks(p);
-      const bool drives_buffer = std::any_of(targets.begin(), targets.end(), [&](const auto& sink) {
-        return buffer(sink.get_master_node(), cells) != nullptr;
-      });
+      auto p = n.try_get_driver_pin(io->get_output_pin_decls().front().port_id);
+      const auto targets = p.is_invalid() ? std::vector<Pin>{} : sinks(p);
+      const bool drives_buffer
+          = std::any_of(targets.begin(), targets.end(), [&](const auto& sink) { return buffer(sink.get_master_node(), cells) != nullptr; });
       if (p.is_invalid() || gu::bits_of(p) != 1 || (!drives_buffer && !needs_repair(n, cells, timing, placed, limit_dbu, nets))) {
         continue;
       }
@@ -886,7 +858,7 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
       }
     }
   }
-  std::map<std::string, unsigned>        rank;
+  std::map<std::string, unsigned> rank;
   std::vector<std::pair<unsigned, Edit>> fair;
   for (auto& edit : result) {
     fair.emplace_back(rank[edit.node]++, std::move(edit));
@@ -924,13 +896,13 @@ void change_master(Node n, const Buffer& from, const Buffer& to) {
     drivers.emplace(name, d.front());
   }
   const auto targets = sinks(output(n, from));
-  const auto io      = buffer_io(*n.get_graph(), to);
+  const auto io = buffer_io(*n.get_graph(), to);
   // Port IDs can differ between independently imported black-box declarations.
   for (auto p : n.inp_pins_snapshot()) {
     gu::drop_drivers(p);
   }
   const auto old_output = output(n, from);
-  const auto old_roles  = gu::signal_roles_of(old_output);
+  const auto old_roles = gu::signal_roles_of(old_output);
   for (auto p : targets) {
     p.del_sink(old_output);
   }
@@ -950,18 +922,17 @@ Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const N
     if (!text.starts_with(prefix + "[") || text.back() != ']') {
       return {};
     }
-    const auto number       = text.substr(prefix.size() + 1, text.size() - prefix.size() - 2);
-    unsigned   value        = 0;
+    const auto number = text.substr(prefix.size() + 1, text.size() - prefix.size() - 2);
+    unsigned value = 0;
     const auto [end, error] = std::from_chars(number.data(), number.data() + number.size(), value);
     return error == std::errc{} && end == number.data() + number.size() ? std::optional<unsigned>{value} : std::nullopt;
   };
   const auto colon = label.rfind(':');
-  const auto name  = colon == std::string::npos ? label : label.substr(colon + 1);
+  const auto name = colon == std::string::npos ? label : label.substr(colon + 1);
   if (colon == std::string::npos) {
     for (const auto& p : (driver ? graph.get_io()->get_input_pin_decls() : graph.get_io()->get_output_pin_decls())) {
       if (p.name == name) {
-        return {(driver ? graph.get_input_pin(p.name) : graph.get_output_pin(p.name)),
-                0,
+        return {(driver ? graph.get_input_pin(p.name) : graph.get_output_pin(p.name)), 0,
                 static_cast<unsigned>(std::max<int64_t>(1, graph.get_io()->get_bits(p.name)))};
       }
     }
@@ -982,9 +953,7 @@ Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const N
     if (const auto io = n.get_subnode_io()) {
       for (const auto& p : (driver ? io->get_output_pin_decls() : io->get_input_pin_decls())) {
         if (p.name == name) {
-          return {(driver ? n.get_driver_pin(p.port_id) : n.get_sink_pin(p.port_id)),
-                  0,
-                  static_cast<unsigned>(std::max<int64_t>(1, io->get_bits(p.name)))};
+          return {(driver ? n.get_driver_pin(p.port_id) : n.get_sink_pin(p.port_id)), 0, static_cast<unsigned>(std::max<int64_t>(1, io->get_bits(p.name)))};
         }
       }
       for (const auto& p : (driver ? io->get_output_pin_decls() : io->get_input_pin_decls())) {
@@ -996,14 +965,14 @@ Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const N
         }
       }
     } else if (gu::type_op_of(n) == Ntype_op::Memory && name.starts_with(driver ? "out_" : "in_")) {
-      const auto   open       = name.find('[');
-      const size_t prefix     = driver ? 4 : 3;
-      const auto   pid_text   = name.substr(prefix, open - prefix);
-      unsigned     pid        = 0;
+      const auto open = name.find('[');
+      const size_t prefix = driver ? 4 : 3;
+      const auto pid_text = name.substr(prefix, open - prefix);
+      unsigned pid = 0;
       const auto [end, error] = std::from_chars(pid_text.data(), pid_text.data() + pid_text.size(), pid);
-      const auto b            = bit(name, std::string(driver ? "out_" : "in_") + pid_text);
+      const auto b = bit(name, std::string(driver ? "out_" : "in_") + pid_text);
       if (error == std::errc{} && end == pid_text.data() + pid_text.size() && b) {
-        auto       p     = driver ? n.get_driver_pin(pid) : n.get_sink_pin(pid);
+        auto p = driver ? n.get_driver_pin(pid) : n.get_sink_pin(pid);
         const auto width = static_cast<unsigned>(std::max(1, gu::bits_of(driver ? p : p.get_driver_pin())));
         if (*b < width) {
           return {p, *b, width, true};
@@ -1013,9 +982,7 @@ Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const N
   }
   throw std::runtime_error("cannot resolve physical repair sink: " + label);
 }
-Physical_sink physical_sink(hhds::Graph& graph, const std::string& label, const Node_index& nodes) {
-  return physical_pin(graph, label, nodes, false);
-}
+Physical_sink physical_sink(hhds::Graph& graph, const std::string& label, const Node_index& nodes) { return physical_pin(graph, label, nodes, false); }
 Physical_rewire connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin driver) {
   const auto old = sink.pin.get_driver_pin();
   if (old.is_invalid()) {
@@ -1023,7 +990,7 @@ Physical_rewire connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin d
   }
   Node mask;
   if (sink.width > 1) {
-    mask             = gu::create_set_mask(graph, old, driver, sink.bit, sink.bit + 1);
+    mask = gu::create_set_mask(graph, old, driver, sink.bit, sink.bit + 1);
     auto replacement = mask.get_driver_pin(0);
     gu::set_bits(replacement, sink.width);
     if (gu::is_unsign(old)) {
@@ -1049,16 +1016,16 @@ void undo_bit_connections(std::vector<Physical_rewire>& edits) {
   edits.clear();
 }
 struct Apply_index {
-  std::vector<std::string>                                                            tree_leaves, tree_instances;
-  Node_index                                                                          nodes;
-  std::set<std::string>                                                               names;
-  std::map<std::string, const physical::Rc_net*>                                      nets;
-  std::optional<std::pair<double, double>>                                            rc;
+  std::vector<std::string> tree_leaves, tree_instances;
+  Node_index nodes;
+  std::set<std::string> names;
+  std::map<std::string, const physical::Rc_net*> nets;
+  std::optional<std::pair<double, double>> rc;
   std::optional<std::map<std::pair<std::string, std::string>, liberty::Output_drive>> output_drives;
-  std::unordered_map<std::string, std::string>                                        pin_driver, origins;
-  std::map<std::string, double>                                                       weights;
-  size_t                                                                              sequential_drivers = 0;
-  std::optional<Physical_size>                                                        growth_size;
+  std::unordered_map<std::string, std::string> pin_driver, origins;
+  std::map<std::string, double> weights;
+  size_t sequential_drivers = 0;
+  std::optional<Physical_size> growth_size;
   Apply_index(hhds::Graph& graph, const Result& placed) : weights(placed.net_weights) {
     for (auto n : graph.body().nodes()) {
       if (!n.get_name().empty()) {
@@ -1088,12 +1055,11 @@ struct Apply_index {
     return found == pin_driver.end() ? nullptr : &found->second;
   }
   std::shared_ptr<physical::Parasitics> parasitics;
-  bool                                  pins_indexed = false;
+  bool pins_indexed = false;
 };
-std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, const Edit& edit,
-                                 const std::set<std::string>& protected_names, const Result& placed, const Timing_feedback& timing,
-                                 const Options& options, const physical::Technology& tech, Apply_index* shared = nullptr,
-                                 bool preserve_chains = false) {
+std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, const Edit& edit, const std::set<std::string>& protected_names,
+                                 const Result& placed, const Timing_feedback& timing, const Options& options, const physical::Technology& tech,
+                                 Apply_index* shared = nullptr, bool preserve_chains = false) {
   const bool size_edit = edit.kind == "resize" || edit.kind == "gate_resize";
   if (size_edit ? options.mutation_policy().no_sizing : options.mutation_policy().no_buffer_edits) {
     return {};
@@ -1110,8 +1076,8 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     if (!shared->growth_size) {
       shared->growth_size = physical_size(graph, tech, nullptr, {}, &options.growth_budget->constants);
     }
-    auto proposed      = *shared->growth_size;
-    proposed.cells     = static_cast<uint64_t>(static_cast<int64_t>(proposed.cells) + cells_delta);
+    auto proposed = *shared->growth_size;
+    proposed.cells = static_cast<uint64_t>(static_cast<int64_t>(proposed.cells) + cells_delta);
     proposed.area_um2 += area_delta;
     // Sizing may use only part of the allowance: the rest is for the buffer trees that sizing cannot replace.
     if (!options.growth_budget->allows(proposed, sizing ? options.growth_budget->sizing_share : 1.0)) {
@@ -1128,7 +1094,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   if (!edit.driver.empty()) {
     source = physical_pin(graph, edit.driver, shared->nodes, true);
   }
-  auto        n       = source ? source->pin.get_master_node() : shared->nodes.at(edit.node);
+  auto n = source ? source->pin.get_master_node() : shared->nodes.at(edit.node);
   const auto* current = source ? nullptr : buffer(n, cells);
   if (edit.kind == "resize" || edit.kind == "gate_resize") {
     const auto proposed = admit_growth(0, master_area(edit.master) - master_area(std::string(n.get_subnode_io()->get_name())), true);
@@ -1156,20 +1122,18 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     shared->growth_size = proposed;
     return {};
   }
-  const auto& b    = cells.at(edit.master);
-  Pin         root = source    ? source->pin
-                     : current ? input(n, *current)
-                               : n.try_get_driver_pin(n.get_subnode_io()->get_output_pin_decls().front().port_id);
+  const auto& b = cells.at(edit.master);
+  Pin root = source ? source->pin : current ? input(n, *current) : n.try_get_driver_pin(n.get_subnode_io()->get_output_pin_decls().front().port_id);
   if (root.is_invalid() || root.is_const() || (!source && gu::bits_of(root) != 1)) {
     throw std::runtime_error("buffer tree root is not scalar");
   }
-  const auto&                nets       = shared->nets;
-  const auto&                node_index = shared->nodes;
-  std::vector<Node>          removed;
+  const auto& nets = shared->nets;
+  const auto& node_index = shared->nodes;
+  std::vector<Node> removed;
   std::vector<Physical_sink> leaves;
-  std::vector<std::string>   leaf_names;
-  std::set<std::string>      visited, leaf_set;
-  const auto                 collect = [&](const std::string& start) {
+  std::vector<std::string> leaf_names;
+  std::set<std::string> visited, leaf_set;
+  const auto collect = [&](const std::string& start) {
     std::vector<std::string> pending{start};
     for (size_t cursor = 0; cursor < pending.size(); ++cursor) {
       const auto driver = pending[cursor];
@@ -1185,7 +1149,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
           continue;
         }
         const auto leaf = physical_sink(graph, point.pin, node_index);
-        auto       node = leaf.pin.get_master_node();
+        auto node = leaf.pin.get_master_node();
         // A protected load (a cell whose OUTPUT is a clock or control network: the buffer in front of a RAM's
         // latch enables, a clock gate's logic) is a leaf like any other. What is protected is the cell and the
         // net it drives; this net only feeds it, and refusing the whole tree left a data net with one such load
@@ -1194,8 +1158,8 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
         // Retain distribution forks as timing cut points. Flattening every fork
         // can replace an existing shallow backbone with a long wire-minimal
         // path. Single-load chains remain removable/rebuildable as a unit.
-        if (const auto* next = buffer(node, cells); next && !protected_leaf && !preserve_chains && edit.kind != "preroute"
-                                                    && !fixed(node) && leaf.width == 1 && sinks(output(node, *next)).size() <= 1) {
+        if (const auto* next = buffer(node, cells); next && !protected_leaf && !preserve_chains && edit.kind != "preroute" && !fixed(node) && leaf.width == 1
+                                                    && sinks(output(node, *next)).size() <= 1) {
           removed.push_back(node);
           pending.push_back(physical_label(output(node, *next)));
         } else if (leaf_set.insert(point.pin).second) {
@@ -1221,8 +1185,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   }
   bool preroute_excluded = gu::preroute_net_excluded(root) || root.get_master_node().attr(attrs::preroute_exclude).has();
   for (auto removed_cell : removed) {
-    preroute_excluded |= removed_cell.attr(attrs::preroute_exclude).has()
-                         || gu::preroute_net_excluded(output(removed_cell, *buffer(removed_cell, cells)));
+    preroute_excluded |= removed_cell.attr(attrs::preroute_exclude).has() || gu::preroute_net_excluded(output(removed_cell, *buffer(removed_cell, cells)));
   }
   for (const auto& leaf : leaves) {
     preroute_excluded |= leaf.pin.get_master_node().attr(attrs::preroute_exclude).has();
@@ -1246,25 +1209,23 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
       // One graph: two nodes are in the same group exactly when their ids are equal.
       const auto group = gu::Color_group::id_of(members.front());
       if (group != 0 && !gu::Color_group::text(members.front()).empty()
-          && std::all_of(members.begin(), members.end(), [&](const auto& member) {
-               return gu::Color_group::id_of(member) == group;
-             })) {
+          && std::all_of(members.begin(), members.end(), [&](const auto& member) { return gu::Color_group::id_of(member) == group; })) {
         owner = members.front();
       }
     }
   }
-  const std::string owner_name       = std::string(owner.get_name());
-  const auto        owner_color      = gu::node_color_of(owner);
+  const std::string owner_name = std::string(owner.get_name());
+  const auto owner_color = gu::node_color_of(owner);
   // The owner may be one of the cells removed below, so its group and block are taken now, as ids of this graph.
-  const auto        color_group_id   = gu::Color_group::text(owner).empty() ? 0U : gu::Color_group::id_of(owner);
-  const auto        owner_block_id   = gu::Placement_block::text(owner).empty() ? 0U : gu::Placement_block::id_of(owner);
-  const auto        region_attr      = owner.attr(attrs::synth_region_id);
-  const auto        owner_region     = region_attr.has() ? region_attr.get() : 0;
-  const auto        root_xy          = placed.pin_locations.find(root_name);
+  const auto color_group_id = gu::Color_group::text(owner).empty() ? 0U : gu::Color_group::id_of(owner);
+  const auto owner_block_id = gu::Placement_block::text(owner).empty() ? 0U : gu::Placement_block::id_of(owner);
+  const auto region_attr = owner.attr(attrs::synth_region_id);
+  const auto owner_region = region_attr.has() ? region_attr.get() : 0;
+  const auto root_xy = placed.pin_locations.find(root_name);
   if (root_xy == placed.pin_locations.end()) {
     throw std::runtime_error("missing Steiner root pin geometry: " + root_name);
   }
-  std::vector<Point>  locations;
+  std::vector<Point> locations;
   std::vector<double> capacitances;
   for (const auto& name : leaf_names) {
     const auto xy = placed.pin_locations.find(name);
@@ -1281,11 +1242,11 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   if (!shared->rc) {
     shared->rc = wire_rc(options, tech);
   }
-  const auto [r, c]      = *shared->rc;
+  const auto [r, c] = *shared->rc;
   const double input_cap = b.input_capacitance_ff.empty() ? 0 : b.input_capacitance_ff.front();
   const double cap_limit = b.max_capacitance_ff.value_or(std::numeric_limits<double>::infinity()) * 0.9;
-  const auto   fanout    = b.max_fanout ? std::min(edit.fanout, static_cast<unsigned>(std::max(0.0, *b.max_fanout))) : edit.fanout;
-  Buffer_tree  plan;
+  const auto fanout = b.max_fanout ? std::min(edit.fanout, static_cast<unsigned>(std::max(0.0, *b.max_fanout))) : edit.fanout;
+  Buffer_tree plan;
   std::vector<const Buffer*> drive_cells{&b};
   // A virtual buffer tree first takes the timing-aware planner (drive ladder, required times), like repair. When that
   // finds nothing to split although the net is electrically overloaded (a timer that misses the far sinks' slew),
@@ -1296,22 +1257,19 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     // A tree built for routability (reason "wide") also keeps the mapper's fanout per buffer: without a Liberty
     // max_fanout a strong buffer otherwise took 198 of a port's 718 loads (sky130 sha3).
     // A split before the global route (reason "split", synth.place.repair_electrical.fanout_limit) keeps it too.
-    const size_t              fanout_cap = edit.reason == "wide" || edit.reason == "split" ? std::max<size_t>(2, edit.fanout)
-                                                                                           : std::max<size_t>(2, locations.size());
-    const auto                model      = [&](const Buffer& cell) {
-      return Buffer_drive{
-          cell.input_capacitance_ff.empty() ? 0 : cell.input_capacitance_ff.front(),
-          cell.max_capacitance_ff.value_or(std::numeric_limits<double>::infinity()) * .9,
-          wire_limit(cell, r, c) * tech.dbu,
-          cell.max_fanout ? static_cast<unsigned>(std::clamp(*cell.max_fanout, 1.0, double(fanout_cap)))
-                          : static_cast<unsigned>(fanout_cap),
-          cell.intrinsic_ps,
-          cell.resistance_ohm,
-          options.growth_budget ? master_area(cell.name) : cell.area};
+    const size_t fanout_cap = edit.reason == "wide" || edit.reason == "split" ? std::max<size_t>(2, edit.fanout) : std::max<size_t>(2, locations.size());
+    const auto model = [&](const Buffer& cell) {
+      return Buffer_drive{cell.input_capacitance_ff.empty() ? 0 : cell.input_capacitance_ff.front(),
+                          cell.max_capacitance_ff.value_or(std::numeric_limits<double>::infinity()) * .9,
+                          wire_limit(cell, r, c) * tech.dbu,
+                          cell.max_fanout ? static_cast<unsigned>(std::clamp(*cell.max_fanout, 1.0, double(fanout_cap))) : static_cast<unsigned>(fanout_cap),
+                          cell.intrinsic_ps,
+                          cell.resistance_ohm,
+                          options.growth_budget ? master_area(cell.name) : cell.area};
     };
     for (const auto& [name, cell] : cells) {
-      if (identity(cell) && (!cell.max_fanout || *cell.max_fanout >= 2) && cell.inputs == b.inputs && cell.output == b.output
-          && cell.footprint == b.footprint && !matches_dont_use(name, options)) {
+      if (identity(cell) && (!cell.max_fanout || *cell.max_fanout >= 2) && cell.inputs == b.inputs && cell.output == b.output && cell.footprint == b.footprint
+          && !matches_dont_use(name, options)) {
         drive_cells.push_back(&cell);
         drives.push_back(model(cell));
       }
@@ -1319,8 +1277,8 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     // An unconstrained sink (no required time) must not look like the most critical one:
     // it sits well after every constrained sink. With no constraint at all every sink is 0.
     std::vector<std::optional<double>> constrained;
-    double                             latest = 0;
-    bool                               any    = false;
+    double latest = 0;
+    bool any = false;
     for (const auto& name : leaf_names) {
       const auto pin = timing.find_label(name);
       if (pin == nullptr || !pin->required) {
@@ -1329,15 +1287,15 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
       }
       constrained.emplace_back(*pin->required * timing.time_unit_ps);
       latest = any ? std::max(latest, *constrained.back()) : *constrained.back();
-      any    = true;
+      any = true;
     }
     std::vector<double> required;
     for (const auto& value : constrained) {
       required.push_back(value ? *value : any ? latest + 1e6 : 0);
     }
-    auto        driver_cell_it = shared->nodes.find(root_name.substr(0, root_name.rfind(':')));
-    const auto* root_cell      = driver_cell_it == shared->nodes.end() ? nullptr : combinational(driver_cell_it->second, cells);
-    auto        root_model     = root_cell ? model(*root_cell) : model(b);
+    auto driver_cell_it = shared->nodes.find(root_name.substr(0, root_name.rfind(':')));
+    const auto* root_cell = driver_cell_it == shared->nodes.end() ? nullptr : combinational(driver_cell_it->second, cells);
+    auto root_model = root_cell ? model(*root_cell) : model(b);
     // A register output is not a combinational resize candidate, but its
     // clock-to-Q tables and electrical limits still characterize its drive.
     // Only genuinely uncharacterized ports/macros use the conservative fallback.
@@ -1348,33 +1306,30 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
           shared->output_drives->emplace(std::pair{drive.name, drive.output}, std::move(drive));
         }
       }
-      const auto io       = driver_cell_it == shared->nodes.end() ? nullptr : driver_cell_it->second.get_subnode_io();
+      const auto io = driver_cell_it == shared->nodes.end() ? nullptr : driver_cell_it->second.get_subnode_io();
       const auto pin_name = root_name.substr(root_name.rfind(':') + 1);
-      const auto characterized
-          = io ? shared->output_drives->find({std::string(io->get_name()), pin_name}) : shared->output_drives->end();
+      const auto characterized = io ? shared->output_drives->find({std::string(io->get_name()), pin_name}) : shared->output_drives->end();
       if (characterized != shared->output_drives->end() && characterized->second.sequential
           && (characterized->second.resistance_ohm > 0 || characterized->second.intrinsic_ps > 0)) {
         ++shared->sequential_drivers;
         const auto& drive = characterized->second;
-        Buffer      estimate;
-        estimate.intrinsic_ps       = drive.intrinsic_ps;
-        estimate.resistance_ohm     = drive.resistance_ohm;
+        Buffer estimate;
+        estimate.intrinsic_ps = drive.intrinsic_ps;
+        estimate.resistance_ohm = drive.resistance_ohm;
         estimate.max_capacitance_ff = drive.max_capacitance_ff;
-        root_model.intrinsic_ps     = drive.intrinsic_ps;
-        root_model.resistance_ohm   = drive.resistance_ohm;
-        root_model.max_cap_ff       = drive.max_capacitance_ff.value_or(std::numeric_limits<double>::infinity()) * .9;
-        root_model.max_fanout
-            = drive.max_fanout
-                  ? static_cast<unsigned>(std::clamp(*drive.max_fanout, 1.0, double(std::max<size_t>(2, locations.size()))))
-                  : static_cast<unsigned>(std::max<size_t>(2, locations.size()));
+        root_model.intrinsic_ps = drive.intrinsic_ps;
+        root_model.resistance_ohm = drive.resistance_ohm;
+        root_model.max_cap_ff = drive.max_capacitance_ff.value_or(std::numeric_limits<double>::infinity()) * .9;
+        root_model.max_fanout = drive.max_fanout ? static_cast<unsigned>(std::clamp(*drive.max_fanout, 1.0, double(std::max<size_t>(2, locations.size()))))
+                                                 : static_cast<unsigned>(std::max<size_t>(2, locations.size()));
         if (edit.reason == "split") {  // a register drives no more sinks of a split net than a buffer does
           root_model.max_fanout = std::min<unsigned>(root_model.max_fanout, static_cast<unsigned>(fanout_cap));
         }
         root_model.max_distance_dbu = wire_limit(estimate, r, c) * tech.dbu;
       } else {
-        root_model.max_cap_ff     = std::numeric_limits<double>::infinity();
+        root_model.max_cap_ff = std::numeric_limits<double>::infinity();
         root_model.resistance_ohm = 0;
-        root_model.max_fanout     = 4;  // uncharacterized output: validate the conservative tree with fresh STA
+        root_model.max_fanout = 4;  // uncharacterized output: validate the conservative tree with fresh STA
       }
     }
     // Optimal repeater spacing is a topology-generation heuristic, not an
@@ -1387,40 +1342,23 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
       if (!shared->growth_size) {
         shared->growth_size = physical_size(graph, tech, nullptr, {}, &options.growth_budget->constants);
       }
-      const auto& budget       = *options.growth_budget;
-      const auto& now          = *shared->growth_size;
-      double      removed_area = 0;
+      const auto& budget = *options.growth_budget;
+      const auto& now = *shared->growth_size;
+      double removed_area = 0;
       for (const auto& cell : removed) {
         removed_area += master_area(std::string(cell.get_subnode_io()->get_name()));
       }
       // Only a net that breaks an electrical limit plans against the electrical allowance.
-      const double extra     = edit.stress > 1 || edit.reason == "split" ? budget.extra() : 0.0;
-      const auto   max_cells = static_cast<uint64_t>(std::floor(budget.baseline.charged_cells() * (1 + budget.fraction + extra) + 1e-9));
+      const double extra = edit.stress > 1 || edit.reason == "split" ? budget.extra() : 0.0;
+      const auto max_cells = static_cast<uint64_t>(std::floor(budget.baseline.charged_cells() * (1 + budget.fraction + extra) + 1e-9));
       limits.cells = max_cells + removed.size() >= now.charged_cells() ? max_cells + removed.size() - now.charged_cells() : 0;
-      limits.area  = std::max(0.0,
-                              (budget.baseline.area_um2 - budget.baseline.constant_um2) * (1 + budget.fraction + extra)
-                                  - budget.charged_area(now) + removed_area);
+      limits.area
+          = std::max(0.0, (budget.baseline.area_um2 - budget.baseline.constant_um2) * (1 + budget.fraction + extra) - budget.charged_area(now) + removed_area);
     }
-    plan = plan_buffer_choices(root_xy->second,
-                               locations,
-                               capacitances,
-                               required,
-                               drives,
-                               root_model,
-                               r / tech.dbu,
-                               c / tech.dbu,
-                               limits,
-                               edit.effort,
+    plan = plan_buffer_choices(root_xy->second, locations, capacitances, required, drives, root_model, r / tech.dbu, c / tech.dbu, limits, edit.effort,
                                options.repair_tree_min_topologies);
   } else {
-    plan = plan_buffers(root_xy->second,
-                        locations,
-                        capacitances,
-                        input_cap,
-                        cap_limit,
-                        fanout,
-                        wire_limit(b, r, c) * tech.dbu,
-                        c / tech.dbu);
+    plan = plan_buffers(root_xy->second, locations, capacitances, input_cap, cap_limit, fanout, wire_limit(b, r, c) * tech.dbu, c / tech.dbu);
   }
   if (plan.buffers.empty() && removed.empty()) {
     if (edit.kind == "preroute") {
@@ -1452,7 +1390,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   // cells. Physical sinks are then rewired per bit; unrelated packed bits stay.
   for (auto removed_cell : removed) {
     const auto* original = buffer(removed_cell, cells);
-    const auto  old      = output(removed_cell, *original);
+    const auto old = output(removed_cell, *original);
     for (auto target : sinks(old)) {
       target.del_sink(old);
       target.connect_driver(root);
@@ -1464,13 +1402,13 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     removed_cell.del_node();
   }
   std::vector<Node> nodes;
-  std::vector<Pin>  outputs;
-  unsigned          serial = 0;
-  auto&             names  = shared->names;
+  std::vector<Pin> outputs;
+  unsigned serial = 0;
+  auto& names = shared->names;
   for (const auto& branch : plan.buffers) {
     const auto& selected = *drive_cells.at(branch.drive);
-    const auto& macro    = tech.macros.at(selected.name);
-    auto        cell     = gu::create_typed_node(graph, Ntype_op::Sub);
+    const auto& macro = tech.macros.at(selected.name);
+    auto cell = gu::create_typed_node(graph, Ntype_op::Sub);
     cell.set_subnode(buffer_io(graph, selected));
     std::string name;
     do {
@@ -1488,9 +1426,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     if (owner_region) {
       cell.attr(attrs::synth_region_id).set(owner_region);
     }
-    Ann_place seed(branch.position.first - macro.width * tech.dbu / 2,
-                   branch.position.second - macro.height * tech.dbu / 2,
-                   macro.width * tech.dbu,
+    Ann_place seed(branch.position.first - macro.width * tech.dbu / 2, branch.position.second - macro.height * tech.dbu / 2, macro.width * tech.dbu,
                    macro.height * tech.dbu);
     seed.status = Ann_place::Status::PLACED;
     cell.attr(attrs::place).set(seed);
@@ -1559,7 +1495,7 @@ std::vector<Edit> final_buffer_candidates(const Result& state, const Inventory& 
     if (!cell || fixed(node) || protected_names.contains(std::string(node.get_name()))) {
       continue;
     }
-    const auto in  = incoming.find(physical_label(node.get_sink_pin(cell->inputs.front())));
+    const auto in = incoming.find(physical_label(node.get_sink_pin(cell->inputs.front())));
     const auto out = nets.find(physical_label(output(node, *cell)));
     if (in == incoming.end() || out == nets.end()) {
       continue;
@@ -1583,18 +1519,15 @@ std::vector<Edit> final_buffer_candidates(const Result& state, const Inventory& 
         continue;  // Normal repair does not spend a detailed STA trial on area-only recovery.
       }
     }
-    const auto   a = length(*in->second), b = length(*out->second);
+    const auto a = length(*in->second), b = length(*out->second);
     const double nearby = 2 * tech.macros.at(cell->name).height * tech.dbu;
     if (a && b && std::min(*a, *b) <= nearby) {
       ranked.push_back({
-          std::min(*a, *b),
-          {"remove", std::string(node.get_name()), {}, 0}
+          std::min(*a, *b), {"remove", std::string(node.get_name()), {}, 0}
       });
     }
   }
-  std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
-    return std::tie(a.first, a.second.node) < std::tie(b.first, b.second.node);
-  });
+  std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return std::tie(a.first, a.second.node) < std::tie(b.first, b.second.node); });
   std::vector<Edit> result;
   for (auto& item : ranked) {
     result.push_back(std::move(item.second));
@@ -1603,8 +1536,8 @@ std::vector<Edit> final_buffer_candidates(const Result& state, const Inventory& 
 }
 
 std::vector<std::string_view> retention_failures(const Timing_feedback& before, const Timing_feedback& after) {
-  constexpr double              epsilon   = 1e-6;
-  const auto                    not_worse = [&](auto a, auto b) { return !a || (b && *b + epsilon >= *a); };
+  constexpr double epsilon = 1e-6;
+  const auto not_worse = [&](auto a, auto b) { return !a || (b && *b + epsilon >= *a); };
   std::vector<std::string_view> failures;
   if (!std::isfinite(after.delay) || after.delay > before.delay + epsilon) {
     failures.emplace_back("max_delay");
@@ -1626,7 +1559,7 @@ std::vector<std::string_view> retention_failures(const Timing_feedback& before, 
     if (before.hold_wns && *before.hold_wns < 0 && after.hold_wns && before.wns && *before.wns < 0 && after.wns && *after.wns > *before.wns + epsilon
         && not_worse(before.tns, after.tns)) {
       const double loss = std::min(0.0, *before.hold_wns) - std::min(0.0, *after.hold_wns);
-      traded            = loss <= kHoldTradePs && (*after.wns - *before.wns) >= 4 * loss;
+      traded = loss <= kHoldTradePs && (*after.wns - *before.wns) >= 4 * loss;
     }
     if (!traded) {
       failures.emplace_back("hold_wns");
@@ -1638,8 +1571,7 @@ std::vector<std::string_view> retention_failures(const Timing_feedback& before, 
   // trees that split a net far over its limits leave more, smaller violations behind, which the next sizing sweep
   // works on; a veto keeps the unbuffered net instead (coralnpu: -9.2 ns to -2.2 ns refused for its violation count).
   const auto material = [](const auto& was, const auto& now) { return was && *was < 0 && now && *now >= *was * .99; };
-  const bool setup_outranks
-      = failures.empty() && setup_gain && (material(before.wns, after.wns) || material(before.tns, after.tns));
+  const bool setup_outranks = failures.empty() && setup_gain && (material(before.wns, after.wns) || material(before.tns, after.tns));
   if (!setup_outranks) {
     if (after.violations > before.violations) {
       failures.emplace_back("electrical_violations");
@@ -1651,8 +1583,8 @@ std::vector<std::string_view> retention_failures(const Timing_feedback& before, 
   // Different endpoint requirements can improve WNS/TNS without changing the
   // absolute longest arrival. That is real progress toward the SDC objective.
   if (failures.empty()
-      && !(setup_gain || after.delay + epsilon < before.delay || after.area + epsilon < before.area
-           || after.violations < before.violations || after.electrical_excess + epsilon < before.electrical_excess)) {
+      && !(setup_gain || after.delay + epsilon < before.delay || after.area + epsilon < before.area || after.violations < before.violations
+           || after.electrical_excess + epsilon < before.electrical_excess)) {
     failures.emplace_back("no_improvement");
   }
   return failures;
@@ -1662,15 +1594,13 @@ bool retain(const Timing_feedback& before, const Timing_feedback& after) { retur
 // A failed batch is useful feedback: isolate the newly stressed pins and their
 // immediate electrical neighborhood instead of blindly halving instance names.
 // This only proposes a smaller batch; fresh STA still decides acceptance.
-std::set<std::string> regressed_nodes(const Timing_feedback& before, const Timing_feedback& after,
-                                      const physical::Parasitics& nets) {
+std::set<std::string> regressed_nodes(const Timing_feedback& before, const Timing_feedback& after, const physical::Parasitics& nets) {
   constexpr double eps = 1e-6;
-  const bool       setup
-      = (before.wns && after.wns && *after.wns < *before.wns - eps) || (before.tns && after.tns && *after.tns < *before.tns - eps);
+  const bool setup = (before.wns && after.wns && *after.wns < *before.wns - eps) || (before.tns && after.tns && *after.tns < *before.tns - eps);
   const bool electrical = before.electrical_pin_feedback && after.electrical_pin_feedback
                           && (after.violations > before.violations || after.electrical_excess > before.electrical_excess + eps);
   std::set<std::string> bad_pins, nodes;
-  const auto            add_node = [&](const std::string& pin) {
+  const auto add_node = [&](const std::string& pin) {
     const auto colon = pin.rfind(':');
     if (colon != std::string::npos) {
       nodes.insert(pin.substr(0, colon));
@@ -1705,13 +1635,13 @@ void Repeater_proposer::prepare() {
   if (prepared_) {
     return;
   }
-  auto              special = scan_special_pins(options_.technology().cells, true);
+  auto special = scan_special_pins(options_.technology().cells, true);
   decltype(drives_) drives;
   for (auto drive : options_.technology().cells.drives) {
     drives.emplace(std::pair{drive.name, drive.output}, std::move(drive));
   }
-  special_  = std::move(special);
-  drives_   = std::move(drives);
+  special_ = std::move(special);
+  drives_ = std::move(drives);
   prepared_ = true;
 }
 double Repeater_proposer::length_limit_um(Layer_rc routing_rc) const {
@@ -1726,11 +1656,10 @@ double Repeater_proposer::length_limit_um(Layer_rc routing_rc) const {
   }
   return seed ? wire_limit(*seed, routing_rc.r, routing_rc.c) : std::numeric_limits<double>::infinity();
 }
-std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, const Timing_feedback& timing,
-                                                         const std::string& driver, Layer_rc routing_rc,
+std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, const Timing_feedback& timing, const std::string& driver, Layer_rc routing_rc,
                                                          const Work_budget& work) {
-  if (!state.graph || !state.parasitics || !std::isfinite(routing_rc.r) || routing_rc.r <= 0 || !std::isfinite(routing_rc.c)
-      || routing_rc.c <= 0 || state.floorplan.dbu != tech_.dbu || !work.limited()) {
+  if (!state.graph || !state.parasitics || !std::isfinite(routing_rc.r) || routing_rc.r <= 0 || !std::isfinite(routing_rc.c) || routing_rc.c <= 0
+      || state.floorplan.dbu != tech_.dbu || !work.limited()) {
     throw std::invalid_argument("repeater proposal requires final graph/RC, matching DBU, characterized routing RC and a finite work budget");
   }
   const auto expired = [&] { return work.spend(); };
@@ -1751,9 +1680,7 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
     return {};
   }
   const auto protected_names = protected_buffers(*state.graph, cells_, special_, true, options_.control_ports);
-  const auto original        = std::find_if(state.parasitics->nets.begin(), state.parasitics->nets.end(), [&](const auto& net) {
-    return net.driver == driver;
-  });
+  const auto original = std::find_if(state.parasitics->nets.begin(), state.parasitics->nets.end(), [&](const auto& net) { return net.driver == driver; });
   if (original == state.parasitics->nets.end()) {
     throw std::invalid_argument("missing repeater source RC");
   }
@@ -1767,8 +1694,7 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
     if (net.wires.empty()) {
       continue;
     }
-    const bool fixed_wiring
-        = std::all_of(net.wires.begin(), net.wires.end(), [](const auto& wire) { return wire.type == "FIXED"; });
+    const bool fixed_wiring = std::all_of(net.wires.begin(), net.wires.end(), [](const auto& wire) { return wire.type == "FIXED"; });
     for (const auto& pin : net.connections) {
       if (pin.instance != "PIN") {
         if (fixed_wiring) {
@@ -1795,9 +1721,9 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
     if (protected_names.contains(name) || routed_pins.contains(point.pin) || cell == components.end()) {
       return {};
     }
-    const auto& master           = tech_.macros.at(cell->second->macro);
-    const auto  status           = cell->second->place.status;
-    const bool  prior_route_lock = status == physical::Status::FIXED && routed_cells.contains(name);
+    const auto& master = tech_.macros.at(cell->second->macro);
+    const auto status = cell->second->place.status;
+    const bool prior_route_lock = status == physical::Status::FIXED && routed_cells.contains(name);
     if (!master.klass.starts_with("CORE") || master.virtual_proxy || (status != physical::Status::PLACED && !prior_route_lock)) {
       return {};
     }
@@ -1807,24 +1733,24 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
   }
   Repeater_graph proposal;
   proposal.library = std::make_shared<hhds::GraphLibrary>();
-  proposal.graph   = copy_with_callees(*proposal.library, *state.graph);
+  proposal.graph = copy_with_callees(*proposal.library, *state.graph);
   if (!proposal.graph) {
     throw std::runtime_error("cannot clone pre-route repeater trial");
   }
   Apply_index index(*proposal.graph, state);
-  index.rc            = {routing_rc.r, routing_rc.c};
+  index.rc = {routing_rc.r, routing_rc.c};
   index.output_drives = drives_;
   const Edit edit{"preroute", driver.substr(0, driver.rfind(':')), seed->name, 32, 0, driver};
-  auto       tree = apply(*proposal.graph, cells_, edit, protected_names, state, timing, options_, tech_, &index);
+  auto tree = apply(*proposal.graph, cells_, edit, protected_names, state, timing, options_, tech_, &index);
   if (!tree || tree->buffers.empty() || expired()) {
     return {};
   }
   std::vector<Repeater_site_request> requests;
   for (size_t i = 0; i < tree->buffers.size(); ++i) {
-    const auto& name   = index.tree_instances.at(i);
-    const auto  node   = index.nodes.at(name);
-    const auto  master = std::string(node.get_subnode_io()->get_name());
-    const auto& cell   = cells_.at(master);
+    const auto& name = index.tree_instances.at(i);
+    const auto node = index.nodes.at(name);
+    const auto master = std::string(node.get_subnode_io()->get_name());
+    const auto& cell = cells_.at(master);
     proposal.ports.emplace_back(cell.inputs.front(), cell.output);
     requests.push_back({name, master, tree->buffers[i].position.first, tree->buffers[i].position.second});
   }
@@ -1836,7 +1762,7 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
     index.nodes.at(cell.name).attr(attrs::place).set(cell.place);
   }
   proposal.cells = std::move(*sites);
-  proposal.tree  = std::move(*tree);
+  proposal.tree = std::move(*tree);
   proposal.sinks = std::move(index.tree_leaves);
   return proposal;
 }
@@ -1845,12 +1771,12 @@ using namespace detail;
 // The input count n of a cell that computes the AND of all its inputs, else 0.
 static unsigned and_arity(const Buffer& cell) {
   const auto truth = liberty::cell_truth(cell);
-  const auto n     = cell.inputs.size();
+  const auto n = cell.inputs.size();
   if (!truth || n < 2 || n > 6) {
     return 0;
   }
   const uint64_t all = (uint64_t{1} << n) - 1;
-  uint64_t       expect = 0;
+  uint64_t expect = 0;
   for (uint64_t i = 0; i < 64; ++i) {
     if ((i & all) == all) {
       expect |= uint64_t{1} << i;
@@ -1871,7 +1797,7 @@ static unsigned flatten_clock_gate_chains(hhds::Graph& graph, const Inventory& c
   };
   const auto keep = [&](Node n) { return fixed(n) || n.attr(attrs::user_cell).has(); };
   const auto is_clock_sink = [&](Pin sink) {
-    const auto n  = sink.get_master_node();
+    const auto n = sink.get_master_node();
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Flop || op == Ntype_op::Latch) {
       return Ntype::get_sink_name(op, sink.get_port_id()) == "clock_pin";
@@ -1928,7 +1854,7 @@ static unsigned flatten_clock_gate_chains(hhds::Graph& graph, const Inventory& c
     }
   }
   std::sort(gates.begin(), gates.end(), [](Node a, Node b) { return a.get_debug_nid() < b.get_debug_nid(); });
-  unsigned                      merged = 0;
+  unsigned merged = 0;
   absl::flat_hash_set<uint64_t> deleted;
   for (auto outer : gates) {
     if (deleted.contains(outer.get_debug_nid())) {
@@ -1942,7 +1868,7 @@ static unsigned flatten_clock_gate_chains(hhds::Graph& graph, const Inventory& c
     // this gate) is replaced by that gate's inputs, transitively, while the result fits the widest AND cell.
     std::vector<Pin> leaves;
     std::vector<Node> inner;
-    bool              ok = true;
+    bool ok = true;
     for (const auto& name : oc->inputs) {
       const auto d = outer.get_sink_pin(name).get_driver_pins();
       if (d.size() != 1 || gu::bits_of(d.front()) != 1) {
@@ -1961,7 +1887,7 @@ static unsigned flatten_clock_gate_chains(hhds::Graph& graph, const Inventory& c
         if (drv.is_const() || drv.get_master_node().is_input_node()) {
           continue;
         }
-        const auto  g  = drv.get_master_node();
+        const auto g = drv.get_master_node();
         const auto* gc = and_cell(g);
         if (!gc || keep(g) || g == outer || drv != output(g, *gc)) {
           continue;
@@ -2004,8 +1930,8 @@ static unsigned flatten_clock_gate_chains(hhds::Graph& graph, const Inventory& c
       continue;
     }
     // Rewire the outer gate in place (its name, attributes and loads stay).
-    const auto targets   = sinks(output(outer, *oc));
-    const auto old_out   = output(outer, *oc);
+    const auto targets = sinks(output(outer, *oc));
+    const auto old_out = output(outer, *oc);
     const auto old_roles = gu::signal_roles_of(old_out);
     for (auto p : outer.inp_pins_snapshot()) {
       gu::drop_drivers(p);
@@ -2035,13 +1961,13 @@ static unsigned flatten_clock_gate_chains(hhds::Graph& graph, const Inventory& c
   return merged;
 }
 Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary& library, const Options& options) {
-  const auto&                   tech    = options.technology();
-  const auto                    cells   = inventory(options, tech.lef);
-  const auto                    special = scan_special_pins(tech.cells, true);
+  const auto& tech = options.technology();
+  const auto cells = inventory(options, tech.lef);
+  const auto special = scan_special_pins(tech.cells, true);
   // Classify controls across hierarchy, but retain the original port cells for
   // mapper IO binding. Only this physical copy changes: logical region hashes
   // must continue to match the mapper cache and its failed-target history.
-  partition::Flat_origin_map    origins;
+  partition::Flat_origin_map origins;
   std::unordered_set<hhds::Gid> preserved;
   for (const auto& graph : source.definitions().graphs()) {
     if (tech.lef.macros.contains(std::string(graph->get_name()))) {
@@ -2067,15 +1993,15 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     return b != nullptr && n.get_sink_pin(b->inputs.front()).get_driver_pins().size() == 1;
   };
   absl::flat_hash_map<Pin, size_t> tree_loads;
-  std::function<size_t(Pin)>       loads_of = [&](Pin driver) -> size_t {
+  std::function<size_t(Pin)> loads_of = [&](Pin driver) -> size_t {
     if (auto it = tree_loads.find(driver); it != tree_loads.end()) {
       return it->second;
     }
     tree_loads[driver] = 0;  // cycle guard
-    size_t total       = 0;
+    size_t total = 0;
     for (auto sink : sinks(driver)) {
-      const auto n  = sink.get_master_node();
-      total        += is_buffer_cell(n) && !fixed(n) ? loads_of(output(n, *buffer(n, cells))) : 1;
+      const auto n = sink.get_master_node();
+      total += is_buffer_cell(n) && !fixed(n) ? loads_of(output(n, *buffer(n, cells))) : 1;
     }
     tree_loads[driver] = total;
     return total;
@@ -2101,19 +2027,19 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
     }
     const auto original = origin.src_node;
     // A buffer the design instantiated (attrs::user_cell) is a timing anchor SDC can name: never bypassed.
-    if (fixed(node) || fixed(original) || protected_names.contains(std::string(node.get_name()))
-        || node.attr(attrs::user_cell).has() || original.attr(attrs::user_cell).has()) {
+    if (fixed(node) || fixed(original) || protected_names.contains(std::string(node.get_name())) || node.attr(attrs::user_cell).has()
+        || original.attr(attrs::user_cell).has()) {
       ++result.protected_cells;
       continue;
     }
     const auto drivers = node.get_sink_pin(cell->inputs.front()).get_driver_pins();
-    const auto out     = output(node, *cell);
+    const auto out = output(node, *cell);
     if (drivers.size() != 1 || drivers.front().is_const() || gu::bits_of(drivers.front()) != 1 || gu::bits_of(out) != 1) {
       ++result.unsupported;
       continue;
     }
     const auto original_driver = input(original, *cell);
-    const auto targets         = sinks(output(original, *cell));
+    const auto targets = sinks(output(original, *cell));
     if (original_driver.get_master_node().is_input_node()
         || std::any_of(targets.begin(), targets.end(), [](Pin sink) { return sink.get_master_node().is_output_node(); })) {
       ++result.boundary;
@@ -2147,9 +2073,9 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
   }
   std::sort(remove.begin(), remove.end(), [](Node a, Node b) { return a.get_debug_nid() < b.get_debug_nid(); });
   for (auto node : remove) {
-    const auto* cell   = buffer(node, cells);
-    const auto  driver = input(node, *cell);
-    const auto  out    = output(node, *cell);
+    const auto* cell = buffer(node, cells);
+    const auto driver = input(node, *cell);
+    const auto out = output(node, *cell);
     gu::carry_signal_roles(out, driver);
     gu::carry_preroute_exclusion(out, driver);
     if (node.attr(attrs::preroute_exclude).has()) {
@@ -2170,8 +2096,7 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       const auto* c = combinational(n, cells);
       return c && c->inputs.size() == 1 && liberty::cell_truth(*c) == uint64_t{0x5555555555555555} ? c : nullptr;
     };
-    const auto keep
-        = [&](Node n) { return fixed(n) || n.attr(attrs::user_cell).has() || protected_names.contains(std::string(n.get_name())); };
+    const auto keep = [&](Node n) { return fixed(n) || n.attr(attrs::user_cell).has() || protected_names.contains(std::string(n.get_name())); };
     std::vector<Node> candidates;
     for (auto n : result.graph->body().nodes()) {
       if (inverter(n)) {
@@ -2184,19 +2109,19 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       if (gone.contains(first.get_debug_nid()) || keep(first)) {
         continue;
       }
-      const auto* a       = inverter(first);
-      const auto  drivers = first.get_sink_pin(a->inputs.front()).get_driver_pins();
-      const auto  out     = output(first, *a);
+      const auto* a = inverter(first);
+      const auto drivers = first.get_sink_pin(a->inputs.front()).get_driver_pins();
+      const auto out = output(first, *a);
       if (drivers.size() != 1 || drivers.front().is_const() || gu::bits_of(drivers.front()) != 1 || gu::bits_of(out) != 1
           || drivers.front().get_master_node().is_input_node()) {
         continue;
       }
-      const auto        loads = sinks(out);
+      const auto loads = sinks(out);
       std::vector<Node> seconds;
-      bool              ok = !loads.empty();
+      bool ok = !loads.empty();
       for (auto load : loads) {
-        auto        second = load.get_master_node();
-        const auto* b      = second == first ? nullptr : inverter(second);
+        auto second = load.get_master_node();
+        const auto* b = second == first ? nullptr : inverter(second);
         if (!b || keep(second) || gone.contains(second.get_debug_nid()) || gu::bits_of(output(second, *b)) != 1) {
           ok = false;
           break;
@@ -2213,11 +2138,11 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       if (!ok) {
         continue;
       }
-      const auto root    = drivers.front();
-      unsigned   rewired = 0;
+      const auto root = drivers.front();
+      unsigned rewired = 0;
       for (auto second : seconds) {
-        const auto* b  = inverter(second);
-        const auto  ob = output(second, *b);
+        const auto* b = inverter(second);
+        const auto ob = output(second, *b);
         gu::carry_signal_roles(ob, root);
         gu::carry_preroute_exclusion(ob, root);
         for (auto sink : sinks(ob)) {
@@ -2231,9 +2156,9 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
       gone.insert(first.get_debug_nid());
       first.del_node();
       result.inverter_pairs += static_cast<unsigned>(seconds.size());
-      auto& tree             = result.virtual_trees[physical_label(root)];
-      tree.buffers          += static_cast<unsigned>(seconds.size()) + 1;
-      tree.loads            += rewired;
+      auto& tree = result.virtual_trees[physical_label(root)];
+      tree.buffers += static_cast<unsigned>(seconds.size()) + 1;
+      tree.loads += rewired;
     }
   }
   if (options.flatten_clock_gates) {
@@ -2246,8 +2171,8 @@ static void protect_outside_window(std::set<std::string>& names, const Result& p
   if (!options.edit_window) {
     return;
   }
-  const auto& box    = *options.edit_window;
-  const auto  inside = [&](double x, double y) { return x >= box.xl && x <= box.xh && y >= box.yl && y <= box.yh; };
+  const auto& box = *options.edit_window;
+  const auto inside = [&](double x, double y) { return x >= box.xl && x <= box.xh && y >= box.yl && y <= box.yh; };
   for (auto n : placed.graph->body().nodes()) {
     if (n.get_name().empty() || !n.attr(attrs::place).has()) {
       continue;
@@ -2266,9 +2191,9 @@ static void protect_outside_window(std::set<std::string>& names, const Result& p
 
 Repair_result window_edit(Result initial, const Options& options, const Window_edit& edit, const Evaluate& evaluate) {
   using namespace detail;
-  const auto  start = std::chrono::steady_clock::now();
-  const auto& tech  = options.technology().lef;
-  const auto  cells = inventory(options, tech);
+  const auto start = std::chrono::steady_clock::now();
+  const auto& tech = options.technology().lef;
+  const auto cells = inventory(options, tech);
   if (!options.full || !initial.graph) {
     throw std::invalid_argument("a window edit needs a legal full placement");
   }
@@ -2283,7 +2208,7 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
     }
     for (auto& c : initial.floorplan.components) {
       if (const auto it = poses.find(std::string(c.name)); it != poses.end()) {
-        c.place.width  = it->second.width;
+        c.place.width = it->second.width;
         c.place.height = it->second.height;
       }
     }
@@ -2302,37 +2227,28 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
   if (macro.is_invalid() || !macro.attr(attrs::place).has()) {
     throw std::invalid_argument("window edit: no placed instance named " + edit.macro);
   }
-  const auto component = std::ranges::find_if(initial.floorplan.components,
-                                              [&](const auto& c) { return std::string_view(c.name) == edit.macro; });
+  const auto component = std::ranges::find_if(initial.floorplan.components, [&](const auto& c) { return std::string_view(c.name) == edit.macro; });
   if (component == initial.floorplan.components.end() || !physical::hard_macro(tech.macros.at(std::string(component->macro)))) {
     throw std::invalid_argument("window edit: " + edit.macro + " is not a hard macro");
   }
   const Ann_place from = macro.attr(attrs::place).get();
-  const int64_t   to_x = std::llround(edit.x_um * tech.dbu), to_y = std::llround(edit.y_um * tech.dbu);
-  const double    pad  = edit.margin_um * tech.dbu;
-  Options::Edit_window box{std::min<double>(from.x, to_x) - pad,
-                           std::min<double>(from.y, to_y) - pad,
-                           std::max<double>(from.x, to_x) + from.width + pad,
-                           std::max<double>(from.y, to_y) + from.height + pad,
-                           edit.iterations};
+  const int64_t to_x = std::llround(edit.x_um * tech.dbu), to_y = std::llround(edit.y_um * tech.dbu);
+  const double pad = edit.margin_um * tech.dbu;
+  Options::Edit_window box{std::min<double>(from.x, to_x) - pad, std::min<double>(from.y, to_y) - pad, std::max<double>(from.x, to_x) + from.width + pad,
+                           std::max<double>(from.y, to_y) + from.height + pad, edit.iterations};
   if (edit.apply) {
     Ann_place pose = from;
-    pose.x         = to_x;
-    pose.y         = to_y;
+    pose.x = to_x;
+    pose.y = to_y;
     macro.attr(attrs::place).set(pose);
   }
   const auto movable = [](const Ann_place& p) { return p.status != Ann_place::Status::FIXED && p.status != Ann_place::Status::LOCKED; };
-  const auto within  = [&](const Ann_place& p) {
-    return p.x >= box.xl && p.y >= box.yl && p.x + p.width <= box.xh && p.y + p.height <= box.yh;
-  };
+  const auto within = [&](const Ann_place& p) { return p.x >= box.xl && p.y >= box.yl && p.x + p.width <= box.xh && p.y + p.height <= box.yh; };
   // Buffers an earlier repair put in the box were sited for the old floorplan: bypass them and let repair start again.
   std::vector<std::string> removed;
   if (edit.unbuffer) {
-    const auto protected_names = protected_buffers(*graph,
-                                                   cells,
-                                                   scan_special_pins(options.technology().cells, !pcrs_active(options)),
-                                                   !pcrs_active(options),
-                                                   options.control_ports);
+    const auto protected_names
+        = protected_buffers(*graph, cells, scan_special_pins(options.technology().cells, !pcrs_active(options)), !pcrs_active(options), options.control_ports);
     std::vector<Node> doomed;
     for (auto n : graph->body().nodes()) {
       const auto name = std::string(n.get_name());
@@ -2352,7 +2268,7 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
     }
     for (auto n : doomed) {
       const auto* cell = buffer(n, cells);
-      const auto  root = input(n, *cell), out = output(n, *cell);
+      const auto root = input(n, *cell), out = output(n, *cell);
       for (auto target : sinks(out)) {
         target.del_sink(out);
         target.connect_driver(root);
@@ -2389,25 +2305,25 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
   }
   auto trial_options = options;
   trial_options.cache_dir.clear();
-  trial_options.legalize_cells      = true;
-  trial_options.previous            = std::make_shared<physical::Floorplan>(frame);
-  trial_options.changed_cells       = std::move(changed);
+  trial_options.legalize_cells = true;
+  trial_options.previous = std::make_shared<physical::Floorplan>(frame);
+  trial_options.changed_cells = std::move(changed);
   trial_options.freeze_eco_exterior = true;
-  trial_options.edit_window         = box;
+  trial_options.edit_window = box;
   if (edit.iterations > 1 && !initial.net_weights.empty()) {  // the timing weights the accepted placement ended with
     trial_options.net_weights = initial.net_weights;
   }
-  trial_options.output_dir          = directory;
-  trial_options.own_frame           = options.own_frame || options.floorplan.empty();
-  trial_options.floorplan           = directory + "/floorplan.def";
+  trial_options.output_dir = directory;
+  trial_options.own_frame = options.own_frame || options.floorplan.empty();
+  trial_options.floorplan = directory + "/floorplan.def";
   write_eco_floorplan(frame, trial_options.floorplan);
   result.libraries.push_back(std::make_unique<hhds::GraphLibrary>());
-  auto placed               = place(*graph, *result.libraries.back(), trial_options);
-  placed.gp_density_weight  = initial.gp_density_weight;
-  const auto replace_s      = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-  auto       timing         = evaluate(placed);
-  const auto after_replace  = timing;
-  auto       repair_options = trial_options;
+  auto placed = place(*graph, *result.libraries.back(), trial_options);
+  placed.gp_density_weight = initial.gp_density_weight;
+  const auto replace_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  auto timing = evaluate(placed);
+  const auto after_replace = timing;
+  auto repair_options = trial_options;
   repair_options.freeze_eco_exterior = false;  // repair legalizes only what it adds or resizes
   repair_options.previous.reset();
   repair_options.changed_cells.clear();
@@ -2415,14 +2331,10 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
   while (rounds < edit.rounds) {
     ++rounds;
     const auto before = timing;
-    auto       sized  = repair_buffers(std::move(placed), repair_options, evaluate, Repair_scope::sizing, std::move(timing));
-    auto       trees  = repair_buffers(std::move(sized.placed),
-                                repair_options,
-                                evaluate,
-                                Repair_scope::design_after_sizing,
-                                std::move(sized.timing));
-    placed            = std::move(trees.placed);
-    timing            = trees.timing ? std::move(*trees.timing) : evaluate(placed);
+    auto sized = repair_buffers(std::move(placed), repair_options, evaluate, Repair_scope::sizing, std::move(timing));
+    auto trees = repair_buffers(std::move(sized.placed), repair_options, evaluate, Repair_scope::design_after_sizing, std::move(sized.timing));
+    placed = std::move(trees.placed);
+    timing = trees.timing ? std::move(*trees.timing) : evaluate(placed);
     for (auto* libraries : {&sized.libraries, &trees.libraries}) {
       for (auto& library : *libraries) {
         result.libraries.push_back(std::move(library));
@@ -2439,7 +2351,7 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
   }
   unsigned moved_in = 0, moved_out = 0, resized_in = 0, resized_out = 0, added_in = 0, added_out = 0;
   for (const auto& c : placed.floorplan.components) {
-    const bool in  = c.place.x >= box.xl && c.place.x <= box.xh && c.place.y >= box.yl && c.place.y <= box.yh;
+    const bool in = c.place.x >= box.xl && c.place.x <= box.xh && c.place.y >= box.yl && c.place.y <= box.yh;
     const auto old = was.find(std::string(c.name));
     if (old == was.end()) {
       ++(in ? added_in : added_out);
@@ -2450,43 +2362,19 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
     }
   }
   const auto slack = [](const std::optional<double>& v) { return v ? std::format("{:.3f}", *v) : std::string("null"); };
-  const auto um    = [&](double v) { return v / tech.dbu; };
+  const auto um = [&](double v) { return v / tech.dbu; };
   const auto report = std::format(
       "{{\"macro\":\"{}\",\"applied\":{},\"from_um\":[{:.3f},{:.3f}],\"to_um\":[{:.3f},{:.3f}],\"margin_um\":{},"
       "\"box_um\":[{:.3f},{:.3f},{:.3f},{:.3f}],\"cells_replaced\":{},\"buffers_removed\":{},\"repair_rounds\":{},"
       "\"moved\":[{},{}],\"resized\":[{},{}],\"added\":[{},{}],"
       "\"after_replace\":{{\"wns\":{},\"tns\":{}}},\"after_repair\":{{\"wns\":{},\"tns\":{}}},"
       "\"replace_s\":{:.2f},\"seconds\":{:.2f}}}",
-      edit.macro,
-      edit.apply,
-      um(from.x),
-      um(from.y),
-      edit.x_um,
-      edit.y_um,
-      edit.margin_um,
-      um(box.xl),
-      um(box.yl),
-      um(box.xh),
-      um(box.yh),
-      replaced,
-      removed.size(),
-      rounds,
-      moved_in,
-      moved_out,
-      resized_in,
-      resized_out,
-      added_in,
-      added_out,
-      slack(after_replace.wns),
-      slack(after_replace.tns),
-      slack(timing.wns),
-      slack(timing.tns),
-      replace_s,
-      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+      edit.macro, edit.apply, um(from.x), um(from.y), edit.x_um, edit.y_um, edit.margin_um, um(box.xl), um(box.yl), um(box.xh), um(box.yh), replaced,
+      removed.size(), rounds, moved_in, moved_out, resized_in, resized_out, added_in, added_out, slack(after_replace.wns), slack(after_replace.tns),
+      slack(timing.wns), slack(timing.tns), replace_s, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
   std::ofstream(options.output_dir + "/window_edit.json") << report << '\n';
   if (edit.apply) {
-    const auto landed = std::ranges::find_if(placed.floorplan.components,
-                                             [&](const auto& c) { return std::string_view(c.name) == edit.macro; });
+    const auto landed = std::ranges::find_if(placed.floorplan.components, [&](const auto& c) { return std::string_view(c.name) == edit.macro; });
     if (landed == placed.floorplan.components.end() || landed->place.x != to_x || landed->place.y != to_y) {
       throw std::runtime_error("window edit: " + edit.macro + " did not stay at the requested position");
     }
@@ -2498,32 +2386,29 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
 }
 
 Repair_result expand_virtual_buffers(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats) {
-  Repair_result     result;
+  Repair_result result;
   Virtual_expansion local;
-  auto&             st = stats ? *stats : local;
-  result.placed        = std::move(initial);
-  if (!options.virtual_buffers || !options.virtual_buffer_trees || options.virtual_buffer_trees->empty()
-      || options.mutation_policy().no_buffer_edits || !result.placed.graph || !result.placed.parasitics) {
+  auto& st = stats ? *stats : local;
+  result.placed = std::move(initial);
+  if (!options.virtual_buffers || !options.virtual_buffer_trees || options.virtual_buffer_trees->empty() || options.mutation_policy().no_buffer_edits
+      || !result.placed.graph || !result.placed.parasitics) {
     return result;
   }
-  const auto&    tech            = options.technology().lef;
-  const auto     cells           = inventory(options, tech);
-  const bool     protect_reset   = !pcrs_active(options);
-  const auto     protected_names = protected_buffers(*result.placed.graph,
-                                                 cells,
-                                                 scan_special_pins(options.technology().cells, protect_reset),
-                                                 protect_reset,
-                                                 options.control_ports);
-  const unsigned fanout          = std::max(2U, options.virtual_buffer_fanout);
+  const auto& tech = options.technology().lef;
+  const auto cells = inventory(options, tech);
+  const bool protect_reset = !pcrs_active(options);
+  const auto protected_names
+      = protected_buffers(*result.placed.graph, cells, scan_special_pins(options.technology().cells, protect_reset), protect_reset, options.control_ports);
+  const unsigned fanout = std::max(2U, options.virtual_buffer_fanout);
   // The fallback drive: the smallest identity buffer that may be used.
-  const Buffer*  fallback        = nullptr;
+  const Buffer* fallback = nullptr;
   for (const auto& [name, cell] : cells) {
     if (identity(cell) && !matches_dont_use(name, options) && (!fallback || cell.area < fallback->area)) {
       fallback = &cell;
     }
   }
   // Pin capacitances for the electrical estimate below; the tree itself does not depend on the timer's slack or slew.
-  auto                                                                 score = evaluate(result.placed);
+  auto score = evaluate(result.placed);
   std::map<std::pair<std::string, std::string>, liberty::Output_drive> state_drives;
   for (const auto& drive : options.technology().cells.drives) {
     if (drive.sequential) {
@@ -2550,18 +2435,18 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       return false;
     }
     std::optional<double> max_cap, max_slew;
-    double                resistance = 0;
+    double resistance = 0;
     if (const auto* cell = combinational(found->second, cells)) {
-      max_cap    = cell->max_capacitance_ff;
-      max_slew   = cell->max_transition_ps;
+      max_cap = cell->max_capacitance_ff;
+      max_slew = cell->max_transition_ps;
       resistance = cell->resistance_ohm;
     } else if (const auto io = found->second.get_subnode_io()) {
       const auto drive = state_drives.find({std::string(io->get_name()), net.driver.substr(colon + 1)});
       if (drive == state_drives.end()) {
         return false;
       }
-      max_cap    = drive->second.max_capacitance_ff;
-      max_slew   = drive->second.max_transition_ps;
+      max_cap = drive->second.max_capacitance_ff;
+      max_slew = drive->second.max_transition_ps;
       resistance = drive->second.resistance_ohm;
     } else {
       return false;
@@ -2630,9 +2515,8 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       ++st.skipped;
       continue;
     }
-    const auto  seed = cells.find(tree->second.master);
-    const auto* master
-        = seed != cells.end() && identity(seed->second) && !matches_dont_use(seed->first, options) ? &seed->second : fallback;
+    const auto seed = cells.find(tree->second.master);
+    const auto* master = seed != cells.end() && identity(seed->second) && !matches_dont_use(seed->first, options) ? &seed->second : fallback;
     if (!master) {
       ++st.failed;
       continue;
@@ -2644,11 +2528,11 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     return result;
   }
   hhds::GraphLibrary draft;
-  auto               graph = copy_with_callees(draft, *result.placed.graph);
+  auto graph = copy_with_callees(draft, *result.placed.graph);
   if (!graph) {
     throw std::runtime_error("cannot clone the placement for virtual buffer expansion");
   }
-  Apply_index              index(*graph, result.placed);
+  Apply_index index(*graph, result.placed);
   std::vector<std::string> changed;
   for (const auto& edit : selected) {
     // apply plans and validates before mutating, so a refused plan leaves the net's direct wiring for the next try.
@@ -2686,16 +2570,14 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
   }
   const auto directory = options.output_dir + "/virtual_buffers";
   fs::create_directories(directory);
-  trial_options.net_weights   = std::move(index.weights);
-  trial_options.previous      = std::make_shared<physical::Floorplan>(result.placed.floorplan);
+  trial_options.net_weights = std::move(index.weights);
+  trial_options.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
   trial_options.changed_cells = std::move(changed);
-  trial_options.output_dir    = directory;
-  trial_options.own_frame     = options.own_frame || options.floorplan.empty();
-  trial_options.floorplan     = directory + "/floorplan.def";
-  auto frame                  = result.placed.floorplan;
-  std::erase_if(frame.components, [](const auto& c) {
-    return c.place.status != Ann_place::Status::FIXED && c.place.status != Ann_place::Status::LOCKED;
-  });
+  trial_options.output_dir = directory;
+  trial_options.own_frame = options.own_frame || options.floorplan.empty();
+  trial_options.floorplan = directory + "/floorplan.def";
+  auto frame = result.placed.floorplan;
+  std::erase_if(frame.components, [](const auto& c) { return c.place.status != Ann_place::Status::FIXED && c.place.status != Ann_place::Status::LOCKED; });
   for (auto& port : frame.terminals) {
     port.status = Ann_place::Status::FIXED;
   }
@@ -2712,68 +2594,53 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       seeds.emplace(name, std::pair{seed.x, seed.y});
     }
   }
-  auto owner               = std::make_unique<hhds::GraphLibrary>();
-  auto placed              = place(*graph, *owner, trial_options);
+  auto owner = std::make_unique<hhds::GraphLibrary>();
+  auto placed = place(*graph, *owner, trial_options);
   placed.gp_density_weight = result.placed.gp_density_weight;
   {
-    const double dbu   = placed.floorplan.dbu > 0 ? double(placed.floorplan.dbu) : 1.0;
-    double       moved = 0, inserted = 0;
+    const double dbu = placed.floorplan.dbu > 0 ? double(placed.floorplan.dbu) : 1.0;
+    double moved = 0, inserted = 0;
     for (const auto& c : placed.floorplan.components) {
       const auto name = std::string(c.name);
-      const auto at   = [&](const auto& m) { return m.find(name); };
-      double     d    = -1;
+      const auto at = [&](const auto& m) { return m.find(name); };
+      double d = -1;
       if (const auto b = at(before); b != before.end()) {
         d = (std::abs(c.place.x - b->second.first) + std::abs(c.place.y - b->second.second)) / dbu;
         if (d > 0) {
           ++st.moved_cells;
-          moved           += d;
-          st.moved_max_um  = std::max(st.moved_max_um, d);
+          moved += d;
+          st.moved_max_um = std::max(st.moved_max_um, d);
         }
       } else if (const auto seed = at(seeds); seed != seeds.end()) {
-        d                 = (std::abs(c.place.x - seed->second.first) + std::abs(c.place.y - seed->second.second)) / dbu;
-        inserted         += d;
-        st.buffer_max_um  = std::max(st.buffer_max_um, d);
+        d = (std::abs(c.place.x - seed->second.first) + std::abs(c.place.y - seed->second.second)) / dbu;
+        inserted += d;
+        st.buffer_max_um = std::max(st.buffer_max_um, d);
         ++st.placed_buffers;
       }
     }
-    st.moved_mean_um  = st.moved_cells ? moved / st.moved_cells : 0;
+    st.moved_mean_um = st.moved_cells ? moved / st.moved_cells : 0;
     st.buffer_mean_um = st.placed_buffers ? inserted / st.placed_buffers : 0;
   }
-  auto next     = evaluate(placed);
+  auto next = evaluate(placed);
   result.placed = std::move(placed);
   result.libraries.push_back(std::move(owner));
   refresh_repair_weights(result.placed, options, next);
   std::ofstream(directory + "/report.json") << std::format(
-      "{{\"roots\":{},\"expanded\":{},\"fixed\":{},\"buffers\":{},\"skipped\":{},\"failed\":{},\"wide\":{},\"unrecorded\":{},\"buffer_disp_mean_um\":{:.3f},"
+      "{{\"roots\":{},\"expanded\":{},\"fixed\":{},\"buffers\":{},\"skipped\":{},\"failed\":{},\"wide\":{},\"unrecorded\":{},"
+      "\"buffer_disp_mean_um\":{:.3f},"
       "\"buffer_disp_max_um\":{:.3f},\"moved_cells\":{},\"moved_mean_um\":{:.3f},\"moved_max_um\":{:.3f},\"wns_before\":{},"
       "\"wns_after\":{}}}\n",
-      st.roots,
-      st.expanded,
-      st.fixed,
-      st.buffers,
-      st.skipped,
-      st.failed,
-      st.wide,
-      st.unrecorded,
-      st.buffer_mean_um,
-      st.buffer_max_um,
-      st.moved_cells,
-      st.moved_mean_um,
-      st.moved_max_um,
-      score.wns.value_or(0),
-      next.wns.value_or(0));
+      st.roots, st.expanded, st.fixed, st.buffers, st.skipped, st.failed, st.wide, st.unrecorded, st.buffer_mean_um, st.buffer_max_um, st.moved_cells,
+      st.moved_mean_um, st.moved_max_um, score.wns.value_or(0), next.wns.value_or(0));
   result.timing = std::move(next);
   return result;
 }
-bool            timing_improves(const Timing_feedback& before, const Timing_feedback& after) { return retain(before, after); }
-std::vector<std::string_view> timing_refusals(const Timing_feedback& before, const Timing_feedback& after) {
-  return retention_failures(before, after);
-}
+bool timing_improves(const Timing_feedback& before, const Timing_feedback& after) { return retain(before, after); }
+std::vector<std::string_view> timing_refusals(const Timing_feedback& before, const Timing_feedback& after) { return retention_failures(before, after); }
 Timing_feedback timing_feedback(std::string_view text) {
   rapidjson::Document json;
   json.Parse(text.data(), text.size());
-  if (json.HasParseError() || !json.IsObject() || !json.HasMember("designs") || !json["designs"].IsArray()
-      || json["designs"].Size() != 1) {
+  if (json.HasParseError() || !json.IsObject() || !json.HasMember("designs") || !json["designs"].IsArray() || json["designs"].Size() != 1) {
     throw std::runtime_error("buffer repair requires one timing design");
   }
   const auto& d = json["designs"][0];
@@ -2783,7 +2650,7 @@ Timing_feedback timing_feedback(std::string_view text) {
   }
   Timing_feedback result;
   result.delay = d["max_delay"].GetDouble();
-  result.area  = d["area"].GetDouble();
+  result.area = d["area"].GetDouble();
   if (d.HasMember("wns")) {
     result.wns = d["wns"].GetDouble();
   }
@@ -2793,8 +2660,8 @@ Timing_feedback timing_feedback(std::string_view text) {
   if (d.HasMember("hold_wns")) {
     result.hold_wns = d["hold_wns"].GetDouble();
   }
-  result.violations              = d["electrical"]["violations"].GetUint();
-  result.electrical_excess       = d["electrical"]["excess"].GetDouble();
+  result.violations = d["electrical"]["violations"].GetUint();
+  result.electrical_excess = d["electrical"]["excess"].GetDouble();
   result.electrical_pin_feedback = d.HasMember("electrical_pin_feedback") && d["electrical_pin_feedback"].GetBool();
   for (const auto& point : d["path"].GetArray()) {
     result.path.emplace_back(point["pin"].GetString());
@@ -2806,18 +2673,17 @@ Timing_feedback timing_feedback(std::string_view text) {
   if (d.HasMember("physical_pins")) {
     for (const auto& pin : d["physical_pins"].GetArray()) {
       Timing_feedback::Pin p;
-      const auto           number = [&](const char* key) -> std::optional<double> {
-        return pin.HasMember(key) ? std::optional<double>{pin[key].GetDouble()} : std::nullopt;
-      };
-      p.arrival           = number("arrival");
-      p.required          = number("required");
-      p.slew              = number("slew");
-      p.load_ff           = number("load_ff");
-      p.slack             = number("slack");
-      p.capacitance_ff    = number("capacitance_ff");
-      p.hold_slack        = number("hold_slack");
-      p.clock             = pin["clock"].GetBool();
-      p.violations        = pin.HasMember("violations") ? pin["violations"].GetUint() : 0;
+      const auto number
+          = [&](const char* key) -> std::optional<double> { return pin.HasMember(key) ? std::optional<double>{pin[key].GetDouble()} : std::nullopt; };
+      p.arrival = number("arrival");
+      p.required = number("required");
+      p.slew = number("slew");
+      p.load_ff = number("load_ff");
+      p.slack = number("slack");
+      p.capacitance_ff = number("capacitance_ff");
+      p.hold_slack = number("hold_slack");
+      p.clock = pin["clock"].GetBool();
+      p.violations = pin.HasMember("violations") ? pin["violations"].GetUint() : 0;
       p.electrical_excess = number("electrical_excess").value_or(0);
       if (!result.find_label(pin["pin"].GetString())) {
         result.pin(pin["pin"].GetString()) = p;
@@ -2834,38 +2700,38 @@ Timing_feedback timing_feedback(std::string_view text) {
 }
 // The LEF, inventory and Liberty scans do not depend on the graph; repair_floorplan reads them once.
 struct Floorplan_library {
-  physical::Technology               tech;
-  Inventory                          cells;
-  Special_pins                       special;
+  physical::Technology tech;
+  Inventory cells;
+  Special_pins special;
   std::vector<liberty::Output_drive> drives;
 };
 static Floorplan_library read_floorplan_library(const Options& options) {
   Floorplan_library library;
-  library.tech    = options.technology().lef;
-  library.cells   = inventory(options, library.tech);
+  library.tech = options.technology().lef;
+  library.cells = inventory(options, library.tech);
   library.special = scan_special_pins(options.technology().cells, true);
-  library.drives  = options.technology().cells.drives;
+  library.drives = options.technology().cells.drives;
   return library;
 }
-static Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before,
-                                         const Evaluate& evaluate, const std::function<void(Result&)>& refresh,
-                                         const Floorplan_library& library, const std::map<std::string, double>* width_limits = nullptr) {
+static Floorplan_resize resize_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
+                                         const std::function<void(Result&)>& refresh, const Floorplan_library& library,
+                                         const std::map<std::string, double>* width_limits = nullptr) {
   if (options.mutation_policy().no_sizing) {
     return {.timing = before};
   }
-  const auto& tech            = library.tech;
-  const auto& cells           = library.cells;
-  const auto  protected_names = protected_buffers(*state.graph, cells, library.special, true, options.control_ports);
-  const auto  candidates      = edits(*state.graph, cells, before, protected_names, state, options, tech, &library.drives);
-  const auto  saved           = state.floorplan;
+  const auto& tech = library.tech;
+  const auto& cells = library.cells;
+  const auto protected_names = protected_buffers(*state.graph, cells, library.special, true, options.control_ports);
+  const auto candidates = edits(*state.graph, cells, before, protected_names, state, options, tech, &library.drives);
+  const auto saved = state.floorplan;
   struct Change {
-    Node          node;
+    Node node;
     const Buffer* from;
     const Buffer* to;
   };
-  std::vector<Change>                         changes;
-  std::set<std::string>                       selected;
-  Node_index                                  node_index;
+  std::vector<Change> changes;
+  std::set<std::string> selected;
+  Node_index node_index;
   std::map<std::string, physical::Component*> components;
   for (auto n : state.graph->body().nodes()) {
     node_index.emplace(std::string(n.get_name()), n);
@@ -2885,9 +2751,9 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
       if ((edit.kind != "resize" && edit.kind != "gate_resize") || selected.contains(edit.node)) {
         continue;
       }
-      auto        node = node_index.at(edit.node);
+      auto node = node_index.at(edit.node);
       const auto* from = combinational(node, cells);
-      const auto& to   = cells.at(edit.master);
+      const auto& to = cells.at(edit.master);
       // A bounded next-drive upsize; electrical/timing acceptance below decides
       // the batch. Macro, state, protected and interface-changing edits are absent.
       if (!from) {
@@ -2901,8 +2767,7 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
       if (!p.load_ff || edit.gain_ps < -1e-6 || (std::abs(edit.gain_ps) <= 1e-6 && to.area <= from->area)) {
         continue;
       }
-      const bool stressed = (p.slack && *p.slack < 0)
-                            || (from->max_capacitance_ff && p.load_ff && *p.load_ff > *from->max_capacitance_ff)
+      const bool stressed = (p.slack && *p.slack < 0) || (from->max_capacitance_ff && p.load_ff && *p.load_ff > *from->max_capacitance_ff)
                             || (from->max_transition_ps && p.slew && *p.slew * before.time_unit_ps > *from->max_transition_ps)
                             || (from->max_fanout && sinks(output(node, *from)).size() > *from->max_fanout);
       if (!stressed) {
@@ -2928,8 +2793,8 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
       }
       change_master(node, *from, to);
       changes.push_back({node, from, &to});
-      component->macro        = edit.master;
-      component->place.width  = std::llround(master.width * tech.dbu);
+      component->macro = edit.master;
+      component->place.width = std::llround(master.width * tech.dbu);
       component->place.height = std::llround(master.height * tech.dbu);
       selected.insert(edit.node);
     }
@@ -2937,19 +2802,19 @@ static Floorplan_resize resize_floorplan(Result& state, const Options& options, 
       const auto proposed = static_cast<unsigned>(changes.size());
       restore();
       Floorplan_resize result;
-      result.timing   = before;
+      result.timing = before;
       result.proposed = proposed;
       return result;
     }
     refresh(state);
-    const auto after    = evaluate(state);
-    const bool keep     = !changes.empty() && retain(before, after);
+    const auto after = evaluate(state);
+    const bool keep = !changes.empty() && retain(before, after);
     const auto proposed = static_cast<unsigned>(changes.size());
     if (!keep && !changes.empty()) {
       restore();
     }
     Floorplan_resize result;
-    result.timing   = keep ? after : before;
+    result.timing = keep ? after : before;
     result.proposed = proposed;
     result.accepted = keep ? proposed : 0;
     return result;
@@ -2966,12 +2831,12 @@ Floorplan_resize resize_floorplan(Result& state, const Options& options, const T
 }
 Floorplan_resize repair_floorplan(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
                                   const std::function<void(Result&)>& refresh) {
-  const auto                                 scanned = read_floorplan_library(options);
-  const auto&                                tech    = scanned.tech;
-  const auto&                                cells   = scanned.cells;
-  auto                                       result  = resize_floorplan(state, options, before, evaluate, refresh, scanned);
-  std::set<std::string>                      tried;
-  rapidjson::StringBuffer                    trace;
+  const auto scanned = read_floorplan_library(options);
+  const auto& tech = scanned.tech;
+  const auto& cells = scanned.cells;
+  auto result = resize_floorplan(state, options, before, evaluate, refresh, scanned);
+  std::set<std::string> tried;
+  rapidjson::StringBuffer trace;
   rapidjson::Writer<rapidjson::StringBuffer> w(trace);
   w.StartObject();
   w.Key("model");
@@ -2983,17 +2848,17 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
     w.StartObject();
     w.Key("kind");
     w.String("forest_sweep");
-    bool                                             keep    = false;
-    unsigned                                         changed = 0;
+    bool keep = false;
+    unsigned changed = 0;
     std::vector<std::pair<std::string, std::string>> failures;
     try {
       auto library = std::make_shared<hhds::GraphLibrary>();
-      auto graph   = copy_with_callees(*library, *state.graph);
+      auto graph = copy_with_callees(*library, *state.graph);
       if (!graph) {
         throw std::runtime_error("cannot clone FP electrical sweep");
       }
-      const auto  protected_names = protected_buffers(*state.graph, cells, scanned.special, true, options.control_ports);
-      auto        candidates = edits(*state.graph, cells, result.timing, protected_names, state, options, tech, &scanned.drives);
+      const auto protected_names = protected_buffers(*state.graph, cells, scanned.special, true, options.control_ports);
+      auto candidates = edits(*state.graph, cells, result.timing, protected_names, state, options, tech, &scanned.drives);
       Apply_index index(*graph, state);
       std::set<std::string> visited;
       for (const auto& edit : candidates) {
@@ -3011,19 +2876,19 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
         }
       }
       if (changed) {
-        Result trial      = state;
-        trial.fp_library  = std::move(library);
-        trial.graph       = std::move(graph);
+        Result trial = state;
+        trial.fp_library = std::move(library);
+        trial.graph = std::move(graph);
         trial.net_weights = std::move(index.weights);
         trial.fp_buffer_origins.insert(index.origins.begin(), index.origins.end());
         require_growth_budget(*trial.graph, options);
         refresh(trial);
         const auto next = evaluate(trial);
-        keep            = retain(result.timing, next);
+        keep = retain(result.timing, next);
         if (keep) {
           const auto previous_owner = state.fp_library;  // outlive the assignment that drops the old graph
-          state                     = std::move(trial);
-          result.timing             = next;
+          state = std::move(trial);
+          result.timing = next;
           ++result.repair_accepted;  // one accepted STA proposal, same unit as repair_proposed
         }
       }
@@ -3056,12 +2921,12 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
   }
   // FP coordinates can overlap. Do not run ECO legalization or freeze macros:
   // trial only the wiring/masters, seeded Steiner buffers and fresh physical RC.
-  unsigned individual          = 0;  // the forest batch above is not charged against the individual trials
+  unsigned individual = 0;  // the forest batch above is not charged against the individual trials
   unsigned individual_accepted = 0;
   while (allow_buffers && individual < 8 && individual_accepted < 4) {
     const auto protected_names = protected_buffers(*state.graph, cells, scanned.special, true, options.control_ports);
-    const auto candidates      = edits(*state.graph, cells, result.timing, protected_names, state, options, tech, &scanned.drives);
-    bool       progress        = false;
+    const auto candidates = edits(*state.graph, cells, result.timing, protected_names, state, options, tech, &scanned.drives);
+    bool progress = false;
     for (const auto& edit : candidates) {
       if (edit.kind == "resize" || edit.kind == "gate_resize") {
         continue;  // batch above
@@ -3080,35 +2945,35 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
       bool keep = false;
       try {
         auto library = std::make_shared<hhds::GraphLibrary>();
-        auto graph   = copy_with_callees(*library, *state.graph);
+        auto graph = copy_with_callees(*library, *state.graph);
         if (!graph) {
           throw std::runtime_error("cannot clone FP repair trial");
         }
         Apply_index trial_index(*graph, state);
-        const auto  tree = apply(*graph, cells, edit, protected_names, state, result.timing, options, tech, &trial_index);
+        const auto tree = apply(*graph, cells, edit, protected_names, state, result.timing, options, tech, &trial_index);
         if (tree) {
           w.Key("topology");
           w.String("flute_steiner");
           w.Key("buffers");
           w.Uint64(tree->buffers.size());
         }
-        Result trial      = state;
-        trial.fp_library  = std::move(library);
-        trial.graph       = std::move(graph);
+        Result trial = state;
+        trial.fp_library = std::move(library);
+        trial.graph = std::move(graph);
         trial.net_weights = std::move(trial_index.weights);
         trial.fp_buffer_origins.insert(trial_index.origins.begin(), trial_index.origins.end());
         require_growth_budget(*trial.graph, options);
         refresh(trial);
         const auto next = evaluate(trial);
-        keep            = retain(result.timing, next);
+        keep = retain(result.timing, next);
         w.Key("delay");
         w.Double(next.delay);
         w.Key("area");
         w.Double(next.area);
         if (keep) {
           const auto previous_owner = state.fp_library;  // outlive the assignment that drops the old graph
-          state                     = std::move(trial);
-          result.timing             = next;
+          state = std::move(trial);
+          result.timing = next;
           ++result.repair_accepted;
           ++individual_accepted;
           progress = true;
@@ -3143,34 +3008,34 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
 // The options of a zero-GP pass over an already placed graph (final legalization, region refinement):
 // no floorplan/macro/GP work, seeded from the current placement.
 static Options zero_gp_options(const Options& requested, const Result& initial) {
-  auto options            = final_cell_options(requested);
+  auto options = final_cell_options(requested);
   // No GP is run here. Its requested target may equal/exceed the terminal
   // legalizer's hard bin cap (e.g. ORFS PLACE_DENSITY=.8). Give this internal
   // terminal solve a target strictly inside that cap without relaxing the cap
   // or changing the caller's GP options.
   options.density = std::min(options.density, std::nextafter(options.terminal_legalize_options.max_density, 0.0));
   options.completed_stage = Placement_stage::final;
-  options.cell_stage      = true;
+  options.cell_stage = true;
   options.fp_place = options.final_cells = options.timing_seed = options.retain_placement = options.fp_auto = false;
-  options.macro_mode                                                                      = "none";
-  options.macro_snap                                                                      = false;
+  options.macro_mode = "none";
+  options.macro_snap = false;
   options.macro_align_weight = options.macro_cell_density_weight = options.macro_density_pull_weight = 0;
   options.fp_pin_adjust = options.macro_pin_adjust = false;
-  options.after_stage                              = {};
-  options.fp_resize                                = false;
+  options.after_stage = {};
+  options.fp_resize = false;
   options.iterations = options.min_iterations = options.final_iterations = options.io_iterations = options.schedule_iterations = 0;
-  options.post_density_factor                                                                                                  = 0;
-  options.vanished_memory                   = false;
-  options.vanished_memory_local_floor       = 0;
-  options.vanished_memory_initial_scale     = .6;
+  options.post_density_factor = 0;
+  options.vanished_memory = false;
+  options.vanished_memory_local_floor = 0;
+  options.vanished_memory_initial_scale = .6;
   options.vanished_memory_growth_iterations = 25;
-  options.vanished_memory_start             = 70;
-  options.macro_transparency                = {};
-  options.gp_search.enabled                 = false;
-  options.cell_jump                         = {};
-  options.satlegalize                                  = false;
-  options.legalize_timing_corrections                  = 0;
-  options.legalize_cells                               = false;
+  options.vanished_memory_start = 70;
+  options.macro_transparency = {};
+  options.gp_search.enabled = false;
+  options.cell_jump = {};
+  options.satlegalize = false;
+  options.legalize_timing_corrections = 0;
+  options.legalize_cells = false;
   options.previous.reset();
   options.changed_cells.clear();
   options.cache_dir.clear();
@@ -3178,18 +3043,17 @@ static Options zero_gp_options(const Options& requested, const Result& initial) 
   return options;
 }
 
-Repair_result finalize_placement(const Result& initial, const Options& requested, const Evaluate& evaluate,
-                                 std::optional<Timing_feedback> prior_timing) {
+Repair_result finalize_placement(const Result& initial, const Options& requested, const Evaluate& evaluate, std::optional<Timing_feedback> prior_timing) {
   if (!initial.graph || !requested.full) {
     throw std::invalid_argument("final legalization requires a placed graph in full mode");
   }
-  auto options                 = zero_gp_options(requested, initial);
+  auto options = zero_gp_options(requested, initial);
   options.optimization_pending = false;
-  options.fp_evaluate          = evaluate;
+  options.fp_evaluate = evaluate;
   // The region refinements ran once, in the dedicated refine_regions step (or the first placement when nothing
   // else is pending); their result is the placement the optimizations continued from.
   options.boundarypins.enabled = options.boundarypins.align = false;
-  options.output_dir  = requested.output_dir + "/final";
+  options.output_dir = requested.output_dir + "/final";
   fs::create_directories(options.output_dir);
   auto frame = initial.floorplan;
   // Preserve IO locations while rebuilding RC and legalizing the repaired cells. The freeze is for this solve
@@ -3199,28 +3063,28 @@ Repair_result finalize_placement(const Result& initial, const Options& requested
   // from shaping the pins on the IO layers, and the router found no access point (partition_a, DRT-0074).
   const bool user_pins = !requested.floorplan.empty();
   for (auto& terminal : frame.terminals) {
-    const bool supply                       = terminal.use == "POWER" || terminal.use == "GROUND";
+    const bool supply = terminal.use == "POWER" || terminal.use == "GROUND";
     options.stage_pin_status[terminal.name] = user_pins || supply ? terminal.status : physical::Status::PLACED;
-    terminal.status                         = physical::Status::FIXED;
+    terminal.status = physical::Status::FIXED;
   }
   options.floorplan = options.output_dir + "/input.def";
   physical::write_def(frame, options.floorplan);
   options.restart_seed = std::make_shared<physical::Floorplan>(std::move(frame));
   Repair_result result;
-  auto          library = std::make_unique<hhds::GraphLibrary>();
-  result.placed         = place(*initial.graph, *library, options);
+  auto library = std::make_unique<hhds::GraphLibrary>();
+  result.placed = place(*initial.graph, *library, options);
   // Coordinate-only legalization retains the previous GP continuation state.
   result.placed.gp_density_weight = initial.gp_density_weight;
   result.libraries.push_back(std::move(library));
   if (!requested.route_handoff) {  // the router owns the sites: cells may overlap and sit off them until it has run
     check_placed_legality(result.placed, options);
   }
-  const auto& before_rc         = initial.parasitics;
-  const auto& after_rc          = result.placed.parasitics;
-  const bool  same_timing_state = before_rc && after_rc && before_rc->nets == after_rc->nets && before_rc->cells == after_rc->cells
-                                  && before_rc->terminals == after_rc->terminals && before_rc->timing_cuts == after_rc->timing_cuts;
-  const bool  reuse_timing      = prior_timing && !prior_timing->ranking_only && same_timing_state;
-  result.timing                 = reuse_timing ? std::move(*prior_timing) : evaluate(result.placed);
+  const auto& before_rc = initial.parasitics;
+  const auto& after_rc = result.placed.parasitics;
+  const bool same_timing_state = before_rc && after_rc && before_rc->nets == after_rc->nets && before_rc->cells == after_rc->cells
+                                 && before_rc->terminals == after_rc->terminals && before_rc->timing_cuts == after_rc->timing_cuts;
+  const bool reuse_timing = prior_timing && !prior_timing->ranking_only && same_timing_state;
+  result.timing = reuse_timing ? std::move(*prior_timing) : evaluate(result.placed);
   result.report = std::format("{{\"stage\":\"final_legalization\",\"gp_iterations\":0,\"reused_timing\":{}}}", reuse_timing);
   // Keep optimization diagnostics, replacing geometry/RC metrics with the final
   // result. Both the pre-final and final reports remain in their stage directory.
@@ -3231,35 +3095,18 @@ Repair_result finalize_placement(const Result& initial, const Options& requested
     // This pass performs no GP iterations and bypasses the placement cache.
     // Preserve optimization history and routing metadata while keeping the
     // final geometry/RC metrics from this legalization pass.
-    for (const auto* key : {"incremental",
-                            "gp_converged",
-                            "gp_overflow",
-                            "gp_iterations",
-                            "gp_total_iterations",
-                            "gp_density_ready_iteration",
-                            "gp_continuation_iteration",
-                            "gp_objective_converged",
-                            "gp_timing_satisfied",
-                            "gp_stop_reason",
-                            "initial_hpwl_um",
-                            "virtual_filler_count",
-                            "virtual_filler_area_um2",
-                            "virtual_filler_size_x_um",
-                            "virtual_filler_size_y_um",
-                            "virtual_filler_count_limited",
-                            "route_model"}) {
+    for (const auto* key :
+         {"incremental", "gp_converged", "gp_overflow", "gp_iterations", "gp_total_iterations", "gp_density_ready_iteration", "gp_continuation_iteration",
+          "gp_objective_converged", "gp_timing_satisfied", "gp_stop_reason", "initial_hpwl_um", "virtual_filler_count", "virtual_filler_area_um2",
+          "virtual_filler_size_x_um", "virtual_filler_size_y_um", "virtual_filler_count_limited", "route_model"}) {
       if (prior.HasMember(key)) {
         final.RemoveMember(key);
-        final.AddMember(rapidjson::Value(key, final.GetAllocator()),
-                        rapidjson::Value(prior[key], final.GetAllocator()),
-                        final.GetAllocator());
+        final.AddMember(rapidjson::Value(key, final.GetAllocator()), rapidjson::Value(prior[key], final.GetAllocator()), final.GetAllocator());
       }
     }
     for (auto it = prior.MemberBegin(); it != prior.MemberEnd(); ++it) {
       if (!final.HasMember(it->name)) {
-        final.AddMember(rapidjson::Value(it->name, final.GetAllocator()),
-                        rapidjson::Value(it->value, final.GetAllocator()),
-                        final.GetAllocator());
+        final.AddMember(rapidjson::Value(it->name, final.GetAllocator()), rapidjson::Value(it->value, final.GetAllocator()), final.GetAllocator());
       }
     }
     final.AddMember("before_final_legalization", rapidjson::Value(prior, final.GetAllocator()), final.GetAllocator());
@@ -3267,7 +3114,7 @@ Repair_result finalize_placement(const Result& initial, const Options& requested
     completion.Parse(result.report.c_str());
     final.RemoveMember("final_legalization");
     final.AddMember("final_legalization", rapidjson::Value(completion, final.GetAllocator()), final.GetAllocator());
-    rapidjson::StringBuffer                    buffer;
+    rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
     final.Accept(writer);
     result.placed.qor = buffer.GetString();
@@ -3288,29 +3135,29 @@ Repair_result refine_regions(Result initial, const Options& requested, const Eva
   if (!initial.graph || !requested.full) {
     throw std::invalid_argument("region refinement requires a placed graph in full mode");
   }
-  auto options                 = zero_gp_options(requested, initial);
+  auto options = zero_gp_options(requested, initial);
   options.optimization_pending = true;  // native legalization only; the terminal one stays in finalize_placement
-  options.region_refine        = true;
+  options.region_refine = true;
   // Zero GP iterations here: the boundary refinement settles the placed result with more DREAMPlace iterations and
   // must start from that placement's converged density weight (place() seeds it from options.density_weight_seed)
   if (initial.gp_density_weight) {
     options.density_weight_seed = initial.gp_density_weight;
   }
-  options.fp_evaluate          = evaluate;
-  options.output_dir           = requested.output_dir + "/regions";
+  options.fp_evaluate = evaluate;
+  options.output_dir = requested.output_dir + "/regions";
   fs::create_directories(options.output_dir);
   const auto before = initial.floorplan.components;
-  auto       frame  = initial.floorplan;
+  auto frame = initial.floorplan;
   for (auto& terminal : frame.terminals) {
     options.stage_pin_status[terminal.name] = terminal.status;
-    terminal.status                         = physical::Status::FIXED;
+    terminal.status = physical::Status::FIXED;
   }
   options.floorplan = options.output_dir + "/input.def";
   physical::write_def(frame, options.floorplan);
   options.restart_seed = std::make_shared<physical::Floorplan>(std::move(frame));
   Repair_result result;
-  auto          library = std::make_unique<hhds::GraphLibrary>();
-  result.placed         = place(*initial.graph, *library, options);
+  auto library = std::make_unique<hhds::GraphLibrary>();
+  result.placed = place(*initial.graph, *library, options);
   if (!result.placed.boundary_refined) {
     // a single region rectangle (bus order is on by default): nothing to refine, the placement stays as it was
     Repair_result unchanged;
@@ -3333,8 +3180,8 @@ Repair_result refine_regions(Result initial, const Options& requested, const Eva
     moved += it == old_position.end() || it->second.first != c.place.x || it->second.second != c.place.y;
   }
   result.moved_cells = moved;
-  result.timing      = evaluate(result.placed);
-  result.report      = std::format("{{\"stage\":\"region_refinement\",\"moved_cells\":{}}}", moved);
+  result.timing = evaluate(result.placed);
+  result.report = std::format("{{\"stage\":\"region_refinement\",\"moved_cells\":{}}}", moved);
   return result;
 }
 
@@ -3342,25 +3189,25 @@ Repair_result sat_align_placed(Result initial, const Options& requested, const E
   if (!initial.graph || !requested.full || !requested.satlegalize) {
     throw std::invalid_argument("SAT legalization requires a placed graph in full mode with satlegalize enabled");
   }
-  auto options                 = zero_gp_options(requested, initial);
-  options.satlegalize          = true;
+  auto options = zero_gp_options(requested, initial);
+  options.satlegalize = true;
   options.optimization_pending = true;  // native legalization only; the terminal one stays in finalize_placement
-  options.region_sat           = true;
+  options.region_sat = true;
   options.boundarypins.enabled = options.boundarypins.align = false;  // ran earlier
-  options.fp_evaluate  = evaluate;
-  options.output_dir   = requested.output_dir + "/satlegalize_step";
+  options.fp_evaluate = evaluate;
+  options.output_dir = requested.output_dir + "/satlegalize_step";
   fs::create_directories(options.output_dir);
   auto frame = initial.floorplan;
   for (auto& terminal : frame.terminals) {
     options.stage_pin_status[terminal.name] = terminal.status;
-    terminal.status                         = physical::Status::FIXED;
+    terminal.status = physical::Status::FIXED;
   }
   options.floorplan = options.output_dir + "/input.def";
   physical::write_def(frame, options.floorplan);
   options.restart_seed = std::make_shared<physical::Floorplan>(std::move(frame));
   Repair_result result;
-  auto          library = std::make_unique<hhds::GraphLibrary>();
-  result.placed         = place(*initial.graph, *library, options);
+  auto library = std::make_unique<hhds::GraphLibrary>();
+  result.placed = place(*initial.graph, *library, options);
   // Coordinate-only legalization retains the previous GP continuation state.
   result.placed.gp_density_weight = initial.gp_density_weight;
   result.libraries.push_back(std::move(library));
@@ -3390,21 +3237,18 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
     throw std::invalid_argument("design repair after sizing requires the unchanged sizing result's timing");
   }
   Repair_result result;
-  result.placed                 = std::move(initial);
-  const auto&             tech  = options.technology().lef;
-  const auto              cells = inventory(options, tech);
-  auto                    score = prior_timing && !prior_timing->ranking_only ? std::move(*prior_timing) : evaluate(result.placed);
+  result.placed = std::move(initial);
+  const auto& tech = options.technology().lef;
+  const auto cells = inventory(options, tech);
+  auto score = prior_timing && !prior_timing->ranking_only ? std::move(*prior_timing) : evaluate(result.placed);
   // With pass.pcrs a reset is data behind its tree: repair splits the tree's long nets and resizes its cells like
   // any other, on real RC and slack (pcrs sizes for load, and knows neither the wire resistance nor the slack).
   // The next pcrs rebuild of a network strips whatever was added here. Without pcrs the reset stays protected.
-  const bool              protect_reset   = !pcrs_active(options);
-  auto                    protected_names = protected_buffers(*result.placed.graph,
-                                                              cells,
-                                                              scan_special_pins(options.technology().cells, protect_reset),
-                                                              protect_reset,
-                                                              options.control_ports);
+  const bool protect_reset = !pcrs_active(options);
+  auto protected_names
+      = protected_buffers(*result.placed.graph, cells, scan_special_pins(options.technology().cells, protect_reset), protect_reset, options.control_ports);
   protect_outside_window(protected_names, result.placed, options);
-  std::set<std::string>   tried;
+  std::set<std::string> tried;
   rapidjson::StringBuffer trace;
   rapidjson::Writer<rapidjson::StringBuffer> w(trace);
   w.StartObject();
@@ -3416,16 +3260,14 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   w.Double(score.area);
   w.Key("trials");
   w.StartArray();
-  unsigned   accepted = 0, attempt = 0;
-  bool       sizing_reused = false;
-  const auto needs_repair  = [&] {
-    return scope == Repair_scope::recovery || !score.wns || *score.wns < 0 || score.violations > 0
-           || score.electrical_excess > 1e-6;
-  };
-  const auto     trial_available   = [&] { return options.trial_available() && (!admit_trial || admit_trial()); };
-  const bool     physical_recovery = score.has_pins() && scope != Repair_scope::sizing && scope != Repair_scope::forest;
-  const unsigned sweep_budget      = physical_recovery ? 12 : 24;
-  const auto     directory         = options.output_dir + "/" + report_key;
+  unsigned accepted = 0, attempt = 0;
+  bool sizing_reused = false;
+  const auto needs_repair
+      = [&] { return scope == Repair_scope::recovery || !score.wns || *score.wns < 0 || score.violations > 0 || score.electrical_excess > 1e-6; };
+  const auto trial_available = [&] { return options.trial_available() && (!admit_trial || admit_trial()); };
+  const bool physical_recovery = score.has_pins() && scope != Repair_scope::sizing && scope != Repair_scope::forest;
+  const unsigned sweep_budget = physical_recovery ? 12 : 24;
+  const auto directory = options.output_dir + "/" + report_key;
   fs::create_directories(directory);
   // Real physical feedback enables a design-wide electrical sweep. One
   // proposal per driver is applied transactionally, then legalized and timed
@@ -3443,7 +3285,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
     // keeps at most .fanout_limit.cluster sinks per buffer and per root (Steiner clusters), on the smallest usable buffer.
     const auto split_edits = [&](unsigned limit, unsigned cluster) {
       std::vector<Edit> out;
-      const Buffer*     smallest = nullptr;
+      const Buffer* smallest = nullptr;
       for (const auto& [name, cell] : cells) {
         if (identity(cell) && !matches_dont_use(name, options) && (!smallest || cell.area < smallest->area)) {
           smallest = &cell;
@@ -3461,17 +3303,16 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       for (const auto& net : result.placed.parasitics->nets) {
         const auto sinks = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
         const bool wide = limit > 0 && sinks > static_cast<int64_t>(limit);
-        const bool long_tree = options.repair_split_wire_um > 0 && net.wire_length_um > options.repair_split_wire_um
-                               && sinks > static_cast<int64_t>(cluster);
+        const bool long_tree = options.repair_split_wire_um > 0 && net.wire_length_um > options.repair_split_wire_um && sinks > static_cast<int64_t>(cluster);
         if (!wide && !long_tree) {
           continue;
         }
-        const auto* pin     = score.find_label(net.driver);
-        bool        clocked = pin != nullptr && pin->clock;
+        const auto* pin = score.find_label(net.driver);
+        bool clocked = pin != nullptr && pin->clock;
         for (const auto& node : net.nodes) {
           if (!clocked && !node.pin.empty()) {
             const auto* p = score.find_label(node.pin);
-            clocked       = p != nullptr && p->clock;
+            clocked = p != nullptr && p->clock;
           }
         }
         const auto colon = net.driver.rfind(':');
@@ -3490,9 +3331,8 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
         return;
       }
       const auto phase_limit = std::min(sweep_budget, attempt + (electrical ? 4 : 12));
-      const auto candidates
-          = split ? split_edits(options.repair_fanout_limit, options.repair_fanout_cluster)
-                  : edits(*result.placed.graph, cells, score, protected_names, result.placed, options, tech, nullptr, true);
+      const auto candidates = split ? split_edits(options.repair_fanout_limit, options.repair_fanout_cluster)
+                                    : edits(*result.placed.graph, cells, score, protected_names, result.placed, options, tech, nullptr, true);
       // The electrical allowance (Growth_budget::electrical_fraction) is open only while a tree sweep carries a net
       // that breaks an electrical limit AND setup is met: it is a cleanup after timing closure. Opened while setup
       // still fails, it let electrical trees spend the room the timing repair loop needed (minimax: +65 -> -216 ps);
@@ -3509,10 +3349,10 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
             budget->electrical = false;
           }
         }
-      } electrical_scope(options.growth_budget.get(),
-                         electrical
-                             || (trees && score.wns && *score.wns >= 0
-                                 && std::any_of(candidates.begin(), candidates.end(), [](const Edit& e) { return e.stress > 1; })));
+      } electrical_scope(
+          options.growth_budget.get(),
+          electrical
+              || (trees && score.wns && *score.wns >= 0 && std::any_of(candidates.begin(), candidates.end(), [](const Edit& e) { return e.stress > 1; })));
       const auto breaks_limit = [](const Edit& e) { return e.stress > 1 || e.reason.find("max_fanout") != std::string::npos; };
 
       Node_index index;
@@ -3521,7 +3361,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
           index.emplace(std::string(n.get_name()), n);
         }
       }
-      std::vector<Edit>     selected;
+      std::vector<Edit> selected;
       std::set<std::string> selected_names;
       std::unordered_map<std::string, std::vector<size_t>> sizing_of;  // electrical sizing: a driver's ladder entries
       for (const auto& edit : candidates) {
@@ -3541,9 +3381,9 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
         }
         if (!trees && electrical) {
           // The smallest drive whose estimated load and slew meet the limits; else the strongest of the ladder.
-          auto        node = index.at(edit.node);
+          auto node = index.at(edit.node);
           const auto* from = combinational(node, cells);
-          const auto  pin  = score.find_label(physical_label(output(node, *from)));
+          const auto pin = score.find_label(physical_label(output(node, *from)));
           if (pin == nullptr || !pin->load_ff) {
             continue;
           }
@@ -3580,26 +3420,25 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
           if (best == nullptr || best->name == from->name) {
             continue;
           }
-          auto pick   = edit;
+          auto pick = edit;
           pick.master = best->name;
           selected.push_back(pick);
           selected_names.insert(key);
           continue;
         }
         if (!trees) {
-          auto        node = index.at(edit.node);
+          auto node = index.at(edit.node);
           const auto* from = combinational(node, cells);
-          const auto& to   = cells.at(edit.master);
-          const auto  pin  = score.find_label(physical_label(output(node, *from)));
+          const auto& to = cells.at(edit.master);
+          const auto pin = score.find_label(physical_label(output(node, *from)));
           if (pin == nullptr || !pin->load_ff) {
             continue;
           }
-          const auto&  feedback     = *pin;
-          const double slack_ps     = feedback.slack.value_or(0) * score.time_unit_ps;
-          const bool   recover_area = slack_ps > 0 && drive_stress(*from, feedback, score.time_unit_ps) <= 1;
+          const auto& feedback = *pin;
+          const double slack_ps = feedback.slack.value_or(0) * score.time_unit_ps;
+          const bool recover_area = slack_ps > 0 && drive_stress(*from, feedback, score.time_unit_ps) <= 1;
           if (recover_area) {
-            if (to.area >= from->area || -edit.gain_ps > .5 * slack_ps
-                || (to.max_capacitance_ff && *feedback.load_ff > *to.max_capacitance_ff)) {
+            if (to.area >= from->area || -edit.gain_ps > .5 * slack_ps || (to.max_capacitance_ff && *feedback.load_ff > *to.max_capacitance_ff)) {
               continue;
             }
           } else if (edit.gain_ps <= 1e-6) {
@@ -3623,15 +3462,14 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
         const auto priority = [&](const Edit& edit) {
           auto driver = edit.driver;
           if (driver.empty()) {
-            const auto  found = index.find(edit.node);
-            const auto* cell  = found == index.end() ? nullptr : combinational(found->second, cells);
+            const auto found = index.find(edit.node);
+            const auto* cell = found == index.end() ? nullptr : combinational(found->second, cells);
             if (cell) {
               driver = physical_label(output(found->second, *cell));
             }
           }
-          const auto   pin    = score.find_label(driver);
-          const double slack  = pin == nullptr ? std::numeric_limits<double>::infinity()
-                                               : pin->slack.value_or(std::numeric_limits<double>::infinity());
+          const auto pin = score.find_label(driver);
+          const double slack = pin == nullptr ? std::numeric_limits<double>::infinity() : pin->slack.value_or(std::numeric_limits<double>::infinity());
           // The net's own stress counts its far sinks too (Edit::stress, sink_slew): a strong driver of a 512-load
           // net keeps its output within limits while the sinks see 10x max_transition.
           const double excess = std::max(score.electrical_pin_feedback && pin != nullptr ? std::max(0.0, pin->electrical_excess) : 0.0,
@@ -3674,21 +3512,21 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
           }
           w.EndObject();
         }
-        std::vector<size_t>                              retry;
-        size_t                                           feedback_pruned = 0;
-        bool                                             kept            = false;
-        size_t                                           changed = 0, buffers_added = 0, sequential_drivers = 0;
-        size_t                                           upsized = 0, downsized = 0, same_area = 0;
-        const auto                                       trial_start = std::chrono::steady_clock::now();
+        std::vector<size_t> retry;
+        size_t feedback_pruned = 0;
+        bool kept = false;
+        size_t changed = 0, buffers_added = 0, sequential_drivers = 0;
+        size_t upsized = 0, downsized = 0, same_area = 0;
+        const auto trial_start = std::chrono::steady_clock::now();
         std::vector<std::pair<std::string, std::string>> failures;
-        std::map<std::string, size_t>                    applied_by_reason;
+        std::map<std::string, size_t> applied_by_reason;
         try {
           hhds::GraphLibrary draft;
-          auto               graph = copy_with_callees(draft, *result.placed.graph);
+          auto graph = copy_with_callees(draft, *result.placed.graph);
           if (!graph) {
             throw std::runtime_error("cannot clone electrical sweep");
           }
-          Apply_index              draft_index(*graph, result.placed);
+          Apply_index draft_index(*graph, result.placed);
           std::vector<std::string> changed_names;
           for (const auto i : batch) {
             const auto& edit = selected[i];
@@ -3697,15 +3535,15 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
             }
             try {
               const Buffer* from = trees ? nullptr : combinational(draft_index.nodes.at(edit.node), cells);
-              const auto    tree = apply(*graph, cells, edit, protected_names, result.placed, score, options, tech, &draft_index);
+              const auto tree = apply(*graph, cells, edit, protected_names, result.placed, score, options, tech, &draft_index);
               if (tree) {
                 buffers_added += tree->buffers.size();
               }
               if (from) {  // counted only once apply() succeeded
-                const auto& to  = cells.at(edit.master);
-                upsized        += to.area > from->area;
-                downsized      += to.area < from->area;
-                same_area      += to.area == from->area;
+                const auto& to = cells.at(edit.master);
+                upsized += to.area > from->area;
+                downsized += to.area < from->area;
+                same_area += to.area == from->area;
               }
               changed_names.push_back(edit.node);
               ++changed;
@@ -3725,28 +3563,27 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
             if (options.optimization_multirow_eco) {
               trial_options.multirow_eco = options.optimization_multirow_eco;
             }
-            trial_options.net_weights    = std::move(draft_index.weights);
-            trial_options.previous       = std::make_shared<physical::Floorplan>(result.placed.floorplan);
-            trial_options.changed_cells  = std::move(changed_names);
-            trial_options.output_dir     = directory + "/sweep_" + std::to_string(attempt);
-            trial_options.own_frame      = options.own_frame || options.floorplan.empty();
-            trial_options.floorplan      = directory + "/floorplan.def";
-            auto frame                   = result.placed.floorplan;
-            std::erase_if(frame.components, [](const auto& c) {
-              return c.place.status != Ann_place::Status::FIXED && c.place.status != Ann_place::Status::LOCKED;
-            });
+            trial_options.net_weights = std::move(draft_index.weights);
+            trial_options.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
+            trial_options.changed_cells = std::move(changed_names);
+            trial_options.output_dir = directory + "/sweep_" + std::to_string(attempt);
+            trial_options.own_frame = options.own_frame || options.floorplan.empty();
+            trial_options.floorplan = directory + "/floorplan.def";
+            auto frame = result.placed.floorplan;
+            std::erase_if(frame.components,
+                          [](const auto& c) { return c.place.status != Ann_place::Status::FIXED && c.place.status != Ann_place::Status::LOCKED; });
             for (auto& port : frame.terminals) {
               port.status = Ann_place::Status::FIXED;
             }
             physical::write_def(frame, trial_options.floorplan);
             const auto placement_start = std::chrono::steady_clock::now();
-            auto       owner           = std::make_unique<hhds::GraphLibrary>();
+            auto owner = std::make_unique<hhds::GraphLibrary>();
             require_growth_budget(*graph, trial_options);
-            auto       placed       = place(*graph, *owner, trial_options);
+            auto placed = place(*graph, *owner, trial_options);
             placed.gp_density_weight = result.placed.gp_density_weight;
             const auto timing_start = std::chrono::steady_clock::now();
-            auto       next         = evaluate(placed);
-            const auto timing_done  = std::chrono::steady_clock::now();
+            auto next = evaluate(placed);
+            const auto timing_done = std::chrono::steady_clock::now();
             w.Key("prepare_s");
             w.Double(std::chrono::duration<double>(placement_start - trial_start).count());
             w.Key("placement_rc_s");
@@ -3954,16 +3791,13 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   // Reserve half the shared 24-trial budget for final physical recovery.
   // Every accepted bypass refreshes candidates against the new legal geometry.
   unsigned recovery_attempts = 0, recovery_accepted = 0;
-  size_t   recovery_group = 16;  // candidates removed per trial; halved when a group is refused
+  size_t recovery_group = 16;  // candidates removed per trial; halved when a group is refused
   while (needs_repair() && trial_available() && (scope == Repair_scope::recovery || !score.wns || *score.wns < 0)
          && ((physical_recovery && attempt < 24 && recovery_attempts < 12 && recovery_accepted < 8)
              || (!score.has_pins() && scope != Repair_scope::recovery && attempt < 24 && accepted < 8))) {
-    auto candidates = physical_recovery ? final_buffer_candidates(result.placed,
-                                                                  cells,
-                                                                  protected_names,
-                                                                  tech,
-                                                                  scope == Repair_scope::recovery ? nullptr : &score)
-                                        : edits(*result.placed.graph, cells, score, protected_names, result.placed, options, tech);
+    auto candidates = physical_recovery
+                          ? final_buffer_candidates(result.placed, cells, protected_names, tech, scope == Repair_scope::recovery ? nullptr : &score)
+                          : edits(*result.placed.graph, cells, score, protected_names, result.placed, options, tech);
     if (!physical_recovery) {
       std::erase_if(candidates, [&](const auto& edit) {
         const bool tree = edit.kind == "tree" || edit.kind == "rebuild";
@@ -3979,9 +3813,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       if (!trial_available()) {
         break;
       }
-      const auto key_of = [](const Edit& edit) {
-        return std::format("{}:{}:{}:{}:{}", edit.kind, edit.node, edit.master, edit.fanout, edit.driver);
-      };
+      const auto key_of = [](const Edit& edit) { return std::format("{}:{}:{}:{}:{}", edit.kind, edit.node, edit.master, edit.fanout, edit.driver); };
       std::vector<size_t> group;
       for (size_t next = first; next < candidates.size() && group.size() < (physical_recovery ? recovery_group : 1); ++next) {
         if (!tried.contains(key_of(candidates[next]))) {
@@ -4010,11 +3842,11 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       bool kept = false;
       try {
         hhds::GraphLibrary draft;
-        auto               graph = copy_with_callees(draft, *result.placed.graph);
+        auto graph = copy_with_callees(draft, *result.placed.graph);
         if (!graph) {
           throw std::runtime_error("cannot clone buffer trial");
         }
-        Apply_index              trial_index(*graph, result.placed);
+        Apply_index trial_index(*graph, result.placed);
         std::vector<std::string> changed_names;
         std::optional<Buffer_tree> tree;
         for (const auto member : group) {
@@ -4049,25 +3881,24 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
         if (options.optimization_multirow_eco) {
           trial_options.multirow_eco = options.optimization_multirow_eco;
         }
-        trial_options.net_weights    = std::move(trial_index.weights);
-        trial_options.previous       = std::make_shared<physical::Floorplan>(result.placed.floorplan);
-        trial_options.changed_cells  = std::move(changed_names);
-        trial_options.output_dir     = directory + "/trial_" + std::to_string(attempt);
-        trial_options.own_frame      = options.own_frame || options.floorplan.empty();
-        trial_options.floorplan      = directory + "/floorplan.def";
-        auto floorplan               = result.placed.floorplan;
-        std::erase_if(floorplan.components, [](const auto& c) {
-          return c.place.status != Ann_place::Status::FIXED && c.place.status != Ann_place::Status::LOCKED;
-        });
+        trial_options.net_weights = std::move(trial_index.weights);
+        trial_options.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
+        trial_options.changed_cells = std::move(changed_names);
+        trial_options.output_dir = directory + "/trial_" + std::to_string(attempt);
+        trial_options.own_frame = options.own_frame || options.floorplan.empty();
+        trial_options.floorplan = directory + "/floorplan.def";
+        auto floorplan = result.placed.floorplan;
+        std::erase_if(floorplan.components,
+                      [](const auto& c) { return c.place.status != Ann_place::Status::FIXED && c.place.status != Ann_place::Status::LOCKED; });
         for (auto& terminal : floorplan.terminals) {
           terminal.status = Ann_place::Status::FIXED;
         }
         physical::write_def(floorplan, trial_options.floorplan);
         auto library = std::make_unique<hhds::GraphLibrary>();
         require_growth_budget(*graph, trial_options);
-        auto       placed = place(*graph, *library, trial_options);
+        auto placed = place(*graph, *library, trial_options);
         placed.gp_density_weight = result.placed.gp_density_weight;
-        const auto next   = evaluate(placed);
+        const auto next = evaluate(placed);
         w.Key("delay");
         w.Double(next.delay);
         w.Key("area");
@@ -4096,7 +3927,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       if (!kept && group.size() > 1) {
         // Refused as a group: the same start again with half of it (nothing is marked tried yet).
         recovery_group = std::max<size_t>(1, group.size() / 2);
-        first          = group.front();
+        first = group.front();
       } else if (!(kept && physical_recovery)) {
         tried.insert(key_of(edit));  // as before: every edit tried is remembered, except after a physical recovery's reset
       }
@@ -4149,27 +3980,15 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   prior.Parse(prior_qor.c_str());
   for (const auto* key : {"timing_driven", "resize", "repair", "satlegalize"}) {
     if (prior.HasMember(key) && !qor.HasMember(key) && key != report_key) {
-      qor.AddMember(rapidjson::Value(key, qor.GetAllocator()),
-                    rapidjson::Value(prior[key], qor.GetAllocator()),
-                    qor.GetAllocator());
+      qor.AddMember(rapidjson::Value(key, qor.GetAllocator()), rapidjson::Value(prior[key], qor.GetAllocator()), qor.GetAllocator());
     }
   }
   // Legal repair candidates run zero GP steps; retain the optimization history.
-  for (const auto* key : {"gp_converged",
-                          "gp_overflow",
-                          "gp_iterations",
-                          "gp_total_iterations",
-                          "gp_density_ready_iteration",
-                          "gp_continuation_iteration",
-                          "gp_objective_converged",
-                          "gp_timing_satisfied",
-                          "gp_stop_reason",
-                          "initial_hpwl_um"}) {
+  for (const auto* key : {"gp_converged", "gp_overflow", "gp_iterations", "gp_total_iterations", "gp_density_ready_iteration", "gp_continuation_iteration",
+                          "gp_objective_converged", "gp_timing_satisfied", "gp_stop_reason", "initial_hpwl_um"}) {
     if (prior.HasMember(key)) {
       qor.RemoveMember(key);
-      qor.AddMember(rapidjson::Value(key, qor.GetAllocator()),
-                    rapidjson::Value(prior[key], qor.GetAllocator()),
-                    qor.GetAllocator());
+      qor.AddMember(rapidjson::Value(key, qor.GetAllocator()), rapidjson::Value(prior[key], qor.GetAllocator()), qor.GetAllocator());
     }
   }
   if (accepted > 0 && qor.HasMember("satlegalize") && qor["satlegalize"].IsObject()) {
@@ -4189,10 +4008,8 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   if (qor.HasMember(report_key.c_str())) {
     qor.RemoveMember(report_key.c_str());
   }
-  qor.AddMember(rapidjson::Value(report_key.c_str(), qor.GetAllocator()),
-                rapidjson::Value(repair, qor.GetAllocator()),
-                qor.GetAllocator());
-  rapidjson::StringBuffer                    out;
+  qor.AddMember(rapidjson::Value(report_key.c_str(), qor.GetAllocator()), rapidjson::Value(repair, qor.GetAllocator()), qor.GetAllocator());
+  rapidjson::StringBuffer out;
   rapidjson::Writer<rapidjson::StringBuffer> qw(out);
   qor.Accept(qw);
   result.placed.qor = out.GetString();

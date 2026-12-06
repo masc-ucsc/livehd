@@ -9,14 +9,14 @@
 
 namespace livehd::placement {
 namespace ph = physical;
-Route_capacity::Route_capacity(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Routing_occupancy& obstacles,
-                               Route_capacity_grid grid, const std::function<void()>& checkpoint)
+Route_capacity::Route_capacity(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Routing_occupancy& obstacles, Route_capacity_grid grid,
+                               const std::function<void()>& checkpoint)
     : grid_(std::move(grid)), rules_(tech, fp) {
   if (checkpoint) {
     checkpoint();
   }
-  if (!grid_.bins_x || !grid_.bins_y || grid_.bins_x > 1024 || grid_.bins_y > 1024 || grid_.layers.empty()
-      || !std::isfinite(grid_.max_preroute_fraction) || grid_.max_preroute_fraction < 0 || grid_.max_preroute_fraction > 1) {
+  if (!grid_.bins_x || !grid_.bins_y || grid_.bins_x > 1024 || grid_.bins_y > 1024 || grid_.layers.empty() || !std::isfinite(grid_.max_preroute_fraction)
+      || grid_.max_preroute_fraction < 0 || grid_.max_preroute_fraction > 1) {
     throw std::invalid_argument("invalid route capacity grid");
   }
   for (auto v : {grid_.bounds.xl, grid_.bounds.yl, grid_.bounds.xh, grid_.bounds.yh}) {
@@ -30,9 +30,8 @@ Route_capacity::Route_capacity(const ph::Technology& tech, const ph::Floorplan& 
   const double dx = (grid_.bounds.xh - grid_.bounds.xl) / grid_.bins_x, dy = (grid_.bounds.yh - grid_.bounds.yl) / grid_.bins_y;
   // Metal below the lowest modeled routing layer is pin-access metal and uses
   // no modeled tracks; neither do cuts.
-  const auto   lowest = std::find_if(tech.routing_layers.begin(), tech.routing_layers.end(), [&](const auto& name) {
-    return std::find(grid_.layers.begin(), grid_.layers.end(), name) != grid_.layers.end();
-  });
+  const auto lowest = std::find_if(tech.routing_layers.begin(), tech.routing_layers.end(),
+                                   [&](const auto& name) { return std::find(grid_.layers.begin(), grid_.layers.end(), name) != grid_.layers.end(); });
   if (lowest != tech.routing_layers.end()) {
     ignored_layers_.insert(tech.routing_layers.begin(), lowest);
   }
@@ -44,20 +43,20 @@ Route_capacity::Route_capacity(const ph::Technology& tech, const ph::Floorplan& 
     if (!names.insert(name).second) {
       throw std::invalid_argument("duplicate capacity layer");
     }
-    const auto& layer      = tech.layers.at(name);
-    const bool  horizontal = layer.direction == "HORIZONTAL";
+    const auto& layer = tech.layers.at(name);
+    const bool horizontal = layer.direction == "HORIZONTAL";
     if (!horizontal && layer.direction != "VERTICAL") {
       throw std::invalid_argument("unknown capacity layer direction");
     }
     const auto clearance = rules_.clearance(name);
-    const auto nominal   = ph::wire_width_dbu(layer, fp.dbu);
+    const auto nominal = ph::wire_width_dbu(layer, fp.dbu);
     if (!clearance || !nominal) {
       throw std::invalid_argument("unsupported capacity layer rules");
     }
     const double width = *nominal;
     layers_.emplace(name, Layer_index{cells_.size(), double(*clearance) + width / 2 + 1});
     std::set<int64_t> coordinates;
-    const double      lo = horizontal ? grid_.bounds.yl : grid_.bounds.xl, hi = horizontal ? grid_.bounds.yh : grid_.bounds.xh;
+    const double lo = horizontal ? grid_.bounds.yl : grid_.bounds.xl, hi = horizontal ? grid_.bounds.yh : grid_.bounds.xh;
     for (const auto& t : fp.tracks) {
       if (t.layer != name || t.axis != (horizontal ? "Y" : "X")) {
         continue;
@@ -82,25 +81,23 @@ Route_capacity::Route_capacity(const ph::Technology& tech, const ph::Floorplan& 
           checkpoint();
         }
         Cell cell;
-        cell.bounds
-            = {grid_.bounds.xl + x * dx, grid_.bounds.yl + y * dy, grid_.bounds.xl + (x + 1) * dx, grid_.bounds.yl + (y + 1) * dy};
+        cell.bounds = {grid_.bounds.xl + x * dx, grid_.bounds.yl + y * dy, grid_.bounds.xl + (x + 1) * dx, grid_.bounds.yl + (y + 1) * dy};
         cell.horizontal = horizontal;
-        cell.report     = {name, x, y, 0, 0};
+        cell.report = {name, x, y, 0, 0};
         // All track footprints fit in this envelope. Query the spatial index
         // once per cell instead of repeatedly sorting the same long PG rails
         // for every track. Keep each track's original clearance test below.
-        const ph::Rect envelope{std::max(grid_.bounds.xl, std::floor(cell.bounds.xl) - width / 2),
-                                std::max(grid_.bounds.yl, std::floor(cell.bounds.yl) - width / 2),
-                                std::min(grid_.bounds.xh, std::ceil(cell.bounds.xh) + width / 2),
-                                std::min(grid_.bounds.yh, std::ceil(cell.bounds.yh) + width / 2)};
-        const auto     nearby = obstacles.query(name, envelope, *clearance);
-        const auto     low = horizontal ? cell.bounds.yl : cell.bounds.xl, high = horizontal ? cell.bounds.yh : cell.bounds.xh;
+        const ph::Rect envelope{
+            std::max(grid_.bounds.xl, std::floor(cell.bounds.xl) - width / 2), std::max(grid_.bounds.yl, std::floor(cell.bounds.yl) - width / 2),
+            std::min(grid_.bounds.xh, std::ceil(cell.bounds.xh) + width / 2), std::min(grid_.bounds.yh, std::ceil(cell.bounds.yh) + width / 2)};
+        const auto nearby = obstacles.query(name, envelope, *clearance);
+        const auto low = horizontal ? cell.bounds.yl : cell.bounds.xl, high = horizontal ? cell.bounds.yh : cell.bounds.xh;
         for (auto it = coordinates.lower_bound(std::ceil(low)); it != coordinates.end() && *it < high; ++it) {
           const double c = *it;
-          ph::Shape    footprint{name,
-                              horizontal
-                                     ? ph::Rect{std::floor(cell.bounds.xl), c - width / 2, std::ceil(cell.bounds.xh), c + width / 2}
-                                     : ph::Rect{c - width / 2, std::floor(cell.bounds.yl), c + width / 2, std::ceil(cell.bounds.yh)}};
+          ph::Shape footprint{
+              name, horizontal ? ph::Rect{std::floor(cell.bounds.xl),              c - width / 2, std::ceil(cell.bounds.xh),             c + width / 2}
+                               : ph::Rect{             c - width / 2, std::floor(cell.bounds.yl),             c + width / 2, std::ceil(cell.bounds.yh)}
+          };
           cell.tracks.push_back({footprint, true, false});
         }
         // Visit each obstacle only on tracks whose transverse footprints can
@@ -124,8 +121,7 @@ Route_capacity::Route_capacity(const ph::Technology& tech, const ph::Floorplan& 
           const auto& obstacle = obstacles.at(id).shape;
           const double first = (horizontal ? obstacle.rect.yl : obstacle.rect.xl) - *clearance - width / 2;
           const double last = (horizontal ? obstacle.rect.yh : obstacle.rect.xh) + *clearance + width / 2;
-          auto track = std::lower_bound(cell.tracks.begin(), cell.tracks.end(), first,
-                                        [&](const Track& item, double value) { return center(item) < value; });
+          auto track = std::lower_bound(cell.tracks.begin(), cell.tracks.end(), first, [&](const Track& item, double value) { return center(item) < value; });
           for (; track != cell.tracks.end() && center(*track) <= last; ++track) {
             if (!track->usable) {
               continue;
@@ -191,8 +187,8 @@ void Route_capacity::add_obstructions(const ph::Routing_occupancy& added, const 
     }
   }
 }
-Route_capacity_seed::Route_capacity_seed(const ph::Technology& tech, const ph::Floorplan& fp, Route_capacity_grid grid,
-                                         const ph::Routing_power_grid* pg, const std::function<void()>& checkpoint)
+Route_capacity_seed::Route_capacity_seed(const ph::Technology& tech, const ph::Floorplan& fp, Route_capacity_grid grid, const ph::Routing_power_grid* pg,
+                                         const std::function<void()>& checkpoint)
     : technology_(&tech), signature_(fp) {
   const auto obstacles = ph::routing_occupancy(tech, fp, fp.dbu, checkpoint, pg, ph::Signal_wires::exclude);
   capacity_ = std::make_unique<Route_capacity>(tech, fp, obstacles, std::move(grid), checkpoint);
@@ -201,16 +197,15 @@ Route_capacity_seed::Route_capacity_seed(const ph::Technology& tech, const ph::F
     net.connections.clear();
   }
 }
-std::unique_ptr<Route_capacity> Route_capacity_seed::instantiate(const ph::Technology& tech, const ph::Floorplan& fp,
-                                                                 const Route_capacity_grid& grid,
+std::unique_ptr<Route_capacity> Route_capacity_seed::instantiate(const ph::Technology& tech, const ph::Floorplan& fp, const Route_capacity_grid& grid,
                                                                  const std::function<void()>& checkpoint) const {
   if (checkpoint) {
     checkpoint();
   }
-  if (&tech != technology_ || grid != capacity_->grid_ || fp.dbu != signature_.dbu || fp.die != signature_.die
-      || fp.rows != signature_.rows || fp.tracks != signature_.tracks || fp.terminals != signature_.terminals
-      || fp.vias != signature_.vias || fp.nondefault_rules != signature_.nondefault_rules
-      || !ph::same_supply_wiring(fp.special_nets, signature_.special_nets) || fp.components.size() < signature_.components.size()) {
+  if (&tech != technology_ || grid != capacity_->grid_ || fp.dbu != signature_.dbu || fp.die != signature_.die || fp.rows != signature_.rows
+      || fp.tracks != signature_.tracks || fp.terminals != signature_.terminals || fp.vias != signature_.vias
+      || fp.nondefault_rules != signature_.nondefault_rules || !ph::same_supply_wiring(fp.special_nets, signature_.special_nets)
+      || fp.components.size() < signature_.components.size()) {
     return nullptr;
   }
   for (size_t i = 0; i < signature_.components.size(); ++i) {
@@ -242,19 +237,16 @@ std::unique_ptr<Route_capacity> Route_capacity_seed::instantiate(const ph::Techn
   return result;
 }
 Route_capacity_trial Route_capacity::precheck(const std::vector<ph::Shape>& shapes) const {
-  const auto             count = grid_.bins_x * grid_.bins_y;
+  const auto count = grid_.bins_x * grid_.bins_y;
   Remaining_route_demand empty{std::vector<double>(count, 0), std::vector<double>(count, 0), 1, 1};
-  auto                   trial = check_impl(shapes, empty, false);
+  auto trial = check_impl(shapes, empty, false);
   // Zero demand is only a lower bound, never authorization to reserve tracks.
-  trial.prechecked             = trial.approved;
-  trial.approved               = false;
+  trial.prechecked = trial.approved;
+  trial.approved = false;
   return trial;
 }
-Route_capacity_trial Route_capacity::precheck_demand(const Remaining_route_demand& demand) const {
-  return check_impl({}, demand, false, nullptr, true);
-}
-Route_capacity_trial Route_capacity::check_remaining(const Route_capacity_trial&   preliminary,
-                                                     const Remaining_route_demand& demand) const {
+Route_capacity_trial Route_capacity::precheck_demand(const Remaining_route_demand& demand) const { return check_impl({}, demand, false, nullptr, true); }
+Route_capacity_trial Route_capacity::check_remaining(const Route_capacity_trial& preliminary, const Remaining_route_demand& demand) const {
   if (preliminary.owner != this || preliminary.epoch != epoch_ || !preliminary.prechecked) {
     throw std::invalid_argument("unapproved or stale capacity precheck");
   }
@@ -264,19 +256,19 @@ void Route_capacity::reserve_existing(const std::vector<ph::Shape>& shapes) {
   if (shapes.empty()) {
     return;
   }
-  const auto                   count = grid_.bins_x * grid_.bins_y;
+  const auto count = grid_.bins_x * grid_.bins_y;
   const Remaining_route_demand empty{std::vector<double>(count, 0), std::vector<double>(count, 0), 1, 1};
-  const auto                   trial = check_impl(shapes, empty, true);
+  const auto trial = check_impl(shapes, empty, true);
   if (!trial.legal) {
     throw std::invalid_argument("existing pre-route capacity: " + trial.reason);
   }
   commit(trial);
 }
-Route_capacity_trial Route_capacity::check_impl(const std::vector<ph::Shape>& shapes, const Remaining_route_demand& demand,
-                                                bool existing, const Route_capacity_trial* prechecked, bool demand_only) const {
+Route_capacity_trial Route_capacity::check_impl(const std::vector<ph::Shape>& shapes, const Remaining_route_demand& demand, bool existing,
+                                                const Route_capacity_trial* prechecked, bool demand_only) const {
   Route_capacity_trial out;
-  out.owner       = this;
-  out.epoch       = epoch_;
+  out.owner = this;
+  out.epoch = epoch_;
   const auto fail = [&](const std::string& why) {
     out.reason = why;
     return out;
@@ -307,11 +299,11 @@ Route_capacity_trial Route_capacity::check_impl(const std::vector<ph::Shape>& sh
     }
   }
   const double dx = (grid_.bounds.xh - grid_.bounds.xl) / grid_.bins_x, dy = (grid_.bounds.yh - grid_.bounds.yl) / grid_.bins_y;
-  const auto&  total_h = total_h_;
-  const auto&  total_v = total_v_;
-  std::vector<size_t>                 added(cells_.size(), 0);
+  const auto& total_h = total_h_;
+  const auto& total_v = total_v_;
+  std::vector<size_t> added(cells_.size(), 0);
   std::set<std::pair<size_t, size_t>> additions;
-  bool                                signal_shape = prechecked != nullptr;
+  bool signal_shape = prechecked != nullptr;
   if (prechecked) {
     for (auto [cell, track] : prechecked->additions) {
       ++added[cell];
@@ -333,18 +325,16 @@ Route_capacity_trial Route_capacity::check_impl(const std::vector<ph::Shape>& sh
     if (s.rect.empty() || !grid_.bounds.contains(s.rect)) {
       return fail("capacity shape outside grid");
     }
-    bool        touched = false;
-    const auto& layer   = layers_.at(s.layer);
-    const auto  bin     = [](double v, double lo, double step, size_t n) {
-      return size_t(std::clamp(std::floor((v - lo) / step), 0., double(n - 1)));
-    };
+    bool touched = false;
+    const auto& layer = layers_.at(s.layer);
+    const auto bin = [](double v, double lo, double step, size_t n) { return size_t(std::clamp(std::floor((v - lo) / step), 0., double(n - 1))); };
     const auto xl = bin(s.rect.xl - layer.reach, grid_.bounds.xl, dx, grid_.bins_x);
     const auto xh = bin(s.rect.xh + layer.reach, grid_.bounds.xl, dx, grid_.bins_x);
     const auto yl = bin(s.rect.yl - layer.reach, grid_.bounds.yl, dy, grid_.bins_y);
     const auto yh = bin(s.rect.yh + layer.reach, grid_.bounds.yl, dy, grid_.bins_y);
     for (size_t x = xl; x <= xh; ++x) {
       for (size_t y = yl; y <= yh; ++y) {
-        const auto  i    = layer.start + x * grid_.bins_y + y;
+        const auto i = layer.start + x * grid_.bins_y + y;
         const auto& cell = cells_[i];
         for (size_t t = 0; t < cell.tracks.size(); ++t) {
           const auto& track = cell.tracks[t];
@@ -380,45 +370,28 @@ Route_capacity_trial Route_capacity::check_impl(const std::vector<ph::Shape>& sh
   for (size_t k = 0; k < count; ++k) {
     const auto h = demand.horizontal[k] * demand.horizontal_capacity * dy, v = demand.vertical[k] * demand.vertical_capacity * dx;
     if (!std::isfinite(h) || !std::isfinite(v) || h > total_h[k] + 1e-9 || v > total_v[k] + 1e-9) {
-      out.detail = std::format(
-          "bin=({},{}) horizontal_demand_tracks={} horizontal_usable_tracks={} vertical_demand_tracks={} vertical_usable_tracks={}",
-          k / grid_.bins_y,
-          k % grid_.bins_y,
-          h,
-          total_h[k],
-          v,
-          total_v[k]);
+      out.detail = std::format("bin=({},{}) horizontal_demand_tracks={} horizontal_usable_tracks={} vertical_demand_tracks={} vertical_usable_tracks={}",
+                               k / grid_.bins_y, k % grid_.bins_y, h, total_h[k], v, total_v[k]);
       return fail("remaining RUDY exceeds usable capacity");
     }
   }
   for (size_t i = 0; i < cells_.size(); ++i) {
-    const auto&  c        = cells_[i];
-    const auto   k        = c.report.x * grid_.bins_y + c.report.y;
+    const auto& c = cells_[i];
+    const auto k = c.report.x * grid_.bins_y + c.report.y;
     const double occupied = c.report.reserved_tracks + added[i], usable = c.report.usable_tracks;
     if (!existing && occupied > grid_.max_preroute_fraction * usable + 1e-9) {
-      out.detail = std::format("layer={} bin=({},{}) occupied_tracks={} usable_tracks={} maximum_fraction={}",
-                               c.report.layer,
-                               c.report.x,
-                               c.report.y,
-                               occupied,
-                               usable,
-                               grid_.max_preroute_fraction);
+      out.detail = std::format("layer={} bin=({},{}) occupied_tracks={} usable_tracks={} maximum_fraction={}", c.report.layer, c.report.x, c.report.y, occupied,
+                               usable, grid_.max_preroute_fraction);
       return fail("pre-route capacity fraction");
     }
-    const auto total     = (c.horizontal ? total_h : total_v)[k];
-    const auto remaining = c.horizontal ? demand.horizontal[k] * demand.horizontal_capacity * dy
-                                        : demand.vertical[k] * demand.vertical_capacity * dx;
+    const auto total = (c.horizontal ? total_h : total_v)[k];
+    const auto remaining = c.horizontal ? demand.horizontal[k] * demand.horizontal_capacity * dy : demand.vertical[k] * demand.vertical_capacity * dx;
     // Allocate directional demand proportional to original usable capacity,
     // not leftover capacity; pre-routing cannot move demand out of its layer.
-    const auto share     = total > 0 ? remaining * usable / total : 0.;
+    const auto share = total > 0 ? remaining * usable / total : 0.;
     if (share + occupied > usable + 1e-9) {
-      out.detail = std::format("layer={} bin=({},{}) remaining_demand_tracks={} occupied_tracks={} usable_tracks={}",
-                               c.report.layer,
-                               c.report.x,
-                               c.report.y,
-                               share,
-                               occupied,
-                               usable);
+      out.detail = std::format("layer={} bin=({},{}) remaining_demand_tracks={} occupied_tracks={} usable_tracks={}", c.report.layer, c.report.x, c.report.y,
+                               share, occupied, usable);
       return fail("remaining RUDY plus pre-route exceeds layer capacity");
     }
   }
@@ -429,7 +402,7 @@ Route_capacity_trial Route_capacity::check_impl(const std::vector<ph::Shape>& sh
   } else {
     out.additions.assign(additions.begin(), additions.end());
   }
-  out.legal    = true;
+  out.legal = true;
   out.approved = !demand_only;
   return out;
 }

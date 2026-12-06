@@ -22,10 +22,10 @@ namespace {
 // stamp can describe fewer low lanes (the LRU body's two-bit __hoist0 had a
 // one-bit stamp); making that stamp a new port silently truncates the value.
 int parallel_input_bits(const hhds::Graph& body, const hhds::Pin_class& pin) {
-  namespace gu     = livehd::graph_util;
-  const auto node  = pin.get_master_node();
+  namespace gu = livehd::graph_util;
+  const auto node = pin.get_master_node();
   const bool input = node == body.get_input_node();
-  const auto io    = input ? body.get_io() : (gu::type_op_of(node) == Ntype_op::Sub ? node.get_subnode_io() : nullptr);
+  const auto io = input ? body.get_io() : (gu::type_op_of(node) == Ntype_op::Sub ? node.get_subnode_io() : nullptr);
   if (io) {
     const auto& ports = input ? io->get_input_pin_decls() : io->get_output_pin_decls();
     for (const auto& port : ports) {
@@ -41,13 +41,12 @@ int parallel_input_bits(const hhds::Graph& body, const hhds::Pin_class& pin) {
 // The resulting ordinary instance is replicated with each ordinal, while ABC
 // maps its body once. Index-only expressions stay beside the carry so ordinal
 // specialization can simplify slice masks and reduction routing.
-std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::Graph>&       body,
-                                                   const absl::flat_hash_set<hhds::Port_id>& carry_ports,
+std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::Graph>& body, const absl::flat_hash_set<hhds::Port_id>& carry_ports,
                                                    const absl::flat_hash_set<hhds::Port_id>& index_ports) {
-  namespace gu         = livehd::graph_util;
+  namespace gu = livehd::graph_util;
   const auto propagate = [&](std::vector<hhds::Pin_class> work) {
     absl::flat_hash_set<hhds::Node_class> reached;
-    absl::flat_hash_set<hhds::Pin_class>  visited;
+    absl::flat_hash_set<hhds::Pin_class> visited;
     while (!work.empty()) {
       auto pin = work.back();
       work.pop_back();
@@ -56,8 +55,8 @@ std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::G
       }
       for (const auto& edge : pin.out_edges()) {
         auto node = edge.sink.get_master_node();
-        if (gu::is_builtin_node(node) || gu::is_type_flop(node) || gu::type_op_of(node) == Ntype_op::Latch
-            || gu::type_op_of(node) == Ntype_op::Memory || !reached.insert(node).second) {
+        if (gu::is_builtin_node(node) || gu::is_type_flop(node) || gu::type_op_of(node) == Ntype_op::Latch || gu::type_op_of(node) == Ntype_op::Memory
+            || !reached.insert(node).second) {
           continue;
         }
         // The frontier is this node's DRIVER PINS. Walking its out-edges
@@ -79,10 +78,10 @@ std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::G
       data_inputs.push_back(pin);
     }
   }
-  const auto                            dependent = propagate(std::move(carry_inputs));
-  const auto                            data      = propagate(std::move(data_inputs));
+  const auto dependent = propagate(std::move(carry_inputs));
+  const auto data = propagate(std::move(data_inputs));
   absl::flat_hash_set<hhds::Node_class> selected;
-  std::vector<hhds::Node_class>         nodes;
+  std::vector<hhds::Node_class> nodes;
   for (auto node : body->body().nodes()) {
     if (!gu::is_builtin_node(node) && data.contains(node) && !dependent.contains(node) && gu::type_op_of(node) != Ntype_op::Sub) {
       selected.insert(node);
@@ -93,7 +92,7 @@ std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::G
     return {};
   }
 
-  std::vector<hhds::Pin_class>                 inputs, outputs;
+  std::vector<hhds::Pin_class> inputs, outputs;
   absl::flat_hash_map<hhds::Pin_class, size_t> input_ids, output_ids;
   for (auto node : nodes) {
     for (const auto& in_pin : node.inp_sorted_pins()) {
@@ -111,16 +110,16 @@ std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::G
   if (outputs.empty()) {
     return {};
   }
-  auto*       lib  = body->get_io()->get_library();
+  auto* lib = body->get_io()->get_library();
   std::string name = std::string(body->get_name()) + ".__parallel";
   for (size_t suffix = 1; lib->find_io(name); ++suffix) {
     name = std::string(body->get_name()) + ".__parallel" + std::to_string(suffix);
   }
-  auto             io = lib->create_io(name);
+  auto io = lib->create_io(name);
   std::vector<int> input_widths;
   input_widths.reserve(inputs.size());
   for (size_t i = 0; i < inputs.size(); ++i) {
-    const auto port  = "i" + std::to_string(i);
+    const auto port = "i" + std::to_string(i);
     const auto shape = parallel_input_bits(*body, inputs[i]);
     input_widths.push_back(shape);
     io->add_input(port, static_cast<hhds::Port_id>(i + 1));
@@ -133,9 +132,9 @@ std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::G
     io->set_bits(port, std::max(1, gu::bits_of(outputs[i])));
     io->set_unsign(port, gu::is_unsign(outputs[i]));
   }
-  auto                                                    shared = io->create_graph();
+  auto shared = io->create_graph();
   absl::flat_hash_map<hhds::Node_class, hhds::Node_class> copies;
-  absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class>   pins;
+  absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> pins;
   for (size_t i = 0; i < inputs.size(); ++i) {
     auto pin = shared->get_input_pin("i" + std::to_string(i));
     gu::carry_pin_attrs(inputs[i], pin);
@@ -169,7 +168,7 @@ std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::G
     // separate mutation epochs, so the iterator is not invalidated here.
     for (const auto& in_pin : node.inp_pins_snapshot()) {
       const auto in_drv = in_pin.get_driver_pin();
-      auto       sink   = copies.at(node).create_sink_pin(in_pin.get_port_id());
+      auto sink = copies.at(node).create_sink_pin(in_pin.get_port_id());
       gu::carry_pin_attrs(in_pin, sink);
       driver(in_drv).connect_sink(sink);
     }
@@ -200,12 +199,10 @@ std::shared_ptr<hhds::Graph> extract_parallel_data(const std::shared_ptr<hhds::G
   return shared;
 }
 
-bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                         const absl::flat_hash_set<hhds::Node_class>&     expanded_instances,
-                         const absl::flat_hash_set<hhds::Gid>& parallel_defs, std::string_view from_pass,
-                         Preparation_budget* budget) {
+bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, const absl::flat_hash_set<hhds::Node_class>& expanded_instances,
+                         const absl::flat_hash_set<hhds::Gid>& parallel_defs, std::string_view from_pass, Preparation_budget* budget) {
   namespace gu = livehd::graph_util;
-  std::unordered_set<hhds::Gid>                            visited;
+  std::unordered_set<hhds::Gid> visited;
   std::function<bool(const std::shared_ptr<hhds::Graph>&)> visit = [&](const auto& graph) {
     if (!admit_preparation(budget, "loop-cleanup")) {
       return false;
@@ -314,10 +311,9 @@ bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
         // classic false-cycle cutter inside it.
         livehd::Fold_options fold;
         fold.low_lanes = true;
-        fold.cost      = livehd::Fold_cost::synth;
-        fold.site      = "synth.loop_cleanup";
-        fold.guard
-            = [&](const hhds::Node_class& node) { return !before_expansion.contains(static_cast<uint64_t>(node.get_debug_nid())); };
+        fold.cost = livehd::Fold_cost::synth;
+        fold.site = "synth.loop_cleanup";
+        fold.guard = [&](const hhds::Node_class& node) { return !before_expansion.contains(static_cast<uint64_t>(node.get_debug_nid())); };
         livehd::fold_body(graph, fold);
         Bitwidth{3}.do_trans(graph);
         livehd::fold_body(graph, fold);
@@ -371,8 +367,8 @@ bool cleanup_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
 }
 }  // namespace
 
-bool prepare_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, bool unroll_carry, Loop_preparation& result,
-                         std::string_view from_pass, Preparation_budget* budget) {
+bool prepare_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, bool unroll_carry, Loop_preparation& result, std::string_view from_pass,
+                         Preparation_budget* budget) {
   result = {};
   if (!admit_preparation(budget, "loops", 0)) {
     return false;
@@ -380,7 +376,7 @@ bool prepare_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
   absl::flat_hash_set<hhds::Gid> parallel_defs;
   if (unroll_carry) {
     absl::flat_hash_map<hhds::Gid, absl::flat_hash_set<hhds::Port_id>> carry_ports, index_ports;
-    absl::flat_hash_map<hhds::Gid, std::shared_ptr<hhds::Graph>>       bodies;
+    absl::flat_hash_map<hhds::Gid, std::shared_ptr<hhds::Graph>> bodies;
     for (const auto& graph : graphs) {
       for (auto node : graph->body().nodes()) {
         if (!admit_preparation(budget, "loop-scan")) {
@@ -389,9 +385,9 @@ bool prepare_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
         if (!node.is_loop_subnode() || !node.get_subnode_graph()) {
           continue;
         }
-        auto gid    = node.get_subnode_gid();
+        auto gid = node.get_subnode_gid();
         bodies[gid] = node.get_subnode_graph();
-        auto group  = node.subnode_group();
+        auto group = node.subnode_group();
         for (const auto& carry : group.carries()) {
           carry_ports[gid].insert(carry.input_port());
         }
@@ -448,7 +444,7 @@ bool prepare_loop_bodies(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
             .emit();
         return false;
       }
-      const auto desc    = group.loop();
+      const auto desc = group.loop();
       const bool carried = !group.carries().empty() || (desc->activation_input && desc->next_active_output);
       carried ? ++result.carried : ++result.independent;
       if (!carried || !unroll_carry) {

@@ -61,28 +61,14 @@ const char* defiVia_polygonName(const ::defiVia* obj, int index) { return ((cons
 
 int defiVia_hasViaRule(const ::defiVia* obj) { return ((LefDefParser::defiVia*)obj)->hasViaRule(); }
 
-void defiVia_viaRule(const ::defiVia* obj, char** viaRuleName, int* xSize, int* ySize, char** botLayer, char** cutLayer,
-                     char** topLayer, int* xCutSpacing, int* yCutSpacing, int* xBotEnc, int* yBotEnc, int* xTopEnc, int* yTopEnc) {
-  ((LefDefParser::defiVia*)obj)
-      ->viaRule(viaRuleName,
-                xSize,
-                ySize,
-                botLayer,
-                cutLayer,
-                topLayer,
-                xCutSpacing,
-                yCutSpacing,
-                xBotEnc,
-                yBotEnc,
-                xTopEnc,
-                yTopEnc);
+void defiVia_viaRule(const ::defiVia* obj, char** viaRuleName, int* xSize, int* ySize, char** botLayer, char** cutLayer, char** topLayer, int* xCutSpacing,
+                     int* yCutSpacing, int* xBotEnc, int* yBotEnc, int* xTopEnc, int* yTopEnc) {
+  ((LefDefParser::defiVia*)obj)->viaRule(viaRuleName, xSize, ySize, botLayer, cutLayer, topLayer, xCutSpacing, yCutSpacing, xBotEnc, yBotEnc, xTopEnc, yTopEnc);
 }
 
 int defiVia_hasRowCol(const ::defiVia* obj) { return ((LefDefParser::defiVia*)obj)->hasRowCol(); }
 
-void defiVia_rowCol(const ::defiVia* obj, int* numCutRows, int* numCutCols) {
-  ((LefDefParser::defiVia*)obj)->rowCol(numCutRows, numCutCols);
-}
+void defiVia_rowCol(const ::defiVia* obj, int* numCutRows, int* numCutCols) { ((LefDefParser::defiVia*)obj)->rowCol(numCutRows, numCutCols); }
 
 int defiVia_hasOrigin(const ::defiVia* obj) { return ((LefDefParser::defiVia*)obj)->hasOrigin(); }
 

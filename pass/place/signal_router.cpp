@@ -26,9 +26,8 @@ void apply_signal_route_rules(ph::Floorplan& frame, const Signal_route_geometry&
   }
   frame.nondefault_rules.insert(geometry.nondefault_rules.begin(), geometry.nondefault_rules.end());
 }
-Signal_router::Signal_router(const ph::Technology& tech, const ph::Floorplan& frame, const ph::Routing_occupancy& occupancy,
-                             Signal_route_profile profile, const Pin_escape_guard* pin_escapes,
-                             std::shared_ptr<const Signal_route_domain> domain, std::span<const ph::Route_path> retained,
+Signal_router::Signal_router(const ph::Technology& tech, const ph::Floorplan& frame, const ph::Routing_occupancy& occupancy, Signal_route_profile profile,
+                             const Pin_escape_guard* pin_escapes, std::shared_ptr<const Signal_route_domain> domain, std::span<const ph::Route_path> retained,
                              const ph::Route_width_rules* retained_rules)
     : tech_(tech)
     , profile_(std::move(profile))
@@ -55,8 +54,8 @@ Signal_router::Signal_router(const ph::Technology& tech, const ph::Floorplan& fr
     , domain_(std::move(domain))
     , retained_paths_(retained)
     , retained_rules_(retained_rules) {}
-Signal_router::Signal_router(const Signal_router& other, std::shared_ptr<const Signal_route_domain> domain,
-                             std::span<const ph::Route_path> retained, const ph::Route_width_rules* retained_rules)
+Signal_router::Signal_router(const Signal_router& other, std::shared_ptr<const Signal_route_domain> domain, std::span<const ph::Route_path> retained,
+                             const ph::Route_width_rules* retained_rules)
     : tech_(other.tech_)
     , profile_(other.profile_)
     , frame_(other.frame_)
@@ -67,24 +66,23 @@ Signal_router::Signal_router(const Signal_router& other, std::shared_ptr<const S
     , domain_(std::move(domain))
     , retained_paths_(retained)
     , retained_rules_(retained_rules) {}
-std::string Signal_router::check_domain(const ph::Net& net, const Signal_route_geometry& geometry,
-                                        std::span<const Signal_route_via> prior) const {
+std::string Signal_router::check_domain(const ph::Net& net, const Signal_route_geometry& geometry, std::span<const Signal_route_via> prior) const {
   if (!domain_) {
     return {};
   }
   std::vector<ph::Route_path> retained;
   for (const auto& v : prior) {
     const auto shapes = ph::via_geometry(tech_, frame_, v.via);
-    const auto layer  = std::ranges::find_if(shapes, [&](const auto& s) { return tech_.layers.contains(s.layer); });
+    const auto layer = std::ranges::find_if(shapes, [&](const auto& s) { return tech_.layers.contains(s.layer); });
     if (layer == shapes.end()) {
       return "domain prior via has no metal";
     }
-    auto p                                  = ph::via_path(layer->layer, v.x, v.y, v.via.name);
+    auto p = ph::via_path(layer->layer, v.x, v.y, v.via.name);
     std::get<ph::Route_via>(p.steps.back()) = v.via;
     retained.push_back(std::move(p));
   }
   ph::Route_width_rules combined_rules;
-  const auto*           trial_rules = &geometry.nondefault_rules;
+  const auto* trial_rules = &geometry.nondefault_rules;
   if (retained_rules_ && !retained_rules_->empty()) {
     combined_rules = *retained_rules_;
     for (const auto& [name, widths] : geometry.nondefault_rules) {
@@ -95,27 +93,12 @@ std::string Signal_router::check_domain(const ph::Net& net, const Signal_route_g
     }
     trial_rules = &combined_rules;
   }
-  return validate_signal_route_domain(tech_,
-                                      frame_,
-                                      net,
-                                      geometry.paths,
-                                      *domain_,
-                                      trial_rules,
-                                      components_.get(),
-                                      retained_paths_,
-                                      retained);
+  return validate_signal_route_domain(tech_, frame_, net, geometry.paths, *domain_, trial_rules, components_.get(), retained_paths_, retained);
 }
-ph::Pin_access_result Signal_router::endpoint_access(const ph::Component& cell, const std::string& pin, const ph::Net& net,
-                                                     const Signal_route_limits& limits, Signal_route_trial& trial) const {
-  auto result            = ph::enumerate_pin_access(tech_,
-                                                    frame_,
-                                                    cell,
-                                                    pin,
-                                                    occupancy_,
-                                                    rules_,
-                                                    limits.access_candidates - trial.access_examined,
-                                                    net.name,
-                                                    profile_.access);
+ph::Pin_access_result Signal_router::endpoint_access(const ph::Component& cell, const std::string& pin, const ph::Net& net, const Signal_route_limits& limits,
+                                                     Signal_route_trial& trial) const {
+  auto result
+      = ph::enumerate_pin_access(tech_, frame_, cell, pin, occupancy_, rules_, limits.access_candidates - trial.access_examined, net.name, profile_.access);
   trial.access_examined += result.examined;
   if (domain_) {
     std::erase_if(result.points, [&](const auto& p) {
@@ -128,26 +111,24 @@ ph::Pin_access_result Signal_router::endpoint_access(const ph::Component& cell, 
   }
   return result;
 }
-std::vector<ph::Shape> Signal_router::proposal_shapes(const ph::Net& net, const std::vector<ph::Route_path>& paths,
-                                                      const ph::Route_width_rules* rules) const {
+std::vector<ph::Shape> Signal_router::proposal_shapes(const ph::Net& net, const std::vector<ph::Route_path>& paths, const ph::Route_width_rules* rules) const {
   ph::Net proposed;
   proposed.name = net.name;
   proposed.wires.push_back({"FIXED", paths});
   return ph::route_geometry(tech_, frame_, proposed, false, rules);
 }
-ph::Route_connectivity Signal_router::connectivity(const ph::Net& net, const std::vector<ph::Route_path>& paths,
-                                                   const ph::Route_width_rules* rules) const {
+ph::Route_connectivity Signal_router::connectivity(const ph::Net& net, const std::vector<ph::Route_path>& paths, const ph::Route_width_rules* rules) const {
   auto routed = net;
   routed.wires.push_back({"FIXED", paths});
   return ph::check_route_connectivity(tech_, frame_, routed, components_.get(), rules);
 }
 void Signal_router::add_wire(Signal_route_geometry& geometry, const ph::Shape& metal, std::string taper_rule) const {
-  const bool  horizontal = tech_.layers.at(metal.layer).direction == "HORIZONTAL";
-  const auto& r          = metal.rect;
+  const bool horizontal = tech_.layers.at(metal.layer).direction == "HORIZONTAL";
+  const auto& r = metal.rect;
   geometry.paths.push_back(ph::flush_wire_path(metal, horizontal, std::move(taper_rule)));
   geometry.layer_wire_length_um[metal.layer] += (horizontal ? r.xh - r.xl : r.yh - r.yl) / frame_.dbu;
   // Total in layer order, so it is exactly the sum the per-layer report shows.
-  geometry.wire_length_um                     = 0;
+  geometry.wire_length_um = 0;
   for (const auto& [layer, length] : geometry.layer_wire_length_um) {
     geometry.wire_length_um += length;
   }
@@ -157,7 +138,7 @@ bool Signal_router::Stage_trial::expired() const {
     return false;
   }
   out.work_exhausted = true;
-  out.reason         = "route work budget";
+  out.reason = "route work budget";
   return true;
 }
 bool Signal_router::Stage_trial::used_up() const {
@@ -165,21 +146,20 @@ bool Signal_router::Stage_trial::used_up() const {
     return false;
   }
   out.work_exhausted = true;
-  out.reason         = "route work budget";
+  out.reason = "route work budget";
   return true;
 }
 Signal_route_trial Signal_router::Stage_trial::fail(std::string reason) const {
   out.reason = std::move(reason);
   return out;
 }
-std::string Signal_router::check_prior_cuts(Signal_route_geometry& geometry, std::span<const Signal_route_via> prior,
-                                            const Work_budget& work) const {
+std::string Signal_router::check_prior_cuts(Signal_route_geometry& geometry, std::span<const Signal_route_via> prior, const Work_budget& work) const {
   if (prior.empty()) {
     return {};
   }
   using Key = std::tuple<std::string, ph::Orientation, int64_t, int64_t>;
-  std::set<Key>       previous, seen;
-  ph::Signal_cut_set  cuts(tech_, frame_);
+  std::set<Key> previous, seen;
+  ph::Signal_cut_set cuts(tech_, frame_);
   std::vector<size_t> reused_paths;
   try {
     for (const auto& p : prior) {
@@ -193,7 +173,7 @@ std::string Signal_router::check_prior_cuts(Signal_route_geometry& geometry, std
       }
     }
     for (size_t i = 0; i < geometry.paths.size(); ++i) {
-      const auto&                    path = geometry.paths[i];
+      const auto& path = geometry.paths[i];
       std::optional<ph::Route_point> at;
       for (const auto& step : path.steps) {
         if (work.spend()) {
@@ -237,7 +217,7 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
       return result;
     }
     Signal_router constrained(*this, request.domain ? request.domain : domain_, request.retained_paths, request.retained_rules);
-    auto          nested = request;
+    auto nested = request;
     nested.domain.reset();
     nested.retained_paths = {};
     nested.retained_rules = nullptr;
@@ -259,13 +239,13 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
     result.reason = "alignment layer excluded by routing profile";
     return result;
   }
-  const auto expired   = [&] { return request.limits.work.spend(); };
+  const auto expired = [&] { return request.limits.work.spend(); };
   const auto exhausted = [&] { return request.limits.work.exhausted(); };
   // All proposal strategies require search work. Reject exhausted requests
   // before constructing the whole-frame pin-access guard.
   if (expired()) {
     result.work_exhausted = true;
-    result.reason         = "route work budget";
+    result.reason = "route work budget";
     return result;
   }
   if (!request.limits.patterns) {
@@ -274,27 +254,23 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
   }
   struct Access_exhausted {};
   std::unique_ptr<Pin_escape_guard> local_escapes;
-  const auto*                       escapes         = pin_escapes_;
-  const auto                        prepare_escapes = [&] {
+  const auto* escapes = pin_escapes_;
+  const auto prepare_escapes = [&] {
     if (!escapes) {
       try {
         local_escapes = std::make_unique<Pin_escape_guard>(
-            tech_,
-            frame_,
-            occupancy_,
-            request.limits.access_candidates,
+            tech_, frame_, occupancy_, request.limits.access_candidates,
             [&] {
               if (expired()) {
                 throw Access_exhausted{};
               }
             },
-            profile_.access,
-            &rules_);
+            profile_.access, &rules_);
         escapes = local_escapes.get();
       } catch (const Access_exhausted&) {
         result.candidates.clear();
         result.work_exhausted = true;
-        result.reason         = "pin escape setup work budget";
+        result.reason = "pin escape setup work budget";
         return false;
       }
     }
@@ -307,17 +283,16 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
   if ((request.straight_span || ordinary) && !prepare_escapes()) {
     return result;
   }
-  auto base = !request.sources.empty()
-                  ? propose_join(net, request.limits, request.sources, request.anchors, request.layer_cost, request.prior_vias)
+  auto base = !request.sources.empty()   ? propose_join(net, request.limits, request.sources, request.anchors, request.layer_cost, request.prior_vias)
               : !request.anchors.empty() ? propose_tap(net, request.limits, request.anchors, request.layer_cost, request.prior_vias)
               : request.corridor         ? propose_aligned(net, *request.corridor, request.limits)
               : request.straight_span    ? propose_span_impl(net, request.limits, nullptr, escapes)
               : !request.search_detours && net.connections.size() <= 9 ? propose_simple(net, request.limits)
                                                                        : propose(net, request.limits, request.prior_vias, escapes);
-  result.access_examined      = base.access_examined;
-  result.patterns_examined    = base.patterns_examined;
-  result.work_exhausted       = base.work_exhausted;
-  result.reason               = base.reason;
+  result.access_examined = base.access_examined;
+  result.patterns_examined = base.patterns_examined;
+  result.work_exhausted = base.work_exhausted;
+  result.reason = base.reason;
   result.prior_cut_rejections = base.prior_cut_rejections;
   if (!base.geometry) {
     return result;
@@ -331,12 +306,9 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
       if (result.patterns_examined >= request.limits.patterns || result.work_exhausted) {
         break;
       }
-      auto lifted = propose_aligned_layer(net,
-                                          result.candidates.front(),
-                                          layer,
-                                          {0, request.limits.patterns - result.patterns_examined, request.limits.work});
+      auto lifted = propose_aligned_layer(net, result.candidates.front(), layer, {0, request.limits.patterns - result.patterns_examined, request.limits.work});
       result.patterns_examined += lifted.patterns_examined;
-      result.work_exhausted    |= lifted.work_exhausted;
+      result.work_exhausted |= lifted.work_exhausted;
       if (lifted.geometry) {
         result.candidates.push_back(std::move(*lifted.geometry));
       }
@@ -347,16 +319,16 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
   // The screen records each candidate's exposure, so it must not run as a
   // (non-mutating) erase_if predicate.
   std::string access_rejection;
-  bool        rejected_parallel = false;
-  const auto  rejected          = [&](Signal_route_geometry& candidate) {
+  bool rejected_parallel = false;
+  const auto rejected = [&](Signal_route_geometry& candidate) {
     if (expired()) {
       result.work_exhausted = true;
       return true;
     }
     if (auto error = check_prior_cuts(candidate, request.prior_vias, request.limits.work); !error.empty()) {
-      result.work_exhausted       |= exhausted();
+      result.work_exhausted |= exhausted();
       result.prior_cut_rejections += !result.work_exhausted;
-      access_rejection             = std::move(error);
+      access_rejection = std::move(error);
       return true;
     }
     if (auto error = check_domain(net, candidate, request.prior_vias); !error.empty()) {
@@ -367,7 +339,7 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
     const auto access = escapes->check(shapes, net.name, expired);
     if (!access.legal) {
       result.work_exhausted |= exhausted();
-      access_rejection  = access.reason;
+      access_rejection = access.reason;
       return true;
     }
     for (const auto& shape : shapes) {
@@ -375,8 +347,8 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
       if (layer == tech_.layers.end()) {
         continue;  // Via cuts have no parallel wire coupling.
       }
-      const bool   horizontal = layer->second.direction == "HORIZONTAL";
-      const auto&  r          = shape.rect;
+      const bool horizontal = layer->second.direction == "HORIZONTAL";
+      const auto& r = shape.rect;
       const double lo = horizontal ? r.xl : r.yl, hi = horizontal ? r.xh : r.yh;
       const double side_lo = horizontal ? r.yl : r.xl, side_hi = horizontal ? r.yh : r.xh;
       const double width = side_hi - side_lo;
@@ -388,19 +360,19 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
           result.work_exhausted = true;
           return true;
         }
-        const auto   neighbor = occupancy_.at(id);
-        const auto&  n        = neighbor.shape.rect;
+        const auto neighbor = occupancy_.at(id);
+        const auto& n = neighbor.shape.rect;
         const double nlo = horizontal ? n.xl : n.yl, nhi = horizontal ? n.xh : n.yh;
         const double nslo = horizontal ? n.yl : n.xl, nshi = horizontal ? n.yh : n.xh;
         const double overlap = std::min(hi, nhi) - std::max(lo, nlo);
-        const double gap     = std::max(nslo - side_hi, side_lo - nshi);
+        const double gap = std::max(nslo - side_hi, side_lo - nshi);
         if (overlap <= 0 || gap <= 0 || gap > 2 * width || nhi - nlo < 4 * (nshi - nslo)) {
           continue;
         }
         candidate.parallel_exposure += overlap / gap;
       }
     }
-    const bool reject  = !request.try_hard && candidate.parallel_exposure > request.max_parallel_exposure;
+    const bool reject = !request.try_hard && candidate.parallel_exposure > request.max_parallel_exposure;
     rejected_parallel |= reject;
     return reject;
   };
@@ -423,13 +395,13 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
   return result;
 }
 Signal_route_probe Signal_router::probe_route(const ph::Net& net, const Signal_route_request& request) const {
-  auto               proposals = try_route(net, request);
+  auto proposals = try_route(net, request);
   Signal_route_probe result;
-  result.access_examined   = proposals.access_examined;
+  result.access_examined = proposals.access_examined;
   result.patterns_examined = proposals.patterns_examined;
-  result.work_exhausted    = proposals.work_exhausted;
-  result.budget_exhausted  = result.work_exhausted || proposals.reason.find("budget") != std::string::npos;
-  result.reason            = std::move(proposals.reason);
+  result.work_exhausted = proposals.work_exhausted;
+  result.budget_exhausted = result.work_exhausted || proposals.reason.find("budget") != std::string::npos;
+  result.reason = std::move(proposals.reason);
   if (proposals.candidates.empty()) {
     return result;
   }
@@ -444,18 +416,18 @@ Signal_route_probe Signal_router::probe_route(const ph::Net& net, const Signal_r
       for (const auto& p : request.prior_vias) {
         if (request.limits.work.spend()) {
           result.work_exhausted = result.budget_exhausted = true;
-          result.reason                                   = "route connectivity work budget";
+          result.reason = "route connectivity work budget";
           return result;
         }
         const auto shapes = ph::via_geometry(tech_, frame_, p.via);
-        const auto layer  = std::find_if(tech_.routing_layers.begin(), tech_.routing_layers.end(), [&](const auto& name) {
+        const auto layer = std::find_if(tech_.routing_layers.begin(), tech_.routing_layers.end(), [&](const auto& name) {
           return std::any_of(shapes.begin(), shapes.end(), [&](const auto& shape) { return shape.layer == name; });
         });
         if (layer == tech_.routing_layers.end()) {
           result.reason = "prior via has no routing layer";
           return result;
         }
-        auto path                                  = ph::via_path(*layer, p.x, p.y, p.via.name);
+        auto path = ph::via_path(*layer, p.x, p.y, p.via.name);
         std::get<ph::Route_via>(path.steps.back()) = p.via;
         context_net.wires.push_back({"FIXED", {std::move(path)}});
       }
@@ -471,7 +443,7 @@ Signal_route_probe Signal_router::probe_route(const ph::Net& net, const Signal_r
   }
   if (request.limits.work.spend()) {
     result.work_exhausted = result.budget_exhausted = true;
-    result.reason                                   = "route work budget";
+    result.reason = "route work budget";
     return result;
   }
   result.routable = true;
@@ -485,18 +457,15 @@ Signal_route_trial Signal_router::propose_simple(const ph::Net& net, const Signa
   if (span.geometry || span.work_exhausted || span.patterns_examined >= limits.patterns) {
     return span;
   }
-  auto pattern = propose_pattern_impl(
-      net,
-      {limits.access_candidates - span.access_examined, limits.patterns - span.patterns_examined, limits.work},
-      true);
-  pattern.access_examined   += span.access_examined;
+  auto pattern = propose_pattern_impl(net, {limits.access_candidates - span.access_examined, limits.patterns - span.patterns_examined, limits.work}, true);
+  pattern.access_examined += span.access_examined;
   pattern.patterns_examined += span.patterns_examined;
   return pattern;
 }
-Signal_route_trial Signal_router::propose(const ph::Net& net, const Signal_route_limits& limits,
-                                          std::span<const Signal_route_via> prior, const Pin_escape_guard* guard) const {
+Signal_route_trial Signal_router::propose(const ph::Net& net, const Signal_route_limits& limits, std::span<const Signal_route_via> prior,
+                                          const Pin_escape_guard* guard) const {
   Signal_route_trial result;
-  constexpr size_t   stages = 3;
+  constexpr size_t stages = 3;
   for (size_t i = 0; i < stages; ++i) {
     if (result.geometry || result.work_exhausted) {
       break;
@@ -504,64 +473,61 @@ Signal_route_trial Signal_router::propose(const ph::Net& net, const Signal_route
     const auto remaining_stages = stages - i;
     // Reserve work and access enumeration for every remaining strategy. Any
     // unused allowance carries forward; the net's total limits never grow.
-    const auto work             = (limits.patterns - result.patterns_examined) / remaining_stages;
-    const auto access           = (limits.access_candidates - result.access_examined) / remaining_stages;
-    auto       slice            = limits;  // the caller's limits (maze_labels included), with this stage's share of work
-    slice.access_candidates     = access;
-    slice.patterns              = work;
-    auto next                   = i == 0   ? (guard ? propose_span_impl(net, slice, nullptr, guard) : propose_span(net, slice))
-                                  : i == 1 ? propose_pattern(net, slice)
-                                           : propose_maze(net, slice, prior);
+    const auto work = (limits.patterns - result.patterns_examined) / remaining_stages;
+    const auto access = (limits.access_candidates - result.access_examined) / remaining_stages;
+    auto slice = limits;  // the caller's limits (maze_labels included), with this stage's share of work
+    slice.access_candidates = access;
+    slice.patterns = work;
+    auto next = i == 0   ? (guard ? propose_span_impl(net, slice, nullptr, guard) : propose_span(net, slice))
+                : i == 1 ? propose_pattern(net, slice)
+                         : propose_maze(net, slice, prior);
     if (i != 2 && next.geometry) {
       if (auto error = check_prior_cuts(*next.geometry, prior, limits.work); !error.empty()) {
         next.geometry.reset();
-        next.reason                = std::move(error);
-        next.work_exhausted       |= limits.work.exhausted();
+        next.reason = std::move(error);
+        next.work_exhausted |= limits.work.exhausted();
         next.prior_cut_rejections += !next.work_exhausted;
       }
     }
     if (i != 2 && next.geometry && guard) {  // an access-damaging span/pattern candidate: try the remaining strategies
       const auto expired = [&] { return limits.work.spend(); };
-      const auto verdict
-          = guard->check(proposal_shapes(net, next.geometry->paths, &next.geometry->nondefault_rules), net.name, expired);
+      const auto verdict = guard->check(proposal_shapes(net, next.geometry->paths, &next.geometry->nondefault_rules), net.name, expired);
       if (!verdict.legal) {
         next.geometry.reset();
-        next.reason          = "escape: " + verdict.reason;
+        next.reason = "escape: " + verdict.reason;
         next.work_exhausted |= limits.work.exhausted();
       }
     }
-    next.access_examined      += result.access_examined;
-    next.patterns_examined    += result.patterns_examined;
+    next.access_examined += result.access_examined;
+    next.patterns_examined += result.patterns_examined;
     next.prior_cut_rejections += result.prior_cut_rejections;
-    result                     = std::move(next);
+    result = std::move(next);
   }
   return result;
 }
-Signal_route_trial Signal_router::propose_aligned(const ph::Net& net, const ph::Shape& corridor,
-                                                  const Signal_route_limits& limits) const {
+Signal_route_trial Signal_router::propose_aligned(const ph::Net& net, const ph::Shape& corridor, const Signal_route_limits& limits) const {
   auto direct = propose_straight(net, corridor, limits);
   if (direct.geometry || direct.work_exhausted || net.connections.size() != 2 || corridor.layer != profile_.access.escape
       || direct.patterns_examined >= limits.patterns) {
     return direct;
   }
-  auto result
-      = propose_span_impl(net, {limits.access_candidates, limits.patterns - direct.patterns_examined, limits.work}, &corridor);
+  auto result = propose_span_impl(net, {limits.access_candidates, limits.patterns - direct.patterns_examined, limits.work}, &corridor);
   result.patterns_examined += direct.patterns_examined;
   return result;
 }
-Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, const Signal_route_geometry& aligned,
-                                                        const std::string& target, const Signal_route_limits& limits) const {
+Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, const Signal_route_geometry& aligned, const std::string& target,
+                                                        const Signal_route_limits& limits) const {
   Signal_route_trial out;
-  const Stage_trial  stage{out, limits.work};
+  const Stage_trial stage{out, limits.work};
   if (stage.expired()) {
     return out;
   }
   if (!ph::unrouted_signal(net) || net.connections.size() != 2 || aligned.endpoints.size() != 2) {
     return stage.fail("layer lift requires an unwired aligned two-pin signal");
   }
-  const auto& a          = aligned.endpoints[0];
-  const auto& b          = aligned.endpoints[1];
-  const bool  horizontal = a.y == b.y;
+  const auto& a = aligned.endpoints[0];
+  const auto& b = aligned.endpoints[1];
+  const bool horizontal = a.y == b.y;
   if ((a.x == b.x) == horizontal) {
     return stage.fail("layer lift requires distinct aligned endpoints");
   }
@@ -570,21 +536,20 @@ Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, cons
     return stage.fail("unsupported lift layer");
   }
   const auto start = std::find(tech_.routing_layers.begin(), tech_.routing_layers.end(), a.escape.layer);
-  if (start >= end || b.escape.layer != a.escape.layer
-      || tech_.layers.at(target).direction != (horizontal ? "HORIZONTAL" : "VERTICAL")) {
+  if (start >= end || b.escape.layer != a.escape.layer || tech_.layers.at(target).direction != (horizontal ? "HORIZONTAL" : "VERTICAL")) {
     return stage.fail("lift must preserve trunk direction");
   }
   const auto grid_dbu = ph::explicit_manufacturing_grid_dbu(tech_, frame_.dbu);
   if (!grid_dbu) {
     return stage.fail("unsupported manufacturing grid");
   }
-  const double          grid = *grid_dbu;
+  const double grid = *grid_dbu;
   Signal_route_geometry trial;
   trial.endpoints = aligned.endpoints;
   std::vector<ph::Shape> metal;
   struct Via {
     std::string name, lower;
-    int64_t     x, y;
+    int64_t x, y;
   };
   std::vector<Via> vias;
   for (const auto& point : trial.endpoints) {
@@ -600,25 +565,24 @@ Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, cons
     if (!rules_.clearance(*layer)) {
       return stage.fail("unsupported lift rules");
     }
-    const auto&  definition = tech_.layers.at(*layer);
-    const auto   nominal    = ph::wire_width_dbu(definition, frame_.dbu);
-    const double area       = definition.rules.area * frame_.dbu * frame_.dbu;
+    const auto& definition = tech_.layers.at(*layer);
+    const auto nominal = ph::wire_width_dbu(definition, frame_.dbu);
+    const double area = definition.rules.area * frame_.dbu * frame_.dbu;
     if (!nominal || *nominal % (2 * *grid_dbu) || !std::isfinite(area) || area < 0
         || (definition.direction != "HORIZONTAL" && definition.direction != "VERTICAL")) {
       return stage.fail("unsupported lift dimensions");
     }
     const double width = *nominal;
-    const bool   h     = definition.direction == "HORIZONTAL";
-    double       half  = ph::min_area_half_length(width, area, grid);
+    const bool h = definition.direction == "HORIZONTAL";
+    double half = ph::min_area_half_length(width, area, grid);
     for (const auto& size : definition.rules.min_size) {
       half = std::max(half, std::ceil(std::max(size[0], size[1]) * frame_.dbu / (2 * grid)) * grid);
     }
     for (size_t i = 0; i < 2; ++i) {
       const auto& point = trial.endpoints[i];
-      ph::Shape   shape{
-          *layer,
-          h ? ph::Rect{     point.x - half, point.y - width / 2,      point.x + half, point.y + width / 2}
-            : ph::Rect{point.x - width / 2,      point.y - half, point.x + width / 2,      point.y + half}
+      ph::Shape shape{
+          *layer, h ? ph::Rect{     point.x - half, point.y - width / 2,      point.x + half, point.y + width / 2}
+                    : ph::Rect{point.x - width / 2,      point.y - half, point.x + width / 2,      point.y + half}
       };
       if (layer == start && !point.via.empty()) {
         shape.rect = shape.rect.hull(point.escape.rect);
@@ -672,16 +636,7 @@ Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, cons
         }
         ++out.patterns_examined;
         const auto& point = trial.endpoints[i];
-        if (ph::check_signal_via(tech_,
-                                 frame_,
-                                 rules_,
-                                 occupancy_,
-                                 {name},
-                                 point.x,
-                                 point.y,
-                                 {landings[i][l], landings[i][l + 1]},
-                                 net.name)
-                .legal) {
+        if (ph::check_signal_via(tech_, frame_, rules_, occupancy_, {name}, point.x, point.y, {landings[i][l], landings[i][l + 1]}, net.name).legal) {
           vias.push_back({name, landings[i][l].layer, point.x, point.y});
           found = true;
           break;
@@ -715,17 +670,16 @@ Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, cons
   if (stage.expired()) {
     return out;
   }
-  trial.vias   = vias.size();
+  trial.vias = vias.size();
   if (auto error = check_domain(net, trial); !error.empty()) {
     return stage.fail(std::move(error));
   }
   out.geometry = std::move(trial);
   return out;
 }
-Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph::Shape& corridor,
-                                                   const Signal_route_limits& limits) const {
+Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph::Shape& corridor, const Signal_route_limits& limits) const {
   Signal_route_trial out;
-  const Stage_trial  stage{out, limits.work};
+  const Stage_trial stage{out, limits.work};
   if (stage.expired()) {
     return out;
   }
@@ -738,7 +692,7 @@ Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph:
   if (!ph::unrouted_signal(net) || net.connections.size() != 2) {
     return stage.fail("straight route requires an unwired two-pin signal net");
   }
-  const auto layer     = tech_.layers.find(corridor.layer);
+  const auto layer = tech_.layers.find(corridor.layer);
   const auto clearance = rules_.clearance(corridor.layer);
   if (layer == tech_.layers.end() || !clearance) {
     return stage.fail("unsupported straight-route layer");
@@ -748,11 +702,11 @@ Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph:
     return stage.fail("missing route direction");
   }
   const double half = layer->second.width * frame_.dbu / 2;
-  const auto&  r    = corridor.rect;
-  const double x1   = horizontal ? r.xl + half : (r.xl + r.xh) / 2;
-  const double y1   = horizontal ? (r.yl + r.yh) / 2 : r.yl + half;
-  const double x2   = horizontal ? r.xh - half : x1;
-  const double y2   = horizontal ? y1 : r.yh - half;
+  const auto& r = corridor.rect;
+  const double x1 = horizontal ? r.xl + half : (r.xl + r.xh) / 2;
+  const double y1 = horizontal ? (r.yl + r.yh) / 2 : r.yl + half;
+  const double x2 = horizontal ? r.xh - half : x1;
+  const double y2 = horizontal ? y1 : r.yh - half;
   for (double v : {x1, y1, x2, y2}) {
     if (!std::isfinite(v) || std::abs(v) > double(std::numeric_limits<int32_t>::max()) || std::abs(v - std::round(v)) > 1e-6) {
       return stage.fail("straight-route endpoint is not integral DBU");
@@ -764,10 +718,9 @@ Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph:
   Signal_route_geometry geometry;
   geometry.straight_corridor = corridor;
   geometry.paths.push_back({
-      corridor.layer,
-      {},
-      {},
-      {ph::Route_point{std::llround(x1), std::llround(y1), {}}, ph::Route_point{std::llround(x2), std::llround(y2), {}}}
+      corridor.layer, {},
+       {},
+       {ph::Route_point{std::llround(x1), std::llround(y1), {}}, ph::Route_point{std::llround(x2), std::llround(y2), {}}}
   });
   const auto shapes = proposal_shapes(net, geometry.paths);
   if (shapes.size() != 1) {
@@ -789,7 +742,7 @@ Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph:
   }
   // Associate each endpoint with its actual transformed LEF pin, independent
   // of net connection order. Geometry alone does not establish RC pin identity.
-  std::set<size_t>                               used;
+  std::set<size_t> used;
   const std::array<std::pair<double, double>, 2> points{
       {{x1, y1}, {x2, y2}}
   };
@@ -798,9 +751,9 @@ Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph:
     if (pin.instance == "PIN" || cell == components_->end()) {
       return stage.fail("non-cell straight-route endpoint");
     }
-    const auto& c     = *cell->second;
-    const auto& m     = tech_.macros.at(c.macro);
-    const auto  found = m.pins.find(pin.pin);
+    const auto& c = *cell->second;
+    const auto& m = tech_.macros.at(c.macro);
+    const auto found = m.pins.find(pin.pin);
     if (found == m.pins.end()) {
       return stage.fail("unknown straight-route pin");
     }
@@ -814,7 +767,7 @@ Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph:
           continue;
         }
         const auto pin_rect = ph::placed_rect(m, c.place, frame_.dbu, shape.rect);
-        const auto [x, y]   = points[i];
+        const auto [x, y] = points[i];
         if (x < pin_rect.xl || x > pin_rect.xh || y < pin_rect.yl || y > pin_rect.yh) {
           continue;
         }
@@ -832,23 +785,21 @@ Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph:
   if (!connected.connected) {
     return stage.fail(connected.reason);
   }
-  geometry.wire_length_um                       = (x2 - x1 + y2 - y1) / frame_.dbu;
+  geometry.wire_length_um = (x2 - x1 + y2 - y1) / frame_.dbu;
   geometry.layer_wire_length_um[corridor.layer] = geometry.wire_length_um;
   if (auto error = check_domain(net, geometry); !error.empty()) {
     return stage.fail(std::move(error));
   }
-  out.geometry                                  = std::move(geometry);
+  out.geometry = std::move(geometry);
   return out;
 }
 
-Signal_route_trial Signal_router::propose_span(const ph::Net& net, const Signal_route_limits& limits) const {
-  return propose_span_impl(net, limits, nullptr);
-}
-Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Signal_route_limits& limits,
-                                                    const ph::Shape* corridor, const Pin_escape_guard* escapes,
-                                                    std::vector<Signal_route_geometry>* candidates, size_t max_candidates) const {
+Signal_route_trial Signal_router::propose_span(const ph::Net& net, const Signal_route_limits& limits) const { return propose_span_impl(net, limits, nullptr); }
+Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Signal_route_limits& limits, const ph::Shape* corridor,
+                                                    const Pin_escape_guard* escapes, std::vector<Signal_route_geometry>* candidates,
+                                                    size_t max_candidates) const {
   Signal_route_trial out;
-  const Stage_trial  stage{out, limits.work};
+  const Stage_trial stage{out, limits.work};
   if (stage.expired()) {
     return out;
   }
@@ -873,14 +824,12 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
     return stage.fail("unsupported signal width");
   }
   const double wire_width = *escape_width;
-  if (corridor
-      && (corridor->layer != profile_.access.escape || !rules_.rectangle(*corridor).legal
-          || corridor->rect.yh - corridor->rect.yl != wire_width)) {
+  if (corridor && (corridor->layer != profile_.access.escape || !rules_.rectangle(*corridor).legal || corridor->rect.yh - corridor->rect.yl != wire_width)) {
     return stage.fail("invalid aligned " + profile_.access.escape + " corridor");
   }
-  std::set<std::pair<std::string, std::string>>  pins;
+  std::set<std::pair<std::string, std::string>> pins;
   std::vector<std::vector<ph::Pin_access_point>> accesses;
-  std::set<int64_t>                              common_tracks;
+  std::set<int64_t> common_tracks;
   for (const auto& connection : net.connections) {
     if (stage.expired()) {
       return out;
@@ -905,8 +854,8 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
         return true;
       }
       return corridor
-             && (p.escape.rect.xl < corridor->rect.xl || p.escape.rect.xh > corridor->rect.xh
-                 || p.escape.rect.yl != corridor->rect.yl || p.escape.rect.yh != corridor->rect.yh);
+             && (p.escape.rect.xl < corridor->rect.xl || p.escape.rect.xh > corridor->rect.xh || p.escape.rect.yl != corridor->rect.yl
+                 || p.escape.rect.yh != corridor->rect.yh);
     });
     for (const auto& p : result.points) {
       tracks.insert(p.y);
@@ -928,7 +877,7 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
     return stage.fail(error.what());
   }
   std::map<std::string, std::vector<ph::Shape>> via_shapes;
-  ph::Floorplan                                 via_frame;
+  ph::Floorplan via_frame;
   via_frame.dbu = frame_.dbu;
   for (auto y : common_tracks) {
     std::vector<std::vector<const ph::Pin_access_point*>> options;
@@ -941,7 +890,7 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
       }
     }
     std::vector<size_t> choice(options.size(), 0);
-    bool                more = true;
+    bool more = true;
     while (more) {
       if (stage.expired()) {
         return out;
@@ -950,10 +899,10 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
         return stage.fail("pattern budget");
       }
       ++out.patterns_examined;
-      Signal_route_geometry                               trial;
+      Signal_route_geometry trial;
       std::set<std::tuple<int64_t, int64_t, std::string>> unique_vias;
-      std::vector<ph::Rect>                               cuts;
-      ph::Rect                                            span = options[0][choice[0]]->escape.rect;
+      std::vector<ph::Rect> cuts;
+      ph::Rect span = options[0][choice[0]]->escape.rect;
       for (size_t i = 0; i < choice.size(); ++i) {
         const auto& p = *options[i][choice[i]];
         trial.endpoints.push_back(p);
@@ -972,8 +921,8 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
           }
         }
       }
-      bool legal = rules_.rectangle({profile_.access.escape, span}).legal
-                   && (!domain_ || signal_domain_wire(*domain_, tech_, frame_, {profile_.access.escape, span}));
+      bool legal
+          = rules_.rectangle({profile_.access.escape, span}).legal && (!domain_ || signal_domain_wire(*domain_, tech_, frame_, {profile_.access.escape, span}));
       if (legal) {
         for (auto id : occupancy_.query(profile_.access.escape, span, *clearance, net.name)) {
           if (stage.expired()) {
@@ -1009,19 +958,19 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
       }
       if (legal) {
         add_wire(trial, {profile_.access.escape, span});
-        trial.vias              = unique_vias.size();
+        trial.vias = unique_vias.size();
         trial.straight_corridor = ph::Shape{profile_.access.escape, span};
         if (stage.expired()) {
           return out;
         }
         bool preserves_access = true;
         if (auto error = check_domain(net, trial); !error.empty()) {
-          out.reason       = std::move(error);
+          out.reason = std::move(error);
           preserves_access = false;
         }
         if (escapes) {
           const auto access = escapes->check(proposal_shapes(net, trial.paths), net.name, [&] { return stage.expired(); });
-          preserves_access  &= access.legal;
+          preserves_access &= access.legal;
           if (!preserves_access) {
             out.reason = access.reason;
           }
@@ -1053,17 +1002,16 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
   return out.reason.empty() && (!candidates || candidates->empty()) ? stage.fail(profile_.access.escape + " span blocked") : out;
 }
 
-Signal_route_proposals Signal_router::propose_spans(const ph::Net& net, const Signal_route_limits& limits,
-                                                    size_t max_candidates) const {
+Signal_route_proposals Signal_router::propose_spans(const ph::Net& net, const Signal_route_limits& limits, size_t max_candidates) const {
   if (!max_candidates) {
     throw std::invalid_argument("span candidate limit must be positive");
   }
   Signal_route_proposals result;
-  const auto             trial = propose_span_impl(net, limits, nullptr, pin_escapes_, &result.candidates, max_candidates);
-  result.access_examined       = trial.access_examined;
-  result.patterns_examined     = trial.patterns_examined;
-  result.work_exhausted        = trial.work_exhausted;
-  result.reason                = trial.reason;
+  const auto trial = propose_span_impl(net, limits, nullptr, pin_escapes_, &result.candidates, max_candidates);
+  result.access_examined = trial.access_examined;
+  result.patterns_examined = trial.patterns_examined;
+  result.work_exhausted = trial.work_exhausted;
+  result.reason = trial.reason;
   return result;
 }
 
@@ -1072,7 +1020,7 @@ Signal_route_trial Signal_router::propose_pattern(const ph::Net& net, const Sign
 }
 Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const Signal_route_limits& limits, bool simple) const {
   Signal_route_trial out;
-  const Stage_trial  stage{out, limits.work};
+  const Stage_trial stage{out, limits.work};
   if (stage.expired()) {
     return out;
   }
@@ -1091,8 +1039,7 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
   if (!rules_.clearance(profile_.access.escape) || !rules_.clearance(profile_.branch_layer)) {
     return stage.fail("unsupported " + profile_.access.escape + "/" + profile_.branch_layer + " rules");
   }
-  if (tech_.layers.at(profile_.access.escape).direction != "HORIZONTAL"
-      || tech_.layers.at(profile_.branch_layer).direction != "VERTICAL") {
+  if (tech_.layers.at(profile_.access.escape).direction != "HORIZONTAL" || tech_.layers.at(profile_.branch_layer).direction != "VERTICAL") {
     return stage.fail(profile_.access.escape + "/" + profile_.branch_layer + " pattern requires horizontal/vertical layers");
   }
   std::vector<ph::Pin_access_result> accesses(net.connections.size());
@@ -1165,7 +1112,7 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
   if (!escape_width || !branch_width) {
     return stage.fail("unsupported signal width");
   }
-  const double  width2 = *escape_width, width3 = *branch_width;
+  const double width2 = *escape_width, width3 = *branch_width;
   ph::Floorplan via_frame;
   via_frame.dbu = frame_.dbu;
   for (const auto& [name, via] : tech_.vias) {
@@ -1175,7 +1122,7 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
     if (!via.unsupported.empty() || via.shapes.size() != 3) {
       continue;
     }
-    const auto       shapes = ph::via_geometry(tech_, via_frame, {name});
+    const auto shapes = ph::via_geometry(tech_, via_frame, {name});
     const ph::Shape *m2 = nullptr, *m3 = nullptr, *cut = nullptr;
     for (const auto& s : shapes) {
       if (s.layer == profile_.access.escape) {
@@ -1186,8 +1133,7 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
         cut = &s;
       }
     }
-    if (!m2 || !m3 || !cut || m2->rect.yl != -width2 / 2 || m2->rect.yh != width2 / 2 || m3->rect.xl != -width3 / 2
-        || m3->rect.xh != width3 / 2) {
+    if (!m2 || !m3 || !cut || m2->rect.yl != -width2 / 2 || m2->rect.yh != width2 / 2 || m3->rect.xl != -width3 / 2 || m3->rect.xh != width3 / 2) {
       continue;
     }
     // Iterative access combinations keep stack usage independent of fanout.
@@ -1198,14 +1144,14 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
     // the template, net owner, rules and occupancy are unchanged. Bound this
     // request-local cache so high-fanout searches cannot retain unbounded state.
     std::map<std::array<double, 10>, bool> via_checks;
-    std::vector<size_t>                    choice(accesses.size(), 0);
-    bool                                   more = true;
+    std::vector<size_t> choice(accesses.size(), 0);
+    bool more = true;
     while (more) {
       if (stage.expired()) {
         return out;
       }
       std::map<int64_t, ph::Shape> branches;
-      Signal_route_geometry        seed;
+      Signal_route_geometry seed;
       for (size_t i = 0; i < accesses.size(); ++i) {
         const auto& point = accesses[i].points[choice[i]];
         seed.endpoints.push_back(point);
@@ -1224,10 +1170,9 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
             return stage.fail("pattern budget");
           }
           ++out.patterns_examined;
-          auto      landings = branches;
+          auto landings = branches;
           ph::Shape trunk{
-              profile_.branch_layer,
-              {x - width3 / 2, branches.begin()->first + m3->rect.yl, x + width3 / 2, branches.rbegin()->first + m3->rect.yh}
+              profile_.branch_layer, {x - width3 / 2, branches.begin()->first + m3->rect.yl, x + width3 / 2, branches.rbegin()->first + m3->rect.yh}
           };
           if (domain_ && !signal_domain_wire(*domain_, tech_, frame_, trunk)) {
             continue;
@@ -1243,23 +1188,13 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
               legal = false;
               break;
             }
-            const std::array<double, 10> key{double(x),
-                                             double(y),
-                                             landing.rect.xl,
-                                             landing.rect.yl,
-                                             landing.rect.xh,
-                                             landing.rect.yh,
-                                             trunk.rect.xl,
-                                             trunk.rect.yl,
-                                             trunk.rect.xh,
-                                             trunk.rect.yh};
-            const auto                   cached = via_checks.find(key);
-            const bool                   via_legal
-                = cached != via_checks.end()
-                      ? cached->second
-                      : landing.rect.yh - landing.rect.yl == width2
-                            && ph::check_signal_via(tech_, frame_, rules_, occupancy_, {name}, x, y, {landing, trunk}, net.name)
-                                   .legal;
+            const std::array<double, 10> key{double(x),       double(y),     landing.rect.xl, landing.rect.yl, landing.rect.xh,
+                                             landing.rect.yh, trunk.rect.xl, trunk.rect.yl,   trunk.rect.xh,   trunk.rect.yh};
+            const auto cached = via_checks.find(key);
+            const bool via_legal = cached != via_checks.end()
+                                       ? cached->second
+                                       : landing.rect.yh - landing.rect.yl == width2
+                                             && ph::check_signal_via(tech_, frame_, rules_, occupancy_, {name}, x, y, {landing, trunk}, net.name).legal;
             if (cached == via_checks.end() && via_checks.size() < 1024) {
               via_checks.emplace(key, via_legal);
             }
@@ -1282,7 +1217,7 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
           if (!legal) {
             continue;
           }
-          auto                                                trial = seed;
+          auto trial = seed;
           std::set<std::tuple<std::string, int64_t, int64_t>> vias;
           for (const auto& endpoint : trial.endpoints) {
             vias.emplace(endpoint.via, endpoint.x, endpoint.y);
@@ -1305,7 +1240,7 @@ Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const
             add_wire(trial, landing);
           }
           add_wire(trial, trunk);
-          trial.vias           = vias.size();
+          trial.vias = vias.size();
           const auto connected = connectivity(net, trial.paths);
           if (stage.expired()) {
             return out;

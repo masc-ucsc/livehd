@@ -13,7 +13,7 @@ namespace ph = livehd::physical;
 int main(int argc, char** argv) {
   try {
     std::vector<std::string> lefs;
-    std::string              def, output;
+    std::string def, output;
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
       if (i + 1 == argc) {
@@ -32,15 +32,15 @@ int main(int argc, char** argv) {
     if (lefs.empty() || def.empty() || output.empty()) {
       throw std::invalid_argument("usage: routing_geometry --lef tech.lef --lef cells.lef --def design.def --output shapes.json");
     }
-    const auto    tech = ph::read_lef(lefs);
-    const auto    fp   = ph::read_def(def);
+    const auto tech = ph::read_lef(lefs);
+    const auto fp = ph::read_def(def);
     std::ofstream out(output);
     if (!out) {
       throw std::runtime_error("cannot open output: " + output);
     }
-    rapidjson::OStreamWrapper                    stream(out);
+    rapidjson::OStreamWrapper stream(out);
     rapidjson::Writer<rapidjson::OStreamWrapper> w(stream);
-    const auto                                   shapes = [&](const std::vector<ph::Shape>& geometry) {
+    const auto shapes = [&](const std::vector<ph::Shape>& geometry) {
       w.StartArray();
       for (const auto& s : geometry) {
         w.StartArray();

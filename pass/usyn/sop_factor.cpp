@@ -6,13 +6,13 @@
 
 namespace livehd::usyn {
 namespace {
-using Product                 = std::vector<Xsignal>;
-using Products                = std::vector<Product>;
+using Product = std::vector<Xsignal>;
+using Products = std::vector<Product>;
 constexpr uint32_t term_limit = 64, literal_limit = 16, expansion_limit = 256, control_limit = 8;
 
 bool products(const Xag& graph, Xsignal root, Products& terms, Budget& work) {
   std::vector<Xsignal> pending{root};
-  uint32_t             expanded = 0;
+  uint32_t expanded = 0;
   while (!pending.empty()) {
     if (!work.spend() || ++expanded > expansion_limit || terms.size() >= term_limit) {
       return false;
@@ -25,9 +25,9 @@ bool products(const Xag& graph, Xsignal root, Products& terms, Budget& work) {
       pending.push_back(~node.inputs[1]);
       continue;
     }
-    Product              product;
+    Product product;
     std::vector<Xsignal> factors{signal};
-    uint32_t             visits = 0;
+    uint32_t visits = 0;
     while (!factors.empty()) {
       if (!work.spend() || ++visits > expansion_limit) {
         return false;
@@ -47,7 +47,7 @@ bool products(const Xag& graph, Xsignal root, Products& terms, Budget& work) {
     }
     std::sort(product.begin(), product.end());
     product.erase(std::unique(product.begin(), product.end()), product.end());
-    bool    contradictory = false;
+    bool contradictory = false;
     Product normalized;
     for (auto literal : product) {
       if (literal.id == 0) {
@@ -71,9 +71,9 @@ bool products(const Xag& graph, Xsignal root, Products& terms, Budget& work) {
 class Builder {
 public:
   Builder(Xag& target, Budget& budget, uint32_t limit) : graph(target), work(budget), max_nodes(limit) {}
-  bool     refused   = false;
+  bool refused = false;
   uint64_t cofactors = 0;
-  Xsignal  build(const Products& terms, uint32_t depth = 0) {
+  Xsignal build(const Products& terms, uint32_t depth = 0) {
     if (!work.spend(1 + terms.size())) {
       refused = true;
       return {};
@@ -91,14 +91,14 @@ public:
         ++occurrences[literal.id][literal.inverted];
       }
     }
-    Id       control = 0;
+    Id control = 0;
     uint32_t best = 1, both = 0;
     if (depth < control_limit) {
       for (const auto& [id, counts] : occurrences) {
         const auto repeated = counts[0] + counts[1], mixed = std::min(counts[0], counts[1]);
         if (repeated > best || (repeated == best && mixed > both)) {
-          best    = repeated;
-          both    = mixed;
+          best = repeated;
+          both = mixed;
           control = id;
         }
       }
@@ -113,7 +113,7 @@ public:
     Products negative, positive;
     for (const auto& product : terms) {
       Product remainder;
-      bool    found = false, phase = false;
+      bool found = false, phase = false;
       for (auto literal : product) {
         if (literal.id == control) {
           found = true;
@@ -144,10 +144,10 @@ public:
   }
 
 private:
-  Xag&     graph;
-  Budget&  work;
+  Xag& graph;
+  Budget& work;
   uint32_t max_nodes;
-  Xsignal  land(Xsignal a, Xsignal b) {
+  Xsignal land(Xsignal a, Xsignal b) {
     if (!work.spend() || graph.size() >= max_nodes) {
       refused = true;
       return {};
@@ -189,8 +189,8 @@ Sop_result factor_sop(const Xag& source, std::span<const Xsignal> outputs, Budge
       return result;
     }
   }
-  Xag                   candidate = source;
-  Builder               builder(candidate, work, max_nodes);
+  Xag candidate = source;
+  Builder builder(candidate, work, max_nodes);
   std::map<Id, Xsignal> replacements;
   for (auto output : outputs) {
     if (!output.inverted || source.node(output.id).kind != Xag::Kind::and_gate) {
@@ -229,8 +229,8 @@ Sop_result factor_sop(const Xag& source, std::span<const Xsignal> outputs, Budge
     }
   }
   result.cofactors = builder.cofactors;
-  result.graph     = std::move(candidate);
-  result.status    = Status::feasible;
+  result.graph = std::move(candidate);
+  result.status = Status::feasible;
   return result;
 }
 }  // namespace livehd::usyn

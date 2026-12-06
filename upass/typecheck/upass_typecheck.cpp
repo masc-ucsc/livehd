@@ -1,25 +1,23 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_typecheck.hpp"
 
 #include <format>
 
 #include "decl_facts.hpp"
-#include "literal_kind.hpp"
-#include "ssa_demote.hpp"
 #include "diag.hpp"
 #include "hlop/dlop.hpp"
+#include "literal_kind.hpp"
 #include "lnast.hpp"
 #include "op_kind_rules.hpp"
 #include "range_bits.hpp"
+#include "ssa_demote.hpp"
 
 // Registered once here (static-init at link time; alwayslink keeps it alive).
 // depends_on {"attributes"} so the resolver runs attributes first.
 static upass::uPass_plugin plugin_typecheck("typecheck", upass::uPass_wrapper<uPass_typecheck>::get_upass, {"attributes"});
 
-std::string_view uPass_typecheck::ssa_base_name(std::string_view name) const {
-  return upass::ssa_base_name(lm ? lm->get_lnast().get() : nullptr, name);
-}
+std::string_view uPass_typecheck::ssa_base_name(std::string_view name) const { return upass::ssa_base_name(lm ? lm->get_lnast().get() : nullptr, name); }
 
 namespace {
 // The bool<->integer hint (upass::kBoolIntCastHint) after an operator's lead-in.
@@ -77,8 +75,7 @@ uPass_typecheck::Kind uPass_typecheck::kind_of_operand_at_cursor() {
   return kind_of(current_text());
 }
 
-void uPass_typecheck::emit_type_error(std::string_view code, const std::string& msg, std::string_view hint,
-                                      livehd::diag::Span span) {
+void uPass_typecheck::emit_type_error(std::string_view code, const std::string& msg, std::string_view hint, livehd::diag::Span span) {
   // Anchor on the current op/store node when the caller passes no explicit span.
   // current_span() resolves the cursor's def node (or its nearest srcid-bearing
   // ancestor), so the diagnostic gets a file/line even from an operand child.
@@ -89,12 +86,12 @@ void uPass_typecheck::emit_type_error(std::string_view code, const std::string& 
   }
   livehd::diag::sink().emit(livehd::diag::Diagnostic{
       .severity = livehd::diag::Severity::error,
-      .code     = std::string{code},
+      .code = std::string{code},
       .category = "type",
-      .pass     = "upass.typecheck",
-      .message  = msg,
-      .span     = std::move(span),
-      .hint     = std::string{hint},
+      .pass = "upass.typecheck",
+      .message = msg,
+      .span = std::move(span),
+      .hint = std::string{hint},
   });
 }
 
@@ -133,10 +130,9 @@ bool uPass_typecheck::debug_only(std::string_view name) {
       if (parent.is_invalid()) {
         continue;
       }
-      const auto pt       = ln->get_type(parent);
+      const auto pt = ln->get_type(parent);
       const bool is_first = ln->get_first_child(parent) == k;
-      const bool reads_first
-          = Lnast_ntype::is_cassert(pt) || Lnast_ntype::is_if_like(pt) || Lnast_ntype::is_while(pt) || Lnast_ntype::is_stmts(pt);
+      const bool reads_first = Lnast_ntype::is_cassert(pt) || Lnast_ntype::is_if_like(pt) || Lnast_ntype::is_while(pt) || Lnast_ntype::is_stmts(pt);
       if (is_first && !reads_first) {
         continue;  // the definition
       }
@@ -160,7 +156,7 @@ bool uPass_typecheck::debug_only(std::string_view name) {
     const auto dst = ln->get_first_child(use);
     if (Lnast_ntype::is_func_call(t)) {
       const auto callee = dst.is_invalid() ? dst : ln->get_sibling_next(dst);
-      const auto cname  = callee.is_invalid() ? std::string_view{} : ln->get_name(callee);
+      const auto cname = callee.is_invalid() ? std::string_view{} : ln->get_name(callee);
       if (cname == "puts" || cname == "print" || cname == "assert" || cname == "cover") {
         continue;
       }
@@ -170,11 +166,10 @@ bool uPass_typecheck::debug_only(std::string_view name) {
       ok = false;
       break;
     }
-    const bool value_op = Lnast_ntype::is_plus(t) || Lnast_ntype::is_minus(t) || Lnast_ntype::is_mult(t) || Lnast_ntype::is_div(t)
-                          || Lnast_ntype::is_mod(t) || Lnast_ntype::is_eq(t) || Lnast_ntype::is_ne(t) || Lnast_ntype::is_lt(t)
-                          || Lnast_ntype::is_le(t) || Lnast_ntype::is_gt(t) || Lnast_ntype::is_ge(t) || Lnast_ntype::is_log_and(t)
-                          || Lnast_ntype::is_log_or(t) || Lnast_ntype::is_log_not(t) || Lnast_ntype::is_bit_and(t)
-                          || Lnast_ntype::is_bit_or(t) || Lnast_ntype::is_bit_xor(t) || Lnast_ntype::is_bit_not(t)
+    const bool value_op = Lnast_ntype::is_plus(t) || Lnast_ntype::is_minus(t) || Lnast_ntype::is_mult(t) || Lnast_ntype::is_div(t) || Lnast_ntype::is_mod(t)
+                          || Lnast_ntype::is_eq(t) || Lnast_ntype::is_ne(t) || Lnast_ntype::is_lt(t) || Lnast_ntype::is_le(t) || Lnast_ntype::is_gt(t)
+                          || Lnast_ntype::is_ge(t) || Lnast_ntype::is_log_and(t) || Lnast_ntype::is_log_or(t) || Lnast_ntype::is_log_not(t)
+                          || Lnast_ntype::is_bit_and(t) || Lnast_ntype::is_bit_or(t) || Lnast_ntype::is_bit_xor(t) || Lnast_ntype::is_bit_not(t)
                           || Lnast_ntype::is_get_mask(t) || Lnast_ntype::is_store(t);
     if (value_op && !dst.is_invalid() && debug_only(ln->get_name(dst))) {
       continue;
@@ -193,8 +188,7 @@ bool uPass_typecheck::reject_clock_data(std::string_view name, std::string_view 
   if (debug_only(dst)) {
     return false;  // the debug cycle-count view (`assert(clk < 1000)`)
   }
-  emit_type_error("clock-as-data",
-                  std::format("`{}` is a `Clock`, and a Clock is not data ({})", upass::Lnast_manager::user_name(name), what),
+  emit_type_error("clock-as-data", std::format("`{}` is a `Clock`, and a Clock is not data ({})", upass::Lnast_manager::user_name(name), what),
                   "a Clock only drives register clock pins (`clock_pin=clk`) or a child's `Clock` input; use an enable "
                   "for clock-dependent logic");
   return true;
@@ -224,10 +218,9 @@ void uPass_typecheck::require_rule(Lnast_ntype::Lnast_ntype_int op, Bundle& dst,
   }
 }
 
-void uPass_typecheck::require_all(Kind required, Kind result, std::string_view sym, std::string_view code, Bundle& dst,
-                                  upass::Src_span src, bool allow_nil) {
+void uPass_typecheck::require_all(Kind required, Kind result, std::string_view sym, std::string_view code, Bundle& dst, upass::Src_span src, bool allow_nil) {
   bool has_nil = false;
-  bool bad     = false;
+  bool bad = false;
   for (const auto& o : src) {
     const Kind k = kind_of_operand(o);
     if (k == Kind::nil) {
@@ -241,15 +234,12 @@ void uPass_typecheck::require_all(Kind required, Kind result, std::string_view s
     }
   }
   if (has_nil) {
-    emit_type_error("nil-operand",
-                    std::format("`nil` is invalid in operator `{}` (only copy, `==nil`/`!=nil`, and `.[valid]` "
-                                "are allowed)",
-                                sym));
+    emit_type_error("nil-operand", std::format("`nil` is invalid in operator `{}` (only copy, `==nil`/`!=nil`, and `.[valid]` "
+                                               "are allowed)",
+                                               sym));
   } else if (bad) {
     const std::string hint = required == Kind::boolean ? std::string(upass::op_kind::kLogicalOperandHint) : cast_hint();
-    emit_type_error(code,
-                    std::format("operator `{}` requires {} operands ({})", sym, kind_name(required), name_operands(src)),
-                    hint);
+    emit_type_error(code, std::format("operator `{}` requires {} operands ({})", sym, kind_name(required), name_operands(src)), hint);
   }
   set_dst_kind(dst, result);
 }
@@ -294,7 +284,7 @@ void uPass_typecheck::require_shift(std::string_view sym, Bundle& dst, upass::Sr
   // positions (the documented one-hot construction `1 << (1,4,3)`,
   // 04-variables.md). constprop folds the tuple form; a non-integer leaf simply
   // leaves it unresolved. Result is integer. (Only `<<` — not `>>` — per spec.)
-  bool bad     = false;
+  bool bad = false;
   bool has_nil = false;
   for (std::size_t i = 0; i < src.size(); ++i) {
     const Kind k = kind_of_operand(src[i]);
@@ -309,12 +299,9 @@ void uPass_typecheck::require_shift(std::string_view sym, Bundle& dst, upass::Sr
     }
   }
   if (has_nil) {
-    emit_type_error("nil-operand",
-                    std::format("`nil` is invalid in operator `{}` (only copy, `==nil`/`!=nil`, and `.[valid]` are allowed)", sym));
+    emit_type_error("nil-operand", std::format("`nil` is invalid in operator `{}` (only copy, `==nil`/`!=nil`, and `.[valid]` are allowed)", sym));
   } else if (bad) {
-    emit_type_error("type-mismatch-arith",
-                    std::format("operator `{}` requires integer operands ({})", sym, name_operands(src)),
-                    cast_hint());
+    emit_type_error("type-mismatch-arith", std::format("operator `{}` requires integer operands ({})", sym, name_operands(src)), cast_hint());
   }
   set_dst_kind(dst, Kind::integer);
 }
@@ -346,8 +333,8 @@ void uPass_typecheck::require_concat(Bundle& dst, upass::Src_span src) {
   // treats the case as legal ("a bool operand always fits") and emits a 1-bit
   // mask for it. A MULTI-lane packing keeps the strict no-bool<->int rule.
   const bool single_lane = src.size() <= 2;
-  bool       bad         = false;
-  bool       has_nil     = false;
+  bool bad = false;
+  bool has_nil = false;
   for (std::size_t i = 0; i < src.size(); i += 2) {
     const Kind k = kind_of_operand(src[i]);
     if (k == Kind::nil) {
@@ -363,8 +350,7 @@ void uPass_typecheck::require_concat(Bundle& dst, upass::Src_span src) {
   if (has_nil) {
     emit_type_error("nil-operand", "`nil` is invalid in `concat` (only copy, `==nil`/`!=nil`, and `.[valid]` are allowed)");
   } else if (bad) {
-    emit_type_error("type-mismatch-concat",
-                    std::format("`concat` requires integer lanes ({})", name_operands(src)),
+    emit_type_error("type-mismatch-concat", std::format("`concat` requires integer lanes ({})", name_operands(src)),
                     std::format("a lane is an integer bit window (an ordered positional tuple/array lane splices its "
                                 "fields) — no implicit conversion, cast explicitly: {}",
                                 upass::kBoolIntCastHint));
@@ -382,8 +368,8 @@ void uPass_typecheck::require_same(Kind result, std::string_view sym, std::strin
   if (!any_nil) {
     // Operands must share an eq-class: int/bool/string distinct (no implicit
     // conversion); range and tuple inter-compare (flat tuple). unknown unifies.
-    int  seen = -1;
-    bool bad  = false;
+    int seen = -1;
+    bool bad = false;
     for (const auto& o : src) {
       int c = eq_class(kind_of_operand(o));
       if (c >= 0) {
@@ -441,8 +427,7 @@ upass::Vote uPass_typecheck::process_store(std::string_view dst_name, Bundle& ds
   if (cur == Kind::unknown && rhs == Kind::tuple && runner_st != nullptr) {
     const auto& t0 = dst.get_entry(bundle_path::of_string("0")).trivial;
     if (!t0.is_invalid() && t0.is_nil() && !runner_st->nil_seeded.contains(dst_name)) {
-      emit_type_error("nil-shape-infer",
-                      std::format("`{}` was initialized to nil as a scalar; a tuple value cannot re-shape it", dst_name),
+      emit_type_error("nil-shape-infer", std::format("`{}` was initialized to nil as a scalar; a tuple value cannot re-shape it", dst_name),
                       "declare the tuple shape up front (e.g. `mut x = (a=nil, b=nil)`), or use a new variable");
       return Vote::keep;
     }
@@ -458,10 +443,8 @@ upass::Vote uPass_typecheck::process_store(std::string_view dst_name, Bundle& ds
     if (const auto& rb = src.front().bundle; rb) {
       for (const auto& tl : rb->top_levels()) {
         if (!tl.name.empty() && !dst.has_top_named(tl.name)) {
-          emit_type_error(
-              "unknown-field-store",
-              std::format("cannot assign field `{}` to `{}`: it is not part of the destination's shape", tl.name, dst_name),
-              "a tuple assignment only re-binds existing fields; declare the field at the destination's initializer");
+          emit_type_error("unknown-field-store", std::format("cannot assign field `{}` to `{}`: it is not part of the destination's shape", tl.name, dst_name),
+                          "a tuple assignment only re-binds existing fields; declare the field at the destination's initializer");
           return Vote::keep;
         }
       }
@@ -483,8 +466,7 @@ upass::Vote uPass_typecheck::process_store(std::string_view dst_name, Bundle& ds
     // array (process_set_mask records it). Every other integer RHS — plainly
     // `arr = 5` — stays a type error, or it would silently broadcast the scalar
     // into every lane. Named tuples have no implicit bit order: also rejected.
-    if (cur == Kind::tuple && rhs == Kind::integer && !dst.has_named_top() && !dst.get_attr("__elem_max").is_invalid()
-        && !src.front().name.empty()) {
+    if (cur == Kind::tuple && rhs == Kind::integer && !dst.has_named_top() && !dst.get_attr("__elem_max").is_invalid() && !src.front().name.empty()) {
       const auto it = bitview_tmp_.find(src.front().name);
       if (it != bitview_tmp_.end() && it->second == ssa_base_name(dst_name)) {
         return Vote::keep;
@@ -494,12 +476,9 @@ upass::Vote uPass_typecheck::process_store(std::string_view dst_name, Bundle& ds
     // mismatch has no cast to offer.
     const bool bool_int = (rhs == Kind::boolean && cur == Kind::integer) || (rhs == Kind::integer && cur == Kind::boolean);
     emit_type_error("assign-type-mismatch",
-                    std::format("cannot assign {} value to `{}` (it is {}); a variable's type cannot change",
-                                kind_name(rhs),
-                                upass::Lnast_manager::user_name(dst_name),
-                                kind_name(cur)),
-                    bool_int ? std::format("use a new variable, or cast explicitly: {}", upass::kBoolIntCastHint)
-                             : std::string{"use a new variable"});
+                    std::format("cannot assign {} value to `{}` (it is {}); a variable's type cannot change", kind_name(rhs),
+                                upass::Lnast_manager::user_name(dst_name), kind_name(cur)),
+                    bool_int ? std::format("use a new variable, or cast explicitly: {}", upass::kBoolIntCastHint) : std::string{"use a new variable"});
   }
   return Vote::keep;
 }
@@ -522,13 +501,9 @@ void uPass_typecheck::process_if() {
       }
       Kind k = kind_of_operand_at_cursor();
       if (k == Kind::nil) {
-        emit_type_error("nil-operand",
-                        "`nil` is invalid as a condition (only copy, `==nil`/`!=nil`, `.[valid]`)",
-                        "",
-                        span_from_nid(if_nid));
+        emit_type_error("nil-operand", "`nil` is invalid as a condition (only copy, `==nil`/`!=nil`, `.[valid]`)", "", span_from_nid(if_nid));
       } else if (k != Kind::unknown && k != Kind::boolean) {
-        emit_type_error("cond-not-bool",
-                        std::format("condition must be boolean, got {}", kind_name(k)),
+        emit_type_error("cond-not-bool", std::format("condition must be boolean, got {}", kind_name(k)),
                         k == Kind::integer ? "an integer (e.g. a bit select `x#[0]`) is a value, not a condition — "
                                              "did you mean `!= 0`? (write `if x#[0] != 0`)"
                                            : "compare explicitly, e.g. `if x != 0`",
@@ -549,13 +524,9 @@ void uPass_typecheck::process_while() {
   if (!Lnast_ntype::is_stmts(get_raw_ntype())) {
     Kind k = kind_of_operand_at_cursor();
     if (k == Kind::nil) {
-      emit_type_error("nil-operand",
-                      "`nil` is invalid as a condition (only copy, `==nil`/`!=nil`, `.[valid]`)",
-                      "",
-                      span_from_nid(while_nid));
+      emit_type_error("nil-operand", "`nil` is invalid as a condition (only copy, `==nil`/`!=nil`, `.[valid]`)", "", span_from_nid(while_nid));
     } else if (k != Kind::unknown && k != Kind::boolean) {
-      emit_type_error("cond-not-bool",
-                      std::format("while condition must be boolean, got {}", kind_name(k)),
+      emit_type_error("cond-not-bool", std::format("while condition must be boolean, got {}", kind_name(k)),
                       k == Kind::integer ? "an integer (e.g. a bit select `x#[0]`) is a value, not a condition — "
                                            "did you mean `!= 0`? (write `while x#[0] != 0`)"
                                          : "compare explicitly, e.g. `while x != 0`",
@@ -591,10 +562,8 @@ void uPass_typecheck::process_cassert() {
   if (at_msg) {
     Kind mk = kind_of_operand_at_cursor();
     if (mk != Kind::unknown && mk != Kind::string) {
-      emit_type_error("cassert-msg-not-string",
-                      std::format("cassert message must be a string, got {} (expected string)", kind_name(mk)),
-                      "cassert's second argument is a diagnostic message string; remove it or quote it",
-                      span_from_nid(nid));
+      emit_type_error("cassert-msg-not-string", std::format("cassert message must be a string, got {} (expected string)", kind_name(mk)),
+                      "cassert's second argument is a diagnostic message string; remove it or quote it", span_from_nid(nid));
     }
   }
   move_to_parent();  // restore cursor to the cassert node
@@ -610,8 +579,8 @@ void uPass_typecheck::process_range() {
     return;
   }
   const std::string dst_name{current_text()};
-  bool              has_nil = false;
-  bool              bad     = false;
+  bool has_nil = false;
+  bool bad = false;
   while (move_to_sibling()) {
     const Kind k = kind_of_operand_at_cursor();
     if (k == Kind::nil) {
@@ -731,9 +700,9 @@ upass::Vote uPass_typecheck::process_tuple_add(std::string_view, Bundle& dst, up
 upass::Vote uPass_typecheck::process_tuple_concat(std::string_view, Bundle& dst, upass::Src_span src) {
   // `++` → tuple, or string when every known operand is a string, or range when
   // every known operand is a range (optable.md). Not homogeneity-checked.
-  bool any_known  = false;
+  bool any_known = false;
   bool all_string = true;
-  bool all_range  = true;
+  bool all_range = true;
   for (const auto& o : src) {
     const Kind k = kind_of_operand(o);
     if (k != Kind::unknown) {

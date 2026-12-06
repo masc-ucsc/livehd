@@ -1,6 +1,5 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-#include "option_text.hpp"
 #include "lhd_sim_options.hpp"
 
 #include <algorithm>
@@ -13,6 +12,7 @@
 #include "lhd_kernel_internal.hpp"
 #include "lhd_sim_tune.hpp"
 #include "lhd_tune.hpp"
+#include "option_text.hpp"
 
 namespace lhd {
 
@@ -26,7 +26,6 @@ void add_input(Result& res, const std::string& path) {
     res.inputs.push_back(path);
   }
 }
-
 
 // Replay only the simulation section; explicit --set knobs retain precedence.
 std::optional<sim_tune::Tune_file> load_tune_file(const Options& opts, Result& res) {
@@ -44,7 +43,7 @@ std::optional<sim_tune::Tune_file> load_tune_file(const Options& opts, Result& r
     add_input(res, path);
   }
   std::string err;
-  auto        f = sim_tune::parse_tune_file(livehd::metadata::canonical(*records.front()), err);
+  auto f = sim_tune::parse_tune_file(livehd::metadata::canonical(*records.front()), err);
   if (!f) {
     throw Lhd_error{"config", "simulation tuning metadata: " + err, ""};
   }
@@ -53,7 +52,7 @@ std::optional<sim_tune::Tune_file> load_tune_file(const Options& opts, Result& r
 
 sim_tune::Pins explicit_pins(const Options& opts) {
   std::string err;
-  auto        p = sim_tune::pins_from_sets(opts.sets, err);
+  auto p = sim_tune::pins_from_sets(opts.sets, err);
   if (!err.empty()) {
     throw Lhd_error{"usage", std::format("--set {}", err), ""};
   }
@@ -65,18 +64,18 @@ sim_tune::Pins explicit_pins(const Options& opts) {
 // ---- option grammar ---------------------------------------------------------------
 
 std::pair<std::string, std::string> sim_set_value_error(const Sim_set_option& opt, std::string_view value) {
-  using K        = Sim_set_option::Kind;
+  using K = Sim_set_option::Kind;
   const auto bad = [&](std::string_view expects, std::string hint = {}) {
     return std::pair{std::format("--set/--config sim.{} expects {}, got '{}'", opt.name, expects, value), std::move(hint)};
   };
   switch (opt.kind) {
-    case K::boolean: return str_tools::parse_bool(value).has_value() ? std::pair<std::string, std::string>{} : bad("true|false");
+    case K::boolean    : return str_tools::parse_bool(value).has_value() ? std::pair<std::string, std::string>{} : bad("true|false");
     case K::non_neg_num: {
       // The numeric checkpoint knobs must be non-negative numbers, else a typo
       // would silently reach the driver as 0 (checkpoint every cycle).
       const std::string v{value};
-      errno               = 0;
-      char*        endp   = nullptr;
+      errno = 0;
+      char* endp = nullptr;
       const double parsed = std::strtod(v.c_str(), &endp);
       if (v.empty() || endp == v.c_str() || *endp != '\0' || parsed < 0.0 || errno == ERANGE) {
         return bad("a non-negative number");
@@ -85,16 +84,14 @@ std::pair<std::string, std::string> sim_set_value_error(const Sim_set_option& op
     }
     case K::bool_or_file:
     case K::path        : return {};
-    case K::backend:
-      return livehd::sim::parse_tune_backend(value).ok ? std::pair<std::string, std::string>{} : bad("auto|slop|llvm");
-    case K::tri: return livehd::sim::parse_tune_dirty(value).ok ? std::pair<std::string, std::string>{} : bad("auto|on|off");
+    case K::backend     : return livehd::sim::parse_tune_backend(value).ok ? std::pair<std::string, std::string>{} : bad("auto|slop|llvm");
+    case K::tri         : return livehd::sim::parse_tune_dirty(value).ok ? std::pair<std::string, std::string>{} : bad("auto|on|off");
     case K::tune_mode:
-      return value == "auto" || value == "on" || value == "off" ? std::pair<std::string, std::string>{}
-                                                                : bad("auto|on|off (a mode, not a boolean)");
+      return value == "auto" || value == "on" || value == "off" ? std::pair<std::string, std::string>{} : bad("auto|on|off (a mode, not a boolean)");
     case K::fence:
-      return livehd::sim::parse_tune_fence(value).ok ? std::pair<std::string, std::string>{}
-                                                     : bad("auto|none|N (N a whole number in [0, 1048576])",
-                                                           "`none` fences nothing; `0` fences every single-use module");
+      return livehd::sim::parse_tune_fence(value).ok
+                 ? std::pair<std::string, std::string>{}
+                 : bad("auto|none|N (N a whole number in [0, 1048576])", "`none` fences nothing; `0` fences every single-use module");
     case K::num_or_auto:
       return livehd::sim::parse_tune_live_words(value).ok
                  ? std::pair<std::string, std::string>{}
@@ -122,23 +119,23 @@ std::optional<std::pair<std::string, std::string>> renamed_sim_set(std::string_v
 
 std::vector<std::pair<std::string, std::string>> sim_tune_codegen_labels(const Options& opts, Result& res) {
   Tune_vector v;
-  bool        partition_auto = false;
-  bool        dirty_pinned   = false;  // sim.tune.dirty itself is pinned (explicit or tune file), not only the fence
+  bool partition_auto = false;
+  bool dirty_pinned = false;  // sim.tune.dirty itself is pinned (explicit or tune file), not only the fence
   if (opts.sim_tune.resolved) {
-    v              = Tune_vector{opts.sim_tune.dirty, opts.sim_tune.fence, opts.sim_tune.live_words, opts.sim_tune.llvm};
+    v = Tune_vector{opts.sim_tune.dirty, opts.sim_tune.fence, opts.sim_tune.live_words, opts.sim_tune.llvm};
     partition_auto = opts.sim_tune.partition_auto;
-    dirty_pinned   = !partition_auto;  // (the resolved vector keeps no per-knob source)
+    dirty_pinned = !partition_auto;  // (the resolved vector keeps no per-knob source)
     // The session already read the file; the compile phase reset the inputs.
     for (const auto& path : opts.metadata_files) {
       add_input(res, path);
     }
   } else {
     // `lhd compile --emit-dir sim:`: no workdir tune store; explicit > file > default.
-    const auto f   = load_tune_file(opts, res);
-    const auto r   = sim_tune::resolve(explicit_pins(opts), f ? f->pins : sim_tune::Pins{}, std::nullopt);
-    v              = r.v;
+    const auto f = load_tune_file(opts, res);
+    const auto r = sim_tune::resolve(explicit_pins(opts), f ? f->pins : sim_tune::Pins{}, std::nullopt);
+    v = r.v;
     partition_auto = r.dirty == sim_tune::Source::dflt && r.fence == sim_tune::Source::dflt;
-    dirty_pinned   = r.dirty != sim_tune::Source::dflt;
+    dirty_pinned = r.dirty != sim_tune::Source::dflt;
   }
   // Unpinned dirty and fence: the generator decides from the design's
   // dirty partition (inou.cgen.sim auto-dirty rule). The dirty gating itself

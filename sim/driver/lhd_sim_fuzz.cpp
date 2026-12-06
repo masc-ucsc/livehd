@@ -1,9 +1,7 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 // The randomized fluid/pipe harness of `lhd sim --set sim.fuzz.lambda=NAME` (lhd_sim_fuzz.hpp).
 
 #include "lhd_sim_fuzz.hpp"
-
-#include "sim_driver_error.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -17,6 +15,7 @@
 #include <string_view>
 
 #include "file_utils.hpp"
+#include "sim_driver_error.hpp"
 
 namespace lhd::sim_fuzz {
 
@@ -27,13 +26,13 @@ namespace {
 // One port leaf of a DUT descriptor (pass/lnast_llvm's <stem>.dut.json).
 struct Leaf {
   std::string name;  // "x", "x.a", "x.b.c"
-  uint32_t    bits = 0;
-  bool        sign = false;
+  uint32_t bits = 0;
+  bool sign = false;
 };
 
 struct Desc {
-  std::string              stem, module;
-  std::vector<Leaf>        ins, outs;  // kind 0 / kind 1
+  std::string stem, module;
+  std::vector<Leaf> ins, outs;  // kind 0 / kind 1
   std::vector<std::string> clocks;
 };
 
@@ -43,7 +42,7 @@ std::vector<Desc> describe_ports(const std::vector<livehd::sim::Dut>& duts) {
   for (const auto& dut : duts) {
     Desc d;
     d.module = dut.module;
-    d.stem   = dut.stem;
+    d.stem = dut.stem;
     d.clocks = dut.clocks;
     for (const auto& f : dut.fields) {
       if (f.kind == Dut_field::input || f.kind == Dut_field::output) {
@@ -71,8 +70,8 @@ const Desc& find_desc(const std::vector<Desc>& descs, const std::string& name, s
     if (tail_of(d.module) == name) {
       if (found != nullptr) {
         throw livehd::sim::Driver_error{livehd::sim::Driver_error_kind::usage,
-                        std::format("--set {}={} is ambiguous: both '{}' and '{}' define it", key, name, found->module, d.module),
-                        std::format("qualify it, e.g. --set {}={}", key, d.module)};
+                                        std::format("--set {}={} is ambiguous: both '{}' and '{}' define it", key, name, found->module, d.module),
+                                        std::format("qualify it, e.g. --set {}={}", key, d.module)};
       }
       found = &d;
     }
@@ -82,21 +81,22 @@ const Desc& find_desc(const std::vector<Desc>& descs, const std::string& name, s
     for (const auto& d : descs) {
       have += (have.empty() ? "" : ", ") + d.module;
     }
-    throw livehd::sim::Driver_error{livehd::sim::Driver_error_kind::usage, std::format("--set {}={}: no simulated lambda by that name (simulated: {})", key, name, have), ""};
+    throw livehd::sim::Driver_error{livehd::sim::Driver_error_kind::usage,
+                                    std::format("--set {}={}: no simulated lambda by that name (simulated: {})", key, name, have), ""};
   }
   return *found;
 }
 
 // A token port: its payload leaves plus the two handshake wires <p>_valid / <p>_retry.
 struct Token_port {
-  std::string       name;
+  std::string name;
   std::vector<Leaf> leaves;
 };
 
 struct Ports {
   std::vector<Token_port> tin, tout;
-  std::vector<Leaf>       plain_in;  // neither a token leaf, nor a handshake wire, nor the reset
-  bool                    reset = false;
+  std::vector<Leaf> plain_in;  // neither a token leaf, nor a handshake wire, nor the reset
+  bool reset = false;
 };
 
 bool has_leaf(const std::vector<Leaf>& v, const std::string& n) {
@@ -114,7 +114,7 @@ std::vector<Leaf> leaves_of(const std::vector<Leaf>& v, const std::string& p) {
 }
 
 Ports classify(const Desc& d) {
-  Ports                 p;
+  Ports p;
   std::set<std::string> used;
   for (const auto& l : d.ins) {
     if (l.name.ends_with("_valid") && l.bits == 1) {
@@ -159,14 +159,12 @@ std::string sanit(std::string_view s) {
 // x.a as a field path of an instance (a component that is not a plain identifier is backticked).
 std::string path_of(std::string_view s) {
   std::string out;
-  size_t      i = 0;
+  size_t i = 0;
   while (i <= s.size()) {
-    const auto end   = std::min(s.find('.', i), s.size());
-    const auto comp  = s.substr(i, end - i);
+    const auto end = std::min(s.find('.', i), s.size());
+    const auto comp = s.substr(i, end - i);
     const bool plain = !comp.empty() && (std::isalpha(static_cast<unsigned char>(comp[0])) != 0 || comp[0] == '_')
-                       && std::all_of(comp.begin(), comp.end(), [](char c) {
-                            return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
-                          });
+                       && std::all_of(comp.begin(), comp.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; });
     out += (out.empty() ? "" : ".") + (plain ? std::string{comp} : std::format("`{}`", comp));
     i = end + 1;
   }
@@ -185,33 +183,30 @@ uint64_t mix64(uint64_t z) {
 uint32_t pipe_latency(const std::vector<std::string>& sources, const std::string& lambda) {
   const std::regex re("\\bpipe\\s*\\[\\s*([0-9]+)\\s*\\]\\s*" + tail_of(lambda) + "\\s*[(<:]");
   for (const auto& s : sources) {
-    const auto  text = livehd::file_utils::read_file(s).value_or(std::string{});
+    const auto text = livehd::file_utils::read_file(s).value_or(std::string{});
     std::smatch m;
     if (std::regex_search(text, m, re)) {
       return static_cast<uint32_t>(std::stoul(m[1].str()));
     }
   }
-  throw livehd::sim::Driver_error{livehd::sim::Driver_error_kind::unsupported,
-                  std::format("sim.fuzz: '{}' has no handshake ports and no literal `pipe[N] {}` declaration in the sources",
-                              lambda,
-                              tail_of(lambda)),
-                  "the harness drives a `fluid` lambda (or x/x_valid/x_retry ports) or a `pipe[N]` lambda with a literal depth"};
+  throw livehd::sim::Driver_error{
+      livehd::sim::Driver_error_kind::unsupported,
+      std::format("sim.fuzz: '{}' has no handshake ports and no literal `pipe[N] {}` declaration in the sources", lambda, tail_of(lambda)),
+      "the harness drives a `fluid` lambda (or x/x_valid/x_retry ports) or a `pipe[N]` lambda with a literal depth"};
 }
 
 class Gen {
 public:
-  Gen(const Config& cfg, const Desc& dut, const Desc& gold)
-      : cfg_(cfg), dut_(dut), gold_(gold), p_(classify(dut)), gp_(classify(gold)) {}
+  Gen(const Config& cfg, const Desc& dut, const Desc& gold) : cfg_(cfg), dut_(dut), gold_(gold), p_(classify(dut)), gp_(classify(gold)) {}
 
   std::string run(const std::vector<std::string>& sources) {
     if (p_.tin.empty() && p_.tout.empty()) {
       if (cfg_.golden.empty()) {
         throw livehd::sim::Driver_error{livehd::sim::Driver_error_kind::usage,
-                        std::format("sim.fuzz.lambda={} has no handshake ports (a `pipe`): it needs a combinational reference",
-                                    cfg_.lambda),
-                        "add --set sim.fuzz.golden=<comb lambda with the same ports>"};
+                                        std::format("sim.fuzz.lambda={} has no handshake ports (a `pipe`): it needs a combinational reference", cfg_.lambda),
+                                        "add --set sim.fuzz.golden=<comb lambda with the same ports>"};
       }
-      mode_    = Mode::pipe;
+      mode_ = Mode::pipe;
       latency_ = pipe_latency(sources, cfg_.lambda);
     } else if (!gp_.tout.empty()) {
       mode_ = Mode::stream;
@@ -227,7 +222,7 @@ private:
 
   void check_golden() const {
     std::string missing;
-    const auto  need = [&](const std::vector<Leaf>& want, const std::vector<Leaf>& have) {
+    const auto need = [&](const std::vector<Leaf>& want, const std::vector<Leaf>& have) {
       for (const auto& l : want) {
         const auto it = std::find_if(have.begin(), have.end(), [&](const Leaf& h) { return h.name == l.name; });
         if (it == have.end() || it->bits != l.bits) {
@@ -238,11 +233,19 @@ private:
     if (mode_ == Mode::stream) {
       for (const auto& t : p_.tin) {
         need(t.leaves, gold_.ins);
-        need({Leaf{t.name + "_valid", 1, false}}, gold_.ins);
+        need(
+            {
+                Leaf{t.name + "_valid", 1, false}
+        },
+            gold_.ins);
       }
       for (const auto& t : p_.tout) {
         need(t.leaves, gold_.outs);
-        need({Leaf{t.name + "_valid", 1, false}}, gold_.outs);
+        need(
+            {
+                Leaf{t.name + "_valid", 1, false}
+        },
+            gold_.outs);
       }
     } else if (mode_ == Mode::comb) {
       for (const auto& t : p_.tin) {
@@ -260,18 +263,15 @@ private:
       }
     }
     if (!missing.empty()) {
-      throw livehd::sim::Driver_error{livehd::sim::Driver_error_kind::usage,
-                      std::format("sim.fuzz.golden={} does not match the ports of {} (missing or of another width: {})",
-                                  gold_.module,
-                                  dut_.module,
-                                  missing),
-                      "the reference takes the same input and output names as the lambda under test"};
+      throw livehd::sim::Driver_error{
+          livehd::sim::Driver_error_kind::usage,
+          std::format("sim.fuzz.golden={} does not match the ports of {} (missing or of another width: {})", gold_.module, dut_.module, missing),
+          "the reference takes the same input and output names as the lambda under test"};
     }
     if (mode_ != Mode::stream && !gold_.clocks.empty()) {
       throw livehd::sim::Driver_error{livehd::sim::Driver_error_kind::usage,
-                      std::format("sim.fuzz.golden={} has state (a clock): a reference without handshake ports must be a `comb`",
-                                  gold_.module),
-                      ""};
+                                      std::format("sim.fuzz.golden={} has state (a clock): a reference without handshake ports must be a `comb`", gold_.module),
+                                      ""};
     }
   }
 
@@ -292,8 +292,7 @@ private:
     const auto& ss = leaf_salt_.at(l.name);
     if (ss.size() == 1) {
       hash_into(ind, idx, ss[0]);
-      line(ind,
-           l.bits == 1 ? std::format("{}.{} = h#[0] == 1", inst, path_of(l.name)) : std::format("{}.{} = h", inst, path_of(l.name)));
+      line(ind, l.bits == 1 ? std::format("{}.{} = h#[0] == 1", inst, path_of(l.name)) : std::format("{}.{} = h", inst, path_of(l.name)));
       return;
     }
     const auto w = "wide_" + sanit(l.name);
@@ -314,17 +313,17 @@ private:
   }
 
   std::string emit() {
-    const uint32_t T  = cfg_.tokens;
+    const uint32_t T = cfg_.tokens;
     const uint32_t VT = static_cast<uint32_t>((uint64_t{cfg_.valid} * 65536) / 100);
     const uint32_t RT = static_cast<uint32_t>((uint64_t{cfg_.retry} * 65536) / 100);
     // A generous budget: the expected cycles per token at this valid/retry rate, plus jitter, plus the drain.
-    const uint64_t per_tok    = 200 / std::max<uint32_t>(cfg_.valid, 1) + 200 / std::max<uint32_t>(100 - cfg_.retry, 1) + 8
+    const uint64_t per_tok = 200 / std::max<uint32_t>(cfg_.valid, 1) + 200 / std::max<uint32_t>(100 - cfg_.retry, 1) + 8
                              + (cfg_.jitter > 0 ? 400 / std::max<uint32_t>(100 - cfg_.jitter, 1) : 0);
     const uint64_t max_cycles = uint64_t{T} * per_tok + 1000;
-    constexpr int  kQuiet     = 128;   // idle cycles after the last input token before the drain ends
-    constexpr int  kStall     = 2000;  // cycles without any token moving: a deadlock
-    const auto     n          = [](const Token_port& t) { return sanit(t.name); };
-    const auto     ref_name   = cfg_.golden.empty() ? cfg_.lambda : cfg_.golden;
+    constexpr int kQuiet = 128;   // idle cycles after the last input token before the drain ends
+    constexpr int kStall = 2000;  // cycles without any token moving: a deadlock
+    const auto n = [](const Token_port& t) { return sanit(t.name); };
+    const auto ref_name = cfg_.golden.empty() ? cfg_.lambda : cfg_.golden;
 
     std::vector<Token_port> inputs = p_.tin;
     if (mode_ == Mode::pipe) {
@@ -360,16 +359,11 @@ private:
     }
 
     line(0, std::format("// Generated by `lhd sim --set sim.fuzz.lambda={}` (3f-fluid subtask I); rewritten on every setup.", cfg_.lambda));
-    line(0,
-         std::format("// Reference: {} ({}). {} token(s) per input, valid {}%, retry {}%, seed {}.",
-                     ref_name,
-                     mode_ == Mode::stream ? "a second instance at another timing"
-                     : mode_ == Mode::comb ? "a comb evaluated per output token"
-                                           : std::format("a comb, {} cycle(s) behind", latency_),
-                     T,
-                     cfg_.valid,
-                     cfg_.retry,
-                     cfg_.seed));
+    line(0, std::format("// Reference: {} ({}). {} token(s) per input, valid {}%, retry {}%, seed {}.", ref_name,
+                        mode_ == Mode::stream ? "a second instance at another timing"
+                        : mode_ == Mode::comb ? "a comb evaluated per output token"
+                                              : std::format("a comb, {} cycle(s) behind", latency_),
+                        T, cfg_.valid, cfg_.retry, cfg_.seed));
     line(0, std::format("const fuzz_dut_unit = import(\"lg:{}\")", dut_.module));
     line(0, std::format("const fuzz_gold_unit = import(\"lg:{}\")", gold_.module));
     line(0, "");
@@ -525,15 +519,9 @@ private:
         }
       }
       for (const auto& t : p_.tout) {
-        const auto ref = [&](const Leaf& l) {
-          return mode_ == Mode::stream ? "e0_" + sanit(l.name) : std::format("gold_{}.{}", n(t), path_of(l.name));
-        };
-        line(3,
-             std::format("fire_{} = dut.{}_valid and not busy_{}{}",
-                         n(t),
-                         path_of(t.name),
-                         n(t),
-                         mode_ == Mode::stream ? std::format(" and cnt_{} != 0", n(t)) : std::string{}));
+        const auto ref = [&](const Leaf& l) { return mode_ == Mode::stream ? "e0_" + sanit(l.name) : std::format("gold_{}.{}", n(t), path_of(l.name)); };
+        line(3, std::format("fire_{} = dut.{}_valid and not busy_{}{}", n(t), path_of(t.name), n(t),
+                            mode_ == Mode::stream ? std::format(" and cnt_{} != 0", n(t)) : std::string{}));
         std::string differ, same, holes;
         for (const auto& l : t.leaves) {
           differ += std::format("{}dut.{} != {}", differ.empty() ? "" : " or ", path_of(l.name), ref(l));
@@ -546,16 +534,10 @@ private:
           line(4, std::format("const exp_{} = {}", sanit(l.name), ref(l)));
         }
         line(4,
-             std::format("puts(\"fluid fuzz: first mismatch on output `{}` of `{}`: token {{n_{}}} (cycle {{cyc}}): {}\")",
-                         t.name,
-                         cfg_.lambda,
-                         n(t),
-                         holes));
-        line(4,
-             std::format("assert({}, \"fluid fuzz: a token of output `{}` differs from the reference (lost, duplicated, "
-                         "reordered or a wrong payload)\")",
-                         same,
-                         t.name));
+             std::format("puts(\"fluid fuzz: first mismatch on output `{}` of `{}`: token {{n_{}}} (cycle {{cyc}}): {}\")", t.name, cfg_.lambda, n(t), holes));
+        line(4, std::format("assert({}, \"fluid fuzz: a token of output `{}` differs from the reference (lost, duplicated, "
+                            "reordered or a wrong payload)\")",
+                            same, t.name));
         line(4, "failed = true");
         line(4, "break");
         line(3, "}");
@@ -622,53 +604,31 @@ private:
     line(1, "}");
     line(1, "if not failed {");
     if (mode_ == Mode::pipe) {
-      line(2,
-           std::format("puts(\"fluid fuzz: `{}`: {} token(s) matched `{}` {} cycle(s) later (seed {})\")",
-                       cfg_.lambda,
-                       T,
-                       ref_name,
-                       latency_,
-                       cfg_.seed));
+      line(2, std::format("puts(\"fluid fuzz: `{}`: {} token(s) matched `{}` {} cycle(s) later (seed {})\")", cfg_.lambda, T, ref_name, latency_, cfg_.seed));
     } else {
       for (const auto& t : p_.tin) {
         line(2, std::format("const taken_{} = k_{}", n(t), n(t)));
         line(2, std::format("puts(\"fluid fuzz: input `{}` of `{}` took {{taken_{}}} of {} token(s)\")", t.name, cfg_.lambda, n(t), T));
-        line(2,
-             std::format("assert(k_{} == {}, \"fluid fuzz: input `{}` did not take every token (a deadlock, or a token never "
-                         "consumed)\")",
-                         n(t),
-                         T,
-                         t.name));
+        line(2, std::format("assert(k_{} == {}, \"fluid fuzz: input `{}` did not take every token (a deadlock, or a token never "
+                            "consumed)\")",
+                            n(t), T, t.name));
       }
       for (const auto& t : p_.tout) {
         if (mode_ == Mode::stream) {
-          line(2,
-               std::format("assert(cnt_{} == 0 and not gold.{}_valid, \"fluid fuzz: output `{}` lost a token the reference "
-                           "produced\")",
-                           n(t),
-                           path_of(t.name),
-                           t.name));
-          line(2,
-               std::format("assert(not dut.{}_valid, \"fluid fuzz: output `{}` presents a token the reference never produced "
-                           "(a duplicate)\")",
-                           path_of(t.name),
-                           t.name));
+          line(2, std::format("assert(cnt_{} == 0 and not gold.{}_valid, \"fluid fuzz: output `{}` lost a token the reference "
+                              "produced\")",
+                              n(t), path_of(t.name), t.name));
+          line(2, std::format("assert(not dut.{}_valid, \"fluid fuzz: output `{}` presents a token the reference never produced "
+                              "(a duplicate)\")",
+                              path_of(t.name), t.name));
         } else {
-          line(2,
-               std::format("assert(n_{} == {}, \"fluid fuzz: output `{}` did not give one token per input token (lost or "
-                           "duplicated)\")",
-                           n(t),
-                           T,
-                           t.name));
+          line(2, std::format("assert(n_{} == {}, \"fluid fuzz: output `{}` did not give one token per input token (lost or "
+                              "duplicated)\")",
+                              n(t), T, t.name));
         }
         line(2, std::format("const total_{} = n_{}", n(t), n(t)));
-        line(2,
-             std::format("puts(\"fluid fuzz: output `{}` of `{}`: {{total_{}}} token(s) matched `{}` (seed {})\")",
-                         t.name,
-                         cfg_.lambda,
-                         n(t),
-                         ref_name,
-                         cfg_.seed));
+        line(2, std::format("puts(\"fluid fuzz: output `{}` of `{}`: {{total_{}}} token(s) matched `{}` (seed {})\")", t.name, cfg_.lambda, n(t), ref_name,
+                            cfg_.seed));
       }
     }
     line(1, "}");
@@ -676,15 +636,15 @@ private:
     return out_;
   }
 
-  const Config&                                cfg_;
-  const Desc&                                  dut_;
-  const Desc&                                  gold_;
-  Ports                                        p_, gp_;
-  Mode                                         mode_    = Mode::stream;
-  uint32_t                                     latency_ = 0;
-  uint64_t                                     salt_n_  = 0;
+  const Config& cfg_;
+  const Desc& dut_;
+  const Desc& gold_;
+  Ports p_, gp_;
+  Mode mode_ = Mode::stream;
+  uint32_t latency_ = 0;
+  uint64_t salt_n_ = 0;
   std::map<std::string, std::vector<uint64_t>> leaf_salt_;
-  std::string                                  out_;
+  std::string out_;
 };
 
 void write_file(const std::string& path, const std::string& text) {
@@ -699,15 +659,13 @@ void write_file(const std::string& path, const std::string& text) {
 
 }  // namespace
 
-std::string harness_path(const std::string& simroot, const Config& cfg) {
-  return std::format("{}/fuzz/fuzz_{}.prp", simroot, sanit(cfg.lambda));
-}
+std::string harness_path(const std::string& simroot, const Config& cfg) { return std::format("{}/fuzz/fuzz_{}.prp", simroot, sanit(cfg.lambda)); }
 
 void write_harness(const std::string& path, const std::vector<livehd::sim::Dut>& duts, const Config& cfg, const std::vector<std::string>& sources) {
-  const auto  descs = describe_ports(duts);
-  const auto& dut   = find_desc(descs, cfg.lambda, "sim.fuzz.lambda");
-  const auto& gold  = cfg.golden.empty() ? dut : find_desc(descs, cfg.golden, "sim.fuzz.golden");
-  Gen         g(cfg, dut, gold);
+  const auto descs = describe_ports(duts);
+  const auto& dut = find_desc(descs, cfg.lambda, "sim.fuzz.lambda");
+  const auto& gold = cfg.golden.empty() ? dut : find_desc(descs, cfg.golden, "sim.fuzz.golden");
+  Gen g(cfg, dut, gold);
   write_file(path, g.run(sources));
 }
 

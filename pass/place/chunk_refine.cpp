@@ -21,21 +21,21 @@ uint64_t number(uint64_t key, double x) { return mix(key, std::bit_cast<uint64_t
 uint64_t text(uint64_t key, std::string_view s) { return hash_util::fnv1a64(s, mix(key, s.size())); }
 using Point = std::array<double, 2>;
 struct Local_net {
-  int                  net;
-  std::vector<int>     pins;
+  int net;
+  std::vector<int> pins;
   std::optional<Point> port;
 };
 }  // namespace
 namespace {
-constexpr char     kSeedMagic[8]  = {'L', 'H', 'C', 'S', 'E', 'E', 'D', '1'};
-constexpr uint32_t kSeedMaxCount  = 1u << 24;  // a sanity bound for a damaged file, far above any plan
+constexpr char kSeedMagic[8] = {'L', 'H', 'C', 'S', 'E', 'E', 'D', '1'};
+constexpr uint32_t kSeedMaxCount = 1u << 24;  // a sanity bound for a damaged file, far above any plan
 template <class T>
 void put_raw(std::string& out, const T& v) {
   out.append(reinterpret_cast<const char*>(&v), sizeof(T));
 }
 struct Reader {
   const std::string& data;
-  size_t             at = 0;
+  size_t at = 0;
   template <class T>
   bool get(T& v) {
     if (at + sizeof(T) > data.size()) {
@@ -79,13 +79,13 @@ Chunk_seed_store::Chunk_seed_store(std::string dir, Mode mode) : dir_(std::move(
     return;
   }
   std::string data;
-  char        buf[1 << 16];
+  char buf[1 << 16];
   for (size_t n; (n = std::fread(buf, 1, sizeof(buf), f)) > 0;) {
     data.append(buf, n);
   }
   std::fclose(f);
-  Reader   in{data};
-  char     magic[8];
+  Reader in{data};
+  char magic[8];
   uint32_t count = 0;
   if (!in.get(magic) || std::memcmp(magic, kSeedMagic, sizeof(magic)) != 0 || !in.get(count) || count > kSeedMaxCount) {
     return;  // not ours, or from another version: start empty
@@ -93,11 +93,11 @@ Chunk_seed_store::Chunk_seed_store(std::string dir, Mode mode) : dir_(std::move(
   std::map<Key, Entry> loaded;
   for (uint32_t i = 0; i < count; ++i) {
     std::string partition, implementation;
-    uint64_t    key = 0;
-    Entry       e;
-    uint32_t    n = 0;
-    if (!in.text(partition) || !in.text(implementation) || !in.get(key) || !in.get(e.shape) || !in.get(e.ports) || !in.get(e.w) || !in.get(e.h)
-        || !in.get(n) || n > (1u << 28) || in.at + size_t(n) * sizeof(double) * 2 > data.size()) {
+    uint64_t key = 0;
+    Entry e;
+    uint32_t n = 0;
+    if (!in.text(partition) || !in.text(implementation) || !in.get(key) || !in.get(e.shape) || !in.get(e.ports) || !in.get(e.w) || !in.get(e.h) || !in.get(n)
+        || n > (1u << 28) || in.at + size_t(n) * sizeof(double) * 2 > data.size()) {
       return;  // truncated: ignore the whole file rather than half of it
     }
     e.xy.resize(n);
@@ -117,7 +117,7 @@ const Chunk_seed_store::Entry* Chunk_seed_store::find(std::string_view partition
 
 void Chunk_seed_store::put(std::string_view partition, std::string_view implementation, uint64_t key, Entry entry) {
   entries_[Key{std::string(partition), std::string(implementation), key}] = std::move(entry);
-  dirty_                                                                  = true;
+  dirty_ = true;
 }
 
 bool Chunk_seed_store::save() {
@@ -146,7 +146,7 @@ bool Chunk_seed_store::save() {
   std::filesystem::create_directories(dir_, ec);
   const auto path = std::filesystem::path(dir_) / "chunk_seeds.bin";
   const auto temp = std::filesystem::path(dir_) / "chunk_seeds.bin.tmp";
-  std::FILE* f    = std::fopen(temp.c_str(), "wb");
+  std::FILE* f = std::fopen(temp.c_str(), "wb");
   if (!f) {
     return false;
   }
@@ -166,16 +166,16 @@ bool Chunk_seed_store::save() {
 
 Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, const Chunk_plan& plan, std::span<const int> owners,
                                       std::span<const std::string> names, int iterations, int threads, bool detailed,
-                                      const std::function<void(size_t, Chunk_job&)>& export_job, std::optional<size_t> only,
-                                      Chunk_seed_store* store, const std::function<void(std::string_view, int)>& progress) {
+                                      const std::function<void(size_t, Chunk_job&)>& export_job, std::optional<size_t> only, Chunk_seed_store* store,
+                                      const std::function<void(std::string_view, int)>& progress) {
   Chunk_refine_stats stats;
   if (!export_job && (plan.chunks.size() < 2 || iterations <= 0)) {
     return stats;
   }
-  std::vector<std::vector<int>>       nodes(plan.chunks.size());
+  std::vector<std::vector<int>> nodes(plan.chunks.size());
   std::vector<std::vector<Local_net>> nets(plan.chunks.size());
-  std::vector<int>                    idx(owners.size(), -1), home(owners.size(), -1);
-  auto                                movable = [&](int i) {
+  std::vector<int> idx(owners.size(), -1), home(owners.size(), -1);
+  auto movable = [&](int i) {
     const auto& object = model.objects[owners[i]];
     return (export_job && object.worker_memory) || (i < d.num_movable && (export_job || !object.macro));
   };
@@ -203,9 +203,9 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
   for (const auto& e : plan.overlaps) {
     const auto& a = plan.chunks[e.a].box;
     const auto& b = plan.chunks[e.b].box;
-    std::array  delta{a[0] + a[2] - b[0] - b[2], a[1] + a[3] - b[1] - b[3]};
-    int         k  = std::abs(delta[0]) >= std::abs(delta[1]) ? 0 : 1;
-    auto        lo = e.box, hi = e.box;
+    std::array delta{a[0] + a[2] - b[0] - b[2], a[1] + a[3] - b[1] - b[3]};
+    int k = std::abs(delta[0]) >= std::abs(delta[1]) ? 0 : 1;
+    auto lo = e.box, hi = e.box;
     lo[k + 2] = hi[k] = (e.box[k] + e.box[k + 2]) * .5;
     excluded[e.a].push_back(delta[k] <= 0 ? hi : lo);
     excluded[e.b].push_back(delta[k] <= 0 ? lo : hi);
@@ -219,8 +219,8 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
   }
   // With reverse pin incidence, build and release one owner's net fragments at a time.
   // Older physical views without the reverse index retain the single linear traversal.
-  const bool indexed        = d.flat_node2pin_start.size() == d.node_x.size() + 1 && d.pin2net.size() == d.pin2node.size();
-  auto       partition_nets = [&](std::optional<size_t> owner) {
+  const bool indexed = d.flat_node2pin_start.size() == d.node_x.size() + 1 && d.pin2net.size() == d.pin2node.size();
+  auto partition_nets = [&](std::optional<size_t> owner) {
     std::vector<int> incident;
 
     if (owner && indexed) {
@@ -239,8 +239,8 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         continue;
       }
       std::map<int, std::vector<int>> split;
-      Point                           sum{};
-      size_t                          count = 0;
+      Point sum{};
+      size_t count = 0;
       for (int j = d.flat_net2pin_start[n]; j < d.flat_net2pin_start[n + 1]; ++j) {
         int pin = d.flat_net2pin[j], i = d.pin2node[pin];
         if (i < int(home.size()) && home[i] >= 0 && (!owner || size_t(home[i]) == *owner)) {
@@ -257,19 +257,19 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         } else if (pins.size() != count) {
           auto ext = sum;
           for (int pin : pins) {
-            int i   = d.pin2node[pin];
+            int i = d.pin2node[pin];
             ext[0] -= d.node_x[i] + d.pin_offset_x[pin];
             ext[1] -= d.node_y[i] + d.pin_offset_y[pin];
           }
           const auto& b = plan.chunks[cid].box;
-          Point       xy{};
+          Point xy{};
           for (int k = 0; k < 2; ++k) {
             xy[k] = std::clamp(ext[k] / (count - pins.size()), b[k], b[k + 2]);
           }
           std::array<double, 4> gap{xy[0] - b[0], xy[1] - b[1], b[2] - xy[0], b[3] - xy[1]};
-          auto                  side = std::min_element(gap.begin(), gap.end()) - gap.begin();
-          xy[side % 2]               = b[side];
-          port                       = plan.chunks[cid].project_port(xy);
+          auto side = std::min_element(gap.begin(), gap.end()) - gap.begin();
+          xy[side % 2] = b[side];
+          port = plan.chunks[cid].project_port(xy);
         }
         if (pins.size() > 1 || port) {
           nets[cid].push_back({int(n), std::move(pins), port});
@@ -281,7 +281,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     partition_nets(only);
   }
   struct Seed {
-    uint64_t           context;
+    uint64_t context;
     std::vector<Point> xy;
   };
   std::map<std::tuple<std::string, std::string, uint64_t>, Seed> representatives;
@@ -293,10 +293,10 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     if (progress) {
       progress(c.id, 0);
     }
-    const auto  b = c.worker_box();
+    const auto b = c.worker_box();
     excluded[j].insert(excluded[j].end(), c.exclusions.begin(), c.exclusions.end());
     const double w = b[2] - b[0], h = b[3] - b[1];
-    auto&        ids = nodes[j];
+    auto& ids = nodes[j];
     std::sort(ids.begin(), ids.end(), [&](int i, int k) {
       if (movable(i) != movable(k)) {
         return movable(i);
@@ -307,11 +307,11 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       continue;
     }
     Chunk_job job;
-    auto&     local = job.physical;
-    local.layout    = {0, 0, w, h, d.layout.site_width, d.layout.row_height};
+    auto& local = job.physical;
+    local.layout = {0, 0, w, h, d.layout.site_width, d.layout.row_height};
     // `context` is the local problem (shape); `port_context` is where the boundary contacts of the cut nets are.
     uint64_t key = 14695981039346656037ULL, context = number(number(number(key, w), h), c.density), port_context = 0;
-    context  = number(context, c.shared_dbu2);
+    context = number(context, c.shared_dbu2);
     auto add = [&](double x, double y, double sx, double sy, bool macro) {
       local.node_x.push_back(x);
       local.node_y.push_back(y);
@@ -321,7 +321,7 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     };
     bool multirow = false;
     for (int i : ids) {
-      idx[i]          = int(local.node_x.size());
+      idx[i] = int(local.node_x.size());
       const double sx = d.node_size_x[i], sy = d.node_size_y[i];
       if (movable(i)) {
         add(d.node_x[i] - b[0], d.node_y[i] - b[1], sx, sy, model.objects[owners[i]].macro);
@@ -336,10 +336,10 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         add(x, y, dx > 0 && dy > 0 ? dx : 0, dx > 0 && dy > 0 ? dy : 0, model.objects[owners[i]].macro);
       }
       local.num_movable += movable(i);
-      multirow          |= movable(i) && !model.objects[owners[i]].macro && sy > d.layout.row_height + 1e-6;
-      key                = text(key, names[i]);
-      key                = number(number(mix(key, movable(i)), sx), sy);
-      context            = number(context, plan.density[owners[i]]);
+      multirow |= movable(i) && !model.objects[owners[i]].macro && sy > d.layout.row_height + 1e-6;
+      key = text(key, names[i]);
+      key = number(number(mix(key, movable(i)), sx), sy);
+      context = number(context, plan.density[owners[i]]);
       if (!movable(i)) {
         context = number(context, local.node_x.back());
         context = number(context, local.node_y.back());
@@ -376,18 +376,18 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
     }
     for (const auto& part : nets[j]) {
       uint64_t edge = 0;
-      auto     pin  = [&](int i, double x, double y) {
+      auto pin = [&](int i, double x, double y) {
         local.flat_net2pin.push_back(local.pin2node.size());
         local.pin2node.push_back(i);
         local.pin_offset_x.push_back(x);
         local.pin_offset_y.push_back(y);
       };
       for (int pp : part.pins) {
-        int    orig = d.pin2node[pp], i = idx[orig];
+        int orig = d.pin2node[pp], i = idx[orig];
         double dx = d.pin_offset_x[pp], dy = d.pin_offset_y[pp];
         if (!movable(orig)) {
-          dx      = std::clamp(d.node_x[orig] + dx - b[0], 0., w) - local.node_x[i];
-          dy      = std::clamp(d.node_y[orig] + dy - b[1], 0., h) - local.node_y[i];
+          dx = std::clamp(d.node_x[orig] + dx - b[0], 0., w) - local.node_x[i];
+          dy = std::clamp(d.node_y[orig] + dy - b[1], 0., h) - local.node_y[i];
           context = number(number(context, dx), dy);
         }
         pin(i, dx, dy);
@@ -396,13 +396,15 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         }
         edge += number(number(mix(2166136261U, i), d.pin_offset_x[pp]), d.pin_offset_y[pp]);
       }
-      if (export_job) job.parent_nets.push_back(part.net);
+      if (export_job) {
+        job.parent_nets.push_back(part.net);
+      }
       if (part.port) {
         if (export_job) {
           job.boundary_nets.push_back(local.net_weights.size());
           job.original_nets.push_back(part.net);
         }
-        int    i  = local.node_x.size();
+        int i = local.node_x.size();
         double px = (*part.port)[0] - b[0], py = (*part.port)[1] - b[1];
         add(px, py, 0, 0, false);
         pin(i, 0, 0);
@@ -466,23 +468,22 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       decision.shape_same = stored->shape == context;
       decision.ports_same = stored->ports == port_context;
     }
-    const bool     seed_fits
-        = cached != representatives.end()
-              ? cached->second.context == full_context
-              : stored && stored->shape == context && (stored->ports == port_context || store->mode() == Chunk_seed_store::Mode::translate);
+    const bool seed_fits = cached != representatives.end()
+                               ? cached->second.context == full_context
+                               : stored && stored->shape == context && (stored->ports == port_context || store->mode() == Chunk_seed_store::Mode::translate);
     if (!have_seed || !seed_fits) {
       local.build_maps();
       dp::Options opts;
       opts.max_iterations = std::min(!have_seed ? 24 : 8, iterations);
       opts.min_iterations = std::min(opts.min_iterations, opts.max_iterations);
       opts.target_density = c.density;
-      opts.num_threads    = threads;
+      opts.num_threads = threads;
       opts.bins_x = opts.bins_y = 8;
-      opts.legalize             = true;
-      opts.detailed_place       = detailed;
+      opts.legalize = true;
+      opts.detailed_place = detailed;
       if (progress) {
         opts.interact_interval = 4;
-        opts.interact          = [&](const dp::InteractView& view) {
+        opts.interact = [&](const dp::InteractView& view) {
           progress(c.id, view.iteration);
           return dp::InteractUpdate{};
         };
@@ -523,8 +524,8 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
         Chunk_seed_store::Entry entry;
         entry.shape = context;
         entry.ports = port_context;
-        entry.w     = w;
-        entry.h     = h;
+        entry.w = w;
+        entry.h = h;
         for (int i = 0; i < local.num_movable; ++i) {
           entry.xy.push_back({local.node_x[i] / w, local.node_y[i] / h});
         }

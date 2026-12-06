@@ -38,7 +38,7 @@
 // — the hot one — is indexed.
 class Bundle : std::enable_shared_from_this<Bundle> {
 public:
-  using Seg  = bundle_path::Seg;
+  using Seg = bundle_path::Seg;
   using Path = std::span<const Seg>;
 
   // One Entry per leaf: the value plus the single-writer pass facts as TYPED
@@ -51,19 +51,19 @@ public:
     Dlop decl_max, decl_min;  // declared envelope (type-bake pre-step; persistent)
     Dlop bw_max, bw_min;      // derived range (bitwidth; per-write)
 
-    upass::Kind kind      = upass::Kind::unknown;  // typecheck / type-bake
-    upass::Mode mode      = upass::Mode::unknown;  // per-field mut/const (type-bake)
-    bool        immutable = false;
-    bool        comptime  = false;
+    upass::Kind kind = upass::Kind::unknown;  // typecheck / type-bake
+    upass::Mode mode = upass::Mode::unknown;  // per-field mut/const (type-bake)
+    bool immutable = false;
+    bool comptime = false;
   };
 
   static inline Dlop invalid_lconst{};  // default Dlop is Type::Invalid
 
   // A field of a nested bundle: a leaf value (sub == nullptr) or a sub-Bundle.
   struct Field {
-    Seg                     seg{0};  // > 0 named (LNAST name-id); < 0 unnamed pos = -(p+1)
-    Entry                   leaf;    // valid when sub == nullptr
-    std::shared_ptr<Bundle> sub;     // non-null => sub-bundle field
+    Seg seg{0};                   // > 0 named (LNAST name-id); < 0 unnamed pos = -(p+1)
+    Entry leaf;                   // valid when sub == nullptr
+    std::shared_ptr<Bundle> sub;  // non-null => sub-bundle field
   };
 
   // Canonical key ordering for the ATTR map. Per dotted segment: attrs (`__`/`_`)
@@ -78,11 +78,11 @@ public:
   // Per top-level summary yielded by top_levels(). Exactly one per distinct
   // top-level field of the bundle's data.
   struct Top_level_entry {
-    std::string_view name;             // top-level segment when named (pos == -1)
-    int              pos        = -1;  // top-level unnamed index when unnamed (>= 0)
-    size_t           leaf_count = 0;
-    bool             has_leafs  = false;  // top-level is a sub-bundle, not a bare scalar
-    Dlop             scalar;              // collapsed value when leaf_count == 1
+    std::string_view name;  // top-level segment when named (pos == -1)
+    int pos = -1;           // top-level unnamed index when unnamed (>= 0)
+    size_t leaf_count = 0;
+    bool has_leafs = false;  // top-level is a sub-bundle, not a bare scalar
+    Dlop scalar;             // collapsed value when leaf_count == 1
   };
 
   // Materialized sorted-iteration views. Data keys are dotted strings
@@ -91,22 +91,22 @@ public:
   public:
     // Entry BY VALUE (these views are materialized): a leaf's `e.trivial` and a
     // `set(k, e)` round-trip read like the old map-backed iteration.
-    using Item           = std::pair<std::string, Entry>;
+    using Item = std::pair<std::string, Entry>;
     using const_iterator = std::vector<Item>::const_iterator;
-    const_iterator    begin() const { return items_.begin(); }
-    const_iterator    end() const { return items_.end(); }
-    bool              empty() const { return items_.empty(); }
-    size_t            size() const { return items_.size(); }
+    const_iterator begin() const { return items_.begin(); }
+    const_iterator end() const { return items_.end(); }
+    bool empty() const { return items_.empty(); }
+    size_t size() const { return items_.size(); }
     std::vector<Item> items_;
   };
 
   class Top_levels_view {
   public:
     using const_iterator = std::vector<Top_level_entry>::const_iterator;
-    const_iterator               begin() const { return items_.begin(); }
-    const_iterator               end() const { return items_.end(); }
-    bool                         empty() const { return items_.empty(); }
-    size_t                       size() const { return items_.size(); }
+    const_iterator begin() const { return items_.begin(); }
+    const_iterator end() const { return items_.end(); }
+    bool empty() const { return items_.empty(); }
+    size_t size() const { return items_.size(); }
     std::vector<Top_level_entry> items_;
   };
 
@@ -115,12 +115,12 @@ protected:
   // Dominant case: a bare scalar (the unnamed pos-0 leaf) lives inline, fields_
   // empty. Any other data write spills scalar_ into fields_[0] (seg == -1) first.
   Entry scalar_;
-  bool  has_scalar_ = false;  // has_scalar_ ⇒ fields_.empty()
+  bool has_scalar_ = false;  // has_scalar_ ⇒ fields_.empty()
 
-  std::vector<Field>               fields_;  // nested fields; named (+id) and unnamed (−pos) mixed, insertion order
+  std::vector<Field> fields_;  // nested fields; named (+id) and unnamed (−pos) mixed, insertion order
   // Empty for small bundles. Fields are append-only; all insertion paths use
   // append_field so the large-bundle index also stays valid across copies.
-  static constexpr size_t          field_index_threshold = 64;
+  static constexpr size_t field_index_threshold = 64;
   absl::flat_hash_map<Seg, size_t> field_index_;
 
   // ── rare residual attributes (battr) — string-keyed ───────────────────────
@@ -131,19 +131,19 @@ protected:
   // Binding-level typed facts. mode = property of the NAME (mut/const/reg);
   // type_name = nominal identity for `is` (0 = anonymous). value_kind = kind of
   // the VALUE this bundle holds (distinct from per-leaf Entry.kind).
-  upass::Mode mode_         = upass::Mode::unknown;
-  int32_t     type_name_id_ = 0;  // interned type name (LNAST pool); 0 = anonymous
-  upass::Kind value_kind_   = upass::Kind::unknown;
+  upass::Mode mode_ = upass::Mode::unknown;
+  int32_t type_name_id_ = 0;  // interned type name (LNAST pool); 0 = anonymous
+  upass::Kind value_kind_ = upass::Kind::unknown;
 
   mutable bool immutable;
   mutable bool correct;
 
   // ── navigation primitives (linear for small bundles, indexed for arrays) ──
-  void                                  append_field(Field field);
-  [[nodiscard]] const Field*            find_field(Seg s) const;
-  [[nodiscard]] Field*                  find_field(Seg s);
-  void                                  spill_scalar();  // scalar_ → fields_[0] (seg -1) when has_scalar_
-  [[nodiscard]] std::shared_ptr<Bundle> clone() const;   // deep copy (subs cloned recursively)
+  void append_field(Field field);
+  [[nodiscard]] const Field* find_field(Seg s) const;
+  [[nodiscard]] Field* find_field(Seg s);
+  void spill_scalar();                                  // scalar_ → fields_[0] (seg -1) when has_scalar_
+  [[nodiscard]] std::shared_ptr<Bundle> clone() const;  // deep copy (subs cloned recursively)
 
 public:
   static std::string seg_text(Seg s);  // a single seg back to its source text ("a" / "0")
@@ -153,7 +153,7 @@ protected:
   // innermost Bundle and writes the last seg to *last; nullptr when a non-create
   // walk hits a missing/leaf node (or path empty).
   [[nodiscard]] const Bundle* descend(Path path, Seg* last) const;
-  [[nodiscard]] Bundle*       descend_or_create(Path path, Seg* last);
+  [[nodiscard]] Bundle* descend_or_create(Path path, Seg* last);
 
   // Flatten this bundle's data leaves into (dotted-key, Entry*) pairs in
   // insertion order — the materialized view backing the data adapters.
@@ -161,9 +161,7 @@ protected:
 
   // Canonical attribute-name spelling: stickiness encoded in the name (leading
   // '_'); the builtin alias "debug" stores as "_debug".
-  static std::string_view canon_attr(std::string_view attr_name) {
-    return attr_name == "debug" ? std::string_view{"_debug"} : attr_name;
-  }
+  static std::string_view canon_attr(std::string_view attr_name) { return attr_name == "debug" ? std::string_view{"_debug"} : attr_name; }
   const Entry& attr_entry(std::string_view attr_key) const;
 
 public:
@@ -176,12 +174,12 @@ public:
   void set_issue() const { correct = false; }
 
   // Binding-level typed facts.
-  upass::Mode      get_mode() const { return mode_; }
-  void             set_mode(upass::Mode m) { mode_ = m; }
+  upass::Mode get_mode() const { return mode_; }
+  void set_mode(upass::Mode m) { mode_ = m; }
   std::string_view get_type_name() const { return Lnast::active_name_pool()->resolve(type_name_id_); }
-  void             set_type_name(std::string_view tn) { type_name_id_ = Lnast::active_name_pool()->intern(tn); }
-  upass::Kind      get_value_kind() const { return value_kind_; }
-  void             set_value_kind(upass::Kind k) { value_kind_ = k; }
+  void set_type_name(std::string_view tn) { type_name_id_ = Lnast::active_name_pool()->intern(tn); }
+  upass::Kind get_value_kind() const { return value_kind_; }
+  void set_value_kind(upass::Kind k) { value_kind_ = k; }
 
   // The hot "this operand's comptime value, or unknown" read. Defined only for
   // scalar bundles (≤1 data leaf); nullopt when absent/unknown. Reads the inline
@@ -198,20 +196,20 @@ public:
 
   // Dlop-operand factory for the runner's operand resolution.
   static std::shared_ptr<Bundle> make_const(const Dlop& v, upass::Kind k) {
-    auto b          = std::make_shared<Bundle>("");
-    b->scalar_      = Entry(false, v);
+    auto b = std::make_shared<Bundle>("");
+    b->scalar_ = Entry(false, v);
     b->scalar_.kind = k;
-    b->has_scalar_  = true;
+    b->has_scalar_ = true;
     return b;
   }
 
   // ── indexed (seg-path) data API — the migration target ────────────────────
-  [[nodiscard]] bool                    has_trivial(Path path) const;
-  [[nodiscard]] const Entry&            get_entry(Path path) const;
-  [[nodiscard]] bool                    has_bundle(Path path) const;
+  [[nodiscard]] bool has_trivial(Path path) const;
+  [[nodiscard]] const Entry& get_entry(Path path) const;
+  [[nodiscard]] bool has_bundle(Path path) const;
   [[nodiscard]] std::shared_ptr<Bundle> get_bundle(Path path) const;
-  void                                  set(Path path, const std::shared_ptr<Bundle const>& tup);
-  void                                  set(Path path, Entry entry);
+  void set(Path path, const std::shared_ptr<Bundle const>& tup);
+  void set(Path path, Entry entry);
 
   [[nodiscard]] const Dlop& get_trivial(Path path) const { return get_entry(path).trivial; }
 
@@ -222,11 +220,11 @@ public:
   // A VALUE write preserves the entry's typed facts (kind, declared envelope,
   // comptime, mode): only the value slice and mutability change.
   Entry value_entry(Path path, bool immutable_flag, const Dlop& trivial) const {
-    Entry e     = get_entry(path);  // copies the facts; invalid sentinel when missing
-    e.trivial   = trivial;
+    Entry e = get_entry(path);  // copies the facts; invalid sentinel when missing
+    e.trivial = trivial;
     e.immutable = immutable_flag;
-    e.bw_max    = invalid_lconst;  // derived range describes the old value
-    e.bw_min    = invalid_lconst;
+    e.bw_max = invalid_lconst;  // derived range describes the old value
+    e.bw_min = invalid_lconst;
     return e;
   }
   void set(Path path, const Dlop& trivial) { set(path, value_entry(path, false, trivial)); }
@@ -245,19 +243,13 @@ public:
     return attr_map.find(absl::StrCat(field, ".", canon_attr(attr_name))) != attr_map.end();
   }
   const Dlop& get_attr(std::string_view attr_name) const { return attr_entry(canon_attr(attr_name)).trivial; }
-  const Dlop& get_attr(std::string_view field, std::string_view attr_name) const {
-    return attr_entry(absl::StrCat(field, ".", canon_attr(attr_name))).trivial;
-  }
-  void set_attr(std::string_view attr_name, const Dlop& v) {
-    attr_map.insert_or_assign(std::string(canon_attr(attr_name)), Entry(false, v));
-  }
+  const Dlop& get_attr(std::string_view field, std::string_view attr_name) const { return attr_entry(absl::StrCat(field, ".", canon_attr(attr_name))).trivial; }
+  void set_attr(std::string_view attr_name, const Dlop& v) { attr_map.insert_or_assign(std::string(canon_attr(attr_name)), Entry(false, v)); }
   void set_attr(std::string_view field, std::string_view attr_name, const Dlop& v) {
     attr_map.insert_or_assign(absl::StrCat(field, ".", canon_attr(attr_name)), Entry(false, v));
   }
   void clear_attr(std::string_view attr_name) { attr_map.erase(std::string(canon_attr(attr_name))); }
-  void clear_attr(std::string_view field, std::string_view attr_name) {
-    attr_map.erase(absl::StrCat(field, ".", canon_attr(attr_name)));
-  }
+  void clear_attr(std::string_view field, std::string_view attr_name) { attr_map.erase(absl::StrCat(field, ".", canon_attr(attr_name))); }
 
   // Pyrope `a ++ b`: merge tup into this. A colliding named field merges only
   // when one side is nil, both carry the same comptime value, or both are
@@ -275,15 +267,15 @@ public:
   // Counts by distinct top-level field.
   size_t unnamed_top_count() const;
   size_t named_top_count() const;
-  bool   has_named_top() const { return named_top_count() > 0; }
-  bool   has_unnamed_top() const { return unnamed_top_count() > 0; }
+  bool has_named_top() const { return named_top_count() > 0; }
+  bool has_unnamed_top() const { return unnamed_top_count() > 0; }
 
   // Sorted iteration views.
-  Entries_view    entries() const;
-  Entries_view    non_attr_entries() const;
+  Entries_view entries() const;
+  Entries_view non_attr_entries() const;
   const Attr_map& get_attrs() const { return attr_map; }
   Top_levels_view top_levels() const;
-  Entries_view    sticky_attributes() const;
+  Entries_view sticky_attributes() const;
 
   bool has_top_named(std::string_view name) const;
   bool has_top_unnamed(int pos) const;
@@ -296,5 +288,5 @@ public:
   static std::string_view get_all_but_first_level(std::string_view key) { return bundle_key::get_all_but_first_level(key); }
   static std::string_view get_first_level(std::string_view key) { return bundle_key::get_first_level(key); }
   static std::string_view get_first_level_name(std::string_view key) { return bundle_key::get_first_level_name(key); }
-  static bool             is_single_level(std::string_view key) { return bundle_key::is_single_level(key); }
+  static bool is_single_level(std::string_view key) { return bundle_key::is_single_level(key); }
 };

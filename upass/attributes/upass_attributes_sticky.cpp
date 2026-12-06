@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_attributes_sticky.hpp"
 
@@ -149,9 +149,9 @@ std::set<std::string> Sticky_handler::buckets_of(std::string_view var) const {
   if (st_ == nullptr || var.empty()) {
     return out;
   }
-  const auto root  = Bundle::get_first_level(var);
+  const auto root = Bundle::get_first_level(var);
   const auto field = Bundle::get_all_but_first_level(var);
-  const auto b     = st_->get_bundle(root);
+  const auto b = st_->get_bundle(root);
   if (!b) {
     return out;
   }
@@ -171,9 +171,9 @@ bool Sticky_handler::has_sticky(std::string_view var, std::string_view bucket) c
   if (st_ == nullptr || var.empty()) {
     return false;
   }
-  const auto root  = Bundle::get_first_level(var);
+  const auto root = Bundle::get_first_level(var);
   const auto field = Bundle::get_all_but_first_level(var);
-  const auto b     = st_->get_bundle(root);
+  const auto b = st_->get_bundle(root);
   if (!b) {
     return false;
   }
@@ -184,9 +184,9 @@ void Sticky_handler::mark(std::string_view var, std::string_view bucket) {
   if (var.empty() || bucket.empty() || st_ == nullptr) {
     return;
   }
-  const auto root  = Bundle::get_first_level(var);
+  const auto root = Bundle::get_first_level(var);
   const auto field = Bundle::get_all_but_first_level(var);
-  auto       b     = st_->get_bundle_for_write(root);
+  auto b = st_->get_bundle_for_write(root);
   if (!b) {
     // Attributes run before the value producer. Keep a binding for the
     // metadata so folding the fresh temporary can preserve its sticky state.

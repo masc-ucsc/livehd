@@ -6,7 +6,7 @@
 namespace livehd::placement {
 struct Route_rc_pin {
   std::string pin, layer;  // physical label instance:pin and access metal
-  int64_t     x = 0, y = 0;
+  int64_t x = 0, y = 0;
 };
 // Extract a connected resistor tree from actual Manhattan DEF trace extents.
 // Splits at wire intersections, via origins and validated physical pin accesses;
@@ -30,15 +30,14 @@ struct Route_rc_pin {
 struct Route_tracks {
   struct Line {
     std::vector<std::tuple<int64_t, int64_t, uint32_t>> spans;  // lo, hi, net index
-    int64_t                                             longest = 0;
+    int64_t longest = 0;
   };
   std::map<std::tuple<std::string, bool, int64_t>, Line> lines;
 };
-Route_tracks     route_tracks(const physical::Technology&, const physical::Floorplan&);
+Route_tracks route_tracks(const physical::Technology&, const physical::Floorplan&);
 physical::Rc_net routed_rc(const physical::Technology&, const physical::Floorplan&, const physical::Net&, const std::string& driver,
-                           const std::vector<Route_rc_pin>&, const Route_technology_rc&,
-                           const physical::Route_components* = nullptr, size_t* loops_broken = nullptr,
-                           const Route_tracks* tracks = nullptr);
+                           const std::vector<Route_rc_pin>&, const Route_technology_rc&, const physical::Route_components* = nullptr,
+                           size_t* loops_broken = nullptr, const Route_tracks* tracks = nullptr);
 // Pin landings read back from the routed wires, for a net the router reported no landing for (a jog or stub between the
 // pin and its via): per connection, a via landing or a centerline point strictly inside one of the pin's shapes on that
 // layer. A connection with no such point throws; DEF PIN terminals are endpoints like cell pins.

@@ -36,8 +36,8 @@ struct Centroid_edit {
 // here (the agent resolves it with `find` first). position: {mode: free|at|relative, x_um, y_um | to, dx_um, dy_um} or
 // "at": [x_um, y_um]. layout: {kind: floating|row|column|array, columns?, gap_x_um?, gap_y_um?} or a kind name.
 // strength_scale multiplies the centroid's strength (or `fallback_strength` when it has none) — "stronger" is 2, "weaker" 0.5.
-Centroid_edit edit_centroids(const std::string& intent, const std::string& design, const std::string& module,
-                             const rapidjson::Value& request, const std::vector<std::string>& selection, double fallback_strength,
+Centroid_edit edit_centroids(const std::string& intent, const std::string& design, const std::string& module, const rapidjson::Value& request,
+                             const std::vector<std::string>& selection, double fallback_strength,
                              const std::function<std::vector<std::string>(const std::string&)>& generated_members);
 
 // The authored centroid records of the bundle for `design`: {"centroids":[{...record..., "record": owner id}]}.

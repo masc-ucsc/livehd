@@ -39,8 +39,8 @@
 // `<cell>.priv_qValidla2` (fflop.v's register names).
 namespace livehd::fflop {
 
-inline constexpr hhds::Port_id q_pid        = 0;
-inline constexpr hhds::Port_id qvalid_pid   = 1;
+inline constexpr hhds::Port_id q_pid = 0;
+inline constexpr hhds::Port_id qvalid_pid = 1;
 inline constexpr hhds::Port_id dinretry_pid = 2;
 
 // The ports of a module definition that is one fluid flop. A payload port may
@@ -48,16 +48,16 @@ inline constexpr hhds::Port_id dinretry_pid = 2;
 // list the leaves most-significant first (declaration order), so the cell's
 // bus is their Verilog-style concatenation.
 struct Def_ports {
-  hhds::Port_id                                   clk       = hhds::Port_invalid;
-  hhds::Port_id                                   reset     = hhds::Port_invalid;
-  hhds::Port_id                                   clear     = hhds::Port_invalid;
-  hhds::Port_id                                   din_valid = hhds::Port_invalid;
-  hhds::Port_id                                   q_retry   = hhds::Port_invalid;
-  hhds::Port_id                                   q_valid   = hhds::Port_invalid;
-  hhds::Port_id                                   din_retry = hhds::Port_invalid;
+  hhds::Port_id clk = hhds::Port_invalid;
+  hhds::Port_id reset = hhds::Port_invalid;
+  hhds::Port_id clear = hhds::Port_invalid;
+  hhds::Port_id din_valid = hhds::Port_invalid;
+  hhds::Port_id q_retry = hhds::Port_invalid;
+  hhds::Port_id q_valid = hhds::Port_invalid;
+  hhds::Port_id din_retry = hhds::Port_invalid;
   std::vector<std::pair<hhds::Port_id, uint32_t>> din;  // (port, bits), MSB leaf first
   std::vector<std::pair<hhds::Port_id, uint32_t>> q;
-  uint32_t                                        bits = 0;
+  uint32_t bits = 0;
   // Behaviour-check mode, set by collapse_instances for a body with a latch or
   // a negedge flop (a mascrtl retry stage): such a stage is a fluid flop only
   // when its inputs change right after the posedge (owner ruling 2026-11-30),
@@ -130,8 +130,8 @@ int collapse_instances(hhds::Graph& g, const Verifier& verify, const std::functi
 // With d.registered_io the candidate's negedge flops are then retimed to posedge
 // (sound because every input is registered: see retime_negedge_to_posedge); a
 // latch body, or a cone the retiming cannot split, gives null with `why` set.
-[[nodiscard]] std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d,
-                                                         hhds::Graph* def, std::string* why = nullptr);
+[[nodiscard]] std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d, hhds::Graph* def,
+                                                           std::string* why = nullptr);
 
 // Replace every Fflop cell of `g` by its fflop.v decomposition. Returns how
 // many cells were expanded.

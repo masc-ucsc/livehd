@@ -6,9 +6,9 @@
 // DFF-cell Subs or native flops under their source names, native boundaries
 // are rebuilt and reconnected, and multi-bit ports are reassembled. Backend
 // neutral: the backend only converts its mapped network (abc_cells.cpp).
-#include <set>
 #include <functional>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -26,43 +26,43 @@ public:
   // What the written netlist holds, updated in place: minted cells and their
   // library area, and the identity buffers aliased away.
   struct Counts {
-    int    gates    = 0;
-    double area     = 0.0;
-    int    bypassed = 0;
+    int gates = 0;
+    double area = 0.0;
+    int bypassed = 0;
   };
   // The register mapping: whether registers crossed as latches, and the DFF
   // cell with its drive ladder (none: registers stay native flops).
   struct Registers {
-    bool                                  map = true;
-    const std::optional<liberty::Dff_cell>* cell   = nullptr;
-    const std::vector<liberty::Dff_cell>*   ladder = nullptr;
+    bool map = true;
+    const std::optional<liberty::Dff_cell>* cell = nullptr;
+    const std::vector<liberty::Dff_cell>* ladder = nullptr;
     // Asynchronous clear (0) / preset (1) cell ladders; null or empty = none.
-    const std::vector<liberty::Dff_cell>*   areset0 = nullptr;
-    const std::vector<liberty::Dff_cell>*   areset1 = nullptr;
+    const std::vector<liberty::Dff_cell>* areset0 = nullptr;
+    const std::vector<liberty::Dff_cell>* areset1 = nullptr;
     // Integrated clock-gate cell ladder (Region_blast::icgs); null or empty = none.
-    const std::vector<liberty::Icg_cell>*   icg     = nullptr;
+    const std::vector<liberty::Icg_cell>* icg = nullptr;
     // Transparent data-latch cell ladders (Dff_selection::latch_ladder,
     // [enable active-low][plain / reset-to-0 / reset-to-1]) for the latches
     // the blaster planned onto cells (Bbox::latch); null = none.
-    using Latch_ladders                     = std::vector<liberty::Dff_cell>[2][3];
-    const Latch_ladders*                    latch   = nullptr;
+    using Latch_ladders = std::vector<liberty::Dff_cell>[2][3];
+    const Latch_ladders* latch = nullptr;
     // Clock buffer-tree fan-out cap: register clock pins per buffer (0: no tree).
-    uint32_t                                icg_fanout = 0;
+    uint32_t icg_fanout = 0;
     // The design is large enough that a primary clock net is also bounded
     // (Driver_options::input_clock_min).
-    bool                                    primary_clock_tree = false;
+    bool primary_clock_tree = false;
     // (module gid, input port) driven from a cell in some parent: a derived clock.
     const std::set<std::pair<hhds::Gid, std::string>>* derived_ports = nullptr;
     // Resetless power-on init values are dropped (plain DFF cell) instead of kept
     // on a native flop; synth.drop_init.
-    bool                                    drop_init = false;
+    bool drop_init = false;
     // A region output reads the signal at the ROOT of the identity-buffer chain
     // that leads to it. The mapper sees every output as one unit load with one
     // required time, so a high-fanout net is buffered as a chain with the port
     // wherever it fell -- seven buffers deep on vortex, for the reader the next
     // region's critical path starts at. The chain's other readers keep their
     // buffers; what is beyond the port is placement's to buffer.
-    bool                                    port_bypass = false;
+    bool port_bypass = false;
   };
 
   void set_outlib(hhds::GraphLibrary* outlib) { outlib_ = outlib; }
@@ -76,7 +76,7 @@ public:
 
 private:
   hhds::GraphLibrary* outlib_ = nullptr;
-  bool                flat_   = false;
+  bool flat_ = false;
   // ABC is bit-level, but a partition boundary is a packed LGraph bus. A
   // naive read-back emits one constant SRA per input bit in EVERY region. Rob
   // has hundreds of regions reading the same 10k-bit bus, so that duplicates
@@ -88,7 +88,7 @@ private:
   // see the three gates in write()'s `input_bit`.
   struct Input_splitter {
     std::shared_ptr<hhds::GraphIO> io;
-    std::vector<hhds::Port_id>     bit_port;
+    std::vector<hhds::Port_id> bit_port;
   };
   absl::flat_hash_map<int, Input_splitter> input_splitters_;
 };

@@ -17,17 +17,17 @@ using synth::Lnet;
 
 class RegionEmit : public ::testing::Test {
 protected:
-  hhds::GraphLibrary            source, destination;
-  std::shared_ptr<hhds::Graph>  graph, body;
-  partition::Region_body        rb;
+  hhds::GraphLibrary source, destination;
+  std::shared_ptr<hhds::Graph> graph, body;
+  partition::Region_body rb;
   std::vector<hhds::Node_class> nodes;
 
   void SetUp() override {
     diag::sink().clear();
     diag::sink().set_human_stderr(false);
     diag::sink().set_jsonl_path("off");
-    auto     io  = source.create_io("source");
-    auto     out = destination.create_io("region");
+    auto io = source.create_io("source");
+    auto out = destination.create_io("region");
     unsigned pid = 1;
     for (const auto& name : {"a", "clk", "en", "rst"}) {
       const int width = name == std::string_view{"a"} ? 2 : 1;
@@ -43,10 +43,10 @@ protected:
       io->set_bits(name, 2);
       out->set_bits(name, 2);
     }
-    graph          = io->create_graph();
-    body           = out->create_graph();
-    rb.src         = graph.get();
-    rb.body        = body.get();
+    graph = io->create_graph();
+    body = out->create_graph();
+    rb.src = graph.get();
+    rb.body = body.get();
     rb.module_name = "region";
     for (auto& input : rb.inputs) {
       input.src_driver = graph->get_input_pin(input.name);
@@ -73,12 +73,8 @@ protected:
     return n;
   }
   hhds::Pin_class input(std::string_view name) { return graph->get_input_pin(name); }
-  void            connect(hhds::Node_class n, std::string_view name, hhds::Pin_class value) {
-    value.connect_sink(gu::setup_sink_by_name(n, name));
-  }
-  void constant(hhds::Node_class n, std::string_view name, int value) {
-    connect(n, name, gu::create_const(*graph, *Dlop::create_integer(value)));
-  }
+  void connect(hhds::Node_class n, std::string_view name, hhds::Pin_class value) { value.connect_sink(gu::setup_sink_by_name(n, name)); }
+  void constant(hhds::Node_class n, std::string_view name, int value) { connect(n, name, gu::create_const(*graph, *Dlop::create_integer(value))); }
   void output(std::string name, hhds::Pin_class value) {
     graph->get_io()->set_bits(name, gu::bits_of(value));
     body->get_io()->set_bits(name, gu::bits_of(value));
@@ -111,19 +107,18 @@ protected:
     }
     return keys;
   }
-  static std::map<std::string, bool> evaluate(const synth::Region_blast& b, const partition::Region_body& r,
-                                              const std::map<std::string, bool>& assignment) {
-    auto                     keys = input_keys(b, r);
+  static std::map<std::string, bool> evaluate(const synth::Region_blast& b, const partition::Region_body& r, const std::map<std::string, bool>& assignment) {
+    auto keys = input_keys(b, r);
     std::vector<std::string> state(b.lnet.latches().size());
     for (const auto& bit : b.source_state->bits) {
       state[bit.latch] = bit.name;
     }
-    const auto&       net = b.lnet;
+    const auto& net = b.lnet;
     std::vector<bool> values(net.size());
     for (Lid id = 0; id < net.size(); ++id) {
       if (net.kind(id) == Lnet::Kind::source) {
         const auto index = net.source_index(id);
-        values[id]       = assignment.at(net.is_latch_source(id) ? "q/" + state[index] : keys[index]);
+        values[id] = assignment.at(net.is_latch_source(id) ? "q/" + state[index] : keys[index]);
       } else {
         unsigned word = 0;
         for (unsigned f = 0; f < net.fanin_count(id); ++f) {
@@ -134,14 +129,13 @@ protected:
     }
     std::map<std::string, bool> observed;
     for (size_t i = 0; i < b.po_order.size(); ++i) {
-      const auto [port, bit]                                              = b.po_order[i];
+      const auto [port, bit] = b.po_order[i];
       observed["out/" + r.outputs[port].name + "/" + std::to_string(bit)] = values[net.outputs()[i].node];
     }
     for (size_t i = 0; i < b.bbox_po.size(); ++i) {
       for (const auto& target : b.bbox_po[i]) {
         const auto& box = b.bboxes[target.bx];
-        observed["din/" + boundary(box.node, box.ins[target.input].port_id, target.bit)]
-            = values[net.outputs()[b.po_order.size() + i].node];
+        observed["din/" + boundary(box.node, box.ins[target.input].port_id, target.bit)] = values[net.outputs()[b.po_order.size() + i].node];
       }
     }
     for (const auto& bit : b.source_state->bits) {
@@ -199,9 +193,9 @@ TEST_F(RegionEmit, ReconnectsPackedPortsNativeIcgAndOpaqueLogicWithoutExtraHiera
   auto selected = select(original);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget work{1000000};
-  auto   result = emit_logical_region(rb, original, *selected.region, work);
+  auto result = emit_logical_region(rb, original, *selected.region, work);
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
-  unsigned                      subs = 0, latches = 0, registers = 0;
+  unsigned subs = 0, latches = 0, registers = 0;
   std::vector<hhds::Node_class> rebuilt_nodes;
   for (auto n : body->body().nodes()) {
     rebuilt_nodes.push_back(n);
@@ -212,15 +206,15 @@ TEST_F(RegionEmit, ReconnectsPackedPortsNativeIcgAndOpaqueLogicWithoutExtraHiera
       EXPECT_FALSE(n.get_subnode_graph());
       EXPECT_EQ(gu::bits_of(n.get_driver_pin(3)), 1);
     }
-    latches   += op == Ntype_op::Latch;
+    latches += op == Ntype_op::Latch;
     registers += op == Ntype_op::Flop;
   }
   EXPECT_EQ(subs, 1U);
   EXPECT_EQ(latches, 1U);
   EXPECT_EQ(registers, 2U);
   partition::Region_body round;
-  round.src         = body.get();
-  round.nodes       = rebuilt_nodes;
+  round.src = body.get();
+  round.nodes = rebuilt_nodes;
   round.module_name = "round";
   for (const auto& p : rb.inputs) {
     round.inputs.push_back({p.name, body->get_input_pin(p.name), p.bits, p.sign});
@@ -230,7 +224,7 @@ TEST_F(RegionEmit, ReconnectsPackedPortsNativeIcgAndOpaqueLogicWithoutExtraHiera
   }
   synth::Blast_options options;
   options.logical_state = true;
-  auto rebuilt          = synth::blast_region(round, options, {});
+  auto rebuilt = synth::blast_region(round, options, {});
   ASSERT_EQ(rebuilt.status, synth::Region_blast::Status::blasted);
   ASSERT_EQ(rebuilt.source_state->clocks.size(), 1U);
   auto keys = input_keys(original, rb);
@@ -252,7 +246,7 @@ TEST_F(RegionEmit, WideNativeWiringStaysPackedAndNarrowLanesAreExplicitlyFitted)
   graph->get_io()->set_bits("a", 8192);
   body->get_io()->set_bits("a", 8192);
   rb.inputs[0].bits = 8192;
-  auto narrow       = node(Ntype_op::Concat, "narrow", 2);
+  auto narrow = node(Ntype_op::Concat, "narrow", 2);
   input("a").connect_sink(narrow.create_sink_pin(0));
   gu::create_const(*graph, *Dlop::create_integer(2)).connect_sink(narrow.create_sink_pin(1));
   output("q", narrow.get_driver_pin(0));
@@ -270,9 +264,9 @@ TEST_F(RegionEmit, WideNativeWiringStaysPackedAndNarrowLanesAreExplicitlyFitted)
   auto selected = select(b);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget work{100000};
-  auto   result = emit_logical_region(rb, b, *selected.region, work, 100);
+  auto result = emit_logical_region(rb, b, *selected.region, work, 100);
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
-  auto q     = body->get_output_pin("q").get_driver_pin().get_master_node();
+  auto q = body->get_output_pin("q").get_driver_pin().get_master_node();
   auto lanes = gu::concat_lanes(q);
   ASSERT_EQ(lanes.size(), 1U);
   EXPECT_TRUE(gu::concat_lane_violation(lanes).empty());
@@ -291,7 +285,7 @@ TEST_F(RegionEmit, WideNativeWiringStaysPackedAndNarrowLanesAreExplicitlyFitted)
 
 TEST_F(RegionEmit, InvalidOrUnadmittedBoundaryNeverReportsSuccess) {
   output("q", input("a"));
-  auto b        = blast();
+  auto b = blast();
   auto selected = select(b);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget tiny{1};
@@ -300,7 +294,7 @@ TEST_F(RegionEmit, InvalidOrUnadmittedBoundaryNeverReportsSuccess) {
   malformed.po_order.pop_back();
   Budget work{100000};
   EXPECT_EQ(emit_logical_region(rb, malformed, *selected.region, work).status, Status::invalid);
-  malformed                       = b;
+  malformed = b;
   malformed.all_pi_order[0].index = 999;
   EXPECT_EQ(emit_logical_region(rb, malformed, *selected.region, work).status, Status::invalid);
 }
@@ -310,7 +304,7 @@ TEST_F(RegionEmit, SparseHighBitUsesSmallConstantsAndAnExplicitMask) {
   graph->get_io()->set_bits("a", 100000);
   body->get_io()->set_bits("a", 100000);
   rb.inputs[0].bits = 100000;
-  auto select       = gu::create_get_mask(*graph, input("a"), 99999, 100000);
+  auto select = gu::create_get_mask(*graph, input("a"), 99999, 100000);
   nodes.push_back(select);
   auto q = select.create_driver_pin(0);
   gu::set_ubits(q, 1);
@@ -320,7 +314,7 @@ TEST_F(RegionEmit, SparseHighBitUsesSmallConstantsAndAnExplicitMask) {
   auto selected = this->select(b);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget work{100000};
-  auto   result = emit_logical_region(rb, b, *selected.region, work, 100);
+  auto result = emit_logical_region(rb, b, *selected.region, work, 100);
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
   auto mask = body->get_output_pin("q").get_driver_pin().get_master_node();
   ASSERT_EQ(gu::type_op_of(mask), Ntype_op::Get_mask);
@@ -356,10 +350,10 @@ TEST_F(RegionEmit, NativeMemoryRetainsAsyncResetAndPortAttributes) {
   auto selected = select(b);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget work{100000};
-  auto   result = emit_logical_region(rb, b, *selected.region, work);
+  auto result = emit_logical_region(rb, b, *selected.region, work);
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
   auto output = body->get_output_pin("q").get_driver_pin();
-  auto neo    = output.get_master_node();
+  auto neo = output.get_master_node();
   ASSERT_EQ(gu::type_op_of(neo), Ntype_op::Memory);
   EXPECT_EQ(neo.attr(attrs::memory_async_reset).get_or(0), 1);
   EXPECT_EQ(gu::pin_name_of(output), "contents");
@@ -392,7 +386,7 @@ TEST_F(RegionEmit, SignedCombinationalBoundaryPreservesTheOperandInterpretation)
   auto selected = select(b);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget work{100000};
-  auto   result = emit_logical_region(rb, b, *selected.region, work);
+  auto result = emit_logical_region(rb, b, *selected.region, work);
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
   for (auto neo : body->body().nodes()) {
     if (gu::type_op_of(neo) != Ntype_op::Sub) {
@@ -418,7 +412,7 @@ TEST_F(RegionEmit, SignedOneBitInputIsMaskedBeforeLogicalInversion) {
   auto selected = select(b);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget work{100000};
-  auto   result = emit_logical_region(rb, b, *selected.region, work);
+  auto result = emit_logical_region(rb, b, *selected.region, work);
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
   ASSERT_FALSE(gu::is_unsign(body->get_input_pin("en")));
   unsigned masked = 0;
@@ -457,7 +451,7 @@ TEST_F(RegionEmit, MissingConcreteChildIsRefusedInsteadOfBecomingOpaque) {
   auto selected = select(b);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget work{100000};
-  auto   result = emit_logical_region(rb, b, *selected.region, work);
+  auto result = emit_logical_region(rb, b, *selected.region, work);
   EXPECT_EQ(result.status, Status::invalid);
   EXPECT_EQ(result.reason, "native child definition is missing from output library");
   EXPECT_FALSE(destination.find_io("concrete"));
@@ -474,11 +468,11 @@ TEST_F(RegionEmit, CompactLoopRetainsDescriptorSeedAndCarryEdge) {
   auto child = io->create_graph();
   child->get_input_pin("carry_in").connect_sink(child->get_output_pin("carry_out"));
   ASSERT_TRUE(destination.copy_from(source, "loop_body"));
-  auto               sub = node(Ntype_op::Sub, "loop", 2);
+  auto sub = node(Ntype_op::Sub, "loop", 2);
   hhds::Subnode_loop descriptor;
-  descriptor.first       = 2;
-  descriptor.step        = 3;
-  descriptor.count       = 4;
+  descriptor.first = 2;
+  descriptor.step = 3;
+  descriptor.count = 4;
   descriptor.index_input = 1;
   sub.set_subnode(io, descriptor);
   auto q = sub.create_driver_pin(3);
@@ -492,7 +486,7 @@ TEST_F(RegionEmit, CompactLoopRetainsDescriptorSeedAndCarryEdge) {
   auto selected = select(b);
   ASSERT_TRUE(selected.region) << selected.reason;
   Budget work{100000};
-  auto   result = emit_logical_region(rb, b, *selected.region, work);
+  auto result = emit_logical_region(rb, b, *selected.region, work);
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
   hhds::Node_class neo;
   for (auto candidate : body->body().nodes()) {
@@ -541,32 +535,30 @@ TEST_F(RegionEmit, PhysicalCellsAreClonedByNameWithEveryDriver) {
   Logical_options options;
   options.endpoint.clock_phases = 1;
   Budget work{100000000};
-  auto   selected = synthesize_stateful_region(b.lnet, *b.source_state, synth::State_target::cmos, options, work);
+  auto selected = synthesize_stateful_region(b.lnet, *b.source_state, synth::State_target::cmos, options, work);
   ASSERT_TRUE(selected.region) << selected.reason;
-  const auto&       net  = *selected.region->frozen;
-  const auto&       cell = net.cells.at(*net.state.at(0).domino_latch);
+  const auto& net = *selected.region->frozen;
+  const auto& cell = net.cells.at(*net.state.at(0).domino_latch);
   Physical_emission physical;
-  auto&             state = physical.states.emplace_back();
-  state.decision          = Physical_decision::domino;
-  auto& interface         = physical.cells.emplace_back();
-  interface.name          = "__lhd_domino_emit_v0_t0";
+  auto& state = physical.states.emplace_back();
+  state.decision = Physical_decision::domino;
+  auto& interface = physical.cells.emplace_back();
+  interface.name = "__lhd_domino_emit_v0_t0";
   for (const auto& rail : cell.rails) {
     state.rails.push_back({
-        rail.input,
-        false,
-        {rail.producer.index, rail.producer.inverted}
+        rail.input, false, {rail.producer.index, rail.producer.inverted}
     });
     interface.rails.push_back("R" + std::to_string(interface.rails.size()));
   }
   Budget emit_work{1000000};
-  auto   result = emit_logical_region(rb, b, *selected.region, emit_work, 2000000, nullptr, {}, &physical);
+  auto result = emit_logical_region(rb, b, *selected.region, emit_work, 2000000, nullptr, {}, &physical);
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
   const auto decl = destination.find_io(interface.name);
   ASSERT_TRUE(decl);
   EXPECT_FALSE(decl->has_graph());
   EXPECT_TRUE(decl->is_loop_break("Q"));
   std::vector<hhds::Node_class> subs;
-  uint32_t                      flops = 0;
+  uint32_t flops = 0;
   for (auto n : body->body().nodes()) {
     flops += gu::type_op_of(n) == Ntype_op::Flop;
     if (gu::type_op_of(n) == Ntype_op::Sub) {
@@ -591,7 +583,7 @@ TEST_F(RegionEmit, PhysicalCellsAreClonedByNameWithEveryDriver) {
 
   // Binding the instance by name to a module with a body is refused.
   hhds::GraphLibrary clash;
-  auto               region = clash.create_io("region");
+  auto region = clash.create_io("region");
   for (const auto& d : destination.find_io("region")->get_input_pin_decls()) {
     region->add_input(d.name, d.port_id);
     region->set_bits(d.name, d.bits);
@@ -605,7 +597,7 @@ TEST_F(RegionEmit, PhysicalCellsAreClonedByNameWithEveryDriver) {
   auto other = rb;
   other.body = fresh.get();
   Budget refused_work{1000000};
-  auto   refused = emit_logical_region(other, b, *selected.region, refused_work, 2000000, nullptr, {}, &physical);
+  auto refused = emit_logical_region(other, b, *selected.region, refused_work, 2000000, nullptr, {}, &physical);
   EXPECT_EQ(refused.status, Status::invalid);
   EXPECT_NE(refused.reason.find("collides"), std::string::npos) << refused.reason;
 }

@@ -11,8 +11,8 @@
 
 #include "absl/container/flat_hash_set.h"
 #include "bitwidth.hpp"
-#include "fold_body.hpp"
 #include "diag.hpp"
+#include "fold_body.hpp"
 #include "graph_library_singleton.hpp"
 #include "pass.hpp"
 #include "satopt_stages.hpp"
@@ -24,7 +24,7 @@ public:
 
   static void work(Eprp_var& var) {
     std::string error;
-    const auto  stages = livehd::satopt::parse_stages(var.get("stages", ""), livehd::satopt::Profile::shared, &error);
+    const auto stages = livehd::satopt::parse_stages(var.get("stages", ""), livehd::satopt::Profile::shared, &error);
     if (!stages) {
       livehd::diag::err("pass.satopt", "bad-stages", "syntax").msg("pass.satopt.stages: {}", error).fatal();
       return;
@@ -32,8 +32,8 @@ public:
     // The graphs to optimize: every given graph, or --top and the definitions
     // it reaches. Each is optimized once, as a definition.
     std::vector<std::shared_ptr<hhds::Graph>> graphs;
-    absl::flat_hash_set<std::string>          seen;
-    const auto                                top = std::string{var.get("top", "")};
+    absl::flat_hash_set<std::string> seen;
+    const auto top = std::string{var.get("top", "")};
     for (const auto& g : var.graphs) {
       if (!g || (!top.empty() && g->get_name() != top)) {
         continue;
@@ -56,8 +56,8 @@ public:
     }
 
     livehd::satopt::Options opts;
-    opts.stages    = *stages;
-    opts.profile   = livehd::satopt::Profile::shared;
+    opts.stages = *stages;
+    opts.profile = livehd::satopt::Profile::shared;
     opts.cache_dir = std::string{var.get("cache_dir", "")};
     for (const auto key : livehd::satopt::kBudgetKeys) {
       if (const auto value = var.get(key, ""); !value.empty() && !livehd::satopt::set_budget(opts.budget, key, value, &error)) {
@@ -80,18 +80,14 @@ public:
         }
         livehd::Fold_options fold;
         fold.low_lanes = true;
-        fold.cost      = livehd::Fold_cost::synth;
-        fold.site      = "satopt.cleanup";
+        fold.cost = livehd::Fold_cost::synth;
+        fold.site = "satopt.cleanup";
         livehd::fold_body(graphs[i], fold);
         Bitwidth bitwidth(3);
         bitwidth.do_trans(graphs[i]);
       }
     }
-    std::print("[pass.satopt] stages {}: {} graph(s), {} changed, {:.1f} ms\n",
-               opts.stages.text(),
-               report.graphs,
-               report.changed_graphs,
-               report.ms);
+    std::print("[pass.satopt] stages {}: {} graph(s), {} changed, {:.1f} ms\n", opts.stages.text(), report.graphs, report.changed_graphs, report.ms);
     std::print("[pass.satopt] report {}\n", report.json());
     if (const auto path = std::string{var.get("report", "")}; !path.empty()) {
       // The run's report for the caller's result JSON (lhd: the "satopt" member).
@@ -125,11 +121,10 @@ public:
                        "edits and small resubstitutions -- each a selectable stage under one deterministic budget",
                        &work);
     method.add_label_optional("top", "Optimize this definition and the definitions it reaches (default: every graph)", "");
-    method.add_label_optional(
-        "stages",
-        "none, default, all, or a comma-separated list of: constants, equiv, complement, odc, muxtree, share, hotmux, memory, "
-        "resub, simp_ctrl, boundary (always run in that order; boundary needs a colored design)",
-        "");
+    method.add_label_optional("stages",
+                              "none, default, all, or a comma-separated list of: constants, equiv, complement, odc, muxtree, share, hotmux, memory, "
+                              "resub, simp_ctrl, boundary (always run in that order; boundary needs a colored design)",
+                              "");
     method.add_label_optional("cleanup", "true: constant propagation and bitwidth on every changed graph afterwards", "true");
     method.add_label_optional("work",
                               "Deterministic effort limit for the whole run (simulation, graph walks, solver cones); out of "

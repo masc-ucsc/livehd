@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // register_io over a library that already holds the module: an `--emit-dir
 // lg:` directory an earlier compile saved, or an absorbed `lg:` input the
@@ -36,8 +36,8 @@ namespace gu = livehd::graph_util;
 
 struct Port {
   std::string name;
-  bool        input;
-  uint32_t    pid;
+  bool input;
+  uint32_t pid;
 };
 using Ports = std::vector<Port>;
 Port in(std::string_view name, uint32_t pid) { return {std::string(name), true, pid}; }
@@ -48,15 +48,15 @@ Port out(std::string_view name, uint32_t pid) { return {std::string(name), false
 // instance() singletons outlive a test, so a reused path would reuse its
 // in-memory library under --gtest_repeat).
 std::string fresh_lib_dir(std::string_view tag) {
-  static int  serial = 0;
-  const char* tmp    = std::getenv("TEST_TMPDIR");
-  auto        path   = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / std::format("tolg_io_{}_{}", tag, serial++);
+  static int serial = 0;
+  const char* tmp = std::getenv("TEST_TMPDIR");
+  auto path = fs::path(tmp ? tmp : fs::temp_directory_path().string()) / std::format("tolg_io_{}_{}", tag, serial++);
   fs::remove_all(path);
   return path.string();
 }
 
 std::shared_ptr<Lnast> module_unit(std::string_view name, const Ports& ports) {
-  auto ln   = std::make_shared<Lnast>(name);
+  auto ln = std::make_shared<Lnast>(name);
   auto root = ln->set_root(Lnast_ntype::create_top());
   (void)ln->add_child(root, Lnast_ntype::create_stmts());
   for (const auto& p : ports) {
@@ -92,7 +92,7 @@ std::shared_ptr<hhds::GraphIO> stale_module(hhds::GraphLibrary& lib, std::string
     }
     gio->set_bits(p.name, 4);
   }
-  auto             body = gio->create_graph();
+  auto body = gio->create_graph();
   hhds::Node_class first;
   for (const auto& p : ports) {
     if (p.input) {
@@ -146,7 +146,7 @@ TEST(TolgRoutingExclusion, SourceTargetMarksItsConeOnly) {
 
 // What a library that never saw the module declares for `ports`.
 std::vector<Decl> fresh_decls(std::string_view tag, std::string_view name, const Ports& ports) {
-  const auto                 path = fresh_lib_dir(std::format("{}_fresh", tag));
+  const auto path = fresh_lib_dir(std::format("{}_fresh", tag));
   const uPass_tolg::Registry registry{module_unit(name, ports)};
   register_all(registry, path);
   return decls_of(*livehd::Hhds_graph_library::instance(path).find_io(name));
@@ -156,10 +156,10 @@ std::vector<Decl> fresh_decls(std::string_view tag, std::string_view name, const
 // equal a fresh library's, on the same gid.
 void expect_redeclared_like_fresh(std::string_view tag, const Ports& before, const Ports& now) {
   SCOPED_TRACE(std::string(tag));
-  const auto path  = fresh_lib_dir(tag);
-  auto&      lib   = livehd::Hhds_graph_library::instance(path);
+  const auto path = fresh_lib_dir(tag);
+  auto& lib = livehd::Hhds_graph_library::instance(path);
   const auto stale = stale_module(lib, "t.top", before);
-  const auto gid   = stale->get_gid();
+  const auto gid = stale->get_gid();
 
   const uPass_tolg::Registry registry{module_unit("t.top", now)};
   register_all(registry, path);
@@ -194,8 +194,8 @@ TEST(UpassTolgIo, DirectionChangeRedeclaresThePort) {
 }
 
 TEST(UpassTolgIo, UnchangedInterfaceKeepsItsDeclarationsAndBody) {
-  const auto path  = fresh_lib_dir("unchanged");
-  auto&      lib   = livehd::Hhds_graph_library::instance(path);
+  const auto path = fresh_lib_dir("unchanged");
+  auto& lib = livehd::Hhds_graph_library::instance(path);
   const auto ports = Ports{in("a", 1), in("b", 2), out("y", 3)};
   (void)stale_module(lib, "t.top", ports);
 
@@ -223,7 +223,7 @@ void instantiate_on_a_and_q(hhds::GraphLibrary& lib, std::string_view name, cons
   io->set_bits("x", 4);
   io->set_bits("o", 4);
   auto body = io->create_graph();
-  auto sub  = gu::create_typed_node(*body, Ntype_op::Sub);
+  auto sub = gu::create_typed_node(*body, Ntype_op::Sub);
   sub.set_subnode(child);
   body->get_input_pin("x").connect_sink(sub.create_sink_pin("a"));
   sub.create_driver_pin("q").connect_sink(body->get_output_pin("o"));
@@ -245,9 +245,9 @@ TEST(UpassTolgIo, ForeignInstanceOfAChangedInterfaceIsRefused) {
   // `other.top` (no unit of this compile owns it: an absorbed lg: input or
   // another compile's module) instantiates `c.child` on `a` and `q`. Its Sub
   // binds by port id, so after a reorder id 1 would silently mean `b`.
-  const auto path  = fresh_lib_dir("foreign");
-  auto&      lib   = livehd::Hhds_graph_library::instance(path);
-  auto       child = stale_module(lib, "c.child", {in("a", 1), in("b", 2), out("q", 3)});
+  const auto path = fresh_lib_dir("foreign");
+  auto& lib = livehd::Hhds_graph_library::instance(path);
+  auto child = stale_module(lib, "c.child", {in("a", 1), in("b", 2), out("q", 3)});
   instantiate_on_a_and_q(lib, "other.top", child);
 
   livehd::diag::sink().clear();
@@ -261,9 +261,9 @@ namespace {
 
 // What set_library_origins receives; `known` false = the call is skipped.
 struct Origins {
-  bool                                             known = false;
-  std::string                                      working;
-  std::vector<std::string>                         inputs;
+  bool known = false;
+  std::string working;
+  std::vector<std::string> inputs;
   std::vector<std::pair<std::string, std::string>> absorbed;
 };
 
@@ -271,9 +271,9 @@ struct Origins {
 // with `origins` set where the kernel sets them.
 std::string stale_hint(std::string_view tag, const Origins& origins) {
   const uPass_tolg::Registry registry{module_unit("c.child", {in("b", 1), in("a", 2), out("q", 3)})};
-  const auto                 path  = fresh_lib_dir(tag);
-  auto&                      lib   = livehd::Hhds_graph_library::instance(path);
-  auto                       child = stale_module(lib, "c.child", {in("a", 1), in("b", 2), out("q", 3)});
+  const auto path = fresh_lib_dir(tag);
+  auto& lib = livehd::Hhds_graph_library::instance(path);
+  auto child = stale_module(lib, "c.child", {in("a", 1), in("b", 2), out("q", 3)});
   instantiate_on_a_and_q(lib, "other.top", child);
   livehd::diag::sink().clear();
   uPass_tolg::detect_lg_collisions(registry);
@@ -306,21 +306,20 @@ TEST(UpassTolgIo, StaleInstanceHintNamesWhereTheCallerCameFrom) {
   expect_hint_has(stale_hint("hint_unknown", Origins{}), {"rebuild the lg: input or emit dir that holds 'other.top'"});
 
   Origins input;
-  input.known   = true;
+  input.known = true;
   input.working = "/w/L";
-  input.inputs  = {"/in/L1"};
+  input.inputs = {"/in/L1"};
   input.absorbed.emplace_back("other.top", "/in/L1");
-  expect_hint_has(stale_hint("hint_input", input),
-                  {"'other.top' comes from the lg: input /in/L1", "compile the source that defines 'other.top'"});
+  expect_hint_has(stale_hint("hint_input", input), {"'other.top' comes from the lg: input /in/L1", "compile the source that defines 'other.top'"});
 
   Origins emit;
-  emit.known   = true;
+  emit.known = true;
   emit.working = "/w/L";
   expect_hint_has(stale_hint("hint_emit", emit), {"the lg: library /w/L still holds 'other.top'", "rebuild that directory fresh"});
 
   // Kept by the working library although lg: inputs were absorbed: it may have
   // been copied from one of them, so those are named too.
-  auto emit_and_inputs   = emit;
+  auto emit_and_inputs = emit;
   emit_and_inputs.inputs = {"/in/L1", "/in/L2"};
   emit_and_inputs.absorbed.emplace_back("other.x", "/in/L1");
   expect_hint_has(stale_hint("hint_emit_and_inputs", emit_and_inputs),
@@ -338,13 +337,13 @@ TEST(UpassTolgIo, LeftoverOfAPriorUnitIsRefusedOnlyIfItSurvivesThePrune) {
   // reorders `c.child`. The kernel prunes `m.mid` right after the lowering, so
   // register_io defers its refusal; check_leftover_instances then refuses only
   // when the module is still in the library (something live kept it).
-  const Ports                before = {in("a", 1), in("b", 2), out("q", 3)};
-  const Ports                now    = {in("b", 1), in("a", 2), out("q", 3)};
+  const Ports before = {in("a", 1), in("b", 2), out("q", 3)};
+  const Ports now = {in("b", 1), in("a", 2), out("q", 3)};
   const uPass_tolg::Registry registry{module_unit("c.child", now)};
-  const auto                 library_with = [&](std::string_view tag, std::initializer_list<std::string_view> callers) {
-    const auto path  = fresh_lib_dir(tag);
-    auto&      lib   = livehd::Hhds_graph_library::instance(path);
-    auto       child = stale_module(lib, "c.child", before);
+  const auto library_with = [&](std::string_view tag, std::initializer_list<std::string_view> callers) {
+    const auto path = fresh_lib_dir(tag);
+    auto& lib = livehd::Hhds_graph_library::instance(path);
+    auto child = stale_module(lib, "c.child", before);
     for (const auto caller : callers) {
       instantiate_on_a_and_q(lib, caller, child);
     }
@@ -369,7 +368,7 @@ TEST(UpassTolgIo, LeftoverOfAPriorUnitIsRefusedOnlyIfItSurvivesThePrune) {
     SCOPED_TRACE(pruned ? "pruned" : "kept");
     livehd::diag::sink().clear();
     const auto path = library_with(pruned ? "leftover_pruned" : "leftover_kept", {"m.mid"});
-    auto&      lib  = livehd::Hhds_graph_library::instance(path);
+    auto& lib = livehd::Hhds_graph_library::instance(path);
     EXPECT_NO_THROW(lower_with_prior_m(path));
     EXPECT_EQ(decls_of(*lib.find_io("c.child")), fresh);
     if (pruned) {
@@ -391,9 +390,9 @@ TEST(UpassTolgIo, LeftoverOfAPriorUnitIsRefusedOnlyIfItSurvivesThePrune) {
 }
 
 TEST(UpassTolgIo, OwnedOrUnaffectedInstancesAreNotRefused) {
-  const auto path  = fresh_lib_dir("owned");
-  auto&      lib   = livehd::Hhds_graph_library::instance(path);
-  auto       child = stale_module(lib, "c.child", {in("a", 1), in("b", 2), out("q", 3)});
+  const auto path = fresh_lib_dir("owned");
+  auto& lib = livehd::Hhds_graph_library::instance(path);
+  auto child = stale_module(lib, "c.child", {in("a", 1), in("b", 2), out("q", 3)});
   // `c.ghost` is owned by unit `c` (a renamed-away definition the compile
   // prunes after lowering); `other.top` wires only `q`, whose id and name the
   // change keeps.
@@ -402,7 +401,7 @@ TEST(UpassTolgIo, OwnedOrUnaffectedInstancesAreNotRefused) {
     io->add_output("o", 1);
     io->set_bits("o", 4);
     auto body = io->create_graph();
-    auto sub  = gu::create_typed_node(*body, Ntype_op::Sub);
+    auto sub = gu::create_typed_node(*body, Ntype_op::Sub);
     sub.set_subnode(child);
     if (std::string_view{name} == "c.ghost") {
       auto k = gu::create_const(*body, *Dlop::create_integer(1));
@@ -426,7 +425,7 @@ std::shared_ptr<Lnast> caller_of(std::string_view callee, bool generic_arg) {
   auto ln = module_unit("t.top", {in("a", 1), out("y", 2)});
   ln->set_lambda_kind("mod");
   auto stmts = ln->get_first_child(ln->get_root());
-  auto call  = ln->add_child(stmts, Lnast_ntype::create_func_call());
+  auto call = ln->add_child(stmts, Lnast_ntype::create_func_call());
   ln->add_child(call, Lnast_node::create_ref("r"));
   ln->add_child(call, Lnast_node::create_ref(callee));
   if (generic_arg) {
@@ -502,10 +501,10 @@ TEST(UpassTolgCall, ReassignedCallResultsHaveDistinctInstanceNames) {
   // branches. Stripping SSA from both destinations used to give both Subs
   // the same name, and physical flattening then duplicated every child cell.
   for (const bool explicit_name : {false, true}) {
-    const auto path   = fresh_lib_dir("call_names");
-    auto       caller = module_unit("t.top", {in("a", 1), out("y", 2)});
+    const auto path = fresh_lib_dir("call_names");
+    auto caller = module_unit("t.top", {in("a", 1), out("y", 2)});
     caller->set_lambda_kind("mod");
-    auto                     stmts = caller->get_first_child(caller->get_root());
+    auto stmts = caller->get_first_child(caller->get_root());
     std::vector<std::string> destinations{"r___ssa_0", "r__call1", "r___ssa_1", "r___ssa_2"};
     for (const auto& dst : destinations) {
       auto call = caller->add_child(stmts, Lnast_ntype::create_func_call());
@@ -544,12 +543,12 @@ namespace {
 // in and `y` (u8) out, whose body the test writes with the helpers below.
 struct Arm_unit {
   std::shared_ptr<Lnast> ln;
-  Lnast_nid              stmts;
+  Lnast_nid stmts;
 };
 
 Arm_unit arm_unit(std::string_view tag) {
-  auto ln    = std::make_shared<Lnast>(std::format("arm.{}", tag));
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>(std::format("arm.{}", tag));
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
   ln->set_lambda_kind("comb");
   for (const auto* name : {"c", "d"}) {
@@ -563,8 +562,7 @@ Arm_unit arm_unit(std::string_view tag) {
 }
 
 // `op(dst, srcs...)` (every child a ref) appended to `parent`.
-Lnast_nid arm_op(Lnast& ln, const Lnast_nid& parent, Lnast_ntype::Lnast_ntype_int type,
-                 std::initializer_list<std::string_view> refs) {
+Lnast_nid arm_op(Lnast& ln, const Lnast_nid& parent, Lnast_ntype::Lnast_ntype_int type, std::initializer_list<std::string_view> refs) {
   auto n = ln.add_child(parent, type);
   for (const auto r : refs) {
     ln.add_child(n, Lnast_node::create_ref(r));
@@ -574,7 +572,7 @@ Lnast_nid arm_op(Lnast& ln, const Lnast_nid& parent, Lnast_ntype::Lnast_ntype_in
 
 // `if`/`unique_if` over `conds`, one empty arm stmts per condition; returns the arms.
 std::vector<Lnast_nid> arm_if(Lnast& ln, const Lnast_nid& parent, bool unique, std::initializer_list<std::string_view> conds) {
-  auto                   n = ln.add_child(parent, unique ? Lnast_ntype::create_unique_if() : Lnast_ntype::create_if());
+  auto n = ln.add_child(parent, unique ? Lnast_ntype::create_unique_if() : Lnast_ntype::create_if());
   std::vector<Lnast_nid> arms;
   for (const auto c : conds) {
     ln.add_child(n, Lnast_node::create_ref(c));
@@ -585,7 +583,7 @@ std::vector<Lnast_nid> arm_if(Lnast& ln, const Lnast_nid& parent, bool unique, s
 
 // Mux and Hotmux cells of the lowered unit.
 std::pair<int, int> arm_muxes(const Arm_unit& u, std::string_view tag) {
-  const auto                 path = fresh_lib_dir(tag);
+  const auto path = fresh_lib_dir(tag);
   const uPass_tolg::Registry registry{u.ln};
   register_all(registry, path);
   auto graph = uPass_tolg::run(u.ln, path, registry);
@@ -605,9 +603,9 @@ std::pair<int, int> arm_muxes(const Arm_unit& u, std::string_view tag) {
 TEST(UpassTolgArmLocal, NamesOnlyAnArmReadsAreNotMerged) {
   // if c { %t = a + b; y = %t } else { %u = a - b; y = %u }: %t and %u are
   // dead past the `if`, only `y` needs a Mux.
-  auto       u    = arm_unit("plain");
+  auto u = arm_unit("plain");
   const auto arms = arm_if(*u.ln, u.stmts, false, {"c"});
-  auto       els  = u.ln->add_child(u.ln->get_parent(arms[0]), Lnast_ntype::create_stmts());
+  auto els = u.ln->add_child(u.ln->get_parent(arms[0]), Lnast_ntype::create_stmts());
   arm_op(*u.ln, arms[0], Lnast_ntype::create_plus(), {"%t", "a", "b"});
   arm_op(*u.ln, arms[0], Lnast_ntype::create_store(), {"y", "%t"});
   arm_op(*u.ln, els, Lnast_ntype::create_minus(), {"%u", "a", "b"});
@@ -617,9 +615,9 @@ TEST(UpassTolgArmLocal, NamesOnlyAnArmReadsAreNotMerged) {
 
 TEST(UpassTolgArmLocal, AReadAfterTheIfKeepsTheMerge) {
   // if c { %t = a + b } else { %t = a - b }; y = %t
-  auto       u    = arm_unit("live");
+  auto u = arm_unit("live");
   const auto arms = arm_if(*u.ln, u.stmts, false, {"c"});
-  auto       els  = u.ln->add_child(u.ln->get_parent(arms[0]), Lnast_ntype::create_stmts());
+  auto els = u.ln->add_child(u.ln->get_parent(arms[0]), Lnast_ntype::create_stmts());
   arm_op(*u.ln, arms[0], Lnast_ntype::create_plus(), {"%t", "a", "b"});
   arm_op(*u.ln, els, Lnast_ntype::create_minus(), {"%t", "a", "b"});
   arm_op(*u.ln, u.stmts, Lnast_ntype::create_store(), {"y", "%t"});
@@ -630,11 +628,11 @@ TEST(UpassTolgArmLocal, NestedIfMergesOnlyWhereTheNameIsStillRead) {
   // if c { if d { %t = a + b } else { %t = a - b }; y = %t } else { y = a }:
   // the inner `if` merges %t (read after it, inside the outer arm), the outer
   // one does not (nothing past it reads %t). Before: 3 Muxes.
-  auto       u     = arm_unit("nested");
+  auto u = arm_unit("nested");
   const auto outer = arm_if(*u.ln, u.stmts, false, {"c"});
-  auto       oels  = u.ln->add_child(u.ln->get_parent(outer[0]), Lnast_ntype::create_stmts());
+  auto oels = u.ln->add_child(u.ln->get_parent(outer[0]), Lnast_ntype::create_stmts());
   const auto inner = arm_if(*u.ln, outer[0], false, {"d"});
-  auto       iels  = u.ln->add_child(u.ln->get_parent(inner[0]), Lnast_ntype::create_stmts());
+  auto iels = u.ln->add_child(u.ln->get_parent(inner[0]), Lnast_ntype::create_stmts());
   arm_op(*u.ln, inner[0], Lnast_ntype::create_plus(), {"%t", "a", "b"});
   arm_op(*u.ln, iels, Lnast_ntype::create_minus(), {"%t", "a", "b"});
   arm_op(*u.ln, outer[0], Lnast_ntype::create_store(), {"y", "%t"});
@@ -647,7 +645,7 @@ TEST(UpassTolgArmLocal, UniqueIfKeepsOneOneHotCarrier) {
   // past the `if`, but its one-hot obligation still needs a Hotmux over the
   // whole control list -- exactly one.
   {
-    auto       u    = arm_unit("uif_dead");
+    auto u = arm_unit("uif_dead");
     const auto arms = arm_if(*u.ln, u.stmts, true, {"c", "d"});
     arm_op(*u.ln, arms[0], Lnast_ntype::create_plus(), {"%t", "a", "b"});
     arm_op(*u.ln, arms[1], Lnast_ntype::create_minus(), {"%u", "a", "b"});
@@ -656,7 +654,7 @@ TEST(UpassTolgArmLocal, UniqueIfKeepsOneOneHotCarrier) {
   }
   // With a live merge (`y`) that Hotmux is the carrier: no extra one.
   {
-    auto       u    = arm_unit("uif_live");
+    auto u = arm_unit("uif_live");
     const auto arms = arm_if(*u.ln, u.stmts, true, {"c", "d"});
     arm_op(*u.ln, arms[0], Lnast_ntype::create_plus(), {"%t", "a", "b"});
     arm_op(*u.ln, arms[0], Lnast_ntype::create_store(), {"y", "%t"});
@@ -671,9 +669,9 @@ TEST(UpassTolgArmLocal, AnAttributeTargetKeepsItsMerge) {
   // logical_last_ by SSA base): the merge of t___ssa_1 must stay, or the policy
   // lands on the last arm's adder. Both arms write `t___ssa_1`; only `y` and
   // the attribute target name it.
-  auto       u    = arm_unit("attr");
+  auto u = arm_unit("attr");
   const auto arms = arm_if(*u.ln, u.stmts, false, {"c"});
-  auto       els  = u.ln->add_child(u.ln->get_parent(arms[0]), Lnast_ntype::create_stmts());
+  auto els = u.ln->add_child(u.ln->get_parent(arms[0]), Lnast_ntype::create_stmts());
   arm_op(*u.ln, arms[0], Lnast_ntype::create_plus(), {"t___ssa_1", "a", "b"});
   auto attr = u.ln->add_child(arms[0], Lnast_ntype::create_attr_set());
   u.ln->add_child(attr, Lnast_node::create_ref("t"));
@@ -690,9 +688,9 @@ TEST(UpassTolgArmLocal, ADceDeadReaderKeepsNothingAlive) {
   // of %t after the `if` must not keep its merge. Live, the same read does.
   for (const bool dead : {false, true}) {
     SCOPED_TRACE(dead);
-    auto       u    = arm_unit(dead ? "dce_dead" : "dce_live");
+    auto u = arm_unit(dead ? "dce_dead" : "dce_live");
     const auto arms = arm_if(*u.ln, u.stmts, false, {"c"});
-    auto       els  = u.ln->add_child(u.ln->get_parent(arms[0]), Lnast_ntype::create_stmts());
+    auto els = u.ln->add_child(u.ln->get_parent(arms[0]), Lnast_ntype::create_stmts());
     arm_op(*u.ln, arms[0], Lnast_ntype::create_plus(), {"%t", "a", "b"});
     arm_op(*u.ln, els, Lnast_ntype::create_minus(), {"%t", "a", "b"});
     const auto reader = arm_op(*u.ln, u.stmts, Lnast_ntype::create_store(), {"%r", "%t"});

@@ -29,7 +29,7 @@ inline constexpr int64_t kEncodeUnitsPerNode = 4;
 
 // Shared with the CLI preflight: graph-only shortcuts must obey the same
 // unsupported memory schedule and explicit exclusion policy as the encoder.
-bool        memory_is_ignored(const hhds::Occurrence_node& node, const std::vector<std::string>& ignored);
+bool memory_is_ignored(const hhds::Occurrence_node& node, const std::vector<std::string>& ignored);
 std::string mixed_memory_edge_error(const hhds::Occurrence_node& node, const std::vector<std::string>& ignored);
 
 // Port/signal names are matched case-sensitively (LiveHD/Pyrope name policy):
@@ -47,8 +47,8 @@ using Io_name_map = absl::flat_hash_map<std::string, V>;
 // and shift.
 struct Val {
   cvc5::Term term;
-  int        width     = 0;
-  bool       is_signed = false;
+  int width = 0;
+  bool is_signed = false;
   // Optional X/don't-care bit-plane (same width as `term`; bit i = 1 means the
   // value's bit i is unknown/don't-care). A NULL term means fully known — the
   // common case pays nothing. Only populated when the encoder runs with
@@ -67,15 +67,15 @@ inline constexpr uint32_t kMem_x_epoch_bits = 32;
 // (`words`) instead of the epoch array: no array theory at all.
 inline constexpr int kMem_x_word_entries = 64;
 struct Mem_x_state {
-  cvc5::Term              plane;  // array: bv(kMem_x_epoch_bits + addr_w) -> bv(bits); null = every bit known
-  cvc5::Term              epoch;  // bv(kMem_x_epoch_bits)
-  cvc5::Term              fill;   // bv(bits)
+  cvc5::Term plane;               // array: bv(kMem_x_epoch_bits + addr_w) -> bv(bits); null = every bit known
+  cvc5::Term epoch;               // bv(kMem_x_epoch_bits)
+  cvc5::Term fill;                // bv(bits)
   std::vector<cvc5::Term> words;  // small memories: entry i's unknown bits (plane/epoch/fill unused)
-  [[nodiscard]] bool      is_null() const { return plane.isNull() && words.empty(); }
+  [[nodiscard]] bool is_null() const { return plane.isNull() && words.empty(); }
 };
 
 struct Encoded {
-  bool        ok = true;
+  bool ok = true;
   std::string error;  // first unsupported-op / structural error, when !ok
 
   // REFUSAL vs GIVE-UP (2f-latch M0). `ok == false` covers two very different
@@ -108,7 +108,7 @@ struct Encoded {
   // library pass.formal never ran on (a `lg:` input, or an O0 side). Asserting
   // one of those as a LEC hypothesis restricts the compared input space on no
   // proof at all, which turns a real difference into a PROVEN verdict.
-  absl::flat_hash_set<int>              prop_active_assume;
+  absl::flat_hash_set<int> prop_active_assume;
 
   // Cone of influence per property occ: design nodes reachable backward from
   // its cond, and how many of those are state (Flop/Latch/Memory).
@@ -116,7 +116,7 @@ struct Encoded {
     int nodes = 0;
     int state = 0;
   };
-  absl::flat_hash_map<int, Cone_stats>  prop_cone;
+  absl::flat_hash_map<int, Cone_stats> prop_cone;
   // Graph-input names each property's cone reaches. For a monitor graph these
   // are the bind idents, so the caller can continue the walk in the design.
   absl::flat_hash_map<int, std::vector<std::string>> prop_cone_inputs;
@@ -131,7 +131,7 @@ struct Encoded {
   // are an SMT array symbol (shared across the two designs by mem_state_key, so
   // corresponding memories "collapse"), and its post-cycle contents are the
   // next-state array. Read douts are ordinary BV terms in `outputs`/pin2val.
-  Io_name_map<cvc5::Term> next_mem;  // key -> next-state array
+  Io_name_map<cvc5::Term> next_mem;     // key -> next-state array
   Io_name_map<Mem_x_state> next_mem_x;  // reference-side unknown bits, threaded by BMC
 
   // M4 SYNC-read latency. A type==1 (registered / latency-1) read port's dout is
@@ -165,8 +165,8 @@ struct Encoded {
     cvc5::Term din;    // fitted to bits
   };
   struct Mem_rd_port {
-    cvc5::Term dout;   // the fresh symbol downstream logic consumes
-    cvc5::Term addr;   // fitted to addr_w
+    cvc5::Term dout;  // the fresh symbol downstream logic consumes
+    cvc5::Term addr;  // fitted to addr_w
     // Exact latency-0 value (select(read_source, addr)). Null for a registered
     // latency-1 read, whose current dout belongs to the previous cycle.
     cvc5::Term value;
@@ -174,7 +174,7 @@ struct Encoded {
     // two read ports with equal addresses MUST hold equal values -- the
     // precondition for merging the two sides' dout symbols. A forwarding or
     // combinational read sources a per-design array instead: not mergeable.
-    bool       from_shared_cur = false;
+    bool from_shared_cur = false;
   };
   Io_name_map<std::vector<Mem_wr_port>> mem_wr;  // mem key -> write ports, in port order
   Io_name_map<std::vector<Mem_rd_port>> mem_rd;  // mem key -> read ports, in port order
@@ -193,11 +193,11 @@ struct Encoded {
   // once the base differs, so the consumer must discharge this entry too.
   // `exact=false` means the encode could not model an arm -- do not decompose.
   struct Mem_whole {
-    cvc5::Term cond;          // Bool: the bulk update applies this step (mkTrue = unconditional)
-    cvc5::Term bus;           // size*bits update bus
-    cvc5::Term reset;         // Bool reset-arm predicate; null when there is no reset arm
-    cvc5::Term init;          // size*bits init bus (meaningful only with `reset`)
-    bool       exact = true;  // false => an arm was not modeled; the array cut must stand
+    cvc5::Term cond;    // Bool: the bulk update applies this step (mkTrue = unconditional)
+    cvc5::Term bus;     // size*bits update bus
+    cvc5::Term reset;   // Bool reset-arm predicate; null when there is no reset arm
+    cvc5::Term init;    // size*bits init bus (meaningful only with `reset`)
+    bool exact = true;  // false => an arm was not modeled; the array cut must stand
   };
   Io_name_map<Mem_whole> mem_whole;  // mem key -> bulk-update obligation
 
@@ -246,8 +246,8 @@ struct Encoded {
 // encodes. Keyed "<defname>#<tag>" — the box correspondence key from query.cpp's
 // builder (name-first instance pairing, occurrence fallback; see set_box_keys).
 struct State_box {
-  int                                          in_w    = 0;  // concatenated input width (UF domain)
-  int                                          state_w = 0;  // state width (UF domain + next codomain)
+  int in_w = 0;     // concatenated input width (UF domain)
+  int state_w = 0;  // state width (UF domain + next codomain)
   // NAME-SORTED (port, width) input concat layout, unioned across the two
   // designs (max declared width per port). The encoder MUST build the UF_next
   // input concat from this layout — NOT from its own side's decl order: two
@@ -256,10 +256,10 @@ struct State_box {
   // feeds the shared UF structurally different values for EQUAL inputs, so the
   // threaded states spuriously diverge. A port a side does not connect (or
   // does not even declare) contributes 0.
-  std::vector<std::pair<std::string, int>>     in_ports;
-  cvc5::Term                                   next_fn;  // UF (inputs, state) -> state
-  absl::flat_hash_map<std::string, cvc5::Term> out_fn;   // output port -> UF (state) -> out  [Moore]
-  absl::flat_hash_map<std::string, int>        out_w;    // output port -> width
+  std::vector<std::pair<std::string, int>> in_ports;
+  cvc5::Term next_fn;                                   // UF (inputs, state) -> state
+  absl::flat_hash_map<std::string, cvc5::Term> out_fn;  // output port -> UF (state) -> out  [Moore]
+  absl::flat_hash_map<std::string, int> out_w;          // output port -> width
 };
 
 // PAIRING-FREE collapse of a STATELESS proven leaf. The legacy stateless box
@@ -292,12 +292,12 @@ struct State_box {
 // so the outputs are instead ONE shared free symbol per (def, port) in
 // `out_const` — same def + no inputs => same outputs, trivially congruent.
 struct Comb_box {
-  int                                          in_w = 0;   // concatenated input width (UF domain)
-  std::vector<std::pair<std::string, int>>     in_ports;   // NAME-SORTED (port, width) concat layout
-  absl::flat_hash_map<std::string, cvc5::Term> out_fn;     // port -> UF (inputs) -> out (in_w > 0)
-  absl::flat_hash_map<std::string, Val>        out_const;  // port -> shared symbol (in_w == 0)
-  absl::flat_hash_map<std::string, int>        out_w;      // port -> width (max across designs)
-  absl::flat_hash_map<std::string, bool>       out_sgn;    // port -> signedness (of the widest side)
+  int in_w = 0;                                         // concatenated input width (UF domain)
+  std::vector<std::pair<std::string, int>> in_ports;    // NAME-SORTED (port, width) concat layout
+  absl::flat_hash_map<std::string, cvc5::Term> out_fn;  // port -> UF (inputs) -> out (in_w > 0)
+  absl::flat_hash_map<std::string, Val> out_const;      // port -> shared symbol (in_w == 0)
+  absl::flat_hash_map<std::string, int> out_w;          // port -> width (max across designs)
+  absl::flat_hash_map<std::string, bool> out_sgn;       // port -> signedness (of the widest side)
 };
 
 // Structural identity of a node inside one design's hierarchical walk
@@ -311,24 +311,24 @@ std::string box_node_key(const hhds::Occurrence_node& n);
 // two front-ends yields the same signature). Drives both the shared-array sort
 // in query.cpp and the cut key here.
 struct Mem_sig {
-  int size   = 0;  // entries
-  int bits   = 0;  // element width
+  int size = 0;    // entries
+  int bits = 0;    // element width
   int addr_w = 1;  // index width = clog2(size)
-  int n_rd   = 0;  // read ports
-  int n_wr   = 0;  // write ports
+  int n_rd = 0;    // read ports
+  int n_wr = 0;    // write ports
 };
 
 // Decode the size/bits/port-count signature of a Memory node from its config
 // pins (mirrors inou/cgen's port decode).
-Mem_sig        read_mem_sig(const hhds::Node_class& node);
+Mem_sig read_mem_sig(const hhds::Node_class& node);
 inline Mem_sig read_mem_sig(const hhds::Occurrence_node& node) { return read_mem_sig(node.base_node()); }
 // The cross-design key of a Memory cut: its shape plus either its
 // correspondence NAME (unique in the shape bucket on both sides) or an
 // occurrence ordinal among the memories a name cannot pair. query.cpp builds
 // the per-design map once (Encoder::set_mem_keys); a bare Encoder user keys
 // every memory by its occurrence among same-shape memories in walk order.
-std::string    mem_state_key(const Mem_sig& sig, int occ);
-std::string    mem_state_key(const Mem_sig& sig, std::string_view name);
+std::string mem_state_key(const Mem_sig& sig, int occ);
+std::string mem_state_key(const Mem_sig& sig, std::string_view name);
 
 // Reference-side memory KNOWLEDGE (Mem_x_state, BMC under
 // formal.lec.gold_x=ignore): bit i of entry e is 1 when that stored bit is
@@ -358,14 +358,14 @@ std::string    mem_state_key(const Mem_sig& sig, std::string_view name);
 // The representation is chosen from sig.size (see kMem_x_word_entries).
 Mem_x_state mem_x_fresh(cvc5::TermManager& tm, const Mem_sig& sig, bool unknown, const std::string& name);
 // Unknown bits of entry `addr` (an addr_w-bit term).
-cvc5::Term  mem_x_read(cvc5::TermManager& tm, const Mem_x_state& s, const cvc5::Term& addr);
+cvc5::Term mem_x_read(cvc5::TermManager& tm, const Mem_x_state& s, const cvc5::Term& addr);
 // Entry `addr`'s unknown bits become `x`.
 Mem_x_state mem_x_write(cvc5::TermManager& tm, const Mem_x_state& s, const cvc5::Term& addr, const cvc5::Term& x);
 // When `cond` holds, every entry's unknown bits become `fill`; with a
 // size*bits `entries` bus (entry 0 in the low bits), entry i's become that
 // slice instead. Otherwise `s` is unchanged.
-Mem_x_state mem_x_restart(cvc5::TermManager& tm, const Mem_x_state& s, const Mem_sig& sig, const cvc5::Term& cond,
-                          const cvc5::Term& fill, const cvc5::Term& entries = cvc5::Term{});
+Mem_x_state mem_x_restart(cvc5::TermManager& tm, const Mem_x_state& s, const Mem_sig& sig, const cvc5::Term& cond, const cvc5::Term& fill,
+                          const cvc5::Term& entries = cvc5::Term{});
 
 // Stable cross-design / cross-front-end correspondence key for a Flop state
 // cell (source span preferred, then pin name). Used by both the encoder (to
@@ -434,16 +434,16 @@ std::optional<std::pair<std::string, int>> clock_input_bit(const hhds::Pin_class
 // unresolved clock, which is NOT evidence that it never ticks.
 struct Memory_clocks {
   struct Lane {
-    std::string          name;  // the input name, `name[bit]` for a bit past 0
-    hhds::Occurrence_pin pin;   // the clock input pin itself
-    int                  bit = 0;  // which bit of `pin` is the clock
+    std::string name;          // the input name, `name[bit]` for a bit past 0
+    hhds::Occurrence_pin pin;  // the clock input pin itself
+    int bit = 0;               // which bit of `pin` is the clock
   };
   std::map<int, Lane> lanes;
-  std::set<int>       tied_off;
-  std::set<int>       sinks;
-  bool                single     = true;
-  bool                unresolved = false;
-  bool                comb       = false;
+  std::set<int> tied_off;
+  std::set<int> sinks;
+  bool single = true;
+  bool unresolved = false;
+  bool comb = false;
 };
 Memory_clocks memory_clocks(const hhds::Occurrence_node& node);
 
@@ -465,8 +465,7 @@ struct Div_result {
   cvc5::Term value;
   cvc5::Term by_zero;
 };
-Div_result encode_div(cvc5::TermManager& tm, const Val& a, const Val& b, int width, bool remainder = false,
-                      const cvc5::Term& undefined = {});
+Div_result encode_div(cvc5::TermManager& tm, const Val& a, const Val& b, int width, bool remainder = false, const cvc5::Term& undefined = {});
 
 class Encoder {
 public:
@@ -649,7 +648,7 @@ public:
   // four encodes per period for a sub-period distinction it does not have.
   void set_phase_plan(const Phase_plan* plan, int microstep) {
     phase_plan_ = plan;
-    microstep_  = microstep;
+    microstep_ = microstep;
   }
 
   // 2f-verify submodule port taps: for every Sub instance whose HIER name is in
@@ -676,12 +675,12 @@ public:
   // seconds); 0 = none. The node walk charges kEncodeUnitsPerNode per node.
   void set_encode_budget(int work_units) {
     budget_work_ = work_units;
-    deadline_    = {};
+    deadline_ = {};
   }
   // An absolute allowance shared across frames and both sides of a sampled miter.
   void set_encode_deadline(livehd::work_clock::time_point deadline) {
     budget_work_ = 0;
-    deadline_    = deadline;
+    deadline_ = deadline;
   }
 
 private:
@@ -689,12 +688,12 @@ private:
   // Encoder's lifetime (see encode()). A deque: references to its entries stay
   // valid as views are added, and none is ever erased.
   struct Fwd_view {
-    hhds::Graph*                                             g = nullptr;
+    hhds::Graph* g = nullptr;
     std::unique_ptr<ankerl::unordered_dense::set<hhds::Gid>> opaque;
-    hhds::OccurrenceNodeRange                                range;
+    hhds::OccurrenceNodeRange range;
   };
   const hhds::OccurrenceNodeRange& forward_nodes(hhds::Graph* g, const ankerl::unordered_dense::set<hhds::Gid>& opaque);
-  std::deque<Fwd_view>             fwd_cache_;
+  std::deque<Fwd_view> fwd_cache_;
   // Cone digest per (graph, property occ): the same in every cycle's encode.
   absl::flat_hash_map<std::string, std::string> digest_memo_;
   // Same key: a property's cone stats and reached inputs (the cone is per graph, not per cycle).
@@ -702,7 +701,7 @@ private:
 
   // Fit `v` to exactly `width` bits: sign/zero-extend (per v.is_signed) when
   // widening, low-bit Extract when narrowing.
-  cvc5::Term                       fit(const Val& v, int width);
+  cvc5::Term fit(const Val& v, int width);
 
   // Bit-vector sort of `width` bits (clamped to >= 1).
   cvc5::Sort bv(int width);
@@ -723,34 +722,34 @@ private:
   // dropping a leading 'r'/'i' yields a tag shared between SIDES but distinct
   // across CYCLES — exactly the sharing this needs.
   mutable absl::flat_hash_map<std::string, Val> clk_prev_;
-  [[nodiscard]] static std::string              frame_tag(std::string_view prefix);
+  [[nodiscard]] static std::string frame_tag(std::string_view prefix);
 
-  cvc5::TermManager&                                  tm_;
-  const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib_       = nullptr;
-  const Io_name_map<Val>*                             shared_bbox_   = nullptr;
-  const Io_name_map<std::string>*                     name_alias_    = nullptr;
-  const Io_name_map<bool>*                            collapse_defs_ = nullptr;
-  const std::vector<std::string>*                     ignore_memory_ = nullptr;
-  const std::vector<std::string>*                      unobserved_outputs_ = nullptr;
-  const std::vector<std::pair<std::string, std::string>>* valid_outputs_      = nullptr;
-  const absl::flat_hash_map<std::string, State_box>*  state_boxes_   = nullptr;
-  const absl::flat_hash_map<std::string, Comb_box>*   comb_boxes_    = nullptr;
-  const Io_name_map<std::string>*                     box_keys_      = nullptr;
-  const absl::flat_hash_set<std::string>*             box_dead_inputs_ = nullptr;
-  const Io_name_map<std::string>*                     mem_keys_      = nullptr;
-  int                                                 sub_depth_     = 0;      // Sub flattening recursion guard
-  const Io_name_map<Mem_x_state>*                      memory_x_state_ = nullptr;
-  bool                                                x_dontcare_    = false;  // ref-side X = don't-care (lec.gold_x=ignore)
-  bool                                                undef_read_free_ = false;  // impl-side undefined read = free value
-  Initial_read                                         initial_read_    = Initial_read::symbolic;
-  bool                                                emit_props_ = false;  // emit fproperty conds as \x04prop: outputs (2f-verify)
-  bool                                                force_multi_clock_ = false;  // see set_force_multi_clock
-  const absl::flat_hash_set<std::string>*             port_taps_  = nullptr;  // sub instances whose ports get \x05tap: outputs
-  const Phase_plan*                                   phase_plan_ = nullptr;  // 4-microstep schedule (M10); null = legacy
-  int                microstep_ = -1;  // which batch commits; <0 = single-step (see set_phase_plan)
+  cvc5::TermManager& tm_;
+  const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib_ = nullptr;
+  const Io_name_map<Val>* shared_bbox_ = nullptr;
+  const Io_name_map<std::string>* name_alias_ = nullptr;
+  const Io_name_map<bool>* collapse_defs_ = nullptr;
+  const std::vector<std::string>* ignore_memory_ = nullptr;
+  const std::vector<std::string>* unobserved_outputs_ = nullptr;
+  const std::vector<std::pair<std::string, std::string>>* valid_outputs_ = nullptr;
+  const absl::flat_hash_map<std::string, State_box>* state_boxes_ = nullptr;
+  const absl::flat_hash_map<std::string, Comb_box>* comb_boxes_ = nullptr;
+  const Io_name_map<std::string>* box_keys_ = nullptr;
+  const absl::flat_hash_set<std::string>* box_dead_inputs_ = nullptr;
+  const Io_name_map<std::string>* mem_keys_ = nullptr;
+  int sub_depth_ = 0;  // Sub flattening recursion guard
+  const Io_name_map<Mem_x_state>* memory_x_state_ = nullptr;
+  bool x_dontcare_ = false;       // ref-side X = don't-care (lec.gold_x=ignore)
+  bool undef_read_free_ = false;  // impl-side undefined read = free value
+  Initial_read initial_read_ = Initial_read::symbolic;
+  bool emit_props_ = false;                                      // emit fproperty conds as \x04prop: outputs (2f-verify)
+  bool force_multi_clock_ = false;                               // see set_force_multi_clock
+  const absl::flat_hash_set<std::string>* port_taps_ = nullptr;  // sub instances whose ports get \x05tap: outputs
+  const Phase_plan* phase_plan_ = nullptr;                       // 4-microstep schedule (M10); null = legacy
+  int microstep_ = -1;                                           // which batch commits; <0 = single-step (see set_phase_plan)
   [[nodiscard]] bool single_step() const { return microstep_ < 0; }
-  int                                           budget_work_ = 0;  // per-encode work allowance in work units (2f-lec); 0 = none
-  livehd::work_clock::time_point                deadline_{};       // zero is unlimited
+  int budget_work_ = 0;                        // per-encode work allowance in work units (2f-lec); 0 = none
+  livehd::work_clock::time_point deadline_{};  // zero is unlimited
 };
 
 // Fit an undef bit-plane to `width` alongside its value: NULL stays NULL;

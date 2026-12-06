@@ -36,16 +36,15 @@ struct Undecided_cause {
 [[nodiscard]] inline Undecided_cause undecided_cause(std::string_view detail, bool unsupported = false) {
   const auto has = [&](std::string_view needle) { return detail.find(needle) != std::string_view::npos; };
   // A design-level refusal first: every engine fails on it, so more time cannot help.
-  if (unsupported || has("encode failed") || has("encoder does not model") || has("WORD-LEVEL CYCLE") || has("REFUSED")
-      || has("refused") || has("no encodable driver")) {
+  if (unsupported || has("encode failed") || has("encoder does not model") || has("WORD-LEVEL CYCLE") || has("REFUSED") || has("refused")
+      || has("no encodable driver")) {
     return {"UNSUPPORTED", "unsupported"};
   }
   // Any resource limit is a timeout -- even when another engine also cannot check it.
   // Out of memory is a resource limit too (TIMEOUT-memory at the top level).
   const bool engine_crash = has("engine crash") || has("ENGINE CRASH");
-  if (has("work_budget") || has("wall deadline") || has("wall-clock limit") || has("timed out") || has("a resource limit")
-      || has("MEMOUT") || has("out of memory") || has("bad_alloc")
-      || (!engine_crash && (has("memory backstop") || has("RLIMIT_AS")))) {
+  if (has("work_budget") || has("wall deadline") || has("wall-clock limit") || has("timed out") || has("a resource limit") || has("MEMOUT")
+      || has("out of memory") || has("bad_alloc") || (!engine_crash && (has("memory backstop") || has("RLIMIT_AS")))) {
     return {"TIMEOUT", "timeout"};
   }
   if (has("NO reason")) {
@@ -128,37 +127,35 @@ enum class Outcome {
 };
 
 // Process exit codes of the two commands (lhd_kernel_common's error classes map onto these).
-inline constexpr int kExitPass     = 0;
-inline constexpr int kExitCex      = 10;  // REFUTED-cex only: a design difference/violation
-inline constexpr int kExitNoAnswer = 7;   // every other REFUTED-<why>: tool, options, assumptions or a bug
+inline constexpr int kExitPass = 0;
+inline constexpr int kExitCex = 10;      // REFUTED-cex only: a design difference/violation
+inline constexpr int kExitNoAnswer = 7;  // every other REFUTED-<why>: tool, options, assumptions or a bug
 
 struct Outcome_info {
   std::string_view word;  // printed verdict, WITHOUT the (n) suffix of the bounded/sampled kinds
   std::string_view json;  // machine-readable `verdict` value
-  int              exit_code;
-  bool             warn;  // exit 0 but worth a warning diagnostic
+  int exit_code;
+  bool warn;  // exit 0 but worth a warning diagnostic
 };
 
 [[nodiscard]] constexpr Outcome_info outcome_info(Outcome o) {
   switch (o) {
-    case Outcome::Proven_full: return {"PROVEN-full", "proven-full", kExitPass, false};
-    case Outcome::Proven_bounded: return {"PROVEN-bounded", "proven-bounded", kExitPass, false};
-    case Outcome::Refuted_vacuous: return {"REFUTED-vacuous", "refuted-vacuous", kExitNoAnswer, false};
-    case Outcome::Tested_sampled: return {"TESTED-sampled", "tested-sampled", kExitPass, false};
+    case Outcome::Proven_full        : return {"PROVEN-full", "proven-full", kExitPass, false};
+    case Outcome::Proven_bounded     : return {"PROVEN-bounded", "proven-bounded", kExitPass, false};
+    case Outcome::Refuted_vacuous    : return {"REFUTED-vacuous", "refuted-vacuous", kExitNoAnswer, false};
+    case Outcome::Tested_sampled     : return {"TESTED-sampled", "tested-sampled", kExitPass, false};
     case Outcome::Timeout_budget     : return {"TIMEOUT-budget", "timeout-budget", kExitPass, true};
-    case Outcome::Timeout_memory: return {"TIMEOUT-memory", "timeout-memory", kExitPass, true};
-    case Outcome::Refuted_cex: return {"REFUTED-cex", "refuted-cex", kExitCex, false};
-    case Outcome::Refuted_interface: return {"REFUTED-interface", "refuted-interface", kExitNoAnswer, false};
+    case Outcome::Timeout_memory     : return {"TIMEOUT-memory", "timeout-memory", kExitPass, true};
+    case Outcome::Refuted_cex        : return {"REFUTED-cex", "refuted-cex", kExitCex, false};
+    case Outcome::Refuted_interface  : return {"REFUTED-interface", "refuted-interface", kExitNoAnswer, false};
     case Outcome::Refuted_unsupported: return {"REFUTED-unsupported", "refuted-unsupported", kExitNoAnswer, false};
-    case Outcome::Refuted_unchecked: return {"REFUTED-unchecked", "refuted-unchecked", kExitNoAnswer, false};
+    case Outcome::Refuted_unchecked  : return {"REFUTED-unchecked", "refuted-unchecked", kExitNoAnswer, false};
     case Outcome::Refuted_unexplained: return {"REFUTED-unexplained", "refuted-unexplained", kExitNoAnswer, false};
   }
   return {"REFUTED-unexplained", "refuted-unexplained", kExitNoAnswer, false};
 }
 
-[[nodiscard]] constexpr bool is_proven(Outcome o) {
-  return o == Outcome::Proven_full || o == Outcome::Proven_bounded;
-}
+[[nodiscard]] constexpr bool is_proven(Outcome o) { return o == Outcome::Proven_full || o == Outcome::Proven_bounded; }
 [[nodiscard]] constexpr bool is_timeout(Outcome o) { return o == Outcome::Timeout_budget || o == Outcome::Timeout_memory; }
 [[nodiscard]] constexpr bool is_refuted(Outcome o) { return outcome_info(o).exit_code != kExitPass; }
 
@@ -177,17 +174,17 @@ struct Outcome_info {
 // refutes, then a resource limit, then the weaker proofs.
 [[nodiscard]] constexpr int outcome_rank(Outcome o) {
   switch (o) {
-    case Outcome::Refuted_cex: return 100;
-    case Outcome::Refuted_interface: return 90;
+    case Outcome::Refuted_cex        : return 100;
+    case Outcome::Refuted_interface  : return 90;
     case Outcome::Refuted_unsupported: return 80;
-    case Outcome::Refuted_unchecked: return 75;
+    case Outcome::Refuted_unchecked  : return 75;
     case Outcome::Refuted_unexplained: return 70;
-    case Outcome::Timeout_memory: return 50;
+    case Outcome::Timeout_memory     : return 50;
     case Outcome::Timeout_budget     : return 45;
-    case Outcome::Tested_sampled: return 30;
-    case Outcome::Refuted_vacuous: return 85;
-    case Outcome::Proven_bounded: return 15;
-    case Outcome::Proven_full: return 10;
+    case Outcome::Tested_sampled     : return 30;
+    case Outcome::Refuted_vacuous    : return 85;
+    case Outcome::Proven_bounded     : return 15;
+    case Outcome::Proven_full        : return 10;
   }
   return 70;
 }
@@ -200,16 +197,15 @@ struct Outcome_info {
 // RLIMIT_AS backstop also hits the wall deadline in the same run).
 [[nodiscard]] inline Outcome undecided_outcome(std::string_view detail, bool unsupported, bool engine_forced) {
   const auto has = [&](std::string_view needle) { return detail.find(needle) != std::string_view::npos; };
-  if (unsupported || has("encode failed") || has("encoder does not model") || has("WORD-LEVEL CYCLE") || has("REFUSED")
-      || has("refused") || has("no encodable driver")) {
+  if (unsupported || has("encode failed") || has("encoder does not model") || has("WORD-LEVEL CYCLE") || has("REFUSED") || has("refused")
+      || has("no encodable driver")) {
     return Outcome::Refuted_unsupported;  // a design-level refusal: every engine fails on it
   }
   // A crash diagnostic can mention the address-space cap to explain that its
   // RSS was FAR BELOW that cap. That context is not evidence of exhaustion.
   // Positive allocation failures still take precedence over a crash label.
   const bool engine_crash = has("engine crash") || has("ENGINE CRASH");
-  if (has("MEMOUT") || has("out of memory") || has("bad_alloc")
-      || (!engine_crash && (has("memory backstop") || has("RLIMIT_AS")))) {
+  if (has("MEMOUT") || has("out of memory") || has("bad_alloc") || (!engine_crash && (has("memory backstop") || has("RLIMIT_AS")))) {
     return Outcome::Timeout_memory;
   }
   if (has("work_budget") || has("wall deadline") || has("wall-clock limit") || has("timed out") || has("a resource limit")) {
@@ -245,8 +241,7 @@ struct Outcome_info {
 // start state, an incomplete state correspondence) is the pinned engine not
 // handling the logic, so REFUTED-unchecked. `n` for outcome_word() is the
 // bounded depth (Query_result::checked_steps).
-[[nodiscard]] inline Outcome pinned_engine_outcome(Verdict verdict, bool bounded, bool nothing_compared, bool unsupported,
-                                                   std::string_view detail) {
+[[nodiscard]] inline Outcome pinned_engine_outcome(Verdict verdict, bool bounded, bool nothing_compared, bool unsupported, std::string_view detail) {
   const auto has = [&](std::string_view needle) { return detail.find(needle) != std::string_view::npos; };
   if (nothing_compared) {
     if (unsupported) {
@@ -261,8 +256,7 @@ struct Outcome_info {
     return Outcome::Refuted_cex;
   }
   const Outcome o = undecided_outcome(detail, unsupported, /*engine_forced=*/true);
-  if (o == Outcome::Refuted_unexplained && !has("NO reason")
-      && (has("single-step CEX") || has("unmatched") || has("correspondence") || has("cut point"))) {
+  if (o == Outcome::Refuted_unexplained && !has("NO reason") && (has("single-step CEX") || has("unmatched") || has("correspondence") || has("cut point"))) {
     return Outcome::Refuted_unchecked;
   }
   return o;
@@ -270,8 +264,6 @@ struct Outcome_info {
 
 [[nodiscard]] inline bool is_assume_kind(std::string_view kind) { return kind == "assume" || kind == "assume_nocheck"; }
 
-[[nodiscard]] inline bool is_unchecked_assume_class(std::string_view aclass) {
-  return aclass == "unchecked" || aclass == "check_disabled";
-}
+[[nodiscard]] inline bool is_unchecked_assume_class(std::string_view aclass) { return aclass == "unchecked" || aclass == "check_disabled"; }
 
 }  // namespace livehd::lec

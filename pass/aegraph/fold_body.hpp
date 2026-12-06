@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <memory>
@@ -15,12 +15,12 @@
 namespace livehd {
 
 struct Fold_options {
-  bool                low_lanes        = false;  // Cprop{low_lanes}: narrow over known low lanes (a bitwidth round follows)
-  bool                bitwidth_follows = true;   // false: nothing re-stamps widths afterwards (LEC/semdiff preflight)
-  Fold_cost           cost             = Fold_cost::synth;
-  Cprop::Node_scope   guard;                     // the accumulation-guard scope of the shared scalar/post steps (empty = nowhere)
-  bool                guard_whole      = false;  // the engine's own guard rule: every cell is in scope (a lifted loop body)
-  std::string_view    site;                      // counter/log name, e.g. "specialize.refold"
+  bool low_lanes = false;        // Cprop{low_lanes}: narrow over known low lanes (a bitwidth round follows)
+  bool bitwidth_follows = true;  // false: nothing re-stamps widths afterwards (LEC/semdiff preflight)
+  Fold_cost cost = Fold_cost::synth;
+  Cprop::Node_scope guard;   // the accumulation-guard scope of the shared scalar/post steps (empty = nowhere)
+  bool guard_whole = false;  // the engine's own guard rule: every cell is in scope (a lifted loop body)
+  std::string_view site;     // counter/log name, e.g. "specialize.refold"
 };
 
 // Fold one body.

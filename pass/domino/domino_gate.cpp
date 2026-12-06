@@ -125,7 +125,7 @@ Truth truth_xor(const Truth& a, const Truth& b) {
 }
 
 Truth cofactor(const Truth& f, int n, int j, bool val) {
-  Truth     t;
+  Truth t;
   const int bit = 1 << j;
   for (int x = 0; x < points_of(n); ++x) {
     const int src = val ? (x | bit) : (x & ~bit);
@@ -143,7 +143,7 @@ Truth flip_var(const Truth& f, int n, int j) {
 }
 
 Truth dual(const Truth& f, int n) {
-  Truth     t;
+  Truth t;
   const int all = points_of(n) - 1;
   for (int x = 0; x <= all; ++x) {
     t.set(x, !f.get(x ^ all));
@@ -182,7 +182,7 @@ uint32_t support_mask(const Truth& f, int n) {
 }
 
 Truth truth_from_bits(std::string_view bits, int n) {
-  Truth     t;
+  Truth t;
   const int pts = points_of(n);
   assert(static_cast<int>(bits.size()) == pts);
   for (int x = 0; x < pts; ++x) {
@@ -204,13 +204,13 @@ std::array<Unate, kMaxVars> unateness(const Truth& f, int n) {
   out.fill(Unate::independent);
   for (int j = 0; j < n; ++j) {
     const int bit = 1 << j;
-    bool      up = false, down = false;
+    bool up = false, down = false;
     for (int x = 0; x < points_of(n); ++x) {
       if ((x & bit) != 0) {
         continue;
       }
       const bool lo = f.get(x), hi = f.get(x | bit);
-      up   |= (!lo && hi);
+      up |= (!lo && hi);
       down |= (lo && !hi);
     }
     out[static_cast<size_t>(j)] = (up && down) ? Unate::binate : up ? Unate::positive : down ? Unate::negative : Unate::independent;
@@ -317,8 +317,8 @@ std::string Sp_formula::to_string(std::span<const std::string> names) const {
 
 void Sp_formula::finalize() {
   transistors = 0;
-  stack       = 0;
-  width       = 0;
+  stack = 0;
+  width = 0;
   if (root < 0) {
     return;
   }
@@ -338,7 +338,7 @@ void Sp_formula::finalize() {
   auto text = [&](int idx) {
     Sp_formula sub;
     sub.nodes = nodes;
-    sub.root  = idx;
+    sub.root = idx;
     return sub.to_string();
   };
   for (Node& nd : nodes) {
@@ -366,17 +366,17 @@ void Sp_formula::finalize() {
       auto [ks, kp] = self(self, k);
       if (nd.kind == Kind::series) {
         st += ks;
-        wd  = std::max(wd, kp);
+        wd = std::max(wd, kp);
       } else {
-        st  = std::max(st, ks);
+        st = std::max(st, ks);
         wd += kp;
       }
     }
     return {st, wd};
   };
   auto [st, wd] = rec(rec, root);
-  stack         = st;
-  width         = wd;
+  stack = st;
+  width = wd;
 }
 
 std::string_view to_string(Fit_reason r) {
@@ -418,16 +418,16 @@ using Cubes = std::vector<uint32_t>;  // positive cubes as variable masks
 // primes) spawn thousands of divisors per state and minutes of search; with
 // them the worst case is well under a second and every <= 4-variable function
 // is still solved exactly (the brute-force test checks that).
-constexpr size_t kMaxKernels       = 64;  // kernels enumerated per function
+constexpr size_t kMaxKernels = 64;        // kernels enumerated per function
 constexpr size_t kMaxIntersectBase = 12;  // best kernels whose pairwise intersections are also tried
-constexpr size_t kMaxDivisors      = 10;  // divisors kept per function, by algebraic literal saving
+constexpr size_t kMaxDivisors = 10;       // divisors kept per function, by algebraic literal saving
 
 void kernels_rec(const Cubes& F, int j0, int m, std::vector<Cubes>& out) {
   if (out.size() >= kMaxKernels) {
     return;
   }
   for (int j = j0; j < m; ++j) {
-    Cubes    S;
+    Cubes S;
     uint32_t common = ~0u;
     for (auto c : F) {
       if (((c >> j) & 1u) != 0) {
@@ -463,7 +463,7 @@ void kernels_rec(const Cubes& F, int j0, int m, std::vector<Cubes>& out) {
 // a cube of F for every k in K (q and k variable-disjoint).
 [[nodiscard]] Cubes divide(const Cubes& F, const Cubes& K) {
   Cubes Q;
-  bool  first = true;
+  bool first = true;
   for (auto k : K) {
     Cubes part;
     for (auto c : F) {
@@ -473,7 +473,7 @@ void kernels_rec(const Cubes& F, int j0, int m, std::vector<Cubes>& out) {
     }
     std::sort(part.begin(), part.end());
     if (first) {
-      Q     = part;
+      Q = part;
       first = false;
     } else {
       Cubes both;
@@ -493,13 +493,13 @@ void kernels_rec(const Cubes& F, int j0, int m, std::vector<Cubes>& out) {
 class Exact4 {
 public:
   static constexpr int kVars = 4;
-  static constexpr int kPts  = 1 << kVars;
+  static constexpr int kPts = 1 << kVars;
   struct Entry {
-    int      cost = kInfCost;
-    uint8_t  op   = 0;  // 0 literal, 1 and, 2 or
-    int8_t   var  = -1;
+    int cost = kInfCost;
+    uint8_t op = 0;  // 0 literal, 1 and, 2 or
+    int8_t var = -1;
     uint16_t a = 0, b = 0;
-    int8_t   da = 0, db = 0;
+    int8_t da = 0, db = 0;
   };
 
   Exact4() {
@@ -549,19 +549,11 @@ public:
               }
               const uint16_t tand = static_cast<uint16_t>(ta & tb), tor = static_cast<uint16_t>(ta | tb);
               if (da + db <= kVars) {
-                changed |= relax(tand,
-                                 da + db,
-                                 Entry{.cost = ca + cb,
-                                       .op   = 1,
-                                       .a    = ta,
-                                       .b    = tb,
-                                       .da   = static_cast<int8_t>(da),
-                                       .db   = static_cast<int8_t>(db)});
+                changed
+                    |= relax(tand, da + db, Entry{.cost = ca + cb, .op = 1, .a = ta, .b = tb, .da = static_cast<int8_t>(da), .db = static_cast<int8_t>(db)});
               }
-              changed |= relax(
-                  tor,
-                  std::max(da, db),
-                  Entry{.cost = ca + cb, .op = 2, .a = ta, .b = tb, .da = static_cast<int8_t>(da), .db = static_cast<int8_t>(db)});
+              changed |= relax(tor, std::max(da, db),
+                               Entry{.cost = ca + cb, .op = 2, .a = ta, .b = tb, .da = static_cast<int8_t>(da), .db = static_cast<int8_t>(db)});
             }
           }
         }
@@ -569,17 +561,17 @@ public:
     }
   }
 
-  [[nodiscard]] bool         has(uint16_t t) const { return index_[t] >= 0; }
+  [[nodiscard]] bool has(uint16_t t) const { return index_[t] >= 0; }
   [[nodiscard]] const Entry& get(uint16_t t, int d) const {
     return tab_[static_cast<size_t>(index_[t]) * (kVars + 1) + static_cast<size_t>(std::min(d, kVars))];
   }
 
 private:
-  std::vector<int>   index_;
+  std::vector<int> index_;
   std::vector<Entry> tab_;
 
   Entry& at(uint16_t t, int d) { return tab_[static_cast<size_t>(index_[t]) * (kVars + 1) + static_cast<size_t>(d)]; }
-  bool   relax(uint16_t t, int d_from, const Entry& e) {
+  bool relax(uint16_t t, int d_from, const Entry& e) {
     if (t == 0 || t == 0xffff || index_[t] < 0) {
       return false;
     }
@@ -587,7 +579,7 @@ private:
     for (int d = d_from; d <= kVars; ++d) {
       if (e.cost < at(t, d).cost) {
         at(t, d) = e;
-        changed  = true;
+        changed = true;
       }
     }
     return changed;
@@ -613,7 +605,7 @@ private:
 }  // namespace
 
 Sp_factorer::Compact Sp_factorer::compact(const Truth& f, int n) {
-  Compact        c;
+  Compact c;
   const uint32_t support = support_mask(f, n);
   for (int j = 0; j < n; ++j) {
     if (((support >> j) & 1u) != 0) {
@@ -634,10 +626,10 @@ Sp_factorer::Compact Sp_factorer::compact(const Truth& f, int n) {
 
 std::vector<Sp_factorer::Cand> Sp_factorer::candidates(const Truth& g, int m) {
   std::vector<Cand> out;
-  const uint32_t    support  = support_mask(g, m);
-  const Cubes       primes   = prime_implicants(g, m);
-  const Truth       gd       = dual(g, m);
-  const Cubes       primes_d = prime_implicants(gd, m);
+  const uint32_t support = support_mask(g, m);
+  const Cubes primes = prime_implicants(g, m);
+  const Truth gd = dual(g, m);
+  const Cubes primes_d = prime_implicants(gd, m);
 
   // Disjoint parallel parts (primes) and series parts (prime implicates).
   if (auto comps = components(primes, support); comps.size() > 1) {
@@ -679,13 +671,13 @@ std::vector<Sp_factorer::Cand> Sp_factorer::candidates(const Truth& g, int m) {
     return l;
   };
   struct Division {
-    int   saving = 0;
+    int saving = 0;
     Cubes K, Q, R;
   };
   auto divisions = [&](const Cubes& F, bool pos_form) {
-    const int             lf = lits(F);
+    const int lf = lits(F);
     std::vector<Division> divs;
-    auto                  consider = [&](const Cubes& K) {
+    auto consider = [&](const Cubes& K) {
       if (K.size() < 2 || K == F) {
         return;
       }
@@ -715,8 +707,7 @@ std::vector<Sp_factorer::Cand> Sp_factorer::candidates(const Truth& g, int m) {
         }
         return a.K < b.K;
       });
-      divs.erase(std::unique(divs.begin(), divs.end(), [](const Division& a, const Division& b) { return a.K == b.K; }),
-                 divs.end());
+      divs.erase(std::unique(divs.begin(), divs.end(), [](const Division& a, const Division& b) { return a.K == b.K; }), divs.end());
     };
     const std::vector<Cubes> ks = kernels(F, m);
     for (const Cubes& K : ks) {
@@ -739,8 +730,8 @@ std::vector<Sp_factorer::Cand> Sp_factorer::candidates(const Truth& g, int m) {
       const Truth tk = sop_truth(dv.K, m), tq = sop_truth(dv.Q, m);
       if (pos_form) {
         Cand c{
-            .series   = {tk, tq},
-            .parallel = {}
+            .series = {tk, tq},
+              .parallel = {}
         };
         if (!dv.R.empty()) {
           c.parallel.push_back(sop_truth(dv.R, m));
@@ -769,12 +760,12 @@ std::vector<Sp_factorer::Cand> Sp_factorer::candidates(const Truth& g, int m) {
     }
     const Truth x = truth_var(j, m);
     out.push_back(Cand{
-        .series   = {x, g1},
-        .parallel = {g0}
+        .series = {x, g1},
+          .parallel = {g0}
     });  // x*g1 + g0
     out.push_back(Cand{
-        .series   = {g1, truth_or(x, g0)},
-        .parallel = {}
+        .series = {g1, truth_or(x, g0)},
+          .parallel = {}
     });  // g1*(x + g0)
     Cubes quot;
     for (auto c : primes) {
@@ -786,8 +777,8 @@ std::vector<Sp_factorer::Cand> Sp_factorer::candidates(const Truth& g, int m) {
       const Truth q = sop_truth(quot, m);
       if (q != g1) {
         out.push_back(Cand{
-            .series   = {x, q},
-            .parallel = {g0}
+            .series = {x, q},
+              .parallel = {g0}
         });  // x*(g/x) + g0
       }
     }
@@ -811,7 +802,7 @@ int Sp_factorer::cand_cost(const Cand& c, int m, int d, int bound, std::vector<i
   // Lower bounds of every part, so each part is searched under the budget
   // left once its siblings have taken at least their minimum.
   std::vector<int> lb_par, lb_ser;
-  int              lb_total = 0;
+  int lb_total = 0;
   for (const Truth& p : c.parallel) {
     lb_par.push_back(lower_bound_cost(p, m));
     lb_total += lb_par.back();
@@ -823,11 +814,11 @@ int Sp_factorer::cand_cost(const Cand& c, int m, int d, int bound, std::vector<i
   if (lb_total > bound) {
     return kInfCost;
   }
-  int total = 0;         // exact cost of the parts settled so far
-  int rest  = lb_total;  // lower bound of the parts not settled yet
+  int total = 0;        // exact cost of the parts settled so far
+  int rest = lb_total;  // lower bound of the parts not settled yet
   for (size_t i = 0; i < c.parallel.size(); ++i) {
-    rest         -= lb_par[i];
-    const int cp  = best_c(c.parallel[i], m, d, bound - total - rest);
+    rest -= lb_par[i];
+    const int cp = best_c(c.parallel[i], m, d, bound - total - rest);
     if (cp >= kInfCost || total + cp + rest > bound) {
       return kInfCost;
     }
@@ -839,14 +830,14 @@ int Sp_factorer::cand_cost(const Cand& c, int m, int d, int bound, std::vector<i
   // Knapsack over the series parts: distribute the stack budget, each part
   // needing at least one level. K[b] = cheapest cost of the parts seen so far
   // within b levels.
-  const size_t                  k = c.series.size();
-  std::vector<int>              K(static_cast<size_t>(d) + 1, kInfCost);
+  const size_t k = c.series.size();
+  std::vector<int> K(static_cast<size_t>(d) + 1, kInfCost);
   std::vector<std::vector<int>> choice(k, std::vector<int>(static_cast<size_t>(d) + 1, 0));
   K[0] = 0;
   for (size_t i = 0; i < k; ++i) {
     rest -= lb_ser[i];
     std::vector<int> next(static_cast<size_t>(d) + 1, kInfCost);
-    int              k_min = kInfCost;  // cheapest prefix so far, any depth
+    int k_min = kInfCost;  // cheapest prefix so far, any depth
     for (int b = 0; b <= d; ++b) {
       k_min = std::min(k_min, K[static_cast<size_t>(b)]);
     }
@@ -866,7 +857,7 @@ int Sp_factorer::cand_cost(const Cand& c, int m, int d, int bound, std::vector<i
         }
         const int v = K[static_cast<size_t>(b - t)] + ci;
         if (v < next[static_cast<size_t>(b)]) {
-          next[static_cast<size_t>(b)]      = v;
+          next[static_cast<size_t>(b)] = v;
           choice[i][static_cast<size_t>(b)] = t;
         }
       }
@@ -886,8 +877,8 @@ int Sp_factorer::cand_cost(const Cand& c, int m, int d, int bound, std::vector<i
     alloc->assign(k, 0);
     int b = best_b;
     for (size_t i = k; i-- > 0;) {
-      (*alloc)[i]  = choice[i][static_cast<size_t>(b)];
-      b           -= (*alloc)[i];
+      (*alloc)[i] = choice[i][static_cast<size_t>(b)];
+      b -= (*alloc)[i];
     }
   }
   return total + K[static_cast<size_t>(best_b)];
@@ -899,8 +890,8 @@ int Sp_factorer::best_c(const Truth& g_in, int m_in, int d, int bound) {
   }
   // Re-compact: parts handed in by candidates may have lost variables.
   const Compact cc = compact(g_in, m_in);
-  const Truth&  g  = cc.g;
-  const int     m  = cc.m;
+  const Truth& g = cc.g;
+  const int m = cc.m;
   if (m == 0) {
     return kInfCost;  // constant: not a gate
   }
@@ -933,12 +924,12 @@ int Sp_factorer::best_c(const Truth& g_in, int m_in, int d, int bound) {
   }
   memo_[key] = Memo{.cost = kInfCost, .bound = bound};  // re-entry guard while computing
   int result = kInfCost;
-  int limit  = bound;  // a better solution must beat the best so far
+  int limit = bound;  // a better solution must beat the best so far
   for (const Cand& c : candidates(g, m)) {
     const int cc_cost = cand_cost(c, m, dd, limit, nullptr);
     if (cc_cost < result) {
       result = cc_cost;
-      limit  = result - 1;
+      limit = result - 1;
     }
   }
   memo_[key] = Memo{.cost = result <= bound ? result : kInfCost, .bound = bound};
@@ -949,19 +940,18 @@ int Sp_factorer::best_c(const Truth& g_in, int m_in, int d, int bound) {
 // minimum-transistor networks the shallower stack is the faster gate.
 int Sp_factorer::tighten(const Truth& g, int m, int d, int bound) {
   const int c = best_c(g, m, d, bound);
-  int       t = d;
+  int t = d;
   while (t > 1 && best_c(g, m, t - 1, bound) == c) {
     --t;
   }
   return t;
 }
 
-int Sp_factorer::build_c(const Truth& g_in, int m_in, int d_in, int bound, Sp_formula& out,
-                         const std::array<int, kMaxVars>& relabel_in) {
-  const int                 d  = tighten(g_in, m_in, d_in, bound);
-  const Compact             cc = compact(g_in, m_in);
-  const Truth&              g  = cc.g;
-  const int                 m  = cc.m;
+int Sp_factorer::build_c(const Truth& g_in, int m_in, int d_in, int bound, Sp_formula& out, const std::array<int, kMaxVars>& relabel_in) {
+  const int d = tighten(g_in, m_in, d_in, bound);
+  const Compact cc = compact(g_in, m_in);
+  const Truth& g = cc.g;
+  const int m = cc.m;
   std::array<int, kMaxVars> relabel{};
   for (int i = 0; i < m; ++i) {
     relabel[static_cast<size_t>(i)] = relabel_in[static_cast<size_t>(cc.var[static_cast<size_t>(i)])];
@@ -991,13 +981,13 @@ int Sp_factorer::build_c(const Truth& g_in, int m_in, int d_in, int bound, Sp_fo
   if (m == 1) {
     return lit(0);
   }
-  const int dd     = std::min(d, m);
+  const int dd = std::min(d, m);
   const int target = best_c(g, m, dd, bound);
   assert(target < kInfCost);
   if (exact_small_ && m <= Exact4::kVars) {
     // Replay the exact table's decomposition, relabelling its four variables.
-    const auto& tab     = exact4();
-    auto        shallow = [&](uint16_t t, int dep) {  // same cost, smallest stack bound
+    const auto& tab = exact4();
+    auto shallow = [&](uint16_t t, int dep) {  // same cost, smallest stack bound
       const int c = tab.get(t, dep).cost;
       while (dep > 1 && tab.get(t, dep - 1).cost == c) {
         --dep;
@@ -1038,9 +1028,7 @@ int Sp_factorer::build_c(const Truth& g_in, int m_in, int d_in, int bound, Sp_fo
   return lit(0);
 }
 
-int Sp_factorer::cost(const Truth& f, int n, int max_stack, int max_transistors) {
-  return best_c(f, n, std::min(max_stack, n), max_transistors);
-}
+int Sp_factorer::cost(const Truth& f, int n, int max_stack, int max_transistors) { return best_c(f, n, std::min(max_stack, n), max_transistors); }
 
 std::optional<Sp_formula> Sp_factorer::factor(const Truth& f, int n, int max_stack, int max_transistors) {
   const int d = std::min(max_stack, n);  // a minimal tree never repeats a variable along a path
@@ -1048,7 +1036,7 @@ std::optional<Sp_formula> Sp_factorer::factor(const Truth& f, int n, int max_sta
   if (c >= kInfCost) {
     return std::nullopt;
   }
-  Sp_formula                out;
+  Sp_formula out;
   std::array<int, kMaxVars> identity{};
   for (int j = 0; j < kMaxVars; ++j) {
     identity[static_cast<size_t>(j)] = j;
@@ -1059,7 +1047,7 @@ std::optional<Sp_formula> Sp_factorer::factor(const Truth& f, int n, int max_sta
 }
 
 Gate_fit Sp_factorer::fit(const Truth& f_in, int n, const Gate_limits& lim, Rail out_rail) {
-  Gate_fit    fit;
+  Gate_fit fit;
   const Truth f = out_rail == Rail::neg ? truth_not(f_in, n) : f_in;
   fit.leaf_rail.fill(Rail::pos);
   if (is_const(f, n)) {
@@ -1067,18 +1055,18 @@ Gate_fit Sp_factorer::fit(const Truth& f_in, int n, const Gate_limits& lim, Rail
     return fit;
   }
   const auto un = unateness(f, n);
-  Truth      g  = f;
+  Truth g = f;
   for (int j = 0; j < n; ++j) {
     switch (un[static_cast<size_t>(j)]) {
       case Unate::independent: break;
       case Unate::positive   : fit.support |= (1u << j); break;
       case Unate::negative:
-        fit.support                           |= (1u << j);
-        fit.leaf_rail[static_cast<size_t>(j)]  = Rail::neg;
-        g                                      = flip_var(g, n, j);
+        fit.support |= (1u << j);
+        fit.leaf_rail[static_cast<size_t>(j)] = Rail::neg;
+        g = flip_var(g, n, j);
         break;
       case Unate::binate:
-        fit.support     |= (1u << j);
+        fit.support |= (1u << j);
         fit.binate_mask |= (1u << j);
         break;
     }
@@ -1099,7 +1087,7 @@ Gate_fit Sp_factorer::fit(const Truth& f_in, int n, const Gate_limits& lim, Rail
     return fit;
   }
   fit.formula = factor(g, n, lim.stack, lim.budget);
-  fit.reason  = fit.formula.has_value() ? Fit_reason::ok : Fit_reason::budget;
+  fit.reason = fit.formula.has_value() ? Fit_reason::ok : Fit_reason::budget;
   return fit;
 }
 

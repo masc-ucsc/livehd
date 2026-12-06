@@ -16,16 +16,15 @@ namespace {
 struct Rgb {
   std::uint8_t r, g, b;
 };
-constexpr Rgb kBg{16, 19, 26}, kDie{11, 14, 20}, kLine{44, 52, 70}, kCell{91, 155, 255}, kFixed{107, 114, 133},
-    kMacro{240, 164, 60}, kMacroFixed{185, 120, 42}, kIo{63, 207, 130}, kRegion{74, 83, 106}, kPin{255, 255, 255},
-    kCentroid{255, 92, 138}, kSeq{210, 140, 255};
+constexpr Rgb kBg{16, 19, 26}, kDie{11, 14, 20}, kLine{44, 52, 70}, kCell{91, 155, 255}, kFixed{107, 114, 133}, kMacro{240, 164, 60}, kMacroFixed{185, 120, 42},
+    kIo{63, 207, 130}, kRegion{74, 83, 106}, kPin{255, 255, 255}, kCentroid{255, 92, 138}, kSeq{210, 140, 255};
 
 struct Canvas {
-  int         w, h;
+  int w, h;
   std::string px;
   Canvas(int width, int height, Rgb bg) : w(width), h(height), px(size_t(width) * size_t(height) * 3, 0) {
     for (size_t i = 0; i < px.size(); i += 3) {
-      px[i]     = char(bg.r);
+      px[i] = char(bg.r);
       px[i + 1] = char(bg.g);
       px[i + 2] = char(bg.b);
     }
@@ -35,9 +34,9 @@ struct Canvas {
       return;
     }
     auto* p = reinterpret_cast<std::uint8_t*>(px.data()) + (size_t(y) * size_t(w) + size_t(x)) * 3;
-    p[0]    = std::uint8_t(p[0] + (c.r - p[0]) * alpha);
-    p[1]    = std::uint8_t(p[1] + (c.g - p[1]) * alpha);
-    p[2]    = std::uint8_t(p[2] + (c.b - p[2]) * alpha);
+    p[0] = std::uint8_t(p[0] + (c.r - p[0]) * alpha);
+    p[1] = std::uint8_t(p[1] + (c.g - p[1]) * alpha);
+    p[2] = std::uint8_t(p[2] + (c.b - p[2]) * alpha);
   }
   void fill(int x0, int y0, int x1, int y1, Rgb c, double alpha = 1) {
     for (int y = std::max(0, y0); y <= std::min(h - 1, y1); ++y) {
@@ -48,16 +47,16 @@ struct Canvas {
   }
   // A straight stroke. Endpoints far outside the canvas are stepped only across it.
   void line(int x0, int y0, int x1, int y1, Rgb c, int width = 1, double alpha = 1) {
-    const int    steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
+    const int steps = std::max(std::abs(x1 - x0), std::abs(y1 - y0));
     const double dx = steps ? double(x1 - x0) / steps : 0, dy = steps ? double(y1 - y0) / steps : 0;
-    int          first = 0, last = steps;
-    const auto   clip = [&](double from, double delta, int limit) {
+    int first = 0, last = steps;
+    const auto clip = [&](double from, double delta, int limit) {
       if (delta > 0) {
         first = std::max(first, int(std::floor((-width - from) / delta)));
-        last  = std::min(last, int(std::ceil((limit + width - from) / delta)));
+        last = std::min(last, int(std::ceil((limit + width - from) / delta)));
       } else if (delta < 0) {
         first = std::max(first, int(std::floor((limit + width - from) / delta)));
-        last  = std::min(last, int(std::ceil((-width - from) / delta)));
+        last = std::min(last, int(std::ceil((-width - from) / delta)));
       } else if (from < -width || from > limit + width) {
         last = -1;
       }
@@ -110,8 +109,8 @@ void be32(std::string& s, std::uint32_t v) {
 }
 void chunk(std::string& out, const char* type, const std::string& data) {
   be32(out, std::uint32_t(data.size()));
-  std::string body  = std::string(type, 4) + data;
-  out              += body;
+  std::string body = std::string(type, 4) + data;
+  out += body;
   be32(out, crc32(body));
 }
 }  // namespace
@@ -144,9 +143,9 @@ public:
   }
 
 private:
-  std::string   out_;
+  std::string out_;
   std::uint32_t acc_ = 0;
-  int           used_ = 0;
+  int used_ = 0;
 };
 void fixed_symbol(Bit_writer& w, unsigned sym) {
   if (sym < 144) {
@@ -160,11 +159,13 @@ void fixed_symbol(Bit_writer& w, unsigned sym) {
   }
 }
 std::string zlib_fixed(const std::string& raw, size_t row_bytes) {
-  static constexpr std::array<unsigned, 30> dist_base{1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
-  static constexpr std::array<int, 30>      dist_extra{0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
-  static constexpr std::array<unsigned, 29> base{3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
-  static constexpr std::array<int, 29>      extra{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
-  Bit_writer                                w;
+  static constexpr std::array<unsigned, 30> dist_base{1,   2,   3,   4,   5,   7,    9,    13,   17,   25,   33,   49,   65,    97,    129,
+                                                      193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+  static constexpr std::array<int, 30> dist_extra{0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+  static constexpr std::array<unsigned, 29> base{3,  4,  5,  6,  7,  8,  9,  10, 11,  13,  15,  17,  19,  23, 27,
+                                                 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+  static constexpr std::array<int, 29> extra{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+  Bit_writer w;
   w.bits(1, 1);  // the only block
   w.bits(1, 2);  // fixed Huffman
   for (size_t i = 0; i < raw.size();) {
@@ -183,7 +184,7 @@ std::string zlib_fixed(const std::string& raw, size_t row_bytes) {
     const size_t length = std::max(run, same);
     if (length >= 3) {
       const size_t distance = same > run ? row_bytes : 1;
-      size_t       k = base.size() - 1;
+      size_t k = base.size() - 1;
       while (base[k] > length) {
         --k;
       }
@@ -242,11 +243,11 @@ std::string encode_png(int width, int height, const std::string& rgb) {
 
 Render_options parse_layers(const std::string& csv, Render_options o) {
   std::stringstream ss(csv);
-  std::string       item;
+  std::string item;
   while (std::getline(ss, item, ',')) {
     bool on = true;
     if (!item.empty() && item[0] == '-') {
-      on   = false;
+      on = false;
       item = item.substr(1);
     }
     if (item == "cells") {
@@ -284,17 +285,16 @@ Render_options parse_layers(const std::string& csv, Render_options o) {
   return o;
 }
 
-std::string render_png(const Scene& scene, const Frame& frame, const std::set<int>& pinned, const Render_options& opt,
-                       const Grid* map) {
-  const int    w = std::clamp(opt.width, 64, 4096), h = std::clamp(opt.height, 64, 4096);
-  Canvas       c(w, h, kBg);
-  const Box    view = opt.has_view ? opt.view : scene.die;
+std::string render_png(const Scene& scene, const Frame& frame, const std::set<int>& pinned, const Render_options& opt, const Grid* map) {
+  const int w = std::clamp(opt.width, 64, 4096), h = std::clamp(opt.height, 64, 4096);
+  Canvas c(w, h, kBg);
+  const Box view = opt.has_view ? opt.view : scene.die;
   const double vw = std::max(1.0, view.xh - view.xl), vh = std::max(1.0, view.yh - view.yl);
-  const int    pad = 12;
-  const double s   = std::min((w - 2.0 * pad) / vw, (h - 2.0 * pad) / vh);
+  const int pad = 12;
+  const double s = std::min((w - 2.0 * pad) / vw, (h - 2.0 * pad) / vh);
   const double ox = (w - vw * s) / 2 - view.xl * s, oy = (h + vh * s) / 2 + view.yl * s;
-  const auto   sx = [&](double x) { return int(std::lround(x * s + ox)); };
-  const auto   sy = [&](double y) { return int(std::lround(oy - y * s)); };
+  const auto sx = [&](double x) { return int(std::lround(x * s + ox)); };
+  const auto sy = [&](double y) { return int(std::lround(oy - y * s)); };
   c.fill(sx(scene.die.xl), sy(scene.die.yh), sx(scene.die.xh), sy(scene.die.yl), kDie);
   if (opt.congestion && map && map->bx > 0 && map->by > 0 && map->v.size() == size_t(map->bx) * map->by) {
     const auto dx = (scene.die.xh - scene.die.xl) / map->bx, dy = (scene.die.yh - scene.die.yl) / map->by;
@@ -304,12 +304,8 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
         if (use <= 0.05) {
           continue;
         }
-        c.fill(sx(scene.die.xl + i * dx),
-               sy(scene.die.yl + (j + 1) * dy),
-               sx(scene.die.xl + (i + 1) * dx),
-               sy(scene.die.yl + j * dy),
-               use > 1 ? Rgb{255, 60, 60} : Rgb{255, 170, 40},
-               .1 + .55 * std::min(1., use / std::max(1., map->peak)));
+        c.fill(sx(scene.die.xl + i * dx), sy(scene.die.yl + (j + 1) * dy), sx(scene.die.xl + (i + 1) * dx), sy(scene.die.yl + j * dy),
+               use > 1 ? Rgb{255, 60, 60} : Rgb{255, 170, 40}, .1 + .55 * std::min(1., use / std::max(1., map->peak)));
       }
     }
   }
@@ -360,10 +356,7 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
     for (size_t i = 0; i < n; ++i) {
       const auto& nd = scene.nodes[i];
       if (nd.kind == Kind::macro || nd.kind == Kind::fixed) {
-        c.outline(sx(frame.x[i] - scene.halo_x),
-                  sy(frame.y[i] + nd.h + scene.halo_y),
-                  sx(frame.x[i] + nd.w + scene.halo_x),
-                  sy(frame.y[i] - scene.halo_y),
+        c.outline(sx(frame.x[i] - scene.halo_x), sy(frame.y[i] + nd.h + scene.halo_y), sx(frame.x[i] + nd.w + scene.halo_x), sy(frame.y[i] - scene.halo_y),
                   {96, 200, 120});
       }
     }
@@ -405,7 +398,7 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
         continue;
       }
       const auto& nd = scene.nodes[size_t(i)];
-      const int   x0 = sx(frame.x[size_t(i)]) - 2, y1 = sy(frame.y[size_t(i)]) + 2;
+      const int x0 = sx(frame.x[size_t(i)]) - 2, y1 = sy(frame.y[size_t(i)]) + 2;
       const int x1 = std::max(sx(frame.x[size_t(i)] + nd.w), x0 + 5) + 2, y0 = std::min(sy(frame.y[size_t(i)] + nd.h), y1 - 5) - 2;
       c.outline(x0, y0, x1, y1, kPin);
     }
@@ -450,10 +443,13 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
         }
         if (part.HasMember("perimeter_dbu")) {
           for (const auto& segment : part["perimeter_dbu"].GetArray()) {
-            const bool vertical=segment[0].GetDouble()!=0;
-            const double fixed=segment[1].GetDouble(),lo=segment[2].GetDouble(),hi=segment[3].GetDouble();
-            if(vertical) c.fill(sx(fixed),sy(hi),sx(fixed)+1,sy(lo)+1,edge);
-            else c.fill(sx(lo),sy(fixed),sx(hi)+1,sy(fixed)+1,edge);
+            const bool vertical = segment[0].GetDouble() != 0;
+            const double fixed = segment[1].GetDouble(), lo = segment[2].GetDouble(), hi = segment[3].GetDouble();
+            if (vertical) {
+              c.fill(sx(fixed), sy(hi), sx(fixed) + 1, sy(lo) + 1, edge);
+            } else {
+              c.fill(sx(lo), sy(fixed), sx(hi) + 1, sy(fixed) + 1, edge);
+            }
           }
           continue;
         }
@@ -461,8 +457,7 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
         if (!b.IsArray() || b.Size() != 4 || !std::all_of(b.Begin(), b.End(), [](const auto& v) { return v.IsNumber(); })) {
           continue;
         }
-        const int left = sx(b[0].GetDouble()), right = sx(b[2].GetDouble()), top = sy(b[3].GetDouble()),
-                  bottom = sy(b[1].GetDouble());
+        const int left = sx(b[0].GetDouble()), right = sx(b[2].GetDouble()), top = sy(b[3].GetDouble()), bottom = sy(b[1].GetDouble());
         // Clip the strokes, not the rectangle: zoomed screenshots must not invent boundaries at the viewport.
         c.fill(left, top, right, top + 1, edge);
         c.fill(left, bottom - 1, right, bottom, edge);
@@ -472,7 +467,7 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
     }
   }
   if (opt.clock && !scene.clock_nets.empty()) {
-    const auto                   tree = clock_tree(scene);
+    const auto tree = clock_tree(scene);
     // Deeper stages are finer and cooler: the eye follows the trunk first.
     constexpr std::array<Rgb, 5> depth{
         Rgb{255, 214,  10},
@@ -482,14 +477,14 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
         Rgb{ 90, 170, 255}
     };
     const auto placed = [&](int node) { return node >= 0 && size_t(node) < frame.x.size() && size_t(node) < scene.nodes.size(); };
-    const auto cx     = [&](int node) { return sx(frame.x[size_t(node)] + scene.nodes[size_t(node)].w / 2); };
-    const auto cy     = [&](int node) { return sy(frame.y[size_t(node)] + scene.nodes[size_t(node)].h / 2); };
-    double     early = 1e300, late = -1e300;
+    const auto cx = [&](int node) { return sx(frame.x[size_t(node)] + scene.nodes[size_t(node)].w / 2); };
+    const auto cy = [&](int node) { return sy(frame.y[size_t(node)] + scene.nodes[size_t(node)].h / 2); };
+    double early = 1e300, late = -1e300;
     for (const auto& net : scene.clock_nets) {
       for (const double t : net.arrival_ps) {
         if (std::isfinite(t)) {
           early = std::min(early, t);
-          late  = std::max(late, t);
+          late = std::max(late, t);
         }
       }
     }
@@ -502,7 +497,7 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
         }
         const Rgb colour = depth[size_t(std::min(tree.level[ci], int(depth.size()) - 1))];
         for (size_t k = 0; k < net.sinks.size(); ++k) {
-          const int  sink     = net.sinks[k];
+          const int sink = net.sinks[k];
           const bool interior = sink >= 0 && size_t(sink) < tree.driven.size() && tree.driven[size_t(sink)] >= 0;
           if (!placed(sink) || interior != (pass == 1)) {
             continue;
@@ -510,10 +505,7 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
           c.line(cx(net.driver), cy(net.driver), cx(sink), cy(sink), colour, interior ? 2 : 1, interior ? 1 : .55);
           if (!interior && k < net.arrival_ps.size() && std::isfinite(net.arrival_ps[k]) && late > early) {
             const double t = (net.arrival_ps[k] - early) / (late - early);
-            c.fill(cx(sink) - 1,
-                   cy(sink) - 1,
-                   cx(sink) + 1,
-                   cy(sink) + 1,
+            c.fill(cx(sink) - 1, cy(sink) - 1, cx(sink) + 1, cy(sink) + 1,
                    Rgb{std::uint8_t(40 + 215 * t), std::uint8_t(90 + 60 * (1 - std::abs(2 * t - 1))), std::uint8_t(255 - 215 * t)});
           }
         }
@@ -522,11 +514,7 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
     for (size_t ci = 0; ci < scene.clock_nets.size(); ++ci) {  // the drivers, so a stage is visible where its fan is short
       const auto& net = scene.clock_nets[ci];
       if (placed(net.driver)) {
-        c.fill(cx(net.driver) - 2,
-               cy(net.driver) - 2,
-               cx(net.driver) + 2,
-               cy(net.driver) + 2,
-               depth[size_t(std::min(tree.level[ci], int(depth.size()) - 1))]);
+        c.fill(cx(net.driver) - 2, cy(net.driver) - 2, cx(net.driver) + 2, cy(net.driver) + 2, depth[size_t(std::min(tree.level[ci], int(depth.size()) - 1))]);
       }
     }
   }

@@ -18,9 +18,9 @@ namespace {
 // A tiny interpreter of core/sim_program.hpp, run once per DUT instance at power-on. Variables are private to the
 // program; a `$fatal` (or a failed assert) is the test's error.
 struct Sv_val {
-  bool        is_str = false;
-  int         bits   = 0;  // 0 for a string
-  bool        sign   = false;
+  bool is_str = false;
+  int bits = 0;  // 0 for a string
+  bool sign = false;
   llvm::APInt value{1, 0};
   std::string text;
 };
@@ -33,16 +33,16 @@ Sv_val sv_fit(Sv_val v, int bits, bool sign) {
     throw std::runtime_error("unsupported simulation integer width");
   }
   v.value = v.sign ? v.value.sextOrTrunc(bits) : v.value.zextOrTrunc(bits);
-  v.bits  = bits;
-  v.sign  = sign;
+  v.bits = bits;
+  v.sign = sign;
   return v;
 }
 
 struct Sv_env {
   const std::vector<std::string>& tokens;  // every `+...` as given, in order
-  std::set<std::string>&          consumed;
-  std::map<std::string, Sv_val>   vars;
-  bool                            quiet = false;
+  std::set<std::string>& consumed;
+  std::map<std::string, Sv_val> vars;
+  bool quiet = false;
 };
 
 const std::string* sv_match(Sv_env& env, const std::string& prefix) {
@@ -84,7 +84,7 @@ std::pair<std::string, char> sv_spec(const std::string& format) {
 
 std::string sv_format(const std::string& fmt, const std::vector<Sv_val>& args) {
   std::string out;
-  size_t      next = 0;
+  size_t next = 0;
   for (size_t i = 0; i < fmt.size(); ++i) {
     if (fmt[i] != '%') {
       out += fmt[i];
@@ -97,8 +97,8 @@ std::string sv_format(const std::string& fmt, const std::vector<Sv_val>& args) {
       out += '%';
       continue;
     }
-    bool     compact = false;
-    unsigned width   = 0;
+    bool compact = false;
+    unsigned width = 0;
     if (fmt[i] == '0') {
       compact = true;
       ++i;
@@ -112,8 +112,8 @@ std::string sv_format(const std::string& fmt, const std::vector<Sv_val>& args) {
     if (i == fmt.size() || next == args.size()) {
       throw std::runtime_error("SV debug format argument mismatch");
     }
-    const char  kind = static_cast<char>(std::tolower(static_cast<unsigned char>(fmt[i])));
-    const auto& a    = args[next++];
+    const char kind = static_cast<char>(std::tolower(static_cast<unsigned char>(fmt[i])));
+    const auto& a = args[next++];
     std::string text;
     if (kind == 's') {
       if (a.is_str) {
@@ -121,7 +121,7 @@ std::string sv_format(const std::string& fmt, const std::vector<Sv_val>& args) {
       } else {
         for (int bit = ((a.bits + 7) / 8 - 1) * 8; bit >= 0; bit -= 8) {
           const auto available = std::min(8, a.bits - bit);
-          const char c         = static_cast<char>(a.value.extractBitsAsZExtValue(available, bit));
+          const char c = static_cast<char>(a.value.extractBitsAsZExtValue(available, bit));
           if (c != 0) {
             text += c;
           }
@@ -135,7 +135,7 @@ std::string sv_format(const std::string& fmt, const std::vector<Sv_val>& args) {
         width = unsigned((a.bits * 30103) / 100000 + 1 + (a.sign ? 1 : 0));
       }
     } else if (kind == 'h' || kind == 'x' || kind == 'b' || kind == 'o') {
-      const unsigned        shift = kind == 'b' ? 1 : kind == 'o' ? 3 : 4;
+      const unsigned shift = kind == 'b' ? 1 : kind == 'o' ? 3 : 4;
       llvm::SmallString<32> digits;
       a.value.toString(digits, 1U << shift, false);
       for (const auto digit : digits) {
@@ -166,7 +166,7 @@ void sv_assign(const livehd::sim_ir::Node& dest, Sv_val v, Sv_env& env) {
     throw std::runtime_error("simulation assignment target is not a variable");
   }
   auto& slot = env.vars[dest.text];
-  slot       = v.is_str ? v : sv_fit(v, dest.bits, dest.sign);
+  slot = v.is_str ? v : sv_fit(v, dest.bits, dest.sign);
 }
 
 llvm::APInt plusarg_integer(std::string_view text, char kind, int bits) {
@@ -181,7 +181,7 @@ llvm::APInt plusarg_integer(std::string_view text, char kind, int bits) {
   } else if (kind == 'd') {
     const auto start = text.find_first_not_of(" \r\t\n");
     if (start != std::string::npos) {
-      const bool neg   = text[start] == '-';
+      const bool neg = text[start] == '-';
       const auto first = start + (neg || text[start] == '+');
       for (size_t i = first; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i) {
         value = value * llvm::APInt(bits, 10) + llvm::APInt(bits, static_cast<unsigned>(text[i] - '0'));
@@ -219,10 +219,10 @@ llvm::APInt plusarg_integer(std::string_view text, char kind, int bits) {
 
 Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
   const auto arg = [&](size_t i) { return sv_eval(n.kids.at(i), env); };
-  Sv_val     r;
+  Sv_val r;
   if (n.op == "str") {
     r.is_str = true;
-    r.text   = n.text;
+    r.text = n.text;
     return r;
   }
   if (n.op == "num") {
@@ -231,7 +231,7 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
       throw std::runtime_error("invalid simulation integer");
     }
     r.value = *parsed;
-    r.sign  = parsed->isNegative();
+    r.sign = parsed->isNegative();
     return sv_fit(r, n.bits == 0 ? 64 : n.bits, n.sign);
   }
   if (n.op == "var") {
@@ -246,20 +246,20 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
   }
   if (n.op == "value") {
     const auto [prefix, kind] = sv_spec(n.text);
-    const auto* match         = sv_match(env, prefix);
-    r.value                   = llvm::APInt(1, match != nullptr);
+    const auto* match = sv_match(env, prefix);
+    r.value = llvm::APInt(1, match != nullptr);
     if (match == nullptr) {
       return sv_fit(r, 32, true);  // the destination stays untouched on a miss
     }
     const std::string text = match->substr(prefix.size() + 1);
-    const auto&       dest = n.kids.at(0);
+    const auto& dest = n.kids.at(0);
     if (env.vars[dest.text].is_str) {
       if (kind != 's') {
         throw std::runtime_error("string $value$plusargs requires %s");
       }
       Sv_val s;
       s.is_str = true;
-      s.text   = text;
+      s.text = text;
       sv_assign(dest, s, env);
       return sv_fit(r, 32, true);
     }
@@ -294,10 +294,10 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
       return sv_fit(r, 32, true);
     }
     const bool both_signed = a.sign && b.sign;
-    const int  result_bits = n.bits == 0 ? 64 : n.bits;
-    const auto width       = std::max({a.bits, b.bits, result_bits});
-    const auto lhs         = both_signed ? a.value.sextOrTrunc(width) : a.value.zextOrTrunc(width);
-    const auto rhs         = both_signed ? b.value.sextOrTrunc(width) : b.value.zextOrTrunc(width);
+    const int result_bits = n.bits == 0 ? 64 : n.bits;
+    const auto width = std::max({a.bits, b.bits, result_bits});
+    const auto lhs = both_signed ? a.value.sextOrTrunc(width) : a.value.zextOrTrunc(width);
+    const auto rhs = both_signed ? b.value.sextOrTrunc(width) : b.value.zextOrTrunc(width);
     if (n.text == "+") {
       r.value = lhs + rhs;
     } else if (n.text == "-") {
@@ -312,11 +312,11 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
       r.value = lhs ^ rhs;
     } else if (n.text == "<<") {
       const auto v = sv_fit(a, result_bits, n.sign).value;
-      r.value      = v.shl(static_cast<unsigned>(b.value.getLimitedValue(result_bits)));
+      r.value = v.shl(static_cast<unsigned>(b.value.getLimitedValue(result_bits)));
     } else if (n.text == ">>") {
-      const auto v     = sv_fit(a, result_bits, n.sign).value;
+      const auto v = sv_fit(a, result_bits, n.sign).value;
       const auto shift = static_cast<unsigned>(b.value.getLimitedValue(result_bits));
-      r.value          = a.sign ? v.ashr(shift) : v.lshr(shift);
+      r.value = a.sign ? v.ashr(shift) : v.lshr(shift);
     } else if (n.text == "==") {
       r.value = llvm::APInt(1, lhs == rhs);
     } else if (n.text == "!=") {
@@ -350,8 +350,8 @@ void sv_exec(const livehd::sim_ir::Node& n, Sv_env& env) {
     Sv_val v = sv_eval(n.kids.at(0), env);
     if (n.bits == 0) {
       Sv_val s;
-      s.is_str         = true;
-      s.text           = v.is_str ? v.text : std::string{};
+      s.is_str = true;
+      s.text = v.is_str ? v.text : std::string{};
       env.vars[n.text] = s;
     } else {
       env.vars[n.text] = sv_fit(v, n.bits, n.sign);

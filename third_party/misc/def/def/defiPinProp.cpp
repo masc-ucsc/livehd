@@ -48,17 +48,17 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 defiPinProp::defiPinProp(defrData* data) : defData(data) { Init(); }
 
 void defiPinProp::Init() {
-  instName_       = (char*)malloc(16);
-  pinName_        = (char*)malloc(16);
-  pinNameSize_    = 16;
-  instNameSize_   = 16;
-  isPin_          = 0;
-  numProps_       = 0;
+  instName_ = (char*)malloc(16);
+  pinName_ = (char*)malloc(16);
+  pinNameSize_ = 16;
+  instNameSize_ = 16;
+  isPin_ = 0;
+  numProps_ = 0;
   propsAllocated_ = 2;
-  propNames_      = (char**)malloc(sizeof(char*) * 2);
-  propValues_     = (char**)malloc(sizeof(char*) * 2);
-  propDValues_    = (double*)malloc(sizeof(double) * 2);
-  propTypes_      = (char*)malloc(sizeof(char) * 2);
+  propNames_ = (char**)malloc(sizeof(char*) * 2);
+  propValues_ = (char**)malloc(sizeof(char*) * 2);
+  propDValues_ = (double*)malloc(sizeof(double) * 2);
+  propTypes_ = (char*)malloc(sizeof(char) * 2);
 }
 
 defiPinProp::~defiPinProp() { Destroy(); }
@@ -81,14 +81,14 @@ void defiPinProp::clear() {
     propDValues_[i] = 0;
   }
   numProps_ = 0;
-  isPin_    = 0;
+  isPin_ = 0;
 }
 
 void defiPinProp::setName(const char* inst, const char* pin) {
   int len = strlen(inst) + 1;
 
   if ((strcmp(inst, "PIN") == 0) || (strcmp(inst, "pin") == 0)) {
-    isPin_       = 1;
+    isPin_ = 1;
     instName_[0] = '\0'; /* make sure to clear any prev inst */
   } else {
     if (instNameSize_ < len) {
@@ -117,11 +117,11 @@ const char* defiPinProp::pinName() const { return pinName_; }
 void defiPinProp::addProperty(const char* name, const char* value, const char type) {
   int len;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -138,30 +138,30 @@ void defiPinProp::addProperty(const char* name, const char* value, const char ty
     free((char*)(propValues_));
     free((char*)(propDValues_));
     free((char*)(propTypes_));
-    propNames_   = nn;
-    propValues_  = nv;
+    propNames_ = nn;
+    propValues_ = nv;
     propDValues_ = nd;
-    propTypes_   = nt;
+    propTypes_ = nt;
   }
-  len                   = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProps_] = (char*)malloc(len);
   strcpy(propNames_[numProps_], defData->DEFCASE(name));
-  len                    = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProps_] = (char*)malloc(len);
   strcpy(propValues_[numProps_], defData->DEFCASE(value));
   propDValues_[numProps_] = 0;
-  propTypes_[numProps_]   = type;
+  propTypes_[numProps_] = type;
   numProps_ += 1;
 }
 
 void defiPinProp::addNumProperty(const char* name, const double d, const char* value, const char type) {
   int len;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    char**  nn;
-    char**  nv;
+    int i;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     propsAllocated_ *= 2;
     nn = (char**)malloc(sizeof(char*) * propsAllocated_);
@@ -178,19 +178,19 @@ void defiPinProp::addNumProperty(const char* name, const double d, const char* v
     free((char*)(propValues_));
     free((char*)(propDValues_));
     free((char*)(propTypes_));
-    propNames_   = nn;
-    propValues_  = nv;
+    propNames_ = nn;
+    propValues_ = nv;
     propDValues_ = nd;
-    propTypes_   = nt;
+    propTypes_ = nt;
   }
-  len                   = strlen(name) + 1;
+  len = strlen(name) + 1;
   propNames_[numProps_] = (char*)malloc(len);
   strcpy(propNames_[numProps_], defData->DEFCASE(name));
-  len                    = strlen(value) + 1;
+  len = strlen(value) + 1;
   propValues_[numProps_] = (char*)malloc(len);
   strcpy(propValues_[numProps_], defData->DEFCASE(value));
   propDValues_[numProps_] = d;
-  propTypes_[numProps_]   = type;
+  propTypes_[numProps_] = type;
   numProps_ += 1;
 }
 
@@ -202,8 +202,7 @@ const char* defiPinProp::propName(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6120): The index number %d specified for the PIN PROPERTY is invalide.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6120, msg, defData);
     return 0;
   }
@@ -216,8 +215,7 @@ const char* defiPinProp::propValue(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6120): The index number %d specified for the PIN PROPERTY is invalide.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6120, msg, defData);
     return 0;
   }
@@ -230,8 +228,7 @@ double defiPinProp::propNumber(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6120): The index number %d specified for the PIN PROPERTY is invalide.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6120, msg, defData);
     return 0;
   }
@@ -244,8 +241,7 @@ char defiPinProp::propType(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6120): The index number %d specified for the PIN PROPERTY is invalide.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6120, msg, defData);
     return 0;
   }
@@ -258,8 +254,7 @@ int defiPinProp::propIsNumber(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6120): The index number %d specified for the PIN PROPERTY is invalide.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6120, msg, defData);
     return 0;
   }
@@ -272,8 +267,7 @@ int defiPinProp::propIsString(int index) const {
     sprintf(msg,
             "ERROR (DEFPARS-6120): The index number %d specified for the PIN PROPERTY is invalide.\nValid index number is from 0 "
             "to %d. Specify a valid index number and then try again.",
-            index,
-            numProps_);
+            index, numProps_);
     defiError(0, 6120, msg, defData);
     return 0;
   }

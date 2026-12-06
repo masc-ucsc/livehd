@@ -22,10 +22,10 @@
 #include "rapidjson/writer.h"
 #include "zlib.h"
 
-namespace pl   = livehd::placement;
-namespace ph   = livehd::physical;
+namespace pl = livehd::placement;
+namespace ph = livehd::physical;
 namespace late = pl::late;
-namespace fs   = std::filesystem;
+namespace fs = std::filesystem;
 namespace {
 struct Capture_complete {};
 std::string read(const std::string& path) {
@@ -35,8 +35,8 @@ std::string read(const std::string& path) {
       throw std::runtime_error("cannot read " + path);
     }
     std::string result;
-    char        bytes[65536];
-    int         count = 0;
+    char bytes[65536];
+    int count = 0;
     while ((count = gzread(input, bytes, sizeof(bytes))) > 0) {
       result.append(bytes, count);
     }
@@ -99,8 +99,7 @@ livehd::physical::Pin_locations read_locations(const std::string& path) {
   livehd::physical::Pin_locations result;
   for (const auto& member : json.GetObject()) {
     const auto& xy = member.value;
-    if (!xy.IsArray() || xy.Size() != 2 || !xy[0].IsNumber() || !xy[1].IsNumber() || !std::isfinite(xy[0].GetDouble())
-        || !std::isfinite(xy[1].GetDouble())
+    if (!xy.IsArray() || xy.Size() != 2 || !xy[0].IsNumber() || !xy[1].IsNumber() || !std::isfinite(xy[0].GetDouble()) || !std::isfinite(xy[1].GetDouble())
         || !result.emplace(member.name.GetString(), std::pair{xy[0].GetDouble(), xy[1].GetDouble()}).second) {
       throw std::invalid_argument("invalid or duplicate checkpoint pin location");
     }
@@ -110,7 +109,7 @@ livehd::physical::Pin_locations read_locations(const std::string& path) {
 template <typename Writer>
 void compare(Writer& writer, const late::Result& star, const late::Result& reference) {
   const auto comparison = late::compare_timing(star, reference);
-  const auto optional   = [&](std::optional<double> value) {
+  const auto optional = [&](std::optional<double> value) {
     if (value) {
       writer.Double(*value);
     } else {
@@ -247,8 +246,7 @@ void verify_signal_frame(const ph::Floorplan& original, const ph::Floorplan& pla
       throw std::runtime_error("cell GP changed instance/master: " + c.name);
     }
     const auto& p = it->second->place;
-    if ((p.status == ph::Status::FIXED || p.status == ph::Status::LOCKED)
-        && (c.place.x != p.x || c.place.y != p.y || c.place.orientation != p.orientation)) {
+    if ((p.status == ph::Status::FIXED || p.status == ph::Status::LOCKED) && (c.place.x != p.x || c.place.y != p.y || c.place.orientation != p.orientation)) {
       throw std::runtime_error("cell GP moved a fixed instance: " + c.name);
     }
     cells.erase(it);
@@ -257,8 +255,7 @@ void verify_signal_frame(const ph::Floorplan& original, const ph::Floorplan& pla
     // Snapshot net names are local aliases. Compare every other IO field.
     auto actual = placed.terminals;
     for (auto& t : actual) {
-      const auto it
-          = std::find_if(original.terminals.begin(), original.terminals.end(), [&](const auto& p) { return p.name == t.name; });
+      const auto it = std::find_if(original.terminals.begin(), original.terminals.end(), [&](const auto& p) { return p.name == t.name; });
       if (it == original.terminals.end()) {
         throw std::runtime_error("cell GP added an IO: " + t.name);
       }
@@ -267,8 +264,8 @@ void verify_signal_frame(const ph::Floorplan& original, const ph::Floorplan& pla
         t.status = it->status;  // temporary GP freeze, original status restored on export
       }
     }
-    auto       expected = original.terminals;
-    const auto by_name  = [](const auto& a, const auto& b) { return a.name < b.name; };
+    auto expected = original.terminals;
+    const auto by_name = [](const auto& a, const auto& b) { return a.name < b.name; };
     std::sort(actual.begin(), actual.end(), by_name);
     std::sort(expected.begin(), expected.end(), by_name);
     if (actual != expected) {
@@ -277,9 +274,8 @@ void verify_signal_frame(const ph::Floorplan& original, const ph::Floorplan& pla
         if (actual[i] != expected[i]) {
           const auto& a = actual[i];
           const auto& b = expected[i];
-          detail        = ": " + a.name + " / " + b.name + " xy=" + std::to_string(a.x) + "," + std::to_string(a.y) + " / "
-                   + std::to_string(b.x) + "," + std::to_string(b.y) + " status=" + std::to_string(int(a.status)) + " / "
-                   + std::to_string(int(b.status));
+          detail = ": " + a.name + " / " + b.name + " xy=" + std::to_string(a.x) + "," + std::to_string(a.y) + " / " + std::to_string(b.x) + ","
+                   + std::to_string(b.y) + " status=" + std::to_string(int(a.status)) + " / " + std::to_string(int(b.status));
           break;
         }
       }
@@ -294,33 +290,32 @@ int main(int argc, char** argv) {
     if (argc != 2) {
       throw std::invalid_argument("usage: timeclosure_gp_probe config.json");
     }
-    const auto          started = std::chrono::steady_clock::now();
-    const auto          elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); };
+    const auto started = std::chrono::steady_clock::now();
+    const auto elapsed = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(); };
     rapidjson::Document config;
     config.Parse(read(argv[1]).c_str());
     if (config.HasParseError() || !config.IsObject()) {
       throw std::invalid_argument("invalid GP observation config");
     }
-    const bool                 continuous_star         = flag(config, "continuous_star_wire");
-    const bool                 compare_star            = flag(config, "compare_continuous_star");
-    const bool                 save_checkpoints        = flag(config, "save_timing_checkpoints");
-    const bool                 capture_only            = flag(config, "capture_only");
-    const bool                 replay                  = config.HasMember("replay_checkpoints");
-    const bool                 native_forces           = flag(config, "native_pin_timing");
-    const bool                 native_rollback         = flag(config, "native_timing_rollback");
-    const bool                 legal_output_guard      = flag(config, "native_timing_final_guard");
-    const bool                 recalibrate_on_mismatch = flag(config, "native_timing_recalibrate_on_mismatch");
+    const bool continuous_star = flag(config, "continuous_star_wire");
+    const bool compare_star = flag(config, "compare_continuous_star");
+    const bool save_checkpoints = flag(config, "save_timing_checkpoints");
+    const bool capture_only = flag(config, "capture_only");
+    const bool replay = config.HasMember("replay_checkpoints");
+    const bool native_forces = flag(config, "native_pin_timing");
+    const bool native_rollback = flag(config, "native_timing_rollback");
+    const bool legal_output_guard = flag(config, "native_timing_final_guard");
+    const bool recalibrate_on_mismatch = flag(config, "native_timing_recalibrate_on_mismatch");
     const late::Driver_options driver{.characterized_boundary = flag(config, "characterized_driver_boundary"),
-                                      .bounded_boundary       = flag(config, "bounded_driver_boundary")};
+                                      .bounded_boundary = flag(config, "bounded_driver_boundary")};
     if (!native_forces
         && (config.HasMember("native_legalize_timing") || config.HasMember("native_legalize_displacement_strength")
             || config.HasMember("native_legalize_net_strength"))) {
       throw std::invalid_argument("native legalization priorities require native_pin_timing");
     }
     if (!native_forces
-        && (legal_output_guard || config.HasMember("native_timing_max_overflow")
-            || config.HasMember("native_timing_startup_coefficient") || config.HasMember("native_timing_startup_path_fraction")
-            || config.HasMember("native_timing_startup_average_wire_um"))) {
+        && (legal_output_guard || config.HasMember("native_timing_max_overflow") || config.HasMember("native_timing_startup_coefficient")
+            || config.HasMember("native_timing_startup_path_fraction") || config.HasMember("native_timing_startup_average_wire_um"))) {
       throw std::invalid_argument("native timing density/final guards require native_pin_timing");
     }
     if (native_rollback && !native_forces) {
@@ -330,8 +325,7 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("native timing recalibration requires native_pin_timing");
     }
     if (native_forces && (!continuous_star || !compare_star || capture_only || replay)) {
-      throw std::invalid_argument(
-          "native_pin_timing requires continuous_star_wire and comparison; capture-only/replay cannot optimize");
+      throw std::invalid_argument("native_pin_timing requires continuous_star_wire and comparison; capture-only/replay cannot optimize");
     }
     if ((capture_only && (!save_checkpoints || replay)) || (replay && save_checkpoints)) {
       throw std::invalid_argument("capture_only requires saved checkpoints; replay cannot capture or stop GP");
@@ -344,8 +338,8 @@ int main(int argc, char** argv) {
       throw std::invalid_argument("GP observation requires a fresh output directory without whitespace");
     }
     pl::Options options;
-    options.iterations           = integer(config, "iterations", 20);
-    options.min_iterations       = integer(config, "min_iterations", options.iterations);
+    options.iterations = integer(config, "iterations", 20);
+    options.min_iterations = integer(config, "min_iterations", options.iterations);
     options.gp_observer_interval = integer(config, "observe_interval", 20);
     if (options.min_iterations > options.iterations) {
       throw std::invalid_argument("min_iterations must not exceed iterations");
@@ -389,9 +383,9 @@ int main(int argc, char** argv) {
     if (options.density <= 0 || options.density > 1) {
       throw std::invalid_argument("density must be in (0,1]");
     }
-    if (!config.HasMember("wire_rc") || !config["wire_rc"].IsObject() || !config.HasMember("sdc_units")
-        || !config["sdc_units"].IsObject() || !config.HasMember("liberty") || !config["liberty"].IsArray()
-        || config["liberty"].Empty() || !config.HasMember("lefs") || !config["lefs"].IsArray()) {
+    if (!config.HasMember("wire_rc") || !config["wire_rc"].IsObject() || !config.HasMember("sdc_units") || !config["sdc_units"].IsObject()
+        || !config.HasMember("liberty") || !config["liberty"].IsArray() || config["liberty"].Empty() || !config.HasMember("lefs")
+        || !config["lefs"].IsArray()) {
       throw std::invalid_argument("GP observation requires explicit wire_rc, sdc_units, liberty and lefs");
     }
     options.resistance_ohm_um = number(config["wire_rc"], "resistance_ohm_um");
@@ -406,11 +400,10 @@ int main(int argc, char** argv) {
       options.lefs.emplace_back(path.GetString());
     }
     const auto technology = ph::read_lef(options.lefs);
-    options.floorplan     = string(config, "def");
-    const auto original   = ph::read_def(options.floorplan);
+    options.floorplan = string(config, "def");
+    const auto original = ph::read_def(options.floorplan);
     for (const auto& c : original.components) {
-      if (!technology.macros.at(c.macro).klass.starts_with("CORE") && c.place.status != ph::Status::FIXED
-          && c.place.status != ph::Status::LOCKED) {
+      if (!technology.macros.at(c.macro).klass.starts_with("CORE") && c.place.status != ph::Status::FIXED && c.place.status != ph::Status::LOCKED) {
         throw std::invalid_argument("cell GP observation requires fixed macros: " + c.name);
       }
     }
@@ -419,21 +412,18 @@ int main(int argc, char** argv) {
         throw std::invalid_argument("cell GP observation requires positioned IO: " + p.name);
       }
     }
-    const auto constraints
-        = late::read_saved_sdc(read(string(config, "sdc")),
-                               original.design,
-                               {number(config["sdc_units"], "time_ps"), number(config["sdc_units"], "capacitance_ff")});
+    const auto constraints = late::read_saved_sdc(read(string(config, "sdc")), original.design,
+                                                  {number(config["sdc_units"], "time_ps"), number(config["sdc_units"], "capacitance_ff")});
     fs::create_directories(root / "libraries");
     write(root / "config.json", read(argv[1]));
-    auto   solver_frame               = ph::rectangular_placement_frame(original, technology);
-    auto   export_blockages           = original.blockages;
+    auto solver_frame = ph::rectangular_placement_frame(original, technology);
+    auto export_blockages = original.blockages;
     size_t fixed_occupancy_rectangles = 0;
     if (config.HasMember("fixed_occupancy_def")) {
-      const auto path      = string(config, "fixed_occupancy_def");
+      const auto path = string(config, "fixed_occupancy_def");
       const auto occupancy = ph::read_def(path);
-      if (occupancy.design != original.design || occupancy.dbu != original.dbu || occupancy.die != original.die
-          || !occupancy.components.empty() || !occupancy.terminals.empty() || !occupancy.nets.empty() || !occupancy.rows.empty()
-          || !occupancy.tracks.empty() || occupancy.blockages.empty()) {
+      if (occupancy.design != original.design || occupancy.dbu != original.dbu || occupancy.die != original.die || !occupancy.components.empty()
+          || !occupancy.terminals.empty() || !occupancy.nets.empty() || !occupancy.rows.empty() || !occupancy.tracks.empty() || occupancy.blockages.empty()) {
         throw std::invalid_argument("fixed occupancy requires a matching DEF frame containing only hard placement blockages");
       }
       for (const auto& blockage : occupancy.blockages) {
@@ -461,67 +451,61 @@ int main(int argc, char** argv) {
       if (!path.IsString()) {
         throw std::invalid_argument("Liberty paths must be strings");
       }
-      auto       text = read(path.GetString());
+      auto text = read(path.GetString());
       const auto copy = root / "libraries" / (std::to_string(contents.size()) + ".lib");
       write(copy, text);
       if (!options.liberty.empty()) {
         options.liberty += ' ';
       }
       options.liberty += copy.string();
-      contents        += text + '\n';
+      contents += text + '\n';
     }
     auto models = std::make_shared<livehd::liberty::timing::Library>(livehd::liberty::timing::parse(contents));
     contents.clear();
     contents.shrink_to_fit();
     hhds::GraphLibrary source_library, placed_library;
-    const auto         source = ph::mapped_graph(source_library, original, technology);
-    const auto         nets   = connectivity(original);
-    options.output_dir        = (root / "placement").string();
+    const auto source = ph::mapped_graph(source_library, original, technology);
+    const auto nets = connectivity(original);
+    options.output_dir = (root / "placement").string();
     options.fp_place = options.final_cells = options.macro_snap = options.fp_auto = false;
     options.fp_pin_adjust = options.macro_pin_adjust = false;
     options.halo_x = options.halo_y = 0;
-    options.optimization_pending    = true;
-    options.preserve_imported_ties  = true;
-    options.threads                 = 1;
-    options.post_density_factor     = 0;
-    options.routability             = false;
-    options.restart_seed            = std::make_shared<ph::Floorplan>(original);
-    options.snapshots               = true;
+    options.optimization_pending = true;
+    options.preserve_imported_ties = true;
+    options.threads = 1;
+    options.post_density_factor = 0;
+    options.routability = false;
+    options.restart_seed = std::make_shared<ph::Floorplan>(original);
+    options.snapshots = true;
     std::ofstream observations(root / "observations.jsonl");
     if (!observations) {
       throw std::runtime_error("cannot create native GP observations");
     }
     std::unique_ptr<late::Waveform_session> proxy;
-    const hhds::Graph*           bound          = nullptr;
-    unsigned                     samples        = 0;
-    double                       timing_seconds = 0;
-    late::Star_context           star;
-    star.options.calibrate_admittance         = flag(config, "star_admittance_correction");
+    const hhds::Graph* bound = nullptr;
+    unsigned samples = 0;
+    double timing_seconds = 0;
+    late::Star_context star;
+    star.options.calibrate_admittance = flag(config, "star_admittance_correction");
     star.options.branch_relative_displacement = flag(config, "star_branch_relative_displacement");
     if (config.HasMember("star_max_pin_displacement_fraction")) {
       star.options.max_pin_displacement_fraction = number(config, "star_max_pin_displacement_fraction");
     }
-    if (!continuous_star
-        && (star.options.calibrate_admittance || star.options.max_pin_displacement_fraction
-            || star.options.branch_relative_displacement)) {
+    if (!continuous_star && (star.options.calibrate_admittance || star.options.max_pin_displacement_fraction || star.options.branch_relative_displacement)) {
       throw std::invalid_argument("star correction options require continuous_star_wire");
     }
     std::optional<double> calibrated_overflow;
     if (continuous_star || save_checkpoints || replay) {
-      const auto wire = pl::technology_wire_rc(technology,
-                                               options.liberty,
-                                               options.tech_rc_file,
-                                               options.resistance_ohm_um,
-                                               options.capacitance_ff_um,
+      const auto wire = pl::technology_wire_rc(technology, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
                                                options.rc_pessimism);
-      star.policy     = {livehd::placement::per_um(wire), double(technology.dbu), wire.source};
+      star.policy = {livehd::placement::per_um(wire), double(technology.dbu), wire.source};
     }
     if (native_forces) {
-      auto settings                     = std::make_shared<pl::timeclosure::Gp_timing_settings>();
-      settings->continuing_rollback     = native_rollback;
-      settings->legal_output_guard      = legal_output_guard;
-      settings->driver                  = driver;
-      settings->legalize_observe        = flag(config, "native_legalize_timing");
+      auto settings = std::make_shared<pl::timeclosure::Gp_timing_settings>();
+      settings->continuing_rollback = native_rollback;
+      settings->legal_output_guard = legal_output_guard;
+      settings->driver = driver;
+      settings->legalize_observe = flag(config, "native_legalize_timing");
       settings->recalibrate_on_mismatch = recalibrate_on_mismatch;
       if (config.HasMember("native_legalize_displacement_strength")) {
         settings->legalization.displacement = number(config, "native_legalize_displacement_strength");
@@ -532,10 +516,10 @@ int main(int argc, char** argv) {
       if (config.HasMember("native_timing_max_overflow")) {
         settings->maximum_density_overflow = number(config, "native_timing_max_overflow");
       }
-      settings->models      = models;
+      settings->models = models;
       settings->constraints = constraints;
-      settings->wire        = star.options;
-      settings->interval    = integer(config, "native_timing_interval", 10);
+      settings->wire = star.options;
+      settings->interval = integer(config, "native_timing_interval", 10);
       if (config.HasMember("native_timing_startup_average_wire_um")) {
         settings->startup_average_wire_um = number(config, "native_timing_startup_average_wire_um");
       }
@@ -562,13 +546,13 @@ int main(int argc, char** argv) {
     options.gp_observer = [&](const pl::Result& snapshot, const pl::Gp_observation& sample) {
       verify_signal_frame(solver_frame, snapshot.floorplan, nets);
       if (save_checkpoints) {
-        const auto prefix  = root / ("checkpoint_" + std::to_string(sample.iteration));
+        const auto prefix = root / ("checkpoint_" + std::to_string(sample.iteration));
         const auto rc_path = prefix.string() + ".rc.json", pin_path = prefix.string() + ".pins.json";
         const auto frame_path = prefix.string() + ".def";
         write(rc_path, ph::serialize_parasitics(*snapshot.parasitics));
         ph::write_def(snapshot.floorplan, frame_path);
-        std::ofstream                                locations(pin_path);
-        rapidjson::OStreamWrapper                    stream(locations);
+        std::ofstream locations(pin_path);
+        rapidjson::OStreamWrapper stream(locations);
         rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
         writer.StartObject();
         for (const auto& [name, xy] : snapshot.pin_locations) {
@@ -583,7 +567,7 @@ int main(int argc, char** argv) {
         if (!locations) {
           throw std::runtime_error("cannot save checkpoint pin locations");
         }
-        auto&            allocator = checkpoint_index.GetAllocator();
+        auto& allocator = checkpoint_index.GetAllocator();
         rapidjson::Value item(rapidjson::kObjectType);
         item.AddMember("iteration", sample.iteration, allocator);
         item.AddMember("parasitics", rapidjson::Value(rc_path.c_str(), allocator), allocator);
@@ -599,8 +583,8 @@ int main(int argc, char** argv) {
         policy.PushBack(star.policy.dbu, allocator);
         item.AddMember("wire_policy", policy, allocator);
         checkpoint_index.PushBack(item, allocator);
-        std::ofstream                                index(root / "checkpoints.json");
-        rapidjson::OStreamWrapper                    index_stream(index);
+        std::ofstream index(root / "checkpoints.json");
+        rapidjson::OStreamWrapper index_stream(index);
         rapidjson::Writer<rapidjson::OStreamWrapper> index_writer(index_stream);
         checkpoint_index.Accept(index_writer);
         index.close();
@@ -610,31 +594,31 @@ int main(int argc, char** argv) {
       }
       const auto begin = elapsed();
       if (bound != snapshot.graph.get()) {
-        bound     = snapshot.graph.get();
-        proxy     = std::make_unique<late::Waveform_session>(*bound, models, constraints);
+        bound = snapshot.graph.get();
+        proxy = std::make_unique<late::Waveform_session>(*bound, models, constraints);
         star.bank = {};
         calibrated_overflow.reset();
       }
       if (continuous_star) {
         star.locations = snapshot.pin_locations;
-        star.refresh   = !calibrated_overflow || *calibrated_overflow - sample.density_overflow >= .1;
+        star.refresh = !calibrated_overflow || *calibrated_overflow - sample.density_overflow >= .1;
         if (star.refresh) {
           calibrated_overflow = sample.density_overflow;
         }
       }
-      const auto   result   = proxy->evaluate(snapshot.parasitics.get(), continuous_star ? &star : nullptr, {.driver = driver});
-      const double seconds  = elapsed() - begin;
-      timing_seconds       += seconds;
-      const auto                  reference_begin = elapsed();
+      const auto result = proxy->evaluate(snapshot.parasitics.get(), continuous_star ? &star : nullptr, {.driver = driver});
+      const double seconds = elapsed() - begin;
+      timing_seconds += seconds;
+      const auto reference_begin = elapsed();
       std::optional<late::Result> reference;
       if (compare_star) {
         reference = proxy->evaluate(snapshot.parasitics.get(), nullptr, {.driver = driver});
       }
       const double comparison_seconds = elapsed() - reference_begin;
       ++samples;
-      rapidjson::OStreamWrapper                    stream(observations);
+      rapidjson::OStreamWrapper stream(observations);
       rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
-      const auto                                   optional = [&](std::optional<double> value) {
+      const auto optional = [&](std::optional<double> value) {
         if (value) {
           writer.Double(*value);
         } else {
@@ -663,9 +647,8 @@ int main(int argc, char** argv) {
       writer.Key("physical_density_overflow");
       writer.Double(sample.density_overflow);
       writer.Key("wire_model");
-      writer.String(continuous_star
-                        ? (star.options.calibrate_admittance ? "wire_scaled_star_admittance_v2" : "wire_scaled_star_elmore_v1")
-                        : "driver_aware_Steiner");
+      writer.String(continuous_star ? (star.options.calibrate_admittance ? "wire_scaled_star_admittance_v2" : "wire_scaled_star_elmore_v1")
+                                    : "driver_aware_Steiner");
       writer.Key("star_calibration");
       if (continuous_star) {
         writer.StartObject();
@@ -750,10 +733,10 @@ int main(int argc, char** argv) {
         throw Capture_complete{};
       }
     };
-    const double imported           = elapsed();
-    const auto   diagnostic_summary = [&](const char* mode) {
+    const double imported = elapsed();
+    const auto diagnostic_summary = [&](const char* mode) {
       rapidjson::Document summary(rapidjson::kObjectType);
-      auto&               allocator = summary.GetAllocator();
+      auto& allocator = summary.GetAllocator();
       summary.AddMember("mode", rapidjson::Value(mode, allocator), allocator);
       summary.AddMember("legalized", false, allocator);
       summary.AddMember("synthesis_resynthesis", false, allocator);
@@ -761,8 +744,8 @@ int main(int argc, char** argv) {
       summary.AddMember("samples", samples, allocator);
       summary.AddMember("signal_instances", uint64_t(original.components.size()), allocator);
       summary.AddMember("total_seconds", elapsed(), allocator);
-      std::ofstream                                output(root / "summary.json");
-      rapidjson::OStreamWrapper                    stream(output);
+      std::ofstream output(root / "summary.json");
+      rapidjson::OStreamWrapper stream(output);
       rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
       summary.Accept(writer);
       output.close();
@@ -778,8 +761,7 @@ int main(int argc, char** argv) {
       }
       int last = 0;
       for (const auto& item : index.GetArray()) {
-        if (!item.IsObject() || !item.HasMember("wire_policy") || !item["wire_policy"].IsArray()
-            || item["wire_policy"].Size() != 5) {
+        if (!item.IsObject() || !item.HasMember("wire_policy") || !item["wire_policy"].IsArray() || item["wire_policy"].Size() != 5) {
           throw std::invalid_argument("checkpoint lacks normalized wire policy");
         }
         for (unsigned i = 0; i < 5; ++i) {
@@ -789,8 +771,8 @@ int main(int argc, char** argv) {
           }
         }
         pl::Result snapshot;
-        snapshot.graph      = source;
-        snapshot.floorplan  = ph::read_def(string(item, "frame"));
+        snapshot.graph = source;
+        snapshot.floorplan = ph::read_def(string(item, "frame"));
         snapshot.parasitics = std::make_shared<ph::Parasitics>(ph::deserialize_parasitics_exact(read(string(item, "parasitics"))));
         snapshot.pin_locations = read_locations(string(item, "pin_locations"));
         pl::Gp_observation sample;
@@ -798,9 +780,9 @@ int main(int argc, char** argv) {
         if (sample.iteration <= last) {
           throw std::invalid_argument("checkpoint iterations must increase");
         }
-        last                         = sample.iteration;
-        sample.density_overflow      = number(item, "density_overflow");
-        sample.hpwl_um               = number(item, "hpwl_um");
+        last = sample.iteration;
+        sample.density_overflow = number(item, "density_overflow");
+        sample.hpwl_um = number(item, "hpwl_um");
         sample.opaque_route_overflow = number(item, "opaque_route_overflow");
         options.gp_observer(snapshot, sample);
       }
@@ -818,21 +800,20 @@ int main(int argc, char** argv) {
     pl::check_legality(technology, placed.floorplan);
     // Restore original names and isolated-net records after checking the
     // complete connected partition. No signal edge or cell is changed.
-    placed.floorplan.nets      = original.nets;
+    placed.floorplan.nets = original.nets;
     placed.floorplan.terminals = original.terminals;
-    placed.floorplan.rows      = original.rows;
+    placed.floorplan.rows = original.rows;
     placed.floorplan.blockages = export_blockages;
     ph::write_def(placed.floorplan, (root / "out.def").string());
     ph::verify_def_roundtrip(placed.floorplan, ph::read_def((root / "out.def").string()));
     write(root / "native_rc.json", ph::serialize_parasitics(*placed.parasitics));
     write(root / "qor.json", placed.qor + '\n');
-    std::ofstream                                report(root / "summary.json");
-    rapidjson::OStreamWrapper                    stream(report);
+    std::ofstream report(root / "summary.json");
+    rapidjson::OStreamWrapper stream(report);
     rapidjson::Writer<rapidjson::OStreamWrapper> writer(stream);
     writer.StartObject();
     writer.Key("mode");
-    writer.String(native_forces ? "exact_netlist_native_pin_force_gp_experiment"
-                                : "exact_netlist_unweighted_cell_gp_native_observations");
+    writer.String(native_forces ? "exact_netlist_native_pin_force_gp_experiment" : "exact_netlist_unweighted_cell_gp_native_observations");
     writer.Key("optimizer_feedback_enabled");
     writer.Bool(native_forces);
     if (native_forces) {

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "pass_submatch.hpp"
 
@@ -45,7 +45,7 @@ void pass_submatch::work(Eprp_var& var) {
   }
 
   for (const auto& g : var.graphs) {
-    auto gio  = g->get_io();
+    auto gio = g->get_io();
     auto name = gio ? std::string{gio->get_name()} : std::string{"<anon>"};
     std::print("finding subgraphs for graph {}...\n", name);
     p.do_work(g.get());
@@ -60,7 +60,7 @@ uint64_t pass_submatch::hash_mffc_node(hhds::Node_class n_driver, uint64_t h_sin
 }
 
 uint64_t pass_submatch::hash_node(hhds::Node_class n) {
-  uint64_t              h;
+  uint64_t h;
   std::vector<uint16_t> i_hash;
   // Read-only pin walk: the hash only ever wanted the sink PORT IDs.
   for (auto sink : n.inp_sorted_pins()) {
@@ -99,18 +99,18 @@ void each_graph_output_driver(hhds::Graph* g, F&& fn) {
 void pass_submatch::find_mffc_group(hhds::Graph* g) {
   std::cout << "0 - Find MFFCs\n";
 
-  uint32_t mffc_id        = 0;
+  uint32_t mffc_id = 0;
   uint32_t max_mffc_depth = 0;
 
   struct FringeNode {
     hhds::Class_index ci;
-    uint64_t          h;
-    uint32_t          depth;
+    uint64_t h;
+    uint32_t depth;
   };
 
   struct MFFCRoot {
     hhds::Class_index ci;
-    uint64_t          h;
+    uint64_t h;
   };
 
   struct MFFCNode {
@@ -129,16 +129,16 @@ void pass_submatch::find_mffc_group(hhds::Graph* g) {
     uint32_t size;
   };
 
-  absl::flat_hash_set<hhds::Class_index>           mffc_root_set;
-  std::vector<MFFCRoot>                            mffc_root;
-  std::vector<std::vector<MFFCTree>>               mffc_depth_tree;
+  absl::flat_hash_set<hhds::Class_index> mffc_root_set;
+  std::vector<MFFCRoot> mffc_root;
+  std::vector<std::vector<MFFCTree>> mffc_depth_tree;
   absl::flat_hash_map<hhds::Class_index, MFFCNode> mffc;
 
   each_graph_output_driver(g, [&](const hhds::Pin_class& driver) {
-    auto node   = driver.get_master_node();
-    auto ci     = node.get_class_index();
+    auto node = driver.get_master_node();
+    auto ci = node.get_class_index();
     auto h_root = hash_mffc_root(node);
-    mffc[ci]    = {mffc_id++, h_root, 0};
+    mffc[ci] = {mffc_id++, h_root, 0};
     mffc_root.push_back({ci, h_root});
     mffc_root_set.insert(ci);
   });
@@ -162,15 +162,15 @@ void pass_submatch::find_mffc_group(hhds::Graph* g) {
     if (fanout == 1) {
       continue;
     }
-    auto ci     = node.get_class_index();
+    auto ci = node.get_class_index();
     auto h_root = hash_mffc_root(node);
-    mffc[ci]    = {mffc_id++, h_root, 0};
+    mffc[ci] = {mffc_id++, h_root, 0};
     mffc_root.push_back({ci, h_root});
     mffc_root_set.insert(ci);
   }
 
   for (uint32_t id = 0; id < mffc_id; ++id) {
-    uint32_t               mffc_size = 1;
+    uint32_t mffc_size = 1;
     std::queue<FringeNode> fringe;
     fringe.push({mffc_root[id].ci, mffc_root[id].h, 0});
     mffc_depth_tree.push_back({
@@ -180,8 +180,8 @@ void pass_submatch::find_mffc_group(hhds::Graph* g) {
       std::vector<uint64_t> i_hash;
       while (fringe.size()) {
         auto ci_sink = fringe.front().ci;
-        auto depth   = fringe.front().depth;
-        auto h_sink  = fringe.front().h;
+        auto depth = fringe.front().depth;
+        auto h_sink = fringe.front().h;
         if (depth + 1 > mffc_depth) {
           break;
         }
@@ -194,7 +194,7 @@ void pass_submatch::find_mffc_group(hhds::Graph* g) {
             if (mffc_root_set.contains(ci_driver) || mffc.contains(ci_driver)) {
               continue;
             }
-            auto h_driver   = hash_mffc_node(drv.get_master_node(), h_sink, sink.get_port_id());
+            auto h_driver = hash_mffc_node(drv.get_master_node(), h_sink, sink.get_port_id());
             mffc[ci_driver] = {mffc[ci_sink].id, h_driver, depth + 1};
             fringe.push({ci_driver, h_driver, depth + 1});
             i_hash.push_back(h_driver);
@@ -207,28 +207,28 @@ void pass_submatch::find_mffc_group(hhds::Graph* g) {
       }
       // The operand hashes are a MULTISET: order-independent by construction,
       // with no sort (each term already carries its own sink pid).
-      uint64_t h_mffc  = hhds::field_combine(i_hash);
-      h_mffc          ^= mffc_depth_tree[id].back().h;
+      uint64_t h_mffc = hhds::field_combine(i_hash);
+      h_mffc ^= mffc_depth_tree[id].back().h;
       mffc_depth_tree[id].push_back({h_mffc, mffc_size});
       max_mffc_depth = std::max(max_mffc_depth, mffc_depth);
     }
   }
 
   struct MFFCGroup {
-    uint32_t                      depth;
-    uint32_t                      tree_size;
+    uint32_t depth;
+    uint32_t tree_size;
     absl::flat_hash_set<uint32_t> mffc_set;
   };
 
-  uint32_t                                 group_id = 0;
-  std::vector<uint32_t>                    mffc_group_id;
-  absl::flat_hash_set<uint32_t>            ungrouped;
-  absl::flat_hash_map<uint64_t, uint32_t>  hash2group_id;
+  uint32_t group_id = 0;
+  std::vector<uint32_t> mffc_group_id;
+  absl::flat_hash_set<uint32_t> ungrouped;
+  absl::flat_hash_map<uint64_t, uint32_t> hash2group_id;
   absl::flat_hash_map<uint32_t, MFFCGroup> mffc_group;
-  absl::flat_hash_map<uint32_t, uint32_t>  mffc_id2group_id;
+  absl::flat_hash_map<uint32_t, uint32_t> mffc_id2group_id;
   for (uint32_t id = 0; id < mffc_id; ++id) {
-    uint32_t d         = mffc_depth_tree[id].size() - 1;
-    uint64_t h         = mffc_depth_tree[id][d].h;
+    uint32_t d = mffc_depth_tree[id].size() - 1;
+    uint64_t h = mffc_depth_tree[id][d].h;
     uint32_t tree_size = mffc_depth_tree[id][d].size;
     if (tree_size > 100) {
       ungrouped.insert(id);
@@ -236,7 +236,7 @@ void pass_submatch::find_mffc_group(hhds::Graph* g) {
     if (hash2group_id.contains(h)) {
       mffc_group[hash2group_id[h]].mffc_set.insert(id);
     } else {
-      hash2group_id[h]     = group_id;
+      hash2group_id[h] = group_id;
       mffc_group[group_id] = {d, tree_size, {id}};
       ++group_id;
     }
@@ -251,9 +251,9 @@ void pass_submatch::find_mffc_group(hhds::Graph* g) {
 void pass_submatch::find_subs(hhds::Graph* g) {
   // Topological Sort: start from drivers of graph outputs and walk back.
   std::cout << "1 - Topological Sort\n";
-  std::vector<hhds::Class_index>         sorted_class_nodes;
+  std::vector<hhds::Class_index> sorted_class_nodes;
   absl::flat_hash_set<hhds::Class_index> visited;
-  std::queue<hhds::Class_index>          node_queue;
+  std::queue<hhds::Class_index> node_queue;
   each_graph_output_driver(g, [&](const hhds::Pin_class& driver) {
     node_queue.push(driver.get_master_node().get_class_index());
     while (!node_queue.empty()) {
@@ -279,17 +279,17 @@ void pass_submatch::find_subs(hhds::Graph* g) {
   // (2) Depth - (Hash <-> Node) Map : Query equivalence trees with given depths
   // Time/Space Complexity = O(V x DEPTH)
   std::cout << "2 - Construct Depth Map\n";
-  absl::flat_hash_map<hhds::Class_index, std::vector<uint64_t>>              node2depth_hash;
+  absl::flat_hash_map<hhds::Class_index, std::vector<uint64_t>> node2depth_hash;
   std::vector<absl::flat_hash_map<uint64_t, std::vector<hhds::Class_index>>> depth_hash2node;
   for (const auto& ci : sorted_class_nodes) {
     auto node = g->get_node(ci);
     for (size_t depth = 0; depth < submatch_depth; ++depth) {
-      size_t                max_depth = 0;
+      size_t max_depth = 0;
       std::vector<uint64_t> i_hash;
       for (auto sink : node.inp_sorted_pins()) {
         for (const auto& drv : sink.get_driver_pins()) {  // PLURAL: loop carry
           auto drv_ci = drv.get_master_node().get_class_index();
-          auto it     = node2depth_hash.find(drv_ci);
+          auto it = node2depth_hash.find(drv_ci);
           if (it == node2depth_hash.end() || depth == 0) {
             i_hash.emplace_back(sink.get_port_id());
           } else {
@@ -304,7 +304,7 @@ void pass_submatch::find_subs(hhds::Graph* g) {
       }
       uint64_t h = hhds::field_combine(i_hash);
       uint64_t n = static_cast<uint64_t>(type_op_of(node));
-      h          = lh::waterhash(&n, 4, h & 0xFFFF);
+      h = lh::waterhash(&n, 4, h & 0xFFFF);
       if (depth == 0) {
         node2depth_hash[ci].clear();
       }
@@ -327,19 +327,19 @@ void pass_submatch::find_subs(hhds::Graph* g) {
   std::cout << "3 - Construct Height Map\n";
   struct Root_hash {
     hhds::Class_index root;
-    uint64_t          hash;
+    uint64_t hash;
     Root_hash(hhds::Class_index r, uint64_t h) : root(r), hash(h) {}
   };
 
-  absl::flat_hash_map<hhds::Class_index, std::vector<Root_hash>>             node2height_hash;
+  absl::flat_hash_map<hhds::Class_index, std::vector<Root_hash>> node2height_hash;
   std::vector<absl::flat_hash_map<uint64_t, std::vector<hhds::Class_index>>> height_hash2node;
   for (const auto& ci : sorted_class_nodes) {
-    bool             has_output = true;
-    hhds::Node_class node       = g->get_node(ci);
-    uint64_t         pid        = 0;
-    uint64_t         n          = static_cast<uint64_t>(type_op_of(node));
-    uint64_t         h          = lh::woothash64(&n, 8);
-    node2height_hash[ci]        = {Root_hash(ci, h)};
+    bool has_output = true;
+    hhds::Node_class node = g->get_node(ci);
+    uint64_t pid = 0;
+    uint64_t n = static_cast<uint64_t>(type_op_of(node));
+    uint64_t h = lh::woothash64(&n, 8);
+    node2height_hash[ci] = {Root_hash(ci, h)};
     for (uint64_t height = 1; has_output; ++height) {
       has_output = false;
       // Only trace one output edge: take the first (front() re-walks to begin()).
@@ -348,9 +348,9 @@ void pass_submatch::find_subs(hhds::Graph* g) {
         auto r = dpin.out_edges();
         if (auto it = r.begin(); it != r.end()) {
           const auto snk = (*it).sink;
-          node           = snk.get_master_node();
-          pid            = snk.get_port_id();
-          has_output     = true;
+          node = snk.get_master_node();
+          pid = snk.get_port_id();
+          has_output = true;
           break;
         }
       }
@@ -362,7 +362,7 @@ void pass_submatch::find_subs(hhds::Graph* g) {
         break;
       }
       h ^= node2depth_hash[node_ci][height - 1];
-      h  = lh::waterhash(&h, 4, pid & 0xFFFF);
+      h = lh::waterhash(&h, 4, pid & 0xFFFF);
       node2height_hash[ci].emplace_back(Root_hash(node_ci, h));
 
       if (height_hash2node.size() < height) {
@@ -380,9 +380,9 @@ void pass_submatch::find_subs(hhds::Graph* g) {
   std::cout << "4 - Iterative Matching\n";
   const int MAX_ITER = 1;
   for (size_t iter = 0; iter < MAX_ITER; ++iter) {
-    int      best_score = 0;
-    uint64_t h_best     = 0;
-    uint8_t  d_best     = 0;
+    int best_score = 0;
+    uint64_t h_best = 0;
+    uint8_t d_best = 0;
     for (size_t depth = 1; depth < depth_hash2node.size(); ++depth) {
       for (const auto& [hash, vec] : depth_hash2node[depth]) {
         int score = (static_cast<int>(vec.size()) - 1) * static_cast<int>(depth) * static_cast<int>(depth);
@@ -391,8 +391,8 @@ void pass_submatch::find_subs(hhds::Graph* g) {
         // improvement, breaking ties by largest depth then smallest hash so the
         // chosen candidate is reproducible regardless of map iteration order.
         if (score > best_score || (score == best_score && score > 0 && (depth > d_best || (depth == d_best && hash < h_best)))) {
-          h_best     = hash;
-          d_best     = static_cast<uint8_t>(depth);
+          h_best = hash;
+          d_best = static_cast<uint8_t>(depth);
           best_score = score;
         }
       }
@@ -411,7 +411,7 @@ void pass_submatch::find_subs(hhds::Graph* g) {
     }
 
     for (auto root : root_set) {
-      absl::flat_hash_set<hhds::Class_index>      tree_node_set;
+      absl::flat_hash_set<hhds::Class_index> tree_node_set;
       std::function<void(hhds::Class_index, int)> traverse_tree = [&](hhds::Class_index ci, int depth) -> void {
         if (depth > d_best) {
           return;
@@ -439,7 +439,7 @@ void pass_submatch::find_subs(hhds::Graph* g) {
     std::print("#Nodes covered: {}\n", global_node_set.size());
     std::print("#Nodes shared:  {}\n", shared_node_set.size());
 
-    absl::flat_hash_map<hhds::Class_index, hhds::Class_index>             leaf2root;
+    absl::flat_hash_map<hhds::Class_index, hhds::Class_index> leaf2root;
     absl::flat_hash_map<uint64_t, absl::flat_hash_set<hhds::Class_index>> hash2leaf;
     for (const auto& [ci, vec] : node2height_hash) {
       for (size_t d = 0; d < d_best && d < vec.size(); ++d) {

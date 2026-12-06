@@ -28,12 +28,11 @@ void write(const std::filesystem::path& path, std::string_view text) {
 }
 struct Entry {
   std::string path, status, blob, digest;
-  uint64_t    bytes = 0;
+  uint64_t bytes = 0;
 };
 }  // namespace
 
-std::string archive_provenance(const std::filesystem::path& destination, std::string_view context, std::string_view mapper_revision,
-                               Provenance_limits limits) {
+std::string archive_provenance(const std::filesystem::path& destination, std::string_view context, std::string_view mapper_revision, Provenance_limits limits) {
   namespace fs = std::filesystem;
   if (limits.bytes > 64 * 1024 * 1024 || limits.entries > 4096 || context.size() > 1024 * 1024) {
     throw std::invalid_argument("synthesis provenance exceeds archive admission bounds");
@@ -43,14 +42,13 @@ std::string archive_provenance(const std::filesystem::path& destination, std::st
   }
   rapidjson::Document invocation;
   invocation.Parse(context.data(), context.size());
-  const bool has_context
-      = !invocation.HasParseError() && invocation.IsObject() && invocation.HasMember("inputs") && invocation["inputs"].IsArray();
-  bool                  complete = has_context;
-  std::vector<Entry>    entries;
+  const bool has_context = !invocation.HasParseError() && invocation.IsObject() && invocation.HasMember("inputs") && invocation["inputs"].IsArray();
+  bool complete = has_context;
+  std::vector<Entry> entries;
   std::set<std::string> files;
-  uint32_t              visits = 0;
-  uint64_t              bytes = 0, charged = 0;
-  const auto            refused = [&](const fs::path& path, std::string status) {
+  uint32_t visits = 0;
+  uint64_t bytes = 0, charged = 0;
+  const auto refused = [&](const fs::path& path, std::string status) {
     complete = false;
     entries.push_back({path.string(), std::move(status), {}, {}, 0});
   };
@@ -67,9 +65,9 @@ std::string archive_provenance(const std::filesystem::path& destination, std::st
         refused({}, "invalid_input_path");
         continue;
       }
-      const auto      root = fs::absolute(fs::path(std::string(value.GetString(), value.GetStringLength()))).lexically_normal();
+      const auto root = fs::absolute(fs::path(std::string(value.GetString(), value.GetStringLength()))).lexically_normal();
       std::error_code error;
-      const auto      status = fs::status(root, error);
+      const auto status = fs::status(root, error);
       if (error || !fs::exists(status)) {
         refused(root, "unreadable_or_missing");
       } else if (fs::is_regular_file(status)) {
@@ -111,7 +109,7 @@ std::string archive_provenance(const std::filesystem::path& destination, std::st
   }
   for (const auto& path : files) {
     std::error_code error;
-    const auto      size = fs::file_size(path, error);
+    const auto size = fs::file_size(path, error);
     if (error) {
       refused(path, "stat_failed");
       continue;
@@ -125,8 +123,8 @@ std::string archive_provenance(const std::filesystem::path& destination, std::st
       refused(path, "byte_limit");
       continue;
     }
-    charged            += size;  // Failed/changed reads still consume this invocation's I/O allowance.
-    const auto    blob  = "files/" + std::to_string(entries.size()) + ".bin";
+    charged += size;  // Failed/changed reads still consume this invocation's I/O allowance.
+    const auto blob = "files/" + std::to_string(entries.size()) + ".bin";
     std::ifstream input(path, std::ios::binary);
     if (!input) {
       refused(path, "read_failed");
@@ -136,9 +134,9 @@ std::string archive_provenance(const std::filesystem::path& destination, std::st
     if (!output) {
       throw std::runtime_error("cannot create synthesis provenance blob");
     }
-    llvm::SHA256            hash;
+    llvm::SHA256 hash;
     std::array<char, 65536> buffer;
-    uint64_t                copied = 0;
+    uint64_t copied = 0;
     while (copied < size && input) {
       input.read(buffer.data(), std::min<uint64_t>(buffer.size(), size - copied));
       const auto count = input.gcount();
@@ -160,9 +158,9 @@ std::string archive_provenance(const std::filesystem::path& destination, std::st
     bytes += copied;
     entries.push_back({path, "captured", blob, hex_digest(hash), copied});
   }
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
-  const auto                                 string = [&](std::string_view value) { json.String(value.data(), value.size()); };
+  const auto string = [&](std::string_view value) { json.String(value.data(), value.size()); };
   json.StartObject();
   json.Key("schema_version");
   json.Uint(1);

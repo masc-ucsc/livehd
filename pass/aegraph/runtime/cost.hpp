@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // The registry of cost profiles (pass/aegraph/cost/<name>.cost). rulegen embeds each file's text in a generated

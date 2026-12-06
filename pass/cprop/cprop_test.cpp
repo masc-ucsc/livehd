@@ -1,7 +1,6 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "cprop.hpp"
-#include "pass_aegraph.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -24,6 +23,7 @@
 #include "hlop/dlop.hpp"
 #include "latch_contract.hpp"
 #include "node_util.hpp"
+#include "pass_aegraph.hpp"
 
 namespace {
 void optimize_state(const std::shared_ptr<hhds::Graph>& graph) {
@@ -49,12 +49,12 @@ void optimize_lanes(const std::shared_ptr<hhds::Graph>& graph, const Cprop::Node
 
 TEST(CpropConstants, FoldedValueIgnoresResultAndOutputWidthHints) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_hint_independence");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_hint_independence");
   for (int hint : {0, 1, 8, 32}) {
     auto io = lib.create_io("constant_hint_" + std::to_string(hint));
     io->add_output("out", 1);
     io->set_bits("out", 1);
-    auto g   = io->create_graph();
+    auto g = io->create_graph();
     auto sum = gu::create_typed_node(*g, Ntype_op::Sum);
     gu::set_ubits(sum.create_driver_pin(0), hint);
     // ONE DRIVER PER SINK PIN: each `as` operand gets its own pid, which is
@@ -73,14 +73,14 @@ TEST(CpropConstants, FoldedValueIgnoresResultAndOutputWidthHints) {
 
 TEST(CpropMasks, BoundaryAnnotationsCannotProveAMaskRedundant) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_boundary_hints");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_boundary_hints");
   for (bool state : {false, true}) {
     auto io = lib.create_io(state ? "state_mask" : "input_mask");
     io->add_input("in", 1);
     io->set_bits("in", 1);
     io->add_output("out", 2);
     io->set_bits("out", 8);
-    auto g     = io->create_graph();
+    auto g = io->create_graph();
     auto input = g->get_input_pin("in");
     gu::set_ubits(input, 1);
     if (state) {
@@ -114,8 +114,8 @@ TEST(CpropMasks, BoundaryAnnotationsCannotProveAMaskRedundant) {
 // value. The shape below is the legal one; the expected values are unchanged.
 TEST(CpropConstants, FoldedConstantsPreserveOperandMultiplicity) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_CpropConstants_multiplicity");
-  int   index  = 0;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_CpropConstants_multiplicity");
+  int index = 0;
   for (const auto& [op, pid, expected] : {
            std::tuple{ Ntype_op::Xor, 0,  0},
            std::tuple{ Ntype_op::Sum, 0,  8},
@@ -126,15 +126,15 @@ TEST(CpropConstants, FoldedConstantsPreserveOperandMultiplicity) {
   }) {
     auto io = lib.create_io("multiplicity_" + std::to_string(index++));
     io->add_output("out", 1);
-    auto g        = io->create_graph();
+    auto g = io->create_graph();
     auto constant = [&](int value) { return gu::create_const(*g, *Dlop::create_integer(value)); };
     auto producer = gu::create_typed_node(*g, Ntype_op::SHL);
     constant(1).connect_sink(producer.create_sink_pin(0));
     constant(1).connect_sink(producer.create_sink_pin(1));
-    auto       consumer = gu::create_typed_node(*g, op);
+    auto consumer = gu::create_typed_node(*g, op);
     // One sink pin per operand: setup_sink_by_name APPENDS a fresh slot to the
     // named bank each time it is called on a commutative cell.
-    const auto bank     = pid == 0 ? "as" : "bs";
+    const auto bank = pid == 0 ? "as" : "bs";
     constant(2).connect_sink(gu::setup_sink_by_name(consumer, bank));
     producer.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(consumer, bank));
     if (op == Ntype_op::Sum || op == Ntype_op::Mult) {
@@ -158,14 +158,14 @@ TEST(CpropConstants, FoldedConstantsPreserveOperandMultiplicity) {
 // this merge -- and the `lo - lo` cancellation it exposes -- on the table.
 TEST(CpropConstants, ForwardSumMergesNodeInternalDuplicateDriver) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_CpropConstants_sum_dup_driver");
-  auto  io     = lib.create_io("sum_dup_driver");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_CpropConstants_sum_dup_driver");
+  auto io = lib.create_io("sum_dup_driver");
   io->add_input("lo", 1);
   io->set_bits("lo", 8);
   io->add_output("out", 2);
-  auto g        = io->create_graph();
+  auto g = io->create_graph();
   auto constant = [&](int value) { return gu::create_const(*g, *Dlop::create_integer(value)); };
-  auto lo       = g->get_input_pin("lo");
+  auto lo = g->get_input_pin("lo");
 
   auto inner = gu::create_typed_node(*g, Ntype_op::Sum);  // lo - lo
   lo.connect_sink(gu::setup_sink_pid(inner, 0));
@@ -190,8 +190,8 @@ TEST(CpropConstants, ForwardSumMergesNodeInternalDuplicateDriver) {
 // the latch contract exempts; through an Or it is a transparent self-update.
 TEST(CpropLatch, HoldArmStaysAMuxArm) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_latch_hold_arm");
-  auto  io     = lib.create_io("latch_hold_arm");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_latch_hold_arm");
+  auto io = lib.create_io("latch_hold_arm");
   for (const auto* name : {"s", "e", "q"}) {
     if (name[0] == 'q') {
       io->add_output(name, 3);
@@ -201,9 +201,9 @@ TEST(CpropLatch, HoldArmStaysAMuxArm) {
     io->set_bits(name, 1);
     io->set_unsign(name, true);
   }
-  auto g     = io->create_graph();
+  auto g = io->create_graph();
   auto latch = gu::create_typed_node(*g, Ntype_op::Latch);
-  auto q     = latch.create_driver_pin(0);
+  auto q = latch.create_driver_pin(0);
   gu::set_ubits(q, 1);  // the declared `reg q:u1`
   auto hold = gu::create_typed_node(*g, Ntype_op::Mux);
   g->get_input_pin("s").connect_sink(gu::setup_sink_pid(hold, 0));
@@ -219,12 +219,12 @@ TEST(CpropLatch, HoldArmStaysAMuxArm) {
 
 TEST(CpropLatch, DeepFeedbackIsNotMistakenForIndependence) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_deep_latch_feedback");
-  auto  io     = lib.create_io("deep_latch_feedback");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_deep_latch_feedback");
+  auto io = lib.create_io("deep_latch_feedback");
   io->add_output("q", 1);
-  auto g     = io->create_graph();
+  auto g = io->create_graph();
   auto latch = gu::create_typed_node(*g, Ntype_op::Latch);
-  auto q     = latch.create_driver_pin(0);
+  auto q = latch.create_driver_pin(0);
   auto value = q;
   for (int i = 0; i < 300; ++i) {
     auto invert = gu::create_typed_node(*g, Ntype_op::Not);
@@ -246,7 +246,7 @@ TEST(CpropLatch, DeepFeedbackIsNotMistakenForIndependence) {
 // the earlier pack DCE point and must be collected by Cprop's final cleanup.
 TEST(CpropCleanup, RunsAfterFinalCanonicalization) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_test");
-  auto  gio = lib.create_io("cprop_cleanup_after_latch");
+  auto gio = lib.create_io("cprop_cleanup_after_latch");
   gio->add_input("d", 1);
   gio->set_bits("d", 1);
   gio->add_input("x", 2);
@@ -259,8 +259,7 @@ TEST(CpropCleanup, RunsAfterFinalCanonicalization) {
 
   auto enable = livehd::graph_util::create_typed_node(*g, Ntype_op::Or, 1);
   g->get_input_pin("x").connect_sink(livehd::graph_util::setup_sink_by_name(enable, "as"));
-  livehd::graph_util::create_const(*g, *Dlop::create_integer(-1))
-      .connect_sink(livehd::graph_util::setup_sink_by_name(enable, "as"));
+  livehd::graph_util::create_const(*g, *Dlop::create_integer(-1)).connect_sink(livehd::graph_util::setup_sink_by_name(enable, "as"));
 
   auto clock_shape = livehd::graph_util::create_typed_node(*g, Ntype_op::Not, 1);
   g->get_input_pin("aux").connect_sink(livehd::graph_util::setup_sink_by_name(clock_shape, "a"));
@@ -279,19 +278,19 @@ TEST(CpropCleanup, RunsAfterFinalCanonicalization) {
 
 TEST(CpropCleanup, PackedWritesKeepTruncation) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_truncated_pack_test");
-  auto  io     = lib.create_io("truncated_pack");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_truncated_pack_test");
+  auto io = lib.create_io("truncated_pack");
   io->add_input("d", 1);
   io->set_bits("d", 16);
   io->add_input("s", 2);
   io->set_bits("s", 1);
   io->add_output("q", 3);
   io->set_bits("q", 8);
-  auto g     = io->create_graph();
+  auto g = io->create_graph();
   auto value = gu::create_const(*g, *Dlop::create_integer(0));
   // The frontend's enclosing expression hint is narrower than this unlimited
   // mux's actual input. It must not justify removing a lane's truncation.
-  auto mux   = gu::create_typed_node(*g, Ntype_op::Mux, 4);
+  auto mux = gu::create_typed_node(*g, Ntype_op::Mux, 4);
   gu::set_ubits(mux.create_driver_pin(0), 4);
   mux.create_sink_pin(0).connect_driver(g->get_input_pin("s"));
   mux.create_sink_pin(1).connect_driver(value);
@@ -326,8 +325,8 @@ TEST(CpropCleanup, PackedWritesKeepTruncation) {
 
 TEST(CpropMux, NonzeroConstantConditionSelectsTrueArm) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_mux_condition");
-  int   id     = 0;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_mux_condition");
+  int id = 0;
   for (const auto literal : {"0", "1", "32", "-1", "0x100000000000000000000"}) {
     for (bool constant_arms : {false, true}) {
       auto io = lib.create_io("mux_condition_" + std::to_string(id++));
@@ -337,10 +336,10 @@ TEST(CpropMux, NonzeroConstantConditionSelectsTrueArm) {
       io->set_bits("b", 4);
       io->add_output("q", 3);
       io->set_bits("q", 4);
-      auto g         = io->create_graph();
-      auto mux       = gu::create_typed_node(*g, Ntype_op::Mux, 4);
+      auto g = io->create_graph();
+      auto mux = gu::create_typed_node(*g, Ntype_op::Mux, 4);
       auto false_arm = constant_arms ? gu::create_const(*g, *Dlop::create_integer(5)) : g->get_input_pin("a");
-      auto true_arm  = constant_arms ? gu::create_const(*g, *Dlop::create_integer(9)) : g->get_input_pin("b");
+      auto true_arm = constant_arms ? gu::create_const(*g, *Dlop::create_integer(9)) : g->get_input_pin("b");
       mux.create_sink_pin(0).connect_driver(gu::create_const(*g, *Dlop::from_pyrope(literal)));
       mux.create_sink_pin(1).connect_driver(false_arm);
       mux.create_sink_pin(2).connect_driver(true_arm);
@@ -361,8 +360,8 @@ TEST(CpropMux, NonzeroConstantConditionSelectsTrueArm) {
 // the undefined pair, the defined pair must keep selecting on addr[0].
 TEST(CpropMux, UndrivenArmsDoNotDropASharedSelect) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_undriven_mux_arms");
-  auto  io     = lib.create_io("undriven_arms");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_undriven_mux_arms");
+  auto io = lib.create_io("undriven_arms");
   io->add_input("ra", 1);
   io->set_bits("ra", 5);
   io->set_unsign("ra", true);
@@ -374,8 +373,8 @@ TEST(CpropMux, UndrivenArmsDoNotDropASharedSelect) {
   io->set_unsign("d1", true);
   io->add_output("y", 4);
   io->set_bits("y", 32);
-  auto g    = io->create_graph();
-  auto ra   = g->get_input_pin("ra");
+  auto g = io->create_graph();
+  auto ra = g->get_input_pin("ra");
   auto sel0 = gu::create_get_mask(*g, ra, 0, 1).create_driver_pin(0);
   auto sel1 = gu::create_get_mask(*g, ra, 1, 2).create_driver_pin(0);
   gu::set_ubits(sel0, 1);
@@ -395,9 +394,9 @@ TEST(CpropMux, UndrivenArmsDoNotDropASharedSelect) {
   optimize_state(g);
 
   // y must still depend on ra[0] (through the d0/d1 pair).
-  bool                          reaches_d1 = false;
+  bool reaches_d1 = false;
   std::vector<hhds::Node_class> stack{g->get_output_pin("y").get_driver_pin().get_master_node()};
-  std::unordered_set<uint64_t>  seen;
+  std::unordered_set<uint64_t> seen;
   while (!stack.empty()) {
     auto n = stack.back();
     stack.pop_back();
@@ -454,8 +453,8 @@ std::optional<int64_t> q1_eval(const hhds::Pin_class& pin, const Q1_inputs& inpu
     return std::nullopt;
   }
   const auto node = pin.get_master_node();
-  const auto op   = gu::type_op_of(node);
-  const auto at   = [&](hhds::Port_id pid) -> std::optional<int64_t> {
+  const auto op = gu::type_op_of(node);
+  const auto at = [&](hhds::Port_id pid) -> std::optional<int64_t> {
     for (const auto& sink : node.inp_pins_snapshot()) {
       if (sink.get_port_id() == pid) {
         return q1_eval(sink.get_driver_pin(), inputs);
@@ -465,9 +464,9 @@ std::optional<int64_t> q1_eval(const hhds::Pin_class& pin, const Q1_inputs& inpu
   };
   const auto low_mask = [](int bits) { return bits >= 63 ? int64_t{-1} : (int64_t{1} << bits) - 1; };
   if (op == Ntype_op::Mux) {
-    const auto pins    = node.inp_pins_snapshot();
+    const auto pins = node.inp_pins_snapshot();
     const bool two_arm = pins.size() == 3 && pins[0].get_port_id() == 0 && pins[1].get_port_id() == 1 && pins[2].get_port_id() == 2;
-    const auto sel     = at(0);
+    const auto sel = at(0);
     if (!sel || (!two_arm && *sel < 0)) {
       return std::nullopt;
     }
@@ -476,7 +475,7 @@ std::optional<int64_t> q1_eval(const hhds::Pin_class& pin, const Q1_inputs& inpu
   }
   if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
     const auto [lo, hi] = *gu::bit_range(node);
-    const auto a        = q1_eval(gu::get_driver_of_sink_name(node, "a"), inputs);
+    const auto a = q1_eval(gu::get_driver_of_sink_name(node, "a"), inputs);
     if (!a) {
       return std::nullopt;
     }
@@ -519,7 +518,7 @@ std::optional<int64_t> q1_eval(const hhds::Pin_class& pin, const Q1_inputs& inpu
 // false/true arms would make it pick p3.
 TEST(CpropMux, GappedMuxKeepsArmPositions) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_gapped_mux");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_gapped_mux");
   enum Shape { ZeroAndSelector, ConstArms01, SetMaskPair, SetMaskArm };
   for (const auto shape : {ZeroAndSelector, ConstArms01, SetMaskPair, SetMaskArm}) {
     auto io = lib.create_io("gapped_mux_" + std::to_string(shape));
@@ -537,11 +536,10 @@ TEST(CpropMux, GappedMuxKeepsArmPositions) {
     io->set_unsign("v3", true);
     io->add_output("q", 5);
     io->set_bits("q", 8);
-    auto       g    = io->create_graph();
-    const auto s    = g->get_input_pin("s");
+    auto g = io->create_graph();
+    const auto s = g->get_input_pin("s");
     const auto base = g->get_input_pin("base");
-    const auto set_lane
-        = [&](const hhds::Pin_class& value) { return gu::create_set_mask(*g, base, value, 0, 4).create_driver_pin(0); };
+    const auto set_lane = [&](const hhds::Pin_class& value) { return gu::create_set_mask(*g, base, value, 0, 4).create_driver_pin(0); };
     hhds::Pin_class sel = s, p2, p3;
     switch (shape) {
       case ZeroAndSelector:  // s ? s : 0 shape on edges [1],[2]
@@ -597,7 +595,7 @@ TEST(CpropMux, GappedMuxKeepsArmPositions) {
 // every out-of-range or disconnected selection is a '?' that may be `a`.
 TEST(CpropMux, Q1EqualArmsCollapseIgnoresUnselectableArms) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_q1_equal_arms");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_q1_equal_arms");
   for (bool gapped : {false, true}) {
     auto io = lib.create_io(gapped ? "q1_equal_arms_gapped" : "q1_equal_arms");
     io->add_input("s", 1);
@@ -606,8 +604,8 @@ TEST(CpropMux, Q1EqualArmsCollapseIgnoresUnselectableArms) {
     io->set_bits("a", 8);
     io->add_output("q", 3);
     io->set_bits("q", 8);
-    auto g   = io->create_graph();
-    auto a   = g->get_input_pin("a");
+    auto g = io->create_graph();
+    auto a = g->get_input_pin("a");
     auto mux = gu::create_typed_node(*g, Ntype_op::Mux, 8);
     mux.create_sink_pin(0).connect_driver(g->get_input_pin("s"));
     mux.create_sink_pin(1).connect_driver(a);
@@ -626,8 +624,8 @@ TEST(CpropMux, Q1EqualArmsCollapseIgnoresUnselectableArms) {
 // fresh 0; any connected arm would be just as legal).
 TEST(CpropMux, Q1ConstantSelectorFold) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_q1_const_sel");
-  int   id     = 0;
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_q1_const_sel");
+  int id = 0;
   for (bool const_arms : {false, true}) {
     for (bool gapped : {false, true}) {
       for (int64_t sel : {0, 1, 2, 5}) {
@@ -640,10 +638,8 @@ TEST(CpropMux, Q1ConstantSelectorFold) {
         io->set_bits("c", 8);
         io->add_output("q", 4);
         io->set_bits("q", 8);
-        auto g   = io->create_graph();
-        auto arm = [&](const char* name, int value) {
-          return const_arms ? gu::create_const(*g, *Dlop::create_integer(value)) : g->get_input_pin(name);
-        };
+        auto g = io->create_graph();
+        auto arm = [&](const char* name, int value) { return const_arms ? gu::create_const(*g, *Dlop::create_integer(value)) : g->get_input_pin(name); };
         // Port 1 is unconnected in the gapped form; ports 2,3 carry b,c.
         std::vector<std::pair<hhds::Port_id, hhds::Pin_class>> arms;
         if (!gapped) {
@@ -659,7 +655,7 @@ TEST(CpropMux, Q1ConstantSelectorFold) {
         mux.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
         livehd::aegraph::fold_with(g);
 
-        const auto      out = g->get_output_pin("q").get_driver_pin();
+        const auto out = g->get_output_pin("q").get_driver_pin();
         hhds::Pin_class selected;
         for (const auto& [pid, drv] : arms) {
           if (static_cast<int64_t>(pid) == sel + 1) {
@@ -691,19 +687,18 @@ TEST(CpropMux, Q1ConstantSelectorFold) {
 // is what Mux(s, 0, s) does, kept here as the control).
 TEST(CpropMux, StringArmIsNotZero) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_string_arm");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_string_arm");
   for (bool string_arm : {false, true}) {
     auto io = lib.create_io(string_arm ? "string_arm" : "zero_arm");
     io->add_input("s", 1);
     io->set_bits("s", 8);
     io->add_output("q", 2);
     io->set_bits("q", 8);
-    auto g   = io->create_graph();
-    auto s   = g->get_input_pin("s");
+    auto g = io->create_graph();
+    auto s = g->get_input_pin("s");
     auto mux = gu::create_typed_node(*g, Ntype_op::Mux, 8);
     mux.create_sink_pin(0).connect_driver(s);
-    mux.create_sink_pin(1).connect_driver(
-        gu::create_const(*g, string_arm ? *Dlop::create_string("str") : *Dlop::create_integer(0)));
+    mux.create_sink_pin(1).connect_driver(gu::create_const(*g, string_arm ? *Dlop::create_string("str") : *Dlop::create_integer(0)));
     mux.create_sink_pin(2).connect_driver(s);
     mux.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
     livehd::aegraph::fold_with(g);
@@ -715,7 +710,7 @@ TEST(CpropMux, StringArmIsNotZero) {
 // has another reader.
 TEST(CpropNot, DoubleNotForwardsTheOperand) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_double_not");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_double_not");
   for (const bool shared_inner : {false, true}) {
     auto io = lib.create_io(shared_inner ? "double_not_shared" : "double_not");
     io->add_input("x", 1);
@@ -724,9 +719,9 @@ TEST(CpropNot, DoubleNotForwardsTheOperand) {
     io->set_bits("q", 8);
     io->add_output("r", 3);
     io->set_bits("r", 8);
-    auto       g     = io->create_graph();
-    const auto x     = g->get_input_pin("x");
-    auto       inner = gu::create_typed_node(*g, Ntype_op::Not, 8);
+    auto g = io->create_graph();
+    const auto x = g->get_input_pin("x");
+    auto inner = gu::create_typed_node(*g, Ntype_op::Not, 8);
     gu::setup_sink_by_name(inner, "a").connect_driver(x);
     auto outer = gu::create_typed_node(*g, Ntype_op::Not, 8);
     gu::setup_sink_by_name(outer, "a").connect_driver(inner.create_driver_pin(0));
@@ -753,7 +748,7 @@ TEST(CpropNot, DoubleNotForwardsTheOperand) {
 // {x} vs {x} banks, and an LT whose two operands sit in ONE bank stays.
 TEST(CpropCompare, SameDriverOperandsFold) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_same_operand_compare");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_same_operand_compare");
   enum Shape { EqXX, EqQQ, EqXXY, LtXX, GtXX, GtQQ, LtSameBank };
   for (const auto shape : {EqXX, EqQQ, EqXXY, LtXX, GtXX, GtQQ, LtSameBank}) {
     auto io = lib.create_io("same_compare_" + std::to_string(shape));
@@ -763,13 +758,11 @@ TEST(CpropCompare, SameDriverOperandsFold) {
     io->set_bits("y", 8);
     io->add_output("q", 3);
     io->set_bits("q", 1);
-    auto       g   = io->create_graph();
-    const bool qq  = shape == EqQQ || shape == GtQQ;
-    const auto x   = qq ? gu::create_const(*g, *Dlop::from_pyrope("0ub??")) : g->get_input_pin("x");
-    const auto op  = shape == LtXX || shape == LtSameBank ? Ntype_op::LT
-                     : shape == GtXX || shape == GtQQ     ? Ntype_op::GT
-                                                          : Ntype_op::EQ;
-    auto       cmp = gu::create_typed_node(*g, op, 1);
+    auto g = io->create_graph();
+    const bool qq = shape == EqQQ || shape == GtQQ;
+    const auto x = qq ? gu::create_const(*g, *Dlop::from_pyrope("0ub??")) : g->get_input_pin("x");
+    const auto op = shape == LtXX || shape == LtSameBank ? Ntype_op::LT : shape == GtXX || shape == GtQQ ? Ntype_op::GT : Ntype_op::EQ;
+    auto cmp = gu::create_typed_node(*g, op, 1);
     if (op == Ntype_op::EQ) {
       gu::setup_sink_by_name(cmp, "as").connect_driver(x);
       gu::setup_sink_by_name(cmp, "as").connect_driver(x);
@@ -807,10 +800,10 @@ TEST(CpropCompare, SameDriverOperandsFold) {
 // forwards that literal: see FoldsWithUnknownOperandNeverMintUnknownConstants.)
 TEST(CpropSext, ConstantInputsFold) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_sext_fold");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_sext_fold");
   struct Case {
-    const char*            a;
-    int64_t                keep;
+    const char* a;
+    int64_t keep;
     std::optional<int64_t> expected;  // nullopt: the Sext must stay
   };
   const std::vector<Case> cases = {
@@ -834,7 +827,7 @@ TEST(CpropSext, ConstantInputsFold) {
     auto io = lib.create_io("sext_fold_" + std::to_string(index++));
     io->add_output("q", 1);
     io->set_bits("q", 16);
-    auto g    = io->create_graph();
+    auto g = io->create_graph();
     auto sext = gu::create_typed_node(*g, Ntype_op::Sext, 16);
     gu::setup_sink_by_name(sext, "a").connect_driver(gu::create_const(*g, *Dlop::from_pyrope(c.a)));
     gu::setup_sink_by_name(sext, "b").connect_driver(gu::create_const(*g, *Dlop::create_integer(c.keep)));
@@ -858,7 +851,7 @@ TEST(CpropSext, ConstantInputsFold) {
 std::vector<hhds::Pin_class> unknown_const_drivers(hhds::Graph& g, const std::vector<std::string>& outputs) {
   namespace gu = livehd::graph_util;
   std::vector<hhds::Pin_class> found;
-  const auto                   note = [&](const hhds::Pin_class& d) {
+  const auto note = [&](const hhds::Pin_class& d) {
     if (!d.is_invalid() && d.is_const() && gu::const_of(d).has_unknowns() && std::ranges::find(found, d) == found.end()) {
       found.push_back(d);
     }
@@ -880,13 +873,13 @@ std::vector<hhds::Pin_class> unknown_const_drivers(hhds::Graph& g, const std::ve
 // literal must stay the ONLY '?' constant and the slice must read it.
 TEST(CpropLiteral, LowSliceOfUnknownLiteralReadsTheSameLiteral) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_literal_slice");
-  auto  io     = lib.create_io("literal_slice");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_literal_slice");
+  auto io = lib.create_io("literal_slice");
   io->add_output("all", 1);
   io->set_bits("all", 4);
   io->add_output("lo", 2);
   io->set_bits("lo", 2);
-  auto       g = io->create_graph();
+  auto g = io->create_graph();
   const auto c = gu::create_const(*g, *Dlop::from_pyrope("0ub????"));
   c.connect_sink(g->get_output_pin("all"));
   gu::create_get_mask(*g, c, 0, 2).create_driver_pin(0).connect_sink(g->get_output_pin("lo"));
@@ -910,14 +903,14 @@ TEST(CpropLiteral, LowSliceOfUnknownLiteralReadsTheSameLiteral) {
 // (replace_node keeps every other '?' result) and the Mux stays.
 TEST(CpropLiteral, ConstantSelectorForwardsUnknownArmPin) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_literal_mux");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_literal_mux");
   for (const int sel : {0, 1}) {
     auto io = lib.create_io("literal_mux_" + std::to_string(sel));
     io->add_output("q", 1);
     io->set_bits("q", 4);
     io->add_output("all", 2);
     io->set_bits("all", 4);
-    auto       g = io->create_graph();
+    auto g = io->create_graph();
     const auto c = gu::create_const(*g, *Dlop::from_pyrope("0ub????"));
     const auto k = gu::create_const(*g, *Dlop::create_integer(5));
     c.connect_sink(g->get_output_pin("all"));
@@ -938,8 +931,8 @@ TEST(CpropLiteral, ConstantSelectorForwardsUnknownArmPin) {
 // No '?' constant other than the source literal may appear.
 TEST(CpropLiteral, KnownLaneOfUnknownConeFolds) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_literal_cone");
-  auto  io     = lib.create_io("literal_cone");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_literal_cone");
+  auto io = lib.create_io("literal_cone");
   io->add_output("all", 1);
   io->set_bits("all", 8);
   io->add_output("lo", 2);
@@ -950,10 +943,10 @@ TEST(CpropLiteral, KnownLaneOfUnknownConeFolds) {
   io->set_bits("q", 8);
   io->add_output("cat_hi", 5);
   io->set_bits("cat_hi", 4);
-  auto       g = io->create_graph();
+  auto g = io->create_graph();
   const auto c = gu::create_const(*g, *Dlop::from_pyrope("0ub????????"));
   c.connect_sink(g->get_output_pin("all"));
-  const auto k   = [&](int64_t v) { return gu::create_const(*g, *Dlop::create_integer(v)); };
+  const auto k = [&](int64_t v) { return gu::create_const(*g, *Dlop::create_integer(v)); };
   const auto bin = [&](Ntype_op op, hhds::Pin_class a, hhds::Pin_class b) {
     auto n = gu::create_typed_node(*g, op, 8);
     gu::setup_sink_by_name(n, "as").connect_driver(a);
@@ -962,7 +955,7 @@ TEST(CpropLiteral, KnownLaneOfUnknownConeFolds) {
   };
   // step1 = {c[7:4], 4'd5}; q = {4'hA, step1[3:0]} = 0xA5
   const auto step1 = bin(Ntype_op::Or, bin(Ntype_op::And, c, k(0xF0)), k(5));
-  const auto q     = bin(Ntype_op::Or, bin(Ntype_op::And, step1, k(0x0F)), k(0xA0));
+  const auto q = bin(Ntype_op::Or, bin(Ntype_op::And, step1, k(0x0F)), k(0xA0));
   q.connect_sink(g->get_output_pin("q"));
   gu::create_get_mask(*g, step1, 0, 4).create_driver_pin(0).connect_sink(g->get_output_pin("lo"));
   gu::create_get_mask(*g, step1, 4, 8).create_driver_pin(0).connect_sink(g->get_output_pin("hi"));
@@ -1004,9 +997,9 @@ TEST(CpropLiteral, KnownLaneOfUnknownConeFolds) {
 // known. A result that still holds a '?' bit keeps its node.
 TEST(CpropLiteral, KnownResultThroughLaneOpsFolds) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_literal_lane_cone");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_literal_lane_cone");
   struct Case {
-    const char*            name;
+    const char* name;
     std::optional<int64_t> expected;  // nullopt: q keeps a node
   };
   const std::vector<Case> cases = {
@@ -1027,10 +1020,10 @@ TEST(CpropLiteral, KnownResultThroughLaneOpsFolds) {
     io->set_bits("q", 8);
     io->add_output("all", 2);
     io->set_bits("all", 8);
-    auto       g = io->create_graph();
+    auto g = io->create_graph();
     const auto c = gu::create_const(*g, *Dlop::from_pyrope("0ub????????"));
     c.connect_sink(g->get_output_pin("all"));
-    const auto k   = [&](int64_t v) { return gu::create_const(*g, *Dlop::create_integer(v)); };
+    const auto k = [&](int64_t v) { return gu::create_const(*g, *Dlop::create_integer(v)); };
     // {hi:hw, lo:lw}, MSB lane first
     const auto cat = [&](hhds::Pin_class hi, int hw, hhds::Pin_class lo, int lw) {
       auto n = gu::create_typed_node(*g, Ntype_op::Concat);
@@ -1053,9 +1046,8 @@ TEST(CpropLiteral, KnownResultThroughLaneOpsFolds) {
       gu::connect_bit_range(n, lo, hi);
       return n.create_driver_pin(0);
     };
-    const auto get_mask
-        = [&](hhds::Pin_class a, int lo, int hi) { return gu::create_get_mask(*g, a, lo, hi).create_driver_pin(0); };
-    hhds::Pin_class   q;
+    const auto get_mask = [&](hhds::Pin_class a, int lo, int hi) { return gu::create_get_mask(*g, a, lo, hi).create_driver_pin(0); };
+    hhds::Pin_class q;
     const std::string name = tc.name;
     if (name == "set_get") {
       q = get_mask(set_mask(c, k(5), 0, 4), 0, 4);
@@ -1118,7 +1110,7 @@ TEST(CpropCleanup, EnabledFlopDoesNotNeedItsDataHoldMux) {
   namespace gu = livehd::graph_util;
   for (bool shared : {false, true}) {
     auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_flop_hold_test");
-    auto  io  = lib.create_io(shared ? "shared_hold" : "private_hold");
+    auto io = lib.create_io(shared ? "shared_hold" : "private_hold");
     io->add_input("d", 1);
     io->set_bits("d", 8);
     io->add_input("en", 2);
@@ -1131,16 +1123,16 @@ TEST(CpropCleanup, EnabledFlopDoesNotNeedItsDataHoldMux) {
       io->add_output("observe", 5);
       io->set_bits("observe", 8);
     }
-    auto g    = io->create_graph();
+    auto g = io->create_graph();
     auto flop = gu::create_typed_node(*g, Ntype_op::Flop, 8);
-    auto q    = flop.create_driver_pin(0);
+    auto q = flop.create_driver_pin(0);
     gu::set_ubits(q, 8);
     q.connect_sink(g->get_output_pin("q"));
     g->get_input_pin("en").connect_sink(gu::setup_sink_by_name(flop, "enable"));
     g->get_input_pin("clock").connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
     gu::create_const(*g, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_by_name(flop, "posclk"));
     auto mux = gu::create_typed_node(*g, Ntype_op::Mux, 8);
-    auto d   = mux.create_driver_pin(0);
+    auto d = mux.create_driver_pin(0);
     gu::set_ubits(d, 8);
     g->get_input_pin("en").connect_sink(gu::setup_sink_by_name(mux, "s"));
     q.connect_sink(gu::setup_sink_by_name(mux, "p1"));
@@ -1165,7 +1157,7 @@ TEST(CpropCleanup, EnabledFlopDoesNotNeedItsDataHoldMux) {
 // constant-true one (the unconditional write).
 TEST(CpropCleanup, ConstantFlopEnableBecomesHoldOrUnconditionalWrite) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_const_enable_test");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_const_enable_test");
   for (int en : {0, 1}) {
     auto io = lib.create_io(en ? "const_enable_true" : "const_enable_false");
     io->add_input("d", 1);
@@ -1174,9 +1166,9 @@ TEST(CpropCleanup, ConstantFlopEnableBecomesHoldOrUnconditionalWrite) {
     io->set_bits("clock", 1);
     io->add_output("q", 3);
     io->set_bits("q", 8);
-    auto g    = io->create_graph();
+    auto g = io->create_graph();
     auto flop = gu::create_typed_node(*g, Ntype_op::Flop, 8);
-    auto q    = flop.create_driver_pin(0);
+    auto q = flop.create_driver_pin(0);
     gu::set_ubits(q, 8);
     q.connect_sink(g->get_output_pin("q"));
     g->get_input_pin("clock").connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
@@ -1191,10 +1183,10 @@ TEST(CpropCleanup, ConstantFlopEnableBecomesHoldOrUnconditionalWrite) {
 
 TEST(CpropHotmux, UnusedOverlapSurvivesForFormal) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_hotmux_overlap");
-  auto  io     = lib.create_io("unused_overlap");
-  auto  g      = io->create_graph();
-  auto  hot    = gu::create_typed_node(*g, Ntype_op::Hotmux, 8);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_hotmux_overlap");
+  auto io = lib.create_io("unused_overlap");
+  auto g = io->create_graph();
+  auto hot = gu::create_typed_node(*g, Ntype_op::Hotmux, 8);
   for (int i = 0; i < 4; ++i) {
     hot.create_sink_pin(i).connect_driver(gu::create_const(*g, *Dlop::create_integer(1)));
   }
@@ -1207,7 +1199,7 @@ TEST(CpropHotmux, UnusedOverlapSurvivesForFormal) {
 // implicit zero default must also agree with the common value.
 TEST(CpropHotmux, IdenticalArmsRequireExclusivity) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_hotmux_identical");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_hotmux_identical");
   // shared: 0 = the arms share a runtime value, 1 = they share the constant 0.
   for (bool proven : {false, true}) {
     for (int shared : {0, 1}) {
@@ -1222,7 +1214,7 @@ TEST(CpropHotmux, IdenticalArmsRequireExclusivity) {
         io->set_bits("v", 8);
         io->add_output("q", 4);
         io->set_bits("q", 8);
-        auto g     = io->create_graph();
+        auto g = io->create_graph();
         auto value = shared ? gu::create_const(*g, *Dlop::create_integer(0)) : g->get_input_pin("v");
 
         auto hot = gu::create_typed_node(*g, Ntype_op::Hotmux, 8);
@@ -1259,16 +1251,16 @@ TEST(CpropHotmux, IdenticalArmsRequireExclusivity) {
 }
 
 namespace {
-namespace gu      = livehd::graph_util;
-using livehd::cprop_testing::Mux_graph;
+namespace gu = livehd::graph_util;
 using livehd::cprop_testing::mux_eval;
+using livehd::cprop_testing::Mux_graph;
 using livehd::cprop_testing::Test_pin;
 using livehd::cprop_testing::Test_values;
 
 TEST(CpropMuxSharing, PriorityTreePreservesEveryControlCombination) {
   for (bool sign : {false, true}) {
     Mux_graph f(sign ? "priority_signed" : "priority_unsigned", 6, 32, sign, true);
-    auto      root = f.b;
+    auto root = f.b;
     for (int i = 5; i >= 0; --i) {
       root = f.mux(f.controls[i], root, i % 2 ? f.b : f.a);
     }
@@ -1282,8 +1274,8 @@ TEST(CpropMuxSharing, PriorityTreePreservesEveryControlCombination) {
     EXPECT_EQ(gu::is_unsign(f.output()), !sign);
     for (uint64_t mask = 0; mask < 64; ++mask) {
       for (int64_t av : {0, 1, 127}) {
-        const int64_t bv       = sign ? -117 : 219;
-        int64_t       expected = bv;
+        const int64_t bv = sign ? -117 : 219;
+        int64_t expected = bv;
         for (int i = 0; i < 6; ++i) {
           if (mask & (uint64_t{1} << i)) {
             expected = i % 2 ? bv : av;
@@ -1304,8 +1296,8 @@ TEST(CpropMuxSharing, PriorityTreePreservesEveryControlCombination) {
 // "op != 0 and op != 1 and ... and op == i" (a priority decode that grows with the arm index).
 TEST(CpropMuxSharing, ExclusiveEqualityChainDropsTheImpliedPriorityTerms) {
   Mux_graph f("eq_chain", 1, 32, false, true);
-  auto      sel  = f.controls[0];
-  auto      root = f.constant(77);
+  auto sel = f.controls[0];
+  auto root = f.constant(77);
   for (int i = 3; i >= 0; --i) {
     root = f.mux(f.eq(sel, i), root, i % 2 ? f.b : f.a);
   }
@@ -1338,8 +1330,8 @@ TEST(CpropMuxSharing, ExclusiveEqualityChainDropsTheImpliedPriorityTerms) {
 TEST(CpropMuxSharing, HotmuxTreesCanBeLeftAloneForASimulatorTarget) {
   for (bool hotmux : {false, true}) {
     Mux_graph f(hotmux ? "eq_chain_hot" : "eq_chain_mux", 1, 32, false, true);
-    auto      sel  = f.controls[0];
-    auto      root = f.constant(77);
+    auto sel = f.controls[0];
+    auto root = f.constant(77);
     for (int i = 3; i >= 0; --i) {
       root = f.mux(f.eq(sel, i), root, i % 2 ? f.b : f.a);
     }
@@ -1352,10 +1344,10 @@ TEST(CpropMuxSharing, HotmuxTreesCanBeLeftAloneForASimulatorTarget) {
 
 // The same chain over two DIFFERENT values is not exclusive, so every "not taken before" term must stay.
 TEST(CpropMuxSharing, EqualityChainOverDifferentValuesKeepsThePriorityTerms) {
-  Mux_graph      f("eq_chain_mixed", 2, 32, false, true);
-  auto           x            = f.controls[0];
-  auto           y            = f.controls[1];
-  auto           root         = f.constant(77);
+  Mux_graph f("eq_chain_mixed", 2, 32, false, true);
+  auto x = f.controls[0];
+  auto y = f.controls[1];
+  auto root = f.constant(77);
   const Test_pin selectors[4] = {x, y, x, y};
   for (int i = 3; i >= 0; --i) {
     root = f.mux(f.eq(selectors[i], 1), root, i % 2 ? f.b : f.a);
@@ -1379,7 +1371,7 @@ TEST(CpropMuxSharing, HotmuxGroupsOnlyEstablishedExclusiveControls) {
   for (int proof : {0, 1, 2, 3}) {
     for (bool fallback : {false, true}) {
       Mux_graph f("hot_group_" + std::to_string(proof) + (fallback ? "_default" : "_zero"), 4);
-      auto      n = f.node(Ntype_op::Hotmux);
+      auto n = f.node(Ntype_op::Hotmux);
       for (int i = 0; i < 4; ++i) {
         // Proof 1 is a decode; proof 2 is an existing formal certificate;
         // proof 3 deliberately repeats a decoded constant and must be refused.
@@ -1402,7 +1394,7 @@ TEST(CpropMuxSharing, HotmuxGroupsOnlyEstablishedExclusiveControls) {
         continue;
       }
       for (uint64_t selection = 0; selection < 5; ++selection) {
-        auto          values   = f.inputs(selection < 4 ? uint64_t{1} << selection : 0, selection, 211);
+        auto values = f.inputs(selection < 4 ? uint64_t{1} << selection : 0, selection, 211);
         const int64_t expected = selection == 4 ? (fallback ? 99 : 0) : (selection % 2 ? 211 : 17);
         EXPECT_EQ(mux_eval(f.output(), values), expected);
       }
@@ -1413,8 +1405,8 @@ TEST(CpropMuxSharing, HotmuxGroupsOnlyEstablishedExclusiveControls) {
 TEST(CpropMuxSharing, DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop) {
   for (int variant : {0, 1, 2}) {
     Mux_graph f("distributed_hold_" + std::to_string(variant), 6);
-    auto      flop = f.node(Ntype_op::Flop);
-    auto      q    = flop.create_driver_pin(0);
+    auto flop = f.node(Ntype_op::Flop);
+    auto q = flop.create_driver_pin(0);
     gu::setup_sink_by_name(flop, "enable").connect_driver(f.en);
     gu::setup_sink_by_name(flop, "clock_pin").connect_driver(f.clock);
     gu::setup_sink_by_name(flop, "posclk").connect_driver(f.constant(1));
@@ -1434,15 +1426,15 @@ TEST(CpropMuxSharing, DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop
     q.connect_sink(f.graph->get_output_pin("out"));
     optimize_state(f.graph);
     const auto enable = gu::get_driver_of_sink_name(flop, "enable");
-    const auto data   = gu::get_driver_of_sink_name(flop, "din");
+    const auto data = gu::get_driver_of_sink_name(flop, "din");
     EXPECT_EQ(enable == f.en, variant != 0);
     EXPECT_EQ(gu::get_driver_of_sink_name(flop, "reset_pin"), f.controls[5]);
     EXPECT_EQ(gu::const_of(gu::get_driver_of_sink_name(flop, "initial")).to_just_i64(), 37);
     for (uint64_t mask = 0; mask < 64; ++mask) {
       for (bool enabled : {false, true}) {
-        auto values                       = f.inputs(mask, 73, 211, enabled);
+        auto values = f.inputs(mask, 73, 211, enabled);
         values[q.get_class_index().value] = 149;
-        int64_t expected                  = 149;
+        int64_t expected = 149;
         if (enabled) {
           for (int i = 0; i < 5; ++i) {
             if (mask & (uint64_t{1} << i)) {
@@ -1466,7 +1458,7 @@ TEST(CpropMuxSharing, DistributedHoldExtractsEnableOnlyForSingleStagePrivateFlop
 
 TEST(CpropMuxSharing, SharedSubconeRemainsAnOpaqueTerminal) {
   Mux_graph f("shared_boundary", 6);
-  auto      shared = f.mux(f.controls[0], f.a, f.b);
+  auto shared = f.mux(f.controls[0], f.a, f.b);
   shared.connect_sink(f.graph->get_output_pin("observe"));
   auto root = shared;
   for (int i = 5; i >= 1; --i) {
@@ -1477,9 +1469,9 @@ TEST(CpropMuxSharing, SharedSubconeRemainsAnOpaqueTerminal) {
   EXPECT_FALSE(shared.is_invalid());
   EXPECT_EQ(gu::type_op_of(shared.get_master_node()), Ntype_op::Mux);
   for (uint64_t mask = 0; mask < 64; ++mask) {
-    auto values          = f.inputs(mask, 71, 193);
+    auto values = f.inputs(mask, 71, 193);
     auto expected_shared = mask & 1 ? 193 : 71;
-    auto expected        = expected_shared;
+    auto expected = expected_shared;
     for (int i = 1; i < 6; ++i) {
       if (mask & (uint64_t{1} << i)) {
         expected = i % 2 ? expected_shared : 71;
@@ -1496,8 +1488,8 @@ TEST(CpropMuxSharing, DeepPriorityChainHasLinearGeneratedSize) {
   // This exercises the iterative traversal and checks the generated graph,
   // rather than putting a flaky wall-clock threshold in a regression.
   constexpr int depth = 2048;
-  Mux_graph     f("deep_chain", depth);
-  auto          root = f.b;
+  Mux_graph f("deep_chain", depth);
+  auto root = f.b;
   for (int i = depth - 1; i >= 0; --i) {
     root = f.mux(f.controls[i], root, i % 2 ? f.b : f.a);
   }
@@ -1521,14 +1513,14 @@ TEST(CpropMuxSharing, DeepPriorityChainHasLinearGeneratedSize) {
 // for every input.
 TEST(CpropBool, OneBitIfChainsBecomeAndOrLogic) {
   Mux_graph f("bool_if_chain", 4, 1);
-  auto      rst  = f.not_zero(f.controls[0]);
-  auto      upd  = f.not_zero(f.controls[1]);
-  auto      gi   = f.not_zero(f.controls[2]);
-  auto      gj   = f.not_zero(f.controls[3]);
-  auto      q    = f.not_zero(f.a);
-  auto      en   = f.mux(rst, f.mux(upd, f.constant(0), f.constant(1)), f.constant(1));
-  auto      next = f.mux(gi, f.mux(gj, q, f.constant(1)), f.constant(0));
-  auto      d    = f.mux(rst, f.mux(upd, q, next), f.constant(1));
+  auto rst = f.not_zero(f.controls[0]);
+  auto upd = f.not_zero(f.controls[1]);
+  auto gi = f.not_zero(f.controls[2]);
+  auto gj = f.not_zero(f.controls[3]);
+  auto q = f.not_zero(f.a);
+  auto en = f.mux(rst, f.mux(upd, f.constant(0), f.constant(1)), f.constant(1));
+  auto next = f.mux(gi, f.mux(gj, q, f.constant(1)), f.constant(0));
+  auto d = f.mux(rst, f.mux(upd, q, next), f.constant(1));
   en.connect_sink(f.graph->get_output_pin("out"));
   d.connect_sink(f.graph->get_output_pin("observe"));
   optimize_state(f.graph);
@@ -1539,9 +1531,9 @@ TEST(CpropBool, OneBitIfChainsBecomeAndOrLogic) {
   EXPECT_LE(f.count(Ntype_op::Mux), 2);
   for (uint64_t mask = 0; mask < 16; ++mask) {
     for (int64_t qv : {0, 1}) {
-      const bool    r = mask & 1, u = mask & 2, i = mask & 4, j = mask & 8;
-      const int64_t nxt    = i ? 0 : (j ? 1 : qv);
-      auto          values = f.inputs(mask, qv, 0);
+      const bool r = mask & 1, u = mask & 2, i = mask & 4, j = mask & 8;
+      const int64_t nxt = i ? 0 : (j ? 1 : qv);
+      auto values = f.inputs(mask, qv, 0);
       EXPECT_EQ(mux_eval(f.output(), values), r || u ? 1 : 0) << mask;
       auto values2 = f.inputs(mask, qv, 0);
       EXPECT_EQ(mux_eval(f.observed(), values2), r ? 1 : (u ? nxt : qv)) << mask << " q=" << qv;
@@ -1551,9 +1543,9 @@ TEST(CpropBool, OneBitIfChainsBecomeAndOrLogic) {
 
 TEST(CpropBool, ComplementaryLiteralsFold) {
   Mux_graph f("bool_complement", 2, 1);
-  auto      x  = f.not_zero(f.controls[0]);
-  auto      nx = f.eq(f.controls[0], 0);
-  auto      y  = f.not_zero(f.controls[1]);
+  auto x = f.not_zero(f.controls[0]);
+  auto nx = f.eq(f.controls[0], 0);
+  auto y = f.not_zero(f.controls[1]);
   // and(x, y, !x) is 0 at any width; or(x, !x) is 1 because both are 0/1.
   f.logic(Ntype_op::And, {x, y, nx}).connect_sink(f.graph->get_output_pin("out"));
   f.logic(Ntype_op::Or, {x, nx}).connect_sink(f.graph->get_output_pin("observe"));
@@ -1570,7 +1562,7 @@ TEST(CpropBool, ComplementaryLiteralsFold) {
 // sees a Mux directly on din; this one sits inside a Set_mask lane.
 TEST(CpropBool, EnableMakesLaneHoldMuxDead) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_flop_enable_lane");
-  auto  io  = lib.create_io("lane_hold");
+  auto io = lib.create_io("lane_hold");
   io->add_input("rst", 1);
   io->set_bits("rst", 1);
   io->add_input("upd", 2);
@@ -1581,7 +1573,7 @@ TEST(CpropBool, EnableMakesLaneHoldMuxDead) {
   io->set_bits("clock", 1);
   io->add_output("q", 5);
   io->set_bits("q", 4);
-  auto g        = io->create_graph();
+  auto g = io->create_graph();
   auto constant = [&](int64_t v) { return gu::create_const(*g, *Dlop::create_integer(v)); };
   auto not_zero = [&](Test_pin x) {
     auto e = gu::create_typed_node(*g, Ntype_op::EQ, 1);
@@ -1602,11 +1594,11 @@ TEST(CpropBool, EnableMakesLaneHoldMuxDead) {
     gu::set_ubits(n.create_driver_pin(0), 1);
     return n.create_driver_pin(0);
   };
-  auto rst  = not_zero(g->get_input_pin("rst"));
-  auto upd  = not_zero(g->get_input_pin("upd"));
+  auto rst = not_zero(g->get_input_pin("rst"));
+  auto upd = not_zero(g->get_input_pin("upd"));
   auto next = not_zero(g->get_input_pin("g"));
   auto flop = gu::create_typed_node(*g, Ntype_op::Flop, 4);
-  auto q    = flop.create_driver_pin(0);
+  auto q = flop.create_driver_pin(0);
   gu::set_ubits(q, 4);
   q.connect_sink(g->get_output_pin("q"));
   g->get_input_pin("clock").connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
@@ -1616,17 +1608,12 @@ TEST(CpropBool, EnableMakesLaneHoldMuxDead) {
   gu::set_ubits(enable.create_driver_pin(0), 1);
   enable.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(flop, "enable"));
   auto lane_read = gu::create_typed_node(*g, Ntype_op::Get_mask);
-  gu::connect_mask_operands(lane_read,
-                            q,
-                            livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).first,
+  gu::connect_mask_operands(lane_read, q, livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).first,
                             livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).second);
   gu::set_ubits(lane_read.create_driver_pin(0), 1);
   auto lane = mux(rst, mux(upd, lane_read.create_driver_pin(0), next), constant(1));
-  auto din  = gu::create_set_mask(*g,
-                                  q,
-                                  lane,
-                                  livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).first,
-                                  livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).second);
+  auto din = gu::create_set_mask(*g, q, lane, livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).first,
+                                 livehd::graph_util::mask_window(livehd::graph_util::const_of(constant(2))).second);
   gu::set_ubits(din.create_driver_pin(0), 4);
   din.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(flop, "din"));
   optimize_state(g);
@@ -1658,8 +1645,8 @@ TEST(CpropBool, EnableMakesLaneHoldMuxDead) {
 // under a mask; likewise an Or of shifted per-bit Ands.
 TEST(CpropBool, BitSliceReductionsBecomeWordTests) {
   Mux_graph f("bool_reduce", 1, 16);
-  auto      bit = [&](Test_pin src, int pos) {
-    auto n   = gu::create_get_mask(*f.graph, src, pos, pos + 1);
+  auto bit = [&](Test_pin src, int pos) {
+    auto n = gu::create_get_mask(*f.graph, src, pos, pos + 1);
     auto out = n.create_driver_pin(0);
     gu::set_ubits(out, 1);
     return out;
@@ -1683,12 +1670,12 @@ TEST(CpropBool, BitSliceReductionsBecomeWordTests) {
   EXPECT_LE(f.count(Ntype_op::Get_mask), 4);
   uint64_t rng = 0x9E3779B97F4A7C15ULL;
   for (int sample = 0; sample < 3000; ++sample) {
-    rng                        ^= rng << 13;
-    rng                        ^= rng >> 7;
-    rng                        ^= rng << 17;
-    const int64_t av            = static_cast<int64_t>(rng & 0xFFFF);
-    const int64_t bv            = static_cast<int64_t>((rng >> 16) & 0xFFFF);
-    int64_t       expected_can  = 1;
+    rng ^= rng << 13;
+    rng ^= rng >> 7;
+    rng ^= rng << 17;
+    const int64_t av = static_cast<int64_t>(rng & 0xFFFF);
+    const int64_t bv = static_cast<int64_t>((rng >> 16) & 0xFFFF);
+    int64_t expected_can = 1;
     for (int j = 0; j < 6; ++j) {
       if (j != 2) {
         expected_can &= (((av >> j) & 1) == 0 || ((bv >> (8 + j)) & 1) != 0) ? 1 : 0;
@@ -1710,7 +1697,7 @@ TEST(CpropBool, BitSliceReductionsBecomeWordTests) {
 // bits instead of computing a 17-bit value only to cut it back.
 TEST(CpropMasks, LowWindowNarrowsPrivateFold) {
   Mux_graph f("mask_narrow_fold", 1, 16);
-  auto      shl = f.node(Ntype_op::SHL, 17);
+  auto shl = f.node(Ntype_op::SHL, 17);
   gu::setup_sink_by_name(shl, "a").connect_driver(f.a);
   gu::setup_sink_by_name(shl, "b").connect_driver(f.constant(1));
   auto fold = f.logic(Ntype_op::Xor, {shl.create_driver_pin(0), f.constant(0x1A5A5)});
@@ -1736,7 +1723,7 @@ TEST(CpropMasks, LowWindowNarrowsPrivateFold) {
 // window with hi <= b reads no bit of the Sext above its kept bits.
 TEST(CpropMasks, SextAndLowWindowChainsCollapse) {
   Mux_graph f("sext_window_chain", 1, 12, true);
-  auto      s1 = f.node(Ntype_op::Sext);
+  auto s1 = f.node(Ntype_op::Sext);
   gu::setup_sink_by_name(s1, "a").connect_driver(f.a);
   gu::setup_sink_by_name(s1, "b").connect_driver(f.constant(12));
   auto m1 = gu::create_get_mask(*f.graph, s1.create_driver_pin(0), 0, 1);
@@ -1760,8 +1747,7 @@ TEST(CpropMasks, SextAndLowWindowChainsCollapse) {
     }
   }
   EXPECT_EQ(sexts, 1);
-  EXPECT_TRUE(gu::is_graph_input_pin(gu::get_driver_of_sink_name(f.observed().get_master_node(), "a")))
-      << "bit 0 of a 1-bit Sext is bit 0 of its input";
+  EXPECT_TRUE(gu::is_graph_input_pin(gu::get_driver_of_sink_name(f.observed().get_master_node(), "a"))) << "bit 0 of a 1-bit Sext is bit 0 of its input";
   for (int64_t av : {0, 1, 2, 3, -1, -2, 0x7FF, -0x800}) {
     auto values = f.inputs(0, av, 0);
     EXPECT_EQ(mux_eval(f.output(), values), (av & 1) ? 0xFF : 0) << av;
@@ -1774,7 +1760,7 @@ TEST(CpropMasks, SextAndLowWindowChainsCollapse) {
 // (67 -> 167 Get_masks, a 1.25x slower sim). It must stay one word-level Xor.
 TEST(CpropMasks, LowWindowDoesNotSplitWordLogicIntoBits) {
   Mux_graph f("mask_no_bit_split", 1, 16);
-  auto      shift = [&](Ntype_op op, Test_pin x, int amount) {
+  auto shift = [&](Ntype_op op, Test_pin x, int amount) {
     auto n = f.node(op, 16);
     gu::setup_sink_by_name(n, "a").connect_driver(x);
     gu::setup_sink_by_name(n, "b").connect_driver(f.constant(amount));
@@ -1790,8 +1776,8 @@ TEST(CpropMasks, LowWindowDoesNotSplitWordLogicIntoBits) {
   optimize_state(f.graph);
   EXPECT_LE(f.count(Ntype_op::Get_mask), 1);
   for (int64_t av : {0, 1, 2, 3, 5, 0x7FFF, 0x8000, 0xFFFF, 0x1234}) {
-    const int64_t yv     = av ^ (av >> 2);
-    auto          values = f.inputs(0, av, 0);
+    const int64_t yv = av ^ (av >> 2);
+    auto values = f.inputs(0, av, 0);
     EXPECT_EQ(mux_eval(f.output(), values), ((yv >> 1) ^ yv) & 1) << av;
   }
 }
@@ -1801,7 +1787,7 @@ TEST(CpropMasks, LowWindowDoesNotSplitWordLogicIntoBits) {
 // otherwise computes a 65-bit value per step only to cut it back to 64.
 TEST(CpropMasks, LowWindowKeepsWideFoldInOneWord) {
   Mux_graph f("mask_one_word_fold", 1, 64);
-  auto      shl = f.node(Ntype_op::SHL, 65);
+  auto shl = f.node(Ntype_op::SHL, 65);
   gu::setup_sink_by_name(shl, "a").connect_driver(f.a);
   gu::setup_sink_by_name(shl, "b").connect_driver(f.constant(1));
   auto top_bit = gu::create_get_mask(*f.graph, f.a, 63, 64);
@@ -1825,18 +1811,18 @@ TEST(CpropMasks, LowWindowKeepsWideFoldInOneWord) {
 // gates (one conjunction per path); the nest must stay Muxes, value-exact.
 TEST(CpropMuxSharing, ZeroOneSelectionsStayMuxes) {
   Mux_graph f("share_bool01", 5, 1);
-  auto      x  = f.not_zero(f.controls[2]);
-  auto      y  = f.not_zero(f.controls[3]);
-  auto      z  = f.not_zero(f.controls[4]);
-  auto      s0 = f.not_zero(f.controls[0]);
-  auto      s1 = f.not_zero(f.controls[1]);
+  auto x = f.not_zero(f.controls[2]);
+  auto y = f.not_zero(f.controls[3]);
+  auto z = f.not_zero(f.controls[4]);
+  auto s0 = f.not_zero(f.controls[0]);
+  auto s1 = f.not_zero(f.controls[1]);
   f.mux(s0, f.mux(s1, x, y), f.mux(s1, z, y)).connect_sink(f.graph->get_output_pin("out"));
   livehd::aegraph::fold_with(f.graph);
   EXPECT_EQ(f.count(Ntype_op::Hotmux), 0);
   for (uint64_t mask = 0; mask < 32; ++mask) {
     const bool b0 = mask & 1, b1 = mask & 2, bx = mask & 4, by = mask & 8, bz = mask & 16;
     const bool expected = b0 ? (b1 ? by : bz) : (b1 ? by : bx);
-    auto       values   = f.inputs(mask, 0, 0);
+    auto values = f.inputs(mask, 0, 0);
     EXPECT_EQ(mux_eval(f.output(), values), expected ? 1 : 0) << mask;
   }
 }
@@ -1844,9 +1830,9 @@ TEST(CpropMuxSharing, ZeroOneSelectionsStayMuxes) {
 TEST(CpropMuxSharing, WidthHintsDoNotGateSharingButColorsDo) {
   for (bool colored : {false, true}) {
     Mux_graph f(colored ? "colored_mux" : "narrow_mux", 6, colored ? 32 : 1);
-    auto      left  = f.mux(f.controls[1], f.a, f.b);
-    auto      right = f.mux(f.controls[2], f.a, f.b);
-    auto      root  = f.mux(f.controls[0], left, right);
+    auto left = f.mux(f.controls[1], f.a, f.b);
+    auto right = f.mux(f.controls[2], f.a, f.b);
+    auto root = f.mux(f.controls[0], left, right);
     if (colored) {
       gu::set_color(root.get_master_node(), 7);
     }
@@ -1860,7 +1846,7 @@ TEST(CpropMuxSharing, WidthHintsDoNotGateSharingButColorsDo) {
 TEST(CpropMuxSharing, TwoGroupSelectTreePreservesWideSignedControlsAndBooleanData) {
   for (bool boolean_data : {false, true}) {
     Mux_graph f("two_group_" + std::to_string(boolean_data), 3, 8, true, true);
-    auto      a = f.a, b = f.b;
+    auto a = f.a, b = f.b;
     if (boolean_data) {
       a = gu::create_get_mask(*f.graph, a, 0, 1).create_driver_pin(0);
       b = gu::create_get_mask(*f.graph, b, 0, 1).create_driver_pin(0);
@@ -1873,11 +1859,11 @@ TEST(CpropMuxSharing, TwoGroupSelectTreePreservesWideSignedControlsAndBooleanDat
     for (int s : {-2, 0, 1, 4}) {
       for (int c : {-2, 0, 1, 4}) {
         for (int d : {-2, 0, 1, 4}) {
-          auto values                                   = f.inputs(0, -7, 26);
+          auto values = f.inputs(0, -7, 26);
           values[f.controls[0].get_class_index().value] = s;
           values[f.controls[1].get_class_index().value] = c;
           values[f.controls[2].get_class_index().value] = d;
-          const auto expected                           = (s ? d : c) ? 26 : -7;
+          const auto expected = (s ? d : c) ? 26 : -7;
           EXPECT_EQ(mux_eval(f.output(), values), boolean_data ? expected & 1 : expected);
         }
       }
@@ -1903,9 +1889,9 @@ TEST(CpropMuxSharing, TwoGroupPredicateIsStamped) {
 
 TEST(CpropMuxSharing, TwoGroupEqualCostRejectionLeavesNoResidue) {
   Mux_graph f("two_group_no_gain", 3);
-  auto      left  = f.mux(f.controls[1], f.a, f.b);
-  auto      right = f.mux(f.controls[2], f.b, f.a);
-  auto      root  = f.mux(f.controls[0], left, right);
+  auto left = f.mux(f.controls[1], f.a, f.b);
+  auto right = f.mux(f.controls[2], f.b, f.a);
+  auto root = f.mux(f.controls[0], left, right);
   root.connect_sink(f.graph->get_output_pin("out"));
   // Opposite leaf order costs an inversion, cancelling the saved mux.
   livehd::share_mux_regions(*f.graph, false);
@@ -1918,8 +1904,8 @@ TEST(CpropMuxSharing, TwoGroupEqualCostRejectionLeavesNoResidue) {
 
 TEST(CpropMuxSharing, NamedInteriorRemainsAddressable) {
   Mux_graph f("two_group_named", 3);
-  auto      left  = f.mux(f.controls[1], f.a, f.b);
-  auto      right = f.mux(f.controls[2], f.a, f.b);
+  auto left = f.mux(f.controls[1], f.a, f.b);
+  auto right = f.mux(f.controls[2], f.a, f.b);
   gu::set_pin_name(left, "visible_selection");
   f.mux(f.controls[0], left, right).connect_sink(f.graph->get_output_pin("out"));
   livehd::share_mux_regions(*f.graph, false);
@@ -1932,7 +1918,7 @@ TEST(CpropMuxSharing, TwoGroupHotmuxPreservesDefaultAndUnprovenObligation) {
   for (bool exclusive : {false, true}) {
     for (bool default_is_b : {false, true}) {
       Mux_graph f("two_group_hot_" + std::to_string(exclusive) + std::to_string(default_is_b), 3);
-      auto      root = f.node(Ntype_op::Hotmux);
+      auto root = f.node(Ntype_op::Hotmux);
       root.create_sink_pin(0).connect_driver(exclusive ? f.eq(f.controls[0], 0) : f.controls[0]);
       root.create_sink_pin(1).connect_driver(f.mux(f.controls[1], f.a, f.b));
       root.create_sink_pin(2).connect_driver(exclusive ? f.eq(f.controls[0], 1) : f.controls[1]);
@@ -1949,7 +1935,7 @@ TEST(CpropMuxSharing, TwoGroupHotmuxPreservesDefaultAndUnprovenObligation) {
       }
       for (unsigned mask = 0; mask < 8; ++mask) {
         for (int select : {0, 1, 2}) {
-          auto values                                   = f.inputs(mask, 37, 91);
+          auto values = f.inputs(mask, 37, 91);
           values[f.controls[0].get_class_index().value] = select;
           const bool choose_b = select == 0 ? bool(mask & 2) : select == 1 ? bool(mask & 4) : default_is_b;
           EXPECT_EQ(mux_eval(f.output(), values), choose_b ? 91 : 37);
@@ -1965,11 +1951,11 @@ TEST(CpropMuxSharing, TwoGroupHotmuxPreservesDefaultAndUnprovenObligation) {
 // a longer ring forever in the packed-read fixed-point loop.
 TEST(CpropMasks, CyclicPackedReadDoesNotRotateAtWalkBudget) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_long_cycle");
-  auto  io     = lib.create_io("long_cycle");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_long_cycle");
+  auto io = lib.create_io("long_cycle");
   io->add_output("q", 0);
   io->set_bits("q", 1);
-  auto                          graph = io->create_graph();
+  auto graph = io->create_graph();
   std::vector<hhds::Node_class> writers;
   for (int i = 0; i < 65; ++i) {
     auto node = gu::create_typed_node(*graph, Ntype_op::Set_mask, 2);
@@ -1981,7 +1967,7 @@ TEST(CpropMasks, CyclicPackedReadDoesNotRotateAtWalkBudget) {
   for (size_t i = 0; i < writers.size(); ++i) {
     gu::setup_sink_by_name(writers[i], "a").connect_driver(writers[(i + 1) % writers.size()].get_driver_pin(0));
   }
-  auto       read   = gu::create_typed_node(*graph, Ntype_op::Get_mask, 1);
+  auto read = gu::create_typed_node(*graph, Ntype_op::Get_mask, 1);
   const auto source = writers.front().get_driver_pin(0);
   gu::setup_sink_by_name(read, "a").connect_driver(source);
   livehd::graph_util::connect_bit_range(read, 0, 1);
@@ -1996,15 +1982,15 @@ TEST(CpropMasks, CyclicPackedReadDoesNotRotateAtWalkBudget) {
 // narrow observation and the complete word, including lane truncation.
 TEST(CpropMasks, StraddlingSlicePreservesSharedWord) {
   namespace gu = livehd::graph_util;
-  auto& lib    = livehd::Hhds_graph_library::instance("lgdb_cprop_gather_shared");
-  auto  io     = lib.create_io("gather_shared");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_cprop_gather_shared");
+  auto io = lib.create_io("gather_shared");
   io->add_input("d", 1);
   io->set_bits("d", 1);
   io->add_output("q", 2);
   io->set_bits("q", 2);
   io->add_output("w", 3);
   io->set_bits("w", 8);
-  auto g     = io->create_graph();
+  auto g = io->create_graph();
   auto value = gu::create_const(*g, *Dlop::create_integer(0));
   for (int i = 0; i < 8; ++i) {
     auto write = gu::create_typed_node(*g, Ntype_op::Set_mask);
@@ -2037,16 +2023,13 @@ TEST(CpropMasks, StraddlingSlicePreservesSharedWord) {
 // Each old version must retain its own overwritten value after later writes.
 TEST(CpropMasks, SharedOverwriteVersionsPreserveSignedSlices) {
   Mux_graph f("shared_overwrites", 0, 8, true);
-  auto      write = [&](Test_pin base, Test_pin value) {
-    return gu::create_set_mask(*f.graph,
-                               base,
-                               value,
-                               livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(6))).first,
+  auto write = [&](Test_pin base, Test_pin value) {
+    return gu::create_set_mask(*f.graph, base, value, livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(6))).first,
                                livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(6))).second)
         .create_driver_pin(0);
   };
   auto first = write(f.a, f.b);
-  auto last  = write(first, f.constant(1));
+  auto last = write(first, f.constant(1));
   first.connect_sink(f.graph->get_output_pin("observe"));
   last.connect_sink(f.graph->get_output_pin("out"));
   livehd::aegraph::fold_with(f.graph);
@@ -2063,10 +2046,10 @@ TEST(CpropMasks, SharedOverwriteVersionsPreserveSignedSlices) {
 // longer the expression entered into CSE at its earlier forward visit.
 TEST(CpropBool, SpecializedProducerInvalidatesItsCseEntry) {
   Mux_graph f("specialized_cse", 2, 1);
-  auto      x     = f.not_zero(f.controls[0]);
-  auto      nx    = f.eq(f.controls[0], 0);
-  auto      y     = f.not_zero(f.controls[1]);
-  auto      first = f.logic(Ntype_op::And, {nx, y});
+  auto x = f.not_zero(f.controls[0]);
+  auto nx = f.eq(f.controls[0], 0);
+  auto y = f.not_zero(f.controls[1]);
+  auto first = f.logic(Ntype_op::And, {nx, y});
   f.logic(Ntype_op::Or, {x, first}).connect_sink(f.graph->get_output_pin("out"));
   f.logic(Ntype_op::And, {nx, y}).connect_sink(f.graph->get_output_pin("observe"));
   optimize_state(f.graph);
@@ -2079,18 +2062,15 @@ TEST(CpropBool, SpecializedProducerInvalidatesItsCseEntry) {
 
 namespace {
 TEST(CpropOpSharing, PositionalAndBankedOperatorsPreserveValues) {
-  for (auto op :
-       {Ntype_op::Sum,  Ntype_op::Mult, Ntype_op::And,      Ntype_op::Or,       Ntype_op::Xor,      Ntype_op::EQ,    Ntype_op::LT,
-        Ntype_op::GT,   Ntype_op::Ror,  Ntype_op::Not,      Ntype_op::SHL,      Ntype_op::SRA,      Ntype_op::Div,   Ntype_op::Rem,
-        Ntype_op::Sext, Ntype_op::Rxor, Ntype_op::Popcount, Ntype_op::Get_mask, Ntype_op::Set_mask, Ntype_op::Concat}) {
+  for (auto op : {Ntype_op::Sum,  Ntype_op::Mult, Ntype_op::And,      Ntype_op::Or,       Ntype_op::Xor,      Ntype_op::EQ,    Ntype_op::LT,
+                  Ntype_op::GT,   Ntype_op::Ror,  Ntype_op::Not,      Ntype_op::SHL,      Ntype_op::SRA,      Ntype_op::Div,   Ntype_op::Rem,
+                  Ntype_op::Sext, Ntype_op::Rxor, Ntype_op::Popcount, Ntype_op::Get_mask, Ntype_op::Set_mask, Ntype_op::Concat}) {
     SCOPED_TRACE(std::string{Ntype::get_name(op)});
-    Mux_graph  f("opshare_" + std::string{Ntype::get_name(op)}, 2, 8, false, true);
+    Mux_graph f("opshare_" + std::string{Ntype::get_name(op)}, 2, 8, false, true);
     const auto expr = [&](Test_pin value) {
       auto n = f.node(op);
       if (op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) {
-        gu::connect_mask_operands(n,
-                                  value,
-                                  livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).first,
+        gu::connect_mask_operands(n, value, livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).first,
                                   livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).second,
                                   op == Ntype_op::Set_mask ? f.controls[1] : Test_pin{});
       } else if (op == Ntype_op::Concat) {
@@ -2138,7 +2118,7 @@ TEST(CpropOpSharing, ConstantShiftAmountsAreNotShared) {
   for (auto op : {Ntype_op::SHL, Ntype_op::SRA}) {
     for (const bool variable : {false, true}) {
       SCOPED_TRACE(std::string{Ntype::get_name(op)} + (variable ? " variable" : " constant"));
-      Mux_graph  f(std::string{"opshare_amount_"} + std::string{Ntype::get_name(op)} + (variable ? "_v" : "_c"), 3, 8, false, true);
+      Mux_graph f(std::string{"opshare_amount_"} + std::string{Ntype::get_name(op)} + (variable ? "_v" : "_c"), 3, 8, false, true);
       const auto expr = [&](Test_pin value, int amount) {
         auto n = f.node(op);
         gu::setup_sink_pid(n, 0).connect_driver(value);
@@ -2162,7 +2142,7 @@ TEST(CpropOpSharing, ConstantShiftAmountsAreNotShared) {
 }
 
 TEST(CpropOpSharing, MultisetsRetainDuplicatesAndBothBanks) {
-  Mux_graph  f("opshare_banks", 2);
+  Mux_graph f("opshare_banks", 2);
   const auto expr = [&](bool second) {
     auto n = f.node(Ntype_op::Sum);
     for (auto p : {second ? f.b : f.a, second ? f.b : f.a, f.controls[1]}) {
@@ -2206,8 +2186,8 @@ TEST(CpropOpSharing, ConcatDoesNotCreateOverwideMixedSignLanes) {
 
 TEST(CpropOpSharing, IndexedSelectionPreservesAllInRangeOperandSlots) {
   Mux_graph f("opshare_index", 1, 8, false, true);
-  auto      mux           = f.node(Ntype_op::Mux);
-  auto      selected_bits = gu::create_get_mask(*f.graph, f.controls[0], 0, 2);
+  auto mux = f.node(Ntype_op::Mux);
+  auto selected_bits = gu::create_get_mask(*f.graph, f.controls[0], 0, 2);
   mux.create_sink_pin(0).connect_driver(selected_bits.create_driver_pin(0));
   for (int i = 0; i < 4; ++i) {
     auto n = f.node(Ntype_op::Sum);
@@ -2219,7 +2199,7 @@ TEST(CpropOpSharing, IndexedSelectionPreservesAllInRangeOperandSlots) {
   livehd::aegraph::fold_with(f.graph);
   EXPECT_EQ(f.count(Ntype_op::Sum), 1);
   for (int select : {-1, 0, 1, 2, 3, 4, 128}) {
-    auto values                                   = f.inputs(0, 7, 0);
+    auto values = f.inputs(0, 7, 0);
     values[f.controls[0].get_class_index().value] = select;
     EXPECT_EQ(mux_eval(f.output(), values), 17 + (select & 3));
   }
@@ -2228,7 +2208,7 @@ TEST(CpropOpSharing, IndexedSelectionPreservesAllInRangeOperandSlots) {
 TEST(CpropOpSharing, SharedNamedAndColoredArmsAreNotRetired) {
   for (int mode = 0; mode < 3; ++mode) {
     Mux_graph f("opshare_private_" + std::to_string(mode), 1);
-    auto      a = f.node(Ntype_op::Sum), b = f.node(Ntype_op::Sum);
+    auto a = f.node(Ntype_op::Sum), b = f.node(Ntype_op::Sum);
     gu::setup_sink_pid(a, 0).connect_driver(f.a);
     gu::setup_sink_pid(a, 0).connect_driver(f.constant(3));
     gu::setup_sink_pid(b, 0).connect_driver(f.b);
@@ -2266,7 +2246,7 @@ TEST(CpropOpSharing, OutputNarrowingDoesNotNarrowSelectedOperands) {
     root.connect_sink(f.graph->get_output_pin("out"));
     livehd::aegraph::fold_with(f.graph);
     ASSERT_EQ(f.count(Ntype_op::SRA), 1);
-    const auto shared  = f.output().get_master_node();
+    const auto shared = f.output().get_master_node();
     const auto operand = gu::get_driver_of_sink_name(shared, "a");
     ASSERT_EQ(gu::type_op_of(operand.get_master_node()), Ntype_op::Mux);
     EXPECT_EQ(gu::bits_of(operand), 9) << "fresh operand mux takes the lossless s8/u8 union, never the narrow result hint";
@@ -2287,14 +2267,11 @@ namespace {
 // rewrite (br_mux_bin_structured_gates was REFUTED through this).
 TEST(CpropOpSharing, UnstampedRootKeepsArmRealization) {
   for (bool same_stamp : {true, false}) {
-    Mux_graph  f(same_stamp ? "opshare_unstamped_root" : "opshare_unstamped_mixed", 1, 8, true);
+    Mux_graph f(same_stamp ? "opshare_unstamped_root" : "opshare_unstamped_mixed", 1, 8, true);
     const auto slice = [&](Test_pin value, int bits) {
       auto n = f.node(Ntype_op::Get_mask, bits);
-      gu::connect_mask_operands(n,
-                                value,
-                                livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).first,
-                                livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).second,
-                                Test_pin{});
+      gu::connect_mask_operands(n, value, livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).first,
+                                livehd::graph_util::mask_window(livehd::graph_util::const_of(f.constant(15))).second, Test_pin{});
       return n.create_driver_pin(0);
     };
     auto root = gu::create_typed_node(*f.graph, Ntype_op::Mux, 0);
@@ -2338,8 +2315,8 @@ TEST(CpropOpSharing, IndexRangeMustBeStructural) {
 
 TEST(CpropOpSharing, DeepCascadeHasLinearGeneratedSize) {
   constexpr int depth = 2048;
-  Mux_graph     f("opshare_cascade", 1, 16, true);
-  auto          a = f.a, b = f.b;
+  Mux_graph f("opshare_cascade", 1, 16, true);
+  auto a = f.a, b = f.b;
   for (int i = 0; i < depth; ++i) {
     const auto wrap = [&](Test_pin value) {
       auto n = f.node(i % 2 ? Ntype_op::Not : Ntype_op::Sum);
@@ -2382,7 +2359,11 @@ TEST(CpropMux, GuardedAccumulationBecomesOneOperator) {
       build_guard_chain(f, op, update_true);
       std::vector<int64_t> expected;
       for (uint64_t mask = 0; mask < 16; ++mask) {
-        for (const auto& [av, bv] : {std::pair{0x5a, 0x21}, std::pair{0xff, 0x0f}, std::pair{0x00, 0x7f}}) {
+        for (const auto& [av, bv] : {
+                 std::pair{0x5a, 0x21},
+                 std::pair{0xff, 0x0f},
+                 std::pair{0x00, 0x7f}
+        }) {
           auto values = f.inputs(mask, av, bv);
           expected.push_back(mux_eval(f.output(), values));
         }
@@ -2395,7 +2376,11 @@ TEST(CpropMux, GuardedAccumulationBecomesOneOperator) {
       EXPECT_EQ(root.inp_pins_snapshot().size(), 5U);
       size_t i = 0;
       for (uint64_t mask = 0; mask < 16; ++mask) {
-        for (const auto& [av, bv] : {std::pair{0x5a, 0x21}, std::pair{0xff, 0x0f}, std::pair{0x00, 0x7f}}) {
+        for (const auto& [av, bv] : {
+                 std::pair{0x5a, 0x21},
+                 std::pair{0xff, 0x0f},
+                 std::pair{0x00, 0x7f}
+        }) {
           auto values = f.inputs(mask, av, bv);
           EXPECT_EQ(mux_eval(f.output(), values), expected[i++]) << mask;
         }
@@ -2412,7 +2397,7 @@ TEST(CpropMux, GuardedAccumulationBecomesOneOperator) {
 // value cell must end stamped, and both outputs keep their values.
 TEST(CpropMux, GuardedAccumulationNeverLeavesAnUnstampedCell) {
   Mux_graph f("guard_const_term", 1, 4);
-  auto      upd = f.node(Ntype_op::Xor);
+  auto upd = f.node(Ntype_op::Xor);
   gu::setup_sink_pid(upd, 0).connect_driver(f.a);
   gu::setup_sink_pid(upd, 0).connect_driver(f.constant(9));
   f.mux(f.controls[0], upd.create_driver_pin(0), f.a).connect_sink(f.graph->get_output_pin("out"));
@@ -2441,9 +2426,9 @@ TEST(CpropMux, GuardedAccumulationNeverLeavesAnUnstampedCell) {
 }  // namespace
 
 TEST(CpropMuxContextSchedule, CompileScheduleDoesNotRegrowPrunedTrees) {
-  Mux_graph  f("context_schedule", 1, 8, false, true);
+  Mux_graph f("context_schedule", 1, 8, false, true);
   const auto e3 = f.eq(f.controls[0], 3), e5 = f.eq(f.controls[0], 5);
-  auto       root = f.mux(e3, f.mux(e3, f.a, f.b), f.mux(e5, f.b, f.a));
+  auto root = f.mux(e3, f.mux(e3, f.a, f.b), f.mux(e5, f.b, f.a));
   root.connect_sink(f.graph->get_output_pin("out"));
   const auto size = [&]() {
     size_t nodes = 0, edges = 0;

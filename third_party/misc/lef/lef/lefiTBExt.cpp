@@ -37,7 +37,7 @@
 BEGIN_LEFDEF_PARSER_NAMESPACE
 
 static char tagName[200] = "CDNDESYS";
-static char tagNum[24]   = "CDNCHKSM";
+static char tagNum[24] = "CDNCHKSM";
 
 time_t lefiCalcTime() {
   // Calculate the number for the given date
@@ -48,14 +48,14 @@ time_t lefiCalcTime() {
   */
   struct tm ts;
 
-  ts.tm_sec   = 0;
-  ts.tm_min   = 0;
-  ts.tm_hour  = 0;
-  ts.tm_mday  = 1;
-  ts.tm_mon   = 5;
-  ts.tm_year  = 1999 - 1900;
-  ts.tm_wday  = 0;
-  ts.tm_yday  = 0;
+  ts.tm_sec = 0;
+  ts.tm_min = 0;
+  ts.tm_hour = 0;
+  ts.tm_mday = 1;
+  ts.tm_mon = 5;
+  ts.tm_year = 1999 - 1900;
+  ts.tm_wday = 0;
+  ts.tm_yday = 0;
   ts.tm_isdst = 0;
 
   /*
@@ -114,7 +114,7 @@ int lefiValidUser() {
 
 char* lefiUser() {
   char* tmpUser = tagName;
-  tmpUser       = tmpUser + 8;
+  tmpUser = tmpUser + 8;
   if (strncmp(tmpUser, "     ", 5) == 0) {
     return ((char*)"Cadence Design Systems");
   }

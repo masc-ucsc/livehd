@@ -40,8 +40,7 @@ bool is_exposable_gate_model(hhds::Graph* model) { return gu::is_pure_comb_body(
 // handles stay valid (the same batch shape proof_prep's clock-cone splice uses).
 // The inliner binds the model by port NAME through the instance's own IO; one it
 // refuses stops the batch with `res.error` set, never a silent skip.
-void splice_batch(hhds::Graph* g, const absl::flat_hash_set<hhds::Class_index>& subs, const Lib_cell_models& sub_lib,
-                  Lib_cell_prep_result& res) {
+void splice_batch(hhds::Graph* g, const absl::flat_hash_set<hhds::Class_index>& subs, const Lib_cell_models& sub_lib, Lib_cell_prep_result& res) {
   std::vector<hhds::Node_class> todo;
   for (auto n : g->body().nodes()) {
     if (gu::type_op_of(n) == Ntype_op::Sub && subs.contains(n.get_class_index())) {
@@ -56,9 +55,7 @@ void splice_batch(hhds::Graph* g, const absl::flat_hash_set<hhds::Class_index>& 
     auto* model = it->second;  // combinational (is_exposable_gate_model): no state to name
     if (!gu::inline_sub_instance(g, inst, "pass.lec", model)) {
       res.error = std::format("lec: cannot splice the latch-enable --lib cell instance '{}' (cell '{}') from its --lib model: {}",
-                              gu::default_instance_name(inst),
-                              model->get_name(),
-                              gu::splice_refusal_reason(inst, model));
+                              gu::default_instance_name(inst), model->get_name(), gu::splice_refusal_reason(inst, model));
       return;
     }
     ++res.spliced;
@@ -125,7 +122,7 @@ Lib_cell_prep_result inline_clock_latch_enable_cells(const Lib_cell_models& sub_
   // node key -> 0 no / 1 yes / 2 on the stack. A cell is recorded when ITS
   // output reaches a clock; every operand is explored (no short-circuit) so a
   // clock-dependent cell behind another operand is found too.
-  absl::flat_hash_map<std::string, uint8_t>                                 memo;
+  absl::flat_hash_map<std::string, uint8_t> memo;
   absl::flat_hash_map<hhds::Graph*, absl::flat_hash_set<hhds::Class_index>> cells;
   auto reaches = [&](auto&& self, const hhds::Occurrence_pin& p, int depth) -> bool {
     if (p.is_invalid() || p.is_const()) {
@@ -134,7 +131,7 @@ Lib_cell_prep_result inline_clock_latch_enable_cells(const Lib_cell_models& sub_
     if (gu::is_graph_input_pin(p)) {
       return clocks.is_clock(p);
     }
-    const auto n  = p.get_master_node();
+    const auto n = p.get_master_node();
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Clock_cell) {
       return true;
@@ -147,8 +144,7 @@ Lib_cell_prep_result inline_clock_latch_enable_cells(const Lib_cell_models& sub_
       // Only a body-less --lib cell (the splice binds its model by port name);
       // a design def with a body is descended by the occurrence walk itself,
       // and anything else stays an opaque boundary.
-      if (!exposable.contains(n.get_subnode_gid()) || n.get_subnode_graph() || n.is_loop_subnode()
-          || sub_lib.contains(n.get_graph()->get_gid())) {
+      if (!exposable.contains(n.get_subnode_gid()) || n.get_subnode_graph() || n.is_loop_subnode() || sub_lib.contains(n.get_graph()->get_gid())) {
         return false;
       }
     }
@@ -157,7 +153,7 @@ Lib_cell_prep_result inline_clock_latch_enable_cells(const Lib_cell_models& sub_
       return m->second == 1;
     }
     memo[key] = 2;
-    bool dep  = false;
+    bool dep = false;
     for (auto sink : n.inp_sorted_pins()) {
       for (auto driver : sink.get_driver_pins()) {
         dep = self(self, driver, depth + 1) || dep;

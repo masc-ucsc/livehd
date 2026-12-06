@@ -38,10 +38,10 @@ Rule_check supported(const Technology& tech, int64_t dbu, const Shape& shape) {
   return {true, {}};
 }
 double width(const Rect& r) { return std::min(r.xh - r.xl, r.yh - r.yl); }
-bool   wrong_way(const Rect& r, const std::string& direction) {
+bool wrong_way(const Rect& r, const std::string& direction) {
   return direction == "HORIZONTAL" ? r.xh - r.xl < r.yh - r.yl : direction == "VERTICAL" && r.xh - r.xl > r.yh - r.yl;
 }
-bool   number(double x) { return std::isfinite(x) && x >= 0; }
+bool number(double x) { return std::isfinite(x) && x >= 0; }
 // LEF58 wrong-direction spacing separates edges perpendicular to the preferred direction, wire ends included.
 // Two such edges conflict when they face each other with a projection longer than PRL (zero when absent).
 // NONEOL exempts a pair in which either edge is shorter than its width.
@@ -50,8 +50,8 @@ bool wrong_direction_conflict(const Metal_spacing& rule, const std::string& dire
   if (!horizontal && direction != "VERTICAL") {
     return false;
   }
-  const auto&  wrong   = *rule.wrong_direction;
-  const double gap     = horizontal ? std::max(a.xl - b.xh, b.xl - a.xh) : std::max(a.yl - b.yh, b.yl - a.yh);
+  const auto& wrong = *rule.wrong_direction;
+  const double gap = horizontal ? std::max(a.xl - b.xh, b.xl - a.xh) : std::max(a.yl - b.yh, b.yl - a.yh);
   const double overlap = horizontal ? std::min(a.yh, b.yh) - std::max(a.yl, b.yl) : std::min(a.xh, b.xh) - std::max(a.xl, b.xl);
   const double edge_a = horizontal ? a.yh - a.yl : a.xh - a.xl, edge_b = horizontal ? b.yh - b.yl : b.xh - b.xl;
   if (gap < 0 || overlap < 0 || overlap <= wrong.prl.value_or(0) * dbu + 1e-9) {
@@ -68,11 +68,11 @@ Rule_check check_metal_rectangle(const Technology& tech, int64_t dbu, const Shap
   if (!result.legal) {
     return result;
   }
-  const auto& layer   = tech.layers.at(shape.layer);
-  const auto& r       = layer.rules;
-  const auto  w       = width(shape.rect);
-  const auto  h       = std::max(shape.rect.xh - shape.rect.xl, shape.rect.yh - shape.rect.yl);
-  const auto  minimum = r.min_width.value_or(layer.width);
+  const auto& layer = tech.layers.at(shape.layer);
+  const auto& r = layer.rules;
+  const auto w = width(shape.rect);
+  const auto h = std::max(shape.rect.xh - shape.rect.xl, shape.rect.yh - shape.rect.yl);
+  const auto minimum = r.min_width.value_or(layer.width);
   if (!number(minimum) || !number(r.area) || (r.max_width && !number(*r.max_width))) {
     return reject("invalid metal width/area rule");
   }
@@ -124,7 +124,7 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
       return result;
     }
   }
-  const auto& r  = tech.layers.at(a.layer).rules;
+  const auto& r = tech.layers.at(a.layer).rules;
 
   if (a.obstruction_rule.has_spacing() || b.obstruction_rule.has_spacing()) {
     double required = 0;
@@ -142,19 +142,16 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
     return reject("different-net metal touches or overlaps");
   }
   const auto rule_width = [dbu](const Shape& shape) {
-    return shape.obstruction_rule.kind == Obstruction_rule::design_rule_width ? shape.obstruction_rule.microns * dbu
-                                                                              : width(shape.rect);
+    return shape.obstruction_rule.kind == Obstruction_rule::design_rule_width ? shape.obstruction_rule.microns * dbu : width(shape.rect);
   };
   const auto max_width = std::max(rule_width(a), rule_width(b));
-  const auto run       = std::max(std::min(a.rect.xh, b.rect.xh) - std::max(a.rect.xl, b.rect.xl),
-                                  std::min(a.rect.yh, b.rect.yh) - std::max(a.rect.yl, b.rect.yl));
-  double     required  = 0;
+  const auto run = std::max(std::min(a.rect.xh, b.rect.xh) - std::max(a.rect.xl, b.rect.xl), std::min(a.rect.yh, b.rect.yh) - std::max(a.rect.yl, b.rect.yl));
+  double required = 0;
   for (const auto& rule : r.spacing) {
     if (!number(rule.distance)) {
       return reject("invalid spacing rule");
     }
-    if (const auto& direction = tech.layers.at(a.layer).direction;
-        rule.wrong_direction && !wrong_way(a.rect, direction) && !wrong_way(b.rect, direction)) {
+    if (const auto& direction = tech.layers.at(a.layer).direction; rule.wrong_direction && !wrong_way(a.rect, direction) && !wrong_way(b.rect, direction)) {
       // Preferred-direction wires still present wrong-direction edges at their ends.
       if (wrong_direction_conflict(rule, direction, a.rect, b.rect, dbu)) {
         return reject("LEF58 wrong-direction spacing");
@@ -168,9 +165,7 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
       if (!number(range[0]) || !number(range[1]) || range[0] > range[1]) {
         return reject("invalid spacing range");
       }
-      const auto matches = [&](const Shape& shape) {
-        return rule_width(shape) >= rule_dbu(range[0], dbu) && rule_width(shape) <= range[1] * dbu + 1e-9;
-      };
+      const auto matches = [&](const Shape& shape) { return rule_width(shape) >= rule_dbu(range[0], dbu) && rule_width(shape) <= range[1] * dbu + 1e-9; };
       if (!matches(a) && !matches(b)) {
         continue;
       }
@@ -194,17 +189,14 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
     }
   }
   for (const auto& table : r.parallel) {
-    if (table.same_mask && a.obstruction_rule.mask && b.obstruction_rule.mask
-        && a.obstruction_rule.mask != b.obstruction_rule.mask) {
+    if (table.same_mask && a.obstruction_rule.mask && b.obstruction_rule.mask && a.obstruction_rule.mask != b.obstruction_rule.mask) {
       continue;
     }
-    if (table.wrong_direction && !wrong_way(a.rect, tech.layers.at(a.layer).direction)
-        && !wrong_way(b.rect, tech.layers.at(b.layer).direction)) {
+    if (table.wrong_direction && !wrong_way(a.rect, tech.layers.at(a.layer).direction) && !wrong_way(b.rect, tech.layers.at(b.layer).direction)) {
       continue;
     }
     if (table.widths.empty() || table.lengths.empty() || table.spacing.size() != table.widths.size()
-        || !std::is_sorted(table.widths.begin(), table.widths.end())
-        || !std::is_sorted(table.lengths.begin(), table.lengths.end())) {
+        || !std::is_sorted(table.widths.begin(), table.widths.end()) || !std::is_sorted(table.lengths.begin(), table.lengths.end())) {
       return reject("invalid parallel-run spacing table");
     }
     for (size_t i = 0; i < table.widths.size(); ++i) {
@@ -238,15 +230,12 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
 namespace {
 // Strict token reader: unknown qualifiers make the entire layer ineligible.
 struct Rect_edge {
-  bool   vertical, positive;
+  bool vertical, positive;
   double coordinate, lo, hi;
 };
 std::array<Rect_edge, 4> edges(const Rect& r) {
   return {
-      {{true, false, r.xl, r.yl, r.yh},
-       {true, true, r.xh, r.yl, r.yh},
-       {false, false, r.yl, r.xl, r.xh},
-       {false, true, r.yh, r.xl, r.xh}}
+      {{true, false, r.xl, r.yl, r.yh}, {true, true, r.xh, r.yl, r.yh}, {false, false, r.yl, r.xl, r.xh}, {false, true, r.yh, r.xl, r.xh}}
   };
 }
 // Keep source identity at the caller. Here we prove only exact geometric
@@ -289,8 +278,7 @@ std::vector<Rect_edge> exposed_edges(const Shape& query, std::span<const Shape> 
         }
         const auto normal_lo = edge.vertical ? cover.rect.xl : cover.rect.yl;
         const auto normal_hi = edge.vertical ? cover.rect.xh : cover.rect.yh;
-        if (edge.positive ? (normal_lo > edge.coordinate || normal_hi <= edge.coordinate)
-                          : (normal_lo >= edge.coordinate || normal_hi < edge.coordinate)) {
+        if (edge.positive ? (normal_lo > edge.coordinate || normal_hi <= edge.coordinate) : (normal_lo >= edge.coordinate || normal_hi < edge.coordinate)) {
           continue;
         }
         const auto lo = std::max(edge.lo, edge.vertical ? cover.rect.yl : cover.rect.xl);
@@ -312,13 +300,12 @@ std::vector<Rect_edge> exposed_edges(const Shape& query, std::span<const Shape> 
       }
     }
   }
-  const auto key
-      = [](const Rect_edge& edge) { return std::tuple{edge.vertical, edge.positive, edge.coordinate, edge.lo, edge.hi}; };
+  const auto key = [](const Rect_edge& edge) { return std::tuple{edge.vertical, edge.positive, edge.coordinate, edge.lo, edge.hi}; };
   std::ranges::sort(exposed, {}, key);
   std::vector<Rect_edge> merged;
   for (const auto& edge : exposed) {
-    if (!merged.empty() && merged.back().vertical == edge.vertical && merged.back().positive == edge.positive
-        && merged.back().coordinate == edge.coordinate && edge.lo <= merged.back().hi) {
+    if (!merged.empty() && merged.back().vertical == edge.vertical && merged.back().positive == edge.positive && merged.back().coordinate == edge.coordinate
+        && edge.lo <= merged.back().hi) {
       merged.back().hi = std::max(merged.back().hi, edge.hi);
     } else {
       merged.push_back(edge);
@@ -349,7 +336,7 @@ bool corner_inside(const Rect& bounds, const Rect& shape) {
 }
 class Property_tokens {
   std::vector<std::string> words_;
-  size_t                   at_ = 0;
+  size_t at_ = 0;
 
 public:
   explicit Property_tokens(const std::string& text) : words_(lef58_tokens(text)) {}
@@ -365,14 +352,14 @@ public:
       throw std::invalid_argument("expected " + word);
     }
   }
-  bool   peek(const std::string& word) const { return at_ < words_.size() && words_[at_] == word; }
+  bool peek(const std::string& word) const { return at_ < words_.size() && words_[at_] == word; }
   double value(bool signed_value = false) {
     if (at_ == words_.size()) {
       throw std::invalid_argument("missing numeric value");
     }
-    const auto& word  = words_[at_++];
-    size_t      used  = 0;
-    const auto  value = std::stod(word, &used);
+    const auto& word = words_[at_++];
+    size_t used = 0;
+    const auto value = std::stod(word, &used);
     if (used != word.size() || !std::isfinite(value) || (!signed_value && value < 0)) {
       throw std::invalid_argument("invalid numeric value");
     }
@@ -396,19 +383,19 @@ bool compile_lef58_metal_property(Metal_rules& rules, const std::string& name, c
     return false;
   }
   std::vector<Parallel_spacing> tables;
-  std::vector<Metal_spacing>    spacing;
-  auto                          min_width = rules.min_width, wrong_width = rules.wrong_way_min_width;
-  auto                          area = rules.area;
+  std::vector<Metal_spacing> spacing;
+  auto min_width = rules.min_width, wrong_width = rules.wrong_way_min_width;
+  auto area = rules.area;
   try {
     while (!tokens.end()) {
       if (name == "LEF58_MINWIDTH") {
         tokens.need("MINWIDTH");
-        const auto w      = tokens.value();
-        auto&      target = tokens.take("WRONGDIRECTION") ? wrong_width : min_width;
-        target            = std::max(target.value_or(0), w);
+        const auto w = tokens.value();
+        auto& target = tokens.take("WRONGDIRECTION") ? wrong_width : min_width;
+        target = std::max(target.value_or(0), w);
       } else if (name == "LEF58_SPACING") {
         tokens.need("SPACING");
-        auto& rule    = spacing.emplace_back();
+        auto& rule = spacing.emplace_back();
         rule.distance = tokens.value();
         tokens.need("WRONGDIRECTION");
         auto& wrong = rule.wrong_direction.emplace();
@@ -427,9 +414,9 @@ bool compile_lef58_metal_property(Metal_rules& rules, const std::string& name, c
       } else {
         tokens.need("SPACINGTABLE");
         tokens.need("PARALLELRUNLENGTH");
-        auto& table           = tables.emplace_back();
+        auto& table = tables.emplace_back();
         table.wrong_direction = tokens.take("WRONGDIRECTION");
-        table.same_mask       = tokens.take("SAMEMASK");
+        table.same_mask = tokens.take("SAMEMASK");
         while (!tokens.peek("WIDTH")) {
           table.lengths.push_back(tokens.value(true));
         }
@@ -454,9 +441,9 @@ bool compile_lef58_metal_property(Metal_rules& rules, const std::string& name, c
   } catch (const std::out_of_range&) {
     return false;
   }
-  rules.min_width           = min_width;
+  rules.min_width = min_width;
   rules.wrong_way_min_width = wrong_width;
-  rules.area                = area;
+  rules.area = area;
   rules.spacing.insert(rules.spacing.end(), spacing.begin(), spacing.end());
   for (auto& table : tables) {
     rules.parallel.push_back(std::move(table));
@@ -471,9 +458,9 @@ Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> 
   return {true, {}};
 }
 Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& fp) : dbu_(fp.dbu) {
-  rules_.clearance_measure  = tech.clearance_measure;
+  rules_.clearance_measure = tech.clearance_measure;
   rules_.manufacturing_grid = tech.manufacturing_grid;
-  rules_.layers             = tech.layers;
+  rules_.layers = tech.layers;
   // Include pin and OBS overrides in broad-phase searches, even when the requested
   // clearance exceeds every spacing rule in the technology layer.
   for (const auto& [master, macro] : tech.macros) {
@@ -484,7 +471,7 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
           throw std::invalid_argument("invalid obstruction spacing on " + shape.layer);
         }
         auto& bound = obstruction_clearance_[shape.layer];
-        bound       = std::max(bound, static_cast<int64_t>(distance));
+        bound = std::max(bound, static_cast<int64_t>(distance));
       }
     });
   }
@@ -505,7 +492,7 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
         }
         for (const auto& text : it->second) {
           Property_tokens t(text);
-          double          keepout = 0;
+          double keepout = 0;
           if (key == "LEF58_SPACING") {
             t.need("SPACING");
             const auto spacing = t.value();
@@ -516,14 +503,14 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
             t.need("ENDTOEND");
             const auto end_to_end = t.value();
             extension.eol.push_back({eol_width, spacing, within, end_to_end});
-            keepout           = std::max({spacing, eol_width, within, end_to_end});
+            keepout = std::max({spacing, eol_width, within, end_to_end});
             extension.lateral = std::max({extension.lateral, spacing, within});
             if (t.take("PARALLELEDGE")) {
               const auto par_space = t.value();
               t.need("WITHIN");
               const auto par_within = t.value();
-              keepout               = std::max({keepout, par_space, par_within});
-              extension.lateral     = std::max({extension.lateral, par_space, par_within});
+              keepout = std::max({keepout, par_space, par_within});
+              extension.lateral = std::max({extension.lateral, par_space, par_within});
             }
             t.finish();
           } else if (key == "LEF58_EOLKEEPOUT") {
@@ -534,7 +521,7 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
             const auto backward = t.value(), side = t.value(), forward = t.value();
             const bool corner_only = t.take("CORNERONLY");
             extension.keepouts.push_back({eol_width, backward, side, forward, corner_only});
-            keepout           = eol_width + backward + side + forward;
+            keepout = eol_width + backward + side + forward;
             extension.lateral = std::max(extension.lateral, side);
             t.finish();
           } else if (key == "LEF58_CORNERSPACING") {
@@ -548,7 +535,7 @@ Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& 
             t.need("SPACING");
             const auto spacing = t.value();
             extension.corner_spacing.push_back(spacing);
-            keepout           = std::max(keepout, spacing);
+            keepout = std::max(keepout, spacing);
             extension.lateral = std::max(extension.lateral, keepout);
             t.finish();
           } else if (key == "LEF58_WIDTHTABLE") {
@@ -612,7 +599,7 @@ std::vector<int64_t> Signal_metal_rules::candidate_widths(const std::string& nam
   std::vector<int64_t> result;
   for (const auto w : widths) {
     const auto value = w * dbu_;
-    const auto dbu   = rounded_dbu(value, 1e-9);
+    const auto dbu = rounded_dbu(value, 1e-9);
     if (!dbu || value <= 0) {
       return {};
     }
@@ -633,13 +620,12 @@ Rule_check Signal_metal_rules::rectangle(const Shape& shape) const {
   if (!result.legal) {
     return result;
   }
-  if (!extension.widths.empty() && std::none_of(extension.widths.begin(), extension.widths.end(), [&](double w) {
-        return std::abs(w * dbu_ - width(shape.rect)) < 1e-9;
-      })) {
+  if (!extension.widths.empty()
+      && std::none_of(extension.widths.begin(), extension.widths.end(), [&](double w) { return std::abs(w * dbu_ - width(shape.rect)) < 1e-9; })) {
     return reject("LEF58 width table");
   }
-  const auto& direction  = rules_.layers.at(shape.layer).direction;
-  const bool  horizontal = direction == "HORIZONTAL";
+  const auto& direction = rules_.layers.at(shape.layer).direction;
+  const bool horizontal = direction == "HORIZONTAL";
   if ((extension.right_way || extension.explicit_tracks) && !horizontal && direction != "VERTICAL") {
     return reject("missing preferred routing direction");
   }
@@ -649,9 +635,9 @@ Rule_check Signal_metal_rules::rectangle(const Shape& shape) const {
     return reject("LEF58 right-way routing required");
   }
   if (extension.explicit_tracks) {
-    const auto axis         = horizontal ? "Y" : "X";
+    const auto axis = horizontal ? "Y" : "X";
     const auto center_twice = std::llround(horizontal ? shape.rect.yl + shape.rect.yh : shape.rect.xl + shape.rect.xh);
-    bool       on_track     = false;
+    bool on_track = false;
     for (const auto& track : extension.tracks) {
       if (track.axis != "X" && track.axis != "Y") {
         return reject("invalid track axis");
@@ -662,9 +648,9 @@ Rule_check Signal_metal_rules::rectangle(const Shape& shape) const {
       if (!track.supported()) {
         return reject("invalid or masked routing tracks");
       }
-      const auto delta   = center_twice - 2 * track.start;
-      const auto period  = 2 * track.step;
-      on_track          |= delta >= 0 && delta % period == 0 && delta / period < track.count;
+      const auto delta = center_twice - 2 * track.start;
+      const auto period = 2 * track.step;
+      on_track |= delta >= 0 && delta % period == 0 && delta / period < track.count;
     }
     if (!on_track) {
       return reject("not on an explicit preferred-direction track");
@@ -673,16 +659,13 @@ Rule_check Signal_metal_rules::rectangle(const Shape& shape) const {
   return {true, {}};
 }
 Rule_check Signal_metal_rules::spacing(const Shape& a, const Shape& b) const { return spacing_with_existing_source(a, b, {}); }
-Rule_check Signal_metal_rules::spacing_with_existing_source(const Shape& a, const Shape& b,
-                                                            const std::function<bool(const Rect&)>& existing_target) const {
+Rule_check Signal_metal_rules::spacing_with_existing_source(const Shape& a, const Shape& b, const std::function<bool(const Rect&)>& existing_target) const {
   return spacing_context(a, b, {}, {}, existing_target);
 }
-Rule_check Signal_metal_rules::spacing_with_union(const Shape& a, const Shape& b, std::span<const Shape> a_union,
-                                                  std::span<const Shape> b_union) const {
+Rule_check Signal_metal_rules::spacing_with_union(const Shape& a, const Shape& b, std::span<const Shape> a_union, std::span<const Shape> b_union) const {
   return spacing_context(a, b, a_union, b_union, {});
 }
-Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, std::span<const Shape> a_union,
-                                               std::span<const Shape>                  b_union,
+Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, std::span<const Shape> a_union, std::span<const Shape> b_union,
                                                const std::function<bool(const Rect&)>& existing_target) const {
   for (const auto* shape : {&a, &b}) {
     const auto it = extensions_.find(shape->layer);
@@ -697,30 +680,24 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
   if (!ordinary.legal) {
     return ordinary;
   }
-  if ((!a_union.empty() && !check_metal_union_context(a, a_union).legal)
-      || (!b_union.empty() && !check_metal_union_context(b, b_union).legal)) {
+  if ((!a_union.empty() && !check_metal_union_context(a, a_union).legal) || (!b_union.empty() && !check_metal_union_context(b, b_union).legal)) {
     return reject("invalid native metal union context");
   }
   if (a.obstruction_rule.has_spacing() || b.obstruction_rule.has_spacing()) {
     return ordinary;
   }
   // Keep the legacy rectangular hot path allocation-free.
-  const auto                       a_rect_edges = edges(a.rect), b_rect_edges = edges(b.rect);
-  const auto                       a_exposed = a_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(a, a_union);
-  const auto                       b_exposed = b_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(b, b_union);
-  const std::span<const Rect_edge> a_edges   = a_union.empty() ? std::span<const Rect_edge>(a_rect_edges) : a_exposed;
-  const std::span<const Rect_edge> b_edges   = b_union.empty() ? std::span<const Rect_edge>(b_rect_edges) : b_exposed;
-  const auto&                      extension = extensions_.at(a.layer);
-  const auto                       directed  = [&](std::span<const Rect_edge> source_edges,
-                            std::span<const Rect_edge>
-                                         target_edges,
-                            const Shape& source_shape,
-                            const Shape& target_shape,
-                            bool         existing_source) -> Rule_check {
-    const auto& target    = target_shape.rect;
-    const auto  end_width = [this](const Shape& shape, const Rect_edge& edge) {
-      return shape.obstruction_rule.kind == Obstruction_rule::design_rule_width ? shape.obstruction_rule.microns * dbu_
-                                                                                                        : edge.hi - edge.lo;
+  const auto a_rect_edges = edges(a.rect), b_rect_edges = edges(b.rect);
+  const auto a_exposed = a_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(a, a_union);
+  const auto b_exposed = b_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(b, b_union);
+  const std::span<const Rect_edge> a_edges = a_union.empty() ? std::span<const Rect_edge>(a_rect_edges) : a_exposed;
+  const std::span<const Rect_edge> b_edges = b_union.empty() ? std::span<const Rect_edge>(b_rect_edges) : b_exposed;
+  const auto& extension = extensions_.at(a.layer);
+  const auto directed = [&](std::span<const Rect_edge> source_edges, std::span<const Rect_edge> target_edges, const Shape& source_shape,
+                            const Shape& target_shape, bool existing_source) -> Rule_check {
+    const auto& target = target_shape.rect;
+    const auto end_width = [this](const Shape& shape, const Rect_edge& edge) {
+      return shape.obstruction_rule.kind == Obstruction_rule::design_rule_width ? shape.obstruction_rule.microns * dbu_ : edge.hi - edge.lo;
     };
     for (const auto& rule : extension.eol) {
       for (const auto& edge : source_edges) {
@@ -736,7 +713,7 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
             continue;
           }
           const bool both_eol = end_width(target_shape, other) < rule_dbu(rule.width, dbu_);
-          const auto within   = both_eol ? 0. : rule_dbu(rule.within, dbu_);
+          const auto within = both_eol ? 0. : rule_dbu(rule.within, dbu_);
           if (std::min(edge.hi + within, other.hi) <= std::max(edge.lo - within, other.lo)) {
             continue;
           }
@@ -755,8 +732,7 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
         if (end_width(source_shape, edge) >= rule_dbu(rule.width, dbu_)) {
           continue;
         }
-        const auto region
-            = edge_region(edge, rule_dbu(rule.backward, dbu_), rule_dbu(rule.forward, dbu_), rule_dbu(rule.side, dbu_));
+        const auto region = edge_region(edge, rule_dbu(rule.backward, dbu_), rule_dbu(rule.forward, dbu_), rule_dbu(rule.side, dbu_));
         if (rule.corner_only ? corner_inside(region, target) : region.overlaps(target)) {
           if (existing_source && existing_target && existing_target(region.intersection(target))) {
             continue;
@@ -799,19 +775,17 @@ int64_t Signal_metal_rules::obstruction_clearance(const std::string& layer) cons
 std::optional<int64_t> Signal_metal_rules::clearance(const std::string& name) const {
   const auto extension = extensions_.find(name);
   if (extension == extensions_.end() || !extension->second.error.empty()
-      || !supported(rules_,
-                    dbu_,
+      || !supported(rules_, dbu_,
                     {
-                        name,
-                        {0, 0, 1, 1}
+                        name, {0, 0, 1, 1}
   })
               .legal) {
     return {};
   }
   const auto& rules = rules_.layers.at(name).rules;
-  double      bound = 0;
-  bool        valid = true;
-  const auto  add   = [&](double v) {
+  double bound = 0;
+  bool valid = true;
+  const auto add = [&](double v) {
     if (!number(v) || v * dbu_ > std::numeric_limits<int32_t>::max()) {
       valid = false;
     } else {
@@ -821,8 +795,7 @@ std::optional<int64_t> Signal_metal_rules::clearance(const std::string& name) co
   add(extension->second.query_radius);
   for (const auto& spacing : rules.spacing) {
     add(spacing.distance);
-    if (spacing.range
-        && (!number((*spacing.range)[0]) || !number((*spacing.range)[1]) || (*spacing.range)[0] > (*spacing.range)[1])) {
+    if (spacing.range && (!number((*spacing.range)[0]) || !number((*spacing.range)[1]) || (*spacing.range)[0] > (*spacing.range)[1])) {
       valid = false;
     }
     if (spacing.eol) {
@@ -839,8 +812,7 @@ std::optional<int64_t> Signal_metal_rules::clearance(const std::string& name) co
   }
   for (const auto& table : rules.parallel) {
     if (table.widths.empty() || table.lengths.empty() || table.spacing.size() != table.widths.size()
-        || !std::is_sorted(table.widths.begin(), table.widths.end())
-        || !std::is_sorted(table.lengths.begin(), table.lengths.end())) {
+        || !std::is_sorted(table.widths.begin(), table.widths.end()) || !std::is_sorted(table.lengths.begin(), table.lengths.end())) {
       valid = false;
     }
     for (auto v : table.widths) {
@@ -879,7 +851,7 @@ std::optional<int64_t> Signal_metal_rules::lateral_reach(const std::string& name
     return {};
   }
   const auto& rules = rules_.layers.at(name).rules;
-  double      bound = extensions_.at(name).lateral;
+  double bound = extensions_.at(name).lateral;
   for (const auto& spacing : rules.spacing) {
     bound = std::max(bound, spacing.distance);
     if (spacing.eol) {
@@ -916,11 +888,11 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
   using Interval = std::pair<double, double>;
   struct Edge {
     Interval span;
-    int      delta;
+    int delta;
   };
   std::map<double, std::vector<Edge>> events;
-  Rect                                bounds{};
-  bool                                seeded = false;
+  Rect bounds{};
+  bool seeded = false;
   for (const auto& r : metal) {
     if (r.empty()) {
       continue;
@@ -938,14 +910,14 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
     });
   }
   struct Gap {
-    Rect        box;
+    Rect box;
     long double area;
-    bool        exterior;
+    bool exterior;
   };
-  Index_union_find        components;
-  std::vector<Gap>        gaps;
+  Index_union_find components;
+  std::vector<Gap> gaps;
   std::map<Interval, int> active;
-  std::vector<size_t>     prev;
+  std::vector<size_t> prev;
   for (auto it = events.begin(); it != events.end(); ++it) {
     for (const auto& edge : it->second) {
       if ((active[edge.span] += edge.delta) == 0) {
@@ -956,18 +928,17 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
     if (next == events.end()) {
       break;
     }
-    const auto          xl = it->first, xh = next->first;
+    const auto xl = it->first, xh = next->first;
     std::vector<size_t> current;
-    size_t              j   = 0;
-    const auto          gap = [&](double yl, double yh) {
+    size_t j = 0;
+    const auto gap = [&](double yl, double yh) {
       if (yl >= yh) {
         return;
       }
       const auto id = components.add();
       gaps.push_back({
           {xl, yl, xh, yh},
-          static_cast<long double>(xh - xl) * (yh - yl),
-          xl == bounds.xl || xh == bounds.xh || yl == bounds.yl || yh == bounds.yh
+          static_cast<long double>(xh - xl) * (yh - yl), xl == bounds.xl || xh == bounds.xh || yl == bounds.yl || yh == bounds.yh
       });
       current.push_back(id);
       while (j < prev.size() && gaps[prev[j]].box.yh <= yl) {
@@ -988,8 +959,8 @@ std::vector<Rect> small_enclosed_areas(std::span<const Rect> metal, long double 
   for (size_t i = 0; i < gaps.size(); ++i) {
     const auto root = components.find(i);
     if (root != i) {
-      gaps[root].area     += gaps[i].area;
-      gaps[root].box       = gaps[root].box.hull(gaps[i].box);
+      gaps[root].area += gaps[i].area;
+      gaps[root].box = gaps[root].box.hull(gaps[i].box);
       gaps[root].exterior |= gaps[i].exterior;
     }
   }
@@ -1016,18 +987,18 @@ void check_routed_pin_rules(const Technology& tech, const Floorplan& fp,
   if (layers.empty()) {
     return;
   }
-  const Signal_metal_rules       rules(tech, fp);
-  const auto                     index = routing_occupancy(tech, fp, fp.dbu, {}, nullptr, Signal_wires::include, layers);
+  const Signal_metal_rules rules(tech, fp);
+  const auto index = routing_occupancy(tech, fp, fp.dbu, {}, nullptr, Signal_wires::include, layers);
   std::map<std::string, int64_t> width_bounds;
   for (size_t i = 0; i < index.size(); ++i) {
-    const auto  pin   = index.at(i);
+    const auto pin = index.at(i);
     const auto& shape = pin.shape;
-    const auto& rule  = shape.obstruction_rule;
+    const auto& rule = shape.obstruction_rule;
     if (!rule.pin_rule) {
       continue;
     }
     const bool is_cut = tech.cut_layers.contains(shape.layer);
-    int64_t    reach  = 0;
+    int64_t reach = 0;
     if (rule.has_spacing()) {
       reach = rule.spacing_dbu(fp.dbu);
     } else {

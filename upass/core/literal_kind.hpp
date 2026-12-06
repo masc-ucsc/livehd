@@ -1,7 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-#include "kind.hpp"
 #include "hlop/dlop.hpp"
+#include "kind.hpp"
 
 namespace upass {
 // A one-bit wildcard is compatible with both Bool and integer; its Dlop alone

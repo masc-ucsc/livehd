@@ -14,7 +14,6 @@ namespace livehd::liberty {
 // file cannot be read. A reader that only looks for cells or header fields
 // should not call this on a whole library: liberty_stream.hpp reads it without
 // holding it.
-std::optional<std::string> read_liberty_file(const std::string& path,
-                                             std::size_t        max_bytes = std::numeric_limits<std::size_t>::max());
+std::optional<std::string> read_liberty_file(const std::string& path, std::size_t max_bytes = std::numeric_limits<std::size_t>::max());
 
 }  // namespace livehd::liberty

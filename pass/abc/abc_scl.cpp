@@ -45,24 +45,19 @@ namespace fs = std::filesystem;
 
 constexpr std::string_view kMagic = "lhd-scl1";  // 8 bytes, then the image size, its FNV-1a, the image
 
-std::mutex                       g_mutex;
+std::mutex g_mutex;
 std::map<std::string, Scl_image> g_held;  // by identity()
 
 // Which library, and which code read it: the file (its path, size and time of last write), the view pass/liberty
 // writes of it, ABC and pass/abc (the mapper salt), and the image format.
 std::string identity(const std::string& library) {
   std::error_code ec;
-  const auto      path  = fs::weakly_canonical(library, ec);
-  const auto      size  = fs::file_size(library, ec);
-  const auto      size2 = ec ? uintmax_t{0} : size;
-  const auto      time  = fs::last_write_time(library, ec);
-  const auto      time2 = ec ? int64_t{0} : static_cast<int64_t>(time.time_since_epoch().count());
-  return std::format("{}|{}|{}|{:016x}|{}|{}",
-                     path.empty() ? library : path.string(),
-                     size2,
-                     time2,
-                     kAbcSrcSalt,
-                     livehd::liberty::kAbcViewVersion,
+  const auto path = fs::weakly_canonical(library, ec);
+  const auto size = fs::file_size(library, ec);
+  const auto size2 = ec ? uintmax_t{0} : size;
+  const auto time = fs::last_write_time(library, ec);
+  const auto time2 = ec ? int64_t{0} : static_cast<int64_t>(time.time_since_epoch().count());
+  return std::format("{}|{}|{}|{:016x}|{}|{}", path.empty() ? library : path.string(), size2, time2, kAbcSrcSalt, livehd::liberty::kAbcViewVersion,
                      ABC_SCL_CUR_VERSION);
 }
 
@@ -72,11 +67,10 @@ fs::path cache_file(const std::string& cache_dir, const std::string& id) {
 
 Scl_image read_cache(const fs::path& file) {
   std::ifstream in(file, std::ios::binary);
-  char          magic[8];
-  uint64_t      size = 0, sum = 0;
-  if (!in.read(magic, sizeof magic) || std::string_view(magic, sizeof magic) != kMagic
-      || !in.read(reinterpret_cast<char*>(&size), sizeof size) || !in.read(reinterpret_cast<char*>(&sum), sizeof sum)
-      || size == 0 || size > INT_MAX) {
+  char magic[8];
+  uint64_t size = 0, sum = 0;
+  if (!in.read(magic, sizeof magic) || std::string_view(magic, sizeof magic) != kMagic || !in.read(reinterpret_cast<char*>(&size), sizeof size)
+      || !in.read(reinterpret_cast<char*>(&sum), sizeof sum) || size == 0 || size > INT_MAX) {
     return nullptr;
   }
   auto image = std::make_shared<std::string>(size, '\0');
@@ -94,7 +88,7 @@ void write_cache(const fs::path& file, const std::string& image) {
   // Another lhd process may write the same image: publish it with a rename.
   const auto partial = fs::path(file.string() + std::format(".{}.tmp", ::getpid()));
   {
-    std::ofstream  out(partial, std::ios::binary | std::ios::trunc);
+    std::ofstream out(partial, std::ios::binary | std::ios::trunc);
     const uint64_t size = image.size(), sum = livehd::hash_util::fnv1a64(image);
     out.write(kMagic.data(), static_cast<std::streamsize>(kMagic.size()));
     out.write(reinterpret_cast<const char*>(&size), sizeof size);
@@ -118,7 +112,7 @@ Scl_image build(const std::string& library, const std::string& cache_dir, const 
   if (!cache_dir.empty()) {
     fs::create_directories(cache_dir, ec);
   }
-  const auto dir  = cache_dir.empty() || ec ? fs::temp_directory_path(ec) : fs::path(cache_dir);
+  const auto dir = cache_dir.empty() || ec ? fs::temp_directory_path(ec) : fs::path(cache_dir);
   const auto view = dir / std::format("abc_view_{}_{:016x}.lib", ::getpid(), livehd::hash_util::fnv1a64(id));
   struct Remove {
     const fs::path& path;
@@ -146,7 +140,7 @@ Scl_image build(const std::string& library, const std::string& cache_dir, const 
 
 Scl_image scl_image_of_file(const std::string& path, std::string& why) {
   std::string name = path;  // ABC rewrites the name in place
-  auto*       tree = Scl_LibertyParse(name.data(), 0);
+  auto* tree = Scl_LibertyParse(name.data(), 0);
   if (tree == nullptr) {
     why = "the file is empty or cannot be opened";
     return nullptr;
@@ -164,7 +158,7 @@ Scl_image scl_image_of_file(const std::string& path, std::string& why) {
 }
 
 Scl_image scl_image(const std::string& library, const std::string& cache_dir, std::string& why) {
-  const auto             id = identity(library);
+  const auto id = identity(library);
   // One reader at a time: a lane that asks while another reads the library waits for that image.
   const std::scoped_lock lock(g_mutex);
   if (const auto it = g_held.find(id); it != g_held.end()) {
@@ -188,9 +182,9 @@ Scl_image scl_image(const std::string& library, const std::string& cache_dir, st
 }
 
 uint64_t scl_image_bytes(const std::string& library) {
-  const auto             id = identity(library);
+  const auto id = identity(library);
   const std::scoped_lock lock(g_mutex);
-  const auto             it = g_held.find(id);
+  const auto it = g_held.find(id);
   return it == g_held.end() ? 0 : it->second->size();
 }
 
@@ -203,8 +197,8 @@ bool load_scl(void* frame_ptr, const std::string& image, const std::string& libr
   // Abc_SclReadLiberty after its reader: the library of the image, named after the Liberty, in ps and fF.
   Vec_Str_t view;
   view.nCap = view.nSize = static_cast<int>(image.size());
-  view.pArray            = const_cast<char*>(image.data());  // read, never written
-  auto* lib              = Abc_SclReadFromStr(&view);
+  view.pArray = const_cast<char*>(image.data());  // read, never written
+  auto* lib = Abc_SclReadFromStr(&view);
   if (lib == nullptr) {
     why = "ABC rejected the library image";
     return false;

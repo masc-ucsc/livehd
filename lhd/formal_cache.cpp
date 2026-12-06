@@ -148,7 +148,7 @@ Verdict_cache::Verdict_cache(std::string workdir, uint64_t salt) : workdir_(std:
 
 std::optional<Cached_verdict> Verdict_cache::lookup(const std::string& key) {
   std::lock_guard lock(mutex_);
-  auto            it = verdicts_.find(key);
+  auto it = verdicts_.find(key);
   if (it == verdicts_.end()) {
     return std::nullopt;
   }
@@ -159,13 +159,13 @@ std::optional<Cached_verdict> Verdict_cache::lookup(const std::string& key) {
 void Verdict_cache::insert(const std::string& key, Cached_verdict v) {
   std::lock_guard lock(mutex_);
   verdicts_[key] = std::move(v);
-  dirty_         = true;
+  dirty_ = true;
   ++stores_;
 }
 
 std::optional<Strategy_hint> Verdict_cache::hint(const std::string& entity) const {
   std::lock_guard lock(mutex_);
-  auto            it = hints_.find(entity);
+  auto it = hints_.find(entity);
   if (it == hints_.end()) {
     return std::nullopt;
   }
@@ -175,12 +175,12 @@ std::optional<Strategy_hint> Verdict_cache::hint(const std::string& entity) cons
 void Verdict_cache::set_hint(const std::string& entity, Strategy_hint h) {
   std::lock_guard lock(mutex_);
   hints_[entity] = std::move(h);
-  dirty_         = true;
+  dirty_ = true;
 }
 
 std::optional<Pair_hint> Verdict_cache::pair_hint(const std::string& entity) const {
   std::lock_guard lock(mutex_);
-  auto            it = pair_hints_.find(entity);
+  auto it = pair_hints_.find(entity);
   if (it == pair_hints_.end()) {
     return std::nullopt;
   }
@@ -190,7 +190,7 @@ std::optional<Pair_hint> Verdict_cache::pair_hint(const std::string& entity) con
 void Verdict_cache::set_pair_hint(const std::string& entity, Pair_hint h) {
   std::lock_guard lock(mutex_);
   pair_hints_[entity] = std::move(h);
-  dirty_              = true;
+  dirty_ = true;
 }
 
 void Verdict_cache::clear_pair_hint(const std::string& entity) {
@@ -202,7 +202,7 @@ void Verdict_cache::clear_pair_hint(const std::string& entity) {
 
 bool Verdict_cache::skip_budget_exhausted(const std::string& key, int budget_units) const {
   std::lock_guard lock(mutex_);
-  auto            it = budget_ledger_.find(key);
+  auto it = budget_ledger_.find(key);
   if (it == budget_ledger_.end()) {
     return false;
   }
@@ -266,15 +266,9 @@ void Verdict_cache::save() const {
   out += std::format("  \"salt\": \"{:016x}\",\n", salt_);
   out += "  \"verdicts\": {\n";
   for (size_t i = 0; i < vkeys.size(); ++i) {
-    const auto& v  = verdicts_.at(vkeys[i]);
-    out           += std::format("    \"{}\": {{\"engine\": \"{}\", \"detail\": \"{}\", \"ms\": {}, \"bounded\": {}{}}}{}\n",
-                                 esc(vkeys[i]),
-                                 esc(v.engine),
-                                 esc(v.detail),
-                                 v.elapsed_ms,
-                                 v.bounded,
-                                 v.bounded ? std::format(", \"depth\": {}", v.depth) : std::string{},
-                                 i + 1 < vkeys.size() ? "," : "");
+    const auto& v = verdicts_.at(vkeys[i]);
+    out += std::format("    \"{}\": {{\"engine\": \"{}\", \"detail\": \"{}\", \"ms\": {}, \"bounded\": {}{}}}{}\n", esc(vkeys[i]), esc(v.engine), esc(v.detail),
+                       v.elapsed_ms, v.bounded, v.bounded ? std::format(", \"depth\": {}", v.depth) : std::string{}, i + 1 < vkeys.size() ? "," : "");
   }
   out += "  },\n";
   out += "  \"budget_exhausted\": {\n";
@@ -286,25 +280,17 @@ void Verdict_cache::save() const {
     }
     std::sort(tkeys.begin(), tkeys.end());
     for (size_t i = 0; i < tkeys.size(); ++i) {
-      const auto& a  = budget_ledger_.at(tkeys[i]);
-      out           += std::format("    \"{}\": {{\"cause\": \"{}\", \"work_budget\": {}, \"spent_work_ticks\": {}}}{}\n",
-                         esc(tkeys[i]),
-                         kBudgetLedgerCause,
-                         a.work_budget,
-                         a.spent_work,
-                         i + 1 < tkeys.size() ? "," : "");
+      const auto& a = budget_ledger_.at(tkeys[i]);
+      out += std::format("    \"{}\": {{\"cause\": \"{}\", \"work_budget\": {}, \"spent_work_ticks\": {}}}{}\n", esc(tkeys[i]), kBudgetLedgerCause,
+                         a.work_budget, a.spent_work, i + 1 < tkeys.size() ? "," : "");
     }
   }
   out += "  },\n";
   out += "  \"hints\": {\n";
   for (size_t i = 0; i < hkeys.size(); ++i) {
-    const auto& h  = hints_.at(hkeys[i]);
-    out            += std::format("    \"{}\": {{\"engine\": \"{}\", \"split\": \"{}\", \"ms\": {}}}{}\n",
-                                  esc(hkeys[i]),
-                                  esc(h.engine),
-                                  esc(h.split),
-                                  h.elapsed_ms,
-                                  i + 1 < hkeys.size() ? "," : "");
+    const auto& h = hints_.at(hkeys[i]);
+    out += std::format("    \"{}\": {{\"engine\": \"{}\", \"split\": \"{}\", \"ms\": {}}}{}\n", esc(hkeys[i]), esc(h.engine), esc(h.split), h.elapsed_ms,
+                       i + 1 < hkeys.size() ? "," : "");
   }
   out += "  },\n";
   out += "  \"pair_hints\": {\n";

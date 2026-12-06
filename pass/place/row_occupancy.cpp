@@ -29,17 +29,20 @@ std::vector<Row_gaps> unoccupied_rows(const physical::Technology& tech, const ph
       }
       continue;
     }
-    auto rect = physical::placed_rect(m,c.place,fp.dbu,{-m.origin_x,-m.origin_y,m.width-m.origin_x,m.height-m.origin_y});
+    auto rect = physical::placed_rect(m, c.place, fp.dbu, {-m.origin_x, -m.origin_y, m.width - m.origin_x, m.height - m.origin_y});
     if (m.klass.starts_with("CORE")) {
-      if (padding_sites && !fixed_physical_cell(c,m)) {
-        const auto pad=std::llround(tech.sites.at(m.site).width*fp.dbu)*padding_sites;
-        rect.xl-=pad;
-        rect.xh+=pad;
+      if (padding_sites && !fixed_physical_cell(c, m)) {
+        const auto pad = std::llround(tech.sites.at(m.site).width * fp.dbu) * padding_sites;
+        rect.xl -= pad;
+        rect.xh += pad;
       }
-    } else if (physical::placement_mask(c,tech)==physical::Placement_mask::none) {
-      rect.xl-=halo_x; rect.xh+=halo_x; rect.yl-=halo_y; rect.yh+=halo_y;
+    } else if (physical::placement_mask(c, tech) == physical::Placement_mask::none) {
+      rect.xl -= halo_x;
+      rect.xh += halo_x;
+      rect.yl -= halo_y;
+      rect.yh += halo_y;
     }
-    reserve_gaps(rows,rect);
+    reserve_gaps(rows, rect);
   }
   // DEF placement blockages are already in die coordinates. Reserving their
   // union directly also permits a clock handoff carrying snapshot routing NDRs.
@@ -53,14 +56,14 @@ std::vector<Row_gaps> unoccupied_rows(const physical::Technology& tech, const ph
   return rows;
 }
 
-std::optional<Ann_place> closest_free_site(const physical::Floorplan& fp, const std::vector<Row_gaps>& rows,
-                                           const physical::Macro& master, double cx, double cy, unsigned padding_sites) {
+std::optional<Ann_place> closest_free_site(const physical::Floorplan& fp, const std::vector<Row_gaps>& rows, const physical::Macro& master, double cx,
+                                           double cy, unsigned padding_sites) {
   const auto width = std::llround(master.width * fp.dbu), height = std::llround(master.height * fp.dbu);
   if (width <= 0 || height <= 0 || !std::isfinite(cx) || !std::isfinite(cy)) {
     return {};
   }
   Ann_place pose;
-  double    best = std::numeric_limits<double>::infinity();
+  double best = std::numeric_limits<double>::infinity();
   size_t best_row = rows.size();
   auto above = std::ranges::lower_bound(rows, cy, {}, &Row_gaps::y);
   auto below = above;
@@ -83,16 +86,16 @@ std::optional<Ann_place> closest_free_site(const physical::Floorplan& fp, const 
       if (hi - lo < sites) {
         return false;
       }
-      const auto site     = std::clamp<int64_t>(aim, lo, hi - sites);
-      const auto x        = row.x + site * row.step;
+      const auto site = std::clamp<int64_t>(aim, lo, hi - sites);
+      const auto x = row.x + site * row.step;
       const auto distance = std::abs(x - cx) + std::abs(row.y - cy);
-      const auto index    = size_t(it - rows.begin());
+      const auto index = size_t(it - rows.begin());
       if (distance < best || (distance == best && (index < best_row || (index == best_row && x < pose.x)))) {
-        best             = distance;
-        best_row         = index;
-        pose             = Ann_place(x, row.y, width, height);
+        best = distance;
+        best_row = index;
+        pose = Ann_place(x, row.y, width, height);
         pose.orientation = source.orientation;
-        pose.status      = physical::Status::PLACED;
+        pose.status = physical::Status::PLACED;
       }
       return true;
     };
@@ -138,11 +141,11 @@ void subtract_gaps(std::map<int64_t, int64_t>& gaps, int64_t lo, int64_t hi) {
 }
 
 std::vector<Row_gaps> row_gaps(const ph::Technology& tech, const ph::Floorplan& fp, std::string_view owner) {
-  const auto            fail = [&](const char* what) { throw std::invalid_argument(std::string(owner) + what); };
+  const auto fail = [&](const char* what) { throw std::invalid_argument(std::string(owner) + what); };
   std::vector<Row_gaps> rows;
   for (size_t i = 0; i < fp.rows.size(); ++i) {
-    const auto& r    = fp.rows[i];
-    const auto  site = tech.sites.find(r.site);
+    const auto& r = fp.rows[i];
+    const auto site = tech.sites.find(r.site);
     if (site == tech.sites.end() || r.count <= 0 || r.step <= 0) {
       fail(" requires valid row sites");
     }
@@ -206,9 +209,7 @@ void reserve_gaps(std::vector<Row_gaps>& rows, const ph::Rect& b) {
   }
 }
 
-bool fixed_physical_cell(const ph::Component& c, const ph::Macro& m) {
-  return fixed(c.place) && (m.klass == "CORE WELLTAP" || m.klass == "CORE SPACER");
-}
+bool fixed_physical_cell(const ph::Component& c, const ph::Macro& m) { return fixed(c.place) && (m.klass == "CORE WELLTAP" || m.klass == "CORE SPACER"); }
 
 Frame_role frame_role(const ph::Technology& tech, const ph::Component& c) {
   if (ph::placement_mask(c, tech) == ph::Placement_mask::soft) {
@@ -253,21 +254,20 @@ ph::Rect padded_rect(const ph::Technology& tech, const ph::Component& c, unsigne
   if (site == tech.sites.end()) {
     throw std::invalid_argument("fixed CORE cell has no site");
   }
-  auto         b    = Capacity_bins::footprint(c.place);
-  const double pad  = padding_sites * site->second.width * tech.dbu;
-  b.xl             -= pad;
-  b.xh             += pad;
+  auto b = Capacity_bins::footprint(c.place);
+  const double pad = padding_sites * site->second.width * tech.dbu;
+  b.xl -= pad;
+  b.xh += pad;
   return b;
 }
 
-Row_occupancy row_occupancy(const ph::Technology& tech, const ph::Floorplan& fp, const Occupancy_controls& controls,
-                            std::string_view owner, bool hard_exclusions,
-                            const std::function<void(size_t bin, size_t row, double area)>& on_capacity) {
+Row_occupancy row_occupancy(const ph::Technology& tech, const ph::Floorplan& fp, const Occupancy_controls& controls, std::string_view owner,
+                            bool hard_exclusions, const std::function<void(size_t bin, size_t row, double area)>& on_capacity) {
   Row_occupancy occupancy;
-  auto&         rows = occupancy.rows;
-  auto&         grid = occupancy.grid;
-  rows               = row_gaps(tech, fp, owner);
-  grid               = Capacity_bins(gaps_extent(rows), controls.bins_x, controls.bins_y);
+  auto& rows = occupancy.rows;
+  auto& grid = occupancy.grid;
+  rows = row_gaps(tech, fp, owner);
+  grid = Capacity_bins(gaps_extent(rows), controls.bins_x, controls.bins_y);
   occupancy.roles.reserve(fp.components.size());
   for (const auto& c : fp.components) {
     occupancy.roles.push_back(frame_role(tech, c));

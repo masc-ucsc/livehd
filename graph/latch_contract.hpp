@@ -92,14 +92,14 @@ enum class Net_role : uint8_t {
 };
 
 struct Commit_class {
-  hhds::Pin_class net;                     // root net; invalid iff `implicit_clock`
-  bool            rising         = false;  // true = commits on the net's RISE
-  Net_role        role           = Net_role::Data;
+  hhds::Pin_class net;  // root net; invalid iff `implicit_clock`
+  bool rising = false;  // true = commits on the net's RISE
+  Net_role role = Net_role::Data;
   // A `reg x = 0` with no `clock_pin` driver commits on the MODULE's implicit
   // clock. That is a real commit class, not an unresolvable cone — returning
   // nullopt for it (the pre-M8 behavior) hid the single most common state
   // element in the tree from every consumer of this analysis.
-  bool            implicit_clock = false;
+  bool implicit_clock = false;
 
   // Stable identity of the committing (net, edge) pair, for grouping elements
   // into slots. Derived STRUCTURALLY — never from a nid or traversal order —
@@ -128,14 +128,14 @@ public:
   // clock ports that every instantiation site ties to ONE net.
   explicit Design_clocks(hhds::Graph* g, bool hier = false, const ankerl::unordered_dense::set<hhds::Gid>* opaque = nullptr);
 
-  [[nodiscard]] bool   is_clock(const hhds::Pin_class& root) const;
-  [[nodiscard]] bool   is_clock(const hhds::Occurrence_pin& root) const;
+  [[nodiscard]] bool is_clock(const hhds::Pin_class& root) const;
+  [[nodiscard]] bool is_clock(const hhds::Occurrence_pin& root) const;
   [[nodiscard]] size_t n_clock_inputs() const { return input_names_.size(); }
   // A graph input some flop clocks on (no name heuristic): with no flop at all
   // this is never true, which is when only an input literally named `clock`
   // is the simulator's clock (Cgen_sim::clock_input_of, the color planner).
   [[nodiscard]] bool is_flop_clock_input(std::string_view name) const { return input_names_.contains(std::string(name)); }
-  [[nodiscard]] bool   has_implicit_clock() const { return implicit_clock_; }
+  [[nodiscard]] bool has_implicit_clock() const { return implicit_clock_; }
 
   // Conventional clock spelling, token-wise (`clk`, `clock`, `core_clk`,
   // `clk_2x`). Public so the M8 pass and any future consumer share ONE notion.
@@ -155,9 +155,9 @@ private:
     return {g == nullptr ? hhds::Gid_invalid : g->get_gid(), static_cast<uint64_t>(p.get_class_index().value)};
   }
 
-  absl::flat_hash_set<Root_key>    roots_;
+  absl::flat_hash_set<Root_key> roots_;
   absl::flat_hash_set<std::string> input_names_;
-  bool                             implicit_clock_ = false;
+  bool implicit_clock_ = false;
 };
 
 // Root of a CONTROL cone (a `clock_pin` driver, or a latch's `enable`) plus the
@@ -175,22 +175,22 @@ private:
 // instance boundaries under a hierarchical walk.
 struct Control_root {
   hhds::Pin_class net;
-  bool            inverted = false;
+  bool inverted = false;
 };
 struct Occurrence_control_root {
   hhds::Occurrence_pin net;
-  bool                 inverted = false;
+  bool inverted = false;
 };
 // `stop_at_clock_cell` leaves a `Clock_cell` as the root instead of
 // canonicalizing through it to the reference clock -- what a caller that must
 // visit every cell of a GATE CHAIN needs (each cell carries its own enable).
-[[nodiscard]] Control_root            control_root(hhds::Pin_class p, bool stop_at_clock_cell = false);
+[[nodiscard]] Control_root control_root(hhds::Pin_class p, bool stop_at_clock_cell = false);
 [[nodiscard]] Occurrence_control_root control_root(hhds::Occurrence_pin p, bool stop_at_clock_cell = false);
 
 // Hierarchy-aware driver of a named sink. `get_driver_of_sink_name` is
 // class-local and stops at a sub's GraphIO pin; `inp_edges()` resolves across
 // the instance boundary, which is what a flop deep in an instance needs.
-[[nodiscard]] hhds::Pin_class      sink_driver_hier(const hhds::Node_class& n, std::string_view sink_name);
+[[nodiscard]] hhds::Pin_class sink_driver_hier(const hhds::Node_class& n, std::string_view sink_name);
 [[nodiscard]] hhds::Occurrence_pin sink_driver_hier(const hhds::Occurrence_node& n, std::string_view sink_name);
 
 // A recognized INTEGRATED CLOCK GATE cone: `<clock> & <enables...>` driving a
@@ -204,15 +204,15 @@ struct Occurrence_control_root {
 // So the right move is to recognize the pattern and rewrite it into the enable,
 // which is what the encoder already models natively.
 struct Icg_cone {
-  hhds::Pin_class              clock;                   // the clock operand, resolved to its root
-  bool                         clock_inverted = false;  // `~clk & en` gates the FALLING edge
-  std::vector<hhds::Pin_class> enables;                 // the remaining operands (constants excluded)
+  hhds::Pin_class clock;                 // the clock operand, resolved to its root
+  bool clock_inverted = false;           // `~clk & en` gates the FALLING edge
+  std::vector<hhds::Pin_class> enables;  // the remaining operands (constants excluded)
   // 2^N clock division. v1 only ever produces 1; a `Clock_cell` carrying any
   // other value is refused BY NAME at every lowering rather than approximated,
   // because a divider's INITIAL PHASE has to become part of its identity or two
   // 180-degrees-apart div-by-2s compare equal -- the clock-blindness
   // false-PROVEN class these guards exist to stop.
-  int                          div = 1;
+  int div = 1;
 };
 
 // Decode `clock_pin`'s driver as an ICG cone, or nullopt when it is not one.
@@ -284,7 +284,7 @@ struct Icg_def_match {
   // reference FALL, which is observable: `phase_clock_gate_invert`'s enable is a
   // register that commits at the rise, so sampling it pre-rise reads the
   // previous period's value -- a wrong verdict, not an UNKNOWN.
-  bool            invert = false;
+  bool invert = false;
 };
 [[nodiscard]] std::optional<Icg_def_match> match_icg_def(hhds::Graph* def);
 
@@ -311,8 +311,7 @@ struct Icg_def_match {
 // an instance (a mapped netlist's cells are bodyless declarations whose models
 // live in a separate `--lib` library); nullptr from it falls back to the
 // instance's own definition. Returns the number of cells materialized.
-[[nodiscard]] int materialize_clock_cells(hhds::Graph* g, std::string_view from_pass,
-                                          const std::function<bool(const hhds::Graph*)>&               is_boxed    = {},
+[[nodiscard]] int materialize_clock_cells(hhds::Graph* g, std::string_view from_pass, const std::function<bool(const hhds::Graph*)>& is_boxed = {},
                                           const std::function<hhds::Graph*(const hhds::Node_class&)>& resolve_def = {});
 
 // The same recognition for a gate spelled INLINE in `g`'s own body: a register
@@ -335,7 +334,7 @@ struct Icg_def_match {
 // `enable`), `din` -- a graph input, a const, or a residual value mux with no
 // Q arm -- IS the through-value and is returned as-is. Invalid only when `n`
 // is not a latch or a hold mux has no non-Q arm (fail closed).
-[[nodiscard]] hhds::Pin_class      latch_transparent_arm(const hhds::Node_class& n);
+[[nodiscard]] hhds::Pin_class latch_transparent_arm(const hhds::Node_class& n);
 [[nodiscard]] hhds::Occurrence_pin latch_transparent_arm(const hhds::Occurrence_node& n);
 
 // A WIDE latch the reader bit-blasted: every bit is its own 1-bit latch whose
@@ -353,8 +352,8 @@ struct Icg_def_match {
 // provable hold mux beneath at least one wrapper (latch_transparent_arm covers
 // a mux read directly).
 struct Latch_hold_path {
-  hhds::Pin_class               value;  // the arm the latch passes while open
-  hhds::Pin_class               mux_out;
+  hhds::Pin_class value;  // the arm the latch passes while open
+  hhds::Pin_class mux_out;
   std::vector<hhds::Node_class> chain;
 };
 [[nodiscard]] std::optional<Latch_hold_path> latch_hold_path(const hhds::Node_class& latch);
@@ -363,8 +362,7 @@ struct Latch_hold_path {
 // rebuilt over `bottom`: clones of the wrappers, bottom-up, each reading the
 // clone below it and the original's constant operands, with the original's
 // width and sign. Returns the top of the rebuilt chain (`bottom` when empty).
-[[nodiscard]] hhds::Pin_class rebuild_bit_select(hhds::Graph& g, const std::vector<hhds::Node_class>& chain,
-                                                 hhds::Pin_class bottom);
+[[nodiscard]] hhds::Pin_class rebuild_bit_select(hhds::Graph& g, const std::vector<hhds::Node_class>& chain, hhds::Pin_class bottom);
 
 // THE LEVEL-RESET LATCH, lifted. CORE-ET's prim_write_commit_rst_en,
 //     always_latch if (rst) q <= RV; else if (clk && en_1p) q <= d;
@@ -399,8 +397,7 @@ int lift_latch_level_resets(hhds::Graph* g);
 // flattening and PROVED it equal to a latch that really holds. Answer false for
 // that shape (and for any cone the walk cannot bound), so callers fail closed.
 [[nodiscard]] bool gated_latch_closed_at(const hhds::Node_class& latch, const hhds::Pin_class& root, bool closed_level);
-[[nodiscard]] bool gated_latch_closed_at(const hhds::Occurrence_node& latch, const hhds::Occurrence_pin& root,
-                                         bool closed_level);
+[[nodiscard]] bool gated_latch_closed_at(const hhds::Occurrence_node& latch, const hhds::Occurrence_pin& root, bool closed_level);
 
 // The exception to the rule above that IS modelled exactly: a latch whose
 // window is exactly `!G` for a gate output G (an ICG's own enable latch, or
@@ -427,8 +424,8 @@ int lift_latch_level_resets(hhds::Graph* g);
 // only while the outer gate `en_q` is on, which is the only time the latch it
 // gates is open. Unconditioned, the walk answers "either" and the caller
 // refuses.
-[[nodiscard]] bool gated_latch_closed_assuming(const hhds::Node_class& latch, const hhds::Pin_class& root,
-                                               bool closed_level, const std::vector<hhds::Pin_class>& assume_true);
+[[nodiscard]] bool gated_latch_closed_assuming(const hhds::Node_class& latch, const hhds::Pin_class& root, bool closed_level,
+                                               const std::vector<hhds::Pin_class>& assume_true);
 
 // The dual: is the latch's window provably OPEN whenever `root` is at `level`,
 // whatever every other input is? An ICG's enable latch may be bypassed to its
@@ -441,8 +438,7 @@ int lift_latch_level_resets(hhds::Graph* g);
 // gated clock (`if (clock) en_2p = ...` with clock = clk & en_q) is open at
 // clk=1 only while the outer gate is on; that is also the only time the latch
 // it gates can commit, so its window rule may condition on it.
-[[nodiscard]] bool latch_open_assuming(const hhds::Node_class& latch, const hhds::Pin_class& root, bool level,
-                                       const std::vector<hhds::Pin_class>& assume_true);
+[[nodiscard]] bool latch_open_assuming(const hhds::Node_class& latch, const hhds::Pin_class& root, bool level, const std::vector<hhds::Pin_class>& assume_true);
 
 // Inline every instance whose output drives a state element's `clock_pin` and
 // whose def contains a Latch — i.e. an INTEGRATED CLOCK GATE CELL.
@@ -470,8 +466,7 @@ int lift_latch_level_resets(hhds::Graph* g);
 // comparing it turns an honest UNKNOWN into `not equivalent` on a design whose
 // two clock gates are line-for-line the same logic. A don't-care is not a
 // disproof.
-[[nodiscard]] int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass,
-                                          const std::function<bool(const hhds::Graph*)>& is_boxed = {});
+[[nodiscard]] int inline_clock_gate_cells(hhds::Graph* g, std::string_view from_pass, const std::function<bool(const hhds::Graph*)>& is_boxed = {});
 
 // The structural clock/reset interface of a definition. A clock input is a
 // port from which state in the definition subtree takes an edge, directly or
@@ -487,10 +482,10 @@ int lift_latch_level_resets(hhds::Graph* g);
 struct Reset_expr {
   enum class Kind : uint8_t { Const, Port, And, Or };
 
-  Kind                    kind    = Kind::Const;
-  bool                    value   = false;  // Const: level; Port: active_low
-  uint32_t                port_id = 0;      // Port
-  std::vector<Reset_expr> children;         // And / Or (sorted, deduplicated)
+  Kind kind = Kind::Const;
+  bool value = false;                // Const: level; Port: active_low
+  uint32_t port_id = 0;              // Port
+  std::vector<Reset_expr> children;  // And / Or (sorted, deduplicated)
 
   friend bool operator==(const Reset_expr& a, const Reset_expr& b) {
     return a.kind == b.kind && a.value == b.value && a.port_id == b.port_id && a.children == b.children;
@@ -519,8 +514,8 @@ struct Clock_input_ports {
   absl::flat_hash_set<uint32_t> ports;
   // A reset can reopen only the clock that drives the corresponding state.
   std::map<uint32_t, std::vector<Reset_expr>> resets;
-  bool                                        complete        = true;
-  bool                                        resets_complete = true;
+  bool complete = true;
+  bool resets_complete = true;
   // 3f-fluid D: the Or-terms (over the declared input ports) that are a
   // CLEAR rather than a reset: the cone of every `__clear_sync…` marker
   // upass.tolg routes a unit's clear through, plus the children's clear terms
@@ -533,14 +528,13 @@ struct Clock_port_cache {
   // (callers bind `const auto& ports = ...` and the walk itself recurses while
   // an outer frame holds one). A flat map moves its values on rehash.
   absl::node_hash_map<const hhds::Graph*, Clock_input_ports> clock_memo;
-  absl::flat_hash_set<const hhds::Graph*>                    clock_busy;
+  absl::flat_hash_set<const hhds::Graph*> clock_busy;
 };
 
 [[nodiscard]] const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph>& def, Clock_port_cache& cache);
 // The port set alone, for the consumers that only ask "does this port clock
 // state inside?" and have no gating decision riding on completeness.
-[[nodiscard]] const absl::flat_hash_set<uint32_t>& clock_input_ports(const std::shared_ptr<hhds::Graph>& def,
-                                                                     Clock_port_cache&                   cache);
+[[nodiscard]] const absl::flat_hash_set<uint32_t>& clock_input_ports(const std::shared_ptr<hhds::Graph>& def, Clock_port_cache& cache);
 
 // Insert Clock_cell(en = __valid | reset_asserted) on the structural clock
 // inputs of conditionally activated Sub instances. This is a post-lowering
@@ -567,8 +561,7 @@ struct Clock_port_cache {
 // resolved by the same code a flop uses rather than a parallel copy.
 // `commit_class_of` itself returns nullopt for a Memory and always will; that
 // is the node-level contract and it is unchanged.
-[[nodiscard]] std::optional<Commit_class> commit_class_of_clock(const hhds::Pin_class& clk, bool rising_policy,
-                                                                const Design_clocks*   clocks = nullptr);
+[[nodiscard]] std::optional<Commit_class> commit_class_of_clock(const hhds::Pin_class& clk, bool rising_policy, const Design_clocks* clocks = nullptr);
 
 // ---------------------------------------------------------------------------
 // M8 trigger. `pass.single_edge` is CONDITIONAL: it does not run at all unless
@@ -580,17 +573,17 @@ struct Clock_port_cache {
 // This is the ONE scan; do not add a private copy (encode.cpp, cgen_sim.cpp and
 // semdiff.cpp already keep three, and that drift is the bug M3 meant to prevent).
 struct Single_edge_need {
-  bool        needed          = false;
-  int         n_latches       = 0;  // Latch cells
-  int         n_negedge_flops = 0;  // Flop/Fflop with posclk known-false
-  int         n_negedge_mems  = 0;  // Memory with a clocked port on the falling edge (never a MIXED one)
-  int         n_icg_flops     = 0;  // Flop/Fflop on a recognized `<clock> & <enables>` gate
+  bool needed = false;
+  int n_latches = 0;        // Latch cells
+  int n_negedge_flops = 0;  // Flop/Fflop with posclk known-false
+  int n_negedge_mems = 0;   // Memory with a clocked port on the falling edge (never a MIXED one)
+  int n_icg_flops = 0;      // Flop/Fflop on a recognized `<clock> & <enables>` gate
   // Flop/Fflop/Latch clocked, or memory port clocked, through a `Clock_cell`
   // gate (Pyrope `Clock(clock_pin=, enable=)`, tolg's activation gate). Not in
   // `n_icg_flops`, which is the inline `And` idiom only.
-  int         n_clock_cell_gated = 0;
-  int         n_clock_nets    = 0;  // distinct clock roots flops commit on (implicit counts as one)
-  std::string why;                  // human-readable trigger reason ("" when not needed)
+  int n_clock_cell_gated = 0;
+  int n_clock_nets = 0;  // distinct clock roots flops commit on (implicit counts as one)
+  std::string why;       // human-readable trigger reason ("" when not needed)
 };
 
 [[nodiscard]] Single_edge_need needs_single_edge(hhds::Graph* g, const Design_clocks* clocks = nullptr);

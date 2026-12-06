@@ -34,20 +34,20 @@ namespace {
 // uncharged. A nominal-width pair never adds a nondefault-via charge, including
 // its first intrinsic check. Thus invalid hits need not equal work saved.
 struct Maze_trace {
-  bool                                  enabled;
-  const std::string&                    net;
-  const char*                           mode;
-  const Signal_route_trial&             out;
-  size_t                                limit;
-  int                                   exceptions = std::uncaught_exceptions();
-  std::chrono::steady_clock::time_point start      = std::chrono::steady_clock::now();
-  const char*                           budget     = "none";
-  std::string                           reason{}, layers{};
-  double                                xmin = 0, ymin = 0, xmax = 0, ymax = 0;
-  size_t                                nx = 0, ny = 0, branches = 0, started = 0, completed = 0;
-  size_t                                sources = 0, targets = 0, pops = 0, expanded = 0, pushes = 0, reached_peak = 0;
-  size_t                                via_trials = 0, nondefault_via_trials = 0, via_cache_hits = 0, junction_trials = 0;
-  size_t                                nominal_overlap_sites = 0;
+  bool enabled;
+  const std::string& net;
+  const char* mode;
+  const Signal_route_trial& out;
+  size_t limit;
+  int exceptions = std::uncaught_exceptions();
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+  const char* budget = "none";
+  std::string reason{}, layers{};
+  double xmin = 0, ymin = 0, xmax = 0, ymax = 0;
+  size_t nx = 0, ny = 0, branches = 0, started = 0, completed = 0;
+  size_t sources = 0, targets = 0, pops = 0, expanded = 0, pushes = 0, reached_peak = 0;
+  size_t via_trials = 0, nondefault_via_trials = 0, via_cache_hits = 0, junction_trials = 0;
+  size_t nominal_overlap_sites = 0;
   size_t intrinsic_checks = 0, intrinsic_invalid_pairs = 0, intrinsic_invalid_hits = 0, intrinsic_valid_hits = 0;
   size_t self_cut_checks = 0, self_cut_rejections = 0;
   std::map<std::string, size_t> via_failures{};
@@ -56,24 +56,21 @@ struct Maze_trace {
       return;
     }
     try {
-      const auto         why = std::uncaught_exceptions() > exceptions ? "exception"
-                               : !reason.empty()                       ? reason.c_str()
-                               : out.work_exhausted                    ? "route work budget"
-                               : out.geometry                          ? "complete"
-                                                                       : "no geometry";
+      const auto why = std::uncaught_exceptions() > exceptions ? "exception"
+                       : !reason.empty()                       ? reason.c_str()
+                       : out.work_exhausted                    ? "route work budget"
+                       : out.geometry                          ? "complete"
+                                                               : "no geometry";
       std::ostringstream line;
-      line << "signal_maze_trace net=" << std::quoted(net) << " mode=" << mode << " reason=" << std::quoted(why)
-           << " window=" << xmin << ',' << ymin << ',' << xmax << ',' << ymax << " grid=" << nx << ',' << ny
-           << " layers=" << std::quoted(layers) << " branches=" << branches << " started=" << started << " completed=" << completed
-           << " sources=" << sources << " targets=" << targets << " pops=" << pops << " expanded=" << expanded
-           << " pushes=" << pushes << " reached_peak=" << reached_peak << " via_trials=" << via_trials
-           << " nondefault_via_trials=" << nondefault_via_trials << " via_cache_hits=" << via_cache_hits
-           << " nominal_overlap_sites=" << nominal_overlap_sites << " intrinsic_checks=" << intrinsic_checks
+      line << "signal_maze_trace net=" << std::quoted(net) << " mode=" << mode << " reason=" << std::quoted(why) << " window=" << xmin << ',' << ymin << ','
+           << xmax << ',' << ymax << " grid=" << nx << ',' << ny << " layers=" << std::quoted(layers) << " branches=" << branches << " started=" << started
+           << " completed=" << completed << " sources=" << sources << " targets=" << targets << " pops=" << pops << " expanded=" << expanded
+           << " pushes=" << pushes << " reached_peak=" << reached_peak << " via_trials=" << via_trials << " nondefault_via_trials=" << nondefault_via_trials
+           << " via_cache_hits=" << via_cache_hits << " nominal_overlap_sites=" << nominal_overlap_sites << " intrinsic_checks=" << intrinsic_checks
            << " intrinsic_invalid_pairs=" << intrinsic_invalid_pairs << " intrinsic_invalid_hits=" << intrinsic_invalid_hits
-           << " intrinsic_valid_hits=" << intrinsic_valid_hits << " junction_trials=" << junction_trials
-           << " self_cut_checks=" << self_cut_checks << " self_cut_rejections=" << self_cut_rejections
-           << " prior_cut_rejections=" << out.prior_cut_rejections << " charged=" << out.patterns_examined << " limit=" << limit
-           << " access=" << out.access_examined << " budget=" << budget
+           << " intrinsic_valid_hits=" << intrinsic_valid_hits << " junction_trials=" << junction_trials << " self_cut_checks=" << self_cut_checks
+           << " self_cut_rejections=" << self_cut_rejections << " prior_cut_rejections=" << out.prior_cut_rejections << " charged=" << out.patterns_examined
+           << " limit=" << limit << " access=" << out.access_examined << " budget=" << budget
            << " seconds=" << std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       std::ostringstream failures;
       for (const auto& [message, count] : via_failures) {
@@ -87,36 +84,25 @@ struct Maze_trace {
   }
 };
 }  // namespace
-Signal_route_trial Signal_router::propose_maze(const ph::Net& net, const Signal_route_limits& limits,
-                                               std::span<const Signal_route_via> prior) const {
+Signal_route_trial Signal_router::propose_maze(const ph::Net& net, const Signal_route_limits& limits, std::span<const Signal_route_via> prior) const {
   return propose_maze_impl(net, limits, nullptr, nullptr, nullptr, prior);
 }
-Signal_route_trial Signal_router::propose_tap(const ph::Net& net, const Signal_route_limits& limits,
-                                              const std::vector<ph::Shape>&        anchors,
-                                              const std::map<std::string, double>& layer_cost,
-                                              std::span<const Signal_route_via>    prior) const {
+Signal_route_trial Signal_router::propose_tap(const ph::Net& net, const Signal_route_limits& limits, const std::vector<ph::Shape>& anchors,
+                                              const std::map<std::string, double>& layer_cost, std::span<const Signal_route_via> prior) const {
   return propose_maze_impl(net, limits, nullptr, &anchors, &layer_cost, prior);
 }
-Signal_route_trial Signal_router::propose_join(const ph::Net& net, const Signal_route_limits& limits,
-                                               const std::vector<ph::Shape>& sources, const std::vector<ph::Shape>& anchors,
-                                               const std::map<std::string, double>& layer_cost,
-                                               std::span<const Signal_route_via>    prior) const {
+Signal_route_trial Signal_router::propose_join(const ph::Net& net, const Signal_route_limits& limits, const std::vector<ph::Shape>& sources,
+                                               const std::vector<ph::Shape>& anchors, const std::map<std::string, double>& layer_cost,
+                                               std::span<const Signal_route_via> prior) const {
   return propose_maze_impl(net, limits, &sources, &anchors, &layer_cost, prior);
 }
-Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Signal_route_limits& limits,
-                                                    const std::vector<ph::Shape>* sources, const std::vector<ph::Shape>* anchors,
-                                                    const std::map<std::string, double>* layer_cost,
-                                                    std::span<const Signal_route_via>    prior) const {
+Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Signal_route_limits& limits, const std::vector<ph::Shape>* sources,
+                                                    const std::vector<ph::Shape>* anchors, const std::map<std::string, double>* layer_cost,
+                                                    std::span<const Signal_route_via> prior) const {
   Signal_route_trial out;
-  Maze_trace         trace{livehd::debug::env<"LHD_SIGNAL_MAZE_TRACE">() != nullptr,
-                           net.name,
-                           sources   ? "join"
-                           : anchors ? "tap"
-                                     : "net",
-                           out,
-                           limits.patterns};
-  const Stage_trial  stage{out, limits.work};
-  const auto         fail = [&](std::string why) {
+  Maze_trace trace{livehd::debug::env<"LHD_SIGNAL_MAZE_TRACE">() != nullptr, net.name, sources ? "join" : anchors ? "tap" : "net", out, limits.patterns};
+  const Stage_trial stage{out, limits.work};
+  const auto fail = [&](std::string why) {
     if (trace.enabled) {
       trace.reason = why;
     }
@@ -154,9 +140,9 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     return fail("maze profile must start at the access escape layer");
   }
   std::vector<std::string> layers;
-  std::vector<double>      widths, half;
-  std::vector<bool>        horizontal;
-  const auto               grid_dbu = ph::explicit_manufacturing_grid_dbu(tech_, frame_.dbu);
+  std::vector<double> widths, half;
+  std::vector<bool> horizontal;
+  const auto grid_dbu = ph::explicit_manufacturing_grid_dbu(tech_, frame_.dbu);
   if (!grid_dbu) {
     return fail("unsupported manufacturing grid");
   }
@@ -167,14 +153,14 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     if (!rules_.clearance(name)) {
       break;
     }
-    const auto&  layer   = tech_.layers.at(name);
-    const auto   nominal = ph::wire_width_dbu(layer, frame_.dbu);
-    const double area    = layer.rules.area * frame_.dbu * frame_.dbu;
+    const auto& layer = tech_.layers.at(name);
+    const auto nominal = ph::wire_width_dbu(layer, frame_.dbu);
+    const double area = layer.rules.area * frame_.dbu * frame_.dbu;
     if (!nominal || !std::isfinite(area) || area < 0 || (layer.direction != "HORIZONTAL" && layer.direction != "VERTICAL")) {
       break;
     }
-    const double width         = *nominal;
-    const bool   is_horizontal = layer.direction == "HORIZONTAL";
+    const double width = *nominal;
+    const bool is_horizontal = layer.direction == "HORIZONTAL";
     if ((!horizontal.empty() && horizontal.back() == is_horizontal) || (horizontal.empty() && !is_horizontal)) {
       break;
     }
@@ -186,7 +172,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   if (layers.size() < 2) {
     return fail("unsupported maze layers");
   }
-  std::vector<std::string>           connecting_vias;
+  std::vector<std::string> connecting_vias;
   std::map<std::string, std::string> via_layers;
   for (size_t lower = 0; lower + 1 < layers.size(); ++lower) {
     std::string selected;
@@ -197,9 +183,9 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       if (!definition.unsupported.empty() || definition.shapes.size() != 3) {
         continue;
       }
-      const auto                      shapes = ph::via_geometry(tech_, frame_, {name});
+      const auto shapes = ph::via_geometry(tech_, frame_, {name});
       std::array<const ph::Shape*, 2> pads{};
-      bool                            has_cut = false;
+      bool has_cut = false;
       for (const auto& shape : shapes) {
         for (size_t side = 0; side < 2; ++side) {
           if (shape.layer == layers[lower + side]) {
@@ -213,18 +199,17 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       }
       bool matches = true;
       for (size_t side = 0; side < 2; ++side) {
-        const auto  l = lower + side;
+        const auto l = lower + side;
         const auto& r = pads[side]->rect;
-        matches
-            &= horizontal[l] ? r.yl == -widths[l] / 2 && r.yh == widths[l] / 2 : r.xl == -widths[l] / 2 && r.xh == widths[l] / 2;
+        matches &= horizontal[l] ? r.yl == -widths[l] / 2 && r.yh == widths[l] / 2 : r.xl == -widths[l] / 2 && r.xh == widths[l] / 2;
       }
       if (!matches) {
         continue;
       }
       for (size_t side = 0; side < 2; ++side) {
-        const auto  l = lower + side;
+        const auto l = lower + side;
         const auto& r = pads[side]->rect;
-        half[l]       = std::max({half[l], horizontal[l] ? -r.xl : -r.yl, horizontal[l] ? r.xh : r.yh});
+        half[l] = std::max({half[l], horizontal[l] ? -r.xl : -r.yl, horizontal[l] ? r.xh : r.yh});
       }
       selected = name;
       break;
@@ -249,7 +234,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     }
   }
   std::vector<ph::Pin_access_result> access(net.connections.size());
-  double                             xmin = frame_.die.xh, xmax = frame_.die.xl, ymin = frame_.die.yh, ymax = frame_.die.yl;
+  double xmin = frame_.die.xh, xmax = frame_.die.xl, ymin = frame_.die.yh, ymax = frame_.die.yl;
   for (size_t i = 0; i < access.size(); ++i) {
     const auto cell = components_->find(net.connections[i].instance);
     if (cell == components_->end()) {
@@ -262,17 +247,16 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     if (stage.expired()) {
       return out;
     }
-    std::erase_if(access[i].points, [&](const auto& p) {
-      return p.escape.layer != profile_.access.escape || p.escape.rect.yh - p.escape.rect.yl != widths[0];
-    });
+    std::erase_if(access[i].points,
+                  [&](const auto& p) { return p.escape.layer != profile_.access.escape || p.escape.rect.yh - p.escape.rect.yl != widths[0]; });
     if (access[i].points.empty()) {
       return fail("pin has no legal access");
     }
     for (const auto& p : access[i].points) {
-      xmin    = std::min(xmin, double(p.x));
-      xmax    = std::max(xmax, double(p.x));
-      ymin    = std::min(ymin, double(p.y));
-      ymax    = std::max(ymax, double(p.y));
+      xmin = std::min(xmin, double(p.x));
+      xmax = std::max(xmax, double(p.x));
+      ymin = std::min(ymin, double(p.y));
+      ymax = std::max(ymax, double(p.y));
       half[0] = std::max({half[0], p.x - p.escape.rect.xl, p.escape.rect.xh - p.x});
     }
   }
@@ -288,7 +272,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     if (!l) {
       return false;
     }
-    const auto&  r = a.rect;
+    const auto& r = a.rect;
     const double c = horizontal[*l] ? (r.yl + r.yh) / 2 : (r.xl + r.xh) / 2;
     return horizontal[*l] ? c >= frame_.die.yl && c <= frame_.die.yh && r.xh >= frame_.die.xl && r.xl <= frame_.die.xh
                           : c >= frame_.die.xl && c <= frame_.die.xh && r.yh >= frame_.die.yl && r.yl <= frame_.die.yh;
@@ -324,16 +308,15 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         const double sx = std::clamp(ax, s.rect.xl, s.rect.xh), sy = std::clamp(ay, s.rect.yl, s.rect.yh);
         const double d = std::max({a.rect.xl - sx, sx - a.rect.xh, 0.0}) + std::max({a.rect.yl - sy, sy - a.rect.yh, 0.0});
         if (d < best) {
-          best  = d;
+          best = d;
           ref_x = sx;
           ref_y = sy;
         }
       }
     }
     if (!std::isfinite(best)) {
-      const auto on_layer = [&](const std::vector<ph::Shape>& v) {
-        return std::ranges::any_of(v, [&](const ph::Shape& x) { return maze_layer(x).has_value(); });
-      };
+      const auto on_layer
+          = [&](const std::vector<ph::Shape>& v) { return std::ranges::any_of(v, [&](const ph::Shape& x) { return maze_layer(x).has_value(); }); };
       // pieces on maze layers that all lie outside the window are a window failure, not a layer one
       return fail(on_layer(*sources) && on_layer(*anchors) ? "no anchor inside the maze window" : "no join piece on a maze layer");
     }
@@ -342,8 +325,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     ref_y = double(access[0].points.front().y);
   }
   std::vector<std::pair<size_t, ph::Rect>> anchor_metal, source_metal;  // (maze layer, metal)
-  size_t                                   outside_window = 0;          // pieces with no landing inside frame_.die
-  const auto                               collect = [&](const std::vector<ph::Shape>& pieces, auto& metal) {
+  size_t outside_window = 0;                                            // pieces with no landing inside frame_.die
+  const auto collect = [&](const std::vector<ph::Shape>& pieces, auto& metal) {
     for (const auto& a : pieces) {
       const auto l = maze_layer(a);
       if (!l) {
@@ -352,7 +335,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       // A piece offers landings only on its centreline inside the die: drop one whose centreline or along-span lies
       // outside, and trim a kept one only along its direction (its centreline and width never move). With a whole-die
       // frame (Final) nothing changes.
-      ph::Rect   r  = a.rect;
+      ph::Rect r = a.rect;
       const bool hz = horizontal[*l];
       if (!in_window(a)) {
         ++outside_window;
@@ -396,10 +379,10 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   // One endpoint-box span of detour room, at least four track pitches. The
   // die, node budget and the request's work budget independently bound exploration.
   const double margin = std::max({xmax - xmin, ymax - ymin, 4 * pitch});
-  xmin                = std::max(frame_.die.xl, xmin - margin);
-  xmax                = std::min(frame_.die.xh, xmax + margin);
-  ymin                = std::max(frame_.die.yl, ymin - margin);
-  ymax                = std::min(frame_.die.yh, ymax + margin);
+  xmin = std::max(frame_.die.xl, xmin - margin);
+  xmax = std::min(frame_.die.xh, xmax + margin);
+  ymin = std::max(frame_.die.yl, ymin - margin);
+  ymax = std::min(frame_.die.yh, ymax + margin);
   if (domain_ && anchors && !sources) {
     if (const auto bounds = signal_domain_tap_window(*domain_)) {
       // Restrict search centers, never the retained geometry or occupancy.
@@ -414,12 +397,12 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       }
     }
   }
-  trace.xmin          = xmin;
-  trace.xmax          = xmax;
-  trace.ymin          = ymin;
-  trace.ymax          = ymax;
+  trace.xmin = xmin;
+  trace.xmax = xmax;
+  trace.ymin = ymin;
+  trace.ymax = ymax;
   std::vector<std::set<int64_t>> tracks(layers.size());
-  std::set<int64_t>              xcoords, ycoords;
+  std::set<int64_t> xcoords, ycoords;
   for (const auto& t : frame_.tracks) {
     const auto found = std::find(layers.begin(), layers.end(), t.layer);
     if (found == layers.end()) {
@@ -429,7 +412,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     if (t.axis != (horizontal[l] ? "Y" : "X")) {
       continue;
     }
-    auto& coords             = tracks[l];
+    auto& coords = tracks[l];
     const auto [first, last] = horizontal[l] ? t.index_range(ymin, ymax) : t.index_range(xmin, xmax);
     for (auto n = first; n <= last; ++n) {
       if (stage.expired()) {
@@ -481,21 +464,18 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     }
   }
   const std::vector<int64_t> xs(xcoords.begin(), xcoords.end()), ys(ycoords.begin(), ycoords.end());
-  trace.nx       = xs.size();
-  trace.ny       = ys.size();
-  using Key      = std::tuple<size_t, size_t, size_t>;  // x, y, layer
+  trace.nx = xs.size();
+  trace.ny = ys.size();
+  using Key = std::tuple<size_t, size_t, size_t>;  // x, y, layer
   const auto key = [&](const auto& p) {
-    return Key{std::lower_bound(xs.begin(), xs.end(), p.x) - xs.begin(),
-               std::lower_bound(ys.begin(), ys.end(), p.y) - ys.begin(),
-               0};
+    return Key{std::lower_bound(xs.begin(), xs.end(), p.x) - xs.begin(), std::lower_bound(ys.begin(), ys.end(), p.y) - ys.begin(), 0};
   };
   const auto pad = [&](const Key& k) {
     const auto [ix, iy, l] = k;
     const double x = xs[ix], y = ys[iy];
     return ph::Shape{
-        layers[l],
-        horizontal[l] ? ph::Rect{      x - half[l], y - widths[l] / 2,       x + half[l], y + widths[l] / 2}
-                      : ph::Rect{x - widths[l] / 2,       y - half[l], x + widths[l] / 2,       y + half[l]}
+        layers[l], horizontal[l] ? ph::Rect{      x - half[l], y - widths[l] / 2,       x + half[l], y + widths[l] / 2}
+                                 : ph::Rect{x - widths[l] / 2,       y - half[l], x + widths[l] / 2,       y + half[l]}
     };
   };
   const auto legal = [&](const ph::Shape& s) {
@@ -519,22 +499,22 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   };
   using Via_site = std::tuple<int64_t, int64_t, size_t>;
   std::map<Via_site, std::optional<std::array<ph::Shape, 2>>> via_landings;
-  std::vector<std::vector<int64_t>>                           landing_widths;
+  std::vector<std::vector<int64_t>> landing_widths;
   for (const auto& layer : layers) {
     landing_widths.push_back(rules_.candidate_widths(layer));
   }
   struct Intrinsic_transition {
-    bool                                        decoded = false;
-    std::optional<std::vector<ph::Shape>>       shapes;
+    bool decoded = false;
+    std::optional<std::vector<ph::Shape>> shapes;
     std::map<std::pair<int64_t, int64_t>, bool> pairs;
   };
   // Via definition, ordered layers, DBU, direction and half-lengths are fixed
   // throughout this request. A width pair therefore uniquely identifies its
   // centered landing geometry. Never retain this cache across requests/frames.
   std::vector<Intrinsic_transition> intrinsic(layers.size() - 1);
-  const auto                        turn_legal = [&](const Key& a, const Key& b) {
+  const auto turn_legal = [&](const Key& a, const Key& b) {
     const auto [ix, iy, l] = a;
-    const size_t   lower   = std::min(l, std::get<2>(b));
+    const size_t lower = std::min(l, std::get<2>(b));
     const Via_site site{xs[ix], ys[iy], lower};
     if (const auto found = via_landings.find(site); found != via_landings.end()) {
       ++trace.via_cache_hits;
@@ -564,8 +544,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         if (wa < widths[lower] || wb < widths[lower + 1] || wa % int64_t(2 * grid) || wb % int64_t(2 * grid)) {
           continue;
         }
-        auto&      cache = intrinsic[lower];
-        const auto pair  = std::pair{wa, wb};
+        auto& cache = intrinsic[lower];
+        const auto pair = std::pair{wa, wb};
         const auto known = cache.pairs.find(pair);
         if (known != cache.pairs.end() && !known->second) {
           ++trace.intrinsic_invalid_hits;
@@ -585,13 +565,12 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         ++trace.via_trials;
         std::array<ph::Shape, 2> candidate;
         for (size_t side = 0; side < 2; ++side) {
-          const size_t layer  = lower + side;
-          const double width  = side ? wb : wa;
+          const size_t layer = lower + side;
+          const double width = side ? wb : wa;
           const double length = std::ceil(std::max(half[layer], width / 2) / grid) * grid;
-          candidate[side]     = {
-              layers[layer],
-              horizontal[layer] ? ph::Rect{   -length, -width / 2,    length, width / 2}
-                                : ph::Rect{-width / 2,    -length, width / 2,    length}
+          candidate[side] = {
+              layers[layer], horizontal[layer] ? ph::Rect{   -length, -width / 2,    length, width / 2}
+                 : ph::Rect{-width / 2,    -length, width / 2,    length}
           };
           // The overlap shortcut above relies on this containment for every
           // candidate, including intrinsically invalid ones. Keep the assertion
@@ -623,22 +602,12 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         for (auto& shape : candidate) {
           shape.rect = shape.rect.translated(xs[ix], ys[iy]);
         }
-        if (domain_
-            && (!signal_domain_wire(*domain_, tech_, frame_, candidate[0], true)
-                || !signal_domain_wire(*domain_, tech_, frame_, candidate[1], true))) {
+        if (domain_ && (!signal_domain_wire(*domain_, tech_, frame_, candidate[0], true) || !signal_domain_wire(*domain_, tech_, frame_, candidate[1], true))) {
           continue;
         }
         // Intrinsic validity is not site legality: retain the complete positioned
         // check, including DEF shadowing, tracks, die, cuts and foreign metal.
-        const auto valid = ph::check_signal_via(tech_,
-                                                frame_,
-                                                rules_,
-                                                occupancy_,
-                                                {connecting_vias[lower]},
-                                                xs[ix],
-                                                ys[iy],
-                                                candidate,
-                                                net.name);
+        const auto valid = ph::check_signal_via(tech_, frame_, rules_, occupancy_, {connecting_vias[lower]}, xs[ix], ys[iy], candidate, net.name);
         if (valid.legal) {
           selected = candidate;
           return true;
@@ -654,7 +623,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     std::vector<Key> sources, targets;
   };
   std::vector<Branch_search> branches;
-  Signal_route_geometry      trial;
+  Signal_route_geometry trial;
   if (anchors) {
     // the nodes on a piece of metal: its centerline coordinate, every crossing coordinate inside it
     // geometric keys on the given metal, each once: overlapping rectangles of one piece do not make distinct
@@ -662,9 +631,9 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     const auto on_metal = [&](const std::vector<std::pair<size_t, ph::Rect>>& metal, std::vector<Key>& keys) {
       std::set<Key> seen(keys.begin(), keys.end());
       for (const auto& [l, r] : metal) {
-        const auto  c = std::llround(horizontal[l] ? (r.yl + r.yh) / 2 : (r.xl + r.xh) / 2);
+        const auto c = std::llround(horizontal[l] ? (r.yl + r.yh) / 2 : (r.xl + r.xh) / 2);
         const auto& v = horizontal[l] ? ys : xs;
-        const auto  i = std::lower_bound(v.begin(), v.end(), c) - v.begin();
+        const auto i = std::lower_bound(v.begin(), v.end(), c) - v.begin();
         if (size_t(i) >= v.size() || v[i] != c) {
           continue;
         }
@@ -792,10 +761,10 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   using Via_key = std::tuple<std::string, ph::Orientation, int64_t, int64_t>;
   struct Proposed_cut {
     ph::Shape shape;
-    int64_t   spacing;
+    int64_t spacing;
   };
   std::map<Via_key, std::vector<Proposed_cut>> proposed_cuts;
-  const auto                                   cuts_for = [&](const Via_key& via) -> const std::vector<Proposed_cut>& {
+  const auto cuts_for = [&](const Via_key& via) -> const std::vector<Proposed_cut>& {
     const auto [found, inserted] = proposed_cuts.try_emplace(via);
     if (inserted) {
       const auto& [name, orientation, x, y] = via;
@@ -811,14 +780,14 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     return found->second;
   };
   struct Cut_history {
-    Via_key               via;
+    Via_key via;
     std::optional<size_t> parent;
   };
   std::vector<Cut_history> history;
-  std::set<Via_key>        committed_vias;
-  std::set<Via_key>        prior_keys;
-  const auto               via_of = [](const ph::Pin_access_point& p) { return Via_key{p.via, ph::Orientation::N, p.x, p.y}; };
-  const auto               compatible_cuts = [&](const Proposed_cut& a, const Proposed_cut& b) {
+  std::set<Via_key> committed_vias;
+  std::set<Via_key> prior_keys;
+  const auto via_of = [](const ph::Pin_access_point& p) { return Via_key{p.via, ph::Orientation::N, p.x, p.y}; };
+  const auto compatible_cuts = [&](const Proposed_cut& a, const Proposed_cut& b) {
     if (stage.expired()) {
       return false;
     }
@@ -836,7 +805,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   // no new cut, as in the final deduplicated via set.
   const auto can_use_via = [&](const Via_key& via, std::optional<size_t> prefix, bool& reused) {
     const auto& candidate = cuts_for(via);
-    const auto  reject    = [&] {
+    const auto reject = [&] {
       if (!out.work_exhausted) {
         ++trace.self_cut_rejections;
       }
@@ -884,7 +853,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   try {
     for (const auto& old : prior) {
       const Via_key via{old.via.name, old.via.orientation, old.x, old.y};
-      bool          reused = false;
+      bool reused = false;
       if (!can_use_via(via, {}, reused)) {
         return out.work_exhausted ? out : fail("maze prior cut spacing");
       }
@@ -897,8 +866,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   // Multi-pin topology already selected these access points. They constrain
   // every branch, while two-pin/tap accesses are selected by the search below.
   for (const auto& point : trial.endpoints) {
-    const auto via    = via_of(point);
-    bool       reused = false;
+    const auto via = via_of(point);
+    bool reused = false;
     if (!can_use_via(via, {}, reused)) {
       return out.work_exhausted ? out : fail("maze selected pin cut spacing");
     }
@@ -911,8 +880,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   for (size_t l = 1; l < layers.size(); ++l) {
     const double cost = widths[l - 1] + widths[l];
     layer_distance[l] = layer_distance[l - 1] + cost;
-    excursion[l - 1]  = std::min(excursion[l - 1], 2 * cost);
-    excursion[l]      = std::min(excursion[l], 2 * cost);
+    excursion[l - 1] = std::min(excursion[l - 1], 2 * cost);
+    excursion[l] = std::min(excursion[l], 2 * cost);
   }
   trace.branches = branches.size();
   for (const auto& branch : branches) {
@@ -925,43 +894,42 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     }
     const auto heuristic = [&](const Key& k) {
       const auto [ix, iy, l] = k;
-      double distance        = std::numeric_limits<double>::infinity();
+      double distance = std::numeric_limits<double>::infinity();
       for (const auto& p : branch.targets) {
         const auto [tx, ty, tl] = p;
         const double dx = std::abs(double(xs[ix]) - xs[tx]), dy = std::abs(double(ys[iy]) - ys[ty]);
-        const double turns
-            = l == tl && (horizontal[l] ? dy != 0 : dx != 0) ? excursion[l] : std::abs(layer_distance[l] - layer_distance[tl]);
+        const double turns = l == tl && (horizontal[l] ? dy != 0 : dx != 0) ? excursion[l] : std::abs(layer_distance[l] - layer_distance[tl]);
         distance = std::min(distance, dx + dy + turns);
       }
       return distance;
     };
     struct Record {
-      Key                   key;
-      double                cost;
+      Key key;
+      double cost;
       std::optional<size_t> parent, cuts;
-      size_t                source;
+      size_t source;
     };
     // Retain one best label per coordinate as a bounded heuristic. A more
     // expensive prefix with different cuts can be lost, so exhaustion is not
     // physical UNSAT. Immutable parent IDs keep checked prefixes unchanged
     // when a coordinate later receives a cheaper label. At most four labels
     // are inserted per charged expansion, in addition to bounded sources.
-    std::vector<Record>                labels;
+    std::vector<Record> labels;
     // live labels per coordinate: at most K (limits.maze_labels, default 1 = the single best label). With K > 1 a
     // costlier label survives when its cut history differs, so a cheaper prefix whose via blocks a later one does not
     // erase it. Still a bounded heuristic: exhaustion is not physical UNSAT.
-    const size_t                       K = std::max<size_t>(1, limits.maze_labels);
+    const size_t K = std::max<size_t>(1, limits.maze_labels);
     std::map<Key, std::vector<size_t>> reached;
-    const auto                         live = [&](const Key& at, size_t id) {
+    const auto live = [&](const Key& at, size_t id) {
       const auto it = reached.find(at);
       return it != reached.end() && std::ranges::find(it->second, id) != it->second.end();
     };
     // A search state is (source access, the exact set of new cuts on its prefix): the same cut set reached by different
     // paths is the same state; different sources stay distinct. Cut sets are canonicalized (sorted, interned).
-    std::vector<size_t>                    hist_canon;  // per history node: interned cut-set id (SIZE_MAX: not yet)
+    std::vector<size_t> hist_canon;  // per history node: interned cut-set id (SIZE_MAX: not yet)
     std::map<std::vector<Via_key>, size_t> interned;
-    std::vector<std::vector<Via_key>>      cut_sets{{}};  // id 0: no new cuts
-    interned[{}]                                             = 0;
+    std::vector<std::vector<Via_key>> cut_sets{{}};  // id 0: no new cuts
+    interned[{}] = 0;
     const std::function<size_t(std::optional<size_t>)> canon = [&](std::optional<size_t> h) -> size_t {
       if (!h) {
         return 0;
@@ -1036,8 +1004,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       }
       std::optional<size_t> prefix;
       if (!sources && (anchors || access.size() == 2)) {
-        const auto via    = via_of(access[0].points[i]);
-        bool       reused = false;
+        const auto via = via_of(access[0].points[i]);
+        bool reused = false;
         if (!can_use_via(via, {}, reused)) {
           if (out.work_exhausted) {
             return out;
@@ -1061,13 +1029,13 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       }
     }
     std::optional<size_t> end, end_cuts;
-    bool                  node_limited = false;
+    bool node_limited = false;
     while (!queue.empty()) {
       if (stage.expired()) {
         return out;
       }
       const auto [estimate, negative_cost, k, label] = queue.top();
-      const double cost                              = -negative_cost;
+      const double cost = -negative_cost;
       queue.pop();
       ++trace.pops;
       if (!live(k, label)) {
@@ -1082,20 +1050,20 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       ++out.patterns_examined;
       ++trace.expanded;
       if (targets.contains(k)) {
-        auto prefix     = labels[label].cuts;
+        auto prefix = labels[label].cuts;
         bool compatible = true;
         if (!anchors && access.size() == 2) {
-          const auto via    = via_of(access[1].points[targets.at(k)]);
-          bool       reused = false;
-          compatible        = can_use_via(via, prefix, reused);
+          const auto via = via_of(access[1].points[targets.at(k)]);
+          bool reused = false;
+          compatible = can_use_via(via, prefix, reused);
           if (compatible && !reused) {
             const auto old = prefix;
-            prefix         = history.size();
+            prefix = history.size();
             history.push_back({via, old});
           }
         }
         if (compatible) {
-          end      = label;
+          end = label;
           end_cuts = prefix;
           break;
         }
@@ -1132,14 +1100,11 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         if (stage.expired()) {
           return out;
         }
-        const auto   next_layer = std::get<2>(next);
-        const bool   turn       = next_layer != l;
-        const double next_cost
-            = cost
-              + (turn
-                     ? widths[l] + widths[next_layer]
-                     : weight[l]
-                           * (std::abs(double(xs[ix]) - xs[std::get<0>(next)]) + std::abs(double(ys[iy]) - ys[std::get<1>(next)])));
+        const auto next_layer = std::get<2>(next);
+        const bool turn = next_layer != l;
+        const double next_cost = cost
+                                 + (turn ? widths[l] + widths[next_layer]
+                                         : weight[l] * (std::abs(double(xs[ix]) - xs[std::get<0>(next)]) + std::abs(double(ys[iy]) - ys[std::get<1>(next)])));
         const auto found = reached.find(next);
         if (hopeless(next, next_cost)) {
           continue;
@@ -1167,11 +1132,11 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
             continue;
           }
         }
-        auto                   prefix = labels[label].cuts;
+        auto prefix = labels[label].cuts;
         std::optional<Via_key> new_via;
         if (turn) {
           const Via_key via{connecting_vias[std::min(l, next_layer)], ph::Orientation::N, xs[ix], ys[iy]};
-          bool          reused = false;
+          bool reused = false;
           if (!can_use_via(via, prefix, reused)) {
             if (out.work_exhausted) {
               return out;
@@ -1195,8 +1160,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
             }
           }
           if (on_escape) {
-            const auto c  = pin_escapes_->cost(*on_escape, net.name);
-            total        += double(c.points) * 2 * pitch + (c.fatal ? 20 * pitch : 0);
+            const auto c = pin_escapes_->cost(*on_escape, net.name);
+            total += double(c.points) * 2 * pitch + (c.fatal ? 20 * pitch : 0);
             if (hopeless(next, total)) {
               continue;
             }
@@ -1204,7 +1169,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         }
         if (new_via) {
           const auto old = prefix;
-          prefix         = history.size();
+          prefix = history.size();
           history.push_back({*new_via, old});
         }
         const auto source = labels[label].source;
@@ -1241,7 +1206,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     }
   }
   std::map<std::pair<size_t, int64_t>, std::vector<std::pair<double, double>>> intervals;
-  const auto                                                                   add_metal = [&](const ph::Shape& s, size_t l) {
+  const auto add_metal = [&](const ph::Shape& s, size_t l) {
     const int64_t coordinate = std::llround(horizontal[l] ? (s.rect.yl + s.rect.yh) / 2 : (s.rect.xl + s.rect.xh) / 2);
     intervals[{l, coordinate}].emplace_back(horizontal[l] ? s.rect.xl : s.rect.yl, horizontal[l] ? s.rect.xh : s.rect.yh);
   };
@@ -1274,15 +1239,14 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       return fail("missing checked maze via landings");
     }
     for (size_t side = 0; side < 2; ++side) {
-      const auto  l     = lower + side;
+      const auto l = lower + side;
       const auto& shape = (*found->second)[side];
-      const auto  width = horizontal[l] ? shape.rect.yh - shape.rect.yl : shape.rect.xh - shape.rect.xl;
+      const auto width = horizontal[l] ? shape.rect.yh - shape.rect.yl : shape.rect.xh - shape.rect.xl;
       if (width > widths[l]) {
         // Include the extension in the centerline and length report.
         add_metal(shape, l);
         patches.push_back({
-            shape,
-            ph::Route_point{x, y, {}}
+            shape, ph::Route_point{x, y, {}}
         });
       }
     }
@@ -1303,20 +1267,19 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
           continue;
         }
         const auto start = horizontal[l] ? patch.rect.xl : patch.rect.yl;
-        const auto end   = horizontal[l] ? patch.rect.xh : patch.rect.yh;
+        const auto end = horizontal[l] ? patch.rect.xh : patch.rect.yh;
         if (start <= high && end >= low) {
           width = std::max(width, horizontal[l] ? patch.rect.yh - patch.rect.yl : patch.rect.xh - patch.rect.xl);
         }
       }
       ph::Shape s{
-          layers[l],
-          horizontal[l] ? ph::Rect{          low, c - width / 2,          high, c + width / 2}
-            : ph::Rect{c - width / 2,           low, c + width / 2,          high}
+          layers[l], horizontal[l] ? ph::Rect{          low, c - width / 2,          high, c + width / 2}
+             : ph::Rect{c - width / 2,           low, c + width / 2,          high}
       };
       if (!legal(s)) {
         // the same predicate, rerun to name the first rejecting rule and blocker (in parentheses: callers group reasons by
         // the text before " (")
-        const auto  box = [](const ph::Rect& r) { return std::format("[{} {} {} {}]", r.xl, r.yl, r.xh, r.yh); };
+        const auto box = [](const ph::Rect& r) { return std::format("[{} {} {} {}]", r.xl, r.yl, r.xh, r.yh); };
         std::string why;
         if (domain_ && !signal_domain_wire(*domain_, tech_, frame_, s, true)) {
           return fail(std::format("maze merged metal outside route domain ({} {})", s.layer, box(s.rect)));
@@ -1331,10 +1294,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
           for (auto id : occupancy_.query(s.layer, s.rect, *rules_.clearance(s.layer), net.name)) {
             const auto& o = occupancy_.at(id);
             if (const auto check = rules_.spacing(s, o.shape); !check.legal) {
-              why = std::format("vs {} {} {}: {}",
-                                o.net.empty() ? std::string("blockage") : o.net,
-                                o.routed ? "routed" : "pin/obstruction",
-                                box(o.shape.rect),
+              why = std::format("vs {} {} {}: {}", o.net.empty() ? std::string("blockage") : o.net, o.routed ? "routed" : "pin/obstruction", box(o.shape.rect),
                                 check.reason);
               break;
             }
@@ -1348,19 +1308,9 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
             // Two of this candidate's own merged lines that touch or overlap (e.g. a widened line covering the adjacent
             // track the path also used) form a non-rectangular union: rejected as an overlap, not a spacing violation.
             // The rejected pair stays in parentheses: callers group reasons by the text before " (".
-            const bool overlap
-                = old.rect.xl <= s.rect.xh && s.rect.xl <= old.rect.xh && old.rect.yl <= s.rect.yh && s.rect.yl <= old.rect.yh;
-            return fail(std::format("{} ({} [{} {} {} {}] vs [{} {} {} {}]: {})",
-                                    overlap ? "maze self overlap" : "maze self spacing",
-                                    s.layer,
-                                    old.rect.xl,
-                                    old.rect.yl,
-                                    old.rect.xh,
-                                    old.rect.yh,
-                                    s.rect.xl,
-                                    s.rect.yl,
-                                    s.rect.xh,
-                                    s.rect.yh,
+            const bool overlap = old.rect.xl <= s.rect.xh && s.rect.xl <= old.rect.xh && old.rect.yl <= s.rect.yh && s.rect.yl <= old.rect.yh;
+            return fail(std::format("{} ({} [{} {} {} {}] vs [{} {} {} {}]: {})", overlap ? "maze self overlap" : "maze self spacing", s.layer, old.rect.xl,
+                                    old.rect.yl, old.rect.xh, old.rect.yh, s.rect.xl, s.rect.yl, s.rect.xh, s.rect.yh,
                                     overlap ? "own lines merge into a non-rectangular shape" : check.reason));
           }
         }
@@ -1380,13 +1330,12 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
           rule.emplace(name, std::llround(nominal));
         }
         rule.at(layers[l]) = std::llround(width);
-        const auto base    = "livehd_width_" + std::to_string(l) + "_" + std::to_string(std::llround(width));
-        taper_rule         = base;
+        const auto base = "livehd_width_" + std::to_string(l) + "_" + std::to_string(std::llround(width));
+        taper_rule = base;
         for (size_t suffix = 0;; ++suffix) {
-          const auto old     = frame_.nondefault_rules.find(taper_rule);
+          const auto old = frame_.nondefault_rules.find(taper_rule);
           const auto pending = trial.nondefault_rules.find(taper_rule);
-          if ((old == frame_.nondefault_rules.end() || old->second == rule)
-              && (pending == trial.nondefault_rules.end() || pending->second == rule)) {
+          if ((old == frame_.nondefault_rules.end() || old->second == rule) && (pending == trial.nondefault_rules.end() || pending->second == rule)) {
             break;
           }
           if (stage.expired()) {

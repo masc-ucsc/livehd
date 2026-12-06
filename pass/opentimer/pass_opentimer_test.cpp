@@ -44,15 +44,15 @@ public:
 class SdcClock : public ::testing::Test {
 protected:
   std::string directory;
-  Eprp_var    var;
-  void        SetUp() override {
+  Eprp_var var;
+  void SetUp() override {
     directory = (std::filesystem::temp_directory_path() / "livehd-sdc-clock-XXXXXX").string();
     ASSERT_NE(mkdtemp(directory.data()), nullptr);
     var.dict["files"] = directory + "/unused.v";
     std::ofstream(directory + "/unused.v") << "";
     var.set_stage_labels(var.dict);
   }
-  void        TearDown() override { std::filesystem::remove_all(directory); }
+  void TearDown() override { std::filesystem::remove_all(directory); }
   std::string write(const std::string& text) {
     const auto path = directory + "/timing.sdc";
     std::ofstream(path) << text;
@@ -78,7 +78,7 @@ TEST_F(SdcClock, HierarchicalPortCastsRetainLoadsAndOccurrenceArrivals) {
   var.set_stage_labels(var.dict);
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary lib;
-  const auto         buf = lib.create_io("BUF");
+  const auto buf = lib.create_io("BUF");
   buf->add_input("A", 1);
   buf->add_output("Y", 2);
   const auto child_io = lib.create_io("stage");
@@ -89,7 +89,7 @@ TEST_F(SdcClock, HierarchicalPortCastsRetainLoadsAndOccurrenceArrivals) {
   child_io->set_bits("y", 1);
   child_io->set_unsign("y", true);
   const auto child = child_io->create_graph();
-  const auto high  = gu::create_get_mask(*child, child->get_input_pin("a"), 3).create_driver_pin(0);
+  const auto high = gu::create_get_mask(*child, child->get_input_pin("a"), 3).create_driver_pin(0);
   gu::set_ubits(high, 1);
   auto gate = gu::create_typed_node(*child, Ntype_op::Sub);
   gate.set_subnode(buf);
@@ -110,8 +110,8 @@ TEST_F(SdcClock, HierarchicalPortCastsRetainLoadsAndOccurrenceArrivals) {
   }
   const auto top = top_io->create_graph();
   for (const auto* name : {"left", "right"}) {
-    const auto out      = std::format("{}_y", name);
-    auto       instance = gu::create_typed_node(*top, Ntype_op::Sub);
+    const auto out = std::format("{}_y", name);
+    auto instance = gu::create_typed_node(*top, Ntype_op::Sub);
     instance.set_subnode(child_io);
     instance.set_name(name);
     top->get_input_pin(name).connect_sink(instance.create_sink_pin("a"));
@@ -121,7 +121,7 @@ TEST_F(SdcClock, HierarchicalPortCastsRetainLoadsAndOccurrenceArrivals) {
   }
 
   hhds::GraphLibrary flat_lib;
-  const auto         flat = livehd::partition::flatten_hierarchy(top.get(), &flat_lib, "flat");
+  const auto flat = livehd::partition::flatten_hierarchy(top.get(), &flat_lib, "flat");
   ASSERT_NE(flat, nullptr);
   Circuit_probe control(var);
   control.setup_hier(flat);
@@ -185,23 +185,23 @@ TEST_F(SdcClock, ImportedOpenInputsAreAllowedButLostConnectionsStillFail) {
   fp.design = "top";
   fp.components.push_back({"macro", "MACRO", {}});
   livehd::physical::Terminal input, output;
-  input.name       = "a";
-  input.direction  = "INPUT";
-  output.name      = "y";
+  input.name = "a";
+  input.direction = "INPUT";
+  output.name = "y";
   output.direction = "OUTPUT";
-  fp.terminals     = {input, output};
-  fp.nets          = {
+  fp.terminals = {input, output};
+  fp.nets = {
       { "in", {{"PIN", "a"}, {"macro", "A"}}},
       {"out", {{"macro", "Y"}, {"PIN", "y"}}}
   };
   hhds::GraphLibrary library;
-  const auto         imported = livehd::physical::mapped_graph(library, fp, tech);
+  const auto imported = livehd::physical::mapped_graph(library, fp, tech);
   hhds::GraphLibrary flat_library;
   const auto graph = livehd::partition::flatten_hierarchy(imported.get(), &flat_library, "flat", nullptr, false, {}, {}, true);
   ASSERT_NE(graph, nullptr);
-  const auto         node     = graph->get_output_pin("y").get_driver_pins().front().get_master_node();
-  const auto         instance = std::string(node.get_name()) + "__n" + std::to_string(node.get_debug_nid());
-  Circuit_probe      probe(var);
+  const auto node = graph->get_output_pin("y").get_driver_pins().front().get_master_node();
+  const auto instance = std::string(node.get_name()) + "__n" + std::to_string(node.get_debug_nid());
+  Circuit_probe probe(var);
   probe.build_circuit(graph);
   EXPECT_NO_THROW(probe.compute_timing(graph));
   // These remain electrically open, never silently tied to a constant.
@@ -513,8 +513,8 @@ set_false_path -from [get_ports pwrbus_ram_pd*]
   EXPECT_FLOAT_EQ(pass.timer.report_slack("y", ot::MAX, ot::RISE).value(), 60);
 }
 TEST_F(SdcClock, ExprDividesIntegersLikeTcl) {
-  Sdc_probe                           pass(var);
-  const std::string                   clock   = "create_clock -name virtual -period 100\n";
+  Sdc_probe pass(var);
+  const std::string clock = "create_clock -name virtual -period 100\n";
   const std::pair<const char*, float> cases[] = {
       { "1001/2", 500},
       {  "5/2.0", 2.5},
@@ -570,8 +570,7 @@ set_propagated_clock [get_clocks {one}]
   EXPECT_TRUE(pass.propagated("two"));
 }
 TEST_F(SdcClock, PropagatedClockListedNamesAreEachResolved) {
-  const std::string clocks
-      = "create_clock -name one -period 100 [get_ports a]\ncreate_clock -name two -period 100 [get_ports c2]\n";
+  const std::string clocks = "create_clock -name one -period 100 [get_ports a]\ncreate_clock -name two -period 100 [get_ports c2]\n";
   {
     Sdc_probe pass(var);
     pass.timer.insert_primary_input("c2");
@@ -651,19 +650,16 @@ TEST_F(SdcClock, VirtualClockNameDoesNotTurnADataInputIntoAPhysicalClock) {
   EXPECT_TRUE(pass.complete());
 }
 TEST_F(SdcClock, MissingAndUnsupportedClockSemanticsCannotCertifyCoverage) {
-  const std::string clock  = "create_clock -name virtual -period 100\n";
-  const std::string input  = "set_input_delay -clock virtual 10 [all_inputs]\n";
+  const std::string clock = "create_clock -name virtual -period 100\n";
+  const std::string input = "set_input_delay -clock virtual 10 [all_inputs]\n";
   const std::string output = "set_output_delay -clock virtual 20 [all_outputs]\n";
-  for (const auto& text : {clock + "set_input_delay -clock virtual -max 10 [all_inputs]\n" + output,
-                           clock + input + "set_output_delay -clock virtual -max 20 [all_outputs]\n",
-                           clock + input + "set_output_delay -clock missing 20 [all_outputs]\n",
-                           clock + input + output + "set_input_delay 5 [all_inputs]\n",
-                           clock + input + output + "create_clock -name second -period 80\n",
-                           clock + input + "set_output_delay -clock virtual -clock_fall 20 [all_outputs]\n",
-                           clock + input + "set_output_delay -clock virtual 20 [all_outputs unknown]\n",
-                           clock + input + "set_output_delay -clock virtual 20 [get_ports y\n",
-                           "create_clock -name virtual -period 100 [get_ports a]\n" + input + output,
-                           "create_clock -name virtual -period 100 -waveform {0 40}\n" + input + output}) {
+  for (const auto& text :
+       {clock + "set_input_delay -clock virtual -max 10 [all_inputs]\n" + output, clock + input + "set_output_delay -clock virtual -max 20 [all_outputs]\n",
+        clock + input + "set_output_delay -clock missing 20 [all_outputs]\n", clock + input + output + "set_input_delay 5 [all_inputs]\n",
+        clock + input + output + "create_clock -name second -period 80\n", clock + input + "set_output_delay -clock virtual -clock_fall 20 [all_outputs]\n",
+        clock + input + "set_output_delay -clock virtual 20 [all_outputs unknown]\n", clock + input + "set_output_delay -clock virtual 20 [get_ports y\n",
+        "create_clock -name virtual -period 100 [get_ports a]\n" + input + output,
+        "create_clock -name virtual -period 100 -waveform {0 40}\n" + input + output}) {
     Sdc_probe pass(var);
     pass.read_sdc(write(text));
     pass.clock_qor_json();
@@ -688,12 +684,12 @@ TEST_F(SdcClock, UnusedCellOutputsStillPresentTheirInputCapacitance) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   hhds::GraphLibrary library;
-  auto               io = library.create_io("top");
+  auto io = library.create_io("top");
   io->add_input("a", 0);
   io->set_bits("a", 1);
   io->add_output("y", 0);
   io->set_bits("y", 1);
-  auto graph  = io->create_graph();
+  auto graph = io->create_graph();
   auto master = library.create_io("BUF");
   master->add_input("A", 0);
   master->set_bits("A", 1);
@@ -725,7 +721,7 @@ TEST_F(SdcClock, DeclaredOutputWidthsExtendAndTruncateTheirDrivers) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   hhds::GraphLibrary library;
-  auto               io = library.create_io("top");
+  auto io = library.create_io("top");
   for (const auto& [name, bits] : std::map<std::string, int>{
            {   "signed_bus", 4},
            { "unsigned_bus", 4},
@@ -737,7 +733,7 @@ TEST_F(SdcClock, DeclaredOutputWidthsExtendAndTruncateTheirDrivers) {
   struct Output {
     const char* name;
     const char* driver;
-    int         width;
+    int width;
   };
   const Output outputs[] = {
       {  "sign_extended",    "signed_bus", 8},
@@ -766,9 +762,9 @@ TEST_F(SdcClock, DeclaredOutputWidthsExtendAndTruncateTheirDrivers) {
       const auto pin = bit ? std::format("{}.{}", output.name, bit) : output.name;
       ASSERT_TRUE(probe.timer.pins().contains(pin)) << pin;
       const auto source_bit = std::min(bit, output.driver == std::string("signed_scalar") ? 0 : 3);
-      const auto expected   = std::string(output.name) == "zero_extended" && bit >= 4 ? std::string("__lhd_ot_zero__")
-                              : source_bit ? std::format("{}.{}", output.driver, source_bit)
-                                           : output.driver;
+      const auto expected = std::string(output.name) == "zero_extended" && bit >= 4 ? std::string("__lhd_ot_zero__")
+                            : source_bit                                            ? std::format("{}.{}", output.driver, source_bit)
+                                                                                    : output.driver;
       ASSERT_NE(probe.timer.pins().at(pin).net(), nullptr) << pin;
       EXPECT_EQ(probe.timer.pins().at(pin).net()->name(), expected) << pin;
     }
@@ -815,7 +811,7 @@ TEST_F(SdcClock, CaseAnalysisPrunesConstantPathsAndRestrictsNonUnateArcs) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   Circuit_probe probe(var);
-  auto&         timer = probe.timer;
+  auto& timer = probe.timer;
   timer.read_celllib(path).insert_primary_input("a");
   for (const auto& [instance, master] : std::vector<std::pair<std::string, std::string>>{
            {  "zero",  "T0"},
@@ -875,7 +871,7 @@ TEST_F(SdcClock, ConditionalTimingSelectsKnownCasesAndKeepsUnknownFallback) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   Circuit_probe probe(var);
-  auto&         timer = probe.timer;
+  auto& timer = probe.timer;
   timer.read_celllib(path).insert_primary_input("a");
   timer.insert_gate("zero", "T0").insert_gate("one", "T1");
   for (const auto* name : {"on", "off", "unknown"}) {
@@ -953,7 +949,7 @@ TEST_F(SdcClock, AsyncClearToOutputArcsAreNotTimedAsData) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   Circuit_probe probe(var);
-  auto&         timer = probe.timer;
+  auto& timer = probe.timer;
   timer.read_celllib(path).insert_primary_input("clk").insert_primary_input("rst").insert_primary_output("y");
   timer.insert_gate("f", "DFF");
   for (const auto* net : {"c", "r", "q"}) {
@@ -978,7 +974,7 @@ TEST_F(SdcClock, EachSetupCheckUsesThePeriodOfItsCaptureClock) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   Sdc_probe pass(var);
-  auto&     timer = pass.timer;
+  auto& timer = pass.timer;
   timer.read_celllib(path).insert_primary_input("c1").insert_primary_input("c2");
   timer.insert_gate("fast", "DFF").insert_gate("slow", "DFF");
   timer.insert_net("n1").insert_net("n2");
@@ -997,9 +993,8 @@ TEST_F(SdcClock, EachSetupCheckUsesThePeriodOfItsCaptureClock) {
   }
   const auto fast = timer.report_slack("fast:D", ot::MAX, ot::RISE);
   const auto slow = timer.report_slack("slow:D", ot::MAX, ot::RISE);
-  ASSERT_TRUE(fast && slow) << timer.report_at("fast:D", ot::MAX, ot::RISE).value_or(-1) << " "
-                            << timer.report_at("fast:CLK", ot::MAX, ot::RISE).value_or(-1) << " "
-                            << timer.report_rat("fast:D", ot::MAX, ot::RISE).value_or(-1);
+  ASSERT_TRUE(fast && slow) << timer.report_at("fast:D", ot::MAX, ot::RISE).value_or(-1) << " " << timer.report_at("fast:CLK", ot::MAX, ot::RISE).value_or(-1)
+                            << " " << timer.report_rat("fast:D", ot::MAX, ot::RISE).value_or(-1);
   EXPECT_NEAR(*fast, 1000 - 10, 1e-3);
   EXPECT_NEAR(*slow, 6400 - 10, 1e-3);
 }
@@ -1011,7 +1006,7 @@ TEST_F(SdcClock, NegativeEdgeCheckCapturesTheSameCycleRisingLaunch) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   Sdc_probe pass(var);
-  auto&     timer = pass.timer;
+  auto& timer = pass.timer;
   timer.read_celllib(path).insert_primary_input("c");
   timer.insert_gate("gate", "DFFN").insert_net("n");
   timer.disconnect_pin("c").connect_pin("c", "n").connect_pin("gate:CLK", "n");
@@ -1024,7 +1019,7 @@ TEST_F(SdcClock, NegativeEdgeCheckCapturesTheSameCycleRisingLaunch) {
     }
   }
   const auto setup = timer.report_slack("gate:D", ot::MAX, ot::RISE);
-  const auto hold  = timer.report_slack("gate:D", ot::MIN, ot::RISE);
+  const auto hold = timer.report_slack("gate:D", ot::MIN, ot::RISE);
   ASSERT_TRUE(setup && hold);
   EXPECT_NEAR(*setup, 500 - 10, 1e-3);
   EXPECT_GT(*hold, 0);
@@ -1047,7 +1042,7 @@ TEST_F(SdcClock, InvertedClockCaptureIsTheSameCycleFallingEdge) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   Sdc_probe pass(var);
-  auto&     timer = pass.timer;
+  auto& timer = pass.timer;
   timer.read_celllib(path).insert_primary_input("c");
   timer.insert_gate("inv", "CKINV").insert_gate("gate", "DFF").insert_net("n").insert_net("ni");
   timer.disconnect_pin("c").connect_pin("c", "n").connect_pin("inv:A", "n");
@@ -1100,7 +1095,7 @@ TEST_F(SdcClock, ResizingAGateKeepsItsCaseAnalysisMasks) {
   var.dict["files"] = path;
   var.set_stage_labels(var.dict);
   Circuit_probe probe(var);
-  auto&         timer = probe.timer;
+  auto& timer = probe.timer;
   timer.read_celllib(path).insert_primary_input("a");
   timer.insert_gate("zero", "T0").insert_gate("masked", "AND");
   timer.insert_net("data").insert_net("zero");
@@ -1121,20 +1116,20 @@ TEST_F(SdcClock, ResizingAGateKeepsItsCaseAnalysisMasks) {
 
 class PhysicalMemory : public ::testing::Test {
 protected:
-  std::string        directory;
+  std::string directory;
   hhds::GraphLibrary library;
-  void               SetUp() override {
+  void SetUp() override {
     directory = (std::filesystem::temp_directory_path() / "livehd-physical-memory-XXXXXX").string();
     ASSERT_NE(mkdtemp(directory.data()), nullptr);
     std::ofstream(directory + "/units.lib") << R"lib(library(units) {
       delay_model : table_lookup; time_unit : "1ns"; capacitive_load_unit (1,ff);
     })lib";
   }
-  void                TearDown() override { std::filesystem::remove_all(directory); }
+  void TearDown() override { std::filesystem::remove_all(directory); }
   // `shared_clock`: only port 0 has a clock pin; ports 1 and 2 have none.
   rapidjson::Document time(bool shared_clock, const std::string& name, bool critical = false) {
-    namespace gu                        = livehd::graph_util;
-    auto                             io = library.create_io(name);
+    namespace gu = livehd::graph_util;
+    auto io = library.create_io(name);
     const std::map<std::string, int> widths{
         {"clk", 1},
         { "wa", 3},
@@ -1158,14 +1153,12 @@ protected:
     }
     auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
     mem.set_name("ram");
-    const auto constant = [&](unsigned pid, int value) {
-      mem.create_sink_pin(pid).connect_driver(gu::create_const(*graph, *Dlop::create_integer(value)));
-    };
+    const auto constant = [&](unsigned pid, int value) { mem.create_sink_pin(pid).connect_driver(gu::create_const(*graph, *Dlop::create_integer(value))); };
     constant(1, 4);
     constant(9, 8);
     constant(6, 1);
     std::map<std::string, std::vector<std::string>> sinks;  // input bit -> memory sink pins
-    const auto                                      connect = [&](unsigned pid, const std::string& input) {
+    const auto connect = [&](unsigned pid, const std::string& input) {
       mem.create_sink_pin(pid).connect_driver(graph->get_input_pin(input));
       for (int bit = 0; bit < widths.at(input); ++bit) {
         sinks[widths.at(input) > 1 ? std::format("{}[{}]", input, bit) : input].push_back(std::format("ram:in_{}[{}]", pid, bit));
@@ -1192,7 +1185,7 @@ protected:
       graph->get_output_pin(pid == 1 ? "y" : "z").connect_driver(q);
     }
     mem.attr(livehd::attrs::place).set(Ann_place(100, 100, 50, 50));
-    auto rc      = std::make_shared<livehd::physical::Parasitics>();
+    auto rc = std::make_shared<livehd::physical::Parasitics>();
     rc->identity = "hand-built";
     rc->cells.push_back({"ram", 100, 100, 0, "", 50, 50});
     for (const auto& [driver, pins] : sinks) {
@@ -1204,24 +1197,24 @@ protected:
       rc->nets.push_back(std::move(net));
     }
     Eprp_var var;
-    var.graphs           = {graph};
-    var.physical_rc      = rc;
-    var.dict["files"]    = directory + "/units.lib";
-    var.dict["targets"]  = "clk:10ns";
-    var.dict["top"]      = name;
-    var.dict["hier"]     = "false";
+    var.graphs = {graph};
+    var.physical_rc = rc;
+    var.dict["files"] = directory + "/units.lib";
+    var.dict["targets"] = "clk:10ns";
+    var.dict["top"] = name;
+    var.dict["hier"] = "false";
     var.dict["critical"] = critical ? "true" : "false";
-    var.dict["qor"]      = directory + "/" + name + ".json";
+    var.dict["qor"] = directory + "/" + name + ".json";
     var.set_stage_labels(var.dict);
     Pass_opentimer::time_work(var);
-    std::ifstream       file(directory + "/" + name + ".json");
-    std::string         contents{std::istreambuf_iterator<char>(file), {}};
+    std::ifstream file(directory + "/" + name + ".json");
+    std::string contents{std::istreambuf_iterator<char>(file), {}};
     rapidjson::Document json;
     json.Parse(contents.c_str());
     if (!critical) {
       livehd::opentimer::Physical_session session(var);
-      const auto                          feedback = session.evaluate(graph, rc);
-      const auto                          repeated = session.evaluate(graph, rc);
+      const auto feedback = session.evaluate(graph, rc);
+      const auto repeated = session.evaluate(graph, rc);
       EXPECT_EQ(session.statistics().builds, 1u);
       EXPECT_EQ(feedback.pin_count(), repeated.pin_count());
       for (const auto& p : json["designs"][0]["physical_pins"].GetArray()) {
@@ -1240,8 +1233,7 @@ protected:
     ASSERT_FALSE(json.HasParseError());
     const auto& design = json["designs"][0];
     EXPECT_TRUE(design["constraints_complete"].GetBool());
-    EXPECT_EQ(std::string_view(design["critical_pin"].GetString()).find("clock_pin"), std::string_view::npos)
-        << design["critical_pin"].GetString();
+    EXPECT_EQ(std::string_view(design["critical_pin"].GetString()).find("clock_pin"), std::string_view::npos) << design["critical_pin"].GetString();
     unsigned captures = 0;
     for (const auto& p : design["physical_pins"].GetArray()) {
       const std::string_view pin = p["pin"].GetString();
@@ -1272,9 +1264,7 @@ TEST_F(SdcClock, ALibraryPairIsReadAsMaxThenMin) {
       }}
     }}
   }})lib",
-                                       name,
-                                       delay,
-                                       delay);
+                                       name, delay, delay);
     return path;
   };
   class Probe : public Pass_opentimer {

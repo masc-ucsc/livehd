@@ -28,15 +28,15 @@ Gap_key gap_for(const Legal_sites& geometry, const Site_span& span) {
   throw std::invalid_argument("allocation span not in a legal gap");
 }
 struct Prepared {
-  size_t                          index = 0;
-  Evaluation                      timing;
-  std::optional<double>           margin;
-  std::map<Gap_key, uint64_t>     gaps;
+  size_t index = 0;
+  Evaluation timing;
+  std::optional<double> margin;
+  std::map<Gap_key, uint64_t> gaps;
   std::map<std::string, uint64_t> resources;
-  std::vector<Gap_key>            buffer_gaps;
+  std::vector<Gap_key> buffer_gaps;
 };
 struct Usage {
-  std::map<Gap_key, uint64_t>     gaps;
+  std::map<Gap_key, uint64_t> gaps;
   std::map<std::string, uint64_t> resources;
 };
 Usage usage(const Allocation_state& state) {
@@ -53,13 +53,13 @@ Usage usage(const Allocation_state& state) {
   }
   return result;
 }
-double charge(const Prepared& choice, const Usage& occupied, const Congestion_history& history,
-              const std::map<std::string, uint64_t>& capacities, const Allocation_settings& settings) {
+double charge(const Prepared& choice, const Usage& occupied, const Congestion_history& history, const std::map<std::string, uint64_t>& capacities,
+              const Allocation_settings& settings) {
   long double cost = 0;
   for (const auto& [gap, units] : choice.gaps) {
-    const auto used   = occupied.gaps.find(gap);
-    const auto prior  = history.gaps.find(gap);
-    cost             += static_cast<long double>(units) / gap.count
+    const auto used = occupied.gaps.find(gap);
+    const auto prior = history.gaps.find(gap);
+    cost += static_cast<long double>(units) / gap.count
             * ((prior == history.gaps.end() ? 0 : prior->second)
                + settings.present_price * static_cast<long double>(used == occupied.gaps.end() ? 0 : used->second) / gap.count);
   }
@@ -67,12 +67,11 @@ double charge(const Prepared& choice, const Usage& occupied, const Congestion_hi
     if (units) {
       const auto capacity = capacities.at(name);
       require(capacity > 0, "priced demand has zero resource capacity");
-      const auto used   = occupied.resources.find(name);
-      const auto prior  = history.resources.find(name);
-      cost             += static_cast<long double>(units) / capacity
+      const auto used = occupied.resources.find(name);
+      const auto prior = history.resources.find(name);
+      cost += static_cast<long double>(units) / capacity
               * ((prior == history.resources.end() ? 0 : prior->second)
-                 + settings.present_price * static_cast<long double>(used == occupied.resources.end() ? 0 : used->second)
-                       / capacity);
+                 + settings.present_price * static_cast<long double>(used == occupied.resources.end() ? 0 : used->second) / capacity);
     }
   }
   require(std::isfinite(cost) && cost <= std::numeric_limits<double>::max(), "nonfinite negotiation congestion charge");
@@ -91,8 +90,7 @@ Usage without(Usage occupied, const Allocation_state& state, const std::string& 
   }
   return occupied;
 }
-uint64_t overlaps(const std::vector<std::pair<Site_span, std::string>>& spans, std::map<Gap_key, uint64_t>& excess,
-                  const Legal_sites& geometry) {
+uint64_t overlaps(const std::vector<std::pair<Site_span, std::string>>& spans, std::map<Gap_key, uint64_t>& excess, const Legal_sites& geometry) {
   std::map<Gap_key, std::map<uint64_t, int64_t>> events;
   for (const auto& [span, owner] : spans) {
     auto& changes = events[gap_for(geometry, span)];
@@ -101,7 +99,7 @@ uint64_t overlaps(const std::vector<std::pair<Site_span, std::string>>& spans, s
   }
   uint64_t total = 0;
   for (const auto& [gap, changes] : events) {
-    int64_t  active   = 0;
+    int64_t active = 0;
     uint64_t previous = 0;
     for (const auto& [position, change] : changes) {
       if (active > 1) {
@@ -110,16 +108,16 @@ uint64_t overlaps(const std::vector<std::pair<Site_span, std::string>>& spans, s
         add(excess[gap], units);
         add(total, units);
       }
-      active   += change;
-      previous  = position;
+      active += change;
+      previous = position;
     }
   }
   return total;
 }
 struct Quality {
-  std::array<size_t, 3>      unmet{};
+  std::array<size_t, 3> unmet{};
   std::optional<long double> worst;
-  long double                area = 0, wire = 0;
+  long double area = 0, wire = 0;
 };
 bool better(const Quality& next, const Quality& prior) {
   if (next.unmet != prior.unmet) {
@@ -153,25 +151,22 @@ std::optional<Point> entry(Point from, Point to, Rect gap) {
   return {};
 }
 void finalize(Allocation_result& result, const Allocation_state& original, const std::vector<Allocation_net>& nets,
-              const std::vector<std::vector<Prepared>>& prepared, const std::map<std::string, uint64_t>& capacities,
-              const Allocation_settings& settings) {
+              const std::vector<std::vector<Prepared>>& prepared, const std::map<std::string, uint64_t>& capacities, const Allocation_settings& settings) {
   // Charges use one final price epoch, even if a better physical assignment
   // was retained from an earlier round. Prices never select the hard period.
   const auto final_usage = usage(result.proposal);
   for (size_t index = 0; index < nets.size(); ++index) {
     if (result.nets[index].candidate) {
       const auto selected = *result.nets[index].candidate;
-      const auto it       = std::find_if(prepared[index].begin(), prepared[index].end(), [&](const auto& choice) {
-        return choice.index == selected;
-      });
+      const auto it = std::find_if(prepared[index].begin(), prepared[index].end(), [&](const auto& choice) { return choice.index == selected; });
       result.nets[index].congestion_charge
           = charge(*it, without(final_usage, result.proposal, nets[index].owner), result.proposal.history, capacities, settings);
-      const auto& alternative   = nets[index].candidates[selected];
-      double      fraction_left = settings.maximum_pull_fraction;
+      const auto& alternative = nets[index].candidates[selected];
+      double fraction_left = settings.maximum_pull_fraction;
       for (size_t buffer_index = 0; buffer_index < alternative.candidate.buffers.size(); ++buffer_index) {
-        const auto&                   gap  = it->buffer_gaps[buffer_index];
-        const auto                    body = site_body(original.sites.geometry(), {gap.row, gap.first, gap.count});
-        const auto                    box  = micron_rect(body, settings.dbu_per_um);
+        const auto& gap = it->buffer_gaps[buffer_index];
+        const auto body = site_body(original.sites.geometry(), {gap.row, gap.first, gap.count});
+        const auto box = micron_rect(body, settings.dbu_per_um);
         std::optional<Gap_entry_pull> pull;
         for (const auto& tree : alternative.candidate.trees) {
           for (const auto& terminal : tree.terminals) {
@@ -223,9 +218,9 @@ void finalize(Allocation_result& result, const Allocation_state& original, const
           continue;
         }
         if (pull) {
-          const auto remaining  = alternative.candidate.buffers.size() - buffer_index;
-          pull->fraction        = fraction_left / double(remaining);
-          fraction_left        -= pull->fraction;
+          const auto remaining = alternative.candidate.buffers.size() - buffer_index;
+          pull->fraction = fraction_left / double(remaining);
+          fraction_left -= pull->fraction;
           result.pulls.push_back(*pull);
         } else {
           ++result.missing_gap_entries;
@@ -235,23 +230,20 @@ void finalize(Allocation_result& result, const Allocation_state& original, const
   }
 }
 }  // namespace
-Allocation_result negotiate(const liberty::timing::Library& library, const Allocation_state& original,
-                            const std::vector<Allocation_net>& nets, const std::map<std::string, uint64_t>& capacities,
-                            const std::set<std::string>& retired, const Allocation_settings& settings) {
+Allocation_result negotiate(const liberty::timing::Library& library, const Allocation_state& original, const std::vector<Allocation_net>& nets,
+                            const std::map<std::string, uint64_t>& capacities, const std::set<std::string>& retired, const Allocation_settings& settings) {
   const auto started = Clock::now();
-  require(std::isfinite(settings.max_seconds) && settings.max_seconds > 0 && std::isfinite(settings.dbu_per_um)
-              && settings.dbu_per_um > 0 && std::isfinite(settings.present_price) && settings.present_price >= 0
-              && std::isfinite(settings.history_increment) && settings.history_increment >= 0
-              && std::isfinite(settings.maximum_price) && settings.maximum_price >= 0
-              && std::isfinite(settings.area_normalization_um2) && settings.area_normalization_um2 > 0
-              && std::isfinite(settings.outside_congestion_weight) && settings.outside_congestion_weight >= 0
-              && std::isfinite(settings.maximum_pull_fraction) && settings.maximum_pull_fraction >= 0
+  require(std::isfinite(settings.max_seconds) && settings.max_seconds > 0 && std::isfinite(settings.dbu_per_um) && settings.dbu_per_um > 0
+              && std::isfinite(settings.present_price) && settings.present_price >= 0 && std::isfinite(settings.history_increment)
+              && settings.history_increment >= 0 && std::isfinite(settings.maximum_price) && settings.maximum_price >= 0
+              && std::isfinite(settings.area_normalization_um2) && settings.area_normalization_um2 > 0 && std::isfinite(settings.outside_congestion_weight)
+              && settings.outside_congestion_weight >= 0 && std::isfinite(settings.maximum_pull_fraction) && settings.maximum_pull_fraction >= 0
               && settings.maximum_pull_fraction <= 1,
           "invalid negotiation settings");
   Allocation_result result(original);
   if (result.proposal.history.geometry_epoch != settings.geometry_epoch) {
     result.proposal.history = {settings.geometry_epoch, {}, {}};
-    result.history_rebased  = true;
+    result.history_rebased = true;
   }
   for (const auto& [key, price] : result.proposal.history.gaps) {
     require(std::isfinite(price) && price >= 0 && price <= settings.maximum_price, "invalid gap history price");
@@ -262,8 +254,7 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
   std::set<std::string> names;
   for (const auto& net : nets) {
     require(!net.owner.empty() && names.emplace(net.owner).second && !retired.contains(net.owner) && std::isfinite(net.severity)
-                && (net.classification == Net_class::critical || net.classification == Net_class::window
-                    || net.classification == Net_class::outside_window),
+                && (net.classification == Net_class::critical || net.classification == Net_class::window || net.classification == Net_class::outside_window),
             "invalid/duplicate/retired allocation owner");
   }
   for (const auto& owner : retired) {
@@ -271,19 +262,19 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
     result.proposal.sites.release(owner);
     result.proposal.resources.erase(owner);
   }
-  auto                               baseline = result.proposal;
+  auto baseline = result.proposal;
   std::vector<std::vector<Prepared>> prepared(nets.size());
   result.nets.resize(nets.size());
   for (size_t index = 0; index < nets.size(); ++index) {
-    result.nets[index].owner     = nets[index].owner;
-    result.nets[index].reason    = "not evaluated before work budget; prior reservation retained";
+    result.nets[index].owner = nets[index].owner;
+    result.nets[index].reason = "not evaluated before work budget; prior reservation retained";
     result.input_search_complete = result.input_search_complete && nets[index].input_search_complete;
   }
-  bool       missing_models = false;
-  size_t     considered     = 0;
-  const auto finish         = [&](Allocation_status status) {
+  bool missing_models = false;
+  size_t considered = 0;
+  const auto finish = [&](Allocation_status status) {
     finalize(result, original, nets, prepared, capacities, settings);
-    result.status  = status;
+    result.status = status;
     result.seconds = elapsed(started);
     return result;
   };
@@ -306,10 +297,10 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
       ++considered;
       const auto& alternative = net.candidates[candidate_index];
       require(alternative.sites.size() == alternative.candidate.buffers.size(), "buffer/span inventory differs");
-      auto context               = *net.context;
-      context.max_waveform_fits  = std::min(context.max_waveform_fits, settings.max_waveform_fits - result.waveform_fits);
-      auto timing                = evaluate(library, context, alternative.candidate);
-      result.waveform_fits      += timing.waveform_fits;
+      auto context = *net.context;
+      context.max_waveform_fits = std::min(context.max_waveform_fits, settings.max_waveform_fits - result.waveform_fits);
+      auto timing = evaluate(library, context, alternative.candidate);
+      result.waveform_fits += timing.waveform_fits;
       if (timing.status == Status::budget_exhausted) {
         return finish(Allocation_status::budget_exhausted);
       }
@@ -333,16 +324,14 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
         continue;
       }
       Prepared choice;
-      choice.index  = candidate_index;
+      choice.index = candidate_index;
       choice.timing = std::move(timing);
       std::vector<bool> matched(alternative.sites.size());
-      bool              bound = true;
+      bool bound = true;
       for (const auto& buffer : alternative.candidate.buffers) {
         size_t found = alternative.sites.size();
         for (size_t span_index = 0; span_index < alternative.sites.size(); ++span_index) {
-          if (body_within_sites(buffer.body,
-                                site_body(original.sites.geometry(), alternative.sites[span_index]),
-                                settings.dbu_per_um)) {
+          if (body_within_sites(buffer.body, site_body(original.sites.geometry(), alternative.sites[span_index]), settings.dbu_per_um)) {
             found = span_index;
           }
         }
@@ -394,7 +383,7 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
         continue;
       }
       choice.margin = worst_input_margin(choice.timing, context.driver);
-      unbuffered    = unbuffered || alternative.candidate.buffers.empty();
+      unbuffered = unbuffered || alternative.candidate.buffers.empty();
       prepared[index].push_back(std::move(choice));
     }
     result.nets[index].mandatory = !unbuffered;
@@ -415,26 +404,25 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
   if (elapsed(started) >= settings.max_seconds) {
     return finish(Allocation_status::budget_exhausted);
   }
-  auto                               previous = baseline;
+  auto previous = baseline;
   std::vector<std::optional<size_t>> prior_choices(nets.size());
-  std::vector<bool>                  unmet(nets.size(), false);
-  std::optional<Quality>             best_quality;
-  bool                               settled = false;
+  std::vector<bool> unmet(nets.size(), false);
+  std::optional<Quality> best_quality;
+  bool settled = false;
   for (size_t round = 0; round < settings.max_rounds; ++round) {
     if (elapsed(started) >= settings.max_seconds) {
       return finish(Allocation_status::budget_exhausted);
     }
-    auto allocated                              = baseline;
-    allocated.history                           = result.proposal.history;
-    auto                               occupied = usage(previous);
+    auto allocated = baseline;
+    allocated.history = result.proposal.history;
+    auto occupied = usage(previous);
     std::vector<std::optional<size_t>> requests(nets.size()), selected(nets.size());
     const auto rank = [&](size_t net_index, const Prepared& lhs, const Prepared& rhs, const Usage& current) {
       if (lhs.index == rhs.index) {
         return false;
       }
       const auto& net = nets[net_index];
-      double      a   = charge(lhs, current, allocated.history, capacities, settings),
-             b        = charge(rhs, current, allocated.history, capacities, settings);
+      double a = charge(lhs, current, allocated.history, capacities, settings), b = charge(rhs, current, allocated.history, capacities, settings);
       if (net.classification != Net_class::outside_window) {
         if (lhs.margin != rhs.margin) {
           return lhs.margin.value_or(0) > rhs.margin.value_or(0);
@@ -468,7 +456,7 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
     for (size_t index = 0; index < nets.size(); ++index) {
       if (!prepared[index].empty()) {
         const auto current = without(occupied, previous, nets[index].owner);
-        size_t     best    = 0;
+        size_t best = 0;
         for (size_t i = 1; i < prepared[index].size(); ++i) {
           if (rank(index, prepared[index][i], prepared[index][best], current)) {
             best = i;
@@ -495,21 +483,20 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
       return nets[lhs].owner < nets[rhs].owner;
     });
     Quality quality;
-    size_t  assigned = 0;
+    size_t assigned = 0;
     for (auto index : order) {
-      const auto&         net = nets[index];
+      const auto& net = nets[index];
       std::vector<size_t> alternatives(prepared[index].size());
       std::iota(alternatives.begin(), alternatives.end(), 0);
       const auto current = usage(allocated);
-      std::stable_sort(alternatives.begin(), alternatives.end(), [&](size_t lhs, size_t rhs) {
-        return rank(index, prepared[index][lhs], prepared[index][rhs], current);
-      });
+      std::stable_sort(alternatives.begin(), alternatives.end(),
+                       [&](size_t lhs, size_t rhs) { return rank(index, prepared[index][lhs], prepared[index][rhs], current); });
       for (auto which : alternatives) {
         if (elapsed(started) >= settings.max_seconds) {
           return finish(Allocation_status::budget_exhausted);
         }
         const auto& choice = prepared[index][which];
-        bool        fits   = true;
+        bool fits = true;
         for (const auto& [name, units] : choice.resources) {
           const auto used = current.resources.contains(name) ? current.resources.at(name) : 0;
           if (units > capacities.at(name) - used) {
@@ -523,13 +510,13 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
           continue;
         }
         allocated.resources[net.owner] = choice.resources;
-        selected[index]                = which;
+        selected[index] = which;
         ++assigned;
         quality.area += choice.timing.area_um2;
         quality.wire += choice.timing.wire_length_um;
         if (net.classification != Net_class::outside_window && choice.margin) {
           const auto normalized = static_cast<long double>(*choice.margin) / net.context->normalization_period_ps;
-          quality.worst         = std::min(quality.worst.value_or(normalized), normalized);
+          quality.worst = std::min(quality.worst.value_or(normalized), normalized);
         }
         break;
       }
@@ -539,7 +526,7 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
       unmet[index] = !selected[index];
     }
     std::vector<std::pair<Site_span, std::string>> demand;
-    Usage                                          request_usage = protected_usage;
+    Usage request_usage = protected_usage;
     for (const auto& [owner, spans] : baseline.sites.reservations()) {
       for (auto span : spans) {
         demand.push_back({span, owner});
@@ -557,12 +544,11 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
       }
     }
     std::map<Gap_key, uint64_t> excess;
-    const auto                  overlap         = overlaps(demand, excess, original.sites.geometry());
-    uint64_t                    resource_excess = 0;
-    auto                        history         = allocated.history;
+    const auto overlap = overlaps(demand, excess, original.sites.geometry());
+    uint64_t resource_excess = 0;
+    auto history = allocated.history;
     for (const auto& [gap, units] : excess) {
-      history.gaps[gap]
-          = std::min(settings.maximum_price, history.gaps[gap] + settings.history_increment * double(units) / gap.count);
+      history.gaps[gap] = std::min(settings.maximum_price, history.gaps[gap] + settings.history_increment * double(units) / gap.count);
     }
     for (const auto& [name, units] : request_usage.resources) {
       if (units > capacities.at(name)) {
@@ -570,13 +556,11 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
         add(resource_excess, extra);
         // Zero capacity can never admit positive demand, including protected use.
         require(capacities.at(name) > 0, "positive request on zero capacity");
-        history.resources[name]
-            = std::min(settings.maximum_price,
-                       history.resources[name] + settings.history_increment * double(extra) / capacities.at(name));
+        history.resources[name] = std::min(settings.maximum_price, history.resources[name] + settings.history_increment * double(extra) / capacities.at(name));
       }
     }
     result.rounds.push_back({round, assigned, nets.size() - assigned, overlap, resource_excess});
-    bool                               stable = true;
+    bool stable = true;
     std::vector<std::optional<size_t>> next_choices(nets.size());
     for (size_t index = 0; index < nets.size(); ++index) {
       if (selected[index]) {
@@ -585,10 +569,10 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
       stable = stable && next_choices[index] == prior_choices[index];
     }
     if (!best_quality || better(quality, *best_quality)) {
-      best_quality    = quality;
+      best_quality = quality;
       result.proposal = allocated;
       for (size_t index = 0; index < nets.size(); ++index) {
-        auto& report     = result.nets[index];
+        auto& report = result.nets[index];
         report.candidate = next_choices[index];
         report.timing.reset();
         if (selected[index]) {
@@ -600,10 +584,10 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
       }
     }
     result.proposal.history = history;
-    previous                = std::move(allocated);
-    previous.history        = history;
-    prior_choices           = std::move(next_choices);
-    bool retained_matches   = true;
+    previous = std::move(allocated);
+    previous.history = history;
+    prior_choices = std::move(next_choices);
+    bool retained_matches = true;
     for (size_t index = 0; index < nets.size(); ++index) {
       retained_matches = retained_matches && result.nets[index].candidate == prior_choices[index];
     }
@@ -612,8 +596,6 @@ Allocation_result negotiate(const liberty::timing::Library& library, const Alloc
       break;
     }
   }
-  return finish(missing_models ? Allocation_status::incomplete_models
-                : settled      ? Allocation_status::settled
-                               : Allocation_status::budget_exhausted);
+  return finish(missing_models ? Allocation_status::incomplete_models : settled ? Allocation_status::settled : Allocation_status::budget_exhausted);
 }
 }  // namespace livehd::placement::buffering

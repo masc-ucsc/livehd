@@ -11,9 +11,7 @@ inline Bounded_integer bounded_integer(const Dlop& min, const Dlop& max) {
   return {min, max, static_cast<uint32_t>(std::max<int64_t>(1, range_bits(max, min))), min.is_negative()};
 }
 
-inline Bounded_integer integer_envelope(uint32_t bits, bool sign) {
-  return {min_from_bits(bits, sign), max_from_bits(bits, sign), bits, sign};
-}
+inline Bounded_integer integer_envelope(uint32_t bits, bool sign) { return {min_from_bits(bits, sign), max_from_bits(bits, sign), bits, sign}; }
 
 inline const Dlop& lower_bound(const Dlop& a, const Dlop& b) { return a.lt_op(b)->is_known_true() ? a : b; }
 inline const Dlop& upper_bound(const Dlop& a, const Dlop& b) { return a.gt_op(b)->is_known_true() ? a : b; }
@@ -26,8 +24,7 @@ inline Bounded_integer join_integer_ranges(const Bounded_integer& a, const Bound
 // from the operands and is absent when the shared integer type ceiling would
 // be exceeded. Keeping Dlop bounds also distinguishes a large but finite shift
 // amount from the machine-sized range lattice's unbounded sentinel.
-inline std::optional<Bounded_integer> integer_transfer(Lnast_ntype::Lnast_ntype_int op,
-                                                        const Bounded_integer& a, const Bounded_integer& b) {
+inline std::optional<Bounded_integer> integer_transfer(Lnast_ntype::Lnast_ntype_int op, const Bounded_integer& a, const Bounded_integer& b) {
   const auto limit = livehd::kMaxIntTypeWidth;
   const auto zero = *Dlop::create_integer(0);
   const auto one = *Dlop::create_integer(1);
@@ -40,9 +37,9 @@ inline std::optional<Bounded_integer> integer_transfer(Lnast_ntype::Lnast_ntype_
   };
   using N = Lnast_ntype;
   switch (op) {
-    case N::Lnast_ntype_plus: return bounded(*a.min.add_op(b.min), *a.max.add_op(b.max));
+    case N::Lnast_ntype_plus : return bounded(*a.min.add_op(b.min), *a.max.add_op(b.max));
     case N::Lnast_ntype_minus: return bounded(*a.min.sub_op(b.max), *a.max.sub_op(b.min));
-    case N::Lnast_ntype_mult: {
+    case N::Lnast_ntype_mult : {
       if (a.bits + b.bits > limit + 1) {
         return std::nullopt;
       }
@@ -50,8 +47,7 @@ inline std::optional<Bounded_integer> integer_transfer(Lnast_ntype::Lnast_ntype_
       const auto lh = a.min.mult_op(b.max);
       const auto hl = a.max.mult_op(b.min);
       const auto hh = a.max.mult_op(b.max);
-      return bounded(lower_bound(lower_bound(*ll, *lh), lower_bound(*hl, *hh)),
-                     upper_bound(upper_bound(*ll, *lh), upper_bound(*hl, *hh)));
+      return bounded(lower_bound(lower_bound(*ll, *lh), lower_bound(*hl, *hh)), upper_bound(upper_bound(*ll, *lh), upper_bound(*hl, *hh)));
     }
     case N::Lnast_ntype_bit_and:
       if (!a.is_signed || !b.is_signed) {
@@ -59,7 +55,7 @@ inline std::optional<Bounded_integer> integer_transfer(Lnast_ntype::Lnast_ntype_
         return bounded(zero, hi);
       }
       [[fallthrough]];
-    case N::Lnast_ntype_bit_or:
+    case N::Lnast_ntype_bit_or :
     case N::Lnast_ntype_bit_xor: {
       const bool sign = a.is_signed || b.is_signed;
       const auto bits = std::max(a.bits + (sign && !a.is_signed), b.bits + (sign && !b.is_signed));
@@ -90,8 +86,7 @@ inline std::optional<Bounded_integer> integer_transfer(Lnast_ntype::Lnast_ntype_
         if (max_count.gt_op(*Dlop::create_integer(limit - a.bits))->is_known_true()) {
           return std::nullopt;
         }
-        return bounded(*a.min.shl_op(a.min.is_negative() ? max_count : min_count),
-                       *a.max.shl_op(a.max.is_negative() ? min_count : max_count));
+        return bounded(*a.min.shl_op(a.min.is_negative() ? max_count : min_count), *a.max.shl_op(a.max.is_negative() ? min_count : max_count));
       }
       const auto lo_shift = lower_bound(a.is_signed ? min_count : max_count, maximum);
       const auto hi_shift = lower_bound(a.max.is_negative() ? max_count : min_count, maximum);

@@ -10,7 +10,7 @@ namespace livehd::usyn {
 namespace {
 std::vector<bool> evaluate(const Xag& g, std::span<const Residual_output> outputs, uint32_t assignment) {
   std::vector<bool> values(g.size(), false);
-  const auto        value = [&](Xsignal signal) { return values[signal.id] != signal.inverted; };
+  const auto value = [&](Xsignal signal) { return values[signal.id] != signal.inverted; };
   for (Id id = 1; id < g.size(); ++id) {
     const auto& node = g.node(id);
     switch (node.kind) {
@@ -38,14 +38,13 @@ uint64_t live_cost(const Xag& g, std::span<const Residual_output> outputs, const
     if (!live[i - 1] || node.kind == Xag::Kind::constant || node.kind == Xag::Kind::source) {
       continue;
     }
-    cost                    += node.kind == Xag::Kind::and_gate ? o.and_cost : o.xor_cost;
+    cost += node.kind == Xag::Kind::and_gate ? o.and_cost : o.xor_cost;
     live[node.inputs[0].id] = live[node.inputs[1].id] = true;
   }
   return cost;
 }
 
-void check(const Xag& before, std::span<const Residual_output> outputs, const Residual_result& result,
-           const Residual_options& options) {
+void check(const Xag& before, std::span<const Residual_output> outputs, const Residual_result& result, const Residual_options& options) {
   ASSERT_EQ(result.status, Status::feasible) << result.reason;
   ASSERT_TRUE(result.network);
   const auto& after = *result.network;
@@ -65,8 +64,7 @@ void check(const Xag& before, std::span<const Residual_output> outputs, const Re
   }
   for (size_t i = 0; i < outputs.size(); ++i) {
     EXPECT_EQ(outputs[i].endpoint_input, after.outputs[i].endpoint_input);
-    EXPECT_LE(after.graph.node(after.outputs[i].signal.id).level,
-              uint64_t{before.node(outputs[i].signal.id).level} + options.depth_slack);
+    EXPECT_LE(after.graph.node(after.outputs[i].signal.id).level, uint64_t{before.node(outputs[i].signal.id).level} + options.depth_slack);
   }
   ASSERT_LE(before.input_names().size(), 8U);
   for (uint32_t x = 0; x < (1U << before.input_names().size()); ++x) {
@@ -76,16 +74,16 @@ void check(const Xag& before, std::span<const Residual_output> outputs, const Re
 }  // namespace
 
 TEST(Residual, RewriteExposesSharedInputFactoring) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       root = g.land(g.lor(a, b), g.lor(a, c));
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto root = g.land(g.lor(a, b), g.lor(a, c));
   const std::array outputs{
       Residual_output{ root,  true},
       Residual_output{~root, false}
   };
   Residual_options o;
   o.resubstitute = false;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = optimize_residual(g, outputs, o, work);
   check(g, outputs, result, o);
   EXPECT_EQ(result.report.cost_before, 6U);
@@ -98,9 +96,9 @@ TEST(Residual, RewriteExposesSharedInputFactoring) {
 }
 
 TEST(Residual, OutsideReadersPreventFalseDeletionCredit) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       ab = g.lor(a, b), ac = g.lor(a, c), root = g.land(ab, ac);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto ab = g.lor(a, b), ac = g.lor(a, c), root = g.land(ab, ac);
   const std::array outputs{
       Residual_output{root,  true},
       Residual_output{  ab, false},
@@ -108,7 +106,7 @@ TEST(Residual, OutsideReadersPreventFalseDeletionCredit) {
   };
   Residual_options o;
   o.resubstitute = false;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = optimize_residual(g, outputs, o, work);
   check(g, outputs, result, o);
   EXPECT_EQ(result.report.cost_before, 6U);
@@ -119,16 +117,16 @@ TEST(Residual, OutsideReadersPreventFalseDeletionCredit) {
 
 TEST(Residual, EqualAreaRewriteBalancesAndAndXorChains) {
   for (bool xor_gate : {false, true}) {
-    Xag              g;
-    const auto       a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-    const auto       operation = [&](Xsignal x, Xsignal y) { return xor_gate ? g.lxor(x, y) : g.land(x, y); };
-    const auto       root      = operation(operation(operation(a, b), c), d);
+    Xag g;
+    const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
+    const auto operation = [&](Xsignal x, Xsignal y) { return xor_gate ? g.lxor(x, y) : g.land(x, y); };
+    const auto root = operation(operation(operation(a, b), c), d);
     const std::array outputs{
         Residual_output{root, false}
     };
     Residual_options o;
     o.resubstitute = false;
-    Budget     work{10000000};
+    Budget work{10000000};
     const auto result = optimize_residual(g, outputs, o, work);
     check(g, outputs, result, o);
     ASSERT_TRUE(result.network);
@@ -139,7 +137,7 @@ TEST(Residual, EqualAreaRewriteBalancesAndAndXorChains) {
 }
 
 TEST(Residual, DedicatedBalanceStagePreservesCostAndProtectedOutputs) {
-  Xag  g;
+  Xag g;
   auto root = g.input("0");
   for (uint32_t i = 1; i < 8; ++i) {
     root = g.lxor(root, g.input(std::to_string(i)));
@@ -151,7 +149,7 @@ TEST(Residual, DedicatedBalanceStagePreservesCostAndProtectedOutputs) {
   Residual_options options;
   options.balance = true;
   options.rewrite = options.resubstitute = false;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = optimize_residual(g, outputs, options, work);
   check(g, outputs, result, options);
   ASSERT_TRUE(result.network);
@@ -163,17 +161,17 @@ TEST(Residual, DedicatedBalanceStagePreservesCostAndProtectedOutputs) {
 }
 
 TEST(Residual, BalancingDoesNotDuplicateProtectedIntermediateLogic) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto       intermediate = g.land(g.land(a, b), c);
-  const auto       root         = g.land(intermediate, d);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
+  const auto intermediate = g.land(g.land(a, b), c);
+  const auto root = g.land(intermediate, d);
   const std::array outputs{
       Residual_output{        root, false},
       Residual_output{intermediate,  true}
   };
   Residual_options o;
   o.resubstitute = false;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = optimize_residual(g, outputs, o, work);
   check(g, outputs, result, o);
   ASSERT_TRUE(result.network);
@@ -182,19 +180,19 @@ TEST(Residual, BalancingDoesNotDuplicateProtectedIntermediateLogic) {
 }
 
 TEST(Residual, XorHasRealConfigurableCost) {
-  Xag              g;
-  const auto       s = g.input("s"), a = g.input("a"), b = g.input("b");
+  Xag g;
+  const auto s = g.input("s"), a = g.input("a"), b = g.input("b");
   const std::array outputs{
       Residual_output{g.mux(s, a, b), true}
   };
   Residual_options o;
   o.resubstitute = false;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = optimize_residual(g, outputs, o, work);
   check(g, outputs, result, o);
   EXPECT_EQ(result.report.cost_before, 10U);
   EXPECT_EQ(result.report.cost_after, 6U);
-  o.xor_cost           = 1;
+  o.xor_cost = 1;
   const auto cheap_xor = optimize_residual(g, outputs, o, work);
   check(g, outputs, cheap_xor, o);
   EXPECT_EQ(cheap_xor.report.cost_before, 4U);
@@ -204,39 +202,39 @@ TEST(Residual, XorHasRealConfigurableCost) {
 }
 
 TEST(Residual, DepthGuardRejectsCheaperButDeeperMux) {
-  Xag              g;
-  const auto       s = g.input("s"), a = g.input("a"), b = g.input("b");
-  const auto       root = g.lor(g.land(s, a), g.land(~s, b));
+  Xag g;
+  const auto s = g.input("s"), a = g.input("a"), b = g.input("b");
+  const auto root = g.lor(g.land(s, a), g.land(~s, b));
   const std::array outputs{
       Residual_output{root, true}
   };
   Residual_options o;
   o.resubstitute = false;
-  o.xor_cost     = 1;
-  Budget     work{10000000};
+  o.xor_cost = 1;
+  Budget work{10000000};
   const auto guarded = optimize_residual(g, outputs, o, work);
   check(g, outputs, guarded, o);
   EXPECT_EQ(guarded.report.cost_after, 6U);
   EXPECT_GT(guarded.report.depth_rejections, 0U);
-  o.depth_slack      = 1;
+  o.depth_slack = 1;
   const auto relaxed = optimize_residual(g, outputs, o, work);
   check(g, outputs, relaxed, o);
   EXPECT_EQ(relaxed.report.cost_after, 4U);
 }
 
 TEST(Residual, ResubstitutionReusesAnOutsideDivisorWithoutInsertion) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b");
-  const auto       shared = g.lxor(a, b);
-  const auto       root   = g.lor(g.land(a, ~b), g.land(~a, b));
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b");
+  const auto shared = g.lxor(a, b);
+  const auto root = g.lor(g.land(a, ~b), g.land(~a, b));
   const std::array outputs{
       Residual_output{shared,  true},
       Residual_output{  root, false}
   };
   Residual_options o;
-  o.rewrite  = false;
+  o.rewrite = false;
   o.inserted = 0;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = optimize_residual(g, outputs, o, work);
   check(g, outputs, result, o);
   EXPECT_EQ(result.report.cost_before, 10U);
@@ -247,38 +245,38 @@ TEST(Residual, ResubstitutionReusesAnOutsideDivisorWithoutInsertion) {
 }
 
 TEST(Residual, TwoInsertedNodesEnableFactoringMissedByOneNodeSearch) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
   const std::array outputs{
       Residual_output{g.land(g.lor(a, b), g.lor(a, c)), true}
   };
   Residual_options o;
-  o.rewrite  = false;
+  o.rewrite = false;
   o.inserted = 1;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto one = optimize_residual(g, outputs, o, work);
   check(g, outputs, one, o);
   EXPECT_EQ(one.report.cost_after, 6U);
-  o.inserted     = 2;
+  o.inserted = 2;
   const auto two = optimize_residual(g, outputs, o, work);
   check(g, outputs, two, o);
   EXPECT_EQ(two.report.cost_after, 4U);
 }
 
 TEST(Residual, ResubstitutionUsesACommonBasisBeyondFourInputs) {
-  Xag  g;
+  Xag g;
   auto parity = g.input("0");
   for (uint32_t i = 1; i < 5; ++i) {
     parity = g.lxor(parity, g.input(std::to_string(i)));
   }
-  const auto       extra = g.input("extra");
+  const auto extra = g.input("extra");
   const std::array outputs{
       Residual_output{g.lxor(g.lxor(parity, extra), extra), true}
   };
   Residual_options o;
-  o.rewrite  = false;
+  o.rewrite = false;
   o.inserted = 0;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = optimize_residual(g, outputs, o, work);
   check(g, outputs, result, o);
   EXPECT_EQ(result.report.cost_before, 24U);
@@ -286,7 +284,7 @@ TEST(Residual, ResubstitutionUsesACommonBasisBeyondFourInputs) {
 }
 
 TEST(Residual, NoResidualLogicSkipsSearchAndDropsDeadGates) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("unused");
   g.land(a, b);
   const std::array outputs{
@@ -294,7 +292,7 @@ TEST(Residual, NoResidualLogicSkipsSearchAndDropsDeadGates) {
       Residual_output{              ~a, false},
       Residual_output{g.constant(true), false}
   };
-  Budget     work{10000};
+  Budget work{10000};
   const auto result = optimize_residual(g, outputs, {}, work);
   check(g, outputs, result, {});
   EXPECT_TRUE(result.report.skipped);
@@ -305,32 +303,32 @@ TEST(Residual, NoResidualLogicSkipsSearchAndDropsDeadGates) {
 }
 
 TEST(Residual, WindowAndRebuildRefusalsPreserveACompleteNetwork) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       root = g.land(g.lor(a, b), g.lor(a, c));
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto root = g.land(g.lor(a, b), g.lor(a, c));
   const std::array outputs{
       Residual_output{root, true}
   };
   for (uint64_t cap : {1U, 2U, 8U, 32U, 128U}) {
     Residual_options o;
     o.window_work = cap;
-    Budget     work{1000000};
+    Budget work{1000000};
     const auto result = optimize_residual(g, outputs, o, work);
     check(g, outputs, result, o);
     EXPECT_TRUE(result.report.exhausted);
   }
-  Budget     none{0};
+  Budget none{0};
   const auto refused = optimize_residual(g, outputs, {}, none);
   EXPECT_EQ(refused.status, Status::search_exhausted);
   EXPECT_FALSE(refused.network);
   Budget denied{10000};
-  denied.admission   = [] { return false; };
+  denied.admission = [] { return false; };
   const auto stopped = optimize_residual(g, outputs, {}, denied);
   EXPECT_FALSE(stopped.network);
   EXPECT_TRUE(denied.resource_exhausted);
   bool retained_complete = false;
   for (uint64_t cap : {32U, 64U, 128U, 256U, 1024U}) {
-    Budget     bounded{cap};
+    Budget bounded{cap};
     const auto limited = optimize_residual(g, outputs, {}, bounded);
     if (limited.network) {
       check(g, outputs, limited, {});
@@ -342,7 +340,7 @@ TEST(Residual, WindowAndRebuildRefusalsPreserveACompleteNetwork) {
   EXPECT_TRUE(retained_complete);
   Residual_options bounded_nodes;
   bounded_nodes.max_nodes = static_cast<uint32_t>(g.size());
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto no_growth = optimize_residual(g, outputs, bounded_nodes, work);
   check(g, outputs, no_growth, bounded_nodes);
   EXPECT_TRUE(no_growth.report.exhausted);
@@ -350,13 +348,13 @@ TEST(Residual, WindowAndRebuildRefusalsPreserveACompleteNetwork) {
 }
 
 TEST(Residual, SmallReconvergentMultioutputNetworksPreserveFunctionsAndCost) {
-  uint32_t   random = 0x3247521;
-  const auto next   = [&] {
+  uint32_t random = 0x3247521;
+  const auto next = [&] {
     random = random * 1664525U + 1013904223U;
     return random;
   };
   for (uint32_t trial = 0; trial < 20; ++trial) {
-    Xag                  g;
+    Xag g;
     std::vector<Xsignal> signals;
     for (uint32_t i = 0; i < 5; ++i) {
       signals.push_back(g.input(std::to_string(i)));
@@ -376,7 +374,7 @@ TEST(Residual, SmallReconvergentMultioutputNetworksPreserveFunctionsAndCost) {
     };
     Residual_options o;
     o.window_work = 10000;
-    o.xor_cost    = 1 + trial % 4;
+    o.xor_cost = 1 + trial % 4;
     o.depth_slack = trial % 2;
     Budget work{1000000};
     SCOPED_TRACE(trial);
@@ -386,13 +384,13 @@ TEST(Residual, SmallReconvergentMultioutputNetworksPreserveFunctionsAndCost) {
 }
 TEST(Residual, NativeNpn4PriorityCutsPreserveSharedAndComplementedFunctions) {
   for (uint32_t seed = 0; seed < 32; ++seed) {
-    Xag                  graph;
+    Xag graph;
     std::vector<Xsignal> nodes;
     for (uint32_t i = 0; i < 6; ++i) {
       nodes.push_back(graph.input(std::to_string(i)));
     }
-    uint32_t   random = seed + 412;
-    const auto next   = [&] {
+    uint32_t random = seed + 412;
+    const auto next = [&] {
       random = random * 1664525U + 1013904223U;
       return random;
     };
@@ -412,10 +410,10 @@ TEST(Residual, NativeNpn4PriorityCutsPreserveSharedAndComplementedFunctions) {
         Residual_output{   nodes[25], false}
     };
     Residual_options options;
-    options.npn4  = true;
+    options.npn4 = true;
     options.sweep = options.balance = true;
-    options.rewrite_cuts            = 8;
-    Budget     work{10000000};
+    options.rewrite_cuts = 8;
+    Budget work{10000000};
     const auto result = optimize_residual(graph, outputs, options, work);
     check(graph, outputs, result, options);
   }

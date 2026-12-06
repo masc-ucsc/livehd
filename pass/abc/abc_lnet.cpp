@@ -23,7 +23,7 @@ void named(Abc_Obj_t* obj, const std::string& name) { Abc_ObjAssignName(obj, con
 
 // The Hop function of LUT `id` (Hop variable i = fanin i).
 Hop_Obj_t* lut_function(Hop_Man_t* man, const Lnet& net, Lid id) {
-  const auto k  = net.fanin_count(id);
+  const auto k = net.fanin_count(id);
   const auto fn = k <= 6 ? net.fn(id) : 0;
   if (k == 1 && fn == Lnet::kNot) {
     return Hop_Not(Hop_IthVar(man, 0));
@@ -42,8 +42,8 @@ Hop_Obj_t* lut_function(Hop_Man_t* man, const Lnet& net, Lid id) {
     bool any = false, all = true;
     for (uint32_t x = first; x < first + (1U << vars); ++x) {
       const bool v = net.eval(id, x);
-      any          = any || v;
-      all          = all && v;
+      any = any || v;
+      all = all && v;
     }
     if (!any) {
       return Hop_Not(Hop_ManConst1(man));
@@ -60,29 +60,29 @@ Hop_Obj_t* lut_function(Hop_Man_t* man, const Lnet& net, Lid id) {
 }  // namespace
 
 void* lnet_to_abc(const Lnet& net, std::string_view name, Lnet_names names) {
-  auto* ntk      = Abc_NtkAlloc(ABC_NTK_NETLIST, ABC_FUNC_AIG, 1);
-  ntk->pName     = Extra_UtilStrsav(const_cast<char*>(std::string(name).c_str()));
-  auto* man      = static_cast<Hop_Man_t*>(ntk->pManFunc);
-  auto  nets     = std::vector<Abc_Obj_t*>(net.size(), nullptr);
-  auto  bis      = std::vector<Abc_Obj_t*>(net.latches().size(), nullptr);
-  auto  make_net = [&](Abc_Obj_t* node) {
+  auto* ntk = Abc_NtkAlloc(ABC_NTK_NETLIST, ABC_FUNC_AIG, 1);
+  ntk->pName = Extra_UtilStrsav(const_cast<char*>(std::string(name).c_str()));
+  auto* man = static_cast<Hop_Man_t*>(ntk->pManFunc);
+  auto nets = std::vector<Abc_Obj_t*>(net.size(), nullptr);
+  auto bis = std::vector<Abc_Obj_t*>(net.latches().size(), nullptr);
+  auto make_net = [&](Abc_Obj_t* node) {
     auto* out = Abc_NtkCreateNet(ntk);
     Abc_ObjAddFanin(out, node);
     return out;
   };
   const auto constant = [&](bool one) {
-    auto* node  = Abc_NtkCreateNode(ntk);
+    auto* node = Abc_NtkCreateNode(ntk);
     node->pData = one ? Hop_ManConst1(man) : Hop_Not(Hop_ManConst1(man));
     return make_net(node);
   };
   // Outputs are replayed where they were recorded: before the node created
   // right after them.
-  const auto& outputs     = net.outputs();
-  size_t      next_output = 0;
-  const auto  emit_outputs = [&](Lid upto) {
+  const auto& outputs = net.outputs();
+  size_t next_output = 0;
+  const auto emit_outputs = [&](Lid upto) {
     for (; next_output < outputs.size() && outputs[next_output].created <= upto; ++next_output) {
       const auto& o = outputs[next_output];
-      auto*       po = Abc_NtkCreatePo(ntk);
+      auto* po = Abc_NtkCreatePo(ntk);
       if (names == Lnet_names::region) {
         auto* alias = Abc_NtkCreateNet(ntk);
         named(alias, o.name);
@@ -103,8 +103,8 @@ void* lnet_to_abc(const Lnet& net, std::string_view name, Lnet_names names) {
     emit_outputs(id);
     switch (net.kind(id)) {
       case Lnet::Kind::constant: nets[id] = constant(net.fn(id) != 0); break;
-      case Lnet::Kind::lut: {
-        auto* node  = Abc_NtkCreateNode(ntk);
+      case Lnet::Kind::lut     : {
+        auto* node = Abc_NtkCreateNode(ntk);
         node->pData = lut_function(man, net, id);
         for (const auto f : net.fanins(id)) {
           Abc_ObjAddFanin(node, nets[f]);
@@ -114,11 +114,11 @@ void* lnet_to_abc(const Lnet& net, std::string_view name, Lnet_names names) {
       }
       case Lnet::Kind::source: {
         if (net.is_latch_source(id)) {
-          const auto  k     = net.source_index(id);
-          const auto& l     = net.latch(k);
-          auto*       bo    = Abc_NtkCreateBo(ntk);
-          auto*       latch = Abc_NtkCreateLatch(ntk);
-          auto*       bi    = Abc_NtkCreateBi(ntk);
+          const auto k = net.source_index(id);
+          const auto& l = net.latch(k);
+          auto* bo = Abc_NtkCreateBo(ntk);
+          auto* latch = Abc_NtkCreateLatch(ntk);
+          auto* bi = Abc_NtkCreateBi(ntk);
           Abc_ObjAddFanin(bo, latch);
           Abc_ObjAddFanin(latch, bi);
           if (l.init == '0') {
@@ -133,7 +133,7 @@ void* lnet_to_abc(const Lnet& net, std::string_view name, Lnet_names names) {
           bis[k] = bi;
           break;
         }
-        auto* pi  = Abc_NtkCreatePi(ntk);
+        auto* pi = Abc_NtkCreatePi(ntk);
         auto* out = Abc_NtkCreateNet(ntk);
         if (names == Lnet_names::proof) {
           named(out, std::format("i{}", Abc_ObjId(pi)));
@@ -157,7 +157,7 @@ namespace {
 // The SOP text of a LUT without SOP side data: its on-set minterms, or a
 // constant 0 over the fanins.
 std::string minterm_sop(const Lnet& net, Lid id) {
-  const auto  k = net.fanin_count(id);
+  const auto k = net.fanin_count(id);
   std::string sop;
   for (uint32_t x = 0; x < (1U << k); ++x) {
     if (!net.eval(id, x)) {
@@ -185,13 +185,13 @@ std::string sop_text(const Lnet::Sop& sop, uint32_t k) {
 void* lnet_into_logic(const Lnet& net, void* opaque_skeleton) {
   auto* skeleton = static_cast<Abc_Ntk_t*>(opaque_skeleton);
   const auto sources = net.inputs().size() + net.latches().size();
-  const auto cos     = synth::combinational_outputs(net);
+  const auto cos = synth::combinational_outputs(net);
   if (static_cast<size_t>(Abc_NtkCiNum(skeleton)) != sources || static_cast<size_t>(Abc_NtkCoNum(skeleton)) != cos.size()
       || static_cast<size_t>(Abc_NtkLatchNum(skeleton)) != net.latches().size()) {
     return nullptr;
   }
-  auto*                   ntk     = Abc_NtkStartFrom(skeleton, ABC_NTK_LOGIC, ABC_FUNC_SOP);
-  auto*                   manager = static_cast<Mem_Flex_t*>(ntk->pManFunc);
+  auto* ntk = Abc_NtkStartFrom(skeleton, ABC_NTK_LOGIC, ABC_FUNC_SOP);
+  auto* manager = static_cast<Mem_Flex_t*>(ntk->pManFunc);
   std::vector<Abc_Obj_t*> objs(net.size(), nullptr);
   for (Lid id = 0; id < net.size(); ++id) {
     switch (net.kind(id)) {
@@ -202,7 +202,7 @@ void* lnet_into_logic(const Lnet& net, void* opaque_skeleton) {
         break;
       case Lnet::Kind::source: {
         const auto ci = net.is_latch_source(id) ? net.inputs().size() + net.source_index(id) : net.source_index(id);
-        objs[id]      = Abc_NtkCi(ntk, static_cast<int>(ci));
+        objs[id] = Abc_NtkCi(ntk, static_cast<int>(ci));
         break;
       }
       case Lnet::Kind::lut: {
@@ -220,8 +220,8 @@ void* lnet_into_logic(const Lnet& net, void* opaque_skeleton) {
           Abc_ObjAddFanin(node, objs[f]);
         }
         const auto text = net.sop(id) != nullptr ? sop_text(*net.sop(id), k) : minterm_sop(net, id);
-        node->pData     = Abc_SopRegister(manager, text.c_str());
-        objs[id]        = node;
+        node->pData = Abc_SopRegister(manager, text.c_str());
+        objs[id] = node;
         break;
       }
     }

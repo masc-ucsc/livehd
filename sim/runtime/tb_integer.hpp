@@ -2,6 +2,7 @@
 #pragma once
 
 #include <limits>
+
 #include "llvm/ADT/APInt.h"
 #include "llvm/ADT/StringRef.h"
 #include "pyrope_literal.hpp"
@@ -13,7 +14,7 @@ inline std::optional<llvm::APInt> integer_value(const livehd::Pyrope_integer_spe
     return std::nullopt;
   }
   const unsigned bits = static_cast<unsigned>(literal.digits.size()) * bpd;
-  llvm::APInt    value(bits + 1 + literal.scale_bits, llvm::StringRef(literal.digits), static_cast<uint8_t>(literal.radix));
+  llvm::APInt value(bits + 1 + literal.scale_bits, llvm::StringRef(literal.digits), static_cast<uint8_t>(literal.radix));
   if (literal.negative_pattern()) {
     value = value.trunc(bits).sext(bits + 1);
   }

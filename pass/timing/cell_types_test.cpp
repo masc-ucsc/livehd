@@ -10,14 +10,14 @@
 #include "test_library.hpp"
 
 namespace fast = livehd::timing::fast;
-namespace lt   = livehd::liberty::timing;
+namespace lt = livehd::liberty::timing;
 using livehd::timing::fast::test::library_text;
 
 TEST(CellTypes, LookupMatchesLibraryTables) {
-  const auto         slow = lt::parse(library_text(2.0)), fastc = lt::parse(library_text(1.0));
-  const lt::Library* libs[]  = {&fastc, &slow};
-  const std::string  names[] = {"fast", "slow"};
-  const auto         types   = fast::Cell_types::build(libs, names);
+  const auto slow = lt::parse(library_text(2.0)), fastc = lt::parse(library_text(1.0));
+  const lt::Library* libs[] = {&fastc, &slow};
+  const std::string names[] = {"fast", "slow"};
+  const auto types = fast::Cell_types::build(libs, names);
   EXPECT_EQ(types.corners(), 2u);
   EXPECT_EQ(types.ignored_arcs(), 0u);
   // Two port types, then the library's cells in name order.
@@ -25,9 +25,9 @@ TEST(CellTypes, LookupMatchesLibraryTables) {
   EXPECT_EQ(types.type(fast::Cell_types::input_port_type).pin_count, 1);
   EXPECT_EQ(types.type(fast::Cell_types::output_port_type).pin_count, 1);
 
-  std::mt19937                           random(7);
+  std::mt19937 random(7);
   std::uniform_real_distribution<double> value(0, 160);  // beyond the 0..100 axes: extrapolation too
-  size_t                                 compared = 0;
+  size_t compared = 0;
   for (size_t k = 0; k < 2; ++k) {
     const auto& library = k == 0 ? fastc : slow;
     for (const auto& [name, cell] : library.cells) {
@@ -43,19 +43,17 @@ TEST(CellTypes, LookupMatchesLibraryTables) {
         for (size_t a = 0; a < arcs.size() && a < pin.arcs.size(); ++a) {
           for (unsigned group = 0; group < 3; ++group) {
             for (unsigned t = 0; t < 2; ++t) {
-              const auto& reference = group == 0   ? pin.arcs[a].delay[t]
-                                      : group == 1 ? pin.arcs[a].slew[t]
-                                                   : pin.arcs[a].constraint[t];
-              const auto  id        = types.table(arcs[a], k, group, t);
+              const auto& reference = group == 0 ? pin.arcs[a].delay[t] : group == 1 ? pin.arcs[a].slew[t] : pin.arcs[a].constraint[t];
+              const auto id = types.table(arcs[a], k, group, t);
               ASSERT_EQ(id == fast::no_index, !reference.has_value()) << name << "/" << pin_name;
               if (!reference) {
                 continue;
               }
               for (int i = 0; i < 40; ++i) {
-                const double      s = value(random), l = value(random), r = value(random), c = value(random);
-                const lt::Query   query{.input_slew_ps = s, .output_load_ff = l, .related_slew_ps = r, .constrained_slew_ps = c};
+                const double s = value(random), l = value(random), r = value(random), c = value(random);
+                const lt::Query query{.input_slew_ps = s, .output_load_ff = l, .related_slew_ps = r, .constrained_slew_ps = c};
                 const fast::Query mine{static_cast<float>(s), static_cast<float>(l), static_cast<float>(r), static_cast<float>(c)};
-                const double      expected = reference->lookup(query);
+                const double expected = reference->lookup(query);
                 EXPECT_NEAR(types.lookup(id, mine), expected, 1e-3 + 1e-5 * std::abs(expected)) << name << "/" << pin_name;
                 ++compared;
               }
@@ -73,11 +71,11 @@ TEST(CellTypes, LookupMatchesLibraryTables) {
 }
 
 TEST(CellTypes, ArcKindsSensesAndConditions) {
-  const auto         corner  = lt::parse(library_text(1.0));
-  const lt::Library* libs[]  = {&corner};
-  const std::string  names[] = {"typ"};
-  const auto         types   = fast::Cell_types::build(libs, names);
-  const auto         inv     = types.find("INV");
+  const auto corner = lt::parse(library_text(1.0));
+  const lt::Library* libs[] = {&corner};
+  const std::string names[] = {"typ"};
+  const auto types = fast::Cell_types::build(libs, names);
+  const auto inv = types.find("INV");
   ASSERT_NE(inv, fast::no_index);
   const auto y = types.find_pin(inv, "Y");
   ASSERT_EQ(types.arcs_into(inv, y).size(), 1u);
@@ -118,12 +116,12 @@ TEST(CellTypes, ArcKindsSensesAndConditions) {
 }
 
 TEST(CellTypes, ACellOrArcMissingFromACornerUsesTheReference) {
-  auto               text_fast = library_text(1.0);
-  auto               text_slow = library_text(2.0, /*without=*/"XOR2");
-  const auto         fast_lib = lt::parse(text_fast), slow_lib = lt::parse(text_slow);
-  const lt::Library* libs[]  = {&fast_lib, &slow_lib};
-  const std::string  names[] = {"fast", "slow"};
-  const auto         types   = fast::Cell_types::build(libs, names);
+  auto text_fast = library_text(1.0);
+  auto text_slow = library_text(2.0, /*without=*/"XOR2");
+  const auto fast_lib = lt::parse(text_fast), slow_lib = lt::parse(text_slow);
+  const lt::Library* libs[] = {&fast_lib, &slow_lib};
+  const std::string names[] = {"fast", "slow"};
+  const auto types = fast::Cell_types::build(libs, names);
   ASSERT_FALSE(types.diagnostics().empty());
   bool said = false;
   for (const auto& line : types.diagnostics()) {
@@ -132,7 +130,7 @@ TEST(CellTypes, ACellOrArcMissingFromACornerUsesTheReference) {
   EXPECT_TRUE(said);
   const auto xorc = types.find("XOR2");
   ASSERT_NE(xorc, fast::no_index);
-  const auto&       arc = types.arcs_into(xorc, types.find_pin(xorc, "Y"))[0];
+  const auto& arc = types.arcs_into(xorc, types.find_pin(xorc, "Y"))[0];
   // The slow corner answers with the fast corner's tables.
   const fast::Query query{10, 10, 0, 0};
   EXPECT_FLOAT_EQ(types.lookup(types.table(arc, 1, 0, 0), query), types.lookup(types.table(arc, 0, 0, 0), query));

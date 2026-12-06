@@ -43,17 +43,17 @@ BEGIN_LEFDEF_PARSER_NAMESPACE
 
 void lefiArrayFloorPlan::Init(const char* name) {
   int len = strlen(name) + 1;
-  name_   = (char*)lefMalloc(len);
+  name_ = (char*)lefMalloc(len);
   strcpy(name_, CASE(name));
-  numPatterns_       = 0;
+  numPatterns_ = 0;
   patternsAllocated_ = 2;
-  types_             = (char**)lefMalloc(sizeof(char*) * 2);
-  patterns_          = (lefiSitePattern**)lefMalloc(sizeof(lefiSitePattern*) * 2);
+  types_ = (char**)lefMalloc(sizeof(char*) * 2);
+  patterns_ = (lefiSitePattern**)lefMalloc(sizeof(lefiSitePattern*) * 2);
 }
 
 void lefiArrayFloorPlan::Destroy() {
   lefiSitePattern* s;
-  int              i;
+  int i;
   for (i = 0; i < numPatterns_; i++) {
     s = patterns_[i];
     s->Destroy();
@@ -68,9 +68,9 @@ void lefiArrayFloorPlan::Destroy() {
 void lefiArrayFloorPlan::addSitePattern(const char* typ, lefiSitePattern* s) {
   int len = strlen(typ) + 1;
   if (numPatterns_ == patternsAllocated_) {
-    int               i;
-    int               lim;
-    char**            nc;
+    int i;
+    int lim;
+    char** nc;
     lefiSitePattern** np;
 
     if (patternsAllocated_ == 0) {
@@ -87,7 +87,7 @@ void lefiArrayFloorPlan::addSitePattern(const char* typ, lefiSitePattern* s) {
     }
     lefFree((char*)(types_));
     lefFree((char*)(patterns_));
-    types_    = nc;
+    types_ = nc;
     patterns_ = np;
   }
   types_[numPatterns_] = (char*)lefMalloc(len);
@@ -139,35 +139,35 @@ lefiArray::lefiArray()
 
 void lefiArray::Init() {
   nameSize_ = 16;
-  name_     = (char*)lefMalloc(16);
+  name_ = (char*)lefMalloc(16);
 
-  numPatterns_       = 0;
+  numPatterns_ = 0;
   patternsAllocated_ = 0;
   bump((void***)(&(pattern_)), numPatterns_, &(patternsAllocated_));
 
-  numCan_       = 0;
+  numCan_ = 0;
   canAllocated_ = 0;
   bump((void***)(&(canPlace_)), numCan_, &(canAllocated_));
 
-  numCannot_       = 0;
+  numCannot_ = 0;
   cannotAllocated_ = 0;
   bump((void***)(&(cannotOccupy_)), numCannot_, &(cannotAllocated_));
 
-  numTracks_       = 0;
+  numTracks_ = 0;
   tracksAllocated_ = 0;
   bump((void***)(&(track_)), numTracks_, &(tracksAllocated_));
 
-  numG_       = 0;
+  numG_ = 0;
   gAllocated_ = 0;
   bump((void***)(&(gcell_)), numG_, &(gAllocated_));
 
-  numDefault_       = 0;
+  numDefault_ = 0;
   defaultAllocated_ = 4;
-  minPins_          = (int*)lefMalloc(sizeof(int) * 4);
-  caps_             = (double*)lefMalloc(sizeof(double) * 4);
+  minPins_ = (int*)lefMalloc(sizeof(int) * 4);
+  caps_ = (double*)lefMalloc(sizeof(double) * 4);
 
   floorPlansAllocated_ = 0;
-  numFloorPlans_       = 0;
+  numFloorPlans_ = 0;
   bump((void***)(&(floors_)), numFloorPlans_, &(floorPlansAllocated_));
 }
 
@@ -195,7 +195,7 @@ void lefiArray::addSitePattern(lefiSitePattern* s) {
   */
   if (numPatterns_ == patternsAllocated_) {
     lefiSitePattern** tpattern;
-    int               i;
+    int i;
 
     if (patternsAllocated_ == 0) {
       patternsAllocated_ = 2;
@@ -224,23 +224,23 @@ void lefiArray::setName(const char* name) {
   int len = strlen(name) + 1;
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
 }
 
 void lefiArray::setTableSize(int tsize) {
-  tableSize_  = tsize;
+  tableSize_ = tsize;
   hasDefault_ = 1;
 }
 
 void lefiArray::addDefaultCap(int minPins, double cap) {
   if (numDefault_ == defaultAllocated_) {
-    int     i;
-    int     lim;
+    int i;
+    int lim;
     double* nc;
-    int*    np;
+    int* np;
 
     if (defaultAllocated_ == 0) {
       lim = defaultAllocated_ = 2;
@@ -248,8 +248,8 @@ void lefiArray::addDefaultCap(int minPins, double cap) {
       lim = defaultAllocated_ * 2;
     }
     defaultAllocated_ = lim;
-    nc                = (double*)lefMalloc(sizeof(double) * lim);
-    np                = (int*)lefMalloc(sizeof(int) * lim);
+    nc = (double*)lefMalloc(sizeof(double) * lim);
+    np = (int*)lefMalloc(sizeof(int) * lim);
     lim /= 2;
     for (i = 0; i < lim; i++) {
       nc[i] = caps_[i];
@@ -257,10 +257,10 @@ void lefiArray::addDefaultCap(int minPins, double cap) {
     }
     lefFree((char*)(caps_));
     lefFree((char*)(minPins_));
-    caps_    = nc;
+    caps_ = nc;
     minPins_ = np;
   }
-  caps_[numDefault_]    = cap;
+  caps_[numDefault_] = cap;
   minPins_[numDefault_] = minPins;
   numDefault_ += 1;
 }
@@ -268,7 +268,7 @@ void lefiArray::addDefaultCap(int minPins, double cap) {
 void lefiArray::addCanPlace(lefiSitePattern* s) {
   if (numCan_ == canAllocated_) {
     lefiSitePattern** cplace;
-    int               i;
+    int i;
 
     if (canAllocated_ == 0) {
       canAllocated_ = 2;
@@ -294,7 +294,7 @@ void lefiArray::addCanPlace(lefiSitePattern* s) {
 void lefiArray::addCannotOccupy(lefiSitePattern* s) {
   if (numCannot_ == cannotAllocated_) {
     lefiSitePattern** cnplace;
-    int               i;
+    int i;
 
     if (cannotAllocated_ == 0) {
       cannotAllocated_ = 2;
@@ -322,7 +322,7 @@ void lefiArray::addCannotOccupy(lefiSitePattern* s) {
 void lefiArray::addTrack(lefiTrackPattern* t) {
   if (numTracks_ == tracksAllocated_) {
     lefiTrackPattern** tracks;
-    int                i;
+    int i;
 
     if (tracksAllocated_ == 0) {
       tracksAllocated_ = 2;
@@ -349,7 +349,7 @@ void lefiArray::addTrack(lefiTrackPattern* t) {
 void lefiArray::addGcell(lefiGcellPattern* g) {
   if (numG_ == gAllocated_) {
     lefiGcellPattern** cells;
-    int                i;
+    int i;
 
     if (gAllocated_ == 0) {
       gAllocated_ = 2;
@@ -376,7 +376,7 @@ void lefiArray::addGcell(lefiGcellPattern* g) {
 void lefiArray::addFloorPlan(const char* name) {
   lefiArrayFloorPlan* f;
   if (numFloorPlans_ == floorPlansAllocated_) {
-    int                  i;
+    int i;
     lefiArrayFloorPlan** tf;
 
     if (floorPlansAllocated_ == 0) {
@@ -411,8 +411,8 @@ void lefiArray::addSiteToFloorPlan(const char* typ, lefiSitePattern* s) {
 }
 
 void lefiArray::bump(void*** arr, int used, int* allocated) {
-  int    size = *allocated * 2;
-  int    i;
+  int size = *allocated * 2;
+  int i;
   void** newa;
   if (size == 0) {
     size = 2;
@@ -427,14 +427,14 @@ void lefiArray::bump(void*** arr, int used, int* allocated) {
     lefFree((char*)(*arr));
   }
   *allocated = size;
-  *arr       = newa;
+  *arr = newa;
 }
 
 void lefiArray::clear() {
-  int                 i;
-  lefiSitePattern*    p;
-  lefiGcellPattern*   g;
-  lefiTrackPattern*   t;
+  int i;
+  lefiSitePattern* p;
+  lefiGcellPattern* g;
+  lefiTrackPattern* t;
   lefiArrayFloorPlan* f;
 
   for (i = 0; i < numPatterns_; i++) {
@@ -473,7 +473,7 @@ void lefiArray::clear() {
   numG_ = 0;
 
   hasDefault_ = 0;
-  tableSize_  = 0;
+  tableSize_ = 0;
   numDefault_ = 0;
 
   for (i = 0; i < numFloorPlans_; i++) {

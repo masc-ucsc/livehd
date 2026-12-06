@@ -47,12 +47,11 @@ void cost(Writer& w, const char* key, const Logical_cost& c) {
   w.EndObject();
 }
 }  // namespace
-std::string native_report(const Logical_design& design, const Design_options& options, std::string_view tmap, double elapsed_ms,
-                          uint64_t peak_bytes, std::string_view provenance_directory, std::string_view provenance,
-                          std::span<const std::string> artifact_paths, std::span<const Mapping_trial> trials,
-                          std::string_view physical_profile, std::string_view physical) {
+std::string native_report(const Logical_design& design, const Design_options& options, std::string_view tmap, double elapsed_ms, uint64_t peak_bytes,
+                          std::string_view provenance_directory, std::string_view provenance, std::span<const std::string> artifact_paths,
+                          std::span<const Mapping_trial> trials, std::string_view physical_profile, std::string_view physical) {
   rapidjson::StringBuffer buffer;
-  Writer                  w(buffer);
+  Writer w(buffer);
   w.StartObject();
   number(w, "schema_version", 5);
   w.Key("kind");
@@ -179,9 +178,9 @@ std::string native_report(const Logical_design& design, const Design_options& op
   number(w, "peak_bytes", peak_bytes);
   uint64_t state = 0, endpoints = 0, cells = 0, frozen_cells = 0;
   for (const auto& region : design.regions) {
-    const auto before  = cells;
-    state             += region.selected.state_bits.size();
-    endpoints         += region.selected.selected.endpoints.size();
+    const auto before = cells;
+    state += region.selected.state_bits.size();
+    endpoints += region.selected.selected.endpoints.size();
     for (const auto& endpoint : region.selected.selected.endpoints) {
       cells += endpoint.cells.size();
     }
@@ -215,8 +214,8 @@ std::string native_report(const Logical_design& design, const Design_options& op
       w.EndObject();
     }
     ++artifact_index;
-    const auto& r           = region.report;
-    uint64_t    local_cells = 0;
+    const auto& r = region.report;
+    uint64_t local_cells = 0;
     for (const auto& endpoint : region.selected.selected.endpoints) {
       local_cells += endpoint.cells.size();
     }
@@ -528,7 +527,7 @@ std::string native_report(const Logical_design& design, const Design_options& op
 
 std::string mapping_report(const synth::Mapped_design& design, std::string_view provider, const synth::Tmap_options& options) {
   rapidjson::StringBuffer buffer;
-  Writer                  w(buffer);
+  Writer w(buffer);
   w.StartObject();
   number(w, "schema_version", 2);
   number(w, "sharing_fanout", options.sharing_fanout);
@@ -570,7 +569,7 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
   w.Key("scope");
   text(w, "definition-regions");
   uint64_t hits = 0, misses = 0;
-  double   hit_ms = 0, miss_ms = 0;
+  double hit_ms = 0, miss_ms = 0;
   for (const auto& row : design.regions) {
     if (std::string_view(row.cache) == "hit") {
       ++hits;
@@ -597,14 +596,14 @@ std::string mapping_report(const synth::Mapped_design& design, std::string_view 
   w.EndObject();
   // The shared `total` (the same block pass.abc writes): definition sums -- USYN maps each definition once.
   {
-    uint64_t    gates = 0;
-    double      area = 0, worst = -1;
+    uint64_t gates = 0;
+    double area = 0, worst = -1;
     std::string critical;
     for (const auto& row : design.regions) {
       gates += row.gates;
-      area  += row.area;
+      area += row.area;
       if (design.delay_ps && row.delay > worst) {
-        worst    = row.delay;
+        worst = row.delay;
         critical = row.module;
       }
     }

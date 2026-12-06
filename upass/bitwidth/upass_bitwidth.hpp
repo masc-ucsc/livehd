@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <algorithm>
@@ -120,7 +120,7 @@ public:
   void notify_arm_guard(std::string_view cond, bool negated) override;
 
 private:
-  std::string_view                 ssa_base_name(std::string_view name) const;
+  std::string_view ssa_base_name(std::string_view name) const;
   // Variables whose next write carries a wrap/sat policy. A wrap/sat call is
   // emitted immediately before the store to its `type` argument; consume the
   // exemption at that store so later ordinary writes are checked normally.
@@ -133,7 +133,7 @@ private:
   // type_spec target such as an inlined comb's param/output). Only these (and
   // the unit's own typed ports) are fit-checked: an untyped name takes the
   // range of its value, even when an envelope rode in on that value.
-  absl::flat_hash_set<std::string>              typed_names_;
+  absl::flat_hash_set<std::string> typed_names_;
   // The declared envelope of each typed tuple FIELD declared in this walk
   // (`p.x` of `mut p:(x:u4, …)`): see process_declare.
   absl::flat_hash_map<std::string, Lnast_range> declared_field_envs_;
@@ -150,12 +150,12 @@ private:
   // its width for the bit-range-overflow check in process_set_mask.
   struct Affine {
     std::string base;
-    int64_t     offset{0};
+    int64_t offset{0};
   };
-  absl::flat_hash_map<std::string, Affine>  affine_temps_;
+  absl::flat_hash_map<std::string, Affine> affine_temps_;
   absl::flat_hash_map<std::string, int64_t> runtime_lane_bits_;
-  void                                      note_affine(std::string_view dst_name, upass::Src_span src, int64_t sign);
-  [[nodiscard]] Affine                      affine_of(std::string_view name) const;
+  void note_affine(std::string_view dst_name, upass::Src_span src, int64_t sign);
+  [[nodiscard]] Affine affine_of(std::string_view name) const;
 
   // ── If-arm merge state (see the notify_if_* hooks) ────────────────────────
   // One frame per active if node (nesting → a stack). arm_union[v] is the
@@ -166,23 +166,23 @@ private:
   // to the declared/unbounded envelope (never a stale narrow range).
   struct If_merge_frame {
     absl::flat_hash_map<std::string, Lnast_range> arm_union;
-    absl::flat_hash_map<std::string, int>         arm_writes;
+    absl::flat_hash_map<std::string, int> arm_writes;
     // The vars some arm left too wide / unknown-wide (its last write was): the
     // merge keeps them wide, since a later bounded arm only covers its path.
-    absl::flat_hash_set<std::string>              arm_wide;
-    int                                           uncertain_arms = 0;
+    absl::flat_hash_set<std::string> arm_wide;
+    int uncertain_arms = 0;
     // Identity for pre_caps_ (Pre_cap::stamp), increasing across frames.
-    uint32_t                                      serial         = 0;
+    uint32_t serial = 0;
     // trail_ size when the current arm began: the names touched since are
     // exactly those the next arm must restore to their pre-if values.
-    size_t                                        trail_mark     = 0;
+    size_t trail_mark = 0;
     // Guards (see Order_fact): when the current arm began (a fact is live only
     // if neither of its names was written after that), and the guard pairs this
     // frame pushed for the whole if (earlier conditions, negated) and for the
     // current arm (its own condition).
-    uint64_t                                      arm_start      = 0;
-    std::vector<std::string>                      negated_pairs;
-    std::vector<std::string>                      own_pairs;
+    uint64_t arm_start = 0;
+    std::vector<std::string> negated_pairs;
+    std::vector<std::string> own_pairs;
   };
   // The range a var had BEFORE an if (captured at its first write inside it):
   // the value a path that skips every write keeps, and the value every later
@@ -195,19 +195,19 @@ private:
   // exhaustive, so no path keeps a pre-if value). Was a per-frame map filled
   // for every enclosing frame on each first write (cubic on a deep if nest).
   struct Pre_cap {
-    uint32_t    stamp = 0;
+    uint32_t stamp = 0;
     Lnast_range pre;
-    bool        wide  = false;
-    bool        fresh = false;
+    bool wide = false;
+    bool fresh = false;
   };
   absl::flat_hash_map<std::string, std::vector<Pre_cap>> pre_caps_;
-  uint32_t                                               frame_serial_ = 0;
-  [[nodiscard]] const Pre_cap*                           pre_cap(std::string_view name, const If_merge_frame& f) const;
+  uint32_t frame_serial_ = 0;
+  [[nodiscard]] const Pre_cap* pre_cap(std::string_view name, const If_merge_frame& f) const;
   // Names whose state changed inside an uncertain arm (writes, merge commits,
   // clears), in order; each frame restores the tail past its trail_mark at
   // its next arm and truncates it. Was: re-publish every pre-if value at
   // every arm (quadratic on an elif/match chain).
-  std::vector<std::string>                               trail_;
+  std::vector<std::string> trail_;
   // Guarded subtraction (suggestions6 1.8): `if a > b { a - b }` is never
   // negative. cmp_facts_ maps a comparison result (or its log_not) to the
   // ordering it asserts when true, as `big > small` (strict) or `big >= small`.
@@ -217,7 +217,7 @@ private:
   struct Order_fact {
     std::string big;
     std::string small;
-    bool        strict{false};
+    bool strict{false};
   };
   absl::flat_hash_map<std::string, Order_fact> cmp_facts_;
   // Live guards, per (big, small) pair, in push order (inner frames last), so
@@ -225,22 +225,22 @@ private:
   // neither name was written after its arm began (last_write_), and if the
   // top is not live no older one is. `strict` keeps the strict ones apart.
   struct Guard_entry {
-    size_t frame  = 0;  // if_merge_stack_ index: live from that frame's arm_start
-    bool   strict = false;
+    size_t frame = 0;  // if_merge_stack_ index: live from that frame's arm_start
+    bool strict = false;
   };
   struct Guard_stacks {
-    std::string              big;
-    std::string              small;
+    std::string big;
+    std::string small;
     std::vector<Guard_entry> all;
     std::vector<Guard_entry> strict;
   };
   absl::flat_hash_map<std::string, Guard_stacks> guards_;
-  absl::flat_hash_map<std::string, uint64_t>     last_write_;
-  uint64_t                                       guard_clock_ = 0;
-  size_t                                         live_guards_ = 0;
-  std::vector<Order_fact>                        pending_own_;  // the next arm's own condition
-  void                                           push_guard(If_merge_frame& f, const Order_fact& g, bool own);
-  void                                           pop_guards(std::vector<std::string>& pairs);
+  absl::flat_hash_map<std::string, uint64_t> last_write_;
+  uint64_t guard_clock_ = 0;
+  size_t live_guards_ = 0;
+  std::vector<Order_fact> pending_own_;  // the next arm's own condition
+  void push_guard(If_merge_frame& f, const Order_fact& g, bool own);
+  void pop_guards(std::vector<std::string>& pairs);
   void note_order_fact(std::string_view dst, upass::Src_span src, bool swap, bool strict);
   [[nodiscard]] std::optional<bool> guard_orders(std::string_view big, std::string_view small) const;  // nullopt / strict?
   void retire_guards(std::string_view name);
@@ -268,7 +268,7 @@ private:
 
   // ── Lnast_range ↔ bundle-Entry conversion ─────────────────────────────────
   static std::optional<int64_t> const_to_i64(const Dlop& v);
-  static Lnast_range            range_from_entry(const Dlop& maxc, const Dlop& minc);
+  static Lnast_range range_from_entry(const Dlop& maxc, const Dlop& minc);
   // Range of a pushed operand: comptime point value first (const literals /
   // folded scalars), then the "0" Entry's bw facts, then bw_meta (cross-
   // invocation persistence), else unbounded.
@@ -280,21 +280,21 @@ private:
   // bit-pattern FORCE (its bits are the value), or nothing is known (a tuple,
   // a concat awaiting its lane widths). Only meaningful for an unbounded range.
   enum class Unbounded { unknown, wide, force };
-  Unbounded                       why_unbounded(const upass::Operand& o) const;
+  Unbounded why_unbounded(const upass::Operand& o) const;
   // The same question for a name: a published unbounded range (only a wide
   // value gets one, see publish_range) or a >62-bit declared integer.
-  bool                            name_is_wide(std::string_view name) const;
+  bool name_is_wide(std::string_view name) const;
   // Bounded, or wide: an operand whose value this pass does know about.
-  bool                            is_known_operand(const upass::Operand& o) const;
+  bool is_known_operand(const upass::Operand& o) const;
   // The output port range of a single-output Sub instance `handle`, read as a
   // scalar; nullptr when it is not one.
   const Symbol_table::Port_range* single_output_port(std::string_view handle) const;
   // The declared bit width of an integer operand (an io port or a typed
   // name); 0 when it has none.
-  int64_t                         declared_bits_of(const upass::Operand& o) const;
+  int64_t declared_bits_of(const upass::Operand& o) const;
   // bw_meta write-through of `name`'s range. An unbounded range is published
   // only for a wide value; anything else drops the entry.
-  void                            publish_range(std::string_view name, const Lnast_range& r, bool wide);
+  void publish_range(std::string_view name, const Lnast_range& r, bool wide);
 
   // Write `r` as dst's value range (Entry.bw_max/min + bw_meta write-through).
   // `replace=false` narrows monotonically (iterative refinement of one
@@ -324,7 +324,7 @@ private:
   std::optional<Lnast_range> check_declared_fit(std::string_view name, const Lnast_range& r, Unbounded why);
   // A ONE-SIDED declared lower bound (`Unsigned`, `Signed(min=-5)`): the value
   // range must not reach below it. nullopt when `name` has no such floor.
-  std::optional<int64_t>     declared_floor_of(std::string_view base) const;
+  std::optional<int64_t> declared_floor_of(std::string_view base) const;
 
   // declared_type_of for a typed tuple FIELD (`t.x`, a tuple port leaf `o.a`).
   std::optional<Lnast_range> declared_field_type_of(std::string_view name) const;
@@ -334,19 +334,19 @@ private:
   // declare pre-step) or an array port's element type. nullopt otherwise.
   std::optional<Lnast_range> array_elem_envelope_of(std::string_view name) const;
   // Is `name` an array (a declared body array or an array port)?
-  bool                       is_array_name(std::string_view name) const;
+  bool is_array_name(std::string_view name) const;
   // Check a whole-array store of known entries against the element type.
-  void                       check_array_whole_fit(std::string_view name, const upass::Operand& value);
+  void check_array_whole_fit(std::string_view name, const upass::Operand& value);
   // Check a `reg`'s declared initial value (every entry of a `reg` array's)
   // against its declared type; the cursor is on the declare.
-  void                       check_reg_init_fit(std::string_view var);
+  void check_reg_init_fit(std::string_view var);
   // Check an element store against the array's ELEMENT envelope. No-op for
   // non-array bindings.
-  void                       check_array_elem_fit(std::string_view name, const Lnast_range& r, Unbounded why);
+  void check_array_elem_fit(std::string_view name, const Lnast_range& r, Unbounded why);
 
   // Emit the common diagnostic at the current node's span (`element`: a
   // store into an entry of array `name`).
-  void             record_overflow(std::string_view name, const Lnast_range& value, const Lnast_range& env, bool element = false);
+  void record_overflow(std::string_view name, const Lnast_range& value, const Lnast_range& env, bool element = false);
   // The user's spelling of `name`: no inline frame tag, and an input for its
   // default-value local.
   std::string_view display_name(std::string_view name) const;
@@ -378,34 +378,34 @@ private:
   // a declared `[4]U8`. An array whose shape does not resolve is left as
   // written (lnast.tolg reports it).
   struct Inferred_array {
-    std::vector<bool>          open_dim;           // per dimension, outermost first: an open `[]`
-    std::vector<int64_t>       extent;             // per dimension: 1 + the largest index seen
-    std::vector<int64_t>       init_extent;        // per dimension: entries a tuple initializer lists (0: none)
-    bool                       open_elem = false;  // no element type
-    bool                       unsized   = false;  // some index has no bounded range
-    bool                       conflict  = false;  // declarations of the name leave different shapes open
-    bool                       reported  = false;  // the size-limit error was emitted
-    std::optional<Lnast_range> elem;               // union of every value an entry takes
-    bool                       untyped = false;    // some value has no bounded range
-    livehd::diag::Span         span;               // the first declaration
-    std::string                big_index;          // an index past the size limit (the error names it)
+    std::vector<bool> open_dim;        // per dimension, outermost first: an open `[]`
+    std::vector<int64_t> extent;       // per dimension: 1 + the largest index seen
+    std::vector<int64_t> init_extent;  // per dimension: entries a tuple initializer lists (0: none)
+    bool open_elem = false;            // no element type
+    bool unsized = false;              // some index has no bounded range
+    bool conflict = false;             // declarations of the name leave different shapes open
+    bool reported = false;             // the size-limit error was emitted
+    std::optional<Lnast_range> elem;   // union of every value an entry takes
+    bool untyped = false;              // some value has no bounded range
+    livehd::diag::Span span;           // the first declaration
+    std::string big_index;             // an index past the size limit (the error names it)
   };
   // By declared name, merged over every declaration of it (sibling scopes may
   // reuse a name; a larger extent or a wider element is always sound).
   absl::flat_hash_map<std::string, Inferred_array> inferred_arrays_;
   // Names whose latest declaration leaves its shape open: only their accesses
   // count (a sized `[8]U8` of the same name in another scope sizes nothing).
-  absl::flat_hash_set<std::string>                 inferred_live_;
+  absl::flat_hash_set<std::string> inferred_live_;
 
   // Record the shape an array declaration leaves open (cursor on its type).
-  void            note_inferred_declare(const std::string& var);
+  void note_inferred_declare(const std::string& var);
   // The facts of `name` when its latest declaration leaves its shape open.
   Inferred_array* live_inferred(std::string_view name);
   // One element access of `name` at indices `idx` (a write also passes the value).
-  void            note_inferred_access(std::string_view name, upass::Src_span idx, const upass::Operand* value);
+  void note_inferred_access(std::string_view name, upass::Src_span idx, const upass::Operand* value);
   // The whole-array value of `name` (its initializer): a scalar fills every
   // entry, a positional tuple also sizes the outer dimension.
-  void            note_inferred_whole(std::string_view name, const upass::Operand& value);
+  void note_inferred_whole(std::string_view name, const upass::Operand& value);
 
   // Common body for the value-op hooks.
   Vote stamp(std::string_view dst_name, Bundle& dst, Lnast_range r) {
@@ -421,8 +421,7 @@ private:
   // result over operands that were all bounded or wide is WIDE itself (`x << n`,
   // a u40 product), so it stays an overflow risk downstream.
   Vote stamp_arith(std::string_view dst_name, Bundle& dst, Lnast_range r, upass::Src_span src) {
-    const bool wide = r.is_unbounded() && !src.empty()
-                      && std::all_of(src.begin(), src.end(), [this](const upass::Operand& o) { return is_known_operand(o); });
+    const bool wide = r.is_unbounded() && !src.empty() && std::all_of(src.begin(), src.end(), [this](const upass::Operand& o) { return is_known_operand(o); });
     write_bw(dst_name, dst, r, /*replace=*/true, wide ? Unbounded::wide : Unbounded::unknown);
     return Vote::keep;
   }

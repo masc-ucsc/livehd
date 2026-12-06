@@ -24,19 +24,19 @@ struct Liberty_source {
   std::string path, text;
 };
 struct Liberty_corner {
-  std::string              name;              // the operating condition, e.g. P1_V0.77_T0 (corner<N> when the header has none)
-  std::vector<std::string> files;             // the sources it holds, in list order
-  std::string              text;              // ONE library group; empty when `verbatim`
-  bool                     verbatim = false;  // exactly one whole source file: read that file as it is
-  std::size_t              cells    = 0;
+  std::string name;                // the operating condition, e.g. P1_V0.77_T0 (corner<N> when the header has none)
+  std::vector<std::string> files;  // the sources it holds, in list order
+  std::string text;                // ONE library group; empty when `verbatim`
+  bool verbatim = false;           // exactly one whole source file: read that file as it is
+  std::size_t cells = 0;
 };
 struct Liberty_plan {
   std::vector<Liberty_corner> corners;  // in order of first appearance; one when the list holds one corner
   // Files whose units differ from the standard cells' (a macro in ns/pF beside cells in ps/fF) and that conflict
   // with nothing: not merged, read as their own library by the timers (like synth.macro_liberty).
-  std::vector<std::string>    separate;
-  std::vector<std::string>    notes;     // files kept separate
-  std::vector<std::string>    warnings;  // cells collapsed to their first model, cells a corner lacks
+  std::vector<std::string> separate;
+  std::vector<std::string> notes;     // files kept separate
+  std::vector<std::string> warnings;  // cells collapsed to their first model, cells a corner lacks
 };
 // Throws std::invalid_argument on malformed text, or on a library of other units that is corner-specific.
 Liberty_plan merge_liberty(const std::vector<Liberty_source>& sources);

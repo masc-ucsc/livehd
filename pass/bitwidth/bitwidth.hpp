@@ -1,9 +1,9 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <memory>
-#include <string>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -31,7 +31,7 @@ public:
   using Inp_pins = absl::InlinedVector<hhds::Pin_class, 8>;
 
 protected:
-  int  max_iterations;
+  int max_iterations;
   bool constrain_outputs;
   bool discovered_some_backward_nodes_try_again;
 
@@ -39,7 +39,7 @@ protected:
 
   static Attr get_key_attr(std::string_view key);
 
-  bool                                                   not_finished;
+  bool not_finished;
   absl::flat_hash_map<hhds::Class_index, Bitwidth_range> bwmap;  // keyed by driver pin's class_index
 
   // Nodes added by attr_set processing (Get_mask insertions) that must be
@@ -56,9 +56,9 @@ public:
   // from every loop Sub before the bodies run.
   struct Loop_index {
     hhds::Port_id port = 0;
-    std::string   name;  // the index input's declared name: a specialized clone renumbers ports
-    int64_t       lo   = 0;
-    int64_t       hi   = 0;
+    std::string name;  // the index input's declared name: a specialized clone renumbers ports
+    int64_t lo = 0;
+    int64_t hi = 0;
   };
   void collect_loop_indices(hhds::Graph* g);
 
@@ -70,12 +70,12 @@ public:
 
 protected:
   absl::flat_hash_map<hhds::Gid, Loop_index> loop_indices;
-  absl::flat_hash_set<hhds::Gid>             loop_index_conflict;
+  absl::flat_hash_set<hhds::Gid> loop_index_conflict;
   absl::flat_hash_map<std::string, Loop_index> loop_indices_by_name;
-  absl::flat_hash_set<std::string>             loop_index_name_conflict;
-  std::optional<Loop_index>                    find_loop_index(hhds::Graph* g);
-  bool                                         library_scanned = false;
-  void                                       check_mem_address(const hhds::Node_class& node);
+  absl::flat_hash_set<std::string> loop_index_name_conflict;
+  std::optional<Loop_index> find_loop_index(hhds::Graph* g);
+  bool library_scanned = false;
+  void check_mem_address(const hhds::Node_class& node);
 
   void set_bw_1bit(hhds::Pin_class dpin);
   void set_bits_sign(const hhds::Pin_class& dpin, const Bitwidth_range& bw);
@@ -85,8 +85,7 @@ protected:
   void process_flop(hhds::Node_class& node);
   void process_memory(hhds::Node_class& node);
   void process_mux(hhds::Node_class& node, Inp_pins& inp_edges);
-  std::optional<Bitwidth_range> refine_by_guard(const hhds::Pin_class& selector, const hhds::Pin_class& arm_driver, bool true_arm,
-                                                const Bitwidth_range& range);
+  std::optional<Bitwidth_range> refine_by_guard(const hhds::Pin_class& selector, const hhds::Pin_class& arm_driver, bool true_arm, const Bitwidth_range& range);
   void process_hotmux(hhds::Node_class& node, Inp_pins& inp_edges);
   void process_sra(hhds::Node_class& node, Inp_pins& inp_edges);
   void process_shl(hhds::Node_class& node, Inp_pins& inp_edges);

@@ -11,33 +11,33 @@ namespace livehd::color {
 // technology metadata. State bridges are explicit; no macro is traversable.
 enum class Floorplan_kind { logic, state, macro, barrier };
 struct Floorplan_node {
-  std::string      name;
-  Floorplan_kind   kind = Floorplan_kind::logic;
-  double           area = 0;
+  std::string name;
+  Floorplan_kind kind = Floorplan_kind::logic;
+  double area = 0;
   // Optional sorted net identities for macro address/data inputs. Unlike node
   // adjacency, these distinguish separate output pins of the same driver.
   std::vector<int> input_nets{};
 };
 struct Floorplan_color {
-  std::string      name;
+  std::string name;
   std::vector<int> members;
-  double           area   = 0;
-  int              macros = 0;
+  double area = 0;
+  int macros = 0;
 };
 struct Floorplan_coloring {
-  std::vector<int>              owner;  // -1 remains uncolored, including boundary registers
-  std::vector<Floorplan_color>  colors;
+  std::vector<int> owner;  // -1 remains uncolored, including boundary registers
+  std::vector<Floorplan_color> colors;
   // Sorted distinct colors reaching an uncolored cell through exactly one
   // boundary register. The second register is excluded. Eligibility is applied
   // later, before dividing area among the remaining recipients.
   std::vector<std::vector<int>> recipients;
-  std::vector<int>              merges_per_round;
-  int                           initial_memory_groups = 0;
-  int                           truncated_cones       = 0;
+  std::vector<int> merges_per_round;
+  int initial_memory_groups = 0;
+  int truncated_cones = 0;
 };
 struct Floorplan_color_options {
-  bool             memory_first   = false;
-  double           max_logic_area = 0;  // required positive for memory_first; macros excluded
+  bool memory_first = false;
+  double max_logic_area = 0;  // required positive for memory_first; macros excluded
   // Optional deepest selected hierarchy candidate per physical node (-1=root).
   // Split graph colors into local portions before computing area reservations.
   // Frozen repair membership is already scoped and must not be split again.

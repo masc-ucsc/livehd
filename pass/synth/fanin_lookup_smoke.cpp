@@ -11,15 +11,15 @@ TEST(FaninLookup, WideSparseInterfaceAndNodeChanges) {
   // std::string(nullptr) is UB: TEST_TMPDIR only exists under `bazel test`, and
   // this binary is also run straight out of bazel-bin while debugging.
   const char* tmp = std::getenv("TEST_TMPDIR");
-  auto&       lib = livehd::Hhds_graph_library::instance(std::string(tmp == nullptr ? "." : tmp) + "/fanin_lookup");
-  auto        io  = lib.create_io("top");
+  auto& lib = livehd::Hhds_graph_library::instance(std::string(tmp == nullptr ? "." : tmp) + "/fanin_lookup");
+  auto io = lib.create_io("top");
   io->add_input("a", 1);
   io->add_input("b", 2);
-  auto                    graph   = io->create_graph();
-  auto                    a       = graph->get_input_pin("a");
-  auto                    b       = graph->get_input_pin("b");
-  auto                    wide_io = lib.create_io("wide");
-  constexpr hhds::Port_id count   = 4096;
+  auto graph = io->create_graph();
+  auto a = graph->get_input_pin("a");
+  auto b = graph->get_input_pin("b");
+  auto wide_io = lib.create_io("wide");
+  constexpr hhds::Port_id count = 4096;
   for (hhds::Port_id i = 0; i < count; ++i) {
     wide_io->add_input("p" + std::to_string(i), 3 * i + 1);
   }

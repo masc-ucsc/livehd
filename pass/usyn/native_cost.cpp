@@ -13,10 +13,10 @@ namespace {
 // Evaluate the entire independent pin basis at once. Reject unknown tokens,
 // absent pins and unfinished expressions; never use a sampled signature.
 struct Cover {
-  bool                             valid = false;
-  double                           area = 0, intrinsic_area = 0;
-  uint64_t                         gates = 0, intrinsic_gates = 0;
-  uint32_t                         depth = 0;
+  bool valid = false;
+  double area = 0, intrinsic_area = 0;
+  uint64_t gates = 0, intrinsic_gates = 0;
+  uint32_t depth = 0;
   std::vector<std::pair<Id, bool>> inputs;
 };
 bool better(const Cover& a, const Cover& b, bool gates) {
@@ -54,8 +54,8 @@ static std::optional<Native_cost_model> build_native_cost_model(const std::vecto
       ++model.skipped_cells;
       continue;
     }
-    const auto n     = static_cast<uint32_t>(cell.inputs.size());
-    const auto mask  = static_cast<uint16_t>((uint32_t{1} << (1U << n)) - 1);
+    const auto n = static_cast<uint32_t>(cell.inputs.size());
+    const auto mask = static_cast<uint16_t>((uint32_t{1} << (1U << n)) - 1);
     const auto truth = static_cast<uint16_t>(*function) & mask;
     if (n == 1 && truth == 1 && (!model.inverter_area || cell.area < model.inverter_area)) {
       model.inverter_area = cell.area;
@@ -75,7 +75,7 @@ static std::optional<Native_cost_model> build_native_cost_model(const std::vecto
           }
           transformed |= ((truth >> pins) & 1) << assignment;
         }
-        auto&      costs = model.cells[n][transformed];
+        auto& costs = model.cells[n][transformed];
         const auto found = std::find_if(costs.begin(), costs.end(), [&](const auto& cost) { return cost.input_phases == phase; });
         if (found == costs.end()) {
           costs.push_back({static_cast<uint8_t>(phase), cell.area, 1});
@@ -102,8 +102,7 @@ std::optional<Native_cost_model> read_native_cost_text_model(const std::string& 
   return build_native_cost_model(liberty::scan_comb_cells_text(contents), work);
 }
 
-Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> outputs, const Native_cost_model& model,
-                                     Budget& work, bool gate_objective) {
+Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> outputs, const Native_cost_model& model, Budget& work, bool gate_objective) {
   Native_estimate result;
   if (!model.inverter_area || graph.size() > 2000000) {
     return result;
@@ -120,7 +119,7 @@ Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> 
     live[output.id] = true;
   }
   for (size_t end = graph.size(); end > 0; --end) {
-    const auto  id   = static_cast<Id>(end - 1);
+    const auto id = static_cast<Id>(end - 1);
     const auto& node = graph.node(id);
     if (live[id] && (node.kind == Xag::Kind::and_gate || node.kind == Xag::Kind::xor_gate)) {
       live[node.inputs[0].id] = live[node.inputs[1].id] = true;
@@ -135,8 +134,8 @@ Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> 
     const auto& node = graph.node(id);
     if (node.kind == Xag::Kind::source) {
       covers[id][0].valid = true;
-      auto& inverse       = covers[id][1];
-      inverse.valid       = true;
+      auto& inverse = covers[id][1];
+      inverse.valid = true;
       inverse.area = inverse.intrinsic_area = model.inverter_area;
       inverse.gates = inverse.intrinsic_gates = inverse.depth = 1;
       continue;
@@ -154,7 +153,7 @@ Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> 
       return result;
     }
     auto cut_work = work.slice(5000, 1, 64);
-    auto cuts     = priority_windows(graph, {id, false}, {4, 64}, cut_work, 4);
+    auto cuts = priority_windows(graph, {id, false}, {4, 64}, cut_work, 4);
     work.absorb(cut_work);
     result.limited |= cuts.exhausted || cuts.status != Status::feasible;
     // Primitive AND/XOR support stays available even if higher-coverage cuts
@@ -176,11 +175,11 @@ Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> 
         result.status = function.status;
         return result;
       }
-      const auto n     = static_cast<uint32_t>(cut.leaves.size());
-      const auto mask  = static_cast<uint16_t>((uint32_t{1} << (1U << n)) - 1);
+      const auto n = static_cast<uint32_t>(cut.leaves.size());
+      const auto mask = static_cast<uint16_t>((uint32_t{1} << (1U << n)) - 1);
       const auto truth = static_cast<uint16_t>(function.table.words[0]) & mask;
       for (uint32_t phase = 0; phase < 2; ++phase) {
-        const auto key   = static_cast<uint16_t>(phase ? truth ^ mask : truth);
+        const auto key = static_cast<uint16_t>(phase ? truth ^ mask : truth);
         const auto found = model.cells[n].find(key);
         if (found == model.cells[n].end()) {
           continue;
@@ -195,12 +194,12 @@ Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> 
           candidate.area = candidate.intrinsic_area = cost.area;
           candidate.gates = candidate.intrinsic_gates = cost.gates;
           for (uint32_t i = 0; i < n; ++i) {
-            const bool  inverted  = (cost.input_phases >> i) & 1;
-            const auto& leaf      = covers[cut.leaves[i]][inverted];
-            candidate.valid      &= leaf.valid;
-            candidate.area       += leaf.area;
-            candidate.gates      += leaf.gates;
-            candidate.depth       = std::max(candidate.depth, leaf.depth);
+            const bool inverted = (cost.input_phases >> i) & 1;
+            const auto& leaf = covers[cut.leaves[i]][inverted];
+            candidate.valid &= leaf.valid;
+            candidate.area += leaf.area;
+            candidate.gates += leaf.gates;
+            candidate.depth = std::max(candidate.depth, leaf.depth);
             candidate.inputs.emplace_back(cut.leaves[i], inverted);
           }
           ++candidate.depth;
@@ -216,13 +215,13 @@ Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> 
       if (!covers[id][!phase].valid) {
         continue;
       }
-      auto candidate  = covers[id][!phase];
+      auto candidate = covers[id][!phase];
       candidate.area += model.inverter_area;
       ++candidate.gates;
       ++candidate.depth;
-      candidate.intrinsic_area  = model.inverter_area;
+      candidate.intrinsic_area = model.inverter_area;
       candidate.intrinsic_gates = 1;
-      candidate.inputs          = {
+      candidate.inputs = {
           {id, !phase}
       };
       if (better(candidate, covers[id][phase], gate_objective)) {
@@ -250,10 +249,10 @@ Native_estimate estimate_native_cost(const Xag& graph, std::span<const Xsignal> 
     if (counted[id][phase]) {
       continue;
     }
-    counted[id][phase]  = true;
-    const auto& cover   = covers[id][phase];
-    result.area        += cover.intrinsic_area;
-    result.gates       += cover.intrinsic_gates;
+    counted[id][phase] = true;
+    const auto& cover = covers[id][phase];
+    result.area += cover.intrinsic_area;
+    result.gates += cover.intrinsic_gates;
     pending.insert(pending.end(), cover.inputs.begin(), cover.inputs.end());
   }
   result.status = Status::feasible;

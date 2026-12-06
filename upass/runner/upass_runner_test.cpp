@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_runner.hpp"
 
@@ -30,8 +30,7 @@ static upass::uPass_plugin plugin_cycle_a("__upass_cycle_a", upass::uPass_wrappe
 
 static upass::uPass_plugin plugin_cycle_b("__upass_cycle_b", upass::uPass_wrapper<Test_cycle_b>::get_upass, {"__upass_cycle_a"});
 
-static upass::uPass_plugin plugin_missing_dep("__upass_missing_dep", upass::uPass_wrapper<Test_missing_dep>::get_upass,
-                                              {"__upass_dep_not_defined"});
+static upass::uPass_plugin plugin_missing_dep("__upass_missing_dep", upass::uPass_wrapper<Test_missing_dep>::get_upass, {"__upass_dep_not_defined"});
 
 class Exposed_runner : public uPass_runner {
 public:
@@ -48,7 +47,7 @@ std::shared_ptr<upass::Lnast_manager> make_lm() {
 }  // namespace
 
 TEST(UpassRunnerResolve, DetectCycle) {
-  auto           lm = make_lm();
+  auto lm = make_lm();
   Exposed_runner runner(lm, {});
 
   auto ordered = runner.expose_resolve({"__upass_cycle_a"});
@@ -56,7 +55,7 @@ TEST(UpassRunnerResolve, DetectCycle) {
 }
 
 TEST(UpassRunnerResolve, DetectMissingDependency) {
-  auto           lm = make_lm();
+  auto lm = make_lm();
   Exposed_runner runner(lm, {});
 
   auto ordered = runner.expose_resolve({"__upass_missing_dep"});
@@ -64,7 +63,7 @@ TEST(UpassRunnerResolve, DetectMissingDependency) {
 }
 
 TEST(UpassRunnerResolve, NoopResolvesAndRuns) {
-  auto           lm = make_lm();
+  auto lm = make_lm();
   Exposed_runner runner(lm, {"noop"});
 
   auto ordered = runner.expose_resolve({"noop"});
@@ -106,11 +105,10 @@ static bool has_ref_tok(const Lnast& ln, std::string_view tok) {
 //
 // `cond_text` is the condition literal ("true", "false", or a ref like "___c").
 // `else_ref`  is "" when there is no else branch.
-static std::shared_ptr<Lnast> make_if_lnast(std::string_view cond_text, std::string_view then_ref = "then_v",
-                                            std::string_view else_ref = "") {
+static std::shared_ptr<Lnast> make_if_lnast(std::string_view cond_text, std::string_view then_ref = "then_v", std::string_view else_ref = "") {
   auto ln = std::make_shared<Lnast>("if_test");
   ln->set_root(Lnast_ntype::create_top());
-  auto stmts  = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
+  auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
   auto if_nid = ln->add_child(stmts, Lnast_ntype::create_if());
 
   // Condition — emit as const ("true"/"false") or ref (unknown variable).
@@ -123,14 +121,14 @@ static std::shared_ptr<Lnast> make_if_lnast(std::string_view cond_text, std::str
 
   // Then-stmts: assigns `out = <then_ref>` where `then_ref` is undeclared.
   auto then_s = ln->add_child(if_nid, Lnast_ntype::create_stmts());
-  auto asgn1  = ln->add_child(then_s, Lnast_ntype::create_store());
+  auto asgn1 = ln->add_child(then_s, Lnast_ntype::create_store());
   ln->add_child(asgn1, Lnast_node::create_ref("out"));
   ln->add_child(asgn1, Lnast_node::create_ref(then_ref));
 
   // Optional else-stmts: assigns `alt = <else_ref>` (distinct variable).
   if (!else_ref.empty()) {
     auto else_s = ln->add_child(if_nid, Lnast_ntype::create_stmts());
-    auto asgn2  = ln->add_child(else_s, Lnast_ntype::create_store());
+    auto asgn2 = ln->add_child(else_s, Lnast_ntype::create_store());
     ln->add_child(asgn2, Lnast_node::create_ref("alt"));
     ln->add_child(asgn2, Lnast_node::create_ref(else_ref));
   }
@@ -140,8 +138,8 @@ static std::shared_ptr<Lnast> make_if_lnast(std::string_view cond_text, std::str
 
 // ── Test 1: condition is const "true" → if is pruned, then-branch spliced ───
 TEST(UpassRunnerIfPrune, TrueConditionPrunesIfNode) {
-  auto         ln = make_if_lnast("true");
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto ln = make_if_lnast("true");
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -155,8 +153,8 @@ TEST(UpassRunnerIfPrune, TrueConditionPrunesIfNode) {
 
 // ── Test 2: condition is const "false" → if is pruned, no output emitted ────
 TEST(UpassRunnerIfPrune, FalseConditionPrunesIfNodeNoElse) {
-  auto         ln = make_if_lnast("false");
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto ln = make_if_lnast("false");
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -169,8 +167,8 @@ TEST(UpassRunnerIfPrune, FalseConditionPrunesIfNodeNoElse) {
 
 // ── Test 3: condition false + else branch → else-stmts spliced into parent ──
 TEST(UpassRunnerIfPrune, FalseConditionSplicesElseBranch) {
-  auto         ln = make_if_lnast("false", "then_v", "else_v");
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto ln = make_if_lnast("false", "then_v", "else_v");
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -185,8 +183,8 @@ TEST(UpassRunnerIfPrune, FalseConditionSplicesElseBranch) {
 // ── Test 4: unknown condition → full if node is preserved ───────────────────
 TEST(UpassRunnerIfPrune, UnknownConditionKeepsIfNode) {
   // ___c is never defined → constprop ST has no value for it → condition unknown.
-  auto         ln = make_if_lnast("___c");
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto ln = make_if_lnast("___c");
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -232,7 +230,7 @@ TEST(UpassRunnerIfPrune, RefCondResolvedByConstpropPrunesIfNode) {
   ln->add_child(asgn_a, Lnast_node::create_ref("___a"));
   ln->add_child(asgn_a, Lnast_node::create_const("4"));
 
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -242,8 +240,8 @@ TEST(UpassRunnerIfPrune, RefCondResolvedByConstpropPrunesIfNode) {
 }
 
 TEST(UpassRunnerTuplePortStream, StaticReadBecomesDottedScalarBinding) {
-  auto ln    = std::make_shared<Lnast>("tuple_port_read");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("tuple_port_read");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
   ln->io_meta().inputs.push_back(Lnast_io_entry{.name = "ar.x", .bits = 8});
   ln->io_meta().outputs.push_back(Lnast_io_entry{.name = "z", .bits = 8});
@@ -259,7 +257,7 @@ TEST(UpassRunnerTuplePortStream, StaticReadBecomesDottedScalarBinding) {
   ln->add_child(out, Lnast_node::create_ref("z"));
   ln->add_child(out, Lnast_node::create_ref("%field"));
 
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -269,8 +267,8 @@ TEST(UpassRunnerTuplePortStream, StaticReadBecomesDottedScalarBinding) {
 }
 
 TEST(UpassRunnerTuplePortStream, StaticOutputFieldWriteBecomesDottedScalarStore) {
-  auto ln    = std::make_shared<Lnast>("tuple_port_write");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("tuple_port_write");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
   ln->io_meta().inputs.push_back(Lnast_io_entry{.name = "a", .bits = 8});
   ln->io_meta().outputs.push_back(Lnast_io_entry{.name = "p.x", .bits = 8});
@@ -280,7 +278,7 @@ TEST(UpassRunnerTuplePortStream, StaticOutputFieldWriteBecomesDottedScalarStore)
   ln->add_child(out, Lnast_node::create_const("x"));
   ln->add_child(out, Lnast_node::create_ref("a"));
 
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -290,8 +288,8 @@ TEST(UpassRunnerTuplePortStream, StaticOutputFieldWriteBecomesDottedScalarStore)
 }
 
 TEST(UpassRunnerSsaStream, RepeatedScalarDefinitionIsVersionedInOutput) {
-  auto ln    = std::make_shared<Lnast>("stream_ssa");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("stream_ssa");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
   ln->io_meta().inputs.push_back(Lnast_io_entry{.name = "a", .bits = 8});
   ln->io_meta().inputs.push_back(Lnast_io_entry{.name = "b", .bits = 8});
@@ -309,7 +307,7 @@ TEST(UpassRunnerSsaStream, RepeatedScalarDefinitionIsVersionedInOutput) {
   ln->add_child(out, Lnast_node::create_ref("z"));
   ln->add_child(out, Lnast_node::create_ref("x"));
 
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();
@@ -318,8 +316,8 @@ TEST(UpassRunnerSsaStream, RepeatedScalarDefinitionIsVersionedInOutput) {
 }
 
 TEST(UpassRunnerDce, ManySiblingSubtreesRemainDumpableAfterPrune) {
-  auto ln    = std::make_shared<Lnast>("dce_many_siblings");
-  auto root  = ln->set_root(Lnast_ntype::create_top());
+  auto ln = std::make_shared<Lnast>("dce_many_siblings");
+  auto root = ln->set_root(Lnast_ntype::create_top());
   auto stmts = ln->add_child(root, Lnast_ntype::create_stmts());
   ln->io_meta().inputs.push_back(Lnast_io_entry{.name = "a", .bits = 8});
   ln->io_meta().outputs.push_back(Lnast_io_entry{.name = "z", .bits = 8});
@@ -332,7 +330,7 @@ TEST(UpassRunnerDce, ManySiblingSubtreesRemainDumpableAfterPrune) {
   ln->add_child(out, Lnast_node::create_ref("z"));
   ln->add_child(out, Lnast_node::create_ref("a"));
 
-  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  auto lm = std::make_shared<upass::Lnast_manager>(ln);
   uPass_runner runner(lm, {"constprop"});
   runner.run();
   auto staging = runner.take_staging();

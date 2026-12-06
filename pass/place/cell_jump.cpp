@@ -16,7 +16,7 @@
 namespace livehd::placement {
 namespace dp = DreamPlace::native;
 bool cell_jump_crosses(double ax, double ay, double bx, double by, double xl, double yl, double xh, double yh) {
-  double     lo = 0, hi = 1;
+  double lo = 0, hi = 1;
   const auto axis = [&](double a, double b, double low, double high) {
     if (a == b) {
       return a > low && a < high;
@@ -36,7 +36,7 @@ using Gap = std::pair<double, double>;
 // Fixed objects (including imported row exclusions) and earlier frontier cells
 // reserve sites. Other GP cells remain allowed to overlap until legalization.
 struct Rows {
-  const dp::Design&             d;
+  const dp::Design& d;
   std::vector<std::vector<Gap>> blocked;
   explicit Rows(const dp::Design& design, const std::vector<int>& visited) : d(design) {
     blocked.resize(std::max(0, int(std::floor((d.layout.yh - d.layout.yl) / d.layout.row_height + 1e-9))));
@@ -53,23 +53,23 @@ struct Rows {
     if (d.node_size_x[i] <= 0 || d.node_size_y[i] <= 0) {
       return;
     }
-    const auto& l     = d.layout;
-    const int   first = std::clamp(int(std::floor((y - l.yl) / l.row_height)), 0, int(blocked.size()));
-    const int   last  = std::clamp(int(std::ceil((y + d.node_size_y[i] - l.yl) / l.row_height - 1e-9)), 0, int(blocked.size()));
+    const auto& l = d.layout;
+    const int first = std::clamp(int(std::floor((y - l.yl) / l.row_height)), 0, int(blocked.size()));
+    const int last = std::clamp(int(std::ceil((y + d.node_size_y[i] - l.yl) / l.row_height - 1e-9)), 0, int(blocked.size()));
     for (int r = first; r < last; ++r) {
       blocked[r].emplace_back(x, x + d.node_size_x[i]);
     }
   }
   std::optional<std::pair<double, double>> nearest(int node, double tx, double ty) {
-    const auto&  l = d.layout;
+    const auto& l = d.layout;
     const double w = d.node_size_x[node], h = d.node_size_y[node];
-    const auto   box = d.node_boxes.empty() ? dp::PositionBox{l.xl, l.yl, l.xh - w, l.yh - h} : d.node_boxes[node];
+    const auto box = d.node_boxes.empty() ? dp::PositionBox{l.xl, l.yl, l.xh - w, l.yh - h} : d.node_boxes[node];
     const double xl = std::max(l.xl, box.xl), xh = std::min(l.xh - w, box.xh);
     const double yl = std::max(l.yl, box.yl), yh = std::min(l.yh - h, box.yh);
     if (xl > xh || yl > yh) {
       return {};
     }
-    const int        height = std::max(1, int(std::ceil(h / l.row_height - 1e-9)));
+    const int height = std::max(1, int(std::ceil(h / l.row_height - 1e-9)));
     std::vector<int> order;
     for (int r = 0; r + height <= int(blocked.size()); ++r) {
       const double y = l.yl + r * l.row_height;
@@ -77,9 +77,8 @@ struct Rows {
         order.push_back(r);
       }
     }
-    std::sort(order.begin(), order.end(), [&](int a, int b) {
-      return std::pair{std::abs(l.yl + a * l.row_height - ty), a} < std::pair{std::abs(l.yl + b * l.row_height - ty), b};
-    });
+    std::sort(order.begin(), order.end(),
+              [&](int a, int b) { return std::pair{std::abs(l.yl + a * l.row_height - ty), a} < std::pair{std::abs(l.yl + b * l.row_height - ty), b}; });
     double best = std::numeric_limits<double>::infinity(), best_x = 0, best_y = 0;
     for (int r : order) {
       const double y = l.yl + r * l.row_height, dy = std::abs(y - ty);
@@ -90,17 +89,17 @@ struct Rows {
       for (int k = r; k < r + height; ++k) {
         occupied.insert(occupied.end(), blocked[k].begin(), blocked[k].end());
       }
-      occupied       = physical::merge_intervals(std::move(occupied));
+      occupied = physical::merge_intervals(std::move(occupied));
       const auto gap = [&](double a, double b) {
         const double first = std::ceil((std::max(a, xl) - l.xl) / l.site_width - 1e-9);
-        const double last  = std::floor((std::min(b - w, xh) - l.xl) / l.site_width + 1e-9);
+        const double last = std::floor((std::min(b - w, xh) - l.xl) / l.site_width + 1e-9);
         if (first > last) {
           return;
         }
         const double site = std::clamp(std::round((tx - l.xl) / l.site_width), first, last);
         const double x = l.xl + site * l.site_width, cost = std::abs(x - tx) + dy;
         if (std::tuple{cost, y, x} < std::tuple{best, best_y, best_x}) {
-          best   = cost;
+          best = cost;
           best_x = x;
           best_y = y;
         }
@@ -124,15 +123,12 @@ struct Link {
 };
 }  // namespace
 
-Cell_jump::Cell_jump(Cell_jump_options policy, std::vector<int> physical_macros)
-    : options(policy), macros(std::move(physical_macros)) {
-  if (options.depth > 4 || options.settle == 0 || options.interval == 0
-      || options.fix_period > unsigned(std::numeric_limits<int>::max())) {
+Cell_jump::Cell_jump(Cell_jump_options policy, std::vector<int> physical_macros) : options(policy), macros(std::move(physical_macros)) {
+  if (options.depth > 4 || options.settle == 0 || options.interval == 0 || options.fix_period > unsigned(std::numeric_limits<int>::max())) {
     throw std::invalid_argument("cell_jump requires depth 0..4 and positive settle/interval");
   }
   if (options.depth > 1
-      && uint64_t(options.settle) + uint64_t(options.depth - 2) * options.interval
-                 + std::max(uint64_t(options.interval), uint64_t(options.fix_period) + 1)
+      && uint64_t(options.settle) + uint64_t(options.depth - 2) * options.interval + std::max(uint64_t(options.interval), uint64_t(options.fix_period) + 1)
              > uint64_t(std::numeric_limits<int>::max())) {
     throw std::invalid_argument("cell_jump schedule exceeds the GP iteration range");
   }
@@ -142,7 +138,7 @@ std::vector<dp::MovablePosition> Cell_jump::update(const dp::Design& d, int iter
     return {};
   }
   const auto signal = [&](int net) { return d.net_mask.empty() || d.net_mask[net]; };
-  const auto cell   = [&](int i) { return i < d.num_movable && (d.node_macro.empty() || !d.node_macro[i]); };
+  const auto cell = [&](int i) { return i < d.num_movable && (d.node_macro.empty() || !d.node_macro[i]); };
   if (depth.empty()) {
     depth.assign(d.num_movable, 0);
     std::vector<bool> anchor(d.node_x.size());
@@ -195,27 +191,20 @@ std::vector<dp::MovablePosition> Cell_jump::update(const dp::Design& d, int iter
     }
   }
   Cell_jump_sample sample;
-  sample.iteration   = iteration;
-  sample.depth       = next_depth;
-  sample.roots       = roots;
-  sample.candidates  = candidates.size();
+  sample.iteration = iteration;
+  sample.depth = next_depth;
+  sample.roots = roots;
+  sample.candidates = candidates.size();
   const auto crosses = [&](const Link& link, double x, double y) {
-    const int    parent = d.pin2node[link.parent_pin];
-    const double ax     = d.node_x[parent] + d.pin_offset_x[link.parent_pin];
-    const double ay     = d.node_y[parent] + d.pin_offset_y[link.parent_pin];
+    const int parent = d.pin2node[link.parent_pin];
+    const double ax = d.node_x[parent] + d.pin_offset_x[link.parent_pin];
+    const double ay = d.node_y[parent] + d.pin_offset_y[link.parent_pin];
     const double bx = x + d.pin_offset_x[link.child_pin], by = y + d.pin_offset_y[link.child_pin];
     return std::any_of(macros.begin(), macros.end(), [&](int m) {
-      return cell_jump_crosses(ax,
-                               ay,
-                               bx,
-                               by,
-                               d.node_x[m],
-                               d.node_y[m],
-                               d.node_x[m] + d.node_size_x[m],
-                               d.node_y[m] + d.node_size_y[m]);
+      return cell_jump_crosses(ax, ay, bx, by, d.node_x[m], d.node_y[m], d.node_x[m] + d.node_size_x[m], d.node_y[m] + d.node_size_y[m]);
     });
   };
-  Rows                             rows(d, depth);
+  Rows rows(d, depth);
   std::vector<dp::MovablePosition> moves;
   frontier.clear();
   for (const auto& [child, links] : candidates) {
@@ -227,10 +216,10 @@ std::vector<dp::MovablePosition> Cell_jump::update(const dp::Design& d, int iter
         continue;
       }
       ++sample.crossing_edges_before;
-      const int    parent = d.pin2node[link.parent_pin];
-      const double x      = d.node_x[parent] + d.pin_offset_x[link.parent_pin] - d.pin_offset_x[link.child_pin];
-      const double y      = d.node_y[parent] + d.pin_offset_y[link.parent_pin] - d.pin_offset_y[link.child_pin];
-      const auto   rank   = std::tuple{std::abs(x - d.node_x[child]) + std::abs(y - d.node_y[child]), parent, link.child_pin, x, y};
+      const int parent = d.pin2node[link.parent_pin];
+      const double x = d.node_x[parent] + d.pin_offset_x[link.parent_pin] - d.pin_offset_x[link.child_pin];
+      const double y = d.node_y[parent] + d.pin_offset_y[link.parent_pin] - d.pin_offset_y[link.child_pin];
+      const auto rank = std::tuple{std::abs(x - d.node_x[child]) + std::abs(y - d.node_y[child]), parent, link.child_pin, x, y};
       if (!target || rank < *target) {
         target = rank;
       }
@@ -239,13 +228,13 @@ std::vector<dp::MovablePosition> Cell_jump::update(const dp::Design& d, int iter
       ++sample.crossing_cells;
       const auto xy = rows.nearest(child, std::get<3>(*target), std::get<4>(*target));
       if (xy) {
-        const auto [x, y]     = *xy;
+        const auto [x, y] = *xy;
         const double distance = std::abs(x - d.node_x[child]) + std::abs(y - d.node_y[child]);
         if (distance > 0) {
           moves.push_back({child, x, y, int(options.fix_period)});
           ++sample.moved;
-          sample.total_displacement   += distance;
-          sample.maximum_displacement  = std::max(sample.maximum_displacement, distance);
+          sample.total_displacement += distance;
+          sample.maximum_displacement = std::max(sample.maximum_displacement, distance);
         }
         for (const auto& link : links) {
           sample.crossing_edges_after += crosses(link, x, y);

@@ -51,7 +51,7 @@ TEST(FunctionTree, AgreesWithTheTruthTableOnEverySyntaxForm) {
                                      "(A+B)'*(C+D1)'",
                                      "A*0+E"}) {
     const auto truth = function_truth(function, pins);
-    const auto tree  = function_tree(function, pins);
+    const auto tree = function_tree(function, pins);
     ASSERT_TRUE(truth) << function;
     ASSERT_TRUE(tree) << function;
     ASSERT_LT(tree->root, tree->nodes.size());
@@ -64,7 +64,7 @@ TEST(FunctionTree, AgreesWithTheTruthTableOnEverySyntaxForm) {
 TEST(FunctionTree, HasNoInputLimitAndRejectsWhatItCannotRead) {
   // AOI333: nine inputs, past what a 64-bit table holds.
   const std::vector<std::string> pins{"A1", "A2", "A3", "B1", "B2", "B3", "C1", "C2", "C3"};
-  const std::string              aoi = "!((A1*A2*A3)+(B1*B2*B3)+(C1*C2*C3))";
+  const std::string aoi = "!((A1*A2*A3)+(B1*B2*B3)+(C1*C2*C3))";
   EXPECT_FALSE(function_truth(aoi, pins));
   const auto tree = function_tree(aoi, pins);
   ASSERT_TRUE(tree);

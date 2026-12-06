@@ -19,13 +19,13 @@ namespace {
 using detail::Clock;
 using detail::elapsed;
 constexpr auto missing = std::numeric_limits<size_t>::max();
-uint64_t       distance(int64_t a, int64_t b) { return a >= b ? uint64_t(a) - uint64_t(b) : uint64_t(b) - uint64_t(a); }
-bool           inside(Route_point p, Site_rect r) { return p.x >= r.xl && p.x <= r.xh && p.y >= r.yl && p.y <= r.yh; }
+uint64_t distance(int64_t a, int64_t b) { return a >= b ? uint64_t(a) - uint64_t(b) : uint64_t(b) - uint64_t(a); }
+bool inside(Route_point p, Site_rect r) { return p.x >= r.xl && p.x <= r.xh && p.y >= r.yl && p.y <= r.yh; }
 struct Key {
-  std::array<int64_t, 4>              core;
-  std::vector<Route_point>            terminals, sites;
+  std::array<int64_t, 4> core;
+  std::vector<Route_point> terminals, sites;
   std::vector<std::array<int64_t, 4>> exclusions;
-  auto                                operator<=>(const Key&) const = default;
+  auto operator<=>(const Key&) const = default;
 };
 Key normalize(const Geometry_request& request) {
   const auto core = request.core;
@@ -33,9 +33,7 @@ Key normalize(const Geometry_request& request) {
   require(!request.terminals.empty(), "routing geometry needs a driver terminal");
   Key key{
       {core.xl, core.yl, core.xh, core.yh},
-      request.terminals,
-      request.sites,
-      {}
+      request.terminals, request.sites, {}
   };
   for (auto p : request.terminals) {
     require(inside(p, core), "routing terminal outside core");
@@ -71,12 +69,10 @@ bool input_fits(const Geometry_request& request, const Geometry_limits& limits) 
   }
   return true;
 }
-void validate(const Geometry_limits& limits) {
-  require(std::isfinite(limits.max_seconds) && limits.max_seconds > 0, "invalid geometry time bound");
-}
+void validate(const Geometry_limits& limits) { require(std::isfinite(limits.max_seconds) && limits.max_seconds > 0, "invalid geometry time bound"); }
 Geometry_result build(const Key& key, const Geometry_limits& limits, Clock::time_point start) {
   Geometry_result result;
-  const auto      exhausted = [&]() {
+  const auto exhausted = [&]() {
     result.status = Geometry_status::budget_exhausted;
     result.graph.reset();
     result.seconds = elapsed(start);
@@ -109,12 +105,12 @@ Geometry_result build(const Key& key, const Geometry_limits& limits, Clock::time
   if (xs.size() > limits.max_grid_points / ys.size()) {
     return exhausted();
   }
-  result.grid_points         = xs.size() * ys.size();
-  auto                 graph = std::make_shared<Visibility_graph>();
-  std::vector<size_t>  grid(result.grid_points, missing);
+  result.grid_points = xs.size() * ys.size();
+  auto graph = std::make_shared<Visibility_graph>();
+  std::vector<size_t> grid(result.grid_points, missing);
   std::vector<int64_t> x(xs.begin(), xs.end()), y(ys.begin(), ys.end());
   // Inclusive intersections also block seams inside a union of rectangles.
-  const auto           clear = [&](Route_point a, Route_point b) -> std::optional<bool> {
+  const auto clear = [&](Route_point a, Route_point b) -> std::optional<bool> {
     for (const auto& r : key.exclusions) {
       if (result.obstacle_checks == limits.max_obstacle_checks || elapsed(start) >= limits.max_seconds) {
         return std::nullopt;
@@ -133,14 +129,14 @@ Geometry_result build(const Key& key, const Geometry_limits& limits, Clock::time
         return exhausted();
       }
       Route_point p{x[ix], y[iy]};
-      const auto  free = clear(p, p);
+      const auto free = clear(p, p);
       if (!free) {
         return exhausted();
       }
       if (!*free) {
         continue;
       }
-      const auto index         = graph->vertices.size();
+      const auto index = graph->vertices.size();
       grid[iy * x.size() + ix] = index;
       indices.emplace(p, index);
       graph->vertices.push_back(p);
@@ -148,7 +144,7 @@ Geometry_result build(const Key& key, const Geometry_limits& limits, Clock::time
         if (prior == missing) {
           continue;
         }
-        const auto q       = graph->vertices[prior];
+        const auto q = graph->vertices[prior];
         const auto allowed = clear(q, p);
         if (!allowed) {
           return exhausted();
@@ -171,7 +167,7 @@ Geometry_result build(const Key& key, const Geometry_limits& limits, Clock::time
   if (elapsed(start) >= limits.max_seconds) {
     return exhausted();
   }
-  result.graph   = std::move(graph);
+  result.graph = std::move(graph);
   result.seconds = elapsed(start);
   return result;
 }
@@ -186,36 +182,34 @@ Geometry_result build_visibility_graph(const Geometry_request& request, const Ge
 }
 struct Geometry_cache::Impl {
   struct Entry {
-    Key             key;
+    Key key;
     Geometry_result result;
-    size_t          weight = 0;
+    size_t weight = 0;
   };
-  size_t                                    max_entries, max_weight, weight = 0;
-  std::list<Entry>                          entries;
+  size_t max_entries, max_weight, weight = 0;
+  std::list<Entry> entries;
   std::map<Key, std::list<Entry>::iterator> index;
 };
 Geometry_cache::Geometry_cache(size_t max_entries, size_t max_weight)
-    : impl(std::make_unique<Impl>(max_entries, max_weight, 0, std::list<Impl::Entry>{},
-                                  std::map<Key, std::list<Impl::Entry>::iterator>{})) {}
+    : impl(std::make_unique<Impl>(max_entries, max_weight, 0, std::list<Impl::Entry>{}, std::map<Key, std::list<Impl::Entry>::iterator>{})) {}
 Geometry_cache::~Geometry_cache() = default;
-size_t          Geometry_cache::size() const { return impl->entries.size(); }
-size_t          Geometry_cache::weight() const { return impl->weight; }
+size_t Geometry_cache::size() const { return impl->entries.size(); }
+size_t Geometry_cache::weight() const { return impl->weight; }
 Geometry_result Geometry_cache::get(const Geometry_request& request, const Geometry_limits& limits) {
   const auto start = Clock::now();
   validate(limits);
   if (!input_fits(request, limits)) {
     return {.status = Geometry_status::budget_exhausted, .seconds = elapsed(start)};
   }
-  auto       key = normalize(request);
-  const auto it  = impl->index.find(key);
+  auto key = normalize(request);
+  const auto it = impl->index.find(key);
   if (it != impl->index.end()) {
-    auto        result     = it->second->result;
-    const auto& graph      = *result.graph;
-    result.cache_hit       = true;
+    auto result = it->second->result;
+    const auto& graph = *result.graph;
+    result.cache_hit = true;
     result.obstacle_checks = 0;
-    result.seconds         = elapsed(start);
-    if (result.grid_points > limits.max_grid_points || graph.edges.size() > limits.max_edges
-        || result.seconds >= limits.max_seconds) {
+    result.seconds = elapsed(start);
+    if (result.grid_points > limits.max_grid_points || graph.edges.size() > limits.max_edges || result.seconds >= limits.max_seconds) {
       result.status = Geometry_status::budget_exhausted;
       result.graph.reset();
       return result;
@@ -227,23 +221,18 @@ Geometry_result Geometry_cache::get(const Geometry_request& request, const Geome
   if (result.status != Geometry_status::complete || !impl->max_entries) {
     return result;
   }
-  const auto& graph  = *result.graph;
+  const auto& graph = *result.graph;
   // Include the key in the accounting; many redundant obstacle coordinates
   // must not turn a tiny graph into an unbounded cache entry.
-  size_t      weight = 0;
-  for (auto count : {result.grid_points,
-                     graph.edges.size(),
-                     graph.terminals.size(),
-                     key.terminals.size(),
-                     key.sites.size(),
-                     key.exclusions.size()}) {
+  size_t weight = 0;
+  for (auto count : {result.grid_points, graph.edges.size(), graph.terminals.size(), key.terminals.size(), key.sites.size(), key.exclusions.size()}) {
     if (count > impl->max_weight - weight) {
       return result;
     }
     weight += count;
   }
   while (impl->entries.size() >= impl->max_entries || impl->weight > impl->max_weight - weight) {
-    auto last     = std::prev(impl->entries.end());
+    auto last = std::prev(impl->entries.end());
     impl->weight -= last->weight;
     impl->index.erase(last->key);
     impl->entries.erase(last);
@@ -258,30 +247,28 @@ Point physical_point(Route_point p, double dbu_per_um) {
   require(std::isfinite(position.x) && std::isfinite(position.y), "routing physical coordinate conversion overflow");
   return position;
 }
-Tree_segment visibility_segment(Route_point parent, Route_point child, uint64_t length_dbu, size_t parent_vertex,
-                                size_t child_vertex, double dbu_per_um, const std::array<double, 4>& rc) {
-  const bool   horizontal = parent.y == child.y;
-  const double um         = double(length_dbu) / dbu_per_um;
+Tree_segment visibility_segment(Route_point parent, Route_point child, uint64_t length_dbu, size_t parent_vertex, size_t child_vertex, double dbu_per_um,
+                                const std::array<double, 4>& rc) {
+  const bool horizontal = parent.y == child.y;
+  const double um = double(length_dbu) / dbu_per_um;
   const double r = um * rc[horizontal ? 0 : 2], c = um * rc[horizontal ? 1 : 3];
-  const auto   a = physical_point(parent, dbu_per_um), b = physical_point(child, dbu_per_um);
+  const auto a = physical_point(parent, dbu_per_um), b = physical_point(child, dbu_per_um);
   const double physical_length = std::abs(a.x - b.x) + std::abs(a.y - b.y);
   require(std::isfinite(um) && std::isfinite(r) && std::isfinite(c) && std::isfinite(physical_length) && physical_length > 0
               && std::abs(physical_length - um) <= 1e-9 * std::max(1., um),
           "routing RC/unit conversion loses physical edge geometry");
   return {parent_vertex, child_vertex, r, c, um, true};
 }
-Route_result shortest_path_tree(const Visibility_graph& graph, double dbu_per_um, const std::array<double, 4>& rc,
-                                const Route_limits& limits) {
+Route_result shortest_path_tree(const Visibility_graph& graph, double dbu_per_um, const std::array<double, 4>& rc, const Route_limits& limits) {
   const auto start = Clock::now();
-  require(std::isfinite(dbu_per_um) && dbu_per_um > 0 && std::isfinite(limits.max_seconds) && limits.max_seconds > 0,
-          "invalid route units/time bound");
+  require(std::isfinite(dbu_per_um) && dbu_per_um > 0 && std::isfinite(limits.max_seconds) && limits.max_seconds > 0, "invalid route units/time bound");
   for (auto value : rc) {
     require(std::isfinite(value) && value >= 0, "invalid explicit routing RC");
   }
   require(!graph.terminals.empty(), "route graph needs a driver terminal");
   Route_result result;
-  const auto   finish = [&](Route_status status) {
-    result.status  = status;
+  const auto finish = [&](Route_status status) {
+    result.status = status;
     result.seconds = elapsed(start);
     return result;
   };
@@ -292,8 +279,7 @@ Route_result shortest_path_tree(const Visibility_graph& graph, double dbu_per_um
   // unsupported DBU magnitudes instead of silently merging distinct vertices.
   constexpr auto exact_limit = detail::exact_dbu_limit;
   for (auto p : graph.vertices) {
-    require(p.x >= -exact_limit && p.x <= exact_limit && p.y >= -exact_limit && p.y <= exact_limit,
-            "routing DBU exceeds exact physical coordinate range");
+    require(p.x >= -exact_limit && p.x <= exact_limit && p.y >= -exact_limit && p.y <= exact_limit, "routing DBU exceeds exact physical coordinate range");
   }
   std::vector<std::vector<std::pair<size_t, uint64_t>>> adjacency(graph.vertices.size());
   for (const auto& e : graph.edges) {
@@ -314,13 +300,13 @@ Route_result shortest_path_tree(const Visibility_graph& graph, double dbu_per_um
       return finish(Route_status::disconnected);
     }
   }
-  const auto                           root = graph.terminals.front();
+  const auto root = graph.terminals.front();
   std::vector<std::optional<uint64_t>> dist(graph.vertices.size());
-  std::vector<size_t>                  parent(graph.vertices.size(), missing);
+  std::vector<size_t> parent(graph.vertices.size(), missing);
   using Item = std::pair<uint64_t, size_t>;
   std::priority_queue<Item, std::vector<Item>, std::greater<Item>> queue;
-  std::vector<bool>                                                target(graph.vertices.size());
-  size_t                                                           pending = 0;
+  std::vector<bool> target(graph.vertices.size());
+  size_t pending = 0;
   for (auto terminal : graph.terminals) {
     if (!target[terminal]) {
       target[terminal] = true;
@@ -354,7 +340,7 @@ Route_result shortest_path_tree(const Visibility_graph& graph, double dbu_per_um
       }
       auto nd = d + length;
       if (!dist[next] || nd < *dist[next]) {
-        dist[next]   = nd;
+        dist[next] = nd;
         parent[next] = v;
         queue.push({nd, next});
       }
@@ -372,7 +358,7 @@ Route_result shortest_path_tree(const Visibility_graph& graph, double dbu_per_um
   }
   Routing_tree tree;
   tree.attachment_rc = rc;
-  std::vector<size_t>              indices(graph.vertices.size(), missing), order{root};
+  std::vector<size_t> indices(graph.vertices.size(), missing), order{root};
   std::vector<std::vector<size_t>> children(graph.vertices.size());
   for (size_t v = 0; v < keep.size(); ++v) {
     if (keep[v] && v != root) {
@@ -381,7 +367,7 @@ Route_result shortest_path_tree(const Visibility_graph& graph, double dbu_per_um
   }
   for (size_t i = 0; i < order.size(); ++i) {
     const auto v = order[i];
-    indices[v]   = i;
+    indices[v] = i;
     const auto p = graph.vertices[v];
     tree.vertices.push_back({physical_point(p, dbu_per_um), {}, {}});
     for (auto child : children[v]) {
@@ -390,7 +376,7 @@ Route_result shortest_path_tree(const Visibility_graph& graph, double dbu_per_um
     if (v == root) {
       continue;
     }
-    const auto q      = graph.vertices[parent[v]];
+    const auto q = graph.vertices[parent[v]];
     const auto length = p.y == q.y ? distance(p.x, q.x) : distance(p.y, q.y);
     if (result.length_dbu > std::numeric_limits<uint64_t>::max() - length) {
       throw std::overflow_error("routing total length overflow");

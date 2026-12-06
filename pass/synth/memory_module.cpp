@@ -1,5 +1,4 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "fnv1a.hpp"
 #include "memory_module.hpp"
 
 #include <unistd.h>
@@ -20,6 +19,7 @@
 #include "debug_env.hpp"
 #include "diag.hpp"
 #include "file_utils.hpp"
+#include "fnv1a.hpp"
 #include "fold_body.hpp"
 #include "graph_library_singleton.hpp"
 #include "node_util.hpp"
@@ -39,10 +39,10 @@ struct Scratch {
     // The system temporary directory (TMPDIR first), not a hard-coded /tmp: big designs lower many memories and a
     // tmpfs /tmp fills up.
     std::error_code ec;
-    auto            root    = fs::temp_directory_path(ec);
-    auto            pattern = ((ec || root.empty()) ? fs::path{"/tmp"} : root) / "lhd-memory-XXXXXX";
-    auto            text    = pattern.string();
-    auto*           p       = mkdtemp(text.data());
+    auto root = fs::temp_directory_path(ec);
+    auto pattern = ((ec || root.empty()) ? fs::path{"/tmp"} : root) / "lhd-memory-XXXXXX";
+    auto text = pattern.string();
+    auto* p = mkdtemp(text.data());
     if (!p) {
       diag::err("pass.abc", "memory-scratch", "io").msg("could not create memory RTL scratch directory").fatal();
     }
@@ -102,10 +102,7 @@ fs::path memory_rtl_dir() {
     }
     tried += (root / "ware/rtl").string();
   }
-  diag::err("pass.abc", "memory-rtl", "io")
-      .msg("could not locate ware/rtl/cgen_memory_*.v for memory lowering")
-      .note(std::format("probed: {}", tried))
-      .fatal();
+  diag::err("pass.abc", "memory-rtl", "io").msg("could not locate ware/rtl/cgen_memory_*.v for memory lowering").note(std::format("probed: {}", tried)).fatal();
   return {};
 }
 
@@ -115,7 +112,7 @@ void shape(const hhds::Pin_class& from, const hhds::Pin_class& to) {
 }
 
 struct Connection {
-  std::string     name;
+  std::string name;
   hhds::Pin_class pin;
 };
 
@@ -125,7 +122,7 @@ struct Connection {
 constexpr std::string_view kEntryPrefix = "__lhdmem_h64617461_e.data[";
 // The lowered storage array inside the memory instance: entry N is the flop
 // `_mem[N]` (core/bus_name.hpp), so the whole-design name is `<memory>._mem[N]`.
-constexpr std::string_view kStorageBus  = "_mem";
+constexpr std::string_view kStorageBus = "_mem";
 
 bool all_digits(std::string_view v) {
   return !v.empty() && std::ranges::all_of(v, [](char c) { return c >= '0' && c <= '9'; });
@@ -135,29 +132,28 @@ bool all_digits(std::string_view v) {
 // whole-word entry (`...data[<idx>]`) and every other name yield nullopt.
 struct Lane_name {
   int64_t entry = 0;
-  int     lo    = 0;
-  int     hi    = 0;  // exclusive
+  int lo = 0;
+  int hi = 0;  // exclusive
 };
 std::optional<Lane_name> parse_entry_lane(std::string_view name) {
   if (!name.starts_with(kEntryPrefix) || !name.ends_with("]")) {
     return std::nullopt;
   }
   const auto rest = name.substr(kEntryPrefix.size(), name.size() - kEntryPrefix.size() - 1);  // "<idx>][<hi>:<lo>"
-  const auto sep  = rest.find("][");
+  const auto sep = rest.find("][");
   if (sep == std::string_view::npos) {
     return std::nullopt;
   }
-  const auto idx   = rest.substr(0, sep);
+  const auto idx = rest.substr(0, sep);
   const auto range = rest.substr(sep + 2);
   const auto colon = range.find(':');
-  if (colon == std::string_view::npos || !all_digits(idx) || !all_digits(range.substr(0, colon))
-      || !all_digits(range.substr(colon + 1))) {
+  if (colon == std::string_view::npos || !all_digits(idx) || !all_digits(range.substr(0, colon)) || !all_digits(range.substr(colon + 1))) {
     return std::nullopt;
   }
   Lane_name out;
   out.entry = std::stoll(std::string(idx));
-  out.hi    = static_cast<int>(std::stoll(std::string(range.substr(0, colon)))) + 1;
-  out.lo    = static_cast<int>(std::stoll(std::string(range.substr(colon + 1))));
+  out.hi = static_cast<int>(std::stoll(std::string(range.substr(0, colon)))) + 1;
+  out.lo = static_cast<int>(std::stoll(std::string(range.substr(colon + 1))));
   if (out.lo < 0 || out.hi <= out.lo) {
     return std::nullopt;
   }
@@ -183,8 +179,8 @@ void merge_entry_lanes(hhds::Graph& g, int64_t mem_bits) {
   }
   struct Lane {
     hhds::Node_class flop;
-    int              lo = 0;
-    int              hi = 0;
+    int lo = 0;
+    int hi = 0;
   };
   std::map<int64_t, std::vector<Lane>> by_entry;
   for (const auto node : g.body().nodes()) {
@@ -201,13 +197,13 @@ void merge_entry_lanes(hhds::Graph& g, int64_t mem_bits) {
     // a partially written entry holds fewer state bits than the Memory it came
     // from and has no honest whole-word flop to become.
     hhds::Pin_class clk, posclk;
-    int             cursor   = 0;
-    bool            ok       = true;
-    bool            any_init = false;
-    bool            all_init = true;
+    int cursor = 0;
+    bool ok = true;
+    bool any_init = false;
+    bool all_init = true;
     for (size_t i = 0; i < lanes.size() && ok; ++i) {
       const auto& l = lanes[i];
-      auto        q = l.flop.get_driver_pin(0);
+      auto q = l.flop.get_driver_pin(0);
       if (l.lo != cursor || q.is_invalid() || gu::bits_of(q) != l.hi - l.lo) {
         ok = false;
         break;
@@ -215,8 +211,7 @@ void merge_entry_lanes(hhds::Graph& g, int64_t mem_bits) {
       cursor = l.hi;
       // The whole-array reset is re-applied on the merged flop further down;
       // nothing may already carry one here.
-      if (!gu::get_driver_of_sink_name(l.flop, "reset_pin").is_invalid()
-          || !gu::get_driver_of_sink_name(l.flop, "async").is_invalid()) {
+      if (!gu::get_driver_of_sink_name(l.flop, "reset_pin").is_invalid() || !gu::get_driver_of_sink_name(l.flop, "async").is_invalid()) {
         ok = false;
         break;
       }
@@ -227,7 +222,7 @@ void merge_entry_lanes(hhds::Graph& g, int64_t mem_bits) {
         break;
       }
       if (i == 0) {
-        clk    = lclk;
+        clk = lclk;
         posclk = lpos;
       } else if (clk != lclk || posclk != lpos) {
         ok = false;
@@ -238,14 +233,14 @@ void merge_entry_lanes(hhds::Graph& g, int64_t mem_bits) {
         all_init = false;
       } else {
         any_init = true;
-        ok       = init.is_const();
+        ok = init.is_const();
       }
     }
     if (!ok || cursor != mem_bits || lanes.size() < 2 || (any_init && !all_init)) {
       continue;
     }
     auto merged = gu::create_typed_node(g, Ntype_op::Flop);
-    auto q      = merged.create_driver_pin(0);
+    auto q = merged.create_driver_pin(0);
     gu::set_bits(q, static_cast<int>(mem_bits));
     gu::set_unsign(q);
     gu::setup_sink_by_name(merged, "clock_pin").connect_driver(clk);
@@ -257,27 +252,26 @@ void merge_entry_lanes(hhds::Graph& g, int64_t mem_bits) {
       for (const auto& l : lanes) {
         const auto& lane_init = gu::const_of(gu::get_driver_of_sink_name(l.flop, "initial"));
         for (int b = l.lo; b < l.hi; ++b) {
-          const auto o                                = static_cast<size_t>(b - l.lo);
+          const auto o = static_cast<size_t>(b - l.lo);
           text[static_cast<size_t>(mem_bits - 1 - b)] = lane_init.unknown_bit_test(o) ? '?' : lane_init.bit_test(o) ? '1' : '0';
         }
       }
-      gu::setup_sink_by_name(merged, "initial")
-          .connect_driver(gu::create_const(g, *Dlop::from_binary(text, /*unsigned_result=*/true)));
+      gu::setup_sink_by_name(merged, "initial").connect_driver(gu::create_const(g, *Dlop::from_binary(text, /*unsigned_result=*/true)));
     }
     // Per lane: the merged Q sliced back out, and the lane's D with its own
     // enable folded in (the merged flop has ONE enable pin and the lanes do not
     // agree on it).
     std::vector<hhds::Pin_class> q_slice(lanes.size()), d_lane(lanes.size());
     for (size_t i = 0; i < lanes.size(); ++i) {
-      const auto& l  = lanes[i];
-      const int   w  = l.hi - l.lo;
-      auto        gm = gu::create_typed_node(g, Ntype_op::Get_mask);
+      const auto& l = lanes[i];
+      const int w = l.hi - l.lo;
+      auto gm = gu::create_typed_node(g, Ntype_op::Get_mask);
       livehd::graph_util::connect_mask_operands(gm, q, l.lo, l.hi);
       q_slice[i] = gm.create_driver_pin(0);
       gu::set_bits(q_slice[i], w);
       gu::set_unsign(q_slice[i]);
       auto din = gu::get_driver_of_sink_name(l.flop, "din");
-      auto en  = gu::get_driver_of_sink_name(l.flop, "enable");
+      auto en = gu::get_driver_of_sink_name(l.flop, "enable");
       if (en.is_invalid()) {
         d_lane[i] = din;
         continue;
@@ -293,11 +287,11 @@ void merge_entry_lanes(hhds::Graph& g, int64_t mem_bits) {
     // Concat sinks are interleaved (value, width) pairs MSB-FIRST
     // (graph/node_util.hpp), created in descending pid order so hhds does not
     // rescan the growing pin list per pin.
-    auto      cat = gu::create_typed_node(g, Ntype_op::Concat);
-    const int n   = static_cast<int>(lanes.size());
+    auto cat = gu::create_typed_node(g, Ntype_op::Concat);
+    const int n = static_cast<int>(lanes.size());
     for (int i = n - 1; i >= 0; --i) {
       const auto slot = static_cast<size_t>(n - 1 - i);
-      const auto pid  = static_cast<hhds::Port_id>(2 * i);
+      const auto pid = static_cast<hhds::Port_id>(2 * i);
       gu::create_const(g, *Dlop::create_integer(lanes[slot].hi - lanes[slot].lo)).connect_sink(cat.create_sink_pin(pid + 1));
       d_lane[slot].connect_sink(cat.create_sink_pin(pid));
     }
@@ -307,7 +301,7 @@ void merge_entry_lanes(hhds::Graph& g, int64_t mem_bits) {
     gu::setup_sink_by_name(merged, "din").connect_driver(packed);
     // Hand every lane reader its slice of the merged Q, then drop the lane flop.
     for (size_t i = 0; i < lanes.size(); ++i) {
-      auto                         lq = lanes[i].flop.get_driver_pin(0);
+      auto lq = lanes[i].flop.get_driver_pin(0);
       std::vector<hhds::Pin_class> sinks;
       for (const auto& e : lq.out_edges()) {
         sinks.push_back(e.sink);
@@ -350,8 +344,7 @@ std::optional<std::vector<bool>> observed_bits(const hhds::Pin_class& dout, int 
     }
     const auto lo = gu::get_driver_of_sink_name(node, "lo");
     const auto hi = gu::get_driver_of_sink_name(node, "hi");
-    if (lo.is_invalid() || hi.is_invalid() || !lo.is_const() || !hi.is_const() || !gu::const_of(lo).is_just_i64()
-        || !gu::const_of(hi).is_just_i64()) {
+    if (lo.is_invalid() || hi.is_invalid() || !lo.is_const() || !hi.is_const() || !gu::const_of(lo).is_just_i64() || !gu::const_of(hi).is_just_i64()) {
       return std::nullopt;
     }
     const auto l = gu::const_of(lo).to_just_i64();
@@ -388,7 +381,7 @@ void mask_output(hhds::Graph& g, const hhds::Pin_class& out, const std::vector<b
 // (port, word).
 struct Lane_enable {
   hhds::Pin_class cond;
-  Dlop            lanes;
+  Dlop lanes;
 };
 
 std::optional<Lane_enable> lane_enable_of(const hhds::Pin_class& pin) {
@@ -396,7 +389,7 @@ std::optional<Lane_enable> lane_enable_of(const hhds::Pin_class& pin) {
     return std::nullopt;
   }
   const auto node = pin.get_master_node();
-  const auto op   = gu::type_op_of(node);
+  const auto op = gu::type_op_of(node);
   const auto good_const = [](const hhds::Pin_class& c) {
     return c.is_const() && !gu::const_of(c).has_unknowns() && gu::const_of(c).is_integer() && !gu::const_of(c).is_negative();
   };
@@ -418,7 +411,7 @@ std::optional<Lane_enable> lane_enable_of(const hhds::Pin_class& pin) {
   } else if (op == Ntype_op::Mux) {  // Y = sel ? p2 : p1
     const auto sel = node.get_sink_pin(0).get_driver_pin();
     const auto off = node.get_sink_pin(1).get_driver_pin();
-    const auto on  = node.get_sink_pin(2).get_driver_pin();
+    const auto on = node.get_sink_pin(2).get_driver_pin();
     if (!sel.is_invalid() && !off.is_invalid() && !on.is_invalid() && one_bit(sel) && off.is_const() && !gu::const_of(off).has_unknowns()
         && gu::const_of(off).is_known_zero() && good_const(on)) {
       return Lane_enable{sel, gu::const_of(on)};
@@ -442,19 +435,19 @@ hhds::Pin_class replicate_enable(hhds::Graph& g, const hhds::Pin_class& cond, co
   return out;
 }
 
-std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& mem, bool lower, const fs::path& scratch,
-                                     const fs::path& rtl_dir, bool prune_reads) {
-  std::map<int, bool>        read;
+std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class& mem, bool lower, const fs::path& scratch, const fs::path& rtl_dir,
+                                     bool prune_reads) {
+  std::map<int, bool> read;
   std::map<int, std::string> port_names;
-  hhds::Pin_class            clock;
-  bool                       single_clock = true;
+  hhds::Pin_class clock;
+  bool single_clock = true;
   // The vector this used to be stored into was never mutated through and the
   // walk below touches nothing in `parent`, so iterate the pins in place. Sink
   // pids stay ascending (the pin chain is sorted), which is what the Memory
   // port-stride arithmetic reads.
   for (const auto& in_pin : mem.inp_sorted_pins()) {
     const auto in_drv = in_pin.get_driver_pin();
-    const int  pid = in_pin.get_port_id(), off = pid % Ntype::Memory_port_stride;
+    const int pid = in_pin.get_port_id(), off = pid % Ntype::Memory_port_stride;
     if (off == 10) {
       read[pid / Ntype::Memory_port_stride] = !gu::const_of(in_drv).is_known_zero();
     }
@@ -470,7 +463,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   for (const auto& [port, rd] : read) {
     port_names[port] = std::format("{}_{{}}_{}", rd ? "rd" : "wr", rd ? nr++ : nw++);
   }
-  auto*      lib         = parent.get_io()->get_library();
+  auto* lib = parent.get_io()->get_library();
   const auto source_name = gu::default_instance_name(mem);
   // Name the BLASTED form as the macro-instance form plus a `_blasted` suffix, so
   // the two are relatable by stripping that suffix instead of differing in the
@@ -483,43 +476,39 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
   // The hash keys the parent/instance identity and stays where it was, so
   // uniqueness semantics are unchanged.
   const auto base
-      = std::format("cgen_memory_{}rd_{}wr_{}{}",
-                    nr,
-                    nw,
-                    std::format("{:016x}", livehd::hash_util::fnv1a64(std::string(parent.get_name()) + "/" + source_name)),
-                    lower ? "_blasted" : "");
-  auto       name        = base;
+      = std::format("cgen_memory_{}rd_{}wr_{}{}", nr, nw,
+                    std::format("{:016x}", livehd::hash_util::fnv1a64(std::string(parent.get_name()) + "/" + source_name)), lower ? "_blasted" : "");
+  auto name = base;
   for (unsigned i = 1; lib->find_io(name); ++i) {
     name = base + "_" + std::to_string(i);
   }
 
   hhds::GraphLibrary native;
-  auto               io    = native.create_io(name);
-  auto               body  = io->create_graph();
-  auto               inner = gu::create_typed_node(*body, Ntype_op::Memory);
+  auto io = native.create_io(name);
+  auto body = io->create_graph();
+  auto inner = gu::create_typed_node(*body, Ntype_op::Memory);
   inner.attr(hhds::attrs::name).set("data");
   if (auto a = mem.attr(attrs::memory_async_reset); a.has()) {
     inner.attr(attrs::memory_async_reset).set(a.get());
   }
-  std::vector<Connection>                inputs, outputs;
-  std::vector<hhds::Node_class>          maybe_dead;  // lane-enable cells the module now rebuilds itself
+  std::vector<Connection> inputs, outputs;
+  std::vector<hhds::Node_class> maybe_dead;  // lane-enable cells the module now rebuilds itself
   std::map<std::string, hhds::Pin_class> input_pins;
-  hhds::Port_id                          next_pid = 1;
+  hhds::Port_id next_pid = 1;
   // Whole-array reset of a LOWERED memory: kept as a module input and
   // re-applied on the storage flops after yosys `memory_map` (see below).
-  hhds::Pin_class                        reset_input;
-  std::string                            reset_input_name;
-  std::optional<Dlop>                    init_const;
-  int64_t                                mem_bits = 0;
+  hhds::Pin_class reset_input;
+  std::string reset_input_name;
+  std::optional<Dlop> init_const;
+  int64_t mem_bits = 0;
   // Lazy over `mem`'s own pins: every mutation in this loop lands in the CHILD
   // graph (`body`, `inner`, `io`), never in the parent body being walked.
   for (const auto& in_pin : mem.inp_pins_snapshot()) {
     const auto in_drv = in_pin.get_driver_pin();
-    const int  pid = in_pin.get_port_id(), off = pid % Ntype::Memory_port_stride;
+    const int pid = in_pin.get_port_id(), off = pid % Ntype::Memory_port_stride;
     // Configuration is specialized into the child. init may instead be a
     // runtime reset-value bus, so only a constant init is a parameter.
-    const bool config = off == 1 || off == 5 || off == 6 || off == 7 || off == 8 || off == 9 || off == 10 || off == 15
-                        || (off == 11 && in_drv.is_const());
+    const bool config = off == 1 || off == 5 || off == 6 || off == 7 || off == 8 || off == 9 || off == 10 || off == 15 || (off == 11 && in_drv.is_const());
     if (off == 1 && in_drv.is_const()) {
       mem_bits = gu::const_of(in_drv).to_just_i64();
     }
@@ -527,7 +516,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       init_const = gu::const_of(in_drv);
     }
     hhds::Pin_class driver;
-    std::string     pname;
+    std::string pname;
     if (config) {
       driver = gu::create_const(*body, gu::const_of(in_drv));
     } else {
@@ -580,8 +569,8 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
         // `cond ? lanes : 0` with a constant lane pattern, an address is
         // narrower than its port, ...) are fed to the memory as constants, so
         // the lowering drops the per-bit write logic they would have kept.
-        const int  width = std::max(gu::bits_of(in_drv), 1);
-        const auto zero  = bit_facts::known_zero_bits(in_drv, width);
+        const int width = std::max(gu::bits_of(in_drv), 1);
+        const auto zero = bit_facts::known_zero_bits(in_drv, width);
         if (std::ranges::any_of(zero, [](bool z) { return z; })) {
           std::vector<bool> keep(zero.size());
           for (size_t i = 0; i < zero.size(); ++i) {
@@ -603,7 +592,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // INIT (power-on contents); the reset is re-applied on the lowered
       // flops as reset_pin + initial + async -- exactly the flop a scalar
       // `reg` with a reset lowers to.
-      reset_input      = driver;
+      reset_input = driver;
       reset_input_name = pname;
       continue;
     }
@@ -642,8 +631,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     fs::create_directories(dir);
     Eprp_var emit;
     emit.add(body);
-    Pass::eprp.run_method_now("inou.cgen.verilog",
-                              emit,
+    Pass::eprp.run_method_now("inou.cgen.verilog", emit,
                               {
                                   {"odir", dir.string()}
     });
@@ -659,14 +647,12 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // mapped netlist REFUTES on a read of a never-written entry. A scalar
       // constant-D reg keeps its flop the same way.
       std::ofstream out(script);
-      out << "read_slang --top " << name << " --no-proc --ignore-timing -I " << rtl_dir.string() << ' '
-          << (dir / (name + ".v")).string() << '\n'
+      out << "read_slang --top " << name << " --no-proc --ignore-timing -I " << rtl_dir.string() << ' ' << (dir / (name + ".v")).string() << '\n'
           << "hierarchy -top " << name << "\nflatten\nproc -ifx\nopt -nosdff\nmemory_map\nopt -nosdff -keepdc\npmuxtree\nbmuxmap\n"
           << "yosys2lg -path {{path}}\n";
     }
     Eprp_var parsed;
-    Pass::eprp.run_method_now("inou.yosys.tolg",
-                              parsed,
+    Pass::eprp.run_method_now("inou.yosys.tolg", parsed,
                               {
                                   { "files", (dir / (name + ".v")).string()},
                                   {   "top",                           name},
@@ -679,7 +665,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     livehd::fold_graphs(parsed, "synth.memory_module", livehd::Fold_cost::synth, true);
     Pass::eprp.run_method_now("pass.bitwidth", parsed, {});
     auto& imported = Hhds_graph_library::instance((dir / "lg").string());
-    auto  result   = imported.find_io(name);
+    auto result = imported.find_io(name);
     if (!result || !result->get_graph()) {
       diag::err("pass.abc", "memory-lowering", "internal").msg("memory RTL lowering did not produce '{}'", name).fatal();
     }
@@ -694,7 +680,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // proves the transition relation; the names only propose its state
       // pairing (pass/lec find_mem_entry_bank).
       if (gu::type_op_of(node) == Ntype_op::Flop) {
-        const auto  old_name = gu::node_name_of(node);
+        const auto old_name = gu::node_name_of(node);
         std::string index;
         if (old_name.starts_with(kEntryPrefix) && old_name.ends_with("]")) {
           index = old_name.substr(kEntryPrefix.size(), old_name.size() - kEntryPrefix.size() - 1);
@@ -704,11 +690,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
           // naming every slice after the same packed bus.
           constexpr std::string_view packed = "__lhdmem_h64617461_e_data[";
           if (old_name.starts_with(packed) && old_name.ends_with("]") && mem_bits > 0) {
-            auto range  = old_name.substr(packed.size(), old_name.size() - packed.size() - 1);
-            auto colon  = range.find(':');
-            auto digits = [](std::string_view v) {
-              return !v.empty() && std::ranges::all_of(v, [](char c) { return c >= '0' && c <= '9'; });
-            };
+            auto range = old_name.substr(packed.size(), old_name.size() - packed.size() - 1);
+            auto colon = range.find(':');
+            auto digits = [](std::string_view v) { return !v.empty() && std::ranges::all_of(v, [](char c) { return c >= '0' && c <= '9'; }); };
             if (colon != std::string_view::npos && digits(range.substr(0, colon)) && digits(range.substr(colon + 1))) {
               const auto hi = std::stoll(std::string(range.substr(0, colon)));
               const auto lo = std::stoll(std::string(range.substr(colon + 1)));
@@ -733,11 +717,9 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
       // edge loop above): entry N resets to lane N of the init contents (0
       // when the memory has none), asynchronously when the memory says so.
       auto lowered = result->get_graph();
-      auto rst     = lowered->get_input_pin(reset_input_name);
+      auto rst = lowered->get_input_pin(reset_input_name);
       if (rst.is_invalid()) {
-        diag::err("pass.abc", "memory-lowering", "internal")
-            .msg("memory RTL lowering of '{}' lost its reset input '{}'", name, reset_input_name)
-            .fatal();
+        diag::err("pass.abc", "memory-lowering", "internal").msg("memory RTL lowering of '{}' lost its reset input '{}'", name, reset_input_name).fatal();
       }
       const bool async_reset = [&] {
         auto a = mem.attr(attrs::memory_async_reset);
@@ -801,7 +783,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
     }
   }
   auto child_io = lib->find_io(name);
-  auto child    = child_io->get_graph();
+  auto child = child_io->get_graph();
   child->get_input_node().attr(attrs::memory_module).set(1);
   auto inst = gu::create_typed_node(parent, Ntype_op::Sub);
   inst.set_subnode(child_io);
@@ -836,7 +818,7 @@ std::shared_ptr<hhds::Graph> enclose(hhds::Graph& parent, const hhds::Node_class
 // clockless write port (yosys `memory_map` folds a constant-address one into a
 // static entry), so it does not count as a clock.
 size_t write_clock_count(const hhds::Node_class& mem) {
-  std::map<int, bool>            read;
+  std::map<int, bool> read;
   std::map<int, hhds::Pin_class> clocks;
   for (const auto& in_pin : mem.inp_sorted_pins()) {
     const int pid = in_pin.get_port_id(), off = pid % Ntype::Memory_port_stride;
@@ -873,12 +855,11 @@ std::shared_ptr<hhds::Graph> enclose_native_memory(hhds::Graph& parent, const hh
   return enclose(parent, mem, false, fs::path{}, fs::path{}, false);
 }
 
-std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                                               Memory_fold pass_mode, uint64_t max_bits,
-                                                               std::vector<Memory_row>* report, bool prune_reads) {
+std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, Memory_fold pass_mode,
+                                                               uint64_t max_bits, std::vector<Memory_row>* report, bool prune_reads) {
   std::vector<std::shared_ptr<hhds::Graph>> modules;
-  std::unique_ptr<Scratch>                  scratch;
-  fs::path                                  rtl;
+  std::unique_ptr<Scratch> scratch;
+  fs::path rtl;
   for (const auto& graph : graphs) {
     if (!graph || graph->get_input_node().attr(attrs::memory_module).has()) {
       continue;
@@ -894,8 +875,8 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
       // Preserve the native macro boundary; never specialize it to the image.
       if (gu::memory_image_of(mem)) {
         if (report) {
-          report->push_back({std::string(graph->get_name()), gu::has_name(mem) ? std::string(mem.get_name()) : gu::default_instance_name(mem),
-                             0, 0, 0, 0, "native", "loader-image"});
+          report->push_back({std::string(graph->get_name()), gu::has_name(mem) ? std::string(mem.get_name()) : gu::default_instance_name(mem), 0, 0, 0, 0,
+                             "native", "loader-image"});
         }
         continue;
       }
@@ -904,13 +885,13 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         mem.attr(hhds::attrs::name).set(gu::default_instance_name(mem));
       }
       uint64_t bits = 0, size = 0;
-      bool     inline_array = false;
+      bool inline_array = false;
       // Every read/write port block carries exactly one address pin (offset 0
       // of its Memory_port_stride block), so counting those edges counts ports.
-      uint64_t ports        = 0;
+      uint64_t ports = 0;
       for (const auto& in_pin : mem.inp_sorted_pins()) {
         const auto in_drv = in_pin.get_driver_pin();
-        auto       off    = in_pin.get_port_id() % Ntype::Memory_port_stride;
+        auto off = in_pin.get_port_id() % Ntype::Memory_port_stride;
         if (off == 0) {
           ++ports;
         }
@@ -954,18 +935,18 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
       if (const auto a = mem.attr(attrs::synth_policy); a.has()) {
         const auto pin = livehd::synth_attr::get(livehd::synth_attr::read(a.get()), "memory", "auto");
         if (pin == "flops") {
-          mode   = Memory_fold::Always;
+          mode = Memory_fold::Always;
           source = "pin synth.memory=flops";
         } else if (pin == "macro") {
-          mode   = Memory_fold::Never;
+          mode = Memory_fold::Never;
           source = "pin synth.memory=macro";
         }
       }
       const size_t wr_clocks = write_clock_count(mem);
-      const auto   record    = [&](std::string_view realization, std::string reason) {
+      const auto record = [&](std::string_view realization, std::string reason) {
         if (report) {
-          report->push_back({std::string(graph->get_name()), std::string(gu::default_instance_name(mem)), bits, size, ports,
-                             wr_clocks, std::string(realization), std::move(reason)});
+          report->push_back({std::string(graph->get_name()), std::string(gu::default_instance_name(mem)), bits, size, ports, wr_clocks,
+                             std::string(realization), std::move(reason)});
         }
       };
       if (wr_clocks > 1) {
@@ -975,8 +956,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
           note.msg(
                   "memory '{}': its write ports use {} different clocks, so it has no single-clock flop realization; "
                   "keeping its native instance instead of bit-blasting it",
-                  gu::default_instance_name(mem),
-                  wr_clocks)
+                  gu::default_instance_name(mem), wr_clocks)
               .emit();
         }
         record(inline_array ? "inline-array" : "native", "multiclock write ports (" + std::to_string(wr_clocks) + " clocks)");
@@ -987,25 +967,25 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
         continue;
       }
       // The division form never overflows; an unknown `bits` is not oversized.
-      const bool oversized  = max_bits && bits && size > max_bits / bits;
+      const bool oversized = max_bits && bits && size > max_bits / bits;
       const bool many_ports = ports > kAutoFoldPortsAbove;
-      bool       map        = mode == Memory_fold::Always;
+      bool map = mode == Memory_fold::Always;
       if (generates_sram(mode)) {
         // The synth.memory=sram flow: a generated macro has any number of ports, so neither `oversized` nor
         // `many_ports` applies. A memory folds when it is below the smallest macro (memory_max_bits)
         // or when no macro can realize it.
         const auto why_not = sram_macro_refusal(mem);
-        const bool tiny    = max_bits && bits && size < (max_bits + bits - 1) / bits;
+        const bool tiny = max_bits && bits && size < (max_bits + bits - 1) / bits;
         // sram_fit (placed `auto`): only a shape a fakeram flow would generate becomes a macro; a shallow or
         // many-ported array (a register file) is cheaper and placeable as flops.
         const bool shallow = mode == Memory_fold::SramFit && size < kSramFitMinDepth;
-        const bool ported  = mode == Memory_fold::SramFit && ports > kSramFitMaxPorts;
-        map                = tiny || shallow || ported || !why_not.empty();
+        const bool ported = mode == Memory_fold::SramFit && ports > kSramFitMaxPorts;
+        map = tiny || shallow || ported || !why_not.empty();
         const std::string tag = std::string(memory_fold_name(mode)) + ": ";
         record(map ? "flops" : (inline_array ? "inline-array" : "sram"),
-               tiny      ? tag + std::to_string(size * bits) + " bits < macro minimum " + std::to_string(max_bits)
-               : shallow ? tag + std::to_string(size) + " entries < " + std::to_string(kSramFitMinDepth) + " (no fakeram shape)"
-               : ported  ? tag + std::to_string(ports) + " ports > " + std::to_string(kSramFitMaxPorts) + " (no fakeram shape)"
+               tiny               ? tag + std::to_string(size * bits) + " bits < macro minimum " + std::to_string(max_bits)
+               : shallow          ? tag + std::to_string(size) + " entries < " + std::to_string(kSramFitMinDepth) + " (no fakeram shape)"
+               : ported           ? tag + std::to_string(ports) + " ports > " + std::to_string(kSramFitMaxPorts) + " (no fakeram shape)"
                : !why_not.empty() ? tag + "no macro (" + why_not + ")"
                                   : tag + "becomes a macro");
       } else if (mode == Memory_fold::Auto) {
@@ -1034,13 +1014,7 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
               .msg(
                   "memory '{}': {} ports (over {}) has no macro realization; bit-blasting its {} x {} = {} bits despite "
                   "memory_max_bits={}",
-                  gu::default_instance_name(mem),
-                  ports,
-                  kAutoFoldPortsAbove,
-                  size,
-                  bits,
-                  size * bits,
-                  max_bits)
+                  gu::default_instance_name(mem), ports, kAutoFoldPortsAbove, size, bits, size * bits, max_bits)
               .emit();
         } else if (!map) {
           // The documented `auto` outcome, so a note and not a warning -- the
@@ -1050,19 +1024,14 @@ std::vector<std::shared_ptr<hhds::Graph>> build_memory_modules(const std::vector
               .msg(
                   "memory '{}': {} x {} = {} bits exceeds memory_max_bits={}; keeping its native instance (memory=true folds "
                   "it anyway)",
-                  gu::default_instance_name(mem),
-                  size,
-                  bits,
-                  size * bits,
-                  max_bits)
+                  gu::default_instance_name(mem), size, bits, size * bits, max_bits)
               .emit();
         }
       }
       if (!generates_sram(mode)) {
         std::string why = source;
         if (mode == Memory_fold::Auto) {
-          why = map ? (oversized ? "auto: " + std::to_string(ports) + " ports > " + std::to_string(kAutoFoldPortsAbove) +
-                                      " has no macro"
+          why = map ? (oversized ? "auto: " + std::to_string(ports) + " ports > " + std::to_string(kAutoFoldPortsAbove) + " has no macro"
                                  : "auto: " + std::to_string(size * bits) + " bits <= memory_max_bits")
                     : "auto: " + std::to_string(size * bits) + " bits > memory_max_bits=" + std::to_string(max_bits);
         }

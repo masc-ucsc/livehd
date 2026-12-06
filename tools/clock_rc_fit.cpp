@@ -27,12 +27,11 @@ RC total(const physical::Rc_net& net) {
   }
   return rc;
 }
-void fit(const char* def, const char* spef, const char* manifest, const char* liberty, const char* rc,
-         const std::vector<std::string>& lefs, const std::string& profile) {
-  const auto          contents = file_utils::read_file(manifest);
+void fit(const char* def, const char* spef, const char* manifest, const char* liberty, const char* rc, const std::vector<std::string>& lefs,
+         const std::string& profile) {
+  const auto contents = file_utils::read_file(manifest);
   rapidjson::Document doc;
-  if (!contents || doc.Parse(contents->c_str()).HasParseError() || !doc.IsObject() || !doc.HasMember("networks")
-      || !doc["networks"].IsArray()) {
+  if (!contents || doc.Parse(contents->c_str()).HasParseError() || !doc.IsObject() || !doc.HasMember("networks") || !doc["networks"].IsArray()) {
     throw std::invalid_argument("invalid PCRS manifest");
   }
   std::map<std::string, bool> drivers;
@@ -41,8 +40,8 @@ void fit(const char* def, const char* spef, const char* manifest, const char* li
       throw std::invalid_argument("missing PCRS branches");
     }
     for (const auto& branch : network["branches"].GetArray()) {
-      if (!branch.IsObject() || !branch.HasMember("instance") || !branch["instance"].IsString() || !branch.HasMember("leaf")
-          || !branch["leaf"].IsBool() || !drivers.emplace(branch["instance"].GetString(), branch["leaf"].GetBool()).second) {
+      if (!branch.IsObject() || !branch.HasMember("instance") || !branch["instance"].IsString() || !branch.HasMember("leaf") || !branch["leaf"].IsBool()
+          || !drivers.emplace(branch["instance"].GetString(), branch["leaf"].GetBool()).second) {
         throw std::invalid_argument("invalid or duplicate PCRS branch");
       }
     }
@@ -50,8 +49,8 @@ void fit(const char* def, const char* spef, const char* manifest, const char* li
   if (drivers.empty()) {
     throw std::invalid_argument("no native branches to fit");
   }
-  const auto                                         tech = physical::read_lef(lefs);
-  auto                                               fp   = physical::read_def_snapshot(def, &tech);
+  const auto tech = physical::read_lef(lefs);
+  auto fp = physical::read_def_snapshot(def, &tech);
   std::map<std::string_view, const physical::Macro*> masters;
   for (const auto& c : fp.components) {
     if (drivers.contains(c.name.str())) {
@@ -72,10 +71,10 @@ void fit(const char* def, const char* spef, const char* manifest, const char* li
   if (selected.size() != drivers.size()) {
     throw std::invalid_argument("routed DEF does not match native branch inventory");
   }
-  auto wire                      = placement::technology_net_wire_rc(tech, liberty, rc, -1, -1, 1);
-  wire.signal                    = wire.clock;  // Select clock-layer RC independently of DEF USE annotations.
-  const auto              model  = placement::estimate_floorplan_rc(fp, tech, wire);
-  const auto              actual = physical::clock_report_spef(spef, fp, tech, &selected);
+  auto wire = placement::technology_net_wire_rc(tech, liberty, rc, -1, -1, 1);
+  wire.signal = wire.clock;  // Select clock-layer RC independently of DEF USE annotations.
+  const auto model = placement::estimate_floorplan_rc(fp, tech, wire);
+  const auto actual = physical::clock_report_spef(spef, fp, tech, &selected);
   std::map<Pin_label, RC> measured;
   for (const auto& net : actual.nets) {
     measured.emplace(net.driver, total(net));
@@ -86,21 +85,21 @@ void fit(const char* def, const char* spef, const char* manifest, const char* li
   std::cout << "driver\tgroup\tsteiner_um\tpredicted_ohm\textracted_ohm\tpredicted_ff\textracted_ff\n" << std::setprecision(12);
   struct Group {
     size_t count = 0;
-    RC     estimated, actual;
+    RC estimated, actual;
   };
   std::map<std::string, Group> groups;
   for (const auto& net : model.nets) {
-    const auto& instance  = net.driver.instance().str();
-    const auto  predicted = total(net), routed = measured.at(net.driver);
-    const auto  kind  = drivers.at(instance) ? "leaf" : "trunk";
-    auto&       group = groups[kind];
+    const auto& instance = net.driver.instance().str();
+    const auto predicted = total(net), routed = measured.at(net.driver);
+    const auto kind = drivers.at(instance) ? "leaf" : "trunk";
+    auto& group = groups[kind];
     ++group.count;
     group.estimated.r += predicted.r;
     group.estimated.c += predicted.c;
-    group.actual.r    += routed.r;
-    group.actual.c    += routed.c;
-    std::cout << net.driver.str() << '\t' << kind << '\t' << net.wire_length_um << '\t' << predicted.r << '\t' << routed.r << '\t'
-              << predicted.c << '\t' << routed.c << '\n';
+    group.actual.r += routed.r;
+    group.actual.c += routed.c;
+    std::cout << net.driver.str() << '\t' << kind << '\t' << net.wire_length_um << '\t' << predicted.r << '\t' << routed.r << '\t' << predicted.c << '\t'
+              << routed.c << '\n';
   }
   if (!profile.empty()) {
     for (const auto* kind : {"leaf", "trunk"}) {
@@ -118,8 +117,8 @@ void fit(const char* def, const char* spef, const char* manifest, const char* li
     out.open(profile);
     out << std::setprecision(17) << "{";
     for (const auto& [kind, g] : groups) {
-      out << (kind == "leaf" ? "\n" : ",\n") << "  \"" << kind << "\": {\"count\": " << g.count
-          << ", \"ohm_scale\": " << g.actual.r / g.estimated.r << ", \"ff_scale\": " << g.actual.c / g.estimated.c << "}";
+      out << (kind == "leaf" ? "\n" : ",\n") << "  \"" << kind << "\": {\"count\": " << g.count << ", \"ohm_scale\": " << g.actual.r / g.estimated.r
+          << ", \"ff_scale\": " << g.actual.c / g.estimated.c << "}";
     }
     out << "\n}\n";
     out.close();
@@ -131,9 +130,9 @@ int main(int argc, char** argv) {
   try {
     std::string profile;
     if (argc > 2 && std::string_view(argv[1]) == "--profile") {
-      profile  = argv[2];
-      argv    += 2;
-      argc    -= 2;
+      profile = argv[2];
+      argv += 2;
+      argc -= 2;
     }
     if (argc < 7) {
       throw std::invalid_argument(

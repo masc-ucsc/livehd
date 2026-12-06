@@ -14,7 +14,7 @@ TEST(SourcePath, AliasedGeneratedDirectoryIsLocationIndependent) {
   EXPECT_EQ(livehd::srcloc::workspace_relative(a + "/m/m.v"), "lhd-memory/m/m.v");
   EXPECT_EQ(livehd::srcloc::workspace_relative(b + "/m/m.v"), "lhd-memory/m/m.v");
   // A front end may spell the file relative to the current directory (slang under yosys does).
-  const auto cwd   = std::filesystem::current_path();
+  const auto cwd = std::filesystem::current_path();
   const auto inner = (std::filesystem::path(a) / "m" / "m.v").lexically_relative(cwd).string();
   EXPECT_EQ(livehd::srcloc::workspace_relative(inner), "lhd-memory/m/m.v");
   // A sibling whose name only starts with the prefix is not inside the aliased directory.

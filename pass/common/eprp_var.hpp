@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <strings.h>
@@ -38,7 +38,7 @@ struct eprp_casecmp_str {
 
 class Eprp_var {
 public:
-  using Eprp_dict   = absl::flat_hash_map<std::string, std::string>;
+  using Eprp_dict = absl::flat_hash_map<std::string, std::string>;
   using Eprp_graphs = std::vector<std::shared_ptr<hhds::Graph>>;
   using Eprp_lnasts = std::vector<std::shared_ptr<Lnast>>;
 
@@ -47,19 +47,19 @@ public:
     std::string relative_path;
   };
 
-  Eprp_dict                                            dict;
-  Eprp_dict                                            stage_dict;
-  Eprp_graphs                                          graphs;
-  Eprp_lnasts                                          lnasts;
+  Eprp_dict dict;
+  Eprp_dict stage_dict;
+  Eprp_graphs graphs;
+  Eprp_lnasts lnasts;
   // Files reported by the most recent file-emitting pass.
-  std::vector<Emitted_file>                             emitted_files;
+  std::vector<Emitted_file> emitted_files;
   // Typed in-memory placement RC, consumed by pass.opentimer. No file round trip.
-  std::shared_ptr<const livehd::physical::Parasitics>  physical_rc;
+  std::shared_ptr<const livehd::physical::Parasitics> physical_rc;
   // Ephemeral final-report handoff; consumed by pass.opentimer, never persisted.
   std::shared_ptr<livehd::opentimer::Physical_session> physical_timing_session;
   // Physical net launch cuts (e.g. reset distribution), shared with placement STA.
-  std::set<std::string>                                physical_timing_cuts;
-  std::shared_ptr<livehd::synth::Io_store>             synthesis_feedback;
+  std::set<std::string> physical_timing_cuts;
+  std::shared_ptr<livehd::synth::Io_store> synthesis_feedback;
 
   // Optional stable ordering for a mixed forest reconstructed from persisted
   // and freshly parsed units. pass.upass applies it after lambda extraction,
@@ -87,10 +87,10 @@ public:
 
   Eprp_var(const Eprp_dict& _dict) : dict(_dict) {}
 
-  void                           add(const std::shared_ptr<hhds::Graph>& graph);
-  void                           add(const std::shared_ptr<Lnast>& lnast);
-  void                           add(std::string_view name, std::string_view value);
-  void                           set_stage_labels(const Eprp_dict& _dict) { stage_dict = _dict; }
+  void add(const std::shared_ptr<hhds::Graph>& graph);
+  void add(const std::shared_ptr<Lnast>& lnast);
+  void add(std::string_view name, std::string_view value);
+  void set_stage_labels(const Eprp_dict& _dict) { stage_dict = _dict; }
   [[nodiscard]] std::string_view get_stage(std::string_view name, std::string_view default_value = "") const;
 
   [[nodiscard]] bool has_label(std::string_view name) const { return dict.find(name) != dict.end(); };

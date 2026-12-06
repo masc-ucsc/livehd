@@ -28,9 +28,9 @@ uint64_t self_high_water() {
   return uint64_t(u.ru_maxrss) * 1024;
 #endif
 }
-constexpr double margin        = 1.25;
+constexpr double margin = 1.25;
 constexpr size_t history_limit = 32;
-uint64_t         bytes(long double value) {
+uint64_t bytes(long double value) {
   if (!(value >= 0)) {
     throw std::invalid_argument("invalid chunk memory prediction");
   }
@@ -46,7 +46,8 @@ std::vector<Memory_sample> read_samples(const std::string& context, const metada
       continue;
     }
     if (!r->HasMember("scope") || !(*r)["scope"].IsString()
-        || std::string_view((*r)["scope"].GetString()) != (context.starts_with("home-v1:") ? "isolated_chunk_placement" : "headless_single_chunk_placement_and_downstream")
+        || std::string_view((*r)["scope"].GetString())
+               != (context.starts_with("home-v1:") ? "isolated_chunk_placement" : "headless_single_chunk_placement_and_downstream")
         || !r->HasMember("metric") || !(*r)["metric"].IsString()
         || std::string_view((*r)["metric"].GetString()) != (context.starts_with("home-v1:") ? "worker_peak_rss" : "sampled_process_tree_rss")) {
       continue;
@@ -56,8 +57,7 @@ std::vector<Memory_sample> read_samples(const std::string& context, const metada
         throw std::invalid_argument("invalid placement memory sample");
       }
     }
-    if (!r->HasMember("counts") || !(*r)["counts"].IsArray() || (*r)["counts"].Size() != 4 || !r->HasMember("id")
-        || !(*r)["id"].IsString()) {
+    if (!r->HasMember("counts") || !(*r)["counts"].IsArray() || (*r)["counts"].Size() != 4 || !r->HasMember("id") || !(*r)["id"].IsString()) {
       throw std::invalid_argument("invalid placement memory sample features");
     }
     Memory_sample s{(*r)["id"].GetString(), {}, (*r)["start_bytes"].GetUint64(), (*r)["peak_bytes"].GetUint64()};
@@ -77,8 +77,7 @@ std::vector<Memory_sample> read_samples(const std::string& context, const metada
 }
 std::vector<Memory_sample> recent(std::vector<Memory_sample> samples) {
   std::sort(samples.begin(), samples.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
-  samples.erase(std::unique(samples.begin(), samples.end(), [](const auto& a, const auto& b) { return a.id == b.id; }),
-                samples.end());
+  samples.erase(std::unique(samples.begin(), samples.end(), [](const auto& a, const auto& b) { return a.id == b.id; }), samples.end());
   if (samples.size() > history_limit) {
     samples.erase(samples.begin(), samples.end() - history_limit);
   }
@@ -86,9 +85,9 @@ std::vector<Memory_sample> recent(std::vector<Memory_sample> samples) {
 }
 rapidjson::Document record(const std::string& context, const Memory_sample& s) {
   rapidjson::Document r(rapidjson::kObjectType);
-  auto&               a   = r.GetAllocator();
-  auto                str = [&](const std::string& v) { return rapidjson::Value(v.c_str(), a); };
-  rapidjson::Value    n(rapidjson::kArrayType);
+  auto& a = r.GetAllocator();
+  auto str = [&](const std::string& v) { return rapidjson::Value(v.c_str(), a); };
+  rapidjson::Value n(rapidjson::kArrayType);
   for (auto x : s.counts) {
     n.PushBack(x, a);
   }
@@ -98,7 +97,8 @@ rapidjson::Document record(const std::string& context, const Memory_sample& s) {
       .AddMember("counts", n, a)
       .AddMember("start_bytes", s.start, a)
       .AddMember("peak_bytes", s.peak, a)
-      .AddMember("scope", rapidjson::StringRef(context.starts_with("home-v1:") ? "isolated_chunk_placement" : "headless_single_chunk_placement_and_downstream"), a)
+      .AddMember("scope", rapidjson::StringRef(context.starts_with("home-v1:") ? "isolated_chunk_placement" : "headless_single_chunk_placement_and_downstream"),
+                 a)
       .AddMember("metric", rapidjson::StringRef(context.starts_with("home-v1:") ? "worker_peak_rss" : "sampled_process_tree_rss"), a);
   return r;
 }
@@ -131,19 +131,19 @@ uint64_t Chunk_predictor::peak(const Memory_counts& n) const {
 }
 Chunk_predictor Chunk_predictor::fit(const std::string& ctx, const std::vector<Memory_sample>& all) {
   Chunk_predictor out;
-  out.context    = ctx;
+  out.context = ctx;
   const auto obs = recent(all);
-  out.samples    = obs.size();
-  out.evidence   = obs;
+  out.samples = obs.size();
+  out.evidence = obs;
   if (obs.empty()) {
     return out;
   }
   // Nonnegative ridge fit to the growth above each run's starting footprint. Scale
   // each row relative to its measured peak: a large design must not erase small ones.
   // Keep poorly identified inputs close to the cold prior (e.g. no macros observed).
-  std::array<double, 4>              beta{1, 1, 1, 1};
+  std::array<double, 4> beta{1, 1, 1, 1};
   std::vector<std::array<double, 4>> xs;
-  std::vector<double>                ys;
+  std::vector<double> ys;
   for (const auto& s : obs) {
     out.observed.push_back(s.counts);
     if (!s.start || s.peak < s.start || s.counts == Memory_counts{}) {
@@ -152,7 +152,7 @@ Chunk_predictor Chunk_predictor::fit(const std::string& ctx, const std::vector<M
     out.baseline = std::max(out.baseline, bytes(margin * s.start));
     std::array<double, 4> x{};
     for (int k = 0; k < 4; ++k) {
-      x[k]                = s.counts[k] * out.rate[k] / s.peak;
+      x[k] = s.counts[k] * out.rate[k] / s.peak;
       out.observed_max[k] = std::max(out.observed_max[k], s.counts[k]);
     }
     xs.push_back(x);
@@ -192,7 +192,7 @@ Chunk_predictor Chunk_predictor::fit(const std::string& ctx, const std::vector<M
   // The slope fit uses rounded byte counts. Close any final rounding gap,
   // including on platforms where long double has the precision of double.
   for (const auto& s : obs) {
-    const auto target   = bytes(static_cast<long double>(s.peak) * margin);
+    const auto target = bytes(static_cast<long double>(s.peak) * margin);
     const auto forecast = out.peak(s.counts);
     if (target > forecast) {
       out.baseline += target - forecast;
@@ -218,7 +218,7 @@ void save_chunk_sample(const std::string& ctx, const Memory_counts& counts, uint
   }
   auto now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
   Memory_sample s{ctx + ":" + std::to_string(now) + ":" + std::to_string(getpid()), counts, start, peak};
-  auto          r = record(ctx, s);
+  auto r = record(ctx, s);
   if (!path.empty()) {
     auto parent = std::filesystem::path(path).parent_path();
     if (!parent.empty()) {
@@ -238,7 +238,7 @@ void save_chunk_sample(const std::string& ctx, const Memory_counts& counts, uint
     auto history = std::filesystem::exists(path) ? metadata::Bundle::read(path) : metadata::Bundle{};
     history.replace(r);
     // Keep unrelated technologies and other metadata classes in a shared file.
-    auto                                                        records = history.select(memory_sample_class, "");
+    auto records = history.select(memory_sample_class, "");
     std::map<std::string, std::vector<const rapidjson::Value*>> buckets;
     for (auto* v : records) {
       if (v->HasMember("context") && (*v)["context"].IsString() && v->HasMember("id") && (*v)["id"].IsString()) {
@@ -247,9 +247,7 @@ void save_chunk_sample(const std::string& ctx, const Memory_counts& counts, uint
     }
     metadata::Bundle kept;
     for (auto& [key, vs] : buckets) {
-      std::sort(vs.begin(), vs.end(), [](auto a, auto b) {
-        return std::string_view((*a)["id"].GetString()) < (*b)["id"].GetString();
-      });
+      std::sort(vs.begin(), vs.end(), [](auto a, auto b) { return std::string_view((*a)["id"].GetString()) < (*b)["id"].GetString(); });
       for (size_t i = vs.size() > history_limit ? vs.size() - history_limit : 0; i < vs.size(); ++i) {
         kept.replace(*vs[i]);
       }
@@ -282,7 +280,7 @@ uint64_t Placement_peak::finish() {
     }
     changed.notify_one();
     sampler.join();
-    high                 = std::max(high, process_tree_rss(getpid()));
+    high = std::max(high, process_tree_rss(getpid()));
     // If this phase set a new process high-water mark, retain even a spike
     // that fell between samples. Earlier synthesis peaks do not train placement.
     const auto self_peak = self_high_water();

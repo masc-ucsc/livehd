@@ -31,7 +31,7 @@ std::string read(const std::string& path) {
 }
 void write(const std::string& path, std::string_view text) {
   fs::create_directories(fs::path(path).parent_path());
-  auto          temp = path + ".tmp";
+  auto temp = path + ".tmp";
   std::ofstream out(temp);
   out << text << '\n';
   out.close();
@@ -66,7 +66,7 @@ Macro_hierarchy macro_hierarchy(hhds::Graph& source, const physical::Technology&
   };
   mp::HierarchyCallbacks cb;
   cb.instance_name = [](auto n) { return gu::default_instance_name(n); };
-  cb.opaque        = [&](auto n) {
+  cb.opaque = [&](auto n) {
     auto io = n.get_subnode_io();
     return macro(n) || (io && tech.macros.contains(std::string(io->get_name())));
   };
@@ -81,7 +81,7 @@ Macro_hierarchy macro_hierarchy(hhds::Graph& source, const physical::Technology&
     return mp::FlowKind::combinational;
   };
   cb.terminal_name = [](auto p) { return std::string(gu::pin_name_of(p)); };
-  out.hierarchy    = mp::read_hierarchy(source, cb);
+  out.hierarchy = mp::read_hierarchy(source, cb);
   return out;
 }
 dp::Orientation native_orientation(Ann_place::Orientation o) {
@@ -106,7 +106,7 @@ void write_gp_snapshot(const dp::Design& d, const std::vector<mp::NodeInfo>& inf
   if (info.size() != d.node_x.size()) {
     throw std::invalid_argument("GP snapshot physical metadata mismatch");
   }
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
   json.StartObject();
   json.Key("stage");
@@ -148,8 +148,7 @@ mp::Parameters macro_parameters(const Options& o, const physical::Technology& te
     p.route_cap_v = vertical;
   }
   if (!(p.route_cap_h > 0 && p.route_cap_v > 0)) {
-    throw std::invalid_argument(
-        "H2D RUDY needs LEF routing PITCH or explicit synth.place.macro.route_cap_h/route_cap_v (tracks per DBU)");
+    throw std::invalid_argument("H2D RUDY needs LEF routing PITCH or explicit synth.place.macro.route_cap_h/route_cap_v (tracks per DBU)");
   }
   p.validate();
   return p;
@@ -157,13 +156,13 @@ mp::Parameters macro_parameters(const Options& o, const physical::Technology& te
 Macro_run place_macros(dp::Design& d, const std::vector<mp::NodeInfo>& info, const Macro_hierarchy& hierarchy, const Options& o,
                        const std::string& environment) {
   Macro_run out;
-  out.environment         = environment;
-  const auto        p     = o.macro_parameters;
+  out.environment = environment;
+  const auto p = o.macro_parameters;
   const std::string cache = o.cache_dir.empty() ? std::string{} : o.cache_dir + "/macro_topology.json";
-  std::string       cache_miss;
+  std::string cache_miss;
   if (!cache.empty() && fs::is_regular_file(cache)) {
     try {
-      const auto          text = read(cache);
+      const auto text = read(cache);
       rapidjson::Document json;
       json.Parse(text.c_str());
       if (json.HasParseError() || !json.IsObject() || !json.HasMember("environment") || !json["environment"].IsString()
@@ -176,12 +175,11 @@ Macro_run place_macros(dp::Design& d, const std::vector<mp::NodeInfo>& info, con
       }
       // Reports record the model actually used, never the automatic policy.
       const auto active = dp::route_model_from_name(json["route_model"].GetString());
-      if (active == dp::RouteModel::automatic
-          || (dp::route_latches(policy) ? active == dp::RouteModel::off : active != policy.model)) {
+      if (active == dp::RouteModel::automatic || (dp::route_latches(policy) ? active == dp::RouteModel::off : active != policy.model)) {
         throw std::invalid_argument("cached macro route model inconsistent with policy");
       }
-      auto topology  = mp::cached_topology(text, d, info, p);
-      auto frozen    = mp::abstract_design(d, info, topology, p, true);
+      auto topology = mp::cached_topology(text, d, info, p);
+      auto frozen = mp::abstract_design(d, info, topology, p, true);
       auto candidate = d;
       mp::expand(frozen, topology, candidate);
       std::vector<int> macros;
@@ -195,8 +193,8 @@ Macro_run place_macros(dp::Design& d, const std::vector<mp::NodeInfo>& info, con
       }
       for (const auto& anchor : topology.anchors) {
         if (anchor.strength.hard) {
-          auto single                       = topology;
-          single.anchors                    = {anchor};
+          auto single = topology;
+          single.anchors = {anchor};
           single.anchors[0].strength.weight = 1;
           if (mp::anchor_deviation(single, d.layout) > 1e-6) {
             throw std::invalid_argument("cached hard anchor violated");
@@ -205,18 +203,18 @@ Macro_run place_macros(dp::Design& d, const std::vector<mp::NodeInfo>& info, con
       }
       for (const auto& edge : topology.order) {
         if (edge.strength.hard) {
-          auto single                     = topology;
-          single.order                    = {edge};
+          auto single = topology;
+          single.order = {edge};
           single.order[0].strength.weight = 1;
           if (mp::order_violation(single) > 1e-6) {
             throw std::invalid_argument("cached hard order violated");
           }
         }
       }
-      out.cache_hit                    = true;
-      out.result.topology              = std::move(topology);
-      out.result.resolved              = p;
-      out.result.legal                 = true;
+      out.cache_hit = true;
+      out.result.topology = std::move(topology);
+      out.result.resolved = p;
+      out.result.legal = true;
       out.result.placement.route_model = active;
       if (json.HasMember("route_probe_overflow") && json["route_probe_overflow"].IsNumber()) {
         out.result.placement.route_probe_overflow = json["route_probe_overflow"].GetDouble();
@@ -230,21 +228,21 @@ Macro_run place_macros(dp::Design& d, const std::vector<mp::NodeInfo>& info, con
     }
   }
   mp::Topology requested = o.macro_topology ? *o.macro_topology : mp::Topology{};
-  auto         seed      = mp::seed(d, info, hierarchy.hierarchy, p, requested);
-  seed.design            = hierarchy.design;
+  auto seed = mp::seed(d, info, hierarchy.hierarchy, p, requested);
+  seed.design = hierarchy.design;
   dp::Options cells;
-  cells.seed             = o.seed;
-  cells.route            = resolve_route_policy(o, o.macro_route);
+  cells.seed = o.seed;
+  cells.route = resolve_route_policy(o, o.macro_route);
   cells.route_initialize = initialize_route_tables;
   cells.max_iterations = o.iterations;
   cells.bins_x = cells.bins_y = o.bins;
-  cells.num_threads           = o.threads;
-  cells.timing_spread_weight  = o.timing_spread_weight;
-  cells.target_density        = o.density;
-  cells.add_fillers           = false;
+  cells.num_threads = o.threads;
+  cells.timing_spread_weight = o.timing_spread_weight;
+  cells.target_density = o.density;
+  cells.add_fillers = false;
   if (o.snapshots) {
     cells.observer_interval = o.iterations + 1;
-    cells.observer          = [&, round = 0](const dp::Design& snapshot, dp::PlacementStage stage, int iteration) mutable {
+    cells.observer = [&, round = 0](const dp::Design& snapshot, dp::PlacementStage stage, int iteration) mutable {
       if (stage == dp::PlacementStage::global_placement) {
         write_gp_snapshot(snapshot, info, o.output_dir + "/h2d_round" + std::to_string(round++) + "_gp.json", iteration);
       }
@@ -256,42 +254,33 @@ Macro_run place_macros(dp::Design& d, const std::vector<mp::NodeInfo>& info, con
   }
   return out;
 }
-void write_macro_report(const Macro_run& run, const dp::Design& d, const std::vector<mp::NodeInfo>& info, const Options& o,
-                        int64_t dbu_per_um) {
+void write_macro_report(const Macro_run& run, const dp::Design& d, const std::vector<mp::NodeInfo>& info, const Options& o, int64_t dbu_per_um) {
   if (o.output_dir.empty()) {
     return;
   }
   auto result = run.result;
   result.hpwl = dp::hpwl(d);
-  dp::RudyOptions route_options{result.resolved.bins,
-                                result.resolved.bins,
-                                result.resolved.route_cap_h,
-                                result.resolved.route_cap_v};
-  const auto      policy = resolve_route_policy(o, o.macro_route);
-  const auto      active   = dp::route_latches(policy) ? run.result.placement.route_model : policy.model;
-  route_options.model      = mp::route_score_model(active);
-  route_options.degree     = policy.degree;
-  route_options.accuracy   = policy.accuracy;
+  dp::RudyOptions route_options{result.resolved.bins, result.resolved.bins, result.resolved.route_cap_h, result.resolved.route_cap_v};
+  const auto policy = resolve_route_policy(o, o.macro_route);
+  const auto active = dp::route_latches(policy) ? run.result.placement.route_model : policy.model;
+  route_options.model = mp::route_score_model(active);
+  route_options.degree = policy.degree;
+  route_options.accuracy = policy.accuracy;
   route_options.initialize = initialize_route_tables;
-  result.rudy_overflow     = policy.model == dp::RouteModel::off ? 0 : dp::rudy(d, route_options).overflow;
-  result.merit
-      = result.hpwl + result.resolved.alpha * ((d.layout.xh - d.layout.xl) + (d.layout.yh - d.layout.yl)) * result.rudy_overflow;
-  auto                report = mp::report_json(result, d, info);
+  result.rudy_overflow = policy.model == dp::RouteModel::off ? 0 : dp::rudy(d, route_options).overflow;
+  result.merit = result.hpwl + result.resolved.alpha * ((d.layout.xh - d.layout.xl) + (d.layout.yh - d.layout.yl)) * result.rudy_overflow;
+  auto report = mp::report_json(result, d, info);
   rapidjson::Document json;
   json.Parse(report.c_str());
   auto& allocator = json.GetAllocator();
   json.AddMember("environment", rapidjson::Value(run.environment.c_str(), allocator), allocator);
   json.AddMember("cache_hit", run.cache_hit, allocator);
-  json.AddMember(
-      "route_model",
-      rapidjson::Value(dp::route_model_name(policy.model == dp::RouteModel::off ? dp::RouteModel::off : active), allocator),
-      allocator);
-  json.AddMember("route_score_model",
-                 rapidjson::Value(route_options.model == dp::RudyModel::rsmt ? "rsmt" : "rudy", allocator),
+  json.AddMember("route_model", rapidjson::Value(dp::route_model_name(policy.model == dp::RouteModel::off ? dp::RouteModel::off : active), allocator),
                  allocator);
+  json.AddMember("route_score_model", rapidjson::Value(route_options.model == dp::RudyModel::rsmt ? "rsmt" : "rudy", allocator), allocator);
   json.AddMember("route_probe_overflow", result.placement.route_probe_overflow, allocator);
   json["units"].AddMember("dbu_per_um", dbu_per_um, allocator);
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   json.Accept(writer);
   write(o.output_dir + "/macro_topology.json", buffer.GetString());

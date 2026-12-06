@@ -1,12 +1,13 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 // See call_resolver.hpp. Bodies moved verbatim from
 // uPass_constprop::collect_call_actuals (cursor sugar expanded to the
 // Lnast_manager calls).
 
-#include <set>
-
 #include "call_resolver.hpp"
 
 #include <format>
+#include <set>
 
 #include "absl/strings/str_cat.h"
 #include "diag.hpp"
@@ -15,10 +16,9 @@
 
 namespace upass::call_resolver {
 
-std::optional<std::vector<Call_actual>> collect_call_actuals(
-    Lnast_manager& lm, const Symbol_table& st,
-    const absl::flat_hash_map<std::string, std::shared_ptr<Lnast>>&   function_registry,
-    const std::function<std::optional<Dlop>()>& resolve_scalar_at_cursor) {
+std::optional<std::vector<Call_actual>> collect_call_actuals(Lnast_manager& lm, const Symbol_table& st,
+                                                             const absl::flat_hash_map<std::string, std::shared_ptr<Lnast>>& function_registry,
+                                                             const std::function<std::optional<Dlop>()>& resolve_scalar_at_cursor) {
   std::vector<Call_actual> actuals;
 
   const auto is_type = [&](Lnast_ntype::Lnast_ntype_int t) { return lm.get_raw_ntype() == t; };
@@ -33,7 +33,7 @@ std::optional<std::vector<Call_actual>> collect_call_actuals(
     if (!is_type(Lnast_ntype::Lnast_ntype_ref)) {
       return std::nullopt;
     }
-    auto name   = std::string(lm.current_text());
+    auto name = std::string(lm.current_text());
     auto bundle = st.get_bundle(name);
     if (!bundle || bundle->is_trivial_scalar()) {
       return std::nullopt;
@@ -57,7 +57,7 @@ std::optional<std::vector<Call_actual>> collect_call_actuals(
         continue;
       }
       Call_actual actual;
-      const auto  key = lm.current_text();
+      const auto key = lm.current_text();
       // __ref_arg (pass-by-ref) and __ufcs_arg (UFCS receiver) are
       // POSITIONAL markers, not named arguments.
       actual.is_named = key != ref_arg_marker && key != ufcs_arg_marker;
@@ -73,7 +73,7 @@ std::optional<std::vector<Call_actual>> collect_call_actuals(
         // Tuple actual: try to extract a flat field-map from the caller's
         // symbol table before falling back to the scalar path.
         if (auto bundle = try_collect_bundle(); bundle.has_value()) {
-          actual.is_bundle    = true;
+          actual.is_bundle = true;
           actual.bundle_value = std::move(*bundle);
           lm.move_to_parent();
           actuals.emplace_back(std::move(actual));
@@ -111,9 +111,9 @@ std::optional<std::vector<Call_actual>> collect_call_actuals(
       var_name = std::string(lm.current_text());
       if (auto bundle = try_collect_bundle(); bundle.has_value()) {
         Call_actual actual;
-        actual.is_named     = false;
-        actual.var_name     = std::move(var_name);
-        actual.is_bundle    = true;
+        actual.is_named = false;
+        actual.var_name = std::move(var_name);
+        actual.is_bundle = true;
         actual.bundle_value = std::move(*bundle);
         actuals.emplace_back(std::move(actual));
         continue;
@@ -124,7 +124,7 @@ std::optional<std::vector<Call_actual>> collect_call_actuals(
         Call_actual actual;
         actual.is_named = false;
         actual.var_name = std::move(var_name);
-        actual.value    = *Dlop::from_string(qualified);
+        actual.value = *Dlop::from_string(qualified);
         actuals.emplace_back(std::move(actual));
         continue;
       }
@@ -132,8 +132,8 @@ std::optional<std::vector<Call_actual>> collect_call_actuals(
     auto value = resolve_scalar_at_cursor();
     if (!value.has_value() || value->is_invalid()) {
       Call_actual unres;
-      unres.is_named      = false;
-      unres.var_name      = std::move(var_name);
+      unres.is_named = false;
+      unres.var_name = std::move(var_name);
       unres.is_unresolved = true;
       actuals.emplace_back(std::move(unres));
       continue;
@@ -144,12 +144,9 @@ std::optional<std::vector<Call_actual>> collect_call_actuals(
   return actuals;
 }
 
-void process_import_call(Lnast_manager& lm, Symbol_table& st,
-                         const absl::flat_hash_map<std::string, std::shared_ptr<Lnast>>&      function_registry,
-                         const absl::flat_hash_set<std::string>&                              ambiguous_units,
-                         const std::function<void(const std::string&)>& pend_import,
-                         const std::function<void(std::string_view, const Dlop&)>& store_trivial,
-                         const std::string&                                        dst) {
+void process_import_call(Lnast_manager& lm, Symbol_table& st, const absl::flat_hash_map<std::string, std::shared_ptr<Lnast>>& function_registry,
+                         const absl::flat_hash_set<std::string>& ambiguous_units, const std::function<void(const std::string&)>& pend_import,
+                         const std::function<void(std::string_view, const Dlop&)>& store_trivial, const std::string& dst) {
   if (!lm.move_to_sibling()) {
     return;  // malformed call (no argument) — leave unfolded
   }
@@ -172,13 +169,12 @@ void process_import_call(Lnast_manager& lm, Symbol_table& st,
   // §2 — a name provided by more than one input is ambiguous when imported
   // (a permanent error, not a defer; non-imported collisions never reach here).
   auto ambiguous_fail = [&](std::string_view name) {
-    livehd::diag::sink().emit(livehd::diag::Diagnostic{
-        .severity = livehd::diag::Severity::error,
-        .code     = "import-ambiguous",
-        .category = "name",
-        .pass     = "upass.call_resolver",
-        .message  = std::format("ambiguous import \"{}\": `{}` is provided by more than one input", text, name),
-        .hint     = "the same unit/tree name was loaded from multiple `ln:` inputs; drop or rename the duplicate"});
+    livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                                       .code = "import-ambiguous",
+                                                       .category = "name",
+                                                       .pass = "upass.call_resolver",
+                                                       .message = std::format("ambiguous import \"{}\": `{}` is provided by more than one input", text, name),
+                                                       .hint = "the same unit/tree name was loaded from multiple `ln:` inputs; drop or rename the duplicate"});
   };
 
   if (text.starts_with("ln:")) {
@@ -213,8 +209,8 @@ void process_import_call(Lnast_manager& lm, Symbol_table& st,
   // The member is the LAST `.` segment outside backticks (`lib.`a.b`` selects
   // member `` `a.b` ``).
   auto last_unquoted_dot = [](std::string_view s) {
-    size_t pos    = std::string::npos;
-    bool   quoted = false;
+    size_t pos = std::string::npos;
+    bool quoted = false;
     for (size_t i = 0; i < s.size(); ++i) {
       if (s[i] == '`') {
         quoted = !quoted;
@@ -227,9 +223,8 @@ void process_import_call(Lnast_manager& lm, Symbol_table& st,
   if (const auto dot = last_unquoted_dot(text); dot != std::string::npos) {
     const std::string unit(text.substr(0, dot));
     const std::string member(str_tools::canonical_escaped_ident(text.substr(dot + 1)));
-    if (const auto uit = function_registry.find(unit);
-        uit != function_registry.end() && uit->second->get_lambda_kind().empty()) {
-      const auto&            src   = uit->second;
+    if (const auto uit = function_registry.find(unit); uit != function_registry.end() && uit->second->get_lambda_kind().empty()) {
+      const auto& src = uit->second;
       const Lnast_pub_entry* found = nullptr;
       // prp2lnast stamps every `pub` entry with the CANONICAL spelling, so a
       // source-spelled `import("unit.`name`")` must be canonicalized before the
@@ -243,14 +238,14 @@ void process_import_call(Lnast_manager& lm, Symbol_table& st,
       if (found == nullptr) {
         // The entry exists privately (registered lambda) vs. truly absent — both
         // are "not importable"; point the user at `pub`.
-        livehd::diag::sink().emit(livehd::diag::Diagnostic{
-            .severity = livehd::diag::Severity::error,
-            .code     = "import-not-pub",
-            .category = "name",
-            .pass     = "upass.call_resolver",
-            .message  = std::format("`{}` is not a pub entry of unit `{}`", member, unit),
-            .span     = lm.current_span(),
-            .hint     = "only `pub` file-scope entries can be imported; add `pub` to the definition or fix the name"});
+        livehd::diag::sink().emit(
+            livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
+                                     .code = "import-not-pub",
+                                     .category = "name",
+                                     .pass = "upass.call_resolver",
+                                     .message = std::format("`{}` is not a pub entry of unit `{}`", member, unit),
+                                     .span = lm.current_span(),
+                                     .hint = "only `pub` file-scope entries can be imported; add `pub` to the definition or fix the name"});
         return;
       }
       if (found->kind == "value") {
@@ -292,9 +287,7 @@ void process_import_call(Lnast_manager& lm, Symbol_table& st,
   }
 
   // Tuple form — the unit's whole pub namespace.
-  auto build_namespace = [&](std::string_view                                        unit,
-                             const std::vector<std::pair<std::string, std::string>>& values,
-                             const std::vector<Lnast_pub_entry>&                     pubs) {
+  auto build_namespace = [&](std::string_view unit, const std::vector<std::pair<std::string, std::string>>& values, const std::vector<Lnast_pub_entry>& pubs) {
     auto b = std::make_shared<Bundle>(dst);
     // The exporting unit's own tree — the single source of truth for a
     // `pub type` alias's range (its `declare(name, prim_type_int(max,min),
@@ -351,10 +344,10 @@ void process_import_call(Lnast_manager& lm, Symbol_table& st,
   // list). Walk its synthesized shape: store(ref path, const text) leaves +
   // attr_set(ref name, '__pub', '<kind>') lambda markers.
   if (auto wit = function_registry.find(text + ".__pub"); wit != function_registry.end()) {
-    const auto&                                      w = wit->second;
+    const auto& w = wit->second;
     std::vector<std::pair<std::string, std::string>> values;
-    std::vector<Lnast_pub_entry>                     pubs;
-    auto                                             root = w->get_root();
+    std::vector<Lnast_pub_entry> pubs;
+    auto root = w->get_root();
     for (auto stmts : w->children(root)) {
       if (!Lnast_ntype::is_stmts(w->get_type(stmts))) {
         continue;
@@ -399,9 +392,9 @@ void process_import_call(Lnast_manager& lm, Symbol_table& st,
   // when the unit's file-scope walk completed. Values still pending →
   // defer (whole-file retry once the exporter finishes).
   if (auto uit = function_registry.find(text); uit != function_registry.end() && uit->second->get_lambda_kind().empty()) {
-    const auto& src  = uit->second;
+    const auto& src = uit->second;
     const auto& pubs = src->get_pub_list();
-    bool        needs_values = false;
+    bool needs_values = false;
     for (const auto& p : pubs) {
       if (p.kind == "value") {
         needs_values = true;

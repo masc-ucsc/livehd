@@ -26,8 +26,8 @@ namespace {
 // inp_edges()/out_edges() are LAZY views over live edge storage and this
 // transform both adds edges and deletes the node it is reading.
 struct Boundary {
-  absl::flat_hash_map<uint32_t, hhds::Pin_class>    in_driver;  // input pid -> external driver
-  std::vector<std::pair<uint32_t, hhds::Pin_class>> readers;    // (output pid, external sink)
+  absl::flat_hash_map<uint32_t, hhds::Pin_class> in_driver;   // input pid -> external driver
+  std::vector<std::pair<uint32_t, hhds::Pin_class>> readers;  // (output pid, external sink)
 };
 
 Boundary snapshot_boundary(const hhds::Node_class& inst) {
@@ -54,24 +54,18 @@ Boundary snapshot_boundary(const hhds::Node_class& inst) {
 
 bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnode_loop& desc, std::string_view from_pass,
                 std::vector<hhds::Node_class>* replicas = nullptr) {
-  const auto gio       = inst.get_subnode_io();
+  const auto gio = inst.get_subnode_io();
   const auto inst_name = default_instance_name(inst);
-  const auto fail      = [&](const std::string& msg) {
-    livehd::diag::err(from_pass, "replica-expand", "internal")
-        .msg("cannot expand replicated instance '{}': {}", inst_name, msg)
-        .emit();
+  const auto fail = [&](const std::string& msg) {
+    livehd::diag::err(from_pass, "replica-expand", "internal").msg("cannot expand replicated instance '{}': {}", inst_name, msg).emit();
     return false;
   };
   if (!gio) {
     return fail("it has no callee interface");
   }
-  const auto carries         = inst.subnode_group().carries();
-  const auto is_carry_source = [&](hhds::Port_id pid) {
-    return std::ranges::any_of(carries, [pid](const auto& carry) { return carry.output_port() == pid; });
-  };
-  const auto is_carry_dest = [&](hhds::Port_id pid) {
-    return std::ranges::any_of(carries, [pid](const auto& carry) { return carry.input_port() == pid; });
-  };
+  const auto carries = inst.subnode_group().carries();
+  const auto is_carry_source = [&](hhds::Port_id pid) { return std::ranges::any_of(carries, [pid](const auto& carry) { return carry.output_port() == pid; }); };
+  const auto is_carry_dest = [&](hhds::Port_id pid) { return std::ranges::any_of(carries, [pid](const auto& carry) { return carry.input_port() == pid; }); };
 
   // Compact loops can describe large domains without allocating each lane.
   // A backend requesting physical expansion must bound its allocation.
@@ -139,8 +133,7 @@ bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnod
   // The activation chain reads `__next_active` off occurrence r-1, and it is
   // NOT necessarily a reader port, so neither loop above covers it.
   if (desc.count > 1 && desc.activation_input && desc.next_active_output && !output_is_sized(*desc.next_active_output)) {
-    return fail(
-        std::format("activation source pid {} has no sized output declaration", static_cast<uint64_t>(*desc.next_active_output)));
+    return fail(std::format("activation source pid {} has no sized output declaration", static_cast<uint64_t>(*desc.next_active_output)));
   }
 
   // Use HHDS's one structural formatter so multiple loop sites in the same
@@ -181,8 +174,8 @@ bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnod
   reps.reserve(desc.count);
   const auto* lib = g->get_io() != nullptr ? g->get_io()->get_library() : nullptr;
   for (const auto occurrence : inst.subnode_group().occurrences()) {
-    const uint64_t r   = occurrence.ordinal();
-    auto           rep = create_typed_node(*g, Ntype_op::Sub);
+    const uint64_t r = occurrence.ordinal();
+    auto rep = create_typed_node(*g, Ntype_op::Sub);
     rep.set_subnode(gio);
     auto occurrence_name = lib != nullptr ? hhds::format_occurrence_path(*lib, occurrence.path()) : std::string{};
     if (occurrence_name.empty()) {
@@ -254,7 +247,7 @@ bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnod
   }
   std::ranges::sort(invariant_pids);
 
-  std::vector<hhds::Pin_class>                                active_values(desc.count);
+  std::vector<hhds::Pin_class> active_values(desc.count);
   absl::flat_hash_map<uint32_t, std::vector<hhds::Pin_class>> carry_input_values;
   for (const auto& carry : carries) {
     carry_input_values[static_cast<uint32_t>(carry.input_port())].reserve(desc.count);
@@ -273,16 +266,16 @@ bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnod
 
     // Index: one fresh constant per occurrence.
     if (desc.index_input) {
-      const auto v    = desc.index_at(r);
-      auto       cpin = create_const(*g, *Dlop::from_pyrope(std::to_string(v)));
-      auto       sp   = rep.create_sink_pin(*desc.index_input);
+      const auto v = desc.index_at(r);
+      auto cpin = create_const(*g, *Dlop::from_pyrope(std::to_string(v)));
+      auto sp = rep.create_sink_pin(*desc.index_input);
       cpin.connect_sink(sp);
     }
 
     // Activation.
     if (desc.activation_input) {
-      auto            sp  = rep.create_sink_pin(*desc.activation_input);
-      auto            ext = boundary.in_driver.find(static_cast<uint32_t>(*desc.activation_input));
+      auto sp = rep.create_sink_pin(*desc.activation_input);
+      auto ext = boundary.in_driver.find(static_cast<uint32_t>(*desc.activation_input));
       hhds::Pin_class active_value;
       if (r == 0 || !desc.next_active_output) {
         if (ext != boundary.in_driver.end()) {
@@ -293,15 +286,14 @@ bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnod
         }
       } else {
         // active[r] = active[r-1] && next_active[r-1]
-        auto prev      = reps[r - 1];
-        auto prev_act  = prev.get_sink_pin(*desc.activation_input);
+        auto prev = reps[r - 1];
+        auto prev_act = prev.get_sink_pin(*desc.activation_input);
         auto prev_next = make_driver(prev, *desc.next_active_output);
         if (prev_next.is_invalid()) {
           // make_driver's documented failure return. Diagnose it like the carry
           // and reader paths do -- connect_sink on a default-constructed pin
           // asserts (dbg) / null-derefs (NDEBUG) instead of reporting.
-          return fail(std::format("activation source pid {} has no sized output declaration",
-                                  static_cast<uint64_t>(*desc.next_active_output)));
+          return fail(std::format("activation source pid {} has no sized output declaration", static_cast<uint64_t>(*desc.next_active_output)));
         }
         auto andn = create_typed_node(*g, Ntype_op::And);
         // ONE DRIVER PER SINK PIN. And is a BANKED op, so EACH operand gets its
@@ -338,7 +330,7 @@ bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnod
     // active[r-1] ? output[r-1] : input[r-1], so an inactive occurrence
     // preserves the carry instead of publishing an arbitrary body result.
     for (const auto& c : carries) {
-      auto            sp = rep.create_sink_pin(c.input_port());
+      auto sp = rep.create_sink_pin(c.input_port());
       hhds::Pin_class carry_value;
       if (r == 0) {
         auto it = boundary.in_driver.find(static_cast<uint32_t>(c.input_port()));
@@ -356,8 +348,7 @@ bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnod
         } else {
           const auto* decl = output_decl(c.output_port());
           if (decl == nullptr || decl->bits == 0 || active_values[r - 1].is_invalid()) {
-            return fail(
-                std::format("carry source pid {} cannot build an activation bypass", static_cast<uint64_t>(c.output_port())));
+            return fail(std::format("carry source pid {} cannot build an activation bypass", static_cast<uint64_t>(c.output_port())));
           }
           auto& prior_values = carry_input_values.at(static_cast<uint32_t>(c.input_port()));
           if (prior_values.size() != r || prior_values.back().is_invalid()) {
@@ -402,8 +393,7 @@ bool expand_one(hhds::Graph* g, const hhds::Node_class& inst, const hhds::Subnod
 
 }  // namespace
 
-bool materialize_occurrence(hhds::Graph* g, const hhds::Node_class& inst, std::string_view from_pass,
-                            std::vector<hhds::Node_class>* replicas) {
+bool materialize_occurrence(hhds::Graph* g, const hhds::Node_class& inst, std::string_view from_pass, std::vector<hhds::Node_class>* replicas) {
   if (replicas != nullptr) {
     replicas->clear();
   }
@@ -420,9 +410,7 @@ bool materialize_occurrence(hhds::Graph* g, const hhds::Node_class& inst, std::s
   try {
     return expand_one(g, inst, *desc, from_pass, replicas);
   } catch (const std::exception& e) {
-    livehd::diag::err(from_pass, "replica-expand", "internal")
-        .msg("cannot expand replicated instance '{}': {}", default_instance_name(inst), e.what())
-        .emit();
+    livehd::diag::err(from_pass, "replica-expand", "internal").msg("cannot expand replicated instance '{}': {}", default_instance_name(inst), e.what()).emit();
     return false;
   }
 }
@@ -485,20 +473,18 @@ namespace {
 // `u_loop_<n>__li<k>` -> `__li<k>`; anything else -> nullopt.
 std::optional<std::string_view> rolled_loop_wrapper_tag(std::string_view seg) {
   constexpr std::string_view inst = "u_loop_";  // upass_runner.cpp std::format("u_loop_{}", roll_seq_)
-  constexpr std::string_view li   = "__li";     // hhds loop_prefix == uPass loop_inst_suffix()
+  constexpr std::string_view li = "__li";       // hhds loop_prefix == uPass loop_inst_suffix()
   if (!seg.starts_with(inst)) {
     return std::nullopt;
   }
-  size_t       i  = inst.size();
+  size_t i = inst.size();
   const size_t d0 = i;
   while (i < seg.size() && std::isdigit(static_cast<unsigned char>(seg[i]))) {
     ++i;
   }
   const auto tag = seg.substr(i);
   if (i == d0 || !tag.starts_with(li) || tag.size() == li.size()
-      || !std::all_of(tag.begin() + static_cast<std::ptrdiff_t>(li.size()), tag.end(), [](unsigned char c) {
-           return std::isdigit(c) != 0;
-         })) {
+      || !std::all_of(tag.begin() + static_cast<std::ptrdiff_t>(li.size()), tag.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
     return std::nullopt;
   }
   return tag;
@@ -510,9 +496,9 @@ std::string fold_rolled_loop_wrappers(std::string_view s) {
     return std::string{s};  // fast path: nothing to fold
   }
   std::string out, carry;
-  size_t      pos = 0;
+  size_t pos = 0;
   for (;;) {
-    const size_t           dot = s.find('.', pos);
+    const size_t dot = s.find('.', pos);
     const std::string_view seg = s.substr(pos, (dot == std::string_view::npos ? s.size() : dot) - pos);
     if (const auto tag = rolled_loop_wrapper_tag(seg); tag && dot != std::string_view::npos) {
       carry += *tag;  // wrapper level: drop the segment, carry its ordinal tag

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <algorithm>
@@ -31,8 +31,7 @@ namespace upass {
 // side effect of the default whose SEGMENT it sits in -- the statements after
 // the previous default-local store up to its own store -- so it survives
 // exactly when that default is not in `unused`.
-inline absl::flat_hash_set<int64_t> unused_default_prologue(const Lnast& ln, const Lnast_nid& stmts,
-                                                            const absl::flat_hash_set<std::string>& unused,
+inline absl::flat_hash_set<int64_t> unused_default_prologue(const Lnast& ln, const Lnast_nid& stmts, const absl::flat_hash_set<std::string>& unused,
                                                             const absl::flat_hash_set<std::string>& used) {
   absl::flat_hash_set<int64_t> dead;
   if (unused.empty() || stmts.is_invalid()) {
@@ -46,7 +45,7 @@ inline absl::flat_hash_set<int64_t> unused_default_prologue(const Lnast& ln, con
     return !d.is_invalid() && Lnast_ntype::is_ref(ln.get_type(d)) ? std::string(ln.get_name(d)) : std::string{};
   };
   std::vector<Lnast_nid> body;
-  size_t                 prologue_end = 0;
+  size_t prologue_end = 0;
   for (auto c = ln.get_first_child(stmts); !c.is_invalid(); c = ln.get_sibling_next(c)) {
     body.push_back(c);
     if (const auto t = store_target(c); !t.empty() && (unused.contains(t) || used.contains(t))) {
@@ -60,15 +59,14 @@ inline absl::flat_hash_set<int64_t> unused_default_prologue(const Lnast& ln, con
   // destination), and the names it defines: the first ref child of a
   // statement; nothing for a cassert; for control flow, what its nested
   // statements define.
-  std::function<void(const Lnast_nid&, absl::flat_hash_set<std::string>&)> refs_of
-      = [&](const Lnast_nid& n, absl::flat_hash_set<std::string>& out) {
-          if (Lnast_ntype::is_ref(ln.get_type(n))) {
-            out.insert(std::string(ln.get_name(n)));
-          }
-          for (auto k = ln.get_first_child(n); !k.is_invalid(); k = ln.get_sibling_next(k)) {
-            refs_of(k, out);
-          }
-        };
+  std::function<void(const Lnast_nid&, absl::flat_hash_set<std::string>&)> refs_of = [&](const Lnast_nid& n, absl::flat_hash_set<std::string>& out) {
+    if (Lnast_ntype::is_ref(ln.get_type(n))) {
+      out.insert(std::string(ln.get_name(n)));
+    }
+    for (auto k = ln.get_first_child(n); !k.is_invalid(); k = ln.get_sibling_next(k)) {
+      refs_of(k, out);
+    }
+  };
   std::function<void(const Lnast_nid&, std::vector<std::string>&)> defs_of = [&](const Lnast_nid& n, std::vector<std::string>& out) {
     const auto t = ln.get_type(n);
     if (Lnast_ntype::is_cassert(t)) {

@@ -15,17 +15,15 @@
 namespace livehd::placement {
 namespace ph = physical;
 namespace {
-bool   valid(const ph::Rect& r) { return ph::integral_dbu(r) && !r.empty(); }
-bool   horizontal(const ph::Technology& t, const std::string& l) { return t.layers.at(l).direction == "HORIZONTAL"; }
+bool valid(const ph::Rect& r) { return ph::integral_dbu(r) && !r.empty(); }
+bool horizontal(const ph::Technology& t, const std::string& l) { return t.layers.at(l).direction == "HORIZONTAL"; }
 double coordinate(const ph::Shape& s, bool h) { return h ? (s.rect.yl + s.rect.yh) / 2 : (s.rect.xl + s.rect.xh) / 2; }
-bool   contact(const ph::Rect& a, const ph::Rect& b) {
+bool contact(const ph::Rect& a, const ph::Rect& b) {
   const auto dx = std::min(a.xh, b.xh) - std::max(a.xl, b.xl);
   const auto dy = std::min(a.yh, b.yh) - std::max(a.yl, b.yl);
   return dx >= 0 && dy >= 0 && (dx > 0 || dy > 0);
 }
-size_t rank(const ph::Technology& t, const std::string& l) {
-  return std::find(t.routing_layers.begin(), t.routing_layers.end(), l) - t.routing_layers.begin();
-}
+size_t rank(const ph::Technology& t, const std::string& l) { return std::find(t.routing_layers.begin(), t.routing_layers.end(), l) - t.routing_layers.begin(); }
 bool collinear(const ph::Technology& t, const ph::Shape& a, const ph::Shape& b) {
   if (a.layer != b.layer || !t.layers.contains(a.layer)) {
     return false;
@@ -81,24 +79,23 @@ bool inside_stack_window(const Signal_route_domain& d, const ph::Rect& s) {
 }
 struct Via_metal {
   std::vector<ph::Shape> plates;
-  size_t                 lower = 0, upper = 0;
-  int64_t                x = 0, y = 0;
+  size_t lower = 0, upper = 0;
+  int64_t x = 0, y = 0;
 };
 struct Decoded {
   std::vector<ph::Shape> wires;
   std::vector<Via_metal> vias;
 };
-Decoded decode(const ph::Technology& t, const ph::Floorplan& f, const ph::Net& net, std::span<const ph::Route_path> paths,
-               const ph::Route_width_rules* rules) {
+Decoded decode(const ph::Technology& t, const ph::Floorplan& f, const ph::Net& net, std::span<const ph::Route_path> paths, const ph::Route_width_rules* rules) {
   Decoded out;
   for (const auto& p : paths) {
-    std::string                    layer = p.layer;
+    std::string layer = p.layer;
     std::optional<ph::Route_point> at;
-    const auto                     wire = [&](auto steps) {
+    const auto wire = [&](auto steps) {
       // Copy only the path header. Copying p before replacing steps makes
       // decoding a multi-step path quadratic in its number of steps.
-      auto           one = p.with_steps(layer, std::move(steps));
-      ph::Net        n;
+      auto one = p.with_steps(layer, std::move(steps));
+      ph::Net n;
       n.name = net.name;
       n.wires.push_back({"ROUTED", {}});
       n.wires.back().paths.push_back(std::move(one));
@@ -116,14 +113,14 @@ Decoded decode(const ph::Technology& t, const ph::Floorplan& f, const ph::Net& n
           throw std::invalid_argument("via before point");
         }
         Via_metal via;
-        via.x     = at->x;
-        via.y     = at->y;
+        via.x = at->x;
+        via.y = at->y;
         via.lower = t.routing_layers.size();
         for (auto s : ph::via_geometry(t, f, *v)) {
           if (!t.layers.contains(s.layer)) {
             continue;
           }
-          s.rect    = s.rect.translated(at->x, at->y);
+          s.rect = s.rect.translated(at->x, at->y);
           via.lower = std::min(via.lower, rank(t, s.layer));
           via.upper = std::max(via.upper, rank(t, s.layer));
           via.plates.push_back(std::move(s));
@@ -176,8 +173,8 @@ std::string check_domain(const Signal_route_domain& d, const ph::Technology& t, 
         bool native = false;
         for (const auto& tr : f.tracks) {
           if (tr.layer == l && tr.supported() && tr.axis == (horizontal(t, l) ? "Y" : "X")) {
-            const auto [lo, hi]  = tr.index_range(double(c), double(c));
-            native              |= lo <= hi;
+            const auto [lo, hi] = tr.index_range(double(c), double(c));
+            native |= lo <= hi;
           }
         }
         if (!native) {
@@ -194,8 +191,7 @@ std::string check_domain(const Signal_route_domain& d, const ph::Technology& t, 
       return "invalid incoming carrier geometry";
     }
     const bool h = horizontal(t, c.seed.layer);
-    if ((h ? c.seed.rect.yl != c.extension.yl || c.seed.rect.yh != c.extension.yh
-           : c.seed.rect.xl != c.extension.xl || c.seed.rect.xh != c.extension.xh)
+    if ((h ? c.seed.rect.yl != c.extension.yl || c.seed.rect.yh != c.extension.yh : c.seed.rect.xl != c.extension.xl || c.seed.rect.xh != c.extension.xh)
         || !contact(c.seed.rect, c.extension)) {
       return "noncollinear or detached incoming interval";
     }
@@ -216,7 +212,7 @@ std::optional<ph::Rect> signal_domain_tap_window(const Signal_route_domain& d) {
   for (const auto& carrier : d.carriers) {
     if (carrier.owner == d.owner) {
       const auto& r = carrier.extension;
-      bounds        = bounds.hull({r.xl - margin, r.yl - margin, r.xh + margin, r.yh + margin});
+      bounds = bounds.hull({r.xl - margin, r.yl - margin, r.xh + margin, r.yh + margin});
     }
   }
   return bounds;
@@ -236,8 +232,7 @@ bool signal_domain_track(const Signal_route_domain& d, const ph::Technology& t, 
   }
   return stack_layer(d, t, layer);  // finite bridges are screened separately, then checked against actual via plates
 }
-bool signal_domain_wire(const Signal_route_domain& d, const ph::Technology& t, const ph::Floorplan& f, const ph::Shape& s,
-                        bool stack_candidate) {
+bool signal_domain_wire(const Signal_route_domain& d, const ph::Technology& t, const ph::Floorplan& f, const ph::Shape& s, bool stack_candidate) {
   if (!valid(s.rect) || !t.layers.contains(s.layer) || !f.die.contains(s.rect)) {
     return false;
   }
@@ -252,26 +247,24 @@ bool signal_domain_wire(const Signal_route_domain& d, const ph::Technology& t, c
   if (!stack_candidate || !stack_layer(d, t, s.layer) || !inside_stack_window(d, s.rect)) {
     return false;
   }
-  const bool h     = horizontal(t, s.layer);
+  const bool h = horizontal(t, s.layer);
   const auto width = ph::wire_width_dbu(t.layers.at(s.layer), f.dbu);
-  const auto grid  = ph::explicit_manufacturing_grid_dbu(t, f.dbu);
+  const auto grid = ph::explicit_manufacturing_grid_dbu(t, f.dbu);
   if (!width || !grid || (h ? s.rect.yh - s.rect.yl : s.rect.xh - s.rect.xl) != *width) {
     return false;
   }
   const double half = ph::min_area_half_length(*width, t.layers.at(s.layer).rules.area * f.dbu * f.dbu, *grid);
   return (h ? s.rect.xh - s.rect.xl : s.rect.yh - s.rect.yl) <= d.max_stack_bridge_dbu + 2 * half;
 }
-std::string validate_signal_route_domain(const ph::Technology& t, const ph::Floorplan& f, const ph::Net& n,
-                                         std::span<const ph::Route_path> proposed, const Signal_route_domain& d,
-                                         const ph::Route_width_rules* rules, const ph::Route_components* components,
+std::string validate_signal_route_domain(const ph::Technology& t, const ph::Floorplan& f, const ph::Net& n, std::span<const ph::Route_path> proposed,
+                                         const Signal_route_domain& d, const ph::Route_width_rules* rules, const ph::Route_components* components,
                                          std::span<const ph::Route_path> retained, std::span<const ph::Route_path> extra_retained) {
   try {
     if (auto error = check_domain(d, t, f, n); !error.empty()) {
       return error;
     }
-    const auto added = decode(t, f, n, proposed, rules), old = decode(t, f, n, retained, rules),
-               extra     = decode(t, f, n, extra_retained, rules);
-    auto       all_wires = added.wires;
+    const auto added = decode(t, f, n, proposed, rules), old = decode(t, f, n, retained, rules), extra = decode(t, f, n, extra_retained, rules);
+    auto all_wires = added.wires;
     all_wires.insert(all_wires.end(), old.wires.begin(), old.wires.end());
     all_wires.insert(all_wires.end(), extra.wires.begin(), extra.wires.end());
     auto all_vias = added.vias;
@@ -315,12 +308,12 @@ std::string validate_signal_route_domain(const ph::Technology& t, const ph::Floo
       if (!signal_domain_wire(d, t, f, s, true) || !stack_layer(d, t, s.layer)) {
         return "wire outside reserved/carrier domain";
       }
-      const bool              h     = horizontal(t, s.layer);
-      bool                    below = false, above = false;
-      double                  lo = std::numeric_limits<double>::infinity(), hi = -lo;
+      const bool h = horizontal(t, s.layer);
+      bool below = false, above = false;
+      double lo = std::numeric_limits<double>::infinity(), hi = -lo;
       std::optional<ph::Rect> envelope;
-      const auto              width = ph::wire_width_dbu(t.layers.at(s.layer), f.dbu);
-      const auto              grid  = ph::explicit_manufacturing_grid_dbu(t, f.dbu);
+      const auto width = ph::wire_width_dbu(t.layers.at(s.layer), f.dbu);
+      const auto grid = ph::explicit_manufacturing_grid_dbu(t, f.dbu);
       if (!width || !grid) {
         return "unsupported intermediate landing geometry";
       }
@@ -330,12 +323,12 @@ std::string validate_signal_route_domain(const ph::Technology& t, const ph::Floo
           if (!collinear(t, s, p) || !contact(s.rect, p.rect)) {
             continue;
           }
-          const double at  = h ? via.x : via.y;
-          below           |= via.upper == rank(t, s.layer);
-          above           |= via.lower == rank(t, s.layer);
-          lo               = std::min(lo, at);
-          hi               = std::max(hi, at);
-          auto r           = p.rect;
+          const double at = h ? via.x : via.y;
+          below |= via.upper == rank(t, s.layer);
+          above |= via.lower == rank(t, s.layer);
+          lo = std::min(lo, at);
+          hi = std::max(hi, at);
+          auto r = p.rect;
           if (h) {
             r.xl = std::min(r.xl, at - half);
             r.xh = std::max(r.xh, at + half);
@@ -365,9 +358,9 @@ std::string validate_signal_route_domain(const ph::Technology& t, const ph::Floo
       if (it == components->end()) {
         return "unknown domain endpoint component";
       }
-      const auto& cell  = *it->second;
+      const auto& cell = *it->second;
       const auto& macro = t.macros.at(cell.macro);
-      const auto  pin   = macro.pins.find(c.pin);
+      const auto pin = macro.pins.find(c.pin);
       if (pin == macro.pins.end()) {
         return "unknown domain endpoint pin";
       }

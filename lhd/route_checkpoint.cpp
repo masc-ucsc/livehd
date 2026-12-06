@@ -18,7 +18,7 @@ namespace {
 // The router's landings (Outcome::access) and the clock driver pins are stored this way (access.bin, clock_drivers.bin);
 // the names come back from the frame the entry holds.
 struct Steps_frame_pins {
-  std::unordered_map<std::string, uint32_t>                      net;  // net name -> index (transient)
+  std::unordered_map<std::string, uint32_t> net;                       // net name -> index (transient)
   std::unordered_map<std::string, std::pair<uint32_t, uint32_t>> pin;  // connection label -> first (net, connection)
   explicit Steps_frame_pins(const livehd::physical::Floorplan& fp) {
     for (uint32_t n = 0; n < fp.nets.size(); ++n) {
@@ -29,7 +29,7 @@ struct Steps_frame_pins {
     }
   }
 };
-void     steps_put(std::string& out, uint64_t v) { out.append(reinterpret_cast<const char*>(&v), sizeof v); }
+void steps_put(std::string& out, uint64_t v) { out.append(reinterpret_cast<const char*>(&v), sizeof v); }
 uint64_t steps_get(std::string_view& in) {
   uint64_t v = 0;
   if (in.size() < sizeof v) {
@@ -43,12 +43,11 @@ uint64_t steps_get(std::string_view& in) {
 
 // access.bin: the layer names, then per net its frame index and per landing (connection index, layer index, x, y).
 // Empty return: written; otherwise why the landings cannot be stored exactly (the restart is then refused).
-std::string steps_write_access(const fs::path& file, const std::vector<livehd::routing::Net_access>& access,
-                               const livehd::physical::Floorplan& fp) {
-  const Steps_frame_pins          pins(fp);
-  std::vector<std::string>        layers;
+std::string steps_write_access(const fs::path& file, const std::vector<livehd::routing::Net_access>& access, const livehd::physical::Floorplan& fp) {
+  const Steps_frame_pins pins(fp);
+  std::vector<std::string> layers;
   std::map<std::string, uint64_t> layer_of;
-  std::string                     body;
+  std::string body;
   steps_put(body, access.size());
   for (const auto& na : access) {
     const auto n = pins.net.find(na.net);
@@ -86,8 +85,8 @@ std::string steps_write_access(const fs::path& file, const std::vector<livehd::r
   return {};
 }
 std::vector<livehd::routing::Net_access> steps_read_access(const fs::path& file, const livehd::physical::Floorplan& fp) {
-  const auto               text = livehd::file_utils::read_file(file.string()).value_or("");
-  std::string_view         in(text);
+  const auto text = livehd::file_utils::read_file(file.string()).value_or("");
+  std::string_view in(text);
   std::vector<std::string> layers(steps_get(in));
   for (auto& l : layers) {
     const auto size = steps_get(in);
@@ -100,22 +99,21 @@ std::vector<livehd::routing::Net_access> steps_read_access(const fs::path& file,
   std::vector<livehd::routing::Net_access> out(steps_get(in));
   for (auto& na : out) {
     const auto& net = fp.nets.at(steps_get(in));
-    na.net          = net.name.str();
+    na.net = net.name.str();
     na.pins.resize(steps_get(in));
     for (auto& pa : na.pins) {
-      pa.pin   = livehd::physical::connection_label(net.connections.at(steps_get(in)));
+      pa.pin = livehd::physical::connection_label(net.connections.at(steps_get(in)));
       pa.layer = layers.at(steps_get(in));
-      pa.x     = static_cast<int64_t>(steps_get(in));
-      pa.y     = static_cast<int64_t>(steps_get(in));
+      pa.x = static_cast<int64_t>(steps_get(in));
+      pa.y = static_cast<int64_t>(steps_get(in));
     }
   }
   return out;
 }
 // clock_drivers.bin: the clock net driver pins (Options::clock_net_drivers) as frame (net, connection) pairs.
-std::string steps_write_clock_drivers(const fs::path& file, const livehd::placement::Clock_driver_pins& drivers,
-                                      const livehd::physical::Floorplan& fp) {
+std::string steps_write_clock_drivers(const fs::path& file, const livehd::placement::Clock_driver_pins& drivers, const livehd::physical::Floorplan& fp) {
   const Steps_frame_pins pins(fp);
-  std::string            out;
+  std::string out;
   steps_put(out, drivers.size());
   for (const auto& [inst, pin] : drivers) {
     const auto at = pins.pin.find(livehd::physical::connection_label(inst.str(), pin.str()));
@@ -133,27 +131,26 @@ std::string steps_write_clock_drivers(const fs::path& file, const livehd::placem
   return {};
 }
 livehd::placement::Clock_driver_pins steps_read_clock_drivers(const fs::path& file, const livehd::physical::Floorplan& fp) {
-  const auto                           text = livehd::file_utils::read_file(file.string()).value_or("");
-  std::string_view                     in(text);
+  const auto text = livehd::file_utils::read_file(file.string()).value_or("");
+  std::string_view in(text);
   livehd::placement::Clock_driver_pins out;
   for (auto n = steps_get(in); n > 0; --n) {
-    const auto  net = steps_get(in);
-    const auto& c   = fp.nets.at(net).connections.at(steps_get(in));
+    const auto net = steps_get(in);
+    const auto& c = fp.nets.at(net).connections.at(steps_get(in));
     out.emplace(c.instance, c.pin);
   }
   return out;
 }
 // pin_locations.bin: the placement's pin positions when they do not follow from the frame and the LEF (the final
 // legalization keeps its RC geometry's): per frame (net, connection) that has one, its x and y (doubles, bit exact).
-std::string steps_write_pin_locations(const fs::path& file, const livehd::physical::Pin_locations& pins,
-                                      const livehd::physical::Floorplan& fp) {
-  std::string                     body;
-  uint64_t                        count = 0;
+std::string steps_write_pin_locations(const fs::path& file, const livehd::physical::Pin_locations& pins, const livehd::physical::Floorplan& fp) {
+  std::string body;
+  uint64_t count = 0;
   std::unordered_set<std::string> found;  // transient: every label of the map must be a frame connection
   for (uint64_t n = 0; n < fp.nets.size(); ++n) {
     for (uint64_t c = 0; c < fp.nets[n].connections.size(); ++c) {
       const auto& conn = fp.nets[n].connections[c];
-      const auto  at   = pins.find(livehd::Pin_label(conn.instance, conn.pin));
+      const auto at = pins.find(livehd::Pin_label(conn.instance, conn.pin));
       if (at == pins.end()) {
         continue;
       }
@@ -174,14 +171,14 @@ std::string steps_write_pin_locations(const fs::path& file, const livehd::physic
   return {};
 }
 livehd::physical::Pin_locations steps_read_pin_locations(const fs::path& file, const livehd::physical::Floorplan& fp) {
-  const auto                      text = livehd::file_utils::read_file(file.string()).value_or("");
-  std::string_view                in(text);
+  const auto text = livehd::file_utils::read_file(file.string()).value_or("");
+  std::string_view in(text);
   livehd::physical::Pin_locations out;
   for (auto n = steps_get(in); n > 0; --n) {
-    const auto  net = steps_get(in);
-    const auto& c   = fp.nets.at(net).connections.at(steps_get(in));
-    const auto  x   = std::bit_cast<double>(steps_get(in));
-    const auto  y   = std::bit_cast<double>(steps_get(in));
+    const auto net = steps_get(in);
+    const auto& c = fp.nets.at(net).connections.at(steps_get(in));
+    const auto x = std::bit_cast<double>(steps_get(in));
+    const auto y = std::bit_cast<double>(steps_get(in));
     out.emplace(livehd::Pin_label(c.instance, c.pin), std::pair{x, y});
   }
   return out;
@@ -195,8 +192,8 @@ void steps_write_verify(const fs::path& file, const std::vector<livehd::routing:
 }
 std::vector<livehd::routing::Verify_finding> steps_read_verify(const fs::path& file) {
   std::vector<livehd::routing::Verify_finding> out;
-  std::ifstream                                in(file);
-  std::string                                  line;
+  std::ifstream in(file);
+  std::string line;
   while (std::getline(in, line)) {
     std::vector<std::string> f = absl::StrSplit(line, '\t');
     if (f.size() != 7) {

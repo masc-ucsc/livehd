@@ -4,22 +4,22 @@
 
 #include <algorithm>
 #include <atomic>
-#include <functional>
 #include <cstdio>
 #include <format>
+#include <functional>
 #include <string>
 #include <string_view>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "attr_carry.hpp"
 #include "cell.hpp"
+#include "debug_env.hpp"
 #include "diag.hpp"
 #include "hhds/attrs/name.hpp"
-#include "attr_carry.hpp"
-#include "debug_env.hpp"
 #include "hlop/dlop.hpp"
-#include "latch_contract.hpp"
 #include "inline_sub.hpp"
+#include "latch_contract.hpp"
 #include "node_util.hpp"
 
 namespace livehd::fflop {
@@ -33,9 +33,7 @@ bool all_digits(std::string_view s) {
 }
 
 bool all_hex(std::string_view s) {
-  return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) {
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
-  });
+  return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); });
 }
 
 // "fflop_p3__k030111a6194fca52" -> "fflop_p3"; "file.fflop" -> "fflop".
@@ -55,7 +53,7 @@ bool contains_fluid(std::string_view s) {
     bool hit = true;
     for (size_t j = 0; j < key.size() && hit; ++j) {
       const char c = s[i + j];
-      hit          = (c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) == key[j];
+      hit = (c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) == key[j];
     }
     if (hit) {
       return true;
@@ -196,8 +194,8 @@ std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why, boo
       default             : return refuse(std::format("output '{}' is not a fluid flop port", p.name));
     }
   }
-  if (d.clk == hhds::Port_invalid || d.din_valid == hhds::Port_invalid || d.q_retry == hhds::Port_invalid
-      || d.q_valid == hhds::Port_invalid || d.din_retry == hhds::Port_invalid || d.din.empty() || d.q.empty()) {
+  if (d.clk == hhds::Port_invalid || d.din_valid == hhds::Port_invalid || d.q_retry == hhds::Port_invalid || d.q_valid == hhds::Port_invalid
+      || d.din_retry == hhds::Port_invalid || d.din.empty() || d.q.empty()) {
     return refuse("missing one of clk, din, dinValid, qRetry, q, qValid, dinRetry");
   }
   const auto by_pid = [](const auto& a, const auto& b) { return a.first < b.first; };
@@ -223,8 +221,8 @@ std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why, boo
   if (!body) {
     return refuse("no body");
   }
-  int  flops = 0;
-  bool subs  = false;
+  int flops = 0;
+  bool subs = false;
   for (auto n : body->body().nodes()) {
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Flop) {
@@ -272,12 +270,11 @@ namespace {
 // the def to the pin carrying it: qValid, dinRetry, and each q leaf (MSB leaf
 // first), a slice of the cell's bus when q is a tuple held in leaves.
 struct Cell_outs {
-  hhds::Node_class                                    node;
+  hhds::Node_class node;
   absl::flat_hash_map<hhds::Port_id, hhds::Pin_class> out;
 };
 
-Cell_outs make_cell(hhds::Graph& g, const Def_ports& d, const std::function<hhds::Pin_class(hhds::Port_id)>& drv_of,
-                    const std::string& name) {
+Cell_outs make_cell(hhds::Graph& g, const Def_ports& d, const std::function<hhds::Pin_class(hhds::Port_id)>& drv_of, const std::string& name) {
   auto f = gu::create_typed_node(g, Ntype_op::Fflop);
   if (!name.empty()) {
     f.attr(hhds::attrs::name).set(name);
@@ -298,7 +295,7 @@ Cell_outs make_cell(hhds::Graph& g, const Def_ports& d, const std::function<hhds
   if (d.din.size() == 1) {
     hook(d.din.front().first, "din");
   } else {
-    auto          cat  = gu::create_typed_node(g, Ntype_op::Concat);
+    auto cat = gu::create_typed_node(g, Ntype_op::Concat);
     hhds::Port_id lane = 0;
     for (const auto& [pid, b] : d.din) {
       auto dr = drv_of(pid);
@@ -308,7 +305,7 @@ Cell_outs make_cell(hhds::Graph& g, const Def_ports& d, const std::function<hhds
     }
     drv0(cat, static_cast<int32_t>(d.bits)).connect_sink(gu::setup_sink_by_name(f, "din"));
   }
-  auto q  = f.create_driver_pin(q_pid);
+  auto q = f.create_driver_pin(q_pid);
   auto qv = f.create_driver_pin(qvalid_pid);
   auto dr = f.create_driver_pin(dinretry_pid);
   gu::set_bits(q, static_cast<int32_t>(d.bits));
@@ -318,9 +315,9 @@ Cell_outs make_cell(hhds::Graph& g, const Def_ports& d, const std::function<hhds
   gu::set_bits(dr, 1);
   gu::set_unsign(dr);
   Cell_outs c{f, {}};
-  c.out[d.q_valid]   = qv;
+  c.out[d.q_valid] = qv;
   c.out[d.din_retry] = dr;
-  int hi             = static_cast<int>(d.bits);
+  int hi = static_cast<int>(d.bits);
   for (const auto& [pid, b] : d.q) {
     const int lo = hi - static_cast<int>(b);
     if (d.q.size() == 1) {
@@ -397,16 +394,16 @@ bool latch_pair_slave(const hhds::Node_class& n) {
 // samples away from the posedge.
 absl::flat_hash_set<hhds::Port_id> phase_read_inputs(hhds::GraphIO& io) {
   absl::flat_hash_set<hhds::Port_id> out;
-  auto                               body = flat_body(io);
+  auto body = flat_body(io);
   if (!body) {
     return out;
   }
   const auto clock_pid = Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin");
   for (const auto& decl : io.get_input_pin_decls()) {
-    auto                                   in = body->get_input_pin(decl.name);
-    std::vector<hhds::Pin_class>           work;
+    auto in = body->get_input_pin(decl.name);
+    std::vector<hhds::Pin_class> work;
     absl::flat_hash_set<hhds::Class_index> seen;
-    bool                                   hit = false;
+    bool hit = false;
     for (const auto& e : in.out_edges()) {
       work.push_back(e.sink);
     }
@@ -416,7 +413,7 @@ absl::flat_hash_set<hhds::Port_id> phase_read_inputs(hhds::GraphIO& io) {
       if (gu::is_graph_output_pin(s)) {
         continue;
       }
-      auto       n  = s.get_master_node();
+      auto n = s.get_master_node();
       const auto op = gu::type_op_of(n);
       if (op == Ntype_op::Flop) {
         hit = s.get_port_id() != clock_pid && commit_edge(n) != 1;
@@ -478,9 +475,9 @@ bool clock_uninverted(const hhds::Node_class& n, const std::vector<hhds::Node_cl
 }
 
 struct Stable_walk {
-  absl::flat_hash_set<hhds::Class_index>       reset_pins;  // top-level reset nets
-  absl::flat_hash_map<hhds::Class_index, bool> memo;        // top-level pins only
-  int                                          budget = 50000;
+  absl::flat_hash_set<hhds::Class_index> reset_pins;  // top-level reset nets
+  absl::flat_hash_map<hhds::Class_index, bool> memo;  // top-level pins only
+  int budget = 50000;
 
   bool pin(const hhds::Pin_class& p, std::vector<hhds::Node_class>& stack) {
     if (--budget < 0) {
@@ -512,7 +509,7 @@ struct Stable_walk {
         stack.push_back(inst);
       }
     } else {
-      auto       n  = p.get_master_node();
+      auto n = p.get_master_node();
       const auto op = gu::type_op_of(n);
       if (op == Ntype_op::Flop) {
         ok = commit_edge(n) == 1 && clock_uninverted(n, stack);
@@ -521,7 +518,7 @@ struct Stable_walk {
       } else if (op == Ntype_op::Fflop) {
         ok = true;
       } else if (op == Ntype_op::Sub) {
-        auto io   = n.get_subnode_io();
+        auto io = n.get_subnode_io();
         auto body = io ? flat_body(*io) : nullptr;
         if (body && stack.size() < 4) {
           for (const auto& decl : io->get_output_pin_decls()) {
@@ -570,17 +567,16 @@ bool posedge_sourced(const hhds::Node_class& inst, const Def_ports& d, Stable_wa
   return true;
 }
 
-int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bool(const std::string&)>* keep = nullptr,
-                  bool warn = true) {
+int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bool(const std::string&)>* keep = nullptr, bool warn = true) {
   flat_body_reset();
   absl::flat_hash_map<hhds::Gid, std::optional<Def_ports>> cache;
-  absl::flat_hash_map<hhds::Gid, Def_ports>                fresh_ports;  // ports of every candidate def, verified or not
-  absl::flat_hash_map<hhds::Gid, std::pair<std::string, std::string>> refused;   // def -> (name, why)
-  absl::flat_hash_set<hhds::Gid>                                      accepted;  // refused with clear honored, accepted with it tied off
-  absl::flat_hash_set<hhds::Gid>                                      phase_defs;  // latch / negedge bodies: checked per instance
-  std::vector<std::pair<hhds::Node_class, Def_ports>>                 phase_pending;
-  std::vector<std::pair<std::string, std::string>>                    phase_refused;  // instance -> why
-  std::vector<std::pair<hhds::Node_class, Def_ports>>      todo;  // by value: the cache rehashes
+  absl::flat_hash_map<hhds::Gid, Def_ports> fresh_ports;                        // ports of every candidate def, verified or not
+  absl::flat_hash_map<hhds::Gid, std::pair<std::string, std::string>> refused;  // def -> (name, why)
+  absl::flat_hash_set<hhds::Gid> accepted;                                      // refused with clear honored, accepted with it tied off
+  absl::flat_hash_set<hhds::Gid> phase_defs;                                    // latch / negedge bodies: checked per instance
+  std::vector<std::pair<hhds::Node_class, Def_ports>> phase_pending;
+  std::vector<std::pair<std::string, std::string>> phase_refused;  // instance -> why
+  std::vector<std::pair<hhds::Node_class, Def_ports>> todo;        // by value: the cache rehashes
   for (auto n : g.body().nodes()) {
     if (gu::type_op_of(n) != Ntype_op::Sub) {
       continue;
@@ -590,15 +586,15 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
       continue;
     }
     const auto family = def_family(io->get_name());
-    const bool named  = verify != nullptr && gu::has_name(n) && contains_fluid(gu::node_name_of(n));
+    const bool named = verify != nullptr && gu::has_name(n) && contains_fluid(gu::node_name_of(n));
     if (family.empty() && !named) {
       continue;
     }
     auto [it, fresh] = cache.try_emplace(io->get_gid());
     if (fresh) {
       std::string why;
-      it->second         = fluid_flop_def(*io, &why, verify != nullptr);
-      const bool ports   = it->second.has_value();
+      it->second = fluid_flop_def(*io, &why, verify != nullptr);
+      const bool ports = it->second.has_value();
       if (!ports && livehd::debug::env<"LHD_FFLOP_VERIFY_LOG">() != nullptr) {
         std::fprintf(stderr, "fflop candidate %s: %s\n", std::string(io->get_name()).c_str(), why.c_str());
       }
@@ -626,7 +622,7 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
     if (it->second) {
       todo.emplace_back(n, *it->second);
     } else if (verify != nullptr && phase_defs.contains(io->get_gid())) {
-      auto d          = fresh_ports.at(io->get_gid());
+      auto d = fresh_ports.at(io->get_gid());
       d.registered_io = true;
       phase_pending.emplace_back(n, d);
     } else if (verify != nullptr && fresh_ports.contains(io->get_gid())) {
@@ -638,11 +634,11 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
       for (auto sink : n.inp_sorted_pins()) {
         if (sink.get_port_id() == d.clear) {
           const auto dr = sink.get_driver_pin();
-          tied          = dr.is_invalid() || (dr.is_const() && gu::const_of(dr).is_known_zero());
+          tied = dr.is_invalid() || (dr.is_const() && gu::const_of(dr).is_known_zero());
         }
       }
       if (tied && d.clear != hhds::Port_invalid) {
-        auto noclear  = d;
+        auto noclear = d;
         noclear.clear = hhds::Port_invalid;
         std::string why2;
         if ((*verify)(*io, noclear, &why2)) {
@@ -667,8 +663,8 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
       }
     }
     for (const auto& [inst, d] : phase_pending) {
-      auto        io   = inst.get_subnode_io();
-      const auto  who  = gu::has_name(inst) ? std::string{gu::node_name_of(inst)} : std::string{io->get_name()};
+      auto io = inst.get_subnode_io();
+      const auto who = gu::has_name(inst) ? std::string{gu::node_name_of(inst)} : std::string{io->get_name()};
       std::string why2;
       if (!posedge_sourced(inst, d, walk)) {
         why2 = "a latch or negedge retry stage with an input sampled away from the posedge that does not come from a posedge flop or a fluid flop";
@@ -708,8 +704,8 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
       iname = std::string{gu::node_name_of(inst)};
       if (auto io = inst.get_subnode_io(); io && def_family(io->get_name()) == "fstage") {
         const auto pre = std::format("u_{}_", entity_of(io->get_name()));
-        if (const auto us = iname.rfind('_'); iname.starts_with(pre) && us != std::string::npos && us > pre.size()
-                                              && all_digits(std::string_view{iname}.substr(us + 1))) {
+        if (const auto us = iname.rfind('_');
+            iname.starts_with(pre) && us != std::string::npos && us > pre.size() && all_digits(std::string_view{iname}.substr(us + 1))) {
           iname = iname.substr(pre.size(), us - pre.size());
         }
       }
@@ -718,7 +714,7 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
       continue;
     }
     ++collapsed;
-    auto                                                     cell = make_cell(g, d, drv_of, iname);
+    auto cell = make_cell(g, d, drv_of, iname);
     std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> rewires;
     for (auto out : inst.out_sorted_pins()) {
       auto src = cell.out.find(out.get_port_id());
@@ -771,8 +767,7 @@ namespace {
 // `core(g, drv_of)` builds, which returns the pin of each output port.
 std::shared_ptr<hhds::Graph> shell_graph(
     hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d, std::string_view tag,
-    const std::function<absl::flat_hash_map<hhds::Port_id, hhds::Pin_class>(hhds::Graph&, const std::function<hhds::Pin_class(hhds::Port_id)>&)>&
-        core) {
+    const std::function<absl::flat_hash_map<hhds::Port_id, hhds::Pin_class>(hhds::Graph&, const std::function<hhds::Pin_class(hhds::Port_id)>&)>& core) {
   static std::atomic<uint64_t> seq{0};
   auto io = lib.create_io(std::format("__fflop_{}_{}_{}", tag, entity_of(model.get_name()), seq.fetch_add(1)));
   for (const auto& p : model.get_input_pin_decls()) {
@@ -789,9 +784,9 @@ std::shared_ptr<hhds::Graph> shell_graph(
     }
     io->set_unsign(p.name, p.unsign);
   }
-  auto                                              g = io->create_graph();
+  auto g = io->create_graph();
   absl::flat_hash_map<hhds::Port_id, std::string> in_name;
-  absl::flat_hash_map<hhds::Port_id, uint32_t>    in_bits;
+  absl::flat_hash_map<hhds::Port_id, uint32_t> in_bits;
   for (const auto& p : model.get_input_pin_decls()) {
     in_name[p.port_id] = p.name;
     in_bits[p.port_id] = p.bits;
@@ -840,7 +835,6 @@ std::shared_ptr<hhds::Graph> shell_graph(
   return g;
 }
 
-
 // In a registered shell (d.registered_io) every input of the candidate, reset
 // included, comes from a posedge register, so within one clock period only the
 // clock moves. A negedge flop N then becomes a posedge flop holding, after edge
@@ -856,7 +850,7 @@ std::shared_ptr<hhds::Graph> shell_graph(
 // no polarity, the clock straight from `clk`.
 void make_posedge_flop(const hhds::Node_class& n, const hhds::Pin_class& clk, bool was_latch) {
   const auto posclk_pid = Ntype::get_sink_pid(Ntype_op::Flop, "posclk");
-  const auto clock_pid  = Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin");
+  const auto clock_pid = Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin");
   const auto enable_pid = Ntype::get_sink_pid(Ntype_op::Flop, "enable");
   for (auto sink : n.inp_pins_snapshot()) {
     const auto pid = sink.get_port_id();
@@ -908,7 +902,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
         auto m = gu::create_typed_node(g, Ntype_op::Mux);
         rst.connect_sink(gu::setup_sink_pid(m, 0));
         const auto negr = gu::get_driver_of_sink_name(l, "negreset");
-        const bool low  = negr.is_const() && !negr.is_known_false();
+        const bool low = negr.is_const() && !negr.is_known_false();
         (low ? rv : v).connect_sink(gu::setup_sink_pid(m, 1));
         (low ? v : rv).connect_sink(gu::setup_sink_pid(m, 2));
         auto o = m.create_driver_pin(0);
@@ -918,9 +912,9 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
       return v;
     };
     for (const auto& h : highs) {
-      const auto d  = gu::get_driver_of_sink_name(h, "din");
+      const auto d = gu::get_driver_of_sink_name(h, "din");
       const bool ok = !d.is_invalid() && low_set.contains(d.get_master_node().get_class_index());
-      int        readers = 0;
+      int readers = 0;
       if (ok) {
         for (const auto& e : d.out_edges()) {
           (void)e;
@@ -932,7 +926,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
         return false;
       }
       const auto master = d.get_master_node();
-      const auto v      = open_value(master);
+      const auto v = open_value(master);
       for (auto sink : h.inp_pins_snapshot()) {
         if (sink.get_port_id() == Ntype::get_sink_pid(Ntype_op::Flop, "din")) {
           sink.del_sink();
@@ -948,9 +942,9 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
         continue;
       }
       // Every reader, through logic, must be a negedge flop's data pin.
-      std::vector<hhds::Pin_class>           work;
+      std::vector<hhds::Pin_class> work;
       absl::flat_hash_set<hhds::Class_index> seen;
-      bool                                   ok = true;
+      bool ok = true;
       for (const auto& e : l.get_driver_pin(0).out_edges()) {
         work.push_back(e.sink);
       }
@@ -961,7 +955,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
           ok = false;
           break;
         }
-        auto       n  = s.get_master_node();
+        auto n = s.get_master_node();
         const auto op = gu::type_op_of(n);
         if (op == Ntype_op::Flop) {
           ok = s.get_port_id() != clock_pid && commit_edge(n, clk) == 0;
@@ -990,7 +984,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
       }
     }
   }
-  std::vector<hhds::Node_class>                           neg;
+  std::vector<hhds::Node_class> neg;
   absl::flat_hash_map<hhds::Class_index, hhds::Node_class> pos_of_q;  // posedge flop Q pin -> flop
   for (auto n : g.body().nodes()) {
     if (gu::type_op_of(n) != Ntype_op::Flop) {
@@ -1014,8 +1008,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
   if (neg.empty()) {
     return true;
   }
-  const auto mux = [&](const hhds::Pin_class& like, const hhds::Pin_class& sel, const hhds::Pin_class& if0,
-                       const hhds::Pin_class& if1) {
+  const auto mux = [&](const hhds::Pin_class& like, const hhds::Pin_class& sel, const hhds::Pin_class& if0, const hhds::Pin_class& if1) {
     auto m = gu::create_typed_node(g, Ntype_op::Mux);
     sel.connect_sink(gu::setup_sink_pid(m, 0));
     if0.connect_sink(gu::setup_sink_pid(m, 1));
@@ -1031,7 +1024,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
   };
   // A flop's next value from its own controls (current-state terms).
   const auto next_of = [&](const hhds::Node_class& f) {
-    const auto      q = f.get_driver_pin(0);
+    const auto q = f.get_driver_pin(0);
     hhds::Pin_class v = gu::get_driver_of_sink_name(f, "din");
     if (v.is_invalid()) {
       v = q;
@@ -1045,7 +1038,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
         rv = make_const(g, 0);
       }
       const auto negr = gu::get_driver_of_sink_name(f, "negreset");
-      v               = (negr.is_const() && !negr.is_known_false()) ? mux(q, rst, rv, v) : mux(q, rst, v, rv);
+      v = (negr.is_const() && !negr.is_known_false()) ? mux(q, rst, rv, v) : mux(q, rst, v, rv);
     }
     return v;
   };
@@ -1058,7 +1051,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
     neg_q.insert(n.get_driver_pin(0).get_class_index());
   }
   const auto reads_negedge = [&](const hhds::Pin_class& root) {
-    std::vector<hhds::Pin_class>           work{root};
+    std::vector<hhds::Pin_class> work{root};
     absl::flat_hash_set<hhds::Class_index> seen;
     while (!work.empty()) {
       auto p = work.back();
@@ -1082,10 +1075,10 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
     return false;
   };
   absl::flat_hash_map<hhds::Class_index, hhds::Pin_class> pure_value;  // pure negedge Q pin -> its expression
-  std::vector<hhds::Node_class>                           kept;
+  std::vector<hhds::Node_class> kept;
   for (const auto& n : neg) {
-    const auto en   = gu::get_driver_of_sink_name(n, "enable");
-    bool       pure = en.is_invalid() || (en.is_const() && en.is_known_true());
+    const auto en = gu::get_driver_of_sink_name(n, "enable");
+    bool pure = en.is_invalid() || (en.is_const() && en.is_known_true());
     for (const char* pin : {"din", "reset_pin", "initial"}) {
       if (pure) {
         if (auto drv = gu::get_driver_of_sink_name(n, pin); !drv.is_invalid() && reads_negedge(drv)) {
@@ -1097,7 +1090,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
       kept.push_back(n);
       continue;
     }
-    const auto      q = n.get_driver_pin(0);
+    const auto q = n.get_driver_pin(0);
     hhds::Pin_class v = gu::get_driver_of_sink_name(n, "din");
     if (const auto rst = gu::get_driver_of_sink_name(n, "reset_pin"); !rst.is_invalid()) {
       auto rv = gu::get_driver_of_sink_name(n, "initial");
@@ -1105,13 +1098,13 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
         rv = make_const(g, 0);
       }
       const auto negr = gu::get_driver_of_sink_name(n, "negreset");
-      v               = (negr.is_const() && !negr.is_known_false()) ? mux(q, rst, rv, v) : mux(q, rst, v, rv);
+      v = (negr.is_const() && !negr.is_known_false()) ? mux(q, rst, rv, v) : mux(q, rst, v, rv);
     }
     pure_value.emplace(q.get_class_index(), v);
   }
   absl::flat_hash_map<hhds::Class_index, hhds::Pin_class> next_q;
-  absl::flat_hash_map<hhds::Class_index, bool>            dep;
-  std::function<bool(const hhds::Pin_class&)>             depends = [&](const hhds::Pin_class& p) -> bool {
+  absl::flat_hash_map<hhds::Class_index, bool> dep;
+  std::function<bool(const hhds::Pin_class&)> depends = [&](const hhds::Pin_class& p) -> bool {
     if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
       return false;
     }
@@ -1126,7 +1119,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
       return it->second;
     }
     dep[n.get_class_index()] = false;
-    bool d                   = false;
+    bool d = false;
     for (auto sink : n.inp_sorted_pins()) {
       for (const auto& drv : sink.get_driver_pins()) {
         d = depends(drv) || d;
@@ -1136,7 +1129,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
     return d;
   };
   absl::flat_hash_map<hhds::Class_index, hhds::Node_class> clone_of;
-  std::function<hhds::Pin_class(const hhds::Pin_class&)>   rebuild = [&](const hhds::Pin_class& p) -> hhds::Pin_class {
+  std::function<hhds::Pin_class(const hhds::Pin_class&)> rebuild = [&](const hhds::Pin_class& p) -> hhds::Pin_class {
     if (auto it = pure_value.find(p.get_class_index()); it != pure_value.end()) {
       return it->second;  // the value from the previous fall: current-state terms
     }
@@ -1150,7 +1143,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
     if (!depends(p)) {
       return p;
     }
-    const auto       n = p.get_master_node();
+    const auto n = p.get_master_node();
     hhds::Node_class neo;
     if (auto c = clone_of.find(n.get_class_index()); c != clone_of.end()) {
       neo = c->second;
@@ -1179,8 +1172,8 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
   // Rebuild every negedge control first (from the untouched graph), then swap.
   struct Swap {
     hhds::Node_class n;
-    std::string      pin;
-    hhds::Pin_class  drv;
+    std::string pin;
+    hhds::Pin_class drv;
   };
   std::vector<Swap> swaps;
   for (const auto& n : kept) {
@@ -1207,8 +1200,8 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
   // Pure flops: every remaining reader moves to the expression; the flop is
   // left without readers (unobservable, skipped by the encoder).
   for (const auto& n : neg) {
-    const auto q  = n.get_driver_pin(0);
-    auto       it = pure_value.find(q.get_class_index());
+    const auto q = n.get_driver_pin(0);
+    auto it = pure_value.find(q.get_class_index());
     if (it == pure_value.end()) {
       continue;
     }
@@ -1232,20 +1225,18 @@ bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::
 }  // namespace
 
 std::shared_ptr<hhds::Graph> reference_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d) {
-  auto g = shell_graph(lib, model, d, "ref", [&](hhds::Graph& gg, const std::function<hhds::Pin_class(hhds::Port_id)>& drv_of) {
-    return make_cell(gg, d, drv_of, "u").out;
-  });
+  auto g = shell_graph(lib, model, d, "ref",
+                       [&](hhds::Graph& gg, const std::function<hhds::Pin_class(hhds::Port_id)>& drv_of) { return make_cell(gg, d, drv_of, "u").out; });
   expand(*g);
   return g;
 }
 
-std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d,
-                                             hhds::Graph* def, std::string* why) {
+std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d, hhds::Graph* def, std::string* why) {
   // A body that holds instances (a netlist of library cells, a nested module)
   // is flattened in its OWN library first: an instance cloned into another
   // library loses its def. The flat copy (no instances left) is then the def.
   std::shared_ptr<hhds::Graph> own;
-  hhds::GraphLibrary*          dlib = model.get_library();
+  hhds::GraphLibrary* dlib = model.get_library();
   if (dlib != nullptr && dlib != &lib) {
     bool has_sub = false;
     for (auto n : def->body().nodes()) {
@@ -1260,7 +1251,7 @@ std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::Grap
     }
   }
   struct Drop_own {
-    hhds::GraphLibrary*           dlib;
+    hhds::GraphLibrary* dlib;
     std::shared_ptr<hhds::Graph>* own;
     ~Drop_own() {
       if (*own) {
@@ -1324,12 +1315,12 @@ std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::Grap
     // The copy lives in `lib`, so a cloned instance's def is looked up by gid:
     // in the design def's own library (a nested module), else as a cell model.
     std::vector<std::pair<hhds::Node_class, hhds::Graph*>> subs;
-    std::vector<bool>                                      cells;
+    std::vector<bool> cells;
     for (auto n : g->body().nodes()) {
       if (gu::type_op_of(n) != Ntype_op::Sub) {
         continue;  // a state-holding cell (subnode_loop) is inlined too: its flop is what the check reads
       }
-      const auto   sgid = n.get_subnode_gid();
+      const auto sgid = n.get_subnode_gid();
       hhds::Graph* body = nullptr;
       if (auto sio = n.get_subnode_io(); sio && sio->get_graph()) {
         body = sio->get_graph().get();
@@ -1367,7 +1358,7 @@ std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::Grap
     }
   }
   if (d.registered_io) {
-    std::string     w;
+    std::string w;
     hhds::Pin_class clk;
     for (const auto& p : model.get_input_pin_decls()) {
       if (p.port_id == d.clk) {
@@ -1419,8 +1410,8 @@ int expand(hhds::Graph& g) {
     auto clk = pin("clock_pin");
     auto rst = pin("reset_pin");
     auto clr = pin("flush");
-    auto v   = pin("valid");
-    auto st  = pin("stop");
+    auto v = pin("valid");
+    auto st = pin("stop");
     if (v.is_invalid()) {
       v = make_const(g, 0);
     }
@@ -1441,17 +1432,17 @@ int expand(hhds::Graph& g) {
     }
     const std::string n = gu::has_name(f) ? std::string{gu::node_name_of(f)} : std::format("fflop{}", f.get_debug_nid());
 
-    auto sv  = make_flop(g, n + ".shadowValid", 1);
-    auto qv  = make_flop(g, n + ".priv_qValidla2", 1);
-    auto sq  = make_flop(g, n + ".shadowq", bits);
-    auto q   = make_flop(g, n + ".q", bits);
+    auto sv = make_flop(g, n + ".shadowValid", 1);
+    auto qv = make_flop(g, n + ".priv_qValidla2", 1);
+    auto sq = make_flop(g, n + ".shadowq", bits);
+    auto q = make_flop(g, n + ".q", bits);
     auto svq = sv.create_driver_pin(0);
     auto qvq = qv.create_driver_pin(0);
     auto sqq = sq.create_driver_pin(0);
-    auto qq  = q.create_driver_pin(0);
+    auto qq = q.create_driver_pin(0);
 
-    auto            c1 = gate(g, Ntype_op::And, {qvq, st});
-    auto            c2 = gate(g, Ntype_op::Or, {v, svq});
+    auto c1 = gate(g, Ntype_op::And, {qvq, st});
+    auto c2 = gate(g, Ntype_op::Or, {v, svq});
     // !(reset | flush): the valids empty under either (no reset pin, as the
     // Verilog fflop compiles).
     hhds::Pin_class keep;
@@ -1491,7 +1482,7 @@ int expand(hhds::Graph& g) {
 
     std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> rewires;
     for (auto out : f.out_sorted_pins()) {
-      const auto      pid = out.get_port_id();
+      const auto pid = out.get_port_id();
       hhds::Pin_class src = pid == q_pid ? qq : pid == qvalid_pid ? qvq : pid == dinretry_pid ? dinretry : hhds::Pin_class{};
       if (src.is_invalid()) {
         continue;

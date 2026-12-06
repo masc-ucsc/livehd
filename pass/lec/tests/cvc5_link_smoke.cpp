@@ -29,11 +29,11 @@ TEST(Cvc5Link, IndependentCadicalCopies) {
   EXPECT_EQ(ccadical_solve(abc), 10);
 
   TermManager tm;
-  Solver      solver(tm);
+  Solver solver(tm);
   solver.setLogic("QF_BV");
   Sort bv8 = tm.mkBitVectorSort(8);
-  Term x   = tm.mkConst(bv8, "x");
-  Term y   = tm.mkConst(bv8, "y");
+  Term x = tm.mkConst(bv8, "x");
+  Term y = tm.mkConst(bv8, "y");
   solver.assertFormula(tm.mkTerm(Kind::BITVECTOR_ULT, {x, y}));
   EXPECT_TRUE(solver.checkSat().isSat());
 
@@ -46,11 +46,11 @@ TEST(Cvc5Link, IndependentCadicalCopies) {
 // A satisfiable bit-vector query: exists x:bv8 . x == 1.
 TEST(Cvc5Link, BitVectorSat) {
   TermManager tm;
-  Solver      solver(tm);
+  Solver solver(tm);
   solver.setLogic("QF_ABV");
 
   Sort bv8 = tm.mkBitVectorSort(8);
-  Term x   = tm.mkConst(bv8, "x");
+  Term x = tm.mkConst(bv8, "x");
   Term one = tm.mkBitVector(8, 1);
   solver.assertFormula(tm.mkTerm(Kind::EQUAL, {x, one}));
 
@@ -61,11 +61,11 @@ TEST(Cvc5Link, BitVectorSat) {
 // An unsatisfiable bit-vector query: x == 1 AND x == 2 (mod 2^8).
 TEST(Cvc5Link, BitVectorUnsat) {
   TermManager tm;
-  Solver      solver(tm);
+  Solver solver(tm);
   solver.setLogic("QF_ABV");
 
   Sort bv8 = tm.mkBitVectorSort(8);
-  Term x   = tm.mkConst(bv8, "x");
+  Term x = tm.mkConst(bv8, "x");
   solver.assertFormula(tm.mkTerm(Kind::EQUAL, {x, tm.mkBitVector(8, 1)}));
   solver.assertFormula(tm.mkTerm(Kind::EQUAL, {x, tm.mkBitVector(8, 2)}));
 
@@ -76,15 +76,15 @@ TEST(Cvc5Link, BitVectorUnsat) {
 // Exercise the array theory (the "A" in QF_ABV): store-then-select round-trips.
 TEST(Cvc5Link, ArraySelectStore) {
   TermManager tm;
-  Solver      solver(tm);
+  Solver solver(tm);
   solver.setLogic("QF_ABV");
 
-  Sort bv8     = tm.mkBitVectorSort(8);
-  Sort arr     = tm.mkArraySort(bv8, bv8);
-  Term a       = tm.mkConst(arr, "a");
-  Term idx     = tm.mkConst(bv8, "i");
-  Term val     = tm.mkConst(bv8, "v");
-  Term stored  = tm.mkTerm(Kind::STORE, {a, idx, val});
+  Sort bv8 = tm.mkBitVectorSort(8);
+  Sort arr = tm.mkArraySort(bv8, bv8);
+  Term a = tm.mkConst(arr, "a");
+  Term idx = tm.mkConst(bv8, "i");
+  Term val = tm.mkConst(bv8, "v");
+  Term stored = tm.mkTerm(Kind::STORE, {a, idx, val});
   Term fetched = tm.mkTerm(Kind::SELECT, {stored, idx});
   // select(store(a,i,v), i) must equal v -- assert the negation is unsat.
   solver.assertFormula(tm.mkTerm(Kind::DISTINCT, {fetched, val}));
@@ -101,7 +101,7 @@ TEST(Cvc5Link, SourceBuildOptionalBackends) {
   kissat_add(abc.get(), 0);
   for (const auto backend : {"kissat", "cryptominisat"}) {
     TermManager tm;
-    Solver      solver(tm);
+    Solver solver(tm);
     solver.setLogic("QF_BV");
     solver.setOption("incremental", "false");
     solver.setOption("bitblast", "eager");

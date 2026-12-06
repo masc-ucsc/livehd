@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
 #include <cstdio>
 #include <format>
@@ -40,8 +40,8 @@ std::string json_escape(std::string_view text) { return livehd::json_util::escap
 // capped so one option stays one line; `lhd describe pass.flag` has the
 // full text.
 std::string brief_help(std::string_view help) {
-  auto             cut = help.find(". ");
-  std::string      out{cut == std::string_view::npos ? help : help.substr(0, cut)};
+  auto cut = help.find(". ");
+  std::string out{cut == std::string_view::npos ? help : help.substr(0, cut)};
   constexpr size_t kMax = 108;
   if (out.size() > kMax) {
     out.resize(kMax);
@@ -60,14 +60,14 @@ std::string brief_help(std::string_view help) {
 void print_wrapped(std::string_view text, size_t width, std::string_view indent) {
   size_t seg_start = 0;
   while (true) {
-    auto nl  = text.find('\n', seg_start);
+    auto nl = text.find('\n', seg_start);
     auto seg = text.substr(seg_start, nl == std::string_view::npos ? std::string_view::npos : nl - seg_start);
 
     if (seg.empty()) {
       std::print("\n");  // a blank line in the source stays a blank line
     } else {
       std::string line;
-      size_t      pos = 0;
+      size_t pos = 0;
       while (pos < seg.size()) {
         auto next = seg.find(' ', pos);
         auto word = seg.substr(pos, next == std::string_view::npos ? std::string_view::npos : next - pos);
@@ -101,7 +101,7 @@ void print_wrapped(std::string_view text, size_t width, std::string_view indent)
 // help` line each) on a terminal, the usual JSON line when piped/captured.
 int list_options(const Options& opts) {
   std::string filter = opts.files.size() > 1 ? opts.files[1] : "";
-  std::regex  re;
+  std::regex re;
   if (!filter.empty()) {
     try {
       re = std::regex{filter};
@@ -111,7 +111,7 @@ int list_options(const Options& opts) {
     }
   }
 
-  const auto                     all = list_set_options();
+  const auto all = list_set_options();
   std::vector<const Set_option*> sel;
   for (const auto& o : all) {
     if (filter.empty() || std::regex_search(o.name, re)) {
@@ -125,11 +125,8 @@ int list_options(const Options& opts) {
       if (items.size() > 1) {
         items += ',';
       }
-      items += std::format(R"json({{"name":"{}","method":"{}","default":"{}","help":"{}"}})json",
-                           json_escape(o->name),
-                           json_escape(o->method),
-                           json_escape(o->default_value),
-                           json_escape(o->help));
+      items += std::format(R"json({{"name":"{}","method":"{}","default":"{}","help":"{}"}})json", json_escape(o->name), json_escape(o->method),
+                           json_escape(o->default_value), json_escape(o->help));
     }
     items += "]";
     print_json_line(std::format(R"json({{"schema_version":1,"pattern":"options","items":{}}})json", items));
@@ -165,12 +162,8 @@ int describe_option(const Options& opts, const std::string& name) {
       continue;
     }
     if (opts.diag_fmt == Diag_fmt::jsonl) {
-      print_json_line(
-          std::format(R"json({{"schema_version":1,"name":"{}","kind":"option","method":"{}","default":"{}","help":"{}"}})json",
-                      json_escape(o.name),
-                      json_escape(o.method),
-                      json_escape(o.default_value),
-                      json_escape(o.help)));
+      print_json_line(std::format(R"json({{"schema_version":1,"name":"{}","kind":"option","method":"{}","default":"{}","help":"{}"}})json", json_escape(o.name),
+                                  json_escape(o.method), json_escape(o.default_value), json_escape(o.help)));
     } else if (o.default_value.empty()) {
       std::print("{}   (no default; a --set/--config flag of {})\n\n", o.name, o.method);
       print_wrapped(o.help, 92, "  ");
@@ -197,11 +190,7 @@ int describe_option(const Options& opts, const std::string& name) {
           return 1;
         }
       }
-      std::print(stderr,
-                 "lhd describe: unknown option '{}' (`lhd list options {}\\..*` shows what {} accepts)\n",
-                 name,
-                 prefix,
-                 prefix);
+      std::print(stderr, "lhd describe: unknown option '{}' (`lhd list options {}\\..*` shows what {} accepts)\n", name, prefix, prefix);
       return 1;
     }
   }
@@ -222,9 +211,8 @@ int list_log_channels(const Options& opts) {
       items += std::format("\"{}\"", json_escape(c));
     }
     items += "]";
-    print_json_line(std::format(
-        R"json({{"schema_version":1,"pattern":"log-channels","levels":["off","error","warn","info","debug","trace"],"items":{}}})json",
-        items));
+    print_json_line(
+        std::format(R"json({{"schema_version":1,"pattern":"log-channels","levels":["off","error","warn","info","debug","trace"],"items":{}}})json", items));
     return 0;
   }
   std::print("log channels ( --set <channel>.log=off|error|warn|info|debug|trace; off by default ):\n");
@@ -260,47 +248,44 @@ int list_command(const Options& opts) {
     print_json_line(std::format(R"json({{"schema_version":1,"pattern":"error-classes","items":{}}})json", kErrorClasses));
     return 0;
   }
-  std::print(stderr,
-             "lhd list: unknown pattern '{}' (try: steps, emit-kinds, error-classes, options [REGEX], log-channels)\n",
-             pattern);
+  std::print(stderr, "lhd list: unknown pattern '{}' (try: steps, emit-kinds, error-classes, options [REGEX], log-channels)\n", pattern);
   return 1;
 }
 
 struct Help_arg {
-  std::string              name;
-  std::string              syntax;
-  std::string              type;
-  std::string              help;
-  bool                     required   = false;
-  bool                     positional = false;
-  bool                     repeatable = false;
+  std::string name;
+  std::string syntax;
+  std::string type;
+  std::string help;
+  bool required = false;
+  bool positional = false;
+  bool repeatable = false;
   std::vector<std::string> aliases;
 };
 
 struct Help_doc {
-  std::string                                      name;
-  std::string                                      summary;
-  std::string                                      usage;
-  std::vector<std::string>                         details;
-  std::vector<Help_arg>                            args;
+  std::string name;
+  std::string summary;
+  std::string usage;
+  std::vector<std::string> details;
+  std::vector<Help_arg> args;
   std::vector<std::pair<std::string, std::string>> subcommands;
-  std::vector<std::string>                         examples;
-  std::vector<std::string>                         inputs;
-  std::vector<std::string>                         outputs;
-  bool                                             leaf = true;
+  std::vector<std::string> examples;
+  std::vector<std::string> inputs;
+  std::vector<std::string> outputs;
+  bool leaf = true;
 };
 
 Help_arg help_positional(std::string name, std::string type, std::string help, bool required = true, bool repeatable = false) {
   return Help_arg{std::move(name), "", std::move(type), std::move(help), required, true, repeatable, {}};
 }
 
-Help_arg help_flag(std::string name, std::string syntax, std::string type, std::string help,
-                   std::vector<std::string> aliases = {}) {
+Help_arg help_flag(std::string name, std::string syntax, std::string type, std::string help, std::vector<std::string> aliases = {}) {
   return Help_arg{std::move(name), std::move(syntax), std::move(type), std::move(help), false, false, false, std::move(aliases)};
 }
 
 Help_arg help_repeatable_flag(std::string name, std::string syntax, std::string type, std::string help) {
-  auto arg       = help_flag(std::move(name), std::move(syntax), std::move(type), std::move(help));
+  auto arg = help_flag(std::move(name), std::move(syntax), std::move(type), std::move(help));
   arg.repeatable = true;
   return arg;
 }
@@ -322,34 +307,27 @@ std::string render_help_json(const Help_doc& doc) {
   for (const auto& detail : doc.details) {
     description += description.empty() ? detail : ". " + detail;
   }
-  std::string out = std::format(R"json({{"schema_version":1,"name":"{}","description":"{}","usage":"lhd {}")json",
-                                json_escape(doc.name),
-                                json_escape(description),
-                                json_escape(doc.usage));
+  std::string out = std::format(R"json({{"schema_version":1,"name":"{}","description":"{}","usage":"lhd {}")json", json_escape(doc.name),
+                                json_escape(description), json_escape(doc.usage));
   if (!doc.subcommands.empty()) {
     out += R"json(,"subcommands":[)json";
     for (size_t i = 0; i < doc.subcommands.size(); ++i) {
       if (i != 0) {
         out += ',';
       }
-      out += std::format(R"json({{"name":"{}","summary":"{}"}})json",
-                         json_escape(doc.subcommands[i].first),
-                         json_escape(doc.subcommands[i].second));
+      out += std::format(R"json({{"name":"{}","summary":"{}"}})json", json_escape(doc.subcommands[i].first), json_escape(doc.subcommands[i].second));
     }
     out += ']';
   }
   if (!doc.args.empty()) {
-    out             += R"json(,"args":{"required":[)json";
-    bool first       = true;
-    auto append_arg  = [&](const Help_arg& arg) {
+    out += R"json(,"args":{"required":[)json";
+    bool first = true;
+    auto append_arg = [&](const Help_arg& arg) {
       if (!first) {
         out += ',';
       }
-      first  = false;
-      out   += std::format(R"json({{"name":"{}","type":"{}","help":"{}")json",
-                           json_escape(arg.name),
-                           json_escape(arg.type),
-                           json_escape(arg.help));
+      first = false;
+      out += std::format(R"json({{"name":"{}","type":"{}","help":"{}")json", json_escape(arg.name), json_escape(arg.type), json_escape(arg.help));
       if (arg.positional) {
         out += R"json(,"positional":true)json";
       }
@@ -366,8 +344,8 @@ std::string render_help_json(const Help_doc& doc) {
         append_arg(arg);
       }
     }
-    out   += R"json(],"optional":[)json";
-    first  = true;
+    out += R"json(],"optional":[)json";
+    first = true;
     for (const auto& arg : doc.args) {
       if (!arg.required) {
         append_arg(arg);
@@ -451,11 +429,9 @@ const Help_doc* tool_help_doc(std::string_view name) {
       {"<input> is one lg:DIR, ln:DIR, verilog:FILE, pyrope:FILE, or bare .prp/.v/.sv source. lg: accepts optional "
        "AND-combined filters; ln:/source dumps whole LNAST units and does not accept filters."},
       {help_positional("input", "lg:DIR|ln:DIR|verilog:FILE|pyrope:FILE|.prp|.v|.sv", "artifact to dump"),
-        help_positional("filters", "field=value|term", "AND-combined lg: filters", false, true),
-        help_flag("top", "--top M", "string", "select one module/unit"),
+        help_positional("filters", "field=value|term", "AND-combined lg: filters", false, true), help_flag("top", "--top M", "string", "select one module/unit"),
         help_flag("target", "--target node|pin|edge|all", "enum", "lg: records to show (default all)"),
-        help_flag("attr", "--attr CSV", "csv", "lg: display columns"),
-        help_flag("max", "--max N", "int", "output row cap (0 = unlimited)"),
+        help_flag("attr", "--attr CSV", "csv", "lg: display columns"), help_flag("max", "--max N", "int", "output row cap (0 = unlimited)"),
         help_flag("diag-fmt", "--diag-fmt auto|json|pretty", "enum", "lg: human or machine records")},
       {},
       {"lhd tool cat lg:dir --top m", "lhd tool cat color=nil lg:dir", "lhd tool cat x.prp"},
@@ -470,10 +446,8 @@ const Help_doc* tool_help_doc(std::string_view name) {
        "field=value (name, kind, id, color, match, bits, from, to). Strings support ==exact and ~regex; numbers support "
        ">, <, >=, <=, and a..b; =nil matches an absent value."},
       {help_positional("filters", "field=value|term", "AND-combined record filters", true, true),
-        help_positional("inputs", "lg:DIR", "libraries to search", true, true),
-        help_flag("top", "--top M", "string", "select one module"),
-        help_flag("target", "--target node|pin|edge|all", "enum", "records to search (default all)"),
-        help_flag("attr", "--attr CSV", "csv", "display columns"),
+        help_positional("inputs", "lg:DIR", "libraries to search", true, true), help_flag("top", "--top M", "string", "select one module"),
+        help_flag("target", "--target node|pin|edge|all", "enum", "records to search (default all)"), help_flag("attr", "--attr CSV", "csv", "display columns"),
         help_flag("max", "--max N", "int", "output row cap (0 = unlimited)"),
         help_flag("invert-match", "-v, --invert-match", "flag", "keep records that do not match", {"-v"}),
         help_flag("diag-fmt", "--diag-fmt auto|json|pretty", "enum", "human or machine records")},
@@ -489,16 +463,13 @@ const Help_doc* tool_help_doc(std::string_view name) {
       {"Inputs must be exactly two lg: libraries or two ln:/source inputs. lg: accepts optional AND-combined filters; "
        "ln:/source compares whole LNAST units."},
       {help_positional("inputs", "two lg:DIR values or two ln:DIR/source values", "artifacts to compare"),
-        help_positional("filters", "field=value|term", "AND-combined lg: filters", false, true),
-        help_flag("top", "--top M", "string", "select one module/unit"),
+        help_positional("filters", "field=value|term", "AND-combined lg: filters", false, true), help_flag("top", "--top M", "string", "select one module/unit"),
         help_flag("target", "--target node|pin|edge|all", "enum", "lg: records to compare (default all)"),
-        help_flag("attr", "--attr CSV", "csv", "lg: display columns"),
-        help_flag("context", "-C N, --context N", "int", "unified-diff context lines", {"-C"}),
+        help_flag("attr", "--attr CSV", "csv", "lg: display columns"), help_flag("context", "-C N, --context N", "int", "unified-diff context lines", {"-C"}),
         help_flag("match", "--match", "flag", "visualize pass.semdiff match attributes"),
         help_flag("structural", "--structural", "flag", "strict H5: semdiff identity plus IO/semantic-attribute equality")},
       {},
-      {"lhd tool diff lg:before lg:after --attr color",
-        "lhd tool diff lg:cold lg:warm --structural", "lhd tool diff lg:gold lg:opt --match",
+      {"lhd tool diff lg:before lg:after --attr color", "lhd tool diff lg:cold lg:warm --structural", "lhd tool diff lg:gold lg:opt --match",
         "lhd tool diff old.prp new.prp"},
       {"ln", "lg", "pyrope", "verilog"},
       {"stdout"}
@@ -515,8 +486,7 @@ const Help_doc* tool_help_doc(std::string_view name) {
         help_flag("hier", "--hier [N]", "int?", "descend all levels, or at most N levels"),
         help_flag("max", "--max N", "int", "output row cap (0 = unlimited)")},
       {},
-      {"lhd tool tree lg:dir --top m",
-        "lhd tool tree lg:dir --target kind:register --target kind:memory", "lhd tool tree ln:dir --hier 3"},
+      {"lhd tool tree lg:dir --top m", "lhd tool tree lg:dir --target kind:register --target kind:memory", "lhd tool tree ln:dir --hier 3"},
       {"ln", "lg", "pyrope", "verilog"},
       {"stdout"}
   };
@@ -531,13 +501,11 @@ const Help_doc* tool_help_doc(std::string_view name) {
        "Generate annotations with pass.opentimer.critical=true and SDC or pass.opentimer.targets."},
       {help_positional("inputs", "lg:DIR", "annotated libraries", true, true),
         help_positional("filters", "field=value|term", "AND-combined timing filters", false, true),
-        help_flag("top", "--top M", "string", "select a module and its reachable definitions"),
-        help_flag("attr", "--attr CSV", "csv", "display columns"),
+        help_flag("top", "--top M", "string", "select a module and its reachable definitions"), help_flag("attr", "--attr CSV", "csv", "display columns"),
         help_flag("max", "--max N", "int", "output row cap (0 = unlimited)"),
         help_flag("diag-fmt", "--diag-fmt auto|json|pretty", "enum", "human or machine records")},
       {},
-      {"lhd tool sta lg:net --top cpu",
-        "lhd tool sta clock=clk 'slack<0' lg:net --diag-fmt json", "lhd tool sta src=alu.prp lg:net",
+      {"lhd tool sta lg:net --top cpu", "lhd tool sta clock=clk 'slack<0' lg:net --diag-fmt json", "lhd tool sta src=alu.prp lg:net",
         "lhd tool sta critical=false lg:net", "lhd tool sta paths=5 'slack<0' lg:net --top cpu   # the 5 worst equal-slack groups: slack, cells, start -> end"},
       {"lg"},
       {"stdout"}
@@ -659,7 +627,8 @@ int describe_command(const Options& opts) {
     return 0;
   }
   if (name == "synth chunk") {
-    print_json_line(R"json({"schema_version":1,"name":"synth chunk","description":"Export a memory-sized floorplan, select physical homes and run their macro and final placement. Use lhd synth chunk <subcommand> --help for arguments.","subcommands":["init","update","plan","list","show","macro","final","move-io","score","next","assemble","gui"],"examples":["lhd synth chunk init top.v --top top --budget 1GiB --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef","lhd synth chunk update --workdir W","lhd synth chunk list --workdir W --stage final --status stale"]})json");
+    print_json_line(
+        R"json({"schema_version":1,"name":"synth chunk","description":"Export a memory-sized floorplan, select physical homes and run their macro and final placement. Use lhd synth chunk <subcommand> --help for arguments.","subcommands":["init","update","plan","list","show","macro","final","move-io","score","next","assemble","gui"],"examples":["lhd synth chunk init top.v --top top --budget 1GiB --workdir W --set synth.liberty=cells.lib --set synth.lef=tech.lef,cells.lef","lhd synth chunk update --workdir W","lhd synth chunk list --workdir W --stage final --status stale"]})json");
     return 0;
   }
   if (name == "synth") {
@@ -702,7 +671,8 @@ int describe_command(const Options& opts) {
     return 0;
   }
   if (name == "pass") {
-    print_json_line(R"json({"schema_version":1,"name":"pass","description":"Run a single graph pass over lg: inputs. Subcommands: color <alg> (acyclic|synth|path|mincut|flat|reduce node coloring/rewrite), partition (region->module Sub split), single_edge (edge normalization: latches/negedge -> posedge flops, verification only), fflop (fluid-flop module instances -> one Fflop cell each), satopt (bounded proof-backed logic simplification, committed), abc (combinational ABC tech-map), usyn (native register-rooted synthesis with optional tmap), opentimer (OpenTimer STA on a tech-mapped module -> timing.json), formal (single-design property checks: proven obligations marked in place; `lhd describe \"pass formal\"`), liberty gensim <file.lib> (Liberty -> sim models), semdiff (structural diff/match of two lg: libraries via --ref/--impl; `lhd describe \"pass semdiff\"`), analyze (read-only structural diagnosis: comb loops, clock endpoints, coloring validity), lg2lnast (prototype graph -> ordinary front-end LNAST: --emit-dir ln:DIR or lnast-dump:DIR; combinational cells, flops, sub instances)","args":{"required":[{"name":"subcommand","type":"enum","values":["color","partition","single_edge","fflop","satopt","abc","usyn","opentimer","formal","liberty","semdiff","analyze","lg2lnast"]},{"name":"inputs","type":"lg:DIR","positional":true,"repeatable":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"ref","type":"lg:DIR (semdiff)"},{"name":"impl","type":"lg:DIR (semdiff)"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass abc --top m lg:dir --emit-dir lg:net","lhd pass liberty gensim sky130.lib --emit-dir lg:models","lhd pass semdiff --ref lg:gold --impl lg:opt --top adder"]})json");
+    print_json_line(
+        R"json({"schema_version":1,"name":"pass","description":"Run a single graph pass over lg: inputs. Subcommands: color <alg> (acyclic|synth|path|mincut|flat|reduce node coloring/rewrite), partition (region->module Sub split), single_edge (edge normalization: latches/negedge -> posedge flops, verification only), fflop (fluid-flop module instances -> one Fflop cell each), satopt (bounded proof-backed logic simplification, committed), abc (combinational ABC tech-map), usyn (native register-rooted synthesis with optional tmap), opentimer (OpenTimer STA on a tech-mapped module -> timing.json), formal (single-design property checks: proven obligations marked in place; `lhd describe \"pass formal\"`), liberty gensim <file.lib> (Liberty -> sim models), semdiff (structural diff/match of two lg: libraries via --ref/--impl; `lhd describe \"pass semdiff\"`), analyze (read-only structural diagnosis: comb loops, clock endpoints, coloring validity), lg2lnast (prototype graph -> ordinary front-end LNAST: --emit-dir ln:DIR or lnast-dump:DIR; combinational cells, flops, sub instances)","args":{"required":[{"name":"subcommand","type":"enum","values":["color","partition","single_edge","fflop","satopt","abc","usyn","opentimer","formal","liberty","semdiff","analyze","lg2lnast"]},{"name":"inputs","type":"lg:DIR","positional":true,"repeatable":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"ref","type":"lg:DIR (semdiff)"},{"name":"impl","type":"lg:DIR (semdiff)"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass abc --top m lg:dir --emit-dir lg:net","lhd pass liberty gensim sky130.lib --emit-dir lg:models","lhd pass semdiff --ref lg:gold --impl lg:opt --top adder"]})json");
     return 0;
   }
   if (name == "pass usyn") {
@@ -752,7 +722,7 @@ int describe_command(const Options& opts) {
 // error (returns non-zero) instead of silently rendering an empty list.
 int print_options_section(std::initializer_list<std::string_view> prefixes) {
   constexpr size_t kShown = 5;
-  const auto       all    = list_set_options();
+  const auto all = list_set_options();
 
   std::vector<const Set_option*> sel;
   for (const auto& o : all) {
@@ -787,15 +757,13 @@ int print_options_section(std::initializer_list<std::string_view> prefixes) {
   // for several (so the shell keeps the '|' as one argument).
   std::string list_arg = prefixes.size() == 1 ? pattern : std::format("'{}'", pattern);
   if (prefixes.size() == 1) {
-    std::print("\noptions (--set {0}.flag=value; `lhd describe {0}.flag` for each listed flag option in `lhd list options {0}`):\n",
-               pattern);
+    std::print("\noptions (--set {0}.flag=value; `lhd describe {0}.flag` for each listed flag option in `lhd list options {0}`):\n", pattern);
   } else {
-    std::print("\noptions (--set <flag>=value; `lhd describe <flag>` for each listed flag option in `lhd list options {}`):\n",
-               list_arg);
+    std::print("\noptions (--set <flag>=value; `lhd describe <flag>` for each listed flag option in `lhd list options {}`):\n", list_arg);
   }
 
   size_t shown = std::min(sel.size(), kShown);
-  size_t w     = 0;
+  size_t w = 0;
   for (size_t i = 0; i < shown; ++i) {
     w = std::max(w, sel[i]->name.size() + 1 + sel[i]->default_value.size());
   }
@@ -977,7 +945,7 @@ int help_pyrope(const std::string& sub) {
 // tool flag updates pretty and jsonl help together.
 int help_tool(const std::string& sub) {
   const std::string name = sub.empty() ? "tool" : "tool " + sub;
-  const auto*       doc  = tool_help_doc(name);
+  const auto* doc = tool_help_doc(name);
   if (doc == nullptr) {
     std::print(stderr, "lhd help: unknown tool subcommand '{}' (cat | grep | diff | tree | sta)\n", sub);
     return 1;
@@ -1413,8 +1381,7 @@ int help_pass(const std::string& sub) {
 std::string json_general() {
   return std::format(
       R"json({{"schema_version":1,"name":"lhd","version":"{}","description":"LiveHD stateless CLI kernel: one hermetic invocation per flow (declared inputs + config -> declared outputs + exit code); drives the registered pass/inou (EPRP) methods via argv","commands":[{{"name":"compile","summary":"sources and/or ln:/lg: IR -> ln:/lg:/verilog/pyrope (front-end + elaborate + synth)"}},{{"name":"synth","summary":"one-shot synthesis: compile -> color synth -> tech-map -> STA; QoR + timing report"}},{{"name":"sim","summary":"build + run a C++ simulation of a Pyrope design's test blocks (dynamic verify)"}},{{"name":"lec","summary":"logic equivalence check: prove_equal(ref, impl); --set formal.solver = cvc5|bitwuzla|lgyosys"}},{{"name":"formal","summary":"formal verification family: verify (assert/assume BMC) | lec (= lhd lec)"}},{{"name":"scan","summary":"report each .prp file's import strings"}},{{"name":"tool","summary":"inspect ln:/lg: artifacts: cat | grep | diff | tree | sta"}},{{"name":"pyrope","summary":"Pyrope developer tools: fmt | lsp"}},{{"name":"pass","summary":"run one graph pass over lg: inputs: {}"}},{{"name":"list","summary":"enumerate the CLI vocabulary: steps|emit-kinds|error-classes|options|log-channels"}},{{"name":"describe","summary":"one item's full record as JSON"}},{{"name":"version","summary":"print the tool version"}},{{"name":"help","summary":"per-command help: lhd help <command> (== lhd <command> --help)"}}],"examples":["lhd compile x.prp --emit verilog:net.v","lhd lec --impl impl.prp --ref ref.v","lhd help compile"]}})json",
-      kVersion,
-      kPassSubcommands);
+      kVersion, kPassSubcommands);
 }
 
 std::string json_version() {
@@ -1450,9 +1417,8 @@ constexpr std::string_view kJsonPassFormal
 constexpr std::string_view kJsonPassAnalyze
     = R"json({"schema_version":1,"name":"pass analyze","description":"Read-only structural diagnosis over a whole lg: library: combinational loops (classified by what sits on the cycle), clock endpoints per state element, and Color_acyclic partitioning validity. Reports every finding in every definition as JSONL on stdout, never fails fast, transforms nothing (--emit-dir lg: is refused). --set pass.analyze.checks=loops,clocks,colors picks a subset; pass.analyze.strict=true exits non-zero on any finding; pass.analyze.verbose=true reports every state element","args":{"required":[{"name":"inputs","type":"lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"set","type":"pass.analyze.flag=value","repeatable":true}]},"inputs":["lg"],"outputs":[],"examples":["lhd pass analyze --top m lg:dir","lhd pass analyze lg:dir --set pass.analyze.checks=loops --set pass.analyze.strict=true"]})json";
 
-constexpr std::
-    string_view
-        kJsonSimCommand = R"json({"schema_version":1,"name":"sim","description":"Build and run a native simulation of a Pyrope design's `test` blocks (dynamic verify): the DUT lowers to typed LNAST and native LLVM state kernels, the `test` blocks lower to ONE LLVM testbench object, and the prebuilt runtime `lhd_simrt` runs it (no C++ is generated, nothing is host-compiled) — each test's asserts are checked by running, not formally. Positionals are the .prp source(s) — the LAST holds the `test` blocks — plus, as in `lhd compile`, any ln:DIR (pre-elaborated units) or lg:DIR (pre-compiled libraries) the testbench imports, so a design compiled once simulates without re-reading its sources. A lone non-path positional selects a single test; each `test name(params)` parameter becomes a +<name>=VALUE flag on the runtime","args":{"required":[{"name":"file","type":"path (.prp)","positional":true}],"optional":[{"name":"ir-inputs","type":"ln:DIR|lg:DIR","positional":true,"repeatable":true},{"name":"test","type":"string","positional":true},{"name":"+name[=value]","type":"simulation argument","repeatable":true},{"name":"arg","type":"key=value (legacy alias)","repeatable":true},{"name":"seed","type":"int"},{"name":"list-tests","type":"flag"},{"name":"setup-only","type":"flag"},{"name":"run-only","type":"flag"},{"name":"workdir","type":"path"},{"name":"result-json","type":"path"},{"name":"restart-cycle","type":"int"},{"name":"vcd-from","type":"int"},{"name":"vcd-to","type":"int"},{"name":"vcd-on-fail","type":"flag"},{"name":"vcd-fail-window","type":"int"},{"name":"list-signals","type":"flag"},{"name":"probe","type":"SIG,..."},{"name":"probe-from","type":"int"},{"name":"probe-to","type":"int"},{"name":"break-when","type":"SIG OP VALUE"},{"name":"query","type":"path|-|json"},{"name":"set","type":"sim.flag=value","repeatable":true}]},"inputs":["pyrope","ln","lg"],"outputs":["sim"],"examples":["lhd sim foo.prp","lhd sim foo.prp --list-tests","lhd sim foo.prp my_test +n=4","lhd sim dut.prp tb.prp","lhd sim ln:dut_lns/ tb.prp","lhd sim lg:dut_lgs/ tb.prp","lhd sim foo.prp --set sim.vcd=true","lhd sim foo.prp --set sim.fuzz.lambda=fpu --set sim.fluid.jitter=20 --seed 7","lhd sim foo.prp my_test --query q.json --result-json r.json"]})json";
+constexpr std::string_view kJsonSimCommand
+    = R"json({"schema_version":1,"name":"sim","description":"Build and run a native simulation of a Pyrope design's `test` blocks (dynamic verify): the DUT lowers to typed LNAST and native LLVM state kernels, the `test` blocks lower to ONE LLVM testbench object, and the prebuilt runtime `lhd_simrt` runs it (no C++ is generated, nothing is host-compiled) — each test's asserts are checked by running, not formally. Positionals are the .prp source(s) — the LAST holds the `test` blocks — plus, as in `lhd compile`, any ln:DIR (pre-elaborated units) or lg:DIR (pre-compiled libraries) the testbench imports, so a design compiled once simulates without re-reading its sources. A lone non-path positional selects a single test; each `test name(params)` parameter becomes a +<name>=VALUE flag on the runtime","args":{"required":[{"name":"file","type":"path (.prp)","positional":true}],"optional":[{"name":"ir-inputs","type":"ln:DIR|lg:DIR","positional":true,"repeatable":true},{"name":"test","type":"string","positional":true},{"name":"+name[=value]","type":"simulation argument","repeatable":true},{"name":"arg","type":"key=value (legacy alias)","repeatable":true},{"name":"seed","type":"int"},{"name":"list-tests","type":"flag"},{"name":"setup-only","type":"flag"},{"name":"run-only","type":"flag"},{"name":"workdir","type":"path"},{"name":"result-json","type":"path"},{"name":"restart-cycle","type":"int"},{"name":"vcd-from","type":"int"},{"name":"vcd-to","type":"int"},{"name":"vcd-on-fail","type":"flag"},{"name":"vcd-fail-window","type":"int"},{"name":"list-signals","type":"flag"},{"name":"probe","type":"SIG,..."},{"name":"probe-from","type":"int"},{"name":"probe-to","type":"int"},{"name":"break-when","type":"SIG OP VALUE"},{"name":"query","type":"path|-|json"},{"name":"set","type":"sim.flag=value","repeatable":true}]},"inputs":["pyrope","ln","lg"],"outputs":["sim"],"examples":["lhd sim foo.prp","lhd sim foo.prp --list-tests","lhd sim foo.prp my_test +n=4","lhd sim dut.prp tb.prp","lhd sim ln:dut_lns/ tb.prp","lhd sim lg:dut_lgs/ tb.prp","lhd sim foo.prp --set sim.vcd=true","lhd sim foo.prp --set sim.fuzz.lambda=fpu --set sim.fluid.jitter=20 --seed 7","lhd sim foo.prp my_test --query q.json --result-json r.json"]})json";
 
 constexpr std::string_view kJsonList
     = R"json({"schema_version":1,"name":"list","description":"Enumerate the CLI vocabulary as one JSON line (options also honors --diag-fmt pretty). Patterns: steps | emit-kinds | error-classes | options [REGEX] | log-channels","args":{"required":[{"name":"pattern","type":"enum","values":["steps","emit-kinds","error-classes","options","log-channels"],"positional":true}],"optional":[{"name":"regex","type":"string (options name filter)","positional":true}]},"examples":["lhd list options 'cgen\\..*'","lhd list log-channels"]})json";
@@ -1467,7 +1433,7 @@ int help_json_dispatch(const std::string& topic, const std::string& sub, const O
   // render it by asking describe_command for that exact name.
   auto describe_as = [&](std::string name) {
     Options t = opts;
-    t.files   = {std::move(name)};
+    t.files = {std::move(name)};
     return describe_command(t);
   };
 
@@ -1597,7 +1563,7 @@ int help_json_dispatch(const std::string& topic, const std::string& sub, const O
 
 int help_command(const Options& opts) {
   std::string topic = opts.files.empty() ? "" : opts.files.front();
-  std::string sub   = opts.files.size() > 1 ? opts.files[1] : "";
+  std::string sub = opts.files.size() > 1 ? opts.files[1] : "";
 
   // `formal lec` is a behavior-preserving alias of `lec` (parse_args already
   // rewrites `lhd formal lec --help` to the `lec` topic); fold the
@@ -1968,17 +1934,18 @@ int help_command(const Options& opts) {
     return print_options_section({"route."});
   }
   if (topic == "synth" && sub == "chunk") {
-    std::print("lhd synth chunk — pre-CTS placement by physical home\n"
-               "  init      create a floorplan and a source-backed workspace (--budget 1GiB, --workdir DIR)\n"
-               "  update    re-export from saved sources, retain current work, optionally resize with --budget\n"
-               "  plan      export a floorplan with the usual synthesis inputs and --workdir\n"
-               "  list      list physical IDs, stage status, estimates and budgets\n"
-               "  show      inspect a home and its boundary contacts\n"
-               "  macro     place outstanding or selected chunks and save their macro frames\n"
-               "  final     place outstanding or selected chunks with their accepted macros fixed\n"
-               "  move-io   move a contact and invalidate its incident homes\n"
-               "  gui       open the placement controls on an exported plan\n"
-               "Use lhd synth chunk SUBCOMMAND --help for its arguments.\n");
+    std::print(
+        "lhd synth chunk — pre-CTS placement by physical home\n"
+        "  init      create a floorplan and a source-backed workspace (--budget 1GiB, --workdir DIR)\n"
+        "  update    re-export from saved sources, retain current work, optionally resize with --budget\n"
+        "  plan      export a floorplan with the usual synthesis inputs and --workdir\n"
+        "  list      list physical IDs, stage status, estimates and budgets\n"
+        "  show      inspect a home and its boundary contacts\n"
+        "  macro     place outstanding or selected chunks and save their macro frames\n"
+        "  final     place outstanding or selected chunks with their accepted macros fixed\n"
+        "  move-io   move a contact and invalidate its incident homes\n"
+        "  gui       open the placement controls on an exported plan\n"
+        "Use lhd synth chunk SUBCOMMAND --help for its arguments.\n");
     return 0;
   }
   if (topic == "synth") {

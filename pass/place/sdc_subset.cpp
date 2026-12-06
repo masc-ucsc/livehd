@@ -69,15 +69,14 @@ public:
       fail("only asynchronous clock groups are supported");
     }
     if (command == "set_driving_cell"
-        && (!specified.contains("-input_transition_rise") || !specified.contains("-input_transition_fall")
-            || !specified.contains("-pin"))) {
+        && (!specified.contains("-input_transition_rise") || !specified.contains("-input_transition_fall") || !specified.contains("-pin"))) {
       fail("driving cell needs an output pin and both input transitions");
     }
   }
   bool saw_design = false;
 
 private:
-  std::string_view      design_;
+  std::string_view design_;
   std::set<std::string> names_;
 };
 
@@ -117,15 +116,14 @@ Constraints read_saved_sdc(std::string_view text, std::string_view design, Sdc_u
     }
     if (clock.generated) {
       const auto master = std::ranges::find(sdc.clocks, clock.master, &fast::Sdc::Clock::name);
-      if (master == sdc.clocks.end() || master->period_ps != clock.period_ps || master->rise_ps != clock.rise_ps
-          || master->fall_ps != clock.fall_ps) {
+      if (master == sdc.clocks.end() || master->period_ps != clock.period_ps || master->rise_ps != clock.rise_ps || master->fall_ps != clock.fall_ps) {
         fail("only same-waveform generated clocks are supported");
       }
       result.clock_aliases.emplace(clock.name, Clock_alias{clock.master, std::move(roots)});
     } else {
-      auto& model     = result.clocks[clock.name];
+      auto& model = result.clocks[clock.name];
       model.period_ps = clock.period_ps;
-      model.phase_ps  = clock.rise_ps;
+      model.phase_ps = clock.rise_ps;
       if (clock.waveform_given) {
         if (!(clock.fall_ps > clock.rise_ps && clock.fall_ps < clock.rise_ps + clock.period_ps)) {
           fail("invalid clock waveform");
@@ -151,8 +149,8 @@ Constraints read_saved_sdc(std::string_view text, std::string_view design, Sdc_u
   }
   const Clock_system clocks({}, result.clocks, result.clock_aliases, result.asynchronous);
   for (const auto& delay : sdc.delays) {
-    const auto  period = clocks.clocks[clocks.find(delay.clock)].model.period_ps;
-    const auto& port   = delay.port.name;
+    const auto period = clocks.clocks[clocks.find(delay.clock)].model.period_ps;
+    const auto& port = delay.port.name;
     if (delay.input) {
       if (!result.inputs
                .emplace(port,

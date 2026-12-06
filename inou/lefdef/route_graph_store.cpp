@@ -15,7 +15,7 @@ namespace livehd::physical {
 namespace {
 class Bindings {
   std::unordered_map<std::string, hhds::Node_class> nodes;
-  std::set<std::string>                             ambiguous;
+  std::set<std::string> ambiguous;
 
 public:
   explicit Bindings(hhds::Graph& graph) {
@@ -31,7 +31,7 @@ public:
       return {};
     }
     const auto& source = net.connections.front();
-    auto        found  = nodes.find(source.instance);
+    auto found = nodes.find(source.instance);
     if (found == nodes.end() || ambiguous.contains(source.instance)) {
       return {};
     }
@@ -56,7 +56,7 @@ std::string context(const std::string& technology, const Floorplan& frame, const
   if (technology.empty()) {
     throw std::invalid_argument("missing route technology identity");
   }
-  auto       hash = hash_util::fnv1a64(technology);
+  auto hash = hash_util::fnv1a64(technology);
   const auto text = [&](std::string_view value) {
     hash = hash_util::fnv1a64_u64(value.size(), hash);
     hash = hash_util::fnv1a64(value, hash);
@@ -104,15 +104,15 @@ std::string route_technology_identity(const std::vector<std::string>& lefs) {
   return std::format("lef-v1:{:016x}", hash);
 }
 size_t publish_routes(hhds::Graph& graph, const Floorplan& frame, const std::string& technology) {
-  Bindings         bindings(graph);
+  Bindings bindings(graph);
   Route_components components(frame);
   struct Pending {
-    hhds::Pin_class   driver;
-    const Net*        net;
-    std::string       identity;
+    hhds::Pin_class driver;
+    const Net* net;
+    std::string identity;
     Route_width_rules rules;
   };
-  std::vector<Pending>                   pending;
+  std::vector<Pending> pending;
   absl::flat_hash_set<hhds::Class_index> drivers;
   for (const auto& net : frame.nets) {
     if (net.wires.empty()) {
@@ -148,12 +148,12 @@ size_t publish_routes(hhds::Graph& graph, const Floorplan& frame, const std::str
   return pending.size();
 }
 size_t replay_routes(hhds::Graph& graph, Floorplan& frame, const std::string& technology) {
-  Bindings                                     bindings(graph);
-  Route_components                             components(frame);
+  Bindings bindings(graph);
+  Route_components components(frame);
   std::vector<std::pair<size_t, Stored_route>> pending;
-  auto                                         rules = frame.nondefault_rules;
+  auto rules = frame.nondefault_rules;
   for (size_t i = 0; i < frame.nets.size(); ++i) {
-    auto&      net    = frame.nets[i];
+    auto& net = frame.nets[i];
     const auto driver = bindings.driver(net);
     if (!driver || !driver->attr(attrs::route_records_v1).has()) {
       continue;

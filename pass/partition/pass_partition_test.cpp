@@ -20,9 +20,9 @@
 TEST(PartitionColoring, FlattenUsesTheTypedAlgorithmField) {
   using namespace livehd::partition;
   hhds::GraphLibrary library;
-  const auto         io     = library.create_io("top");
-  const auto         graph  = io->create_graph();
-  const auto         single = [&](Flatten_mode mode) { return flatten_is_single_module(graph.get(), mode); };
+  const auto io = library.create_io("top");
+  const auto graph = io->create_graph();
+  const auto single = [&](Flatten_mode mode) { return flatten_is_single_module(graph.get(), mode); };
   EXPECT_TRUE(single(Flatten_mode::on));
   EXPECT_FALSE(single(Flatten_mode::automatic));
   auto info = graph->get_input_node().attr(livehd::attrs::coloring_info);
@@ -40,14 +40,14 @@ TEST(PartitionColoring, FlattenUsesTheTypedAlgorithmField) {
 TEST(PartitionAdmission, RefusalStopsConstructionAndFreshRetryPreservesConnectivity) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary input;
-  auto               io = input.create_io("top");
+  auto io = input.create_io("top");
   io->add_input("a", 1);
   io->add_output("y", 2);
   io->set_bits("a", 1);
   io->set_bits("y", 1);
   auto graph = io->create_graph();
   auto first = gu::create_typed_node(*graph, Ntype_op::Not, 1);
-  auto last  = gu::create_typed_node(*graph, Ntype_op::Not, 1);
+  auto last = gu::create_typed_node(*graph, Ntype_op::Not, 1);
   gu::set_color(first, 1);
   gu::set_color(last, 2);
   graph->get_input_pin("a").connect_sink(first.create_sink_pin(0));
@@ -55,24 +55,13 @@ TEST(PartitionAdmission, RefusalStopsConstructionAndFreshRetryPreservesConnectiv
   last.create_driver_pin(0).connect_sink(graph->get_output_pin("y"));
   const auto source_gids = input.all_gids();
   using namespace livehd::partition;
-  for (const auto* stop : {"begin",
-                           "resolve-step",
-                           "collect-step",
-                           "name_ports-step",
-                           "forward-signature-step",
-                           "forward-signatures-done",
-                           "producer-signature-step",
-                           "producer-signatures-done",
-                           "declare_region_io-step",
-                           "emit_region_body-step",
-                           "commit",
-                           "committed",
-                           "build_top-step",
-                           "complete"}) {
+  for (const auto* stop :
+       {"begin", "resolve-step", "collect-step", "name_ports-step", "forward-signature-step", "forward-signatures-done", "producer-signature-step",
+        "producer-signatures-done", "declare_region_io-step", "emit_region_body-step", "commit", "committed", "build_top-step", "complete"}) {
     SCOPED_TRACE(stop);
     hhds::GraphLibrary output;
-    bool               refused   = false;
-    const Admission    admission = [&](std::string_view stage, uint64_t) {
+    bool refused = false;
+    const Admission admission = [&](std::string_view stage, uint64_t) {
       EXPECT_FALSE(refused);  // a single false must stop, even if a later call would allow work
       if (stage == stop) {
         refused = true;
@@ -80,8 +69,7 @@ TEST(PartitionAdmission, RefusalStopsConstructionAndFreshRetryPreservesConnectiv
       }
       return true;
     };
-    EXPECT_FALSE(Pass_partition::
-                     build_decomposition({graph}, &output, "top", false, {}, Flatten_mode::off, false, {}, 1, {}, {}, admission));
+    EXPECT_FALSE(Pass_partition::build_decomposition({graph}, &output, "top", false, {}, Flatten_mode::off, false, {}, 1, {}, {}, admission));
     EXPECT_TRUE(refused);
     EXPECT_EQ(input.all_gids(), source_gids);
     EXPECT_EQ(graph->get_output_pin("y").get_driver_pin(), last.get_driver_pin(0));
@@ -104,20 +92,9 @@ TEST(PartitionAdmission, RefusalStopsConstructionAndFreshRetryPreservesConnectiv
   }
   EXPECT_EQ(nots, 2U);
   hhds::GraphLibrary exceptional;
-  EXPECT_THROW(
-      Pass_partition::build_decomposition({graph},
-                                          &exceptional,
-                                          "top",
-                                          false,
-                                          {},
-                                          Flatten_mode::off,
-                                          false,
-                                          {},
-                                          1,
-                                          {},
-                                          {},
-                                          [](std::string_view, uint64_t) -> bool { throw std::runtime_error("caller failure"); }),
-      std::runtime_error);
+  EXPECT_THROW(Pass_partition::build_decomposition({graph}, &exceptional, "top", false, {}, Flatten_mode::off, false, {}, 1, {}, {},
+                                                   [](std::string_view, uint64_t) -> bool { throw std::runtime_error("caller failure"); }),
+               std::runtime_error);
 }
 
 TEST(PartitionAdmission, BuilderRefusalStopsBeforeNextRegionForSingleAndBatchHooks) {
@@ -126,10 +103,10 @@ TEST(PartitionAdmission, BuilderRefusalStopsBeforeNextRegionForSingleAndBatchHoo
   for (bool single_region : {false, true}) {
     for (bool batch : {false, true}) {
       hhds::GraphLibrary input, output;
-      auto               io = input.create_io("top");
+      auto io = input.create_io("top");
       io->add_input("a", 1);
       io->add_output("y", 2);
-      auto graph  = io->create_graph();
+      auto graph = io->create_graph();
       auto driver = graph->get_input_pin("a");
       for (int i = 1; i <= 3; ++i) {
         auto node = gu::create_typed_node(*graph, Ntype_op::Not, 1);
@@ -138,11 +115,11 @@ TEST(PartitionAdmission, BuilderRefusalStopsBeforeNextRegionForSingleAndBatchHoo
         driver = node.create_driver_pin(0);
       }
       driver.connect_sink(graph->get_output_pin("y"));
-      unsigned                 built      = 0;
-      bool                     refused    = false;
-      const Body_builder       hook       = [&](const Region_body&) { ++built; };
+      unsigned built = 0;
+      bool refused = false;
+      const Body_builder hook = [&](const Region_body&) { ++built; };
       const Body_batch_builder batch_hook = [&](std::span<const Region_body> regions) { built += regions.size(); };
-      const Admission          admission  = [&](std::string_view stage, uint64_t work) {
+      const Admission admission = [&](std::string_view stage, uint64_t work) {
         EXPECT_FALSE(refused);
         if (built) {
           EXPECT_EQ(stage, "built");
@@ -152,18 +129,8 @@ TEST(PartitionAdmission, BuilderRefusalStopsBeforeNextRegionForSingleAndBatchHoo
         }
         return true;
       };
-      EXPECT_FALSE(Pass_partition::build_decomposition({graph},
-                                                       &output,
-                                                       "top",
-                                                       false,
-                                                       batch ? Body_builder{} : hook,
-                                                       Flatten_mode::off,
-                                                       true,
-                                                       batch ? batch_hook : Body_batch_builder{},
-                                                       1,
-                                                       {},
-                                                       {},
-                                                       admission));
+      EXPECT_FALSE(Pass_partition::build_decomposition({graph}, &output, "top", false, batch ? Body_builder{} : hook, Flatten_mode::off, true,
+                                                       batch ? batch_hook : Body_batch_builder{}, 1, {}, {}, admission));
       EXPECT_TRUE(refused);
       EXPECT_EQ(built, 1U);
       EXPECT_EQ(graph->get_output_pin("y").get_driver_pin(), driver);
@@ -175,7 +142,7 @@ TEST(PartitionReuse, SingleVirtualFlatColorRetainsPreBodyButExplicitFlatDoesNot)
   namespace gu = livehd::graph_util;
   for (bool virtual_flat : {false, true}) {
     hhds::GraphLibrary input, output;
-    auto               io = input.create_io("top");
+    auto io = input.create_io("top");
     io->add_input("a", 1);
     io->add_output("y", 2);
     for (const auto* name : {"a", "y"}) {
@@ -183,22 +150,17 @@ TEST(PartitionReuse, SingleVirtualFlatColorRetainsPreBodyButExplicitFlatDoesNot)
       io->set_unsign(name, true);
     }
     auto graph = io->create_graph();
-    auto node  = gu::create_typed_node(*graph, Ntype_op::Not, 1);
+    auto node = gu::create_typed_node(*graph, Ntype_op::Not, 1);
     gu::set_color(node, 1);
     auto pin = node.create_driver_pin(0);
     gu::set_ubits(pin, 1);
     gu::set_ubits(graph->get_input_pin("a"), 1);
     graph->get_input_pin("a").connect_sink(node.create_sink_pin(0));
     pin.connect_sink(graph->get_output_pin("y"));
-    graph->get_input_node()
-        .attr(livehd::attrs::coloring_info)
-        .set(virtual_flat ? R"({"algorithm":"synth","hier_flat":true})" : R"({"algorithm":"flat"})");
+    graph->get_input_node().attr(livehd::attrs::coloring_info).set(virtual_flat ? R"({"algorithm":"synth","hier_flat":true})" : R"({"algorithm":"flat"})");
     unsigned calls = 0;
     ASSERT_TRUE(Pass_partition::build_decomposition(
-        {graph},
-        &output,
-        "top",
-        false,
+        {graph}, &output, "top", false,
         [&](const livehd::partition::Region_body& region) {
           ++calls;
           EXPECT_EQ(region.module_name, "top");
@@ -214,8 +176,7 @@ TEST(PartitionReuse, SingleVirtualFlatColorRetainsPreBodyButExplicitFlatDoesNot)
             EXPECT_EQ(nots, 1);
           }
         },
-        livehd::partition::Flatten_mode::automatic,
-        true));
+        livehd::partition::Flatten_mode::automatic, true));
     EXPECT_EQ(calls, 1);
   }
 }
@@ -223,23 +184,20 @@ TEST(PartitionReuse, SingleVirtualFlatColorRetainsPreBodyButExplicitFlatDoesNot)
 TEST(PartitionReuse, LoweredMemoryRetainsComparisonBodyWhenFlattenedInternally) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary input, output;
-  auto               io = input.create_io("memory_primitive");
+  auto io = input.create_io("memory_primitive");
   io->add_input("a", 1);
   io->add_output("y", 2);
   io->set_bits("a", 1);
   io->set_bits("y", 1);
   auto graph = io->create_graph();
-  auto node  = gu::create_typed_node(*graph, Ntype_op::Not, 1);
+  auto node = gu::create_typed_node(*graph, Ntype_op::Not, 1);
   gu::set_color(node, 1);
   graph->get_input_pin("a").connect_sink(node.create_sink_pin(0));
   node.create_driver_pin(0).connect_sink(graph->get_output_pin("y"));
   graph->get_input_node().attr(livehd::attrs::memory_module).set(1);
   unsigned calls = 0;
   ASSERT_TRUE(Pass_partition::build_decomposition(
-      {graph},
-      &output,
-      "memory_primitive",
-      false,
+      {graph}, &output, "memory_primitive", false,
       [&](const livehd::partition::Region_body& region) {
         ++calls;
         ASSERT_TRUE(region.reuse_eligible);
@@ -250,8 +208,7 @@ TEST(PartitionReuse, LoweredMemoryRetainsComparisonBodyWhenFlattenedInternally) 
         EXPECT_EQ(gu::type_op_of(driver.get_master_node()), Ntype_op::Not);
         EXPECT_EQ(driver.get_master_node().get_sink_pin(0).get_driver_pin(), region.pre_body->get_input_pin("a"));
       },
-      livehd::partition::Flatten_mode::on,
-      true));
+      livehd::partition::Flatten_mode::on, true));
   EXPECT_EQ(calls, 1U);
 }
 
@@ -262,7 +219,7 @@ TEST(PartitionNames, DeepReconvergentProducerCones) {
   std::vector<std::vector<std::string>> runs;
   for (int run = 0; run < 2; ++run) {
     auto& lib = livehd::Hhds_graph_library::instance("partition_deep_src_" + std::to_string(run));
-    auto  io  = lib.create_io("deep");
+    auto io = lib.create_io("deep");
     io->add_input("a", 1);
     io->set_bits("a", 4);
     io->add_input("b", 2);
@@ -277,7 +234,7 @@ TEST(PartitionNames, DeepReconvergentProducerCones) {
         unused.del_node();
       }
     }
-    auto prev  = g->get_input_pin("a");
+    auto prev = g->get_input_pin("a");
     auto older = g->get_input_pin("b");
     for (int i = 0; i < 650; ++i) {
       auto node = gu::create_typed_node(*g, Ntype_op::Xor, 4);
@@ -290,23 +247,20 @@ TEST(PartitionNames, DeepReconvergentProducerCones) {
       node.create_sink_pin(0).connect_driver(prev);
       node.create_sink_pin(1).connect_driver(older);
       older = prev;
-      prev  = result;
+      prev = result;
     }
     prev.connect_sink(g->get_output_pin("y"));
-    auto&                    out = livehd::Hhds_graph_library::instance("partition_deep_dst_" + std::to_string(run));
+    auto& out = livehd::Hhds_graph_library::instance("partition_deep_dst_" + std::to_string(run));
     std::vector<std::string> names;
-    uint64_t                           signature_work = 0;
-    const livehd::partition::Admission admission      = [&](std::string_view stage, uint64_t work) {
+    uint64_t signature_work = 0;
+    const livehd::partition::Admission admission = [&](std::string_view stage, uint64_t work) {
       if (stage == "forward-signature-step" || stage == "producer-signature-step") {
         signature_work += work;
       }
       return true;
     };
     ASSERT_TRUE(Pass_partition::build_decomposition(
-        {g},
-        &out,
-        "deep",
-        false,
+        {g}, &out, "deep", false,
         [&](const livehd::partition::Region_body& body) {
           for (const auto& port : body.inputs) {
             names.push_back(port.name);
@@ -315,13 +269,7 @@ TEST(PartitionNames, DeepReconvergentProducerCones) {
             names.push_back(port.name);
           }
         },
-        livehd::partition::Flatten_mode::off,
-        false,
-        {},
-        64,
-        {},
-        {},
-        run ? admission : livehd::partition::Admission{}));
+        livehd::partition::Flatten_mode::off, false, {}, 64, {}, {}, run ? admission : livehd::partition::Admission{}));
     if (run) {
       EXPECT_GT(signature_work, 650U);
     }
@@ -336,7 +284,7 @@ TEST(PartitionNames, DeepReconvergentProducerCones) {
 TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary library;
-  auto               make_io = [&](const char* name, const std::vector<std::string>& outputs) {
+  auto make_io = [&](const char* name, const std::vector<std::string>& outputs) {
     auto io = library.create_io(name);
     io->add_input("a", 1);
     io->add_input("b", 2);
@@ -353,15 +301,15 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
     return io;
   };
   auto leaf_io = make_io("leaf", {"y"});
-  auto leaf    = leaf_io->create_graph();
-  auto gate    = gu::create_typed_node(*leaf, Ntype_op::And, 1);
+  auto leaf = leaf_io->create_graph();
+  auto gate = gu::create_typed_node(*leaf, Ntype_op::And, 1);
   gate.attr(hhds::attrs::name).set("gate");
   leaf->get_input_pin("a").connect_sink(gate.create_sink_pin(0));
   leaf->get_input_pin("b").connect_sink(gate.create_sink_pin(1));
   gu::set_ubits(gate.create_driver_pin(0), 1);
   gate.create_driver_pin(0).connect_sink(leaf->get_output_pin("y"));
-  auto middle_io   = make_io("middle", {"y", "z"});
-  auto middle      = middle_io->create_graph();
+  auto middle_io = make_io("middle", {"y", "z"});
+  auto middle = middle_io->create_graph();
   auto instantiate = [&](hhds::Graph& parent, const std::shared_ptr<hhds::GraphIO>& child, const char* name) {
     auto node = gu::create_typed_node(parent, Ntype_op::Sub);
     node.set_subnode(child);
@@ -373,9 +321,9 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   instantiate(*middle, leaf_io, "left").create_driver_pin(3).connect_sink(middle->get_output_pin("y"));
   instantiate(*middle, leaf_io, "right").create_driver_pin(3).connect_sink(middle->get_output_pin("z"));
   auto top_io = make_io("top", {"w", "x", "y", "z"});
-  auto top    = top_io->create_graph();
-  auto left   = instantiate(*top, middle_io, "left");
-  auto right  = instantiate(*top, middle_io, "right");
+  auto top = top_io->create_graph();
+  auto left = instantiate(*top, middle_io, "left");
+  auto right = instantiate(*top, middle_io, "right");
   left.create_driver_pin(3).connect_sink(top->get_output_pin("w"));
   left.create_driver_pin(4).connect_sink(top->get_output_pin("x"));
   right.create_driver_pin(3).connect_sink(top->get_output_pin("y"));
@@ -388,8 +336,7 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   var.add(middle);
   var.add(leaf);
   auto recolor = [&] {
-    Pass::eprp.run_method_now("pass.color",
-                              var,
+    Pass::eprp.run_method_now("pass.color", var,
                               {
                                   {     "alg", "synth"},
                                   {     "top",   "top"},
@@ -400,7 +347,7 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   };
   auto flattened_colors = [&](hhds::GraphLibrary& lib, hhds::Graph* root) {
     std::map<std::string, int32_t> colors;
-    auto                           flat = livehd::partition::flatten_hierarchy(root, &lib, "flat_check");
+    auto flat = livehd::partition::flatten_hierarchy(root, &lib, "flat_check");
     EXPECT_NE(flat, nullptr);
     if (flat) {
       for (auto node : flat->body().nodes()) {
@@ -434,8 +381,7 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   EXPECT_TRUE(distinct.contains(gu::node_color_of(gate))) << "the definition owns the shared implementation color";
   // A preserved boundary has the Sub's call path, not just its parent's path.
   livehd::partition::Flat_origin_map opaque_origins;
-  auto                               opaque
-      = livehd::partition::flatten_hierarchy(top.get(), &library, "opaque_check", &opaque_origins, false, {leaf->get_gid()});
+  auto opaque = livehd::partition::flatten_hierarchy(top.get(), &library, "opaque_check", &opaque_origins, false, {leaf->get_gid()});
   ASSERT_NE(opaque, nullptr);
   int32_t opaque_color = 100;
   for (const auto& [node, origin] : opaque_origins) {
@@ -458,8 +404,8 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
       EXPECT_FALSE(gu::has_hier_color(node));
     }
   }
-  const char* tmp  = std::getenv("TEST_TMPDIR");
-  auto        path = std::filesystem::path(tmp ? tmp : "/tmp") / "partition_occurrence_colors";
+  const char* tmp = std::getenv("TEST_TMPDIR");
+  auto path = std::filesystem::path(tmp ? tmp : "/tmp") / "partition_occurrence_colors";
   library.save(path.string());
   hhds::GraphLibrary loaded;
   loaded.load(path.string());
@@ -468,8 +414,7 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   // Recoloring must replace, rather than accumulate, occurrence overrides.
   recolor();
   EXPECT_EQ(flattened_colors(library, top.get()), expected);
-  Pass::eprp.run_method_now("pass.color",
-                            var,
+  Pass::eprp.run_method_now("pass.color", var,
                             {
                                 {"alg", "clear"}
   });
@@ -482,7 +427,6 @@ TEST(PartitionColors, SharedNestedOccurrencesSurvivePersistenceAndRecoloring) {
   }
   std::filesystem::remove_all(path);
 }
-
 
 TEST(PartitionWiringContext, CopiesConstantSliceWithoutMergingOwnersAndIncludesItInPreBody) {
   namespace gu = livehd::graph_util;
@@ -503,8 +447,7 @@ TEST(PartitionWiringContext, CopiesConstantSliceWithoutMergingOwnersAndIncludesI
     consumer.create_driver_pin(0).connect_sink(graph->get_output_pin("y"));
     gu::set_color(slice, 1);
     gu::set_color(consumer, 2);
-    graph->get_input_node().attr(livehd::attrs::coloring_info).set(
-        enabled ? "{\"boundary_wiring\":true}" : "{\"boundary_wiring\":false}");
+    graph->get_input_node().attr(livehd::attrs::coloring_info).set(enabled ? "{\"boundary_wiring\":true}" : "{\"boundary_wiring\":false}");
     unsigned visited = 0;
     const Body_builder hook = [&](const Region_body& rb) {
       ++visited;
@@ -525,8 +468,7 @@ TEST(PartitionWiringContext, CopiesConstantSliceWithoutMergingOwnersAndIncludesI
       }
       EXPECT_EQ(copies, enabled ? 1U : 0U);
     };
-    ASSERT_TRUE(Pass_partition::build_decomposition({graph}, &output, "context", false,
-                                                    hook, Flatten_mode::off, true));
+    ASSERT_TRUE(Pass_partition::build_decomposition({graph}, &output, "context", false, hook, Flatten_mode::off, true));
     EXPECT_EQ(visited, 2U);
     EXPECT_EQ(gu::node_color_of(slice), 1);
     EXPECT_EQ(gu::node_color_of(consumer), 2);
@@ -566,8 +508,7 @@ TEST(PartitionWiringContext, OrdinaryNarrowLogicSliceRemainsTheExportedInterface
       EXPECT_EQ(rb.inputs.front().bits, 4);
     }
   };
-  ASSERT_TRUE(Pass_partition::build_decomposition({graph}, &output, "narrow_context", false,
-                                                  hook, Flatten_mode::off, true));
+  ASSERT_TRUE(Pass_partition::build_decomposition({graph}, &output, "narrow_context", false, hook, Flatten_mode::off, true));
   EXPECT_EQ(visited, 2U);
 }
 
@@ -585,7 +526,7 @@ TEST(PartitionAsTop, PassthroughOutputsAreWiredOnceEvenOverAPrewiredBody) {
   for (const bool prewired : {false, true}) {
     SCOPED_TRACE(prewired ? "hook body already carries the passthroughs" : "fresh hook body");
     hhds::GraphLibrary input, output;
-    auto               io = input.create_io("astop");
+    auto io = input.create_io("astop");
     io->add_input("a", 1);
     io->add_input("b", 2);
     io->add_output("y", 3);
@@ -596,15 +537,15 @@ TEST(PartitionAsTop, PassthroughOutputsAreWiredOnceEvenOverAPrewiredBody) {
     }
     io->set_bits("k", 4);
     auto graph = io->create_graph();
-    auto inv   = gu::create_typed_node(*graph, Ntype_op::Not, 1);
+    auto inv = gu::create_typed_node(*graph, Ntype_op::Not, 1);
     gu::set_color(inv, 1);
     graph->get_input_pin("a").connect_sink(inv.create_sink_pin(0));
     inv.create_driver_pin(0).connect_sink(graph->get_output_pin("y"));
     gu::create_const(*graph, *Dlop::create_integer(5)).connect_sink(graph->get_output_pin("k"));
     graph->get_input_pin("b").connect_sink(graph->get_output_pin("p"));
 
-    unsigned           calls = 0;
-    const Body_builder hook  = [&](const Region_body& rb) {
+    unsigned calls = 0;
+    const Body_builder hook = [&](const Region_body& rb) {
       ++calls;
       ASSERT_EQ(rb.module_name, "astop");
       ASSERT_EQ(rb.outputs.size(), 1U);  // only `y` is the region's to drive
@@ -637,7 +578,7 @@ TEST(PartitionReuse, NamedConsumersDisambiguateFeedbackOutputs) {
   std::vector<std::map<std::string, std::string>> runs;
   for (int reverse = 0; reverse < 2; ++reverse) {
     hhds::GraphLibrary input, output;
-    auto               io = input.create_io("feedback");
+    auto io = input.create_io("feedback");
     io->add_input("clock", 1);
     io->add_output("left", 2);
     io->add_output("right", 3);
@@ -645,7 +586,7 @@ TEST(PartitionReuse, NamedConsumersDisambiguateFeedbackOutputs) {
       io->set_bits(name, 1);
       io->set_unsign(name, true);
     }
-    auto graph      = io->create_graph();
+    auto graph = io->create_graph();
     auto clock_node = gu::create_typed_node(*graph, Ntype_op::Not, 1);
     gu::set_color(clock_node, 1);
     graph->get_input_pin("clock").connect_sink(clock_node.create_sink_pin(0));
@@ -653,7 +594,7 @@ TEST(PartitionReuse, NamedConsumersDisambiguateFeedbackOutputs) {
     gu::set_ubits(clock, 1);
     for (int index = 0; index < 2; ++index) {
       const int lane = reverse ? 1 - index : index;
-      auto      flop = gu::create_typed_node(*graph, Ntype_op::Flop, 1);
+      auto flop = gu::create_typed_node(*graph, Ntype_op::Flop, 1);
       gu::set_color(flop, 1);
       auto pin = flop.create_driver_pin(0);
       gu::set_ubits(pin, 1);
@@ -675,12 +616,9 @@ TEST(PartitionReuse, NamedConsumersDisambiguateFeedbackOutputs) {
       result.connect_sink(graph->get_output_pin(lane ? "right" : "left"));
     }
     std::map<std::string, std::string> names;
-    unsigned                           calls = 0;
+    unsigned calls = 0;
     ASSERT_TRUE(Pass_partition::build_decomposition(
-        {graph},
-        &output,
-        "feedback",
-        false,
+        {graph}, &output, "feedback", false,
         [&](const livehd::partition::Region_body& region) {
           if (region.color != 1) {
             return;
@@ -697,8 +635,7 @@ TEST(PartitionReuse, NamedConsumersDisambiguateFeedbackOutputs) {
             }
           }
         },
-        livehd::partition::Flatten_mode::off,
-        true));
+        livehd::partition::Flatten_mode::off, true));
     EXPECT_EQ(calls, 1U);
     EXPECT_EQ(names.size(), 2U);
     EXPECT_NE(names["sink_left"], names["sink_right"]);
@@ -712,7 +649,7 @@ TEST(PartitionReuse, NamedConsumersDisambiguateFeedbackOutputs) {
 TEST(PartitionReuse, AnonymousFeedbackBoundariesRemainIneligible) {
   namespace gu = livehd::graph_util;
   hhds::GraphLibrary input, output;
-  auto               io = input.create_io("symmetric_feedback");
+  auto io = input.create_io("symmetric_feedback");
   io->add_input("clock", 1);
   io->add_output("y", 2);
   io->set_bits("clock", 1);
@@ -747,10 +684,7 @@ TEST(PartitionReuse, AnonymousFeedbackBoundariesRemainIneligible) {
   }
   unsigned refused = 0;
   ASSERT_TRUE(Pass_partition::build_decomposition(
-      {graph},
-      &output,
-      "symmetric_feedback",
-      false,
+      {graph}, &output, "symmetric_feedback", false,
       [&](const livehd::partition::Region_body& region) {
         if (region.color == 1) {
           ++refused;
@@ -758,7 +692,6 @@ TEST(PartitionReuse, AnonymousFeedbackBoundariesRemainIneligible) {
           EXPECT_EQ(region.pre_body, nullptr);
         }
       },
-      livehd::partition::Flatten_mode::off,
-      true));
+      livehd::partition::Flatten_mode::off, true));
   EXPECT_EQ(refused, 1U);
 }

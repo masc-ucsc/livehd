@@ -13,7 +13,7 @@ namespace {
 constexpr size_t kMaxEvidenceBytes = 64ULL << 20;
 
 std::string encode(const rapidjson::Value& value) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   value.Accept(writer);
   return {buffer.GetString(), buffer.GetSize()};
@@ -21,16 +21,15 @@ std::string encode(const rapidjson::Value& value) {
 
 // The decision object with its region, or null.
 const rapidjson::Value* decision_of(const rapidjson::Document& doc, std::string_view expected_region) {
-  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("schema_version") || !doc["schema_version"].IsInt()
-      || doc["schema_version"].GetInt() != 2 || !doc.HasMember("decision")) {
+  if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("schema_version") || !doc["schema_version"].IsInt() || doc["schema_version"].GetInt() != 2
+      || !doc.HasMember("decision")) {
     return nullptr;
   }
   const auto& decision = doc["decision"];
   if (!decision.IsObject() || !decision.HasMember("region") || !decision["region"].IsString()) {
     return nullptr;
   }
-  if (!expected_region.empty()
-      && std::string_view{decision["region"].GetString(), decision["region"].GetStringLength()} != expected_region) {
+  if (!expected_region.empty() && std::string_view{decision["region"].GetString(), decision["region"].GetStringLength()} != expected_region) {
     return nullptr;
   }
   return &decision;

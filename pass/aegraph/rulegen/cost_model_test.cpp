@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // The cost profiles (rulegen/cost_model.cpp): the file syntax, what a price depends on (width, operand count,
 // constants), the diagnostics, the per-profile cost lint of a `simplify`, and the shipped profiles' shape.
@@ -14,8 +14,8 @@
 #include "runtime/cost.hpp"
 
 namespace cost = livehd::aegraph::cost;
-namespace rg   = livehd::aegraph::rulegen;
-namespace tst  = livehd::aegraph::rulegen::testing;
+namespace rg = livehd::aegraph::rulegen;
+namespace tst = livehd::aegraph::rulegen::testing;
 
 namespace {
 
@@ -48,7 +48,7 @@ cost::Operand konst(int64_t value, uint32_t bank = 1) { return {bank, 8, true, v
 
 TEST(CostModel, ParsesAProfileAndPricesByPatternFirstMatchWins) {
   cost::Diags diags;
-  const auto  p = parse(kProfile, diags);
+  const auto p = parse(kProfile, diags);
   ASSERT_TRUE(diags.empty()) << diags.front();
   cost::lint_profile(p, diags);
   ASSERT_TRUE(diags.empty()) << diags.front();
@@ -70,7 +70,7 @@ TEST(CostModel, ParsesAProfileAndPricesByPatternFirstMatchWins) {
 
 TEST(CostModel, PricesAreWidthAndWordAware) {
   cost::Diags diags;
-  const auto  p = parse(kProfile, diags);
+  const auto p = parse(kProfile, diags);
   ASSERT_TRUE(diags.empty());
   const std::array<cost::Operand, 3> mux{var(1, 0), var(8, 1), var(8, 2)};
   EXPECT_EQ(cost::price(p, Ntype_op::Mux, 8, mux), 16);
@@ -84,7 +84,7 @@ TEST(CostModel, PricesAreWidthAndWordAware) {
 
 TEST(CostModel, BankedOpsMatchTheirConstantsInAnyOrderAndPositionalOpsByPin) {
   cost::Diags diags;
-  const auto  p = parse(R"(
+  const auto p = parse(R"(
 (profile q)
 (cost q (Sum (k c) ..) c)
 (cost q (Mux _ (k) _) 5)
@@ -104,7 +104,7 @@ TEST(CostModel, BankedOpsMatchTheirConstantsInAnyOrderAndPositionalOpsByPin) {
 
 TEST(CostModel, AnExpressionWithNoValueFallsThroughAndPricesClamp) {
   cost::Diags diags;
-  const auto  p = parse(R"(
+  const auto p = parse(R"(
 (profile q)
 (cost q Rem (log2 (- W 8)))
 (cost q Sum (* W W W W W W W W W W W W W W W W))
@@ -124,12 +124,11 @@ TEST(CostModel, AnExpressionWithNoValueFallsThroughAndPricesClamp) {
 TEST(CostModel, DiagnosticsNameTheLineAndTheMistake) {
   const auto bad = [](const std::string& text, const std::string& what) {
     cost::Diags diags;
-    const auto  p = parse(text, diags);
+    const auto p = parse(text, diags);
     if (diags.empty()) {
       cost::lint_profile(p, diags);
     }
-    EXPECT_TRUE(mentions(diags, what)) << text << "\n  expected: " << what
-                                       << "\n  got: " << (diags.empty() ? "nothing" : diags.front());
+    EXPECT_TRUE(mentions(diags, what)) << text << "\n  expected: " << what << "\n  got: " << (diags.empty() ? "nothing" : diags.front());
   };
   bad("(cost p _ 1)", "no (profile NAME) form");
   bad("(profile p)\n(cost q _ 1)", "this file is `p`");
@@ -162,7 +161,7 @@ TEST(CostModel, TheShippedProfilesAreRegisteredAndTotal) {
 // in the simulator, and the simulator quantizes to 64-bit words where the hardware pays per bit.
 TEST(CostModel, TheShippedProfilesDisagreeWhereTheirTargetsDo) {
   const auto* synth = livehd::aegraph::rt::find_cost_profile("synth");
-  const auto* sim   = livehd::aegraph::rt::find_cost_profile("sim");
+  const auto* sim = livehd::aegraph::rt::find_cost_profile("sim");
   ASSERT_NE(synth, nullptr);
   ASSERT_NE(sim, nullptr);
 
@@ -172,8 +171,7 @@ TEST(CostModel, TheShippedProfilesDisagreeWhereTheirTargetsDo) {
 
   const std::array<cost::Operand, 3> mux8{var(1, 0), var(8, 1), var(8, 2)};
   const std::array<cost::Operand, 3> mux60{var(1, 0), var(60, 1), var(60, 2)};
-  EXPECT_LT(cost::price(*synth, Ntype_op::Mux, 8, mux8), cost::price(*synth, Ntype_op::Mux, 60, mux60))
-      << "hardware pays per bit";
+  EXPECT_LT(cost::price(*synth, Ntype_op::Mux, 8, mux8), cost::price(*synth, Ntype_op::Mux, 60, mux60)) << "hardware pays per bit";
   EXPECT_EQ(cost::price(*sim, Ntype_op::Mux, 8, mux8), cost::price(*sim, Ntype_op::Mux, 60, mux60)) << "a word is a word";
   const std::array<cost::Operand, 3> mux70{var(1, 0), var(70, 1), var(70, 2)};
   EXPECT_GT(cost::price(*sim, Ntype_op::Mux, 70, mux70), cost::price(*sim, Ntype_op::Mux, 60, mux60)) << "until it spills a word";
@@ -208,12 +206,12 @@ const char* const kTwoB = R"(
 
 rg::Diags lint_with_profiles(const std::string& rules) {
   const char* analyses = "(analysis bool01 (x) :type bool :spec (and (<= 0 x) (<= x 1)))";
-  auto        p        = tst::parse_all("t/g.rules", rules.c_str(), analyses);
-  rg::Diags   diags    = p.diags;
+  auto p = tst::parse_all("t/g.rules", rules.c_str(), analyses);
+  rg::Diags diags = p.diags;
   std::vector<cost::Profile> profiles;
   profiles.push_back(parse(kTwo, diags));
   profiles.push_back(parse(kTwoB, diags));
-  p.analyses.impl       = {"bool01"};
+  p.analyses.impl = {"bool01"};
   p.analyses.impl_known = true;
   if (diags.empty()) {
     rg::lint({p.file}, p.analyses, {}, profiles, diags);
@@ -226,7 +224,7 @@ rg::Diags lint_with_profiles(const std::string& rules) {
 TEST(CostLint, ASimplifyMayNotCostMoreThanItReplacesInAnyProfile) {
   // Mult -> SHL: free in `cheap`, 20 against 10 in `dear`: dearer in one profile, so it must be an alt.
   const std::string mult_shl = "s (Mult (as x (k c))) :when (pow2? c) (> c 1) => (SHL x (k (log2 c))) :example (Mult $x 8))";
-  const auto        bad      = lint_with_profiles("(simplify " + mult_shl);
+  const auto bad = lint_with_profiles("(simplify " + mult_shl);
   ASSERT_FALSE(bad.empty());
   EXPECT_TRUE(mentions(bad, "costs more than it replaces under profile `dear`")) << bad.front();
   EXPECT_TRUE(mentions(bad, "make it alt"));
@@ -237,15 +235,16 @@ TEST(CostLint, ASimplifyMayNotCostMoreThanItReplacesInAnyProfile) {
 
 TEST(CostLint, ExpectNamesMustBeADefinedProfile) {
   EXPECT_TRUE(lint_with_profiles("(alt a (Not x) => (Xor x -1) :expect (cheap lhs) (dear lhs) :example (Not $x))").empty());
-  EXPECT_TRUE(mentions(lint_with_profiles("(alt a (Not x) => (Xor x -1) :expect (synth lhs) :example (Not $x))"),
-                       "unknown cost profile `synth` (cheap or dear)"));
+  EXPECT_TRUE(
+      mentions(lint_with_profiles("(alt a (Not x) => (Xor x -1) :expect (synth lhs) :example (Not $x))"), "unknown cost profile `synth` (cheap or dear)"));
 }
 
 // ---- :expect, through the engine -----------------------------------------------------------------
 
 TEST(CostExpect, TheProfileDecidesWhichSideIsKept) {
   const char* analyses = "(analysis bool01 (x) :type bool :spec (and (<= 0 x) (<= x 1)))";
-  const auto  p        = tst::parse_all("t/g.rules", R"(
+  const auto p = tst::parse_all("t/g.rules",
+                                R"(
 (simplify mult_pow2_shl 30
   (Mult (as x (k c)))
   :when (pow2? c) (> c 1)
@@ -258,7 +257,7 @@ TEST(CostExpect, TheProfileDecidesWhichSideIsKept) {
   :expect (synth lhs) (sim lhs)
   :example (Not $x))
 )",
-                                 analyses);
+                                analyses);
   ASSERT_TRUE(p.diags.empty()) << p.diags.front();
   EXPECT_EQ(tst::expect_side(p.file, p.file.rules[0], "synth", "rhs"), "");
   EXPECT_EQ(tst::expect_side(p.file, p.file.rules[0], "sim", "rhs"), "");

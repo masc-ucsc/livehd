@@ -35,28 +35,28 @@
 namespace livehd::placement {
 namespace detail {
 struct Resize_library {
-  std::shared_ptr<const Technology>                                    snapshot;
-  std::string                                                          key;
-  physical::Technology                                                 tech;
-  Inventory                                                            cells;
-  Special_pins                                                         special;
-  std::map<std::pair<std::string, std::string>, liberty::Output_drive> drives;   // (master, output pin)
-  std::map<std::string, std::vector<const Buffer*>>                    ladders;  // same function/footprint, ascending area
-  std::vector<const Buffer*>                                           buffers;  // repeater candidates, ascending area
-  Wire_rc                                                              wire;
-  double                                                               r_dbu = 0, c_dbu = 0;  // ohm and fF per DBU
+  std::shared_ptr<const Technology> snapshot;
+  std::string key;
+  physical::Technology tech;
+  Inventory cells;
+  Special_pins special;
+  std::map<std::pair<std::string, std::string>, liberty::Output_drive> drives;  // (master, output pin)
+  std::map<std::string, std::vector<const Buffer*>> ladders;                    // same function/footprint, ascending area
+  std::vector<const Buffer*> buffers;                                           // repeater candidates, ascending area
+  Wire_rc wire;
+  double r_dbu = 0, c_dbu = 0;  // ohm and fF per DBU
 };
 }  // namespace detail
 namespace {
 using namespace detail;
-using Library         = detail::Resize_library;
-namespace gu          = graph_util;
-namespace fs          = std::filesystem;
-using Clock           = std::chrono::steady_clock;
-using Whatif          = livehd::timing::Whatif;
+using Library = detail::Resize_library;
+namespace gu = graph_util;
+namespace fs = std::filesystem;
+using Clock = std::chrono::steady_clock;
+using Whatif = livehd::timing::Whatif;
 constexpr double kInf = std::numeric_limits<double>::infinity();
 
-double      elapsed(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
+double elapsed(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
 std::string instance_of(const std::string& label) {
   const auto colon = label.rfind(':');
   return colon == std::string::npos ? std::string{} : label.substr(0, colon);
@@ -65,10 +65,10 @@ std::string pin_of(const std::string& label) {
   const auto colon = label.rfind(':');
   return colon == std::string::npos ? label : label.substr(colon + 1);
 }
-double      manhattan(Point a, Point b) { return std::abs(a.first - b.first) + std::abs(a.second - b.second); }
-Point       lerp(Point a, Point b, double f) { return {a.first + (b.first - a.first) * f, a.second + (b.second - a.second) * f}; }
+double manhattan(Point a, Point b) { return std::abs(a.first - b.first) + std::abs(a.second - b.second); }
+Point lerp(Point a, Point b, double f) { return {a.first + (b.first - a.first) * f, a.second + (b.second - a.second) * f}; }
 std::string json_string(const std::string& text) {
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.String(text.c_str(), text.size());
   return buffer.GetString();
@@ -80,9 +80,9 @@ std::shared_ptr<Library> build_library(const Options& options) {
   auto lib = std::make_shared<Library>();
   (void)options.technology();
   lib->snapshot = options.technology_cache;
-  lib->tech     = options.technology().lef;
-  lib->cells    = inventory(options, lib->tech);
-  lib->special  = scan_special_pins(options.technology().cells, !pcrs_active(options));
+  lib->tech = options.technology().lef;
+  lib->cells = inventory(options, lib->tech);
+  lib->special = scan_special_pins(options.technology().cells, !pcrs_active(options));
   for (auto& d : options.technology().cells.drives) {
     lib->drives.emplace(std::pair{d.name, d.output}, d);
   }
@@ -91,8 +91,8 @@ std::shared_ptr<Library> build_library(const Options& options) {
   std::map<std::string, unsigned> family;
   if (!options.resize_vt_swap && options.liberty.find(',') != std::string::npos) {
     std::stringstream files(options.liberty);
-    std::string       file;
-    unsigned          index = 0;
+    std::string file;
+    unsigned index = 0;
     while (std::getline(files, file, ',')) {
       if (file.ends_with(".lib") || file.ends_with(".lib.gz") || file.find(".lib") != std::string::npos) {
         for (const auto& c : liberty::scan_comb_cells(file)) {
@@ -114,16 +114,13 @@ std::shared_ptr<Library> build_library(const Options& options) {
   for (const auto& [master, current] : lib->cells) {
     auto& ladder = lib->ladders[master];
     for (const auto& [name, c] : lib->cells) {
-      if (c.inputs != current.inputs || c.output != current.output || c.footprint != current.footprint
-          || truth.at(name) != truth.at(master) || std::abs(height(name) - height(master)) > 1e-9 || !same_family(name, master)
-          || (name != master && matches_dont_use(name, options))) {
+      if (c.inputs != current.inputs || c.output != current.output || c.footprint != current.footprint || truth.at(name) != truth.at(master)
+          || std::abs(height(name) - height(master)) > 1e-9 || !same_family(name, master) || (name != master && matches_dont_use(name, options))) {
         continue;
       }
       ladder.push_back(&c);
     }
-    std::sort(ladder.begin(), ladder.end(), [](const auto* a, const auto* b) {
-      return std::tie(a->area, a->name) < std::tie(b->area, b->name);
-    });
+    std::sort(ladder.begin(), ladder.end(), [](const auto* a, const auto* b) { return std::tie(a->area, a->name) < std::tie(b->area, b->name); });
   }
   double fastest = kInf;
   for (const auto& [name, c] : lib->cells) {
@@ -133,22 +130,14 @@ std::shared_ptr<Library> build_library(const Options& options) {
   }
   for (const auto& [name, c] : lib->cells) {
     // Delay/hold cells are identities too; a repeater must be a real driver.
-    if (!identity(c) || matches_dont_use(name, options) || (c.max_fanout && *c.max_fanout < 2)
-        || (std::isfinite(fastest) && c.intrinsic_ps > 2.5 * fastest)) {
+    if (!identity(c) || matches_dont_use(name, options) || (c.max_fanout && *c.max_fanout < 2) || (std::isfinite(fastest) && c.intrinsic_ps > 2.5 * fastest)) {
       continue;
     }
     lib->buffers.push_back(&c);
   }
-  std::sort(lib->buffers.begin(), lib->buffers.end(), [](const auto* a, const auto* b) {
-    return std::tie(a->area, a->name) < std::tie(b->area, b->name);
-  });
-  lib->wire  = technology_wire_rc(lib->tech,
-                                  options.liberty,
-                                  options.tech_rc_file,
-                                  options.resistance_ohm_um,
-                                  options.capacitance_ff_um,
-                                  options.rc_pessimism,
-                                  options.technology().cells.contents);
+  std::sort(lib->buffers.begin(), lib->buffers.end(), [](const auto* a, const auto* b) { return std::tie(a->area, a->name) < std::tie(b->area, b->name); });
+  lib->wire = technology_wire_rc(lib->tech, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um, options.rc_pessimism,
+                                 options.technology().cells.contents);
   lib->r_dbu = (lib->wire.horizontal_r + lib->wire.vertical_r) / 2 / lib->tech.dbu;
   lib->c_dbu = (lib->wire.horizontal_c + lib->wire.vertical_c) / 2 / lib->tech.dbu;
   return lib;
@@ -162,90 +151,83 @@ std::shared_ptr<const Library> library(const Options& options) {
   for (const auto& p : options.resize_dont_use) {
     key += "|!" + p;
   }
-  key += std::format("|{}|{}|{}|{}|{}",
-                     options.resize_vt_swap,
-                     pcrs_active(options),
-                     options.resistance_ohm_um,
-                     options.capacitance_ff_um,
+  key += std::format("|{}|{}|{}|{}|{}", options.resize_vt_swap, pcrs_active(options), options.resistance_ohm_um, options.capacitance_ff_um,
                      options.rc_pessimism);
   (void)options.technology();
-  if (options.resize_library_cache && options.resize_library_cache->snapshot == options.technology_cache
-      && options.resize_library_cache->key == key) {
+  if (options.resize_library_cache && options.resize_library_cache->snapshot == options.technology_cache && options.resize_library_cache->key == key) {
     return options.resize_library_cache;
   }
-  auto lib                     = build_library(options);
-  lib->key                     = std::move(key);
+  auto lib = build_library(options);
+  lib->key = std::move(key);
   options.resize_library_cache = lib;
   return lib;
 }
 Point pin_offset(const Library& lib, const std::string& master, const std::string& pin) {
   const auto& macro = lib.tech.macros.at(master);
-  const auto  p     = macro.pins.find(pin);
+  const auto p = macro.pins.find(pin);
   if (p == macro.pins.end() || p->second.shapes.empty()) {
     return {0, 0};
   }
   const auto& r = p->second.shapes.front().rect;
-  return {((r.xl + r.xh) / 2 + macro.origin_x - macro.width / 2) * lib.tech.dbu,
-          ((r.yl + r.yh) / 2 + macro.origin_y - macro.height / 2) * lib.tech.dbu};
+  return {((r.xl + r.xh) / 2 + macro.origin_x - macro.width / 2) * lib.tech.dbu, ((r.yl + r.yh) / 2 + macro.origin_y - macro.height / 2) * lib.tech.dbu};
 }
 
 // ---- the planner -----------------------------------------------------------
 struct Inst {
-  std::string              master;
-  const Buffer*            cell     = nullptr;  // combinational inventory cell, else null
-  bool                     editable = false;
-  bool                     added    = false;
-  Point                    center{};
+  std::string master;
+  const Buffer* cell = nullptr;  // combinational inventory cell, else null
+  bool editable = false;
+  bool added = false;
+  Point center{};
   std::vector<std::string> inputs;
-  std::string              output;
+  std::string output;
   // Non-inventory combinational cells (several outputs, wide functions) are
   // traversed by path tracing but never edited.
-  bool                     through = false;
+  bool through = false;
   std::vector<std::string> outputs;
 };
 struct Stage {
   std::string driver, sink, input, inst;  // input/inst empty for a port startpoint
-  double      at_in = 0, at_out = 0, at_sink = 0, slew_in = 0, slew_out = 0;
+  double at_in = 0, at_out = 0, at_sink = 0, slew_in = 0, slew_out = 0;
 };
 struct Move {
   enum class Kind { upsize, isolate, repeater, shed, bypass };
-  Kind                                               kind = Kind::upsize;
-  double                                             est  = 0;
-  std::string                                        inst;
-  const Buffer*                                      to = nullptr;
-  std::string                                        driver, owner;
-  std::string                                        from;         // bypass: the net the sinks leave
-  double                                             arrival = 0;  // bypass: the on-path sink's arrival before
-  std::vector<std::string>                           sinks;
-  const Buffer*                                      buffer = nullptr;
-  Point                                              at{};
-  std::vector<Point>                                 chain;  // repeater chain seeds, driver to sink
+  Kind kind = Kind::upsize;
+  double est = 0;
+  std::string inst;
+  const Buffer* to = nullptr;
+  std::string driver, owner;
+  std::string from;    // bypass: the net the sinks leave
+  double arrival = 0;  // bypass: the on-path sink's arrival before
+  std::vector<std::string> sinks;
+  const Buffer* buffer = nullptr;
+  Point at{};
+  std::vector<Point> chain;  // repeater chain seeds, driver to sink
   std::vector<std::pair<std::string, const Buffer*>> downs;
-  [[nodiscard]] bool                                 adds_cells() const { return kind == Kind::isolate || kind == Kind::repeater; }
+  [[nodiscard]] bool adds_cells() const { return kind == Kind::isolate || kind == Kind::repeater; }
 };
 struct Counters {
   unsigned probes = 0, accepted = 0;
-  double   seconds = 0;
+  double seconds = 0;
 };
 
 class Planner {
 public:
-  Planner(const Result& state, const Options& options, const Timing_feedback& timing, Whatif& w, Resize_stage stage,
-          const Library& lib)
+  Planner(const Result& state, const Options& options, const Timing_feedback& timing, Whatif& w, Resize_stage stage, const Library& lib)
       : state_(state), options_(options), timing_(timing), w_(w), stage_(stage), lib_(lib) {}
 
   Resize_plan run() {
     const auto start = Clock::now();
     build_model();
     start_mark_ = w_.mark();
-    wns_        = w_.wns();
-    tns_        = w_.tns();
-    wns_start_  = wns_;
+    wns_ = w_.wns();
+    tns_ = w_.tns();
+    wns_start_ = wns_;
     // Only gates with more than this slack above the worst one are "non-critical"
     // for down-sizing. A wide margin (40% of the shortest clock period) keeps
     // the recovery safe where another timer's view of the worst path differs.
-    period_     = w_.clock_period();
-    margin_     = std::max(25.0, period_ > 0 ? .4 * period_ : 0.0);
+    period_ = w_.clock_period();
+    margin_ = std::max(25.0, period_ > 0 ? .4 * period_ : 0.0);
     Resize_plan plan;
     plan.wns_before = wns_;
     plan.tns_before = tns_;
@@ -253,19 +235,14 @@ public:
       auto t = Clock::now();
       std::cout << std::format("resize: plan start wns {:.2f} tns {:.1f} margin {:.1f}\n", wns_, tns_, margin_) << std::flush;
       // LHD_RESIZE_PHASES (debug): subset of "eta" (electrical, timing, area).
-      const char*       phases_env = livehd::debug::env<"LHD_RESIZE_PHASES">();
-      const std::string phases     = phases_env ? phases_env : "eta";
+      const char* phases_env = livehd::debug::env<"LHD_RESIZE_PHASES">();
+      const std::string phases = phases_env ? phases_env : "eta";
       if (phases.find('e') != std::string::npos) {
         electrical_phase();
       }
       electrical_s_ = elapsed(t);
-      std::cout << std::format("resize: electrical {} nets {} fixed {} skipped wns {:.2f} tns {:.1f} {:.1f}s\n",
-                               electrical_nets_,
-                               electrical_fixed_,
-                               electrical_skipped_,
-                               wns_,
-                               tns_,
-                               electrical_s_)
+      std::cout << std::format("resize: electrical {} nets {} fixed {} skipped wns {:.2f} tns {:.1f} {:.1f}s\n", electrical_nets_, electrical_fixed_,
+                               electrical_skipped_, wns_, tns_, electrical_s_)
                 << std::flush;
       t = Clock::now();
       if (wns_ < 0 && phases.find('t') != std::string::npos) {
@@ -273,7 +250,7 @@ public:
         timing_phase();
       }
       timing_s_ = elapsed(t);
-      t         = Clock::now();
+      t = Clock::now();
       if (!options_.mutation_policy().no_sizing && phases.find('a') != std::string::npos) {
         recovery_phase();
       }
@@ -285,7 +262,7 @@ public:
     plan.wns_after = wns_;
     plan.tns_after = tns_;
     w_.rollback(start_mark_);
-    plan.edits  = std::move(edits_);
+    plan.edits = std::move(edits_);
     plan.groups = group_;
     for (const auto& e : plan.edits) {
       if (e.kind == Resize_edit::Kind::buffer) {
@@ -304,52 +281,52 @@ public:
       if (original == original_area_.end()) {
         continue;  // a buffer this plan created
       }
-      const double area  = lib_.cells.at(master).area;
-      plan.upsized      += area > original->second;
-      plan.downsized    += area < original->second;
+      const double area = lib_.cells.at(master).area;
+      plan.upsized += area > original->second;
+      plan.downsized += area < original->second;
     }
     plan.report = report(plan, elapsed(start));
     return plan;
   }
 
 private:
-  const Result&          state_;
-  const Options&         options_;
+  const Result& state_;
+  const Options& options_;
   const Timing_feedback& timing_;
-  Whatif&                w_;
-  Resize_stage           stage_;
-  const Library&         lib_;
+  Whatif& w_;
+  Resize_stage stage_;
+  const Library& lib_;
 
-  std::unordered_map<std::string, Inst>                     insts_;
-  std::unordered_map<std::string, std::vector<std::string>> nets_;    // driver -> sinks
-  std::unordered_map<std::string, std::string>              net_of_;  // sink -> driver
-  std::unordered_map<std::string, Point>                    pos_;
-  std::unordered_set<std::string>                           blocked_drivers_;  // clock/protected nets: never touched
-  std::unordered_set<std::string>                           names_, constant_drivers_;
-  std::unordered_map<std::string, double>                   pin_cap_, original_area_;
-  std::vector<std::function<void()>>                        journal_;
-  std::vector<Resize_edit>                                  edits_;
-  unsigned                                                  group_ = 0, serial_ = 0;
-  size_t                                                    start_mark_ = 0;
-  double                                                    wns_ = 0, tns_ = 0, margin_ = 25, period_ = 0, wns_start_ = 0;
+  std::unordered_map<std::string, Inst> insts_;
+  std::unordered_map<std::string, std::vector<std::string>> nets_;  // driver -> sinks
+  std::unordered_map<std::string, std::string> net_of_;             // sink -> driver
+  std::unordered_map<std::string, Point> pos_;
+  std::unordered_set<std::string> blocked_drivers_;  // clock/protected nets: never touched
+  std::unordered_set<std::string> names_, constant_drivers_;
+  std::unordered_map<std::string, double> pin_cap_, original_area_;
+  std::vector<std::function<void()>> journal_;
+  std::vector<Resize_edit> edits_;
+  unsigned group_ = 0, serial_ = 0;
+  size_t start_mark_ = 0;
+  double wns_ = 0, tns_ = 0, margin_ = 25, period_ = 0, wns_start_ = 0;
   // statistics
-  Counters                        upsize_, isolate_, repeater_, shed_, bypass_, electrical_, recover_, batch_;
+  Counters upsize_, isolate_, repeater_, shed_, bypass_, electrical_, recover_, batch_;
   std::unordered_set<std::string> rejected_;  // batched moves that failed alone
-  unsigned                        batch_moves_ = 0, batch_reject_tns_ = 0, batch_reject_wns_ = 0, batch_reject_electrical_ = 0;
-  unsigned    upsized_ = 0, downsized_ = 0, endpoints_worked_ = 0, endpoints_stuck_ = 0, infeasible_paths_ = 0, feasible_paths_ = 0;
-  unsigned    electrical_skipped_ = 0;
-  unsigned    electrical_nets_ = 0, electrical_fixed_ = 0, rounds_ = 0, recover_batches_ = 0;
-  double      electrical_s_ = 0, timing_s_ = 0, recovery_s_ = 0, probe_s_ = 0;
-  unsigned    probes_       = 0;
-  unsigned    reject_slack_ = 0, reject_wns_ = 0, reject_tns_ = 0, reject_electrical_ = 0, no_moves_ = 0;
-  unsigned    generated_[5]  = {0, 0, 0, 0, 0};
-  std::string stop_reason_   = "none";
-  bool        debug_         = livehd::debug::env<"LHD_RESIZE_DEBUG">() != nullptr;
-  unsigned    debug_printed_ = 0;
+  unsigned batch_moves_ = 0, batch_reject_tns_ = 0, batch_reject_wns_ = 0, batch_reject_electrical_ = 0;
+  unsigned upsized_ = 0, downsized_ = 0, endpoints_worked_ = 0, endpoints_stuck_ = 0, infeasible_paths_ = 0, feasible_paths_ = 0;
+  unsigned electrical_skipped_ = 0;
+  unsigned electrical_nets_ = 0, electrical_fixed_ = 0, rounds_ = 0, recover_batches_ = 0;
+  double electrical_s_ = 0, timing_s_ = 0, recovery_s_ = 0, probe_s_ = 0;
+  unsigned probes_ = 0;
+  unsigned reject_slack_ = 0, reject_wns_ = 0, reject_tns_ = 0, reject_electrical_ = 0, no_moves_ = 0;
+  unsigned generated_[5] = {0, 0, 0, 0, 0};
+  std::string stop_reason_ = "none";
+  bool debug_ = livehd::debug::env<"LHD_RESIZE_DEBUG">() != nullptr;
+  unsigned debug_printed_ = 0;
 
   // ---- model -------------------------------------------------------------
   void build_model() {
-    auto&      graph           = *state_.graph;
+    auto& graph = *state_.graph;
     const auto protected_names = protected_buffers(graph, lib_.cells, lib_.special, !pcrs_active(options_), options_.control_ports);
     std::unordered_map<std::string, const physical::Component*> components;
     for (const auto& c : state_.floorplan.components) {
@@ -369,11 +346,11 @@ private:
       inst.master = std::string(io->get_name());
       if (const auto c = components.find(name); c != components.end()) {
         const auto& p = c->second->place;
-        inst.center   = {p.x + p.width / 2.0, p.y + p.height / 2.0};
+        inst.center = {p.x + p.width / 2.0, p.y + p.height / 2.0};
       }
       if (const auto* cell = combinational(n, lib_.cells)) {
         original_area_.emplace(name, cell->area);
-        inst.cell   = cell;
+        inst.cell = cell;
         inst.output = name + ":" + cell->output;
         for (const auto& pin : cell->inputs) {
           inst.inputs.push_back(name + ":" + pin);
@@ -381,16 +358,15 @@ private:
         bool scalar = true;
         for (const auto& pin : cell->inputs) {
           const auto drivers = n.get_sink_pin(pin).get_driver_pins();
-          scalar             = scalar && drivers.size() == 1 && gu::bits_of(drivers.front()) == 1;
+          scalar = scalar && drivers.size() == 1 && gu::bits_of(drivers.front()) == 1;
         }
-        const auto c  = components.find(name);
-        inst.editable = scalar && !fixed(n) && !protected_names.contains(name) && c != components.end()
-                        && c->second->place.status != Ann_place::Status::FIXED
+        const auto c = components.find(name);
+        inst.editable = scalar && !fixed(n) && !protected_names.contains(name) && c != components.end() && c->second->place.status != Ann_place::Status::FIXED
                         && c->second->place.status != Ann_place::Status::LOCKED && lib_.ladders.contains(cell->name);
       } else {
         bool combinational_outputs = !io->get_output_pin_decls().empty();
         for (const auto& d : io->get_output_pin_decls()) {
-          const auto drive      = lib_.drives.find({inst.master, d.name});
+          const auto drive = lib_.drives.find({inst.master, d.name});
           combinational_outputs = combinational_outputs && drive != lib_.drives.end() && !drive->second.sequential;
           inst.outputs.push_back(name + ":" + d.name);
         }
@@ -422,12 +398,11 @@ private:
         net_of_.emplace(node.pin, net.driver);
       }
       const auto owner = instance_of(net.driver);
-      const auto pin   = timing_.find_label(net.driver);
+      const auto pin = timing_.find_label(net.driver);
       if (constant_drivers_.contains(net.driver)) {
         blocked_drivers_.insert(net.driver);
       }
-      if ((pin && pin->clock) || (owner.empty() && protected_names.contains("@port:" + net.driver))
-          || (!owner.empty() && protected_names.contains(owner))) {
+      if ((pin && pin->clock) || (owner.empty() && protected_names.contains("@port:" + net.driver)) || (!owner.empty() && protected_names.contains(owner))) {
         blocked_drivers_.insert(net.driver);
       }
     }
@@ -455,7 +430,7 @@ private:
     if (const auto it = pin_cap_.find(label); it != pin_cap_.end()) {
       return it->second;
     }
-    double     cap  = 0;
+    double cap = 0;
     const auto inst = insts_.find(instance_of(label));
     if (inst != insts_.end()) {
       cap = w_.pin_capacitance(inst->second.master, pin_of(label)).value_or(0);
@@ -464,7 +439,7 @@ private:
     return cap;
   }
   double cell_pin_cap(const Buffer& cell, const std::string& pin) { return w_.pin_capacitance(cell.name, pin).value_or(0); }
-  Point  position(const std::string& label) const {
+  Point position(const std::string& label) const {
     if (const auto it = pos_.find(label); it != pos_.end()) {
       return it->second;
     }
@@ -488,7 +463,7 @@ private:
       journal_.emplace_back([this, driver] { nets_.erase(driver); });
       return;
     }
-    auto old   = std::move(it->second);
+    auto old = std::move(it->second);
     it->second = std::move(sinks);
     journal_.emplace_back([this, driver, old = std::move(old)] { nets_[driver] = old; });
   }
@@ -511,16 +486,16 @@ private:
     journal_.emplace_back([this, label] { pos_.erase(label); });
   }
   void resize(const std::string& name, const Buffer* to) {
-    auto&       inst = insts_.at(name);
+    auto& inst = insts_.at(name);
     const auto* from = inst.cell;
     if (from == to) {
       return;
     }
     w_.resize(name, to->name);
-    inst.cell   = to;
+    inst.cell = to;
     inst.master = to->name;
     journal_.emplace_back([this, name, from] {
-      insts_.at(name).cell   = from;
+      insts_.at(name).cell = from;
       insts_.at(name).master = from->name;
     });
     for (const auto& in : inst.inputs) {
@@ -533,8 +508,7 @@ private:
     });
     edits_.push_back({Resize_edit::Kind::resize, name, to->name, {}, {}, {}, {}, group_});
   }
-  std::string insert_buffer(const std::string& driver, const std::vector<std::string>& moved, const Buffer* cell, Point center,
-                            const std::string& owner) {
+  std::string insert_buffer(const std::string& driver, const std::vector<std::string>& moved, const Buffer* cell, Point center, const std::string& owner) {
     std::string name;
     do {
       name = std::format("__place_rebuffer_{}_{}", owner.empty() ? std::string("port") : owner, serial_++);
@@ -544,13 +518,13 @@ private:
     set_pos(in, {center.first + oi.first, center.second + oi.second});
     set_pos(out, {center.first + oo.first, center.second + oo.second});
     Inst inst;
-    inst.master   = cell->name;
-    inst.cell     = cell;
+    inst.master = cell->name;
+    inst.cell = cell;
     inst.editable = true;
-    inst.added    = true;
-    inst.center   = center;
-    inst.inputs   = {in};
-    inst.output   = out;
+    inst.added = true;
+    inst.center = center;
+    inst.inputs = {in};
+    inst.output = out;
     insts_.emplace(name, std::move(inst));
     names_.insert(name);
     journal_.emplace_back([this, name] {
@@ -559,7 +533,7 @@ private:
     });
     w_.add_cell(name, cell->name);
     std::unordered_set<std::string> gone(moved.begin(), moved.end());
-    std::vector<std::string>        rest;
+    std::vector<std::string> rest;
     for (const auto& s : nets_.at(driver)) {
       if (!gone.contains(s)) {
         rest.push_back(s);
@@ -580,7 +554,7 @@ private:
   // Move sinks from their net to the net of `driver` (both carry the same value).
   void rewire(const std::string& from, const std::string& driver, const std::vector<std::string>& moved) {
     std::unordered_set<std::string> gone(moved.begin(), moved.end());
-    std::vector<std::string>        rest;
+    std::vector<std::string> rest;
     for (const auto& s : nets_.at(from)) {
       if (!gone.contains(s)) {
         rest.push_back(s);
@@ -600,13 +574,12 @@ private:
   // RAII transaction over the timer, the model and the edit list.
   struct Attempt {
     Planner& p;
-    size_t   w_mark, j_mark, e_mark;
-    bool     done = false;
-    explicit Attempt(Planner& planner)
-        : p(planner), w_mark(planner.w_.mark()), j_mark(planner.journal_.size()), e_mark(planner.edits_.size()) {}
-    Attempt(const Attempt&)            = delete;
+    size_t w_mark, j_mark, e_mark;
+    bool done = false;
+    explicit Attempt(Planner& planner) : p(planner), w_mark(planner.w_.mark()), j_mark(planner.journal_.size()), e_mark(planner.edits_.size()) {}
+    Attempt(const Attempt&) = delete;
     Attempt& operator=(const Attempt&) = delete;
-    void     commit() {
+    void commit() {
       done = true;
       ++p.group_;
     }
@@ -627,10 +600,9 @@ private:
   };
 
   // ---- delay helpers -------------------------------------------------------
-  double                load(const std::string& driver) { return w_.load(driver).value_or(0); }
+  double load(const std::string& driver) { return w_.load(driver).value_or(0); }
   // Delay of the instance driving `driver` from its input `input` at a given load.
-  std::optional<double> stage_delay(const std::string& master, const std::string& input, const std::string& output, double slew,
-                                    double load_ff) {
+  std::optional<double> stage_delay(const std::string& master, const std::string& input, const std::string& output, double slew, double load_ff) {
     const auto a = w_.arc(master, input, output, slew, load_ff);
     return a ? std::optional<double>(a->first) : std::nullopt;
   }
@@ -647,17 +619,15 @@ private:
   double driver_delta(const Stage& st, double l0, double l1) {
     if (!st.input.empty()) {
       const auto& inst = insts_.at(st.inst);
-      const auto  a    = stage_delay(inst.master, pin_of(st.input), pin_of(st.driver), st.slew_in, l0);
-      const auto  b    = stage_delay(inst.master, pin_of(st.input), pin_of(st.driver), st.slew_in, l1);
+      const auto a = stage_delay(inst.master, pin_of(st.input), pin_of(st.driver), st.slew_in, l0);
+      const auto b = stage_delay(inst.master, pin_of(st.input), pin_of(st.driver), st.slew_in, l1);
       if (a && b) {
         return *b - *a;
       }
     }
     return source_resistance(st.driver) * (l1 - l0) * 1e-3;
   }
-  double electrical_limit_ok(const Buffer& cell, double load_ff) const {
-    return !cell.max_capacitance_ff || load_ff <= *cell.max_capacitance_ff;
-  }
+  double electrical_limit_ok(const Buffer& cell, double load_ff) const { return !cell.max_capacitance_ff || load_ff <= *cell.max_capacitance_ff; }
 
   // ---- probing -------------------------------------------------------------
   std::vector<std::string> net_pins(const std::string& driver) const {
@@ -669,7 +639,7 @@ private:
   }
   // Pins whose slew/cap/fanout an edit of these nets can change.
   std::vector<std::string> touched(const std::vector<std::string>& drivers) const {
-    std::vector<std::string>        pins;
+    std::vector<std::string> pins;
     std::unordered_set<std::string> seen;
     for (const auto& d : drivers) {
       for (auto& p : net_pins(d)) {
@@ -682,7 +652,7 @@ private:
   }
   std::vector<std::string> nets_of_instance(const std::string& name) const {
     std::vector<std::string> drivers;
-    const auto&              inst = insts_.at(name);
+    const auto& inst = insts_.at(name);
     drivers.push_back(inst.output);
     for (const auto& in : inst.inputs) {
       if (const auto d = net_of_.find(in); d != net_of_.end()) {
@@ -696,7 +666,7 @@ private:
   };
   Probe measure() {
     const auto t = Clock::now();
-    Probe      p{w_.wns(), w_.tns()};
+    Probe p{w_.wns(), w_.tns()};
     probe_s_ += elapsed(t);
     ++probes_;
     return p;
@@ -705,7 +675,7 @@ private:
     return after.first < before.first || (after.first == before.first && after.second <= before.second + 1e-9);
   }
   static constexpr double kWnsEps = 1e-3, kTnsEps = 1e-2;
-  [[nodiscard]] bool      timing_not_worse(const Probe& p) const { return p.wns >= wns_ - kWnsEps && p.tns >= tns_ - kTnsEps; }
+  [[nodiscard]] bool timing_not_worse(const Probe& p) const { return p.wns >= wns_ - kWnsEps && p.tns >= tns_ - kTnsEps; }
 
   // ---- phase E: real Liberty violations only --------------------------------
   void electrical_phase() {
@@ -731,8 +701,8 @@ private:
     // locally and probe them together; a rejected batch is bisected down to the
     // per-net search, which also tries every alternative.
     std::vector<std::pair<size_t, size_t>> pending;
-    const size_t                           batch      = todo.size() > 32 ? std::max<size_t>(32, todo.size() / 8) : 1;
-    const size_t                           floor_size = todo.size() > 2000 ? todo.size() / 64 : 0;
+    const size_t batch = todo.size() > 32 ? std::max<size_t>(32, todo.size() / 8) : 1;
+    const size_t floor_size = todo.size() > 2000 ? todo.size() / 64 : 0;
     for (size_t i = 0; i < todo.size(); i += batch) {
       pending.emplace_back(i, std::min(todo.size(), i + batch));
     }
@@ -754,7 +724,7 @@ private:
       // tree on the critical path), then bisect.
       if (!harmful.empty() && harmful.size() < drivers_in.size()) {
         std::unordered_set<std::string> drop(harmful.begin(), harmful.end());
-        std::vector<std::string>        kept;
+        std::vector<std::string> kept;
         for (const auto& d : drivers_in) {
           if (!drop.contains(d)) {
             kept.push_back(d);
@@ -781,13 +751,13 @@ private:
   // (when given) lists the nets whose worst original sink (or driver) slack got
   // worse by more than 1 ps.
   bool electrical_batch(const std::vector<std::string>& drivers_in, std::vector<std::string>* harmful) {
-    auto                                  pins   = touched(drivers_in);
-    const auto                            before = w_.electrical(pins);
+    auto pins = touched(drivers_in);
+    const auto before = w_.electrical(pins);
     std::vector<std::vector<std::string>> watched;
-    std::vector<double>                   worst_before;
+    std::vector<double> worst_before;
     if (harmful) {
       for (const auto& d : drivers_in) {
-        auto   list  = net_pins(d);
+        auto list = net_pins(d);
         double worst = kInf;
         for (const auto& q : list) {
           worst = std::min(worst, w_.pin(q).slack.value_or(kInf));
@@ -796,9 +766,9 @@ private:
         worst_before.push_back(worst);
       }
     }
-    Attempt                  a(*this);
+    Attempt a(*this);
     std::vector<std::string> created;
-    unsigned                 applied = 0;
+    unsigned applied = 0;
     for (const auto& d : drivers_in) {
       applied += quick_electrical(d, created);
     }
@@ -814,7 +784,7 @@ private:
         }
       }
     }
-    const auto p     = measure();
+    const auto p = measure();
     const auto after = w_.electrical(pins);
     ++electrical_.probes;
     // Electrical batches must reduce violations and TNS; WNS may give back what
@@ -846,17 +816,16 @@ private:
   unsigned quick_electrical(const std::string& driver, std::vector<std::string>& created) {
     const auto owner = instance_of(driver);
     if (!options_.mutation_policy().no_sizing && editable(owner) && insts_.at(owner).output == driver) {
-      const auto& inst    = insts_.at(owner);
+      const auto& inst = insts_.at(owner);
       const auto* current = inst.cell;
-      const auto  l       = load(driver);
-      const auto  fanout  = nets_.at(driver).size();
-      double      slew_in = 0;
+      const auto l = load(driver);
+      const auto fanout = nets_.at(driver).size();
+      double slew_in = 0;
       for (const auto& in : inst.inputs) {
         slew_in = std::max(slew_in, w_.pin(in).slew.value_or(0));
       }
       for (const auto* v : lib_.ladders.at(current->name)) {
-        if (v->area <= current->area || (v->max_capacitance_ff && *v->max_capacitance_ff < l * 1.1)
-            || (v->max_fanout && *v->max_fanout < fanout)) {
+        if (v->area <= current->area || (v->max_capacitance_ff && *v->max_capacitance_ff < l * 1.1) || (v->max_fanout && *v->max_fanout < fanout)) {
           continue;
         }
         double slew = 0;
@@ -887,7 +856,7 @@ private:
     if (sinks.empty()) {
       return false;
     }
-    const Point d   = position(driver);
+    const Point d = position(driver);
     std::string far = sinks.front();
     for (const auto& s : sinks) {
       if (manhattan(d, position(s)) > manhattan(d, position(far))) {
@@ -895,16 +864,16 @@ private:
       }
     }
     Stage st;
-    st.driver     = driver;
-    st.sink       = far;
-    st.inst       = instance_of(driver);
+    st.driver = driver;
+    st.sink = far;
+    st.inst = instance_of(driver);
     const auto td = w_.pin(driver);
-    st.at_out     = td.arrival.value_or(0);
-    st.slew_out   = td.slew.value_or(0);
-    st.at_sink    = std::max(w_.pin(far).arrival.value_or(0), st.at_out + 3);
+    st.at_out = td.arrival.value_or(0);
+    st.slew_out = td.slew.value_or(0);
+    st.at_sink = std::max(w_.pin(far).arrival.value_or(0), st.at_out + 3);
     // A net with ample slack only needs its Liberty limits met: the fewest
     // repeaters at the longest legal spacing, not the delay-optimal chain.
-    double worst  = kInf;
+    double worst = kInf;
     for (const auto& s : sinks) {
       worst = std::min(worst, w_.pin(s).slack.value_or(kInf));
     }
@@ -933,14 +902,14 @@ private:
   // segment within the repeater's capacitance and transition limits, the wire's
   // RC slew degradation included. Nothing when even 12 do not.
   std::optional<Move> electrical_chain(const Stage& st) {
-    const Point  d = position(st.driver), s = position(st.sink);
+    const Point d = position(st.driver), s = position(st.sink);
     const double l0 = manhattan(d, s);
     if (lib_.buffers.empty() || l0 < 5 * lib_.tech.dbu) {
       return std::nullopt;
     }
     const double r = lib_.r_dbu, c = lib_.c_dbu, cs = pin_cap(st.sink), load0 = std::max(1e-3, load(st.driver));
-    const double slew0     = std::max(5.0, st.slew_out);
-    const auto   wire_slew = [&](double in, double seg, double tail) {
+    const double slew0 = std::max(5.0, st.slew_out);
+    const auto wire_slew = [&](double in, double seg, double tail) {
       const double e = 2.2 * r * seg * (c * seg / 2 + tail) * 1e-3;
       return std::sqrt(in * in + e * e);
     };
@@ -961,34 +930,34 @@ private:
         moved_cap += pin_cap(m) + c * manhattan(d, position(m));
       }
       const double down = group_load(moved, chain.back());
-      const double lp   = manhattan(d, chain.front());
+      const double lp = manhattan(d, chain.front());
       for (const auto* b : lib_.buffers) {
-        const double cin   = cell_pin_cap(*b, b->inputs.front());
+        const double cin = cell_pin_cap(*b, b->inputs.front());
         const double limit = b->max_transition_ps ? .9 * *b->max_transition_ps : kInf;
         // The driver's output slew scales with its load.
-        const double l1    = std::max(cin, load0 - moved_cap + c * lp + cin);
-        double       slew  = wire_slew(slew0 * l1 / load0, lp, cin);
-        bool         ok    = slew <= limit;
+        const double l1 = std::max(cin, load0 - moved_cap + c * lp + cin);
+        double slew = wire_slew(slew0 * l1 / load0, lp, cin);
+        bool ok = slew <= limit;
         for (size_t i = 0; i < chain.size() && ok; ++i) {
-          const bool   last = i + 1 == chain.size();
-          const double seg  = manhattan(chain[i], last ? s : chain[i + 1]);
-          const double l    = last ? down : c * seg + cin;
-          const auto   a    = w_.arc(b->name, b->inputs.front(), b->output, slew, l);
-          ok                = a && electrical_limit_ok(*b, l);
+          const bool last = i + 1 == chain.size();
+          const double seg = manhattan(chain[i], last ? s : chain[i + 1]);
+          const double l = last ? down : c * seg + cin;
+          const auto a = w_.arc(b->name, b->inputs.front(), b->output, slew, l);
+          ok = a && electrical_limit_ok(*b, l);
           if (ok) {
             slew = wire_slew(a->second, seg, last ? cs : cin);
-            ok   = slew <= limit;
+            ok = slew <= limit;
           }
         }
         if (ok) {
           Move m;
-          m.kind   = Move::Kind::repeater;
+          m.kind = Move::Kind::repeater;
           m.driver = st.driver;
-          m.sinks  = std::move(moved);
+          m.sinks = std::move(moved);
           m.buffer = b;
-          m.at     = chain.front();
-          m.chain  = std::move(chain);
-          m.owner  = st.inst;
+          m.at = chain.front();
+          m.chain = std::move(chain);
+          m.owner = st.inst;
           return m;
         }
       }
@@ -996,7 +965,7 @@ private:
     return std::nullopt;
   }
   bool fix_electrical(const std::string& driver) {
-    auto       pins   = touched({driver});
+    auto pins = touched({driver});
     const auto before = w_.electrical(pins);
     if (before.first == 0) {
       return true;  // an earlier repair already fixed it
@@ -1004,10 +973,10 @@ private:
     const auto owner = instance_of(driver);
     // 1. A stronger driver, smallest first.
     if (!options_.mutation_policy().no_sizing && editable(owner) && insts_.at(owner).output == driver) {
-      const auto*                current = insts_.at(owner).cell;
+      const auto* current = insts_.at(owner).cell;
       // Probe two drives: the smallest that meets the limits at this load and the strongest.
       std::vector<const Buffer*> tries;
-      const auto                 l = load(driver);
+      const auto l = load(driver);
       for (const auto* v : lib_.ladders.at(current->name)) {
         if (v->area > current->area && (!v->max_capacitance_ff || *v->max_capacitance_ff >= l * 1.1)) {
           tries.push_back(v);
@@ -1019,11 +988,11 @@ private:
         tries.push_back(strongest);
       }
       for (const auto* v : tries) {
-        Attempt    a(*this);
+        Attempt a(*this);
         const auto upstream = touched(nets_of_instance(owner));
-        const auto e0       = w_.electrical(upstream);
+        const auto e0 = w_.electrical(upstream);
         resize(owner, v);
-        const auto p  = measure();
+        const auto p = measure();
         const auto e1 = w_.electrical(upstream);
         ++electrical_.probes;
         if (e1.first < e0.first && timing_not_worse(p)) {
@@ -1050,15 +1019,14 @@ private:
     }
     return false;
   }
-  bool try_topology(const std::string& driver, const std::string& owner, const std::vector<std::string>& pins,
-                    std::pair<unsigned, double> before, bool tree) {
-    Attempt                  a(*this);
+  bool try_topology(const std::string& driver, const std::string& owner, const std::vector<std::string>& pins, std::pair<unsigned, double> before, bool tree) {
+    Attempt a(*this);
     std::vector<std::string> created;
     if (tree ? !build_tree(driver, nets_.at(driver), 0, owner, created) : !wire_repair(driver, created)) {
       return false;
     }
-    const auto p   = measure();
-    auto       all = pins;
+    const auto p = measure();
+    auto all = pins;
     for (const auto& b : created) {
       for (auto& q : net_pins(insts_.at(b).output)) {
         all.push_back(std::move(q));
@@ -1092,8 +1060,7 @@ private:
     return cap;
   }
   // Split sinks into k spatial groups by recursive median bisection along the wider spread.
-  static void bisect(std::vector<std::pair<Point, std::string>>& items, size_t begin, size_t end, unsigned k,
-                     std::vector<std::vector<std::string>>& groups) {
+  static void bisect(std::vector<std::pair<Point, std::string>>& items, size_t begin, size_t end, unsigned k, std::vector<std::vector<std::string>>& groups) {
     if (k <= 1 || end - begin <= 1) {
       std::vector<std::string> g;
       for (size_t i = begin; i < end; ++i) {
@@ -1112,8 +1079,8 @@ private:
       y1 = std::max(y1, items[i].first.second);
     }
     const bool by_x = x1 - x0 >= y1 - y0;
-    const auto kl   = k / 2;
-    const auto mid  = begin + (end - begin) * kl / k;
+    const auto kl = k / 2;
+    const auto mid = begin + (end - begin) * kl / k;
     std::nth_element(items.begin() + begin, items.begin() + mid, items.begin() + end, [&](const auto& a, const auto& b) {
       return by_x ? std::tie(a.first.first, a.second) < std::tie(b.first.first, b.second)
                   : std::tie(a.first.second, a.second) < std::tie(b.first.second, b.second);
@@ -1124,15 +1091,13 @@ private:
   // Variable-base fanout tree: branching 2..8 chosen from the load the root and
   // a repeater may carry and from criticality; deeper levels only when a group
   // still exceeds a repeater's limits. Critical sinks stay on the root.
-  bool build_tree(const std::string& driver, std::vector<std::string> sinks, unsigned depth, const std::string& owner,
-                  std::vector<std::string>& created) {
+  bool build_tree(const std::string& driver, std::vector<std::string> sinks, unsigned depth, const std::string& owner, std::vector<std::string>& created) {
     if (lib_.buffers.empty() || sinks.size() < 2 || depth > 5) {
       return false;
     }
-    const Point root  = position(driver);
-    const auto  limit = [&](const Buffer* b) {
-      return std::pair{b && b->max_capacitance_ff ? *b->max_capacitance_ff : kInf, b && b->max_fanout ? *b->max_fanout : kInf};
-    };
+    const Point root = position(driver);
+    const auto limit
+        = [&](const Buffer* b) { return std::pair{b && b->max_capacitance_ff ? *b->max_capacitance_ff : kInf, b && b->max_fanout ? *b->max_fanout : kInf}; };
     const auto* reference = buffer_for(0);
     for (const auto* b : lib_.buffers) {  // a mid-strength repeater sets the group budget
       if (b->area <= lib_.buffers.front()->area * 2.5) {
@@ -1156,7 +1121,7 @@ private:
       }
     }
     std::vector<std::pair<Point, std::string>> items;
-    double                                     total = 0;
+    double total = 0;
     for (const auto& s : sinks) {
       if (std::find(keep.begin(), keep.end(), s) == keep.end()) {
         items.emplace_back(position(s), s);
@@ -1169,15 +1134,15 @@ private:
     // Wire to the group centroids is part of the load a repeater must carry.
     Point centroid{0, 0};
     for (const auto& [xy, s] : items) {
-      centroid.first  += xy.first / items.size();
+      centroid.first += xy.first / items.size();
       centroid.second += xy.second / items.size();
     }
     double spread = 0;
     for (const auto& [xy, s] : items) {
       spread += manhattan(xy, centroid);
     }
-    total      += lib_.c_dbu * spread;
-    unsigned k  = static_cast<unsigned>(std::ceil(total / std::max(1e-9, .6 * ref_cap)));
+    total += lib_.c_dbu * spread;
+    unsigned k = static_cast<unsigned>(std::ceil(total / std::max(1e-9, .6 * ref_cap)));
     if (std::isfinite(ref_fanout)) {
       k = std::max(k, static_cast<unsigned>(std::ceil(items.size() / std::max(1.0, .75 * ref_fanout))));
     }
@@ -1190,15 +1155,15 @@ private:
     for (auto& group : groups) {
       Point c{0, 0};
       for (const auto& s : group) {
-        const auto xy  = position(s);
-        c.first       += xy.first / group.size();
-        c.second      += xy.second / group.size();
+        const auto xy = position(s);
+        c.first += xy.first / group.size();
+        c.second += xy.second / group.size();
       }
       // Seed on the Steiner edge from the root toward the group, near the group.
-      const auto  at   = lerp(c, root, .25);
-      const auto  gl   = group_load(group, at);
-      const auto* b    = buffer_for(gl);
-      const auto  name = insert_buffer(driver, group, b, at, owner);
+      const auto at = lerp(c, root, .25);
+      const auto gl = group_load(group, at);
+      const auto* b = buffer_for(gl);
+      const auto name = insert_buffer(driver, group, b, at, owner);
       created.push_back(name);
       const auto [cap, fanout] = limit(b);
       if ((gl > .9 * cap || group.size() > fanout) && group.size() >= 4) {
@@ -1210,8 +1175,8 @@ private:
 
   // ---- phase T: path-based sizing and buffering ---------------------------
   std::vector<Stage> trace(const std::string& endpoint) {
-    std::vector<Stage>              stages;
-    std::string                     sink = endpoint;
+    std::vector<Stage> stages;
+    std::string sink = endpoint;
     std::unordered_set<std::string> seen;
     while (stages.size() < 2000) {
       const auto d = net_of_.find(sink);
@@ -1219,20 +1184,19 @@ private:
         break;
       }
       Stage st;
-      st.driver       = d->second;
-      st.sink         = sink;
-      const auto ts   = w_.pin(sink);
-      const auto td   = w_.pin(st.driver);
-      st.at_sink      = ts.arrival.value_or(0);
-      st.at_out       = td.arrival.value_or(0);
-      st.slew_out     = td.slew.value_or(0);
-      st.inst         = instance_of(st.driver);
+      st.driver = d->second;
+      st.sink = sink;
+      const auto ts = w_.pin(sink);
+      const auto td = w_.pin(st.driver);
+      st.at_sink = ts.arrival.value_or(0);
+      st.at_out = td.arrival.value_or(0);
+      st.slew_out = td.slew.value_or(0);
+      st.inst = instance_of(st.driver);
       const auto inst = insts_.find(st.inst);
-      const bool comb = inst != insts_.end()
-                        && ((inst->second.cell && inst->second.output == st.driver)
-                            || (inst->second.through
-                                && std::find(inst->second.outputs.begin(), inst->second.outputs.end(), st.driver)
-                                       != inst->second.outputs.end()));
+      const bool comb
+          = inst != insts_.end()
+            && ((inst->second.cell && inst->second.output == st.driver)
+                || (inst->second.through && std::find(inst->second.outputs.begin(), inst->second.outputs.end(), st.driver) != inst->second.outputs.end()));
       if (!comb) {
         stages.push_back(std::move(st));
         break;
@@ -1241,9 +1205,9 @@ private:
       for (const auto& in : inst->second.inputs) {
         const auto t = w_.pin(in);
         if (t.slack && *t.slack < best) {
-          best       = *t.slack;
-          st.input   = in;
-          st.at_in   = t.arrival.value_or(0);
+          best = *t.slack;
+          st.input = in;
+          st.at_in = t.arrival.value_or(0);
           st.slew_in = t.slew.value_or(0);
         }
       }
@@ -1262,15 +1226,15 @@ private:
   // buffer can fix the path, so none is spent on it.
   double ideal_slack(const std::vector<Stage>& stages, double slack) {
     constexpr double kIdealSlew = 1;
-    double           gain       = 0;
+    double gain = 0;
     for (const auto& st : stages) {
-      gain              += std::max(0.0, st.at_sink - st.at_out);
-      const double next  = pin_cap(st.sink);
+      gain += std::max(0.0, st.at_sink - st.at_out);
+      const double next = pin_cap(st.sink);
       if (!st.input.empty()) {
-        const auto& inst   = insts_.at(st.inst);
-        const auto  actual = st.at_out - st.at_in;
-        double      best   = actual;
-        const auto  ladder = inst.cell ? lib_.ladders.find(inst.cell->name) : lib_.ladders.end();
+        const auto& inst = insts_.at(st.inst);
+        const auto actual = st.at_out - st.at_in;
+        double best = actual;
+        const auto ladder = inst.cell ? lib_.ladders.find(inst.cell->name) : lib_.ladders.end();
         if (ladder != lib_.ladders.end()) {
           for (const auto* v : ladder->second) {
             if (const auto d = stage_delay(v->name, pin_of(st.input), v->output, kIdealSlew, next)) {
@@ -1304,14 +1268,14 @@ private:
         return;
       }
     }
-    const auto&  inst = insts_.at(st.inst);
-    const double l    = load(st.driver);
-    const auto   cur  = stage_delay(inst.master, pin_of(st.input), pin_of(st.driver), st.slew_in, l);
+    const auto& inst = insts_.at(st.inst);
+    const double l = load(st.driver);
+    const auto cur = stage_delay(inst.master, pin_of(st.input), pin_of(st.driver), st.slew_in, l);
     if (!cur) {
       return;
     }
     const double cin = pin_cap(st.input);
-    Move         best;
+    Move best;
     best.est = .05;
     for (const auto* v : lib_.ladders.at(inst.cell->name)) {
       if (v == inst.cell || !electrical_limit_ok(*v, l)) {
@@ -1325,14 +1289,14 @@ private:
       if (k > 0) {
         const double dc = cell_pin_cap(*v, pin_of(st.input)) - cin;
         const double ul = load(stages[k - 1].driver);
-        up              = driver_delta(stages[k - 1], ul, ul + dc);
+        up = driver_delta(stages[k - 1], ul, ul + dc);
       }
       const double gain = *cur - *d - up;
       if (gain > best.est) {
-        best.kind   = Move::Kind::upsize;
-        best.est    = gain;
-        best.inst   = st.inst;
-        best.to     = v;
+        best.kind = Move::Kind::upsize;
+        best.est = gain;
+        best.inst = st.inst;
+        best.to = v;
         best.driver = st.driver;
       }
     }
@@ -1341,7 +1305,7 @@ private:
     }
   }
   void isolate_moves(const std::vector<Stage>& stages, size_t k, double path_slack, std::vector<Move>& moves) {
-    const auto& st    = stages[k];
+    const auto& st = stages[k];
     const auto& sinks = nets_.at(st.driver);
     // High-fanout nets are the fanout trees' job; isolation probes every sink.
     if (sinks.size() < 2 || sinks.size() > 256 || lib_.buffers.empty() || blocked_drivers_.contains(st.driver)) {
@@ -1362,31 +1326,31 @@ private:
       return;
     }
     const Point d = position(st.driver);
-    Point       c{0, 0};
+    Point c{0, 0};
     for (const auto& s : moved) {
-      const auto xy  = position(s);
-      c.first       += xy.first / moved.size();
-      c.second      += xy.second / moved.size();
+      const auto xy = position(s);
+      c.first += xy.first / moved.size();
+      c.second += xy.second / moved.size();
     }
-    const auto   at   = lerp(c, d, .3);
-    const double gl   = group_load(moved, at);
-    const auto*  b    = buffer_for(gl);
-    const double l    = load(st.driver);
-    double       shed = 0;
+    const auto at = lerp(c, d, .3);
+    const double gl = group_load(moved, at);
+    const auto* b = buffer_for(gl);
+    const double l = load(st.driver);
+    double shed = 0;
     for (const auto& s : moved) {
       shed += pin_cap(s) + lib_.c_dbu * manhattan(d, position(s)) * .5;
     }
-    const double l1   = std::max(cell_pin_cap(*b, b->inputs.front()), l - shed + cell_pin_cap(*b, b->inputs.front()));
+    const double l1 = std::max(cell_pin_cap(*b, b->inputs.front()), l - shed + cell_pin_cap(*b, b->inputs.front()));
     const double gain = -driver_delta(st, l, l1);
     if (gain > 1) {
       Move m;
-      m.kind   = Move::Kind::isolate;
-      m.est    = gain;
+      m.kind = Move::Kind::isolate;
+      m.est = gain;
       m.driver = st.driver;
-      m.sinks  = std::move(moved);
+      m.sinks = std::move(moved);
       m.buffer = b;
-      m.at     = at;
-      m.owner  = st.inst;
+      m.at = at;
+      m.owner = st.inst;
       moves.push_back(std::move(m));
     }
   }
@@ -1399,16 +1363,16 @@ private:
     if (lib_.buffers.empty() || blocked_drivers_.contains(st.driver) || st.at_sink - st.at_out < 3) {
       return;
     }
-    const Point  d = position(st.driver), s = position(st.sink);
+    const Point d = position(st.driver), s = position(st.sink);
     const double l0 = manhattan(d, s);
     if (l0 < 5 * lib_.tech.dbu) {
       return;
     }
     const double cs = pin_cap(st.sink), load0 = load(st.driver);
     const double r = lib_.r_dbu, c = lib_.c_dbu;
-    const auto   wire  = [&](double l, double tail) { return r * l * (c * l / 2 + tail) * 1e-3; };
+    const auto wire = [&](double l, double tail) { return r * l * (c * l / 2 + tail) * 1e-3; };
     const double t_old = wire(l0, cs);
-    Move         best;
+    Move best;
     best.est = 1;
     // Up to four repeater sizes spread over the library, smallest to strongest.
     std::vector<const Buffer*> sizes;
@@ -1420,8 +1384,8 @@ private:
     }
     unsigned max_chain = 1;
     for (const auto* b : sizes) {
-      const double cin   = cell_pin_cap(*b, b->inputs.front());
-      const double unit  = b->intrinsic_ps + b->resistance_ohm * cin * 1e-3;
+      const double cin = cell_pin_cap(*b, b->inputs.front());
+      const double unit = b->intrinsic_ps + b->resistance_ohm * cin * 1e-3;
       const double l_opt = r > 0 && c > 0 ? std::sqrt(2 * std::max(unit, 1.0) / (r * c * 1e-3)) : kInf;
       if (std::isfinite(l_opt)) {
         max_chain = std::max(max_chain, std::clamp(static_cast<unsigned>(std::ceil(l0 / l_opt)), 1u, 12u));
@@ -1456,7 +1420,7 @@ private:
           moved_cap += pin_cap(m) + c * manhattan(d, position(m));
         }
         const double down = group_load(moved, chain.back());
-        const double lp   = manhattan(d, chain.front());
+        const double lp = manhattan(d, chain.front());
         for (const auto* b : sizes) {
           if (n > 1 && b == sizes.front() && sizes.size() > 1) {
             continue;  // chains use real drivers
@@ -1464,33 +1428,33 @@ private:
           if (!electrical_limit_ok(*b, down)) {
             continue;
           }
-          const double cin   = cell_pin_cap(*b, b->inputs.front());
-          const double l1    = std::max(cin, load0 - moved_cap + c * lp + cin);
-          double       t_new = driver_delta(st, load0, l1) + wire(lp, cin);
-          double       slew  = std::max(5.0, st.slew_out);
-          bool         ok    = true;
+          const double cin = cell_pin_cap(*b, b->inputs.front());
+          const double l1 = std::max(cin, load0 - moved_cap + c * lp + cin);
+          double t_new = driver_delta(st, load0, l1) + wire(lp, cin);
+          double slew = std::max(5.0, st.slew_out);
+          bool ok = true;
           for (size_t i = 0; i < chain.size() && ok; ++i) {
-            const bool   last = i + 1 == chain.size();
-            const double seg  = manhattan(chain[i], last ? s : chain[i + 1]);
-            const auto   a    = w_.arc(b->name, b->inputs.front(), b->output, slew, last ? down : c * seg + cin);
+            const bool last = i + 1 == chain.size();
+            const double seg = manhattan(chain[i], last ? s : chain[i + 1]);
+            const auto a = w_.arc(b->name, b->inputs.front(), b->output, slew, last ? down : c * seg + cin);
             if (!a) {
               ok = false;
               break;
             }
             t_new += a->first + wire(seg, last ? cs : cin);
-            slew   = std::max(5.0, a->second);
+            slew = std::max(5.0, a->second);
           }
           const double gain = ok ? t_old - t_new : 0;
           // Each extra repeater must pay for itself.
           if (ok && gain - (n - 1) * 1.0 > best.est) {
-            best.kind   = Move::Kind::repeater;
-            best.est    = gain;
+            best.kind = Move::Kind::repeater;
+            best.est = gain;
             best.driver = st.driver;
-            best.sinks  = moved;
+            best.sinks = moved;
             best.buffer = b;
-            best.at     = chain.front();
-            best.chain  = chain;
-            best.owner  = st.inst;
+            best.at = chain.front();
+            best.chain = chain;
+            best.owner = st.inst;
           }
         }
       }
@@ -1516,9 +1480,9 @@ private:
     if (k == 0 || !buffer_stage(st) || blocked_drivers_.contains(st.driver) || nets_.at(st.driver).size() < 2) {
       return;  // the buffer keeps a load after the move
     }
-    const double      cs = pin_cap(st.sink);
-    const Point       ps = position(st.sink);
-    const double      r = lib_.r_dbu, c = lib_.c_dbu;
+    const double cs = pin_cap(st.sink);
+    const Point ps = position(st.sink);
+    const double r = lib_.r_dbu, c = lib_.c_dbu;
     std::vector<Move> found;
     for (size_t j = k; j-- > 0;) {
       const auto& up = stages[j];
@@ -1526,16 +1490,16 @@ private:
         break;
       }
       const double dist = manhattan(position(up.driver), ps);
-      const double l0   = load(up.driver);
-      const double at   = up.at_out + driver_delta(up, l0, l0 + cs + c * dist) + r * dist * (c * dist / 2 + cs) * 1e-3;
+      const double l0 = load(up.driver);
+      const double at = up.at_out + driver_delta(up, l0, l0 + cs + c * dist) + r * dist * (c * dist / 2 + cs) * 1e-3;
       const double gain = st.at_sink - at;
       if (gain > 1) {
         Move m;
-        m.kind    = Move::Kind::bypass;
-        m.est     = gain;
-        m.driver  = up.driver;
-        m.from    = st.driver;
-        m.sinks   = {st.sink};
+        m.kind = Move::Kind::bypass;
+        m.est = gain;
+        m.driver = up.driver;
+        m.from = st.driver;
+        m.sinks = {st.sink};
         m.arrival = st.at_sink;
         found.push_back(std::move(m));
       }
@@ -1553,9 +1517,9 @@ private:
   // Downsize non-critical gates loading an on-path net: less load, less area.
   void shed_moves(const std::vector<Stage>& stages, size_t k, double path_slack, std::vector<Move>& moves) {
     const auto& st = stages[k];
-    Move        m;
-    m.kind    = Move::Kind::shed;
-    m.driver  = st.driver;
+    Move m;
+    m.kind = Move::Kind::shed;
+    m.driver = st.driver;
     double dc = 0;
     if (nets_.at(st.driver).size() > 64) {
       return;  // shedding is a local move; very wide nets need a tree instead
@@ -1566,7 +1530,7 @@ private:
         continue;
       }
       const auto& inst = insts_.at(owner);
-      const auto  out  = w_.pin(inst.output);
+      const auto out = w_.pin(inst.output);
       if (!out.slack || *out.slack < path_slack + 50 || !believable(*out.slack)) {
         continue;
       }
@@ -1581,7 +1545,7 @@ private:
       return;
     }
     const double l = load(st.driver);
-    m.est          = -driver_delta(st, l, l - dc);
+    m.est = -driver_delta(st, l, l - dc);
     if (m.est > .2) {
       moves.push_back(std::move(m));
     }
@@ -1591,9 +1555,9 @@ private:
     if (budget <= 0) {
       return nullptr;
     }
-    const auto&                                 inst = insts_.at(name);
-    const auto                                  l    = load(inst.output);
-    double                                      cur  = 0;
+    const auto& inst = insts_.at(name);
+    const auto l = load(inst.output);
+    double cur = 0;
     std::vector<std::pair<std::string, double>> arcs;
     for (const auto& in : inst.inputs) {
       const auto slew = w_.pin(in).slew.value_or(10);
@@ -1615,7 +1579,7 @@ private:
           break;
         }
         worst = std::max(worst, a->first);
-        slew  = std::max(slew, a->second);
+        slew = std::max(slew, a->second);
       }
       if (v->max_transition_ps && slew > *v->max_transition_ps * .9) {
         continue;
@@ -1676,11 +1640,11 @@ private:
     return upsize_;
   }
   bool attempt(const Move& m, const std::string& endpoint, double slack) {
-    const auto t     = Clock::now();
-    auto&      stats = counter(m);
-    auto       pins  = touched(move_drivers(m));
-    const auto e0    = w_.electrical(pins);
-    Attempt    a(*this);
+    const auto t = Clock::now();
+    auto& stats = counter(m);
+    auto pins = touched(move_drivers(m));
+    const auto e0 = w_.electrical(pins);
+    Attempt a(*this);
     apply(m);
     unsigned cells = 0;
     for (size_t i = a.e_mark; i < edits_.size(); ++i) {
@@ -1693,16 +1657,11 @@ private:
     }
     // The endpoint first (one incremental update); the design-wide WNS/TNS scan
     // only for moves that helped it.
-    const double s1   = w_.pin(endpoint).slack.value_or(-kInf);
+    const double s1 = w_.pin(endpoint).slack.value_or(-kInf);
     const double need = cells ? cells * std::max(1.0, .005 * std::abs(slack)) : .05;
     ++stats.probes;
     if (debug_ && debug_printed_ < 4 && m.kind == Move::Kind::bypass) {
-      std::cout << std::format("resize-debug: bypass {} -> {} est {:.2f} endpoint {:.2f} -> {:.2f}\n",
-                               m.from,
-                               m.driver,
-                               m.est,
-                               slack,
-                               s1);
+      std::cout << std::format("resize-debug: bypass {} -> {} est {:.2f} endpoint {:.2f} -> {:.2f}\n", m.from, m.driver, m.est, slack, s1);
     }
     // Parallel near-critical paths (wide adders, counters): a bypass that speeds
     // its own path up by more than 1 ps without hurting the endpoint is progress
@@ -1710,7 +1669,7 @@ private:
     bool local = false;
     if (m.kind == Move::Kind::bypass && s1 >= slack - kWnsEps) {
       const auto a1 = w_.pin(m.sinks.front()).arrival;
-      local         = a1 && *a1 < m.arrival - 1;
+      local = a1 && *a1 < m.arrival - 1;
     }
     if (s1 < slack + need && !local) {
       ++probes_;
@@ -1718,8 +1677,8 @@ private:
       ++reject_slack_;
       return false;
     }
-    const auto p   = measure();
-    const auto e1  = w_.electrical(pins);
+    const auto p = measure();
+    const auto e1 = w_.electrical(pins);
     stats.seconds += elapsed(t);
     if (p.wns < wns_ - kWnsEps) {
       ++reject_wns_;
@@ -1773,13 +1732,7 @@ private:
     return moves;
   }
   static std::string move_key(const Move& m) {
-    return std::format("{}|{}|{}|{}|{}|{}|{}",
-                       static_cast<int>(m.kind),
-                       m.driver,
-                       m.from,
-                       m.inst,
-                       m.to ? m.to->name : "",
-                       m.buffer ? m.buffer->name : "",
+    return std::format("{}|{}|{}|{}|{}|{}|{}", static_cast<int>(m.kind), m.driver, m.from, m.inst, m.to ? m.to->name : "", m.buffer ? m.buffer->name : "",
                        m.chain.size());
   }
   [[nodiscard]] static unsigned cells_of(const Move& m) {
@@ -1795,13 +1748,13 @@ private:
       if (failing.size() < 64) {
         break;
       }
-      const double                    wns_round = wns_, tns_round = tns_;
-      const size_t                    take = std::max<size_t>(64, failing.size() / 4);
-      std::vector<Move>               batch;
+      const double wns_round = wns_, tns_round = tns_;
+      const size_t take = std::max<size_t>(64, failing.size() / 4);
+      std::vector<Move> batch;
       std::unordered_set<std::string> used;
       for (size_t i = 0; i < failing.size() && i < take; ++i) {
         const auto& [endpoint, slack] = failing[i];
-        const auto stages             = trace(endpoint);
+        const auto stages = trace(endpoint);
         if (stages.empty()) {
           continue;
         }
@@ -1850,9 +1803,9 @@ private:
             drivers.push_back(std::move(d));
           }
         }
-        auto       pins = touched(drivers);
-        const auto e0   = w_.electrical(pins);
-        Attempt    a(*this);
+        auto pins = touched(drivers);
+        const auto e0 = w_.electrical(pins);
+        Attempt a(*this);
         for (size_t i = begin; i < end; ++i) {
           apply(batch[i]);
         }
@@ -1863,7 +1816,7 @@ private:
             }
           }
         }
-        const auto p  = measure();
+        const auto p = measure();
         const auto e1 = w_.electrical(pins);
         ++batch_.probes;
         if (p.tns > tns_ + kTnsEps && timing_not_worse(p) && electrical_not_worse(e0, e1)) {
@@ -1876,17 +1829,8 @@ private:
         }
         ++(p.tns <= tns_ + kTnsEps ? batch_reject_tns_ : !timing_not_worse(p) ? batch_reject_wns_ : batch_reject_electrical_);
         if (debug_) {
-          std::cout << std::format("resize-debug: batch [{},{}) wns {:.2f}->{:.2f} tns {:.1f}->{:.1f} elec {}/{:.3f}->{}/{:.3f}\n",
-                                   begin,
-                                   end,
-                                   wns_,
-                                   p.wns,
-                                   tns_,
-                                   p.tns,
-                                   e0.first,
-                                   e0.second,
-                                   e1.first,
-                                   e1.second);
+          std::cout << std::format("resize-debug: batch [{},{}) wns {:.2f}->{:.2f} tns {:.1f}->{:.1f} elec {}/{:.3f}->{}/{:.3f}\n", begin, end, wns_, p.wns,
+                                   tns_, p.tns, e0.first, e0.second, e1.first, e1.second);
         }
         a.rollback();
         if (end - begin <= 2) {
@@ -1903,20 +1847,10 @@ private:
       std::cout << std::format(
           "resize: batch round {} failing {} moves {} wns {:.2f} tns {:.1f} probes {} ({:.1f}s) edits {} reject tns/wns/elec "
           "{}/{}/{}\n",
-          round,
-          failing.size(),
-          batch.size(),
-          wns_,
-          tns_,
-          probes_,
-          probe_s_,
-          edits_.size(),
-          batch_reject_tns_,
-          batch_reject_wns_,
-          batch_reject_electrical_)
+          round, failing.size(), batch.size(), wns_, tns_, probes_, probe_s_, edits_.size(), batch_reject_tns_, batch_reject_wns_, batch_reject_electrical_)
                 << std::flush;
       const bool slow = tns_ - tns_round < std::max(1.0, 2e-3 * std::abs(tns_round)) && wns_ - wns_round < .5;
-      stall           = slow ? stall + 1 : 0;
+      stall = slow ? stall + 1 : 0;
       if (stall >= 2) {
         break;
       }
@@ -1933,26 +1867,16 @@ private:
       if (stages.empty()) {
         break;
       }
-      const double ideal    = ideal_slack(stages, *slack);
-      const bool   feasible = ideal >= 0;
+      const double ideal = ideal_slack(stages, *slack);
+      const bool feasible = ideal >= 0;
       if (iteration == 0 && debug_ && debug_printed_ < 4) {
         ++debug_printed_;
-        std::cout << std::format("resize-debug: endpoint {} slack {:.2f} ideal {:.2f} stages {}\n",
-                                 endpoint,
-                                 *slack,
-                                 ideal,
-                                 stages.size());
+        std::cout << std::format("resize-debug: endpoint {} slack {:.2f} ideal {:.2f} stages {}\n", endpoint, *slack, ideal, stages.size());
         for (const auto& st : stages) {
           const auto inst = insts_.find(st.inst);
-          std::cout << std::format("  {} -> {} master {} edit {} gate {:.2f} wire {:.2f} load {:.2f} slew {:.2f}\n",
-                                   st.input.empty() ? st.driver : st.input,
-                                   st.sink,
-                                   inst == insts_.end() ? std::string("-") : inst->second.master,
-                                   editable(st.inst),
-                                   st.input.empty() ? st.at_out : st.at_out - st.at_in,
-                                   st.at_sink - st.at_out,
-                                   load(st.driver),
-                                   st.slew_out);
+          std::cout << std::format("  {} -> {} master {} edit {} gate {:.2f} wire {:.2f} load {:.2f} slew {:.2f}\n", st.input.empty() ? st.driver : st.input,
+                                   st.sink, inst == insts_.end() ? std::string("-") : inst->second.master, editable(st.inst),
+                                   st.input.empty() ? st.at_out : st.at_out - st.at_in, st.at_sink - st.at_out, load(st.driver), st.slew_out);
         }
       }
       if (iteration == 0) {
@@ -1962,9 +1886,9 @@ private:
       for (const auto& m : moves) {
         ++generated_[static_cast<int>(m.kind)];
       }
-      no_moves_         += moves.empty();
-      bool     progress  = false;
-      unsigned tries     = 0;
+      no_moves_ += moves.empty();
+      bool progress = false;
+      unsigned tries = 0;
       for (size_t i = 0; i < moves.size() && tries < 5; ++i) {
         // Probe only moves whose estimate could pass the acceptance gain.
         const unsigned cells = cells_of(moves[i]);
@@ -1986,15 +1910,15 @@ private:
   }
   void timing_phase() {
     std::unordered_set<std::string> stuck;
-    unsigned                        stall = 0;
-    stop_reason_                          = "no failing endpoint";
+    unsigned stall = 0;
+    stop_reason_ = "no failing endpoint";
     // At FP checkpoints the coordinates still move: batched moves plus a short
     // per-endpoint pass; the legal placement gets the full refinement.
-    const unsigned max_rounds             = stage_ == Resize_stage::floorplan ? 2 : 100000;
+    const unsigned max_rounds = stage_ == Resize_stage::floorplan ? 2 : 100000;
     for (rounds_ = 0; rounds_ < max_rounds; ++rounds_) {
       const double wns_round = wns_, tns_round = tns_;
-      const auto   failing = w_.failing_endpoints(0);
-      unsigned     worked  = 0;
+      const auto failing = w_.failing_endpoints(0);
+      unsigned worked = 0;
       for (const auto& [endpoint, slack] : failing) {
         if (stuck.contains(endpoint)) {
           continue;
@@ -2016,29 +1940,13 @@ private:
           "resize: timing round {} worked {} stuck {} wns {:.2f} tns {:.1f} probes {} ({:.1f}s) moves u/s/i/r/b {}/{}/{}/{}/{} "
           "none {} "
           "reject slack/wns/tns/elec {}/{}/{}/{} infeasible {}\n",
-          rounds_,
-          worked,
-          stuck.size(),
-          wns_,
-          tns_,
-          probes_,
-          probe_s_,
-          generated_[0],
-          generated_[3],
-          generated_[1],
-          generated_[2],
-          generated_[4],
-          no_moves_,
-          reject_slack_,
-          reject_wns_,
-          reject_tns_,
-          reject_electrical_,
-          infeasible_paths_)
+          rounds_, worked, stuck.size(), wns_, tns_, probes_, probe_s_, generated_[0], generated_[3], generated_[1], generated_[2], generated_[4], no_moves_,
+          reject_slack_, reject_wns_, reject_tns_, reject_electrical_, infeasible_paths_)
                 << std::flush;
       // Lack of progress: two consecutive rounds below 2% of the round's TNS and
       // 1 ps of WNS end the phase, independent of any cell budget.
       const bool slow = tns_ - tns_round < std::max(.1, .02 * std::abs(tns_round)) && wns_ - wns_round < 1;
-      stall           = slow ? stall + 1 : 0;
+      stall = slow ? stall + 1 : 0;
       if (stall >= 2) {
         stop_reason_ = "no progress";
         break;
@@ -2050,15 +1958,15 @@ private:
   // ---- phase A: area recovery (down-size slack-rich gates) -----------------
   void recovery_phase() {
     struct Candidate {
-      std::string   name;
+      std::string name;
       const Buffer* to;
-      double        saving;
+      double saving;
     };
     std::vector<Candidate> candidates;
     // The floor protects the worst met endpoint, not only the worst one: a few
     // failing endpoints (or one the sign-off timer does not time) must not let
     // the real critical paths lose their margin.
-    double                 worst_met = std::max(0.0, wns_);
+    double worst_met = std::max(0.0, wns_);
     if (wns_ < 0) {
       for (const auto& [endpoint, slack] : w_.failing_endpoints(kInf)) {
         if (slack >= 0) {
@@ -2086,18 +1994,16 @@ private:
         candidates.push_back({name, v, inst.cell->area - v->area});
       }
     }
-    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
-      return std::tie(b.saving, a.name) < std::tie(a.saving, b.name);
-    });
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return std::tie(b.saving, a.name) < std::tie(a.saving, b.name); });
     // Large batches first; a rejected batch is bisected a few levels.
     std::vector<std::pair<size_t, size_t>> pending;
-    const size_t                           batch = std::max<size_t>(64, candidates.size() / 4);
+    const size_t batch = std::max<size_t>(64, candidates.size() / 4);
     for (size_t i = 0; i < candidates.size(); i += batch) {
       pending.emplace_back(i, std::min(candidates.size(), i + batch));
     }
     for (size_t cursor = 0; cursor < pending.size(); ++cursor) {
       const auto [begin, end] = pending[cursor];
-      const auto t            = Clock::now();
+      const auto t = Clock::now();
       ++recover_batches_;
       std::vector<std::string> drivers;
       for (size_t i = begin; i < end; ++i) {
@@ -2106,12 +2012,12 @@ private:
         }
       }
       const auto pins = touched(drivers);
-      const auto e0   = w_.electrical(pins);
-      Attempt    a(*this);
+      const auto e0 = w_.electrical(pins);
+      Attempt a(*this);
       for (size_t i = begin; i < end; ++i) {
         resize(candidates[i].name, candidates[i].to);
       }
-      const auto p  = measure();
+      const auto p = measure();
       const auto e1 = w_.electrical(pins);
       ++recover_.probes;
       recover_.seconds += elapsed(t);
@@ -2133,71 +2039,23 @@ private:
   }
 
   std::string report(const Resize_plan& plan, double seconds) const {
-    const auto counters = [](const Counters& c) {
-      return std::format(R"({{"probes":{},"accepted":{},"seconds":{:.3f}}})", c.probes, c.accepted, c.seconds);
-    };
+    const auto counters = [](const Counters& c) { return std::format(R"({{"probes":{},"accepted":{},"seconds":{:.3f}}})", c.probes, c.accepted, c.seconds); };
     return std::format(
         R"({{"stage":"{}","period_ps":{:.1f},"margin_ps":{:.1f},"whatif_wns_ps":[{:.4f},{:.4f}],"whatif_tns_ps":[{:.4f},{:.4f}],"edits":{},"groups":{},"buffers":{},"upsized":{},"downsized":{},"electrical":{{"nets":{},"fixed":{},"skipped":{},"moves":{},"seconds":{:.3f}}},"timing":{{"rounds":{},"endpoints_worked":{},"endpoints_stuck":{},"feasible_paths":{},"infeasible_paths":{},"stop":{},"upsize":{},"isolate":{},"repeater":{},"shed":{},"bypass":{},"seconds":{:.3f}}},"recover":{{"batches":{},"moves":{},"seconds":{:.3f}}},"batch":{{"moves":{},"probes":{}}},"probes":{},"probe_seconds":{:.3f},"rejects":{{"slack":{},"wns":{},"tns":{},"electrical":{}}},"generated":{{"upsize":{},"isolate":{},"repeater":{},"shed":{},"bypass":{},"none":{}}},"seconds":{:.3f}}})",
-        stage_ == Resize_stage::floorplan ? "floorplan" : "placed",
-        period_,
-        margin_,
-        plan.wns_before,
-        plan.wns_after,
-        plan.tns_before,
-        plan.tns_after,
-        plan.edits.size(),
-        plan.groups,
-        plan.buffers,
-        plan.upsized,
-        plan.downsized,
-        electrical_nets_,
-        electrical_fixed_,
-        electrical_skipped_,
-        counters(electrical_),
-        electrical_s_,
-        rounds_,
-        endpoints_worked_,
-        endpoints_stuck_,
-        feasible_paths_,
-        infeasible_paths_,
-        json_string(stop_reason_),
-        counters(upsize_),
-        counters(isolate_),
-        counters(repeater_),
-        counters(shed_),
-        counters(bypass_),
-        timing_s_,
-        recover_batches_,
-        counters(recover_),
-        recovery_s_,
-        batch_moves_,
-        counters(batch_),
-        probes_,
-        probe_s_,
-        reject_slack_,
-        reject_wns_,
-        reject_tns_,
-        reject_electrical_,
-        generated_[0],
-        generated_[1],
-        generated_[2],
-        generated_[3],
-        generated_[4],
-        no_moves_,
-        seconds);
+        stage_ == Resize_stage::floorplan ? "floorplan" : "placed", period_, margin_, plan.wns_before, plan.wns_after, plan.tns_before, plan.tns_after,
+        plan.edits.size(), plan.groups, plan.buffers, plan.upsized, plan.downsized, electrical_nets_, electrical_fixed_, electrical_skipped_,
+        counters(electrical_), electrical_s_, rounds_, endpoints_worked_, endpoints_stuck_, feasible_paths_, infeasible_paths_, json_string(stop_reason_),
+        counters(upsize_), counters(isolate_), counters(repeater_), counters(shed_), counters(bypass_), timing_s_, recover_batches_, counters(recover_),
+        recovery_s_, batch_moves_, counters(batch_), probes_, probe_s_, reject_slack_, reject_wns_, reject_tns_, reject_electrical_, generated_[0],
+        generated_[1], generated_[2], generated_[3], generated_[4], no_moves_, seconds);
   }
 };
 
-double      scaled(const Timing_feedback& f, std::optional<double> v) { return v ? *v * f.time_unit_ps : 0; }
+double scaled(const Timing_feedback& f, std::optional<double> v) { return v ? *v * f.time_unit_ps : 0; }
 std::string feedback_json(const Timing_feedback& f) {
-  return std::format(
-      R"({{"wns_ps":{:.4f},"tns_ps":{:.4f},"hold_wns_ps":{},"violations":{},"electrical_excess":{:.6f},"area":{:.6f}}})",
-      scaled(f, f.wns),
-      scaled(f, f.tns),
-      f.hold_wns ? std::format("{:.4f}", *f.hold_wns * f.time_unit_ps) : std::string("null"),
-      f.violations,
-      f.electrical_excess,
-      f.area);
+  return std::format(R"({{"wns_ps":{:.4f},"tns_ps":{:.4f},"hold_wns_ps":{},"violations":{},"electrical_excess":{:.6f},"area":{:.6f}}})", scaled(f, f.wns),
+                     scaled(f, f.tns), f.hold_wns ? std::format("{:.4f}", *f.hold_wns * f.time_unit_ps) : std::string("null"), f.violations,
+                     f.electrical_excess, f.area);
 }
 // Group-prefix of a plan; prefixes are closed under the dependence of later
 // edits on buffers created earlier.
@@ -2236,9 +2094,7 @@ void detail::publish_engine_qor(Result& placed, const std::string& prior_qor, st
             found->value.CopyFrom(value, qor.GetAllocator());
           }
         } else {
-          qor.AddMember(rapidjson::Value(name, qor.GetAllocator()),
-                        rapidjson::Value(value, qor.GetAllocator()),
-                        qor.GetAllocator());
+          qor.AddMember(rapidjson::Value(name, qor.GetAllocator()), rapidjson::Value(value, qor.GetAllocator()), qor.GetAllocator());
         }
       };
       for (const auto& entry : prior.GetObject()) {
@@ -2267,7 +2123,7 @@ void detail::publish_engine_qor(Result& placed, const std::string& prior_qor, st
       qor.RemoveMember(key);
     }
     qor.AddMember(rapidjson::Value(key, qor.GetAllocator()), rapidjson::Value(block, qor.GetAllocator()), qor.GetAllocator());
-    rapidjson::StringBuffer                    out;
+    rapidjson::StringBuffer out;
     rapidjson::Writer<rapidjson::StringBuffer> qw(out);
     qor.Accept(qw);
     placed.qor = out.GetString();
@@ -2275,8 +2131,8 @@ void detail::publish_engine_qor(Result& placed, const std::string& prior_qor, st
   std::ofstream(output_dir + "/qor.json") << placed.qor << '\n';
 }
 
-Resize_trial run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits,
-                              const Evaluate& evaluate, const std::string& output_dir, const std::string& floorplan) {
+Resize_trial run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits, const Evaluate& evaluate,
+                              const std::string& output_dir, const std::string& floorplan) {
   hhds::GraphLibrary draft;
   auto graph = copy_with_callees(draft, *state.graph);
   if (!graph) {
@@ -2284,25 +2140,25 @@ Resize_trial run_resize_trial(const Result& state, const Options& options, const
   }
   auto inherited_weights = state.net_weights;
   apply_resize_edits(*graph, options, edits, nullptr, &inherited_weights);
-  auto trial_options           = options;
-  trial_options.cache_dir      = {};
+  auto trial_options = options;
+  trial_options.cache_dir = {};
   trial_options.legalize_cells = true;
   if (options.optimization_multirow_eco) {
     trial_options.multirow_eco = options.optimization_multirow_eco;
   }
-  trial_options.net_weights    = std::move(inherited_weights);
-  trial_options.previous       = std::make_shared<physical::Floorplan>(state.floorplan);
-  trial_options.changed_cells  = changed_names(edits);
-  trial_options.output_dir     = output_dir;
-  trial_options.own_frame      = options.own_frame || options.floorplan.empty();
-  trial_options.floorplan      = floorplan;
+  trial_options.net_weights = std::move(inherited_weights);
+  trial_options.previous = std::make_shared<physical::Floorplan>(state.floorplan);
+  trial_options.changed_cells = changed_names(edits);
+  trial_options.output_dir = output_dir;
+  trial_options.own_frame = options.own_frame || options.floorplan.empty();
+  trial_options.floorplan = floorplan;
   detail::write_eco_floorplan(state.floorplan, trial_options.floorplan);
   Resize_trial trial;
   if (!growth_admissible(*graph, trial_options)) {
     trial.rejected = "physical cell/area growth budget exceeded";
     return trial;
   }
-  trial.owner  = std::make_unique<hhds::GraphLibrary>();
+  trial.owner = std::make_unique<hhds::GraphLibrary>();
   trial.placed = place(*graph, *trial.owner, trial_options);
   trial.placed.gp_density_weight = state.gp_density_weight;
   trial.timing = evaluate(trial.placed);
@@ -2314,18 +2170,17 @@ std::string smallest_buffer(const Options& options) {
   return lib->buffers.empty() ? std::string{} : lib->buffers.front()->name;
 }
 
-Resize_plan plan_resize(const Result& state, const Options& options, const Timing_feedback& timing, Whatif& whatif,
-                        Resize_stage stage) {
+Resize_plan plan_resize(const Result& state, const Options& options, const Timing_feedback& timing, Whatif& whatif, Resize_stage stage) {
   if (options.mutation_policy().no_sizing && options.mutation_policy().no_buffer_edits) {
     return {};
   }
   const auto lib = library(options);
-  Planner    planner(state, options, timing, whatif, stage, *lib);
+  Planner planner(state, options, timing, whatif, stage, *lib);
   return planner.run();
 }
 
-void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::vector<Resize_edit>& edits,
-                        std::map<std::string, std::string>* origins, std::map<std::string, double>* weights) {
+void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::vector<Resize_edit>& edits, std::map<std::string, std::string>* origins,
+                        std::map<std::string, double>* weights) {
   const auto lib = library(options);
   Node_index nodes;
   for (auto n : graph.body().nodes()) {
@@ -2334,13 +2189,13 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
     }
   }
   std::map<std::string, std::vector<std::string>> inherited;
-  std::unordered_map<std::string, std::string>    roots;
+  std::unordered_map<std::string, std::string> roots;
   for (const auto& e : edits) {
     if (e.kind == Resize_edit::Kind::variant) {
-      auto        n    = nodes.at(e.instance);
-      const auto  io   = n.get_subnode_io();
+      auto n = nodes.at(e.instance);
+      const auto io = n.get_subnode_io();
       const auto* from = options.custom_cells && io ? options.custom_cells->find(io->get_name()) : nullptr;
-      const auto* to   = options.custom_cells ? options.custom_cells->find(e.master) : nullptr;
+      const auto* to = options.custom_cells ? options.custom_cells->find(e.master) : nullptr;
       if (!from || !to) {
         throw std::runtime_error("variant edit outside the custom cell catalog: " + e.instance + " -> " + e.master);
       }
@@ -2348,7 +2203,7 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
       continue;
     }
     if (e.kind == Resize_edit::Kind::resize) {
-      auto        n    = nodes.at(e.instance);
+      auto n = nodes.at(e.instance);
       const auto* from = combinational(n, lib->cells);
       if (!from) {
         throw std::runtime_error("resize plan names a non-combinational instance: " + e.instance);
@@ -2357,16 +2212,16 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
       continue;
     }
     const auto source = physical_pin(graph, e.driver, nodes, true);
-    Pin        root   = source.pin;
+    Pin root = source.pin;
     if (root.is_invalid() || root.is_const()) {
       throw std::runtime_error("resize plan edit has no driver: " + e.driver);
     }
     bool preroute_excluded = gu::preroute_net_excluded(root) || root.get_master_node().attr(attrs::preroute_exclude).has();
     for (const auto& name : e.sinks) {
-      const auto sink        = physical_pin(graph, name, nodes, false).pin;
-      preroute_excluded     |= sink.get_master_node().attr(attrs::preroute_exclude).has();
-      const auto old_driver  = sink.get_driver_pin();
-      preroute_excluded     |= gu::preroute_net_excluded(old_driver);
+      const auto sink = physical_pin(graph, name, nodes, false).pin;
+      preroute_excluded |= sink.get_master_node().attr(attrs::preroute_exclude).has();
+      const auto old_driver = sink.get_driver_pin();
+      preroute_excluded |= gu::preroute_net_excluded(old_driver);
       if (!old_driver.is_invalid() && !old_driver.is_const()) {
         preroute_excluded |= old_driver.get_master_node().attr(attrs::preroute_exclude).has();
       }
@@ -2384,8 +2239,8 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
       }
       continue;
     }
-    const auto& b    = lib->cells.at(e.master);
-    auto        cell = gu::create_typed_node(graph, Ntype_op::Sub);
+    const auto& b = lib->cells.at(e.master);
+    auto cell = gu::create_typed_node(graph, Ntype_op::Sub);
     cell.set_subnode(buffer_io(graph, b));
     cell.set_name(e.instance);
     if (const auto owner = nodes.find(e.owner); owner != nodes.end()) {
@@ -2401,10 +2256,8 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
       }
     }
     const auto& macro = lib->tech.macros.at(b.name);
-    Ann_place   seed(e.position.first - macro.width * lib->tech.dbu / 2,
-                     e.position.second - macro.height * lib->tech.dbu / 2,
-                     macro.width * lib->tech.dbu,
-                     macro.height * lib->tech.dbu);
+    Ann_place seed(e.position.first - macro.width * lib->tech.dbu / 2, e.position.second - macro.height * lib->tech.dbu / 2, macro.width * lib->tech.dbu,
+                   macro.height * lib->tech.dbu);
     seed.status = Ann_place::Status::PLACED;
     cell.attr(attrs::place).set(seed);
     cell.create_sink_pin(b.inputs.front()).connect_driver(root);
@@ -2415,7 +2268,7 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
     }
     nodes.emplace(e.instance, cell);
     if (weights) {
-      const auto original        = roots.contains(e.driver) ? roots.at(e.driver) : e.driver;
+      const auto original = roots.contains(e.driver) ? roots.at(e.driver) : e.driver;
       roots[physical_label(out)] = original;
       inherited[original].push_back(physical_label(out));
     }
@@ -2435,8 +2288,8 @@ void apply_resize_edits(hhds::Graph& graph, const Options& options, const std::v
 
 bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after) {
   constexpr double eps = 1e-3;  // ps
-  const double     wb = scaled(before, before.wns), wa = scaled(after, after.wns);
-  const double     tb = scaled(before, before.tns), ta = scaled(after, after.tns);
+  const double wb = scaled(before, before.wns), wa = scaled(after, after.wns);
+  const double tb = scaled(before, before.tns), ta = scaled(after, after.tns);
   if (!std::isfinite(wa) || !std::isfinite(ta) || wa < wb - eps || ta < tb - eps) {
     return false;
   }
@@ -2444,8 +2297,7 @@ bool resize_accepts(const Timing_feedback& before, const Timing_feedback& after)
   if (!electrical_better && (after.violations > before.violations || after.electrical_excess > before.electrical_excess + 1e-6)) {
     return false;
   }
-  return wa > wb + eps || ta > tb + eps || electrical_better || after.electrical_excess + 1e-6 < before.electrical_excess
-         || after.area + 1e-9 < before.area;
+  return wa > wb + eps || ta > tb + eps || electrical_better || after.electrical_excess + 1e-6 < before.electrical_excess || after.area + 1e-9 < before.area;
 }
 
 Repair_result resize_placed(Result initial, const Options& requested, const Evaluate& evaluate) {
@@ -2463,25 +2315,25 @@ Repair_result resize_placed(Result initial, const Options& requested, const Eval
   if (!options.full) {
     throw std::invalid_argument("resize requires legal full placement");
   }
-  const auto    start     = Clock::now();
-  const auto    prior_qor = initial.qor;
-  const auto    directory = options.output_dir + "/resize";
+  const auto start = Clock::now();
+  const auto prior_qor = initial.qor;
+  const auto directory = options.output_dir + "/resize";
   Repair_result result;
   result.placed = std::move(initial);
   fs::create_directories(directory);
-  auto        score = evaluate(result.placed);  // synchronizes the what-if timer with this state
-  const auto  first = score;
+  auto score = evaluate(result.placed);  // synchronizes the what-if timer with this state
+  const auto first = score;
   std::string rounds;
-  unsigned    commits = 0, accepted_edits = 0;
+  unsigned commits = 0, accepted_edits = 0;
   for (unsigned round = 0; round < 4; ++round) {
     if (round > 0) {
       score = evaluate(result.placed);
     }
-    const auto  round_start = score;
-    auto        plan        = plan_resize(result.placed, options, score, *options.whatif, Resize_stage::placed);
+    const auto round_start = score;
+    auto plan = plan_resize(result.placed, options, score, *options.whatif, Resize_stage::placed);
     std::string trials;
-    bool        accepted = false;
-    unsigned    groups   = plan.groups;
+    bool accepted = false;
+    unsigned groups = plan.groups;
     for (unsigned attempt = 0; groups > 0 && attempt < 4; ++attempt) {
       const auto edits = prefix(plan.edits, groups);
       if (edits.empty()) {
@@ -2492,86 +2344,58 @@ Repair_result resize_placed(Result initial, const Options& requested, const Eval
       }
       const auto t = Clock::now();
       ++commits;
-      auto trial = run_resize_trial(result.placed,
-                                    options,
-                                    edits,
-                                    evaluate,
-                                    std::format("{}/commit_{}", directory, commits),
-                                    directory + "/floorplan.def");
+      auto trial = run_resize_trial(result.placed, options, edits, evaluate, std::format("{}/commit_{}", directory, commits), directory + "/floorplan.def");
       if (!trial.rejected.empty()) {
-        trials += std::format(R"({}{{"groups":{},"edits":{},"reason":"{}","accepted":false,"seconds":{:.3f}}})",
-                              trials.empty() ? "" : ",",
-                              groups,
-                              edits.size(),
-                              trial.rejected,
-                              elapsed(t));
+        trials += std::format(R"({}{{"groups":{},"edits":{},"reason":"{}","accepted":false,"seconds":{:.3f}}})", trials.empty() ? "" : ",", groups,
+                              edits.size(), trial.rejected, elapsed(t));
         groups /= 2;
         continue;
       }
-      const auto next   = trial.timing;
-      const bool keep   = resize_accepts(score, next);
-      trials           += std::format(R"({}{{"groups":{},"edits":{},"timing":{},"accepted":{},"seconds":{:.3f}}})",
-                            trials.empty() ? "" : ",",
-                            groups,
-                            edits.size(),
-                            feedback_json(next),
-                            keep,
-                            elapsed(t));
+      const auto next = trial.timing;
+      const bool keep = resize_accepts(score, next);
+      trials += std::format(R"({}{{"groups":{},"edits":{},"timing":{},"accepted":{},"seconds":{:.3f}}})", trials.empty() ? "" : ",", groups, edits.size(),
+                            feedback_json(next), keep, elapsed(t));
       if (keep) {
         result.placed = std::move(trial.placed);
         result.libraries.clear();
         result.libraries.push_back(std::move(trial.owner));
         score = next;
         refresh_repair_weights(result.placed, options, score);
-        accepted        = true;
+        accepted = true;
         accepted_edits += static_cast<unsigned>(edits.size());
         break;
       }
       groups /= 2;  // keep the earliest (electrical, then most critical) moves
     }
-    rounds                += std::format(R"({}{{"round":{},"plan":{},"commits":[{}],"accepted":{}}})",
-                                         rounds.empty() ? "" : ",",
-                                         round,
-                                         plan.report,
-                                         trials,
-                                         accepted);
+    rounds += std::format(R"({}{{"round":{},"plan":{},"commits":[{}],"accepted":{}}})", rounds.empty() ? "" : ",", round, plan.report, trials, accepted);
     // Another round re-plans on the legalized result. Stop on lack of progress:
     // nothing proposed or confirmed, met timing, or a round that gained less
     // than 5 ps WNS and 2% TNS.
-    const double wns_gain  = scaled(score, score.wns) - scaled(round_start, round_start.wns);
-    const double tns_gain  = scaled(score, score.tns) - scaled(round_start, round_start.tns);
-    const double tns_ref   = std::abs(scaled(round_start, round_start.tns));
-    if (!accepted || plan.edits.empty() || !score.wns || *score.wns >= 0
-        || (wns_gain < 5 && tns_gain < std::max(1.0, .02 * tns_ref))) {
+    const double wns_gain = scaled(score, score.wns) - scaled(round_start, round_start.wns);
+    const double tns_gain = scaled(score, score.tns) - scaled(round_start, round_start.tns);
+    const double tns_ref = std::abs(scaled(round_start, round_start.tns));
+    if (!accepted || plan.edits.empty() || !score.wns || *score.wns >= 0 || (wns_gain < 5 && tns_gain < std::max(1.0, .02 * tns_ref))) {
       break;
     }
   }
   auto recovered = repair_buffers(std::move(result.placed), options, evaluate, Repair_scope::recovery, score);
-  result.placed  = std::move(recovered.placed);
+  result.placed = std::move(recovered.placed);
   for (auto& library : recovered.libraries) {
     result.libraries.push_back(std::move(library));
   }
   score = std::move(*recovered.timing);
   evaluate(result.placed);  // leave the timer on the accepted state
-  result.report = std::format(
-      R"({{"engine":"new","model":"placement_rc_path_sizing_buffering","before":{},"after":{},"rounds":[{}],"seconds":{:.3f}}})",
-      feedback_json(first),
-      feedback_json(score),
-      rounds,
-      elapsed(start));
+  result.report = std::format(R"({{"engine":"new","model":"placement_rc_path_sizing_buffering","before":{},"after":{},"rounds":[{}],"seconds":{:.3f}}})",
+                              feedback_json(first), feedback_json(score), rounds, elapsed(start));
   physical::write_def(result.placed.floorplan, options.output_dir + "/out.def");
   publish_engine_qor(
-      result.placed,
-      prior_qor,
-      {"timing_driven", "satlegalize"},
+      result.placed, prior_qor, {"timing_driven", "satlegalize"},
       [&](rapidjson::Document& qor) {
         if (accepted_edits > 0 && qor.HasMember("satlegalize") && qor["satlegalize"].IsObject()) {
           auto& alignment = qor["satlegalize"];
           if (alignment.HasMember("retained")) {
             if (!alignment.HasMember("previous_retained")) {
-              alignment.AddMember("previous_retained",
-                                  rapidjson::Value(alignment["retained"], qor.GetAllocator()),
-                                  qor.GetAllocator());
+              alignment.AddMember("previous_retained", rapidjson::Value(alignment["retained"], qor.GetAllocator()), qor.GetAllocator());
             }
             alignment["retained"].SetUint(0);
           }
@@ -2582,24 +2406,22 @@ Repair_result resize_placed(Result initial, const Options& requested, const Eval
           }
         }
       },
-      "resize",
-      result.report,
-      options.output_dir);
+      "resize", result.report, options.output_dir);
   std::ofstream(options.output_dir + "/resize.json") << result.report << '\n';
   result.timing = std::move(score);
   return result;
 }
 
-Floorplan_resize resize_floorplan_engine(Result& state, const Options& options, const Timing_feedback& before,
-                                         const Evaluate& evaluate, const std::function<void(Result&)>& refresh) {
+Floorplan_resize resize_floorplan_engine(Result& state, const Options& options, const Timing_feedback& before, const Evaluate& evaluate,
+                                         const std::function<void(Result&)>& refresh) {
   if (!options.whatif) {
     throw std::invalid_argument("synth.place.resize.engine=new requires an incremental what-if timer");
   }
   Floorplan_resize result;
-  result.timing    = before;
-  auto        plan = plan_resize(state, options, before, *options.whatif, Resize_stage::floorplan);
+  result.timing = before;
+  auto plan = plan_resize(state, options, before, *options.whatif, Resize_stage::floorplan);
   std::string trials;
-  unsigned    groups = plan.groups;
+  unsigned groups = plan.groups;
   for (unsigned attempt = 0; groups > 0 && attempt < 3; ++attempt) {
     const auto edits = prefix(plan.edits, groups);
     if (edits.empty()) {
@@ -2610,54 +2432,45 @@ Floorplan_resize resize_floorplan_engine(Result& state, const Options& options, 
       buffers += e.kind == Resize_edit::Kind::buffer;
       resized += e.kind == Resize_edit::Kind::resize;
     }
-    result.proposed        += resized;
+    result.proposed += resized;
     result.repair_proposed += buffers;
-    auto library            = std::make_shared<hhds::GraphLibrary>();
-    auto graph             = copy_with_callees(*library, *state.graph);
+    auto library = std::make_shared<hhds::GraphLibrary>();
+    auto graph = copy_with_callees(*library, *state.graph);
     if (!graph) {
       throw std::runtime_error("cannot clone the floorplan netlist for resize");
     }
     std::map<std::string, std::string> origins;
-    auto                               inherited_weights = state.net_weights;
+    auto inherited_weights = state.net_weights;
     apply_resize_edits(*graph, options, edits, &origins, &inherited_weights);
     if (!growth_admissible(*graph, options)) {
-      trials += std::format(R"({}{{"groups":{},"edits":{},"reason":"physical cell/area growth budget exceeded","accepted":false}})",
-                            trials.empty() ? "" : ",",
-                            groups,
-                            edits.size());
+      trials += std::format(R"({}{{"groups":{},"edits":{},"reason":"physical cell/area growth budget exceeded","accepted":false}})", trials.empty() ? "" : ",",
+                            groups, edits.size());
       groups /= 2;
       continue;
     }
-    Result trial      = state;
-    trial.fp_library  = std::move(library);
-    trial.graph       = std::move(graph);
+    Result trial = state;
+    trial.fp_library = std::move(library);
+    trial.graph = std::move(graph);
     trial.net_weights = std::move(inherited_weights);
     trial.fp_buffer_origins.insert(origins.begin(), origins.end());
     refresh(trial);
-    const auto next  = evaluate(trial);
-    const bool keep  = resize_accepts(result.timing, next);
-    trials           += std::format(R"({}{{"groups":{},"edits":{},"timing":{},"accepted":{}}})",
-                          trials.empty() ? "" : ",",
-                          groups,
-                          edits.size(),
-                          feedback_json(next),
-                          keep);
+    const auto next = evaluate(trial);
+    const bool keep = resize_accepts(result.timing, next);
+    trials
+        += std::format(R"({}{{"groups":{},"edits":{},"timing":{},"accepted":{}}})", trials.empty() ? "" : ",", groups, edits.size(), feedback_json(next), keep);
     if (keep) {
       const auto previous_owner = state.fp_library;  // outlive the assignment that drops the old graph
-      state                     = std::move(trial);
-      result.timing             = next;
-      result.accepted           = resized;
-      result.repair_accepted    = buffers;
+      state = std::move(trial);
+      result.timing = next;
+      result.accepted = resized;
+      result.repair_accepted = buffers;
       break;
     }
     refresh(state);
     groups /= 2;
   }
-  result.report
-      = std::format(R"({{"engine":"new","model":"fp_placement_rc_path_sizing_buffering","plan":{},"commits":[{}],"accepted":{}}})",
-                    plan.report,
-                    trials,
-                    result.accepted + result.repair_accepted);
+  result.report = std::format(R"({{"engine":"new","model":"fp_placement_rc_path_sizing_buffering","plan":{},"commits":[{}],"accepted":{}}})", plan.report,
+                              trials, result.accepted + result.repair_accepted);
   return result;
 }
 }  // namespace livehd::placement

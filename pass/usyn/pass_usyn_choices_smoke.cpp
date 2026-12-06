@@ -29,7 +29,7 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
     }
   } cleanup{root};
   hhds::GraphLibrary library;
-  auto               io = library.create_io("top");
+  auto io = library.create_io("top");
   io->add_input("a", 1);
   io->add_input("b", 2);
   io->add_output("y", 3);
@@ -37,7 +37,7 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
     io->set_bits(name, 1);
     io->set_unsign(name, true);
   }
-  auto top  = io->create_graph();
+  auto top = io->create_graph();
   auto gate = gu::create_typed_node(*top, Ntype_op::And);
   for (auto name : {"a", "b"}) {
     top->get_input_pin(name).connect_sink(gu::setup_sink_pid(gate, 0));
@@ -45,8 +45,8 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
   auto output = gate.create_driver_pin(0);
   gu::set_ubits(output, 1);
   output.connect_sink(top->get_output_pin("y"));
-  unsigned calls         = 0;
-  bool     refuse_second = false, tie_cost = false;
+  unsigned calls = 0;
+  bool refuse_second = false, tie_cost = false;
   ASSERT_TRUE(register_tmap_provider("abc", [&](const auto& source, const auto& options) {
     EXPECT_TRUE(!options.admission || options.admission("mock"));
     const bool second = calls++ % 2;
@@ -58,8 +58,8 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
     mapped->top = mapped->library.find_io(source->get_name())->get_graph();
     Region_qor row;
     row.module = std::string(source->get_name());
-    row.gates  = second && !tie_cost ? 3 : 7;
-    row.area   = row.gates - (second && tie_cost ? 1e-8 : 0);
+    row.gates = second && !tie_cost ? 3 : 7;
+    row.area = row.gates - (second && tie_cost ? 1e-8 : 0);
     mapped->regions.push_back(std::move(row));
     return Tmap_result{Tmap_status::mapped, std::move(mapped), {}};
   }));
@@ -68,18 +68,18 @@ TEST(UsynMappedChoices, WinnerOwnsItsNativeArtifactsAndWarmTrialsRemainDetermini
   var.dict["tmap_trials"] = "2";
   // The provider is mocked, but tuning still fingerprints its library input.
   std::ofstream(root + "/mock.lib") << "mock provider library\n";
-  var.dict["library"]   = root + "/mock.lib";
-  var.dict["qor"]       = root + "/qor.json";
+  var.dict["library"] = root + "/mock.lib";
+  var.dict["qor"] = root + "/qor.json";
   var.dict["cache_dir"] = root + "/cache";
   for (unsigned run = 0; run < 4; ++run) {
-    refuse_second               = run == 2;
-    tie_cost                    = run == 3;
+    refuse_second = run == 2;
+    tie_cost = run == 3;
     const bool alternative_wins = !refuse_second && !tie_cost;
     var.set_stage_labels(var.dict);
     Pass_usyn::work(var);
     ASSERT_FALSE(livehd::diag::sink().has_halting_errors());
-    std::ifstream       file(root + "/qor.json.usyn.json");
-    std::string         text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    std::ifstream file(root + "/qor.json.usyn.json");
+    std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     rapidjson::Document report;
     report.Parse(text.c_str());
     ASSERT_FALSE(report.HasParseError());

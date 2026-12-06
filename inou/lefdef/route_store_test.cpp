@@ -10,22 +10,17 @@
 namespace livehd::physical {
 TEST(RouteStore, GraphSaveLoadPreservesGeometryAndRejectsStaleContext) {
   hhds::GraphLibrary library;
-  auto               io    = library.create_io("routed");
-  auto               graph = io->create_graph();
-  auto               node  = graph_util::create_typed_node(*graph, Ntype_op::Or);
+  auto io = library.create_io("routed");
+  auto graph = io->create_graph();
+  auto node = graph_util::create_typed_node(*graph, Ntype_op::Or);
   node.set_name("driver");
   auto driver = node.create_driver_pin(0);
-  Net  net{
-      "net",
-       {{"a", "Y"}, {"b", "A"}}
+  Net net{
+      "net", {{"a", "Y"}, {"b", "A"}}
   };
   net.wires.push_back({
       "FIXED",
-      {{"M1",
-        {},
-        "",
-        {Route_point{10, 20, 0}, Route_via{"VIA12", Orientation::FN}, Route_point{40, 20, {}}, Route_rect{-2, -3, 4, 5}},
-        "wide"},
+      {{"M1", {}, "", {Route_point{10, 20, 0}, Route_via{"VIA12", Orientation::FN}, Route_point{40, 20, {}}, Route_rect{-2, -3, 4, 5}}, "wide"},
         {"M2", {}, "", {Route_point{40, 20, 7}, Route_point{80, 20, {}}}, "", true}}
   });
   const Route_width_rules rules{
@@ -43,7 +38,7 @@ TEST(RouteStore, GraphSaveLoadPreservesGeometryAndRejectsStaleContext) {
   current.connections[1].pin = "B";
   EXPECT_FALSE(load_route(driver, 1000, current, "tech1/placement1"));
   current.connections[1].pin = "A";
-  auto dst                   = graph_util::create_typed_node(*graph, Ntype_op::Or).create_driver_pin(0);
+  auto dst = graph_util::create_typed_node(*graph, Ntype_op::Or).create_driver_pin(0);
   graph_util::carry_pin_attrs(driver, dst);
   EXPECT_FALSE(load_route(dst, 1000, current, "tech1/placement1"));
   const auto directory = (std::filesystem::path(std::getenv("TEST_TMPDIR")) / "route_graph").string();
@@ -51,12 +46,12 @@ TEST(RouteStore, GraphSaveLoadPreservesGeometryAndRejectsStaleContext) {
   hhds::GraphLibrary restored;
   restored.load(directory);
   auto loaded = restored.find_io("routed")->get_graph();
-  bool found  = false;
+  bool found = false;
   for (auto n : loaded->body().nodes()) {
     if (n.get_name() != "driver") {
       continue;
     }
-    const auto pin   = n.create_driver_pin(0);
+    const auto pin = n.create_driver_pin(0);
     const auto value = load_route(pin, 1000, current, "tech1/placement1");
     ASSERT_TRUE(value);
     EXPECT_EQ(value->net, net);
@@ -69,34 +64,33 @@ TEST(RouteStore, GraphSaveLoadPreservesGeometryAndRejectsStaleContext) {
 }
 TEST(RouteStore, InvalidInputsDoNotReplaceCommittedRouteAndCorruptionFailsClosed) {
   hhds::GraphLibrary library;
-  auto               io     = library.create_io("invalid");
-  auto               graph  = io->create_graph();
-  auto               driver = graph_util::create_typed_node(*graph, Ntype_op::Or).create_driver_pin(0);
-  Net                net{
-      "n",
-                     {{"a", "Y"}, {"b", "A"}}
+  auto io = library.create_io("invalid");
+  auto graph = io->create_graph();
+  auto driver = graph_util::create_typed_node(*graph, Ntype_op::Or).create_driver_pin(0);
+  Net net{
+      "n", {{"a", "Y"}, {"b", "A"}}
   };
   net.wires.push_back({"FIXED", {{"M2", {}, "", {Route_point{0, 0, {}}, Route_point{100, 0, {}}}}}});
   store_route(driver, 1000, net, {}, "frame1");
-  auto invalid          = net;
+  auto invalid = net;
   invalid.wires[0].type = "ROUTED";
   EXPECT_THROW(store_route(driver, 1000, invalid, {}, "frame1"), std::invalid_argument);
   ASSERT_TRUE(load_route(driver, 1000, net, "frame1"));
-  auto records  = driver.attr(attrs::route_records_v1).get();
+  auto records = driver.attr(attrs::route_records_v1).get();
   records[0][3] = 1000000;
   driver.attr(attrs::route_records_v1).set(records);
   EXPECT_THROW(load_route(driver, 1000, net, "frame1"), std::invalid_argument);
 }
 TEST(RouteStore, FramePublicationAndReplayRejectStaleRoutesWithoutPartialChanges) {
   hhds::GraphLibrary library;
-  auto               cell = library.create_io("cell");
+  auto cell = library.create_io("cell");
   cell->add_input("A", 0);
   cell->add_output("Y", 1);
-  auto      io    = library.create_io("top");
-  auto      graph = io->create_graph();
+  auto io = library.create_io("top");
+  auto graph = io->create_graph();
   Floorplan frame;
   frame.design = "top";
-  frame.die    = {0, 0, 1000, 1000};
+  frame.die = {0, 0, 1000, 1000};
   std::vector<hhds::Node_class> nodes;
   for (int i = 0; i < 4; ++i) {
     auto node = graph_util::create_typed_node(*graph, Ntype_op::Sub);
@@ -111,8 +105,7 @@ TEST(RouteStore, FramePublicationAndReplayRejectStaleRoutesWithoutPartialChanges
   for (int i = 0; i < 4; i += 2) {
     nodes[i].create_driver_pin(1).connect_sink(nodes[i + 1].create_sink_pin(0));
     Net net{
-        std::to_string(i),
-        {{std::to_string(i), "Y"}, {std::to_string(i + 1), "A"}}
+        std::to_string(i), {{std::to_string(i), "Y"}, {std::to_string(i + 1), "A"}}
     };
     net.wires.push_back({"FIXED", {{"M2", {}, "", {Route_point{i * 200, 20, {}}, Route_point{(i + 1) * 200, 20, {}}}, "wide"}}});
     frame.nets.push_back(std::move(net));

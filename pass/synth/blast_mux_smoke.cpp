@@ -8,7 +8,7 @@
 
 namespace {
 namespace gu = livehd::graph_util;
-using Bit    = uint8_t;
+using Bit = uint8_t;
 struct Bit_ops {
   Bit zero() { return 0; }
   Bit one() { return 1; }
@@ -21,7 +21,7 @@ struct Bit_ops {
 
 void check_mux(std::vector<int> indices, int selector_bits, bool constant_selector) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("mux");
+  auto io = library.create_io("mux");
   io->add_input("sel", 1);
   io->set_bits("sel", selector_bits);
   io->set_unsign("sel", true);
@@ -32,7 +32,7 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
     io->set_unsign(name, true);
   }
   auto graph = io->create_graph();
-  auto sel   = graph->get_input_pin("sel");
+  auto sel = graph->get_input_pin("sel");
   gu::set_ubits(sel, selector_bits);
   std::vector<hhds::Pin_class> data;
   for (size_t i = 0; i < indices.size(); ++i) {
@@ -40,7 +40,7 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
     gu::set_ubits(data.back(), 1);
   }
   for (uint32_t selector = 0; selector < (1U << selector_bits); ++selector) {
-    auto       node    = gu::create_typed_node(*graph, Ntype_op::Mux);
+    auto node = gu::create_typed_node(*graph, Ntype_op::Mux);
     const auto control = constant_selector ? gu::create_const(*graph, *Dlop::create_integer(selector)) : sel;
     if (constant_selector) {
       gu::set_ubits(control, selector_bits);
@@ -57,9 +57,8 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
         }
         for (size_t i = 0; i < data.size(); ++i) {
           if (pin == data[i]) {
-            const bool reachable = indices.size() == 2 && indices[0] == 0 && indices[1] == 1
-                                       ? i == (selector != 0)
-                                       : (indices[i] & ((1U << selector_bits) - 1)) == selector;
+            const bool reachable
+                = indices.size() == 2 && indices[0] == 0 && indices[1] == 1 ? i == (selector != 0) : (indices[i] & ((1U << selector_bits) - 1)) == selector;
             if (constant_selector) {
               EXPECT_TRUE(reachable) << "unreachable constant arm was demanded";
             }
@@ -71,26 +70,20 @@ void check_mux(std::vector<int> indices, int selector_bits, bool constant_select
       };
       bool expected = false;
       for (size_t i = 0; i < indices.size(); ++i) {
-        const bool selected  = indices.size() == 2 && indices[0] == 0 && indices[1] == 1
-                                   ? i == (selector != 0)
-                                   : (indices[i] & ((1U << selector_bits) - 1)) == selector;
-        expected            |= selected && ((values >> i) & 1U);
+        const bool selected
+            = indices.size() == 2 && indices[0] == 0 && indices[1] == 1 ? i == (selector != 0) : (indices[i] & ((1U << selector_bits) - 1)) == selector;
+        expected |= selected && ((values >> i) & 1U);
       }
       for (bool tree : {false, true}) {
-        Bit_ops                      ops;
+        Bit_ops ops;
         livehd::synth::Blast_options options;
         options.mux_tree = tree;
-        std::vector<Bit>                      output(1);
-        livehd::partition::Region_body        body;
+        std::vector<Bit> output(1);
+        livehd::partition::Region_body body;
         absl::flat_hash_set<hhds::Node_class> region{node};
-        const auto                            refuse       = [](hhds::Node_class,
-                                                                std::string_view,
-                                                                std::string_view,
-                                                                std::string_view message,
-                                                                std::string_view,
-                                                                hhds::Pin_class  = {},
-                                                                std::string_view = {}) { ADD_FAILURE() << message; };
-        const auto                            refuse_shift = [](const auto&...) { ADD_FAILURE() << "unexpected shift refusal"; };
+        const auto refuse = [](hhds::Node_class, std::string_view, std::string_view, std::string_view message, std::string_view, hhds::Pin_class = {},
+                               std::string_view = {}) { ADD_FAILURE() << message; };
+        const auto refuse_shift = [](const auto&...) { ADD_FAILURE() << "unexpected shift refusal"; };
         livehd::synth::blast_comb(node, 1, output, ops, read, options, body, region, refuse, refuse_shift);
         EXPECT_EQ(output[0], expected) << "selector=" << selector << " data=" << values << " tree=" << tree;
       }
@@ -115,15 +108,17 @@ TEST(BlastMux, TreePreservesDenseSparseAliasedAndWidePredicateSemantics) {
 // the blaster's answer, so a change to either side is seen.
 TEST(BlastMux, HotmuxWithTwoActiveArmsOrsTheirValues) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("hot");
-  const std::array<std::pair<const char*, int>, 5> ports{{{"p", 1}, {"q", 1}, {"a", 4}, {"b", 4}, {"c", 4}}};
+  auto io = library.create_io("hot");
+  const std::array<std::pair<const char*, int>, 5> ports{
+      {{"p", 1}, {"q", 1}, {"a", 4}, {"b", 4}, {"c", 4}}
+  };
   for (size_t i = 0; i < ports.size(); ++i) {
     io->add_input(ports[i].first, static_cast<int>(i) + 1);
     io->set_bits(ports[i].first, ports[i].second);
     io->set_unsign(ports[i].first, true);
   }
   auto graph = io->create_graph();
-  auto pin   = [&](const char* name) {
+  auto pin = [&](const char* name) {
     auto p = graph->get_input_pin(name);
     for (const auto& [port, bits] : ports) {
       if (std::string_view{port} == name) {
@@ -153,18 +148,13 @@ TEST(BlastMux, HotmuxWithTwoActiveArmsOrsTheirValues) {
         }
         return (value >> bit) & 1;
       };
-      Bit_ops                               ops;
-      std::vector<Bit>                      output(4);
-      livehd::partition::Region_body        body;
+      Bit_ops ops;
+      std::vector<Bit> output(4);
+      livehd::partition::Region_body body;
       absl::flat_hash_set<hhds::Node_class> region{hot};
-      const auto                            refuse       = [](hhds::Node_class,
-                                                              std::string_view,
-                                                              std::string_view,
-                                                              std::string_view message,
-                                                              std::string_view,
-                                                              hhds::Pin_class  = {},
-                                                              std::string_view = {}) { ADD_FAILURE() << message; };
-      const auto                            refuse_shift = [](const auto&...) { ADD_FAILURE() << "unexpected shift refusal"; };
+      const auto refuse = [](hhds::Node_class, std::string_view, std::string_view, std::string_view message, std::string_view, hhds::Pin_class = {},
+                             std::string_view = {}) { ADD_FAILURE() << message; };
+      const auto refuse_shift = [](const auto&...) { ADD_FAILURE() << "unexpected shift refusal"; };
       livehd::synth::blast_comb(hot, 4, output, ops, read, {}, body, region, refuse, refuse_shift);
       int got = 0;
       for (int bit = 0; bit < 4; ++bit) {

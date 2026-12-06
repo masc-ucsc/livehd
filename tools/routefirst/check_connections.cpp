@@ -16,7 +16,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   try {
-    auto                                                   tech = ph::read_lef({argv + 3, argv + argc});
+    auto tech = ph::read_lef({argv + 3, argv + argc});
     // A cell pin is one electrical terminal. An enclosed cut internal to that pin
     // adds no external contact beyond its two already-equivalent metal landings.
     std::map<std::string, std::set<std::set<std::string>>> cut_stacks;
@@ -47,17 +47,16 @@ int main(int argc, char** argv) {
         });
       }
     }
-    const auto                 frame = ph::read_def(argv[1]);
+    const auto frame = ph::read_def(argv[1]);
     const ph::Route_components cells(frame);
-    std::ofstream              out(argv[2]);
+    std::ofstream out(argv[2]);
     out << "net\tterminals\tconnected\tcomponents\treason\n";
     for (const auto& net : frame.nets) {
       if (net.connections.size() < 2) {
         continue;
       }
       const auto result = ph::check_route_connectivity(tech, frame, net, &cells);
-      out << net.name << '\t' << net.connections.size() << '\t' << result.connected << '\t' << result.components << '\t'
-          << result.reason << '\n';
+      out << net.name << '\t' << net.connections.size() << '\t' << result.connected << '\t' << result.components << '\t' << result.reason << '\n';
     }
     if (!out) {
       throw std::runtime_error("cannot write geometry check results");

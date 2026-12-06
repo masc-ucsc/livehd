@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 // Workspace-relative source paths for the hhds Source_locator.
@@ -46,7 +46,7 @@ inline void unregister_source_alias(std::string_view abs_prefix) {
     abs_prefix.remove_suffix(1);
   }
   std::lock_guard lock(detail::alias_mutex());
-  auto&           v = detail::aliases();
+  auto& v = detail::aliases();
   std::erase_if(v, [&](const auto& a) { return a.first == abs_prefix; });
 }
 
@@ -59,7 +59,7 @@ inline std::string workspace_relative(std::string_view path) {
       std::string abs{path};
       if (abs.front() != '/') {
         std::error_code ec;
-        const auto      cwd = std::filesystem::current_path(ec);
+        const auto cwd = std::filesystem::current_path(ec);
         if (!ec) {
           abs = (cwd / abs).lexically_normal().string();
         }
@@ -75,7 +75,7 @@ inline std::string workspace_relative(std::string_view path) {
     return std::string(path);  // already relative (the common CLI case)
   }
   std::error_code ec;
-  const auto      cwd = std::filesystem::current_path(ec).string();
+  const auto cwd = std::filesystem::current_path(ec).string();
   if (!ec && !cwd.empty() && path.size() > cwd.size() + 1 && path.substr(0, cwd.size()) == cwd && path[cwd.size()] == '/') {
     return std::string(path.substr(cwd.size() + 1));
   }

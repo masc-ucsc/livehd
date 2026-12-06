@@ -8,16 +8,16 @@
 
 namespace {
 namespace gu = livehd::graph_util;
-using Pin    = hhds::Pin_class;
-using Node   = hhds::Node_class;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
 using namespace livehd::satopt;
 struct Fixture {
-  hhds::GraphLibrary           lib;
+  hhds::GraphLibrary lib;
   std::shared_ptr<hhds::Graph> g;
-  Pin                          a, b, c, data;
+  Pin a, b, c, data;
   Fixture(std::string_view graph_name) {
     auto io = lib.create_io(graph_name);
-    int  id = 1;
+    int id = 1;
     for (auto name : {"a", "b", "c", "data"}) {
       io->add_input(name, id++);
       io->set_bits(name, name == std::string_view("data") ? 8 : 1);
@@ -25,10 +25,10 @@ struct Fixture {
     }
     io->add_output("o", 5);
     io->add_output("p", 6);
-    g    = io->create_graph();
-    a    = g->get_input_pin("a");
-    b    = g->get_input_pin("b");
-    c    = g->get_input_pin("c");
+    g = io->create_graph();
+    a = g->get_input_pin("a");
+    b = g->get_input_pin("b");
+    c = g->get_input_pin("c");
     data = g->get_input_pin("data");
     for (auto p : {a, b, c}) {
       gu::set_ubits(p, 1);
@@ -51,7 +51,7 @@ struct Fixture {
     auto bc = op(Ntype_op::And, {b, c});
     return op(Ntype_op::Or, {ab, ac, bc});
   }
-  Pin  redundant() { return op(Ntype_op::Or, {op(Ntype_op::And, {a, b}), op(Ntype_op::And, {a, op(Ntype_op::Xor, {b, cn(1)})})}); }
+  Pin redundant() { return op(Ntype_op::Or, {op(Ntype_op::And, {a, b}), op(Ntype_op::And, {a, op(Ntype_op::Xor, {b, cn(1)})})}); }
   Node consumer(Pin ctrl, Ntype_op type = Ntype_op::Mux, int enable = 4) {
     auto n = gu::create_typed_node(*g, type);
     if (type == Ntype_op::Mux) {
@@ -90,9 +90,9 @@ struct Fixture {
     // Exhaustive concrete evaluation, independent of the proof query used by
     // the optimizer. Each test input is a primary leaf in the simulator.
     for (int row = 0; row < 8; ++row) {
-      detail::Word_sim      sim({.samples = 1});
+      detail::Word_sim sim({.samples = 1});
       livehd::formal::Model model;
-      int                   i = 0;
+      int i = 0;
       for (const auto& p : {a, b, c}) {
         model.push_back({{}, p, *Dlop::create_integer((row >> i++) & 1)});
       }
@@ -106,10 +106,10 @@ struct Fixture {
 }  // namespace
 
 TEST(SatoptCtrl, DerivesThreeInputFunctionForMuxSelect) {
-  Fixture    f("ctrl_majority");
-  auto       m      = f.consumer(f.majority());
-  const int  before = f.count();
-  const auto r      = f.run();
+  Fixture f("ctrl_majority");
+  auto m = f.consumer(f.majority());
+  const int before = f.count();
+  const auto r = f.run();
   EXPECT_EQ(r.applied, 1u);
   EXPECT_LT(f.count(), before);
   f.check(m.create_sink_pin(0).get_driver_pin(), 0xe8);
@@ -125,7 +125,7 @@ TEST(SatoptCtrl, RegisterAndBothMemoryEnableKinds) {
         continue;
       }
       Fixture f(std::string("ctrl_enable_") + std::to_string(index++));
-      auto    n = f.consumer(f.redundant(), type, pid);
+      auto n = f.consumer(f.redundant(), type, pid);
       EXPECT_EQ(f.run().applied, 1u);
       EXPECT_EQ(n.create_sink_pin(pid).get_driver_pin(), f.a);
       EXPECT_EQ(n.create_sink_pin(3).get_driver_pin(), f.data);
@@ -135,20 +135,19 @@ TEST(SatoptCtrl, RegisterAndBothMemoryEnableKinds) {
 
 TEST(SatoptCtrl, HotmuxObligationAndDefaultSurvive) {
   Fixture f("ctrl_hotmux");
-  auto    n = f.consumer(f.redundant(), Ntype_op::Hotmux);
+  auto n = f.consumer(f.redundant(), Ntype_op::Hotmux);
   EXPECT_EQ(f.run().applied, 1u);
   EXPECT_EQ(gu::type_op_of(n), Ntype_op::Hotmux);
   EXPECT_EQ(n.create_sink_pin(0).get_driver_pin(), f.a);
   EXPECT_EQ(n.create_sink_pin(4).get_driver_pin(), f.data);
   livehd::formal::Prover prover(f.g.get());
-  EXPECT_EQ(prover.are_exclusive({n.create_sink_pin(0).get_driver_pin(), n.create_sink_pin(2).get_driver_pin()}).verdict,
-            livehd::formal::Verdict::Refuted);
+  EXPECT_EQ(prover.are_exclusive({n.create_sink_pin(0).get_driver_pin(), n.create_sink_pin(2).get_driver_pin()}).verdict, livehd::formal::Verdict::Refuted);
 }
 
 TEST(SatoptCtrl, DoesNotTouchDataOnlyOrSharedDataOrWideSelect) {
   for (int mode = 0; mode < 3; ++mode) {
     Fixture f(std::string("ctrl_skip_") + std::to_string(mode));
-    auto    p = mode == 2 ? f.op(Ntype_op::And, {f.data, f.cn(7)}, 8) : f.redundant();
+    auto p = mode == 2 ? f.op(Ntype_op::And, {f.data, f.cn(7)}, 8) : f.redundant();
     if (mode != 0) {
       f.consumer(p);
     }
@@ -163,10 +162,10 @@ TEST(SatoptCtrl, DoesNotTouchDataOnlyOrSharedDataOrWideSelect) {
 
 TEST(SatoptCtrl, CounterexamplesRefineSparseSamples) {
   Fixture f("ctrl_cex");
-  auto    m = f.consumer(f.majority());
-  Budget  budget;
+  auto m = f.consumer(f.majority());
+  Budget budget;
   budget.samples = 1;
-  const auto r   = f.run(budget);
+  const auto r = f.run(budget);
   EXPECT_GT(r.refuted, 0u);
   EXPECT_EQ(r.applied, 1u);
   f.check(m.create_sink_pin(0).get_driver_pin(), 0xe8);
@@ -175,7 +174,7 @@ TEST(SatoptCtrl, CounterexamplesRefineSparseSamples) {
 TEST(SatoptCtrl, BudgetAndUnsupportedConesLeaveGraphIntact) {
   for (int mode = 0; mode < 3; ++mode) {
     Fixture f(std::string("ctrl_budget_") + std::to_string(mode));
-    auto    ctrl = f.redundant();
+    auto ctrl = f.redundant();
     f.consumer(ctrl);
     Budget budget;
     if (mode == 0) {
@@ -188,7 +187,7 @@ TEST(SatoptCtrl, BudgetAndUnsupportedConesLeaveGraphIntact) {
       budget.cone_max = 1;
     }
     const auto epoch = f.g->body_epoch();
-    const auto r     = f.run(budget);
+    const auto r = f.run(budget);
     EXPECT_EQ(r.applied, 0u);
     EXPECT_EQ(f.g->body_epoch(), epoch);
     if (mode < 2) {
@@ -201,13 +200,13 @@ TEST(SatoptCtrl, BudgetAndUnsupportedConesLeaveGraphIntact) {
 }
 
 TEST(SatoptCtrl, ReusesNeighborWithoutRebuildingItsDataCone) {
-  Fixture    f("ctrl_neighbor");
+  Fixture f("ctrl_neighbor");
   const auto ab = f.op(Ntype_op::And, {f.a, f.b});
   ab.connect_sink(f.g->get_output_pin("p"));
   const auto na = f.op(Ntype_op::Xor, {f.a, f.cn(1)});
   const auto nb = f.op(Ntype_op::Xor, {f.b, f.cn(1)});
-  auto       m  = f.consumer(f.op(Ntype_op::Or, {na, nb}));
-  const auto r  = f.run();
+  auto m = f.consumer(f.op(Ntype_op::Or, {na, nb}));
+  const auto r = f.run();
   EXPECT_EQ(r.applied, 1u);
   EXPECT_EQ(f.g->get_output_pin("p").get_driver_pin(), ab);
   const auto ctrl = m.create_sink_pin(0).get_driver_pin();
@@ -226,7 +225,7 @@ TEST(SatoptCtrl, RealizationsMatchTruthTablesExhaustively) {
   // starts as an unminimized Shannon tree. Check all eight assignments after
   // rewriting, including patterns absent from the simulation filter.
   for (uint8_t truth : {0x00, 0xff, 0x96, 0xe8, 0xca, 0x80, 0xfe, 0x66, 0x3c, 0x17, 0x69, 0x81}) {
-    Fixture          f(std::string("ctrl_truth_") + std::to_string(truth));
+    Fixture f(std::string("ctrl_truth_") + std::to_string(truth));
     std::vector<Pin> rows;
     for (int i = 0; i < 8; ++i) {
       rows.push_back(f.cn((truth >> i) & 1));
@@ -243,7 +242,7 @@ TEST(SatoptCtrl, RealizationsMatchTruthTablesExhaustively) {
       }
       rows.resize(rows.size() / 2);
     }
-    auto       m      = f.consumer(rows[0]);
+    auto m = f.consumer(rows[0]);
     const auto before = f.count();
     EXPECT_GT(f.run().applied, 0u) << static_cast<int>(truth);
     EXPECT_LT(f.count(), before);

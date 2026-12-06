@@ -57,9 +57,7 @@ static Pass_plugin sample("pass_partition", Pass_partition::setup);
 Pass_partition::Pass_partition(const Eprp_var& var) : Pass("pass.partition", var) {}
 
 void Pass_partition::setup() {
-  Eprp_method m("pass.partition",
-                "Build a new graph_library from the active coloring (one module per region)",
-                &Pass_partition::partition);
+  Eprp_method m("pass.partition", "Build a new graph_library from the active coloring (one module per region)", &Pass_partition::partition);
   // The top module is the shared kernel `--top` flag (lhd plumbs it into the
   // `top` label), not a per-pass --set option.
   m.add_label_optional("out", "output graph_library directory (the --emit-dir lg: slot)", "");
@@ -98,11 +96,7 @@ using livehd::color::Union_find;  // region = connected component of same color
 void check_io_decls(const hhds::GraphIO& gio, std::string_view top) {
   if (const auto clash = gu::find_io_port_clash(gio)) {
     livehd::diag::err("pass.partition", "io-port-clash", "io")
-        .msg("'{}' declares ports '{}' and '{}' on the same port id {}: its GraphIO is out of sync with its body",
-             top,
-             clash->first,
-             clash->second,
-             clash->id)
+        .msg("'{}' declares ports '{}' and '{}' on the same port id {}: its GraphIO is out of sync with its body", top, clash->first, clash->second, clash->id)
         .hint("re-create the lg: library from source into a fresh --emit-dir lg: directory")
         .fatal();
   }
@@ -113,9 +107,7 @@ void check_io_decls(const hhds::GraphIO& gio, std::string_view top) {
 std::string graph_io_pin_name(const hhds::Pin_class& pin, std::string_view top) {
   if (!pin.attr(livehd::attrs::pin_name).has() && pin.get_pin_name().empty()) {
     livehd::diag::err("pass.partition", "io-pin-unnamed", "io")
-        .msg("'{}' wires graph-IO port id {} that its GraphIO does not declare: its GraphIO is out of sync with its body",
-             top,
-             pin.get_port_id())
+        .msg("'{}' wires graph-IO port id {} that its GraphIO does not declare: its GraphIO is out of sync with its body", top, pin.get_port_id())
         .hint("re-create the lg: library from source into a fresh --emit-dir lg: directory")
         .fatal();
   }
@@ -179,10 +171,8 @@ std::optional<uint64_t> producer_anchor(const hhds::Pin_class& pin) {
 
 uint64_t producer_shape(const hhds::Pin_class& pin) {
   constexpr uint64_t kSeed = 0xcbf29ce484222325ULL;
-  uint64_t           node  = sig_mix(sig_mix(kSeed, 6), static_cast<uint64_t>(type_op_of(pin.get_master_node())));
-  return sig_mix(
-      node,
-      (static_cast<uint64_t>(static_cast<uint32_t>(gu::bits_of(pin))) << 1U) | static_cast<uint64_t>(gu::is_unsign(pin) ? 0U : 1U));
+  uint64_t node = sig_mix(sig_mix(kSeed, 6), static_cast<uint64_t>(type_op_of(pin.get_master_node())));
+  return sig_mix(node, (static_cast<uint64_t>(static_cast<uint32_t>(gu::bits_of(pin))) << 1U) | static_cast<uint64_t>(gu::is_unsign(pin) ? 0U : 1U));
 }
 
 // Resolve producer cones without recursion or a depth cutoff. The former
@@ -198,13 +188,12 @@ uint64_t producer_shape(const hhds::Pin_class& pin) {
 // value is op+width+sign ONLY: it is NOT a content signature, so two unrelated
 // ports can tie on it and the "tied outputs are interchangeable" premise in
 // name_ports stops holding. name_ports refuses region reuse on any such port.
-absl::flat_hash_map<hhds::Pin_class, uint64_t> producer_signatures(const std::vector<hhds::Pin_class>&   roots,
-                                                                   absl::flat_hash_set<hhds::Pin_class>* coarse,
-                                                                   const livehd::partition::Admission&   admission) {
+absl::flat_hash_map<hhds::Pin_class, uint64_t> producer_signatures(const std::vector<hhds::Pin_class>& roots, absl::flat_hash_set<hhds::Pin_class>* coarse,
+                                                                   const livehd::partition::Admission& admission) {
   absl::flat_hash_map<hhds::Pin_class, uint32_t> indegree;
   absl::flat_hash_map<hhds::Pin_class, uint64_t> resolved;
-  std::vector<hhds::Pin_class>                   reachable;
-  auto                                           add = [&](const hhds::Pin_class& pin) {
+  std::vector<hhds::Pin_class> reachable;
+  auto add = [&](const hhds::Pin_class& pin) {
     auto [it, inserted] = indegree.try_emplace(pin, 0);
     if (inserted) {
       reachable.push_back(pin);
@@ -281,7 +270,7 @@ absl::flat_hash_map<hhds::Pin_class, uint64_t> producer_signatures(const std::ve
     // operand owns a pid now (graph/cell.hpp), so the raw pid would make
     // `a + b` and `b + a` two different region signatures.
     absl::flat_hash_map<int, std::vector<uint64_t>> by_bank;
-    bool                                            tainted = false;
+    bool tainted = false;
     for (const auto& in_pin : it->get_master_node().inp_sorted_pins()) {
       check_admission(admission, "producer-signature-step");
       const auto bank = static_cast<int>(Ntype::sink_bank(gu::type_op_of(in_pin.get_master_node()), in_pin.get_port_id()));
@@ -321,16 +310,16 @@ void each_fwd_child(const hhds::Node_class& consumer, const livehd::partition::A
 }
 
 template <class Child_signature>
-uint64_t forward_signature(const hhds::Pin_class& driver, const livehd::partition::Admission& admission,
-                           const Child_signature& child_signature, std::string_view stage = "forward-signature-step") {
+uint64_t forward_signature(const hhds::Pin_class& driver, const livehd::partition::Admission& admission, const Child_signature& child_signature,
+                           std::string_view stage = "forward-signature-step") {
   // A driver's USES are a multiset: the out-edge walk order is storage order,
   // not a contract, and the combiner already folds the count in.
-  constexpr uint64_t   kSeed = 0x84222325cbf29ce4ULL;
+  constexpr uint64_t kSeed = 0x84222325cbf29ce4ULL;
   hhds::Field_combiner uses;
   for (const auto& e : driver.out_edges()) {
     check_admission(admission, stage);
     const auto& snk = e.sink;
-    uint64_t    u;
+    uint64_t u;
     if (gu::is_graph_output_pin(snk)) {
       u = sig_str(sig_mix(kSeed, 1), gu::pin_name_of(snk));
     } else {
@@ -339,15 +328,14 @@ uint64_t forward_signature(const hhds::Pin_class& driver, const livehd::partitio
         u = sig_mix(sig_str(sig_mix(kSeed, 2), gu::node_name_of(cm)), static_cast<uint64_t>(snk.get_port_id()));
       } else {
         uint64_t cnode = sig_mix(sig_mix(kSeed, 4), static_cast<uint64_t>(type_op_of(cm)));
-        cnode          = sig_mix(cnode, static_cast<uint64_t>(snk.get_port_id()));
+        cnode = sig_mix(cnode, static_cast<uint64_t>(snk.get_port_id()));
         hhds::Field_combiner cin;
         for (const auto& in_pin : cm.inp_sorted_pins()) {
           check_admission(admission, stage);
           for (const auto& in_drv : in_pin.get_driver_pins()) {  // plural: see the carry-in note above
             check_admission(admission, stage);
             if (in_drv.is_const()) {
-              cin.add(sig_mix(sig_str(sig_mix(kSeed, 5), gu::const_of(in_drv).serialize()),
-                              static_cast<uint64_t>(in_pin.get_port_id())));
+              cin.add(sig_mix(sig_str(sig_mix(kSeed, 5), gu::const_of(in_drv).serialize()), static_cast<uint64_t>(in_pin.get_port_id())));
             }
           }
         }
@@ -369,10 +357,9 @@ uint64_t forward_signature(const hhds::Pin_class& driver, const livehd::partitio
 // recursion failure modes of the old implementation: a cycle and a path beyond
 // the depth cap each propagated `truncated` to every ancestor and disabled all
 // memoization, producing an exponential walk on the CDC designs.
-absl::flat_hash_map<hhds::Pin_class, uint64_t> fwd_cone_signatures(const std::vector<hhds::Pin_class>& roots,
-                                                                   const livehd::partition::Admission& admission) {
+absl::flat_hash_map<hhds::Pin_class, uint64_t> fwd_cone_signatures(const std::vector<hhds::Pin_class>& roots, const livehd::partition::Admission& admission) {
   absl::flat_hash_map<hhds::Pin_class, uint32_t> indegree;
-  std::vector<hhds::Pin_class>                   reachable;
+  std::vector<hhds::Pin_class> reachable;
   reachable.reserve(roots.size());
   for (const auto& root : roots) {
     check_admission(admission, "forward-signature-step");
@@ -440,9 +427,7 @@ absl::flat_hash_map<hhds::Pin_class, uint64_t> fwd_cone_signatures(const std::ve
   for (const auto& [pin, degree] : indegree) {
     check_admission(admission, "forward-signature-step");
     if (degree != 0) {
-      resolved.emplace(pin, forward_signature(pin, admission, [](const auto& child) {
-                         return static_cast<uint64_t>(child.get_port_id());
-                       }));
+      resolved.emplace(pin, forward_signature(pin, admission, [](const auto& child) { return static_cast<uint64_t>(child.get_port_id()); }));
     }
   }
   for (auto it = ready.rbegin(); it != ready.rend(); ++it) {
@@ -454,43 +439,42 @@ absl::flat_hash_map<hhds::Pin_class, uint64_t> fwd_cone_signatures(const std::ve
 
 struct SinkRef {
   hhds::Node_class node;
-  hhds::Port_id    pid = 0;
+  hhds::Port_id pid = 0;
 };
 struct InputPort {
-  std::string          name;
-  hhds::Pin_class      driver;  // external driver pin (its net feeds this port)
-  bool                 from_primary = false;
-  std::string          primary_name;  // io name when from_primary
-  std::vector<SinkRef> sinks;         // sinks inside the region fed by this port
+  std::string name;
+  hhds::Pin_class driver;  // external driver pin (its net feeds this port)
+  bool from_primary = false;
+  std::string primary_name;    // io name when from_primary
+  std::vector<SinkRef> sinks;  // sinks inside the region fed by this port
 };
 struct OutputPort {
-  std::string     name;
+  std::string name;
   hhds::Pin_class driver;  // internal driver pin exported by this port
 };
 struct IntEdge {
-  hhds::Pin_class  driver;
+  hhds::Pin_class driver;
   hhds::Node_class snode;
-  hhds::Port_id    spid = 0;
+  hhds::Port_id spid = 0;
 };
 struct ConstEdge {
-  hhds::Pin_class  cdriver;
+  hhds::Pin_class cdriver;
   hhds::Node_class snode;
-  hhds::Port_id    spid = 0;
+  hhds::Port_id spid = 0;
 };
 // How a new-top primary output is driven.
 struct OutWire {
   std::string oname;
   enum Kind { Region, Primary, Const } kind = Region;
-  hhds::Pin_class driver;        // Region: the internal driver pin (look up out port)
-  std::string     primary_name;  // Primary: source io name
-  hhds::Pin_class cdriver;       // Const: the constant pin
+  hhds::Pin_class driver;    // Region: the internal driver pin (look up out port)
+  std::string primary_name;  // Primary: source io name
+  hhds::Pin_class cdriver;   // Const: the constant pin
 };
 
 class Partitioner {
 public:
-  Partitioner(hhds::Graph* g, hhds::GraphLibrary* outlib, std::string top, bool debug_color,
-              livehd::partition::Body_builder hook = {}, bool flatten = false, bool fuse_colors = false,
-              bool want_pre_bodies = false, livehd::partition::Body_batch_builder batch_hook = {}, size_t batch_size = 64,
+  Partitioner(hhds::Graph* g, hhds::GraphLibrary* outlib, std::string top, bool debug_color, livehd::partition::Body_builder hook = {}, bool flatten = false,
+              bool fuse_colors = false, bool want_pre_bodies = false, livehd::partition::Body_batch_builder batch_hook = {}, size_t batch_size = 64,
               bool skip_single_pre = false, livehd::partition::Admission admission = {})
       : g_(g)
       , coloring_(livehd::coloring_info::read(*g))
@@ -510,48 +494,48 @@ public:
   void report_stats();
 
 private:
-  hhds::Graph*                          g_;
-  rapidjson::Document                   coloring_;
-  hhds::GraphLibrary*                   outlib_;
-  std::string                           top_;
-  bool                                  debug_color_;
-  bool                                  saw_uncolored_ = false;  // any color-0 node seen in collect()
-  livehd::partition::Body_builder       hook_;
+  hhds::Graph* g_;
+  rapidjson::Document coloring_;
+  hhds::GraphLibrary* outlib_;
+  std::string top_;
+  bool debug_color_;
+  bool saw_uncolored_ = false;  // any color-0 node seen in collect()
+  livehd::partition::Body_builder hook_;
   // Whole-design flatten mode: same-color regions merge even when structurally
   // disconnected (one region per color), and a single-region result is emitted
   // directly under `top_` (no wrapper) — see build_module_as_top.
-  bool                                  flatten_         = false;
+  bool flatten_ = false;
   // The active coloring advertises multi-component color ids ("packed":true --
   // the size window's misc bins of isolated leftovers). One region per COLOR
   // for colored nodes, so the component split cannot silently shred the bins;
   // color 0 keeps the per-component behavior (an uncolored design is not the
   // window's output).
-  bool                                  fuse_colors_     = false;
+  bool fuse_colors_ = false;
   // Incremental synth: build a per-def region's original-logic pre-body (see
   // build_decomposition want_pre_bodies). Gates the collect() edge-table build
   // on the hook path and the pre-body build in build_module.
-  bool                                  build_pre_       = false;
+  bool build_pre_ = false;
   // Explicit whole-design flattening avoids copying a potentially huge single
   // region for cache comparison. Virtual-flat synthesis colors remain reusable
   // even when the bounded coloring happens to produce just one region.
-  bool                                  skip_single_pre_ = false;
+  bool skip_single_pre_ = false;
   livehd::partition::Body_batch_builder batch_hook_;
   struct Pending_body {
-    std::shared_ptr<hhds::Graph>        body;
-    std::vector<hhds::Node_class>       nodes;
+    std::shared_ptr<hhds::Graph> body;
+    std::vector<hhds::Node_class> nodes;
     std::unique_ptr<hhds::GraphLibrary> pre_lib;
-    livehd::partition::Region_body      region;
+    livehd::partition::Region_body region;
   };
-  std::vector<Pending_body>    pending_;
-  size_t                       batch_size_ = 64;
-  void                         flush_batch();
+  std::vector<Pending_body> pending_;
+  size_t batch_size_ = 64;
+  void flush_batch();
   livehd::partition::Admission admission_;
-  void                         admit(std::string_view stage, uint64_t work = 1) const { check_admission(admission_, stage, work); }
+  void admit(std::string_view stage, uint64_t work = 1) const { check_admission(admission_, stage, work); }
 
   // collect()-only state: the union-find over node handles and the rep -> dense
   // region index map (ONE entry per region). Both are freed at the end of
   // collect() -- everything after works on dense indices.
-  Union_find                                      uf_;
+  Union_find uf_;
   absl::flat_hash_map<hhds::Node_class, uint32_t> rep2idx_;
 
   // Per-region tables, indexed by the dense region index minted in collect()'s
@@ -562,24 +546,24 @@ private:
   // hash map is exactly the shape that explodes on a multi-million-node def.
   std::vector<std::vector<hhds::Node_class>> region_nodes_;
   // Source files of each region's logic (the color index), collected before build_module releases its nodes.
-  std::vector<std::vector<std::string>>      region_files_;
+  std::vector<std::vector<std::string>> region_files_;
   absl::flat_hash_map<uint64_t, std::string> file_of_srcid_;
-  void                                       collect_region_files(uint32_t r);
-  std::vector<int>                           region_color_;
-  std::vector<bool>                          region_ctrl_;
+  void collect_region_files(uint32_t r);
+  std::vector<int> region_color_;
+  std::vector<bool> region_ctrl_;
   // Per-region reuse eligibility for incremental synth: cleared when two
   // crossing inputs share a producer-cone signature (a genuine automorphism
   // whose by-name stitch is not reproducible across recompiles). Sized in
   // name_ports(); surfaced to the hook via Region_body::reuse_eligible.
-  std::vector<char>                          region_reuse_ok_;
+  std::vector<char> region_reuse_ok_;
 
-  std::vector<std::vector<InputPort>>                               module_inputs_;
-  std::vector<absl::flat_hash_map<hhds::Pin_class, size_t>>         in_index_;
-  std::vector<std::vector<OutputPort>>                              module_outputs_;
+  std::vector<std::vector<InputPort>> module_inputs_;
+  std::vector<absl::flat_hash_map<hhds::Pin_class, size_t>> in_index_;
+  std::vector<std::vector<OutputPort>> module_outputs_;
   absl::flat_hash_map<hhds::Pin_class, std::pair<uint32_t, size_t>> out_index_;
-  std::vector<std::vector<IntEdge>>                                 internal_edges_;
-  std::vector<std::vector<ConstEdge>>                               const_edges_;
-  std::vector<OutWire>                                              top_outputs_;
+  std::vector<std::vector<IntEdge>> internal_edges_;
+  std::vector<std::vector<ConstEdge>> const_edges_;
+  std::vector<OutWire> top_outputs_;
 
   std::vector<std::shared_ptr<hhds::GraphIO>> module_gio_;
 
@@ -587,10 +571,9 @@ private:
   // die with it); every partitionable node was indexed by the membership pass.
   [[nodiscard]] uint32_t region_idx(const hhds::Node_class& n) { return rep2idx_.find(uf_.find(n))->second; }
 
-  void ensure_input_port(uint32_t r, const hhds::Pin_class& driver, const SinkRef& sink, bool from_primary,
-                         std::string_view pname) {
-    auto&  idx = in_index_[r];
-    auto   it  = idx.find(driver);
+  void ensure_input_port(uint32_t r, const hhds::Pin_class& driver, const SinkRef& sink, bool from_primary, std::string_view pname) {
+    auto& idx = in_index_[r];
+    auto it = idx.find(driver);
     size_t i;
     if (it == idx.end()) {
       i = module_inputs_[r].size();
@@ -606,23 +589,23 @@ private:
     if (out_index_.contains(driver)) {
       return;
     }
-    auto   rd = region_idx(driver.get_master_node());
-    size_t i  = module_outputs_[rd].size();
+    auto rd = region_idx(driver.get_master_node());
+    size_t i = module_outputs_[rd].size();
     module_outputs_[rd].push_back(OutputPort{std::string{}, driver});
     out_index_[driver] = {rd, i};
   }
 
-  bool                           collect();
-  void                           name_ports();
-  void                           diagnose_colors();
-  void                           build_module(uint32_t r);
-  void                           build_module_as_top(uint32_t r);
-  void                           build_top(const std::vector<uint32_t>& regs);
-  std::shared_ptr<hhds::Graph>   create_top_body(const std::shared_ptr<hhds::GraphIO>& gio, std::string_view stage);
+  bool collect();
+  void name_ports();
+  void diagnose_colors();
+  void build_module(uint32_t r);
+  void build_module_as_top(uint32_t r);
+  void build_top(const std::vector<uint32_t>& regs);
+  std::shared_ptr<hhds::Graph> create_top_body(const std::shared_ptr<hhds::GraphIO>& gio, std::string_view stage);
   // Region-module construction shared by build_module's classic (no-hook) body
   // and the incremental pre-body (same edge tables => byte-stable output).
   std::shared_ptr<hhds::GraphIO> declare_region_io(uint32_t r, hhds::GraphLibrary* dst_lib, const std::string& name);
-  void                           stamp_region_input_pins(uint32_t r, hhds::Graph* body);
+  void stamp_region_input_pins(uint32_t r, hhds::Graph* body);
   // Declared width of a region INPUT port: the external driver pin's own width,
   // or -- when that pin carries none -- the source def's DECLARATION for the
   // primary input it comes from. An unsized port is not merely imprecise: the
@@ -632,18 +615,15 @@ private:
   // it, yosys reads it as x). The def itself never had that problem because its
   // own decl carries the width -- an implicitly minted input (`reset`) is
   // declared 1 bit and left unstamped on the pin. 0 still means "unknown".
-  [[nodiscard]] int              port_bits(const InputPort& p) const;
+  [[nodiscard]] int port_bits(const InputPort& p) const;
   void emit_region_body(uint32_t r, hhds::Graph* body, hhds::GraphLibrary* dst_lib, const std::vector<hhds::Node_class>& rnodes,
-                        const std::vector<IntEdge>& redges, const std::vector<ConstEdge>& rconsts, bool decl_only_subs,
-                        bool as_top = false);
+                        const std::vector<IntEdge>& redges, const std::vector<ConstEdge>& rconsts, bool decl_only_subs, bool as_top = false);
   // Rebuild region r's original logic into `dst_lib` under `name` (decl-only
   // Subs); returns the committed body. The abc cache's stable compare artifact.
-  hhds::Graph*                        build_pre_body_into(uint32_t r, hhds::GraphLibrary& dst_lib, const std::string& name,
-                                                          const std::vector<hhds::Node_class>& rnodes);
+  hhds::Graph* build_pre_body_into(uint32_t r, hhds::GraphLibrary& dst_lib, const std::string& name, const std::vector<hhds::Node_class>& rnodes);
 
-  void                                emit_top_passthrough_outputs(hhds::Graph* body);  // primary/const-driven outputs (no region)
-  hhds::Graph*                        build_pre_body_as_top(uint32_t r, hhds::GraphLibrary& dst_lib, const std::string& name,
-                                                            const std::vector<hhds::Node_class>& rnodes);
+  void emit_top_passthrough_outputs(hhds::Graph* body);  // primary/const-driven outputs (no region)
+  hhds::Graph* build_pre_body_as_top(uint32_t r, hhds::GraphLibrary& dst_lib, const std::string& name, const std::vector<hhds::Node_class>& rnodes);
   // Regions in a reproducible order: by color, then by the smallest member node
   // id (invariant to which member the union-find picked as representative).
   // Region indices are already deterministic; this order is what fixes the
@@ -701,7 +681,7 @@ bool Partitioner::collect() {
   // input or a constant never union-merge below). The flat def must come out
   // as ONE module, and a same-color multi-module split would defeat it.
   absl::flat_hash_map<int, hhds::Node_class> color_anchor;
-  bool                                       saw_colored = false;
+  bool saw_colored = false;
 
   for (auto n : g_->body().nodes(hhds::Node_order::forward)) {
     admit("collect-step");
@@ -776,7 +756,7 @@ bool Partitioner::collect() {
       continue;
     }
     std::istringstream colors(attr.get());
-    int                c;
+    int c;
     while (colors >> c) {
       admit("collect-step");
       auto [it, added] = color_region.try_emplace(c, region_nodes_.size());
@@ -785,7 +765,7 @@ bool Partitioner::collect() {
         region_color_.push_back(c);
         region_ctrl_.push_back(true);
       }
-      const auto r    = it->second;
+      const auto r = it->second;
       region_ctrl_[r] = true;
       if (c != node_color_of(node)) {
         region_nodes_[r].push_back(node);
@@ -798,7 +778,7 @@ bool Partitioner::collect() {
   // Ownership/export remains unique. The ordinary edge classifier and pre-body
   // builder then describe exactly the same local copies as the mapper sees.
   std::vector<bool> shared(region_nodes_.size(), false);
-  const bool        boundary_wiring = livehd::coloring_info::parameter(coloring_, "boundary_wiring");
+  const bool boundary_wiring = livehd::coloring_info::parameter(coloring_, "boundary_wiring");
   const auto wiring = [](const hhds::Node_class& node) {
     const auto op = gu::type_op_of(node);
     if (op == Ntype_op::Concat) {
@@ -812,7 +792,7 @@ bool Partitioner::collect() {
     }
     if (op == Ntype_op::Get_mask) {
       const auto range = gu::bit_range(node);
-      const auto data  = gu::get_driver_of_sink_name(node, "a");
+      const auto data = gu::get_driver_of_sink_name(node, "a");
       if (!range || data.is_invalid()) {
         return false;
       }
@@ -824,7 +804,7 @@ bool Partitioner::collect() {
         return true;
       }
       const auto source = data.get_master_node();
-      const auto type   = gu::type_op_of(source);
+      const auto type = gu::type_op_of(source);
       if (type == Ntype_op::Concat) {
         return true;
       }
@@ -864,7 +844,7 @@ bool Partitioner::collect() {
   // The ABC bit-blaster consumes dependency order. Appending secondary members
   // must not put a shared producer after an owned consumer.
   absl::flat_hash_map<hhds::Node_class, uint32_t> rank;
-  uint32_t                                        ordinal = 0;
+  uint32_t ordinal = 0;
   for (auto n : g_->body().nodes(hhds::Node_order::forward)) {
     admit("collect-step");
     rank[n] = ordinal++;
@@ -872,9 +852,7 @@ bool Partitioner::collect() {
   for (uint32_t r = 0; r < region_nodes_.size(); ++r) {
     admit("collect-step");
     if (region_ctrl_[r] || shared[r]) {
-      std::sort(region_nodes_[r].begin(), region_nodes_[r].end(), [&](const auto& a, const auto& b) {
-        return rank.at(a) < rank.at(b);
-      });
+      std::sort(region_nodes_[r].begin(), region_nodes_[r].end(), [&](const auto& a, const auto& b) { return rank.at(a) < rank.at(b); });
     }
   }
   rank.clear();
@@ -902,7 +880,7 @@ bool Partitioner::collect() {
         // pass/partition/flatten.cpp. A compact loop's carry-in has two.
         for (const auto& in_drv : in_pin.get_driver_pins()) {
           admit("collect-step");
-          auto dn   = in_drv.get_master_node();
+          auto dn = in_drv.get_master_node();
           auto spid = in_pin.get_port_id();
           if (in_drv.is_const()) {
             // internal_edges_/const_edges_ recreate connectivity for the classic
@@ -966,7 +944,7 @@ bool Partitioner::collect() {
   // The union-find and the rep map are dead from here on: everything below
   // (naming, ordering, module builds, the wrapper) works on dense indices and
   // out_index_. Free the def's largest side tables before output bodies grow.
-  uf_      = Union_find{};
+  uf_ = Union_find{};
   rep2idx_ = {};
   return true;
 }
@@ -982,7 +960,7 @@ void Partitioner::name_ports() {
   // Both directions are resolved once for the whole definition. Their values
   // depend on graph structure, never on the region or traversal order.
   std::vector<hhds::Pin_class> fwd_roots;
-  size_t                       fwd_root_count = 0;
+  size_t fwd_root_count = 0;
   for (const auto& ports : module_inputs_) {
     admit("name_ports-step");
     fwd_root_count += ports.size();
@@ -1008,7 +986,7 @@ void Partitioner::name_ports() {
   admit("forward-signatures", 0);
   const auto fwd_memo = fwd_cone_signatures(fwd_roots, admission_);
   admit("forward-signatures-done", 0);
-  const auto&                          producer_roots = fwd_roots;
+  const auto& producer_roots = fwd_roots;
   absl::flat_hash_set<hhds::Pin_class> sig_coarse;  // signature is only op/width/sign (cyclic residue)
   admit("producer-signatures", 0);
   const auto sig_memo = producer_signatures(producer_roots, &sig_coarse, admission_);
@@ -1039,7 +1017,7 @@ void Partitioner::name_ports() {
   // then the full cone) only while it TIES with another port of its region, so
   // an edit renames only ports within a few levels of it.
   absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint64_t> prod_k_memo, fwd_k_memo;
-  std::function<uint64_t(const hhds::Pin_class&, int)>           prod_k;
+  std::function<uint64_t(const hhds::Pin_class&, int)> prod_k;
   prod_k = [&](const hhds::Pin_class& pin, int k) -> uint64_t {
     if (auto anchor = producer_anchor(pin)) {
       return *anchor;
@@ -1060,7 +1038,7 @@ void Partitioner::name_ports() {
       }
     }
     const uint64_t node = sig_mix(producer_shape(pin), hhds::group_fold(0, by_bank));
-    const uint64_t v    = sig_mix(node, static_cast<uint64_t>(pin.get_port_id()));
+    const uint64_t v = sig_mix(node, static_cast<uint64_t>(pin.get_port_id()));
     prod_k_memo.emplace(key, v);
     return v;
   };
@@ -1071,22 +1049,19 @@ void Partitioner::name_ports() {
       return it->second;
     }
     const auto v = forward_signature(
-        driver,
-        admission_,
-        [&](const auto& child) { return k <= 0 ? static_cast<uint64_t>(child.get_port_id()) : fwd_k(child, k - 1); },
-        "name_ports-step");
+        driver, admission_, [&](const auto& child) { return k <= 0 ? static_cast<uint64_t>(child.get_port_id()) : fwd_k(child, k - 1); }, "name_ports-step");
     fwd_k_memo.emplace(key, v);
     return v;
   };
   // Escalation ladder: bounded depths, then the full cone (level kFullLevel).
   static constexpr std::array<int, 3> kLocalDepths{4, 8, 16};
-  static constexpr size_t             kFullLevel = kLocalDepths.size();
+  static constexpr size_t kFullLevel = kLocalDepths.size();
   // Name each port's signature at the shallowest level that is unique within
   // its region. `full` reports the ports that needed the whole cone.
   const auto local_signatures = [&](const auto& drivers, bool with_consumers, absl::flat_hash_set<hhds::Pin_class>& full) {
     absl::flat_hash_map<hhds::Pin_class, uint64_t> sig;
-    absl::flat_hash_map<hhds::Pin_class, size_t>   level;
-    const auto                                     compute = [&](const hhds::Pin_class& d) {
+    absl::flat_hash_map<hhds::Pin_class, size_t> level;
+    const auto compute = [&](const hhds::Pin_class& d) {
       const size_t l = level[d];
       if (l >= kFullLevel) {
         full.insert(d);
@@ -1115,7 +1090,7 @@ void Partitioner::name_ports() {
         for (const auto& d : members) {
           if (level[d] < kFullLevel) {
             ++level[d];
-            sig[d]   = compute(d);
+            sig[d] = compute(d);
             deepened = true;
           }
         }
@@ -1129,7 +1104,7 @@ void Partitioner::name_ports() {
 
   for (uint32_t r = 0; r < static_cast<uint32_t>(region_nodes_.size()); ++r) {
     admit("name_ports-step");
-    const auto&                      nodes = region_nodes_[r];
+    const auto& nodes = region_nodes_[r];
     absl::flat_hash_set<std::string> used;
     used.reserve(nodes.size());
     for (const auto& n : nodes) {
@@ -1155,22 +1130,22 @@ void Partitioner::name_ports() {
     // external producer cones). Only ports whose internal roles TIE fall back to
     // the external signature ladder below to tell them apart, and a tie that
     // survives that still refuses reuse.
-    const int     rcol           = region_color_[r];
-    const auto    in_region      = [&](const hhds::Node_class& n) { return is_partitionable(n) && node_color_of(n) == rcol; };
+    const int rcol = region_color_[r];
+    const auto in_region = [&](const hhds::Node_class& n) { return is_partitionable(n) && node_color_of(n) == rcol; };
     constexpr int kInternalDepth = 8;
     absl::flat_hash_map<std::pair<hhds::Pin_class, int>, uint64_t> ifwd_memo, iprod_memo;
-    std::function<uint64_t(const hhds::Pin_class&, int, bool)>     ifwd;
+    std::function<uint64_t(const hhds::Pin_class&, int, bool)> ifwd;
     ifwd = [&](const hhds::Pin_class& drv, int k, bool root) -> uint64_t {
       const auto key = std::make_pair(drv, root ? -1 - k : k);
       if (auto it = ifwd_memo.find(key); it != ifwd_memo.end()) {
         return it->second;
       }
-      constexpr uint64_t   kSeed = 0x7a3c9e1d2b4f6085ULL;
+      constexpr uint64_t kSeed = 0x7a3c9e1d2b4f6085ULL;
       hhds::Field_combiner uses;  // a multiset: out-edge order is storage order
       for (const auto& e : drv.out_edges()) {
         admit("name_ports-step");
         const auto& snk = e.sink;
-        const auto  cm  = snk.get_master_node();
+        const auto cm = snk.get_master_node();
         if (gu::is_graph_output_pin(snk) || !in_region(cm)) {
           if (!root) {
             uses.add(sig_mix(kSeed, 1));  // leaves the region (a region output): a marker, never what is outside
@@ -1178,8 +1153,8 @@ void Partitioner::name_ports() {
           continue;  // the root's OUTSIDE uses are none of this region's business
         }
         const auto op = gu::type_op_of(cm);
-        uint64_t   u  = sig_mix(sig_mix(kSeed, 2), static_cast<uint64_t>(op));
-        u             = sig_mix(u, static_cast<uint64_t>(Ntype::sink_bank(op, snk.get_port_id())));
+        uint64_t u = sig_mix(sig_mix(kSeed, 2), static_cast<uint64_t>(op));
+        u = sig_mix(u, static_cast<uint64_t>(Ntype::sink_bank(op, snk.get_port_id())));
         if (gu::has_name(cm)) {
           u = sig_str(u, gu::node_name_of(cm));  // a named node (a register) is a stable source anchor
         }
@@ -1187,17 +1162,14 @@ void Partitioner::name_ports() {
         for (const auto& in_pin : cm.inp_sorted_pins()) {
           for (const auto& in_drv : in_pin.get_driver_pins()) {
             if (in_drv.is_const()) {
-              cin.add(sig_mix(sig_str(sig_mix(kSeed, 3), gu::const_of(in_drv).serialize()),
-                              static_cast<uint64_t>(Ntype::sink_bank(op, in_pin.get_port_id()))));
+              cin.add(sig_mix(sig_str(sig_mix(kSeed, 3), gu::const_of(in_drv).serialize()), static_cast<uint64_t>(Ntype::sink_bank(op, in_pin.get_port_id()))));
             }
           }
         }
         u = sig_mix(u, cin.value());
         if (k > 0) {
           hhds::Field_combiner outs;
-          each_fwd_child(cm, admission_, [&](const auto& child) {
-            outs.add(sig_mix(ifwd(child, k - 1, false), static_cast<uint64_t>(child.get_port_id())));
-          });
+          each_fwd_child(cm, admission_, [&](const auto& child) { outs.add(sig_mix(ifwd(child, k - 1, false), static_cast<uint64_t>(child.get_port_id()))); });
           u = sig_mix(u, outs.value());
         }
         uses.add(u);
@@ -1206,7 +1178,7 @@ void Partitioner::name_ports() {
       ifwd_memo.emplace(key, v);
       return v;
     };
-    absl::flat_hash_map<hhds::Pin_class, uint64_t>       input_name_sig;  // boundary input driver -> its final name
+    absl::flat_hash_map<hhds::Pin_class, uint64_t> input_name_sig;  // boundary input driver -> its final name
     std::function<uint64_t(const hhds::Pin_class&, int)> iprod;
     iprod = [&](const hhds::Pin_class& pin, int k) -> uint64_t {
       constexpr uint64_t kSeed = 0x2d4f6a8c1e3b5079ULL;
@@ -1236,42 +1208,40 @@ void Partitioner::name_ports() {
           by_bank[bank].push_back(iprod(in_drv, k - 1));
         }
       }
-      const uint64_t v
-          = sig_mix(sig_mix(producer_shape(pin), hhds::group_fold(0, by_bank)), static_cast<uint64_t>(pin.get_port_id()));
+      const uint64_t v = sig_mix(sig_mix(producer_shape(pin), hhds::group_fold(0, by_bank)), static_cast<uint64_t>(pin.get_port_id()));
       iprod_memo.emplace(key, v);
       return v;
     };
     // Region-local signatures first; the external ladder only for the ports
     // that tie on them. `full` collects ports that needed the whole cone.
-    const auto region_signatures
-        = [&](const std::vector<hhds::Pin_class>& drivers, bool input, absl::flat_hash_set<hhds::Pin_class>& full) {
-            absl::flat_hash_map<hhds::Pin_class, uint64_t>              sig;
-            absl::flat_hash_map<uint64_t, std::vector<hhds::Pin_class>> by_sig;
-            for (const auto& d : drivers) {
-              sig[d] = input ? ifwd(d, kInternalDepth, true) : iprod(d, kInternalDepth);
-              by_sig[sig[d]].push_back(d);
-            }
-            std::vector<hhds::Pin_class> tied;
-            for (const auto& [v, members] : by_sig) {
-              (void)v;
-              if (members.size() > 1) {
-                tied.insert(tied.end(), members.begin(), members.end());
-              }
-            }
-            if (!tied.empty()) {
-              std::sort(tied.begin(), tied.end(), [&](const auto& a, const auto& b) { return sig[a] < sig[b]; });
-              // A named consumer can identify an output just as it identifies
-              // an input. Producer-only signatures unnecessarily fall through
-              // to the contentless cyclic residue on parallel feedback lanes.
-              // Full-cone coarse signatures and unresolved input ties still
-              // refuse reuse below.
-              const auto ext = local_signatures(tied, /*with_consumers=*/true, full);
-              for (const auto& d : tied) {
-                sig[d] = sig_mix(sig[d], ext.at(d));
-              }
-            }
-            return sig;
-          };
+    const auto region_signatures = [&](const std::vector<hhds::Pin_class>& drivers, bool input, absl::flat_hash_set<hhds::Pin_class>& full) {
+      absl::flat_hash_map<hhds::Pin_class, uint64_t> sig;
+      absl::flat_hash_map<uint64_t, std::vector<hhds::Pin_class>> by_sig;
+      for (const auto& d : drivers) {
+        sig[d] = input ? ifwd(d, kInternalDepth, true) : iprod(d, kInternalDepth);
+        by_sig[sig[d]].push_back(d);
+      }
+      std::vector<hhds::Pin_class> tied;
+      for (const auto& [v, members] : by_sig) {
+        (void)v;
+        if (members.size() > 1) {
+          tied.insert(tied.end(), members.begin(), members.end());
+        }
+      }
+      if (!tied.empty()) {
+        std::sort(tied.begin(), tied.end(), [&](const auto& a, const auto& b) { return sig[a] < sig[b]; });
+        // A named consumer can identify an output just as it identifies
+        // an input. Producer-only signatures unnecessarily fall through
+        // to the contentless cyclic residue on parallel feedback lanes.
+        // Full-cone coarse signatures and unresolved input ties still
+        // refuse reuse below.
+        const auto ext = local_signatures(tied, /*with_consumers=*/true, full);
+        for (const auto& d : tied) {
+          sig[d] = sig_mix(sig[d], ext.at(d));
+        }
+      }
+      return sig;
+    };
 
     // ONE boundary scheme, always -- names AND order. There used to be a second,
     // cheaper one here (sort by `debug_nid`, name anonymous crossings
@@ -1310,9 +1280,9 @@ void Partitioner::name_ports() {
     // (Both now feed local_signatures above, as the last rung of its ladder.)
 
     {
-      auto&                                ports = module_inputs_[r];
+      auto& ports = module_inputs_[r];
       absl::flat_hash_set<hhds::Pin_class> full_cone;  // ports that needed the whole cone to be distinct
-      std::vector<hhds::Pin_class>         drivers;
+      std::vector<hhds::Pin_class> drivers;
       drivers.reserve(ports.size());
       for (const auto& p : ports) {
         drivers.push_back(p.driver);
@@ -1350,8 +1320,7 @@ void Partitioner::name_ports() {
         admit("name_ports-step");
         // The cyclic residue only matters for a port named by the full cone; a
         // bounded signature carries real content up to its depth.
-        if ((full_cone.contains(ports[i].driver) && sig_coarse.contains(ports[i].driver))
-            || (i > 0 && psig[ports[i].driver] == psig[ports[i - 1].driver])) {
+        if ((full_cone.contains(ports[i].driver) && sig_coarse.contains(ports[i].driver)) || (i > 0 && psig[ports[i].driver] == psig[ports[i - 1].driver])) {
           region_reuse_ok_[r] = 0;
           break;
         }
@@ -1366,23 +1335,23 @@ void Partitioner::name_ports() {
         } else {
           base = std::format("i_{:016x}", psig[p.driver]);  // anonymous crossing: content hash
         }
-        base           = sanitize(base.empty() ? std::string{"in"} : base);
+        base = sanitize(base.empty() ? std::string{"in"} : base);
         std::string nm = base;
-        int         k  = 1;
+        int k = 1;
         while (used.contains(nm)) {
           admit("name_ports-step");
           nm = base + "_" + std::to_string(k++);
         }
         used.insert(nm);
-        p.name                   = nm;
+        p.name = nm;
         input_name_sig[p.driver] = sig_str(0x51ULL, nm);
       }
     }
 
     {
-      auto&                                ports = module_outputs_[r];
+      auto& ports = module_outputs_[r];
       absl::flat_hash_set<hhds::Pin_class> full_cone;
-      std::vector<hhds::Pin_class>         drivers;
+      std::vector<hhds::Pin_class> drivers;
       drivers.reserve(ports.size());
       for (const auto& p : ports) {
         drivers.push_back(p.driver);
@@ -1436,13 +1405,13 @@ void Partitioner::name_ports() {
           base += "_o";
         }
         std::string nm = base;
-        int         k  = 1;
+        int k = 1;
         while (used.contains(nm)) {
           admit("name_ports-step");
           nm = base + "_" + std::to_string(k++);
         }
         used.insert(nm);
-        ports[i].name               = nm;
+        ports[i].name = nm;
         out_index_[ports[i].driver] = {r, i};
       }
     }
@@ -1496,8 +1465,8 @@ static std::shared_ptr<hhds::GraphIO> clone_subnode_decl(hhds::GraphLibrary* dst
     }
     io->set_unsign(p.name, p.unsign);
   }
-  const auto& odecls     = orig->get_output_pin_decls();
-  const bool  inst_break = inst.is_loop_break();
+  const auto& odecls = orig->get_output_pin_decls();
+  const bool inst_break = inst.is_loop_break();
   for (size_t i = 0; i < odecls.size(); ++i) {
     const auto& p = odecls[i];
     io->add_output(p.name, p.port_id, p.loop_break || (inst_break && i == 0));
@@ -1535,7 +1504,7 @@ int Partitioner::port_bits(const InputPort& p) const {
 // so both carry byte-identical port names/widths/signs.
 std::shared_ptr<hhds::GraphIO> Partitioner::declare_region_io(uint32_t r, hhds::GraphLibrary* dst_lib, const std::string& name) {
   admit("declare_region_io", 0);
-  auto          gio = dst_lib->create_io(name);
+  auto gio = dst_lib->create_io(name);
   hhds::Port_id pid = 1;
   for (auto& p : module_inputs_[r]) {
     admit("declare_region_io-step");
@@ -1581,15 +1550,14 @@ void Partitioner::stamp_region_input_pins(uint32_t r, hhds::Graph* body) {
 // no-hook rebuild (bodied Subs in outlib_) and the incremental pre-body
 // (decl_only_subs => body-less Sub decls in a throwaway lib) -- so the two are
 // byte-identical and a re-derived pre-body cannot drift from the emitted def.
-void Partitioner::emit_region_body(uint32_t r, hhds::Graph* body, hhds::GraphLibrary* dst_lib,
-                                   const std::vector<hhds::Node_class>& rnodes, const std::vector<IntEdge>& redges,
-                                   const std::vector<ConstEdge>& rconsts, bool decl_only_subs, bool as_top) {
+void Partitioner::emit_region_body(uint32_t r, hhds::Graph* body, hhds::GraphLibrary* dst_lib, const std::vector<hhds::Node_class>& rnodes,
+                                   const std::vector<IntEdge>& redges, const std::vector<ConstEdge>& rconsts, bool decl_only_subs, bool as_top) {
   admit(as_top ? "emit_region_body_as_top" : "emit_region_body", 0);
   const auto step = [&] { admit(as_top ? "emit_region_body_as_top-step" : "emit_region_body-step"); };
   absl::flat_hash_map<hhds::Node_class, hhds::Node_class> node_map;
   for (const auto& n : rnodes) {
     step();
-    auto op  = gu::type_op_of(n);
+    auto op = gu::type_op_of(n);
     auto neo = gu::create_typed_node(*body, op);
     if (op == Ntype_op::Sub && n.get_subnode_io()) {
       // Hierarchical input: re-link the instance to its child def. The classic
@@ -1597,8 +1565,7 @@ void Partitioner::emit_region_body(uint32_t r, hhds::Graph* body, hhds::GraphLib
       // clones a black-box decl in outlib_; the pre-body clones a body-less decl
       // into its own throwaway lib (no children there, and the compare needs
       // none). Without the link the Sub's body wires float and the def is lost.
-      std::shared_ptr<hhds::GraphIO> out_child
-          = decl_only_subs ? clone_subnode_decl(dst_lib, n) : livehd::partition::resolve_or_clone_subdef(dst_lib, n);
+      std::shared_ptr<hhds::GraphIO> out_child = decl_only_subs ? clone_subnode_decl(dst_lib, n) : livehd::partition::resolve_or_clone_subdef(dst_lib, n);
       if (out_child) {
         if (auto loop = n.subnode_loop()) {
           neo.set_subnode(out_child, *loop);
@@ -1607,9 +1574,7 @@ void Partitioner::emit_region_body(uint32_t r, hhds::Graph* body, hhds::GraphLib
         }
       } else {
         livehd::diag::err("pass.partition", "missing-subdef", "unsupported")
-            .msg("sub-instance '{}' in '{}' references child def '{}' missing from the output library",
-                 gu::debug_name(n),
-                 top_,
+            .msg("sub-instance '{}' in '{}' references child def '{}' missing from the output library", gu::debug_name(n), top_,
                  std::string{n.get_subnode_io()->get_name()})
             .fatal();
       }
@@ -1620,7 +1585,7 @@ void Partitioner::emit_region_body(uint32_t r, hhds::Graph* body, hhds::GraphLib
 
   auto driver_pin = [&](const hhds::Pin_class& orig) {
     auto master = orig.get_master_node();
-    auto neo    = node_map[master].create_driver_pin(orig.get_port_id());
+    auto neo = node_map[master].create_driver_pin(orig.get_port_id());
     carry_driver_attrs(orig, neo);
     return neo;
   };
@@ -1692,10 +1657,9 @@ void Partitioner::emit_region_body(uint32_t r, hhds::Graph* body, hhds::GraphLib
 // The abc cache's stable structural-compare artifact. Frees the per-region edge
 // tables after (dead: the hook fills the mapped body; build_top needs only the
 // port lists).
-hhds::Graph* Partitioner::build_pre_body_into(uint32_t r, hhds::GraphLibrary& dst_lib, const std::string& name,
-                                              const std::vector<hhds::Node_class>& rnodes) {
+hhds::Graph* Partitioner::build_pre_body_into(uint32_t r, hhds::GraphLibrary& dst_lib, const std::string& name, const std::vector<hhds::Node_class>& rnodes) {
   admit("build_pre_body_into", 0);
-  auto gio  = declare_region_io(r, &dst_lib, name);
+  auto gio = declare_region_io(r, &dst_lib, name);
   auto body = gio->create_graph();
   stamp_region_input_pins(r, body.get());
   emit_region_body(r, body.get(), &dst_lib, rnodes, internal_edges_[r], const_edges_[r], /*decl_only_subs=*/true);
@@ -1722,7 +1686,7 @@ void Partitioner::collect_region_files(uint32_t r) {
     auto it = file_of_srcid_.find(a.get());
     if (it == file_of_srcid_.end()) {
       const auto span = g_->source_locator().resolve_spans(static_cast<hhds::SourceId>(a.get())).primary;
-      it              = file_of_srcid_.emplace(a.get(), span.is_null() ? std::string{} : std::string{span.file}).first;
+      it = file_of_srcid_.emplace(a.get(), span.is_null() ? std::string{} : std::string{span.file}).first;
     }
     if (!it->second.empty()) {
       files.insert(it->second);
@@ -1734,18 +1698,18 @@ void Partitioner::collect_region_files(uint32_t r) {
 void Partitioner::build_module(uint32_t r) {
   admit("build_module", 0);
   collect_region_files(r);
-  int         color = region_color_[r];
-  auto        group = livehd::coloring_info::group_name(coloring_, color);
+  int color = region_color_[r];
+  auto group = livehd::coloring_info::group_name(coloring_, color);
   std::string name;
   if (!group.empty()) {
     name = std::format("{}__g_{}", top_, group);
   } else {
     // Legacy exact walls retain their published names. Automatic regions use
     // stable output/state anchors, never the dense color allocation order.
-    const auto* opts   = livehd::coloring_info::member(coloring_, "region_opts");
-    const bool  legacy = (opts && livehd::coloring_info::member(*opts, std::to_string(color).c_str()))
-                         || (livehd::coloring_info::flag(coloring_, "seeded") && !coloring_.HasMember("synth_groups"))
-                         || livehd::coloring_info::algorithm(coloring_, "block-attr");
+    const auto* opts = livehd::coloring_info::member(coloring_, "region_opts");
+    const bool legacy = (opts && livehd::coloring_info::member(*opts, std::to_string(color).c_str()))
+                        || (livehd::coloring_info::flag(coloring_, "seeded") && !coloring_.HasMember("synth_groups"))
+                        || livehd::coloring_info::algorithm(coloring_, "block-attr");
     if (legacy) {
       name = std::format("{}__c{}", top_, color);
     } else {
@@ -1776,17 +1740,17 @@ void Partitioner::build_module(uint32_t r) {
   }
   // Disambiguate if this color has multiple regions.
   if (outlib_->find_io(name)) {
-    int         suffix = 1;
-    std::string base   = name;
+    int suffix = 1;
+    std::string base = name;
     while (outlib_->find_io(name)) {
       admit("build_module-step");
       name = std::format("{}_r{}", base, suffix++);
     }
   }
 
-  auto gio       = declare_region_io(r, outlib_, name);
+  auto gio = declare_region_io(r, outlib_, name);
   module_gio_[r] = gio;
-  auto body      = gio->create_graph();
+  auto body = gio->create_graph();
   stamp_region_input_pins(r, body.get());
 
   // Body-builder hook (task 2a-abc): hand the region interface + contents to the
@@ -1794,11 +1758,11 @@ void Partitioner::build_module(uint32_t r) {
   // original logic. The IO pins are already materialized on `body`.
   if (hook_ || batch_hook_) {
     livehd::partition::Region_body rb;
-    rb.body           = body.get();
-    rb.src            = g_;
-    rb.color          = color;
-    rb.ctrl           = region_ctrl_[r];
-    rb.module_name    = name;
+    rb.body = body.get();
+    rb.src = g_;
+    rb.color = color;
+    rb.ctrl = region_ctrl_[r];
+    rb.module_name = name;
     rb.reuse_eligible = (r < region_reuse_ok_.size()) ? (region_reuse_ok_[r] != 0) : true;
     for (auto& p : module_inputs_[r]) {
       admit("build_module-step");
@@ -1810,8 +1774,8 @@ void Partitioner::build_module(uint32_t r) {
     }
     // rb.nodes is a non-owning span: the storage must outlive the synchronous
     // hook call, so move it into a local (freeing the map slot) and view THAT.
-    auto rnodes  = std::move(region_nodes_[r]);
-    rb.nodes     = rnodes;
+    auto rnodes = std::move(region_nodes_[r]);
+    rb.nodes = rnodes;
     // Incremental synth: rebuild the region's ORIGINAL logic into a throwaway
     // library via the SAME construction (emit_region_body), so the abc cache's
     // structural compare sees a byte-stable pre-body across recompiles. `pre_lib`
@@ -1828,7 +1792,7 @@ void Partitioner::build_module(uint32_t r) {
     if (build_pre_ && rb.reuse_eligible) {
       rb.pre_name = "p_" + name;
       rb.pre_body = build_pre_body_into(r, *pre_lib, rb.pre_name, rnodes);
-      rb.pre_lib  = pre_lib.get();
+      rb.pre_lib = pre_lib.get();
     }
     if (batch_hook_) {
       pending_.push_back({body, std::move(rnodes), std::move(pre_lib), std::move(rb)});
@@ -1848,8 +1812,8 @@ void Partitioner::build_module(uint32_t r) {
   // as the output bodies grow instead of stacking under them (these tables are
   // the largest per-def transients -- hundreds of MB on a multi-million-node
   // def). ordered_regions() already ran; nothing reads the entries again.
-  auto rnodes  = std::move(region_nodes_[r]);
-  auto redges  = std::move(internal_edges_[r]);
+  auto rnodes = std::move(region_nodes_[r]);
+  auto redges = std::move(internal_edges_[r]);
   auto rconsts = std::move(const_edges_[r]);
   emit_region_body(r, body.get(), outlib_, rnodes, redges, rconsts, /*decl_only_subs=*/false);
   admit("commit", 0);
@@ -1887,9 +1851,9 @@ std::shared_ptr<hhds::Graph> Partitioner::create_top_body(const std::shared_ptr<
 // instance-path-prefixed by the flattener and cannot collide with port names).
 void Partitioner::build_module_as_top(uint32_t r) {
   admit("build_module_as_top", 0);
-  auto gio       = outlib_->create_io(top_);
+  auto gio = outlib_->create_io(top_);
   module_gio_[r] = gio;
-  auto body      = create_top_body(gio, "build_module_as_top-step");
+  auto body = create_top_body(gio, "build_module_as_top-step");
 
   // With one region there is no other region to drive a boundary port, so
   // every input port must come from a primary input.
@@ -1905,11 +1869,11 @@ void Partitioner::build_module_as_top(uint32_t r) {
 
   if (hook_ || batch_hook_) {
     livehd::partition::Region_body rb;
-    rb.body           = body.get();
-    rb.src            = g_;
-    rb.color          = region_color_[r];
-    rb.ctrl           = region_ctrl_[r];
-    rb.module_name    = top_;
+    rb.body = body.get();
+    rb.src = g_;
+    rb.color = region_color_[r];
+    rb.ctrl = region_ctrl_[r];
+    rb.module_name = top_;
     rb.reuse_eligible = (r < region_reuse_ok_.size()) ? (region_reuse_ok_[r] != 0) : true;
     for (const auto& p : module_inputs_[r]) {
       admit("build_module_as_top-step");
@@ -1923,19 +1887,18 @@ void Partitioner::build_module_as_top(uint32_t r) {
     }
     // Same span-lifetime rule as build_module's hook branch.
     auto rnodes = std::move(region_nodes_[r]);
-    rb.nodes    = rnodes;
+    rb.nodes = rnodes;
     // Incremental pre-body (see build_module). Explicit whole-design flattening
     // skips the potentially huge comparison copy. A single virtual-flat color
     // is still an incremental region and must retain its comparison body.
     // Ware and lowered-memory modules are reusable primitives even when
     // flattened internally. `pre_lib` must outlive the synchronous hook_.
     hhds::GraphLibrary pre_lib;
-    const bool         primitive = g_->get_input_node().attr(livehd::attrs::ware_module).has()
-                           || g_->get_input_node().attr(livehd::attrs::memory_module).has();
+    const bool primitive = g_->get_input_node().attr(livehd::attrs::ware_module).has() || g_->get_input_node().attr(livehd::attrs::memory_module).has();
     if (build_pre_ && (!skip_single_pre_ || primitive) && rb.reuse_eligible) {
       rb.pre_name = "p_" + top_;
       rb.pre_body = build_pre_body_as_top(r, pre_lib, rb.pre_name, rnodes);
-      rb.pre_lib  = &pre_lib;
+      rb.pre_lib = &pre_lib;
     }
     if (batch_hook_) {
       admit("builder", 0);
@@ -1950,8 +1913,8 @@ void Partitioner::build_module_as_top(uint32_t r) {
     // Same consume-and-free as build_module: with one region these tables ARE
     // the whole def (the whole DESIGN on the flatten path), so releasing them as
     // the twin is built is the difference between 1x and 2x peak.
-    auto rnodes  = std::move(region_nodes_[r]);
-    auto redges  = std::move(internal_edges_[r]);
+    auto rnodes = std::move(region_nodes_[r]);
+    auto redges = std::move(internal_edges_[r]);
     auto rconsts = std::move(const_edges_[r]);
 
     emit_region_body(r, body.get(), outlib_, rnodes, redges, rconsts, /*decl_only_subs=*/false, /*as_top=*/true);
@@ -1990,7 +1953,7 @@ void Partitioner::emit_top_passthrough_outputs(hhds::Graph* body) {
     } else {
       continue;
     }
-    auto       out     = body->get_output_pin(ow.oname);
+    auto out = body->get_output_pin(ow.oname);
     const auto drivers = out.get_driver_pins();
     if (drivers.size() == 1 && drivers.front() == drv) {
       continue;  // already wired exactly so (a reused body)
@@ -2005,10 +1968,9 @@ void Partitioner::emit_top_passthrough_outputs(hhds::Graph* body) {
 // The as-top pre-body: rebuild region r's original logic into `dst_lib` under
 // `name` with the top's primary IO, decl-only Subs. The abc cache's stable
 // compare artifact for a single-region def.
-hhds::Graph* Partitioner::build_pre_body_as_top(uint32_t r, hhds::GraphLibrary& dst_lib, const std::string& name,
-                                                const std::vector<hhds::Node_class>& rnodes) {
+hhds::Graph* Partitioner::build_pre_body_as_top(uint32_t r, hhds::GraphLibrary& dst_lib, const std::string& name, const std::vector<hhds::Node_class>& rnodes) {
   admit("build_pre_body_as_top", 0);
-  auto gio  = dst_lib.create_io(name);
+  auto gio = dst_lib.create_io(name);
   auto body = create_top_body(gio, "build_pre_body_as_top-step");
   emit_region_body(r, body.get(), &dst_lib, rnodes, internal_edges_[r], const_edges_[r], /*decl_only_subs=*/true, /*as_top=*/true);
   emit_top_passthrough_outputs(body.get());
@@ -2025,10 +1987,10 @@ hhds::Graph* Partitioner::build_pre_body_as_top(uint32_t r, hhds::GraphLibrary& 
 void Partitioner::build_top(const std::vector<uint32_t>& regs) {
   admit("build_top", 0);
   auto tgio = outlib_->create_io(top_);
-  auto t    = create_top_body(tgio, "build_top-step");
+  auto t = create_top_body(tgio, "build_top-step");
 
   // One Sub instance per region.
-  std::vector<hhds::Node_class>                                  sub_of(module_gio_.size());
+  std::vector<hhds::Node_class> sub_of(module_gio_.size());
   std::vector<absl::flat_hash_map<std::string, hhds::Pin_class>> sub_out_pin(module_gio_.size());
   for (const auto& r : regs) {
     admit("build_top-step");
@@ -2053,10 +2015,10 @@ void Partitioner::build_top(const std::vector<uint32_t>& regs) {
   auto get_sub_out = [&](const hhds::Pin_class& d) {
     auto oit = out_index_.find(d);
     assert(oit != out_index_.end() && "build_top: driver was never exported as a region output");
-    auto        rd    = oit->second.first;
+    auto rd = oit->second.first;
     const auto& pname = module_outputs_[rd][oit->second.second].name;
-    auto&       m     = sub_out_pin[rd];
-    auto        it    = m.find(pname);
+    auto& m = sub_out_pin[rd];
+    auto it = m.find(pname);
     if (it != m.end()) {
       return it->second;
     }
@@ -2107,7 +2069,7 @@ void Partitioner::build_top(const std::vector<uint32_t>& regs) {
   // its parent color's region, not by this wrapper (nest_regions applies it once the run's region cache has
   // persisted the bodies).
   absl::flat_hash_map<int, std::vector<std::string>> path_of_color;
-  std::vector<std::pair<std::string, std::string>>   pairs;
+  std::vector<std::pair<std::string, std::string>> pairs;
   {
     const auto& d = coloring_;
     if (d.IsObject() && d.HasMember("synth_groups") && d["synth_groups"].IsObject()) {
@@ -2116,10 +2078,10 @@ void Partitioner::build_top(const std::vector<uint32_t>& regs) {
         if (!m.value.IsObject() || !m.value.HasMember("path") || !m.value["path"].IsArray()) {
           continue;
         }
-        const int                color = std::atoi(m.name.GetString());
+        const int color = std::atoi(m.name.GetString());
         std::vector<std::string> path;
         for (const auto& e : m.value["path"].GetArray()) {
-          rapidjson::StringBuffer                    b;
+          rapidjson::StringBuffer b;
           rapidjson::Writer<rapidjson::StringBuffer> w(b);
           e.Accept(w);
           path.emplace_back(b.GetString());
@@ -2128,7 +2090,7 @@ void Partitioner::build_top(const std::vector<uint32_t>& regs) {
         for (const auto& p : path) {
           key += p + "\x1f";
         }
-        color_of_path[key]   = color;
+        color_of_path[key] = color;
         path_of_color[color] = std::move(path);
       }
       absl::flat_hash_map<int, std::vector<uint32_t>> regions_of_color;
@@ -2152,8 +2114,7 @@ void Partitioner::build_top(const std::vector<uint32_t>& regs) {
           }
           const auto parent = regions_of_color.find(parent_color->second);
           if (parent != regions_of_color.end() && parent->second.size() == 1) {
-            nested.emplace_back(path.size(),
-                                std::string(module_gio_[child->second.front()]->get_name()),
+            nested.emplace_back(path.size(), std::string(module_gio_[child->second.front()]->get_name()),
                                 std::string(module_gio_[parent->second.front()]->get_name()));
           }
           break;
@@ -2169,13 +2130,13 @@ void Partitioner::build_top(const std::vector<uint32_t>& regs) {
   }
   {
     absl::flat_hash_map<std::string, std::string> parent_of(pairs.begin(), pairs.end());
-    std::vector<livehd::partition::Region_entry>  entries;
+    std::vector<livehd::partition::Region_entry> entries;
     entries.reserve(regs.size());
     for (const auto r : regs) {
       admit("build_top-step");
       livehd::partition::Region_entry e;
       e.module = std::string(module_gio_[r]->get_name());
-      e.color  = region_color_[r];
+      e.color = region_color_[r];
       if (const auto it = path_of_color.find(e.color); it != path_of_color.end()) {
         e.path = it->second;
       }
@@ -2245,11 +2206,7 @@ void Partitioner::diagnose_colors() {
         std::print(
             "[partition.debug_color] color {} region interface mismatch: '{}' vs '{}' "
             "(node {} vs {}) -- the color pass produced non-identical same-id regions\n",
-            color,
-            first,
-            s,
-            gu::debug_name(region_nodes_[regions.front()].front()),
-            gu::debug_name(region_nodes_[regions[i]].front()));
+            color, first, s, gu::debug_name(region_nodes_[regions.front()].front()), gu::debug_name(region_nodes_[regions[i]].front()));
       }
     }
   }
@@ -2326,8 +2283,8 @@ void Partitioner::report_stats() {
   std::print("pass.partition stats for top '{}':\n", top_);
   std::print("  regions: {}\n", region_nodes_.size());
   for (uint32_t r = 0; r < static_cast<uint32_t>(region_nodes_.size()); ++r) {
-    size_t in    = module_inputs_[r].size();
-    size_t out   = module_outputs_[r].size();
+    size_t in = module_inputs_[r].size();
+    size_t out = module_outputs_[r].size();
     total_ports += in + out;
     std::print("  region color={} nodes={} in_ports={} out_ports={}\n", region_color_[r], region_nodes_[r].size(), in, out);
   }
@@ -2339,9 +2296,9 @@ void Partitioner::report_stats() {
 // re-link to an already-partitioned child def in the output library. A flat
 // single-module top yields just itself. Returns the top graph (nullptr if not
 // found); `top` is filled in when it was empty.
-hhds::Graph* resolve_order(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string& top,
-                           std::vector<hhds::Graph*>& order, const livehd::partition::Admission& admission = {}) {
-  hhds::Graph*                                 g = nullptr;
+hhds::Graph* resolve_order(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string& top, std::vector<hhds::Graph*>& order,
+                           const livehd::partition::Admission& admission = {}) {
+  hhds::Graph* g = nullptr;
   absl::flat_hash_map<hhds::Gid, hhds::Graph*> gid2graph;
   for (const auto& sp : graphs) {
     check_admission(admission, "resolve-step");
@@ -2421,21 +2378,17 @@ bool flatten_is_single_module(hhds::Graph* g, Flatten_mode mode) { return flatte
 
 }  // namespace livehd::partition
 
-bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, hhds::GraphLibrary* outlib,
-                                         std::string_view top_in, bool debug_color, const livehd::partition::Body_builder& hook,
-                                         livehd::partition::Flatten_mode flatten, bool want_pre_bodies,
-                                         const livehd::partition::Body_batch_builder& batch_hook, size_t batch_size,
-                                         const std::unordered_set<hhds::Gid>&     requested_preserved_defs,
-                                         const std::function<void(hhds::Graph*)>& prepare_src,
-                                         const livehd::partition::Admission&      admission) try {
+bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, hhds::GraphLibrary* outlib, std::string_view top_in,
+                                         bool debug_color, const livehd::partition::Body_builder& hook, livehd::partition::Flatten_mode flatten,
+                                         bool want_pre_bodies, const livehd::partition::Body_batch_builder& batch_hook, size_t batch_size,
+                                         const std::unordered_set<hhds::Gid>& requested_preserved_defs, const std::function<void(hhds::Graph*)>& prepare_src,
+                                         const livehd::partition::Admission& admission) try {
   check_admission(admission, "begin", 0);
-  std::string               top{top_in};
+  std::string top{top_in};
   std::vector<hhds::Graph*> order;
-  auto*                     g = resolve_order(graphs, top, order, admission);
+  auto* g = resolve_order(graphs, top, order, admission);
   if (g == nullptr) {
-    livehd::diag::err("pass.partition", "no-top", "unsupported")
-        .msg("partition: top module '{}' not found in the input library", top)
-        .fatal();
+    livehd::diag::err("pass.partition", "no-top", "unsupported").msg("partition: top module '{}' not found in the input library", top).fatal();
     return false;
   }
 
@@ -2454,8 +2407,8 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
     for (auto* def : order) {
       check_admission(admission, "definition-step");
       if (def == g
-          || (!def->get_input_node().attr(livehd::attrs::memory_module).has()
-              && !def->get_input_node().attr(livehd::attrs::ware_module).has() && !preserved_defs.contains(def->get_gid()))) {
+          || (!def->get_input_node().attr(livehd::attrs::memory_module).has() && !def->get_input_node().attr(livehd::attrs::ware_module).has()
+              && !preserved_defs.contains(def->get_gid()))) {
         continue;
       }
       if (auto existing = outlib->find_io(def->get_name()); existing && existing->get_graph()) {
@@ -2463,18 +2416,8 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
       }
       // Flatten only INSIDE the preserved implementation. A mapped body can itself
       // contain region/helper definitions, which must be emitted too.
-      if (!build_decomposition(graphs,
-                               outlib,
-                               def->get_name(),
-                               debug_color,
-                               hook,
-                               livehd::partition::Flatten_mode::on,
-                               want_pre_bodies,
-                               batch_hook,
-                               batch_size,
-                               preserved_defs,
-                               prepare_src,
-                               admission)) {
+      if (!build_decomposition(graphs, outlib, def->get_name(), debug_color, hook, livehd::partition::Flatten_mode::on, want_pre_bodies, batch_hook, batch_size,
+                               preserved_defs, prepare_src, admission)) {
         return false;
       }
       if (auto a = def->get_input_node().attr(livehd::attrs::ware_module); a.has()) {
@@ -2486,9 +2429,9 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
     // Inline the hierarchy into a scratch def in the output library, run ONE
     // Partitioner on it (top's own name), then drop the scratch def — it must
     // never persist or be emitted. A hierarchy-less top skips the clone.
-    hhds::Graph*                 flat_src = g;
+    hhds::Graph* flat_src = g;
     std::shared_ptr<hhds::Graph> flat_holder;
-    std::string                  flat_name;
+    std::string flat_name;
     if (order.size() > 1) {
       flat_name = livehd::partition::flatten_scratch_name(top);
       check_admission(admission, "flatten", 0);
@@ -2500,8 +2443,7 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
       flat_src = flat_holder.get();
     }
     const auto retained_policy = g->get_input_node().attr(livehd::attrs::synth_policy);
-    const bool source_reused
-        = retained_policy.has() && livehd::synth_attr::read(retained_policy.get()).contains("_reuse_definition");
+    const bool source_reused = retained_policy.has() && livehd::synth_attr::read(retained_policy.get()).contains("_reuse_definition");
     if (preserved_defs.contains(g->get_gid()) && !source_reused) {
       // A shared loop implementation is one synthesis unit, including ordinary
       // helpers flattened into it. Do not resurrect their former color cuts.
@@ -2517,19 +2459,11 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
       prepare_src(flat_src);
       check_admission(admission, "prepared-source", 0);
     }
-    Partitioner p(flat_src,
-                  outlib,
-                  top,
-                  debug_color,
-                  hook,
+    Partitioner p(flat_src, outlib, top, debug_color, hook,
                   /*flatten=*/true,
-                  /*fuse_colors=*/false,
-                  want_pre_bodies,
-                  batch_hook,
-                  batch_size,
-                  /*skip_single_pre=*/flatten_single_module(g, flatten) && !preserved_defs.contains(g->get_gid()),
-                  admission);
-    bool        ok = p.run();
+                  /*fuse_colors=*/false, want_pre_bodies, batch_hook, batch_size,
+                  /*skip_single_pre=*/flatten_single_module(g, flatten) && !preserved_defs.contains(g->get_gid()), admission);
+    bool ok = p.run();
     if (ok) {
       if (auto a = g->get_input_node().attr(livehd::attrs::ware_module); a.has()) {
         outlib->find_io(top)->get_graph()->get_input_node().attr(livehd::attrs::ware_module).set(a.get());
@@ -2554,18 +2488,9 @@ bool Pass_partition::build_decomposition(const std::vector<std::shared_ptr<hhds:
       prepare_src(def);
       check_admission(admission, "prepared-source", 0);
     }
-    Partitioner p(def,
-                  outlib,
-                  std::string{def->get_name()},
-                  debug_color,
-                  hook,
-                  /*flatten=*/false,
-                  fuse_colors || preserved_defs.contains(def->get_gid()),
-                  want_pre_bodies,
-                  batch_hook,
-                  batch_size,
-                  /*skip_single_pre=*/false,
-                  admission);
+    Partitioner p(def, outlib, std::string{def->get_name()}, debug_color, hook,
+                  /*flatten=*/false, fuse_colors || preserved_defs.contains(def->get_gid()), want_pre_bodies, batch_hook, batch_size,
+                  /*skip_single_pre=*/false, admission);
     if (!p.run()) {
       return false;
     }
@@ -2599,13 +2524,13 @@ livehd::partition::Flatten_mode livehd::partition::parse_flatten_mode(std::strin
 void Pass_partition::partition(Eprp_var& var) {
   // Flattening and region construction consume a physical scratch design.
   // Keep the native input library compact and immutable.
-  hhds::GraphLibrary                        occurrence_library;
+  hhds::GraphLibrary occurrence_library;
   std::vector<std::shared_ptr<hhds::Graph>> occurrence_graphs;
   for (const auto& source : var.graphs) {
     if (!source) {
       continue;
     }
-    auto  io  = source->get_io();
+    auto io = source->get_io();
     auto* lib = io ? io->get_library() : nullptr;
     if (lib == nullptr) {
       livehd::diag::err("pass.partition", "scratch-copy", "internal")
@@ -2674,33 +2599,31 @@ void Pass_partition::partition(Eprp_var& var) {
     }
   }
 
-  auto top     = std::string{var.get("top", "")};
-  auto out     = std::string{var.get("out", "")};
-  bool dbg     = var.get("debug_color", "false") != "false" && var.get("debug_color", "false") != "0";
+  auto top = std::string{var.get("top", "")};
+  auto out = std::string{var.get("out", "")};
+  bool dbg = var.get("debug_color", "false") != "false" && var.get("debug_color", "false") != "0";
   auto flatten = livehd::partition::parse_flatten_mode(var.get("flatten", "auto"), "pass.partition");
 
   if (out.empty()) {
     // Stats-only mode: count colors/regions/ports per reachable def without
     // building an output library. Flatten applies here too — the reported
     // decomposition must match what an emit run would build.
-    std::string               t = top;
+    std::string t = top;
     std::vector<hhds::Graph*> order;
-    auto*                     g = resolve_order(resolve_graphs, t, order);
+    auto* g = resolve_order(resolve_graphs, t, order);
     if (g == nullptr) {
-      livehd::diag::err("pass.partition", "no-top", "unsupported")
-          .msg("partition: top module '{}' not found in the input library", t)
-          .fatal();
+      livehd::diag::err("pass.partition", "no-top", "unsupported").msg("partition: top module '{}' not found in the input library", t).fatal();
       return;
     }
     if (flatten_resolved(g, flatten)) {
-      auto*                        lib      = g->get_io() ? g->get_io()->get_library() : nullptr;
-      hhds::Graph*                 flat_src = g;
+      auto* lib = g->get_io() ? g->get_io()->get_library() : nullptr;
+      hhds::Graph* flat_src = g;
       std::shared_ptr<hhds::Graph> flat_holder;
-      std::string                  flat_name;
+      std::string flat_name;
       if (order.size() > 1 && lib != nullptr) {
         // Scratch def in the graph's OWN library: stats mode never saves it,
         // and it is deleted right after (same lifecycle as the emit path).
-        flat_name   = livehd::partition::flatten_scratch_name(t);
+        flat_name = livehd::partition::flatten_scratch_name(t);
         flat_holder = livehd::partition::flatten_hierarchy(g, lib, flat_name);
         if (!flat_holder) {
           return;  // diag already emitted

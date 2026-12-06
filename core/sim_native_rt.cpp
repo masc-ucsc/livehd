@@ -13,7 +13,7 @@ namespace livehd::sim {
 class Native_objects::Impl {
 public:
   std::unique_ptr<llvm::orc::LLJIT> linker;
-  std::string                       failure;
+  std::string failure;
   Impl() {
     initialize_llvm_target();
     auto created = llvm::orc::LLJITBuilder().create();
@@ -69,9 +69,8 @@ std::unique_ptr<Native_instance> Native_objects::instantiate(const std::string& 
     return nullptr;
   }
   const auto& image = *address->toPtr<const Native_state_image*>();
-  if (image.abi != native_state_abi || image.words > std::numeric_limits<size_t>::max() / sizeof(uint64_t)
-      || image.public_words > image.words || image.initial_count > image.words || image.entry == nullptr
-      || (image.initial_count != 0 && image.initial == nullptr)) {
+  if (image.abi != native_state_abi || image.words > std::numeric_limits<size_t>::max() / sizeof(uint64_t) || image.public_words > image.words
+      || image.initial_count > image.words || image.entry == nullptr || (image.initial_count != 0 && image.initial == nullptr)) {
     error = "invalid native state descriptor: " + descriptor;
     return nullptr;
   }
@@ -81,8 +80,8 @@ std::unique_ptr<Native_instance> Native_objects::instantiate(const std::string& 
       return nullptr;
     }
   }
-  auto instance           = std::make_unique<Native_instance>(image.words);
-  instance->objects_      = impl_;
+  auto instance = std::make_unique<Native_instance>(image.words);
+  instance->objects_ = impl_;
   instance->public_words_ = image.public_words;
   if (image.initial_count != 0) {
     instance->initial_ = {image.initial, static_cast<size_t>(image.initial_count)};

@@ -44,52 +44,49 @@ struct Query {
 
 struct Pin_type {
   std::string name;
-  Direction   direction = Direction::input;
-  bool        clock     = false;
+  Direction direction = Direction::input;
+  bool clock = false;
   std::optional<uint64_t> function{};
 };
 
 struct Arc {
   uint16_t from = 0, to = 0;  // local pin indices; for a check, from is the clock and to the data pin
-  Sense    sense  = Sense::non_unate;
-  Arc_kind kind   = Arc_kind::combinational;
+  Sense sense = Sense::non_unate;
+  Arc_kind kind = Arc_kind::combinational;
   // First of corners * 6 table ids: [corner][delay, slew, constraint][rise, fall]; no_index when absent.
   uint32_t tables = no_index;
-  bool     latch_data = false;
-  bool     falling    = false;     // active clock transition of a sequential arc
-  uint16_t role   = 0;         // Liberty timing_type within this pin
-  uint32_t when   = no_index;  // index into Cell_types::conditions(); no_index without a `when`
+  bool latch_data = false;
+  bool falling = false;      // active clock transition of a sequential arc
+  uint16_t role = 0;         // Liberty timing_type within this pin
+  uint32_t when = no_index;  // index into Cell_types::conditions(); no_index without a `when`
 };
 
 struct Clock_shape {
-  liberty::Clock_cell_kind kind   = liberty::Clock_cell_kind::other;
-  uint32_t                 output = no_index;
-  std::vector<uint32_t>    inputs;
-  bool                     polarity = false;
-  std::vector<bool>        levels;
-  bool                     inverted_data                        = false;
-  bool                     operator==(const Clock_shape&) const = default;
+  liberty::Clock_cell_kind kind = liberty::Clock_cell_kind::other;
+  uint32_t output = no_index;
+  std::vector<uint32_t> inputs;
+  bool polarity = false;
+  std::vector<bool> levels;
+  bool inverted_data = false;
+  bool operator==(const Clock_shape&) const = default;
 };
 struct Type {
   std::string name;
-  float       area       = 0;
-  uint32_t    first_pin  = 0;
-  uint32_t    first_arc  = 0;
-  uint16_t    pin_count  = 0;
-  uint16_t    arc_count  = 0;
-  bool        sequential = false;
-  bool                  falling_clock = false;
-  // Cells the engine does not time; their pins are reported as unsupported instead of timed. A synchronous memory
-  // macro (clocked reads, setup checks, no combinational arc) is not `memory` here: it is timed like a flip-flop.
-  bool        latch = false, memory = false, clock_gate = false;
-  bool                  characterized_gate = false, characterized_memory = false, characterized_latch = false;
+  float area = 0;
+  uint32_t first_pin = 0;
+  uint32_t first_arc = 0;
+  uint16_t pin_count = 0;
+  uint16_t arc_count = 0;
+  bool sequential = false;
+  bool falling_clock = false;
+  // The engine times these cell kinds when their Liberty arcs characterize them.
+  bool latch = false, memory = false, clock_gate = false;
+  bool characterized_gate = false, characterized_memory = false, characterized_latch = false;
   Clock_shape clock_shape;
   std::vector<uint16_t> logic_inputs, constant_outputs;
-  bool                  conditional = false;
+  bool conditional = false;
 
-  bool untimed() const {
-    return (memory && !characterized_memory) || (clock_gate ? !characterized_gate : latch && !characterized_latch);
-  }
+  bool untimed() const { return (memory && !characterized_memory) || (clock_gate ? !characterized_gate : latch && !characterized_latch); }
 };
 
 struct Pooled_table {
@@ -101,32 +98,30 @@ struct Pooled_table {
 
 class Cell_types {
 public:
-  static constexpr uint32_t input_port_type  = 0;  // one output pin "o": a primary input
+  static constexpr uint32_t input_port_type = 0;   // one output pin "o": a primary input
   static constexpr uint32_t output_port_type = 1;  // one input pin "i": a primary output
 
   // `names` are the corner names, same order as `corners`; both non-empty and of equal size.
   static Cell_types build(std::span<const liberty::timing::Library* const> corners, std::span<const std::string> names);
 
-  [[nodiscard]] size_t               corners() const { return corner_names_.size(); }
-  [[nodiscard]] const std::string&   corner_name(size_t corner) const { return corner_names_[corner]; }
+  [[nodiscard]] size_t corners() const { return corner_names_.size(); }
+  [[nodiscard]] const std::string& corner_name(size_t corner) const { return corner_names_[corner]; }
   // The library's slew measurement in a corner: the lower/upper slew thresholds (fractions of the swing), the output
   // (delay) threshold and slew_derate_from_library; the wire model uses them to read a sink's delay and slew off the
   // driver ramp through the RC tree the way OpenSTA's dmp delay calculator does.
   struct Slew_measure {
     float lower = .2f, upper = .8f, middle = .5f, derate = 1.f;
   };
-  [[nodiscard]] const Slew_measure&  slew_measure(size_t corner) const {
+  [[nodiscard]] const Slew_measure& slew_measure(size_t corner) const {
     static const Slew_measure fallback;
     return corner < slew_measure_.size() ? slew_measure_[corner] : fallback;
   }
-  [[nodiscard]] size_t               types() const { return types_.size(); }
-  [[nodiscard]] const Type&          type(uint32_t index) const { return types_[index]; }
-  [[nodiscard]] uint32_t             find(std::string_view cell) const;
-  [[nodiscard]] uint32_t             find_pin(uint32_t type, std::string_view pin) const;
-  [[nodiscard]] const Pin_type&      pin(uint32_t type, uint32_t local) const { return pins_[types_[type].first_pin + local]; }
-  [[nodiscard]] std::span<const Arc> arcs(uint32_t type) const {
-    return {arcs_.data() + types_[type].first_arc, types_[type].arc_count};
-  }
+  [[nodiscard]] size_t types() const { return types_.size(); }
+  [[nodiscard]] const Type& type(uint32_t index) const { return types_[index]; }
+  [[nodiscard]] uint32_t find(std::string_view cell) const;
+  [[nodiscard]] uint32_t find_pin(uint32_t type, std::string_view pin) const;
+  [[nodiscard]] const Pin_type& pin(uint32_t type, uint32_t local) const { return pins_[types_[type].first_pin + local]; }
+  [[nodiscard]] std::span<const Arc> arcs(uint32_t type) const { return {arcs_.data() + types_[type].first_arc, types_[type].arc_count}; }
   // The arcs that end on a pin (delay arcs into an output pin, checks on a data pin). They are contiguous
   // in arcs(type), so the index of one inside the type is its offset from arcs(type).data().
   [[nodiscard]] std::span<const Arc> arcs_into(uint32_t type, uint32_t local) const {
@@ -156,46 +151,46 @@ public:
   }
   [[nodiscard]] float lookup(uint32_t table, const Query& query) const;
 
-  [[nodiscard]] std::optional<uint64_t>         condition_truth(uint32_t index) const { return condition_truths_[index]; }
-  [[nodiscard]] const std::string&              condition(uint32_t index) const { return conditions_[index]; }
+  [[nodiscard]] std::optional<uint64_t> condition_truth(uint32_t index) const { return condition_truths_[index]; }
+  [[nodiscard]] const std::string& condition(uint32_t index) const { return conditions_[index]; }
   // What the build left out or substituted; one line each, never silent.
   [[nodiscard]] const std::vector<std::string>& diagnostics() const { return diagnostics_; }
-  [[nodiscard]] size_t                          ignored_arcs() const { return ignored_arcs_; }
+  [[nodiscard]] size_t ignored_arcs() const { return ignored_arcs_; }
   // Heap bytes held by the tables, for the memory report.
-  [[nodiscard]] size_t                          bytes() const;
-  [[nodiscard]] size_t                          table_count() const { return tables_.size(); }
-  [[nodiscard]] size_t                          axis_count() const { return axes_.size(); }
-  [[nodiscard]] size_t                          value_count() const { return values_.size(); }
+  [[nodiscard]] size_t bytes() const;
+  [[nodiscard]] size_t table_count() const { return tables_.size(); }
+  [[nodiscard]] size_t axis_count() const { return axes_.size(); }
+  [[nodiscard]] size_t value_count() const { return values_.size(); }
 
 private:
   struct Axis {
     uint32_t offset = 0, size = 0;
   };
   [[nodiscard]] static float coordinate(Variable variable, const Query& query);
-  uint32_t                   add_table(const liberty::timing::Table& table);
-  uint32_t                   add_axis(const std::vector<double>& values);
+  uint32_t add_table(const liberty::timing::Table& table);
+  uint32_t add_axis(const std::vector<double>& values);
 
-  std::vector<std::string>                  corner_names_;
-  std::vector<Slew_measure>                 slew_measure_;
-  std::vector<Type>                         types_;
-  std::vector<Pin_type>                     pins_;
-  std::vector<Arc>                          arcs_;
-  std::vector<uint32_t>                     pin_first_arc_;  // per pin: index into arcs_
-  std::vector<uint16_t>                     pin_arc_count_;
-  std::vector<uint32_t>                     arc_tables_;
+  std::vector<std::string> corner_names_;
+  std::vector<Slew_measure> slew_measure_;
+  std::vector<Type> types_;
+  std::vector<Pin_type> pins_;
+  std::vector<Arc> arcs_;
+  std::vector<uint32_t> pin_first_arc_;  // per pin: index into arcs_
+  std::vector<uint16_t> pin_arc_count_;
+  std::vector<uint32_t> arc_tables_;
   struct Pin_cap {
     float nominal = 0, minimum = 0, maximum = 0;
   };
-  std::vector<Pin_cap>                      caps_;
-  std::vector<float>                        max_cap_, max_tran_;
-  std::vector<Pooled_table>                 tables_;
-  std::vector<Axis>                         axes_;
-  std::vector<float>                        axis_values_, values_;
-  std::vector<std::optional<uint64_t>>      condition_truths_;
-  std::vector<std::string>                  conditions_, diagnostics_;
+  std::vector<Pin_cap> caps_;
+  std::vector<float> max_cap_, max_tran_;
+  std::vector<Pooled_table> tables_;
+  std::vector<Axis> axes_;
+  std::vector<float> axis_values_, values_;
+  std::vector<std::optional<uint64_t>> condition_truths_;
+  std::vector<std::string> conditions_, diagnostics_;
   std::unordered_map<std::string, uint32_t> by_name_;
   std::unordered_map<std::string, uint32_t> axis_by_content_;
-  size_t                                    ignored_arcs_ = 0;
+  size_t ignored_arcs_ = 0;
 };
 
 }  // namespace livehd::timing::fast

@@ -21,7 +21,7 @@ TEST(FileName, ShortNamesPassThroughUntouched) {
 
 TEST(FileName, LongNameKeepsPrefixAndIsCappedAtTheLimit) {
   const auto name = repeat('x', livehd::kMaxFileNameBytes + 1);
-  const auto out  = livehd::shorten_file_name(name);
+  const auto out = livehd::shorten_file_name(name);
   EXPECT_EQ(livehd::kMaxFileNameBytes, out.size());
   EXPECT_TRUE(out.starts_with(repeat('x', 135)));
   // The tail is a 64-character lowercase hex digest after a single '_'.
@@ -38,8 +38,8 @@ TEST(FileName, DeterministicAndCollisionFreeOnASharedPrefix) {
   // in their LAST character, well past the point a prefix truncation would
   // merge them.
   const auto base = repeat('p', 300);
-  const auto a    = livehd::shorten_file_name(base + "a");
-  const auto b    = livehd::shorten_file_name(base + "b");
+  const auto a = livehd::shorten_file_name(base + "a");
+  const auto b = livehd::shorten_file_name(base + "b");
   EXPECT_NE(a, b);
   EXPECT_EQ(a, livehd::shorten_file_name(base + "a"));  // stable across calls
 }

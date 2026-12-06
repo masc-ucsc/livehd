@@ -16,15 +16,15 @@ namespace {
 // Node order: 0 clk (io), 1 root, 2 leafA, 3 leafB, 4 fa0, 5 fa1, 6 fb0, 7 fb1, 8 a data cell.
 Scene tree_scene() {
   Scene s;
-  s.dbu_per_um    = 1000;
-  s.die           = {0, 0, 100000, 100000};
-  s.phase         = "final";
+  s.dbu_per_um = 1000;
+  s.die = {0, 0, 100000, 100000};
+  s.phase = "final";
   const auto node = [&](const std::string& name, Kind kind, const std::string& master, bool seq) {
     Node n;
-    n.name   = name;
-    n.kind   = kind;
+    n.name = name;
+    n.kind = kind;
     n.master = master;
-    n.seq    = seq;
+    n.seq = seq;
     n.w = n.h = 0;  // positions below are centres
     s.nodes.push_back(n);
   };
@@ -39,9 +39,9 @@ Scene tree_scene() {
   node("logic", Kind::cell, "NAND2", false);
   const auto net = [&](const std::string& name, int driver, std::vector<int> sinks) {
     Clock_net n;
-    n.name   = name;
+    n.name = name;
     n.driver = driver;
-    n.sinks  = std::move(sinks);
+    n.sinks = std::move(sinks);
     s.clock_nets.push_back(n);
   };
   net("leafA", 2, {4, 5});  // deliberately not in tree order
@@ -54,8 +54,8 @@ Scene tree_scene() {
 Frame tree_frame() {
   Frame f;
   f.id = 7;
-  f.x  = {50000, 50000, 20000, 80000, 10000, 30000, 80000, 80000, 50000};
-  f.y  = {0, 50000, 50000, 50000, 50000, 60000, 60000, 90000, 10000};
+  f.x = {50000, 50000, 20000, 80000, 10000, 30000, 80000, 80000, 50000};
+  f.y = {0, 50000, 50000, 50000, 50000, 60000, 60000, 90000, 10000};
   return f;
 }
 const char* kHandoff = R"({"mode":"tree","leaf_schedule":{"fb0:CLK":1},"networks":[{"source_instance":"PIN","source_pin":"clk",
@@ -78,7 +78,7 @@ rapidjson::Document ask(const Scene& s, const Frame& f, const std::string& reque
 }  // namespace
 
 TEST(GuiClock, TreeIsDerivedFromNetsInAnyOrder) {
-  const auto s    = tree_scene();
+  const auto s = tree_scene();
   const auto tree = clock_tree(s);
   EXPECT_EQ(tree.parent, (std::vector<int>{2, -1, 1, 2}));
   EXPECT_EQ(tree.level, (std::vector<int>{2, 0, 1, 2}));
@@ -115,12 +115,12 @@ TEST(GuiClock, HandoffEstimatesSurviveTheProcessBoundary) {
   const auto frame = tree_frame();
   // The flow and the controller are separate processes: what the agent reads is the decoded copy.
   const auto bytes = wire::pack(s);
-  Scene      copy  = wire::read<Scene>(bytes);
+  Scene copy = wire::read<Scene>(bytes);
   ASSERT_EQ(copy.clock_nets.size(), 4u);
   EXPECT_EQ(copy.clock_report, "/w/pcrs_clock.json");
   EXPECT_TRUE(std::isnan(copy.clock_nets[1].arrival_ps[0]));  // the port's load has no estimate: unknown, not zero
 
-  const auto  r = ask(copy, frame, R"({"cmd":"clock"})");
+  const auto r = ask(copy, frame, R"({"cmd":"clock"})");
   const auto& d = r["domains"][0];
   EXPECT_DOUBLE_EQ(d["insertion"]["min_ps"].GetDouble(), 40);
   EXPECT_DOUBLE_EQ(d["insertion"]["max_ps"].GetDouble(), 52);
@@ -181,25 +181,23 @@ TEST(GuiClock, SkewMapIsLocalAndEmptyBinsAreNull) {
 TEST(GuiClock, EditsStageExistingInputsAndApplyExtendsTheBuiltSchedule) {
   auto s = tree_scene();
   annotate_clock(s, kHandoff, "h");
-  Clock_edits         edits;
-  bool                changed = false;
+  Clock_edits edits;
+  bool changed = false;
   rapidjson::Document q, r;
-  const auto          edit = [&](const std::string& request) {
+  const auto edit = [&](const std::string& request) {
     q.Parse(request.c_str());
     r.Parse(clock_edit(s, edits, q, changed).c_str());
     return r["ok"].GetBool();
   };
   EXPECT_TRUE(edit(R"({"cmd":"clock_edit","op":"drive","leaf":"leafA","step":2})"));
   EXPECT_TRUE(changed);
-  EXPECT_EQ(edits.drive,
-            (std::map<std::string, int>{
-                {"fa0:CLK", 2}
+  EXPECT_EQ(edits.drive, (std::map<std::string, int>{
+                             {"fa0:CLK", 2}
   }));  // one pin stands for the leaf
   // A second request on the same leaf, named by another of its pins, replaces the first: no conflict is ever staged.
   EXPECT_TRUE(edit(R"({"cmd":"clock_edit","op":"drive","pins":["fa1"],"step":1})"));
-  EXPECT_EQ(edits.drive,
-            (std::map<std::string, int>{
-                {"fa0:CLK", 1}
+  EXPECT_EQ(edits.drive, (std::map<std::string, int>{
+                             {"fa0:CLK", 1}
   }));
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"drive","leaf":"root","step":1})"));     // a trunk is not scheduled
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"drive","pins":["logic"],"step":1})"));  // not on the clock
@@ -243,23 +241,23 @@ TEST(GuiClock, EditsStageExistingInputsAndApplyExtendsTheBuiltSchedule) {
 TEST(GuiClock, NoTreeIsAnAnswerNotAFailure) {
   Scene s;
   s.dbu_per_um = 1000;
-  s.die        = {0, 0, 1000, 1000};
+  s.die = {0, 0, 1000, 1000};
   const Frame f;
-  const auto  r = ask(s, f, R"({"cmd":"clock"})");
+  const auto r = ask(s, f, R"({"cmd":"clock"})");
   EXPECT_TRUE(r["ok"].GetBool());
   EXPECT_FALSE(r["built"].GetBool());
   EXPECT_FALSE(ask(s, f, R"({"cmd":"clock","what":"sinks"})")["ok"].GetBool());
-  Clock_edits         edits;
-  bool                changed = false;
+  Clock_edits edits;
+  bool changed = false;
   rapidjson::Document q;
   q.Parse(R"({"op":"drive","leaf":0,"step":1})");
   EXPECT_NE(clock_edit(s, edits, q, changed).find("\"ok\":false"), std::string::npos);
   // A cycle in a malformed scene must not hang the controller.
   Clock_net a, b;
   a.driver = 0;
-  a.sinks  = {1};
+  a.sinks = {1};
   b.driver = 1;
-  b.sinks  = {0};
+  b.sinks = {0};
   s.nodes.resize(2);
   s.clock_nets = {a, b};
   EXPECT_EQ(clock_tree(s).parent, (std::vector<int>{1, 0}));
@@ -271,7 +269,7 @@ TEST(GuiClock, ScreenshotLayerDrawsTheTree) {
   Render_options plain;
   plain.width = plain.height = 200;
   plain.comb = plain.regs = plain.io = plain.centroids = false;
-  auto with_clock                                      = parse_layers("clock", plain);
+  auto with_clock = parse_layers("clock", plain);
   EXPECT_TRUE(with_clock.clock);
   EXPECT_NE(render_png(s, tree_frame(), {}, plain), render_png(s, tree_frame(), {}, with_clock));
 }

@@ -13,8 +13,8 @@
 namespace livehd::liberty {
 namespace {
 using View = std::string_view;
-bool   letter(char c) { return c == '_' || std::isalpha(static_cast<unsigned char>(c)); }
-bool   word(char c) { return letter(c) || std::isdigit(static_cast<unsigned char>(c)); }
+bool letter(char c) { return c == '_' || std::isalpha(static_cast<unsigned char>(c)); }
+bool word(char c) { return letter(c) || std::isdigit(static_cast<unsigned char>(c)); }
 size_t word_end(View text, size_t i) {
   while (i < text.size() && word(text[i])) {
     ++i;
@@ -214,22 +214,22 @@ bool numeric_key(View group, View key) {
 }
 
 struct Value {
-  double number   = 0;
-  bool   symbolic = false;
+  double number = 0;
+  bool symbolic = false;
 };
 
 // A rail in a voltage-range formula is bound by the consuming operating condition.
 // Substitute explicit variables there, but retain the original rail expression.
 template <class Lookup>
 struct Expression {
-  View                                 text, key;
-  size_t                               pos;
-  Lookup                               lookup;
-  bool                                 voltage_range;
-  bool                                 compound = false;
+  View text, key;
+  size_t pos;
+  Lookup lookup;
+  bool voltage_range;
+  bool compound = false;
   std::vector<std::pair<View, double>> substitutions;
   [[noreturn]] void fail(std::string reason) const { throw std::invalid_argument(std::format("Liberty '{}': {}", key, reason)); }
-  Value             operand(unsigned depth) {
+  Value operand(unsigned depth) {
     if (depth > 256) {
       fail("expression nested too deeply");
     }
@@ -238,7 +238,7 @@ struct Expression {
       fail("missing operand");
     }
     const auto begin = pos;
-    const char c     = text[pos];
+    const char c = text[pos];
     if (c == '-' || c == '+') {
       ++pos;
       if (pos == text.size() || (!std::isdigit(static_cast<unsigned char>(text[pos])) && text[pos] != '.')) {
@@ -254,15 +254,15 @@ struct Expression {
       compound = true;
       ++pos;
       auto value = parse(0, depth + 1);
-      pos        = skip_blank(text, pos);
+      pos = skip_blank(text, pos);
       if (pos == text.size() || text[pos++] != ')') {
         fail("expected ')'");
       }
       return value;
     }
     if (letter(c)) {
-      compound  = true;
-      pos       = word_end(text, pos);
+      compound = true;
+      pos = word_end(text, pos);
       auto name = text.substr(begin, pos - begin);
       if (auto v = lookup(name)) {
         if (voltage_range) {
@@ -290,13 +290,13 @@ struct Expression {
       if (op_pos == text.size()) {
         return left;
       }
-      char op   = text[op_pos];
-      int  prec = op == '+' || op == '-' ? 1 : op == '*' || op == '/' ? 2 : -1;
+      char op = text[op_pos];
+      int prec = op == '+' || op == '-' ? 1 : op == '*' || op == '/' ? 2 : -1;
       if (prec < minimum) {
         return left;
       }
-      compound   = true;
-      pos        = op_pos + 1;
+      compound = true;
+      pos = op_pos + 1;
       auto right = parse(prec + 1, depth + 1);
       if (op == '/' && !right.symbolic && right.number == 0) {
         fail("division by zero");
@@ -343,8 +343,8 @@ void Liberty_expressions::leave() {
 
 std::optional<std::string> Liberty_expressions::rewrite(View text) {
   std::optional<std::string> result;
-  size_t                     copied  = 0;
-  auto                       replace = [&](size_t first, size_t last, View with) {
+  size_t copied = 0;
+  auto replace = [&](size_t first, size_t last, View with) {
     if (!result) {
       result.emplace();
     }
@@ -379,22 +379,22 @@ std::optional<std::string> Liberty_expressions::rewrite(View text) {
       ++i;
       continue;
     }
-    i        = word_end(text, i);
+    i = word_end(text, i);
     View key = text.substr(start, i - start);
-    i        = skip_blank(text, i);
+    i = skip_blank(text, i);
     if (i == text.size()) {
       break;
     }
     if (text[i] == '(') {
       size_t open = i;
-      i           = after_args(text, i);
+      i = after_args(text, i);
       if (key == "define" && i > open + 1) {
         View args = text.substr(open + 1, i - open - 2);
         auto a = args.find(','), b = args.rfind(',');
         if (a != b) {
-          const auto type                                                       = define_argument(args.substr(b + 1));
-          const auto group                                                      = define_argument(args.substr(a + 1, b - a - 1));
-          const auto name                                                       = define_argument(args.substr(0, a));
+          const auto type = define_argument(args.substr(b + 1));
+          const auto group = define_argument(args.substr(a + 1, b - a - 1));
+          const auto name = define_argument(args.substr(0, a));
           scopes_.back().defined_types[{std::string(group), std::string(name)}] = type == "integer" ? Attribute_type::integer
                                                                                   : type == "float" ? Attribute_type::floating
                                                                                                     : Attribute_type::opaque;
@@ -412,7 +412,7 @@ std::optional<std::string> Liberty_expressions::rewrite(View text) {
       continue;
     }
     ++i;
-    bool range   = !assign && voltage_level_attribute(scopes_.back().group, key);
+    bool range = !assign && voltage_level_attribute(scopes_.back().group, key);
     bool numeric = assign || range || numeric_key(scopes_.back().group, key);
     bool integer = false;
     if (!assign && !range) {
@@ -420,8 +420,7 @@ std::optional<std::string> Liberty_expressions::rewrite(View text) {
         if (scope->defined_types.empty()) {
           continue;
         }
-        if (const auto def = scope->defined_types.find({scopes_.back().group, std::string(key)});
-            def != scope->defined_types.end()) {
+        if (const auto def = scope->defined_types.find({scopes_.back().group, std::string(key)}); def != scope->defined_types.end()) {
           numeric = def->second != Attribute_type::opaque;
           integer = def->second == Attribute_type::integer;
           break;
@@ -433,7 +432,7 @@ std::optional<std::string> Liberty_expressions::rewrite(View text) {
       const auto begin = skip_blank(text, i);
       for (i = begin; i < text.size() && text[i] != ';' && text[i] != '}' && text[i] != '\n';) {
         if (letter(text[i])) {
-          const auto end  = word_end(text, i);
+          const auto end = word_end(text, i);
           const auto next = skip_blank(text, end);
           if (i != begin && next < text.size() && (text[next] == ':' || text[next] == '=' || text[next] == '(')) {
             break;
@@ -456,29 +455,28 @@ std::optional<std::string> Liberty_expressions::rewrite(View text) {
       }
       continue;
     }
-    const size_t begin  = skip_blank(text, i);
-    const bool   quoted = begin < text.size() && text[begin] == '"';
-    const size_t close  = quoted ? quoted_end(text, begin) : text.size();
+    const size_t begin = skip_blank(text, i);
+    const bool quoted = begin < text.size() && text[begin] == '"';
+    const size_t close = quoted ? quoted_end(text, begin) : text.size();
     if (close == text.npos) {
       throw std::invalid_argument(std::format("Liberty '{}': unterminated quoted value", key));
     }
     const size_t first = quoted ? begin + 1 : begin;
-    Expression   expr{text.substr(0, close), key, first, lookup, range};
-    auto         value = expr.parse(0, 0);
+    Expression expr{text.substr(0, close), key, first, lookup, range};
+    auto value = expr.parse(0, 0);
     if (integer && value.number != std::trunc(value.number)) {
       expr.fail("expected an integer result");
     }
     if (quoted && skip_blank(expr.text, expr.pos) != expr.text.size()) {
       expr.fail("trailing text in numeric value");
     }
-    size_t end     = quoted ? close + 1 : expr.pos;
-    i              = skip_blank(text, end);
+    size_t end = quoted ? close + 1 : expr.pos;
+    i = skip_blank(text, end);
     bool semicolon = i < text.size() && text[i] == ';';
     if (!semicolon && (assign || (i < text.size() && text[i] != '}'))) {
       // Several production libraries omit a simple attribute's semicolon.
       auto next = skip_blank(text, word_end(text, i));
-      if (assign || i == text.size() || !letter(text[i]) || next == text.size()
-          || (text[next] != ':' && text[next] != '(' && text[next] != '=')) {
+      if (assign || i == text.size() || !letter(text[i]) || next == text.size() || (text[next] != ':' && text[next] != '(' && text[next] != '=')) {
         expr.fail("unexpected token after expression");
       }
     }

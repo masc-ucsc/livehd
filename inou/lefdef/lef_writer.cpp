@@ -17,8 +17,8 @@ public:
     int64_t unit = 1;
     for (int digits = 0; dbu > 0 && digits <= 9; ++digits, unit *= 10) {
       if (unit % dbu == 0) {
-        scale_  = unit / dbu;
-        unit_   = unit;
+        scale_ = unit / dbu;
+        unit_ = unit;
         digits_ = size_t(digits);
         return;
       }
@@ -30,9 +30,9 @@ public:
     if (!value) {
       throw std::invalid_argument(where_ + ": coordinate " + std::format("{}", microns) + " is not an integral DBU");
     }
-    const auto scaled    = *value * scale_;
+    const auto scaled = *value * scale_;
     const auto magnitude = scaled < 0 ? -scaled : scaled;
-    auto       text      = std::string(scaled < 0 ? "-" : "") + std::to_string(magnitude / unit_);
+    auto text = std::string(scaled < 0 ? "-" : "") + std::to_string(magnitude / unit_);
     if (const auto fraction = magnitude % unit_) {
       auto digits = std::to_string(fraction);
       digits.insert(0, digits_ - digits.size(), '0');
@@ -41,12 +41,12 @@ public:
     }
     return text;
   }
-  void        set_where(const std::string& where) { where_ = where; }
+  void set_where(const std::string& where) { where_ = where; }
   const auto& where() const { return where_; }
 
 private:
-  int64_t     dbu_, scale_ = 1, unit_ = 1;
-  size_t      digits_ = 0;
+  int64_t dbu_, scale_ = 1, unit_ = 1;
+  size_t digits_ = 0;
   std::string where_;
 };
 // LEF words: nonempty, single-space separated, free of statement and comment
@@ -66,8 +66,8 @@ void write_rects(std::string& out, std::span<const Shape> shapes, const Microns&
   const Shape* previous = nullptr;
   for (size_t i = 0; i < shapes.size(); ++i) {
     const auto& shape = shapes[i];
-    const auto  poly  = polygons.find(offset + i);
-    const auto  line  = lines.find(offset + i);
+    const auto poly = polygons.find(offset + i);
+    const auto line = lines.find(offset + i);
     if (poly != polygons.end()) {
       const auto& [pieces, vertices] = poly->second;
       if (pieces == 0 || pieces > shapes.size() - i) {
@@ -83,9 +83,9 @@ void write_rects(std::string& out, std::span<const Shape> shapes, const Microns&
       throw std::invalid_argument(um.where() + ": degenerate rectangle on " + shape.layer);
     }
     if (!previous || previous->layer != shape.layer || previous->obstruction_rule != shape.obstruction_rule) {
-      previous          = &shape;
-      out              += std::string(indent) + "LAYER " + lef_text(shape.layer, true, um.where());
-      const auto& rule  = shape.obstruction_rule;
+      previous = &shape;
+      out += std::string(indent) + "LAYER " + lef_text(shape.layer, true, um.where());
+      const auto& rule = shape.obstruction_rule;
       if (!obstruction && rule.except_pg_net) {
         throw std::invalid_argument(um.where() + ": EXCEPTPGNET on pin geometry");
       }
@@ -101,7 +101,7 @@ void write_rects(std::string& out, std::span<const Shape> shapes, const Microns&
       out += " ;\n";
     }
     const auto mask = shape.obstruction_rule.mask;
-    out             += std::string(indent) + (poly == polygons.end() ? "  RECT " : "  POLYGON ");
+    out += std::string(indent) + (poly == polygons.end() ? "  RECT " : "  POLYGON ");
     if (mask) {
       out += "MASK " + std::to_string(mask) + " ";
     }
@@ -117,12 +117,12 @@ void write_rects(std::string& out, std::span<const Shape> shapes, const Microns&
 }
 }  // namespace
 std::string write_lef_macros(const std::map<std::string, Macro>& macros, int64_t dbu) {
-  Microns     um(dbu, "LEF writer");
+  Microns um(dbu, "LEF writer");
   std::string out = "VERSION 5.8 ;\nBUSBITCHARS \"[]\" ;\nDIVIDERCHAR \"/\" ;\n";
   std::map<std::pair<std::string, std::string>, std::string> definitions;
   for (const auto& [name, macro] : macros) {
     for (const auto& p : macro.properties) {
-      const std::string type    = p.type == 'I' ? "INTEGER" : p.type == 'R' ? "REAL" : "STRING";
+      const std::string type = p.type == 'I' ? "INTEGER" : p.type == 'R' ? "REAL" : "STRING";
       const auto [it, inserted] = definitions.emplace(std::pair{"MACRO", lef_text(p.name, true, name)}, type);
       if (!inserted && it->second != type) {
         throw std::invalid_argument("conflicting LEF property type: " + p.name);
@@ -156,7 +156,7 @@ std::string write_lef_macros(const std::map<std::string, Macro>& macros, int64_t
       throw std::invalid_argument(um.where() + ": SIZE must be positive");
     }
     out += "MACRO " + name + "\n";
-    const auto& klass  = m.base_class ? *m.base_class : m.klass;
+    const auto& klass = m.base_class ? *m.base_class : m.klass;
     if (!klass.empty()) {
       out += "  CLASS " + lef_text(klass, false, um.where()) + " ;\n";
     }
@@ -188,8 +188,7 @@ std::string write_lef_macros(const std::map<std::string, Macro>& macros, int64_t
       out += " ;\n";
     }
     if (m.symmetry_x || m.symmetry_y || m.symmetry_r90) {
-      out += std::string("  SYMMETRY") + (m.symmetry_x ? " X" : "") + (m.symmetry_y ? " Y" : "") + (m.symmetry_r90 ? " R90" : "")
-             + " ;\n";
+      out += std::string("  SYMMETRY") + (m.symmetry_x ? " X" : "") + (m.symmetry_y ? " Y" : "") + (m.symmetry_r90 ? " R90" : "") + " ;\n";
     }
     if (!m.site.empty()) {
       out += "  SITE " + lef_text(m.site, true, um.where()) + " ;\n";

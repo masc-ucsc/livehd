@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // The host-wide lhd.ram_max_mb budget across PROCESSES (pass/cost/host_budget.cpp),
 // end to end through the real probe, watchdog and RLIMIT_AS re-arm: two helper
@@ -21,9 +21,9 @@
 #include "host_mem.hpp"
 
 namespace {
-constexpr uint64_t kMiB    = uint64_t{1} << 20;
-constexpr uint64_t kBudget = 768;                        // MiB, the host-wide budget both helpers share
-constexpr size_t   kWant   = (kBudget * kMiB) * 6 / 10;  // 60% of it
+constexpr uint64_t kMiB = uint64_t{1} << 20;
+constexpr uint64_t kBudget = 768;                    // MiB, the host-wide budget both helpers share
+constexpr size_t kWant = (kBudget * kMiB) * 6 / 10;  // 60% of it
 
 inline void keep_alive(void* p) { asm volatile("" : : "g"(p) : "memory"); }
 
@@ -58,7 +58,7 @@ void helper_setup(pid_t root) {
 
 TEST(HostBudgetSmoke, SecondProcessIsRefusedThenAdmittedWhenTheFirstExits) {
   const pid_t root = ::getpid();
-  int         a_up[2], a_down[2], b_up[2], b_down[2];
+  int a_up[2], a_down[2], b_up[2], b_down[2];
   ASSERT_EQ(0, ::pipe(a_up));
   ASSERT_EQ(0, ::pipe(a_down));
   ASSERT_EQ(0, ::pipe(b_up));
@@ -78,9 +78,9 @@ TEST(HostBudgetSmoke, SecondProcessIsRefusedThenAdmittedWhenTheFirstExits) {
   ASSERT_GE(b, 0);
   if (b == 0) {
     helper_setup(root);  // the synchronous first sample already sees the first helper
-    const uint64_t    ceiling = livehd::cost::configured_budget_bytes();
-    const std::string note    = livehd::cost::host_budget_note();
-    char              verdict = 'r';
+    const uint64_t ceiling = livehd::cost::configured_budget_bytes();
+    const std::string note = livehd::cost::host_budget_note();
+    char verdict = 'r';
     if (ceiling >= kWant) {
       verdict = 'c';  // admission would not refuse
     } else if (note.find("pid " + std::to_string(a)) == std::string::npos) {

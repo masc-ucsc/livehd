@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <format>
@@ -15,11 +15,8 @@ template <typename... Args>
   // Emit directly (this path throws std::runtime_error, not Eprp::parser_error,
   // so it does not pass through parser_error_int's flush). The sink prints the
   // `livehd: error:` line when the human channel is on.
-  livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                     .code     = "upass-error",
-                                                     .category = "internal",
-                                                     .pass     = "upass",
-                                                     .message  = msg});
+  livehd::diag::sink().emit(
+      livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error, .code = "upass-error", .category = "internal", .pass = "upass", .message = msg});
   throw std::runtime_error(msg);
 }
 
@@ -29,12 +26,8 @@ template <typename... Args>
 template <typename... Args>
 [[noreturn]] void error(livehd::diag::Span span, std::format_string<Args...> format, Args&&... args) {
   auto msg = std::format(format, std::forward<Args>(args)...);
-  livehd::diag::sink().emit(livehd::diag::Diagnostic{.severity = livehd::diag::Severity::error,
-                                                     .code     = "upass-error",
-                                                     .category = "internal",
-                                                     .pass     = "upass",
-                                                     .message  = msg,
-                                                     .span     = std::move(span)});
+  livehd::diag::sink().emit(livehd::diag::Diagnostic{
+      .severity = livehd::diag::Severity::error, .code = "upass-error", .category = "internal", .pass = "upass", .message = msg, .span = std::move(span)});
   throw std::runtime_error(msg);
 }
 

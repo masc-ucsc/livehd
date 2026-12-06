@@ -1,8 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "state_sweep.hpp"
 
-#include "bit_facts.hpp"
-
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -17,6 +15,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "attr_carry.hpp"
+#include "bit_facts.hpp"
 #include "bus_name.hpp"
 #include "debug_env.hpp"
 #include "flat_state.hpp"
@@ -92,7 +91,7 @@ public:
     }
     for (int64_t w = lo >> 6; w <= (hi - 1) >> 6; ++w) {
       const int64_t from = std::max<int64_t>(lo, w * 64) - w * 64;
-      const int64_t to   = std::min<int64_t>(hi, w * 64 + 64) - w * 64;
+      const int64_t to = std::min<int64_t>(hi, w * 64 + 64) - w * 64;
       const uint64_t bits = (to - from == 64 ? ~uint64_t{0} : ((uint64_t{1} << (to - from)) - 1)) << from;
       words_[static_cast<size_t>(w)] |= bits;
     }
@@ -101,7 +100,7 @@ public:
   bool merge(const Mask& other) {
     bool changed = false;
     if (other.tail_ && !tail_) {
-      tail_   = true;  // everything above the current storage becomes a member
+      tail_ = true;  // everything above the current storage becomes a member
       changed = true;
     }
     if (other.words_.size() > words_.size()) {
@@ -140,10 +139,10 @@ public:
       return out;
     }
     const int64_t width = hi - lo;
-    const auto    count = static_cast<size_t>((width + 63) >> 6);
+    const auto count = static_cast<size_t>((width + 63) >> 6);
     out.words_.resize(count, 0);
     const auto first = static_cast<size_t>(lo >> 6);
-    const int  shift = static_cast<int>(lo & 63);
+    const int shift = static_cast<int>(lo & 63);
     for (size_t i = 0; i < count; ++i) {
       uint64_t value = word(first + i) >> shift;
       if (shift != 0) {
@@ -164,8 +163,8 @@ public:
         continue;
       }
       const int64_t base = static_cast<int64_t>(w) * 64 + by;
-      const int     lane = static_cast<int>(base & 63);
-      const auto    at   = static_cast<size_t>(base >> 6);
+      const int lane = static_cast<int>(base & 63);
+      const auto at = static_cast<size_t>(base >> 6);
       if (out.words_.size() < at + 2) {
         out.words_.resize(at + 2, 0);
       }
@@ -179,21 +178,21 @@ public:
   // This set without [lo, hi).
   [[nodiscard]] Mask without(int64_t lo, int64_t hi) const {
     Mask out = *this;
-    lo       = std::max<int64_t>(lo, 0);
+    lo = std::max<int64_t>(lo, 0);
     for (int64_t w = lo >> 6; hi > lo && w <= (hi - 1) >> 6 && static_cast<size_t>(w) < out.words_.size(); ++w) {
-      const int64_t  from = std::max<int64_t>(lo, w * 64) - w * 64;
-      const int64_t  to   = std::min<int64_t>(hi, w * 64 + 64) - w * 64;
+      const int64_t from = std::max<int64_t>(lo, w * 64) - w * 64;
+      const int64_t to = std::min<int64_t>(hi, w * 64 + 64) - w * 64;
       const uint64_t bits = (to - from == 64 ? ~uint64_t{0} : ((uint64_t{1} << (to - from)) - 1)) << from;
       out.words_[static_cast<size_t>(w)] &= ~bits;
     }
     if (tail_ && hi > static_cast<int64_t>(words_.size()) * 64) {
       // Removing a range out of the unbounded tail: keep the storage explicit up to hi.
       const auto count = static_cast<size_t>((hi + 63) >> 6);
-      const auto have  = out.words_.size();
+      const auto have = out.words_.size();
       out.words_.resize(count, ~uint64_t{0});
       for (size_t w = have; w < count; ++w) {
         const int64_t from = std::max<int64_t>(lo, static_cast<int64_t>(w) * 64) - static_cast<int64_t>(w) * 64;
-        const int64_t to   = std::min<int64_t>(hi, static_cast<int64_t>(w) * 64 + 64) - static_cast<int64_t>(w) * 64;
+        const int64_t to = std::min<int64_t>(hi, static_cast<int64_t>(w) * 64 + 64) - static_cast<int64_t>(w) * 64;
         if (to > from) {
           const uint64_t bits = (to - from == 64 ? ~uint64_t{0} : ((uint64_t{1} << (to - from)) - 1)) << from;
           out.words_[w] &= ~bits;
@@ -207,41 +206,39 @@ private:
   [[nodiscard]] uint64_t word(size_t i) const { return i < words_.size() ? words_[i] : (tail_ ? ~uint64_t{0} : 0); }
 
   std::vector<uint64_t> words_;
-  bool                  tail_ = false;
+  bool tail_ = false;
 };
 
 struct Def;
 
 struct Instance {
-  Def*             parent = nullptr;
+  Def* parent = nullptr;
   hhds::Node_class node;
 };
 
 struct Def {
-  std::shared_ptr<hhds::Graph>                 graph;
-  std::shared_ptr<hhds::GraphIO>               io;
-  bool                                         skip = false;  // never swept, never narrows what it exposes
-  absl::flat_hash_map<hhds::Class_index, Mask> demand;       // driver pin -> bits something reads
-  absl::flat_hash_map<hhds::Port_id, Mask>     in_demand;    // input port -> bits the body reads
-  absl::flat_hash_map<hhds::Port_id, Mask>     out_demand;   // output port -> bits the instances read
-  std::vector<Instance>                        instances;
-  absl::flat_hash_set<hhds::Class_index>       queued;
-  bool                                         output_dirty = false;
+  std::shared_ptr<hhds::Graph> graph;
+  std::shared_ptr<hhds::GraphIO> io;
+  bool skip = false;                                    // never swept, never narrows what it exposes
+  absl::flat_hash_map<hhds::Class_index, Mask> demand;  // driver pin -> bits something reads
+  absl::flat_hash_map<hhds::Port_id, Mask> in_demand;   // input port -> bits the body reads
+  absl::flat_hash_map<hhds::Port_id, Mask> out_demand;  // output port -> bits the instances read
+  std::vector<Instance> instances;
+  absl::flat_hash_set<hhds::Class_index> queued;
+  bool output_dirty = false;
 };
 
 bool keeps_unobserved(Ntype_op op) {
   // State or structure the sweep never removes: instances, memories, fluid
   // flops and attribute cells observe or carry more than a data value.
-  return op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Fflop || op == Ntype_op::AttrSet || op == Ntype_op::IO
-         || op == Ntype_op::Invalid;
+  return op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Fflop || op == Ntype_op::AttrSet || op == Ntype_op::IO || op == Ntype_op::Invalid;
 }
 
 bool is_register(Ntype_op op) { return op == Ntype_op::Flop || op == Ntype_op::Latch; }
 
 class Sweeper {
 public:
-  Sweeper(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top, Preparation_budget* budget)
-      : budget_(budget) {
+  Sweeper(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top, Preparation_budget* budget) : budget_(budget) {
     for (const auto& graph : definitions) {
       if (!graph) {
         continue;
@@ -252,7 +249,7 @@ public:
       }
       auto& def = defs_.emplace_back();
       def.graph = graph;
-      def.io    = graph->get_io();
+      def.io = graph->get_io();
     }
     for (const auto& graph : definitions) {
       if (graph && !top.empty() && graph->get_name() == top) {
@@ -269,7 +266,7 @@ public:
     auto stats = run_demand();
     if (stats) {
       stats->registers_constant = folded.registers_constant;
-      stats->constant_bits      = folded.constant_bits;
+      stats->constant_bits = folded.constant_bits;
     }
     return stats;
   }
@@ -296,11 +293,11 @@ public:
       // What one instance reads of each output, as text: equal text, equal demand.
       const auto reads = [&](const Instance& inst) {
         std::string key;
-        int64_t     total = 0;
+        int64_t total = 0;
         for (const auto& decl : def.io->get_output_pin_decls()) {
-          const auto pin   = inst.node.get_driver_pin(decl.port_id);
+          const auto pin = inst.node.get_driver_pin(decl.port_id);
           const auto width = std::max<int64_t>(1, decl.bits);
-          Mask       m;
+          Mask m;
           if (!pin.is_invalid()) {
             if (auto it = inst.parent->demand.find(pin.get_class_index()); it != inst.parent->demand.end()) {
               m = it->second.clipped(width);
@@ -316,32 +313,27 @@ public:
       std::map<std::string, std::pair<int64_t, std::vector<const Instance*>>> groups;
       for (const auto& inst : def.instances) {
         auto [key, total] = reads(inst);
-        auto& group       = groups[key];
-        group.first       = total;
+        auto& group = groups[key];
+        group.first = total;
         group.second.push_back(&inst);
       }
       if (livehd::debug::env<"LHD_STATE_SWEEP_DEBUG">() != nullptr && groups.size() > 1) {
-        std::print(stderr,
-                   "state-sweep split {} instances={} read patterns={}\n",
-                   def.graph->get_name(),
-                   def.instances.size(),
-                   groups.size());
+        std::print(stderr, "state-sweep split {} instances={} read patterns={}\n", def.graph->get_name(), def.instances.size(), groups.size());
       }
       if (groups.size() < 2) {
         continue;
       }
       // The widest group (most bits read; ties by key) keeps the definition itself.
-      const auto keep     = std::ranges::max_element(groups, [](const auto& a, const auto& b) {
-        return a.second.first != b.second.first ? a.second.first < b.second.first : a.first > b.first;
-      });
-      int        versions = 0;
+      const auto keep = std::ranges::max_element(
+          groups, [](const auto& a, const auto& b) { return a.second.first != b.second.first ? a.second.first < b.second.first : a.first > b.first; });
+      int versions = 0;
       for (auto& [key, group] : groups) {
         if (key == keep->first || versions >= max_versions) {
           continue;
         }
         ++versions;
         const auto name = std::format("{}__d{:016x}", def.graph->get_name(), livehd::hash_util::fnv1a64(key));
-        auto       copy = specialize::clone_definition(definitions, def.graph, name);
+        auto copy = specialize::clone_definition(definitions, def.graph, name);
         copied_from.emplace(copy.get(), def.graph.get());
         for (const auto* inst : group.second) {
           auto node = inst->node;
@@ -367,8 +359,8 @@ public:
     auto& def = defs_.front();
     for (const auto& pin : pins) {
       const auto width = static_cast<size_t>(std::max(1, gu::bits_of(pin)));
-      const auto it    = def.demand.find(pin.get_class_index());
-      auto&      read  = out.emplace_back(width, false);
+      const auto it = def.demand.find(pin.get_class_index());
+      auto& read = out.emplace_back(width, false);
       if (it == def.demand.end()) {
         continue;
       }
@@ -397,10 +389,10 @@ public:
         continue;
       }
       struct Cut {
-        hhds::Pin_class              pin;
+        hhds::Pin_class pin;
         std::vector<hhds::Pin_class> sinks;
-        std::vector<bool>            keep;
-        int                          color = -1;
+        std::vector<bool> keep;
+        int color = -1;
       };
       std::vector<Cut> cuts;
       for (auto node : def.graph->body().nodes()) {
@@ -408,8 +400,7 @@ public:
           return std::nullopt;
         }
         const auto op = gu::type_op_of(node);
-        if (gu::is_builtin_node(node) || keeps_unobserved(op) || is_register(op) || !Ntype::is_comb(op) || op == Ntype_op::Clock_cell
-            || !single_output(node)) {
+        if (gu::is_builtin_node(node) || keeps_unobserved(op) || is_register(op) || !Ntype::is_comb(op) || op == Ntype_op::Clock_cell || !single_output(node)) {
           continue;
         }
         for (auto pin : node.out_sorted_pins()) {
@@ -421,20 +412,20 @@ public:
           if (it == def.demand.end() || it->second.unbounded()) {
             continue;  // nothing reads it (the dead-cell sweep's), or everything does
           }
-          Cut  cut;
+          Cut cut;
           bool partial = false;
           cut.keep.resize(static_cast<size_t>(width));
           for (int64_t i = 0; i < width; ++i) {
             cut.keep[static_cast<size_t>(i)] = it->second.test(i);
-            partial                         |= !cut.keep[static_cast<size_t>(i)];
+            partial |= !cut.keep[static_cast<size_t>(i)];
           }
           if (!partial) {
             continue;
           }
           // Nothing to gain when every unread bit is already a known zero (a mask this very step put there on an
           // earlier run, a zero lane): the step is idempotent.
-          const auto zero   = bit_facts::known_zero_bits(pin, static_cast<int>(width));
-          bool       gains  = false;
+          const auto zero = bit_facts::known_zero_bits(pin, static_cast<int>(width));
+          bool gains = false;
           for (int64_t i = 0; i < width && !gains; ++i) {
             gains = !cut.keep[static_cast<size_t>(i)] && !zero[static_cast<size_t>(i)];
           }
@@ -454,7 +445,7 @@ public:
           if (cut.sinks.empty()) {
             continue;
           }
-          cut.pin   = pin;
+          cut.pin = pin;
           cut.color = gu::has_color(node) ? mine : -1;
           cuts.push_back(std::move(cut));
         }
@@ -487,8 +478,7 @@ private:
         for (const auto& [port, m] : def.out_demand) {
           outs += std::format(" o{}:{}", port, m.unbounded() ? std::string{"all"} : std::to_string(m.highest() + 1));
         }
-        std::print(stderr, "state-sweep def {} skip={} instances={}{}\n", def.graph->get_name(), def.skip, def.instances.size(),
-                   outs);
+        std::print(stderr, "state-sweep def {} skip={} instances={}{}\n", def.graph->get_name(), def.skip, def.instances.size(), outs);
       }
     }
     return apply();
@@ -501,7 +491,7 @@ private:
   // The constant then folds into the readers, which can make more registers constant, so the definition is refolded and
   // the scan repeats.
   static std::optional<Dlop> constant_register_value(const hhds::Node_class& flop) {
-    const auto q     = flop.get_driver_pin(0);
+    const auto q = flop.get_driver_pin(0);
     const auto width = gu::bits_of(q);
     if (q.is_invalid() || width < 1) {
       return std::nullopt;
@@ -515,13 +505,13 @@ private:
     // A reset tied to a constant (a specialized module whose reset input is tied off, or on): tied inactive it is no
     // reset at all, tied active the register holds its reset value whatever D says.
     enum class Tie { none, active, inactive };
-    Tie        tie   = Tie::none;
+    Tie tie = Tie::none;
     const auto reset = gu::get_driver_of_sink_name(flop, "reset_pin");
     if (!reset.is_invalid() && reset.is_const() && !gu::const_of(reset).has_unknowns()) {
       const auto negreset = gu::get_driver_of_sink_name(flop, "negreset");
-      const bool low      = negreset.is_const() && gu::const_of(negreset).bit_test(0);
-      const bool nonzero  = !gu::const_of(reset).is_known_false();
-      tie                 = (low ? !nonzero : nonzero) ? Tie::active : Tie::inactive;
+      const bool low = negreset.is_const() && gu::const_of(negreset).bit_test(0);
+      const bool nonzero = !gu::const_of(reset).is_known_false();
+      tie = (low ? !nonzero : nonzero) ? Tie::active : Tie::inactive;
     }
     const auto initial = gu::get_driver_of_sink_name(flop, "initial");
     if (tie == Tie::active) {
@@ -546,13 +536,13 @@ private:
     if (din.is_invalid() || !din.is_const() || gu::const_of(din).has_unknowns() || !gu::const_of(din).is_just_i64()) {
       return std::nullopt;
     }
-    const int64_t raw      = gu::const_of(din).to_just_i64();
-    int64_t       value    = raw;
-    int64_t       reduced  = raw;
+    const int64_t raw = gu::const_of(din).to_just_i64();
+    int64_t value = raw;
+    int64_t reduced = raw;
     if (width < 63) {
       const int64_t mask = (int64_t{1} << width) - 1;
-      reduced            = raw & mask;
-      value              = !gu::is_unsign(q) && ((reduced >> (width - 1)) & 1) != 0 ? reduced - (int64_t{1} << width) : reduced;
+      reduced = raw & mask;
+      value = !gu::is_unsign(q) && ((reduced >> (width - 1)) & 1) != 0 ? reduced - (int64_t{1} << width) : reduced;
     } else if (raw != 0) {
       return std::nullopt;
     }
@@ -628,12 +618,12 @@ private:
   }
 
 private:
-  Preparation_budget*                         budget_;
-  std::deque<Def>                             defs_;
-  absl::flat_hash_map<hhds::Gid, size_t>      index_;
-  absl::flat_hash_set<hhds::Gid>              root_gids_;
+  Preparation_budget* budget_;
+  std::deque<Def> defs_;
+  absl::flat_hash_map<hhds::Gid, size_t> index_;
+  absl::flat_hash_set<hhds::Gid> root_gids_;
   std::deque<std::pair<Def*, hhds::Node_class>> work_;
-  std::deque<Def*>                            output_work_;
+  std::deque<Def*> output_work_;
 
   Def* find(hhds::Gid gid) {
     const auto it = index_.find(gid);
@@ -698,10 +688,9 @@ private:
         }
         for (auto node : def.graph->body().nodes()) {
           if (gu::type_op_of(node) == Ntype_op::Sub) {
-            if (auto* child = node.get_subnode_graph() ? find(node.get_subnode_graph()->get_gid()) : nullptr;
-                child != nullptr && !child->skip) {
+            if (auto* child = node.get_subnode_graph() ? find(node.get_subnode_graph()->get_gid()) : nullptr; child != nullptr && !child->skip) {
               child->skip = true;
-              again       = true;
+              again = true;
             }
           }
         }
@@ -752,7 +741,7 @@ private:
       return;
     }
     const int64_t width = pin_width(def, drv);
-    Mask          eff;
+    Mask eff;
     if (width <= 0) {
       eff = Mask::all();
     } else {
@@ -872,7 +861,7 @@ private:
         }
         return;
       }
-      case Ntype_op::Or:
+      case Ntype_op::Or :
       case Ntype_op::Xor:
       case Ntype_op::Not:
         for (auto sink : node.inp_sorted_pins()) {
@@ -881,7 +870,7 @@ private:
           }
         }
         return;
-      case Ntype_op::Sum:
+      case Ntype_op::Sum :
       case Ntype_op::Mult: {
         // Bit i of a sum or product reads bits 0..i of every operand.
         const Mask low = top == std::numeric_limits<int64_t>::max() ? Mask::all() : Mask::prefix(top + 1);
@@ -892,12 +881,11 @@ private:
         }
         return;
       }
-      case Ntype_op::Mux:
+      case Ntype_op::Mux   :
       case Ntype_op::Hotmux: {
         const auto control_end = op == Ntype_op::Hotmux ? gu::hotmux_control_end(node) : size_t{1};
         for (auto sink : node.inp_sorted_pins()) {
-          const bool control
-              = op == Ntype_op::Hotmux ? gu::is_hotmux_control(sink.get_port_id(), control_end) : sink.get_port_id() == 0;
+          const bool control = op == Ntype_op::Hotmux ? gu::is_hotmux_control(sink.get_port_id(), control_end) : sink.get_port_id() == 0;
           for (auto drv : sink.get_driver_pins()) {
             if (control) {
               add_all(def, drv);
@@ -911,7 +899,7 @@ private:
       case Ntype_op::Get_mask: {
         const auto lo = mask_operand(gu::get_driver_of_sink_name(node, "lo"));
         const auto hi = mask_operand(gu::get_driver_of_sink_name(node, "hi"));
-        const auto a  = gu::get_driver_of_sink_name(node, "a");
+        const auto a = gu::get_driver_of_sink_name(node, "a");
         if (!lo || !hi || *lo < 0 || *hi <= *lo) {
           demand_all_inputs(def, node);
           return;
@@ -986,7 +974,7 @@ private:
         }
         return;
       }
-      case Ntype_op::Rxor:
+      case Ntype_op::Rxor    :
       case Ntype_op::Popcount: {
         // Only the low b bits of a take part.
         const auto count = mask_operand(gu::get_driver_of_sink_name(node, "b"));
@@ -998,11 +986,11 @@ private:
         }
         return;
       }
-      case Ntype_op::Flop:
+      case Ntype_op::Flop :
       case Ntype_op::Latch: {
         // Bit i of the next value is bit i of D (or of the reset value); every
         // control is a one-bit signal.
-        const auto din_pid     = static_cast<hhds::Port_id>(Ntype::get_sink_pid(op, "din"));
+        const auto din_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(op, "din"));
         const auto initial_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(op, "initial"));
         for (auto sink : node.inp_sorted_pins()) {
           const bool bitwise = sink.get_port_id() == din_pid || sink.get_port_id() == initial_pid;
@@ -1184,16 +1172,10 @@ private:
     if (depth > 12 || !seen.insert(node.get_class_index()).second) {
       return;
     }
-    const auto  op = gu::type_op_of(node);
-    const Mask  m  = output_demand(def, node);
-    const auto  q  = node.get_driver_pin(0);
-    std::print(stderr,
-               "{:{}}{} '{}' bits={} demand={}\n",
-               "",
-               depth * 2,
-               Ntype::get_name(op),
-               gu::node_name_of(node),
-               gu::bits_of(q),
+    const auto op = gu::type_op_of(node);
+    const Mask m = output_demand(def, node);
+    const auto q = node.get_driver_pin(0);
+    std::print(stderr, "{:{}}{} '{}' bits={} demand={}\n", "", depth * 2, Ntype::get_name(op), gu::node_name_of(node), gu::bits_of(q),
                ranges(m, std::max<int64_t>(gu::bits_of(q), 1)));
     if (keeps_unobserved(op) && depth > 0) {
       return;
@@ -1232,7 +1214,7 @@ private:
       return;
     }
     const std::string_view pattern{want};  // "=name" matches the whole name, otherwise any part of it
-    const auto             name = gu::node_name_of(node);
+    const auto name = gu::node_name_of(node);
     if (pattern.starts_with('=') ? name != pattern.substr(1) : name.find(pattern) == std::string_view::npos) {
       return;
     }
@@ -1247,10 +1229,10 @@ private:
   // register is not a plain one (pipeline stages, a non-constant or partly
   // unknown reset value, a signed value whose sign bit is observed).
   bool split_register(Def& def, const hhds::Node_class& node, const Mask& m, int64_t width, State_sweep_stats& stats) {
-    constexpr int64_t kMaxBits  = 1024;  // single-bit registers one register may become
-    constexpr int64_t kMinSaved = 8;     // register bits the split must drop to be worth the extra cells
-    const int64_t     hi        = m.highest() + 1;
-    int64_t           count     = 0;
+    constexpr int64_t kMaxBits = 1024;  // single-bit registers one register may become
+    constexpr int64_t kMinSaved = 8;    // register bits the split must drop to be worth the extra cells
+    const int64_t hi = m.highest() + 1;
+    int64_t count = 0;
     for (int64_t i = 0; i < hi; ++i) {
       count += m.test(i) ? 1 : 0;
     }
@@ -1268,16 +1250,16 @@ private:
         return false;
       }
     }
-    const auto din     = gu::get_driver_of_sink_name(node, "din");
+    const auto din = gu::get_driver_of_sink_name(node, "din");
     const auto initial = gu::get_driver_of_sink_name(node, "initial");
     if (din.is_invalid() || (!initial.is_invalid() && (!initial.is_const() || gu::const_of(initial).has_unknowns()))
         || (din.is_const() && gu::const_of(din).has_unknowns())) {
       return false;
     }
-    auto&             graph = *def.graph;
-    const std::string base  = gu::wire_name(q);
-    const auto        din_pid     = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"));
-    const auto        initial_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "initial"));
+    auto& graph = *def.graph;
+    const std::string base = gu::wire_name(q);
+    const auto din_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "din"));
+    const auto initial_pid = static_cast<hhds::Port_id>(Ntype::get_sink_pid(Ntype_op::Flop, "initial"));
     std::vector<hhds::Pin_class> bit_q(static_cast<size_t>(hi));
     for (int64_t i = 0; i < hi; ++i) {
       if (!m.test(i)) {
@@ -1308,8 +1290,7 @@ private:
       gu::setup_sink_pid(bit, din_pid).connect_driver(d);
       if (!initial.is_invalid()) {
         gu::setup_sink_pid(bit, initial_pid)
-            .connect_driver(
-                gu::create_const(graph, *Dlop::create_integer(gu::const_of(initial).bit_test(static_cast<int>(i)) ? 1 : 0)));
+            .connect_driver(gu::create_const(graph, *Dlop::create_integer(gu::const_of(initial).bit_test(static_cast<int>(i)) ? 1 : 0)));
       }
       auto bq = bit.create_driver_pin(0);
       gu::carry_pin_attrs(q, bq);
@@ -1321,10 +1302,9 @@ private:
     auto concat = gu::create_typed_node(graph, Ntype_op::Concat);
     carry_color(node, concat);
     size_t lane = 0;
-    auto   put  = [&](const hhds::Pin_class& value, int64_t w) {
+    auto put = [&](const hhds::Pin_class& value, int64_t w) {
       gu::setup_sink_pid(concat, static_cast<hhds::Port_id>(2 * lane)).connect_driver(value);
-      gu::setup_sink_pid(concat, static_cast<hhds::Port_id>(2 * lane + 1))
-          .connect_driver(gu::create_const(graph, *Dlop::create_integer(w)));
+      gu::setup_sink_pid(concat, static_cast<hhds::Port_id>(2 * lane + 1)).connect_driver(gu::create_const(graph, *Dlop::create_integer(w)));
       ++lane;
     };
     for (int64_t i = hi - 1; i >= 0;) {
@@ -1365,7 +1345,7 @@ private:
   }
 
   void trim(Def& def, const hhds::Node_class& node, State_sweep_stats& stats) {
-    auto          q     = node.create_driver_pin(0);
+    auto q = node.create_driver_pin(0);
     const int64_t width = gu::bits_of(q);
     if (width <= 1) {
       return;
@@ -1429,8 +1409,8 @@ private:
 
 }  // namespace
 
-std::optional<State_sweep_stats> sweep_unobserved_state(std::span<const std::shared_ptr<hhds::Graph>> definitions,
-                                                        std::string_view top, Preparation_budget* budget) {
+std::optional<State_sweep_stats> sweep_unobserved_state(std::span<const std::shared_ptr<hhds::Graph>> definitions, std::string_view top,
+                                                        Preparation_budget* budget) {
   Sweeper sweeper(definitions, top, budget);
   return sweeper.run();
 }
@@ -1441,7 +1421,7 @@ std::optional<std::vector<std::vector<bool>>> read_bits(hhds::Graph* graph, std:
   }
   const std::shared_ptr<hhds::Graph> alias(std::shared_ptr<void>{}, graph);
   const std::shared_ptr<hhds::Graph> one[] = {alias};
-  Sweeper                            sweeper(one, graph->get_name(), nullptr);
+  Sweeper sweeper(one, graph->get_name(), nullptr);
   return sweeper.read_bits(pins);
 }
 
@@ -1453,18 +1433,18 @@ std::optional<Unread_stats> mask_unread_color_outputs(hhds::Graph* graph) {
   // every instance input are read in full.
   const std::shared_ptr<hhds::Graph> alias(std::shared_ptr<void>{}, graph);
   const std::shared_ptr<hhds::Graph> one[] = {alias};
-  Sweeper                            sweeper(one, graph->get_name(), nullptr);
+  Sweeper sweeper(one, graph->get_name(), nullptr);
   return sweeper.mask_unread();
 }
 
-std::optional<int> split_by_demand(std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top,
-                                   Preparation_budget* budget, int max_rounds, int max_versions) {
+std::optional<int> split_by_demand(std::vector<std::shared_ptr<hhds::Graph>>& definitions, std::string_view top, Preparation_budget* budget, int max_rounds,
+                                   int max_versions) {
   int total = 0;
   for (int round = 0; round < max_rounds; ++round) {
     // A copy's own children are read per copy only in the next round's demand.
-    Sweeper                                                     sweeper(definitions, top, budget);
+    Sweeper sweeper(definitions, top, budget);
     absl::flat_hash_map<const hhds::Graph*, const hhds::Graph*> copied_from;
-    const auto                                                  made = sweeper.split(definitions, max_versions, copied_from);
+    const auto made = sweeper.split(definitions, max_versions, copied_from);
     if (!made) {
       return std::nullopt;
     }

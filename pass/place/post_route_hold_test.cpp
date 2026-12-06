@@ -21,20 +21,20 @@ const std::vector<Delay_cell> kCells{
 
 TEST(PostRouteHold, BusBitRepairsComposeAndUndoOnTheSameSink) {
   hhds::GraphLibrary library;
-  auto               io = library.create_io("hold_bus");
+  auto io = library.create_io("hold_bus");
   io->add_input("data", 0);
   io->set_bits("data", 8);
   io->add_input("delayed", 1);
   io->add_output("out", 0);
   io->set_bits("out", 8);
-  auto graph   = io->create_graph();
-  auto data    = graph->get_input_pin("data");
+  auto graph = io->create_graph();
+  auto data = graph->get_input_pin("data");
   auto delayed = graph->get_input_pin("delayed");
-  auto out     = graph->get_output_pin("out");
+  auto out = graph->get_output_pin("out");
   out.connect_driver(data);
   EXPECT_FALSE(detail::physical_pin(*graph, "out", {}, false).indexed);
   std::vector<detail::Physical_rewire> edits;
-  auto                                 previous = data;
+  auto previous = data;
   for (int bit : {0, 7}) {
     auto sink = detail::physical_pin(*graph, std::format("out[{}]", bit), {}, false);
     ASSERT_TRUE(sink.indexed);
@@ -66,7 +66,7 @@ TEST(PostRouteHold, ChainCoversTheNeedAtTheLeastArea) {
 TEST(PostRouteHold, ChainNeverSpendsMoreThanTheSetupRoom) {
   // The need is 100 ps but only 34 ps of setup slack is left: the largest delay that fits (25 + 0 = 25, 30 = 3 small).
   const auto chain = choose_delay_chain(kCells, 100, 34, 8);
-  double     delay = 0;
+  double delay = 0;
   for (const auto i : chain) {
     delay += kCells[i].delay_ps;
   }
@@ -103,8 +103,13 @@ std::vector<Hold_net> toy_nets() {
 }
 
 TEST(PostRouteHold, LocalChainLeavesSetupLimitedSiblingOnItsOriginalDriver) {
-  const std::vector<Hold_net> nets{{"in", {"slow:D", "tight:D", "ok:D"}, {45, 19, 70}}};
-  const std::vector<Hold_end> ends{{"slow:D", 0, -20, 45, {0}}, {"tight:D", 0, -80, 100, {0}}};
+  const std::vector<Hold_net> nets{
+      {"in", {"slow:D", "tight:D", "ok:D"}, {45, 19, 70}}
+  };
+  const std::vector<Hold_end> ends{
+      { "slow:D", 0, -20,  45, {0}},
+      {"tight:D", 0, -80, 100, {0}}
+  };
   const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
   ASSERT_EQ(fixes.size(), 1u);
   EXPECT_FALSE(fixes[0].shared);
@@ -123,7 +128,7 @@ TEST(PostRouteHold, SharedChainAtThePortServesEveryEndpointBehindIt) {
       {"e:D", 2, -2,   5, {2}},
   };
   Hold_plan_options opt;  // target 10 ps, setup margin 10 ps, min_share 2
-  const auto        fixes = plan_post_route_hold(toy_nets(), ends, kCells, opt);
+  const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, opt);
   // One shared chain on `in` (all four sinks, room 40 - 10 = 30 ps, need 18 ps: two small cells), one chain at d:D,
   // and none at e:D (5 ps of setup slack is below the margin).
   ASSERT_EQ(fixes.size(), 2u);
@@ -141,9 +146,16 @@ TEST(PostRouteHold, SharedChainAtThePortServesEveryEndpointBehindIt) {
 
 TEST(PostRouteHold, ProtectedWiresAllowRepairsOnOtherNetsAlongThePath) {
   const std::vector<Hold_net> nets{
-      {"fixed", {"a", "b", "c"}, {100, 100, 100}, true}, {"start", {"gate"}, {100}}, {"local", {"d"}, {100}}};
+      {"fixed", {"a", "b", "c"}, {100, 100, 100}, true},
+      {"start", {"gate"}, {100}},
+      {"local", {"d"}, {100}}
+  };
   const std::vector<Hold_end> ends{
-      {"a", 0, -8, 100, {1}}, {"b", 0, -8, 100, {1}}, {"c", 0, -8, 100, {0}}, {"d", 2, -8, 100, {0}}};
+      {"a", 0, -8, 100, {1}},
+      {"b", 0, -8, 100, {1}},
+      {"c", 0, -8, 100, {0}},
+      {"d", 2, -8, 100, {0}}
+  };
   const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
   ASSERT_EQ(fixes.size(), 2u);
   EXPECT_TRUE(fixes[0].shared);
@@ -170,9 +182,17 @@ TEST(PostRouteHold, WithoutStartsEachFailingSinkIsRepairedOnItsNet) {
 
 TEST(PostRouteHold, SharedStartsCompeteOnlyForStillUncoveredEndpoints) {
   const std::vector<Hold_net> nets{
-      {"tight", {"p"}, {5}}, {"first", {"q"}, {100}}, {"overlap", {"r"}, {100}}, {"last", {"s"}, {100}}};
+      {  "tight", {"p"},   {5}},
+      {  "first", {"q"}, {100}},
+      {"overlap", {"r"}, {100}},
+      {   "last", {"s"}, {100}}
+  };
   const std::vector<Hold_end> ends{
-      {"a", 0, -5, 100, {0, 1, 2}}, {"b", 0, -5, 100, {0, 1}}, {"c", 0, -5, 100, {0, 2, 3}}, {"d", 0, -5, 100, {3}}};
+      {"a", 0, -5, 100, {0, 1, 2}},
+      {"b", 0, -5, 100,    {0, 1}},
+      {"c", 0, -5, 100, {0, 2, 3}},
+      {"d", 0, -5, 100,       {3}}
+  };
   const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
   ASSERT_EQ(fixes.size(), 2u);
   EXPECT_EQ(fixes[0].net, 1u);
@@ -197,11 +217,11 @@ TEST(PostRouteHold, CellCapSkipsAChainThatDoesNotFit) {
       {"a:D", 0, -40, 99, {}},
   };
   Hold_plan_options opt;
-  opt.max_cells    = 3;
+  opt.max_cells = 3;
   const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, opt);
   // a:D needs 50 ps: the cheapest chain is five small cells (5 um2 against 6 for two slow ones), over the cap of 3, so
   // it waits for the next round; d:D (12 ps, two cells) fits.
-  size_t     cells = 0;
+  size_t cells = 0;
   for (const auto& f : fixes) {
     cells += f.chain.size();
   }

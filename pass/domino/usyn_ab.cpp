@@ -48,17 +48,17 @@ namespace {
 namespace fs = std::filesystem;
 
 struct Stats {
-  uint64_t                 regions = 0, regions_refused = 0;
-  uint64_t                 luts = 0, small = 0, theirs_infeasible = 0, costed = 0;
-  uint64_t                 unate = 0, via_literals = 0, wide_literals = 0;
-  uint64_t                 mine_less = 0, mine_equal = 0, mine_more = 0, mine_unknown = 0;
-  uint64_t                 theirs_sum = 0, mine_sum = 0;  // where both counts are known
-  uint64_t                 theirs_domino = 0;             // their classification under the recipe (fn.domino)
-  uint64_t                 flip_gain16 = 0, flip_loss16 = 0, flip_gain12 = 0;
-  std::array<uint64_t, 4>  theirs_bins{}, mine_bins{};  // <=8, 9..16, 17..24, >24
-  std::array<uint64_t, 9>  by_inputs{};
-  std::array<uint64_t, 9>  less_by_inputs{};
-  double                   mine_ms = 0;
+  uint64_t regions = 0, regions_refused = 0;
+  uint64_t luts = 0, small = 0, theirs_infeasible = 0, costed = 0;
+  uint64_t unate = 0, via_literals = 0, wide_literals = 0;
+  uint64_t mine_less = 0, mine_equal = 0, mine_more = 0, mine_unknown = 0;
+  uint64_t theirs_sum = 0, mine_sum = 0;  // where both counts are known
+  uint64_t theirs_domino = 0;             // their classification under the recipe (fn.domino)
+  uint64_t flip_gain16 = 0, flip_loss16 = 0, flip_gain12 = 0;
+  std::array<uint64_t, 4> theirs_bins{}, mine_bins{};  // <=8, 9..16, 17..24, >24
+  std::array<uint64_t, 9> by_inputs{};
+  std::array<uint64_t, 9> less_by_inputs{};
+  double mine_ms = 0;
   std::vector<std::string> examples;
 };
 
@@ -94,7 +94,7 @@ int literal_function(const livehd::usyn::Form& form, uint32_t n, livehd::domino:
           continue;
         }
         const size_t k = j * 2 + (((c.ones >> j) & 1u) != 0 ? 1 : 0);
-        all            = ((y >> index[k]) & 1u) != 0;
+        all = ((y >> index[k]) & 1u) != 0;
       }
       if (all) {
         on = true;
@@ -117,14 +117,14 @@ void compare(const livehd::usyn::Cover_lut& lut, uint32_t series, livehd::domino
   ++st.by_inputs[n];
   // Theirs: the cheaper polarity, literals unbounded, the same series limit.
   livehd::usyn::Budget budget;
-  budget.remaining          = uint64_t{1} << 40;
-  uint32_t           theirs = UINT32_MAX;
+  budget.remaining = uint64_t{1} << 40;
+  uint32_t theirs = UINT32_MAX;
   livehd::usyn::Form best_form;
-  const auto         comp = lut.table.complement();
+  const auto comp = lut.table.complement();
   for (int sign = 0; sign < 2; ++sign) {
     auto form = livehd::usyn::exact_form(sign ? comp : lut.table, 4096, series, true, budget);
     if (form.status == livehd::usyn::Status::feasible && form.factored < theirs) {
-      theirs    = form.factored;
+      theirs = form.factored;
       best_form = form;
     }
   }
@@ -142,19 +142,19 @@ void compare(const livehd::usyn::Cover_lut& lut, uint32_t series, livehd::domino
   for (uint32_t x = 0; x < (1u << n); ++x) {
     t.set(static_cast<int>(x), lut.table.get(x));
   }
-  const int                   probe = static_cast<int>(theirs) + 8;
+  const int probe = static_cast<int>(theirs) + 8;
   livehd::domino::Gate_limits lim{.k = 8, .stack = static_cast<int>(series), .budget = probe};
-  const auto                  t0     = std::chrono::steady_clock::now();
-  int                         mine   = livehd::domino::kInfCost;
-  bool                        binate = true;
-  std::string                 formula;
+  const auto t0 = std::chrono::steady_clock::now();
+  int mine = livehd::domino::kInfCost;
+  bool binate = true;
+  std::string formula;
   for (Rail rail : {Rail::pos, Rail::neg}) {
     auto g = F.fit(t, static_cast<int>(n), lim, rail);
     if (g.reason != livehd::domino::Fit_reason::binate) {
       binate = false;
     }
     if (g.ok() && g.formula->transistors < mine) {
-      mine    = g.formula->transistors;
+      mine = g.formula->transistors;
       formula = g.formula->to_string() + (rail == Rail::neg ? " (complement)" : "");
     }
   }
@@ -162,7 +162,7 @@ void compare(const livehd::usyn::Cover_lut& lut, uint32_t series, livehd::domino
     ++st.unate;
   } else {
     livehd::domino::Truth F_lit;
-    const int             m = literal_function(best_form, n, F_lit);
+    const int m = literal_function(best_form, n, F_lit);
     if (m > livehd::domino::kMaxVars) {
       ++st.wide_literals;
       st.mine_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
@@ -170,7 +170,7 @@ void compare(const livehd::usyn::Cover_lut& lut, uint32_t series, livehd::domino
     }
     ++st.via_literals;
     if (auto r = F.factor(F_lit, m, static_cast<int>(series), probe)) {
-      mine    = r->transistors;
+      mine = r->transistors;
       formula = r->to_string() + " (over literals)";
     }
   }
@@ -178,19 +178,15 @@ void compare(const livehd::usyn::Cover_lut& lut, uint32_t series, livehd::domino
   if (mine >= livehd::domino::kInfCost) {
     ++st.mine_unknown;  // more than theirs + 8
     if (st.examples.size() < 16) {
-      st.examples.push_back(std::format("UNKNOWN {} inputs: theirs {} (SOP {} cubes, {} literals) mine none within {}",
-                                        n,
-                                        theirs,
-                                        best_form.cubes.size(),
-                                        best_form.literals,
-                                        probe));
+      st.examples.push_back(std::format("UNKNOWN {} inputs: theirs {} (SOP {} cubes, {} literals) mine none within {}", n, theirs, best_form.cubes.size(),
+                                        best_form.literals, probe));
     }
     return;
   }
   ++st.theirs_bins[static_cast<size_t>(bin_of(theirs))];
   ++st.mine_bins[static_cast<size_t>(bin_of(static_cast<uint32_t>(mine)))];
   st.theirs_sum += theirs;
-  st.mine_sum   += static_cast<uint64_t>(mine);
+  st.mine_sum += static_cast<uint64_t>(mine);
   if (static_cast<uint32_t>(mine) < theirs) {
     ++st.mine_less;
     ++st.less_by_inputs[n];
@@ -227,16 +223,16 @@ int main(int argc, char** argv) {
   if (lgdir.starts_with("lg:")) {
     lgdir = lgdir.substr(3);
   }
-  const std::string            top     = argv[2];
-  const std::string            liberty = argv[3];
+  const std::string top = argv[2];
+  const std::string liberty = argv[3];
   livehd::usyn::Search_options search;
-  search.recipe.support  = argc > 4 ? static_cast<uint32_t>(std::atoi(argv[4])) : 6;
+  search.recipe.support = argc > 4 ? static_cast<uint32_t>(std::atoi(argv[4])) : 6;
   search.recipe.literals = argc > 5 ? static_cast<uint32_t>(std::atoi(argv[5])) : 16;
-  search.recipe.series   = argc > 6 ? static_cast<uint32_t>(std::atoi(argv[6])) : 4;
+  search.recipe.series = argc > 6 ? static_cast<uint32_t>(std::atoi(argv[6])) : 4;
   // pass.usyn's CLI defaults (they differ from the struct's).
-  search.duplicate       = false;
-  search.depth_slack     = 0;
-  search.cover_memories  = false;
+  search.duplicate = false;
+  search.depth_slack = 0;
+  search.cover_memories = false;
 
   // What lhd's init_engine does: run every pass/inou plugin's setup so the
   // methods the region pipeline calls by name (memory RTL through cgen and
@@ -246,7 +242,7 @@ int main(int argc, char** argv) {
   }
   setup_inou_yosys();
 
-  auto&    lib = livehd::Hhds_graph_library::instance(lgdir);
+  auto& lib = livehd::Hhds_graph_library::instance(lgdir);
   Eprp_var var;
   for (const hhds::Gid id : lib.all_gids()) {
     if (auto g = lib.get_graph(id)) {
@@ -262,25 +258,25 @@ int main(int argc, char** argv) {
     std::println(stderr, "cannot create a scratch directory");
     return 1;
   }
-  const std::string                           out = pattern + "/out";
+  const std::string out = pattern + "/out";
   livehd::Hhds_graph_library::Scoped_instance published_scope(out);
   var.dict["library"] = liberty;
-  var.dict["top"]     = top;
-  var.dict["out"]     = out;
-  var.dict["qor"]     = pattern + "/qor.json";
+  var.dict["top"] = top;
+  var.dict["out"] = out;
+  var.dict["qor"] = pattern + "/qor.json";
   var.set_stage_labels(var.dict);
 
-  Stats                       st;
+  Stats st;
   livehd::domino::Sp_factorer F;
   Pass_abc::work_with(var, [&](livehd::abc::Map_options& opts) {
-    opts.threads            = 1;
+    opts.threads = 1;
     opts.region_hook_recipe = "domino-ab";
-    opts.region_hook        = [&](const livehd::synth::Lnet& net, const livehd::synth::Region_ctx&) {
+    opts.region_hook = [&](const livehd::synth::Lnet& net, const livehd::synth::Region_ctx&) {
       livehd::synth::Region_rewrite none;
       ++st.regions;
       livehd::synth::Strash_options so;
       so.xor_nodes = search.recipe.support >= 2 && search.recipe.literals >= 4 && search.recipe.series >= 2;
-      auto source  = livehd::synth::strash(net, so);
+      auto source = livehd::synth::strash(net, so);
       if (!source) {
         ++st.regions_refused;
         return none;
@@ -298,39 +294,17 @@ int main(int argc, char** argv) {
   });
 
   const uint64_t known = st.mine_less + st.mine_equal + st.mine_more;
-  std::println("usyn_ab top={} support={} literals={} series={}",
-               top,
-               search.recipe.support,
-               search.recipe.literals,
-               search.recipe.series);
+  std::println("usyn_ab top={} support={} literals={} series={}", top, search.recipe.support, search.recipe.literals, search.recipe.series);
   std::println(
       "regions {} (refused {}), cover LUTs {} (1-input/const {}), theirs infeasible {}, costed {}: unate {}, binate over "
       "literals {}, skipped >8 literals {}",
-      st.regions,
-      st.regions_refused,
-      st.luts,
-      st.small,
-      st.theirs_infeasible,
-      st.costed,
-      st.unate,
-      st.via_literals,
-      st.wide_literals);
+      st.regions, st.regions_refused, st.luts, st.small, st.theirs_infeasible, st.costed, st.unate, st.via_literals, st.wide_literals);
   std::println("their domino gates under the recipe: {}", st.theirs_domino);
   std::println("transistors, LUTs with both counts known ({}): theirs {} mine {}", known, st.theirs_sum, st.mine_sum);
-  std::println("  mine < theirs: {}   equal: {}   mine > theirs: {}   mine > theirs+8 (unknown): {}",
-               st.mine_less,
-               st.mine_equal,
-               st.mine_more,
+  std::println("  mine < theirs: {}   equal: {}   mine > theirs: {}   mine > theirs+8 (unknown): {}", st.mine_less, st.mine_equal, st.mine_more,
                st.mine_unknown);
-  std::println("  bins <=8 / 9-16 / 17-24 / >24   theirs {} {} {} {}   mine {} {} {} {}",
-               st.theirs_bins[0],
-               st.theirs_bins[1],
-               st.theirs_bins[2],
-               st.theirs_bins[3],
-               st.mine_bins[0],
-               st.mine_bins[1],
-               st.mine_bins[2],
-               st.mine_bins[3]);
+  std::println("  bins <=8 / 9-16 / 17-24 / >24   theirs {} {} {} {}   mine {} {} {} {}", st.theirs_bins[0], st.theirs_bins[1], st.theirs_bins[2],
+               st.theirs_bins[3], st.mine_bins[0], st.mine_bins[1], st.mine_bins[2], st.mine_bins[3]);
   std::println("  admission flips at 16: gained {} lost {}; at 12: gained {}", st.flip_gain16, st.flip_loss16, st.flip_gain12);
   std::print("  LUTs by inputs 2..8:");
   for (int n = 2; n <= 8; ++n) {

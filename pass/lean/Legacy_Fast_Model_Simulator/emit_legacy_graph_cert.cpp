@@ -7,8 +7,7 @@
 #include "lean_format.hpp"
 namespace lean_export {
 std::string legacy_node_cert(const CertNode& n) {
-  return "{ nid := " + std::to_string(n.id) + ", op := " + format_op(n.op) + ", width := " + std::to_string(n.width)
-         + ", deps := " + nat_list(n.deps) + " }";
+  return "{ nid := " + std::to_string(n.id) + ", op := " + format_op(n.op) + ", width := " + std::to_string(n.width) + ", deps := " + nat_list(n.deps) + " }";
 }
 // Above this many sources or nodes the certificate part takes the form that scales (finding AK). Its
 // `if n = <id> then .. else` source chain (37,613 branches on VX_core) did not compile in 57 min at
@@ -46,14 +45,14 @@ static std::string tree_lines(std::string literal) {
 bool legacy_cert_large(const CertificateIR& c) { return c.sources.size() > kLegacyTreeAbove || c.nodes.size() > kLegacyTreeAbove; }
 
 void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const LegacyNames& n, bool bridge, std::ostream& os) {
-  const auto&           b     = n.base;
-  const auto            val   = n.memory_values ? "CertVal" : "BV";
-  const auto            args  = n.arguments();
-  const bool            large = legacy_cert_large(c);
-  const bool            tree  = bridge || large;
-  const std::string     no_extract = large ? "set_option compiler.extract_closed false in\n" : "";
-  auto                  lines      = [&](std::string literal) { return large ? tree_lines(std::move(literal)) : literal; };
-  auto                  nats       = [&](const std::vector<uint32_t>& xs) { return large ? nat_list_lines(xs) : nat_list(xs); };
+  const auto& b = n.base;
+  const auto val = n.memory_values ? "CertVal" : "BV";
+  const auto args = n.arguments();
+  const bool large = legacy_cert_large(c);
+  const bool tree = bridge || large;
+  const std::string no_extract = large ? "set_option compiler.extract_closed false in\n" : "";
+  auto lines = [&](std::string literal) { return large ? tree_lines(std::move(literal)) : literal; };
+  auto nats = [&](const std::vector<uint32_t>& xs) { return large ? nat_list_lines(xs) : nat_list(xs); };
   std::vector<uint32_t> topo, sources;
   os << no_extract << "def " << b << "_nodeCerts : List NodeCert := [\n";
   for (size_t i = 0; i < c.nodes.size(); ++i) {
@@ -70,10 +69,10 @@ void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const L
     for (const auto& s : c.sources) {
       entries.emplace_back(s.id, "fun " + args + " => " + legacy_source_value(c, n, s));
     }
-    os << no_extract << "def " << b << "_srcTree : BT (" << b << "_in → " << (n.sequential ? b + "_state → " : "") << val
-       << ") :=\n  " << lines(bst_literal(entries)) << "\n\n";
-    os << "def " << b << "_sourceEnv " << n.parameters() << " : Nat -> " << val << " := fun n =>\n  (BT.find " << b
-       << "_srcTree n).elim (" << zero << ") (fun f => f " << args << ")\n\n";
+    os << no_extract << "def " << b << "_srcTree : BT (" << b << "_in → " << (n.sequential ? b + "_state → " : "") << val << ") :=\n  "
+       << lines(bst_literal(entries)) << "\n\n";
+    os << "def " << b << "_sourceEnv " << n.parameters() << " : Nat -> " << val << " := fun n =>\n  (BT.find " << b << "_srcTree n).elim (" << zero
+       << ") (fun f => f " << args << ")\n\n";
     entries.clear();
     for (const auto& node : c.nodes) {
       entries.emplace_back(node.id, "(" + legacy_node_cert(node) + " : NodeCert)");
@@ -89,8 +88,8 @@ void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const L
   }
   os << no_extract << "def " << b << "_graphCert : GraphCert :=\n  { topo := " << nats(topo) << ", sources := " << nats(sources)
      << ", nodes := " << (tree ? b + "_nodesFn" : "nodes_of_list " + b + "_nodeCerts") << " }\n\n";
-  auto       bv      = [&](uint32_t id) { return "(rho " + std::to_string(id) + ")" + (n.memory_values ? ".asBV" : ""); };
-  auto       word    = [&](uint32_t id, uint32_t width) { return "(bv_to_bitvec " + std::to_string(width) + " " + bv(id) + ")"; };
+  auto bv = [&](uint32_t id) { return "(rho " + std::to_string(id) + ")" + (n.memory_values ? ".asBV" : ""); };
+  auto word = [&](uint32_t id, uint32_t width) { return "(bv_to_bitvec " + std::to_string(width) + " " + bv(id) + ")"; };
   const auto outputs = legacy_output_ids(d, c);
   os << "def " << b << "_outputsFromCert (rho : Nat -> " << val << ") : " << b << "_out :=\n  { ";
   if (outputs.empty()) {
@@ -104,8 +103,7 @@ void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const L
   }
   os << " }\n\n";
   if (n.sequential) {
-    os << "def " << b << "_nextStateFromCert " << n.edge_parameter() << "(rho : Nat -> " << val << ") (s : " << b
-       << "_state) : " << b << "_state :=\n";
+    os << "def " << b << "_nextStateFromCert " << n.edge_parameter() << "(rho : Nat -> " << val << ") (s : " << b << "_state) : " << b << "_state :=\n";
     std::vector<std::string> fields;
     for (const auto& f : c.flops) {
       const auto field = n.flop_field(f);
@@ -115,13 +113,13 @@ void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const L
         reset = "(!" + reset + ")";
       }
       const auto enable = f.enable ? "(bv_nonzero " + bv(*f.enable) + ")" : "true";
-      const auto value  = lit_bv(f.width, lean_integer(f.reset_value));
-      const auto din    = word(f.din, f.width);
-      auto       next   = "flop_next " + reset + " " + value + " " + enable + " " + din + " s." + field;
+      const auto value = lit_bv(f.width, lean_integer(f.reset_value));
+      const auto din = word(f.din, f.width);
+      auto next = "flop_next " + reset + " " + value + " " + enable + " " + din + " s." + field;
       if (!n.edges.empty()) {
         // The same guard as the fast model's `_next`.
         const auto quiet = f.async_reset ? "flop_next " + reset + " " + value + " false " + din + " s." + field : "s." + field;
-        next             = "if e." + n.edges.at(f.clock) + " then " + next + " else " + quiet;
+        next = "if e." + n.edges.at(f.clock) + " then " + next + " else " + quiet;
       }
       os << "  let new_" << field << " : BitVec " << f.width << " := " << next << '\n';
     }
@@ -129,9 +127,8 @@ void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const L
       const auto field = n.memories.at(m.origin);
       fields.push_back(field);
       // The same rule as the fast model's `_next` (legacy_memory_next).
-      const auto img  = [&](uint32_t id) {
-        return "memdec " + std::to_string(m.addr_w) + " " + std::to_string(m.data_w) + " (rho " + std::to_string(id) + ").asMem";
-      };
+      const auto img
+          = [&](uint32_t id) { return "memdec " + std::to_string(m.addr_w) + " " + std::to_string(m.data_w) + " (rho " + std::to_string(id) + ").asMem"; };
       const auto next = legacy_memory_next(m, n, img, "s." + field);
       os << "  let new_" << field << " : (BitVec " << m.addr_w << " -> BitVec " << m.data_w << ") := " << next << "\n";
     }
@@ -160,31 +157,28 @@ void emit_legacy_graph_cert(const DesignScan& d, const CertificateIR& c, const L
     os << " }\n\n";
   }
   const auto eval_fn = n.memory_values ? "evalGraphC" : "evalGraph";
-  const auto eval    = std::string(eval_fn) + " " + b + "_graphCert.topo " + b + "_graphCert (" + b + "_sourceEnv " + args + ")";
-  os << "def " << b << "_comb_cert " << n.parameters() << " : " << b << "_out :=\n  " << b << "_outputsFromCert (" << eval
-     << ")\n\n";
-  os << "theorem " << b << "_comb_cert_refines_cert " << n.parameters() << " : " << b << "_comb_cert " << args << " = " << b
-     << "_outputsFromCert (" << eval << ") := rfl\n\n";
+  const auto eval = std::string(eval_fn) + " " + b + "_graphCert.topo " + b + "_graphCert (" + b + "_sourceEnv " + args + ")";
+  os << "def " << b << "_comb_cert " << n.parameters() << " : " << b << "_out :=\n  " << b << "_outputsFromCert (" << eval << ")\n\n";
+  os << "theorem " << b << "_comb_cert_refines_cert " << n.parameters() << " : " << b << "_comb_cert " << args << " = " << b << "_outputsFromCert (" << eval
+     << ") := rfl\n\n";
   if (n.sequential) {
     const auto ep = n.edge_parameter(), ea = n.edge_argument();
-    os << "def " << b << "_next_cert " << ep << n.parameters() << " : " << b << "_state :=\n  " << b << "_nextStateFromCert " << ea
-       << "(" << eval << ") s\n\n";
-    os << "def " << b << "_step_cert " << ep << n.parameters() << " : " << b << "_state × " << b << "_out :=\n  (" << b
-       << "_next_cert " << ea << "i s, " << b << "_comb_cert i s)\n\n";
-    os << "theorem " << b << "_step_cert_eq " << ep << n.parameters() << " : " << b << "_step_cert " << ea << "i s = (" << b
-       << "_next_cert " << ea << "i s, " << b << "_comb_cert i s) := rfl\n\n";
+    os << "def " << b << "_next_cert " << ep << n.parameters() << " : " << b << "_state :=\n  " << b << "_nextStateFromCert " << ea << "(" << eval << ") s\n\n";
+    os << "def " << b << "_step_cert " << ep << n.parameters() << " : " << b << "_state × " << b << "_out :=\n  (" << b << "_next_cert " << ea << "i s, " << b
+       << "_comb_cert i s)\n\n";
+    os << "theorem " << b << "_step_cert_eq " << ep << n.parameters() << " : " << b << "_step_cert " << ea << "i s = (" << b << "_next_cert " << ea << "i s, "
+       << b << "_comb_cert i s) := rfl\n\n";
   }
   if (n.sequential) {
     const auto ep = n.edge_parameter(), ea = n.edge_argument();
-    os << "theorem " << b << "_next_cert_refines_cert " << ep << n.parameters() << " : " << b << "_next_cert " << ea
-       << "i s = " << b << "_nextStateFromCert " << ea << "(" << eval << ") s := rfl\n\n";
-    os << "theorem " << b << "_step_cert_refines_lgraph_certificate " << ep << n.parameters() << " : " << b << "_step_cert " << ea
-       << "i s = (" << b << "_nextStateFromCert " << ea << "(" << eval << ") s, " << b << "_outputsFromCert (" << eval
-       << ")) := rfl\n\n";
+    os << "theorem " << b << "_next_cert_refines_cert " << ep << n.parameters() << " : " << b << "_next_cert " << ea << "i s = " << b << "_nextStateFromCert "
+       << ea << "(" << eval << ") s := rfl\n\n";
+    os << "theorem " << b << "_step_cert_refines_lgraph_certificate " << ep << n.parameters() << " : " << b << "_step_cert " << ea << "i s = (" << b
+       << "_nextStateFromCert " << ea << "(" << eval << ") s, " << b << "_outputsFromCert (" << eval << ")) := rfl\n\n";
   }
   if (!n.memory_values) {
-    os << "theorem " << b << "_evalGraph_correct " << n.parameters() << " :\n    envCorrectOn " << b << "_graphCert.topo\n      ("
-       << eval << ")\n      (graphDenotation " << b << "_graphCert.topo " << b << "_graphCert (" << b << "_sourceEnv " << args
+    os << "theorem " << b << "_evalGraph_correct " << n.parameters() << " :\n    envCorrectOn " << b << "_graphCert.topo\n      (" << eval
+       << ")\n      (graphDenotation " << b << "_graphCert.topo " << b << "_graphCert (" << b << "_sourceEnv " << args
        << ")) := by\n  exact evalGraphCorrectForCert " << b << "_graphCert (" << b << "_sourceEnv " << args << ")\n\n";
   }
 }

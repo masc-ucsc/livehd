@@ -64,7 +64,7 @@ std::optional<Bus_bit> indexed_bus_bit(const std::string& source) {
   if (left == std::string::npos || left == 0 || left + 2 >= name.size()) {
     return {};
   }
-  int        bit    = -1;
+  int bit = -1;
   const auto result = std::from_chars(name.data() + left + 1, name.data() + name.size() - 1, bit);
   if (result.ec != std::errc{} || result.ptr != name.data() + name.size() - 1 || bit < 0) {
     return {};
@@ -121,9 +121,9 @@ Region_mesh Region_mesh::from_rects(std::vector<Region_rect> rects) {
   return mesh;
 }
 
-Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macros, const std::vector<Region_io>& ios,
-                               const Region_options& options, double dbu) {
-  using Clock      = std::chrono::steady_clock;
+Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macros, const std::vector<Region_io>& ios, const Region_options& options,
+                               double dbu) {
+  using Clock = std::chrono::steady_clock;
   const auto start = Clock::now();
   validate_region_options(options);
   if (options.merge_um < 0) {
@@ -139,13 +139,13 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
     }
   }
   Region_mesh result;
-  auto&       mesh      = result.rects;
-  auto&       members   = result.members;
-  result.options        = options;
-  const auto&         l = d.layout;
-  const bool          ratio   = options.cut == "ratio" || options.cut == "ratio_through";
-  const bool          through = options.cut == "ratio_through";  // the nets crossing a child end to end load its cuts too
-  const bool          mincut  = options.cut == "mincut" || ratio;  // no forced line in either
+  auto& mesh = result.rects;
+  auto& members = result.members;
+  result.options = options;
+  const auto& l = d.layout;
+  const bool ratio = options.cut == "ratio" || options.cut == "ratio_through";
+  const bool through = options.cut == "ratio_through";   // the nets crossing a child end to end load its cuts too
+  const bool mincut = options.cut == "mincut" || ratio;  // no forced line in either
   std::vector<double> raw[2];
   for (int i : macros) {
     if (i < d.num_movable || i >= int(d.node_x.size())) {
@@ -159,13 +159,13 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
   std::map<std::pair<std::string, int>, std::pair<double, double>> buses;
   for (const auto& io : ios) {
     const double distances[] = {std::abs(io.x - l.xl), std::abs(io.x - l.xh), std::abs(io.y - l.yl), std::abs(io.y - l.yh)};
-    const int    side        = int(std::min_element(std::begin(distances), std::end(distances)) - std::begin(distances));
-    const int    axis        = side < 2 ? 1 : 0;
-    const double p           = axis == 0 ? io.x : io.y;
-    const auto   bit         = indexed_bus_bit(io.name);
-    auto [it, added]         = buses.emplace(std::pair{bit ? bit->bus : io.name, side}, std::pair{p, p});
+    const int side = int(std::min_element(std::begin(distances), std::end(distances)) - std::begin(distances));
+    const int axis = side < 2 ? 1 : 0;
+    const double p = axis == 0 ? io.x : io.y;
+    const auto bit = indexed_bus_bit(io.name);
+    auto [it, added] = buses.emplace(std::pair{bit ? bit->bus : io.name, side}, std::pair{p, p});
     if (!added) {
-      it->second.first  = std::min(it->second.first, p);
+      it->second.first = std::min(it->second.first, p);
       it->second.second = std::max(it->second.second, p);
     }
   }
@@ -175,9 +175,9 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
       raw[axis].insert(raw[axis].end(), {span.first, span.second});
     }
   }
-  const auto                    xs = merge_lines(raw[0], l.xl, l.xh, options.merge_um * dbu);
-  const auto                    ys = merge_lines(raw[1], l.yl, l.yh, options.merge_um * dbu);
-  const size_t                  nx = xs.size() - 1, ny = ys.size() - 1;
+  const auto xs = merge_lines(raw[0], l.xl, l.xh, options.merge_um * dbu);
+  const auto ys = merge_lines(raw[1], l.yl, l.yh, options.merge_um * dbu);
+  const size_t nx = xs.size() - 1, ny = ys.size() - 1;
   std::vector<std::vector<int>> initial(nx * ny);
   for (int i = 0; i < d.num_movable; ++i) {
     const double x = d.node_x[i] + d.node_size_x[i] / 2, y = d.node_y[i] + d.node_size_y[i] / 2;
@@ -188,7 +188,7 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
   struct Span_g {
     double xlo, xhi, ylo, yhi, w;
   };
-  std::vector<Span_g>              gspan;  // ratio cuts: every net's span over the chip, built on first use
+  std::vector<Span_g> gspan;  // ratio cuts: every net's span over the chip, built on first use
   std::set<std::pair<int, double>> candidates;
   for (size_t i = 1; i + 1 < xs.size(); ++i) {
     candidates.emplace(0, xs[i]);
@@ -206,18 +206,18 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
     if (depth >= 48) {
       throw std::runtime_error("region mesh cannot split coincident cell centers below the cell cap");
     }
-    bool             x   = box.xh - box.xl >= box.yh - box.yl;
-    double           mid = x ? (box.xl + box.xh) / 2 : (box.yl + box.yh) / 2;
+    bool x = box.xh - box.xl >= box.yh - box.yl;
+    double mid = x ? (box.xl + box.xh) / 2 : (box.yl + box.yh) / 2;
     if (ratio && !d.flat_net2pin_start.empty()) {
       // both axes, several positions: the split whose children have the lowest worst internal cut ratio. A child's
       // internal cut ratio along an axis is the most nets (cells on both sides, weighted) any line inside it along
       // that axis is forced across, over the tracks across that line (its length times the tracks per micron)
       const double h_tracks = options.h_tracks_per_um > 0 ? options.h_tracks_per_um : 1;
       const double v_tracks = options.v_tracks_per_um > 0 ? options.v_tracks_per_um : 1;
-      const auto   pos_x    = [&](int i) { return d.node_x[i] + d.node_size_x[i] / 2; };
-      const auto   pos_y    = [&](int i) { return d.node_y[i] + d.node_size_y[i] / 2; };
+      const auto pos_x = [&](int i) { return d.node_x[i] + d.node_size_x[i] / 2; };
+      const auto pos_y = [&](int i) { return d.node_y[i] + d.node_size_y[i] / 2; };
       std::vector<int> stamp(d.flat_net2pin_start.size(), 0);
-      int              gen = 0;
+      int gen = 0;
       using Span = Span_g;
       // every net's span over all its cells (the chip), once: a net with cells beyond a child on both sides crosses
       // every cut inside the child, whether or not it has a cell there (the pass-throughs a middle column carries)
@@ -232,10 +232,10 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
             const int node = d.pin2node[size_t(d.flat_net2pin[size_t(q)])];
             if (node >= 0 && node < d.num_movable) {
               auto& sp = gspan[n];
-              sp.xlo   = std::min(sp.xlo, pos_x(node));
-              sp.xhi   = std::max(sp.xhi, pos_x(node));
-              sp.ylo   = std::min(sp.ylo, pos_y(node));
-              sp.yhi   = std::max(sp.yhi, pos_y(node));
+              sp.xlo = std::min(sp.xlo, pos_x(node));
+              sp.xhi = std::max(sp.xhi, pos_x(node));
+              sp.ylo = std::min(sp.ylo, pos_y(node));
+              sp.yhi = std::max(sp.yhi, pos_y(node));
               ++cnt;
             }
           }
@@ -251,9 +251,8 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
         for (int i : cs) {
           member[size_t(i)] = 1;
         }
-        const auto clipped = [&](const Span& g0) {
-          return Span{std::max(g0.xlo, b.xl), std::min(g0.xhi, b.xh), std::max(g0.ylo, b.yl), std::min(g0.yhi, b.yh), g0.w};
-        };
+        const auto clipped
+            = [&](const Span& g0) { return Span{std::max(g0.xlo, b.xl), std::min(g0.xhi, b.xh), std::max(g0.ylo, b.yl), std::min(g0.yhi, b.yh), g0.w}; };
         for (int i : cs) {
           for (int k = d.flat_node2pin_start[size_t(i)]; k < d.flat_node2pin_start[size_t(i) + 1]; ++k) {
             const int n = d.pin2net[size_t(d.flat_node2pin[size_t(k)])];
@@ -294,7 +293,7 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
         double open = 0, peak = 0;
         for (const auto& [p, w] : ev) {
           open += w;
-          peak  = std::max(peak, open);
+          peak = std::max(peak, open);
         }
         return peak / std::max(1e-9, across_um * (along_x ? h_tracks : v_tracks));
       };
@@ -320,7 +319,7 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
             continue;
           }
           std::vector<int> low, high;
-          double           area_low = 0, area_high = 0;
+          double area_low = 0, area_high = 0;
           for (int i : cells) {
             const bool is_low = (ax ? pos_x(i) : pos_y(i)) < p;
             (is_low ? low : high).push_back(i);
@@ -339,12 +338,12 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
           }
           // (scoring the split line's own crossing load too was tried and dropped: it let the children's internal
           // ratios rise and made five cut-bound regions where the plain score made one)
-          const double score = std::max(child_ratio(low, a), child_ratio(high, b))
-                               + 1e-6 * std::abs(p - (lo_side + hi_side) / 2) / std::max(1e-9, hi_side - lo_side);
+          const double score
+              = std::max(child_ratio(low, a), child_ratio(high, b)) + 1e-6 * std::abs(p - (lo_side + hi_side) / 2) / std::max(1e-9, hi_side - lo_side);
           if (score < best) {
             best = score;
-            x    = ax;
-            mid  = p;
+            x = ax;
+            mid = p;
           }
         }
       }
@@ -358,7 +357,7 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
       }
       const auto pos = [&](int i) { return x ? d.node_x[i] + d.node_size_x[i] / 2 : d.node_y[i] + d.node_size_y[i] / 2; };
       std::vector<std::pair<double, double>> spans;  // (lo, hi) per net with two or more cells in the box, weighted below
-      std::vector<double>                    weights;
+      std::vector<double> weights;
       {
         std::vector<int> seen(d.flat_net2pin_start.size(), 0);
         for (int i : cells) {
@@ -369,13 +368,13 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
             }
             seen[size_t(n)] = 1;
             double lo = INFINITY, hi = -INFINITY;
-            int    inside = 0;
+            int inside = 0;
             for (int q = d.flat_net2pin_start[size_t(n)]; q < d.flat_net2pin_start[size_t(n) + 1]; ++q) {
               const int node = d.pin2node[size_t(d.flat_net2pin[size_t(q)])];
               if (node >= 0 && node < d.num_movable && in_box[size_t(node)]) {
                 const double p = pos(node);
-                lo             = std::min(lo, p);
-                hi             = std::max(hi, p);
+                lo = std::min(lo, p);
+                hi = std::max(hi, p);
                 ++inside;
               }
             }
@@ -401,7 +400,7 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
       }
       std::sort(events.begin(), events.end());
       double best = INFINITY, open = 0;
-      size_t e    = 0;
+      size_t e = 0;
       for (size_t k = 0; k + 1 < ps.size(); ++k) {
         if (ps[k] == ps[k + 1]) {
           continue;
@@ -418,7 +417,7 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
         const double cost = open + 1e-3 * std::abs(p - (lo_side + hi_side) / 2) / std::max(1e-9, hi_side - lo_side);
         if (cost < best) {
           best = cost;
-          mid  = p;
+          mid = p;
         }
       }
     }
@@ -466,11 +465,11 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
       if (k >= ranked[axis].size()) {
         continue;
       }
-      const double                                p = std::get<2>(ranked[axis][k]);
+      const double p = std::get<2>(ranked[axis][k]);
       std::map<std::pair<double, double>, size_t> low, high;
       for (size_t i = 0; i < mesh.size(); ++i) {
-        const auto& r    = mesh[i];
-        const auto  span = axis == 0 ? std::pair{r.yl, r.yh} : std::pair{r.xl, r.xh};
+        const auto& r = mesh[i];
+        const auto span = axis == 0 ? std::pair{r.yl, r.yh} : std::pair{r.xl, r.xh};
         if ((axis == 0 ? r.xh : r.yh) == p) {
           low.emplace(span, i);
         }
@@ -492,13 +491,13 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
       if (!valid) {
         continue;
       }
-      std::vector<bool>             consumed(mesh.size());
-      std::vector<Region_rect>      next;
+      std::vector<bool> consumed(mesh.size());
+      std::vector<Region_rect> next;
       std::vector<std::vector<int>> next_members;
       for (const auto& [span, i] : low) {
-        const auto j  = high.at(span);
-        auto       r  = mesh[i];
-        r.cells      += mesh[j].cells;
+        const auto j = high.at(span);
+        auto r = mesh[i];
+        r.cells += mesh[j].cells;
         if (axis == 0) {
           r.xh = mesh[j].xh;
         } else {
@@ -515,7 +514,7 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
           next_members.push_back(std::move(members[i]));
         }
       }
-      mesh    = std::move(next);
+      mesh = std::move(next);
       members = std::move(next_members);
       ++(axis == 0 ? result.removed_v : result.removed_h);
     }
@@ -531,7 +530,7 @@ Region_mesh Region_mesh::build(const dp::Design& d, const std::vector<int>& macr
   if (total != unsigned(d.num_movable)) {
     throw std::runtime_error("region mesh cell count mismatch");
   }
-  result.edges         = region_edges(mesh);
+  result.edges = region_edges(mesh);
   result.build_seconds = std::chrono::duration<double>(Clock::now() - start).count();
   return result;
 }
@@ -541,7 +540,7 @@ void Region_mesh::write(const std::string& dir) const {
     return;
   }
   std::filesystem::create_directories(dir);
-  rapidjson::StringBuffer                    buffer;
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
   json.StartObject();
   json.Key("max_cells");

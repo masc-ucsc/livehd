@@ -12,9 +12,9 @@
 // there are no references to circuit nets. Stored separately from the circuit.
 namespace livehd::sim_ir {
 struct Node {
-  std::string       op, text;
-  int               bits = 0;
-  bool              sign = false;
+  std::string op, text;
+  int bits = 0;
+  bool sign = false;
   std::vector<Node> kids;
 };
 inline void frame(std::string& out, std::string_view value) {
@@ -37,7 +37,7 @@ inline std::string encode(const Node& n) {
   return out;
 }
 inline std::string take(std::string_view& in) {
-  auto   sep  = in.find(':');
+  auto sep = in.find(':');
   size_t size = 0;
   if (sep == std::string_view::npos) {
     throw std::runtime_error("malformed simulation initialization IR");
@@ -55,10 +55,10 @@ inline Node decode_node(std::string_view& in, unsigned depth = 0) {
     throw std::runtime_error("simulation initialization IR nesting too deep");
   }
   Node n;
-  n.op             = take(in);
-  n.text           = take(in);
-  n.bits           = std::stoi(take(in));
-  n.sign           = take(in) == "1";
+  n.op = take(in);
+  n.text = take(in);
+  n.bits = std::stoi(take(in));
+  n.sign = take(in) == "1";
   const auto count = std::stoul(take(in));
   if (count > in.size()) {
     throw std::runtime_error("invalid simulation initialization IR child count");
@@ -137,9 +137,8 @@ inline std::string sv_statement(const Node& n) {
     std::string out = "begin\n";
     for (const auto& k : n.kids) {
       if (k.op == "decl") {
-        out += std::string(k.bits ? "reg " : "string ")
-               + (k.bits ? std::string(k.sign ? "signed " : "") + "[" + std::to_string(k.bits - 1) + ":0] " : "") + variable(k.text)
-               + ";\n";
+        out += std::string(k.bits ? "reg " : "string ") + (k.bits ? std::string(k.sign ? "signed " : "") + "[" + std::to_string(k.bits - 1) + ":0] " : "")
+               + variable(k.text) + ";\n";
       }
     }
     for (const auto& k : n.kids) {

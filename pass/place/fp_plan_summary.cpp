@@ -89,14 +89,13 @@ int main(int argc, char** argv) {
   }
   try {
     const std::string_view arg = argv[3];
-    double                 gb;
+    double gb;
     const auto [end, ec] = std::from_chars(arg.data(), arg.data() + arg.size(), gb);
-    if (ec != std::errc{} || end != arg.data() + arg.size() || !std::isfinite(gb) || gb < 0 || gb >= double(UINT64_MAX) / 1e9
-        || (gb > 0 && gb < 1.e-9)) {
+    if (ec != std::errc{} || end != arg.data() + arg.size() || !std::isfinite(gb) || gb < 0 || gb >= double(UINT64_MAX) / 1e9 || (gb > 0 && gb < 1.e-9)) {
       throw std::invalid_argument("invalid downstream budget (decimal GB)");
     }
-    const auto start   = std::chrono::steady_clock::now();
-    const auto input   = livehd::metadata::Bundle::read(argv[1]);
+    const auto start = std::chrono::steady_clock::now();
+    const auto input = livehd::metadata::Bundle::read(argv[1]);
     const auto records = input.select("livehd.placement.color_graph", argv[2]);
     if (records.size() != 1) {
       throw std::invalid_argument("expected one matching color graph");
@@ -110,10 +109,10 @@ int main(int argc, char** argv) {
     if (site <= 0 || row <= 0 || density <= 0 || density > 1) {
       throw std::invalid_argument("invalid floorplan grid or density");
     }
-    lp::Chunk_model                         model;
+    lp::Chunk_model model;
     std::map<std::string, int, std::less<>> ids;
-    uint64_t                                cells = 0, macros = 0;
-    const auto&                             objects = field(graph, "objects");
+    uint64_t cells = 0, macros = 0;
+    const auto& objects = field(graph, "objects");
     if (graph.HasMember("repeated_scopes")) {
       if (!graph["repeated_scopes"].IsBool()) {
         throw std::invalid_argument("expected boolean repeated_scopes");
@@ -127,17 +126,17 @@ int main(int argc, char** argv) {
       if (!field(o, "macro").IsBool()) {
         throw std::invalid_argument("expected macro flag");
       }
-      lp::Chunk_object obj{.id       = str(o, "id"),
+      lp::Chunk_object obj{.id = str(o, "id"),
                            .instance = str(o, "instance"),
-                           .module   = str(o, "module"),
-                           .local    = {},
-                           .macro    = o["macro"].GetBool(),
-                           .cells    = count(o, "cells"),
-                           .pins     = count(o, "pins"),
-                           .nets     = count(o, "nets"),
-                           .area     = number(o, "area"),
-                           .width    = number(o, "width"),
-                           .height   = number(o, "height")};
+                           .module = str(o, "module"),
+                           .local = {},
+                           .macro = o["macro"].GetBool(),
+                           .cells = count(o, "cells"),
+                           .pins = count(o, "pins"),
+                           .nets = count(o, "nets"),
+                           .area = number(o, "area"),
+                           .width = number(o, "width"),
+                           .height = number(o, "height")};
       if (o.HasMember("fixed_dbu")) {
         obj.fixed = box(o["fixed_dbu"]);
       }
@@ -182,17 +181,16 @@ int main(int argc, char** argv) {
       }
       std::set<std::string> names;
       for (const auto& t : terminals.GetArray()) {
-        const auto  name  = str(t, "name");
-        const auto  owner = str(t, "object");
-        const auto& xy    = field(t, "xy_dbu");
-        if (name.empty() || !names.insert(name).second || !xy.IsArray() || xy.Size() != 2 || !xy[0].IsNumber()
-            || !xy[1].IsNumber()) {
+        const auto name = str(t, "name");
+        const auto owner = str(t, "object");
+        const auto& xy = field(t, "xy_dbu");
+        if (name.empty() || !names.insert(name).second || !xy.IsArray() || xy.Size() != 2 || !xy[0].IsNumber() || !xy[1].IsNumber()) {
           throw std::invalid_argument("invalid block terminal");
         }
         if (name.starts_with("net")) {
           const std::string_view suffix = std::string_view(name).substr(3);
-          uint64_t               id     = 0;
-          const auto [suffix_end, err]         = std::from_chars(suffix.data(), suffix.data() + suffix.size(), id);
+          uint64_t id = 0;
+          const auto [suffix_end, err] = std::from_chars(suffix.data(), suffix.data() + suffix.size(), id);
           if (err == std::errc{} && suffix_end == suffix.data() + suffix.size() && id < edges && name == std::format("net{}", id)) {
             throw std::invalid_argument("terminal collides with a crossing net: " + name);
           }
@@ -210,13 +208,13 @@ int main(int argc, char** argv) {
         model.net(nodes, true, std::array{x, y}, name);
       }
     }
-    const auto ready     = std::chrono::steady_clock::now();
+    const auto ready = std::chrono::steady_clock::now();
     const auto predictor = graph.HasMember("memory_context") ? lp::load_chunk_predictor(str(graph, "memory_context"), "", &input)
                                                              : lp::Chunk_predictor::fit("color_graph:cold", {});
-    const auto plan      = model.plan(core, site, row, uint64_t(gb * 1e9), density, &input, argv[2], predictor);
-    const auto done      = std::chrono::steady_clock::now();
-    const auto rss       = peak_bytes();
-    uint64_t   largest   = 0;
+    const auto plan = model.plan(core, site, row, uint64_t(gb * 1e9), density, &input, argv[2], predictor);
+    const auto done = std::chrono::steady_clock::now();
+    const auto rss = peak_bytes();
+    uint64_t largest = 0;
     std::set<std::string> partitions;
     for (const auto& c : plan.chunks) {
       largest = std::max(largest, c.bytes);
@@ -232,18 +230,8 @@ int main(int argc, char** argv) {
         "{{\"budget_gb\":{},\"modeled_logic_cells\":{},\"colors\":{},\"macros\":{},\"cross_color_nets\":{},\"chunks\":{},"
         "\"partition_templates\":{},\"max_predicted_chunk_bytes\":{},\"planner_process_peak_rss_bytes\":{},\"including_export_peak_"
         "rss_bytes\":{},\"load_ms\":{},\"plan_ms\":{}}}\n",
-        gb,
-        cells,
-        ids.size() - macros,
-        macros,
-        edges,
-        plan.chunks.size(),
-        partitions.size(),
-        largest,
-        rss,
-        peak_bytes(),
-        std::chrono::duration_cast<ms>(ready - start).count(),
-        std::chrono::duration_cast<ms>(done - ready).count());
+        gb, cells, ids.size() - macros, macros, edges, plan.chunks.size(), partitions.size(), largest, rss, peak_bytes(),
+        std::chrono::duration_cast<ms>(ready - start).count(), std::chrono::duration_cast<ms>(done - ready).count());
   } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

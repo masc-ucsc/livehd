@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Tests ge_weight() in node_util.hpp: the GATE-EQUIVALENT weight that the
 // pass.color min/max size window sizes regions with (todo/livehd/2c-color-size.html
@@ -33,12 +33,12 @@ hhds::GraphLibrary& lib_for(const char* dir) { return livehd::Hhds_graph_library
 // (0 => leave the width unset, the pre-bitwidth shape).
 struct One_node {
   std::shared_ptr<hhds::Graph> g;
-  hhds::Node_class             n;
+  hhds::Node_class n;
 };
 
 One_node one_node(const char* dir, const char* name, Ntype_op op, int32_t bits) {
   auto& lib = lib_for(dir);
-  auto  gio = lib.create_io(name);
+  auto gio = lib.create_io(name);
   gio->add_input("a", 0);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -94,7 +94,7 @@ TEST(GeWeight, MultIsQuadratic) {
 // undercount the metric exists to prevent.
 TEST(GeWeight, ComparatorsWeighTheirOperandNotTheirOneBitOutput) {
   auto& lib = lib_for("lgdb_ge_cmp");
-  auto  gio = lib.create_io("cmp");
+  auto gio = lib.create_io("cmp");
   gio->add_input("a", 0);
   gio->add_input("b", 1);
   gio->add_output("y", 2);
@@ -133,8 +133,7 @@ TEST(GeWeight, UnknownWidthDegradesToOne) {
   EXPECT_EQ(ge_weight(one_node("lgdb_ge_u", "u_and", Ntype_op::And, 0).n), 1u);
   EXPECT_EQ(ge_weight(one_node("lgdb_ge_u", "u_sum", Ntype_op::Sum, 0).n), 1u);
   EXPECT_EQ(ge_weight(one_node("lgdb_ge_u", "u_flop", Ntype_op::Flop, 0).n), 1u);
-  EXPECT_EQ(ge_weight(one_node("lgdb_ge_u", "u_mult", Ntype_op::Mult, 0).n), 1u)
-      << "0*0 would be 0: the quadratic rule must degrade too";
+  EXPECT_EQ(ge_weight(one_node("lgdb_ge_u", "u_mult", Ntype_op::Mult, 0).n), 1u) << "0*0 would be 0: the quadratic rule must degrade too";
   EXPECT_EQ(ge_weight(one_node("lgdb_ge_u", "u_eq", Ntype_op::EQ, 0).n), 1u);
 }
 
@@ -143,7 +142,7 @@ TEST(GeWeight, UnknownWidthDegradesToOne) {
 // not the parent wired the port up.
 TEST(GeWeight, SubWeighsDeclaredPortBits) {
   auto& lib = lib_for("lgdb_ge_sub");
-  auto  cio = lib.create_io("child");
+  auto cio = lib.create_io("child");
   cio->add_input("x", 0);
   cio->add_input("y", 1);
   cio->add_output("o", 2);
@@ -158,7 +157,7 @@ TEST(GeWeight, SubWeighsDeclaredPortBits) {
   auto pio = lib.create_io("parent");
   pio->add_input("a", 0);
   pio->add_output("z", 1);
-  auto pg  = pio->create_graph();
+  auto pg = pio->create_graph();
   auto sub = create_typed_node(*pg, Ntype_op::Sub);
   sub.set_subnode(cio);
   pg->get_input_pin("a").connect_sink(sub.create_sink_pin(0));
@@ -169,14 +168,14 @@ TEST(GeWeight, SubWeighsDeclaredPortBits) {
 // A sub whose ports were never sized still has to weigh something.
 TEST(GeWeight, UnsizedSubDegradesToOne) {
   auto& lib = lib_for("lgdb_ge_sub0");
-  auto  cio = lib.create_io("child0");
+  auto cio = lib.create_io("child0");
   cio->add_input("x", 0);
   cio->add_output("o", 1);
   auto cg = cio->create_graph();
 
   auto pio = lib.create_io("parent0");
   pio->add_output("z", 0);
-  auto pg  = pio->create_graph();
+  auto pg = pio->create_graph();
   auto sub = create_typed_node(*pg, Ntype_op::Sub);
   sub.set_subnode(cio);
   EXPECT_EQ(ge_weight(sub), 1u);
@@ -187,7 +186,7 @@ TEST(GeWeight, UnsizedSubDegradesToOne) {
 // driver read three times must still be counted once.
 TEST(GeWeight, DivWeighsPortBitsAndDedupsFanout) {
   auto& lib = lib_for("lgdb_ge_div");
-  auto  gio = lib.create_io("d");
+  auto gio = lib.create_io("d");
   gio->add_input("a", 0);
   gio->add_input("b", 1);
   gio->add_output("y", 2);
@@ -220,7 +219,7 @@ TEST(GeWeight, DivWeighsPortBitsAndDedupsFanout) {
 // them would charge the region for the width of the literal `256`.
 TEST(GeWeight, MemoryWeighsPortsNotComptimeConfig) {
   auto& lib = lib_for("lgdb_ge_mem");
-  auto  gio = lib.create_io("m");
+  auto gio = lib.create_io("m");
   gio->add_input("addr", 0);
   gio->add_output("dout", 1);
   auto g = gio->create_graph();
@@ -250,7 +249,7 @@ TEST(GeWeight, MemoryWeighsPortsNotComptimeConfig) {
 // them out of every region, but the metric must not depend on that.)
 TEST(GeWeight, ConstantsAndIoWeighNothing) {
   auto& lib = lib_for("lgdb_ge_zero");
-  auto  gio = lib.create_io("z");
+  auto gio = lib.create_io("z");
   gio->add_input("a", 0);
   gio->add_output("y", 1);
   auto g = gio->create_graph();
@@ -271,7 +270,7 @@ TEST(GeWeight, MappableWeighsSubAsOne) {
   using livehd::graph_util::mappable_ge_weight;
 
   auto& lib = lib_for("lgdb_ge_map");
-  auto  cio = lib.create_io("map_child");
+  auto cio = lib.create_io("map_child");
   cio->add_input("x", 0);
   cio->add_output("o", 1);
   cio->set_bits("x", 64);
@@ -282,7 +281,7 @@ TEST(GeWeight, MappableWeighsSubAsOne) {
   auto pio = lib.create_io("map_parent");
   pio->add_input("a", 0);
   pio->add_output("z", 1);
-  auto pg  = pio->create_graph();
+  auto pg = pio->create_graph();
   auto sub = create_typed_node(*pg, Ntype_op::Sub);
   sub.set_subnode(cio);
   ASSERT_EQ(ge_weight(sub), 128u);

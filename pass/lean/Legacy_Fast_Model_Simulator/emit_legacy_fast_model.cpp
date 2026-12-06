@@ -57,12 +57,11 @@ bool legacy_sext_natural(const CertificateIR& c, const CertNode& n) {
     return false;
   }
   const auto* amount = certificate_source(c, n.deps[1]);
-  const auto  wa     = certificate_width(c, n.deps[0]);
-  return amount && amount->kind == SourceKind::Const
-         && (amount->const_int == std::to_string(std::min(n.width, wa)) || amount->const_int == std::to_string(wa));
+  const auto wa = certificate_width(c, n.deps[0]);
+  return amount && amount->kind == SourceKind::Const && (amount->const_int == std::to_string(std::min(n.width, wa)) || amount->const_int == std::to_string(wa));
 }
 FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_call) {
-  const auto               w     = n.width;
+  const auto w = n.width;
   // A mux: in a `let` chain (`mux_as_call`) a call to `lmux` with a Bool test,
   // otherwise an inline `if` on the Prop. Thousands of inline ifs in one long
   // chain of live lets are nested join points in Lean's compiler, which then
@@ -74,10 +73,10 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
   auto sel = [&](const std::string& test, const std::string& prop, const std::string& a, const std::string& b) {
     return mux_as_call ? "(lmux (" + test + ") (" + a + ") (" + b + "))" : "(if " + prop + " then " + a + " else " + b + ")";
   };
-  auto                     dep   = [&](size_t i) { return "@" + std::to_string(i) + "@"; };
-  auto                     ext   = [&](size_t i, uint32_t width) { return cast(dep(i), width); };
-  auto                     width = [&](size_t i) { return certificate_width(c, n.deps.at(i)); };
-  auto                     arity = [&](size_t k) { return n.deps.size() == k; };
+  auto dep = [&](size_t i) { return "@" + std::to_string(i) + "@"; };
+  auto ext = [&](size_t i, uint32_t width) { return cast(dep(i), width); };
+  auto width = [&](size_t i) { return certificate_width(c, n.deps.at(i)); };
+  auto arity = [&](size_t k) { return n.deps.size() == k; };
   std::vector<std::string> terms;
   for (size_t i = 0; i < n.deps.size(); ++i) {
     terms.push_back(ext(i, w));
@@ -87,8 +86,8 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
     case Operation::Const: e.text = lit_bv(w, lean_integer(n.op.value)); break;
     case Operation::Sum  : {
       const auto mid = terms.begin() + std::min<size_t>(n.op.parameter, terms.size());
-      const auto a   = fold("+", {terms.begin(), mid}, lit_zero(w));
-      const auto b   = fold("+", {mid, terms.end()}, lit_zero(w));
+      const auto a = fold("+", {terms.begin(), mid}, lit_zero(w));
+      const auto b = fold("+", {mid, terms.end()}, lit_zero(w));
       e.text = mid == terms.end() ? a : mid == terms.begin() ? "(" + lit_zero(w) + " - " + b + ")" : "((" + a + ") - (" + b + "))";
       break;
     }
@@ -96,9 +95,9 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
     case Operation::UDiv:
       if (arity(2)) {
         // Divide at the operand width before truncating the quotient.
-        const auto cw  = std::max({w, width(0), width(1)});
+        const auto cw = std::max({w, width(0), width(1)});
         const auto div = "(sem_udiv " + ext(0, cw) + " " + ext(1, cw) + ")";
-        e.text         = cw == w ? div : cast(div, w);
+        e.text = cw == w ? div : cast(div, w);
       }
       break;
     case Operation::SDiv:
@@ -120,7 +119,7 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
         bs.push_back("(bitvec_nonzero " + dep(i) + ")");
       }
       const auto b = "(bool_to_bv1 " + fold("||", bs, "false") + ")";
-      e.text       = w == 1 ? b : cast(b, w);
+      e.text = w == 1 ? b : cast(b, w);
       break;
     }
     case Operation::Not:
@@ -138,7 +137,7 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
         bs.push_back("(" + ext(i, cw) + " = " + ext(0, cw) + ")");
       }
       const auto b = "(bool_to_bv1 " + fold("&&", bs, "true") + ")";
-      e.text       = w == 1 ? b : cast(b, w);
+      e.text = w == 1 ? b : cast(b, w);
       break;
     }
     case Operation::SLT:
@@ -147,12 +146,12 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
     case Operation::UGT:
       if (arity(2)) {
         const bool sign = n.op.kind == Operation::SLT || n.op.kind == Operation::SGT;
-        const auto op   = n.op.kind == Operation::SLT || n.op.kind == Operation::ULT ? " < " : " > ";
-        const auto cw   = std::max(width(0), width(1));
-        const auto a    = sign ? "BitVec.toInt " + dep(0) : ext(0, cw);
-        const auto b    = sign ? "BitVec.toInt " + dep(1) : ext(1, cw);
-        const auto cmp  = "(bool_to_bv1 (" + a + op + b + "))";
-        e.text          = w == 1 ? cmp : cast(cmp, w);
+        const auto op = n.op.kind == Operation::SLT || n.op.kind == Operation::ULT ? " < " : " > ";
+        const auto cw = std::max(width(0), width(1));
+        const auto a = sign ? "BitVec.toInt " + dep(0) : ext(0, cw);
+        const auto b = sign ? "BitVec.toInt " + dep(1) : ext(1, cw);
+        const auto cmp = "(bool_to_bv1 (" + a + op + b + "))";
+        e.text = w == 1 ? cmp : cast(cmp, w);
       }
       break;
     case Operation::SHL: {
@@ -165,8 +164,8 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
     }
     case Operation::SRA:
       if (arity(2)) {
-        e.text = std::string("((") + (w > width(0) ? "bv_sext" : "bv_zext") + " (sem_sra " + ext(0, width(0)) + " " + dep(1)
-                 + ")) : BitVec " + std::to_string(w) + ")";
+        e.text = std::string("((") + (w > width(0) ? "bv_sext" : "bv_zext") + " (sem_sra " + ext(0, width(0)) + " " + dep(1) + ")) : BitVec "
+                 + std::to_string(w) + ")";
       }
       break;
     case Operation::MuxBool:
@@ -196,8 +195,7 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
         if (legacy_sext_natural(c, n)) {
           e.text = "((bv_sext " + dep(0) + ") : BitVec " + std::to_string(w) + ")";
         } else {
-          e.text = "((bv_sext (BitVec.ofNat (BitVec.toNat " + dep(1) + ") (BitVec.toNat " + dep(0) + "))) : BitVec "
-                   + std::to_string(w) + ")";
+          e.text = "((bv_sext (BitVec.ofNat (BitVec.toNat " + dep(1) + ") (BitVec.toNat " + dep(0) + "))) : BitVec " + std::to_string(w) + ")";
         }
       }
       break;
@@ -211,30 +209,23 @@ FastExpr lower_fast_expr(const CertificateIR& c, const CertNode& n, bool mux_as_
         e.text = "(sem_set_mask " + ext(0, w) + " " + dep(1) + " " + dep(2) + ")";
       }
       break;
-    case Operation::MemRead:
-      e.text = sel("bitvec_nonzero " + dep(2), "bitvec_nonzero " + dep(2), "mem_read " + dep(0) + " " + dep(1), lit_zero(w));
-      break;
+    case Operation::MemRead : e.text = sel("bitvec_nonzero " + dep(2), "bitvec_nonzero " + dep(2), "mem_read " + dep(0) + " " + dep(1), lit_zero(w)); break;
     case Operation::MemWrite:
     case Operation::MemWriteBE:
       e.type = "(BitVec " + std::to_string(address_width(c, n.deps.at(0))) + " -> BitVec " + std::to_string(w) + ")";
       if (n.op.kind == Operation::MemWrite) {
-        e.text = sel("bitvec_nonzero " + dep(3), "bitvec_nonzero " + dep(3), "mem_write " + dep(0) + " " + dep(1) + " " + dep(2),
-                     dep(0));
+        e.text = sel("bitvec_nonzero " + dep(3), "bitvec_nonzero " + dep(3), "mem_write " + dep(0) + " " + dep(1) + " " + dep(2), dep(0));
       } else {
         e.text = sel("bitvec_nonzero " + dep(3), "bitvec_nonzero " + dep(3),
-                     "mem_write_be " + dep(0) + " " + dep(1) + " " + dep(2) + " " + dep(3) + " " + std::to_string(n.op.parameter),
-                     dep(0));
+                     "mem_write_be " + dep(0) + " " + dep(1) + " " + dep(2) + " " + dep(3) + " " + std::to_string(n.op.parameter), dep(0));
       }
       break;
     case Operation::MemLoad:
       // A whole-array load (decision #2; Translation/WholeArray.lean).
       e.type = "(BitVec " + std::to_string(address_width(c, n.deps.at(0))) + " -> BitVec " + std::to_string(w) + ")";
-      e.text = sel("bitvec_nonzero " + dep(2), "bitvec_nonzero " + dep(2),
-                   "mem_load " + dep(0) + " " + dep(1) + " " + std::to_string(n.op.parameter), dep(0));
+      e.text = sel("bitvec_nonzero " + dep(2), "bitvec_nonzero " + dep(2), "mem_load " + dep(0) + " " + dep(1) + " " + std::to_string(n.op.parameter), dep(0));
       break;
-    case Operation::MemToBus:
-      e.text = "(mem_to_bus " + dep(0) + " " + std::to_string(n.op.parameter) + " " + std::to_string(w) + ")";
-      break;
+    case Operation::MemToBus: e.text = "(mem_to_bus " + dep(0) + " " + std::to_string(n.op.parameter) + " " + std::to_string(w) + ")"; break;
   }
   return e;
 }
@@ -245,10 +236,10 @@ std::string render_fast_expr(const FastExpr& e, const CertNode& n, const std::fu
       out += e.text[i++];
       continue;
     }
-    const auto end  = e.text.find('@', i + 1);
-    const auto dep  = std::stoul(e.text.substr(i + 1, end - i - 1));
-    out            += ref(n.deps.at(dep));
-    i               = end + 1;
+    const auto end = e.text.find('@', i + 1);
+    const auto dep = std::stoul(e.text.substr(i + 1, end - i - 1));
+    out += ref(n.deps.at(dep));
+    i = end + 1;
   }
   return out;
 }
@@ -273,8 +264,7 @@ std::string legacy_source_leaf(const CertificateIR& c, const LegacyNames& n, con
         }
         values += lean_integer(s.rom_contents[i]);
       }
-      return "fun a : BitVec " + std::to_string(s.addr_w) + " => BitVec.ofInt " + std::to_string(s.width) + " ((" + values
-             + "] : Array Int)[a.toNat]?.getD 0)";
+      return "fun a : BitVec " + std::to_string(s.addr_w) + " => BitVec.ofInt " + std::to_string(s.width) + " ((" + values + "] : Array Int)[a.toNat]?.getD 0)";
     }
   }
   throw std::invalid_argument("unknown certificate source");
@@ -284,11 +274,10 @@ std::string legacy_value_wrap(const LegacyNames& n, std::string value, bool memo
 }
 std::string legacy_source_value(const CertificateIR& c, const LegacyNames& n, const Source& s) {
   const bool memory = s.kind == SourceKind::MemImage || s.kind == SourceKind::RomConst;
-  const auto leaf   = legacy_source_leaf(c, n, s);
-  const auto inner  = memory ? "memenc (" + leaf + ")"
-                      : s.kind == SourceKind::Const
-                          ? "mk_bv " + std::to_string(s.width) + " (" + lean_integer(s.const_int) + ")"
-                          : "mk_bv " + std::to_string(s.width) + " (Int.ofNat (BitVec.toNat (" + leaf + ")))";
+  const auto leaf = legacy_source_leaf(c, n, s);
+  const auto inner = memory                        ? "memenc (" + leaf + ")"
+                     : s.kind == SourceKind::Const ? "mk_bv " + std::to_string(s.width) + " (" + lean_integer(s.const_int) + ")"
+                                                   : "mk_bv " + std::to_string(s.width) + " (Int.ofNat (BitVec.toNat (" + leaf + ")))";
   return legacy_value_wrap(n, inner, memory);
 }
 std::string legacy_fast_ref(const CertificateIR& c, const LegacyNames& n, uint32_t id, bool bridge) {
@@ -309,8 +298,7 @@ std::vector<std::optional<uint32_t>> legacy_output_ids(const DesignScan& d, cons
   }
   return ids;
 }
-std::string legacy_memory_next(const MemoryDriver& m, const LegacyNames& n, const std::function<std::string(uint32_t)>& img,
-                               const std::string& stored) {
+std::string legacy_memory_next(const MemoryDriver& m, const LegacyNames& n, const std::function<std::string(uint32_t)>& img, const std::string& stored) {
   if (n.edges.empty()) {
     return img(m.next_img);
   }
@@ -352,7 +340,7 @@ static std::set<uint32_t> let_refs(std::string_view text) {
   std::set<uint32_t> ids;
   for (size_t p = text.find("n_"); p != std::string_view::npos; p = text.find("n_", p + 2)) {
     const bool word_start = p == 0 || !(std::isalnum(static_cast<unsigned char>(text[p - 1])) || text[p - 1] == '_');
-    size_t     q          = p + 2;
+    size_t q = p + 2;
     while (q < text.size() && std::isdigit(static_cast<unsigned char>(text[q]))) {
       ++q;
     }
@@ -370,7 +358,7 @@ static std::set<uint32_t> let_refs(std::string_view text) {
 constexpr size_t kLegacyLetsPerPart = 2000;
 
 void emit_legacy_fast_model(const DesignScan& d, const CertificateIR& c, const LegacyNames& n, bool bridge, std::ostream& os) {
-  auto                  ref = [&](uint32_t id) { return legacy_fast_ref(c, n, id, bridge); };
+  auto ref = [&](uint32_t id) { return legacy_fast_ref(c, n, id, bridge); };
   std::vector<FastExpr> exprs;  // the let chain's expressions, lowered once for `_comb` and `_next`
   if (!bridge) {
     for (const auto& node : c.nodes) {
@@ -378,16 +366,14 @@ void emit_legacy_fast_model(const DesignScan& d, const CertificateIR& c, const L
     }
   }
   auto let_line = [&](size_t k) {
-    return "  let n_" + std::to_string(c.nodes[k].id) + " : " + exprs[k].type + " := " + render_fast_expr(exprs[k], c.nodes[k], ref)
-           + '\n';
+    return "  let n_" + std::to_string(c.nodes[k].id) + " : " + exprs[k].type + " := " + render_fast_expr(exprs[k], c.nodes[k], ref) + '\n';
   };
   // One function of the fast model: `def <name> <params> : <ret> :=`, the node lets, then `tail` (the
   // result, and for `_next` the state lets before it). Up to kLegacyLetsPerPart nodes it is one let chain.
   // A longer chain is cut into parts `<name>_p<k>`: each part is its own `@[noinline]` function that takes
   // `params` plus the values of earlier parts that it or a later part still reads, computes its lets, and
   // calls the next part; the last part ends with `tail`. Same values; only where the lets live changes.
-  auto emit_def = [&](const std::string& name, const std::string& params, const std::string& args, const std::string& ret,
-                      const std::string& tail) {
+  auto emit_def = [&](const std::string& name, const std::string& params, const std::string& args, const std::string& ret, const std::string& tail) {
     if (bridge || c.nodes.size() <= kLegacyLetsPerPart) {
       os << "def " << name << " " << params << " : " << ret << " :=\n";
       for (size_t k = 0; !bridge && k < c.nodes.size(); ++k) {
@@ -399,7 +385,7 @@ void emit_legacy_fast_model(const DesignScan& d, const CertificateIR& c, const L
     const size_t parts = (c.nodes.size() + kLegacyLetsPerPart - 1) / kLegacyLetsPerPart;
     // live_in[p]: the node values defined before part p that part p, a later part or the tail reads.
     std::vector<std::set<uint32_t>> live_in(parts);
-    std::set<uint32_t>              needed = let_refs(tail);
+    std::set<uint32_t> needed = let_refs(tail);
     for (size_t p = parts; p-- > 0;) {
       const size_t lo = p * kLegacyLetsPerPart;
       const size_t hi = std::min(lo + kLegacyLetsPerPart, c.nodes.size());
@@ -451,12 +437,11 @@ void emit_legacy_fast_model(const DesignScan& d, const CertificateIR& c, const L
   if (bridge) {
     for (const auto& node : c.nodes) {
       const auto expr = lower_fast_expr(c, node);
-      os << "def " << n.base << "_fv" << node.id << " " << n.parameters() << " : " << expr.type << " :=\n  "
-         << render_fast_expr(expr, node, ref) << '\n';
+      os << "def " << n.base << "_fv" << node.id << " " << n.parameters() << " : " << expr.type << " :=\n  " << render_fast_expr(expr, node, ref) << '\n';
     }
     os << '\n';
   }
-  const auto         outputs = legacy_output_ids(d, c);
+  const auto outputs = legacy_output_ids(d, c);
   std::ostringstream comb;
   comb << "  { ";
   if (outputs.empty()) {
@@ -473,28 +458,27 @@ void emit_legacy_fast_model(const DesignScan& d, const CertificateIR& c, const L
   if (!n.sequential) {
     return;
   }
-  std::ostringstream       next;  // the state lets and the record, after the node lets
+  std::ostringstream next;  // the state lets and the record, after the node lets
   std::vector<std::string> fields;
   for (const auto& f : c.flops) {
     const auto field = n.flop_field(f);
     fields.push_back(field);
-    const auto reset  = f.reset_pin ? reset_predicate("(bitvec_nonzero " + ref(*f.reset_pin) + ")", f.reset_active_low) : "false";
+    const auto reset = f.reset_pin ? reset_predicate("(bitvec_nonzero " + ref(*f.reset_pin) + ")", f.reset_active_low) : "false";
     const auto enable = f.enable ? "(bitvec_nonzero " + ref(*f.enable) + ")" : "true";
-    const auto value  = lit_bv(f.width, lean_integer(f.reset_value));
-    const auto din    = cast(ref(f.din), f.width);
-    auto       value_next = "flop_next " + reset + " " + value + " " + enable + " " + din + " s." + field;
+    const auto value = lit_bv(f.width, lean_integer(f.reset_value));
+    const auto din = cast(ref(f.din), f.width);
+    auto value_next = "flop_next " + reset + " " + value + " " + enable + " " + din + " s." + field;
     if (!n.edges.empty()) {
       // Off its domain's edge a flop holds; an asynchronous reset still acts.
       const auto quiet = f.async_reset ? "flop_next " + reset + " " + value + " false " + din + " s." + field : "s." + field;
-      value_next       = "if e." + n.edges.at(f.clock) + " then " + value_next + " else " + quiet;
+      value_next = "if e." + n.edges.at(f.clock) + " then " + value_next + " else " + quiet;
     }
     next << "  let new_" << field << " : BitVec " << f.width << " := " << value_next << '\n';
   }
   for (const auto& m : c.memories) {
     const auto field = n.memories.at(m.origin);
     fields.push_back(field);
-    next << "  let new_" << field << " : (BitVec " << m.addr_w << " -> BitVec " << m.data_w
-         << ") := " << legacy_memory_next(m, n, ref, "s." + field) << '\n';
+    next << "  let new_" << field << " : (BitVec " << m.addr_w << " -> BitVec " << m.data_w << ") := " << legacy_memory_next(m, n, ref, "s." + field) << '\n';
   }
   // A memory nothing reads has no certificate driver (the scan never reaches
   // its write cone) but still has a state field: it holds, unobservably.
@@ -520,7 +504,7 @@ void emit_legacy_fast_model(const DesignScan& d, const CertificateIR& c, const L
   }
   next << " }\n";
   emit_def(n.base + "_next", n.edge_parameter() + n.parameters(), n.edge_argument() + n.arguments(), n.base + "_state", next.str());
-  os << "def " << n.base << "_step " << n.edge_parameter() << n.parameters() << " : " << n.base << "_state × " << n.base
-     << "_out :=\n  (" << n.base << "_next " << n.edge_argument() << "i s, " << n.base << "_comb i s)\n\n";
+  os << "def " << n.base << "_step " << n.edge_parameter() << n.parameters() << " : " << n.base << "_state × " << n.base << "_out :=\n  (" << n.base << "_next "
+     << n.edge_argument() << "i s, " << n.base << "_comb i s)\n\n";
 }
 }  // namespace lean_export

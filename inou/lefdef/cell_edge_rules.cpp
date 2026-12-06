@@ -10,7 +10,7 @@ namespace livehd::physical {
 namespace {
 class Edge_tokens {
   std::vector<std::string> words_;
-  size_t                   pos_ = 0;
+  size_t pos_ = 0;
 
 public:
   explicit Edge_tokens(const std::string& text) : words_(lef58_tokens(text)) {}
@@ -34,10 +34,10 @@ public:
     return words_[pos_++];
   }
   double number() {
-    const auto   token = word();
-    const char*  begin = token.c_str();
-    char*        end   = nullptr;
-    const double n     = std::strtod(begin, &end);
+    const auto token = word();
+    const char* begin = token.c_str();
+    char* end = nullptr;
+    const double n = std::strtod(begin, &end);
     if (end == begin || *end != '\0' || !std::isfinite(n) || n < 0) {
       throw std::invalid_argument("invalid value " + token);
     }
@@ -52,7 +52,7 @@ double cell_row_height(const Technology& tech, const Macro& m, int64_t dbu) {
     throw std::invalid_argument("CELLROW or HALFROW needs the SITE of the master");
   }
   const double total = exact_units(m.height, dbu);
-  double       best  = exact_units(own->second.height, dbu);
+  double best = exact_units(own->second.height, dbu);
   for (const auto& [name, site] : tech.sites) {
     std::string klass = site.klass;
     std::ranges::transform(klass, klass.begin(), [](unsigned char c) { return std::toupper(c); });
@@ -60,7 +60,7 @@ double cell_row_height(const Technology& tech, const Macro& m, int64_t dbu) {
       continue;
     }
     const double height = exact_units(site.height, dbu);
-    const double rows   = total / height;
+    const double rows = total / height;
     if (height < best && rows >= 1 && rows == std::floor(rows)) {
       best = height;
     }
@@ -73,7 +73,7 @@ Cell_edge_rules::Cell_edge_rules(const Technology& tech, int64_t dbu) {
   if (table == tech.library_rules.end()) {
     return;
   }
-  std::map<std::string, size_t>                           types;
+  std::map<std::string, size_t> types;
   std::vector<std::tuple<std::string, std::string, Rule>> entries;
   try {
     for (const auto& text : table->second) {
@@ -91,7 +91,7 @@ Cell_edge_rules::Cell_edge_rules(const Technology& tech, int64_t dbu) {
           in.take("EXCEPTNONFILLERINBETWEEN");
           in.take("OPTIONAL");
           in.take("SOFT");
-          const bool exact    = in.take("EXACT");
+          const bool exact = in.take("EXACT");
           const auto distance = exact_units(in.number(), dbu);
           entries.emplace_back(a, b, Rule{distance, exact, abutted});
           reach_ = std::max(reach_, distance);
@@ -119,20 +119,19 @@ Cell_edge_rules::Cell_edge_rules(const Technology& tech, int64_t dbu) {
     if (!m.has_size || m.klass == "CORE SPACER" || m.virtual_proxy) {
       continue;
     }
-    if (default_type == types.end()
-        && std::ranges::none_of(m.properties, [](const auto& p) { return p.name == "LEF58_EDGETYPE"; })) {
+    if (default_type == types.end() && std::ranges::none_of(m.properties, [](const auto& p) { return p.name == "LEF58_EDGETYPE"; })) {
       continue;
     }
     try {
       Master master{double(exact_units(m.width, dbu)), double(exact_units(m.height, dbu)), {}};
       using Spans = std::vector<std::pair<double, double>>;
       std::map<std::string, Spans> covered;
-      const auto                   emit = [&](const std::string& side, std::optional<size_t> type, double lo, double hi) {
+      const auto emit = [&](const std::string& side, std::optional<size_t> type, double lo, double hi) {
         if (!type || lo >= hi) {
           return;
         }
         const double x = side == "RIGHT" ? master.width : 0, y = side == "TOP" ? master.height : 0;
-        const Rect   segment = side == "LEFT" || side == "RIGHT" ? Rect{x, lo, x, hi} : Rect{lo, y, hi, y};
+        const Rect segment = side == "LEFT" || side == "RIGHT" ? Rect{x, lo, x, hi} : Rect{lo, y, hi, y};
         master.edges.push_back({*type, segment});
       };
       for (const auto& property : m.properties) {
@@ -148,7 +147,7 @@ Cell_edge_rules::Cell_edge_rules(const Technology& tech, int64_t dbu) {
             throw std::invalid_argument("invalid side " + side);
           }
           const double limit = vertical ? master.height : master.width;
-          double       lo = 0, hi = limit;
+          double lo = 0, hi = limit;
           if (in.take("RANGE")) {
             lo = exact_units(in.number(), dbu);
             hi = exact_units(in.number(), dbu);
@@ -160,8 +159,8 @@ Cell_edge_rules::Cell_edge_rules(const Technology& tech, int64_t dbu) {
                 throw std::invalid_argument("invalid row");
               }
               const double height = cell_row_height(tech, m, dbu) / (half ? 2. : 1.);
-              lo                  = (row - 1) * height;
-              hi                  = row * height;
+              lo = (row - 1) * height;
+              hi = row * height;
             }
           }
           in.need(";");
@@ -192,9 +191,8 @@ Cell_edge_rules::Cell_edge_rules(const Technology& tech, int64_t dbu) {
   }
 }
 bool Cell_edge_rules::conflict(const Master& ma, const Ann_place& ap, const Master& mb, const Ann_place& bp) const {
-  const auto placed = [](const Edge& edge, const Master& m, const Ann_place& p) {
-    return orient_rect(edge.segment, m.width, m.height, p.orientation).translated(p.x, p.y);
-  };
+  const auto placed
+      = [](const Edge& edge, const Master& m, const Ann_place& p) { return orient_rect(edge.segment, m.width, m.height, p.orientation).translated(p.x, p.y); };
   for (const auto& ea : ma.edges) {
     const Rect x = placed(ea, ma, ap);
     for (const auto& eb : mb.edges) {
@@ -202,7 +200,7 @@ bool Cell_edge_rules::conflict(const Master& ma, const Ann_place& ap, const Mast
       if (rules.empty()) {
         continue;
       }
-      const Rect y        = placed(eb, mb, bp);
+      const Rect y = placed(eb, mb, bp);
       const bool vertical = x.xl == x.xh;
       if (vertical != (y.xl == y.xh)) {
         continue;
@@ -226,23 +224,21 @@ bool Cell_edge_rules::conflict(const Component& a, const Ann_place& ap, const Co
   return ma != masters_.end() && mb != masters_.end() && conflict(ma->second, ap, mb->second, bp);
 }
 void Cell_edge_rules::check(const Floorplan& fp) const {
-  for_each_violation(fp, [](const Component& a, const Component& b) {
-    throw std::runtime_error("LEF58 cell edge spacing violation: " + a.name + " / " + b.name);
-  });
+  for_each_violation(fp,
+                     [](const Component& a, const Component& b) { throw std::runtime_error("LEF58 cell edge spacing violation: " + a.name + " / " + b.name); });
 }
-void Cell_edge_rules::for_each_violation(const Floorplan&                                               fp,
-                                         const std::function<void(const Component&, const Component&)>& visit) const {
+void Cell_edge_rules::for_each_violation(const Floorplan& fp, const std::function<void(const Component&, const Component&)>& visit) const {
   if (empty()) {
     return;
   }
   // DEF components supply the origin and orientation. Their footprint comes from the LEF master.
   struct Item {
     const Component* cell;
-    const Master*    master;
-    double           xl, yl, xh, yh;
+    const Master* master;
+    double xl, yl, xh, yh;
   };
   std::vector<Item> items;
-  double            widest = 0;
+  double widest = 0;
   for (const auto& c : fp.components) {
     if (c.place.status == Status::UNPLACED) {
       continue;
@@ -251,7 +247,7 @@ void Cell_edge_rules::for_each_violation(const Floorplan&                       
     if (m == masters_.end()) {
       continue;
     }
-    const bool   swap  = swaps_axes(c.place.orientation);
+    const bool swap = swaps_axes(c.place.orientation);
     const double width = swap ? m->second.height : m->second.width, height = swap ? m->second.width : m->second.height;
     items.push_back({&c, &m->second, double(c.place.x), double(c.place.y), c.place.x + width, c.place.y + height});
     widest = std::max(widest, width);
@@ -272,8 +268,7 @@ void Cell_edge_rules::for_each_violation(const Floorplan&                       
       for (size_t other = row; other + 1 < rows.size() && items[rows[other]].yl <= a.yh + reach_; ++other) {
         const auto begin = items.begin() + (other == row ? i + 1 : rows[other]), end = items.begin() + rows[other + 1];
         for (auto b = std::lower_bound(begin, end, a.xl - reach_ - widest, [](const Item& item, double x) { return item.xl < x; });
-             b != end && b->xl <= a.xh + reach_;
-             ++b) {
+             b != end && b->xl <= a.xh + reach_; ++b) {
           if (b->xh + reach_ < a.xl || !conflict(*a.master, a.cell->place, *b->master, b->cell->place)) {
             continue;
           }

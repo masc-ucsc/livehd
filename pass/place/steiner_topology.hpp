@@ -9,12 +9,12 @@
 namespace livehd::placement {
 using Steiner_location = std::pair<int64_t, int64_t>;
 struct Steiner_topology {
-  std::vector<Steiner_location>          locations;
-  std::vector<size_t>                    terminals;  // Input order, including coincident pins.
+  std::vector<Steiner_location> locations;
+  std::vector<size_t> terminals;  // Input order, including coincident pins.
   std::vector<std::pair<size_t, size_t>> edges;
 };
 // Loads FLUTE's compiled-in lookup tables once per process.
-void             initialize_flute_tables();
+void initialize_flute_tables();
 // Geometric FLUTE topology in integer DBU, before track snapping/obstacle
 // avoidance. Edges can require a bend. Does not constitute legal metal.
 // Up to 1000 distinct locations; invalid/out-of-range input throws.
@@ -29,9 +29,9 @@ Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pi
 // Buffer planning uses rounded placement coordinates and retains terminal order and duplicate pins.
 using Point = std::pair<double, double>;
 struct Steiner_tree {
-  std::vector<Point>                         points;
+  std::vector<Point> points;
   std::vector<std::pair<unsigned, unsigned>> edges;
-  std::vector<unsigned>                      terminals;
+  std::vector<unsigned> terminals;
 };
 Steiner_tree steiner_tree(const std::vector<Point>& points);
 

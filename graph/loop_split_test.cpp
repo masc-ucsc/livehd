@@ -25,9 +25,9 @@ namespace gu = livehd::graph_util;
 
 namespace {
 
-constexpr hhds::Port_id kIdx      = 1;  // loop index input
-constexpr hhds::Port_id kInv      = 2;  // invariant input
-constexpr hhds::Port_id kCarryIn  = 3;
+constexpr hhds::Port_id kIdx = 1;  // loop index input
+constexpr hhds::Port_id kInv = 2;  // invariant input
+constexpr hhds::Port_id kCarryIn = 3;
 constexpr hhds::Port_id kCarryOut = 4;
 
 // Callee body with the standard loop ABI: index, invariant, carry-in ->
@@ -44,8 +44,8 @@ std::shared_ptr<hhds::Graph> make_body(hhds::GraphLibrary& lib, const std::strin
   gio->set_bits("inv", 8);
   gio->set_bits("cin", 32);
   gio->set_bits("cout", 32);
-  auto g   = gio->create_graph();
-  auto in  = g->get_input_node();
+  auto g = gio->create_graph();
+  auto in = g->get_input_node();
   auto idx = in.create_driver_pin(kIdx);
   auto inv = in.create_driver_pin(kInv);
   auto cin = in.create_driver_pin(kCarryIn);
@@ -63,11 +63,11 @@ std::shared_ptr<hhds::Graph> make_body(hhds::GraphLibrary& lib, const std::strin
 // so the fixture is validated, not merely constructed -- the classifier is
 // exercised on the same shape the rest of the tree accepts.
 hhds::Node_class make_loop(hhds::Graph& host, const std::shared_ptr<hhds::Graph>& body, uint64_t count) {
-  auto               sub = gu::create_typed_node(host, Ntype_op::Sub);
+  auto sub = gu::create_typed_node(host, Ntype_op::Sub);
   hhds::Subnode_loop loop;
-  loop.first       = 0;
-  loop.step        = 1;
-  loop.count       = count;
+  loop.first = 0;
+  loop.step = 1;
+  loop.count = count;
   loop.index_input = kIdx;
   sub.set_subnode(body->get_io(), loop);
   auto zero = gu::create_const(host, *Dlop::create_integer(0));
@@ -79,7 +79,7 @@ hhds::Node_class make_loop(hhds::Graph& host, const std::shared_ptr<hhds::Graph>
 
 hhds::Graph* host_of(hhds::GraphLibrary& lib, const std::string& name, std::shared_ptr<hhds::Graph>& keep) {
   auto gio = lib.create_io(name);
-  keep     = gio->create_graph();
+  keep = gio->create_graph();
   return keep.get();
 }
 
@@ -87,8 +87,8 @@ hhds::Graph* host_of(hhds::GraphLibrary& lib, const std::string& name, std::shar
 
 // `acc = acc + f(idx, inv)` -- associative, NOT idempotent, so count-sensitive.
 TEST(LoopSplit, SumIsAnAssociativeNonIdempotentReduction) {
-  auto&                        lib  = livehd::Hhds_graph_library::instance("lgdb_loopsplit_sum");
-  auto                         body = make_body(lib, "b_sum", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_sum");
+  auto body = make_body(lib, "b_sum", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
     auto f = gu::create_typed_node(g, Ntype_op::Xor, 32);
     idx.connect_sink(gu::setup_sink_by_name(f, "as"));
     inv.connect_sink(gu::setup_sink_by_name(f, "as"));
@@ -98,8 +98,8 @@ TEST(LoopSplit, SumIsAnAssociativeNonIdempotentReduction) {
     return acc.create_driver_pin(0);
   });
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_sum", keep);
-  auto                         sub  = make_loop(*host, body, 8);
+  auto* host = host_of(lib, "h_sum", keep);
+  auto sub = make_loop(*host, body, 8);
 
   auto s = gu::classify_loop(sub);
   ASSERT_TRUE(s.valid);
@@ -113,8 +113,8 @@ TEST(LoopSplit, SumIsAnAssociativeNonIdempotentReduction) {
 // `acc = acc | f(idx)` -- idempotent, so a saturated value is count-INDEPENDENT.
 // This is the shape that makes two loops with different counts legitimately equal.
 TEST(LoopSplit, OrIsAnIdempotentReduction) {
-  auto&                        lib  = livehd::Hhds_graph_library::instance("lgdb_loopsplit_or");
-  auto                         body = make_body(lib, "b_or", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_or");
+  auto body = make_body(lib, "b_or", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
     (void)inv;
     auto acc = gu::create_typed_node(g, Ntype_op::Or, 32);
     carry.connect_sink(gu::setup_sink_by_name(acc, "as"));
@@ -122,8 +122,8 @@ TEST(LoopSplit, OrIsAnIdempotentReduction) {
     return acc.create_driver_pin(0);
   });
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_or", keep);
-  auto                         sub  = make_loop(*host, body, 8);
+  auto* host = host_of(lib, "h_or", keep);
+  auto sub = make_loop(*host, body, 8);
 
   auto s = gu::classify_loop(sub);
   ASSERT_TRUE(s.valid);
@@ -135,8 +135,8 @@ TEST(LoopSplit, OrIsAnIdempotentReduction) {
 // `acc = set_mask(acc, mask(idx), value)` -- the per-lane write. Parallel SHAPE,
 // but overlap is a value question, so it must be flagged for the consumer.
 TEST(LoopSplit, PerLaneSliceWriteIsParallelButNeedsADisjointnessProof) {
-  auto&                        lib  = livehd::Hhds_graph_library::instance("lgdb_loopsplit_slice");
-  auto                         body = make_body(lib, "b_slice", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_slice");
+  auto body = make_body(lib, "b_slice", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
     auto sm = gu::create_typed_node(g, Ntype_op::Set_mask, 32);
     carry.connect_sink(gu::setup_sink_by_name(sm, "a"));
     idx.connect_sink(gu::setup_sink_by_name(sm, "lo"));
@@ -148,15 +148,14 @@ TEST(LoopSplit, PerLaneSliceWriteIsParallelButNeedsADisjointnessProof) {
     return sm.create_driver_pin(0);
   });
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_slice", keep);
-  auto                         sub  = make_loop(*host, body, 8);
+  auto* host = host_of(lib, "h_slice", keep);
+  auto sub = make_loop(*host, body, 8);
 
   auto s = gu::classify_loop(sub);
   ASSERT_TRUE(s.valid);
   ASSERT_EQ(s.carries.size(), 1u);
   EXPECT_EQ(s.carries[0].kind, gu::Carry_kind::disjoint_slice);
-  EXPECT_TRUE(s.carries[0].needs_disjoint_proof)
-      << "whether two lanes overlap depends on mask VALUES; the structure alone cannot settle it";
+  EXPECT_TRUE(s.carries[0].needs_disjoint_proof) << "whether two lanes overlap depends on mask VALUES; the structure alone cannot settle it";
   EXPECT_TRUE(s.fully_parallel());
 }
 
@@ -164,8 +163,8 @@ TEST(LoopSplit, PerLaneSliceWriteIsParallelButNeedsADisjointnessProof) {
 // writes depends on what earlier lanes wrote. That is a real recurrence and must
 // NOT be called parallel.
 TEST(LoopSplit, SliceWriteWithACarryDependentMaskIsInduction) {
-  auto&                        lib  = livehd::Hhds_graph_library::instance("lgdb_loopsplit_badslice");
-  auto                         body = make_body(lib, "b_badslice", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_badslice");
+  auto body = make_body(lib, "b_badslice", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
     auto pos = gu::create_typed_node(g, Ntype_op::Xor, 32);
     idx.connect_sink(gu::setup_sink_by_name(pos, "as"));
     carry.connect_sink(gu::setup_sink_by_name(pos, "as"));  // <- position uses the carry
@@ -180,8 +179,8 @@ TEST(LoopSplit, SliceWriteWithACarryDependentMaskIsInduction) {
     return sm.create_driver_pin(0);
   });
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_badslice", keep);
-  auto                         sub  = make_loop(*host, body, 8);
+  auto* host = host_of(lib, "h_badslice", keep);
+  auto sub = make_loop(*host, body, 8);
 
   auto s = gu::classify_loop(sub);
   ASSERT_TRUE(s.valid);
@@ -194,8 +193,8 @@ TEST(LoopSplit, SliceWriteWithACarryDependentMaskIsInduction) {
 // NEGATIVE: `acc = (acc ^ inv) + idx` -- associative head, but the non-carry
 // operand USES the carry, so it is not `op(acc, X)` with X carry-free.
 TEST(LoopSplit, ReductionWhoseOtherOperandUsesTheCarryIsInduction) {
-  auto&                        lib  = livehd::Hhds_graph_library::instance("lgdb_loopsplit_badred");
-  auto                         body = make_body(lib, "b_badred", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_badred");
+  auto body = make_body(lib, "b_badred", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
     auto mixed = gu::create_typed_node(g, Ntype_op::Xor, 32);
     carry.connect_sink(gu::setup_sink_by_name(mixed, "as"));
     inv.connect_sink(gu::setup_sink_by_name(mixed, "as"));
@@ -205,21 +204,20 @@ TEST(LoopSplit, ReductionWhoseOtherOperandUsesTheCarryIsInduction) {
     return acc.create_driver_pin(0);
   });
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_badred", keep);
-  auto                         sub  = make_loop(*host, body, 8);
+  auto* host = host_of(lib, "h_badred", keep);
+  auto sub = make_loop(*host, body, 8);
 
   auto s = gu::classify_loop(sub);
   ASSERT_TRUE(s.valid);
   ASSERT_EQ(s.carries.size(), 1u);
-  ASSERT_EQ(s.carries[0].kind, gu::Carry_kind::induction)
-      << "op(f(acc), X) is not op(acc, X); folding it as a reduction would be wrong";
+  ASSERT_EQ(s.carries[0].kind, gu::Carry_kind::induction) << "op(f(acc), X) is not op(acc, X); folding it as a reduction would be wrong";
 }
 
 // NEGATIVE: `acc = inv - acc` -- the head is a Sum, but the carry lands on the
 // SUBTRACTING sink (`bs`). That recurrence alternates; it is not a fold.
 TEST(LoopSplit, CarryOnTheSubtractingSinkIsNotAReduction) {
-  auto&                        lib  = livehd::Hhds_graph_library::instance("lgdb_loopsplit_bs");
-  auto                         body = make_body(lib, "b_bs", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_bs");
+  auto body = make_body(lib, "b_bs", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
     (void)idx;
     auto acc = gu::create_typed_node(g, Ntype_op::Sum, 32);
     inv.connect_sink(gu::setup_sink_by_name(acc, "as"));
@@ -227,8 +225,8 @@ TEST(LoopSplit, CarryOnTheSubtractingSinkIsNotAReduction) {
     return acc.create_driver_pin(0);
   });
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_bs", keep);
-  auto                         sub  = make_loop(*host, body, 8);
+  auto* host = host_of(lib, "h_bs", keep);
+  auto sub = make_loop(*host, body, 8);
 
   auto s = gu::classify_loop(sub);
   ASSERT_TRUE(s.valid);
@@ -241,8 +239,8 @@ TEST(LoopSplit, CarryOnTheSubtractingSinkIsNotAReduction) {
 // writes the same slice, so the result is the LAST lane's value -- an ordered
 // dependence, not a per-lane slice.
 TEST(LoopSplit, ConstantMaskIsNotAPerLaneSlice) {
-  auto&                        lib  = livehd::Hhds_graph_library::instance("lgdb_loopsplit_constmask");
-  auto                         body = make_body(lib, "b_constmask", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_constmask");
+  auto body = make_body(lib, "b_constmask", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
     (void)idx;
     auto sm = gu::create_typed_node(g, Ntype_op::Set_mask, 32);
     carry.connect_sink(gu::setup_sink_by_name(sm, "a"));
@@ -251,8 +249,8 @@ TEST(LoopSplit, ConstantMaskIsNotAPerLaneSlice) {
     return sm.create_driver_pin(0);
   });
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_constmask", keep);
-  auto                         sub  = make_loop(*host, body, 8);
+  auto* host = host_of(lib, "h_constmask", keep);
+  auto sub = make_loop(*host, body, 8);
 
   auto s = gu::classify_loop(sub);
   ASSERT_TRUE(s.valid);
@@ -263,8 +261,8 @@ TEST(LoopSplit, ConstantMaskIsNotAPerLaneSlice) {
 // A reduction is a recurrence too: a loop whose only carry is `sum += x` has no
 // induction NODES, but it is not parallel.
 TEST(LoopSplit, AReductionLoopIsNotFullyParallel) {
-  auto&                        lib  = livehd::Hhds_graph_library::instance("lgdb_loopsplit_redpar");
-  auto                         body = make_body(lib, "b_redpar", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_redpar");
+  auto body = make_body(lib, "b_redpar", [](hhds::Graph& g, auto idx, auto inv, auto carry) {
     (void)idx;
     auto acc = gu::create_typed_node(g, Ntype_op::Sum, 32);
     carry.connect_sink(gu::setup_sink_by_name(acc, "as"));
@@ -272,8 +270,8 @@ TEST(LoopSplit, AReductionLoopIsNotFullyParallel) {
     return acc.create_driver_pin(0);
   });
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_redpar", keep);
-  auto                         sub  = make_loop(*host, body, 8);
+  auto* host = host_of(lib, "h_redpar", keep);
+  auto sub = make_loop(*host, body, 8);
 
   auto s = gu::classify_loop(sub);
   ASSERT_TRUE(s.valid);
@@ -284,9 +282,9 @@ TEST(LoopSplit, AReductionLoopIsNotFullyParallel) {
 // A non-loop Sub, and a body-less black box, must both classify as `invalid`
 // rather than being mistaken for a fully-parallel loop.
 TEST(LoopSplit, NonLoopSubsAreNotClassified) {
-  auto&                        lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_nonloop");
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_loopsplit_nonloop");
   std::shared_ptr<hhds::Graph> keep;
-  auto*                        host = host_of(lib, "h_nonloop", keep);
+  auto* host = host_of(lib, "h_nonloop", keep);
 
   auto plain = gu::create_typed_node(*host, Ntype_op::Sub);
   EXPECT_FALSE(gu::classify_loop(plain).valid);

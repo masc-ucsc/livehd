@@ -49,8 +49,8 @@ uint32_t dcert_opcode(const Op& op);
 // why the round trip survives -- NOT because the slot is canonical in general.
 std::string dcert_oparg(const Op& op);
 
-void        render_dcert(const CertificateIR& certificate, std::ostream& os);
+void render_dcert(const CertificateIR& certificate, std::ostream& os);
 std::string render_dcert(const CertificateIR& certificate);
-void        write_dcert(const CertificateIR& certificate, const std::string& path);
+void write_dcert(const CertificateIR& certificate, const std::string& path);
 
 }  // namespace lean_export

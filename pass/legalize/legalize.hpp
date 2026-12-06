@@ -112,8 +112,7 @@ namespace livehd::legalize {
 
 // The same over a whole design. Called by legalize_design; exposed so a pass
 // under suspicion can re-run it at its own boundary.
-[[nodiscard]] int verify_design_single_driver_sinks(const std::vector<std::shared_ptr<hhds::Graph>>& graphs,
-                                                    std::string_view                                 who);
+[[nodiscard]] int verify_design_single_driver_sinks(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, std::string_view who);
 
 // Record `g`'s structure. Call once, on the rebuild's output.
 void freeze(hhds::Graph* g);
@@ -168,16 +167,15 @@ struct Split_state {
   // Callee bodies whose loop was split. Splitting deleted the only instance a
   // body had in its host, so it may now be unreferenced; legalize_design
   // sweeps those, a direct caller owns that decision.
-  std::vector<hhds::Gid>                                                                                split_bodies;
+  std::vector<hhds::Gid> split_bodies;
   // Half bodies created (the caller must surface them to whatever enumerates
   // the design -- var.graphs, the cache, the emits -- or a host instantiates
   // modules nobody writes).
-  std::vector<std::shared_ptr<hhds::Graph>>                                                             added;
+  std::vector<std::shared_ptr<hhds::Graph>> added;
   // Stale same-named defs dropped from the library while creating a half.
-  std::vector<std::shared_ptr<hhds::Graph>>                                                             removed;
+  std::vector<std::shared_ptr<hhds::Graph>> removed;
   // (body gid, first suffix) -> its two halves, one pair per split kind per run.
-  absl::flat_hash_map<std::pair<hhds::Gid, std::string>, std::pair<std::shared_ptr<hhds::Graph>, std::shared_ptr<hhds::Graph>>>
-      halves;
+  absl::flat_hash_map<std::pair<hhds::Gid, std::string>, std::pair<std::shared_ptr<hhds::Graph>, std::shared_ptr<hhds::Graph>>> halves;
 };
 
 // Split the rolled loop instance `sub` (in `host`) so a combinational ring
@@ -186,8 +184,8 @@ struct Split_state {
 // (`<body>__free`), both over the original domain -- never unrolled. false
 // when no such partition exists (every carry reads the ring) or the halves
 // would share logic.
-bool split_loop_by_ring(hhds::Graph* host, hhds::GraphLibrary& lib, const hhds::Node_class& sub,
-                        const absl::flat_hash_set<hhds::Port_id>& ring_inputs, Split_state* state);
+bool split_loop_by_ring(hhds::Graph* host, hhds::GraphLibrary& lib, const hhds::Node_class& sub, const absl::flat_hash_set<hhds::Port_id>& ring_inputs,
+                        Split_state* state);
 
 // Split every eligible compact loop of `host`. Returns the number split. With
 // `state == nullptr` a local state is used (halves are still deduplicated
@@ -212,8 +210,8 @@ struct Legalize_result {
 //
 // Semantically a no-op: the split is proven equivalent to the unsplit loop
 // (pass/legalize/tests), and nothing else here changes behavior.
-Legalize_result legalize_design(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, bool freeze_graphs = true,
-                                bool defer_inlined_loops = false, const std::vector<std::shared_ptr<hhds::Graph>>& roots = {});
+Legalize_result legalize_design(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, bool freeze_graphs = true, bool defer_inlined_loops = false,
+                                const std::vector<std::shared_ptr<hhds::Graph>>& roots = {});
 
 // The end of the compile pipeline: re-check one driver per sink pin on the
 // settled design (the passes after legalize may rewire), and FREEZE every def

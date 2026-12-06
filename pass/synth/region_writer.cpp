@@ -31,8 +31,8 @@ namespace {
 void bypass_setmask_bit_reads(hhds::Graph* g) {
   struct Rewrite {
     hhds::Node_class node;
-    hhds::Pin_class  source;
-    int64_t          bit;
+    hhds::Pin_class source;
+    int64_t bit;
   };
   std::vector<Rewrite> rewrites;
 
@@ -51,16 +51,16 @@ void bypass_setmask_bit_reads(hhds::Graph* g) {
     }
 
     absl::flat_hash_set<hhds::Class_index> visited;
-    bool                                   resolved = false;
+    bool resolved = false;
     while (!source.is_const() && gu::type_op_of(source.get_master_node()) == Ntype_op::Set_mask) {
       auto writer = source.get_master_node();
       if (!visited.insert(writer.get_class_index()).second) {
         resolved = false;
         break;
       }
-      const auto mask  = livehd::graph_util::bit_range(writer);
-      auto       base  = gu::get_driver_of_sink_name(writer, "a");
-      auto       value = gu::get_driver_of_sink_name(writer, "value");
+      const auto mask = livehd::graph_util::bit_range(writer);
+      auto base = gu::get_driver_of_sink_name(writer, "a");
+      auto value = gu::get_driver_of_sink_name(writer, "value");
       if (!mask.has_value() || base.is_invalid() || value.is_invalid()) {
         resolved = false;
         break;
@@ -71,10 +71,10 @@ void bypass_setmask_bit_reads(hhds::Graph* g) {
         break;
       }
       const auto [begin, end] = *window;
-      resolved                = true;
+      resolved = true;
       if (bit >= begin && bit < end) {
-        source  = value;
-        bit    -= begin;
+        source = value;
+        bit -= begin;
         break;
       }
       source = base;
@@ -106,33 +106,32 @@ void bypass_setmask_bit_reads(hhds::Graph* g) {
 }
 }  // namespace
 
-bool Region_writer::write(const livehd::partition::Region_body& rb, const Region_blast& blast, const Cell_netlist& mapped,
-                          const Cell_library& lib, const Registers& registers, Counts& counts,
-                          const std::function<void(std::string_view)>& trace_stage) {
+bool Region_writer::write(const livehd::partition::Region_body& rb, const Region_blast& blast, const Cell_netlist& mapped, const Cell_library& lib,
+                          const Registers& registers, Counts& counts, const std::function<void(std::string_view)>& trace_stage) {
   if (blast.logical_state) {
     diag::err("pass.synth", "logical-state-writer", "unsupported")
         .msg("region '{}' requires a logical-state writer preserving clock and asynchronous control outputs", rb.module_name)
         .emit();
     return false;
   }
-  const auto&                                 outputs              = blast.lnet.outputs();
-  const auto&                                 flops                = blast.flops;
-  const auto&                                 bboxes               = blast.bboxes;
-  const auto&                                 native_comb_logic    = blast.native_comb_logic;
-  const auto&                                 region_in_name       = blast.region_in_name;
-  const auto&                                 pi_order             = blast.pi_order;
-  const auto&                                 all_pi_order         = blast.all_pi_order;
-  const auto&                                 bbox_pi              = blast.bbox_pi;
-  const auto&                                 po_order             = blast.po_order;
-  const auto&                                 bbox_po              = blast.bbox_po;
-  const auto&                                 direct_native_output = blast.direct_native_output;
-  const bool                                  has_dummy_po         = blast.has_dummy_po;
-  const bool                                  map_register         = registers.map;
-  const auto&                                 dff                  = *registers.cell;
-  const auto&                                 dff_ladder           = *registers.ladder;
+  const auto& outputs = blast.lnet.outputs();
+  const auto& flops = blast.flops;
+  const auto& bboxes = blast.bboxes;
+  const auto& native_comb_logic = blast.native_comb_logic;
+  const auto& region_in_name = blast.region_in_name;
+  const auto& pi_order = blast.pi_order;
+  const auto& all_pi_order = blast.all_pi_order;
+  const auto& bbox_pi = blast.bbox_pi;
+  const auto& po_order = blast.po_order;
+  const auto& bbox_po = blast.bbox_po;
+  const auto& direct_native_output = blast.direct_native_output;
+  const bool has_dummy_po = blast.has_dummy_po;
+  const bool map_register = registers.map;
+  const auto& dff = *registers.cell;
+  const auto& dff_ladder = *registers.ladder;
   static const std::vector<liberty::Dff_cell> kNoCells;
   // The asynchronous clear (false) / preset (true) cell ladders.
-  auto                                        areset_ladder = [&](bool v) -> const std::vector<liberty::Dff_cell>& {
+  auto areset_ladder = [&](bool v) -> const std::vector<liberty::Dff_cell>& {
     const auto* l = v ? registers.areset1 : registers.areset0;
     return l != nullptr ? *l : kNoCells;
   };
@@ -147,7 +146,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // import re-copies the per-FILE metadata (line-offset tables) into every
   // region body -- the pass.partition std::bad_alloc shape -- while the body
   // resolves the id through its library base chain either way.
-  auto&                       out_srcmap = body->get_io()->get_library()->source_map();
+  auto& out_srcmap = body->get_io()->get_library()->source_map();
   std::vector<hhds::SourceId> po_srcid(rb.outputs.size(), hhds::SourceId_invalid);
   for (size_t po = 0; po < rb.outputs.size(); ++po) {
     auto drv = rb.outputs[po].src_driver;
@@ -174,15 +173,15 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     // Its high bits reappear when a saved mapped graph is compiled again,
     // violating any Concat lane it feeds. Select the bit explicitly.
     auto select = gu::create_get_mask(*body, bus, b, b + 1);
-    auto out    = select.create_driver_pin(0);
+    auto out = select.create_driver_pin(0);
     gu::set_ubits(out, 1);
     return out;
   };
 
   // Lazily build bit b of a body input pin (range select; pin itself if 1-bit).
   std::vector<std::vector<hhds::Pin_class>> in_bit(rb.inputs.size());
-  std::vector<hhds::Pin_class>              body_input_pin(rb.inputs.size());
-  std::vector<hhds::Node_class>             body_input_splitter(rb.inputs.size());
+  std::vector<hhds::Pin_class> body_input_pin(rb.inputs.size());
+  std::vector<hhds::Node_class> body_input_splitter(rb.inputs.size());
   for (size_t port_idx = 0; port_idx < rb.inputs.size(); ++port_idx) {
     body_input_pin[port_idx] = body->get_input_pin(rb.inputs[port_idx].name);
   }
@@ -209,13 +208,13 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     }
 
     Input_splitter split;
-    auto           name = std::format("__livehd_abc_input_bits_{}", width);
+    auto name = std::format("__livehd_abc_input_bits_{}", width);
     split.bit_port.resize(width);
     // FIND-or-create, exactly like blackbox_io above: an incremental cache HIT
     // re-declares the splitter defs a reused body references, and a second
     // pass.abc into the same output library sees the ones this run created.
     // A second create_io under a live name aborts the library.
-    split.io         = outlib_->find_io(name);
+    split.io = outlib_->find_io(name);
     const bool fresh = !split.io;
     if (fresh) {
       split.io = outlib_->create_io(name);
@@ -235,12 +234,12 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     }
     if (!split.io->get_graph()) {  // a re-declared def carries the IO only
       auto split_body = split.io->create_graph();
-      auto input      = split_body->get_input_pin("a");
+      auto input = split_body->get_input_pin("a");
       gu::set_bits(input, width);  // consumers read the body pin, not the IO decl
       for (int b = width - 1; b >= 0; --b) {
         auto output = std::format("b{}", b);
         auto select = gu::create_get_mask(*split_body, input, b);
-        auto bit    = select.create_driver_pin(0);
+        auto bit = select.create_driver_pin(0);
         gu::set_bits(bit, 1);
         gu::set_unsign(bit);
         bit.connect_sink(split_body->get_output_pin(output));
@@ -261,9 +260,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     return pin;
   };
   auto input_bit = [&](size_t port_idx, int b) -> hhds::Pin_class {
-    auto&       cache = in_bit[port_idx];
-    const auto& port  = rb.inputs[port_idx];
-    const int   w     = port.bits == 0 ? 1 : port.bits;
+    auto& cache = in_bit[port_idx];
+    const auto& port = rb.inputs[port_idx];
+    const int w = port.bits == 0 ? 1 : port.bits;
     // Sized by b, not by w: abc_bit only clamps a demanded bit against a
     // NON-ZERO width (`if (w != 0 && i >= w)`), so an unstamped port -- w
     // forced to 1 here -- can legitimately demand bit 5 and index past a
@@ -291,7 +290,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     // same shift-select the blackbox/latch read-back uses, at 2 nodes per
     // DEMANDED bit, with no def at all.
     constexpr int kSharedSplitterMinBits = 256;
-    const auto&   demand                 = port_demand[port_idx];
+    const auto& demand = port_demand[port_idx];
     if (flat_ || w < kSharedSplitterMinBits || static_cast<int>(demand.size()) < w - w / 2) {
       cache[b] = extract_body_bit(ipin, b);
       return cache[b];
@@ -299,7 +298,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     auto& inst = body_input_splitter[port_idx];
     if (inst.is_invalid()) {
       auto& split = shared_input_splitter(w);
-      inst        = gu::create_typed_node(*body, Ntype_op::Sub);
+      inst = gu::create_typed_node(*body, Ntype_op::Sub);
       inst.set_subnode(split.io);
       ipin.connect_sink(livehd::graph_util::setup_sink_pid(inst, 1));
       // Only the DEMANDED bits, and in the descending order `demand` is already
@@ -320,8 +319,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
 
   // Signals and cells are dense indices. Direct vectors avoid two hash
   // operations for every mapped edge during read-back (millions on Rob).
-  const auto                    signal_slots = mapped.signals.size();
-  std::vector<hhds::Pin_class>  net2drv(signal_slots);
+  const auto signal_slots = mapped.signals.size();
+  std::vector<hhds::Pin_class> net2drv(signal_slots);
   std::vector<hhds::Node_class> mapped_node2sub(mapped.cells.size());
   // Identity-buffer bypass (is_identity_gate above): a bypassed buffer's OUTPUT
   // net resolves to its INPUT net. Resolved lazily in get_net_driver rather
@@ -329,9 +328,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // yet -- a latch Q net is only filled in pass 1c, after the gate pass -- and
   // every consumer (gate fanins, flop/DFF din, POs, blackbox inputs) already
   // goes through get_net_driver, so no pass has to move.
-  std::vector<int32_t>          net_alias(signal_slots, -1);
-  int                           bypassed_bufs  = 0;
-  auto                          set_net_driver = [&](uint32_t net, const hhds::Pin_class& driver) {
+  std::vector<int32_t> net_alias(signal_slots, -1);
+  int bypassed_bufs = 0;
+  auto set_net_driver = [&](uint32_t net, const hhds::Pin_class& driver) {
     I(net != Cell_netlist::kNone);
     const auto id = static_cast<size_t>(net);
     I(id < net2drv.size());
@@ -354,7 +353,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     return net2drv[id];
   };
   // Readers as the backend counts them: every cell fanin, output and latch input.
-  const auto readers      = mapped.readers();
+  const auto readers = mapped.readers();
   const auto buffer_aliases = mapped.boundary_buffer_aliases(lib);
 
   auto const0_pin = [&]() { return gu::create_const(*body, *Dlop::create_integer(0)); };
@@ -363,9 +362,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // (whose lanes are MSB-first). A Set_mask chain creates W full-width
   // intermediate values; downstream Verilog tools then expand W*W bits.
   hhds::Pin_class concat_width_one;
-  auto            assemble_bits = [&](std::vector<hhds::Pin_class>& dbit, bool sign, hhds::SourceId sid = hhds::SourceId_invalid) {
+  auto assemble_bits = [&](std::vector<hhds::Pin_class>& dbit, bool sign, hhds::SourceId sid = hhds::SourceId_invalid) {
     I(!dbit.empty());
-    const auto      w = static_cast<int>(dbit.size());
+    const auto w = static_cast<int>(dbit.size());
     hhds::Pin_class out;
     if (w == 1) {
       out = dbit.front();
@@ -415,34 +414,34 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // Its output pins drive the boundary PIs (mapped in pass 1a); its inputs are
   // wired in pass 2c once their driving cones resolve. Const inputs are wired now.
   struct Bbox_recon {
-    hhds::Node_class                          node;
-    std::vector<hhds::Pin_class>              out_pin;  // [out idx] -> reconstructed full-width driver
+    hhds::Node_class node;
+    std::vector<hhds::Pin_class> out_pin;               // [out idx] -> reconstructed full-width driver
     std::vector<std::vector<hhds::Pin_class>> out_bit;  // [out idx][bit] -> body driver
     std::vector<std::vector<hhds::Pin_class>> in_bit;   // [in idx][bit] -> body driver (filled pass 3)
     // A latch mapped onto Liberty latch cells (Bbox::latch): no native node,
     // one cell Sub per bit (`node` stays invalid).
-    std::vector<hhds::Node_class>             lcell;
-    std::vector<const liberty::Dff_cell*>     lcell_type;
-    hhds::Node_class                          lbus;  // the reassembled Q bus (a Concat), deleted when unread
+    std::vector<hhds::Node_class> lcell;
+    std::vector<const liberty::Dff_cell*> lcell_type;
+    hhds::Node_class lbus;  // the reassembled Q bus (a Concat), deleted when unread
   };
-  std::vector<Bbox_recon>                     bbox_recon(bboxes.size());
+  std::vector<Bbox_recon> bbox_recon(bboxes.size());
   // --- latch cells (Bbox::latch) ---
   static const std::vector<liberty::Dff_cell> kNoLatchCells;
-  auto                                        latch_ladder = [&](bool low, int kind) -> const std::vector<liberty::Dff_cell>& {
+  auto latch_ladder = [&](bool low, int kind) -> const std::vector<liberty::Dff_cell>& {
     return registers.latch != nullptr ? (*registers.latch)[low ? 1 : 0][kind] : kNoLatchCells;
   };
-  int    latch_cells     = 0;
-  double latch_area      = 0.0;
-  int    clock_tree_cells = 0;
-  double clock_tree_area  = 0.0;
-  int    latch_inv_cells = 0;  // D-side inverters (QN cells) and enable/reset level inverters
+  int latch_cells = 0;
+  double latch_area = 0.0;
+  int clock_tree_cells = 0;
+  double clock_tree_area = 0.0;
+  int latch_inv_cells = 0;  // D-side inverters (QN cells) and enable/reset level inverters
   // One min-size library inverter (the same cell a negedge clock or a reset
   // polarity takes), shared per source where the caller caches it.
-  auto   mint_inverter   = [&](const hhds::Pin_class& src, const std::string& name) -> hhds::Pin_class {
+  auto mint_inverter = [&](const hhds::Pin_class& src, const std::string& name) -> hhds::Pin_class {
     const auto inv_type = lib.inverter();
     I(inv_type.has_value());  // a backend refuses a library without an inverter
     const auto& desc = lib.decl(*outlib_, *inv_type);
-    auto        inv  = gu::create_typed_node(*body, Ntype_op::Sub);
+    auto inv = gu::create_typed_node(*body, Ntype_op::Sub);
     inv.set_subnode(desc.io);
     inv.attr(hhds::attrs::name).set(name);
     src.connect_sink(inv.create_sink_pin(desc.input_names.front()));
@@ -456,16 +455,14 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   auto latch_d_connect = [&](Bbox_recon& br, int b, hhds::Pin_class drv) {
     const auto* cell = br.lcell_type[static_cast<size_t>(b)];
     if (cell->q_inverted) {
-      drv = mint_inverter(
-          drv,
-          std::format("{}__dinv", std::string{br.lcell[static_cast<size_t>(b)].attr(hhds::attrs::name).get_or("")}));
+      drv = mint_inverter(drv, std::format("{}__dinv", std::string{br.lcell[static_cast<size_t>(b)].attr(hhds::attrs::name).get_or("")}));
     }
     drv.connect_sink(br.lcell[static_cast<size_t>(b)].create_sink_pin(cell->d_pin));
   };
   // A whole D bus (a region input, a native boundary output, a constant):
   // split per bit (sign/zero extended past its width).
   auto latch_d_bus = [&](Bbox_recon& br, const hhds::Pin_class& bus) {
-    const int  w    = std::max(1, gu::bits_of(bus));
+    const int w = std::max(1, gu::bits_of(bus));
     const bool sign = !gu::is_unsign(bus);
     for (int b = 0; b < static_cast<int>(br.lcell.size()); ++b) {
       hhds::Pin_class bit;
@@ -499,24 +496,24 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     fo[static_cast<size_t>(b)] += static_cast<int>(readers[mapped.sources[i]]);
   }
   absl::flat_hash_map<std::string, int> latch_name_used;
-  auto                                  build_latch_cells = [&](size_t bi) {
-    const auto&    bb  = bboxes[bi];
-    const auto&    lm  = bb.latch;
-    auto&          br  = bbox_recon[bi];
+  auto build_latch_cells = [&](size_t bi) {
+    const auto& bb = bboxes[bi];
+    const auto& lm = bb.latch;
+    auto& br = bbox_recon[bi];
     hhds::SourceId sid = hhds::SourceId_invalid;
     if (auto a = bb.node.attr(hhds::attrs::srcid); a.has() && a.get() != 0) {
       sid = out_srcmap.import_from(rb.src->source_locator(), a.get());
     }
     std::vector<hhds::Pin_class> qbits;
     for (int b = 0; b < lm.bits; ++b) {
-      const int   kind   = lm.reset_cells ? (lm.rst_val[static_cast<size_t>(b)] ? 2 : 1) : 0;
+      const int kind = lm.reset_cells ? (lm.rst_val[static_cast<size_t>(b)] ? 2 : 1) : 0;
       const auto& ladder = latch_ladder(lm.cell_low, kind);
       I(!ladder.empty());  // the blaster planned this latch only when its cell exists
-      const auto& fo    = latch_fanout[bi];
-      const int   loads = b < static_cast<int>(fo.size()) ? fo[static_cast<size_t>(b)] : 1;
-      const auto  rung  = std::min<size_t>(loads <= 8 ? 0 : (loads <= 16 ? 1 : 2), ladder.size() - 1);
-      const auto& cell  = ladder[rung];
-      auto        sub   = gu::create_typed_node(*body, Ntype_op::Sub);
+      const auto& fo = latch_fanout[bi];
+      const int loads = b < static_cast<int>(fo.size()) ? fo[static_cast<size_t>(b)] : 1;
+      const auto rung = std::min<size_t>(loads <= 8 ? 0 : (loads <= 16 ? 1 : 2), ladder.size() - 1);
+      const auto& cell = ladder[rung];
+      auto sub = gu::create_typed_node(*body, Ntype_op::Sub);
       sub.set_subnode(liberty::create_dff_io(*outlib_, cell));
       // The source latch's name (the standard `x[i]` bit name when wide,
       // core/bus_name.hpp, with the aggregate provenance a DFF-mapped register
@@ -559,7 +556,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         br.out_bit[oi][static_cast<size_t>(b)] = qbits[static_cast<size_t>(b)];
       }
       auto bits = qbits;
-      auto bus  = assemble_bits(bits, o.sign);
+      auto bus = assemble_bits(bits, o.sign);
       if (lm.bits > 1 || o.sign) {
         br.lbus = bus.get_master_node();
       }
@@ -613,8 +610,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
           }
         } else {
           livehd::diag::err("pass.abc", "missing-subdef", "unsupported")
-              .msg("pass.abc: sub-instance in region '{}' references child def '{}' missing from the output library",
-                   rb.module_name,
+              .msg("pass.abc: sub-instance in region '{}' references child def '{}' missing from the output library", rb.module_name,
                    std::string{child->get_name()})
               .emit();
           unsupported = true;
@@ -639,8 +635,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     br.out_pin.resize(bb.outs.size());
     br.out_bit.resize(bb.outs.size());
     for (size_t oi = 0; oi < bb.outs.size(); ++oi) {
-      const auto& o  = bb.outs[oi];
-      auto        dp = nn.create_driver_pin(o.port_id);
+      const auto& o = bb.outs[oi];
+      auto dp = nn.create_driver_pin(o.port_id);
       gu::set_bits(dp, o.bits);
       if (o.sign) {
         gu::set_sign(dp);
@@ -748,7 +744,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       if (source.is_invalid()) {
         continue;
       }
-      auto fit    = gu::create_get_mask(*body, source, 0, bits);
+      auto fit = gu::create_get_mask(*body, source, 0, bits);
       auto fitted = fit.create_driver_pin(0);
       gu::set_bits(fitted, bits);
       sign ? gu::set_sign(fitted) : gu::set_unsign(fitted);
@@ -773,15 +769,15 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // (a register clock, a PI read by mapped logic, or a child gate's clock): CLK
   // from the region input -- or from the parent gate's cell for a gate chain --
   // the test pin tied inactive (0), EN from the gate's ABC PO (pass 2b).
-  int                                                             icg_cells = 0;
-  double                                                          icg_area  = 0.0;
-  static const std::vector<liberty::Icg_cell>                     kNoIcgs;
-  const auto&                                                     icg_ladder = registers.icg != nullptr ? *registers.icg : kNoIcgs;
-  absl::flat_hash_set<std::string>                                icg_names;
-  std::vector<hhds::Pin_class>                                    icg_out(blast.icgs.size());
+  int icg_cells = 0;
+  double icg_area = 0.0;
+  static const std::vector<liberty::Icg_cell> kNoIcgs;
+  const auto& icg_ladder = registers.icg != nullptr ? *registers.icg : kNoIcgs;
+  absl::flat_hash_set<std::string> icg_names;
+  std::vector<hhds::Pin_class> icg_out(blast.icgs.size());
   // (cell, pin, PO, a clear/preset pin: dealt out by the reset-fanout tree) for pass 2b
   std::vector<std::tuple<hhds::Node_class, std::string, int32_t, bool>> icg_en_pending;
-  std::function<hhds::Pin_class(size_t)>                          icg_output = [&](size_t i) -> hhds::Pin_class {
+  std::function<hhds::Pin_class(size_t)> icg_output = [&](size_t i) -> hhds::Pin_class {
     auto& out = icg_out[i];
     if (!out.is_invalid()) {
       return out;
@@ -848,12 +844,11 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       if (!lm.map) {
         continue;
       }
-      auto&           br = bbox_recon[bi];
+      auto& br = bbox_recon[bi];
       hhds::Pin_class en;
       if (lm.en_icg >= 0) {
         en = level(icg_output(static_cast<size_t>(lm.en_icg)), lm.en_inv, "en");
-      } else if (auto it = lm.en_src.is_invalid() ? region_in_name.end() : region_in_name.find(lm.en_src);
-                 it != region_in_name.end()) {
+      } else if (auto it = lm.en_src.is_invalid() ? region_in_name.end() : region_in_name.find(lm.en_src); it != region_in_name.end()) {
         en = level(body->get_input_pin(it->second), lm.en_inv, "en");
       }
       hhds::Pin_class rst_src;
@@ -862,7 +857,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       }
       for (size_t b = 0; b < br.lcell.size(); ++b) {
         const auto& cell = *br.lcell_type[b];
-        auto        sub  = br.lcell[b];
+        auto sub = br.lcell[b];
         if (!en.is_invalid()) {
           en.connect_sink(sub.create_sink_pin(cell.clk_pin));
         } else {
@@ -870,11 +865,11 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
           icg_en_pending.emplace_back(sub, cell.clk_pin, lm.en_po, false);
         }
         if (lm.reset_cells) {
-          const bool v       = lm.rst_val[b];
+          const bool v = lm.rst_val[b];
           const bool pin_low = cell.reset_low(v);
           if (!rst_src.is_invalid()) {
-            const auto rdrv  = level(rst_src, pin_low != lm.rst_src_low, "rst");
-            auto       rsink = sub.create_sink_pin(cell.reset_pin(v));
+            const auto rdrv = level(rst_src, pin_low != lm.rst_src_low, "rst");
+            auto rsink = sub.create_sink_pin(cell.reset_pin(v));
             rdrv.connect_sink(rsink);
           } else {
             I(lm.rst_po[pin_low ? 1 : 0] >= 0);
@@ -920,9 +915,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // k maps to its origin flop. A retime-reshaped count falls back to the first
   // flop (clock/reset) and to ABC's own latch init.
   std::vector<const Cell_netlist::Latch*> lat;
-  std::vector<const Seq_flop*>            latch_owner;
-  std::vector<int>                        latch_owner_bit;
-  int                                     crossed_bits = 0;
+  std::vector<const Seq_flop*> latch_owner;
+  std::vector<int> latch_owner_bit;
+  int crossed_bits = 0;
   if (map_register && !flops.empty()) {
     for (const auto& l : mapped.latches) {
       lat.push_back(&l);
@@ -1002,14 +997,14 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // The asynchronous-reset register latch k belongs to (Seq_flop::async_reset),
   // or null. Only reachable with the latch count preserved: the guard in pass
   // 1c refuses a reshaped set that carries one.
-  auto async_owner  = [&](int k) -> const Seq_flop* {
+  auto async_owner = [&](int k) -> const Seq_flop* {
     if (k < static_cast<int>(latch_owner.size()) && latch_owner[k]->async_reset) {
       return latch_owner[k];
     }
     return nullptr;
   };
   // The value latch k's async reset loads (async_owner(k) != null).
-  auto async_value   = [&](int k) -> bool { return latch_owner[k]->arst_val[static_cast<size_t>(latch_owner_bit[k])]; };
+  auto async_value = [&](int k) -> bool { return latch_owner[k]->arst_val[static_cast<size_t>(latch_owner_bit[k])]; };
   // Whether the cell latch k maps to shows the complement (a QN cell): the
   // plain pick, or the clear/preset pick for an async-reset bit.
   auto cell_inverted = [&](int k) -> bool {
@@ -1041,8 +1036,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   absl::flat_hash_set<uint32_t> qn_absorbed;  // subset whose driver now computes ~f
   if (dff.has_value()) {
     for (size_t k = 0; k < lat.size(); ++k) {
-      if (!cell_inverted(static_cast<int>(k)) || needs_native(static_cast<int>(k))
-          || (k < latch_owner.size() && latch_owner[k]->d_inverted)) {
+      if (!cell_inverted(static_cast<int>(k)) || needs_native(static_cast<int>(k)) || (k < latch_owner.size() && latch_owner[k]->d_inverted)) {
         continue;
       }
       const auto dnet = lat[k]->d;
@@ -1051,10 +1045,10 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       }
     }
   }
-  const auto   mio_inv    = lib.inverter();
-  const double inv_area   = mio_inv ? lib.type(*mio_inv).area : 0.0;
-  int          qn_dropped = 0;  // root inverters removed
-  int          qn_swapped = 0;  // root gates replaced by their inverting twin
+  const auto mio_inv = lib.inverter();
+  const double inv_area = mio_inv ? lib.type(*mio_inv).area : 0.0;
+  int qn_dropped = 0;  // root inverters removed
+  int qn_swapped = 0;  // root gates replaced by their inverting twin
 
   // pass 1b: each mapped gate -> a Sub; map its output net -> Sub output pin.
   // A decoupling buffer -- single-input identity gate whose output feeds only
@@ -1064,12 +1058,12 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // otherwise have duplicated). No cell_desc call either: a bypassed cell must
   // not leave an unused cell decl in the output library.
   std::vector<std::pair<hhds::Node_class, uint32_t>> gates;  // (Sub, cell)
-  std::vector<uint32_t>                              cell_type(mapped.cells.size());
-  double                                             emitted_area = 0.0;
+  std::vector<uint32_t> cell_type(mapped.cells.size());
+  double emitted_area = 0.0;
   for (uint32_t c = 0; c < mapped.cells.size(); ++c) {
     const auto& cell = mapped.cells[c];
-    auto        g    = cell.type;
-    const auto  onet = cell.output;
+    auto g = cell.type;
+    const auto onet = cell.output;
     if (cell.fanins.empty()) {
       // A zero-input tie gate (Mio's `_const0_`/`_const1_`, e.g. &nf mapping
       // region_blast's constant `__livehd_dummy_po`): not a Liberty cell, so
@@ -1108,9 +1102,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         ++qn_swapped;
       }
     }
-    cell_type[c]     = g;
+    cell_type[c] = g;
     const auto& desc = cell_desc(g);
-    auto        sub  = gu::create_typed_node(*body, Ntype_op::Sub);
+    auto sub = gu::create_typed_node(*body, Ntype_op::Sub);
     sub.set_subnode(desc.io);
     sub.attr(hhds::attrs::name).set(std::format("g{}_{}", c, desc.name));
     auto outpin = sub.create_driver_pin(desc.output_name);
@@ -1137,8 +1131,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // minted netlist the only truthful source too.
   if (bypassed_bufs != 0 || qn_dropped != 0 || qn_swapped != 0 || static_cast<int>(gates.size()) != counts.gates) {
     counts.bypassed = bypassed_bufs;
-    counts.gates    = static_cast<int>(gates.size());
-    counts.area     = emitted_area;
+    counts.gates = static_cast<int>(gates.size());
+    counts.area = emitted_area;
   }
   trace_stage("readback-gates");
 
@@ -1154,8 +1148,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // retime-reshaped count falls back to a single-root collapse (one register
   // name in the region) or per-latch deterministically-named 1-bit flops.
   struct Recon_flop {
-    hhds::Node_class      node;
-    int                   bits = 0;
+    hhds::Node_class node;
+    int bits = 0;
     std::vector<uint32_t> dnet;  // per-bit latch data-in net (wired in pass 2b)
   };
   std::vector<Recon_flop> recon;
@@ -1163,10 +1157,10 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // din is wired in pass 2b, like a native flop's). `dff` is set only when the
   // Liberty had a plain posedge D-flop; otherwise the native path below runs.
   struct Recon_dff {
-    hhds::Node_class         sub;
-    uint32_t                 dnet;
-    const liberty::Dff_cell* cell;   // the ladder rung this Sub instantiates (pass 2b wires its d_pin)
-    bool                     d_inv;  // QN cell whose D-cone root could not absorb the inversion: add an inverter on D
+    hhds::Node_class sub;
+    uint32_t dnet;
+    const liberty::Dff_cell* cell;  // the ladder rung this Sub instantiates (pass 2b wires its d_pin)
+    bool d_inv;                     // QN cell whose D-cone root could not absorb the inversion: add an inverter on D
   };
   std::vector<Recon_dff> dff_recon;
   // An async reset computed inside the region reaches its cell pin through a
@@ -1174,19 +1168,19 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // minted later in this pass: (cell Sub, pin, PO index) wired in pass 2b.
   struct Pending_reset {
     hhds::Node_class sub;
-    std::string      pin;
-    int32_t          po;
-    bool             async_reset = false;  // a flop's clear/preset pin: dealt out by the reset-fanout tree
-    bool             invert      = false;  // a falling-edge register on a posedge-only cell: clock through an inverter
+    std::string pin;
+    int32_t po;
+    bool async_reset = false;  // a flop's clear/preset pin: dealt out by the reset-fanout tree
+    bool invert = false;       // a falling-edge register on a posedge-only cell: clock through an inverter
   };
   std::vector<Pending_reset> pending_resets;
   // A register on a derived clock (Seq_flop::clk_po) takes its clock pin from the mapped net of that PO, which
   // may be driven by a cell or register minted later in this pass: (cell Sub or native flop, pin, PO), wired in
   // pass 2b before the clock fanout tree sees the sinks.
   std::vector<Pending_reset> pending_clocks;
-  int                        clock_inv_cells = 0;
-  int                        reset_inv_cells = 0;
-  bool                       init_dropped    = false;  // a concrete power-on init lost to a plain DFF cell
+  int clock_inv_cells = 0;
+  int reset_inv_cells = 0;
+  bool init_dropped = false;  // a concrete power-on init lost to a plain DFF cell
   if (map_register && !flops.empty()) {
     // src external driver -> body driver pin (region input port, or recreated const)
     absl::flat_hash_map<hhds::Pin_class, std::string> src_in_to_name;
@@ -1231,17 +1225,13 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     // surviving latches (`lat`, filled before pass 1b) in stable vBoxes order
     int m = static_cast<int>(lat.size());
 
-    auto owner_clk = [&](int k) -> hhds::Pin_class {
-      return k < static_cast<int>(latch_owner.size()) ? body_pin_for_src(latch_owner[k]->clk_drv) : region_clk;
-    };
+    auto owner_clk
+        = [&](int k) -> hhds::Pin_class { return k < static_cast<int>(latch_owner.size()) ? body_pin_for_src(latch_owner[k]->clk_drv) : region_clk; };
     // The derived-clock PO of latch k's register, or -1 (Seq_flop::clk_po).
-    auto owner_clk_po = [&](int k) -> int32_t {
-      return k < static_cast<int>(latch_owner.size()) ? latch_owner[k]->clk_po : flops.front().clk_po;
-    };
-    auto owner_negedge
-        = [&](int k) { return k < static_cast<int>(latch_owner.size()) ? latch_owner[k]->neg_clock : flops.front().neg_clock; };
+    auto owner_clk_po = [&](int k) -> int32_t { return k < static_cast<int>(latch_owner.size()) ? latch_owner[k]->clk_po : flops.front().clk_po; };
+    auto owner_negedge = [&](int k) { return k < static_cast<int>(latch_owner.size()) ? latch_owner[k]->neg_clock : flops.front().neg_clock; };
     absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> inverted_clocks;
-    auto                                                  mapped_owner_clk = [&](int k) -> hhds::Pin_class {
+    auto mapped_owner_clk = [&](int k) -> hhds::Pin_class {
       auto clk = owner_clk(k);
       if (clk.is_invalid() || !owner_negedge(k)) {
         return clk;
@@ -1253,7 +1243,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       // inverter across the negative-edge register bits on this clock.
       I(mio_inv.has_value());
       const auto& desc = cell_desc(*mio_inv);
-      auto        inv  = gu::create_typed_node(*body, Ntype_op::Sub);
+      auto inv = gu::create_typed_node(*body, Ntype_op::Sub);
       inv.set_subnode(desc.io);
       inv.attr(hhds::attrs::name).set(std::format("abc_clock_inv_{}", clock_inv_cells));
       clk.connect_sink(inv.create_sink_pin(desc.input_names.front()));
@@ -1274,7 +1264,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     // register of the design).
     struct Span {
       const Seq_flop* f;
-      int             start;
+      int start;
     };
     std::vector<Span> spans;
     if (m == crossed_bits) {
@@ -1288,11 +1278,10 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       // Seq_flop::clk_po crosses only under a latch-preserving flow (Blast_options::derived_clock needs
       // icg_flow_ok); without the per-latch owner there is no telling which derived clock a register takes.
       livehd::diag::err("pass.abc", "abc-readback", "internal")
-          .msg("pass.abc region '{}': the latch set was reshaped ({} latches for {} register bits) with a register on a "
-               "derived clock crossed -- its clock cannot be attributed",
-               rb.module_name,
-               m,
-               crossed_bits)
+          .msg(
+              "pass.abc region '{}': the latch set was reshaped ({} latches for {} register bits) with a register on a "
+              "derived clock crossed -- its clock cannot be attributed",
+              rb.module_name, m, crossed_bits)
           .fatal();
       return false;
     }
@@ -1312,9 +1301,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     // rather than quietly renaming: a collision here means something upstream
     // minted two distinct registers under one hierarchical name.
     absl::flat_hash_map<std::string, int> name_used;
-    int                                   dup_names = 0;
-    std::string                           dup_first;
-    auto                                  unique_flop_name = [&](const std::string& base) {
+    int dup_names = 0;
+    std::string dup_first;
+    auto unique_flop_name = [&](const std::string& base) {
       int& n = name_used[base];
       ++n;
       if (n > 1) {
@@ -1333,7 +1322,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     // nor the reset value as an init -- the plain `always @(posedge)` with the
     // mux on D is the same machine (proven by cvc5/lgyosys in lhd_abc_seq_test).
     auto build_native_flop = [&](const std::string& name, const hhds::Pin_class& clk, const std::vector<int>& idx, int32_t clk_po = -1) {
-      int  k = static_cast<int>(idx.size());
+      int k = static_cast<int>(idx.size());
       auto F = gu::create_typed_node(*body, Ntype_op::Flop);
       F.attr(hhds::attrs::name).set(name);
       auto Fq = F.create_driver_pin(0);
@@ -1349,25 +1338,24 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       }
       // Build MSB->LSB so widths past 64 bits stay exact. Uninitialized bits
       // remain unknown even when grouped with initialized bits in one register.
-      bool        any_init = false;
+      bool any_init = false;
       std::string init_bits(k, '?');  // index 0 = MSB (bit k-1)
       for (int b = 0; b < k; ++b) {
         if (auto v = source_init_bit(idx[b]); v.has_value()) {
-          any_init             = true;
+          any_init = true;
           init_bits[k - 1 - b] = *v ? '1' : '0';
         }
       }
       if (any_init) {
-        gu::create_const(*body, *Dlop::from_binary(init_bits, /*unsigned_result=*/true))
-            .connect_sink(gu::setup_sink_by_name(F, "initial"));
+        gu::create_const(*body, *Dlop::from_binary(init_bits, /*unsigned_result=*/true)).connect_sink(gu::setup_sink_by_name(F, "initial"));
       }
       Recon_flop rf;
       rf.node = F;
       rf.bits = k;
       for (int b = 0; b < k; ++b) {
-        const auto*     L    = lat[idx[b]];
-        const auto      qnet = L->q;
-        const auto      dnet = L->d;
+        const auto* L = lat[idx[b]];
+        const auto qnet = L->q;
+        const auto dnet = L->d;
         hhds::Pin_class qd;
         if (k == 1) {
           qd = Fq;
@@ -1403,9 +1391,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
             .msg(
                 "pass.abc region '{}': the latch set was reshaped ({} latches for {} register bits) with a register on "
                 "a mapped clock gate crossed -- its clock cannot be attributed",
-                rb.module_name,
-                m,
-                crossed_bits)
+                rb.module_name, m, crossed_bits)
             .fatal();
         return false;
       }
@@ -1417,9 +1403,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
             .msg(
                 "pass.abc region '{}': the latch set was reshaped ({} latches for {} register bits) with an "
                 "asynchronous-reset register crossed -- its clear/preset pin cannot be attributed",
-                rb.module_name,
-                m,
-                crossed_bits)
+                rb.module_name, m, crossed_bits)
             .fatal();
         return false;
       }
@@ -1428,10 +1412,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
             .msg(
                 "pass.abc region '{}': the latch set was reshaped ({} latches for {} register bits) under the QN-only DFF "
                 "cell '{}' -- the D-side inversion cannot be attributed; the built-in flow never retimes",
-                rb.module_name,
-                m,
-                crossed_bits,
-                dff->name)
+                rb.module_name, m, crossed_bits, dff->name)
             .fatal();
         return false;
       }
@@ -1445,7 +1426,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       // One IO decl per cell actually used (create_dff_io is find-or-create,
       // so an unused rung leaves no stray decl in the output library).
       absl::flat_hash_map<std::string, std::shared_ptr<hhds::GraphIO>> cell_io;
-      auto                                                             io_for = [&](const liberty::Dff_cell& c) {
+      auto io_for = [&](const liberty::Dff_cell& c) {
         auto& io = cell_io[c.name];
         if (!io) {
           io = liberty::create_dff_io(*outlib_, c);
@@ -1457,7 +1438,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       // min-size inverter per input when the polarities disagree -- the same
       // treatment a negedge clock gets above.
       absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> inverted_resets;
-      auto                                                  reset_drive = [&](const Seq_flop& f, bool pin_low) -> hhds::Pin_class {
+      auto reset_drive = [&](const Seq_flop& f, bool pin_low) -> hhds::Pin_class {
         auto src = body_pin_for_src(f.arst_src);
         if (src.is_invalid() || f.arst_low == pin_low) {
           return src;
@@ -1467,7 +1448,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         }
         I(mio_inv.has_value());
         const auto& desc = cell_desc(*mio_inv);
-        auto        inv  = gu::create_typed_node(*body, Ntype_op::Sub);
+        auto inv = gu::create_typed_node(*body, Ntype_op::Sub);
         inv.set_subnode(desc.io);
         inv.attr(hhds::attrs::name).set(std::format("abc_reset_inv_{}", reset_inv_cells));
         src.connect_sink(inv.create_sink_pin(desc.input_names.front()));
@@ -1495,22 +1476,22 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       // a register whose bits do not ALL become cells simply fails its ordinal
       // cover there and stays unpaired, exactly as before.
       struct Blast_lane {
-        const std::string* root   = nullptr;
-        int32_t            lane   = 0;
-        int32_t            extent = 0;
-        int32_t            source = 0;
+        const std::string* root = nullptr;
+        int32_t lane = 0;
+        int32_t extent = 0;
+        int32_t source = 0;
       };
       auto map_dff_cell = [&](int k, const std::string& owner = {}, const Blast_lane* lane = nullptr) {
-        const auto* L      = lat[k];
-        const auto  qnet   = L->q;
-        const auto  dnet   = L->d;
-        const auto* af     = async_owner(k);
-        const bool  aval   = af != nullptr && async_value(k);
+        const auto* L = lat[k];
+        const auto qnet = L->q;
+        const auto dnet = L->d;
+        const auto* af = async_owner(k);
+        const bool aval = af != nullptr && async_value(k);
         const auto& ladder = af != nullptr ? areset_ladder(aval) : dff_ladder;
         I(!ladder.empty());  // the blaster crossed an async register only when its cell exists
-        const auto  r    = rung_for_fanout(static_cast<int>(readers[qnet]), ladder.size());
+        const auto r = rung_for_fanout(static_cast<int>(readers[qnet]), ladder.size());
         const auto& cell = ladder[r];
-        auto        sub  = gu::create_typed_node(*body, Ntype_op::Sub);
+        auto sub = gu::create_typed_node(*body, Ntype_op::Sub);
         sub.set_subnode(io_for(cell));
         sub.attr(hhds::attrs::name).set(owner.empty() ? std::format("g{}_{}", k, cell.name) : unique_flop_name(owner));
         // The cell's output pin IS the register's Q for every consumer -- for
@@ -1575,7 +1556,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         for (const auto& sp : spans) {
           ++blast_source_index;
           bool native = false;
-          bool cell   = false;
+          bool cell = false;
           for (int b = 0; b < sp.f->bits; ++b) {
             (needs_native(sp.start + b) ? native : cell) = true;
           }
@@ -1651,9 +1632,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
               "the read-back had to suffix them '__dup<N>' on the IMPLEMENTATION side only. Two distinct registers under "
               "one hierarchical name is an upstream naming defect: it breaks the post-synthesis LEC's name-based state "
               "correspondence and can alias the registers outright",
-              rb.module_name,
-              dup_names,
-              dup_first)
+              rb.module_name, dup_names, dup_first)
           .emit();
     }
   }
@@ -1665,22 +1644,21 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
             "is not a library cell (a cell-only netlist or placement cannot use it): --set synth.drop_init=true maps "
             "them to plain DFF cells and drops the value, as Yosys does for an ASIC (LEC against the source then sees the "
             "power-on difference)",
-            rb.module_name,
-            dff->name)
+            rb.module_name, dff->name)
         .emit();
   }
   trace_stage("readback-cells");
 
   // pass 2: wire each Sub's fanins (fanin k <-> Liberty pin k)
   for (auto& [sub, c] : gates) {
-    const auto& pins   = cell_desc(cell_type[c]).input_names;
+    const auto& pins = cell_desc(cell_type[c]).input_names;
     const auto& fanins = mapped.cells[c].fanins;
     for (int k = 0; k < static_cast<int>(fanins.size()); ++k) {
       const auto fin = fanins[static_cast<size_t>(k)];
       if (k >= static_cast<int>(pins.size())) {
         break;
       }
-      auto spin   = sub.create_sink_pin(pins[k]);
+      auto spin = sub.create_sink_pin(pins[k]);
       // No set_bits on this cell-input SINK: `bits` is a driver-pin property (the
       // 1-bit width lives on the gate's GraphIO port + the 1-bit driver net).
       auto driver = get_net_driver(fin);
@@ -1695,11 +1673,11 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // pass 2b (seq): wire each reconstructed flop's din from the body driver that
   // feeds its latch D net (now resolvable: PIs in 1a, gates in 1b/2).
   for (auto& rf : recon) {
-    int                          k = rf.bits;
+    int k = rf.bits;
     std::vector<hhds::Pin_class> dbits(k);
     for (int b = 0; b < k; ++b) {
       auto driver = get_net_driver(rf.dnet[b]);
-      dbits[b]    = !driver.is_invalid() ? driver : const0_pin();
+      dbits[b] = !driver.is_invalid() ? driver : const0_pin();
     }
     assemble_bits(dbits, false).connect_sink(gu::setup_sink_by_name(rf.node, "din"));
   }
@@ -1711,8 +1689,8 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // inverting twin) gets one min-size inverter here, on the D side: fanout 1,
   // so INVx1 always suffices, and the register's own drive ladder carries the
   // Q fanout. Still 0.2916 + 0.0437 against DFFHQx4's 0.3645.
-  int    qn_inv_cells = 0;
-  double qn_inv_area  = 0;
+  int qn_inv_cells = 0;
+  double qn_inv_area = 0;
   for (auto& rd : dff_recon) {
     auto d = get_net_driver(rd.dnet);
     if (d.is_invalid()) {
@@ -1721,7 +1699,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     if (rd.d_inv) {
       I(mio_inv.has_value());  // a backend refuses a library without an inverter
       const auto& desc = cell_desc(*mio_inv);
-      auto        inv  = gu::create_typed_node(*body, Ntype_op::Sub);
+      auto inv = gu::create_typed_node(*body, Ntype_op::Sub);
       inv.set_subnode(desc.io);
       inv.attr(hhds::attrs::name).set(std::format("{}__dinv", std::string{rd.sub.attr(hhds::attrs::name).get_or("")}));
       d.connect_sink(inv.create_sink_pin(desc.input_names.front()));
@@ -1738,8 +1716,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // output.
   absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class> derived_inverted;  // derived clock net -> its shared inverter
   for (const auto& pc : pending_clocks) {
-    auto drv = pc.po < static_cast<int32_t>(mapped.outputs.size()) ? get_net_driver(mapped.outputs[static_cast<size_t>(pc.po)])
-                                                                   : hhds::Pin_class{};
+    auto drv = pc.po < static_cast<int32_t>(mapped.outputs.size()) ? get_net_driver(mapped.outputs[static_cast<size_t>(pc.po)]) : hhds::Pin_class{};
     if (drv.is_invalid()) {
       livehd::diag::err("pass.abc", "abc-readback", "internal")
           .msg("pass.abc region '{}': derived-clock PO {} has no read-back driver", rb.module_name, pc.po)
@@ -1756,7 +1733,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         if (it == derived_inverted.end()) {
           I(mio_inv.has_value());
           const auto& desc = cell_desc(*mio_inv);
-          auto        inv  = gu::create_typed_node(*body, Ntype_op::Sub);
+          auto inv = gu::create_typed_node(*body, Ntype_op::Sub);
           inv.set_subnode(desc.io);
           inv.attr(hhds::attrs::name).set(std::format("abc_clock_inv_{}", clock_inv_cells));
           drv.connect_sink(inv.create_sink_pin(desc.input_names.front()));
@@ -1787,8 +1764,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // is taken on the first tree only, so a design without one leaves no unused buffer decl in the output library.
   const Cell_decl* tree_desc = nullptr;
 
-  const auto deal_out = [&](const hhds::Pin_class& driver, std::vector<hhds::Pin_class>& sinks, size_t cap, std::string_view stem,
-                            int& cells, double& area) {
+  const auto deal_out = [&](const hhds::Pin_class& driver, std::vector<hhds::Pin_class>& sinks, size_t cap, std::string_view stem, int& cells, double& area) {
     int level = 0;
     while (sinks.size() > cap) {
       std::vector<hhds::Pin_class> next;
@@ -1825,8 +1801,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       drivers.push_back(kv.first);
     }
     std::sort(drivers.begin(), drivers.end(), [](const hhds::Pin_class& a, const hhds::Pin_class& b) {
-      return std::make_pair(a.get_master_node().get_debug_nid(), a.get_port_id())
-             < std::make_pair(b.get_master_node().get_debug_nid(), b.get_port_id());
+      return std::make_pair(a.get_master_node().get_debug_nid(), a.get_port_id()) < std::make_pair(b.get_master_node().get_debug_nid(), b.get_port_id());
     });
     return drivers;
   };
@@ -1849,10 +1824,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
         for (size_t idx = 0; idx < rb.inputs.size(); ++idx) {
           if (body_input_pin[idx] == driver) {
             const auto& src = rb.inputs[idx].src_driver;
-            primary         = src.is_invalid()
+            primary = src.is_invalid()
                       || (gu::is_graph_input_pin(src)
-                          && (registers.derived_ports == nullptr
-                              || !registers.derived_ports->contains({rb.src->get_gid(), std::string{src.get_pin_name()}})));
+                          && (registers.derived_ports == nullptr || !registers.derived_ports->contains({rb.src->get_gid(), std::string{src.get_pin_name()}})));
             break;
           }
         }
@@ -1869,13 +1843,10 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     pending_resets.push_back({sub, pin, po, async_reset});
   }
   for (const auto& pr : pending_resets) {
-    auto drv = pr.po < static_cast<int32_t>(mapped.outputs.size()) ? get_net_driver(mapped.outputs[static_cast<size_t>(pr.po)])
-                                                                   : hhds::Pin_class{};
+    auto drv = pr.po < static_cast<int32_t>(mapped.outputs.size()) ? get_net_driver(mapped.outputs[static_cast<size_t>(pr.po)]) : hhds::Pin_class{};
     if (drv.is_invalid()) {
       livehd::diag::err("pass.abc", "abc-readback", "internal")
-          .msg("pass.abc region '{}': asynchronous-reset / clock-gate enable / latch-cell PO {} has no read-back driver",
-               rb.module_name,
-               pr.po)
+          .msg("pass.abc region '{}': asynchronous-reset / clock-gate enable / latch-cell PO {} has no read-back driver", rb.module_name, pr.po)
           .fatal();
       return false;
     }
@@ -1888,11 +1859,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
   // saw: count them where the identity-buffer bypass corrected the same row,
   // so abc.json `gates`/`area` (what lhdtrack scores as lhd_area, and what the
   // incremental cache persists) describe the netlist that was actually written.
-  if (qn_inv_cells != 0 || clock_inv_cells != 0 || reset_inv_cells != 0 || icg_cells != 0 || latch_cells != 0
-      || clock_tree_cells != 0) {
+  if (qn_inv_cells != 0 || clock_inv_cells != 0 || reset_inv_cells != 0 || icg_cells != 0 || latch_cells != 0 || clock_tree_cells != 0) {
     counts.gates += qn_inv_cells + clock_inv_cells + reset_inv_cells + icg_cells + latch_cells + latch_inv_cells + clock_tree_cells;
-    counts.area  += qn_inv_area + (clock_inv_cells + reset_inv_cells + latch_inv_cells) * inv_area + icg_area + latch_area
-                    + clock_tree_area;
+    counts.area += qn_inv_area + (clock_inv_cells + reset_inv_cells + latch_inv_cells) * inv_area + icg_area + latch_area + clock_tree_area;
   }
   trace_stage("readback-fanins");
 
@@ -1926,23 +1895,15 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     out_bits[po].resize(w);
   }
   if (mapped.outputs.size()
-      != po_order.size() + bbox_po.size() + blast.arst_pos + blast.icg_pos + blast.latch_pos + blast.dclk_pos
-             + blast.control_signals.size() + (has_dummy_po ? 1 : 0)) {
+      != po_order.size() + bbox_po.size() + blast.arst_pos + blast.icg_pos + blast.latch_pos + blast.dclk_pos + blast.control_signals.size()
+             + (has_dummy_po ? 1 : 0)) {
     livehd::diag::warn("pass.abc", "abc-readback", "internal")
         .msg(
             "pass.abc: region '{}': mapped PO count {} != created {} (region {} + bbox {} + async reset {} + clock-gate "
             "enable {} + latch cell {} + derived clock {} + control role {}) — read-back misaligned",
-            rb.module_name,
-            mapped.outputs.size(),
-            po_order.size() + bbox_po.size() + blast.arst_pos + blast.icg_pos + blast.latch_pos + blast.dclk_pos
-                + blast.control_signals.size(),
-            po_order.size(),
-            bbox_po.size(),
-            blast.arst_pos,
-            blast.icg_pos,
-            blast.latch_pos,
-            blast.dclk_pos,
-            blast.control_signals.size())
+            rb.module_name, mapped.outputs.size(),
+            po_order.size() + bbox_po.size() + blast.arst_pos + blast.icg_pos + blast.latch_pos + blast.dclk_pos + blast.control_signals.size(),
+            po_order.size(), bbox_po.size(), blast.arst_pos, blast.icg_pos, blast.latch_pos, blast.dclk_pos, blast.control_signals.size())
         .emit();
   }
   // Registers::port_bypass: the input net of every identity buffer that was
@@ -1983,9 +1944,7 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     auto drv = get_net_driver(po_net);
     if (drv.is_invalid()) {
       livehd::diag::warn("pass.abc", "abc-readback", "internal")
-          .msg("pass.abc: region '{}': PO {} ('{}') fanin net has no read-back driver — emitted const0",
-               rb.module_name,
-               i,
+          .msg("pass.abc: region '{}': PO {} ('{}') fanin net has no read-back driver — emitted const0", rb.module_name, i,
                i < static_cast<int>(outputs.size()) ? outputs[static_cast<size_t>(i)].name : std::string{})
           .emit();
     }
@@ -2031,9 +1990,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       continue;
     }
     for (size_t ii = 0; ii < bb.ins.size(); ++ii) {
-      int                  w    = bb.ins[ii].bits;
-      auto                 sink = br.node.create_sink_pin(bb.ins[ii].port_id);
-      auto&                dbit = br.in_bit[ii];
+      int w = bb.ins[ii].bits;
+      auto sink = br.node.create_sink_pin(bb.ins[ii].port_id);
+      auto& dbit = br.in_bit[ii];
       const Bbox_input_key cache_key{bb.ins[ii].drv, w, bb.ins[ii].sign};
       if (auto it = reassembled_bbox_input.find(cache_key); it != reassembled_bbox_input.end()) {
         it->second.connect_sink(sink);
@@ -2060,9 +2019,9 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
       continue;
     }
     const auto& port = rb.outputs[po];
-    int         w    = port.bits == 0 ? 1 : port.bits;
-    auto        opin = body->get_output_pin(port.name);
-    auto&       bits = out_bits[po];
+    int w = port.bits == 0 ? 1 : port.bits;
+    auto opin = body->get_output_pin(port.name);
+    auto& bits = out_bits[po];
     for (int b = 0; b < w; ++b) {
       if (bits[b].is_invalid()) {
         bits[b] = const0_pin();
@@ -2088,11 +2047,10 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
     // roots = the mapped gate driving each PO bit, grouped by output port
     // The cell driving a signal, or kNone for a source or a latch.
     const auto driving_cell = [&](uint32_t sig) {
-      return sig != Cell_netlist::kNone && mapped.signals[sig].kind == Cell_netlist::Kind::cell ? mapped.signals[sig].index
-                                                                                                : Cell_netlist::kNone;
+      return sig != Cell_netlist::kNone && mapped.signals[sig].kind == Cell_netlist::Kind::cell ? mapped.signals[sig].index : Cell_netlist::kNone;
     };
     std::vector<std::vector<uint32_t>> port_roots(rb.outputs.size());
-    std::vector<hhds::SourceId>        cone_srcid(po_srcid);
+    std::vector<hhds::SourceId> cone_srcid(po_srcid);
     for (int i = 0; i < static_cast<int>(mapped.outputs.size()); ++i) {
       if (i >= static_cast<int>(po_order.size())) {
         continue;

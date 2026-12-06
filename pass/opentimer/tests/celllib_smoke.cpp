@@ -17,7 +17,7 @@ protected:
 
   void SetUp() override {
     char name[] = "/tmp/livehd-celllib-XXXXXX";
-    int  fd     = mkstemp(name);
+    int fd = mkstemp(name);
     ASSERT_GE(fd, 0);
     close(fd);
     path = name;
@@ -131,7 +131,7 @@ TEST_F(CelllibSmoke, ScopedTemplatesSurviveCopiesCollisionsAndMixedUnits) {
   ot::Celllib copy;
   {
     auto libraries = ot::Celllib::read_all(path);
-    copy           = libraries.at(1);
+    copy = libraries.at(1);
   }
   const auto& arc = copy.cell("RAM")->cellpin("Y")->timings.front();
   EXPECT_NEAR(arc.delay(ot::RISE, ot::RISE, .08f, .004f).value(), .058f, 1e-6);
@@ -140,7 +140,7 @@ TEST_F(CelllibSmoke, ScopedTemplatesSurviveCopiesCollisionsAndMixedUnits) {
   timer.read_celllib(path).update_timing();
   for (auto split : {ot::MIN, ot::MAX}) {
     const auto& library = timer.celllib(split);
-    const auto& timing  = library->cell("RAM")->cellpin("Y")->timings.front();
+    const auto& timing = library->cell("RAM")->cellpin("Y")->timings.front();
     EXPECT_NEAR(timing.delay(ot::RISE, ot::RISE, 80, 4).value(), 58, 1e-4);
     EXPECT_NEAR(timing.slew(ot::RISE, ot::RISE, 80, 4).value(), 48, 1e-4);
     EXPECT_NEAR(library->cell("RAM")->cellpin("A")->capacitance.value(), 2, 1e-5);
@@ -206,9 +206,9 @@ TEST_F(CelllibSmoke, InputDriverTracksLoadWithoutDoubleCountingIntrinsicDelay) {
 }
 
 TEST_F(CelllibSmoke, CapacitanceRangesUseEarlyAndLateValuesAndRebaseUnits) {
-  auto              text = threshold_libraries();
-  const std::string old  = "pin(A) { direction : input; capacitance : 0.002; }";
-  const auto        pos  = text.find(old);
+  auto text = threshold_libraries();
+  const std::string old = "pin(A) { direction : input; capacitance : 0.002; }";
+  const auto pos = text.find(old);
   ASSERT_NE(pos, std::string::npos);
   text.replace(pos, old.size(), R"lib(pin(A) { direction : input; capacitance : 0.002;
     rise_capacitance_range (0.001, 0.003);
@@ -332,12 +332,7 @@ TEST_F(CelllibSmoke, IdealClockPreservesInversionDataRcAndCanRestorePropagation)
     timer.insert_net(name);
   }
   timer.insert_primary_input("clk").insert_primary_input("data").insert_primary_output("q0").insert_primary_output("q1");
-  timer.insert_gate("cb", "BUF")
-      .insert_gate("ci", "INV")
-      .insert_gate("db", "BUF")
-      .insert_gate("cg", "ANDCLK")
-      .insert_gate("f0", "FF")
-      .insert_gate("f1", "FF");
+  timer.insert_gate("cb", "BUF").insert_gate("ci", "INV").insert_gate("db", "BUF").insert_gate("cg", "ANDCLK").insert_gate("f0", "FF").insert_gate("f1", "FF");
   for (const auto& [pin, net] : std::vector<std::pair<std::string, std::string>>{
            {   "clk",       "clk"},
            {  "data",      "data"},
@@ -370,7 +365,7 @@ TEST_F(CelllibSmoke, IdealClockPreservesInversionDataRcAndCanRestorePropagation)
   }
   spef::Spef parasitics;
   parasitics.capacitance_unit = "1 FF";
-  parasitics.resistance_unit  = "1 OHM";
+  parasitics.resistance_unit = "1 OHM";
   for (const auto& [net, driver, sink] : std::vector<std::tuple<std::string, std::string, std::string>>{
            { "buf_clk", "cb:Y", "cg:A"},
            {"data_out", "db:Y", "f0:D"}
@@ -389,7 +384,7 @@ TEST_F(CelllibSmoke, IdealClockPreservesInversionDataRcAndCanRestorePropagation)
   }
   timer.read_parasitics(std::move(parasitics)).update_timing();
   const auto propagated = timer.pins().at("f0:CLK").at(ot::MAX, ot::RISE);
-  const auto data_at    = timer.pins().at("f0:D").at(ot::MAX, ot::RISE);
+  const auto data_at = timer.pins().at("f0:D").at(ot::MAX, ot::RISE);
   ASSERT_TRUE(propagated);
   ASSERT_TRUE(data_at);
   EXPECT_GT(*propagated, 10);

@@ -40,12 +40,10 @@ public:
   std::map<std::string, std::string, defCompareStrings>::iterator me;
 };
 
-defiAlias_itr::defiAlias_itr(defrData* data) : first(1), iterator(NULL), defData(data ? data : defContext.data) {
-  defiAlias_itr::Init();
-}
+defiAlias_itr::defiAlias_itr(defrData* data) : first(1), iterator(NULL), defData(data ? data : defContext.data) { defiAlias_itr::Init(); }
 
 void defiAlias_itr::Init() {
-  first    = 1;
+  first = 1;
   iterator = new defAliasIterator();
 }
 
@@ -58,7 +56,7 @@ defiAlias_itr::~defiAlias_itr() { defiAlias_itr::Destroy(); }
 
 int defiAlias_itr::Next() {
   if (first) {
-    first        = 0;
+    first = 0;
     iterator->me = defData->def_alias_set.begin();
   } else {
     iterator->me++;

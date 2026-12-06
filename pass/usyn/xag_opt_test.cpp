@@ -6,13 +6,13 @@
 namespace livehd::usyn {
 namespace {
 TEST(XagOpt, FactoredAndSharedFunctionsKeepEveryProtectedOutputAndUnusedSource) {
-  Xag  graph;
+  Xag graph;
   auto a = graph.input("a"), b = graph.input("b"), c = graph.input("c");
   graph.input("unused");
-  auto             root = graph.land(graph.lor(a, b), graph.lor(a, c));
+  auto root = graph.land(graph.lor(a, b), graph.lor(a, c));
   const std::array outputs{root, ~root, graph.land(root, b)};
-  Budget           work{10000000};
-  auto             result = optimize_choices(graph, outputs, {}, work);
+  Budget work{10000000};
+  auto result = optimize_choices(graph, outputs, {}, work);
   ASSERT_EQ(result.status, Status::feasible);
   ASSERT_TRUE(result.network);
   ASSERT_EQ(result.network->outputs.size(), outputs.size());
@@ -22,7 +22,7 @@ TEST(XagOpt, FactoredAndSharedFunctionsKeepEveryProtectedOutputAndUnusedSource) 
   const std::array new_basis{1U, 2U, 3U};
   for (size_t i = 0; i < outputs.size(); ++i) {
     auto before = basis_function(graph, outputs[i], basis, {8, 1024}, work);
-    auto after  = basis_function(result.network->graph, result.network->outputs[i], new_basis, {8, 1024}, work);
+    auto after = basis_function(result.network->graph, result.network->outputs[i], new_basis, {8, 1024}, work);
     ASSERT_EQ(before.status, Status::feasible);
     ASSERT_EQ(after.status, Status::feasible);
     EXPECT_EQ(before.table, after.table);
@@ -33,13 +33,13 @@ TEST(XagOpt, FactoredAndSharedFunctionsKeepEveryProtectedOutputAndUnusedSource) 
 }
 TEST(XagOpt, GeneratedMultiOutputGraphsUseTheOriginalSnapshotForBothExtractions) {
   for (uint32_t seed = 1; seed <= 20; ++seed) {
-    Xag                  graph;
+    Xag graph;
     std::vector<Xsignal> signals;
     for (uint32_t i = 0; i < 5; ++i) {
       signals.push_back(graph.input(std::to_string(i)));
     }
-    auto       random = seed;
-    const auto pick   = [&] {
+    auto random = seed;
+    const auto pick = [&] {
       random = random * 1664525 + 1013904223;
       return signals[(random >> 8) % signals.size()];
     };
@@ -51,14 +51,14 @@ TEST(XagOpt, GeneratedMultiOutputGraphsUseTheOriginalSnapshotForBothExtractions)
       signals.push_back(i % 3 ? graph.land(a, b) : graph.lxor(a, b));
     }
     const std::array outputs{signals.back(), signals[signals.size() - 4], ~signals[signals.size() - 8]};
-    Budget           work{10000000};
-    auto             result = optimize_choices(graph, outputs, {}, work);
+    Budget work{10000000};
+    auto result = optimize_choices(graph, outputs, {}, work);
     ASSERT_EQ(result.status, Status::feasible) << seed;
     ASSERT_TRUE(result.network);
     const std::array basis{1U, 2U, 3U, 4U, 5U};
     for (size_t i = 0; i < outputs.size(); ++i) {
       auto before = basis_function(graph, outputs[i], basis, {8, 1024}, work);
-      auto after  = basis_function(result.network->graph, result.network->outputs[i], basis, {8, 1024}, work);
+      auto after = basis_function(result.network->graph, result.network->outputs[i], basis, {8, 1024}, work);
       ASSERT_EQ(before.status, Status::feasible);
       ASSERT_EQ(after.status, Status::feasible);
       EXPECT_EQ(before.table, after.table) << seed << " output=" << i;

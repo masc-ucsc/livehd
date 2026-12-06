@@ -1,5 +1,4 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for
-// details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -33,26 +32,21 @@ namespace gu = graph_util;
 using Node = hhds::Node_class;
 using Pin = hhds::Pin_class;
 using Cells = std::map<std::string, liberty::Comb_cell>;
-std::string label(Node n, const std::string &pin) {
-  return std::string(n.get_name()) + ":" + pin;
-}
-const liberty::Comb_cell *cell(Node n, const Cells &cells) {
+std::string label(Node n, const std::string& pin) { return std::string(n.get_name()) + ":" + pin; }
+const liberty::Comb_cell* cell(Node n, const Cells& cells) {
   const auto io = n.get_subnode_io();
   if (!io) {
     return nullptr;
   }
   const auto it = cells.find(std::string(io->get_name()));
-  if (it == cells.end() ||
-      io->get_input_pin_decls().size() != it->second.inputs.size() ||
-      io->get_output_pin_decls().size() != 1) {
+  if (it == cells.end() || io->get_input_pin_decls().size() != it->second.inputs.size() || io->get_output_pin_decls().size() != 1) {
     return nullptr;
   }
   return &it->second;
 }
 bool fixed(Node n) {
   const auto p = n.attr(attrs::place);
-  return p.has() && (p.get().status == Ann_place::Status::FIXED ||
-                     p.get().status == Ann_place::Status::LOCKED);
+  return p.has() && (p.get().status == Ann_place::Status::FIXED || p.get().status == Ann_place::Status::LOCKED);
 }
 struct Cut_limit : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -66,18 +60,14 @@ struct Cone {
 };
 enum class Cone_selection { full, selected_only, mffc };
 
-Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
-             const Timing_feedback &timing,
-             const std::set<std::string> &protected_names, unsigned max_cells,
-             const timing::Critical_targets *targets,
-             Cone_selection selection) {
+Cone extract(hhds::Graph& graph, const std::string& root, const Cells& cells, const Timing_feedback& timing, const std::set<std::string>& protected_names,
+             unsigned max_cells, const timing::Critical_targets* targets, Cone_selection selection) {
   std::map<std::string, Node> selected;
   const auto admit = [&](Node n, unsigned depth) {
-    const auto *c = cell(n, cells);
+    const auto* c = cell(n, cells);
     const auto name = std::string(n.get_name());
-    if (!c || fixed(n) || protected_names.contains(name) ||
-        (targets && n.attr(attrs::user_cell).has()) ||
-        selected.contains(name) || depth > 16 || selected.size() == max_cells) {
+    if (!c || fixed(n) || protected_names.contains(name) || (targets && n.attr(attrs::user_cell).has()) || selected.contains(name) || depth > 16
+        || selected.size() == max_cells) {
       return false;
     }
     const auto out = n.get_driver_pin(c->output);
@@ -87,8 +77,8 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
     selected.emplace(name, n);
     return true;
   };
-  const auto fanins_f = [&](Node n, const auto &add) {
-    for (const auto &pin : cell(n, cells)->inputs) {
+  const auto fanins_f = [&](Node n, const auto& add) {
+    for (const auto& pin : cell(n, cells)->inputs) {
       const auto sink = n.get_sink_pin(pin);
       const auto drivers = sink.get_driver_pins();
       if (drivers.size() != 1) {
@@ -108,7 +98,7 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
         Node node;
         unsigned depth;
         float score;
-        bool operator<(const Entry &other) const {
+        bool operator<(const Entry& other) const {
           if (score != other.score) {
             return score < other.score;
           }
@@ -127,38 +117,32 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
         if (!admit(next.node, next.depth)) {
           continue;
         }
-        fanins_f(next.node, [&](Node input, const std::string &pin) {
-          const auto *target = targets->find(input.get_name());
+        fanins_f(next.node, [&](Node input, const std::string& pin) {
+          const auto* target = targets->find(input.get_name());
           if (selection == Cone_selection::mffc) {
-            const auto *upstream = cell(input, cells);
+            const auto* upstream = cell(input, cells);
             if (!upstream) {
               return;
             }
-            auto [it, fresh] =
-                external_readers.try_emplace(input.get_debug_nid(), 0);
+            auto [it, fresh] = external_readers.try_emplace(input.get_debug_nid(), 0);
             if (fresh) {
-              it->second =
-                  input.get_driver_pin(upstream->output).out_edges().size();
+              it->second = input.get_driver_pin(upstream->output).out_edges().size();
             }
             if (it->second == 0 || --it->second != 0) {
               return;
             }
           }
           if (target || selection != Cone_selection::selected_only) {
-            const auto *feedback = timing.find_label(label(next.node, pin));
+            const auto* feedback = timing.find_label(label(next.node, pin));
             const float branch = feedback ? feedback->criticality : -1.f;
-            queue.push({input, next.depth + 1,
-                        target && branch >= 0 ? std::min(target->score, branch)
-                                              : -1.f});
+            queue.push({input, next.depth + 1, target && branch >= 0 ? std::min(target->score, branch) : -1.f});
           }
         });
       }
     } else {
-      const auto visit = [&](auto &&self, Node node, unsigned depth) -> void {
+      const auto visit = [&](auto&& self, Node node, unsigned depth) -> void {
         if (admit(node, depth)) {
-          fanins_f(node, [&](Node input, const std::string &) {
-            self(self, input, depth + 1);
-          });
+          fanins_f(node, [&](Node input, const std::string&) { self(self, input, depth + 1); });
         }
       };
       visit(visit, n, 0);
@@ -166,18 +150,16 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
     break;
   }
   if (selected.empty()) {
-    throw std::runtime_error(
-        "critical root is fixed, protected or not scalar combinational logic");
+    throw std::runtime_error("critical root is fixed, protected or not scalar combinational logic");
   }
   Cone cone;
   cone.owner = selected.at(root);
   std::map<uint64_t, synth::Lid> values;
   std::map<uint64_t, size_t> input_indices;
   std::set<uint64_t> busy;
-  const auto build = [&](auto &&self, Pin driver,
-                         const std::string &sink) -> synth::Lid {
+  const auto build = [&](auto&& self, Pin driver, const std::string& sink) -> synth::Lid {
     if (driver.is_const()) {
-      const auto &c = gu::const_of(driver);
+      const auto& c = gu::const_of(driver);
       if (c.unknown_bit_test(0)) {
         throw std::runtime_error("unknown cone constant");
       }
@@ -191,13 +173,11 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
     if (!selected.contains(std::string(n.get_name()))) {
       const auto it = timing.find_label(sink);
       if (it == nullptr || !it->arrival || !it->slew || it->clock) {
-        throw std::runtime_error(
-            "missing data-pin arrival/slew at cut input: " + sink);
+        throw std::runtime_error("missing data-pin arrival/slew at cut input: " + sink);
       }
-      const auto &p = *it;
+      const auto& p = *it;
       size_t index;
-      if (const auto found = input_indices.find(id);
-          found != input_indices.end()) {
+      if (const auto found = input_indices.find(id); found != input_indices.end()) {
         index = found->second;
       } else {
         index = cone.inputs.size();
@@ -207,10 +187,9 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
         input_indices.emplace(id, index);
         cone.inputs.push_back(driver);
         cone.boundary.inputs.push_back({});
-        values.emplace(id,
-                       cone.logic.add_input("cut_" + std::to_string(index)));
+        values.emplace(id, cone.logic.add_input("cut_" + std::to_string(index)));
       }
-      auto &b = cone.boundary.inputs[index];
+      auto& b = cone.boundary.inputs[index];
       if (*p.arrival < 0 || *p.slew < 0) {
         throw std::runtime_error("negative cut arrival/slew is unsupported");
       }
@@ -224,7 +203,7 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
     if (!busy.insert(id).second) {
       throw std::runtime_error("combinational cycle in cut");
     }
-    const auto &c = *cell(n, cells);
+    const auto& c = *cell(n, cells);
     if (driver != n.get_driver_pin(c.output)) {
       throw std::runtime_error("unexpected cone output");
     }
@@ -237,14 +216,13 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
     busy.erase(id);
     return value;
   };
-  for (const auto &[name, n] : selected) {
+  for (const auto& [name, n] : selected) {
     cone.nodes.push_back(n);
-    const auto &c = *cell(n, cells);
+    const auto& c = *cell(n, cells);
     auto out = n.get_driver_pin(c.output);
     bool crossing = false;
-    for (const auto &e : out.out_edges()) {
-      crossing |=
-          !selected.contains(std::string(e.sink.get_master_node().get_name()));
+    for (const auto& e : out.out_edges()) {
+      crossing |= !selected.contains(std::string(e.sink.get_master_node().get_name()));
     }
     if (!crossing) {
       continue;
@@ -259,18 +237,15 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
     double load = *it->load_ff;
     // Keep wire capacitance and external pins; remove the selected sink cells'
     // old pin capacitance because ABC accounts for its replacement cells.
-    timing.for_each_pin([&](const auto &pin_name, const auto &pin) {
+    timing.for_each_pin([&](const auto& pin_name, const auto& pin) {
       const auto colon = pin_name.rfind(':');
-      if (colon == std::string::npos ||
-          !selected.contains(pin_name.substr(0, colon)) ||
-          !pin.capacitance_ff) {
+      if (colon == std::string::npos || !selected.contains(pin_name.substr(0, colon)) || !pin.capacitance_ff) {
         return;
       }
       auto sink_node = selected.at(pin_name.substr(0, colon));
-      const auto *sc = cell(sink_node, cells);
+      const auto* sc = cell(sink_node, cells);
       const auto port = pin_name.substr(colon + 1);
-      if (std::find(sc->inputs.begin(), sc->inputs.end(), port) ==
-          sc->inputs.end()) {
+      if (std::find(sc->inputs.begin(), sc->inputs.end(), port) == sc->inputs.end()) {
         return;
       }
       if (sink_node.get_sink_pin(port).get_driver_pin() == out) {
@@ -278,27 +253,21 @@ Cone extract(hhds::Graph &graph, const std::string &root, const Cells &cells,
       }
     });
     cone.outputs.push_back(out);
-    cone.boundary.outputs.push_back(
-        {*it->required * timing.time_unit_ps, std::max(0.0, load)});
-    cone.logic.add_output(build(build, out, {}),
-                          "out_" + std::to_string(cone.outputs.size() - 1));
+    cone.boundary.outputs.push_back({*it->required * timing.time_unit_ps, std::max(0.0, load)});
+    cone.logic.add_output(build(build, out, {}), "out_" + std::to_string(cone.outputs.size() - 1));
   }
   if (cone.outputs.empty()) {
     throw std::runtime_error("cone has no external output");
   }
-  cone.boundary.budget_ps =
-      std::max(1.0, timing.delay * timing.time_unit_ps * 0.99);
+  cone.boundary.budget_ps = std::max(1.0, timing.delay * timing.time_unit_ps * 0.99);
   return cone;
 }
 // Complete combinational proof over independent cut inputs, including every
 // reconvergent side output. Validate the provider against the actual Liberty;
 // a self-reported truth table is never accepted as equivalence evidence.
-unsigned prove(const Cone &cone, const synth::Cone_mapping &mapping,
-               const Cells &cells) {
-  const auto &net = mapping.netlist;
-  if (!net.latches.empty() || net.cells.size() > 256 ||
-      net.sources.size() != cone.inputs.size() ||
-      net.outputs.size() != cone.outputs.size()) {
+unsigned prove(const Cone& cone, const synth::Cone_mapping& mapping, const Cells& cells) {
+  const auto& net = mapping.netlist;
+  if (!net.latches.empty() || net.cells.size() > 256 || net.sources.size() != cone.inputs.size() || net.outputs.size() != cone.outputs.size()) {
     throw std::runtime_error("invalid mapped cone boundary");
   }
   std::vector<uint64_t> functions;
@@ -310,16 +279,13 @@ unsigned prove(const Cone &cone, const synth::Cone_mapping &mapping,
     }
     defined[s] = true;
   }
-  for (const auto &c : net.cells) {
-    if (c.type >= mapping.cells.size() || c.output >= defined.size() ||
-        defined[c.output]) {
+  for (const auto& c : net.cells) {
+    if (c.type >= mapping.cells.size() || c.output >= defined.size() || defined[c.output]) {
       throw std::runtime_error("invalid mapped cell");
     }
-    const auto &type = mapping.cells.type(c.type);
+    const auto& type = mapping.cells.type(c.type);
     const auto it = cells.find(type.name);
-    if (it == cells.end() || it->second.output != type.output ||
-        type.inputs.size() != it->second.inputs.size() ||
-        c.fanins.size() != type.inputs.size()) {
+    if (it == cells.end() || it->second.output != type.output || type.inputs.size() != it->second.inputs.size() || c.fanins.size() != type.inputs.size()) {
       throw std::runtime_error("unsupported replacement cell: " + type.name);
     }
     auto declared = it->second;
@@ -367,7 +333,7 @@ unsigned prove(const Cone &cone, const synth::Cone_mapping &mapping,
       next[net.sources[i]] = (pattern >> i) & 1;
     }
     for (size_t i = 0; i < net.cells.size(); ++i) {
-      const auto &c = net.cells[i];
+      const auto& c = net.cells[i];
       unsigned p = 0;
       for (unsigned j = 0; j < c.fanins.size(); ++j) {
         p |= unsigned(next[c.fanins[j]]) << j;
@@ -384,11 +350,8 @@ unsigned prove(const Cone &cone, const synth::Cone_mapping &mapping,
 }
 // `seeds`, when given, holds one position per mapped cell; otherwise every new
 // cell starts at the centre of the cells it replaces.
-void splice(hhds::Graph &graph, const Cone &cone,
-            const synth::Cone_mapping &mapping, unsigned attempt,
-            std::string_view prefix = "__place_resynth",
-            const std::vector<std::pair<double, double>> *seeds = nullptr,
-            std::set<std::string> *inserted = nullptr) {
+void splice(hhds::Graph& graph, const Cone& cone, const synth::Cone_mapping& mapping, unsigned attempt, std::string_view prefix = "__place_resynth",
+            const std::vector<std::pair<double, double>>* seeds = nullptr, std::set<std::string>* inserted = nullptr) {
   const auto root = cone.owner;
   const auto place_attr = root.attr(attrs::place);
   Ann_place seed = place_attr.has() ? place_attr.get() : Ann_place{};
@@ -405,7 +368,7 @@ void splice(hhds::Graph &graph, const Cone &cone,
     seed.x /= cone.nodes.size();
     seed.y /= cone.nodes.size();
   }
-  const auto &net = mapping.netlist;
+  const auto& net = mapping.netlist;
   std::vector<Pin> signals(net.signals.size());
   for (size_t i = 0; i < cone.inputs.size(); ++i) {
     signals[net.sources[i]] = cone.inputs[i];
@@ -415,8 +378,8 @@ void splice(hhds::Graph &graph, const Cone &cone,
     names.emplace(n.get_name());
   }
   unsigned serial = 0;
-  for (const auto &c : net.cells) {
-    const auto &type = mapping.cells.type(c.type);
+  for (const auto& c : net.cells) {
+    const auto& type = mapping.cells.type(c.type);
     auto n = gu::create_typed_node(graph, Ntype_op::Sub);
     n.set_subnode(synth::declare_cell(*graph.get_io()->get_library(), type).io);
     std::string name;
@@ -454,9 +417,8 @@ void splice(hhds::Graph &graph, const Cone &cone,
   }
   for (size_t i = 0; i < cone.outputs.size(); ++i) {
     const auto old = cone.outputs[i];
-    const auto edges =
-        gu::Edge_vec(old.out_edges().begin(), old.out_edges().end());
-    for (const auto &e : edges) {
+    const auto edges = gu::Edge_vec(old.out_edges().begin(), old.out_edges().end());
+    for (const auto& e : edges) {
       if (selected.contains(e.sink.get_master_node().get_debug_nid())) {
         continue;
       }
@@ -468,27 +430,25 @@ void splice(hhds::Graph &graph, const Cone &cone,
     n.del_node();
   }
 }
-std::vector<std::pair<double, double>>
-seed_positions(const Cone &cone, const synth::Cone_mapping &mapping);
+std::vector<std::pair<double, double>> seed_positions(const Cone& cone, const synth::Cone_mapping& mapping);
 // ---- Cone restructuring planned on the incremental timer (todo 2t-tmap, step 7) ------------------------------------
 // The cones of the shared targets are cut, mapped and proved one at a time against the what-if timer of the placement:
 // the new cells are added to the timer where they would be seeded, their nets get Steiner wires, and a cone is kept
 // when the design slack gets better and never worse. Nothing is copied or placed while planning; the kept cones are
 // cut again and spliced together by the caller, which confirms them with one full evaluation.
 struct Planned_cone {
-  std::string           root;
-  std::set<std::string> nodes;             // the cells it replaces: the cone must be the same when it is cut again
-  size_t                mapped    = 0;     // the cells that replace them
-  unsigned              candidate = 0;     // which mapping: the provider's (0) or the alternative's (1)
-  double                wns = 0, tns = 0;  // the design on the what-if timer with this cone and the ones before it, ps
+  std::string root;
+  std::set<std::string> nodes;  // the cells it replaces: the cone must be the same when it is cut again
+  size_t mapped = 0;            // the cells that replace them
+  unsigned candidate = 0;       // which mapping: the provider's (0) or the alternative's (1)
+  double wns = 0, tns = 0;      // the design on the what-if timer with this cone and the ones before it, ps
 };
 struct Cone_plan {
   std::vector<Planned_cone> cones;
-  unsigned    roots = 0, uncut = 0, small = 0, overlapping = 0, unmapped = 0, unchanged = 0, over_budget = 0, unmodelled = 0,
-              slower = 0;
-  unsigned    second = 0;      // of the kept cones, the ones the alternative mapping gave
-  std::string unmodelled_why;  // what the what-if timer said of the first cone it refused
-  double      wns_before = 0, tns_before = 0, wns_after = 0, tns_after = 0;  // what-if, ps
+  unsigned roots = 0, uncut = 0, small = 0, overlapping = 0, unmapped = 0, unchanged = 0, over_budget = 0, unmodelled = 0, slower = 0;
+  unsigned second = 0;                                                  // of the kept cones, the ones the alternative mapping gave
+  std::string unmodelled_why;                                           // what the what-if timer said of the first cone it refused
+  double wns_before = 0, tns_before = 0, wns_after = 0, tns_after = 0;  // what-if, ps
 };
 
 Cone extract_mffc(hhds::Graph& graph, const std::string& root, const Cells& cells, const Timing_feedback& timing,
@@ -503,22 +463,17 @@ Cone extract_mffc(hhds::Graph& graph, const std::string& root, const Cells& cell
 }
 
 Cone_plan plan_cones(const Result& state, const Options& options, const Cells& cells, const Timing_feedback& timing,
-                     const std::set<std::string>& protected_names, const synth::Cone_provider& provider,
-                     const synth::Cone_provider& alternative, timing::Whatif& whatif) {
+                     const std::set<std::string>& protected_names, const synth::Cone_provider& provider, const synth::Cone_provider& alternative,
+                     timing::Whatif& whatif) {
   enum class Outcome { kept, unmapped, unchanged, over_budget, unmodelled, slower };
-  Cone_plan                                        plan;
-  auto&                                            graph      = *state.graph;
-  const auto&                                      technology = options.technology();
-  const auto                                       wire       = technology_wire_rc(technology.lef,
-                                                                                   options.liberty,
-                                                                                   options.tech_rc_file,
-                                                                                   options.resistance_ohm_um,
-                                                                                   options.capacitance_ff_um,
-                                                                                   options.rc_pessimism,
-                                                                                   technology.cells.contents);
+  Cone_plan plan;
+  auto& graph = *state.graph;
+  const auto& technology = options.technology();
+  const auto wire = technology_wire_rc(technology.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
+                                       options.rc_pessimism, technology.cells.contents);
   // The nets and pin positions as the timer has them, kept in step with the cones that are accepted.
-  std::map<std::string, std::vector<std::string>>  nets;    // driver label -> sink labels
-  std::map<std::string, std::string>               net_of;  // sink label -> driver label
+  std::map<std::string, std::vector<std::string>> nets;  // driver label -> sink labels
+  std::map<std::string, std::string> net_of;             // sink label -> driver label
   std::map<std::string, std::pair<double, double>> position;
   if (state.parasitics) {
     for (const auto& net : state.parasitics->nets) {
@@ -536,7 +491,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
   }
   const auto net_rc = [&](const std::string& driver, const std::vector<std::string>& sinks) {
     std::vector<std::pair<std::string, std::pair<double, double>>> pins;
-    const auto                                                     add = [&](const std::string& pin) {
+    const auto add = [&](const std::string& pin) {
       const auto at = position.find(pin);
       if (at == position.end()) {
         throw std::runtime_error("no position for " + pin);
@@ -550,30 +505,30 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
     return steiner_rc(driver, pins, wire, technology.lef.dbu);
   };
   // Growth: a cone may grow the design while the budget of the placement has room, and never when it has none.
-  const auto*   budget = options.growth_budget.get();
+  const auto* budget = options.growth_budget.get();
   Physical_size size;
   if (budget != nullptr) {
     size = physical_size(graph, technology.lef, nullptr, {}, &budget->constants);
   }
-  int64_t    grown_cells = 0;
-  double     grown_area  = 0;
-  const auto admissible  = [&](int64_t more_cells, double more_area) {
+  int64_t grown_cells = 0;
+  double grown_area = 0;
+  const auto admissible = [&](int64_t more_cells, double more_area) {
     const auto cells_then = grown_cells + more_cells;
-    const auto area_then  = grown_area + more_area;
+    const auto area_then = grown_area + more_area;
     if (budget == nullptr || (cells_then <= 0 && area_then <= 1e-9)) {
       return true;
     }
-    auto candidate      = size;
-    candidate.cells     = static_cast<uint64_t>(std::max<int64_t>(0, static_cast<int64_t>(size.cells) + cells_then));
+    auto candidate = size;
+    candidate.cells = static_cast<uint64_t>(std::max<int64_t>(0, static_cast<int64_t>(size.cells) + cells_then));
     candidate.area_um2 += area_then;
     return budget->allows(candidate);
   };
-  const auto base           = whatif.mark();
-  plan.wns_before           = whatif.wns();
-  plan.tns_before           = whatif.tns();
-  double                wns = plan.wns_before, tns = plan.tns_before;
+  const auto base = whatif.mark();
+  plan.wns_before = whatif.wns();
+  plan.tns_before = whatif.tns();
+  double wns = plan.wns_before, tns = plan.tns_before;
   std::set<std::string> used;  // the cells of the accepted cones
-  unsigned              serial = 0;
+  unsigned serial = 0;
   for (const auto& target : timing.critical_targets->cells()) {
     if (!target.violating() || !target.mffc_root) {
       continue;
@@ -599,7 +554,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
       continue;
     }
     std::set<std::string> names;
-    bool                  overlap = false;
+    bool overlap = false;
     for (auto n : cone.nodes) {
       overlap |= !names.emplace(n.get_name()).second || used.contains(std::string(n.get_name()));
     }
@@ -611,7 +566,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
       continue;
     }
     std::string tried;
-    const auto  attempt = [&](const synth::Cone_provider& mapper) -> Outcome {
+    const auto attempt = [&](const synth::Cone_provider& mapper) -> Outcome {
       std::optional<synth::Cone_mapping> mapping;
       try {
         mapping = mapper(cone.logic, cone.boundary, options.liberty);
@@ -624,16 +579,16 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
       if (!mapping) {
         return Outcome::unmapped;
       }
-      const auto& net       = mapping->netlist;
-      double      more_area = 0;
-      bool        known     = true;
+      const auto& net = mapping->netlist;
+      double more_area = 0;
+      bool known = true;
       for (auto n : cone.nodes) {
         more_area -= cell(n, cells)->area;
       }
       for (const auto& c : net.cells) {
-        const auto it  = cells.find(mapping->cells.type(c.type).name);
-        known          = known && it != cells.end();
-        more_area     += known ? it->second.area : 0;
+        const auto it = cells.find(mapping->cells.type(c.type).name);
+        known = known && it != cells.end();
+        more_area += known ? it->second.area : 0;
       }
       // The same cells wired the same way are nothing to try. The inputs of a cell count in any order; a cone with a
       // constant input is tried anyway.
@@ -641,7 +596,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
         if (net.cells.size() != cone.nodes.size() || net.sources.size() != cone.inputs.size()) {
           return false;
         }
-        const auto mix  = [](uint64_t a, uint64_t b) { return a ^ (b + 0x9e3779b97f4a7c15ULL + (a << 6) + (a >> 2)); };
+        const auto mix = [](uint64_t a, uint64_t b) { return a ^ (b + 0x9e3779b97f4a7c15ULL + (a << 6) + (a >> 2)); };
         const auto fold = [&](const std::string& name, std::vector<uint64_t>& in) {
           std::sort(in.begin(), in.end());
           uint64_t h = std::hash<std::string>{}(name);
@@ -650,14 +605,14 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
           }
           return h;
         };
-        bool                                constant = false;
-        std::map<std::string, uint64_t>     seen;
+        bool constant = false;
+        std::map<std::string, uint64_t> seen;
         const std::function<uint64_t(Node)> old_of = [&](Node n) {
           const std::string name{n.get_name()};
           if (const auto it = seen.find(name); it != seen.end()) {
             return it->second;
           }
-          const auto*           c = cell(n, cells);
+          const auto* c = cell(n, cells);
           std::vector<uint64_t> in;
           for (const auto& pin : c->inputs) {
             const auto driver = n.get_sink_pin(pin).get_driver_pin();
@@ -717,14 +672,14 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
       if (!admissible(more_cells, more_area)) {
         return Outcome::over_budget;
       }
-      const auto                                      mark = whatif.mark();
-      std::vector<std::string>                        fresh;    // the labels this cone gave a position
+      const auto mark = whatif.mark();
+      std::vector<std::string> fresh;                           // the labels this cone gave a position
       std::map<std::string, std::vector<std::string>> changed;  // the nets it changes, as they would be
-      bool                                            better = false;
-      Outcome                                         failed = Outcome::slower;
+      bool better = false;
+      Outcome failed = Outcome::slower;
       try {
         // The pins of the cells that go away, and the net of each cut input.
-        std::set<std::string>    gone;
+        std::set<std::string> gone;
         std::vector<std::string> input(cone.inputs.size());
         for (auto n : cone.nodes) {
           for (const auto& pin : cell(n, cells)->inputs) {
@@ -737,7 +692,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
             if (names.contains(std::string(driver.get_master_node().get_name()))) {
               continue;
             }
-            const auto at    = std::find(cone.inputs.begin(), cone.inputs.end(), driver);
+            const auto at = std::find(cone.inputs.begin(), cone.inputs.end(), driver);
             const auto found = net_of.find(sink);
             if (at == cone.inputs.end() || found == net_of.end()) {
               throw std::runtime_error("a cut input has no net");
@@ -752,11 +707,11 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
           }
           signal[net.sources[i]] = input[i];
         }
-        const auto               seeds = seed_positions(cone, *mapping);
+        const auto seeds = seed_positions(cone, *mapping);
         std::vector<std::string> instance(net.cells.size());
         for (size_t i = 0; i < net.cells.size(); ++i) {
           const auto& type = mapping->cells.type(net.cells[i].type);
-          instance[i]      = std::format("__whatif_resynth_{}_{}", serial, i);
+          instance[i] = std::format("__whatif_resynth_{}_{}", serial, i);
           whatif.add_cell(instance[i], type.name);
           signal[net.cells[i].output] = instance[i] + ":" + type.output;
           for (const auto& pin : type.inputs) {
@@ -799,7 +754,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
         }
         for (size_t i = 0; i < cone.outputs.size(); ++i) {
           const auto old_node = cone.outputs[i].get_master_node();
-          const auto old      = label(old_node, cell(old_node, cells)->output);
+          const auto old = label(old_node, cell(old_node, cells)->output);
           if (net.outputs[i] >= signal.size() || signal[net.outputs[i]].empty()) {
             throw std::runtime_error("a cone output is not driven by the mapping");
           }
@@ -820,13 +775,13 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
         for (const auto& driver : order) {
           whatif.set_net(net_rc(driver, changed.at(driver)));
         }
-        const double     wns_then = whatif.wns(), tns_then = whatif.tns();
+        const double wns_then = whatif.wns(), tns_then = whatif.tns();
         // Kept when the total gets better by a picosecond and the worst path does not pay for it, or the worst path gets
         // better and the total does not pay for it. "Does not pay" is what the confirming evaluation tolerates, a
         // thousandth of a picosecond, counted from where the plan started so that the cones do not add it up.
         constexpr double eps = 1e-3;
-        better               = (tns_then > tns + 1 && wns_then >= std::max(wns, plan.wns_before) - eps)
-                               || (wns_then > wns + 1 && tns_then >= std::max(tns, plan.tns_before) - eps);
+        better = (tns_then > tns + 1 && wns_then >= std::max(wns, plan.wns_before) - eps)
+                 || (wns_then > wns + 1 && tns_then >= std::max(tns, plan.tns_before) - eps);
         if (better) {
           wns = wns_then;
           tns = tns_then;
@@ -851,7 +806,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
         nets[driver] = std::move(sinks);
       }
       grown_cells += more_cells;
-      grown_area  += more_area;
+      grown_area += more_area;
       used.insert(names.begin(), names.end());
       plan.cones.push_back({root, std::move(names), net.cells.size(), 0, wns, tns});
       return Outcome::kept;
@@ -860,7 +815,7 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
     // is the one that fits when the growth allowance is used up.
     auto outcome = attempt(provider);
     if (outcome != Outcome::kept && alternative && attempt(alternative) == Outcome::kept) {
-      outcome                     = Outcome::kept;
+      outcome = Outcome::kept;
       plan.cones.back().candidate = 1;
       ++plan.second;
     }
@@ -878,36 +833,28 @@ Cone_plan plan_cones(const Result& state, const Options& options, const Cells& c
   whatif.rollback(base);  // the timer is left as the evaluation left it
   return plan;
 }
-} // namespace
-Repair_result resynthesize_cones(Result initial, const Options &requested,
-                                 const Evaluate &evaluate,
-                                 const synth::Cone_provider &provider,
-                                 std::optional<Timing_feedback> prior_timing,
-                                 const Trial_admission &admit_trial,
-                                 const std::string &stage,
-                                 const synth::Cone_provider &alternative) {
+}  // namespace
+Repair_result resynthesize_cones(Result initial, const Options& requested, const Evaluate& evaluate, const synth::Cone_provider& provider,
+                                 std::optional<Timing_feedback> prior_timing, const Trial_admission& admit_trial, const std::string& stage,
+                                 const synth::Cone_provider& alternative) {
   std::optional<Options> resolved_options;
   if (requested.cell_halo) {
     resolved_options = final_cell_options(requested);
   }
-  const auto &options = resolved_options ? *resolved_options : requested;
+  const auto& options = resolved_options ? *resolved_options : requested;
   if (options.cell_halo) {
     check_placed_legality(initial, options);
   }
   if (!options.full || !provider) {
-    throw std::invalid_argument(
-        "cone re-synthesis requires full placement and a provider");
+    throw std::invalid_argument("cone re-synthesis requires full placement and a provider");
   }
   const auto prior_qor = initial.qor;
   Repair_result result;
   result.placed = std::move(initial);
-  const auto &technology = options.technology();
+  const auto& technology = options.technology();
   const auto cells = detail::inventory(options, technology.lef);
-  const auto controls =
-      detail::scan_special_pins(technology.cells, /*protect_reset=*/true);
-  auto score = prior_timing && !prior_timing->ranking_only
-                   ? std::move(*prior_timing)
-                   : evaluate(result.placed);
+  const auto controls = detail::scan_special_pins(technology.cells, /*protect_reset=*/true);
+  auto score = prior_timing && !prior_timing->ranking_only ? std::move(*prior_timing) : evaluate(result.placed);
   std::optional<std::string> capture_root;
   if (!options.resynth_capture.empty()) {
     for (const auto node : result.placed.graph->body().nodes()) {
@@ -918,8 +865,8 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
       if (!io) {
         break;
       }
-      const auto capture = [&](const auto &flops) {
-        for (const auto &flop : flops) {
+      const auto capture = [&](const auto& flops) {
+        for (const auto& flop : flops) {
           if (flop.name != io->get_name()) {
             continue;
           }
@@ -945,9 +892,7 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
       break;
     }
     if (!capture_root) {
-      throw std::invalid_argument(
-          "capture instance has no mapped combinational data driver: " +
-          options.resynth_capture);
+      throw std::invalid_argument("capture instance has no mapped combinational data driver: " + options.resynth_capture);
     }
   }
   rapidjson::StringBuffer trace;
@@ -957,13 +902,14 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
   w.String("proved_critical_cone_resynthesis");
   w.Key("before_delay");
   w.Double(score.delay);
-  const auto write_slacks = [&](const char *key,
-                                const Timing_feedback &feedback) {
+  const auto write_slacks = [&](const char* key, const Timing_feedback& feedback) {
     w.Key(key);
     w.StartObject();
-    for (const auto &[metric, value] : {std::pair{"wns_ps", feedback.wns},
-                                        {"tns_ps", feedback.tns},
-                                        {"hold_wns_ps", feedback.hold_wns}}) {
+    for (const auto& [metric, value] : {
+             std::pair{     "wns_ps",      feedback.wns},
+             {     "tns_ps",      feedback.tns},
+             {"hold_wns_ps", feedback.hold_wns}
+    }) {
       w.Key(metric);
       if (value && std::isfinite(*value)) {
         w.Double(*value * feedback.time_unit_ps);
@@ -986,9 +932,9 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
   unsigned attempts = 0, accepted = 0;
   // With the shared targets and an incremental timer the cones are planned on that timer, hundreds in the time of one
   // evaluation, and confirmed together by a full one (todo 2t-tmap, step 7).
-  const bool            planned  = options.resynth_mffc && options.whatif != nullptr && score.critical_targets && !capture_root
-                                   && !options.mutation_policy().no_resynthesis;
-  const auto            admitted = [&] { return (!admit_trial || admit_trial()) && options.trial_available(); };
+  const bool planned
+      = options.resynth_mffc && options.whatif != nullptr && score.critical_targets && !capture_root && !options.mutation_policy().no_resynthesis;
+  const auto admitted = [&] { return (!admit_trial || admit_trial()) && options.trial_available(); };
   if (planned && admitted()) {
     // The timer must hold this placement: the evaluation before this one may have been of a trial that was not kept.
     score = evaluate(result.placed);
@@ -1061,15 +1007,15 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
       bool kept = false;
       try {
         hhds::GraphLibrary draft;
-        auto               graph = copy_with_callees(draft, *result.placed.graph);
+        auto graph = copy_with_callees(draft, *result.placed.graph);
         if (!graph) {
           throw std::runtime_error("cannot clone cone trial");
         }
-        unsigned              applied = 0;
+        unsigned applied = 0;
         std::set<std::string> replaced;
         for (size_t k = 0; k < count; ++k) {
           try {
-            const auto            cone = extract_mffc(*graph, plan.cones[k].root, cells, score, protected_names);
+            const auto cone = extract_mffc(*graph, plan.cones[k].root, cells, score, protected_names);
             std::set<std::string> names;
             for (auto n : cone.nodes) {
               names.emplace(n.get_name());
@@ -1077,8 +1023,7 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
             if (names != plan.cones[k].nodes) {
               continue;  // an earlier cone changed what this one reads: it is not the cone that was planned
             }
-            const auto mapping
-                = (plan.cones[k].candidate == 1 ? alternative : provider)(cone.logic, cone.boundary, options.liberty);
+            const auto mapping = (plan.cones[k].candidate == 1 ? alternative : provider)(cone.logic, cone.boundary, options.liberty);
             if (!mapping) {
               continue;
             }
@@ -1098,8 +1043,8 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
         auto trial = options;
         trial.cache_dir.clear();
         trial.legalize_cells = true;
-        trial.net_weights    = result.placed.net_weights;
-        trial.previous       = std::make_shared<physical::Floorplan>(result.placed.floorplan);
+        trial.net_weights = result.placed.net_weights;
+        trial.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
         if (options.optimization_multirow_eco) {
           trial.multirow_eco = options.optimization_multirow_eco;
         }
@@ -1116,17 +1061,16 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
         detail::write_eco_floorplan(result.placed.floorplan, trial.floorplan);
         // A design that does not grow is admitted whatever the placement spent before.
         if (const auto* budget = options.growth_budget.get(); budget != nullptr) {
-          const auto now  = physical_size(*result.placed.graph, technology.lef, nullptr, {}, &budget->constants);
+          const auto now = physical_size(*result.placed.graph, technology.lef, nullptr, {}, &budget->constants);
           const auto then = physical_size(*graph, technology.lef, nullptr, {}, &budget->constants);
-          if (!budget->allows(then)
-              && (then.charged_cells() > now.charged_cells() || budget->charged_area(then) > budget->charged_area(now) + 1e-9)) {
+          if (!budget->allows(then) && (then.charged_cells() > now.charged_cells() || budget->charged_area(then) > budget->charged_area(now) + 1e-9)) {
             throw std::runtime_error("physical cell/area growth budget exceeded");
           }
         }
-        auto owner               = std::make_unique<hhds::GraphLibrary>();
-        auto placed              = place(*graph, *owner, trial);
+        auto owner = std::make_unique<hhds::GraphLibrary>();
+        auto placed = place(*graph, *owner, trial);
         placed.gp_density_weight = result.placed.gp_density_weight;
-        const auto next          = evaluate(placed);
+        const auto next = evaluate(placed);
         for (const auto& [key, value] : {
                  std::pair{"before_wns_ps", score.wns ? *score.wns * score.time_unit_ps : 0.0},
                  {"before_tns_ps", score.tns ? *score.tns * score.time_unit_ps : 0.0},
@@ -1148,7 +1092,7 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
         if (kept) {
           result.placed = std::move(placed);
           result.libraries.push_back(std::move(owner));
-          score     = next;
+          score = next;
           accepted += applied;
         }
       } catch (const std::exception& e) {
@@ -1175,19 +1119,15 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
     }
     std::string root = capture_root.value_or("");
     if (!capture_root && score.critical_targets) {
-      for (const auto &target : score.critical_targets->cells()) {
+      for (const auto& target : score.critical_targets->cells()) {
         const auto name = score.critical_targets->instance_name(target);
-        if (target.violating() && (!options.resynth_mffc || target.mffc_root) &&
-            !tried.contains(std::string(name)) &&
-            !name.starts_with("__place_resynth_")) {
+        if (target.violating() && (!options.resynth_mffc || target.mffc_root) && !tried.contains(std::string(name)) && !name.starts_with("__place_resynth_")) {
           root = name;
           break;
         }
       }
     }
-    for (auto it = score.path.rbegin();
-         !capture_root && !score.critical_targets && it != score.path.rend();
-         ++it) {
+    for (auto it = score.path.rbegin(); !capture_root && !score.critical_targets && it != score.path.rend(); ++it) {
       const auto colon = it->rfind(':');
       if (colon == std::string::npos) {
         continue;
@@ -1223,32 +1163,25 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
       if (!graph) {
         throw std::runtime_error("cannot clone cone trial");
       }
-      auto protected_names = detail::protected_buffers(
-          *graph, cells, controls, /*protect_reset=*/true, {}, &score);
+      auto protected_names = detail::protected_buffers(*graph, cells, controls, /*protect_reset=*/true, {}, &score);
       if (!options.control_ports.empty()) {
-        protected_names.merge(detail::protected_buffers(
-            *graph, cells, controls, true, options.control_ports));
+        protected_names.merge(detail::protected_buffers(*graph, cells, controls, true, options.control_ports));
       }
       Cone cone;
-      const auto *targets =
-          capture_root ? nullptr : score.critical_targets.get();
+      const auto* targets = capture_root ? nullptr : score.critical_targets.get();
       for (const unsigned limit : {32, 16, 8, 4, 2, 1}) {
         try {
-          cone = extract(*graph, root, cells, score, protected_names, limit,
-                         targets,
-                         options.resynth_mffc ? Cone_selection::mffc
-                                              : Cone_selection::full);
+          cone = extract(*graph, root, cells, score, protected_names, limit, targets, options.resynth_mffc ? Cone_selection::mffc : Cone_selection::full);
           break;
-        } catch (const Cut_limit &) {
+        } catch (const Cut_limit&) {
           if (limit == 1) {
             throw;
           }
           if (targets && !options.resynth_mffc) {
             try {
-              cone = extract(*graph, root, cells, score, protected_names, limit,
-                             targets, Cone_selection::selected_only);
+              cone = extract(*graph, root, cells, score, protected_names, limit, targets, Cone_selection::selected_only);
               break;
-            } catch (const Cut_limit &) {
+            } catch (const Cut_limit&) {
               // Try a smaller cut when even the selected fanin exceeds the
               // boundary size.
             }
@@ -1267,7 +1200,7 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
       w.Double(cone.boundary.budget_ps);
       w.Key("inputs");
       w.StartArray();
-      for (const auto &in : cone.boundary.inputs) {
+      for (const auto& in : cone.boundary.inputs) {
         w.StartObject();
         w.Key("arrival_ps");
         w.Double(in.arrival_ps);
@@ -1278,7 +1211,7 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
       w.EndArray();
       w.Key("outputs");
       w.StartArray();
-      for (const auto &out : cone.boundary.outputs) {
+      for (const auto& out : cone.boundary.outputs) {
         w.StartObject();
         w.Key("required_ps");
         w.Double(out.required_ps);
@@ -1290,8 +1223,7 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
       w.EndObject();
       const auto mapping = provider(cone.logic, cone.boundary, options.liberty);
       if (!mapping) {
-        throw std::runtime_error(
-            "cone mapper unavailable, refused or timed out");
+        throw std::runtime_error("cone mapper unavailable, refused or timed out");
       }
       const auto assignments = prove(cone, *mapping, cells);
       w.Key("proof");
@@ -1304,25 +1236,22 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
       if (options.route_handoff || options.wished) {
         wished = seed_positions(cone, *mapping);
       }
-      splice(*graph, cone, *mapping, attempts, "__place_resynth",
-             wished.empty() ? nullptr : &wished);
+      splice(*graph, cone, *mapping, attempts, "__place_resynth", wished.empty() ? nullptr : &wished);
       auto trial = options;
       trial.cache_dir.clear();
       trial.legalize_cells = true;
       trial.net_weights = result.placed.net_weights;
-      trial.previous =
-          std::make_shared<physical::Floorplan>(result.placed.floorplan);
+      trial.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
       if (options.optimization_multirow_eco) {
         trial.multirow_eco = options.optimization_multirow_eco;
       }
       trial.changed_cells.clear();
-      for (const auto &c : result.placed.floorplan.components) {
+      for (const auto& c : result.placed.floorplan.components) {
         if (c.name == root) {
           trial.changed_cells.push_back(c.name);
         }
       }
-      trial.output_dir =
-          options.output_dir + "/resynth/trial_" + std::to_string(attempts);
+      trial.output_dir = options.output_dir + "/resynth/trial_" + std::to_string(attempts);
       std::filesystem::create_directories(trial.output_dir);
       trial.own_frame = options.own_frame || options.floorplan.empty();
       trial.floorplan = trial.output_dir + "/floorplan.def";
@@ -1355,7 +1284,7 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
         score = next;
         ++accepted;
       }
-    } catch (const std::exception &e) {
+    } catch (const std::exception& e) {
       w.Key("reason");
       w.String(e.what());
     }
@@ -1381,12 +1310,7 @@ Repair_result resynthesize_cones(Result initial, const Options &requested,
   } else {
     // A later stage is an ECO on the final solve: what that solve reported (its routing verdict too) stays with the
     // placement.
-    detail::publish_engine_qor(result.placed,
-                               prior_qor,
-                               {"legroute", "before_final_legalization", "final_legalization"},
-                               {},
-                               stage.c_str(),
-                               result.report,
+    detail::publish_engine_qor(result.placed, prior_qor, {"legroute", "before_final_legalization", "final_legalization"}, {}, stage.c_str(), result.report,
                                options.output_dir);
   }
   std::ofstream(options.output_dir + "/" + stage + ".json") << result.report << '\n';
@@ -1407,16 +1331,15 @@ struct Block_view {
   uint32_t id = 0;
   std::string name;
   unsigned cells = 0;
-  double area = 0;      // of the combinational cells that can be replaced
-  double cone_area = 0; // of those, the cells accepted cones left behind
+  double area = 0;       // of the combinational cells that can be replaced
+  double cone_area = 0;  // of those, the cells accepted cones left behind
   double slack_ps = std::numeric_limits<double>::infinity();
   double period_ps = 0;
   bool critical = false;
   uint32_t region = 0;
 };
-bool replaceable(Node n, const Cells &cells,
-                 const std::set<std::string> &protected_names) {
-  const auto *c = cell(n, cells);
+bool replaceable(Node n, const Cells& cells, const std::set<std::string>& protected_names) {
+  const auto* c = cell(n, cells);
   if (!c || fixed(n) || protected_names.contains(std::string(n.get_name()))) {
     return false;
   }
@@ -1424,25 +1347,22 @@ bool replaceable(Node n, const Cells &cells,
   if (out.is_invalid() || gu::bits_of(out) != 1) {
     return false;
   }
-  for (const auto &pin : c->inputs) {
+  for (const auto& pin : c->inputs) {
     if (n.get_sink_pin(pin).get_driver_pins().size() != 1) {
       return false;
     }
   }
   return true;
 }
-std::vector<Block_view>
-block_views(hhds::Graph &graph, const Cells &cells,
-            const Timing_feedback &timing,
-            const std::set<std::string> &protected_names) {
+std::vector<Block_view> block_views(hhds::Graph& graph, const Cells& cells, const Timing_feedback& timing, const std::set<std::string>& protected_names) {
   std::map<uint32_t, Block_view> found;
   for (auto n : graph.body().nodes()) {
     const auto id = gu::Placement_block::id_of(n);
     if (id == 0 || !replaceable(n, cells, protected_names)) {
       continue;
     }
-    const auto &c = *cell(n, cells);
-    auto &b = found[id];
+    const auto& c = *cell(n, cells);
+    auto& b = found[id];
     if (b.id == 0) {
       b.id = id;
       b.name = std::string(gu::Placement_block::text(n));
@@ -1451,7 +1371,7 @@ block_views(hhds::Graph &graph, const Cells &cells,
       }
     }
     if (timing.critical_targets) {
-      const auto *target = timing.critical_targets->find(n.get_name());
+      const auto* target = timing.critical_targets->find(n.get_name());
       b.critical |= target && target->violating();
     }
     ++b.cells;
@@ -1459,20 +1379,17 @@ block_views(hhds::Graph &graph, const Cells &cells,
     if (n.get_name().starts_with("__place_resynth_")) {
       b.cone_area += c.area;
     }
-    if (const auto *pin = timing.find_label(label(n, c.output));
-        pin != nullptr && !pin->clock) {
+    if (const auto* pin = timing.find_label(label(n, c.output)); pin != nullptr && !pin->clock) {
       if (pin->slack) {
         b.slack_ps = std::min(b.slack_ps, *pin->slack * timing.time_unit_ps);
       } else if (pin->arrival && pin->required) {
-        b.slack_ps = std::min(b.slack_ps, (*pin->required - *pin->arrival) *
-                                              timing.time_unit_ps);
+        b.slack_ps = std::min(b.slack_ps, (*pin->required - *pin->arrival) * timing.time_unit_ps);
       }
-      b.period_ps =
-          std::max(b.period_ps, double(pin->period) * timing.time_unit_ps);
+      b.period_ps = std::max(b.period_ps, double(pin->period) * timing.time_unit_ps);
     }
   }
   std::vector<Block_view> result;
-  for (auto &[id, b] : found) {
+  for (auto& [id, b] : found) {
     result.push_back(std::move(b));
   }
   return result;
@@ -1481,16 +1398,12 @@ block_views(hhds::Graph &graph, const Cells &cells,
 // size limit, and a boundary pin the timer did not time (a constant-like or
 // unconstrained input) is an early input or an unconstrained output instead of
 // a refusal.
-Cone extract_block(hhds::Graph &graph, uint32_t block, const Cells &cells,
-                   const Timing_feedback &timing,
-                   const std::set<std::string> &protected_names,
+Cone extract_block(hhds::Graph& graph, uint32_t block, const Cells& cells, const Timing_feedback& timing, const std::set<std::string>& protected_names,
                    double budget_ps, double headroom_ps, uint64_t source_id) {
   std::map<std::string, Node> selected;
   for (auto n : graph.body().nodes()) {
     const auto source = n.attr(hhds::attrs::srcid);
-    if (gu::Placement_block::id_of(n) == block &&
-        replaceable(n, cells, protected_names) &&
-        (!source_id || (source.has() && source.get() == source_id))) {
+    if (gu::Placement_block::id_of(n) == block && replaceable(n, cells, protected_names) && (!source_id || (source.has() && source.get() == source_id))) {
       selected.emplace(std::string(n.get_name()), n);
     }
   }
@@ -1502,21 +1415,20 @@ Cone extract_block(hhds::Graph &graph, uint32_t block, const Cells &cells,
   cone.boundary.budget_ps = budget_ps;
   std::map<uint64_t, synth::Lid> values;
   std::map<uint64_t, size_t> input_indices;
-  std::map<uint64_t, double> replaced_load; // per driver pin: capacitance of
-                                            // the sink pins that go away
-  for (const auto &[name, n] : selected) {
-    const auto &c = *cell(n, cells);
-    for (const auto &pin : c.inputs) {
+  std::map<uint64_t, double> replaced_load;  // per driver pin: capacitance of
+                                             // the sink pins that go away
+  for (const auto& [name, n] : selected) {
+    const auto& c = *cell(n, cells);
+    for (const auto& pin : c.inputs) {
       const auto driver = n.get_sink_pin(pin).get_driver_pin();
-      if (const auto *p = timing.find_label(label(n, pin));
-          p != nullptr && p->capacitance_ff && !driver.is_const()) {
+      if (const auto* p = timing.find_label(label(n, pin)); p != nullptr && p->capacitance_ff && !driver.is_const()) {
         replaced_load[driver.get_debug_pid()] += *p->capacitance_ff;
       }
     }
   }
   // Iterative, in dependency order: a color's logic can be far deeper than a
   // cone's.
-  const auto external = [&](Pin driver, const std::string &sink) -> synth::Lid {
+  const auto external = [&](Pin driver, const std::string& sink) -> synth::Lid {
     const auto id = driver.get_debug_pid();
     size_t index;
     if (const auto it = input_indices.find(id); it != input_indices.end()) {
@@ -1528,13 +1440,10 @@ Cone extract_block(hhds::Graph &graph, uint32_t block, const Cells &cells,
       cone.boundary.inputs.push_back({});
       values.emplace(id, cone.logic.add_input("cut_" + std::to_string(index)));
     }
-    if (const auto *p = timing.find_label(sink);
-        p != nullptr && !p->clock && p->arrival && p->slew) {
-      auto &b = cone.boundary.inputs[index];
-      b.arrival_ps = std::max(b.arrival_ps,
-                              std::max(0.0, *p->arrival * timing.time_unit_ps));
-      b.slew_ps =
-          std::max(b.slew_ps, std::max(0.0, *p->slew * timing.time_unit_ps));
+    if (const auto* p = timing.find_label(sink); p != nullptr && !p->clock && p->arrival && p->slew) {
+      auto& b = cone.boundary.inputs[index];
+      b.arrival_ps = std::max(b.arrival_ps, std::max(0.0, *p->arrival * timing.time_unit_ps));
+      b.slew_ps = std::max(b.slew_ps, std::max(0.0, *p->slew * timing.time_unit_ps));
     }
     return values.at(id);
   };
@@ -1547,20 +1456,19 @@ Cone extract_block(hhds::Graph &graph, uint32_t block, const Cells &cells,
     std::vector<Frame> stack{{root}};
     busy.insert(root.get_debug_nid());
     while (!stack.empty()) {
-      auto &frame = stack.back();
+      auto& frame = stack.back();
       const auto n = frame.node;
-      const auto &c = *cell(n, cells);
+      const auto& c = *cell(n, cells);
       bool descended = false;
       while (frame.next < c.inputs.size()) {
-        const auto driver =
-            n.get_sink_pin(c.inputs[frame.next]).get_driver_pin();
+        const auto driver = n.get_sink_pin(c.inputs[frame.next]).get_driver_pin();
         ++frame.next;
         if (driver.is_const() || values.contains(driver.get_debug_pid())) {
           continue;
         }
         auto from = driver.get_master_node();
         if (!selected.contains(std::string(from.get_name()))) {
-          continue; // becomes a cut input below
+          continue;  // becomes a cut input below
         }
         if (driver != from.get_driver_pin(cell(from, cells)->output)) {
           throw std::runtime_error("unexpected output pin inside the color");
@@ -1576,19 +1484,16 @@ Cone extract_block(hhds::Graph &graph, uint32_t block, const Cells &cells,
         continue;
       }
       std::vector<synth::Lid> fanins;
-      for (const auto &pin : c.inputs) {
+      for (const auto& pin : c.inputs) {
         const auto driver = n.get_sink_pin(pin).get_driver_pin();
         if (driver.is_const()) {
-          const auto &value = gu::const_of(driver);
+          const auto& value = gu::const_of(driver);
           if (gu::bits_of(driver) != 1 || value.unknown_bit_test(0)) {
-            throw std::runtime_error(
-                "unknown or wide constant inside the color");
+            throw std::runtime_error("unknown or wide constant inside the color");
           }
           fanins.push_back(cone.logic.add_constant(value.bit_test(0)));
         } else if (const auto it = values.find(driver.get_debug_pid());
-                   it != values.end() &&
-                   selected.contains(
-                       std::string(driver.get_master_node().get_name()))) {
+                   it != values.end() && selected.contains(std::string(driver.get_master_node().get_name()))) {
           fanins.push_back(it->second);
         } else {
           if (gu::bits_of(driver) != 1) {
@@ -1597,46 +1502,40 @@ Cone extract_block(hhds::Graph &graph, uint32_t block, const Cells &cells,
           fanins.push_back(external(driver, label(n, pin)));
         }
       }
-      values.emplace(n.get_driver_pin(c.output).get_debug_pid(),
-                     cone.logic.add_lut(fanins, *liberty::cell_truth(c)));
+      values.emplace(n.get_driver_pin(c.output).get_debug_pid(), cone.logic.add_lut(fanins, *liberty::cell_truth(c)));
       busy.erase(n.get_debug_nid());
       stack.pop_back();
     }
   };
-  for (const auto &[name, n] : selected) {
+  for (const auto& [name, n] : selected) {
     cone.nodes.push_back(n);
-    if (!values.contains(
-            n.get_driver_pin(cell(n, cells)->output).get_debug_pid())) {
+    if (!values.contains(n.get_driver_pin(cell(n, cells)->output).get_debug_pid())) {
       build(n);
     }
   }
-  for (const auto &[name, n] : selected) {
-    const auto &c = *cell(n, cells);
+  for (const auto& [name, n] : selected) {
+    const auto& c = *cell(n, cells);
     auto out = n.get_driver_pin(c.output);
     bool crossing = false;
-    for (const auto &e : out.out_edges()) {
-      crossing |=
-          !selected.contains(std::string(e.sink.get_master_node().get_name()));
+    for (const auto& e : out.out_edges()) {
+      crossing |= !selected.contains(std::string(e.sink.get_master_node().get_name()));
     }
     if (!crossing) {
       continue;
     }
     synth::Cone_boundary::Output boundary{budget_ps, 0};
-    if (const auto *p = timing.find_label(label(n, c.output)); p != nullptr) {
+    if (const auto* p = timing.find_label(label(n, c.output)); p != nullptr) {
       if (p->required && !p->clock) {
         boundary.required_ps = *p->required * timing.time_unit_ps - headroom_ps;
       }
       if (p->load_ff) {
         const auto gone = replaced_load.find(out.get_debug_pid());
-        boundary.load_ff = std::max(
-            0.0,
-            *p->load_ff - (gone == replaced_load.end() ? 0.0 : gone->second));
+        boundary.load_ff = std::max(0.0, *p->load_ff - (gone == replaced_load.end() ? 0.0 : gone->second));
       }
     }
     cone.outputs.push_back(out);
     cone.boundary.outputs.push_back(boundary);
-    cone.logic.add_output(values.at(out.get_debug_pid()),
-                          "out_" + std::to_string(cone.outputs.size() - 1));
+    cone.logic.add_output(values.at(out.get_debug_pid()), "out_" + std::to_string(cone.outputs.size() - 1));
   }
   if (cone.outputs.empty()) {
     throw std::runtime_error("the color has no external output");
@@ -1646,34 +1545,27 @@ Cone extract_block(hhds::Graph &graph, uint32_t block, const Cells &cells,
 // The mapped replacement as a logic network over the cut inputs, built from the
 // Liberty functions and not from what the mapper says its cells compute.
 // Returns the replacement's cell area with it.
-std::pair<synth::Lnet, double> mapped_logic(const Cone &cone,
-                                            const synth::Cone_mapping &mapping,
-                                            const Cells &cells) {
-  const auto &net = mapping.netlist;
-  if (!net.latches.empty() || net.sources.size() != cone.inputs.size() ||
-      net.outputs.size() != cone.outputs.size()) {
+std::pair<synth::Lnet, double> mapped_logic(const Cone& cone, const synth::Cone_mapping& mapping, const Cells& cells) {
+  const auto& net = mapping.netlist;
+  if (!net.latches.empty() || net.sources.size() != cone.inputs.size() || net.outputs.size() != cone.outputs.size()) {
     throw std::runtime_error("invalid mapped color boundary");
   }
   synth::Lnet logic;
   std::vector<synth::Lid> value(net.signals.size(), synth::Lnet::kNone);
   for (size_t i = 0; i < net.sources.size(); ++i) {
-    if (net.sources[i] >= value.size() ||
-        value[net.sources[i]] != synth::Lnet::kNone) {
+    if (net.sources[i] >= value.size() || value[net.sources[i]] != synth::Lnet::kNone) {
       throw std::runtime_error("invalid mapped color source");
     }
     value[net.sources[i]] = logic.add_input("cut_" + std::to_string(i));
   }
   double area = 0;
-  for (const auto &c : net.cells) {
-    if (c.type >= mapping.cells.size() || c.output >= value.size() ||
-        value[c.output] != synth::Lnet::kNone) {
+  for (const auto& c : net.cells) {
+    if (c.type >= mapping.cells.size() || c.output >= value.size() || value[c.output] != synth::Lnet::kNone) {
       throw std::runtime_error("invalid mapped cell");
     }
-    const auto &type = mapping.cells.type(c.type);
+    const auto& type = mapping.cells.type(c.type);
     const auto it = cells.find(type.name);
-    if (it == cells.end() || it->second.output != type.output ||
-        type.inputs.size() != it->second.inputs.size() ||
-        c.fanins.size() != type.inputs.size()) {
+    if (it == cells.end() || it->second.output != type.output || type.inputs.size() != it->second.inputs.size() || c.fanins.size() != type.inputs.size()) {
       throw std::runtime_error("unsupported replacement cell: " + type.name);
     }
     auto declared = it->second;
@@ -1686,8 +1578,7 @@ std::pair<synth::Lnet, double> mapped_logic(const Cone &cone,
     declared.inputs = type.inputs;
     const auto truth = liberty::cell_truth(declared);
     if (!truth) {
-      throw std::runtime_error("replacement cell without a Liberty function: " +
-                               type.name);
+      throw std::runtime_error("replacement cell without a Liberty function: " + type.name);
     }
     std::vector<synth::Lid> fanins;
     for (const auto f : c.fanins) {
@@ -1700,8 +1591,7 @@ std::pair<synth::Lnet, double> mapped_logic(const Cone &cone,
     area += it->second.area;
   }
   for (size_t i = 0; i < net.outputs.size(); ++i) {
-    if (net.outputs[i] >= value.size() ||
-        value[net.outputs[i]] == synth::Lnet::kNone) {
+    if (net.outputs[i] >= value.size() || value[net.outputs[i]] == synth::Lnet::kNone) {
       throw std::runtime_error("undriven replacement output");
     }
     logic.add_output(value[net.outputs[i]], "out_" + std::to_string(i));
@@ -1711,9 +1601,8 @@ std::pair<synth::Lnet, double> mapped_logic(const Cone &cone,
 // A start position per new cell: the mean of what it connects to, relaxed a few
 // times with the boundary held. The local placement that follows only has to
 // spread the cells; the wire length is already close.
-std::vector<std::pair<double, double>>
-seed_positions(const Cone &cone, const synth::Cone_mapping &mapping) {
-  const auto &net = mapping.netlist;
+std::vector<std::pair<double, double>> seed_positions(const Cone& cone, const synth::Cone_mapping& mapping) {
+  const auto& net = mapping.netlist;
   double cx = 0, cy = 0;
   size_t placed = 0;
   for (auto n : cone.nodes) {
@@ -1728,8 +1617,7 @@ seed_positions(const Cone &cone, const synth::Cone_mapping &mapping) {
     cy /= double(placed);
   }
   const auto pose = [](Node n) -> std::optional<std::pair<double, double>> {
-    if (const auto p = n.attr(attrs::place);
-        p.has() && p.get().status != Ann_place::Status::UNPLACED) {
+    if (const auto p = n.attr(attrs::place); p.has() && p.get().status != Ann_place::Status::UNPLACED) {
       return std::pair{double(p.get().x), double(p.get().y)};
     }
     return {};
@@ -1747,7 +1635,7 @@ seed_positions(const Cone &cone, const synth::Cone_mapping &mapping) {
     }
   }
   for (size_t i = 0; i < cone.outputs.size(); ++i) {
-    for (const auto &e : cone.outputs[i].out_edges()) {
+    for (const auto& e : cone.outputs[i].out_edges()) {
       const auto sink = e.sink.get_master_node();
       if (gone.contains(sink.get_debug_nid())) {
         continue;
@@ -1761,8 +1649,7 @@ seed_positions(const Cone &cone, const synth::Cone_mapping &mapping) {
   for (size_t k = 0; k < net.cells.size(); ++k) {
     producer[net.cells[k].output] = int64_t(k);
   }
-  std::vector<std::vector<uint32_t>> readers(
-      net.cells.size()); // cells that read each cell's output
+  std::vector<std::vector<uint32_t>> readers(net.cells.size());  // cells that read each cell's output
   for (size_t k = 0; k < net.cells.size(); ++k) {
     for (const auto f : net.cells[k].fanins) {
       if (producer[f] >= 0) {
@@ -1776,7 +1663,7 @@ seed_positions(const Cone &cone, const synth::Cone_mapping &mapping) {
     for (size_t k = 0; k < net.cells.size(); ++k) {
       double sx = 0, sy = 0;
       size_t count = 0;
-      const auto add = [&](const std::pair<double, double> &p) {
+      const auto add = [&](const std::pair<double, double>& p) {
         sx += p.first;
         sy += p.second;
         ++count;
@@ -1785,14 +1672,14 @@ seed_positions(const Cone &cone, const synth::Cone_mapping &mapping) {
         if (producer[f] >= 0) {
           add(at[size_t(producer[f])]);
         }
-        for (const auto &p : held[f]) {
+        for (const auto& p : held[f]) {
           add(p);
         }
       }
       for (const auto r : readers[k]) {
         add(at[r]);
       }
-      for (const auto &p : held[net.cells[k].output]) {
+      for (const auto& p : held[net.cells[k].output]) {
         add(p);
       }
       if (count != 0) {
@@ -1805,8 +1692,7 @@ seed_positions(const Cone &cone, const synth::Cone_mapping &mapping) {
 }
 // A cheap refutation before the proof: random input vectors through both
 // networks. Returns the first output that differs, or nothing.
-std::vector<bool> simulate(const synth::Lnet &net,
-                           const std::vector<bool> &in) {
+std::vector<bool> simulate(const synth::Lnet& net, const std::vector<bool>& in) {
   std::vector<bool> value(net.size());
   for (synth::Lid id = 0; id < net.size(); ++id) {
     if (net.kind(id) == synth::Lnet::Kind::source) {
@@ -1822,14 +1708,12 @@ std::vector<bool> simulate(const synth::Lnet &net,
     }
   }
   std::vector<bool> outputs;
-  for (const auto &output : net.outputs()) {
+  for (const auto& output : net.outputs()) {
     outputs.push_back(value[output.node]);
   }
   return outputs;
 }
-std::optional<size_t> simulation_difference(const synth::Lnet &a,
-                                            const synth::Lnet &b,
-                                            unsigned vectors) {
+std::optional<size_t> simulation_difference(const synth::Lnet& a, const synth::Lnet& b, unsigned vectors) {
   uint64_t state = 0x9e3779b97f4a7c15ULL;
   const auto next = [&] {
     state ^= state << 13;
@@ -1855,8 +1739,7 @@ std::optional<size_t> simulation_difference(const synth::Lnet &a,
 // Recover the order of a closed scalar add/add-sub cut. Simulations only
 // propose a bit binding. The caller proves the mapped replacement for every
 // assignment of the actual physical cut.
-synth::Lnet adder_variant(const synth::Lnet &original,
-                          synth::arith::Adder_kind kind) {
+synth::Lnet adder_variant(const synth::Lnet& original, synth::arith::Adder_kind kind) {
   const size_t width = original.outputs().size();
   const size_t input_count = original.inputs().size();
   const auto reject = [&] {
@@ -1865,12 +1748,11 @@ synth::Lnet adder_variant(const synth::Lnet &original,
                     "inputs, {} outputs)",
                     input_count, width));
   };
-  if (width < 2 || width > 128 ||
-      (input_count != 2 * width && input_count != 2 * width + 1)) {
+  if (width < 2 || width > 128 || (input_count != 2 * width && input_count != 2 * width + 1)) {
     throw reject();
   }
   std::vector<bool> stimulus(input_count);
-  const auto single_output = [&](const std::vector<bool> &output) {
+  const auto single_output = [&](const std::vector<bool>& output) {
     size_t pin = width;
     for (size_t i = 0; i < width; ++i) {
       if (output[i]) {
@@ -1904,7 +1786,7 @@ synth::Lnet adder_variant(const synth::Lnet &original,
   std::vector<bool> successor(width);
   size_t carry = input_count, carry_pin = width;
   for (size_t pin = 0; pin < width; ++pin) {
-    auto &pair = pairs[pin];
+    auto& pair = pairs[pin];
     if (pair.size() == 3 && mode == input_count && carry == input_count) {
       carry = pair.back();
       carry_pin = pin;
@@ -1925,7 +1807,7 @@ synth::Lnet adder_variant(const synth::Lnet &original,
   }
   synth::Lnet variant;
   std::vector<synth::Lid> inputs;
-  for (const auto &input : original.inputs()) {
+  for (const auto& input : original.inputs()) {
     inputs.push_back(variant.add_input(input.name));
   }
   synth::Lnet_ops ops(variant);
@@ -1937,7 +1819,7 @@ synth::Lnet adder_variant(const synth::Lnet &original,
     throw reject();
   }
   for (; pin != width && order.size() < width; pin = next[pin]) {
-    const auto &pair = pairs[pin];
+    const auto& pair = pairs[pin];
     size_t lhs = pair[0], rhs = pair[1];
     if (subtract && next[pin] != width) {
       stimulus[mode] = stimulus[lhs] = true;
@@ -1948,8 +1830,7 @@ synth::Lnet adder_variant(const synth::Lnet &original,
       }
     }
     terms[0].bits.push_back(inputs[lhs]);
-    terms[1].bits.push_back(subtract ? ops.xor_(inputs[rhs], inputs[mode])
-                                     : inputs[rhs]);
+    terms[1].bits.push_back(subtract ? ops.xor_(inputs[rhs], inputs[mode]) : inputs[rhs]);
     order.push_back(pin);
   }
   if (pin != width || order.size() != width) {
@@ -1972,18 +1853,14 @@ synth::Lnet adder_variant(const synth::Lnet &original,
   }
   return variant;
 }
-void verify_color_placement(const physical::Floorplan &before,
-                            const physical::Floorplan &after,
-                            const std::set<std::string> &removed,
-                            const std::set<std::string> &inserted) {
-  if (before.dbu != after.dbu || before.die != after.die ||
-      before.rows != after.rows || before.tracks != after.tracks ||
-      before.blockages != after.blockages ||
-      before.terminals.size() != after.terminals.size()) {
+void verify_color_placement(const physical::Floorplan& before, const physical::Floorplan& after, const std::set<std::string>& removed,
+                            const std::set<std::string>& inserted) {
+  if (before.dbu != after.dbu || before.die != after.die || before.rows != after.rows || before.tracks != after.tracks || before.blockages != after.blockages
+      || before.terminals.size() != after.terminals.size()) {
     throw std::runtime_error("the ECO changed the floorplan");
   }
-  std::map<std::string_view, const physical::Terminal *> ports;
-  for (const auto &p : after.terminals) {
+  std::map<std::string_view, const physical::Terminal*> ports;
+  for (const auto& p : after.terminals) {
     ports.emplace(p.name, &p);
   }
   for (auto p : before.terminals) {
@@ -1991,45 +1868,38 @@ void verify_color_placement(const physical::Floorplan &before,
     if (found == ports.end()) {
       throw std::runtime_error("the ECO changed an IO terminal: " + p.name);
     }
-    p.status =
-        found->second->status; // ECO input marks imported positions fixed.
-    p.net =
-        found->second->net; // The cut proof covers any renamed signal driver.
+    p.status = found->second->status;  // ECO input marks imported positions fixed.
+    p.net = found->second->net;        // The cut proof covers any renamed signal driver.
     if (p != *found->second) {
       throw std::runtime_error("the ECO moved an IO terminal: " + p.name);
     }
   }
-  std::map<std::string_view, const physical::Component *> exterior;
-  for (const auto &cell : after.components) {
+  std::map<std::string_view, const physical::Component*> exterior;
+  for (const auto& cell : after.components) {
     exterior.emplace(cell.name.view(), &cell);
   }
-  for (const auto &cell : before.components) {
+  for (const auto& cell : before.components) {
     if (removed.contains(std::string(cell.name.view()))) {
       continue;
     }
     const auto found = exterior.find(cell.name.view());
-    if (found == exterior.end() || found->second->macro != cell.macro ||
-        found->second->place.x != cell.place.x ||
-        found->second->place.y != cell.place.y ||
-        found->second->place.orientation != cell.place.orientation ||
-        found->second->place.status != cell.place.status) {
-      throw std::runtime_error("the ECO changed an exterior instance: " +
-                               std::string(cell.name.view()));
+    if (found == exterior.end() || found->second->macro != cell.macro || found->second->place.x != cell.place.x || found->second->place.y != cell.place.y
+        || found->second->place.orientation != cell.place.orientation || found->second->place.status != cell.place.status) {
+      throw std::runtime_error("the ECO changed an exterior instance: " + std::string(cell.name.view()));
     }
     exterior.erase(found);
   }
-  for (const auto &[name, cell] : exterior) {
+  for (const auto& [name, cell] : exterior) {
     if (!inserted.contains(std::string(name))) {
-      throw std::runtime_error("the ECO introduced an unexpected instance: " +
-                               std::string(cell->name.view()));
+      throw std::runtime_error("the ECO introduced an unexpected instance: " + std::string(cell->name.view()));
     }
   }
-  const auto exterior_connections = [](const auto &nets, const auto &cut) {
+  const auto exterior_connections = [](const auto& nets, const auto& cut) {
     using Connection_key = std::pair<std::string_view, std::string_view>;
     std::vector<std::vector<Connection_key>> groups;
-    for (const auto &net : nets) {
+    for (const auto& net : nets) {
       std::vector<Connection_key> group;
-      for (const auto &pin : net.connections) {
+      for (const auto& pin : net.connections) {
         if (!cut.contains(std::string(pin.instance.view()))) {
           group.emplace_back(pin.instance.view(), pin.pin.view());
         }
@@ -2042,15 +1912,12 @@ void verify_color_placement(const physical::Floorplan &before,
     std::ranges::sort(groups);
     return groups;
   };
-  if (exterior_connections(before.nets, removed) !=
-      exterior_connections(after.nets, inserted)) {
-    throw std::runtime_error(
-        "the ECO changed connectivity outside the selected adder");
+  if (exterior_connections(before.nets, removed) != exterior_connections(after.nets, inserted)) {
+    throw std::runtime_error("the ECO changed connectivity outside the selected adder");
   }
 }
 
-bool no_timing_loss(const Timing_feedback &before,
-                    const Timing_feedback &after) {
+bool no_timing_loss(const Timing_feedback& before, const Timing_feedback& after) {
   const double eps = 1e-6 * std::max(1.0, std::abs(before.delay));
   if (before.wns && after.wns) {
     if (*after.wns < *before.wns - eps) {
@@ -2060,38 +1927,32 @@ bool no_timing_loss(const Timing_feedback &before,
   }
   return after.delay <= before.delay + eps;
 }
-} // namespace
-Repair_result resynthesize_colors(
-    Result initial, const Options &requested, const Evaluate &evaluate,
-    const std::vector<std::pair<std::string, synth::Cone_provider>> &providers,
-    const Color_request &request, std::optional<Timing_feedback> prior_timing,
-    const Trial_admission &admit_trial) {
+}  // namespace
+Repair_result resynthesize_colors(Result initial, const Options& requested, const Evaluate& evaluate,
+                                  const std::vector<std::pair<std::string, synth::Cone_provider>>& providers, const Color_request& request,
+                                  std::optional<Timing_feedback> prior_timing, const Trial_admission& admit_trial) {
   std::optional<Options> resolved_options;
   if (requested.cell_halo) {
     resolved_options = final_cell_options(requested);
   }
-  const auto &options = resolved_options ? *resolved_options : requested;
+  const auto& options = resolved_options ? *resolved_options : requested;
   if (!options.full || providers.empty()) {
-    throw std::invalid_argument(
-        "color re-synthesis requires full placement and a provider");
+    throw std::invalid_argument("color re-synthesis requires full placement and a provider");
   }
   const bool preview = request.goal == Color_request::Goal::preview;
   const auto adder = synth::arith::parse_adder_kind(request.adder);
-  if (preview &&
-      (!initial.cells_legal || request.occurrence.empty() || !adder)) {
-    throw std::invalid_argument("adder preview requires a legal placement, a "
-                                "color occurrence and an adder architecture");
+  if (preview && (!initial.cells_legal || request.occurrence.empty() || !adder)) {
+    throw std::invalid_argument(
+        "adder preview requires a legal placement, a "
+        "color occurrence and an adder architecture");
   }
   const auto prior_qor = initial.qor;
   Repair_result result;
   result.placed = std::move(initial);
-  const auto &technology = options.technology();
+  const auto& technology = options.technology();
   const auto cells = detail::inventory(options, technology.lef);
-  const auto controls =
-      detail::scan_special_pins(technology.cells, /*protect_reset=*/true);
-  auto score = prior_timing && !prior_timing->ranking_only
-                   ? std::move(*prior_timing)
-                   : evaluate(result.placed);
+  const auto controls = detail::scan_special_pins(technology.cells, /*protect_reset=*/true);
+  auto score = prior_timing && !prior_timing->ranking_only ? std::move(*prior_timing) : evaluate(result.placed);
   const bool timing_goal = request.goal == Color_request::Goal::timing;
   rapidjson::StringBuffer trace;
   rapidjson::Writer<rapidjson::StringBuffer> w(trace);
@@ -2099,30 +1960,25 @@ Repair_result resynthesize_colors(
   w.Key("model");
   w.String("proved_color_resynthesis");
   w.Key("goal");
-  w.String(preview                                     ? "preview"
-           : timing_goal                               ? "timing"
-           : request.goal == Color_request::Goal::area ? "area"
-                                                       : "area_any");
+  w.String(preview ? "preview" : timing_goal ? "timing" : request.goal == Color_request::Goal::area ? "area" : "area_any");
   w.Key("before_delay");
   w.Double(score.delay);
-  const auto protect = [&](hhds::Graph &graph) {
+  const auto protect = [&](hhds::Graph& graph) {
     auto names = detail::protected_buffers(graph, cells, controls,
                                            /*protect_reset=*/true, {}, &score);
     if (!options.control_ports.empty()) {
-      names.merge(detail::protected_buffers(graph, cells, controls, true,
-                                            options.control_ports));
+      names.merge(detail::protected_buffers(graph, cells, controls, true, options.control_ports));
     }
     return names;
   };
   // Which occurrences, in which order.
   struct Candidate {
     Block_view view;
-    const char *why = "";
+    const char* why = "";
   };
   std::vector<Candidate> candidates;
   unsigned skipped_size = 0, skipped_history = 0, skipped_done = 0;
-  for (auto &b : block_views(*result.placed.graph, cells, score,
-                             protect(*result.placed.graph))) {
+  for (auto& b : block_views(*result.placed.graph, cells, score, protect(*result.placed.graph))) {
     if (preview && b.name != request.occurrence) {
       continue;
     }
@@ -2130,14 +1986,12 @@ Repair_result resynthesize_colors(
       ++skipped_done;
       continue;
     }
-    if (b.cells < 8 ||
-        (request.max_cells != 0 && b.cells > request.max_cells)) {
+    if (b.cells < 8 || (request.max_cells != 0 && b.cells > request.max_cells)) {
       ++skipped_size;
       continue;
     }
     if (!timing_goal) {
-      candidates.push_back(
-          {std::move(b), preview ? "explicit occurrence" : "does not fit"});
+      candidates.push_back({std::move(b), preview ? "explicit occurrence" : "does not fit"});
       continue;
     }
     // Smallest-area bodies get timing once they fail. A body that was mapped
@@ -2148,29 +2002,19 @@ Repair_result resynthesize_colors(
       skipped_history += history == 2;
       continue;
     }
-    if (score.critical_targets
-            ? !b.critical
-            : history == 1 &&
-                  b.slack_ps > -request.trigger *
-                                   (b.period_ps > 0
-                                        ? b.period_ps
-                                        : score.delay * score.time_unit_ps)) {
+    if (score.critical_targets ? !b.critical
+                               : history == 1 && b.slack_ps > -request.trigger * (b.period_ps > 0 ? b.period_ps : score.delay * score.time_unit_ps)) {
       ++skipped_history;
       continue;
     }
-    candidates.push_back(
-        {std::move(b), history == 1 ? "met its target, now fails"
-                                    : "untimed body on a failing path"});
+    candidates.push_back({std::move(b), history == 1 ? "met its target, now fails" : "untimed body on a failing path"});
   }
-  std::stable_sort(candidates.begin(), candidates.end(),
-                   [&](const Candidate &a, const Candidate &b) {
-                     if (timing_goal) {
-                       return a.view.slack_ps < b.view.slack_ps;
-                     }
-                     return a.view.cone_area != b.view.cone_area
-                                ? a.view.cone_area > b.view.cone_area
-                                : a.view.area > b.view.area;
-                   });
+  std::stable_sort(candidates.begin(), candidates.end(), [&](const Candidate& a, const Candidate& b) {
+    if (timing_goal) {
+      return a.view.slack_ps < b.view.slack_ps;
+    }
+    return a.view.cone_area != b.view.cone_area ? a.view.cone_area > b.view.cone_area : a.view.area > b.view.area;
+  });
   w.Key("candidates");
   w.Uint64(candidates.size());
   w.Key("skipped_size");
@@ -2182,9 +2026,8 @@ Repair_result resynthesize_colors(
   w.Key("trials");
   w.StartArray();
   unsigned attempts = 0, accepted = 0;
-  for (const auto &candidate : candidates) {
-    if (attempts >= request.max_colors || !options.trial_available() ||
-        options.mutation_policy().no_resynthesis) {
+  for (const auto& candidate : candidates) {
+    if (attempts >= request.max_colors || !options.trial_available() || options.mutation_policy().no_resynthesis) {
       break;
     }
     if (admit_trial && !admit_trial()) {
@@ -2200,7 +2043,7 @@ Repair_result resynthesize_colors(
       double area = 0;
     };
     std::optional<Passed> best;
-    for (const auto &[flow, provider] : providers) {
+    for (const auto& [flow, provider] : providers) {
       if (!options.take_repair_trial()) {
         break;
       }
@@ -2213,33 +2056,23 @@ Repair_result resynthesize_colors(
       w.Key("flow");
       w.String(flow.c_str());
       w.Key("slack_ps");
-      w.Double(std::isfinite(candidate.view.slack_ps) ? candidate.view.slack_ps
-                                                      : 0);
+      w.Double(std::isfinite(candidate.view.slack_ps) ? candidate.view.slack_ps : 0);
       w.Key("cone_area");
       w.Double(candidate.view.cone_area);
       bool kept = false;
       try {
         const auto start = std::chrono::steady_clock::now();
-        const auto seconds = [](auto from) {
-          return std::chrono::duration<double>(
-                     std::chrono::steady_clock::now() - from)
-              .count();
-        };
-        auto &source = *result.placed.graph;
+        const auto seconds = [](auto from) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); };
+        auto& source = *result.placed.graph;
         // Faster for a timing call; for an area call the same delay with less
         // area.
-        const double budget = std::max(1.0, score.delay * score.time_unit_ps *
-                                                (timing_goal ? 0.99 : 1.0));
+        const double budget = std::max(1.0, score.delay * score.time_unit_ps * (timing_goal ? 0.99 : 1.0));
         // A timing call asks for a tenth of the period more than the placement
         // needs today, as the stage-boundary resynthesis does: the new body
         // still has to be placed, buffered and sized.
-        const double period = candidate.view.period_ps > 0
-                                  ? candidate.view.period_ps
-                                  : score.delay * score.time_unit_ps;
-        const auto cut = [&](hhds::Graph &graph) {
-          return extract_block(graph, candidate.view.id, cells, score,
-                               protect(graph), budget,
-                               timing_goal ? 0.1 * period : 0.0,
+        const double period = candidate.view.period_ps > 0 ? candidate.view.period_ps : score.delay * score.time_unit_ps;
+        const auto cut = [&](hhds::Graph& graph) {
+          return extract_block(graph, candidate.view.id, cells, score, protect(graph), budget, timing_goal ? 0.1 * period : 0.0,
                                preview ? request.source_id : 0);
         };
         auto cone = cut(source);
@@ -2261,13 +2094,12 @@ Repair_result resynthesize_colors(
         // like again after placement.
         if (result.placed.parasitics) {
           std::map<unsigned, std::pair<double, unsigned>> lengths;
-          for (const auto &net : result.placed.parasitics->nets) {
-            if (net.driver.bare() || net.wire_length_um <= 0 ||
-                !removed.contains(net.driver.instance().str())) {
+          for (const auto& net : result.placed.parasitics->nets) {
+            if (net.driver.bare() || net.wire_length_um <= 0 || !removed.contains(net.driver.instance().str())) {
               continue;
             }
             unsigned fanout = 0;
-            for (const auto &node : net.nodes) {
+            for (const auto& node : net.nodes) {
               fanout += !node.pin.empty() && node.pin != net.driver;
             }
             if (fanout != 0) {
@@ -2276,35 +2108,26 @@ Repair_result resynthesize_colors(
             }
           }
           if (!lengths.empty()) {
-            const auto rc = technology_wire_rc(
-                technology.lef, options.liberty, options.tech_rc_file,
-                options.resistance_ohm_um, options.capacitance_ff_um,
-                options.rc_pessimism, technology.cells.contents);
-            cone.boundary.wire.capacitance_ff_um =
-                (rc.horizontal_c + rc.vertical_c) / 2;
-            cone.boundary.wire.resistance_ohm_um =
-                (rc.horizontal_r + rc.vertical_r) / 2;
-            for (const auto &[fanout, sum] : lengths) {
+            const auto rc = technology_wire_rc(technology.lef, options.liberty, options.tech_rc_file, options.resistance_ohm_um, options.capacitance_ff_um,
+                                               options.rc_pessimism, technology.cells.contents);
+            cone.boundary.wire.capacitance_ff_um = (rc.horizontal_c + rc.vertical_c) / 2;
+            cone.boundary.wire.resistance_ohm_um = (rc.horizontal_r + rc.vertical_r) / 2;
+            for (const auto& [fanout, sum] : lengths) {
               cone.boundary.wire.length_um[fanout] = sum.first / sum.second;
             }
           }
         }
-        const auto alternate =
-            preview ? std::optional(adder_variant(cone.logic, *adder))
-                    : std::nullopt;
+        const auto alternate = preview ? std::optional(adder_variant(cone.logic, *adder)) : std::nullopt;
         w.Key("cut_seconds");
         w.Double(seconds(start));
         const auto map_start = std::chrono::steady_clock::now();
-        const auto mapping = provider(alternate ? *alternate : cone.logic,
-                                      cone.boundary, options.liberty);
+        const auto mapping = provider(alternate ? *alternate : cone.logic, cone.boundary, options.liberty);
         w.Key("map_seconds");
         w.Double(seconds(map_start));
         if (!mapping) {
-          throw std::runtime_error(
-              "color mapper unavailable, refused or timed out");
+          throw std::runtime_error("color mapper unavailable, refused or timed out");
         }
-        const auto [after_logic, after_area] =
-            mapped_logic(cone, *mapping, cells);
+        const auto [after_logic, after_area] = mapped_logic(cone, *mapping, cells);
         w.Key("cells_after");
         w.Uint64(mapping->netlist.cells.size());
         w.Key("area_after");
@@ -2312,21 +2135,15 @@ Repair_result resynthesize_colors(
         if (!preview && !timing_goal && after_area >= before_area) {
           throw std::runtime_error("no area gain");
         }
-        if (const auto differs =
-                simulation_difference(cone.logic, after_logic, 256)) {
-          throw std::runtime_error(
-              "color equivalence REFUTED by simulation at output " +
-              std::to_string(*differs));
+        if (const auto differs = simulation_difference(cone.logic, after_logic, 256)) {
+          throw std::runtime_error("color equivalence REFUTED by simulation at output " + std::to_string(*differs));
         }
         const auto proof_start = std::chrono::steady_clock::now();
-        const auto proved =
-            synth::prove_equivalent(request.prover, cone.logic, after_logic);
+        const auto proved = synth::prove_equivalent(request.prover, cone.logic, after_logic);
         w.Key("proof_seconds");
         w.Double(seconds(proof_start));
         if (!proved || !*proved) {
-          throw std::runtime_error(
-              proved ? "color equivalence unproven; retained original"
-                     : "no equivalence prover");
+          throw std::runtime_error(proved ? "color equivalence unproven; retained original" : "no equivalence prover");
         }
         w.Key("proof");
         w.String("sat_equivalent");
@@ -2342,21 +2159,18 @@ Repair_result resynthesize_colors(
         cone = cut(*graph);
         const auto seeds = seed_positions(cone, *mapping);
         std::set<std::string> inserted;
-        splice(*graph, cone, *mapping, request.serial + attempts,
-               "__place_color", &seeds, preview ? &inserted : nullptr);
+        splice(*graph, cone, *mapping, request.serial + attempts, "__place_color", &seeds, preview ? &inserted : nullptr);
         auto trial = options;
         trial.cache_dir.clear();
         trial.legalize_cells = true;
         trial.net_weights = result.placed.net_weights;
-        trial.previous =
-            std::make_shared<physical::Floorplan>(result.placed.floorplan);
+        trial.previous = std::make_shared<physical::Floorplan>(result.placed.floorplan);
         if (preview) {
           trial.freeze_eco_exterior = true;
           trial.gui.reset();
           trial.fp_place = trial.fp_auto = trial.fp_chunks = false;
           trial.macro_mode = "none";
-          trial.wished = trial.route_handoff = trial.optimization_pending =
-              false;
+          trial.wished = trial.route_handoff = trial.optimization_pending = false;
           trial.legroute = trial.satlegalize = trial.preroute.enabled = false;
           trial.native_gp_timing.reset();
           trial.native_gp_buffering.reset();
@@ -2368,13 +2182,12 @@ Repair_result resynthesize_colors(
           trial.multirow_eco = options.optimization_multirow_eco;
         }
         trial.changed_cells.clear();
-        for (const auto &c : result.placed.floorplan.components) {
+        for (const auto& c : result.placed.floorplan.components) {
           if (removed.contains(std::string(c.name.str()))) {
             trial.changed_cells.push_back(c.name);
           }
         }
-        trial.output_dir = options.output_dir + "/color_resynth/trial_" +
-                           std::to_string(request.serial + attempts);
+        trial.output_dir = options.output_dir + "/color_resynth/trial_" + std::to_string(request.serial + attempts);
         std::filesystem::create_directories(trial.output_dir);
         trial.own_frame = options.own_frame || options.floorplan.empty();
         trial.floorplan = trial.output_dir + "/floorplan.def";
@@ -2384,11 +2197,9 @@ Repair_result resynthesize_colors(
         auto placed = place(*graph, *owner, trial);
         if (preview) {
           if (!placed.cells_legal) {
-            throw std::runtime_error(
-                "the adder trial did not produce legal placement");
+            throw std::runtime_error("the adder trial did not produce legal placement");
           }
-          verify_color_placement(*trial.previous, placed.floorplan, removed,
-                                 inserted);
+          verify_color_placement(*trial.previous, placed.floorplan, removed, inserted);
         }
         w.Key("place_seconds");
         w.Double(seconds(place_start));
@@ -2399,16 +2210,13 @@ Repair_result resynthesize_colors(
         w.Double(seconds(timing_start));
         w.Key("delay");
         w.Double(next.delay);
-        kept = request.goal == Color_request::Goal::timing
-                   ? timing_improves(score, next)
-               : request.goal == Color_request::Goal::area
-                   ? no_timing_loss(score, next)
-                   : true;
-        if (kept && (!best || (timing_goal ? timing_improves(best->timing, next)
-                                           : after_area < best->area))) {
+        kept = request.goal == Color_request::Goal::timing ? timing_improves(score, next)
+               : request.goal == Color_request::Goal::area ? no_timing_loss(score, next)
+                                                           : true;
+        if (kept && (!best || (timing_goal ? timing_improves(best->timing, next) : after_area < best->area))) {
           best = Passed{std::move(placed), std::move(owner), next, after_area};
         }
-      } catch (const std::exception &e) {
+      } catch (const std::exception& e) {
         w.Key("reason");
         w.String(e.what());
       }
@@ -2434,21 +2242,15 @@ Repair_result resynthesize_colors(
   w.EndObject();
   result.report = trace.GetString();
   if (accepted != 0) {
-    physical::write_def(result.placed.floorplan,
-                        options.output_dir + "/out.def");
+    physical::write_def(result.placed.floorplan, options.output_dir + "/out.def");
   }
-  const char *key = preview       ? "adder_trial"
-                    : timing_goal ? "color_resynth"
-                                  : "color_resynth_area";
-  detail::publish_engine_qor(result.placed, prior_qor, {}, {}, key,
-                             result.report, options.output_dir);
-  std::ofstream(options.output_dir + "/" + key + ".json")
-      << result.report << '\n';
+  const char* key = preview ? "adder_trial" : timing_goal ? "color_resynth" : "color_resynth_area";
+  detail::publish_engine_qor(result.placed, prior_qor, {}, {}, key, result.report, options.output_dir);
+  std::ofstream(options.output_dir + "/" + key + ".json") << result.report << '\n';
   // The area call can run several times in one final legalization; every call
   // keeps its line.
-  std::ofstream(options.output_dir + "/color_resynth.jsonl", std::ios::app)
-      << result.report << '\n';
+  std::ofstream(options.output_dir + "/color_resynth.jsonl", std::ios::app) << result.report << '\n';
   result.timing = std::move(score);
   return result;
 }
-} // namespace livehd::placement
+}  // namespace livehd::placement

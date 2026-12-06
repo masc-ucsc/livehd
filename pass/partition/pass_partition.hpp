@@ -19,11 +19,11 @@ namespace livehd::partition {
 // `src` is the original (pre-partition) graph, kept alive so the hook can read
 // node types, attributes and constant values, and walk the region connectivity.
 struct Region_body {
-  hhds::Graph* body  = nullptr;  // fresh body to populate (IO pins materialized)
-  hhds::Graph* src   = nullptr;  // original graph (read-only)
-  int          color = 0;
-  bool         ctrl  = false;
-  std::string  module_name;
+  hhds::Graph* body = nullptr;  // fresh body to populate (IO pins materialized)
+  hhds::Graph* src = nullptr;   // original graph (read-only)
+  int color = 0;
+  bool ctrl = false;
+  std::string module_name;
   // Incremental synth: false when this region's boundary cannot be given
   // reproducible-across-recompiles port names (a crossing-input automorphism),
   // so it must not be reused-by-name from an earlier run's cache. Defaults true;
@@ -40,17 +40,17 @@ struct Region_body {
   // "automorphism" means), so it is not a substitute for this refusal; a sound
   // reuse of these regions needs canonical (reproducible) boundary naming
   // (fixme_incremental Proposal 2), not a looser gate.
-  bool         reuse_eligible = true;
+  bool reuse_eligible = true;
 
   struct Port {
-    std::string     name;        // body IO pin name
+    std::string name;            // body IO pin name
     hhds::Pin_class src_driver;  // input: external driver pin feeding the port
                                  // output: internal driver pin exported by the port
-    int             bits = 0;
-    bool            sign = false;
+    int bits = 0;
+    bool sign = false;
   };
-  std::vector<Port>                 inputs;
-  std::vector<Port>                 outputs;
+  std::vector<Port> inputs;
+  std::vector<Port> outputs;
   // Incremental synth: the region's PRE-hook logic (the ORIGINAL, un-mapped
   // netlist), rebuilt by the SAME build_module construction the classic no-hook
   // path uses -- so the abc cache's structural compare sees a byte-stable
@@ -63,9 +63,9 @@ struct Region_body {
   // are reusable even when only one color remains; explicit whole-design
   // flattening skips the potentially huge pre-body unless it is a ware.
   // Do NOT stash past the hook's return.
-  hhds::Graph*                      pre_body = nullptr;
-  hhds::GraphLibrary*               pre_lib  = nullptr;
-  std::string                       pre_name;
+  hhds::Graph* pre_body = nullptr;
+  hhds::GraphLibrary* pre_lib = nullptr;
+  std::string pre_name;
   // Region nodes (handles into `src`). A non-owning view into a buffer the
   // partitioner keeps alive for the duration of the synchronous hook call (and
   // frees right after) -- so a whole-design flatten does not copy an O(nodes)
@@ -75,7 +75,7 @@ struct Region_body {
 };
 
 // Called once per region. If unset, partition recreates the original logic.
-using Body_builder       = std::function<void(const Region_body&)>;
+using Body_builder = std::function<void(const Region_body&)>;
 // A synchronous batch of independent regions from one definition. All source,
 // body, node-span and pre-body storage remains alive until the callback returns.
 // Graph-library mutations still require serialization inside a parallel builder.
@@ -159,11 +159,10 @@ public:
   // false; outlib can contain partial bodies and must not be published. Callers
   // needing transactional output must use a private output library and discard
   // it on failure. Exceptions from user callbacks are not swallowed.
-  static bool build_decomposition(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, hhds::GraphLibrary* outlib,
-                                  std::string_view top, bool debug_color, const livehd::partition::Body_builder& hook = {},
-                                  livehd::partition::Flatten_mode flatten = livehd::partition::Flatten_mode::off,
-                                  bool want_pre_bodies = false, const livehd::partition::Body_batch_builder& batch_hook = {},
-                                  size_t batch_size = 64, const std::unordered_set<hhds::Gid>& preserved_defs = {},
-                                  const std::function<void(hhds::Graph*)>& prepare_src = {},
-                                  const livehd::partition::Admission&      admission   = {});
+  static bool build_decomposition(const std::vector<std::shared_ptr<hhds::Graph>>& graphs, hhds::GraphLibrary* outlib, std::string_view top, bool debug_color,
+                                  const livehd::partition::Body_builder& hook = {},
+                                  livehd::partition::Flatten_mode flatten = livehd::partition::Flatten_mode::off, bool want_pre_bodies = false,
+                                  const livehd::partition::Body_batch_builder& batch_hook = {}, size_t batch_size = 64,
+                                  const std::unordered_set<hhds::Gid>& preserved_defs = {}, const std::function<void(hhds::Graph*)>& prepare_src = {},
+                                  const livehd::partition::Admission& admission = {});
 };

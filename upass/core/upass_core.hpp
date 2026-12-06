@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <functional>
@@ -42,12 +42,12 @@ using Options_map = std::map<std::string, std::string>;
 enum class Vote : uint8_t { keep, drop };
 
 struct Operand {
-  std::string_view              name;    // symbol-table key for refs; "" for const literals
+  std::string_view name;                 // symbol-table key for refs; "" for const literals
   std::shared_ptr<const Bundle> bundle;  // never null (empty throwaway when unbound)
   // 0sb/0ub BIT-PATTERN literal: carries bits, not a value — storing a
   // signed-negative pattern into an unsigned envelope is the documented
   // force/reinterpret, never an overflow (bitwidth skips the fit range).
-  bool                          pattern{false};
+  bool pattern{false};
 };
 using Src_span = std::span<const Operand>;
 
@@ -119,7 +119,7 @@ public:
   // path such as `t1.a`. The inliner's typed-self `does`-check uses this to
   // compare the declared self type's fields against the receiver's.
   struct Field_decl_type {
-    Io_kind             kind{Io_kind::none};
+    Io_kind kind{Io_kind::none};
     std::optional<Dlop> range_max;
     std::optional<Dlop> range_min;
   };
@@ -168,10 +168,10 @@ public:
   // reads kind=integer with annotated=false → the fold treats it as an
   // unbounded envelope (superset of any int).
   struct Scalar_type_query {
-    Io_kind             kind{Io_kind::none};
+    Io_kind kind{Io_kind::none};
     std::optional<Dlop> range_max;
     std::optional<Dlop> range_min;
-    bool                annotated{false};
+    bool annotated{false};
   };
   using Type_query_fn = std::function<Scalar_type_query(std::string_view)>;
 
@@ -376,8 +376,8 @@ public:
 
 protected:
   std::shared_ptr<Lnast_manager>& lm;
-  Emit_at_fn                      runner_emit_at_fn;
-  Symbol_table*                   runner_st{nullptr};  // See set_runner_symbol_table
+  Emit_at_fn runner_emit_at_fn;
+  Symbol_table* runner_st{nullptr};  // See set_runner_symbol_table
 
   void move_to_nid(const Lnast_nid& nid) { lm->move_to_nid(nid); }
   auto current_text() const { return lm->current_text(); }
@@ -420,7 +420,7 @@ class uPass_plugin {
 public:
   using Setup_fn = std::function<std::shared_ptr<uPass>(std::shared_ptr<Lnast_manager>&)>;
   struct Setup_entry {
-    Setup_fn                 setup_fn;
+    Setup_fn setup_fn;
     std::vector<std::string> depends_on;
   };
   using Map_setup = std::map<std::string, Setup_entry>;

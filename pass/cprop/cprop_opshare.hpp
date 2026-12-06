@@ -6,6 +6,6 @@ namespace livehd {
 // activations exclusive and rejects dependencies on either replaced output.
 // All uses must be owned single data edges, and both results must have the
 // same realization. Returns false without edits when shape/width guards fail.
-bool share_exclusive_operators(hhds::Graph& graph, hhds::Node_class first, hhds::Node_class second, hhds::Pin_class selector,
-                               bool first_when_true, size_t& budget, bool commit);
+bool share_exclusive_operators(hhds::Graph& graph, hhds::Node_class first, hhds::Node_class second, hhds::Pin_class selector, bool first_when_true,
+                               size_t& budget, bool commit);
 }  // namespace livehd

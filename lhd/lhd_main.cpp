@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "pass/place/place.hpp"
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
@@ -39,25 +41,25 @@ extern char** environ;
 namespace {
 
 void mark_failed(lhd::Result& res, const lhd::Lhd_error& e) {
-  res.status        = "fail";
-  res.exit_code     = lhd::exit_code_for(e.cls);
-  res.error_class   = e.cls;
+  res.status = "fail";
+  res.exit_code = lhd::exit_code_for(e.cls);
+  res.error_class = e.cls;
   res.error_message = e.msg;
-  res.error_hint    = e.hint;
+  res.error_hint = e.hint;
 }
 
 // `lhd --bench` (core/bench.hpp): the recorder's lifetime, an RAII guard covering every main() exit path. The
 // process the user started owns the trace; it names a directory in LHD_BENCH_CHILDREN, and every lhd process below
 // it (route, placement and chunk workers) records into that directory for the owner to merge.
 struct Bench_guard {
-  bool                 active = false, owner = false, quiet = false;
+  bool active = false, owner = false, quiet = false;
   livehd::bench::Scope run;  // the whole process, the root of its phases
 
   void start_owner(const livehd::bench::Config& config, bool quiet_mode) {
     std::string children_dir;
     active = livehd::bench::start(config, &children_dir);
-    owner  = active;
-    quiet  = quiet_mode;
+    owner = active;
+    quiet = quiet_mode;
     if (active) {
       if (!children_dir.empty()) {
         ::setenv("LHD_BENCH_CHILDREN", children_dir.c_str(), 1);
@@ -85,28 +87,27 @@ struct Bench_guard {
 
 std::filesystem::path executable_path(const char* argv0) {
   std::error_code ec;
-  auto            exe = std::filesystem::read_symlink("/proc/self/exe", ec);
+  auto exe = std::filesystem::read_symlink("/proc/self/exe", ec);
   return ec ? std::filesystem::path(livehd::file_utils::get_exe_path()) / std::filesystem::path(argv0).filename() : exe;
 }
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  Bench_guard     bench_guard;
+  Bench_guard bench_guard;
   std::error_code bench_dir_error;
-  if (const char* dir = livehd::debug::env<"LHD_BENCH_CHILDREN">();
-      dir != nullptr && std::filesystem::is_directory(dir, bench_dir_error)) {
+  if (const char* dir = livehd::debug::env<"LHD_BENCH_CHILDREN">(); dir != nullptr && std::filesystem::is_directory(dir, bench_dir_error)) {
     livehd::bench::Config config;
     config.children_dir = dir;
-    config.fragment     = true;
-    config.process      = argc >= 2 ? std::string("lhd ") + argv[1] : std::string("lhd");
+    config.fragment = true;
+    config.process = argc >= 2 ? std::string("lhd ") + argv[1] : std::string("lhd");
     bench_guard.active = livehd::bench::start(config);
     bench_guard.run.begin_phase(config.process);
   }
   // `lhd @FILE ...`: options read from a file, expanded before anything looks at argv (lhd.hpp,
   // expand_option_files). The internal worker modes take the arguments their parent already expanded.
   std::vector<std::string> expanded_args;
-  std::vector<char*>       expanded_argv;
+  std::vector<char*> expanded_argv;
   if (const bool worker = argc >= 2
                           && (std::string_view(argv[1]).starts_with("--placement-") || std::string_view(argv[1]) == "--route-worker"
                               || std::string_view(argv[1]) == "--place-one-chunk");
@@ -115,8 +116,8 @@ int main(int argc, char** argv) {
       expanded_args = lhd::expand_option_files(std::vector<std::string>(argv, argv + argc));
     } catch (const lhd::Lhd_error& e) {
       lhd::Options opts;
-      lhd::Result  res;
-      res.command  = "usage";
+      lhd::Result res;
+      res.command = "usage";
       res.n_errors = 1;
       mark_failed(res, e);
       lhd::write_result(opts, res);
@@ -160,25 +161,24 @@ int main(int argc, char** argv) {
     return livehd::routing::worker(argc - 1, argv + 1);
   }
   if (argc >= 3 && std::string_view(argv[1]) == "synth" && std::string_view(argv[2]) == "chunk"
-      && !(argc > 3 && (std::string_view(argv[3]) == "--help" || std::string_view(argv[3]) == "-h"
-                        || std::string_view(argv[3]).starts_with("--diag-fmt")))) {
+      && !(argc > 3 && (std::string_view(argv[3]) == "--help" || std::string_view(argv[3]) == "-h" || std::string_view(argv[3]).starts_with("--diag-fmt")))) {
     using rules_cc::cc::runfiles::Runfiles;
-    std::string     error;
-    auto                      exe = executable_path(argv[0]);
+    std::string error;
+    auto exe = executable_path(argv[0]);
     std::unique_ptr<Runfiles> files(Runfiles::Create(exe.string(), BAZEL_CURRENT_REPOSITORY, &error));
     if (!files) {
       std::fprintf(stderr, "lhd synth chunk: %s\n", error.c_str());
       return 1;
     }
-    auto               script = files->Rlocation("_main/lhd/chunk_flow.py");
-    auto               page   = files->Rlocation("_main/lhd/chunk_gui.html");
-    auto               binary = exe.string();
+    auto script = files->Rlocation("_main/lhd/chunk_flow.py");
+    auto page = files->Rlocation("_main/lhd/chunk_gui.html");
+    auto binary = exe.string();
     std::vector<char*> args{const_cast<char*>("python3"), script.data(), binary.data(), page.data()};
     // `--bench` is this process's: the driver and the lhd runs it starts never see it. With it, this process stays
     // as the owner of the trace and waits for the driver, whose lhd runs record into the children directory.
-    char               help[] = "help";
+    char help[] = "help";
     std::vector<char*> bench_args{argv[0], help};
-    bool               raw = false;
+    bool raw = false;
     for (int i = 3; i < argc; ++i) {
       const std::string_view arg(argv[i]);
       raw = raw || arg == "--";
@@ -194,9 +194,9 @@ int main(int argc, char** argv) {
         const auto options = lhd::parse_args(static_cast<int>(bench_args.size()), bench_args.data());
         if (!bench_guard.active) {
           livehd::bench::Config config;
-          config.path    = options.bench_path;
+          config.path = options.bench_path;
           config.process = "lhd synth chunk";
-          config.hw      = options.bench_hw;
+          config.hw = options.bench_hw;
           bench_guard.start_owner(config, false);
         }
       } catch (const lhd::Lhd_error& e) {
@@ -219,7 +219,7 @@ int main(int argc, char** argv) {
       sigemptyset(&ignore.sa_mask);
       ::sigaction(SIGINT, &ignore, &old_int);
       ::sigaction(SIGQUIT, &ignore, &old_quit);
-      int   status = 0;
+      int status = 0;
       pid_t waited = -1;
       do {
         waited = ::waitpid(driver, &status, 0);
@@ -247,11 +247,8 @@ int main(int argc, char** argv) {
           && std::string_view(argv[3]) == "--out") {
         std::error_code ec;
         // Spawn workers from the running image if the build replaces lhd during a long queue.
-        const auto      self = std::filesystem::exists("/proc/self/exe", ec) ? "/proc/self/exe" : argv[0];
-        return livehd::placement::place_chunk_batch(self,
-                                                    argv[2],
-                                                    argv[4],
-                                                    argc == 7 ? std::optional<std::string>(argv[6]) : std::nullopt);
+        const auto self = std::filesystem::exists("/proc/self/exe", ec) ? "/proc/self/exe" : argv[0];
+        return livehd::placement::place_chunk_batch(self, argv[2], argv[4], argc == 7 ? std::optional<std::string>(argv[6]) : std::nullopt);
       }
       std::fprintf(stderr, "usage: lhd place-chunks MANIFEST --out DIR [--chunk PHYSICAL_ID]\n");
       return argc == 3 && std::string_view(argv[2]) == "--help" ? 0 : 2;
@@ -300,8 +297,8 @@ int main(int argc, char** argv) {
     return livehd::placement::gui::serve_controller(std::atoi(argv[2]), std::atoi(argv[3]), std::move(admission_probe));
   }
   std::string worker_socket, worker_id, worker_tier, repair_mode;
-  unsigned    repair_limit = 0;
-  int         timing_call_limit = -1;
+  unsigned repair_limit = 0;
+  int timing_call_limit = -1;
   if (argc >= 11 && std::string_view(argv[1]) == "--placement-worker") {
     const auto parent = std::atoi(argv[2]);
     if (parent <= 1 || getppid() != parent) {
@@ -309,15 +306,15 @@ int main(int argc, char** argv) {
     }
     livehd::process_group::watch_parent(parent);
     worker_socket = argv[3];
-    worker_id     = argv[4];
+    worker_id = argv[4];
     livehd::Job_manager::global(std::atoi(argv[5]));
-    worker_tier   = argv[6];
-    repair_limit  = std::atoi(argv[7]);
-    repair_mode   = argv[8];
+    worker_tier = argv[6];
+    repair_limit = std::atoi(argv[7]);
+    repair_mode = argv[8];
     timing_call_limit = std::atoi(argv[9]);
-    argv[9]       = argv[0];
-    argv         += 9;
-    argc         -= 9;
+    argv[9] = argv[0];
+    argv += 9;
+    argc -= 9;
   }
   const auto invocation_started = std::chrono::steady_clock::now();
   I_setup();
@@ -343,12 +340,11 @@ int main(int argc, char** argv) {
   // unchecked ABC/solver malloc) is diagnosed TIMEOUT-memory by the crash
   // reporter above, not "a livehd bug". There is no design-size gate and no
   // override flag.
-  if (const uint64_t limit = livehd::cost::install_memory_backstop();
-      limit != 0 && livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
+  if (const uint64_t limit = livehd::cost::install_memory_backstop(); limit != 0 && livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
     std::fprintf(stderr, "lhd: memory backstop armed (RLIMIT_AS = %llu MiB)\n", static_cast<unsigned long long>(limit >> 20));
   }
   lhd::Options opts;
-  lhd::Result  res;
+  lhd::Result res;
 
   // argv parsing runs BEFORE the diagnostics sink is configured from opts, so a
   // failure here is counted straight into the envelope rather than emitted: the
@@ -365,35 +361,35 @@ int main(int argc, char** argv) {
       }
     }
     opts.gui_worker_socket = worker_socket;
-    opts.gui_worker_id     = worker_id;
-    opts.gui_worker_tier   = worker_tier;
-    opts.gui_repair_limit  = repair_limit;
+    opts.gui_worker_id = worker_id;
+    opts.gui_worker_tier = worker_tier;
+    opts.gui_repair_limit = repair_limit;
     opts.gui_timing_call_limit = timing_call_limit;
-    opts.gui_repair_mode       = repair_mode;
+    opts.gui_repair_mode = repair_mode;
     // Replay may change the working directory and parse its saved arguments. Keep benchmark output relative
     // to the directory where this invocation was started.
-    const bool trace           = opts.bench && !bench_guard.active && worker_id.empty();
-    const bool trace_hw        = opts.bench_hw;
-    auto       trace_path      = opts.bench_path;
-    const auto cwd             = trace ? std::filesystem::current_path() : std::filesystem::path{};
+    const bool trace = opts.bench && !bench_guard.active && worker_id.empty();
+    const bool trace_hw = opts.bench_hw;
+    auto trace_path = opts.bench_path;
+    const auto cwd = trace ? std::filesystem::current_path() : std::filesystem::path{};
     if (lhd::replay_recorded_invocation(opts) && trace && cwd != std::filesystem::current_path()) {
       trace_path = (cwd / trace_path).string();
     }
     if (trace) {
       livehd::bench::Config config;
-      config.path    = trace_path;
+      config.path = trace_path;
       config.process = opts.language.empty() ? "lhd " + opts.command : "lhd " + opts.command + " " + opts.language;
-      config.hw      = trace_hw;
+      config.hw = trace_hw;
       bench_guard.start_owner(config, opts.quiet);
     }
   } catch (const lhd::Lhd_error& e) {
-    res.command  = "usage";
+    res.command = "usage";
     res.n_errors = 1;
     mark_failed(res, e);
     lhd::write_result(opts, res);
     return res.exit_code;
   } catch (const std::exception& e) {  // backstop: argv parsing must never abort
-    res.command  = "usage";
+    res.command = "usage";
     res.n_errors = 1;
     mark_failed(res, lhd::Lhd_error{"usage", e.what(), ""});
     lhd::write_result(opts, res);
@@ -407,12 +403,9 @@ int main(int argc, char** argv) {
   livehd::cost::start_memory_watchdog();
   if (livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
     const auto note = livehd::cost::host_budget_note();
-    std::fprintf(stderr,
-                 "lhd: host-wide memory budget %llu MiB, this run's allowance %llu MiB%s%s\n",
+    std::fprintf(stderr, "lhd: host-wide memory budget %llu MiB, this run's allowance %llu MiB%s%s\n",
                  static_cast<unsigned long long>(livehd::cost::host_budget_bytes() >> 20),
-                 static_cast<unsigned long long>(livehd::cost::configured_budget_bytes() >> 20),
-                 note.empty() ? "" : ": ",
-                 note.c_str());
+                 static_cast<unsigned long long>(livehd::cost::configured_budget_bytes() >> 20), note.empty() ? "" : ": ", note.c_str());
   }
 
   // Configure the diagnostics sink from `opts` ONCE, here, before anything can
@@ -424,7 +417,7 @@ int main(int argc, char** argv) {
   // `--emit diagnostics:` file stays empty. The per-step setup_diag calls
   // inside the kernel re-apply these same three settings.
   {
-    auto&            sink = livehd::diag::sink();
+    auto& sink = livehd::diag::sink();
     std::string_view diag_path{"off"};
     for (const auto& e : opts.emits) {
       if (e.kind == "diagnostics") {
@@ -474,8 +467,8 @@ int main(int argc, char** argv) {
     // (the whole run's wall budget; lhd_kernel_formal.cpp, run_deadline), so
     // keep its name and keep it recorded before run_engine_command.
     {
-      const auto t0                                      = std::chrono::steady_clock::now();
-      res.run_id                                         = lhd::compute_run_id(opts);
+      const auto t0 = std::chrono::steady_clock::now();
+      res.run_id = lhd::compute_run_id(opts);
       const std::chrono::duration<double, std::milli> dt = std::chrono::steady_clock::now() - t0;
       res.phase_ms.emplace_back("lhd.run_id", dt.count());
     }
@@ -489,11 +482,10 @@ int main(int argc, char** argv) {
     // livehd bug: report it as TIMEOUT-memory like the pass entries do.
     if (livehd::cost::address_space_limit_bytes() != 0) {
       const std::string shared = livehd::cost::host_budget_note();
-      mark_failed(res,
-                  lhd::Lhd_error{"unsupported",
-                                 "TIMEOUT-memory: out of memory at the memory backstop (lhd.ram_max_mb / RLIMIT_AS)"
-                                     + (shared.empty() ? std::string{} : "; " + shared),
-                                 "run on a host with more memory or a larger --set lhd.ram_max_mb"});
+      mark_failed(res, lhd::Lhd_error{"unsupported",
+                                      "TIMEOUT-memory: out of memory at the memory backstop (lhd.ram_max_mb / RLIMIT_AS)"
+                                          + (shared.empty() ? std::string{} : "; " + shared),
+                                      "run on a host with more memory or a larger --set lhd.ram_max_mb"});
     } else {
       mark_failed(res, lhd::classify_engine_failure(e.what()));
     }
@@ -537,28 +529,25 @@ int main(int argc, char** argv) {
     // onto the pinned diagnostic categories, the way `missing_file` folds onto
     // `io` (core/tests/diag_test.cpp). "io" covers options and paths; anything
     // that is not a user-facing input problem stays `internal`.
-    const std::string_view category = res.error_class == "syntax"        ? "syntax"
-                                      : res.error_class == "unsupported" ? "unsupported"
-                                      : (res.error_class == "usage" || res.error_class == "missing_file"
-                                         || res.error_class == "config" || res.error_class == "dependency")
-                                          ? "io"
-                                          : "internal";
-    auto                   b        = livehd::diag::err("lhd", "run-failed", category).msg("{}", res.error_message);
+    const std::string_view category
+        = res.error_class == "syntax"                                                                                                           ? "syntax"
+          : res.error_class == "unsupported"                                                                                                    ? "unsupported"
+          : (res.error_class == "usage" || res.error_class == "missing_file" || res.error_class == "config" || res.error_class == "dependency") ? "io"
+                                                                                                                                                : "internal";
+    auto b = livehd::diag::err("lhd", "run-failed", category).msg("{}", res.error_message);
     if (!res.error_hint.empty()) {
       b.hint(res.error_hint);
     }
     b.emit();
     sink.set_human_stderr(!opts.quiet);
   }
-  res.n_errors   = sink.count(livehd::diag::Severity::error);
+  res.n_errors = sink.count(livehd::diag::Severity::error);
   res.n_warnings = sink.count(livehd::diag::Severity::warning);
 
-  if (opts.command == "synth"
-      || (opts.command == "pass" && !opts.files.empty() && lhd::find_mapper(opts.files.front()) != nullptr)) {
-    res.synthesis_invocation.present               = true;
+  if (opts.command == "synth" || (opts.command == "pass" && !opts.files.empty() && lhd::find_mapper(opts.files.front()) != nullptr)) {
+    res.synthesis_invocation.present = true;
     res.synthesis_invocation.parent_peak_rss_bytes = livehd::cost::process_peak_rss_bytes();
-    res.synthesis_invocation.wall_ms
-        = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - invocation_started).count();
+    res.synthesis_invocation.wall_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - invocation_started).count();
   }
 
   if (opts.stats) {

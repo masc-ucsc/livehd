@@ -11,8 +11,8 @@
 namespace livehd::usyn {
 namespace {
 bool native_value(const Xag& g, Xsignal s, uint32_t assignment) {
-  const auto& n     = g.node(s.id);
-  bool        value = false;
+  const auto& n = g.node(s.id);
+  bool value = false;
   switch (n.kind) {
     case Xag::Kind::constant: break;
     case Xag::Kind::source  : value = (assignment >> n.source_index) & 1; break;
@@ -33,9 +33,9 @@ void check_composition(const Xag& g, const Endpoint_solution& solution, const En
     for (const auto& cell : solution.cells) {
       uint32_t input = 0;
       for (size_t j = 0; j < cell.function->inputs.size(); ++j) {
-        const auto producer  = cell.producers[j];
-        const bool value     = producer < 0 ? native_value(g, {cell.function->inputs[j], false}, x) : values.at(producer);
-        input               |= uint32_t{value} << j;
+        const auto producer = cell.producers[j];
+        const bool value = producer < 0 ? native_value(g, {cell.function->inputs[j], false}, x) : values.at(producer);
+        input |= uint32_t{value} << j;
       }
       values.push_back(cell.function->formula.evaluate(input));
     }
@@ -45,7 +45,7 @@ void check_composition(const Xag& g, const Endpoint_solution& solution, const En
 
 Endpoint_options small_gates() {
   Endpoint_options o;
-  o.gates           = {2, 2, 2};
+  o.gates = {2, 2, 2};
   // Deliberately favor absorption so these cases exercise decomposition,
   // without implying these weights predict characterized CMOS area.
   o.cost.static_and = 20;
@@ -55,10 +55,10 @@ Endpoint_options small_gates() {
 }  // namespace
 
 TEST(Endpoint, WholeConeExposesSharedInputFactoring) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
   const auto root = g.land(g.lor(a, b), g.lor(a, c));
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto r = select_endpoint(g, root, "pipe.r[3]", {}, {}, {}, work);
   ASSERT_EQ(r.status, Status::feasible);
   ASSERT_TRUE(r.selected);
@@ -75,16 +75,16 @@ TEST(Endpoint, WholeConeExposesSharedInputFactoring) {
 }
 
 TEST(Endpoint, PinnedJointBoundaryCannotExpandIntoUpstreamLogic) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c"), unused = g.input("unused");
-  const auto       ab = g.land(a, b), ac = g.land(a, c), root = g.land(ab, ac);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), unused = g.input("unused");
+  const auto ab = g.land(a, b), ac = g.land(a, c), root = g.land(ab, ac);
   Endpoint_options o;
   o.cost.static_and = 20;
-  o.fast_accept     = false;
-  o.window.inputs   = 2;
+  o.fast_accept = false;
+  o.window.inputs = 2;
   const std::array basis{unused.id, ab.id, ac.id};  // common basis includes the other root's unused input
-  Budget           work{1000000};
-  const auto       result = select_endpoint(g, root, "q", {}, {}, o, work, basis);
+  Budget work{1000000};
+  const auto result = select_endpoint(g, root, "q", {}, {}, o, work, basis);
   ASSERT_TRUE(result.selected);
   EXPECT_TRUE(result.report.window_used);
   EXPECT_FALSE(result.report.whole_admitted);
@@ -98,11 +98,11 @@ TEST(Endpoint, PinnedJointBoundaryCannotExpandIntoUpstreamLogic) {
 }
 
 TEST(Endpoint, TwoPhasesAllowMultipleParallelCells) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
   const auto root = g.land(g.land(a, b), g.land(c, d));
-  const auto o    = small_gates();
-  Budget     work{10000000};
+  const auto o = small_gates();
+  Budget work{10000000};
   const auto r = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(r.selected);
   EXPECT_TRUE(r.selected->whole_cone);
@@ -113,30 +113,30 @@ TEST(Endpoint, TwoPhasesAllowMultipleParallelCells) {
   EXPECT_EQ(r.selected->residual_nodes, 0U);
   check_composition(g, *r.selected, o);
 
-  auto invalid                = *r.selected;
+  auto invalid = *r.selected;
   invalid.cells.front().phase = 2;
   Budget validation{100000};
   EXPECT_FALSE(validate_endpoint(g, invalid, o, validation));
-  invalid                           = *r.selected;
+  invalid = *r.selected;
   invalid.cells.back().producers[0] = 2;  // self-dependence
   EXPECT_FALSE(validate_endpoint(g, invalid, o, validation));
-  invalid                           = *r.selected;
+  invalid = *r.selected;
   invalid.cells.back().producers[0] = -1;  // leaves one phase-1 cell unused
   EXPECT_FALSE(validate_endpoint(g, invalid, o, validation));
 }
 
 TEST(Endpoint, SynthesizesAbsentDivisorAndChecksCompositionOnOriginalInputs) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto root            = g.lor(g.land(a, b), g.land(a, c));
-  auto       options         = small_gates();
+  const auto root = g.lor(g.land(a, b), g.land(a, c));
+  auto options = small_gates();
   options.divisor_partitions = 0;
-  Budget     old_work{10000000};
+  Budget old_work{10000000};
   const auto structural = select_endpoint(g, root, "q", {}, {}, options, old_work);
   ASSERT_TRUE(structural.selected);
   ASSERT_EQ(structural.selected->cells.size(), 3U);
   options.divisor_partitions = 32;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, options, work);
   ASSERT_TRUE(result.selected);
   ASSERT_EQ(result.selected->cells.size(), 2U);
@@ -153,22 +153,22 @@ TEST(Endpoint, SynthesizesAbsentDivisorAndChecksCompositionOnOriginalInputs) {
   check_composition(g, *result.selected, options);
 
   // A locally consistent formula/table pair must also compose to original D.
-  auto corrupted                   = *result.selected;
-  auto f                           = std::make_shared<Endpoint_function>(*corrupted.cells.front().function);
-  f->table                         = f->table.complement();
-  f->formula.output_inverted       = !f->formula.output_inverted;
+  auto corrupted = *result.selected;
+  auto f = std::make_shared<Endpoint_function>(*corrupted.cells.front().function);
+  f->table = f->table.complement();
+  f->formula.output_inverted = !f->formula.output_inverted;
   corrupted.cells.front().function = f;
   Budget validation{1000000};
   EXPECT_FALSE(validate_endpoint(g, corrupted, options, validation));
 }
 
 TEST(Endpoint, OnePhaseLeavesUpstreamLogicButReplacesTheRegister) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
   const auto root = g.land(g.land(a, b), g.land(c, d));
-  auto       o    = small_gates();
-  o.clock_phases  = 1;
-  Budget     work{10000000};
+  auto o = small_gates();
+  o.clock_phases = 1;
+  Budget work{10000000};
   const auto r = select_endpoint(g, root, "original_q", {}, {}, o, work);
   ASSERT_TRUE(r.selected);
   ASSERT_EQ(r.selected->cells.size(), 1U);
@@ -182,28 +182,27 @@ TEST(Endpoint, OnePhaseLeavesUpstreamLogicButReplacesTheRegister) {
 }
 
 TEST(Endpoint, NewDivisorPartitionLimitRetainsLegalIncumbent) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto root      = g.lor(g.land(a, b), g.land(a, c));
-  auto       o         = small_gates();
+  const auto root = g.lor(g.land(a, b), g.land(a, c));
+  auto o = small_gates();
   o.divisor_partitions = 1;
-  o.fast_accept        = false;
-  Budget     work{10000000};
+  o.fast_accept = false;
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   EXPECT_EQ(result.report.new_divisor_attempts, 1U);
   EXPECT_TRUE(result.report.exhausted);
-  EXPECT_NE(std::find(result.report.limits.begin(), result.report.limits.end(), "new-divisor partition candidate budget"),
-            result.report.limits.end());
+  EXPECT_NE(std::find(result.report.limits.begin(), result.report.limits.end(), "new-divisor partition candidate budget"), result.report.limits.end());
   check_composition(g, *result.selected, o);
 }
 
 TEST(Endpoint, AdmittedFunctionReuseRespectsCacheCapacityAndSavesWork) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
   const auto root = g.lor(g.land(a, b), g.land(a, c));
-  auto       o    = small_gates();
-  Budget     cached_work{10000000};
+  auto o = small_gates();
+  Budget cached_work{10000000};
   const auto cached = select_endpoint(g, root, "q", {}, {}, o, cached_work);
   ASSERT_TRUE(cached.selected);
   ASSERT_EQ(cached.selected->origin, "functional-two-phase");
@@ -221,7 +220,7 @@ TEST(Endpoint, AdmittedFunctionReuseRespectsCacheCapacityAndSavesWork) {
     } else {
       limited.gate_cache_bytes = 1;
     }
-    Budget     uncached_work{10000000};
+    Budget uncached_work{10000000};
     const auto uncached = select_endpoint(g, root, "q", {}, {}, limited, uncached_work);
     ASSERT_TRUE(uncached.selected);
     EXPECT_EQ(uncached.selected->origin, cached.selected->origin);
@@ -235,18 +234,18 @@ TEST(Endpoint, AdmittedFunctionReuseRespectsCacheCapacityAndSavesWork) {
 }
 
 TEST(Endpoint, FactoringRefusalDoesNotPoisonReusableAnalysis) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       root = g.land(g.lor(a, b), g.lor(a, c));
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto root = g.land(g.lor(a, b), g.lor(a, c));
   Endpoint_options o;
-  o.clock_phases    = 1;
+  o.clock_phases = 1;
   o.cost.static_and = 20;
   // Find a bounded allowance that can factor the cached table but cannot also
   // construct it in the same candidate slice. Avoid pinning internal work costs.
-  bool recovered    = false;
+  bool recovered = false;
   for (uint32_t allowance = 64; allowance <= 4096 && !recovered; allowance += 16) {
     o.candidate_work = allowance;
-    Budget     work{1000000};
+    Budget work{1000000};
     const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
     ASSERT_TRUE(result.selected);
     if (result.selected->origin != "residual" || !result.selected->whole_cone) {
@@ -256,9 +255,9 @@ TEST(Endpoint, FactoringRefusalDoesNotPoisonReusableAnalysis) {
     EXPECT_TRUE(result.report.exhausted);
     EXPECT_GT(result.report.analysis_hits, 0U);
     check_composition(g, *result.selected, o);
-    auto uncached_options               = o;
+    auto uncached_options = o;
     uncached_options.gate_cache_entries = 0;
-    Budget     uncached_work{1000000};
+    Budget uncached_work{1000000};
     const auto uncached = select_endpoint(g, root, "q", {}, {}, uncached_options, uncached_work);
     ASSERT_TRUE(uncached.selected);
     EXPECT_FALSE(uncached.selected->whole_cone);
@@ -268,12 +267,12 @@ TEST(Endpoint, FactoringRefusalDoesNotPoisonReusableAnalysis) {
 }
 
 TEST(Endpoint, TwoCellSearchPrecedesAnEarlierParallelPartition) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto root        = g.lor(g.land(a, g.land(b, d)), g.land(a, g.land(c, ~d)));
-  auto       o           = small_gates();
+  const auto root = g.lor(g.land(a, g.land(b, d)), g.land(a, g.land(c, ~d)));
+  auto o = small_gates();
   o.gates.logical_inputs = 3;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   EXPECT_EQ(result.selected->origin, "functional-two-phase");
@@ -290,17 +289,17 @@ TEST(Endpoint, TwoCellSearchPrecedesAnEarlierParallelPartition) {
 }
 
 TEST(Endpoint, ExistingTwoCellCandidatePrecedesQueuedParallelFunctionalCandidate) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto mux         = g.lor(g.land(b, d), g.land(c, ~d));
-  const auto root        = g.land(a, mux);
-  auto       o           = small_gates();
+  const auto mux = g.lor(g.land(b, d), g.land(c, ~d));
+  const auto root = g.land(a, mux);
+  auto o = small_gates();
   o.gates.logical_inputs = 3;
-  o.divisor_partitions   = 4;  // retain the earlier two-output functional encoding
-  o.local_candidates     = 0;
-  o.care_phases          = 0;
-  o.boundaries           = 1;
-  Budget     baseline_work{10000000};
+  o.divisor_partitions = 4;  // retain the earlier two-output functional encoding
+  o.local_candidates = 0;
+  o.care_phases = 0;
+  o.boundaries = 1;
+  Budget baseline_work{10000000};
   const auto baseline = select_endpoint(g, root, "q", {}, {}, o, baseline_work);
   ASSERT_TRUE(baseline.selected);
   ASSERT_EQ(baseline.selected->cells.size(), 3U);
@@ -311,7 +310,7 @@ TEST(Endpoint, ExistingTwoCellCandidatePrecedesQueuedParallelFunctionalCandidate
   // mux boundary before the later structural-decomposition sweep. Price its
   // complete two-cell realization before pruning it.
   o.boundaries = 2;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   ASSERT_EQ(result.selected->cells.size(), 2U);
@@ -331,10 +330,10 @@ TEST(Endpoint, ExistingTwoCellCandidatePrecedesQueuedParallelFunctionalCandidate
   EXPECT_LT(result.selected->total_cost(), baseline.selected->total_cost());
   check_composition(g, *result.selected, o);
 
-  Budget   measured{10000000};
-  uint64_t samples            = 0;
+  Budget measured{10000000};
+  uint64_t samples = 0;
   measured.admission_interval = 1;
-  measured.admission          = [&] {
+  measured.admission = [&] {
     ++samples;
     return true;
   };
@@ -344,11 +343,11 @@ TEST(Endpoint, ExistingTwoCellCandidatePrecedesQueuedParallelFunctionalCandidate
   EXPECT_EQ(replay.report, result.report);
   EXPECT_EQ(measured.remaining, work.remaining);
 
-  Budget   refused{10000000};
-  uint64_t calls             = 0;
+  Budget refused{10000000};
+  uint64_t calls = 0;
   refused.admission_interval = 1;
-  refused.admission          = [&] { return ++calls != samples - 1; };
-  const auto interrupted     = select_endpoint(g, root, "q", {}, {}, o, refused);
+  refused.admission = [&] { return ++calls != samples - 1; };
+  const auto interrupted = select_endpoint(g, root, "q", {}, {}, o, refused);
   ASSERT_TRUE(interrupted.selected);
   EXPECT_TRUE(refused.resource_exhausted);
   EXPECT_EQ(calls, samples - 1);
@@ -359,9 +358,9 @@ TEST(Endpoint, ExistingTwoCellCandidatePrecedesQueuedParallelFunctionalCandidate
   // The same mux has no deletion credit when another output still reads it.
   // Joint ranking must retain that static cone in its cost ledger and prefer
   // the cheaper single endpoint reusing the existing mux value.
-  Budget           shared_work{10000000};
+  Budget shared_work{10000000};
   const std::array protected_roots{mux};
-  const auto       shared = select_endpoint(g, root, "q", protected_roots, {}, o, shared_work);
+  const auto shared = select_endpoint(g, root, "q", protected_roots, {}, o, shared_work);
   ASSERT_TRUE(shared.selected);
   EXPECT_EQ(shared.selected->cells.size(), 1U);
   EXPECT_FALSE(shared.selected->whole_cone);
@@ -371,17 +370,17 @@ TEST(Endpoint, ExistingTwoCellCandidatePrecedesQueuedParallelFunctionalCandidate
 }
 
 TEST(Endpoint, MultipleNewDivisorsUseDistinctProducerBindings) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
   // Neither a&b nor a&c occurs as an existing node. The bound group {a,b,c}
   // has four cofactors over d, requiring two parallel synthesized outputs.
-  const auto root        = g.lor(g.land(a, g.land(b, d)), g.land(a, g.land(c, ~d)));
-  auto       o           = small_gates();
+  const auto root = g.lor(g.land(a, g.land(b, d)), g.land(a, g.land(c, ~d)));
+  auto o = small_gates();
   o.gates.logical_inputs = 3;
   // Admit masks 3, 5, 6 and 7. A later partition has a two-cell solution,
   // but this bounded search must still realize its queued parallel candidate.
-  o.divisor_partitions   = 4;
-  Budget     work{10000000};
+  o.divisor_partitions = 4;
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   ASSERT_EQ(result.selected->origin, "functional-two-phase");
@@ -401,39 +400,38 @@ TEST(Endpoint, MultipleNewDivisorsUseDistinctProducerBindings) {
   EXPECT_EQ(top.function->inputs[0], 0U);
   EXPECT_EQ(top.function->inputs[1], 0U);
   check_composition(g, *result.selected, o);
-  auto corrupted                      = *result.selected;
+  auto corrupted = *result.selected;
   corrupted.cells.back().producers[1] = 0;
   Budget validation{1000000};
   EXPECT_FALSE(validate_endpoint(g, corrupted, o, validation));
 
   o.boundary_bytes = 1;
-  Budget     limited{10000000};
+  Budget limited{10000000};
   const auto refused = select_endpoint(g, root, "q", {}, {}, o, limited);
   ASSERT_TRUE(refused.selected);
   EXPECT_EQ(refused.report.deferred_divisor_bytes, 0U);
   EXPECT_EQ(refused.report.parallel_divisor_attempts, 0U);
-  EXPECT_NE(std::find(refused.report.limits.begin(), refused.report.limits.end(), "pending decomposition memory budget"),
-            refused.report.limits.end());
+  EXPECT_NE(std::find(refused.report.limits.begin(), refused.report.limits.end(), "pending decomposition memory budget"), refused.report.limits.end());
   check_composition(g, *refused.selected, o);
 }
 
 TEST(Endpoint, UnreachableDivisorCodesRescueAConstrainedTopGate) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto root        = g.lor(g.land(a, b), g.land(g.lor(a, c), d));
-  auto       o           = small_gates();
+  const auto root = g.lor(g.land(a, b), g.land(g.lor(a, c), d));
+  auto o = small_gates();
   o.gates.logical_inputs = 3;
-  o.divisor_partitions   = 4;  // includes bound group {a,b,c}, with three cofactors over d
-  o.boundaries           = 1;  // isolate functional decomposition from structural alternatives
-  o.local_candidates     = 0;  // isolate completion from the separate local divisor search
-  o.care_phases          = 0;
-  Budget     baseline_work{10000000};
+  o.divisor_partitions = 4;  // includes bound group {a,b,c}, with three cofactors over d
+  o.boundaries = 1;          // isolate functional decomposition from structural alternatives
+  o.local_candidates = 0;    // isolate completion from the separate local divisor search
+  o.care_phases = 0;
+  Budget baseline_work{10000000};
   const auto baseline = select_endpoint(g, root, "q", {}, {}, o, baseline_work);
   ASSERT_TRUE(baseline.selected);
   EXPECT_EQ(baseline.report.completion_attempts, 0U);
   EXPECT_FALSE(baseline.selected->whole_cone);
   o.care_phases = 16;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   EXPECT_EQ(result.selected->origin, "functional-two-phase");
@@ -445,20 +443,20 @@ TEST(Endpoint, UnreachableDivisorCodesRescueAConstrainedTopGate) {
 }
 
 TEST(Endpoint, CandidatePricingDoesNotCopyProtectedConeAndTracksNewPolarity) {
-  Xag  g;
+  Xag g;
   auto protected_root = g.input("p0");
   for (uint32_t i = 1; i <= 100; ++i) {
     protected_root = g.land(protected_root, g.input("p" + std::to_string(i)));
   }
-  const auto       a = g.input("a");
+  const auto a = g.input("a");
   Endpoint_options o;
   o.candidate_work = 16;  // less than the protected cone, enough for an identity
   for (bool protected_inverse : {false, true}) {
     for (bool free_inverse : {false, true}) {
-      const std::array      readers{protected_root, protected_inverse ? ~a : a};
+      const std::array readers{protected_root, protected_inverse ? ~a : a};
       const std::vector<Id> rails = free_inverse ? std::vector<Id>{a.id} : std::vector<Id>{};
-      Budget                work{100000};
-      const auto            result = select_endpoint(g, ~a, "q", readers, rails, o, work);
+      Budget work{100000};
+      const auto result = select_endpoint(g, ~a, "q", readers, rails, o, work);
       ASSERT_TRUE(result.selected);
       EXPECT_EQ(result.selected->static_cost, 100U * o.cost.static_and);
       EXPECT_EQ(result.selected->residual_nodes, 0U);
@@ -473,13 +471,13 @@ TEST(Endpoint, CandidatePricingDoesNotCopyProtectedConeAndTracksNewPolarity) {
 }
 
 TEST(Endpoint, OutsideReadersRetainSharedLogicInCost) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       shared = g.land(a, b), root = g.land(shared, c);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto shared = g.land(a, b), root = g.land(shared, c);
   const std::array readers{shared, shared};
   Endpoint_options o;
   o.cost.static_and = 20;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto r = select_endpoint(g, root, "q", readers, {}, o, work);
   ASSERT_TRUE(r.selected);
   EXPECT_EQ(r.selected->static_cost, 20U);  // one retained gate, not two readers
@@ -489,22 +487,22 @@ TEST(Endpoint, OutsideReadersRetainSharedLogicInCost) {
 }
 
 TEST(Endpoint, ExistingDivisorCarePreservesCorrelatedStaticAndDominoInputs) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
   const auto ab = g.land(a, b), nc = g.land(~a, c);
-  const auto root      = g.lxor(ab, nc);
-  auto       o         = small_gates();
-  o.gates.stack        = 1;  // OR fits; XOR on independent ports does not
+  const auto root = g.lxor(ab, nc);
+  auto o = small_gates();
+  o.gates.stack = 1;  // OR fits; XOR on independent ports does not
   o.divisor_partitions = 0;
   for (uint32_t phases : {1U, 2U}) {
     SCOPED_TRACE(phases);
     o.clock_phases = phases;
-    o.care_phases  = 0;
-    Budget     baseline_work{10000000};
+    o.care_phases = 0;
+    Budget baseline_work{10000000};
     const auto baseline = select_endpoint(g, root, "q", {}, {}, o, baseline_work);
     ASSERT_TRUE(baseline.selected);
     o.care_phases = 16;
-    Budget     work{10000000};
+    Budget work{10000000};
     const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
     ASSERT_TRUE(result.selected);
     EXPECT_EQ(result.selected->origin, phases == 1 ? "existing-care-residual" : "existing-care-two-phase");
@@ -514,10 +512,10 @@ TEST(Endpoint, ExistingDivisorCarePreservesCorrelatedStaticAndDominoInputs) {
     EXPECT_EQ(result.selected->cells.size(), phases == 1 ? 1U : 3U);
     check_composition(g, *result.selected, o);
     if (phases == 1) {
-      auto corrupted                  = *result.selected;
-      auto f                          = std::make_shared<Endpoint_function>(*corrupted.cells.back().function);
-      f->table                        = f->table.complement();
-      f->formula.output_inverted      = !f->formula.output_inverted;
+      auto corrupted = *result.selected;
+      auto f = std::make_shared<Endpoint_function>(*corrupted.cells.back().function);
+      f->table = f->table.complement();
+      f->formula.output_inverted = !f->formula.output_inverted;
       corrupted.cells.back().function = f;
       Budget validation{1000000};
       EXPECT_FALSE(validate_endpoint(g, corrupted, o, validation));
@@ -525,10 +523,10 @@ TEST(Endpoint, ExistingDivisorCarePreservesCorrelatedStaticAndDominoInputs) {
       // This fanout computes F itself, so substituting it for either OR input
       // still computes F. It is nevertheless outside the admitted cone and
       // must not become an endpoint dependency.
-      const auto outside              = g.land(root, g.lor(ab, nc));
-      corrupted                       = *result.selected;
-      f                               = std::make_shared<Endpoint_function>(*corrupted.cells.back().function);
-      f->inputs[0]                    = outside.id;
+      const auto outside = g.land(root, g.lor(ab, nc));
+      corrupted = *result.selected;
+      f = std::make_shared<Endpoint_function>(*corrupted.cells.back().function);
+      f->inputs[0] = outside.id;
       corrupted.cells.back().function = f;
       for (uint32_t x = 0; x < 8; ++x) {
         uint32_t assignment = 0;
@@ -546,20 +544,20 @@ TEST(Endpoint, CorrelatedBoundaryWinsSurviveAFrontierOfTwo) {
   // ab and !a*cd are mutually exclusive. Their XOR can be an OR on the
   // reachable image, despite the one-stack gate limit. The old structural
   // ranking pruned this boundary and kept the cost-90 identity endpoint.
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
   const auto ab = g.land(a, b), ncd = g.land(~a, g.land(c, d));
   const auto root = g.lxor(ab, ncd);
   for (uint32_t phases : {1U, 2U}) {
     SCOPED_TRACE(phases);
-    auto o               = small_gates();
-    o.gates.stack        = 1;
-    o.boundaries         = 2;
-    o.clock_phases       = phases;
+    auto o = small_gates();
+    o.gates.stack = 1;
+    o.boundaries = 2;
+    o.clock_phases = phases;
     o.divisor_partitions = 0;
-    o.local_candidates   = 0;
-    o.fast_accept        = false;
-    Budget     work{1000000};
+    o.local_candidates = 0;
+    o.fast_accept = false;
+    Budget work{1000000};
     const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
     ASSERT_TRUE(result.selected);
     EXPECT_EQ(result.selected->total_cost(), phases == 1 ? 71U : 59U);
@@ -577,9 +575,9 @@ TEST(Endpoint, CorrelatedBoundaryWinsSurviveAFrontierOfTwo) {
     EXPECT_LE(p.boundary_trials, (phases == 1 ? 8 : 12) * o.boundaries + phases);
     EXPECT_LE(p.boundary_bytes_peak, o.boundary_bytes);
 
-    auto no_care        = o;
+    auto no_care = o;
     no_care.care_phases = 0;
-    Budget     plain_work{1000000};
+    Budget plain_work{1000000};
     const auto plain = select_endpoint(g, root, "q", {}, {}, no_care, plain_work);
     ASSERT_TRUE(plain.selected);
     EXPECT_LT(result.selected->total_cost(), plain.selected->total_cost());
@@ -588,24 +586,24 @@ TEST(Endpoint, CorrelatedBoundaryWinsSurviveAFrontierOfTwo) {
 
     // Cache admission affects work, never the interpretation of correlated
     // inputs. Outside readers remain protected even when a producer is used.
-    auto no_cache                = o;
+    auto no_cache = o;
     no_cache.image_cache_entries = 0;
-    Budget     uncached_work{1000000};
+    Budget uncached_work{1000000};
     const auto uncached = select_endpoint(g, root, "q", {}, {}, no_cache, uncached_work);
     ASSERT_TRUE(uncached.selected);
     EXPECT_EQ(uncached.selected->total_cost(), result.selected->total_cost());
     check_composition(g, *uncached.selected, no_cache);
     const std::array readers{ab, ncd};
-    Budget           shared_work{1000000};
-    const auto       shared = select_endpoint(g, root, "q", readers, {}, o, shared_work);
+    Budget shared_work{1000000};
+    const auto shared = select_endpoint(g, root, "q", readers, {}, o, shared_work);
     ASSERT_TRUE(shared.selected);
     EXPECT_EQ(shared.selected->residual_nodes, 0U);
     check_composition(g, *shared.selected, o);
 
-    Budget   measured{1000000};
-    uint64_t samples            = 0;
+    Budget measured{1000000};
+    uint64_t samples = 0;
     measured.admission_interval = 1;
-    measured.admission          = [&] {
+    measured.admission = [&] {
       ++samples;
       return true;
     };
@@ -615,11 +613,11 @@ TEST(Endpoint, CorrelatedBoundaryWinsSurviveAFrontierOfTwo) {
     EXPECT_EQ(replay.report, result.report);
     EXPECT_EQ(measured.remaining, work.remaining);
     for (const auto stop : {samples / 2, samples - 1}) {
-      Budget   refused{1000000};
-      uint64_t calls             = 0;
+      Budget refused{1000000};
+      uint64_t calls = 0;
       refused.admission_interval = 1;
-      refused.admission          = [&] { return ++calls != stop; };
-      const auto interrupted     = select_endpoint(g, root, "q", {}, {}, o, refused);
+      refused.admission = [&] { return ++calls != stop; };
+      const auto interrupted = select_endpoint(g, root, "q", {}, {}, o, refused);
       ASSERT_TRUE(interrupted.selected);
       EXPECT_TRUE(refused.resource_exhausted);
       EXPECT_EQ(calls, stop);
@@ -632,15 +630,15 @@ TEST(Endpoint, CorrelatedBoundaryWinsSurviveAFrontierOfTwo) {
 }
 
 TEST(Endpoint, DualRailXorAndFreeComplementaryProducer) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b");
-  const auto       root = g.lxor(a, b);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b");
+  const auto root = g.lxor(a, b);
   Endpoint_options o;
   o.cost.static_xor = 20;
   const std::array rails{a.id, b.id};
-  Budget           work{1000000};
-  const auto       free    = select_endpoint(g, root, "q", {}, rails, o, work);
-  const auto       charged = select_endpoint(g, root, "q", {}, {}, o, work);
+  Budget work{1000000};
+  const auto free = select_endpoint(g, root, "q", {}, rails, o, work);
+  const auto charged = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(free.selected);
   ASSERT_TRUE(charged.selected);
   EXPECT_TRUE(free.selected->whole_cone);
@@ -653,13 +651,13 @@ TEST(Endpoint, DualRailXorAndFreeComplementaryProducer) {
 }
 
 TEST(Endpoint, ExistingCareCanMixAPhaseOneDivisorWithCorrelatedStaticLogic) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto root      = g.lxor(g.land(a, b), g.land(~a, g.land(c, d)));
-  auto       o         = small_gates();
-  o.gates.stack        = 1;
+  const auto root = g.lxor(g.land(a, b), g.land(~a, g.land(c, d)));
+  auto o = small_gates();
+  o.gates.stack = 1;
   o.divisor_partitions = 0;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   EXPECT_EQ(result.selected->origin, "existing-care-mixed");
@@ -672,18 +670,18 @@ TEST(Endpoint, ExistingCareCanMixAPhaseOneDivisorWithCorrelatedStaticLogic) {
 }
 
 TEST(Endpoint, MixedBoundaryPromotesOnlyTheProfitableProducer) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto       expensive = g.lxor(a, b), cheap = g.land(c, d);
-  const auto       root = g.lxor(expensive, cheap);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
+  const auto expensive = g.lxor(a, b), cheap = g.land(c, d);
+  const auto root = g.lxor(expensive, cheap);
   Endpoint_options o;
-  o.gates              = {2, 2, 2};
-  o.cost.static_xor    = 20;
+  o.gates = {2, 2, 2};
+  o.cost.static_xor = 20;
   o.divisor_partitions = 0;
-  o.care_phases        = 0;
-  o.local_candidates   = 0;
-  o.fast_accept        = false;
-  Budget     work{10000000};
+  o.care_phases = 0;
+  o.local_candidates = 0;
+  o.fast_accept = false;
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   ASSERT_EQ(result.selected->cells.size(), 2U);
@@ -701,17 +699,17 @@ TEST(Endpoint, MixedBoundaryPromotesOnlyTheProfitableProducer) {
   // Reusing an externally required XOR removes its conversion gain; neither
   // producer should be duplicated into a first-phase cell in that case.
   const std::array readers{expensive};
-  Budget           shared_work{10000000};
-  const auto       shared = select_endpoint(g, root, "q", readers, {}, o, shared_work);
+  Budget shared_work{10000000};
+  const auto shared = select_endpoint(g, root, "q", readers, {}, o, shared_work);
   ASSERT_TRUE(shared.selected);
   EXPECT_EQ(shared.selected->cells.size(), 1U);
   EXPECT_EQ(shared.selected->static_cost, o.cost.static_xor + o.cost.static_and);
   check_composition(g, *shared.selected, o);
 
-  Budget   measured{10000000};
-  uint64_t samples            = 0;
+  Budget measured{10000000};
+  uint64_t samples = 0;
   measured.admission_interval = 1;
-  measured.admission          = [&] {
+  measured.admission = [&] {
     ++samples;
     return true;
   };
@@ -721,11 +719,11 @@ TEST(Endpoint, MixedBoundaryPromotesOnlyTheProfitableProducer) {
   EXPECT_EQ(measured.remaining, work.remaining);
   ASSERT_GT(samples, 4U);
   for (const auto stop : {samples / 4, samples / 2, samples - 1}) {
-    Budget   refused{10000000};
-    uint64_t calls             = 0;
+    Budget refused{10000000};
+    uint64_t calls = 0;
     refused.admission_interval = 1;
-    refused.admission          = [&] { return ++calls != stop; };
-    const auto interrupted     = select_endpoint(g, root, "q", {}, {}, o, refused);
+    refused.admission = [&] { return ++calls != stop; };
+    const auto interrupted = select_endpoint(g, root, "q", {}, {}, o, refused);
     ASSERT_TRUE(interrupted.selected);
     EXPECT_TRUE(refused.resource_exhausted);
     EXPECT_EQ(calls, stop);
@@ -738,21 +736,21 @@ TEST(Endpoint, MixedBoundaryPromotesOnlyTheProfitableProducer) {
 }
 
 TEST(Endpoint, MixedBoundaryCanReleaseSharedStaticLogicOnlyByPromotingBothReaders) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto       e = g.input("e"), f = g.input("f");
-  const auto       shared = g.lxor(c, d);
-  const auto       x = g.land(shared, a), y = g.land(shared, b), cheap = g.land(e, f);
-  const auto       root = g.lxor(g.lxor(x, y), cheap);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
+  const auto e = g.input("e"), f = g.input("f");
+  const auto shared = g.lxor(c, d);
+  const auto x = g.land(shared, a), y = g.land(shared, b), cheap = g.land(e, f);
+  const auto root = g.lxor(g.lxor(x, y), cheap);
   Endpoint_options o;
-  o.gates              = {3, 3, 4};
-  o.cost.static_xor    = 40;
+  o.gates = {3, 3, 4};
+  o.cost.static_xor = 40;
   o.divisor_partitions = 0;
-  o.care_phases        = 0;
-  o.local_candidates   = 0;
-  o.fast_accept        = false;
-  o.boundaries         = 2;  // the useful wide realization must survive pruning
-  Budget     work{10000000};
+  o.care_phases = 0;
+  o.local_candidates = 0;
+  o.fast_accept = false;
+  o.boundaries = 2;  // the useful wide realization must survive pruning
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   ASSERT_EQ(result.selected->cells.size(), 3U);
@@ -767,37 +765,37 @@ TEST(Endpoint, MixedBoundaryCanReleaseSharedStaticLogicOnlyByPromotingBothReader
 TEST(Endpoint, CareCompletionCanDemoteAProducerWithoutLosingItsCorrelation) {
   for (bool cheap_first : {false, true}) {
     SCOPED_TRACE(cheap_first);
-    Xag        g;
+    Xag g;
     const auto s = g.input("s"), a = g.input("a"), b = g.input("b"), c = g.input("c");
-    Xsignal    expensive, cheap;
+    Xsignal expensive, cheap;
     if (cheap_first) {
-      cheap     = g.land(~s, c);
+      cheap = g.land(~s, c);
       expensive = g.land(s, g.lxor(a, b));
     } else {
       expensive = g.land(s, g.lxor(a, b));
-      cheap     = g.land(~s, c);
+      cheap = g.land(~s, c);
     }
-    const auto       root = g.lxor(expensive, cheap);
+    const auto root = g.lxor(expensive, cheap);
     Endpoint_options o;
-    o.gates              = {3, 3, 4};
-    o.cost.static_xor    = 20;
+    o.gates = {3, 3, 4};
+    o.cost.static_xor = 20;
     o.divisor_partitions = 0;
-    o.local_candidates   = 0;
-    o.fast_accept        = false;
+    o.local_candidates = 0;
+    o.fast_accept = false;
     const std::array readers{cheap};
-    auto             no_care = o;
-    no_care.care_phases      = 0;
-    Budget     baseline_work{10000000};
+    auto no_care = o;
+    no_care.care_phases = 0;
+    Budget baseline_work{10000000};
     const auto baseline = select_endpoint(g, root, "q", readers, {}, no_care, baseline_work);
     ASSERT_TRUE(baseline.selected);
-    Budget     work{10000000};
+    Budget work{10000000};
     const auto result = select_endpoint(g, root, "q", readers, {}, o, work);
     ASSERT_TRUE(result.selected);
     EXPECT_EQ(result.selected->origin, "existing-care-mixed");
     ASSERT_TRUE(result.selected->functional_basis);
     ASSERT_EQ(result.selected->cells.size(), 2U);
     EXPECT_LT(result.selected->total_cost(), baseline.selected->total_cost());
-    const auto expected_inputs    = cheap_first ? std::vector<Id>{cheap.id, 0} : std::vector<Id>{0, cheap.id};
+    const auto expected_inputs = cheap_first ? std::vector<Id>{cheap.id, 0} : std::vector<Id>{0, cheap.id};
     const auto expected_producers = cheap_first ? std::vector<int32_t>{-1, 0} : std::vector<int32_t>{0, -1};
     EXPECT_EQ(result.selected->cells.back().function->inputs, expected_inputs);
     EXPECT_EQ(result.selected->cells.back().producers, expected_producers);
@@ -807,17 +805,17 @@ TEST(Endpoint, CareCompletionCanDemoteAProducerWithoutLosingItsCorrelation) {
 
     // Restoring an arbitrary native signal instead of the original divisor
     // breaks the relation even though the independent basis still contains it.
-    auto invalid                         = *result.selected;
-    auto changed                         = std::make_shared<Endpoint_function>(*invalid.cells.back().function);
+    auto invalid = *result.selected;
+    auto changed = std::make_shared<Endpoint_function>(*invalid.cells.back().function);
     changed->inputs[cheap_first ? 0 : 1] = a.id;
-    invalid.cells.back().function        = changed;
+    invalid.cells.back().function = changed;
     Budget validation{1000000};
     EXPECT_FALSE(validate_endpoint(g, invalid, o, validation));
 
-    Budget   measured{10000000};
-    uint64_t samples            = 0;
+    Budget measured{10000000};
+    uint64_t samples = 0;
     measured.admission_interval = 1;
-    measured.admission          = [&] {
+    measured.admission = [&] {
       ++samples;
       return true;
     };
@@ -827,11 +825,11 @@ TEST(Endpoint, CareCompletionCanDemoteAProducerWithoutLosingItsCorrelation) {
     EXPECT_EQ(replay.report, result.report);
     EXPECT_EQ(measured.remaining, work.remaining);
     for (const auto stop : {samples / 2, samples - 1}) {
-      Budget   refused{10000000};
-      uint64_t calls             = 0;
+      Budget refused{10000000};
+      uint64_t calls = 0;
       refused.admission_interval = 1;
-      refused.admission          = [&] { return ++calls != stop; };
-      const auto interrupted     = select_endpoint(g, root, "q", readers, {}, o, refused);
+      refused.admission = [&] { return ++calls != stop; };
+      const auto interrupted = select_endpoint(g, root, "q", readers, {}, o, refused);
       ASSERT_TRUE(interrupted.selected);
       EXPECT_TRUE(refused.resource_exhausted);
       EXPECT_EQ(calls, stop);
@@ -844,14 +842,14 @@ TEST(Endpoint, CareCompletionCanDemoteAProducerWithoutLosingItsCorrelation) {
 }
 
 TEST(Endpoint, DivisorImagesAreReusedAcrossImplementationTrialsWithinMemoryBounds) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto root      = g.lxor(g.land(a, b), g.land(~a, g.land(c, d)));
-  auto       o         = small_gates();
-  o.gates.stack        = 1;
+  const auto root = g.lxor(g.land(a, b), g.land(~a, g.land(c, d)));
+  auto o = small_gates();
+  o.gates.stack = 1;
   o.divisor_partitions = 0;
-  o.local_candidates   = 0;
-  Budget     cached_work{10000000};
+  o.local_candidates = 0;
+  Budget cached_work{10000000};
   const auto cached = select_endpoint(g, root, "q", {}, {}, o, cached_work);
   ASSERT_TRUE(cached.selected);
   EXPECT_GT(cached.report.divisor_image_hits, 0U);
@@ -864,7 +862,7 @@ TEST(Endpoint, DivisorImagesAreReusedAcrossImplementationTrialsWithinMemoryBound
     } else {
       uncached_options.image_cache_bytes = 1;
     }
-    Budget     uncached_work{10000000};
+    Budget uncached_work{10000000};
     const auto uncached = select_endpoint(g, root, "q", {}, {}, uncached_options, uncached_work);
     ASSERT_TRUE(uncached.selected);
     EXPECT_EQ(uncached.selected->total_cost(), cached.selected->total_cost());
@@ -877,23 +875,23 @@ TEST(Endpoint, DivisorImagesAreReusedAcrossImplementationTrialsWithinMemoryBound
 }
 
 TEST(Endpoint, LocalNonCutDivisorWinsByTargetCostWithoutDeletingSharedLogic) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       shared = g.land(a, b);
-  const auto       root   = g.lxor(g.lxor(shared, c), c);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto shared = g.land(a, b);
+  const auto root = g.lxor(g.lxor(shared, c), c);
   const std::array readers{shared};
-  auto             o   = small_gates();
-  o.boundaries         = 1;
+  auto o = small_gates();
+  o.boundaries = 1;
   o.divisor_partitions = 0;
-  o.local_candidates   = 0;
-  Budget     baseline_work{10000000};
+  o.local_candidates = 0;
+  Budget baseline_work{10000000};
   const auto baseline = select_endpoint(g, root, "q", readers, {}, o, baseline_work);
   ASSERT_TRUE(baseline.selected);
   EXPECT_TRUE(baseline.selected->whole_cone);
   // The c paths bypass shared, so {shared} is not a structural cut.
   EXPECT_EQ(collect_window(g, root, std::array{shared.id}, o.window, baseline_work).status, Status::invalid);
   o.local_candidates = 1;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", readers, {}, o, work);
   ASSERT_TRUE(result.selected);
   EXPECT_EQ(result.selected->origin, "local-divisor-residual");
@@ -906,23 +904,23 @@ TEST(Endpoint, LocalNonCutDivisorWinsByTargetCostWithoutDeletingSharedLogic) {
 }
 
 TEST(Endpoint, LocalPairCanDetermineFunctionWithoutFormingAStructuralCut) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto       s = g.land(a, b), t = g.land(a, c);
-  const auto       root = g.lxor(g.lxor(g.lor(s, t), d), d);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
+  const auto s = g.land(a, b), t = g.land(a, c);
+  const auto root = g.lxor(g.lxor(g.lor(s, t), d), d);
   const std::array readers{s, t};
-  auto             o = small_gates();
-  o.clock_phases     = 1;
-  o.boundaries       = 1;
-  o.local_divisors   = 2;  // retain the two externally used divisors
+  auto o = small_gates();
+  o.clock_phases = 1;
+  o.boundaries = 1;
+  o.local_divisors = 2;    // retain the two externally used divisors
   o.local_candidates = 2;  // singleton trials cannot determine the function
-  Budget     baseline_work{10000000};
+  Budget baseline_work{10000000};
   const auto baseline = select_endpoint(g, root, "q", readers, {}, o, baseline_work);
   ASSERT_TRUE(baseline.selected);
   EXPECT_EQ(baseline.report.local_wins, 0U);
   EXPECT_EQ(collect_window(g, root, std::array{s.id, t.id}, o.window, baseline_work).status, Status::invalid);
   o.local_candidates = 3;  // adds exactly the pair
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", readers, {}, o, work);
   ASSERT_TRUE(result.selected);
   EXPECT_EQ(result.selected->origin, "local-divisor-residual");
@@ -936,10 +934,10 @@ TEST(Endpoint, LocalPairCanDetermineFunctionWithoutFormingAStructuralCut) {
 TEST(Endpoint, LocalWitnessForestFindsLargerNonCutDivisorSets) {
   for (unsigned width : {3U, 4U}) {
     SCOPED_TRACE(width);
-    Xag                  g;
-    const auto           a = g.input("a"), bypass = g.input("bypass");
+    Xag g;
+    const auto a = g.input("a"), bypass = g.input("bypass");
     std::vector<Xsignal> readers;
-    std::vector<Id>      ids;
+    std::vector<Id> ids;
     // Reverse source order relative to divisor priority. The first witness
     // needs a late-ranked divisor; an earlier non-separator is needed later.
     std::vector<Xsignal> inputs(width);
@@ -953,20 +951,20 @@ TEST(Endpoint, LocalWitnessForestFindsLargerNonCutDivisorSets) {
       ids.push_back(divisor.id);
       sum = g.lor(sum, divisor);
     }
-    const auto root      = g.lxor(g.lxor(sum, bypass), bypass);
-    auto       o         = small_gates();
-    o.clock_phases       = 1;
-    o.gates              = {width, 4, 10};
-    o.boundaries         = 1;
+    const auto root = g.lxor(g.lxor(sum, bypass), bypass);
+    auto o = small_gates();
+    o.clock_phases = 1;
+    o.gates = {width, 4, 10};
+    o.boundaries = 1;
     o.divisor_partitions = 0;
-    o.local_divisors     = width;
-    o.local_candidates   = 0;
-    Budget     baseline_work{10000000};
+    o.local_divisors = width;
+    o.local_candidates = 0;
+    Budget baseline_work{10000000};
     const auto baseline = select_endpoint(g, root, "q", readers, {}, o, baseline_work);
     ASSERT_TRUE(baseline.selected);
     EXPECT_EQ(collect_window(g, root, ids, o.window, baseline_work).status, Status::invalid);
     o.local_candidates = 3 * width;
-    Budget     work{10000000};
+    Budget work{10000000};
     const auto result = select_endpoint(g, root, "q", readers, {}, o, work);
     ASSERT_TRUE(result.selected);
     EXPECT_EQ(result.selected->origin, "local-divisor-residual");
@@ -979,9 +977,9 @@ TEST(Endpoint, LocalWitnessForestFindsLargerNonCutDivisorSets) {
     EXPECT_LE(result.report.local_work, o.tier_work);
     check_composition(g, *result.selected, o);
 
-    auto no_cache                = o;
+    auto no_cache = o;
     no_cache.image_cache_entries = 0;
-    Budget     uncached_work{10000000};
+    Budget uncached_work{10000000};
     const auto uncached = select_endpoint(g, root, "q", readers, {}, no_cache, uncached_work);
     ASSERT_TRUE(uncached.selected);
     EXPECT_EQ(uncached.selected->total_cost(), result.selected->total_cost());
@@ -989,10 +987,10 @@ TEST(Endpoint, LocalWitnessForestFindsLargerNonCutDivisorSets) {
     EXPECT_EQ(uncached.report.image_cache_bytes, 0U);
     check_composition(g, *uncached.selected, no_cache);
 
-    Budget   measured{10000000};
-    uint64_t samples            = 0;
+    Budget measured{10000000};
+    uint64_t samples = 0;
     measured.admission_interval = 1;
-    measured.admission          = [&] {
+    measured.admission = [&] {
       ++samples;
       return true;
     };
@@ -1001,26 +999,25 @@ TEST(Endpoint, LocalWitnessForestFindsLargerNonCutDivisorSets) {
     ASSERT_GT(samples, 1U);
     EXPECT_EQ(replay.report, result.report);
     EXPECT_EQ(measured.remaining, work.remaining);
-    Budget   refused{10000000};
-    uint64_t calls             = 0;
+    Budget refused{10000000};
+    uint64_t calls = 0;
     refused.admission_interval = 1;
-    refused.admission          = [&] { return ++calls != samples - 1; };
-    const auto interrupted     = select_endpoint(g, root, "q", readers, {}, o, refused);
+    refused.admission = [&] { return ++calls != samples - 1; };
+    const auto interrupted = select_endpoint(g, root, "q", readers, {}, o, refused);
     ASSERT_TRUE(interrupted.selected);
     EXPECT_TRUE(refused.resource_exhausted);
     EXPECT_EQ(calls, samples - 1);
     EXPECT_EQ(interrupted.selected->total_cost(), result.selected->total_cost());
     check_composition(g, *interrupted.selected, o);
     if (width == 4) {
-      auto limited             = o;
+      auto limited = o;
       limited.local_candidates = 2 * width;
-      Budget     limited_work{10000000};
+      Budget limited_work{10000000};
       const auto partial = select_endpoint(g, root, "q", readers, {}, limited, limited_work);
       ASSERT_TRUE(partial.selected);
       EXPECT_TRUE(partial.report.exhausted);
       EXPECT_EQ(partial.report.local_wins, 0U);
-      EXPECT_NE(std::find(partial.report.limits.begin(), partial.report.limits.end(), "local divisor seed candidate budget"),
-                partial.report.limits.end());
+      EXPECT_NE(std::find(partial.report.limits.begin(), partial.report.limits.end(), "local divisor seed candidate budget"), partial.report.limits.end());
       EXPECT_LE(partial.report.local_attempts, limited.local_candidates);
       check_composition(g, *partial.selected, limited);
     }
@@ -1028,20 +1025,20 @@ TEST(Endpoint, LocalWitnessForestFindsLargerNonCutDivisorSets) {
 }
 
 TEST(Endpoint, OptionalImprovementSearchCanBeatAnEarlyFullConeResult) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto root        = g.lor(g.land(a, b), g.land(g.lor(a, c), d));
-  auto       o           = small_gates();
+  const auto root = g.lor(g.land(a, b), g.land(g.lor(a, c), d));
+  auto o = small_gates();
   o.gates.logical_inputs = 3;
-  o.divisor_partitions   = 4;
-  o.boundaries           = 1;
-  Budget     fast_work{10000000};
+  o.divisor_partitions = 4;
+  o.boundaries = 1;
+  Budget fast_work{10000000};
   const auto fast = select_endpoint(g, root, "q", {}, {}, o, fast_work);
   ASSERT_TRUE(fast.selected);
   EXPECT_TRUE(fast.selected->whole_cone);
   EXPECT_EQ(fast.report.local_attempts, 0U);
   o.fast_accept = false;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   EXPECT_GT(result.report.local_attempts, 0U);
@@ -1051,10 +1048,10 @@ TEST(Endpoint, OptionalImprovementSearchCanBeatAnEarlyFullConeResult) {
 }
 
 TEST(Endpoint, FunctionalSupportReductionRetainsStructuralBoundaryForValidation) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b");
   const auto root = g.lxor(g.lxor(a, b), b);
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto r = select_endpoint(g, root, "q", {}, {}, {}, work);
   ASSERT_TRUE(r.selected);
   const auto& f = *r.selected->cells.back().function;
@@ -1064,12 +1061,12 @@ TEST(Endpoint, FunctionalSupportReductionRetainsStructuralBoundaryForValidation)
 }
 
 TEST(Endpoint, CandidateExhaustionPreservesIntegratedIdentityIncumbent) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       root = g.lxor(g.land(a, b), c);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto root = g.lxor(g.land(a, b), c);
   Endpoint_options o;
   o.candidate_work = 10;
-  Budget     work{10000};
+  Budget work{10000};
   const auto r = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(r.selected);
   EXPECT_EQ(r.status, Status::feasible);
@@ -1081,12 +1078,12 @@ TEST(Endpoint, CandidateExhaustionPreservesIntegratedIdentityIncumbent) {
 }
 
 TEST(Endpoint, OversizedWholeConeUsesBoundedWindow) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
   const auto root = g.land(g.land(a, b), g.land(c, d));
-  auto       o    = small_gates();
+  auto o = small_gates();
   o.window.inputs = 2;
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto r = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(r.selected);
   EXPECT_FALSE(r.report.whole_admitted);
@@ -1096,35 +1093,35 @@ TEST(Endpoint, OversizedWholeConeUsesBoundedWindow) {
 }
 
 TEST(Endpoint, AlternativeWindowExposesSharedInputBeyondInitialOpaqueBoundary) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       d = g.input("d"), e = g.input("e"), f = g.input("f");
-  const auto       shared = g.land(g.lor(a, b), g.lor(a, c));
-  const auto       other  = g.land(g.land(d, e), f);
-  const auto       root   = g.land(shared, other);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto d = g.input("d"), e = g.input("e"), f = g.input("f");
+  const auto shared = g.land(g.lor(a, b), g.lor(a, c));
+  const auto other = g.land(g.land(d, e), f);
+  const auto root = g.land(shared, other);
   Endpoint_options o;
-  o.clock_phases       = 1;
-  o.window.inputs      = 4;
-  o.gates              = {4, 4, 4};
-  o.cost.static_and    = 20;
-  o.local_candidates   = 0;
-  o.care_phases        = 0;
+  o.clock_phases = 1;
+  o.window.inputs = 4;
+  o.gates = {4, 4, 4};
+  o.cost.static_and = 20;
+  o.local_candidates = 0;
+  o.care_phases = 0;
   o.divisor_partitions = 0;
 
   // The greedy seed expands the newer, unrelated branch and leaves the
   // reconvergent subfunction opaque. Contracting that cut cannot expose a.
-  Budget     admission{10000};
+  Budget admission{10000};
   const auto initial = grow_window(g, root, o.window, admission);
   ASSERT_EQ(initial.status, Status::feasible);
   EXPECT_EQ(initial.leaves, (std::vector<Id>{d.id, e.id, f.id, shared.id}));
   o.boundaries = 1;
-  Budget     baseline_work{1000000};
+  Budget baseline_work{1000000};
   const auto baseline = select_endpoint(g, root, "q", {}, {}, o, baseline_work);
   ASSERT_TRUE(baseline.selected);
   check_composition(g, *baseline.selected, o);
 
   o.boundaries = 4;
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto r = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(r.selected);
   EXPECT_FALSE(r.report.whole_admitted);
@@ -1140,10 +1137,10 @@ TEST(Endpoint, AlternativeWindowExposesSharedInputBeyondInitialOpaqueBoundary) {
   EXPECT_LE(r.report.boundary_work, o.tier_work);
   check_composition(g, *r.selected, o);
 
-  Budget   measured{1000000};
-  uint64_t samples            = 0;
+  Budget measured{1000000};
+  uint64_t samples = 0;
   measured.admission_interval = 1;
-  measured.admission          = [&] {
+  measured.admission = [&] {
     ++samples;
     return true;
   };
@@ -1152,11 +1149,11 @@ TEST(Endpoint, AlternativeWindowExposesSharedInputBeyondInitialOpaqueBoundary) {
   ASSERT_GT(samples, 1U);
   EXPECT_EQ(measured_result.report, r.report);
   EXPECT_EQ(measured.remaining, work.remaining);
-  Budget   refused{1000000};
-  uint64_t calls             = 0;
+  Budget refused{1000000};
+  uint64_t calls = 0;
   refused.admission_interval = 1;
-  refused.admission          = [&] { return ++calls != samples - 1; };
-  const auto interrupted     = select_endpoint(g, root, "q", {}, {}, o, refused);
+  refused.admission = [&] { return ++calls != samples - 1; };
+  const auto interrupted = select_endpoint(g, root, "q", {}, {}, o, refused);
   ASSERT_TRUE(interrupted.selected);
   EXPECT_TRUE(refused.resource_exhausted);
   EXPECT_EQ(calls, samples - 1);
@@ -1164,43 +1161,42 @@ TEST(Endpoint, AlternativeWindowExposesSharedInputBeyondInitialOpaqueBoundary) {
   EXPECT_EQ(interrupted.selected->total_cost(), r.selected->total_cost());
   check_composition(g, *interrupted.selected, o);
 
-  auto limited_options           = o;
+  auto limited_options = o;
   limited_options.boundary_bytes = r.report.boundary_bytes_peak / 2;
-  Budget     limited_work{1000000};
+  Budget limited_work{1000000};
   const auto limited = select_endpoint(g, root, "q", {}, {}, limited_options, limited_work);
   ASSERT_TRUE(limited.selected);
   EXPECT_LE(limited.report.boundary_bytes_peak, limited_options.boundary_bytes);
-  EXPECT_NE(std::find(limited.report.limits.begin(), limited.report.limits.end(), "boundary memory budget"),
-            limited.report.limits.end());
+  EXPECT_NE(std::find(limited.report.limits.begin(), limited.report.limits.end(), "boundary memory budget"), limited.report.limits.end());
   check_composition(g, *limited.selected, limited_options);
 
   // No deletion credit for the shared cone when an outside output needs it.
   const std::array readers{shared};
-  Budget           shared_work{1000000};
-  const auto       protected_result = select_endpoint(g, root, "q", readers, {}, o, shared_work);
+  Budget shared_work{1000000};
+  const auto protected_result = select_endpoint(g, root, "q", readers, {}, o, shared_work);
   ASSERT_TRUE(protected_result.selected);
   EXPECT_NE(protected_result.selected->cells.back().function->inputs, (std::vector<Id>{a.id, b.id, c.id, other.id}));
   check_composition(g, *protected_result.selected, o);
 }
 
 TEST(Endpoint, CoordinatedExpansionCrossesAnIntermediateSupportLimit) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto       x = g.lor(a, b), y = g.land(a, b);
-  const auto       shared = g.lxor(x, y);  // a XOR b, exposed only after expanding both branches
-  const auto       other  = g.land(c, d);
-  const auto       root   = g.land(shared, other);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
+  const auto x = g.lor(a, b), y = g.land(a, b);
+  const auto shared = g.lxor(x, y);  // a XOR b, exposed only after expanding both branches
+  const auto other = g.land(c, d);
+  const auto root = g.land(shared, other);
   Endpoint_options o;
-  o.clock_phases       = 1;
-  o.window.inputs      = 3;
-  o.gates              = {3, 4, 4};
-  o.cost.static_and    = 20;
-  o.cost.static_xor    = 20;
-  o.local_candidates   = 0;
-  o.care_phases        = 0;
+  o.clock_phases = 1;
+  o.window.inputs = 3;
+  o.gates = {3, 4, 4};
+  o.cost.static_and = 20;
+  o.cost.static_xor = 20;
+  o.local_candidates = 0;
+  o.care_phases = 0;
   o.divisor_partitions = 0;
-  o.boundaries         = 4;
-  Budget     work{1000000};
+  o.boundaries = 4;
+  Budget work{1000000};
   const auto r = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(r.selected);
   EXPECT_FALSE(r.report.whole_admitted);
@@ -1211,7 +1207,7 @@ TEST(Endpoint, CoordinatedExpansionCrossesAnIntermediateSupportLimit) {
   EXPECT_LE(r.report.boundaries, 4U);
   check_composition(g, *r.selected, o);
 
-  Budget     repeat_work{1000000};
+  Budget repeat_work{1000000};
   const auto repeat = select_endpoint(g, root, "q", {}, {}, o, repeat_work);
   ASSERT_TRUE(repeat.selected);
   EXPECT_EQ(repeat.report, r.report);
@@ -1222,7 +1218,7 @@ TEST(Endpoint, CoordinatedExpansionCrossesAnIntermediateSupportLimit) {
 TEST(Endpoint, CoordinatedCycleExpansionCrossesEveryProperSubsetSupportBarrier) {
   for (const unsigned width : {3U, 4U}) {
     SCOPED_TRACE(width);
-    Xag                  g;
+    Xag g;
     std::vector<Xsignal> inputs, branches;
     for (unsigned i = 0; i < width; ++i) {
       inputs.push_back(g.input("a" + std::to_string(i)));
@@ -1233,16 +1229,16 @@ TEST(Endpoint, CoordinatedCycleExpansionCrossesEveryProperSubsetSupportBarrier) 
       branches.push_back(g.lor(inputs[i], inputs[(i + 1) % width]));
       shared = g.land(shared, branches.back());
     }
-    const auto       other = g.land(d, e), root = g.land(shared, other);
+    const auto other = g.land(d, e), root = g.land(shared, other);
     Endpoint_options o;
-    o.clock_phases       = 1;
-    o.window.inputs      = width + 1;
-    o.gates              = {width + 1, 4, 4};
-    o.cost.static_and    = 20;
-    o.local_candidates   = 0;
-    o.care_phases        = 0;
+    o.clock_phases = 1;
+    o.window.inputs = width + 1;
+    o.gates = {width + 1, 4, 4};
+    o.cost.static_and = 20;
+    o.local_candidates = 0;
+    o.care_phases = 0;
     o.divisor_partitions = 0;
-    o.boundaries         = 16;
+    o.boundaries = 16;
 
     // At {branches...,other}, every nonempty proper subset expansion is
     // too wide, including all pairs and (for the four-cycle) all triples.
@@ -1258,7 +1254,7 @@ TEST(Endpoint, CoordinatedCycleExpansionCrossesEveryProperSubsetSupportBarrier) 
       }
       EXPECT_GT(leaves.size(), o.window.inputs);
     }
-    Budget     work{1000000};
+    Budget work{1000000};
     const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
     ASSERT_TRUE(result.selected);
     EXPECT_FALSE(result.report.whole_admitted);
@@ -1276,7 +1272,7 @@ TEST(Endpoint, CoordinatedCycleExpansionCrossesEveryProperSubsetSupportBarrier) 
     EXPECT_EQ(result.report.boundary_multi_cell_work, 0U);
     check_composition(g, *result.selected, o);
 
-    Budget     replay_work{1000000};
+    Budget replay_work{1000000};
     const auto replay = select_endpoint(g, root, "q", {}, {}, o, replay_work);
     ASSERT_TRUE(replay.selected);
     EXPECT_EQ(replay.report, result.report);
@@ -1285,9 +1281,9 @@ TEST(Endpoint, CoordinatedCycleExpansionCrossesEveryProperSubsetSupportBarrier) 
 
     // Refusal during group search must retain a valid incumbent and obey the
     // same total, per-tier and move caps as single/pair boundary search.
-    auto bounded      = o;
+    auto bounded = o;
     bounded.tier_work = result.report.boundary_work / 2;
-    Budget     bounded_work{1000000};
+    Budget bounded_work{1000000};
     const auto interrupted = select_endpoint(g, root, "q", {}, {}, bounded, bounded_work);
     ASSERT_TRUE(interrupted.selected);
     EXPECT_TRUE(interrupted.report.exhausted);
@@ -1298,20 +1294,20 @@ TEST(Endpoint, CoordinatedCycleExpansionCrossesEveryProperSubsetSupportBarrier) 
 }
 
 TEST(Endpoint, CoordinatedContractionRetainsThreeRelatedDivisors) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto       x = g.lxor(a, b), y = g.lxor(b, c), z = g.lxor(a, c);
-  const auto       root = g.lor(g.land(x, y), z);
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
+  const auto x = g.lxor(a, b), y = g.lxor(b, c), z = g.lxor(a, c);
+  const auto root = g.lor(g.land(x, y), z);
   Endpoint_options o;
-  o.clock_phases       = 1;
-  o.window.inputs      = 3;
-  o.gates              = {3, 2, 2};
-  o.cost.static_and    = 20;
-  o.local_candidates   = 0;
-  o.care_phases        = 0;
+  o.clock_phases = 1;
+  o.window.inputs = 3;
+  o.gates = {3, 2, 2};
+  o.cost.static_and = 20;
+  o.local_candidates = 0;
+  o.care_phases = 0;
   o.divisor_partitions = 0;
-  o.fast_accept        = false;
-  Budget     work{1000000};
+  o.fast_accept = false;
+  Budget work{1000000};
   const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(result.selected);
   EXPECT_EQ(result.selected->cells.back().function->inputs, (std::vector<Id>{x.id, y.id, z.id}));
@@ -1321,7 +1317,7 @@ TEST(Endpoint, CoordinatedContractionRetainsThreeRelatedDivisors) {
 }
 
 TEST(Endpoint, ExpensiveTwoPhaseSearchLeavesWorkForSelectiveRemoval) {
-  Xag                  g;
+  Xag g;
   std::vector<Xsignal> level;
   for (uint32_t i = 0; i < 8; ++i) {
     level.push_back(g.input(std::to_string(i)));
@@ -1336,10 +1332,10 @@ TEST(Endpoint, ExpensiveTwoPhaseSearchLeavesWorkForSelectiveRemoval) {
   bool continued_after_limit = false;
   // Sweep word-scaled allowances rather than depending on old per-bit charges.
   for (uint64_t tier_work = 64; tier_work <= 4096; tier_work += 64) {
-    auto o        = small_gates();
+    auto o = small_gates();
     o.fast_accept = false;
-    o.tier_work   = tier_work;
-    Budget     work{100000};
+    o.tier_work = tier_work;
+    Budget work{100000};
     const auto r = select_endpoint(g, level.front(), "q", {}, {}, o, work);
     ASSERT_TRUE(r.selected);
     const auto& p = r.report;
@@ -1353,7 +1349,7 @@ TEST(Endpoint, ExpensiveTwoPhaseSearchLeavesWorkForSelectiveRemoval) {
     EXPECT_LE(p.two_phase_work + p.boundary_two_cell_work + p.boundary_multi_cell_work, tier_work);
     EXPECT_LE(p.residual_work, tier_work);
     EXPECT_LE(p.local_work, tier_work);
-    const bool hit         = std::find(p.limits.begin(), p.limits.end(), "two-phase tier budget") != p.limits.end();
+    const bool hit = std::find(p.limits.begin(), p.limits.end(), "two-phase tier budget") != p.limits.end();
     continued_after_limit |= hit && p.residual_attempts > 0 && p.residual_work > 0;
     EXPECT_GT(work.remaining, 0U);
     check_composition(g, *r.selected, o);
@@ -1362,20 +1358,20 @@ TEST(Endpoint, ExpensiveTwoPhaseSearchLeavesWorkForSelectiveRemoval) {
 }
 
 TEST(Endpoint, MemoryAdmissionAndExternalResourceRefusalHaveExplicitOutcomes) {
-  Xag        g;
+  Xag g;
   const auto a = g.input("a"), b = g.input("b"), c = g.input("c");
-  const auto root  = g.land(g.land(a, b), c);
-  auto       o     = small_gates();
-  o.fast_accept    = false;  // explicitly exercise boundary admission after full-cone attempts
+  const auto root = g.land(g.land(a, b), c);
+  auto o = small_gates();
+  o.fast_accept = false;  // explicitly exercise boundary admission after full-cone attempts
   o.boundary_bytes = 1;
-  Budget     work{1000000};
+  Budget work{1000000};
   const auto r = select_endpoint(g, root, "q", {}, {}, o, work);
   ASSERT_TRUE(r.selected);
   EXPECT_TRUE(r.report.exhausted);
   EXPECT_NE(std::find(r.report.limits.begin(), r.report.limits.end(), "boundary memory budget"), r.report.limits.end());
   check_composition(g, *r.selected, o);
   Budget refusal{1000000};
-  refusal.admission  = [] { return false; };
+  refusal.admission = [] { return false; };
   const auto stopped = select_endpoint(g, root, "q", {}, {}, o, refusal);
   EXPECT_EQ(stopped.status, Status::search_exhausted);
   EXPECT_FALSE(stopped.selected);
@@ -1383,13 +1379,13 @@ TEST(Endpoint, MemoryAdmissionAndExternalResourceRefusalHaveExplicitOutcomes) {
 }
 
 TEST(Endpoint, ComposedSelectionMatchesSmallReconvergentNetworks) {
-  uint32_t   random = 0x7f4219;
-  const auto next   = [&] {
+  uint32_t random = 0x7f4219;
+  const auto next = [&] {
     random = random * 1664525U + 1013904223U;
     return random;
   };
   for (uint32_t trial = 0; trial < 24; ++trial) {
-    Xag                  g;
+    Xag g;
     std::vector<Xsignal> signals;
     for (uint32_t i = 0; i < 4; ++i) {
       signals.push_back(g.input(std::to_string(i)));
@@ -1403,13 +1399,13 @@ TEST(Endpoint, ComposedSelectionMatchesSmallReconvergentNetworks) {
       signals.push_back(op == 0 ? g.land(a, b) : op == 1 ? g.lxor(a, b) : g.lor(a, b));
     }
     Endpoint_options o;
-    o.gates          = {3, 3, 4};
-    o.clock_phases   = 1 + trial % 2;
-    o.fast_accept    = false;
+    o.gates = {3, 3, 4};
+    o.clock_phases = 1 + trial % 2;
+    o.fast_accept = false;
     o.candidate_work = 2000;
-    Budget           work{100000};
+    Budget work{100000};
     const std::array readers{signals[signals.size() - 2]};
-    const auto       r = select_endpoint(g, signals.back(), "q", readers, {}, o, work);
+    const auto r = select_endpoint(g, signals.back(), "q", readers, {}, o, work);
     ASSERT_TRUE(r.selected) << trial;
     SCOPED_TRACE(trial);
     check_composition(g, *r.selected, o);
@@ -1424,12 +1420,12 @@ TEST(Endpoint, WiderRankingImprovesCostWithoutLosingTwoCellCandidates) {
   for (unsigned case_index = 0; case_index < trials.size(); ++case_index) {
     const auto trial = trials[case_index];
     SCOPED_TRACE(trial);
-    uint32_t   random = 0x192a31U + trial;
-    const auto next   = [&] {
+    uint32_t random = 0x192a31U + trial;
+    const auto next = [&] {
       random = random * 1664525U + 1013904223U;
       return random;
     };
-    Xag                  g;
+    Xag g;
     std::vector<Xsignal> signals;
     for (unsigned i = 0; i < 6; ++i) {
       signals.push_back(g.input(std::to_string(i)));
@@ -1442,17 +1438,17 @@ TEST(Endpoint, WiderRankingImprovesCostWithoutLosingTwoCellCandidates) {
       const auto op = next() % 3;
       signals.push_back(op == 0 ? g.land(a, b) : op == 1 ? g.lxor(a, b) : g.lor(a, b));
     }
-    const auto       root = g.lxor(g.land(signals[20], signals[21]), g.lor(signals[30], signals.back()));
+    const auto root = g.lxor(g.land(signals[20], signals[21]), g.lor(signals[30], signals.back()));
     Endpoint_options o;
-    o.gates              = {3, 3, 4};
-    o.boundaries         = 2;
-    o.cost.static_xor    = 20;
-    o.cost.static_and    = 5;
-    o.care_phases        = 0;
-    o.local_candidates   = 0;
+    o.gates = {3, 3, 4};
+    o.boundaries = 2;
+    o.cost.static_xor = 20;
+    o.cost.static_and = 5;
+    o.care_phases = 0;
+    o.local_candidates = 0;
     o.divisor_partitions = 0;
-    o.fast_accept        = false;
-    Budget     work{1000000};
+    o.fast_accept = false;
+    Budget work{1000000};
     const auto result = select_endpoint(g, root, "q", {}, {}, o, work);
     ASSERT_TRUE(result.selected);
     EXPECT_LE(result.selected->total_cost(), previous_cost[case_index]);
@@ -1470,10 +1466,10 @@ TEST(Endpoint, WiderRankingImprovesCostWithoutLosingTwoCellCandidates) {
     EXPECT_LE(p.boundary_bytes_peak, o.boundary_bytes);
     check_composition(g, *result.selected, o);
     if (case_index == 0) {
-      Budget   measured{1000000};
-      uint64_t samples            = 0;
+      Budget measured{1000000};
+      uint64_t samples = 0;
       measured.admission_interval = 1;
-      measured.admission          = [&] {
+      measured.admission = [&] {
         ++samples;
         return true;
       };
@@ -1482,20 +1478,20 @@ TEST(Endpoint, WiderRankingImprovesCostWithoutLosingTwoCellCandidates) {
       ASSERT_GT(samples, 1U);
       EXPECT_EQ(replay.report, result.report);
       EXPECT_EQ(measured.remaining, work.remaining);
-      Budget   refused{1000000};
-      uint64_t calls             = 0;
+      Budget refused{1000000};
+      uint64_t calls = 0;
       refused.admission_interval = 1;
-      refused.admission          = [&] { return ++calls != samples - 1; };
-      const auto interrupted     = select_endpoint(g, root, "q", {}, {}, o, refused);
+      refused.admission = [&] { return ++calls != samples - 1; };
+      const auto interrupted = select_endpoint(g, root, "q", {}, {}, o, refused);
       ASSERT_TRUE(interrupted.selected);
       EXPECT_TRUE(refused.resource_exhausted);
       EXPECT_EQ(calls, samples - 1);
       EXPECT_EQ(interrupted.selected->total_cost(), result.selected->total_cost());
       check_composition(g, *interrupted.selected, o);
 
-      auto one_phase         = o;
+      auto one_phase = o;
       one_phase.clock_phases = 1;
-      Budget     one_work{1000000};
+      Budget one_work{1000000};
       const auto one = select_endpoint(g, root, "q", {}, {}, one_phase, one_work);
       ASSERT_TRUE(one.selected);
       EXPECT_EQ(one.report.boundary_multi_cell_work, 0U);
@@ -1506,21 +1502,21 @@ TEST(Endpoint, WiderRankingImprovesCostWithoutLosingTwoCellCandidates) {
 }
 
 TEST(Endpoint, JointChoicePoolRetainsDistinctLegalInterfacesWithinItsStorageLimit) {
-  Xag              g;
-  const auto       a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
-  const auto       shared = g.lxor(a, b);
-  const auto       root   = g.land(g.lor(shared, c), g.lor(a, d));
+  Xag g;
+  const auto a = g.input("a"), b = g.input("b"), c = g.input("c"), d = g.input("d");
+  const auto shared = g.lxor(a, b);
+  const auto root = g.land(g.lor(shared, c), g.lor(a, d));
   Endpoint_options o;
-  o.gates           = {3, 3, 4};
-  o.clock_phases    = 1;
-  o.fast_accept     = false;
-  o.boundaries      = 4;
+  o.gates = {3, 3, 4};
+  o.clock_phases = 1;
+  o.fast_accept = false;
+  o.boundaries = 4;
   o.cost.static_and = o.cost.static_xor = 20;
-  bool phased                           = false;
+  bool phased = false;
   for (uint32_t phases : {1U, 2U}) {
     o.clock_phases = phases;
     for (uint32_t count : {0U, 1U, 4U, 8U}) {
-      Budget     work{10000000};
+      Budget work{10000000};
       const auto result = select_endpoint(g, root, "q", {}, {}, o, work, {}, count);
       ASSERT_TRUE(result.selected);
       check_composition(g, *result.selected, o);
@@ -1548,7 +1544,7 @@ TEST(Endpoint, JointChoicePoolRetainsDistinctLegalInterfacesWithinItsStorageLimi
   }
   EXPECT_TRUE(phased);
   o.boundary_bytes = 1;
-  Budget     work{10000000};
+  Budget work{10000000};
   const auto limited = select_endpoint(g, root, "q", {}, {}, o, work, {}, 4);
   ASSERT_TRUE(limited.selected);
   check_composition(g, *limited.selected, o);
@@ -1560,7 +1556,7 @@ TEST(Endpoint, JointChoicePoolRetainsDistinctLegalInterfacesWithinItsStorageLimi
 TEST(Endpoint, ConstantsStillHaveOneNamedStateEndpointAndInvalidOptionsRefuse) {
   Xag g;
   for (bool value : {false, true}) {
-    Budget     work{10000};
+    Budget work{10000};
     const auto r = select_endpoint(g, g.constant(value), "constant_q", {}, {}, {}, work);
     ASSERT_TRUE(r.selected);
     EXPECT_EQ(r.selected->name, "constant_q");
@@ -1578,8 +1574,8 @@ namespace {
 // Every decision of a selected endpoint: two runs that agree here select the
 // same cells, bindings and costs.
 std::string describe(const Endpoint_solution& s) {
-  std::string out = s.name + '/' + s.origin + '/' + std::to_string(s.static_cost) + '/' + std::to_string(s.domino_cost) + '/'
-                    + std::to_string(s.inverter_cost) + '/' + std::to_string(s.residual_nodes) + (s.whole_cone ? "/w" : "/p");
+  std::string out = s.name + '/' + s.origin + '/' + std::to_string(s.static_cost) + '/' + std::to_string(s.domino_cost) + '/' + std::to_string(s.inverter_cost)
+                    + '/' + std::to_string(s.residual_nodes) + (s.whole_cone ? "/w" : "/p");
   if (s.functional_basis) {
     for (auto id : *s.functional_basis) {
       out += ' ' + std::to_string(id);
@@ -1614,14 +1610,14 @@ std::string describe(const Endpoint_result& r) {
 // search's recorded floor replay the identical search -- the same selection,
 // report and consumed work -- and record the same floor again.
 TEST(Endpoint, SearchReplaysIdenticallyAtItsCreditFloorAndAbove) {
-  uint32_t   random = 0x5eed;
-  const auto next   = [&](uint32_t n) {
+  uint32_t random = 0x5eed;
+  const auto next = [&](uint32_t n) {
     random = random * 1664525U + 1013904223U;
     return (random >> 8) % n;
   };
   uint32_t unbound = 0, bound = 0, below = 0;
   for (uint32_t trial = 0; trial < 24; ++trial) {
-    Xag                  g;
+    Xag g;
     std::vector<Xsignal> pool;
     for (uint32_t i = 0; i < 6; ++i) {
       pool.push_back(g.input(std::to_string(i)));
@@ -1632,17 +1628,17 @@ TEST(Endpoint, SearchReplaysIdenticallyAtItsCreditFloorAndAbove) {
       b = next(2) ? ~b : b;
       pool.push_back(next(2) ? g.land(a, b) : g.lxor(a, b));
     }
-    const auto                 root = pool.back();
+    const auto root = pool.back();
     const std::vector<Xsignal> outside{pool[pool.size() - 3]};
-    Endpoint_options           o = small_gates();
-    o.gates                      = {3, 3, 4};
-    o.clock_phases               = 1 + trial % 2;
-    o.fast_accept                = trial % 3 != 0;
-    o.boundaries                 = 4 + trial % 5;
+    Endpoint_options o = small_gates();
+    o.gates = {3, 3, 4};
+    o.clock_phases = 1 + trial % 2;
+    o.fast_accept = trial % 3 != 0;
+    o.boundaries = 4 + trial % 5;
     SCOPED_TRACE(trial);
     for (const uint64_t credits : {uint64_t{40000000}, uint64_t{2000000}, uint64_t{200000}, uint64_t{20000}}) {
-      Budget     work{credits};
-      const auto cold     = select_endpoint(g, root, "q", outside, {}, o, work, {}, trial % 4);
+      Budget work{credits};
+      const auto cold = select_endpoint(g, root, "q", outside, {}, o, work, {}, trial % 4);
       const auto recorded = work.credit_floor();
       ASSERT_EQ(recorded.work, credits - work.remaining);
       ASSERT_LE(recorded.work, recorded.floor);
@@ -1654,7 +1650,7 @@ TEST(Endpoint, SearchReplaysIdenticallyAtItsCreditFloorAndAbove) {
       ++unbound;
       below += recorded.floor < credits;
       for (const auto other : {recorded.floor, recorded.floor + 17, 3 * credits}) {
-        Budget     again{other};
+        Budget again{other};
         const auto replay = select_endpoint(g, root, "q", outside, {}, o, again, {}, trial % 4);
         ASSERT_EQ(describe(replay), describe(cold)) << credits << " -> " << other;
         ASSERT_EQ(replay.report, cold.report) << credits << " -> " << other;

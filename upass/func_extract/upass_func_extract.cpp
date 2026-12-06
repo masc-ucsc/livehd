@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // 2g — front-end lambda split. This is the materialize-free replacement for the
 // old runner-based `func_extract` upass: instead of running a full uPass_runner
@@ -37,8 +37,7 @@ namespace {
 // refs resolve through latest_outer_value first (named outer scalars), then
 // temp_scalar_value (SSA temps). Returns nullopt on anything we can't statically
 // resolve. (Verbatim from the old func_extract pass.)
-std::optional<Dlop> resolve_child_scalar(const std::string& name, bool is_ref, bool is_const,
-                                         const absl::flat_hash_map<std::string, Dlop>& latest,
+std::optional<Dlop> resolve_child_scalar(const std::string& name, bool is_ref, bool is_const, const absl::flat_hash_map<std::string, Dlop>& latest,
                                          const absl::flat_hash_map<std::string, Dlop>& temps) {
   if (is_const) {
     try {
@@ -68,9 +67,7 @@ std::optional<Dlop> resolve_child_scalar(const std::string& name, bool is_ref, b
 // for unknowns, so this test is always at least as strict as the assert. A
 // negative lane spends its top bit on the sign (that is how -1 lands as 0b111
 // in a 3-bit window).
-bool concat_lane_fits(const Dlop& v, int bits) {
-  return v.get_payload_bits() <= bits;
-}
+bool concat_lane_fits(const Dlop& v, int bits) { return v.get_payload_bits() <= bits; }
 
 // The split is a stateful single DFS over the module tree (mirroring the old
 // runner walk + func_extract pass hooks) followed by a rebuild that drops the
@@ -82,41 +79,41 @@ struct Lambda_extractor {
   std::shared_ptr<Lnast_manager> lm;
 
   std::vector<std::shared_ptr<Lnast>> extracted_lnasts;
-  absl::flat_hash_set<std::string>    extracted_names;
+  absl::flat_hash_set<std::string> extracted_names;
   // Class-index keys of the func_def nodes pulled out — the rebuild skips these
   // subtrees (and only these) when copying the module body.
-  std::unordered_set<uint64_t>        drop_keys;
+  std::unordered_set<uint64_t> drop_keys;
 
   // Live walk-time capture state — identical to the old pass. See
   // upass_func_extract.hpp history for the per-map rationale; in short:
   // latest_outer_value/bundle/import hold the comptime constants visible at the
   // current def site, temp_* recover SSA-temp values, outer_non_const records
   // names disqualified from capture.
-  absl::flat_hash_map<std::string, Dlop>                                   latest_outer_value;
-  absl::flat_hash_map<std::string, Lnast_nid>                              outer_integer_type;
+  absl::flat_hash_map<std::string, Dlop> latest_outer_value;
+  absl::flat_hash_map<std::string, Lnast_nid> outer_integer_type;
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, Dlop>> latest_outer_bundle;
-  absl::flat_hash_map<std::string, Dlop>                                   temp_scalar_value;
+  absl::flat_hash_map<std::string, Dlop> temp_scalar_value;
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, Dlop>> temp_bundle_value;
-  absl::flat_hash_map<std::string, std::string>                            temp_import_text;
-  absl::flat_hash_map<std::string, std::string>                            latest_outer_import;
-  absl::flat_hash_set<std::string>                                         outer_non_const;
+  absl::flat_hash_map<std::string, std::string> temp_import_text;
+  absl::flat_hash_map<std::string, std::string> latest_outer_import;
+  absl::flat_hash_set<std::string> outer_non_const;
 
-  int  stmts_depth{0};
+  int stmts_depth{0};
   bool drop_current_func_def{false};
   bool any_dropped{false};
 
   // ── cursor convenience wrappers (so the ported bodies read unchanged) ──
-  bool             move_to_child() { return lm->move_to_child(); }
-  bool             move_to_sibling() { return lm->move_to_sibling(); }
-  void             move_to_parent() { lm->move_to_parent(); }
+  bool move_to_child() { return lm->move_to_child(); }
+  bool move_to_sibling() { return lm->move_to_sibling(); }
+  void move_to_parent() { lm->move_to_parent(); }
   std::string_view current_text() const { return lm->current_text(); }
 
   static uint64_t key_of(const Lnast_nid& nid) { return static_cast<uint64_t>(nid.get_class_index().value); }
 
   // ── tree-copy helpers (into an extracted-function Lnast; verbatim) ──────
   void copy_current_subtree(const std::shared_ptr<Lnast>& dst, const Lnast_nid& parent) {
-    const auto type       = lm->current_type();
-    auto       new_parent = dst->add_child(parent, type);
+    const auto type = lm->current_type();
+    auto new_parent = dst->add_child(parent, type);
     if (Lnast_ntype::is_ref(type) || Lnast_ntype::is_const(type)) {
       dst->set_name_id(new_parent, lm->get_lnast()->get_name_id(lm->get_current_nid()));
     }
@@ -207,7 +204,7 @@ struct Lambda_extractor {
       }
       for (auto lvl = type_n; !lvl.is_invalid() && Lnast_ntype::is_comp_type_array(dst->get_type(lvl));) {
         const auto elem = dst->get_first_child(lvl);
-        const auto dim  = elem.is_invalid() ? elem : dst->get_sibling_next(elem);
+        const auto dim = elem.is_invalid() ? elem : dst->get_sibling_next(elem);
         if (dim.is_invalid() || dst->get_name(dim) == "[]") {
           dst->set_template(true);
           return;
@@ -234,21 +231,15 @@ struct Lambda_extractor {
       lm->restore_cursor(saved);
       return;
     }
-    std::optional<Dlop> acc = resolve_child_scalar(std::string(lm->current_text()),
-                                                   Lnast_ntype::is_ref(lm->current_type()),
-                                                   Lnast_ntype::is_const(lm->current_type()),
-                                                   latest_outer_value,
-                                                   temp_scalar_value);
+    std::optional<Dlop> acc = resolve_child_scalar(std::string(lm->current_text()), Lnast_ntype::is_ref(lm->current_type()),
+                                                   Lnast_ntype::is_const(lm->current_type()), latest_outer_value, temp_scalar_value);
     if (!acc.has_value() || acc->is_invalid()) {
       lm->restore_cursor(saved);
       return;
     }
     while (lm->move_to_sibling()) {
-      auto rhs = resolve_child_scalar(std::string(lm->current_text()),
-                                      Lnast_ntype::is_ref(lm->current_type()),
-                                      Lnast_ntype::is_const(lm->current_type()),
-                                      latest_outer_value,
-                                      temp_scalar_value);
+      auto rhs = resolve_child_scalar(std::string(lm->current_text()), Lnast_ntype::is_ref(lm->current_type()), Lnast_ntype::is_const(lm->current_type()),
+                                      latest_outer_value, temp_scalar_value);
       if (!rhs.has_value() || rhs->is_invalid()) {
         lm->restore_cursor(saved);
         return;
@@ -294,22 +285,16 @@ struct Lambda_extractor {
     // `values` must outlive the Concat_lane span (it borrows each value), so
     // collect both halves first and only then build the lane view.
     std::vector<Dlop> values;
-    std::vector<int>  widths;
+    std::vector<int> widths;
     while (lm->move_to_sibling()) {
-      auto v = resolve_child_scalar(std::string(lm->current_text()),
-                                    Lnast_ntype::is_ref(lm->current_type()),
-                                    Lnast_ntype::is_const(lm->current_type()),
-                                    latest_outer_value,
-                                    temp_scalar_value);
+      auto v = resolve_child_scalar(std::string(lm->current_text()), Lnast_ntype::is_ref(lm->current_type()), Lnast_ntype::is_const(lm->current_type()),
+                                    latest_outer_value, temp_scalar_value);
       if (!v.has_value() || v->is_invalid() || !lm->move_to_sibling()) {
         lm->restore_cursor(saved);  // unresolvable lane, or a lane with no width operand
         return;
       }
-      auto w = resolve_child_scalar(std::string(lm->current_text()),
-                                    Lnast_ntype::is_ref(lm->current_type()),
-                                    Lnast_ntype::is_const(lm->current_type()),
-                                    latest_outer_value,
-                                    temp_scalar_value);
+      auto w = resolve_child_scalar(std::string(lm->current_text()), Lnast_ntype::is_ref(lm->current_type()), Lnast_ntype::is_const(lm->current_type()),
+                                    latest_outer_value, temp_scalar_value);
       if (!w.has_value() || w->is_invalid() || !w->is_integer() || !w->is_just_i64()) {
         lm->restore_cursor(saved);  // still `nil`, or not a comptime width
         return;
@@ -382,11 +367,8 @@ struct Lambda_extractor {
         lm->restore_cursor(saved);
         return;
       }
-      auto val = resolve_child_scalar(std::string(lm->current_text()),
-                                      Lnast_ntype::is_ref(lm->current_type()),
-                                      Lnast_ntype::is_const(lm->current_type()),
-                                      latest_outer_value,
-                                      temp_scalar_value);
+      auto val = resolve_child_scalar(std::string(lm->current_text()), Lnast_ntype::is_ref(lm->current_type()), Lnast_ntype::is_const(lm->current_type()),
+                                      latest_outer_value, temp_scalar_value);
       lm->move_to_parent();
       if (!val.has_value() || val->is_invalid()) {
         lm->restore_cursor(saved);
@@ -410,8 +392,8 @@ struct Lambda_extractor {
     if (Lnast_ntype::is_ref(lm->current_type())) {
       dst = std::string(lm->current_text());
     }
-    if (!dst.empty() && lm->move_to_sibling() && Lnast_ntype::is_const(lm->current_type()) && lm->current_raw_text() == "import"
-        && lm->move_to_sibling() && Lnast_ntype::is_const(lm->current_type())) {
+    if (!dst.empty() && lm->move_to_sibling() && Lnast_ntype::is_const(lm->current_type()) && lm->current_raw_text() == "import" && lm->move_to_sibling()
+        && Lnast_ntype::is_const(lm->current_type())) {
       temp_import_text[dst] = std::string(lm->current_raw_text());
     }
     lm->restore_cursor(saved);
@@ -431,8 +413,8 @@ struct Lambda_extractor {
       lm->restore_cursor(saved);
       return;
     }
-    const bool  rhs_is_const = Lnast_ntype::is_const(lm->current_type());
-    const bool  rhs_is_ref   = Lnast_ntype::is_ref(lm->current_type());
+    const bool rhs_is_const = Lnast_ntype::is_const(lm->current_type());
+    const bool rhs_is_ref = Lnast_ntype::is_ref(lm->current_type());
     std::string rhs_text;
     if (rhs_is_const || rhs_is_ref) {
       rhs_text = std::string(lm->current_text());
@@ -494,7 +476,7 @@ struct Lambda_extractor {
       // destroyed hash table" on the nested bundle map).
       auto lvit = latest_outer_value.find(rhs_text);
       if (lvit != latest_outer_value.end()) {
-        auto copy                    = lvit->second;
+        auto copy = lvit->second;
         latest_outer_value[lhs_name] = std::move(copy);
         if (const auto type = outer_integer_type.find(rhs_text); type != outer_integer_type.end()) {
           const auto bound = type->second;
@@ -504,7 +486,7 @@ struct Lambda_extractor {
       }
       auto lbit = latest_outer_bundle.find(rhs_text);
       if (lbit != latest_outer_bundle.end()) {
-        auto copy                     = lbit->second;
+        auto copy = lbit->second;
         latest_outer_bundle[lhs_name] = std::move(copy);
         return;
       }
@@ -529,19 +511,19 @@ struct Lambda_extractor {
       move_to_parent();
       return;
     }
-    const auto func_kind     = std::string(current_text());
+    const auto func_kind = std::string(current_text());
     // `::[timecheck=false]` on THIS lambda: prp2lnast hangs a marker const off
     // the kind node (lambda_timecheck_false_marker there).
     // `::[validcheck=false]` (3f-fluid C) rides the same node as
     // `__validcheck_false`; either marker may come first.
-    bool       timecheck_off  = false;
-    bool       validcheck_off = false;
+    bool timecheck_off = false;
+    bool validcheck_off = false;
     if (lm->has_child()) {
       const auto saved = lm->save_cursor();
       move_to_child();
       do {
         if (Lnast_ntype::is_const(lm->current_type())) {
-          timecheck_off  = timecheck_off || current_text() == "__timecheck_false";
+          timecheck_off = timecheck_off || current_text() == "__timecheck_false";
           validcheck_off = validcheck_off || current_text() == "__validcheck_false";
         }
       } while (move_to_sibling());
@@ -563,7 +545,7 @@ struct Lambda_extractor {
     }
 
     const auto extracted_name = std::string(lm->get_top_module_name()) + "." + func_name;
-    drop_current_func_def     = true;
+    drop_current_func_def = true;
 
     if (extracted_names.contains(extracted_name)) {
       move_to_parent();
@@ -578,8 +560,7 @@ struct Lambda_extractor {
       // enclosing file. The extracted unit owns them after the split.
       std::optional<std::string_view> test_name;
       bool is_test = false;
-      for (auto attr = file_ln->get_sibling_next(definition);
-           attr.is_valid() && Lnast_ntype::is_attr_set(file_ln->get_type(attr));
+      for (auto attr = file_ln->get_sibling_next(definition); attr.is_valid() && Lnast_ntype::is_attr_set(file_ln->get_type(attr));
            attr = file_ln->get_sibling_next(attr)) {
         const auto target = file_ln->get_first_child(attr);
         if (target.is_invalid() || file_ln->get_name(target) != func_name) {
@@ -618,8 +599,8 @@ struct Lambda_extractor {
 
     {
       const auto& src = lm->get_lnast();
-      auto        nid = lm->get_current_nid();
-      auto        id  = src->get_srcid(nid);
+      auto nid = lm->get_current_nid();
+      auto id = src->get_srcid(nid);
       while (id == hhds::SourceId_invalid && nid.is_valid()) {
         nid = src->get_parent(nid);
         if (!nid.is_valid()) {
@@ -672,7 +653,7 @@ struct Lambda_extractor {
     }
 
     auto io_idx = new_lnast->add_child(root_nid, Lnast_ntype::create_io());
-    auto stmts  = new_lnast->add_child(root_nid, Lnast_ntype::create_stmts());
+    auto stmts = new_lnast->add_child(root_nid, Lnast_ntype::create_stmts());
 
     emit_io_tuple_from_decl(new_lnast, io_idx);
 
@@ -687,9 +668,9 @@ struct Lambda_extractor {
       if (!latest_outer_value.empty() || !latest_outer_bundle.empty() || !latest_outer_import.empty()) {
         absl::flat_hash_set<std::string> body_refs;
         {
-          const auto&                           src      = lm->get_lnast();
-          const auto                            body_nid = lm->get_current_nid();
-          std::function<void(const Lnast_nid&)> walk     = [&](const Lnast_nid& nid) {
+          const auto& src = lm->get_lnast();
+          const auto body_nid = lm->get_current_nid();
+          std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
             if (nid.is_invalid()) {
               return;
             }
@@ -775,7 +756,7 @@ struct Lambda_extractor {
         process_func_def();
         if (drop_current_func_def) {
           drop_keys.insert(key_of(c));
-          any_dropped           = true;
+          any_dropped = true;
           drop_current_func_def = false;
         }
         continue;  // never descend into a func_def body (verbatim, like the old pass)
@@ -827,14 +808,13 @@ struct Lambda_extractor {
 
   // Rebuild the module body without the extracted func_defs. srcids copy
   // verbatim — they index the original locator, which replace_body preserves.
-  void copy_skipping(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_node, const std::shared_ptr<Lnast>& dst,
-                     const Lnast_nid& dst_node) {
+  void copy_skipping(const std::shared_ptr<Lnast>& src, const Lnast_nid& src_node, const std::shared_ptr<Lnast>& dst, const Lnast_nid& dst_node) {
     for (auto c = src->get_first_child(src_node); !c.is_invalid(); c = src->get_sibling_next(c)) {
       if (drop_keys.contains(key_of(c))) {
         continue;
       }
       const auto type = src->get_type(c);
-      Lnast_nid  new_c;
+      Lnast_nid new_c;
       if (Lnast_ntype::is_ref(type)) {
         new_c = dst->add_child(dst_node, Lnast_node::create_ref(src->get_name(c)));
       } else if (Lnast_ntype::is_const(type)) {
@@ -877,9 +857,9 @@ struct Lambda_extractor {
       // forest-independent temp tree (Tree::create(nullptr)) so it survives
       // after this forest goes away — exactly the runner's staging pattern.
       auto forest = hhds::Forest::create();
-      auto name   = std::string(ln->get_top_module_name());
-      auto body   = forest->create_tree_temp(name);
-      auto out    = std::make_shared<Lnast>(body, name);
+      auto name = std::string(ln->get_top_module_name());
+      auto body = forest->create_tree_temp(name);
+      auto out = std::make_shared<Lnast>(body, name);
 
       auto src_root = ln->get_root();
       auto dst_root = out->set_root(ln->get_type(src_root));

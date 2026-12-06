@@ -43,9 +43,7 @@ const char* defiWire_wireShieldNetName(const ::defiWire* obj) { return ((const L
 
 int defiWire_numPaths(const ::defiWire* obj) { return ((LefDefParser::defiWire*)obj)->numPaths(); }
 
-const ::defiPath* defiWire_path(const ::defiWire* obj, int index) {
-  return (const ::defiPath*)((const LefDefParser::defiWire*)obj)->path(index);
-}
+const ::defiPath* defiWire_path(const ::defiWire* obj, int index) { return (const ::defiPath*)((const LefDefParser::defiWire*)obj)->path(index); }
 
 void defiSubnet_print(const ::defiSubnet* obj, FILE* f) { ((LefDefParser::defiSubnet*)obj)->print(f); }
 
@@ -53,15 +51,11 @@ const char* defiSubnet_name(const ::defiSubnet* obj) { return ((const LefDefPars
 
 int defiSubnet_numConnections(const ::defiSubnet* obj) { return ((LefDefParser::defiSubnet*)obj)->numConnections(); }
 
-const char* defiSubnet_instance(const ::defiSubnet* obj, int index) {
-  return ((const LefDefParser::defiSubnet*)obj)->instance(index);
-}
+const char* defiSubnet_instance(const ::defiSubnet* obj, int index) { return ((const LefDefParser::defiSubnet*)obj)->instance(index); }
 
 const char* defiSubnet_pin(const ::defiSubnet* obj, int index) { return ((const LefDefParser::defiSubnet*)obj)->pin(index); }
 
-int defiSubnet_pinIsSynthesized(const ::defiSubnet* obj, int index) {
-  return ((LefDefParser::defiSubnet*)obj)->pinIsSynthesized(index);
-}
+int defiSubnet_pinIsSynthesized(const ::defiSubnet* obj, int index) { return ((LefDefParser::defiSubnet*)obj)->pinIsSynthesized(index); }
 
 int defiSubnet_pinIsMustJoin(const ::defiSubnet* obj, int index) { return ((LefDefParser::defiSubnet*)obj)->pinIsMustJoin(index); }
 
@@ -75,17 +69,13 @@ int defiSubnet_hasNonDefaultRule(const ::defiSubnet* obj) { return ((LefDefParse
 
 int defiSubnet_numPaths(const ::defiSubnet* obj) { return ((LefDefParser::defiSubnet*)obj)->numPaths(); }
 
-const ::defiPath* defiSubnet_path(const ::defiSubnet* obj, int index) {
-  return (const ::defiPath*)((const LefDefParser::defiSubnet*)obj)->path(index);
-}
+const ::defiPath* defiSubnet_path(const ::defiSubnet* obj, int index) { return (const ::defiPath*)((const LefDefParser::defiSubnet*)obj)->path(index); }
 
 const char* defiSubnet_nonDefaultRule(const ::defiSubnet* obj) { return ((const LefDefParser::defiSubnet*)obj)->nonDefaultRule(); }
 
 int defiSubnet_numWires(const ::defiSubnet* obj) { return ((LefDefParser::defiSubnet*)obj)->numWires(); }
 
-const ::defiWire* defiSubnet_wire(const ::defiSubnet* obj, int index) {
-  return (const ::defiWire*)((const LefDefParser::defiSubnet*)obj)->wire(index);
-}
+const ::defiWire* defiSubnet_wire(const ::defiSubnet* obj, int index) { return (const ::defiWire*)((const LefDefParser::defiSubnet*)obj)->wire(index); }
 
 int defiVpin_xl(const ::defiVpin* obj) { return ((LefDefParser::defiVpin*)obj)->xl(); }
 
@@ -113,9 +103,7 @@ const char* defiShield_shieldName(const ::defiShield* obj) { return ((const LefD
 
 int defiShield_numPaths(const ::defiShield* obj) { return ((LefDefParser::defiShield*)obj)->numPaths(); }
 
-const ::defiPath* defiShield_path(const ::defiShield* obj, int index) {
-  return (const ::defiPath*)((const LefDefParser::defiShield*)obj)->path(index);
-}
+const ::defiPath* defiShield_path(const ::defiShield* obj, int index) { return (const ::defiPath*)((const LefDefParser::defiShield*)obj)->path(index); }
 
 const char* defiNet_name(const ::defiNet* obj) { return ((const LefDefParser::defiNet*)obj)->name(); }
 
@@ -147,9 +135,7 @@ int defiNet_pinIsSynthesized(const ::defiNet* obj, int index) { return ((LefDefP
 
 int defiNet_numSubnets(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numSubnets(); }
 
-const ::defiSubnet* defiNet_subnet(const ::defiNet* obj, int index) {
-  return (const ::defiSubnet*)((const LefDefParser::defiNet*)obj)->subnet(index);
-}
+const ::defiSubnet* defiNet_subnet(const ::defiNet* obj, int index) { return (const ::defiSubnet*)((const LefDefParser::defiNet*)obj)->subnet(index); }
 
 int defiNet_isFixed(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->isFixed(); }
 
@@ -159,15 +145,11 @@ int defiNet_isCover(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)
 
 int defiNet_numWires(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numWires(); }
 
-const ::defiWire* defiNet_wire(const ::defiNet* obj, int index) {
-  return (const ::defiWire*)((const LefDefParser::defiNet*)obj)->wire(index);
-}
+const ::defiWire* defiNet_wire(const ::defiNet* obj, int index) { return (const ::defiWire*)((const LefDefParser::defiNet*)obj)->wire(index); }
 
 int defiNet_numVpins(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numVpins(); }
 
-const ::defiVpin* defiNet_vpin(const ::defiNet* obj, int index) {
-  return (const ::defiVpin*)((const LefDefParser::defiNet*)obj)->vpin(index);
-}
+const ::defiVpin* defiNet_vpin(const ::defiNet* obj, int index) { return (const ::defiVpin*)((const LefDefParser::defiNet*)obj)->vpin(index); }
 
 int defiNet_hasProps(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->hasProps(); }
 
@@ -209,9 +191,7 @@ void defiNet_spacingRule(const ::defiNet* obj, int index, char** layer, double* 
 
 int defiNet_numWidthRules(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numWidthRules(); }
 
-void defiNet_widthRule(const ::defiNet* obj, int index, char** layer, double* dist) {
-  ((LefDefParser::defiNet*)obj)->widthRule(index, layer, dist);
-}
+void defiNet_widthRule(const ::defiNet* obj, int index, char** layer, double* dist) { ((LefDefParser::defiNet*)obj)->widthRule(index, layer, dist); }
 
 double defiNet_voltage(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->voltage(); }
 
@@ -235,15 +215,11 @@ const char* defiNet_nonDefaultRule(const ::defiNet* obj) { return ((const LefDef
 
 int defiNet_numPaths(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numPaths(); }
 
-const ::defiPath* defiNet_path(const ::defiNet* obj, int index) {
-  return (const ::defiPath*)((const LefDefParser::defiNet*)obj)->path(index);
-}
+const ::defiPath* defiNet_path(const ::defiNet* obj, int index) { return (const ::defiPath*)((const LefDefParser::defiNet*)obj)->path(index); }
 
 int defiNet_numShields(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numShields(); }
 
-const ::defiShield* defiNet_shield(const ::defiNet* obj, int index) {
-  return (const ::defiShield*)((const LefDefParser::defiNet*)obj)->shield(index);
-}
+const ::defiShield* defiNet_shield(const ::defiNet* obj, int index) { return (const ::defiShield*)((const LefDefParser::defiNet*)obj)->shield(index); }
 
 int defiNet_numShieldNets(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numShieldNets(); }
 
@@ -251,9 +227,7 @@ const char* defiNet_shieldNet(const ::defiNet* obj, int index) { return ((const 
 
 int defiNet_numNoShields(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numNoShields(); }
 
-const ::defiShield* defiNet_noShield(const ::defiNet* obj, int index) {
-  return (const ::defiShield*)((const LefDefParser::defiNet*)obj)->noShield(index);
-}
+const ::defiShield* defiNet_noShield(const ::defiNet* obj, int index) { return (const ::defiShield*)((const LefDefParser::defiNet*)obj)->noShield(index); }
 
 int defiNet_numPolygons(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numPolygons(); }
 
@@ -267,17 +241,11 @@ const char* defiNet_polygonName(const ::defiNet* obj, int index) { return ((cons
 
 int defiNet_polyMask(const ::defiNet* obj, int index) { return ((LefDefParser::defiNet*)obj)->polyMask(index); }
 
-const char* defiNet_polyRouteStatus(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->polyRouteStatus(index);
-}
+const char* defiNet_polyRouteStatus(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->polyRouteStatus(index); }
 
-const char* defiNet_polyRouteStatusShieldName(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->polyRouteStatusShieldName(index);
-}
+const char* defiNet_polyRouteStatusShieldName(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->polyRouteStatusShieldName(index); }
 
-const char* defiNet_polyShapeType(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->polyShapeType(index);
-}
+const char* defiNet_polyShapeType(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->polyShapeType(index); }
 
 int defiNet_numRectangles(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numRectangles(); }
 
@@ -293,17 +261,11 @@ int defiNet_yh(const ::defiNet* obj, int index) { return ((LefDefParser::defiNet
 
 int defiNet_rectMask(const ::defiNet* obj, int index) { return ((LefDefParser::defiNet*)obj)->rectMask(index); }
 
-const char* defiNet_rectRouteStatus(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->rectRouteStatus(index);
-}
+const char* defiNet_rectRouteStatus(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->rectRouteStatus(index); }
 
-const char* defiNet_rectRouteStatusShieldName(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->rectRouteStatusShieldName(index);
-}
+const char* defiNet_rectRouteStatusShieldName(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->rectRouteStatusShieldName(index); }
 
-const char* defiNet_rectShapeType(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->rectShapeType(index);
-}
+const char* defiNet_rectShapeType(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->rectShapeType(index); }
 
 int defiNet_numViaSpecs(const ::defiNet* obj) { return ((LefDefParser::defiNet*)obj)->numViaSpecs(); }
 
@@ -317,28 +279,18 @@ const char* defiNet_viaName(const ::defiNet* obj, int index) { return ((const Le
 
 const int defiNet_viaOrient(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->viaOrient(index); }
 
-const char* defiNet_viaOrientStr(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->viaOrientStr(index);
-}
+const char* defiNet_viaOrientStr(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->viaOrientStr(index); }
 
 const int defiNet_topMaskNum(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->topMaskNum(index); }
 
 const int defiNet_cutMaskNum(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->cutMaskNum(index); }
 
-const int defiNet_bottomMaskNum(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->bottomMaskNum(index);
-}
+const int defiNet_bottomMaskNum(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->bottomMaskNum(index); }
 
-const char* defiNet_viaRouteStatus(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->viaRouteStatus(index);
-}
+const char* defiNet_viaRouteStatus(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->viaRouteStatus(index); }
 
-const char* defiNet_viaRouteStatusShieldName(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->viaRouteStatusShieldName(index);
-}
+const char* defiNet_viaRouteStatusShieldName(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->viaRouteStatusShieldName(index); }
 
-const char* defiNet_viaShapeType(const ::defiNet* obj, int index) {
-  return ((const LefDefParser::defiNet*)obj)->viaShapeType(index);
-}
+const char* defiNet_viaShapeType(const ::defiNet* obj, int index) { return ((const LefDefParser::defiNet*)obj)->viaShapeType(index); }
 
 void defiNet_print(const ::defiNet* obj, FILE* f) { ((LefDefParser::defiNet*)obj)->print(f); }

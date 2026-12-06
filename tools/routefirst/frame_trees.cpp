@@ -17,9 +17,9 @@ int main(int argc, char** argv) {
     return 2;
   }
   try {
-    const auto                        tech  = ph::read_lef({argv + 6, argv + argc});
-    auto                              frame = ph::read_def_snapshot(argv[1], &tech);
-    const auto                        gp    = ph::read_def_snapshot(argv[2], &tech);
+    const auto tech = ph::read_lef({argv + 6, argv + argc});
+    auto frame = ph::read_def_snapshot(argv[1], &tech);
+    const auto gp = ph::read_def_snapshot(argv[2], &tech);
     std::map<std::string, ph::Status> original;
     for (const auto& cell : gp.components) {
       original.emplace(cell.name, cell.place.status);
@@ -32,11 +32,11 @@ int main(int argc, char** argv) {
     livehd::timing::Feedback timing;
     timing.time_unit_ps = 1;
     std::ifstream ranks(argv[3]);
-    std::string   line;
+    std::string line;
     std::getline(ranks, line);
     std::string label;
-    double      slack;
-    bool        clock;
+    double slack;
+    bool clock;
     while (ranks >> std::quoted(label) >> slack >> clock) {
       auto& pin = timing.pins[label];
       pin.slack = slack;
@@ -61,14 +61,14 @@ int main(int argc, char** argv) {
       infrastructure.obstacles.insert(infrastructure.obstacles.end(), shapes.begin(), shapes.end());
       return true;
     });
-    const auto&          profile = ph::tech_profile("asap7");
+    const auto& profile = ph::tech_profile("asap7");
     pl::Legroute_options options;
     options.capacity_share = .75;
-    options.route_escape   = true;
+    options.route_escape = true;
     options.global_pattern = true;
-    options.clock_charge   = false;
+    options.clock_charge = false;
     std::ofstream trees(argv[4]);
-    const auto    result = pl::legroute_plan(tech, frame, timing, options, infrastructure, &profile, 2000, nullptr, &trees);
+    const auto result = pl::legroute_plan(tech, frame, timing, options, infrastructure, &profile, 2000, nullptr, &trees);
     if (!trees || result.pg_missing) {
       throw std::runtime_error("incomplete frame or missing tree output");
     }

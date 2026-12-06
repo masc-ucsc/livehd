@@ -1,6 +1,5 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
-#include "option_text.hpp"
 #include "lhd_sim_tune.hpp"
 
 #include <algorithm>
@@ -12,6 +11,7 @@
 #include <set>
 
 #include "lhd_tune.hpp"
+#include "option_text.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -120,7 +120,7 @@ std::string scalar_text(const rj::Value& v) {
     return "null";
   }
   rj::StringBuffer sb;
-  Writer           w(sb);
+  Writer w(sb);
   v.Accept(w);
   return sb.GetString();
 }
@@ -129,7 +129,7 @@ Tune_vector default_vector() { return livehd::sim::resolve_tune_defaults(std::nu
 
 // The class-weight variants of I_s, in report order.
 struct Weight_slot {
-  std::string_view      name;
+  std::string_view name;
   std::optional<double> Stats::* field;
 };
 constexpr std::array<Weight_slot, 4> kWeights{
@@ -196,17 +196,17 @@ bool judgeable(const Stats& s) { return s.postwarm >= cm1::kMinPostWarmCycles &&
 
 Stats read_stats(const rj::Value& o) {
   Stats s;
-  s.valid    = true;
-  s.I_s      = get_dbl(o, "I_s");
-  s.weight   = get_str(o, "weight");
-  s.I        = get_dbl(o, "I");
-  s.q        = get_dbl(o, "q");
-  s.pairs    = get_u64(o, "pairs");
-  s.cycles   = get_u64(o, "cycles");
+  s.valid = true;
+  s.I_s = get_dbl(o, "I_s");
+  s.weight = get_str(o, "weight");
+  s.I = get_dbl(o, "I");
+  s.q = get_dbl(o, "q");
+  s.pairs = get_u64(o, "pairs");
+  s.cycles = get_u64(o, "cycles");
   s.postwarm = get_u64(o, "postwarm");
-  s.cpu_ms   = get_dbl(o, "cpu_ms");
-  s.support  = get_bool(o, "support");
-  s.exact    = get_bool(o, "exact");
+  s.cpu_ms = get_dbl(o, "cpu_ms");
+  s.support = get_bool(o, "support");
+  s.exact = get_bool(o, "exact");
   for (const auto& ws : kWeights) {
     s.*ws.field = get_opt_dbl(o, std::format("I_{}", ws.name).c_str());
   }
@@ -216,16 +216,14 @@ Stats read_stats(const rj::Value& o) {
   return s;
 }
 
-bool qualifies(const Stats& s) {
-  return s.pairs >= cm1::kMinPairs && s.postwarm >= cm1::kMinPostWarmCycles && s.cpu_ms >= cm1::kMinCpuMs;
-}
+bool qualifies(const Stats& s) { return s.pairs >= cm1::kMinPairs && s.postwarm >= cm1::kMinPostWarmCycles && s.cpu_ms >= cm1::kMinCpuMs; }
 
 // Cycle-weighted mean accumulator of one optional statistic.
 struct Mean {
-  double w   = 0;
+  double w = 0;
   double sum = 0;
-  void   add(double weight, double v) {
-    w   += weight;
+  void add(double weight, double v) {
+    w += weight;
     sum += weight * v;
   }
   [[nodiscard]] std::optional<double> get() const { return w > 0 ? std::optional<double>{sum / w} : std::nullopt; }
@@ -241,15 +239,15 @@ bool is_vector_line(std::string_view line) {
 
 Test_row read_test(const rj::Value& t) {
   Test_row r;
-  r.test         = get_str(t, "test");
-  r.status       = get_str(t, "status");
-  r.sim_cycles   = get_u64(t, "sim_cycles");
-  r.cpu_ns       = get_u64(t, "cpu_ns");
-  r.cpu_cycles   = get_u64(t, "cpu_cycles");
+  r.test = get_str(t, "test");
+  r.status = get_str(t, "status");
+  r.sim_cycles = get_u64(t, "sim_cycles");
+  r.cpu_ns = get_u64(t, "cpu_ns");
+  r.cpu_cycles = get_u64(t, "cpu_cycles");
   r.instructions = get_u64(t, "instructions");
-  r.pcore_frac   = get_dbl(t, "pcore_frac", 1.0);
-  r.end_digest   = get_str(t, "end_digest");
-  r.out_digest   = get_str(t, "out_digest");
+  r.pcore_frac = get_dbl(t, "pcore_frac", 1.0);
+  r.end_digest = get_str(t, "end_digest");
+  r.out_digest = get_str(t, "out_digest");
   return r;
 }
 
@@ -278,24 +276,24 @@ void write_test(Writer& w, const Test_row& r) {
 
 std::optional<Run> run_from_record(const rj::Value& d) {
   Run r;
-  r.id             = get_str(d, "id");
-  r.t              = static_cast<int64_t>(get_u64(d, "t"));
-  r.src            = get_str(d, "src");
-  r.mode           = get_str(d, "mode");
-  r.vector         = get_str(d, "vector");
-  r.structure      = get_str(d, "structure");
-  r.codegen        = get_str(d, "codegen");
-  r.tb             = get_str(d, "tb");
-  r.host           = get_str(d, "host");
-  r.init_zero      = get_bool(d, "init_zero");
-  r.seed           = get_str(d, "seed");
-  r.fill           = get_str(d, "fill");
-  r.unknown_draws  = get_u64(d, "unknown_draws");
+  r.id = get_str(d, "id");
+  r.t = static_cast<int64_t>(get_u64(d, "t"));
+  r.src = get_str(d, "src");
+  r.mode = get_str(d, "mode");
+  r.vector = get_str(d, "vector");
+  r.structure = get_str(d, "structure");
+  r.codegen = get_str(d, "codegen");
+  r.tb = get_str(d, "tb");
+  r.host = get_str(d, "host");
+  r.init_zero = get_bool(d, "init_zero");
+  r.seed = get_str(d, "seed");
+  r.fill = get_str(d, "fill");
+  r.unknown_draws = get_u64(d, "unknown_draws");
   r.runtime_random = get_bool(d, "runtime_random");
-  r.args           = get_str(d, "args");
-  r.counters       = get_str(d, "counters");
-  r.setup_ms       = get_dbl(d, "setup_ms");
-  r.regen          = get_bool(d, "regen");
+  r.args = get_str(d, "args");
+  r.counters = get_str(d, "counters");
+  r.setup_ms = get_dbl(d, "setup_ms");
+  r.regen = get_bool(d, "regen");
   if (const auto* sel = get_arr(d, "selected")) {
     for (const auto& s : sel->GetArray()) {
       if (s.IsString()) {
@@ -356,44 +354,44 @@ Resolved resolve(const Pins& ex, const Pins& file, const std::optional<Tune_vect
   Resolved r;
   if (ex.dirty) {
     r.v.dirty = *ex.dirty;
-    r.dirty   = Source::explicit_;
+    r.dirty = Source::explicit_;
   } else if (file.dirty) {
     r.v.dirty = *file.dirty;
-    r.dirty   = Source::file;
+    r.dirty = Source::file;
   } else if (store) {
     r.v.dirty = store->dirty;
-    r.dirty   = Source::store;
+    r.dirty = Source::store;
   } else {
     r.v.dirty = livehd::sim::kTuneDefaultDirty;
-    r.dirty   = Source::dflt;
+    r.dirty = Source::dflt;
   }
 
   if (ex.fence) {
     r.v.fence = *ex.fence;
-    r.fence   = Source::explicit_;
+    r.fence = Source::explicit_;
   } else if (file.fence) {
     r.v.fence = *file.fence;
-    r.fence   = Source::file;
+    r.fence = Source::file;
   } else if (store && r.dirty == Source::store) {
     r.v.fence = store->fence;
-    r.fence   = Source::store;
+    r.fence = Source::store;
   } else {
     r.v.fence = r.v.dirty ? kTuneDefaultFenceRatio : kTuneNoFences;
-    r.fence   = Source::dflt;
+    r.fence = Source::dflt;
   }
 
   if (ex.live_words) {
     r.v.live_words = *ex.live_words;
-    r.live_words   = Source::explicit_;
+    r.live_words = Source::explicit_;
   } else if (file.live_words) {
     r.v.live_words = *file.live_words;
-    r.live_words   = Source::file;
+    r.live_words = Source::file;
   } else if (store) {
     r.v.live_words = store->live_words;
-    r.live_words   = Source::store;
+    r.live_words = Source::store;
   } else {
     r.v.live_words = livehd::sim::kTuneDefaultLiveWords;
-    r.live_words   = Source::dflt;
+    r.live_words = Source::dflt;
   }
 
   // The backend: an UNSET knob is the built-in llvm (ruling 2026-10-15). The
@@ -401,13 +399,13 @@ Resolved resolve(const Pins& ex, const Pins& file, const std::optional<Tune_vect
   // incumbent only carries the default along): an explicit `auto` -- the tuned
   // decision, else slop -- resolves to slop below the explicit and file pins.
   if (ex.llvm) {
-    r.v.llvm  = *ex.llvm;
+    r.v.llvm = *ex.llvm;
     r.backend = Source::explicit_;
   } else if (file.llvm) {
-    r.v.llvm  = *file.llvm;
+    r.v.llvm = *file.llvm;
     r.backend = Source::file;
   } else {
-    r.v.llvm  = livehd::sim::default_tune_backend(ex.backend_auto || file.backend_auto);
+    r.v.llvm = livehd::sim::default_tune_backend(ex.backend_auto || file.backend_auto);
     r.backend = Source::dflt;
   }
   return r;
@@ -453,7 +451,7 @@ Pins pins_from_sets(const std::vector<std::pair<std::string, std::string>>& sets
         err = std::format("sim.tune.backend {}", kn.err);
         return {};
       }
-      p.llvm         = kn.value;
+      p.llvm = kn.value;
       p.backend_auto = livehd::sim::is_tune_backend_auto(v);
     }
   }
@@ -483,8 +481,8 @@ std::optional<Rename_hint> renamed_sim_flag(std::string_view flag, std::string_v
     // fenced anything, which the new grammar spells `none`.
     const auto kn = livehd::sim::parse_tune_fence(v);
     if (!kn.ok) {
-      char*        end = nullptr;
-      const double d   = std::strtod(v.c_str(), &end);
+      char* end = nullptr;
+      const double d = std::strtod(v.c_str(), &end);
       if (end != v.c_str() && *end == '\0' && d > static_cast<double>(livehd::sim::kTuneMaxNumber)) {
         return Rename_hint{"tune.fence", "none"};
       }
@@ -513,7 +511,7 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
     err = std::format("schema is not {}", kRawSchema);
     return std::nullopt;
   }
-  Run                      r;
+  Run r;
   // One tune vector per workdir: every DUT root of one binary bakes the same
   // one. A binary predating the tune-id TU reports none ("").
   std::vector<std::string> vectors;
@@ -528,7 +526,7 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
         vectors.push_back(std::move(v));
       }
       const auto module = get_str(root, "module");
-      auto       s      = get_str(root, "structure");
+      auto s = get_str(root, "structure");
       r.roots.emplace_back(module, s);
       if (!s.empty()) {
         structures.push_back(std::move(s));
@@ -541,7 +539,7 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
         std::string kept;
         for (size_t pos = 0; pos < table.size();) {
           size_t eol = table.find('\n', pos);
-          eol        = eol == std::string::npos ? table.size() : eol;
+          eol = eol == std::string::npos ? table.size() : eol;
           const std::string_view line{table.data() + pos, eol - pos};
           if (!line.empty() && !is_vector_line(line)) {
             kept += line;
@@ -571,11 +569,11 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
     }
     r.codegen = tune::hex16(tune::fnv1a64(all));
   }
-  r.seed          = get_str(d, "seed");
-  r.init_zero     = get_bool(d, "init_zero");
-  r.fill          = get_str(d, "fill");
+  r.seed = get_str(d, "seed");
+  r.init_zero = get_bool(d, "init_zero");
+  r.fill = get_str(d, "fill");
   r.unknown_draws = get_u64(d, "unknown_draws");
-  r.counters      = get_str(d, "counters");
+  r.counters = get_str(d, "counters");
   if (const auto* sel = get_arr(d, "selected")) {
     for (const auto& s : sel->GetArray()) {
       if (s.IsString()) {
@@ -598,31 +596,31 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
   }
 
   // Cycle-weighted activity statistics over the profiled tests.
-  Stats               s;
-  double              w_sum = 0, is_sum = 0, i_sum = 0, q_sum = 0, cpu_ns = 0;
-  bool                all_exact = true;
+  Stats s;
+  double w_sum = 0, is_sum = 0, i_sum = 0, q_sum = 0, cpu_ns = 0;
+  bool all_exact = true;
   std::array<Mean, 4> variants;  // kWeights order
-  std::string         weight_used;
+  std::string weight_used;
   if (const auto* tests = get_arr(d, "tests")) {
     for (const auto& t : tests->GetArray()) {
       if (!t.IsObject()) {
         continue;
       }
       r.tests.push_back(read_test(t));
-      cpu_ns           += static_cast<double>(r.tests.back().cpu_ns);
-      const auto* prof  = get_obj(t, "profile");
+      cpu_ns += static_cast<double>(r.tests.back().cpu_ns);
+      const auto* prof = get_obj(t, "profile");
       if (prof == nullptr) {
         continue;
       }
-      const auto cycles     = r.tests.back().sim_cycles;
-      const auto warm       = get_u64(*prof, "warm_cycles");
+      const auto cycles = r.tests.back().sim_cycles;
+      const auto warm = get_u64(*prof, "warm_cycles");
       // Every profiled test times the run, sampled pairs or not (the trial gate).
-      s.postwarm           += cycles > warm ? cycles - warm : 0;
-      const uint64_t pairs  = get_u64(*prof, "pairs");
+      s.postwarm += cycles > warm ? cycles - warm : 0;
+      const uint64_t pairs = get_u64(*prof, "pairs");
       if (pairs == 0) {
         continue;
       }
-      const double                         pd = static_cast<double>(pairs);
+      const double pd = static_cast<double>(pairs);
       // idle / (pairs * total) under every class weight the driver reports.
       std::array<std::optional<double>, 4> v_t;
       if (const auto* wts = get_obj(*prof, "weights")) {
@@ -633,7 +631,7 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
           }
         }
       }
-      double      is_t = -1.0;
+      double is_t = -1.0;
       std::string used;
       const auto* sup = get_obj(*prof, "support");
       if (sup != nullptr && get_dbl(*sup, "total_ge") > 0 && !v_t[0]) {
@@ -657,8 +655,8 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
       }
       if (is_t < 0) {
         if (const auto* wk = get_obj(*prof, "walker"); wk != nullptr && get_u64(*wk, "words") > 0) {
-          is_t      = clamp01(get_dbl(*wk, "idle_words") / (pd * static_cast<double>(get_u64(*wk, "words"))));
-          used      = "walker";
+          is_t = clamp01(get_dbl(*wk, "idle_words") / (pd * static_cast<double>(get_u64(*wk, "words"))));
+          used = "walker";
           all_exact = false;
         }
       }
@@ -666,7 +664,7 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
         continue;  // a profile with no activity measure: nothing to weigh
       }
       // One weight names the run's I_s; tests that fell back differently make it "mixed".
-      weight_used   = weight_used.empty() || weight_used == used ? used : std::string{"mixed"};
+      weight_used = weight_used.empty() || weight_used == used ? used : std::string{"mixed"};
       double ge_sum = 0, ge_idle = 0;
       if (const auto* occ = get_arr(*prof, "occ")) {
         for (const auto& o : occ->GetArray()) {
@@ -677,37 +675,37 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
           if (ge <= 0) {
             continue;
           }
-          ge_sum  += ge;
+          ge_sum += ge;
           ge_idle += ge * (1.0 - clamp01(static_cast<double>(get_u64(o, "active_pairs")) / pd));
         }
       }
-      const double i_t  = ge_sum > 0 ? ge_idle / ge_sum : is_t;
-      const double w    = static_cast<double>(std::max<uint64_t>(cycles, 1));
-      w_sum            += w;
-      is_sum           += w * is_t;
-      i_sum            += w * i_t;
-      q_sum            += w * clamp01(static_cast<double>(get_u64(*prof, "quiescent_pairs")) / pd);
+      const double i_t = ge_sum > 0 ? ge_idle / ge_sum : is_t;
+      const double w = static_cast<double>(std::max<uint64_t>(cycles, 1));
+      w_sum += w;
+      is_sum += w * is_t;
+      i_sum += w * i_t;
+      q_sum += w * clamp01(static_cast<double>(get_u64(*prof, "quiescent_pairs")) / pd);
       for (size_t k = 0; k < kWeights.size(); ++k) {
         if (v_t[k]) {
           variants[k].add(w, *v_t[k]);
         }
       }
-      s.pairs  += pairs;
+      s.pairs += pairs;
       s.cycles += cycles;
     }
   }
-  s.cpu_ms    = cpu_ns / 1e6;
+  s.cpu_ms = cpu_ns / 1e6;
   s.judgeable = judgeable(s);
   if (w_sum > 0) {
-    s.valid  = true;
-    s.I_s    = is_sum / w_sum;
+    s.valid = true;
+    s.I_s = is_sum / w_sum;
     s.weight = weight_used;
     for (size_t k = 0; k < kWeights.size(); ++k) {
       s.*kWeights[k].field = variants[k].get();
     }
-    s.I         = i_sum / w_sum;
-    s.q         = q_sum / w_sum;
-    s.exact     = s.support && all_exact;
+    s.I = i_sum / w_sum;
+    s.q = q_sum / w_sum;
+    s.exact = s.support && all_exact;
     s.qualifies = qualifies(s);
   }
   r.stats = s;
@@ -716,7 +714,7 @@ std::optional<Run> run_from_raw(std::string_view raw, std::string& err) {
 
 std::string run_record(const Run& r) {
   rj::StringBuffer sb;
-  Writer           w(sb);
+  Writer w(sb);
   w.StartObject();
   key(w, "schema");
   str(w, kStoreSchema);
@@ -811,18 +809,18 @@ std::optional<double> ladder_I(const Stats& s) {
 }
 
 Stats window_stats(const std::vector<const Run*>& runs) {
-  Stats               s;
-  double              w_sum = 0, i_sum = 0, q_sum = 0;
-  Mean                is_mean;
-  bool                any_table = false, any_walker = false;
-  bool                all_exact = true;
+  Stats s;
+  double w_sum = 0, i_sum = 0, q_sum = 0;
+  Mean is_mean;
+  bool any_table = false, any_walker = false;
+  bool all_exact = true;
   std::array<Mean, 4> variants;
   for (const auto* r : runs) {
     if (r == nullptr || !r->stats.valid) {
       continue;
     }
-    const double w  = static_cast<double>(std::max<uint64_t>(r->stats.cycles, 1));
-    w_sum          += w;
+    const double w = static_cast<double>(std::max<uint64_t>(r->stats.cycles, 1));
+    w_sum += w;
     // Only idleness under this model's class weight is averaged: a run
     // recorded under another weight adds nothing to I_s.
     if (const auto li = ladder_I(r->stats)) {
@@ -836,24 +834,24 @@ Stats window_stats(const std::vector<const Run*>& runs) {
         variants[k].add(w, *v);
       }
     }
-    s.pairs    += r->stats.pairs;
-    s.cycles   += r->stats.cycles;
+    s.pairs += r->stats.pairs;
+    s.cycles += r->stats.cycles;
     s.postwarm += r->stats.postwarm;
-    s.cpu_ms   += r->stats.cpu_ms;
-    s.support   = s.support || r->stats.support;
-    all_exact   = all_exact && r->stats.exact;
+    s.cpu_ms += r->stats.cpu_ms;
+    s.support = s.support || r->stats.support;
+    all_exact = all_exact && r->stats.exact;
   }
   s.judgeable = judgeable(s);
   if (w_sum > 0) {
-    s.valid  = true;
-    s.I_s    = is_mean.get().value_or(0.0);
+    s.valid = true;
+    s.I_s = is_mean.get().value_or(0.0);
     s.weight = any_table ? std::string{cm1::kSupportWeight} : any_walker ? std::string{"walker"} : std::string{};
     for (size_t k = 0; k < kWeights.size(); ++k) {
       s.*kWeights[k].field = variants[k].get();
     }
-    s.I         = i_sum / w_sum;
-    s.q         = q_sum / w_sum;
-    s.exact     = s.support && all_exact;
+    s.I = i_sum / w_sum;
+    s.q = q_sum / w_sum;
+    s.exact = s.support && all_exact;
     s.qualifies = qualifies(s);
   }
   return s;
@@ -864,29 +862,24 @@ Stats window_stats(const std::vector<const Run*>& runs) {
 bool State::is_rejected(std::string_view tv) const { return std::ranges::find(rejected, tv) != rejected.end(); }
 
 int State::attempts(std::string_view to, std::string_view structure) const {
-  return static_cast<int>(
-      std::ranges::count_if(closed, [&](const Closed& c) { return c.charged && c.to == to && c.structure == structure; }));
+  return static_cast<int>(std::ranges::count_if(closed, [&](const Closed& c) { return c.charged && c.to == to && c.structure == structure; }));
 }
 
 int State::failures(std::string_view to, std::string_view structure) const {
-  return static_cast<int>(std::ranges::count_if(closed, [&](const Closed& c) {
-    return c.to == to && c.structure == structure && (c.result == "build-failed" || c.result == "run-failed");
-  }));
+  return static_cast<int>(std::ranges::count_if(
+      closed, [&](const Closed& c) { return c.to == to && c.structure == structure && (c.result == "build-failed" || c.result == "run-failed"); }));
 }
 
 int State::attempts_on(std::string_view to, std::string_view structure) const {
-  return static_cast<int>(std::ranges::count_if(closed, [&](const Closed& c) {
-    return c.charged && c.mode == "on" && c.to == to && c.structure == structure;
-  }));
+  return static_cast<int>(
+      std::ranges::count_if(closed, [&](const Closed& c) { return c.charged && c.mode == "on" && c.to == to && c.structure == structure; }));
 }
 
 namespace {
 // A plan-random verdict is final for the structure: another attempt would draw
 // the same memory contents.
 bool random_ineligible(const State& st, std::string_view to, std::string_view structure) {
-  return std::ranges::any_of(st.closed, [&](const State::Closed& c) {
-    return c.to == to && c.structure == structure && c.result == "random-ineligible";
-  });
+  return std::ranges::any_of(st.closed, [&](const State::Closed& c) { return c.to == to && c.structure == structure && c.result == "random-ineligible"; });
 }
 }  // namespace
 
@@ -923,13 +916,13 @@ void apply_record(State& st, std::string_view line) {
     }
   } else if (kind == "trial") {
     Trial t;
-    t.from          = get_str(d, "from");
-    t.to            = get_str(d, "to");
-    t.step          = get_str(d, "step");
-    t.gate          = get_str(d, "gate");
-    t.t             = static_cast<int64_t>(get_u64(d, "t"));
-    t.seq           = seq;
-    st.trial        = std::move(t);
+    t.from = get_str(d, "from");
+    t.to = get_str(d, "to");
+    t.step = get_str(d, "step");
+    t.gate = get_str(d, "gate");
+    t.t = static_cast<int64_t>(get_u64(d, "t"));
+    t.seq = seq;
+    st.trial = std::move(t);
     st.attempt_open = false;
     st.attempt_mode.clear();
     st.converged = false;
@@ -938,27 +931,27 @@ void apply_record(State& st, std::string_view line) {
     // none, is ignored).
     if (st.trial && st.trial->to == get_str(d, "to") && st.trial->from == get_str(d, "from")) {
       st.attempt_open = true;
-      st.attempt_seq  = seq;
+      st.attempt_seq = seq;
       st.attempt_mode = get_str(d, "mode");
     }
   } else if (kind == "verdict") {
     Verdict v;
-    v.from      = get_str(d, "from");
-    v.to        = get_str(d, "to");
-    v.result    = get_str(d, "result");
-    v.oracle    = get_str(d, "oracle");
-    v.reason    = get_str(d, "reason");
+    v.from = get_str(d, "from");
+    v.to = get_str(d, "to");
+    v.result = get_str(d, "result");
+    v.oracle = get_str(d, "oracle");
+    v.reason = get_str(d, "reason");
     v.structure = get_str(d, "structure");
-    v.mode      = get_str(d, "mode");
+    v.mode = get_str(d, "mode");
     if (v.mode.empty() && st.attempt_open && st.trial && st.trial->to == v.to) {
       v.mode = st.attempt_mode;  // a record written before verdicts carried the mode
     }
-    v.rho          = get_dbl(d, "rho");
-    v.rho_c        = get_dbl(d, "rho_c");
-    v.rho_i        = get_dbl(d, "rho_i");
+    v.rho = get_dbl(d, "rho");
+    v.rho_c = get_dbl(d, "rho_c");
+    v.rho_i = get_dbl(d, "rho_i");
     v.decided_on_i = get_bool(d, "decided_on_i");
     // Before `charged` was recorded, every non-stale closure was one attempt.
-    v.charged      = d.HasMember("charged") ? get_bool(d, "charged") : !v.reason.starts_with("stale");
+    v.charged = d.HasMember("charged") ? get_bool(d, "charged") : !v.reason.starts_with("stale");
     if (const auto* tests = get_arr(d, "tests")) {
       for (const auto& t : tests->GetArray()) {
         if (t.IsString()) {
@@ -982,8 +975,8 @@ void apply_record(State& st, std::string_view line) {
     }
     st.last_verdict = std::move(v);
   } else if (kind == "decision") {
-    st.incumbent        = Tune_vector::parse(get_str(d, "vector"));
-    st.converged        = get_bool(d, "converged");
+    st.incumbent = Tune_vector::parse(get_str(d, "vector"));
+    st.converged = get_bool(d, "converged");
     st.converged_reason = get_str(d, "reason");
     if (st.converged) {
       st.flips = 0;  // a profile generation ends at convergence
@@ -1001,7 +994,7 @@ State replay(const std::vector<std::string>& lines) {
 
 std::string trial_record(const Trial& tr) {
   rj::StringBuffer sb;
-  Writer           w(sb);
+  Writer w(sb);
   w.StartObject();
   key(w, "schema");
   str(w, kStoreSchema);
@@ -1025,7 +1018,7 @@ std::string trial_record(const Trial& tr) {
 
 std::string attempt_record(const Trial& tr, int64_t t, Mode m) {
   rj::StringBuffer sb;
-  Writer           w(sb);
+  Writer w(sb);
   w.StartObject();
   key(w, "schema");
   str(w, kStoreSchema);
@@ -1049,7 +1042,7 @@ std::string attempt_record(const Trial& tr, int64_t t, Mode m) {
 
 std::string verdict_record(const Verdict& v, int64_t t) {
   rj::StringBuffer sb;
-  Writer           w(sb);
+  Writer w(sb);
   w.StartObject();
   key(w, "schema");
   str(w, kStoreSchema);
@@ -1095,7 +1088,7 @@ std::string verdict_record(const Verdict& v, int64_t t) {
 
 std::string decision_record(const Tune_vector& v, bool converged, std::string_view reason, int64_t t) {
   rj::StringBuffer sb;
-  Writer           w(sb);
+  Writer w(sb);
   w.StartObject();
   key(w, "schema");
   str(w, kStoreSchema);
@@ -1121,9 +1114,9 @@ std::vector<std::string> compact(const std::vector<std::string>& lines) {
     std::string to;
     std::string result;
     std::string structure;
-    bool        converged = false;
+    bool converged = false;
   };
-  const size_t     n = lines.size();
+  const size_t n = lines.size();
   std::vector<Rec> rec(n);
   for (size_t i = 0; i < n; ++i) {
     rj::Document d;
@@ -1132,22 +1125,22 @@ std::vector<std::string> compact(const std::vector<std::string>& lines) {
       continue;
     }
     auto& r = rec[i];
-    r.kind  = get_str(d, "kind");
+    r.kind = get_str(d, "kind");
     if (r.kind == "run") {
       r.structure = get_str(d, "structure");
     } else if (r.kind == "verdict") {
-      r.to        = get_str(d, "to");
-      r.result    = get_str(d, "result");
+      r.to = get_str(d, "to");
+      r.result = get_str(d, "result");
       r.structure = get_str(d, "structure");
     } else if (r.kind == "decision") {
       r.converged = get_bool(d, "converged");
     }
   }
 
-  std::vector<bool>     keep(n, false);
+  std::vector<bool> keep(n, false);
   // The newest runs; their structures are the ones whose budgets still matter.
   std::set<std::string> live;
-  size_t                runs = 0;
+  size_t runs = 0;
   for (size_t i = n; i-- > 0;) {
     if (rec[i].kind == "run" && runs < cm1::kKeepRuns) {
       keep[i] = true;
@@ -1155,8 +1148,8 @@ std::vector<std::string> compact(const std::vector<std::string>& lines) {
       live.insert(rec[i].structure);
     }
   }
-  std::optional<size_t>                              last_decision, last_converged, last_trial, last_verdict;
-  std::map<std::string, size_t>                      newest_verdict, newest_accepted;
+  std::optional<size_t> last_decision, last_converged, last_trial, last_verdict;
+  std::map<std::string, size_t> newest_verdict, newest_accepted;
   std::map<std::pair<std::string, std::string>, int> failures;
   const auto is_failure = [](const Rec& r) { return r.result == "build-failed" || r.result == "run-failed"; };
   for (size_t i = 0; i < n; ++i) {
@@ -1169,7 +1162,7 @@ std::vector<std::string> compact(const std::vector<std::string>& lines) {
     } else if (r.kind == "trial") {
       last_trial = i;
     } else if (r.kind == "verdict") {
-      last_verdict         = i;
+      last_verdict = i;
       newest_verdict[r.to] = i;
       if (r.result == "accepted") {
         newest_accepted[r.to] = i;
@@ -1216,8 +1209,8 @@ std::vector<std::string> compact(const std::vector<std::string>& lines) {
 // ---- verdict ----------------------------------------------------------------------
 
 bool comparable(const Run& a, const Run& b) {
-  if (a.structure != b.structure || a.codegen != b.codegen || a.tb != b.tb || a.host != b.host || a.init_zero != b.init_zero
-      || a.seed != b.seed || a.fill != b.fill || a.selected != b.selected || a.args != b.args) {
+  if (a.structure != b.structure || a.codegen != b.codegen || a.tb != b.tb || a.host != b.host || a.init_zero != b.init_zero || a.seed != b.seed
+      || a.fill != b.fill || a.selected != b.selected || a.args != b.args) {
     return false;
   }
   for (const auto& ta : a.tests) {
@@ -1269,8 +1262,8 @@ std::vector<Test_pair> common_tests(const Run& tr, const Run& base) {
 
 Verdict judge_oracle(const Run& tr, const Run& base) {
   Verdict v;
-  v.from                 = base.vector;
-  v.to                   = tr.vector;
+  v.from = base.vector;
+  v.to = tr.vector;
   // Random fill with a drawn `?` makes a digest difference legal
   // nondeterminism (ruling 10): skip the check, decide on speed alone.
   const bool random_draw = (tr.fill == "random" && tr.unknown_draws > 0) || (base.fill == "random" && base.unknown_draws > 0);
@@ -1279,7 +1272,7 @@ Verdict judge_oracle(const Run& tr, const Run& base) {
     return v;
   }
   const auto common = common_tests(tr, base);
-  v.oracle          = "equal";
+  v.oracle = "equal";
   for (const auto& p : common) {
     if (p.t->end_digest != p.b->end_digest || p.t->out_digest != p.b->out_digest || p.t->status != p.b->status) {
       v.tests.push_back(p.t->test);
@@ -1296,8 +1289,8 @@ Verdict judge_oracle(const Run& tr, const Run& base) {
 Verdict judge_speed(const Run& tr, const Run& base, Verdict v) {
   // CPU-share-weighted per-cycle cost ratios on cycles and on instructions.
   // Weights are the baseline's CPU shares.
-  const auto common   = common_tests(tr, base);
-  double     base_cpu = 0;
+  const auto common = common_tests(tr, base);
+  double base_cpu = 0;
   for (const auto& p : common) {
     if (p.t->sim_cycles > 0 && p.b->sim_cycles > 0) {
       base_cpu += static_cast<double>(p.b->cpu_ns);
@@ -1308,11 +1301,11 @@ Verdict judge_speed(const Run& tr, const Run& base, Verdict v) {
     if (p.t->sim_cycles == 0 || p.b->sim_cycles == 0) {
       continue;
     }
-    const double w  = base_cpu > 0 ? static_cast<double>(p.b->cpu_ns) / base_cpu : 1.0;
+    const double w = base_cpu > 0 ? static_cast<double>(p.b->cpu_ns) / base_cpu : 1.0;
     const double ct = static_cast<double>(p.t->sim_cycles);
     const double cb = static_cast<double>(p.b->sim_cycles);
     // cycles per simulated cycle; CPU ns when the counters give no cycles
-    const bool   cy = p.t->cpu_cycles > 0 && p.b->cpu_cycles > 0;
+    const bool cy = p.t->cpu_cycles > 0 && p.b->cpu_cycles > 0;
     const double nt = cy ? static_cast<double>(p.t->cpu_cycles) : static_cast<double>(p.t->cpu_ns);
     const double nb = cy ? static_cast<double>(p.b->cpu_cycles) : static_cast<double>(p.b->cpu_ns);
     if (nb > 0) {
@@ -1325,7 +1318,7 @@ Verdict judge_speed(const Run& tr, const Run& base, Verdict v) {
     }
     pc_t += w * p.t->pcore_frac;
     pc_b += w * p.b->pcore_frac;
-    wp   += w;
+    wp += w;
   }
   v.rho_c = wc > 0 ? rc / wc : 0.0;
   v.rho_i = wi > 0 ? ri / wi : 0.0;
@@ -1335,15 +1328,11 @@ Verdict judge_speed(const Run& tr, const Run& base, Verdict v) {
     return v;
   }
   const bool noisy_cores = wp > 0 && (pc_t / wp < cm1::kMinPcore || pc_b / wp < cm1::kMinPcore);
-  v.decided_on_i         = wi > 0 && (wc <= 0 || noisy_cores || std::abs(v.rho_c - v.rho_i) > cm1::kMaxRhoDisagree);
-  v.rho                  = v.decided_on_i ? v.rho_i : v.rho_c;
-  v.result               = v.rho <= cm1::kAcceptRho ? "accepted" : "rejected";
-  v.reason               = std::format("rho={:.3f} on {} ({} ratio {} {:.2f})",
-                                       v.rho,
-                                       v.decided_on_i ? "instructions" : "cycles",
-                                       v.result == "accepted" ? "accept" : "reject",
-                                       v.result == "accepted" ? "<=" : ">",
-                                       cm1::kAcceptRho);
+  v.decided_on_i = wi > 0 && (wc <= 0 || noisy_cores || std::abs(v.rho_c - v.rho_i) > cm1::kMaxRhoDisagree);
+  v.rho = v.decided_on_i ? v.rho_i : v.rho_c;
+  v.result = v.rho <= cm1::kAcceptRho ? "accepted" : "rejected";
+  v.reason = std::format("rho={:.3f} on {} ({} ratio {} {:.2f})", v.rho, v.decided_on_i ? "instructions" : "cycles",
+                         v.result == "accepted" ? "accept" : "reject", v.result == "accepted" ? "<=" : ">", cm1::kAcceptRho);
   return v;
 }
 
@@ -1411,13 +1400,13 @@ Proposal propose(const State& st, const Context& cx) {
     return p;
   }
 
-  const Stats       w            = window_stats(win);
-  const Resolved    cur          = cx.current(st);
-  const Tune_vector v            = cur.v;
+  const Stats w = window_stats(win);
+  const Resolved cur = cx.current(st);
+  const Tune_vector v = cur.v;
   // A knob pinned by an explicit --set or by sim.tune.file is frozen.
-  const bool        dirty_pinned = cur.dirty == Source::explicit_ || cur.dirty == Source::file;
-  const bool        fence_pinned = cur.fence == Source::explicit_ || cur.fence == Source::file;
-  const bool        busy         = w.I_s < cm1::kBusyIdle && w.q < cm1::kBusyQuiescent;
+  const bool dirty_pinned = cur.dirty == Source::explicit_ || cur.dirty == Source::file;
+  const bool fence_pinned = cur.fence == Source::explicit_ || cur.fence == Source::file;
+  const bool busy = w.I_s < cm1::kBusyIdle && w.q < cm1::kBusyQuiescent;
 
   // The ladder, one lever per step (ruling I7), around the built-in L1
   // (sim_profile.md ruling 11, 2026-09-19):
@@ -1430,21 +1419,21 @@ Proposal propose(const State& st, const Context& cx) {
   // cannot oscillate; a rejected step stays rejected and kMaxFlips bounds the
   // rest (a workload that really changes).
   std::optional<Tune_vector> to;
-  bool                       lever_dirty = true;  // the knob the step exists to move
-  bool                       step_down   = false;
-  const bool                 l1_pays     = w.I_s >= cm1::kL1Idle || w.q >= cm1::kL1Quiescent;
+  bool lever_dirty = true;  // the knob the step exists to move
+  bool step_down = false;
+  const bool l1_pays = w.I_s >= cm1::kL1Idle || w.q >= cm1::kL1Quiescent;
   if (!v.dirty) {
     if (l1_pays) {
-      to     = Tune_vector{true, fence_pinned ? v.fence : kTuneDefaultFenceRatio, v.live_words, v.llvm};
+      to = Tune_vector{true, fence_pinned ? v.fence : kTuneDefaultFenceRatio, v.live_words, v.llvm};
       p.step = "L1";
     }
   } else if (!l1_pays) {
-    to        = Tune_vector{false, fence_pinned ? v.fence : kTuneNoFences, v.live_words, v.llvm};
-    p.step    = "L0";
+    to = Tune_vector{false, fence_pinned ? v.fence : kTuneNoFences, v.live_words, v.llvm};
+    p.step = "L0";
     step_down = true;
   } else if (v.fence == kTuneDefaultFenceRatio && w.I_s >= cm1::kL2Idle) {
-    to          = Tune_vector{true, 0, v.live_words, v.llvm};
-    p.step      = "L2";
+    to = Tune_vector{true, 0, v.live_words, v.llvm};
+    p.step = "L2";
     lever_dirty = false;
   }
   if (!to) {
@@ -1479,15 +1468,15 @@ Proposal propose(const State& st, const Context& cx) {
   // whatever changed (an edit, other args, a new testbench).
   {
     const auto from_tv = v.tv1();
-    const auto since   = st.last_closed_seq(to->tv1());
-    bool       base    = false;
-    int        waited  = 0;  // incumbent runs since then that did not qualify
+    const auto since = st.last_closed_seq(to->tv1());
+    bool base = false;
+    int waited = 0;  // incumbent runs since then that did not qualify
     for (size_t i = 0; i < st.runs.size() && !base; ++i) {
       const Run& r = st.runs[i];
       if ((since && st.run_seq[i] <= *since) || r.vector != from_tv || r.structure != latest.structure) {
         continue;
       }
-      base    = r.stats.qualifies;
+      base = r.stats.qualifies;
       waited += base ? 0 : 1;
     }
     if (!base) {
@@ -1510,25 +1499,18 @@ Proposal propose(const State& st, const Context& cx) {
     }
     std::ranges::sort(cpu);
     const double median = cpu.empty() ? 0.0 : cpu[cpu.size() / 2];
-    const double econ   = econ_rebuild_ms(st);
+    const double econ = econ_rebuild_ms(st);
     // Up, the idle share is what dirty gating can skip. Down, the busy share
     // is what its compares and marks cost for nothing -- an optimistic
     // estimate (busy designs measured 8-72% cheaper at L0, calibration
     // table), which only decides whether to spend a trial: the verdict still
     // needs the measured kAcceptRho. The always-toggling regime passes
     // outright, as a very idle design does going up.
-    const double gain   = cm1::kGainPerIdle * (step_down ? 1.0 - w.I_s : w.I_s);
+    const double gain = cm1::kGainPerIdle * (step_down ? 1.0 - w.I_s : w.I_s);
     const double payoff = gain * median * cm1::kExpectedRuns;
-    const bool   pass   = (step_down ? busy : w.I_s > cm1::kGateIdle) || payoff >= econ;
-    p.gate              = std::format("{}(I_s={:.2f} gain={:.2f} x cpu={:.0f}ms x {:.0f} = {:.0f}ms {} rebuild={:.0f}ms)",
-                                      pass ? "pass" : "fail",
-                                      w.I_s,
-                                      gain,
-                                      median,
-                                      cm1::kExpectedRuns,
-                                      payoff,
-                                      payoff >= econ ? ">=" : "<",
-                                      econ);
+    const bool pass = (step_down ? busy : w.I_s > cm1::kGateIdle) || payoff >= econ;
+    p.gate = std::format("{}(I_s={:.2f} gain={:.2f} x cpu={:.0f}ms x {:.0f} = {:.0f}ms {} rebuild={:.0f}ms)", pass ? "pass" : "fail", w.I_s, gain, median,
+                         cm1::kExpectedRuns, payoff, payoff >= econ ? ">=" : "<", econ);
     if (!pass) {
       p.step.clear();
       p.converge_reason = "gate";
@@ -1546,8 +1528,8 @@ std::vector<std::string> close_trial(State& st, Verdict v, int64_t now) {
     return {};
   }
   const Trial tr = *st.trial;
-  v.from         = tr.from;
-  v.to           = tr.to;
+  v.from = tr.from;
+  v.to = tr.to;
   if (v.mode.empty() && st.attempt_open) {
     v.mode = st.attempt_mode;
   }
@@ -1565,7 +1547,7 @@ std::vector<std::string> close_trial(State& st, Verdict v, int64_t now) {
     }
   }
   std::vector<std::string> out;
-  auto                     push = [&](std::string line) {
+  auto push = [&](std::string line) {
     apply_record(st, line);
     out.push_back(std::move(line));
   };
@@ -1588,22 +1570,22 @@ std::optional<std::string> stale_reason(const State& st, const Context& cx, bool
     return std::nullopt;
   }
   const auto from = Tune_vector::parse(st.trial->from);
-  const auto to   = Tune_vector::parse(st.trial->to);
+  const auto to = Tune_vector::parse(st.trial->to);
   if (!from || !to) {
     return "stale: the trial names an unreadable vector";
   }
-  const Resolved cur    = cx.current(st);
-  const auto     pinned = [](Source s) { return s == Source::explicit_ || s == Source::file; };
+  const Resolved cur = cx.current(st);
+  const auto pinned = [](Source s) { return s == Source::explicit_ || s == Source::file; };
   if (built_trial) {
     // The binary is already built: only a pin that contradicts it matters (an
     // agreeing one just restates what the trial tree baked). These are the
     // values drv.bin itself checks: explicit over file, knob by knob.
     const auto& ex = cx.explicit_pins;
     const auto& fp = cx.file_pins;
-    const auto  d  = ex.dirty ? ex.dirty : fp.dirty;
-    const auto  f  = ex.fence ? ex.fence : fp.fence;
-    const auto  lw = ex.live_words ? ex.live_words : fp.live_words;
-    const auto  be = ex.llvm ? ex.llvm : fp.llvm;
+    const auto d = ex.dirty ? ex.dirty : fp.dirty;
+    const auto f = ex.fence ? ex.fence : fp.fence;
+    const auto lw = ex.live_words ? ex.live_words : fp.live_words;
+    const auto be = ex.llvm ? ex.llvm : fp.llvm;
     if ((d && *d != to->dirty) || (f && *f != to->fence) || (lw && *lw != to->live_words) || (be && *be != to->llvm)) {
       return std::format("stale: a pinned knob contradicts the built trial vector {}", to->tv1());
     }
@@ -1621,7 +1603,7 @@ std::optional<std::string> stale_reason(const State& st, const Context& cx, bool
 
 Outcome decide(State& st, const Context& cx) {
   Outcome out;
-  auto    push = [&](std::string line) {
+  auto push = [&](std::string line) {
     apply_record(st, line);
     out.append.push_back(std::move(line));
   };
@@ -1634,7 +1616,7 @@ Outcome decide(State& st, const Context& cx) {
   //    judgeable one. When the session says the attempt is over and no run
   //    decided it, close it as failed or abandoned.
   if (st.trial && st.attempt_open) {
-    const Trial            tr = *st.trial;
+    const Trial tr = *st.trial;
     std::optional<Verdict> v;
     for (size_t i = 0; i < st.runs.size(); ++i) {
       if (st.run_seq[i] <= st.attempt_seq) {
@@ -1658,32 +1640,31 @@ Outcome decide(State& st, const Context& cx) {
       }
       auto o = judge_oracle(r, *base);
       if (o.result == "divergence") {
-        v            = std::move(o);
+        v = std::move(o);
         v->structure = r.structure;
         break;
       }
       if (!r.stats.judgeable) {
         continue;  // equal (or random-fill) results, but too short to time
       }
-      v            = judge_speed(r, *base, std::move(o));
+      v = judge_speed(r, *base, std::move(o));
       v->structure = r.structure;
       break;
     }
     const bool from_run = v.has_value();
     if (!v && cx.attempt_over) {
-      v = Verdict{
-          .result = cx.attempt_failed.empty() ? std::string{"abandoned"} : cx.attempt_failed,
-          .oracle = "none",
-          .reason = cx.attempt_why.empty() ? std::string{"no comparable qualifying run of the trial vector"} : cx.attempt_why};
+      v = Verdict{.result = cx.attempt_failed.empty() ? std::string{"abandoned"} : cx.attempt_failed,
+                  .oracle = "none",
+                  .reason = cx.attempt_why.empty() ? std::string{"no comparable qualifying run of the trial vector"} : cx.attempt_why};
     }
     if (v) {
-      v->charged        = from_run || cx.attempt_charged;
+      v->charged = from_run || cx.attempt_charged;
       closed_unfinished = !v->final_();
       for (auto& line : close_trial(st, *v, cx.now)) {
         out.append.push_back(std::move(line));
       }
       out.verdict = st.last_verdict;
-      out.judged  = tr;
+      out.judged = tr;
     }
   }
 
@@ -1691,14 +1672,14 @@ Outcome decide(State& st, const Context& cx) {
   //    that just gave up on an attempt: the incumbent runs first.
   if (!st.trial && cx.may_propose && !closed_unfinished) {
     const Proposal p = propose(st, cx);
-    out.gate         = p.gate;
+    out.gate = p.gate;
     if (p.to) {
       Trial t;
       t.from = cx.current(st).v.tv1();
-      t.to   = p.to->tv1();
+      t.to = p.to->tv1();
       t.step = p.step;
       t.gate = p.gate;
-      t.t    = cx.now;
+      t.t = cx.now;
       push(trial_record(t));
       out.proposed = st.trial;
     } else if (!p.converge_reason.empty()) {
@@ -1731,7 +1712,7 @@ std::optional<Tune_file> parse_tune_file(std::string_view text, std::string& err
     // spell dirty as a JSON bool and fence / live_words as a JSON integer; any
     // other JSON type is an error naming the knob, never a silent `auto`.
     std::string bad;
-    const auto  knob = [&](const char* k, bool allow_bool, bool allow_int, std::string_view expects) -> std::string {
+    const auto knob = [&](const char* k, bool allow_bool, bool allow_int, std::string_view expects) -> std::string {
       const auto it = knobs->FindMember(k);
       if (it == knobs->MemberEnd()) {
         return {};
@@ -1750,9 +1731,7 @@ std::optional<Tune_file> parse_tune_file(std::string_view text, std::string& err
         return std::to_string(v.GetInt64());  // negative: the grammar names the range
       }
       if (bad.empty()) {
-        bad = std::format("bad knob: {} expects {}, got a JSON {}",
-                          k,
-                          expects,
+        bad = std::format("bad knob: {} expects {}, got a JSON {}", k, expects,
                           v.IsBool()     ? "boolean"
                           : v.IsNumber() ? "number"
                           : v.IsNull()   ? "null"
@@ -1798,7 +1777,7 @@ std::optional<Tune_file> parse_tune_file(std::string_view text, std::string& err
 
 std::string tune_file_json(const Tune_vector& v, const Provenance& p) {
   rj::StringBuffer sb;
-  Writer           w(sb);
+  Writer w(sb);
   w.StartObject();
   key(w, "schema");
   str(w, kFileSchema);
@@ -1855,7 +1834,7 @@ namespace {
 // Only the knobs a step moves: "d=on f=16".
 std::string moved_knobs(const Tune_vector& from, const Tune_vector& to) {
   std::string s;
-  auto        add = [&](std::string_view k, const std::string& val) { s += std::format("{}{}={}", s.empty() ? "" : " ", k, val); };
+  auto add = [&](std::string_view k, const std::string& val) { s += std::format("{}{}={}", s.empty() ? "" : " ", k, val); };
   if (from.dirty != to.dirty) {
     add("d", to.dirty_str());
   }
@@ -1902,10 +1881,8 @@ std::string envelope_note(const Envelope& e) {
   std::string s;
   if (e.trial) {
     const auto from = Tune_vector::parse(e.trial->from);
-    const auto to   = Tune_vector::parse(e.trial->to);
-    s               = std::format("TRIAL {} (from {})",
-                                  to && from ? moved_knobs(*from, *to) : e.trial->to,
-                                  from ? short_vector(*from) : e.trial->from);
+    const auto to = Tune_vector::parse(e.trial->to);
+    s = std::format("TRIAL {} (from {})", to && from ? moved_knobs(*from, *to) : e.trial->to, from ? short_vector(*from) : e.trial->from);
   } else {
     s = std::format("applied {} ({})", short_vector(e.applied.v), e.applied_known ? source_summary(e.applied) : "as built");
   }
@@ -1920,19 +1897,15 @@ std::string envelope_note(const Envelope& e) {
     }
   }
   if (e.stats && e.stats->valid) {
-    s += std::format(" | I_s={:.2f} q={:.2f} pairs={}{}",
-                     e.stats->I_s,
-                     e.stats->q,
-                     e.stats->pairs,
-                     e.stats->qualifies ? "" : " (smoke)");
+    s += std::format(" | I_s={:.2f} q={:.2f} pairs={}{}", e.stats->I_s, e.stats->q, e.stats->pairs, e.stats->qualifies ? "" : " (smoke)");
   }
   if (!e.enabled) {
     s += std::format(" | tuner off ({})", e.reason);
   } else if (e.pending && ((e.trial && e.trial->to == *e.pending) || e.applied.v.tv1() == *e.pending)) {
     s += " | the trial awaits its run";  // built by a --setup-only (or this --run-only only built it)
   } else if (e.pending) {
-    const auto to  = Tune_vector::parse(*e.pending);
-    s             += std::format(" | next setup: TRIAL {}", to ? moved_knobs(e.applied.v, *to) : *e.pending);
+    const auto to = Tune_vector::parse(*e.pending);
+    s += std::format(" | next setup: TRIAL {}", to ? moved_knobs(e.applied.v, *to) : *e.pending);
   } else if (e.converged) {
     s += " | converged";
   } else if (e.profiling) {
@@ -1946,7 +1919,7 @@ std::string envelope_note(const Envelope& e) {
 
 std::string envelope_json(const Envelope& e) {
   rj::StringBuffer sb;
-  Writer           w(sb);
+  Writer w(sb);
   w.StartObject();
   key(w, "schema_version");
   w.Int(1);

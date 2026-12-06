@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "upass_aeg.hpp"
 
@@ -24,8 +24,8 @@
 #include "diag.hpp"
 #include "fold_engine.hpp"
 #include "iassert.hpp"
-#include "lnast.hpp"
 #include "literal_kind.hpp"
+#include "lnast.hpp"
 #include "lnast_ntype.hpp"
 #include "rewriter.hpp"
 #include "runtime/analyses.hpp"
@@ -37,8 +37,8 @@ namespace {
 
 namespace ag = livehd::aegraph;
 namespace rt = livehd::aegraph::rt;
-using N      = Lnast_ntype;
-using Ltype  = Lnast_ntype::Lnast_ntype_int;
+using N = Lnast_ntype;
+using Ltype = Lnast_ntype::Lnast_ntype_int;
 using ag::Class_id;
 using ag::kNoClass;
 
@@ -54,7 +54,7 @@ constexpr uint32_t kNone = UINT32_MAX;
 // pool (and the table) outlive every unit. One Name_table is alive per thread
 // at a time (one unit at a time).
 thread_local std::vector<std::pair<uint32_t, uint32_t>> t_slot;  // (epoch, local)
-thread_local uint32_t                                   t_epoch = 0;
+thread_local uint32_t t_epoch = 0;
 
 class Name_table {
 public:
@@ -67,7 +67,7 @@ public:
   // The local id `id` maps to, if this unit has seen it.
   [[nodiscard]] bool seen(int32_t id, uint32_t& local) {
     const auto& s = slot(id);
-    local         = s.second;
+    local = s.second;
     return s.first == t_epoch;
   }
   // A fresh local for `id`.
@@ -79,7 +79,7 @@ public:
   // `id` spells the name `local` already stands for.
   void bind(int32_t id, uint32_t local) { slot(id) = {t_epoch, local}; }
   [[nodiscard]] int32_t id(uint32_t local) const { return ids_[local]; }
-  [[nodiscard]] size_t  size() const { return ids_.size(); }
+  [[nodiscard]] size_t size() const { return ids_.size(); }
 
 private:
   static std::pair<uint32_t, uint32_t>& slot(int32_t id) {
@@ -106,22 +106,17 @@ private:
 // Leaf statements whose lowering the step understands well enough to treat as
 // opaque: they write their child 0 (or nothing) and nothing else in scope.
 [[nodiscard]] bool is_known_leaf(Ltype t) {
-  return is_mapped_op(t) || N::is_store(t) || N::is_declare(t) || N::is_delay_assign(t) || N::is_attr_set(t) || N::is_attr_get(t)
-         || N::is_tuple_add(t) || N::is_tuple_get(t) || N::is_tuple_concat(t) || N::is_type_spec(t) || N::is_cassert(t)
-         || N::is_timecheck(t) || N::is_range(t) || N::is_func_call(t) || N::is_step(t) || N::is_red_and(t) || N::is_red_xor(t)
-         || N::is_popcount(t) || N::is_mod(t) || N::is_set_mask(t) || N::is_concat(t);
+  return is_mapped_op(t) || N::is_store(t) || N::is_declare(t) || N::is_delay_assign(t) || N::is_attr_set(t) || N::is_attr_get(t) || N::is_tuple_add(t)
+         || N::is_tuple_get(t) || N::is_tuple_concat(t) || N::is_type_spec(t) || N::is_cassert(t) || N::is_timecheck(t) || N::is_range(t) || N::is_func_call(t)
+         || N::is_step(t) || N::is_red_and(t) || N::is_red_xor(t) || N::is_popcount(t) || N::is_mod(t) || N::is_set_mask(t) || N::is_concat(t);
 }
 
 // Opaque statements that may write names other than child 0.
-[[nodiscard]] bool writes_any_ref(Ltype t) {
-  return N::is_func_call(t) || N::is_tuple_add(t) || N::is_tuple_get(t) || N::is_tuple_concat(t);
-}
+[[nodiscard]] bool writes_any_ref(Ltype t) { return N::is_func_call(t) || N::is_tuple_add(t) || N::is_tuple_get(t) || N::is_tuple_concat(t); }
 
 // Results upass.tolg keys a name-based side channel on (a memory read port, a
 // call's outputs, a deferred attribute, a delayed read, a partial-write chain).
-[[nodiscard]] bool special_dst(Ltype t) {
-  return N::is_tuple_get(t) || N::is_func_call(t) || N::is_attr_get(t) || N::is_delay_assign(t) || N::is_set_mask(t);
-}
+[[nodiscard]] bool special_dst(Ltype t) { return N::is_tuple_get(t) || N::is_func_call(t) || N::is_attr_get(t) || N::is_delay_assign(t) || N::is_set_mask(t); }
 
 [[nodiscard]] Kind const_kind(std::string_view text) {
   switch (upass::literal_kind(text)) {
@@ -184,15 +179,15 @@ private:
   const auto dst = nid.first_child();
   if (N::is_get_mask(t)) {
     const auto val = dst.is_invalid() ? dst : dst.next_sibling();
-    const auto lo  = val.is_invalid() ? val : val.next_sibling();
-    const auto hi  = lo.is_invalid() ? lo : lo.next_sibling();
+    const auto lo = val.is_invalid() ? val : val.next_sibling();
+    const auto hi = lo.is_invalid() ? lo : lo.next_sibling();
     if (lo.is_invalid() || !N::is_const(ln.get_type(lo))) {
       return true;
     }
     return !hi.is_invalid() && (!N::is_const(ln.get_type(hi)) || ln.get_name(hi) == "nil");
   }
   if (N::is_sext(t)) {
-    const auto a   = dst.is_invalid() ? dst : dst.next_sibling();
+    const auto a = dst.is_invalid() ? dst : dst.next_sibling();
     const auto pos = a.is_invalid() ? a : a.next_sibling();
     return pos.is_invalid() || !N::is_const(ln.get_type(pos));
   }
@@ -213,56 +208,56 @@ private:
 // ---------------------------------------------------------------------------
 
 struct Name_info {
-  uint32_t reads     = 0;
-  uint32_t live      = 0;      // reads by statements the DCE keeps
-  uint32_t defs      = 0;
-  uint32_t def_head  = kNone;  // the definitions, linked through Stmt_info::next_def
-  uint32_t reader    = kNone;  // the first statement the DCE keeps that reads it
+  uint32_t reads = 0;
+  uint32_t live = 0;  // reads by statements the DCE keeps
+  uint32_t defs = 0;
+  uint32_t def_head = kNone;  // the definitions, linked through Stmt_info::next_def
+  uint32_t reader = kNone;    // the first statement the DCE keeps that reads it
   uint32_t agg_stamp = kNone;
-  uint32_t base      = kNone;  // a stream-SSA version's base name (x___ssa_N -> x): the same declared type
-  uint32_t last_ref  = 0;      // the last statement that mentions the name (a read or a write)
-  Kind     kind      = Kind::unknown;
-  bool     kind_set  = false;
-  bool     tmp       = false;
-  bool     state     = false;  // named by a declare (mut/reg/wire), tmp-prefixed state included
-  bool     special   = false;
-  bool     clock     = false;  // a Clock/Reset port or declaration, or a value derived from a clock net
-  bool     clock_net = false;  // a clock net (a Clock port, a clock_pin or latch enable): taints its readers
-  bool     latch     = false;  // declared `latch` (its `enable` is a clock, a flop's is data)
-  bool     io_input  = false;  // a scalar input port
-  bool     input     = false;  // any input port (never written in the body)
-  bool     output    = false;  // an output port
-  bool     dflt      = false;  // a defaulted input's prologue local
-  bool     unbounded = false;  // an output with no declared width: tolg gives its port the driver's width and sign
-  bool     out_cycle = false;  // an output declared at a non-zero cycle (a checked unit)
-  bool     reg       = false;  // declared `reg` (a stage too)
-  bool     time_src  = false;  // may sit at a non-zero cycle on its own (see time_taint)
-  bool     timed     = false;  // time_src, or computed from one
-  bool     pin_seen  = false;
+  uint32_t base = kNone;  // a stream-SSA version's base name (x___ssa_N -> x): the same declared type
+  uint32_t last_ref = 0;  // the last statement that mentions the name (a read or a write)
+  Kind kind = Kind::unknown;
+  bool kind_set = false;
+  bool tmp = false;
+  bool state = false;  // named by a declare (mut/reg/wire), tmp-prefixed state included
+  bool special = false;
+  bool clock = false;      // a Clock/Reset port or declaration, or a value derived from a clock net
+  bool clock_net = false;  // a clock net (a Clock port, a clock_pin or latch enable): taints its readers
+  bool latch = false;      // declared `latch` (its `enable` is a clock, a flop's is data)
+  bool io_input = false;   // a scalar input port
+  bool input = false;      // any input port (never written in the body)
+  bool output = false;     // an output port
+  bool dflt = false;       // a defaulted input's prologue local
+  bool unbounded = false;  // an output with no declared width: tolg gives its port the driver's width and sign
+  bool out_cycle = false;  // an output declared at a non-zero cycle (a checked unit)
+  bool reg = false;        // declared `reg` (a stage too)
+  bool time_src = false;   // may sit at a non-zero cycle on its own (see time_taint)
+  bool timed = false;      // time_src, or computed from one
+  bool pin_seen = false;
   uint32_t twin_group = kNone;  // the twin group of its latest definition (see twin_key)
-  uint32_t io_pos     = 0;      // an input port's declaration position (tolg's input pin order)
+  uint32_t io_pos = 0;          // an input port's declaration position (tolg's input pin order)
 };
 
 struct Stmt_info {
-  uint32_t end        = 0;  // the first statement index after this statement's subtree
-  uint32_t dst        = kNone;
-  uint32_t next_def   = kNone;
+  uint32_t end = 0;  // the first statement index after this statement's subtree
+  uint32_t dst = kNone;
+  uint32_t next_def = kNone;
   uint32_t read_begin = 0;
-  uint32_t read_end   = 0;
-  uint32_t region     = 0;
-  uint32_t parent_if  = kNone;  // the innermost if / unique_if this statement is in
-  uint32_t agg_begin  = 0;      // an outermost opaque compound: its names in agg_def_
-  uint32_t agg_end    = 0;
-  Ltype    ltype      = N::Lnast_ntype_invalid;
-  bool     w_seed     = false;
-  bool     pinned     = false;
-  bool     droppable  = false;  // on the DCE's spine and writes nothing but its temp child 0
-  bool     dead       = false;  // the DCE right after the step sweeps it
-  bool     time_op    = false;  // reads a timed name (or is an if arm under a timed condition)
-  bool     arm_seen   = false;  // time_taint visited it as part of a timed if's arms
-  bool     if_up      = false;  // time_taint marked this if (and its enclosing ifs) a W-seed
-  bool     no_slice   = false;  // ends a cycle-check chain: never respelled to a get_mask or sext
-  uint32_t twin       = kNone;  // twin group: statements that will hash-cons to one class
+  uint32_t read_end = 0;
+  uint32_t region = 0;
+  uint32_t parent_if = kNone;  // the innermost if / unique_if this statement is in
+  uint32_t agg_begin = 0;      // an outermost opaque compound: its names in agg_def_
+  uint32_t agg_end = 0;
+  Ltype ltype = N::Lnast_ntype_invalid;
+  bool w_seed = false;
+  bool pinned = false;
+  bool droppable = false;  // on the DCE's spine and writes nothing but its temp child 0
+  bool dead = false;       // the DCE right after the step sweeps it
+  bool time_op = false;    // reads a timed name (or is an if arm under a timed condition)
+  bool arm_seen = false;   // time_taint visited it as part of a timed if's arms
+  bool if_up = false;      // time_taint marked this if (and its enclosing ifs) a W-seed
+  bool no_slice = false;   // ends a cycle-check chain: never respelled to a get_mask or sext
+  uint32_t twin = kNone;   // twin group: statements that will hash-cons to one class
 };
 
 class Prescan {
@@ -272,11 +267,11 @@ public:
   Prescan(const Lnast& ln, const Lnast_tree_io& io, bool timed = false, bool pipe = false) : ln_(ln), timed_(timed), pipe_(pipe) {
     uint32_t io_pos = 0;
     for (const auto& e : io.inputs) {
-      auto& n    = info(name_local(e.name));
-      n.io_pos    = io_pos++;
-      n.io_input  = e.array_size == 0 && e.sig == Io_sig::none;
-      n.input     = true;
-      n.clock     = e.sig != Io_sig::none;
+      auto& n = info(name_local(e.name));
+      n.io_pos = io_pos++;
+      n.io_input = e.array_size == 0 && e.sig == Io_sig::none;
+      n.input = true;
+      n.clock = e.sig != Io_sig::none;
       n.clock_net = e.sig == Io_sig::clock;
       set_kind_io(n, e.kind);
       if (e.has_default) {
@@ -288,7 +283,7 @@ public:
       set_kind_io(n, e.kind);
       // tolg's output wiring test (an integer or untyped port, bits == 0).
       n.unbounded = e.kind != Io_kind::boolean && e.bits == 0;
-      n.output    = true;
+      n.output = true;
       n.out_cycle = timed_ && (e.stages_min > 0 || e.stages_max > 0);
     }
     // A generic port's deferred width bound names a body name upass.tolg reads
@@ -322,22 +317,20 @@ public:
     finalize_twins();
   }
 
-  [[nodiscard]] Name_info&       info(uint32_t n) { return name_[n]; }
+  [[nodiscard]] Name_info& info(uint32_t n) { return name_[n]; }
   [[nodiscard]] const Name_info& info(uint32_t n) const { return name_[n]; }
   [[nodiscard]] const Stmt_info& stmt(uint32_t s) const { return stmt_[s]; }
-  [[nodiscard]] size_t           num_stmts() const { return stmt_.size(); }
-  [[nodiscard]] size_t           num_names() const { return name_.size(); }
-  [[nodiscard]] int32_t          name_id(uint32_t n) const { return names_.id(n); }
-  [[nodiscard]] uint32_t         prologue_last() const { return prologue_last_; }
-  [[nodiscard]] uint64_t         edges() const { return edges_; }
-  [[nodiscard]] bool             worth_walking() const { return mapped_ != 0 || tmp_stores_ != 0; }
-  [[nodiscard]] std::span<const uint32_t> reads_of(uint32_t s) const {
-    return {reads_.data() + stmt_[s].read_begin, stmt_[s].read_end - stmt_[s].read_begin};
-  }
+  [[nodiscard]] size_t num_stmts() const { return stmt_.size(); }
+  [[nodiscard]] size_t num_names() const { return name_.size(); }
+  [[nodiscard]] int32_t name_id(uint32_t n) const { return names_.id(n); }
+  [[nodiscard]] uint32_t prologue_last() const { return prologue_last_; }
+  [[nodiscard]] uint64_t edges() const { return edges_; }
+  [[nodiscard]] bool worth_walking() const { return mapped_ != 0 || tmp_stores_ != 0; }
+  [[nodiscard]] std::span<const uint32_t> reads_of(uint32_t s) const { return {reads_.data() + stmt_[s].read_begin, stmt_[s].read_end - stmt_[s].read_begin}; }
   // Readers to credit when statement s imports (precount_twins): its group's
   // total for the first member, its own live readers otherwise.
   [[nodiscard]] uint32_t twin_readers(uint32_t s) const {
-    const auto g   = stmt_[s].twin;
+    const auto g = stmt_[s].twin;
     const auto own = stmt_[s].dst == kNone ? 0 : name_[stmt_[s].dst].live;
     return g != kNone && g < twin_first_.size() && twin_first_[g] == s ? twin_total_[g] : own;
   }
@@ -366,7 +359,7 @@ public:
     name_.emplace_back();
     name_.back().tmp = Lnast::is_tmp(id);
     if (const auto pos = text.find("___ssa_"); pos != std::string_view::npos && pos > 0 && !name_.back().tmp) {
-      const auto b  = local(ln_.intern_name(text.substr(0, pos)));
+      const auto b = local(ln_.intern_name(text.substr(0, pos)));
       name_[n].base = b;
     }
     return n;
@@ -417,9 +410,9 @@ public:
     return it->second;
   }
   static uint64_t mix64(uint64_t a, uint64_t b) {
-    uint64_t x  = a ^ (b + 0x9E3779B97F4A7C15ULL + (a << 6) + (a >> 2));
-    x          ^= x >> 31;
-    x          *= 0xBF58476D1CE4E5B9ULL;
+    uint64_t x = a ^ (b + 0x9E3779B97F4A7C15ULL + (a << 6) + (a >> 2));
+    x ^= x >> 31;
+    x *= 0xBF58476D1CE4E5B9ULL;
     return x ^ (x >> 29);
   }
   // After the DCE marks and the cycle-check freezes: the first imported member
@@ -471,7 +464,7 @@ public:
     }
     std::vector<uint8_t> name_done(name_.size(), 0);
     std::vector<uint8_t> stmt_done(stmt_.size(), 0);
-    const auto           push_reads = [&](uint32_t s, uint32_t color) {
+    const auto push_reads = [&](uint32_t s, uint32_t color) {
       for (const auto r : reads_of(s)) {
         stack.emplace_back(r, color);
       }
@@ -512,7 +505,7 @@ public:
     // operands that also drained the unit's rule budget. A reader the walk
     // never imports (cycle-checked) cannot absorb, so its link flattens itself.
     const auto op = chain_op(st.ltype);
-    const auto& r  = stmt_[n.reader];
+    const auto& r = stmt_[n.reader];
     return op != Ntype_op::Invalid && chain_op(r.ltype) == op && r.region == st.region && !time_frozen(n.reader);
   }
 
@@ -526,12 +519,12 @@ public:
 private:
   static void set_kind_io(Name_info& n, Io_kind k) {
     if (k == Io_kind::integer || k == Io_kind::boolean) {
-      n.kind     = k == Io_kind::integer ? Kind::integer : Kind::boolean;
+      n.kind = k == Io_kind::integer ? Kind::integer : Kind::boolean;
       n.kind_set = true;
     }
   }
   static void set_kind_def(Name_info& n, Kind k) {
-    n.kind     = n.kind_set ? meet(n.kind, k) : k;
+    n.kind = n.kind_set ? meet(n.kind, k) : k;
     n.kind_set = true;
   }
 
@@ -550,17 +543,17 @@ private:
     const auto s = static_cast<uint32_t>(stmt_.size());
     const auto t = ln_.get_type(nid);
     stmt_.emplace_back();
-    stmt_[s].ltype     = t;
-    stmt_[s].region    = region_;
+    stmt_[s].ltype = t;
+    stmt_[s].region = region_;
     stmt_[s].parent_if = cur_if_;
-    const size_t base  = scratch_.size();
+    const size_t base = scratch_.size();
 
     if (N::is_stmts(t)) {
       scan_block(nid, opaque, false);
     } else if (N::is_if(t) || N::is_unique_if(t)) {
-      const bool inner    = opaque || N::is_unique_if(t);
+      const bool inner = opaque || N::is_unique_if(t);
       const auto saved_if = cur_if_;
-      cur_if_             = s;
+      cur_if_ = s;
       for (auto c = nid.first_child(); !c.is_invalid(); c = c.next_sibling()) {
         if (N::is_stmts(ln_.get_type(c))) {
           scan_block(c, inner, false);
@@ -594,13 +587,13 @@ private:
           link_def(n, s);
         }
         stmt_[s].agg_end = static_cast<uint32_t>(agg_def_.size());
-        agg_             = kNone;
+        agg_ = kNone;
       }
     } else {
       scan_leaf(nid, s, t, opaque);
     }
 
-    stmt_[s].end        = static_cast<uint32_t>(stmt_.size());
+    stmt_[s].end = static_cast<uint32_t>(stmt_.size());
     stmt_[s].read_begin = static_cast<uint32_t>(reads_.size());
     reads_.insert(reads_.end(), scratch_.begin() + static_cast<std::ptrdiff_t>(base), scratch_.end());
     stmt_[s].read_end = static_cast<uint32_t>(reads_.size());
@@ -637,15 +630,14 @@ private:
         if (k.starts_with("synth.") && !tgt.is_invalid() && N::is_ref(ln_.get_type(tgt))) {
           attributed_.push_back(local(ln_.get_name_id(tgt)));
         }
-        if ((k == "clock_pin" || k == "enable") && !val.is_invalid() && N::is_ref(ln_.get_type(val)) && !tgt.is_invalid()
-            && N::is_ref(ln_.get_type(tgt))) {
+        if ((k == "clock_pin" || k == "enable") && !val.is_invalid() && N::is_ref(ln_.get_type(val)) && !tgt.is_invalid() && N::is_ref(ln_.get_type(tgt))) {
           clock_attrs_.push_back({s, local(ln_.get_name_id(tgt)), local(ln_.get_name_id(val)), k == "clock_pin"});
         }
       }
     }
     absl::InlinedVector<Kind, 4> operand_kinds;
-    size_t                       children = 0;
-    bool                         reads_special = false;
+    size_t children = 0;
+    bool reads_special = false;
     for (auto c = nid.first_child(); !c.is_invalid(); c = c.next_sibling(), ++children) {
       const auto ct = ln_.get_type(c);
       if (children > 0 && (N::is_ref(ct) || N::is_const(ct))) {
@@ -667,12 +659,12 @@ private:
     if (dst.is_invalid() || !N::is_ref(ln_.get_type(dst)) || !N::defines_first_child(t)) {
       return;
     }
-    const auto n        = local(ln_.get_name_id(dst));
-    const auto twin     = is_mapped_op(t) && name_[n].tmp ? twin_group_of(dst, t) : kNone;
-    auto&      ni       = name_[n];
-    stmt_[s].dst        = n;
-    stmt_[s].next_def   = ni.def_head;
-    ni.def_head         = s;
+    const auto n = local(ln_.get_name_id(dst));
+    const auto twin = is_mapped_op(t) && name_[n].tmp ? twin_group_of(dst, t) : kNone;
+    auto& ni = name_[n];
+    stmt_[s].dst = n;
+    stmt_[s].next_def = ni.def_head;
+    ni.def_head = s;
     ++ni.defs;
     stmt_[s].twin = twin;
     ni.twin_group = twin;
@@ -690,8 +682,8 @@ private:
         const auto tt = ln_.get_type(ty);
         if (const auto q = ty.next_sibling(); !q.is_invalid() && N::is_const(ln_.get_type(q))) {
           const auto mode = ln_.get_name(q);
-          ni.latch        = mode.find("latch") != std::string_view::npos;
-          ni.reg          = ni.reg || mode == "reg" || mode.starts_with("reg ");
+          ni.latch = mode.find("latch") != std::string_view::npos;
+          ni.reg = ni.reg || mode == "reg" || mode.starts_with("reg ");
           // A `stage[N]` declaration lands N cycles after its input; a pipe's
           // plain reg is a feedforward stage.
           for (auto c = q.next_sibling(); !c.is_invalid() && timed_; c = c.next_sibling()) {
@@ -700,12 +692,12 @@ private:
           ni.time_src = ni.time_src || (timed_ && pipe_ && ni.reg);
         }
         if (N::is_prim_type_clock_or_reset(tt)) {
-          ni.clock     = true;
+          ni.clock = true;
           ni.clock_net = N::is_prim_type_clock(tt);
-          ni.kind      = Kind::boolean;
-          ni.kind_set  = true;
+          ni.kind = Kind::boolean;
+          ni.kind_set = true;
         } else if (N::is_prim_type_bool(tt) || N::is_prim_type_int(tt)) {
-          ni.kind     = N::is_prim_type_bool(tt) ? Kind::boolean : Kind::integer;
+          ni.kind = N::is_prim_type_bool(tt) ? Kind::boolean : Kind::integer;
           ni.kind_set = true;
         }
       }
@@ -718,8 +710,8 @@ private:
     // may skip are those whose only effect is child 0 (a call or a tuple
     // writes more, a set_mask feeds a partial-write chain by name).
     stmt_[s].droppable = !opaque
-                         && (is_mapped_op(t) || (N::is_store(t) && children == 2) || N::is_red_and(t) || N::is_red_xor(t)
-                             || N::is_popcount(t) || N::is_mod(t) || N::is_concat(t));
+                         && (is_mapped_op(t) || (N::is_store(t) && children == 2) || N::is_red_and(t) || N::is_red_xor(t) || N::is_popcount(t) || N::is_mod(t)
+                             || N::is_concat(t));
     if (is_mapped_op(t)) {
       set_kind_def(ni, result_kind(t, operand_kinds));
     } else if (N::is_store(t) && children == 2) {
@@ -796,8 +788,8 @@ private:
     for (const auto& a : clock_attrs_) {
       if (a.clock_pin || name_[a.target].latch) {
         name_[a.value].clock_net = true;
-        name_[a.value].clock     = true;
-        stmt_[a.stmt].w_seed     = true;
+        name_[a.value].clock = true;
+        stmt_[a.stmt].w_seed = true;
       }
     }
   }
@@ -914,7 +906,7 @@ private:
       }
     }
     std::vector<uint32_t> work;
-    const auto            each_write = [&](uint32_t s, const auto& fn) {
+    const auto each_write = [&](uint32_t s, const auto& fn) {
       if (stmt_[s].dst != kNone) {
         fn(stmt_[s].dst);
       }
@@ -945,17 +937,17 @@ private:
       }
     }
 
-    std::vector<uint8_t>  seen(stmt_.size(), 0);
-    std::vector<uint8_t>  name_seen(name_.size(), 0);
+    std::vector<uint8_t> seen(stmt_.size(), 0);
+    std::vector<uint8_t> name_seen(name_.size(), 0);
     std::vector<uint32_t> links;
     // A copy or slice link keeps its spelling and continues down the value it
     // copies or slices (tolg aliases a copy); any other cell ends the chain and
     // only must not become a slice.
-    const auto            link = [&](uint32_t d) {
+    const auto link = [&](uint32_t d) {
       if (seen[d] != 0) {
         return;
       }
-      seen[d]      = 1;
+      seen[d] = 1;
       const auto t = stmt_[d].ltype;
       if (N::is_store(t) || N::is_get_mask(t) || N::is_sext(t)) {
         shape_.push_back(d);
@@ -977,8 +969,8 @@ private:
         return;
       }
       uint32_t decls = 0;
-      uint32_t vals  = 0;
-      uint32_t val   = kNone;
+      uint32_t vals = 0;
+      uint32_t val = kNone;
       for (auto d = name_[n].def_head; d != kNone; d = stmt_[d].next_def) {
         if (N::is_declare(stmt_[d].ltype)) {
           ++decls;
@@ -1072,16 +1064,14 @@ private:
       }
       if (timed_write) {
         for (auto p = stmt_[s].parent_if; p != kNone && !stmt_[p].if_up; p = stmt_[p].parent_if) {
-          stmt_[p].if_up  = true;
+          stmt_[p].if_up = true;
           stmt_[p].w_seed = true;
         }
       }
     }
   }
 
-  [[nodiscard]] bool is_output(uint32_t n) const {
-    return name_[n].output || (name_[n].base != kNone && name_[name_[n].base].output);
-  }
+  [[nodiscard]] bool is_output(uint32_t n) const { return name_[n].output || (name_[n].base != kNone && name_[name_[n].base].output); }
 
   // Forward from the clock nets, in preorder (a definition precedes its reads
   // outside barriers): a statement that reads one computes a gated or derived
@@ -1096,7 +1086,7 @@ private:
       for (const auto n : reads_of(s)) {
         if (name_[n].clock_net) {
           name_[d].clock_net = true;
-          name_[d].clock     = true;
+          name_[d].clock = true;
           break;
         }
       }
@@ -1112,11 +1102,11 @@ private:
     std::vector<uint32_t> agg_head(name_.size(), kNone);
     std::vector<uint32_t> agg_next(agg_def_.size(), kNone);
     for (uint32_t i = 0; i < agg_def_.size(); ++i) {
-      agg_next[i]                   = agg_head[agg_def_[i].first];
-      agg_head[agg_def_[i].first]   = i;
+      agg_next[i] = agg_head[agg_def_[i].first];
+      agg_head[agg_def_[i].first] = i;
     }
     std::vector<uint32_t> work;
-    const auto            pin = [&](uint32_t s) {
+    const auto pin = [&](uint32_t s) {
       if (stmt_[s].pinned) {
         return;
       }
@@ -1145,37 +1135,37 @@ private:
     }
   }
 
-  const Lnast&                               ln_;
-  Name_table                                 names_;
-  std::vector<Name_info>                     name_;
-  std::vector<Stmt_info>                     stmt_;
-  std::vector<uint32_t>                      reads_;
-  std::vector<uint32_t>                      attributed_;  // targets of a synth.* attr_set
-  absl::flat_hash_map<uint64_t, uint32_t>    twin_ids_;    // twin key -> group
-  std::vector<uint32_t>                      twin_first_;  // per group: its first imported statement
-  std::vector<uint32_t>                      twin_total_;  // per group: live readers of all its statements
-  std::vector<uint32_t>                      scratch_;
-  std::vector<uint32_t>                      agg_reads_;
+  const Lnast& ln_;
+  Name_table names_;
+  std::vector<Name_info> name_;
+  std::vector<Stmt_info> stmt_;
+  std::vector<uint32_t> reads_;
+  std::vector<uint32_t> attributed_;                  // targets of a synth.* attr_set
+  absl::flat_hash_map<uint64_t, uint32_t> twin_ids_;  // twin key -> group
+  std::vector<uint32_t> twin_first_;                  // per group: its first imported statement
+  std::vector<uint32_t> twin_total_;                  // per group: live readers of all its statements
+  std::vector<uint32_t> scratch_;
+  std::vector<uint32_t> agg_reads_;
   std::vector<std::pair<uint32_t, uint32_t>> agg_def_;  // (name, aggregate statement)
   struct Clock_attr {
     uint32_t stmt;
     uint32_t target;
     uint32_t value;
-    bool     clock_pin;
+    bool clock_pin;
   };
-  std::vector<Clock_attr>                    clock_attrs_;
-  std::vector<uint32_t>                      check_targets_;  // the names `@[N]` checks name
-  std::vector<uint32_t>                      shape_;          // cycle-check chain links (time_taint)
-  bool                                       timed_          = false;
-  bool                                       pipe_           = false;
-  uint32_t                                   cur_if_         = kNone;
-  uint32_t                                   agg_            = kNone;
-  uint32_t                                   region_         = 0;
-  uint32_t                                   region_serial_  = 0;
-  uint32_t                                   prologue_last_  = kNone;
-  uint64_t                                   edges_          = 0;
-  uint32_t                                   mapped_         = 0;
-  uint32_t                                   tmp_stores_     = 0;
+  std::vector<Clock_attr> clock_attrs_;
+  std::vector<uint32_t> check_targets_;  // the names `@[N]` checks name
+  std::vector<uint32_t> shape_;          // cycle-check chain links (time_taint)
+  bool timed_ = false;
+  bool pipe_ = false;
+  uint32_t cur_if_ = kNone;
+  uint32_t agg_ = kNone;
+  uint32_t region_ = 0;
+  uint32_t region_serial_ = 0;
+  uint32_t prologue_last_ = kNone;
+  uint64_t edges_ = 0;
+  uint32_t mapped_ = 0;
+  uint32_t tmp_stores_ = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -1184,13 +1174,12 @@ private:
 
 class Tree_rewriter final : public ag::Rewriter {
 public:
-  Tree_rewriter(Prescan& pre, Lnast& ln, const ag::Options& options, std::string unit)
-      : Rewriter(options, std::move(unit)), pre_(pre), ln_(ln) {
+  Tree_rewriter(Prescan& pre, Lnast& ln, const ag::Options& options, std::string unit) : Rewriter(options, std::move(unit)), pre_(pre), ln_(ln) {
     // The allowlist on top of rules_disable / rules_only.
     const auto& allow = allowed_rule_mask();
-    rules_active_     = false;
+    rules_active_ = false;
     for (size_t id = 1; id < enabled_.size(); ++id) {
-      enabled_[id]  = enabled_[id] != 0 && id < allow.size() && allow[id] != 0 ? 1 : 0;
+      enabled_[id] = enabled_[id] != 0 && id < allow.size() && allow[id] != 0 ? 1 : 0;
       rules_active_ = rules_active_ || enabled_[id] != 0;
     }
     // Rules spend from a budget proportional to the input (Rewriter's default 0 runs none).
@@ -1245,25 +1234,25 @@ private:
   // its own spelling.
   struct Holder {
     uint32_t name = kNone;
-    uint32_t gen  = 0;
-    uint32_t seq  = 0;
-    int32_t  id   = 0;
+    uint32_t gen = 0;
+    uint32_t seq = 0;
+    int32_t id = 0;
   };
   struct Undo {
     uint32_t name;
-    Binding  old;
+    Binding old;
   };
   struct Opnd {
-    Lnast_nid   nid;
-    uint32_t    name  = kNone;
-    Class_id    cls   = kNoClass;
+    Lnast_nid nid;
+    uint32_t name = kNone;
+    Class_id cls = kNoClass;
     const Dlop* value = nullptr;  // a fully known numeric const
   };
   struct Spelled {
-    bool        is_ref = false;
-    int32_t     id     = 0;
+    bool is_ref = false;
+    int32_t id = 0;
     std::string text;
-    Kind        kind = Kind::unknown;
+    Kind kind = Kind::unknown;
   };
 
   // ---- name model ----
@@ -1308,7 +1297,7 @@ private:
     if (b.cls == kNoClass) {
       b.cls = eg_.add_leaf();
       ensure(b.cls);
-      holder_[b.cls]  = {n, b.gen, s, id};
+      holder_[b.cls] = {n, b.gen, s, id};
       io_leaf_[b.cls] = pre_.info(n).io_input && b.gen == 0 ? 1 : 0;
       if (io_leaf_[b.cls] && kind_of(n) == Kind::boolean) {
         rt::seed_leaf(eg_, b.cls, 1, true);  // Bool inputs denote 0 or 1 even before bitwidth.
@@ -1377,9 +1366,9 @@ private:
   }
 
   void walk_stmt(const Lnast_nid& nid) {
-    const auto  s  = next_stmt_++;
+    const auto s = next_stmt_++;
     const auto& si = pre_.stmt(s);
-    const auto  t  = si.ltype;
+    const auto t = si.ltype;
     ++st_->stmts;
     if (N::is_stmts(t)) {
       walk_block(nid);  // name-transparent, as tolg's lower_stmts
@@ -1423,7 +1412,7 @@ private:
   }
 
   void walk_if(const Lnast_nid& nid, uint32_t s) {
-    const uint32_t        serial = ++if_serial_;
+    const uint32_t serial = ++if_serial_;
     std::vector<uint32_t> written;
     for (auto c = nid.first_child(); !c.is_invalid(); c = c.next_sibling()) {
       if (!N::is_stmts(ln_.get_type(c))) {
@@ -1491,7 +1480,7 @@ private:
       if (!text.empty()) {
         ln_.set_type(op.nid, N::Lnast_ntype_const);
         ln_.set_name(op.nid, text);
-        op.name  = kNone;
+        op.name = kNone;
         op.value = eg_.value_of(op.cls);
         ++st_->consts;
       }
@@ -1532,13 +1521,13 @@ private:
       return;
     }
     const auto& si = pre_.stmt(s);
-    const auto  n  = nm(ln_.get_name_id(dst));
+    const auto n = nm(ln_.get_name_id(dst));
     if (pre_.time_frozen(s)) {
       kill(n);
       return;
     }
     Opnd op;
-    op.nid      = rhs;
+    op.nid = rhs;
     bool frozen = false;
     if (N::is_ref(ln_.get_type(rhs))) {
       op.name = nm(ln_.get_name_id(rhs));
@@ -1586,11 +1575,11 @@ private:
     const auto& si = pre_.stmt(s);
 
     absl::InlinedVector<Opnd, 4> ops;
-    bool                         frozen = false;
+    bool frozen = false;
     for (auto c = dst.next_sibling(); !c.is_invalid(); c = c.next_sibling()) {
-      Opnd       op;
+      Opnd op;
       const auto ct = ln_.get_type(c);
-      op.nid        = c;
+      op.nid = c;
       if (N::is_ref(ct)) {
         op.name = nm(ln_.get_name_id(c));
         const auto& oi = pre_.info(op.name);
@@ -1609,7 +1598,7 @@ private:
           op.cls = eg_.add_literal(*v);
         } else {
           op.value = v;
-          op.cls   = eg_.add_const(*v);
+          op.cls = eg_.add_const(*v);
         }
         ensure(op.cls);
       } else {
@@ -1640,8 +1629,8 @@ private:
 
     ag::Enode_attrs attrs;
     attrs.has_color = si.region != 0;
-    attrs.color     = static_cast<int32_t>(si.region);
-    const auto imp  = import(t, ops, attrs, pre_.twin_readers(s), pre_.later_twin(s), pre_.chain_inner(s));
+    attrs.color = static_cast<int32_t>(si.region);
+    const auto imp = import(t, ops, attrs, pre_.twin_readers(s), pre_.later_twin(s), pre_.chain_inner(s));
     if (!imp) {
       kill(n);
       return;
@@ -1651,7 +1640,7 @@ private:
     if (first_raw_ == kNoClass) {
       first_raw_ = raw;
     }
-    const auto h        = valid_holder(r);
+    const auto h = valid_holder(r);
     // Still spelled as written: exact only if that spelling is the class.
     set(n, r, r == raw && reads_exact(ops));
     if (si.pinned) {
@@ -1674,11 +1663,11 @@ private:
 
   // The import table: exactly the cells upass.tolg lowers each statement to.
   // Returns (the statement's own class, the class after the rules).
-  std::optional<std::pair<Class_id, Class_id>> import(Ltype t, std::span<const Opnd> o, const ag::Enode_attrs& attrs,
-                                                      uint32_t readers, bool later_twin, bool chain) {
+  std::optional<std::pair<Class_id, Class_id>> import(Ltype t, std::span<const Opnd> o, const ag::Enode_attrs& attrs, uint32_t readers, bool later_twin,
+                                                      bool chain) {
     absl::InlinedVector<ag::Operand, 8> v;
-    Ntype_op                            op = Ntype_op::Invalid;
-    const size_t                        k  = o.size();
+    Ntype_op op = Ntype_op::Invalid;
+    const size_t k = o.size();
     const auto all_bank0 = [&] {
       for (const auto& x : o) {
         v.push_back({0, x.cls});
@@ -1698,9 +1687,9 @@ private:
       if (!in.created) {
         return in.cls;
       }
-      cur_attrs_    = attrs;
+      cur_attrs_ = attrs;
       current_rule_ = rt::kNoRule;
-      depth_        = 0;
+      depth_ = 0;
       return eg_.resolve(rewrite(in.cls, 0));
     };
     const auto int_of = [&](const Opnd& x) -> std::optional<int64_t> {
@@ -1726,11 +1715,11 @@ private:
           v.push_back({i == 0 ? 0U : 1U, o[i].cls});
         }
         break;
-      case N::Lnast_ntype_mult:
+      case N::Lnast_ntype_mult   :
       case N::Lnast_ntype_bit_and:
       case N::Lnast_ntype_log_and:
-      case N::Lnast_ntype_bit_or:
-      case N::Lnast_ntype_log_or:
+      case N::Lnast_ntype_bit_or :
+      case N::Lnast_ntype_log_or :
       case N::Lnast_ntype_bit_xor:
         if (k < 1) {
           return std::nullopt;
@@ -1745,19 +1734,15 @@ private:
         op = Ntype_op::EQ;
         all_bank0();
         break;
-      case N::Lnast_ntype_lt:
-      case N::Lnast_ntype_gt:
+      case N::Lnast_ntype_lt :
+      case N::Lnast_ntype_gt :
       case N::Lnast_ntype_shl:
       case N::Lnast_ntype_sra:
       case N::Lnast_ntype_div:
         if (k != 2) {
           return std::nullopt;
         }
-        op = N::is_lt(t)    ? Ntype_op::LT
-             : N::is_gt(t)  ? Ntype_op::GT
-             : N::is_shl(t) ? Ntype_op::SHL
-             : N::is_sra(t) ? Ntype_op::SRA
-                            : Ntype_op::Div;
+        op = N::is_lt(t) ? Ntype_op::LT : N::is_gt(t) ? Ntype_op::GT : N::is_shl(t) ? Ntype_op::SHL : N::is_sra(t) ? Ntype_op::SRA : Ntype_op::Div;
         v.push_back({0, o[0].cls});
         v.push_back({1, o[1].cls});
         break;
@@ -1769,9 +1754,12 @@ private:
         }
         // lower_negated: Xor(cmp, 1) with the compare a one-bit value.
         const auto iop = N::is_ne(t) ? Ntype_op::EQ : N::is_le(t) ? Ntype_op::GT : Ntype_op::LT;
-        const ag::Operand iops[2] = {{0, o[0].cls}, {iop == Ntype_op::EQ ? 0U : 1U, o[1].cls}};
-        const auto        cmp     = inner(iop, iops);
-        op                        = Ntype_op::Xor;
+        const ag::Operand iops[2] = {
+            {                            0, o[0].cls},
+            {iop == Ntype_op::EQ ? 0U : 1U, o[1].cls}
+        };
+        const auto cmp = inner(iop, iops);
+        op = Ntype_op::Xor;
         v.push_back({0, cmp});
         v.push_back({0, konst(1)});
         break;
@@ -1794,9 +1782,11 @@ private:
           if (!bits || *bits <= 0 || *bits > std::numeric_limits<int>::max()) {
             return std::nullopt;
           }
-          const ag::Operand nops[1] = {{0, o[0].cls}};
-          const auto        notx    = inner(Ntype_op::Not, nops);
-          op                        = Ntype_op::Get_mask;
+          const ag::Operand nops[1] = {
+              {0, o[0].cls}
+          };
+          const auto notx = inner(Ntype_op::Not, nops);
+          op = Ntype_op::Get_mask;
           v.push_back({0, notx});
           v.push_back({2, konst(0)});
           v.push_back({3, o[1].cls});
@@ -1854,10 +1844,10 @@ private:
     Class_id r = top.cls;
     if (top.created) {
       chain_inner_[top.raw] = chain ? 1 : 0;
-      cur_attrs_            = attrs;
-      current_rule_         = rt::kNoRule;
-      depth_                = 0;
-      r                     = rewrite(top.cls, 0);
+      cur_attrs_ = attrs;
+      current_rule_ = rt::kNoRule;
+      depth_ = 0;
+      r = rewrite(top.cls, 0);
     }
     return std::pair{top.raw, eg_.resolve(r)};
   }
@@ -1884,8 +1874,8 @@ private:
       return false;
     }
     out.is_ref = true;
-    out.id     = holder_[c].id;
-    out.kind   = kind_of(h);
+    out.id = holder_[c].id;
+    out.kind = kind_of(h);
     return true;
   }
 
@@ -1903,12 +1893,12 @@ private:
       ++st_->refused_spell;
       return false;
     }
-    const auto ops   = eg_.operands(*en);
+    const auto ops = eg_.operands(*en);
     const auto k_dst = kind_of(n);
-    Ltype      lt    = N::Lnast_ntype_invalid;
+    Ltype lt = N::Lnast_ntype_invalid;
     absl::InlinedVector<Spelled, 4> out;
 
-    const auto int_ctx  = [&](Class_id c, Spelled& sp) { return spell_operand(c, Kind::integer, reads, sp); };
+    const auto int_ctx = [&](Class_id c, Spelled& sp) { return spell_operand(c, Kind::integer, reads, sp); };
     const auto konst_is = [&](Class_id c, int64_t val) {
       const auto* kv = eg_.cls(c).kind == ag::Egraph::Kind::konst ? eg_.value_of(c) : nullptr;
       return kv != nullptr && kv->is_just_i64() && kv->to_just_i64() == val;
@@ -1959,8 +1949,8 @@ private:
     // ne/le/ge: the negation of a compare (Xor(cmp, 1) or EQ(cmp, 0)).
     const auto negated = [&](Class_id cmp_cls) -> bool {
       const auto* cmp = eg_.enode_of(cmp_cls);
-      Class_id    a   = kNoClass;
-      Class_id    b   = kNoClass;
+      Class_id a = kNoClass;
+      Class_id b = kNoClass;
       if (cmp == nullptr || !compare_pair(*cmp, a, b)) {
         return false;
       }
@@ -1995,10 +1985,10 @@ private:
           lt = N::Lnast_ntype_minus;
           ok = int_ctx(as[0], a) && int_ctx(bs[0], b);
         } else if (as.empty() && bs.size() == 1) {
-          lt     = N::Lnast_ntype_minus;
+          lt = N::Lnast_ntype_minus;
           a.text = "0";
           a.kind = Kind::integer;
-          ok     = int_ctx(bs[0], b);
+          ok = int_ctx(bs[0], b);
         }
         if (ok) {
           out.push_back(std::move(a));
@@ -2007,9 +1997,9 @@ private:
         break;
       }
       case Ntype_op::Mult:
-      case Ntype_op::And:
-      case Ntype_op::Or:
-      case Ntype_op::Xor: {
+      case Ntype_op::And :
+      case Ntype_op::Or  :
+      case Ntype_op::Xor : {
         if (en->op == Ntype_op::Xor && ops.size() == 2 && (konst_is(ops[0].cls, 1) || konst_is(ops[1].cls, 1))) {
           if (negated(konst_is(ops[1].cls, 1) ? ops[0].cls : ops[1].cls)) {
             ok = true;
@@ -2018,8 +2008,8 @@ private:
           out.clear();
         }
         const bool bitwise = en->op != Ntype_op::Mult;
-        const Kind ctx     = bitwise && k_dst != Kind::unknown ? k_dst : Kind::integer;
-        ok                 = true;
+        const Kind ctx = bitwise && k_dst != Kind::unknown ? k_dst : Kind::integer;
+        ok = true;
         // Pin order is what tolg, the LGraph passes and the ABC AIG walk see (the
         // e-node keeps a commutative bank sorted by class, which perturbed
         // ibex's critical path and its simulator kernel order). The same
@@ -2030,7 +2020,7 @@ private:
         // here the holder's statement, inputs first in port order -- newest
         // first for And/Or, oldest first for Xor/Mult, constants last.
         absl::InlinedVector<ag::Operand, 8> ordered(ops.begin(), ops.end());
-        absl::InlinedVector<uint64_t, 8>                                rank(ordered.size(), 0);
+        absl::InlinedVector<uint64_t, 8> rank(ordered.size(), 0);
         absl::flat_hash_map<Class_id, absl::InlinedVector<uint32_t, 2>> read_pos;  // a class read twice keeps both slots
         for (uint32_t j = static_cast<uint32_t>(reads.size()); j-- > 0;) {
           if (reads[j].cls != kNoClass) {
@@ -2054,12 +2044,12 @@ private:
               rank[i] = ~uint64_t{0};
               continue;
             }
-            const uint32_t h       = c < holder_.size() ? holder_[c].name : kNone;
+            const uint32_t h = c < holder_.size() ? holder_[c].name : kNone;
             // created: an input pin first (by port), then a holder by its statement
             const uint64_t created = h != kNone && io_leaf_[c] != 0 ? pre_.info(h).io_pos
                                      : h != kNone                   ? (uint64_t{1} << 32) | holder_[c].seq
                                                                     : (uint64_t{1} << 33) - 1;
-            rank[i]                = newest_first ? ((uint64_t{1} << 34) - 1 - created) : created;
+            rank[i] = newest_first ? ((uint64_t{1} << 34) - 1 - created) : created;
           }
         }
         absl::InlinedVector<size_t, 8> perm(ordered.size());
@@ -2118,8 +2108,7 @@ private:
         }
         lt = N::Lnast_ntype_eq;
         // Commutative: the constant goes last, as the front ends spell it.
-        ok = eg_.cls(ops[0].cls).kind == ag::Egraph::Kind::konst ? spell_compare(ops[1].cls, ops[0].cls)
-                                                                 : spell_compare(ops[0].cls, ops[1].cls);
+        ok = eg_.cls(ops[0].cls).kind == ag::Egraph::Kind::konst ? spell_compare(ops[1].cls, ops[0].cls) : spell_compare(ops[0].cls, ops[1].cls);
         break;
       }
       case Ntype_op::LT:
@@ -2154,8 +2143,7 @@ private:
         }
         const auto* lo = eg_.cls(ops[1].cls).kind == ag::Egraph::Kind::konst ? eg_.value_of(ops[1].cls) : nullptr;
         const auto* hi = eg_.cls(ops[2].cls).kind == ag::Egraph::Kind::konst ? eg_.value_of(ops[2].cls) : nullptr;
-        if (lo == nullptr || hi == nullptr || !lo->is_just_i64() || !hi->is_just_i64() || lo->to_just_i64() < 0
-            || hi->to_just_i64() <= lo->to_just_i64()) {
+        if (lo == nullptr || hi == nullptr || !lo->is_just_i64() || !hi->is_just_i64() || lo->to_just_i64() < 0 || hi->to_just_i64() <= lo->to_just_i64()) {
           break;
         }
         Spelled v;
@@ -2211,9 +2199,9 @@ private:
     for (const auto& sp : out) {
       kinds.push_back(sp.kind);
     }
-    const Kind k_new   = result_kind(lt, kinds);
-    const bool int_new = N::is_plus(lt) || N::is_minus(lt) || N::is_mult(lt) || N::is_div(lt) || N::is_shl(lt) || N::is_sra(lt)
-                         || N::is_get_mask(lt) || N::is_sext(lt) || N::is_red_or(lt);
+    const Kind k_new = result_kind(lt, kinds);
+    const bool int_new = N::is_plus(lt) || N::is_minus(lt) || N::is_mult(lt) || N::is_div(lt) || N::is_shl(lt) || N::is_sra(lt) || N::is_get_mask(lt)
+                         || N::is_sext(lt) || N::is_red_or(lt);
     const bool kind_ok = (k_new == k_dst && k_new != Kind::unknown) || (k_new == Kind::unknown && k_dst == Kind::unknown && lt == t);
     const bool no_bool_in_int = !int_new || std::ranges::none_of(kinds, [](Kind k) { return k == Kind::boolean; });
     if (!kind_ok || !no_bool_in_int) {
@@ -2237,7 +2225,7 @@ private:
       // The rules took a detour back to the same statement (ne -> Xor(EQ, 1) ->
       // EQ(EQ, 0) -> ne): leave it untouched.
       bool same = true;
-      auto c    = nid.first_child().next_sibling();
+      auto c = nid.first_child().next_sibling();
       for (size_t i = 0; i < out.size() && same; ++i, c = c.next_sibling()) {
         const auto ct = ln_.get_type(c);
         same = out[i].is_ref ? N::is_ref(ct) && ln_.get_name_id(c) == out[i].id : N::is_const(ct) && ln_.get_name(c) == out[i].text;
@@ -2248,7 +2236,7 @@ private:
     }
 
     ln_.set_type(nid, lt);
-    auto   c = nid.first_child().next_sibling();
+    auto c = nid.first_child().next_sibling();
     size_t i = 0;
     for (; i < out.size() && !c.is_invalid(); ++i, c = c.next_sibling()) {
       write_leaf(c, out[i]);
@@ -2296,29 +2284,29 @@ private:
     }
   }
 
-  Prescan&               pre_;
-  Lnast&                 ln_;
+  Prescan& pre_;
+  Lnast& ln_;
   Staging_rewrite_stats* st_ = nullptr;
-  std::vector<Binding>   cur_;      // per name
-  std::vector<uint32_t>  written_;  // per name: the walk_if serial that last listed it
-  std::vector<uint8_t>   retired_;  // per name: written in an if and never mentioned past it
-  std::vector<Holder>    holder_;   // per class
-  std::vector<uint8_t>   io_leaf_;  // per class: the unwritten value of a scalar input port
-  std::vector<Undo>      undo_;
-  uint32_t               gen_           = 0;
-  uint32_t               next_stmt_     = 0;
-  uint32_t               min_valid_seq_ = 0;
-  uint32_t               if_serial_     = 0;
-  Class_id               first_raw_     = kNoClass;
+  std::vector<Binding> cur_;       // per name
+  std::vector<uint32_t> written_;  // per name: the walk_if serial that last listed it
+  std::vector<uint8_t> retired_;   // per name: written in an if and never mentioned past it
+  std::vector<Holder> holder_;     // per class
+  std::vector<uint8_t> io_leaf_;   // per class: the unwritten value of a scalar input port
+  std::vector<Undo> undo_;
+  uint32_t gen_ = 0;
+  uint32_t next_stmt_ = 0;
+  uint32_t min_valid_seq_ = 0;
+  uint32_t if_serial_ = 0;
+  Class_id first_raw_ = kNoClass;
 };
 
 ag::Options tree_options() {
   ag::Options o;
   o.rules_disable = livehd::fold_rules_disable();
   o.rewrite_depth = 5;
-  o.edge_budget   = 32;
-  o.choices       = false;
-  o.guard_scope   = false;
+  o.edge_budget = 32;
+  o.choices = false;
+  o.guard_scope = false;
   return o;
 }
 
@@ -2326,8 +2314,8 @@ ag::Options tree_options() {
 
 Staging_rewrite_stats rewrite_staging(const Staging_rewrite_ctx& ctx) {
   Staging_rewrite_stats st;
-  const auto            t0 = std::chrono::steady_clock::now();
-  Prescan               pre(ctx.staging, ctx.io, ctx.timed, ctx.pipe);
+  const auto t0 = std::chrono::steady_clock::now();
+  Prescan pre(ctx.staging, ctx.io, ctx.timed, ctx.pipe);
   if (pre.worth_walking()) {
     Tree_rewriter rw(pre, ctx.staging, tree_options(), std::string(ctx.unit));
     rw.run(st);
@@ -2341,20 +2329,8 @@ void report(const Staging_rewrite_stats& total) {
   std::print(
       "[upass.aeg] units={} stmts={} imported={} forwarded={} renamed={} consts={} respelled={} "
       "refused{{arity={},sum={},kind={},class={},spell={}}} budget_hit={} ms={:.1f}\n",
-      total.units,
-      total.stmts,
-      total.imported,
-      total.forwarded,
-      total.renamed,
-      total.consts,
-      total.respelled,
-      total.refused_arity,
-      total.refused_sum,
-      total.refused_kind,
-      total.refused_class,
-      total.refused_spell,
-      total.budget_hit,
-      static_cast<double>(total.ns) / 1e6);
+      total.units, total.stmts, total.imported, total.forwarded, total.renamed, total.consts, total.respelled, total.refused_arity, total.refused_sum,
+      total.refused_kind, total.refused_class, total.refused_spell, total.budget_hit, static_cast<double>(total.ns) / 1e6);
   std::fflush(stdout);
   if (!livehd::diag::stat_enabled("pass.upass")) {
     return;
@@ -2379,9 +2355,9 @@ void report(const Staging_rewrite_stats& total) {
 }
 
 std::string import_view(Lnast& ln, const Lnast_tree_io& io) {
-  Prescan     pre(ln, io);
-  auto        opt = tree_options();
-  opt.rules_off   = true;
+  Prescan pre(ln, io);
+  auto opt = tree_options();
+  opt.rules_off = true;
   Tree_rewriter rw(pre, ln, opt, "import_view");
   Staging_rewrite_stats st;
   rw.run(st);
@@ -2389,21 +2365,21 @@ std::string import_view(Lnast& ln, const Lnast_tree_io& io) {
 }
 
 Prescan_report prescan_report(const Lnast& ln, const Lnast_tree_io& io) {
-  Prescan        pre(ln, io);
+  Prescan pre(ln, io);
   Prescan_report out;
   for (uint32_t n = 0; n < pre.num_names(); ++n) {
-    const auto& i                                     = pre.info(n);
+    const auto& i = pre.info(n);
     out.names[std::string(ln.resolve_name(pre.name_id(n)))] = {i.reads, i.defs, pre.kind(n), i.tmp, i.state, i.special, i.clock};
   }
   for (uint32_t s = 0; s < pre.num_stmts(); ++s) {
     const auto& si = pre.stmt(s);
     Prescan_report::Stmt st;
-    st.dst         = si.dst == kNone ? std::string{} : std::string(ln.resolve_name(pre.name_id(si.dst)));
-    st.op          = std::string(Lnast_ntype::to_sv(si.ltype));
-    st.pinned      = si.pinned;
-    st.w_seed      = si.w_seed;
+    st.dst = si.dst == kNone ? std::string{} : std::string(ln.resolve_name(pre.name_id(si.dst)));
+    st.op = std::string(Lnast_ntype::to_sv(si.ltype));
+    st.pinned = si.pinned;
+    st.w_seed = si.w_seed;
     st.chain_inner = pre.chain_inner(s);
-    st.dead        = si.dead;
+    st.dead = si.dead;
     out.stmts.push_back(std::move(st));
   }
   out.prologue_last = pre.prologue_last() == kNone ? -1 : static_cast<int64_t>(pre.prologue_last());

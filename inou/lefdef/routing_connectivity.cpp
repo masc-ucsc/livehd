@@ -20,15 +20,13 @@ Route_components::Route_components(const Floorplan& fp) : frame_(&fp), data_(fp.
     }
   }
 }
-bool Route_components::matches(const Floorplan& fp) const {
-  return frame_ == &fp && data_ == fp.components.data() && size_ == fp.components.size();
-}
+bool Route_components::matches(const Floorplan& fp) const { return frame_ == &fp && data_ == fp.components.data() && size_ == fp.components.size(); }
 bool Route_components::needs_route(const Technology& tech, const Net& net) const {
   if (net.connections.size() != 1) {
     return net.connections.size() > 1;
   }
   const auto& endpoint = net.connections.front();
-  const auto  cell     = find(endpoint.instance);
+  const auto cell = find(endpoint.instance);
   if (endpoint.instance == "PIN" || cell == end()) {
     return false;
   }
@@ -41,19 +39,18 @@ bool Route_components::needs_route(const Technology& tech, const Net& net) const
   return pin != master->second.pins.end() && pin->second.access_count() > 1;
 }
 namespace {
-Route_connectivity check_connectivity(const Technology& tech, const Floorplan& fp, const Net& net,
-                                      const Route_components* components, const Route_width_rules* trial_rules,
-                                      std::span<const Shape> fixed_metal, std::span<const std::vector<Shape>> physical_pin_unions,
-                                      bool require_route_pair) {
+Route_connectivity check_connectivity(const Technology& tech, const Floorplan& fp, const Net& net, const Route_components* components,
+                                      const Route_width_rules* trial_rules, std::span<const Shape> fixed_metal,
+                                      std::span<const std::vector<Shape>> physical_pin_unions, bool require_route_pair) {
   Route_connectivity out;
   try {
     if (require_route_pair && (net.connections.empty() || net.wires.empty())) {
       throw std::runtime_error("missing endpoints or route");
     }
-    Routing_occupancy   index(fp.dbu);
-    Index_union_find    graph;
+    Routing_occupancy index(fp.dbu);
+    Index_union_find graph;
     std::vector<size_t> nodes;
-    const auto          append = [&](const Shape& s) {
+    const auto append = [&](const Shape& s) {
       const auto node = graph.add();
       if (tech.layers.contains(s.layer)) {
         for (auto id : index.query(s.layer, s.rect, 0)) {
@@ -128,7 +125,7 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
         throw std::runtime_error("empty endpoint pin");
       }
       const auto pin_node = graph.add();
-      bool       metal    = false;
+      bool metal = false;
       for (const auto& s : shapes) {
         // A cut inside a pin (ASAP7 XOR/XNOR/ICG: a V1 joining the pin's M1 and M2 parts) is internal to the cell:
         // the pin is one node already, so the cut adds nothing a route can land on.
@@ -163,15 +160,14 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
         if (!terminal || terminal->status == Status::UNPLACED) {
           throw std::runtime_error("missing or unplaced terminal endpoint");
         }
-        append_pin(terminal->shapes,
-                   [&](const Rect& r) { return orient_rect(r, 0, 0, terminal->orientation).translated(terminal->x, terminal->y); });
+        append_pin(terminal->shapes, [&](const Rect& r) { return orient_rect(r, 0, 0, terminal->orientation).translated(terminal->x, terminal->y); });
         continue;
       }
       const auto found = components->find(endpoint.instance);
       if (found == components->end()) {
         throw std::runtime_error("unsupported non-cell endpoint");
       }
-      const auto& cell   = *found->second;
+      const auto& cell = *found->second;
       const auto& master = tech.macros.at(cell.macro);
       if (master.virtual_proxy || cell.place.status == Status::UNPLACED) {
         throw std::runtime_error("unphysical endpoint");
@@ -201,20 +197,18 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
 }
 }  // namespace
 
-Route_connectivity check_route_connectivity(const Technology& tech, const Floorplan& fp, const Net& net,
-                                            const Route_components* components, const Route_width_rules* trial_rules) {
+Route_connectivity check_route_connectivity(const Technology& tech, const Floorplan& fp, const Net& net, const Route_components* components,
+                                            const Route_width_rules* trial_rules) {
   return check_connectivity(tech, fp, net, components, trial_rules, {}, {}, true);
 }
 
 Route_connectivity check_conductor_connectivity(const Technology& tech, const Floorplan& fp, std::span<const Route_path> paths,
-                                                std::span<const Shape>              fixed_metal,
-                                                std::span<const std::vector<Shape>> physical_pin_unions,
-                                                const Route_width_rules*            trial_rules) {
+                                                std::span<const Shape> fixed_metal, std::span<const std::vector<Shape>> physical_pin_unions,
+                                                const Route_width_rules* trial_rules) {
   Net conductors;
   if (!paths.empty()) {
     conductors.wires.push_back({
-        "ROUTED",
-        {paths.begin(), paths.end()}
+        "ROUTED", {paths.begin(), paths.end()}
     });
   }
   return check_connectivity(tech, fp, conductors, nullptr, trial_rules, fixed_metal, physical_pin_unions, false);

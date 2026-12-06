@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Low-lane narrowing (Cprop::low_lane). A value whose low k bits are a known
 // small part is spelled, width-free, as
@@ -23,8 +23,8 @@
 
 namespace {
 namespace gu = livehd::graph_util;
-using Pin    = hhds::Pin_class;
-using Node   = hhds::Node_class;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
 
 constexpr int kMaxLane = 1 << 20;
 
@@ -68,10 +68,10 @@ bool fits(const Pin& l, int k) {
 // value = H*2^k + L, 0 <= L < 2^k. `h` is H, or (h_sra) the x whose Sra by k
 // is H. An invalid `l` is L = 0.
 struct Form {
-  int  k = 0;
-  Pin  h;
+  int k = 0;
+  Pin h;
   bool h_sra = false;
-  Pin  l;
+  Pin l;
 };
 
 // The `-2^k` of And(x, -2^k), or 0.
@@ -88,10 +88,10 @@ std::optional<Form> shift_form(const Pin& p) {
   if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p) || p.get_port_id() != 0) {
     return std::nullopt;
   }
-  const auto n  = p.get_master_node();
+  const auto n = p.get_master_node();
   const auto op = gu::type_op_of(n);
   if (op == Ntype_op::SHL) {
-    const int  k = const_amount(driver(n, 1));
+    const int k = const_amount(driver(n, 1));
     const auto x = driver(n, 0);
     if (k > 0 && !x.is_invalid()) {
       return Form{k, x, false, {}};
@@ -106,7 +106,7 @@ std::optional<Form> shift_form(const Pin& p) {
     if (ops.size() == 2) {
       for (int i = 0; i < 2; ++i) {
         const auto c = known_const(ops[i]);
-        const int  k = c ? neg_mask_k(*c) : 0;
+        const int k = c ? neg_mask_k(*c) : 0;
         if (k > 0 && !ops[1 - i].is_const()) {
           return Form{k, ops[1 - i], true, {}};
         }
@@ -124,7 +124,7 @@ std::optional<Form> form_of(const Pin& p) {
   if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p) || p.get_port_id() != 0) {
     return std::nullopt;
   }
-  const auto n  = p.get_master_node();
+  const auto n = p.get_master_node();
   const auto op = gu::type_op_of(n);
   if (op == Ntype_op::Or) {
     std::vector<Pin> ops;
@@ -158,16 +158,16 @@ struct Part {
   // Exactly one of hc/h: a constant H or the pin that is (or, with h_sra, is
   // Sra by h_shift of) H. `h_shl` > 0 means H = Shl(that, h_shl).
   std::optional<Dlop> hc;
-  Pin                 h;
-  int                 h_sra = 0;
-  int                 h_shl = 0;
+  Pin h;
+  int h_sra = 0;
+  int h_shl = 0;
   // Exactly one of lc/l: a constant L (0 = none) or the pin of L. `l_mask`
   // means L = Get_mask(l, [0, k)).
   std::optional<Dlop> lc;
-  Pin                 l;
-  bool                l_mask    = false;
-  bool                arbitrary = false;  // neither a constant nor a low-lane form
-  bool                form      = false;  // a (non-constant) low-lane form
+  Pin l;
+  bool l_mask = false;
+  bool arbitrary = false;  // neither a constant nor a low-lane form
+  bool form = false;       // a (non-constant) low-lane form
 };
 
 Part split(const Pin& p, int k) {
@@ -178,8 +178,8 @@ Part split(const Pin& p, int k) {
     return part;
   }
   if (const auto f = form_of(p); f && (f->k == k || (f->k > k && f->l.is_invalid()))) {
-    part.form  = true;
-    part.h     = f->h;
+    part.form = true;
+    part.h = f->h;
     part.h_sra = f->h_sra ? f->k : 0;
     part.h_shl = f->k - k;
     if (f->l.is_invalid()) {
@@ -192,10 +192,10 @@ Part split(const Pin& p, int k) {
     return part;
   }
   part.arbitrary = true;
-  part.h         = p;
-  part.h_sra     = k;
-  part.l         = p;
-  part.l_mask    = true;
+  part.h = p;
+  part.h_sra = k;
+  part.l = p;
+  part.l_mask = true;
   return part;
 }
 
@@ -263,8 +263,8 @@ public:
   const std::vector<Node>& made() const { return made_; }
 
 private:
-  hhds::Graph&      g_;
-  Node              origin_;
+  hhds::Graph& g_;
+  Node origin_;
   std::vector<Node> made_;
 };
 
@@ -321,12 +321,12 @@ bool Cprop::low_lane(hhds::Node_class& node) {
   }
 
   Low_lane_builder b{*current_graph, node};
-  Pin              result;
+  Pin result;
 
   // The common k: the smallest k of a non-constant low-lane operand (data
   // operands only; a Mux selector is not one).
   const size_t first = op == Ntype_op::Mux ? 1 : 0;
-  int          k     = 0;
+  int k = 0;
   for (size_t i = first; i < ops.size(); ++i) {
     if (const auto f = form_of(ops[i].second)) {
       k = k == 0 ? f->k : std::min(k, f->k);
@@ -352,15 +352,15 @@ bool Cprop::low_lane(hhds::Node_class& node) {
     if (k == 0 || ops.size() < 2) {
       return false;
     }
-    auto parts   = parts_at(k);
+    auto parts = parts_at(k);
     // Low parts: at most one runtime L, added (never subtracted); constants
     // fold into one value whose carry moves into the H sum.
-    Dlop cl      = *Dlop::create_integer(0);
-    int  runtime = -1;
-    int  n_arbit = 0;
+    Dlop cl = *Dlop::create_integer(0);
+    int runtime = -1;
+    int n_arbit = 0;
     for (size_t i = 0; i < parts.size(); ++i) {
-      const bool minus  = Ntype::sink_bank(op, ops[i].first) == 1;
-      n_arbit          += parts[i].arbitrary ? 1 : 0;
+      const bool minus = Ntype::sink_bank(op, ops[i].first) == 1;
+      n_arbit += parts[i].arbitrary ? 1 : 0;
       if (parts[i].lc) {
         cl = minus ? *cl.sub_op(*parts[i].lc) : *cl.add_op(*parts[i].lc);
       } else if (runtime >= 0 || minus) {
@@ -394,25 +394,25 @@ bool Cprop::low_lane(hhds::Node_class& node) {
         gu::setup_sink_by_name(sum, "as").connect_driver(b.constant(carry));
       }
       const auto rest = *cl.and_op(*Dlop::get_mask_value(k));
-      low             = rest.is_known_zero() ? Pin{} : b.constant(rest);
+      low = rest.is_known_zero() ? Pin{} : b.constant(rest);
     }
     result = b.join(sum.create_driver_pin(0), k, low);
   } else if (op == Ntype_op::Mult) {
     // Each operand contributes its own trailing zeros: product of the H
     // parts, shifted by the total.
-    int              total = 0;
-    bool             any   = false;
+    int total = 0;
+    bool any = false;
     std::vector<Pin> hs;
     for (const auto& [pid, p] : ops) {
       if (const auto c = known_const(p)) {
         if (c->is_known_zero()) {
           return false;
         }
-        const int tz  = c->get_trailing_zeroes();
-        total        += tz;
+        const int tz = c->get_trailing_zeroes();
+        total += tz;
         hs.push_back(b.constant(*c->sra_op(*Dlop::create_integer(tz))));
       } else if (const auto f = form_of(p); f && f->l.is_invalid()) {
-        any    = true;
+        any = true;
         total += f->k;
         hs.push_back(b.shift(Ntype_op::SRA, f->h, f->h_sra ? f->k : 0));
       } else {
@@ -445,18 +445,18 @@ bool Cprop::low_lane(hhds::Node_class& node) {
     if (k == 0) {
       return false;
     }
-    auto      parts   = parts_at(k);
+    auto parts = parts_at(k);
     // Or merges two or more low-lane operands (an Or of one form and a small
     // value IS the form); Xor also takes one arbitrary operand.
-    const int forms   = count(parts, [](const Part& p) { return p.form; });
-    const int arbit   = count(parts, [](const Part& p) { return p.arbitrary; });
+    const int forms = count(parts, [](const Part& p) { return p.form; });
+    const int arbit = count(parts, [](const Part& p) { return p.arbitrary; });
     const int runtime = count(parts, [](const Part& p) { return !p.lc; });
     if (op == Ntype_op::Or ? (forms < 2 || arbit > 0) : (arbit > 1 || runtime > 1)) {
       return false;
     }
-    Dlop             cl = *Dlop::create_integer(0);
+    Dlop cl = *Dlop::create_integer(0);
     std::vector<Pin> ls;
-    auto             n = b.make(op);
+    auto n = b.make(op);
     for (const auto& p : parts) {
       gu::setup_sink_by_name(n, "as").connect_driver(b.h_of(p));
       if (p.lc) {
@@ -506,7 +506,7 @@ bool Cprop::low_lane(hhds::Node_class& node) {
       gu::setup_sink_pid(n, ops[i + 1].first).connect_driver(b.h_of(parts[i]));
       const auto& a = parts[i];
       const auto& z = parts[0];
-      same_low      = same_low && (a.lc && z.lc ? a.lc->is_known_eq(*z.lc) : (!a.lc && !z.lc && a.l == z.l));
+      same_low = same_low && (a.lc && z.lc ? a.lc->is_known_eq(*z.lc) : (!a.lc && !z.lc && a.l == z.l));
     }
     Pin low;
     if (same_low) {
@@ -530,8 +530,8 @@ bool Cprop::low_lane(hhds::Node_class& node) {
     if (op != Ntype_op::EQ && (ops[0].first != 0 || ops[1].first != 1)) {
       return false;
     }
-    auto       parts     = parts_at(k);
-    const int  arbit     = count(parts, [](const Part& p) { return p.arbitrary; });
+    auto parts = parts_at(k);
+    const int arbit = count(parts, [](const Part& p) { return p.arbitrary; });
     const bool const_low = parts[0].lc && parts[1].lc;
     if (arbit > (op == Ntype_op::EQ ? 1 : 0) || (op != Ntype_op::EQ && !(const_low && parts[0].lc->is_known_eq(*parts[1].lc)))) {
       return false;
@@ -560,7 +560,7 @@ bool Cprop::low_lane(hhds::Node_class& node) {
     if (!f) {
       return false;
     }
-    const int  fk = f->k;
+    const int fk = f->k;
     const auto hb = [&]() { return b.shift(Ntype_op::SRA, f->h, f->h_sra ? fk : 0); };
     if (op == Ntype_op::SRA) {
       // floor((H*2^k + L) / 2^j): the low part only survives below k.
@@ -601,12 +601,12 @@ bool Cprop::low_lane(hhds::Node_class& node) {
       auto n = b.make(Ntype_op::Not);
       gu::setup_sink_by_name(n, "a").connect_driver(hb());
       const auto ones = *Dlop::get_mask_value(fk);
-      Pin        low;
+      Pin low;
       if (f->l.is_invalid()) {
         low = b.constant(ones);
       } else if (const auto lc = known_const(f->l)) {
         const auto v = *lc->xor_op(ones);
-        low          = v.is_known_zero() ? Pin{} : b.constant(v);
+        low = v.is_known_zero() ? Pin{} : b.constant(v);
       } else {
         auto x = b.make(Ntype_op::Xor);
         gu::setup_sink_by_name(x, "as").connect_driver(f->l);
@@ -622,7 +622,7 @@ bool Cprop::low_lane(hhds::Node_class& node) {
   if (result.is_invalid()) {
     return false;
   }
-  const auto out  = node.get_driver_pin(0);
+  const auto out = node.get_driver_pin(0);
   const auto name = std::string{gu::pin_name_of(out)};
   if (!collapse_forward_for_pin(node, result)) {
     for (auto n : b.made()) {

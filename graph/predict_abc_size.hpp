@@ -71,11 +71,11 @@ namespace predict_detail {
 // is eager and scans the node's whole edge slot list, so a caller that asked
 // three separate questions would scan three times.
 struct Fanin_shape {
-  uint64_t terms      = 0;  // drivers on the value sinks (multi-driver folds)
-  uint64_t arms       = 0;  // Mux/Hotmux value inputs, including an explicit default
-  uint64_t widest     = 0;  // widest driver width across all sinks
-  bool     has_enable = false;
-  bool     has_reset  = false;
+  uint64_t terms = 0;   // drivers on the value sinks (multi-driver folds)
+  uint64_t arms = 0;    // Mux/Hotmux value inputs, including an explicit default
+  uint64_t widest = 0;  // widest driver width across all sinks
+  bool has_enable = false;
+  bool has_reset = false;
 };
 
 // The `enable` / `reset_pin` sink pids of the register cells. Spelled out
@@ -86,7 +86,7 @@ struct Fanin_shape {
 // construction (cell.cpp); an Fflop has no enable and keeps reset_pin at 7.
 struct Ctrl_pids {
   hhds::Port_id enable = hhds::Port_invalid;
-  hhds::Port_id reset  = hhds::Port_invalid;
+  hhds::Port_id reset = hhds::Port_invalid;
 };
 
 [[nodiscard]] inline Ctrl_pids ctrl_pids(Ntype_op op) {
@@ -102,9 +102,9 @@ struct Ctrl_pids {
 
 [[nodiscard]] inline Fanin_shape fanin_shape(const hhds::Node_class& node, Ntype_op op) {
   Fanin_shape sh;
-  const auto  ctrl   = ctrl_pids(op);
-  const auto  en_pid = ctrl.enable;
-  const auto  rp_pid = ctrl.reset;
+  const auto ctrl = ctrl_pids(op);
+  const auto en_pid = ctrl.enable;
+  const auto rp_pid = ctrl.reset;
   for (auto e_sink : node.inp_sorted_pins()) {
     for (auto e_drv : e_sink.get_driver_pins()) {
       // Bank, not raw pid: a commutative cell now spends one pid per operand
@@ -141,7 +141,7 @@ struct Ctrl_pids {
 // by accumulating the running product width. Operand widths, NOT out_width^2 --
 // that is the ge_weight approximation this table exists to replace.
 [[nodiscard]] inline uint64_t mult_score(const hhds::Node_class& node) {
-  uint64_t acc   = 0;  // width of the running product
+  uint64_t acc = 0;  // width of the running product
   uint64_t total = 0;
   for (auto e_sink : node.inp_sorted_pins()) {
     for (auto e_drv : e_sink.get_driver_pins()) {
@@ -151,7 +151,7 @@ struct Ctrl_pids {
         continue;
       }
       total = sat_add(total, sat_mul(9, sat_mul(acc, w)));
-      acc   = sat_add(acc, w);
+      acc = sat_add(acc, w);
     }
   }
   return total;
@@ -196,8 +196,7 @@ struct Ctrl_pids {
 
     case Ntype_op::Div: return division_aig_count(node);
 
-    case Ntype_op::Rem:
-      return rem_is_power_of_two_mask(node) ? atleast1(ge_detail::out_width(node)) : division_aig_count(node);
+    case Ntype_op::Rem: return rem_is_power_of_two_mask(node) ? atleast1(ge_detail::out_width(node)) : division_aig_count(node);
 
     // ---- selections: constant endpoints are wiring; runtime endpoints need logic --
     case Ntype_op::Get_mask:
@@ -276,8 +275,8 @@ struct Ctrl_pids {
     // element is still 0 AIG; the two folded muxes are ~3 AIG nodes per bit each.
     case Ntype_op::Flop :
     case Ntype_op::Fflop: {
-      const auto sh   = fanin_shape(node, op);
-      uint64_t   bits = atleast1(ge_detail::out_width(node));
+      const auto sh = fanin_shape(node, op);
+      uint64_t bits = atleast1(ge_detail::out_width(node));
       if (op == Ntype_op::Flop) {
         if (auto pm = get_driver_of_sink_name(node, "pipe_min"); pm.is_const()) {
           bits = sat_mul(bits, static_cast<uint64_t>(std::max<int64_t>(1, const_of(pm).to_just_i64())));

@@ -16,25 +16,25 @@ namespace livehd::abc {
 struct Flow_plan {
   // Empty flow accepts an already mapped network for cell sizing only.
   std::string flow, size_to_budget, map_step, remap_post, area_flow;
-  bool        ladder = false, remappable = false, area_candidate = false;
+  bool ladder = false, remappable = false, area_candidate = false;
   // With an empty flow: the caller already ran exactly the mapping-only
   // `map_step` (after `&st`) and `remap_post`, so area recovery may `&undo`
   // and re-run that mapper. No Boolean restructuring is involved.
-  bool        mapped_remap = false;
-  bool        wire_loads = false, annotate_wire_commands = false;
-  float       budget         = 0;
-  uint32_t    area_relax_pct = 0;
+  bool mapped_remap = false;
+  bool wire_loads = false, annotate_wire_commands = false;
+  float budget = 0;
+  uint32_t area_relax_pct = 0;
 };
 using Flow_qor = std::optional<std::pair<float, double>>;
 enum class Flow_status { completed, refused, failed };
 enum class Flow_refusal { none, memory };  // no time refusal: admission never reads a clock
 struct Flow_result {
-  Flow_status  status = Flow_status::completed;
-  std::string  stage, command, candidate;
-  Flow_qor     delay_qor, area_qor;
-  uint32_t     commands_completed = 0;
-  Flow_refusal refusal            = Flow_refusal::none;
-  std::string  observation_json;  // optional current-invocation worker accounting
+  Flow_status status = Flow_status::completed;
+  std::string stage, command, candidate;
+  Flow_qor delay_qor, area_qor;
+  uint32_t commands_completed = 0;
+  Flow_refusal refusal = Flow_refusal::none;
+  std::string observation_json;  // optional current-invocation worker accounting
 };
 
 // Caller owns and has entered the ABC frame, loaded the library, installed
@@ -43,7 +43,7 @@ struct Flow_result {
 // on every exit. Admission surrounds commands and timing/copy steps; it is
 // cooperative and cannot interrupt a running ABC call.
 Flow_result execute_flow(void* frame, const Flow_plan& plan, const std::function<bool(std::string_view)>& admission = {});
-Flow_qor    physical_flow_qor(void* mapped, bool wire_loads = false);
+Flow_qor physical_flow_qor(void* mapped, bool wire_loads = false);
 
 // The one library-capability predicate for every SCL command (the `buffer`/
 // `dnsize` tails, the boundary re-size and the SCL QoR timer): the parsed

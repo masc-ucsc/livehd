@@ -18,25 +18,25 @@ std::vector<Custom_variant> variants() {
   std::vector<Custom_variant> out;
   for (unsigned rank = 0; rank < 3; ++rank) {
     Custom_variant v;
-    v.name          = "__lhd_domino_a_v" + std::to_string(rank) + "_t0";
-    v.family        = "__lhd_domino_a_t0";
+    v.name = "__lhd_domino_a_v" + std::to_string(rank) + "_t0";
+    v.family = "__lhd_domino_a_t0";
     v.register_cell = "dff_" + std::to_string(rank + 1);
-    v.rank          = rank;
-    v.rails         = {"R0", "R1"};
-    v.area_um2      = 10 + rank;
-    v.width_dbu     = 1000 + 100 * rank;
-    v.clock_ff      = 2 + rank;
+    v.rank = rank;
+    v.rails = {"R0", "R1"};
+    v.area_um2 = 10 + rank;
+    v.width_dbu = 1000 + 100 * rank;
+    v.clock_ff = 2 + rank;
     out.push_back(v);
   }
   Custom_variant b = out.front();
-  b.name           = "__lhd_domino_b_v0_t0";
-  b.family         = "__lhd_domino_b_t0";
-  b.rails          = {"R0"};
+  b.name = "__lhd_domino_b_v0_t0";
+  b.family = "__lhd_domino_b_t0";
+  b.rails = {"R0"};
   out.push_back(b);
   return out;
 }
 usyn::Physical_cell_interface interface_of(const Custom_variant& v) { return {v.name, v.rails, v.clock, v.output}; }
-void                          expect_same_pins(const hhds::GraphIO& a, const hhds::GraphIO& b) {
+void expect_same_pins(const hhds::GraphIO& a, const hhds::GraphIO& b) {
   const auto same = [](const auto& x, const auto& y) {
     ASSERT_EQ(x.size(), y.size());
     for (size_t i = 0; i < x.size(); ++i) {
@@ -52,7 +52,7 @@ void                          expect_same_pins(const hhds::GraphIO& a, const hhd
 }
 
 TEST(CustomCells, TheCatalogStepsWithinOneFamilyByRank) {
-  auto       list    = variants();
+  auto list = variants();
   const auto catalog = custom_catalog({list.rbegin(), list.rend()});  // any input order
   ASSERT_EQ(catalog->families.at("__lhd_domino_a_t0").size(), 3U);
   EXPECT_EQ(catalog->step("__lhd_domino_a_v0_t0", 1)->name, "__lhd_domino_a_v1_t0");
@@ -70,22 +70,22 @@ TEST(CustomCells, TheCatalogStepsWithinOneFamilyByRank) {
   list = variants();
   list.push_back(list.front());
   EXPECT_THROW(custom_catalog(list), std::invalid_argument);  // a name twice
-  list          = variants();
+  list = variants();
   list[1].rails = {"R0"};
   EXPECT_THROW(custom_catalog(list), std::invalid_argument);  // one family, other pins
-  list         = variants();
+  list = variants();
   list[1].rank = 0;
   EXPECT_THROW(custom_catalog(list), std::invalid_argument);  // a repeated rank
 }
 
 TEST(CustomCells, TheDeclarationIsTheGeneratorsAndASwapKeepsEveryPin) {
-  const auto         catalog = custom_catalog(variants());
-  const auto&        v0      = *catalog->find("__lhd_domino_a_v0_t0");
-  const auto&        v2      = *catalog->find("__lhd_domino_a_v2_t0");
+  const auto catalog = custom_catalog(variants());
+  const auto& v0 = *catalog->find("__lhd_domino_a_v0_t0");
+  const auto& v2 = *catalog->find("__lhd_domino_a_v2_t0");
   hhds::GraphLibrary library, reference;
   // The generator's declaration path names the instance's master.
-  const auto         decl = usyn::declare_physical_cell(library, interface_of(v0));
-  auto               io   = library.create_io("top");
+  const auto decl = usyn::declare_physical_cell(library, interface_of(v0));
+  auto io = library.create_io("top");
   io->add_input("a", 1);
   io->add_input("b", 2);
   io->add_input("clk", 3);
@@ -94,7 +94,7 @@ TEST(CustomCells, TheDeclarationIsTheGeneratorsAndASwapKeepsEveryPin) {
     io->set_bits(name, 1);
   }
   auto graph = io->create_graph();
-  auto node  = gu::create_typed_node(*graph, Ntype_op::Sub);
+  auto node = gu::create_typed_node(*graph, Ntype_op::Sub);
   node.set_subnode(decl);
   node.set_name("q1");
   node.create_sink_pin(decl->get_input_port_id("R0")).connect_driver(graph->get_input_pin("a"));
@@ -128,7 +128,7 @@ TEST(CustomCells, TheDeclarationIsTheGeneratorsAndASwapKeepsEveryPin) {
   const auto& b = *catalog->find("__lhd_domino_b_v0_t0");
   EXPECT_THROW(change_custom_master(node, v0, b), std::invalid_argument);   // another family
   EXPECT_THROW(change_custom_master(node, v2, v0), std::invalid_argument);  // not an instance of v2
-  auto other  = v2;
+  auto other = v2;
   other.rails = {"R0", "R9"};
   EXPECT_THROW(change_custom_master(node, v0, other), std::invalid_argument);  // another interface
   EXPECT_EQ(node.get_subnode_io(), decl);

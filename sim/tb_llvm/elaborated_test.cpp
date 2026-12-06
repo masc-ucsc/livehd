@@ -1,6 +1,4 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "sim_tb_module.hpp"
-
 #include "elaborated.hpp"
 
 #include <algorithm>
@@ -11,9 +9,10 @@
 #include <string>
 
 #include "gtest/gtest.h"
-#include "sim_native_rt.hpp"
-#include "tb_abi.hpp"
 #include "lnast_manager.hpp"
+#include "sim_native_rt.hpp"
+#include "sim_tb_module.hpp"
+#include "tb_abi.hpp"
 #include "upass_runner.hpp"
 
 namespace livehd::sim::tb_llvm {
@@ -191,11 +190,7 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
   ASSERT_TRUE(emit_object(kernel.mod(), tmp + "/kernel.o", error, false, std::nullopt)) << error;
 
   const std::array roots{elaborated};
-  const auto result = emit_elaborated({.roots = roots,
-                                       .duts = std::span(&dut, 1),
-                                       .directory = tmp,
-                                       .cache_salt = std::nullopt,
-                                       .emit_trace = true});
+  const auto result = emit_elaborated({.roots = roots, .duts = std::span(&dut, 1), .directory = tmp, .cache_salt = std::nullopt, .emit_trace = true});
   ASSERT_TRUE(result.has_value()) << result.error().message;
   ASSERT_TRUE(std::filesystem::exists(std::filesystem::path(tmp) / prp_tb::kManifest));
 
@@ -224,9 +219,7 @@ TEST(Elaborated_testbench, FoldRuntimeParameterAndRunWithoutSource) {
   rt.user = &run;
   rt.cycle = rt.resume = rt.resume_stmt = -1;
   rt.frame = frame.data();
-  rt.assert_fail = [](prp_tb::Rt* runtime, uint32_t, int64_t, const uint64_t*, const uint64_t*) {
-    ++static_cast<Run*>(runtime->user)->assertions;
-  };
+  rt.assert_fail = [](prp_tb::Rt* runtime, uint32_t, int64_t, const uint64_t*, const uint64_t*) { ++static_cast<Run*>(runtime->user)->assertions; };
   rt.str = [](prp_tb::Rt*, uint32_t site, const uint64_t* words) -> int64_t {
     EXPECT_EQ(site, 0);
     return static_cast<int64_t>(words[0] + 1);

@@ -58,8 +58,7 @@ TEST(BufferSites, MarginPartialSiteTouchingAndZeroCapacity) {
                                       {
                                           {-10, -5, 0, 5}
   },
-                                      1,
-                                      1)
+                                      1, 1)
                      .at("r")),
             (std::vector<bool>{0, 0, 0, 1, 1}));
   EXPECT_EQ(bits(b::build_legal_sites(rows,
@@ -74,9 +73,8 @@ TEST(BufferSites, MarginPartialSiteTouchingAndZeroCapacity) {
   })
                      .at("r")),
             (std::vector<bool>{1, 1, 0, 1, 1}));
-  const auto none = b::build_legal_sites(rows,
-                                         {
-                                             {-100, -100, 100, 100}
+  const auto none = b::build_legal_sites(rows, {
+                                                   {-100, -100, 100, 100}
   });
   EXPECT_TRUE(none.at("r").gaps.empty());
   b::Site_reservations pool(none);
@@ -90,13 +88,12 @@ TEST(BufferSites, MarginPartialSiteTouchingAndZeroCapacity) {
 }
 
 TEST(BufferSites, RandomUnionMatchesIndependentPhysicalFootprintOracle) {
-  std::mt19937             rng(1876);
+  std::mt19937 rng(1876);
   std::vector<b::Site_row> rows;
   for (int i = 0; i < 4; ++i) {
     rows.push_back({
-        std::to_string(i),
-        {-30, 10 * i, 70, 10 * i + 10},
-        5
+        std::to_string(i), {-30, 10 * i, 70, 10 * i + 10},
+         5
     });
   }
   for (unsigned trial = 0; trial < 250; ++trial) {
@@ -106,17 +103,13 @@ TEST(BufferSites, RandomUnionMatchesIndependentPhysicalFootprintOracle) {
       masks.push_back({x, y, x + 1 + int64_t(rng() % 30), y + 1 + int64_t(rng() % 20)});
     }
     const int64_t halo = rng() % 3, margin = rng() % 3, grow = halo + margin;
-    const auto    sites = b::build_legal_sites(rows, masks, halo, margin);
+    const auto sites = b::build_legal_sites(rows, masks, halo, margin);
     for (const auto& row : rows) {
       const auto actual = bits(sites.at(row.name));
       for (size_t i = 0; i < actual.size(); ++i) {
-        const b::Site_rect body{row.body.xl + int64_t(i) * row.pitch,
-                                row.body.yl,
-                                row.body.xl + int64_t(i + 1) * row.pitch,
-                                row.body.yh};
-        const bool         expected = std::none_of(masks.begin(), masks.end(), [&](auto mask) {
-          return overlap(body, {mask.xl - grow, mask.yl - grow, mask.xh + grow, mask.yh + grow});
-        });
+        const b::Site_rect body{row.body.xl + int64_t(i) * row.pitch, row.body.yl, row.body.xl + int64_t(i + 1) * row.pitch, row.body.yh};
+        const bool expected = std::none_of(masks.begin(), masks.end(),
+                                           [&](auto mask) { return overlap(body, {mask.xl - grow, mask.yl - grow, mask.xh + grow, mask.yh + grow}); });
         ASSERT_EQ(actual[i], expected) << trial << ':' << row.name << ':' << i;
       }
     }
@@ -136,9 +129,8 @@ TEST(BufferSites, CompetingMultiSiteBuffersAndAtomicReplacement) {
   })
                 .status,
             b::Reservation_status::reserved);
-  auto result = pool.replace("other",
-                             {
-                                 {"r", 3, 1}
+  auto result = pool.replace("other", {
+                                          {"r", 3, 1}
   });
   EXPECT_EQ(result.status, b::Reservation_status::conflict);
   EXPECT_EQ(result.owner, "critical");
@@ -189,11 +181,10 @@ TEST(BufferSites, SweepHandlesDecreasingRowTopsAndExpiredMasks) {
       {"middle", {50, 10, 90, 20}, 10},
       { "later", {50, 50, 90, 70}, 10}
   };
-  const auto sites = b::build_legal_sites(rows,
-                                          {
-                                              {50, 50, 60, 60},
-                                              { 0,  1, 80,  5},
-                                              {60, 12, 70, 15}
+  const auto sites = b::build_legal_sites(rows, {
+                                                    {50, 50, 60, 60},
+                                                    { 0,  1, 80,  5},
+                                                    {60, 12, 70, 15}
   });
   EXPECT_EQ(bits(sites.at("tall")), (std::vector<bool>{0, 0, 0, 0}));
   EXPECT_EQ(bits(sites.at("middle")), (std::vector<bool>{1, 0, 1, 1}));
@@ -276,12 +267,12 @@ TEST(BufferSites, RandomReservationsMatchIndependentPerSiteOwners) {
           {"r", {0, 0, 120, 10}, 10}
   },
       {{50, 0, 60, 10}}));
-  std::array<int, 12>  occupancy{};
+  std::array<int, 12> occupancy{};
   occupancy[5] = -1;
   std::mt19937 rng(882);
   for (unsigned trial = 0; trial < 1000; ++trial) {
-    const int  owner = 1 + rng() % 4;
-    const auto name  = std::to_string(owner);
+    const int owner = 1 + rng() % 4;
+    const auto name = std::to_string(owner);
     if (rng() % 6 == 0) {
       pool.release(name);
       for (auto& cell : occupancy) {
@@ -292,15 +283,14 @@ TEST(BufferSites, RandomReservationsMatchIndependentPerSiteOwners) {
       continue;
     }
     const unsigned first = rng() % 12, count = 1 + rng() % (12 - first);
-    bool           blocked = false, conflict = false;
+    bool blocked = false, conflict = false;
     for (unsigned i = first; i < first + count; ++i) {
-      blocked  |= occupancy[i] == -1;
+      blocked |= occupancy[i] == -1;
       conflict |= occupancy[i] > 0 && occupancy[i] != owner;
     }
     const auto before = pool.reservations();
-    const auto actual = pool.replace(name,
-                                     {
-                                         {"r", first, count}
+    const auto actual = pool.replace(name, {
+                                               {"r", first, count}
     });
     if (!blocked && !conflict) {
       EXPECT_EQ(actual.status, b::Reservation_status::reserved);
@@ -332,28 +322,24 @@ TEST(BufferSites, RandomReservationsMatchIndependentPerSiteOwners) {
 
 TEST(BufferSites, InvalidRowsMasksAndCompressedInventoriesReject) {
   const b::Site_row row{
-      "r",
-      {0, 0, 100, 10},
-      10
+      "r", {0, 0, 100, 10},
+       10
   };
   EXPECT_THROW(b::build_legal_sites({row, row}, {}), std::invalid_argument);
   EXPECT_THROW(b::build_legal_sites(
                    {
-                       row,
-                       {"s", {90, 5, 120, 20}, 10}
+                       row, {"s", {90, 5, 120, 20}, 10}
   },
                    {}),
                std::invalid_argument);
   EXPECT_NO_THROW(b::build_legal_sites(
       {
-          row,
-          {"s", {100, 0, 120, 20}, 10}
+          row, {"s", {100, 0, 120, 20}, 10}
   },
       {}));
   EXPECT_NO_THROW(b::build_legal_sites(
       {
-          row,
-          {"s", {0, 10, 120, 20}, 10}
+          row, {"s", {0, 10, 120, 20}, 10}
   },
       {}));
   EXPECT_THROW(b::build_legal_sites(
@@ -386,11 +372,10 @@ TEST(BufferSites, InvalidRowsMasksAndCompressedInventoriesReject) {
                    {
                        row
   },
-                   {{0, 0, max, 10}},
-                   1),
+                   {{0, 0, max, 10}}, 1),
                std::invalid_argument);
   EXPECT_THROW(b::build_legal_sites({row}, {}, max, 1), std::invalid_argument);
-  auto sites         = b::build_legal_sites({row}, {});
+  auto sites = b::build_legal_sites({row}, {});
   sites.at("r").gaps = {
       {"r", 5, 6}
   };
@@ -445,7 +430,7 @@ TEST(BufferSites, InvalidProposalCannotAlterState) {
 
 TEST(BufferSites, LargeRowsStayCompressedAndCoordinateExtremesRemainExact) {
   const int64_t count = 1000000000000;
-  auto          sites = b::build_legal_sites(
+  auto sites = b::build_legal_sites(
       {
           {"r", {-count, 0, count, 10}, 1}
   },
@@ -455,7 +440,7 @@ TEST(BufferSites, LargeRowsStayCompressedAndCoordinateExtremesRemainExact) {
   const auto body = b::site_body(sites, {"r", uint64_t(2 * count - 2), 2});
   EXPECT_EQ(body.xh, count);
   const auto min = std::numeric_limits<int64_t>::min();
-  sites          = b::build_legal_sites(
+  sites = b::build_legal_sites(
       {
           {"r", {min, 0, -1, 10}, 1}
   },

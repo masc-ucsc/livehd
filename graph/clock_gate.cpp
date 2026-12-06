@@ -19,13 +19,11 @@ namespace livehd::clock_gate {
 namespace {
 
 namespace gu = livehd::graph_util;
-using Node   = hhds::Node_class;
-using Pin    = hhds::Pin_class;
+using Node = hhds::Node_class;
+using Pin = hhds::Pin_class;
 
 // A pin by what it is: the node that drives it and its port (the same net reached through two Pin_class handles gets one id).
-uint64_t pin_id(const Pin& p) {
-  return (static_cast<uint64_t>(p.get_master_node().get_class_index().value) << 16) ^ static_cast<uint64_t>(p.get_port_id());
-}
+uint64_t pin_id(const Pin& p) { return (static_cast<uint64_t>(p.get_master_node().get_class_index().value) << 16) ^ static_cast<uint64_t>(p.get_port_id()); }
 
 // A 1-bit condition (the sign of a 1-bit value does not change whether it is zero). A graph input keeps its width on the interface.
 bool one_bit(const Pin& p) {
@@ -47,7 +45,7 @@ bool one_bit(const Pin& p) {
 Pin clock_source(Pin pin, bool allow_inversion = false) {
   for (int depth = 0; depth < 64 && one_bit(pin) && !gu::is_graph_input_pin(pin); ++depth) {
     const auto node = pin.get_master_node();
-    const auto op   = gu::type_op_of(node);
+    const auto op = gu::type_op_of(node);
     if (op == Ntype_op::Get_mask) {
       const auto range = gu::bit_range(node);
       if (!range || range->first != 0 || range->second != 1) {
@@ -82,14 +80,12 @@ bool const_known_true(const Pin& p) {
 // EQ(x, 0) is logical negation. A bitwise Not does not carry the same unlimited-integer meaning.
 bool logical_complements(const Pin& a, const Pin& b) {
   const auto negates = [](const Pin& value, const Pin& other) {
-    if (value.is_invalid() || value.is_const() || gu::is_graph_input_pin(value)
-        || gu::type_op_of(value.get_master_node()) != Ntype_op::EQ) {
+    if (value.is_invalid() || value.is_const() || gu::is_graph_input_pin(value) || gu::type_op_of(value.get_master_node()) != Ntype_op::EQ) {
       return false;
     }
     const auto inputs = gu::inp_sink_drivers(value.get_master_node());
     return inputs.size() == 2
-           && ((inputs[0].driver == other && inputs[1].driver.is_known_false())
-               || (inputs[1].driver == other && inputs[0].driver.is_known_false()));
+           && ((inputs[0].driver == other && inputs[1].driver.is_known_false()) || (inputs[1].driver == other && inputs[0].driver.is_known_false()));
   };
   return negates(a, b) || negates(b, a);
 }
@@ -105,10 +101,10 @@ std::optional<std::vector<Pin>> conjuncts_of(const Pin& driver) {
     return std::nullopt;
   }
   std::vector<Pin> out;
-  const auto       node = driver.get_master_node();
+  const auto node = driver.get_master_node();
   if (gu::type_op_of(node) == Ntype_op::And) {
     std::vector<Pin> operands;
-    bool             ok = true;
+    bool ok = true;
     for (auto sink : node.inp_sorted_pins()) {
       for (const auto& d : sink.get_driver_pins()) {
         if (const_known_true(d)) {
@@ -152,14 +148,14 @@ bool plain_cell(const Node& n) {
 
 // What the plain gates above `clk` already check: their conjuncts (outermost first, deduplicated) and the clock they all hang from.
 struct Gate_context {
-  std::vector<Pin>   conj;
+  std::vector<Pin> conj;
   std::set<uint64_t> ids;
-  Pin                root;  // `clk` itself when nothing gates it
-  bool               gated = false;
+  Pin root;  // `clk` itself when nothing gates it
+  bool gated = false;
 };
 
 Gate_context context_of(Pin clk) {
-  Gate_context     ctx;
+  Gate_context ctx;
   std::vector<Pin> inner_first;
   for (int guard = 0; guard < 64 && !clk.is_invalid() && !clk.is_const(); ++guard) {
     const auto node = clk.get_master_node();
@@ -268,10 +264,10 @@ public:
   }
 
 private:
-  hhds::Graph&               graph_;
-  absl::flat_hash_map<Pin_sequence, Pin>                                    ands_;
+  hhds::Graph& graph_;
+  absl::flat_hash_map<Pin_sequence, Pin> ands_;
   absl::flat_hash_map<std::pair<hhds::Class_index, hhds::Class_index>, Pin> ors_;
-  std::map<uint64_t, Pin>    nots_;
+  std::map<uint64_t, Pin> nots_;
 };
 
 // Replace the whole enable of `node` by the AND of `conj` (none: always enabled).
@@ -299,13 +295,13 @@ void redirect_readers(const Pin& from, const Pin& to) {
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 struct Reg {
-  Node             node;
-  Pin              clk;    // the clock net it sits on now
-  Pin              reset;  // synchronous reset driver (invalid: none)
-  bool             negreset = false;
+  Node node;
+  Pin clk;    // the clock net it sits on now
+  Pin reset;  // synchronous reset driver (invalid: none)
+  bool negreset = false;
   std::vector<Pin> conj;  // what is left of its enable
-  uint32_t         bits  = 0;
-  bool             moved = false;
+  uint32_t bits = 0;
+  bool moved = false;
 };
 
 // A register this pass may touch, or nullopt.
@@ -332,12 +328,12 @@ std::optional<Reg> eligible(const Node& node) {
     }
   }
   Reg r;
-  r.node              = node;
-  r.clk               = clk;
-  r.bits              = static_cast<uint32_t>(gu::bits_of(q));
-  const auto async    = gu::get_driver_of_sink_name(node, "async");
-  const auto reset    = gu::get_driver_of_sink_name(node, "reset_pin");
-  bool       is_async = false;
+  r.node = node;
+  r.clk = clk;
+  r.bits = static_cast<uint32_t>(gu::bits_of(q));
+  const auto async = gu::get_driver_of_sink_name(node, "async");
+  const auto reset = gu::get_driver_of_sink_name(node, "reset_pin");
+  bool is_async = false;
   if (!async.is_invalid()) {
     if (!async.is_const()) {
       return std::nullopt;  // a dynamic async flag
@@ -349,7 +345,7 @@ std::optional<Reg> eligible(const Node& node) {
     if (reset.is_const() || !one_bit(reset)) {
       return std::nullopt;
     }
-    r.reset        = reset;
+    r.reset = reset;
     const auto neg = gu::get_driver_of_sink_name(node, "negreset");
     if (!neg.is_invalid()) {
       if (!neg.is_const()) {
@@ -366,8 +362,7 @@ std::optional<Reg> eligible(const Node& node) {
   // A synchronous reset wins over the enable. When reset is the only inactive period, the register
   // already updates or resets on every clock: its reset-qualified gate would always be open. Keep the
   // original clock and enable rather than adding a useless gate after the consumer's normal folding.
-  if (!r.reset.is_invalid() && r.conj.size() == 1
-      && (r.negreset ? r.conj.front() == r.reset : logical_complements(r.conj.front(), r.reset))) {
+  if (!r.reset.is_invalid() && r.conj.size() == 1 && (r.negreset ? r.conj.front() == r.reset : logical_complements(r.conj.front(), r.reset))) {
     return std::nullopt;
   }
   return r;
@@ -389,16 +384,16 @@ bool collapse_cells(hhds::Graph& graph, Builder& build, Collapse_counts& counts,
       cells.push_back(n);
     }
   }
-  bool                       changed = false;
+  bool changed = false;
   // Same clock, same enable set: one gate.
   absl::flat_hash_map<std::pair<hhds::Class_index, Pin_sequence>, Pin> seen;
   for (auto n : cells) {
     if (n.is_invalid()) {
       continue;
     }
-    const auto out  = n.get_driver_pin(0);
-    const auto clk  = gu::get_driver_of_sink_name(n, "clk_ref");
-    const auto en   = gu::get_driver_of_sink_name(n, "en");
+    const auto out = n.get_driver_pin(0);
+    const auto clk = gu::get_driver_of_sink_name(n, "clk_ref");
+    const auto en = gu::get_driver_of_sink_name(n, "en");
     const auto conj = conjuncts_of(en);
     if (out.is_invalid() || !conj) {
       continue;
@@ -412,7 +407,7 @@ bool collapse_cells(hhds::Graph& graph, Builder& build, Collapse_counts& counts,
       changed = true;
       continue;
     }
-    const auto       ctx = context_of(clk);
+    const auto ctx = context_of(clk);
     std::vector<Pin> rest;
     for (const auto& c : *conj) {
       if (!ctx.ids.contains(pin_id(c))) {
@@ -447,9 +442,9 @@ bool collapse_cells(hhds::Graph& graph, Builder& build, Collapse_counts& counts,
       ++counts.collapsed;
       changed = true;
     }
-    const auto  final_clk  = gu::get_driver_of_sink_name(n, "clk_ref");
-    const auto  final_conj = conjuncts_of(gu::get_driver_of_sink_name(n, "en"));
-    auto        key        = std::pair{final_clk.get_class_index(), operand_ids(final_conj ? *final_conj : rest)};
+    const auto final_clk = gu::get_driver_of_sink_name(n, "clk_ref");
+    const auto final_conj = conjuncts_of(gu::get_driver_of_sink_name(n, "en"));
+    auto key = std::pair{final_clk.get_class_index(), operand_ids(final_conj ? *final_conj : rest)};
     if (const auto it = seen.find(key); it != seen.end()) {
       redirect_readers(out, it->second);
       gu::drop_drivers(n);
@@ -481,7 +476,7 @@ void drop_implied_enables(hhds::Graph& graph, Builder& build, Collapse_counts& c
     if (!conj || conj->empty()) {
       continue;
     }
-    const auto       ctx = context_of(clk);
+    const auto ctx = context_of(clk);
     std::vector<Pin> rest;
     for (const auto& c : *conj) {
       if (!ctx.ids.contains(pin_id(c))) {
@@ -501,21 +496,21 @@ void drop_implied_enables(hhds::Graph& graph, Builder& build, Collapse_counts& c
 // ---------------------------------------------------------------------------------------------------------------------------------
 
 struct Context {
-  Builder&                  build;
+  Builder& build;
   const Clock_gate_options& options;
-  Clock_gate_stats&         stats;
-  const Admit&              admit;
-  bool                      refused = false;
+  Clock_gate_stats& stats;
+  const Admit& admit;
+  bool refused = false;
 };
 
 // Nodes that only these registers' data inputs consume, walking back to the next register, memory, instance, port or constant.
 // The walk stops past a few thousand nodes: a cone that large is worth gating whatever shares it.
 uint32_t exclusive_cone(const std::vector<Reg*>& group) {
-  constexpr uint32_t       limit = 4096;
-  std::set<uint64_t>       regs;
+  constexpr uint32_t limit = 4096;
+  std::set<uint64_t> regs;
   std::map<uint64_t, Node> cone;
-  std::vector<Node>        stack;
-  const auto               leaf = [](const Node& n) {
+  std::vector<Node> stack;
+  const auto leaf = [](const Node& n) {
     if (gu::is_graph_input_pin(n.get_driver_pin(0)) || gu::is_type_const(n)) {
       return true;
     }
@@ -565,7 +560,7 @@ uint32_t exclusive_cone(const std::vector<Reg*>& group) {
         }
       }
       if (shared) {
-        it      = cone.erase(it);
+        it = cone.erase(it);
         changed = true;
       } else {
         ++it;
@@ -582,15 +577,15 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
     std::map<uint64_t, std::pair<Pin, uint64_t>> weight;
     for (const auto* r : regs) {
       for (const auto& p : r->conj) {
-        auto& slot   = weight[pin_id(p)];
-        slot.first   = p;
+        auto& slot = weight[pin_id(p)];
+        slot.first = p;
         slot.second += r->bits;
       }
     }
     uint64_t best_id = 0, best_bits = 0;
     for (const auto& [id, slot] : weight) {
       if (slot.second > best_bits) {
-        best_id   = id;
+        best_id = id;
         best_bits = slot.second;
       }
     }
@@ -605,9 +600,7 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
     // Everything the whole group shares goes into the gate, not just the conjunct that picked it.
     std::vector<Pin> common = group.front()->conj;
     for (const auto* r : group) {
-      std::erase_if(common, [&](const Pin& p) {
-        return !std::ranges::any_of(r->conj, [&](const Pin& q) { return pin_id(q) == pin_id(p); });
-      });
+      std::erase_if(common, [&](const Pin& p) { return !std::ranges::any_of(r->conj, [&](const Pin& q) { return pin_id(q) == pin_id(p); }); });
     }
     if (c.options.min_cone > 0 && exclusive_cone(group) < c.options.min_cone) {
       regs = std::move(rest);  // nothing worth skipping: leave this group on its plain enables
@@ -629,7 +622,7 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
     }
     for (auto* r : group) {
       std::erase_if(r->conj, [&](const Pin& p) { return shared.contains(pin_id(p)); });
-      r->clk   = gclk;
+      r->clk = gclk;
       r->moved = true;
     }
     if (level + 1 < c.options.depth) {
@@ -641,16 +634,15 @@ void gate_level(Context& c, std::vector<Reg*> regs, Pin clk, Pin reset_active, u
 
 }  // namespace
 
-std::optional<Clock_gate_stats> collapse_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions,
-                                                     const Admit&                                  admit) {
+std::optional<Clock_gate_stats> collapse_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions, const Admit& admit) {
   Clock_gate_stats stats;
   for (const auto& graph : definitions) {
     if (!graph) {
       continue;
     }
-    Builder         build(*graph);
+    Builder build(*graph);
     Collapse_counts counts;
-    bool            refused = false;
+    bool refused = false;
     for (int round = 0; round < 4 && collapse_cells(*graph, build, counts, admit, refused) && !refused; ++round) {
     }
     if (!refused) {
@@ -659,15 +651,15 @@ std::optional<Clock_gate_stats> collapse_clock_gates(std::span<const std::shared
     if (refused) {
       return std::nullopt;
     }
-    stats.collapsed  += counts.collapsed;
+    stats.collapsed += counts.collapsed;
     stats.duplicates += counts.duplicates;
-    stats.redundant  += counts.redundant;
+    stats.redundant += counts.redundant;
   }
   return stats;
 }
 
-std::optional<Clock_gate_stats> infer_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions,
-                                                  const Clock_gate_options& options, const Admit& admit) {
+std::optional<Clock_gate_stats> infer_clock_gates(std::span<const std::shared_ptr<hhds::Graph>> definitions, const Clock_gate_options& options,
+                                                  const Admit& admit) {
   auto stats = collapse_clock_gates(definitions, admit);
   if (!stats) {
     return std::nullopt;
@@ -690,11 +682,11 @@ std::optional<Clock_gate_stats> infer_clock_gates(std::span<const std::shared_pt
     }
     // One domain: the same clock net and the same synchronous reset behavior.
     using Domain = std::tuple<uint64_t, std::optional<uint64_t>, bool>;
-    absl::flat_hash_map<Domain, size_t>                    domain_indices;
+    absl::flat_hash_map<Domain, size_t> domain_indices;
     std::vector<std::pair<std::string, std::vector<Reg*>>> domains;
     for (auto& r : regs) {
-      const auto clk         = pin_id(r.clk);
-      const auto reset       = r.reset.is_invalid() ? std::nullopt : std::optional{pin_id(r.reset)};
+      const auto clk = pin_id(r.clk);
+      const auto reset = r.reset.is_invalid() ? std::nullopt : std::optional{pin_id(r.reset)};
       const auto [it, added] = domain_indices.try_emplace(Domain{clk, reset, reset && r.negreset}, domains.size());
       if (added) {
         // Gate creation and budget admission follow the original lexical order of domains.
@@ -753,7 +745,7 @@ Leaf_kind classify_leaf(const hhds::Graph& graph) {
     return Leaf_kind::none;
   }
   absl::flat_hash_set<Node> sampled;
-  Leaf_kind                 kind = Leaf_kind::latch;
+  Leaf_kind kind = Leaf_kind::latch;
   for (const auto& port : io->get_output_pin_decls()) {
     const auto drivers = graph.get_output_pin(port.name).get_driver_pins();
     if (drivers.size() != 1 || port.bits > 1) {
@@ -784,7 +776,7 @@ Leaf_kind classify_leaf(const hhds::Graph& graph) {
       return Leaf_kind::none;
     }
     const auto node = q.get_master_node();
-    const auto op   = gu::type_op_of(node);
+    const auto op = gu::type_op_of(node);
     if (op != Ntype_op::Latch && op != Ntype_op::Flop) {
       return Leaf_kind::none;
     }

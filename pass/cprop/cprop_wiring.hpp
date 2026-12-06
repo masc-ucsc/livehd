@@ -20,27 +20,27 @@ namespace livehd {
 class Cprop_wiring {
   using Pin = hhds::Pin_class;
   struct Source {
-    Pin                     pin;
+    Pin pin;
     std::shared_ptr<Source> replacement;
-    bool                    retired = false;
+    bool retired = false;
   };
   using Ref = std::shared_ptr<Source>;
   struct Tree;
   using Root = std::shared_ptr<const Tree>;
   struct Tree {
-    Ref      source;
-    int64_t  lo, hi, delta;
+    Ref source;
+    int64_t lo, hi, delta;
     uint64_t priority;
-    Root     left, right;
-    int64_t  shift = 0;
+    Root left, right;
+    int64_t shift = 0;
   };
-  static constexpr int64_t                     end          = int64_t{1} << 31;
-  uint64_t                                     random_state = 0x243f6a8885a308d3ULL;
+  static constexpr int64_t end = int64_t{1} << 31;
+  uint64_t random_state = 0x243f6a8885a308d3ULL;
   // One unit per extra emitted interval. A read always gets its first piece;
   // expansions beyond that share a pass-wide edge budget, preventing many
   // shared wide reads from manufacturing quadratic operand traffic.
-  size_t                                       extra_pieces = 0;
-  absl::flat_hash_map<hhds::Class_index, Ref>  sources;
+  size_t extra_pieces = 0;
+  absl::flat_hash_map<hhds::Class_index, Ref> sources;
   absl::flat_hash_map<hhds::Class_index, Root> layouts;
 
   Ref source(Pin pin) {
@@ -67,17 +67,15 @@ class Cprop_wiring {
     random_state ^= random_state << 17;
     return random_state;
   }
-  Root interval(Ref ref, int64_t lo, int64_t hi, int64_t delta) {
-    return std::make_shared<Tree>(Tree{std::move(ref), lo, hi, delta, priority(), {}, {}, 0});
-  }
-  Root        uniform(Pin pin, int64_t delta = 0) { return interval(source(pin), 0, end, delta); }
+  Root interval(Ref ref, int64_t lo, int64_t hi, int64_t delta) { return std::make_shared<Tree>(Tree{std::move(ref), lo, hi, delta, priority(), {}, {}, 0}); }
+  Root uniform(Pin pin, int64_t delta = 0) { return interval(source(pin), 0, end, delta); }
   static Root shifted(const Root& root, int64_t shift) {
     if (!root || shift == 0) {
       return root;
     }
-    auto copy    = std::make_shared<Tree>(*root);
-    copy->lo    += shift;
-    copy->hi    += shift;
+    auto copy = std::make_shared<Tree>(*root);
+    copy->lo += shift;
+    copy->hi += shift;
     copy->delta -= shift;
     copy->shift += shift;
     return copy;
@@ -85,7 +83,7 @@ class Cprop_wiring {
   static std::shared_ptr<Tree> pushed(const Root& root) {
     auto copy = std::make_shared<Tree>(*root);
     if (copy->shift) {
-      copy->left  = shifted(copy->left, copy->shift);
+      copy->left = shifted(copy->left, copy->shift);
       copy->right = shifted(copy->right, copy->shift);
       copy->shift = 0;
     }
@@ -99,11 +97,11 @@ class Cprop_wiring {
       return a;
     }
     if (a->priority >= b->priority) {
-      auto root   = pushed(a);
+      auto root = pushed(a);
       root->right = merge(root->right, b);
       return root;
     }
-    auto root  = pushed(b);
+    auto root = pushed(b);
     root->left = merge(a, root->left);
     return root;
   }
@@ -114,7 +112,7 @@ class Cprop_wiring {
     auto root = pushed(tree);
     if (position <= root->lo) {
       auto [a, b] = split(root->left, position);
-      root->left  = b;
+      root->left = b;
       return {a, root};
     }
     if (position >= root->hi) {
@@ -122,19 +120,19 @@ class Cprop_wiring {
       root->right = a;
       return {root, b};
     }
-    auto left  = interval(root->source, root->lo, position, root->delta);
+    auto left = interval(root->source, root->lo, position, root->delta);
     auto right = interval(root->source, position, root->hi, root->delta);
     return {merge(root->left, left), merge(right, root->right)};
   }
   Root select(const Root& root, int64_t lo, int64_t hi, int64_t destination) {
-    auto [before, tail]  = split(root, lo);
+    auto [before, tail] = split(root, lo);
     auto [inside, after] = split(tail, hi);
     (void)before;
     (void)after;
     return shifted(inside, destination - lo);
   }
   Root write(const Root& root, int64_t lo, int64_t hi, Root value) {
-    auto [before, tail]  = split(root, lo);
+    auto [before, tail] = split(root, lo);
     auto [inside, after] = split(tail, hi);
     (void)inside;
     return merge(merge(before, value), after);
@@ -144,15 +142,15 @@ class Cprop_wiring {
     return it == layouts.end() ? uniform(pin) : it->second;
   }
   Root wiring(const hhds::Node_class& node) {
-    namespace gu   = graph_util;
-    const auto op  = gu::type_op_of(node);
-    auto       pin = node.get_driver_pin(0);
+    namespace gu = graph_util;
+    const auto op = gu::type_op_of(node);
+    auto pin = node.get_driver_pin(0);
     if (op != Ntype_op::Concat && op != Ntype_op::Get_mask && op != Ntype_op::SHL && op != Ntype_op::SRA) {
       return uniform(pin);
     }
     auto zero = [&] { return uniform(gu::create_const(*node.get_graph(), *Dlop::create_integer(0))); };
     if (op == Ntype_op::Concat) {
-      auto       root  = zero();
+      auto root = zero();
       const auto lanes = gu::concat_lanes(node);
       if (lanes.empty()) {
         return uniform(pin);
@@ -171,7 +169,7 @@ class Cprop_wiring {
       return uniform(pin);
     }
     if (op == Ntype_op::Get_mask) {
-      const auto mask   = livehd::graph_util::bit_range(node);
+      const auto mask = livehd::graph_util::bit_range(node);
       const auto window = mask.has_value() ? mask : std::nullopt;
       if (!window || window->first < 0 || window->second <= window->first) {
         return uniform(pin);
@@ -195,11 +193,11 @@ class Cprop_wiring {
 
 public:
   using Reference = Ref;
-  bool       has_layout(Pin pin) const { return layouts.contains(pin.get_class_index()); }
-  Reference  reference(Pin pin) { return source(pin); }
+  bool has_layout(Pin pin) const { return layouts.contains(pin.get_class_index()); }
+  Reference reference(Pin pin) { return source(pin); }
   static Pin resolve_reference(Reference ref) { return resolve(std::move(ref)); }
   struct Piece {
-    Pin     source;
+    Pin source;
     int64_t source_lo;
     int64_t lo, hi;
   };
@@ -221,8 +219,8 @@ public:
     }
     auto it = sources.find(from.get_class_index());
     if (it != sources.end()) {
-      auto       original = it->second;  // source(to) may rehash the flat map
-      auto       target   = source(to);
+      auto original = it->second;  // source(to) may rehash the flat map
+      auto target = source(to);
       const auto resolved = resolve(target);
       if (resolved == from) {
         original->retired = true;
@@ -240,10 +238,10 @@ public:
     if (pin.is_invalid() || pin.is_const() || layouts.contains(pin.get_class_index())) {
       return;
     }
-    std::vector<Pin>                       chain;
+    std::vector<Pin> chain;
     absl::flat_hash_set<hhds::Class_index> seen;
-    auto                                   cur = pin;
-    Root                                   root;
+    auto cur = pin;
+    Root root;
     for (;;) {
       if (auto it = layouts.find(cur.get_class_index()); it != layouts.end()) {
         root = it->second;
@@ -252,8 +250,7 @@ public:
       auto node = cur.get_master_node();
       if (cur.is_const() || gu::type_op_of(node) != Ntype_op::Set_mask) {
         const auto op = gu::type_op_of(node);
-        const bool explicit_wiring
-            = op == Ntype_op::Get_mask || op == Ntype_op::Concat || op == Ntype_op::SHL || op == Ntype_op::SRA;
+        const bool explicit_wiring = op == Ntype_op::Get_mask || op == Ntype_op::Concat || op == Ntype_op::SHL || op == Ntype_op::SRA;
         root = explicit_wiring && !cur.is_const() ? wiring(node) : uniform(cur);
         break;
       }
@@ -270,9 +267,9 @@ public:
       cur = base;
     }
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
-      auto       node   = it->get_master_node();
-      const auto mask   = livehd::graph_util::bit_range(node);
-      const auto value  = gu::get_driver_of_sink_name(node, "value");
+      auto node = it->get_master_node();
+      const auto mask = livehd::graph_util::bit_range(node);
+      const auto value = gu::get_driver_of_sink_name(node, "value");
       const auto window = mask.has_value() ? mask : std::nullopt;
       if (!value.is_invalid() && window && window->first >= 0 && window->second > window->first) {
         root = write(root, window->first, window->second, select(known(value), 0, window->second - window->first, window->first));
@@ -296,8 +293,8 @@ public:
     }
     struct Event {
       int64_t position;
-      size_t  index;
-      bool    enter;
+      size_t index;
+      bool enter;
     };
     std::vector<Event> events;
     for (size_t i = 0; i < inputs.size(); ++i) {
@@ -310,25 +307,25 @@ public:
       events.push_back({hi, i, false});
     }
     std::sort(events.begin(), events.end(), [](const Event& a, const Event& b) { return a.position < b.position; });
-    size_t     count = 0, identity = 0;
-    int64_t    position = 0;
-    Root       root;
-    auto       zero   = graph_util::create_const(*pin.get_master_node().get_graph(), *Dlop::create_integer(0));
+    size_t count = 0, identity = 0;
+    int64_t position = 0;
+    Root root;
+    auto zero = graph_util::create_const(*pin.get_master_node().get_graph(), *Dlop::create_integer(0));
     const auto append = [&](int64_t limit) {
       if (limit <= position) {
         return;
       }
       auto value = count == 0 ? zero : count == 1 ? inputs[identity].pin : pin;
       auto piece = count == 1 ? select(known(value), position, limit, position) : interval(source(value), position, limit, 0);
-      root       = merge(root, piece);
+      root = merge(root, piece);
     };
     for (size_t i = 0; i < events.size();) {
       const auto next = events[i].position;
       append(next);
       position = next;
       while (i < events.size() && events[i].position == next) {
-        const auto& event  = events[i++];
-        identity          ^= event.index;
+        const auto& event = events[i++];
+        identity ^= event.index;
         if (event.enter) {
           ++count;
         } else {
@@ -349,9 +346,9 @@ public:
       return std::nullopt;
     }
     struct Visit {
-      Root    root;
+      Root root;
       int64_t shift;
-      bool    emit;
+      bool emit;
     };
     std::vector<Visit> work{
         {found->second, 0, false}

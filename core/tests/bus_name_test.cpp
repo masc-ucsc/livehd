@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "bus_name.hpp"
 
@@ -17,7 +17,7 @@ TEST(Bus_name, MintsVerilogStyle) {
 TEST(Bus_name, ParseRoundTrip) {
   for (int64_t i : {0, 1, 9, 10, 15, 123456789}) {
     auto name = bn::bit("rr_state_internal.last_grant", i);
-    auto p    = bn::parse_bus_piece(name);
+    auto p = bn::parse_bus_piece(name);
     ASSERT_TRUE(p.has_value()) << name;
     EXPECT_EQ(p->base, "rr_state_internal.last_grant");
     EXPECT_EQ(p->index, i);
@@ -25,7 +25,7 @@ TEST(Bus_name, ParseRoundTrip) {
   }
   // A Piece views its input: keep the minted name alive while it is used.
   const auto entry = bn::entry_bit("m", 3, 4);
-  auto       p     = bn::parse_bus_piece(entry);
+  auto p = bn::parse_bus_piece(entry);
   ASSERT_TRUE(p.has_value());
   EXPECT_EQ(p->base, "m[3]");
   EXPECT_EQ(p->index, 4);
@@ -73,8 +73,8 @@ TEST(Bus_name, MemoryStorage) {
   EXPECT_EQ(dotted->prefix, "");
   EXPECT_EQ(dotted->source, "a.b");
   EXPECT_EQ(bn::parse_memory_storage("x___lhdmem_h71_e_data", '_').value_or(bn::Memory_storage{}).source, "q");
-  for (const char* s : {"mem", "__lhdmem_h6d656d_e", "__lhdmem_h6d656d_e.rd_dout_0", "__lhdmem_h6d6_e.data",
-                        "__lhdmem_hzz_e.data", "__lhdmem_h_e.data", "__lhdmem_h6d_e_x_data", "__lhdmem_h6d_e.data[0]"}) {
+  for (const char* s : {"mem", "__lhdmem_h6d656d_e", "__lhdmem_h6d656d_e.rd_dout_0", "__lhdmem_h6d6_e.data", "__lhdmem_hzz_e.data", "__lhdmem_h_e.data",
+                        "__lhdmem_h6d_e_x_data", "__lhdmem_h6d_e.data[0]"}) {
     EXPECT_FALSE(bn::parse_memory_storage(s).has_value()) << s;
   }
 }
@@ -85,8 +85,8 @@ TEST(Bus_name, MemoryInstance) {
   EXPECT_EQ(bn::decode_memory_instance("__lhdmem_h612e62_e_3._mem[0].flop_16").value_or(""), "a.b._mem[0].flop_16");
   EXPECT_EQ(bn::decode_memory_instance("x___lhdmem_h71_e__mem[1]", '_').value_or(""), "x_q__mem[1]");
   // The wrapper itself and its own state are parse_memory_storage's, and a broken encoding is no wrapper.
-  for (const char* s : {"mem._mem[3]", "__lhdmem_h6d656d_e", "__lhdmem_h6d656d_e_data", "__lhdmem_h6d6_e._mem[0]", "__lhdmem_hzz_e._mem[0]",
-                        "__lhdmem_h6d_e."}) {
+  for (const char* s :
+       {"mem._mem[3]", "__lhdmem_h6d656d_e", "__lhdmem_h6d656d_e_data", "__lhdmem_h6d6_e._mem[0]", "__lhdmem_hzz_e._mem[0]", "__lhdmem_h6d_e."}) {
     EXPECT_FALSE(bn::decode_memory_instance(s).has_value()) << s;
   }
 }

@@ -1,5 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-#include "elaborated.hpp"
+#include <sys/wait.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -7,9 +7,9 @@
 #include <fstream>
 #include <memory>
 #include <string>
-#include <sys/wait.h>
 #include <vector>
 
+#include "elaborated.hpp"
 #include "file_utils.hpp"
 #include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
@@ -68,9 +68,16 @@ test unbounded(n:U8=3) {
   Pass_upass::setup();
   Hhds_graph_library::Scoped_instance library(scratch + "/lgdb");
   Eprp_var design;
-  Pass::eprp.run_method_now("inou.prp", design, {{"files", source}});
+  Pass::eprp.run_method_now("inou.prp", design,
+                            {
+                                {"files", source}
+  });
   Pass::eprp.run_method_now("pass.upass", design,
-                           {{"tolg", "true"}, {"path", scratch + "/lgdb"}, {"elaborate_test_ticks", "true"}});
+                            {
+                                {                "tolg",            "true"},
+                                {                "path", scratch + "/lgdb"},
+                                {"elaborate_test_ticks",            "true"}
+  });
   std::vector<std::shared_ptr<Lnast>> tests;
   for (const auto& unit : design.lnasts) {
     if (unit->test_name() == "run") {
@@ -102,26 +109,29 @@ test unbounded(n:U8=3) {
   for (const auto* arg : {"", " +n=0 +payload=0x100000000000000000000000000000005", " +n=1"}) {
     const bool failure = std::string_view(arg) == " +n=1";
     const auto log = (new_dir / "runtime.log").string();
-    const auto launch = str_tools::shell_quote(runtime) + " " + str_tools::shell_quote(new_dir.string())
-                        + " --seed 53 --no-checkpoint" + arg + " > " + str_tools::shell_quote(log) + " 2>&1";
+    const auto launch = str_tools::shell_quote(runtime) + " " + str_tools::shell_quote(new_dir.string()) + " --seed 53 --no-checkpoint" + arg + " > "
+                        + str_tools::shell_quote(log) + " 2>&1";
     const auto status = std::system(launch.c_str());
     const auto output = file_utils::read_file(log);
     ASSERT_TRUE(output.has_value());
     ASSERT_TRUE(WIFEXITED(status)) << *output;
     ASSERT_EQ(WEXITSTATUS(status), failure ? 1 : 0) << *output;
     if (failure) {
-      EXPECT_NE(output->find("seq.prp:16:assert fail: clock=0: d.result=7 == 9  [intentional failure]"), std::string::npos)
-          << *output;
+      EXPECT_NE(output->find("seq.prp:16:assert fail: clock=0: d.result=7 == 9  [intentional failure]"), std::string::npos) << *output;
       continue;
     }
-    const std::string expected = *arg == '\0' ? "periods=5 value=340282366920938463463374607431768211457"
-                                               : "periods=0 value=340282366920938463463374607431768211461";
+    const std::string expected
+        = *arg == '\0' ? "periods=5 value=340282366920938463463374607431768211457" : "periods=0 value=340282366920938463463374607431768211461";
     EXPECT_NE(output->find(expected), std::string::npos) << *output;
     EXPECT_NE(output->find("PASS run"), std::string::npos) << *output;
   }
   const auto invalid = std::ranges::find_if(design.lnasts, [](const auto& unit) { return unit->test_name() == "unbounded"; });
   ASSERT_NE(invalid, design.lnasts.end());
-  const auto rejected = emit_elaborated({.roots = {&*invalid, 1}, .duts = {}, .directory = new_dir, .cache_salt = std::nullopt});
+  const auto rejected = emit_elaborated({
+      .roots = {&*invalid, 1},
+        .duts = {},
+        .directory = new_dir, .cache_salt = std::nullopt
+  });
   ASSERT_FALSE(rejected.has_value());
   EXPECT_EQ(rejected.error().code, "test-local-needs-type");
   EXPECT_EQ(rejected.error().span.start_line, 27);

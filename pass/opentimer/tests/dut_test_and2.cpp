@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include <stdlib.h>
 
 #include <cstdio>
@@ -6,8 +8,8 @@
 #include "verilated.h"
 #include "verilated_vcd_c.h"
 
-vluint64_t     global_time = 0;
-VerilatedVcdC* tfp         = 0;
+vluint64_t global_time = 0;
+VerilatedVcdC* tfp = 0;
 
 #define HALF_CLOCK_SCALE 1000  // 1000ps -> 2000ps clock period or 500MHz
 
@@ -60,7 +62,7 @@ int main() {
 
   int test_and2 = 0;
 
-  int toggle         = 1;
+  int toggle = 1;
   int toggle_counter = 0;
 
   while (global_time < (HALF_CLOCK_SCALE * 100000)) {

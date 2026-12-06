@@ -21,8 +21,12 @@ Truth_table table_of(uint32_t inputs, const std::function<bool(uint32_t)>& f) {
   }
   return t;
 }
-Truth_table and2() { return table_of(2, [](uint32_t x) { return x == 3; }); }
-Truth_table xor2() { return table_of(2, [](uint32_t x) { return x == 1 || x == 2; }); }
+Truth_table and2() {
+  return table_of(2, [](uint32_t x) { return x == 3; });
+}
+Truth_table xor2() {
+  return table_of(2, [](uint32_t x) { return x == 1 || x == 2; });
+}
 // A LUT computing `t` over `fanins`.
 Lid lut(Lnet& net, std::initializer_list<Lid> fanins, const Truth_table& t) {
   return net.add_lut(std::span<const Lid>(fanins.begin(), fanins.size()), std::span<const uint64_t>(t.words));
@@ -31,7 +35,7 @@ Lid lut(Lnet& net, std::initializer_list<Lid> fanins, const Truth_table& t) {
 // Every output of `net` for the source assignment `inputs` (sources in id order).
 std::vector<bool> evaluate(const Lnet& net, uint32_t inputs) {
   std::vector<bool> value(net.size());
-  uint32_t          source = 0;
+  uint32_t source = 0;
   for (Lid i = 0; i < net.size(); ++i) {
     if (net.kind(i) == Lnet::Kind::source) {
       value[i] = ((inputs >> source++) & 1) != 0;
@@ -54,7 +58,7 @@ std::vector<bool> evaluate(const Lnet& net, uint32_t inputs) {
 // LUT roots) through its table. Returns the outputs for `inputs`.
 std::vector<bool> evaluate_cover(const Lnet& source, const Cover_result& cover, uint32_t inputs) {
   std::vector<int> value(source.size(), -1);
-  uint32_t         next = 0;
+  uint32_t next = 0;
   for (Lid i = 0; i < source.size(); ++i) {
     if (source.kind(i) == Lnet::Kind::source) {
       value[i] = (inputs >> next++) & 1;
@@ -87,7 +91,7 @@ void expect_equivalent(const Lnet& source, const Cover_result& cover, uint32_t s
 
 // y = a&b&c and z = a&b&d through a shared s = a&b that is not an output.
 Lnet shared_and() {
-  Lnet       g;
+  Lnet g;
   const auto a = g.add_input("a"), b = g.add_input("b"), c = g.add_input("c"), d = g.add_input("d");
   const auto s = lut(g, {a, b}, and2());
   g.add_output(lut(g, {s, c}, and2()), "y");
@@ -103,9 +107,9 @@ Search_options options(uint32_t support) {
 }  // namespace
 
 TEST(LutCoverCost, ClassifiesConstantsWiresDominoAndStaticFunctions) {
-  const Recipe     recipe{};
+  const Recipe recipe{};
   const Cover_cost cost{};
-  Budget           budget{std::numeric_limits<uint64_t>::max() / 4};
+  Budget budget{std::numeric_limits<uint64_t>::max() / 4};
 
   const auto constant = function_cost(Truth_table(0, true), recipe, cost, budget);
   EXPECT_TRUE(constant.constant);
@@ -129,7 +133,7 @@ TEST(LutCoverCost, ClassifiesConstantsWiresDominoAndStaticFunctions) {
 
   // AND3 under a series limit of 2: only its complement (three one-literal
   // products) is a domino gate.
-  const auto and3   = table_of(3, [](uint32_t v) { return v == 7; });
+  const auto and3 = table_of(3, [](uint32_t v) { return v == 7; });
   const auto series = function_cost(and3, Recipe{6, 16, 2}, cost, budget);
   EXPECT_TRUE(series.domino);
   EXPECT_TRUE(series.complemented);
@@ -145,8 +149,8 @@ TEST(LutCoverCost, ClassifiesConstantsWiresDominoAndStaticFunctions) {
 }
 
 TEST(LutCover, MergesAndReplicatesSharedLogicWhenCheaper) {
-  const auto g     = shared_and();
-  auto       cover = lut_cover(g, options(3));
+  const auto g = shared_and();
+  auto cover = lut_cover(g, options(3));
   ASSERT_EQ(cover.status, Status::feasible) << cover.reason;
   // Two 3-input gates (8 + 8) beat three 2-input ones (7 * 3): s is computed
   // inside both.
@@ -166,18 +170,18 @@ TEST(LutCover, MergesAndReplicatesSharedLogicWhenCheaper) {
 }
 
 TEST(LutCover, WithoutDuplicationAMultiReaderNodeIsAGateOutput) {
-  const auto g        = shared_and();
-  auto       o        = options(3);
-  o.duplicate         = false;
-  const auto no_copy  = lut_cover(g, o);
+  const auto g = shared_and();
+  auto o = options(3);
+  o.duplicate = false;
+  const auto no_copy = lut_cover(g, o);
   ASSERT_EQ(no_copy.status, Status::feasible) << no_copy.reason;
   EXPECT_EQ(no_copy.domino, 3u);
   EXPECT_EQ(no_copy.replicated_nodes, 0u);
   expect_equivalent(g, no_copy, 4);
 
   // A fanout boundary has the same effect for this node.
-  o                   = options(3);
-  o.fanout_boundary   = 2;
+  o = options(3);
+  o.fanout_boundary = 2;
   const auto boundary = lut_cover(g, o);
   ASSERT_EQ(boundary.status, Status::feasible) << boundary.reason;
   EXPECT_EQ(boundary.domino, 3u);
@@ -186,19 +190,19 @@ TEST(LutCover, WithoutDuplicationAMultiReaderNodeIsAGateOutput) {
 
 TEST(LutCover, FunctionsNoDominoGateBuildsBecomeStaticLuts) {
   // One XOR3 node under a series limit of 2: its own cut is the only choice.
-  Lnet       g;
+  Lnet g;
   const auto a = g.add_input({}), b = g.add_input({}), c = g.add_input({});
   g.add_output(lut(g, {a, b, c}, table_of(3, [](uint32_t v) { return std::popcount(v) % 2 == 1; })), "y");
-  auto o          = options(3);
+  auto o = options(3);
   o.recipe.series = 2;
-  auto cover      = lut_cover(g, o);
+  auto cover = lut_cover(g, o);
   ASSERT_EQ(cover.status, Status::feasible) << cover.reason;
   EXPECT_EQ(cover.domino, 0u);
   EXPECT_EQ(cover.nonunate, 1u);
   EXPECT_EQ(cover.outputs_deep, 1u);  // a static LUT ends every domino chain
   expect_equivalent(g, cover, 3);
   // The same parity through two XOR2 nodes: two domino gates are cheaper.
-  Lnet       two;
+  Lnet two;
   const auto x = two.add_input({}), y = two.add_input({}), z = two.add_input({});
   two.add_output(lut(two, {lut(two, {x, y}, xor2()), z}, xor2()), "y");
   cover = lut_cover(two, o);
@@ -209,8 +213,8 @@ TEST(LutCover, FunctionsNoDominoGateBuildsBecomeStaticLuts) {
 }
 
 TEST(LutCover, ConstantsWiresAndSourcesNeedNoGate) {
-  Lnet       g;
-  const auto a   = g.add_input({});
+  Lnet g;
+  const auto a = g.add_input({});
   const auto one = g.add_constant(true);
   const auto inv = lut(g, {a}, table_of(1, [](uint32_t x) { return x == 0; }));
   g.add_output(a, "a");
@@ -228,7 +232,7 @@ TEST(LutCover, ConstantsWiresAndSourcesNeedNoGate) {
 
 TEST(LutCover, DominoLevelsRequireShallowOutputs) {
   // y = ((((a & b) & c) & d) & e) & f: a chain one 6-input gate collapses.
-  Lnet             g;
+  Lnet g;
   std::vector<Lid> in;
   for (int i = 0; i < 6; ++i) {
     in.push_back(g.add_input({}));
@@ -257,10 +261,10 @@ TEST(LutCover, DominoLevelsRequireShallowOutputs) {
 TEST(LutCover, RefusesUnsupportedOptionsAndStopsOnAdmission) {
   const auto g = shared_and();
   EXPECT_EQ(lut_cover(g, options(9)).status, Status::unsupported);
-  auto o      = options(3);
+  auto o = options(3);
   o.max_nodes = 3;  // shared_and has 8 nodes
   EXPECT_EQ(lut_cover(g, o).status, Status::unsupported);
-  o           = options(3);
+  o = options(3);
   o.admission = [] { return false; };
   const auto stopped = lut_cover(g, o);
   EXPECT_EQ(stopped.status, Status::search_exhausted);
@@ -273,13 +277,13 @@ TEST(LutCover, RefusesUnsupportedOptionsAndStopsOnAdmission) {
 // The cover network keeps the boundary (names, CI order, latch inputs) and
 // gives every gate its SOP.
 TEST(LutCover, CoverNetworkKeepsTheBoundaryAndCarriesSops) {
-  Lnet       g;
+  Lnet g;
   const auto latch = g.add_latch("q_%r0_0", '1');
-  const auto q     = g.latch(latch).q;
-  const auto a     = g.add_input("a_b0");
-  const auto b     = g.add_input("b_b0");
-  const auto s     = lut(g, {a, b}, and2());
-  const auto x     = lut(g, {s, q}, xor2());
+  const auto q = g.latch(latch).q;
+  const auto a = g.add_input("a_b0");
+  const auto b = g.add_input("b_b0");
+  const auto s = lut(g, {a, b}, and2());
+  const auto x = lut(g, {s, q}, xor2());
   g.add_output(x, "y");
   g.set_latch_input(latch, s);
   const auto cover = lut_cover(g, options(3));

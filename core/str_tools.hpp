@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #pragma once
 
@@ -93,8 +93,7 @@ namespace str_tools {
 [[nodiscard]] inline char ascii_tolower(char c) { return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c; }
 
 [[nodiscard]] inline bool ascii_iequals(std::string_view a, std::string_view b) {
-  return a.size() == b.size()
-         && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return ascii_tolower(x) == ascii_tolower(y); });
+  return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) { return ascii_tolower(x) == ascii_tolower(y); });
 }
 
 // ASCII-lowercased copy of `s`, for case-collision detection only.
@@ -111,8 +110,7 @@ namespace str_tools {
 // contract, NOT Pyrope boolean-literal semantics (which accept only false/0 —
 // see upass_attributes_sticky).
 [[nodiscard]] inline bool option_is_true(std::string_view value) {
-  return !(value.empty() || value == "0" || ascii_iequals(value, "false") || ascii_iequals(value, "no")
-           || ascii_iequals(value, "off"));
+  return !(value.empty() || value == "0" || ascii_iequals(value, "false") || ascii_iequals(value, "no") || ascii_iequals(value, "off"));
 }
 
 // Parse the max_width knob. "0"/"unlimited"/"inf"/"none" (case-insensitive) mean
@@ -144,14 +142,14 @@ namespace str_tools {
 // Shared by the LEC reset harness and the slang reset demotion so the token
 // set cannot drift between them.
 [[nodiscard]] inline bool reset_name_polarity(std::string_view name, bool& negreset) {
-  const auto lc        = ascii_fold(name);
-  bool       tok_match = false;
-  size_t     start     = 0;
+  const auto lc = ascii_fold(name);
+  bool tok_match = false;
+  size_t start = 0;
   for (size_t i = 0; i <= lc.size(); ++i) {
     if (i == lc.size() || lc[i] == '_') {
       std::string_view tok = std::string_view(lc).substr(start, i - start);
-      if (tok == "rst" || tok == "reset" || tok == "rstn" || tok == "resetn" || tok == "arst" || tok == "areset" || tok == "nrst"
-          || tok == "nreset" || tok == "por") {
+      if (tok == "rst" || tok == "reset" || tok == "rstn" || tok == "resetn" || tok == "arst" || tok == "areset" || tok == "nrst" || tok == "nreset"
+          || tok == "por") {
         tok_match = true;
       }
       start = i + 1;
@@ -161,8 +159,7 @@ namespace str_tools {
     return false;
   }
   const auto ends = [&lc](std::string_view s) { return ends_with(lc, s); };
-  negreset        = ends("_n") || ends("_ni") || ends("_n_i") || ends("_ni_i") || lc == "rstn" || lc == "resetn" || ends("nrst")
-             || ends("nreset");
+  negreset = ends("_n") || ends("_ni") || ends("_n_i") || ends("_ni_i") || lc == "rstn" || lc == "resetn" || ends("nrst") || ends("nreset");
   return true;
 }
 
@@ -179,7 +176,7 @@ namespace str_tools {
 // The uPass mangling this parses is minted in upass_runner (`<base>__U<N>_S<N>_Bool`
 // primitive specializations); named/generic-value specializations stay distinct.
 [[nodiscard]] inline std::string canonical_entity_name(std::string_view name) {
-  const auto dot    = name.rfind('.');
+  const auto dot = name.rfind('.');
   const auto entity = dot == std::string_view::npos ? name : name.substr(dot + 1);
   const auto specialization = entity.find("__");
   if (specialization == std::string_view::npos || specialization == 0 || specialization + 2 >= entity.size()) {
@@ -188,11 +185,11 @@ namespace str_tools {
 
   size_t pos = specialization + 2;
   while (pos < entity.size()) {
-    const auto end   = entity.find('_', pos);
+    const auto end = entity.find('_', pos);
     const auto token = entity.substr(pos, end == std::string_view::npos ? std::string_view::npos : end - pos);
     // Canonical `U<N>`/`S<N>`/`Bool` tokens (the lowercase spellings are the
     // pre-migration names an old library may still carry).
-    bool       width = token == "Bool" || token == "bool";
+    bool width = token == "Bool" || token == "bool";
     if (!width && token.size() >= 2 && (token.front() == 'U' || token.front() == 'S' || token.front() == 'u' || token.front() == 's')) {
       width = std::all_of(token.begin() + 1, token.end(), [](unsigned char ch) { return std::isdigit(ch); });
     }
@@ -276,13 +273,12 @@ namespace str_tools {
 [[nodiscard]] inline std::string_view canonical_escaped_ident(std::string_view name) {
   if (name.size() >= 2 && name.front() == '`' && name.back() == '`') {
     auto inner = name.substr(1, name.size() - 2);
-    bool ok    = !inner.empty();
+    bool ok = !inner.empty();
     for (char ch : inner) {
       // A byte >= 0x80 is part of a UTF-8 letter: the Pyrope lexer accepts the
       // same bytes in a bare identifier (grammar: [\p{L}][\p{L}\p{Nd}_$]*), so
       // `` `é` `` and `é` must name the same thing.
-      if (!(ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')
-            || static_cast<unsigned char>(ch) >= 0x80)) {
+      if (!(ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || static_cast<unsigned char>(ch) >= 0x80)) {
         ok = false;
         break;
       }
@@ -408,8 +404,8 @@ inline std::string decode_cooked_text(std::string_view raw) {
   if (tok.size() < 2 || tok.front() != '`' || tok.back() != '`') {
     return std::nullopt;
   }
-  const auto  inner = tok.substr(1, tok.size() - 2);
-  std::string out   = "`";
+  const auto inner = tok.substr(1, tok.size() - 2);
+  std::string out = "`";
   for (size_t i = 0; i < inner.size(); ++i) {
     const char c = inner[i];
     if (c == '`') {
@@ -448,10 +444,10 @@ inline std::string decode_cooked_text(std::string_view raw) {
 // escape (`` `a b` ``) keeps it.
 [[nodiscard]] inline std::string canonical_escaped_path(std::string_view path) {
   std::string out;
-  size_t      pos = 0;
+  size_t pos = 0;
   while (pos <= path.size()) {
-    size_t end    = pos;
-    bool   quoted = false;
+    size_t end = pos;
+    bool quoted = false;
     while (end < path.size() && (quoted || path[end] != '.')) {
       if (path[end] == '`') {
         quoted = !quoted;

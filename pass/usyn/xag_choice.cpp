@@ -19,7 +19,7 @@ std::optional<bool> depends(const Xag& graph, Xsignal signal, Id root, Budget& w
     return {};
   }
   std::vector<bool> seen(signal.id - root + 1);
-  std::vector<Id>   pending{signal.id};
+  std::vector<Id> pending{signal.id};
   while (!pending.empty()) {
     if (!work.spend()) {
       return {};
@@ -32,7 +32,7 @@ std::optional<bool> depends(const Xag& graph, Xsignal signal, Id root, Budget& w
     if (id < root || seen[id - root]) {
       continue;
     }
-    seen[id - root]  = true;
+    seen[id - root] = true;
     const auto& node = graph.node(id);
     if (node.kind == Xag::Kind::and_gate || node.kind == Xag::Kind::xor_gate) {
       pending.push_back(node.inputs[0].id);
@@ -96,8 +96,8 @@ Status retain_choice(const Xag& graph, Xag_choice& choice, Xsignal alternative, 
   return Status::feasible;
 }
 
-Choice_extraction extract_choices(const Xag& source, std::span<const Xag_choice> choices, std::span<const uint32_t> selected,
-                                  std::span<const Xsignal> outputs, Budget& work, uint32_t max_nodes) {
+Choice_extraction extract_choices(const Xag& source, std::span<const Xag_choice> choices, std::span<const uint32_t> selected, std::span<const Xsignal> outputs,
+                                  Budget& work, uint32_t max_nodes) {
   Choice_extraction result;
   if (choices.size() != selected.size() || source.size() > max_nodes || !max_nodes) {
     return result;
@@ -107,15 +107,15 @@ Choice_extraction extract_choices(const Xag& source, std::span<const Xag_choice>
     return result;
   }
   std::vector<Xsignal> replacement(source.size()), mapped(source.size());
-  std::vector<bool>    present(source.size());
+  std::vector<bool> present(source.size());
   std::vector<uint8_t> visit(source.size());
-  Xag                  target;
+  Xag target;
   visit[0] = 2;
   for (Id id = 1; id < source.size(); ++id) {
     const auto& node = source.node(id);
     if (node.kind == Xag::Kind::source) {
       mapped[id] = target.input(source.input_names()[node.source_index]);
-      visit[id]  = 2;
+      visit[id] = 2;
     }
   }
   for (size_t i = 0; i < choices.size(); ++i) {
@@ -127,16 +127,16 @@ Choice_extraction extract_choices(const Xag& source, std::span<const Xag_choice>
     if (member.id >= source.size()) {
       return result;
     }
-    present[root.id]     = true;
+    present[root.id] = true;
     replacement[root.id] = root.inverted ? ~member : member;
   }
   struct Frame {
-    Id   id;
+    Id id;
     bool exit;
   };
-  std::vector<Frame>   pending;
+  std::vector<Frame> pending;
   std::vector<Xsignal> extracted;
-  const auto           translated = [&](Xsignal signal) { return signal.inverted ? ~mapped[signal.id] : mapped[signal.id]; };
+  const auto translated = [&](Xsignal signal) { return signal.inverted ? ~mapped[signal.id] : mapped[signal.id]; };
   for (auto output : outputs) {
     if (output.id >= source.size()) {
       return result;
@@ -153,8 +153,8 @@ Choice_extraction extract_choices(const Xag& source, std::span<const Xag_choice>
       if (visit[id] == 2) {
         continue;
       }
-      const auto& node     = source.node(id);
-      const bool  replaced = present[id] && replacement[id] != Xsignal{id, false};
+      const auto& node = source.node(id);
+      const bool replaced = present[id] && replacement[id] != Xsignal{id, false};
       if (frame.exit) {
         if (replaced) {
           mapped[id] = translated(replacement[id]);
@@ -186,9 +186,9 @@ Choice_extraction extract_choices(const Xag& source, std::span<const Xag_choice>
     result.status = Status::search_exhausted;
     return result;
   }
-  result.graph   = std::move(target);
+  result.graph = std::move(target);
   result.outputs = std::move(extracted);
-  result.status  = Status::feasible;
+  result.status = Status::feasible;
   return result;
 }
 }  // namespace livehd::usyn

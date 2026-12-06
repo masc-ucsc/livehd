@@ -31,7 +31,7 @@ bool data_cell(const hhds::Node_class& n) {
 // amount keeps its driver (the blaster recognizes an affine amount by its cells), and so does every clock, reset,
 // enable, instance and memory pin.
 bool data_reader(const hhds::Pin_class& sink) {
-  const auto n  = sink.get_master_node();
+  const auto n = sink.get_master_node();
   const auto op = gu::type_op_of(n);
   if (op == Ntype_op::Flop) {
     return sink == gu::find_sink_pin(n, "din");
@@ -73,8 +73,8 @@ bool masks_known(const hhds::Node_class& n, const bit_facts::Known& known) {
 
 void known_constants(hhds::Graph& g, Color_boundary_stats& stats) {
   struct Cut {
-    hhds::Pin_class                             pin;
-    bit_facts::Known                            known;
+    hhds::Pin_class pin;
+    bit_facts::Known known;
     std::map<int, std::vector<hhds::Pin_class>> sinks;  // reader color -> its pins
   };
   std::vector<Cut> cuts;
@@ -101,7 +101,7 @@ void known_constants(hhds::Graph& g, Color_boundary_stats& stats) {
       if (cut.sinks.empty()) {
         continue;
       }
-      cut.known       = bit_facts::known_bits(pin, width);
+      cut.known = bit_facts::known_bits(pin, width);
       const auto bits = std::ranges::count(cut.known.zero, true) + std::ranges::count(cut.known.one, true);
       if (bits == 0) {
         continue;
@@ -135,8 +135,8 @@ void known_constants(hhds::Graph& g, Color_boundary_stats& stats) {
   }
   // Every rewrite keeps every value, so the cuts found on the unmodified graph hold together.
   for (size_t c = 0; c < cuts.size(); ++c) {
-    const auto& cut  = cuts[c];
-    uint64_t    used = 0;
+    const auto& cut = cuts[c];
+    uint64_t used = 0;
     for (size_t i = 0; i < cut.known.zero.size() && i < (*read)[c].size(); ++i) {
       used += (cut.known.zero[i] || cut.known.one[i]) && (*read)[c][i] ? 1 : 0;
     }
@@ -174,7 +174,7 @@ Color_boundary_stats trim_color_boundaries(hhds::Graph* graph) {
   known_constants(*graph, stats);
   if (const auto unread = mask_unread_color_outputs(graph)) {
     stats.unread_values = unread->values;
-    stats.unread_bits   = unread->bits;
+    stats.unread_bits = unread->bits;
   }
   return stats;
 }

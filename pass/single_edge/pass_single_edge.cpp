@@ -57,10 +57,10 @@ constexpr std::string_view kPhaseName = gu::single_edge_phase_name;
 // function of the class key. That is the soundness precondition condition 5
 // names; what it does NOT give is the L1 case, handled by rule 4 below.
 struct Element {
-  hhds::Node_class            node;
-  lc::Commit_class            cc;
-  bool                        is_latch = false;
-  int                         slot     = 0;
+  hhds::Node_class node;
+  lc::Commit_class cc;
+  bool is_latch = false;
+  int slot = 0;
   // A decoded `<clock> & <enables>` clock cone. Present => this element's
   // gated clock is rewritten into its ENABLE (see apply_icg): it commits on the
   // reference clock's edge iff the enables hold, which is exactly what the
@@ -70,14 +70,14 @@ struct Element {
   // consumer of a low-transparent ICG. The arm bypass is not exact there, so
   // the GATE GUARD (and only the gate guard) is sampled in the rising slot and
   // held; see apply_icg's hold path.
-  bool                        icg_hold        = false;
+  bool icg_hold = false;
   // Enable latches this GATED LATCH reads by their held Q (the window rule in
   // build_plan): the gate is steady over its whole open phase, so no bypass.
-  int                         icg_window_held = 0;
+  int icg_window_held = 0;
   // Commits on a NON-reference root (Options::multi_clock): left the plain
   // posedge flop it is -- no slot gate, no sync-reset move, clock_pin rebound to
   // its OWN root; only its gated clock (if any) is folded.
-  bool                        off_ref         = false;
+  bool off_ref = false;
 };
 
 // Is an instance's definition purely combinational (no state anywhere below
@@ -91,7 +91,7 @@ bool def_is_comb(const std::shared_ptr<hhds::Graph>& def, absl::flat_hash_map<co
     return it->second;
   }
   memo[def.get()] = false;  // a def reached again while open is a cycle: not provably combinational
-  bool comb       = depth < 16;
+  bool comb = depth < 16;
   for (auto dn : def->body().nodes()) {
     if (!comb) {
       break;
@@ -119,9 +119,9 @@ bool def_is_comb(const std::shared_ptr<hhds::Graph>& def, absl::flat_hash_map<co
 // instance output is taken to depend on every input) and through Clock_cells,
 // stopping at state.
 hhds::Pin_class window_clock_read(const hhds::Pin_class& start, const lc::Design_clocks& clocks) {
-  absl::flat_hash_set<hhds::Class_index>        seen;
+  absl::flat_hash_set<hhds::Class_index> seen;
   absl::flat_hash_map<const hhds::Graph*, bool> comb_def;
-  std::vector<hhds::Pin_class>                  work{start};
+  std::vector<hhds::Pin_class> work{start};
   while (!work.empty()) {
     auto p = work.back();
     work.pop_back();
@@ -160,7 +160,7 @@ void comb_state_reach(const hhds::Pin_class& start, absl::flat_hash_set<hhds::Cl
     return;
   }
   absl::flat_hash_set<hhds::Class_index> seen;
-  std::vector<hhds::Pin_class>           work{start};
+  std::vector<hhds::Pin_class> work{start};
   while (!work.empty()) {
     auto p = work.back();
     work.pop_back();
@@ -210,7 +210,7 @@ hhds::Pin_class zext_source(const hhds::Pin_class& p) {
   if (gu::type_op_of(n) != Ntype_op::Get_mask) {
     return {};
   }
-  auto a  = gu::get_driver_of_sink_name(n, "a");
+  auto a = gu::get_driver_of_sink_name(n, "a");
   auto lo = gu::get_driver_of_sink_name(n, "lo");
   auto hi = gu::get_driver_of_sink_name(n, "hi");
   if (a.is_invalid() || lo.is_invalid() || hi.is_invalid() || !lo.is_const() || !hi.is_const()) {
@@ -236,7 +236,7 @@ hhds::Pin_class zext_source(const hhds::Pin_class& p) {
 // comparisons with zero. Peel only identities of an unsigned one-bit value;
 // an inverted enable or a comparison of a wider value must stay intact.
 hhds::Pin_class identity_enable_source(const hhds::Pin_class& p) {
-  auto value    = p;
+  auto value = p;
   bool inverted = false;
   for (int depth = 0; depth < 16; ++depth) {
     if (value.is_invalid() || value.is_const() || gu::is_graph_input_pin(value)) {
@@ -254,15 +254,14 @@ hhds::Pin_class identity_enable_source(const hhds::Pin_class& p) {
     if (inputs.size() != 2 || inputs[0].driver.is_const() == inputs[1].driver.is_const()) {
       break;
     }
-    const auto  constant = inputs[0].driver.is_const() ? inputs[0].driver : inputs[1].driver;
-    const auto  next     = inputs[0].driver.is_const() ? inputs[1].driver : inputs[0].driver;
-    const auto& literal  = gu::const_of(constant);
-    if (gu::bits_of(next) != 1 || !gu::is_unsign(next) || !literal.is_just_i64()
-        || (literal.to_just_i64() != 0 && literal.to_just_i64() != 1)) {
+    const auto constant = inputs[0].driver.is_const() ? inputs[0].driver : inputs[1].driver;
+    const auto next = inputs[0].driver.is_const() ? inputs[1].driver : inputs[0].driver;
+    const auto& literal = gu::const_of(constant);
+    if (gu::bits_of(next) != 1 || !gu::is_unsign(next) || !literal.is_just_i64() || (literal.to_just_i64() != 0 && literal.to_just_i64() != 1)) {
       break;
     }
     inverted ^= literal.to_just_i64() == 0;
-    value     = next;
+    value = next;
   }
   return !inverted && value != p ? value : hhds::Pin_class{};
 }
@@ -282,43 +281,43 @@ hhds::Pin_class identity_enable_source(const hhds::Pin_class& p) {
 // would then be mistaken for a ROM and left ungated.  That is a correctness
 // hole, not a cosmetic one.
 struct Mem_port {
-  uint32_t        port      = 0;
-  bool            rdport    = false;  // native default: a WRITE port
+  uint32_t port = 0;
+  bool rdport = false;  // native default: a WRITE port
   // This port's OWN read timing (Ntype::Memory_rdport_sync). The cell-global
   // `type` cannot express a memory whose read ports differ, so for a MIXED
   // cell this is the only thing that answers "does this port commit".
-  bool            rd_sync   = false;
-  bool            has_rdpin = false;
+  bool rd_sync = false;
+  bool has_rdpin = false;
   hhds::Pin_class enable;
   hhds::Pin_class clock;
-  bool            has_addr = false;
-  bool            has_din  = false;
+  bool has_addr = false;
+  bool has_din = false;
 };
 
 struct Mem_shape {
-  bool                  parsed      = true;   // every consulted policy pin was constant
-  bool                  sync_read   = false;  // a REGISTERED read commits here
-  bool                  mixed_read  = false;  // `type == Ntype::Memory_type_mixed`
-  bool                  rising      = true;   // `posclk == 1`
-  bool                  mixed_edge  = false;  // `posclk == Ntype::Memory_posclk_mixed`
-  bool                  whole_array = false;  // `update`/`update_enable`/`reset` driven
-  uint32_t              wensize     = 0;
+  bool parsed = true;        // every consulted policy pin was constant
+  bool sync_read = false;    // a REGISTERED read commits here
+  bool mixed_read = false;   // `type == Ntype::Memory_type_mixed`
+  bool rising = true;        // `posclk == 1`
+  bool mixed_edge = false;   // `posclk == Ntype::Memory_posclk_mixed`
+  bool whole_array = false;  // `update`/`update_enable`/`reset` driven
+  uint32_t wensize = 0;
   std::vector<Mem_port> ports;
 };
 
 Mem_shape mem_shape_of(const hhds::Node_class& n) {
-  Mem_shape                               ms;
-  const auto                              stride = static_cast<uint32_t>(Ntype::Memory_port_stride);
+  Mem_shape ms;
+  const auto stride = static_cast<uint32_t>(Ntype::Memory_port_stride);
   absl::flat_hash_map<uint32_t, Mem_port> byport;
-  auto                                    at = [&](uint32_t port) -> Mem_port& {
+  auto at = [&](uint32_t port) -> Mem_port& {
     auto& p = byport[port];
-    p.port  = port;
+    p.port = port;
     return p;
   };
   for (const auto& e : gu::inp_sink_drivers(n)) {
-    const auto raw   = static_cast<uint32_t>(e.get_port_id());
+    const auto raw = static_cast<uint32_t>(e.get_port_id());
     const auto pname = std::string(Ntype::get_sink_name(Ntype_op::Memory, raw % stride));
-    const auto port  = raw / stride;
+    const auto port = raw / stride;
     if (pname == "addr") {
       at(port).has_addr = true;
     } else if (pname == "din") {
@@ -332,14 +331,14 @@ Mem_shape mem_shape_of(const hhds::Node_class& n) {
         ms.parsed = false;
         continue;
       }
-      auto&      p  = at(port);
+      auto& p = at(port);
       const auto rd = gu::const_of(e.driver).to_just_i64();
-      p.rdport      = rd != 0;
+      p.rdport = rd != 0;
       // Only a 2 states SYNC by itself. A 1 means "this is a read port" and
       // leaves the timing to the cell-global `type` -- the encoding every graph
       // written before `rdport` was widened uses.
-      p.rd_sync     = rd == Ntype::Memory_rdport_sync;
-      p.has_rdpin   = true;
+      p.rd_sync = rd == Ntype::Memory_rdport_sync;
+      p.has_rdpin = true;
     } else if (pname == "update" || pname == "update_enable" || pname == "reset") {
       // A WHOLE-ARRAY cell: one bulk next-state bus instead of per-entry write
       // ports, and `reset` restores `init` at RUNTIME.  cgen_verilog and
@@ -359,7 +358,7 @@ Mem_shape mem_shape_of(const hhds::Node_class& n) {
         // cell an immutable ROM and more willing to refuse, so reading an array
         // (2) as "registered" errs safely. A MIXED cell (3) has no scalar
         // answer at all, so the ports are asked below instead.
-        ms.sync_read  = v != 0;
+        ms.sync_read = v != 0;
         ms.mixed_read = v == Ntype::Memory_type_mixed;
       } else if (pname == "wensize") {
         ms.wensize = v > 0 ? static_cast<uint32_t>(v) : 0;
@@ -368,7 +367,7 @@ Mem_shape mem_shape_of(const hhds::Node_class& n) {
         // `Ntype::Memory_posclk_mixed` = the ports do not share an edge.
         // Reading "nonzero == rising" would silently call a MIXED cell rising.
         ms.mixed_edge = v == Ntype::Memory_posclk_mixed;
-        ms.rising     = v == 1;
+        ms.rising = v == 1;
       }
     }
   }
@@ -406,11 +405,11 @@ Mem_shape mem_shape_of(const hhds::Node_class& n) {
 // no slot fallback.  A port that could not be classified never reaches this
 // vector -- the pass has already returned a refusal.
 struct Mem_gate_plan {
-  hhds::Node_class             node;
-  uint32_t                     port = 0;
-  hhds::Pin_class              enable;  // INVALID means "absent" -> all lanes write
-  uint32_t                     wensize = 0;
-  int                          slot    = 0;
+  hhds::Node_class node;
+  uint32_t port = 0;
+  hhds::Pin_class enable;  // INVALID means "absent" -> all lanes write
+  uint32_t wensize = 0;
+  int slot = 0;
   // A GATED write clock, decided during the refusal scan and FROZEN here as the
   // gate's already-latch-bypassed operand PINS. They are pins that already
   // exist; nothing is allocated during planning, because planning must leave
@@ -420,7 +419,7 @@ struct Mem_gate_plan {
   // The clock_pin to rebind to once the gate is folded: invalid means the
   // reference pin; a port on a SECOND clock domain (multi_clock) keeps its own
   // resolved root, because it is exported, not lowered.
-  hhds::Pin_class              own_root;
+  hhds::Pin_class own_root;
 };
 
 // Does a write port of `n` sit behind a clock GATE? Such a port owes the fold
@@ -456,9 +455,7 @@ std::optional<lc::Icg_cone> mem_port_gate(const hhds::Pin_class& clk, const lc::
 // Does this port commit? Every write port does; a read port only when its read
 // is REGISTERED (its own `rdport` timing on a mixed cell, the cell `type`
 // otherwise).
-bool mem_port_commits(const Mem_shape& ms, const Mem_port& port) {
-  return !port.rdport || (ms.mixed_read ? port.rd_sync : ms.sync_read);
-}
+bool mem_port_commits(const Mem_shape& ms, const Mem_port& port) { return !port.rdport || (ms.mixed_read ? port.rd_sync : ms.sync_read); }
 
 bool mem_has_gated_write_port(const hhds::Node_class& n, const lc::Design_clocks& clocks, bool cells) {
   const auto ms = mem_shape_of(n);
@@ -506,10 +503,9 @@ bool mem_is_immutable_rom(const Mem_shape& ms) {
 // everything else about the cell: one it refuses by shape (unparsed,
 // whole-array, mixed edge) or one that never commits (an immutable ROM)
 // yields nothing here. An invalid clock pin is the implicit module clock.
-std::vector<std::pair<hhds::Pin_class, lc::Commit_class>> mem_fall_ports(const hhds::Node_class&  n,
-                                                                         const lc::Design_clocks& clocks) {
+std::vector<std::pair<hhds::Pin_class, lc::Commit_class>> mem_fall_ports(const hhds::Node_class& n, const lc::Design_clocks& clocks) {
   std::vector<std::pair<hhds::Pin_class, lc::Commit_class>> out;
-  const auto                                                ms = mem_shape_of(n);
+  const auto ms = mem_shape_of(n);
   if (!ms.parsed || ms.whole_array || ms.mixed_edge || mem_is_immutable_rom(ms)) {
     return out;
   }
@@ -527,7 +523,7 @@ std::vector<std::pair<hhds::Pin_class, lc::Commit_class>> mem_fall_ports(const h
 // The per-port sink pin, by name, at a given port.
 hhds::Pin_class mem_port_driver(const hhds::Node_class& n, std::string_view pin, uint32_t port) {
   const auto stride = static_cast<uint32_t>(Ntype::Memory_port_stride);
-  const auto want   = Ntype::get_sink_pid(Ntype_op::Memory, pin) + port * stride;
+  const auto want = Ntype::get_sink_pid(Ntype_op::Memory, pin) + port * stride;
   for (const auto& e : gu::inp_sink_drivers(n)) {
     if (static_cast<uint32_t>(e.get_port_id()) == want) {
       return e.driver;
@@ -537,8 +533,8 @@ hhds::Pin_class mem_port_driver(const hhds::Node_class& n, std::string_view pin,
 }
 
 void mem_drop_port_sink(const hhds::Node_class& n, std::string_view pin, uint32_t port) {
-  const auto                              stride = static_cast<uint32_t>(Ntype::Memory_port_stride);
-  const auto                              want   = Ntype::get_sink_pid(Ntype_op::Memory, pin) + port * stride;
+  const auto stride = static_cast<uint32_t>(Ntype::Memory_port_stride);
+  const auto want = Ntype::get_sink_pid(Ntype_op::Memory, pin) + port * stride;
   absl::InlinedVector<hhds::Pin_class, 4> doomed;
   for (auto sink : n.inp_sorted_pins()) {
     if (static_cast<uint32_t>(sink.get_port_id()) == want) {
@@ -676,11 +672,11 @@ std::optional<int> clock_bit_on(hhds::Pin_class p, const hhds::Pin_class& root, 
       }
       return bit;
     }
-    const auto n           = p.get_master_node();
-    const auto op          = gu::type_op_of(n);
+    const auto n = p.get_master_node();
+    const auto op = gu::type_op_of(n);
     // A BOOLEAN of the value (`c ? 1 : 0`, `c == 0/1`): only bit 0 of the
     // result carries it, and it is a single bit of `c` only when `c` is 1 bit.
-    auto       follow_bool = [&](const hhds::Pin_class& c) -> bool {
+    auto follow_bool = [&](const hhds::Pin_class& c) -> bool {
       if (bit != 0 || c.is_invalid() || gu::bits_of(c) != 1) {
         return false;
       }
@@ -690,7 +686,7 @@ std::optional<int> clock_bit_on(hhds::Pin_class p, const hhds::Pin_class& root, 
     if (op == Ntype_op::Mux) {
       hhds::Pin_class sel, arm0, arm1;
       for (const auto& in : gu::inp_sink_drivers(n)) {
-        const auto pid                            = in.get_port_id();
+        const auto pid = in.get_port_id();
         (pid == 0 ? sel : pid == 1 ? arm0 : arm1) = in.driver;
       }
       const bool a0 = arm0.is_const() && gu::const_of(arm0).is_just_i64() && gu::const_of(arm0).to_just_i64() == 0;
@@ -702,7 +698,7 @@ std::optional<int> clock_bit_on(hhds::Pin_class p, const hhds::Pin_class& root, 
     }
     if (op == Ntype_op::EQ || op == Ntype_op::Xor) {
       hhds::Pin_class val;
-      int             live = 0;
+      int live = 0;
       for (const auto& in : gu::inp_sink_drivers(n)) {
         if (!in.driver.is_const()) {
           val = in.driver;
@@ -773,25 +769,25 @@ std::optional<int> clock_bit_on(hhds::Pin_class p, const hhds::Pin_class& root, 
 // ---------------------------------------------------------------------------
 
 struct Plan {
-  std::vector<Element>                  elems;
+  std::vector<Element> elems;
   absl::flat_hash_map<std::string, int> slot_of_key;
-  int                                   slots = 1;
-  bool                                  ok    = false;
-  std::string                           ref_net;      // class key of the reference clock ("" = none)
-  std::string                           why;          // failure reason when !ok
-  std::string                           code;         // diagnostic code when !ok
-  hhds::Pin_class                       ref_clk_pin;  // the reference clock net (may be invalid = implicit)
+  int slots = 1;
+  bool ok = false;
+  std::string ref_net;          // class key of the reference clock ("" = none)
+  std::string why;              // failure reason when !ok
+  std::string code;             // diagnostic code when !ok
+  hhds::Pin_class ref_clk_pin;  // the reference clock net (may be invalid = implicit)
   // The BIT of `ref_clk_pin` the reference edge is on, when that net is a
   // multi-bit input (-1 = the net itself). The rewrite rebinds every clock_pin
   // to the reference, and a bare multi-bit input reads as its bit 0, so a bit
   // k>0 gets its own select there.
-  int                                   ref_clk_bit = -1;
+  int ref_clk_bit = -1;
   // The reference clock's name for the cross-side agreement check: `ref_net`,
   // plus `[k]` for a bit k>0 of a bus (encode.cpp's Clk_root spelling), so a
   // side on clks[0] and one on clks[1] are two different time bases.
-  std::string                           ref_clock_name;
-  int                                   domains = 1;  // clock roots state commits on (multi_clock lets >1 through)
-  std::string                           domain_desc;  // per-root detail, for the reason text
+  std::string ref_clock_name;
+  int domains = 1;          // clock roots state commits on (multi_clock lets >1 through)
+  std::string domain_desc;  // per-root detail, for the reason text
   // Decision 3A: (latch, reader) pairs on one commit edge that rule 4 would
   // refuse, admitted by GUARDED READER FORWARDING (apply_reader_forwards).
   std::vector<std::pair<hhds::Node_class, hhds::Node_class>> forwards;
@@ -801,18 +797,18 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
   Plan plan;
 
   // 1. Collect every state element with its commit class.
-  absl::flat_hash_map<std::string, int>                   per_net;  // net_key -> #elements on it (clock role only)
+  absl::flat_hash_map<std::string, int> per_net;  // net_key -> #elements on it (clock role only)
   // One state element per clock net, for the multi-clock refusal: "3 clock
   // nets" alone does not say WHICH nets, and a derived net the walk could not
   // trace to its root reads exactly like a genuine second domain.
-  absl::flat_hash_map<std::string, std::string>           example_on_net;
+  absl::flat_hash_map<std::string, std::string> example_on_net;
   // Multi-bit clock inputs: net_key -> the distinct bits used ("?<elem>" = not
   // decidable), and the bit itself when decided.
   absl::flat_hash_map<std::string, std::set<std::string>> bus_bits;
-  absl::flat_hash_map<std::string, int>                   bus_bit_of;
+  absl::flat_hash_map<std::string, int> bus_bit_of;
   // FALLING memory write ports (mem_fall_ports): state on the fall that is not
   // an Element, because normalize() lowers a memory by its own rules.
-  std::vector<lc::Commit_class>                           mem_fall;
+  std::vector<lc::Commit_class> mem_fall;
   for (auto n : g->body().nodes()) {
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Memory) {
@@ -846,10 +842,10 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     if (op != Ntype_op::Flop && op != Ntype_op::Fflop && op != Ntype_op::Latch) {
       continue;
     }
-    const auto control            = sink_driver(n, op == Ntype_op::Latch ? "enable" : "clock_pin");
-    const auto cr                 = lc::control_root(control, /*stop_at_clock_cell=*/true);
-    const bool through_clock_cell = !cr.net.is_invalid() && !gu::is_graph_input_pin(cr.net) && !cr.net.is_const()
-                                    && gu::type_op_of(cr.net.get_master_node()) == Ntype_op::Clock_cell;
+    const auto control = sink_driver(n, op == Ntype_op::Latch ? "enable" : "clock_pin");
+    const auto cr = lc::control_root(control, /*stop_at_clock_cell=*/true);
+    const bool through_clock_cell
+        = !cr.net.is_invalid() && !gu::is_graph_input_pin(cr.net) && !cr.net.is_const() && gu::type_op_of(cr.net.get_master_node()) == Ntype_op::Clock_cell;
     if (through_clock_cell) {
       // The positive gate flavour (`clk & en_latched`) can be retimed exactly
       // into the endpoint enable at the same reference edge. The active-low
@@ -863,8 +859,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
       const auto refusal = chain_refusal(cr.net);
       if (refusal == Chain_refusal::Invert) {
         plan.code = "clock-cell-sample-phase";
-        plan.why  = "state element `" + label_of(n)
-                   + "` is clocked through an active-low Clock_cell whose enable sample phase cannot be represented";
+        plan.why = "state element `" + label_of(n) + "` is clocked through an active-low Clock_cell whose enable sample phase cannot be represented";
         return plan;
       }
       if (refusal == Chain_refusal::Div) {
@@ -885,12 +880,12 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     auto cc = lc::commit_class_of(n, &clocks);
     if (!cc) {
       plan.code = "unresolved-commit-class";
-      plan.why  = "state element `" + label_of(n) + "` has a control cone that does not resolve to a root net";
+      plan.why = "state element `" + label_of(n) + "` has a control cone that does not resolve to a root net";
       return plan;
     }
     Element e;
-    e.node     = n;
-    e.cc       = *cc;
+    e.node = n;
+    e.cc = *cc;
     e.is_latch = op == Ntype_op::Latch;
     {
       // A flop's gate lives on `clock_pin`; a LATCH's lives on `enable` (its
@@ -899,7 +894,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
       e.icg = through_clock_cell ? lc::clock_op_of(control, clocks) : lc::resolve_icg(control, clocks);
       if (through_clock_cell && (!e.icg || e.icg->div != 1)) {
         plan.code = "clock-cell-unsupported";
-        plan.why  = "state element `" + label_of(n) + "` has a Clock_cell that cannot be retimed to one endpoint enable";
+        plan.why = "state element `" + label_of(n) + "` has a Clock_cell that cannot be retimed to one endpoint enable";
         return plan;
       }
       if (e.icg) {
@@ -957,8 +952,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
           // clock gate. The same phase rule pass/lec/phase_sched.cpp applies to
           // its own bypass; here it fails closed rather than mis-time.
           const bool closed_after = e.cc.rising;  // the reference level after the gated edge
-          const bool opposite_here
-              = lc::gated_latch_closed_at(dn, e.icg->clock, closed_after) && lc::latch_open_at(dn, e.icg->clock, !closed_after);
+          const bool opposite_here = lc::gated_latch_closed_at(dn, e.icg->clock, closed_after) && lc::latch_open_at(dn, e.icg->clock, !closed_after);
           // THE OTHER EDGE OF THE SAME GATE. One ICG legitimately drives both a
           // rising and a falling consumer: CORE-ET's half-cycle register file
           // (tech_generic/prim_rf_1r1w_preview -- `always_ff @(negedge
@@ -973,8 +967,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
           // FLOPS ONLY. A latch behind a gate has its own window and its own
           // commit rules, and a sampled enable is the wrong instrument for it
           // (its rule is `held_for_window`, below).
-          const bool opposite_for_other_edge = !e.cc.rising && !e.is_latch
-                                               && lc::gated_latch_closed_at(dn, e.icg->clock, /*closed_level=*/true)
+          const bool opposite_for_other_edge = !e.cc.rising && !e.is_latch && lc::gated_latch_closed_at(dn, e.icg->clock, /*closed_level=*/true)
                                                && lc::latch_open_at(dn, e.icg->clock, /*level=*/false);
           // A GATED LATCH has its own rule, and it is NOT the flop rule above.
           // A flop samples at one edge, so its gate must be steady ACROSS that
@@ -999,7 +992,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
           // change mid-window and decide a commit the hardware had already
           // decided. (The enable latch is itself retyped to a flop committing
           // at its own closing edge, so its Q stays a valid read.)
-          const bool                   window_level = !e.cc.rising;  // a latch committing at FALL is open while the clock is HIGH
+          const bool window_level = !e.cc.rising;  // a latch committing at FALL is open while the clock is HIGH
           //
           // NESTED GATES. After resolve_icg flattens a gate of a gated clock,
           // the inner enable latch is `en_1p` with window `!(clk & en_q)`: shut
@@ -1021,8 +1014,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
               = e.is_latch
                 && (lc::gated_latch_closed_at(dn, e.icg->clock, /*closed_level=*/window_level)
                     || lc::gated_latch_closed_assuming(dn, e.icg->clock, /*closed_level=*/window_level, others))
-                && (lc::latch_open_at(dn, e.icg->clock, /*level=*/!window_level)
-                    || lc::latch_open_assuming(dn, e.icg->clock, /*level=*/!window_level, others));
+                && (lc::latch_open_at(dn, e.icg->clock, /*level=*/!window_level) || lc::latch_open_assuming(dn, e.icg->clock, /*level=*/!window_level, others));
           // NESTED GATES, FOR A FLOP. The same flattening puts a FLOP behind the
           // inner gate: CORE-ET's vpu_lane gates `clock` into `clock_txfma`, and
           // txfmafrac_top's cgate_txfma0_ctrl_frf gates that again for
@@ -1068,8 +1060,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
               }
             }
             opposite_nested = !steady.empty() && lc::gated_latch_closed_assuming(dn, e.icg->clock, closed_after, steady)
-                              && (lc::latch_open_at(dn, e.icg->clock, !closed_after)
-                                  || lc::latch_open_assuming(dn, e.icg->clock, !closed_after, steady));
+                              && (lc::latch_open_at(dn, e.icg->clock, !closed_after) || lc::latch_open_assuming(dn, e.icg->clock, !closed_after, steady));
           }
           const bool opposite_ok = opposite_here || opposite_nested;
           if (opposite_for_other_edge && !opposite_ok) {
@@ -1077,7 +1068,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
           }
           if (!opposite_ok && !opposite_for_other_edge && !held_for_window) {
             plan.code = "clock-gate-latch-phase";
-            plan.why  = "state element `" + label_of(n) + "` is clocked through a gate whose enable latch `" + label_of(dn)
+            plan.why = "state element `" + label_of(n) + "` is clocked through a gate whose enable latch `" + label_of(dn)
                        + "` is not transparent exactly on the phase opposite the gated edge";
             return plan;
           }
@@ -1100,8 +1091,8 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     // equal to a latch that really holds. Decline -- unless every reader of the
     // latch is masked by that same gated clock (an ICG's own enable latch on a
     // gated clock), which makes the gated-off window unobservable.
-    if (e.is_latch && e.icg && e.cc.role == lc::Net_role::Clock
-        && !lc::gated_latch_closed_at(n, e.icg->clock, /*closed_level=*/e.cc.rising) && !lc::gated_latch_masked_off(n)) {
+    if (e.is_latch && e.icg && e.cc.role == lc::Net_role::Clock && !lc::gated_latch_closed_at(n, e.icg->clock, /*closed_level=*/e.cc.rising)
+        && !lc::gated_latch_masked_off(n)) {
       plan.code = "gated-latch-open-when-off";
       plan.why  = "latch `" + label_of(n)
                   + "` has a gated clock window that stays transparent while the gate is off, which one commit edge "
@@ -1146,13 +1137,13 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
         list += (list.empty() ? "" : ", ") + (b.front() == '?' ? "an undecidable bit (`" + b.substr(1) + "`)" : "bit " + b);
       }
       plan.code = "clock-bus-bit";
-      plan.why  = "the multi-bit input `" + keys.front() + "` clocks state on " + list
+      plan.why = "the multi-bit input `" + keys.front() + "` clocks state on " + list
                  + "; edge normalization keys a clock by its input net and cannot tell the bits of one bus apart";
       return plan;
     }
   }
   if (plan.elems.empty() && mem_fall.empty()) {
-    plan.ok    = true;
+    plan.ok = true;
     plan.slots = 1;
     // A design whose only state is memories still needs a reference clock
     // when a gate on them is folded (clock_cell_gates): the fold rebinds the
@@ -1160,7 +1151,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     // resolve to ONE root on a one-bit net; otherwise leave none, as before.
     if (cell_gates) {
       std::set<std::string> keys;
-      hhds::Pin_class       root;
+      hhds::Pin_class root;
       for (auto n : g->body().nodes()) {
         if (gu::type_op_of(n) != Ntype_op::Memory) {
           continue;
@@ -1182,9 +1173,9 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
         }
       }
       if (keys.size() == 1 && gu::bits_of(root) <= 1) {
-        plan.ref_net        = *keys.begin();
+        plan.ref_net = *keys.begin();
         plan.ref_clock_name = plan.ref_net;
-        plan.ref_clk_pin    = root;
+        plan.ref_clk_pin = root;
       }
     }
     return plan;
@@ -1208,14 +1199,14 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     }
   }
   std::string ref_net;
-  int         best     = -1;
-  bool        best_div = false;
+  int best = -1;
+  bool best_div = false;
   for (const auto& [k, cnt] : per_net) {
     const bool div = needs_divider.contains(k);
     if (std::tuple{div, cnt} > std::tuple{best_div, best} || (div == best_div && cnt == best && k < ref_net)) {
-      best     = cnt;
+      best = cnt;
       best_div = div;
-      ref_net  = k;
+      ref_net = k;
     }
   }
   if (per_net.size() >= 2) {
@@ -1230,15 +1221,11 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     std::sort(keys.begin(), keys.end());  // deterministic: keys are structural
     std::string detail;
     for (size_t i = 0; i < keys.size(); ++i) {
-      detail += std::format("{} `{}` ({} element(s), e.g. `{}`)",
-                            i == 0 ? ": " : "; ",
-                            keys[i],
-                            per_net[keys[i]],
-                            example_on_net[keys[i]]);
+      detail += std::format("{} `{}` ({} element(s), e.g. `{}`)", i == 0 ? ": " : "; ", keys[i], per_net[keys[i]], example_on_net[keys[i]]);
     }
     if (!multi_clock) {
       plan.code = "multi-clock-no-ratio";
-      plan.why  = std::format("{} clock nets and no known integer ratio between them", per_net.size()) + detail;
+      plan.why = std::format("{} clock nets and no known integer ratio between them", per_net.size()) + detail;
       return plan;
     }
     // multi_clock: the heaviest root is the reference and is normalized exactly
@@ -1247,7 +1234,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     // from the certificate's clock table. Nothing here relates the domains: a
     // step of the Lean semantics says which clocks fire, and the reference
     // divider counts only its own clock's edges.
-    plan.domains     = static_cast<int>(per_net.size());
+    plan.domains = static_cast<int>(per_net.size());
     plan.domain_desc = detail;
   }
   // The reference clock is the RESOLVED ROOT of the class, not the raw
@@ -1255,9 +1242,9 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
   // width mask (`always @(posedge ~clk)` arrives as `And(Not(Get_mask(clk)),1)`)
   // -- and the root is what every normalized element gets rebound to below, so
   // taking the raw driver would propagate the derived cone into the output.
-  plan.ref_net        = ref_net;
+  plan.ref_net = ref_net;
   plan.ref_clock_name = ref_net;
-  plan.ref_clk_pin    = {};
+  plan.ref_clk_pin = {};
   if (auto it = bus_bit_of.find(ref_net); it != bus_bit_of.end()) {
     plan.ref_clk_bit = it->second;
     if (it->second != 0) {
@@ -1284,8 +1271,8 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
   // 3. Slot per class key. Clock-role classes on the reference net take their
   //    slot from the EDGE; a data-gated latch inherits the slot of the state
   //    its enable depends on.
-  absl::flat_hash_map<hhds::Class_index, int> slot_of_node;   // for the data pass below
-  absl::flat_hash_set<hhds::Class_index>      off_ref_nodes;  // multi_clock: state left on a non-reference root
+  absl::flat_hash_map<hhds::Class_index, int> slot_of_node;  // for the data pass below
+  absl::flat_hash_set<hhds::Class_index> off_ref_nodes;      // multi_clock: state left on a non-reference root
   for (auto& e : plan.elems) {
     if (e.cc.role != lc::Net_role::Clock) {
       continue;
@@ -1293,7 +1280,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     if (e.cc.net_key() != ref_net) {
       if (!multi_clock) {
         plan.code = "off-reference-clock";
-        plan.why  = "state element `" + label_of(e.node) + "` commits on a net that is not the reference clock";
+        plan.why = "state element `" + label_of(e.node) + "` commits on a net that is not the reference clock";
         return plan;
       }
       // A second domain is EXPORTED, not divided: everything on it must commit
@@ -1308,24 +1295,20 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
       // left as a partial lowering.
       if (!e.cc.rising) {
         plan.code = "off-reference-clock";
-        plan.why  = std::format(
+        plan.why = std::format(
             "{} `{}` commits on `{}` ({}), a clock domain other than the reference `{}`; off the "
-             "reference clock only state committing on the rise is supported (a second domain "
-             "would need its own phase divider)",
-            e.is_latch ? "latch" : "negedge flop",
-            label_of(e.node),
-            e.cc.net_key(),
-            e.cc.rising ? "rise" : "fall",
-            ref_net);
+            "reference clock only state committing on the rise is supported (a second domain "
+            "would need its own phase divider)",
+            e.is_latch ? "latch" : "negedge flop", label_of(e.node), e.cc.net_key(), e.cc.rising ? "rise" : "fall", ref_net);
         return plan;
       }
       e.off_ref = true;
-      e.slot    = 0;  // unused: it takes no slot gate
+      e.slot = 0;  // unused: it takes no slot gate
       off_ref_nodes.insert(e.node.get_class_index());
       continue;
     }
-    e.slot                                 = e.cc.rising ? 0 : 1;
-    plan.slot_of_key[e.cc.key()]           = e.slot;
+    e.slot = e.cc.rising ? 0 : 1;
+    plan.slot_of_key[e.cc.key()] = e.slot;
     slot_of_node[e.node.get_class_index()] = e.slot;
   }
   for (auto& e : plan.elems) {
@@ -1366,11 +1349,10 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     }
     if (slots.size() > 1) {
       plan.code = "ambiguous-data-gate";
-      plan.why  = "latch `" + label_of(e.node)
-                 + "` has an enable driven by state in more than one commit class, so its closing edge is ambiguous";
+      plan.why = "latch `" + label_of(e.node) + "` has an enable driven by state in more than one commit class, so its closing edge is ambiguous";
       return plan;
     }
-    e.slot                       = slots.empty() ? 0 : *slots.begin();
+    e.slot = slots.empty() ? 0 : *slots.begin();
     plan.slot_of_key[e.cc.key()] = e.slot;
     // NOT written back into slot_of_node. That map holds CLOCK-role slots only,
     // so a data-gated latch's slot is a function of clock-role state alone --
@@ -1426,15 +1408,11 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
               }
             }
             plan.code = "cross-domain-latch-read";
-            plan.why  = std::format(
+            plan.why = std::format(
                 "state element `{}` on clock `{}` reads latch `{}` of the reference domain `{}` "
-                 "combinationally; an edge of `{}` can fall inside that latch's window, where the "
-                 "hardware reads its D and the commit-at-closing-edge model its held Q",
-                label_of(e.node),
-                e.cc.net_key(),
-                latch_name,
-                ref_net,
-                e.cc.net_key());
+                "combinationally; an edge of `{}` can fall inside that latch's window, where the "
+                "hardware reads its D and the commit-at-closing-edge model its held Q",
+                label_of(e.node), e.cc.net_key(), latch_name, ref_net, e.cc.net_key());
             return plan;
           }
         }
@@ -1460,14 +1438,10 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
             for (const char* field : {"addr", "din", "enable"}) {
               if (auto ix = reads_ref_latch(mem_port_driver(n, field, mp.port))) {
                 plan.code = "cross-domain-latch-read";
-                plan.why  = std::format(
+                plan.why = std::format(
                     "memory `{}` write port {} on clock `{}` reads a latch of the reference "
-                     "domain `{}` combinationally (through `{}`)",
-                    label_of(n),
-                    mp.port,
-                    mcc->net_key(),
-                    ref_net,
-                    field);
+                    "domain `{}` combinationally (through `{}`)",
+                    label_of(n), mp.port, mcc->net_key(), ref_net, field);
                 return plan;
               }
             }
@@ -1502,7 +1476,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
         return nullptr;
       };
       for (const auto& e : plan.elems) {
-        const std::string            my_root = e.off_ref ? e.cc.net_key() : ref_net;
+        const std::string my_root = e.off_ref ? e.cc.net_key() : ref_net;
         std::vector<hhds::Pin_class> cones{sink_driver(e.node, "din"), sink_driver(e.node, "enable")};
         if (e.icg) {
           cones.insert(cones.end(), e.icg->enables.begin(), e.icg->enables.end());
@@ -1513,15 +1487,11 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
           }
           if (const auto* l = reads_other(c, my_root)) {
             plan.code = "cross-domain-latch-read";
-            plan.why  = std::format(
+            plan.why = std::format(
                 "state element `{}` on clock `{}` reads latch `{}` of the domain `{}` "
-                 "combinationally; an edge of `{}` can fall inside that latch's window, where the "
-                 "hardware reads its D and the commit-at-closing-edge model its held Q",
-                label_of(e.node),
-                my_root,
-                label_of(*l),
-                off_latch_root.at(l->get_class_index()),
-                my_root);
+                "combinationally; an edge of `{}` can fall inside that latch's window, where the "
+                "hardware reads its D and the commit-at-closing-edge model its held Q",
+                label_of(e.node), my_root, label_of(*l), off_latch_root.at(l->get_class_index()), my_root);
             return plan;
           }
         }
@@ -1539,20 +1509,15 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
             if (mp.rdport) {
               continue;
             }
-            const auto        mcc = mp.clock.is_invalid() ? std::nullopt : lc::commit_class_of_clock(mp.clock, ms.rising, &clocks);
+            const auto mcc = mp.clock.is_invalid() ? std::nullopt : lc::commit_class_of_clock(mp.clock, ms.rising, &clocks);
             const std::string my_root = (!mcc || mcc->implicit_clock) ? ref_net : mcc->net_key();
             for (const char* field : {"addr", "din", "enable"}) {
               if (const auto* l = reads_other(mem_port_driver(n, field, mp.port), my_root)) {
                 plan.code = "cross-domain-latch-read";
-                plan.why  = std::format(
+                plan.why = std::format(
                     "memory `{}` write port {} on clock `{}` reads latch `{}` of the domain `{}` "
-                     "combinationally (through `{}`)",
-                    label_of(n),
-                    mp.port,
-                    my_root,
-                    label_of(*l),
-                    off_latch_root.at(l->get_class_index()),
-                    field);
+                    "combinationally (through `{}`)",
+                    label_of(n), mp.port, my_root, label_of(*l), off_latch_root.at(l->get_class_index()), field);
                 return plan;
               }
             }
@@ -1572,7 +1537,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
     }
   }
   plan.slots = max_slot + 1;
-  plan.ok    = true;
+  plan.ok = true;
   return plan;
 }
 
@@ -1593,8 +1558,7 @@ Plan build_plan(hhds::Graph* g, const lc::Design_clocks& clocks, bool multi_cloc
 // so a hazard it reports has a path the forwarding can clone). A latch reader,
 // a memory port, or a second-domain element keeps the refusal.
 bool rule4_forwardable(const Element& l, const Element& s) {
-  return l.is_latch && l.cc.role == lc::Net_role::Clock && !l.off_ref && !s.is_latch && !s.off_ref
-         && gu::type_op_of(s.node) == Ntype_op::Flop;
+  return l.is_latch && l.cc.role == lc::Net_role::Clock && !l.off_ref && !s.is_latch && !s.off_ref && gu::type_op_of(s.node) == Ntype_op::Flop;
 }
 
 bool check_rule4(Plan& plan, hhds::Graph* g, const lc::Design_clocks& clocks, bool quiet, bool forward) {
@@ -1610,9 +1574,9 @@ bool check_rule4(Plan& plan, hhds::Graph* g, const lc::Design_clocks& clocks, bo
   // Memory out of the candidate list would bypass rule 4 exactly where the new
   // support created the exposure.
   struct Mem_reader {
-    hhds::Node_class             node;
-    lc::Commit_class             cc;
-    uint32_t                     port = 0;
+    hhds::Node_class node;
+    lc::Commit_class cc;
+    uint32_t port = 0;
     // A GATED write clock is folded into this port's write enable, so the
     // gate's own enable cone becomes a COMBINATIONAL input to the commit --
     // exactly like `addr`/`din`/`enable`, and exposed to the same L1 hazard.
@@ -1635,7 +1599,7 @@ bool check_rule4(Plan& plan, hhds::Graph* g, const lc::Design_clocks& clocks, bo
           continue;
         }
         const auto clk_pin = mp.clock.is_invalid() ? plan.ref_clk_pin : mp.clock;
-        auto       cc      = lc::commit_class_of_clock(clk_pin, ms.rising, &clocks);
+        auto cc = lc::commit_class_of_clock(clk_pin, ms.rising, &clocks);
         if (cc && cc->role == lc::Net_role::Clock) {
           std::vector<hhds::Pin_class> cones;
           if (!clk_pin.is_invalid()) {
@@ -1691,7 +1655,7 @@ bool check_rule4(Plan& plan, hhds::Graph* g, const lc::Design_clocks& clocks, bo
         // d`), so walking the raw din would charge it with reading the gate's
         // own enable latch -- a read the lowering does not make. Same arm the
         // fold uses, as for the memory gate cones above.
-        auto                                   s_din = sink_driver(s.node, "din");
+        auto s_din = sink_driver(s.node, "din");
         if (s.is_latch && s.cc.role == lc::Net_role::Clock) {
           if (const auto hp = lc::latch_hold_path(s.node)) {
             s_din = hp->value;  // a bit-blasted wide latch: its bit of the open arm
@@ -1718,9 +1682,7 @@ bool check_rule4(Plan& plan, hhds::Graph* g, const lc::Design_clocks& clocks, bo
         return false;
       }
       livehd::diag::err(kPass, "coincident-commit-edge", "unsupported")
-          .msg("latch `{}` and state element `{}` commit at the SAME edge, and `{}` reads the latch combinationally",
-               label_of(l.node),
-               label_of(s.node),
+          .msg("latch `{}` and state element `{}` commit at the SAME edge, and `{}` reads the latch combinationally", label_of(l.node), label_of(s.node),
                label_of(s.node))
           .hint(
               "the latch is still transparent at that edge, so the real hardware samples its D while the "
@@ -1752,9 +1714,7 @@ bool check_rule4(Plan& plan, hhds::Graph* g, const lc::Design_clocks& clocks, bo
           .msg(
               "latch `{}` and memory `{}` write port {} commit at the SAME edge, and the port reads the latch "
               "combinationally",
-              label_of(l.node),
-              label_of(mr.node),
-              mr.port)
+              label_of(l.node), label_of(mr.node), mr.port)
           .hint(
               "the latch is still transparent at that edge, so the real hardware writes its D while the "
               "commit-at-closing-edge model writes its held Q. Move the latch and the memory onto opposite phases, "
@@ -1789,7 +1749,7 @@ bool latch_is_active_low(const hhds::Node_class& latch) {
 // shape no emitter produces: the hold would be keyed on the un-inverted
 // condition while the enable test is inverted, so the two disagree. Refuse it.
 bool has_hold_mux(const hhds::Node_class& latch) {
-  auto q   = latch.get_driver_pin(0);
+  auto q = latch.get_driver_pin(0);
   auto din = sink_driver(latch, "din");
   if (q.is_invalid() || din.is_invalid() || din.is_const() || gu::is_graph_input_pin(din)) {
     return false;
@@ -1847,7 +1807,7 @@ void copy_width_sign(const hhds::Pin_class& from, const hhds::Pin_class& to) {
 
 int apply_reader_forwards(hhds::Graph& g, const std::vector<std::pair<hhds::Node_class, hhds::Node_class>>& fwd) {
   absl::flat_hash_map<hhds::Class_index, hhds::Pin_class> forwarded;  // latch node -> its value at the edge
-  const auto                                              value_at_edge = [&](const hhds::Node_class& l) -> hhds::Pin_class {
+  const auto value_at_edge = [&](const hhds::Node_class& l) -> hhds::Pin_class {
     if (auto it = forwarded.find(l.get_class_index()); it != forwarded.end()) {
       return it->second;
     }
@@ -1878,7 +1838,7 @@ int apply_reader_forwards(hhds::Graph& g, const std::vector<std::pair<hhds::Node
   };
 
   absl::flat_hash_map<hhds::Class_index, std::vector<hhds::Node_class>> latches_of;
-  std::vector<hhds::Node_class>                                         readers;
+  std::vector<hhds::Node_class> readers;
   for (const auto& [l, s] : fwd) {
     auto& v = latches_of[s.get_class_index()];
     if (v.empty()) {
@@ -1893,7 +1853,7 @@ int apply_reader_forwards(hhds::Graph& g, const std::vector<std::pair<hhds::Node
       latch_of_q.emplace(l.get_driver_pin(0).get_class_index(), l);
     }
     absl::flat_hash_map<hhds::Class_index, bool> dep;  // node -> reaches a forwarded Q combinationally
-    std::function<bool(const hhds::Pin_class&)>  depends = [&](const hhds::Pin_class& p) -> bool {
+    std::function<bool(const hhds::Pin_class&)> depends = [&](const hhds::Pin_class& p) -> bool {
       if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
         return false;
       }
@@ -1908,7 +1868,7 @@ int apply_reader_forwards(hhds::Graph& g, const std::vector<std::pair<hhds::Node
         return it->second;
       }
       dep[n.get_class_index()] = false;  // a DAG; a cycle here would be a comb loop
-      bool d                   = false;
+      bool d = false;
       for (auto sink : n.inp_sorted_pins()) {
         for (const auto& drv : sink.get_driver_pins()) {
           d = depends(drv) || d;
@@ -1918,14 +1878,14 @@ int apply_reader_forwards(hhds::Graph& g, const std::vector<std::pair<hhds::Node
       return d;
     };
     absl::flat_hash_map<hhds::Class_index, hhds::Node_class> clone_of;
-    std::function<hhds::Pin_class(const hhds::Pin_class&)>   rebuild = [&](const hhds::Pin_class& p) -> hhds::Pin_class {
+    std::function<hhds::Pin_class(const hhds::Pin_class&)> rebuild = [&](const hhds::Pin_class& p) -> hhds::Pin_class {
       if (auto it = latch_of_q.find(p.get_class_index()); it != latch_of_q.end()) {
         return value_at_edge(it->second);
       }
       if (!depends(p)) {
         return p;
       }
-      const auto       n = p.get_master_node();
+      const auto n = p.get_master_node();
       // BY VALUE: the recursion below inserts into clone_of, which invalidates
       // any iterator into it (measured: a dangling one returned the forwarded
       // mux in place of the clone).
@@ -1990,7 +1950,7 @@ int apply_reader_forwards(hhds::Graph& g, const std::vector<std::pair<hhds::Node
 // read onto the open value would close a combinational loop.
 absl::flat_hash_set<hhds::Class_index> latch_own_cone(const hhds::Node_class& l) {
   absl::flat_hash_set<hhds::Class_index> seen;
-  std::vector<hhds::Pin_class>           work;
+  std::vector<hhds::Pin_class> work;
   for (const char* pin : {"din", "enable", "reset_pin", "negreset", "initial"}) {
     if (auto d = sink_driver(l, pin); !d.is_invalid()) {
       work.push_back(d);
@@ -2059,8 +2019,7 @@ int make_data_latch_transparent(hhds::Graph& g, const hhds::Node_class& l) {
   std::vector<hhds::Pin_class> readers;
   for (const auto& e : q.out_edges()) {
     const auto rn = e.sink.get_master_node();
-    if (rn.get_class_index() == l.get_class_index() || made.contains(rn.get_class_index())
-        || cone.contains(rn.get_class_index())) {
+    if (rn.get_class_index() == l.get_class_index() || made.contains(rn.get_class_index()) || cone.contains(rn.get_class_index())) {
       continue;
     }
     readers.push_back(e.sink);
@@ -2075,14 +2034,14 @@ int make_data_latch_transparent(hhds::Graph& g, const hhds::Node_class& l) {
 }
 
 Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Options& opts) {
-  Result     r;
+  Result r;
   const bool quiet = opts.quiet || opts.dry_run;
   if (g == nullptr) {
     return r;
   }
 
-  const lc::Design_clocks           clocks(g);
-  const auto                        need = lc::needs_single_edge(g, &clocks);
+  const lc::Design_clocks clocks(g);
+  const auto need = lc::needs_single_edge(g, &clocks);
   // A def only forces our hand when it holds something the ENGINES GET WRONG --
   // a Latch (the encoder refuses the cell) or a negedge flop (it is blind to
   // the edge). Keying this on the full trigger instead swept in ">= 2 clock
@@ -2117,8 +2076,8 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
   // would pre-empt the mechanism that makes such a design provable at all.
   // So consider a def only when it is BOTH instantiated and allowed.
   absl::flat_hash_set<hhds::Graph*> allowed(defs.begin(), defs.end());
-  bool                              def_needs = false;
-  std::string                       def_why;  // which def, and WHAT is in it (the diagnostic must say)
+  bool def_needs = false;
+  std::string def_why;  // which def, and WHAT is in it (the diagnostic must say)
   for (auto* d : reachable) {
     if (d == nullptr || !allowed.contains(d)) {
       continue;
@@ -2126,7 +2085,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     const auto dn = lc::needs_single_edge(d);
     if (dn.n_latches > 0 || dn.n_negedge_flops > 0) {
       def_needs = true;
-      def_why   = std::format("def `{}` holds {}", d->get_name(), dn.why);
+      def_why = std::format("def `{}` holds {}", d->get_name(), dn.why);
       break;
     }
   }
@@ -2149,13 +2108,12 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
   // With multi_clock the fold is relative to each element's OWN root, which
   // the certificate then names, so a gate in a second domain is meaningful too.
   const bool icg_foldable = need.n_icg_flops > 0 && (need.n_clock_nets <= 1 || opts.multi_clock);
-  const bool mem_fix      = opts.negedge_memory && need.n_negedge_mems > 0;
+  const bool mem_fix = opts.negedge_memory && need.n_negedge_mems > 0;
   // A Clock_cell gate folds under the same single-clock condition as `clk & en`.
-  const bool cell_fix     = opts.clock_cell_gates && need.n_clock_cell_gated > 0 && (need.n_clock_nets <= 1 || opts.multi_clock);
-  const bool must_fix     = need.n_latches > 0 || need.n_negedge_flops > 0 || mem_fix || cell_fix || icg_foldable || def_needs;
+  const bool cell_fix = opts.clock_cell_gates && need.n_clock_cell_gated > 0 && (need.n_clock_nets <= 1 || opts.multi_clock);
+  const bool must_fix = need.n_latches > 0 || need.n_negedge_flops > 0 || mem_fix || cell_fix || icg_foldable || def_needs;
   if (!must_fix && opts.force_slots <= 1) {
-    r.reason = need.needed ? std::format("skipped: {} — no latch or negedge state to lower{}",
-                                         need.why,
+    r.reason = need.needed ? std::format("skipped: {} — no latch or negedge state to lower{}", need.why,
                                          need.n_negedge_mems > 0 ? " (a negedge memory is lowered only with negedge_memory)" : "")
                            : "skipped: no latch, no negedge state, one clock net";
     return r;
@@ -2165,11 +2123,9 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     // graph: pass/lec/encode.cpp screens defs separately and sends a stateful
     // one to the blackbox path, so the design would silently keep an opaque
     // per-side transition — the free-per-side-constant CEX, with no diagnostic.
-    r.error  = true;
+    r.error = true;
     r.reason = def_why + ", and normalizing across a module boundary is not supported yet";
-    refuse(quiet,
-           "hier-unsupported",
-           std::format("{}: {}", g->get_name(), r.reason),
+    refuse(quiet, "hier-unsupported", std::format("{}: {}", g->get_name(), r.reason),
            "flatten the design (--set formal.flatten=true), blackbox the def (--set formal.lec.trust=<def>), or "
            "normalize the def separately");
     return r;
@@ -2181,22 +2137,20 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       r.reason = std::format("skipped: {}", plan.why);  // nothing owed here; downstream handles it
       return r;
     }
-    r.error  = true;
+    r.error = true;
     r.reason = plan.why;
-    refuse(quiet,
-           plan.code,
-           std::format("{}: {}", g->get_name(), plan.why),
+    refuse(quiet, plan.code, std::format("{}: {}", g->get_name(), plan.why),
            "edge normalization declines rather than half-transform: a partial lowering is a silent full-cycle error");
     return r;
   }
   plan.slots = std::max(plan.slots, opts.force_slots);
   if (!check_rule4(plan, g, clocks, quiet, opts.forward_same_edge)) {
-    r.error  = true;
+    r.error = true;
     r.reason = "coincident commit edges between a latch and another state element";
     return r;
   }
   if (plan.slots > 2) {
-    r.error  = true;
+    r.error = true;
     r.reason = std::format("{} slots needed; only P<=2 is implemented", plan.slots);
     refuse(quiet, "too-many-slots", std::format("{}: {}", g->get_name(), r.reason), "");
     return r;
@@ -2222,12 +2176,12 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
   // Non-committing ports left on a folded gate's clock (clock_cell_gates).
   std::vector<std::pair<hhds::Node_class, uint32_t>> mem_clock_rebinds;
   // Memories with a FALLING port, retyped in the rewrite (posclk := 1).
-  std::vector<hhds::Node_class>          retype_mems;
+  std::vector<hhds::Node_class> retype_mems;
   absl::flat_hash_set<hhds::Class_index> retype_mem_ids;
   for (auto n : g->body().nodes()) {
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Fflop) {
-      r.error  = true;
+      r.error = true;
       r.reason = "fluid flop `" + label_of(n) + "` has no commit-class model";
       refuse(quiet, "fflop-unsupported", std::format("{}: {}", g->get_name(), r.reason), "");
       return r;
@@ -2237,8 +2191,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     // from d2, 90583be13 -- the Phase-A fold rode inside P>1, so a gated memory
     // in a design that needed no divider kept its gated clock and the exporter
     // refused it: B05's async-FIFO `u_ar_fifo.mem_1`).
-    const bool mem_fold_only
-        = op == Ntype_op::Memory && plan.slots <= 1 && mem_has_gated_write_port(n, clocks, opts.clock_cell_gates);
+    const bool mem_fold_only = op == Ntype_op::Memory && plan.slots <= 1 && mem_has_gated_write_port(n, clocks, opts.clock_cell_gates);
     if (op == Ntype_op::Memory && (plan.slots > 1 || mem_fold_only)) {
       // The blanket refusal this replaces fired on EVERY Memory at P>1.  What
       // actually mis-times under a phase divider is a port that COMMITS on a
@@ -2249,31 +2202,24 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       // untouched rather than half-rewritten.
       const auto ms = mem_shape_of(n);
       if (!ms.parsed) {
-        r.error  = true;
+        r.error = true;
         r.reason = "memory `" + label_of(n) + "` has a non-constant type/wensize/posclk/rdport pin";
-        refuse(quiet,
-               "memory-unsupported",
-               std::format("{}: {}", g->get_name(), r.reason),
-               "the port shape must be constant before a slot gate can be placed");
+        refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason), "the port shape must be constant before a slot gate can be placed");
         return r;
       }
       // JUDGED BEFORE ANY ROM CLASSIFICATION.
       if (ms.whole_array) {
-        r.error  = true;
+        r.error = true;
         r.reason = "memory `" + label_of(n) + "` is a WHOLE-ARRAY cell (`update`/`update_enable`/`reset` driven)";
-        refuse(quiet,
-               "memory-unsupported",
-               std::format("{}: {}", g->get_name(), r.reason),
+        refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                "one bulk next-state bus instead of per-entry write ports; this pass gates per-entry write "
                "enables and has no model for the bulk commit");
         return r;
       }
       if (ms.mixed_edge) {
-        r.error  = true;
+        r.error = true;
         r.reason = "memory `" + label_of(n) + "` declares MIXED port polarity (posclk == Memory_posclk_mixed)";
-        refuse(quiet,
-               "memory-unsupported",
-               std::format("{}: {}", g->get_name(), r.reason),
+        refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                "its ports do not share a committing edge, so one slot cannot describe the cell");
         return r;
       }
@@ -2281,21 +2227,16 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
         continue;  // nothing commits: an immutable asynchronous ROM
       }
       if (ms.sync_read && plan.slots > 1) {  // a divider-only hazard: at P=1 there are no sub-steps
-        r.error  = true;
+        r.error = true;
         r.reason = "memory `" + label_of(n) + "` has a synchronous read port; its read register would commit on every sub-step";
-        refuse(quiet,
-               "memory-unsupported",
-               std::format("{}: {}", g->get_name(), r.reason),
+        refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                "synchronous read-port timing is not preserved by the slot gate yet");
         return r;
       }
       if (ms.wensize == 0) {
-        r.error  = true;
+        r.error = true;
         r.reason = "memory `" + label_of(n) + "` has a committing port but no positive wensize";
-        refuse(quiet,
-               "memory-unsupported",
-               std::format("{}: {}", g->get_name(), r.reason),
-               "the write-enable width must be known to gate the whole vector");
+        refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason), "the write-enable width must be known to gate the whole vector");
         return r;
       }
       // THE CLOCK, per committing port, through the SAME classifier a flop
@@ -2327,14 +2268,11 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
         // path then re-introduces by folding them into the element's `enable`.
         // This pass does no such folding for a Memory, so accepting a gated
         // memory clock would silently discard the gate.
-        auto       cc      = lc::commit_class_of_clock(clk_pin, ms.rising, &clocks);
+        auto cc = lc::commit_class_of_clock(clk_pin, ms.rising, &clocks);
         if (!cc || cc->role != lc::Net_role::Clock) {
-          r.error  = true;
-          r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port)
-                     + " has a clock cone that does not resolve to a root net";
-          refuse(quiet,
-                 "memory-unsupported",
-                 std::format("{}: {}", g->get_name(), r.reason),
+          r.error = true;
+          r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " has a clock cone that does not resolve to a root net";
+          refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                  "the committing edge must be classified before the port can be slotted");
           return r;
         }
@@ -2347,12 +2285,9 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
           if (opts.multi_clock && cc->rising) {
             port_off_ref = true;
           } else {
-            r.error  = true;
-            r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port)
-                       + " commits on a net that is not the reference clock";
-            refuse(quiet,
-                   "memory-unsupported",
-                   std::format("{}: {}", g->get_name(), r.reason),
+            r.error = true;
+            r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " commits on a net that is not the reference clock";
+            refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                    opts.multi_clock ? "only a posedge memory may live off the reference clock"
                                     : "an off-reference memory clock is not rebound by this pass (see multi_clock)");
             return r;
@@ -2362,16 +2297,13 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
         // tracks this with `clock_bit_on`/`ref_clk_bit`; comparing `net_key()`
         // alone would accept a memory clocked by a DIFFERENT bit of the same
         // multi-bit input and then gate it against the reference bit's phase.
-        if (!port_off_ref && !cc->implicit_clock && !cc->net.is_invalid() && gu::is_graph_input_pin(cc->net)
-            && gu::bits_of(cc->net) > 1) {
+        if (!port_off_ref && !cc->implicit_clock && !cc->net.is_invalid() && gu::is_graph_input_pin(cc->net) && gu::bits_of(cc->net) > 1) {
           const auto bit = clock_bit_on(clk_pin, cc->net, 0, 0);
           if (!bit || (plan.ref_clk_bit >= 0 && *bit != plan.ref_clk_bit)) {
-            r.error  = true;
-            r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port)
-                       + " commits on a different bit of the clock bus than the reference";
-            refuse(quiet,
-                   "memory-unsupported",
-                   std::format("{}: {}", g->get_name(), r.reason),
+            r.error = true;
+            r.reason
+                = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " commits on a different bit of the clock bus than the reference";
+            refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                    "two bits of one clock bus are two clocks; this pass rebinds only the reference bit");
             return r;
           }
@@ -2391,23 +2323,18 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
         // Without Options::negedge_memory (the formal commands) the port is
         // REFUSED by name, as before the lowering existed.
         if (!cc->rising && !opts.negedge_memory) {
-          r.error  = true;
+          r.error = true;
           r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " commits on the FALLING edge";
-          refuse(quiet,
-                 "memory-unsupported",
-                 std::format("{}: {}", g->get_name(), r.reason),
+          refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                  "a falling-edge memory is lowered only by `lhd pass single_edge` (Options::negedge_memory); the "
                  "formal commands keep refusing it");
           return r;
         }
         if (!cc->rising) {
           if (plan.slots < 2) {
-            r.error  = true;
-            r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port)
-                       + " commits on the FALLING edge, but the plan has no fall slot";
-            refuse(quiet,
-                   "memory-unsupported",
-                   std::format("{}: {}", g->get_name(), r.reason),
+            r.error = true;
+            r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " commits on the FALLING edge, but the plan has no fall slot";
+            refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                    "a falling-edge memory is lowered only on the reference clock, where it gets the fall slot");
             return r;
           }
@@ -2433,12 +2360,9 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
         if (!clk_pin.is_invalid()) {
           if (const auto icg = mem_port_gate(clk_pin, clocks, opts.clock_cell_gates)) {
             if (icg->div != 1) {
-              r.error  = true;
-              r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port)
-                         + " has a gated clock with div=" + std::to_string(icg->div);
-              refuse(quiet,
-                     "memory-unsupported",
-                     std::format("{}: {}", g->get_name(), r.reason),
+              r.error = true;
+              r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " has a gated clock with div=" + std::to_string(icg->div);
+              refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                      "a divided memory clock is a second commit class, not a gate");
               return r;
             }
@@ -2452,12 +2376,9 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
             // falling-edge refusal above), so the combination is declined by
             // name instead of half-lowered.
             if (icg->clock_inverted) {
-              r.error  = true;
-              r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port)
-                         + " has an INVERTED gated clock (`~clk & en`)";
-              refuse(quiet,
-                     "memory-unsupported",
-                     std::format("{}: {}", g->get_name(), r.reason),
+              r.error = true;
+              r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " has an INVERTED gated clock (`~clk & en`)";
+              refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                      "rebinding to the root would change the committing edge, and this pass does not retype a "
                      "memory's polarity");
               return r;
@@ -2467,15 +2388,11 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
                 if (auto dn = en.get_master_node(); gu::type_op_of(dn) == Ntype_op::Latch) {
                   // The enable-latch bypass, against the EFFECTIVE edge.
                   const bool closed_after = cc->rising;
-                  if (!lc::gated_latch_closed_at(dn, icg->clock, closed_after)
-                      || !lc::latch_open_at(dn, icg->clock, !closed_after)) {
-                    r.error  = true;
-                    r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port)
-                               + " is clocked through a gate whose enable latch `" + label_of(dn)
-                               + "` is not transparent exactly on the phase opposite the gated edge";
-                    refuse(quiet,
-                           "memory-unsupported",
-                           std::format("{}: {}", g->get_name(), r.reason),
+                  if (!lc::gated_latch_closed_at(dn, icg->clock, closed_after) || !lc::latch_open_at(dn, icg->clock, !closed_after)) {
+                    r.error = true;
+                    r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " is clocked through a gate whose enable latch `"
+                               + label_of(dn) + "` is not transparent exactly on the phase opposite the gated edge";
+                    refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                            "edge normalization declines rather than half-transform: a partial lowering is a "
                            "silent full-cycle error");
                     return r;
@@ -2490,13 +2407,9 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
               }
             }
             if (port_gate_ops.empty()) {
-              r.error  = true;
-              r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port)
-                         + " has a gated clock whose gate carries no usable enable";
-              refuse(quiet,
-                     "memory-unsupported",
-                     std::format("{}: {}", g->get_name(), r.reason),
-                     "folding a gate with no condition would drop it");
+              r.error = true;
+              r.reason = "memory `" + label_of(n) + "` write port " + std::to_string(port.port) + " has a gated clock whose gate carries no usable enable";
+              refuse(quiet, "memory-unsupported", std::format("{}: {}", g->get_name(), r.reason), "folding a gate with no condition would drop it");
               return r;
             }
           }
@@ -2517,13 +2430,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
           continue;  // neither a slot nor a gate: this port is left exactly as it is
         }
         // A read enable is ONE bit; a write enable is `wensize` lanes.
-        mem_gate_plans.push_back({n,
-                                  port.port,
-                                  port.enable,
-                                  port.rdport ? 1U : ms.wensize,
-                                  slot,
-                                  port_gate_ops,
-                                  port_off_ref ? cc->net : hhds::Pin_class{}});
+        mem_gate_plans.push_back({n, port.port, port.enable, port.rdport ? 1U : ms.wensize, slot, port_gate_ops, port_off_ref ? cc->net : hhds::Pin_class{}});
       }
       // A port that does not commit (an asynchronous read) but CARRIES the
       // gated clock its committing ports inherited: once those are rebound to
@@ -2571,11 +2478,9 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       }
     }
     if (child_has_state && plan.slots > 1) {
-      r.error  = true;
+      r.error = true;
       r.reason = "instance `" + label_of(n) + "` holds state; the phase divider is not port-threaded";
-      refuse(quiet,
-             "hier-unsupported",
-             std::format("{}: {}", g->get_name(), r.reason),
+      refuse(quiet, "hier-unsupported", std::format("{}: {}", g->get_name(), r.reason),
              "flatten the design before normalizing (all three M8 gate fixtures are flat)");
       return r;
     }
@@ -2598,7 +2503,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     if (child_has_state && rewrites_a_clock) {
       auto csio = n.get_subnode_io();
       for (auto sink : n.inp_sorted_pins()) {
-        const auto       drv = sink.get_driver_pin();
+        const auto drv = sink.get_driver_pin();
         // Clock ports only, by the SHARED spelling notion (Design_clocks::
         // name_looks_like_clock) rather than a private list, so this and the
         // rest of M8 agree on what a clock port is.
@@ -2625,11 +2530,9 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
           continue;
         }
         {
-          r.error  = true;
+          r.error = true;
           r.reason = "instance `" + label_of(n) + "` holds state and is clocked by in-graph logic this pass rewrites";
-          refuse(quiet,
-                 "hier-unsupported",
-                 std::format("{}: {}", g->get_name(), r.reason),
+          refuse(quiet, "hier-unsupported", std::format("{}: {}", g->get_name(), r.reason),
                  "the gate would be re-timed for this def's own flops but not for the child's; flatten the design, or "
                  "trust the child def, before normalizing");
           return r;
@@ -2645,20 +2548,16 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       continue;
     }
     if (sink_driver(e.node, "enable").is_invalid()) {
-      r.error  = true;
+      r.error = true;
       r.reason = "latch `" + label_of(e.node) + "` is active-low with no enable driver (permanently transparent)";
-      refuse(quiet,
-             "raw-latch-unsupported",
-             std::format("{}: {}", g->get_name(), r.reason),
+      refuse(quiet, "raw-latch-unsupported", std::format("{}: {}", g->get_name(), r.reason),
              "a permanently transparent latch is a buffer, not a state element; drop the cell");
       return r;
     }
     if (has_hold_mux(e.node)) {
-      r.error  = true;
+      r.error = true;
       r.reason = "latch `" + label_of(e.node) + "` has an active-low polarity pin AND a hold mux on din";
-      refuse(quiet,
-             "raw-latch-unsupported",
-             std::format("{}: {}", g->get_name(), r.reason),
+      refuse(quiet, "raw-latch-unsupported", std::format("{}: {}", g->get_name(), r.reason),
              "the hold mux is keyed on the un-inverted condition while the enable test is inverted, so the two "
              "disagree — no emitter produces this shape and lowering it would pick one arbitrarily");
       return r;
@@ -2668,15 +2567,15 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
   if (opts.dry_run) {
     // Everything above is analysis; nothing has been mutated. Report what the
     // rewrite WOULD do so a miter can pick one shared time base first.
-    r.applied   = plan.slots > 1 || r.latches_retyped > 0 || need.n_latches > 0 || need.n_negedge_flops > 0;
+    r.applied = plan.slots > 1 || r.latches_retyped > 0 || need.n_latches > 0 || need.n_negedge_flops > 0;
     // The latches the rewrite WOULD retype into the divider. A miter reads this
     // to check that both sides reach the time base the SAME way: a gate folded
     // into a flop enable on one side and its enable latch retyped on the other
     // are two different normal forms (see prepare_time_base's route check).
     r.latches_retyped = need.n_latches;
-    r.slots     = plan.slots;
+    r.slots = plan.slots;
     r.ref_clock = plan.ref_clock_name;
-    r.reason    = std::format("plan: P={} slots ({})", plan.slots, need.why.empty() ? "forced" : need.why);
+    r.reason = std::format("plan: P={} slots ({})", plan.slots, need.why.empty() ? "forced" : need.why);
     return r;
   }
 
@@ -2690,7 +2589,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     gu::set_unsign(sel);
     plan.ref_clk_pin = sel;
   }
-  hhds::Pin_class                                   slot_pred[2];
+  hhds::Pin_class slot_pred[2];
   // One sampled gate guard per GATE, not per consumer. The key is a PLANNED
   // identity -- the gate's clock root, its reference edge, and the guard cone's
   // own pins -- built BEFORE any node is created, which is what
@@ -2860,7 +2759,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     // may carry the inversion that made it fall, and after the retype every
     // port must commit on the reference rise (its slot says which half).
     const auto rebind_to = mp.own_root.is_invalid() ? plan.ref_clk_pin : mp.own_root;
-    const bool retyped   = retype_mem_ids.contains(mp.node.get_class_index());
+    const bool retyped = retype_mem_ids.contains(mp.node.get_class_index());
     if ((!mp.gate_ops.empty() || retyped) && !rebind_to.is_invalid()) {
       // REBIND TO THE VALIDATED REFERENCE PIN, not to the gate's bare root.
       // When the reference edge is on bit k>0 of a bus, `plan.ref_clk_pin` has
@@ -2913,7 +2812,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       // rewires its enable: latch_transparent_arm proves a hold arm against the
       // window as written (enable + polarity pin), and the active-low lowering
       // next inverts the enable while the pin is still on the cell.
-      const auto through   = e.cc.role == lc::Net_role::Clock ? lc::latch_transparent_arm(e.node) : hhds::Pin_class{};
+      const auto through = e.cc.role == lc::Net_role::Clock ? lc::latch_transparent_arm(e.node) : hhds::Pin_class{};
       const auto hold_path = e.cc.role == lc::Net_role::Clock ? lc::latch_hold_path(e.node) : std::optional<lc::Latch_hold_path>{};
       // `posclk` on a Latch is the ENABLE POLARITY, not an edge. Carrying it
       // onto a Flop would silently re-read it as "negedge" — the exact
@@ -2921,7 +2820,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       // enable cone (where every Pyrope/slang latch already carries it), then
       // drop the pin.
       if (latch_is_active_low(e.node)) {
-        auto en  = sink_driver(e.node, "enable");
+        auto en = sink_driver(e.node, "enable");
         auto inv = gu::create_typed_node(*g, Ntype_op::Not);
         en.connect_sink(livehd::graph_util::setup_sink_pid(inv, 0));
         auto iq = inv.create_driver_pin(0);
@@ -2963,7 +2862,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
         // bit select of the open arm (CORE-ET B08's mpcnd_1p[k]).
         const auto open_value = hold_path ? lc::rebuild_bit_select(*g, hold_path->chain, hold_path->value) : through;
         if (open_value.is_invalid()) {
-          r.error  = true;
+          r.error = true;
           r.reason = "clock-gated latch `" + label_of(e.node) + "` has a hold mux with no transparent arm";
           refuse(quiet, "latch-shape-unsupported", std::format("{}: {}", g->get_name(), r.reason), "");
           return r;
@@ -3032,9 +2931,8 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
           cone.push_back(en.is_invalid() ? 0 : static_cast<uint64_t>(en.get_class_index().value));
         }
         std::sort(cone.begin(), cone.end());
-        guard_key = std::format("ck:{}:{}",
-                                e.icg->clock.is_invalid() ? 0 : static_cast<uint64_t>(e.icg->clock.get_class_index().value),
-                                e.cc.rising ? '+' : '-');
+        guard_key
+            = std::format("ck:{}:{}", e.icg->clock.is_invalid() ? 0 : static_cast<uint64_t>(e.icg->clock.get_class_index().value), e.cc.rising ? '+' : '-');
         for (const auto c : cone) {
           guard_key += std::format("&{}", c);
         }
@@ -3163,7 +3061,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       // gate is exactly right for it, and it is also the form M7 ruled a
       // lowered latch's reset must keep.
       if (auto rstp = sink_driver(e.node, "reset_pin"); !rstp.is_invalid()) {
-        auto       asyncp   = sink_driver(e.node, "async");
+        auto asyncp = sink_driver(e.node, "async");
         // A LATCH's reset is inherently ASYNCHRONOUS -- there is no clock edge
         // for it to synchronize to, which is M7's landed ruling and why cgen
         // emits it as the FIRST branch ahead of the transparency test. So a
@@ -3182,9 +3080,9 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
             gu::set_bits(test, 1);
             gu::set_unsign(test);
           }
-          auto      din  = sink_driver(e.node, "din");
-          auto      init = sink_driver(e.node, "initial");
-          const int qw   = std::max(1, static_cast<int>(gu::bits_of(e.node.get_driver_pin(0))));
+          auto din = sink_driver(e.node, "din");
+          auto init = sink_driver(e.node, "initial");
+          const int qw = std::max(1, static_cast<int>(gu::bits_of(e.node.get_driver_pin(0))));
           if (init.is_invalid()) {
             init = gu::create_const(*g, *Dlop::create_integer(0));
           }
@@ -3227,7 +3125,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
 
       // enable &= (phase == slot)
       auto pred = slot_pred[e.slot];
-      auto old  = sink_driver(e.node, "enable");
+      auto old = sink_driver(e.node, "enable");
       if (old.is_invalid()) {
         pred.connect_sink(gu::setup_sink_by_name(e.node, "enable"));
       } else {
@@ -3260,7 +3158,7 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
   // Clock_cell output and the whole def came back UNKNOWN. Remove what became
   // unreachable, stopping at state, instances, IO and anything still read.
   {
-    std::vector<hhds::Pin_class>           work = std::move(orphaned_clocks);
+    std::vector<hhds::Pin_class> work = std::move(orphaned_clocks);
     absl::flat_hash_set<hhds::Class_index> gone;  // a DAG reaches a node twice; never touch a deleted one
     while (!work.empty()) {
       auto p = work.back();
@@ -3319,14 +3217,14 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
       // correct assert down with it -- a FALSE REFUTED at P>1 on a design whose
       // only sin was having an input assume.
       {
-        const auto nm   = std::string(gu::node_name_of(n));
-        const auto sep  = nm.find('\x1f');
+        const auto nm = std::string(gu::node_name_of(n));
+        const auto sep = nm.find('\x1f');
         const auto kind = sep == std::string::npos ? nm : nm.substr(0, sep);
         if (!kind.empty() && kind.rfind("assert", 0) != 0) {
           continue;  // assume (or any future non-assert kind): leave it alone
         }
       }
-      const auto      cond_pid = sio->get_input_port_id("cond");
+      const auto cond_pid = sio->get_input_port_id("cond");
       hhds::Pin_class cond;
       for (auto sink : n.inp_sorted_pins()) {
         if (sink.get_port_id() == cond_pid) {
@@ -3363,37 +3261,23 @@ Result normalize(hhds::Graph* g, const std::vector<hhds::Graph*>& defs, const Op
     }
   }
 
-  r.applied       = true;
-  r.slots         = plan.slots;
-  r.ref_clock     = plan.ref_clock_name;
+  r.applied = true;
+  r.slots = plan.slots;
+  r.ref_clock = plan.ref_clock_name;
   r.clock_domains = plan.domains;
-  r.reason        = std::format(
+  r.reason = std::format(
       "P={} slots, {} latch(es) retyped, {} gated clock(s) folded into an enable ({} sampled-held, {} "
-             "window-held), {} element(s) slotted, {} memory(ies) slotted over {} write port(s), {} clock domain(s){}{} ({})",
-      r.slots,
-      r.latches_retyped,
-      r.icg_folded,
-      r.icg_held,
-      r.icg_window_held,
-      r.flops_slotted,
-      r.mems_slotted,
-      r.mem_ports_slotted,
-      r.clock_domains,
+      "window-held), {} element(s) slotted, {} memory(ies) slotted over {} write port(s), {} clock domain(s){}{} ({})",
+      r.slots, r.latches_retyped, r.icg_folded, r.icg_held, r.icg_window_held, r.flops_slotted, r.mems_slotted, r.mem_ports_slotted, r.clock_domains,
       plan.domains > 1 ? " exported" + plan.domain_desc : "",
-      (r.reader_forwards > 0
-                 ? std::format(", {} same-edge reader input(s) forwarded from {} latch read(s)", r.reader_forwards, plan.forwards.size())
-                 : std::string{})
+      (r.reader_forwards > 0 ? std::format(", {} same-edge reader input(s) forwarded from {} latch read(s)", r.reader_forwards, plan.forwards.size())
+                             : std::string{})
           + (r.data_latches_transparent > 0
-                 ? std::format(", {} data-gated latch(es) transparent over {} reader input(s)",
-                               r.data_latches_transparent,
-                               r.data_latch_reads)
+                 ? std::format(", {} data-gated latch(es) transparent over {} reader input(s)", r.data_latches_transparent, r.data_latch_reads)
                  : std::string{})
-          + (r.mems_retyped > 0 ? std::format(", {} falling-edge memory(ies) moved to the fall slot", r.mems_retyped)
-                                : std::string{}),
+          + (r.mems_retyped > 0 ? std::format(", {} falling-edge memory(ies) moved to the fall slot", r.mems_retyped) : std::string{}),
       need.why.empty() ? "def-driven" : need.why);
-  livehd::diag::stat(kPass, "single-edge-applied", "progress")
-      .msg("edge normalization on `{}`: {}", g->get_name(), r.reason)
-      .emit();
+  livehd::diag::stat(kPass, "single-edge-applied", "progress").msg("edge normalization on `{}`: {}", g->get_name(), r.reason).emit();
   return r;
 }
 
@@ -3441,7 +3325,7 @@ void Pass_single_edge::work(Eprp_var& var) {
   const auto out = std::string{var.get("out", "")};
 
   std::vector<hhds::Graph*> all;
-  hhds::Graph*              g = nullptr;
+  hhds::Graph* g = nullptr;
   for (const auto& sp : var.graphs) {
     if (!sp) {
       continue;
@@ -3455,9 +3339,7 @@ void Pass_single_edge::work(Eprp_var& var) {
     if (all.size() == 1) {
       g = all.front();
     } else {
-      livehd::diag::err("pass.single_edge", "no-top", "unsupported")
-          .msg("pass.single_edge: top module '{}' not found in the input library", top)
-          .fatal();
+      livehd::diag::err("pass.single_edge", "no-top", "unsupported").msg("pass.single_edge: top module '{}' not found in the input library", top).fatal();
       return;
     }
   }
@@ -3483,22 +3365,18 @@ void Pass_single_edge::work(Eprp_var& var) {
         .emit();
   }
   livehd::single_edge::Options opts;
-  opts.multi_clock       = std::string{var.get("multi_clock", "false")} == "true";
+  opts.multi_clock = std::string{var.get("multi_clock", "false")} == "true";
   opts.forward_same_edge = std::string{var.get("forward_same_edge", "false")} == "true";
   opts.transparent_data_latch = std::string{var.get("transparent_data_latch", "true")} != "false";
-  opts.negedge_memory         = std::string{var.get("negedge_memory", "true")} != "false";
-  opts.clock_cell_gates       = std::string{var.get("clock_cell_gates", "true")} != "false";
-  const auto res         = livehd::single_edge::normalize(g, defs, opts);
+  opts.negedge_memory = std::string{var.get("negedge_memory", "true")} != "false";
+  opts.clock_cell_gates = std::string{var.get("clock_cell_gates", "true")} != "false";
+  const auto res = livehd::single_edge::normalize(g, defs, opts);
   if (res.error) {
-    livehd::diag::err("pass.single_edge", "normalize-refused", "unsupported")
-        .msg("pass.single_edge refused '{}': {}", g->get_name(), res.reason)
-        .fatal();
+    livehd::diag::err("pass.single_edge", "normalize-refused", "unsupported").msg("pass.single_edge refused '{}': {}", g->get_name(), res.reason).fatal();
     return;
   }
   if (!res.applied) {
-    livehd::diag::stat("pass.single_edge", "single-edge-skipped", "progress")
-        .msg("pass.single_edge on `{}`: {}", g->get_name(), res.reason)
-        .emit();
+    livehd::diag::stat("pass.single_edge", "single-edge-skipped", "progress").msg("pass.single_edge on `{}`: {}", g->get_name(), res.reason).emit();
   }
   if (!out.empty()) {
     // The rewrite happened IN PLACE in the input library, so emitting is a
@@ -3506,9 +3384,7 @@ void Pass_single_edge::work(Eprp_var& var) {
     // refused out == in).
     auto* srclib = g->get_io() != nullptr ? g->get_io()->get_library() : nullptr;
     if (srclib == nullptr) {
-      livehd::diag::err("pass.single_edge", "no-library", "internal")
-          .msg("pass.single_edge: the input graphs have no owning library to copy from")
-          .fatal();
+      livehd::diag::err("pass.single_edge", "no-library", "internal").msg("pass.single_edge: the input graphs have no owning library to copy from").fatal();
       return;
     }
     auto& outlib = livehd::Hhds_graph_library::instance(out);

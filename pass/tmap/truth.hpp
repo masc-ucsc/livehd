@@ -12,12 +12,8 @@ namespace livehd::tmap {
 
 inline constexpr unsigned kMaxLeaves = 6;
 
-inline constexpr std::array<uint64_t, 6> kVar = {0xAAAAAAAAAAAAAAAAULL,
-                                                 0xCCCCCCCCCCCCCCCCULL,
-                                                 0xF0F0F0F0F0F0F0F0ULL,
-                                                 0xFF00FF00FF00FF00ULL,
-                                                 0xFFFF0000FFFF0000ULL,
-                                                 0xFFFFFFFF00000000ULL};
+inline constexpr std::array<uint64_t, 6> kVar
+    = {0xAAAAAAAAAAAAAAAAULL, 0xCCCCCCCCCCCCCCCCULL, 0xF0F0F0F0F0F0F0F0ULL, 0xFF00FF00FF00FF00ULL, 0xFFFF0000FFFF0000ULL, 0xFFFFFFFF00000000ULL};
 
 // f with variable i complemented.
 [[nodiscard]] constexpr uint64_t flip_var(uint64_t t, unsigned i) {
@@ -38,9 +34,9 @@ inline constexpr std::array<uint64_t, 6> kVar = {0xAAAAAAAAAAAAAAAAULL,
 // The low 2^k bits of t, repeated.
 [[nodiscard]] constexpr uint64_t replicate(uint64_t t, unsigned k) {
   for (unsigned i = k; i < 6; ++i) {
-    const unsigned w  = 1U << i;
-    t                &= (uint64_t{1} << w) - 1;
-    t                |= t << w;
+    const unsigned w = 1U << i;
+    t &= (uint64_t{1} << w) - 1;
+    t |= t << w;
   }
   return t;
 }

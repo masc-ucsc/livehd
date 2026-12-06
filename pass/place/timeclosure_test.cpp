@@ -12,10 +12,10 @@ namespace tc = livehd::placement::timeclosure;
 namespace {
 tc::Sample sample(int at, double value = 1) {
   tc::Sample result;
-  result.iteration        = at;
-  result.values           = {value, -value, 100 * value, .1 * value};
+  result.iteration = at;
+  result.values = {value, -value, 100 * value, .1 * value};
   result.density_overflow = .5;
-  result.endpoints        = std::set<std::string>{"d:rise", "q:fall"};
+  result.endpoints = std::set<std::string>{"d:rise", "q:fall"};
   return result;
 }
 std::vector<tc::Event> run(tc::Controller& controller, const std::function<tc::Sample(int)>& make_sample) {
@@ -37,7 +37,7 @@ const tc::Event* find(const std::vector<tc::Event>& events, tc::Gate gate, tc::R
 }  // namespace
 
 TEST(Timeclosure, ZeroRangeRequiresTwoDistinctEvaluations) {
-  tc::History  history;
+  tc::History history;
   tc::Settings config;
   for (int i = 0; i < 5; ++i) {
     history.append(i * 10, 0);
@@ -57,7 +57,7 @@ TEST(Timeclosure, ZeroRangeRequiresTwoDistinctEvaluations) {
 }
 TEST(Timeclosure, PersistentSlopeNeverPlateausAndUnitsDoNotMatter) {
   for (double scale : {1e-6, 1., 1e6}) {
-    tc::History  history;
+    tc::History history;
     tc::Settings config;
     for (int i = 0; i < 80; ++i) {
       history.append(i * 10, (100 - i) * scale);
@@ -111,9 +111,9 @@ TEST(Timeclosure, StableTraceLatchesIndependentPreparationGatesAndFinishesEarly)
   tc::Settings config;
   config.memory = true;
   tc::Controller controller(config);
-  const auto     events = run(controller, [](int at) { return sample(at); });
-  const auto*    memory = find(events, tc::Gate::memory, tc::Reason::stable);
-  const auto*    rudy   = find(events, tc::Gate::rudy, tc::Reason::stable);
+  const auto events = run(controller, [](int at) { return sample(at); });
+  const auto* memory = find(events, tc::Gate::memory, tc::Reason::stable);
+  const auto* rudy = find(events, tc::Gate::rudy, tc::Reason::stable);
   ASSERT_NE(memory, nullptr);
   ASSERT_NE(rudy, nullptr);
   EXPECT_EQ(memory->iteration, 70);
@@ -132,7 +132,7 @@ TEST(Timeclosure, StableTraceLatchesIndependentPreparationGatesAndFinishesEarly)
 }
 TEST(Timeclosure, SlopingTraceUsesDeadlinesAndHardBudget) {
   tc::Controller controller;
-  const auto     events = run(controller, [](int at) { return sample(at, 1000 - at); });
+  const auto events = run(controller, [](int at) { return sample(at, 1000 - at); });
   ASSERT_NE(find(events, tc::Gate::rudy, tc::Reason::iteration_limit), nullptr);
   ASSERT_NE(find(events, tc::Gate::timing, tc::Reason::iteration_limit), nullptr);
   ASSERT_NE(find(events, tc::Gate::repair, tc::Reason::iteration_limit), nullptr);
@@ -149,7 +149,7 @@ TEST(Timeclosure, ShortBudgetReportsPrerequisitesRatherThanSkippingMemoryDwell) 
   config.budget = 80;
   config.memory = true;
   tc::Controller controller(config);
-  const auto     events = run(controller, [](int at) { return sample(at); });
+  const auto events = run(controller, [](int at) { return sample(at); });
   EXPECT_NE(find(events, tc::Gate::timing, tc::Reason::precondition), nullptr);
   EXPECT_EQ(find(events, tc::Gate::timing, tc::Reason::iteration_limit), nullptr);
   EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::iteration_limit), nullptr);
@@ -160,13 +160,13 @@ TEST(Timeclosure, ShortBudgetReportsPrerequisitesRatherThanSkippingMemoryDwell) 
 }
 TEST(Timeclosure, EpochChangePreservesLatchesAndBudgetButResetsEvidence) {
   tc::Controller controller;
-  bool           reset = false;
-  int            rudys = 0;
+  bool reset = false;
+  int rudys = 0;
   for (int at = 0; at <= 800 && !controller.done(); ++at) {
-    auto observation           = sample(at, 1000 - at);
-    observation.topology       = at >= 500 ? 1 : 0;
+    auto observation = sample(at, 1000 - at);
+    observation.topology = at >= 500 ? 1 : 0;
     observation.virtual_timing = at >= 400;
-    const auto decision        = controller.tick(at, at % 10 == 0 ? std::optional{observation} : std::nullopt);
+    const auto decision = controller.tick(at, at % 10 == 0 ? std::optional{observation} : std::nullopt);
     for (const auto& event : decision.events) {
       reset |= event.gate == tc::Gate::reset && event.reason == tc::Reason::epoch;
       rudys += event.gate == tc::Gate::rudy;
@@ -185,7 +185,7 @@ TEST(Timeclosure, TinyBudgetEndsWithoutPretendingLongDwellsCompleted) {
   config.budget = 12;
   config.memory = true;
   tc::Controller controller(config);
-  const auto     events = run(controller, [](int at) { return sample(at); });
+  const auto events = run(controller, [](int at) { return sample(at); });
   EXPECT_EQ(find(events, tc::Gate::timing, tc::Reason::iteration_limit), nullptr);
   EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::iteration_limit), nullptr);
   const auto* finish = find(events, tc::Gate::finish, tc::Reason::budget);
@@ -195,11 +195,11 @@ TEST(Timeclosure, TinyBudgetEndsWithoutPretendingLongDwellsCompleted) {
 }
 TEST(Timeclosure, DirtyCorrectionDuringDwellPersistsUntilTheNextCheckpoint) {
   tc::Controller controller;
-  bool           refreshed = false;
+  bool refreshed = false;
   for (int at = 0; at <= 400; ++at) {
-    auto observation     = sample(at, 1000 - at);
+    auto observation = sample(at, 1000 - at);
     observation.geometry = at >= 370 ? 1 : 0;
-    const auto decision  = controller.tick(at, at % 10 == 0 ? std::optional{observation} : std::nullopt);
+    const auto decision = controller.tick(at, at % 10 == 0 ? std::optional{observation} : std::nullopt);
     for (const auto& event : decision.events) {
       if (event.gate == tc::Gate::correction && event.reason == tc::Reason::epoch && at > 360) {
         EXPECT_EQ(at, 380);
@@ -212,7 +212,7 @@ TEST(Timeclosure, DirtyCorrectionDuringDwellPersistsUntilTheNextCheckpoint) {
 }
 TEST(Timeclosure, MissingWindowMetricCannotClaimStableGates) {
   tc::Controller controller;
-  const auto     events = run(controller, [](int at) {
+  const auto events = run(controller, [](int at) {
     auto result = sample(at);
     result.values[static_cast<size_t>(tc::Metric::window_tns)].reset();
     return result;
@@ -230,16 +230,16 @@ TEST(Timeclosure, SkippedObservationsCannotManufacturePlateau) {
   }
 }
 TEST(Timeclosure, CalibrationUsesDensityAndMaximumAgeNotRouteOverflow) {
-  tc::Controller         controller;
+  tc::Controller controller;
   std::vector<tc::Event> events;
   for (int at = 0; at <= 520; ++at) {
-    auto observation                                                 = sample(at, 1000 - at);
+    auto observation = sample(at, 1000 - at);
     observation.values[static_cast<size_t>(tc::Metric::opaque_rudy)] = at >= 390 ? .1 : .9;
-    observation.density_overflow                                     = at >= 430 ? .4 : .5;
+    observation.density_overflow = at >= 430 ? .4 : .5;
     const auto decision = controller.tick(at, at % 10 == 0 ? std::optional{observation} : std::nullopt);
     events.insert(events.end(), decision.events.begin(), decision.events.end());
   }
-  const auto* age      = find(events, tc::Gate::correction, tc::Reason::age);
+  const auto* age = find(events, tc::Gate::correction, tc::Reason::age);
   const auto* overflow = find(events, tc::Gate::correction, tc::Reason::overflow);
   ASSERT_NE(age, nullptr);
   ASSERT_NE(overflow, nullptr);
@@ -252,7 +252,7 @@ TEST(Timeclosure, InputValidationRejectsInvalidCadenceAndNonfiniteData) {
   EXPECT_THROW(tc::Controller{config}, std::invalid_argument);
   tc::Controller controller;
   EXPECT_THROW(controller.tick(1, sample(1)), std::invalid_argument);
-  auto invalid      = sample(0);
+  auto invalid = sample(0);
   invalid.values[0] = std::numeric_limits<double>::quiet_NaN();
   EXPECT_THROW(controller.tick(0, invalid), std::invalid_argument);
   controller.tick(0, sample(0));

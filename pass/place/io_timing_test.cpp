@@ -13,7 +13,7 @@
 namespace livehd::placement {
 TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
   hhds::GraphLibrary library;
-  auto               inv = library.create_io("INVx1");
+  auto inv = library.create_io("INVx1");
   inv->add_input("A", 1);
   inv->add_output("Y", 2);
   inv->set_bits("A", 1);
@@ -48,7 +48,7 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
   top_io->add_output("y", 2);
   top_io->set_bits("a", 1);
   top_io->set_bits("y", 1);
-  auto top    = top_io->create_graph();
+  auto top = top_io->create_graph();
   auto driver = top->get_input_pin("a");
   graph_util::set_bits(driver, 1);
   for (int i = 0; i < 3; ++i) {
@@ -62,24 +62,23 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
   driver.connect_sink(top->get_output_pin("y"));
   top->commit();
   Options options;
-  options.liberty           = "inou/prp/tests/abc/timing.lib";
-  options.lefs              = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  options.liberty = "inou/prp/tests/abc/timing.lib";
+  options.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
   options.resistance_ohm_um = .1;
   options.capacitance_ff_um = .2;
-  options.output_dir        = std::string(std::getenv("TEST_TMPDIR")) + "/io_flow";
+  options.output_dir = std::string(std::getenv("TEST_TMPDIR")) + "/io_flow";
   std::filesystem::remove_all(options.output_dir);
-  auto       store        = std::make_shared<synth::Io_store>(options.output_dir + "/abc_cache", 1000);
-  unsigned   timing_calls = 0;
-  const auto evaluate     = [&](const Result& placed) {
+  auto store = std::make_shared<synth::Io_store>(options.output_dir + "/abc_cache", 1000);
+  unsigned timing_calls = 0;
+  const auto evaluate = [&](const Result& placed) {
     ++timing_calls;
     Timing_feedback timing;
     timing.time_unit_ps = 1;
-    timing.delay        = 1000;
+    timing.delay = 1000;
     for (auto n : placed.graph->body().nodes()) {
       if (auto io = n.get_subnode_io()) {
         for (const auto& p : io->get_input_pin_decls()) {
-          timing.pin(std::string(n.get_name()) + ":" + p.name).arrival
-              = std::string_view(n.get_name()).starts_with("right_copy.") ? 900 : 950;
+          timing.pin(std::string(n.get_name()) + ":" + p.name).arrival = std::string_view(n.get_name()).starts_with("right_copy.") ? 900 : 950;
         }
         for (const auto& p : io->get_output_pin_decls()) {
           timing.pin(std::string(n.get_name()) + ":" + p.name).required = 1000;
@@ -88,18 +87,15 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
     }
     return timing;
   };
-  Io_timing_flow flow(top,
-                      options,
-                      store,
+  Io_timing_flow flow(top, options, store,
                       {
                           {"library", options.liberty},
                           {  "delay",          "1000"}
   },
-                      evaluate,
-                      5);
+                      evaluate, 5);
   EXPECT_FALSE(flow.before_placement());
   hhds::GraphLibrary flat_library;
-  Result             placed;
+  Result placed;
   placed.graph = partition::flatten_hierarchy(top.get(), &flat_library, "top", nullptr, false, {}, {}, true);
   ASSERT_NE(placed.graph, nullptr);
   placed.parasitics = std::make_shared<physical::Parasitics>();
@@ -107,7 +103,7 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
     if (node.get_subnode_io()) {
       physical::Rc_net net;
       net.driver = std::string(node.get_name()) + ":Y";
-      net.nodes  = {
+      net.nodes = {
           {                         net.driver, 1},
           {std::string(node.get_name()) + ":A", 1}
       };
@@ -117,20 +113,18 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
   }
   // Per-color synthesis budgets can be negative even when the SDC-constrained
   // physical design meets setup. Such a stage must not remap or restart.
-  auto met_options          = options;
-  met_options.output_dir   += "/setup_met";
-  auto           met_store  = std::make_shared<synth::Io_store>(met_options.output_dir + "/abc_cache", 1000);
+  auto met_options = options;
+  met_options.output_dir += "/setup_met";
+  auto met_store = std::make_shared<synth::Io_store>(met_options.output_dir + "/abc_cache", 1000);
   Io_timing_flow met(
-      top,
-      met_options,
-      met_store,
+      top, met_options, met_store,
       {
           {"library", options.liberty},
           {  "delay",          "1000"}
   },
       [&](const Result& state) {
         auto feedback = evaluate(state);
-        feedback.wns  = 10;
+        feedback.wns = 10;
         return feedback;
       },
       5);
@@ -154,20 +148,17 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
   // Probe the saved GP measurement before the automatic remap below removes
   // the even inverter chains. A high trigger threshold keeps this source body
   // unchanged, so arrivals and wire lengths remain independently observable.
-  auto probe_options                  = options;
-  probe_options.macro_legalize_cells  = false;
-  probe_options.output_dir           += "/gp_probe";
-  auto           probe_store          = std::make_shared<synth::Io_store>(probe_options.output_dir + "/abc_cache", 1000);
-  Io_timing_flow probe(top,
-                       probe_options,
-                       probe_store,
+  auto probe_options = options;
+  probe_options.macro_legalize_cells = false;
+  probe_options.output_dir += "/gp_probe";
+  auto probe_store = std::make_shared<synth::Io_store>(probe_options.output_dir + "/abc_cache", 1000);
+  Io_timing_flow probe(top, probe_options, probe_store,
                        {
                            {"library", options.liberty},
                            {  "delay",          "1000"}
   },
-                       evaluate,
-                       100);
-  const auto     calls_before_missing = timing_calls;
+                       evaluate, 100);
+  const auto calls_before_missing = timing_calls;
   EXPECT_THROW(probe.after_stage(Placement_stage::macro, placed), std::runtime_error);
   EXPECT_EQ(timing_calls, calls_before_missing);
   placed.macro_gp_timing = Macro_gp_timing{evaluate(placed), placed.parasitics, placed.pin_locations};

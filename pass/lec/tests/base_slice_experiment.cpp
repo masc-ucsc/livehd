@@ -10,8 +10,8 @@ int main() {
   std::puts("mode,status,wall_us,solvers,resource_units");
   for (bool slicing : {false, true}) {
     cvc5::TermManager tm;
-    Cvc5_stats        stats;
-    auto              solver = std::make_unique<Fresh_solver>(tm, Fresh_solver::Attach{}, [&](const cvc5::Solver& finished) {
+    Cvc5_stats stats;
+    auto solver = std::make_unique<Fresh_solver>(tm, Fresh_solver::Attach{}, [&](const cvc5::Solver& finished) {
       capture_cvc5_stats(finished, &stats);
       ++stats.solvers;
     });
@@ -33,14 +33,10 @@ int main() {
     const auto start = std::chrono::steady_clock::now();
     solver->set_deadline(livehd::work_clock::now() + std::chrono::seconds(2));  // 2 work units
     const auto result = solver->checkSat();
-    const auto us     = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
+    const auto us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start).count();
     solver.reset();
-    std::printf("%s,%s,%lld,%llu,%llu\n",
-                slicing ? "sliced" : "full",
-                result.toString().c_str(),
-                static_cast<long long>(us),
-                static_cast<unsigned long long>(stats.solvers),
-                static_cast<unsigned long long>(stats.resource_units));
+    std::printf("%s,%s,%lld,%llu,%llu\n", slicing ? "sliced" : "full", result.toString().c_str(), static_cast<long long>(us),
+                static_cast<unsigned long long>(stats.solvers), static_cast<unsigned long long>(stats.resource_units));
     if (!result.isUnsat()) {
       return 1;
     }

@@ -12,12 +12,12 @@
 // target.  Splitting the struct out removes the reason for both.
 namespace lean_export {
 struct LegacyEmitOptions {
-  std::string        top;
-  bool               emit_cert        = true;
-  bool               emit_fast_bridge = false;
-  LeanCertWFMode     cert_wf          = LeanCertWFMode::Skip;
+  std::string top;
+  bool emit_cert = true;
+  bool emit_fast_bridge = false;
+  LeanCertWFMode cert_wf = LeanCertWFMode::Skip;
   LeanCertWFFallback cert_wf_fallback = LeanCertWFFallback::Fail;
-  size_t             cert_chunk_size  = 25;
-  size_t             cert_chunk_limit = 0;
+  size_t cert_chunk_size = 25;
+  size_t cert_chunk_limit = 0;
 };
 }  // namespace lean_export

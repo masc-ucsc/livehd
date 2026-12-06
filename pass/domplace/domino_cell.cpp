@@ -15,7 +15,7 @@
 namespace livehd::domplace {
 namespace {
 namespace gu = graph_util;
-using Kind   = usyn::Gate_formula::Kind;
+using Kind = usyn::Gate_formula::Kind;
 
 // The pin of a literal: its (variable, polarity) rail.
 size_t rail_of(const Domino_master& master, const usyn::Gate_formula::Node& node) {
@@ -33,11 +33,9 @@ void check_interface(const Domino_master& master, const usyn::Physical_cell_inte
 }
 }  // namespace
 
-std::optional<Domino_master> make_domino_master(const usyn::Gate_formula& formula, uint32_t inputs, usyn::Budget& work,
-                                                std::optional<Domino_reset> reset) {
+std::optional<Domino_master> make_domino_master(const usyn::Gate_formula& formula, uint32_t inputs, usyn::Budget& work, std::optional<Domino_reset> reset) {
   const auto metrics = formula.metrics();
-  if (!metrics || formula.output_inverted || inputs == 0 || inputs > usyn::max_logical_inputs
-      || metrics->support != (1U << inputs) - 1) {
+  if (!metrics || formula.output_inverted || inputs == 0 || inputs > usyn::max_logical_inputs || metrics->support != (1U << inputs) - 1) {
     throw std::invalid_argument("a domino master needs a valid positive-output formula that uses every input");
   }
   auto function = formula.evaluate_table(inputs, work);
@@ -46,10 +44,10 @@ std::optional<Domino_master> make_domino_master(const usyn::Gate_formula& formul
   }
   Domino_master master;
   master.function = std::move(*function);
-  master.formula  = formula;
-  master.rails    = usyn::gate_rails(*metrics, inputs);
+  master.formula = formula;
+  master.rails = usyn::gate_rails(*metrics, inputs);
   // Canonical text: only the fields each node kind defines.
-  auto key        = std::format("domino-model-v{}|inputs={}|formula", kDominoModelVersion, inputs);
+  auto key = std::format("domino-model-v{}|inputs={}|formula", kDominoModelVersion, inputs);
   for (const auto& node : formula.nodes) {
     switch (node.kind) {
       case Kind::constant: key += std::format(":c{}", node.inverted ? 1 : 0); break;
@@ -67,14 +65,11 @@ std::optional<Domino_master> make_domino_master(const usyn::Gate_formula& formul
     key += std::format(":{:016x}", word);
   }
   if (reset) {
-    key += std::format("|reset={}{}{}",
-                       reset->async ? "async" : "sync",
-                       reset->active_low ? "-low" : "-high",
-                       reset->value ? 1 : 0);
+    key += std::format("|reset={}{}{}", reset->async ? "async" : "sync", reset->active_low ? "-low" : "-high", reset->value ? 1 : 0);
   }
-  master.reset    = reset;
+  master.reset = reset;
   master.identity = hash_util::fnv1a64(key);
-  master.base     = std::format("{}{:016x}", kProvisionalDominoPrefix, master.identity);
+  master.base = std::format("{}{:016x}", kProvisionalDominoPrefix, master.identity);
   return master;
 }
 
@@ -95,8 +90,8 @@ void emit_domino_model(hhds::GraphLibrary& models, const Domino_master& master, 
   if (const auto existing = models.find_io(cell.name); existing && existing->has_graph()) {
     return;
   }
-  auto       io      = usyn::declare_physical_cell(models, cell);
-  auto       body    = io->create_graph();
+  auto io = usyn::declare_physical_cell(models, cell);
+  auto body = io->create_graph();
   const auto one_bit = [](hhds::Pin_class pin) {
     gu::set_ubits(pin, 1);
     return pin;
@@ -147,56 +142,27 @@ std::string domino_expression(const Domino_master& master, const usyn::Physical_
 }
 
 std::string domino_verilog_model(const Domino_master& master, const usyn::Physical_cell_interface& cell) {
-  const auto  next = domino_expression(master, cell);
+  const auto next = domino_expression(master, cell);
   std::string ports, inputs;
   for (const auto& rail : cell.rails) {
-    ports  += rail + ", ";
+    ports += rail + ", ";
     inputs += std::format("  input {};\n", rail);
   }
   if (master.reset) {
-    const auto& reset  = *master.reset;
-    const auto  active = std::format("{}{}", reset.active_low ? "!" : "", cell.reset);
-    const auto  event  = reset.async ? std::format(" or {} {}", reset.active_low ? "negedge" : "posedge", cell.reset) : "";
+    const auto& reset = *master.reset;
+    const auto active = std::format("{}{}", reset.active_low ? "!" : "", cell.reset);
+    const auto event = reset.async ? std::format(" or {} {}", reset.active_low ? "negedge" : "posedge", cell.reset) : "";
     return std::format(
         "// Provisional domino master {} (model v{}): cycle-level next state only, {} reset to {}.\n"
         "module {}({}{}, {}, {});\n{}  input {};\n  input {};\n  output reg {};\n"
         "  always @(posedge {}{})\n    if ({}) {} <= 1'b{};\n    else {} <= {};\nendmodule\n",
-        master.base,
-        kDominoModelVersion,
-        reset.async ? "asynchronous" : "synchronous",
-        reset.value ? 1 : 0,
-        cell.name,
-        ports,
-        cell.reset,
-        cell.clock,
-        cell.output,
-        inputs,
-        cell.reset,
-        cell.clock,
-        cell.output,
-        cell.clock,
-        event,
-        active,
-        cell.output,
-        reset.value ? 1 : 0,
-        cell.output,
-        next);
+        master.base, kDominoModelVersion, reset.async ? "asynchronous" : "synchronous", reset.value ? 1 : 0, cell.name, ports, cell.reset, cell.clock,
+        cell.output, inputs, cell.reset, cell.clock, cell.output, cell.clock, event, active, cell.output, reset.value ? 1 : 0, cell.output, next);
   }
   return std::format(
       "// Provisional domino master {} (model v{}): cycle-level next state only.\n"
       "module {}({}{}, {});\n{}  input {};\n  output reg {};\n  always @(posedge {}) {} <= {};\nendmodule\n",
-      master.base,
-      kDominoModelVersion,
-      cell.name,
-      ports,
-      cell.clock,
-      cell.output,
-      inputs,
-      cell.clock,
-      cell.output,
-      cell.clock,
-      cell.output,
-      next);
+      master.base, kDominoModelVersion, cell.name, ports, cell.clock, cell.output, inputs, cell.clock, cell.output, cell.clock, cell.output, next);
 }
 
 }  // namespace livehd::domplace

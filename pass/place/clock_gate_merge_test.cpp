@@ -18,34 +18,34 @@ namespace {
 class ClockGateMerge : public ::testing::Test {
 protected:
   Options opts;
-  void    SetUp() override {
-    const auto        root   = std::filesystem::path(std::getenv("TEST_TMPDIR"));
-    const std::string data   = "inou/lefdef/tests/data/sky130hd";
-    const auto        splice = [&](const std::string& extension, const std::string& trailer) {
+  void SetUp() override {
+    const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR"));
+    const std::string data = "inou/lefdef/tests/data/sky130hd";
+    const auto splice = [&](const std::string& extension, const std::string& trailer) {
       auto base = file_utils::read_file(data + extension).value();
       base.insert(base.rfind(trailer), file_utils::read_file(data + "_seq" + extension + ".fragment").value());
       const auto path = root / ("cells" + extension);
       std::ofstream(path) << base;
       return path.string();
     };
-    opts.output_dir   = root.string();
-    opts.liberty      = splice(".lib", "}");
-    opts.lefs         = {data + ".tlef", splice(".lef", "END LIBRARY")};
+    opts.output_dir = root.string();
+    opts.liberty = splice(".lib", "}");
+    opts.lefs = {data + ".tlef", splice(".lef", "END LIBRARY")};
     opts.tech_rc_file = (root / "wire.tcl").string();
     std::ofstream(opts.tech_rc_file) << "set_wire_rc -signal -layer met2\nset_wire_rc -clock -layer met3\n";
   }
   struct Run {
-    Result                placed;
+    Result placed;
     std::set<std::string> buffers;
-    rapidjson::Document   report;
+    rapidjson::Document report;
   };
   Run build(physical::Floorplan fp, double period, unsigned trials, double fraction = .05, const std::string& extra_sdc = {},
             const std::map<std::string, std::string>& colors = {}, const std::string& history = {}, const std::string& waveform = {}) {
     const auto& tech = opts.technology();
-    Run         out;
-    auto&       result = out.placed;
-    result.fp_library  = std::make_shared<hhds::GraphLibrary>();
-    result.graph       = physical::mapped_graph(*result.fp_library, fp, tech.lef);
+    Run out;
+    auto& result = out.placed;
+    result.fp_library = std::make_shared<hhds::GraphLibrary>();
+    result.graph = physical::mapped_graph(*result.fp_library, fp, tech.lef);
     if (!colors.empty()) {
       for (auto node : result.graph->body().nodes()) {
         if (auto it = colors.find(std::string(node.get_name())); it != colors.end()) {
@@ -73,18 +73,16 @@ protected:
           "set_output_delay -clock io_aclk 2 [all_outputs]\n";
     sdc += extra_sdc;
     timing::fast::Physical_ranker::Options timing;
-    timing.liberty_texts            = {tech.cells.contents};
-    timing.sdc_text                 = sdc;
-    opts.clock_gate_merge_trials    = trials;
+    timing.liberty_texts = {tech.cells.contents};
+    timing.sdc_text = sdc;
+    opts.clock_gate_merge_trials = trials;
     opts.clock_skew_period_fraction = fraction;
-    result.floorplan                = std::move(fp);
-    auto tree   = build_clock_handoff(result, opts, {}, sdc, std::make_unique<timing::fast::Physical_ranker>(std::move(timing)),
-                                      history);
+    result.floorplan = std::move(fp);
+    auto tree = build_clock_handoff(result, opts, {}, sdc, std::make_unique<timing::fast::Physical_ranker>(std::move(timing)), history);
     out.buffers = std::move(tree.buffers);
     size_t clock_nets = 0;
     for (const auto& net : result.floorplan.nets) {
-      const auto drivers
-          = std::ranges::count_if(net.connections, [&](const auto& pin) { return tree.drivers.contains({pin.instance, pin.pin}); });
+      const auto drivers = std::ranges::count_if(net.connections, [&](const auto& pin) { return tree.drivers.contains({pin.instance, pin.pin}); });
       EXPECT_EQ(drivers, net.use == "CLOCK" ? 1 : 0) << net.name.str();
       clock_nets += net.use == "CLOCK";
     }
@@ -95,17 +93,17 @@ protected:
   static physical::Floorplan pair() { return physical::read_def("pass/place/tests/clock_gate_pair.def"); }
   // Constrain a launch output and an independent hold input. The geographically
   // local gate copy has a measurable benefit on this pair with distributed RC.
-  static constexpr auto      copy_sdc
+  static constexpr auto copy_sdc
       = "set_output_delay -max -clock io_aclk 5 [get_ports q0]\n"
         "set_input_delay -min -clock io_aclk 1.5 [get_ports d3]\n";
   static physical::Floorplan copy_fixture() {
     auto fp = pair();
     for (int i = 8; i < 32; ++i) {
       const auto name = "r" + std::to_string(i);
-      auto       flop = fp.components.at(2 + i % 4);
-      flop.name       = name;
-      flop.place.x    = (11 + (i % 4) * 18) * 460;
-      flop.place.y    = (4 + (i - 8) / 4) * 2720;
+      auto flop = fp.components.at(2 + i % 4);
+      flop.name = name;
+      flop.place.x = (11 + (i % 4) * 18) * 460;
+      flop.place.y = (4 + (i - 8) / 4) * 2720;
       fp.components.push_back(flop);
       std::ranges::find(fp.nets, "g0", &physical::Net::name)->connections.push_back({name, "CLK"});
       std::ranges::find(fp.nets, "d" + std::to_string(i % 8), &physical::Net::name)->connections.push_back({name, "D"});
@@ -113,8 +111,7 @@ protected:
       port.name = port.net = "q" + std::to_string(i);
       fp.terminals.push_back(port);
       fp.nets.push_back({
-          port.net,
-          {{"PIN", port.name}, {name, "Q"}}
+          port.net, {{"PIN", port.name}, {name, "Q"}}
       });
     }
     return fp;
@@ -126,14 +123,18 @@ TEST_F(ClockGateMerge, MeasuresLeafStarAfterItsMembersAreLegalized) {
                          R"({"leaf":false,"children":["clock_buffer"]}],"gate_leaf_sinks":["a:CK"]}]})";
   Result placed;
   placed.floorplan.dbu = 1000;
-  placed.pin_locations = {{"a:CK", {0, 0}}, {"b:CK", {4000, 0}}, {"c:CK", {2000, 2000}}};
+  placed.pin_locations = {
+      {"a:CK",       {0, 0}},
+      {"b:CK",    {4000, 0}},
+      {"c:CK", {2000, 2000}}
+  };
   record_final_clock_leaf_geometry(placed, opts.output_dir);
   placed.pin_locations.at("c:CK").second = 6000;
   record_final_clock_leaf_geometry(placed, opts.output_dir);
   rapidjson::Document report;
   report.Parse(file_utils::read_file(path.string()).value().c_str());
   const auto& network = report["networks"][0];
-  const auto& leaf    = network["branches"][0]["final_placement"];
+  const auto& leaf = network["branches"][0]["final_placement"];
   EXPECT_DOUBLE_EQ(leaf["center_x_um"].GetDouble(), 2);
   EXPECT_DOUBLE_EQ(leaf["center_y_um"].GetDouble(), 3);
   EXPECT_DOUBLE_EQ(leaf["star_wire_um"].GetDouble(), 13);
@@ -150,7 +151,9 @@ TEST_F(ClockGateMerge, RecordsHowFarEachClockBufferMovedFromItsPlannedPose) {
                          R"({"instance":"gone","leaf":false,"children":["buf1"],"planned_x_dbu":0,"planned_y_dbu":0}]}]})";
   Result placed;
   placed.floorplan.dbu = 1000;
-  placed.pin_locations = {{"a:CK", {0, 0}}};
+  placed.pin_locations = {
+      {"a:CK", {0, 0}}
+  };
   placed.floorplan.components.push_back({"buf0", "BUF", {}});
   placed.floorplan.components.back().place.x = 1000 + 3000;  // 3 um right
   placed.floorplan.components.back().place.y = 2000 - 1000;  // 1 um down
@@ -172,8 +175,8 @@ TEST_F(ClockGateMerge, AnInfeasibleDomainLeavesItsSinksOnTheNetAndIsReportedNotF
   // No clock driver can meet this transition: every domain is infeasible. The build still completes, the sinks keep their
   // original net, and the report names the reason for each domain instead of the run aborting.
   opts.clock_max_slew_ps = 0.001;
-  const auto run         = build(pair(), 10, 0);
-  size_t     infeasible  = 0;
+  const auto run = build(pair(), 10, 0);
+  size_t infeasible = 0;
   for (const auto& network : run.report["networks"].GetArray()) {
     if (network.HasMember("infeasible")) {
       ++infeasible;
@@ -189,38 +192,30 @@ TEST_F(ClockGateMerge, RetainedGatePinsTheSourceCannotDriveJoinTheTree) {
   // corner, so the three pins stay on that buffer (retained), 0.9 mm apart. buf_1 cannot drive that wire even without a
   // tree (NVDLA partition_o: a synthesis BUFx2 and 'no legal clock repeater chain from source'). The pins join the tree.
   auto fp = pair();
-  fp.die  = {0, 0, 1000000, 1000000};
+  fp.die = {0, 0, 1000000, 1000000};
   fp.rows.clear();
   for (int i = 0; i < 360; ++i) {
-    fp.rows.push_back({"row" + std::to_string(i),
-                       "unithd",
-                       0,
-                       i * 2720,
-                       2100,
-                       460,
-                       i % 2 ? physical::Orientation::FS : physical::Orientation::N});
+    fp.rows.push_back({"row" + std::to_string(i), "unithd", 0, i * 2720, 2100, 460, i % 2 ? physical::Orientation::FS : physical::Orientation::N});
   }
   const auto flop = fp.components.at(2);
   fp.components.clear();
   const auto place = [&](std::string name, std::string macro, int64_t x, int64_t y) {
-    auto c              = flop;
-    c.name              = name;
-    c.macro             = macro;
-    c.place.x           = x;
-    c.place.y           = y - y % 2720;
+    auto c = flop;
+    c.name = name;
+    c.macro = macro;
+    c.place.x = x;
+    c.place.y = y - y % 2720;
     c.place.orientation = (c.place.y / 2720) % 2 ? physical::Orientation::FS : physical::Orientation::N;
     fp.components.push_back(c);
   };
-  std::erase_if(fp.nets,
-                [](const physical::Net& n) { return !n.name.starts_with("d") && !n.name.starts_with("q") && n.name != "en"; });
+  std::erase_if(fp.nets, [](const physical::Net& n) { return !n.name.starts_with("d") && !n.name.starts_with("q") && n.name != "en"; });
   auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
   for (auto& n : fp.nets) {
     std::erase_if(n.connections, [](const physical::Connection& c) { return c.instance != "PIN"; });
   }
   place("src", "sky130_fd_sc_hd__buf_1", 10000, 10880);
   fp.nets.push_back({
-      "io_aclk",
-      {{"PIN", "io_aclk"}, {"src", "A"}}
+      "io_aclk", {{"PIN", "io_aclk"}, {"src", "A"}}
   });
   fp.nets.push_back({"gck", {{"src", "X"}}});
   const std::array<std::pair<int64_t, int64_t>, 3> far{
@@ -235,20 +230,16 @@ TEST_F(ClockGateMerge, RetainedGatePinsTheSourceCannotDriveJoinTheTree) {
     net("gck").connections.push_back({"g" + k, "A"});
     net("en").connections.push_back({"l" + k, "D"});
     fp.nets.push_back({
-        "e" + k,
-        {{"l" + k, "Q"}, {"g" + k, "B"}}
+        "e" + k, {{"l" + k, "Q"}, {"g" + k, "B"}}
     });
     fp.nets.push_back({
-        "c" + k,
-        {{"g" + k, "Y"}, {"r" + k, "CLK"}}
+        "c" + k, {{"g" + k, "Y"}, {"r" + k, "CLK"}}
     });
     net("d" + k).connections.push_back({"r" + k, "D"});
     net("q" + k).connections.push_back({"r" + k, "Q"});
   }
   std::erase_if(fp.nets, [](const physical::Net& n) { return n.connections.size() < 2; });
-  std::erase_if(fp.terminals, [&](const physical::Terminal& t) {
-    return std::ranges::find(fp.nets, Name(t.net), &physical::Net::name) == fp.nets.end();
-  });
+  std::erase_if(fp.terminals, [&](const physical::Terminal& t) { return std::ranges::find(fp.nets, Name(t.net), &physical::Net::name) == fp.nets.end(); });
   const auto run = build(std::move(fp), 10, 0);
   ASSERT_EQ(run.report["discrete_clock_gates"].Size(), 3u);
   bool gated = false;
@@ -279,9 +270,16 @@ TEST_F(ClockGateMerge, InfeasibleForkMovesOnlyTheMovableCellToAnElectricallyReac
   const auto far_x = gate.place.x;
   for (auto& net : fp.nets) {
     if (net.name == "io_aclk") {
-      net.connections = {{"PIN", "io_aclk"}, {"a", "A"}, {"b", "GATE_N"}};
+      net.connections = {
+          {"PIN", "io_aclk"},
+          {  "a",       "A"},
+          {  "b",  "GATE_N"}
+      };
     } else if (net.name == "en") {
-      net.connections = {{"PIN", "en"}, {"b", "D"}};
+      net.connections = {
+          {"PIN", "en"},
+          {  "b",  "D"}
+      };
     } else if (net.name == "g0") {
       net.connections.front() = {"a", "Y"};
       for (int i = 4; i < 8; ++i) {
@@ -290,10 +288,11 @@ TEST_F(ClockGateMerge, InfeasibleForkMovesOnlyTheMovableCellToAnElectricallyReac
     }
   }
   std::erase_if(fp.nets, [](const auto& net) { return net.name == "g1"; });
-  fp.nets.push_back({"enable_latched", {{"b", "Q"}, {"a", "B"}}});
+  fp.nets.push_back({
+      "enable_latched", {{"b", "Q"}, {"a", "B"}}
+  });
   ASSERT_TRUE(opts.clock_compact_gate_forks);  // on by default: the build fails or cuts the fork without it
-  opts.accepted_chunk_plan = std::make_shared<const std::string>(
-      R"({"chunks":[{"id":"core","box_dbu":[0,0,4600000,54400],"members":[]}]})");
+  opts.accepted_chunk_plan = std::make_shared<const std::string>(R"({"chunks":[{"id":"core","box_dbu":[0,0,4600000,54400],"members":[]}]})");
   const auto run = build(std::move(fp), 10, 0);
   const auto& components = run.placed.floorplan.components;
   EXPECT_EQ(components[1].place.x, fixed.x);
@@ -313,8 +312,10 @@ TEST_F(ClockGateMerge, RisingLaunchToInvertedCaptureUsesTheActualFallingEdge) {
   fp.components.push_back({"phase", "sky130_fd_sc_hd__inv_1", fp.components[2].place});
   std::erase(net("g0").connections, physical::Connection{"r0", "CLK"});
   net("io_aclk").connections.push_back({"phase", "A"});
-  fp.nets.push_back({"opposite", {{"phase", "Y"}, {"r0", "CLK"}}});
-  opts.clock_balance               = true;
+  fp.nets.push_back({
+      "opposite", {{"phase", "Y"}, {"r0", "CLK"}}
+  });
+  opts.clock_balance = true;
   opts.clock_time_inverted_capture = true;
   const std::string late = "set_input_delay -clock io_aclk 9 [get_ports d0]\n";
   const auto half = build(fp, 10, 0, .05, late);
@@ -346,7 +347,7 @@ TEST_F(ClockGateMerge, ObservedEnableDutySelectsTheLowerCostLegalGate) {
       {"g0", .5},
       {"g1", .5}
   };
-  const auto  run    = build(pair(), 10, 2);
+  const auto run = build(pair(), 10, 2);
   const auto& trials = run.report["gate_merge_trials"];
   ASSERT_EQ(trials.Size(), 2u);
   const auto& best = trials[0];
@@ -364,9 +365,8 @@ TEST_F(ClockGateMerge, SkipsBalanceWhenTheBaselineCannotScoreATrial) {
   EXPECT_EQ(search["timed_plans"].GetUint(), 1u);
   EXPECT_FALSE(search.HasMember("balanced_setup_ps"));
   ASSERT_TRUE(search.HasMember("unsupported_checks"));
-  EXPECT_TRUE(std::ranges::any_of(search["unsupported_checks"].GetArray(), [](const auto& reason) {
-    return std::string_view(reason.GetString()).find("-rise_from") != std::string_view::npos;
-  }));
+  EXPECT_TRUE(std::ranges::any_of(search["unsupported_checks"].GetArray(),
+                                  [](const auto& reason) { return std::string_view(reason.GetString()).find("-rise_from") != std::string_view::npos; }));
 }
 
 TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {
@@ -386,13 +386,17 @@ TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {
   std::erase(net("io_aclk").connections, physical::Connection{"a", "CLK"});
   net("io_aclk").connections.push_back({"feeder", "A"});
   net("io_aclk").connections.push_back({"r6", "CLK"});
-  fp.nets.push_back({"before_gate", {{"feeder", "X"}, {"a", "A"}, {"phase", "A"}}});
-  fp.nets.push_back({"opposite", {{"phase", "Y"}, {"r7", "CLK"}}});
+  fp.nets.push_back({
+      "before_gate", {{"feeder", "X"}, {"a", "A"}, {"phase", "A"}}
+  });
+  fp.nets.push_back({
+      "opposite", {{"phase", "Y"}, {"r7", "CLK"}}
+  });
 
   auto run = build(std::move(fp), 10, 0);
   ASSERT_EQ(run.report["discrete_clock_gates"].Size(), 1u);
-  opts.clock_balance                   = true;
-  opts.clock_pad_limit_ps              = -1;  // the balancing mechanism itself: pad each early arm up to the latest one
+  opts.clock_balance = true;
+  opts.clock_pad_limit_ps = -1;  // the balancing mechanism itself: pad each early arm up to the latest one
   opts.clock_arrival_targets["r0:CLK"] = {1000, 0};
   build_clock_handoff(run.placed, opts, {}, "create_clock -period 10 [get_ports io_aclk]", nullptr);
   rapidjson::Document report;
@@ -417,12 +421,11 @@ TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {
 }
 
 TEST_F(ClockGateMerge, RebuildPreservesUnchangedIdentitiesAndReusesAnOverlappingLeaf) {
-  auto       run         = build(pair(), 10, 0);
-  auto&      placed      = run.placed;
+  auto run = build(pair(), 10, 0);
+  auto& placed = run.placed;
   const auto old_buffers = run.buffers;
-  const auto before      = placed.floorplan;
-  const auto rebuild
-      = [&] { return build_clock_handoff(placed, opts, {}, "create_clock -period 10 [get_ports io_aclk]", nullptr); };
+  const auto before = placed.floorplan;
+  const auto rebuild = [&] { return build_clock_handoff(placed, opts, {}, "create_clock -period 10 [get_ports io_aclk]", nullptr); };
   const auto baseline = rebuild();
   EXPECT_EQ(baseline.buffers, old_buffers);
   size_t published = 0;
@@ -543,9 +546,9 @@ TEST_F(ClockGateMerge, StuckPortPathDoesNotBlockImprovingAnotherClockLeaf) {
       }
     }
   })lib");
-  auto              lef    = file_utils::read_file(opts.lefs.at(1)).value();
+  auto lef = file_utils::read_file(opts.lefs.at(1)).value();
   const std::string master = "sky130_fd_sc_hd__buf_1";
-  const auto        start  = lef.find("MACRO " + master);
+  const auto start = lef.find("MACRO " + master);
   ASSERT_NE(start, std::string::npos);
   auto extra = lef.substr(start, lef.find("END " + master, start) + 4 + master.size() - start);
   for (size_t i = 0; (i = extra.find(master, i)) != std::string::npos;) {
@@ -554,20 +557,17 @@ TEST_F(ClockGateMerge, StuckPortPathDoesNotBlockImprovingAnotherClockLeaf) {
   lef.insert(lef.rfind("END LIBRARY"), extra + "\n");
   std::ofstream(opts.liberty) << lib;
   std::ofstream(opts.lefs.at(1)) << lef;
-  auto fp      = pair();
+  auto fp = pair();
   auto blocked = fp.terminals.back();
   blocked.name = "fixed_out";
-  blocked.net  = "d0";
+  blocked.net = "d0";
   fp.terminals.push_back(blocked);
   std::ranges::find(fp.nets, "d0", &physical::Net::name)->connections.push_back({"PIN", "fixed_out"});
   opts.clock_skew_rounds = 2;
-  const auto  run        = build(std::move(fp),
-                         5,
-                         0,
-                         .45,
+  const auto run = build(std::move(fp), 5, 0, .45,
                          "set_output_delay -max -clock io_aclk 50 [get_ports fixed_out]\n"
-                                 "set_output_delay -max -clock io_aclk 8 [get_ports q4]\n");
-  const auto& search     = run.report["useful_skew"];
+                         "set_output_delay -max -clock io_aclk 8 [get_ports q4]\n");
+  const auto& search = run.report["useful_skew"];
   ASSERT_FALSE(search["trials"].Empty());
   bool tried_second = false;
   for (const auto& trial : search["trials"].GetArray()) {
@@ -598,8 +598,8 @@ TEST_F(ClockGateMerge, StuckPortPathDoesNotBlockImprovingAnotherClockLeaf) {
 TEST_F(ClockGateMerge, GatedClockEntersRemoteHomeAtItsBufferAndLocalHomeAtItsSource) {
   opts.accepted_chunk_plan = std::make_shared<const std::string>(
       R"({"chunks":[{"id":"lower","box_dbu":[0,0,138000,7600],"members":[]},{"id":"upper","box_dbu":[0,7600,138000,54400],"members":[{"id":"moved","macro":false}]}]})");
-  const auto run     = build(pair(), 10, 0);
-  unsigned   checked = 0;
+  const auto run = build(pair(), 10, 0);
+  unsigned checked = 0;
   for (const auto& net : run.report["networks"].GetArray()) {
     const auto name = std::string_view(net["source_net"].GetString());
     if (name != "g0" && name != "g1") {
@@ -621,16 +621,12 @@ TEST_F(ClockGateMerge, GatedClockEntersRemoteHomeAtItsBufferAndLocalHomeAtItsSou
   }
   EXPECT_EQ(checked, 2u);
   // The accepted color assignment overrides the original lower-home position.
-  const auto  edited = build(pair(),
-                            10,
-                            0,
-                            .05,
-                             {
+  const auto edited = build(pair(), 10, 0, .05,
+                            {
   },
-                             {{"r0", "moved"}});
-  const auto& nets   = edited.report["networks"].GetArray();
-  const auto  g0
-      = std::ranges::find_if(nets, [](const auto& net) { return std::string_view(net["source_net"].GetString()) == "g0"; });
+                            {{"r0", "moved"}});
+  const auto& nets = edited.report["networks"].GetArray();
+  const auto g0 = std::ranges::find_if(nets, [](const auto& net) { return std::string_view(net["source_net"].GetString()) == "g0"; });
   ASSERT_NE(g0, nets.end());
   EXPECT_EQ((*g0)["chunk_entries"].Size(), 2u);
   for (const auto& b : (*g0)["branches"].GetArray()) {
@@ -644,11 +640,11 @@ TEST_F(ClockGateMerge, GatedClockEntersRemoteHomeAtItsBufferAndLocalHomeAtItsSou
 TEST_F(ClockGateMerge, RebuildsTheLiveGraphOnlyWhenTheBufferedLayoutMeetsTiming) {
   physical::Floorplan control;
   for (unsigned run = 0; run < 3; ++run) {
-    const bool  loose   = run == 2;
-    auto        out     = build(pair(), loose ? 10 : 2.78, run == 0 ? 0 : 2);
-    auto&       result  = out.placed;
-    auto&       fp      = result.floorplan;
-    const auto& json    = out.report;
+    const bool loose = run == 2;
+    auto out = build(pair(), loose ? 10 : 2.78, run == 0 ? 0 : 2);
+    auto& result = out.placed;
+    auto& fp = result.floorplan;
+    const auto& json = out.report;
     const auto& buffers = out.buffers;
     ASSERT_FALSE(json.HasParseError());
     const auto trials = json["gate_merge_trials"].GetArray();
@@ -684,8 +680,8 @@ TEST_F(ClockGateMerge, RebuildsTheLiveGraphOnlyWhenTheBufferedLayoutMeetsTiming)
       }
     }
     for (int i = 0; i < 8; ++i) {
-      const auto clk  = nodes.at("r" + std::to_string(i)).get_sink_pin("CLK").get_driver_pin();
-      auto       leaf = clk.get_master_node();
+      const auto clk = nodes.at("r" + std::to_string(i)).get_sink_pin("CLK").get_driver_pin();
+      auto leaf = clk.get_master_node();
       ASSERT_TRUE(buffers.contains(std::string(leaf.get_name())));
       const auto inputs = leaf.get_subnode_io()->get_input_pin_decls();
       ASSERT_EQ(inputs.size(), 1u);
@@ -694,13 +690,13 @@ TEST_F(ClockGateMerge, RebuildsTheLiveGraphOnlyWhenTheBufferedLayoutMeetsTiming)
   }
 }
 TEST_F(ClockGateMerge, CumulativeMergesRetireEarlierSurvivorsAndKeepTheOriginalArrivalBound) {
-  auto       fp      = pair();
+  auto fp = pair();
   // Split each gated domain in two. At the same height the four gates are
   // equally spaced, making the order of the three neighbouring pairs stable.
   const auto spacing = fp.components[1].place.x - fp.components[0].place.x;
   for (int i = 0; i < 2; ++i) {
-    auto gate     = fp.components[i];
-    gate.name     = i == 0 ? "c" : "d";
+    auto gate = fp.components[i];
+    gate.name = i == 0 ? "c" : "d";
     gate.place.x += 2 * spacing;
     fp.components.push_back(gate);
     for (auto& net : fp.nets) {
@@ -723,12 +719,12 @@ TEST_F(ClockGateMerge, CumulativeMergesRetireEarlierSurvivorsAndKeepTheOriginalA
            {.008, 6, {"a", "c"}},
            { .05, 3, {"a", "d"}}
   }) {
-    auto        out    = build(fp, 10, budget, fraction);
+    auto out = build(fp, 10, budget, fraction);
     const auto& trials = out.report["gate_merge_trials"];
     ASSERT_EQ(trials.Size(), budget);
     std::set<std::string> retired;
-    double                saved   = 0;
-    unsigned              offsets = 0;
+    double saved = 0;
+    unsigned offsets = 0;
     for (const auto& trial : trials.GetArray()) {
       const std::string_view decision = trial["decision"].GetString();
       if (decision == "accepted") {
@@ -749,7 +745,7 @@ TEST_F(ClockGateMerge, CumulativeMergesRetireEarlierSurvivorsAndKeepTheOriginalA
     std::set<std::string> drivers;
     for (int i = 0; i < 8; ++i) {
       const auto leaf = nodes.at("r" + std::to_string(i)).get_sink_pin("CLK").get_driver_pin().get_master_node();
-      const auto pin  = leaf.get_subnode_io()->get_input_pin_decls().front().name;
+      const auto pin = leaf.get_subnode_io()->get_input_pin_decls().front().name;
       drivers.emplace(leaf.get_sink_pin(pin).get_driver_pin().get_master_node().get_name());
     }
     EXPECT_EQ(drivers, expected);
@@ -821,8 +817,8 @@ TEST_F(ClockGateMerge, BalanceBoundsDropTheSinkOffsetBudget) {
   opts.clock_balance = true;
   for (const uint8_t bounds : {uint8_t{1}, uint8_t{2}}) {
     opts.clock_balance_bounds = bounds;
-    auto        candidate     = build(pair(), 10, 0, 0);
-    const auto& search        = candidate.report["useful_skew"];
+    auto candidate = build(pair(), 10, 0, 0);
+    const auto& search = candidate.report["useful_skew"];
     ASSERT_TRUE(search.HasMember("balance_decision"));
     EXPECT_STRNE(search["balance_decision"].GetString(), "clock_offset") << int(bounds);
   }
@@ -830,8 +826,8 @@ TEST_F(ClockGateMerge, BalanceBoundsDropTheSinkOffsetBudget) {
 
 TEST_F(ClockGateMerge, RaisingASharedGateRemovesUngatedDistributionAheadOfIt) {
   opts.clock_gate_raise_trials = 1;
-  auto        run              = build(pair(), 10, 2);
-  const auto& trials           = run.report["gate_leaf_trials"];
+  auto run = build(pair(), 10, 2);
+  const auto& trials = run.report["gate_leaf_trials"];
   ASSERT_EQ(trials.Size(), 1u);
   EXPECT_STREQ(trials[0]["operation"].GetString(), "raise_gate");
   ASSERT_STREQ(trials[0]["decision"].GetString(), "accepted");
@@ -845,8 +841,8 @@ TEST_F(ClockGateMerge, RaisingASharedGateRemovesUngatedDistributionAheadOfIt) {
 }
 TEST_F(ClockGateMerge, GateDirectlyDrivesFlopsAfterMergeWhenArrivalAndElectricalLimitsAllowIt) {
   opts.clock_gate_leaf_trials = 1;
-  auto        run             = build(pair(), 10, 2);
-  const auto& leaves          = run.report["gate_leaf_trials"];
+  auto run = build(pair(), 10, 2);
+  const auto& leaves = run.report["gate_leaf_trials"];
   ASSERT_EQ(leaves.Size(), 1u);
   ASSERT_STREQ(leaves[0]["decision"].GetString(), "accepted");
   EXPECT_GT(leaves[0]["saved_area_um2"].GetDouble(), 0);
@@ -870,7 +866,7 @@ TEST_F(ClockGateMerge, GateDirectlyDrivesFlopsAfterMergeWhenArrivalAndElectrical
     }
   }
   const auto& nets = run.placed.floorplan.nets;
-  const auto  net  = std::ranges::find(nets, "g1", &physical::Net::name);
+  const auto net = std::ranges::find(nets, "g1", &physical::Net::name);
   ASSERT_NE(net, nets.end());
   EXPECT_EQ(net->connections.size(), 9u);
   for (int i = 0; i < 8; ++i) {
@@ -878,8 +874,8 @@ TEST_F(ClockGateMerge, GateDirectlyDrivesFlopsAfterMergeWhenArrivalAndElectrical
   }
   // Independently test the direct-drive guard on a pre-existing eight-flop gate.
   auto one = pair();
-  auto a   = std::ranges::find(one.nets, "g0", &physical::Net::name);
-  auto b   = std::ranges::find(one.nets, "g1", &physical::Net::name);
+  auto a = std::ranges::find(one.nets, "g0", &physical::Net::name);
+  auto b = std::ranges::find(one.nets, "g1", &physical::Net::name);
   b->connections.insert(b->connections.end(), a->connections.begin() + 1, a->connections.end());
   one.nets.erase(a);
   for (auto& n : one.nets) {
@@ -892,7 +888,7 @@ TEST_F(ClockGateMerge, GateDirectlyDrivesFlopsAfterMergeWhenArrivalAndElectrical
   EXPECT_EQ(locked.buffers.size(), 2u);
   // The reference buffer uses one gate output load. Driving all eight flops
   // would violate this variant's per-output Liberty fanout limit.
-  auto       lib  = file_utils::read_file(opts.liberty).value();
+  auto lib = file_utils::read_file(opts.liberty).value();
   const auto gate = lib.find("cell (\"sky130_fd_sc_hd__dlclkp_1\")");
   ASSERT_NE(gate, std::string::npos);
   const auto output = lib.find("pin (\"GCLK\")", gate);
@@ -907,16 +903,16 @@ TEST_F(ClockGateMerge, GateDirectlyDrivesFlopsAfterMergeWhenArrivalAndElectrical
   EXPECT_EQ(limited.buffers.size(), 2u);
 }
 TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
-  auto fp                      = copy_fixture();
-  auto control                 = build(fp, 10, 0, .05, copy_sdc);
+  auto fp = copy_fixture();
+  auto control = build(fp, 10, 0, .05, copy_sdc);
   opts.clock_gate_clone_trials = 2;
-  auto       trial             = build(fp, 10, 0, 1, copy_sdc);
-  const auto attempts          = trial.report["gate_clone_trials"].GetArray();
+  auto trial = build(fp, 10, 0, 1, copy_sdc);
+  const auto attempts = trial.report["gate_clone_trials"].GetArray();
   ASSERT_EQ(attempts.Size(), 2u);
   ASSERT_STREQ(attempts[0]["decision"].GetString(), "accepted");
   EXPECT_STREQ(attempts[1]["decision"].GetString(), "last_gate_leaf");
   const std::string retired = attempts[0]["leaf"].GetString();
-  const auto        nodes   = [](Run& run) {
+  const auto nodes = [](Run& run) {
     std::map<std::string, hhds::Node_class> result;
     for (auto node : run.placed.graph->body().nodes()) {
       result.emplace(node.get_name(), node);
@@ -924,11 +920,11 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
     return result;
   };
   const auto previous = nodes(control);
-  const auto current  = nodes(trial);
+  const auto current = nodes(trial);
   ASSERT_FALSE(current.contains(retired));
   EXPECT_FALSE(trial.buffers.contains(retired));
   const auto& networks = trial.report["networks"].GetArray();
-  const auto  copy     = std::ranges::find_if(networks, [](const auto& n) { return n.HasMember("cloned_from"); });
+  const auto copy = std::ranges::find_if(networks, [](const auto& n) { return n.HasMember("cloned_from"); });
   ASSERT_NE(copy, networks.end());
   const std::string name = (*copy)["source_instance"].GetString();
   EXPECT_STREQ((*copy)["source_master"].GetString(), "sky130_fd_sc_hd__dlclkp_1");
@@ -936,8 +932,8 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
   for (const auto& pin : {"CLK", "GATE"}) {
     EXPECT_EQ(clone.get_sink_pin(pin).get_driver_pin(), current.at("a").get_sink_pin(pin).get_driver_pin());
   }
-  const auto& nets   = trial.placed.floorplan.nets;
-  const auto  direct = std::ranges::find(nets, (*copy)["source_net"].GetString(), &physical::Net::name);
+  const auto& nets = trial.placed.floorplan.nets;
+  const auto direct = std::ranges::find(nets, (*copy)["source_net"].GetString(), &physical::Net::name);
   ASSERT_NE(direct, nets.end());
   EXPECT_EQ(direct->use, "CLOCK");
   std::set<std::string> moved;
@@ -948,8 +944,8 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
   EXPECT_EQ(moved.size(), attempts[0]["sinks"].GetUint());
   for (int i = 0; i < 32; ++i) {
     const auto flop = "r" + std::to_string(i);
-    const auto old  = previous.at(flop).get_sink_pin("CLK").get_driver_pin().get_master_node().get_name();
-    const auto now  = current.at(flop).get_sink_pin("CLK").get_driver_pin().get_master_node().get_name();
+    const auto old = previous.at(flop).get_sink_pin("CLK").get_driver_pin().get_master_node().get_name();
+    const auto now = current.at(flop).get_sink_pin("CLK").get_driver_pin().get_master_node().get_name();
     if (old == retired) {
       EXPECT_EQ(now, name);
       EXPECT_TRUE(moved.contains(flop + ":CLK"));
@@ -967,7 +963,7 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
   EXPECT_EQ(locked.placed.floorplan.components, control.placed.floorplan.components);
   // The enable driver already serves two clock gates. A third input exceeds
   // its Liberty fanout even if the new gate could drive its own flop group.
-  auto       lib = file_utils::read_file(opts.liberty).value();
+  auto lib = file_utils::read_file(opts.liberty).value();
   const auto inv = lib.find("cell (\"sky130_fd_sc_hd__inv_1\")");
   ASSERT_NE(inv, std::string::npos);
   const auto output = lib.find("pin (\"Y\")", inv);
@@ -976,9 +972,9 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
   opts.liberty = (std::filesystem::path(opts.output_dir) / "enable_limit.lib").string();
   std::ofstream(opts.liberty) << lib;
   opts.technology_cache.reset();
-  auto cell    = fp.components.front();
-  cell.name    = "enable_inv";
-  cell.macro   = "sky130_fd_sc_hd__inv_1";
+  auto cell = fp.components.front();
+  cell.name = "enable_inv";
+  cell.macro = "sky130_fd_sc_hd__inv_1";
   cell.place.x = 4600;
   fp.components.push_back(cell);
   std::ranges::find(fp.nets, "en", &physical::Net::name)->connections = {
@@ -986,23 +982,22 @@ TEST_F(ClockGateMerge, LocalCopyPreservesOtherClockLeaves) {
       {cell.name,  "A"}
   };
   fp.nets.push_back({
-      "gates_en",
-      {{cell.name, "Y"}, {"a", "GATE"}, {"b", "GATE"}}
+      "gates_en", {{cell.name, "Y"}, {"a", "GATE"}, {"b", "GATE"}}
   });
-  auto       limited = build(fp, 10, 0, 1, copy_sdc);
-  const auto events  = limited.report["gate_clone_trials"].GetArray();
+  auto limited = build(fp, 10, 0, 1, copy_sdc);
+  const auto events = limited.report["gate_clone_trials"].GetArray();
   ASSERT_EQ(events.Size(), 2u);
   for (const auto& event : events) {
     EXPECT_STREQ(event["decision"].GetString(), "clone_input_fanout");
   }
 }
 TEST_F(ClockGateMerge, ElectricallyLimitedCopyUsesOnlyAnEquivalentAllowedGateMaster) {
-  const std::string old  = "sky130_fd_sc_hd__dlclkp_1";
+  const std::string old = "sky130_fd_sc_hd__dlclkp_1";
   const std::string good = "larger_gate", wrong = "different_latch";
-  auto              lib = file_utils::read_file(opts.liberty).value();
-  auto              lef = file_utils::read_file(opts.lefs[1]).value();
-  const auto        at  = lib.find("cell (\"" + old + "\")");
-  const auto        end = lib.find("cell (\"sky130_fd_sc_hd__sdlclkp", at);
+  auto lib = file_utils::read_file(opts.liberty).value();
+  auto lef = file_utils::read_file(opts.lefs[1]).value();
+  const auto at = lib.find("cell (\"" + old + "\")");
+  const auto end = lib.find("cell (\"sky130_fd_sc_hd__sdlclkp", at);
   ASSERT_NE(at, std::string::npos);
   ASSERT_NE(end, std::string::npos);
   auto strong = lib.substr(at, end - at);
@@ -1030,15 +1025,15 @@ TEST_F(ClockGateMerge, ElectricallyLimitedCopyUsesOnlyAnEquivalentAllowedGateMas
   std::ofstream(opts.liberty) << lib;
   std::ofstream(opts.lefs[1]) << lef;
   opts.clock_gate_clone_trials = 1;
-  auto       fp                = copy_fixture();
-  auto       trial             = build(fp, 10, 0, 1, copy_sdc);
-  const auto attempts          = trial.report["gate_clone_trials"].GetArray();
+  auto fp = copy_fixture();
+  auto trial = build(fp, 10, 0, 1, copy_sdc);
+  const auto attempts = trial.report["gate_clone_trials"].GetArray();
   ASSERT_GT(attempts.Size(), 0u);
   const auto& event = attempts[0];
   ASSERT_STREQ(event["decision"].GetString(), "accepted");
   ASSERT_STREQ(event["master"].GetString(), good.c_str());
   std::string instance = event["instance"].GetString();
-  bool        bound    = false;
+  bool bound = false;
   for (auto node : trial.placed.graph->body().nodes()) {
     if (node.get_name() == instance) {
       bound = true;
@@ -1050,13 +1045,13 @@ TEST_F(ClockGateMerge, ElectricallyLimitedCopyUsesOnlyAnEquivalentAllowedGateMas
   ASSERT_NE(cell, trial.placed.floorplan.components.end());
   EXPECT_EQ(cell->macro.str(), good);
   for (bool lock_size : {true, false}) {
-    opts.runtime_policy            = std::make_shared<Mutation_policy>();
+    opts.runtime_policy = std::make_shared<Mutation_policy>();
     opts.runtime_policy->no_sizing = lock_size;
     if (!lock_size) {
       opts.resize_dont_use = {good};
     }
-    auto       blocked = build(fp, 10, 0, 1, copy_sdc);
-    const auto events  = blocked.report["gate_clone_trials"].GetArray();
+    auto blocked = build(fp, 10, 0, 1, copy_sdc);
+    const auto events = blocked.report["gate_clone_trials"].GetArray();
     ASSERT_GT(events.Size(), 0u);
     for (const auto& e : events) {
       EXPECT_STREQ(e["decision"].GetString(), "clone_drive_limit");
@@ -1067,10 +1062,10 @@ TEST_F(ClockGateMerge, ElectricallyLimitedCopyUsesOnlyAnEquivalentAllowedGateMas
   opts.runtime_policy.reset();
   opts.resize_dont_use.clear();
   opts.clock_gate_clone_trials = 12;
-  opts.liberty                 = opts.output_dir + "/clone_timing.lib";
+  opts.liberty = opts.output_dir + "/clone_timing.lib";
   lib.erase(lib.find("max_fanout : 4;", output), std::string("max_fanout : 4;").size());
   std::ofstream(opts.liberty) << lib;
-  auto                  retries = build(fp, 10, 0, 0);
+  auto retries = build(fp, 10, 0, 0);
   std::set<std::string> measured;
   for (const auto& e : retries.report["gate_clone_trials"].GetArray()) {
     if (e.HasMember("setup_ps")) {
@@ -1089,12 +1084,7 @@ TEST_F(ClockGateMerge, UnrelatedInternalExceptionRemainsEffectiveAndReferencedGa
   EXPECT_EQ(protected_gate.buffers.size(), 3u);
   // The queries are quiet before CTS; the ECO changes the resolved command
   // after buffering even though the script never names a gate instance.
-  auto conditional
-      = build(pair(),
-              10,
-              2,
-              .05,
-              "if {[llength [get_cells -quiet __pcrs_clk_*]] == 3} {set_output_delay -clock io_aclk 1 [get_ports q0]}\n");
+  auto conditional = build(pair(), 10, 2, .05, "if {[llength [get_cells -quiet __pcrs_clk_*]] == 3} {set_output_delay -clock io_aclk 1 [get_ports q0]}\n");
   ASSERT_EQ(conditional.report["gate_merge_trials"].Size(), 2u);
   for (const auto& trial : conditional.report["gate_merge_trials"].GetArray()) {
     EXPECT_STREQ(trial["decision"].GetString(), "constraint_targets_changed");

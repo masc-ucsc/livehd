@@ -48,8 +48,8 @@
 #include "inline_sub.hpp"
 #include "node_util.hpp"
 #include "observe.hpp"
-#include "option_text.hpp"
 #include "occurrence_materialize.hpp"
+#include "option_text.hpp"
 #include "register_replica.hpp"
 #include "split_selfref.hpp"
 #include "state_match.hpp"
@@ -81,7 +81,7 @@ namespace {
 // so the prologue drove the reset's INACTIVE level and the checked window held
 // it asserted, where every write is blocked.
 static absl::flat_hash_map<std::string, uint8_t> reset_input_polarity(std::initializer_list<hhds::Graph*> designs) {
-  constexpr int                             kResetConeBudget = 64;
+  constexpr int kResetConeBudget = 64;
   absl::flat_hash_map<std::string, uint8_t> pol;
   for (auto* g : designs) {
     for (auto node : g->body().nodes(hhds::Node_order::forward)) {
@@ -102,12 +102,12 @@ static absl::flat_hash_map<std::string, uint8_t> reset_input_polarity(std::initi
           low = !neg.is_known_false();
         }
       }
-      absl::flat_hash_map<std::string, uint8_t>     found;
+      absl::flat_hash_map<std::string, uint8_t> found;
       std::vector<std::pair<hhds::Pin_class, bool>> todo{
           {rst, low}
       };
-      bool ok     = true;
-      int  budget = kResetConeBudget;
+      bool ok = true;
+      int budget = kResetConeBudget;
       while (ok && !todo.empty()) {
         const auto [pin, inv] = todo.back();
         todo.pop_back();
@@ -122,19 +122,19 @@ static absl::flat_hash_map<std::string, uint8_t> reset_input_polarity(std::initi
           found[std::string(gu::pin_name_of(pin))] |= inv ? uint8_t{2} : uint8_t{1};
           continue;
         }
-        const auto drv      = pin.get_master_node();
+        const auto drv = pin.get_master_node();
         const auto operands = gu::inp_sink_drivers(drv);
         switch (gu::type_op_of(drv)) {
           case Ntype_op::Not:
           case Ntype_op::And:
-          case Ntype_op::Or:
+          case Ntype_op::Or :
           case Ntype_op::Ror:
             for (const auto& o : operands) {
               todo.emplace_back(o.driver, gu::type_op_of(drv) == Ntype_op::Not ? !inv : inv);
             }
             break;
           case Ntype_op::Get_mask:
-          case Ntype_op::Sext:
+          case Ntype_op::Sext    :
           case Ntype_op::SRA:
             // The value is operand 0; the bit positions must be constants.
             for (const auto& o : operands) {
@@ -189,7 +189,7 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
   // A polarity guessed from a name gives way to the one the reset logic states
   // (reset_input_polarity), when every reset the input reaches agrees on it.
   std::optional<absl::flat_hash_map<std::string, uint8_t>> structural;
-  auto                                                     correct_by_structure = [&](std::string_view name, bool& low) {
+  auto correct_by_structure = [&](std::string_view name, bool& low) {
     if (!structural) {
       structural = reset_input_polarity(designs);
     }
@@ -202,14 +202,14 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
     str_tools::append_csv_names(tokens, opts.reset);
     for (const auto& tok : tokens) {
       const auto colon = tok.find(':');
-      const auto name  = tok.substr(0, colon);
-      bool       low   = false;
+      const auto name = tok.substr(0, colon);
+      bool low = false;
       if (colon == std::string::npos) {
         (void)str_tools::reset_name_polarity(name, low);
         correct_by_structure(name, low);
       } else {
         const auto polarity = tok.substr(colon + 1);
-        low                 = polarity == "lo" || polarity == "low" || polarity == "n" || polarity == "0";
+        low = polarity == "lo" || polarity == "low" || polarity == "n" || polarity == "0";
       }
       if (ins.contains(name)) {
         reset_negset[name] = low;
@@ -294,23 +294,21 @@ std::string memory_correspondence_name(std::string_view name) {
 // The `<n>` of a compact loop's `u_loop_<n>` instance names the loop, not an
 // iteration, so it is skipped. Linear in the name.
 std::string memory_index_path(std::string_view hier_name) {
-  const auto                    dot  = hier_name.rfind('.');
-  auto                          leaf = dot == std::string_view::npos ? hier_name : hier_name.substr(dot + 1);
-  auto                          path = dot == std::string_view::npos ? std::string_view{} : hier_name.substr(0, dot);
+  const auto dot = hier_name.rfind('.');
+  auto leaf = dot == std::string_view::npos ? hier_name : hier_name.substr(dot + 1);
+  auto path = dot == std::string_view::npos ? std::string_view{} : hier_name.substr(0, dot);
   std::vector<std::string_view> toks;
-  size_t                        start = 0;
+  size_t start = 0;
   for (size_t i = 0; i <= path.size(); ++i) {
     if (i == path.size() || path[i] == '_' || path[i] == '.' || path[i] == '\\' || path[i] == '[' || path[i] == ']') {
       toks.push_back(path.substr(start, i - start));
       start = i + 1;
     }
   }
-  auto numeric = [](std::string_view t) {
-    return !t.empty() && std::all_of(t.begin(), t.end(), [](char c) { return c >= '0' && c <= '9'; });
-  };
+  auto numeric = [](std::string_view t) { return !t.empty() && std::all_of(t.begin(), t.end(), [](char c) { return c >= '0' && c <= '9'; }); };
   std::string out{leaf};
-  out        += '@';
-  bool first  = true;
+  out += '@';
+  bool first = true;
   for (size_t i = 0; i < toks.size(); ++i) {
     std::string_view idx;
     if (numeric(toks[i]) && !(i >= 2 && toks[i - 2] == "u" && toks[i - 1] == "loop")) {
@@ -320,9 +318,9 @@ std::string memory_index_path(std::string_view hier_name) {
     } else {
       continue;
     }
-    out   += first ? "" : ",";
-    out   += idx;
-    first  = false;
+    out += first ? "" : ",";
+    out += idx;
+    first = false;
   }
   return out;
 }
@@ -340,18 +338,14 @@ std::string cvc5_undecided_detail(const cvc5::Result& r, int budget_units) {
   name << r.getUnknownExplanation();
   const std::string why = name.str();
   switch (r.getUnknownExplanation()) {
-    case cvc5::UnknownExplanation::MEMOUT:
-      return " (out of memory: cvc5 reported " + why + ", a resource limit; the run is TIMEOUT-memory)";
-    case cvc5::UnknownExplanation::TIMEOUT:
+    case cvc5::UnknownExplanation::MEMOUT     : return " (out of memory: cvc5 reported " + why + ", a resource limit; the run is TIMEOUT-memory)";
+    case cvc5::UnknownExplanation::TIMEOUT    :
     case cvc5::UnknownExplanation::RESOURCEOUT:
     case cvc5::UnknownExplanation::INTERRUPTED:
-      return " (work_budget exhausted (formal.work_budget"
-             + (budget_units > 0 ? "=" + std::to_string(budget_units) + " units)" : std::string{"=0)"}) + ": cvc5 reported " + why
-             + ", a resource limit; a resource limit is a TIMEOUT; raise --set formal.work_budget)";
-    case cvc5::UnknownExplanation::UNKNOWN_REASON:
-      return " (cvc5 gave NO reason (" + why + "): this is a bug; please report it)";
-    default:
-      return " (cvc5 cannot check this functionality: it reported " + why + "; another engine or profile may)";
+      return " (work_budget exhausted (formal.work_budget" + (budget_units > 0 ? "=" + std::to_string(budget_units) + " units)" : std::string{"=0)"})
+             + ": cvc5 reported " + why + ", a resource limit; a resource limit is a TIMEOUT; raise --set formal.work_budget)";
+    case cvc5::UnknownExplanation::UNKNOWN_REASON: return " (cvc5 gave NO reason (" + why + "): this is a bug; please report it)";
+    default                                      : return " (cvc5 cannot check this functionality: it reported " + why + "; another engine or profile may)";
   }
 }
 
@@ -359,9 +353,7 @@ std::string cvc5_undecided_detail(const cvc5::Result& r, int budget_units) {
 // solver outgrew the memory backstop). Classifies TIMEOUT-memory.
 std::string out_of_memory_detail(std::string_view where, std::string_view what) {
   const auto shared = livehd::cost::host_budget_note();  // the budget is host-wide: name who else holds it
-  return std::format("out of memory in {} ({}): the memory backstop (RLIMIT_AS) denied an allocation{}; the run is TIMEOUT-memory",
-                     where,
-                     what,
+  return std::format("out of memory in {} ({}): the memory backstop (RLIMIT_AS) denied an allocation{}; the run is TIMEOUT-memory", where, what,
                      shared.empty() ? std::string{} : " (" + shared + ")");
 }
 
@@ -370,7 +362,7 @@ std::string out_of_memory_detail(std::string_view where, std::string_view what) 
 std::string join_capped(std::vector<std::string> toks, size_t cap = 24) {
   std::sort(toks.begin(), toks.end());
   std::string out;
-  size_t      shown = std::min(cap, toks.size());
+  size_t shown = std::min(cap, toks.size());
   for (size_t i = 0; i < shown; ++i) {
     if (!out.empty()) {
       out += ", ";
@@ -420,14 +412,12 @@ std::string bbin_models_hint(const std::vector<std::string>& unmatched_impl) {
 // re-verified by the miter. With allow_sparse, an exact source base supplies
 // the declared width and missing bits are empty slots. Out-of-range or duplicate
 // indices still reject the entire group; holes impose no state equality.
-absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const Io_name_map<int>&         side,
-                                                                          const Io_name_map<int>&         other,
-                                                                          const Io_name_map<std::string>& raw          = {},
-                                                                          bool                            allow_sparse = false) {
+absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const Io_name_map<int>& side, const Io_name_map<int>& other,
+                                                                          const Io_name_map<std::string>& raw = {}, bool allow_sparse = false) {
   struct Group {
     std::map<int64_t, std::string> bits;
-    int                            model_only = 0;  // members of the lone `r.<state>` shape
-    bool                           broken     = false;
+    int model_only = 0;  // members of the lone `r.<state>` shape
+    bool broken = false;
   };
   absl::flat_hash_map<std::string, Group> indexed;
   for (const auto& [key, width] : side) {
@@ -435,12 +425,12 @@ absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const 
       continue;
     }
     std::string base;
-    int64_t     index = 0;
-    bool        lone  = false;
+    int64_t index = 0;
+    bool lone = false;
     if (auto rit = raw.find(key); rit != raw.end()) {
       const auto logical = gu::logical_hier_name(rit->second);
       if (auto p = livehd::bus_name::parse_bus_piece(logical, /*allow_model_suffix=*/true)) {
-        base  = canon_flop_name(p->base);
+        base = canon_flop_name(p->base);
         index = p->index;
       } else if (auto owner = livehd::bus_name::cell_state_owner(logical)) {
         base = canon_flop_name(*owner);
@@ -449,7 +439,7 @@ absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const 
         continue;
       }
     } else if (auto p = livehd::bus_name::parse_bus_piece(key, /*allow_model_suffix=*/true, '_')) {
-      base  = std::string{p->base};
+      base = std::string{p->base};
       index = p->index;
     } else {
       continue;
@@ -457,7 +447,7 @@ absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const 
     if (base.empty()) {
       continue;
     }
-    auto& g       = indexed[base];
+    auto& g = indexed[base];
     g.model_only += lone ? 1 : 0;
     if (!g.bits.emplace(index, key).second) {
       g.broken = true;
@@ -499,14 +489,14 @@ absl::flat_hash_map<std::string, std::vector<std::string>> bus_bit_groups(const 
 
 std::vector<std::pair<std::string, std::string>> parse_match_pairs(std::string_view text) {
   std::vector<std::pair<std::string, std::string>> out;
-  size_t                                           i = 0;
+  size_t i = 0;
   while (i < text.size()) {
     size_t end = text.find_first_of(",;\n", i);
     if (end == std::string_view::npos) {
       end = text.size();
     }
     std::string_view line = text.substr(i, end - i);
-    i                     = end + 1;
+    i = end + 1;
     // trim surrounding whitespace
     while (!line.empty() && std::isspace(static_cast<unsigned char>(line.front()))) {
       line.remove_prefix(1);
@@ -563,8 +553,8 @@ std::string match_names_error(hhds::Graph* ref, hhds::Graph* impl, const std::ve
     }
     return names;
   };
-  const auto  rn = collect(ref);
-  const auto  in = collect(impl);
+  const auto rn = collect(ref);
+  const auto in = collect(impl);
   std::string error;
   for (const auto& [r, i] : pairs) {
     if (!rn.contains(canon_flop_name(r))) {
@@ -577,9 +567,9 @@ std::string match_names_error(hhds::Graph* ref, hhds::Graph* impl, const std::ve
   return error.empty() ? error : "formal.lec.match: " + error;
 }
 
-std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(
-    hhds::Graph* ref, hhds::Graph* impl, const Lec_options& base, const std::vector<std::pair<std::string, std::string>>& pairs,
-    std::vector<std::string>* reasons) {
+std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& base,
+                                                                          const std::vector<std::pair<std::string, std::string>>& pairs,
+                                                                          std::vector<std::string>* reasons) {
   std::vector<std::pair<std::string, std::string>> out;
   if (ref == nullptr || impl == nullptr || pairs.empty()) {
     return out;
@@ -595,9 +585,9 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(
   // (conservative). The tier-2 producer itself only ever names top-level
   // flops; hierarchy matters here purely for collision detection.
   struct Vflop {
-    int         count    = 0;
-    int         width    = 0;
-    bool        has_init = false;
+    int count = 0;
+    int width = 0;
+    bool has_init = false;
     std::string init;  // serialized reset/init const ("" when none)
   };
   auto collect = [](hhds::Graph* g) {
@@ -618,13 +608,13 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(
       f.width = graph_util::bits_of(node.get_driver_pin(0));
       if (auto d = graph_util::get_driver_of_sink_name(node, "initial"); d.is_const()) {
         f.has_init = true;
-        f.init     = graph_util::const_of(d).serialize();
+        f.init = graph_util::const_of(d).serialize();
       }
     }
     return m;
   };
-  auto                             rmap = collect(ref);
-  auto                             imap = collect(impl);
+  auto rmap = collect(ref);
+  auto imap = collect(impl);
   // Names already spoken for by the explicit (certain) formal.lec.match set.
   absl::flat_hash_set<std::string> taken;
   for (const auto& [mr, mi] : base.match) {
@@ -652,8 +642,8 @@ std::vector<std::pair<std::string, std::string>> validate_uncertain_pairs(
   for (const auto& [k, f] : imap) {
     iwidth[k] = f.count == 1 ? f.width : 0;
   }
-  const auto impl_groups                = bus_bit_groups(iwidth, rwidth, {}, /*allow_sparse=*/true);
-  auto       exact_packed_scalar_member = [&](const std::string& rc, const std::string& ic) {
+  const auto impl_groups = bus_bit_groups(iwidth, rwidth, {}, /*allow_sparse=*/true);
+  auto exact_packed_scalar_member = [&](const std::string& rc, const std::string& ic) {
     auto ri = rmap.find(rc);
     if (ri == rmap.end() || ri->second.width <= 1 || imap.contains(rc)) {
       return false;
@@ -887,13 +877,7 @@ std::string serialize_result(const Query_result& r) {
   b.push_back(static_cast<char>(r.tested));
   b.push_back(static_cast<char>(r.sampling.requested));
   b.push_back(static_cast<char>(r.sampling.reached));
-  for (auto value : {r.sampling.vectors,
-                     r.sampling.traces,
-                     r.sampling.partial,
-                     r.sampling.queries,
-                     r.sampling.unknown,
-                     r.sampling.watched,
-                     r.sampling.leads,
+  for (auto value : {r.sampling.vectors, r.sampling.traces, r.sampling.partial, r.sampling.queries, r.sampling.unknown, r.sampling.watched, r.sampling.leads,
                      r.sampling.solve_us}) {
     put_i64(b, static_cast<int64_t>(value));
   }
@@ -962,7 +946,7 @@ bool get_trace(std::string_view& b, Witness_trace& tr) {
   if (!get_u32(b, rc) || !get_u32(b, dc) || !get_u32(b, dn)) {
     return false;
   }
-  tr.reset_cycles  = static_cast<int>(rc);
+  tr.reset_cycles = static_cast<int>(rc);
   tr.diverge_cycle = static_cast<int>(dc);  // 0xffffffff -> -1 round-trips
   tr.diverge_outputs.clear();
   for (uint32_t i = 0; i < dn; ++i) {
@@ -990,7 +974,7 @@ bool get_trace(std::string_view& b, Witness_trace& tr) {
     }
     for (uint32_t j = 0; j < ni; ++j) {
       Witness_in in;
-      uint32_t   w = 0;
+      uint32_t w = 0;
       if (!get_str(b, in.name) || !get_str(b, in.value) || !get_u32(b, w)) {
         return false;
       }
@@ -1001,8 +985,7 @@ bool get_trace(std::string_view& b, Witness_trace& tr) {
   }
   // F7 root cut — optional tail; a truncated blob leaves the root_* defaults.
   uint32_t rcyc = 0;
-  if (get_str(b, tr.root_key) && get_u32(b, rcyc) && get_str(b, tr.root_ref) && get_str(b, tr.root_impl)
-      && get_str(b, tr.root_src)) {
+  if (get_str(b, tr.root_key) && get_u32(b, rcyc) && get_str(b, tr.root_ref) && get_str(b, tr.root_impl) && get_str(b, tr.root_src)) {
     tr.root_cycle = static_cast<int>(rcyc);
   }
   return true;
@@ -1014,17 +997,16 @@ bool get_trace(std::string_view& b, Witness_trace& tr) {
 // be indistinguishable from real numbers.
 bool get_cvc5_stats(std::string_view& b, Cvc5_stats& st) {
   Cvc5_stats t;
-  uint32_t   solvers = 0;
+  uint32_t solvers = 0;
   if (!get_u32(b, solvers)) {
     return false;
   }
   t.solvers = static_cast<int32_t>(solvers);
   // Declaration order, mirroring put_cvc5_stats exactly.
-  if (!get_i64(b, t.checks) || !get_i64(b, t.atoms) || !get_i64(b, t.input_atoms) || !get_i64(b, t.clause_literals)
-      || !get_i64(b, t.conflicts) || !get_i64(b, t.decisions) || !get_i64(b, t.propagations) || !get_i64(b, t.restarts)
-      || !get_i64(b, t.learnt_literals) || !get_i64(b, t.tot_literals) || !get_i64(b, t.max_literals)
-      || !get_i64(b, t.theory_lemmas) || !get_i64(b, t.theory_conflicts) || !get_i64(b, t.resource_units) || !get_i64(b, t.total_ms)
-      || !get_i64(b, t.cnf_ms) || !get_i64(b, t.theory_check_ms)) {
+  if (!get_i64(b, t.checks) || !get_i64(b, t.atoms) || !get_i64(b, t.input_atoms) || !get_i64(b, t.clause_literals) || !get_i64(b, t.conflicts)
+      || !get_i64(b, t.decisions) || !get_i64(b, t.propagations) || !get_i64(b, t.restarts) || !get_i64(b, t.learnt_literals) || !get_i64(b, t.tot_literals)
+      || !get_i64(b, t.max_literals) || !get_i64(b, t.theory_lemmas) || !get_i64(b, t.theory_conflicts) || !get_i64(b, t.resource_units)
+      || !get_i64(b, t.total_ms) || !get_i64(b, t.cnf_ms) || !get_i64(b, t.theory_check_ms)) {
     return false;
   }
   if (b.empty()) {
@@ -1042,7 +1024,7 @@ bool get_cvc5_stats(std::string_view& b, Cvc5_stats& st) {
     }
     for (uint32_t i = 0; i < n; ++i) {
       std::string k;
-      uint64_t    v = 0;
+      uint64_t v = 0;
       if (!get_str(b, k) || !get_u64(b, v)) {
         return false;
       }
@@ -1091,7 +1073,7 @@ bool deserialize_result(std::string_view b, Query_result& r) {
   std::memcpy(&ms, b.data(), sizeof ms);
   b.remove_prefix(sizeof ms);
   r.elapsed_work = ms;
-  uint32_t n   = 0;
+  uint32_t n = 0;
   if (!get_u32(b, n)) {
     return false;
   }
@@ -1203,22 +1185,16 @@ bool deserialize_result(std::string_view b, Query_result& r) {
   (void)get_str(b, r.step_cex);  // best-effort tail (mirror serialize)
   if (b.size() >= 3) {
     const bool tested = b[0] != 0;
-    const auto req    = static_cast<unsigned char>(b[1]);
-    const auto got    = static_cast<unsigned char>(b[2]);
+    const auto req = static_cast<unsigned char>(b[1]);
+    const auto got = static_cast<unsigned char>(b[2]);
     b.remove_prefix(3);
     if (req > static_cast<unsigned char>(Effort::Verify) || got > static_cast<unsigned char>(Effort::Verify)) {
       return true;
     }
     Sample_report sampling;
     sampling.requested = static_cast<Effort>(req);
-    sampling.reached   = static_cast<Effort>(got);
-    for (auto* value : {&sampling.vectors,
-                        &sampling.traces,
-                        &sampling.partial,
-                        &sampling.queries,
-                        &sampling.unknown,
-                        &sampling.watched,
-                        &sampling.leads,
+    sampling.reached = static_cast<Effort>(got);
+    for (auto* value : {&sampling.vectors, &sampling.traces, &sampling.partial, &sampling.queries, &sampling.unknown, &sampling.watched, &sampling.leads,
                         &sampling.solve_us}) {
       int64_t decoded = 0;
       if (!get_i64(b, decoded) || decoded < 0) {
@@ -1227,18 +1203,17 @@ bool deserialize_result(std::string_view b, Query_result& r) {
       *value = static_cast<uint64_t>(decoded);
     }
     r.sampling = sampling;
-    r.tested   = tested && sampling.passed();
+    r.tested = tested && sampling.passed();
   }
   uint32_t arm_count = 0;
   if (get_u32(b, arm_count) && arm_count <= 1024) {
     std::vector<Portfolio_arm_stats> arms;
     for (uint32_t i = 0; i < arm_count; ++i) {
       Portfolio_arm_stats arm;
-      if (!get_str(b, arm.engine) || !get_str(b, arm.profile) || !get_str(b, arm.verdict) || !get_i64(b, arm.elapsed_work)
-          || b.size() < 3) {
+      if (!get_str(b, arm.engine) || !get_str(b, arm.profile) || !get_str(b, arm.verdict) || !get_i64(b, arm.elapsed_work) || b.size() < 3) {
         return true;
       }
-      arm.won    = b[0] != 0;
+      arm.won = b[0] != 0;
       arm.killed = b[1] != 0;
       arm.queued = b[2] != 0;
       b.remove_prefix(3);
@@ -1252,7 +1227,7 @@ bool deserialize_result(std::string_view b, Query_result& r) {
     return true;
   }
   if (!b.empty()) {  // best-effort tail: the work-allowance exhaustion flags
-    r.budget_killed     = r.budget_killed || (static_cast<uint8_t>(b[0]) & 1) != 0;
+    r.budget_killed = r.budget_killed || (static_cast<uint8_t>(b[0]) & 1) != 0;
     r.ind_budget_killed = r.ind_budget_killed || (static_cast<uint8_t>(b[0]) & 2) != 0;
   }
   return true;
@@ -1392,9 +1367,9 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
     return false;
   }
   v.checked_steps = static_cast<int>(cs);
-  v.reset_hold    = static_cast<int>(rh);
-  v.max_history   = static_cast<int>(mh);
-  v.n_assumes     = static_cast<int>(na);
+  v.reset_hold = static_cast<int>(rh);
+  v.max_history = static_cast<int>(mh);
+  v.n_assumes = static_cast<int>(na);
   if (b.empty()) {
     return false;
   }
@@ -1412,15 +1387,15 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
   std::memcpy(&ms, b.data(), sizeof ms);
   b.remove_prefix(sizeof ms);
   v.elapsed_work = ms;
-  uint32_t np  = 0;
+  uint32_t np = 0;
   if (!get_u32(b, np)) {
     return false;
   }
   v.props.clear();
   for (uint32_t i = 0; i < np; ++i) {
     Prop_result p;
-    if (!get_str(b, p.kind) || !get_str(b, p.loc) || !get_str(b, p.msg) || !get_str(b, p.block) || !get_str(b, p.instance)
-        || !get_str(b, p.aclass) || !get_str(b, p.scope)) {
+    if (!get_str(b, p.kind) || !get_str(b, p.loc) || !get_str(b, p.msg) || !get_str(b, p.block) || !get_str(b, p.instance) || !get_str(b, p.aclass)
+        || !get_str(b, p.scope)) {
       return false;
     }
     if (b.empty()) {
@@ -1441,10 +1416,10 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
     if (!get_u32(b, pt) || !get_u32(b, ra) || !get_u32(b, ua)) {
       return false;
     }
-    p.proven_to  = static_cast<int>(pt);  // 0xffffffff -> -1 round-trips
+    p.proven_to = static_cast<int>(pt);  // 0xffffffff -> -1 round-trips
     p.refuted_at = static_cast<int>(ra);
     p.undecided_at = static_cast<int>(ua);
-    int64_t sms  = 0;
+    int64_t sms = 0;
     if (b.size() < sizeof sms) {
       return false;
     }
@@ -1540,7 +1515,7 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
     return true;
   }
   v.nothing_to_check = (b.front() & 1) != 0;
-  v.cex_free_box     = (b.front() & 2) != 0;
+  v.cex_free_box = (b.front() & 2) != 0;
   b.remove_prefix(1);
   // Soft-budget accounting tail (mirror serialize_verify). All-or-nothing: a
   // partial tail leaves the counters at 0, which reads as "no budget in force"
@@ -1556,11 +1531,11 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
   std::memcpy(&bs, b.data(), sizeof bs);
   b.remove_prefix(sizeof bs);
   v.budget_target_s = static_cast<int>(bt);
-  v.budget_units    = static_cast<int>(bu);
-  v.budget_floored  = static_cast<int>(bf);
-  v.budget_floor_s  = static_cast<int>(bfs);
+  v.budget_units = static_cast<int>(bu);
+  v.budget_floored = static_cast<int>(bf);
+  v.budget_floor_s = static_cast<int>(bfs);
   v.budget_spent_ms = bs;
-  uint32_t nvs      = 0;
+  uint32_t nvs = 0;
   if (!get_u32(b, nvs)) {
     return true;
   }
@@ -1596,7 +1571,7 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
 
 std::string frame_blob(std::string_view payload) {
   const uint64_t n = payload.size();
-  std::string    b(reinterpret_cast<const char*>(&n), sizeof n);
+  std::string b(reinterpret_cast<const char*>(&n), sizeof n);
   b.append(payload);
   return b;
 }
@@ -1627,9 +1602,7 @@ long long verify_race_deadline_ms(const Lec_options&, int) { return 0; }
 
 namespace {
 
-long long now_ms(livehd::work_clock::time_point t0) {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
-}
+long long now_ms(livehd::work_clock::time_point t0) { return std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count(); }
 
 // One attempt's verdict as a word for the engine's own detail text and the
 // --stats arm table: Proven / Refuted / TESTED, or an undecided attempt's
@@ -1679,8 +1652,7 @@ int deciding_attempt(const std::vector<const Query_result*>& legs) {
   auto cause_of = [](const Query_result& r) -> std::string_view { return r.cause_detail.empty() ? r.detail : r.cause_detail; };
   for (size_t i = 0; i < legs.size(); ++i) {
     const auto& leg = *legs[i];
-    if (leg.verdict == Verdict::Undecided && !leg.unsupported
-        && undecided_outcome(cause_of(leg), false, false) == Outcome::Refuted_vacuous) {
+    if (leg.verdict == Verdict::Undecided && !leg.unsupported && undecided_outcome(cause_of(leg), false, false) == Outcome::Refuted_vacuous) {
       return static_cast<int>(i);
     }
   }
@@ -1712,7 +1684,7 @@ int deciding_attempt(const std::vector<const Query_result*>& legs) {
     }
     const int p = precedence(undecided_outcome(cause_of(leg), leg.unsupported, false), leg);
     if (best < 0 || p > best_p) {
-      best   = static_cast<int>(i);
+      best = static_cast<int>(i);
       best_p = p;
     }
   }
@@ -1734,20 +1706,20 @@ namespace {
 // functionality" only says induction alone cannot settle it.
 Query_result make_undecided(const Query_result& ind, const Query_result& bmc, const Lec_options& opts, long long total_ms) {
   Query_result r;
-  r.verdict          = Verdict::Undecided;
-  r.engine           = "auto(ind|bmc)";
-  r.elapsed_work      = total_ms;
-  r.solve_work        = ind.solve_work + bmc.solve_work;
+  r.verdict = Verdict::Undecided;
+  r.engine = "auto(ind|bmc)";
+  r.elapsed_work = total_ms;
+  r.solve_work = ind.solve_work + bmc.solve_work;
   // Both engines share ONE encoder, so a refusal on either leg means the design
   // was never encoded -- carry it so the CLI reports REFUTED-unsupported (M0).
-  r.unsupported      = ind.unsupported || bmc.unsupported;
+  r.unsupported = ind.unsupported || bmc.unsupported;
   // Both legs also share the miter, so "nothing to compare" is a property of the
   // DESIGN PAIR, not of an engine. Require both legs to agree: if either one
   // found a comparison to run, the miter was not empty.
   r.nothing_compared = ind.nothing_compared && bmc.nothing_compared;
   // Either leg killed at the race's wall deadline: the run already spent its
   // wall budget, so drivers must not re-solve it (Query_result::budget_killed).
-  r.budget_killed     = ind.budget_killed || bmc.budget_killed;
+  r.budget_killed = ind.budget_killed || bmc.budget_killed;
   // The int-blast retry re-solves ind's give-up, so it keys on the ind leg only.
   r.ind_budget_killed = ind.budget_killed || ind.ind_budget_killed;
   // A sub-millisecond-to-low-ms undecided leg is almost never the solver
@@ -1756,7 +1728,7 @@ Query_result make_undecided(const Query_result& ind, const Query_result& bmc, co
   // engine exception (see safe_prove_equal). Surface that reason instead of just
   // the timing, or a fast give-up looks identical to (and is easily mistaken
   // for) a hard query the solver actually spent its budget on.
-  auto reason        = [](const Query_result& e) -> std::string {
+  auto reason = [](const Query_result& e) -> std::string {
     if (e.verdict == Verdict::Undecided && !e.detail.empty()) {
       return " [" + e.detail + "]";
     }
@@ -1776,8 +1748,7 @@ Query_result make_undecided(const Query_result& ind, const Query_result& bmc, co
   // The deciding leg's own detail classifies the outcome (Query_result::cause_detail).
   if (const int k = deciding_attempt({&ind, &bmc}); k >= 0) {
     const Query_result& leg = k == 0 ? ind : bmc;
-    r.cause_detail          = std::string{"auto: "} + (k == 0 ? "ind: " : "bmc: ")
-                     + (leg.cause_detail.empty() ? leg.detail : leg.cause_detail);
+    r.cause_detail = std::string{"auto: "} + (k == 0 ? "ind: " : "bmc: ") + (leg.cause_detail.empty() ? leg.detail : leg.cause_detail);
   }
   // No bmc guard is needed here: every caller runs try_bounded_proven (and the
   // bmc-Refuted trust rule) BEFORE this, so a bmc that settled the query never
@@ -1790,14 +1761,14 @@ Query_result make_undecided(const Query_result& ind, const Query_result& bmc, co
     r.step_cex = ind.witness;
   }
   // Propagate the best-available correspondence info for iteration (not a witness).
-  const Query_result& src  = (!ind.unmatched_ref.empty() || !ind.unmatched_impl.empty()) ? ind : bmc;
-  r.unmatched_ref          = src.unmatched_ref;
-  r.unmatched_impl         = src.unmatched_impl;
+  const Query_result& src = (!ind.unmatched_ref.empty() || !ind.unmatched_impl.empty()) ? ind : bmc;
+  r.unmatched_ref = src.unmatched_ref;
+  r.unmatched_impl = src.unmatched_impl;
   // `r` is a FRESH result, so both legs' cvc5 accounting would be thrown away
   // here -- and both legs really did burn that CPU (the `solvers` count is what
   // discloses that two ran). Sum them; every auto ladder funnels through this.
-  r.cvc5                   = ind.cvc5;
-  r.cvc5                  += bmc.cvc5;
+  r.cvc5 = ind.cvc5;
+  r.cvc5 += bmc.cvc5;
   return r;
 }
 
@@ -1810,11 +1781,11 @@ bool try_bounded_proven(const Query_result& bmc, Query_result& out, const Query_
   if (bmc.verdict != Verdict::Proven || bmc.output_checks <= 0) {
     return false;  // Unknown, or vacuous (no outputs compared) -> not a PASS
   }
-  out         = bmc;
+  out = bmc;
   if (ind != nullptr && ind->verdict == Verdict::Undecided && !ind->witness.empty()) {
     out.step_cex = ind->witness;  // why the proof stopped at the bound (see Query_result::step_cex)
   }
-  out.engine  = "bmc";
+  out.engine = "bmc";
   out.bounded = true;  // qualifier: the CLI reports PROVEN-bounded(checked_steps)
   out.detail  = "auto: bmc BOUNDED-Proven (no CEX up to bound " + std::to_string(bmc.checked_steps) + ", "
              + std::to_string(bmc.output_checks) + " output checks; a bounded proof — "
@@ -1824,14 +1795,13 @@ bool try_bounded_proven(const Query_result& bmc, Query_result& out, const Query_
 }
 
 bool try_packed_scalar_proven(const Query_result& ind, const Query_result& bmc, Query_result& out) {
-  if (!ind.packed_scalar_step_proven || !bmc.packed_scalar_base_proven || bmc.verdict != Verdict::Proven
-      || bmc.output_checks <= 0) {
+  if (!ind.packed_scalar_step_proven || !bmc.packed_scalar_base_proven || bmc.verdict != Verdict::Proven || bmc.output_checks <= 0) {
     return false;
   }
-  out                           = ind;
-  out.verdict                   = Verdict::Proven;
-  out.bounded                   = false;
-  out.engine                    = "ind+bmc-base";
+  out = ind;
+  out.verdict = Verdict::Proven;
+  out.bounded = false;
+  out.engine = "ind+bmc-base";
   out.packed_scalar_base_proven = true;
   out.detail
       = "auto: PROVEN by packed/scalar relation (BMC from reset establishes the base; induction preserves the relation and "
@@ -1846,25 +1816,24 @@ bool try_packed_scalar_proven(const Query_result& ind, const Query_result& bmc, 
 // kill the (forked-child or sequential-fallback) process. The tag lets a human
 // or the verification harness distinguish "engine genuinely couldn't decide"
 // from "the encoder crashed" even though both currently surface as Unknown.
-Query_result safe_prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
-                              const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+Query_result safe_prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
   try {
     return prove_equal(ref, impl, opts, sub_lib);
   } catch (const std::bad_alloc& e) {
     Query_result r;  // the encoder/solver state unwound above, so this small result fits again
     r.verdict = Verdict::Undecided;
-    r.engine  = opts.engine;
-    r.detail  = out_of_memory_detail("the " + opts.engine + " engine", e.what());
+    r.engine = opts.engine;
+    r.detail = out_of_memory_detail("the " + opts.engine + " engine", e.what());
     return r;
   } catch (const std::exception& e) {
     Query_result r;
     r.verdict = Verdict::Undecided;
-    r.detail  = "ENGINE CRASH (" + opts.engine + "): " + e.what();
+    r.detail = "ENGINE CRASH (" + opts.engine + "): " + e.what();
     return r;
   } catch (...) {
     Query_result r;
     r.verdict = Verdict::Undecided;
-    r.detail  = "ENGINE CRASH (" + opts.engine + "): a non-std C++ exception";
+    r.detail = "ENGINE CRASH (" + opts.engine + "): a non-std C++ exception";
     return r;
   }
 }
@@ -1879,14 +1848,14 @@ Query_result finish_packed_base(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     return ind;
   }
   Lec_options base = opts;
-  base.engine      = "bmc";
-  base.bound       = 1;
-  auto         bmc = safe_prove_equal(ref, impl, base, sub_lib);
+  base.engine = "bmc";
+  base.bound = 1;
+  auto bmc = safe_prove_equal(ref, impl, base, sub_lib);
   Query_result proof;
   if (try_packed_scalar_proven(ind, bmc, proof)) {
     ind = std::move(proof);
   }
-  ind.cvc5     += bmc.cvc5;
+  ind.cvc5 += bmc.cvc5;
   ind.solve_work += bmc.solve_work;
   return ind;
 }
@@ -1895,16 +1864,14 @@ Query_result finish_packed_base(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
 // the command's backstop consumes BMC's opportunity. Each leg has its own fresh
 // process and parent-enforced deadline; an uninterruptible solver call cannot
 // prevent the other leg from running. At most one solver is active per job.
-bool graph_is_combinational(hhds::Graph* g, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                            absl::flat_hash_set<hhds::Graph*>& seen);
+bool graph_is_combinational(hhds::Graph* g, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, absl::flat_hash_set<hhds::Graph*>& seen);
 
-Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
-                                 const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
-  const auto                        t0 = livehd::work_clock::now();
+Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+  const auto t0 = livehd::work_clock::now();
   absl::flat_hash_set<hhds::Graph*> seen;
   const bool combinational = graph_is_combinational(ref, sub_lib, seen) && graph_is_combinational(impl, sub_lib, seen);
-  const bool      split_budget  = !combinational && opts.work_budget > 0 && opts.compile_resource_limit == 0;
-  const long long wall_ms       = 0;  // no leg is killed at a wall time (owner rule 2026-12-02): work budgets only
+  const bool split_budget = !combinational && opts.work_budget > 0 && opts.compile_resource_limit == 0;
+  const long long wall_ms = 0;  // no leg is killed at a wall time (owner rule 2026-12-02): work budgets only
   auto run_leg = [&](Lec_options o, int id, long long deadline_ms) {
     o.partitions = 1;
     o._preferred_engine.clear();
@@ -1916,43 +1883,33 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
       return r;
     };
     const auto leg_start = livehd::work_clock::now();
-    auto       race      = fork_race<Query_result>(
-        1,
-        run,
-        serialize_result,
-        deserialize_result,
-        [](int, const Query_result&) { return false; },
-        deadline_ms,
-        id);
+    auto race = fork_race<Query_result>(1, run, serialize_result, deserialize_result, [](int, const Query_result&) { return false; }, deadline_ms, id);
     Query_result r;
     if (!race.forked) {
       // Fork failure: keep the divided solver limits and trust policy. There
       // is no parent that can preempt a solver running in this process.
       r = run(0);
     } else if (!race.done[0] || race.results[0].detail.empty()) {
-      r.detail = o.engine + " worker terminated without a result"
-                 + (race.death[0].empty() ? std::string{} : ": " + race.death[0]);
+      r.detail = o.engine + " worker terminated without a result" + (race.death[0].empty() ? std::string{} : ": " + race.death[0]);
     } else {
       r = std::move(race.results[0]);
     }
-    r.engine     = o.engine;
+    r.engine = o.engine;
     r.elapsed_work = now_ms(leg_start);
     return r;
   };
   Lec_options oi = opts;
-  oi.engine      = "ind";
+  oi.engine = "ind";
   if (split_budget) {
-    oi.work_budget
-        = opts._bmc_reserved_work > 0 ? std::max(0, opts.work_budget - opts._bmc_reserved_work) : std::max(1, opts.work_budget / 2);
+    oi.work_budget = opts._bmc_reserved_work > 0 ? std::max(0, opts.work_budget - opts._bmc_reserved_work) : std::max(1, opts.work_budget / 2);
   }
   Query_result ri;
   if (split_budget && oi.work_budget == 0) {
-    ri.engine     = "ind";
+    ri.engine = "ind";
     ri.elapsed_work = 0;
-    ri.detail       = "induction share of formal.work_budget spent by the collapsed attempt; reserved budget goes directly to BMC";
+    ri.detail = "induction share of formal.work_budget spent by the collapsed attempt; reserved budget goes directly to BMC";
   } else {
-    const long long ind_wall_ms
-        = wall_ms > 0 && split_budget ? std::max(1LL, wall_ms * oi.work_budget / std::max(2, opts.work_budget)) : wall_ms;
+    const long long ind_wall_ms = wall_ms > 0 && split_budget ? std::max(1LL, wall_ms * oi.work_budget / std::max(2, opts.work_budget)) : wall_ms;
     ri = run_leg(oi, 0, ind_wall_ms);
   }
   const std::string policy = split_budget ? "auto(seq, 50/50 ind/BMC budget): " : "auto(seq): ";
@@ -1966,21 +1923,21 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
     return ri;
   }
   Lec_options ob = opts;
-  ob.engine      = "bmc";
+  ob.engine = "bmc";
   if (split_budget) {
     // A killed induction leg spent its allocation, even though it could not
     // serialize solver accounting. Otherwise transfer unused solver time, but
     // always preserve BMC's half against induction's min_work floor.
-    const long long spent_s    = ri.budget_killed ? oi.work_budget : (ri.solve_work + 999) / 1000;
+    const long long spent_s = ri.budget_killed ? oi.work_budget : (ri.solve_work + 999) / 1000;
     const long long reserved_s = std::max(1, opts.work_budget - oi.work_budget);
-    ob.work_budget             = static_cast<int>(std::max(reserved_s, static_cast<long long>(opts.work_budget) - spent_s));
+    ob.work_budget = static_cast<int>(std::max(reserved_s, static_cast<long long>(opts.work_budget) - spent_s));
   }
-  auto rb     = run_leg(ob, 1, wall_ms > 0 ? std::max(1LL, wall_ms - now_ms(t0)) : 0);
+  auto rb = run_leg(ob, 1, wall_ms > 0 ? std::max(1LL, wall_ms - now_ms(t0)) : 0);
   auto finish = [&](Query_result r) {
-    r.elapsed_work  = now_ms(t0);
-    r.cvc5       += ri.cvc5;
-    r.solve_work   += ri.solve_work;
-    r.detail      = policy + r.detail + "; induction attempt: " + ri.detail;
+    r.elapsed_work = now_ms(t0);
+    r.cvc5 += ri.cvc5;
+    r.solve_work += ri.solve_work;
+    r.detail = policy + r.detail + "; induction attempt: " + ri.detail;
     return r;
   };
   if (rb.verdict == Verdict::Refuted) {
@@ -1988,17 +1945,17 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
   }
   Query_result ps;
   if (try_packed_scalar_proven(ri, rb, ps)) {
-    ps.elapsed_work  = now_ms(t0);
-    ps.cvc5       += rb.cvc5;
-    ps.solve_work   += rb.solve_work;
-    ps.detail       = policy + ps.detail;
+    ps.elapsed_work = now_ms(t0);
+    ps.cvc5 += rb.cvc5;
+    ps.solve_work += rb.solve_work;
+    ps.detail = policy + ps.detail;
     return ps;
   }
   Query_result bp;
   if (try_bounded_proven(rb, bp, &ri)) {
     return finish(std::move(bp));
   }
-  auto inc   = make_undecided(ri, rb, opts, now_ms(t0));
+  auto inc = make_undecided(ri, rb, opts, now_ms(t0));
   inc.detail = policy + inc.detail;
   return inc;
 }
@@ -2011,8 +1968,7 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
 // spurious CEX, since there is no state). So the `auto` portfolio can skip the
 // bmc racer — and the fork — entirely. Conservative: a Sub we cannot resolve to a
 // body (a true blackbox that could hide state) forces the full portfolio.
-bool graph_is_combinational(hhds::Graph* g, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                            absl::flat_hash_set<hhds::Graph*>& seen) {
+bool graph_is_combinational(hhds::Graph* g, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, absl::flat_hash_set<hhds::Graph*>& seen) {
   if (g == nullptr || !seen.insert(g).second) {
     return true;  // null / already-verified body (a real hw hierarchy is a finite DAG)
   }
@@ -2024,9 +1980,9 @@ bool graph_is_combinational(hhds::Graph* g, const absl::flat_hash_map<hhds::Gid,
     if (op != Ntype_op::Sub) {
       continue;
     }
-    auto         sg   = node.get_subnode_graph();  // shared_ptr; keep alive across the recursion
-    hhds::Graph* body = sg ? sg.get() : nullptr;   // inlined body, if any
-    if (body == nullptr && sub_lib != nullptr) {   // else the sub_lib-resolved def
+    auto sg = node.get_subnode_graph();           // shared_ptr; keep alive across the recursion
+    hhds::Graph* body = sg ? sg.get() : nullptr;  // inlined body, if any
+    if (body == nullptr && sub_lib != nullptr) {  // else the sub_lib-resolved def
       if (auto it = sub_lib->find(node.get_subnode_gid()); it != sub_lib->end()) {
         body = it->second;
       }
@@ -2048,11 +2004,11 @@ bool graph_is_combinational(hhds::Graph* g, const absl::flat_hash_map<hhds::Gid,
 // no enumerable candidate (caller falls back to a single monolithic ind query).
 struct Split_pick {
   std::string name;
-  int         width = 0;
+  int width = 0;
 };
 
 Split_pick pick_split_signal(hhds::Graph* g, const std::string& requested, int enum_cap_bits) {
-  auto                                  gio = g->get_io();
+  auto gio = g->get_io();
   absl::flat_hash_map<std::string, int> in_w;  // enumerable primary inputs -> width
   for (const auto& d : gio->get_input_pin_decls()) {
     int w = gu::real_width(g->get_input_pin(d.name), *gio, d.name);
@@ -2080,10 +2036,10 @@ Split_pick pick_split_signal(hhds::Graph* g, const std::string& requested, int e
   // returned an empty range; hhds fixed that — see graph_test
   // test_get_master_node_edges — so a backward walk would now be correct, just
   // less efficient than this pass.)
-  const bool                                  dbg = livehd::debug::env<"LHD_LEC_SPLIT_LOG">() != nullptr;
+  const bool dbg = livehd::debug::env<"LHD_LEC_SPLIT_LOG">() != nullptr;
   absl::flat_hash_map<std::string, long long> score;
-  std::vector<std::string>                    cand;  // candidate index (bitmask, cap 64)
-  absl::flat_hash_map<std::string, int>       cand_idx;
+  std::vector<std::string> cand;  // candidate index (bitmask, cap 64)
+  absl::flat_hash_map<std::string, int> cand_idx;
   for (const auto& [nm, w] : in_w) {
     if (cand.size() < 64) {
       cand_idx[nm] = static_cast<int>(cand.size());
@@ -2113,8 +2069,8 @@ Split_pick pick_split_signal(hhds::Graph* g, const std::string& requested, int e
     return 0;
   };
   absl::flat_hash_map<uint64_t, uint64_t> cone;  // node nid -> candidate bitmask of its input cone
-  long long                               dbg_nodes = 0, dbg_sra = 0, dbg_shl = 0, dbg_mux = 0, dbg_varctrl = 0;
-  auto                                    score_ctrl = [&](const hhds::Pin& ctrl, long long weight) {
+  long long dbg_nodes = 0, dbg_sra = 0, dbg_shl = 0, dbg_mux = 0, dbg_varctrl = 0;
+  auto score_ctrl = [&](const hhds::Pin& ctrl, long long weight) {
     if (ctrl.is_invalid() || ctrl.is_const()) {
       return;
     }
@@ -2150,7 +2106,7 @@ Split_pick pick_split_signal(hhds::Graph* g, const std::string& requested, int e
     cone[static_cast<uint64_t>(node.get_debug_nid())] = m;
     // The control driver's source node precedes `node` in topo order, so its cone
     // is already in the map — score it now.
-    auto op                                           = graph_util::type_op_of(node);
+    auto op = graph_util::type_op_of(node);
     if (op == Ntype_op::SRA || op == Ntype_op::SHL) {
       (op == Ntype_op::SRA) ? ++dbg_sra : ++dbg_shl;
       score_ctrl(graph_util::get_driver_of_sink_name(node, "b"), std::max(1, gu::real_width(node.get_driver_pin(0))));
@@ -2166,12 +2122,7 @@ Split_pick pick_split_signal(hhds::Graph* g, const std::string& requested, int e
     }
   }
   if (dbg) {
-    std::fprintf(stderr,
-                 "[SPLIT] census nodes=%lld sra=%lld shl=%lld mux/hotmux=%lld var-ctrl=%lld ; scores:",
-                 dbg_nodes,
-                 dbg_sra,
-                 dbg_shl,
-                 dbg_mux,
+    std::fprintf(stderr, "[SPLIT] census nodes=%lld sra=%lld shl=%lld mux/hotmux=%lld var-ctrl=%lld ; scores:", dbg_nodes, dbg_sra, dbg_shl, dbg_mux,
                  dbg_varctrl);
     for (const auto& [n, s] : score) {
       std::fprintf(stderr, " %s=%lld", n.c_str(), static_cast<long long>(s));
@@ -2187,15 +2138,15 @@ Split_pick pick_split_signal(hhds::Graph* g, const std::string& requested, int e
   }
   std::sort(cands.begin(), cands.end());
   std::string best;
-  long long   best_sc = 0;
-  int         best_w  = 0;
+  long long best_sc = 0;
+  int best_w = 0;
   for (const auto& nm : cands) {
     long long sc = score[nm];
-    int       w  = in_w[nm];
+    int w = in_w[nm];
     if (sc > best_sc || (sc == best_sc && !best.empty() && w < best_w)) {
-      best    = nm;
+      best = nm;
       best_sc = sc;
-      best_w  = w;
+      best_w = w;
     }
   }
   if (best.empty()) {
@@ -2220,9 +2171,8 @@ uint64_t solver_job_units(hhds::Graph* ref, hhds::Graph* impl, int cycles = 1, c
         auto it = sub_lib->find(gid);
         return it == sub_lib->end() ? nullptr : it->second;
       };
-      auto opaque = [opts](const hhds::Graph* child) {
-        return std::find(opts->collapse.begin(), opts->collapse.end(), child->get_name()) != opts->collapse.end();
-      };
+      auto opaque
+          = [opts](const hhds::Graph* child) { return std::find(opts->collapse.begin(), opts->collapse.end(), child->get_name()) != opts->collapse.end(); };
       nodes += livehd::graph_util::flat_node_count_pruned(graph, resolve, opaque);
       continue;
     }
@@ -2233,20 +2183,19 @@ uint64_t solver_job_units(hhds::Graph* ref, hhds::Graph* impl, int cycles = 1, c
   return std::max<uint64_t>(1, nodes) * static_cast<uint64_t>(std::max(1, cycles));
 }
 
-Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
-                            const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
   constexpr int kEnumCapBits = 8;  // enumerate at most 2^8 = 256 selector values
-  Query_result  none;
-  none.engine  = "";  // sentinel: caller falls back
+  Query_result none;
+  none.engine = "";  // sentinel: caller falls back
   none.verdict = Verdict::Undecided;
 
   Split_pick pick = pick_split_signal(ref, opts.split, kEnumCapBits);
   if (pick.name.empty() || pick.width < 1 || pick.width > kEnumCapBits) {
     return none;
   }
-  const uint64_t nvals    = uint64_t{1} << pick.width;
-  const int      nworkers = static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(std::max(2, opts.partitions)), nvals));
-  auto           t0       = livehd::work_clock::now();
+  const uint64_t nvals = uint64_t{1} << pick.width;
+  const int nworkers = static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(std::max(2, opts.partitions)), nvals));
+  auto t0 = livehd::work_clock::now();
 
   // Round-robin the selector values across workers (load balance).
   std::vector<std::vector<uint64_t>> slices(nworkers);
@@ -2262,7 +2211,7 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
 
   auto run_seq = [&]() -> Query_result {  // fork-failure fallback: one in-process sweep
     Lec_options o = opts;
-    o.engine      = "ind";
+    o.engine = "ind";
     o.work_budget = kCubeTimeout;
     o._split_name = pick.name;
     o._split_values.clear();
@@ -2270,59 +2219,51 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
       o._split_values.push_back(v);
     }
     Query_result r = safe_prove_equal(ref, impl, o, sub_lib);
-    r.engine       = "casesplit";
-    r.split_used   = pick.name;
+    r.engine = "casesplit";
+    r.split_used = pick.name;
     r.elapsed_work = now_ms(t0);
-    r.detail       = "auto: case-split " + pick.name + "[" + std::to_string(pick.width) + "b] " + std::to_string(nvals)
-                     + " cubes (sequential fallback); " + r.detail;
+    r.detail = "auto: case-split " + pick.name + "[" + std::to_string(pick.width) + "b] " + std::to_string(nvals) + " cubes (sequential fallback); " + r.detail;
     return r;
   };
 
   auto run_slice = [&](int i) {
-    Lec_options o   = opts;
-    o.engine        = "ind";
-    o.work_budget   = kCubeTimeout;
-    o._split_name   = pick.name;
+    Lec_options o = opts;
+    o.engine = "ind";
+    o.work_budget = kCubeTimeout;
+    o._split_name = pick.name;
     o._split_values = slices[i];
     return safe_prove_equal(ref, impl, o, sub_lib);
   };
   auto race = fork_race<Query_result>(
-      nworkers,
-      run_slice,
-      serialize_result,
-      deserialize_result,
-      [](int, const Query_result& r) { return r.verdict == Verdict::Refuted; },
-      race_deadline_ms(opts),
-      0,
-      solver_job_units(ref, impl, 1, &opts, sub_lib));
+      nworkers, run_slice, serialize_result, deserialize_result, [](int, const Query_result& r) { return r.verdict == Verdict::Refuted; },
+      race_deadline_ms(opts), 0, solver_job_units(ref, impl, 1, &opts, sub_lib));
   if (!race.forked) {
     return run_seq();
   }
-  const auto& got     = race.results;
-  const auto& done    = race.done;
-  const int   refuter = race.winner;
-  std::string tag = pick.name + "[" + std::to_string(pick.width) + "b] " + std::to_string(nworkers) + " workers x "
-                    + std::to_string(nvals) + " cubes";
+  const auto& got = race.results;
+  const auto& done = race.done;
+  const int refuter = race.winner;
+  std::string tag = pick.name + "[" + std::to_string(pick.width) + "b] " + std::to_string(nworkers) + " workers x " + std::to_string(nvals) + " cubes";
   // cvc5 accounting over EVERY cube worker that came back, not just the winner:
   // each one solved its own slice in its own process, and reporting only the
   // first-REFUTED cube's numbers would hide the whole sweep's cost. A worker
   // that was killed (or never deserialized) contributes an empty struct.
-  Cvc5_stats  cubes;
-  long long   cubes_solve_ms = 0;
+  Cvc5_stats cubes;
+  long long cubes_solve_ms = 0;
   for (int i = 0; i < nworkers; ++i) {
     if (done[i]) {
-      cubes          += got[i].cvc5;
+      cubes += got[i].cvc5;
       cubes_solve_ms += got[i].solve_work;
     }
   }
   if (refuter >= 0) {
     Query_result out = got[refuter];
-    out.engine       = "casesplit";
-    out.split_used   = pick.name;
+    out.engine = "casesplit";
+    out.split_used = pick.name;
     out.elapsed_work = now_ms(t0);
-    out.detail       = "auto: case-split " + tag + " REFUTED; " + out.detail;
-    out.cvc5         = cubes;  // assign: got[refuter].cvc5 is already one of the summands
-    out.solve_work   = cubes_solve_ms;
+    out.detail = "auto: case-split " + tag + " REFUTED; " + out.detail;
+    out.cvc5 = cubes;  // assign: got[refuter].cvc5 is already one of the summands
+    out.solve_work = cubes_solve_ms;
     return out;
   }
   int proven = 0, unknown = 0;
@@ -2334,11 +2275,11 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
     }
   }
   Query_result out;
-  out.engine     = "casesplit";
+  out.engine = "casesplit";
   out.split_used = pick.name;
   out.elapsed_work = now_ms(t0);
-  out.cvc5       = cubes;
-  out.solve_work   = cubes_solve_ms;
+  out.cvc5 = cubes;
+  out.solve_work = cubes_solve_ms;
   if (unknown == 0) {
     out.verdict = Verdict::Proven;
     // PREPEND onto a worker's detail rather than replacing it. Assigning here
@@ -2355,8 +2296,7 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
     out.detail = "auto: case-split " + tag + " PROVEN (every cube UNSAT)" + (out.detail.empty() ? "" : "; " + out.detail);
   } else {
     out.verdict = Verdict::Undecided;  // undecided: caller falls back to monolithic ind
-    out.detail  = "auto: case-split " + tag + " undecided (" + std::to_string(proven) + " workers proven, "
-                  + std::to_string(unknown) + " not)";
+    out.detail = "auto: case-split " + tag + " undecided (" + std::to_string(proven) + " workers proven, " + std::to_string(unknown) + " not)";
     for (int i = 0; i < nworkers; ++i) {
       if (!race.death[i].empty()) {
         out.detail += "; worker " + std::to_string(i) + " died: " + race.death[i];
@@ -2366,18 +2306,17 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
   return out;
 }
 
-Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& original,
-                                const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
-  Lec_options opts  = original;
-  const auto  start = livehd::work_clock::now();
+Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& original, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+  Lec_options opts = original;
+  const auto start = livehd::work_clock::now();
   if (opts._work_end == livehd::work_clock::time_point{} && opts.work_budget > 0) {
     opts._work_end = start + std::chrono::seconds(opts.work_budget);
   }
   if (opts._bmc_reserved_work > 0) {
-    auto bmc      = opts;
-    bmc.engine    = "bmc";
+    auto bmc = opts;
+    bmc.engine = "bmc";
     bmc.work_budget = opts._bmc_reserved_work;
-    auto result   = prove_equal_isolated(ref, impl, bmc, sub_lib);
+    auto result = prove_equal_isolated(ref, impl, bmc, sub_lib);
     result.detail = "reserved budget goes directly to BMC; " + result.detail;
     return result;
   }
@@ -2404,8 +2343,8 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
   };
   std::vector<Arm> arms;
   // Work already spent before the race below (a case split that did not settle).
-  Cvc5_stats       carried;
-  long long        spent = 0;
+  Cvc5_stats carried;
+  long long spent = 0;
   if (comb && opts.portfolio == "auto") {
     // A hinted ind replays the strategy that settled last time: the single ind
     // query, ahead of the case split.
@@ -2415,15 +2354,15 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
         return cs;
       }
       carried += cs.cvc5;
-      spent   += cs.solve_work;
+      spent += cs.solve_work;
     }
     if (opts.int_blast != "auto" || is_sampled(opts.effort)) {
-      auto single    = opts;
-      single.engine  = "ind";
-      auto r         = prove_equal_isolated(ref, impl, single, sub_lib);
-      r.detail       = "auto: combinational (no flop/latch/mem) -> single ind query, bmc skipped; " + r.detail;
-      r.cvc5        += carried;
-      r.solve_work   += spent;
+      auto single = opts;
+      single.engine = "ind";
+      auto r = prove_equal_isolated(ref, impl, single, sub_lib);
+      r.detail = "auto: combinational (no flop/latch/mem) -> single ind query, bmc skipped; " + r.detail;
+      r.cvc5 += carried;
+      r.solve_work += spent;
       hint_note(r, "ind");
       return r;
     }
@@ -2434,8 +2373,8 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     // timeout would have no time left, which silently dropped the retry for
     // every combinational arithmetic miter.
     arms = {
-        {"ind",  opts.profile},
-        {"ind", "intblast"}
+        {"ind", opts.profile},
+        {"ind",   "intblast"}
     };
   } else if (opts.portfolio == "auto") {
     // Induction leads: it is the only arm that settles an equivalent design
@@ -2479,8 +2418,7 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
       if (colon == std::string::npos || (end != std::string::npos && colon >= end)) {
         throw std::invalid_argument("formal.portfolio expects engine:profile entries");
       }
-      Arm arm{opts.portfolio.substr(pos, colon - pos),
-              opts.portfolio.substr(colon + 1, (end == std::string::npos ? opts.portfolio.size() : end) - colon - 1)};
+      Arm arm{opts.portfolio.substr(pos, colon - pos), opts.portfolio.substr(colon + 1, (end == std::string::npos ? opts.portfolio.size() : end) - colon - 1)};
       if (arm.engine != "bmc" && arm.engine != "ind") {
         throw std::invalid_argument("portfolio engines are bmc or ind");
       }
@@ -2499,12 +2437,12 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     throw std::invalid_argument("formal.portfolio must contain at least one arm");
   }
   const auto units = solver_job_units(ref, impl, opts.bound, &opts, sub_lib);
-  auto       run   = [&](int i) {
-    auto o       = opts;
-    o.engine     = arms[i].engine;
-    o.profile    = arms[i].profile;
+  auto run = [&](int i) {
+    auto o = opts;
+    o.engine = arms[i].engine;
+    o.profile = arms[i].profile;
     o.partitions = 1;
-    o.portfolio  = "auto";
+    o.portfolio = "auto";
     if (!arms[i].decompose.empty()) {
       o.decompose = arms[i].decompose;
     }
@@ -2512,19 +2450,17 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
       o.int_blast = "iand";
     }
     const auto t0 = livehd::work_clock::now();
-    auto       r  = safe_prove_equal(ref, impl, o, sub_lib);
+    auto r = safe_prove_equal(ref, impl, o, sub_lib);
     if (o.engine == "ind") {
       r = finish_packed_base(ref, impl, o, std::move(r), sub_lib);
     }
-    r.engine     = o.engine;
+    r.engine = o.engine;
     r.elapsed_work = now_ms(t0);
     return r;
   };
   auto trust = [&](int i, const Query_result& r) {
-    return (arms[i].engine == "ind" && r.verdict == Verdict::Proven
-            && (!r.packed_scalar_step_proven || r.packed_scalar_base_proven))
-           || (arms[i].engine == "bmc" && r.verdict == Verdict::Refuted)
-           || (comb && (r.verdict == Verdict::Proven || r.verdict == Verdict::Refuted));
+    return (arms[i].engine == "ind" && r.verdict == Verdict::Proven && (!r.packed_scalar_step_proven || r.packed_scalar_base_proven))
+           || (arms[i].engine == "bmc" && r.verdict == Verdict::Refuted) || (comb && (r.verdict == Verdict::Proven || r.verdict == Verdict::Refuted));
   };
   // One-sided BOX compare points (bbin:/bbox:) come from the shared encoder and
   // miter, not from an engine: once one arm reports them, every arm ends
@@ -2536,8 +2472,7 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
   auto one_sided_box = [](const Query_result& r) {
     const auto box = [](const std::string& n) { return n.starts_with("bbin:") || n.starts_with("bbox:"); };
     return r.verdict == Verdict::Undecided
-           && (std::any_of(r.unmatched_ref.begin(), r.unmatched_ref.end(), box)
-               || std::any_of(r.unmatched_impl.begin(), r.unmatched_impl.end(), box));
+           && (std::any_of(r.unmatched_ref.begin(), r.unmatched_ref.end(), box) || std::any_of(r.unmatched_impl.begin(), r.unmatched_impl.end(), box));
   };
   auto bounded_winner = [&](const Race_result<Query_result>& race) {
     for (size_t i = 0; i < arms.size(); ++i) {
@@ -2564,23 +2499,15 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     }
     return -1;
   };
-  const long long race_ms        = race_deadline_ms(opts);  // 0: no race deadline
+  const long long race_ms = race_deadline_ms(opts);  // 0: no race deadline
   // The combinational int-blast leg is the BV solve's retry: a deferred method
   // (fork_race starts it only once the BV arms finished without a trusted
   // result -- never on elapsed time), so a miter BV settles never pays for a
   // second solver.
   const long long retry_after_ms = 1;
-  auto            race           = fork_race<Query_result>(
-      static_cast<int>(arms.size()),
-      run,
-      serialize_result,
-      deserialize_result,
-      trust,
-      race_ms,
-      0,
-      units,
-      [&](int i) { return arms[i].engine == "ind" ? 0 : 1; },
-      bounded_winner,
+  auto race = fork_race<Query_result>(
+      static_cast<int>(arms.size()), run, serialize_result, deserialize_result, trust, race_ms, 0, units,
+      [&](int i) { return arms[i].engine == "ind" ? 0 : 1; }, bounded_winner,
       [&](int i) {
         uint64_t estimate = arms[i].engine == "ind" ? units / std::max(1, opts.bound) : units;
         if (arms[i].profile == "intblast") {
@@ -2593,12 +2520,12 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
       [&](int i) -> long long { return comb && arms[i].profile == "intblast" ? retry_after_ms : 0; });
   if (!race.forked) {
     auto r = run_auto_sequential(ref, impl, opts, sub_lib);
-    r.cvc5     += carried;
+    r.cvc5 += carried;
     r.solve_work += spent;
     return r;
   }
-  Cvc5_stats                       total    = carried;
-  long long                        solve_work = spent;
+  Cvc5_stats total = carried;
+  long long solve_work = spent;
   std::vector<Portfolio_arm_stats> reports;
   // An early stop on one-sided box points (see one_sided_box) is not a winner.
   const bool box_stop = race.winner >= 0 && one_sided_box(race.results[race.winner]);
@@ -2606,29 +2533,23 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     auto& r = race.results[i];
     if (box_stop && !race.done[i]) {
       r.verdict = Verdict::Undecided;
-      r.detail  = "stopped: " + arms[race.winner].label()
-                 + " found one-sided box compare points, which no engine can pair on this miter";
+      r.detail = "stopped: " + arms[race.winner].label() + " found one-sided box compare points, which no engine can pair on this miter";
     } else if (!race.death[i].empty()) {
       r.verdict = Verdict::Undecided;  // died without a result: say what killed it (out of memory / crash)
-      r.detail  = "worker died: " + race.death[i];
+      r.detail = "worker died: " + race.death[i];
     }
     if (r.engine.empty()) {
       r.engine = arms[i].engine;
     }
-    total    += r.cvc5;
+    total += r.cvc5;
     solve_work += r.solve_work;
-    reports.push_back({arms[i].engine,
-                       arms[i].profile + (arms[i].decompose == "false" ? "/mono" : ""),
-                       vname(r),
-                       race.arm_ms[i],
-                       !box_stop && race.winner == static_cast<int>(i),
-                       race.started[i] && !race.done[i],
-                       race.queued[i]});
+    reports.push_back({arms[i].engine, arms[i].profile + (arms[i].decompose == "false" ? "/mono" : ""), vname(r), race.arm_ms[i],
+                       !box_stop && race.winner == static_cast<int>(i), race.started[i] && !race.done[i], race.queued[i]});
   }
   auto finish = [&](Query_result r) {
-    r.cvc5       = total;
-    r.solve_work   = solve_work;
-    r.arms       = reports;
+    r.cvc5 = total;
+    r.solve_work = solve_work;
+    r.arms = reports;
     r.elapsed_work = now_ms(start);
     return r;
   };
@@ -2648,15 +2569,14 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
       }
     }
     if (comb) {
-      r.detail = "auto: combinational (no flop/latch/mem) -> single ind query, bmc skipped; "
-                 + (arms[race.winner].profile == "intblast"
-                        ? std::string{"int-blast retry (the BV solve did not settle within its work allowance; re-solved as "
-                                      "unbounded integers (iand) in the same allowance): "}
-                        : std::string{})
-                 + r.detail;
+      r.detail
+          = "auto: combinational (no flop/latch/mem) -> single ind query, bmc skipped; "
+            + (arms[race.winner].profile == "intblast" ? std::string{"int-blast retry (the BV solve did not settle within its work allowance; re-solved as "
+                                                                     "unbounded integers (iand) in the same allowance): "}
+                                                       : std::string{})
+            + r.detail;
     } else {
-      r.detail = "auto: " + arms[race.winner].label() + " reached " + vname(r)
-                 + " (the lowest-index settled arm of the raced ind|bmc profiles); " + r.detail;
+      r.detail = "auto: " + arms[race.winner].label() + " reached " + vname(r) + " (the lowest-index settled arm of the raced ind|bmc profiles); " + r.detail;
     }
     hint_note(r, arms[race.winner].engine);
     return finish(std::move(r));
@@ -2694,9 +2614,9 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
   // the deciding arm's own cause classifies the outcome (cause_detail) instead
   // of whichever keyword wins a substring race over the concatenation.
   Query_result undecided;
-  undecided.verdict          = Verdict::Undecided;
-  undecided.engine           = "auto";
-  undecided.detail           = "auto: every engine/profile arm was undecided";
+  undecided.verdict = Verdict::Undecided;
+  undecided.engine = "auto";
+  undecided.detail = "auto: every engine/profile arm was undecided";
   undecided.nothing_compared = !arms.empty();
   std::vector<const Query_result*> legs;
   for (size_t i = 0; i < arms.size(); ++i) {
@@ -2705,27 +2625,25 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     undecided.detail += "; " + arms[i].label() + "=" + vname(r) + ": " + r.detail;
     // One encoder and one miter serve every arm: a refusal in any arm is a
     // design-level refusal, and the miter is empty only if every arm saw it so.
-    undecided.unsupported      = undecided.unsupported || r.unsupported;
+    undecided.unsupported = undecided.unsupported || r.unsupported;
     undecided.nothing_compared = undecided.nothing_compared && r.nothing_compared;
-    undecided.budget_killed     = undecided.budget_killed || r.budget_killed;
-    undecided.ind_budget_killed
-        = undecided.ind_budget_killed || (arms[i].engine == "ind" && (r.budget_killed || r.ind_budget_killed));
+    undecided.budget_killed = undecided.budget_killed || r.budget_killed;
+    undecided.ind_budget_killed = undecided.ind_budget_killed || (arms[i].engine == "ind" && (r.budget_killed || r.ind_budget_killed));
     if (undecided.unmatched_ref.empty() && undecided.unmatched_impl.empty()) {
-      undecided.unmatched_ref  = r.unmatched_ref;
+      undecided.unmatched_ref = r.unmatched_ref;
       undecided.unmatched_impl = r.unmatched_impl;
     }
     if (arms[i].engine == "bmc" && undecided.witness.empty() && !r.witness.empty()) {
       undecided.witness = r.witness;  // a bmc divergence over the matched portion (incomplete correspondence)
-      undecided.trace   = r.trace;
+      undecided.trace = r.trace;
     }
     if (arms[i].engine == "ind" && undecided.step_cex.empty() && !r.witness.empty()) {
       undecided.step_cex = r.witness;  // an induction-step lead, never a counterexample
     }
   }
   if (const int k = deciding_attempt(legs); k >= 0) {
-    const auto& leg        = *legs[static_cast<size_t>(k)];
-    undecided.cause_detail = "auto: " + arms[static_cast<size_t>(k)].label() + ": "
-                             + (leg.cause_detail.empty() ? leg.detail : leg.cause_detail);
+    const auto& leg = *legs[static_cast<size_t>(k)];
+    undecided.cause_detail = "auto: " + arms[static_cast<size_t>(k)].label() + ": " + (leg.cause_detail.empty() ? leg.detail : leg.cause_detail);
   }
   if (comb) {
     undecided.detail = "auto: combinational (no flop/latch/mem) -> single ind query, bmc skipped; " + undecided.detail;
@@ -2735,12 +2653,12 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
         && (opts._work_end == livehd::work_clock::time_point{} || livehd::work_clock::now() < opts._work_end)) {
       auto cs = run_case_split(ref, impl, opts, sub_lib);
       if (cs.engine == "casesplit" && (cs.verdict == Verdict::Proven || cs.verdict == Verdict::Refuted)) {
-        cs.cvc5     += total;
+        cs.cvc5 += total;
         cs.solve_work += solve_work;
-        cs.arms      = reports;
+        cs.arms = reports;
         return cs;
       }
-      total    += cs.cvc5;
+      total += cs.cvc5;
       solve_work += cs.solve_work;
     }
   }
@@ -2748,9 +2666,8 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
 }
 
 template <class Solver>
-bool assert_monitor_assumptions(cvc5::TermManager& tm, Solver& solver, Encoder& enc, const std::vector<Monitor>* monitors,
-                                const Io_name_map<Val>& inputs, const Io_name_map<Val>& state, const Encoded& impl,
-                                std::string_view prefix, std::string& error) {
+bool assert_monitor_assumptions(cvc5::TermManager& tm, Solver& solver, Encoder& enc, const std::vector<Monitor>* monitors, const Io_name_map<Val>& inputs,
+                                const Io_name_map<Val>& state, const Encoded& impl, std::string_view prefix, std::string& error) {
   for (size_t mi = 0; monitors != nullptr && mi < monitors->size(); ++mi) {
     const Monitor& mon = (*monitors)[mi];
     if (mon.graph == nullptr) {
@@ -2792,12 +2709,11 @@ bool assert_monitor_assumptions(cvc5::TermManager& tm, Solver& solver, Encoder& 
         continue;
       }
       std::string_view rest{name.data() + pfx.size(), name.size() - pfx.size()};
-      auto             first  = rest.find('\x1f');
-      auto             second = first == std::string_view::npos ? std::string_view::npos : rest.find('\x1f', first + 1);
-      std::string_view kind
-          = first == std::string_view::npos
-                ? std::string_view{}
-                : rest.substr(first + 1, second == std::string_view::npos ? std::string_view::npos : second - first - 1);
+      auto first = rest.find('\x1f');
+      auto second = first == std::string_view::npos ? std::string_view::npos : rest.find('\x1f', first + 1);
+      std::string_view kind = first == std::string_view::npos
+                                  ? std::string_view{}
+                                  : rest.substr(first + 1, second == std::string_view::npos ? std::string_view::npos : second - first - 1);
       if (kind != "assume") {
         error = "formal helper '" + mon.block + "' was not normalized to an assume";
         return false;
@@ -2817,7 +2733,7 @@ bool assert_monitor_assumptions(cvc5::TermManager& tm, Solver& solver, Encoder& 
 // "\x04prop:<occ>\x1f<kind>\x1f<loc>\x1f<msg>" (encoder set_emit_props contract;
 // msg is last so it may contain anything).
 struct Prop_key {
-  int         occ = -1;
+  int occ = -1;
   std::string kind{"assert"};
   std::string loc, msg;
 };
@@ -2826,16 +2742,16 @@ std::optional<Prop_key> parse_prop_key(std::string_view name) {
   if (name.substr(0, pfx.size()) != pfx) {
     return std::nullopt;
   }
-  Prop_key         k;
+  Prop_key k;
   std::string_view rest = name.substr(pfx.size());
-  auto             take = [&rest]() -> std::string_view {
+  auto take = [&rest]() -> std::string_view {
     auto p = rest.find('\x1f');
     auto f = rest.substr(0, p);
-    rest   = p == std::string_view::npos ? std::string_view{} : rest.substr(p + 1);
+    rest = p == std::string_view::npos ? std::string_view{} : rest.substr(p + 1);
     return f;
   };
   auto occ_s = take();
-  k.occ      = 0;
+  k.occ = 0;
   for (char c : occ_s) {
     if (c < '0' || c > '9') {
       return std::nullopt;
@@ -2898,23 +2814,23 @@ bool assert_design_assumptions(cvc5::TermManager& tm, Solver& solver, const Enco
 // cum_i sums the widths of leaves 0..i-1.
 struct Port_bundle {
   std::string base;                                 // flat-side port name == leaf-side "base." prefix
-  bool        flat_in_ref = false;                  // which side declares the FLAT bus (the other holds the leaves)
-  bool        is_input    = false;                  // decl direction (a base never mixes directions — see the decline rules)
-  int         width       = 0;                      // flat width W == sum of the leaf widths
-  bool        flat_signed = false;                  // flat decl's sign (informational; the encoder adopts local signs)
+  bool flat_in_ref = false;                         // which side declares the FLAT bus (the other holds the leaves)
+  bool is_input = false;                            // decl direction (a base never mixes directions — see the decline rules)
+  int width = 0;                                    // flat width W == sum of the leaf widths
+  bool flat_signed = false;                         // flat decl's sign (informational; the encoder adopts local signs)
   std::vector<std::pair<std::string, int>> leaves;  // (name, width) in decl order; FIRST = MSB
 };
 
 struct Io_decl_view {
   std::string name;
-  int         width = 0;  // literal declared width; 0 = unknown
-  bool        sgn   = false;
+  int width = 0;  // literal declared width; 0 = unknown
+  bool sgn = false;
 };
 
 std::vector<Io_decl_view> io_decl_views(hhds::Graph* g, bool inputs) {
   std::vector<Io_decl_view> v;
-  auto                      gio   = g->get_io();
-  const auto&               decls = inputs ? gio->get_input_pin_decls() : gio->get_output_pin_decls();
+  auto gio = g->get_io();
+  const auto& decls = inputs ? gio->get_input_pin_decls() : gio->get_output_pin_decls();
   v.reserve(decls.size());
   for (const auto& d : decls) {
     auto pin = inputs ? g->get_input_pin(d.name) : g->get_output_pin(d.name);
@@ -2932,9 +2848,8 @@ std::vector<Io_decl_view> io_decl_views(hhds::Graph* g, bool inputs) {
 // width-sum mismatch. Every declined case falls back to the one-sided
 // unmatched bookkeeping, which gates the verdict to Unknown — never a false
 // verdict.
-void match_bundles_oriented(const std::vector<Io_decl_view>& fd, const std::vector<Io_decl_view>& fo,
-                            const std::vector<Io_decl_view>& ld, const std::vector<Io_decl_view>& lo, bool flat_in_ref,
-                            bool is_input, std::vector<Port_bundle>& out) {
+void match_bundles_oriented(const std::vector<Io_decl_view>& fd, const std::vector<Io_decl_view>& fo, const std::vector<Io_decl_view>& ld,
+                            const std::vector<Io_decl_view>& lo, bool flat_in_ref, bool is_input, std::vector<Port_bundle>& out) {
   absl::flat_hash_set<std::string> leaf_side_names;  // every decl on the leaf side, both directions
   for (const auto& d : ld) {
     leaf_side_names.insert(d.name);
@@ -2965,13 +2880,13 @@ void match_bundles_oriented(const std::vector<Io_decl_view>& fd, const std::vect
       continue;  // direction mix: some `base.` decls are inputs, some outputs
     }
     Port_bundle b;
-    b.base        = f.name;
+    b.base = f.name;
     b.flat_in_ref = flat_in_ref;
-    b.is_input    = is_input;
-    b.width       = f.width;
+    b.is_input = is_input;
+    b.width = f.width;
     b.flat_signed = f.sgn;
     long long sum = 0;
-    bool      ok  = true;
+    bool ok = true;
     for (const auto& l : ld) {
       if (l.name.size() <= prefix.size() || l.name.compare(0, prefix.size(), prefix) != 0) {
         continue;
@@ -2995,9 +2910,9 @@ std::vector<Port_bundle> detect_port_bundles(hhds::Graph* ref, hhds::Graph* impl
   if (ref == nullptr || impl == nullptr) {
     return out;
   }
-  const auto r_in  = io_decl_views(ref, true);
+  const auto r_in = io_decl_views(ref, true);
   const auto r_out = io_decl_views(ref, false);
-  const auto i_in  = io_decl_views(impl, true);
+  const auto i_in = io_decl_views(impl, true);
   const auto i_out = io_decl_views(impl, false);
   match_bundles_oriented(r_in, r_out, i_in, i_out, /*flat_in_ref=*/true, /*is_input=*/true, out);    // ref flat in
   match_bundles_oriented(i_in, i_out, r_in, r_out, /*flat_in_ref=*/false, /*is_input=*/true, out);   // impl flat in
@@ -3015,15 +2930,15 @@ std::vector<Port_bundle> detect_port_bundles(hhds::Graph* ref, hhds::Graph* impl
 // active node. Parallel paths take MAX; serial flops add their pipeline depth.
 int pipeline_flush_latency(hhds::Graph* g) {
   struct Frame {
-    hhds::Occurrence_node              node;
-    std::string                        id;
+    hhds::Occurrence_node node;
+    std::string id;
     std::vector<hhds::Occurrence_node> deps;
-    size_t                             next = 0;
-    int                                base = 0;
+    size_t next = 0;
+    int base = 0;
   };
 
   absl::flat_hash_map<std::string, int> memo;
-  absl::flat_hash_set<std::string>      active;
+  absl::flat_hash_set<std::string> active;
 
   auto depth_of = [](const hhds::Occurrence_node& node) {
     if (graph_util::type_op_of(node) != Ntype_op::Flop) {
@@ -3068,7 +2983,7 @@ int pipeline_flush_latency(hhds::Graph* g) {
     while (!stack.empty()) {
       if (stack.back().next < stack.back().deps.size()) {
         auto dep = stack.back().deps[stack.back().next++];
-        auto id  = std::string(dep.get_hier_name());
+        auto id = std::string(dep.get_hier_name());
         if (auto it = memo.find(id); it != memo.end()) {
           stack.back().base = std::max(stack.back().base, it->second);
         } else if (!active.contains(id)) {
@@ -3078,9 +2993,9 @@ int pipeline_flush_latency(hhds::Graph* g) {
         continue;
       }
 
-      int         total = stack.back().base + depth_of(stack.back().node);
-      std::string id    = std::move(stack.back().id);
-      memo[id]          = total;
+      int total = stack.back().base + depth_of(stack.back().node);
+      std::string id = std::move(stack.back().id);
+      memo[id] = total;
       active.erase(id);
       stack.pop_back();
       if (!stack.empty()) {
@@ -3145,13 +3060,13 @@ int pipeline_flush_latency(hhds::Graph* g) {
 // hashes only the term, so a solver-level assumption would be invisible to the
 // abc cone cache and a cached PROVEN could later be replayed without it.
 struct Top_in {
-  int  w             = 0;      // carrier: the widest declaration
-  int  min_w         = 0;      // the narrowest declaration: the free symbol
-  bool narrow_unsign = true;   // how the narrowest declaration extends up to the carrier
-  bool sgn           = false;  // carrier read as signed (either side signed)
-  bool seen          = false;  // at least one decl merged in
+  int w = 0;                  // carrier: the widest declaration
+  int min_w = 0;              // the narrowest declaration: the free symbol
+  bool narrow_unsign = true;  // how the narrowest declaration extends up to the carrier
+  bool sgn = false;           // carrier read as signed (either side signed)
+  bool seen = false;          // at least one decl merged in
 
-  [[nodiscard]] int  core_w() const { return min_w; }
+  [[nodiscard]] int core_w() const { return min_w; }
   [[nodiscard]] bool core_unsign() const { return narrow_unsign; }
 
   // True once the decls disagreed in WIDTH, i.e. the shared symbol is narrower
@@ -3167,10 +3082,10 @@ inline void merge_top_in(Top_in& slot, int w, bool sgn) {
     slot = Top_in{w, w, !sgn, sgn, true};
     return;
   }
-  slot.w   = std::max(slot.w, w);
+  slot.w = std::max(slot.w, w);
   slot.sgn = slot.sgn || sgn;
   if (w < slot.min_w) {
-    slot.min_w         = w;
+    slot.min_w = w;
     slot.narrow_unsign = !sgn;
   }
 }
@@ -3178,8 +3093,8 @@ inline void merge_top_in(Top_in& slot, int w, bool sgn) {
 // The shared symbol: a free core, enlarged to the carrier. Equal-width
 // declarations give core_w() == w and this is an ordinary symbol.
 [[nodiscard]] inline cvc5::Term mint_top_in(cvc5::TermManager& tm, const Top_in& in, const std::string& name) {
-  const int  core = std::max(1, in.core_w());
-  cvc5::Term t    = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(core)), name);
+  const int core = std::max(1, in.core_w());
+  cvc5::Term t = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(core)), name);
   if (core >= in.w) {
     return t;
   }
@@ -3192,7 +3107,7 @@ inline void merge_top_in(Top_in& slot, int w, bool sgn) {
 // enlarged symbol can never equal (an unsatisfiable assumption makes the whole
 // solve vacuously unsat, i.e. a silent PROVEN).
 [[nodiscard]] inline cvc5::Term top_in_ones(cvc5::TermManager& tm, const Top_in& in) {
-  const int  core = std::max(1, in.core_w());
+  const int core = std::max(1, in.core_w());
   cvc5::Term ones = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(core), 0)});
   if (core >= in.w) {
     return ones;
@@ -3226,9 +3141,9 @@ inline void merge_top_in(Top_in& slot, int w, bool sgn) {
 // Recover a candidate key while retaining the actual key for solver lookups.
 // Ambiguous aliases are rejected by find_mem_entry_bank below.
 std::string memory_bank_correspondence_name(std::string_view name, bool strip_region = true) {
-  const auto key    = canon_flop_name(name);
+  const auto key = canon_flop_name(name);
   const auto marker = key.find(livehd::bus_name::memory_instance_marker);
-  const auto entry  = key.find("_e__mem", marker);
+  const auto entry = key.find("_e__mem", marker);
   if (marker == std::string::npos || entry == std::string::npos) {
     return livehd::state_match::memory_bank_name(key, '_');
   }
@@ -3236,15 +3151,12 @@ std::string memory_bank_correspondence_name(std::string_view name, bool strip_re
   if (!decoded) {
     return key;
   }
-  auto       prefix = key.substr(0, marker);
+  auto prefix = key.substr(0, marker);
   // cgen names a partition instance u_<definition>__c<color>. It is not
   // source hierarchy; a real parent before that component must still survive.
   const auto region = prefix.rfind("__c");
-  auto       digits = [](std::string_view text) {
-    return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; });
-  };
-  if (strip_region && region != std::string::npos && prefix.ends_with('_')
-      && digits(std::string_view(prefix).substr(region + 3, prefix.size() - region - 4))) {
+  auto digits = [](std::string_view text) { return !text.empty() && std::ranges::all_of(text, [](char c) { return c >= '0' && c <= '9'; }); };
+  if (strip_region && region != std::string::npos && prefix.ends_with('_') && digits(std::string_view(prefix).substr(region + 3, prefix.size() - region - 4))) {
     auto start = prefix.rfind("_u_", region);
     if (start != std::string::npos) {
       prefix.resize(start + 1);
@@ -3259,8 +3171,7 @@ std::string memory_bank_correspondence_name(std::string_view name, bool strip_re
 // constant index is skipped, one at i is the value, one at a symbolic index becomes an ite, and an ite of arrays
 // selects through both arms. A memory paired with a flop bank is a store chain over EVERY entry, and the plain
 // SELECT left each cell's obligation carrying the whole bank (quadratic: a 512x32 bank did not prove in 600 s).
-static cvc5::Term select_const_index(cvc5::TermManager& tm, const cvc5::Term& arr, const cvc5::Term& idx,
-                                     std::unordered_map<cvc5::Term, cvc5::Term>& memo) {
+static cvc5::Term select_const_index(cvc5::TermManager& tm, const cvc5::Term& arr, const cvc5::Term& idx, std::unordered_map<cvc5::Term, cvc5::Term>& memo) {
   if (auto it = memo.find(arr); it != memo.end()) {
     return it->second;
   }
@@ -3273,7 +3184,7 @@ static cvc5::Term select_const_index(cvc5::TermManager& tm, const cvc5::Term& ar
       // Under `j == idx` the stored value of a masked write reads the array it writes at j (read-modify-write:
       // (old & ~mask) | (data & mask), old = select(arr[0], j)). There j IS idx, so that read is the entry below,
       // already being built: one substitution, not a mux over every entry per stored bit.
-      const auto rest  = select_const_index(tm, arr[0], idx, memo);
+      const auto rest = select_const_index(tm, arr[0], idx, memo);
       cvc5::Term value = arr[2];
       if (idx.getKind() == cvc5::Kind::CONST_BITVECTOR) {
         value = value.substitute({tm.mkTerm(cvc5::Kind::SELECT, {arr[0], j}), j}, {rest, idx});
@@ -3281,8 +3192,7 @@ static cvc5::Term select_const_index(cvc5::TermManager& tm, const cvc5::Term& ar
       out = tm.mkTerm(cvc5::Kind::ITE, {tm.mkTerm(cvc5::Kind::EQUAL, {j, idx}), value, rest});
     }
   } else if (arr.getKind() == cvc5::Kind::ITE) {
-    out = tm.mkTerm(cvc5::Kind::ITE,
-                    {arr[0], select_const_index(tm, arr[1], idx, memo), select_const_index(tm, arr[2], idx, memo)});
+    out = tm.mkTerm(cvc5::Kind::ITE, {arr[0], select_const_index(tm, arr[1], idx, memo), select_const_index(tm, arr[2], idx, memo)});
   } else {
     out = tm.mkTerm(cvc5::Kind::SELECT, {arr, idx});
   }
@@ -3297,7 +3207,7 @@ static cvc5::Term select_const_index(cvc5::TermManager& tm, const cvc5::Term& ar
 using Mem_entry_bank = livehd::state_match::Memory_bank;
 struct Mem_bank_index {
   Io_name_map<std::pair<std::string, int>> candidates;
-  absl::flat_hash_set<std::string>         matched;
+  absl::flat_hash_set<std::string> matched;
   Mem_bank_index(const Io_name_map<int>& bank_flops, const Io_name_map<int>& mem_side_flops,
                  const std::vector<livehd::state_match::Memory_projection>& projections, bool memory_in_impl) {
     // Build once per side, rather than rescanning every flop for every memory.
@@ -3307,7 +3217,7 @@ struct Mem_bank_index {
       // same partition wrapper. Also index the region-free alias for a raw
       // Memory compared with a newly partitioned/mapped implementation.
       for (bool strip_region : {false, true}) {
-        auto alias       = memory_bank_correspondence_name(key, strip_region);
+        auto alias = memory_bank_correspondence_name(key, strip_region);
         auto [it, fresh] = candidates.emplace(alias, std::pair{key, width});
         if (!fresh && it->second.first != key) {
           it->second.second = -1;  // two actual states: no unique correspondence
@@ -3320,25 +3230,23 @@ struct Mem_bank_index {
       if (projection.memory_in_impl != memory_in_impl) {
         continue;
       }
-      if (projection.entries <= 0 || projection.bits <= 0
-          || projection.bank.entry_keys.size() != static_cast<size_t>(projection.entries)
+      if (projection.entries <= 0 || projection.bits <= 0 || projection.bank.entry_keys.size() != static_cast<size_t>(projection.entries)
           || projection.bank.bit_keys.size() != static_cast<size_t>(projection.entries)) {
         continue;
       }
-      const auto                                                       base = memory_correspondence_name(projection.memory_key);
+      const auto base = memory_correspondence_name(projection.memory_key);
       std::vector<std::pair<std::string, std::pair<std::string, int>>> replay;
-      std::set<std::string>                                            used;
-      bool                                                             valid = true;
+      std::set<std::string> used;
+      bool valid = true;
       const auto check = [&](const std::string& name, const std::string& raw_key, int width) {
         const auto key = canon_flop_name(raw_key);
-        const auto it  = bank_flops.find(key);
+        const auto it = bank_flops.find(key);
         if (it == bank_flops.end() || it->second != width || !used.insert(key).second
             || (memory_bank_correspondence_name(key, false) != name && memory_bank_correspondence_name(key, true) != name)) {
           return false;
         }
         replay.push_back({
-            name,
-            {key, width}
+            name, {key, width}
         });
         return true;
       };
@@ -3370,25 +3278,20 @@ struct Mem_bank_index {
   }
 };
 std::optional<Mem_entry_bank> find_mem_entry_bank(const std::string& mem_name, const Mem_sig& sig, const Mem_bank_index& index) {
-  return livehd::state_match::memory_bank(memory_correspondence_name(mem_name),
-                                          sig.size,
-                                          sig.bits,
-                                          index.candidates,
-                                          index.matched,
-                                          '_');
+  return livehd::state_match::memory_bank(memory_correspondence_name(mem_name), sig.size, sig.bits, index.candidates, index.matched, '_');
 }
 
 struct Packed_scalar_bridge {
-  std::string              wide_key;
+  std::string wide_key;
   std::vector<std::string> bit_keys;  // LSB first
   // A mapped region's partition wrapper prefix is representation-only: once
   // the LEC hierarchy driver inlines that one-sided wrapper, the embedded
   // source register name is exact. Other suffix matches remain speculative and
   // require a reachable base.
-  bool                     structural_partition = false;
-  std::vector<int>         widths;  // empty for one-bit cells; otherwise one width per field
-  int                      width_at(size_t i) const { return widths.empty() ? 1 : widths[i]; }
-  int                      total_width() const {
+  bool structural_partition = false;
+  std::vector<int> widths;  // empty for one-bit cells; otherwise one width per field
+  int width_at(size_t i) const { return widths.empty() ? 1 : widths[i]; }
+  int total_width() const {
     int sum = 0;
     for (size_t i = 0; i < bit_keys.size(); ++i) {
       sum += width_at(i);
@@ -3406,9 +3309,7 @@ bool is_synthetic_partition_prefix(std::string_view prefix) {
   if (!prefix.starts_with(marker) || prefix.size() == marker.size()) {
     return false;
   }
-  return std::all_of(prefix.begin() + static_cast<std::ptrdiff_t>(marker.size()), prefix.end(), [](unsigned char c) {
-    return std::isdigit(c);
-  });
+  return std::all_of(prefix.begin() + static_cast<std::ptrdiff_t>(marker.size()), prefix.end(), [](unsigned char c) { return std::isdigit(c); });
 }
 
 // Parse the stable loop-replica spelling produced by uPass, e.g.
@@ -3430,7 +3331,7 @@ bool split_loop_replica_key(std::string_view key, std::string& group, int& repli
   for (size_t i = mark + 4; i < end; ++i) {
     value = value * 10 + (key[i] - '0');
   }
-  group   = std::string(key.substr(0, mark)) + "\x1f" + std::string(key.substr(end));
+  group = std::string(key.substr(0, mark)) + "\x1f" + std::string(key.substr(end));
   replica = value;
   return true;
 }
@@ -3441,8 +3342,7 @@ bool split_loop_replica_key(std::string_view key, std::string& group, int& repli
 // does NOT justify it. The inductive step and reset-reachable BMC base are both
 // proved before the portfolio may turn it into a full equivalence result.
 std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<int>& ref_side, const Io_name_map<int>& impl_side,
-                                                              const Io_name_map<uint64_t>&    impl_order,
-                                                              const Io_name_map<std::string>& impl_raw,
+                                                              const Io_name_map<uint64_t>& impl_order, const Io_name_map<std::string>& impl_raw,
                                                               const std::vector<livehd::state_match::Register_projection>& hints) {
   std::map<std::string, std::map<int, std::string>> groups;
   for (const auto& [key, width] : impl_side) {
@@ -3450,7 +3350,7 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
       continue;
     }
     std::string group;
-    int         replica = 0;
+    int replica = 0;
     if (split_loop_replica_key(key, group, replica)) {
       groups[group].emplace(replica, key);
     }
@@ -3461,7 +3361,7 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
     if (members.size() < 2) {
       continue;
     }
-    int                      expected = members.begin()->first;
+    int expected = members.begin()->first;
     std::vector<std::string> bits;
     for (const auto& [replica, key] : members) {
       if (replica != expected++) {
@@ -3519,8 +3419,8 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
       continue;
     }
     std::vector<std::string> bits(hint.bit_keys.size());
-    std::set<std::string>    seen;
-    bool                     valid = true;
+    std::set<std::string> seen;
+    bool valid = true;
     for (size_t i = 0; i < bits.size(); ++i) {
       if (hint.bit_keys[i].empty()) {
         continue;
@@ -3566,7 +3466,7 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
   // choice and not a correspondence. `std::map` keeps the emitted bridge order
   // independent of hash iteration order.
   std::map<std::string, std::vector<std::string>> wide_to_bases;  // ref wide -> candidate group bases
-  std::map<std::string, int>                      base_claims;    // group base -> ref wides it could serve
+  std::map<std::string, int> base_claims;                         // group base -> ref wides it could serve
   for (const auto& [base, members] : indexed) {
     const auto n = static_cast<int>(members.size());
     if (n <= 1) {
@@ -3574,7 +3474,7 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
     }
     for (size_t p = base.find('_'); p != std::string::npos; p = base.find('_', p + 1)) {
       std::string wide = base.substr(p + 1);
-      auto        wit  = ref_side.find(wide);
+      auto wit = ref_side.find(wide);
       if (wit == ref_side.end() || wit->second != n || impl_side.contains(wide) || bridged_wides.contains(wide)) {
         continue;
       }
@@ -3586,9 +3486,9 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
     if (bases.size() != 1 || base_claims.at(bases.front()) != 1) {
       continue;  // ambiguous in one direction or the other
     }
-    const auto&              base   = bases.front();
-    std::vector<std::string> bits   = indexed.at(base);
-    const auto               prefix = std::string_view(base).substr(0, base.size() - wide.size() - 1);
+    const auto& base = bases.front();
+    std::vector<std::string> bits = indexed.at(base);
+    const auto prefix = std::string_view(base).substr(0, base.size() - wide.size() - 1);
     out.push_back(Packed_scalar_bridge{wide, std::move(bits), is_synthetic_partition_prefix(prefix), {}});
   }
   // Tuple scalarization retains the aggregate name as each field's prefix.
@@ -3608,8 +3508,7 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
     std::vector<std::string> owners;
     for (size_t pos = field.find('_'); pos != std::string::npos; pos = field.find('_', pos + 1)) {
       const auto base = field.substr(0, pos);
-      if (const auto it = ref_side.find(base);
-          it != ref_side.end() && it->second > width && !impl_side.contains(base) && !bridged_wides.contains(base)) {
+      if (const auto it = ref_side.find(base); it != ref_side.end() && it->second > width && !impl_side.contains(base) && !bridged_wides.contains(base)) {
         owners.push_back(base);
       }
     }
@@ -3618,18 +3517,17 @@ std::vector<Packed_scalar_bridge> infer_packed_scalar_bridges(const Io_name_map<
     }
   }
   for (auto& [wide, fields] : field_groups) {
-    int64_t total    = 0;
-    bool    complete = fields.size() > 1;
+    int64_t total = 0;
+    bool complete = fields.size() > 1;
     for (const auto& field : fields) {
-      total    += impl_side.at(field);
-      complete  = complete && impl_order.contains(field);
+      total += impl_side.at(field);
+      complete = complete && impl_order.contains(field);
     }
     if (!complete || total != ref_side.at(wide)) {
       continue;
     }
-    std::sort(fields.begin(), fields.end(), [&](const auto& x, const auto& y) {
-      return impl_order.at(x) != impl_order.at(y) ? impl_order.at(x) > impl_order.at(y) : x < y;
-    });
+    std::sort(fields.begin(), fields.end(),
+              [&](const auto& x, const auto& y) { return impl_order.at(x) != impl_order.at(y) ? impl_order.at(x) > impl_order.at(y) : x < y; });
     Packed_scalar_bridge bridge{wide, fields, false, {}};
     for (const auto& field : fields) {
       bridge.widths.push_back(impl_side.at(field));
@@ -3675,7 +3573,7 @@ public:
   // The same set by port NAME.
   absl::flat_hash_set<std::string> names_of(hhds::Graph* g) {
     absl::flat_hash_set<std::string> out;
-    const auto&                      dead = of(g);
+    const auto& dead = of(g);
     if (!dead.empty()) {
       for (const auto& d : g->get_io()->get_input_pin_decls()) {
         if (dead.contains(d.port_id)) {
@@ -3690,7 +3588,7 @@ private:
   absl::flat_hash_set<hhds::Port_id> compute(hhds::Graph* g) {
     absl::flat_hash_set<hhds::Class_index> live_drivers;  // driver pins some live sink reads
     absl::flat_hash_set<hhds::Class_index> live_nodes;
-    std::vector<hhds::Pin_class>           stk;           // live sink pins to resolve
+    std::vector<hhds::Pin_class> stk;  // live sink pins to resolve
     for (auto sink : g->get_output_node().inp_sorted_pins()) {
       stk.push_back(sink);
     }
@@ -3738,7 +3636,7 @@ private:
   // Node-based: of() hands out references that must survive later inserts
   // (compute() holds a child's set while it recurses into other children).
   std::unordered_map<const hhds::Graph*, absl::flat_hash_set<hhds::Port_id>> memo_;
-  absl::flat_hash_set<const hhds::Graph*>                                     busy_;
+  absl::flat_hash_set<const hhds::Graph*> busy_;
 };
 
 }  // namespace
@@ -3750,9 +3648,9 @@ private:
 // wrapper below owns the accumulator and merges it into the result -- it must
 // NOT be a destructor mutating the returned object, because NRVO is permitted
 // but not guaranteed; the engine writes through this pointer instead.
-static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
-                                     const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, Cvc5_stats* acc) {
-  const auto   query_start = livehd::work_clock::now();
+static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
+                                     Cvc5_stats* acc) {
+  const auto query_start = livehd::work_clock::now();
   Query_result res;
   res.detail = "solver=" + opts.solver + " (cvc5 direct, flop-cut inductive miter)";
   res.engine = opts.engine;  // the auto portfolio overrides this with the winning engine
@@ -3769,7 +3667,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // latched disclosure. Re-call this after any such assignment. (Inspection
   // also cannot rescue itself: the assignment wipes the substring it looks
   // for, which is exactly why each arm needs its own call.)
-  auto                             disclose_reconciled = [&]() {
+  auto disclose_reconciled = [&]() {
     if (reconciled_ports.empty() || res.detail.find("width/sign reconciled") != std::string::npos) {
       return;
     }
@@ -3785,8 +3683,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   };
 
   if (opts.solver != "cvc5") {
-    res.verdict  = Verdict::Undecided;
-    res.detail  += "; solver backend '" + opts.solver + "' not built (cvc5 only): the selected solver cannot check this functionality";
+    res.verdict = Verdict::Undecided;
+    res.detail += "; solver backend '" + opts.solver + "' not built (cvc5 only): the selected solver cannot check this functionality";
     return res;
   }
 
@@ -3796,8 +3694,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // rules — see Lec_options::uncertain_match. The recursion is bounded: the
   // inner calls carry an empty uncertain set.
   if (!opts.uncertain_match.empty()) {
-    const std::string tag     = std::to_string(opts.uncertain_match.size()) + " uncertain tier-2 pair(s)";
-    Lec_options       applied = opts;
+    const std::string tag = std::to_string(opts.uncertain_match.size()) + " uncertain tier-2 pair(s)";
+    Lec_options applied = opts;
     applied.uncertain_match.clear();
     applied.match.insert(applied.match.end(), opts.uncertain_match.begin(), opts.uncertain_match.end());
     Query_result r = prove_equal(ref, impl, applied, sub_lib);
@@ -3810,10 +3708,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // already made the correspondence incomplete — no CEGAR).
       Lec_options bare = opts;
       bare.uncertain_match.clear();
-      Query_result rf  = prove_equal(ref, impl, bare, sub_lib);
+      Query_result rf = prove_equal(ref, impl, bare, sub_lib);
       // The pairs-applied solve `r` is discarded as a verdict, but it was a full
       // cvc5 run: carry its accounting onto the confirming result either way.
-      rf.cvc5         += r.cvc5;
+      rf.cvc5 += r.cvc5;
       if (rf.verdict != Verdict::Undecided) {
         rf.detail = "tier-2 confirm (REFUTED under " + tag + "; dropped all, re-solved pair-free): " + rf.detail;
         return rf;
@@ -3846,10 +3744,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (opts.phase == "after_reset") {
         Lec_options reset_bmc = opts;
         reset_bmc.uncertain_match.clear();
-        reset_bmc.engine          = "bmc";
-        reset_bmc._init_no_reset  = true;
-        Query_result rf           = prove_equal(ref, impl, reset_bmc, sub_lib);
-        rf.cvc5                  += r.cvc5;  // the speculative ind|bmc portfolio really ran too
+        reset_bmc.engine = "bmc";
+        reset_bmc._init_no_reset = true;
+        Query_result rf = prove_equal(ref, impl, reset_bmc, sub_lib);
+        rf.cvc5 += r.cvc5;  // the speculative ind|bmc portfolio really ran too
         if (rf.verdict == Verdict::Refuted) {
           rf.detail = "pair-free BMC from reset/no-reset initialization (dropped " + tag + "): " + rf.detail;
           return rf;
@@ -3863,8 +3761,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // Keep the original suppressed result because it explains why the
         // speculative proof was unusable; append the pair-free leg's concrete
         // reason and retain its accounting.
-        r.cvc5         = rf.cvc5;
-        r.detail      += "; pair-free reset/no-reset BMC also undecided: " + rf.detail;
+        r.cvc5 = rf.cvc5;
+        r.detail += "; pair-free reset/no-reset BMC also undecided: " + rf.detail;
         // The pair-free leg is the only attempt that could decide it: its own
         // cause (a TIMEOUT stays TIMEOUT-budget) is the outcome.
         r.cause_detail = rf.cause_detail.empty() ? rf.detail : rf.cause_detail;
@@ -3908,20 +3806,20 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // than running both. They could run on two threads (hhds reads are thread-safe),
   // but cvc5's cross-instance thread-safety is unverified, so we keep it serial.
   if (opts.engine == "bmc" && opts.phase == "full") {
-    Lec_options o1  = opts;
-    o1.phase        = "just_reset";
+    Lec_options o1 = opts;
+    o1.phase = "just_reset";
     Query_result r1 = prove_equal(ref, impl, o1, sub_lib);
     if (r1.verdict != Verdict::Proven) {
       r1.detail = "full / just_reset stage: " + r1.detail;
       return r1;
     }
-    Lec_options o2   = opts;
-    o2.phase         = "after_reset";
-    Query_result r2  = prove_equal(ref, impl, o2, sub_lib);
-    r2.detail        = (r2.verdict == Verdict::Proven ? "full: equivalent in BOTH just_reset and after_reset; after_reset stage: "
-                                                      : "full / after_reset stage (just_reset already PROVEN): ")
-                       + r2.detail;
-    r2.cvc5         += r1.cvc5;  // the just_reset stage's solver ran too; r2 keeps its own
+    Lec_options o2 = opts;
+    o2.phase = "after_reset";
+    Query_result r2 = prove_equal(ref, impl, o2, sub_lib);
+    r2.detail = (r2.verdict == Verdict::Proven ? "full: equivalent in BOTH just_reset and after_reset; after_reset stage: "
+                                               : "full / after_reset stage (just_reset already PROVEN): ")
+                + r2.detail;
+    r2.cvc5 += r1.cvc5;  // the just_reset stage's solver ran too; r2 keeps its own
     return r2;
   }
 
@@ -3978,7 +3876,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   }
   auto canon_def = [&](bool in_ref, std::string_view full) -> std::string {
     const auto& uniq = in_ref ? ref_ent_uniq : impl_ent_uniq;
-    std::string e    = entity_of(full);
+    std::string e = entity_of(full);
     if (auto it = uniq.find(e); it != uniq.end() && it->second == full) {
       return e;  // unique within this design -> the entity is the cross-design key
     }
@@ -4001,11 +3899,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (d.empty()) {
       continue;
     }
-    const std::string e   = entity_of(d);
-    const auto        rit = ref_ent_uniq.find(e);
-    const auto        iit = impl_ent_uniq.find(e);
-    const std::string rf  = rit != ref_ent_uniq.end() ? rit->second : std::string{};
-    const std::string im  = iit != impl_ent_uniq.end() ? iit->second : std::string{};
+    const std::string e = entity_of(d);
+    const auto rit = ref_ent_uniq.find(e);
+    const auto iit = impl_ent_uniq.find(e);
+    const std::string rf = rit != ref_ent_uniq.end() ? rit->second : std::string{};
+    const std::string im = iit != impl_ent_uniq.end() ? iit->second : std::string{};
     if (d == e || d == rf || d == im) {  // d names the (side-)unique entity e
       collapse_defs[e] = true;
       if (!rf.empty()) {
@@ -4023,14 +3921,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // single clock spelled `clk` on one side and `clock` on the other stays one
   // clock. The port's TYPE (Clock/Reset vs U1) plays no part: it is the net.
   bool force_multi_clock = false;
-  auto in_names          = [](hhds::Graph* g) {
+  auto in_names = [](hhds::Graph* g) {
     absl::flat_hash_set<std::string> names;
     for (const auto& d : g->get_io()->get_input_pin_decls()) {
       names.insert(std::string(d.name));
     }
     return names;
   };
-  const auto clk_ref_in  = in_names(ref);
+  const auto clk_ref_in = in_names(ref);
   const auto clk_impl_in = in_names(impl);
   // A clock on bit k>0 of a bus input is named `bus[k]` (encode.cpp Clk_root,
   // and a phase-schedule root): the INPUT it must exist on is `bus`.
@@ -4055,8 +3953,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // counts only when its input exists on BOTH sides, so one clock spelled `clk`
   // here and `clock` there stays one clock. Returns the refusal text, or "".
   auto plan_root_clash = [&](const Phase_plan& rp, const Phase_plan& ip) -> std::string {
-    if (rp.multi_root() || ip.multi_root() || rp.root_clock.empty() || ip.root_clock.empty()
-        || rp.root_clock == ip.root_clock) {
+    if (rp.multi_root() || ip.multi_root() || rp.root_clock.empty() || ip.root_clock.empty() || rp.root_clock == ip.root_clock) {
       return {};
     }
     // Two namespaces. A root that is an input of THIS side's def is the def's
@@ -4068,16 +3965,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // clocked from top `c0` (port `a`) on one side and `c1` (port `b`) on the
     // other was scheduled as one clock and PROVEN. A mixed pair (one side's own
     // port, the other a forest root) names two namespaces and asserts nothing.
-    const auto rin       = input_of(rp.root_clock);
-    const auto iin       = input_of(ip.root_clock);
+    const auto rin = input_of(rp.root_clock);
+    const auto iin = input_of(ip.root_clock);
     const bool ref_local = clk_ref_in.contains(rin);
     const bool imp_local = clk_impl_in.contains(iin);
-    bool       clash     = false;
+    bool clash = false;
     if (ref_local && imp_local) {
       clash = clk_impl_in.contains(rin) && clk_ref_in.contains(iin);
     } else if (!ref_local && !imp_local) {
       const auto& tops = opts.clock_forest.top_inputs_both;
-      clash            = tops.contains(rin) && tops.contains(iin);
+      clash = tops.contains(rin) && tops.contains(iin);
     }
     if (!clash) {
       return {};
@@ -4087,10 +3984,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
              "cannot order them";
   };
   {
-    const auto& ref_in  = clk_ref_in;
+    const auto& ref_in = clk_ref_in;
     const auto& impl_in = clk_impl_in;
-    const auto  ref_ck  = design_clock_inputs(ref, collapse_ptr);
-    const auto  impl_ck = design_clock_inputs(impl, collapse_ptr);
+    const auto ref_ck = design_clock_inputs(ref, collapse_ptr);
+    const auto impl_ck = design_clock_inputs(impl, collapse_ptr);
     if (ref_ck != impl_ck) {
       absl::flat_hash_set<std::string> common;
       for (const auto* ck : {&ref_ck, &impl_ck}) {
@@ -4108,14 +4005,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // for it, then (scan_boxes below) every Sub instance's box decision.
     for (const auto& d : opts.collapse) {
       const std::string e = entity_of(d);
-      auto              r = ref_ent_uniq.find(e);
-      auto              i = impl_ent_uniq.find(e);
-      std::fprintf(stderr,
-                   "[LEC_COLLAPSE] requested '%s' entity '%s' ref_uniq='%s' impl_uniq='%s'\n",
-                   d.c_str(),
-                   e.c_str(),
-                   r == ref_ent_uniq.end() ? "<absent>" : r->second.c_str(),
-                   i == impl_ent_uniq.end() ? "<absent>" : i->second.c_str());
+      auto r = ref_ent_uniq.find(e);
+      auto i = impl_ent_uniq.find(e);
+      std::fprintf(stderr, "[LEC_COLLAPSE] requested '%s' entity '%s' ref_uniq='%s' impl_uniq='%s'\n", d.c_str(), e.c_str(),
+                   r == ref_ent_uniq.end() ? "<absent>" : r->second.c_str(), i == impl_ent_uniq.end() ? "<absent>" : i->second.c_str());
     }
     for (const auto& [k, v] : collapse_defs) {
       std::fprintf(stderr, "[LEC_COLLAPSE] set '%s'\n", k.c_str());
@@ -4135,10 +4028,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // function has 21 return points past this line; a tail capture would silently
   // miss most of them. A null `acc` makes all three no-ops.
   cvc5::TermManager tm;
-  Solve_probe       probe(tm, is_sampled(opts.effort) ? nullptr : acc);
-  Fresh_solver      solver(
-      tm,
-      [&](cvc5::Solver& fresh) { probe.attach(fresh); },
+  Solve_probe probe(tm, is_sampled(opts.effort) ? nullptr : acc);
+  Fresh_solver solver(
+      tm, [&](cvc5::Solver& fresh) { probe.attach(fresh); },
       [&](const cvc5::Solver& finished) {
         if (acc != nullptr) {
           capture_cvc5_stats(finished, acc);
@@ -4147,11 +4039,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         probe.drain();
       });
 
-  solver.set_base_slicing(opts.engine == "bmc" && !is_sampled(opts.effort) && opts.decompose != "false" && opts.decompose != "off"
-                          && opts.decompose != "0");
+  solver.set_base_slicing(opts.engine == "bmc" && !is_sampled(opts.effort) && opts.decompose != "false" && opts.decompose != "off" && opts.decompose != "0");
   const auto query_deadline = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end
-                              : opts.work_budget > 0 ? query_start + std::chrono::seconds(opts.work_budget)
-                                                     : livehd::work_clock::time_point{};
+                              : opts.work_budget > 0                             ? query_start + std::chrono::seconds(opts.work_budget)
+                                                                                 : livehd::work_clock::time_point{};
   solver.set_deadline(query_deadline);
   // Subnode Gids of collapsed leaves, so the inductive/BMC flop collection
   // below can skip descending into them (their state is the box's, not a set of
@@ -4208,33 +4099,29 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // nested boxes silently degraded a stateful box to a stateless constant one —
   // a false-PASS hazard. The encoder now hard-errors on a key it cannot find.
   struct Box_inst {
-    std::string           nk;     // box_node_key (per-design structural identity)
-    std::string           cname;  // canonicalized instance hier-name
+    std::string nk;     // box_node_key (per-design structural identity)
+    std::string cname;  // canonicalized instance hier-name
     hhds::Occurrence_node node;
-    bool                  in_ref;
+    bool in_ref;
   };
   absl::flat_hash_map<std::string, std::vector<Box_inst>> boxes_by_def;
-  std::vector<std::string>                                box_defnames;    // insertion order (walk-deterministic)
-  absl::flat_hash_map<std::string, bool>                  def_stateful;    // collapse defs: ANY resolvable body has state?
-  absl::flat_hash_map<std::string, bool>                  def_has_body;    // collapse defs: ANY instance resolves a body?
-  absl::flat_hash_set<const void*>                        scanned_bodies;  // def graphs already state-scanned
+  std::vector<std::string> box_defnames;                // insertion order (walk-deterministic)
+  absl::flat_hash_map<std::string, bool> def_stateful;  // collapse defs: ANY resolvable body has state?
+  absl::flat_hash_map<std::string, bool> def_has_body;  // collapse defs: ANY instance resolves a body?
+  absl::flat_hash_set<const void*> scanned_bodies;      // def graphs already state-scanned
   // hhds Hier_index uniqueness is only guaranteed within ONE level of subnode
   // instantiation: two instances of the same grand-subgraph below a
   // multiply-instantiated middle def collide on gid:hier_pos:nid. A collision
   // among BOX instances would silently alias their keys/symbols and drop one
   // instance's obligations, so detect it and bail to a sound INCONCLUSIVE.
-  absl::flat_hash_set<std::string>                        seen_ref_nk, seen_impl_nk;
-  bool                                                    nk_collision = false;
-  auto                                                    scan_boxes   = [&](hhds::Graph* g, bool in_ref) {
+  absl::flat_hash_set<std::string> seen_ref_nk, seen_impl_nk;
+  bool nk_collision = false;
+  auto scan_boxes = [&](hhds::Graph* g, bool in_ref) {
     for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
       if (graph_util::type_op_of(node) == Ntype_op::Sub && livehd::debug::env<"LHD_LEC_DUMP_COLLAPSE">() != nullptr) {
         auto dsio = node.get_subnode_io();
-        std::fprintf(stderr,
-                     "[LEC_COLLAPSE] %s occ-walk sub '%s' def '%s' has_out_edges=%d\n",
-                     in_ref ? "ref " : "impl",
-                     std::string(node.get_hier_name()).c_str(),
-                     dsio == nullptr ? "?" : std::string(dsio->get_name()).c_str(),
-                     node.has_out_edges() ? 1 : 0);
+        std::fprintf(stderr, "[LEC_COLLAPSE] %s occ-walk sub '%s' def '%s' has_out_edges=%d\n", in_ref ? "ref " : "impl",
+                     std::string(node.get_hier_name()).c_str(), dsio == nullptr ? "?" : std::string(dsio->get_name()).c_str(), node.has_out_edges() ? 1 : 0);
       }
       if (graph_util::type_op_of(node) != Ntype_op::Sub || !node.has_out_edges()) {
         continue;  // the encoder skips consumer-less nodes before its box path
@@ -4243,22 +4130,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (sio == nullptr) {
         continue;
       }
-      std::string       defname(sio->get_name());
+      std::string defname(sio->get_name());
       // The cross-design def key: entity when side-unique (a Pyrope
       // "file.entity" and a slang flat "entity" must land on ONE key for
       // their boxes to correspond), else the full per-side name.
-      const std::string defkey         = canon_def(in_ref, defname);
-      const bool        force_collapse = collapse_ptr != nullptr && collapse_ptr->count(defname) > 0;
+      const std::string defkey = canon_def(in_ref, defname);
+      const bool force_collapse = collapse_ptr != nullptr && collapse_ptr->count(defname) > 0;
       if (livehd::debug::env<"LHD_LEC_DUMP_COLLAPSE">() != nullptr) {
-        std::fprintf(stderr,
-                     "[LEC_COLLAPSE] %s sub '%s' def '%s' key '%s' body=%d force_collapse=%d lib=%d\n",
-                     in_ref ? "ref " : "impl",
-                     std::string(node.get_hier_name()).c_str(),
-                     defname.c_str(),
-                     defkey.c_str(),
-                     node.get_subnode_graph() != nullptr ? 1 : 0,
-                     force_collapse ? 1 : 0,
-                     sub_lib != nullptr && sub_lib->find(node.get_subnode_gid()) != sub_lib->end() ? 1 : 0);
+        std::fprintf(stderr, "[LEC_COLLAPSE] %s sub '%s' def '%s' key '%s' body=%d force_collapse=%d lib=%d\n", in_ref ? "ref " : "impl",
+                     std::string(node.get_hier_name()).c_str(), defname.c_str(), defkey.c_str(), node.get_subnode_graph() != nullptr ? 1 : 0,
+                     force_collapse ? 1 : 0, sub_lib != nullptr && sub_lib->find(node.get_subnode_gid()) != sub_lib->end() ? 1 : 0);
       }
       // Mirrors encode.cpp's Sub classification for every node THIS walk reaches:
       // a sub with a body is DESCENDED (not a box) unless force-collapsed; a
@@ -4326,12 +4207,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         nk_collision = true;
       }
       if (livehd::debug::env<"LHD_LEC_DUMP_COLLAPSE">() != nullptr) {
-        std::fprintf(stderr,
-                     "[LEC_COLLAPSE] box %s def '%s' inst '%s' (walk order %zu)\n",
-                     in_ref ? "ref " : "impl",
-                     defkey.c_str(),
-                     canon_flop_name(node.get_hier_name()).c_str(),
-                     boxes_by_def[defkey].size());
+        std::fprintf(stderr, "[LEC_COLLAPSE] box %s def '%s' inst '%s' (walk order %zu)\n", in_ref ? "ref " : "impl", defkey.c_str(),
+                     canon_flop_name(node.get_hier_name()).c_str(), boxes_by_def[defkey].size());
       }
       // Logical names let a box under a transparent wrapper pair by name with
       // the same instance spelled flat on the other side. A transparent box
@@ -4350,7 +4227,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (nk_collision) {
     Query_result r0;
     r0.verdict = Verdict::Undecided;
-    r0.engine  = opts.engine;
+    r0.engine = opts.engine;
     r0.detail
         = "box-correspondence: duplicate structural node key among box instances (hhds Hier_index collides for a "
           "grand-subgraph below a multiply-instantiated middle def) — instance identity is ambiguous, so neither a "
@@ -4367,7 +4244,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (full != defkey && boxes_by_def.find(full) != boxes_by_def.end()) {
         Query_result r0;
         r0.verdict = Verdict::Undecided;
-        r0.engine  = opts.engine;
+        r0.engine = opts.engine;
         r0.detail  = "box-correspondence: box def '" + full + "' collides with another def's canonical (entity) key — def "
                      "identity is ambiguous, so neither a proof nor a refutation would be trustworthy; rename one module";
         return r0;
@@ -4402,8 +4279,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         const std::string_view na(a.data() + i, ie - i), nb(b.data() + j, je - j);
         // Compare numerically: strip leading zeros, then by length, then lexically.
-        const auto             sa = na.substr(std::min(na.find_first_not_of('0'), na.size() - 1));
-        const auto             sb = nb.substr(std::min(nb.find_first_not_of('0'), nb.size() - 1));
+        const auto sa = na.substr(std::min(na.find_first_not_of('0'), na.size() - 1));
+        const auto sb = nb.substr(std::min(nb.find_first_not_of('0'), nb.size() - 1));
         if (sa.size() != sb.size()) {
           return sa.size() < sb.size();
         }
@@ -4424,7 +4301,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   };
   Io_name_map<std::string> ref_box_keys, impl_box_keys;
   for (const auto& defname : box_defnames) {
-    const auto&      insts = boxes_by_def[defname];
+    const auto& insts = boxes_by_def[defname];
     Io_name_map<int> ref_cnt, impl_cnt;
     for (const auto& bi : insts) {
       (bi.in_ref ? ref_cnt : impl_cnt)[bi.cname]++;
@@ -4439,9 +4316,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
     for (auto* rest : {&ref_rest, &impl_rest}) {
-      std::stable_sort(rest->begin(), rest->end(), [&](const Box_inst* x, const Box_inst* y) {
-        return natural_cname_less(x->cname, y->cname);
-      });
+      std::stable_sort(rest->begin(), rest->end(), [&](const Box_inst* x, const Box_inst* y) { return natural_cname_less(x->cname, y->cname); });
       int ordinal = 0;
       for (const auto* unnamed : *rest) {
         (unnamed->in_ref ? ref_box_keys : impl_box_keys)[unnamed->nk] = defname + "#o" + std::to_string(ordinal++);
@@ -4475,16 +4350,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   {
     auto trusted = [&](std::string_view full) {
       const auto ent = str_tools::canonical_entity_name(full);
-      return std::ranges::any_of(opts.trust, [&](const std::string& t) {
-        return t == full || t == ent || str_tools::canonical_entity_name(t) == ent;
-      });
+      return std::ranges::any_of(opts.trust, [&](const std::string& t) { return t == full || t == ent || str_tools::canonical_entity_name(t) == ent; });
     };
     Def_dead_inputs dead_inputs;
     for (const auto& defkey : box_defnames) {
-      bool                                     skip = false;
-      absl::flat_hash_set<std::string>         dead;
+      bool skip = false;
+      absl::flat_hash_set<std::string> dead;
       absl::flat_hash_map<std::string, int64_t> consts;  // port -> value; -1: the bodies disagree
-      absl::flat_hash_set<const void*>         seen_bodies;
+      absl::flat_hash_set<const void*> seen_bodies;
       for (const auto& bi : boxes_by_def[defkey]) {
         auto sio = bi.node.get_subnode_io();
         if (sio == nullptr || trusted(sio->get_name()) || bi.node.is_loop_subnode()) {
@@ -4528,13 +4401,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   }
 
   absl::flat_hash_map<std::string, State_box> state_boxes;
-  absl::flat_hash_map<std::string, Comb_box>  comb_boxes;
-  Io_name_map<Val>                            shared_bbox;
+  absl::flat_hash_map<std::string, Comb_box> comb_boxes;
+  Io_name_map<Val> shared_bbox;
   {
-    Io_name_map<int>  bw;   // true-blackbox "key:port" -> max real width across designs
-    Io_name_map<bool> bsg;  // "key:port" -> signedness of the widest side
+    Io_name_map<int> bw;          // true-blackbox "key:port" -> max real width across designs
+    Io_name_map<bool> bsg;        // "key:port" -> signedness of the widest side
     Io_name_map<int64_t> bconst;  // "key:port" -> a proven child's constant output (box_const_outputs)
-    auto              out_port_name = [](const std::shared_ptr<hhds::GraphIO>& sio, const auto& dp) -> std::string {
+    auto out_port_name = [](const std::shared_ptr<hhds::GraphIO>& sio, const auto& dp) -> std::string {
       for (const auto& d : sio->get_output_pin_decls()) {
         if (sio->get_output_port_id(d.name) == dp.get_port_id()) {
           return d.name;
@@ -4554,11 +4427,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     auto build_in_ports = [&](const std::vector<Box_inst>& insts_) {
       Io_name_map<int> in_pw;
       for (const auto& bi : insts_) {
-        auto                                            sio = bi.node.get_subnode_io();
+        auto sio = bi.node.get_subnode_io();
         absl::flat_hash_map<hhds::Port_id, std::string> in_name;
         for (const auto& d : sio->get_input_pin_decls()) {
           in_name[sio->get_input_port_id(d.name)] = d.name;
-          int w                                   = static_cast<int>(d.bits);
+          int w = static_cast<int>(d.bits);
           if (auto it = in_pw.find(d.name); it == in_pw.end() || w > it->second) {
             in_pw[d.name] = w;
           }
@@ -4569,8 +4442,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // the widest of BOTH drivers, exactly as the per-edge max did. The port
         // name depends only on the sink, so it is resolved once per pin.
         for (auto sink : bi.node.inp_sorted_pins()) {
-          auto        pid  = sink.get_port_id();
-          auto        nit  = in_name.find(pid);
+          auto pid = sink.get_port_id();
+          auto nit = in_name.find(pid);
           std::string port = nit != in_name.end() ? nit->second : std::to_string(pid);
           for (auto drv : sink.get_driver_pins()) {
             int w = gu::real_width(drv);
@@ -4595,9 +4468,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       return out;
     };
     for (const auto& defname : box_defnames) {
-      const auto& insts         = boxes_by_def[defname];
-      const bool  collapsed     = collapse_ptr != nullptr && collapse_ptr->count(defname) > 0;
-      const bool  body_resolved = def_has_body.count(defname) > 0;
+      const auto& insts = boxes_by_def[defname];
+      const bool collapsed = collapse_ptr != nullptr && collapse_ptr->count(defname) > 0;
+      const bool body_resolved = def_has_body.count(defname) > 0;
       if (opts.box_seq && collapsed && body_resolved) {
         // SEQUENCE-TRANSDUCER box (formal.lec.box_model=seq, the default): fall
         // through to the shared-output path below, exactly like a true
@@ -4614,14 +4487,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         for (const auto& bi : insts) {
           auto sio = bi.node.get_subnode_io();
           for (const auto& e : bi.node.out_edges()) {
-            auto        dp   = e.driver;
+            auto dp = e.driver;
             std::string port = out_port_name(sio, dp);
-            int         w    = gu::real_width(dp);
+            int w = gu::real_width(dp);
             if (w == 0) {
               w = 1;
             }
             if (auto it = box.out_w.find(port); it == box.out_w.end() || w > it->second) {
-              box.out_w[port]   = w;
+              box.out_w[port] = w;
               box.out_sgn[port] = !graph_util::is_unsign(dp);
             }
           }
@@ -4630,14 +4503,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (box.in_w > 0) {
           cvc5::Sort dom = tm.mkBitVectorSort(static_cast<uint32_t>(box.in_w));
           for (const auto& [port, ow] : box.out_w) {
-            box.out_fn[port] = tm.mkConst(tm.mkFunctionSort({dom}, tm.mkBitVectorSort(static_cast<uint32_t>(ow))),
-                                          "uf_cb:" + defname + ":" + port);
+            box.out_fn[port] = tm.mkConst(tm.mkFunctionSort({dom}, tm.mkBitVectorSort(static_cast<uint32_t>(ow))), "uf_cb:" + defname + ":" + port);
           }
         } else {  // no-input leaf = a constant: one shared symbol per (def, port)
           for (const auto& [port, ow] : box.out_w) {
-            box.out_const[port] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(ow)), "cb0:" + defname + ":" + port),
-                                      ow,
-                                      box.out_sgn[port]};
+            box.out_const[port] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(ow)), "cb0:" + defname + ":" + port), ow, box.out_sgn[port]};
           }
         }
         // The encoder looks a Comb_box up by the PER-SIDE callee name; alias
@@ -4680,9 +4550,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             }
           }
           for (const auto& e : bi.node.out_edges()) {
-            auto        dp   = e.driver;
+            auto dp = e.driver;
             std::string port = out_port_name(sio, dp);
-            int         w    = std::max(1, gu::real_width(dp));
+            int w = std::max(1, gu::real_width(dp));
             if (auto it = out_pw.find(port); it == out_pw.end() || w > it->second) {
               out_pw[port] = w;
             }
@@ -4695,21 +4565,20 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;  // the other design's corresponding instance built it (shared UFs)
           }
           State_box box;
-          box.in_ports        = in_ports;
-          box.in_w            = in_w;
-          box.state_w         = 64;  // abstract state width (the same for both designs -> sound)
+          box.in_ports = in_ports;
+          box.in_w = in_w;
+          box.state_w = 64;  // abstract state width (the same for both designs -> sound)
           cvc5::Sort bv_state = tm.mkBitVectorSort(static_cast<uint32_t>(box.state_w));
           for (const auto& [pname, ow] : out_pw) {
-            box.out_w[pname]  = ow;
-            box.out_fn[pname] = tm.mkConst(tm.mkFunctionSort({bv_state}, tm.mkBitVectorSort(static_cast<uint32_t>(ow))),
-                                           "uf_out:" + bk + ":" + pname);
+            box.out_w[pname] = ow;
+            box.out_fn[pname] = tm.mkConst(tm.mkFunctionSort({bv_state}, tm.mkBitVectorSort(static_cast<uint32_t>(ow))), "uf_out:" + bk + ":" + pname);
           }
           std::vector<cvc5::Sort> next_dom;  // next_state = UF_next(inputs, state)
           if (box.in_w > 0) {
             next_dom.push_back(tm.mkBitVectorSort(static_cast<uint32_t>(box.in_w)));
           }
           next_dom.push_back(bv_state);
-          box.next_fn     = tm.mkConst(tm.mkFunctionSort(next_dom, bv_state), "uf_next:" + bk);
+          box.next_fn = tm.mkConst(tm.mkFunctionSort(next_dom, bv_state), "uf_next:" + bk);
           state_boxes[bk] = std::move(box);
         }
         continue;
@@ -4717,18 +4586,18 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // TRUE blackbox (unresolved def, or a collapse def with no body): shared
       // output symbols per correspondence key, at the max width across designs.
       for (const auto& bi : insts) {
-        const std::string& bk  = (bi.in_ref ? ref_box_keys : impl_box_keys).at(bi.nk);
-        auto               sio = bi.node.get_subnode_io();
+        const std::string& bk = (bi.in_ref ? ref_box_keys : impl_box_keys).at(bi.nk);
+        auto sio = bi.node.get_subnode_io();
         for (const auto& e : bi.node.out_edges()) {
-          auto        dp   = e.driver;
+          auto dp = e.driver;
           std::string port = out_port_name(sio, dp);
-          std::string key  = bk + ":" + port;
-          int         w    = gu::real_width(dp);
+          std::string key = bk + ":" + port;
+          int w = gu::real_width(dp);
           if (w == 0) {
             w = 1;
           }
           if (auto it = bw.find(key); it == bw.end() || w > it->second) {
-            bw[key]  = w;
+            bw[key] = w;
             bsg[key] = !graph_util::is_unsign(dp);
           }
           if (auto cit = box_const_outputs.find(defname + ":" + port); cit != box_const_outputs.end()) {
@@ -4766,12 +4635,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // site that keys a memory reads these maps, and so does the encoder
   // (set_mem_keys).
   struct Mem_census_entry {
-    std::string nk;      // box_node_key: the structural node identity
-    std::string shape;   // "<size>x<bits>"
-    std::string name;    // hier name
-    bool        named;   // the node carries its own name
-    bool        uninit;  // a port-written memory with no initial contents, reset arm or $readmem image
-    Mem_sig     sig;
+    std::string nk;     // box_node_key: the structural node identity
+    std::string shape;  // "<size>x<bits>"
+    std::string name;   // hier name
+    bool named;         // the node carries its own name
+    bool uninit;        // a port-written memory with no initial contents, reset arm or $readmem image
+    Mem_sig sig;
   };
   auto mem_census = [&](hhds::Graph* g) {
     std::vector<Mem_census_entry> out;
@@ -4779,23 +4648,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (graph_util::type_op_of(node) != Ntype_op::Memory || !node.has_out_edges()) {
         continue;
       }
-      auto       sig    = read_mem_sig(node);
-      const auto mtype  = graph_util::get_driver_of_sink_name(node, "type");
+      auto sig = read_mem_sig(node);
+      const auto mtype = graph_util::get_driver_of_sink_name(node, "type");
       const bool uninit = sig.n_wr > 0 && !(mtype.is_const() && graph_util::const_of(mtype).to_just_i64() == 2)
                           && graph_util::get_driver_of_sink_name(node, "update").is_invalid()
                           && graph_util::get_driver_of_sink_name(node, "initial").is_invalid()
                           && graph_util::get_driver_of_sink_name(node, "reset").is_invalid() && !graph_util::memory_image_of(node);
-      out.push_back(Mem_census_entry{.nk     = box_node_key(node),
-                                     .shape  = std::to_string(sig.size) + "x" + std::to_string(sig.bits),
-                                     .name   = std::string(node.get_hier_name()),
-                                     .named  = !node.get_name().empty(),
+      out.push_back(Mem_census_entry{.nk = box_node_key(node),
+                                     .shape = std::to_string(sig.size) + "x" + std::to_string(sig.bits),
+                                     .name = std::string(node.get_hier_name()),
+                                     .named = !node.get_name().empty(),
                                      .uninit = uninit,
-                                     .sig    = sig});
+                                     .sig = sig});
     }
     return out;
   };
-  const auto               ref_mem_census  = mem_census(ref);
-  const auto               impl_mem_census = mem_census(impl);
+  const auto ref_mem_census = mem_census(ref);
+  const auto impl_mem_census = mem_census(impl);
   Io_name_map<std::string> ref_mem_cut_keys, impl_mem_cut_keys;
   absl::flat_hash_set<std::string> positional_mem_keys;  // keys paired by memory_index_path, not by name
   {
@@ -4838,7 +4707,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
     for (const auto* census : {&ref_mem_census, &impl_mem_census}) {
-      auto&            keys = census == &ref_mem_census ? ref_mem_cut_keys : impl_mem_cut_keys;
+      auto& keys = census == &ref_mem_census ? ref_mem_cut_keys : impl_mem_cut_keys;
       Io_name_map<int> ordinal;
       for (const auto& e : *census) {
         const auto cname = memory_correspondence_name(e.name);
@@ -4848,7 +4717,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         if (e.uninit && opts.gold_x != "zero") {
           const auto ipath = memory_index_path(e.name);
-          const auto pk    = e.shape + "\x1f" + ipath;
+          const auto pk = e.shape + "\x1f" + ipath;
           if (ref_pos_cnt[pk] == 1 && impl_pos_cnt[pk] == 1) {
             keys[e.nk] = mem_state_key(e.sig, "pos:" + ipath);  // '@' never appears in a correspondence name
             positional_mem_keys.insert(keys[e.nk]);
@@ -4864,7 +4733,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // walks drifted: the memory then gets a private key, which shares nothing
   // (sound; at worst an uninitialized read refutes).
   auto mem_cut_key = [&](const hhds::Graph* g, const hhds::Occurrence_node& node) -> std::string {
-    const auto  nk  = box_node_key(node);
+    const auto nk = box_node_key(node);
     const auto& map = g == ref ? ref_mem_cut_keys : impl_mem_cut_keys;
     if (auto it = map.find(nk); it != map.end()) {
       return it->second;
@@ -4886,11 +4755,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // on the other or the shared symbol is one-sided.
     for (auto* g : {ref, impl}) {
       for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
-        if (graph_util::type_op_of(node) != Ntype_op::Memory || !node.has_out_edges()
-            || !memory_is_ignored(node, opts.ignore_memory)) {
+        if (graph_util::type_op_of(node) != Ntype_op::Memory || !node.has_out_edges() || !memory_is_ignored(node, opts.ignore_memory)) {
           continue;
         }
-        auto        sig = read_mem_sig(node);
+        auto sig = read_mem_sig(node);
         std::string key = mem_cut_key(g, node);
         for (int r = 0; r < sig.n_rd; ++r) {
           const std::string k = "ignmem:" + key + ":rd" + std::to_string(r);
@@ -4902,7 +4770,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
   }
   const auto* state_boxes_ptr = state_boxes.empty() ? nullptr : &state_boxes;
-  const auto* comb_boxes_ptr  = comb_boxes.empty() ? nullptr : &comb_boxes;
+  const auto* comb_boxes_ptr = comb_boxes.empty() ? nullptr : &comb_boxes;
 
   // A stateful or stateless collapse adds uninterpreted functions; widen the
   // logic to include UF (and keep arrays for the memory cut). The eager internal
@@ -4961,13 +4829,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // instead of a 0 that would read as UNBOUNDED to cvc5.
   // OFF (byte-identical to the old per-phase behavior) for the deterministic
   // rlimit/compile tier and for timeout==0 (unbounded), so CI stays reproducible.
-  const bool                          budget_on       = opts.work_budget > 0 && opts.compile_resource_limit == 0;
-  const long long                     budget_ms       = static_cast<long long>(opts.work_budget) * 1000;
+  const bool budget_on = opts.work_budget > 0 && opts.compile_resource_limit == 0;
+  const long long budget_ms = static_cast<long long>(opts.work_budget) * 1000;
   // the per-unit min_work: the floor this query never drops below once the shared
   // allowance is spent (>=1ms — 0 reads as UNBOUNDED to cvc5).
-  const long long                     budget_floor_ms = std::max<long long>(1, static_cast<long long>(opts.min_work) * 1000);
-  livehd::work_clock::duration        solve_spent{};
-  auto                                budget_left_ms = [&]() -> long long {
+  const long long budget_floor_ms = std::max<long long>(1, static_cast<long long>(opts.min_work) * 1000);
+  livehd::work_clock::duration solve_spent{};
+  auto budget_left_ms = [&]() -> long long {
     const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
     return std::max<long long>(budget_floor_ms, budget_ms - spent);
   };
@@ -4992,10 +4860,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (budget_on) {
       solver.setOption("reproducible-resource-limit", rlimit_of_ticks(budget_left_ms()));
     }
-    const auto t0   = livehd::work_clock::now();
-    auto       r   = solver.checkSat();
-    solve_spent    += livehd::work_clock::now() - t0;
-    res.solve_work  = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+    const auto t0 = livehd::work_clock::now();
+    auto r = solver.checkSat();
+    solve_spent += livehd::work_clock::now() - t0;
+    res.solve_work = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
     return r;
   };
 
@@ -5007,7 +4875,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // miters correctly and keeps the SAT assignment, so witness extraction is
   // safe — but it has no theory of arrays, so restrict it to array-free queries.
   // Memory cuts (M4) introduce array symbols; those keep the default solver.
-  bool has_mem       = false;
+  bool has_mem = false;
   bool has_small_mem = false;
   for (auto* g : {ref, impl}) {
     // Hierarchical: a memory one level down still introduces ARRAY symbols, and
@@ -5015,8 +4883,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
       if (graph_util::type_op_of(node) == Ntype_op::Memory) {
         has_mem = true;
-        if (const auto sig = read_mem_sig(node); sig.bits > 0 && sig.size > 0 && sig.addr_w > 0
-                                                            && static_cast<uint32_t>(sig.addr_w) <= kArray_blast_index_bits) {
+        if (const auto sig = read_mem_sig(node);
+            sig.bits > 0 && sig.size > 0 && sig.addr_w > 0 && static_cast<uint32_t>(sig.addr_w) <= kArray_blast_index_bits) {
           has_small_mem = true;
           break;
         }
@@ -5035,12 +4903,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (has_small_mem) {
     solver.set_array_blast(kArray_blast_index_bits);
   }
-  solver.set_profile(opts.profile,
-                     {.has_mem         = has_mem,
-                      .has_boxes       = state_boxes_ptr != nullptr || comb_boxes_ptr != nullptr,
-                      .witness         = opts.witness || is_sampled(opts.effort),
-                      .compiler_budget = opts.compile_resource_limit > 0,
-                      .int_blast       = int_blast});
+  solver.set_profile(opts.profile, {.has_mem = has_mem,
+                                    .has_boxes = state_boxes_ptr != nullptr || comb_boxes_ptr != nullptr,
+                                    .witness = opts.witness || is_sampled(opts.effort),
+                                    .compiler_budget = opts.compile_resource_limit > 0,
+                                    .int_blast = int_blast});
   if (!has_mem && state_boxes_ptr == nullptr && comb_boxes_ptr == nullptr && !int_blast) {
     solver.setLogic("QF_BV");
   }
@@ -5083,7 +4950,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     return by;
   };
-  const auto ref_mem_shapes  = mem_names_by_shape(ref_mem_census);
+  const auto ref_mem_shapes = mem_names_by_shape(ref_mem_census);
   const auto impl_mem_shapes = mem_names_by_shape(impl_mem_census);
   absl::flat_hash_map<std::string, std::vector<std::pair<std::string, std::string>>> mem_pairs_by_shape;
   absl::flat_hash_set<std::string> positional_pairs;  // ref name \x01 impl name, paired by memory_index_path
@@ -5107,14 +4974,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (livehd::debug::env<"LHD_LEC_DUMP_MEMS">() != nullptr) {
     auto dump = [](const std::vector<Mem_census_entry>& census, const Io_name_map<std::string>& keys, const char* side) {
       for (const auto& e : census) {
-        std::fprintf(stderr,
-                     "[LEC_MEM %s] %s %s => %s%s key=%s\n",
-                     side,
-                     e.shape.c_str(),
-                     e.name.c_str(),
-                     memory_correspondence_name(e.name).c_str(),
-                     is_cgen_memory_storage_name(e.name) ? " [cgen]" : "",
-                     display_name(keys.at(e.nk)).c_str());
+        std::fprintf(stderr, "[LEC_MEM %s] %s %s => %s%s key=%s\n", side, e.shape.c_str(), e.name.c_str(), memory_correspondence_name(e.name).c_str(),
+                     is_cgen_memory_storage_name(e.name) ? " [cgen]" : "", display_name(keys.at(e.nk)).c_str());
       }
     };
     dump(ref_mem_census, ref_mem_cut_keys, "REF");
@@ -5141,8 +5002,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   };
   // true ⇒ this shape's key pairing is trustworthy, so collapse it.
   auto shape_collapse_ok = [&](const std::string& sg) -> bool {
-    auto   ri = ref_mem_shapes.find(sg);
-    auto   ii = impl_mem_shapes.find(sg);
+    auto ri = ref_mem_shapes.find(sg);
+    auto ii = impl_mem_shapes.find(sg);
     size_t rn = ri == ref_mem_shapes.end() ? 0 : ri->second.size();
     size_t in = ii == impl_mem_shapes.end() ? 0 : ii->second.size();
     // At most one memory of this shape per side: the pairing is UNAMBIGUOUS
@@ -5161,8 +5022,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       return true;
     }
     static const std::vector<std::pair<std::string, std::string>> no_pairs;
-    const auto                                                    pit   = mem_pairs_by_shape.find(sg);
-    const auto&                                                   pairs = pit == mem_pairs_by_shape.end() ? no_pairs : pit->second;
+    const auto pit = mem_pairs_by_shape.find(sg);
+    const auto& pairs = pit == mem_pairs_by_shape.end() ? no_pairs : pit->second;
     // Name-anchored check: when every pair carries the SAME canonical name on
     // both sides, the key pairing IS the tier-1 name pairing, so it is
     // trustworthy regardless of extra memories on the longer side — their keys
@@ -5189,13 +5050,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           // the other side's memory at all (e.g. one inside a compact loop).
           const auto rc = canon_flop_name(rname);
           const auto ic = canon_flop_name(iname);
-          aligned       = mem_confirmed.contains(rc + "\x01" + ic) || (!mem_opined.contains(rc) && !mem_opined.contains(ic));
+          aligned = mem_confirmed.contains(rc + "\x01" + ic) || (!mem_opined.contains(rc) && !mem_opined.contains(ic));
           continue;
         }
-        const std::string rcn        = memory_correspondence_name(rname);
-        const std::string icn        = memory_correspondence_name(iname);
-        const bool        cgen_exact = is_cgen_memory_storage_name(rname) != is_cgen_memory_storage_name(iname);
-        aligned                      = !rcn.empty() && rcn == icn && (cgen_exact || mem_diverged.count(rcn) == 0);
+        const std::string rcn = memory_correspondence_name(rname);
+        const std::string icn = memory_correspondence_name(iname);
+        const bool cgen_exact = is_cgen_memory_storage_name(rname) != is_cgen_memory_storage_name(iname);
+        aligned = !rcn.empty() && rcn == icn && (cgen_exact || mem_diverged.count(rcn) == 0);
       }
       if (aligned) {
         return true;
@@ -5207,8 +5068,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // unsound. Uncollapse the whole shape (the diverged-use case this guard exists
     // for; "Rarely" per the todo, so the completeness cost of dropping the bucket
     // is negligible).
-    if ((ri != ref_mem_shapes.end() && bucket_has_diverged(ri->second))
-        || (ii != impl_mem_shapes.end() && bucket_has_diverged(ii->second))) {
+    if ((ri != ref_mem_shapes.end() && bucket_has_diverged(ri->second)) || (ii != impl_mem_shapes.end() && bucket_has_diverged(ii->second))) {
       return false;
     }
     // Only second-guess an ambiguous bucket when semdiff actually paired one of
@@ -5241,7 +5101,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // reuses the symbol for the matching memory in each design.
   auto build_shared_mems = [&](std::string_view tag) {
     Io_name_map<cvc5::Term> sm;
-    auto                    add = [&](hhds::Graph* g) {
+    auto add = [&](hhds::Graph* g) {
       // HIERARCHICAL, like the flop census (add_flops): the ENCODER enumerates
       // memories with forward_hier under the ambient opaque scope, so a census
       // that walked only the top BODY missed every memory one level down. Those
@@ -5268,9 +5128,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           // ambiguous case where BOTH designs still contain memories of this
           // shape; minting the same key there would assert the very pairing
           // that shape_collapse_ok rejected.
-          const auto rit      = ref_mem_shapes.find(sg);
-          const auto iit      = impl_mem_shapes.find(sg);
-          const bool ref_has  = rit != ref_mem_shapes.end() && !rit->second.empty();
+          const auto rit = ref_mem_shapes.find(sg);
+          const auto iit = impl_mem_shapes.find(sg);
+          const bool ref_has = rit != ref_mem_shapes.end() && !rit->second.empty();
           const bool impl_has = iit != impl_mem_shapes.end() && !iit->second.empty();
           if (ref_has && impl_has) {
             continue;
@@ -5280,9 +5140,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (sm.count(key)) {
           continue;
         }
-        cvc5::Sort asort = tm.mkArraySort(tm.mkBitVectorSort(static_cast<uint32_t>(sig.addr_w)),
-                                          tm.mkBitVectorSort(static_cast<uint32_t>(sig.bits)));
-        sm[key]          = tm.mkConst(asort, std::string(tag) + key);
+        cvc5::Sort asort = tm.mkArraySort(tm.mkBitVectorSort(static_cast<uint32_t>(sig.addr_w)), tm.mkBitVectorSort(static_cast<uint32_t>(sig.bits)));
+        sm[key] = tm.mkConst(asort, std::string(tag) + key);
       }
     };
     add(ref);
@@ -5317,14 +5176,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           continue;  // ROM: per-design a_cur pinned to its own init
         }
       }
-      std::string key  = mem_cut_key(g, node);
-      auto        init = graph_util::get_driver_of_sink_name(node, "initial");
+      std::string key = mem_cut_key(g, node);
+      auto init = graph_util::get_driver_of_sink_name(node, "initial");
       if (init.is_invalid() || !init.is_const() || graph_util::memory_image_of(node)) {
         continue;
       }
 
-      const int   width = sig.size * sig.bits;
-      std::string bin   = graph_util::const_of(init).to_binary();
+      const int width = sig.size * sig.bits;
+      std::string bin = graph_util::const_of(init).to_binary();
       for (auto& ch : bin) {
         if (ch != '0' && ch != '1') {
           ch = '0';
@@ -5361,8 +5220,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   };
   // The reference image keys an implementation memory WITHOUT an image shares.
   auto ref_images_without_impl_image = [&]() {
-    const auto                       ref_images  = collect_memory_images(ref);
-    const auto                       impl_images = collect_memory_images(impl);
+    const auto ref_images = collect_memory_images(ref);
+    const auto impl_images = collect_memory_images(impl);
     absl::flat_hash_set<std::string> impl_keys;
     for (auto node : impl->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
       if (graph_util::type_op_of(node) == Ntype_op::Memory && node.has_out_edges()) {
@@ -5387,7 +5246,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // concat(leaves in decl order) == flat value, counted as MATCHED in the
   // completeness bookkeeping. Flop/next-state pairing is untouched (it is
   // keyed by canon_flop_name, not port names).
-  const std::vector<Port_bundle>  port_bundles = detect_port_bundles(ref, impl);
+  const std::vector<Port_bundle> port_bundles = detect_port_bundles(ref, impl);
   std::vector<const Port_bundle*> in_bundles, out_bundles;
   for (const auto& b : port_bundles) {
     (b.is_input ? in_bundles : out_bundles).push_back(&b);
@@ -5420,11 +5279,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // encoder adopts each decl's local sign at its lookup site.
   auto bundle_leaf_vals = [&](const Port_bundle& b, const cvc5::Term& flat) {
     std::vector<std::pair<std::string, Val>> lv;
-    int                                      cum = 0;
+    int cum = 0;
     for (const auto& [ln, lw] : b.leaves) {
       const int hi = b.width - 1 - cum;
       const int lo = b.width - cum - lw;
-      auto      op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(hi), static_cast<uint32_t>(lo)});
+      auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(hi), static_cast<uint32_t>(lo)});
       lv.emplace_back(ln, Val{tm.mkTerm(op, {flat}), lw, false});
       cum += lw;
     }
@@ -5436,11 +5295,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // member — the caller then falls back to unmatched bookkeeping (gates to
   // Unknown, never a false verdict). NOTE the ref-X don't-care plane
   // (formal.lec.gold_x=ignore) is not applied to bundle points (v1).
-  auto bundle_out_terms
-      = [&](const Port_bundle& b, const Encoded& renc, const Encoded& ienc, cvc5::Term& rt, cvc5::Term& it) -> bool {
+  auto bundle_out_terms = [&](const Port_bundle& b, const Encoded& renc, const Encoded& ienc, cvc5::Term& rt, cvc5::Term& it) -> bool {
     const Encoded& flat_e = b.flat_in_ref ? renc : ienc;
     const Encoded& leaf_e = b.flat_in_ref ? ienc : renc;
-    auto           fv     = flat_e.outputs.find(b.base);
+    auto fv = flat_e.outputs.find(b.base);
     if (fv == flat_e.outputs.end()) {
       return false;
     }
@@ -5453,10 +5311,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       parts.push_back(fit_to(tm, lv->second, lw));
     }
-    cvc5::Term cat  = parts.size() == 1 ? parts[0] : tm.mkTerm(cvc5::Kind::BITVECTOR_CONCAT, parts);
+    cvc5::Term cat = parts.size() == 1 ? parts[0] : tm.mkTerm(cvc5::Kind::BITVECTOR_CONCAT, parts);
     cvc5::Term flat = fit_to(tm, fv->second, b.width);
-    rt              = b.flat_in_ref ? flat : cat;
-    it              = b.flat_in_ref ? cat : flat;
+    rt = b.flat_in_ref ? flat : cat;
+    it = b.flat_in_ref ? cat : flat;
     return true;
   };
 
@@ -5481,9 +5339,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // proof (the solver still checks every output).
   struct State_window {
     int wide_side = 0;  // 0 = ref, 1 = impl
-    int lo        = 0;  // window [lo, lo + w_narrow) of the wide flop
-    int w_narrow  = 0;
-    int w_wide    = 0;
+    int lo = 0;         // window [lo, lo + w_narrow) of the wide flop
+    int w_narrow = 0;
+    int w_wide = 0;
   };
   absl::flat_hash_map<std::string, State_window> state_windows;
   if (livehd::debug::env<"LHD_LEC_WINDOW_OFF">() == nullptr) {
@@ -5497,8 +5355,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (q.is_invalid()) {
           continue;
         }
-        const auto key      = eff(node.get_hier_name());
-        const int  w        = std::max(1, gu::real_width(q));
+        const auto key = eff(node.get_hier_name());
+        const int w = std::max(1, gu::real_width(q));
         auto [it, inserted] = sw[s].try_emplace(key, w);
         if (!inserted && it->second != w) {
           it->second = -1;  // ambiguous key on its own side: never windowed
@@ -5546,10 +5404,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (dit == demand.end() || !dit->second.any()) {
           continue;
         }
-        const int w_wide   = sw[s].at(key);
+        const int w_wide = sw[s].at(key);
         const int w_narrow = sw[1 - s].at(key);
-        const int lo_bit   = dit->second.lowest();
-        const int hi_bit   = dit->second.highest();
+        const int lo_bit = dit->second.lowest();
+        const int hi_bit = dit->second.highest();
         if (hi_bit - lo_bit + 1 > w_narrow) {
           continue;  // live bits do not fit the narrow flop: keep the bit-0 alignment
         }
@@ -5559,25 +5417,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         state_windows.emplace(key, State_window{s, lo, w_narrow, w_wide});
         if (livehd::debug::env<"LHD_LEC_DUMP_OBS">() != nullptr) {
-          std::fprintf(stderr,
-                       "[LEC_WINDOW] %s: %s[%d:%d] (live bits %d..%d of %d) <-> %d-bit %s\n",
-                       key.c_str(),
-                       s == 0 ? "ref" : "impl",
-                       lo + w_narrow - 1,
-                       lo,
-                       lo_bit,
-                       hi_bit,
-                       w_wide,
-                       w_narrow,
-                       s == 0 ? "impl" : "ref");
+          std::fprintf(stderr, "[LEC_WINDOW] %s: %s[%d:%d] (live bits %d..%d of %d) <-> %d-bit %s\n", key.c_str(), s == 0 ? "ref" : "impl", lo + w_narrow - 1,
+                       lo, lo_bit, hi_bit, w_wide, w_narrow, s == 0 ? "impl" : "ref");
         }
       }
     }
   }
   // The narrow side's seed for a windowed key: the window of the wide symbol.
   auto window_seed = [&](const Val& wide, const State_window& sw) -> Val {
-    auto op
-        = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(sw.lo + sw.w_narrow - 1), static_cast<uint32_t>(sw.lo)});
+    auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(sw.lo + sw.w_narrow - 1), static_cast<uint32_t>(sw.lo)});
     Val v{tm.mkTerm(op, {wide.term}), sw.w_narrow, wide.is_signed};
     if (!wide.x_mask.isNull()) {
       v.x_mask = tm.mkTerm(op, {wide.x_mask});
@@ -5605,8 +5453,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // reachable within N cycles are explored — sound for that bound (this is what
   // yosys' own lgcheck does with its bounded miter).
   if (opts.engine == "bmc") {
-    int           N             = opts.bound > 0 ? opts.bound : 6;
-    const bool    sample_effort = is_sampled(opts.effort);
+    int N = opts.bound > 0 ? opts.bound : 6;
+    const bool sample_effort = is_sampled(opts.effort);
     Input_sampler sampler(tm);
     // Clock inputs keep their free/scheduled role; sampling pins data inputs
     // only (reset inputs are already pinned by the phase).
@@ -5619,13 +5467,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
     if (sample_effort
-        && (!shared_bbox.empty() || state_boxes_ptr != nullptr || comb_boxes_ptr != nullptr || !opts.collapse.empty()
-            || !opts.trust.empty() || !opts.ignore_memory.empty())) {
-      res.unsupported  = true;
-      res.detail      += "; sampled testing needs concrete hierarchy and modeled memories (no collapsed/trusted/opaque boxes)";
+        && (!shared_bbox.empty() || state_boxes_ptr != nullptr || comb_boxes_ptr != nullptr || !opts.collapse.empty() || !opts.trust.empty()
+            || !opts.ignore_memory.empty())) {
+      res.unsupported = true;
+      res.detail += "; sampled testing needs concrete hierarchy and modeled memories (no collapsed/trusted/opaque boxes)";
       return res;
     }
-    Encoder   enc(tm);
+    Encoder enc(tm);
     if (sample_effort) {
       // All reset and trace frames share the sampler's work budget. Stop building a miter
       // when no work remains to run even one vector.
@@ -5649,10 +5497,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // on the SAME time base -- encoding one side phase-scheduled and the other
     // not compares two designs in different time bases, which is the failure the
     // M8 preflight's "declined rather than half-transform" rule exists to stop.
-    const auto*      clk_forest = opts.clock_forest.empty() ? nullptr : &opts.clock_forest;
-    const auto*      impl_forest = opts.clock_forest_impl.empty() ? clk_forest : &opts.clock_forest_impl;
-    const Phase_plan ref_plan   = plan_phases(ref, collapse_ptr, clk_forest);
-    const Phase_plan impl_plan  = plan_phases(impl, collapse_ptr, impl_forest);
+    const auto* clk_forest = opts.clock_forest.empty() ? nullptr : &opts.clock_forest;
+    const auto* impl_forest = opts.clock_forest_impl.empty() ? clk_forest : &opts.clock_forest_impl;
+    const Phase_plan ref_plan = plan_phases(ref, collapse_ptr, clk_forest);
+    const Phase_plan impl_plan = plan_phases(impl, collapse_ptr, impl_forest);
     // A design with only a recognized GATE (no latch, no negedge endpoint) does
     // not need sub-period resolution, but it does need the schedule's chain
     // CANONICALIZATION -- a gate of a gate is what the per-node encoder refuses
@@ -5661,22 +5509,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // `use_phase` MUST imply `use_plan`: running microsteps without handing the
     // encoder the plan leaves it on the legacy path, where a Latch is refused
     // outright -- the schedule gets printed and then silently decides nothing.
-    const bool       use_plan   = opts.phase_sched && (ref_plan.needs_plan() || impl_plan.needs_plan());
-    const bool       use_phase  = use_plan && (ref_plan.multi || impl_plan.multi);
+    const bool use_plan = opts.phase_sched && (ref_plan.needs_plan() || impl_plan.needs_plan());
+    const bool use_phase = use_plan && (ref_plan.multi || impl_plan.multi);
     if (use_plan && (!ref_plan.ok || !impl_plan.ok)) {
       // A schedule REFUSAL decides nothing: it is not a budget problem and a
       // bigger timeout cannot change it, so it must hard-fail like an encoder
       // refusal rather than degrade to an exit-0 "could not decide".
-      res.verdict      = Verdict::Undecided;
-      res.unsupported  = true;
-      res.detail      += "; phase schedule refused: " + (ref_plan.ok ? impl_plan.error : ref_plan.error);
+      res.verdict = Verdict::Undecided;
+      res.unsupported = true;
+      res.detail += "; phase schedule refused: " + (ref_plan.ok ? impl_plan.error : ref_plan.error);
       return res;
     }
     if (use_plan) {
       if (auto clash = plan_root_clash(ref_plan, impl_plan); !clash.empty()) {
-        res.verdict      = Verdict::Undecided;
-        res.unsupported  = true;
-        res.detail      += "; phase schedule refused: " + clash;
+        res.verdict = Verdict::Undecided;
+        res.unsupported = true;
+        res.detail += "; phase schedule refused: " + clash;
         return res;
       }
     }
@@ -5694,10 +5542,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // not hypothetical -- the active-low gate flavour samples before the FALL,
       // and dropping that microstep leaves the guard at its power-on value for
       // the whole run (`phase_clock_gate_invert`).
-      const bool need_cl
-          = ref_plan.n_latch_low > 0 || impl_plan.n_latch_low > 0 || ref_plan.n_guard_low > 0 || impl_plan.n_guard_low > 0;
-      const bool need_ch
-          = ref_plan.n_latch_high > 0 || impl_plan.n_latch_high > 0 || ref_plan.n_guard_high > 0 || impl_plan.n_guard_high > 0;
+      const bool need_cl = ref_plan.n_latch_low > 0 || impl_plan.n_latch_low > 0 || ref_plan.n_guard_low > 0 || impl_plan.n_guard_low > 0;
+      const bool need_ch = ref_plan.n_latch_high > 0 || impl_plan.n_latch_high > 0 || ref_plan.n_guard_high > 0 || impl_plan.n_guard_high > 0;
       if (need_cl) {
         steps.push_back(static_cast<int>(Phase::Close_low));
       }
@@ -5713,7 +5559,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // sees the previous period's fall batch committed) and the first active one
     // after the rise batch.
     const size_t obs_a = 0;
-    size_t       obs_b = 0;
+    size_t obs_b = 0;
     for (size_t k = 0; k < steps.size(); ++k) {
       if (steps[k] > static_cast<int>(Phase::Rise)) {
         obs_b = k;
@@ -5722,8 +5568,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     const int P = static_cast<int>(steps.size());
     if (use_phase) {
-      res.detail
-          += "; phase schedule P=" + std::to_string(P) + " ref[" + ref_plan.describe() + "] impl[" + impl_plan.describe() + "]";
+      res.detail += "; phase schedule P=" + std::to_string(P) + " ref[" + ref_plan.describe() + "] impl[" + impl_plan.describe() + "]";
     }
 
     // Both sides' decls are MERGED (see Top_in): the old "keep the wider, skip
@@ -5731,11 +5576,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // fact the sign-slot reconciliation needs.
     using In = Top_in;
     Io_name_map<In> ins;
-    auto            collect_ins = [&](hhds::Graph* g) {
+    auto collect_ins = [&](hhds::Graph* g) {
       auto gio = g->get_io();
       for (const auto& d : gio->get_input_pin_decls()) {
         auto pin = g->get_input_pin(d.name);
-        int  w   = gu::real_width(pin, *gio, d.name);
+        int w = gu::real_width(pin, *gio, d.name);
         if (w == 0) {
           w = 1;
         }
@@ -5761,9 +5606,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // `ins` map by name alone could pin an unrelated same-named top input
     // (under-exploration -> unsound PROVEN). Subgraph-local resets are left
     // free; the canonical-name fallback below still covers pass-through resets.
-    auto       reset_negset       = detect_resets(opts, ins, {ref, impl});
+    auto reset_negset = detect_resets(opts, ins, {ref, impl});
     const bool phase_reset = opts.phase == "just_reset";
-    const bool phase_run   = opts.phase == "after_reset";
+    const bool phase_run = opts.phase == "after_reset";
     auto collect_state_keys = [&](hhds::Graph* g) {
       std::set<std::string> keys;
       for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
@@ -5791,16 +5636,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // then compares only flushed, input-determined behavior. (Sound either way —
     // the window still exercises `bound` free-running cycles, and UNDER-flushing
     // can only cause a false REFUTE, never a false PROVEN.)
-    bool       has_power_on = false, has_state_reset = false;
+    bool has_power_on = false, has_state_reset = false;
     for (auto* graph : {ref, impl}) {
       for (auto node : graph->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
         const auto op = graph_util::type_op_of(node);
         if (op != Ntype_op::Flop && op != Ntype_op::Latch && op != Ntype_op::Memory) {
           continue;
         }
-        const auto reset  = graph_util::get_driver_of_sink_name(node, op == Ntype_op::Memory ? "reset" : "reset_pin");
+        const auto reset = graph_util::get_driver_of_sink_name(node, op == Ntype_op::Memory ? "reset" : "reset_pin");
         const bool resets = !reset.is_invalid() && !reset.is_known_false();
-        has_state_reset   = has_state_reset || resets;
+        has_state_reset = has_state_reset || resets;
         // The edge-normalization divider starts concretely only to choose
         // clock slots. It is not a source power-on guarantee and must not
         // suppress the design's reset/flush prologue.
@@ -5814,7 +5659,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // only observable difference: an unconditional first write replaces s0.
     // Compare its specified power-on state before advancing a clock instead.
     const bool check_power_on = phase_run && has_power_on && !has_state_reset;
-    int        reset_hold     = phase_run && !check_power_on ? (opts.reset_cycles > 0 ? opts.reset_cycles : 1) : 0;
+    int reset_hold = phase_run && !check_power_on ? (opts.reset_cycles > 0 ? opts.reset_cycles : 1) : 0;
     if (phase_run && !check_power_on) {
       int flush = std::max(pipeline_flush_latency(ref), pipeline_flush_latency(impl));
       if (flush > reset_hold) {
@@ -5837,42 +5682,42 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // phase we instead start from a FRESH arbitrary equal state and let the
     // reset-hold prologue drive both designs into their reset state — so the
     // checked window genuinely exercises free-running behavior from reset.
-    Io_name_map<Val>                  ref_state, impl_state;
+    Io_name_map<Val> ref_state, impl_state;
     std::vector<Packed_scalar_bridge> bmc_packed_scalar;
-    absl::flat_hash_set<std::string>  bank_hold_keys;        // reset-less bank flops: hold across the reset prologue
-    absl::flat_hash_set<std::string>  ref_power_init_keys;   // ref keys with an explicit power-on value
-    size_t                            unpaired_state_n = 0;  // state cuts with no counterpart (disclosed in the verdict)
+    absl::flat_hash_set<std::string> bank_hold_keys;       // reset-less bank flops: hold across the reset prologue
+    absl::flat_hash_set<std::string> ref_power_init_keys;  // ref keys with an explicit power-on value
+    size_t unpaired_state_n = 0;                           // state cuts with no counterpart (disclosed in the verdict)
     // Refinement of an uninitialized reference register (owner ruling
     // 2026-10-16): candidates whose REFERENCE flop has neither a power-on value
     // nor a reset pin, paired by key with an equally wide implementation flop
     // (no bit-blast/window bridge), and the keys whose implementation flop has
     // a reset pin. See `adopt_flops` below.
-    absl::flat_hash_set<std::string>  ref_uninit_flops;
-    absl::flat_hash_set<std::string>  impl_reset_pin_flops;
+    absl::flat_hash_set<std::string> ref_uninit_flops;
+    absl::flat_hash_set<std::string> impl_reset_pin_flops;
     // The constant `initial` of each implementation flop that HAS a reset pin
     // (first wins, like `init`). Not a power-on value by itself (see
     // power_init); the memory power-on rule below reads it for the flop that
     // holds a memory's storage.
-    Io_name_map<Val>                  impl_reset_flop_init;
+    Io_name_map<Val> impl_reset_flop_init;
     {
-      Io_name_map<int>                 fw;
-      Io_name_map<bool>                fsgn;  // sign of the NARROWEST decl (the value semantics of the shared init)
-      Io_name_map<Val>                 init;
-      Io_name_map<Val>                 power_init[2];
+      Io_name_map<int> fw;
+      Io_name_map<bool> fsgn;  // sign of the NARROWEST decl (the value semantics of the shared init)
+      Io_name_map<Val> init;
+      Io_name_map<Val> power_init[2];
       // Per-side key sets, for the bit-blast pairing below. `fw` is a UNION, so it
       // cannot tell "this key exists on both sides" from "only one side has it".
-      Io_name_map<int>                 fw_side[2];
+      Io_name_map<int> fw_side[2];
       // key -> the hierarchical name it came from (first wins), so the
       // bus-bit bridge below can tell a cell model's state segment apart.
-      Io_name_map<std::string>         fw_raw[2];
+      Io_name_map<std::string> fw_raw[2];
       // Keys with a reset pin on either side: the reset-prologue power-on
       // policy below.
       absl::flat_hash_set<std::string> reset_state_keys;
       // Per side: flops with a constant `initial` (reset or power-on value)
       // and flops with a reset pin.
       absl::flat_hash_set<std::string> side_initial[2], side_reset[2];
-      int                              side_ix       = 0;
-      auto                             collect_flops = [&](hhds::Graph* g) {
+      int side_ix = 0;
+      auto collect_flops = [&](hhds::Graph* g) {
         // NOT fast_hier, despite the opaque scope now being honored by both: `fw` is
         // an explicit min-compare (order-free), but `init` below is FIRST-wins, and
         // eff() = canon_flop_name + alias is NOT injective (see the "canonical name
@@ -5899,7 +5744,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;
           }
           auto key = eff(node.get_hier_name());  // hier correspondence key (matches encode())
-          int  w   = gu::real_width(q);
+          int w = gu::real_width(q);
           if (w == 0) {
             w = 1;
           }
@@ -5917,7 +5762,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
           fw_raw[side_ix].try_emplace(key, node.get_hier_name());
           if (auto it = fw.find(key); it == fw.end() || w < it->second) {
-            fw[key]   = w;
+            fw[key] = w;
             fsgn[key] = !graph_util::is_unsign(q);
           }
           if (!init.count(key)) {
@@ -5937,7 +5782,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           // reason: eff() is NOT injective, so plain assignment would make the
           // pinned power-on state of a soundness-critical miter depend on the
           // occurrence walk order.
-          const auto reset_pin     = gu::get_driver_of_sink_name(node, "reset_pin");
+          const auto reset_pin = gu::get_driver_of_sink_name(node, "reset_pin");
           const bool has_reset_pin = !reset_pin.is_invalid() && !reset_pin.is_known_false();
           if (nop == Ntype_op::Flop && !has_reset_pin && !power_init[side_ix].count(key)) {
             if (auto iv = flop_initial(tm, node, w, opts.gold_x != "zero")) {
@@ -5982,7 +5827,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // within its width, and no bit key may also exist on the ref. Eliminated
       // bits stay arbitrary on the reference; all outputs remain checked.
       absl::flat_hash_map<std::string, std::vector<std::string>> bitblast;  // ref key -> impl bit keys, LSB first
-      absl::flat_hash_set<std::string>                           bitblast_bits;
+      absl::flat_hash_set<std::string> bitblast_bits;
       {
         const auto groups = bus_bit_groups(fw_side[1], fw_side[0], fw_raw[1], /*allow_sparse=*/true);
         for (const auto& [key, w] : fw_side[0]) {
@@ -6056,14 +5901,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             if (q.is_invalid()) {
               continue;
             }
-            auto        init_d    = graph_util::get_driver_of_sink_name(node, "initial");
-            std::string init_text = init_d.is_invalid() ? "absent"
-                                    : init_d.is_const() ? graph_util::const_of(init_d).to_binary()
-                                                        : "nonconst";
-            keys.insert(std::format("[{} init={}] {}  <=  {}",
-                                    Ntype::get_name(graph_util::type_op_of(node)),
-                                    init_text,
-                                    eff(node.get_hier_name()),
+            auto init_d = graph_util::get_driver_of_sink_name(node, "initial");
+            std::string init_text = init_d.is_invalid() ? "absent" : init_d.is_const() ? graph_util::const_of(init_d).to_binary() : "nonconst";
+            keys.insert(std::format("[{} init={}] {}  <=  {}", Ntype::get_name(graph_util::type_op_of(node)), init_text, eff(node.get_hier_name()),
                                     node.get_hier_name()));
           }
           for (const auto& k : keys) {
@@ -6095,8 +5935,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (bitblast_bits.count(key) != 0) {
           continue;  // seeded below as a bit-slice of its N-bit ref counterpart
         }
-        Val        v;
-        const bool synth_init  = init_no_reset || unpaired_state.count(key) != 0;
+        Val v;
+        const bool synth_init = init_no_reset || unpaired_state.count(key) != 0;
         const bool pre_reset_x = reset_prologue && reset_state_keys.contains(key);
         if (synth_init && opts.gold_x == "zero") {
           v = Val{tm.mkBitVector(static_cast<uint32_t>(w), 0), w, fsgn.at(key)};
@@ -6125,25 +5965,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (rit == ref_state.end() || bitblast_bits.count(key) != 0 || bitblast.count(key) != 0) {
           continue;
         }
-        const bool synth_init  = init_no_reset || unpaired_state.count(key) != 0;
+        const bool synth_init = init_no_reset || unpaired_state.count(key) != 0;
         const bool pre_reset_x = reset_prologue && reset_state_keys.contains(key);
         if (!synth_init && (!phase_run || livehd::graph_util::is_single_edge_phase_key(key)) && init.count(key)) {
           continue;
         }
-        const int W  = swin.w_wide;
-        Val       wv = synth_init && opts.gold_x == "zero"
-                           ? Val{tm.mkBitVector(static_cast<uint32_t>(W), 0), W, fsgn.at(key)}
-                           : Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(W)), "s0w_" + key), W, fsgn.at(key)};
-        Val       nv = window_seed(wv, swin);
+        const int W = swin.w_wide;
+        Val wv = synth_init && opts.gold_x == "zero" ? Val{tm.mkBitVector(static_cast<uint32_t>(W), 0), W, fsgn.at(key)}
+                                                     : Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(W)), "s0w_" + key), W, fsgn.at(key)};
+        Val nv = window_seed(wv, swin);
         // The '?' plane is the REFERENCE's (gold_x=ignore), at the ref's width.
         if (!rit->second.x_mask.isNull() || ((synth_init || pre_reset_x) && opts.gold_x != "zero")) {
           const int rw = swin.wide_side == 0 ? W : swin.w_narrow;
-          (swin.wide_side == 0 ? wv : nv).x_mask
-              = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(rw), 0)});
+          (swin.wide_side == 0 ? wv : nv).x_mask = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(rw), 0)});
         }
         (swin.wide_side == 0 ? wv : nv).is_signed = rit->second.is_signed;
-        ref_state[key]                            = swin.wide_side == 0 ? wv : nv;
-        impl_state[key]                           = swin.wide_side == 0 ? nv : wv;
+        ref_state[key] = swin.wide_side == 0 ? wv : nv;
+        impl_state[key] = swin.wide_side == 0 ? nv : wv;
       }
       // Explicit power-on values take precedence over speculative shared-state
       // correspondence and over the unknown-state policy for uninitialized
@@ -6169,8 +6007,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (opts.gold_x != "zero") {
         for (const auto& [key, rw] : fw_side[0]) {
           auto iw = fw_side[1].find(key);
-          if (iw == fw_side[1].end() || iw->second != rw || side_initial[0].contains(key) || side_reset[0].contains(key)
-              || bitblast.contains(key) || bitblast_bits.contains(key) || state_windows.contains(key)) {
+          if (iw == fw_side[1].end() || iw->second != rw || side_initial[0].contains(key) || side_reset[0].contains(key) || bitblast.contains(key)
+              || bitblast_bits.contains(key) || state_windows.contains(key)) {
             continue;
           }
           ref_uninit_flops.insert(key);
@@ -6191,8 +6029,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (pit == power_init[1].end() || rit == ref_state.end() || rit->second.width != pit->second.width) {
           continue;
         }
-        Val v          = pit->second;
-        v.is_signed    = rit->second.is_signed;
+        Val v = pit->second;
+        v.is_signed = rit->second.is_signed;
         ref_state[key] = v;
       }
       // Bit slices of a bit-blasted register (see the pairing above): the impl's
@@ -6207,8 +6045,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         // COPY: the loop below inserts into ref_state, which may rehash and
         // invalidate `pit` — every later bit would then read a dangling Val.
-        const Val  parent  = pit->second;
-        const int  pw      = parent.width;
+        const Val parent = pit->second;
+        const int pw = parent.width;
         const auto sign_op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(pw - 1), static_cast<uint32_t>(pw - 1)});
         for (size_t i = 0; i < bits.size(); ++i) {
           if (bits[i].empty()) {
@@ -6216,9 +6054,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
           Val bv{cvc5::Term{}, 1, false};
           if (static_cast<int>(i) < pw) {
-            const auto b  = static_cast<uint32_t>(i);
-            auto       op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {b, b});
-            bv.term       = tm.mkTerm(op, {parent.term});
+            const auto b = static_cast<uint32_t>(i);
+            auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {b, b});
+            bv.term = tm.mkTerm(op, {parent.term});
             if (!parent.x_mask.isNull()) {
               bv.x_mask = tm.mkTerm(op, {parent.x_mask});
             }
@@ -6229,7 +6067,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
               bv.x_mask = parent.is_signed ? tm.mkTerm(sign_op, {parent.x_mask}) : tm.mkBitVector(1, 0);
             }
           }
-          ref_state[bits[i]]  = bv;
+          ref_state[bits[i]] = bv;
           if (!power_init[1].contains(bits[i])) {
             impl_state[bits[i]] = bv;
           }
@@ -6241,14 +6079,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // the leaf's output VARY per cycle (a constant box false-proves a timing diff).
       for (const auto& [bk, box] : state_boxes) {
         std::string state_key = std::string("\x01") + "leafstate:" + bk;
-        Val         v
-            = init_no_reset && opts.gold_x == "zero"
-                  ? Val{tm.mkBitVector(static_cast<uint32_t>(box.state_w), 0), box.state_w, false}
-                  : Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(box.state_w)), "s0_" + state_key), box.state_w, false};
+        Val v = init_no_reset && opts.gold_x == "zero"
+                    ? Val{tm.mkBitVector(static_cast<uint32_t>(box.state_w), 0), box.state_w, false}
+                    : Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(box.state_w)), "s0_" + state_key), box.state_w, false};
         ref_state[state_key] = v;
         if (init_no_reset && opts.gold_x != "zero") {
-          ref_state[state_key].x_mask
-              = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(box.state_w), 0)});
+          ref_state[state_key].x_mask = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(box.state_w), 0)});
         }
         impl_state[state_key] = v;
       }
@@ -6281,7 +6117,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
           // Count siblings sharing this base with no init: a >1 contiguous group is a bank.
           std::string base = key.substr(0, us);
-          int         n    = 0;
+          int n = 0;
           for (const auto& [k2, w2] : fw) {
             if (k2.rfind(base + "_", 0) == 0 && !init.count(k2)) {
               auto t = k2.substr(base.size() + 1);
@@ -6314,19 +6150,19 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
     struct DbgNs {
-      int         cyc;
-      char        side;
+      int cyc;
+      char side;
       std::string key;
-      cvc5::Term  t;
+      cvc5::Term t;
     };
     std::vector<DbgNs> dbg_ns;
 
     // Memory state[0]: one shared array per cut key (corresponding memories
     // collapse to the same initial contents); threaded forward like flop state.
-    Io_name_map<cvc5::Term> ref_mem  = build_shared_mems("m0_");
+    Io_name_map<cvc5::Term> ref_mem = build_shared_mems("m0_");
     Io_name_map<cvc5::Term> impl_mem = ref_mem;
     Io_name_map<Mem_x_state> ref_mem_x;
-    std::set<std::string>    bridged_mem_keys;
+    std::set<std::string> bridged_mem_keys;
     // Reference memory key -> the implementation flop that try_bridge tied it
     // to, when that flop is cgen's inline storage OF THIS memory (its name
     // decodes to the memory's name): `reg [N-1:0][W-1:0] __lhdmem_h<hex>_e_data`
@@ -6352,7 +6188,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // Per-design memory cut keys (shape-only occ, matching build_shared_mems)
       // plus the canonical hier name the storage-flop bank bridge below keys on.
       struct Mem_cut {
-        Mem_sig     sig;
+        Mem_sig sig;
         std::string name;
       };
       auto collect_mem_keys = [&](hhds::Graph* g) {
@@ -6365,8 +6201,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (sig.bits <= 0 || sig.size <= 0) {
             continue;
           }
-          out.emplace(mem_cut_key(g, node),
-                      Mem_cut{sig, eff(node.get_hier_name())});  // first occurrence wins (matches build_shared_mems)
+          out.emplace(mem_cut_key(g, node), Mem_cut{sig, eff(node.get_hier_name())});  // first occurrence wins (matches build_shared_mems)
         }
         return out;
       };
@@ -6395,20 +6230,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         return out;
       };
-      auto ref_mem_keys  = collect_mem_keys(ref);
+      auto ref_mem_keys = collect_mem_keys(ref);
       auto impl_mem_keys = collect_mem_keys(impl);
-      auto ref_flop_w    = collect_flop_w(ref);
-      auto impl_flop_w   = collect_flop_w(impl);
+      auto ref_flop_w = collect_flop_w(ref);
+      auto impl_flop_w = collect_flop_w(impl);
 
       // Pair a memory owned by ONE design with a UNIQUE same-width wide flop on the
       // other (require uniqueness so an arbitrary width collision does not mis-pair
       // — sound either way, but a mis-pair would leave the block REFUTED, no worse
       // than today's independent-init behavior).
-      auto try_bridge = [&](const Io_name_map<Mem_cut>& mem_side,
-                            const Io_name_map<Mem_cut>& other_mem_side,
-                            const Io_name_map<int>&     mem_side_flops,
-                            const Io_name_map<int>&     other_side_flops,
-                            Io_name_map<std::string>*   storage_flop) {
+      auto try_bridge = [&](const Io_name_map<Mem_cut>& mem_side, const Io_name_map<Mem_cut>& other_mem_side, const Io_name_map<int>& mem_side_flops,
+                            const Io_name_map<int>& other_side_flops, Io_name_map<std::string>* storage_flop) {
         for (const auto& [mkey, mc] : mem_side) {
           const Mem_sig& sig = mc.sig;
           if (other_mem_side.count(mkey)) {
@@ -6419,8 +6251,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;  // no shared array was built for this key
           }
           const int64_t total = static_cast<int64_t>(sig.size) * sig.bits;
-          std::string   cand;
-          int           n_cand = 0;
+          std::string cand;
+          int n_cand = 0;
           for (const auto& [fk, fw] : other_side_flops) {
             if (fw != total || mem_side_flops.count(fk)) {
               continue;  // width mismatch, or a flop shared with the memory side
@@ -6438,17 +6270,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           cvc5::Term bus = fvit->second.term;  // the flop's free init symbol (s0_<flop>)
           cvc5::Term arr = sit->second;        // base = shared free array; entries overwritten below
           for (int i = 0; i < sig.size; ++i) {
-            auto       op    = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT,
-                                       {static_cast<uint32_t>((i + 1) * sig.bits - 1), static_cast<uint32_t>(i * sig.bits)});
+            auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>((i + 1) * sig.bits - 1), static_cast<uint32_t>(i * sig.bits)});
             cvc5::Term slice = tm.mkTerm(op, {bus});
-            arr              = tm.mkTerm(cvc5::Kind::STORE,
-                                         {arr, tm.mkBitVector(static_cast<uint32_t>(sig.addr_w), static_cast<uint64_t>(i)), slice});
+            arr = tm.mkTerm(cvc5::Kind::STORE, {arr, tm.mkBitVector(static_cast<uint32_t>(sig.addr_w), static_cast<uint64_t>(i)), slice});
           }
-          ref_mem[mkey]  = arr;
+          ref_mem[mkey] = arr;
           impl_mem[mkey] = arr;
           bridged_mem_keys.insert(mkey);
-          if (storage_flop != nullptr && !mc.name.empty()
-              && decode_cgen_memory_correspondence(cand) == memory_correspondence_name(mc.name)) {
+          if (storage_flop != nullptr && !mc.name.empty() && decode_cgen_memory_correspondence(cand) == memory_correspondence_name(mc.name)) {
             (*storage_flop)[mkey] = cand;
           }
         }
@@ -6471,12 +6300,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // on a read of never-written entry 0 right after reset) and proves with
       // this tie. The inductive engine has its own twin below (the flop-cut
       // miter needs the next-state side as well).
-      auto try_bank_bridge = [&](const Io_name_map<Mem_cut>& mem_side,
-                                 const Io_name_map<Mem_cut>& other_mem_side,
-                                 const Io_name_map<int>&     mem_side_flops,
-                                 const Io_name_map<int>&     bank_side_flops,
-                                 bool                        memory_in_impl) {
-        const Mem_bank_index                  bank_index(bank_side_flops, mem_side_flops, opts._memory_projections, memory_in_impl);
+      auto try_bank_bridge = [&](const Io_name_map<Mem_cut>& mem_side, const Io_name_map<Mem_cut>& other_mem_side, const Io_name_map<int>& mem_side_flops,
+                                 const Io_name_map<int>& bank_side_flops, bool memory_in_impl) {
+        const Mem_bank_index bank_index(bank_side_flops, mem_side_flops, opts._memory_projections, memory_in_impl);
         // A name shared by two memories on the memory side cannot direct a tie.
         absl::flat_hash_map<std::string, int> name_count;
         for (const auto& [mkey, mc] : mem_side) {
@@ -6495,7 +6321,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;
           }
           cvc5::Term arr = sit->second;  // base = shared free array; every entry overwritten below
-          bool       ok  = true;
+          bool ok = true;
           for (int i = 0; i < mc.sig.size && ok; ++i) {
             const auto ix = static_cast<size_t>(i);
             cvc5::Term entry;
@@ -6519,22 +6345,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             if (!ok) {
               break;
             }
-            arr = tm.mkTerm(cvc5::Kind::STORE,
-                            {arr, tm.mkBitVector(static_cast<uint32_t>(mc.sig.addr_w), static_cast<uint64_t>(i)), entry});
+            arr = tm.mkTerm(cvc5::Kind::STORE, {arr, tm.mkBitVector(static_cast<uint32_t>(mc.sig.addr_w), static_cast<uint64_t>(i)), entry});
           }
           if (!ok) {
             continue;
           }
-          ref_mem[mkey]  = arr;
+          ref_mem[mkey] = arr;
           impl_mem[mkey] = arr;
           bridged_mem_keys.insert(mkey);
           if (livehd::debug::env<"LHD_LEC_DUMP_FLOPS">() != nullptr) {
-            std::fprintf(stderr,
-                         "[LEC_MEMBANK bmc] memory '%s' (%dx%d) initial array tied to its storage-flop bank (%s)\n",
-                         mc.name.c_str(),
-                         mc.sig.size,
-                         mc.sig.bits,
-                         bank->entry_keys[0].empty() ? "one-bit cells" : "whole entries");
+            std::fprintf(stderr, "[LEC_MEMBANK bmc] memory '%s' (%dx%d) initial array tied to its storage-flop bank (%s)\n", mc.name.c_str(), mc.sig.size,
+                         mc.sig.bits, bank->entry_keys[0].empty() ? "one-bit cells" : "whole entries");
           }
         }
       };
@@ -6561,13 +6382,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // A `$readmem` image is not an initializer here (collect_memory_inits):
     // it is external state on the shared array.
     auto apply_memory_init = [&](cvc5::Term arr, const Mem_sig& sig, const std::string& bin) {
-      const int  width = sig.size * sig.bits;
-      cvc5::Term bus   = tm.mkBitVector(static_cast<uint32_t>(width), bin, 2);
+      const int width = sig.size * sig.bits;
+      cvc5::Term bus = tm.mkBitVector(static_cast<uint32_t>(width), bin, 2);
       for (int i = 0; i < sig.size; ++i) {
-        auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT,
-                          {static_cast<uint32_t>((i + 1) * sig.bits - 1), static_cast<uint32_t>(i * sig.bits)});
-        arr = tm.mkTerm(cvc5::Kind::STORE,
-                        {arr, tm.mkBitVector(static_cast<uint32_t>(sig.addr_w), static_cast<uint64_t>(i)), tm.mkTerm(op, {bus})});
+        auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>((i + 1) * sig.bits - 1), static_cast<uint32_t>(i * sig.bits)});
+        arr = tm.mkTerm(cvc5::Kind::STORE, {arr, tm.mkBitVector(static_cast<uint32_t>(sig.addr_w), static_cast<uint64_t>(i)), tm.mkTerm(op, {bus})});
       }
       return arr;
     };
@@ -6586,7 +6405,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       return out;
     };
     std::set<std::string> memory_image_keys;
-    auto                  collect_memory_types = [&](hhds::Graph* g) {
+    auto collect_memory_types = [&](hhds::Graph* g) {
       Io_name_map<int> out;
       for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
         if (graph_util::type_op_of(node) != Ntype_op::Memory || !node.has_out_edges()) {
@@ -6596,9 +6415,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (sig.bits <= 0 || sig.size <= 0) {
           continue;
         }
-        std::string key  = mem_cut_key(g, node);
-        int         type = -1;
-        auto        tpin = graph_util::get_driver_of_sink_name(node, "type");
+        std::string key = mem_cut_key(g, node);
+        int type = -1;
+        auto tpin = graph_util::get_driver_of_sink_name(node, "type");
         if (tpin.is_const()) {
           type = static_cast<int>(graph_util::const_of(tpin).to_just_i64());
         }
@@ -6609,12 +6428,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       return out;
     };
-    const auto            ref_mem_init  = collect_memory_inits(ref);
-    const auto            impl_mem_init = collect_memory_inits(impl);
-    const auto            ref_mem_sig   = collect_memory_sigs(ref);
-    const auto            impl_mem_sig  = collect_memory_sigs(impl);
-    const auto            ref_mem_type  = collect_memory_types(ref);
-    const auto            impl_mem_type = collect_memory_types(impl);
+    const auto ref_mem_init = collect_memory_inits(ref);
+    const auto impl_mem_init = collect_memory_inits(impl);
+    const auto ref_mem_sig = collect_memory_sigs(ref);
+    const auto impl_mem_sig = collect_memory_sigs(impl);
+    const auto ref_mem_type = collect_memory_types(ref);
+    const auto impl_mem_type = collect_memory_types(impl);
     // A reference image against an implementation memory with no image: the
     // implementation starts from its OWN array (collect_memory_images), and
     // the one-sided initializer tie below never adopts the image as X.
@@ -6632,19 +6451,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       initialized_mem_keys.insert(item.first);
     }
     for (const auto& key : initialized_mem_keys) {
-      auto       rs                        = ref_mem.find(key);
-      auto       is                        = impl_mem.find(key);
-      auto       ri                        = ref_mem_init.find(key);
-      auto       ii                        = impl_mem_init.find(key);
-      auto       rg                        = ref_mem_sig.find(key);
-      auto       ig                        = impl_mem_sig.find(key);
-      const bool unspecified_writable_pair = rs != ref_mem.end() && is != impl_mem.end() && rg != ref_mem_sig.end()
-                                             && ig != impl_mem_sig.end() && rg->second.n_wr > 0 && ig->second.n_wr > 0
-                                             && ref_mem_type.contains(key) && impl_mem_type.contains(key)
-                                             && ref_mem_type.at(key) != 2 && impl_mem_type.at(key) != 2
-                                             && !ref_only_images.contains(key);
-      if (ri != ref_mem_init.end() && ii != impl_mem_init.end() && rs != ref_mem.end() && is != impl_mem.end()
-          && rg != ref_mem_sig.end() && ig != impl_mem_sig.end()) {
+      auto rs = ref_mem.find(key);
+      auto is = impl_mem.find(key);
+      auto ri = ref_mem_init.find(key);
+      auto ii = impl_mem_init.find(key);
+      auto rg = ref_mem_sig.find(key);
+      auto ig = impl_mem_sig.find(key);
+      const bool unspecified_writable_pair = rs != ref_mem.end() && is != impl_mem.end() && rg != ref_mem_sig.end() && ig != impl_mem_sig.end()
+                                             && rg->second.n_wr > 0 && ig->second.n_wr > 0 && ref_mem_type.contains(key) && impl_mem_type.contains(key)
+                                             && ref_mem_type.at(key) != 2 && impl_mem_type.at(key) != 2 && !ref_only_images.contains(key);
+      if (ri != ref_mem_init.end() && ii != impl_mem_init.end() && rs != ref_mem.end() && is != impl_mem.end() && rg != ref_mem_sig.end()
+          && ig != impl_mem_sig.end()) {
         // Two specified initial states are independently observable: preserve
         // both so conflicting initializers produce a counterexample.
         rs->second = apply_memory_init(rs->second, rg->second, ri->second);
@@ -6672,7 +6489,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // different encoding channel, and a one-sided ROM init must remain
         // observable (lec_mem_init_test).
         auto paired = apply_memory_init(is->second, ig->second, ii->second);
-        is->second  = paired;
+        is->second = paired;
         if (unspecified_writable_pair) {
           rs->second = paired;
         }
@@ -6691,14 +6508,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       auto reset_arms = [&](hhds::Graph* g) {
         absl::flat_hash_set<std::string> out;
         for (auto node : g->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
-          if (graph_util::type_op_of(node) == Ntype_op::Memory && node.has_out_edges()
-              && !graph_util::get_driver_of_sink_name(node, "reset").is_invalid()) {
+          if (graph_util::type_op_of(node) == Ntype_op::Memory && node.has_out_edges() && !graph_util::get_driver_of_sink_name(node, "reset").is_invalid()) {
             out.insert(mem_cut_key(g, node));
           }
         }
         return out;
       };
-      const auto ref_rst  = reset_arms(ref);
+      const auto ref_rst = reset_arms(ref);
       const auto impl_rst = reset_arms(impl);
       for (const auto& key : impl_rst) {
         // The arrays themselves may not exist yet: an uncollapsed pair's
@@ -6706,10 +6522,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // there, so the shapes decide here and the step loop checks the sorts.
         auto rg = ref_mem_sig.find(key);
         auto ig = impl_mem_sig.find(key);
-        if (rg == ref_mem_sig.end() || ig == impl_mem_sig.end() || rg->second.size != ig->second.size
-            || rg->second.bits != ig->second.bits || rg->second.addr_w != ig->second.addr_w || rg->second.n_wr <= 0 || ref_rst.contains(key)
-            || ref_mem_init.contains(key) || memory_image_keys.contains(key) || !ref_mem_type.contains(key)
-            || ref_mem_type.at(key) == 2 || !impl_mem_type.contains(key) || impl_mem_type.at(key) == 2) {
+        if (rg == ref_mem_sig.end() || ig == impl_mem_sig.end() || rg->second.size != ig->second.size || rg->second.bits != ig->second.bits
+            || rg->second.addr_w != ig->second.addr_w || rg->second.n_wr <= 0 || ref_rst.contains(key) || ref_mem_init.contains(key)
+            || memory_image_keys.contains(key) || !ref_mem_type.contains(key) || ref_mem_type.at(key) == 2 || !impl_mem_type.contains(key)
+            || impl_mem_type.at(key) == 2) {
           continue;
         }
         adopt_mems.insert(key);  // reset-free write ports are checked by the reset probe below
@@ -6731,8 +6547,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // unknown as an unmatched memory's.
     for (const auto& [key, sig] : ref_mem_sig) {
       const bool shared = impl_mem_sig.contains(key) && ref_mem.contains(key) && !positional_mem_keys.contains(key);
-      if (shared || bridged_mem_keys.contains(key) || initialized_mem_keys.contains(key) || memory_image_keys.contains(key)
-          || sig.n_wr == 0 || !ref_mem_type.contains(key) || ref_mem_type.at(key) == 2) {
+      if (shared || bridged_mem_keys.contains(key) || initialized_mem_keys.contains(key) || memory_image_keys.contains(key) || sig.n_wr == 0
+          || !ref_mem_type.contains(key) || ref_mem_type.at(key) == 2) {
         continue;
       }
       if (opts.gold_x == "zero") {
@@ -6751,9 +6567,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // array + external flop on the other, whose latency comes from that flop).
     Io_name_map<Val> ref_reads, impl_reads;
 
-    cvc5::Term                                      bad;
+    cvc5::Term bad;
     std::vector<std::pair<std::string, cvc5::Term>> decomp_diffs;  // per-(output,cycle) diffs for decomposed proof
-    int                                             uid = 0;       // unique suffix for fresh per-cycle state vars
+    int uid = 0;                                                   // unique suffix for fresh per-cycle state vars
 
     // Witness recording: keep each checked cycle's per-output (ref,impl) terms and
     // each cycle's primary-input symbol, so a REFUTED BMC run can report WHICH
@@ -6761,30 +6577,30 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // the inductive miter, otherwise emits no counterexample — leaving `lhd lec`
     // with nothing to iterate on). Populated only when witnesses are requested.
     struct Wit_out {
-      int         cyc;
+      int cyc;
       std::string name;
-      cvc5::Term  rv;
-      cvc5::Term  iv;
+      cvc5::Term rv;
+      cvc5::Term iv;
     };
     struct Wit_in {
-      int         cyc;
+      int cyc;
       std::string name;
-      cvc5::Term  t;
+      cvc5::Term t;
     };
     std::vector<Wit_out> wit_outs;
-    std::vector<Wit_in>  wit_ins;
+    std::vector<Wit_in> wit_ins;
     // Stage-0 cex-debug: per-cycle, per-flop NEXT-state of BOTH sides, paired by
     // canonical key (identical on both designs). On REFUTE the EARLIEST diverging
     // state cut is the ROOT that a diverging output merely inherits. Pure read-only
     // (getValue on already-solved terms — no new SMT terms, no UNKNOWN risk), so it
     // replaces the env-gated LHD_LEC_DUMP_WIT/keep() debug path for localization.
     struct Wit_state {
-      int         cyc;
+      int cyc;
       std::string key;
-      cvc5::Term  rv;
-      cvc5::Term  iv;
+      cvc5::Term rv;
+      cvc5::Term iv;
     };
-    std::vector<Wit_state>   wit_state;
+    std::vector<Wit_state> wit_state;
     Io_name_map<std::string> wit_src;  // F7: flop key -> "file:line" (impl side), merged from ie.src_of_key
     // Correspondence completeness: a compare point (primary output or a
     // collapsed-box bbin obligation) present on ONE side only means the two
@@ -6794,7 +6610,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // part of the obligation set never checked, and let a SAT refute through
     // an unjustified shared-box assumption — so the verdict is gated to
     // Unknown below whenever these are non-empty (the inductive engine's rule).
-    std::set<std::string>    bmc_unmatched_ref, bmc_unmatched_impl;  // ordered: deterministic detail text
+    std::set<std::string> bmc_unmatched_ref, bmc_unmatched_impl;  // ordered: deterministic detail text
 
     // Reset-written state without a reset pin. A synchronous reset is usually
     // folded into the next-state logic (`busy <= !rst & start`), so the
@@ -6839,7 +6655,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (auto bit = dry.find(b->base); bit != dry.end() && bit->second.width == b->width) {
           flat = bit->second.term;
         } else {
-          flat         = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(b->width)), "rdry_" + b->base);
+          flat = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(b->width)), "rdry_" + b->base);
           dry[b->base] = Val{flat, b->width, b->flat_signed};
         }
         for (auto& [ln, lv] : bundle_leaf_vals(*b, flat)) {
@@ -6850,51 +6666,44 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       for (const auto& [bk, bv] : shared_bbox) {
         // A proven child's constant output (box_const_outputs) stays constant.
         dry_bbox[bk]
-            = bv.term.isBitVectorValue()
-                  ? bv
-                  : Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(bv.width)), "rdry_bb:" + bk), bv.width, bv.is_signed};
+            = bv.term.isBitVectorValue() ? bv : Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(bv.width)), "rdry_bb:" + bk), bv.width, bv.is_signed};
       }
       // Keys whose first-reset-cycle next-state rewrites to a constant.
-      auto reset_written = [&](hhds::Graph*                    g,
-                               const Io_name_map<Val>&         state,
-                               const Io_name_map<std::string>& box_keys,
-                               const Io_name_map<std::string>& mem_cut_keys,
-                               const Phase_plan&               plan,
-                               const Io_name_map<cvc5::Term>&  mems,
-                               const Io_name_map<Val>&         reads,
-                               const char*                     prefix) {
-        absl::flat_hash_set<std::string> out;
-        Io_name_map<Val>                 side_dry = dry;
-        for (const auto& [k, v] : state) {
-          side_dry[k] = Val{v.term, v.width, v.is_signed};  // value only: the probe asks what reset writes
-        }
-        enc.set_shared_bbox(&dry_bbox);
-        enc.set_emit_props(false);
-        enc.set_x_dontcare(false);
-        enc.set_box_keys(&box_keys);
-        enc.set_mem_keys(&mem_cut_keys);
-        const bool dry_use_plan = use_plan && (use_phase || plan.needs_plan());
-        enc.set_phase_plan(dry_use_plan ? &plan : nullptr, steps[0]);
-        enc.set_memory_x_state(nullptr);
-        Encoded dre = enc.encode(g, &side_dry, prefix, &mems, &reads);
-        enc.set_shared_bbox(&shared_bbox);
-        if (!dre.ok) {
-          return out;
-        }
-        for (const auto& [name, nv] : dre.outputs) {
-          if (name.rfind("\x01nxt:", 0) != 0) {
-            continue;
-          }
-          const std::string key = name.substr(5);
-          if (key.empty() || key[0] == '\x01') {
-            continue;  // box state cut
-          }
-          if (solver.simplify(nv.term).isBitVectorValue()) {
-            out.insert(key);
-          }
-        }
-        return out;
-      };
+      auto reset_written
+          = [&](hhds::Graph* g, const Io_name_map<Val>& state, const Io_name_map<std::string>& box_keys, const Io_name_map<std::string>& mem_cut_keys,
+                const Phase_plan& plan, const Io_name_map<cvc5::Term>& mems, const Io_name_map<Val>& reads, const char* prefix) {
+              absl::flat_hash_set<std::string> out;
+              Io_name_map<Val> side_dry = dry;
+              for (const auto& [k, v] : state) {
+                side_dry[k] = Val{v.term, v.width, v.is_signed};  // value only: the probe asks what reset writes
+              }
+              enc.set_shared_bbox(&dry_bbox);
+              enc.set_emit_props(false);
+              enc.set_x_dontcare(false);
+              enc.set_box_keys(&box_keys);
+              enc.set_mem_keys(&mem_cut_keys);
+              const bool dry_use_plan = use_plan && (use_phase || plan.needs_plan());
+              enc.set_phase_plan(dry_use_plan ? &plan : nullptr, steps[0]);
+              enc.set_memory_x_state(nullptr);
+              Encoded dre = enc.encode(g, &side_dry, prefix, &mems, &reads);
+              enc.set_shared_bbox(&shared_bbox);
+              if (!dre.ok) {
+                return out;
+              }
+              for (const auto& [name, nv] : dre.outputs) {
+                if (name.rfind("\x01nxt:", 0) != 0) {
+                  continue;
+                }
+                const std::string key = name.substr(5);
+                if (key.empty() || key[0] == '\x01') {
+                  continue;  // box state cut
+                }
+                if (solver.simplify(nv.term).isBitVectorValue()) {
+                  out.insert(key);
+                }
+              }
+              return out;
+            };
       const auto ref_written = reset_written(ref, ref_state, ref_box_keys, ref_mem_cut_keys, ref_plan, ref_mem, ref_reads, "rdry_");
       for (const auto& key : ref_written) {
         if (ref_power_init_keys.contains(key)) {
@@ -6916,7 +6725,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // every reset input a fresh symbol, and keep the candidates whose
       // next-state (flop) or write ports (memory) do not depend on one.
       if (!ref_uninit_flops.empty() || !adopt_mems.empty()) {
-        Io_name_map<Val>               rst_probe = dry;
+        Io_name_map<Val> rst_probe = dry;
         std::unordered_set<cvc5::Term> reset_syms;
         for (const auto& [name, info] : ins) {
           if (bundle_in_leaves.count(name) == 0 && reset_negset.contains(name)) {
@@ -6943,7 +6752,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (root.isNull()) {
             return false;
           }
-          std::vector<std::pair<cvc5::Term, bool>> stk{{root, false}};
+          std::vector<std::pair<cvc5::Term, bool>> stk{
+              {root, false}
+          };
           while (!stk.empty()) {
             auto [t, expanded] = stk.back();
             stk.pop_back();
@@ -6994,7 +6805,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
         }
         ref_uninit_flops = std::move(keep_flops);
-        adopt_mems       = std::move(keep_mems);
+        adopt_mems = std::move(keep_mems);
         if (livehd::debug::env<"LHD_LEC_DUMP_MEMS">() != nullptr) {
           for (const auto& key : adopt_mems) {
             std::fprintf(stderr,
@@ -7005,8 +6816,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
       if (!ref_uninit_flops.empty()) {
-        const auto impl_written
-            = reset_written(impl, impl_state, impl_box_keys, impl_mem_cut_keys, impl_plan, impl_mem, impl_reads, "idry_");
+        const auto impl_written = reset_written(impl, impl_state, impl_box_keys, impl_mem_cut_keys, impl_plan, impl_mem, impl_reads, "idry_");
         for (const auto& key : ref_uninit_flops) {
           if (!ref_written.contains(key) && (impl_reset_pin_flops.contains(key) || impl_written.contains(key))) {
             adopt_flops.insert(key);
@@ -7027,23 +6837,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // is what lets the two batches legitimately sample different `d`).
     Io_name_map<Val> snap_ins;
     for (int step = 0; step < total_cyc * P; ++step) {
-      const int    cyc          = step / P;  // SOURCE period: bounds, reset counts and witness indices stay in these
-      const size_t si           = static_cast<size_t>(step % P);  // index into the ACTIVE microstep list
-      const int    ms           = steps[si];                      // the Phase this encode commits (-1 = legacy)
+      const int cyc = step / P;                         // SOURCE period: bounds, reset counts and witness indices stay in these
+      const size_t si = static_cast<size_t>(step % P);  // index into the ACTIVE microstep list
+      const int ms = steps[si];                         // the Phase this encode commits (-1 = legacy)
       // `run` phase: the first `reset_hold` cycles hold reset asserted and are
       // NOT mitered (prologue); the rest are the checked window. `reset` phase:
       // reset asserted on every cycle and every cycle is checked.
-      const bool   checking     = phase_run ? (cyc >= reset_hold) : true;
+      const bool checking = phase_run ? (cyc >= reset_hold) : true;
       // A new symbolic input snapshot at each EDGE HALF: the close-low microstep
       // and the rise batch share one, the close-high microstep and the fall
       // batch share the next. With P == 1 that is every step, unchanged.
-      const bool   new_snapshot = si == obs_a || si == obs_b;
+      const bool new_snapshot = si == obs_a || si == obs_b;
       // OBSERVATION POINTS: the first active microstep sees the previous
       // period's fall batch committed, and the first active microstep after the
       // rise sees this period's rise batch — exactly "after rise and after
       // fall". Anything later in a batch reads state that batch's edge has not
       // committed yet.
-      const bool   observe      = si == obs_a || si == obs_b;
+      const bool observe = si == obs_a || si == obs_b;
       // Current state for step i>0 is a FRESH symbol per flop, pinned to the
       // previous step's next-state by a flat equality assertion. Substituting
       // the next-state term directly instead would re-nest the whole transition
@@ -7052,24 +6862,24 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // every cycle's terms shallow; the unrolling lives in the assertion set.
       if (step > 0) {
         Io_name_map<Val> ns_ref, ns_impl;
-        auto             pin_state = [&](const Io_name_map<Val>& prev_next, Io_name_map<Val>& cur) {
+        auto pin_state = [&](const Io_name_map<Val>& prev_next, Io_name_map<Val>& cur) {
           for (const auto& [key, pv] : prev_next) {
             cvc5::Term s = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(pv.width)), "st" + std::to_string(uid++));
             solver.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {s, pv.term}));
             Val nv{s, pv.width, pv.is_signed};
             nv.x_mask = pv.x_mask;  // ref X-plane threads across the cycle boundary (impl's is null)
-            cur[key]  = nv;
+            cur[key] = nv;
           }
         };
         pin_state(ref_state, ns_ref);
         pin_state(impl_state, ns_impl);
-        ref_state  = std::move(ns_ref);
+        ref_state = std::move(ns_ref);
         impl_state = std::move(ns_impl);
 
         // Same fresh-var pinning for memory arrays (keeps each cycle's array
         // terms shallow; the unrolling lives in the equality assertions).
         Io_name_map<cvc5::Term> nm_ref, nm_impl;
-        auto                    pin_mem = [&](const Io_name_map<cvc5::Term>& prev_next, Io_name_map<cvc5::Term>& cur) {
+        auto pin_mem = [&](const Io_name_map<cvc5::Term>& prev_next, Io_name_map<cvc5::Term>& cur) {
           for (const auto& [key, pv] : prev_next) {
             cvc5::Term s = tm.mkConst(pv.getSort(), "ma" + std::to_string(uid++));
             solver.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {s, pv}));
@@ -7078,7 +6888,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         };
         pin_mem(ref_mem, nm_ref);
         pin_mem(impl_mem, nm_impl);
-        ref_mem  = std::move(nm_ref);
+        ref_mem = std::move(nm_ref);
         impl_mem = std::move(nm_impl);
 
         // First checked cycle: the reference's uninitialized state that the
@@ -7105,8 +6915,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
 
-      const std::string in_tag = P == 1 ? ("c" + std::to_string(cyc) + "_")
-                                        : ("c" + std::to_string(cyc) + "h" + std::to_string(si == obs_a ? 0 : 1) + "_");
+      const std::string in_tag = P == 1 ? ("c" + std::to_string(cyc) + "_") : ("c" + std::to_string(cyc) + "h" + std::to_string(si == obs_a ? 0 : 1) + "_");
       if (new_snapshot) {
         snap_ins.clear();
         for (const auto& [name, info] : ins) {
@@ -7119,9 +6928,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           // run-checked window. (active-low reset -> asserted=0, deasserted=all-1.)
           if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
             const bool assert_reset = phase_reset || (phase_run && cyc < reset_hold);
-            const bool negreset     = rit->second;
+            const bool negreset = rit->second;
             // asserted level: 0 if active-low else all-ones; deasserted is the dual.
-            const bool drive_zero   = assert_reset ? negreset : !negreset;
+            const bool drive_zero = assert_reset ? negreset : !negreset;
             // all-ones at the port's REAL width, not at the carrier's. When the
             // two sides differ by a sign slot the carrier is a zero-extended
             // narrow core, so all-ones-of-the-carrier is a value the symbol can
@@ -7129,7 +6938,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             // whole solve vacuously unsat, which reads out as a silent PROVEN.
             // (It was already wrong without the sign slot: a 1-bit reset facing a
             // 2-bit declaration got pinned to 2'b11 rather than 1.)
-            cvc5::Term lvl          = drive_zero ? tm.mkBitVector(static_cast<uint32_t>(info.w), 0) : top_in_ones(tm, info);
+            cvc5::Term lvl = drive_zero ? tm.mkBitVector(static_cast<uint32_t>(info.w), 0) : top_in_ones(tm, info);
             solver.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {t, lvl}));
           } else if (sample_effort && !sample_clocks.contains(std::string(name))) {
             sampler.add_input(t, cyc, name);
@@ -7148,7 +6957,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // is always in `ins` at width W). Written into BOTH share maps; only the
         // leaf side declares the names, the other entries are inert.
         for (const auto* b : in_bundles) {
-          auto       bit = snap_ins.find(b->base);
+          auto bit = snap_ins.find(b->base);
           cvc5::Term flat;
           if (bit != snap_ins.end() && bit->second.width == b->width) {
             flat = bit->second.term;
@@ -7157,7 +6966,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             // collect_ins carries it at exactly W): mint the W-bit symbol here
             // rather than leave the leaves as per-side frees (a per-side free
             // input could produce a spurious SAT -> false REFUTED).
-            flat              = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(b->width)), in_tag + b->base);
+            flat = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(b->width)), in_tag + b->base);
             snap_ins[b->base] = Val{flat, b->width, b->flat_signed};
           }
           for (auto& [ln, lv] : bundle_leaf_vals(*b, flat)) {
@@ -7189,9 +6998,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           step_bbox[bk] = bv;  // a proven child's constant output (box_const_outputs) is constant every step
           continue;
         }
-        step_bbox[bk] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(bv.width)), "bb" + std::to_string(step) + ":" + bk),
-                            bv.width,
-                            bv.is_signed};
+        step_bbox[bk] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(bv.width)), "bb" + std::to_string(step) + ":" + bk), bv.width, bv.is_signed};
       }
       enc.set_shared_bbox(&step_bbox);
       enc.set_emit_props(opts.design_assumes);    // helpers temporarily enable it too
@@ -7216,12 +7023,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       enc.set_x_dontcare(false);
       enc.set_memory_x_state(nullptr);
       if (!re.ok) {
-        res.verdict      = Verdict::Undecided;
-        res.unsupported  = re.unsupported;
+        res.verdict = Verdict::Undecided;
+        res.unsupported = re.unsupported;
         if (re.budget_exhausted && sample_effort) {
           res.sampling.requested = opts.effort;
         }
-        res.detail       += re.budget_exhausted ? "; " + re.error : "; ref encode failed: " + re.error;
+        res.detail += re.budget_exhausted ? "; " + re.error : "; ref encode failed: " + re.error;
         return res;
       }
       enc.set_box_keys(&impl_box_keys);
@@ -7233,12 +7040,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       Encoded ie = enc.encode(impl, &sh_impl, "i" + std::to_string(step) + "_", &impl_mem, &impl_reads);
       enc.set_undef_read_free(false);
       if (!ie.ok) {
-        res.verdict      = Verdict::Undecided;
-        res.unsupported  = ie.unsupported;
+        res.verdict = Verdict::Undecided;
+        res.unsupported = ie.unsupported;
         if (ie.budget_exhausted && sample_effort) {
           res.sampling.requested = opts.effort;
         }
-        res.detail       += ie.budget_exhausted ? "; " + ie.error : "; impl encode failed: " + ie.error;
+        res.detail += ie.budget_exhausted ? "; " + ie.error : "; impl encode failed: " + ie.error;
         return res;
       }
       // F7: the impl-side flop decl locations (same key set every cycle) — the impl
@@ -7261,8 +7068,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (opts.assumptions != nullptr) {
         std::string helper_error;
         if (!assert_monitor_assumptions(tm, solver, enc, opts.assumptions, sh_impl, impl_state, ie, in_tag, helper_error)) {
-          res.verdict  = Verdict::Undecided;
-          res.detail  += "; " + helper_error;
+          res.verdict = Verdict::Undecided;
+          res.detail += "; " + helper_error;
           return res;
         }
       }
@@ -7270,7 +7077,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // Cut LABELS must stay unique: with P == 4 there are TWO observation
       // points per source period, and the cone pass keys its verdict cache by
       // this name. `12` and `12.f` read as "after rise" and "after fall".
-      const std::string cyc_tag         = P == 1 ? std::to_string(cyc) : (std::to_string(cyc) + (si == obs_a ? ".f" : ".r"));
+      const std::string cyc_tag = P == 1 ? std::to_string(cyc) : (std::to_string(cyc) + (si == obs_a ? ".f" : ".r"));
       // A collapsed box's `bbin:` compare points are OBLIGATIONS -- they justify
       // the shared output symbols the box hands the surrounding logic -- and the
       // box is read on EVERY microstep, so they must be checked on every
@@ -7279,7 +7086,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // belong to has not committed yet, which is a difference between two
       // CORRECT designs whenever they place a latch differently -- a false
       // REFUTED, not extra rigour.
-      auto              obligation_only = [&](const std::string& nm) { return !observe && !(nm.rfind("\x02", 0) == 0); };
+      auto obligation_only = [&](const std::string& nm) { return !observe && !(nm.rfind("\x02", 0) == 0); };
       if (checking) {
         for (const auto& [name, rv] : re.outputs) {
           if (!name.empty() && (name[0] == '\x01' || name[0] == '\x03' || name[0] == '\x04')) {
@@ -7302,17 +7109,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
               == 0) {
             continue;  // two-sided box presence marker: constant on both sides, never a diff
           }
-          int        w    = std::max(rv.width, it->second.width);
+          int w = std::max(rv.width, it->second.width);
           cvc5::Term rfit = fit_to(tm, rv, w);
           cvc5::Term ifit = fit_to(tm, it->second, w);
           if (cvc5::Term u = fit_x_mask_to(tm, rv, w); !u.isNull()) {
             // ref X = don't-care: exclude ref-unknown bits from the compare
             cvc5::Term keep = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {u});
-            rfit            = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {rfit, keep});
-            ifit            = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ifit, keep});
+            rfit = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {rfit, keep});
+            ifit = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ifit, keep});
           }
           cvc5::Term diff = tm.mkTerm(cvc5::Kind::DISTINCT, {rfit, ifit});
-          bad             = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
+          bad = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
           decomp_diffs.push_back({name + "@" + cyc_tag, diff});
           if (sample_effort) {
             sampler.add_output_diff(cyc, diff);
@@ -7346,7 +7153,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;
           }
           cvc5::Term diff = tm.mkTerm(cvc5::Kind::DISTINCT, {rt, it2});
-          bad             = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
+          bad = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
           decomp_diffs.push_back({b->base + "@" + cyc_tag, diff});
           if (sample_effort) {
             sampler.add_output_diff(cyc, diff);
@@ -7392,22 +7199,21 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (it == in.end() || rv.term.isNull() || it->second.term.isNull()) {
             continue;
           }
-          const int  w    = std::max(rv.width, it->second.width);
+          const int w = std::max(rv.width, it->second.width);
           cvc5::Term rfit = fit_to(tm, rv, w);
           cvc5::Term ifit = fit_to(tm, it->second, w);
           if (cvc5::Term u = fit_x_mask_to(tm, rv, w); !u.isNull()) {
             cvc5::Term keep = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {u});
-            rfit            = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {rfit, keep});
-            ifit            = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ifit, keep});
+            rfit = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {rfit, keep});
+            ifit = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ifit, keep});
           }
           sampler.add_state_diff(k, cyc, tm.mkTerm(cvc5::Kind::DISTINCT, {rfit, ifit}));
         }
       }
       if (livehd::debug::env<"LHD_LEC_DUMP_WIT">() != nullptr) {
         auto keep = [&](const std::string& k) {
-          return k.find("exmem") != std::string::npos || k.find("ex_mem") != std::string::npos
-                 || k.find("idex") != std::string::npos || k.find("id_ex") != std::string::npos || k == "pc"
-                 || k.find("taken") != std::string::npos || k.find("nextpc") != std::string::npos;
+          return k.find("exmem") != std::string::npos || k.find("ex_mem") != std::string::npos || k.find("idex") != std::string::npos
+                 || k.find("id_ex") != std::string::npos || k == "pc" || k.find("taken") != std::string::npos || k.find("nextpc") != std::string::npos;
         };
         for (const auto& [k, v] : rn) {
           if (keep(k)) {
@@ -7445,12 +7251,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
         }
       }
-      ref_state  = std::move(rn);
+      ref_state = std::move(rn);
       impl_state = std::move(in);
-      ref_mem    = std::move(re.next_mem);
-      ref_mem_x  = std::move(re.next_mem_x);
-      impl_mem   = std::move(ie.next_mem);
-      ref_reads  = std::move(re.next_read);
+      ref_mem = std::move(re.next_mem);
+      ref_mem_x = std::move(re.next_mem_x);
+      impl_mem = std::move(ie.next_mem);
+      ref_reads = std::move(re.next_read);
       impl_reads = std::move(ie.next_read);
     }
 
@@ -7465,35 +7271,28 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     //
     // Set once, at the frame, rather than at each verdict site, so a new exit
     // path cannot silently lose the qualifier.
-    const bool has_state = !ref_state.empty() || !impl_state.empty() || !ref_mem.empty() || !impl_mem.empty() || !ref_reads.empty()
-                           || !impl_reads.empty();
-    res.bounded          = has_state;
-    res.detail = std::string{sample_effort ? "solver=cvc5 (sampled, phase=" : "solver=cvc5 (bmc, phase="} + opts.phase + ", "
-                 + std::to_string(N) + (sample_effort ? " trace steps" : " checked steps")
-                 + (reset_hold ? " after " + std::to_string(reset_hold) + " reset-hold" : "")
-                 + (init_no_reset ? (opts.gold_x == "zero" ? "; synthetic zero initialization (no reset)"
-                                                           : "; synthetic ? initialization (no reset)")
-                                  : "")
-                 + (!init_no_reset && unpaired_state_n > 0
-                        ? "; " + std::to_string(unpaired_state_n) + " unmatched state cut(s) synthetically initialized"
-                        : "")
-                 + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "") + ")"
-                 + bundle_note;
+    const bool has_state = !ref_state.empty() || !impl_state.empty() || !ref_mem.empty() || !impl_mem.empty() || !ref_reads.empty() || !impl_reads.empty();
+    res.bounded = has_state;
+    res.detail = std::string{sample_effort ? "solver=cvc5 (sampled, phase=" : "solver=cvc5 (bmc, phase="} + opts.phase + ", " + std::to_string(N)
+                 + (sample_effort ? " trace steps" : " checked steps") + (reset_hold ? " after " + std::to_string(reset_hold) + " reset-hold" : "")
+                 + (init_no_reset ? (opts.gold_x == "zero" ? "; synthetic zero initialization (no reset)" : "; synthetic ? initialization (no reset)") : "")
+                 + (!init_no_reset && unpaired_state_n > 0 ? "; " + std::to_string(unpaired_state_n) + " unmatched state cut(s) synthetically initialized" : "")
+                 + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "") + ")" + bundle_note;
     disclose_reconciled();  // this arm ASSIGNS res.detail, so re-append the note
     // Bound bookkeeping for the auto bounded-Proven policy: N checked cycles and
     // the count of (output,cycle) comparisons actually run (0 => vacuous, no PASS).
     res.checked_steps = N;
     res.output_checks = static_cast<int>(decomp_diffs.size());
-    res.reset_hold    = reset_hold;
+    res.reset_hold = reset_hold;
     // Incomplete correspondence gates BOTH verdict directions (see the set's
     // declaration): no Proven with unchecked obligations, no Refuted through an
     // unjustified shared-box assumption — only Unknown, with the sets surfaced.
     res.unmatched_ref.assign(bmc_unmatched_ref.begin(), bmc_unmatched_ref.end());
     res.unmatched_impl.assign(bmc_unmatched_impl.begin(), bmc_unmatched_impl.end());
-    const bool incomplete               = !res.unmatched_ref.empty() || !res.unmatched_impl.empty();
-    const bool dead_state_only          = internal_state_only(res.unmatched_ref, res.unmatched_impl);
-    const bool blocking_incomplete      = incomplete && !dead_state_only;
-    auto       prove_packed_scalar_base = [&]() {
+    const bool incomplete = !res.unmatched_ref.empty() || !res.unmatched_impl.empty();
+    const bool dead_state_only = internal_state_only(res.unmatched_ref, res.unmatched_impl);
+    const bool blocking_incomplete = incomplete && !dead_state_only;
+    auto prove_packed_scalar_base = [&]() {
       if (bmc_packed_scalar.empty()) {
         return;
       }
@@ -7534,7 +7333,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           packed = tm.mkTerm(cvc5::Kind::BITVECTOR_CONCAT, {packed, bits[i]});
         }
         cvc5::Term diff = tm.mkTerm(cvc5::Kind::DISTINCT, {wide->second.term, packed});
-        relation_bad    = relation_bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {relation_bad, diff});
+        relation_bad = relation_bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {relation_bad, diff});
       }
       if (relation_bad.isNull()) {
         return;  // every bridge was a structural (representation-only) one: nothing speculative to justify
@@ -7544,29 +7343,25 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       const auto br = solve_check();
       solver.pop();
       if (br.isUnsat()) {
-        res.packed_scalar_base_proven  = true;
-        res.detail                    += "; packed/scalar relation reached from reset";
+        res.packed_scalar_base_proven = true;
+        res.detail += "; packed/scalar relation reached from reset";
       } else {
-        res.detail += br.isSat() ? "; packed/scalar relation not reached at the checked base"
-                                 : "; packed/scalar base check undecided";
+        res.detail += br.isSat() ? "; packed/scalar relation not reached at the checked base" : "; packed/scalar base check undecided";
       }
     };
     if (!res.unmatched_ref.empty()) {
-      res.detail
-          += "; " + std::to_string(res.unmatched_ref.size()) + " ref-only cut point(s) {" + join_capped(res.unmatched_ref) + "}";
+      res.detail += "; " + std::to_string(res.unmatched_ref.size()) + " ref-only cut point(s) {" + join_capped(res.unmatched_ref) + "}";
     }
     if (!res.unmatched_impl.empty()) {
-      res.detail
-          += "; " + std::to_string(res.unmatched_impl.size()) + " impl-only cut point(s) {" + join_capped(res.unmatched_impl) + "}";
+      res.detail += "; " + std::to_string(res.unmatched_impl.size()) + " impl-only cut point(s) {" + join_capped(res.unmatched_impl) + "}";
       res.detail += bbin_models_hint(res.unmatched_impl);
     }
     if (opts.assumptions != nullptr || opts.design_assumes) {
       cvc5::Result ar = solve_check();
       if (!ar.isSat()) {
-        res.verdict  = Verdict::Undecided;
-        res.detail   += ar.isUnsat()
-                            ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
-                            : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
+        res.verdict = Verdict::Undecided;
+        res.detail += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
+                                   : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
         return res;
       }
     }
@@ -7574,10 +7369,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // NOTHING entered the miter. Never a proof: an empty comparison is the
       // absence of evidence, not evidence of equivalence. Flagged so the driver
       // hard-fails rather than degrading into the tolerated exit-0 inconclusive.
-      res.nothing_compared  = true;
-      res.verdict           = Verdict::Undecided;
-      res.detail           += incomplete ? "; no COMMON outputs to compare (correspondence incomplete)"
-                                         : "; nothing to compare: neither side exposes an output or state cell";
+      res.nothing_compared = true;
+      res.verdict = Verdict::Undecided;
+      res.detail
+          += incomplete ? "; no COMMON outputs to compare (correspondence incomplete)" : "; nothing to compare: neither side exposes an output or state cell";
       return res;
     }
     cvc5::Result sampled_mismatch;
@@ -7585,29 +7380,25 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // Stop sampling a little BEFORE the end of the work allowance (a margin
       // of counted work, kept from the retired wall backstop): the rest of the
       // allowance finishes the query in flight and the witness/report path.
-      const auto wall_deadline   = opts._work_end != livehd::work_clock::time_point{}
-                                       ? opts._work_end
-                                       : query_start + std::chrono::milliseconds(budget_ms);
-      const auto report_margin   = std::chrono::milliseconds(std::clamp<long long>(budget_ms / 20, 250, 5000));
+      const auto wall_deadline = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end : query_start + std::chrono::milliseconds(budget_ms);
+      const auto report_margin = std::chrono::milliseconds(std::clamp<long long>(budget_ms / 20, 250, 5000));
       const auto sample_deadline = wall_deadline - report_margin;
-      const auto sample_expired  = [&]() { return budget_on && livehd::work_clock::now() >= sample_deadline; };
-      const auto sample_check    = [&](long long cap_ms) {
+      const auto sample_expired = [&]() { return budget_on && livehd::work_clock::now() >= sample_deadline; };
+      const auto sample_check = [&](long long cap_ms) {
         // Zero means no extra per-query cap; the total deadline still applies.
         long long ms = cap_ms;
         if (budget_on) {
-          const auto left = std::max<long long>(
-              1,
-              std::chrono::duration_cast<std::chrono::milliseconds>(sample_deadline - livehd::work_clock::now()).count());
+          const auto left = std::max<long long>(1, std::chrono::duration_cast<std::chrono::milliseconds>(sample_deadline - livehd::work_clock::now()).count());
           ms = cap_ms > 0 ? std::min<long long>(left, cap_ms) : left;
         }
         solver.setOption("reproducible-resource-limit", rlimit_of_ticks(ms));
         if (acc != nullptr) {
           ++acc->checks;
         }
-        const auto t0   = livehd::work_clock::now();
-        auto       cr  = solver.checkSat();
-        solve_spent    += livehd::work_clock::now() - t0;
-        res.solve_work  = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+        const auto t0 = livehd::work_clock::now();
+        auto cr = solver.checkSat();
+        solve_spent += livehd::work_clock::now() - t0;
+        res.solve_work = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
         return cr;
       };
       sampler.set_cycles(static_cast<uint64_t>(N));
@@ -7623,14 +7414,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (outcome.mismatch) {
         sampled_mismatch = outcome.result;  // keep the same model for the normal witness path
       } else {
-        res.tested         = outcome.report.passed();
-        res.verdict        = Verdict::Undecided;
-        res.bounded        = false;
-        res.checked_steps  = 0;  // sampled traces are not an exhaustive BMC check
-        res.detail        += std::format("; {} input vector(s) over {} sampled trace(s) ({} partially pinned), no mismatch",
-                                  outcome.report.vectors,
-                                  outcome.report.traces,
-                                  outcome.report.partial);
+        res.tested = outcome.report.passed();
+        res.verdict = Verdict::Undecided;
+        res.bounded = false;
+        res.checked_steps = 0;  // sampled traces are not an exhaustive BMC check
+        res.detail += std::format("; {} input vector(s) over {} sampled trace(s) ({} partially pinned), no mismatch", outcome.report.vectors,
+                                  outcome.report.traces, outcome.report.partial);
         if (!outcome.reason.empty()) {
           res.detail += "; stopped: " + outcome.reason;
           if (outcome.reason == "work_budget exhausted") {
@@ -7650,7 +7439,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // ever the bottleneck. Opt-in via LHD_LEC_DECOMP; on the first SAT/unknown we fall
     // through to the monolithic solve so the existing witness path is unchanged.
     if (sampled_mismatch.isNull() && (lec_decompose_try(opts.decompose) || livehd::debug::env<"LHD_LEC_DECOMP">() != nullptr)) {
-      bool        all_unsat = true;
+      bool all_unsat = true;
       std::string cut_why;  // why the first non-discharged cut did not discharge
       for (const auto& [dn, dt] : decomp_diffs) {
         solver.push();
@@ -7659,15 +7448,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         solver.pop();
         if (!dr.isUnsat()) {
           all_unsat = false;  // SAT or undecided -> let the monolithic solve decide + build the witness
-          cut_why   = dr.isSat() ? " (cut " + dn + " DIFFERS; no witness without the monolithic solve)"
-                                 : " (cut " + dn + " undecided" + cvc5_undecided_detail(dr, opts.work_budget) + ")";
+          cut_why = dr.isSat() ? " (cut " + dn + " DIFFERS; no witness without the monolithic solve)"
+                               : " (cut " + dn + " undecided" + cvc5_undecided_detail(dr, opts.work_budget) + ")";
           break;
         }
       }
       if (all_unsat) {
         if (blocking_incomplete) {
-          res.verdict  = Verdict::Undecided;
-          res.detail  += "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
+          res.verdict = Verdict::Undecided;
+          res.detail += "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
         } else {
           res.verdict = Verdict::Proven;
           if (dead_state_only) {
@@ -7682,9 +7471,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (!lec_decompose_fallback(opts.decompose)) {
         // decompose=true (diagnostic): a cut did not discharge; do NOT spend time on
         // the monolithic solve (this mode exists to isolate the hard cone fast).
-        res.verdict  = Verdict::Undecided;
-        res.detail  += "; decomposed: a cut did not discharge" + cut_why
-                      + " (monolithic skipped: formal.lec.decompose=true, escalation disabled)";
+        res.verdict = Verdict::Undecided;
+        res.detail += "; decomposed: a cut did not discharge" + cut_why + " (monolithic skipped: formal.lec.decompose=true, escalation disabled)";
         return res;
       }
       // auto: fall through to the monolithic solve for a definitive verdict + witness.
@@ -7698,8 +7486,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (r.isUnsat()) {
       solver.pop();
       if (blocking_incomplete) {
-        res.verdict  = Verdict::Undecided;
-        res.detail  += "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
+        res.verdict = Verdict::Undecided;
+        res.detail += "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
       } else {
         res.verdict = Verdict::Proven;
         if (dead_state_only) {
@@ -7713,8 +7501,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // be an artifact of a one-sided shared-box symbol, so report Unknown (the
       // witness below still surfaces the divergence for iteration).
       if (incomplete) {
-        res.verdict  = Verdict::Undecided;
-        res.detail  += "; matched portion DIFFERS (witness below; may be an artifact of the unmatched cut points)";
+        res.verdict = Verdict::Undecided;
+        res.detail += "; matched portion DIFFERS (witness below; may be an artifact of the unmatched cut points)";
       } else {
         res.verdict = Verdict::Refuted;
       }
@@ -7740,13 +7528,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           auto rs = rval.getBitVectorValue(10);
           auto is = ival.getBitVectorValue(10);
           if (o.cyc == 4 || rs != is) {
-            std::fprintf(stderr,
-                         "[LEC_WIT] cyc=%d OUT %s ref=%s impl=%s%s\n",
-                         o.cyc,
-                         o.name.c_str(),
-                         rs.c_str(),
-                         is.c_str(),
-                         rs != is ? "  <<DIFF" : "");
+            std::fprintf(stderr, "[LEC_WIT] cyc=%d OUT %s ref=%s impl=%s%s\n", o.cyc, o.name.c_str(), rs.c_str(), is.c_str(), rs != is ? "  <<DIFF" : "");
           }
         }
         for (const auto& d : dbg_ns) {
@@ -7763,7 +7545,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // localize the mismatch and replay it.
       auto join_ordered = [](const std::vector<std::string>& toks, size_t cap) {
         std::string out;
-        size_t      shown = std::min(cap, toks.size());
+        size_t shown = std::min(cap, toks.size());
         for (size_t i = 0; i < shown; ++i) {
           if (!out.empty()) {
             out += ", ";
@@ -7813,8 +7595,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (v.isNull()) {
             continue;
           }
-          std::string lbl
-              = in.cyc < reset_hold ? ("rst" + std::to_string(in.cyc)) : ("s" + std::to_string(in.cyc - reset_hold + 1));
+          std::string lbl = in.cyc < reset_hold ? ("rst" + std::to_string(in.cyc)) : ("s" + std::to_string(in.cyc - reset_hold + 1));
           itoks.push_back(lbl + "." + in.name + "=" + v.getBitVectorValue(10));
         }
         std::sort(itoks.begin(), itoks.end());
@@ -7822,7 +7603,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // output merely inherits. A state computed at cycle C is the value going
         // INTO cycle C+1; report it as the root when it diverges no later than the
         // inherited output (state_bad+1 <= first_bad). Pure getValue, no new terms.
-        int         state_bad = -1;
+        int state_bad = -1;
         std::string state_tok;
         for (const auto& s : wit_state) {
           if (state_bad >= 0 && s.cyc >= state_bad) {
@@ -7874,22 +7655,20 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
               // Record the FIRST diverging state cut as the machine-readable root cut
               // (simfail JSON) — the state the diverging output inherits.
               if (res.trace.root_cycle < 0) {
-                res.trace.root_key   = display_name(s.key);
+                res.trace.root_key = display_name(s.key);
                 res.trace.root_cycle = state_bad;
-                res.trace.root_ref   = rs;
-                res.trace.root_impl  = is;
-                res.trace.root_src   = loc;
+                res.trace.root_ref = rs;
+                res.trace.root_impl = is;
+                res.trace.root_src = loc;
               }
             }
           }
           std::sort(rtoks.begin(), rtoks.end());
-          std::string slbl
-              = state_bad < reset_hold ? ("rst" + std::to_string(state_bad)) : ("s" + std::to_string(state_bad - reset_hold + 1));
-          root = "earliest diverging STATE cut(s) (root): " + join_ordered(rtoks, 16) + " — state after step " + slbl
-                 + " (the diverging output inherits it); ";
+          std::string slbl = state_bad < reset_hold ? ("rst" + std::to_string(state_bad)) : ("s" + std::to_string(state_bad - reset_hold + 1));
+          root = "earliest diverging STATE cut(s) (root): " + join_ordered(rtoks, 16) + " — state after step " + slbl + " (the diverging output inherits it); ";
         }
-        res.witness = root + "first divergence at checked step " + std::to_string(first_bad - reset_hold + 1) + "/"
-                      + std::to_string(N) + ": " + join_ordered(dtoks, 32);
+        res.witness = root + "first divergence at checked step " + std::to_string(first_bad - reset_hold + 1) + "/" + std::to_string(N) + ": "
+                      + join_ordered(dtoks, 32);
         if (!itoks.empty()) {
           res.witness += " @ inputs " + join_ordered(itoks, 64);
         }
@@ -7898,8 +7677,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // first divergence, grouped by cycle, so `lhd lec` can regenerate the exact
         // driving sequence into a Pyrope testbench (simfail_<top>.prp). Same getValue
         // reads as the display witness — read-only on already-solved terms.
-        res.trace.reset_cycles    = reset_hold;
-        res.trace.diverge_cycle   = first_bad;
+        res.trace.reset_cycles = reset_hold;
+        res.trace.diverge_cycle = first_bad;
         res.trace.diverge_outputs = dtoks;
         res.trace.cycles.assign(static_cast<size_t>(first_bad) + 1, Witness_cycle{});
         for (int c = 0; c <= first_bad; ++c) {
@@ -7914,15 +7693,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;
           }
           Witness_in wi;
-          wi.name  = in.name;
+          wi.name = in.name;
           wi.value = v.getBitVectorValue(10);
           wi.width = static_cast<int>(in.t.getSort().getBitVectorSize());
           res.trace.cycles[static_cast<size_t>(in.cyc)].inputs.push_back(std::move(wi));
         }
       }
     } else {
-      res.verdict  = Verdict::Undecided;
-      res.detail   += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget);
+      res.verdict = Verdict::Undecided;
+      res.detail += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget);
     }
     return res;
   }
@@ -7935,17 +7714,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // sharing at the max keeps the extra bit FREE (sound) — sharing at the min
   // would constrain it (false PROVE), truncating it in the encoder drops it
   // (false REFUTE, e.g. an input 0x80 -> 0).
-  Io_name_map<Val>         shared;
+  Io_name_map<Val> shared;
   // Per-side key/width sets, for the bit-blast pairing after add_flops runs:
   // `shared` alone cannot tell "both sides have this key" from "only one does".
-  Io_name_map<int>         ind_side[2];
+  Io_name_map<int> ind_side[2];
   Io_name_map<std::string> ind_raw[2];  // key -> hierarchical name (see fw_raw)
   struct Scalar_power_on {
     std::string bits;  // LSB first, including any literal unknown bits
-    bool        is_signed;
+    bool is_signed;
   };
-  Io_name_map<Scalar_power_on>                        ind_power_on[2];
-  int                      ind_side_ix = 0;
+  Io_name_map<Scalar_power_on> ind_power_on[2];
+  int ind_side_ix = 0;
   // Reference flops whose `initial` (reset or power-on value) may set a bit:
   // key -> the positions that may be 1 (every position for a non-constant
   // value). A removed bit of a sparse bit-blast group is tied to zero only
@@ -7953,9 +7732,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   absl::flat_hash_map<std::string, std::vector<bool>> ind_ref_init_ones;
   // Reference flops' `initial` driver: the constant's serialization, "?" for a
   // non-constant one (merged-state candidates must agree on it).
-  absl::flat_hash_map<std::string, std::string>       ind_ref_init_text;
+  absl::flat_hash_map<std::string, std::string> ind_ref_init_text;
   // Reference flops with a fully known constant `initial`: its bits, MSB first.
-  absl::flat_hash_map<std::string, std::string>       ind_ref_init_bits;
+  absl::flat_hash_map<std::string, std::string> ind_ref_init_bits;
   // Input bundles FIRST: one flat symbol per base; the leaves are bound to its
   // extracts, so both sides range over the SAME input space (no extra freedom,
   // no lost bits). add_inputs below keeps any name already present at an
@@ -7974,11 +7753,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // needs (see Top_in). Bundle bases pre-seeded above still win via the
   // equal-or-wider guard at mint time.
   Io_name_map<Top_in> top_ins;
-  auto                scan_inputs = [&](hhds::Graph* g) {
+  auto scan_inputs = [&](hhds::Graph* g) {
     auto gio = g->get_io();
     for (const auto& d : gio->get_input_pin_decls()) {
       auto pin = g->get_input_pin(d.name);
-      int  w   = gu::real_width(pin, *gio, d.name);
+      int w = gu::real_width(pin, *gio, d.name);
       if (w == 0) {
         w = 1;
       }
@@ -8000,12 +7779,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   disclose_reconciled();
 
   Phase_plan ind_ref_plan, ind_impl_plan;
-  bool       ind_use_plan = false;
+  bool ind_use_plan = false;
   if (opts.phase_sched) {
-    const auto* ind_forest      = opts.clock_forest.empty() ? nullptr : &opts.clock_forest;
+    const auto* ind_forest = opts.clock_forest.empty() ? nullptr : &opts.clock_forest;
     const auto* ind_impl_forest = opts.clock_forest_impl.empty() ? ind_forest : &opts.clock_forest_impl;
-    ind_ref_plan                = plan_phases(ref, collapse_ptr, ind_forest);
-    ind_impl_plan               = plan_phases(impl, collapse_ptr, ind_impl_forest);
+    ind_ref_plan = plan_phases(ref, collapse_ptr, ind_forest);
+    ind_impl_plan = plan_phases(impl, collapse_ptr, ind_impl_forest);
     if (livehd::debug::env<"LHD_LEC_PHASE_LOG">() != nullptr) {
       std::fprintf(stderr, "[LEC_PHASE] ref plan:  %s\n", ind_ref_plan.describe().c_str());
       std::fprintf(stderr, "[LEC_PHASE] impl plan: %s\n", ind_impl_plan.describe().c_str());
@@ -8015,16 +7794,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // plan only for its canonicalized gate chains at P == 1 (microstep < 0).
     ind_use_plan = ind_ref_plan.needs_plan() || ind_impl_plan.needs_plan();
     if (ind_use_plan && (!ind_ref_plan.ok || !ind_impl_plan.ok)) {
-      res.verdict      = Verdict::Undecided;
-      res.unsupported  = true;
-      res.detail      += "; phase schedule refused: " + (ind_ref_plan.ok ? ind_impl_plan.error : ind_ref_plan.error);
+      res.verdict = Verdict::Undecided;
+      res.unsupported = true;
+      res.detail += "; phase schedule refused: " + (ind_ref_plan.ok ? ind_impl_plan.error : ind_ref_plan.error);
       return res;
     }
     if (ind_use_plan) {
       if (auto clash = plan_root_clash(ind_ref_plan, ind_impl_plan); !clash.empty()) {
-        res.verdict      = Verdict::Undecided;
-        res.unsupported  = true;
-        res.detail      += "; phase schedule refused: " + clash;
+        res.verdict = Verdict::Undecided;
+        res.unsupported = true;
+        res.detail += "; phase schedule refused: " + clash;
         return res;
       }
     }
@@ -8052,7 +7831,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         continue;
       }
       std::string key = eff(node.get_hier_name());  // hier correspondence key (matches encode())
-      int         w   = gu::real_width(q);
+      int w = gu::real_width(q);
       if (w == 0) {
         w = 1;
       }
@@ -8070,10 +7849,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         ind_side[ind_side_ix][key] = w;  // min-wins, exactly like `shared` below
       }
       ind_raw[ind_side_ix].try_emplace(key, node.get_hier_name());
-      const auto reset   = graph_util::get_driver_of_sink_name(node, "reset_pin");
+      const auto reset = graph_util::get_driver_of_sink_name(node, "reset_pin");
       const auto initial = graph_util::get_driver_of_sink_name(node, "initial");
       if (nop == Ntype_op::Flop && (reset.is_invalid() || reset.is_known_false()) && initial.is_const()) {
-        const auto      value = graph_util::const_of(initial);
+        const auto value = graph_util::const_of(initial);
         Scalar_power_on init{{}, !graph_util::is_unsign(q)};
         for (int bit = 0; bit < w; ++bit) {
           init.bits.push_back(value.unknown_bit_test(bit) ? '?' : value.bit_test(bit) ? '1' : '0');
@@ -8083,7 +7862,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (ind_side_ix == 0) {
         if (auto init = graph_util::get_driver_of_sink_name(node, "initial"); !init.is_invalid()) {
           ind_ref_init_text[key] = init.is_const() ? graph_util::const_of(init).serialize() : "?" + key;
-          auto& ones             = ind_ref_init_ones[key];
+          auto& ones = ind_ref_init_ones[key];
           ones.assign(static_cast<size_t>(std::max(w, gu::real_width(q))), true);
           if (init.is_const()) {
             const auto& c = graph_util::const_of(init);
@@ -8102,17 +7881,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (auto it = shared.find(key); it != shared.end() && it->second.width <= w) {
         continue;
       }
-      bool       sgn = !graph_util::is_unsign(q);
-      cvc5::Term t   = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(w)), key);
-      shared[key]    = Val{t, w, sgn};
+      bool sgn = !graph_util::is_unsign(q);
+      cvc5::Term t = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(w)), key);
+      shared[key] = Val{t, w, sgn};
     }
   };
   ind_side_ix = 0;
   add_flops(ref);
   ind_side_ix = 1;
   add_flops(impl);
-  const auto ind_packed_scalar
-      = infer_packed_scalar_bridges(ind_side[0], ind_side[1], impl_state_order, ind_raw[1], opts._state_projections);
+  const auto ind_packed_scalar = infer_packed_scalar_bridges(ind_side[0], ind_side[1], impl_state_order, ind_raw[1], opts._state_projections);
 
   // ── bit-blasted state correspondence (see the twin in the BMC seeding) ─────
   // Synthesis can implement ONE N-bit register as N one-bit library DFF cells;
@@ -8123,7 +7901,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // which is exactly the "inconclusive in milliseconds" post-synthesis LEC. Bind
   // the impl's bit i to bit i of the ref's one symbol.
   absl::flat_hash_map<std::string, std::vector<std::string>> ind_bitblast;  // ref key -> impl bit keys, LSB first
-  absl::flat_hash_set<std::string> ind_sparse_bits;  // bus-group keys of `ind_bitblast` with removed (empty) bits
+  absl::flat_hash_set<std::string> ind_sparse_bits;                         // bus-group keys of `ind_bitblast` with removed (empty) bits
   const auto ind_bus_groups = bus_bit_groups(ind_side[1], ind_side[0], ind_raw[1], /*allow_sparse=*/true);
   for (const auto& [key, w] : ind_side[0]) {
     if (w < 1 || ind_side[1].count(key) != 0) {
@@ -8135,7 +7913,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       continue;
     }
     const auto& bits = grp->second;
-    auto        pit  = shared.find(key);
+    auto pit = shared.find(key);
     if (pit == shared.end()) {
       continue;
     }
@@ -8150,7 +7928,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       continue;
     }
     // Inserting bit keys can rehash shared: retain the parent value by copy.
-    const Val  parent  = pit->second;
+    const Val parent = pit->second;
     const auto sign_op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(w - 1), static_cast<uint32_t>(w - 1)});
     for (size_t i = 0; i < bits.size(); ++i) {
       if (bits[i].empty()) {
@@ -8159,7 +7937,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       cvc5::Term t;
       if (static_cast<int>(i) < w) {
         const auto b = static_cast<uint32_t>(i);
-        t            = tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {b, b}), {parent.term});
+        t = tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {b, b}), {parent.term});
       } else {
         t = parent.is_signed ? tm.mkTerm(sign_op, {parent.term}) : tm.mkBitVector(1, 0);
       }
@@ -8192,16 +7970,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     const Val parent = pit->second;
     int offset = 0;
     for (size_t i = 0; i < bridge.bit_keys.size(); ++i) {
-      const int  width = bridge.width_at(i);
+      const int width = bridge.width_at(i);
       if (bridge.bit_keys[i].empty()) {
         offset += width;
         continue;
       }
-      cvc5::Term t = tm.mkTerm(
-          tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(offset + width - 1), static_cast<uint32_t>(offset)}),
-          {parent.term});
-      shared[bridge.bit_keys[i]]  = Val{t, width, false};
-      offset                     += width;
+      cvc5::Term t
+          = tm.mkTerm(tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(offset + width - 1), static_cast<uint32_t>(offset)}), {parent.term});
+      shared[bridge.bit_keys[i]] = Val{t, width, false};
+      offset += width;
     }
     ind_bitblast.emplace(bridge.wide_key, bridge.bit_keys);
     if (!bridge.structural_partition) {
@@ -8232,14 +8009,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (const auto it = ind_power_on[1].find(key); it != ind_power_on[1].end()) {
       compatible = initial_matches(value, 0, &it->second, std::max(value.bits.size(), it->second.bits.size()));
     } else if (const auto bridge = ind_bitblast.find(key); bridge != ind_bitblast.end()) {
-      compatible    = true;
+      compatible = true;
       size_t offset = 0;
       for (const auto& part : bridge->second) {
         const size_t width = part.empty() ? 1 : static_cast<size_t>(ind_side[1].at(part));
         if (!part.empty()) {
           const auto part_init = ind_power_on[1].find(part);
-          compatible = compatible
-                       && initial_matches(value, offset, part_init == ind_power_on[1].end() ? nullptr : &part_init->second, width);
+          compatible = compatible && initial_matches(value, offset, part_init == ind_power_on[1].end() ? nullptr : &part_init->second, width);
         }
         offset += width;
       }
@@ -8252,8 +8028,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       continue;
     }
     if (!compatible) {
-      ind_power_on_base_shared  = false;
-      res.detail               += "; resetless initial contents lack a shared scalar base at " + key + " (BMC decides)";
+      ind_power_on_base_shared = false;
+      res.detail += "; resetless initial contents lack a shared scalar base at " + key + " (BMC decides)";
     }
   }
   if (opts.gold_x == "zero") {
@@ -8267,23 +8043,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   }
   auto gate_packed_scalar_step = [&]() {
     if (res.verdict == Verdict::Proven && !ind_power_on_base_shared) {
-      res.verdict  = Verdict::Undecided;
-      res.detail  += "; the inductive engine cannot check this functionality without a valid power-on base (BMC decides)";
+      res.verdict = Verdict::Undecided;
+      res.detail += "; the inductive engine cannot check this functionality without a valid power-on base (BMC decides)";
       return;
     }
     if (res.verdict != Verdict::Proven || ind_packed_scalar_applied == 0) {
       return;
     }
-    res.verdict                    = Verdict::Undecided;
-    res.packed_scalar_step_proven  = true;
-    res.detail                    += "; packed/scalar transition relation is inductive; awaiting a reset-reachable base proof";
+    res.verdict = Verdict::Undecided;
+    res.packed_scalar_step_proven = true;
+    res.detail += "; packed/scalar transition relation is inductive; awaiting a reset-reachable base proof";
   };
   // One shared current-state symbol per STATEFUL collapsed leaf (the box's state
   // cut), corresponding on both designs: the inductive miter assumes it equal and
   // proves the box's next-state (UF) equal alongside the parent's.
   for (const auto& [bk, box] : state_boxes) {
     std::string state_key = std::string("\x01") + "leafstate:" + bk;
-    shared[state_key]     = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(box.state_w)), state_key), box.state_w, false};
+    shared[state_key] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(box.state_w)), state_key), box.state_w, false};
   }
 
   // Shared current-state memory arrays (M4 cut): corresponding memories collapse
@@ -8304,8 +8080,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // are arbitrary, so assuming them equal proved `initial mem[i] = 8'h5a`
   // against no initializer (a false PROVEN-full).
   {
-    const auto               ref_inits  = collect_memory_inits(ref, true);
-    const auto               impl_inits = collect_memory_inits(impl, true);
+    const auto ref_inits = collect_memory_inits(ref, true);
+    const auto impl_inits = collect_memory_inits(impl, true);
     // Every writable impl memory (initialized or not), same filter as above.
     absl::flat_hash_set<std::string> impl_writable;
     for (auto node : impl->occurrences(collapse_gids_ptr).nodes(hhds::Node_order::forward)) {
@@ -8316,8 +8092,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (sig.bits <= 0 || sig.size <= 0) {
         continue;
       }
-      if (auto tpin = graph_util::get_driver_of_sink_name(node, "type");
-          tpin.is_const() && graph_util::const_of(tpin).to_just_i64() == 2) {
+      if (auto tpin = graph_util::get_driver_of_sink_name(node, "type"); tpin.is_const() && graph_util::const_of(tpin).to_just_i64() == 2) {
         continue;
       }
       if (sig.n_wr <= 0 && graph_util::get_driver_of_sink_name(node, "update").is_invalid()) {
@@ -8344,8 +8119,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     if (!diverged.empty()) {
       std::sort(diverged.begin(), diverged.end());
-      res.verdict  = Verdict::Undecided;
-      res.detail  += "; power-on contents differ (or only the reference has any) on memory ";
+      res.verdict = Verdict::Undecided;
+      res.detail += "; power-on contents differ (or only the reference has any) on memory ";
       for (size_t i = 0; i < diverged.size(); ++i) {
         res.detail += (i != 0 ? "," : "") + diverged[i];
       }
@@ -8366,15 +8141,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // miter compares flop_i's next state against select(A_next, i). `bridges` is
   // resolved here (current-state wiring) and consumed after encode (next-state).
   struct Bridge {
-    std::string                           mem_key;             // shared-array cut key
-    int                                   addr_w      = 1;     // index width
-    int                                   size        = 0;     // number of array entries
-    int                                   bits        = 0;     // array element width
-    bool                                  mem_in_impl = true;  // which design owns the Memory
-    std::string                           wide_flop_key;       // nonempty: one packed size*bits flop instead of a bank
-    std::vector<std::string>              flop_keys;           // canon flop key per index 0..N-1 ("" for a bit-blasted entry)
-    std::vector<int>                      flop_w;              // real width per index
-    std::vector<bool>                     flop_sgn;
+    std::string mem_key;                 // shared-array cut key
+    int addr_w = 1;                      // index width
+    int size = 0;                        // number of array entries
+    int bits = 0;                        // array element width
+    bool mem_in_impl = true;             // which design owns the Memory
+    std::string wide_flop_key;           // nonempty: one packed size*bits flop instead of a bank
+    std::vector<std::string> flop_keys;  // canon flop key per index 0..N-1 ("" for a bit-blasted entry)
+    std::vector<int> flop_w;             // real width per index
+    std::vector<bool> flop_sgn;
     // pass.abc memory=true bank (find_mem_entry_bank): per index, the one-bit
     // DFF-cell keys LSB first when that entry is bit-blasted; empty otherwise.
     std::vector<std::vector<std::string>> bit_keys;
@@ -8382,7 +8157,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   std::vector<Bridge> bridges;
   {
     struct FlopRec {
-      int  w;
+      int w;
       bool sgn;
     };
     auto collect_flops = [&](hhds::Graph* g) {
@@ -8407,7 +8182,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       return out;
     };
     struct MemRec {
-      Mem_sig     sig;
+      Mem_sig sig;
       std::string name;
     };
     auto collect_mems = [&](hhds::Graph* g) {
@@ -8424,10 +8199,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       return out;
     };
-    auto ref_flops  = collect_flops(ref);
+    auto ref_flops = collect_flops(ref);
     auto impl_flops = collect_flops(impl);
-    auto ref_mems   = collect_mems(ref);
-    auto impl_mems  = collect_mems(impl);
+    auto ref_mems = collect_mems(ref);
+    auto impl_mems = collect_mems(impl);
 
     // A packed SystemVerilog array may be one size*bits flop while the Pyrope
     // spelling is a Memory. Pair those by their exact canonical state name and
@@ -8436,11 +8211,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // through memory_correspondence_name, so cgen's inline packed memory
     // register (`__lhdmem_h<hex>_e_data`) is the flop of the memory it encodes.
     absl::flat_hash_set<std::string> used_ref_mem, used_impl_mem;
-    auto                             pair_wide_side = [&](const Io_name_map<FlopRec>& flop_side,
-                                                          const Io_name_map<FlopRec>& mem_side_flops,
-                                                          const Io_name_map<MemRec>&  flop_side_mems,
-                                                          const Io_name_map<MemRec>&  mem_side_mems,
-                                                          bool                        mem_in_impl) {
+    auto pair_wide_side = [&](const Io_name_map<FlopRec>& flop_side, const Io_name_map<FlopRec>& mem_side_flops, const Io_name_map<MemRec>& flop_side_mems,
+                              const Io_name_map<MemRec>& mem_side_mems, bool mem_in_impl) {
       absl::flat_hash_map<std::string, int> flop_mem_name_count;
       for (const auto& [key, rec] : flop_side_mems) {
         if (!rec.name.empty()) {
@@ -8466,8 +8238,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       for (const auto& [mkey, mrec] : mem_side_mems) {
         const auto name = memory_correspondence_name(mrec.name);
-        if (mrec.name.empty() || mem_name_count[name] != 1 || flop_mem_name_count[name] != 0
-            || mem_side_flop_names.contains(name)) {
+        if (mrec.name.empty() || mem_name_count[name] != 1 || flop_mem_name_count[name] != 0 || mem_side_flop_names.contains(name)) {
           continue;
         }
         auto key = flop_by_name.find(name);
@@ -8479,11 +8250,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           continue;
         }
         Bridge br;
-        br.mem_key       = mkey;
-        br.addr_w        = mrec.sig.addr_w;
-        br.size          = mrec.sig.size;
-        br.bits          = mrec.sig.bits;
-        br.mem_in_impl   = mem_in_impl;
+        br.mem_key = mkey;
+        br.addr_w = mrec.sig.addr_w;
+        br.size = mrec.sig.size;
+        br.bits = mrec.sig.bits;
+        br.mem_in_impl = mem_in_impl;
         br.wide_flop_key = key->second;
         bridges.push_back(std::move(br));
         (mem_in_impl ? used_impl_mem : used_ref_mem).insert(mkey);
@@ -8502,11 +8273,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // for every mapped netlist). Current state: flop_i / cell (i,b) := entry i
     // of the shared array (its bit b); next state: the per-cell twin in the
     // bridge miter below.
-    auto pair_entry_bank_side = [&](const Io_name_map<FlopRec>& bank_flops,
-                                    const Io_name_map<FlopRec>& mem_side_flops,
-                                    const Io_name_map<MemRec>&  bank_side_mems,
-                                    const Io_name_map<MemRec>&  mem_side_mems,
-                                    bool                        mem_in_impl) {
+    auto pair_entry_bank_side = [&](const Io_name_map<FlopRec>& bank_flops, const Io_name_map<FlopRec>& mem_side_flops,
+                                    const Io_name_map<MemRec>& bank_side_mems, const Io_name_map<MemRec>& mem_side_mems, bool mem_in_impl) {
       if (mem_side_mems.empty()) {
         return;
       }
@@ -8517,7 +8285,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       for (const auto& [key, rec] : mem_side_flops) {
         mem_w.emplace(key, rec.w);
       }
-      const Mem_bank_index                  bank_index(bank_w, mem_w, opts._memory_projections, mem_in_impl);
+      const Mem_bank_index bank_index(bank_w, mem_w, opts._memory_projections, mem_in_impl);
       absl::flat_hash_map<std::string, int> name_count;
       for (const auto& [mkey, mrec] : mem_side_mems) {
         ++name_count[memory_correspondence_name(mrec.name)];
@@ -8533,30 +8301,26 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           continue;
         }
         Bridge br;
-        br.mem_key     = mkey;
-        br.addr_w      = mrec.sig.addr_w;
-        br.size        = mrec.sig.size;
-        br.bits        = mrec.sig.bits;
+        br.mem_key = mkey;
+        br.addr_w = mrec.sig.addr_w;
+        br.size = mrec.sig.size;
+        br.bits = mrec.sig.bits;
         br.mem_in_impl = mem_in_impl;
-        br.flop_keys   = bank->entry_keys;
-        br.bit_keys    = bank->bit_keys;
+        br.flop_keys = bank->entry_keys;
+        br.bit_keys = bank->bit_keys;
         br.flop_w.assign(br.flop_keys.size(), mrec.sig.bits);
         br.flop_sgn.assign(br.flop_keys.size(), false);
         for (size_t i = 0; i < br.flop_keys.size(); ++i) {
           if (auto fit = bank_flops.find(br.flop_keys[i]); fit != bank_flops.end()) {
-            br.flop_w[i]   = fit->second.w;
+            br.flop_w[i] = fit->second.w;
             br.flop_sgn[i] = fit->second.sgn;
           }
         }
         bridges.push_back(std::move(br));
         used.insert(mkey);
         if (livehd::debug::env<"LHD_LEC_DUMP_FLOPS">() != nullptr) {
-          std::fprintf(stderr,
-                       "[LEC_MEMBANK ind] memory '%s' (%dx%d) paired with its storage-flop bank (%s)\n",
-                       mrec.name.c_str(),
-                       mrec.sig.size,
-                       mrec.sig.bits,
-                       bank->entry_keys[0].empty() ? "one-bit cells" : "whole entries");
+          std::fprintf(stderr, "[LEC_MEMBANK ind] memory '%s' (%dx%d) paired with its storage-flop bank (%s)\n", mrec.name.c_str(), mrec.sig.size,
+                       mrec.sig.bits, bank->entry_keys[0].empty() ? "one-bit cells" : "whole entries");
         }
       }
     };
@@ -8569,15 +8333,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     auto detect_banks = [](const Io_name_map<FlopRec>& flops, const Io_name_map<FlopRec>& other) {
       struct Elt {
         std::string key;
-        int         w;
-        bool        sgn;
+        int w;
+        bool sgn;
       };
       absl::flat_hash_map<std::string, absl::flat_hash_map<int, Elt>> by_base;
       // A base whose (base, lane) slot was claimed by two DIFFERENT flops is
       // not a bank at all: `q_1_x` and `q_x_1` both strip to base "q_x" lane 1,
       // and letting the second overwrite the first conflates two unrelated
       // flops into one lane. Drop such a base outright rather than guess.
-      absl::flat_hash_set<std::string>                                ambiguous_base;
+      absl::flat_hash_set<std::string> ambiguous_base;
       for (const auto& [key, rec] : flops) {
         if (other.count(key)) {
           continue;  // already matches a flop on the other side -> not a bridge bank
@@ -8586,15 +8350,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // bank_0_bits_value_REG. Keep the field in the bank name, so separate
         // valid/data banks cannot be confused merely because their sizes match.
         for (size_t us = key.find('_'); us != std::string::npos; us = key.find('_', us + 1)) {
-          const auto end    = key.find('_', us + 1);
-          const auto idx    = key.substr(us + 1, end == std::string::npos ? end : end - us - 1);
-          int        lane   = 0;
+          const auto end = key.find('_', us + 1);
+          const auto idx = key.substr(us + 1, end == std::string::npos ? end : end - us - 1);
+          int lane = 0;
           const auto parsed = std::from_chars(idx.data(), idx.data() + idx.size(), lane);
           if (idx.empty() || parsed.ec != std::errc{} || parsed.ptr != idx.data() + idx.size() || lane < 0) {
             continue;
           }
           const auto base = key.substr(0, us) + (end == std::string::npos ? "" : key.substr(end));
-          auto [it, ins]  = by_base[base].try_emplace(lane, Elt{key, rec.w, rec.sgn});
+          auto [it, ins] = by_base[base].try_emplace(lane, Elt{key, rec.w, rec.sgn});
           if (!ins && it->second.key != key) {
             ambiguous_base.insert(base);
           }
@@ -8602,15 +8366,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // A hand-written bank may glue the lane to its base (`t0`, `t1`). Such
         // a key never starts with `<base>_`, so pair_side treats it as an
         // interior index and pairs it only with the memory of the SAME name.
-        if (const auto digits = key.find_last_not_of("0123456789"); digits != std::string::npos && digits + 1 < key.size()
-                                                                    && key[digits] != '_'
-                                                                    && (key[digits + 1] != '0' || digits + 2 == key.size())) {
-          int        lane   = 0;
-          const auto idx    = std::string_view(key).substr(digits + 1);
+        if (const auto digits = key.find_last_not_of("0123456789");
+            digits != std::string::npos && digits + 1 < key.size() && key[digits] != '_' && (key[digits + 1] != '0' || digits + 2 == key.size())) {
+          int lane = 0;
+          const auto idx = std::string_view(key).substr(digits + 1);
           const auto parsed = std::from_chars(idx.data(), idx.data() + idx.size(), lane);
           if (parsed.ec == std::errc{} && parsed.ptr == idx.data() + idx.size()) {
             const auto base = key.substr(0, digits + 1);
-            auto [it, ins]  = by_base[base].try_emplace(lane, Elt{key, rec.w, rec.sgn});
+            auto [it, ins] = by_base[base].try_emplace(lane, Elt{key, rec.w, rec.sgn});
             if (!ins && it->second.key != key) {
               ambiguous_base.insert(base);
             }
@@ -8618,10 +8381,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
       struct Bank {
-        std::string              name;
-        int                      n;
-        int                      w;
-        bool                     sgn;
+        std::string name;
+        int n;
+        int w;
+        bool sgn;
         std::vector<std::string> keys;
       };
       std::vector<Bank> banks;
@@ -8629,10 +8392,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (ambiguous_base.count(base)) {
           continue;
         }
-        int  n        = static_cast<int>(elts.size());
+        int n = static_cast<int>(elts.size());
         bool complete = n > 1;
-        int  w        = elts.begin()->second.w;
-        bool sgn      = elts.begin()->second.sgn;
+        int w = elts.begin()->second.w;
+        bool sgn = elts.begin()->second.sgn;
         for (int i = 0; i < n; ++i) {
           auto it = elts.find(i);
           if (it == elts.end() || it->second.w != w) {
@@ -8653,11 +8416,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     };
 
     // Pair a bank (one side) with an unmatched Memory of equal size on the other.
-    auto pair_side = [&](const Io_name_map<FlopRec>& bank_flops,
-                         const Io_name_map<FlopRec>& other_flops,
-                         const Io_name_map<MemRec>&  bank_mems,
-                         const Io_name_map<MemRec>&  mem_mems,
-                         bool                        mem_in_impl) {
+    auto pair_side = [&](const Io_name_map<FlopRec>& bank_flops, const Io_name_map<FlopRec>& other_flops, const Io_name_map<MemRec>& bank_mems,
+                         const Io_name_map<MemRec>& mem_mems, bool mem_in_impl) {
       // Since a key is registered under EVERY numeric segment it carries, two
       // detected banks can share a flop (`bank_0_bits_1` is lane 0 of base
       // "bank_bits_1" and lane 1 of base "bank_0_bits"). Bridging the same flop
@@ -8681,8 +8441,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
           // An interior-index bank must identify its actual field. Preserve
           // the legacy suffix-index detector for ordinary scalar arrays.
-          const bool interior_index
-              = std::any_of(b.keys.begin(), b.keys.end(), [&](const auto& key) { return !key.starts_with(b.name + "_"); });
+          const bool interior_index = std::any_of(b.keys.begin(), b.keys.end(), [&](const auto& key) { return !key.starts_with(b.name + "_"); });
           if (interior_index && memory_correspondence_name(mrec.name) != memory_correspondence_name(b.name)) {
             continue;
           }
@@ -8690,12 +8449,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;
           }
           Bridge br;
-          br.mem_key     = mkey;
-          br.addr_w      = mrec.sig.addr_w;
-          br.size        = mrec.sig.size;
-          br.bits        = mrec.sig.bits;
+          br.mem_key = mkey;
+          br.addr_w = mrec.sig.addr_w;
+          br.size = mrec.sig.size;
+          br.bits = mrec.sig.bits;
           br.mem_in_impl = mem_in_impl;
-          br.flop_keys   = b.keys;
+          br.flop_keys = b.keys;
           br.flop_w.assign(b.keys.size(), b.w);
           br.flop_sgn.assign(b.keys.size(), b.sgn);
           bridges.push_back(std::move(br));
@@ -8719,11 +8478,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         cvc5::Term arr = A;
         for (int i = 0; i < br.size; ++i) {
-          auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT,
-                            {static_cast<uint32_t>((i + 1) * br.bits - 1), static_cast<uint32_t>(i * br.bits)});
-          arr     = tm.mkTerm(
-              cvc5::Kind::STORE,
-              {arr, tm.mkBitVector(static_cast<uint32_t>(br.addr_w), static_cast<uint64_t>(i)), tm.mkTerm(op, {fit->second.term})});
+          auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>((i + 1) * br.bits - 1), static_cast<uint32_t>(i * br.bits)});
+          arr = tm.mkTerm(cvc5::Kind::STORE,
+                          {arr, tm.mkBitVector(static_cast<uint32_t>(br.addr_w), static_cast<uint64_t>(i)), tm.mkTerm(op, {fit->second.term})});
         }
         shared_mems[br.mem_key] = arr;
         continue;
@@ -8732,8 +8489,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // symbols. This is the same total correspondence as flop_i=SELECT(A,i),
       // but SELECT at a dynamic address can now simplify to the bank's mux.
       // Preserve the original array outside the represented address range.
-      cvc5::Term bank_array    = A;
-      bool       bank_complete = br.flop_keys.size() == static_cast<size_t>(br.size);
+      cvc5::Term bank_array = A;
+      bool bank_complete = br.flop_keys.size() == static_cast<size_t>(br.size);
       for (size_t i = 0; i < br.flop_keys.size(); ++i) {
         cvc5::Term entry;
         if (i < br.bit_keys.size() && !br.bit_keys[i].empty()) {
@@ -8764,7 +8521,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       if (bank_complete) {
         shared_mems[br.mem_key] = bank_array;
-        A                       = bank_array;
+        A = bank_array;
       }
       for (size_t i = 0; i < br.flop_keys.size(); ++i) {
         cvc5::Term sel = select_const_index(tm, A, tm.mkBitVector(static_cast<uint32_t>(br.addr_w), static_cast<uint64_t>(i)));
@@ -8776,7 +8533,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
           continue;
         }
-        Val cur                 = Val{fit_to(tm, Val{sel, br.bits, false}, br.flop_w[i]), br.flop_w[i], br.flop_sgn[i]};
+        Val cur = Val{fit_to(tm, Val{sel, br.bits, false}, br.flop_w[i]), br.flop_w[i], br.flop_sgn[i]};
         shared[br.flop_keys[i]] = cur;
       }
     }
@@ -8837,12 +8594,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // except the slots `zero_holes` marks: the hypothesis held those reference
   // bits at zero, so the implementation's side of the compare is a zero and
   // the step re-proves that the reference keeps them zero.
-  auto concat_bit_next = [&](const std::vector<std::string>& bits,
-                             const auto&                     impl_next,
-                             const Val&                      reference,
-                             const std::vector<bool>*        zero_holes = nullptr) -> std::optional<Val> {
+  auto concat_bit_next = [&](const std::vector<std::string>& bits, const auto& impl_next, const Val& reference,
+                             const std::vector<bool>* zero_holes = nullptr) -> std::optional<Val> {
     std::vector<cvc5::Term> bt;
-    int                     total_width = 0;
+    int total_width = 0;
     for (size_t i = bits.size(); i-- > 0;) {
       if (bits[i].empty()) {
         if (i >= static_cast<size_t>(reference.width)) {
@@ -8857,8 +8612,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         ++total_width;
         continue;
       }
-      const Val* v   = impl_next(bits[i]);
-      auto       sit = shared.find(bits[i]);
+      const Val* v = impl_next(bits[i]);
+      auto sit = shared.find(bits[i]);
       if (v == nullptr || sit == shared.end() || v->width != sit->second.width) {
         return std::nullopt;
       }
@@ -8917,10 +8672,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // exists when a CLOCK-ROLE latch closes there.
     std::vector<int> psteps;
     {
-      const bool need_cl = ind_ref_plan.n_latch_low > 0 || ind_impl_plan.n_latch_low > 0 || ind_ref_plan.n_guard_low > 0
-                           || ind_impl_plan.n_guard_low > 0;
-      const bool need_ch = ind_ref_plan.n_latch_high > 0 || ind_impl_plan.n_latch_high > 0 || ind_ref_plan.n_guard_high > 0
-                           || ind_impl_plan.n_guard_high > 0;
+      const bool need_cl = ind_ref_plan.n_latch_low > 0 || ind_impl_plan.n_latch_low > 0 || ind_ref_plan.n_guard_low > 0 || ind_impl_plan.n_guard_low > 0;
+      const bool need_ch = ind_ref_plan.n_latch_high > 0 || ind_impl_plan.n_latch_high > 0 || ind_ref_plan.n_guard_high > 0 || ind_impl_plan.n_guard_high > 0;
       if (need_cl) {
         psteps.push_back(static_cast<int>(Phase::Close_low));
       }
@@ -8946,7 +8699,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // proof, because a per-phase invariant can be stronger than necessary.
     if (!opts.design_assumes && shared_mems.empty()) {
       bool step_proven = true;
-      int  step_checks = 0;
+      int step_checks = 0;
       for (size_t si = 0; si < psteps.size() && step_proven; ++si) {
         solver.push();
         const int ms = psteps[si];
@@ -8976,7 +8729,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
 
         Io_name_map<Val> rnxt, inxt, robs, iobs;
-        auto             split_outputs = [&](const Encoded& e, Io_name_map<Val>& nxt, Io_name_map<Val>& obs) {
+        auto split_outputs = [&](const Encoded& e, Io_name_map<Val>& nxt, Io_name_map<Val>& obs) {
           for (const auto& [nm, v] : e.outputs) {
             if (nm.rfind("\x01nxt:", 0) == 0) {
               nxt[nm.substr(5)] = v;
@@ -9014,10 +8767,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
 
         struct Step_diff {
           std::string label;
-          cvc5::Term  term;
+          cvc5::Term term;
         };
         std::vector<Step_diff> step_diffs;
-        bool                   complete = rnxt.size() == inxt.size() && robs.size() == iobs.size();
+        bool complete = rnxt.size() == inxt.size() && robs.size() == iobs.size();
         auto add_step_map = [&](std::string_view kind, const Io_name_map<Val>& a, const Io_name_map<Val>& b, bool skip_bbox) {
           for (const auto& [nm, av] : a) {
             auto bi = b.find(nm);
@@ -9031,13 +8784,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
                        != std::string::npos) {
               continue;
             }
-            const int  w  = std::max(av.width, bi->second.width);
+            const int w = std::max(av.width, bi->second.width);
             cvc5::Term at = fit_to(tm, av, w);
             cvc5::Term bt = fit_to(tm, bi->second, w);
             if (cvc5::Term u = fit_x_mask_to(tm, av, w); !u.isNull()) {
               const auto keep = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {u});
-              at              = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {at, keep});
-              bt              = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {bt, keep});
+              at = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {at, keep});
+              bt = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {bt, keep});
             }
             // Holds and already-paired box wiring commonly share the exact
             // term. Do not spend one solver call per bit proving a syntactic
@@ -9072,11 +8825,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         for (const auto& d : step_diffs) {
           step_terms.push_back(d.term);
         }
-        std::vector<Cone_stats>   step_stats;
+        std::vector<Cone_stats> step_stats;
         std::vector<Cone_verdict> step_verdicts(step_diffs.size(), Cone_verdict::Unknown);
         if (lec_cones_try(opts.cones)) {
           const int64_t abc_ms = budget_on ? std::max<int64_t>(1, budget_left_ms() / 4) : 15000;
-          step_verdicts        = abc_prove_unsat_batch(step_terms, opts.conelimit, abc_ms, &step_stats);
+          step_verdicts = abc_prove_unsat_batch(step_terms, opts.conelimit, abc_ms, &step_stats);
         }
         for (size_t di = 0; di < step_diffs.size(); ++di) {
           const auto& d = step_diffs[di];
@@ -9089,12 +8842,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           const auto sr = solve_check();
           solver.pop();
           if (!sr.isUnsat() && livehd::debug::env<"LHD_LEC_PHASE_STEP_LOG">() != nullptr) {
-            std::fprintf(stderr,
-                         "[LEC_PHASE_STEP] ms=%d cut=%d/%zu %s %s\n",
-                         ms,
-                         step_checks + 1,
-                         step_diffs.size(),
-                         d.label.c_str(),
+            std::fprintf(stderr, "[LEC_PHASE_STEP] ms=%d cut=%d/%zu %s %s\n", ms, step_checks + 1, step_diffs.size(), d.label.c_str(),
                          sr.isUnsat() ? "equal" : (sr.isSat() ? "DIFF" : "undecided"));
           }
           if (!sr.isUnsat()) {
@@ -9107,10 +8855,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       if (step_proven && step_checks > 0) {
         res.verdict = Verdict::Proven;
-        res.engine  = "ind";
-        res.detail  = "solver=cvc5 (phase-step induction: " + std::to_string(psteps.size()) + " microsteps, "
-                      + std::to_string(step_checks) + " compare points; each scheduled transition preserves equal state); ref["
-                      + ind_ref_plan.describe() + "]";
+        res.engine = "ind";
+        res.detail = "solver=cvc5 (phase-step induction: " + std::to_string(psteps.size()) + " microsteps, " + std::to_string(step_checks)
+                     + " compare points; each scheduled transition preserves equal state); ref[" + ind_ref_plan.describe() + "]";
         disclose_reconciled();  // this arm ASSIGNS res.detail, so re-append the note
         gate_packed_scalar_step();
         return res;
@@ -9159,10 +8906,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
 
     int puid = 0;  // unique suffix for the per-microstep fresh state vars
     struct Side {
-      Io_name_map<Val>                 state;
-      Io_name_map<cvc5::Term>          mem;
-      Io_name_map<Val>                 reads;
-      Io_name_map<Val>                 obs;  // "<ms>\x1f<port>" -> value at an observation microstep
+      Io_name_map<Val> state;
+      Io_name_map<cvc5::Term> mem;
+      Io_name_map<Val> reads;
+      Io_name_map<Val> obs;  // "<ms>\x1f<port>" -> value at an observation microstep
       // Keys this side actually EMITTED a next-state for. `state` is seeded from
       // the union `shared` map (both designs' keys), so a key only the OTHER side
       // owns sits there untouched at its power-on symbol -- comparing that
@@ -9170,17 +8917,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // The two sets' symmetric difference is the real correspondence gap.
       absl::flat_hash_set<std::string> emitted;
     };
-    auto run_side = [&](hhds::Graph*                    g,
-                        const Phase_plan&               plan,
-                        const Io_name_map<std::string>* bkeys,
-                        bool                            x_dc,
-                        std::string_view                pfx,
-                        Side&                           out,
-                        std::string&                    err) -> bool {
+    auto run_side = [&](hhds::Graph* g, const Phase_plan& plan, const Io_name_map<std::string>* bkeys, bool x_dc, std::string_view pfx, Side& out,
+                        std::string& err) -> bool {
       out.state = shared;
-      out.mem   = shared_mems;
+      out.mem = shared_mems;
       for (size_t si = 0; si < psteps.size(); ++si) {
-        const int        ms = psteps[si];
+        const int ms = psteps[si];
         Io_name_map<Val> sh = half_ins[si < pobs_b ? 0 : 1];
         for (const auto& [k, v] : out.state) {
           sh[k] = v;  // state committed by the earlier microsteps of THIS period
@@ -9223,26 +8965,26 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           cvc5::Term sv = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(v.width)), "ps" + std::to_string(puid++));
           solver.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {sv, v.term}));
           Val nv{sv, v.width, v.is_signed};
-          nv.x_mask    = v.x_mask;
+          nv.x_mask = v.x_mask;
           out.state[k] = nv;
           out.emitted.insert(k);
         }
-        out.mem   = e.next_mem;
+        out.mem = e.next_mem;
         out.reads = e.next_read;
       }
       return true;
     };
 
-    Side        rs, is;
+    Side rs, is;
     std::string perr;
     if (!run_side(ref, ind_ref_plan, &ref_box_keys, opts.gold_x != "zero", "pr_", rs, perr)) {
-      res.verdict  = Verdict::Undecided;
-      res.detail  += "; phase-inductive ref encode failed: " + perr;
+      res.verdict = Verdict::Undecided;
+      res.detail += "; phase-inductive ref encode failed: " + perr;
       return res;
     }
     if (!run_side(impl, ind_impl_plan, &impl_box_keys, false, "pi_", is, perr)) {
-      res.verdict  = Verdict::Undecided;
-      res.detail  += "; phase-inductive impl encode failed: " + perr;
+      res.verdict = Verdict::Undecided;
+      res.detail += "; phase-inductive impl encode failed: " + perr;
       return res;
     }
     // Bit-blasted register: the ref's one end-of-period state against the
@@ -9273,22 +9015,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // Correspondence completeness gates the verdict exactly as everywhere else:
     // a compare point present on one side only means the two designs did not
     // expose the same obligation set.
-    std::set<std::string>                           only_ref, only_impl;
-    cvc5::Term                                      pbad;
-    int                                             pchecks = 0;
+    std::set<std::string> only_ref, only_impl;
+    cvc5::Term pbad;
+    int pchecks = 0;
     std::vector<std::pair<std::string, cvc5::Term>> pdiffs;  // labelled, for LHD_LEC_PHASE_LOG
-    std::string                                     plabel;
-    auto                                            add_diff = [&](const Val& a, const Val& b) {
-      const int  w  = std::max(a.width, b.width);
+    std::string plabel;
+    auto add_diff = [&](const Val& a, const Val& b) {
+      const int w = std::max(a.width, b.width);
       cvc5::Term ra = fit_to(tm, a, w);
       cvc5::Term ib = fit_to(tm, b, w);
       if (cvc5::Term u = fit_x_mask_to(tm, a, w); !u.isNull()) {
         cvc5::Term keep = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {u});
-        ra              = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ra, keep});
-        ib              = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ib, keep});
+        ra = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ra, keep});
+        ib = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ib, keep});
       }
       cvc5::Term d = tm.mkTerm(cvc5::Kind::DISTINCT, {ra, ib});
-      pbad         = pbad.isNull() ? d : tm.mkTerm(cvc5::Kind::OR, {pbad, d});
+      pbad = pbad.isNull() ? d : tm.mkTerm(cvc5::Kind::OR, {pbad, d});
       pdiffs.emplace_back(plabel, d);
       ++pchecks;
     };
@@ -9331,7 +9073,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         continue;
       }
       cvc5::Term d = tm.mkTerm(cvc5::Kind::DISTINCT, {m, it->second});
-      pbad         = pbad.isNull() ? d : tm.mkTerm(cvc5::Kind::OR, {pbad, d});
+      pbad = pbad.isNull() ? d : tm.mkTerm(cvc5::Kind::OR, {pbad, d});
       pdiffs.emplace_back("mem:" + display_name(k), d);
       ++pchecks;
     }
@@ -9343,8 +9085,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     res.unmatched_ref.assign(only_ref.begin(), only_ref.end());
     res.unmatched_impl.assign(only_impl.begin(), only_impl.end());
     res.engine = "ind";
-    res.detail = "solver=cvc5 (phase-inductive: one composed source period, " + std::to_string(psteps.size()) + " microsteps; "
-                 + std::to_string(pchecks) + " compare points); ref[" + ind_ref_plan.describe() + "]";
+    res.detail = "solver=cvc5 (phase-inductive: one composed source period, " + std::to_string(psteps.size()) + " microsteps; " + std::to_string(pchecks)
+                 + " compare points); ref[" + ind_ref_plan.describe() + "]";
     disclose_reconciled();  // this arm ASSIGNS res.detail, so re-append the note
     // `checked_steps` / `output_checks` stay 0 exactly as the ordinary inductive
     // engine leaves them: they are the BOUNDED-BMC accounting, and a nonzero
@@ -9354,14 +9096,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // that marker. Vacuity is caught by `nothing_compared` below instead.
     if (pchecks == 0) {
       // Nothing was compared: an empty miter is VACUOUS, never a pass.
-      res.verdict           = Verdict::Undecided;
-      res.nothing_compared  = true;
-      res.detail           += "; no compare points";
+      res.verdict = Verdict::Undecided;
+      res.nothing_compared = true;
+      res.detail += "; no compare points";
       return res;
     }
     const bool phase_dead_state_only = one_sided_unobservable(only_ref, only_impl);
     if ((!only_ref.empty() || !only_impl.empty()) && !phase_dead_state_only) {
-      res.verdict  = Verdict::Undecided;
+      res.verdict = Verdict::Undecided;
       res.detail  += "; incomplete correspondence (the inductive engine cannot check this functionality without a "
                      "complete state correspondence; bmc from reset can)";
       return res;
@@ -9369,10 +9111,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (opts.design_assumes) {
       const auto ar = solve_check();
       if (!ar.isSat()) {
-        res.verdict  = Verdict::Undecided;
-        res.detail   += ar.isUnsat()
-                            ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
-                            : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
+        res.verdict = Verdict::Undecided;
+        res.detail += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
+                                   : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
         return res;
       }
     }
@@ -9401,9 +9142,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // SAT here is NOT a disproof: the assumed-equal current state may be
     // unreachable. BMC-from-reset owns refutations.
     res.verdict = Verdict::Undecided;
-    res.detail  += pr.isSat() ? "; inductive step SAT (not a disproof: the assumed state may be unreachable, so the inductive "
-                                "engine cannot check this functionality; bmc from reset can)"
-                              : "; solver undecided" + cvc5_undecided_detail(pr, opts.work_budget);
+    res.detail += pr.isSat() ? "; inductive step SAT (not a disproof: the assumed state may be unreachable, so the inductive "
+                               "engine cannot check this functionality; bmc from reset can)"
+                             : "; solver undecided" + cvc5_undecided_detail(pr, opts.work_budget);
     return res;
   }
 
@@ -9429,7 +9170,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // the hypothesis is exactly `narrow == wide[window]` (the next-state compare
   // below checks the same window). Only this single-step arm; the
   // phase-composed step above keeps the bit-0 alignment.
-  Io_name_map<Val>        window_side_shared[2];
+  Io_name_map<Val> window_side_shared[2];
   const Io_name_map<Val>* ind_shared[2] = {&shared, &shared};
   if (!state_windows.empty()) {
     for (const auto& [key, swin] : state_windows) {
@@ -9437,8 +9178,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (sit == shared.end() || ind_bitblast.contains(key)) {
         continue;
       }
-      sit->second
-          = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(swin.w_wide)), key), swin.w_wide, sit->second.is_signed};
+      sit->second = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(swin.w_wide)), key), swin.w_wide, sit->second.is_signed};
     }
     window_side_shared[0] = shared;
     window_side_shared[1] = shared;
@@ -9449,9 +9189,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       window_side_shared[1 - swin.wide_side][key] = window_seed(sit->second, swin);
     }
-    ind_shared[0]  = &window_side_shared[0];
-    ind_shared[1]  = &window_side_shared[1];
-    res.detail    += window_note();
+    ind_shared[0] = &window_side_shared[0];
+    ind_shared[1] = &window_side_shared[1];
+    res.detail += window_note();
   }
   // ── Valid-qualified fluid-flop payloads (formal.lec.valid_qualified) ─────
   // A fluid flop (graph/fflop.hpp, expanded to fflop.v's four flops) holds a
@@ -9468,10 +9208,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // unchanged, so a payload an output reads while invalid still refutes the
   // step. Only this single-step arm qualifies; the phase-composed step above
   // keeps full cuts.
-  absl::flat_hash_map<std::string, std::string> vq_valid_of;     // payload cut key -> its valid cut key
-  absl::flat_hash_set<std::string>              vq_guards;       // the valid cut keys used as guards
-  std::vector<cvc5::Term>                       vq_guard_terms;  // their shared current-state symbols (case-split below)
-  Io_name_map<Val>                              vq_side_shared;
+  absl::flat_hash_map<std::string, std::string> vq_valid_of;  // payload cut key -> its valid cut key
+  absl::flat_hash_set<std::string> vq_guards;                 // the valid cut keys used as guards
+  std::vector<cvc5::Term> vq_guard_terms;                     // their shared current-state symbols (case-split below)
+  Io_name_map<Val> vq_side_shared;
   if (opts.valid_qualified && opts.assumptions == nullptr) {
     // (payload suffix, valid suffix) in the canonical ('.' -> '_') key: fflop.v
     // names (the Fflop expansion) and the Pyrope ___fflop_* mod's main entry.
@@ -9501,8 +9241,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       const auto sit = ind_shared[1]->find(key);
       const auto vit = ind_shared[1]->find(vkey);
-      if (sit == ind_shared[1]->end() || vit == ind_shared[1]->end() || sit->second.term.isNull() || vit->second.term.isNull()
-          || vit->second.width != 1 || !sit->second.x_mask.isNull()) {
+      if (sit == ind_shared[1]->end() || vit == ind_shared[1]->end() || sit->second.term.isNull() || vit->second.term.isNull() || vit->second.width != 1
+          || !sit->second.x_mask.isNull()) {
         continue;
       }
       vq_valid_of.emplace(key, vkey);
@@ -9511,10 +9251,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       vq_side_shared = *ind_shared[1];
       std::vector<std::string> names;
       for (const auto& [key, vkey] : vq_valid_of) {
-        const Val& s        = ind_shared[1]->at(key);
-        const Val& v        = ind_shared[1]->at(vkey);
-        cvc5::Term on       = tm.mkTerm(cvc5::Kind::EQUAL, {v.term, tm.mkBitVector(1, 1)});
-        cvc5::Term fr       = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(s.width)), std::string("\x01vq:") + key + ":i");
+        const Val& s = ind_shared[1]->at(key);
+        const Val& v = ind_shared[1]->at(vkey);
+        cvc5::Term on = tm.mkTerm(cvc5::Kind::EQUAL, {v.term, tm.mkBitVector(1, 1)});
+        cvc5::Term fr = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(s.width)), std::string("\x01vq:") + key + ":i");
         vq_side_shared[key] = Val{tm.mkTerm(cvc5::Kind::ITE, {on, s.term, fr}), s.width, s.is_signed};
         if (vq_guards.insert(vkey).second && v.term.getKind() == cvc5::Kind::CONSTANT) {
           vq_guard_terms.push_back(v.term);
@@ -9523,16 +9263,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       ind_shared[1] = &vq_side_shared;
       std::sort(names.begin(), names.end());
-      res.detail += "; valid-qualified state: " + std::to_string(vq_valid_of.size())
-                    + " fluid-flop payload cut(s) related only where their valid is set {" + join_capped(names) + "}";
+      res.detail += "; valid-qualified state: " + std::to_string(vq_valid_of.size()) + " fluid-flop payload cut(s) related only where their valid is set {"
+                    + join_capped(names) + "}";
     }
   }
   Encoded re = enc.encode(ref, ind_shared[0], "", &shared_mems);
   enc.set_x_dontcare(false);
   if (!re.ok) {
-    res.verdict      = Verdict::Undecided;
-    res.unsupported  = re.unsupported;
-    res.detail      += "; ref encode failed: " + re.error;
+    res.verdict = Verdict::Undecided;
+    res.unsupported = re.unsupported;
+    res.detail += "; ref encode failed: " + re.error;
     return res;
   }
   enc.set_box_keys(&impl_box_keys);
@@ -9542,9 +9282,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   Encoded ie = enc.encode(impl, ind_shared[1], "", &shared_mems);
   enc.set_undef_read_free(false);
   if (!ie.ok) {
-    res.verdict      = Verdict::Undecided;
-    res.unsupported  = ie.unsupported;
-    res.detail      += "; impl encode failed: " + ie.error;
+    res.verdict = Verdict::Undecided;
+    res.unsupported = ie.unsupported;
+    res.detail += "; impl encode failed: " + ie.error;
     return res;
   }
 
@@ -9564,23 +9304,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // step instead of being assumed. A reference initial value that may set a
   // held bit has no such base, so that bit stays arbitrary.
   absl::flat_hash_map<std::string, std::vector<bool>> ind_zero_holes;  // ref key -> removed bits held at zero
-  Io_name_map<Val>                                    ref_fix_shared;  // the reference's seeds with both fixes below
-  std::string                                         held_note;
+  Io_name_map<Val> ref_fix_shared;                                     // the reference's seeds with both fixes below
+  std::string held_note;
   if (!ind_sparse_bits.empty()) {
     std::vector<std::string> keys(ind_sparse_bits.begin(), ind_sparse_bits.end());
     std::sort(keys.begin(), keys.end());
     const auto demand = state_bit_demand(re, keys);
-    int        held   = 0;
+    int held = 0;
     for (const auto& key : keys) {
       auto dit = demand.find(key);
       auto sit = shared.find(key);
       if (dit == demand.end() || sit == shared.end()) {
         continue;
       }
-      const auto&       bits = ind_bitblast.at(key);
-      const auto        iit  = ind_ref_init_ones.find(key);
+      const auto& bits = ind_bitblast.at(key);
+      const auto iit = ind_ref_init_ones.find(key);
       std::vector<bool> holes(bits.size(), false);
-      bool              any = false;
+      bool any = false;
       for (size_t i = 0; i < bits.size() && static_cast<int>(i) < sit->second.width; ++i) {
         if (!bits[i].empty() || !dit->second.test(static_cast<int>(i))) {
           continue;
@@ -9589,7 +9329,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           continue;
         }
         holes[i] = true;
-        any      = true;
+        any = true;
         ++held;
       }
       if (any) {
@@ -9618,13 +9358,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // state with P's, so a guess that is not inductive costs only the proof.
   // Initial values must agree (no inductive base otherwise).
   absl::flat_hash_map<std::string, std::string> ind_merged;  // one-sided ref key -> paired ref key holding the same value
-  absl::flat_hash_map<std::string, Val>         ind_constant;  // one-sided ref key -> the constant it always holds
+  absl::flat_hash_map<std::string, Val> ind_constant;        // one-sided ref key -> the constant it always holds
   if (opts.assumptions == nullptr) {
-    const std::string        nxt_pfx("\x01nxt:");
+    const std::string nxt_pfx("\x01nxt:");
     std::vector<std::string> lonely;
     for (const auto& [key, w] : ind_side[0]) {
-      if (ind_side[1].contains(key) || ind_bitblast.contains(key) || ind_tied_state.contains("nxt:" + display_name(key))
-          || re.inputs.contains(key + "\x02p0") || !re.outputs.contains(nxt_pfx + key)) {
+      if (ind_side[1].contains(key) || ind_bitblast.contains(key) || ind_tied_state.contains("nxt:" + display_name(key)) || re.inputs.contains(key + "\x02p0")
+          || !re.outputs.contains(nxt_pfx + key)) {
         continue;
       }
       auto sit = shared.find(key);
@@ -9660,18 +9400,17 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // current state IS its shared symbol (no window, bridge or hole mask).
       struct Member {
         std::string key;
-        cvc5::Term  sym, next;
-        bool        paired;
-        size_t      cls;
+        cvc5::Term sym, next;
+        bool paired;
+        size_t cls;
       };
-      std::vector<Member>                      members;
+      std::vector<Member> members;
       absl::flat_hash_map<std::string, size_t> cls_of_shape;
-      auto                                     add_member = [&](const std::string& key, bool paired) {
-        const auto& sv  = shared.at(key);
-        auto        cur = re.inputs.find(key);
-        auto        nxt = re.outputs.find(nxt_pfx + key);
-        if (cur == re.inputs.end() || nxt == re.outputs.end() || cur->second.term != sv.term || nxt->second.width != sv.width
-            || !cur->second.x_mask.isNull()) {
+      auto add_member = [&](const std::string& key, bool paired) {
+        const auto& sv = shared.at(key);
+        auto cur = re.inputs.find(key);
+        auto nxt = re.outputs.find(nxt_pfx + key);
+        if (cur == re.inputs.end() || nxt == re.outputs.end() || cur->second.term != sv.term || nxt->second.width != sv.width || !cur->second.x_mask.isNull()) {
           return;
         }
         const auto [it, added] = cls_of_shape.try_emplace(shape(key), cls_of_shape.size());
@@ -9686,8 +9425,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           continue;
         }
         auto sit = shared.find(key);
-        if (sit == shared.end() || sit->second.term.isNull() || sit->second.term.getKind() != cvc5::Kind::CONSTANT
-            || ind_zero_holes.contains(key) || !lonely_shapes.contains(shape(key))) {
+        if (sit == shared.end() || sit->second.term.isNull() || sit->second.term.getKind() != cvc5::Kind::CONSTANT || ind_zero_holes.contains(key)
+            || !lonely_shapes.contains(shape(key))) {
           continue;
         }
         partners.push_back(key);
@@ -9697,7 +9436,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         add_member(k, true);
       }
       constexpr size_t kMaxMembers = 1U << 15;
-      constexpr int    kMaxRounds  = 32;
+      constexpr int kMaxRounds = 32;
       if (members.size() > kMaxMembers) {
         members.clear();
       }
@@ -9718,15 +9457,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           subst.push_back(reps[m.cls]);
         }
         std::vector<std::unordered_map<cvc5::Term, size_t>> split(n_cls);  // per old class: signature -> new class
-        size_t                                              next_cls = 0;
+        size_t next_cls = 0;
         for (auto& m : members) {
-          const auto sig             = m.next.substitute(syms, subst);
-          const auto [it, inserted]  = split[m.cls].try_emplace(sig, next_cls);
-          next_cls                  += inserted ? 1 : 0;
-          m.cls                      = it->second;
+          const auto sig = m.next.substitute(syms, subst);
+          const auto [it, inserted] = split[m.cls].try_emplace(sig, next_cls);
+          next_cls += inserted ? 1 : 0;
+          m.cls = it->second;
         }
         const bool stable = next_cls == n_cls;
-        n_cls             = next_cls;
+        n_cls = next_cls;
         if (stable) {
           break;
         }
@@ -9754,11 +9493,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (ind_merged.contains(k)) {
           continue;
         }
-        const auto& sv  = shared.at(k);
-        auto        cur = re.inputs.find(k);
-        auto        nxt = re.outputs.find(nxt_pfx + k);
-        if (cur == re.inputs.end() || nxt == re.outputs.end() || cur->second.term != sv.term || nxt->second.width != sv.width
-            || !cur->second.x_mask.isNull() || !nxt->second.x_mask.isNull()) {
+        const auto& sv = shared.at(k);
+        auto cur = re.inputs.find(k);
+        auto nxt = re.outputs.find(nxt_pfx + k);
+        if (cur == re.inputs.end() || nxt == re.outputs.end() || cur->second.term != sv.term || nxt->second.width != sv.width || !cur->second.x_mask.isNull()
+            || !nxt->second.x_mask.isNull()) {
           continue;
         }
         if (auto it = ind_ref_init_bits.find(k); it != ind_ref_init_bits.end()) {
@@ -9800,10 +9539,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             continue;
           }
           auto it = ind_merged.find(k);
-          std::fprintf(stderr,
-                       "[LEC_MERGE] %s -> %s\n",
-                       k.c_str(),
-                       it == ind_merged.end() ? "(no twin among the paired registers)" : it->second.c_str());
+          std::fprintf(stderr, "[LEC_MERGE] %s -> %s\n", k.c_str(), it == ind_merged.end() ? "(no twin among the paired registers)" : it->second.c_str());
         }
       }
     }
@@ -9812,7 +9548,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (!ind_zero_holes.empty() || !ind_merged.empty() || !ind_constant.empty()) {
     ref_fix_shared = *ind_shared[0];
     for (const auto& [key, holes] : ind_zero_holes) {
-      auto&       v = ref_fix_shared.at(key);
+      auto& v = ref_fix_shared.at(key);
       std::string mask(static_cast<size_t>(v.width), '1');  // MSB first
       for (size_t i = 0; i < holes.size(); ++i) {
         if (holes[i]) {
@@ -9834,9 +9570,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     Encoded re2 = enc.encode(ref, &ref_fix_shared, "", &shared_mems);
     enc.set_x_dontcare(false);
     if (re2.ok) {
-      re             = std::move(re2);
-      ind_shared[0]  = &ref_fix_shared;
-      res.detail    += held_note;
+      re = std::move(re2);
+      ind_shared[0] = &ref_fix_shared;
+      res.detail += held_note;
       if (!ind_merged.empty()) {
         std::vector<std::string> names;
         for (const auto& [key, partner] : ind_merged) {
@@ -9845,8 +9581,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         std::sort(names.begin(), names.end());
         res.detail += "; merged state: " + std::to_string(ind_merged.size())
-                      + " one-sided reference register(s) share a paired register's state (rechecked each step) {"
-                      + join_capped(names) + "}";
+                      + " one-sided reference register(s) share a paired register's state (rechecked each step) {" + join_capped(names) + "}";
       }
       if (!ind_constant.empty()) {
         std::vector<std::string> names;
@@ -9856,8 +9591,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         std::sort(names.begin(), names.end());
         res.detail += "; constant state: " + std::to_string(ind_constant.size())
-                      + " one-sided reference register(s) held at the constant they always hold (rechecked each step) {"
-                      + join_capped(names) + "}";
+                      + " one-sided reference register(s) held at the constant they always hold (rechecked each step) {" + join_capped(names) + "}";
       }
     } else {
       ind_zero_holes.clear();
@@ -9911,24 +9645,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       merge_partners.insert(partner);
     }
     std::vector<Obs_candidate> cands;
-    const std::string          nxt_pfx("\x01nxt:");
+    const std::string nxt_pfx("\x01nxt:");
     for (const auto& [key, w] : ind_side[0]) {
-      if (!ind_side[1].contains(key) || ind_bitblast.contains(key) || ind_tied_state.contains("nxt:" + display_name(key))
-          || merge_partners.contains(key) || vq_guards.contains(key) || vq_valid_of.contains(key)) {
+      if (!ind_side[1].contains(key) || ind_bitblast.contains(key) || ind_tied_state.contains("nxt:" + display_name(key)) || merge_partners.contains(key)
+          || vq_guards.contains(key) || vq_valid_of.contains(key)) {
         continue;
       }
       const auto sit = shared.find(key);
-      if (sit == shared.end() || sit->second.term.isNull() || sit->second.term.getKind() != cvc5::Kind::CONSTANT
-          || derived_from.contains(sit->second.term)) {
+      if (sit == shared.end() || sit->second.term.isNull() || sit->second.term.getKind() != cvc5::Kind::CONSTANT || derived_from.contains(sit->second.term)) {
         continue;
       }
       Obs_candidate c;
-      c.key   = key;
+      c.key = key;
       bool ok = true;
       for (int s = 0; s < 2 && ok; ++s) {
-        const Encoded& e   = s == 0 ? re : ie;
-        const auto     cur = e.inputs.find(key);
-        const auto     nxt = e.outputs.find(nxt_pfx + key);
+        const Encoded& e = s == 0 ? re : ie;
+        const auto cur = e.inputs.find(key);
+        const auto nxt = e.outputs.find(nxt_pfx + key);
         // A pipelined flop's hidden stages are per-side state of their own.
         if (cur == e.inputs.end() || nxt == e.outputs.end() || e.inputs.contains(key + "\x02p0") || !cur->second.x_mask.isNull()
             || nxt->second.width != cur->second.width || cur->second.width < sit->second.width) {
@@ -9937,9 +9670,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         // The seeded state must BE the shared symbol, or its extension.
         const auto& ct = cur->second.term;
-        ok       = ct == sit->second.term
-                   || (ct.getNumChildren() == 1 && ct[0] == sit->second.term
-                       && (ct.getKind() == cvc5::Kind::BITVECTOR_ZERO_EXTEND || ct.getKind() == cvc5::Kind::BITVECTOR_SIGN_EXTEND));
+        ok = ct == sit->second.term
+             || (ct.getNumChildren() == 1 && ct[0] == sit->second.term
+                 && (ct.getKind() == cvc5::Kind::BITVECTOR_ZERO_EXTEND || ct.getKind() == cvc5::Kind::BITVECTOR_SIGN_EXTEND));
         c.cur[s] = cur->second;
         c.next[s] = nxt->second;
       }
@@ -9957,18 +9690,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // The wider side (the impl on a tie) gives up its unkept bits; the other
       // keeps the shared symbol, whose unkept bits then occur on one side only.
       Io_name_map<Val> side_shared[2] = {*ind_shared[0], *ind_shared[1]};
-      bool             touched[2]     = {false, false};
+      bool touched[2] = {false, false};
       for (const auto& [key, p] : obs_plan) {
-        const int s         = p.w_ref > p.w_impl ? 0 : 1;
-        side_shared[s][key] = free_unkept_bits(tm,
-                                               shared.at(key),
-                                               s == 0 ? p.w_ref : p.w_impl,
-                                               p.keep,
-                                               std::string("\x01unobs:") + key + (s == 0 ? ":r" : ":i") + ":");
-        touched[s]          = true;
+        const int s = p.w_ref > p.w_impl ? 0 : 1;
+        side_shared[s][key]
+            = free_unkept_bits(tm, shared.at(key), s == 0 ? p.w_ref : p.w_impl, p.keep, std::string("\x01unobs:") + key + (s == 0 ? ":r" : ":i") + ":");
+        touched[s] = true;
       }
       Encoded re2, ie2;
-      bool    reenc_ok = true;
+      bool reenc_ok = true;
       if (touched[0]) {
         enc.set_x_dontcare(opts.gold_x != "zero");
         enc.set_box_keys(&ref_box_keys);
@@ -9996,15 +9726,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (touched[1]) {
           ie = std::move(ie2);
         }
-        int                      freed = 0;
+        int freed = 0;
         std::vector<std::string> keys;
         for (const auto& [key, p] : obs_plan) {
           freed += std::max(p.w_ref, p.w_impl) - static_cast<int>(p.keep.size());
           keys.push_back(display_name(key));
         }
         std::sort(keys.begin(), keys.end());
-        res.detail += "; observability: " + std::to_string(freed) + " unobservable state bit(s) of "
-                      + std::to_string(obs_plan.size()) + " cut(s) left out of the obligation {" + join_capped(keys) + "}";
+        res.detail += "; observability: " + std::to_string(freed) + " unobservable state bit(s) of " + std::to_string(obs_plan.size())
+                      + " cut(s) left out of the obligation {" + join_capped(keys) + "}";
         if (livehd::debug::env<"LHD_LEC_DUMP_OBS">() != nullptr) {
           for (const auto& [key, p] : obs_plan) {
             std::string kept;
@@ -10032,8 +9762,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (opts.assumptions != nullptr) {
     std::string helper_error;
     if (!assert_monitor_assumptions(tm, solver, enc, opts.assumptions, shared, shared, ie, "ind_", helper_error)) {
-      res.verdict  = Verdict::Undecided;
-      res.detail  += "; " + helper_error;
+      res.verdict = Verdict::Undecided;
+      res.detail += "; " + helper_error;
       return res;
     }
   }
@@ -10044,13 +9774,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // owns each, and these keys are recorded so the generic miter below does NOT
   // re-report them as unmatched cut points.
   absl::flat_hash_set<std::string> bridged_ref_out, bridged_impl_out, bridged_ref_mem, bridged_impl_mem;
-  std::vector<cvc5::Term>          bridge_diffs;
+  std::vector<cvc5::Term> bridge_diffs;
   for (const auto& br : bridges) {
-    const Encoded& bank_enc     = br.mem_in_impl ? re : ie;  // design holding the flop bank
-    const Encoded& mem_enc      = br.mem_in_impl ? ie : re;  // design holding the Memory
-    auto&          bank_out_set = br.mem_in_impl ? bridged_ref_out : bridged_impl_out;
-    auto&          mem_set      = br.mem_in_impl ? bridged_impl_mem : bridged_ref_mem;
-    auto           mem_it       = mem_enc.next_mem.find(br.mem_key);
+    const Encoded& bank_enc = br.mem_in_impl ? re : ie;  // design holding the flop bank
+    const Encoded& mem_enc = br.mem_in_impl ? ie : re;   // design holding the Memory
+    auto& bank_out_set = br.mem_in_impl ? bridged_ref_out : bridged_impl_out;
+    auto& mem_set = br.mem_in_impl ? bridged_impl_mem : bridged_ref_mem;
+    auto mem_it = mem_enc.next_mem.find(br.mem_key);
     if (mem_it == mem_enc.next_mem.end()) {
       continue;  // memory had no next-state (shouldn't happen) -> leave unmatched
     }
@@ -10065,8 +9795,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       std::vector<cvc5::Term> entries;
       entries.reserve(static_cast<size_t>(br.size));
       for (int i = br.size - 1; i >= 0; --i) {
-        entries.push_back(tm.mkTerm(cvc5::Kind::SELECT,
-                                    {mem_it->second, tm.mkBitVector(static_cast<uint32_t>(br.addr_w), static_cast<uint64_t>(i))}));
+        entries.push_back(tm.mkTerm(cvc5::Kind::SELECT, {mem_it->second, tm.mkBitVector(static_cast<uint32_t>(br.addr_w), static_cast<uint64_t>(i))}));
       }
       if (entries.empty()) {
         continue;
@@ -10080,8 +9809,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       continue;
     }
     for (size_t i = 0; i < br.flop_keys.size(); ++i) {
-      cvc5::Term sel
-          = select_const_index(tm, mem_it->second, tm.mkBitVector(static_cast<uint32_t>(br.addr_w), static_cast<uint64_t>(i)));
+      cvc5::Term sel = select_const_index(tm, mem_it->second, tm.mkBitVector(static_cast<uint32_t>(br.addr_w), static_cast<uint64_t>(i)));
       if (i < br.bit_keys.size() && !br.bit_keys[i].empty()) {
         // bit-blasted entry: cell b's next state vs bit b of the entry's next value
         for (size_t b = 0; b < br.bit_keys[i].size(); ++b) {
@@ -10091,7 +9819,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (bit_it == bank_enc.outputs.end()) {
             continue;
           }
-          auto       op   = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(b), static_cast<uint32_t>(b)});
+          auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {static_cast<uint32_t>(b), static_cast<uint32_t>(b)});
           cvc5::Term mbit = tm.mkTerm(op, {sel});
           bridge_diffs.push_back(tm.mkTerm(cvc5::Kind::DISTINCT, {fit_to(tm, bit_it->second, 1), mbit}));
         }
@@ -10103,7 +9831,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (fit_it == bank_enc.outputs.end()) {
         continue;
       }
-      int        w   = std::max(br.flop_w[i], br.bits);
+      int w = std::max(br.flop_w[i], br.bits);
       cvc5::Term bnk = fit_to(tm, fit_it->second, w);
       cvc5::Term mem = fit_to(tm, Val{sel, br.bits, false}, w);
       bridge_diffs.push_back(tm.mkTerm(cvc5::Kind::DISTINCT, {bnk, mem}));
@@ -10118,12 +9846,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // correspondence is incomplete), but the matched-portion result + per-output
   // divergences are exactly the signal needed to drive the design — and the LEC's
   // own cut-correspondence — toward agreement.
-  cvc5::Term                                      bad;
-  std::vector<std::pair<std::string, cvc5::Term>> ind_diffs;   // per-cut diffs for decomposed proof
-  absl::flat_hash_map<size_t, std::string>        mem_key_of;  // ind_diffs index -> raw memory cut key
+  cvc5::Term bad;
+  std::vector<std::pair<std::string, cvc5::Term>> ind_diffs;  // per-cut diffs for decomposed proof
+  absl::flat_hash_map<size_t, std::string> mem_key_of;        // ind_diffs index -> raw memory cut key
   // Memory keys whose two next-state terms are the SAME term, so no cut was
   // built at all. They are proven equal by construction and seed `mem_proven`.
-  absl::flat_hash_set<std::string>                mem_equal_terms;
+  absl::flat_hash_set<std::string> mem_equal_terms;
   for (const auto& t : bridge_diffs) {  // bank<->memory next-state equalities
     bad = bad.isNull() ? t : tm.mkTerm(cvc5::Kind::OR, {bad, t});
     ind_diffs.push_back({"bridge", t});
@@ -10145,19 +9873,18 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // A hole held at zero (narrowed state above) compares against zero instead.
   for (const auto& [pkey, bits] : ind_bitblast) {
     const std::string rkey = std::string("\x01nxt:") + pkey;
-    auto              rit  = re.outputs.find(rkey);
+    auto rit = re.outputs.find(rkey);
     if (rit == re.outputs.end() || ie.outputs.contains(rkey)) {
       continue;
     }
     const auto zit = ind_zero_holes.find(pkey);
-    auto       cat = concat_bit_next(
+    auto cat = concat_bit_next(
         bits,
         [&](const std::string& bit) -> const Val* {
           auto it = ie.outputs.find(std::string("\x01nxt:") + bit);
           return it == ie.outputs.end() ? nullptr : &it->second;
         },
-        rit->second,
-        zit == ind_zero_holes.end() ? nullptr : &zit->second);
+        rit->second, zit == ind_zero_holes.end() ? nullptr : &zit->second);
     if (!cat || cat->width != rit->second.width) {
       continue;
     }
@@ -10203,7 +9930,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
     }
-    int        w    = std::max(rcmp.width, icmp.width);
+    int w = std::max(rcmp.width, icmp.width);
     cvc5::Term rfit = fit_to(tm, rcmp, w);
     cvc5::Term ifit = fit_to(tm, icmp, w);
     if (cvc5::Term u = fit_x_mask_to(tm, rcmp, w); !u.isNull()) {
@@ -10211,8 +9938,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // shared current-state hypothesis already binds ref X-state to the
       // impl's value, so this masks exactly the ref-side don't-care choices.
       cvc5::Term keep = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {u});
-      rfit            = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {rfit, keep});
-      ifit            = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ifit, keep});
+      rfit = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {rfit, keep});
+      ifit = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {ifit, keep});
     }
     // An observability-reduced cut compares only the bits it kept tied (see
     // the observability block above); the others are free on one side.
@@ -10232,13 +9959,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (!vq_valid_of.empty() && name.starts_with("\x01nxt:")) {
       if (auto vq = vq_valid_of.find(std::string_view(name).substr(5)); vq != vq_valid_of.end()) {
         const std::string vnk = std::string("\x01nxt:") + vq->second;
-        auto              rvn = re.outputs.find(vnk);
-        auto              ivn = ie.outputs.find(vnk);
+        auto rvn = re.outputs.find(vnk);
+        auto ivn = ie.outputs.find(vnk);
         if (rvn != re.outputs.end() && ivn != ie.outputs.end()) {
           const cvc5::Term one = tm.mkBitVector(1, 1);
-          cvc5::Term       von = tm.mkTerm(cvc5::Kind::OR,
-                                           {tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, rvn->second, 1), one}),
-                                            tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, ivn->second, 1), one})});
+          cvc5::Term von = tm.mkTerm(cvc5::Kind::OR, {tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, rvn->second, 1), one}),
+                                                      tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, ivn->second, 1), one})});
           if (cvc5::Term u = fit_x_mask_to(tm, rvn->second, 1); !u.isNull()) {
             von = tm.mkTerm(cvc5::Kind::OR, {von, tm.mkTerm(cvc5::Kind::EQUAL, {u, one})});
           }
@@ -10246,7 +9972,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
     }
-    bad             = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
+    bad = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
     ind_diffs.push_back({display_name(name), diff});
   }
   for (const auto& [name, iv] : ie.outputs) {
@@ -10274,7 +10000,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       continue;
     }
     cvc5::Term diff = tm.mkTerm(cvc5::Kind::DISTINCT, {rt, it2});
-    bad             = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
+    bad = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
     ind_diffs.push_back({display_name(b->base), diff});
   }
   // ── Valid case split (formal.lec.valid_qualified) ─────────────────────────
@@ -10289,15 +10015,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // obligations with at most kVqSplit guards in their support are split
   // (2^kVqSplit cofactors); the others stay whole.
   if (!vq_guard_terms.empty() && !ind_diffs.empty()) {
-    constexpr size_t                                kVqSplit = 6;
-    const absl::flat_hash_set<cvc5::Term>           guard_set(vq_guard_terms.begin(), vq_guard_terms.end());
+    constexpr size_t kVqSplit = 6;
+    const absl::flat_hash_set<cvc5::Term> guard_set(vq_guard_terms.begin(), vq_guard_terms.end());
     std::vector<std::pair<std::string, cvc5::Term>> split;
-    int                                             n_split = 0, n_cof = 0, n_folded = 0, n_dup = 0;
-    absl::flat_hash_set<cvc5::Term>                 seen_cofactors;
+    int n_split = 0, n_cof = 0, n_folded = 0, n_dup = 0;
+    absl::flat_hash_set<cvc5::Term> seen_cofactors;
     for (const auto& [dn, dt] : ind_diffs) {
-      std::vector<cvc5::Term>         support;
+      std::vector<cvc5::Term> support;
       absl::flat_hash_set<cvc5::Term> seen;
-      std::vector<cvc5::Term>         st{dt};
+      std::vector<cvc5::Term> st{dt};
       while (!st.empty() && support.size() <= kVqSplit) {
         auto t = st.back();
         st.pop_back();
@@ -10320,8 +10046,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       ++n_split;
       const cvc5::Term zero = tm.mkBitVector(1, 0);
-      const cvc5::Term one  = tm.mkBitVector(1, 1);
-      bool             kept = false;
+      const cvc5::Term one = tm.mkBitVector(1, 1);
+      bool kept = false;
       for (uint32_t m = 0; m < (1u << support.size()); ++m) {
         std::vector<cvc5::Term> vals;
         vals.reserve(support.size());
@@ -10354,7 +10080,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     if (n_split > 0) {
       ind_diffs = std::move(split);
-      bad       = cvc5::Term{};
+      bad = cvc5::Term{};
       for (const auto& [dn, dt] : ind_diffs) {
         bad = bad.isNull() ? dt : tm.mkTerm(cvc5::Kind::OR, {bad, dt});
       }
@@ -10388,8 +10114,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       mem_equal_terms.insert(key);
       continue;
     }
-    cvc5::Term diff              = tm.mkTerm(cvc5::Kind::DISTINCT, {rmem, it->second});
-    bad                          = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
+    cvc5::Term diff = tm.mkTerm(cvc5::Kind::DISTINCT, {rmem, it->second});
+    bad = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
     mem_key_of[ind_diffs.size()] = key;  // raw key (display_name mangles it) for the port decomposition
     ind_diffs.push_back({"mem:" + display_name(key), diff});
   }
@@ -10422,14 +10148,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // returns the sub-obligations; if EVERY one proves, the parent array cut is
   // discharged.
   struct Sub_obligation {
-    size_t      parent;  // index into ind_diffs this helps discharge
-    cvc5::Term  term;
+    size_t parent;  // index into ind_diffs this helps discharge
+    cvc5::Term term;
     std::string label;
     // A SAT port obligation is a real write-logic difference, so it may refute
     // the parent. A bulk-update obligation is only SUFFICIENT for array
     // equality, never necessary (a bulk write of the value the array already
     // holds is invisible), so a SAT one must degrade to Unknown, never refute.
-    bool        can_refute = true;
+    bool can_refute = true;
   };
   // Whole-array bulk update: `a_next_base = cond ? from_bus(bus) : a_cur`, with
   // an optional reset arm on top. Equal `cond` plus equal `bus` under `cond`
@@ -10450,10 +10176,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // per-entry write ports. Not decomposable, and worth naming: the array cut
       // that remains is a real cross-model comparison, not a missing feature.
       if (livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr) {
-        std::fprintf(stderr,
-                     "[LEC_CONE] memcut %-24s bulk update on %s side only\n",
-                     key.c_str(),
-                     rh != re.mem_whole.end() ? "REF" : "IMPL");
+        std::fprintf(stderr, "[LEC_CONE] memcut %-24s bulk update on %s side only\n", key.c_str(), rh != re.mem_whole.end() ? "REF" : "IMPL");
       }
       return false;
     }
@@ -10468,17 +10191,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (!a.bus.isNull() && a.bus.getSort() != b.bus.getSort()) {
       return false;
     }
-    auto add_arm
-        = [&](const cvc5::Term& ca, const cvc5::Term& cb, const cvc5::Term& da, const cvc5::Term& db, std::string_view tag) {
-            if (!(ca == cb)) {  // identical Terms are hash-consed: skip the trivially-UNSAT cone
-              out.push_back({parent, tm.mkTerm(cvc5::Kind::DISTINCT, {ca, cb}), key + ":" + std::string(tag) + ".cond", false});
-            }
-            cvc5::Term d = tm.mkTerm(cvc5::Kind::DISTINCT, {da, db});
-            out.push_back({parent,
-                           ca.isNull() || ca == tm.mkTrue() ? d : tm.mkTerm(cvc5::Kind::AND, {ca, d}),
-                           key + ":" + std::string(tag) + ".bus",
-                           false});
-          };
+    auto add_arm = [&](const cvc5::Term& ca, const cvc5::Term& cb, const cvc5::Term& da, const cvc5::Term& db, std::string_view tag) {
+      if (!(ca == cb)) {  // identical Terms are hash-consed: skip the trivially-UNSAT cone
+        out.push_back({parent, tm.mkTerm(cvc5::Kind::DISTINCT, {ca, cb}), key + ":" + std::string(tag) + ".cond", false});
+      }
+      cvc5::Term d = tm.mkTerm(cvc5::Kind::DISTINCT, {da, db});
+      out.push_back({parent, ca.isNull() || ca == tm.mkTrue() ? d : tm.mkTerm(cvc5::Kind::AND, {ca, d}), key + ":" + std::string(tag) + ".bus", false});
+    };
     if (!a.bus.isNull()) {
       add_arm(a.cond, b.cond, a.bus, b.bus, "whole");
     }
@@ -10501,7 +10220,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   };
   auto mem_port_subs = [&](const std::string& key, size_t parent, std::vector<Sub_obligation>& out) -> bool {
     std::vector<Sub_obligation> pre;
-    bool                        whole_present = false;
+    bool whole_present = false;
     if (!mem_whole_subs(key, parent, pre, whole_present)) {
       cone_log(key, "bulk-update record missing/inexact on one side");
       return false;
@@ -10517,23 +10236,20 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       const auto& ip = iw->second;
       if (!rp.empty() && !ip.empty() && rp.size() + ip.size() <= 64) {
         const auto address_sort = rp.front().addr.getSort();
-        const auto word_sort    = rp.front().din.getSort();
-        auto       compatible   = [&](const auto& ports) {
-          return std::ranges::all_of(ports, [&](const auto& p) {
-            return p.addr.getSort() == address_sort && p.din.getSort() == word_sort && p.wmask.getSort() == word_sort;
-          });
+        const auto word_sort = rp.front().din.getSort();
+        auto compatible = [&](const auto& ports) {
+          return std::ranges::all_of(
+              ports, [&](const auto& p) { return p.addr.getSort() == address_sort && p.din.getSort() == word_sort && p.wmask.getSort() == word_sort; });
         };
         if (compatible(rp) && compatible(ip)) {
           const auto address = tm.mkConst(address_sort, "lec_mem_probe_addr:" + key);
           const auto initial = tm.mkConst(word_sort, "lec_mem_probe_word:" + key);
-          auto       fold    = [&](const auto& ports) {
+          auto fold = [&](const auto& ports) {
             auto word = initial;
             for (const auto& p : ports) {
               const auto keep = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {word, tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {p.wmask})});
               const auto data = tm.mkTerm(cvc5::Kind::BITVECTOR_AND, {p.din, p.wmask});
-              word            = tm.mkTerm(
-                  cvc5::Kind::ITE,
-                  {tm.mkTerm(cvc5::Kind::EQUAL, {address, p.addr}), tm.mkTerm(cvc5::Kind::BITVECTOR_OR, {keep, data}), word});
+              word = tm.mkTerm(cvc5::Kind::ITE, {tm.mkTerm(cvc5::Kind::EQUAL, {address, p.addr}), tm.mkTerm(cvc5::Kind::BITVECTOR_OR, {keep, data}), word});
             }
             return word;
           };
@@ -10552,13 +10268,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // nothing about them: accepting it when the two sides' port counts merely
       // DIFFER would prove equivalence for two designs whose extra write port
       // is exactly what differs (a false PROVEN).
-      const bool ref_no_ports  = rw == re.mem_wr.end() || rw->second.empty();
+      const bool ref_no_ports = rw == re.mem_wr.end() || rw->second.empty();
       const bool impl_no_ports = iw == ie.mem_wr.end() || iw->second.empty();
       if (!whole_present || pre.empty() || !ref_no_ports || !impl_no_ports) {
-        cone_log(key,
-                 !whole_present ? "no write ports and no bulk update"
-                 : pre.empty()  ? "bulk update present but no obligation built"
-                                : "bulk update with UNPAIRED write ports on top");
+        cone_log(key, !whole_present ? "no write ports and no bulk update"
+                      : pre.empty()  ? "bulk update present but no obligation built"
+                                     : "bulk update with UNPAIRED write ports on top");
         return false;
       }
       out.insert(out.end(), pre.begin(), pre.end());
@@ -10569,15 +10284,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
 
     // Pair the ports: identity first, else match by cone digest.
     std::vector<size_t> pair_of(rp.size());
-    bool                permuted    = false;
-    auto                port_digest = [](const Encoded::Mem_wr_port& p) {
+    bool permuted = false;
+    auto port_digest = [](const Encoded::Mem_wr_port& p) {
       const std::string a = cone_digest(p.addr), m = cone_digest(p.wmask), d = cone_digest(p.din);
       return a.empty() || m.empty() || d.empty() ? std::string{} : a + "|" + m + "|" + d;
     };
     bool identity_ok = true;
     for (size_t k = 0; k < rp.size() && identity_ok; ++k) {
-      identity_ok = rp[k].addr.getSort() == ip[k].addr.getSort() && rp[k].din.getSort() == ip[k].din.getSort()
-                    && rp[k].wmask.getSort() == ip[k].wmask.getSort();
+      identity_ok
+          = rp[k].addr.getSort() == ip[k].addr.getSort() && rp[k].din.getSort() == ip[k].din.getSort() && rp[k].wmask.getSort() == ip[k].wmask.getSort();
     }
     // Constant-address writes (a reg array written one entry per port, as a
     // loop unrolls or as Verilog spells it) pair by address, not by position:
@@ -10608,11 +10323,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           return false;  // non-constant or duplicated address: order matters
         }
       }
-      std::vector<size_t>              map(rp.size());
+      std::vector<size_t> map(rp.size());
       absl::flat_hash_set<std::string> ref_seen;
       for (size_t k = 0; k < rp.size(); ++k) {
-        const std::string c  = const_key(rp[k].addr);
-        const auto        it = c.empty() ? impl_at.end() : impl_at.find(c);
+        const std::string c = const_key(rp[k].addr);
+        const auto it = c.empty() ? impl_at.end() : impl_at.find(c);
         if (it == impl_at.end() || !ref_seen.insert(c).second) {
           return false;
         }
@@ -10637,8 +10352,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         by_dig[d].push_back(k);
       }
       for (size_t k = 0; k < rp.size(); ++k) {
-        const std::string d  = port_digest(rp[k]);
-        auto              it = d.empty() ? by_dig.end() : by_dig.find(d);
+        const std::string d = port_digest(rp[k]);
+        auto it = d.empty() ? by_dig.end() : by_dig.find(d);
         if (it == by_dig.end() || it->second.empty()) {
           return false;  // no structural counterpart: leave the array cut to cvc5
         }
@@ -10690,19 +10405,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             return false;
           }
           cvc5::Term same_addr = tm.mkTerm(cvc5::Kind::EQUAL, {rp[k].addr, rp[j].addr});
-          cvc5::Term zero_k    = tm.mkBitVector(rp[k].wmask.getSort().getBitVectorSize(), 0);
-          cvc5::Term zero_j    = tm.mkBitVector(rp[j].wmask.getSort().getBitVectorSize(), 0);
-          cvc5::Term both_en   = tm.mkTerm(
-              cvc5::Kind::AND,
-              {tm.mkTerm(cvc5::Kind::DISTINCT, {rp[k].wmask, zero_k}), tm.mkTerm(cvc5::Kind::DISTINCT, {rp[j].wmask, zero_j})});
+          cvc5::Term zero_k = tm.mkBitVector(rp[k].wmask.getSort().getBitVectorSize(), 0);
+          cvc5::Term zero_j = tm.mkBitVector(rp[j].wmask.getSort().getBitVectorSize(), 0);
+          cvc5::Term both_en
+              = tm.mkTerm(cvc5::Kind::AND, {tm.mkTerm(cvc5::Kind::DISTINCT, {rp[k].wmask, zero_k}), tm.mkTerm(cvc5::Kind::DISTINCT, {rp[j].wmask, zero_j})});
           // can_refute=false: a SAT collision means only that the PERMUTED
           // pairing assumption does not hold, never that the two designs' write
           // logic differs. Refuting the parent on it points a user debugging two
           // equivalent designs at a memory that has no mismatch.
-          subs.push_back({parent,
-                          tm.mkTerm(cvc5::Kind::AND, {same_addr, both_en}),
-                          key + ":collision" + std::to_string(k) + "v" + std::to_string(j),
-                          false});
+          subs.push_back({parent, tm.mkTerm(cvc5::Kind::AND, {same_addr, both_en}), key + ":collision" + std::to_string(k) + "v" + std::to_string(j), false});
         }
       }
     }
@@ -10755,20 +10466,19 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   const bool ind_has_state_cut = std::any_of(ind_diffs.begin(), ind_diffs.end(), [](const auto& d) {
     return !d.first.empty() && (d.first[0] == '\x01' || d.first.starts_with("nxt:") || d.first.starts_with("mem:"));
   });
-  int         cones_proven = 0;
+  int cones_proven = 0;
   std::string cones_note;
   // An allowance already spent (formal.work_budget, the shared work_clock) runs
   // no cone pass either: the ABC pre-pass is work too, and proving cuts after
   // the budget is gone would make the verdict depend on what ran before it.
-  const bool  allowance_spent = opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end;
+  const bool allowance_spent = opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end;
   if (lec_cones_try(opts.cones) && !ind_diffs.empty() && opts._split_values.empty() && !allowance_spent) {
-    const auto    t0 = livehd::work_clock::now();
+    const auto t0 = livehd::work_clock::now();
     // ABC has no wall-clock bound of its own (its Prove_Params limits cap SAT
     // conflicts, but the rewriting/fraiging that dominates a datapath cone is
     // unbounded), so the pass runs in a forked child under a deadline carved out
     // of formal.work_budget. A cone the deadline cuts off simply stays with cvc5.
-    const int64_t cone_deadline_ms
-        = opts.work_budget > 0 ? std::max<int64_t>(1000, static_cast<int64_t>(opts.work_budget) * 250) : 60000;
+    const int64_t cone_deadline_ms = opts.work_budget > 0 ? std::max<int64_t>(1000, static_cast<int64_t>(opts.work_budget) * 250) : 60000;
     // ...and it is an ABSOLUTE budget for the WHOLE pass, not a per-call one.
     // abc_prove_unsat_batch restarts its own clock on every call, so handing
     // each of the three rounds (r1, the merge-assisted sub retry, the
@@ -10786,22 +10496,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // INCREMENTAL: edit one pipeline stage and only the cones whose logic
     // actually moved come back with a new digest; the rest hit the cache.
     // Digests are computed here (cheap, one DAG walk) so a hit costs no fork.
-    std::vector<std::string>  digests(ind_diffs.size());
+    std::vector<std::string> digests(ind_diffs.size());
     std::vector<Cone_verdict> verdicts(ind_diffs.size(), Cone_verdict::Unknown);
-    std::vector<Cone_stats>   per_cut(ind_diffs.size());
-    std::vector<bool>         cached(ind_diffs.size(), false);
-    int                       cache_hits = 0;
+    std::vector<Cone_stats> per_cut(ind_diffs.size());
+    std::vector<bool> cached(ind_diffs.size(), false);
+    int cache_hits = 0;
     for (size_t i = 0; i < ind_diffs.size(); ++i) {
       digests[i] = cone_digest(ind_diffs[i].second);
       if (!digests[i].empty() && opts._cone_cache.contains(digests[i])) {
         verdicts[i] = Cone_verdict::Proven;
-        cached[i]   = true;
+        cached[i] = true;
         ++cache_hits;
       }
     }
 
     // Memory cuts: swap the array obligation for per-write-port bit-vector ones.
-    std::vector<Sub_obligation>                      subs;
+    std::vector<Sub_obligation> subs;
     absl::flat_hash_map<size_t, std::vector<size_t>> subs_of;  // parent -> indices into `subs`
     for (size_t i = 0; i < ind_diffs.size(); ++i) {
       if (cached[i] || !ind_diffs[i].first.starts_with("mem:")) {
@@ -10822,11 +10532,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // pair equal DISCHARGES the merge; only then may the two symbols share
     // inputs (speculative reduction).
     struct Merge_cand {
-      cvc5::Term  to_dout, from_dout;
-      size_t      obligation;   // index into `merge_obl`, or max() when the address Terms are identical
-      bool        needs_array;  // a forwarding read: also needs the arrays proven equal
+      cvc5::Term to_dout, from_dout;
+      size_t obligation;  // index into `merge_obl`, or max() when the address Terms are identical
+      bool needs_array;   // a forwarding read: also needs the arrays proven equal
       std::string mem_key;
-      bool        conditional = true;  // retain read-coherence premises for the targeted matching routes
+      bool conditional = true;  // retain read-coherence premises for the targeted matching routes
     };
     std::vector<cvc5::Term> merge_obl;
     std::vector<Merge_cand> merge_cands;
@@ -10835,7 +10545,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (it == ie.mem_rd.end()) {
         continue;
       }
-      const auto&       ird = it->second;
+      const auto& ird = it->second;
       // Front ends need not materialize the same NUMBER of async read ports.
       // Re-reading generated Pyrope commonly duplicates a constant-index read
       // that the direct Verilog path shared (TraceBuffer: 59 vs 62). All reads
@@ -10848,11 +10558,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (ref_grouped[r]) {
           continue;
         }
-        const auto&         canonical = rrd[r];
+        const auto& canonical = rrd[r];
         // ONE scan of `ird`: `crosses` (any same-address partner on the impl
         // side is what makes this group worth forming) and the mergeable
         // partners come from the same walk.
-        bool                crosses   = false;
+        bool crosses = false;
         std::vector<size_t> cross;  // indices into `ird`
         for (size_t bi = 0; bi < ird.size(); ++bi) {
           const auto& b = ird[bi];
@@ -10869,8 +10579,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         for (size_t j = r + 1; j < rrd.size(); ++j) {
           const auto& a = rrd[j];
-          if (canonical.addr == a.addr && canonical.dout.getSort() == a.dout.getSort() && canonical.from_shared_cur
-              && a.from_shared_cur) {
+          if (canonical.addr == a.addr && canonical.dout.getSort() == a.dout.getSort() && canonical.from_shared_cur && a.from_shared_cur) {
             ref_grouped[j] = true;
             if (a.dout != canonical.dout) {
               merge_cands.push_back({canonical.dout, a.dout, std::numeric_limits<size_t>::max(), false, key});
@@ -10879,8 +10588,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         for (size_t bi : cross) {
           const auto& b = ird[bi];
-          merge_cands.push_back(
-              {canonical.dout, b.dout, std::numeric_limits<size_t>::max(), !(canonical.from_shared_cur && b.from_shared_cur), key});
+          merge_cands.push_back({canonical.dout, b.dout, std::numeric_limits<size_t>::max(), !(canonical.from_shared_cur && b.from_shared_cur), key});
         }
       }
 
@@ -10889,11 +10597,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // distinct addresses. Large generated memories often repeat the same
       // few reads thousands of times; counting ports would miss this route.
       constexpr size_t kMaxCrossAddressProofs = 4096;
-      auto             address_groups         = [](const std::vector<Encoded::Mem_rd_port>& ports) {
-        std::vector<std::vector<size_t>>       groups;
+      auto address_groups = [](const std::vector<Encoded::Mem_rd_port>& ports) {
+        std::vector<std::vector<size_t>> groups;
         std::unordered_map<cvc5::Term, size_t> from_shared, from_forwarded;
         for (size_t k = 0; k < ports.size(); ++k) {
-          auto& index               = ports[k].from_shared_cur ? from_shared : from_forwarded;
+          auto& index = ports[k].from_shared_cur ? from_shared : from_forwarded;
           auto [group_it, inserted] = index.emplace(ports[k].addr, groups.size());
           if (inserted) {
             groups.emplace_back();
@@ -10902,16 +10610,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
         return groups;
       };
-      const auto ref_addr_groups  = address_groups(rrd);
+      const auto ref_addr_groups = address_groups(rrd);
       const auto impl_addr_groups = address_groups(ird);
       if (livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr) {
-        std::fprintf(stderr,
-                     "[LEC_CONE] %s read addresses: %zu/%zu groups from %zu/%zu ports\n",
-                     key.c_str(),
-                     ref_addr_groups.size(),
-                     impl_addr_groups.size(),
-                     rrd.size(),
-                     ird.size());
+        std::fprintf(stderr, "[LEC_CONE] %s read addresses: %zu/%zu groups from %zu/%zu ports\n", key.c_str(), ref_addr_groups.size(), impl_addr_groups.size(),
+                     rrd.size(), ird.size());
       }
       // Exhaustive address probes are only candidates for an unconditional
       // merge. Unproved cross-pairs otherwise add irrelevant array relations to
@@ -10956,7 +10659,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             return;
           }
           const std::string group_key = digest + (p.from_shared_cur ? ":shared" : ":forwarded");
-          auto&             group     = by_addr_digest[group_key];
+          auto& group = by_addr_digest[group_key];
           (is_ref ? group.ref : group.impl).push_back(ix);
         };
         for (size_t k = 0; k < rrd.size(); ++k) {
@@ -10970,14 +10673,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (group.ref.empty() || group.impl.empty()) {
             continue;
           }
-          const auto& canonical             = rrd[group.ref.front()];
-          auto        add_proven_addr_merge = [&](const Encoded::Mem_rd_port& p) {
+          const auto& canonical = rrd[group.ref.front()];
+          auto add_proven_addr_merge = [&](const Encoded::Mem_rd_port& p) {
             if (canonical.dout == p.dout || canonical.addr == p.addr || canonical.addr.getSort() != p.addr.getSort()
                 || canonical.dout.getSort() != p.dout.getSort() || canonical.from_shared_cur != p.from_shared_cur) {
               return;
             }
-            merge_cands.push_back(
-                {canonical.dout, p.dout, merge_obl.size(), !(canonical.from_shared_cur && p.from_shared_cur), key});
+            merge_cands.push_back({canonical.dout, p.dout, merge_obl.size(), !(canonical.from_shared_cur && p.from_shared_cur), key});
             merge_obl.push_back(tm.mkTerm(cvc5::Kind::DISTINCT, {canonical.addr, p.addr}));
           };
           for (size_t k = 1; k < group.ref.size(); ++k) {
@@ -11014,7 +10716,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // Address equalities are prerequisites for memory-data induction, so prove
     // them before either memory or ordinary output cones.  They are small and
     // independent; a hard output must not starve them.
-    std::vector<Cone_stats>   addr_stats;
+    std::vector<Cone_stats> addr_stats;
     std::vector<Cone_verdict> addr_v = abc_prove_unsat_batch(merge_obl, opts.conelimit, cone_budget_left(), &addr_stats);
 
     // Exact-address reads of the shared current array need no proof premise:
@@ -11039,16 +10741,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // Keep one memo across every port: the 352 RenameBuffer data slices share a
     // very large producer DAG, and walking that DAG once is the entire win.
     std::unordered_map<cvc5::Term, cvc5::Term> exact_rewrite_memo;
-    size_t                                     exact_slice_rewrites = 0;
-    auto                                       bitvector_constant   = [](cvc5::Term t) -> std::optional<uint64_t> {
+    size_t exact_slice_rewrites = 0;
+    auto bitvector_constant = [](cvc5::Term t) -> std::optional<uint64_t> {
       while (t.getKind() == cvc5::Kind::BITVECTOR_ZERO_EXTEND && t.getNumChildren() == 1) {
         t = t[0];
       }
       if (t.getKind() != cvc5::Kind::CONST_BITVECTOR) {
         return std::nullopt;
       }
-      const std::string bits  = t.getBitVectorValue(2);
-      uint64_t          value = 0;
+      const std::string bits = t.getBitVectorValue(2);
+      uint64_t value = 0;
       for (const char bit : bits) {
         if (bit != '0' && bit != '1') {
           return std::nullopt;
@@ -11062,15 +10764,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     };
     struct Slice_key {
       cvc5::Term term;
-      uint32_t   hi;
-      uint32_t   lo;
-      bool       operator==(const Slice_key&) const = default;
+      uint32_t hi;
+      uint32_t lo;
+      bool operator==(const Slice_key&) const = default;
     };
     struct Slice_hash {
       size_t operator()(const Slice_key& key) const {
-        size_t h  = std::hash<cvc5::Term>{}(key.term);
-        h        ^= static_cast<size_t>(key.hi) + 0x9e3779b9U + (h << 6U) + (h >> 2U);
-        h        ^= static_cast<size_t>(key.lo) + 0x85ebca6bU + (h << 6U) + (h >> 2U);
+        size_t h = std::hash<cvc5::Term>{}(key.term);
+        h ^= static_cast<size_t>(key.hi) + 0x9e3779b9U + (h << 6U) + (h >> 2U);
+        h ^= static_cast<size_t>(key.lo) + 0x85ebca6bU + (h << 6U) + (h >> 2U);
         return h;
       }
     };
@@ -11078,13 +10780,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // Normalize slices bottom-up. Deep gate cones must not consume the worker's
     // native stack, including when the portfolio forks on a scheduler thread.
     struct Slice_work {
-      Slice_key              key;
+      Slice_key key;
       std::vector<Slice_key> children;
-      cvc5::Kind             op = cvc5::Kind::NULL_TERM;
+      cvc5::Kind op = cvc5::Kind::NULL_TERM;
     };
     auto plan_slice = [&](Slice_work& work) -> cvc5::Term {
       const auto& [base, hi, lo] = work.key;
-      const auto width           = base.getSort().getBitVectorSize();
+      const auto width = base.getSort().getBitVectorSize();
       if (lo == 0 && hi + 1 == width) {
         return base;
       }
@@ -11123,8 +10825,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         const auto offset = static_cast<uint32_t>(std::stoul(base.getOp()[1].toString()));
         work.children.push_back({base[0], hi + offset, lo + offset});
         return {};
-      } else if (kind == cvc5::Kind::BITVECTOR_AND || kind == cvc5::Kind::BITVECTOR_OR || kind == cvc5::Kind::BITVECTOR_XOR
-                 || kind == cvc5::Kind::BITVECTOR_NOT || kind == cvc5::Kind::ITE) {
+      } else if (kind == cvc5::Kind::BITVECTOR_AND || kind == cvc5::Kind::BITVECTOR_OR || kind == cvc5::Kind::BITVECTOR_XOR || kind == cvc5::Kind::BITVECTOR_NOT
+                 || kind == cvc5::Kind::ITE) {
         work.op = kind;
         for (size_t i = kind == cvc5::Kind::ITE ? 1 : 0; i < base.getNumChildren(); ++i) {
           work.children.push_back({base[i], hi, lo});
@@ -11137,7 +10839,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (lo > hi || hi >= base.getSort().getBitVectorSize()) {
         return {};
       }
-      const Slice_key        root{base, hi, lo};
+      const Slice_key root{base, hi, lo};
       std::deque<Slice_work> pending{
           {root, {}}
       };
@@ -11235,7 +10937,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             const uint64_t lo = std::stoull(cvc5::Op(op)[1].toString());
             if (auto sliced = slice_term(rebuilt[0], static_cast<uint32_t>(hi), static_cast<uint32_t>(lo)); !sliced.isNull()) {
               exact_slice_rewrites += sliced != rebuilt ? 1 : 0;
-              rebuilt               = sliced;
+              rebuilt = sliced;
             }
           }
         }
@@ -11254,11 +10956,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     std::vector<Cone_verdict> sub_v(n_sub, Cone_verdict::Unknown);
     if (n_sub > 0) {
       std::vector<cvc5::Term> sub_terms;
-      std::vector<size_t>     sub_pending;
+      std::vector<size_t> sub_pending;
       sub_terms.reserve(n_sub);
       sub_pending.reserve(n_sub);
       size_t exact_term_proven = 0;
-      size_t simplify_proven   = 0;
+      size_t simplify_proven = 0;
       for (size_t k = 0; k < n_sub; ++k) {
         const auto& term = subs[k].term;
         // Port obligations are normally DISTINCT(lhs,rhs).  If the two sides
@@ -11277,7 +10979,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // entire multi-kilobit top input bundle.  `simplify` is a semantics-
         // preserving term rewrite (it does not use asserted assumptions here).
         const cvc5::Term merged_term = initial_shared_merge.empty() ? term : rewrite_exact_reads(term);
-        const cvc5::Term simplified  = solver.simplify(merged_term);
+        const cvc5::Term simplified = solver.simplify(merged_term);
         if (simplified == tm.mkFalse()) {
           sub_v[k] = Cone_verdict::Proven;
           ++simplify_proven;
@@ -11290,13 +10992,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         std::fprintf(stderr,
                      "[LEC_CONE] -- exact-read rewrite: %zu packed slice(s), %zu structural + %zu simplified port proof(s), "
                      "%zu pending\n",
-                     exact_slice_rewrites,
-                     exact_term_proven,
-                     simplify_proven,
-                     sub_pending.size());
+                     exact_slice_rewrites, exact_term_proven, simplify_proven, sub_pending.size());
       }
       std::vector<Cone_stats> sub_stats;
-      const Cone_merge_map*   initial_merge = initial_shared_merge.empty() ? nullptr : &initial_shared_merge;
+      const Cone_merge_map* initial_merge = initial_shared_merge.empty() ? nullptr : &initial_shared_merge;
       const auto pending_v = abc_prove_unsat_batch(sub_terms, opts.conelimit, cone_budget_left(), &sub_stats, initial_merge);
       for (size_t k = 0; k < sub_pending.size(); ++k) {
         sub_v[sub_pending[k]] = pending_v[k];
@@ -11322,7 +11021,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     Cone_merge_map first_direct_merge;
     for (const auto& c : merge_cands) {
-      const bool addr_ok  = c.obligation == std::numeric_limits<size_t>::max() || addr_v[c.obligation] == Cone_verdict::Proven;
+      const bool addr_ok = c.obligation == std::numeric_limits<size_t>::max() || addr_v[c.obligation] == Cone_verdict::Proven;
       const bool array_ok = !c.needs_array || direct_mem_proven.contains(c.mem_key);
       if (addr_ok && array_ok) {
         first_direct_merge.emplace(c.from_dout, c.to_dout);
@@ -11343,8 +11042,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // substitutions — with WHICH ones skipped depending on what round 1a
     // happened to walk. Reset it here (sound either way, but deterministic).
     exact_rewrite_memo.clear();
-    size_t exact_read_values   = 0;
-    auto   install_exact_reads = [&](const Encoded& side) {
+    size_t exact_read_values = 0;
+    auto install_exact_reads = [&](const Encoded& side) {
       // side.mem_rd is an absl hash map: iterate its keys SORTED so the
       // install order (each insert_or_assign feeds later rewrites) — and
       // therefore the exact terms handed to cvc5/ABC — is process-stable.
@@ -11390,10 +11089,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (!array_ok) {
         continue;
       }
-      const cvc5::Term dout_equal
-          = tm.mkTerm(cvc5::Kind::EQUAL, {rewrite_exact_reads(c.from_dout), rewrite_exact_reads(c.to_dout)});
-      const cvc5::Term coherence
-          = solver.simplify(tm.mkTerm(cvc5::Kind::OR, {rewrite_exact_reads(merge_obl[c.obligation]), dout_equal}));
+      const cvc5::Term dout_equal = tm.mkTerm(cvc5::Kind::EQUAL, {rewrite_exact_reads(c.from_dout), rewrite_exact_reads(c.to_dout)});
+      const cvc5::Term coherence = solver.simplify(tm.mkTerm(cvc5::Kind::OR, {rewrite_exact_reads(merge_obl[c.obligation]), dout_equal}));
       if (coherence != tm.mkTrue()) {
         direct_coherence.push_back(coherence);
       }
@@ -11406,22 +11103,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // Merge-assisted direct proofs are deliberately kept out of the persistent
     // standalone-cone cache: their digest does not include the address/array
     // obligations which justify the read substitution.
-    std::vector<size_t>                              try_ix;  // unique parent indices into ind_diffs
-    std::vector<cvc5::Term>                          terms;
+    std::vector<size_t> try_ix;  // unique parent indices into ind_diffs
+    std::vector<cvc5::Term> terms;
     absl::flat_hash_map<size_t, std::vector<size_t>> direct_jobs_of;  // parent -> indices into terms
-    std::vector<bool>                                direct_merge_touched(ind_diffs.size(), false);
+    std::vector<bool> direct_merge_touched(ind_diffs.size(), false);
     for (size_t i = 0; i < ind_diffs.size(); ++i) {
       if (!cached[i] && subs_of.find(i) == subs_of.end()) {
         try_ix.push_back(i);
         cvc5::Term direct = ind_diffs[i].second;
         if (!initial_shared_merge.empty()) {
-          const auto rewritten    = rewrite_exact_reads(direct);
+          const auto rewritten = rewrite_exact_reads(direct);
           direct_merge_touched[i] = rewritten != direct;
-          direct                  = rewritten;
+          direct = rewritten;
         }
         bool arithmetic_whole = false;
         {
-          std::vector<cvc5::Term>        work{direct};
+          std::vector<cvc5::Term> work{direct};
           std::unordered_set<cvc5::Term> seen;
           while (!work.empty()) {
             const auto term = work.back();
@@ -11438,21 +11135,20 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
             }
           }
         }
-        const bool wide_external = !arithmetic_whole && !ind_diffs[i].first.starts_with("nxt:")
-                                   && direct.getKind() == cvc5::Kind::DISTINCT && direct.getNumChildren() == 2
-                                   && direct[0].getSort().isBitVector() && direct[0].getSort() == direct[1].getSort()
+        const bool wide_external = !arithmetic_whole && !ind_diffs[i].first.starts_with("nxt:") && direct.getKind() == cvc5::Kind::DISTINCT
+                                   && direct.getNumChildren() == 2 && direct[0].getSort().isBitVector() && direct[0].getSort() == direct[1].getSort()
                                    && direct[0].getSort().getBitVectorSize() >= 16;
         if (wide_external) {
           const uint32_t width = direct[0].getSort().getBitVectorSize();
           for (uint32_t lo = 0; lo < width; lo += 8) {
-            const uint32_t hi  = std::min<uint32_t>(width - 1, lo + 7);
-            const auto     op  = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {hi, lo});
-            const auto     lhs = solver.simplify(rewrite_exact_reads(tm.mkTerm(op, {direct[0]})));
-            const auto     rhs = solver.simplify(rewrite_exact_reads(tm.mkTerm(op, {direct[1]})));
+            const uint32_t hi = std::min<uint32_t>(width - 1, lo + 7);
+            const auto op = tm.mkOp(cvc5::Kind::BITVECTOR_EXTRACT, {hi, lo});
+            const auto lhs = solver.simplify(rewrite_exact_reads(tm.mkTerm(op, {direct[0]})));
+            const auto rhs = solver.simplify(rewrite_exact_reads(tm.mkTerm(op, {direct[1]})));
             direct_jobs_of[i].push_back(terms.size());
             cvc5::Term job = tm.mkTerm(cvc5::Kind::DISTINCT, {lhs, rhs});
             if (!coherence_all.isNull()) {
-              job                     = tm.mkTerm(cvc5::Kind::AND, {job, coherence_all});
+              job = tm.mkTerm(cvc5::Kind::AND, {job, coherence_all});
               direct_merge_touched[i] = true;
             }
             terms.push_back(job);
@@ -11461,27 +11157,27 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           direct_jobs_of[i].push_back(terms.size());
           cvc5::Term job = arithmetic_whole ? direct : solver.simplify(direct);
           if (!coherence_all.isNull()) {
-            job                     = tm.mkTerm(cvc5::Kind::AND, {job, coherence_all});
+            job = tm.mkTerm(cvc5::Kind::AND, {job, coherence_all});
             direct_merge_touched[i] = true;
           }
           terms.push_back(job);
         }
       }
     }
-    const size_t                           n_direct = try_ix.size();
-    std::vector<Cone_stats>                stats;
-    const Cone_merge_map*                  direct_merge        = first_direct_merge.empty() ? nullptr : &first_direct_merge;
-    size_t                                 fresh_slice_proven  = 0;
-    size_t                                 fresh_slice_sat     = 0;
-    size_t                                 fresh_slice_unknown = 0;
+    const size_t n_direct = try_ix.size();
+    std::vector<Cone_stats> stats;
+    const Cone_merge_map* direct_merge = first_direct_merge.empty() ? nullptr : &first_direct_merge;
+    size_t fresh_slice_proven = 0;
+    size_t fresh_slice_sat = 0;
+    size_t fresh_slice_unknown = 0;
     // Equal operands imply equal results. Prove small differences underneath
     // a common operation before bit-blasting its entire result: two reads of
     // the same packed memory often differ only in their address arithmetic.
     // These are sufficient lemmas, never assumptions. If any lemma does not
     // prove, retain the original output obligation unchanged.
-    std::vector<cvc5::Term>                congruence_terms;
+    std::vector<cvc5::Term> congruence_terms;
     std::unordered_map<cvc5::Term, size_t> congruence_index;
-    std::vector<std::vector<size_t>>       congruence_jobs(terms.size());
+    std::vector<std::vector<size_t>> congruence_jobs(terms.size());
     for (size_t job = 0; job < terms.size(); ++job) {
       auto equality = terms[job];
       if (equality.getKind() == cvc5::Kind::AND && equality.getNumChildren() == 2) {
@@ -11494,21 +11190,19 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           {equality[0], equality[1]}
       };
       std::vector<cvc5::Term> leaves;
-      size_t                  visited = 0;
+      size_t visited = 0;
       while (!work.empty() && leaves.size() <= 64 && ++visited <= 4096) {
         const auto [a, b] = work.back();
         work.pop_back();
         if (a == b) {
           continue;
         }
-        bool same_operator = a.getKind() == b.getKind() && a.getNumChildren() == b.getNumChildren() && a.getNumChildren() > 0
-                             && a.hasOp() == b.hasOp();
+        bool same_operator = a.getKind() == b.getKind() && a.getNumChildren() == b.getNumChildren() && a.getNumChildren() > 0 && a.hasOp() == b.hasOp();
         if (same_operator && a.hasOp()) {
           same_operator = a.getOp() == b.getOp();
         }
         for (size_t k = 0; same_operator && k < a.getNumChildren(); ++k) {
-          same_operator
-              = a[k].getSort() == b[k].getSort() && (a[k] == b[k] || a[k].getSort().isBitVector() || a[k].getSort().isBoolean());
+          same_operator = a[k].getSort() == b[k].getSort() && (a[k] == b[k] || a[k].getSort().isBitVector() || a[k].getSort().isBoolean());
         }
         if (same_operator) {
           for (size_t k = 0; k < a.getNumChildren(); ++k) {
@@ -11537,18 +11231,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     if (!congruence_terms.empty()) {
       const auto lemmas = abc_prove_unsat_batch(congruence_terms, opts.conelimit, cone_budget_left());
       for (size_t job = 0; job < terms.size(); ++job) {
-        if (!congruence_jobs[job].empty()
-            && std::ranges::all_of(congruence_jobs[job], [&](size_t ix) { return lemmas[ix] == Cone_verdict::Proven; })) {
+        if (!congruence_jobs[job].empty() && std::ranges::all_of(congruence_jobs[job], [&](size_t ix) { return lemmas[ix] == Cone_verdict::Proven; })) {
           terms[job] = tm.mkFalse();
           ++congruence_proven;
         }
       }
     }
     if (livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr && !congruence_terms.empty()) {
-      std::fprintf(stderr,
-                   "[LEC_CONE] congruence: %zu/%zu output jobs discharged from %zu operand lemmas\n",
-                   congruence_proven,
-                   terms.size(),
+      std::fprintf(stderr, "[LEC_CONE] congruence: %zu/%zu output jobs discharged from %zu operand lemmas\n", congruence_proven, terms.size(),
                    congruence_terms.size());
     }
     // ABC first: it settles bit-level obligations (an adder against its gates)
@@ -11564,15 +11254,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     {
       // A few hard slices must not consume the entire pass.
-      const auto fresh_deadline
-          = livehd::work_clock::now() + std::chrono::milliseconds(std::max<int64_t>(1, cone_budget_left() / 2));
+      const auto fresh_deadline = livehd::work_clock::now() + std::chrono::milliseconds(std::max<int64_t>(1, cone_budget_left() / 2));
       bool fresh_budget_spent = false;
       for (const size_t parent : try_ix) {
         if (direct_jobs_of.at(parent).size() <= 1 || fresh_budget_spent) {
           continue;
         }
-        const auto&                            jobs             = direct_jobs_of.at(parent);
-        constexpr size_t                       fresh_group_size = 32;
+        const auto& jobs = direct_jobs_of.at(parent);
+        constexpr size_t fresh_group_size = 32;
         std::vector<std::pair<size_t, size_t>> ranges;
         for (size_t first = 0; first < jobs.size(); first += fresh_group_size) {
           ranges.emplace_back(first, std::min(jobs.size(), first + fresh_group_size));
@@ -11604,11 +11293,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (acc != nullptr) {
             ++acc->checks;
           }
-          const auto check_t0  = livehd::work_clock::now();
-          const auto sr        = slice_solver.checkSat();
+          const auto check_t0 = livehd::work_clock::now();
+          const auto sr = slice_solver.checkSat();
           livehd::work_clock::charge(solver_resource_units(slice_solver));
-          solve_spent    += livehd::work_clock::now() - check_t0;
-          res.solve_work  = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+          solve_spent += livehd::work_clock::now() - check_t0;
+          res.solve_work = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
           if (sr.isUnsat()) {
             // Keep the existing result/stats plumbing: ABC receives a literal
             // false for an already-discharged job and returns Proven instantly.
@@ -11654,13 +11343,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       std::fprintf(stderr,
                    "[LEC_CONE] -- %zu direct cut(s)/%zu ABC job(s), %zu memory port obligation(s), %zu read-port merge(s) "
                    "(%zu exact-address, %d/%zu address-proved)\n",
-                   n_direct,
-                   terms.size(),
-                   subs.size(),
-                   merge_cands.size(),
-                   exact,
-                   addr_ok,
-                   merge_obl.size());
+                   n_direct, terms.size(), subs.size(), merge_cands.size(), exact, addr_ok, merge_obl.size());
       if (!direct_coherence.empty()) {
         std::fprintf(stderr, "[LEC_CONE] -- %zu conditional read-coherence premise(s)\n", direct_coherence.size());
       }
@@ -11668,26 +11351,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         std::fprintf(stderr, "[LEC_CONE] -- substituted %zu exact latency-0 read value(s)\n", exact_read_values);
       }
       if (fresh_slice_proven > 0 || fresh_slice_sat > 0 || fresh_slice_unknown > 0) {
-        std::fprintf(stderr,
-                     "[LEC_CONE] -- fresh slice solver: %zu proven, %zu sat, %zu undecided\n",
-                     fresh_slice_proven,
-                     fresh_slice_sat,
+        std::fprintf(stderr, "[LEC_CONE] -- fresh slice solver: %zu proven, %zu sat, %zu undecided\n", fresh_slice_proven, fresh_slice_sat,
                      fresh_slice_unknown);
       }
     }
     for (const size_t parent : try_ix) {
-      bool   all_proven      = true;
-      bool   any_refuted     = false;
-      bool   any_unsupported = false;
-      size_t proven_jobs     = 0;
-      size_t unknown_jobs    = 0;
+      bool all_proven = true;
+      bool any_refuted = false;
+      bool any_unsupported = false;
+      size_t proven_jobs = 0;
+      size_t unknown_jobs = 0;
       for (const size_t job : direct_jobs_of.at(parent)) {
-        all_proven            = all_proven && r1[job] == Cone_verdict::Proven;
-        any_refuted           = any_refuted || r1[job] == Cone_verdict::Refuted;
-        any_unsupported       = any_unsupported || r1[job] == Cone_verdict::Unsupported;
-        proven_jobs          += r1[job] == Cone_verdict::Proven ? 1 : 0;
-        unknown_jobs         += r1[job] == Cone_verdict::Unknown ? 1 : 0;
-        per_cut[parent].pis   = std::max(per_cut[parent].pis, stats[job].pis);
+        all_proven = all_proven && r1[job] == Cone_verdict::Proven;
+        any_refuted = any_refuted || r1[job] == Cone_verdict::Refuted;
+        any_unsupported = any_unsupported || r1[job] == Cone_verdict::Unsupported;
+        proven_jobs += r1[job] == Cone_verdict::Proven ? 1 : 0;
+        unknown_jobs += r1[job] == Cone_verdict::Unknown ? 1 : 0;
+        per_cut[parent].pis = std::max(per_cut[parent].pis, stats[job].pis);
         per_cut[parent].ands += stats[job].ands;
         if (per_cut[parent].why.empty() && !stats[job].why.empty()) {
           per_cut[parent].why = stats[job].why;
@@ -11698,12 +11378,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
                          : any_unsupported ? Cone_verdict::Unsupported
                                            : Cone_verdict::Unknown;
       if (livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr && direct_jobs_of.at(parent).size() > 1) {
-        std::fprintf(stderr,
-                     "[LEC_CONE] -- split %-40s %zu/%zu proven, %zu undecided\n",
-                     ind_diffs[parent].first.c_str(),
-                     proven_jobs,
-                     direct_jobs_of.at(parent).size(),
-                     unknown_jobs);
+        std::fprintf(stderr, "[LEC_CONE] -- split %-40s %zu/%zu proven, %zu undecided\n", ind_diffs[parent].first.c_str(), proven_jobs,
+                     direct_jobs_of.at(parent).size(), unknown_jobs);
       }
     }
     // A memory cut is discharged exactly when EVERY one of its port obligations
@@ -11712,14 +11388,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // than a vague "unknown". Only obligations that are NECESSARY for array
     // equality may do that (`can_refute`): a bulk-update obligation is merely
     // sufficient, so a SAT one leaves the parent Unknown for cvc5 to settle.
-    absl::flat_hash_set<std::string> mem_proven;    // mem keys whose next-state arrays are proven equal
-    absl::flat_hash_set<size_t>      entry_proven;  // memory cuts proven entry by entry (below)
-    auto                             aggregate_mem = [&]() {
+    absl::flat_hash_set<std::string> mem_proven;  // mem keys whose next-state arrays are proven equal
+    absl::flat_hash_set<size_t> entry_proven;     // memory cuts proven entry by entry (below)
+    auto aggregate_mem = [&]() {
       mem_proven = mem_equal_terms;  // no cut was built for these: equal by construction
       for (const auto& [parent, ix] : subs_of) {
         bool all = true, any_sat = false;
         for (size_t k : ix) {
-          all     = all && sub_v[k] == Cone_verdict::Proven;
+          all = all && sub_v[k] == Cone_verdict::Proven;
           any_sat = any_sat || (sub_v[k] == Cone_verdict::Refuted && subs[k].can_refute);
         }
         verdicts[parent] = all ? Cone_verdict::Proven : (any_sat ? Cone_verdict::Refuted : Cone_verdict::Unknown);
@@ -11747,30 +11423,27 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // the cut with cvc5. mem_partial_write_lanes: five 4x16 cuts in ~1-2 s of
     // per-entry checks instead of ~8.5 s of array theory.
     {
-      constexpr uint32_t        max_index_bits = 6;     // 64 entries
-      constexpr uint64_t        max_entry_bits = 4096;  // entries * width
-      std::vector<size_t>       e_parent;
-      std::vector<cvc5::Term>   e_terms;
+      constexpr uint32_t max_index_bits = 6;     // 64 entries
+      constexpr uint64_t max_entry_bits = 4096;  // entries * width
+      std::vector<size_t> e_parent;
+      std::vector<cvc5::Term> e_terms;
       for (size_t i = 0; i < ind_diffs.size(); ++i) {
-        if (cached[i] || !ind_diffs[i].first.starts_with("mem:") || verdicts[i] == Cone_verdict::Proven
-            || verdicts[i] == Cone_verdict::Refuted) {
+        if (cached[i] || !ind_diffs[i].first.starts_with("mem:") || verdicts[i] == Cone_verdict::Proven || verdicts[i] == Cone_verdict::Refuted) {
           continue;
         }
         const auto& diff = ind_diffs[i].second;
-        if (diff.getKind() != cvc5::Kind::DISTINCT || diff.getNumChildren() != 2 || !diff[0].getSort().isArray()
-            || diff[0].getSort() != diff[1].getSort()) {
+        if (diff.getKind() != cvc5::Kind::DISTINCT || diff.getNumChildren() != 2 || !diff[0].getSort().isArray() || diff[0].getSort() != diff[1].getSort()) {
           continue;
         }
         const auto index_sort = diff[0].getSort().getArrayIndexSort();
-        const auto elem_sort  = diff[0].getSort().getArrayElementSort();
+        const auto elem_sort = diff[0].getSort().getArrayElementSort();
         if (!index_sort.isBitVector() || !elem_sort.isBitVector() || index_sort.getBitVectorSize() > max_index_bits
             || (uint64_t{1} << index_sort.getBitVectorSize()) * elem_sort.getBitVectorSize() > max_entry_bits) {
           continue;
         }
-        const uint32_t                             w = index_sort.getBitVectorSize();
+        const uint32_t w = index_sort.getBitVectorSize();
         std::unordered_map<cvc5::Term, cvc5::Term> memo;
-        std::function<cvc5::Term(const cvc5::Term&, const cvc5::Term&)> read = [&](const cvc5::Term& array,
-                                                                                    const cvc5::Term& index) -> cvc5::Term {
+        std::function<cvc5::Term(const cvc5::Term&, const cvc5::Term&)> read = [&](const cvc5::Term& array, const cvc5::Term& index) -> cvc5::Term {
           if (const auto it = memo.find(array); it != memo.end()) {
             return it->second;
           }
@@ -11804,16 +11477,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // reads nested in the written values (read-modify-write) the same way.
         auto definitions = re.equalities;
         definitions.insert(definitions.end(), ie.equalities.begin(), ie.equalities.end());
-        e_terms       = expand_cone_definitions(tm, definitions, e_terms);
+        e_terms = expand_cone_definitions(tm, definitions, e_terms);
         const auto ev = abc_prove_unsat_batch(e_terms, opts.conelimit, cone_budget_left(), nullptr, direct_merge);
         // ABC gives up on some of these read-modify-write entries that cvc5
         // settles in milliseconds as plain bit-vector formulas (no array left
         // but reads of the shared current array). Ask it per entry, briefly;
         // the first entry it does not prove leaves the cut whole.
-        const auto entry_deadline
-            = livehd::work_clock::now() + std::chrono::milliseconds(std::max<int64_t>(500, cone_budget_left() / 2));
+        const auto entry_deadline = livehd::work_clock::now() + std::chrono::milliseconds(std::max<int64_t>(500, cone_budget_left() / 2));
         absl::flat_hash_map<size_t, bool> all;
-        size_t                            by_cvc5 = 0;
+        size_t by_cvc5 = 0;
         for (size_t k = 0; k < e_terms.size(); ++k) {
           auto [it, fresh] = all.emplace(e_parent[k], true);
           if (!it->second || ev[k] == Cone_verdict::Proven) {
@@ -11830,13 +11502,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (acc != nullptr) {
             ++acc->checks;
           }
-          const auto check_t0  = livehd::work_clock::now();
-          const bool unsat     = entry_solver.checkSat().isUnsat();
+          const auto check_t0 = livehd::work_clock::now();
+          const bool unsat = entry_solver.checkSat().isUnsat();
           livehd::work_clock::charge(solver_resource_units(entry_solver));
-          solve_spent          += livehd::work_clock::now() - check_t0;
-          res.solve_work        = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
-          it->second           = unsat;
-          by_cvc5             += unsat ? 1 : 0;
+          solve_spent += livehd::work_clock::now() - check_t0;
+          res.solve_work = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+          it->second = unsat;
+          by_cvc5 += unsat ? 1 : 0;
         }
         for (const auto& [parent, proven] : all) {
           if (proven) {
@@ -11844,12 +11516,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           }
         }
         if (livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr) {
-          std::fprintf(stderr,
-                       "[LEC_CONE] -- small memories entry by entry: %zu/%zu cut(s) proven from %zu entry obligation(s) (%zu by cvc5)\n",
-                       entry_proven.size(),
-                       all.size(),
-                       e_terms.size(),
-                       by_cvc5);
+          std::fprintf(stderr, "[LEC_CONE] -- small memories entry by entry: %zu/%zu cut(s) proven from %zu entry obligation(s) (%zu by cvc5)\n",
+                       entry_proven.size(), all.size(), e_terms.size(), by_cvc5);
         }
         aggregate_mem();
       }
@@ -11860,7 +11528,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // relation.  Keep it out of the persistent cone cache, just like the later
     // merge-assisted retries.
     std::vector<bool> merge_assisted(ind_diffs.size(), false);
-    int               merged_proven = 0;
+    int merged_proven = 0;
     if (!initial_shared_merge.empty()) {
       for (const auto& [parent, ix] : subs_of) {
         if (verdicts[parent] == Cone_verdict::Proven) {
@@ -11890,7 +11558,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     auto build_merge = [&]() {
       Cone_merge_map m;
       for (const auto& c : merge_cands) {
-        const bool addr_ok  = c.obligation == std::numeric_limits<size_t>::max() || addr_v[c.obligation] == Cone_verdict::Proven;
+        const bool addr_ok = c.obligation == std::numeric_limits<size_t>::max() || addr_v[c.obligation] == Cone_verdict::Proven;
         const bool array_ok = !c.needs_array || mem_proven.contains(c.mem_key);
         if (addr_ok && array_ok) {
           m.emplace(c.from_dout, c.to_dout);
@@ -11911,7 +11579,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // exists to fix for the direct cuts. Re-run the residue under it before
     // giving up on the parent array cut.
     if (!merge.empty() && n_sub > 0) {
-      std::vector<size_t>     s_ix;
+      std::vector<size_t> s_ix;
       std::vector<cvc5::Term> s_terms;
       for (size_t k = 0; k < n_sub; ++k) {
         if (sub_v[k] != Cone_verdict::Proven) {
@@ -11920,13 +11588,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
       if (!s_terms.empty()) {
-        std::vector<Cone_stats>         s_stats;
+        std::vector<Cone_stats> s_stats;
         const std::vector<Cone_verdict> rs = abc_prove_unsat_batch(s_terms, opts.conelimit, cone_budget_left(), &s_stats, &merge);
-        bool                            moved = false;
+        bool moved = false;
         for (size_t k = 0; k < s_ix.size(); ++k) {
           if (rs[k] == Cone_verdict::Proven) {
             sub_v[s_ix[k]] = Cone_verdict::Proven;
-            moved          = true;
+            moved = true;
           }
         }
         if (moved) {
@@ -11944,7 +11612,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
     if (!merge.empty()) {
-      std::vector<size_t>     m_ix;
+      std::vector<size_t> m_ix;
       std::vector<cvc5::Term> m_terms;
       for (size_t i = 0; i < ind_diffs.size(); ++i) {
         if (verdicts[i] != Cone_verdict::Proven && subs_of.find(i) == subs_of.end()) {
@@ -11953,12 +11621,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
       if (!m_terms.empty()) {
-        std::vector<Cone_stats>         m_stats;
+        std::vector<Cone_stats> m_stats;
         const std::vector<Cone_verdict> r2 = abc_prove_unsat_batch(m_terms, opts.conelimit, cone_budget_left(), &m_stats, &merge);
         for (size_t k = 0; k < m_ix.size(); ++k) {
           if (r2[k] == Cone_verdict::Proven) {
-            verdicts[m_ix[k]]       = Cone_verdict::Proven;
-            per_cut[m_ix[k]]        = m_stats[k];
+            verdicts[m_ix[k]] = Cone_verdict::Proven;
+            per_cut[m_ix[k]] = m_stats[k];
             merge_assisted[m_ix[k]] = true;
             ++merged_proven;
           }
@@ -12014,14 +11682,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         auto it = bbin_tot_ok.find(ind_diffs[i].first.substr(kLeaf.size()));
         if (livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr) {
           const std::string got = it == bbin_tot_ok.end() ? std::string{"no bbin group"}
-                                                          : std::to_string(it->second.second) + "/"
-                                                                + std::to_string(it->second.first) + " inputs proven";
+                                                          : std::to_string(it->second.second) + "/" + std::to_string(it->second.first) + " inputs proven";
           std::fprintf(stderr, "[LEC_CONE] boxcong %-56s %s\n", ind_diffs[i].first.c_str(), got.c_str());
         }
         if (it == bbin_tot_ok.end() || it->second.first == 0 || it->second.first != it->second.second) {
           continue;  // some input not proven equal (or no input obligations at all)
         }
-        verdicts[i]       = Cone_verdict::Proven;
+        verdicts[i] = Cone_verdict::Proven;
         // Justified by the SIBLING cuts, not by this cut's own digest — the
         // cache key would not carry that, so it must never be stored.
         merge_assisted[i] = true;
@@ -12033,21 +11700,16 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         std::fprintf(stderr, "[LEC_CONE] sub %-56s %s\n", subs[k].label.c_str(), std::string{cone_verdict_name(sub_v[k])}.c_str());
       }
       for (size_t i = 0; i < ind_diffs.size(); ++i) {
-        std::fprintf(stderr,
-                     "[LEC_CONE] %-40s %-12s %s pis=%d ands=%d %s\n",
-                     ind_diffs[i].first.c_str(),
-                     std::string{cone_verdict_name(verdicts[i])}.c_str(),
-                     cached[i] ? "CACHED" : (subs_of.count(i) != 0 ? "ports " : "abc   "),
-                     per_cut[i].pis,
-                     per_cut[i].ands,
+        std::fprintf(stderr, "[LEC_CONE] %-40s %-12s %s pis=%d ands=%d %s\n", ind_diffs[i].first.c_str(), std::string{cone_verdict_name(verdicts[i])}.c_str(),
+                     cached[i] ? "CACHED" : (subs_of.count(i) != 0 ? "ports " : "abc   "), per_cut[i].pis, per_cut[i].ands,
                      digests[i].empty() ? "-" : digests[i].c_str());
       }
     }
 
     std::vector<std::pair<std::string, cvc5::Term>> keep;
-    std::vector<std::string>                        refuted;
-    int                                             unsupported = 0;
-    int                                             gave_up     = 0;
+    std::vector<std::string> refuted;
+    int unsupported = 0;
+    int gave_up = 0;
     keep.reserve(ind_diffs.size());
     for (size_t i = 0; i < ind_diffs.size(); ++i) {
       const Cone_verdict v = verdicts[i];
@@ -12074,8 +11736,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // Report abc's work and the cache's separately: "N by abc" must mean abc
       // actually proved N this run, or a warm re-run reads as if it re-did work
       // it skipped.
-      cones_note = "; cones: " + std::to_string(cones_proven) + "/" + std::to_string(ind_diffs.size()) + " PROVEN ("
-                   + std::to_string(cones_proven - cache_hits) + " by abc in " + std::to_string(ms) + "ms";
+      cones_note = "; cones: " + std::to_string(cones_proven) + "/" + std::to_string(ind_diffs.size()) + " PROVEN (" + std::to_string(cones_proven - cache_hits)
+                   + " by abc in " + std::to_string(ms) + "ms";
       if (cache_hits > 0) {
         cones_note += ", " + std::to_string(cache_hits) + " from cache";
       }
@@ -12084,8 +11746,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       cones_note += ")";
       if (!keep.empty()) {
-        cones_note += " (residue " + std::to_string(keep.size()) + ": " + std::to_string(refuted.size()) + " diff, "
-                      + std::to_string(gave_up) + " undecided, " + std::to_string(unsupported) + " unsupported)";
+        cones_note += " (residue " + std::to_string(keep.size()) + ": " + std::to_string(refuted.size()) + " diff, " + std::to_string(gave_up) + " undecided, "
+                      + std::to_string(unsupported) + " unsupported)";
       }
       // A refuted cone localizes a mismatch to ONE register. Report it as a
       // lead, never as a verdict: the induction step assigns current state
@@ -12110,25 +11772,23 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     res.detail += cones_note;
   }
 
-  const bool incomplete          = !res.unmatched_ref.empty() || !res.unmatched_impl.empty();
-  const bool dead_state_only     = one_sided_unobservable(res.unmatched_ref, res.unmatched_impl);
+  const bool incomplete = !res.unmatched_ref.empty() || !res.unmatched_impl.empty();
+  const bool dead_state_only = one_sided_unobservable(res.unmatched_ref, res.unmatched_impl);
   const bool blocking_incomplete = incomplete && !dead_state_only;
   if (!res.unmatched_ref.empty()) {
-    res.detail
-        += "; " + std::to_string(res.unmatched_ref.size()) + " ref-only cut point(s) {" + join_capped(res.unmatched_ref) + "}";
+    res.detail += "; " + std::to_string(res.unmatched_ref.size()) + " ref-only cut point(s) {" + join_capped(res.unmatched_ref) + "}";
   }
   if (!res.unmatched_impl.empty()) {
-    res.detail
-        += "; " + std::to_string(res.unmatched_impl.size()) + " impl-only cut point(s) {" + join_capped(res.unmatched_impl) + "}";
+    res.detail += "; " + std::to_string(res.unmatched_impl.size()) + " impl-only cut point(s) {" + join_capped(res.unmatched_impl) + "}";
     res.detail += bbin_models_hint(res.unmatched_impl);
   }
 
   if (opts.assumptions != nullptr || opts.design_assumes) {
     cvc5::Result ar = solve_check();
     if (!ar.isSat()) {
-      res.verdict  = Verdict::Undecided;
-      res.detail   += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
-                                   : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
+      res.verdict = Verdict::Undecided;
+      res.detail += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
+                                 : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
       return res;
     }
   }
@@ -12142,18 +11802,18 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     //     Proven made `lhd lec` on an empty module print "PROVEN equivalent" and
     //     exit 0 with no warning. Flag it so the driver hard-fails instead.
     if (!blocking_incomplete && cones_proven > 0) {
-      res.verdict  = Verdict::Proven;
-      res.detail  += "; every cut discharged by the cone pass";
+      res.verdict = Verdict::Proven;
+      res.detail += "; every cut discharged by the cone pass";
       if (dead_state_only) {
         res.detail += "; one-sided internal state is unobservable from every common obligation";
       }
       gate_packed_scalar_step();
       return res;
     }
-    res.nothing_compared  = true;
-    res.verdict           = Verdict::Undecided;
-    res.detail           += incomplete ? "; no COMMON outputs to compare (correspondence incomplete)"
-                                       : "; nothing to compare: neither side exposes an output or state cell";
+    res.nothing_compared = true;
+    res.verdict = Verdict::Undecided;
+    res.detail
+        += incomplete ? "; no COMMON outputs to compare (correspondence incomplete)" : "; nothing to compare: neither side exposes an output or state cell";
     return res;
   }
 
@@ -12171,12 +11831,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (it == ie.outputs.end()) {
         continue;
       }
-      int        w    = std::max(rv.width, it->second.width);
+      int w = std::max(rv.width, it->second.width);
       cvc5::Term rval = solver.getValue(fit_to(tm, rv, w));
       cvc5::Term ival = solver.getValue(fit_to(tm, it->second, w));
       if (!rval.isNull() && !ival.isNull() && rval.getBitVectorValue(10) != ival.getBitVectorValue(10)) {
-        diff_toks.push_back(display_name(name) + "(ref=" + rval.getBitVectorValue(10) + " impl=" + ival.getBitVectorValue(10)
-                            + ")");
+        diff_toks.push_back(display_name(name) + "(ref=" + rval.getBitVectorValue(10) + " impl=" + ival.getBitVectorValue(10) + ")");
       }
     }
     std::sort(diff_toks.begin(), diff_toks.end());
@@ -12240,9 +11899,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // gates on it), so no unreachable-state concern — a SAT cube is a genuine CEX.
   if (!opts._split_values.empty()) {
     if (auto sit = shared.find(opts._split_name); sit != shared.end()) {
-      cvc5::Term sel    = sit->second.term;
-      uint32_t   sel_w  = static_cast<uint32_t>(sit->second.width);
-      int         proven = 0, undecided = 0;
+      cvc5::Term sel = sit->second.term;
+      uint32_t sel_w = static_cast<uint32_t>(sit->second.width);
+      int proven = 0, undecided = 0;
       std::string cube_why;  // the first undecided cube's own cvc5 reason
       for (uint64_t v : opts._split_values) {
         cvc5::Term vc = tm.mkBitVector(sel_w, v);  // mkBitVector takes v mod 2^sel_w
@@ -12253,16 +11912,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (cr.isSat()) {
           res.witness = build_witness();
           solver.pop();
-          res.detail  += "; case-split " + opts._split_name + "=" + std::to_string(v) + " DIFFERS";
-          res.verdict  = incomplete ? Verdict::Undecided : Verdict::Refuted;
+          res.detail += "; case-split " + opts._split_name + "=" + std::to_string(v) + " DIFFERS";
+          res.verdict = incomplete ? Verdict::Undecided : Verdict::Refuted;
           return res;
         }
         if (cr.isUnsat()) {
           ++proven;
         } else {
           if (cube_why.empty()) {
-            cube_why = "; first undecided cube " + opts._split_name + "=" + std::to_string(v)
-                       + cvc5_undecided_detail(cr, opts.work_budget);
+            cube_why = "; first undecided cube " + opts._split_name + "=" + std::to_string(v) + cvc5_undecided_detail(cr, opts.work_budget);
           }
           ++undecided;
         }
@@ -12295,10 +11953,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // cone) are ever the bottleneck. Opt-in via LHD_LEC_DECOMP; any SAT/unknown falls
   // through to the monolithic solve so the witness path is unchanged.
   if ((lec_decompose_try(opts.decompose) || livehd::debug::env<"LHD_LEC_DECOMP">() != nullptr) && !ind_diffs.empty()) {
-    int                      proven  = 0;
-    bool                     any_sat = false;
+    int proven = 0;
+    bool any_sat = false;
     std::vector<std::string> hard;
-    std::string              hard_why;  // the first undecided cut's own cvc5 reason
+    std::string hard_why;  // the first undecided cut's own cvc5 reason
     for (const auto& [dn, dt] : ind_diffs) {
       const auto cut_t0 = livehd::work_clock::now();
       solver.push();
@@ -12312,11 +11970,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           d = d[1];
         }
         if (d.getKind() == cvc5::Kind::DISTINCT && d.getNumChildren() == 2) {
-          std::fprintf(stderr,
-                       "[LEC_CUT] %s ref=%s\n[LEC_CUT] %s imp=%s\n",
-                       dn.c_str(),
-                       solver.getValue(d[0]).toString().c_str(),
-                       dn.c_str(),
+          std::fprintf(stderr, "[LEC_CUT] %s ref=%s\n[LEC_CUT] %s imp=%s\n", dn.c_str(), solver.getValue(d[0]).toString().c_str(), dn.c_str(),
                        solver.getValue(d[1]).toString().c_str());
         }
       }
@@ -12333,16 +11987,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
       if (livehd::debug::env<"LHD_LEC_DECOMP_LOG">() != nullptr) {
-        std::fprintf(stderr,
-                     "[LEC_CUT] %-44s %-8s %lldms\n",
-                     dn.c_str(),
-                     dr.isUnsat() ? "PROVEN" : (dr.isSat() ? "DIFF" : "undecided"),
+        std::fprintf(stderr, "[LEC_CUT] %-44s %-8s %lldms\n", dn.c_str(), dr.isUnsat() ? "PROVEN" : (dr.isSat() ? "DIFF" : "undecided"),
                      static_cast<long long>(cut_ms));
       }
     }
     if (hard.empty() && !blocking_incomplete) {
-      res.verdict  = Verdict::Proven;
-      res.detail  += "; decomposed (" + std::to_string(proven) + " cuts each UNSAT)";
+      res.verdict = Verdict::Proven;
+      res.detail += "; decomposed (" + std::to_string(proven) + " cuts each UNSAT)";
       if (dead_state_only) {
         res.detail += "; one-sided internal state is unobservable from every common obligation";
       }
@@ -12355,15 +12006,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       // decompose=true (diagnostic): report the per-cut residue, do NOT run the
       // monolithic solve. (proven==0 && complete learned nothing -> fall through.)
       if (proven > 0 || incomplete) {
-        res.verdict  = Verdict::Undecided;
-        res.detail  += hard_why + " (monolithic skipped: formal.lec.decompose=true, escalation disabled)";
+        res.verdict = Verdict::Undecided;
+        res.detail += hard_why + " (monolithic skipped: formal.lec.decompose=true, escalation disabled)";
         return res;
       }
     } else if (!any_sat && !hard.empty()) {
       // auto, but every residual cut was undecided (cvc5 too weak): the larger
       // monolithic OR is only harder, so skip it and report the cuts' own cause.
-      res.verdict  = Verdict::Undecided;
-      res.detail  += "; monolithic skipped (residual cuts undecided, larger miter no easier)" + hard_why;
+      res.verdict = Verdict::Undecided;
+      res.detail += "; monolithic skipped (residual cuts undecided, larger miter no easier)" + hard_why;
       return res;
     }
     // auto with a SAT cut, or all cuts proven but the correspondence is incomplete
@@ -12376,8 +12027,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   if (r.isUnsat()) {
     // COMMON outputs agree. Proven only if the correspondence is also complete.
     if (blocking_incomplete) {
-      res.verdict  = Verdict::Undecided;
-      res.detail  += "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
+      res.verdict = Verdict::Undecided;
+      res.detail += "; matched portion EQUIVALENT (only the unmatched cut points above remain)";
     } else {
       res.verdict = Verdict::Proven;
       if (dead_state_only) {
@@ -12385,7 +12036,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
   } else if (r.isSat()) {
-    res.witness        = build_witness();
+    res.witness = build_witness();
     // Does this miter cut any STATE? A `\x01`-prefixed compare point is a
     // next-state/memory cut; only outputs otherwise. With no state cut there is
     // no arbitrary start state to be unreachable.
@@ -12395,17 +12046,15 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // attribute the divergence soundly (a matched ref output may read a ref-only
     // flop), so it reports Unknown but still surfaces the witness for iteration.
     if (incomplete) {
-      res.verdict  = Verdict::Undecided;
-      res.detail  += "; matched portion DIFFERS (witness below; may be an artifact of the unmatched cut points)";
+      res.verdict = Verdict::Undecided;
+      res.detail += "; matched portion DIFFERS (witness below; may be an artifact of the unmatched cut points)";
       // One-sided STATE (a next-state or memory cut point) is what the
       // inductive step cannot pair: name it, so a pinned engine=ind reads
       // REFUTED-unchecked (undecided_outcome) and engine=auto defers to the
       // bmc leg's cause (deciding_attempt). One-sided BOX points (bbin:/bbox:)
       // stay an internal UNPAIRED trigger for the hierarchical driver.
       auto names_state = [](const std::vector<std::string>& v) {
-        return std::any_of(v.begin(), v.end(), [](const std::string& n) {
-          return n.starts_with("nxt:") || n.starts_with("mem:");
-        });
+        return std::any_of(v.begin(), v.end(), [](const std::string& n) { return n.starts_with("nxt:") || n.starts_with("mem:"); });
       };
       if (names_state(res.unmatched_ref) || names_state(res.unmatched_impl)) {
         res.detail += "; the inductive engine cannot check this functionality without a complete state correspondence "
@@ -12435,8 +12084,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       res.verdict = Verdict::Refuted;
     }
   } else {
-    res.verdict  = Verdict::Undecided;
-    res.detail   += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget);
+    res.verdict = Verdict::Undecided;
+    res.detail += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget);
   }
   gate_packed_scalar_step();
   return res;
@@ -12517,14 +12166,13 @@ bool has_activation_loops(hhds::Graph* root, const absl::flat_hash_map<hhds::Gid
   });
 }
 
-bool copy_loop_scratch(hhds::Graph* source, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                       hhds::GraphLibrary& scratch, std::shared_ptr<hhds::Graph>& scratch_top,
-                       std::vector<std::shared_ptr<hhds::Graph>>& scratch_graphs) {
+bool copy_loop_scratch(hhds::Graph* source, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, hhds::GraphLibrary& scratch,
+                       std::shared_ptr<hhds::Graph>& scratch_top, std::vector<std::shared_ptr<hhds::Graph>>& scratch_graphs) {
   if (source == nullptr) {
     return false;
   }
-  const auto source_io  = source->get_io();
-  auto*      source_lib = source_io ? source_io->get_library() : nullptr;
+  const auto source_io = source->get_io();
+  auto* source_lib = source_io ? source_io->get_library() : nullptr;
   if (source_lib == nullptr) {
     return false;
   }
@@ -12542,8 +12190,8 @@ bool copy_loop_scratch(hhds::Graph* source, const absl::flat_hash_map<hhds::Gid,
       if (external == nullptr || scratch.find_io(external->get_name())) {
         continue;
       }
-      const auto external_io  = external->get_io();
-      auto*      external_lib = external_io ? external_io->get_library() : nullptr;
+      const auto external_io = external->get_io();
+      auto* external_lib = external_io ? external_io->get_library() : nullptr;
       if (external_lib == nullptr) {
         return false;
       }
@@ -12576,11 +12224,11 @@ bool copy_loop_scratch(hhds::Graph* source, const absl::flat_hash_map<hhds::Gid,
 // pin), then at the parent net the instance output drives (per instance, at
 // its readers), and a Sub input at its port (per instance, in the parent).
 struct Port_fit {
-  hhds::Graph*    graph;
+  hhds::Graph* graph;
   hhds::Pin_class driver;
   hhds::Pin_class sink;
-  int             bits;
-  bool            is_signed;
+  int bits;
+  bool is_signed;
 };
 
 // The net steps go first: when an instance output feeds another instance's
@@ -12591,7 +12239,7 @@ enum class Fit_step { net, port };
 template <typename Graphs>
 std::vector<Port_fit> unfit_sub_ports(const Graphs& graphs, const hhds::Graph* root, Fit_step step, bool first_only) {
   std::vector<Port_fit> todo;
-  const auto            note = [&](hhds::Graph* graph, const hhds::Pin_class& sink, int bits, bool is_signed) {
+  const auto note = [&](hhds::Graph* graph, const hhds::Pin_class& sink, int bits, bool is_signed) {
     for (const auto& driver : sink.get_driver_pins()) {
       if (!gu::driver_fits_port(driver, bits, is_signed)) {
         todo.push_back(Port_fit{graph, driver, sink, bits, is_signed});
@@ -12617,7 +12265,7 @@ std::vector<Port_fit> unfit_sub_ports(const Graphs& graphs, const hhds::Graph* r
       if (gu::type_op_of(node) != Ntype_op::Sub || node.is_loop_subnode()) {
         continue;
       }
-      const auto io     = node.get_subnode_io();
+      const auto io = node.get_subnode_io();
       const auto callee = node.get_subnode_graph();
       if (io == nullptr || callee == nullptr) {
         continue;  // a blackbox: the encoder already truncates to its declared ports
@@ -12625,8 +12273,7 @@ std::vector<Port_fit> unfit_sub_ports(const Graphs& graphs, const hhds::Graph* r
       if (step == Fit_step::port) {
         for (const auto& decl : io->get_input_pin_decls()) {
           const auto sink = node.try_get_sink_pin(decl.port_id);
-          if (!sink.is_invalid()
-              && note(graph.get(), sink, gu::sub_port_width(callee->get_input_pin(decl.name), *io, decl.name), !decl.unsign)) {
+          if (!sink.is_invalid() && note(graph.get(), sink, gu::sub_port_width(callee->get_input_pin(decl.name), *io, decl.name), !decl.unsign)) {
             return todo;
           }
         }
@@ -12636,13 +12283,13 @@ std::vector<Port_fit> unfit_sub_ports(const Graphs& graphs, const hhds::Graph* r
       // range, so the net reinterprets it only when that range does not fit
       // the instance pin's own stamp (0 = unstamped, nothing to say).
       for (const auto& decl : io->get_output_pin_decls()) {
-        const auto drv      = node.try_get_driver_pin(decl.port_id);
-        const int  net_bits = drv.is_invalid() ? 0 : gu::bits_of(drv);
+        const auto drv = node.try_get_driver_pin(decl.port_id);
+        const int net_bits = drv.is_invalid() ? 0 : gu::bits_of(drv);
         if (net_bits == 0) {
           continue;
         }
-        const bool net_sign  = !gu::is_unsign(drv);
-        const int  port_bits = gu::sub_port_width(callee->get_output_pin(decl.name), *io, decl.name);
+        const bool net_sign = !gu::is_unsign(drv);
+        const int port_bits = gu::sub_port_width(callee->get_output_pin(decl.name), *io, decl.name);
         if (gu::range_fits_port(port_bits, !decl.unsign, net_bits, net_sign)) {
           continue;
         }
@@ -12669,16 +12316,10 @@ void fit_sub_port_widths(const std::vector<std::shared_ptr<hhds::Graph>>& graphs
     absl::flat_hash_map<std::tuple<const hhds::Graph*, hhds::Pin_class, int, bool>, hhds::Pin_class> fitted_of;
     for (const auto& b : unfit_sub_ports(graphs, root, step, false)) {
       if (dump) {
-        std::fprintf(stderr,
-                     "[LEC_FIT] %s: %s -> %s fit to %s %d bit(s)\n",
-                     std::string{b.graph->get_name()}.c_str(),
-                     gu::wire_name(b.driver).c_str(),
-                     gu::wire_name(b.sink).c_str(),
-                     b.is_signed ? "signed" : "unsigned",
-                     b.bits);
+        std::fprintf(stderr, "[LEC_FIT] %s: %s -> %s fit to %s %d bit(s)\n", std::string{b.graph->get_name()}.c_str(), gu::wire_name(b.driver).c_str(),
+                     gu::wire_name(b.sink).c_str(), b.is_signed ? "signed" : "unsigned", b.bits);
       }
-      auto [it, fresh] = fitted_of.try_emplace(
-          std::tuple<const hhds::Graph*, hhds::Pin_class, int, bool>{b.graph, b.driver, b.bits, b.is_signed});
+      auto [it, fresh] = fitted_of.try_emplace(std::tuple<const hhds::Graph*, hhds::Pin_class, int, bool>{b.graph, b.driver, b.bits, b.is_signed});
       if (fresh) {
         it->second = gu::fit_to_port(*b.graph, b.driver, b.bits, b.is_signed);
       }
@@ -12693,15 +12334,12 @@ bool has_unfit_sub_port(hhds::Graph* root) {
     return false;
   }
   const auto& graphs = root->definitions().graphs();
-  return !unfit_sub_ports(graphs, root, Fit_step::net, true).empty()
-         || !unfit_sub_ports(graphs, root, Fit_step::port, true).empty();
+  return !unfit_sub_ports(graphs, root, Fit_step::net, true).empty() || !unfit_sub_ports(graphs, root, Fit_step::port, true).empty();
 }
 
-bool build_activation_scratch(hhds::Graph* source, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                              hhds::GraphLibrary& scratch, std::shared_ptr<hhds::Graph>& scratch_top,
-                              std::vector<std::shared_ptr<hhds::Graph>>& scratch_graphs) {
-  if (!copy_loop_scratch(source, sub_lib, scratch, scratch_top, scratch_graphs)
-      || !graph_util::materialize_occurrences_all(scratch_graphs, "pass.lec")) {
+bool build_activation_scratch(hhds::Graph* source, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, hhds::GraphLibrary& scratch,
+                              std::shared_ptr<hhds::Graph>& scratch_top, std::vector<std::shared_ptr<hhds::Graph>>& scratch_graphs) {
+  if (!copy_loop_scratch(source, sub_lib, scratch, scratch_top, scratch_graphs) || !graph_util::materialize_occurrences_all(scratch_graphs, "pass.lec")) {
     return false;
   }
   fit_sub_port_widths(scratch_graphs, scratch_top.get());
@@ -12717,8 +12355,8 @@ bool collapse_names_def(hhds::Graph* root, std::string_view full_name, const Lec
   if (root == nullptr) {
     return false;
   }
-  const std::string entity       = def_entity(full_name);
-  int               entity_count = 0;
+  const std::string entity = def_entity(full_name);
+  int entity_count = 0;
   for (const auto& graph : root->definitions().graphs()) {
     if (def_entity(graph->get_name()) == entity) {
       ++entity_count;
@@ -12735,10 +12373,9 @@ bool collapse_names_def(hhds::Graph* root, std::string_view full_name, const Lec
 // Only unresolved hierarchy belongs to the current obligation. A discharged
 // child is a sequence box; expanding loops inside its implementation repeats a
 // proof already completed below us (and can exceed the expansion limit).
-std::vector<std::shared_ptr<hhds::Graph>> unresolved_loop_graphs(const std::shared_ptr<hhds::Graph>& root,
-                                                                 const Lec_options&                  opts) {
+std::vector<std::shared_ptr<hhds::Graph>> unresolved_loop_graphs(const std::shared_ptr<hhds::Graph>& root, const Lec_options& opts) {
   std::vector<std::shared_ptr<hhds::Graph>> graphs;
-  absl::flat_hash_set<hhds::Gid>            seen;
+  absl::flat_hash_set<hhds::Gid> seen;
   std::vector<std::shared_ptr<hhds::Graph>> work{root};
   while (!work.empty()) {
     auto graph = std::move(work.back());
@@ -12762,23 +12399,23 @@ std::vector<std::shared_ptr<hhds::Graph>> unresolved_loop_graphs(const std::shar
 
 struct Loop_port_contract {
   std::string name;
-  uint32_t    bits                                        = 0;
-  bool        unsign                                      = false;
-  bool        operator==(const Loop_port_contract&) const = default;
+  uint32_t bits = 0;
+  bool unsign = false;
+  bool operator==(const Loop_port_contract&) const = default;
 };
 
 struct Loop_contract {
-  int64_t                                                        first = 0;
-  int64_t                                                        step  = 0;
-  uint64_t                                                       count = 0;
-  std::optional<Loop_port_contract>                              index;
-  std::optional<Loop_port_contract>                              activation;
-  std::optional<Loop_port_contract>                              next_active;
-  std::vector<Loop_port_contract>                                inputs;
-  std::vector<Loop_port_contract>                                outputs;
+  int64_t first = 0;
+  int64_t step = 0;
+  uint64_t count = 0;
+  std::optional<Loop_port_contract> index;
+  std::optional<Loop_port_contract> activation;
+  std::optional<Loop_port_contract> next_active;
+  std::vector<Loop_port_contract> inputs;
+  std::vector<Loop_port_contract> outputs;
   std::vector<std::pair<Loop_port_contract, Loop_port_contract>> carries;
-  bool                                                           valid                                  = false;
-  bool                                                           operator==(const Loop_contract&) const = default;
+  bool valid = false;
+  bool operator==(const Loop_contract&) const = default;
 };
 
 std::optional<Loop_port_contract> loop_port(const hhds::GraphIO& io, hhds::Port_id pid, bool input) {
@@ -12793,8 +12430,8 @@ std::optional<Loop_port_contract> loop_port(const hhds::GraphIO& io, hhds::Port_
 
 Loop_contract loop_contract(const hhds::Node_class& node) {
   Loop_contract out;
-  const auto    loop = node.subnode_loop();
-  const auto    io   = node.get_subnode_io();
+  const auto loop = node.subnode_loop();
+  const auto io = node.get_subnode_io();
   if (!loop || !io) {
     return out;
   }
@@ -12804,7 +12441,7 @@ Loop_contract loop_contract(const hhds::Node_class& node) {
     return out;
   }
   out.first = loop->first;
-  out.step  = loop->step;
+  out.step = loop->step;
   out.count = loop->count;
   for (const auto& decl : io->get_input_pin_decls()) {
     out.inputs.push_back(Loop_port_contract{std::string(decl.name), static_cast<uint32_t>(decl.bits), decl.unsign});
@@ -12813,9 +12450,7 @@ Loop_contract loop_contract(const hhds::Node_class& node) {
     out.outputs.push_back(Loop_port_contract{std::string(decl.name), static_cast<uint32_t>(decl.bits), decl.unsign});
   }
   auto sort_ports = [](auto& ports) {
-    std::sort(ports.begin(), ports.end(), [](const auto& a, const auto& b) {
-      return std::tie(a.name, a.bits, a.unsign) < std::tie(b.name, b.bits, b.unsign);
-    });
+    std::sort(ports.begin(), ports.end(), [](const auto& a, const auto& b) { return std::tie(a.name, a.bits, a.unsign) < std::tie(b.name, b.bits, b.unsign); });
   };
   sort_ports(out.inputs);
   sort_ports(out.outputs);
@@ -12838,7 +12473,7 @@ Loop_contract loop_contract(const hhds::Node_class& node) {
     }
   }
   for (const auto& carry : node.subnode_group().carries()) {
-    auto input  = loop_port(*io, carry.input_port(), true);
+    auto input = loop_port(*io, carry.input_port(), true);
     auto output = loop_port(*io, carry.output_port(), false);
     if (!input || !output) {
       return out;
@@ -12876,21 +12511,21 @@ Loop_contract loop_contract(const hhds::Node_class& node) {
 // occurrence-materialization fallback below.
 bool summarize_certified_loop(const hhds::Node_class& old) {
   auto* graph = old.get_graph();
-  auto  io    = old.get_subnode_io();
+  auto io = old.get_subnode_io();
   if (graph == nullptr || !io) {
     return false;
   }
 
   struct Input_edge {
-    hhds::Port_id   pid;
+    hhds::Port_id pid;
     hhds::Pin_class driver;
   };
   struct Output_edge {
-    hhds::Port_id   pid;
+    hhds::Port_id pid;
     hhds::Pin_class old_driver;
     hhds::Pin_class sink;
   };
-  std::vector<Input_edge>  inputs;
+  std::vector<Input_edge> inputs;
   std::vector<Output_edge> outputs;
   // `old` is a COMPACT LOOP node, so its carry-in sink is the one pin in the
   // design that legitimately carries TWO drivers -- the seed, and a self edge
@@ -12949,7 +12584,7 @@ bool summarize_certified_loop(const hhds::Node_class& old) {
     drivers.emplace(static_cast<uint32_t>(decl.port_id), driver);
   }
   for (const auto& output : outputs) {
-    const uint32_t pid  = static_cast<uint32_t>(output.pid);
+    const uint32_t pid = static_cast<uint32_t>(output.pid);
     auto [it, inserted] = drivers.try_emplace(pid);
     if (inserted) {
       it->second = summary.create_driver_pin(output.pid);
@@ -12973,10 +12608,10 @@ bool summarize_certified_loop(const hhds::Node_class& old) {
 
 struct Loop_candidate {
   hhds::Node_class node;
-  Loop_contract    contract;
-  std::string      callee;
-  std::string      instance;
-  bool             used = false;
+  Loop_contract contract;
+  std::string callee;
+  std::string instance;
+  bool used = false;
 };
 
 std::vector<Loop_candidate> direct_loop_candidates(hhds::Graph* graph) {
@@ -12989,18 +12624,14 @@ std::vector<Loop_candidate> direct_loop_candidates(hhds::Graph* graph) {
       continue;
     }
     const auto io = node.get_subnode_io();
-    out.push_back(Loop_candidate{node,
-                                 loop_contract(node),
-                                 io ? def_entity(io->get_name()) : std::string{},
-                                 graph_util::default_instance_name(node),
-                                 false});
+    out.push_back(Loop_candidate{node, loop_contract(node), io ? def_entity(io->get_name()) : std::string{}, graph_util::default_instance_name(node), false});
   }
   return out;
 }
 
 std::vector<std::string> summarize_loop_pairs(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts) {
-  auto                     refs  = direct_loop_candidates(ref);
-  auto                     impls = direct_loop_candidates(impl);
+  auto refs = direct_loop_candidates(ref);
+  auto impls = direct_loop_candidates(impl);
   std::vector<std::string> summarized;
   for (auto& r : refs) {
     if (!r.contract.valid) {
@@ -13027,7 +12658,7 @@ std::vector<std::string> summarize_loop_pairs(hhds::Graph* ref, hhds::Graph* imp
     if (!choice) {
       continue;
     }
-    auto&      m   = impls[*choice];
+    auto& m = impls[*choice];
     const auto rio = r.node.get_subnode_io();
     const auto mio = m.node.get_subnode_io();
     if (!rio || !mio || !collapse_names_def(ref, rio->get_name(), opts) || !collapse_names_def(impl, mio->get_name(), opts)) {
@@ -13041,10 +12672,7 @@ std::vector<std::string> summarize_loop_pairs(hhds::Graph* ref, hhds::Graph* imp
     summarized.push_back(
         std::format("instance={} body={} P0=descriptor-exact P1=boundary-sequence P2=initial-state P3={}-body-theorem "
                     "P4/P5=ordinal-recurrence count={}",
-                    r.instance,
-                    r.callee,
-                    r.contract.activation ? "activation-guarded" : "unconditional",
-                    r.contract.count));
+                    r.instance, r.callee, r.contract.activation ? "activation-guarded" : "unconditional", r.contract.count));
   }
   return summarized;
 }
@@ -13085,67 +12713,65 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
       return true;
     };
     std::map<std::string, std::set<bool>> polarities;
-    const auto                            fold = [&](hhds::Graph*                               side,
-                          hhds::GraphLibrary&                        library,
-                          std::shared_ptr<hhds::Graph>&              top,
-                          std::vector<std::shared_ptr<hhds::Graph>>& definitions) {
-      const auto candidates = gu::reset_replica_sources(*side);
-      if (candidates.empty()) {
-        return false;
-      }
-      if (!reset_ports(ref, polarities) || !reset_ports(impl, polarities)) {
-        return false;
-      }
-      for (const auto& [copy, source] : candidates) {
-        const auto rst  = gu::get_driver_of_sink_name(source, "reset_pin");
-        const auto name = std::string(gu::pin_name_of(rst));
-        if (polarities[name].size() != 1 || ref->get_input_pin(name).is_invalid() || impl->get_input_pin(name).is_invalid()) {
-          return false;
-        }
-      }
-      if (!copy_loop_scratch(side, sub_lib, library, top, definitions)) {
-        return false;
-      }
-      const auto                    aliases = gu::reset_replica_sources(*top);
-      std::vector<hhds::Node_class> copies;
-      for (auto n : top->body().nodes()) {
-        if (aliases.contains(n.get_debug_nid())) {
-          copies.push_back(n);
-        }
-      }
-      for (auto n : copies) {
-        auto out = n.get_driver_pin(0), same = aliases.at(n.get_debug_nid()).get_driver_pin(0);
-        auto edges = gu::Edge_vec(out.out_edges().begin(), out.out_edges().end());
-        for (auto e : edges) {
-          e.sink.del_sink(out);
-          e.sink.connect_driver(same);
-        }
-        n.del_node();
-      }
-      return !copies.empty();
-    };
-    hhds::GraphLibrary                        left, right;
-    std::shared_ptr<hhds::Graph>              a, b;
+    const auto fold
+        = [&](hhds::Graph* side, hhds::GraphLibrary& library, std::shared_ptr<hhds::Graph>& top, std::vector<std::shared_ptr<hhds::Graph>>& definitions) {
+            const auto candidates = gu::reset_replica_sources(*side);
+            if (candidates.empty()) {
+              return false;
+            }
+            if (!reset_ports(ref, polarities) || !reset_ports(impl, polarities)) {
+              return false;
+            }
+            for (const auto& [copy, source] : candidates) {
+              const auto rst = gu::get_driver_of_sink_name(source, "reset_pin");
+              const auto name = std::string(gu::pin_name_of(rst));
+              if (polarities[name].size() != 1 || ref->get_input_pin(name).is_invalid() || impl->get_input_pin(name).is_invalid()) {
+                return false;
+              }
+            }
+            if (!copy_loop_scratch(side, sub_lib, library, top, definitions)) {
+              return false;
+            }
+            const auto aliases = gu::reset_replica_sources(*top);
+            std::vector<hhds::Node_class> copies;
+            for (auto n : top->body().nodes()) {
+              if (aliases.contains(n.get_debug_nid())) {
+                copies.push_back(n);
+              }
+            }
+            for (auto n : copies) {
+              auto out = n.get_driver_pin(0), same = aliases.at(n.get_debug_nid()).get_driver_pin(0);
+              auto edges = gu::Edge_vec(out.out_edges().begin(), out.out_edges().end());
+              for (auto e : edges) {
+                e.sink.del_sink(out);
+                e.sink.connect_driver(same);
+              }
+              n.del_node();
+            }
+            return !copies.empty();
+          };
+    hhds::GraphLibrary left, right;
+    std::shared_ptr<hhds::Graph> a, b;
     std::vector<std::shared_ptr<hhds::Graph>> left_defs, right_defs;
-    const bool                                folded_a = fold(ref, left, a, left_defs), folded_b = fold(impl, right, b, right_defs);
+    const bool folded_a = fold(ref, left, a, left_defs), folded_b = fold(impl, right, b, right_defs);
     if (folded_a || folded_b) {
       return prove_equal_unchecked(folded_a ? a.get() : ref, folded_b ? b.get() : impl, opts, sub_lib);
     }
   }
   const auto& selected_profile = solver_profile(opts.profile);
   if (selected_profile.needs_models_off && opts.witness) {
-    auto nonmodel    = opts;
+    auto nonmodel = opts;
     nonmodel.witness = false;
-    auto first       = prove_equal(ref, impl, nonmodel, sub_lib);
+    auto first = prove_equal(ref, impl, nonmodel, sub_lib);
     if (first.verdict != Verdict::Refuted) {
       return first;
     }
-    auto model          = opts;
-    model.profile       = "witness";
-    auto confirmed      = prove_equal(ref, impl, model, sub_lib);
-    confirmed.cvc5     += first.cvc5;
+    auto model = opts;
+    model.profile = "witness";
+    auto confirmed = prove_equal(ref, impl, model, sub_lib);
+    confirmed.cvc5 += first.cvc5;
     confirmed.solve_work += first.solve_work;
-    confirmed.detail    = "non-model SAT confirmed with witness profile: " + confirmed.detail;
+    confirmed.detail = "non-model SAT confirmed with witness profile: " + confirmed.detail;
     return confirmed;
   }
 
@@ -13153,20 +12779,20 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
   // before anything below inlines the boundary away. Only a side that has one
   // pays for the private copy; every other design skips this after one scan.
   if (!opts._ports_fitted) {
-    const bool fit_ref  = has_unfit_sub_port(ref);
+    const bool fit_ref = has_unfit_sub_port(ref);
     const bool fit_impl = has_unfit_sub_port(impl);
     if (fit_ref || fit_impl) {
-      hhds::GraphLibrary                        ref_scratch;
-      hhds::GraphLibrary                        impl_scratch;
-      std::shared_ptr<hhds::Graph>              ref_top;
-      std::shared_ptr<hhds::Graph>              impl_top;
+      hhds::GraphLibrary ref_scratch;
+      hhds::GraphLibrary impl_scratch;
+      std::shared_ptr<hhds::Graph> ref_top;
+      std::shared_ptr<hhds::Graph> impl_top;
       std::vector<std::shared_ptr<hhds::Graph>> ref_graphs;
       std::vector<std::shared_ptr<hhds::Graph>> impl_graphs;
       if ((fit_ref && !copy_loop_scratch(ref, sub_lib, ref_scratch, ref_top, ref_graphs))
           || (fit_impl && !copy_loop_scratch(impl, sub_lib, impl_scratch, impl_top, impl_graphs))) {
         Query_result failure;
         failure.unsupported = true;
-        failure.detail      = "could not copy a design with an unfit Sub port into private LEC scratch state";
+        failure.detail = "could not copy a design with an unfit Sub port into private LEC scratch state";
         return failure;
       }
       if (fit_ref) {
@@ -13175,7 +12801,7 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
       if (fit_impl) {
         fit_sub_port_widths(impl_graphs, impl_top.get());
       }
-      Lec_options prepared   = opts;
+      Lec_options prepared = opts;
       prepared._ports_fitted = true;
       return prove_equal(fit_ref ? ref_top.get() : ref, fit_impl ? impl_top.get() : impl, prepared, sub_lib);
     }
@@ -13187,21 +12813,20 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
   // in this same private scratch. This also handles activation exactly (the
   // native connectivity view is dependency-only for inactive carry bypasses).
   if (!opts._loop_prepared && (has_native_loops(ref, sub_lib) || has_native_loops(impl, sub_lib))) {
-    hhds::GraphLibrary                        ref_scratch;
-    hhds::GraphLibrary                        impl_scratch;
-    std::shared_ptr<hhds::Graph>              ref_top;
-    std::shared_ptr<hhds::Graph>              impl_top;
+    hhds::GraphLibrary ref_scratch;
+    hhds::GraphLibrary impl_scratch;
+    std::shared_ptr<hhds::Graph> ref_top;
+    std::shared_ptr<hhds::Graph> impl_top;
     std::vector<std::shared_ptr<hhds::Graph>> ref_graphs;
     std::vector<std::shared_ptr<hhds::Graph>> impl_graphs;
-    if (!copy_loop_scratch(ref, sub_lib, ref_scratch, ref_top, ref_graphs)
-        || !copy_loop_scratch(impl, sub_lib, impl_scratch, impl_top, impl_graphs)) {
+    if (!copy_loop_scratch(ref, sub_lib, ref_scratch, ref_top, ref_graphs) || !copy_loop_scratch(impl, sub_lib, impl_scratch, impl_top, impl_graphs)) {
       Query_result failure;
       failure.unsupported = true;
-      failure.detail      = "could not copy compact-loop definitions into private LEC scratch state";
+      failure.detail = "could not copy compact-loop definitions into private LEC scratch state";
       return failure;
     }
-    ref_graphs        = unresolved_loop_graphs(ref_top, opts);
-    impl_graphs       = unresolved_loop_graphs(impl_top, opts);
+    ref_graphs = unresolved_loop_graphs(ref_top, opts);
+    impl_graphs = unresolved_loop_graphs(impl_top, opts);
     auto certificates = summarize_loop_pairs(ref_top.get(), impl_top.get(), opts);
     // A failed parent theorem does not discard discharged grandchildren. Find
     // the corresponding unresolved definitions and retain their local loop
@@ -13227,56 +12852,51 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
         certificates.insert(certificates.end(), nested.begin(), nested.end());
       }
     }
-    if (!graph_util::materialize_occurrences_all(ref_graphs, "pass.lec")
-        || !graph_util::materialize_occurrences_all(impl_graphs, "pass.lec")) {
+    if (!graph_util::materialize_occurrences_all(ref_graphs, "pass.lec") || !graph_util::materialize_occurrences_all(impl_graphs, "pass.lec")) {
       Query_result failure;
       failure.unsupported = true;
-      failure.detail      = "could not realize uncertified compact-loop occurrences in private LEC scratch state";
+      failure.detail = "could not realize uncertified compact-loop occurrences in private LEC scratch state";
       return failure;
     }
     fit_sub_port_widths(ref_graphs, ref_top.get());
     fit_sub_port_widths(impl_graphs, impl_top.get());
-    Lec_options prepared    = opts;
+    Lec_options prepared = opts;
     prepared._loop_prepared = true;
-    Cvc5_stats   acc;
-    Query_result res       = prove_equal_impl(ref_top.get(), impl_top.get(), prepared, sub_lib, opts.stats ? &acc : nullptr);
-    res.cvc5              += acc;
-    res.loop_certificates  = std::move(certificates);
+    Cvc5_stats acc;
+    Query_result res = prove_equal_impl(ref_top.get(), impl_top.get(), prepared, sub_lib, opts.stats ? &acc : nullptr);
+    res.cvc5 += acc;
+    res.loop_certificates = std::move(certificates);
     if (!res.loop_certificates.empty()) {
-      res.detail += std::format("; loop certificate: {} matched compact recurrence(s) summarized without ordinal expansion",
-                                res.loop_certificates.size());
+      res.detail += std::format("; loop certificate: {} matched compact recurrence(s) summarized without ordinal expansion", res.loop_certificates.size());
     }
     return res;
   }
 
-  Cvc5_stats   acc;
-  Query_result res  = prove_equal_impl(ref, impl, opts, sub_lib, opts.stats ? &acc : nullptr);
+  Cvc5_stats acc;
+  Query_result res = prove_equal_impl(ref, impl, opts, sub_lib, opts.stats ? &acc : nullptr);
   // MERGE, never assign. Under engine=auto `res` already carries the forked
   // CHILD's deserialized stats while THIS process constructed no Solver at all,
   // so `res.cvc5 = acc` would erase the entire run's numbers.
-  res.cvc5         += acc;
+  res.cvc5 += acc;
   return res;
 }
 
-Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
-                         const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
   try {
     // The lease is inside the try: the job manager's shared lease table can
     // throw std::bad_alloc too (its first use maps it).
     // A nested process (a racer, an isolated worker) already runs on its
     // blocked parent's capacity (Job_manager::nested), even when time slicing
     // gave it the race's inherited token instead of a lease.
-    auto&            manager = livehd::Job_manager::global();
+    auto& manager = livehd::Job_manager::global();
     livehd::Job_slot slot;
     if (!manager.owns_slot() && !manager.nested()) {
-      slot = manager.acquire(livehd::Job_class::formal_arm,
-                             solver_job_units(ref, impl, opts.engine == "ind" ? 1 : opts.bound, &opts, sub_lib),
-                             0);
+      slot = manager.acquire(livehd::Job_class::formal_arm, solver_job_units(ref, impl, opts.engine == "ind" ? 1 : opts.bound, &opts, sub_lib), 0);
       if (!slot) {
         Query_result result;
-        result.verdict     = Verdict::Undecided;
-        result.engine      = opts.engine;
-        result.detail        = "work_budget exhausted while queued for a query";
+        result.verdict = Verdict::Undecided;
+        result.engine = opts.engine;
+        result.detail = "work_budget exhausted while queued for a query";
         result.budget_killed = true;
         if (is_sampled(opts.effort)) {
           result.sampling.requested = opts.effort;
@@ -13294,16 +12914,16 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
     // (and not a refutation: BMC never qualifies state), re-solve once with full
     // equality and keep the better verdict, so the option only adds proofs.
     const bool qualified = opts.valid_qualified && first.detail.find("valid-qualified state:") != std::string::npos;
-    const bool full      = first.verdict == Verdict::Proven && !first.bounded;
-    const bool   expired   = opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end;
+    const bool full = first.verdict == Verdict::Proven && !first.bounded;
+    const bool expired = opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end;
     // Only a run that finished without an unbounded proof earns it: a timed-out or
     // wall-killed run would spend its whole budget a second time.
-    if (qualified && !full && first.verdict != Verdict::Refuted && !first.unsupported && !first.nothing_compared && !expired
-        && !first.budget_killed && !first.ind_budget_killed && !is_sampled(opts.effort)) {
-      Lec_options strict     = opts;
+    if (qualified && !full && first.verdict != Verdict::Refuted && !first.unsupported && !first.nothing_compared && !expired && !first.budget_killed
+        && !first.ind_budget_killed && !is_sampled(opts.effort)) {
+      Lec_options strict = opts;
       strict.valid_qualified = false;
-      Query_result second    = prove_equal_unchecked(ref, impl, strict, sub_lib);
-      const auto   rank      = [](const Query_result& r) {
+      Query_result second = prove_equal_unchecked(ref, impl, strict, sub_lib);
+      const auto rank = [](const Query_result& r) {
         if (r.verdict == Verdict::Refuted) {
           return 3;
         }
@@ -13327,18 +12947,18 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
     // The encoder or a solver outgrew the memory backstop: TIMEOUT-memory.
     Query_result result;
     result.verdict = Verdict::Undecided;
-    result.engine  = opts.engine;
-    result.detail  = out_of_memory_detail("the " + opts.engine + " engine", e.what());
+    result.engine = opts.engine;
+    result.detail = out_of_memory_detail("the " + opts.engine + " engine", e.what());
     if (is_sampled(opts.effort)) {
       result.sampling.requested = opts.effort;
     }
     return result;
   } catch (const Solver_deadline& error) {
     Query_result result;
-    result.verdict     = Verdict::Undecided;
-    result.engine      = opts.engine;
+    result.verdict = Verdict::Undecided;
+    result.engine = opts.engine;
     result.budget_killed = true;
-    result.detail      = error.what();
+    result.detail = error.what();
     if (is_sampled(opts.effort)) {
       result.sampling.requested = opts.effort;
     }
@@ -13357,30 +12977,29 @@ namespace {
 // retrying: the wall backstop below. Every other `died` cause (OOM, crash) is
 // worth splitting the ladder over; a query that ran out of TIME only runs out
 // again, twice, in two fresh workers.
-Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
-                                   const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, bool& died, std::string& why,
-                                   bool& worker_killed) {
-  died        = false;
+Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
+                                   bool& died, std::string& why, bool& worker_killed) {
+  died = false;
   worker_killed = false;
   why.clear();
-  const auto                 t0      = livehd::work_clock::now();
-  auto&                      manager = livehd::Job_manager::global();
+  const auto t0 = livehd::work_clock::now();
+  auto& manager = livehd::Job_manager::global();
   livehd::Job_manager::Yield parent_slot(manager);
-  const auto                 deadline     = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end
-                                            : opts.work_budget > 0 ? t0 + std::chrono::seconds(opts.work_budget)
-                                                                   : livehd::work_clock::time_point{};
+  const auto deadline = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end
+                        : opts.work_budget > 0                             ? t0 + std::chrono::seconds(opts.work_budget)
+                                                                           : livehd::work_clock::time_point{};
   // The worker replaces its caller, which waits for it. In a nested process
   // that caller already runs on its own parent's capacity, so the worker takes
   // a free slot when there is one and otherwise inherits that capacity
   // (Job_manager::nested); only a top-level caller queues for admission.
   const uint64_t worker_units = solver_job_units(ref, impl, opts.bound, &opts, sub_lib);
-  auto                       lease = manager.nested() ? manager.try_acquire(livehd::Job_class::formal_arm, worker_units, 0, false)
-                                                      : manager.acquire(livehd::Job_class::formal_arm, worker_units, 0);
+  auto lease = manager.nested() ? manager.try_acquire(livehd::Job_class::formal_arm, worker_units, 0, false)
+                                : manager.acquire(livehd::Job_class::formal_arm, worker_units, 0);
   if (!lease && !manager.nested()) {  // admission refused outright (never a wait that times out)
     Query_result out;
-    out.verdict    = Verdict::Undecided;
-    out.detail       = "work_budget exhausted: no worker admitted";
-    out.engine     = opts.engine;
+    out.verdict = Verdict::Undecided;
+    out.detail = "work_budget exhausted: no worker admitted";
+    out.engine = opts.engine;
     out.elapsed_work = now_ms(t0);
     if (is_sampled(opts.effort)) {
       out.sampling.requested = opts.effort;
@@ -13388,10 +13007,10 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
     worker_killed = true;
     return out;
   }
-  int        p[2];
+  int p[2];
   if (::pipe(p) != 0) {
     Lec_options fallback = opts;
-    fallback.partitions  = 1;
+    fallback.partitions = 1;
     return safe_prove_equal(ref, impl, fallback, sub_lib);
   }
   const pid_t parent = ::getpid();
@@ -13400,7 +13019,7 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
     ::close(p[0]);
     ::close(p[1]);
     Lec_options fallback = opts;
-    fallback.partitions  = 1;
+    fallback.partitions = 1;
     return safe_prove_equal(ref, impl, fallback, sub_lib);
   }
   if (c == 0) {
@@ -13410,15 +13029,15 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
     // Nothing may unwind out of the child (it would run the caller's code as a
     // second process): an escape exits with a code child_death_cause decodes.
     try {
-      Lec_options worker      = opts;
+      Lec_options worker = opts;
       worker._isolated_worker = true;
-      worker._work_end         = deadline;
-      worker.partitions       = 1;
-      const int64_t work0      = livehd::work_clock::units();
+      worker._work_end = deadline;
+      worker.partitions = 1;
+      const int64_t work0 = livehd::work_clock::units();
       race_detail::maybe_test_stall(opts.engine == "bmc" ? 1 : 0);  // counted as the worker's work
-      Query_result  r          = safe_prove_equal(ref, impl, worker, sub_lib);
-      std::string   body       = serialize_result(r);
-      const int64_t spent      = livehd::work_clock::units() - work0;  // charged to the parent below
+      Query_result r = safe_prove_equal(ref, impl, worker, sub_lib);
+      std::string body = serialize_result(r);
+      const int64_t spent = livehd::work_clock::units() - work0;  // charged to the parent below
       body.append(reinterpret_cast<const char*>(&spent), sizeof spent);
       std::string blob = frame_blob(body);
       if (file_utils::write_all(p[1], blob)) {
@@ -13441,9 +13060,9 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   // the process watchdog (formal.watchdog_s), which FAILS the run. The kill path
   // below is kept only for hard_ms > 0, which nothing sets any more.
   const long long hard_ms = 0;
-  bool        killed = false;
+  bool killed = false;
   std::string blob;
-  char        buf[8192];
+  char buf[8192];
   while (true) {
     // `!killed` is load-bearing, not a tidiness guard: the deadline stays expired
     // forever after it fires, so re-entering this branch would kill() in a spin
@@ -13460,7 +13079,7 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
         continue;
       }
       struct pollfd pfd{p[0], POLLIN, 0};
-      const int     pr = ::poll(&pfd, 1, static_cast<int>(std::min<long long>(left, 1000)));
+      const int pr = ::poll(&pfd, 1, static_cast<int>(std::min<long long>(left, 1000)));
       if (pr == 0) {
         continue;  // nothing yet; re-check the deadline
       }
@@ -13489,9 +13108,9 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   lease.complete(static_cast<uint64_t>(usage.ru_maxrss) * 1024);
 #endif
   manager.reap_tree(c);
-  Query_result     out;
+  Query_result out;
   std::string_view payload;
-  int64_t          worker_spent = 0;
+  int64_t worker_spent = 0;
   if (unframe_blob(blob, payload) && payload.size() >= sizeof worker_spent) {
     std::memcpy(&worker_spent, payload.data() + payload.size() - sizeof worker_spent, sizeof worker_spent);
     payload.remove_suffix(sizeof worker_spent);
@@ -13508,13 +13127,10 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
       // cannot report itself, so a vague "worker died" here would read as a
       // host problem and send the reader hunting for memory.
       if (is_sampled(opts.effort)) {
-        why = std::format("work_budget exhausted (formal.work_budget={} units) while sampling (wall-clock limit)",
-                          opts.work_budget);
+        why = std::format("work_budget exhausted (formal.work_budget={} units) while sampling (wall-clock limit)", opts.work_budget);
       } else {
-        why = std::format(
-            "work_budget exhausted (formal.work_budget={} units) (shared wall deadline, {:.3f}s remaining at dispatch)",
-            opts.work_budget,
-            static_cast<double>(hard_ms) / 1000.0);
+        why = std::format("work_budget exhausted (formal.work_budget={} units) (shared wall deadline, {:.3f}s remaining at dispatch)", opts.work_budget,
+                          static_cast<double>(hard_ms) / 1000.0);
       }
     } else {
       // A lone worker inherits the whole memory budget (one sibling). An
@@ -13526,13 +13142,13 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
     if (!blob.empty()) {
       why += " after " + std::to_string(blob.size()) + " partial byte(s)";
     }
-    out            = Query_result{};
-    out.verdict    = Verdict::Undecided;
-    out.engine     = "isolated-worker";
+    out = Query_result{};
+    out.verdict = Verdict::Undecided;
+    out.engine = "isolated-worker";
     if (is_sampled(opts.effort)) {
       out.sampling.requested = opts.effort;
     }
-    out.detail     = "isolated proof worker died: " + why;
+    out.detail = "isolated proof worker died: " + why;
     out.elapsed_work = now_ms(t0);
     return out;
   }
@@ -13546,50 +13162,44 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
 
 static Query_result run_sampled_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& original,
                                           const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
-  auto       opts  = original;
+  auto opts = original;
   const auto start = livehd::work_clock::now();
   if (opts._work_end == livehd::work_clock::time_point{} && opts.work_budget > 0) {
     opts._work_end = start + std::chrono::seconds(opts.work_budget);
   }
   const auto arms = parse_portfolio(opts.portfolio);
-  auto       run  = [&](int i) {
-    auto one          = opts;
-    one.engine        = "bmc";
-    one.profile       = arms[i].profile;
-    one.portfolio     = "auto";
-    one.partitions    = 1;
-    one.split         = "none";
-    const auto t0       = livehd::work_clock::now();
-    auto       result = safe_prove_equal(ref, impl, one, sub_lib);
+  auto run = [&](int i) {
+    auto one = opts;
+    one.engine = "bmc";
+    one.profile = arms[i].profile;
+    one.portfolio = "auto";
+    one.partitions = 1;
+    one.split = "none";
+    const auto t0 = livehd::work_clock::now();
+    auto result = safe_prove_equal(ref, impl, one, sub_lib);
     result.elapsed_work = now_ms(t0);
     return result;
   };
   auto race = fork_race<Query_result>(
-      static_cast<int>(arms.size()),
-      run,
-      serialize_result,
-      deserialize_result,
+      static_cast<int>(arms.size()), run, serialize_result, deserialize_result,
       [&](int, const Query_result& r) {
-        return r.verdict == Verdict::Refuted || r.verdict == Verdict::Proven
-               || (r.tested && r.sampling.vectors >= effort_vectors(opts.effort));
+        return r.verdict == Verdict::Refuted || r.verdict == Verdict::Proven || (r.tested && r.sampling.vectors >= effort_vectors(opts.effort));
       },
-      race_deadline_ms(opts),
-      0,
-      solver_job_units(ref, impl, opts.bound, &opts, sub_lib));
+      race_deadline_ms(opts), 0, solver_job_units(ref, impl, opts.bound, &opts, sub_lib));
   if (!race.forked) {
     return run(0);
   }
   Query_result best;
-  best.verdict            = Verdict::Undecided;
+  best.verdict = Verdict::Undecided;
   best.sampling.requested = opts.effort;
-  best.detail             = "work_budget exhausted (sampled portfolio allowance)";
+  best.detail = "work_budget exhausted (sampled portfolio allowance)";
   if (race.winner >= 0) {
     best = race.results[race.winner];
   } else {
     bool adopted = false;
     for (const auto& r : race.results) {
       if (r.sampling.vectors > best.sampling.vectors || r.unsupported || r.nothing_compared) {
-        best    = r;
+        best = r;
         adopted = true;
       }
     }
@@ -13603,19 +13213,14 @@ static Query_result run_sampled_portfolio(hhds::Graph* ref, hhds::Graph* impl, c
   }
   // Coverage is from one sampler only. Different profiles racing the same
   // restricted queries must not multiply the reported testing work.
-  best.cvc5     = {};
+  best.cvc5 = {};
   best.solve_work = 0;
   for (size_t i = 0; i < arms.size(); ++i) {
-    const auto& r  = race.results[i];
-    best.cvc5     += r.cvc5;
+    const auto& r = race.results[i];
+    best.cvc5 += r.cvc5;
     best.solve_work += r.solve_work;
-    best.arms.push_back({"bmc",
-                         arms[i].profile,
-                         vname(r),
-                         race.arm_ms[i],
-                         race.winner == static_cast<int>(i),
-                         race.started[i] && !race.done[i],
-                         race.queued[i]});
+    best.arms.push_back(
+        {"bmc", arms[i].profile, vname(r), race.arm_ms[i], race.winner == static_cast<int>(i), race.started[i] && !race.done[i], race.queued[i]});
   }
   best.elapsed_work = now_ms(start);
   return best;
@@ -13632,19 +13237,18 @@ static Query_result prove_equal_isolated_unchecked(hhds::Graph* ref, hhds::Graph
     // dispatcher that can start BMC; killing a combined ladder loses both.
     return run_auto_portfolio(ref, impl, opts, sub_lib);
   }
-  bool        died = false;
+  bool died = false;
   std::string why;
-  bool        worker_killed = false;
-  auto        r             = spawn_isolated_worker(ref, impl, opts, sub_lib, died, why, worker_killed);
+  bool worker_killed = false;
+  auto r = spawn_isolated_worker(ref, impl, opts, sub_lib, died, why, worker_killed);
   if (worker_killed) {
-    r.budget_killed     = true;
+    r.budget_killed = true;
     r.ind_budget_killed = opts.engine == "ind";
   }
   return r;
 }
 
-Query_result prove_equal_isolated(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
-                                  const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
+Query_result prove_equal_isolated(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
   // Parent-side allocations (the dispatcher, a fork-failure in-process fallback,
   // the job manager's shared lease table) can exhaust the memory backstop too:
   // that is TIMEOUT-memory, never a crash.
@@ -13653,8 +13257,8 @@ Query_result prove_equal_isolated(hhds::Graph* ref, hhds::Graph* impl, const Lec
   } catch (const std::bad_alloc& e) {
     Query_result r;
     r.verdict = Verdict::Undecided;
-    r.engine  = opts.engine;
-    r.detail  = out_of_memory_detail("the lec dispatcher", e.what());
+    r.engine = opts.engine;
+    r.detail = out_of_memory_detail("the lec dispatcher", e.what());
     return r;
   }
 }
@@ -13680,8 +13284,8 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
   // genuine solver give-up -- exactly what this retry exists for -- and the
   // retry's race trusts an ind Proven at once, so a stuck bmc cannot hold it past
   // the retry's own (min_work-sized) deadline.
-  if (is_sampled(opts.effort) || opts.int_blast != "auto" || first.verdict != Verdict::Undecided || first.unsupported
-      || first.nothing_compared || first.ind_budget_killed) {
+  if (is_sampled(opts.effort) || opts.int_blast != "auto" || first.verdict != Verdict::Undecided || first.unsupported || first.nothing_compared
+      || first.ind_budget_killed) {
     return first;
   }
   // The min_work floor is the retry's WHOLE budget (the user's soft total is
@@ -13689,27 +13293,26 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
   // verdict yet earns one bounded real attempt, never an unbounded one). The
   // measured int-blast wins (reassociated/distributed/commuted multiplies that
   // bit-blasting cannot finish) land in <1s, so the floor is generous.
-  Lec_options o2  = opts;
-  o2.int_blast    = "iand";
+  Lec_options o2 = opts;
+  o2.int_blast = "iand";
   if (solver_profile(o2.profile).pure_bv_only) {
     o2.profile = "internal";  // an eager (pure-BV) profile cannot take an int-blasted query
   }
-  o2.work_budget        = std::max(1, opts.min_work);
-  o2.min_work           = std::max(1, opts.min_work);
+  o2.work_budget = std::max(1, opts.min_work);
+  o2.min_work = std::max(1, opts.min_work);
   o2._bmc_reserved_work = 0;
   Query_result r2 = isolated ? prove_equal_isolated(ref, impl, o2, sub_lib) : prove_equal(ref, impl, o2, sub_lib);
   if (r2.verdict == Verdict::Undecided) {
     // Keep the BV result: its detail names the real bottleneck, and the retry's
     // Unknown adds nothing (int-blast lands in undecidable nonlinear arithmetic
     // on mask/extract/memory-heavy cones, so its give-up is the EXPECTED case).
-    first.detail     += "; int-blast retry (iand, " + std::to_string(o2.work_budget) + "s) also undecided";
-    first.cvc5     += r2.cvc5;  // the retry really ran (lhd.stats)
+    first.detail += "; int-blast retry (iand, " + std::to_string(o2.work_budget) + "s) also undecided";
+    first.cvc5 += r2.cvc5;  // the retry really ran (lhd.stats)
     first.solve_work += r2.solve_work;
     return first;
   }
-  r2.detail
-      = "int-blast retry (BV gave up; re-solved as unbounded integers at " + std::to_string(o2.work_budget) + "s): " + r2.detail;
-  r2.cvc5   += first.cvc5;  // the BV leg's effort was still spent
+  r2.detail = "int-blast retry (BV gave up; re-solved as unbounded integers at " + std::to_string(o2.work_budget) + "s): " + r2.detail;
+  r2.cvc5 += first.cvc5;  // the BV leg's effort was still spent
   r2.solve_work += first.solve_work;
   return r2;
 }
@@ -13755,12 +13358,11 @@ std::optional<int> parse_guard_key(std::string_view name) {
 // this cycle plus the obligation term. This is deliberately downstream of the
 // encoder; any semantic encoding change changes the serialized terms, while the
 // cache-wide formal source salt handles changes that preserve their spelling.
-std::string verify_obligation_key(const std::vector<cvc5::Term>& assertions, const cvc5::Term& bad, const Lec_options& opts,
-                                  const std::string& scope) {
+std::string verify_obligation_key(const std::vector<cvc5::Term>& assertions, const cvc5::Term& bad, const Lec_options& opts, const std::string& scope) {
   namespace hu = livehd::hash_util;
-  uint64_t h0  = hu::kFnv1a64_offset;
-  uint64_t h1  = hu::kFnv1a64_prime ^ 0x9e3779b97f4a7c15ULL;
-  auto     mix = [&](std::string_view s) {
+  uint64_t h0 = hu::kFnv1a64_offset;
+  uint64_t h1 = hu::kFnv1a64_prime ^ 0x9e3779b97f4a7c15ULL;
+  auto mix = [&](std::string_view s) {
     h0 = (hu::fnv1a64(s, h0) ^ 0xffU) * hu::kFnv1a64_prime;  // 0xff = term boundary
     h1 = hu::combine64(h1, hu::fnv1a64(s) ^ s.size());       // independent second lane
   };
@@ -13812,7 +13414,7 @@ std::string verify_obligation_key(const std::vector<cvc5::Term>& assertions, con
 // note; the public prove_properties() wrapper below owns it and merges.
 namespace {
 struct Cached_run {
-  Verify_result            r;
+  Verify_result r;
   std::vector<std::string> hits;    // keys verify_cache_lookup answered true
   std::vector<std::string> stores;  // keys passed to verify_cache_store
 };
@@ -13876,9 +13478,9 @@ namespace {
 //   * else Proven (bounded unless every assert survived induction).
 // An unproven checked assume is unused, not a run-degrader, once an assert exists.
 void aggregate_verify_verdict(Verify_result& v) {
-  v.n_assumes      = 0;
+  v.n_assumes = 0;
   bool any_refuted = false, any_open = false, open_assume = false;
-  int  n_asserts   = 0;
+  int n_asserts = 0;
   for (const auto& pr : v.props) {
     if (pr.kind == "assume") {
       ++v.n_assumes;
@@ -13906,7 +13508,7 @@ void aggregate_verify_verdict(Verify_result& v) {
     v.verdict = Verdict::Undecided;
   } else if (n_asserts == 0) {
     v.nothing_to_check = !v.vacuous && !open_assume;
-    v.verdict          = v.nothing_to_check ? Verdict::Proven : Verdict::Undecided;
+    v.verdict = v.nothing_to_check ? Verdict::Proven : Verdict::Undecided;
   } else if (any_open || v.vacuous) {
     v.verdict = Verdict::Undecided;
   } else {
@@ -13918,10 +13520,9 @@ void aggregate_verify_verdict(Verify_result& v) {
 }
 }  // namespace
 
-static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_options& opts,
-                                           const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
+static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
                                            const std::vector<Monitor>* monitors, Cvc5_stats* acc) {
-  const auto    t0 = livehd::work_clock::now();
+  const auto t0 = livehd::work_clock::now();
   Verify_result res;
   res.detail = "solver=cvc5 (bmc property engine, phase=" + opts.phase + ")";
   if (opts.solver != "cvc5") {
@@ -13947,9 +13548,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // the recursive strategy calls use engine=bmc, so they never re-enter here.
   if (opts.engine == "auto") {
     constexpr int kIndFirstBound = 1;  // minimal k=1 base case
-    auto          run_strategy   = [&](int i) -> Verify_result {
+    auto run_strategy = [&](int i) -> Verify_result {
       Lec_options o = opts;
-      o.engine      = "bmc";
+      o.engine = "bmc";
       if (i == 1 && o.bound > kIndFirstBound) {
         o.bound = kIndFirstBound;  // ind-first: shallow base case
       }
@@ -13990,10 +13591,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     // its own wall-bounded forked worker that ships its cache traffic back so it
     // lands in the caller's store; otherwise race them as forked children (cvc5
     // instances never run concurrently in threads).
-    const bool    cache_active = static_cast<bool>(opts.verify_cache_store) || static_cast<bool>(opts.verify_cache_lookup);
+    const bool cache_active = static_cast<bool>(opts.verify_cache_store) || static_cast<bool>(opts.verify_cache_lookup);
     Verify_result A, B;  // A = bmc-first, B = ind-first
-    int           winner = -1;
-    std::string   death[2];                 // why a strategy's child died without a result ("" = it did not)
+    int winner = -1;
+    std::string death[2];  // why a strategy's child died without a result ("" = it did not)
     // A verify strategy may legitimately overshoot formal.work_budget by one
     // min_work floor PER unsettled obligation (Lec_options::min_work),
     // so its wall deadline scales with the obligation count
@@ -14006,7 +13607,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     // under-counting killed ind-first mid-ladder and threw away its
     // unbounded induction proofs. The deadline bounds ONE strategy: the race
     // runs both under it concurrently, the cache-active path back to back.
-    int           n_units = 0;
+    int n_units = 0;
     if (race_deadline_ms(opts) > 0) {
       auto count_props = [](hhds::Graph* gg) {
         int n = 0;
@@ -14031,7 +13632,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
     }
     const long long verify_deadline = verify_race_deadline_ms(opts, n_units);
-    uint64_t        strategy_units  = solver_job_units(design, design, opts.bound, &opts, sub_lib) / 2;
+    uint64_t strategy_units = solver_job_units(design, design, opts.bound, &opts, sub_lib) / 2;
     if (monitors) {
       for (const auto& monitor : *monitors) {
         if (monitor.graph) {
@@ -14040,25 +13641,18 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
     }
     if (!cache_active) {
-      auto race = fork_race<Verify_result>(2,
-                                           run_strategy,
-                                           serialize_verify,
-                                           deserialize_verify,
-                                           trust,
-                                           verify_deadline,
-                                           0,
-                                           strategy_units);
+      auto race = fork_race<Verify_result>(2, run_strategy, serialize_verify, deserialize_verify, trust, verify_deadline, 0, strategy_units);
       if (!race.forked) {
         // fork unavailable: run bmc-first only (== today's single-strategy ladder).
-        Lec_options o   = opts;
-        o.engine        = "bmc";
+        Lec_options o = opts;
+        o.engine = "bmc";
         Verify_result r = prove_properties(design, o, sub_lib, monitors);
-        r.detail        = "auto verify (sequential, fork unavailable): " + r.detail;
+        r.detail = "auto verify (sequential, fork unavailable): " + r.detail;
         return r;
       }
-      winner   = race.winner;
-      A        = std::move(race.results[0]);
-      B        = std::move(race.results[1]);
+      winner = race.winner;
+      A = std::move(race.results[0]);
+      B = std::move(race.results[1]);
       death[0] = race.death[0];
       death[1] = race.death[1];
     } else {
@@ -14074,12 +13668,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       // result; the parent replays them into the real cache BEFORE forking
       // ind-first, so ind-first still hits bmc-first's proofs. A killed worker
       // ships nothing: its proofs are only cache misses next run, never a verdict.
-      const std::function<bool(int, const Cached_run&)> no_sibling   = [](int, const Cached_run&) { return false; };
-      auto                                              run_cached   = [&](int i) -> Verify_result {
+      const std::function<bool(int, const Cached_run&)> no_sibling = [](int, const Cached_run&) { return false; };
+      auto run_cached = [&](int i) -> Verify_result {
         const std::function<Cached_run(int)> work = [&](int) {
-          Cached_run  c;
+          Cached_run c;
           Lec_options o = opts;
-          o.engine      = "bmc";
+          o.engine = "bmc";
           if (i == 1 && o.bound > kIndFirstBound) {
             o.bound = kIndFirstBound;  // ind-first: shallow base case (== run_strategy)
           }
@@ -14103,15 +13697,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         };
         // racer_id_base = i: the stall test hook names bmc-first 0 / ind-first 1,
         // exactly as on the two-racer path.
-        auto race
-            = fork_race<Cached_run>(1,
-                                    work,
-                                    ser_cached,
-                                    deser_cached,
-                                    no_sibling,
-                                    opts._work_end != livehd::work_clock::time_point{} ? race_deadline_ms(opts) : verify_deadline,
-                                    i,
-                                    strategy_units);
+        auto race = fork_race<Cached_run>(1, work, ser_cached, deser_cached, no_sibling,
+                                          opts._work_end != livehd::work_clock::time_point{} ? race_deadline_ms(opts) : verify_deadline, i, strategy_units);
         if (!race.forked) {
           return run_strategy(i);  // fork unavailable: in-process (no wall bound), as before
         }
@@ -14134,9 +13721,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       // replays its cache hits and stores; a cancelled or killed one ships
       // nothing, so its proofs are only misses next run, never a verdict.
       const std::function<Cached_run(int)> work2 = [&](int i) {
-        Cached_run  c;
+        Cached_run c;
         Lec_options o = opts;
-        o.engine      = "bmc";
+        o.engine = "bmc";
         if (i == 1 && o.bound > kIndFirstBound) {
           o.bound = kIndFirstBound;
         }
@@ -14173,9 +13760,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             }
           }
         }
-        winner   = race2.winner;
-        A        = std::move(race2.results[0].r);
-        B        = std::move(race2.results[1].r);
+        winner = race2.winner;
+        A = std::move(race2.results[0].r);
+        B = std::move(race2.results[1].r);
         death[0] = race2.death[0];  // why a strategy died (out of memory is TIMEOUT-memory, never a crash)
         death[1] = race2.death[1];
       } else {
@@ -14193,13 +13780,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     if (winner >= 0) {
       // Sum BEFORE the move: the loser's strategy really ran (or was cancelled
       // mid-solve) and its cvc5 effort is part of this run's cost.
-      Cvc5_stats both  = A.cvc5;
-      both            += B.cvc5;
-      Verify_result r  = (winner == 0) ? std::move(A) : std::move(B);
+      Cvc5_stats both = A.cvc5;
+      both += B.cvc5;
+      Verify_result r = (winner == 0) ? std::move(A) : std::move(B);
       r.detail = "auto verify: " + std::string(winner == 0 ? "bmc-first" : "ind-first") + " settled every obligation definitively"
                  + " (cancelled the other strategy)" + "; " + r.detail;
       r.elapsed_work = now_ms(t0);
-      r.cvc5       = both;  // assign: the winner's own stats are already inside `both`
+      r.cvc5 = both;  // assign: the winner's own stats are already inside `both`
       return r;
     }
     // A crashed child surfaces as the DEFAULT Verify_result (empty detail AND no
@@ -14209,10 +13796,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     const bool a_ran = !A.detail.empty() || !A.props.empty();
     const bool b_ran = !B.detail.empty() || !B.props.empty();
     if (!a_ran && !b_ran) {
-      res.verdict    = Verdict::Undecided;
-      res.detail     = "auto verify: both strategies died without a result (bmc-first: "
-                   + (death[0].empty() ? std::string{"engine crash, no exit status"} : death[0]) + "; ind-first: "
-                   + (death[1].empty() ? std::string{"engine crash, no exit status"} : death[1]) + ")";
+      res.verdict = Verdict::Undecided;
+      res.detail
+          = "auto verify: both strategies died without a result (bmc-first: " + (death[0].empty() ? std::string{"engine crash, no exit status"} : death[0])
+            + "; ind-first: " + (death[1].empty() ? std::string{"engine crash, no exit status"} : death[1]) + ")";
       res.elapsed_work = now_ms(t0);
       // Nothing to merge: neither child produced a blob, so both A.cvc5 and
       // B.cvc5 are the default-constructed empty struct.
@@ -14229,8 +13816,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       // disagree on the obligation count (an encode/monitor error hit one at a
       // different point): fall back to the more complete single run rather than
       // misalign obligations by index.
-      const bool    a_wins  = !b_ran || (a_ran && A.props.size() >= B.props.size());
-      Verify_result r       = a_wins ? A : B;
+      const bool a_wins = !b_ran || (a_ran && A.props.size() >= B.props.size());
+      Verify_result r = a_wins ? A : B;
       // Adopting ind-first ALONE: it ran at the shallow kIndFirstBound, so its
       // bounded-Proven covers only a couple of cycles of the requested bound --
       // adopting it verbatim turned a deep reachable bug (or a bmc-first
@@ -14238,13 +13825,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       // refute, an unbounded induction proof) and demote every other proof to
       // Unknown, the same "shallow bounded-Proven never masks bmc-first"
       // rule the per-obligation merge below applies.
-      int               n_demoted = 0;
+      int n_demoted = 0;
       // Per-obligation reason: no solver gave up at `undecided_at` (bmc-first has
       // no result; ind-first was never asked past its shallow bound), so the
       // reports must not say "solver gave up at cycle N".
       const std::string why_dead
-          = !a_ran ? (!death[0].empty() ? "bmc-first strategy died: " + death[0]
-                                        : std::string{"bmc-first strategy died (engine crash, no exit status)"})
+          = !a_ran ? (!death[0].empty() ? "bmc-first strategy died: " + death[0] : std::string{"bmc-first strategy died (engine crash, no exit status)"})
                    : "bmc-first strategy produced a differing obligation count (a bug: the strategies encode the same design)";
       int min_proven_to = -1;
       if (!a_wins && opts.bound > kIndFirstBound) {
@@ -14257,7 +13843,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             p.undecided_at = p.proven_to + 1;  // first cycle no surviving strategy checked
           }
           p.undecided_why = std::format("proven to cycle {}; not checked past cycle {}: {}", p.proven_to, p.proven_to, why_dead);
-          min_proven_to   = min_proven_to < 0 ? p.proven_to : std::min(min_proven_to, p.proven_to);
+          min_proven_to = min_proven_to < 0 ? p.proven_to : std::min(min_proven_to, p.proven_to);
           ++n_demoted;
         }
         recompute_verdict(r);
@@ -14267,24 +13853,20 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
                  + (n_demoted > 0 ? std::format("{} shallow bounded proof(s) of ind-first (bound={}) demoted to undecided "
                                                 "(proven to cycle {} at most; bmc-first produced no result at the requested "
                                                 "bound={}: {}); ",
-                                                n_demoted,
-                                                kIndFirstBound,
-                                                min_proven_to,
-                                                opts.bound,
-                                                why_dead)
+                                                n_demoted, kIndFirstBound, min_proven_to, opts.bound, why_dead)
                                   : std::string{})
                  + r.detail;
-      r.elapsed_work         = now_ms(t0);
-      r.cvc5                = A.cvc5;  // assign then merge: whichever side `r` is, this
-      r.cvc5               += B.cvc5;  // rebuilds the pair exactly once (a crashed side is empty)
+      r.elapsed_work = now_ms(t0);
+      r.cvc5 = A.cvc5;   // assign then merge: whichever side `r` is, this
+      r.cvc5 += B.cvc5;  // rebuilds the pair exactly once (a crashed side is empty)
       return r;
     }
     Verify_result m = A;  // carries checked_steps / reset_hold base; props recomputed below
     m.props.clear();
     // Both strategies solved to completion here, so both cvc5 budgets were spent.
-    m.cvc5               = A.cvc5;
-    m.cvc5              += B.cvc5;
-    int n_ind_unbounded  = 0;
+    m.cvc5 = A.cvc5;
+    m.cvc5 += B.cvc5;
+    int n_ind_unbounded = 0;
     for (size_t i = 0; i < A.props.size(); ++i) {
       const auto& a = A.props[i];
       const auto& b = B.props[i];
@@ -14305,7 +13887,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // strategy that gave up at a deep cycle carries more information than one
         // that bounded-proved only a couple of cycles). On a tie, prefer the one
         // that actually PROVED its reach over the one that gave up there.
-        auto      reach = [](const Prop_result& p) { return std::max(p.proven_to, std::max(p.refuted_at, p.undecided_at)); };
+        auto reach = [](const Prop_result& p) { return std::max(p.proven_to, std::max(p.refuted_at, p.undecided_at)); };
         const int ra = reach(a), rb = reach(b);
         if (ra > rb) {
           chosen = a;
@@ -14319,27 +13901,25 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
       m.props.push_back(std::move(chosen));
     }
-    m.checked_steps  = std::max(A.checked_steps, B.checked_steps);
-    m.reset_hold     = std::max(A.reset_hold, B.reset_hold);
-    m.max_history    = std::max(A.max_history, B.max_history);
+    m.checked_steps = std::max(A.checked_steps, B.checked_steps);
+    m.reset_hold = std::max(A.reset_hold, B.reset_hold);
+    m.max_history = std::max(A.max_history, B.max_history);
     m.reset_detected = A.reset_detected || B.reset_detected;
-    m.vacuous        = A.vacuous || B.vacuous;
-    m.cex_free_box   = A.cex_free_box || B.cex_free_box;  // design-wide (cleared below unless Refuted)
+    m.vacuous = A.vacuous || B.vacuous;
+    m.cex_free_box = A.cex_free_box || B.cex_free_box;  // design-wide (cleared below unless Refuted)
     // Structured timeout core: prop indices are walk-stable across the two
     // strategies; keep the richer core but drop entries the merge resolved.
-    m.budget_core    = A.budget_core.empty() ? B.budget_core : A.budget_core;
-    std::erase_if(m.budget_core, [&](int ix) {
-      return ix < 0 || ix >= static_cast<int>(m.props.size()) || m.props[ix].verdict != Verdict::Undecided;
-    });
+    m.budget_core = A.budget_core.empty() ? B.budget_core : A.budget_core;
+    std::erase_if(m.budget_core, [&](int ix) { return ix < 0 || ix >= static_cast<int>(m.props.size()) || m.props[ix].verdict != Verdict::Undecided; });
     // Mined invariants: both strategies mine independently; prefer the deeper
     // bmc-first harvest (its base proof covers more cycles), else ind-first's.
-    m.mined          = !A.mined.empty() ? A.mined : B.mined;
+    m.mined = !A.mined.empty() ? A.mined : B.mined;
     recompute_verdict(m);
-    m.detail      = "auto verify: " + std::string(cache_active ? "ran" : "raced") + " bmc-first(bound=" + std::to_string(A.checked_steps)
-                    + ") | ind-first(bound=" + std::to_string(B.checked_steps) + "), " + std::to_string(n_ind_unbounded)
-                    + " obligation(s) proven unbounded by induction-first; bmc-first: " + A.detail + " || ind-first: " + B.detail;
+    m.detail = "auto verify: " + std::string(cache_active ? "ran" : "raced") + " bmc-first(bound=" + std::to_string(A.checked_steps)
+               + ") | ind-first(bound=" + std::to_string(B.checked_steps) + "), " + std::to_string(n_ind_unbounded)
+               + " obligation(s) proven unbounded by induction-first; bmc-first: " + A.detail + " || ind-first: " + B.detail;
     m.unsupported = A.unsupported || B.unsupported;  // shared encoder (2f-latch M0)
-    aggregate_verify_verdict(m);                       // re-run with the merged unsupported flag
+    aggregate_verify_verdict(m);                     // re-run with the merged unsupported flag
     m.elapsed_work = now_ms(t0);
     return m;
   }
@@ -14354,31 +13934,30 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // run the two windows as independent sub-queries and merge per property
   // (walk order is deterministic, so props line up by index).
   if (opts.phase == "full") {
-    Lec_options o1    = opts;
-    o1.phase          = "just_reset";
-    Lec_options o2    = opts;
-    o2.phase          = "after_reset";
-    Verify_result r1  = prove_properties(design, o1, sub_lib, monitors);
-    Verify_result r2  = prove_properties(design, o2, sub_lib, monitors);
-    Verify_result m   = std::move(r2);  // after_reset is the primary view
-    m.cvc5           += r1.cvc5;        // both windows built their own solver; both count
-    m.detail          = "full: just_reset AND after_reset; " + m.detail + " | just_reset: " + r1.detail;
+    Lec_options o1 = opts;
+    o1.phase = "just_reset";
+    Lec_options o2 = opts;
+    o2.phase = "after_reset";
+    Verify_result r1 = prove_properties(design, o1, sub_lib, monitors);
+    Verify_result r2 = prove_properties(design, o2, sub_lib, monitors);
+    Verify_result m = std::move(r2);  // after_reset is the primary view
+    m.cvc5 += r1.cvc5;                // both windows built their own solver; both count
+    m.detail = "full: just_reset AND after_reset; " + m.detail + " | just_reset: " + r1.detail;
     if (m.props.size() == r1.props.size()) {
       for (size_t i = 0; i < m.props.size(); ++i) {
-        auto&       a = m.props[i];
+        auto& a = m.props[i];
         const auto& b = r1.props[i];
         if (b.verdict == Verdict::Refuted && a.verdict != Verdict::Refuted) {
           a = b;  // a during-reset violation dominates
-        } else if (b.verdict == Verdict::Undecided && a.verdict == Verdict::Proven
-                   && (a.kind != "assume" || !is_unchecked_assume_class(a.aclass))) {
-          a.verdict     = Verdict::Undecided;
-          a.undecided_at  = b.undecided_at;
+        } else if (b.verdict == Verdict::Undecided && a.verdict == Verdict::Proven && (a.kind != "assume" || !is_unchecked_assume_class(a.aclass))) {
+          a.verdict = Verdict::Undecided;
+          a.undecided_at = b.undecided_at;
           a.undecided_why = b.undecided_why;
         }
       }
     }
-    m.vacuous      = m.vacuous || r1.vacuous;
-    m.unsupported  = m.unsupported || r1.unsupported;
+    m.vacuous = m.vacuous || r1.vacuous;
+    m.unsupported = m.unsupported || r1.unsupported;
     m.cex_free_box = m.cex_free_box || r1.cex_free_box;
     const bool nothing_either = m.nothing_to_check && r1.nothing_to_check;
     if (r1.verdict == Verdict::Refuted || m.verdict == Verdict::Refuted) {
@@ -14401,15 +13980,15 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // while the solver is alive). See the twin in prove_equal_impl. Null `acc` ==
   // no-op, so nothing is paid when stats are off.
   cvc5::TermManager tm;
-  Solve_probe       probe(tm, acc);
-  cvc5::Solver      solver(tm);
+  Solve_probe probe(tm, acc);
+  cvc5::Solver solver(tm);
   probe.attach(solver);
   Stats_guard stats_guard(solver, probe, acc);
   // Every check on this incremental solver (and on the private iso/gso ones
   // below) charges its cvc5 resource units to the deterministic work clock.
   Solver_work_meter solver_meter(solver);
-  int64_t           side_charged = 0;  // the iso / gso side solver's mark
-  const auto        charge_side  = [&](cvc5::Solver& s) {
+  int64_t side_charged = 0;  // the iso / gso side solver's mark
+  const auto charge_side = [&](cvc5::Solver& s) {
     if (&s == &solver) {
       solver_meter.charge();
     } else {
@@ -14465,9 +14044,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       rest = semi == std::string_view::npos ? std::string_view{} : rest.substr(semi + 1);
     }
   }
-  configure_solver(solver,
-                   solver_profile("verify"),
-                   {.has_mem = has_mem, .witness = opts.witness, .compiler_budget = opts.compile_resource_limit > 0});
+  configure_solver(solver, solver_profile("verify"), {.has_mem = has_mem, .witness = opts.witness, .compiler_budget = opts.compile_resource_limit > 0});
   if (opts.witness) {
     solver.setOption("produce-models", "true");
   }
@@ -14497,14 +14074,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // run strategies, each its own prove_properties call, so each self-bounds to
   // `timeout` (fork children can't share this in-process accumulator — that is
   // fine: two strategies budgeted to T apiece is the intended parallelism).
-  const bool                                   solve_budget_on = opts.work_budget > 0 && opts.compile_resource_limit == 0;
-  const long long                              solve_budget_ms = static_cast<long long>(opts.work_budget) * 1000;
+  const bool solve_budget_on = opts.work_budget > 0 && opts.compile_resource_limit == 0;
+  const long long solve_budget_ms = static_cast<long long>(opts.work_budget) * 1000;
   // The floor every unsettled obligation is guaranteed once the total is spent
   // (the per-unit min_work). Clamped to >=1ms because 0 reads as UNBOUNDED to cvc5,
   // which would turn the floor into "no limit at all" — the exact opposite.
-  const long long                              min_ms = std::max<long long>(1, static_cast<long long>(opts.min_work) * 1000);
-  long long                   solve_spent_ms  = 0;
-  bool                        budget_capped   = false;  // an obligation was frozen for lack of budget
+  const long long min_ms = std::max<long long>(1, static_cast<long long>(opts.min_work) * 1000);
+  long long solve_spent_ms = 0;
+  bool budget_capped = false;  // an obligation was frozen for lack of budget
   // Prop indices the total-budget freeze stopped deepening: each is cut before
   // the requested last cycle, which is TIMEOUT-budget (not a smaller bounded
   // proof) unless induction later proves it unbounded.
@@ -14516,13 +14093,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // 4, TIMEOUT-budget and unused at the deeper cycles, only because a hard
   // sibling assert had spent the total. Asserts keep the freeze.
   absl::flat_hash_map<size_t, long long> last_check_ms;
-  const long long                        cheap_check_ms = std::max<long long>(1, min_ms / 10);
+  const long long cheap_check_ms = std::max<long long>(1, min_ms / 10);
   // Obligations that ran on the floor. A SET of prop indices, not a counter of
   // checks: one obligation is checked once per BMC cycle, so counting checks
   // reported "5 floored" on a 4-obligation design — the report promises UNITS.
   absl::flat_hash_set<size_t> floored_units;
-  bool                        last_check_floored = false;  // set by budget_check, read at the obligation site
-  auto                        budget_spent       = [&]() { return solve_budget_on && solve_spent_ms >= solve_budget_ms; };
+  bool last_check_floored = false;  // set by budget_check, read at the obligation site
+  auto budget_spent = [&]() { return solve_budget_on && solve_spent_ms >= solve_budget_ms; };
   // Budget-aware checkSatAssuming: while budget remains it shrinks tlimit-per to
   // the remaining budget; once spent it FLOORS each attempt at 1s so a straggler
   // still earns a real verdict (matching the hier-lec scheduler) instead of a
@@ -14562,11 +14139,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     }
     if (solve_budget_on) {
       const long long remaining = solve_budget_ms - solve_spent_ms;
-      last_check_floored        = remaining < min_ms;  // this check runs past the soft total, on the floor
+      last_check_floored = remaining < min_ms;  // this check runs past the soft total, on the floor
       solver.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(min_ms, remaining)));
     }
-    const auto   tq = livehd::work_clock::now();
-    cvc5::Result r  = act.isNull() ? solver.checkSatAssuming(bad) : solver.checkSatAssuming({bad, act});
+    const auto tq = livehd::work_clock::now();
+    cvc5::Result r = act.isNull() ? solver.checkSatAssuming(bad) : solver.checkSatAssuming({bad, act});
     solver_meter.charge();
     if (solve_budget_on) {
       solve_spent_ms += now_ms(tq);
@@ -14579,7 +14156,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   absl::flat_hash_map<size_t, cvc5::Term> unknown_bad;
 
   std::vector<cvc5::Term> asserted;
-  auto                    assert_formula = [&](const cvc5::Term& t) {
+  auto assert_formula = [&](const cvc5::Term& t) {
     solver.assertFormula(t);
     asserted.push_back(t);
   };
@@ -14651,7 +14228,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
 
   // Primary inputs (one design).
   struct In {
-    int  w;
+    int w;
     bool sgn;
   };
   Io_name_map<In> ins;
@@ -14659,18 +14236,18 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     auto gio = design->get_io();
     for (const auto& d : gio->get_input_pin_decls()) {
       auto pin = design->get_input_pin(d.name);
-      int  w   = gu::real_width(pin, *gio, d.name);
+      int w = gu::real_width(pin, *gio, d.name);
       if (w == 0) {
         w = 1;
       }
-      bool sgn    = pin.is_invalid() ? !gio->is_unsign(d.name) : !graph_util::is_unsign(pin);
+      bool sgn = pin.is_invalid() ? !gio->is_unsign(d.name) : !graph_util::is_unsign(pin);
       ins[d.name] = In{w, sgn};
     }
   }
 
-  auto       reset_negset = detect_resets(opts, ins, {design});
+  auto reset_negset = detect_resets(opts, ins, {design});
   const bool phase_reset = opts.phase == "just_reset";
-  const bool phase_run    = opts.phase == "after_reset";
+  const bool phase_run = opts.phase == "after_reset";
 
   // Reset-hold prologue: reset_cycles extended to the pipeline flush latency
   // (same MAX-parallel / SUM-series flop-weighted metric as prove_equal).
@@ -14681,34 +14258,34 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       reset_hold = flush;
     }
   }
-  const int N         = opts.bound > 0 ? opts.bound : 6;
+  const int N = opts.bound > 0 ? opts.bound : 6;
   const int total_cyc = N + reset_hold;
-  res.checked_steps   = N;
-  res.reset_hold      = reset_hold;
+  res.checked_steps = N;
+  res.reset_hold = reset_hold;
   // A reset prologue actually pinned state[0] iff a primary reset input was
   // found (structural reset_pin, canonical reset name, or an explicit formal.reset).
   // When empty, the after_reset flops start FREE, so a BMC refute may rest on an
   // unreachable initial state — the compile tier gates its hard error on this.
-  res.reset_detected  = !reset_negset.empty();
+  res.reset_detected = !reset_negset.empty();
 
   // P3 mining bookkeeping (spec_mining_work>0 only): every per-cycle STATE symbol is
   // remembered with its flop key + cycle so learned literals map back to named
   // signals, and the state map of every cycle is retained so a candidate can be
   // base-proven at each checked cycle by substitution. Zero cost when off.
-  const bool                                 mining_on = opts.spec_mining_work > 0 && !opts.ignore_assumes;
+  const bool mining_on = opts.spec_mining_work > 0 && !opts.ignore_assumes;
   absl::flat_hash_map<uint64_t, std::string> sym2key;
-  absl::flat_hash_map<uint64_t, int>         sym2cyc;
-  std::vector<Io_name_map<Val>>              cyc_state;
+  absl::flat_hash_map<uint64_t, int> sym2cyc;
+  std::vector<Io_name_map<Val>> cyc_state;
 
   // state[0]: reset init (just_reset / free_toreset) or fresh symbols with a
   // driven reset prologue (after_reset); reset-less register-file banks HOLD
   // across the prologue (same rule + rationale as prove_equal).
-  Io_name_map<Val>                 state;
+  Io_name_map<Val> state;
   absl::flat_hash_set<std::string> bank_hold_keys;
   {
-    Io_name_map<int>  fw;
+    Io_name_map<int> fw;
     Io_name_map<bool> fsgn;
-    Io_name_map<Val>  init;
+    Io_name_map<Val> init;
     for (auto node : design->occurrences().nodes(hhds::Node_order::forward)) {
       if (graph_util::type_op_of(node) != Ntype_op::Flop) {
         continue;
@@ -14718,12 +14295,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         continue;
       }
       auto key = canon_flop_name(node.get_hier_name());
-      int  w   = gu::real_width(q);
+      int w = gu::real_width(q);
       if (w == 0) {
         w = 1;
       }
       if (auto it = fw.find(key); it == fw.end() || w > it->second) {
-        fw[key]   = w;
+        fw[key] = w;
         fsgn[key] = !graph_util::is_unsign(q);
       }
       if (!init.count(key)) {
@@ -14756,7 +14333,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         continue;
       }
       std::string base = key.substr(0, us);
-      int         n    = 0;
+      int n = 0;
       for (const auto& [k2, w2] : fw) {
         if (k2.rfind(base + "_", 0) == 0 && !init.count(k2)) {
           auto t = k2.substr(base.size() + 1);
@@ -14783,14 +14360,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (sig.bits <= 0 || sig.size <= 0) {
         continue;
       }
-      std::string sg  = std::to_string(sig.size) + "x" + std::to_string(sig.bits);
+      std::string sg = std::to_string(sig.size) + "x" + std::to_string(sig.bits);
       std::string key = mem_state_key(sig, occ[sg]++);
       if (mem.count(key)) {
         continue;
       }
-      cvc5::Sort asort = tm.mkArraySort(tm.mkBitVectorSort(static_cast<uint32_t>(sig.addr_w)),
-                                        tm.mkBitVectorSort(static_cast<uint32_t>(sig.bits)));
-      mem[key]         = tm.mkConst(asort, "m0_" + key);
+      cvc5::Sort asort = tm.mkArraySort(tm.mkBitVectorSort(static_cast<uint32_t>(sig.addr_w)), tm.mkBitVectorSort(static_cast<uint32_t>(sig.bits)));
+      mem[key] = tm.mkConst(asort, "m0_" + key);
     }
   }
 
@@ -14825,8 +14401,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         if (sio == nullptr || sio->get_name() != graph_util::fproperty_module_name) {
           continue;
         }
-        if (std::string_view nm = graph_util::node_name_of(node);
-            nm.rfind("assume\x1f", 0) == 0 || nm.rfind("assume_nocheck\x1f", 0) == 0) {
+        if (std::string_view nm = graph_util::node_name_of(node); nm.rfind("assume\x1f", 0) == 0 || nm.rfind("assume_nocheck\x1f", 0) == 0) {
           return true;
         }
       }
@@ -14857,20 +14432,20 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       for (const auto& [key, a] : pmem) {
         targets.insert(a.getId());
       }
-      Io_name_map<Val>                          preads;
-      Encoded                                   pe = enc.encode(design, &psh, "p_", &pmem, &preads);
+      Io_name_map<Val> preads;
+      Encoded pe = enc.encode(design, &psh, "p_", &pmem, &preads);
       // Defining equalities (lhs symbol -> rhs term): the encoder introduces
       // intermediate symbols whose cones live on the rhs, so the support walk
       // must expand through them or a state dependency hides behind a temp.
       absl::flat_hash_map<uint64_t, cvc5::Term> defs;
-      auto                                      add_defs = [&defs](const Encoded& eo) {
+      auto add_defs = [&defs](const Encoded& eo) {
         for (const auto& [l, r] : eo.equalities) {
           defs.emplace(l.getId(), r);
         }
       };
       auto cond_reaches = [&](const cvc5::Term& root, const absl::flat_hash_set<uint64_t>& sought) {
         absl::flat_hash_set<uint64_t> seen;
-        std::vector<cvc5::Term>       stk{root};
+        std::vector<cvc5::Term> stk{root};
         while (!stk.empty()) {
           cvc5::Term t = stk.back();
           stk.pop_back();
@@ -14901,8 +14476,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           } else if (k->kind == "assume_nocheck") {
             cls = "unchecked";
           } else if (mon != nullptr && !mon->nocheck_lines.empty()) {
-            if (auto colon = k->loc.rfind(':');
-                colon != std::string::npos && mon->nocheck_lines.contains(std::atoi(k->loc.c_str() + colon + 1))) {
+            if (auto colon = k->loc.rfind(':'); colon != std::string::npos && mon->nocheck_lines.contains(std::atoi(k->loc.c_str() + colon + 1))) {
               cls = "unchecked";
             }
           }
@@ -14927,7 +14501,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             continue;
           }
           Io_name_map<Val> msh;
-          bool             ok = true;
+          bool ok = true;
           for (const auto& b : mon.binds) {
             const Val* v = nullptr;
             if (b.src == Monitor::Bind::Src::input) {
@@ -14966,23 +14540,23 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
 
   // Per-cycle input symbols for the witness trace.
   struct Wit_in {
-    int         cyc;
+    int cyc;
     std::string name;
-    cvc5::Term  t;
+    cvc5::Term t;
   };
   std::vector<Wit_in> wit_ins;
   // Debug (LHD_WITNESS_DUMP=<file>): on a cvc5 refute, every input and every
   // register value of the trace, per cycle, for replay on the ABC model.
-  const char*                   wdump = livehd::debug::env<"LHD_WITNESS_DUMP">();
+  const char* wdump = livehd::debug::env<"LHD_WITNESS_DUMP">();
   std::vector<Io_name_map<Val>> dbg_state;
   // Structured trace up to (and including) the violating cycle — model values
   // are only valid right after the SAT checkSatAssuming, so extract eagerly.
-  auto                build_input_trace = [&](int up_to_cyc) -> Witness_trace {
+  auto build_input_trace = [&](int up_to_cyc) -> Witness_trace {
     Witness_trace tr;
     if (!opts.witness) {
       return tr;
     }
-    tr.reset_cycles  = phase_run ? reset_hold : 0;
+    tr.reset_cycles = phase_run ? reset_hold : 0;
     tr.diverge_cycle = up_to_cyc;
     tr.cycles.resize(static_cast<size_t>(up_to_cyc) + 1);
     for (int c = 0; c <= up_to_cyc; ++c) {
@@ -15019,13 +14593,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     return out;
   };
 
-  absl::flat_hash_map<int, size_t> prop_ix;              // encoder occ -> res.props index
-  bool                             any_guarded = false;  // R1 Phase 2: some property sits in an if/match arm
-  bool                             any_refuted = false, any_unknown = false;
-  int                              split_checks = 0;
-  const Split_pick                 verify_split = (opts.partitions >= 2 && opts.split != "none" && !opts.split.empty())
-                                                      ? pick_split_signal(design, opts.split, 8)
-                                                      : Split_pick{};
+  absl::flat_hash_map<int, size_t> prop_ix;  // encoder occ -> res.props index
+  bool any_guarded = false;                  // R1 Phase 2: some property sits in an if/match arm
+  bool any_refuted = false, any_unknown = false;
+  int split_checks = 0;
+  const Split_pick verify_split
+      = (opts.partitions >= 2 && opts.split != "none" && !opts.split.empty()) ? pick_split_signal(design, opts.split, 8) : Split_pick{};
 
   // Per-cycle snapshot for `past(x, n)` monitor binds: the terms this cycle
   // asserted, kept so a later cycle can name them. Holds handles to terms the
@@ -15053,9 +14626,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   std::string vac_base;  // assume cones + setup + depth, for the vacuity memo
   // ABC bmc3 pre-pass: opt-in (formal.abc, or a reuse/pdr/abc_mem option).
   // LHD_VERIFY_ABC=0 forces it off.
-  const char* abc_env     = livehd::debug::env<"LHD_VERIFY_ABC">();
-  const bool  abc_bmc_on  = (abc_env == nullptr || std::string_view{abc_env} != "0")
-                         && (opts.abc || opts.seq_reuse != 0 || opts.pdr || opts.abc_mem);
+  const char* abc_env = livehd::debug::env<"LHD_VERIFY_ABC">();
+  const bool abc_bmc_on = (abc_env == nullptr || std::string_view{abc_env} != "0") && (opts.abc || opts.seq_reuse != 0 || opts.pdr || opts.abc_mem);
   absl::flat_hash_set<std::string> abc_vac_ok;  // scopes whose assumes ABC showed consistent over the window
   for (int cyc = 0; cyc < total_cyc; ++cyc) {
     const bool checking = phase_run ? (cyc >= reset_hold) : true;
@@ -15098,8 +14670,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       cvc5::Term t = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "c" + std::to_string(cyc) + "_" + name);
       if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
         const bool assert_reset = phase_reset || (phase_run && cyc < reset_hold);
-        const bool negreset     = rit->second;
-        const bool drive_zero   = assert_reset ? negreset : !negreset;
+        const bool negreset = rit->second;
+        const bool drive_zero = assert_reset ? negreset : !negreset;
         cvc5::Term lvl = drive_zero ? tm.mkBitVector(static_cast<uint32_t>(info.w), 0)
                                     : tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(info.w), 0)});
         assert_formula(tm.mkTerm(cvc5::Kind::EQUAL, {t, lvl}));
@@ -15115,10 +14687,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
 
     Encoded e = enc.encode(design, &sh, "d" + std::to_string(cyc) + "_", &mem, &reads);
     if (!e.ok) {
-      res.verdict      = Verdict::Undecided;
-      res.unsupported  = e.unsupported;  // refusal, not a budget-out (2f-latch M0)
-      res.detail      += "; encode failed: " + e.error;
-      res.elapsed_work  = now_ms(t0);
+      res.verdict = Verdict::Undecided;
+      res.unsupported = e.unsupported;  // refusal, not a budget-out (2f-latch M0)
+      res.detail += "; encode failed: " + e.error;
+      res.elapsed_work = now_ms(t0);
       return res;
     }
     for (const auto& [l, r] : e.equalities) {
@@ -15139,9 +14711,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     auto process_props = [&](const Encoded& eo, int occ_base, const Monitor* mon, int unanchored) {
       struct Ob {
         Prop_key k;
-        Val      cond;
+        Val cond;
       };
-      std::vector<Ob>               obs;
+      std::vector<Ob> obs;
       absl::flat_hash_map<int, Val> guards;  // encoder occ -> raw antecedent (R1 Phase 2)
       for (const auto& [name, v] : eo.outputs) {
         if (auto k = parse_prop_key(name)) {
@@ -15162,15 +14734,15 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           if (!is_assume_kind(ob.k.kind)) {
             continue;
           }
-          const int   occ_key = occ_base + ob.k.occ;
+          const int occ_key = occ_base + ob.k.occ;
           std::string aclass;
           std::string scope = mon != nullptr ? mon->scope : std::string{};
           if (auto it = prop_ix.find(occ_key); it != prop_ix.end()) {
             aclass = res.props[it->second].aclass;
-            scope  = res.props[it->second].scope;
+            scope = res.props[it->second].scope;
           } else {
             auto ac = occ_aclass.find(occ_key);
-            aclass  = ac != occ_aclass.end() ? ac->second : std::string{"internal"};
+            aclass = ac != occ_aclass.end() ? ac->second : std::string{"internal"};
           }
           if (!is_unchecked_assume_class(aclass)) {
             continue;
@@ -15185,13 +14757,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       // otherwise the per-obligation loop below runs unchanged.
       // LHD_VERIFY_BATCH=0 turns it off (local experiment knob).
       absl::flat_hash_set<size_t> batch_done;
-      const char*                 batch_env = livehd::debug::env<"LHD_VERIFY_BATCH">();
+      const char* batch_env = livehd::debug::env<"LHD_VERIFY_BATCH">();
       if (mon == nullptr && (batch_env == nullptr || std::string_view{batch_env} != "0")) {
-        std::vector<size_t>      bix;
-        std::vector<cvc5::Term>  bads;
-        std::vector<cvc5::Term>  holdv;
+        std::vector<size_t> bix;
+        std::vector<cvc5::Term> bads;
+        std::vector<cvc5::Term> holdv;
         std::vector<std::string> bkeys;
-        bool                     all_known = true;
+        bool all_known = true;
         for (const auto& ob : obs) {
           auto it = prop_ix.find(occ_base + ob.k.occ);
           if (it == prop_ix.end()) {
@@ -15199,18 +14771,18 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             break;
           }
           const size_t ix = it->second;
-          auto&        pr = res.props[ix];
+          auto& pr = res.props[ix];
           if (pr.kind == "assume" && (opts.ignore_assumes || is_unchecked_assume_class(pr.aclass))) {
             continue;
           }
           const bool now = pr.kind == "assert_always" ? true : checking;
-          if (!now || pr.refuted_at >= 0 || pr.undecided_at >= 0 || (budget_spent() && pr.proven_to >= 0)
-              || !act_of(pr.scope).isNull() || pr.cone_reused || pr.abc_proven || cyc < pr.abc_first_fail) {
+          if (!now || pr.refuted_at >= 0 || pr.undecided_at >= 0 || (budget_spent() && pr.proven_to >= 0) || !act_of(pr.scope).isNull() || pr.cone_reused
+              || pr.abc_proven || cyc < pr.abc_first_fail) {
             continue;
           }
-          const int  w    = ob.cond.width > 0 ? ob.cond.width : 1;
+          const int w = ob.cond.width > 0 ? ob.cond.width : 1;
           cvc5::Term zero = tm.mkBitVector(static_cast<uint32_t>(w), 0);
-          cvc5::Term bad  = tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, ob.cond, w), zero});
+          cvc5::Term bad = tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, ob.cond, w), zero});
           std::string key;
           if (opts.verify_cache_lookup) {
             key = verify_obligation_key(asserted, bad, opts, pr.scope);
@@ -15236,13 +14808,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             for (auto i : todo) {
               any_bad.push_back(bads[i]);
             }
-            const auto   tq = livehd::work_clock::now();
-            cvc5::Result r  = budget_check(tm.mkTerm(cvc5::Kind::OR, any_bad));
+            const auto tq = livehd::work_clock::now();
+            cvc5::Result r = budget_check(tm.mkTerm(cvc5::Kind::OR, any_bad));
             if (r.isUnsat()) {
               const long long ms = now_ms(tq);
               for (auto i : todo) {
-                auto& pr      = res.props[bix[i]];
-                pr.proven_to  = cyc;
+                auto& pr = res.props[bix[i]];
+                pr.proven_to = cyc;
                 pr.solve_work += ms / static_cast<long long>(todo.size());
                 if (opts.verify_cache_store && !bkeys[i].empty()) {
                   opts.verify_cache_store(std::string{bkeys[i]});
@@ -15260,7 +14832,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
 
       for (const auto& ob : obs) {
-        size_t    ix;
+        size_t ix;
         const int occ_key = occ_base + ob.k.occ;
         if (unanchored >= 0 && is_assume_kind(ob.k.kind)) {
           // Registration only covers OBLIGATIONS: an unchecked assume
@@ -15281,13 +14853,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           prop_ix.emplace(occ_key, ix);
           Prop_result pr;
           pr.kind = is_assume_kind(ob.k.kind) ? "assume" : ob.k.kind;
-          pr.loc  = ob.k.loc;
-          pr.msg  = ob.k.msg;
+          pr.loc = ob.k.loc;
+          pr.msg = ob.k.msg;
           if (pr.kind == "assume" && !opts.ignore_assumes) {
             // P1 classification from the probe; an unclassified assume (probe or
             // monitor-probe encode failed) defaults to the SOUND side: a proof
             // obligation, never a silent free constraint.
-            auto ac   = occ_aclass.find(occ_key);
+            auto ac = occ_aclass.find(occ_key);
             pr.aclass = ac != occ_aclass.end() ? ac->second : std::string{"internal"};
           }
           if (mon == nullptr) {
@@ -15309,7 +14881,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             // the property reaches is a bind, so seed from the signal behind
             // it and walk once, which counts shared logic only once.
             std::vector<hhds::Occurrence_pin> seeds;
-            int                               prim_inputs = 0;
+            int prim_inputs = 0;
             for (const auto& ident : cit->second) {
               for (const auto& b : mon->binds) {
                 if (b.ident != ident) {
@@ -15361,9 +14933,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           }
           res.props.push_back(std::move(pr));
         }
-        auto&      pr    = res.props[ix];
-        const int  w     = ob.cond.width > 0 ? ob.cond.width : 1;
-        cvc5::Term zero  = tm.mkBitVector(static_cast<uint32_t>(w), 0);
+        auto& pr = res.props[ix];
+        const int w = ob.cond.width > 0 ? ob.cond.width : 1;
+        cvc5::Term zero = tm.mkBitVector(static_cast<uint32_t>(w), 0);
         cvc5::Term holds = tm.mkTerm(cvc5::Kind::DISTINCT, {fit_to(tm, ob.cond, w), zero});
 
         // R1 Phase 2 — note that this obligation is `guard implies cond` (written
@@ -15372,7 +14944,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // FREE frame, never over these cycles — see the check after the loop for
         // why the unrolled window is the wrong measure.
         if (guards.contains(ob.k.occ)) {
-          pr.guarded  = true;
+          pr.guarded = true;
           any_guarded = true;
         }
 
@@ -15385,11 +14957,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             pr.undecided_why = std::format(
                 "never checked: its window/past() needs {} cycle(s) of history, deeper than formal.bound={} ({} cycle(s) "
                 "unrolled incl. {} reset-hold); raise --set formal.bound to at least {}",
-                unanchored,
-                N,
-                total_cyc,
-                reset_hold,
-                unanchored - reset_hold + 1);
+                unanchored, N, total_cyc, reset_hold, unanchored - reset_hold + 1);
           }
           continue;
         }
@@ -15444,38 +15012,35 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // never-resolved obligation (proven_to < 0) still gets one floored attempt
         // below, so it earns a real Unknown/CEX rather than a silent "not checked".
         if (budget_spent() && pr.proven_to >= 0) {
-          if (auto lc = last_check_ms.find(ix);
-              pr.kind != "assume" || lc == last_check_ms.end() || lc->second >= cheap_check_ms) {
+          if (auto lc = last_check_ms.find(ix); pr.kind != "assume" || lc == last_check_ms.end() || lc->second >= cheap_check_ms) {
             budget_capped = true;
             budget_frozen.insert(ix);
             continue;
           }
         }
-        cvc5::Term       bad    = tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, ob.cond, w), zero});
+        cvc5::Term bad = tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, ob.cond, w), zero});
         // This obligation's scope literal: forced TRUE for the check, so its own
         // block's assumes bind while every sibling block's stay free (inert).
-        const cvc5::Term pact   = act_of(pr.scope);
-        std::string      ckey   = verify_obligation_key(asserted, bad, opts, pr.scope);
-        bool             cached = opts.verify_cache_lookup && opts.verify_cache_lookup(ckey);
-        bool             unsat  = cached;
-        bool             sat    = false;
-        std::string      unknown_reason;  // cvc5's own reason when this obligation comes back undecided
-        const auto       tob    = livehd::work_clock::now();  // per-obligation solve_work (P2)
-        last_check_floored      = false;  // budget_check re-arms this per check; a cached hit never solves
+        const cvc5::Term pact = act_of(pr.scope);
+        std::string ckey = verify_obligation_key(asserted, bad, opts, pr.scope);
+        bool cached = opts.verify_cache_lookup && opts.verify_cache_lookup(ckey);
+        bool unsat = cached;
+        bool sat = false;
+        std::string unknown_reason;                  // cvc5's own reason when this obligation comes back undecided
+        const auto tob = livehd::work_clock::now();  // per-obligation solve_work (P2)
+        last_check_floored = false;                  // budget_check re-arms this per check; a cached hit never solves
         if (!cached && !verify_split.name.empty()) {
           auto sit = sh.find(verify_split.name);
           if (sit != sh.end()) {
             ++split_checks;
             const uint64_t nvals = uint64_t{1} << verify_split.width;
-            unsat                = true;
+            unsat = true;
             for (uint64_t v = 0; v < nvals; ++v) {
               cvc5::Term vc = tm.mkBitVector(static_cast<uint32_t>(sit->second.width), v);
-              cvc5::Term cube_bad
-                  = tm.mkTerm(cvc5::Kind::AND,
-                              {bad.substitute(sit->second.term, vc), tm.mkTerm(cvc5::Kind::EQUAL, {sit->second.term, vc})});
+              cvc5::Term cube_bad = tm.mkTerm(cvc5::Kind::AND, {bad.substitute(sit->second.term, vc), tm.mkTerm(cvc5::Kind::EQUAL, {sit->second.term, vc})});
               cvc5::Result cr = budget_check(cube_bad, pact);
               if (cr.isSat()) {
-                sat   = true;
+                sat = true;
                 unsat = false;
                 break;
               }
@@ -15491,15 +15056,15 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           // A poor selector is only an accelerator miss: fall back to the
           // monolithic obligation so splitting can never weaken the verdict.
           cvc5::Result r = budget_check(bad, pact);
-          unsat          = r.isUnsat();
-          sat            = r.isSat();
+          unsat = r.isUnsat();
+          sat = r.isSat();
           if (!unsat && !sat) {
             unknown_reason = cvc5_undecided_detail(r, opts.work_budget);
           }
         }
         if (!cached) {
-          last_check_ms[ix]  = now_ms(tob);
-          pr.solve_work      += last_check_ms[ix];
+          last_check_ms[ix] = now_ms(tob);
+          pr.solve_work += last_check_ms[ix];
           if (last_check_floored) {
             floored_units.insert(ix);  // this OBLIGATION ran past the soft total (counted once, not per cycle)
           }
@@ -15543,9 +15108,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               std::fclose(f);
             }
           }
-          pr.trace      = build_input_trace(cyc);  // model valid only until the next assert
-          pr.witness    = witness_string(pr.trace);
-          any_refuted   = true;
+          pr.trace = build_input_trace(cyc);  // model valid only until the next assert
+          pr.witness = witness_string(pr.trace);
+          any_refuted = true;
         } else {
           pr.undecided_at = cyc;
           if (pr.undecided_why.empty() && !unknown_reason.empty()) {
@@ -15597,22 +15162,22 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       const bool last_cycle = cyc + 1 >= total_cyc;
       if (unanchored) {
         if (!mon_hist_noted[mi]) {
-          mon_hist_noted[mi]  = true;
-          res.detail         += "; monitor '" + mon.block + "' needs " + std::to_string(max_delay)
-                                + " cycle(s) of history: obligations unchecked before cycle " + std::to_string(max_delay);
+          mon_hist_noted[mi] = true;
+          res.detail += "; monitor '" + mon.block + "' needs " + std::to_string(max_delay) + " cycle(s) of history: obligations unchecked before cycle "
+                        + std::to_string(max_delay);
         }
         if (cyc != 0 && !last_cycle) {
           continue;
         }
       }
       Io_name_map<Val> msh;
-      bool             bind_ok = true;
+      bool bind_ok = true;
       for (const auto& b : mon.binds) {
-        const Val*       v       = nullptr;
+        const Val* v = nullptr;
         // `past(x, n)`: resolve against the cycle n steps back. mon_hist was
         // just extended with this cycle, so index from its END. (Registration
         // of an unanchored monitor reads the current cycle: nothing is checked.)
-        const size_t     back    = unanchored ? 0 : static_cast<size_t>(b.delay);
+        const size_t back = unanchored ? 0 : static_cast<size_t>(b.delay);
         const Mon_cycle& src_cyc = mon_hist[mon_hist.size() - 1 - back];
         switch (b.src) {
           case Monitor::Bind::Src::input: {
@@ -15635,10 +15200,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           }
         }
         if (v == nullptr) {  // validated at setup; defensive: fail loudly, not silently
-          res.verdict     = Verdict::Undecided;
-          res.detail     += "; monitor '" + mon.block + "' binding '" + b.ident + "' <- '" + b.key + "' did not resolve";
-          res.elapsed_work  = now_ms(t0);
-          bind_ok         = false;
+          res.verdict = Verdict::Undecided;
+          res.detail += "; monitor '" + mon.block + "' binding '" + b.ident + "' <- '" + b.key + "' did not resolve";
+          res.elapsed_work = now_ms(t0);
+          bind_ok = false;
           break;
         }
         msh[b.ident] = *v;
@@ -15648,9 +15213,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
       Encoded me = enc.encode(mon.graph, &msh, "m" + std::to_string(mi) + "c" + std::to_string(cyc) + "_", nullptr, nullptr);
       if (!me.ok) {
-        res.verdict     = Verdict::Undecided;
-        res.detail     += "; monitor '" + mon.block + "' encode failed: " + me.error;
-        res.elapsed_work  = now_ms(t0);
+        res.verdict = Verdict::Undecided;
+        res.detail += "; monitor '" + mon.block + "' encode failed: " + me.error;
+        res.elapsed_work = now_ms(t0);
         return res;
       }
       if (unanchored) {
@@ -15679,8 +15244,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         rnames.push_back(std::format("{}:{}", nm, neg ? 1 : 0));
       }
       std::sort(rnames.begin(), rnames.end());
-      std::string setup = std::format("hold={};run={};rst={};ia={};", reset_hold, phase_run ? 1 : 0, phase_reset ? 1 : 0,
-                                      opts.ignore_assumes ? 1 : 0);
+      std::string setup = std::format("hold={};run={};rst={};ia={};", reset_hold, phase_run ? 1 : 0, phase_reset ? 1 : 0, opts.ignore_assumes ? 1 : 0);
       for (const auto& r : rnames) {
         setup += r + ",";
       }
@@ -15694,13 +15258,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         if (pr.kind == "assume" || pr.cone_digest.empty()) {
           continue;
         }
-        const std::string base = "pcone3:" + pr.kind + ":" + pr.scope + ":" + pr.cone_digest + ":"
-                                 + std::to_string(std::hash<std::string>{}(setup));
-        pr.cone_key     = base + ":cyc" + std::to_string(total_cyc);
+        const std::string base = "pcone3:" + pr.kind + ":" + pr.scope + ":" + pr.cone_digest + ":" + std::to_string(std::hash<std::string>{}(setup));
+        pr.cone_key = base + ":cyc" + std::to_string(total_cyc);
         pr.cone_key_any = base + ":any";
         // An all-cycles proof covers any depth; a bounded one only its own.
         if (opts.verify_cache_lookup(pr.cone_key_any)) {
-          pr.cone_reused     = true;
+          pr.cone_reused = true;
           pr.cone_reused_any = true;
         } else if (opts.verify_cache_lookup(pr.cone_key)) {
           pr.cone_reused = true;
@@ -15718,15 +15281,15 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     // Not when a cvc5-only strategy was asked for (a named case split, invariant mining).
     const bool split_named = !verify_split.name.empty() && opts.split != "auto";
     if (cyc == 0 && cone_key_cyc == 0 && (mem.empty() || opts.abc_mem) && abc_bmc_on && !split_named && !mining_on) {
-      const auto       tabc = livehd::work_clock::now();
-      Seq_model        sm;
-      bool             ok = true;
+      const auto tabc = livehd::work_clock::now();
+      Seq_model sm;
+      bool ok = true;
       Io_name_map<Val> ash, acur;
       for (const auto& [name, info] : ins) {
         ash[name] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(info.w)), "ab_i_" + name), info.w, info.sgn};
         if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
-          const cvc5::Term z  = tm.mkBitVector(static_cast<uint32_t>(info.w), 0);
-          const cvc5::Term o  = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {z});
+          const cvc5::Term z = tm.mkBitVector(static_cast<uint32_t>(info.w), 0);
+          const cvc5::Term o = tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {z});
           const cvc5::Term on = rit->second ? z : o;  // asserted level
           const cvc5::Term of = rit->second ? o : z;
           sm.pins.push_back(Seq_pin{ash[name].term, solver.simplify(on), solver.simplify(phase_reset ? on : of)});
@@ -15734,13 +15297,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
       for (const auto& [key, v] : state) {
         acur[key] = Val{tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(v.width)), "ab_s_" + key), v.width, v.is_signed};
-        ash[key]  = acur[key];
+        ash[key] = acur[key];
       }
       Io_name_map<cvc5::Term> amem;
-      Io_name_map<Val>        areads;
-      Encoded                 ae = enc.encode(design, &ash, "ab_", &amem, &areads);
-      ok                         = ae.ok && (ae.equalities.empty() || opts.abc_mem);
-      sm.inexact                 = !mem.empty() || !ae.equalities.empty() || !reads.empty();
+      Io_name_map<Val> areads;
+      Encoded ae = enc.encode(design, &ash, "ab_", &amem, &areads);
+      ok = ae.ok && (ae.equalities.empty() || opts.abc_mem);
+      sm.inexact = !mem.empty() || !ae.equalities.empty() || !reads.empty();
       if (livehd::debug::env<"LHD_REUSE_DEBUG">() != nullptr) {
         for (const auto& [k, t] : mem) {
           std::fprintf(stderr, "abcmem: mem %s sort=%s kind=%s next=%d\n", k.c_str(), t.getSort().toString().c_str(),
@@ -15758,7 +15321,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // reads are bound to their SELECT, so the model stays exact.
         for (const auto& [key, nx] : ae.next_mem) {
           const std::string want = "ab_" + key;
-          cvc5::Term        cur;
+          cvc5::Term cur;
           std::vector<cvc5::Term> st{nx};
           std::unordered_set<cvc5::Term> seen;
           while (!st.empty() && cur.isNull()) {
@@ -15793,11 +15356,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         }
         auto nit = ae.outputs.find("\x01nxt:" + key);
         sm.regs.push_back(Seq_reg{acur[key].term, nit != ae.outputs.end() ? fit_to(tm, nit->second, v.width) : acur[key].term,
-                                  v.term.getKind() == cvc5::Kind::CONST_BITVECTOR ? v.term : cvc5::Term(),
-                                  phase_run && bank_hold_keys.contains(key)});
+                                  v.term.getKind() == cvc5::Kind::CONST_BITVECTOR ? v.term : cvc5::Term(), phase_run && bank_hold_keys.contains(key)});
       }
       std::vector<std::pair<size_t, std::string>> env_scope;  // env index -> scope
-      std::vector<size_t>                         asked;      // Seq_model::props index -> res.props index
+      std::vector<size_t> asked;                              // Seq_model::props index -> res.props index
       // Cross-version store: one directory per property identity. Line numbers
       // move between versions, so the identity is the label (msg), else the
       // property's position within its instance.
@@ -15805,10 +15367,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (opts.seq_reuse != 0 || opts.pdr) {
         std::map<std::string, int> nth;
         for (size_t i = 0; i < res.props.size(); ++i) {
-          const auto&       pr   = res.props[i];
-          const std::string base = std::format("{}|{}{}|{}|{}|{}|", pr.kind, phase_run ? 1 : 0, phase_reset ? 1 : 0, pr.scope,
-                                               pr.block, pr.instance);
-          const std::string id   = pr.msg.empty() ? base + "#" + std::to_string(nth[base]++) : base + "m:" + pr.msg;
+          const auto& pr = res.props[i];
+          const std::string base = std::format("{}|{}{}|{}|{}|{}|", pr.kind, phase_run ? 1 : 0, phase_reset ? 1 : 0, pr.scope, pr.block, pr.instance);
+          const std::string id = pr.msg.empty() ? base + "#" + std::to_string(nth[base]++) : base + "m:" + pr.msg;
           if (!opts.reuse_dir.empty()) {
             // The on-disk reuse directory uses this historical offset.
             const auto h = livehd::hash_util::fnv1a64(id, 1469598103934665603ULL);
@@ -15831,8 +15392,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           if (it == prop_ix.end()) {
             continue;
           }
-          const auto&      pr    = res.props[it->second];
-          const int        w     = v.width > 0 ? v.width : 1;
+          const auto& pr = res.props[it->second];
+          const int w = v.width > 0 ? v.width : 1;
           const cvc5::Term holds = tm.mkTerm(cvc5::Kind::DISTINCT, {fit_to(tm, v, w), tm.mkBitVector(static_cast<uint32_t>(w), 0)});
           if (pr.kind == "assume") {
             if (!opts.ignore_assumes && is_unchecked_assume_class(pr.aclass)) {
@@ -15845,10 +15406,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             continue;
           }
           Seq_prop sp{holds, {}, pr.kind == "assert_always"};
-          sp.name  = pr.msg;
+          sp.name = pr.msg;
           sp.store = store_of[it->second];
           sp.reuse = opts.seq_reuse;
-          sp.pdr   = opts.pdr;
+          sp.pdr = opts.pdr;
           sm.props.push_back(std::move(sp));
           asked.push_back(it->second);
         }
@@ -15863,9 +15424,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         }
         Io_name_map<Val> msh;
         for (const auto& b : mon.binds) {
-          const Io_name_map<Val>& src = b.src == Monitor::Bind::Src::input    ? ash
-                                        : b.src == Monitor::Bind::Src::state ? acur
-                                                                               : ae.outputs;
+          const Io_name_map<Val>& src = b.src == Monitor::Bind::Src::input ? ash : b.src == Monitor::Bind::Src::state ? acur : ae.outputs;
           auto it = src.find(b.key);
           if (b.delay != 0 || it == src.end()) {
             ok = false;
@@ -15877,7 +15436,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           break;
         }
         Encoded me = enc.encode(mon.graph, &msh, "ab_m" + std::to_string(mi) + "_", nullptr, nullptr);
-        ok         = me.ok && me.equalities.empty();
+        ok = me.ok && me.equalities.empty();
         if (ok) {
           add_props(me, static_cast<int>((mi + 1) * 100000));
         }
@@ -15908,11 +15467,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           }
           sm.props.push_back(std::move(vp));
         }
-        sm.reset_hold        = phase_run ? reset_hold : 0;
-        sm.frames            = total_cyc;
-        sm.pdr_conflicts     = opts.pdr_conflicts;
-        sm.run_id            = opts.reuse_run;
-        sm.sec_conflicts     = opts.sec_conflicts;
+        sm.reset_hold = phase_run ? reset_hold : 0;
+        sm.frames = total_cyc;
+        sm.pdr_conflicts = opts.pdr_conflicts;
+        sm.run_id = opts.reuse_run;
+        sm.sec_conflicts = opts.sec_conflicts;
         for (const auto& [name, info] : ins) {  // inputs reported in a trace
           if (!reset_negset.contains(name)) {
             sm.watch.push_back(ash[name].term);
@@ -15920,8 +15479,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         }
         // ABC's bmc3 is bounded per SAT call by a conflict count (formal.abc_conflicts),
         // so a property it cannot settle still leaves cvc5 its own allowance.
-        const auto    first   = abc_seq_bmc(sm, opts.abc_conflicts);
-        int           n_clean = 0, n_fail = 0, n_cex = 0;
+        const auto first = abc_seq_bmc(sm, opts.abc_conflicts);
+        int n_clean = 0, n_fail = 0, n_cex = 0;
         for (size_t vi = 0; vi < vscopes.size(); ++vi) {
           const auto& a = first[n_asked + vi];
           if (a.exact && a.frame >= 0) {
@@ -15939,8 +15498,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             int carry = c == '1' ? 1 : 0;
             for (size_t k = d.size(); k-- > 0;) {
               const int v = (d[k] - '0') * 2 + carry;
-              d[k]        = static_cast<char>('0' + v % 10);
-              carry       = v / 10;
+              d[k] = static_cast<char>('0' + v % 10);
+              carry = v / 10;
             }
             if (carry != 0) {
               d.insert(d.begin(), static_cast<char>('0' + carry));
@@ -15951,17 +15510,17 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // A trace from ABC (round 2, or a replayed one) makes the property refuted.
         auto take_trace = [&](Prop_result& pr, int at, const std::vector<std::vector<std::string>>& values) {
           pr.refuted_at = at;
-          any_refuted   = true;
+          any_refuted = true;
           ++n_cex;
           if (opts.witness) {
             Witness_trace tr;
-            tr.reset_cycles  = phase_run ? reset_hold : 0;
+            tr.reset_cycles = phase_run ? reset_hold : 0;
             tr.diverge_cycle = at;
             tr.cycles.resize(static_cast<size_t>(at) + 1);
             for (int c = 0; c <= at; ++c) {
-              const bool rst                                   = phase_reset || (phase_run && c < reset_hold);
+              const bool rst = phase_reset || (phase_run && c < reset_hold);
               tr.cycles[static_cast<size_t>(c)].reset_asserted = rst;
-              size_t wi                                        = 0;
+              size_t wi = 0;
               for (const auto& [name, info] : ins) {
                 std::string val;
                 if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
@@ -15975,7 +15534,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               auto& in = tr.cycles[static_cast<size_t>(c)].inputs;
               std::sort(in.begin(), in.end(), [](const Witness_in& x, const Witness_in& y) { return x.name < y.name; });
             }
-            pr.trace   = std::move(tr);
+            pr.trace = std::move(tr);
             pr.witness = witness_string(pr.trace);
           }
         };
@@ -15985,11 +15544,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             pr.reuse_by = first[pi].how;
           }
           if (first[pi].frame == kSeqClean) {
-            pr.abc_proven    = true;
+            pr.abc_proven = true;
             pr.abc_unbounded = first[pi].unbounded;
             ++n_clean;
-          } else if (first[pi].frame >= 0 && first[pi].how == "cex" && first[pi].exact
-                     && first[pi].values.size() == static_cast<size_t>(first[pi].frame) + 1) {
+          } else if (first[pi].frame >= 0 && first[pi].how == "cex" && first[pi].exact && first[pi].values.size() == static_cast<size_t>(first[pi].frame) + 1) {
             ++n_fail;
             take_trace(pr, first[pi].frame, first[pi].values);  // replayed: no second round
           } else if (first[pi].frame >= 0) {
@@ -15997,8 +15555,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             ++n_fail;
             if (first[pi].exact) {
               Seq_prop cp = sm.props[pi];
-              cp.mode     = 2;
-              cp.at       = first[pi].frame;
+              cp.mode = 2;
+              cp.at = first[pi].frame;
               cm.props.push_back(std::move(cp));
               cex_of.push_back(pi);
             }
@@ -16017,8 +15575,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         if (solve_budget_on) {
           solve_spent_ms += now_ms(tabc);  // ABC time comes out of the same total budget
         }
-        res.detail += std::format("; abc bmc3 pre-pass: {} of {} proven, {} refuted with a trace, {} left to cvc5 ({} ms)",
-                                  n_clean, n_asked, n_cex, n_fail - n_cex, now_ms(tabc));
+        res.detail += std::format("; abc bmc3 pre-pass: {} of {} proven, {} refuted with a trace, {} left to cvc5 ({} ms)", n_clean, n_asked, n_cex,
+                                  n_fail - n_cex, now_ms(tabc));
       }
     }
 
@@ -16037,13 +15595,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
     }
     state = std::move(nstate);
-    mem   = std::move(e.next_mem);
+    mem = std::move(e.next_mem);
     reads = std::move(e.next_read);
   }
   if (opts.verify_cache_store) {
     for (const auto& pr : res.props) {
-      if (!pr.cone_key.empty() && !pr.cone_reused && pr.refuted_at < 0 && pr.undecided_at < 0
-          && pr.proven_to == total_cyc - 1) {
+      if (!pr.cone_key.empty() && !pr.cone_reused && pr.refuted_at < 0 && pr.undecided_at < 0 && pr.proven_to == total_cyc - 1) {
         opts.verify_cache_store(std::string{pr.cone_key});  // proven to the full bound
       }
     }
@@ -16060,27 +15617,26 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // never survive. Mining bills its OWN budget (opts.spec_mining_work), never the
   // run's `timeout`. Term shapes that render to Pyrope become paste-ready; the
   // rest are reported as SMT text only.
-  std::vector<cvc5::Term>                     mined_rep;   // candidate over rep syms
+  std::vector<cvc5::Term> mined_rep;                       // candidate over rep syms
   std::vector<Verify_result::Mined_invariant> mined_meta;  // parallel metadata
-  Io_name_map<Val>                            rep;         // representative frame
-  long long                                   mine_spent_ms  = 0;
-  const long long                             mine_budget_ms = static_cast<long long>(opts.spec_mining_work) * 1000;
-  auto                                        mine_check     = [&](const cvc5::Term& t) -> cvc5::Result {
+  Io_name_map<Val> rep;                                    // representative frame
+  long long mine_spent_ms = 0;
+  const long long mine_budget_ms = static_cast<long long>(opts.spec_mining_work) * 1000;
+  auto mine_check = [&](const cvc5::Term& t) -> cvc5::Result {
     if (acc != nullptr) {  // --stats: LiveHD counts checks itself (cvc5 exposes none)
       ++acc->checks;
     }
     solver.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(1000, mine_budget_ms - mine_spent_ms)));
-    const auto   tq  = livehd::work_clock::now();
-    cvc5::Result r   = solver.checkSatAssuming(t);
+    const auto tq = livehd::work_clock::now();
+    cvc5::Result r = solver.checkSatAssuming(t);
     solver_meter.charge();
-    mine_spent_ms   += now_ms(tq);
+    mine_spent_ms += now_ms(tq);
     return r;
   };
   // Rebase a rep-form candidate onto any frame (a per-cycle state map, or the
   // induction rung's free frames). A key the frame lacks makes the candidate
   // unusable there (ok=false) — dropped, never guessed.
-  auto subst_to
-      = [&rep](const cvc5::Term& t, const std::vector<std::string>& keys, const Io_name_map<Val>& frame, bool& ok) -> cvc5::Term {
+  auto subst_to = [&rep](const cvc5::Term& t, const std::vector<std::string>& keys, const Io_name_map<Val>& frame, bool& ok) -> cvc5::Term {
     std::vector<cvc5::Term> olds, news;
     for (const auto& k : keys) {
       auto it = frame.find(k);
@@ -16095,7 +15651,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     return olds.empty() ? t : t.substitute(olds, news);
   };
   size_t mined_tried = 0;
-  bool   any_stuck   = false;
+  bool any_stuck = false;
   for (const auto& pr : res.props) {
     any_stuck = any_stuck || pr.undecided_at >= 0;
   }
@@ -16113,8 +15669,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     }
     auto state_support = [&](const cvc5::Term& root) {
       absl::flat_hash_set<std::string> keys;
-      absl::flat_hash_set<uint64_t>    seen;
-      std::vector<cvc5::Term>          stk{root};
+      absl::flat_hash_set<uint64_t> seen;
+      std::vector<cvc5::Term> stk{root};
       while (!stk.empty()) {
         cvc5::Term t = stk.back();
         stk.pop_back();
@@ -16137,14 +15693,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     for (const auto& [ix, badt] : unknown_bad) {
       stuck_keys[ix] = state_support(badt);
     }
-    constexpr size_t              kMaxCandidates = 48;
+    constexpr size_t kMaxCandidates = 48;
     absl::flat_hash_set<uint64_t> cand_dedup;
     auto add_candidate = [&](const cvc5::Term& over_rep, std::vector<std::string> keys, std::string provenance) {
       if (mined_rep.size() >= kMaxCandidates || !cand_dedup.insert(over_rep.getId()).second) {
         return;
       }
       Verify_result::Mined_invariant m;
-      m.smt2       = over_rep.toString();
+      m.smt2 = over_rep.toString();
       m.provenance = std::move(provenance);
       std::sort(keys.begin(), keys.end());
       keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
@@ -16166,18 +15722,18 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     // symbols of ONE cycle (a mixed-cycle literal is a transition fact, not a
     // one-frame invariant; input-referencing literals are not invariants).
     try {
-      auto   lls     = solver.getLearnedLiterals(cvc5::modes::LearnedLitType::INPUT);
+      auto lls = solver.getLearnedLiterals(cvc5::modes::LearnedLitType::INPUT);
       size_t scanned = 0;
       for (const auto& lit : lls) {
         if (++scanned > 512 || mined_rep.size() >= kMaxCandidates) {
           break;
         }
-        std::vector<cvc5::Term>       olds, news;
-        std::vector<std::string>      keys;
-        int                           cyc0 = -2;
-        bool                          ok   = true;
+        std::vector<cvc5::Term> olds, news;
+        std::vector<std::string> keys;
+        int cyc0 = -2;
+        bool ok = true;
         absl::flat_hash_set<uint64_t> seen;
-        std::vector<cvc5::Term>       stk{lit};
+        std::vector<cvc5::Term> stk{lit};
         while (!stk.empty() && ok) {
           cvc5::Term t = stk.back();
           stk.pop_back();
@@ -16226,9 +15782,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (acc != nullptr) {  // --stats: raw checkSat, not through budget_check/mine_check
         ++acc->checks;
       }
-      cvc5::Result smp  = solver.checkSat();
+      cvc5::Result smp = solver.checkSat();
       solver_meter.charge();
-      mine_spent_ms    += now_ms(ts);
+      mine_spent_ms += now_ms(ts);
       if (smp.isSat()) {
         // Per key, ascend to the MAXIMUM reachable last-cycle value by SAT
         // probing ("can it exceed v?" — resample from the witness model until
@@ -16238,8 +15794,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // window-truncated max just yields a candidate the base/step filters
         // reject — never a wrong emit.
         absl::flat_hash_map<std::string, unsigned long long> sample;
-        bool                                                 model_live = true;  // a model is queryable right after a SAT check
-        auto                                                 sample_of  = [&](const std::string& key) -> unsigned long long* {
+        bool model_live = true;  // a model is queryable right after a SAT check
+        auto sample_of = [&](const std::string& key) -> unsigned long long* {
           if (auto it = sample.find(key); it != sample.end()) {
             return &it->second;
           }
@@ -16257,8 +15813,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             }
             v = std::strtoull(solver.getValue(st->second.term).getBitVectorValue(10).c_str(), nullptr, 10);
             for (int round = 0; round < 6 && mine_spent_ms < mine_budget_ms; ++round) {
-              cvc5::Term gt = tm.mkTerm(cvc5::Kind::BITVECTOR_UGT,
-                                        {st->second.term, tm.mkBitVector(static_cast<uint32_t>(st->second.width), v)});
+              cvc5::Term gt = tm.mkTerm(cvc5::Kind::BITVECTOR_UGT, {st->second.term, tm.mkBitVector(static_cast<uint32_t>(st->second.width), v)});
               if (!mine_check(gt).isSat()) {
                 model_live = false;
                 break;
@@ -16284,14 +15839,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           if (pv == nullptr) {
             continue;
           }
-          const auto&              rv  = rep.at(k);
+          const auto& rv = rep.at(k);
           const unsigned long long top = rv.width >= 64 ? ~0ULL : ((1ULL << rv.width) - 1);
-          auto                     ule = [&](unsigned long long bound) {
+          auto ule = [&](unsigned long long bound) {
             return tm.mkTerm(cvc5::Kind::BITVECTOR_ULE, {rv.term, tm.mkBitVector(static_cast<uint32_t>(rv.width), bound)});
           };
           if (*pv == 0) {
-            add_candidate(tm.mkTerm(cvc5::Kind::EQUAL, {rv.term, tm.mkBitVector(static_cast<uint32_t>(rv.width), 0)}),
-                          {k},
+            add_candidate(tm.mkTerm(cvc5::Kind::EQUAL, {rv.term, tm.mkBitVector(static_cast<uint32_t>(rv.width), 0)}), {k},
                           std::format("template:frozen({})", k));
           }
           if (*pv < top) {
@@ -16316,8 +15870,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               if (va == nullptr || vb == nullptr || *va != *vb || rep.at(ks[i]).width != rep.at(ks[j]).width) {
                 continue;
               }
-              add_candidate(tm.mkTerm(cvc5::Kind::EQUAL, {rep.at(ks[i]).term, rep.at(ks[j]).term}),
-                            {ks[i], ks[j]},
+              add_candidate(tm.mkTerm(cvc5::Kind::EQUAL, {rep.at(ks[i]).term, rep.at(ks[j]).term}), {ks[i], ks[j]},
                             std::format("template:equal({}, {})", ks[i], ks[j]));
               ++pairs;
             }
@@ -16332,14 +15885,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     // or budget-out candidate is dropped outright.
     {
       mined_tried = mined_rep.size();
-      std::vector<cvc5::Term>                     keep_rep;
+      std::vector<cvc5::Term> keep_rep;
       std::vector<Verify_result::Mined_invariant> keep_meta;
       for (size_t i = 0; i < mined_rep.size(); ++i) {
         if (mine_spent_ms >= mine_budget_ms) {
           break;
         }
         std::vector<cvc5::Term> viol;
-        bool                    ok = true;
+        bool ok = true;
         for (int c = 0; c < static_cast<int>(cyc_state.size()) && ok; ++c) {
           if (phase_run && c < reset_hold) {
             continue;  // invariants are claims about the post-reset run window
@@ -16358,7 +15911,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           keep_meta.push_back(std::move(mined_meta[i]));
         }
       }
-      mined_rep  = std::move(keep_rep);
+      mined_rep = std::move(keep_rep);
       mined_meta = std::move(keep_meta);
     }
   }
@@ -16373,7 +15926,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // sound conjunctive form — rule E; a dropped candidate keeps its bounded
   // verdict). Everything lives under one push/pop so the BMC frame and the
   // final vacuity check are untouched.
-  const bool ind_budget_left  = !(solve_budget_on && solve_spent_ms >= solve_budget_ms);
+  const bool ind_budget_left = !(solve_budget_on && solve_spent_ms >= solve_budget_ms);
   // Mined candidates open the rung on their OWN budget: the mining scenario is
   // exactly a run whose main budget the stuck obligation already exhausted, so
   // gating their step proof on ind_budget_left would make mining structurally
@@ -16386,8 +15939,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       // Clean bounded-proven asserts AND clean checked assumes (input or
       // internal class) are candidates: a checked assume earns step-frame use
       // only by surviving the same Houdini fixpoint (rule E) — never by fiat.
-      if ((pr.kind != "assume" || !is_unchecked_assume_class(pr.aclass)) && pr.refuted_at < 0 && pr.undecided_at < 0
-          && pr.proven_to >= 0) {
+      if ((pr.kind != "assume" || !is_unchecked_assume_class(pr.aclass)) && pr.refuted_at < 0 && pr.undecided_at < 0 && pr.proven_to >= 0) {
         cand.push_back(i);
       }
     }
@@ -16447,8 +15999,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           iso->setOption("bv-sat-solver", "cadical");
         }
       }
-      cvc5::Solver& rs         = iso ? *iso : solver;
-      auto          rung_check = [&](const cvc5::Term& bad, const cvc5::Term& act) -> cvc5::Result {
+      cvc5::Solver& rs = iso ? *iso : solver;
+      auto rung_check = [&](const cvc5::Term& bad, const cvc5::Term& act) -> cvc5::Result {
         if (!iso) {
           return budget_check(bad, act);
         }
@@ -16457,11 +16009,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         }
         if (solve_budget_on) {
           const long long remaining = solve_budget_ms - solve_spent_ms;
-          last_check_floored        = remaining < min_ms;
+          last_check_floored = remaining < min_ms;
           rs.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(min_ms, remaining)));
         }
-        const auto   tq = livehd::work_clock::now();
-        cvc5::Result r  = act.isNull() ? rs.checkSatAssuming(bad) : rs.checkSatAssuming({bad, act});
+        const auto tq = livehd::work_clock::now();
+        cvc5::Result r = act.isNull() ? rs.checkSatAssuming(bad) : rs.checkSatAssuming({bad, act});
         charge_side(rs);
         if (solve_budget_on) {
           solve_spent_ms += now_ms(tq);
@@ -16485,9 +16037,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           if (phase_run) {
             if (auto rit = reset_negset.find(name); rit != reset_negset.end()) {
               const bool drive_zero = !rit->second;  // deasserted: active-low -> all-1, active-high -> 0
-              cvc5::Term lvl = drive_zero
-                                   ? tm.mkBitVector(static_cast<uint32_t>(info.w), 0)
-                                   : tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(info.w), 0)});
+              cvc5::Term lvl = drive_zero ? tm.mkBitVector(static_cast<uint32_t>(info.w), 0)
+                                          : tm.mkTerm(cvc5::Kind::BITVECTOR_NOT, {tm.mkBitVector(static_cast<uint32_t>(info.w), 0)});
               rs.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {t, lvl}));
             }
           }
@@ -16503,13 +16054,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       for (const auto& [key, a] : mem) {
         fmem[key] = tm.mkConst(a.getSort(), "km0_" + key);
       }
-      Io_name_map<Val>              freads;
+      Io_name_map<Val> freads;
       // occ_key -> per-frame cond Val (design + monitor obligations alike).
       absl::flat_hash_map<int, Val> cond_f[2];
       // Per-frame views, so a `past(x, n)` bind reads frame f - n, exactly as
       // the BMC unroll above reads cycle cyc - n.
-      Io_name_map<Val>              snap_in[2], snap_state[2], snap_out[2];
-      bool                          ind_ok = true;
+      Io_name_map<Val> snap_in[2], snap_state[2], snap_out[2];
+      bool ind_ok = true;
       for (int f = 0; f < 2 && ind_ok; ++f) {
         Io_name_map<Val> fsh = frame_inputs(f);
         for (const auto& [k, v] : fstate) {
@@ -16523,7 +16074,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         for (const auto& [l, r] : fe.equalities) {
           rs.assertFormula(tm.mkTerm(cvc5::Kind::EQUAL, {l, r}));
         }
-        snap_in[f]    = fsh;
+        snap_in[f] = fsh;
         snap_state[f] = fstate;
         for (const auto& [name, v] : fe.outputs) {
           snap_out[f][name] = v;
@@ -16542,15 +16093,15 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             continue;
           }
           Io_name_map<Val> msh;
-          bool             ok = true;
+          bool ok = true;
           for (const auto& b : mon.binds) {
             // A `past(x, n)` bind reads frame f - n. Before frame 0 the step has
             // no history, so it reads a FRESH free value: the step must then hold
             // for any history (sound). Reading the current frame instead turned
             // `x == past(x, 1)` into `x == x` and proved it unbounded.
-            const int  sf = f - b.delay;
-            const int  vf = sf >= 0 ? sf : f;  // frame whose value (or width) is used
-            const Val* v  = nullptr;
+            const int sf = f - b.delay;
+            const int vf = sf >= 0 ? sf : f;  // frame whose value (or width) is used
+            const Val* v = nullptr;
             if (b.src == Monitor::Bind::Src::state) {
               if (auto it = snap_state[vf].find(b.key); it != snap_state[vf].end()) {
                 v = &it->second;
@@ -16572,9 +16123,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               msh[b.ident] = *v;
             } else {
               const uint32_t w = static_cast<uint32_t>(v->width > 0 ? v->width : 1);
-              msh[b.ident]     = Val{tm.mkConst(tm.mkBitVectorSort(w), std::format("kh{}_m{}_{}_d{}", f, mi, b.ident, b.delay)),
-                                     v->width,
-                                     v->is_signed};
+              msh[b.ident] = Val{tm.mkConst(tm.mkBitVectorSort(w), std::format("kh{}_m{}_{}_d{}", f, mi, b.ident, b.delay)), v->width, v->is_signed};
             }
           }
           if (!ok) {
@@ -16602,7 +16151,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             }
           }
           fstate = std::move(ns);
-          fmem   = std::move(fe.next_mem);
+          fmem = std::move(fe.next_mem);
           freads = std::move(fe.next_read);
         }
       }
@@ -16664,9 +16213,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           // survivors' conjunction is inductive; the BMC run + their base
           // proofs are its base case). Their checks bill the mining budget.
           std::vector<cvc5::Term> mc_f0(mined_rep.size()), mc_f1(mined_rep.size());
-          std::vector<size_t>     malive;
+          std::vector<size_t> malive;
           for (size_t i = 0; i < mined_rep.size(); ++i) {
-            bool       o0 = false, o1 = false;
+            bool o0 = false, o1 = false;
             cvc5::Term a = subst_to(mined_rep[i], mined_meta[i].keys, fstate0, o0);
             cvc5::Term b = subst_to(mined_rep[i], mined_meta[i].keys, fstate, o1);
             if (o0 && o1) {
@@ -16676,7 +16225,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             }
           }
           std::vector<size_t> ind_drops;  // dropped with a real step counterexample
-          bool                ind_exact = alive.size() == cand.size();
+          bool ind_exact = alive.size() == cand.size();
           bool changed = true;
           while (changed && (!alive.empty() || !malive.empty())) {
             changed = false;
@@ -16686,7 +16235,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               // up block C's induction (nor vice versa); design-tier candidates
               // stay unconditional hypotheses for everyone.
               const cvc5::Term hact = act_of(res.props[ix].scope);
-              cvc5::Term       h    = truth(cond_f[0].at(occ_of(ix)));
+              cvc5::Term h = truth(cond_f[0].at(occ_of(ix)));
               rs.assertFormula(hact.isNull() ? h : tm.mkTerm(cvc5::Kind::IMPLIES, {hact, h}));
             }
             for (size_t i : malive) {
@@ -16694,14 +16243,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             }
             std::vector<size_t> keep;
             for (size_t ix : alive) {
-              const int  w   = cond_f[1].at(occ_of(ix)).width > 0 ? cond_f[1].at(occ_of(ix)).width : 1;
-              cvc5::Term bad = tm.mkTerm(cvc5::Kind::EQUAL,
-                                         {fit_to(tm, cond_f[1].at(occ_of(ix)), w), tm.mkBitVector(static_cast<uint32_t>(w), 0)});
+              const int w = cond_f[1].at(occ_of(ix)).width > 0 ? cond_f[1].at(occ_of(ix)).width : 1;
+              cvc5::Term bad = tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, cond_f[1].at(occ_of(ix)), w), tm.mkBitVector(static_cast<uint32_t>(w), 0)});
               // Under the total budget each rung check is floored, so a candidate
               // the solver cannot confirm within the remaining budget is simply
               // dropped (kept only on a definitive UNSAT) — a budget-out only ever
               // loses an unbounded upgrade, never manufactures one.
-              const auto         trk    = livehd::work_clock::now();
+              const auto trk = livehd::work_clock::now();
               const cvc5::Result sr = rung_check(bad, act_of(res.props[ix].scope));
               res.props[ix].solve_work += now_ms(trk);
               if (sr.isUnsat()) {
@@ -16720,7 +16268,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               }
             }
             rs.pop();
-            alive  = std::move(keep);
+            alive = std::move(keep);
             malive = std::move(mkeep);
           }
           for (size_t ix : alive) {
@@ -16766,22 +16314,18 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       pr.verdict = Verdict::Refuted;
     } else if (pr.undecided_at >= 0) {
       pr.verdict = Verdict::Undecided;
-    } else if (pr.proven_to >= 0 && !pr.unbounded && budget_frozen.contains(static_cast<size_t>(&pr - res.props.data()))
-               && pr.proven_to < total_cyc - 1) {
+    } else if (pr.proven_to >= 0 && !pr.unbounded && budget_frozen.contains(static_cast<size_t>(&pr - res.props.data())) && pr.proven_to < total_cyc - 1) {
       // The total-budget freeze stopped this obligation before the REQUESTED
       // last cycle: a check cut short by the clock is TIMEOUT-budget ("proven to
       // cycle k"), never a PROVEN-bounded at a smaller depth (owner ruling
       // 2026-10-14). Every consumer of the verdict (formal verify, the
       // compile tier) then agrees. proven_to keeps the depth it reached.
-      pr.verdict       = Verdict::Undecided;
-      pr.undecided_at  = pr.proven_to + 1;
+      pr.verdict = Verdict::Undecided;
+      pr.undecided_at = pr.proven_to + 1;
       pr.undecided_why = std::format(
           "proven to cycle {}; not checked past cycle {}: the formal.work_budget={}s total budget ran out before the requested "
           "cycle {} (raise --set formal.work_budget)",
-          pr.proven_to,
-          pr.proven_to,
-          opts.work_budget,
-          total_cyc - 1);
+          pr.proven_to, pr.proven_to, opts.work_budget, total_cyc - 1);
     } else if (pr.proven_to >= 0) {
       pr.verdict = Verdict::Proven;  // BOUNDED: every checked cycle <= proven_to is UNSAT
     }
@@ -16844,17 +16388,17 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (acc != nullptr) {  // --stats: raw checkSat, not through budget_check/mine_check
         ++acc->checks;
       }
-      cvc5::Result r         = act.isNull() ? solver.checkSat() : solver.checkSatAssuming(act);
+      cvc5::Result r = act.isNull() ? solver.checkSat() : solver.checkSatAssuming(act);
       solver_meter.charge();
       if (r.isSat() && !vkey.empty() && opts.verify_cache_store) {
         opts.verify_cache_store(vkey);
       }
-      bool         bad_scope = false;
-      std::string  why;  // the demoted proofs' reason (Prop_result::undecided_why)
+      bool bad_scope = false;
+      std::string why;  // the demoted proofs' reason (Prop_result::undecided_why)
       if (r.isUnsat()) {
-        bad_scope   = true;
-        why         = scope.empty() ? std::string{"assume set CONTRADICTORY (all proofs vacuous)"}
-                                    : std::format("assume set CONTRADICTORY in block '{}' (its proofs vacuous)", scope);
+        bad_scope = true;
+        why = scope.empty() ? std::string{"assume set CONTRADICTORY (all proofs vacuous)"}
+                            : std::format("assume set CONTRADICTORY in block '{}' (its proofs vacuous)", scope);
         res.detail += "; " + why;
         res.vacuous = true;
         res.vacuous_scopes.push_back(scope);
@@ -16863,9 +16407,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // UNDECIDED consistency check is not a contradiction: the demoted proofs
         // carry the check's own cause (a limit stays a TIMEOUT), and the scope
         // is not reported as contradictory.
-        bad_scope   = true;
-        why         = (scope.empty() ? std::string{"assume consistency check undecided"}
-                                     : std::format("assume consistency check for block '{}' undecided", scope))
+        bad_scope = true;
+        why = (scope.empty() ? std::string{"assume consistency check undecided"} : std::format("assume consistency check for block '{}' undecided", scope))
               + cvc5_undecided_detail(r, opts.work_budget) + "; proofs under it not reported";
         res.detail += "; " + why;
       }
@@ -16880,8 +16423,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           continue;
         }
         if ((pr.kind != "assume" || !is_unchecked_assume_class(pr.aclass)) && pr.verdict == Verdict::Proven) {
-          pr.verdict       = Verdict::Undecided;
-          pr.unbounded     = false;
+          pr.verdict = Verdict::Undecided;
+          pr.unbounded = false;
           pr.undecided_why = why;
         }
       }
@@ -16931,9 +16474,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // property's cone, so a "guard can be true" answer is kept per cone key. When
   // every guarded property hits, skip the check (and the full bit-blast its
   // first checkSat would cost on a run that reused every proof).
-  auto guard_key = [&](const Prop_result& pr) {
-    return pr.cone_key_any.size() > 4 ? "pguard1:" + pr.cone_key_any.substr(0, pr.cone_key_any.size() - 4) : std::string{};
-  };
+  auto guard_key
+      = [&](const Prop_result& pr) { return pr.cone_key_any.size() > 4 ? "pguard1:" + pr.cone_key_any.substr(0, pr.cone_key_any.size() - 4) : std::string{}; };
   bool guards_known = any_guarded && opts.verify_cache_lookup;
   if (guards_known) {
     for (const auto& [occ, ix] : prop_ix) {
@@ -16973,8 +16515,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (!gso) {
         return budget_check(t);
       }
-      const auto   tq = livehd::work_clock::now();
-      cvc5::Result r  = gs.checkSatAssuming(t);
+      const auto tq = livehd::work_clock::now();
+      cvc5::Result r = gs.checkSatAssuming(t);
       charge_side(gs);
       if (solve_budget_on) {
         solve_spent_ms += now_ms(tq);
@@ -16996,7 +16538,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       vmem[key] = tm.mkConst(a.getSort(), "vgm_" + key);
     }
     Io_name_map<Val> vreads;
-    Encoded          ve = enc.encode(design, &vsh, "vg_", &vmem, &vreads);
+    Encoded ve = enc.encode(design, &vsh, "vg_", &vmem, &vreads);
     if (ve.ok) {
       // PUSH/POP around the frame. This is the only place in prove_properties
       // that ADDS assertions after the verdicts are settled, and the
@@ -17041,9 +16583,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         if (pr.verdict == Verdict::Refuted) {
           continue;
         }
-        const int        gw = gv.width > 0 ? gv.width : 1;
-        const cvc5::Term holds
-            = tm.mkTerm(cvc5::Kind::DISTINCT, {fit_to(tm, gv, gw), tm.mkBitVector(static_cast<uint32_t>(gw), 0)});
+        const int gw = gv.width > 0 ? gv.width : 1;
+        const cvc5::Term holds = tm.mkTerm(cvc5::Kind::DISTINCT, {fit_to(tm, gv, gw), tm.mkBitVector(static_cast<uint32_t>(gw), 0)});
         // Through budget_check, NOT a raw checkSatAssuming: this is one query
         // per guarded obligation and a hard guard can eat a full timeout each,
         // so bypassing the accounting let a diagnostic sweep silently multiply
@@ -17072,12 +16613,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   if (has_bbox && any_refuted) {
     // Disclosure, not a demotion: the counterexample is REFUTED-cex under the
     // boxed model; only its replay is limited (Verify_result::cex_free_box).
-    res.cex_free_box  = true;
+    res.cex_free_box = true;
     res.detail       += "; counterexample may use free blackbox output(s) (the boxed model is the contract; a "
                         "source-level replay cannot drive them)";
   }
-  res.detail += "; " + std::to_string(N) + " checked steps"
-                + (reset_hold ? " after " + std::to_string(reset_hold) + " reset-hold" : "")
+  res.detail += "; " + std::to_string(N) + " checked steps" + (reset_hold ? " after " + std::to_string(reset_hold) + " reset-hold" : "")
                 + (reset_negset.empty() && opts.phase != "free_toreset" ? "; WARNING no primary reset input found" : "");
   if (split_checks > 0) {
     res.detail += "; case-split " + verify_split.name + " on " + std::to_string(split_checks) + " obligation check(s)";
@@ -17148,7 +16688,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       return false;
     };
     std::function<bool(const cvc5::Term&, bool, std::string&)> rcmp = [&](const cvc5::Term& t, bool neg, std::string& out) {
-      const auto  k  = t.getKind();
+      const auto k = t.getKind();
       const char* op = nullptr;
       if (k == cvc5::Kind::NOT) {
         return rcmp(t[0], !neg, out);
@@ -17213,8 +16753,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         res.mined.push_back(mined_meta[i]);
       }
     }
-    res.detail += "; mined " + std::to_string(n_inductive) + " inductive invariant(s) of " + std::to_string(mined_tried)
-                  + " base candidate(s)";
+    res.detail += "; mined " + std::to_string(n_inductive) + " inductive invariant(s) of " + std::to_string(mined_tried) + " base candidate(s)";
   }
   // Soft-budget accounting. `timeout` is a TARGET, so the honest report is what
   // was actually spent against it, over how many units, and how many of those
@@ -17229,17 +16768,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     }
     res.budget_target_s = opts.work_budget;
     res.budget_spent_ms = solve_spent_ms;
-    res.budget_units    = n_units;
-    res.budget_floored  = static_cast<int>(floored_units.size());
-    res.budget_floor_s  = opts.min_work;
+    res.budget_units = n_units;
+    res.budget_floored = static_cast<int>(floored_units.size());
+    res.budget_floor_s = opts.min_work;
     if (solve_spent_ms > solve_budget_ms || !floored_units.empty()) {
-      res.detail += std::format("; work budget {} target / {}.{:01} actual (work units) over {} unit(s), {} on the {} floor",
-                                opts.work_budget,
-                                solve_spent_ms / 1000,
-                                (solve_spent_ms % 1000) / 100,
-                                n_units,
-                                floored_units.size(),
-                                opts.min_work);
+      res.detail += std::format("; work budget {} target / {}.{:01} actual (work units) over {} unit(s), {} on the {} floor", opts.work_budget,
+                                solve_spent_ms / 1000, (solve_spent_ms % 1000) / 100, n_units, floored_units.size(), opts.min_work);
     }
   }
   if (budget_capped) {
@@ -17255,7 +16789,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // verdict. The cvc5 timeout-core API is experimental, so it is best-effort.
   if (opts.spec_mining_work > 0 && !unknown_bad.empty()) {
     std::vector<cvc5::Term> bads;
-    std::vector<size_t>     bad_ix;
+    std::vector<size_t> bad_ix;
     for (const auto& [ix, t] : unknown_bad) {
       if (ix < res.props.size() && res.props[ix].verdict == Verdict::Undecided) {
         bads.push_back(t);
@@ -17267,16 +16801,15 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         if (acc != nullptr) {  // --stats: a full solve of its own, counted like a check
           ++acc->checks;
         }
-        auto              tc = solver.getTimeoutCoreAssuming(bads);
+        auto tc = solver.getTimeoutCoreAssuming(bads);
         std::vector<bool> consumed(bads.size(), false);
-        std::string       names;
+        std::string names;
         for (const auto& ct : tc.second) {
           for (size_t j = 0; j < bads.size(); ++j) {
             if (!consumed[j] && bads[j] == ct) {
-              consumed[j]     = true;
-              const auto& pr  = res.props[bad_ix[j]];
-              names          += (names.empty() ? "" : ", ") + (pr.loc.empty() ? pr.kind : pr.kind + "@" + pr.loc)
-                                + (pr.msg.empty() ? "" : " \"" + pr.msg + "\"");
+              consumed[j] = true;
+              const auto& pr = res.props[bad_ix[j]];
+              names += (names.empty() ? "" : ", ") + (pr.loc.empty() ? pr.kind : pr.kind + "@" + pr.loc) + (pr.msg.empty() ? "" : " \"" + pr.msg + "\"");
               res.budget_core.push_back(static_cast<int>(bad_ix[j]));  // structured core (P2 report)
               break;
             }
@@ -17287,9 +16820,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // jointly violated (a real unsat core, not a hardness signal); sat is an
         // empty core (names stays empty and is skipped).
         if (!names.empty()) {
-          const char* why  = tc.first.isUnsat() ? "jointly UNSATISFIABLE (cannot all be violated)" : "jointly exhaust the solver";
-          res.detail       += "; spec_mining_work core (" + std::to_string(tc.second.size()) + "/" + std::to_string(bads.size())
-                        + " obligation(s) " + why + "): " + names;
+          const char* why = tc.first.isUnsat() ? "jointly UNSATISFIABLE (cannot all be violated)" : "jointly exhaust the solver";
+          res.detail
+              += "; spec_mining_work core (" + std::to_string(tc.second.size()) + "/" + std::to_string(bads.size()) + " obligation(s) " + why + "): " + names;
         }
       } catch (const std::exception& e) {
         res.detail += "; spec_mining_work diagnosis unavailable (" + std::string(e.what()) + ")";
@@ -17313,10 +16846,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // bound option (REFUTED-unchecked), not an unexplained give-up.
   int n_never = 0;
   for (const auto& pr : res.props) {
-    n_never += pr.verdict == Verdict::Undecided && pr.proven_to < 0 && pr.refuted_at < 0 && pr.undecided_at < 0
-                       && pr.undecided_why.starts_with("never checked:")
-                   ? 1
-                   : 0;
+    n_never
+        += pr.verdict == Verdict::Undecided && pr.proven_to < 0 && pr.refuted_at < 0 && pr.undecided_at < 0 && pr.undecided_why.starts_with("never checked:")
+               ? 1
+               : 0;
   }
   if (n_never > 0) {
     res.detail += std::format("; {} obligation(s) never checked: history deeper than formal.bound={}", n_never, N);
@@ -17327,12 +16860,10 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   return res;
 }
 
-static Verify_result prove_properties_unchecked(hhds::Graph* design, const Lec_options& opts,
-                                                const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                                                const std::vector<Monitor>*                         monitors);
-static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_options& opts,
-                                               const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                                               const std::vector<Monitor>*                         monitors);
+static Verify_result prove_properties_unchecked(hhds::Graph* design, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
+                                                const std::vector<Monitor>* monitors);
+static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
+                                               const std::vector<Monitor>* monitors);
 // Per-property cone cache, all-cycles tier: runs after prove_properties_impl,
 // once `unbounded` is final (the induction ladder sets it after the BMC loop).
 static void cone_cache_finish(Verify_result& res, const Lec_options& opts) {
@@ -17341,15 +16872,14 @@ static void cone_cache_finish(Verify_result& res, const Lec_options& opts) {
       p.unbounded = true;  // the saved proof covers every cycle
       continue;
     }
-    if (opts.verify_cache_store && !p.cone_key_any.empty() && p.unbounded && p.refuted_at < 0
-        && p.undecided_at < 0) {
+    if (opts.verify_cache_store && !p.cone_key_any.empty() && p.unbounded && p.refuted_at < 0 && p.undecided_at < 0) {
       opts.verify_cache_store(std::string{p.cone_key_any});
     }
   }
 }
 
-Verify_result prove_properties(hhds::Graph* design, const Lec_options& opts,
-                               const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, const std::vector<Monitor>* monitors) {
+Verify_result prove_properties(hhds::Graph* design, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
+                               const std::vector<Monitor>* monitors) {
   // Out of memory anywhere in this process (the encoder, a solver, the job
   // manager's lease table) is TIMEOUT-memory, never a crash. A forked child
   // never unwinds to here: fork_race turns its escapes into an exit status.
@@ -17358,14 +16888,13 @@ Verify_result prove_properties(hhds::Graph* design, const Lec_options& opts,
   } catch (const std::bad_alloc& e) {
     Verify_result out;
     out.verdict = Verdict::Undecided;
-    out.detail  = out_of_memory_detail("the property engine", e.what());
+    out.detail = out_of_memory_detail("the property engine", e.what());
     return out;
   }
 }
 
-static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_options& opts,
-                                               const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                                               const std::vector<Monitor>*                         monitors) {
+static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
+                                               const std::vector<Monitor>* monitors) {
   uint64_t units = solver_job_units(design, design, opts.bound, &opts, sub_lib) / 2;
   if (monitors) {
     for (const auto& monitor : *monitors) {
@@ -17374,14 +16903,14 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
       }
     }
   }
-  auto&            manager = livehd::Job_manager::global();
+  auto& manager = livehd::Job_manager::global();
   livehd::Job_slot slot;
   if (!manager.owns_slot() && !manager.nested()) {  // nested: the parent's capacity (see prove_equal)
     slot = manager.acquire(livehd::Job_class::formal_arm, units, 0);
     if (!slot) {
       Verify_result result;
       result.verdict = Verdict::Undecided;
-      result.detail  = "work_budget exhausted while queued for property verification";
+      result.detail = "work_budget exhausted while queued for property verification";
       return result;
     }
   }
@@ -17391,7 +16920,7 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
   }
   auto work = [&](int) {
     Cached_run c;
-    auto       worker       = opts;
+    auto worker = opts;
     worker._isolated_worker = true;
     if (opts.verify_cache_lookup) {
       worker.verify_cache_lookup = [&](std::string_view key) {
@@ -17424,22 +16953,14 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
     c.r = prove_properties_unchecked(design, worker, sub_lib, monitors);
     return c;
   };
-  auto race = fork_race<Cached_run>(
-      1,
-      work,
-      ser_cached,
-      deser_cached,
-      [](int, const Cached_run&) { return false; },
-      race_deadline_ms(opts),
-      0,
-      units);
+  auto race = fork_race<Cached_run>(1, work, ser_cached, deser_cached, [](int, const Cached_run&) { return false; }, race_deadline_ms(opts), 0, units);
   if (!race.forked) {
     return prove_properties_unchecked(design, opts, sub_lib, monitors);
   }
   if (!race.done[0]) {
     Verify_result out;
-    out.verdict    = Verdict::Undecided;
-    out.detail       = "property proof worker produced no result";
+    out.verdict = Verdict::Undecided;
+    out.detail = "property proof worker produced no result";
     out.elapsed_work = race.elapsed_ms;
     return out;
   }
@@ -17447,8 +16968,8 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
     // The worker died without a result: say what killed it (out of memory is
     // TIMEOUT-memory; anything else an engine crash), never an empty detail.
     Verify_result out;
-    out.verdict    = Verdict::Undecided;
-    out.detail     = "property proof worker died: " + race.death[0];
+    out.verdict = Verdict::Undecided;
+    out.detail = "property proof worker died: " + race.death[0];
     out.elapsed_work = race.elapsed_ms;
     return out;
   }
@@ -17466,31 +16987,30 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
   return completed.r;
 }
 
-static Verify_result prove_properties_unchecked(hhds::Graph* design, const Lec_options& opts,
-                                                const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
-                                                const std::vector<Monitor>*                         monitors) {
+static Verify_result prove_properties_unchecked(hhds::Graph* design, const Lec_options& opts, const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
+                                                const std::vector<Monitor>* monitors) {
   if (has_activation_loops(design, sub_lib)) {
-    hhds::GraphLibrary                        scratch;
-    std::shared_ptr<hhds::Graph>              scratch_top;
+    hhds::GraphLibrary scratch;
+    std::shared_ptr<hhds::Graph> scratch_top;
     std::vector<std::shared_ptr<hhds::Graph>> scratch_graphs;
     if (!build_activation_scratch(design, sub_lib, scratch, scratch_top, scratch_graphs)) {
       Verify_result failure;
       failure.unsupported = true;
-      failure.detail      = "could not realize activation-capable loop occurrences in private formal scratch state";
+      failure.detail = "could not realize activation-capable loop occurrences in private formal scratch state";
       return failure;
     }
-    Cvc5_stats    acc;
-    Verify_result res  = prove_properties_impl(scratch_top.get(), opts, sub_lib, monitors, opts.stats ? &acc : nullptr);
-    res.cvc5          += acc;
+    Cvc5_stats acc;
+    Verify_result res = prove_properties_impl(scratch_top.get(), opts, sub_lib, monitors, opts.stats ? &acc : nullptr);
+    res.cvc5 += acc;
     cone_cache_finish(res, opts);
     return res;
   }
 
-  Cvc5_stats    acc;
-  Verify_result res  = prove_properties_impl(design, opts, sub_lib, monitors, opts.stats ? &acc : nullptr);
+  Cvc5_stats acc;
+  Verify_result res = prove_properties_impl(design, opts, sub_lib, monitors, opts.stats ? &acc : nullptr);
   // MERGE, never assign: under engine=auto `res` already carries the forked
   // strategy children's deserialized stats while this process built no Solver.
-  res.cvc5          += acc;
+  res.cvc5 += acc;
   cone_cache_finish(res, opts);
   return res;
 }

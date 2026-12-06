@@ -17,9 +17,9 @@
 // producer tests: u (D) drives v (S) across a 10x2 um frame, with one
 // prospective B buffer at site r/5 for the u:Y net.
 namespace livehd::placement::buffering::test_fixture {
-namespace b    = livehd::placement::buffering;
-namespace dp   = DreamPlace::native;
-namespace tc   = livehd::placement::timeclosure;
+namespace b = livehd::placement::buffering;
+namespace dp = DreamPlace::native;
+namespace tc = livehd::placement::timeclosure;
 namespace late = livehd::placement::late;
 inline const char* fixture_liberty() {
   return R"(library(test){time_unit:"1ps";capacitive_load_unit(1,ff);default_input_pin_cap:0;
@@ -32,16 +32,16 @@ timing(){related_pin:A;timing_sense:positive_unate;cell_rise(scalar){values("3")
 }
 struct Fixture : livehd::placement::test_fixture::Timing_circuit {
   // Physical pin order of the DREAMPlace design below.
-  static inline const std::vector<std::string>     pin_names = {"a", "u:A", "u:Y", "v:A", "v:Y", "z"};
-  tc::Gp_timing_settings                           timing_settings;
-  b::Checkpoint_settings                           settings;
-  dp::Design                                       physical;
-  livehd::physical::Parasitics                     rc;
-  physical::Pin_locations                          locations;
-  late::Result                                     timing;
-  std::string                                      liberty = fixture_liberty();
-  tc::Pin_weights                                  weights;
-  b::Gap_force_payload                             base;
+  static inline const std::vector<std::string> pin_names = {"a", "u:A", "u:Y", "v:A", "v:Y", "z"};
+  tc::Gp_timing_settings timing_settings;
+  b::Checkpoint_settings settings;
+  dp::Design physical;
+  livehd::physical::Parasitics rc;
+  physical::Pin_locations locations;
+  late::Result timing;
+  std::string liberty = fixture_liberty();
+  tc::Pin_weights weights;
+  b::Gap_force_payload base;
   Fixture() : Timing_circuit(fixture_liberty(), "joint_checkpoint", {"a", "clk"}, {"z"}) {
     timing_settings.models = library;
     auto u = cell("u", "D"), v = cell("v", "S");
@@ -49,11 +49,10 @@ struct Fixture : livehd::placement::test_fixture::Timing_circuit {
     v.create_sink_pin("A").connect_driver(u.create_driver_pin("Y"));
     graph->get_output_pin("z").connect_driver(v.create_driver_pin("Y"));
     timing_settings.constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
-    timing_settings.constraints.inputs["a"]    = {
+    timing_settings.constraints.inputs["a"] = {
         {10, 10},
         { 1,  1},
-        std::nullopt,
-        "main"
+        std::nullopt, "main"
     };
     timing_settings.constraints.outputs["z"] = {
         {100, 100},
@@ -61,45 +60,44 @@ struct Fixture : livehd::placement::test_fixture::Timing_circuit {
         "main"
     };
     timing_settings.constraints.complete = true;
-    timing_settings.correction_max_age   = 1;
-    timing_settings.interval             = 4;
-    physical.layout                      = {0, 0, 10000, 2000, 1000, 1000};
-    physical.num_movable                 = 2;
-    physical.node_x                      = {2000, 8000, 0, 10000};
-    physical.node_y                      = {0, 0, 500, 500};
-    physical.node_size_x                 = {1000, 1000, 0, 0};
-    physical.node_size_y                 = {1000, 1000, 0, 0};
-    physical.node_macro                  = {0, 0, 0, 0};
-    physical.pin2node                    = {2, 0, 0, 1, 1, 3};
-    physical.pin_offset_x                = {0, 0, 1000, 0, 1000, 0};
-    physical.pin_offset_y                = {0, 500, 500, 500, 500, 0};
-    physical.flat_net2pin                = {0, 1, 2, 3, 4, 5};
-    physical.flat_net2pin_start          = {0, 2, 4, 6};
+    timing_settings.correction_max_age = 1;
+    timing_settings.interval = 4;
+    physical.layout = {0, 0, 10000, 2000, 1000, 1000};
+    physical.num_movable = 2;
+    physical.node_x = {2000, 8000, 0, 10000};
+    physical.node_y = {0, 0, 500, 500};
+    physical.node_size_x = {1000, 1000, 0, 0};
+    physical.node_size_y = {1000, 1000, 0, 0};
+    physical.node_macro = {0, 0, 0, 0};
+    physical.pin2node = {2, 0, 0, 1, 1, 3};
+    physical.pin_offset_x = {0, 0, 1000, 0, 1000, 0};
+    physical.pin_offset_y = {0, 500, 500, 500, 500, 0};
+    physical.flat_net2pin = {0, 1, 2, 3, 4, 5};
+    physical.flat_net2pin_start = {0, 2, 4, 6};
     physical.build_maps();
     physical.validate();
-    settings.start                  = 0;
+    settings.start = 0;
     settings.allocation.max_seconds = 1;
-    settings.generate               = [this](const b::Checkpoint_input& input) { return problem(input.locations); };
+    settings.generate = [this](const b::Checkpoint_input& input) { return problem(input.locations); };
     refresh(physical);
 #if DREAMPLACE_NATIVE_PIN_TIMING_API >= 3
     late::Waveform_session proxy(*graph, timing_settings.models, timing_settings.constraints);
     timing = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true});
     tc::Pin_weight_bank bank;
     weights = bank.update(timing);
-    base    = pin_weights(weights);
+    base = pin_weights(weights);
 #endif
   }
   livehd::placement::Rc_policy policy() const {
     return {
         {0, 0, 0, 0},
-        1000,
-        "ideal_hermetic"
+        1000, "ideal_hermetic"
     };
   }
   void refresh(const dp::Design& d) {
     locations.clear();
     for (size_t p = 0; p < pin_names.size(); ++p) {
-      const int n             = d.pin2node[p];
+      const int n = d.pin2node[p];
       locations[pin_names[p]] = {d.node_x[n] + d.pin_offset_x[p], d.node_y[n] + d.pin_offset_y[p]};
     }
     rc.nets = {
@@ -120,24 +118,22 @@ struct Fixture : livehd::placement::test_fixture::Timing_circuit {
     },
         {});
     b::Allocation_net net;
-    net.owner          = "u:Y";
+    net.owner = "u:Y";
     net.classification = b::Net_class::outside_window;
     b::Context context;
-    context.core                    = {0, 0, 10, 2};
+    context.core = {0, 0, 10, 2};
     context.normalization_period_ps = 999;
     const auto pos = [&](const std::string& n) { return b::Point{pins.at(n).first / 1000, pins.at(n).second / 1000}; };
     context.driver = {
-        "u",
-        {"D", "A", "Y"},
-        pos("u:Y"),
-        {999, 999},
-        {999, 999}
+        "u", {"D", "A", "Y"},
+         pos("u:Y"), {999, 999},
+         {999, 999}
     };
     context.sinks = {
         {"v:A", "S", "A", pos("v:A"), {-999, -999}, {99, 99}}
     };
     context.capacity["sites:r"] = 10;
-    net.context                 = context;
+    net.context = context;
     b::Routing_tree tree;
     tree.vertices = {
         {pos("u:Y"),  {}, {}},
@@ -145,18 +141,16 @@ struct Fixture : livehd::placement::test_fixture::Timing_circuit {
         {pos("v:A"), {0}, {}}
     };
     const auto length = [](b::Point a, b::Point z) { return std::abs(a.x - z.x) + std::abs(a.y - z.y); };
-    tree.segments     = {
+    tree.segments = {
         {0, 1, 0, 0, length(tree.vertices[0].position, tree.vertices[1].position), true},
         {1, 2, 0, 0, length(tree.vertices[1].position, tree.vertices[2].position), true}
     };
     b::Buffer buffer{
-        "repair0",
-        {"B", "A", "Y"},
-        {5, .5},
-        {6, .5},
-        {5, 0, 6, 1},
-        true,
-        {{"sites:r", 1}}
+        "repair0", {"B", "A", "Y"},
+         {5, .5},
+         {6, .5},
+         {5, 0, 6, 1},
+         true, {{"sites:r", 1}}
     };
     tree.vertices[1].options = {
         {buffer, {"r", 5, 1}, true}
@@ -179,8 +173,8 @@ struct Fixture : livehd::placement::test_fixture::Timing_circuit {
     for (size_t i = 0; i < pin_names.size(); ++i) {
       if (fresh.pins.contains(pin_names[i])) {
         const auto& w = fresh.pins.at(pin_names[i]);
-        p.driver[i]   = drivers.at(w.driver);
-        p.weight[i]   = w.weight;
+        p.driver[i] = drivers.at(w.driver);
+        p.weight[i] = w.weight;
       }
     }
     return p;
@@ -189,31 +183,30 @@ struct Fixture : livehd::placement::test_fixture::Timing_circuit {
 };
 // Public placement options for one fixed 12-iteration final GP of the
 // fixture design with native timing; the caller adds native buffering.
-inline livehd::placement::Options public_placement_options(Fixture& f, const std::filesystem::path& lef,
-                                                           const std::filesystem::path& lib, const std::filesystem::path& def,
-                                                           const std::filesystem::path&       output,
+inline livehd::placement::Options public_placement_options(Fixture& f, const std::filesystem::path& lef, const std::filesystem::path& lib,
+                                                           const std::filesystem::path& def, const std::filesystem::path& output,
                                                            const livehd::physical::Floorplan& frame) {
   livehd::placement::Options o;
-  o.lefs       = {lef.string()};
-  o.liberty    = lib.string();
-  o.floorplan  = def.string();
+  o.lefs = {lef.string()};
+  o.liberty = lib.string();
+  o.floorplan = def.string();
   o.output_dir = output.string();
   o.fp_place = o.final_cells = o.macro_snap = o.fp_auto = false;
   o.fp_pin_adjust = o.macro_pin_adjust = false;
-  o.halo_x = o.halo_y      = 0;
-  o.optimization_pending   = true;
+  o.halo_x = o.halo_y = 0;
+  o.optimization_pending = true;
   o.preserve_imported_ties = true;
-  o.threads                = 1;
+  o.threads = 1;
   o.iterations = o.min_iterations = 12;
-  o.bins                          = 4;
-  o.density                       = .5;
-  o.post_density_factor           = 0;
-  o.routability                   = false;
+  o.bins = 4;
+  o.density = .5;
+  o.post_density_factor = 0;
+  o.routability = false;
   o.resistance_ohm_um = o.capacitance_ff_um = 0;
-  o.restart_seed                            = std::make_shared<livehd::physical::Floorplan>(frame);
-  f.timing_settings.start                   = 0;
-  f.timing_settings.continuing_rollback     = true;
-  o.native_gp_timing                        = std::make_shared<tc::Gp_timing_settings>(f.timing_settings);
+  o.restart_seed = std::make_shared<livehd::physical::Floorplan>(frame);
+  f.timing_settings.start = 0;
+  f.timing_settings.continuing_rollback = true;
+  o.native_gp_timing = std::make_shared<tc::Gp_timing_settings>(f.timing_settings);
   return o;
 }
 }  // namespace livehd::placement::buffering::test_fixture

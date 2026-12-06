@@ -18,7 +18,7 @@ namespace {
 // member). Only a reservation hint: a wrong one costs a regrow, never a byte.
 std::size_t text_size_hint(const std::string& path, bool gz) {
   std::error_code ec;
-  const auto      size = std::filesystem::file_size(path, ec);
+  const auto size = std::filesystem::file_size(path, ec);
   if (ec) {
     return 0;
   }
@@ -35,17 +35,16 @@ std::size_t text_size_hint(const std::string& path, bool gz) {
   if (!in) {
     return 0;
   }
-  const std::uint64_t isize
-      = tail[0] | (std::uint64_t{tail[1]} << 8U) | (std::uint64_t{tail[2]} << 16U) | (std::uint64_t{tail[3]} << 24U);
+  const std::uint64_t isize = tail[0] | (std::uint64_t{tail[1]} << 8U) | (std::uint64_t{tail[2]} << 16U) | (std::uint64_t{tail[3]} << 24U);
   // Deflate cannot expand more than about 1032:1: a larger claim is not a size.
   return isize / 1032 <= size ? static_cast<std::size_t>(isize) : 0;
 }
 }  // namespace
 
 std::optional<std::string> read_liberty_file(const std::string& path, std::size_t max_bytes) {
-  std::string               text;
+  std::string text;
   std::array<char, 1 << 16> block;
-  const bool                gz = path.ends_with(".gz");
+  const bool gz = path.ends_with(".gz");
   // One allocation for a library of gigabytes (growing a string by doubling
   // holds two copies at every regrow), with room for the separator a caller
   // appends after a file.
@@ -74,7 +73,7 @@ std::optional<std::string> read_liberty_file(const std::string& path, std::size_
   int got = 0;
   while (text.size() < max_bytes) {
     const auto want = std::min<std::size_t>(block.size(), max_bytes - text.size());
-    got             = gzread(in, block.data(), static_cast<unsigned>(want));
+    got = gzread(in, block.data(), static_cast<unsigned>(want));
     if (got <= 0) {
       break;
     }

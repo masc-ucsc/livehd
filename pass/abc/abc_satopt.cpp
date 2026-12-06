@@ -16,14 +16,14 @@ namespace livehd::abc {
 
 std::optional<std::vector<bool>> prove_const0(const synth::Lnet& net) {
   auto* previous = Abc_FrameReadGlobalFrame();
-  auto* frame    = Abc_FrameCreate();
+  auto* frame = Abc_FrameCreate();
   if (!frame) {
     return std::nullopt;
   }
   Abc_FrameEnter(frame);
-  const auto        outputs = net.outputs().size();
+  const auto outputs = net.outputs().size();
   std::vector<bool> proven(outputs, false);
-  auto*             ntk = static_cast<Abc_Ntk_t*>(lnet_to_abc(net, "satopt", Lnet_names::proof));
+  auto* ntk = static_cast<Abc_Ntk_t*>(lnet_to_abc(net, "satopt", Lnet_names::proof));
   if (outputs != 0) {
     Abc_NtkAddDummyPiNames(ntk);
     Abc_NtkAddDummyPoNames(ntk);

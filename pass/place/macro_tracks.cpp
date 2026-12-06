@@ -19,46 +19,46 @@ namespace livehd::placement {
 namespace {
 namespace ph = physical;
 struct Access {
-  bool    x;
-  double  low, high, width;
+  bool x;
+  double low, high, width;
   int64_t start, pitch, count;
 };
 struct Pin {
-  std::string         name;
+  std::string name;
   std::vector<Access> access;
-  bool                mixed = false;
+  bool mixed = false;
 };
 struct Profile {
   struct Phase {
-    int64_t     value;
-    unsigned    misses;
+    int64_t value;
+    unsigned misses;
     std::string coverage;
   };
-  std::vector<Pin>   pins;
-  int64_t            period[2] = {1, 1};
+  std::vector<Pin> pins;
+  int64_t period[2] = {1, 1};
   std::vector<Phase> phases[2];
-  unsigned           min_misses[2] = {};
+  unsigned min_misses[2] = {};
 };
 // Line center must be inside the pin. Full-width landing is preferred when the
 // abstract permits it; narrower abstracts still admit an interior connection.
 std::pair<bool, bool> accessible(const Access& a, double origin, bool finite) {
   const auto center = origin + (a.low + a.high) / 2;
-  auto       k      = std::llround((center - a.start) / a.pitch);
+  auto k = std::llround((center - a.start) / a.pitch);
   if (finite) {
     k = std::clamp<int64_t>(k, 0, a.count - 1);
   }
-  const auto line      = double(a.start) + k * a.pitch;
+  const auto line = double(a.start) + k * a.pitch;
   const auto clearance = std::min(line - origin - a.low, origin + a.high - line);
   return {clearance > 1e-7, clearance + 1e-7 >= a.width / 2};
 }
 Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Component& c) {
-  Profile    p;
+  Profile p;
   const auto grid = std::max<int64_t>(1, std::llround(tech.manufacturing_grid * tech.dbu));
   if (grid > 65536 || (tech.manufacturing_grid > 0 && std::abs(grid - tech.manufacturing_grid * tech.dbu) > 1e-7)) {
     throw std::runtime_error("LEF manufacturing grid is not representable in bounded placement DBU");
   }
   p.period[0] = p.period[1] = grid;
-  const auto& m             = tech.macros.at(c.macro);
+  const auto& m = tech.macros.at(c.macro);
   for (const auto& [name, pin] : m.pins) {
     if (pin.use == "POWER" || pin.use == "GROUND") {
       continue;
@@ -73,9 +73,9 @@ Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::C
       if (layer.direction != "VERTICAL" && layer.direction != "HORIZONTAL") {
         continue;
       }
-      const bool   x    = layer.direction == "VERTICAL";
-      const auto   r    = ph::orient_rect(shape.rect.translated(m.origin_x, m.origin_y), m.width, m.height, c.place.orientation);
-      const double low  = (x ? r.xl : r.yl) * tech.dbu;
+      const bool x = layer.direction == "VERTICAL";
+      const auto r = ph::orient_rect(shape.rect.translated(m.origin_x, m.origin_y), m.width, m.height, c.place.orientation);
+      const double low = (x ? r.xl : r.yl) * tech.dbu;
       const double high = (x ? r.xh : r.yh) * tech.dbu;
       if (high <= low) {
         continue;
@@ -85,7 +85,7 @@ Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::C
           return;
         }
         candidate.access.push_back({x, low, high, layer.width * tech.dbu, start, pitch, count});
-        auto&      period = p.period[x ? 0 : 1];
+        auto& period = p.period[x ? 0 : 1];
         const auto factor = pitch / std::gcd(period, pitch);
         if (factor > 65536 / period) {
           throw std::runtime_error("macro routing-track period exceeds bounded phase search: " + c.macro);
@@ -103,9 +103,7 @@ Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::C
       }
     }
     if (!candidate.access.empty()) {
-      candidate.mixed = std::any_of(candidate.access.begin(), candidate.access.end(), [&](const auto& a) {
-        return a.x != candidate.access.front().x;
-      });
+      candidate.mixed = std::any_of(candidate.access.begin(), candidate.access.end(), [&](const auto& a) { return a.x != candidate.access.front().x; });
       p.pins.push_back(std::move(candidate));
     }
   }
@@ -113,11 +111,11 @@ Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::C
     // Without a phase serving every single-axis pin, keep the one serving the
     // most and stop requiring the rest: such macros placed before alignment
     // existed, and alignment must not turn them into placement failures.
-    int64_t  best_phase = -1;
+    int64_t best_phase = -1;
     unsigned best_count = 0;
     for (int64_t phase = 0; phase < p.period[axis]; phase += grid) {
-      bool        valid  = true;
-      unsigned    misses = 0, served = 0;
+      bool valid = true;
+      unsigned misses = 0, served = 0;
       std::string coverage;
       for (const auto& pin : p.pins) {
         bool interior = false, landing = false;
@@ -125,14 +123,14 @@ Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::C
           if (a.x != (axis == 0)) {
             continue;
           }
-          const auto [inside, full]  = accessible(a, phase, false);
-          interior                  |= inside;
-          landing                   |= full;
+          const auto [inside, full] = accessible(a, phase, false);
+          interior |= inside;
+          landing |= full;
         }
         if (pin.mixed) {
           coverage.push_back(static_cast<char>(interior + 2 * landing));
         } else if (pin.access.front().x == (axis == 0)) {
-          valid  &= interior;
+          valid &= interior;
           misses += !landing;
           served += interior;
         }
@@ -154,8 +152,8 @@ Profile profile(const ph::Technology& tech, const ph::Floorplan& fp, const ph::C
       });
       --axis;  // re-derive this axis' phases (and coverage) from the kept pins
     } else {
-      p.min_misses[axis] = std::min_element(p.phases[axis].begin(), p.phases[axis].end(),
-                                           [](const auto& a, const auto& b) { return a.misses < b.misses; })->misses;
+      p.min_misses[axis]
+          = std::min_element(p.phases[axis].begin(), p.phases[axis].end(), [](const auto& a, const auto& b) { return a.misses < b.misses; })->misses;
     }
   }
   return p;
@@ -172,16 +170,13 @@ struct Box {
   int64_t xl, yl, xh, yh;
 };
 Box row_core(const ph::Technology& tech, const ph::Floorplan& layout) {
-  Box core{std::numeric_limits<int64_t>::max(),
-           std::numeric_limits<int64_t>::max(),
-           std::numeric_limits<int64_t>::min(),
-           std::numeric_limits<int64_t>::min()};
+  Box core{std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::max(), std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::min()};
   for (const auto& row : layout.rows) {
     const auto height = std::llround(tech.sites.at(row.site).height * tech.dbu);
-    core.xl           = std::min(core.xl, row.x);
-    core.yl           = std::min(core.yl, row.y);
-    core.xh           = std::max(core.xh, row.x + row.count * row.step);
-    core.yh           = std::max<int64_t>(core.yh, row.y + height);
+    core.xl = std::min(core.xl, row.x);
+    core.yl = std::min(core.yl, row.y);
+    core.xh = std::max(core.xh, row.x + row.count * row.step);
+    core.yh = std::max<int64_t>(core.yh, row.y + height);
   }
   return core;
 }
@@ -196,10 +191,10 @@ bool excluded(const ph::Floorplan& layout, const Box& b) {
 using Member_spans = std::map<std::string, std::array<std::vector<std::array<int64_t, 2>>, 2>>;
 struct Pdn_check {
   const Pg_macro_alignment* alignment = nullptr;
-  Box                       core{};
-  const Member_spans*       members = nullptr;
-  bool                      active(int axis) const { return alignment && alignment->axis[axis].has_value(); }
-  bool                      edge_ok(int axis, int64_t low, int64_t size) const {
+  Box core{};
+  const Member_spans* members = nullptr;
+  bool active(int axis) const { return alignment && alignment->axis[axis].has_value(); }
+  bool edge_ok(int axis, int64_t low, int64_t size) const {
     return alignment->axis[axis]->allows(low, low + size, axis ? core.yl : core.xl, axis ? core.yh : core.xh);
   }
   // A body of `macro` at `low` (size `size`): a rigid group's proxy is admitted only when every member macro's edges
@@ -210,9 +205,7 @@ struct Pdn_check {
     }
     if (members) {
       if (const auto found = members->find(macro); found != members->end()) {
-        return std::all_of(found->second[axis].begin(), found->second[axis].end(), [&](const auto& span) {
-          return edge_ok(axis, low + span[0], span[1]);
-        });
+        return std::all_of(found->second[axis].begin(), found->second[axis].end(), [&](const auto& span) { return edge_ok(axis, low + span[0], span[1]); });
       }
     }
     return edge_ok(axis, low, size);
@@ -237,8 +230,7 @@ struct Clearance {
 };
 bool is_macro(const ph::Technology& tech, const ph::Component& c) { return !tech.macros.at(c.macro).klass.starts_with("CORE"); }
 // Body spacing two objects must keep along each axis.
-std::pair<int64_t, int64_t> spacing(const ph::Technology& tech, const ph::Component& a, const ph::Component& b,
-                                    const Clearance& k) {
+std::pair<int64_t, int64_t> spacing(const ph::Technology& tech, const ph::Component& a, const ph::Component& b, const Clearance& k) {
   const bool ma = is_macro(tech, a), mb = is_macro(tech, b);
   if (ma && mb) {
     return {k.sx, k.sy};
@@ -251,20 +243,18 @@ bool conflicts(const ph::Technology& tech, const ph::Component& a, const ph::Com
   return p.x < q.x + q.width + sx && q.x < p.x + p.width + sx && p.y < q.y + q.height + sy && q.y < p.y + p.height + sy;
 }
 struct Candidate {
-  int64_t     value;
-  unsigned    misses;
+  int64_t value;
+  unsigned misses;
   std::string coverage;
 };
-std::vector<Candidate> candidates(const Profile& p, int axis, int64_t old, int64_t low, int64_t high,
-                                  const std::vector<int64_t>* edges = nullptr, const Pdn_check* pdn = nullptr, int64_t size = 0,
-                                  const std::string& macro = {}) {
+std::vector<Candidate> candidates(const Profile& p, int axis, int64_t old, int64_t low, int64_t high, const std::vector<int64_t>* edges = nullptr,
+                                  const Pdn_check* pdn = nullptr, int64_t size = 0, const std::string& macro = {}) {
   std::vector<Candidate> result;
-  const bool             lattice = pdn && pdn->active(axis);
-  const int64_t          steps   = lattice ? pdn->steps(axis, p.period[axis]) : 4;
+  const bool lattice = pdn && pdn->active(axis);
+  const int64_t steps = lattice ? pdn->steps(axis, p.period[axis]) : 4;
   for (const auto& phase : p.phases[axis]) {
-    const auto valid
-        = [&](int64_t value) { return value >= low && value <= high && (!lattice || pdn->ok(axis, value, size, macro)); };
-    const auto add   = [&](int64_t value) {
+    const auto valid = [&](int64_t value) { return value >= low && value <= high && (!lattice || pdn->ok(axis, value, size, macro)); };
+    const auto add = [&](int64_t value) {
       if (valid(value)) {
         result.push_back({value, phase.misses, phase.coverage});
       }
@@ -323,8 +313,8 @@ std::vector<Candidate> candidates(const Profile& p, int axis, int64_t old, int64
 // phases. Every pair retains one original separating axis. Forward/backward
 // difference bounds make compact strips move together instead of blocking one
 // another; the original frame is changed only after the complete proof passes.
-bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                           const Clearance& k, const Pg_macro_alignment* alignment, const Member_spans* members) {
+bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, const Clearance& k,
+                           const Pg_macro_alignment* alignment, const Member_spans* members) {
   const auto hx = k.hx, hy = k.hy;
   if (cells.empty() || cells.size() > 4096 || layout.rows.empty()) {
     return false;
@@ -334,10 +324,10 @@ bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layo
     const auto& m = tech.macros.at(c.macro);
     return c.place.status == ph::Status::FIXED || c.place.status == ph::Status::LOCKED || m.klass.starts_with("CORE");
   };
-  const auto                                                 core = row_core(tech, layout);
-  const Pdn_check                                            pdn{alignment, core, members};
+  const auto core = row_core(tech, layout);
+  const Pdn_check pdn{alignment, core, members};
   std::map<std::pair<std::string, ph::Orientation>, Profile> cache;
-  std::vector<const Profile*>                                profiles(cells.size(), nullptr);
+  std::vector<const Profile*> profiles(cells.size(), nullptr);
   for (size_t i = 0; i < cells.size(); ++i) {
     if (!fixed(i)) {
       const auto key = std::pair{cells[i].macro, cells[i].place.orientation};
@@ -351,11 +341,11 @@ bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layo
     }
   }
   struct Edge {
-    size_t  from, to;
+    size_t from, to;
     int64_t distance;
   };
   std::vector<Edge> edges[2];
-  std::vector<Box>  boxes;
+  std::vector<Box> boxes;
   for (const auto& c : cells) {
     boxes.push_back(box(tech, c, hx, hy));
   }
@@ -364,18 +354,18 @@ bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layo
       if (fixed(i) && fixed(j)) {
         continue;
       }
-      const auto& a    = boxes[i];
-      const auto& b    = boxes[j];
-      const bool  left = a.xh <= b.xl, right = b.xh <= a.xl, bottom = a.yh <= b.yl, top = b.yh <= a.yl;
+      const auto& a = boxes[i];
+      const auto& b = boxes[j];
+      const bool left = a.xh <= b.xl, right = b.xh <= a.xl, bottom = a.yh <= b.yl, top = b.yh <= a.yl;
       if (!left && !right && !bottom && !top) {
         return false;
       }
       const int64_t xgap = left ? b.xl - a.xh : right ? a.xl - b.xh : -1;
       const int64_t ygap = bottom ? b.yl - a.yh : top ? a.yl - b.yh : -1;
-      const int     axis = xgap >= ygap ? 0 : 1;
-      const size_t  from = (axis == 0 ? left : bottom) ? i : j, to = from == i ? j : i;
-      const auto&   f        = cells[from].place;
-      const auto [sx, sy]    = spacing(tech, cells[from], cells[to], k);
+      const int axis = xgap >= ygap ? 0 : 1;
+      const size_t from = (axis == 0 ? left : bottom) ? i : j, to = from == i ? j : i;
+      const auto& f = cells[from].place;
+      const auto [sx, sy] = spacing(tech, cells[from], cells[to], k);
       const int64_t distance = axis == 0 ? f.width + sx : f.height + sy;
       edges[axis].push_back({from, to, distance});
     }
@@ -392,14 +382,14 @@ bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layo
       backward[edge.to].push_back(edge);
     }
     std::vector<int64_t> low(cells.size()), high(cells.size()), position(cells.size());
-    const auto           snap = [&](size_t i, int64_t lo, int64_t hi, int64_t target) -> std::optional<int64_t> {
+    const auto snap = [&](size_t i, int64_t lo, int64_t hi, int64_t target) -> std::optional<int64_t> {
       if (lo > hi) {
         return {};
       }
       if (fixed(i)) {
         return old(i) >= lo && old(i) <= hi ? std::optional<int64_t>{old(i)} : std::nullopt;
       }
-      const auto& p          = *profiles[i];
+      const auto& p = *profiles[i];
       const auto best_misses = p.min_misses[axis];
       std::optional<int64_t> best;
       for (const auto& phase : p.phases[axis]) {
@@ -407,11 +397,11 @@ bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layo
           continue;
         }
         const auto first = static_cast<int64_t>(std::ceil(double(lo - phase.value) / p.period[axis]));
-        const auto last  = static_cast<int64_t>(std::floor(double(hi - phase.value) / p.period[axis]));
+        const auto last = static_cast<int64_t>(std::floor(double(hi - phase.value) / p.period[axis]));
         if (first > last) {
           continue;
         }
-        const auto n    = std::clamp<int64_t>(std::llround(double(target - phase.value) / p.period[axis]), first, last);
+        const auto n = std::clamp<int64_t>(std::llround(double(target - phase.value) / p.period[axis]), first, last);
         const auto size = axis == 0 ? original[i].place.width : original[i].place.height;
         const auto take = [&](int64_t m) {
           const auto value = phase.value + m * p.period[axis];
@@ -435,8 +425,8 @@ bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layo
     };
     for (size_t i : order) {
       const auto& c = original[i];
-      low[i]        = fixed(i) ? old(i) : (axis == 0 ? core.xl + hx : core.yl + hy);
-      high[i]       = fixed(i) ? old(i) : (axis == 0 ? core.xh - c.place.width - hx : core.yh - c.place.height - hy);
+      low[i] = fixed(i) ? old(i) : (axis == 0 ? core.xl + hx : core.yl + hy);
+      high[i] = fixed(i) ? old(i) : (axis == 0 ? core.xh - c.place.width - hx : core.yh - c.place.height - hy);
     }
     for (size_t i : order) {
       for (const auto& edge : backward[i]) {
@@ -477,11 +467,9 @@ bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layo
   bool valid = true;
   for (size_t i = 0; i < cells.size(); ++i) {
     if (!fixed(i)) {
-      const auto b  = box(tech, cells[i], hx, hy);
-      valid         &= b.xl >= core.xl && b.yl >= core.yl && b.xh <= core.xh && b.yh <= core.yh
-               && !inaccessible(*profiles[i], cells[i].place.x, cells[i].place.y)
-               && pdn.ok(0, cells[i].place.x, cells[i].place.width, cells[i].macro)
-               && pdn.ok(1, cells[i].place.y, cells[i].place.height, cells[i].macro);
+      const auto b = box(tech, cells[i], hx, hy);
+      valid &= b.xl >= core.xl && b.yl >= core.yl && b.xh <= core.xh && b.yh <= core.yh && !inaccessible(*profiles[i], cells[i].place.x, cells[i].place.y)
+               && pdn.ok(0, cells[i].place.x, cells[i].place.width, cells[i].macro) && pdn.ok(1, cells[i].place.y, cells[i].place.height, cells[i].macro);
       valid &= !excluded(layout, box(tech, cells[i], 0, 0));
     }
     for (size_t j = 0; j < i; ++j) {
@@ -497,13 +485,10 @@ bool coherent_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layo
 }
 
 }  // namespace
-std::function<bool(const std::vector<ph::Component>&)> make_rigid_macro_track_checker(const ph::Technology& tech,
-                                                                                      const ph::Floorplan&  layout) {
+std::function<bool(const std::vector<ph::Component>&)> make_rigid_macro_track_checker(const ph::Technology& tech, const ph::Floorplan& layout) {
   using Key = std::tuple<std::string, ph::Orientation, int64_t, int64_t>;
-  return [&tech,
-          &layout,
-          profiles = std::map<std::pair<std::string, ph::Orientation>, Profile>{},
-          results  = std::map<std::vector<Key>, bool>{}](const std::vector<ph::Component>& cells) mutable {
+  return [&tech, &layout, profiles = std::map<std::pair<std::string, ph::Orientation>, Profile>{},
+          results = std::map<std::vector<Key>, bool>{}](const std::vector<ph::Component>& cells) mutable {
     if (cells.empty()) {
       throw std::invalid_argument("empty rigid routing-track proposal");
     }
@@ -520,11 +505,11 @@ std::function<bool(const std::vector<ph::Component>&)> make_rigid_macro_track_ch
     if (const auto found = results.find(key); found != results.end()) {
       return found->second;
     }
-    const auto grid      = std::max<int64_t>(1, std::llround(tech.manufacturing_grid * tech.dbu));
-    int64_t    period[2] = {grid, grid};
+    const auto grid = std::max<int64_t>(1, std::llround(tech.manufacturing_grid * tech.dbu));
+    int64_t period[2] = {grid, grid};
     struct Member {
       const Profile* p;
-      int64_t        offset[2];
+      int64_t offset[2];
     };
     std::vector<Member> members;
     for (const auto& [name, orientation, x, y] : key) {
@@ -533,15 +518,14 @@ std::function<bool(const std::vector<ph::Component>&)> make_rigid_macro_track_ch
       }
       const auto id = std::pair{name, orientation};
       if (!profiles.contains(id)) {
-        auto c              = cells.front();
-        c.macro             = name;
+        auto c = cells.front();
+        c.macro = name;
         c.place.orientation = orientation;
         profiles.emplace(id, profile(tech, layout, c));
       }
       const auto& p = profiles.at(id);
       members.push_back({
-          &p,
-          {x, y}
+          &p, {x, y}
       });
       for (int axis = 0; axis < 2; ++axis) {
         const auto factor = p.period[axis] / std::gcd(period[axis], p.period[axis]);
@@ -557,12 +541,11 @@ std::function<bool(const std::vector<ph::Component>&)> make_rigid_macro_track_ch
     for (int axis = 0; axis < 2; ++axis) {
       for (int64_t phase = 0; phase < period[axis]; phase += grid) {
         std::string served;
-        bool        valid = true;
+        bool valid = true;
         for (const auto& m : members) {
-          const auto  value  = (phase + m.offset[axis] % m.p->period[axis]) % m.p->period[axis];
+          const auto value = (phase + m.offset[axis] % m.p->period[axis]) % m.p->period[axis];
           const auto& phases = m.p->phases[axis];
-          const auto  found
-              = std::lower_bound(phases.begin(), phases.end(), value, [](const auto& entry, int64_t v) { return entry.value < v; });
+          const auto found = std::lower_bound(phases.begin(), phases.end(), value, [](const auto& entry, int64_t v) { return entry.value < v; });
           if (found == phases.end() || found->value != value) {
             valid = false;
             break;
@@ -594,15 +577,15 @@ std::function<bool(const std::vector<ph::Component>&)> make_rigid_macro_track_ch
   };
 }
 
-void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                                const Clearance& k, bool move_macros, bool repack, const Pg_macro_alignment* alignment,
-                                const Member_spans* members = nullptr, bool* pin_fallback = nullptr) {
+void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, const Clearance& k,
+                                bool move_macros, bool repack, const Pg_macro_alignment* alignment, const Member_spans* members = nullptr,
+                                bool* pin_fallback = nullptr) {
   const auto halo_x = k.hx, halo_y = k.hy;
   if (layout.rows.empty()) {
     return;
   }
-  const auto          core = row_core(tech, layout);
-  const Pdn_check     pdn{alignment, core, members};
+  const auto core = row_core(tech, layout);
+  const Pdn_check pdn{alignment, core, members};
   const auto fixed = [](const auto& c) { return c.place.status == ph::Status::FIXED || c.place.status == ph::Status::LOCKED; };
   std::vector<size_t> blockers;
   for (size_t i = 0; i < cells.size(); ++i) {
@@ -612,7 +595,7 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
   }
   const auto grid = std::max<int64_t>(1, std::llround(tech.manufacturing_grid * tech.dbu));
   std::map<std::pair<std::string, ph::Orientation>, Profile> profiles;
-  const auto                                                 profile_of = [&](const auto& c) -> const Profile& {
+  const auto profile_of = [&](const auto& c) -> const Profile& {
     const auto key = std::pair{c.macro, c.place.orientation};
     if (!profiles.contains(key)) {
       profiles.emplace(key, profile(tech, layout, c));
@@ -627,8 +610,7 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
     if (!(profile_of(c).pins.empty() && grid == 1)) {
       return true;
     }
-    if (!fixed(c) && (pdn.active(0) || pdn.active(1))
-        && !(pdn.ok(0, c.place.x, c.place.width, c.macro) && pdn.ok(1, c.place.y, c.place.height, c.macro))) {
+    if (!fixed(c) && (pdn.active(0) || pdn.active(1)) && !(pdn.ok(0, c.place.x, c.place.width, c.macro) && pdn.ok(1, c.place.y, c.place.height, c.macro))) {
       return true;  // off the power-grid strap lattice
     }
     const auto bounds = box(tech, c, halo_x, halo_y);
@@ -639,9 +621,7 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
       return true;
     }
     // A pinless body on a unit grid has no phase to correct; it still moves when it violates a clearance.
-    return !fixed(c) && std::any_of(blockers.begin(), blockers.end(), [&](size_t j) {
-      return &cells[j] != &c && conflicts(tech, c, cells[j], k);
-    });
+    return !fixed(c) && std::any_of(blockers.begin(), blockers.end(), [&](size_t j) { return &cells[j] != &c && conflicts(tech, c, cells[j], k); });
   };
   // Repack ignores later movable blockers because they are placed after this
   // macro. Fixed geometry and pinless bodies remain obstacles.
@@ -664,8 +644,8 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
       }
       continue;
     }
-    const auto           original = c.place;
-    bool                 placed   = false;
+    const auto original = c.place;
+    bool placed = false;
     // Native macro legalization can leave an infeasible local cluster. Retry
     // at exact blocker/core edges on the same routing/manufacturing lattice;
     // the bounded nearest search remains the common path.
@@ -687,7 +667,7 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
           if (j == i || (j > i && repacked[j])) {
             continue;
           }
-          const auto& o       = cells[j].place;
+          const auto& o = cells[j].place;
           const auto [sx, sy] = spacing(tech, c, cells[j], k);
           x_edges.push_back(o.x - sx - c.place.width);
           x_edges.push_back(o.x + o.width + sx);
@@ -695,26 +675,11 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
           y_edges.push_back(o.y + o.height + sy);
         }
       }
-      const auto xs = candidates(p,
-                                 0,
-                                 original.x,
-                                 core.xl + halo_x,
-                                 core.xh - c.place.width - halo_x,
-                                 pass ? &x_edges : nullptr,
-                                 &pdn,
-                                 c.place.width,
-                                 c.macro);
-      const auto ys = candidates(p,
-                                 1,
-                                 original.y,
-                                 core.yl + halo_y,
-                                 core.yh - c.place.height - halo_y,
-                                 pass ? &y_edges : nullptr,
-                                 &pdn,
-                                 c.place.height,
-                                 c.macro);
+      const auto xs = candidates(p, 0, original.x, core.xl + halo_x, core.xh - c.place.width - halo_x, pass ? &x_edges : nullptr, &pdn, c.place.width, c.macro);
+      const auto ys
+          = candidates(p, 1, original.y, core.yl + halo_y, core.yh - c.place.height - halo_y, pass ? &y_edges : nullptr, &pdn, c.place.height, c.macro);
       struct Position {
-        int64_t  x, y;
+        int64_t x, y;
         unsigned misses;
       };
       std::vector<Position> positions;
@@ -723,9 +688,7 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
           unsigned misses = x.misses + y.misses;
           for (const auto& pin : p.pins) {
             if (pin.mixed) {
-              misses += std::none_of(pin.access.begin(), pin.access.end(), [&](const auto& a) {
-                return accessible(a, a.x ? x.value : y.value, true).second;
-              });
+              misses += std::none_of(pin.access.begin(), pin.access.end(), [&](const auto& a) { return accessible(a, a.x ? x.value : y.value, true).second; });
             }
           }
           positions.push_back({x.value, y.value, misses});
@@ -739,8 +702,8 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
         if (inaccessible(p, candidate.x, candidate.y)) {
           continue;
         }
-        c.place.x    = candidate.x;
-        c.place.y    = candidate.y;
+        c.place.x = candidate.x;
+        c.place.y = candidate.y;
         if (excluded(layout, box(tech, c, 0, 0))) {
           continue;
         }
@@ -755,8 +718,7 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
           }
         }
         if (!blocked) {
-          if (pin_fallback && candidate.misses > p.min_misses[0] + p.min_misses[1]
-              && std::ranges::none_of(p.pins, [](const auto& pin) { return pin.mixed; })) {
+          if (pin_fallback && candidate.misses > p.min_misses[0] + p.min_misses[1] && std::ranges::none_of(p.pins, [](const auto& pin) { return pin.mixed; })) {
             *pin_fallback = true;
           }
           placed = true;
@@ -773,7 +735,7 @@ void legalize_macro_tracks_impl(const ph::Technology& tech, const ph::Floorplan&
 namespace {
 using Interval = std::pair<int64_t, int64_t>;
 struct Origin_domain {
-  int64_t               period = 1;
+  int64_t period = 1;
   std::vector<Interval> spans;  // first/last congruent origin in each span
 
   std::optional<int64_t> at_or_after(int64_t low) const {
@@ -795,10 +757,10 @@ struct Origin_domain {
 // A separable macro pin uses tracks on one axis. A periodic phase determines which
 // patterns can serve it. Their finite extents then bound the valid origins.
 Origin_domain track_origins(const Profile& p, int axis, int64_t low, int64_t high) {
-  const auto    period = p.period[axis];
+  const auto period = p.period[axis];
   Origin_domain domain{period, {}};
   for (const auto& phase : p.phases[axis]) {
-    const auto align_up   = [&](int64_t v) { return v + ((phase.value - v) % period + period) % period; };
+    const auto align_up = [&](int64_t v) { return v + ((phase.value - v) % period + period) % period; };
     const auto align_down = [&](int64_t v) { return v - ((v - phase.value) % period + period) % period; };
     const auto start = align_up(low), end = align_down(high);
     if (start > end) {
@@ -816,14 +778,14 @@ Origin_domain track_origins(const Profile& p, int axis, int64_t low, int64_t hig
         if (!accessible(access, phase.value, false).first) {
           continue;
         }
-        const long double last         = access.start + static_cast<long double>(access.count - 1) * access.pitch;
-        const auto        first_origin = std::max<long double>(start, std::floor(access.start - access.high + 1e-7) + 1);
-        const auto        last_origin  = std::min<long double>(end, std::ceil(last - access.low - 1e-7L) - 1);
+        const long double last = access.start + static_cast<long double>(access.count - 1) * access.pitch;
+        const auto first_origin = std::max<long double>(start, std::floor(access.start - access.high + 1e-7) + 1);
+        const auto last_origin = std::min<long double>(end, std::ceil(last - access.low - 1e-7L) - 1);
         if (first_origin <= last_origin) {
           reachable.emplace_back(int64_t(first_origin), int64_t(last_origin));
         }
       }
-      const auto            allowed = ph::merge_intervals(std::move(reachable));
+      const auto allowed = ph::merge_intervals(std::move(reachable));
       std::vector<Interval> next;
       for (const auto& [a, b] : spans) {
         for (const auto& [c, d] : allowed) {
@@ -843,8 +805,8 @@ Origin_domain track_origins(const Profile& p, int axis, int64_t low, int64_t hig
   return domain;
 }
 
-bool place_macro_on_tracks(const ph::Technology& tech, const ph::Floorplan& layout, const Box& core, const Clearance& k,
-                           const Profile& p, const std::vector<ph::Component>& placed, ph::Component& macro) {
+bool place_macro_on_tracks(const ph::Technology& tech, const ph::Floorplan& layout, const Box& core, const Clearance& k, const Profile& p,
+                           const std::vector<ph::Component>& placed, ph::Component& macro) {
   const auto width = macro.place.width, height = macro.place.height;
   const auto xmin = core.xl + k.hx, ymin = core.yl + k.hy;
   const auto xs = track_origins(p, 0, xmin, core.xh - k.hx - width);
@@ -860,16 +822,13 @@ bool place_macro_on_tracks(const ph::Technology& tech, const ph::Floorplan& layo
       continue;
     }
     const auto [sx, sy] = spacing(tech, macro, other, k);
-    const auto& q       = other.place;
+    const auto& q = other.place;
     blocked.push_back({q.x - sx - width + 1, q.y - sy - height + 1, q.x + q.width + sx, q.y + q.height + sy});
   }
   for (const auto& b : layout.blockages) {
     if (!b.soft) {
       for (const auto& r : b.rectangles) {
-        blocked.push_back({int64_t(std::floor(r.xl)) - width + 1,
-                           int64_t(std::floor(r.yl)) - height + 1,
-                           int64_t(std::ceil(r.xh)),
-                           int64_t(std::ceil(r.yh))});
+        blocked.push_back({int64_t(std::floor(r.xl)) - width + 1, int64_t(std::floor(r.yl)) - height + 1, int64_t(std::ceil(r.xh)), int64_t(std::ceil(r.yh))});
       }
     }
   }
@@ -909,8 +868,8 @@ bool place_macro_on_tracks(const ph::Technology& tech, const ph::Floorplan& layo
   return false;
 }
 
-bool repack_track_aligned_macros(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                                 const Clearance& k, bool proxies_only) {
+bool repack_track_aligned_macros(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, const Clearance& k,
+                                 bool proxies_only) {
   std::map<std::pair<std::string, ph::Orientation>, Profile> profiles;
   const auto profile_of = [&](const ph::Component& macro) -> const Profile& {
     const auto key = std::pair{macro.macro, macro.place.orientation};
@@ -920,13 +879,13 @@ bool repack_track_aligned_macros(const ph::Technology& tech, const ph::Floorplan
     return profiles.at(key);
   };
   std::vector<ph::Component> placed;
-  std::vector<size_t>        movable, retained;
-  bool                       has_hard_macro = false;
+  std::vector<size_t> movable, retained;
+  bool has_hard_macro = false;
   for (size_t i = 0; i < cells.size(); ++i) {
-    const auto& c      = cells[i];
+    const auto& c = cells[i];
     const auto& master = tech.macros.at(c.macro);
-    if ((master.virtual_proxy || (!proxies_only && ph::hard_macro(master))) && c.place.status != ph::Status::FIXED
-        && c.place.status != ph::Status::LOCKED && !std::ranges::any_of(profile_of(c).pins, &Pin::mixed)) {
+    if ((master.virtual_proxy || (!proxies_only && ph::hard_macro(master))) && c.place.status != ph::Status::FIXED && c.place.status != ph::Status::LOCKED
+        && !std::ranges::any_of(profile_of(c).pins, &Pin::mixed)) {
       movable.push_back(i);
       has_hard_macro |= !master.virtual_proxy;
     } else {
@@ -943,10 +902,10 @@ bool repack_track_aligned_macros(const ph::Technology& tech, const ph::Floorplan
     return false;
   }
   std::ranges::sort(movable, [&](size_t a, size_t b) {
-    const auto& p      = cells[a];
-    const auto& q      = cells[b];
-    const auto  area_p = int64_t(p.place.width) * p.place.height;
-    const auto  area_q = int64_t(q.place.width) * q.place.height;
+    const auto& p = cells[a];
+    const auto& q = cells[b];
+    const auto area_p = int64_t(p.place.width) * p.place.height;
+    const auto area_q = int64_t(q.place.width) * q.place.height;
     if (area_p != area_q) {
       return area_p > area_q;
     }
@@ -967,9 +926,8 @@ bool repack_track_aligned_macros(const ph::Technology& tech, const ph::Floorplan
   return true;
 }
 
-void legalize_macro_tracks_with(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                                const Clearance& k, bool move_macros, const Pg_macro_alignment* pdn,
-                                const Member_spans* members = nullptr) {
+void legalize_macro_tracks_with(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, const Clearance& k,
+                                bool move_macros, const Pg_macro_alignment* pdn, const Member_spans* members = nullptr) {
   const auto original = cells;
   try {
     // Validate every immutable macro before an early movable failure can enter
@@ -1003,8 +961,7 @@ void legalize_macro_tracks_with(const ph::Technology& tech, const ph::Floorplan&
       legalize_macro_tracks_impl(tech, layout, cells, k, move_macros, true, pdn, members);
     } catch (const Macro_placement_no_space&) {
       cells = original;
-      if (!pdn && (repack_track_aligned_macros(tech, layout, cells, k, true)
-                   || repack_track_aligned_macros(tech, layout, cells, k, false))) {
+      if (!pdn && (repack_track_aligned_macros(tech, layout, cells, k, true) || repack_track_aligned_macros(tech, layout, cells, k, false))) {
         return;
       }
       throw;
@@ -1020,9 +977,8 @@ void legalize_macro_tracks_with(const ph::Technology& tech, const ph::Floorplan&
 // Open one macro face without breaking a neighbor's halo. Displacement travels only inward, on
 // the affected macro's existing track and site/row phase. Check the whole proposal before writing.
 template <typename Profile_of>
-bool shift_pin_channel(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                       size_t root, int side, int64_t target_delta, int64_t pitch, const Box& core, const Clearance& k,
-                       const Pdn_check& pdn, Profile_of profile_of) {
+bool shift_pin_channel(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, size_t root, int side, int64_t target_delta,
+                       int64_t pitch, const Box& core, const Clearance& k, const Pdn_check& pdn, Profile_of profile_of) {
   const bool x = side < 2, increasing = side % 2 == 0;
   const auto axis = x ? 0 : 1;
   const auto pos = [&](size_t i) { return x ? cells[i].place.x : cells[i].place.y; };
@@ -1053,8 +1009,7 @@ bool shift_pin_channel(const ph::Technology& tech, const ph::Floorplan& layout, 
     auto trial = c;
     (x ? trial.place.x : trial.place.y) += increasing ? shift[i] : -shift[i];
     const auto b = box(tech, trial, k.hx, k.hy);
-    if (b.xl < core.xl || b.xh > core.xh || b.yl < core.yl || b.yh > core.yh || excluded(layout, b)
-        || inaccessible(p, trial.place.x, trial.place.y)
+    if (b.xl < core.xl || b.xh > core.xh || b.yl < core.yl || b.yh > core.yh || excluded(layout, b) || inaccessible(p, trial.place.x, trial.place.y)
         || !pdn.ok(axis, x ? trial.place.x : trial.place.y, size(i), c.macro)) {
       return false;
     }
@@ -1065,8 +1020,7 @@ bool shift_pin_channel(const ph::Technology& tech, const ph::Floorplan& layout, 
       const auto& a = c.place;
       const auto& d = cells[j].place;
       const auto [sx, sy] = spacing(tech, c, cells[j], k);
-      if (x ? (a.y >= d.y + d.height + sy || d.y >= a.y + a.height + sy)
-            : (a.x >= d.x + d.width + sx || d.x >= a.x + a.width + sx)) {
+      if (x ? (a.y >= d.y + d.height + sy || d.y >= a.y + a.height + sy) : (a.x >= d.x + d.width + sx || d.x >= a.x + a.width + sx)) {
         continue;
       }
       const bool ahead = increasing ? pos(j) >= pos(i) + size(i) : pos(j) + size(j) <= pos(i);
@@ -1088,19 +1042,17 @@ bool shift_pin_channel(const ph::Technology& tech, const ph::Floorplan& layout, 
 // A horizontal bank needs actual rows. At a side boundary, a shallow bank can be
 // reached along the rows from the other side; a deep bank may need its own strip.
 template <typename Profile_of>
-void open_boundary_bank(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                        int side, int64_t sw, int64_t rh, const Box& core, const Clearance& k, const Pdn_check& pdn, Profile_of profile_of) {
+void open_boundary_bank(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, int side, int64_t sw, int64_t rh,
+                        const Box& core, const Clearance& k, const Pdn_check& pdn, Profile_of profile_of) {
   const bool vertical = side < 2;
-  const auto edge_gap = [&](const Box& b) {
-    return vertical ? (side == 0 ? b.xl - core.xl : core.xh - b.xh) : (side == 2 ? b.yl - core.yl : core.yh - b.yh);
-  };
+  const auto edge_gap = [&](const Box& b) { return vertical ? (side == 0 ? b.xl - core.xl : core.xh - b.xh) : (side == 2 ? b.yl - core.yl : core.yh - b.yh); };
   // Leave at least one row's worth of clearance; a sliver narrower than its
   // placement halo on a vertical face may have no surviving row fragments.
   const auto usable_width = vertical ? std::max(rh, k.hx) : rh;
   const auto length = vertical ? core.yh - core.yl : core.xh - core.xl;
   struct Span {
     int64_t left, right;
-    size_t  cell;
+    size_t cell;
   };
   std::vector<Span> edges;
   for (size_t i = 0; i < cells.size(); ++i) {
@@ -1133,8 +1085,7 @@ void open_boundary_bank(const ph::Technology& tech, const ph::Floorplan& layout,
         // the long edge. Compare the distance to an entrance with the bank depth.
         const auto depth = cells[i].place.width + 2 * k.hx;
         const auto to_entrance = std::min(center - left, right - center);
-        if ((span < length / 2 && (!vertical || span < (core.xh - core.xl) / 2 || to_entrance < depth))
-            || (vertical && depth < (core.xh - core.xl) / 4)
+        if ((span < length / 2 && (!vertical || span < (core.xh - core.xl) / 2 || to_entrance < depth)) || (vertical && depth < (core.xh - core.xl) / 4)
             || cells[i].place.status != ph::Status::PLACED || to_entrance < span / 4) {
           continue;
         }
@@ -1158,8 +1109,8 @@ void open_boundary_bank(const ph::Technology& tech, const ph::Floorplan& layout,
 // A macro halo can fit inside the core yet consume the last usable row in front of a bank of IO pins.
 // Leave local space for downstream buffer insertion. This is a placement preference: never displace a
 // fixed macro, break the admitted pin/strap phase or introduce an overlap to make room for future cells.
-void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                      const Clearance& k, const Pg_macro_alignment* alignment, const Member_spans* members) {
+void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, const Clearance& k,
+                      const Pg_macro_alignment* alignment, const Member_spans* members) {
   if (layout.rows.empty() || layout.die.empty()) {
     return;
   }
@@ -1182,8 +1133,8 @@ void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, s
       continue;
     }
     const std::array<bool, 4> edge{t.x <= core.xl, t.x >= core.xh, t.y <= core.yl, t.y >= core.yh};
-    const std::array<double, 4> dist{std::abs(t.x - layout.die.xl), std::abs(t.x - layout.die.xh),
-                                     std::abs(t.y - layout.die.yl), std::abs(t.y - layout.die.yh)};
+    const std::array<double, 4> dist{std::abs(t.x - layout.die.xl), std::abs(t.x - layout.die.xh), std::abs(t.y - layout.die.yl),
+                                     std::abs(t.y - layout.die.yh)};
     int side = -1;
     for (int j = 0; j < 4; ++j) {
       if (edge[j] && (side < 0 || dist[j] < dist[side])) {
@@ -1220,8 +1171,7 @@ void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, s
       }
       const auto lo = horizontal ? c.place.y : c.place.x;
       const auto hi = lo + (horizontal ? c.place.height : c.place.width);
-      const auto count = std::lower_bound(pins[side].begin(), pins[side].end(), hi)
-                         - std::lower_bound(pins[side].begin(), pins[side].end(), lo);
+      const auto count = std::lower_bound(pins[side].begin(), pins[side].end(), hi) - std::lower_bound(pins[side].begin(), pins[side].end(), lo);
       if (!count) {
         continue;
       }
@@ -1234,10 +1184,8 @@ void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, s
       auto trial = c;
       (horizontal ? trial.place.x : trial.place.y) += low ? delta : -delta;
       const auto area = box(tech, trial, k.hx, k.hy);
-      if (area.xl < core.xl || area.yl < core.yl || area.xh > core.xh || area.yh > core.yh
-          || inaccessible(p, trial.place.x, trial.place.y)
-          || !pdn.ok(horizontal ? 0 : 1, horizontal ? trial.place.x : trial.place.y,
-                     horizontal ? trial.place.width : trial.place.height, trial.macro)) {
+      if (area.xl < core.xl || area.yl < core.yl || area.xh > core.xh || area.yh > core.yh || inaccessible(p, trial.place.x, trial.place.y)
+          || !pdn.ok(horizontal ? 0 : 1, horizontal ? trial.place.x : trial.place.y, horizontal ? trial.place.width : trial.place.height, trial.macro)) {
         continue;
       }
       if (!excluded(layout, area) && std::ranges::none_of(cells, [&](const auto& o) {
@@ -1281,8 +1229,7 @@ void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, s
           continue;
         }
         const auto r = ph::orient_rect(shape.rect.translated(m.origin_x, m.origin_y), m.width, m.height, c.place.orientation);
-        const std::array<double, 4> distances{r.xl, double(c.place.width) / tech.dbu - r.xh,
-                                              r.yl, double(c.place.height) / tech.dbu - r.yh};
+        const std::array<double, 4> distances{r.xl, double(c.place.width) / tech.dbu - r.xh, r.yl, double(c.place.height) / tech.dbu - r.yh};
         for (int side = 0; side < 4; ++side) {
           if (std::abs(distances[side]) * tech.dbu <= .5) {
             touched[side] = true;
@@ -1304,8 +1251,7 @@ void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, s
     for (int side = 2; side < 4; ++side) {
       // Is the middle of the face populated on both sides of its center, at least one signal
       // per halo or row height on average? Isolated corner pins do not need a whole row strip.
-      if (halves[side - 2][0] && halves[side - 2][1]
-          && double(count[side]) * std::max(k.hx, rh) >= c.place.width) {
+      if (halves[side - 2][0] && halves[side - 2][1] && double(count[side]) * std::max(k.hx, rh) >= c.place.width) {
         bank[side - 2] = count[side];
       }
     }
@@ -1359,14 +1305,14 @@ void open_io_channels(const ph::Technology& tech, const ph::Floorplan& layout, s
   }
 }
 
-void legalize_macro_tracks_lattice(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                                   int64_t halo_x, int64_t halo_y, bool move_macros, int64_t channel_x, int64_t channel_y,
-                                   const Pg_macro_alignment* pdn, bool* pdn_aligned, const Member_spans* members, bool complete_macro_frame = true) {
+void legalize_macro_tracks_lattice(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, int64_t halo_x, int64_t halo_y,
+                                   bool move_macros, int64_t channel_x, int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned,
+                                   const Member_spans* members, bool complete_macro_frame = true) {
   if (halo_x < 0 || halo_y < 0 || channel_x < 0 || channel_y < 0) {
     throw std::invalid_argument("macro halo and channel must be nonnegative");
   }
   const Clearance k(halo_x, halo_y, channel_x, channel_y);
-  const bool      lattice = move_macros && pdn && pdn->active();
+  const bool lattice = move_macros && pdn && pdn->active();
   if (pdn_aligned) {
     *pdn_aligned = lattice;
   }
@@ -1397,22 +1343,21 @@ void legalize_macro_tracks_lattice(const ph::Technology& tech, const ph::Floorpl
   }
 }
 }  // namespace
-void legalize_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                           int64_t halo_x, int64_t halo_y, bool move_macros, int64_t channel_x, int64_t channel_y,
-                           const Pg_macro_alignment* pdn, bool* pdn_aligned, bool complete_macro_frame) {
+void legalize_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, int64_t halo_x, int64_t halo_y,
+                           bool move_macros, int64_t channel_x, int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned,
+                           bool complete_macro_frame) {
   legalize_macro_tracks_lattice(tech, layout, cells, halo_x, halo_y, move_macros, channel_x, channel_y, pdn, pdn_aligned, nullptr, complete_macro_frame);
 }
 
-void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells,
-                                 const std::vector<uint64_t>& ids, int64_t hx, int64_t hy, bool move, int64_t channel_x,
-                                 int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned) {
+void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan& layout, std::vector<ph::Component>& cells, const std::vector<uint64_t>& ids,
+                                 int64_t hx, int64_t hy, bool move, int64_t channel_x, int64_t channel_y, const Pg_macro_alignment* pdn, bool* pdn_aligned) {
   if (ids.size() != cells.size()) {
     throw std::invalid_argument("rigid track group id size mismatch");
   }
-  ph::Technology                   proxy_tech = tech;
-  std::vector<ph::Component>       proxies;
+  ph::Technology proxy_tech = tech;
+  std::vector<ph::Component> proxies;
   std::vector<std::vector<size_t>> members;
-  std::map<uint64_t, size_t>       groups;
+  std::map<uint64_t, size_t> groups;
   for (size_t i = 0; i < cells.size(); ++i) {
     if (!ids[i]) {
       proxies.push_back(cells[i]);
@@ -1427,12 +1372,12 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
   }
   const auto fixed = [](const auto& c) { return c.place.status == ph::Status::FIXED || c.place.status == ph::Status::LOCKED; };
   std::map<std::pair<std::string, ph::Orientation>, Profile> member_profiles;
-  Member_spans                                               member_spans;  // the PDN lattice checks every member edge
+  Member_spans member_spans;  // the PDN lattice checks every member edge
   for (size_t j = 0; j < proxies.size(); ++j) {
     if (!ids[members[j].front()]) {
       continue;
     }
-    auto&   proxy = proxies[j];
+    auto& proxy = proxies[j];
     int64_t xl = proxy.place.x, yl = proxy.place.y;
     int64_t xh = xl + proxy.place.width, yh = yl + proxy.place.height;
     for (const auto i : members[j]) {
@@ -1446,13 +1391,13 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
       yh = std::max(yh, c.place.y + c.place.height);
     }
     ph::Macro master;
-    master.klass  = "BLOCK";
-    master.width  = double(xh - xl) / tech.dbu;
+    master.klass = "BLOCK";
+    master.width = double(xh - xl) / tech.dbu;
     master.height = double(yh - yl) / tech.dbu;
     for (const auto i : members[j]) {
-      const auto& c   = cells[i];
-      const auto& m   = tech.macros.at(c.macro);
-      const auto  key = std::pair{c.macro, c.place.orientation};
+      const auto& c = cells[i];
+      const auto& m = tech.macros.at(c.macro);
+      const auto key = std::pair{c.macro, c.place.orientation};
       if (!member_profiles.contains(key)) {
         member_profiles.emplace(key, profile(tech, layout, c));
       }
@@ -1468,8 +1413,8 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
         for (auto& shape : transformed.shapes) {
           const double dx = double(c.place.x - xl) / tech.dbu;
           const double dy = double(c.place.y - yl) / tech.dbu;
-          const auto   r  = ph::orient_rect(shape.rect.translated(m.origin_x, m.origin_y), m.width, m.height, c.place.orientation);
-          shape.rect      = r.translated(dx, dy);
+          const auto r = ph::orient_rect(shape.rect.translated(m.origin_x, m.origin_y), m.width, m.height, c.place.orientation);
+          shape.rect = r.translated(dx, dy);
         }
         master.pins.emplace(std::to_string(i) + ":" + name, std::move(transformed));
       }
@@ -1485,11 +1430,11 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
       spans[1].push_back({c.place.y - yl, c.place.height});
     }
     proxy_tech.macros.emplace(name, std::move(master));
-    proxy.macro             = name;
-    proxy.place.x           = xl;
-    proxy.place.y           = yl;
-    proxy.place.width       = xh - xl;
-    proxy.place.height      = yh - yl;
+    proxy.macro = name;
+    proxy.place.x = xl;
+    proxy.place.y = yl;
+    proxy.place.width = xh - xl;
+    proxy.place.height = yh - yl;
     proxy.place.orientation = ph::Orientation::N;
   }
   const auto before = proxies;
@@ -1515,14 +1460,13 @@ void legalize_rigid_macro_tracks(const ph::Technology& tech, const ph::Floorplan
   cells = std::move(result);
 }
 
-
 std::optional<Macro_track_lattice> macro_track_lattice(const physical::Technology& tech, const physical::Floorplan& fp, const std::string& master,
                                                        physical::Orientation orientation) {
   if (!tech.macros.contains(master)) {
     return std::nullopt;
   }
   ph::Component c;
-  c.macro             = master;
+  c.macro = master;
   c.place.orientation = orientation;
   try {
     const auto p = profile(tech, fp, c);

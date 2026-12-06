@@ -26,7 +26,7 @@ std::optional<bool> prove_equivalent(std::string_view name, const Lnet& before, 
   Logic_prover prover;
   {
     std::lock_guard guard(lock());
-    const auto      it = provers().find(std::string(name));
+    const auto it = provers().find(std::string(name));
     if (it == provers().end()) {
       return {};
     }
@@ -42,12 +42,11 @@ bool has_cone_provider(std::string_view name) {
   std::lock_guard guard(lock());
   return providers().contains(std::string(name));
 }
-std::optional<Cone_mapping> map_cone(std::string_view name, const Lnet& logic, const Cone_boundary& boundary,
-                                     const std::string& liberty) {
+std::optional<Cone_mapping> map_cone(std::string_view name, const Lnet& logic, const Cone_boundary& boundary, const std::string& liberty) {
   Cone_provider provider;
   {
     std::lock_guard guard(lock());
-    const auto      it = providers().find(std::string(name));
+    const auto it = providers().find(std::string(name));
     if (it == providers().end()) {
       return {};
     }

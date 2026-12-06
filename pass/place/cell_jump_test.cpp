@@ -12,19 +12,19 @@ using namespace livehd::placement;
 namespace {
 dp::Design fixture() {
   dp::Design d;
-  d.layout      = {0, 0, 100, 60, 1, 1};
+  d.layout = {0, 0, 100, 60, 1, 1};
   d.num_movable = 5;
-  d.node_x      = {10, 80, 80, 12, 80, 40, 0};
-  d.node_y      = {10, 10, 20, 20, 30, 0, 10};
+  d.node_x = {10, 80, 80, 12, 80, 40, 0};
+  d.node_y = {10, 10, 20, 20, 30, 0, 10};
   d.node_size_x = {2, 2, 2, 2, 2, 20, 0};
   d.node_size_y = {1, 1, 1, 1, 1, 40, 0};
-  d.node_macro  = {0, 0, 0, 0, 0, 1, 0};
-  d.pin2node    = {6, 0, 0, 1, 1, 2, 0, 3, 0, 4};
+  d.node_macro = {0, 0, 0, 0, 0, 1, 0};
+  d.pin2node = {6, 0, 0, 1, 1, 2, 0, 3, 0, 4};
   d.pin_offset_x.assign(10, .5);
   d.pin_offset_y.assign(10, .5);
-  d.flat_net2pin       = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+  d.flat_net2pin = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
   d.flat_net2pin_start = {0, 2, 4, 6, 8, 10};
-  d.net_mask           = {1, 1, 1, 1, 0};
+  d.net_mask = {1, 1, 1, 1, 0};
   d.build_maps();
   return d;
 }
@@ -39,7 +39,7 @@ TEST(CellJump, OpenMacroIntersection) {
   EXPECT_FALSE(cell_jump_crosses(0, 5, 4, 5, 5, 0, 10, 10));
 }
 TEST(CellJump, DepthFrontierUsesCurrentParentAndSkipsControls) {
-  auto      d = fixture();
+  auto d = fixture();
   Cell_jump jump({.depth = 3}, {5});
   EXPECT_TRUE(jump.update(d, 90).empty());
   const auto two = jump.update(d, 100);
@@ -55,8 +55,8 @@ TEST(CellJump, DepthFrontierUsesCurrentParentAndSkipsControls) {
   EXPECT_EQ(jump.samples()[0].crossing_edges_after, 0);
   EXPECT_TRUE(jump.update(d, 100).empty());
   // GP has moved cell two since its jump. Cell three must use this new point.
-  d.node_x[1]      = 20;
-  d.node_y[1]      = 8;
+  d.node_x[1] = 20;
+  d.node_y[1] = 8;
   const auto three = jump.update(d, 110);
   ASSERT_EQ(three.size(), 1);
   EXPECT_EQ(three[0].node, 2);
@@ -66,15 +66,15 @@ TEST(CellJump, DepthFrontierUsesCurrentParentAndSkipsControls) {
   EXPECT_EQ(d.node_x[4], 80);  // reset/clock-masked connection never traversed
 }
 TEST(CellJump, MacroPinsAndPinOffsetsDetermineCrossing) {
-  auto d        = fixture();
+  auto d = fixture();
   d.pin2node[0] = 5;  // Anchor from macro output/input rather than top-level IO.
   d.build_maps();
-  Cell_jump  jump({.depth = 2}, {5});
+  Cell_jump jump({.depth = 2}, {5});
   const auto two = jump.update(d, 100);
   ASSERT_EQ(two.size(), 1);
   EXPECT_EQ(two[0].node, 1);
   EXPECT_TRUE(jump.update(d, 110).empty());
-  d                 = fixture();
+  d = fixture();
   d.pin_offset_y[2] = d.pin_offset_y[3] = 45;  // Segment above the macro.
   Cell_jump above({.depth = 2}, {5});
   EXPECT_TRUE(above.update(d, 100).empty());
@@ -84,7 +84,7 @@ TEST(CellJump, RespectsFixedExclusionsAndBounds) {
   // Use origin boxes to prevent the child from jumping across its fence.
   d.node_boxes.assign(d.node_x.size(), {0, 0, 98, 59});
   d.node_boxes[1] = {70, 0, 98, 59};
-  Cell_jump  jump({.depth = 2}, {5});
+  Cell_jump jump({.depth = 2}, {5});
   const auto two = jump.update(d, 100);
   ASSERT_EQ(two.size(), 1);
   EXPECT_GE(two[0].x, 70);

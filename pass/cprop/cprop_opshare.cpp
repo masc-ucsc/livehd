@@ -17,15 +17,15 @@
 namespace {
 namespace gu = livehd::graph_util;
 namespace cv = livehd::cprop_value;
-using Pin    = hhds::Pin_class;
-using Node   = hhds::Node_class;
+using Pin = hhds::Pin_class;
+using Node = hhds::Node_class;
 
 struct Operand {
   hhds::Port_id role;
-  Pin           value;
+  Pin value;
 };
 struct Shape {
-  Ntype_op             op;
+  Ntype_op op;
   std::vector<Operand> operands;
 };
 
@@ -44,7 +44,7 @@ bool private_arm(const Node& node, const Node& mux) {
     return false;
   }
   auto edges = node.out_edges();
-  auto it    = edges.begin();
+  auto it = edges.begin();
   if (it == edges.end() || (*it).sink.get_master_node() != mux) {
     return false;
   }
@@ -99,7 +99,7 @@ std::optional<Shape> shape_of(const Node& node, size_t& budget) {
     });
     return result;
   }
-  const auto   count    = result.operands.size();
+  const auto count = result.operands.size();
   const size_t expected = op == Ntype_op::Not ? 1 : op == Ntype_op::Set_mask ? 4 : op == Ntype_op::Get_mask ? 3 : 2;
   if (op == Ntype_op::Concat ? count % 2 != 0 : count != expected) {
     return {};
@@ -107,7 +107,7 @@ std::optional<Shape> shape_of(const Node& node, size_t& budget) {
   for (size_t i = 0; i < count; ++i) {
     const auto& operand = result.operands[i];
     // Masks use sparse positional pids: a=0, mask=2, replacement=4.
-    const auto  pid     = op == Ntype_op::Get_mask || op == Ntype_op::Set_mask ? (i == 0 ? 0 : i + 1) : i;
+    const auto pid = op == Ntype_op::Get_mask || op == Ntype_op::Set_mask ? (i == 0 ? 0 : i + 1) : i;
     if (operand.role != pid) {
       return {};
     }
@@ -136,10 +136,9 @@ bool align(const Shape& base, Shape& other) {
   if (Ntype::sink_bank_count(base.op) == 0) {
     for (size_t i = 0; i < count; ++i) {
       const auto role = base.operands[i].role;
-      const bool parameter
-          = ((base.op == Ntype_op::Sext || base.op == Ntype_op::Rxor || base.op == Ntype_op::Popcount) && role == 1)
-            || ((base.op == Ntype_op::Get_mask || base.op == Ntype_op::Set_mask) && (role == 2 || role == 3))
-            || (base.op == Ntype_op::Concat && role % 2 == 1);
+      const bool parameter = ((base.op == Ntype_op::Sext || base.op == Ntype_op::Rxor || base.op == Ntype_op::Popcount) && role == 1)
+                             || ((base.op == Ntype_op::Get_mask || base.op == Ntype_op::Set_mask) && (role == 2 || role == 3))
+                             || (base.op == Ntype_op::Concat && role % 2 == 1);
       if (parameter && base.operands[i].value != other.operands[i].value) {
         return false;
       }
@@ -152,9 +151,9 @@ bool align(const Shape& base, Shape& other) {
     while (end < count && base.operands[end].role == base.operands[begin].role) {
       ++end;
     }
-    std::vector<size_t>  slots;
+    std::vector<size_t> slots;
     std::vector<Operand> residual;
-    size_t               a = begin, b = begin;
+    size_t a = begin, b = begin;
     while (a < end && b < end) {
       if (base.operands[a].value == other.operands[b].value) {
         paired[a++] = other.operands[b++];
@@ -185,7 +184,7 @@ bool align(const Shape& base, Shape& other) {
 // constant). Mixed signs need one extra bit above an unsigned operand.
 std::optional<std::pair<int32_t, bool>> union_carrier(const std::vector<Shape>& shapes, size_t j) {
   int32_t ubits = 0, sbits = 0;
-  bool    any_signed = false;
+  bool any_signed = false;
   for (const auto& shape : shapes) {
     const auto& value = shape.operands[j].value;
     if (value.is_const()) {
@@ -204,7 +203,7 @@ std::optional<std::pair<int32_t, bool>> union_carrier(const std::vector<Shape>& 
       ubits = std::max(ubits, bits);
     } else {
       any_signed = true;
-      sbits      = std::max(sbits, bits);
+      sbits = std::max(sbits, bits);
     }
   }
   if (!any_signed) {
@@ -231,14 +230,14 @@ void share_hotmux_operators(hhds::Graph& graph, size_t& budget) {
       break;
     }
     struct Arm {
-      Pin   sink;
-      Pin   control;
-      Node  node;
+      Pin sink;
+      Pin control;
+      Node node;
       Shape shape;
     };
     using Key = std::vector<uint64_t>;
     std::map<Key, std::vector<Arm>> buckets;
-    const auto                      collect = [&](Pin sink, Pin control, Pin value) {
+    const auto collect = [&](Pin sink, Pin control, Pin value) {
       if (value.is_const() || !private_arm(value.get_master_node(), root)) {
         return;
       }
@@ -263,8 +262,8 @@ void share_hotmux_operators(hhds::Graph& graph, size_t& budget) {
       // operator results in clients that do not rerun bitwidth.
       Key key{static_cast<uint64_t>(shape->op), static_cast<uint64_t>(gu::bits_of(value)), gu::is_unsign(value)};
       for (const auto& operand : shape->operands) {
-        const auto role      = operand.role;
-        const auto op        = shape->op;
+        const auto role = operand.role;
+        const auto op = shape->op;
         const bool parameter = ((op == Ntype_op::Sext || op == Ntype_op::Rxor || op == Ntype_op::Popcount) && role == 1)
                                || ((op == Ntype_op::Get_mask || op == Ntype_op::Set_mask) && (role == 2 || role == 3))
                                || (op == Ntype_op::Concat && role % 2 == 1);
@@ -293,7 +292,7 @@ void share_hotmux_operators(hhds::Graph& graph, size_t& budget) {
         continue;
       }
       std::vector<Shape> shapes;
-      bool               valid = true;
+      bool valid = true;
       for (auto& arm : group) {
         if (!spend(budget, arm.shape.operands.size()) || (!shapes.empty() && !align(shapes.front(), arm.shape))) {
           valid = false;
@@ -307,8 +306,7 @@ void share_hotmux_operators(hhds::Graph& graph, size_t& budget) {
       const auto& base = shapes.front();
       for (size_t j = 0; j < base.operands.size(); ++j) {
         const auto value = base.operands[j].value;
-        const bool same
-            = std::all_of(shapes.begin() + 1, shapes.end(), [&](const auto& s) { return s.operands[j].value == value; });
+        const bool same = std::all_of(shapes.begin() + 1, shapes.end(), [&](const auto& s) { return s.operands[j].value == value; });
         if (same) {
           continue;
         }
@@ -323,8 +321,8 @@ void share_hotmux_operators(hhds::Graph& graph, size_t& budget) {
             break;
           }
           for (const auto& s : shapes) {
-            const int bits  = cv::unsigned_width(s.operands[j].value);
-            valid          &= bits >= 0 && bits <= width.to_just_i64();
+            const int bits = cv::unsigned_width(s.operands[j].value);
+            valid &= bits >= 0 && bits <= width.to_just_i64();
           }
         }
       }
@@ -333,8 +331,8 @@ void share_hotmux_operators(hhds::Graph& graph, size_t& budget) {
       }
       auto shared = cv::make_node(graph, base.op);
       gu::carry_srcid(group.front().node, shared);
-      auto       output = shared.create_driver_pin(0);
-      const auto old    = group.front().node.get_driver_pin(0);
+      auto output = shared.create_driver_pin(0);
+      const auto old = group.front().node.get_driver_pin(0);
       if (gu::bits_of(old) > 0) {
         if (gu::is_unsign(old)) {
           gu::set_ubits(output, gu::bits_of(old));
@@ -343,16 +341,15 @@ void share_hotmux_operators(hhds::Graph& graph, size_t& budget) {
         }
       }
       for (size_t j = 0; j < base.operands.size(); ++j) {
-        auto       value = base.operands[j].value;
-        const bool same
-            = std::all_of(shapes.begin() + 1, shapes.end(), [&](const auto& s) { return s.operands[j].value == value; });
+        auto value = base.operands[j].value;
+        const bool same = std::all_of(shapes.begin() + 1, shapes.end(), [&](const auto& s) { return s.operands[j].value == value; });
         if (!same) {
-          auto   mux      = cv::make_node(graph, Ntype_op::Hotmux);
-          size_t pid      = 0;
+          auto mux = cv::make_node(graph, Ntype_op::Hotmux);
+          size_t pid = 0;
           // A group without the original default uses one ORIGINAL operand
           // vector when inactive, not zeros that could introduce div-by-zero
           // or an invalid extension/shift. The outer Hotmux hides its value.
-          Pin    fallback = value;
+          Pin fallback = value;
           for (size_t i = 0; i < group.size(); ++i) {
             if (group[i].control.is_invalid()) {
               fallback = shapes[i].operands[j].value;
@@ -390,17 +387,17 @@ void share_hotmux_operators(hhds::Graph& graph, size_t& budget) {
 }  // namespace
 
 void Cprop::mux_op_share_pass() {
-  auto&      facts      = *cv::active;
+  auto& facts = *cv::active;
   const auto generation = [&](const Node& node) {
     auto it = facts.generations.find(node.get_class_index());
     return it == facts.generations.end() ? uint64_t{0} : it->second;
   };
   struct Pending {
-    Node     node;
+    Node node;
     uint64_t generation;
   };
   std::vector<Pending> pending;
-  size_t               budget = 0;
+  size_t budget = 0;
   for (auto node : current_graph->body().nodes()) {
     budget += 16;
     for ([[maybe_unused]] auto sink : node.inp_sorted_pins()) {
@@ -413,12 +410,12 @@ void Cprop::mux_op_share_pass() {
   share_hotmux_operators(*current_graph, budget);
   for (size_t next = 0; next < pending.size() && spend(budget); ++next) {
     auto root = pending[next].node;
-    if (root.is_invalid() || generation(root) != pending[next].generation || gu::type_op_of(root) != Ntype_op::Mux
-        || !root.has_out_edges() || gu::has_color(root) || gu::has_runtime_check(root)) {
+    if (root.is_invalid() || generation(root) != pending[next].generation || gu::type_op_of(root) != Ntype_op::Mux || !root.has_out_edges()
+        || gu::has_color(root) || gu::has_runtime_check(root)) {
       continue;
     }
     std::vector<Pin> pins;
-    bool             valid = true;
+    bool valid = true;
     for (auto sink : root.inp_sorted_pins()) {
       if (!spend(budget) || sink.get_port_id() != pins.size()) {
         valid = false;
@@ -444,7 +441,7 @@ void Cprop::mux_op_share_pass() {
         continue;
       }
     }
-    std::vector<Node>  arms;
+    std::vector<Node> arms;
     std::vector<Shape> shapes;
     for (size_t i = 1; i < pins.size(); ++i) {
       auto arm = pins[i].get_master_node();
@@ -475,12 +472,11 @@ void Cprop::mux_op_share_pass() {
           continue;  // the shifted value
         }
         const auto value = base.operands[j].value;
-        const bool same  = std::all_of(shapes.begin() + 1, shapes.end(), [&](const auto& s) {
+        const bool same = std::all_of(shapes.begin() + 1, shapes.end(), [&](const auto& s) {
           const auto& other = s.operands[j].value;
           return other == value || (other.is_const() && value.is_const() && gu::const_of(other).is_known_eq(gu::const_of(value)));
         });
-        const bool any_cst
-            = std::any_of(shapes.begin(), shapes.end(), [&](const auto& s) { return s.operands[j].value.is_const(); });
+        const bool any_cst = std::any_of(shapes.begin(), shapes.end(), [&](const auto& s) { return s.operands[j].value.is_const(); });
         valid = valid && (same || !any_cst);
       }
       if (!valid) {
@@ -497,15 +493,14 @@ void Cprop::mux_op_share_pass() {
     const bool stamp_root = base.op != Ntype_op::Concat && gu::bits_of(root.get_driver_pin(0)) == 0;
     if (stamp_root) {
       const auto arm_bits = gu::bits_of(pins[1]);
-      const auto arm_uns  = gu::is_unsign(pins[1]);
-      if (!std::all_of(pins.begin() + 2, pins.end(), [&](const Pin& p) {
-            return gu::bits_of(p) == arm_bits && (arm_bits == 0 || gu::is_unsign(p) == arm_uns);
-          })) {
+      const auto arm_uns = gu::is_unsign(pins[1]);
+      if (!std::all_of(pins.begin() + 2, pins.end(),
+                       [&](const Pin& p) { return gu::bits_of(p) == arm_bits && (arm_bits == 0 || gu::is_unsign(p) == arm_uns); })) {
         continue;
       }
     }
     const auto root_bits = gu::bits_of(pins[1]);
-    const auto root_uns  = gu::is_unsign(pins[1]);
+    const auto root_uns = gu::is_unsign(pins[1]);
     if (base.op == Ntype_op::Concat) {
       // A mixed-sign mux may need a wider carrier than either input. Concat
       // requires each carrier to fit its declared lane window. Without a
@@ -541,11 +536,11 @@ void Cprop::mux_op_share_pass() {
     if (!spend(budget, 4 * pins.size() * base.operands.size())) {
       break;
     }
-    std::vector<Pin>  operands;
+    std::vector<Pin> operands;
     std::vector<Node> created;
     for (size_t j = 0; j < base.operands.size(); ++j) {
       const auto value = base.operands[j].value;
-      const bool same  = std::all_of(shapes.begin() + 1, shapes.end(), [&](const auto& s) { return s.operands[j].value == value; });
+      const bool same = std::all_of(shapes.begin() + 1, shapes.end(), [&](const auto& s) { return s.operands[j].value == value; });
       if (same) {
         operands.push_back(value);
         continue;
@@ -585,23 +580,23 @@ void Cprop::mux_op_share_pass() {
     // adder silently falls back to the run default and a source pin is lost.
     {
       livehd::synth_attr::Policy agreed;
-      bool                       first = true;
+      bool first = true;
       for (const auto& arm : arms) {
-        auto       a      = arm.attr(livehd::attrs::synth_policy);
+        auto a = arm.attr(livehd::attrs::synth_policy);
         const auto policy = a.has() ? livehd::synth_attr::read(a.get()) : livehd::synth_attr::Policy{};
         if (first) {
           agreed = policy;
-          first  = false;
+          first = false;
           continue;
         }
         for (auto it = agreed.begin(); it != agreed.end();) {
           auto other = policy.find(it->first);
-          it         = other != policy.end() && other->second.value == it->second.value ? std::next(it) : agreed.erase(it);
+          it = other != policy.end() && other->second.value == it->second.value ? std::next(it) : agreed.erase(it);
         }
       }
       if (!agreed.empty()) {
-        auto       ra     = root.attr(livehd::attrs::synth_policy);
-        auto       merged = ra.has() ? livehd::synth_attr::read(ra.get()) : livehd::synth_attr::Policy{};
+        auto ra = root.attr(livehd::attrs::synth_policy);
+        auto merged = ra.has() ? livehd::synth_attr::read(ra.get()) : livehd::synth_attr::Policy{};
         livehd::synth_attr::overlay(merged, agreed);
         ra.set(livehd::synth_attr::write(merged));
       }
@@ -629,7 +624,7 @@ void Cprop::mux_op_share_pass() {
       // Fold constants/equal values without manufacturing Boolean gates.
       // Turning each new operand mux into an And/Or here could consume the
       // non-mux operator saving that justified this rewrite.
-      Inp_pins   inputs;
+      Inp_pins inputs;
       for (auto sink : mux.inp_sorted_pins()) {
         inputs.push_back(sink);
       }
@@ -645,10 +640,9 @@ void Cprop::mux_op_share_pass() {
   }
 }
 
-bool livehd::share_exclusive_operators(hhds::Graph& graph, Node first, Node second, Pin selector, bool first_when_true,
-                                       size_t& budget, bool commit) {
-  if (first == second || first.is_invalid() || second.is_invalid() || gu::has_color(first) || gu::has_color(second)
-      || gu::has_runtime_check(first) || gu::has_runtime_check(second) || gu::has_name(first) || gu::has_name(second)) {
+bool livehd::share_exclusive_operators(hhds::Graph& graph, Node first, Node second, Pin selector, bool first_when_true, size_t& budget, bool commit) {
+  if (first == second || first.is_invalid() || second.is_invalid() || gu::has_color(first) || gu::has_color(second) || gu::has_runtime_check(first)
+      || gu::has_runtime_check(second) || gu::has_name(first) || gu::has_name(second)) {
     return false;
   }
   auto a = first.get_driver_pin(0), b = second.get_driver_pin(0);
@@ -658,7 +652,7 @@ bool livehd::share_exclusive_operators(hhds::Graph& graph, Node first, Node seco
   }
   auto one_use = [](Node n) -> Pin {
     auto edges = n.out_edges();
-    auto it    = edges.begin();
+    auto it = edges.begin();
     if (it == edges.end()) {
       return {};
     }
@@ -707,7 +701,7 @@ bool livehd::share_exclusive_operators(hhds::Graph& graph, Node first, Node seco
     gu::setup_sink_pid(mux, 1).connect_driver(first_when_true ? y : x);
     gu::setup_sink_pid(mux, 2).connect_driver(first_when_true ? x : y);
     const auto carrier = *union_carrier(shapes, i);
-    auto       output  = mux.create_driver_pin(0);
+    auto output = mux.create_driver_pin(0);
     if (carrier.second) {
       gu::set_ubits(output, carrier.first);
     } else {

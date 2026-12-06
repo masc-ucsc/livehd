@@ -204,7 +204,7 @@ void defrCallbacks::SetUnusedCallbacks(defrVoidCbkFnType f) {
   }
   if ((!VersionCbk) && (!VersionStrCbk)) {
     // both version callbacks weren't set, if either one is set, it is ok
-    VersionCbk    = (defrDoubleCbkFnType)f;
+    VersionCbk = (defrDoubleCbkFnType)f;
     VersionStrCbk = (defrStringCbkFnType)f;
   }
   if (!PinExtCbk) {

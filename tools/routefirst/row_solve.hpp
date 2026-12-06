@@ -10,19 +10,19 @@ namespace livehd::routefirst {
 // for this attachment and track choice, in increasing order. Fixed bodies
 // have singleton domains. Costs are signed wire-length coefficients.
 struct Row_variable {
-  std::string      name;
+  std::string name;
   std::vector<int> sites;
-  int              cost = 0;
+  int cost = 0;
 };
 struct Row_constraint {
-  size_t      from, to;
-  int         gap;  // x[to] >= x[from] + gap
+  size_t from, to;
+  int gap;  // x[to] >= x[from] + gap
   std::string reason;
 };
 struct Row_solution {
-  bool                     feasible = false;
-  std::vector<int>         x;
-  int64_t                  cost = 0;
+  bool feasible = false;
+  std::vector<int> x;
+  int64_t cost = 0;
   std::vector<std::string> conflict;
 };
 Row_solution solve_row(const std::vector<Row_variable>&, const std::vector<Row_constraint>&);

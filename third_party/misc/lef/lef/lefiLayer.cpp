@@ -50,8 +50,8 @@ lefiAntennaPWL::lefiAntennaPWL() : d_(0), r_(0) { Init(); }
 
 lefiAntennaPWL* lefiAntennaPWL::create() {
   lefiAntennaPWL* pAntenna = (lefiAntennaPWL*)lefMalloc(sizeof(lefiAntennaPWL));
-  pAntenna->d_             = 0;
-  pAntenna->r_             = 0;
+  pAntenna->d_ = 0;
+  pAntenna->r_ = 0;
   pAntenna->Init();
 
   return pAntenna;
@@ -67,8 +67,8 @@ void lefiAntennaPWL::Init() {
   }
 
   numAlloc_ = 2;
-  d_        = (double*)lefMalloc(sizeof(double) * 2);
-  r_        = (double*)lefMalloc(sizeof(double) * 2);
+  d_ = (double*)lefMalloc(sizeof(double) * 2);
+  r_ = (double*)lefMalloc(sizeof(double) * 2);
   clear();
 }
 
@@ -88,7 +88,7 @@ void lefiAntennaPWL::clear() { numPWL_ = 0; }
 
 void lefiAntennaPWL::addAntennaPWL(double d, double r) {
   if (numPWL_ == numAlloc_) {
-    int     i, len;
+    int i, len;
     double* nd;
     double* nr;
 
@@ -137,17 +137,17 @@ lefiLayerDensity::lefiLayerDensity() {}
 
 void lefiLayerDensity::Init(const char* type) {
   int len = strlen(type) + 1;
-  type_   = (char*)lefMalloc(len);
+  type_ = (char*)lefMalloc(len);
   strcpy(type_, CASE(type));
-  oneEntry_        = 0;
-  numFrequency_    = 0;
-  frequency_       = 0;
-  numWidths_       = 0;
-  widths_          = 0;
+  oneEntry_ = 0;
+  numFrequency_ = 0;
+  frequency_ = 0;
+  numWidths_ = 0;
+  widths_ = 0;
   numTableEntries_ = 0;
-  tableEntries_    = 0;
-  numCutareas_     = 0;
-  cutareas_        = 0;
+  tableEntries_ = 0;
+  numCutareas_ = 0;
+  cutareas_ = 0;
 }
 
 void lefiLayerDensity::Destroy() {
@@ -174,22 +174,22 @@ void lefiLayerDensity::setOneEntry(double entry) { oneEntry_ = entry; }
 
 void lefiLayerDensity::addFrequency(int num, double* frequency) {
   numFrequency_ = num;
-  frequency_    = frequency;
+  frequency_ = frequency;
 }
 
 void lefiLayerDensity::addWidth(int num, double* width) {
   numWidths_ = num;
-  widths_    = width;
+  widths_ = width;
 }
 
 void lefiLayerDensity::addTableEntry(int num, double* entry) {
   numTableEntries_ = num;
-  tableEntries_    = entry;
+  tableEntries_ = entry;
 }
 
 void lefiLayerDensity::addCutarea(int num, double* cutarea) {
   numCutareas_ = num;
-  cutareas_    = cutarea;
+  cutareas_ = cutarea;
 }
 
 int lefiLayerDensity::hasOneEntry() const { return oneEntry_ ? 1 : 0; }
@@ -221,8 +221,8 @@ double lefiLayerDensity::cutArea(int index) const { return cutareas_[index]; }
 lefiParallel::lefiParallel() { Init(); }
 
 void lefiParallel::Init() {
-  numLength_         = 0;
-  numWidth_          = 0;
+  numLength_ = 0;
+  numWidth_ = 0;
   numWidthAllocated_ = 0;
 }
 
@@ -241,23 +241,23 @@ lefiParallel::~lefiParallel() { Destroy(); }
 
 void lefiParallel::addParallelLength(int numLength, double* lengths) {
   numLength_ = numLength;
-  length_    = lengths;
+  length_ = lengths;
 }
 
 void lefiParallel::addParallelWidth(double width) {
   if (numWidth_ == numWidthAllocated_) {
-    int     i, numLength;
+    int i, numLength;
     double* nw;
     double* nws;
 
     numWidthAllocated_ = numWidthAllocated_ ? numWidthAllocated_ * 2 : 2;
-    nw                 = (double*)lefMalloc(sizeof(double) * numWidthAllocated_);
-    numLength          = numLength_;
+    nw = (double*)lefMalloc(sizeof(double) * numWidthAllocated_);
+    numLength = numLength_;
     if (numLength > 0) {
       nws = (double*)lefMalloc(sizeof(double) * (numWidthAllocated_ * numLength_));
     } else {
       // still want to move anything already there
-      nws       = (double*)lefMalloc(sizeof(double) * numWidthAllocated_);
+      nws = (double*)lefMalloc(sizeof(double) * numWidthAllocated_);
       numLength = 1;
     }
 
@@ -271,7 +271,7 @@ void lefiParallel::addParallelWidth(double width) {
       lefFree((char*)(width_));
       lefFree((char*)(widthSpacing_));
     }
-    width_        = nw;
+    width_ = nw;
     widthSpacing_ = nws;
   }
   width_[numWidth_] = width;
@@ -293,9 +293,7 @@ double lefiParallel::length(int index) const { return length_[index]; }
 
 double lefiParallel::width(int index) const { return width_[index]; }
 
-double lefiParallel::widthSpacing(int iWidth, int iWidthSpacing) const {
-  return widthSpacing_[iWidth * numLength_ + iWidthSpacing];
-}
+double lefiParallel::widthSpacing(int iWidth, int iWidthSpacing) const { return widthSpacing_[iWidth * numLength_ + iWidthSpacing]; }
 
 // *****************************************************************************
 // lefiInfluence
@@ -305,9 +303,9 @@ lefiInfluence::lefiInfluence() { Init(); }
 
 void lefiInfluence::Init() {
   numAllocated_ = 0;
-  numWidth_     = 0;
-  numDistance_  = 0;
-  numSpacing_   = 0;
+  numWidth_ = 0;
+  numDistance_ = 0;
+  numSpacing_ = 0;
 }
 
 void lefiInfluence::Destroy() {
@@ -322,16 +320,16 @@ void lefiInfluence::Destroy() {
 lefiInfluence::~lefiInfluence() { Destroy(); }
 
 void lefiInfluence::addInfluence(double width, double distance, double spacing) {
-  int     i;
+  int i;
   double* nw;
   double* nd;
   double* ns;
 
   if (numWidth_ == numAllocated_) {
     numAllocated_ = numAllocated_ ? numAllocated_ * 2 : 2;
-    nw            = (double*)lefMalloc(sizeof(double) * numAllocated_);
-    nd            = (double*)lefMalloc(sizeof(double) * numAllocated_);
-    ns            = (double*)lefMalloc(sizeof(double) * numAllocated_);
+    nw = (double*)lefMalloc(sizeof(double) * numAllocated_);
+    nd = (double*)lefMalloc(sizeof(double) * numAllocated_);
+    ns = (double*)lefMalloc(sizeof(double) * numAllocated_);
 
     for (i = 0; i < numWidth_; i++) {
       nw[i] = width_[i];
@@ -343,13 +341,13 @@ void lefiInfluence::addInfluence(double width, double distance, double spacing) 
       lefFree((char*)(distance_));
       lefFree((char*)(spacing_));
     }
-    width_    = nw;
+    width_ = nw;
     distance_ = nd;
-    spacing_  = ns;
+    spacing_ = ns;
   }
-  width_[numWidth_]    = width;
+  width_[numWidth_] = width;
   distance_[numWidth_] = distance;
-  spacing_[numWidth_]  = spacing;
+  spacing_[numWidth_] = spacing;
   numWidth_ += 1;
 }
 
@@ -368,7 +366,7 @@ double lefiInfluence::spacing(int index) const { return spacing_[index]; }
 lefiTwoWidths::lefiTwoWidths() { Init(); }
 
 void lefiTwoWidths::Init() {
-  numWidth_          = 0;
+  numWidth_ = 0;
   numWidthAllocated_ = 0;
 }
 
@@ -392,23 +390,23 @@ void lefiTwoWidths::addTwoWidths(double width, double prl, int numSpacing, doubl
   if (numWidth_ == numWidthAllocated_) {
     double* nw;
     double* np;
-    int*    nnws;
+    int* nnws;
     double* nws;
-    int*    nat;
-    int*    nHasPrl;
+    int* nat;
+    int* nHasPrl;
 
     numWidthAllocated_ = numWidthAllocated_ ? numWidthAllocated_ * 2 : 2;
-    nw                 = (double*)lefMalloc(sizeof(double) * numWidthAllocated_);
-    np                 = (double*)lefMalloc(sizeof(double) * numWidthAllocated_);
-    nnws               = (int*)lefMalloc(sizeof(int) * numWidthAllocated_);
-    nat                = (int*)lefMalloc(sizeof(int) * numWidthAllocated_);
-    nHasPrl            = (int*)lefMalloc(sizeof(int) * numWidthAllocated_);
+    nw = (double*)lefMalloc(sizeof(double) * numWidthAllocated_);
+    np = (double*)lefMalloc(sizeof(double) * numWidthAllocated_);
+    nnws = (int*)lefMalloc(sizeof(int) * numWidthAllocated_);
+    nat = (int*)lefMalloc(sizeof(int) * numWidthAllocated_);
+    nHasPrl = (int*)lefMalloc(sizeof(int) * numWidthAllocated_);
 
     for (i = 0; i < numWidth_; i++) {
-      nw[i]      = width_[i];
-      np[i]      = prl_[i];
-      nnws[i]    = numWidthSpacing_[i];
-      nat[i]     = atNsp_[i];
+      nw[i] = width_[i];
+      np[i] = prl_[i];
+      nnws[i] = numWidthSpacing_[i];
+      nat[i] = atNsp_[i];
       nHasPrl[i] = hasPRL_[i];
     }
     // The lefData->last value in atNsp_ is the lefData->last total number of spacing
@@ -429,12 +427,12 @@ void lefiTwoWidths::addTwoWidths(double width, double prl, int numSpacing, doubl
       lefFree((char*)(atNsp_));
       lefFree((char*)(hasPRL_));
     }
-    width_           = nw;
-    prl_             = np;
+    width_ = nw;
+    prl_ = np;
     numWidthSpacing_ = nnws;
-    widthSpacing_    = nws;
-    atNsp_           = nat;
-    hasPRL_          = nHasPrl;
+    widthSpacing_ = nws;
+    atNsp_ = nat;
+    hasPRL_ = nHasPrl;
   } else {  // need to allocate memory for widthSpacing_
     double* nws;
     nws = (double*)lefMalloc(sizeof(double) * (atNsp_[numWidth_ - 1] + numSpacing));
@@ -444,9 +442,9 @@ void lefiTwoWidths::addTwoWidths(double width, double prl, int numSpacing, doubl
     lefFree((char*)(widthSpacing_));
     widthSpacing_ = nws;
   }
-  width_[numWidth_]           = width;
-  prl_[numWidth_]             = prl;
-  hasPRL_[numWidth_]          = hasPRL;
+  width_[numWidth_] = width;
+  prl_[numWidth_] = prl;
+  hasPRL_[numWidth_] = hasPRL;
   numWidthSpacing_[numWidth_] = numSpacing;
   if (numWidth_ == 0) {
     for (i = 0; i < numSpacing; i++) {
@@ -492,9 +490,9 @@ lefiSpacingTable::lefiSpacingTable() { Init(); }
 
 void lefiSpacingTable::Init() {
   hasInfluence_ = 0;
-  parallel_     = 0;
-  influence_    = 0;
-  twoWidths_    = 0;  // 5.7
+  parallel_ = 0;
+  influence_ = 0;
+  twoWidths_ = 0;  // 5.7
 }
 
 void lefiSpacingTable::Destroy() {
@@ -548,7 +546,7 @@ void lefiSpacingTable::setInfluence() {
 
   influence = (lefiInfluence*)lefMalloc(sizeof(lefiInfluence));
   influence->Init();
-  influence_    = influence;
+  influence_ = influence;
   hasInfluence_ = 1;
 }
 
@@ -591,9 +589,9 @@ lefiOrthogonal::lefiOrthogonal() { Init(); }
 
 void lefiOrthogonal::Init() {
   numAllocated_ = 0;
-  numCutOrtho_  = 0;
-  cutWithin_    = 0;
-  ortho_        = 0;
+  numCutOrtho_ = 0;
+  cutWithin_ = 0;
+  ortho_ = 0;
 }
 
 lefiOrthogonal::~lefiOrthogonal() { Destroy(); }
@@ -606,11 +604,11 @@ void lefiOrthogonal::Destroy() {
     lefFree((char*)(ortho_));
   }
   numAllocated_ = 0;
-  numCutOrtho_  = 0;
+  numCutOrtho_ = 0;
 }
 
 void lefiOrthogonal::addOrthogonal(double cutWithin, double ortho) {
-  int     i, len;
+  int i, len;
   double* cw;
   double* ot;
 
@@ -634,10 +632,10 @@ void lefiOrthogonal::addOrthogonal(double cutWithin, double ortho) {
       lefFree((char*)(ortho_));
     }
     cutWithin_ = cw;
-    ortho_     = ot;
+    ortho_ = ot;
   }
   cutWithin_[numCutOrtho_] = cutWithin;
-  ortho_[numCutOrtho_]     = ortho;
+  ortho_[numCutOrtho_] = ortho;
   numCutOrtho_ += 1;
 }
 
@@ -664,31 +662,31 @@ double lefiOrthogonal::orthoSpacing(int index) const {
 lefiAntennaModel::lefiAntennaModel() { Init(); }
 
 void lefiAntennaModel::Init() {
-  hasAntennaAreaRatio_               = 0;
-  hasAntennaDiffAreaRatio_           = 0;
-  hasAntennaDiffAreaRatioPWL_        = 0;
-  hasAntennaCumAreaRatio_            = 0;
-  hasAntennaCumDiffAreaRatio_        = 0;
-  hasAntennaCumDiffAreaRatioPWL_     = 0;
-  hasAntennaAreaFactor_              = 0;
-  hasAntennaAreaFactorDUO_           = 0;
-  hasAntennaSideAreaRatio_           = 0;
-  hasAntennaDiffSideAreaRatio_       = 0;
-  hasAntennaDiffSideAreaRatioPWL_    = 0;
-  hasAntennaCumSideAreaRatio_        = 0;
-  hasAntennaCumDiffSideAreaRatio_    = 0;
+  hasAntennaAreaRatio_ = 0;
+  hasAntennaDiffAreaRatio_ = 0;
+  hasAntennaDiffAreaRatioPWL_ = 0;
+  hasAntennaCumAreaRatio_ = 0;
+  hasAntennaCumDiffAreaRatio_ = 0;
+  hasAntennaCumDiffAreaRatioPWL_ = 0;
+  hasAntennaAreaFactor_ = 0;
+  hasAntennaAreaFactorDUO_ = 0;
+  hasAntennaSideAreaRatio_ = 0;
+  hasAntennaDiffSideAreaRatio_ = 0;
+  hasAntennaDiffSideAreaRatioPWL_ = 0;
+  hasAntennaCumSideAreaRatio_ = 0;
+  hasAntennaCumDiffSideAreaRatio_ = 0;
   hasAntennaCumDiffSideAreaRatioPWL_ = 0;
-  hasAntennaSideAreaFactor_          = 0;
-  hasAntennaSideAreaFactorDUO_       = 0;
-  hasAntennaCumRoutingPlusCut_       = 0;  // 5.7
-  hasAntennaGatePlusDiff_            = 0;  // 5.7
-  hasAntennaAreaMinusDiff_           = 0;  // 5.7
-  antennaDiffAreaRatioPWL_           = 0;
-  antennaCumDiffAreaRatioPWL_        = 0;
-  antennaDiffSideAreaRatioPWL_       = 0;
-  antennaCumDiffSideAreaRatioPWL_    = 0;
-  antennaAreaDiffReducePWL_          = 0;  // 5.7
-  oxide_                             = 0;
+  hasAntennaSideAreaFactor_ = 0;
+  hasAntennaSideAreaFactorDUO_ = 0;
+  hasAntennaCumRoutingPlusCut_ = 0;  // 5.7
+  hasAntennaGatePlusDiff_ = 0;       // 5.7
+  hasAntennaAreaMinusDiff_ = 0;      // 5.7
+  antennaDiffAreaRatioPWL_ = 0;
+  antennaCumDiffAreaRatioPWL_ = 0;
+  antennaDiffSideAreaRatioPWL_ = 0;
+  antennaCumDiffSideAreaRatioPWL_ = 0;
+  antennaAreaDiffReducePWL_ = 0;  // 5.7
+  oxide_ = 0;
 }
 
 void lefiAntennaModel::Destroy() {
@@ -737,60 +735,60 @@ void lefiAntennaModel::setAntennaModel(int aOxide) {
     lefFree((char*)(oxide_));
   }
   switch (aOxide) {
-    case 2: oxide_ = strdup("OXIDE2"); break;
-    case 3: oxide_ = strdup("OXIDE3"); break;
-    case 4: oxide_ = strdup("OXIDE4"); break;
+    case 2 : oxide_ = strdup("OXIDE2"); break;
+    case 3 : oxide_ = strdup("OXIDE3"); break;
+    case 4 : oxide_ = strdup("OXIDE4"); break;
     default: oxide_ = strdup("OXIDE1"); break;
   }
 }
 
 // 3/23/2000 -- Wanda da Rosa.  The following are for 5.4 syntax
 void lefiAntennaModel::setAntennaAreaRatio(double value) {
-  antennaAreaRatio_    = value;
+  antennaAreaRatio_ = value;
   hasAntennaAreaRatio_ = 1;
 }
 
 void lefiAntennaModel::setAntennaCumAreaRatio(double value) {
-  antennaCumAreaRatio_    = value;
+  antennaCumAreaRatio_ = value;
   hasAntennaCumAreaRatio_ = 1;
 }
 
 void lefiAntennaModel::setAntennaAreaFactor(double value) {
-  antennaAreaFactor_    = value;
+  antennaAreaFactor_ = value;
   hasAntennaAreaFactor_ = 1;
 }
 
 void lefiAntennaModel::setAntennaSideAreaRatio(double value) {
-  antennaSideAreaRatio_    = value;
+  antennaSideAreaRatio_ = value;
   hasAntennaSideAreaRatio_ = 1;
 }
 
 void lefiAntennaModel::setAntennaCumSideAreaRatio(double value) {
-  antennaCumSideAreaRatio_    = value;
+  antennaCumSideAreaRatio_ = value;
   hasAntennaCumSideAreaRatio_ = 1;
 }
 
 void lefiAntennaModel::setAntennaSideAreaFactor(double value) {
-  antennaSideAreaFactor_    = value;
+  antennaSideAreaFactor_ = value;
   hasAntennaSideAreaFactor_ = 1;
 }
 
 void lefiAntennaModel::setAntennaValue(lefiAntennaEnum antennaType, double value) {
   switch (antennaType) {
     case lefiAntennaDAR:
-      antennaDiffAreaRatio_    = value;
+      antennaDiffAreaRatio_ = value;
       hasAntennaDiffAreaRatio_ = 1;
       break;
     case lefiAntennaCDAR:
-      antennaCumDiffAreaRatio_    = value;
+      antennaCumDiffAreaRatio_ = value;
       hasAntennaCumDiffAreaRatio_ = 1;
       break;
     case lefiAntennaDSAR:
-      antennaDiffSideAreaRatio_    = value;
+      antennaDiffSideAreaRatio_ = value;
       hasAntennaDiffSideAreaRatio_ = 1;
       break;
     case lefiAntennaCDSAR:
-      antennaCumDiffSideAreaRatio_    = value;
+      antennaCumDiffSideAreaRatio_ = value;
       hasAntennaCumDiffSideAreaRatio_ = 1;
       break;
     default: break;
@@ -799,9 +797,9 @@ void lefiAntennaModel::setAntennaValue(lefiAntennaEnum antennaType, double value
 
 void lefiAntennaModel::setAntennaDUO(lefiAntennaEnum antennaType) {
   switch (antennaType) {
-    case lefiAntennaAF: hasAntennaAreaFactorDUO_ = 1; break;
+    case lefiAntennaAF : hasAntennaAreaFactorDUO_ = 1; break;
     case lefiAntennaSAF: hasAntennaSideAreaFactorDUO_ = 1; break;
-    default: break;
+    default            : break;
   }
 }
 
@@ -867,13 +865,13 @@ void lefiAntennaModel::setAntennaCumRoutingPlusCut() { hasAntennaCumRoutingPlusC
 
 // 5.7
 void lefiAntennaModel::setAntennaGatePlusDiff(double value) {
-  antennaGatePlusDiff_    = value;
+  antennaGatePlusDiff_ = value;
   hasAntennaGatePlusDiff_ = 1;
 }
 
 // 5.7
 void lefiAntennaModel::setAntennaAreaMinusDiff(double value) {
-  antennaAreaMinusDiff_    = value;
+  antennaAreaMinusDiff_ = value;
   hasAntennaAreaMinusDiff_ = 1;
 }
 
@@ -1188,96 +1186,96 @@ lefiLayer::lefiLayer()
 }
 
 void lefiLayer::Init() {
-  name_                         = (char*)lefMalloc(16);
-  nameSize_                     = 16;
-  type_                         = (char*)lefMalloc(16);
-  typeSize_                     = 16;
-  layerType_                    = 0;
-  numSpacings_                  = 0;
-  spacingsAllocated_            = 0;
-  numMinimumcut_                = 0;
-  minimumcutAllocated_          = 0;
-  numMinenclosedarea_           = 0;
-  minenclosedareaAllocated_     = 0;
-  numCurrentPoints_             = 0;
-  currentPointsAllocated_       = 2;
-  currentWidths_                = (double*)lefMalloc(sizeof(double) * 2);
-  current_                      = (double*)lefMalloc(sizeof(double) * 2);
-  numResistancePoints_          = 0;
-  resistancePointsAllocated_    = 2;
-  resistanceWidths_             = (double*)lefMalloc(sizeof(double) * 2);
-  resistances_                  = (double*)lefMalloc(sizeof(double) * 2);
-  numCapacitancePoints_         = 0;
-  capacitancePointsAllocated_   = 2;
-  capacitanceWidths_            = (double*)lefMalloc(sizeof(double) * 2);
-  capacitances_                 = (double*)lefMalloc(sizeof(double) * 2);
-  numProps_                     = 0;
-  propsAllocated_               = 1;
-  names_                        = (char**)lefMalloc(sizeof(char*));
-  values_                       = (char**)lefMalloc(sizeof(char*));
-  dvalues_                      = (double*)lefMalloc(sizeof(double));
-  types_                        = (char*)lefMalloc(sizeof(char));
-  numAccurrents_                = 0;
-  accurrentAllocated_           = 0;
-  numDccurrents_                = 0;
-  dccurrentAllocated_           = 0;
-  numNums_                      = 0;
-  numAllocated_                 = 0;
-  hasTwoWidthPRL_               = 0;
-  numSpacingTable_              = 0;
-  spacingTableAllocated_        = 0;
-  numEnclosure_                 = 0;
-  enclosureAllocated_           = 0;
-  numPreferEnclosure_           = 0;
-  preferEnclosureAllocated_     = 0;
-  numMinSize_                   = 0;
-  numMinstepAlloc_              = 0;
-  numArrayCuts_                 = 0;
-  arrayCutsAllocated_           = 0;
-  cutSpacing_                   = 0;  // Initialize ARRAYSPACING
-  currentAntennaModel_          = 0;
-  numAntennaModel_              = 0;
-  antennaModelAllocated_        = 0;
-  antennaModel_                 = 0;
-  hasSpacingTableOrtho_         = 0;
-  spacing_                      = 0;
-  spacingName_                  = 0;
-  spacingAdjacentCuts_          = 0;
-  spacingAdjacentWithin_        = 0;
-  hasSpacingName_               = 0;
-  hasSpacingLayerStack_         = 0;
-  hasSpacingAdjacent_           = 0;
-  hasSpacingCenterToCenter_     = 0;
-  hasSpacingParallelOverlap_    = 0;
-  hasSpacingEndOfLine_          = 0;
-  eolWidth_                     = 0;
-  eolWithin_                    = 0;
-  hasSpacingParellelEdge_       = 0;
-  parSpace_                     = 0;
-  parWithin_                    = 0;
-  hasSpacingTwoEdges_           = 0;
-  hasSpacingAdjacentExcept_     = 0;
-  hasSpacingSamenet_            = 0;
-  hasSpacingSamenetPGonly_      = 0;
-  hasSpacingCutArea_            = 0;
-  spacingCutArea_               = 0;
-  notchLength_                  = 0;
-  endOfNotchWidth_              = 0;
-  minNotchSpacing_              = 0;
-  eonotchLength_                = 0;
-  rangeMin_                     = 0;
-  rangeMax_                     = 0;
-  rangeInfluence_               = 0;
-  rangeInfluenceRangeMin_       = 0;
-  rangeInfluenceRangeMax_       = 0;
-  rangeRangeMin_                = 0;
-  rangeRangeMax_                = 0;
-  lengthThreshold_              = 0;
-  lengthThresholdRangeMin_      = 0;
-  lengthThresholdRangeMax_      = 0;
-  hasSpacingRange_              = 0;
+  name_ = (char*)lefMalloc(16);
+  nameSize_ = 16;
+  type_ = (char*)lefMalloc(16);
+  typeSize_ = 16;
+  layerType_ = 0;
+  numSpacings_ = 0;
+  spacingsAllocated_ = 0;
+  numMinimumcut_ = 0;
+  minimumcutAllocated_ = 0;
+  numMinenclosedarea_ = 0;
+  minenclosedareaAllocated_ = 0;
+  numCurrentPoints_ = 0;
+  currentPointsAllocated_ = 2;
+  currentWidths_ = (double*)lefMalloc(sizeof(double) * 2);
+  current_ = (double*)lefMalloc(sizeof(double) * 2);
+  numResistancePoints_ = 0;
+  resistancePointsAllocated_ = 2;
+  resistanceWidths_ = (double*)lefMalloc(sizeof(double) * 2);
+  resistances_ = (double*)lefMalloc(sizeof(double) * 2);
+  numCapacitancePoints_ = 0;
+  capacitancePointsAllocated_ = 2;
+  capacitanceWidths_ = (double*)lefMalloc(sizeof(double) * 2);
+  capacitances_ = (double*)lefMalloc(sizeof(double) * 2);
+  numProps_ = 0;
+  propsAllocated_ = 1;
+  names_ = (char**)lefMalloc(sizeof(char*));
+  values_ = (char**)lefMalloc(sizeof(char*));
+  dvalues_ = (double*)lefMalloc(sizeof(double));
+  types_ = (char*)lefMalloc(sizeof(char));
+  numAccurrents_ = 0;
+  accurrentAllocated_ = 0;
+  numDccurrents_ = 0;
+  dccurrentAllocated_ = 0;
+  numNums_ = 0;
+  numAllocated_ = 0;
+  hasTwoWidthPRL_ = 0;
+  numSpacingTable_ = 0;
+  spacingTableAllocated_ = 0;
+  numEnclosure_ = 0;
+  enclosureAllocated_ = 0;
+  numPreferEnclosure_ = 0;
+  preferEnclosureAllocated_ = 0;
+  numMinSize_ = 0;
+  numMinstepAlloc_ = 0;
+  numArrayCuts_ = 0;
+  arrayCutsAllocated_ = 0;
+  cutSpacing_ = 0;  // Initialize ARRAYSPACING
+  currentAntennaModel_ = 0;
+  numAntennaModel_ = 0;
+  antennaModelAllocated_ = 0;
+  antennaModel_ = 0;
+  hasSpacingTableOrtho_ = 0;
+  spacing_ = 0;
+  spacingName_ = 0;
+  spacingAdjacentCuts_ = 0;
+  spacingAdjacentWithin_ = 0;
+  hasSpacingName_ = 0;
+  hasSpacingLayerStack_ = 0;
+  hasSpacingAdjacent_ = 0;
+  hasSpacingCenterToCenter_ = 0;
+  hasSpacingParallelOverlap_ = 0;
+  hasSpacingEndOfLine_ = 0;
+  eolWidth_ = 0;
+  eolWithin_ = 0;
+  hasSpacingParellelEdge_ = 0;
+  parSpace_ = 0;
+  parWithin_ = 0;
+  hasSpacingTwoEdges_ = 0;
+  hasSpacingAdjacentExcept_ = 0;
+  hasSpacingSamenet_ = 0;
+  hasSpacingSamenetPGonly_ = 0;
+  hasSpacingCutArea_ = 0;
+  spacingCutArea_ = 0;
+  notchLength_ = 0;
+  endOfNotchWidth_ = 0;
+  minNotchSpacing_ = 0;
+  eonotchLength_ = 0;
+  rangeMin_ = 0;
+  rangeMax_ = 0;
+  rangeInfluence_ = 0;
+  rangeInfluenceRangeMin_ = 0;
+  rangeInfluenceRangeMax_ = 0;
+  rangeRangeMin_ = 0;
+  rangeRangeMax_ = 0;
+  lengthThreshold_ = 0;
+  lengthThresholdRangeMin_ = 0;
+  lengthThresholdRangeMax_ = 0;
+  hasSpacingRange_ = 0;
   hasSpacingUseLengthThreshold_ = 0;
-  hasSpacingLengthThreshold_    = 0;
+  hasSpacingLengthThreshold_ = 0;
   clear();
 }
 
@@ -1453,16 +1451,16 @@ void lefiLayer::Destroy() {
   lefFree((char*)(values_));
   lefFree((char*)(dvalues_));
   lefFree((char*)(types_));
-  currentPointsAllocated_     = 0;
-  resistancePointsAllocated_  = 0;
+  currentPointsAllocated_ = 0;
+  resistancePointsAllocated_ = 0;
   capacitancePointsAllocated_ = 0;
-  propsAllocated_             = 0;
+  propsAllocated_ = 0;
 }
 
 lefiLayer::~lefiLayer() { Destroy(); }
 
 void lefiLayer::clear() {
-  int               i;
+  int i;
   lefiLayerDensity* p;
   lefiSpacingTable* sp;
   lefiAntennaModel* aO;  // 5.5
@@ -1477,26 +1475,26 @@ void lefiLayer::clear() {
     lefFree(layerType_);
     layerType_ = 0;
   }
-  hasMask_                = 0;
-  hasPitch_               = 0;
-  hasOffset_              = 0;
-  hasWidth_               = 0;
-  hasArea_                = 0;
-  hasDiagPitch_           = 0;
-  hasDiagWidth_           = 0;
-  hasDiagSpacing_         = 0;
-  hasWireExtension_       = 0;
-  hasSpacing_             = 0;
-  hasDirection_           = 0;
-  hasResistance_          = 0;
-  hasCapacitance_         = 0;
-  hasHeight_              = 0;
-  hasThickness_           = 0;
-  hasShrinkage_           = 0;
-  hasCapMultiplier_       = 0;
-  hasEdgeCap_             = 0;
-  hasAntennaArea_         = 0;
-  hasAntennaLength_       = 0;
+  hasMask_ = 0;
+  hasPitch_ = 0;
+  hasOffset_ = 0;
+  hasWidth_ = 0;
+  hasArea_ = 0;
+  hasDiagPitch_ = 0;
+  hasDiagWidth_ = 0;
+  hasDiagSpacing_ = 0;
+  hasWireExtension_ = 0;
+  hasSpacing_ = 0;
+  hasDirection_ = 0;
+  hasResistance_ = 0;
+  hasCapacitance_ = 0;
+  hasHeight_ = 0;
+  hasThickness_ = 0;
+  hasShrinkage_ = 0;
+  hasCapMultiplier_ = 0;
+  hasEdgeCap_ = 0;
+  hasAntennaArea_ = 0;
+  hasAntennaLength_ = 0;
   hasCurrentDensityPoint_ = 0;
   for (i = 0; i < numSpacings_; i++) {
     if (spacingName_[i]) {
@@ -1512,8 +1510,8 @@ void lefiLayer::clear() {
     }
     dvalues_[i] = 0;
   }
-  numProps_         = 0;
-  numSpacings_      = 0;
+  numProps_ = 0;
+  numSpacings_ = 0;
   numCurrentPoints_ = 0;
   if (numAccurrents_) {
     for (i = 0; i < numAccurrents_; i++) {
@@ -1521,7 +1519,7 @@ void lefiLayer::clear() {
       p->Destroy();
       lefFree((char*)p);
     }
-    numAccurrents_      = 0;
+    numAccurrents_ = 0;
     accurrentAllocated_ = 0;
     lefFree((char*)(accurrents_));
     accurrents_ = 0;
@@ -1532,26 +1530,26 @@ void lefiLayer::clear() {
       p->Destroy();
       lefFree((char*)p);
     }
-    numDccurrents_      = 0;
+    numDccurrents_ = 0;
     dccurrentAllocated_ = 0;
     lefFree((char*)(dccurrents_));
     dccurrents_ = 0;
   }
   // 8/29/2001 - Wanda da Rosa.  The following are 5.4 enhancements
-  hasSlotWireWidth_          = 0;
-  hasSlotWireLength_         = 0;
-  hasSlotWidth_              = 0;
-  hasSlotLength_             = 0;
+  hasSlotWireWidth_ = 0;
+  hasSlotWireLength_ = 0;
+  hasSlotWidth_ = 0;
+  hasSlotLength_ = 0;
   hasMaxAdjacentSlotSpacing_ = 0;
-  hasMaxCoaxialSlotSpacing_  = 0;
-  hasMaxEdgeSlotSpacing_     = 0;
-  hasSplitWireWidth_         = 0;
-  hasMinimumDensity_         = 0;
-  hasMaximumDensity_         = 0;
-  hasDensityCheckWindow_     = 0;
-  hasDensityCheckStep_       = 0;
-  hasTwoWidthPRL_            = 0;
-  hasFillActiveSpacing_      = 0;
+  hasMaxCoaxialSlotSpacing_ = 0;
+  hasMaxEdgeSlotSpacing_ = 0;
+  hasSplitWireWidth_ = 0;
+  hasMinimumDensity_ = 0;
+  hasMaximumDensity_ = 0;
+  hasDensityCheckWindow_ = 0;
+  hasDensityCheckStep_ = 0;
+  hasTwoWidthPRL_ = 0;
+  hasFillActiveSpacing_ = 0;
   // 5.5
   if (numMinimumcut_ > 0) {
     // Has allocated memories
@@ -1569,7 +1567,7 @@ void lefiLayer::clear() {
       }
     }
     lefFree((char*)(minimumcutConnection_));
-    numMinimumcut_       = 0;
+    numMinimumcut_ = 0;
     minimumcutAllocated_ = 0;
   }
   maxwidth_ = -1;
@@ -1577,7 +1575,7 @@ void lefiLayer::clear() {
   if (numMinenclosedarea_ > 0) {
     lefFree((char*)(minenclosedarea_));
     lefFree((char*)(minenclosedareaWidth_));
-    numMinenclosedarea_       = 0;
+    numMinenclosedarea_ = 0;
     minenclosedareaAllocated_ = 0;
   }
   if (numMinstepAlloc_ > 0) {
@@ -1592,8 +1590,8 @@ void lefiLayer::clear() {
     lefFree((char*)(minstepMinBetLength_));
     lefFree((char*)(minstepXSameCorners_));
   }
-  numMinstepAlloc_  = 0;
-  numMinstep_       = 0;
+  numMinstepAlloc_ = 0;
+  numMinstep_ = 0;
   protrusionWidth1_ = -1;
   protrusionLength_ = -1;
   protrusionWidth2_ = -1;
@@ -1604,7 +1602,7 @@ void lefiLayer::clear() {
       lefFree((char*)sp);
     }
   }
-  numSpacingTable_       = 0;
+  numSpacingTable_ = 0;
   spacingTableAllocated_ = 0;
 
   for (i = 0; i < numAntennaModel_; i++) {  // 5.5
@@ -1618,9 +1616,9 @@ void lefiLayer::clear() {
   if (antennaModel_) {  // 5.5
     lefFree((char*)(antennaModel_));
   }
-  antennaModel_          = 0;
-  currentAntennaModel_   = 0;
-  numAntennaModel_       = 0;
+  antennaModel_ = 0;
+  currentAntennaModel_ = 0;
+  numAntennaModel_ = 0;
   antennaModelAllocated_ = 0;
 
   if (nums_) {
@@ -1640,7 +1638,7 @@ void lefiLayer::clear() {
     lefFree((char*)(encminWidth_));
     lefFree((char*)(cutWithin_));
     lefFree((char*)(minLength_));
-    numEnclosure_       = 0;
+    numEnclosure_ = 0;
     enclosureAllocated_ = 0;
   }
   if (numPreferEnclosure_) {
@@ -1653,28 +1651,28 @@ void lefiLayer::clear() {
     lefFree((char*)(preferOverhang1_));
     lefFree((char*)(preferOverhang2_));
     lefFree((char*)(preferMinWidth_));
-    numPreferEnclosure_       = 0;
+    numPreferEnclosure_ = 0;
     preferEnclosureAllocated_ = 0;
   }
-  resPerCut_         = 0;
+  resPerCut_ = 0;
   diagMinEdgeLength_ = 0;
   if (numMinSize_) {
     lefFree((char*)(minSizeWidth_));
     lefFree((char*)(minSizeLength_));
     numMinSize_ = 0;
   }
-  maxArea_      = 0;
+  maxArea_ = 0;
   hasLongArray_ = 0;
-  viaWidth_     = 0;
-  cutSpacing_   = 0;
+  viaWidth_ = 0;
+  cutSpacing_ = 0;
   if (numArrayCuts_) {
     lefFree((char*)(arrayCuts_));
     lefFree((char*)(arraySpacings_));
   }
-  arrayCuts_          = 0;
-  arraySpacings_      = 0;
+  arrayCuts_ = 0;
+  arraySpacings_ = 0;
   arrayCutsAllocated_ = 0;
-  numArrayCuts_       = 0;
+  numArrayCuts_ = 0;
 
   // 5.7
   if (hasSpacingTableOrtho_) {
@@ -1689,7 +1687,7 @@ void lefiLayer::setName(const char* name) {
   clear();
   if (len > nameSize_) {
     lefFree(name_);
-    name_     = (char*)lefMalloc(len);
+    name_ = (char*)lefMalloc(len);
     nameSize_ = len;
   }
   strcpy(name_, CASE(name));
@@ -1699,7 +1697,7 @@ void lefiLayer::setType(const char* typ) {
   int len = strlen(typ) + 1;
   if (len > typeSize_) {
     lefFree(type_);
-    type_     = (char*)lefMalloc(len);
+    type_ = (char*)lefMalloc(len);
     typeSize_ = len;
   }
   strcpy(type_, CASE(typ));
@@ -1715,74 +1713,74 @@ void lefiLayer::setLayerType(const char* layerType) {
 
 void lefiLayer::setPitch(double num) {
   hasPitch_ = 1;
-  pitchX_   = num;
-  pitchY_   = -1;
+  pitchX_ = num;
+  pitchY_ = -1;
 }
 
 // 5.6
 void lefiLayer::setPitchXY(double xdist, double ydist) {
   hasPitch_ = 2;  // 2 means it has X & Y values
-  pitchX_   = xdist;
-  pitchY_   = ydist;
+  pitchX_ = xdist;
+  pitchY_ = ydist;
 }
 
 void lefiLayer::setMask(int num) {
-  hasMask_    = 1;
+  hasMask_ = 1;
   maskNumber_ = num;
 }
 
 void lefiLayer::setOffset(double num) {
   hasOffset_ = 1;
-  offsetX_   = num;
-  offsetY_   = -1;
+  offsetX_ = num;
+  offsetY_ = -1;
 }
 
 // 5.6
 void lefiLayer::setOffsetXY(double xdist, double ydist) {
   hasOffset_ = 2;  // 2 means it has X & Y values
-  offsetX_   = xdist;
-  offsetY_   = ydist;
+  offsetX_ = xdist;
+  offsetY_ = ydist;
 }
 
 void lefiLayer::setWidth(double num) {
   hasWidth_ = 1;
-  width_    = num;
+  width_ = num;
 }
 
 void lefiLayer::setArea(double num) {
   hasArea_ = 1;
-  area_    = num;
+  area_ = num;
 }
 
 // 5.6
 void lefiLayer::setDiagPitch(double dist) {
   hasDiagPitch_ = 1;
-  diagPitchX_   = dist;
-  diagPitchY_   = -1;
+  diagPitchX_ = dist;
+  diagPitchY_ = -1;
 }
 
 // 5.6
 void lefiLayer::setDiagPitchXY(double xdist, double ydist) {
   hasDiagPitch_ = 2;
-  diagPitchX_   = xdist;
-  diagPitchY_   = ydist;
+  diagPitchX_ = xdist;
+  diagPitchY_ = ydist;
 }
 
 // 5.6
 void lefiLayer::setDiagWidth(double width) {
   hasDiagWidth_ = 1;
-  diagWidth_    = width;
+  diagWidth_ = width;
 }
 
 // 5.6
 void lefiLayer::setDiagSpacing(double spacing) {
   hasDiagSpacing_ = 1;
-  diagSpacing_    = spacing;
+  diagSpacing_ = spacing;
 }
 
 void lefiLayer::setWireExtension(double num) {
   hasWireExtension_ = 1;
-  wireExtension_    = num;
+  wireExtension_ = num;
 }
 
 // 5.5
@@ -1796,17 +1794,17 @@ void lefiLayer::addMinenclosedarea(double area) {
   if (numMinenclosedarea_ == minenclosedareaAllocated_) {
     double* na;
     double* nw;
-    int     i, lim;
+    int i, lim;
 
     if (minenclosedareaAllocated_ == 0) {
       lim = minenclosedareaAllocated_ = 2;
-      na                              = (double*)lefMalloc(sizeof(double) * lim);
-      nw                              = (double*)lefMalloc(sizeof(double) * lim);
+      na = (double*)lefMalloc(sizeof(double) * lim);
+      nw = (double*)lefMalloc(sizeof(double) * lim);
     } else {
-      lim                       = minenclosedareaAllocated_ * 2;
+      lim = minenclosedareaAllocated_ * 2;
       minenclosedareaAllocated_ = lim;
-      na                        = (double*)lefMalloc(sizeof(double) * lim);
-      nw                        = (double*)lefMalloc(sizeof(double) * lim);
+      na = (double*)lefMalloc(sizeof(double) * lim);
+      nw = (double*)lefMalloc(sizeof(double) * lim);
       lim /= 2;
       for (i = 0; i < lim; i++) {
         na[i] = minenclosedarea_[i];
@@ -1815,10 +1813,10 @@ void lefiLayer::addMinenclosedarea(double area) {
       lefFree((char*)(minenclosedarea_));
       lefFree((char*)(minenclosedareaWidth_));
     }
-    minenclosedarea_      = na;
+    minenclosedarea_ = na;
     minenclosedareaWidth_ = nw;
   }
-  minenclosedarea_[numMinenclosedarea_]      = area;
+  minenclosedarea_[numMinenclosedarea_] = area;
   minenclosedareaWidth_[numMinenclosedarea_] = -1;
   numMinenclosedarea_ += 1;
 }
@@ -1829,51 +1827,51 @@ void lefiLayer::addMinenclosedareaWidth(double width) { minenclosedareaWidth_[nu
 // 5.5
 void lefiLayer::addMinimumcut(int mincut, double width) {
   if (numMinimumcut_ == minimumcutAllocated_) {
-    int*    nc;
+    int* nc;
     double* nw;
-    int*    hcd;
+    int* hcd;
     double* ncd;
-    int*    hm;
-    char**  nud;
-    int*    hc;
+    int* hm;
+    char** nud;
+    int* hc;
     double* nl;
     double* nd;
-    int     i, lim;
+    int i, lim;
 
     if (minimumcutAllocated_ == 0) {
       lim = minimumcutAllocated_ = 2;
-      nc                         = (int*)lefMalloc(sizeof(int) * lim);
-      nw                         = (double*)lefMalloc(sizeof(double) * lim);
-      hcd                        = (int*)lefMalloc(sizeof(int) * lim);
-      ncd                        = (double*)lefMalloc(sizeof(double) * lim);
-      hm                         = (int*)lefMalloc(sizeof(int) * lim);
-      nud                        = (char**)lefMalloc(sizeof(char*) * lim);
-      hc                         = (int*)lefMalloc(sizeof(int) * lim);
-      nl                         = (double*)lefMalloc(sizeof(double) * lim);
-      nd                         = (double*)lefMalloc(sizeof(double) * lim);
+      nc = (int*)lefMalloc(sizeof(int) * lim);
+      nw = (double*)lefMalloc(sizeof(double) * lim);
+      hcd = (int*)lefMalloc(sizeof(int) * lim);
+      ncd = (double*)lefMalloc(sizeof(double) * lim);
+      hm = (int*)lefMalloc(sizeof(int) * lim);
+      nud = (char**)lefMalloc(sizeof(char*) * lim);
+      hc = (int*)lefMalloc(sizeof(int) * lim);
+      nl = (double*)lefMalloc(sizeof(double) * lim);
+      nd = (double*)lefMalloc(sizeof(double) * lim);
     } else {
-      lim                  = minimumcutAllocated_ * 2;
+      lim = minimumcutAllocated_ * 2;
       minimumcutAllocated_ = lim;
-      nc                   = (int*)lefMalloc(sizeof(int) * lim);
-      nw                   = (double*)lefMalloc(sizeof(double) * lim);
-      hcd                  = (int*)lefMalloc(sizeof(int) * lim);
-      ncd                  = (double*)lefMalloc(sizeof(double) * lim);
-      hm                   = (int*)lefMalloc(sizeof(int) * lim);
-      nud                  = (char**)lefMalloc(sizeof(char*) * lim);
-      hc                   = (int*)lefMalloc(sizeof(int) * lim);
-      nl                   = (double*)lefMalloc(sizeof(double) * lim);
-      nd                   = (double*)lefMalloc(sizeof(double) * lim);
+      nc = (int*)lefMalloc(sizeof(int) * lim);
+      nw = (double*)lefMalloc(sizeof(double) * lim);
+      hcd = (int*)lefMalloc(sizeof(int) * lim);
+      ncd = (double*)lefMalloc(sizeof(double) * lim);
+      hm = (int*)lefMalloc(sizeof(int) * lim);
+      nud = (char**)lefMalloc(sizeof(char*) * lim);
+      hc = (int*)lefMalloc(sizeof(int) * lim);
+      nl = (double*)lefMalloc(sizeof(double) * lim);
+      nd = (double*)lefMalloc(sizeof(double) * lim);
       lim /= 2;
       for (i = 0; i < lim; i++) {
-        nc[i]  = minimumcut_[i];
-        nw[i]  = minimumcutWidth_[i];
+        nc[i] = minimumcut_[i];
+        nw[i] = minimumcutWidth_[i];
         hcd[i] = hasMinimumcutWithin_[i];
         ncd[i] = minimumcutWithin_[i];
-        hm[i]  = hasMinimumcutConnection_[i];
+        hm[i] = hasMinimumcutConnection_[i];
         nud[i] = minimumcutConnection_[i];
-        hc[i]  = hasMinimumcutNumCuts_[i];
-        nl[i]  = minimumcutLength_[i];
-        nd[i]  = minimumcutDistance_[i];
+        hc[i] = hasMinimumcutNumCuts_[i];
+        nl[i] = minimumcutLength_[i];
+        nd[i] = minimumcutDistance_[i];
       }
       lefFree((char*)(minimumcut_));
       lefFree((char*)(minimumcutWidth_));
@@ -1885,80 +1883,80 @@ void lefiLayer::addMinimumcut(int mincut, double width) {
       lefFree((char*)(minimumcutLength_));
       lefFree((char*)(minimumcutDistance_));
     }
-    minimumcut_              = nc;
-    minimumcutWidth_         = nw;
-    hasMinimumcutWithin_     = hcd;
-    minimumcutWithin_        = ncd;
+    minimumcut_ = nc;
+    minimumcutWidth_ = nw;
+    hasMinimumcutWithin_ = hcd;
+    minimumcutWithin_ = ncd;
     hasMinimumcutConnection_ = hm;
-    minimumcutConnection_    = nud;
-    hasMinimumcutNumCuts_    = hc;
-    minimumcutLength_        = nl;
-    minimumcutDistance_      = nd;
+    minimumcutConnection_ = nud;
+    hasMinimumcutNumCuts_ = hc;
+    minimumcutLength_ = nl;
+    minimumcutDistance_ = nd;
   }
-  minimumcut_[numMinimumcut_]              = mincut;
-  minimumcutWidth_[numMinimumcut_]         = width;
-  hasMinimumcutWithin_[numMinimumcut_]     = 0;
-  minimumcutWithin_[numMinimumcut_]        = 0;
+  minimumcut_[numMinimumcut_] = mincut;
+  minimumcutWidth_[numMinimumcut_] = width;
+  hasMinimumcutWithin_[numMinimumcut_] = 0;
+  minimumcutWithin_[numMinimumcut_] = 0;
   hasMinimumcutConnection_[numMinimumcut_] = 0;
-  minimumcutConnection_[numMinimumcut_]    = 0;
-  hasMinimumcutNumCuts_[numMinimumcut_]    = 0;
-  minimumcutLength_[numMinimumcut_]        = 0;
-  minimumcutDistance_[numMinimumcut_]      = 0;
+  minimumcutConnection_[numMinimumcut_] = 0;
+  hasMinimumcutNumCuts_[numMinimumcut_] = 0;
+  minimumcutLength_[numMinimumcut_] = 0;
+  minimumcutDistance_[numMinimumcut_] = 0;
   numMinimumcut_ += 1;
 }
 
 // 5.7
 void lefiLayer::addMinimumcutWithin(double cutDistance) {
   hasMinimumcutWithin_[numMinimumcut_ - 1] = 1;
-  minimumcutWithin_[numMinimumcut_ - 1]    = cutDistance;
+  minimumcutWithin_[numMinimumcut_ - 1] = cutDistance;
 }
 
 // 5.5
 void lefiLayer::addMinimumcutConnect(const char* connectType) {
   if (connectType && (strcmp(connectType, "") != 0)) {
     hasMinimumcutConnection_[numMinimumcut_ - 1] = 1;
-    minimumcutConnection_[numMinimumcut_ - 1]    = strdup(connectType);
+    minimumcutConnection_[numMinimumcut_ - 1] = strdup(connectType);
   }
 }
 
 // 5.5
 void lefiLayer::addMinimumcutLengDis(double length, double width) {
   hasMinimumcutNumCuts_[numMinimumcut_ - 1] = 1;
-  minimumcutLength_[numMinimumcut_ - 1]     = length;
-  minimumcutDistance_[numMinimumcut_ - 1]   = width;
+  minimumcutLength_[numMinimumcut_ - 1] = length;
+  minimumcutDistance_[numMinimumcut_ - 1] = width;
 }
 
 // 5.5, 5.6 switched to multiple
 void lefiLayer::addMinstep(double distance) {
   double* ms;
-  char**  mt;
+  char** mt;
   double* ml;
-  int*    me;
+  int* me;
   double* ma;
   double* mb;
-  int*    mx;
-  int     i;
+  int* mx;
+  int i;
 
   if (numMinstep_ == numMinstepAlloc_) {
     int len;
     if (numMinstepAlloc_ == 0) {
       len = numMinstepAlloc_ = 2;
-      ms                     = (double*)lefMalloc(sizeof(double) * len);
-      mt                     = (char**)lefMalloc(sizeof(char*) * len);
-      ml                     = (double*)lefMalloc(sizeof(double) * len);
-      me                     = (int*)lefMalloc(sizeof(int) * len);
-      ma                     = (double*)lefMalloc(sizeof(double) * len);
-      mb                     = (double*)lefMalloc(sizeof(double) * len);
-      mx                     = (int*)lefMalloc(sizeof(int) * len);
+      ms = (double*)lefMalloc(sizeof(double) * len);
+      mt = (char**)lefMalloc(sizeof(char*) * len);
+      ml = (double*)lefMalloc(sizeof(double) * len);
+      me = (int*)lefMalloc(sizeof(int) * len);
+      ma = (double*)lefMalloc(sizeof(double) * len);
+      mb = (double*)lefMalloc(sizeof(double) * len);
+      mx = (int*)lefMalloc(sizeof(int) * len);
     } else {
       len = numMinstepAlloc_ *= 2;
-      ms  = (double*)lefMalloc(sizeof(double) * len);
-      mt  = (char**)lefMalloc(sizeof(char*) * len);
-      ml  = (double*)lefMalloc(sizeof(double) * len);
-      me  = (int*)lefMalloc(sizeof(int) * len);
-      ma  = (double*)lefMalloc(sizeof(double) * len);
-      mb  = (double*)lefMalloc(sizeof(double) * len);
-      mx  = (int*)lefMalloc(sizeof(int) * len);
+      ms = (double*)lefMalloc(sizeof(double) * len);
+      mt = (char**)lefMalloc(sizeof(char*) * len);
+      ml = (double*)lefMalloc(sizeof(double) * len);
+      me = (int*)lefMalloc(sizeof(int) * len);
+      ma = (double*)lefMalloc(sizeof(double) * len);
+      mb = (double*)lefMalloc(sizeof(double) * len);
+      mx = (int*)lefMalloc(sizeof(int) * len);
 
       for (i = 0; i < numMinstep_; i++) {
         ms[i] = minstep_[i];
@@ -1977,18 +1975,18 @@ void lefiLayer::addMinstep(double distance) {
       lefFree((char*)(minstepMinBetLength_));
       lefFree((char*)(minstepXSameCorners_));
     }
-    minstep_             = ms;
-    minstepType_         = mt;
-    minstepLengthsum_    = ml;
-    minstepMaxEdges_     = me;
+    minstep_ = ms;
+    minstepType_ = mt;
+    minstepLengthsum_ = ml;
+    minstepMaxEdges_ = me;
     minstepMinAdjLength_ = ma;
     minstepMinBetLength_ = mb;
     minstepXSameCorners_ = mx;
   }
-  minstep_[numMinstep_]             = distance;
-  minstepType_[numMinstep_]         = 0;
-  minstepLengthsum_[numMinstep_]    = -1;
-  minstepMaxEdges_[numMinstep_]     = -1;
+  minstep_[numMinstep_] = distance;
+  minstepType_[numMinstep_] = 0;
+  minstepLengthsum_[numMinstep_] = -1;
+  minstepMaxEdges_[numMinstep_] = -1;
   minstepMinAdjLength_[numMinstep_] = -1;
   minstepMinBetLength_[numMinstep_] = -1;
   minstepXSameCorners_[numMinstep_] = -1;
@@ -2026,120 +2024,120 @@ void lefiLayer::setProtrusion(double width1, double length, double width2) {
 void lefiLayer::setSpacingMin(double dist) {
   if (numSpacings_ == spacingsAllocated_) {
     double* nd;
-    char**  nn;                     // Also set up the spacing name
-    int*    nsn;                    // hasSpacingName_
-    int*    nss;                    // hasSpacingLayerStack_
-    int*    nsa;                    // hasSpacingAdjacent_
-    int*    nr;                     // hasSpacingRange_
-    int*    nac;                    // adjacentCuts_
-    int*    ncc;                    // hasCenterToCenter_
-    int*    hpo;                    // hasSpacingParallelOverlap_
-    int*    heol;                   // hasSpacingEndOfLine_
+    char** nn;                      // Also set up the spacing name
+    int* nsn;                       // hasSpacingName_
+    int* nss;                       // hasSpacingLayerStack_
+    int* nsa;                       // hasSpacingAdjacent_
+    int* nr;                        // hasSpacingRange_
+    int* nac;                       // adjacentCuts_
+    int* ncc;                       // hasCenterToCenter_
+    int* hpo;                       // hasSpacingParallelOverlap_
+    int* heol;                      // hasSpacingEndOfLine_
     double *nwd, *nwn;              // eolWidth_, eolWithin_
     double* ntl;                    // notchLength_
     double* eon;                    // endOfNotchWidth_
     double* nts;                    // minNotchSpacing_
     double* eonl;                   // eonotchLength_
-    int*    hpe;                    // hasSpacingParellelEdge_
+    int* hpe;                       // hasSpacingParellelEdge_
     double *nps, *npw;              // parSpace_, parWithin_
-    int*    hte;                    // hasSpacingTwoEdges_
-    int*    hae;                    // hasSpacingAdjacentExcept_
-    int*    hsn;                    // hasSpacingSamenet_
-    int*    hsno;                   // hasSpacingSamenetPGonly_
-    int*    hca;                    // hasSpacingCutArea_
+    int* hte;                       // hasSpacingTwoEdges_
+    int* hae;                       // hasSpacingAdjacentExcept_
+    int* hsn;                       // hasSpacingSamenet_
+    int* hsno;                      // hasSpacingSamenetPGonly_
+    int* hca;                       // hasSpacingCutArea_
     double* nca;                    // spacingCutArea_
     double* naw;                    // adjacentWithin_
     double *nrmin, *nrmax;          // rangeMin_, rangeMax_
     double *nri, *nrimin, *nrimax;  // rangeInfluence_, rangeInfluenceRangeMin_,
     // rangeInfluenceRangeMax_
     double *nrrmin, *nrrmax;     // rangeRangeMin_, rangeRangeMax_
-    int*    ht;                  // hasSpacingUseLengthThreshold_
-    int*    nl;                  // hasSpacingLengthThreshold_
+    int* ht;                     // hasSpacingUseLengthThreshold_
+    int* nl;                     // hasSpacingLengthThreshold_
     double *nt, *ntmin, *ntmax;  // lengthThreshold_, lengthThresholdMin_
     // lengthThresholdMax_
 
     int i, lim;
     if (spacingsAllocated_ == 0) {
       lim = spacingsAllocated_ = 2;
-      nd                       = (double*)lefMalloc(sizeof(double) * lim);
-      nn                       = (char**)lefMalloc(sizeof(char*) * lim);
-      nac                      = (int*)lefMalloc(sizeof(int) * lim);
-      naw                      = (double*)lefMalloc(sizeof(double) * lim);
-      nsn                      = (int*)lefMalloc(sizeof(int) * lim);
-      nss                      = (int*)lefMalloc(sizeof(int) * lim);
-      nsa                      = (int*)lefMalloc(sizeof(int) * lim);
-      ncc                      = (int*)lefMalloc(sizeof(int) * lim);
-      hpo                      = (int*)lefMalloc(sizeof(int) * lim);
-      heol                     = (int*)lefMalloc(sizeof(int) * lim);
-      nwd                      = (double*)lefMalloc(sizeof(double) * lim);
-      nwn                      = (double*)lefMalloc(sizeof(double) * lim);
-      ntl                      = (double*)lefMalloc(sizeof(double) * lim);
-      eon                      = (double*)lefMalloc(sizeof(double) * lim);
-      nts                      = (double*)lefMalloc(sizeof(double) * lim);
-      eonl                     = (double*)lefMalloc(sizeof(double) * lim);
-      hpe                      = (int*)lefMalloc(sizeof(int) * lim);
-      nps                      = (double*)lefMalloc(sizeof(double) * lim);
-      npw                      = (double*)lefMalloc(sizeof(double) * lim);
-      hte                      = (int*)lefMalloc(sizeof(int) * lim);
-      hae                      = (int*)lefMalloc(sizeof(int) * lim);
-      hsn                      = (int*)lefMalloc(sizeof(int) * lim);
-      hsno                     = (int*)lefMalloc(sizeof(int) * lim);
-      hca                      = (int*)lefMalloc(sizeof(int) * lim);
-      nca                      = (double*)lefMalloc(sizeof(double) * lim);
-      nr                       = (int*)lefMalloc(sizeof(int) * lim);
-      nrmin                    = (double*)lefMalloc(sizeof(double) * lim);
-      nrmax                    = (double*)lefMalloc(sizeof(double) * lim);
-      nri                      = (double*)lefMalloc(sizeof(double) * lim);
-      nrimin                   = (double*)lefMalloc(sizeof(double) * lim);
-      nrimax                   = (double*)lefMalloc(sizeof(double) * lim);
-      nrrmin                   = (double*)lefMalloc(sizeof(double) * lim);
-      nrrmax                   = (double*)lefMalloc(sizeof(double) * lim);
-      ht                       = (int*)lefMalloc(sizeof(int) * lim);
-      nl                       = (int*)lefMalloc(sizeof(int) * lim);
-      nt                       = (double*)lefMalloc(sizeof(double) * lim);
-      ntmin                    = (double*)lefMalloc(sizeof(double) * lim);
-      ntmax                    = (double*)lefMalloc(sizeof(double) * lim);
+      nd = (double*)lefMalloc(sizeof(double) * lim);
+      nn = (char**)lefMalloc(sizeof(char*) * lim);
+      nac = (int*)lefMalloc(sizeof(int) * lim);
+      naw = (double*)lefMalloc(sizeof(double) * lim);
+      nsn = (int*)lefMalloc(sizeof(int) * lim);
+      nss = (int*)lefMalloc(sizeof(int) * lim);
+      nsa = (int*)lefMalloc(sizeof(int) * lim);
+      ncc = (int*)lefMalloc(sizeof(int) * lim);
+      hpo = (int*)lefMalloc(sizeof(int) * lim);
+      heol = (int*)lefMalloc(sizeof(int) * lim);
+      nwd = (double*)lefMalloc(sizeof(double) * lim);
+      nwn = (double*)lefMalloc(sizeof(double) * lim);
+      ntl = (double*)lefMalloc(sizeof(double) * lim);
+      eon = (double*)lefMalloc(sizeof(double) * lim);
+      nts = (double*)lefMalloc(sizeof(double) * lim);
+      eonl = (double*)lefMalloc(sizeof(double) * lim);
+      hpe = (int*)lefMalloc(sizeof(int) * lim);
+      nps = (double*)lefMalloc(sizeof(double) * lim);
+      npw = (double*)lefMalloc(sizeof(double) * lim);
+      hte = (int*)lefMalloc(sizeof(int) * lim);
+      hae = (int*)lefMalloc(sizeof(int) * lim);
+      hsn = (int*)lefMalloc(sizeof(int) * lim);
+      hsno = (int*)lefMalloc(sizeof(int) * lim);
+      hca = (int*)lefMalloc(sizeof(int) * lim);
+      nca = (double*)lefMalloc(sizeof(double) * lim);
+      nr = (int*)lefMalloc(sizeof(int) * lim);
+      nrmin = (double*)lefMalloc(sizeof(double) * lim);
+      nrmax = (double*)lefMalloc(sizeof(double) * lim);
+      nri = (double*)lefMalloc(sizeof(double) * lim);
+      nrimin = (double*)lefMalloc(sizeof(double) * lim);
+      nrimax = (double*)lefMalloc(sizeof(double) * lim);
+      nrrmin = (double*)lefMalloc(sizeof(double) * lim);
+      nrrmax = (double*)lefMalloc(sizeof(double) * lim);
+      ht = (int*)lefMalloc(sizeof(int) * lim);
+      nl = (int*)lefMalloc(sizeof(int) * lim);
+      nt = (double*)lefMalloc(sizeof(double) * lim);
+      ntmin = (double*)lefMalloc(sizeof(double) * lim);
+      ntmax = (double*)lefMalloc(sizeof(double) * lim);
     } else {
-      lim                = spacingsAllocated_ * 2;
+      lim = spacingsAllocated_ * 2;
       spacingsAllocated_ = lim;
-      nd                 = (double*)lefMalloc(sizeof(double) * lim);
-      nn                 = (char**)lefMalloc(sizeof(char*) * lim);
-      nac                = (int*)lefMalloc(sizeof(int) * lim);
-      naw                = (double*)lefMalloc(sizeof(double) * lim);
-      nsn                = (int*)lefMalloc(sizeof(int) * lim);
-      nss                = (int*)lefMalloc(sizeof(int) * lim);
-      nsa                = (int*)lefMalloc(sizeof(int) * lim);
-      ncc                = (int*)lefMalloc(sizeof(int) * lim);
-      hpo                = (int*)lefMalloc(sizeof(int) * lim);
-      heol               = (int*)lefMalloc(sizeof(int) * lim);
-      nwd                = (double*)lefMalloc(sizeof(double) * lim);
-      nwn                = (double*)lefMalloc(sizeof(double) * lim);
-      ntl                = (double*)lefMalloc(sizeof(double) * lim);
-      eon                = (double*)lefMalloc(sizeof(double) * lim);
-      nts                = (double*)lefMalloc(sizeof(double) * lim);
-      eonl               = (double*)lefMalloc(sizeof(double) * lim);
-      hpe                = (int*)lefMalloc(sizeof(int) * lim);
-      nps                = (double*)lefMalloc(sizeof(double) * lim);
-      npw                = (double*)lefMalloc(sizeof(double) * lim);
-      hte                = (int*)lefMalloc(sizeof(int) * lim);
-      hae                = (int*)lefMalloc(sizeof(int) * lim);
-      hsn                = (int*)lefMalloc(sizeof(int) * lim);
-      hsno               = (int*)lefMalloc(sizeof(int) * lim);
-      hca                = (int*)lefMalloc(sizeof(int) * lim);
-      nca                = (double*)lefMalloc(sizeof(double) * lim);
-      nr                 = (int*)lefMalloc(sizeof(int) * lim);
-      nrmin              = (double*)lefMalloc(sizeof(double) * lim);
-      nrmax              = (double*)lefMalloc(sizeof(double) * lim);
-      nri                = (double*)lefMalloc(sizeof(double) * lim);
-      nrimin             = (double*)lefMalloc(sizeof(double) * lim);
-      nrimax             = (double*)lefMalloc(sizeof(double) * lim);
-      nrrmin             = (double*)lefMalloc(sizeof(double) * lim);
-      nrrmax             = (double*)lefMalloc(sizeof(double) * lim);
-      ht                 = (int*)lefMalloc(sizeof(int) * lim);
-      nl                 = (int*)lefMalloc(sizeof(int) * lim);
-      nt                 = (double*)lefMalloc(sizeof(double) * lim);
-      ntmin              = (double*)lefMalloc(sizeof(double) * lim);
-      ntmax              = (double*)lefMalloc(sizeof(double) * lim);
+      nd = (double*)lefMalloc(sizeof(double) * lim);
+      nn = (char**)lefMalloc(sizeof(char*) * lim);
+      nac = (int*)lefMalloc(sizeof(int) * lim);
+      naw = (double*)lefMalloc(sizeof(double) * lim);
+      nsn = (int*)lefMalloc(sizeof(int) * lim);
+      nss = (int*)lefMalloc(sizeof(int) * lim);
+      nsa = (int*)lefMalloc(sizeof(int) * lim);
+      ncc = (int*)lefMalloc(sizeof(int) * lim);
+      hpo = (int*)lefMalloc(sizeof(int) * lim);
+      heol = (int*)lefMalloc(sizeof(int) * lim);
+      nwd = (double*)lefMalloc(sizeof(double) * lim);
+      nwn = (double*)lefMalloc(sizeof(double) * lim);
+      ntl = (double*)lefMalloc(sizeof(double) * lim);
+      eon = (double*)lefMalloc(sizeof(double) * lim);
+      nts = (double*)lefMalloc(sizeof(double) * lim);
+      eonl = (double*)lefMalloc(sizeof(double) * lim);
+      hpe = (int*)lefMalloc(sizeof(int) * lim);
+      nps = (double*)lefMalloc(sizeof(double) * lim);
+      npw = (double*)lefMalloc(sizeof(double) * lim);
+      hte = (int*)lefMalloc(sizeof(int) * lim);
+      hae = (int*)lefMalloc(sizeof(int) * lim);
+      hsn = (int*)lefMalloc(sizeof(int) * lim);
+      hsno = (int*)lefMalloc(sizeof(int) * lim);
+      hca = (int*)lefMalloc(sizeof(int) * lim);
+      nca = (double*)lefMalloc(sizeof(double) * lim);
+      nr = (int*)lefMalloc(sizeof(int) * lim);
+      nrmin = (double*)lefMalloc(sizeof(double) * lim);
+      nrmax = (double*)lefMalloc(sizeof(double) * lim);
+      nri = (double*)lefMalloc(sizeof(double) * lim);
+      nrimin = (double*)lefMalloc(sizeof(double) * lim);
+      nrimax = (double*)lefMalloc(sizeof(double) * lim);
+      nrrmin = (double*)lefMalloc(sizeof(double) * lim);
+      nrrmax = (double*)lefMalloc(sizeof(double) * lim);
+      ht = (int*)lefMalloc(sizeof(int) * lim);
+      nl = (int*)lefMalloc(sizeof(int) * lim);
+      nt = (double*)lefMalloc(sizeof(double) * lim);
+      ntmin = (double*)lefMalloc(sizeof(double) * lim);
+      ntmax = (double*)lefMalloc(sizeof(double) * lim);
       lim /= 2;
       for (i = 0; i < lim; i++) {
         nd[i] = spacing_[i];
@@ -2148,42 +2146,42 @@ void lefiLayer::setSpacingMin(double dist) {
         } else {
           nn[i] = 0;
         }
-        nac[i]    = spacingAdjacentCuts_[i];
-        naw[i]    = spacingAdjacentWithin_[i];
-        nsn[i]    = hasSpacingName_[i];
-        nss[i]    = hasSpacingLayerStack_[i];
-        nsa[i]    = hasSpacingAdjacent_[i];
-        ncc[i]    = hasSpacingCenterToCenter_[i];
-        hpo[i]    = hasSpacingParallelOverlap_[i];
-        nwd[i]    = eolWidth_[i];
-        nwn[i]    = eolWithin_[i];
-        ntl[i]    = notchLength_[i];
-        eon[i]    = endOfNotchWidth_[i];
-        nts[i]    = minNotchSpacing_[i];
-        eonl[i]   = eonotchLength_[i];
-        heol[i]   = hasSpacingEndOfLine_[i];
-        hpe[i]    = hasSpacingParellelEdge_[i];
-        nps[i]    = parSpace_[i];
-        npw[i]    = parWithin_[i];
-        hte[i]    = hasSpacingTwoEdges_[i];
-        hae[i]    = hasSpacingAdjacentExcept_[i];
-        hsn[i]    = hasSpacingSamenet_[i];
-        hsno[i]   = hasSpacingSamenetPGonly_[i];
-        hca[i]    = hasSpacingCutArea_[i];
-        nca[i]    = spacingCutArea_[i];
-        nr[i]     = hasSpacingRange_[i];
-        nrmin[i]  = rangeMin_[i];
-        nrmax[i]  = rangeMax_[i];
-        nri[i]    = rangeInfluence_[i];
+        nac[i] = spacingAdjacentCuts_[i];
+        naw[i] = spacingAdjacentWithin_[i];
+        nsn[i] = hasSpacingName_[i];
+        nss[i] = hasSpacingLayerStack_[i];
+        nsa[i] = hasSpacingAdjacent_[i];
+        ncc[i] = hasSpacingCenterToCenter_[i];
+        hpo[i] = hasSpacingParallelOverlap_[i];
+        nwd[i] = eolWidth_[i];
+        nwn[i] = eolWithin_[i];
+        ntl[i] = notchLength_[i];
+        eon[i] = endOfNotchWidth_[i];
+        nts[i] = minNotchSpacing_[i];
+        eonl[i] = eonotchLength_[i];
+        heol[i] = hasSpacingEndOfLine_[i];
+        hpe[i] = hasSpacingParellelEdge_[i];
+        nps[i] = parSpace_[i];
+        npw[i] = parWithin_[i];
+        hte[i] = hasSpacingTwoEdges_[i];
+        hae[i] = hasSpacingAdjacentExcept_[i];
+        hsn[i] = hasSpacingSamenet_[i];
+        hsno[i] = hasSpacingSamenetPGonly_[i];
+        hca[i] = hasSpacingCutArea_[i];
+        nca[i] = spacingCutArea_[i];
+        nr[i] = hasSpacingRange_[i];
+        nrmin[i] = rangeMin_[i];
+        nrmax[i] = rangeMax_[i];
+        nri[i] = rangeInfluence_[i];
         nrimin[i] = rangeInfluenceRangeMin_[i];
         nrimax[i] = rangeInfluenceRangeMax_[i];
         nrrmin[i] = rangeRangeMin_[i];
         nrrmax[i] = rangeRangeMax_[i];
-        ht[i]     = hasSpacingUseLengthThreshold_[i];
-        nl[i]     = hasSpacingLengthThreshold_[i];
-        nt[i]     = lengthThreshold_[i];
-        ntmin[i]  = lengthThresholdRangeMin_[i];
-        ntmax[i]  = lengthThresholdRangeMax_[i];
+        ht[i] = hasSpacingUseLengthThreshold_[i];
+        nl[i] = hasSpacingLengthThreshold_[i];
+        nt[i] = lengthThreshold_[i];
+        ntmin[i] = lengthThresholdRangeMin_[i];
+        ntmax[i] = lengthThresholdRangeMax_[i];
       }
       lefFree((char*)(spacing_));
       lefFree((char*)(spacingName_));
@@ -2224,97 +2222,97 @@ void lefiLayer::setSpacingMin(double dist) {
       lefFree((char*)(lengthThresholdRangeMin_));
       lefFree((char*)(lengthThresholdRangeMax_));
     }
-    spacing_                      = nd;
-    spacingName_                  = nn;
-    spacingAdjacentCuts_          = nac;
-    spacingAdjacentWithin_        = naw;
-    hasSpacingName_               = nsn;
-    hasSpacingLayerStack_         = nss;
-    hasSpacingAdjacent_           = nsa;
-    hasSpacingRange_              = nr;
-    hasSpacingCenterToCenter_     = ncc;
-    hasSpacingParallelOverlap_    = hpo;
-    hasSpacingEndOfLine_          = heol;
-    eolWidth_                     = nwd;
-    eolWithin_                    = nwn;
-    notchLength_                  = ntl;
-    endOfNotchWidth_              = eon;
-    minNotchSpacing_              = nts;
-    eonotchLength_                = eonl;
-    hasSpacingParellelEdge_       = hpe;
-    parSpace_                     = nps;
-    parWithin_                    = npw;
-    hasSpacingTwoEdges_           = hte;
-    hasSpacingAdjacentExcept_     = hae;
-    hasSpacingSamenet_            = hsn;
-    hasSpacingSamenetPGonly_      = hsno;
-    hasSpacingCutArea_            = hca;
-    spacingCutArea_               = nca;
-    rangeMin_                     = nrmin;
-    rangeMax_                     = nrmax;
-    rangeInfluence_               = nri;
-    rangeInfluenceRangeMin_       = nrimin;
-    rangeInfluenceRangeMax_       = nrimax;
-    rangeRangeMin_                = nrrmin;
-    rangeRangeMax_                = nrrmax;
+    spacing_ = nd;
+    spacingName_ = nn;
+    spacingAdjacentCuts_ = nac;
+    spacingAdjacentWithin_ = naw;
+    hasSpacingName_ = nsn;
+    hasSpacingLayerStack_ = nss;
+    hasSpacingAdjacent_ = nsa;
+    hasSpacingRange_ = nr;
+    hasSpacingCenterToCenter_ = ncc;
+    hasSpacingParallelOverlap_ = hpo;
+    hasSpacingEndOfLine_ = heol;
+    eolWidth_ = nwd;
+    eolWithin_ = nwn;
+    notchLength_ = ntl;
+    endOfNotchWidth_ = eon;
+    minNotchSpacing_ = nts;
+    eonotchLength_ = eonl;
+    hasSpacingParellelEdge_ = hpe;
+    parSpace_ = nps;
+    parWithin_ = npw;
+    hasSpacingTwoEdges_ = hte;
+    hasSpacingAdjacentExcept_ = hae;
+    hasSpacingSamenet_ = hsn;
+    hasSpacingSamenetPGonly_ = hsno;
+    hasSpacingCutArea_ = hca;
+    spacingCutArea_ = nca;
+    rangeMin_ = nrmin;
+    rangeMax_ = nrmax;
+    rangeInfluence_ = nri;
+    rangeInfluenceRangeMin_ = nrimin;
+    rangeInfluenceRangeMax_ = nrimax;
+    rangeRangeMin_ = nrrmin;
+    rangeRangeMax_ = nrrmax;
     hasSpacingUseLengthThreshold_ = ht;
-    hasSpacingLengthThreshold_    = nl;
-    lengthThreshold_              = nt;
-    lengthThresholdRangeMin_      = ntmin;
-    lengthThresholdRangeMax_      = ntmax;
+    hasSpacingLengthThreshold_ = nl;
+    lengthThreshold_ = nt;
+    lengthThresholdRangeMin_ = ntmin;
+    lengthThresholdRangeMax_ = ntmax;
   }
-  hasSpacing_                                 = 1;
-  spacing_[numSpacings_]                      = dist;
-  spacingName_[numSpacings_]                  = 0;
-  hasSpacingName_[numSpacings_]               = 0;
-  hasSpacingLayerStack_[numSpacings_]         = 0;
-  spacingAdjacentCuts_[numSpacings_]          = 0;
-  spacingAdjacentWithin_[numSpacings_]        = 0;
-  hasSpacingAdjacent_[numSpacings_]           = 0;
-  hasSpacingRange_[numSpacings_]              = 0;
-  hasSpacingCenterToCenter_[numSpacings_]     = 0;
-  hasSpacingParallelOverlap_[numSpacings_]    = 0;
-  hasSpacingEndOfLine_[numSpacings_]          = 0;
-  hasSpacingAdjacentExcept_[numSpacings_]     = 0;
-  eolWidth_[numSpacings_]                     = 0;
-  eolWithin_[numSpacings_]                    = 0;
-  notchLength_[numSpacings_]                  = -1;
-  endOfNotchWidth_[numSpacings_]              = 0;
-  minNotchSpacing_[numSpacings_]              = 0;
-  eonotchLength_[numSpacings_]                = 0;
-  hasSpacingParellelEdge_[numSpacings_]       = 0;
-  parSpace_[numSpacings_]                     = 0;
-  parWithin_[numSpacings_]                    = 0;
-  hasSpacingTwoEdges_[numSpacings_]           = 0;
-  hasSpacingSamenet_[numSpacings_]            = 0;
-  hasSpacingSamenetPGonly_[numSpacings_]      = 0;
-  hasSpacingCutArea_[numSpacings_]            = 0;
-  spacingCutArea_[numSpacings_]               = 0;
-  rangeMin_[numSpacings_]                     = -1;
-  rangeMax_[numSpacings_]                     = -1;
-  rangeInfluence_[numSpacings_]               = 0;
-  rangeInfluenceRangeMin_[numSpacings_]       = -1;
-  rangeInfluenceRangeMax_[numSpacings_]       = -1;
-  rangeRangeMin_[numSpacings_]                = -1;
-  rangeRangeMax_[numSpacings_]                = -1;
+  hasSpacing_ = 1;
+  spacing_[numSpacings_] = dist;
+  spacingName_[numSpacings_] = 0;
+  hasSpacingName_[numSpacings_] = 0;
+  hasSpacingLayerStack_[numSpacings_] = 0;
+  spacingAdjacentCuts_[numSpacings_] = 0;
+  spacingAdjacentWithin_[numSpacings_] = 0;
+  hasSpacingAdjacent_[numSpacings_] = 0;
+  hasSpacingRange_[numSpacings_] = 0;
+  hasSpacingCenterToCenter_[numSpacings_] = 0;
+  hasSpacingParallelOverlap_[numSpacings_] = 0;
+  hasSpacingEndOfLine_[numSpacings_] = 0;
+  hasSpacingAdjacentExcept_[numSpacings_] = 0;
+  eolWidth_[numSpacings_] = 0;
+  eolWithin_[numSpacings_] = 0;
+  notchLength_[numSpacings_] = -1;
+  endOfNotchWidth_[numSpacings_] = 0;
+  minNotchSpacing_[numSpacings_] = 0;
+  eonotchLength_[numSpacings_] = 0;
+  hasSpacingParellelEdge_[numSpacings_] = 0;
+  parSpace_[numSpacings_] = 0;
+  parWithin_[numSpacings_] = 0;
+  hasSpacingTwoEdges_[numSpacings_] = 0;
+  hasSpacingSamenet_[numSpacings_] = 0;
+  hasSpacingSamenetPGonly_[numSpacings_] = 0;
+  hasSpacingCutArea_[numSpacings_] = 0;
+  spacingCutArea_[numSpacings_] = 0;
+  rangeMin_[numSpacings_] = -1;
+  rangeMax_[numSpacings_] = -1;
+  rangeInfluence_[numSpacings_] = 0;
+  rangeInfluenceRangeMin_[numSpacings_] = -1;
+  rangeInfluenceRangeMax_[numSpacings_] = -1;
+  rangeRangeMin_[numSpacings_] = -1;
+  rangeRangeMax_[numSpacings_] = -1;
   hasSpacingUseLengthThreshold_[numSpacings_] = 0;
-  hasSpacingLengthThreshold_[numSpacings_]    = 0;
-  lengthThreshold_[numSpacings_]              = 0;
-  lengthThresholdRangeMin_[numSpacings_]      = -1;
-  lengthThresholdRangeMax_[numSpacings_]      = -1;
+  hasSpacingLengthThreshold_[numSpacings_] = 0;
+  lengthThreshold_[numSpacings_] = 0;
+  lengthThresholdRangeMin_[numSpacings_] = -1;
+  lengthThresholdRangeMax_[numSpacings_] = -1;
   numSpacings_ += 1;
 }
 
 void lefiLayer::setSpacingRange(double left, double right) {
-  rangeMin_[numSpacings_ - 1]        = left;
-  rangeMax_[numSpacings_ - 1]        = right;
+  rangeMin_[numSpacings_ - 1] = left;
+  rangeMax_[numSpacings_ - 1] = right;
   hasSpacingRange_[numSpacings_ - 1] = 1;
-  rangeInfluence_[numSpacings_ - 1]  = -1;
+  rangeInfluence_[numSpacings_ - 1] = -1;
 }
 
 void lefiLayer::setSpacingName(const char* spacingName) {
   if (spacingName) {
-    int len                        = strlen(spacingName) + 1;
+    int len = strlen(spacingName) + 1;
     spacingName_[numSpacings_ - 1] = (char*)lefMalloc(len);
     strcpy(spacingName_[numSpacings_ - 1], CASE(spacingName));
     hasSpacingName_[numSpacings_ - 1] = 1;
@@ -2324,9 +2322,9 @@ void lefiLayer::setSpacingName(const char* spacingName) {
 void lefiLayer::setSpacingLayerStack() { hasSpacingLayerStack_[numSpacings_ - 1] = 1; }
 
 void lefiLayer::setSpacingAdjacent(int numCuts, double distance) {
-  spacingAdjacentCuts_[numSpacings_ - 1]   = numCuts;
+  spacingAdjacentCuts_[numSpacings_ - 1] = numCuts;
   spacingAdjacentWithin_[numSpacings_ - 1] = distance;
-  hasSpacingAdjacent_[numSpacings_ - 1]    = 1;
+  hasSpacingAdjacent_[numSpacings_ - 1] = 1;
 }
 
 void lefiLayer::setSpacingRangeUseLength() { hasSpacingUseLengthThreshold_[numSpacings_ - 1] = 1; }
@@ -2344,7 +2342,7 @@ void lefiLayer::setSpacingRangeRange(double min, double max) {
 }
 
 void lefiLayer::setSpacingLength(double num) {
-  lengthThreshold_[numSpacings_ - 1]           = num;
+  lengthThreshold_[numSpacings_ - 1] = num;
   hasSpacingLengthThreshold_[numSpacings_ - 1] = 1;
 }
 
@@ -2360,22 +2358,22 @@ void lefiLayer::setSpacingParallelOverlap() { hasSpacingParallelOverlap_[numSpac
 
 // 5.7
 void lefiLayer::setSpacingArea(double cutArea) {
-  spacingCutArea_[numSpacings_ - 1]    = cutArea;
+  spacingCutArea_[numSpacings_ - 1] = cutArea;
   hasSpacingCutArea_[numSpacings_ - 1] = 1;
 }
 
 // 5.7
 void lefiLayer::setSpacingEol(double width, double within) {
   hasSpacingEndOfLine_[numSpacings_ - 1] = 1;
-  eolWidth_[numSpacings_ - 1]            = width;
-  eolWithin_[numSpacings_ - 1]           = within;
+  eolWidth_[numSpacings_ - 1] = width;
+  eolWithin_[numSpacings_ - 1] = within;
 }
 
 // 5.7
 void lefiLayer::setSpacingParSW(double space, double within) {
   hasSpacingParellelEdge_[numSpacings_ - 1] = 1;
-  parSpace_[numSpacings_ - 1]               = space;
-  parWithin_[numSpacings_ - 1]              = within;
+  parSpace_[numSpacings_ - 1] = space;
+  parWithin_[numSpacings_ - 1] = within;
 }
 
 // 5.7
@@ -2397,7 +2395,7 @@ void lefiLayer::setSpacingNotchLength(double notchLength) { notchLength_[numSpac
 void lefiLayer::setSpacingEndOfNotchWidth(double eonWidth, double mnSpacing, double eonLength) {
   endOfNotchWidth_[numSpacings_ - 1] = eonWidth;
   minNotchSpacing_[numSpacings_ - 1] = mnSpacing;
-  eonotchLength_[numSpacings_ - 1]   = eonLength;
+  eonotchLength_[numSpacings_ - 1] = eonLength;
 }
 
 // 5.7
@@ -2426,8 +2424,8 @@ void lefiLayer::setArraySpacingCut(double cutSpacing) { cutSpacing_ = cutSpacing
 
 // 5.7
 void lefiLayer::addArraySpacingArray(int arrayCut, double arraySpacing) {
-  int     i, len;
-  int*    ac;
+  int i, len;
+  int* ac;
   double* as;
 
   if (numArrayCuts_ == arrayCutsAllocated_) {
@@ -2447,74 +2445,74 @@ void lefiLayer::addArraySpacingArray(int arrayCut, double arraySpacing) {
       lefFree((char*)(arrayCuts_));
       lefFree((char*)(arraySpacings_));
     }
-    arrayCuts_     = ac;
+    arrayCuts_ = ac;
     arraySpacings_ = as;
   }
-  arrayCuts_[numArrayCuts_]     = arrayCut;
+  arrayCuts_[numArrayCuts_] = arrayCut;
   arraySpacings_[numArrayCuts_] = arraySpacing;
   numArrayCuts_ += 1;
 }
 
 void lefiLayer::setDirection(const char* dir) {
-  direction_    = (char*)dir;
+  direction_ = (char*)dir;
   hasDirection_ = 1;
 }
 
 void lefiLayer::setResistance(double num) {
   hasResistance_ = 1;
-  resistance_    = num;
+  resistance_ = num;
 }
 
 void lefiLayer::setCapacitance(double num) {
   hasCapacitance_ = 1;
-  capacitance_    = num;
+  capacitance_ = num;
 }
 
 void lefiLayer::setHeight(double num) {
   hasHeight_ = 1;
-  height_    = num;
+  height_ = num;
 }
 
 void lefiLayer::setThickness(double num) {
   hasThickness_ = 1;
-  thickness_    = num;
+  thickness_ = num;
 }
 
 void lefiLayer::setShrinkage(double num) {
   hasShrinkage_ = 1;
-  shrinkage_    = num;
+  shrinkage_ = num;
 }
 
 void lefiLayer::setCapMultiplier(double num) {
   hasCapMultiplier_ = 1;
-  capMultiplier_    = num;
+  capMultiplier_ = num;
 }
 
 void lefiLayer::setEdgeCap(double num) {
   hasEdgeCap_ = 1;
-  edgeCap_    = num;
+  edgeCap_ = num;
 }
 
 void lefiLayer::setAntennaLength(double num) {
   hasAntennaLength_ = 1;
-  antennaLength_    = num;
+  antennaLength_ = num;
 }
 
 void lefiLayer::setAntennaArea(double num) {
   hasAntennaArea_ = 1;
-  antennaArea_    = num;
+  antennaArea_ = num;
 }
 
 void lefiLayer::setCurrentDensity(double num) {
   hasCurrentDensityPoint_ = 1;
-  currentDensity_         = num;
+  currentDensity_ = num;
 }
 
 void lefiLayer::setCurrentPoint(double width, double current) {
   if (numCurrentPoints_ == currentPointsAllocated_) {
-    int     max = numCurrentPoints_;
-    int     len;
-    int     i;
+    int max = numCurrentPoints_;
+    int len;
+    int i;
     double* nc;
     double* nw;
 
@@ -2532,19 +2530,19 @@ void lefiLayer::setCurrentPoint(double width, double current) {
     }
     lefFree((char*)(current_));
     lefFree((char*)(currentWidths_));
-    current_       = nc;
+    current_ = nc;
     currentWidths_ = nw;
   }
-  current_[numCurrentPoints_]       = current;
+  current_[numCurrentPoints_] = current;
   currentWidths_[numCurrentPoints_] = width;
   numCurrentPoints_ += 1;
 }
 
 void lefiLayer::setResistancePoint(double width, double resistance) {
   if (numResistancePoints_ == resistancePointsAllocated_) {
-    int     max = numResistancePoints_;
-    int     len;
-    int     i;
+    int max = numResistancePoints_;
+    int len;
+    int i;
     double* nc;
     double* nw;
 
@@ -2561,19 +2559,19 @@ void lefiLayer::setResistancePoint(double width, double resistance) {
     }
     lefFree((char*)(resistances_));
     lefFree((char*)(resistanceWidths_));
-    resistances_      = nc;
+    resistances_ = nc;
     resistanceWidths_ = nw;
   }
-  resistances_[numResistancePoints_]      = resistance;
+  resistances_[numResistancePoints_] = resistance;
   resistanceWidths_[numResistancePoints_] = width;
   numResistancePoints_ += 1;
 }
 
 void lefiLayer::setCapacitancePoint(double width, double capacitance) {
   if (numCapacitancePoints_ == capacitancePointsAllocated_) {
-    int     max = numCapacitancePoints_;
-    int     len;
-    int     i;
+    int max = numCapacitancePoints_;
+    int len;
+    int i;
     double* nc;
     double* nw;
 
@@ -2590,10 +2588,10 @@ void lefiLayer::setCapacitancePoint(double width, double capacitance) {
     }
     lefFree((char*)(capacitances_));
     lefFree((char*)(capacitanceWidths_));
-    capacitances_      = nc;
+    capacitances_ = nc;
     capacitanceWidths_ = nw;
   }
-  capacitances_[numCapacitancePoints_]      = capacitance;
+  capacitances_[numCapacitancePoints_] = capacitance;
   capacitanceWidths_[numCapacitancePoints_] = width;
   numCapacitancePoints_ += 1;
 }
@@ -2696,35 +2694,25 @@ int lefiLayer::hasSpacingRangeInfluence(int index) const {
 }
 
 int lefiLayer::hasSpacingRangeInfluenceRange(int index) const {
-  return ((hasSpacing_ != 0) && (hasSpacingRange_[index] != 0) && (rangeInfluenceRangeMin_[index] != -1)
-          && (rangeInfluenceRangeMax_[index] != -1))
-             ? 1
-             : 0;
+  return ((hasSpacing_ != 0) && (hasSpacingRange_[index] != 0) && (rangeInfluenceRangeMin_[index] != -1) && (rangeInfluenceRangeMax_[index] != -1)) ? 1 : 0;
 }
 
 int lefiLayer::hasSpacingRangeRange(int index) const {
-  return ((hasSpacing_ != 0) && (hasSpacingRange_[index] != 0) && (rangeRangeMin_[index] != -1) && (rangeRangeMax_[index] != -1))
-             ? 1
-             : 0;
+  return ((hasSpacing_ != 0) && (hasSpacingRange_[index] != 0) && (rangeRangeMin_[index] != -1) && (rangeRangeMax_[index] != -1)) ? 1 : 0;
 }
 
 int lefiLayer::hasSpacingLengthThreshold(int index) const { return (hasSpacingLengthThreshold_[index]) ? 1 : 0; }
 
 int lefiLayer::hasSpacingLengthThresholdRange(int index) const {
-  return ((hasSpacing_ != 0) && (hasSpacingLengthThreshold_[index] != 0) && (lengthThresholdRangeMin_[index] != -1)
-          && (lengthThresholdRangeMax_[index] != -1))
+  return ((hasSpacing_ != 0) && (hasSpacingLengthThreshold_[index] != 0) && (lengthThresholdRangeMin_[index] != -1) && (lengthThresholdRangeMax_[index] != -1))
              ? 1
              : 0;
 }
 
-int lefiLayer::hasSpacingCenterToCenter(int index) const {
-  return ((hasSpacing_ != 0) && (hasSpacingCenterToCenter_[index] != 0)) ? 1 : 0;
-}
+int lefiLayer::hasSpacingCenterToCenter(int index) const { return ((hasSpacing_ != 0) && (hasSpacingCenterToCenter_[index] != 0)) ? 1 : 0; }
 
 // 5.7
-int lefiLayer::hasSpacingParallelOverlap(int index) const {
-  return ((hasSpacing_ != 0) && (hasSpacingParallelOverlap_[index] != 0)) ? 1 : 0;
-}
+int lefiLayer::hasSpacingParallelOverlap(int index) const { return ((hasSpacing_ != 0) && (hasSpacingParallelOverlap_[index] != 0)) ? 1 : 0; }
 
 // 5.7
 int lefiLayer::hasSpacingArea(int index) const { return ((hasSpacing_ != 0) && (hasSpacingCutArea_[index] != 0)) ? 1 : 0; }
@@ -2733,25 +2721,19 @@ int lefiLayer::hasSpacingArea(int index) const { return ((hasSpacing_ != 0) && (
 int lefiLayer::hasSpacingEndOfLine(int index) const { return ((hasSpacing_ != 0) && (hasSpacingEndOfLine_[index] != 0)) ? 1 : 0; }
 
 // 5.7
-int lefiLayer::hasSpacingParellelEdge(int index) const {
-  return ((hasSpacing_ != 0) && (hasSpacingParellelEdge_[index] != 0)) ? 1 : 0;
-}
+int lefiLayer::hasSpacingParellelEdge(int index) const { return ((hasSpacing_ != 0) && (hasSpacingParellelEdge_[index] != 0)) ? 1 : 0; }
 
 // 5.7
 int lefiLayer::hasSpacingTwoEdges(int index) const { return ((hasSpacing_ != 0) && (hasSpacingTwoEdges_[index] != 0)) ? 1 : 0; }
 
 // 5.7
-int lefiLayer::hasSpacingAdjacentExcept(int index) const {
-  return ((hasSpacing_ != 0) && (hasSpacingAdjacentExcept_[index] != 0)) ? 1 : 0;
-}
+int lefiLayer::hasSpacingAdjacentExcept(int index) const { return ((hasSpacing_ != 0) && (hasSpacingAdjacentExcept_[index] != 0)) ? 1 : 0; }
 
 // 5.7
 int lefiLayer::hasSpacingSamenet(int index) const { return ((hasSpacing_ != 0) && (hasSpacingSamenet_[index] != 0)) ? 1 : 0; }
 
 // 5.7
-int lefiLayer::hasSpacingSamenetPGonly(int index) const {
-  return ((hasSpacing_ != 0) && (hasSpacingSamenetPGonly_[index] != 0)) ? 1 : 0;
-}
+int lefiLayer::hasSpacingSamenetPGonly(int index) const { return ((hasSpacing_ != 0) && (hasSpacingSamenetPGonly_[index] != 0)) ? 1 : 0; }
 
 // 5.7
 int lefiLayer::hasSpacingNotchLength(int index) const { return (notchLength_[index] >= 0) ? 1 : 0; }
@@ -2804,20 +2786,20 @@ int lefiLayer::hasCapacitanceArray() const { return numCapacitancePoints_ ? 1 : 
 
 void lefiLayer::currentDensityArray(int* numPoints, double** widths, double** current) const {
   *numPoints = numCurrentPoints_;
-  *widths    = currentWidths_;
-  *current   = current_;
+  *widths = currentWidths_;
+  *current = current_;
 }
 
 void lefiLayer::resistanceArray(int* numPoints, double** widths, double** res) const {
   *numPoints = numResistancePoints_;
-  *widths    = resistanceWidths_;
-  *res       = resistances_;
+  *widths = resistanceWidths_;
+  *res = resistances_;
 }
 
 void lefiLayer::capacitanceArray(int* numPoints, double** widths, double** cap) const {
   *numPoints = numCapacitancePoints_;
-  *widths    = capacitanceWidths_;
-  *cap       = capacitances_;
+  *widths = capacitanceWidths_;
+  *cap = capacitances_;
 }
 
 int lefiLayer::numSpacing() const { return numSpacings_; }
@@ -3015,7 +2997,7 @@ double lefiLayer::protrusionLength() const { return protrusionLength_; }
 double lefiLayer::protrusionWidth2() const { return protrusionWidth2_; }
 
 void lefiLayer::print(FILE* f) const {
-  int     i, max;
+  int i, max;
   double* j;
   double* k;
   fprintf(f, "Layer %s:\n", name());
@@ -3121,13 +3103,13 @@ void lefiLayer::addProp(const char* name, const char* value, const char type) {
   // char*  tvalue;
   // int    vlen, i;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numProps_;
-    char**  nn;
-    char**  nv;
+    int i;
+    int max;
+    int lim = numProps_;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     if (propsAllocated_ == 0) {
       max = propsAllocated_ = 2;
@@ -3148,14 +3130,14 @@ void lefiLayer::addProp(const char* name, const char* value, const char type) {
     lefFree((char*)(values_));
     lefFree((char*)(dvalues_));
     lefFree((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nd;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(names_[numProps_], name);
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(values_[numProps_], value);
   dvalues_[numProps_] = 0;
@@ -3180,13 +3162,13 @@ void lefiLayer::addProp(const char* name, const char* value, const char type) {
 void lefiLayer::addNumProp(const char* name, const double d, const char* value, const char type) {
   int len = strlen(name) + 1;
   if (numProps_ == propsAllocated_) {
-    int     i;
-    int     max;
-    int     lim = numProps_;
-    char**  nn;
-    char**  nv;
+    int i;
+    int max;
+    int lim = numProps_;
+    char** nn;
+    char** nv;
     double* nd;
-    char*   nt;
+    char* nt;
 
     if (propsAllocated_ == 0) {
       max = propsAllocated_ = 2;
@@ -3207,18 +3189,18 @@ void lefiLayer::addNumProp(const char* name, const double d, const char* value, 
     lefFree((char*)(values_));
     lefFree((char*)(dvalues_));
     lefFree((char*)(types_));
-    names_   = nn;
-    values_  = nv;
+    names_ = nn;
+    values_ = nv;
     dvalues_ = nd;
-    types_   = nt;
+    types_ = nt;
   }
   names_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(names_[numProps_], name);
-  len                = strlen(value) + 1;
+  len = strlen(value) + 1;
   values_[numProps_] = (char*)lefMalloc(sizeof(char) * len);
   strcpy(values_[numProps_], value);
   dvalues_[numProps_] = d;
-  types_[numProps_]   = type;
+  types_[numProps_] = type;
   numProps_ += 1;
 }
 
@@ -3227,10 +3209,7 @@ int lefiLayer::numProps() const { return numProps_; }
 const char* lefiLayer::propName(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1300, msg);
     return 0;
   }
@@ -3240,10 +3219,7 @@ const char* lefiLayer::propName(int i) const {
 const char* lefiLayer::propValue(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1300, msg);
     return 0;
   }
@@ -3253,10 +3229,7 @@ const char* lefiLayer::propValue(int i) const {
 double lefiLayer::propNumber(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1300, msg);
     return 0;
   }
@@ -3266,10 +3239,7 @@ double lefiLayer::propNumber(int i) const {
 char lefiLayer::propType(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1300, msg);
     return 0;
   }
@@ -3279,10 +3249,7 @@ char lefiLayer::propType(int i) const {
 int lefiLayer::propIsNumber(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1300, msg);
     return 0;
   }
@@ -3292,10 +3259,7 @@ int lefiLayer::propIsNumber(int i) const {
 int lefiLayer::propIsString(int i) const {
   char msg[160];
   if (i < 0 || i >= numProps_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d",
-            i,
-            numProps_);
+    sprintf(msg, "ERROR (LEFPARS-1300): The index number %d given for the layer property is invalid.\nValid index is from 0 to %d", i, numProps_);
     lefiError(0, 1300, msg);
     return 0;
   }
@@ -3306,9 +3270,9 @@ void lefiLayer::addAccurrentDensity(const char* type) {
   lefiLayerDensity* density;
   if (numAccurrents_ == accurrentAllocated_) {
     lefiLayerDensity** array;
-    int                i;
+    int i;
     accurrentAllocated_ = accurrentAllocated_ ? accurrentAllocated_ * 2 : 2;
-    array               = (lefiLayerDensity**)lefMalloc(sizeof(lefiLayerDensity*) * accurrentAllocated_);
+    array = (lefiLayerDensity**)lefMalloc(sizeof(lefiLayerDensity*) * accurrentAllocated_);
     for (i = 0; i < numAccurrents_; i++) {
       array[i] = accurrents_[i];
     }
@@ -3332,36 +3296,36 @@ void lefiLayer::addAcFrequency() {
   lefiLayerDensity* density;
   density = accurrents_[numAccurrents_ - 1];
   density->addFrequency(numNums_, nums_);
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::addAcCutarea() {
   lefiLayerDensity* density;
   density = accurrents_[numAccurrents_ - 1];
   density->addCutarea(numNums_, nums_);
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::addAcTableEntry() {
   lefiLayerDensity* density;
   density = accurrents_[numAccurrents_ - 1];
   density->addTableEntry(numNums_, nums_);
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::addAcWidth() {
   lefiLayerDensity* density;
   density = accurrents_[numAccurrents_ - 1];
   density->addWidth(numNums_, nums_);
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::setDcOneEntry(double num) {
@@ -3374,9 +3338,9 @@ void lefiLayer::addDccurrentDensity(const char* type) {
   lefiLayerDensity* density;
   if (numDccurrents_ == dccurrentAllocated_) {
     lefiLayerDensity** array;
-    int                i;
+    int i;
     dccurrentAllocated_ = dccurrentAllocated_ ? dccurrentAllocated_ * 2 : 2;
-    array               = (lefiLayerDensity**)lefMalloc(sizeof(lefiLayerDensity*) * dccurrentAllocated_);
+    array = (lefiLayerDensity**)lefMalloc(sizeof(lefiLayerDensity*) * dccurrentAllocated_);
     for (i = 0; i < numDccurrents_; i++) {
       array[i] = dccurrents_[i];
     }
@@ -3394,35 +3358,35 @@ void lefiLayer::addDcCutarea() {
   lefiLayerDensity* density;
   density = dccurrents_[numDccurrents_ - 1];
   density->addCutarea(numNums_, nums_);
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::addDcTableEntry() {
   lefiLayerDensity* density;
   density = dccurrents_[numDccurrents_ - 1];
   density->addTableEntry(numNums_, nums_);
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::addDcWidth() {
   lefiLayerDensity* density;
   density = dccurrents_[numDccurrents_ - 1];
   density->addWidth(numNums_, nums_);
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::addNumber(double num) {
   if (numNums_ == numAllocated_) {
     double* array;
-    int     i;
+    int i;
     numAllocated_ = numAllocated_ ? numAllocated_ * 2 : 2;
-    array         = (double*)lefMalloc(sizeof(double) * numAllocated_);
+    array = (double*)lefMalloc(sizeof(double) * numAllocated_);
     for (i = 0; i < numNums_; i++) {
       array[i] = nums_[i];
     }
@@ -3463,10 +3427,10 @@ void lefiLayer::addAntennaModel(int aOxide) {
   // For version 5.5 only OXIDE1, OXIDE2, OXIDE3, & OXIDE4
   // are defined within a macro pin
   lefiAntennaModel* amo;
-  int               i;
+  int i;
 
   if (numAntennaModel_ == 0) {  // does not have antennaModel
-    antennaModel_          = (lefiAntennaModel**)lefMalloc(sizeof(lefiAntennaModel*) * 4);
+    antennaModel_ = (lefiAntennaModel**)lefMalloc(sizeof(lefiAntennaModel*) * 4);
     antennaModelAllocated_ = 4;
     for (i = 0; i < 4; i++) {
       antennaModel_[i] = (lefiAntennaModel*)lefMalloc(sizeof(lefiAntennaModel));
@@ -3474,7 +3438,7 @@ void lefiLayer::addAntennaModel(int aOxide) {
       // just initialize it first
     }
     antennaModelAllocated_ = 4;
-    amo                    = antennaModel_[0];
+    amo = antennaModel_[0];
   }
 
   // First can go any oxide, so fill pref oxides models.
@@ -3601,68 +3565,68 @@ void lefiLayer::setAntennaAreaMinusDiff(double value) {
 
 void lefiLayer::setSlotWireWidth(double num) {
   hasSlotWireWidth_ = 1;
-  slotWireWidth_    = num;
+  slotWireWidth_ = num;
 }
 
 void lefiLayer::setSlotWireLength(double num) {
   hasSlotWireLength_ = 1;
-  slotWireLength_    = num;
+  slotWireLength_ = num;
 }
 
 void lefiLayer::setSlotWidth(double num) {
   hasSlotWidth_ = 1;
-  slotWidth_    = num;
+  slotWidth_ = num;
 }
 
 void lefiLayer::setSlotLength(double num) {
   hasSlotLength_ = 1;
-  slotLength_    = num;
+  slotLength_ = num;
 }
 
 void lefiLayer::setMaxAdjacentSlotSpacing(double num) {
   hasMaxAdjacentSlotSpacing_ = 1;
-  maxAdjacentSlotSpacing_    = num;
+  maxAdjacentSlotSpacing_ = num;
 }
 
 void lefiLayer::setMaxCoaxialSlotSpacing(double num) {
   hasMaxCoaxialSlotSpacing_ = 1;
-  maxCoaxialSlotSpacing_    = num;
+  maxCoaxialSlotSpacing_ = num;
 }
 
 void lefiLayer::setMaxEdgeSlotSpacing(double num) {
   hasMaxEdgeSlotSpacing_ = 1;
-  maxEdgeSlotSpacing_    = num;
+  maxEdgeSlotSpacing_ = num;
 }
 
 void lefiLayer::setSplitWireWidth(double num) {
   hasSplitWireWidth_ = 1;
-  splitWireWidth_    = num;
+  splitWireWidth_ = num;
 }
 
 void lefiLayer::setMinimumDensity(double num) {
   hasMinimumDensity_ = 1;
-  minimumDensity_    = num;
+  minimumDensity_ = num;
 }
 
 void lefiLayer::setMaximumDensity(double num) {
   hasMaximumDensity_ = 1;
-  maximumDensity_    = num;
+  maximumDensity_ = num;
 }
 
 void lefiLayer::setDensityCheckWindow(double length, double width) {
-  hasDensityCheckWindow_    = 1;
+  hasDensityCheckWindow_ = 1;
   densityCheckWindowLength_ = length;
-  densityCheckWindowWidth_  = width;
+  densityCheckWindowWidth_ = width;
 }
 
 void lefiLayer::setDensityCheckStep(double num) {
   hasDensityCheckStep_ = 1;
-  densityCheckStep_    = num;
+  densityCheckStep_ = num;
 }
 
 void lefiLayer::setFillActiveSpacing(double num) {
   hasFillActiveSpacing_ = 1;
-  fillActiveSpacing_    = num;
+  fillActiveSpacing_ = num;
 }
 
 int lefiLayer::hasSlotWireWidth() const { return hasSlotWireWidth_; }
@@ -3725,9 +3689,9 @@ void lefiLayer::addSpacingTable() {
   lefiSpacingTable* sp;
   if (numSpacingTable_ == spacingTableAllocated_) {
     lefiSpacingTable** array;
-    int                i;
+    int i;
     spacingTableAllocated_ = spacingTableAllocated_ ? spacingTableAllocated_ * 2 : 2;
-    array                  = (lefiSpacingTable**)lefMalloc(sizeof(lefiSpacingTable*) * spacingTableAllocated_);
+    array = (lefiSpacingTable**)lefMalloc(sizeof(lefiSpacingTable*) * spacingTableAllocated_);
     for (i = 0; i < numSpacingTable_; i++) {
       array[i] = spacingTable_[i];
     }
@@ -3745,9 +3709,9 @@ void lefiLayer::addSpParallelLength() {
   lefiSpacingTable* sp;
   sp = spacingTable_[numSpacingTable_ - 1];
   sp->addParallelLength(numNums_, nums_);
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::addSpParallelWidth(double width) {
@@ -3763,9 +3727,9 @@ void lefiLayer::addSpParallelWidthSpacing() {
   // Since inside addParallelWidthSpacing copy the nums_, we can free it
   // here
   lefFree((char*)(nums_));
-  numNums_      = 0;
+  numNums_ = 0;
   numAllocated_ = 0;
-  nums_         = 0;
+  nums_ = 0;
 }
 
 void lefiLayer::addSpTwoWidths(double width, double runLength) {
@@ -3783,9 +3747,9 @@ void lefiLayer::addSpTwoWidths(double width, double runLength) {
   // Since inside addTwoWidthsSpacing copy the nums_, we can free it
   // here
   lefFree((char*)(nums_));
-  numNums_        = 0;
-  numAllocated_   = 0;
-  nums_           = 0;
+  numNums_ = 0;
+  numAllocated_ = 0;
+  nums_ = 0;
   hasTwoWidthPRL_ = 0;
 }
 
@@ -3811,8 +3775,8 @@ lefiSpacingTable* lefiLayer::spacingTable(int index) { return spacingTable_[inde
 
 void lefiLayer::addEnclosure(char* enclRule, double overhang1, double overhang2) {
   if (numEnclosure_ == enclosureAllocated_) {
-    int     i, len;
-    char**  er;
+    int i, len;
+    char** er;
     double* o1;
     double* o2;
     double* mw;
@@ -3848,11 +3812,11 @@ void lefiLayer::addEnclosure(char* enclRule, double overhang1, double overhang2)
       lefFree((char*)(minLength_));
     }
     enclosureRules_ = er;
-    overhang1_      = o1;
-    overhang2_      = o2;
-    encminWidth_    = mw;
-    cutWithin_      = ct;
-    minLength_      = ml;
+    overhang1_ = o1;
+    overhang2_ = o2;
+    encminWidth_ = mw;
+    cutWithin_ = ct;
+    minLength_ = ml;
   }
   if (enclRule) {
     if (strcmp(enclRule, "NULL") == 0) {
@@ -3863,11 +3827,11 @@ void lefiLayer::addEnclosure(char* enclRule, double overhang1, double overhang2)
   } else {
     enclosureRules_[numEnclosure_] = NULL;
   }
-  overhang1_[numEnclosure_]   = overhang1;
-  overhang2_[numEnclosure_]   = overhang2;
+  overhang1_[numEnclosure_] = overhang1;
+  overhang2_[numEnclosure_] = overhang2;
   encminWidth_[numEnclosure_] = 0;
-  cutWithin_[numEnclosure_]   = 0;
-  minLength_[numEnclosure_]   = 0;
+  cutWithin_[numEnclosure_] = 0;
+  minLength_[numEnclosure_] = 0;
   numEnclosure_ += 1;
 }
 
@@ -3901,8 +3865,8 @@ double lefiLayer::enclosureMinLength(int index) const { return minLength_[index]
 
 void lefiLayer::addPreferEnclosure(char* enclRule, double overhang1, double overhang2) {
   if (numPreferEnclosure_ == preferEnclosureAllocated_) {
-    int     i, len;
-    char**  er;
+    int i, len;
+    char** er;
     double* o1;
     double* o2;
     double* mw;
@@ -3930,9 +3894,9 @@ void lefiLayer::addPreferEnclosure(char* enclRule, double overhang1, double over
       lefFree((char*)(preferMinWidth_));
     }
     preferEnclosureRules_ = er;
-    preferOverhang1_      = o1;
-    preferOverhang2_      = o2;
-    preferMinWidth_       = mw;
+    preferOverhang1_ = o1;
+    preferOverhang2_ = o2;
+    preferMinWidth_ = mw;
   }
   if (strcmp(enclRule, "NULL") == 0) {
     preferEnclosureRules_[numPreferEnclosure_] = NULL;
@@ -3941,7 +3905,7 @@ void lefiLayer::addPreferEnclosure(char* enclRule, double overhang1, double over
   }
   preferOverhang1_[numPreferEnclosure_] = overhang1;
   preferOverhang2_[numPreferEnclosure_] = overhang2;
-  preferMinWidth_[numPreferEnclosure_]  = 0;
+  preferMinWidth_[numPreferEnclosure_] = 0;
   numPreferEnclosure_ += 1;
 }
 
@@ -3975,19 +3939,19 @@ double lefiLayer::diagMinEdgeLength() const { return diagMinEdgeLength_; }
 
 void lefiLayer::setMinSize(lefiGeometries* geom) {
   struct lefiGeomPolygon tempPoly;
-  int                    i;
+  int i;
 
-  tempPoly    = *(geom->getPolygon(0));
+  tempPoly = *(geom->getPolygon(0));
   numMinSize_ = tempPoly.numPoints;
   if (numMinSize_ > 0) {
-    minSizeWidth_  = (double*)lefMalloc(sizeof(double) * numMinSize_);
+    minSizeWidth_ = (double*)lefMalloc(sizeof(double) * numMinSize_);
     minSizeLength_ = (double*)lefMalloc(sizeof(double) * numMinSize_);
     for (i = 0; i < numMinSize_; i++) {
-      minSizeWidth_[i]  = tempPoly.x[i];
+      minSizeWidth_[i] = tempPoly.x[i];
       minSizeLength_[i] = tempPoly.y[i];
     }
   } else {
-    minSizeWidth_  = 0;
+    minSizeWidth_ = 0;
     minSizeLength_ = 0;
   }
 }
@@ -3997,10 +3961,7 @@ int lefiLayer::numMinSize() const { return numMinSize_; }
 double lefiLayer::minSizeWidth(int index) const {
   char msg[160];
   if (index < 0 || index > numMinSize_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1301): The index number %d given for the layer MINSIZE is invalid.\nValid index is from 0 to %d\n",
-            index,
-            numMinSize_);
+    sprintf(msg, "ERROR (LEFPARS-1301): The index number %d given for the layer MINSIZE is invalid.\nValid index is from 0 to %d\n", index, numMinSize_);
     lefiError(0, 1301, msg);
     return 0;
   }
@@ -4010,10 +3971,7 @@ double lefiLayer::minSizeWidth(int index) const {
 double lefiLayer::minSizeLength(int index) const {
   char msg[160];
   if (index < 0 || index > numMinSize_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1301): The index number %d given for the layer MINSIZE is invalid.\nValid index is from 0 to %d\n",
-            index,
-            numMinSize_);
+    sprintf(msg, "ERROR (LEFPARS-1301): The index number %d given for the layer MINSIZE is invalid.\nValid index is from 0 to %d\n", index, numMinSize_);
     lefiError(0, 1301, msg);
     return 0;
   }
@@ -4026,10 +3984,7 @@ int lefiLayer::numMinstep() const { return numMinstep_; }
 double lefiLayer::minstep(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4039,10 +3994,7 @@ double lefiLayer::minstep(int index) const {
 int lefiLayer::hasMinstepType(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4052,10 +4004,7 @@ int lefiLayer::hasMinstepType(int index) const {
 char* lefiLayer::minstepType(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4065,10 +4014,7 @@ char* lefiLayer::minstepType(int index) const {
 int lefiLayer::hasMinstepLengthsum(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4078,10 +4024,7 @@ int lefiLayer::hasMinstepLengthsum(int index) const {
 double lefiLayer::minstepLengthsum(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4092,10 +4035,7 @@ double lefiLayer::minstepLengthsum(int index) const {
 int lefiLayer::hasMinstepMaxedges(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4106,10 +4046,7 @@ int lefiLayer::hasMinstepMaxedges(int index) const {
 int lefiLayer::minstepMaxedges(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4120,10 +4057,7 @@ int lefiLayer::minstepMaxedges(int index) const {
 int lefiLayer::hasMinstepMinAdjLength(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4134,10 +4068,7 @@ int lefiLayer::hasMinstepMinAdjLength(int index) const {
 double lefiLayer::minstepMinAdjLength(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4148,10 +4079,7 @@ double lefiLayer::minstepMinAdjLength(int index) const {
 int lefiLayer::hasMinstepMinBetLength(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4162,10 +4090,7 @@ int lefiLayer::hasMinstepMinBetLength(int index) const {
 double lefiLayer::minstepMinBetLength(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4176,10 +4101,7 @@ double lefiLayer::minstepMinBetLength(int index) const {
 int lefiLayer::hasMinstepXSameCorners(int index) const {
   char msg[160];
   if (index < 0 || index > numMinstep_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d",
-            index,
-            numMinstep_);
+    sprintf(msg, "ERROR (LEFPARS-1302): The index number %d given for the layer MINSTEP is invalid.\nValid index is from 0 to %d", index, numMinstep_);
     lefiError(0, 1302, msg);
     return 0;
   }
@@ -4205,10 +4127,7 @@ int lefiLayer::numArrayCuts() const { return numArrayCuts_; }
 int lefiLayer::arrayCuts(int index) const {
   char msg[160];
   if (index < 0 || index > numArrayCuts_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1303): The index number %d given for the layer ARRAYCUTS is invalid.\nValid index is from 0 to %d",
-            index,
-            numArrayCuts_);
+    sprintf(msg, "ERROR (LEFPARS-1303): The index number %d given for the layer ARRAYCUTS is invalid.\nValid index is from 0 to %d", index, numArrayCuts_);
     lefiError(0, 1303, msg);
     return 0;
   }
@@ -4219,10 +4138,7 @@ int lefiLayer::arrayCuts(int index) const {
 double lefiLayer::arraySpacing(int index) const {
   char msg[160];
   if (index < 0 || index > numArrayCuts_) {
-    sprintf(msg,
-            "ERROR (LEFPARS-1304): The index number %d given for the layer SPACING is invalid.\nValid index is from 0 to %d",
-            index,
-            numArrayCuts_);
+    sprintf(msg, "ERROR (LEFPARS-1304): The index number %d given for the layer SPACING is invalid.\nValid index is from 0 to %d", index, numArrayCuts_);
     lefiError(0, 1304, msg);
     return 0;
   }
@@ -4240,12 +4156,12 @@ double lefiLayer::arraySpacing(int index) const {
 // SPACING routing ENDOFLINE eolWidth WITHIN eolWithin
 //     [PARALLELEDGE parSpace WITHIN parWithin [TWOEDGES]];
 void lefiLayer::parseSpacing(int index) {
-  char*  wrkingStr = strdup(values_[index]);
-  char*  value;
+  char* wrkingStr = strdup(values_[index]);
+  char* value;
   double spValue = 0, width = 0, within = 0, pValue = 0, pWithin = 0;
   double cutArea = 0;
-  char   msg[1024];
-  int    numCuts = 0, twoEdges = 0;
+  char msg[1024];
+  int numCuts = 0, twoEdges = 0;
 
   // Pre-parse the string before breaking it up and store it in
   // the layer class.
@@ -4262,12 +4178,12 @@ void lefiLayer::parseSpacing(int index) {
       return;
     }
 
-    value   = strtok(NULL, " ");
+    value = strtok(NULL, " ");
     spValue = atof(value);
 
     value = strtok(NULL, " ");
-    if ((strcmp(value, "CENTERTOCENTER") == 0) || (strcmp(value, "SAMENET") == 0) || (strcmp(value, "LAYER") == 0)
-        || (strcmp(value, "ADJACENTCUTS") == 0) || (strcmp(value, "PARALLELOVERLAP") == 0) || (strcmp(value, "AREA") == 0)) {
+    if ((strcmp(value, "CENTERTOCENTER") == 0) || (strcmp(value, "SAMENET") == 0) || (strcmp(value, "LAYER") == 0) || (strcmp(value, "ADJACENTCUTS") == 0)
+        || (strcmp(value, "PARALLELOVERLAP") == 0) || (strcmp(value, "AREA") == 0)) {
       if (strcmp(type(), "CUT") != 0) {
         /*
                     sprintf(msg, "ERROR (LEFPARS-1321): The property LEF57_SPACING with value %s is for TYPE CUT only.\nThe current
@@ -4277,8 +4193,7 @@ void lefiLayer::parseSpacing(int index) {
         sprintf(msg,
                 "The property LEF57_SPACING with value %s is for TYPE CUT only.\nThe current layer has the TYPE %s.\nUpdate the "
                 "property of your lef file with the correct syntax or remove this property from your lef file.\n",
-                values_[index],
-                type());
+                values_[index], type());
         lefError(1321, msg);
         free(wrkingStr);
         return;
@@ -4347,7 +4262,7 @@ void lefiLayer::parseSpacing(int index) {
           }
         }
       } else if (strcmp(value, "ADJACENTCUTS") == 0) {
-        value   = strtok(NULL, " ");
+        value = strtok(NULL, " ");
         numCuts = atoi(value);
         if ((numCuts < 2) || (numCuts > 4)) {
           /*
@@ -4366,7 +4281,7 @@ void lefiLayer::parseSpacing(int index) {
         }
         value = strtok(NULL, " ");
         if (strcmp(value, "WITHIN") == 0) {
-          value  = strtok(NULL, " ");
+          value = strtok(NULL, " ");
           within = atof(value);
           setSpacingAdjacent(numCuts, within);
           value = strtok(NULL, " ");
@@ -4444,7 +4359,7 @@ void lefiLayer::parseSpacing(int index) {
           value = strtok(NULL, " ");
         }
       } else if (strcmp(value, "AREA") == 0) {
-        value   = strtok(NULL, " ");
+        value = strtok(NULL, " ");
         cutArea = atof(value);
         setSpacingArea(cutArea);
         value = strtok(NULL, " ");
@@ -4488,8 +4403,7 @@ void lefiLayer::parseSpacing(int index) {
         sprintf(msg,
                 "The property LEF57_SPACING with value %s is for TYPE ROUTING only.\nThe current layer has the TYPE %s.\nUpdate "
                 "the property of your lef file with the correct syntax or remove this property from your lef file.\n",
-                values_[index],
-                type());
+                values_[index], type());
         lefError(1322, msg);
         free(wrkingStr);
         return;
@@ -4501,7 +4415,7 @@ void lefiLayer::parseSpacing(int index) {
       width = atof(value);
       value = strtok(NULL, " ");
       if (strcmp(value, "WITHIN") == 0) {
-        value  = strtok(NULL, " ");
+        value = strtok(NULL, " ");
         within = atof(value);
         // * setSpacingMin(spValue);
         // * setSpacingEol(width, within);
@@ -4509,11 +4423,11 @@ void lefiLayer::parseSpacing(int index) {
         value = strtok(NULL, " ");
         if (value && *value != '\n') {
           if (strcmp(value, "PARALLELEDGE") == 0) {
-            value  = strtok(NULL, " ");
+            value = strtok(NULL, " ");
             pValue = atof(value);
-            value  = strtok(NULL, " ");
+            value = strtok(NULL, " ");
             if (strcmp(value, "WITHIN") == 0) {
-              value   = strtok(NULL, " ");
+              value = strtok(NULL, " ");
               pWithin = atof(value);
               // * setSpacingParSW(pValue, pWithin);
               // Check if TWOEDGES is set
@@ -4522,7 +4436,7 @@ void lefiLayer::parseSpacing(int index) {
                 if (strcmp(value, "TWOEDGES") == 0) {
                   // * setSpacingParTwoEdges();
                   twoEdges = 1;
-                  value    = strtok(NULL, " ");
+                  value = strtok(NULL, " ");
                   if (*value == ';') {
                     // Save the value to lefiLayer class
                     setSpacingMin(spValue);
@@ -4675,12 +4589,12 @@ void lefiLayer::parseMaxFloating(int index) {
 
 // PRIVATE 5.7
 void lefiLayer::parseArraySpacing(int index) {
-  char*  wrkingStr = strdup(values_[index]);
-  char*  value;
+  char* wrkingStr = strdup(values_[index]);
+  char* value;
   double viaWidth = 0, cutSpacing = 0, arraySpacing;
-  int    arrayCuts;
-  int    hasLongArray = 0, hasArrayCut = 0;
-  char   msg[1024];
+  int arrayCuts;
+  int hasLongArray = 0, hasArrayCut = 0;
+  char msg[1024];
 
   value = strtok(wrkingStr, " ");
   if (strcmp(value, "ARRAYSPACING") != 0) {
@@ -4707,17 +4621,16 @@ void lefiLayer::parseArraySpacing(int index) {
         after CUTSPACING.\nCorrect syntax is ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts
         SPACING arraySpacing ...\n", values_[index]); lefiError(msg);
         */
-        sprintf(
-            msg,
-            "Incorrect syntax defined for property LEF57_ARRAYSPACING: %s.\nLONGARRAY is defined after CUTSPACING.\nCorrect syntax "
-            "is ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts SPACING arraySpacing ...\n",
-            values_[index]);
+        sprintf(msg,
+                "Incorrect syntax defined for property LEF57_ARRAYSPACING: %s.\nLONGARRAY is defined after CUTSPACING.\nCorrect syntax "
+                "is ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts SPACING arraySpacing ...\n",
+                values_[index]);
         lefError(1308, msg);
         free(wrkingStr);
         return;
       }
       hasLongArray = 1;
-      value        = strtok(NULL, " ");
+      value = strtok(NULL, " ");
     } else if (strcmp(value, "WIDTH") == 0) {
       if (cutSpacing != 0) {  // make sure syntax has correct order
         /*
@@ -4725,18 +4638,17 @@ void lefiLayer::parseArraySpacing(int index) {
         CUTSPACING.\nCorrect syntax is ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts
         SPACING arraySpacing ...\n", values_[index]); lefiError(msg);
         */
-        sprintf(
-            msg,
-            "Incorrect syntax defined for property LEF57_ARRAYSPACING: %s.\nWIDTH is defined after CUTSPACING.\nCorrect syntax is "
-            "ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts SPACING arraySpacing ...\n",
-            values_[index]);
+        sprintf(msg,
+                "Incorrect syntax defined for property LEF57_ARRAYSPACING: %s.\nWIDTH is defined after CUTSPACING.\nCorrect syntax is "
+                "ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts SPACING arraySpacing ...\n",
+                values_[index]);
         lefError(1309, msg);
         free(wrkingStr);
         return;
       }
-      value    = strtok(NULL, " ");
+      value = strtok(NULL, " ");
       viaWidth = atof(value);
-      value    = strtok(NULL, " ");
+      value = strtok(NULL, " ");
     } else if (strcmp(value, "CUTSPACING") == 0) {
       if (cutSpacing != 0) {  // make sure syntax has correct order
         /*
@@ -4744,16 +4656,15 @@ void lefiLayer::parseArraySpacing(int index) {
         more than once.\nCorrect syntax is ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts
         SPACING arraySpacing ...\n", values_[index]); lefiError(msg);
         */
-        sprintf(
-            msg,
-            "Incorrect syntax defined for property LEF57_ARRAYSPACING: %s.\nCUTSPACING has defined more than once.\nCorrect syntax "
-            "is ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts SPACING arraySpacing ...\n",
-            values_[index]);
+        sprintf(msg,
+                "Incorrect syntax defined for property LEF57_ARRAYSPACING: %s.\nCUTSPACING has defined more than once.\nCorrect syntax "
+                "is ARRAYSPACING [LONGARRAY] [WIDTH viaWidth] CUTSPACING cutSpacing\n\tARRAYCUTS arrayCuts SPACING arraySpacing ...\n",
+                values_[index]);
         lefError(1310, msg);
         free(wrkingStr);
         return;
       }
-      value      = strtok(NULL, " ");
+      value = strtok(NULL, " ");
       cutSpacing = atof(value);
       /*
                setArraySpacing(hasLongArray, viaWidth, cutSpacing);
@@ -4780,9 +4691,9 @@ void lefiLayer::parseArraySpacing(int index) {
         free(wrkingStr);
         return;
       }
-      value     = strtok(NULL, " ");
+      value = strtok(NULL, " ");
       arrayCuts = atoi(value);
-      value     = strtok(NULL, " ");
+      value = strtok(NULL, " ");
       if (strcmp(value, "SPACING") != 0) {
         /*
                     sprintf(msg, "ERROR (LEFPARS-1312): Incorrect syntax defined for  property LEF57_ARRAYSPACING: %s.\nSPACING
@@ -4798,13 +4709,13 @@ void lefiLayer::parseArraySpacing(int index) {
         free(wrkingStr);
         return;
       }
-      value        = strtok(NULL, " ");
+      value = strtok(NULL, " ");
       arraySpacing = atof(value);
       /*
                addArrayCuts(arrayCuts, arraySpacing);
       */
       addArraySpacingArray(arrayCuts, arraySpacing);
-      value       = strtok(NULL, " ");
+      value = strtok(NULL, " ");
       hasArrayCut = 1;
     } else {  // Doesn't match any of the format
       /*
@@ -4845,11 +4756,11 @@ void lefiLayer::parseArraySpacing(int index) {
 // [MAXEDGES maxEdges] ;
 // Save the value lefData->first to make sure the syntax that is supported by the parser
 void lefiLayer::parseMinstep(int index) {
-  char*  wrkingStr = strdup(values_[index]);
-  char*  value;
+  char* wrkingStr = strdup(values_[index]);
+  char* value;
   double minStepLength = 0, minAdjLength = 0, minBetLength = 0;
-  int    maxEdges = 0, xSameCorners = 0, done = 0;
-  char   msg[1024];
+  int maxEdges = 0, xSameCorners = 0, done = 0;
+  char msg[1024];
 
   if (strcmp(type(), "ROUTING") != 0) {
     /*
@@ -4860,8 +4771,7 @@ void lefiLayer::parseMinstep(int index) {
     sprintf(msg,
             "The property LEF57_MINSTEP with value %s is for TYPE ROUTING only.\nThe current layer has the TYPE %s.\nUpdate the "
             "property of your lef file with the correct syntax or remove this property from your lef file.\n",
-            values_[index],
-            type());
+            values_[index], type());
     lefError(1323, msg);
     free(wrkingStr);
     return;
@@ -4883,7 +4793,7 @@ void lefiLayer::parseMinstep(int index) {
     return;
   }
 
-  value         = strtok(NULL, " ");
+  value = strtok(NULL, " ");
   minStepLength = atof(value);
   // addMinstep(minStepLength);
   value = strtok(NULL, " ");
@@ -4905,7 +4815,7 @@ void lefiLayer::parseMinstep(int index) {
           free(wrkingStr);  // done parsing
           return;
         }
-        value    = strtok(NULL, " ");
+        value = strtok(NULL, " ");
         maxEdges = atoi(value);
         // addMinstepMaxedges(maxEdges);
         value = strtok(NULL, " ");
@@ -4926,7 +4836,7 @@ void lefiLayer::parseMinstep(int index) {
           free(wrkingStr);  // done parsing
           return;
         }
-        value        = strtok(NULL, " ");
+        value = strtok(NULL, " ");
         minAdjLength = atof(value);
         // addMinstepMinAdjLength(minAdjLength);
         value = strtok(NULL, " ");
@@ -4947,7 +4857,7 @@ void lefiLayer::parseMinstep(int index) {
           free(wrkingStr);  // done parsing
           return;
         }
-        value        = strtok(NULL, " ");
+        value = strtok(NULL, " ");
         minBetLength = atof(value);
         // addMinstepMinBetLength(minBetLength);
         value = strtok(NULL, " ");
@@ -5027,7 +4937,7 @@ void lefiLayer::parseMinstep(int index) {
 void lefiLayer::parseAntennaCumRouting(int index) {
   char* wrkingStr = strdup(values_[index]);
   char* value;
-  char  msg[1024];
+  char msg[1024];
 
   value = strtok(wrkingStr, " ");
   if (strcmp(value, "ANTENNACUMROUTINGPLUSCUT") != 0) {
@@ -5052,10 +4962,10 @@ void lefiLayer::parseAntennaCumRouting(int index) {
 
 // PRIVATE 5.7
 void lefiLayer::parseAntennaGatePlus(int index) {
-  char*  wrkingStr = strdup(values_[index]);
-  char*  value;
+  char* wrkingStr = strdup(values_[index]);
+  char* value;
   double pDiffFactor;
-  char   msg[1024];
+  char msg[1024];
 
   value = strtok(wrkingStr, " ");
   if (strcmp(value, "ANTENNAGATEPLUSDIFF") != 0) {
@@ -5072,7 +4982,7 @@ void lefiLayer::parseAntennaGatePlus(int index) {
     return;
   }
 
-  value       = strtok(NULL, " ");
+  value = strtok(NULL, " ");
   pDiffFactor = atof(value);
   setAntennaGatePlusDiff(pDiffFactor);
 
@@ -5082,10 +4992,10 @@ void lefiLayer::parseAntennaGatePlus(int index) {
 
 // PRIVATE 5.7
 void lefiLayer::parseAntennaAreaMinus(int index) {
-  char*  wrkingStr = strdup(values_[index]);
-  char*  value;
+  char* wrkingStr = strdup(values_[index]);
+  char* value;
   double mDiffFactor;
-  char   msg[1024];
+  char msg[1024];
 
   value = strtok(wrkingStr, " ");
   if (strcmp(value, "ANTENNAAREAMINUSDIFF") != 0) {
@@ -5102,7 +5012,7 @@ void lefiLayer::parseAntennaAreaMinus(int index) {
     return;
   }
 
-  value       = strtok(NULL, " ");
+  value = strtok(NULL, " ");
   mDiffFactor = atof(value);
   setAntennaAreaMinusDiff(mDiffFactor);
 
@@ -5112,12 +5022,12 @@ void lefiLayer::parseAntennaAreaMinus(int index) {
 
 // PRIVATE 5.7
 void lefiLayer::parseAntennaAreaDiff(int index) {
-  char*           wrkingStr = strdup(values_[index]);
-  char*           value;
-  double          diffA, diffF;
+  char* wrkingStr = strdup(values_[index]);
+  char* value;
+  double diffA, diffF;
   lefiAntennaPWL* pwlPtr;
-  int             done = 0;
-  char            msg[1024];
+  int done = 0;
+  char msg[1024];
 
   value = strtok(wrkingStr, " ");
   if (strcmp(value, "ANTENNAAREADIFFREDUCEPWL") != 0) {
@@ -5171,11 +5081,11 @@ void lefiLayer::parseAntennaAreaDiff(int index) {
 //     [WIDTH minWidth [EXCEPTEXTRACUT cutWithin]
 //     |LENGTH minLength] ;
 void lefiLayer::parseLayerEnclosure(int index) {
-  char*  wrkingStr = strdup(values_[index]);
-  char*  value;
-  char   msg[1024];
-  int    overh = 0, width = 0, except = 0, length = 0;
-  char*  enclRule  = 0;
+  char* wrkingStr = strdup(values_[index]);
+  char* value;
+  char msg[1024];
+  int overh = 0, width = 0, except = 0, length = 0;
+  char* enclRule = 0;
   double overhang1 = 0, overhang2 = 0, minWidth = 0, cutWithin = 0, minLength = 0;
 
   if (strcmp(type(), "CUT") != 0) {
@@ -5187,8 +5097,7 @@ void lefiLayer::parseLayerEnclosure(int index) {
     sprintf(msg,
             "The property LEF57_ENCLOSURE with value %s is for TYPE CUT only.\nThe current layer has the TYPE %s.\nUpdate the "
             "property of your lef file with the correct syntax or remove this property from your lef file.\n",
-            values_[index],
-            type());
+            values_[index], type());
     lefError(1331, msg);
     free(wrkingStr);
     return;
@@ -5240,7 +5149,7 @@ void lefiLayer::parseLayerEnclosure(int index) {
         return;
       }
       enclRule = strdup(value);
-      value    = strtok(NULL, " ");
+      value = strtok(NULL, " ");
     } else if (strcmp(value, "WIDTH") == 0) {
       if ((!overh)) {
         /*
@@ -5260,13 +5169,13 @@ void lefiLayer::parseLayerEnclosure(int index) {
         return;
       }
       minWidth = strtod(strtok(NULL, " "), 0);
-      value    = strtok(NULL, " ");
-      width    = 1;
+      value = strtok(NULL, " ");
+      width = 1;
       if (strcmp(value, "EXCEPTEXTRACUT") == 0) {  // continue with WIDTH
-        except    = 1;
-        value     = strtok(NULL, " ");
+        except = 1;
+        value = strtok(NULL, " ");
         cutWithin = strtod(value, 0);
-        value     = strtok(NULL, " ");
+        value = strtok(NULL, " ");
         if (strcmp(value, "NOSHAREDEDGE") == 0) {
           // 5.8 syntax but not in OA data model
           free(wrkingStr);
@@ -5295,8 +5204,8 @@ void lefiLayer::parseLayerEnclosure(int index) {
         return;
       }
       minLength = strtod(strtok(NULL, " "), 0);
-      value     = strtok(NULL, " ");
-      length    = 1;
+      value = strtok(NULL, " ");
+      length = 1;
     } else {
       if (overh == 1) {  // Already has overhang value
         /*
@@ -5317,8 +5226,8 @@ void lefiLayer::parseLayerEnclosure(int index) {
       }
       overhang1 = strtod(value, 0);
       overhang2 = strtod(strtok(NULL, " "), 0);
-      overh     = 1;  // set the flag on
-      value     = strtok(NULL, " ");
+      overh = 1;  // set the flag on
+      value = strtok(NULL, " ");
     }
   }
   if (!overh) {
@@ -5400,7 +5309,7 @@ void lefiLayer::parse65nmRules() {
 // if lef58 type is compatible with LAYER TYPE value.
 void lefiLayer::parseLayerType(int index) {
   std::string propValue(values_[index]);
-  int         tokenStart = 0;
+  int tokenStart = 0;
   std::string firstToken = lefrSettings::getToken(propValue, tokenStart);
 
   // Wrong LEF58_TYPE syntax.
@@ -5429,8 +5338,8 @@ void lefiLayer::parseLayerType(int index) {
 
     lefError(1328, msg.c_str());
   } else {
-    std::string msg = "Property LEF58_TYPE has incorrect TYPE value: '" + lef58Type + "'. For TYPE " + type
-                      + " layers valid values are: " + layerLef58Types + ".\n";
+    std::string msg
+        = "Property LEF58_TYPE has incorrect TYPE value: '" + lef58Type + "'. For TYPE " + type + " layers valid values are: " + layerLef58Types + ".\n";
 
     lefError(1327, msg.c_str());
   }

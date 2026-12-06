@@ -19,21 +19,20 @@ using Circuit = livehd::placement::test_fixture::Timing_circuit;
 // clock 100 ps, setup_eval 3, u1 1, u2 2, eval 20, precharge 20, margin 5,
 // setup_capture 5 (v0 on FF) and 7 (v1 on FFQN).
 struct Bench {
-  test::Sidecar                                  sidecar;
-  Domino_timing_view                             view;
+  test::Sidecar sidecar;
+  Domino_timing_view view;
   std::shared_ptr<const late::Provisional_cells> cells;
-  uint64_t                                       generation = 0;
-  Circuit                                        circuit;
-  Bench(const std::string& name, std::initializer_list<std::string> inputs, std::initializer_list<std::string> outputs,
-        test::Sidecar s = {})
+  uint64_t generation = 0;
+  Circuit circuit;
+  Bench(const std::string& name, std::initializer_list<std::string> inputs, std::initializer_list<std::string> outputs, test::Sidecar s = {})
       : sidecar(std::move(s)), circuit(test::kLiberty, name, inputs, outputs) {
     std::string why;
-    auto        read = read_domino_timing(sidecar.write(name), &why);
+    auto read = read_domino_timing(sidecar.write(name), &why);
     EXPECT_TRUE(read) << why;
     view = read.value_or(Domino_timing_view{});
     model();
   }
-  void             model() { cells = domino_timing_cells(view, *circuit.library, &generation, nullptr); }
+  void model() { cells = domino_timing_cells(view, *circuit.library, &generation, nullptr); }
   hhds::Node_class domino(const std::string& name, const std::string& master) {
     auto node = circuit.cell(name, master, &cells->library);
     node.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
@@ -47,15 +46,9 @@ struct Bench {
   Stage_timing evaluate(Stage_timing_options options = {}, const physical::Parasitics* rc = nullptr) {
     model();
     options.model_generation = generation;
-    return evaluate_stage_timing(
-        *circuit.graph,
-        rc,
-        circuit.library,
-        cells,
-        &view,
-        stage_constraints(*circuit.graph, std::nullopt, circuit.graph->get_name(), {}, Clock_spec{"clk", "clk", 100, {}}, 0),
-        0,
-        options);
+    return evaluate_stage_timing(*circuit.graph, rc, circuit.library, cells, &view,
+                                 stage_constraints(*circuit.graph, std::nullopt, circuit.graph->get_name(), {}, Clock_spec{"clk", "clk", 100, {}}, 0), 0,
+                                 options);
   }
 };
 // Every class in one design (inputs clk, a; output z):
@@ -114,7 +107,7 @@ const rapidjson::Value* class_of(const rapidjson::Document& doc, std::string_vie
 }  // namespace
 
 TEST(StageTiming, EveryLaunchCaptureClassIsHandComputable) {
-  Classes    bench("classes");
+  Classes bench("classes");
   const auto timing = bench.evaluate();
   EXPECT_EQ(timing.status, "partial");
   EXPECT_EQ(timing.period_ps, 68);
@@ -230,7 +223,7 @@ TEST(StageTiming, InternalAndPrechargeChecksCanLimitThePeriod) {
 TEST(StageTiming, EachInstanceTakesItsOwnVariantsEvaluateDelay) {
   test::Sidecar sidecar;
   sidecar.eval_variant = {std::nullopt, 35};
-  Classes    bench("per_variant", sidecar);
+  Classes bench("per_variant", sidecar);
   const auto timing = bench.evaluate();
   EXPECT_EQ(timing.period_ps, 88);  // 2 * (35 + 7 + 2) on the FFQN variant only
   EXPECT_EQ(timing.limiting, "internal d2");
@@ -242,9 +235,9 @@ TEST(StageTiming, EachInstanceTakesItsOwnVariantsEvaluateDelay) {
 TEST(StageTiming, SharedFanoutTakesTheLargerOfTheFullAndTwiceTheHalfCycle) {
   // ffa.Q -> BUF -> {ffb.D, d.R0}: full 27 + 8 = 35, half 2 * (27 + 3 + 1) = 62.
   Bench bench("shared", {"clk"}, {});
-  auto  ffa = bench.flop("ffa"), ffb = bench.flop("ffb");
-  auto  buffer = bench.circuit.cell("b", "BUF");
-  auto  d      = bench.domino("d", test::kDomino);
+  auto ffa = bench.flop("ffa"), ffb = bench.flop("ffb");
+  auto buffer = bench.circuit.cell("b", "BUF");
+  auto d = bench.domino("d", test::kDomino);
   buffer.create_sink_pin("A").connect_driver(ffa.create_driver_pin("Q"));
   ffb.create_sink_pin("D").connect_driver(buffer.create_driver_pin("Y"));
   d.create_sink_pin("R0").connect_driver(buffer.create_driver_pin("Y"));
@@ -264,12 +257,12 @@ TEST(StageTiming, SharedFanoutTakesTheLargerOfTheFullAndTwiceTheHalfCycle) {
 TEST(StageTiming, FlopToFlopEqualsThePlainProxyPeriod) {
   // Without a bundle the stage timer is the native proxy: T - WNS.
   Circuit circuit(test::kLiberty, "plain", {"clk"}, {});
-  auto    ff = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
+  auto ff = circuit.cell("ff", "FF"), inv = circuit.cell("inv", "INV");
   ff.create_sink_pin("CLK").connect_driver(circuit.graph->get_input_pin("clk"));
   inv.create_sink_pin("A").connect_driver(ff.create_driver_pin("Q"));
   ff.create_sink_pin("D").connect_driver(inv.create_driver_pin("Y"));
   const auto source = stage_constraints(*circuit.graph, std::nullopt, "plain", {}, Clock_spec{"clk", "clk", 100, {}}, 0);
-  const auto plain  = late::Waveform_session(*circuit.graph, circuit.library, source.constraints).evaluate();
+  const auto plain = late::Waveform_session(*circuit.graph, circuit.library, source.constraints).evaluate();
   ASSERT_TRUE(plain.certified);
   const auto timing = evaluate_stage_timing(*circuit.graph, nullptr, circuit.library, nullptr, nullptr, source, 0, {});
   EXPECT_EQ(timing.status, "complete");
@@ -286,7 +279,7 @@ TEST(StageTiming, NullCoefficientsUnknownMastersAndRequireCompleteAreExplicit) {
   test::Sidecar sidecar;
   sidecar.stage["eval_delay_ps"].reset();
   sidecar.stage["uncertainty_first_ps"].reset();
-  Classes    nulls("nulls", sidecar);
+  Classes nulls("nulls", sidecar);
   const auto incomplete = nulls.evaluate();
   EXPECT_EQ(incomplete.status, "incomplete");
   EXPECT_FALSE(incomplete.period_ps);
@@ -299,9 +292,9 @@ TEST(StageTiming, NullCoefficientsUnknownMastersAndRequireCompleteAreExplicit) {
 
   // A domino master the bundle does not model is uncharacterized.
   Bench unknown("unknown", {"clk"}, {});
-  auto  other   = std::make_shared<late::Provisional_cells>(*unknown.cells);
-  auto  foreign = other->library.cells.at(test::kDomino);
-  foreign.name  = "__lhd_domino_ffffffffffffffff_v0_t0";
+  auto other = std::make_shared<late::Provisional_cells>(*unknown.cells);
+  auto foreign = other->library.cells.at(test::kDomino);
+  foreign.name = "__lhd_domino_ffffffffffffffff_v0_t0";
   other->library.cells.emplace(foreign.name, foreign);
   auto stray = unknown.circuit.cell("x", foreign.name, &other->library);
   stray.create_sink_pin("CLK").connect_driver(unknown.circuit.graph->get_input_pin("clk"));
@@ -309,8 +302,7 @@ TEST(StageTiming, NullCoefficientsUnknownMastersAndRequireCompleteAreExplicit) {
   const auto uncharacterized = unknown.evaluate();
   EXPECT_EQ(uncharacterized.status, "incomplete");
   ASSERT_FALSE(uncharacterized.reasons.empty());
-  EXPECT_NE(uncharacterized.reasons.front().find("uncharacterized cell: x (__lhd_domino_ffffffffffffffff_v0_t0)"),
-            std::string::npos)
+  EXPECT_NE(uncharacterized.reasons.front().find("uncharacterized cell: x (__lhd_domino_ffffffffffffffff_v0_t0)"), std::string::npos)
       << uncharacterized.reasons.front();
 
   // require_complete names the status and its reasons.
@@ -328,8 +320,8 @@ TEST(StageTiming, ClockAccountingSumsSinksLoadsAndPlacementWire) {
   // clk drives ff.CLK (3 fF) and d.CLK (4 fF estimate); ff.Q -> d.R0 and
   // d.Q -> ff.D. Data nets carry no resistance, so timing is unchanged.
   Bench bench("clocking", {"clk"}, {});
-  auto  ff = bench.flop("ff");
-  auto  d  = bench.domino("d", test::kDomino);
+  auto ff = bench.flop("ff");
+  auto d = bench.domino("d", test::kDomino);
   d.create_sink_pin("R0").connect_driver(ff.create_driver_pin("Q"));
   d.create_sink_pin("R1").connect_driver(ff.create_driver_pin("Q"));
   ff.create_sink_pin("D").connect_driver(d.create_driver_pin("Q"));
@@ -346,7 +338,7 @@ TEST(StageTiming, ClockAccountingSumsSinksLoadsAndPlacementWire) {
   const auto timing = bench.evaluate({}, &rc);
   EXPECT_EQ(timing.status, "complete");
   EXPECT_EQ(timing.c_clk_ff, 7);
-  const auto  doc   = parse(timing);
+  const auto doc = parse(timing);
   const auto& clock = doc["clock_accounting"]["clocks"]["clk"];
   EXPECT_EQ(clock["domino_sinks"].GetUint(), 1U);
   EXPECT_EQ(clock["cmos_sinks"].GetUint(), 1U);
@@ -378,8 +370,8 @@ TEST(StageTiming, ClockAccountingSumsSinksLoadsAndPlacementWire) {
   test::Sidecar no_clock;
   no_clock.clock_ff.reset();
   Bench missing("clock_missing", {"clk"}, {}, no_clock);
-  auto  ff2 = missing.flop("ff");
-  auto  d2  = missing.domino("d", test::kDomino);
+  auto ff2 = missing.flop("ff");
+  auto d2 = missing.domino("d", test::kDomino);
   d2.create_sink_pin("R0").connect_driver(ff2.create_driver_pin("Q"));
   ff2.create_sink_pin("D").connect_driver(d2.create_driver_pin("Q"));
   const auto unknown = missing.evaluate();
@@ -388,25 +380,19 @@ TEST(StageTiming, ClockAccountingSumsSinksLoadsAndPlacementWire) {
 }
 
 TEST(StageTiming, ConstraintSourcesCutUnconstrainedPortsAndRefuseOtherDutyCycles) {
-  Classes     bench("sources");
+  Classes bench("sources");
   const auto& graph = *bench.circuit.graph;
-  EXPECT_THROW(stage_constraints(graph,
-                                 std::nullopt,
-                                 "sources",
+  EXPECT_THROW(stage_constraints(graph, std::nullopt, "sources",
                                  {
   },
-                                 Clock_spec{"clk", "clk", 100, std::array{0., 30.}},
-                                 0),
+                                 Clock_spec{"clk", "clk", 100, std::array{0., 30.}}, 0),
                std::invalid_argument);
   EXPECT_THROW(stage_constraints(graph, std::nullopt, "sources", {}, Clock_spec{"clk", "nope", 100, {}}, 0), std::invalid_argument);
   EXPECT_THROW(stage_constraints(graph, std::nullopt, "sources", {}, std::nullopt, 0), std::invalid_argument);
-  const auto shifted = stage_constraints(graph,
-                                         std::nullopt,
-                                         "sources",
+  const auto shifted = stage_constraints(graph, std::nullopt, "sources",
                                          {
   },
-                                         Clock_spec{"", "clk", 100, std::array{10., 60.}},
-                                         2);
+                                         Clock_spec{"", "clk", 100, std::array{10., 60.}}, 2);
   EXPECT_EQ(shifted.constraints.clocks.at("clk").phase_ps, 10);
   EXPECT_EQ(shifted.constraints.clocks.at("clk").uncertainty_ps, 2);
   // A saved SDC: a has an input delay, z is still cut.
@@ -416,24 +402,19 @@ TEST(StageTiming, ConstraintSourcesCutUnconstrainedPortsAndRefuseOtherDutyCycles
         "set_input_delay 5 -clock [get_clocks {core}] [get_ports {a}]\n";
   const auto saved = stage_constraints(graph, sdc, "sources", {}, std::nullopt, 0);
   EXPECT_EQ(saved.kind, "saved-sdc");
-  EXPECT_EQ(saved.excluded,
-            (std::vector<std::pair<std::string, std::string>>{
-                {"z", "io-unconstrained: no output delay"}
+  EXPECT_EQ(saved.excluded, (std::vector<std::pair<std::string, std::string>>{
+                                {"z", "io-unconstrained: no output delay"}
   }));
-  auto       timing = evaluate_stage_timing(graph, nullptr, bench.circuit.library, bench.cells, &bench.view, saved, 0, {});
+  auto timing = evaluate_stage_timing(graph, nullptr, bench.circuit.library, bench.cells, &bench.view, saved, 0, {});
   // input->domino: d2.R1 at 5 against 46, period 100 - 2 * 41 = 18.
-  const auto doc    = parse(timing);
+  const auto doc = parse(timing);
   ASSERT_TRUE(class_of(doc, "input", "domino"));
   EXPECT_EQ((*class_of(doc, "input", "domino"))["period_ps"].GetDouble(), 18);
   EXPECT_EQ(timing.status, "partial");
   EXPECT_EQ(timing.period_ps, 68);
-  EXPECT_THROW(stage_constraints(graph,
-                                 "current_design sources\ncreate_clock -name c -period 100 -waveform {0 30} [get_ports {clk}]\n",
-                                 "sources",
-                                 {},
-                                 std::nullopt,
-                                 0),
-               std::invalid_argument);
+  EXPECT_THROW(
+      stage_constraints(graph, "current_design sources\ncreate_clock -name c -period 100 -waveform {0 30} [get_ports {clk}]\n", "sources", {}, std::nullopt, 0),
+      std::invalid_argument);
   // Outside the SDC subset: the named clock, with the reason noted.
   const auto fallback = stage_constraints(graph, "set x 1\n", "sources", {}, Clock_spec{"clk", "clk", 100, {}}, 0);
   EXPECT_EQ(fallback.kind, "clock-scan");
@@ -447,8 +428,7 @@ TEST(StageTiming, ConstraintSourcesCutUnconstrainedPortsAndRefuseOtherDutyCycles
     (void)stage_constraints(graph, "set x 1\n", "sources", {}, unresolved, 0);
     ADD_FAILURE() << "an unresolved clock spec was timed";
   } catch (const std::invalid_argument& error) {
-    EXPECT_NE(std::string(error.what()).find("none resolves on port clk; the saved-SDC subset refused it"), std::string::npos)
-        << error.what();
+    EXPECT_NE(std::string(error.what()).find("none resolves on port clk; the saved-SDC subset refused it"), std::string::npos) << error.what();
   }
   EXPECT_THROW(check_clock_spec(unresolved), std::invalid_argument);
 }
@@ -456,15 +436,15 @@ TEST(StageTiming, ConstraintSourcesCutUnconstrainedPortsAndRefuseOtherDutyCycles
 TEST(StageTiming, TheStageTimerIsTheDirectEvaluation) {
   // One timer (Liberty text, bundle directory, clock spec) reproduces the
   // direct evaluation byte for byte, and applies overrides at construction.
-  Classes            bench("timer");
+  Classes bench("timer");
   Stage_timer_inputs inputs;
   inputs.liberty = test::kLiberty;
-  inputs.bundle  = bench.sidecar.write("timer_bundle");
-  inputs.design  = bench.circuit.graph->get_name();
-  inputs.clock   = Clock_spec{"clk", "clk", 100, {}};
+  inputs.bundle = bench.sidecar.write("timer_bundle");
+  inputs.design = bench.circuit.graph->get_name();
+  inputs.clock = Clock_spec{"clk", "clk", 100, {}};
   const Stage_timer timer(inputs);
-  const auto        direct = bench.evaluate();
-  const auto        timed  = timer.evaluate(*bench.circuit.graph, nullptr, nullptr, {});
+  const auto direct = bench.evaluate();
+  const auto timed = timer.evaluate(*bench.circuit.graph, nullptr, nullptr, {});
   EXPECT_EQ(timed.json, direct.json);
   EXPECT_EQ(timer.generation(), bench.generation);
   ASSERT_TRUE(timed.period_ps);

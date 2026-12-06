@@ -14,7 +14,7 @@ namespace {
 
 struct Fixture : testing::Test {
   cvc5::TermManager tm;
-  std::mt19937_64   rng{0x7465726d73696dULL};
+  std::mt19937_64 rng{0x7465726d73696dULL};
 
   cvc5::Term var(uint32_t w, const std::string& name) { return tm.mkConst(tm.mkBitVectorSort(w), name); }
 
@@ -38,7 +38,7 @@ struct Fixture : testing::Test {
         continue;
       }
       const auto mode = rng() % 6;
-      auto*      w    = sim.leaf_words(i);
+      auto* w = sim.leaf_words(i);
       for (uint32_t k = 0; k < sim.leaf_nwords(i); ++k) {
         w[k] = mode == 0 ? 0 : mode == 1 ? ~uint64_t{0} : mode == 2 ? (rng() % 4) : rng();
       }
@@ -59,35 +59,19 @@ struct Fixture : testing::Test {
     }
     auto sub = [&](uint32_t ww) { return expr(ww, depth - 1, pool, widths); };
     auto cmp = [&]() {
-      static const Kind ks[] = {Kind::BITVECTOR_ULT,
-                                Kind::BITVECTOR_ULE,
-                                Kind::BITVECTOR_UGT,
-                                Kind::BITVECTOR_UGE,
-                                Kind::BITVECTOR_SLT,
-                                Kind::BITVECTOR_SLE,
-                                Kind::BITVECTOR_SGT,
-                                Kind::BITVECTOR_SGE,
-                                Kind::EQUAL,
-                                Kind::DISTINCT};
-      const uint32_t    ww   = widths[rng() % widths.size()];
+      static const Kind ks[] = {Kind::BITVECTOR_ULT, Kind::BITVECTOR_ULE, Kind::BITVECTOR_UGT, Kind::BITVECTOR_UGE, Kind::BITVECTOR_SLT,
+                                Kind::BITVECTOR_SLE, Kind::BITVECTOR_SGT, Kind::BITVECTOR_SGE, Kind::EQUAL,         Kind::DISTINCT};
+      const uint32_t ww = widths[rng() % widths.size()];
       return tm.mkTerm(ks[rng() % std::size(ks)], {sub(ww), sub(ww)});
     };
     switch (rng() % 20) {
       case 0: {
-        static const Kind ks[] = {Kind::BITVECTOR_ADD,
-                                  Kind::BITVECTOR_SUB,
-                                  Kind::BITVECTOR_MULT,
-                                  Kind::BITVECTOR_AND,
-                                  Kind::BITVECTOR_OR,
-                                  Kind::BITVECTOR_XOR,
-                                  Kind::BITVECTOR_NAND,
-                                  Kind::BITVECTOR_NOR,
-                                  Kind::BITVECTOR_XNOR};
+        static const Kind ks[] = {Kind::BITVECTOR_ADD, Kind::BITVECTOR_SUB,  Kind::BITVECTOR_MULT, Kind::BITVECTOR_AND, Kind::BITVECTOR_OR,
+                                  Kind::BITVECTOR_XOR, Kind::BITVECTOR_NAND, Kind::BITVECTOR_NOR,  Kind::BITVECTOR_XNOR};
         return tm.mkTerm(ks[rng() % std::size(ks)], {sub(w), sub(w)});
       }
       case 1: {
-        static const Kind ks[]
-            = {Kind::BITVECTOR_UDIV, Kind::BITVECTOR_UREM, Kind::BITVECTOR_SDIV, Kind::BITVECTOR_SREM, Kind::BITVECTOR_SMOD};
+        static const Kind ks[] = {Kind::BITVECTOR_UDIV, Kind::BITVECTOR_UREM, Kind::BITVECTOR_SDIV, Kind::BITVECTOR_SREM, Kind::BITVECTOR_SMOD};
         return tm.mkTerm(ks[rng() % std::size(ks)], {sub(w), sub(w)});
       }
       case 2: {
@@ -104,8 +88,8 @@ struct Fixture : testing::Test {
         break;
       case 6: {
         const uint32_t extra = static_cast<uint32_t>(rng() % 70);
-        const uint32_t from  = w + extra;
-        const uint32_t lo    = static_cast<uint32_t>(rng() % (extra + 1));
+        const uint32_t from = w + extra;
+        const uint32_t lo = static_cast<uint32_t>(rng() % (extra + 1));
         return tm.mkTerm(tm.mkOp(Kind::BITVECTOR_EXTRACT, {lo + w - 1, lo}), {sub(from)});
       }
       case 7:
@@ -120,13 +104,12 @@ struct Fixture : testing::Test {
         }
         break;
       case 9:
-        return tm.mkTerm(tm.mkOp(rng() % 2 ? Kind::BITVECTOR_ROTATE_LEFT : Kind::BITVECTOR_ROTATE_RIGHT,
-                                 {static_cast<uint32_t>(rng() % (2 * w + 1))}),
+        return tm.mkTerm(tm.mkOp(rng() % 2 ? Kind::BITVECTOR_ROTATE_LEFT : Kind::BITVECTOR_ROTATE_RIGHT, {static_cast<uint32_t>(rng() % (2 * w + 1))}),
                          {sub(w)});
       case 10:
         if (w == 1) {
           static const Kind ks[] = {Kind::BITVECTOR_COMP, Kind::BITVECTOR_ULTBV, Kind::BITVECTOR_SLTBV};
-          const uint32_t    ww   = widths[rng() % widths.size()];
+          const uint32_t ww = widths[rng() % widths.size()];
           return tm.mkTerm(ks[rng() % std::size(ks)], {sub(ww), sub(ww)});
         }
         break;
@@ -148,14 +131,14 @@ struct Fixture : testing::Test {
 // sub-word and multi-word widths, including division by zero and over-wide
 // shift amounts (biased leaf values hit both).
 TEST_F(Fixture, MatchesCvc5OnRandomBitVectorTerms) {
-  const std::vector<uint32_t>          widths{1, 3, 8, 63, 64, 65, 100, 130};
+  const std::vector<uint32_t> widths{1, 3, 8, 63, 64, 65, 100, 130};
   std::vector<std::vector<cvc5::Term>> pool(300);
   for (int round = 0; round < 60; ++round) {
     std::vector<cvc5::Term> roots;
     for (int k = 0; k < 6; ++k) {
       roots.push_back(expr(widths[rng() % widths.size()], 4, pool, widths));
     }
-    Term_sim    sim(tm);
+    Term_sim sim(tm);
     std::string why;
     ASSERT_TRUE(sim.build({}, roots, why)) << why;
     for (int trial = 0; trial < 6; ++trial) {
@@ -173,23 +156,23 @@ TEST_F(Fixture, MatchesCvc5OnRandomBitVectorTerms) {
 // constraints, and memories read their stores or seeded power-on content;
 // pins() reproduces the evaluation exactly in a solver.
 TEST_F(Fixture, DefinitionsConstraintsAndMemories) {
-  const auto              asort = tm.mkArraySort(tm.mkBitVectorSort(4), tm.mkBitVectorSort(16));
-  const auto              m0    = tm.mkConst(asort, "m0");
-  const auto              m1    = tm.mkConst(asort, "m1");
-  const auto              a     = var(4, "a");
-  const auto              b     = var(4, "b");
-  const auto              d     = var(16, "d");
-  const auto              st1   = var(16, "st1");
-  const auto              zero  = tm.mkConstArray(asort, tm.mkBitVector(16, 7));
+  const auto asort = tm.mkArraySort(tm.mkBitVectorSort(4), tm.mkBitVectorSort(16));
+  const auto m0 = tm.mkConst(asort, "m0");
+  const auto m1 = tm.mkConst(asort, "m1");
+  const auto a = var(4, "a");
+  const auto b = var(4, "b");
+  const auto d = var(16, "d");
+  const auto st1 = var(16, "st1");
+  const auto zero = tm.mkConstArray(asort, tm.mkBitVector(16, 7));
   std::vector<cvc5::Term> base{
       tm.mkTerm(Kind::EQUAL, {m1, tm.mkTerm(Kind::STORE, {m0, a, d})}),
       tm.mkTerm(Kind::EQUAL, {st1, tm.mkTerm(Kind::SELECT, {m1, b})}),
       tm.mkTerm(Kind::DISTINCT, {a, tm.mkBitVector(4, 15)}),  // a constraint, not a definition
   };
-  const auto  read_b   = tm.mkTerm(Kind::SELECT, {m1, b});
-  const auto  const_rd = tm.mkTerm(Kind::SELECT, {tm.mkTerm(Kind::STORE, {zero, a, d}), b});
-  const auto  root     = tm.mkTerm(Kind::BITVECTOR_ADD, {st1, read_b, const_rd});
-  Term_sim    sim(tm);
+  const auto read_b = tm.mkTerm(Kind::SELECT, {m1, b});
+  const auto const_rd = tm.mkTerm(Kind::SELECT, {tm.mkTerm(Kind::STORE, {zero, a, d}), b});
+  const auto root = tm.mkTerm(Kind::BITVECTOR_ADD, {st1, read_b, const_rd});
+  Term_sim sim(tm);
   std::string why;
   ASSERT_TRUE(sim.build(base, {root}, why)) << why;
   EXPECT_EQ(sim.constraints(), 1u);
@@ -222,13 +205,13 @@ TEST_F(Fixture, DefinitionsConstraintsAndMemories) {
 // reduce(): the constant-folded formula over the symbolic leaves is
 // equisatisfiable with the original one under the same pins.
 TEST_F(Fixture, ReduceIsEquisatisfiable) {
-  const std::vector<uint32_t>          widths{1, 4, 8, 64, 70};
+  const std::vector<uint32_t> widths{1, 4, 8, 64, 70};
   std::vector<std::vector<cvc5::Term>> pool(300);
   for (int round = 0; round < 40; ++round) {
-    const auto  t1   = expr(8, 4, pool, widths);
-    const auto  t2   = expr(8, 4, pool, widths);
-    const auto  goal = tm.mkTerm(Kind::EQUAL, {t1, t2});
-    Term_sim    sim(tm);
+    const auto t1 = expr(8, 4, pool, widths);
+    const auto t2 = expr(8, 4, pool, widths);
+    const auto goal = tm.mkTerm(Kind::EQUAL, {t1, t2});
+    Term_sim sim(tm);
     std::string why;
     ASSERT_TRUE(sim.build({}, {goal}, why)) << why;
     randomize(sim);
@@ -260,8 +243,8 @@ TEST_F(Fixture, ReduceIsEquisatisfiable) {
 // An assertion no assignment satisfies rejects every evaluation and makes
 // every reduction vacuous: sampling must never count such a trace.
 TEST_F(Fixture, FalseConstraintRejectsEverything) {
-  const auto  a = var(8, "a");
-  Term_sim    sim(tm);
+  const auto a = var(8, "a");
+  Term_sim sim(tm);
   std::string why;
   ASSERT_TRUE(sim.build({tm.mkFalse()}, {tm.mkTerm(Kind::EQUAL, {a, a})}, why)) << why;
   randomize(sim);
@@ -272,10 +255,10 @@ TEST_F(Fixture, FalseConstraintRejectsEverything) {
 // Outside the fragment (an uninterpreted function) build() refuses, so the
 // sampler keeps its solver-only path.
 TEST_F(Fixture, RefusesUninterpretedFunctions) {
-  const auto  bv8 = tm.mkBitVectorSort(8);
-  const auto  f   = tm.mkConst(tm.mkFunctionSort({bv8}, bv8), "f");
-  const auto  a   = var(8, "a");
-  Term_sim    sim(tm);
+  const auto bv8 = tm.mkBitVectorSort(8);
+  const auto f = tm.mkConst(tm.mkFunctionSort({bv8}, bv8), "f");
+  const auto a = var(8, "a");
+  Term_sim sim(tm);
   std::string why;
   EXPECT_FALSE(sim.build({}, {tm.mkTerm(Kind::EQUAL, {tm.mkTerm(Kind::APPLY_UF, {f, a}), a})}, why));
   EXPECT_FALSE(why.empty());
@@ -288,18 +271,17 @@ TEST_F(Fixture, RefusesUninterpretedFunctions) {
 // replay of the lhdsuite fpu substitutes ~20k symbols into ~300k nodes, which
 // cvc5's per-node scan of the replacement list never finished.
 TEST_F(Fixture, SubstituteAllMatchesCvc5AndScales) {
-  const std::vector<uint32_t>          widths{1, 3, 8, 63, 64, 65, 100, 130};
+  const std::vector<uint32_t> widths{1, 3, 8, 63, 64, 65, 100, 130};
   std::vector<std::vector<cvc5::Term>> pool(300);
-  cvc5::Solver                         s(tm);
+  cvc5::Solver s(tm);
   for (int round = 0; round < 40; ++round) {
-    const auto              root = expr(widths[rng() % widths.size()], 5, pool, widths);
+    const auto root = expr(widths[rng() % widths.size()], 5, pool, widths);
     std::vector<cvc5::Term> from, to;
     for (const auto& p : pool) {
       for (const auto& v : p) {
         if (rng() % 3 != 0) {
           from.push_back(v);
-          to.push_back(rng() % 4 == 0 ? var(v.getSort().getBitVectorSize(), "fresh")
-                                      : tm.mkBitVector(v.getSort().getBitVectorSize(), rng() % 7));
+          to.push_back(rng() % 4 == 0 ? var(v.getSort().getBitVectorSize(), "fresh") : tm.mkBitVector(v.getSort().getBitVectorSize(), rng() % 7));
         }
       }
     }
@@ -308,21 +290,21 @@ TEST_F(Fixture, SubstituteAllMatchesCvc5AndScales) {
       to.insert(to.begin(), tm.mkConst(root[0].getSort(), "whole"));
     }
     const auto mine = substitute_all(tm, root, from, to);
-    const auto ref  = root.substitute(from, to);
+    const auto ref = root.substitute(from, to);
     ASSERT_EQ(s.simplify(mine), s.simplify(ref)) << root;
   }
   const auto bv8 = tm.mkBitVectorSort(8);
-  const auto f   = tm.mkConst(tm.mkFunctionSort({bv8}, bv8), "f");
-  const auto a   = var(8, "a");
+  const auto f = tm.mkConst(tm.mkFunctionSort({bv8}, bv8), "f");
+  const auto a = var(8, "a");
   const auto app = tm.mkTerm(Kind::BITVECTOR_ADD, {tm.mkTerm(Kind::APPLY_UF, {f, a}), a});
   EXPECT_EQ(substitute_all(tm, app, {a}, {tm.mkBitVector(8, 3)}), app.substitute({a}, {tm.mkBitVector(8, 3)}));
 
-  constexpr int           kDepth = 40000;
+  constexpr int kDepth = 40000;
   std::vector<cvc5::Term> from, to;
-  cvc5::Term              chain = tm.mkBitVector(32, 0);
+  cvc5::Term chain = tm.mkBitVector(32, 0);
   for (int i = 0; i < kDepth; ++i) {
     const auto v = var(32, "c" + std::to_string(i));
-    chain        = tm.mkTerm(Kind::BITVECTOR_ADD, {chain, v});
+    chain = tm.mkTerm(Kind::BITVECTOR_ADD, {chain, v});
     from.push_back(v);
     to.push_back(tm.mkBitVector(32, 1));
   }

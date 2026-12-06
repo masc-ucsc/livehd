@@ -6,16 +6,14 @@
 
 #include "gtest/gtest.h"
 
-namespace late  = livehd::placement::late;
+namespace late = livehd::placement::late;
 namespace model = livehd::liberty::timing;
 namespace {
 model::Table linear(double intercept, double slope) {
   return {
-      model::Variable::output_load,
-      model::Variable::none,
-      {0, 10},
-      {},
-      {intercept, intercept + 10 * slope}
+      model::Variable::output_load, model::Variable::none, {0, 10},
+        {},
+        {intercept, intercept + 10 * slope}
   };
 }
 }  // namespace
@@ -42,8 +40,8 @@ TEST(GateWaveform, ZeroNearCapHasAnInstantaneousResistiveDividerComponent) {
 }
 TEST(GateWaveform, RampAndStepLimitsPreserveChargeAndTimeUnits) {
   const late::Pi_model pi{2, 3, 5000};
-  auto                 shape  = late::pi_waveform(pi, 1000, 20);
-  auto                 scaled = late::pi_waveform({2, 3, 5}, 1, .020);
+  auto shape = late::pi_waveform(pi, 1000, 20);
+  auto scaled = late::pi_waveform({2, 3, 5}, 1, .020);
   for (double voltage : {.1, .2, .5, .8, .9}) {
     const double crossing = shape.crossing(voltage);
     EXPECT_NEAR(shape.voltage(crossing), voltage, 1e-10);
@@ -55,13 +53,13 @@ TEST(GateWaveform, RampAndStepLimitsPreserveChargeAndTimeUnits) {
 }
 TEST(GateWaveform, ZeroWirePreservesNldmAndFlatTablesUseAnExplicitLumpedBoundary) {
   model::Thresholds thresholds;
-  auto              delay = linear(10, 2), slew = linear(4, 1);
-  const auto        ideal = late::fit_driver(delay, slew, 0, 5, thresholds, 0);
+  auto delay = linear(10, 2), slew = linear(4, 1);
+  const auto ideal = late::fit_driver(delay, slew, 0, 5, thresholds, 0);
   EXPECT_EQ(ideal.mode, late::Driver_mode::ideal);
   EXPECT_EQ(ideal.delay_ps, 20);
   EXPECT_EQ(ideal.slew_ps, 9);
   const late::Pi_model pi{2, 3, 10000};
-  delay             = linear(10, 0);
+  delay = linear(10, 0);
   const auto lumped = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
   EXPECT_EQ(lumped.mode, late::Driver_mode::lumped);
   const auto wire = lumped.wire(20, thresholds, thresholds, 0);
@@ -69,39 +67,39 @@ TEST(GateWaveform, ZeroWirePreservesNldmAndFlatTablesUseAnExplicitLumpedBoundary
   EXPECT_EQ(wire.slew_ps, 9);
 }
 TEST(GateWaveform, ChargeFitSatisfiesNldmCrossingsAndKeepsCapacitanceBounded) {
-  model::Thresholds    thresholds;
-  const auto           delay = linear(10, 2), slew = linear(20, 2);
+  model::Thresholds thresholds;
+  const auto delay = linear(10, 2), slew = linear(20, 2);
   const late::Pi_model pi{2, 3, 10000};
-  const auto           fit = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
+  const auto fit = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
   ASSERT_EQ(fit.mode, late::Driver_mode::distributed);
   EXPECT_GE(fit.effective_cap_ff, pi.near_cap_ff);
   EXPECT_LT(fit.effective_cap_ff, 5);
   EXPECT_NEAR(fit.delay_ps, delay.lookup({.output_load_ff = fit.effective_cap_ff}), 1e-12);
   const double table_slew = slew.lookup({.output_load_ff = fit.effective_cap_ff});
-  const auto   cap_shape  = late::pi_waveform({fit.effective_cap_ff, 0, 0}, fit.driver_resistance_ohm, fit.shape.duration_ps);
+  const auto cap_shape = late::pi_waveform({fit.effective_cap_ff, 0, 0}, fit.driver_resistance_ohm, fit.shape.duration_ps);
   EXPECT_NEAR(cap_shape.crossing(.5) - cap_shape.crossing(.2), table_slew * .5, 1e-6);
   const double d = std::min(table_slew / .6, 1.4 * fit.shape.duration_ps), rd = fit.driver_resistance_ohm * .001;
-  const auto   far_tau       = fit.shape.tau_ps;
+  const auto far_tau = fit.shape.tau_ps;
   // Far-node transfer has the two poles in cascade; evaluate its ramp-end
   // voltage from the two independently computed single-pole ramp responses.
-  const auto   response      = [&](double tau) { return 1 - tau / d * (1 - std::exp(-d / tau)); };
-  const double far           = (far_tau[0] * response(far_tau[0]) - far_tau[1] * response(far_tau[1])) / (far_tau[0] - far_tau[1]);
-  const auto   horizon_shape = late::pi_waveform(pi, fit.driver_resistance_ohm, d);
-  const double pi_charge     = pi.near_cap_ff * horizon_shape.voltage(d) + pi.far_cap_ff * far;
-  const double c_charge      = fit.effective_cap_ff * response(rd * fit.effective_cap_ff);
+  const auto response = [&](double tau) { return 1 - tau / d * (1 - std::exp(-d / tau)); };
+  const double far = (far_tau[0] * response(far_tau[0]) - far_tau[1] * response(far_tau[1])) / (far_tau[0] - far_tau[1]);
+  const auto horizon_shape = late::pi_waveform(pi, fit.driver_resistance_ohm, d);
+  const double pi_charge = pi.near_cap_ff * horizon_shape.voltage(d) + pi.far_cap_ff * far;
+  const double c_charge = fit.effective_cap_ff * response(rd * fit.effective_cap_ff);
   EXPECT_NEAR(pi_charge, c_charge, 1e-7);
   const auto wire = fit.wire(15, thresholds, thresholds, 0);
   EXPECT_GT(wire.delay_ps, 0);
   EXPECT_GE(wire.slew_ps, fit.slew_ps);
 }
 TEST(GateWaveform, FailedFitIsExplicitAndScalingDoesNotChangeEffectiveLoad) {
-  model::Thresholds    thresholds;
+  model::Thresholds thresholds;
   const late::Pi_model pi{2, 3, 10000};
-  const auto           failed = late::fit_driver(linear(10, 2), linear(0, 0), 0, 5, thresholds, 0, &pi);
+  const auto failed = late::fit_driver(linear(10, 2), linear(0, 0), 0, 5, thresholds, 0, &pi);
   EXPECT_EQ(failed.mode, late::Driver_mode::failed);
-  const auto           fit = late::fit_driver(linear(10, 2), linear(20, 2), 0, 5, thresholds, 0, &pi);
+  const auto fit = late::fit_driver(linear(10, 2), linear(20, 2), 0, 5, thresholds, 0, &pi);
   const late::Pi_model scaled_pi{2, 3, 10};
-  const auto           scaled = late::fit_driver(linear(.010, .002), linear(.020, .002), 0, 5, thresholds, 0, &scaled_pi);
+  const auto scaled = late::fit_driver(linear(.010, .002), linear(.020, .002), 0, 5, thresholds, 0, &scaled_pi);
   ASSERT_EQ(fit.mode, late::Driver_mode::distributed);
   ASSERT_EQ(scaled.mode, late::Driver_mode::distributed);
   EXPECT_NEAR(fit.effective_cap_ff, scaled.effective_cap_ff, 1e-6);
@@ -110,9 +108,9 @@ TEST(GateWaveform, FailedFitIsExplicitAndScalingDoesNotChangeEffectiveLoad) {
 }
 
 TEST(GateWaveform, ZeroNearCapUsesTheOnePoleCharacterizedLoadBoundary) {
-  model::Thresholds    thresholds;
+  model::Thresholds thresholds;
   const late::Pi_model pi{0, 5, 10000};
-  const auto           fit = late::fit_driver(linear(100, 2), linear(20, 2), 0, 5, thresholds, 0, &pi);
+  const auto fit = late::fit_driver(linear(100, 2), linear(20, 2), 0, 5, thresholds, 0, &pi);
   ASSERT_EQ(fit.mode, late::Driver_mode::distributed);
   EXPECT_EQ(fit.effective_cap_ff, 5);
   EXPECT_EQ(fit.failure, late::Driver_failure::none);
@@ -124,10 +122,10 @@ TEST(GateWaveform, ZeroNearCapUsesTheOnePoleCharacterizedLoadBoundary) {
 }
 
 TEST(GateWaveform, ProvenInfeasibilityUsesOnlyTheExplicitCharacterizedBoundary) {
-  model::Thresholds    thresholds;
+  model::Thresholds thresholds;
   const late::Pi_model pi{2, 3, 10000};
-  const auto           delay = linear(10, 2), slew = linear(0, 0);
-  const auto           strict = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
+  const auto delay = linear(10, 2), slew = linear(0, 0);
+  const auto strict = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
   ASSERT_EQ(strict.mode, late::Driver_mode::failed);
   const auto fit = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi, {.characterized_boundary = true});
   ASSERT_EQ(fit.mode, late::Driver_mode::table_boundary);
@@ -148,10 +146,10 @@ TEST(GateWaveform, ProvenInfeasibilityUsesOnlyTheExplicitCharacterizedBoundary) 
   // threshold conversion, rather than inventing an exponential Pi waveform.
   const auto falling = late::fit_driver(delay, linear(1, 0), 0, 5, thresholds, 1, &pi, {.characterized_boundary = true});
   ASSERT_EQ(falling.mode, late::Driver_mode::table_boundary);
-  auto receiver        = thresholds;
-  receiver.input[1]    = .4;
-  receiver.lower[1]    = .1;
-  receiver.upper[1]    = .9;
+  auto receiver = thresholds;
+  receiver.input[1] = .4;
+  receiver.lower[1] = .1;
+  receiver.upper[1] = .9;
   receiver.slew_derate = .8;
   const auto converted = falling.wire(15, thresholds, receiver, 1);
   EXPECT_NEAR(converted.delay_ps, 15 + .1 / .6, 1e-12);
@@ -160,24 +158,20 @@ TEST(GateWaveform, ProvenInfeasibilityUsesOnlyTheExplicitCharacterizedBoundary) 
 
 TEST(GateWaveform, BoundaryProofChecksInteriorKnotsAndRejectsAmbiguousWidths) {
   const model::Thresholds thresholds;
-  const late::Pi_model    pi{2, 3, 10000};
-  const auto              delay = linear(10, 2);
-  const model::Table      peaked{
-      model::Variable::output_load,
-      model::Variable::none,
-           {2, 3, 5},
-           {},
-           {0, 100, 0}
+  const late::Pi_model pi{2, 3, 10000};
+  const auto delay = linear(10, 2);
+  const model::Table peaked{
+      model::Variable::output_load, model::Variable::none, {2, 3, 5},
+        {},
+        {0, 100, 0}
   };
   // Both endpoint widths are impossible, but the interior table knot admits
   // a positive width. Endpoint-only or total-load-only fallback is forbidden.
-  EXPECT_NE(late::fit_driver(delay, peaked, 0, 5, thresholds, 0, &pi, {.characterized_boundary = true}).mode,
-            late::Driver_mode::table_boundary);
+  EXPECT_NE(late::fit_driver(delay, peaked, 0, 5, thresholds, 0, &pi, {.characterized_boundary = true}).mode, late::Driver_mode::table_boundary);
   const double slope = -std::log(.5) * 2 * std::log(.8 / .5) * 2;
-  EXPECT_NE(late::fit_driver(delay, linear(0, slope), 0, 5, thresholds, 0, &pi, {.characterized_boundary = true}).mode,
-            late::Driver_mode::table_boundary);
-  auto invalid       = thresholds;
-  invalid.output[0]  = .1;
+  EXPECT_NE(late::fit_driver(delay, linear(0, slope), 0, 5, thresholds, 0, &pi, {.characterized_boundary = true}).mode, late::Driver_mode::table_boundary);
+  auto invalid = thresholds;
+  invalid.output[0] = .1;
   const auto failure = late::fit_driver(delay, linear(0, 0), 0, 5, invalid, 0, &pi, {.characterized_boundary = true});
   EXPECT_EQ(failure.mode, late::Driver_mode::failed);
   EXPECT_EQ(failure.failure, late::Driver_failure::thresholds);
@@ -185,7 +179,7 @@ TEST(GateWaveform, BoundaryProofChecksInteriorKnotsAndRejectsAmbiguousWidths) {
 
 TEST(GateWaveform, BoundaryPolicyPreservesSuccessfulFitsAndDefaultFailureExactly) {
   const model::Thresholds thresholds;
-  const late::Pi_model    pi{2, 3, 10000};
+  const late::Pi_model pi{2, 3, 10000};
   for (const auto& slew : {linear(20, 2), linear(0, 0)}) {
     const auto original = late::fit_driver(linear(10, 2), slew, 0, 5, thresholds, 0, &pi);
     const auto disabled = late::fit_driver(linear(10, 2), slew, 0, 5, thresholds, 0, &pi, {});
@@ -195,7 +189,7 @@ TEST(GateWaveform, BoundaryPolicyPreservesSuccessfulFitsAndDefaultFailureExactly
     EXPECT_EQ(disabled.slew_ps, original.slew_ps);
     EXPECT_EQ(disabled.effective_cap_ff, original.effective_cap_ff);
   }
-  const auto strict  = late::fit_driver(linear(10, 2), linear(20, 2), 0, 5, thresholds, 0, &pi);
+  const auto strict = late::fit_driver(linear(10, 2), linear(20, 2), 0, 5, thresholds, 0, &pi);
   const auto enabled = late::fit_driver(linear(10, 2), linear(20, 2), 0, 5, thresholds, 0, &pi, {.characterized_boundary = true});
   EXPECT_EQ(enabled.mode, strict.mode);
   EXPECT_EQ(enabled.delay_ps, strict.delay_ps);
@@ -206,12 +200,12 @@ TEST(GateWaveform, BoundaryPolicyPreservesSuccessfulFitsAndDefaultFailureExactly
 
 TEST(GateWaveform, LowResistanceFullLoadBoundaryHasItsOwnCauseAndScope) {
   model::Thresholds thresholds;
-  thresholds.lower           = {.1, .1};
-  thresholds.upper           = {.9, .9};
-  const auto           delay = linear(10, 20), slew = linear(30, 3);
+  thresholds.lower = {.1, .1};
+  thresholds.upper = {.9, .9};
+  const auto delay = linear(10, 20), slew = linear(30, 3);
   const late::Pi_model pi{2, 3, 100};
-  const auto           strict   = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
-  const auto           disabled = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi, {});
+  const auto strict = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
+  const auto disabled = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi, {});
   EXPECT_EQ(disabled.mode, strict.mode);
   EXPECT_EQ(disabled.delay_ps, strict.delay_ps);
   EXPECT_EQ(disabled.slew_ps, strict.slew_ps);
@@ -222,19 +216,18 @@ TEST(GateWaveform, LowResistanceFullLoadBoundaryHasItsOwnCauseAndScope) {
   EXPECT_EQ(boundary.delay_ps, 110);
   EXPECT_EQ(boundary.slew_ps, 45);
   const late::Pi_model long_wire{2, 3, 1000};
-  const auto           original = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &long_wire);
-  const auto           outside  = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &long_wire, {.bounded_boundary = true});
+  const auto original = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &long_wire);
+  const auto outside = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &long_wire, {.bounded_boundary = true});
   EXPECT_EQ(outside.mode, original.mode);
   EXPECT_EQ(outside.delay_ps, original.delay_ps);
   EXPECT_EQ(outside.slew_ps, original.slew_ps);
-  auto invalid      = thresholds;
+  auto invalid = thresholds;
   invalid.output[0] = .05;
   const auto failed = late::fit_driver(delay, slew, 0, 5, invalid, 0, &pi, {.bounded_boundary = true});
   EXPECT_EQ(failed.mode, late::Driver_mode::failed);
   EXPECT_EQ(failed.failure, late::Driver_failure::thresholds);
   const late::Pi_model scaled_pi{2, 3, .1};
-  const auto           scaled
-      = late::fit_driver(linear(.010, .020), linear(.030, .003), 0, 5, thresholds, 1, &scaled_pi, {.bounded_boundary = true});
+  const auto scaled = late::fit_driver(linear(.010, .020), linear(.030, .003), 0, 5, thresholds, 1, &scaled_pi, {.bounded_boundary = true});
   EXPECT_EQ(scaled.mode, boundary.mode);
   EXPECT_NEAR(scaled.delay_ps * 1000, boundary.delay_ps, 1e-10);
   EXPECT_NEAR(scaled.slew_ps * 1000, boundary.slew_ps, 1e-10);
@@ -242,11 +235,11 @@ TEST(GateWaveform, LowResistanceFullLoadBoundaryHasItsOwnCauseAndScope) {
 
 TEST(GateWaveform, LowResistanceCrossingWindowRetainsFittedLoadAndCharacterizedSlew) {
   model::Thresholds thresholds;
-  thresholds.lower           = {.1, .1};
-  thresholds.upper           = {.9, .9};
-  const auto           delay = linear(10, 5), slew = linear(20.6, 0);
+  thresholds.lower = {.1, .1};
+  thresholds.upper = {.9, .9};
+  const auto delay = linear(10, 5), slew = linear(20.6, 0);
   const late::Pi_model pi{.8, 4.2, 20};
-  const auto           strict = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
+  const auto strict = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi);
   ASSERT_EQ(strict.mode, late::Driver_mode::distributed);
   const auto boundary = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &pi, {.bounded_boundary = true});
   ASSERT_EQ(boundary.mode, late::Driver_mode::crossing_boundary);
@@ -262,15 +255,14 @@ TEST(GateWaveform, LowResistanceCrossingWindowRetainsFittedLoadAndCharacterizedS
   EXPECT_EQ(wire.delay_ps, 10);
   EXPECT_EQ(wire.slew_ps, 20.6);
   const late::Pi_model scaled_pi{.8, 4.2, .02};
-  const auto           scaled
-      = late::fit_driver(linear(.010, .005), linear(.0206, 0), 0, 5, thresholds, 1, &scaled_pi, {.bounded_boundary = true});
+  const auto scaled = late::fit_driver(linear(.010, .005), linear(.0206, 0), 0, 5, thresholds, 1, &scaled_pi, {.bounded_boundary = true});
   EXPECT_EQ(scaled.mode, boundary.mode);
   EXPECT_NEAR(scaled.effective_cap_ff, boundary.effective_cap_ff, 1e-8);
   EXPECT_NEAR(scaled.delay_ps * 1000, boundary.delay_ps, 1e-8);
   EXPECT_NEAR(scaled.slew_ps * 1000, boundary.slew_ps, 1e-10);
   const late::Pi_model long_wire{.8, 4.2, 1000};
-  const auto           original = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &long_wire);
-  const auto           outside  = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &long_wire, {.bounded_boundary = true});
+  const auto original = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &long_wire);
+  const auto outside = late::fit_driver(delay, slew, 0, 5, thresholds, 0, &long_wire, {.bounded_boundary = true});
   EXPECT_EQ(outside.mode, original.mode);
   EXPECT_EQ(outside.delay_ps, original.delay_ps);
   EXPECT_EQ(outside.slew_ps, original.slew_ps);

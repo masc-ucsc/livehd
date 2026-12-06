@@ -65,9 +65,7 @@ int defiGroup_numProps(const ::defiGroup* obj) { return ((LefDefParser::defiGrou
 
 const char* defiGroup_propName(const ::defiGroup* obj, int index) { return ((const LefDefParser::defiGroup*)obj)->propName(index); }
 
-const char* defiGroup_propValue(const ::defiGroup* obj, int index) {
-  return ((const LefDefParser::defiGroup*)obj)->propValue(index);
-}
+const char* defiGroup_propValue(const ::defiGroup* obj, int index) { return ((const LefDefParser::defiGroup*)obj)->propValue(index); }
 
 double defiGroup_propNumber(const ::defiGroup* obj, int index) { return ((LefDefParser::defiGroup*)obj)->propNumber(index); }
 

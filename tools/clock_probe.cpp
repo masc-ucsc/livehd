@@ -11,8 +11,8 @@
 
 #include "core/file_utils.hpp"
 #include "core/metadata.hpp"
-#include "pass/place/legroute.hpp"
 #include "inou/lefdef/mapped_graph.hpp"
+#include "pass/place/legroute.hpp"
 #include "pass/place/placement_technology.hpp"
 #include "pass/place/repair.hpp"
 #include "pass/place/technology_rc.hpp"
@@ -22,15 +22,15 @@ int main(int argc, char** argv) {
   using namespace livehd;
   try {
     placement::Options options;
-    std::string        def, sdc, root = "clk";
-    bool               use_timer = false, run_legroute = false, legalize_clock = false;
+    std::string def, sdc, root = "clk";
+    bool use_timer = false, run_legroute = false, legalize_clock = false;
     auto route_pops = options.legroute_plan.route_net_pops;
     std::vector<std::string> macro_libraries;
-    options.clock_tree           = true;
+    options.clock_tree = true;
     for (int i = 1; i < argc; ++i) {
       const std::string_view option = argv[i];
       if (option == "--balance" || option == "--balance-verified") {
-        options.clock_balance            = true;
+        options.clock_balance = true;
         options.clock_balance_unverified = option == "--balance";
         continue;
       }
@@ -90,10 +90,10 @@ int main(int argc, char** argv) {
           "N]");
     }
     std::filesystem::create_directories(options.output_dir);
-    const auto&       tech = options.technology();
+    const auto& tech = options.technology();
     placement::Result result;
-    auto&             fp = result.floorplan;
-    fp                   = physical::read_def_snapshot(def, &tech.lef);
+    auto& fp = result.floorplan;
+    fp = physical::read_def_snapshot(def, &tech.lef);
     if (run_legroute) {
       placement::Legroute_options plan;
       plan.global_rounds = 0;
@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
       }
     }
     hhds::GraphLibrary library;
-    result.graph  = physical::mapped_graph(library, fp, tech.lef);
+    result.graph = physical::mapped_graph(library, fp, tech.lef);
     result.prects = placement::prects_library(tech.cells);
     result.prects.clock_ports.insert(root);
     for (const auto& terminal : fp.terminals) {
@@ -120,8 +120,7 @@ int main(int argc, char** argv) {
           continue;
         }
         const auto offset = placement::placement_pin_offset(master, name, cell.place.orientation, fp.dbu);
-        result.pin_locations[physical::connection_label({cell.name, name})]
-            = {cell.place.x + offset.first, cell.place.y + offset.second};
+        result.pin_locations[physical::connection_label({cell.name, name})] = {cell.place.x + offset.first, cell.place.y + offset.second};
       }
     }
     const auto text = file_utils::read_file(sdc);
@@ -132,7 +131,7 @@ int main(int argc, char** argv) {
     std::unique_ptr<timing::fast::Physical_ranker> timer;
     if (use_timer || (options.clock_balance && !options.clock_balance_unverified)) {
       timing::fast::Physical_ranker::Options ranker;
-      ranker.liberty_texts       = {tech.cells.contents};
+      ranker.liberty_texts = {tech.cells.contents};
       for (const auto& path : macro_libraries) {
         auto content = file_utils::read_file(path);
         if (!content) {
@@ -140,9 +139,9 @@ int main(int argc, char** argv) {
         }
         ranker.liberty_texts.front() += "\n" + *content;
       }
-      ranker.sdc_text            = *text;
+      ranker.sdc_text = *text;
       ranker.default_constraints = true;
-      timer                      = std::make_unique<timing::fast::Physical_ranker>(std::move(ranker));
+      timer = std::make_unique<timing::fast::Physical_ranker>(std::move(ranker));
     }
     const auto buffers = placement::build_clock_tree(result, options, macro_libraries, *text, std::move(timer));
     if (legalize_clock && !buffers.empty()) {
@@ -167,12 +166,11 @@ int main(int argc, char** argv) {
         }
         cell.place = *pose;
         const auto rect = physical::placed_rect(master, cell.place, fp.dbu,
-            {-master.origin_x, -master.origin_y, master.width-master.origin_x, master.height-master.origin_y});
+                                                {-master.origin_x, -master.origin_y, master.width - master.origin_x, master.height - master.origin_y});
         placement::reserve_gaps(rows, rect);
         for (const auto& [name, pin] : master.pins) {
           const auto offset = placement::placement_pin_offset(master, name, cell.place.orientation, fp.dbu);
-          result.pin_locations[physical::connection_label({cell.name, name})] =
-              {cell.place.x + offset.first, cell.place.y + offset.second};
+          result.pin_locations[physical::connection_label({cell.name, name})] = {cell.place.x + offset.first, cell.place.y + offset.second};
         }
       }
       placement::record_final_clock_leaf_geometry(result, options.output_dir);

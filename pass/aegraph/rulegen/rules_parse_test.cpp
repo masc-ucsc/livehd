@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 // rulegen: the parser, every lint that fails generation, the emitters' determinism, and the
 // fuzz / example / bv-proof drivers on inline rules (a correct rule passes, a wrong one is caught).
@@ -41,10 +41,10 @@ tst::Parsed parse_text(const std::string& text) { return tst::parse_all("t/group
 
 // The diagnostics of parsing + linting `text` (errors and warnings, as printed).
 Diags lint_text(const std::string& text) {
-  auto  p               = parse_text(text);
-  Diags diags           = p.diags;
+  auto p = parse_text(text);
+  Diags diags = p.diags;
   // bool01 is implemented in the runtime; the other inline declarations are declared only.
-  p.analyses.impl       = {"bool01"};
+  p.analyses.impl = {"bool01"};
   p.analyses.impl_known = true;
   if (diags.empty()) {
     lint({p.file}, p.analyses, {}, diags);
@@ -146,9 +146,7 @@ TEST(RulegenParse, SyntaxErrorsAreDiagnostics) {
 
 // ---- lints -------------------------------------------------------------------------
 
-TEST(RulegenLint, ACleanRuleHasNoDiagnostics) {
-  EXPECT_TRUE(lint_text("(simplify ok (Not (Not x)) => x :example (Not (Not $x)))").empty());
-}
+TEST(RulegenLint, ACleanRuleHasNoDiagnostics) { EXPECT_TRUE(lint_text("(simplify ok (Not (Not x)) => x :example (Not (Not $x)))").empty()); }
 
 TEST(RulegenLint, UnknownOpAndPin) {
   EXPECT_TRUE(mentions(lint_text("(simplify a (Bogus x) => x :example (Not $x))"), "unknown op `Bogus`"));
@@ -180,8 +178,7 @@ TEST(RulegenLint, FreshQuestionMarkAndCreateConstOfIt) {
 }
 
 TEST(RulegenLint, ChoiceArms) {
-  EXPECT_TRUE(mentions(lint_text("(choice c (Mult (as x ?q)) => 0 | x [?q := 1] :example (Mult $x 3))"),
-                       "choice arm without a ?-assignment"));
+  EXPECT_TRUE(mentions(lint_text("(choice c (Mult (as x ?q)) => 0 | x [?q := 1] :example (Mult $x 3))"), "choice arm without a ?-assignment"));
   EXPECT_TRUE(mentions(lint_text("(choice c (Mult (as x y)) => 0 [?q := 0] :example (Mult $x 3))"), "binds no ?literal"));
   EXPECT_TRUE(mentions(lint_text("(choice c (Mult (as x ?q)) => x [?q := x] :example (Mult $x 3))"), "milestone (J)"));
   EXPECT_TRUE(mentions(lint_text("(simplify c (Mult (as x ?q)) => 0 [?q := 0] :example (Mult $x 3))"), "only `choice` arms"));
@@ -189,11 +186,9 @@ TEST(RulegenLint, ChoiceArms) {
 }
 
 TEST(RulegenLint, AttributesProfilesProofsAndExamples) {
-  EXPECT_TRUE(
-      mentions(lint_text("(alt a (Not x) => (Not{bogus} x) :example (Not $x))"), "unregistered contract attribute {bogus}"));
+  EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Not{bogus} x) :example (Not $x))"), "unregistered contract attribute {bogus}"));
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Not{proven} x) :example (Not $x))"), "milestone F"));
-  EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1) :expect (nonesuch rhs) :example (Not $x))"),
-                       "unknown cost profile `nonesuch`"));
+  EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1) :expect (nonesuch rhs) :example (Not $x))"), "unknown cost profile `nonesuch`"));
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1) :expect (synth middle) :example (Not $x))"), "lhs or rhs"));
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1) :proof magic :example (Not $x))"), ":proof is"));
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1))"), "no :example"));
@@ -205,11 +200,9 @@ TEST(RulegenLint, NamesGuardsAndAnalyses) {
   EXPECT_TRUE(mentions(lint_text("(alt a (Not x) => (Xor x -1) :example (Not $x))\n"
                                  "(alt a (Not y) => (Xor y -1) :example (Not $x))"),
                        "already used"));
-  EXPECT_TRUE(
-      mentions(lint_text("(simplify a (Mult (as x (k c))) :when (frobnicate c) => x :example (Mult $x 1))"), "unknown builtin"));
+  EXPECT_TRUE(mentions(lint_text("(simplify a (Mult (as x (k c))) :when (frobnicate c) => x :example (Mult $x 1))"), "unknown builtin"));
   EXPECT_TRUE(mentions(lint_text("(simplify a (Mult (as x (k c))) :when (+ c 1) => x :example (Mult $x 1))"), "truth value"));
-  EXPECT_TRUE(mentions(lint_text("(simplify a (Mult (as x (k c))) :when (nonneg x) => x :example (Mult $x 1))"),
-                       "no runtime implementation"));
+  EXPECT_TRUE(mentions(lint_text("(simplify a (Mult (as x (k c))) :when (nonneg x) => x :example (Mult $x 1))"), "no runtime implementation"));
   EXPECT_TRUE(lint_text("(simplify a (Xor (as x 1)) :when (bool01 x) => (EQ x 0) :example (Xor (EQ $x 0) 1))").empty());
   const auto overlap = lint_text("(alt a (Not x) => (Xor x -1) :example (Not $x))\n(alt b (Not y) => (Xor y 0) :example (Not $x))");
   EXPECT_TRUE(mentions(overlap, "overlaps `a`"));
@@ -237,8 +230,8 @@ TEST(RulegenEmit, DeterministicAndLineMapped) {
 (simplify mult_pow2_shl 30 (Mult (as x (k c))) :when (pow2? c) (> c 1) => (SHL x (k (log2 c))) :example (Mult $x 8))
 (choice mult_unknown (Mult (as x ?q)) => 0 [?q := 0] | x [?q := 1] :example (Mult $x 3))
 )";
-  const auto  a    = tst::parse_all("pass/aegraph/rules/g.rules", text, kAnalyses);
-  const auto  b    = tst::parse_all("pass/aegraph/rules/g.rules", text, kAnalyses);
+  const auto a = tst::parse_all("pass/aegraph/rules/g.rules", text, kAnalyses);
+  const auto b = tst::parse_all("pass/aegraph/rules/g.rules", text, kAnalyses);
   ASSERT_TRUE(a.diags.empty());
   EXPECT_EQ(emit_rules_cpp(a.file, a.analyses), emit_rules_cpp(b.file, b.analyses));
   EXPECT_EQ(emit_fuzz_test(a.file, a.analyses), emit_fuzz_test(b.file, b.analyses));
@@ -296,7 +289,7 @@ TEST(RulegenEmit, ScansHandWrittenRules) {
   EXPECT_TRUE(found[2].native);
   EXPECT_TRUE(found[2].bits);  // AEG_NATIVE_BIT_RULE: reads width facts
   // a name that a pattern rule also uses is a lint error
-  auto  p = parse_text("(alt annihilate (Not x) => (Xor x -1) :example (Not $x))");
+  auto p = parse_text("(alt annihilate (Not x) => (Xor x -1) :example (Not $x))");
   Diags diags;
   lint({p.file}, p.analyses, found, diags);
   EXPECT_TRUE(mentions(diags, "already used"));

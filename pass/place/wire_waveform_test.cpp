@@ -19,11 +19,11 @@ TEST(WireWaveform, StepUsesExponentialCrossingsForRiseAndFall) {
 }
 TEST(WireWaveform, ZeroWireConvertsThresholdsAndDeratesWithoutBroadening) {
   Thresholds source, target;
-  source.output      = {.4, .6};
+  source.output = {.4, .6};
   source.slew_derate = .5;
-  target.input       = {.7, .3};
-  target.lower       = {.1, .1};
-  target.upper       = {.9, .9};
+  target.input = {.7, .3};
+  target.lower = {.1, .1};
+  target.upper = {.9, .9};
   target.slew_derate = .8;
   for (unsigned t = 0; t < 2; ++t) {
     const auto response = late::ramp_wire(12, 0, source, target, t);
@@ -38,12 +38,12 @@ TEST(WireWaveform, SlowRampApproachesElmoreDelayWithUnchangedSlew) {
   EXPECT_NEAR(response.slew_ps, 600, 1e-10);
 }
 TEST(WireWaveform, FiniteRampSolvesConvolutionAndScalesWithTimeUnits) {
-  Thresholds   thresholds;
+  Thresholds thresholds;
   const double tau = 10, duration = 20;
-  const double tail   = tau / duration * (1 - std::exp(-duration / tau));
+  const double tail = tau / duration * (1 - std::exp(-duration / tau));
   // Choose a receiver threshold with a closed-form crossing past ramp end:
   // 1 - tail*exp(-(t-duration)/tau) = .9.
-  thresholds.input    = {.9, .1};
+  thresholds.input = {.9, .1};
   const auto response = late::ramp_wire(12, tau, thresholds, thresholds, 0);
   EXPECT_NEAR(response.delay_ps, duration - tau * std::log(.1 / tail) - .5 * duration, 1e-12);
   const auto scaled = late::ramp_wire(.012, .01, thresholds, thresholds, 0);

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <functional>
@@ -24,9 +24,7 @@ namespace upass::io_port {
 // 1-bit inputs named by the Verilog reader's convention (verilog_clock_name /
 // verilog_reset_name) with the class instead -- the one place a name decides.
 [[nodiscard]] inline bool verilog_clock_name(std::string_view n) { return n == "clock" || n == "clk"; }
-[[nodiscard]] inline bool verilog_reset_name(std::string_view n) {
-  return n == "reset" || n == "rst" || n == "reset_n" || n == "rst_n";
-}
+[[nodiscard]] inline bool verilog_reset_name(std::string_view n) { return n == "reset" || n == "rst" || n == "reset_n" || n == "rst_n"; }
 // A clock / reset input of a callee (the implicit-clock/reset candidates).
 [[nodiscard]] inline bool is_clock_candidate(const Lnast_io_entry& e) { return e.sig == Io_sig::clock; }
 [[nodiscard]] inline bool is_reset_candidate(const Lnast_io_entry& e) { return e.sig == Io_sig::reset; }
@@ -61,11 +59,11 @@ namespace upass::io_port {
   if (callee == nullptr) {
     return by_name;
   }
-  absl::flat_hash_set<std::string_view>                   regs;
+  absl::flat_hash_set<std::string_view> regs;
   absl::flat_hash_map<std::string_view, std::string_view> pin;  // reg -> its reset_pin
-  absl::flat_hash_map<std::string_view, bool>             neg;  // reg -> its explicit negreset
+  absl::flat_hash_map<std::string_view, bool> neg;              // reg -> its explicit negreset
   for (const auto& n : callee->depth_preorder()) {
-    const auto k   = Lnast_nid(n);
+    const auto k = Lnast_nid(n);
     const auto tgt = callee->get_first_child(k);
     if (tgt.is_invalid()) {
       continue;
@@ -84,7 +82,7 @@ namespace upass::io_port {
       continue;
     }
     const auto val = callee->get_sibling_next(key);
-    const auto v   = val.is_invalid() ? std::string_view{"true"} : callee->get_name(val);
+    const auto v = val.is_invalid() ? std::string_view{"true"} : callee->get_name(val);
     if (callee->get_name(key) == "reset_pin") {
       pin[callee->get_name(tgt)] = v;
     } else if (callee->get_name(key) == "negreset") {
@@ -96,7 +94,7 @@ namespace upass::io_port {
     if (const auto p = pin.find(reg); p != pin.end() && p->second != port) {
       continue;  // on another reset, or none (`reset_pin=false`)
     }
-    const auto n  = neg.find(reg);
+    const auto n = neg.find(reg);
     const bool nv = n == neg.end() ? by_name : n->second;
     if (seen && *seen != nv) {
       return std::nullopt;
@@ -115,9 +113,8 @@ namespace upass::io_port {
   if (stmts.is_invalid()) {
     return false;
   }
-  const auto on_path = [](std::string_view outer, std::string_view inner) {
-    return inner.size() > outer.size() && inner.starts_with(outer) && inner[outer.size()] == '.';
-  };
+  const auto on_path
+      = [](std::string_view outer, std::string_view inner) { return inner.size() > outer.size() && inner.starts_with(outer) && inner[outer.size()] == '.'; };
   for (const auto& n : callee.depth_preorder(stmts)) {
     if (!Lnast_ntype::is_ref(callee.get_type(Lnast_nid(n)))) {
       continue;
@@ -159,10 +156,9 @@ namespace upass::io_port {
   if (stmts.is_invalid()) {
     return false;
   }
-  const auto on_path = [](std::string_view outer, std::string_view inner) {
-    return inner.size() > outer.size() && inner.starts_with(outer) && inner[outer.size()] == '.';
-  };
-  const auto                            latches = latch_names(callee, stmts);
+  const auto on_path
+      = [](std::string_view outer, std::string_view inner) { return inner.size() > outer.size() && inner.starts_with(outer) && inner[outer.size()] == '.'; };
+  const auto latches = latch_names(callee, stmts);
   std::function<bool(const Lnast_nid&)> reads = [&](const Lnast_nid& n) -> bool {
     const auto t = callee.get_type(n);
     if (Lnast_ntype::is_ref(t)) {
@@ -173,8 +169,7 @@ namespace upass::io_port {
       const auto tgt = callee.get_first_child(n);
       const auto key = tgt.is_invalid() ? tgt : callee.get_sibling_next(tgt);
       if (!key.is_invalid()
-          && (callee.get_name(key).ends_with("_pin")
-              || (callee.get_name(key) == "enable" && latches.contains(std::string(callee.get_name(tgt)))))) {
+          && (callee.get_name(key).ends_with("_pin") || (callee.get_name(key) == "enable" && latches.contains(std::string(callee.get_name(tgt)))))) {
         return false;  // a clock/reset pin connection
       }
     }
@@ -254,20 +249,18 @@ namespace upass::io_port {
 // clock net is a clock use, not a data read. Ruling 80: in imported Verilog
 // this use, not the name, makes an input a clock.
 [[nodiscard]] inline absl::flat_hash_set<std::string> clock_nets(const Lnast& u, const Lnast_nid& from) {
-  absl::flat_hash_set<std::string>              nets;
+  absl::flat_hash_set<std::string> nets;
   absl::flat_hash_map<std::string, std::string> copy_of;
   if (from.is_invalid()) {
     return nets;
   }
   for (const auto& nid : u.depth_preorder(from)) {
-    const auto t   = u.get_type(nid);
+    const auto t = u.get_type(nid);
     const auto tgt = u.get_first_child(nid);
     const auto key = tgt.is_invalid() ? tgt : u.get_sibling_next(tgt);
-    if (Lnast_ntype::is_store(t) && !key.is_invalid() && u.is_last_child(key) && Lnast_ntype::is_ref(u.get_type(tgt))
-        && Lnast_ntype::is_ref(u.get_type(key))) {
+    if (Lnast_ntype::is_store(t) && !key.is_invalid() && u.is_last_child(key) && Lnast_ntype::is_ref(u.get_type(tgt)) && Lnast_ntype::is_ref(u.get_type(key))) {
       copy_of.try_emplace(std::string(u.get_name(tgt)), std::string(u.get_name(key)));
-    } else if (Lnast_ntype::is_attr_set(t) && !key.is_invalid()
-               && (u.get_name(key) == "clock_pin" || u.get_name(key) == "__store_clock_pin")) {
+    } else if (Lnast_ntype::is_attr_set(t) && !key.is_invalid() && (u.get_name(key) == "clock_pin" || u.get_name(key) == "__store_clock_pin")) {
       const auto val = u.get_sibling_next(key);
       if (!val.is_invalid() && Lnast_ntype::is_ref(u.get_type(val))) {
         nets.insert(std::string(u.get_name(val)));

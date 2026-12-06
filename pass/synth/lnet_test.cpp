@@ -21,9 +21,9 @@ TEST(Lnet, NodeZeroIsTheConstantAndTheBoundaryTablesKeepTheirOrder) {
   EXPECT_EQ(net.fn(Lnet::kConst0), 0u);
 
   const auto latch = net.add_latch("q_%r0_0", '1');
-  const auto q     = net.latch(latch).q;
-  const auto a     = net.add_input("a_b0");
-  const auto b     = net.add_input({});
+  const auto q = net.latch(latch).q;
+  const auto a = net.add_input("a_b0");
+  const auto b = net.add_input({});
   EXPECT_TRUE(net.is_latch_source(q));
   EXPECT_EQ(net.source_index(q), latch);
   EXPECT_FALSE(net.is_latch_source(a));
@@ -53,8 +53,8 @@ TEST(Lnet, NodeZeroIsTheConstantAndTheBoundaryTablesKeepTheirOrder) {
 // The region blaster's style: every binary gate materializes constant 0, then
 // constant 1, before it folds.
 TEST(LnetOps, EagerConstantsAppearBeforeTheFirstGate) {
-  Lnet       net;
-  Lnet_ops   ops(net);
+  Lnet net;
+  Lnet_ops ops(net);
   const auto a = net.add_input("a");
   const auto b = net.add_input("b");
   const auto g = ops.and_(a, b);
@@ -82,8 +82,8 @@ TEST(LnetOps, EagerConstantsAppearBeforeTheFirstGate) {
 
 // satopt's style: a constant exists only once a test reads it.
 TEST(LnetOps, LazyConstantsAppearOnlyWhenRead) {
-  Lnet       net;
-  Lnet_ops   ops(net, Lnet_ops::Constants::lazy);
+  Lnet net;
+  Lnet_ops ops(net, Lnet_ops::Constants::lazy);
   const auto a = net.add_input("a");
   EXPECT_EQ(ops.xor_(a, a), 2u);  // only constant 0, created by the fold
   EXPECT_EQ(net.size(), 3u);
@@ -97,8 +97,8 @@ TEST(LnetOps, LazyConstantsAppearOnlyWhenRead) {
 }
 
 TEST(LnetOps, NodeLimitThrowsBeforeCreating) {
-  Lnet       net;
-  Lnet_ops   ops(net, Lnet_ops::Constants::lazy, 5);
+  Lnet net;
+  Lnet_ops ops(net, Lnet_ops::Constants::lazy, 5);
   const auto a = ops.input("a");
   const auto b = ops.input("b");
   (void)ops.inv(a);  // constant 0, constant 1 and the inverter: five nodes
@@ -108,8 +108,8 @@ TEST(LnetOps, NodeLimitThrowsBeforeCreating) {
 }
 
 TEST(LnetOps, MuxIsAndOrOfTheSelect) {
-  Lnet       net;
-  Lnet_ops   ops(net);
+  Lnet net;
+  Lnet_ops ops(net);
   const auto s = net.add_input("s");
   const auto t = net.add_input("t");
   const auto f = net.add_input("f");
@@ -123,7 +123,7 @@ TEST(LnetOps, MuxIsAndOrOfTheSelect) {
 // (sources in id order).
 std::vector<bool> evaluate(const Lnet& net, uint32_t inputs) {
   std::vector<bool> value(net.size());
-  uint32_t          source = 0;
+  uint32_t source = 0;
   for (Lid i = 0; i < net.size(); ++i) {
     if (net.kind(i) == Lnet::Kind::source) {
       value[i] = ((inputs >> source++) & 1) != 0;
@@ -146,19 +146,19 @@ std::vector<bool> evaluate(const Lnet& net, uint32_t inputs) {
 // recorded first), hashed and folded gates, complements absorbed into tables,
 // dead gates dropped, one combinational output per CO.
 TEST(LnetStrash, HashesFoldsAndKeepsTheCiCoOrder) {
-  Lnet       raw;
+  Lnet raw;
   const auto latch = raw.add_latch("q_%r0_0", '0');
-  const auto q     = raw.latch(latch).q;
-  const auto a     = raw.add_input("a_b0");
-  const auto b     = raw.add_input({});
-  const auto zero  = raw.add_constant(false);
-  const auto one   = raw.add_constant(true);
-  const auto nb    = raw.add_lut({b}, Lnet::kNot);
-  const auto y     = raw.add_lut({a, nb}, Lnet::kAnd2);
-  const auto z     = raw.add_lut({nb, a}, Lnet::kAnd2);  // the same gate, commuted
-  (void)raw.add_lut({a, b}, Lnet::kOr2);                 // never observed
-  const auto xnor  = raw.add_lut({raw.add_lut({a, q}, Lnet::kXor2)}, Lnet::kNot);
-  const auto k     = raw.add_lut({a, one}, Lnet::kAnd2);  // folds to a
+  const auto q = raw.latch(latch).q;
+  const auto a = raw.add_input("a_b0");
+  const auto b = raw.add_input({});
+  const auto zero = raw.add_constant(false);
+  const auto one = raw.add_constant(true);
+  const auto nb = raw.add_lut({b}, Lnet::kNot);
+  const auto y = raw.add_lut({a, nb}, Lnet::kAnd2);
+  const auto z = raw.add_lut({nb, a}, Lnet::kAnd2);  // the same gate, commuted
+  (void)raw.add_lut({a, b}, Lnet::kOr2);             // never observed
+  const auto xnor = raw.add_lut({raw.add_lut({a, q}, Lnet::kXor2)}, Lnet::kNot);
+  const auto k = raw.add_lut({a, one}, Lnet::kAnd2);  // folds to a
   raw.add_output(y, "y");
   raw.add_output(z, "z");
   raw.add_output(xnor, "w");
@@ -208,25 +208,28 @@ TEST(LnetStrash, HashesFoldsAndKeepsTheCiCoOrder) {
 }
 
 TEST(Lnet, WideTablesAndSops) {
-  Lnet             net;
+  Lnet net;
   std::vector<Lid> in;
   for (int i = 0; i < 8; ++i) {
     in.push_back(net.add_input({}));
   }
   // AND8: only minterm 255.
   const std::array<uint64_t, 4> and8{0, 0, 0, uint64_t{1} << 63};
-  const auto                    g = net.add_lut(in, and8);
+  const auto g = net.add_lut(in, and8);
   EXPECT_EQ(net.table(g).size(), 4u);
   EXPECT_TRUE(net.eval(g, 255));
   EXPECT_FALSE(net.eval(g, 254));
   // OR7 over two words, replicated.
   const std::array<uint64_t, 2> or7{~uint64_t{1}, ~uint64_t{0}};
-  const auto                    h = net.add_lut(std::span<const Lid>(in.data(), 7), or7);
+  const auto h = net.add_lut(std::span<const Lid>(in.data(), 7), or7);
   EXPECT_EQ(net.table(h).size(), 2u);
   EXPECT_FALSE(net.eval(h, 0));
   EXPECT_TRUE(net.eval(h, 127));
   EXPECT_EQ(net.sop(h), nullptr);
-  net.set_sop(h, {{{1, 1}, {2, 2}}, false});
+  net.set_sop(h, {
+                     {{1, 1}, {2, 2}},
+                     false
+  });
   ASSERT_NE(net.sop(h), nullptr);
   EXPECT_EQ(net.sop(h)->cubes.size(), 2u);
   EXPECT_EQ(net.sop(g), nullptr);

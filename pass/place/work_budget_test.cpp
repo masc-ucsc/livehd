@@ -26,7 +26,7 @@ TEST(WorkBudget, CountsStepsNotTime) {
 
 TEST(WorkBudget, CopiesShareTheAllowance) {
   const Work_budget stage("stage", 2);
-  const auto        copy = stage;
+  const auto copy = stage;
   EXPECT_FALSE(copy.spend());
   EXPECT_FALSE(stage.spend());
   EXPECT_TRUE(copy.spend());
@@ -68,7 +68,6 @@ TEST(WorkBudgetDeathTest, WatchdogFailsTheRunLoudly) {
           work.spend();
         }
       },
-      ::testing::ExitedWithCode(124),
-      "placement watchdog fired .* in frozen stage: frozen stage 4096 of 1048576 work steps");
+      ::testing::ExitedWithCode(124), "placement watchdog fired .* in frozen stage: frozen stage 4096 of 1048576 work steps");
 }
 }  // namespace livehd::placement

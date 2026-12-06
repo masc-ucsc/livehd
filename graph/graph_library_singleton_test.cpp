@@ -12,7 +12,7 @@ using Registry = livehd::Hhds_graph_library;
 class GraphLibrarySingleton : public ::testing::Test {
 protected:
   std::string path;
-  void        SetUp() override {
+  void SetUp() override {
     path = (std::filesystem::temp_directory_path() / "livehd-library-XXXXXX").string();
     ASSERT_NE(mkdtemp(path.data()), nullptr);
   }
@@ -20,13 +20,13 @@ protected:
 };
 
 TEST_F(GraphLibrarySingleton, RepeatedScopesReleaseBodiesAndLeaveDiskUntouched) {
-  const auto                   count = Registry::registered_instances();
+  const auto count = Registry::registered_instances();
   std::weak_ptr<hhds::GraphIO> weak;
   for (unsigned i = 0; i < 32; ++i) {
     {
       Registry::Scoped_instance scope(path);
-      auto&                     library = Registry::instance(path + "/./");
-      auto                      io      = library.find_io("saved");
+      auto& library = Registry::instance(path + "/./");
+      auto io = library.find_io("saved");
       if (i == 0) {
         ASSERT_FALSE(io);
         io = library.create_io("saved");
@@ -49,13 +49,13 @@ TEST_F(GraphLibrarySingleton, RepeatedScopesReleaseBodiesAndLeaveDiskUntouched) 
 }
 
 TEST_F(GraphLibrarySingleton, ExceptionReleasesScopeAndNestedClaimCannotReplaceIt) {
-  const auto                   count = Registry::registered_instances();
+  const auto count = Registry::registered_instances();
   std::weak_ptr<hhds::GraphIO> weak;
   EXPECT_THROW(
       {
         Registry::Scoped_instance scope(path);
-        auto&                     library = Registry::instance(path);
-        weak                              = library.create_io("private");
+        auto& library = Registry::instance(path);
+        weak = library.create_io("private");
         EXPECT_THROW(Registry::Scoped_instance duplicate(path + "/./"), std::logic_error);
         EXPECT_TRUE(library.find_io("private"));
         throw std::runtime_error("injected failure");
@@ -67,7 +67,7 @@ TEST_F(GraphLibrarySingleton, ExceptionReleasesScopeAndNestedClaimCannotReplaceI
 
 TEST_F(GraphLibrarySingleton, PermanentRegistrationCannotBeScoped) {
   auto& library = Registry::instance(path);
-  auto  io      = library.create_io("permanent");
+  auto io = library.create_io("permanent");
   EXPECT_THROW(Registry::Scoped_instance scope(path), std::logic_error);
   EXPECT_EQ(Registry::instance(path).find_io("permanent"), io);
 }
@@ -78,7 +78,7 @@ TEST_F(GraphLibrarySingleton, PermanentRegistrationCannotBeScoped) {
 // every later reader.
 TEST_F(GraphLibrarySingleton, CopyWithCalleesKeepsBodyLessDeclarations) {
   hhds::GraphLibrary src;
-  auto               marker = src.create_io("marker");  // declaration only
+  auto marker = src.create_io("marker");  // declaration only
   marker->add_input("cond", 1);
   marker->set_bits("cond", 1);
   marker->set_unsign("cond", true);

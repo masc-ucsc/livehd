@@ -68,22 +68,22 @@ void defiPinCap::print(FILE* f) const { fprintf(f, "PinCap  %d %5.2f\n", pin_, c
 defiPinAntennaModel::defiPinAntennaModel(defrData* data) : oxide_(0), defData(data) { Init(); }
 
 void defiPinAntennaModel::Init() {
-  numAPinGateArea_             = 0;  // 5.4
-  APinGateAreaAllocated_       = 0;  // 5.4
-  APinGateArea_                = 0;
-  APinGateAreaLayer_           = 0;
-  numAPinMaxAreaCar_           = 0;  // 5.4
-  APinMaxAreaCarAllocated_     = 0;  // 5.4
-  APinMaxAreaCar_              = 0;
-  APinMaxAreaCarLayer_         = 0;
-  numAPinMaxSideAreaCar_       = 0;  // 5.4
+  numAPinGateArea_ = 0;        // 5.4
+  APinGateAreaAllocated_ = 0;  // 5.4
+  APinGateArea_ = 0;
+  APinGateAreaLayer_ = 0;
+  numAPinMaxAreaCar_ = 0;        // 5.4
+  APinMaxAreaCarAllocated_ = 0;  // 5.4
+  APinMaxAreaCar_ = 0;
+  APinMaxAreaCarLayer_ = 0;
+  numAPinMaxSideAreaCar_ = 0;        // 5.4
   APinMaxSideAreaCarAllocated_ = 0;  // 5.4
-  APinMaxSideAreaCar_          = 0;
-  APinMaxSideAreaCarLayer_     = 0;
-  numAPinMaxCutCar_            = 0;  // 5.4
-  APinMaxCutCarAllocated_      = 0;  // 5.4
-  APinMaxCutCar_               = 0;
-  APinMaxCutCarLayer_          = 0;
+  APinMaxSideAreaCar_ = 0;
+  APinMaxSideAreaCarLayer_ = 0;
+  numAPinMaxCutCar_ = 0;        // 5.4
+  APinMaxCutCarAllocated_ = 0;  // 5.4
+  APinMaxCutCar_ = 0;
+  APinMaxCutCarLayer_ = 0;
 }
 
 defiPinAntennaModel::~defiPinAntennaModel() { Destroy(); }
@@ -156,19 +156,19 @@ void defiPinAntennaModel::Destroy() {
 // 5.5
 void defiPinAntennaModel::setAntennaModel(int aOxide) {
   switch (aOxide) {
-    case 2: oxide_ = strdup("OXIDE2"); break;
-    case 3: oxide_ = strdup("OXIDE3"); break;
-    case 4: oxide_ = strdup("OXIDE4"); break;
+    case 2 : oxide_ = strdup("OXIDE2"); break;
+    case 3 : oxide_ = strdup("OXIDE3"); break;
+    case 4 : oxide_ = strdup("OXIDE4"); break;
     default: oxide_ = strdup("OXIDE1"); break;
   }
 }
 
 void defiPinAntennaModel::addAPinGateArea(int value, const char* layer) {
   if (numAPinGateArea_ == APinGateAreaAllocated_) {
-    int    i;
-    int    max;
-    int    lim = numAPinGateArea_;
-    int*   nd;
+    int i;
+    int max;
+    int lim = numAPinGateArea_;
+    int* nd;
     char** nl;
 
     if (APinGateAreaAllocated_ == 0) {
@@ -184,7 +184,7 @@ void defiPinAntennaModel::addAPinGateArea(int value, const char* layer) {
     }
     free((char*)(APinGateArea_));
     free((char*)(APinGateAreaLayer_));
-    APinGateArea_      = nd;
+    APinGateArea_ = nd;
     APinGateAreaLayer_ = nl;
   }
   APinGateArea_[numAPinGateArea_] = value;
@@ -199,10 +199,10 @@ void defiPinAntennaModel::addAPinGateArea(int value, const char* layer) {
 
 void defiPinAntennaModel::addAPinMaxAreaCar(int value, const char* layer) {
   if (numAPinMaxAreaCar_ == APinMaxAreaCarAllocated_) {
-    int    i;
-    int    max;
-    int    lim = numAPinMaxAreaCar_;
-    int*   nd;
+    int i;
+    int max;
+    int lim = numAPinMaxAreaCar_;
+    int* nd;
     char** nl;
 
     if (APinMaxAreaCarAllocated_ == 0) {
@@ -218,7 +218,7 @@ void defiPinAntennaModel::addAPinMaxAreaCar(int value, const char* layer) {
     }
     free((char*)(APinMaxAreaCar_));
     free((char*)(APinMaxAreaCarLayer_));
-    APinMaxAreaCar_      = nd;
+    APinMaxAreaCar_ = nd;
     APinMaxAreaCarLayer_ = nl;
   }
   APinMaxAreaCar_[numAPinMaxAreaCar_] = value;
@@ -233,10 +233,10 @@ void defiPinAntennaModel::addAPinMaxAreaCar(int value, const char* layer) {
 
 void defiPinAntennaModel::addAPinMaxSideAreaCar(int value, const char* layer) {
   if (numAPinMaxSideAreaCar_ == APinMaxSideAreaCarAllocated_) {
-    int    i;
-    int    max;
-    int    lim = numAPinMaxSideAreaCar_;
-    int*   nd;
+    int i;
+    int max;
+    int lim = numAPinMaxSideAreaCar_;
+    int* nd;
     char** nl;
 
     if (APinMaxSideAreaCarAllocated_ == 0) {
@@ -252,7 +252,7 @@ void defiPinAntennaModel::addAPinMaxSideAreaCar(int value, const char* layer) {
     }
     free((char*)(APinMaxSideAreaCar_));
     free((char*)(APinMaxSideAreaCarLayer_));
-    APinMaxSideAreaCar_      = nd;
+    APinMaxSideAreaCar_ = nd;
     APinMaxSideAreaCarLayer_ = nl;
   }
   APinMaxSideAreaCar_[numAPinMaxSideAreaCar_] = value;
@@ -267,10 +267,10 @@ void defiPinAntennaModel::addAPinMaxSideAreaCar(int value, const char* layer) {
 
 void defiPinAntennaModel::addAPinMaxCutCar(int value, const char* layer) {
   if (numAPinMaxCutCar_ == APinMaxCutCarAllocated_) {
-    int    i;
-    int    max;
-    int    lim = numAPinMaxCutCar_;
-    int*   nd;
+    int i;
+    int max;
+    int lim = numAPinMaxCutCar_;
+    int* nd;
     char** nl;
 
     if (APinMaxCutCarAllocated_ == 0) {
@@ -286,7 +286,7 @@ void defiPinAntennaModel::addAPinMaxCutCar(int value, const char* layer) {
     }
     free((char*)(APinMaxCutCar_));
     free((char*)(APinMaxCutCarLayer_));
-    APinMaxCutCar_      = nd;
+    APinMaxCutCar_ = nd;
     APinMaxCutCarLayer_ = nl;
   }
   APinMaxCutCar_[numAPinMaxCutCar_] = value;
@@ -326,25 +326,19 @@ const char* defiPinAntennaModel::APinGateAreaLayer(int i) const { return APinGat
 
 int defiPinAntennaModel::APinMaxAreaCar(int i) const { return APinMaxAreaCar_[i]; }
 
-int defiPinAntennaModel::hasAPinMaxAreaCarLayer(int i) const {
-  return (APinMaxAreaCarLayer_[i] && *(APinMaxAreaCarLayer_[i])) ? 1 : 0;
-}
+int defiPinAntennaModel::hasAPinMaxAreaCarLayer(int i) const { return (APinMaxAreaCarLayer_[i] && *(APinMaxAreaCarLayer_[i])) ? 1 : 0; }
 
 const char* defiPinAntennaModel::APinMaxAreaCarLayer(int i) const { return APinMaxAreaCarLayer_[i]; }
 
 int defiPinAntennaModel::APinMaxSideAreaCar(int i) const { return APinMaxSideAreaCar_[i]; }
 
-int defiPinAntennaModel::hasAPinMaxSideAreaCarLayer(int i) const {
-  return (APinMaxSideAreaCarLayer_[i] && *(APinMaxSideAreaCarLayer_[i])) ? 1 : 0;
-}
+int defiPinAntennaModel::hasAPinMaxSideAreaCarLayer(int i) const { return (APinMaxSideAreaCarLayer_[i] && *(APinMaxSideAreaCarLayer_[i])) ? 1 : 0; }
 
 const char* defiPinAntennaModel::APinMaxSideAreaCarLayer(int i) const { return APinMaxSideAreaCarLayer_[i]; }
 
 int defiPinAntennaModel::APinMaxCutCar(int i) const { return APinMaxCutCar_[i]; }
 
-int defiPinAntennaModel::hasAPinMaxCutCarLayer(int i) const {
-  return (APinMaxCutCarLayer_[i] && *(APinMaxCutCarLayer_[i])) ? 1 : 0;
-}
+int defiPinAntennaModel::hasAPinMaxCutCarLayer(int i) const { return (APinMaxCutCarLayer_[i] && *(APinMaxCutCarLayer_[i])) ? 1 : 0; }
 
 const char* defiPinAntennaModel::APinMaxCutCarLayer(int i) const { return APinMaxCutCarLayer_[i]; }
 
@@ -359,33 +353,33 @@ const char* defiPinAntennaModel::APinMaxCutCarLayer(int i) const { return APinMa
 defiPinPort::defiPinPort(defrData* data) : defData(data) { Init(); }
 
 void defiPinPort::Init() {
-  layersAllocated_     = 0;
-  numLayers_           = 0;
-  layers_              = 0;
-  layerMinSpacing_     = 0;
-  layerMask_           = 0;
+  layersAllocated_ = 0;
+  numLayers_ = 0;
+  layers_ = 0;
+  layerMinSpacing_ = 0;
+  layerMask_ = 0;
   layerEffectiveWidth_ = 0;
-  xl_                  = 0;
-  yl_                  = 0;
-  xh_                  = 0;
-  yh_                  = 0;
-  polysAllocated_      = 0;
-  numPolys_            = 0;
-  polygonNames_        = 0;
-  polyMinSpacing_      = 0;
-  polyMask_            = 0;
-  polyEffectiveWidth_  = 0;
-  polygons_            = 0;
-  viasAllocated_       = 0;
-  numVias_             = 0;
-  viaNames_            = 0;
-  viaX_                = 0;
-  viaY_                = 0;
-  viaMask_             = 0;
-  placeType_           = 0;
-  x_                   = 0;
-  y_                   = 0;
-  orient_              = 0;
+  xl_ = 0;
+  yl_ = 0;
+  xh_ = 0;
+  yh_ = 0;
+  polysAllocated_ = 0;
+  numPolys_ = 0;
+  polygonNames_ = 0;
+  polyMinSpacing_ = 0;
+  polyMask_ = 0;
+  polyEffectiveWidth_ = 0;
+  polygons_ = 0;
+  viasAllocated_ = 0;
+  numVias_ = 0;
+  viaNames_ = 0;
+  viaX_ = 0;
+  viaY_ = 0;
+  viaMask_ = 0;
+  placeType_ = 0;
+  x_ = 0;
+  y_ = 0;
+  orient_ = 0;
 }
 
 defiPinPort::~defiPinPort() { clear(); }
@@ -394,9 +388,9 @@ void defiPinPort::clear() {
   int i;
 
   placeType_ = 0;
-  orient_    = 0;
-  x_         = 0;
-  y_         = 0;
+  orient_ = 0;
+  x_ = 0;
+  y_ = 0;
 
   if (layers_) {
     for (i = 0; i < numLayers_; i++) {
@@ -413,12 +407,12 @@ void defiPinPort::clear() {
     free((char*)(layerMask_));
     free((char*)(layerEffectiveWidth_));
   }
-  layers_              = 0;
-  layerMinSpacing_     = 0;
+  layers_ = 0;
+  layerMinSpacing_ = 0;
   layerEffectiveWidth_ = 0;
-  layerMask_           = 0;
-  numLayers_           = 0;
-  layersAllocated_     = 0;
+  layerMask_ = 0;
+  numLayers_ = 0;
+  layersAllocated_ = 0;
   if (polygonNames_) {
     struct defiPoints* p;
     for (i = 0; i < numPolys_; i++) {
@@ -435,13 +429,13 @@ void defiPinPort::clear() {
     free((char*)(polyMinSpacing_));
     free((char*)(polyMask_));
     free((char*)(polyEffectiveWidth_));
-    polygonNames_       = 0;
-    polygons_           = 0;
-    polyMinSpacing_     = 0;
+    polygonNames_ = 0;
+    polygons_ = 0;
+    polyMinSpacing_ = 0;
     polyEffectiveWidth_ = 0;
-    polyMask_           = 0;
+    polyMask_ = 0;
   }
-  numPolys_       = 0;
+  numPolys_ = 0;
   polysAllocated_ = 0;
   if (viaNames_) {
     for (i = 0; i < numVias_; i++) {
@@ -454,38 +448,38 @@ void defiPinPort::clear() {
     free((char*)(viaY_));
     free((char*)(viaMask_));
   }
-  viaNames_      = 0;
-  numVias_       = 0;
+  viaNames_ = 0;
+  numVias_ = 0;
   viasAllocated_ = 0;
-  viaMask_       = 0;
+  viaMask_ = 0;
 }
 
 void defiPinPort::addLayer(const char* layer) {
   if (numLayers_ >= layersAllocated_) {
-    int    i;
+    int i;
     char** newl;
-    int *  nxl, *nyl, *nxh, *nyh;
-    int *  lms, *lew, *lm;
+    int *nxl, *nyl, *nxh, *nyh;
+    int *lms, *lew, *lm;
 
     layersAllocated_ = layersAllocated_ ? layersAllocated_ * 2 : 8;
-    newl             = (char**)malloc(layersAllocated_ * sizeof(char*));
-    nxl              = (int*)malloc(layersAllocated_ * sizeof(int));
-    nyl              = (int*)malloc(layersAllocated_ * sizeof(int));
-    nxh              = (int*)malloc(layersAllocated_ * sizeof(int));
-    nyh              = (int*)malloc(layersAllocated_ * sizeof(int));
-    lms              = (int*)malloc(layersAllocated_ * sizeof(int));
-    lew              = (int*)malloc(layersAllocated_ * sizeof(int));
-    lm               = (int*)malloc(layersAllocated_ * sizeof(int));
+    newl = (char**)malloc(layersAllocated_ * sizeof(char*));
+    nxl = (int*)malloc(layersAllocated_ * sizeof(int));
+    nyl = (int*)malloc(layersAllocated_ * sizeof(int));
+    nxh = (int*)malloc(layersAllocated_ * sizeof(int));
+    nyh = (int*)malloc(layersAllocated_ * sizeof(int));
+    lms = (int*)malloc(layersAllocated_ * sizeof(int));
+    lew = (int*)malloc(layersAllocated_ * sizeof(int));
+    lm = (int*)malloc(layersAllocated_ * sizeof(int));
 
     for (i = 0; i < numLayers_; i++) {
       newl[i] = layers_[i];
-      nxl[i]  = xl_[i];
-      nyl[i]  = yl_[i];
-      nxh[i]  = xh_[i];
-      nyh[i]  = yh_[i];
-      lms[i]  = layerMinSpacing_[i];
-      lew[i]  = layerEffectiveWidth_[i];
-      lm[i]   = layerMask_[i];
+      nxl[i] = xl_[i];
+      nyl[i] = yl_[i];
+      nxh[i] = xh_[i];
+      nyh[i] = yh_[i];
+      lms[i] = layerMinSpacing_[i];
+      lew[i] = layerEffectiveWidth_[i];
+      lm[i] = layerMask_[i];
     }
     if (numLayers_ > 0) {
       free((char*)layers_);
@@ -497,24 +491,24 @@ void defiPinPort::addLayer(const char* layer) {
       free((char*)layerEffectiveWidth_);
       free((char*)layerMask_);
     }
-    layers_              = newl;
-    xl_                  = nxl;
-    yl_                  = nyl;
-    xh_                  = nxh;
-    yh_                  = nyh;
-    layerMinSpacing_     = lms;
+    layers_ = newl;
+    xl_ = nxl;
+    yl_ = nyl;
+    xh_ = nxh;
+    yh_ = nyh;
+    layerMinSpacing_ = lms;
     layerEffectiveWidth_ = lew;
-    layerMask_           = lm;
+    layerMask_ = lm;
   }
   layers_[numLayers_] = (char*)malloc(strlen(layer) + 1);
   strcpy(layers_[numLayers_], defData->DEFCASE(layer));
-  xl_[numLayers_]                  = 0;
-  yl_[numLayers_]                  = 0;
-  xh_[numLayers_]                  = 0;
-  yh_[numLayers_]                  = 0;
-  layerMinSpacing_[numLayers_]     = -1;
+  xl_[numLayers_] = 0;
+  yl_[numLayers_] = 0;
+  xh_[numLayers_] = 0;
+  yh_[numLayers_] = 0;
+  layerMinSpacing_[numLayers_] = -1;
   layerEffectiveWidth_[numLayers_] = -1;
-  layerMask_[numLayers_]           = 0;
+  layerMask_[numLayers_] = 0;
   numLayers_ += 1;
 }
 
@@ -533,24 +527,24 @@ void defiPinPort::addLayerPts(int xl, int yl, int xh, int yh) {
 
 void defiPinPort::addPolygon(const char* layerName) {
   int *pms, *pdw, *pm;
-  int  i;
+  int i;
 
   if (numPolys_ == polysAllocated_) {
-    char**              newn;
+    char** newn;
     struct defiPoints** poly;
     polysAllocated_ = (polysAllocated_ == 0) ? 2 : polysAllocated_ * 2;
-    newn            = (char**)malloc(sizeof(char*) * polysAllocated_);
-    poly            = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
-    pms             = (int*)malloc(polysAllocated_ * sizeof(int));
-    pdw             = (int*)malloc(polysAllocated_ * sizeof(int));
-    pm              = (int*)malloc(polysAllocated_ * sizeof(int));
+    newn = (char**)malloc(sizeof(char*) * polysAllocated_);
+    poly = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
+    pms = (int*)malloc(polysAllocated_ * sizeof(int));
+    pdw = (int*)malloc(polysAllocated_ * sizeof(int));
+    pm = (int*)malloc(polysAllocated_ * sizeof(int));
 
     for (i = 0; i < numPolys_; i++) {
       newn[i] = polygonNames_[i];
       poly[i] = polygons_[i];
-      pms[i]  = polyMinSpacing_[i];
-      pdw[i]  = polyEffectiveWidth_[i];
-      pm[i]   = polyMask_[i];
+      pms[i] = polyMinSpacing_[i];
+      pdw[i] = polyEffectiveWidth_[i];
+      pm[i] = polyMask_[i];
     }
     if (numPolys_ > 0) {
       free((char*)(polygons_));
@@ -559,17 +553,17 @@ void defiPinPort::addPolygon(const char* layerName) {
       free((char*)(polyEffectiveWidth_));
       free((char*)(polyMask_));
     }
-    polygonNames_       = newn;
-    polygons_           = poly;
-    polyMinSpacing_     = pms;
+    polygonNames_ = newn;
+    polygons_ = poly;
+    polyMinSpacing_ = pms;
     polyEffectiveWidth_ = pdw;
-    polyMask_           = pm;
+    polyMask_ = pm;
   }
-  polygonNames_[numPolys_]       = strdup(layerName);
-  polygons_[numPolys_]           = 0;
-  polyMinSpacing_[numPolys_]     = -1;
+  polygonNames_[numPolys_] = strdup(layerName);
+  polygons_[numPolys_] = 0;
+  polyMinSpacing_[numPolys_] = -1;
   polyEffectiveWidth_[numPolys_] = -1;
-  polyMask_[numPolys_]           = 0;
+  polyMask_[numPolys_] = 0;
   numPolys_ += 1;
 }
 
@@ -581,13 +575,13 @@ void defiPinPort::addPolyDesignRuleWidth(int effectiveWidth) { polyEffectiveWidt
 
 void defiPinPort::addPolygonPts(defiGeometries* geom) {
   struct defiPoints* p;
-  int                x, y;
-  int                i;
+  int x, y;
+  int i;
 
-  p            = (struct defiPoints*)malloc(sizeof(struct defiPoints));
+  p = (struct defiPoints*)malloc(sizeof(struct defiPoints));
   p->numPoints = geom->numPoints();
-  p->x         = (int*)malloc(sizeof(int) * p->numPoints);
-  p->y         = (int*)malloc(sizeof(int) * p->numPoints);
+  p->x = (int*)malloc(sizeof(int) * p->numPoints);
+  p->y = (int*)malloc(sizeof(int) * p->numPoints);
   for (i = 0; i < p->numPoints; i++) {
     geom->points(i, &x, &y);
     p->x[i] = x;
@@ -598,20 +592,20 @@ void defiPinPort::addPolygonPts(defiGeometries* geom) {
 
 void defiPinPort::addVia(const char* viaName, int ptX, int ptY, int color) {
   if (numVias_ >= viasAllocated_) {
-    int    i;
+    int i;
     char** newl;
-    int *  nx, *ny, *nm;
+    int *nx, *ny, *nm;
 
     viasAllocated_ = viasAllocated_ ? viasAllocated_ * 2 : 8;
-    newl           = (char**)malloc(viasAllocated_ * sizeof(char*));
-    nx             = (int*)malloc(viasAllocated_ * sizeof(int));
-    ny             = (int*)malloc(viasAllocated_ * sizeof(int));
-    nm             = (int*)malloc(viasAllocated_ * sizeof(int));
+    newl = (char**)malloc(viasAllocated_ * sizeof(char*));
+    nx = (int*)malloc(viasAllocated_ * sizeof(int));
+    ny = (int*)malloc(viasAllocated_ * sizeof(int));
+    nm = (int*)malloc(viasAllocated_ * sizeof(int));
     for (i = 0; i < numVias_; i++) {
       newl[i] = viaNames_[i];
-      nx[i]   = viaX_[i];
-      ny[i]   = viaY_[i];
-      nm[i]   = viaMask_[i];
+      nx[i] = viaX_[i];
+      ny[i] = viaY_[i];
+      nm[i] = viaMask_[i];
     }
     if (numVias_ > 0) {
       free((char*)viaNames_);
@@ -620,22 +614,22 @@ void defiPinPort::addVia(const char* viaName, int ptX, int ptY, int color) {
       free((char*)viaMask_);
     }
     viaNames_ = newl;
-    viaX_     = nx;
-    viaY_     = ny;
-    viaMask_  = nm;
+    viaX_ = nx;
+    viaY_ = ny;
+    viaMask_ = nm;
   }
   viaNames_[numVias_] = (char*)malloc(strlen(viaName) + 1);
   strcpy(viaNames_[numVias_], defData->DEFCASE(viaName));
-  viaX_[numVias_]    = ptX;
-  viaY_[numVias_]    = ptY;
+  viaX_[numVias_] = ptX;
+  viaY_[numVias_] = ptY;
   viaMask_[numVias_] = color;
   numVias_ += 1;
 }
 
 void defiPinPort::setPlacement(int typ, int x, int y, int orient) {
-  x_         = x;
-  y_         = y;
-  orient_    = orient;
+  x_ = x;
+  y_ = y;
+  orient_ = orient;
   placeType_ = typ;
 }
 
@@ -757,66 +751,66 @@ const char* defiPinPort::orientStr() const { return (defiOrientStr(orient_)); }
 defiPin::defiPin(defrData* data) : defData(data) { Init(); }
 
 void defiPin::Init() {
-  pinNameLength_                     = 0;
-  pinName_                           = 0;
-  netNameLength_                     = 0;
-  netName_                           = 0;
-  useLength_                         = 0;
-  use_                               = 0;
-  directionLength_                   = 0;
-  direction_                         = 0;
-  hasDirection_                      = 0;
-  hasUse_                            = 0;
-  placeType_                         = 0;
-  orient_                            = 0;
-  xl_                                = 0;
-  yl_                                = 0;
-  xh_                                = 0;
-  yh_                                = 0;
-  x_                                 = 0;
-  y_                                 = 0;
-  netExprLength_                     = 0;  // 5.6
-  netExpr_                           = 0;  // 5.6
-  hasNetExpr_                        = 0;  // 5.6
-  supplySensLength_                  = 0;  // 5.6
-  supplySens_                        = 0;  // 5.6
-  hasSupplySens_                     = 0;  // 5.6
-  groundSensLength_                  = 0;  // 5.6
-  groundSens_                        = 0;  // 5.6
-  hasGroundSens_                     = 0;  // 5.6
-  layers_                            = 0;  // 5.6
-  layersAllocated_                   = 0;  // 5.6
-  numLayers_                         = 0;  // 5.6
-  polygonNames_                      = 0;  // 5.6
-  numPolys_                          = 0;  // 5.6
-  polysAllocated_                    = 0;  // 5.6
-  polygons_                          = 0;  // 5.6
-  numAPinPartialMetalArea_           = 0;  // 5.4
-  APinPartialMetalAreaAllocated_     = 0;  // 5.4
-  APinPartialMetalArea_              = 0;
-  APinPartialMetalAreaLayer_         = 0;
-  numAPinPartialMetalSideArea_       = 0;  // 5.4
+  pinNameLength_ = 0;
+  pinName_ = 0;
+  netNameLength_ = 0;
+  netName_ = 0;
+  useLength_ = 0;
+  use_ = 0;
+  directionLength_ = 0;
+  direction_ = 0;
+  hasDirection_ = 0;
+  hasUse_ = 0;
+  placeType_ = 0;
+  orient_ = 0;
+  xl_ = 0;
+  yl_ = 0;
+  xh_ = 0;
+  yh_ = 0;
+  x_ = 0;
+  y_ = 0;
+  netExprLength_ = 0;                  // 5.6
+  netExpr_ = 0;                        // 5.6
+  hasNetExpr_ = 0;                     // 5.6
+  supplySensLength_ = 0;               // 5.6
+  supplySens_ = 0;                     // 5.6
+  hasSupplySens_ = 0;                  // 5.6
+  groundSensLength_ = 0;               // 5.6
+  groundSens_ = 0;                     // 5.6
+  hasGroundSens_ = 0;                  // 5.6
+  layers_ = 0;                         // 5.6
+  layersAllocated_ = 0;                // 5.6
+  numLayers_ = 0;                      // 5.6
+  polygonNames_ = 0;                   // 5.6
+  numPolys_ = 0;                       // 5.6
+  polysAllocated_ = 0;                 // 5.6
+  polygons_ = 0;                       // 5.6
+  numAPinPartialMetalArea_ = 0;        // 5.4
+  APinPartialMetalAreaAllocated_ = 0;  // 5.4
+  APinPartialMetalArea_ = 0;
+  APinPartialMetalAreaLayer_ = 0;
+  numAPinPartialMetalSideArea_ = 0;        // 5.4
   APinPartialMetalSideAreaAllocated_ = 0;  // 5.4
-  APinPartialMetalSideArea_          = 0;
-  APinPartialMetalSideAreaLayer_     = 0;
-  numAPinDiffArea_                   = 0;  // 5.4
-  APinDiffAreaAllocated_             = 0;  // 5.4
-  APinDiffArea_                      = 0;
-  APinDiffAreaLayer_                 = 0;
-  numAPinPartialCutArea_             = 0;  // 5.4
-  APinPartialCutAreaAllocated_       = 0;  // 5.4
-  APinPartialCutArea_                = 0;
-  APinPartialCutAreaLayer_           = 0;
-  antennaModel_                      = 0;
-  viaNames_                          = 0;  // 5.7
-  viasAllocated_                     = 0;  // 5.7
-  numVias_                           = 0;  // 5.7
-  viaX_                              = 0;  // 5.7
-  viaY_                              = 0;  // 5.7
-  numPorts_                          = 0;  // 5.7
-  pinPort_                           = 0;  // 5.7
-  numAntennaModel_                   = 0;
-  antennaModelAllocated_             = 0;
+  APinPartialMetalSideArea_ = 0;
+  APinPartialMetalSideAreaLayer_ = 0;
+  numAPinDiffArea_ = 0;        // 5.4
+  APinDiffAreaAllocated_ = 0;  // 5.4
+  APinDiffArea_ = 0;
+  APinDiffAreaLayer_ = 0;
+  numAPinPartialCutArea_ = 0;        // 5.4
+  APinPartialCutAreaAllocated_ = 0;  // 5.4
+  APinPartialCutArea_ = 0;
+  APinPartialCutAreaLayer_ = 0;
+  antennaModel_ = 0;
+  viaNames_ = 0;       // 5.7
+  viasAllocated_ = 0;  // 5.7
+  numVias_ = 0;        // 5.7
+  viaX_ = 0;           // 5.7
+  viaY_ = 0;           // 5.7
+  numPorts_ = 0;       // 5.7
+  pinPort_ = 0;        // 5.7
+  numAntennaModel_ = 0;
+  antennaModelAllocated_ = 0;
 }
 
 defiPin::~defiPin() { Destroy(); }
@@ -824,16 +818,16 @@ defiPin::~defiPin() { Destroy(); }
 void defiPin::clear() {
   int i;
 
-  hasDirection_  = 0;
-  hasNetExpr_    = 0;
+  hasDirection_ = 0;
+  hasNetExpr_ = 0;
   hasSupplySens_ = 0;
   hasGroundSens_ = 0;
-  hasUse_        = 0;
-  hasSpecial_    = 0;
-  placeType_     = 0;
-  orient_        = 0;
-  x_             = 0;
-  y_             = 0;
+  hasUse_ = 0;
+  hasSpecial_ = 0;
+  placeType_ = 0;
+  orient_ = 0;
+  x_ = 0;
+  y_ = 0;
 
   if (layers_) {
     for (i = 0; i < numLayers_; i++) {
@@ -850,12 +844,12 @@ void defiPin::clear() {
     free((char*)(layerMask_));
     free((char*)(layerEffectiveWidth_));
   }
-  layers_              = 0;
-  layerMinSpacing_     = 0;
-  layerMask_           = 0;
+  layers_ = 0;
+  layerMinSpacing_ = 0;
+  layerMask_ = 0;
   layerEffectiveWidth_ = 0;
-  numLayers_           = 0;
-  layersAllocated_     = 0;
+  numLayers_ = 0;
+  layersAllocated_ = 0;
   // 5.6
   if (polygonNames_) {
     struct defiPoints* p;
@@ -873,13 +867,13 @@ void defiPin::clear() {
     free((char*)(polyMinSpacing_));
     free((char*)(polyMask_));
     free((char*)(polyEffectiveWidth_));
-    polygonNames_       = 0;
-    polygons_           = 0;
-    polyMinSpacing_     = 0;
-    polyMask_           = 0;
+    polygonNames_ = 0;
+    polygons_ = 0;
+    polyMinSpacing_ = 0;
+    polyMask_ = 0;
     polyEffectiveWidth_ = 0;
   }
-  numPolys_       = 0;
+  numPolys_ = 0;
   polysAllocated_ = 0;
   // 5.7
   if (viaNames_) {
@@ -893,9 +887,9 @@ void defiPin::clear() {
     free((char*)(viaY_));
     free((char*)(viaMask_));
   }
-  viaNames_      = 0;
-  numVias_       = 0;
-  viaMask_       = 0;
+  viaNames_ = 0;
+  numVias_ = 0;
+  viaMask_ = 0;
   viasAllocated_ = 0;
   // 5.7
   if (pinPort_) {
@@ -907,8 +901,8 @@ void defiPin::clear() {
     }
     free(pinPort_);
   }
-  pinPort_        = 0;
-  numPorts_       = 0;
+  pinPort_ = 0;
+  numPorts_ = 0;
   portsAllocated_ = 0;
 
   for (i = 0; i < numAPinPartialMetalArea_; i++) {
@@ -943,7 +937,7 @@ void defiPin::clear() {
     delete antennaModel_[i];
   }
 
-  numAntennaModel_       = 0;
+  numAntennaModel_ = 0;
   antennaModelAllocated_ = 0;
 }
 
@@ -969,21 +963,21 @@ void defiPin::Destroy() {
   if (groundSens_) {
     free(groundSens_);
   }
-  pinName_          = 0;
-  netName_          = 0;
-  use_              = 0;
-  direction_        = 0;
-  netExpr_          = 0;
-  supplySens_       = 0;
-  groundSens_       = 0;
-  pinNameLength_    = 0;
-  netNameLength_    = 0;
-  useLength_        = 0;
-  directionLength_  = 0;
-  netExprLength_    = 0;
+  pinName_ = 0;
+  netName_ = 0;
+  use_ = 0;
+  direction_ = 0;
+  netExpr_ = 0;
+  supplySens_ = 0;
+  groundSens_ = 0;
+  pinNameLength_ = 0;
+  netNameLength_ = 0;
+  useLength_ = 0;
+  directionLength_ = 0;
+  netExprLength_ = 0;
   supplySensLength_ = 0;
   groundSensLength_ = 0;
-  layersAllocated_  = 0;
+  layersAllocated_ = 0;
   clear();
 
   // 5.4
@@ -1022,7 +1016,7 @@ void defiPin::Setup(const char* pinName, const char* netName) {
     if (pinName_) {
       free(pinName_);
     }
-    pinName_       = (char*)malloc(len);
+    pinName_ = (char*)malloc(len);
     pinNameLength_ = len;
   }
   strcpy(pinName_, defData->DEFCASE(pinName));
@@ -1032,7 +1026,7 @@ void defiPin::Setup(const char* pinName, const char* netName) {
     if (netName_) {
       free(netName_);
     }
-    netName_       = (char*)malloc(len);
+    netName_ = (char*)malloc(len);
     netNameLength_ = len;
   }
   strcpy(netName_, defData->DEFCASE(netName));
@@ -1046,7 +1040,7 @@ void defiPin::setDirection(const char* dir) {
     if (direction_) {
       free(direction_);
     }
-    direction_       = (char*)malloc(len);
+    direction_ = (char*)malloc(len);
     directionLength_ = len;
   }
   strcpy(direction_, defData->DEFCASE(dir));
@@ -1059,7 +1053,7 @@ void defiPin::setNetExpr(const char* name) {
     if (netExpr_) {
       free(netExpr_);
     }
-    netExpr_       = (char*)malloc(len);
+    netExpr_ = (char*)malloc(len);
     netExprLength_ = len;
   }
   strcpy(netExpr_, defData->DEFCASE(name));
@@ -1072,7 +1066,7 @@ void defiPin::setSupplySens(const char* name) {
     if (supplySens_) {
       free(supplySens_);
     }
-    supplySens_       = (char*)malloc(len);
+    supplySens_ = (char*)malloc(len);
     supplySensLength_ = len;
   }
   strcpy(supplySens_, defData->DEFCASE(name));
@@ -1085,7 +1079,7 @@ void defiPin::setGroundSens(const char* name) {
     if (groundSens_) {
       free(groundSens_);
     }
-    groundSens_       = (char*)malloc(len);
+    groundSens_ = (char*)malloc(len);
     groundSensLength_ = len;
   }
   strcpy(groundSens_, defData->DEFCASE(name));
@@ -1098,7 +1092,7 @@ void defiPin::setUse(const char* use) {
     if (use_) {
       free(use_);
     }
-    use_       = (char*)malloc(len);
+    use_ = (char*)malloc(len);
     useLength_ = len;
   }
   strcpy(use_, defData->DEFCASE(use));
@@ -1108,30 +1102,30 @@ void defiPin::setUse(const char* use) {
 // 5.6, renamed from setLayer to addLayer for multiple layers allowed
 void defiPin::addLayer(const char* layer) {
   if (numLayers_ >= layersAllocated_) {
-    int    i;
+    int i;
     char** newl;
-    int *  nxl, *nyl, *nxh, *nyh;
-    int *  lms, *lew, *lm;
+    int *nxl, *nyl, *nxh, *nyh;
+    int *lms, *lew, *lm;
 
     layersAllocated_ = layersAllocated_ ? layersAllocated_ * 2 : 8;
-    newl             = (char**)malloc(layersAllocated_ * sizeof(char*));
-    nxl              = (int*)malloc(layersAllocated_ * sizeof(int));
-    nyl              = (int*)malloc(layersAllocated_ * sizeof(int));
-    nxh              = (int*)malloc(layersAllocated_ * sizeof(int));
-    nyh              = (int*)malloc(layersAllocated_ * sizeof(int));
-    lms              = (int*)malloc(layersAllocated_ * sizeof(int));
-    lew              = (int*)malloc(layersAllocated_ * sizeof(int));
-    lm               = (int*)malloc(layersAllocated_ * sizeof(int));
+    newl = (char**)malloc(layersAllocated_ * sizeof(char*));
+    nxl = (int*)malloc(layersAllocated_ * sizeof(int));
+    nyl = (int*)malloc(layersAllocated_ * sizeof(int));
+    nxh = (int*)malloc(layersAllocated_ * sizeof(int));
+    nyh = (int*)malloc(layersAllocated_ * sizeof(int));
+    lms = (int*)malloc(layersAllocated_ * sizeof(int));
+    lew = (int*)malloc(layersAllocated_ * sizeof(int));
+    lm = (int*)malloc(layersAllocated_ * sizeof(int));
 
     for (i = 0; i < numLayers_; i++) {
       newl[i] = layers_[i];
-      nxl[i]  = xl_[i];
-      nyl[i]  = yl_[i];
-      nxh[i]  = xh_[i];
-      nyh[i]  = yh_[i];
-      lms[i]  = layerMinSpacing_[i];
-      lew[i]  = layerEffectiveWidth_[i];
-      lm[i]   = layerMask_[i];
+      nxl[i] = xl_[i];
+      nyl[i] = yl_[i];
+      nxh[i] = xh_[i];
+      nyh[i] = yh_[i];
+      lms[i] = layerMinSpacing_[i];
+      lew[i] = layerEffectiveWidth_[i];
+      lm[i] = layerMask_[i];
     }
     if (numLayers_ > 0) {
       free((char*)layers_);
@@ -1143,23 +1137,23 @@ void defiPin::addLayer(const char* layer) {
       free((char*)layerMask_);
       free((char*)layerEffectiveWidth_);
     }
-    layers_              = newl;
-    xl_                  = nxl;
-    yl_                  = nyl;
-    xh_                  = nxh;
-    yh_                  = nyh;
-    layerMinSpacing_     = lms;
+    layers_ = newl;
+    xl_ = nxl;
+    yl_ = nyl;
+    xh_ = nxh;
+    yh_ = nyh;
+    layerMinSpacing_ = lms;
     layerEffectiveWidth_ = lew;
-    layerMask_           = lm;
+    layerMask_ = lm;
   }
   layers_[numLayers_] = (char*)malloc(strlen(layer) + 1);
   strcpy(layers_[numLayers_], defData->DEFCASE(layer));
-  xl_[numLayers_]                  = 0;
-  yl_[numLayers_]                  = 0;
-  xh_[numLayers_]                  = 0;
-  yh_[numLayers_]                  = 0;
-  layerMinSpacing_[numLayers_]     = -1;
-  layerMask_[numLayers_]           = 0;
+  xl_[numLayers_] = 0;
+  yl_[numLayers_] = 0;
+  xh_[numLayers_] = 0;
+  yh_[numLayers_] = 0;
+  layerMinSpacing_[numLayers_] = -1;
+  layerMask_[numLayers_] = 0;
   layerEffectiveWidth_[numLayers_] = -1;
   numLayers_ += 1;
 }
@@ -1181,9 +1175,9 @@ void defiPin::addLayerMask(int mask) { layerMask_[numLayers_ - 1] = mask; }
 void defiPin::addLayerDesignRuleWidth(int effectiveWidth) { layerEffectiveWidth_[numLayers_ - 1] = effectiveWidth; }
 
 void defiPin::setPlacement(int typ, int x, int y, int orient) {
-  x_         = x;
-  y_         = y;
-  orient_    = orient;
+  x_ = x;
+  y_ = y;
+  orient_ = orient;
   placeType_ = typ;
 }
 
@@ -1197,7 +1191,7 @@ void defiPin::changePinName(const char* pinName) {
     if (pinName_) {
       free(pinName_);
     }
-    pinName_       = (char*)malloc(len);
+    pinName_ = (char*)malloc(len);
     pinNameLength_ = len;
   }
   strcpy(pinName_, defData->DEFCASE(pinName));
@@ -1287,7 +1281,7 @@ void defiPin::addAntennaModel(int oxide) {
   // For version 5.5 only OXIDE1, OXIDE2, OXIDE3, & OXIDE4
   // are defined within a pin
   defiPinAntennaModel* amo;
-  int                  i;
+  int i;
 
   if (numAntennaModel_ == 0) {  // does not have antennaModel
     if (!antennaModel_) {       // only need to malloc if it is nill
@@ -1299,7 +1293,7 @@ void defiPin::addAntennaModel(int oxide) {
     }
     numAntennaModel_++;
     antennaModelAllocated_ = 4;
-    amo                    = antennaModel_[0];
+    amo = antennaModel_[0];
   } else {
     amo = antennaModel_[numAntennaModel_];
     numAntennaModel_++;
@@ -1317,10 +1311,10 @@ defiPinAntennaModel* defiPin::antennaModel(int index) const { return antennaMode
 
 void defiPin::addAPinPartialMetalArea(int value, const char* layer) {
   if (numAPinPartialMetalArea_ == APinPartialMetalAreaAllocated_) {
-    int    i;
-    int    max;
-    int    lim = numAPinPartialMetalArea_;
-    int*   nd;
+    int i;
+    int max;
+    int lim = numAPinPartialMetalArea_;
+    int* nd;
     char** nl;
 
     if (APinPartialMetalAreaAllocated_ == 0) {
@@ -1336,7 +1330,7 @@ void defiPin::addAPinPartialMetalArea(int value, const char* layer) {
     }
     free((char*)(APinPartialMetalArea_));
     free((char*)(APinPartialMetalAreaLayer_));
-    APinPartialMetalArea_      = nd;
+    APinPartialMetalArea_ = nd;
     APinPartialMetalAreaLayer_ = nl;
   }
   APinPartialMetalArea_[numAPinPartialMetalArea_] = value;
@@ -1351,10 +1345,10 @@ void defiPin::addAPinPartialMetalArea(int value, const char* layer) {
 
 void defiPin::addAPinPartialMetalSideArea(int value, const char* layer) {
   if (numAPinPartialMetalSideArea_ == APinPartialMetalSideAreaAllocated_) {
-    int    i;
-    int    max;
-    int    lim = numAPinPartialMetalSideArea_;
-    int*   nd;
+    int i;
+    int max;
+    int lim = numAPinPartialMetalSideArea_;
+    int* nd;
     char** nl;
 
     if (APinPartialMetalSideAreaAllocated_ == 0) {
@@ -1370,7 +1364,7 @@ void defiPin::addAPinPartialMetalSideArea(int value, const char* layer) {
     }
     free((char*)(APinPartialMetalSideArea_));
     free((char*)(APinPartialMetalSideAreaLayer_));
-    APinPartialMetalSideArea_      = nd;
+    APinPartialMetalSideArea_ = nd;
     APinPartialMetalSideAreaLayer_ = nl;
   }
   APinPartialMetalSideArea_[numAPinPartialMetalSideArea_] = value;
@@ -1392,10 +1386,10 @@ void defiPin::addAPinGateArea(int value, const char* layer) {
 
 void defiPin::addAPinDiffArea(int value, const char* layer) {
   if (numAPinDiffArea_ == APinDiffAreaAllocated_) {
-    int    i;
-    int    max;
-    int    lim = numAPinDiffArea_;
-    int*   nd;
+    int i;
+    int max;
+    int lim = numAPinDiffArea_;
+    int* nd;
     char** nl;
 
     if (APinDiffAreaAllocated_ == 0) {
@@ -1411,7 +1405,7 @@ void defiPin::addAPinDiffArea(int value, const char* layer) {
     }
     free((char*)(APinDiffArea_));
     free((char*)(APinDiffAreaLayer_));
-    APinDiffArea_      = nd;
+    APinDiffArea_ = nd;
     APinDiffAreaLayer_ = nl;
   }
   APinDiffArea_[numAPinDiffArea_] = value;
@@ -1440,10 +1434,10 @@ void defiPin::addAPinMaxSideAreaCar(int value, const char* layer) {
 
 void defiPin::addAPinPartialCutArea(int value, const char* layer) {
   if (numAPinPartialCutArea_ == APinPartialCutAreaAllocated_) {
-    int    i;
-    int    max;
-    int    lim = numAPinPartialCutArea_;
-    int*   nd;
+    int i;
+    int max;
+    int lim = numAPinPartialCutArea_;
+    int* nd;
     char** nl;
 
     if (APinPartialCutAreaAllocated_ == 0) {
@@ -1459,7 +1453,7 @@ void defiPin::addAPinPartialCutArea(int value, const char* layer) {
     }
     free((char*)(APinPartialCutArea_));
     free((char*)(APinPartialCutAreaLayer_));
-    APinPartialCutArea_      = nd;
+    APinPartialCutArea_ = nd;
     APinPartialCutAreaLayer_ = nl;
   }
   APinPartialCutArea_[numAPinPartialCutArea_] = value;
@@ -1499,17 +1493,13 @@ int defiPin::numAPinPartialCutArea() const { return numAPinPartialCutArea_; }
 
 int defiPin::APinPartialMetalArea(int i) const { return APinPartialMetalArea_[i]; }
 
-int defiPin::hasAPinPartialMetalAreaLayer(int i) const {
-  return (APinPartialMetalAreaLayer_[i] && *(APinPartialMetalAreaLayer_[i])) ? 1 : 0;
-}
+int defiPin::hasAPinPartialMetalAreaLayer(int i) const { return (APinPartialMetalAreaLayer_[i] && *(APinPartialMetalAreaLayer_[i])) ? 1 : 0; }
 
 const char* defiPin::APinPartialMetalAreaLayer(int i) const { return APinPartialMetalAreaLayer_[i]; }
 
 int defiPin::APinPartialMetalSideArea(int i) const { return APinPartialMetalSideArea_[i]; }
 
-int defiPin::hasAPinPartialMetalSideAreaLayer(int i) const {
-  return (APinPartialMetalSideAreaLayer_[i] && *(APinPartialMetalSideAreaLayer_[i])) ? 1 : 0;
-}
+int defiPin::hasAPinPartialMetalSideAreaLayer(int i) const { return (APinPartialMetalSideAreaLayer_[i] && *(APinPartialMetalSideAreaLayer_[i])) ? 1 : 0; }
 
 const char* defiPin::APinPartialMetalSideAreaLayer(int i) const { return APinPartialMetalSideAreaLayer_[i]; }
 
@@ -1521,33 +1511,31 @@ const char* defiPin::APinDiffAreaLayer(int i) const { return APinDiffAreaLayer_[
 
 int defiPin::APinPartialCutArea(int i) const { return APinPartialCutArea_[i]; }
 
-int defiPin::hasAPinPartialCutAreaLayer(int i) const {
-  return (APinPartialCutAreaLayer_[i] && *(APinPartialCutAreaLayer_[i])) ? 1 : 0;
-}
+int defiPin::hasAPinPartialCutAreaLayer(int i) const { return (APinPartialCutAreaLayer_[i] && *(APinPartialCutAreaLayer_[i])) ? 1 : 0; }
 
 const char* defiPin::APinPartialCutAreaLayer(int i) const { return APinPartialCutAreaLayer_[i]; }
 
 // 5.6
 void defiPin::addPolygon(const char* layerName) {
   int *pms, *pdw, *pm;
-  int  i;
+  int i;
 
   if (numPolys_ == polysAllocated_) {
-    char**              newn;
+    char** newn;
     struct defiPoints** poly;
     polysAllocated_ = (polysAllocated_ == 0) ? 2 : polysAllocated_ * 2;
-    newn            = (char**)malloc(sizeof(char*) * polysAllocated_);
-    poly            = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
-    pms             = (int*)malloc(polysAllocated_ * sizeof(int));
-    pdw             = (int*)malloc(polysAllocated_ * sizeof(int));
-    pm              = (int*)malloc(polysAllocated_ * sizeof(int));
+    newn = (char**)malloc(sizeof(char*) * polysAllocated_);
+    poly = (struct defiPoints**)malloc(sizeof(struct defiPoints*) * polysAllocated_);
+    pms = (int*)malloc(polysAllocated_ * sizeof(int));
+    pdw = (int*)malloc(polysAllocated_ * sizeof(int));
+    pm = (int*)malloc(polysAllocated_ * sizeof(int));
 
     for (i = 0; i < numPolys_; i++) {
       newn[i] = polygonNames_[i];
       poly[i] = polygons_[i];
-      pms[i]  = polyMinSpacing_[i];
-      pdw[i]  = polyEffectiveWidth_[i];
-      pm[i]   = polyMask_[i];
+      pms[i] = polyMinSpacing_[i];
+      pdw[i] = polyEffectiveWidth_[i];
+      pm[i] = polyMask_[i];
     }
     if (numPolys_ > 0) {
       free((char*)(polygons_));
@@ -1556,30 +1544,30 @@ void defiPin::addPolygon(const char* layerName) {
       free((char*)(polyEffectiveWidth_));
       free((char*)(polyMask_));
     }
-    polygonNames_       = newn;
-    polygons_           = poly;
-    polyMinSpacing_     = pms;
+    polygonNames_ = newn;
+    polygons_ = poly;
+    polyMinSpacing_ = pms;
     polyEffectiveWidth_ = pdw;
-    polyMask_           = pm;
+    polyMask_ = pm;
   }
-  polygonNames_[numPolys_]       = strdup(layerName);
-  polygons_[numPolys_]           = 0;
-  polyMinSpacing_[numPolys_]     = -1;
+  polygonNames_[numPolys_] = strdup(layerName);
+  polygons_[numPolys_] = 0;
+  polyMinSpacing_[numPolys_] = -1;
   polyEffectiveWidth_[numPolys_] = -1;
-  polyMask_[numPolys_]           = 0;
+  polyMask_[numPolys_] = 0;
   numPolys_ += 1;
 }
 
 // 5.6
 void defiPin::addPolygonPts(defiGeometries* geom) {
   struct defiPoints* p;
-  int                x, y;
-  int                i;
+  int x, y;
+  int i;
 
-  p            = (struct defiPoints*)malloc(sizeof(struct defiPoints));
+  p = (struct defiPoints*)malloc(sizeof(struct defiPoints));
   p->numPoints = geom->numPoints();
-  p->x         = (int*)malloc(sizeof(int) * p->numPoints);
-  p->y         = (int*)malloc(sizeof(int) * p->numPoints);
+  p->x = (int*)malloc(sizeof(int) * p->numPoints);
+  p->y = (int*)malloc(sizeof(int) * p->numPoints);
   for (i = 0; i < p->numPoints; i++) {
     geom->points(i, &x, &y);
     p->x[i] = x;
@@ -1656,21 +1644,21 @@ const char* defiPin::groundSensitivity() const { return groundSens_; }
 // 5.7
 void defiPin::addVia(const char* viaName, int ptX, int ptY, int color) {
   if (numVias_ >= viasAllocated_) {
-    int    i;
+    int i;
     char** newl;
-    int *  nx, *ny, *nm;
+    int *nx, *ny, *nm;
 
     viasAllocated_ = viasAllocated_ ? viasAllocated_ * 2 : 8;
-    newl           = (char**)malloc(viasAllocated_ * sizeof(char*));
-    nx             = (int*)malloc(viasAllocated_ * sizeof(int));
-    ny             = (int*)malloc(viasAllocated_ * sizeof(int));
-    nm             = (int*)malloc(viasAllocated_ * sizeof(int));
+    newl = (char**)malloc(viasAllocated_ * sizeof(char*));
+    nx = (int*)malloc(viasAllocated_ * sizeof(int));
+    ny = (int*)malloc(viasAllocated_ * sizeof(int));
+    nm = (int*)malloc(viasAllocated_ * sizeof(int));
 
     for (i = 0; i < numVias_; i++) {
       newl[i] = viaNames_[i];
-      nx[i]   = viaX_[i];
-      ny[i]   = viaY_[i];
-      nm[i]   = viaMask_[i];
+      nx[i] = viaX_[i];
+      ny[i] = viaY_[i];
+      nm[i] = viaMask_[i];
     }
     if (numVias_ > 0) {
       free((char*)viaNames_);
@@ -1679,14 +1667,14 @@ void defiPin::addVia(const char* viaName, int ptX, int ptY, int color) {
       free((char*)viaMask_);
     }
     viaNames_ = newl;
-    viaX_     = nx;
-    viaY_     = ny;
-    viaMask_  = nm;
+    viaX_ = nx;
+    viaY_ = ny;
+    viaMask_ = nm;
   }
   viaNames_[numVias_] = (char*)malloc(strlen(viaName) + 1);
   strcpy(viaNames_[numVias_], defData->DEFCASE(viaName));
-  viaX_[numVias_]    = ptX;
-  viaY_[numVias_]    = ptY;
+  viaX_[numVias_] = ptX;
+  viaY_[numVias_] = ptY;
   viaMask_[numVias_] = color;
   numVias_ += 1;
 }
@@ -1733,16 +1721,16 @@ int defiPin::viaBottomMask(int index) const { return viaMask_[index] % 10; }
 // 5.7
 void defiPin::addPort() {
   defiPinPort** pp;
-  defiPinPort*  pv;
-  int           i;
+  defiPinPort* pv;
+  int i;
 
   if (numPorts_ >= portsAllocated_) {
     if (portsAllocated_ == 0) {
-      pinPort_        = (defiPinPort**)malloc(sizeof(defiPinPort*) * 4);
+      pinPort_ = (defiPinPort**)malloc(sizeof(defiPinPort*) * 4);
       portsAllocated_ = 4;
     } else {
       portsAllocated_ = portsAllocated_ * 2;
-      pp              = (defiPinPort**)malloc(sizeof(defiPinPort*) * portsAllocated_);
+      pp = (defiPinPort**)malloc(sizeof(defiPinPort*) * portsAllocated_);
       for (i = 0; i < numPorts_; i++) {
         pp[i] = pinPort_[i];
       }

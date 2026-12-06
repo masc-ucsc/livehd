@@ -11,8 +11,7 @@
 
 namespace livehd::synth {
 namespace gu = graph_util;
-Sharing_hint_result preserve_shared_cones(hhds::Graph& graph, uint32_t minimum_fanout,
-                                          const std::function<bool(std::string_view)>& admission) {
+Sharing_hint_result preserve_shared_cones(hhds::Graph& graph, uint32_t minimum_fanout, const std::function<bool(std::string_view)>& admission) {
   Sharing_hint_result result;
   if (!minimum_fanout) {
     result.completed = true;
@@ -21,17 +20,17 @@ Sharing_hint_result preserve_shared_cones(hhds::Graph& graph, uint32_t minimum_f
   if (minimum_fanout < 2) {
     return result;
   }
-  uint64_t   visits   = 0;
+  uint64_t visits = 0;
   const auto admitted = [&](std::string_view stage) { return !admission || ((visits++ % 1024) != 0) || admission(stage); };
   struct Row {
-    hhds::Node_class             node;
+    hhds::Node_class node;
     std::vector<hhds::Pin_class> inputs;
-    uint64_t                     fanout = 0;
-    bool                         scalar = false;
+    uint64_t fanout = 0;
+    bool scalar = false;
   };
-  std::vector<Row>                              rows;
+  std::vector<Row> rows;
   absl::flat_hash_map<hhds::Node_class, size_t> index;
-  int32_t                                       color = 0;
+  int32_t color = 0;
   for (auto node : graph.body().nodes(hhds::Node_order::forward)) {
     if (!admitted("sharing-hint-scan")) {
       return result;
@@ -77,11 +76,11 @@ Sharing_hint_result preserve_shared_cones(hhds::Graph& graph, uint32_t minimum_f
     if (op != Ntype_op::And && op != Ntype_op::Or && op != Ntype_op::Xor) {
       continue;
     }
-    std::vector<size_t>          pending{root};
-    std::set<size_t>             cone;
+    std::vector<size_t> pending{root};
+    std::set<size_t> cone;
     std::vector<hhds::Pin_class> leaves;
-    bool                         valid = true;
-    std::string                  rejection;
+    bool valid = true;
+    std::string rejection;
     while (!pending.empty()) {
       if (!admitted("sharing-hint-cone")) {
         return result;
@@ -91,16 +90,16 @@ Sharing_hint_result preserve_shared_cones(hhds::Graph& graph, uint32_t minimum_f
       if (!cone.insert(i).second) {
         continue;
       }
-      const auto kind        = gu::type_op_of(rows[i].node);
+      const auto kind = gu::type_op_of(rows[i].node);
       const bool fixed_shift = (kind == Ntype_op::SRA || kind == Ntype_op::SHL) && rows[i].node.get_sink_pin(1).has_driver()
                                && rows[i].node.get_sink_pin(1).get_driver_pin().is_const()
                                && gu::const_of(rows[i].node.get_sink_pin(1).get_driver_pin()).is_integer()
                                && !gu::const_of(rows[i].node.get_sink_pin(1).get_driver_pin()).has_unknowns()
                                && !gu::const_of(rows[i].node.get_sink_pin(1).get_driver_pin()).is_negative();
-      const bool selector    = fixed_shift || (kind == Ntype_op::Get_mask && gu::bit_range(rows[i].node).has_value());
+      const bool selector = fixed_shift || (kind == Ntype_op::Get_mask && gu::bit_range(rows[i].node).has_value());
       if (cone.size() > 128 || (!rows[i].scalar && !selector)
           || (kind != Ntype_op::And && kind != Ntype_op::Or && kind != Ntype_op::Xor && kind != Ntype_op::Not && !selector)) {
-        valid     = false;
+        valid = false;
         rejection = std::format("kind={} scalar={} cone_nodes={}", Ntype::get_name(kind), rows[i].scalar, cone.size());
         break;
       }
@@ -113,13 +112,13 @@ Sharing_hint_result preserve_shared_cones(hhds::Graph& graph, uint32_t minimum_f
             leaves.push_back(driver);
           }
           if (leaves.size() > 6) {
-            valid     = false;
+            valid = false;
             rejection = "external source pins >6";
           }
         } else {
           const auto it = index.find(driver.get_master_node());
           if (it == index.end()) {
-            valid     = false;
+            valid = false;
             rejection = "driver outside body";
           } else {
             pending.push_back(it->second);
@@ -145,7 +144,7 @@ Sharing_hint_result preserve_shared_cones(hhds::Graph& graph, uint32_t minimum_f
   for (auto i : selected) {
     gu::set_color(rows[i].node, color + 1);
   }
-  result.nodes     = selected.size();
+  result.nodes = selected.size();
   result.completed = true;
   return result;
 }

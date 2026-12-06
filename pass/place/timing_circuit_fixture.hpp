@@ -14,11 +14,10 @@ namespace livehd::placement::test_fixture {
 // Flat mapped netlist for native timing tests. Each master's graph interface
 // is created once from its Liberty pins, in Liberty pin order.
 struct Timing_circuit {
-  hhds::GraphLibrary                              owner;
+  hhds::GraphLibrary owner;
   std::shared_ptr<const liberty::timing::Library> library;
-  std::shared_ptr<hhds::Graph>                    graph;
-  Timing_circuit(std::string_view liberty, const std::string& top, std::initializer_list<std::string> inputs,
-                 std::initializer_list<std::string> outputs)
+  std::shared_ptr<hhds::Graph> graph;
+  Timing_circuit(std::string_view liberty, const std::string& top, std::initializer_list<std::string> inputs, std::initializer_list<std::string> outputs)
       : library(std::make_shared<liberty::timing::Library>(liberty::timing::parse(liberty))) {
     auto io = owner.create_io(top);
     for (const auto& name : inputs) {
@@ -32,8 +31,7 @@ struct Timing_circuit {
     graph = io->create_graph();
   }
   // `declarations` names masters outside `library` (provisional cells).
-  hhds::Node_class cell(const std::string& instance, const std::string& master,
-                        const liberty::timing::Library* declarations = nullptr) {
+  hhds::Node_class cell(const std::string& instance, const std::string& master, const liberty::timing::Library* declarations = nullptr) {
     auto io = owner.find_io(master);
     if (!io) {
       io = owner.create_io(master);

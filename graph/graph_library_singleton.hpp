@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <memory>
@@ -43,10 +43,10 @@ public:
   public:
     explicit Scoped_instance(std::string_view path);
     ~Scoped_instance();
-    Scoped_instance(const Scoped_instance&)            = delete;
+    Scoped_instance(const Scoped_instance&) = delete;
     Scoped_instance& operator=(const Scoped_instance&) = delete;
-    Scoped_instance(Scoped_instance&&)                 = delete;
-    Scoped_instance& operator=(Scoped_instance&&)      = delete;
+    Scoped_instance(Scoped_instance&&) = delete;
+    Scoped_instance& operator=(Scoped_instance&&) = delete;
 
   private:
     std::string key_;

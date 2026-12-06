@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "symbol_table.hpp"
 
@@ -14,8 +14,7 @@
 // impossible; see Lnast::is_tmp), so it is allowed.
 static void assert_no_prefix(std::string_view key) {
   auto var = Bundle::get_first_level(key);
-  I(var.empty() || (var.front() != '#' && var.front() != '$'),
-    "symbol_table: variable name carries a legacy $/# prefix; upstream pass must normalize");
+  I(var.empty() || (var.front() != '#' && var.front() != '$'), "symbol_table: variable name carries a legacy $/# prefix; upstream pass must normalize");
 }
 
 // Function scopes are WRITE barriers but READ-transparent:
@@ -65,8 +64,8 @@ void Symbol_table::bind(Scope* s, std::string_view var) {
   if (s->depth < 0) {
     return;  // bound when the scope is pushed
   }
-  auto& v   = bindings_[var];
-  auto  pos = v.end();
+  auto& v = bindings_[var];
+  auto pos = v.end();
   while (pos != v.begin() && (*(pos - 1))->depth > s->depth) {
     --pos;
   }
@@ -133,8 +132,8 @@ bool Symbol_table::var(std::string_view key) {
   assert_no_prefix(key);
   auto [var, field] = get_var_field(key);
 
-  auto&      cur = *stack.back();
-  const auto it  = cur.varmap.find(var);
+  auto& cur = *stack.back();
+  const auto it = cur.varmap.find(var);
   if (unlikely(it != cur.varmap.end())) {
     Lnast::info("re-declaring {} which already exists in {}", var, cur.scope);
     return false;
@@ -162,8 +161,8 @@ bool Symbol_table::declare_bare(std::string_view var) {
   // an extraction tmp (`declare(___3, …, mut)`, the per-field-mode lowering)
   // must hit the SAME binding constprop's value store creates/created, or
   // the table ends up with two shadowing bindings in different scopes.
-  auto&      cur = *anchor(var);
-  const auto it  = cur.varmap.find(var);
+  auto& cur = *anchor(var);
+  const auto it = cur.varmap.find(var);
   if (unlikely(it != cur.varmap.end())) {
     return false;
   }
@@ -218,7 +217,7 @@ bool Symbol_table::set(std::string_view key, std::shared_ptr<Bundle> bundle) {
   record_uncertain_modification(key);
 
   std::shared_ptr<Bundle> var_bundle;
-  const auto              it = target->varmap.find(var);
+  const auto it = target->varmap.find(var);
   if (unlikely(it == target->varmap.end())) {
     target->declared.emplace_back(std::string(var));
     if (var == key) {
@@ -238,16 +237,16 @@ bool Symbol_table::set(std::string_view key, std::shared_ptr<Bundle> bundle) {
       // clone before writing facts onto it — never contaminate the source.
       const auto& old = it->second;
       if (old && old.get() != bundle.get()) {
-        const auto& oe        = old->get_entry(bundle_path::of_string("0"));
-        const auto& ne        = bundle->get_entry(bundle_path::of_string("0"));
+        const auto& oe = old->get_entry(bundle_path::of_string("0"));
+        const auto& ne = bundle->get_entry(bundle_path::of_string("0"));
         // An attr-only value (the binding of an opaque Sub output, `t3 = t0`
         // with `t0 = mod_call(...)`) is a scalar too: rejecting it dropped
         // t3's declared envelope inside an if-arm, and a later `wrap t3 = ...`
         // found no type and leaked to tolg as a call to `wrap` (random Pyrope
         // round-trip fuzz, 2026-10-08).
-        const bool  scalar_ok = bundle->has_no_data() || bundle->has_trivial(bundle_path::of_string("0"));
-        const bool  need_mode = old->get_mode() != upass::Mode::unknown && bundle->get_mode() != old->get_mode();
-        const bool  need_tn   = !old->get_type_name().empty() && bundle->get_type_name().empty();
+        const bool scalar_ok = bundle->has_no_data() || bundle->has_trivial(bundle_path::of_string("0"));
+        const bool need_mode = old->get_mode() != upass::Mode::unknown && bundle->get_mode() != old->get_mode();
+        const bool need_tn = !old->get_type_name().empty() && bundle->get_type_name().empty();
         // Declared facts are NAME facts: when the old binding carries them
         // they WIN over anything riding in on the incoming value bundle (an
         // s6-typed param bound to an s4 actual keeps its declared s6 — the
@@ -258,15 +257,13 @@ bool Symbol_table::set(std::string_view key, std::shared_ptr<Bundle> bundle) {
         // arm's value and is not a declaration: it survives only while every
         // arm's value carries the same one (`if c { a } else { a + 1 }` has no
         // type).
-        const auto  same_bound
-            = [](const Dlop& a, const Dlop& b) { return a.is_invalid() ? b.is_invalid() : !b.is_invalid() && a.is_known_eq(b); };
+        const auto same_bound = [](const Dlop& a, const Dlop& b) { return a.is_invalid() ? b.is_invalid() : !b.is_invalid() && a.is_known_eq(b); };
         const bool arms_disagree = scalar_ok && Lnast::is_tmp(var) && crosses_uncertain_scope(target)
                                    && (!oe.decl_max.is_invalid() || !oe.decl_min.is_invalid())
                                    && !(same_bound(oe.decl_max, ne.decl_max) && same_bound(oe.decl_min, ne.decl_min));
-        const bool need_decl
-            = scalar_ok && !arms_disagree
-              && ((!oe.decl_max.is_invalid() && (ne.decl_max.is_invalid() || !oe.decl_max.is_known_eq(ne.decl_max)))
-                  || (!oe.decl_min.is_invalid() && (ne.decl_min.is_invalid() || !oe.decl_min.is_known_eq(ne.decl_min))));
+        const bool need_decl = scalar_ok && !arms_disagree
+                               && ((!oe.decl_max.is_invalid() && (ne.decl_max.is_invalid() || !oe.decl_max.is_known_eq(ne.decl_max)))
+                                   || (!oe.decl_min.is_invalid() && (ne.decl_min.is_invalid() || !oe.decl_min.is_known_eq(ne.decl_min))));
         // A CONDITIONAL (if-arm) write must not have its value's ridden decl
         // envelope BECOME the name's declared envelope: one arm's bit-select
         // force (`x = v#[0..=2]`) would type an undeclared `mut x` as u3 and a
@@ -275,15 +272,14 @@ bool Symbol_table::set(std::string_view key, std::shared_ptr<Bundle> bundle) {
         // A `const` declared inside the arm has its single write here, so no
         // sibling arm can widen it; one declared outside (the temp of an
         // `if`/`match` expression) is written once per arm.
-        const bool drop_ridden_decl
-            = scalar_ok && in_uncertain_scope() && (old->get_mode() != upass::Mode::const_kind || crosses_uncertain_scope(target))
-              && oe.decl_max.is_invalid() && oe.decl_min.is_invalid() && (!ne.decl_max.is_invalid() || !ne.decl_min.is_invalid());
+        const bool drop_ridden_decl = scalar_ok && in_uncertain_scope() && (old->get_mode() != upass::Mode::const_kind || crosses_uncertain_scope(target))
+                                      && oe.decl_max.is_invalid() && oe.decl_min.is_invalid() && (!ne.decl_max.is_invalid() || !ne.decl_min.is_invalid());
         // CONST-ness is likewise a NAME fact: `o = <const temp>` must not make
         // the (never-const-declared) target single-bind — a later legal write
         // (e.g. a partial `o#[lo..=hi] = v` on an output port) would trip the
         // const-rebind check on a const-ness the source never declared.
         const bool drop_ridden_mode = old->get_mode() == upass::Mode::unknown && bundle->get_mode() == upass::Mode::const_kind;
-        const bool need_kind        = scalar_ok && oe.kind != upass::Kind::unknown && ne.kind != oe.kind;
+        const bool need_kind = scalar_ok && oe.kind != upass::Kind::unknown && ne.kind != oe.kind;
         // "vbound" is the bind-tracking residual attr (attributes' const
         // single-bind / first-write gate): a NAME fact like mode, so it
         // survives whole-bundle assignment.
@@ -297,8 +293,7 @@ bool Symbol_table::set(std::string_view key, std::shared_ptr<Bundle> bundle) {
             need_attrs.emplace_back(k, fe.trivial);
           }
         }
-        if (need_mode || need_tn || need_decl || need_kind || drop_ridden_decl || arms_disagree || drop_ridden_mode
-            || !need_attrs.empty()) {
+        if (need_mode || need_tn || need_decl || need_kind || drop_ridden_decl || arms_disagree || drop_ridden_mode || !need_attrs.empty()) {
           if (bundle.use_count() > 1) {
             bundle = std::make_shared<Bundle>(*bundle);
           }
@@ -315,7 +310,7 @@ bool Symbol_table::set(std::string_view key, std::shared_ptr<Bundle> bundle) {
           }
           if (need_decl || need_kind || drop_ridden_decl || arms_disagree) {
             Bundle::Entry e = bundle->get_entry(bundle_path::of_string("0"));
-            e.immutable     = false;
+            e.immutable = false;
             if (arms_disagree) {
               e.decl_max = Bundle::invalid_lconst;
               e.decl_min = Bundle::invalid_lconst;
@@ -351,14 +346,14 @@ bool Symbol_table::set(std::string_view key, std::shared_ptr<Bundle> bundle) {
   // width (1). Only a declaration counts (typed_fields): an envelope that rode
   // in on an earlier value (`t.a = x#[0..<3]`) is the value's, never the
   // field's.
-  const auto          fpath = bundle_path::of_string(field);
+  const auto fpath = bundle_path::of_string(field);
   const Bundle::Entry old_e = var_bundle->get_entry(fpath);
   var_bundle->set(fpath, bundle);
   if ((!old_e.decl_max.is_invalid() || !old_e.decl_min.is_invalid()) && var_bundle->has_trivial(fpath)) {
     if (const auto tf = typed_fields.find(var); tf != typed_fields.end() && tf->second.contains(field)) {
       Bundle::Entry e = var_bundle->get_entry(fpath);
-      e.decl_max      = old_e.decl_max;
-      e.decl_min      = old_e.decl_min;
+      e.decl_max = old_e.decl_max;
+      e.decl_min = old_e.decl_min;
       var_bundle->set(fpath, std::move(e));
     }
   }
@@ -378,7 +373,7 @@ bool Symbol_table::set(std::string_view key, const Dlop& trivial) {
   record_uncertain_modification(key);
 
   std::shared_ptr<Bundle> bundle;
-  const auto              it = target->varmap.find(var);
+  const auto it = target->varmap.find(var);
   if (unlikely(it == target->varmap.end())) {
     target->declared.emplace_back(std::string(var));
     bundle = std::make_shared<Bundle>(var);
@@ -406,15 +401,15 @@ void Symbol_table::function_scope(std::string_view func_id) {
   }
 
   scope_storage.emplace_back(Scope_type::Function, func_id, scope);
-  auto* s   = &scope_storage.back();
+  auto* s = &scope_storage.back();
   s->parent = stack.empty() ? nullptr : stack.back();
   push_scope(s);
 }
 
 Symbol_table::Scope* Symbol_table::block_scope(uint64_t key) {
   I(!stack.empty());
-  auto   it = block_scope_index.find(key);
-  Scope* s  = nullptr;
+  auto it = block_scope_index.find(key);
+  Scope* s = nullptr;
   if (it == block_scope_index.end()) {
     // First entry — create a persistent scope under the current parent.
     auto scope_id = absl::StrCat(stack.back()->scope, "/b", key);
@@ -428,7 +423,7 @@ Symbol_table::Scope* Symbol_table::block_scope(uint64_t key) {
   // different lexical position (e.g. when an outer scope is itself a block
   // pushed during this iteration). Parent at push-time is what the lookup
   // walk needs.
-  s->parent         = stack.back();
+  s->parent = stack.back();
   // Reset uncertainty bookkeeping per entry — the same Scope object is
   // reused across upass iterations, but the uncertainty bit is set by the
   // runner each time and the modification list is rebuilt each time.
@@ -482,14 +477,14 @@ std::shared_ptr<Bundle> Symbol_table::leave_scope() {
     // One entry per var: `whole` when any recorded name was a whole-var write,
     // otherwise the set of written field paths.
     struct Arm_writes {
-      bool                                  whole{false};
+      bool whole{false};
       absl::flat_hash_set<std::string_view> fields;
     };
     absl::flat_hash_map<std::string_view, Arm_writes> by_var;
     by_var.reserve(arm->modified_under_uncertainty.size());
     for (const auto& written_name : arm->modified_under_uncertainty) {
       const auto [var_name, field_name] = get_var_field(written_name);
-      auto& e                           = by_var[var_name];  // views into the SET's stable strings
+      auto& e = by_var[var_name];  // views into the SET's stable strings
       if (written_name == var_name) {
         e.whole = true;
       } else {
@@ -501,7 +496,7 @@ std::shared_ptr<Bundle> Symbol_table::leave_scope() {
       // Find the declaring scope by walking from this arm's parent outward
       // (skipping the arm itself, which we're about to pop). Stops at and
       // includes the nearest Function scope.
-      Scope*     declaring   = nullptr;
+      Scope* declaring = nullptr;
       for (auto* s = arm->parent; s != nullptr; s = s->parent) {
         if (s->varmap.find(var_name) != s->varmap.end()) {
           declaring = s;
@@ -514,7 +509,7 @@ std::shared_ptr<Bundle> Symbol_table::leave_scope() {
       if (declaring == nullptr) {
         continue;
       }
-      auto       it          = declaring->varmap.find(var_name);
+      auto it = declaring->varmap.find(var_name);
       // The arm may or may not have run, so on exit the var is
       // runtime-divergent: a mux of the pre-if binding and the arm writes.
       // That is UNKNOWN (a real runtime value), NOT nil — nil is reserved for a
@@ -564,15 +559,15 @@ std::shared_ptr<Bundle> Symbol_table::leave_scope() {
         // covers leaf `a` and every `a.<sub>`), so each leaf costs O(depth)
         // hash lookups instead of a rescan per written field.
         unshare_for_write(it->second);
-        std::vector<std::string>              leaves;
+        std::vector<std::string> leaves;
         absl::flat_hash_set<std::string_view> covered;  // written fields that matched a real leaf
         for (const auto& [leaf, entry] : it->second->non_attr_entries()) {
           (void)entry;
           const std::string_view lv{leaf};
           for (size_t end = 0;;) {
-            const auto             dot  = bundle_key::find_top_dot(lv.substr(end));
-            const bool             last = dot == std::string_view::npos;
-            const std::string_view pre  = last ? lv : lv.substr(0, end + dot);
+            const auto dot = bundle_key::find_top_dot(lv.substr(end));
+            const bool last = dot == std::string_view::npos;
+            const std::string_view pre = last ? lv : lv.substr(0, end + dot);
             if (auto f = arm_writes.fields.find(pre); f != arm_writes.fields.end()) {
               covered.insert(*f);
               leaves.emplace_back(leaf);

@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "lnast.hpp"
 
@@ -65,8 +65,7 @@ Lnast::Lnast(std::string_view _module_name) : forest_(hhds::Forest::create()), t
   tree_ = treeio_->get_tree();
 }
 
-Lnast::Lnast(std::shared_ptr<hhds::Tree> body, std::string_view _module_name)
-    : tree_(std::move(body)), top_module_name(_module_name) {
+Lnast::Lnast(std::shared_ptr<hhds::Tree> body, std::string_view _module_name) : tree_(std::move(body)), top_module_name(_module_name) {
   // Tree-only wrapper: no Forest, no TreeIO. replace_body() will assert.
   if (tree_ && !top_module_name.empty()) {
     tree_->set_name(top_module_name);
@@ -97,7 +96,7 @@ void Lnast::replace_body(std::shared_ptr<hhds::Tree> new_body) {
 
 void Lnast::set_lowering_body(Lnast& lowering) {
   I(lowering.name_pool_ == name_pool_, "set_lowering_body: the copy must share this Lnast's name pool");
-  lowering_tree_       = lowering.tree_ptr();
+  lowering_tree_ = lowering.tree_ptr();
   lowering_dead_stmts_ = std::move(lowering.dce_dead_stmts_);
   // The root carries the unit's simulation program; the copy predates the
   // body swap that re-attached it to this body's root.
@@ -110,7 +109,7 @@ Lnast::Lowering_scope::Lowering_scope(Lnast& ln) : ln_(&ln) {
   if (ln.lowering_tree_ == nullptr) {
     return;
   }
-  active_     = true;
+  active_ = true;
   saved_scan_ = ln.tolg_scan_cache_;
   std::swap(ln.tree_, ln.lowering_tree_);
   std::swap(ln.dce_dead_stmts_, ln.lowering_dead_stmts_);
@@ -145,7 +144,7 @@ void Lnast::export_into(hhds::Forest& forest, std::string_view storage_name) con
   }
   auto tio = forest.find_io(storage_name);
   if (!tio) {
-    tio           = forest.create_io(storage_name);
+    tio = forest.create_io(storage_name);
     // Materialize the slot so it is Public and replace() below can swap it.
     auto writable = tio->create_tree();
   }
@@ -159,8 +158,8 @@ void Lnast::export_into(hhds::Forest& forest, std::string_view storage_name) con
   // ints. Attr-store mutation does not move tree nodes, so the pre-order walk is
   // safe to mutate during.
   for (auto nid : body->body().nodes(hhds::Tree_order::preorder)) {
-    auto       ref = nid.attr(lnast_attrs::lnast_name);
-    const auto id  = ref.get_or(int32_t{0});
+    auto ref = nid.attr(lnast_attrs::lnast_name);
+    const auto id = ref.get_or(int32_t{0});
     if (id == 0) {
       continue;
     }
@@ -188,8 +187,7 @@ void Lnast::export_into(hhds::Forest& forest, std::string_view storage_name) con
   tio->replace(std::move(body));
 }
 
-std::shared_ptr<Lnast> Lnast::adopt(std::shared_ptr<hhds::Forest> forest, std::string_view module_name,
-                                    std::string_view storage_name) {
+std::shared_ptr<Lnast> Lnast::adopt(std::shared_ptr<hhds::Forest> forest, std::string_view module_name, std::string_view storage_name) {
   if (!forest) {
     return nullptr;
   }
@@ -197,10 +195,10 @@ std::shared_ptr<Lnast> Lnast::adopt(std::shared_ptr<hhds::Forest> forest, std::s
   if (!tio) {
     return nullptr;
   }
-  auto lnast             = std::make_shared<Lnast>(module_name);
-  lnast->forest_         = std::move(forest);
-  lnast->treeio_         = std::move(tio);
-  lnast->tree_           = lnast->treeio_->get_tree();
+  auto lnast = std::make_shared<Lnast>(module_name);
+  lnast->forest_ = std::move(forest);
+  lnast->treeio_ = std::move(tio);
+  lnast->tree_ = lnast->treeio_->get_tree();
   lnast->top_module_name = std::string{module_name};
   // The on-disk body carries names as std::string hhds::attrs::name (see
   // export_into). Re-intern them into this Lnast's pool as int32 lnast_name and
@@ -208,8 +206,8 @@ std::shared_ptr<Lnast> Lnast::adopt(std::shared_ptr<hhds::Forest> forest, std::s
   // Lnast (int ids, lean per-node storage).
   if (lnast->tree_) {
     for (auto nid : lnast->tree_->body().nodes(hhds::Tree_order::preorder)) {
-      auto        ref = nid.attr(hhds::attrs::name);
-      const auto* p   = ref.try_get();
+      auto ref = nid.attr(hhds::attrs::name);
+      const auto* p = ref.try_get();
       if (p == nullptr || p->empty()) {
         continue;
       }
@@ -270,9 +268,7 @@ Lnast_nid Lnast::add_child(const Lnast_nid& parent, const Lnast_node& n) {
 // slot (uint16_t). Token/text/fname ride on flat-storage attributes.
 // ─────────────────────────────────────────────────────────────────────────
 
-Lnast_ntype::Lnast_ntype_int Lnast::get_type(const Lnast_nid& nid) const {
-  return static_cast<Lnast_ntype::Lnast_ntype_int>(nid.get_type());
-}
+Lnast_ntype::Lnast_ntype_int Lnast::get_type(const Lnast_nid& nid) const { return static_cast<Lnast_ntype::Lnast_ntype_int>(nid.get_type()); }
 
 void Lnast::set_type(const Lnast_nid& nid, Lnast_ntype::Lnast_ntype_int t) { nid.set_type(static_cast<hhds::Type>(t)); }
 
@@ -332,7 +328,7 @@ void Lnast::rehome_name_pool(const std::shared_ptr<Lnast_name_pool>& pool) {
 
   absl::flat_hash_map<int32_t, int32_t> remap;
   for (auto nid : tree_->body().nodes(hhds::Tree_order::preorder)) {
-    auto       ref = nid.attr(lnast_attrs::lnast_name);
+    auto ref = nid.attr(lnast_attrs::lnast_name);
     const auto old = ref.get_or(int32_t{0});
     if (old == 0) {
       continue;
@@ -349,9 +345,9 @@ void Lnast::rehome_name_pool(const std::shared_ptr<Lnast_name_pool>& pool) {
 uint32_t Lnast::tmp_site_hash(const Lnast_nid& ref_nid, const absl::flat_hash_map<std::string, std::string>* remap) const {
   namespace hu = livehd::hash_util;
 
-  uint64_t h   = hu::kFnv1a64_offset;
-  auto     mix = [&h](std::string_view s) {
-    h  = hu::fnv1a64(s, h);
+  uint64_t h = hu::kFnv1a64_offset;
+  auto mix = [&h](std::string_view s) {
+    h = hu::fnv1a64(s, h);
     h ^= 0xffu;  // field separator so ("ab","c") and ("a","bc") differ
     h *= hu::kFnv1a64_prime;
   };
@@ -471,7 +467,7 @@ std::span<const hhds::Type_entry> lnast_type_table() {
 void Lnast::print(std::ostream& os, const Lnast_nid& root_nid) const {
   hhds::Tree::PrintOptions opts;
   opts.show_types = false;
-  opts.node_text  = [this](const hhds::Tree::Node_class& node) {
+  opts.node_text = [this](const hhds::Tree::Node_class& node) {
     const auto t = get_type(node);
     const auto n = get_name(node);
     return std::format("{}: {}", Lnast_ntype::to_sv(t), n);
@@ -494,7 +490,7 @@ void Lnast::dump(std::ostream& os) const {
   // the lnast type). hhds write_dump suppresses node_text only when it
   // equals the type name, so we echo the type name back for unnamed nodes
   // — that prints as bare "assign" instead of "assign ''".
-  opts.node_text  = [this](const hhds::Tree::Node_class& node) -> std::string {
+  opts.node_text = [this](const hhds::Tree::Node_class& node) -> std::string {
     auto n = get_name(node);
     if (n.empty()) {
       return std::string(Lnast_ntype::to_sv(get_type(node)));
@@ -546,8 +542,7 @@ absl::flat_hash_map<std::string, std::string> Lnast::top_level_import_bindings()
           }
           out.insert_or_assign(std::string(get_name(dst)), std::string(t));
         }
-      } else if (Lnast_ntype::is_store(get_type(stmt)) && Lnast_ntype::is_ref(get_type(arg))
-                 && get_sibling_next(arg).is_invalid()) {
+      } else if (Lnast_ntype::is_store(get_type(stmt)) && Lnast_ntype::is_ref(get_type(arg)) && get_sibling_next(arg).is_invalid()) {
         if (const auto it = out.find(get_name(arg)); it != out.end()) {
           auto text = it->second;
           out.insert_or_assign(std::string(get_name(dst)), std::move(text));

@@ -34,7 +34,7 @@
 namespace livehd::tmap {
 
 struct Design_size_options {
-  uint32_t              delay_sweeps = 12, area_sweeps = 2;  // at most
+  uint32_t delay_sweeps = 12, area_sweeps = 2;  // at most
   // Polled before each cell; false stops the pass, which keeps what it accepted.
   std::function<bool()> admit;
 };
@@ -42,24 +42,24 @@ struct Design_size_options {
 struct Design_size_stats {
   // The first selection: timed editable cells, those inside the window, those selected under the cell ceiling, and
   // the selected ones on a violating path.
-  size_t   population = 0, candidates = 0, selected = 0, violating = 0;
-  size_t   sizable = 0;  // definition cells with more than one drive strength
-  uint32_t sweeps  = 0;
-  uint64_t trials  = 0;
+  size_t population = 0, candidates = 0, selected = 0, violating = 0;
+  size_t sizable = 0;  // definition cells with more than one drive strength
+  uint32_t sweeps = 0;
+  uint64_t trials = 0;
   // Definition cells that end larger or smaller than they started, and the cell occurrences they stand for.
   uint32_t upsized = 0, downsized = 0;
-  uint32_t swapped       = 0;  // pin pairs of a definition cell that traded nets
-  uint64_t occurrences   = 0;
-  float    wns_before_ps = 0, tns_before_ps = 0, wns_after_ps = 0, tns_after_ps = 0;
-  double   area_before = 0, area_after = 0;
-  bool     stopped  = false;  // the admission refused
-  bool     reverted = false;  // the final evaluation was worse than the first: every cell is back to its start
+  uint32_t swapped = 0;  // pin pairs of a definition cell that traded nets
+  uint64_t occurrences = 0;
+  float wns_before_ps = 0, tns_before_ps = 0, wns_after_ps = 0, tns_after_ps = 0;
+  double area_before = 0, area_after = 0;
+  bool stopped = false;   // the admission refused
+  bool reverted = false;  // the final evaluation was worse than the first: every cell is back to its start
 };
 
 // Size the mapped design `top` of `library` in place. `inputs` are the synthesis report's (Liberty text, constraints,
 // wire estimate, the selector policy); `cells` is the mapper's view of the same Liberty, which tells the drive
 // strengths of a cell (same function, same pins). Throws std::runtime_error when the design cannot be bound.
-Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top, const timing::fast::Report_inputs& inputs,
-                              const Match_library& cells, const Design_size_options& options = {});
+Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top, const timing::fast::Report_inputs& inputs, const Match_library& cells,
+                              const Design_size_options& options = {});
 
 }  // namespace livehd::tmap

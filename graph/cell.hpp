@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <array>
@@ -188,7 +188,7 @@ public:
   // in each read port's own `rdport` pin. Do not infer timing from `type` alone:
   // the sentinel says "ask the ports", and scalar 2 means array, not a mask.
   static constexpr int Memory_type_async = 0;
-  static constexpr int Memory_type_sync  = 1;
+  static constexpr int Memory_type_sync = 1;
   static constexpr int Memory_type_array = 2;
   static constexpr int Memory_type_mixed = 3;
 
@@ -198,7 +198,7 @@ public:
   // ignores timing needs to change.
   static constexpr int Memory_rdport_write = 0;
   static constexpr int Memory_rdport_async = 1;
-  static constexpr int Memory_rdport_sync  = 2;
+  static constexpr int Memory_rdport_sync = 2;
 
 protected:
   // Dense: indexed by Ntype_op underlying value.
@@ -207,37 +207,37 @@ protected:
     for (auto& s : a) {
       s = "invalid";
     }
-    a[static_cast<size_t>(Ntype_op::Sum)]        = "sum";
-    a[static_cast<size_t>(Ntype_op::Mult)]       = "mult";
-    a[static_cast<size_t>(Ntype_op::Div)]        = "div";
-    a[static_cast<size_t>(Ntype_op::And)]        = "and";
-    a[static_cast<size_t>(Ntype_op::Or)]         = "or";
-    a[static_cast<size_t>(Ntype_op::Xor)]        = "xor";
-    a[static_cast<size_t>(Ntype_op::Ror)]        = "ror";
-    a[static_cast<size_t>(Ntype_op::Rxor)]       = "rxor";
-    a[static_cast<size_t>(Ntype_op::Popcount)]   = "popcount";
-    a[static_cast<size_t>(Ntype_op::Not)]        = "not";
-    a[static_cast<size_t>(Ntype_op::Get_mask)]   = "get_mask";
-    a[static_cast<size_t>(Ntype_op::Set_mask)]   = "set_mask";
-    a[static_cast<size_t>(Ntype_op::Sext)]       = "sext";
-    a[static_cast<size_t>(Ntype_op::LT)]         = "lt";
-    a[static_cast<size_t>(Ntype_op::GT)]         = "gt";
-    a[static_cast<size_t>(Ntype_op::EQ)]         = "eq";
-    a[static_cast<size_t>(Ntype_op::SHL)]        = "shl";
-    a[static_cast<size_t>(Ntype_op::SRA)]        = "sra";
-    a[static_cast<size_t>(Ntype_op::LUT)]        = "lut";
-    a[static_cast<size_t>(Ntype_op::Mux)]        = "mux";
-    a[static_cast<size_t>(Ntype_op::Hotmux)]     = "hotmux";
-    a[static_cast<size_t>(Ntype_op::IO)]         = "io";
-    a[static_cast<size_t>(Ntype_op::Memory)]     = "memory";
-    a[static_cast<size_t>(Ntype_op::Flop)]       = "flop";
-    a[static_cast<size_t>(Ntype_op::Latch)]      = "latch";
-    a[static_cast<size_t>(Ntype_op::Fflop)]      = "fflop";
-    a[static_cast<size_t>(Ntype_op::Sub)]        = "sub";
+    a[static_cast<size_t>(Ntype_op::Sum)] = "sum";
+    a[static_cast<size_t>(Ntype_op::Mult)] = "mult";
+    a[static_cast<size_t>(Ntype_op::Div)] = "div";
+    a[static_cast<size_t>(Ntype_op::And)] = "and";
+    a[static_cast<size_t>(Ntype_op::Or)] = "or";
+    a[static_cast<size_t>(Ntype_op::Xor)] = "xor";
+    a[static_cast<size_t>(Ntype_op::Ror)] = "ror";
+    a[static_cast<size_t>(Ntype_op::Rxor)] = "rxor";
+    a[static_cast<size_t>(Ntype_op::Popcount)] = "popcount";
+    a[static_cast<size_t>(Ntype_op::Not)] = "not";
+    a[static_cast<size_t>(Ntype_op::Get_mask)] = "get_mask";
+    a[static_cast<size_t>(Ntype_op::Set_mask)] = "set_mask";
+    a[static_cast<size_t>(Ntype_op::Sext)] = "sext";
+    a[static_cast<size_t>(Ntype_op::LT)] = "lt";
+    a[static_cast<size_t>(Ntype_op::GT)] = "gt";
+    a[static_cast<size_t>(Ntype_op::EQ)] = "eq";
+    a[static_cast<size_t>(Ntype_op::SHL)] = "shl";
+    a[static_cast<size_t>(Ntype_op::SRA)] = "sra";
+    a[static_cast<size_t>(Ntype_op::LUT)] = "lut";
+    a[static_cast<size_t>(Ntype_op::Mux)] = "mux";
+    a[static_cast<size_t>(Ntype_op::Hotmux)] = "hotmux";
+    a[static_cast<size_t>(Ntype_op::IO)] = "io";
+    a[static_cast<size_t>(Ntype_op::Memory)] = "memory";
+    a[static_cast<size_t>(Ntype_op::Flop)] = "flop";
+    a[static_cast<size_t>(Ntype_op::Latch)] = "latch";
+    a[static_cast<size_t>(Ntype_op::Fflop)] = "fflop";
+    a[static_cast<size_t>(Ntype_op::Sub)] = "sub";
     a[static_cast<size_t>(Ntype_op::Clock_cell)] = "clock_cell";
-    a[static_cast<size_t>(Ntype_op::Rem)]        = "rem";
-    a[static_cast<size_t>(Ntype_op::Concat)]     = "concat";
-    a[static_cast<size_t>(Ntype_op::AttrSet)]    = "attr_set";
+    a[static_cast<size_t>(Ntype_op::Rem)] = "rem";
+    a[static_cast<size_t>(Ntype_op::Concat)] = "concat";
+    a[static_cast<size_t>(Ntype_op::AttrSet)] = "attr_set";
     return a;
   }();
 
@@ -251,11 +251,9 @@ protected:
 
   // NOTE: order of operands to maximize code gen when "name" is known (typical case)
   inline static std::array<std::array<hhds::Port_id, static_cast<std::size_t>(Ntype_op::Last_invalid)>, 256> sink_name2pid;
-  inline static std::array<std::array<std::string, static_cast<std::size_t>(Ntype_op::Last_invalid)>, Memory_port_stride>
-                                                                                   sink_pid2name;
+  inline static std::array<std::array<std::string, static_cast<std::size_t>(Ntype_op::Last_invalid)>, Memory_port_stride> sink_pid2name;
   inline static std::array<bool, static_cast<std::size_t>(Ntype_op::Last_invalid)> ntype2single_input;
-  inline static std::array<absl::flat_hash_map<std::string, hhds::Port_id>, static_cast<std::size_t>(Ntype_op::Last_invalid)>
-      name2pid;
+  inline static std::array<absl::flat_hash_map<std::string, hhds::Port_id>, static_cast<std::size_t>(Ntype_op::Last_invalid)> name2pid;
 
   static constexpr std::string_view get_sink_name_slow(Ntype_op op, hhds::Port_id pid);
 
@@ -275,17 +273,15 @@ public:
   // renames bit positions (see Pin_tracker::add_concat and graph_util::ge_weight,
   // which charges a Concat zero gates).
   static inline constexpr bool is_pin_trackable(Ntype_op op) {
-    return op == Ntype_op::Set_mask || op == Ntype_op::Get_mask || op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::And
-           || op == Ntype_op::Or || op == Ntype_op::Sext || op == Ntype_op::Concat;
+    return op == Ntype_op::Set_mask || op == Ntype_op::Get_mask || op == Ntype_op::SHL || op == Ntype_op::SRA || op == Ntype_op::And || op == Ntype_op::Or
+           || op == Ntype_op::Sext || op == Ntype_op::Concat;
   }
 
   static inline constexpr bool is_unlimited_sink(Ntype_op op) {
-    return op == Ntype_op::IO || op == Ntype_op::LUT || op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Mux
-           || op == Ntype_op::Hotmux || op == Ntype_op::Concat;
+    return op == Ntype_op::IO || op == Ntype_op::LUT || op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Mux || op == Ntype_op::Hotmux
+           || op == Ntype_op::Concat;
   }
-  static inline constexpr bool is_unlimited_driver(Ntype_op op) {
-    return op == Ntype_op::Memory || op == Ntype_op::Sub || op == Ntype_op::IO;
-  }
+  static inline constexpr bool is_unlimited_driver(Ntype_op op) { return op == Ntype_op::Memory || op == Ntype_op::Sub || op == Ntype_op::IO; }
   // True when the CELL exposes more than one driver (output) pin, so callers
   // must address an output by <PID> instead of the single "Y" driver name.
   // (Memory/Sub/IO.) This is about the cell's output arity -- NOT about a sink
@@ -412,7 +408,7 @@ public:
     }
     // Slow path: first-char miss or a same-first-char sibling pin.
     const auto& names = name2pid[static_cast<std::size_t>(op)];
-    auto        it    = names.find(str);
+    auto it = names.find(str);
     if (it != names.end()) {
       return it->second;
     }
@@ -431,7 +427,7 @@ public:
     }
     if (pid >= Memory_port_stride) {
       auto pid_index = pid % Memory_port_stride;  // wrap names for multi inputs like the memory cell (port stride)
-      auto name      = sink_pid2name[pid_index][static_cast<std::size_t>(op)];
+      auto name = sink_pid2name[pid_index][static_cast<std::size_t>(op)];
       assert(name != "invalid");
 
       return absl::StrCat(pid, name);

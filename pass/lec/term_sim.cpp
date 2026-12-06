@@ -1,14 +1,14 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "term_sim.hpp"
 
-#include "bv_words.hpp"
-
 #include <algorithm>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <set>
 #include <tuple>
+
+#include "bv_words.hpp"
 
 namespace livehd::lec {
 
@@ -28,17 +28,17 @@ inline bool slt(const u64* a, const u64* b, uint32_t w) {
 // dst bits [doff, doff+n) |= src bits [soff, soff+n); the dst range is zero.
 void or_bits(u64* dst, uint32_t doff, const u64* src, uint32_t soff, uint32_t n) {
   while (n > 0) {
-    const uint32_t sb   = soff & 63;
-    const uint32_t db   = doff & 63;
+    const uint32_t sb = soff & 63;
+    const uint32_t db = doff & 63;
     const uint32_t take = std::min({n, 64 - sb, 64 - db});
-    u64            v    = src[soff >> 6] >> sb;
+    u64 v = src[soff >> 6] >> sb;
     if (take < 64) {
       v &= (u64{1} << take) - 1;
     }
     dst[doff >> 6] |= v << db;
-    soff           += take;
-    doff           += take;
-    n              -= take;
+    soff += take;
+    doff += take;
+    n -= take;
   }
 }
 // Shift amount: min(value(b), w).
@@ -101,8 +101,8 @@ void ashr(u64* d, const u64* a, uint32_t s, uint32_t w) {
 }
 u64 splitmix(u64 x) {
   x += 0x9e3779b97f4a7c15ULL;
-  x  = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
-  x  = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
   return x ^ (x >> 31);
 }
 void parse_hex(const std::string& s, u64* d, uint32_t nw) {
@@ -110,7 +110,7 @@ void parse_hex(const std::string& s, u64* d, uint32_t nw) {
   uint32_t bit = 0;
   for (size_t i = s.size(); i-- > 0;) {
     const char c = s[i];
-    u64        v = 0;
+    u64 v = 0;
     if (c >= '0' && c <= '9') {
       v = static_cast<u64>(c - '0');
     } else if (c >= 'a' && c <= 'f') {
@@ -126,11 +126,11 @@ void parse_hex(const std::string& s, u64* d, uint32_t nw) {
 }
 std::string to_hex(const u64* a, uint32_t w) {
   static constexpr char digits[] = "0123456789abcdef";
-  const uint32_t        n        = (w + 3) / 4;
-  std::string           s(n, '0');
+  const uint32_t n = (w + 3) / 4;
+  std::string s(n, '0');
   for (uint32_t k = 0; k < n; ++k) {
     const uint32_t bit = 4 * k;
-    u64            v   = a[bit >> 6] >> (bit & 63);
+    u64 v = a[bit >> 6] >> (bit & 63);
     if ((bit & 63) > 60 && (bit >> 6) + 1 < nwords(w)) {
       v |= a[(bit >> 6) + 1] << (64 - (bit & 63));
     }
@@ -147,8 +147,8 @@ int Term_sim::leaf_index(const cvc5::Term& t) const {
 }
 
 uint64_t* Term_sim::leaf_words(size_t leaf) { return &words_[nodes_[leaves_[leaf].node].off]; }
-uint32_t  Term_sim::leaf_nwords(size_t leaf) const { return nodes_[leaves_[leaf].node].nw; }
-void      Term_sim::set_array_seed(size_t leaf, uint64_t seed) { leaf_seed_[leaf] = seed; }
+uint32_t Term_sim::leaf_nwords(size_t leaf) const { return nodes_[leaves_[leaf].node].nw; }
+void Term_sim::set_array_seed(size_t leaf, uint64_t seed) { leaf_seed_[leaf] = seed; }
 
 void Term_sim::set_leaf_value(size_t leaf, const cvc5::Term& value) {
   const auto& n = nodes_[leaves_[leaf].node];
@@ -162,8 +162,7 @@ void Term_sim::set_leaf_value(size_t leaf, const cvc5::Term& value) {
 bool Term_sim::build(const std::vector<cvc5::Term>& assertions, const std::vector<cvc5::Term>& roots, std::string& why) {
   std::vector<cvc5::Term> constraints;
   for (const auto& a : assertions) {
-    if (a.getKind() == cvc5::Kind::EQUAL && a.getNumChildren() == 2 && a[0].getKind() == cvc5::Kind::CONSTANT
-        && !defs_.contains(a[0].getId())) {
+    if (a.getKind() == cvc5::Kind::EQUAL && a.getNumChildren() == 2 && a[0].getKind() == cvc5::Kind::CONSTANT && !defs_.contains(a[0].getId())) {
       defs_.emplace(a[0].getId(), a[1]);
       continue;
     }
@@ -201,7 +200,7 @@ bool Term_sim::add_node(const cvc5::Term& root, std::string& why) {
   // defined symbol's single operand is its definition.
   struct Frame {
     cvc5::Term t;
-    bool       expanded;
+    bool expanded;
   };
   std::vector<Frame> stk{
       {root, false}
@@ -247,19 +246,19 @@ bool Term_sim::add_node(const cvc5::Term& root, std::string& why) {
     }
     const cvc5::Term t = fr.t;
     stk.pop_back();
-    const auto ops  = operands(t);
+    const auto ops = operands(t);
     const auto sort = t.getSort();
-    Node       n;
+    Node n;
     if (sort.isBoolean()) {
-      n.sort  = kBool;
+      n.sort = kBool;
       n.width = 1;
     } else if (sort.isBitVector()) {
-      n.sort  = kBv;
+      n.sort = kBv;
       n.width = sort.getBitVectorSize();
     } else if (sort.isArray() && sort.getArrayIndexSort().isBitVector() && sort.getArrayElementSort().isBitVector()) {
-      n.sort      = kArray;
-      n.width     = sort.getArrayElementSort().getBitVectorSize();
-      n.p0        = sort.getArrayIndexSort().getBitVectorSize();
+      n.sort = kArray;
+      n.width = sort.getArrayElementSort().getBitVectorSize();
+      n.p0 = sort.getArrayIndexSort().getBitVectorSize();
       has_arrays_ = true;
     } else {
       why = "unsupported sort " + sort.toString();
@@ -276,7 +275,7 @@ bool Term_sim::add_node(const cvc5::Term& root, std::string& why) {
       kids_.push_back(it->second);
     }
     auto child_sort = [&](uint32_t i) { return nodes_[kids_[n.c0 + i]].sort; };
-    auto all_sort   = [&](uint8_t s) {
+    auto all_sort = [&](uint8_t s) {
       for (uint32_t i = 0; i < n.nc; ++i) {
         if (child_sort(i) != s) {
           return false;
@@ -284,53 +283,53 @@ bool Term_sim::add_node(const cvc5::Term& root, std::string& why) {
       }
       return true;
     };
-    using K      = cvc5::Kind;
+    using K = cvc5::Kind;
     const K kind = t.getKind();
-    bool    ok   = true;
+    bool ok = true;
     switch (kind) {
       case K::CONSTANT:
         if (ops.empty()) {
-          n.op   = Op::Leaf;
+          n.op = Op::Leaf;
           n.leaf = static_cast<int32_t>(leaves_.size());
         } else {
           n.op = Op::Alias;
-          ok   = nodes_[kids_[n.c0]].sort == n.sort && nodes_[kids_[n.c0]].width == n.width;
+          ok = nodes_[kids_[n.c0]].sort == n.sort && nodes_[kids_[n.c0]].width == n.width;
         }
         break;
-      case K::CONST_BOOLEAN:
+      case K::CONST_BOOLEAN  :
       case K::CONST_BITVECTOR: n.op = Op::Const; break;
       case K::CONST_ARRAY    : n.op = Op::ConstArray; break;
       case K::NOT:
         n.op = Op::Not;
-        ok   = n.nc == 1 && all_sort(kBool);
+        ok = n.nc == 1 && all_sort(kBool);
         break;
       case K::AND:
         n.op = Op::And;
-        ok   = all_sort(kBool);
+        ok = all_sort(kBool);
         break;
       case K::OR:
         n.op = Op::Or;
-        ok   = all_sort(kBool);
+        ok = all_sort(kBool);
         break;
       case K::XOR:
         n.op = Op::Xor;
-        ok   = all_sort(kBool);
+        ok = all_sort(kBool);
         break;
       case K::IMPLIES:
         n.op = Op::Implies;
-        ok   = n.nc == 2 && all_sort(kBool);
+        ok = n.nc == 2 && all_sort(kBool);
         break;
       case K::EQUAL:
         n.op = Op::Eq;
-        ok   = n.nc >= 2 && (all_sort(kBool) || all_sort(kBv));
+        ok = n.nc >= 2 && (all_sort(kBool) || all_sort(kBv));
         break;
       case K::DISTINCT:
         n.op = Op::Distinct;
-        ok   = n.nc >= 2 && (all_sort(kBool) || all_sort(kBv));
+        ok = n.nc >= 2 && (all_sort(kBool) || all_sort(kBv));
         break;
       case K::ITE:
         n.op = Op::Ite;
-        ok   = n.nc == 3 && child_sort(0) == kBool;
+        ok = n.nc == 3 && child_sort(0) == kBool;
         break;
       case K::BITVECTOR_NOT   : n.op = Op::BvNot; break;
       case K::BITVECTOR_AND   : n.op = Op::BvAnd; break;
@@ -392,11 +391,11 @@ bool Term_sim::add_node(const cvc5::Term& root, std::string& why) {
         break;
       case K::SELECT:
         n.op = Op::Select;
-        ok   = n.nc == 2 && child_sort(0) == kArray && child_sort(1) == kBv;
+        ok = n.nc == 2 && child_sort(0) == kArray && child_sort(1) == kBv;
         break;
       case K::STORE:
         n.op = Op::Store;
-        ok   = n.nc == 3 && child_sort(0) == kArray && child_sort(1) == kBv && child_sort(2) == kBv;
+        ok = n.nc == 3 && child_sort(0) == kArray && child_sort(1) == kBv && child_sort(2) == kBv;
         break;
       default: why = "unsupported term kind " + std::to_string(kind); return false;
     }
@@ -413,7 +412,7 @@ bool Term_sim::add_node(const cvc5::Term& root, std::string& why) {
     if (n.sort == kArray) {
       n.off = arr_slots_++;
     } else {
-      n.nw  = nwords(n.width);
+      n.nw = nwords(n.width);
       n.off = static_cast<uint32_t>(words_.size());
       words_.resize(words_.size() + n.nw, 0);
       if (n.op == Op::Const) {
@@ -427,10 +426,10 @@ bool Term_sim::add_node(const cvc5::Term& root, std::string& why) {
     const auto id = static_cast<uint32_t>(nodes_.size());
     if (n.op == Op::Leaf) {
       Leaf l;
-      l.term     = t;
-      l.node     = id;
-      l.width    = n.width;
-      l.is_bool  = n.sort == kBool;
+      l.term = t;
+      l.node = id;
+      l.width = n.width;
+      l.is_bool = n.sort == kBool;
       l.is_array = n.sort == kArray;
       if (l.is_array) {
         l.index_width = n.p0;
@@ -448,7 +447,7 @@ bool Term_sim::add_node(const cvc5::Term& root, std::string& why) {
 void Term_sim::select(const Node& n, uint32_t arr, const uint64_t* idx, uint64_t* out) {
   const uint32_t inw = nwords(n.p0);  // the array's index width rides p0 of the array node; see eval_node
   const uint32_t enw = nwords(n.width);
-  uint32_t       r   = arr;
+  uint32_t r = arr;
   while (true) {
     const Arr& a = arrs_[r];
     if (a.kind == 2) {
@@ -480,10 +479,10 @@ void Term_sim::select(const Node& n, uint32_t arr, const uint64_t* idx, uint64_t
 }
 
 void Term_sim::eval_node(uint32_t id) {
-  const Node& n   = nodes_[id];
-  const auto  kid = [&](uint32_t i) -> const Node& { return nodes_[kids_[n.c0 + i]]; };
-  const auto  val = [&](uint32_t i) -> const u64* { return &words_[nodes_[kids_[n.c0 + i]].off]; };
-  u64*        d   = n.sort == kArray ? nullptr : &words_[n.off];
+  const Node& n = nodes_[id];
+  const auto kid = [&](uint32_t i) -> const Node& { return nodes_[kids_[n.c0 + i]]; };
+  const auto val = [&](uint32_t i) -> const u64* { return &words_[nodes_[kids_[n.c0 + i]].off]; };
+  u64* d = n.sort == kArray ? nullptr : &words_[n.off];
   switch (n.op) {
     case Op::Leaf:
       if (n.sort == kArray) {
@@ -542,7 +541,7 @@ void Term_sim::eval_node(uint32_t id) {
     case Op::Implies: d[0] = (val(0)[0] == 0 || val(1)[0] != 0) ? 1 : 0; return;
     case Op::Eq     : {
       const uint32_t nw = kid(0).nw;
-      bool           r  = true;
+      bool r = true;
       for (uint32_t i = 1; i < n.nc && r; ++i) {
         r = equal(val(0), val(i), nw);
       }
@@ -551,7 +550,7 @@ void Term_sim::eval_node(uint32_t id) {
     }
     case Op::Distinct: {
       const uint32_t nw = kid(0).nw;
-      d[0]              = all_distinct(n.nc, [&](size_t i, size_t j) { return equal(val(i), val(j), nw); });
+      d[0] = all_distinct(n.nc, [&](size_t i, size_t j) { return equal(val(i), val(j), nw); });
       return;
     }
     case Op::BvNot:
@@ -561,7 +560,7 @@ void Term_sim::eval_node(uint32_t id) {
       clear_top(d, n.width);
       return;
     case Op::BvAnd:
-    case Op::BvOr:
+    case Op::BvOr :
     case Op::BvXor: {
       copy(d, val(0), n.nw);
       for (uint32_t k = 1; k < n.nc; ++k) {
@@ -573,7 +572,7 @@ void Term_sim::eval_node(uint32_t id) {
       return;
     }
     case Op::BvNand:
-    case Op::BvNor:
+    case Op::BvNor :
     case Op::BvXnor: {
       const u64* a = val(0);
       const u64* b = val(1);
@@ -640,12 +639,12 @@ void Term_sim::eval_node(uint32_t id) {
     case Op::BvSdiv:
     case Op::BvSrem:
     case Op::BvSmod: {
-      const uint32_t   w  = n.width;
-      const uint32_t   nw = n.nw;
-      const u64*       s  = val(0);
-      const u64*       t  = val(1);
-      const bool       ns = get_bit(s, w - 1);
-      const bool       nt = get_bit(t, w - 1);
+      const uint32_t w = n.width;
+      const uint32_t nw = n.nw;
+      const u64* s = val(0);
+      const u64* t = val(1);
+      const bool ns = get_bit(s, w - 1);
+      const bool nt = get_bit(t, w - 1);
       std::vector<u64> as(nw), at(nw), r(nw);
       if (ns) {
         neg(as.data(), s, nw);
@@ -692,7 +691,7 @@ void Term_sim::eval_node(uint32_t id) {
       clear_top(d, w);
       return;
     }
-    case Op::BvShl:
+    case Op::BvShl :
     case Op::BvLshr:
     case Op::BvAshr: {
       const uint32_t s = shift_amount(val(1), n.width);
@@ -728,8 +727,8 @@ void Term_sim::eval_node(uint32_t id) {
     case Op::BvSltbv : d[0] = slt(val(0), val(1), kid(0).width) ? 1 : 0; return;
     case Op::BvRedor : d[0] = is_zero(val(0), kid(0).nw) ? 0 : 1; return;
     case Op::BvRedand: {
-      const Node& a  = kid(0);
-      bool        on = true;
+      const Node& a = kid(0);
+      bool on = true;
       for (uint32_t i = 0; i + 1 < a.nw && on; ++i) {
         on = val(0)[i] == ~u64{0};
       }
@@ -751,7 +750,7 @@ void Term_sim::eval_node(uint32_t id) {
         u64 r = 0;
         for (uint32_t k = 0; k < n.nc; ++k) {
           const Node& c = kid(k);
-          r             = c.width >= 64 ? val(k)[0] : (r << c.width) | val(k)[0];
+          r = c.width >= 64 ? val(k)[0] : (r << c.width) | val(k)[0];
         }
         d[0] = r & top_mask(n.width);
         return;
@@ -790,7 +789,7 @@ void Term_sim::eval_node(uint32_t id) {
     case Op::Rotl:
     case Op::Rotr: {
       const uint32_t w = n.width;
-      uint32_t       r = n.p0 % w;
+      uint32_t r = n.p0 % w;
       if (n.op == Op::Rotr) {
         r = (w - r) % w;
       }
@@ -801,8 +800,8 @@ void Term_sim::eval_node(uint32_t id) {
     }
     case Op::Select: {
       const Node& a = kid(0);
-      Node        sel{};
-      sel.p0    = a.p0;
+      Node sel{};
+      sel.p0 = a.p0;
       sel.width = n.width;
       select(sel, arr_ref_[a.off], val(1), d);
       return;
@@ -847,8 +846,7 @@ cvc5::Term Term_sim::const_of(uint32_t id) const {
 
 cvc5::Term Term_sim::leaf_value(size_t leaf) const { return const_of(leaves_[leaf].node); }
 
-cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from,
-                          const std::vector<cvc5::Term>& to) {
+cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from, const std::vector<cvc5::Term>& to) {
   absl::flat_hash_map<uint64_t, cvc5::Term> done;
   done.reserve(from.size() * 2 + 64);
   for (size_t i = 0; i < from.size() && i < to.size(); ++i) {
@@ -882,9 +880,9 @@ cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const s
     kids.clear();
     bool changed = false;
     for (size_t k = 0; k < n; ++k) {
-      const auto  c = t[k];
+      const auto c = t[k];
       const auto& r = done.at(c.getId());
-      changed       = changed || r.getId() != c.getId();
+      changed = changed || r.getId() != c.getId();
       kids.push_back(r);
     }
     if (!changed) {
@@ -924,10 +922,8 @@ Term_sim::Substitution Term_sim::substitution() const {
     }
   }
   for (const auto& r : reads_) {
-    const auto& l   = leaves_[r.leaf];
-    auto        bvc = [&](const std::vector<u64>& v, uint32_t w) {
-      return w <= 64 ? tm_.mkBitVector(w, v[0]) : tm_.mkBitVector(w, to_hex(v.data(), w), 16);
-    };
+    const auto& l = leaves_[r.leaf];
+    auto bvc = [&](const std::vector<u64>& v, uint32_t w) { return w <= 64 ? tm_.mkBitVector(w, v[0]) : tm_.mkBitVector(w, to_hex(v.data(), w), 16); };
     s.read_from.push_back(tm_.mkTerm(cvc5::Kind::SELECT, {l.term, bvc(r.idx, l.index_width)}));
     s.read_to.push_back(bvc(r.val, l.width));
   }
@@ -952,12 +948,9 @@ std::vector<cvc5::Term> Term_sim::pins(bool with_reads) const {
     }
   }
   for (const auto& r : with_reads ? reads_ : std::vector<Read>{}) {
-    const auto& l   = leaves_[r.leaf];
-    auto        bvc = [&](const std::vector<u64>& v, uint32_t w) {
-      return w <= 64 ? tm_.mkBitVector(w, v[0]) : tm_.mkBitVector(w, to_hex(v.data(), w), 16);
-    };
-    out.push_back(
-        tm_.mkTerm(cvc5::Kind::EQUAL, {tm_.mkTerm(cvc5::Kind::SELECT, {l.term, bvc(r.idx, l.index_width)}), bvc(r.val, l.width)}));
+    const auto& l = leaves_[r.leaf];
+    auto bvc = [&](const std::vector<u64>& v, uint32_t w) { return w <= 64 ? tm_.mkBitVector(w, v[0]) : tm_.mkBitVector(w, to_hex(v.data(), w), 16); };
+    out.push_back(tm_.mkTerm(cvc5::Kind::EQUAL, {tm_.mkTerm(cvc5::Kind::SELECT, {l.term, bvc(r.idx, l.index_width)}), bvc(r.val, l.width)}));
   }
   return out;
 }
@@ -968,7 +961,7 @@ std::vector<Term_sim::Field> Term_sim::fields(const std::vector<int>& leaf_port,
   std::vector<uint8_t> konst(nodes_.size(), 0);
   for (uint32_t id = 0; id < nodes_.size(); ++id) {
     const Node& n = nodes_[id];
-    uint8_t     k = n.op == Op::Const ? 1 : 0;
+    uint8_t k = n.op == Op::Const ? 1 : 0;
     if (n.op != Op::Leaf && n.op != Op::Const && n.sort == kBv && n.nc > 0) {
       k = 1;
       for (uint32_t i = 0; i < n.nc && k != 0; ++i) {
@@ -982,11 +975,11 @@ std::vector<Term_sim::Field> Term_sim::fields(const std::vector<int>& leaf_port,
   // because a mux may route either of two fields (a dual-issue unit steering
   // the low or the high instruction slot into one decoder). Memoized; an
   // in-progress entry reads as empty, which also ends a combinational cycle.
-  using Cands                                    = std::vector<int64_t>;
-  constexpr size_t                     kMaxCands = 4;
-  constexpr int                        kMaxDepth = 512;
+  using Cands = std::vector<int64_t>;
+  constexpr size_t kMaxCands = 4;
+  constexpr int kMaxDepth = 512;
   absl::flat_hash_map<uint64_t, Cands> memo;
-  auto                                 pack = [](int64_t port, uint64_t bit) { return (port << 32) | static_cast<int64_t>(bit); };
+  auto pack = [](int64_t port, uint64_t bit) { return (port << 32) | static_cast<int64_t>(bit); };
   std::function<Cands(uint32_t, uint32_t, int)> prov = [&](uint32_t id, uint32_t bit, int depth) -> Cands {
     const uint64_t key = (static_cast<uint64_t>(id) << 24) | (bit & 0xFFFFFF);
     if (auto it = memo.find(key); it != memo.end()) {
@@ -996,9 +989,9 @@ std::vector<Term_sim::Field> Term_sim::fields(const std::vector<int>& leaf_port,
       return {};
     }
     memo.emplace(key, Cands{});
-    const Node& n   = nodes_[id];
-    const auto  kid = [&](uint32_t i) { return kids_[n.c0 + i]; };
-    Cands       r;
+    const Node& n = nodes_[id];
+    const auto kid = [&](uint32_t i) { return kids_[n.c0 + i]; };
+    Cands r;
     switch (n.op) {
       case Op::Leaf:
         if (n.sort == kBv && static_cast<size_t>(n.leaf) < leaf_port.size() && leaf_port[static_cast<size_t>(n.leaf)] >= 0) {
@@ -1037,7 +1030,7 @@ std::vector<Term_sim::Field> Term_sim::fields(const std::vector<int>& leaf_port,
         }
         break;
       }
-      case Op::BvShl:
+      case Op::BvShl :
       case Op::BvLshr:
       case Op::BvAshr: {
         const Node& amt = nodes_[kid(1)];
@@ -1058,7 +1051,7 @@ std::vector<Term_sim::Field> Term_sim::fields(const std::vector<int>& leaf_port,
       }
       case Op::BvAnd:
       case Op::BvOr : {
-        int  data = -1;
+        int data = -1;
         bool keep = true;
         for (uint32_t k = 0; k < n.nc && keep; ++k) {
           const Node& c = nodes_[kid(k)];
@@ -1087,13 +1080,13 @@ std::vector<Term_sim::Field> Term_sim::fields(const std::vector<int>& leaf_port,
     if ((n.op != Op::Eq && n.op != Op::Distinct && n.op != Op::BvComp) || n.nc != 2) {
       continue;
     }
-    const Node& a  = nodes_[kids_[n.c0]];
-    const bool  ka = konst[kids_[n.c0]] != 0;
-    const bool  kb = konst[kids_[n.c0 + 1]] != 0;
+    const Node& a = nodes_[kids_[n.c0]];
+    const bool ka = konst[kids_[n.c0]] != 0;
+    const bool kb = konst[kids_[n.c0 + 1]] != 0;
     if (a.sort != kBv || ka == kb) {
       continue;
     }
-    const Node&    c = ka ? a : nodes_[kids_[n.c0 + 1]];
+    const Node& c = ka ? a : nodes_[kids_[n.c0 + 1]];
     const uint32_t x = ka ? kids_[n.c0 + 1] : kids_[n.c0];
     if (c.width > 64) {
       continue;
@@ -1128,14 +1121,14 @@ std::vector<Term_sim::Field> Term_sim::fields(const std::vector<int>& leaf_port,
 }
 
 Term_sim::Reduced Term_sim::reduce(const std::vector<bool>& symbolic_leaf, const std::vector<size_t>& root_ids) {
-  Reduced              out;
-  const size_t         N = nodes_.size();
+  Reduced out;
+  const size_t N = nodes_.size();
   std::vector<uint8_t> sym(N, 0);
-  const auto           kid  = [&](uint32_t id, uint32_t i) { return kids_[nodes_[id].c0 + i]; };
-  const auto           bval = [&](uint32_t id) { return words_[nodes_[id].off] != 0; };
+  const auto kid = [&](uint32_t id, uint32_t i) { return kids_[nodes_[id].c0 + i]; };
+  const auto bval = [&](uint32_t id) { return words_[nodes_[id].off] != 0; };
   for (uint32_t id = 0; id < N; ++id) {
     const Node& n = nodes_[id];
-    uint8_t     s = 0;
+    uint8_t s = 0;
     switch (n.op) {
       case Op::Leaf      : s = symbolic_leaf[static_cast<size_t>(n.leaf)] ? 1 : 0; break;
       case Op::Const     :
@@ -1144,8 +1137,8 @@ Term_sim::Reduced Term_sim::reduce(const std::vector<bool>& symbolic_leaf, const
       case Op::And       :
       case Op::Or        : {
         const bool absorb = n.op == Op::Or;  // a concrete child with this value decides the node
-        bool       any    = false;
-        bool       fixed  = false;
+        bool any = false;
+        bool fixed = false;
         for (uint32_t i = 0; i < n.nc; ++i) {
           const auto c = kid(id, i);
           if (sym[c]) {
@@ -1191,10 +1184,10 @@ Term_sim::Reduced Term_sim::reduce(const std::vector<bool>& symbolic_leaf, const
       v.push_back(c);
     }
   };
-  std::vector<uint32_t>                  ops;
+  std::vector<uint32_t> ops;
   std::vector<std::pair<uint32_t, bool>> stk;
-  std::vector<uint32_t>                  pinned_arrays;  // concrete free memories a symbolic read reaches
-  auto                                   build_term = [&](uint32_t root) {
+  std::vector<uint32_t> pinned_arrays;  // concrete free memories a symbolic read reaches
+  auto build_term = [&](uint32_t root) {
     stk.clear();
     stk.emplace_back(root, false);
     while (!stk.empty()) {
@@ -1215,7 +1208,7 @@ Term_sim::Reduced Term_sim::reduce(const std::vector<bool>& symbolic_leaf, const
       }
       stk.pop_back();
       const Node& n = nodes_[id];
-      cvc5::Term  t;
+      cvc5::Term t;
       if (!sym[id] && n.sort != kArray) {
         t = const_of(id);
       } else if (n.op == Op::Leaf || n.op == Op::ConstArray) {
@@ -1237,7 +1230,7 @@ Term_sim::Reduced Term_sim::reduce(const std::vector<bool>& symbolic_leaf, const
             kids.push_back(built_[c]);
           }
           const auto& o = orig_[id];
-          t             = o.hasOp() ? tm_.mkTerm(o.getOp(), kids) : tm_.mkTerm(o.getKind(), kids);
+          t = o.hasOp() ? tm_.mkTerm(o.getOp(), kids) : tm_.mkTerm(o.getKind(), kids);
         }
         ++out.terms;
       }
@@ -1247,7 +1240,7 @@ Term_sim::Reduced Term_sim::reduce(const std::vector<bool>& symbolic_leaf, const
           pinned_arrays.push_back(static_cast<uint32_t>(n.leaf));
         }
       }
-      built_[id]     = t;
+      built_[id] = t;
       built_gen_[id] = gen_;
     }
     return built_[root];
@@ -1277,13 +1270,9 @@ Term_sim::Reduced Term_sim::reduce(const std::vector<bool>& symbolic_leaf, const
       if (!std::binary_search(pinned_arrays.begin(), pinned_arrays.end(), r.leaf)) {
         continue;
       }
-      const auto& l   = leaves_[r.leaf];
-      auto        bvc = [&](const std::vector<u64>& v, uint32_t w) {
-        return w <= 64 ? tm_.mkBitVector(w, v[0]) : tm_.mkBitVector(w, to_hex(v.data(), w), 16);
-      };
-      out.assertions.push_back(
-          tm_.mkTerm(cvc5::Kind::EQUAL,
-                     {tm_.mkTerm(cvc5::Kind::SELECT, {l.term, bvc(r.idx, l.index_width)}), bvc(r.val, l.width)}));
+      const auto& l = leaves_[r.leaf];
+      auto bvc = [&](const std::vector<u64>& v, uint32_t w) { return w <= 64 ? tm_.mkBitVector(w, v[0]) : tm_.mkBitVector(w, to_hex(v.data(), w), 16); };
+      out.assertions.push_back(tm_.mkTerm(cvc5::Kind::EQUAL, {tm_.mkTerm(cvc5::Kind::SELECT, {l.term, bvc(r.idx, l.index_width)}), bvc(r.val, l.width)}));
     }
   }
   return out;

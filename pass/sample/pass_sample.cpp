@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "pass_sample.hpp"
 
@@ -73,7 +73,7 @@ void Pass_sample::do_wirecount(hhds::Graph* g, int indent) {
     return;
   }
 
-  int i_num  = 0;
+  int i_num = 0;
   int i_bits = 0;
   for (const auto& d : gio->get_input_pin_decls()) {
     ++i_num;
@@ -85,7 +85,7 @@ void Pass_sample::do_wirecount(hhds::Graph* g, int indent) {
     }
   }
 
-  int o_num  = 0;
+  int o_num = 0;
   int o_bits = 0;
   for (const auto& d : gio->get_output_pin_decls()) {
     ++o_num;
@@ -97,10 +97,10 @@ void Pass_sample::do_wirecount(hhds::Graph* g, int indent) {
     }
   }
 
-  int n_wire      = 0;
+  int n_wire = 0;
   int n_wire_bits = 0;
-  int n_nodes     = 0;
-  int n_subs      = 0;
+  int n_nodes = 0;
+  int n_subs = 0;
   for (auto node : g->body().nodes()) {
     ++n_nodes;
     if (type_op_of(node) == Ntype_op::Sub) {
@@ -121,17 +121,8 @@ void Pass_sample::do_wirecount(hhds::Graph* g, int indent) {
     space.append("  ");
   }
 
-  std::print("{}module {} : inputs {} bits {} : outputs {} bits {} : nodes {} : submodules {} : wire {} bits {}\n",
-             space,
-             std::string{gio->get_name()},
-             i_num,
-             i_bits,
-             o_num,
-             o_bits,
-             n_nodes,
-             n_subs,
-             n_wire,
-             n_wire_bits);
+  std::print("{}module {} : inputs {} bits {} : outputs {} bits {} : nodes {} : submodules {} : wire {} bits {}\n", space, std::string{gio->get_name()}, i_num,
+             i_bits, o_num, o_bits, n_nodes, n_subs, n_wire, n_wire_bits);
 
   // Walk immediate sub-instances. Recurse only into bodies that exist; sub
   // declarations with no body (black-box) get a single-line summary.
@@ -232,9 +223,9 @@ void Pass_sample::create_sample_graph(hhds::Graph* g) {
 
   auto graph_inp_a = lg->get_input_pin("g_inp_a");
   auto graph_inp_b = lg->get_input_pin("g_inp_b");
-  auto graph_out   = lg->get_output_pin("g_out");
+  auto graph_out = lg->get_output_pin("g_out");
 
-  auto shr_node    = create_typed_node(*lg, Ntype_op::SRA);
+  auto shr_node = create_typed_node(*lg, Ntype_op::SRA);
   auto shr_out_drv = shr_node.create_driver_pin(0);
   set_bits(shr_out_drv, 8);
   set_pin_name(shr_out_drv, "shr_out");

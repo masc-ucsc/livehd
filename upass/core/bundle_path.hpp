@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
 #include <cstdint>
@@ -33,8 +33,8 @@ using Seg = int32_t;
 
 [[nodiscard]] inline bool is_named(Seg s) noexcept { return s > 0; }
 [[nodiscard]] inline bool is_unnamed(Seg s) noexcept { return s < 0; }
-[[nodiscard]] inline int  unnamed_pos(Seg s) noexcept { return -s - 1; }     // s<0 -> position
-[[nodiscard]] inline Seg  make_unnamed(int pos) noexcept { return -(pos + 1); }  // position -> s<0
+[[nodiscard]] inline int unnamed_pos(Seg s) noexcept { return -s - 1; }         // s<0 -> position
+[[nodiscard]] inline Seg make_unnamed(int pos) noexcept { return -(pos + 1); }  // position -> s<0
 
 // True when the segment substring is an unnamed decimal index ("0", "1", …).
 [[nodiscard]] inline bool is_decimal_segment(std::string_view seg) noexcept {
@@ -69,7 +69,7 @@ inline absl::flat_hash_map<int32_t, std::vector<Seg>>& seg_cache() {
   if (const auto it = cache.find(name_id); it != cache.end()) {
     return it->second;
   }
-  const auto&      pool = Lnast::active_name_pool();
+  const auto& pool = Lnast::active_name_pool();
   std::string_view full = pool->resolve(name_id);
   std::vector<Seg> segs;
   std::string_view rest = full;

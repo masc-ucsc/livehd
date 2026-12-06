@@ -81,11 +81,11 @@ void Color_acyclic::gather_roots(hhds::Graph* g) {
     if (!is_partitionable(n)) {
       continue;
     }
-    bool            root   = false;
+    bool root = false;
     // Classify fan-out as 0 / 1 / >1 with an early-break cap (never size() a
     // lazy view); capture the lone sink for the exactly-one case. A driver's
     // fanout stays a SET, so the sinks come from each driver pin.
-    size_t          fanout = 0;
+    size_t fanout = 0;
     hhds::Pin_class one_sink;
     for (const auto& dpin : n.out_sorted_pins()) {
       for (const auto& e : dpin.out_edges()) {
@@ -136,7 +136,7 @@ void Color_acyclic::grow_partitions(hhds::Graph* g) {
           if (!is_partitionable(pot_pred)) {
             continue;  // skip const / IO
           }
-          bool is_not_root    = !roots.contains(pot_pred);
+          bool is_not_root = !roots.contains(pot_pred);
           bool is_not_labeled = !node2id.contains(pot_pred);
           if (is_not_root && is_not_labeled) {
             node2id[pot_pred] = curr_id;
@@ -153,11 +153,11 @@ void Color_acyclic::grow_partitions(hhds::Graph* g) {
 void Color_acyclic::gather_inou(hhds::Graph* g) {
   (void)g;
   for (auto& it : id2nodes) {
-    auto    curr_id = it.first;
+    auto curr_id = it.first;
     NodeSet common_out;
     NodeSet common_inc;
-    IntSet  common_outparts;
-    IntSet  common_incparts;
+    IntSet common_outparts;
+    IntSet common_incparts;
 
     for (const auto& n : it.second) {
       if (!is_partitionable(n)) {
@@ -241,18 +241,18 @@ void Color_acyclic::merge_partitions_same_parents() {
     return;
   }
 
-  auto pivot      = pwi.begin();
+  auto pivot = pwi.begin();
   bool keep_going = true;
   while (keep_going) {
-    keep_going      = false;
+    keep_going = false;
     bool merge_flag = false;
-    int  merge_into = -1;
-    int  merge_from = -1;
+    int merge_into = -1;
+    int merge_from = -1;
 
     for (auto i = pwi.begin(); i != pwi.end(); ++i) {
       if ((i != pivot) && node_set_cmp(id2inc[*i], id2inc[*pivot])) {
         auto pivot_part_size = id2nodes[*pivot].size();
-        auto i_part_size     = id2nodes[*i].size();
+        auto i_part_size = id2nodes[*i].size();
         if (!id2inc[*i].empty() || !id2inc[*pivot].empty()) {
           if (pivot_part_size <= static_cast<size_t>(cutoff) || i_part_size <= static_cast<size_t>(cutoff)) {
             merge_flag = true;
@@ -290,13 +290,13 @@ void Color_acyclic::merge_partitions_one_parent() {
     return;
   }
 
-  auto pivot      = pwi.begin();
+  auto pivot = pwi.begin();
   bool keep_going = true;
   while (keep_going) {
-    keep_going      = false;
+    keep_going = false;
     bool merge_flag = false;
-    int  merge_into = -1;
-    int  merge_from = -1;
+    int merge_into = -1;
+    int merge_from = -1;
 
     if (id2incparts[*pivot].size() == 1) {
       merge_flag = true;
@@ -321,7 +321,7 @@ void Color_acyclic::merge_partitions_one_parent() {
           vec->erase(rm);
         }
       }
-      pivot      = pwi.begin();
+      pivot = pwi.begin();
       keep_going = true;
     } else if ((pivot + 1) != pwi.end()) {
       ++pivot;

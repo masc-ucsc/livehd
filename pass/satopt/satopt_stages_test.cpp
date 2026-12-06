@@ -78,8 +78,8 @@ std::shared_ptr<hhds::Graph> never_select(hhds::GraphLibrary& lib, std::string_v
 // A disabled stage makes no rewrite; stages with nothing to inspect say so.
 TEST(SatoptStages, DisabledStagesDoNothingAndInapplicableOnesSayWhy) {
   hhds::GraphLibrary lib;
-  auto               g = never_select(lib, "stages_none");
-  const auto         before = g->body_epoch();
+  auto g = never_select(lib, "stages_none");
+  const auto before = g->body_epoch();
   livehd::satopt::Options opts;
   opts.stages = {};
   auto report = livehd::satopt::run({g}, opts);
@@ -89,7 +89,7 @@ TEST(SatoptStages, DisabledStagesDoNothingAndInapplicableOnesSayWhy) {
     EXPECT_EQ(report.at(s).state, Stage_state::disabled) << livehd::satopt::stage_name(s);
   }
   opts.stages = {Stage::constants, Stage::memory};
-  report      = livehd::satopt::run({g}, opts);
+  report = livehd::satopt::run({g}, opts);
   EXPECT_EQ(report.at(Stage::constants).state, Stage_state::completed);
   EXPECT_EQ(report.at(Stage::constants).proven, 1u);
   EXPECT_EQ(report.at(Stage::memory).state, Stage_state::inapplicable);  // no memory
@@ -129,7 +129,7 @@ TEST(SatoptStages, BudgetKnobsParseAndRejectBadValues) {
 // stage starts over with its own share.
 TEST(SatoptStages, MeterSharesTheRunBudgetBetweenStages) {
   livehd::satopt::Budget budget;
-  budget.work    = 100;
+  budget.work = 100;
   budget.queries = 4;
   livehd::satopt::Meter m(budget);
   m.begin_stage(1);
@@ -169,15 +169,15 @@ TEST(SatoptStages, CacheReplayCannotOverflowItsRemainingBudget) {
 
 TEST(SatoptStages, MergedReportsKeepTheMostTellingState) {
   livehd::satopt::Report a, b;
-  a.at(Stage::constants).state   = Stage_state::completed;
-  b.at(Stage::constants).state   = Stage_state::exhausted;
-  a.at(Stage::hotmux).state      = Stage_state::inapplicable;
-  b.at(Stage::hotmux).state      = Stage_state::completed;
-  a.at(Stage::hotmux).proven     = 2;
-  b.at(Stage::hotmux).proven     = 3;
-  b.at(Stage::memory).state      = Stage_state::disabled;
-  a.graphs                       = 1;
-  b.graphs                       = 2;
+  a.at(Stage::constants).state = Stage_state::completed;
+  b.at(Stage::constants).state = Stage_state::exhausted;
+  a.at(Stage::hotmux).state = Stage_state::inapplicable;
+  b.at(Stage::hotmux).state = Stage_state::completed;
+  a.at(Stage::hotmux).proven = 2;
+  b.at(Stage::hotmux).proven = 3;
+  b.at(Stage::memory).state = Stage_state::disabled;
+  a.graphs = 1;
+  b.graphs = 2;
   a.merge(b);
   EXPECT_EQ(a.at(Stage::constants).state, Stage_state::exhausted);
   EXPECT_EQ(a.at(Stage::hotmux).state, Stage_state::completed);
@@ -188,13 +188,13 @@ TEST(SatoptStages, MergedReportsKeepTheMostTellingState) {
 
 // Out of budget, the stage says so and rewrites nothing it did not prove.
 TEST(SatoptStages, ExhaustedStageReportsItselfAndRewritesNothingUnproven) {
-  hhds::GraphLibrary      lib;
-  auto                    g = never_select(lib, "stages_starved");
-  const auto              before = g->body_epoch();
+  hhds::GraphLibrary lib;
+  auto g = never_select(lib, "stages_starved");
+  const auto before = g->body_epoch();
   livehd::satopt::Options opts;
-  opts.stages         = {Stage::constants};
+  opts.stages = {Stage::constants};
   opts.budget.queries = 0;
-  auto report         = livehd::satopt::run({g}, opts);
+  auto report = livehd::satopt::run({g}, opts);
   EXPECT_EQ(report.at(Stage::constants).state, Stage_state::exhausted);
   EXPECT_EQ(report.at(Stage::constants).proven, 0u);
   // The select, and the value sweep's `x == x + 1` output, go unasked.
@@ -202,7 +202,7 @@ TEST(SatoptStages, ExhaustedStageReportsItselfAndRewritesNothingUnproven) {
   EXPECT_EQ(g->body_epoch(), before);
   EXPECT_EQ(report.changed_graphs, 0u);
   opts.budget = {};
-  report      = livehd::satopt::run({g}, opts);
+  report = livehd::satopt::run({g}, opts);
   EXPECT_EQ(report.at(Stage::constants).state, Stage_state::completed);
   EXPECT_EQ(report.at(Stage::constants).proven, 1u);
   EXPECT_GT(report.at(Stage::constants).work, 0u);
@@ -210,14 +210,14 @@ TEST(SatoptStages, ExhaustedStageReportsItselfAndRewritesNothingUnproven) {
 
 TEST(SatoptStages, ReportJsonRoundTrips) {
   livehd::satopt::Report r;
-  r.graphs                          = 3;
-  r.changed_graphs                  = 1;
-  r.at(Stage::constants).state      = Stage_state::completed;
-  r.at(Stage::constants).proven     = 7;
-  r.at(Stage::hotmux).state         = Stage_state::exhausted;
-  r.at(Stage::hotmux).budget_skips  = 2;
-  r.at(Stage::memory).state         = Stage_state::inapplicable;
-  const auto back                   = livehd::satopt::Report::parse(r.json());
+  r.graphs = 3;
+  r.changed_graphs = 1;
+  r.at(Stage::constants).state = Stage_state::completed;
+  r.at(Stage::constants).proven = 7;
+  r.at(Stage::hotmux).state = Stage_state::exhausted;
+  r.at(Stage::hotmux).budget_skips = 2;
+  r.at(Stage::memory).state = Stage_state::inapplicable;
+  const auto back = livehd::satopt::Report::parse(r.json());
   ASSERT_TRUE(back.has_value());
   EXPECT_EQ(back->json(), r.json());
   EXPECT_FALSE(livehd::satopt::Report::parse("{}").has_value());

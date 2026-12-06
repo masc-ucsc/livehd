@@ -10,7 +10,7 @@
 
 namespace livehd::placement::buffering {
 namespace {
-bool     valid(Site_rect r) { return r.xl < r.xh && r.yl < r.yh; }
+bool valid(Site_rect r) { return r.xl < r.xh && r.yl < r.yh; }
 uint64_t checked_end(const Site_span& s) {
   require(!s.row.empty() && s.count && s.first <= std::numeric_limits<uint64_t>::max() - s.count, "invalid site span");
   return s.first + s.count;
@@ -22,8 +22,7 @@ bool available(const Legal_sites& sites, const Site_span& s) {
     return false;
   }
   const auto& gaps = row->second.gaps;
-  auto        it
-      = std::upper_bound(gaps.begin(), gaps.end(), s.first, [](uint64_t first, const Site_span& gap) { return first < gap.first; });
+  auto it = std::upper_bound(gaps.begin(), gaps.end(), s.first, [](uint64_t first, const Site_span& gap) { return first < gap.first; });
   if (it == gaps.begin()) {
     return false;
   }
@@ -35,29 +34,24 @@ void normalize(std::vector<Site_span>& proposal) {
   for (const auto& s : proposal) {
     checked_end(s);
   }
-  std::sort(proposal.begin(), proposal.end(), [](const auto& a, const auto& b) {
-    return a.row == b.row ? a.first < b.first : a.row < b.row;
-  });
+  std::sort(proposal.begin(), proposal.end(), [](const auto& a, const auto& b) { return a.row == b.row ? a.first < b.first : a.row < b.row; });
   for (size_t i = 1; i < proposal.size(); ++i) {
     require(!spans_overlap(proposal[i - 1], proposal[i]), "overlapping footprints in one reservation");
   }
 }
 }  // namespace
 
-bool spans_overlap(const Site_span& a, const Site_span& b) {
-  return a.row == b.row && a.first < b.first + b.count && b.first < a.first + a.count;
-}
+bool spans_overlap(const Site_span& a, const Site_span& b) { return a.row == b.row && a.first < b.first + b.count && b.first < a.first + a.count; }
 
-Legal_sites build_legal_sites(const std::vector<Site_row>& rows, const std::vector<Site_rect>& exclusions, int64_t halo,
-                              int64_t legalization_margin) {
+Legal_sites build_legal_sites(const std::vector<Site_row>& rows, const std::vector<Site_rect>& exclusions, int64_t halo, int64_t legalization_margin) {
   const auto limit = std::numeric_limits<int64_t>::max();
   require(halo >= 0 && legalization_margin >= 0 && halo <= limit - legalization_margin, "invalid placement halo/margin");
-  const auto             grow = halo + legalization_margin;
+  const auto grow = halo + legalization_margin;
   std::vector<Site_rect> masks;
   for (auto r : exclusions) {
     require(valid(r), "invalid site exclusion");
-    require(r.xl >= std::numeric_limits<int64_t>::min() + grow && r.yl >= std::numeric_limits<int64_t>::min() + grow
-                && r.xh <= limit - grow && r.yh <= limit - grow,
+    require(r.xl >= std::numeric_limits<int64_t>::min() + grow && r.yl >= std::numeric_limits<int64_t>::min() + grow && r.xh <= limit - grow
+                && r.yh <= limit - grow,
             "site halo coordinate overflow");
     masks.push_back({r.xl - grow, r.yl - grow, r.xh + grow, r.yh + grow});
   }
@@ -75,11 +69,11 @@ Legal_sites build_legal_sites(const std::vector<Site_row>& rows, const std::vect
   Legal_sites result;
   // Existing active intervals are disjoint in x: otherwise two rows overlap.
   using Key = std::pair<int64_t, std::string>;
-  std::map<Key, int64_t>         active;
-  std::multimap<int64_t, Key>    endings;
-  std::map<size_t, Site_rect>    active_masks;
+  std::map<Key, int64_t> active;
+  std::multimap<int64_t, Key> endings;
+  std::map<size_t, Site_rect> active_masks;
   std::multimap<int64_t, size_t> mask_endings;
-  size_t                         next_mask = 0;
+  size_t next_mask = 0;
   for (const auto& row : sorted) {
     const auto r = row.body;
     require(!row.name.empty() && valid(r) && row.pitch > 0, "invalid placement row");
@@ -97,7 +91,7 @@ Legal_sites build_legal_sites(const std::vector<Site_row>& rows, const std::vect
     const Key key{r.xl, row.name};
     active.emplace(key, r.xh);
     endings.emplace(r.yh, key);
-    const auto                                 columns = uint64_t(width / row.pitch);
+    const auto columns = uint64_t(width / row.pitch);
     std::vector<std::pair<uint64_t, uint64_t>> blocked;
     // Sweep physical-only inventories rather than scanning every fixed body
     // for every row. The final intersection check also handles unequal row
@@ -118,15 +112,15 @@ Legal_sites build_legal_sites(const std::vector<Site_row>& rows, const std::vect
       if (mask.yl >= r.yh || mask.yh <= r.yl || mask.xl >= r.xh || mask.xh <= r.xl) {
         continue;
       }
-      const auto lo    = std::max(mask.xl, r.xl) - r.xl;
-      const auto hi    = std::min(mask.xh, r.xh) - r.xl;
+      const auto lo = std::max(mask.xl, r.xl) - r.xl;
+      const auto hi = std::min(mask.xh, r.xh) - r.xl;
       const auto first = uint64_t(lo / row.pitch);
-      const auto end   = uint64_t(hi / row.pitch + (hi % row.pitch != 0));
+      const auto end = uint64_t(hi / row.pitch + (hi % row.pitch != 0));
       blocked.emplace_back(first, end);
     }
     std::sort(blocked.begin(), blocked.end());
     Row_sites available{row, {}};
-    uint64_t  cursor = 0;
+    uint64_t cursor = 0;
     for (const auto& [first, end] : blocked) {
       if (first > cursor) {
         available.gaps.push_back({row.name, cursor, first - cursor});
@@ -144,10 +138,7 @@ Legal_sites build_legal_sites(const std::vector<Site_row>& rows, const std::vect
 Site_rect site_body(const Legal_sites& sites, const Site_span& span) {
   require(available(sites, span), "site footprint unavailable");
   const auto& row = sites.at(span.row).row;
-  return {row.body.xl + int64_t(span.first) * row.pitch,
-          row.body.yl,
-          row.body.xl + int64_t(span.first + span.count) * row.pitch,
-          row.body.yh};
+  return {row.body.xl + int64_t(span.first) * row.pitch, row.body.yl, row.body.xl + int64_t(span.first + span.count) * row.pitch, row.body.yh};
 }
 
 uint64_t buffer_slots(const Legal_sites& sites, uint64_t width_in_sites) {
@@ -220,7 +211,7 @@ Reservation_result Site_reservations::replace(const std::string& owner, std::vec
 void Site_reservations::release(const std::string& owner) { owners.erase(owner); }
 
 Legal_sites Site_reservations::available_sites(const std::string& replacing_owner) const {
-  auto                                          free = sites;
+  auto free = sites;
   std::map<std::string, std::vector<Site_span>> used;
   for (const auto& [owner, spans] : owners) {
     if (owner == replacing_owner) {
@@ -232,12 +223,12 @@ Legal_sites Site_reservations::available_sites(const std::string& replacing_owne
   }
   for (auto& [name, spans] : used) {
     std::sort(spans.begin(), spans.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    auto&                  row = free.at(name);
+    auto& row = free.at(name);
     std::vector<Site_span> gaps;
-    size_t                 next = 0;
+    size_t next = 0;
     for (const auto& gap : row.gaps) {
-      const auto end    = gap.first + gap.count;
-      auto       cursor = gap.first;
+      const auto end = gap.first + gap.count;
+      auto cursor = gap.first;
       while (next < spans.size() && spans[next].first < end) {
         const auto& span = spans[next++];
         if (span.first > cursor) {

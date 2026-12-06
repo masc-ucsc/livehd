@@ -65,7 +65,7 @@ std::string strip_comments_and_attributes(const std::string& s) {
 }
 class Scanner {
   const std::string& s_;
-  size_t             p_ = 0;
+  size_t p_ = 0;
 
 public:
   explicit Scanner(const std::string& s) : s_(s) {}
@@ -82,8 +82,8 @@ public:
     space();
     return p_ < s_.size() ? s_[p_] : '\0';
   }
-  void        skip() { ++p_; }
-  void        line() { p_ = std::min(s_.find('\n', p_), s_.size()); }
+  void skip() { ++p_; }
+  void line() { p_ = std::min(s_.find('\n', p_), s_.size()); }
   std::string ident() {
     space();
     const auto start = p_;
@@ -138,13 +138,13 @@ std::map<std::string, Module> read_netlist(const std::string& path) {
   }
   std::stringstream buffer;
   buffer << in.rdbuf();
-  const auto                         text = strip_comments_and_attributes(buffer.str());
-  Scanner                            scan(text);
-  std::map<std::string, Module>      modules;
-  Module*                            current = nullptr;
-  static const std::set<std::string> keywords{
-      "input", "output", "inout",  "wire",    "reg",    "assign",  "parameter", "localparam", "supply0", "supply1",  "tri",
-      "wand",  "wor",    "genvar", "integer", "always", "initial", "specify",   "function",   "task",    "defparam", "timescale"};
+  const auto text = strip_comments_and_attributes(buffer.str());
+  Scanner scan(text);
+  std::map<std::string, Module> modules;
+  Module* current = nullptr;
+  static const std::set<std::string> keywords{"input",   "output",  "inout",    "wire", "reg",      "assign",   "parameter", "localparam",
+                                              "supply0", "supply1", "tri",      "wand", "wor",      "genvar",   "integer",   "always",
+                                              "initial", "specify", "function", "task", "defparam", "timescale"};
   while (!scan.done()) {
     if (scan.peek() == '`') {  // compiler directive (`timescale 1ns/1ps, `default_nettype none): drop the line
       scan.line();
@@ -181,9 +181,9 @@ std::map<std::string, Module> read_netlist(const std::string& path) {
 int main(int argc, char** argv) {
   try {
     std::vector<std::string> lefs;
-    std::string              verilog, liberty, top;
-    pl::Fp_rep_options       options;
-    size_t                   limit = 5;
+    std::string verilog, liberty, top;
+    pl::Fp_rep_options options;
+    size_t limit = 5;
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
       if (i + 1 == argc) {
@@ -224,9 +224,9 @@ int main(int argc, char** argv) {
           "[--share 0.2 --min-copies 2 --min-copy-share 0.02 --tolerance 0.05 --candidates 1 --fp-min-macros 2 --fp-min-copies 4 "
           "--limit 5]");
     }
-    const auto tech       = ph::read_lef(lefs);
+    const auto tech = ph::read_lef(lefs);
     const auto sequential = livehd::liberty::sequential_cell_names(liberty);
-    const auto netlist    = read_netlist(verilog);
+    const auto netlist = read_netlist(verilog);
     if (top.empty()) {
       std::set<std::string> used;
       for (const auto& [name, m] : netlist) {
@@ -246,7 +246,7 @@ int main(int argc, char** argv) {
     if (!netlist.contains(top)) {
       throw std::invalid_argument("top module not found: " + top);
     }
-    pl::Fp_rep_design             design;
+    pl::Fp_rep_design design;
     std::map<std::string, size_t> ids;
     for (const auto& [name, m] : netlist) {
       ids.emplace(name, design.modules.size());

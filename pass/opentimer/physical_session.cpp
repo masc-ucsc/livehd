@@ -20,19 +20,17 @@
 
 namespace livehd::opentimer {
 struct Physical_session::Impl : Pass_opentimer {
-  Statistics                         stats;
-  bool                               initialized        = false;
-  uint64_t                           timing_inputs_hash = 0;
+  Statistics stats;
+  bool initialized = false;
+  uint64_t timing_inputs_hash = 0;
   std::map<std::string, std::string> masters, ports, net_names;
   // Net identities live in net_names; the timer already owns every pin name.
   // Keep only the evaluated net pointer at each timer pin index. What-if edits
   // preserve baseline pins, and topology reconciliation rebuilds this array
   // after gate edits, so recycled indices cannot retain another pin's binding.
   using Connections = std::vector<const std::string*>;
-  Connections               connections;
-  static const std::string* connection_at(const Connections& values, size_t index) {
-    return index < values.size() ? values[index] : nullptr;
-  }
+  Connections connections;
+  static const std::string* connection_at(const Connections& values, size_t index) { return index < values.size() ? values[index] : nullptr; }
   static const std::string*& connection_slot(Connections& values, size_t index) {
     if (index >= values.size()) {
       values.resize(index + 1);
@@ -43,24 +41,24 @@ struct Physical_session::Impl : Pass_opentimer {
     const auto pin = timer.pins().find(name);
     return pin == timer.pins().end() ? nullptr : connection_at(connections, pin->second.idx());
   }
-  std::vector<std::pair<std::string, std::string>>                 cell_identity;
-  size_t                                                           next_gate = 0, next_net = 0;
-  std::set<std::string>                                            data_exclusions;
-  bool                                                             exclusions_dirty = true;
+  std::vector<std::pair<std::string, std::string>> cell_identity;
+  size_t next_gate = 0, next_net = 0;
+  std::set<std::string> data_exclusions;
+  bool exclusions_dirty = true;
   std::shared_ptr<const livehd::timing::Feedback::Ranking::Layout> ranking_layout;
-  std::vector<const ot::Pin*>                                      ranking_pins;
+  std::vector<const ot::Pin*> ranking_pins;
   struct Bound_net {
-    size_t              driver = 0;
+    size_t driver = 0;
     std::vector<size_t> pins;  // feedback pin IDs for non-junction nodes, in RC order
   };
   std::vector<Bound_net> bound_nets;
-  bool                   pin_bindings_dirty = true;
+  bool pin_bindings_dirty = true;
 
   void bind_physical_pins() {
     bound_nets.clear();
     bound_nets.reserve(physical_rc_->nets.size());
     for (const auto& net : physical_rc_->nets) {
-      Bound_net  bound;
+      Bound_net bound;
       const auto bind = [&](const Pin_label& label) {
         const auto index = physical_feedback_index_->find(label);
         if (index >= physical_timing_pins_.size()) {
@@ -129,8 +127,7 @@ struct Physical_session::Impl : Pass_opentimer {
       if (!node.get_subnode_io() && graph_util::type_op_of(node) != Ntype_op::Memory) {
         continue;
       }
-      physical_instances_.emplace(std::string(node.get_name()),
-                                  std::format("{}__n{}", graph_util::default_instance_name(node), node.get_debug_nid()));
+      physical_instances_.emplace(std::string(node.get_name()), std::format("{}__n{}", graph_util::default_instance_name(node), node.get_debug_nid()));
     }
     for (const auto& cell : physical_rc_->cells) {
       masters.emplace(cell.name, cell.master);
@@ -217,12 +214,8 @@ struct Physical_session::Impl : Pass_opentimer {
   void update(const std::shared_ptr<hhds::Graph>& graph) {
     // Keep an owned identity snapshot: callers may reuse a mutable RC object.
     // Coordinate-only updates need no allocation or sorted-map reconstruction.
-    if (std::equal(
-            cell_identity.begin(),
-            cell_identity.end(),
-            physical_rc_->cells.begin(),
-            physical_rc_->cells.end(),
-            [](const auto& identity, const auto& cell) { return identity.first == cell.name && identity.second == cell.master; })
+    if (std::equal(cell_identity.begin(), cell_identity.end(), physical_rc_->cells.begin(), physical_rc_->cells.end(),
+                   [](const auto& identity, const auto& cell) { return identity.first == cell.name && identity.second == cell.master; })
         && same_connectivity()) {
       if (pin_bindings_dirty) {
         finish_update(graph, false);
@@ -235,8 +228,7 @@ struct Physical_session::Impl : Pass_opentimer {
     for (const auto& cell : physical_rc_->cells) {
       next_masters.emplace(cell.name, cell.master);
     }
-    const auto is_gate
-        = [&](const std::string& master) { return timer.celllib(ot::MIN)->cell(master) && timer.celllib(ot::MAX)->cell(master); };
+    const auto is_gate = [&](const std::string& master) { return timer.celllib(ot::MIN)->cell(master) && timer.celllib(ot::MAX)->cell(master); };
     bool changed = false, shape_changed = false;
     for (const auto& [name, master] : masters) {
       if (!next_masters.contains(name)) {
@@ -247,7 +239,7 @@ struct Physical_session::Impl : Pass_opentimer {
         physical_instances_.erase(name);
         ++stats.removed_gates;
         shape_changed = true;
-        changed       = true;
+        changed = true;
       }
     }
     for (const auto& [name, master] : next_masters) {
@@ -259,7 +251,7 @@ struct Physical_session::Impl : Pass_opentimer {
         throw std::runtime_error("new physical cell lacks Liberty timing: " + master);
       }
       if (old == masters.end()) {
-        const auto instance       = "__lhd_physical_gate_" + std::to_string(next_gate++);
+        const auto instance = "__lhd_physical_gate_" + std::to_string(next_gate++);
         physical_instances_[name] = instance;
         timer.insert_gate(instance, master);
         ++stats.inserted_gates;
@@ -304,11 +296,11 @@ struct Physical_session::Impl : Pass_opentimer {
     // the incoming snapshot, otherwise a trial connection can hide an edit.
     timer.update_netlist();
     std::map<std::string, std::string> next_nets;
-    Connections                        next_connections;
+    Connections next_connections;
     next_connections.reserve(timer.pins().size());
     for (const auto& net : physical_rc_->nets) {
-      auto       old      = net_names.find(net.driver);
-      const auto name     = old == net_names.end() ? "__lhd_physical_net_" + std::to_string(next_net++) : old->second;
+      auto old = net_names.find(net.driver);
+      const auto name = old == net_names.end() ? "__lhd_physical_net_" + std::to_string(next_net++) : old->second;
       const auto identity = next_nets.emplace(net.driver, name).first;
       if (old == net_names.end()) {
         timer.insert_net(name);
@@ -321,8 +313,8 @@ struct Physical_session::Impl : Pass_opentimer {
         if (found == timer.pins().end()) {
           throw std::runtime_error("physical timing pin missing during reconciliation: " + node.pin);
         }
-        const auto& pin  = found->second;
-        auto&       slot = connection_slot(next_connections, pin.idx());
+        const auto& pin = found->second;
+        auto& slot = connection_slot(next_connections, pin.idx());
         if (slot && *slot != name) {
           throw std::runtime_error("physical pin belongs to multiple nets: " + node.pin);
         }
@@ -358,8 +350,8 @@ struct Physical_session::Impl : Pass_opentimer {
         timer.remove_net(name);
       }
     }
-    masters     = std::move(next_masters);
-    net_names   = std::move(next_nets);
+    masters = std::move(next_masters);
+    net_names = std::move(next_nets);
     connections = std::move(next_connections);
     remember_cells();
     finish_update(graph, changed);
@@ -396,14 +388,14 @@ struct Physical_session::Impl : Pass_opentimer {
       }
       ot::BoundRc mapped;
       const auto& bound = bound_nets.at(index);
-      mapped.driver     = physical_timing_pins_[bound.driver]->idx();
+      mapped.driver = physical_timing_pins_[bound.driver]->idx();
       mapped.nodes.reserve(net.nodes.size());
       mapped.edges.reserve(net.edges.size());
       size_t pin = 0;
       for (size_t i = 0; i < net.nodes.size(); ++i) {
         const auto& node = net.nodes[i];
-        mapped.nodes.push_back({node.pin.empty() ? ot::BoundRc::no_pin : physical_timing_pins_[bound.pins.at(pin++)]->idx(),
-                                static_cast<float>(node.capacitance_ff)});
+        mapped.nodes.push_back(
+            {node.pin.empty() ? ot::BoundRc::no_pin : physical_timing_pins_[bound.pins.at(pin++)]->idx(), static_cast<float>(node.capacitance_ff)});
       }
       for (const auto& edge : net.edges) {
         mapped.edges.push_back({edge.from, edge.to, static_cast<float>(edge.resistance_ohm)});
@@ -423,24 +415,24 @@ struct Physical_session::Impl : Pass_opentimer {
     Impl& s;
     enum class Kind { repower, gate, net, pin, rc };
     struct Undo {
-      Kind                                    kind;
-      std::string                             a, b;
+      Kind kind;
+      std::string a, b;
       std::optional<livehd::physical::Rc_net> rc;
     };
-    std::vector<Undo>                                                log;
-    std::unordered_map<std::string, std::string>                     conn;  // timer pin -> net ("" = none), overrides s.connections
-    std::unordered_map<std::string, std::string>                     nets;  // what-if driver label -> timer net
-    std::unordered_map<std::string, std::string>                     gates;    // what-if instance -> master
-    std::unordered_map<std::string, std::string>                     resized;  // instance -> current master
-    std::unordered_map<std::string, livehd::physical::Rc_net>        rc_now;   // driver label -> current what-if RC
-    std::unordered_map<std::string, const livehd::physical::Rc_net*> base;     // evaluated RC by driver
+    std::vector<Undo> log;
+    std::unordered_map<std::string, std::string> conn;                      // timer pin -> net ("" = none), overrides s.connections
+    std::unordered_map<std::string, std::string> nets;                      // what-if driver label -> timer net
+    std::unordered_map<std::string, std::string> gates;                     // what-if instance -> master
+    std::unordered_map<std::string, std::string> resized;                   // instance -> current master
+    std::unordered_map<std::string, livehd::physical::Rc_net> rc_now;       // driver label -> current what-if RC
+    std::unordered_map<std::string, const livehd::physical::Rc_net*> base;  // evaluated RC by driver
     // The index stores pointers into this snapshot. Retain its ownership until
     // the next reindex: evaluations without what-if work may otherwise free it
     // and reuse its address, making the identity check accept dangling entries.
-    std::shared_ptr<const livehd::physical::Parasitics>              base_owner;
-    size_t                                                           serial = 0;
-    std::unordered_map<std::string, std::string>                     rc_labels;  // timer net -> physical driver
-    std::set<std::string>                                            pending_rc;
+    std::shared_ptr<const livehd::physical::Parasitics> base_owner;
+    size_t serial = 0;
+    std::unordered_map<std::string, std::string> rc_labels;  // timer net -> physical driver
+    std::set<std::string> pending_rc;
 
     explicit Whatif_impl(Impl& owner) : s(owner) {}
 
@@ -466,7 +458,7 @@ struct Physical_session::Impl : Pass_opentimer {
     // Physical-to-timer identities are stable across RC edits and timing
     // queries. Cache names only, never timing values or pointers into the timer.
     mutable std::unordered_map<std::string, std::string> timer_pin_names;
-    const std::string&                                   timer_pin(const std::string& label) const {
+    const std::string& timer_pin(const std::string& label) const {
       if (const auto it = timer_pin_names.find(label); it != timer_pin_names.end()) {
         return it->second;
       }
@@ -488,11 +480,11 @@ struct Physical_session::Impl : Pass_opentimer {
     }
     spef::Net to_spef(const livehd::physical::Rc_net& net, const std::string& name) const {
       livehd::physical::validate_rc_tree(net);
-      spef::Net                mapped(name, 0);
+      spef::Net mapped(name, 0);
       std::vector<std::string> labels;
       for (size_t i = 0; i < net.nodes.size(); ++i) {
-        const auto& node  = net.nodes[i];
-        auto        label = node.pin.empty() ? std::format("{}:__lhd_steiner_{}", name, i) : timer_pin(node.pin);
+        const auto& node = net.nodes[i];
+        auto label = node.pin.empty() ? std::format("{}:__lhd_steiner_{}", name, i) : timer_pin(node.pin);
         if (!std::isfinite(node.capacitance_ff) || node.capacitance_ff < 0) {
           throw std::invalid_argument("invalid what-if capacitance");
         }
@@ -501,8 +493,7 @@ struct Physical_session::Impl : Pass_opentimer {
         labels.push_back(std::move(label));
       }
       for (const auto& edge : net.edges) {
-        if (edge.from >= labels.size() || edge.to >= labels.size() || !std::isfinite(edge.resistance_ohm)
-            || edge.resistance_ohm < 0) {
+        if (edge.from >= labels.size() || edge.to >= labels.size() || !std::isfinite(edge.resistance_ohm) || edge.resistance_ohm < 0) {
           throw std::invalid_argument("invalid what-if RC edge");
         }
         mapped.ress.emplace_back(labels[edge.from], labels[edge.to], edge.resistance_ohm);
@@ -512,12 +503,12 @@ struct Physical_session::Impl : Pass_opentimer {
     void attach(const livehd::physical::Rc_net& net, const std::string& name) {
       spef::Spef data;
       data.capacitance_unit = "1 FF";
-      data.resistance_unit  = "1 OHM";
+      data.resistance_unit = "1 OHM";
       data.nets.push_back(to_spef(net, name));
       s.timer.read_parasitics(std::move(data));
     }
     [[nodiscard]] size_t mark() const override { return log.size(); }
-    void                 require_state() const {
+    void require_state() const {
       if (!s.previous_physical_rc_) {
         throw std::logic_error("what-if timing requires a prior physical evaluation");
       }
@@ -717,7 +708,7 @@ struct Physical_session::Impl : Pass_opentimer {
     double tns() override {
       update();
       std::unordered_map<std::string_view, float> worst;
-      const auto                                  add = [&](std::string_view pin, std::optional<float> slack) {
+      const auto add = [&](std::string_view pin, std::optional<float> slack) {
         if (!slack || !std::isfinite(*slack)) {
           return;
         }
@@ -744,9 +735,9 @@ struct Physical_session::Impl : Pass_opentimer {
     }
     std::vector<std::pair<std::string, double>> failing_endpoints(double below_ps) override {
       update();
-      const double                                scale = unit_ps();
+      const double scale = unit_ps();
       std::unordered_map<std::string_view, float> worst;
-      const auto                                  add = [&](std::string_view pin, std::optional<float> slack) {
+      const auto add = [&](std::string_view pin, std::optional<float> slack) {
         if (!slack || !std::isfinite(*slack)) {
           return;
         }
@@ -774,9 +765,7 @@ struct Physical_session::Impl : Pass_opentimer {
         const auto physical = reverse_pins.find(std::string(pin));
         result.emplace_back(physical == reverse_pins.end() ? std::string(pin) : physical->second, slack * scale);
       }
-      std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) {
-        return std::tie(a.second, a.first) < std::tie(b.second, b.first);
-      });
+      std::sort(result.begin(), result.end(), [](const auto& a, const auto& b) { return std::tie(a.second, a.first) < std::tie(b.second, b.first); });
       return result;
     }
     void index_reverse_pins() {
@@ -797,8 +786,8 @@ struct Physical_session::Impl : Pass_opentimer {
       for (const auto& [clock, target] : s.timing_targets_) {
         out.periods_ps.emplace(clock, target.period * unit_ps());
       }
-      out.full_cycle = s.constraints_complete_ && s.virtual_clock_period_ > 0 && s.native_state_nodes_ == 0
-                       && s.opaque_logic_nodes_ == 0 && s.timer.tests().empty();
+      out.full_cycle
+          = s.constraints_complete_ && s.virtual_clock_period_ > 0 && s.native_state_nodes_ == 0 && s.opaque_logic_nodes_ == 0 && s.timer.tests().empty();
       return out;
     }
     bool visit_setup_paths(const Setup_visitor& visit) override {
@@ -811,14 +800,14 @@ struct Physical_session::Impl : Pass_opentimer {
       // Recover a path only for unique tight, propagating arcs. Equal arrivals
       // through different predecessors have no unique path in the public API.
       struct Predecessor {
-        const ot::Pin* pin        = nullptr;
-        ot::Tran       transition = ot::RISE;
-        bool           ambiguous  = false;
+        const ot::Pin* pin = nullptr;
+        ot::Tran transition = ot::RISE;
+        bool ambiguous = false;
       };
       std::unordered_map<const ot::Pin*, std::array<Predecessor, 2>> predecessors;
       for (const auto& arc : s.timer.arcs()) {
         const auto& to = arc.to();
-        const auto  tv = arc.timing_view();
+        const auto tv = arc.timing_view();
         if (to.is_datapath_source() || arc.is_loop_breaker() || (tv[ot::MAX] && tv[ot::MAX]->is_constraint())) {
           continue;
         }
@@ -836,17 +825,17 @@ struct Physical_session::Impl : Pass_opentimer {
             if (pred.pin && (pred.pin != &arc.from() || pred.transition != from)) {
               pred.ambiguous = true;
             } else {
-              pred.pin        = &arc.from();
+              pred.pin = &arc.from();
               pred.transition = from;
             }
           }
         }
       }
       struct Check {
-        float       slack      = std::numeric_limits<float>::infinity();
-        ot::Tran    transition = ot::RISE;
+        float slack = std::numeric_limits<float>::infinity();
+        ot::Tran transition = ot::RISE;
         std::string clock;
-        bool        tied = false;
+        bool tied = false;
       };
       std::unordered_map<const ot::Pin*, Check> checks;
       auto check = [&](const ot::Pin& pin, ot::Tran tr, std::optional<float> slack, const std::string& clock) {
@@ -894,7 +883,7 @@ struct Physical_session::Impl : Pass_opentimer {
       const double scale = unit_ps();
       for (const auto& [pin, check_value] : checks) {
         std::vector<std::string> path;
-        auto                     tr = check_value.transition;
+        auto tr = check_value.transition;
         for (auto at = pin; at && !check_value.tied;) {
           path.push_back(label(*at));
           if (at->is_datapath_source()) {
@@ -906,8 +895,8 @@ struct Physical_session::Impl : Pass_opentimer {
             break;
           }
           const auto& pred = it->second[tr];
-          at               = pred.pin;
-          tr               = pred.transition;
+          at = pred.pin;
+          tr = pred.transition;
         }
         std::ranges::reverse(path);
         visit(label(*pin), check_value.slack * scale, check_value.clock, path);
@@ -915,7 +904,7 @@ struct Physical_session::Impl : Pass_opentimer {
       return true;
     }
     std::unordered_map<std::string, std::string> reverse_pins;
-    double                                       clock_period() override {
+    double clock_period() override {
       update();
       double best = 0;
       for (const auto& [name, clock] : s.timer.clocks()) {
@@ -928,7 +917,7 @@ struct Physical_session::Impl : Pass_opentimer {
     std::pair<unsigned, double> electrical(const std::vector<std::string>& labels) override {
       update();
       unsigned violations = 0;
-      double   excess     = 0;
+      double excess = 0;
       for (const auto& label : labels) {
         const auto it = s.timer.pins().find(timer_pin(label));
         if (it == s.timer.pins().end() || it->second.is_ideal_clock()) {
@@ -971,8 +960,8 @@ struct Physical_session::Impl : Pass_opentimer {
       if (it == s.timer.pins().end()) {
         return result;
       }
-      const double scale   = unit_ps();
-      const auto   extreme = [&](auto getter, bool largest) -> std::optional<double> {
+      const double scale = unit_ps();
+      const auto extreme = [&](auto getter, bool largest) -> std::optional<double> {
         std::optional<double> best;
         for (const auto tran : {ot::RISE, ot::FALL}) {
           if (const auto v = getter(tran); v && std::isfinite(*v)) {
@@ -981,31 +970,31 @@ struct Physical_session::Impl : Pass_opentimer {
         }
         return best ? std::optional<double>(*best * scale) : std::nullopt;
       };
-      const auto& p     = it->second;
-      result.slack      = extreme([&](ot::Tran t) { return p.slack(ot::MAX, t); }, false);
+      const auto& p = it->second;
+      result.slack = extreme([&](ot::Tran t) { return p.slack(ot::MAX, t); }, false);
       result.hold_slack = extreme([&](ot::Tran t) { return p.slack(ot::MIN, t); }, false);
-      result.arrival    = extreme([&](ot::Tran t) { return p.at(ot::MAX, t); }, true);
-      result.required   = extreme([&](ot::Tran t) { return p.rat(ot::MAX, t); }, false);
-      result.slew       = extreme([&](ot::Tran t) { return p.slew(ot::MAX, t); }, true);
+      result.arrival = extreme([&](ot::Tran t) { return p.at(ot::MAX, t); }, true);
+      result.required = extreme([&](ot::Tran t) { return p.rat(ot::MAX, t); }, false);
+      result.slew = extreme([&](ot::Tran t) { return p.slew(ot::MAX, t); }, true);
       return result;
     }
     std::optional<double> load(const std::string& driver) override {
       update();
       const auto name = net_of_driver(driver);
-      const auto it   = s.timer.nets().find(name);
+      const auto it = s.timer.nets().find(name);
       if (name.empty() || it == s.timer.nets().end()) {
         return std::nullopt;
       }
       return std::max(it->second.load(ot::MAX, ot::RISE), it->second.load(ot::MAX, ot::FALL)) * cap_ff();
     }
-    std::optional<std::pair<double, double>> arc(const std::string& master, const std::string& from, const std::string& to,
-                                                 double slew_ps, double load_ff) override {
+    std::optional<std::pair<double, double>> arc(const std::string& master, const std::string& from, const std::string& to, double slew_ps,
+                                                 double load_ff) override {
       const auto* cell = s.timer.celllib(ot::MAX) ? s.timer.celllib(ot::MAX)->cell(master) : nullptr;
-      const auto* pin  = cell ? cell->cellpin(to) : nullptr;
+      const auto* pin = cell ? cell->cellpin(to) : nullptr;
       if (!pin) {
         return std::nullopt;
       }
-      const double                             scale = unit_ps();
+      const double scale = unit_ps();
       std::optional<std::pair<double, double>> worst;
       for (const auto& timing : pin->timings) {
         if (timing.related_pin != from || timing.is_constraint()) {
@@ -1031,7 +1020,7 @@ struct Physical_session::Impl : Pass_opentimer {
     }
     std::optional<double> pin_capacitance(const std::string& master, const std::string& name) override {
       const auto* cell = s.timer.celllib(ot::MAX) ? s.timer.celllib(ot::MAX)->cell(master) : nullptr;
-      const auto* pin  = cell ? cell->cellpin(name) : nullptr;
+      const auto* pin = cell ? cell->cellpin(name) : nullptr;
       if (!pin || !pin->capacitance) {
         return std::nullopt;
       }
@@ -1039,7 +1028,7 @@ struct Physical_session::Impl : Pass_opentimer {
     }
   };
   std::unique_ptr<Whatif_impl> whatif_;
-  Whatif_impl&                 whatif() {
+  Whatif_impl& whatif() {
     // Trial topology can invalidate bound timer pin addresses. Rebind once
     // when ranking resumes after the trial journal has been rolled back.
     ranking_layout.reset();
@@ -1071,20 +1060,20 @@ struct Physical_session::Impl : Pass_opentimer {
       return false;
     }
     const auto& graph = report.graphs.front();
-    physical_rc_      = report.physical_rc;
+    physical_rc_ = report.physical_rc;
     validate_physical_rc(graph);
     prepare_color_report(graph);
     qor_blocks_.clear();
     report_module_ = std::string(graph->get_name());
     std::unique_ptr<Sta_cache> cache;
-    std::string                key;
+    std::string key;
     if (!cache_dir_.empty()) {
       const auto started = std::chrono::steady_clock::now();
-      cache_enabled_     = true;
-      cache              = std::make_unique<Sta_cache>(cache_dir_, kStaSrcSalt);
-      key                = cache_key(graph);
+      cache_enabled_ = true;
+      cache = std::make_unique<Sta_cache>(cache_dir_, kStaSrcSalt);
+      key = cache_key(graph);
       const auto* record = key.empty() ? nullptr : cache->lookup(key);
-      cache_lookup_ms_   = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+      cache_lookup_ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
       if (record) {
         cache_hit_ = true;
         replay(*record);
@@ -1123,7 +1112,7 @@ struct Physical_session::Impl : Pass_opentimer {
       apply_case_analysis();
     }
     apply_physical_timing_cuts(exclusions);
-    data_exclusions  = exclusions;
+    data_exclusions = exclusions;
     exclusions_dirty = false;
   }
 
@@ -1133,7 +1122,7 @@ struct Physical_session::Impl : Pass_opentimer {
       auto layout = std::make_shared<Ranking::Layout>();
       layout->labels.reserve(physical_timing_pins_.size());
       layout->labels = physical_feedback_index_->labels;
-      ranking_pins   = physical_timing_pins_;
+      ranking_pins = physical_timing_pins_;
       layout->net_offsets.reserve(physical_rc_->nets.size() + 1);
       for (const auto& net : bound_nets) {
         layout->net_offsets.push_back(layout->net_pins.size());
@@ -1146,14 +1135,14 @@ struct Physical_session::Impl : Pass_opentimer {
     }
     result.ranking_only = true;
     result.time_unit_ps = timer.time_unit() ? timer.time_unit()->value() * 1e12 : 1000;
-    auto& ranking       = result.make_ranking();
-    ranking.layout      = ranking_layout;
-    ranking.parasitics  = physical_rc_;
+    auto& ranking = result.make_ranking();
+    ranking.layout = ranking_layout;
+    ranking.parasitics = physical_rc_;
     ranking.values.resize(ranking_pins.size());
     for (size_t index = 0; index < ranking_pins.size(); ++index) {
-      const auto& pin   = *ranking_pins[index];
-      auto&       value = ranking.values[index];
-      value.clock       = physical_pin_is_clock(pin);
+      const auto& pin = *ranking_pins[index];
+      auto& value = ranking.values[index];
+      value.clock = physical_pin_is_clock(pin);
       for (const auto transition : {ot::RISE, ot::FALL}) {
         if (const auto slack = pin.slack(ot::MAX, transition); slack && std::isfinite(*slack)) {
           value.slack = std::min(value.slack, double(*slack));
@@ -1162,23 +1151,22 @@ struct Physical_session::Impl : Pass_opentimer {
     }
   }
 
-  livehd::timing::Feedback evaluate(const std::shared_ptr<hhds::Graph>&                 graph,
-                                    std::shared_ptr<const livehd::physical::Parasitics> rc, const std::set<std::string>& exclusions,
-                                    Purpose purpose) {
+  livehd::timing::Feedback evaluate(const std::shared_ptr<hhds::Graph>& graph, std::shared_ptr<const livehd::physical::Parasitics> rc,
+                                    const std::set<std::string>& exclusions, Purpose purpose) {
     if (!graph || !rc) {
       throw std::invalid_argument("physical timing requires a graph and in-memory RC");
     }
     discard_whatif();
-    const auto start   = std::chrono::steady_clock::now();
+    const auto start = std::chrono::steady_clock::now();
     const bool ranking = purpose == Purpose::ranking;
     timer.set_rc_model(ranking ? ot::RcModel::elmore : ot::RcModel::effective_capacitance);
     const auto initial_propagation = timing_propagation_seconds_;
-    const auto initial_updates     = timing_update_calls_;
-    physical_rc_                   = std::move(rc);
+    const auto initial_updates = timing_update_calls_;
+    physical_rc_ = std::move(rc);
     validate_physical_rc(graph);
-    auto phase_start                            = std::chrono::steady_clock::now();
-    stats.validation_seconds                   += std::chrono::duration<double>(phase_start - start).count();
-    double                   phase_propagation  = timing_propagation_seconds_;
+    auto phase_start = std::chrono::steady_clock::now();
+    stats.validation_seconds += std::chrono::duration<double>(phase_start - start).count();
+    double phase_propagation = timing_propagation_seconds_;
     livehd::timing::Feedback result;
     feedback_ = &result;
     try {
@@ -1189,15 +1177,13 @@ struct Physical_session::Impl : Pass_opentimer {
         update(graph);
       }
       auto phase_end = std::chrono::steady_clock::now();
-      stats.reconcile_seconds
-          += std::chrono::duration<double>(phase_end - phase_start).count() - (timing_propagation_seconds_ - phase_propagation);
-      phase_start       = phase_end;
+      stats.reconcile_seconds += std::chrono::duration<double>(phase_end - phase_start).count() - (timing_propagation_seconds_ - phase_propagation);
+      phase_start = phase_end;
       phase_propagation = timing_propagation_seconds_;
       apply_data_exclusions(exclusions);
       phase_end = std::chrono::steady_clock::now();
-      stats.exclusions_seconds
-          += std::chrono::duration<double>(phase_end - phase_start).count() - (timing_propagation_seconds_ - phase_propagation);
-      phase_start       = phase_end;
+      stats.exclusions_seconds += std::chrono::duration<double>(phase_end - phase_start).count() - (timing_propagation_seconds_ - phase_propagation);
+      phase_start = phase_end;
       phase_propagation = timing_propagation_seconds_;
       if (ranking) {
         update_timing_profiled();
@@ -1206,15 +1192,14 @@ struct Physical_session::Impl : Pass_opentimer {
         compute_timing(graph);
       }
       phase_end = std::chrono::steady_clock::now();
-      stats.feedback_seconds
-          += std::chrono::duration<double>(phase_end - phase_start).count() - (timing_propagation_seconds_ - phase_propagation);
+      stats.feedback_seconds += std::chrono::duration<double>(phase_end - phase_start).count() - (timing_propagation_seconds_ - phase_propagation);
       stats.propagation_seconds += timing_propagation_seconds_ - initial_propagation;
-      stats.update_calls        += timing_update_calls_ - initial_updates;
-      previous_physical_rc_      = physical_rc_;
-      stats.updated_nets        += physical_updated_nets_;
+      stats.update_calls += timing_update_calls_ - initial_updates;
+      previous_physical_rc_ = physical_rc_;
+      stats.updated_nets += physical_updated_nets_;
       ++stats.evaluations;
-      const auto seconds  = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-      stats.seconds      += seconds;
+      const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      stats.seconds += seconds;
       if (ranking) {
         ++stats.rankings;
         stats.ranking_seconds += seconds;
@@ -1231,30 +1216,26 @@ struct Physical_session::Impl : Pass_opentimer {
 struct Physical_session::Proxy final : livehd::timing::Whatif {
   Physical_session& owner;
   explicit Proxy(Physical_session& o) : owner(o) {}
-  Impl::Whatif_impl&   w() { return owner.impl_->whatif(); }
+  Impl::Whatif_impl& w() { return owner.impl_->whatif(); }
   [[nodiscard]] size_t mark() const override { return owner.impl_->whatif().mark(); }
-  void                 rollback(size_t m) override { w().rollback(m); }
-  void                 resize(const std::string& instance, const std::string& master) override { w().resize(instance, master); }
-  void                 add_cell(const std::string& instance, const std::string& master) override { w().add_cell(instance, master); }
-  void                 set_net(const livehd::physical::Rc_net& net) override { w().set_net(net); }
-  double               wns() override { return w().wns(); }
-  double               tns() override { return w().tns(); }
-  Pin_timing           pin(const std::string& label) override { return w().pin(label); }
-  std::optional<double>                       load(const std::string& driver) override { return w().load(driver); }
-  std::vector<std::pair<std::string, double>> failing_endpoints(double below_ps) override {
-    return w().failing_endpoints(below_ps);
-  }
-  std::optional<std::pair<double, double>> arc(const std::string& master, const std::string& from, const std::string& to,
-                                               double slew_ps, double load_ff) override {
+  void rollback(size_t m) override { w().rollback(m); }
+  void resize(const std::string& instance, const std::string& master) override { w().resize(instance, master); }
+  void add_cell(const std::string& instance, const std::string& master) override { w().add_cell(instance, master); }
+  void set_net(const livehd::physical::Rc_net& net) override { w().set_net(net); }
+  double wns() override { return w().wns(); }
+  double tns() override { return w().tns(); }
+  Pin_timing pin(const std::string& label) override { return w().pin(label); }
+  std::optional<double> load(const std::string& driver) override { return w().load(driver); }
+  std::vector<std::pair<std::string, double>> failing_endpoints(double below_ps) override { return w().failing_endpoints(below_ps); }
+  std::optional<std::pair<double, double>> arc(const std::string& master, const std::string& from, const std::string& to, double slew_ps,
+                                               double load_ff) override {
     return w().arc(master, from, to, slew_ps, load_ff);
   }
-  bool                  visit_setup_paths(const Setup_visitor& visit) override { return w().visit_setup_paths(visit); }
-  Setup_analysis        setup_analysis() override { return w().setup_analysis(); }
-  std::optional<double> pin_capacitance(const std::string& master, const std::string& pin) override {
-    return w().pin_capacitance(master, pin);
-  }
+  bool visit_setup_paths(const Setup_visitor& visit) override { return w().visit_setup_paths(visit); }
+  Setup_analysis setup_analysis() override { return w().setup_analysis(); }
+  std::optional<double> pin_capacitance(const std::string& master, const std::string& pin) override { return w().pin_capacitance(master, pin); }
   std::pair<unsigned, double> electrical(const std::vector<std::string>& labels) override { return w().electrical(labels); }
-  double                      clock_period() override { return w().clock_period(); }
+  double clock_period() override { return w().clock_period(); }
 };
 Physical_session::Physical_session(const Eprp_var& options, int threads) : options_(options), threads_(threads) {
   proxy_ = std::make_unique<Proxy>(*this);
@@ -1271,13 +1252,12 @@ void Physical_session::set_timing_files(const std::string& files) {
   auto next = options_;
   next.dict["files"] = files;
   next.set_stage_labels(next.dict);
-  auto updated   = std::make_unique<Impl>(next, threads_);
+  auto updated = std::make_unique<Impl>(next, threads_);
   updated->stats = impl_->stats;
-  impl_          = std::move(updated);
-  options_       = std::move(next);
+  impl_ = std::move(updated);
+  options_ = std::move(next);
 }
-livehd::timing::Feedback Physical_session::evaluate(const std::shared_ptr<hhds::Graph>&                 graph,
-                                                    std::shared_ptr<const livehd::physical::Parasitics> rc,
+livehd::timing::Feedback Physical_session::evaluate(const std::shared_ptr<hhds::Graph>& graph, std::shared_ptr<const livehd::physical::Parasitics> rc,
                                                     const std::set<std::string>& data_exclusions, Purpose purpose) {
   try {
     return impl_->evaluate(graph, std::move(rc), data_exclusions, purpose);
@@ -1285,8 +1265,8 @@ livehd::timing::Feedback Physical_session::evaluate(const std::shared_ptr<hhds::
     // Invalid candidate inputs must not poison the next (possibly rolled-back)
     // trial. Normal accepted/rejected trials never recreate this timer.
     const auto previous_stats = impl_->stats;
-    impl_                     = std::make_unique<Impl>(options_, threads_);
-    impl_->stats              = previous_stats;
+    impl_ = std::make_unique<Impl>(options_, threads_);
+    impl_->stats = previous_stats;
     throw;
   }
 }
@@ -1297,21 +1277,21 @@ bool Physical_session::write_report(const Eprp_var& report) {
       // Reporting is terminal. Drop graph-associated metadata and prevent a
       // later evaluate() from serializing feedback on its hot path.
       const auto stats = impl_->stats;
-      impl_            = std::make_unique<Impl>(options_, threads_);
-      impl_->stats     = stats;
+      impl_ = std::make_unique<Impl>(options_, threads_);
+      impl_->stats = stats;
     }
     return written;
   } catch (...) {
     const auto stats = impl_->stats;
-    impl_            = std::make_unique<Impl>(options_, threads_);
-    impl_->stats     = stats;
+    impl_ = std::make_unique<Impl>(options_, threads_);
+    impl_->stats = stats;
     throw;
   }
 }
 const Physical_session::Statistics& Physical_session::statistics() const { return impl_->stats; }
-std::string                         Physical_session::statistics_json() const {
-  const auto&                                s = statistics();
-  rapidjson::StringBuffer                    buffer;
+std::string Physical_session::statistics_json() const {
+  const auto& s = statistics();
+  rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> w(buffer);
   w.StartObject();
   w.Key("worker_threads");

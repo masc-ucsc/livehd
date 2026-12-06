@@ -1,3 +1,5 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #pragma once
 // Declared-fact derivation over the runner-owned Symbol_table.
 //
@@ -21,9 +23,9 @@
 #include "absl/strings/str_cat.h"
 #include "hlop/dlop.hpp"
 #include "kind.hpp"
-#include "ssa_demote.hpp"
 #include "lnast.hpp"
 #include "range_bits.hpp"
+#include "ssa_demote.hpp"
 #include "symbol_table.hpp"
 
 namespace upass::decl_facts {
@@ -46,11 +48,11 @@ inline Io_kind io_kind_from_num(Num n, bool has_range = false) {
 }
 
 struct Facts {
-  upass::Mode          mode{upass::Mode::unknown};
-  Num                  kind{Num::none};
-  uint32_t             bits{0};
-  bool                 is_comptime{false};
-  bool                 has_type_spec{false};
+  upass::Mode mode{upass::Mode::unknown};
+  Num kind{Num::none};
+  uint32_t bits{0};
+  bool is_comptime{false};
+  bool has_type_spec{false};
   std::optional<Dlop> range_max;
   std::optional<Dlop> range_min;
 };
@@ -61,46 +63,45 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
   if (var.empty()) {
     return std::nullopt;
   }
-  const auto root  = Bundle::get_first_level(var);
+  const auto root = Bundle::get_first_level(var);
   const auto field = Bundle::get_all_but_first_level(var);
-  const auto b     = st.get_bundle(root);
+  const auto b = st.get_bundle(root);
 
   static const Bundle::Entry kEmpty_entry;
   // A multi-shaped bundle (named top / >1 positional) has no scalar self:
   // its "0" entry is FIELD ZERO, not the variable's own facts.
-  const bool           multi = b && (b->has_named_top() || b->unnamed_top_count() > 1);
-  const Bundle::Entry& e     = (b && !(field.empty() && multi))
-                                   ? b->get_entry(bundle_path::of_string(field.empty() ? std::string_view{"0"} : field))
-                                   : kEmpty_entry;
+  const bool multi = b && (b->has_named_top() || b->unnamed_top_count() > 1);
+  const Bundle::Entry& e
+      = (b && !(field.empty() && multi)) ? b->get_entry(bundle_path::of_string(field.empty() ? std::string_view{"0"} : field)) : kEmpty_entry;
 
   Facts ti;
-  bool  any = false;
+  bool any = false;
   switch (e.kind) {
     case upass::Kind::boolean:
-      ti.kind          = Num::boolean;
+      ti.kind = Num::boolean;
       ti.has_type_spec = true;
-      any              = true;
+      any = true;
       break;
     case upass::Kind::string:
-      ti.kind          = Num::string;
+      ti.kind = Num::string;
       ti.has_type_spec = true;
-      any              = true;
+      any = true;
       break;
     case upass::Kind::integer:
       ti.has_type_spec = true;  // `:int` annotated; signedness derives from range_min below
-      any              = true;
+      any = true;
       break;
     default: break;
   }
   if (!e.decl_max.is_invalid()) {
-    ti.range_max     = e.decl_max;
+    ti.range_max = e.decl_max;
     ti.has_type_spec = true;
-    any              = true;
+    any = true;
   }
   if (!e.decl_min.is_invalid()) {
-    ti.range_min     = e.decl_min;
+    ti.range_min = e.decl_min;
     ti.has_type_spec = true;
-    any              = true;
+    any = true;
   }
   // Mirror the legacy scalar-type read: signedness from range_min; bits from
   // the bound widths (signed width; drop the sign bit for unsigned).
@@ -116,7 +117,7 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
   }
   if (e.comptime) {
     ti.is_comptime = true;
-    any            = true;
+    any = true;
   }
   // A bare name takes its storage mode from its binding. A copied scalar
   // Entry may carry its source field's const/mut marker; that describes the
@@ -124,8 +125,7 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
   // Dotted fields keep their own Entry mode and residual fallback below.
   // Bare compiler temporaries are never declared storage bindings.
   const bool bare_tmp = field.empty() && !root.empty() && root[0] == '%';
-  upass::Mode mode = bare_tmp ? upass::Mode::unknown
-                             : field.empty() ? (b ? b->get_mode() : upass::Mode::unknown) : e.mode;
+  upass::Mode mode = bare_tmp ? upass::Mode::unknown : field.empty() ? (b ? b->get_mode() : upass::Mode::unknown) : e.mode;
   if (b && !field.empty()) {
     if (mode == upass::Mode::unknown) {
       if (const auto& fm = b->get_attr(field, "fmode"); !fm.is_invalid() && fm.is_just_i64()) {
@@ -135,13 +135,13 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
     if (!ti.is_comptime) {
       if (const auto& fc = b->get_attr(field, "fcomptime"); !fc.is_invalid() && !fc.is_known_false()) {
         ti.is_comptime = true;
-        any            = true;
+        any = true;
       }
     }
   }
   if (mode != upass::Mode::unknown) {
     ti.mode = mode;
-    any     = true;
+    any = true;
   }
   // Not-yet-applied dotted decl facts (dotted type_spec before the field's
   // first value write — e.g. the inliner's typed tuple-param prologue).
@@ -149,20 +149,31 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
     if (auto pit = st.pending_decl_facts.find(std::string(var)); pit != st.pending_decl_facts.end()) {
       const auto& pf = pit->second;
       switch (pf.kind) {
-        case upass::Kind::boolean: ti.kind = Num::boolean; ti.has_type_spec = true; any = true; break;
-        case upass::Kind::string : ti.kind = Num::string; ti.has_type_spec = true; any = true; break;
-        case upass::Kind::integer: ti.has_type_spec = true; any = true; break;
+        case upass::Kind::boolean:
+          ti.kind = Num::boolean;
+          ti.has_type_spec = true;
+          any = true;
+          break;
+        case upass::Kind::string:
+          ti.kind = Num::string;
+          ti.has_type_spec = true;
+          any = true;
+          break;
+        case upass::Kind::integer:
+          ti.has_type_spec = true;
+          any = true;
+          break;
         default: break;
       }
       if (!pf.decl_max.is_invalid()) {
-        ti.range_max     = pf.decl_max;
+        ti.range_max = pf.decl_max;
         ti.has_type_spec = true;
-        any              = true;
+        any = true;
       }
       if (!pf.decl_min.is_invalid()) {
-        ti.range_min     = pf.decl_min;
+        ti.range_min = pf.decl_min;
         ti.has_type_spec = true;
-        any              = true;
+        any = true;
       }
       if (ti.range_min && ti.kind != Num::boolean && ti.kind != Num::string) {
         ti.kind = ti.range_min->is_negative() ? Num::signed_int : Num::unsigned_int;
@@ -176,11 +187,14 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
       }
       if (pf.comptime) {
         ti.is_comptime = true;
-        any            = true;
+        any = true;
       }
       switch (pf.mode) {
         case upass::Mode::unknown: break;
-        default                  : ti.mode = pf.mode; any = true; break;
+        default:
+          ti.mode = pf.mode;
+          any = true;
+          break;
       }
     }
   }
@@ -189,9 +203,9 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
   if (ti.bits == 0 && b) {
     const auto& bv = field.empty() ? b->get_attr("bits") : b->get_attr(field, "bits");
     if (!bv.is_invalid() && bv.is_just_i64()) {
-      ti.bits          = static_cast<uint32_t>(bv.to_just_i64());
+      ti.bits = static_cast<uint32_t>(bv.to_just_i64());
       ti.has_type_spec = true;
-      any              = true;
+      any = true;
     }
   }
   // io PORT facts come from io_meta: kind+bits, plus the EXACT int(min,max)
@@ -200,7 +214,7 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
   // just `bits` — lets downstream max/min derivation and overload range-fit use
   // the precise bounds instead of a power-of-two `bits` window (review cat 1 R1).
   if (ti.kind == Num::none && ti.bits == 0 && ln != nullptr) {
-    auto        merge_port = [&](const Lnast_io_entry& pe) {
+    auto merge_port = [&](const Lnast_io_entry& pe) {
       if (pe.bits == 0 && pe.kind != Io_kind::boolean && !pe.has_range) {
         return false;  // unbounded/untyped (template port) — nothing to pin
       }
@@ -214,13 +228,13 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
         if (pe.has_range) {
           ti.range_min = *Dlop::create_integer(pe.range_min);
           ti.range_max = *Dlop::create_integer(pe.range_max);
-          ti.kind      = pe.range_min < 0 ? Num::signed_int : Num::unsigned_int;
+          ti.kind = pe.range_min < 0 ? Num::signed_int : Num::unsigned_int;
         } else if (pe.wide_range_min && pe.wide_range_max) {
           // The exact bounds of a port past an i64 (a 62+-bit unsigned or
           // 63+-bit signed one), never its `bits` window.
           ti.range_min = *pe.wide_range_min;
           ti.range_max = *pe.wide_range_max;
-          ti.kind      = pe.wide_range_min->is_negative() ? Num::signed_int : Num::unsigned_int;
+          ti.kind = pe.wide_range_min->is_negative() ? Num::signed_int : Num::unsigned_int;
         }
       }
       any = true;
@@ -247,8 +261,7 @@ inline std::optional<Facts> lookup(const Symbol_table& st, const Lnast* ln, std:
 
 // A scalar alias with the exact envelope of U<N>/S<N> uses that same
 // cast for constant folding and hardware lowering, including in an inline frame.
-inline std::optional<Typecast_info> resolve_typecast(const Symbol_table& st, const Lnast* ln, std::string_view raw,
-                                                     std::string_view scoped) {
+inline std::optional<Typecast_info> resolve_typecast(const Symbol_table& st, const Lnast* ln, std::string_view raw, std::string_view scoped) {
   if (auto builtin = classify_typecast(raw)) {
     return builtin;
   }
@@ -257,13 +270,11 @@ inline std::optional<Typecast_info> resolve_typecast(const Symbol_table& st, con
     return std::nullopt;
   }
   const auto facts = lookup(st, ln, scoped);
-  if (!facts || !facts->bits || !facts->range_min || !facts->range_max
-      || (facts->kind != Num::signed_int && facts->kind != Num::unsigned_int)) {
+  if (!facts || !facts->bits || !facts->range_min || !facts->range_max || (facts->kind != Num::signed_int && facts->kind != Num::unsigned_int)) {
     return std::nullopt;
   }
   const bool sign = facts->kind == Num::signed_int;
-  if (!facts->range_min->same_repr(min_from_bits(facts->bits, sign))
-      || !facts->range_max->same_repr(max_from_bits(facts->bits, sign))) {
+  if (!facts->range_min->same_repr(min_from_bits(facts->bits, sign)) || !facts->range_max->same_repr(max_from_bits(facts->bits, sign))) {
     return std::nullopt;
   }
   return Typecast_info{Typecast_kind::to_sized, sign, static_cast<int>(facts->bits)};
@@ -303,9 +314,7 @@ inline bool is_1d_array_bundle(const Bundle& b) {
   const auto& flat = b.get_attr("__array_flat_size");
   return flat.is_invalid() || flat.same_repr(b.get_attr("__array_size"));
 }
-inline bool is_1d_scalar_array_port(const Lnast_io_entry* pe) {
-  return pe != nullptr && pe->array_size > 0 && pe->inner_dims.empty() && pe->elem_bits > 0;
-}
+inline bool is_1d_scalar_array_port(const Lnast_io_entry* pe) { return pe != nullptr && pe->array_size > 0 && pe->inner_dims.empty() && pe->elem_bits > 0; }
 
 // The declared facts of an OPERAND: `name` itself, or, for a tuple_get temp
 // (`child.o`, `t.f`, which has no type of its own), the field it was read
@@ -340,17 +349,17 @@ inline std::optional<Facts> lookup_operand(const Symbol_table& st, const Lnast* 
       if (const auto ab = st.get_bundle(ae->second); ab) {
         const auto& emax = ab->get_attr("__elem_max");
         const auto& emin = ab->get_attr("__elem_min");
-        Facts       ef;
+        Facts ef;
         if (array_elem_is_bool(*ab)) {
-          ef.kind          = Num::boolean;
+          ef.kind = Num::boolean;
           ef.has_type_spec = true;
           return ef;
         }
         if (!emax.is_invalid() && !emin.is_invalid() && emax.is_integer() && emin.is_integer()) {
           ef.has_type_spec = true;
-          ef.range_max     = emax;
-          ef.range_min     = emin;
-          ef.kind          = emin.is_negative() ? Num::signed_int : Num::unsigned_int;
+          ef.range_max = emax;
+          ef.range_min = emin;
+          ef.kind = emin.is_negative() ? Num::signed_int : Num::unsigned_int;
           ef.bits = emin.is_negative() ? static_cast<uint32_t>(std::max<int64_t>(emax.get_signed_bits(), emin.get_signed_bits()))
                                        : static_cast<uint32_t>(emax.get_payload_bits());
           return ef;
@@ -363,8 +372,8 @@ inline std::optional<Facts> lookup_operand(const Symbol_table& st, const Lnast* 
           ef.kind = Num::boolean;
           return ef;
         }
-        ef.bits      = static_cast<uint32_t>(pe->elem_bits);
-        ef.kind      = pe->elem_signed ? Num::signed_int : Num::unsigned_int;
+        ef.bits = static_cast<uint32_t>(pe->elem_bits);
+        ef.kind = pe->elem_signed ? Num::signed_int : Num::unsigned_int;
         ef.range_max = upass::max_from_bits(ef.bits, pe->elem_signed);
         ef.range_min = upass::min_from_bits(ef.bits, pe->elem_signed);
         return ef;
@@ -400,12 +409,10 @@ inline upass::Kind operand_kind(const Symbol_table& st, const Lnast* ln, std::st
       case Io_kind::none   : break;
     }
   }
-  if (const auto origin = st.tget_origin.find(name);
-      origin != st.tget_origin.end() && st.sub_output_range(origin->second) != nullptr) {
+  if (const auto origin = st.tget_origin.find(name); origin != st.tget_origin.end() && st.sub_output_range(origin->second) != nullptr) {
     return upass::Kind::integer;
   }
-  if (const auto h = st.sub_output_ranges.find(name);
-      h != st.sub_output_ranges.end() && h->second.size() == 1 && st.single_output_port.contains(name)) {
+  if (const auto h = st.sub_output_ranges.find(name); h != st.sub_output_ranges.end() && h->second.size() == 1 && st.single_output_port.contains(name)) {
     return upass::Kind::integer;
   }
   return upass::Kind::unknown;

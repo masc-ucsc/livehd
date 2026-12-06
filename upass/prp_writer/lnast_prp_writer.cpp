@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "lnast_prp_writer.hpp"
 
@@ -20,8 +20,8 @@
 #include "default_prologue.hpp"
 #include "file_name.hpp"  // livehd::unit_file_stem -- the file an import names
 #include "io_port_rules.hpp"
-#include "pyrope_ident.hpp"
 #include "lnast_ranges.hpp"
+#include "pyrope_ident.hpp"
 #include "range_bits.hpp"
 #include "str_tools.hpp"
 
@@ -36,7 +36,7 @@ void Lnast_prp_writer::prepare() {
     return;
   }
   prepared_ = true;
-  depth     = 0;
+  depth = 0;
   nid_stack = {};
   scan_nested_defs();       // feeds both statement drops below
   scan_dead_init_stores();  // BEFORE analyze_folding: a dropped dead store makes
@@ -84,7 +84,7 @@ void Lnast_prp_writer::scan_nested_defs() {
     return;
   }
   std::vector<Lnast_nid> work;
-  auto                   push_kids = [&](Lnast_nid n) {
+  auto push_kids = [&](Lnast_nid n) {
     for (auto g = lnast->get_child(n); !g.is_invalid(); g = lnast->get_sibling_next(g)) {
       work.push_back(g);
     }
@@ -96,7 +96,7 @@ void Lnast_prp_writer::scan_nested_defs() {
     auto n = work.back();
     work.pop_back();
     const auto t = lnast->get_type(n);
-    auto       v = lnast->get_child(n);
+    auto v = lnast->get_child(n);
     if (!v.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(v)) && defines_child0(t) && !Lnast_ntype::is_declare(t)) {
       nested_def_names_.insert(std::string(strip_prefix(lnast->get_name(v))));
     }
@@ -112,7 +112,7 @@ void Lnast_prp_writer::scan_dead_init_stores() {
   absl::flat_hash_map<std::string, Lnast_nid> pending;  // name -> its last un-read const def
   for (auto c = lnast->get_child(stmts); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
     const auto t = lnast->get_type(c);
-    auto       v = lnast->get_child(c);
+    auto v = lnast->get_child(c);
 
     // Any READ of a pending name keeps that def alive.
     absl::flat_hash_set<std::string> reads;
@@ -303,7 +303,7 @@ std::string Lnast_prp_writer::ssa_emit_name_for(std::string_view name, size_t po
     return cached->second;
   }
   const std::string base(name.substr(0, pos));
-  uint64_t          version = 0;
+  uint64_t version = 0;
   for (size_t i = pos + 7; i < name.size() && version < (1ULL << 40); ++i) {
     version = version * 10 + static_cast<uint64_t>(name[i] - '0');
   }
@@ -558,11 +558,11 @@ static std::string_view peel_escape_ticks(std::string_view s) {
 // collapsing into one opaque quoted leaf.
 static std::string quote_module_path(std::string_view path) {
   std::string out;
-  size_t      start = 0;
+  size_t start = 0;
   for (;;) {
-    auto             dot  = next_unquoted_dot(path, start);
+    auto dot = next_unquoted_dot(path, start);
     std::string_view comp = path.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
-    comp                  = peel_escape_ticks(comp);
+    comp = peel_escape_ticks(comp);
     if (is_plain_pyrope_ident(comp)) {
       out.append(comp);
     } else {
@@ -583,9 +583,9 @@ static std::string quote_module_path(std::string_view path) {
 
 static std::string quote_kw_path(std::string_view path) {
   std::string out;
-  size_t      start = 0;
+  size_t start = 0;
   for (;;) {
-    auto             dot  = path.find('.', start);
+    auto dot = path.find('.', start);
     std::string_view comp = path.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
     if (should_quote_pyrope_ident(comp)) {
       out.push_back('`');
@@ -612,7 +612,7 @@ static std::string quote_kw_path(std::string_view path) {
 static std::optional<std::string> quote_field_path(std::string_view path) {
   size_t start = 0;
   for (;;) {
-    const auto dot  = path.find('.', start);
+    const auto dot = path.find('.', start);
     const auto comp = path.substr(start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
     if (!is_pyrope_ident_spelling(comp)) {
       return std::nullopt;
@@ -764,7 +764,7 @@ std::string Lnast_prp_writer::strip_prefix(std::string_view name) const {
   // emittable `t<id>` (collision-checked). A trailing `.field` (e.g. a detuple
   // temp `%t0.0`) keeps its field path on the mapped head, then quotes if needed.
   if (!name.empty() && name[0] == '%') {
-    auto        dot  = name.find('.');
+    auto dot = name.find('.');
     std::string head = emit_name_for(dot == std::string_view::npos ? name : name.substr(0, dot));
     if (dot != std::string_view::npos) {
       head += std::string(name.substr(dot));
@@ -864,8 +864,7 @@ void Lnast_prp_writer::write_node() {
     default                     : {
       // Unknown node — record it (the pass fails the compile unless debug) and
       // emit a comment so the output stays parseable.
-      emit_unimplemented(
-          std::format("unhandled node type {} ({})", static_cast<int>(current_ntype()), Lnast_ntype::to_sv(current_ntype())));
+      emit_unimplemented(std::format("unhandled node type {} ({})", static_cast<int>(current_ntype()), Lnast_ntype::to_sv(current_ntype())));
       break;
     }
   }
@@ -884,8 +883,7 @@ void Lnast_prp_writer::emit_unimplemented(std::string_view what) {
 
 void Lnast_prp_writer::write_top() {
   if (!lnast->get_simulation_init().empty()) {
-    emit_unimplemented(
-        "SV plusarg initial blocks cannot yet be emitted as Pyrope source; use ln or lg to preserve simulation initialization");
+    emit_unimplemented("SV plusarg initial blocks cannot yet be emitted as Pyrope source; use ln or lg to preserve simulation initialization");
   }
   write_module_imports();
   // A package namespace unit (slang provenance flow): emit the exports straight
@@ -963,21 +961,21 @@ void Lnast_prp_writer::write_module_imports() {
   struct Import {
     std::string call_name;
     std::string module_name;
-    bool        emitted_sibling{false};
+    bool emitted_sibling{false};
   };
-  const std::string   self(lnast->get_top_module_name());
+  const std::string self(lnast->get_top_module_name());
   std::vector<Import> imports;
   // No emitted siblings and no blackbox list ⇒ nothing a callee could resolve to.
-  const bool          resolvable = known_modules_ != nullptr || !lnast->get_external_modules().empty();
+  const bool resolvable = known_modules_ != nullptr || !lnast->get_external_modules().empty();
   for (const auto& call : func_call_callees_) {
     if (!resolvable) {
       break;
     }
     std::string resolved;
-    bool        emitted_sibling = false;
+    bool emitted_sibling = false;
     if (known_modules_ != nullptr) {
       if (known_modules_->contains(call)) {
-        resolved        = call;
+        resolved = call;
         emitted_sibling = true;
       } else {
         const std::string suffix = "." + call;
@@ -987,7 +985,7 @@ void Lnast_prp_writer::write_module_imports() {
               resolved.clear();  // ambiguous tail: a bare call cannot choose
               break;
             }
-            resolved        = candidate;
+            resolved = candidate;
             emitted_sibling = true;
           }
         }
@@ -1009,9 +1007,8 @@ void Lnast_prp_writer::write_module_imports() {
     }
     imports.push_back({call, resolved, emitted_sibling});
   }
-  std::sort(imports.begin(), imports.end(), [](const Import& lhs, const Import& rhs) {
-    return std::tie(lhs.module_name, lhs.call_name) < std::tie(rhs.module_name, rhs.call_name);
-  });
+  std::sort(imports.begin(), imports.end(),
+            [](const Import& lhs, const Import& rhs) { return std::tie(lhs.module_name, lhs.call_name) < std::tie(rhs.module_name, rhs.call_name); });
 
   // Every name the body DECLARES or WRITES, plus the ports, shares the namespace
   // of the file-scope `const <alias> = import(...)` binding: Verilog keeps nets
@@ -1044,19 +1041,18 @@ void Lnast_prp_writer::write_module_imports() {
   // `file.entity` spelling only resolves through an import const, and there is
   // none (nor may there be: it would redeclare the lambda).
   for (const auto& [call, resolved] : same_file_callee_) {
-    const auto  dot         = resolved.rfind('.');
-    std::string alias       = dot == std::string::npos ? resolved : resolved.substr(dot + 1);
-    import_alias_[call]     = alias;
+    const auto dot = resolved.rfind('.');
+    std::string alias = dot == std::string::npos ? resolved : resolved.substr(dot + 1);
+    import_alias_[call] = alias;
     import_alias_[resolved] = alias;
   }
   for (const auto& imp : imports) {
-    const auto  dot   = imp.module_name.rfind('.');
+    const auto dot = imp.module_name.rfind('.');
     std::string alias = dot == std::string::npos ? imp.module_name : imp.module_name.substr(dot + 1);
     if (inst_names.contains(alias) || body_names.contains(alias)) {
       do {
         alias += "_t";
-      } while (inst_names.contains(alias) || body_names.contains(alias)
-               || (known_modules_ != nullptr && known_modules_->contains(alias)));
+      } while (inst_names.contains(alias) || body_names.contains(alias) || (known_modules_ != nullptr && known_modules_->contains(alias)));
     }
 
     // `import("<file>.<entity>")` — the file the sibling lands in, then the pub
@@ -1068,10 +1064,10 @@ void Lnast_prp_writer::write_module_imports() {
     // The FILE component is the stem pass.prp_writer actually wrote: a unit name
     // past the file-name cap lands in a shortened `<head>_<sha256>.prp`, and an
     // import of the long spelling never resolves on recompile.
-    const std::string file  = dot == std::string::npos ? imp.module_name : imp.module_name.substr(0, dot);
-    const std::string ent   = dot == std::string::npos ? imp.module_name : imp.module_name.substr(dot + 1);
-    const std::string path  = livehd::unit_file_stem(file) + "." + ent;
-    import_alias_[imp.call_name]   = alias;
+    const std::string file = dot == std::string::npos ? imp.module_name : imp.module_name.substr(0, dot);
+    const std::string ent = dot == std::string::npos ? imp.module_name : imp.module_name.substr(dot + 1);
+    const std::string path = livehd::unit_file_stem(file) + "." + ent;
+    import_alias_[imp.call_name] = alias;
     import_alias_[imp.module_name] = alias;
     lines.emplace_back("const " + quote_module_path(alias) + " = import(\"" + escape_string(path) + "\")\n");
   }
@@ -1107,20 +1103,19 @@ void Lnast_prp_writer::write_module_imports() {
       if (std::find(header_sink_->begin(), header_sink_->end(), l) != header_sink_->end()) {
         continue;  // byte-identical binding already present
       }
-      const auto  eq      = l.find(" = ");
-      std::string bound   = eq == std::string::npos ? l : l.substr(0, eq);  // "const <alias>"
-      auto        clashes = [&](const std::string& b) {
-        return std::any_of(header_sink_->begin(), header_sink_->end(), [&](const std::string& have) {
-          return have.compare(0, b.size(), b) == 0 && have.size() > b.size() && have[b.size()] == ' ';
-        });
+      const auto eq = l.find(" = ");
+      std::string bound = eq == std::string::npos ? l : l.substr(0, eq);  // "const <alias>"
+      auto clashes = [&](const std::string& b) {
+        return std::any_of(header_sink_->begin(), header_sink_->end(),
+                           [&](const std::string& have) { return have.compare(0, b.size(), b) == 0 && have.size() > b.size() && have[b.size()] == ' '; });
       };
       if (eq != std::string::npos && clashes(bound)) {
         const std::string alias = bound.substr(std::string_view("const ").size());
-        std::string       fresh = alias;
-        std::string       fresh_bound;
+        std::string fresh = alias;
+        std::string fresh_bound;
         do {
-          fresh       += "_i";
-          fresh_bound  = "const " + fresh;
+          fresh += "_i";
+          fresh_bound = "const " + fresh;
         } while (clashes(fresh_bound));
         for (auto& [call, a] : import_alias_) {
           if (a == alias) {
@@ -1145,7 +1140,7 @@ void Lnast_prp_writer::write_module() {
   Lnast_nid io_nid = cur;
 
   const bool verilog_origin = lnast->is_verilog_origin();
-  const bool is_pipe        = !verilog_origin && lnast->get_lambda_kind() == "pipe";
+  const bool is_pipe = !verilog_origin && lnast->get_lambda_kind() == "pipe";
   {
     absl::flat_hash_set<std::string> defaults;
     for (const auto& e : lnast->io_meta().inputs) {
@@ -1155,11 +1150,9 @@ void Lnast_prp_writer::write_module() {
     }
     default_prologue_ = upass::unused_default_prologue(*lnast, lnast->get_sibling_next(io_nid), defaults, {});
   }
-  const bool is_mod = is_pipe || (!verilog_origin && lnast->get_lambda_kind() == "mod")
-                      || body_has_state(lnast->get_sibling_next(io_nid))
-                      || (verilog_origin && std::ranges::any_of(lnast->io_meta().inputs, [&](const auto& port) {
-                            return is_clock_input(port) && !is_clock_data(port.name);
-                          }));
+  const bool is_mod = is_pipe || (!verilog_origin && lnast->get_lambda_kind() == "mod") || body_has_state(lnast->get_sibling_next(io_nid))
+                      || (verilog_origin
+                          && std::ranges::any_of(lnast->io_meta().inputs, [&](const auto& port) { return is_clock_input(port) && !is_clock_data(port.name); }));
   // Re-nest flattened tuple-port leaves BEFORE the header (and before any body
   // pass caches a stripped name): fills port_group_text_/port_group_skip_ for
   // emit_port_group, plus bundle_fields_/declared_ so body accesses print the
@@ -1173,10 +1166,10 @@ void Lnast_prp_writer::write_module() {
   print("pub ");
   if (is_pipe) {
     print("pipe");
-    auto in_tup  = lnast->get_child(io_nid);
+    auto in_tup = lnast->get_child(io_nid);
     auto out_tup = in_tup.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(in_tup);
-    auto output  = out_tup.is_invalid() ? Lnast_nid{} : lnast->get_child(out_tup);
-    auto stages  = output.is_invalid() ? Lnast_nid{} : find_stages_child(output);
+    auto output = out_tup.is_invalid() ? Lnast_nid{} : lnast->get_child(out_tup);
+    auto stages = output.is_invalid() ? Lnast_nid{} : find_stages_child(output);
     if (!stages.is_invalid()) {
       auto lo = lnast->get_child(stages);
       auto hi = lo.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(lo);
@@ -1196,7 +1189,7 @@ void Lnast_prp_writer::write_module() {
   // header is what makes the output re-parse to the same unit.
   if (lnast->has_generics()) {
     print("<");
-    const auto& names    = lnast->get_generics();
+    const auto& names = lnast->get_generics();
     const auto& defaults = lnast->get_generic_defaults();
     for (size_t i = 0; i < names.size(); ++i) {
       if (i != 0) {
@@ -1253,7 +1246,7 @@ void Lnast_prp_writer::write_module() {
   collect_folded_attrs(stmts_nid);  // gather reg/mem attrs to fold into declares
   for (const auto& [reg, tok] : implicit_pin_inject_) {
     auto& slot = folded_attrs_[reg];
-    slot       = slot.empty() ? tok : slot + ", " + tok;
+    slot = slot.empty() ? tok : slot + ", " + tok;
   }
   if (!stmts_nid.is_invalid()) {
     // A `clock_pin=X` / `reset_pin=X` on a reg/latch declare READS X
@@ -1275,7 +1268,7 @@ void Lnast_prp_writer::write_module() {
         }
         for (auto s = lnast->get_child(b); !s.is_invalid(); s = lnast->get_sibling_next(s)) {
           const auto st = lnast->get_type(s);
-          auto       s0 = lnast->get_child(s);
+          auto s0 = lnast->get_child(s);
           if (st == Lnast_ntype::Lnast_ntype_if || st == Lnast_ntype::Lnast_ntype_unique_if) {
             self(self, s, out);
           } else if (!s0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(s0)) && defines_child0(st)) {
@@ -1350,16 +1343,16 @@ void Lnast_prp_writer::write_module() {
     // (the pin nets plus minted aliases): dead-signal removal and instance-
     // output inlining must not fold a name an attr string spells out.
     std::map<std::string, std::string> pin_alias;  // net -> alias (ordered for deterministic emission)
-    absl::flat_hash_set<std::string>   pin_wire_hoist;
+    absl::flat_hash_set<std::string> pin_wire_hoist;
     pin_cone_ = pin_dep_nets_;
     if (!pin_dep_nets_.empty()) {
       // Count every definition of a name at ANY nesting depth (an if-arm store
       // or a nested set_mask is a def) and remember each name's single
       // top-level def when there is exactly one.
-      absl::flat_hash_map<std::string, int>       def_count;
+      absl::flat_hash_map<std::string, int> def_count;
       absl::flat_hash_map<std::string, Lnast_nid> top_def;
-      absl::flat_hash_set<std::string>            nonstate_declared;
-      std::function<void(Lnast_nid, bool)>        scan_defs = [&](Lnast_nid n, bool top) {
+      absl::flat_hash_set<std::string> nonstate_declared;
+      std::function<void(Lnast_nid, bool)> scan_defs = [&](Lnast_nid n, bool top) {
         for (auto s = lnast->get_child(n); !s.is_invalid(); s = lnast->get_sibling_next(s)) {
           const auto st = lnast->get_type(s);
           if (Lnast_ntype::is_stmts(st) || st == Lnast_ntype::Lnast_ntype_if || st == Lnast_ntype::Lnast_ntype_unique_if) {
@@ -1394,8 +1387,8 @@ void Lnast_prp_writer::write_module() {
         bool plain_single_store = false;
         if (dc->second == 1 && nonstate_declared.count(nm) == 0u && nm.find('.') == std::string::npos) {
           if (auto td = top_def.find(nm); td != top_def.end() && lnast->get_type(td->second) == Lnast_ntype::Lnast_ntype_store) {
-            auto s0            = lnast->get_child(td->second);
-            auto s1            = s0.is_invalid() ? s0 : lnast->get_sibling_next(s0);
+            auto s0 = lnast->get_child(td->second);
+            auto s1 = s0.is_invalid() ? s0 : lnast->get_sibling_next(s0);
             // Only a plain 2-child store is a single assignment (a set_mask
             // emits a copy plus a masked write — two drivers).
             plain_single_store = !s1.is_invalid() && lnast->is_last_child(s1);
@@ -1407,8 +1400,8 @@ void Lnast_prp_writer::write_module() {
         }
         std::string alias = nm + "__pinw";
         std::replace(alias.begin(), alias.end(), '.', '_');
-        for (int i = 2; def_count.count(alias) != 0u || declared_.count(alias) != 0u || pin_cone_.count(alias) != 0u
-                        || wire_decl.count(alias) != 0u || state_decl_pre.count(alias) != 0u;
+        for (int i = 2; def_count.count(alias) != 0u || declared_.count(alias) != 0u || pin_cone_.count(alias) != 0u || wire_decl.count(alias) != 0u
+                        || state_decl_pre.count(alias) != 0u;
              ++i) {
           alias = nm + "__pinw" + std::to_string(i);
           std::replace(alias.begin(), alias.end(), '.', '_');
@@ -1486,10 +1479,10 @@ void Lnast_prp_writer::write_module() {
     // bundle-consistent throughout. Only homogeneous-mode wire/mut leaf sets are
     // bundled (a leaf with a nested dot or a mixed mode leaves its base alone).
     {
-      std::vector<std::string>                                                           base_order;
+      std::vector<std::string> base_order;
       absl::flat_hash_map<std::string, std::vector<std::pair<std::string, std::string>>> bf;  // base -> [(field,type)]
-      absl::flat_hash_map<std::string, std::string>                                      base_mode;
-      absl::flat_hash_set<std::string>                                                   base_bad;
+      absl::flat_hash_map<std::string, std::string> base_mode;
+      absl::flat_hash_set<std::string> base_bad;
       for (auto c = lnast->get_child(stmts_nid); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
         if (!Lnast_ntype::is_declare(lnast->get_type(c))) {
           continue;
@@ -1499,19 +1492,18 @@ void Lnast_prp_writer::write_module() {
           continue;
         }
         std::string raw(lnast->get_name(v));  // RAW dotted leaf name (no strip_prefix escaping)
-        auto        dot = raw.find('.');
+        auto dot = raw.find('.');
         if (dot == std::string::npos || raw[0] == '%') {
           continue;
         }
-        auto        c1   = lnast->get_sibling_next(v);
-        auto        c2   = c1.is_invalid() ? c1 : lnast->get_sibling_next(c1);
-        std::string mode = (!c2.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c2))) ? std::string(lnast->get_name(c2))
-                                                                                            : std::string("mut");
+        auto c1 = lnast->get_sibling_next(v);
+        auto c2 = c1.is_invalid() ? c1 : lnast->get_sibling_next(c1);
+        std::string mode = (!c2.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c2))) ? std::string(lnast->get_name(c2)) : std::string("mut");
         if (mode != "wire") {
           continue;  // only a plain `wire` leaf bundles — detuple re-splits a `wire`
                      // tuple; a `mut` tuple is left to constprop (kind/overflow checks)
         }
-        std::string base  = raw.substr(0, dot);
+        std::string base = raw.substr(0, dot);
         std::string field = raw.substr(dot + 1);
         if (field.find('.') != std::string::npos) {
           base_bad.insert(base);  // nested leaf — leave the whole base unbundled
@@ -1537,7 +1529,7 @@ void Lnast_prp_writer::write_module() {
             auto f0 = lnast->get_child(c);
             if (!f0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(f0))) {
               std::string nm(lnast->get_name(f0));
-              auto        f1 = lnast->get_sibling_next(f0);
+              auto f1 = lnast->get_sibling_next(f0);
               // exactly 2 children (ref + value) AND the ref is a bare base name
               if (!f1.is_invalid() && lnast->get_sibling_next(f1).is_invalid() && nm.find('.') == std::string::npos) {
                 base_bad.insert(nm);
@@ -1607,8 +1599,7 @@ void Lnast_prp_writer::write_module() {
         return;
       }
       int64_t n = 0;
-      if (auto [p, ec] = std::from_chars(sz.data() + 1, sz.data() + sz.size() - 1, n);
-          ec == std::errc() && p == sz.data() + sz.size() - 1 && n > 0) {
+      if (auto [p, ec] = std::from_chars(sz.data() + 1, sz.data() + sz.size() - 1, n); ec == std::errc() && p == sz.data() + sz.size() - 1 && n > 0) {
         const std::string nm(strip_prefix(lnast->get_name(c0)));
         array_decl_size_[nm] = n;
         // Only a bounded integer declares a concat element window.
@@ -1629,7 +1620,7 @@ void Lnast_prp_writer::write_module() {
     }
 
     {
-      absl::flat_hash_set<std::string>              top_decl, nonmut_decl, store_lhs;
+      absl::flat_hash_set<std::string> top_decl, nonmut_decl, store_lhs;
       absl::flat_hash_map<std::string, std::string> nested_wire_decl;  // name -> rendered type (or "")
       // The `stmts` that declares each nested wire, and the body order of that
       // declaration.  A wire whose whole reference footprint sits inside its own
@@ -1638,17 +1629,17 @@ void Lnast_prp_writer::write_module() {
       // leaving it there keeps it next to the first use instead of thousands of
       // lines away at the function top (XiangShan's SSIT declares ~4k of these
       // inside one `if`).
-      absl::flat_hash_map<std::string, Lnast_nid>   nested_wire_scope;
-      absl::flat_hash_map<std::string, uint32_t>    nested_wire_order;
-      absl::flat_hash_map<std::string, uint32_t>    first_touch_order;
-      uint32_t                                      walk_order = 0;
+      absl::flat_hash_map<std::string, Lnast_nid> nested_wire_scope;
+      absl::flat_hash_map<std::string, uint32_t> nested_wire_order;
+      absl::flat_hash_map<std::string, uint32_t> first_touch_order;
+      uint32_t walk_order = 0;
       // Body order of each name's first WRITE and first READ (a declare's own
       // name is not a read).  A net whose SINGLE write precedes every read needs
       // no position independence, so it can be emitted as a `const X:T = nil`
       // forward declaration instead of a `wire` — same hardware, but the
       // re-parse also gets def-before-use and single-bind checking.
-      absl::flat_hash_map<std::string, uint32_t>    first_def_order;
-      absl::flat_hash_map<std::string, uint32_t>    first_read_order;
+      absl::flat_hash_map<std::string, uint32_t> first_def_order;
+      absl::flat_hash_map<std::string, uint32_t> first_read_order;
       // Nested `mut` declares, keyed name -> the declaration the hoist must
       // REBUILD.  This MUST carry the type and the initializer, not just the name:
       // the hoisted prologue below re-emits the declaration and `suppress_decl_`
@@ -1673,7 +1664,7 @@ void Lnast_prp_writer::write_module() {
         std::string ty;    // rendered type suffix, or "" (untyped)
         std::string init;  // rendered comptime initializer, or "" (seed with 0)
       };
-      absl::flat_hash_map<std::string, Nested_mut>                              nested_mut_decl;
+      absl::flat_hash_map<std::string, Nested_mut> nested_mut_decl;
       // Definition count per name, over EVERY statement that writes it, in any
       // scope and of any node type (a `store` re-bind, an op node whose child0 is
       // the def — `x = a + b` is a `plus`, not a `store` — a set_mask, a func_call
@@ -1681,17 +1672,17 @@ void Lnast_prp_writer::write_module() {
       // needs no `mut X = 0` prologue: the store itself can declare it in place.
       // Counting only `store`s would MISS an op-node def and wrongly call a
       // twice-written name single-store (yielding a duplicate declaration).
-      absl::flat_hash_map<std::string, int>                                     def_count;
+      absl::flat_hash_map<std::string, int> def_count;
       // Names written from a NESTED scope (inside an if/loop arm). Paired with
       // def_count it identifies a compiler temp the reader's mux lowering writes
       // from sibling arms — see the hoist below.
-      absl::flat_hash_set<std::string>                                          nested_def;
+      absl::flat_hash_set<std::string> nested_def;
       // SCOPE FOOTPRINT per name: the `stmts` node each def / read sits under.
       // A name whose whole footprint fits inside the scope of its FIRST def needs
       // no hoisted `mut X = 0` prologue — that def declares it in place, which
       // also leaves a single-use temp foldable at its use. Only a name reached
       // from a SIBLING (or enclosing) scope needs the function-top seed.
-      absl::flat_hash_map<std::string, Lnast_nid>                               first_def_scope;
+      absl::flat_hash_map<std::string, Lnast_nid> first_def_scope;
       absl::flat_hash_map<std::string, absl::flat_hash_map<int64_t, Lnast_nid>> touch_scope;
       auto note_scope = [&](const std::string& nm, Lnast_nid sc, bool is_def) {
         if (is_def && first_def_scope.find(nm) == first_def_scope.end()) {
@@ -1703,8 +1694,8 @@ void Lnast_prp_writer::write_module() {
       auto scan = [&](auto&& self, Lnast_nid n, bool top) -> void {
         for (auto c = lnast->get_child(n); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
           ++walk_order;  // pre-order body position, for the def-before-use test below
-          const auto t     = lnast->get_type(c);
-          auto       v     = lnast->get_child(c);
+          const auto t = lnast->get_type(c);
+          auto v = lnast->get_child(c);
           const bool v_ref = !v.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(v));
           // Only a def whose PARENT is a `stmts` is a real statement write; a
           // `store` under a `func_call` is a named ARGUMENT (`mul(a=in1)`), and a
@@ -1737,8 +1728,7 @@ void Lnast_prp_writer::write_module() {
             } else if (auto cond = lnast->get_child(c); !cond.is_invalid()) {
               collect_node_reads(cond, rr);  // an if's CONDITION only; arms recurse
             }
-            const std::string self_decl
-                = (v_ref && Lnast_ntype::is_declare(t)) ? std::string(strip_prefix(lnast->get_name(v))) : std::string{};
+            const std::string self_decl = (v_ref && Lnast_ntype::is_declare(t)) ? std::string(strip_prefix(lnast->get_name(v))) : std::string{};
             for (const auto& r : rr) {
               note_scope(r, n, /*is_def=*/false);
               if (r != self_decl) {
@@ -1747,12 +1737,11 @@ void Lnast_prp_writer::write_module() {
             }
           }
           if (v_ref && Lnast_ntype::is_declare(t)) {
-            auto        nm     = std::string(strip_prefix(lnast->get_name(v)));
-            auto        c1     = lnast->get_sibling_next(v);
-            auto        c2     = c1.is_invalid() ? c1 : lnast->get_sibling_next(c1);
-            std::string mode   = (!c2.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c2))) ? std::string(lnast->get_name(c2))
-                                                                                                  : std::string("mut");
-            const bool  is_mut = mode.rfind("mut", 0) == 0;
+            auto nm = std::string(strip_prefix(lnast->get_name(v)));
+            auto c1 = lnast->get_sibling_next(v);
+            auto c2 = c1.is_invalid() ? c1 : lnast->get_sibling_next(c1);
+            std::string mode = (!c2.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c2))) ? std::string(lnast->get_name(c2)) : std::string("mut");
+            const bool is_mut = mode.rfind("mut", 0) == 0;
             if (top) {
               top_decl.insert(nm);
             }
@@ -1773,8 +1762,8 @@ void Lnast_prp_writer::write_module() {
             } else if (!top) {
               // declare( ref, type, const(qualifier), [init] ) — same child walk as
               // write_declare, whose emission this hoist replaces.
-              auto        ty = c1.is_invalid() ? std::string{} : render_type_at(c1);
-              auto        c3 = c2.is_invalid() ? c2 : lnast->get_sibling_next(c2);
+              auto ty = c1.is_invalid() ? std::string{} : render_type_at(c1);
+              auto c3 = c2.is_invalid() ? c2 : lnast->get_sibling_next(c2);
               std::string init;
               if (is_comptime_init(c3)) {
                 init = render_comptime_init(c3);
@@ -1790,8 +1779,7 @@ void Lnast_prp_writer::write_module() {
               }
               record_array_decl_size(v, c1);  // the hoist makes it a top-level array
             }
-          } else if (v_ref && Lnast_ntype::is_store(t) && !is_tmp(lnast->get_name(v))
-                     && lnast->get_type(n) == Lnast_ntype::Lnast_ntype_stmts) {
+          } else if (v_ref && Lnast_ntype::is_store(t) && !is_tmp(lnast->get_name(v)) && lnast->get_type(n) == Lnast_ntype::Lnast_ntype_stmts) {
             // Only a `store` whose PARENT is a `stmts` is a real statement write
             // that may need a hoisted `mut`.  A store nested under a `func_call`
             // (a `name = value` NAMED ARGUMENT) or a `tuple_add` (a named field)
@@ -1821,25 +1809,22 @@ void Lnast_prp_writer::write_module() {
       // (Pyrope rejects a read of an undeclared name).
       absl::flat_hash_map<std::string, size_t> store_pos;   // name -> body index of its top-level store
       absl::flat_hash_map<std::string, size_t> first_read;  // name -> earliest non-declare body index reading it
-      absl::flat_hash_set<std::string>         decl_read;   // read by a declare — emitted before every store
+      absl::flat_hash_set<std::string> decl_read;           // read by a declare — emitted before every store
       // %tmps whose value IS an imported-package comptime const (`%t = tuple_get
       // (pkg, PARAM)`, or a tmp copy of such a tmp).  A store whose RHS ref is one
       // of these is a pkg-valued store exactly like a bare `pkg.PARAM` RHS.  Tmps
       // are defined before their reads in body order, so one forward pass suffices.
-      absl::flat_hash_set<std::string>         pkg_valued_tmp;
+      absl::flat_hash_set<std::string> pkg_valued_tmp;
       {
         size_t idx = 0;
         for (auto c = lnast->get_child(stmts_nid); !c.is_invalid(); c = lnast->get_sibling_next(c), ++idx) {
           const auto ct = lnast->get_type(c);
-          auto       c0 = lnast->get_child(c);
-          if (ct == Lnast_ntype::Lnast_ntype_tuple_get && !c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0))
-              && is_tmp(lnast->get_name(c0))) {
+          auto c0 = lnast->get_child(c);
+          if (ct == Lnast_ntype::Lnast_ntype_tuple_get && !c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0)) && is_tmp(lnast->get_name(c0))) {
             auto base = lnast->get_sibling_next(c0);
-            if (!base.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(base))
-                && is_imported_package_name(strip_prefix(lnast->get_name(base)))) {
+            if (!base.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(base)) && is_imported_package_name(strip_prefix(lnast->get_name(base)))) {
               auto idx0 = lnast->get_sibling_next(base);
-              if (!idx0.is_invalid() && lnast->get_sibling_next(idx0).is_invalid()
-                  && lnast->get_type(idx0) == Lnast_ntype::Lnast_ntype_const) {
+              if (!idx0.is_invalid() && lnast->get_sibling_next(idx0).is_invalid() && lnast->get_type(idx0) == Lnast_ntype::Lnast_ntype_const) {
                 pkg_valued_tmp.insert(std::string(strip_prefix(lnast->get_name(c0))));
               }
             }
@@ -1999,8 +1984,8 @@ void Lnast_prp_writer::write_module() {
         if (bool_inline_.count(nm) != 0u || value_inline_.count(nm) != 0u) {
           continue;  // inlined at their single read — no declaration ever emits
         }
-        if (!top_decl.count(nm) && !nonmut_decl.count(nm) && !declared_.count(nm) && !pin_wire_hoist.count(nm)
-            && !instance_output_inlined_.count(nm) && !dead_signals_.count(nm)) {
+        if (!top_decl.count(nm) && !nonmut_decl.count(nm) && !declared_.count(nm) && !pin_wire_hoist.count(nm) && !instance_output_inlined_.count(nm)
+            && !dead_signals_.count(nm)) {
           if (no_hoist_needed(nm) && !version_array_types.contains(nm)) {
             single_store_.insert(nm);  // declared in place by its store, as `const X = <rhs>`
             continue;
@@ -2012,7 +1997,7 @@ void Lnast_prp_writer::write_module() {
           // An inlined clock alias can remain after its dead consumer folds.
           // Its forward declaration must keep the source's signal class.
           if (def_count[nm] == 1 && clock_aliases.contains(nm)) {
-            seed.ty   = "Clock";
+            seed.ty = "Clock";
             seed.init = "nil";
           }
         }
@@ -2022,8 +2007,7 @@ void Lnast_prp_writer::write_module() {
           suppress_decl_.insert(nm);  // inlined at its single read — no hoist, no in-place declare
           continue;
         }
-        if (!top_decl.count(nm) && !nonmut_decl.count(nm) && !declared_.count(nm) && !instance_output_inlined_.count(nm)
-            && !dead_signals_.count(nm)) {
+        if (!top_decl.count(nm) && !nonmut_decl.count(nm) && !declared_.count(nm) && !instance_output_inlined_.count(nm) && !dead_signals_.count(nm)) {
           // A COMPILER TEMP whose def and every read live inside one scope needs
           // no prologue: its def declares it in place (`const t = a & 1`), which
           // also keeps a single-use temp inlinable at its use. Hoisting it
@@ -2032,8 +2016,7 @@ void Lnast_prp_writer::write_module() {
           // (def_count == 1) that overwrites it, and a compiler temp is
           // def-before-use by construction. A typed declare still hoists — the
           // in-place `const t = …` the def mints carries no width pin.
-          if (is_tmp(nm) && def_count[nm] == 1 && decl.ty.empty() && (decl.init.empty() || decl.init == "0")
-              && scope_contained(nm)) {
+          if (is_tmp(nm) && def_count[nm] == 1 && decl.ty.empty() && (decl.init.empty() || decl.init == "0") && scope_contained(nm)) {
             suppress_decl_.insert(nm);  // drop the declare; the def mints the keyword
             continue;
           }
@@ -2107,8 +2090,7 @@ void Lnast_prp_writer::write_module() {
       // is FOR.
       auto const_nil_ok = [&](const std::string& nm) {
         auto dc = def_count.find(nm);
-        if (dc == def_count.end() || dc->second != 1 || pin_cone_.count(nm) != 0u || folded_attr_refs_.count(nm) != 0u
-            || decl_read.count(nm) != 0u) {
+        if (dc == def_count.end() || dc->second != 1 || pin_cone_.count(nm) != 0u || folded_attr_refs_.count(nm) != 0u || decl_read.count(nm) != 0u) {
           return false;
         }
         auto di = first_def_order.find(nm);
@@ -2135,9 +2117,8 @@ void Lnast_prp_writer::write_module() {
           // is why pin_cone_/folded_attr_refs_/decl_read are checked by name.
           auto oit = nested_wire_order.find(nm);
           auto fit = first_touch_order.find(nm);
-          if (oit != nested_wire_order.end() && fit != first_touch_order.end() && oit->second <= fit->second
-              && pin_cone_.count(nm) == 0u && folded_attr_refs_.count(nm) == 0u && decl_read.count(nm) == 0u
-              && scope_covers(nested_wire_scope[nm], nm)) {
+          if (oit != nested_wire_order.end() && fit != first_touch_order.end() && oit->second <= fit->second && pin_cone_.count(nm) == 0u
+              && folded_attr_refs_.count(nm) == 0u && decl_read.count(nm) == 0u && scope_covers(nested_wire_scope[nm], nm)) {
             continue;  // declared where it is used — no hoist, keep the in-place declare
           }
           wpre.push_back(nm);
@@ -2204,13 +2185,13 @@ void Lnast_prp_writer::write_module() {
     // net, else 1 + the max depth of the ones it does (a clock derived from a
     // divided clock).  Declares go out lowest-depth first.
     absl::flat_hash_map<std::string, int> pin_state_depth;
-    absl::flat_hash_set<std::string>      pin_state_names;
+    absl::flat_hash_set<std::string> pin_state_names;
     for (const auto& nm : folded_attr_refs_) {
       if (state_decl_pre.count(nm) != 0u) {
         pin_state_names.insert(nm);
       }
     }
-    absl::flat_hash_set<std::string>       visiting;
+    absl::flat_hash_set<std::string> visiting;
     std::function<int(const std::string&)> pin_depth = [&](const std::string& nm) -> int {
       if (auto it = pin_state_depth.find(nm); it != pin_state_depth.end()) {
         return it->second;
@@ -2237,10 +2218,10 @@ void Lnast_prp_writer::write_module() {
     const int decl_pass = pin_state_depth.empty() ? 0 : max_pin_depth + 1;
     struct Ordered_stmt {
       Lnast_nid nid;
-      int       order;
+      int order;
     };
     std::vector<Ordered_stmt> decls;
-    std::vector<Lnast_nid>    body;
+    std::vector<Lnast_nid> body;
     for (auto stmt = lnast->get_child(stmts_nid); !stmt.is_invalid(); stmt = lnast->get_sibling_next(stmt)) {
       if (lnast->get_type(stmt) != Lnast_ntype::Lnast_ntype_declare) {
         body.push_back(stmt);
@@ -2254,9 +2235,7 @@ void Lnast_prp_writer::write_module() {
       }
       decls.push_back({stmt, order});
     }
-    std::stable_sort(decls.begin(), decls.end(), [](const Ordered_stmt& lhs, const Ordered_stmt& rhs) {
-      return lhs.order < rhs.order;
-    });
+    std::stable_sort(decls.begin(), decls.end(), [](const Ordered_stmt& lhs, const Ordered_stmt& rhs) { return lhs.order < rhs.order; });
 
     std::vector<Lnast_nid> ordered;
     ordered.reserve(decls.size() + body.size());
@@ -2315,8 +2294,8 @@ void Lnast_prp_writer::write_module() {
 namespace {
 struct Port_group_node {
   std::vector<std::pair<std::string, std::unique_ptr<Port_group_node>>> kids;
-  std::string                                                           type_text;  // leaf only ("" = untyped)
-  bool                                                                  is_leaf = false;
+  std::string type_text;  // leaf only ("" = untyped)
+  bool is_leaf = false;
 };
 }  // namespace
 
@@ -2338,7 +2317,7 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
   if (io_nid.is_invalid()) {
     return;
   }
-  auto in_tup  = lnast->get_child(io_nid);
+  auto in_tup = lnast->get_child(io_nid);
   auto out_tup = in_tup.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(in_tup);
 
   // Slang can preserve a packed-struct port as a nested tuple type instead of
@@ -2390,16 +2369,14 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
   // Not a candidate leaf: an escaped Verilog id (`` `ar.x` `` — its dot is NOT
   // a field separator), a `%` temp, or an SSA-versioned name (strip_prefix
   // renames it; the io list should never carry one, but keep it per-leaf).
-  auto opaque = [](std::string_view raw) {
-    return raw.empty() || raw.front() == '`' || raw.front() == '%' || raw.find("___ssa_") != std::string_view::npos;
-  };
+  auto opaque = [](std::string_view raw) { return raw.empty() || raw.front() == '`' || raw.front() == '%' || raw.find("___ssa_") != std::string_view::npos; };
 
   // Pass 1 (both directions): bare port names, plus each dotted base's
   // direction mask — a base that also names a bare port (regrouping would
   // mint a colliding second `base` entry) or straddles in/out is vetoed.
-  absl::flat_hash_set<std::string>      bare;
+  absl::flat_hash_set<std::string> bare;
   absl::flat_hash_map<std::string, int> base_dir;  // 1 = input, 2 = output
-  auto                                  prescan = [&](Lnast_nid tup, int dir) {
+  auto prescan = [&](Lnast_nid tup, int dir) {
     if (tup.is_invalid()) {
       return;
     }
@@ -2409,7 +2386,7 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
         continue;
       }
       std::string raw(lnast->get_name(name_nid));
-      auto        dot = raw.find('.');
+      auto dot = raw.find('.');
       if (dot == std::string::npos || opaque(raw)) {
         bare.insert(raw);
         continue;
@@ -2425,13 +2402,13 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
       return;
     }
     struct Group {
-      Port_group_node                              root;
+      Port_group_node root;
       std::vector<std::pair<std::string, int64_t>> leaves;  // (full raw leaf name, io-store nid) in io order
-      std::string                                  stages;  // formatted landing-cycle body (mod outputs)
-      bool                                         stages_set = false;
-      bool                                         bad        = false;
+      std::string stages;                                   // formatted landing-cycle body (mod outputs)
+      bool stages_set = false;
+      bool bad = false;
     };
-    std::vector<std::string>                order;  // bases by first appearance
+    std::vector<std::string> order;  // bases by first appearance
     absl::flat_hash_map<std::string, Group> groups;
     for (auto port = lnast->get_child(tup); !port.is_invalid(); port = lnast->get_sibling_next(port)) {
       auto name_nid = lnast->get_child(port);
@@ -2439,7 +2416,7 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
         continue;
       }
       std::string raw(lnast->get_name(name_nid));
-      auto        dot = raw.find('.');
+      auto dot = raw.find('.');
       if (dot == std::string::npos || opaque(raw)) {
         continue;
       }
@@ -2452,15 +2429,14 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
         order.push_back(base);
         git = groups.emplace(base, Group{}).first;
       }
-      Group& g        = git->second;
-      auto   init_nid = lnast->get_sibling_next(name_nid);
-      auto   type_nid = init_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(init_nid);
+      Group& g = git->second;
+      auto init_nid = lnast->get_sibling_next(name_nid);
+      auto type_nid = init_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(init_nid);
       if (!type_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(type_nid))) {
         type_nid = Lnast_nid{};  // trailing stages, not the type slot
       }
       // A var-arg leaf (`...` init) has no tuple-field spelling.
-      if (!init_nid.is_invalid() && lnast->get_type(init_nid) == Lnast_ntype::Lnast_ntype_const
-          && lnast->get_name(init_nid) == "...") {
+      if (!init_nid.is_invalid() && lnast->get_type(init_nid) == Lnast_ntype::Lnast_ntype_const && lnast->get_name(init_nid) == "...") {
         g.bad = true;
       }
       // One `@[…]` prints for the WHOLE group, so every leaf must agree. A
@@ -2468,10 +2444,10 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
       // so compare the formatted body. Inputs / comb outputs never print
       // stages — no constraint there.
       if (is_mod && is_output) {
-        auto        st  = find_stages_child(port);
+        auto st = find_stages_child(port);
         std::string stx = st.is_invalid() ? std::string{} : format_stages(st);
         if (!g.stages_set) {
-          g.stages     = stx;
+          g.stages = stx;
           g.stages_set = true;
         } else if (g.stages != stx) {
           g.bad = true;
@@ -2487,12 +2463,12 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
         ty = render_type_at(type_nid);
       }
       // Grow the nested tuple along the leaf's successive path segments.
-      Port_group_node* node  = &g.root;
-      std::string_view rest  = std::string_view(raw).substr(dot + 1);
-      size_t           start = 0;
+      Port_group_node* node = &g.root;
+      std::string_view rest = std::string_view(raw).substr(dot + 1);
+      size_t start = 0;
       while (!g.bad) {
-        auto        seg_end = rest.find('.', start);
-        const bool  last    = seg_end == std::string_view::npos;
+        auto seg_end = rest.find('.', start);
+        const bool last = seg_end == std::string_view::npos;
         std::string comp(rest.substr(start, last ? std::string_view::npos : seg_end - start));
         if (comp.empty()) {
           g.bad = true;
@@ -2507,7 +2483,7 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
         }
         if (kid == nullptr) {
           node->kids.emplace_back(comp, std::make_unique<Port_group_node>());
-          kid          = node->kids.back().second.get();
+          kid = node->kids.back().second.get();
           kid->is_leaf = last;
           if (last) {
             kid->type_text = ty;
@@ -2519,7 +2495,7 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
         if (last) {
           break;
         }
-        node  = kid;
+        node = kid;
         start = seg_end + 1;
       }
       g.leaves.emplace_back(raw, port.get_class_index().value);
@@ -2537,13 +2513,13 @@ void Lnast_prp_writer::collect_port_groups(Lnast_nid io_nid, bool is_mod) {
           return n.type_text.empty() ? std::string{} : ":" + n.type_text;
         }
         std::string out = ":(";
-        bool        f   = true;
+        bool f = true;
         for (const auto& [nm, kid] : n.kids) {
           if (!f) {
             out += ", ";
           }
           out += quote_kw_path(nm) + self(self, *kid);
-          f    = false;
+          f = false;
         }
         return out + ")";
       };
@@ -2614,16 +2590,16 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
   struct Leaf {
     std::string field;  // path after the base, dots intact
     std::string decl;   // rendered `:type` suffix, or ""
-    int64_t     nid{0};
+    int64_t nid{0};
   };
-  std::vector<std::string>                            order;
+  std::vector<std::string> order;
   absl::flat_hash_map<std::string, std::vector<Leaf>> groups;
-  absl::flat_hash_set<std::string>                    bare;    // names used WITHOUT a dot
-  absl::flat_hash_set<std::string>                    vetoed;  // base cannot be regrouped
+  absl::flat_hash_set<std::string> bare;    // names used WITHOUT a dot
+  absl::flat_hash_set<std::string> vetoed;  // base cannot be regrouped
   struct Typed_bundle {
     std::vector<Leaf> leaves;
-    int64_t           decl_nid{0};
-    std::string       mode;
+    int64_t decl_nid{0};
+    std::string mode;
   };
   absl::flat_hash_map<std::string, Typed_bundle> typed_bundles;
 
@@ -2633,11 +2609,11 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
         std::string raw(lnast->get_name(c));
         if (raw.size() >= 2 && raw.front() == '`' && raw.back() == '`') {
           const std::string inner = raw.substr(1, raw.size() - 2);
-          const auto        dot   = inner.find('.');
+          const auto dot = inner.find('.');
           if (dot != std::string::npos && plain_ident(std::string_view(inner).substr(0, dot))) {
             bool ok = true;
             for (size_t s = dot + 1, e = 0; ok; s = e + 1) {
-              e  = inner.find('.', s);
+              e = inner.find('.', s);
               ok = plain_ident(std::string_view(inner).substr(s, e == std::string::npos ? std::string::npos : e - s));
               if (e == std::string::npos) {
                 break;
@@ -2662,10 +2638,9 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
         auto type = name.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(name);
         if (!name.is_invalid() && !type.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(name))) {
           std::string raw(lnast->get_name(name));
-          const auto  dot = raw.find('.');
+          const auto dot = raw.find('.');
           if (dot != std::string::npos && raw.front() != '`') {
-            typed_bundles[raw.substr(0, dot)].leaves.push_back(
-                {raw.substr(dot + 1), render_type_at(type), c.get_class_index().value});
+            typed_bundles[raw.substr(0, dot)].leaves.push_back({raw.substr(dot + 1), render_type_at(type), c.get_class_index().value});
           }
         }
       }
@@ -2679,14 +2654,14 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
             auto qual = type.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(type);
             if (!type.is_invalid() && lnast->get_type(type) == Lnast_ntype::Lnast_ntype_prim_type_none && !qual.is_invalid()
                 && (lnast->get_name(qual) == "wire" || lnast->get_name(qual) == "mut")) {
-              auto& bundle    = typed_bundles[raw];
+              auto& bundle = typed_bundles[raw];
               bundle.decl_nid = c.get_class_index().value;
-              bundle.mode     = std::string(lnast->get_name(qual));
+              bundle.mode = std::string(lnast->get_name(qual));
             }
           }
           if (raw.size() >= 2 && raw.front() == '`' && raw.back() == '`') {
             const std::string inner = raw.substr(1, raw.size() - 2);
-            const auto        dot   = inner.find('.');
+            const auto dot = inner.find('.');
             if (dot != std::string::npos) {
               const std::string base = inner.substr(0, dot);
               // ONE level only. A multi-level leaf (`` `s.inner.x` ``) would emit
@@ -2699,8 +2674,8 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
                 scan(c);
                 continue;
               }
-              auto              ty   = lnast->get_sibling_next(v);
-              auto              qual = ty.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(ty);
+              auto ty = lnast->get_sibling_next(v);
+              auto qual = ty.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(ty);
               const std::string mode = qual.is_invalid() ? std::string("mut") : std::string(lnast->get_name(qual));
               // Only plain combinational storage: a reg/latch leaf is STATE, and
               // renaming state breaks cross-design name correspondence.
@@ -2713,8 +2688,7 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
                   if (groups.find(base) == groups.end()) {
                     order.push_back(base);
                   }
-                  groups[base].push_back(
-                      {inner.substr(dot + 1), ty.is_invalid() ? std::string{} : render_type_at(ty), c.get_class_index().value});
+                  groups[base].push_back({inner.substr(dot + 1), ty.is_invalid() ? std::string{} : render_type_at(ty), c.get_class_index().value});
                 }
               } else {
                 vetoed.insert(base);  // an inline initializer: not the flat-leaf shape
@@ -2734,14 +2708,14 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
       continue;
     }
     Port_group_node root;
-    bool            bad = false;
+    bool bad = false;
     for (const auto& leaf : bundle.leaves) {
-      Port_group_node* node  = &root;
-      std::string_view path  = leaf.field;
-      size_t           start = 0;
+      Port_group_node* node = &root;
+      std::string_view path = leaf.field;
+      size_t start = 0;
       for (;;) {
-        const auto  dot  = path.find('.', start);
-        const bool  last = dot == std::string_view::npos;
+        const auto dot = path.find('.', start);
+        const bool last = dot == std::string_view::npos;
         std::string comp(path.substr(start, last ? std::string_view::npos : dot - start));
         if (!plain_ident(comp)) {
           bad = true;
@@ -2762,11 +2736,11 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
           break;
         }
         if (last) {
-          kid->is_leaf   = true;
+          kid->is_leaf = true;
           kid->type_text = leaf.decl;
           break;
         }
-        node  = kid;
+        node = kid;
         start = dot + 1;
       }
       if (bad) {
@@ -2777,8 +2751,8 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
       continue;
     }
     auto render = [&](auto&& self, const Port_group_node& node) -> std::string {
-      std::string out   = "(";
-      bool        first = true;
+      std::string out = "(";
+      bool first = true;
       for (const auto& [name, child] : node.kids) {
         if (!first) {
           out += ", ";
@@ -2808,26 +2782,25 @@ void Lnast_prp_writer::collect_body_bundles(Lnast_nid body_nid) {
   }
   for (const auto& base : order) {
     const auto& leaves = groups[base];
-    if (leaves.size() < 2 || vetoed.count(base) != 0u || bare.count(base) != 0u || declared_.count(base) != 0u
-        || bundle_fields_.count(base) != 0u) {
+    if (leaves.size() < 2 || vetoed.count(base) != 0u || bare.count(base) != 0u || declared_.count(base) != 0u || bundle_fields_.count(base) != 0u) {
       continue;  // ambiguous, already a real name, or already a port bundle
     }
     absl::flat_hash_set<std::string> seen;
-    bool                             dup = false;
+    bool dup = false;
     for (const auto& l : leaves) {
       dup = dup || !seen.insert(l.field).second;
     }
     if (dup) {
       continue;
     }
-    std::string text  = "mut " + base + " = (";
-    bool        first = true;
+    std::string text = "mut " + base + " = (";
+    bool first = true;
     for (const auto& l : leaves) {
       if (!first) {
         text += ", ";
       }
-      first  = false;
-      text  += "mut " + quote_kw_path(l.field);
+      first = false;
+      text += "mut " + quote_kw_path(l.field);
       if (!l.decl.empty()) {
         text += ":" + l.decl;
       }
@@ -2873,17 +2846,15 @@ void Lnast_prp_writer::drop_redundant_bundle_zeros(Lnast_nid body_nid, const std
   }
   // "base.field" still holding the literal's 0
   absl::flat_hash_set<std::string> zero(zero_fields.begin(), zero_fields.end());
-  auto                             unquote = [](std::string_view s) {
-    return (s.size() >= 2 && s.front() == '`' && s.back() == '`') ? std::string(s.substr(1, s.size() - 2)) : std::string(s);
-  };
+  auto unquote
+      = [](std::string_view s) { return (s.size() >= 2 && s.front() == '`' && s.back() == '`') ? std::string(s.substr(1, s.size() - 2)) : std::string(s); };
   // Any def of `base.field` — or of the whole `base` — ends its known-zero run.
   std::function<void(Lnast_nid)> kill = [&](Lnast_nid n) {
     auto v = lnast->get_child(n);
     // A DECLARE is not a write: the per-leaf declares are precisely what the
     // literal absorbed, so counting them here would clear every field before
     // the first store is even reached.
-    if (!v.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(v)) && defines_child0(lnast->get_type(n))
-        && !Lnast_ntype::is_declare(lnast->get_type(n))) {
+    if (!v.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(v)) && defines_child0(lnast->get_type(n)) && !Lnast_ntype::is_declare(lnast->get_type(n))) {
       const std::string nm = unquote(strip_prefix(lnast->get_name(v)));
       zero.erase(nm);
       if (nm.find('.') == std::string::npos) {
@@ -2907,8 +2878,8 @@ void Lnast_prp_writer::drop_redundant_bundle_zeros(Lnast_nid body_nid, const std
         auto v = lnast->get_child(c);
         if (!v.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(v))) {
           auto val = lnast->get_sibling_next(v);
-          if (!val.is_invalid() && lnast->is_last_child(val) && lnast->get_type(val) == Lnast_ntype::Lnast_ntype_const
-              && lnast->get_name(val) == "0" && zero.count(unquote(strip_prefix(lnast->get_name(v)))) != 0) {
+          if (!val.is_invalid() && lnast->is_last_child(val) && lnast->get_type(val) == Lnast_ntype::Lnast_ntype_const && lnast->get_name(val) == "0"
+              && zero.count(unquote(strip_prefix(lnast->get_name(v)))) != 0) {
             dead_init_stmts_.insert(c.get_class_index().value);
             continue;  // the field is still zero: nothing was written
           }
@@ -2923,8 +2894,8 @@ void Lnast_prp_writer::drop_redundant_bundle_zeros(Lnast_nid body_nid, const std
           }
         }
         const absl::flat_hash_set<std::string> entry = zero;
-        absl::flat_hash_set<std::string>       merged;
-        bool                                   first_arm = true;
+        absl::flat_hash_set<std::string> merged;
+        bool first_arm = true;
         for (auto a = lnast->get_child(c); !a.is_invalid(); a = lnast->get_sibling_next(a)) {
           if (!Lnast_ntype::is_stmts(lnast->get_type(a))) {
             continue;
@@ -2932,7 +2903,7 @@ void Lnast_prp_writer::drop_redundant_bundle_zeros(Lnast_nid body_nid, const std
           zero = entry;
           process(a);
           if (first_arm) {
-            merged    = zero;
+            merged = zero;
             first_arm = false;
           } else {
             absl::erase_if(merged, [&](const std::string& k) { return zero.count(k) == 0; });
@@ -2957,7 +2928,7 @@ std::string Lnast_prp_writer::io_array_view_type(Lnast_nid type_nid, std::string
     return {};
   }
   const auto& entries = is_output ? lnast->io_meta().outputs : lnast->io_meta().inputs;
-  const auto  it      = std::ranges::find_if(entries, [&](const Lnast_io_entry& e) { return e.name == raw_name; });
+  const auto it = std::ranges::find_if(entries, [&](const Lnast_io_entry& e) { return e.name == raw_name; });
   if (it == entries.end() || it->array_size <= 0 || it->elem_bits <= 0 || it->bits != it->array_size * it->elem_bits) {
     return {};
   }
@@ -2971,8 +2942,8 @@ std::string Lnast_prp_writer::io_array_view_type(Lnast_nid type_nid, std::string
   if (it->elem_bits % lanes != 0) {
     return {};
   }
-  const auto  leaf_bits = it->elem_bits / lanes;
-  std::string out       = std::format("[{}]", it->array_size);
+  const auto leaf_bits = it->elem_bits / lanes;
+  std::string out = std::format("[{}]", it->array_size);
   for (const auto d : it->inner_dims) {
     out += std::format("[{}]", d);
   }
@@ -3020,8 +2991,7 @@ void Lnast_prp_writer::emit_port_group(Lnast_nid tup_nid, bool is_output, bool i
       }
       // A var-arg param carries the `...` marker in its init const (pyrope
       // lambda signature); re-emit the spread so the template lambda reparses.
-      const bool vararg = !init_nid.is_invalid() && lnast->get_type(init_nid) == Lnast_ntype::Lnast_ntype_const
-                          && lnast->get_name(init_nid) == "...";
+      const bool vararg = !init_nid.is_invalid() && lnast->get_type(init_nid) == Lnast_ntype::Lnast_ntype_const && lnast->get_name(init_nid) == "...";
       if (vararg) {
         print("...");
       }
@@ -3076,8 +3046,7 @@ void Lnast_prp_writer::emit_port_group(Lnast_nid tup_nid, bool is_output, bool i
           }
         }
       }
-      if (!is_output && !init_nid.is_invalid() && lnast->get_type(init_nid) == Lnast_ntype::Lnast_ntype_const
-          && lnast->get_name(init_nid) == "__default") {
+      if (!is_output && !init_nid.is_invalid() && lnast->get_type(init_nid) == Lnast_ntype::Lnast_ntype_const && lnast->get_name(init_nid) == "__default") {
         print(render_port_default(lnast->get_name(name_nid)));
       }
       // Every `mod` output carries a landing-cycle annotation.  A pipe output
@@ -3121,18 +3090,18 @@ std::string Lnast_prp_writer::render_port_default(std::string_view raw_port) {
   // A bit-select temp (`a#[0..<2]`) keeps its own line in a body only for the
   // window type the select stamps on it, which is exactly the select's width:
   // the default spells it inline.
-  std::vector<std::string>              selects;
-  std::string                           why;  // empty while the default spells out
+  std::vector<std::string> selects;
+  std::string why;  // empty while the default spells out
   std::function<void(const Lnast_nid&)> check = [&](const Lnast_nid& n) {
     if (!why.empty()) {
       return;
     }
     if (Lnast_ntype::is_ref(lnast->get_type(n))) {
       const std::string nm(lnast->get_name(n));
-      const auto        fit = fold_info_.find(nm);
+      const auto fit = fold_info_.find(nm);
       const bool single = fit != fold_info_.end() && is_tmp(nm) && fit->second.def_count == 1 && !fit->second.def_node.is_invalid();
       if (single && fit->second.def_type == Lnast_ntype::Lnast_ntype_func_call) {
-        const auto call   = fit->second.def_node;
+        const auto call = fit->second.def_node;
         const auto callee = lnast->get_sibling_next(lnast->get_child(call));
         if (callee.is_invalid()) {
           why = "is not an expression over the inputs";
@@ -3201,9 +3170,9 @@ std::string Lnast_prp_writer::render_port_default(std::string_view raw_port) {
 }
 
 std::string Lnast_prp_writer::render_default_call(Lnast_nid call) {
-  const auto  callee = lnast->get_sibling_next(lnast->get_child(call));
-  const auto  name   = std::string(unquote_callee(lnast->get_name(callee)));
-  const auto  alias  = import_alias_.find(name);
+  const auto callee = lnast->get_sibling_next(lnast->get_child(call));
+  const auto name = std::string(unquote_callee(lnast->get_name(callee)));
+  const auto alias = import_alias_.find(name);
   std::string args;
   for (auto a = lnast->get_sibling_next(callee); !a.is_invalid(); a = lnast->get_sibling_next(a)) {
     args += args.empty() ? "" : ", ";
@@ -3218,7 +3187,7 @@ std::string Lnast_prp_writer::render_default_call(Lnast_nid call) {
 }
 
 void Lnast_prp_writer::emit_module_header(Lnast_nid io_nid, bool is_mod) {
-  auto in_tup  = lnast->get_child(io_nid);
+  auto in_tup = lnast->get_child(io_nid);
   auto out_tup = in_tup.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(in_tup);
   emit_port_group(in_tup, /*is_output=*/false, is_mod);
   print(" -> ");
@@ -3266,7 +3235,7 @@ std::string Lnast_prp_writer::lambda_name() const {
   std::string_view full = lnast->get_top_module_name();
   // LAST unquoted dot: an already-escaped `` `a.b` `` name owns its dot, so
   // rfind('.') would cut the quoted span and leave a dangling backtick.
-  size_t           dot  = std::string_view::npos;
+  size_t dot = std::string_view::npos;
   for (size_t at = 0; (at = next_unquoted_dot(full, at)) != std::string_view::npos; ++at) {
     dot = at;
   }
@@ -3277,13 +3246,10 @@ std::string Lnast_prp_writer::lambda_name() const {
   return quote_module_path(tail);  // a Verilog escaped id (`\s\m`) needs backticks
 }
 
-std::string Lnast_prp_writer::clock_port_key(std::string_view unit, std::string_view port) {
-  return absl::StrCat(unit, "\x01", port);
-}
+std::string Lnast_prp_writer::clock_port_key(std::string_view unit, std::string_view port) { return absl::StrCat(unit, "\x01", port); }
 
 Io_sig Lnast_prp_writer::effective_sig(const Lnast_io_entry& e) const {
-  if (e.sig == Io_sig::none && clock_data_ports_ != nullptr
-      && clock_data_ports_->promoted.contains(clock_port_key(lnast->get_top_module_name(), e.name))) {
+  if (e.sig == Io_sig::none && clock_data_ports_ != nullptr && clock_data_ports_->promoted.contains(clock_port_key(lnast->get_top_module_name(), e.name))) {
     return Io_sig::clock;
   }
   return e.sig;
@@ -3304,18 +3270,18 @@ static bool is_clock_copy(const Lnast& u, Lnast_nid store, const absl::flat_hash
 // A Verilog clock gate (Clock_gate) is the one recognized clock operation, the
 // Clock_cell `Clock(clock_pin=clk, enable=en)` (qa.md section 6: no derived
 // clocks), so `clk` in it is a clock use and not a data read.
-absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clock_gates(
-    const Lnast& u, Lnast_nid stmts, const absl::flat_hash_set<std::string>& nets,
-    const std::function<bool(std::string_view)>& clock_in) {
+absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clock_gates(const Lnast& u, Lnast_nid stmts,
+                                                                                         const absl::flat_hash_set<std::string>& nets,
+                                                                                         const std::function<bool(std::string_view)>& clock_in) {
   absl::flat_hash_map<int64_t, Clock_gate> gates;
   if (stmts.is_invalid()) {
     return gates;
   }
-  absl::flat_hash_map<std::string_view, int>       refs;  // every ref occurrence (the def included)
+  absl::flat_hash_map<std::string_view, int> refs;        // every ref occurrence (the def included)
   absl::flat_hash_map<std::string_view, Lnast_nid> ands;  // temp -> its one `bit_and` def
   absl::flat_hash_map<std::string_view, Lnast_nid> ors;   // temp -> its one `bit_or` def (active-low gates)
   absl::flat_hash_map<std::string_view, Lnast_nid> nots;  // temp -> its one `bit_not` def
-  std::vector<Lnast_nid>                           stores;
+  std::vector<Lnast_nid> stores;
   for (const auto& nid : u.depth_preorder(stmts)) {
     const auto t = u.get_type(nid);
     if (Lnast_ntype::is_ref(t)) {
@@ -3338,19 +3304,18 @@ absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clo
     } else if (Lnast_ntype::is_store(t)) {
       const auto dst = u.get_first_child(nid);
       const auto arg = dst.is_invalid() ? dst : u.get_sibling_next(dst);
-      if (!arg.is_invalid() && u.is_last_child(arg) && Lnast_ntype::is_ref(u.get_type(dst))
-          && Lnast_ntype::is_ref(u.get_type(arg))) {
+      if (!arg.is_invalid() && u.is_last_child(arg) && Lnast_ntype::is_ref(u.get_type(dst)) && Lnast_ntype::is_ref(u.get_type(arg))) {
         stores.push_back(nid);
       }
     }
   }
   struct Enable_latch {
-    std::string            gate;
-    Lnast_nid              value;
-    unsigned               writes        = 0;
-    bool                   low           = false;
-    bool                   reset         = false;
-    bool                   unconditional = false;
+    std::string gate;
+    Lnast_nid value;
+    unsigned writes = 0;
+    bool low = false;
+    bool reset = false;
+    bool unconditional = false;
     std::vector<Lnast_nid> definitions;
   };
   absl::flat_hash_map<std::string, Enable_latch> enable_latches;
@@ -3376,7 +3341,7 @@ absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clo
     }
     if (Lnast_ntype::is_store(u.get_type(n)) && u.is_last_child(arg)) {
       ++latch.writes;
-      latch.value         = arg;
+      latch.value = arg;
       latch.unconditional = u.get_parent(n) == stmts;
     } else if (Lnast_ntype::is_attr_set(u.get_type(n))) {
       const auto val = u.get_sibling_next(arg);
@@ -3394,9 +3359,9 @@ absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clo
     }
   }
   for (const auto& store : stores) {
-    Clock_gate                            g;
+    Clock_gate g;
     g.output = u.get_name(u.get_first_child(store));
-    bool                                  ok   = true;
+    bool ok = true;
     std::function<void(std::string_view)> flat = [&](std::string_view tmp) {
       const auto it = ands.find(tmp);
       if (it == ands.end() || it->second.is_invalid() || refs[tmp] != 2) {
@@ -3413,7 +3378,7 @@ absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clo
         } else if (ands.contains(u.get_name(c))) {
           flat(u.get_name(c));
         } else if (clock_in(u.get_name(c))) {
-          ok      = g.clock.empty();  // exactly one clock: two would be a derived clock
+          ok = g.clock.empty();  // exactly one clock: two would be a derived clock
           g.clock = u.get_name(c);
         } else {
           g.enables.push_back(c);
@@ -3437,11 +3402,10 @@ absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clo
         return v;
       };
       std::string_view cur = u.get_name(u.get_sibling_next(u.get_first_child(store)));
-      bool             good = true;
+      bool good = true;
       if (const auto it = ands.find(cur); it != ands.end() && !it->second.is_invalid() && refs[cur] == 2) {
         const auto ks = kids(it->second);
-        if (ks.size() == 2 && Lnast_ntype::is_ref(u.get_type(ks[0])) && Lnast_ntype::is_const(u.get_type(ks[1]))
-            && u.get_name(ks[1]) == "1") {
+        if (ks.size() == 2 && Lnast_ntype::is_ref(u.get_type(ks[0])) && Lnast_ntype::is_const(u.get_type(ks[1])) && u.get_name(ks[1]) == "1") {
           lo.ands.push_back(it->second);
           cur = u.get_name(ks[0]);
         } else {
@@ -3449,27 +3413,27 @@ absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clo
         }
       }
       const auto ot = ors.find(cur);
-      good          = good && ot != ors.end() && !ot->second.is_invalid() && refs[cur] == 2;
+      good = good && ot != ors.end() && !ot->second.is_invalid() && refs[cur] == 2;
       if (good) {
         const auto oks = kids(ot->second);
-        good           = oks.size() == 2 && Lnast_ntype::is_ref(u.get_type(oks[0])) && Lnast_ntype::is_ref(u.get_type(oks[1]));
+        good = oks.size() == 2 && Lnast_ntype::is_ref(u.get_type(oks[0])) && Lnast_ntype::is_ref(u.get_type(oks[1]));
         if (good) {
           const int ci = clock_in(u.get_name(oks[0])) ? 0 : clock_in(u.get_name(oks[1])) ? 1 : -1;
           const auto neg = ci < 0 ? std::string_view{} : u.get_name(oks[1 - ci]);
-          const auto nt  = ci < 0 ? nots.end() : nots.find(neg);
-          good           = ci >= 0 && nt != nots.end() && !nt->second.is_invalid() && refs[neg] == 2;
+          const auto nt = ci < 0 ? nots.end() : nots.find(neg);
+          good = ci >= 0 && nt != nots.end() && !nt->second.is_invalid() && refs[neg] == 2;
           if (good) {
             const auto nks = kids(nt->second);
-            good           = !nks.empty() && Lnast_ntype::is_ref(u.get_type(nks[0]));
+            good = !nks.empty() && Lnast_ntype::is_ref(u.get_type(nks[0]));
             const auto lit = good ? enable_latches.find(std::string(u.get_name(nks[0]))) : enable_latches.end();
-            const auto ck  = std::string(u.get_name(oks[static_cast<size_t>(ci)]));
-            good           = good && lit != enable_latches.end() && lit->second.gate == ck && !lit->second.low && !lit->second.reset
-                   && lit->second.writes == 1 && lit->second.unconditional
+            const auto ck = std::string(u.get_name(oks[static_cast<size_t>(ci)]));
+            good = good && lit != enable_latches.end() && lit->second.gate == ck && !lit->second.low && !lit->second.reset && lit->second.writes == 1
+                   && lit->second.unconditional
                    && refs[u.get_name(nks[0])] == static_cast<int>(lit->second.definitions.size()) + 1
                    // an output port is observable: it cannot be folded away
                    && u.io_meta().find(u.get_name(nks[0])) == nullptr;
             if (good) {
-              lo.clock  = ck;
+              lo.clock = ck;
               lo.invert = true;
               lo.enables.push_back(lit->second.value);
               lo.latch_nodes = lit->second.definitions;
@@ -3495,10 +3459,9 @@ absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clo
           continue;
         }
         const auto it = enable_latches.find(std::string(u.get_name(enable)));
-        if (it != enable_latches.end() && it->second.gate == g.clock && it->second.low && !it->second.reset
-            && it->second.writes == 1 && it->second.unconditional) {
-          if (refs[u.get_name(enable)] == static_cast<int>(it->second.definitions.size()) + 1
-              && u.io_meta().find(u.get_name(enable)) == nullptr) {
+        if (it != enable_latches.end() && it->second.gate == g.clock && it->second.low && !it->second.reset && it->second.writes == 1
+            && it->second.unconditional) {
+          if (refs[u.get_name(enable)] == static_cast<int>(it->second.definitions.size()) + 1 && u.io_meta().find(u.get_name(enable)) == nullptr) {
             g.latch_nodes.insert(g.latch_nodes.end(), it->second.definitions.begin(), it->second.definitions.end());
           }
           enable = it->second.value;
@@ -3520,7 +3483,7 @@ absl::flat_hash_map<int64_t, Lnast_prp_writer::Clock_gate> Lnast_prp_writer::clo
 // the physical clock that happens to occur in them. Calls, state, attributes
 // and control predicates remain roots, so this is deliberately conservative.
 absl::flat_hash_set<std::string> Lnast_prp_writer::clock_live_values(const Lnast& u, Lnast_nid stmts) {
-  absl::flat_hash_set<std::string>                           live;
+  absl::flat_hash_set<std::string> live;
   absl::flat_hash_map<std::string, std::vector<std::string>> deps;
   for (const auto& e : u.io_meta().outputs) {
     live.insert(e.name);
@@ -3535,7 +3498,7 @@ absl::flat_hash_set<std::string> Lnast_prp_writer::clock_live_values(const Lnast
     }
   };
   std::function<void(Lnast_nid)> scan = [&](auto n) {
-    const auto t   = u.get_type(n);
+    const auto t = u.get_type(n);
     const auto dst = u.get_first_child(n);
     if (Lnast_ntype::is_ref(t)) {
       live.insert(std::string(u.get_name(n)));
@@ -3550,7 +3513,7 @@ absl::flat_hash_set<std::string> Lnast_prp_writer::clock_live_values(const Lnast
     if (Lnast_prp_writer::defines_child0(t) && !Lnast_ntype::is_func_call(t) && !Lnast_ntype::is_attr_set(t) && !dst.is_invalid()
         && Lnast_ntype::is_ref(u.get_type(dst))) {
       const std::string name(u.get_name(dst));
-      auto&             values = deps[name];
+      auto& values = deps[name];
       for (auto c = u.get_sibling_next(dst); !c.is_invalid(); c = u.get_sibling_next(c)) {
         refs(c, values);
       }
@@ -3558,7 +3521,7 @@ absl::flat_hash_set<std::string> Lnast_prp_writer::clock_live_values(const Lnast
         live.insert(name);
       }  // aggregate updates stay conservative
       if (Lnast_ntype::is_declare(t)) {
-        const auto ty   = u.get_sibling_next(dst);
+        const auto ty = u.get_sibling_next(dst);
         const auto mode = ty.is_invalid() ? ty : u.get_sibling_next(ty);
         if (!mode.is_invalid() && (u.get_name(mode) == "latch" || u.get_name(mode).starts_with("reg"))) {
           live.insert(name);
@@ -3589,9 +3552,9 @@ absl::flat_hash_set<std::string> Lnast_prp_writer::clock_live_values(const Lnast
 }
 
 Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::vector<std::shared_ptr<Lnast>>& units) {
-  Clock_port_plan                          plan;
-  auto&                                    data     = plan.data;
-  auto&                                    promoted = plan.promoted;
+  Clock_port_plan plan;
+  auto& data = plan.data;
+  auto& promoted = plan.promoted;
   // A unit by its full name and by its last `.` component (a call names it so).
   absl::flat_hash_map<std::string, Lnast*> by_name;
   for (const auto& u : units) {
@@ -3599,47 +3562,46 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
       continue;
     }
     const auto full = u->get_top_module_name();
-    const auto dot  = full.rfind('.');
+    const auto dot = full.rfind('.');
     by_name.try_emplace(std::string(full), u.get());
     by_name.try_emplace(std::string(dot == std::string_view::npos ? full : full.substr(dot + 1)), u.get());
   }
   struct Bind {
-    Lnast*      caller;
-    Lnast*      callee;
+    Lnast* caller;
+    Lnast* callee;
     std::string formal;
     std::string actual;  // a ref's name; empty for a constant / expression
   };
-  absl::flat_hash_set<std::string>                                    data_read;  // other inputs read as data
-  std::vector<Bind>                                                   binds;
+  absl::flat_hash_set<std::string> data_read;  // other inputs read as data
+  std::vector<Bind> binds;
   absl::flat_hash_map<const Lnast*, absl::flat_hash_set<std::string>> reads;  // every name a body reads
   // A Clock-class input: marked by the reader, or promoted below (an overlay;
   // io_meta is never written).
   const auto clock_in = [&promoted](const Lnast* u, std::string_view port) {
     const auto* e = u->io_meta().find(port);
-    return e != nullptr && e->array_size == 0
-           && (e->sig == Io_sig::clock || promoted.contains(clock_port_key(u->get_top_module_name(), port)));
+    return e != nullptr && e->array_size == 0 && (e->sig == Io_sig::clock || promoted.contains(clock_port_key(u->get_top_module_name(), port)));
   };
   // Infer physical clock connectivity before classifying data reads. Clock
   // uses may cross an output (an ICG or a pass-through wrapper), aliases and
   // several input bindings. Keep this writer-only overlay out of the IR.
   struct Connection {
-    Lnast*      a;
+    Lnast* a;
     std::string an;
-    Lnast*      b;
+    Lnast* b;
     std::string bn;
-    bool        copy = false;
+    bool copy = false;
   };
-  std::vector<Connection>                                             connections;
+  std::vector<Connection> connections;
   absl::flat_hash_map<const Lnast*, absl::flat_hash_set<std::string>> latch_enables;
   absl::flat_hash_map<const Lnast*, absl::flat_hash_set<std::string>> gate_outputs;
   for (const auto& up : units) {
     if (!up || !up->is_verilog_origin()) {
       continue;
     }
-    auto*      u       = up.get();
-    const auto stmts   = u->get_sibling_next(u->get_first_child(u->get_root()));
-    auto&      nets    = plan.nets[std::string(u->get_top_module_name())];
-    nets               = upass::io_port::clock_nets(*u, stmts);
+    auto* u = up.get();
+    const auto stmts = u->get_sibling_next(u->get_first_child(u->get_root()));
+    auto& nets = plan.nets[std::string(u->get_top_module_name())];
+    nets = upass::io_port::clock_nets(*u, stmts);
     const auto latches = upass::io_port::latch_names(*u, stmts);
     for (const auto& e : u->io_meta().inputs) {
       if (e.sig == Io_sig::clock) {
@@ -3651,14 +3613,13 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
     }
     absl::flat_hash_map<std::string, Lnast*> instances;
     for (const auto& n : u->depth_preorder(stmts)) {
-      const auto t   = u->get_type(n);
+      const auto t = u->get_type(n);
       const auto dst = u->get_first_child(n);
       const auto arg = dst.is_invalid() ? dst : u->get_sibling_next(dst);
       if (Lnast_ntype::is_store(t) && !arg.is_invalid() && u->is_last_child(arg) && Lnast_ntype::is_ref(u->get_type(dst))
           && Lnast_ntype::is_ref(u->get_type(arg))) {
         connections.push_back({u, std::string(u->get_name(dst)), u, std::string(u->get_name(arg)), true});
-      } else if (Lnast_ntype::is_attr_set(t) && !arg.is_invalid() && u->get_name(arg) == "enable"
-                 && latches.contains(std::string(u->get_name(dst)))) {
+      } else if (Lnast_ntype::is_attr_set(t) && !arg.is_invalid() && u->get_name(arg) == "enable" && latches.contains(std::string(u->get_name(dst)))) {
         const auto value = u->get_sibling_next(arg);
         if (!value.is_invalid() && Lnast_ntype::is_ref(u->get_type(value))) {
           latch_enables[u].insert(std::string(u->get_name(value)));
@@ -3691,9 +3652,9 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
       if (u->get_type(n) != Lnast_ntype::Lnast_ntype_tuple_get) {
         continue;
       }
-      const auto dst      = u->get_first_child(n);
+      const auto dst = u->get_first_child(n);
       const auto instance = u->get_sibling_next(dst);
-      const auto field    = u->get_sibling_next(instance);
+      const auto field = u->get_sibling_next(instance);
       if (field.is_invalid() || !u->is_last_child(field) || !Lnast_ntype::is_const(u->get_type(field))) {
         continue;
       }
@@ -3725,11 +3686,10 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
       if (!up || !up->is_verilog_origin()) {
         continue;
       }
-      auto*      u     = up.get();
-      auto&      nets  = plan.nets[std::string(u->get_top_module_name())];
+      auto* u = up.get();
+      auto& nets = plan.nets[std::string(u->get_top_module_name())];
       const auto stmts = u->get_sibling_next(u->get_first_child(u->get_root()));
-      const auto gates
-          = clock_gates(*u, stmts, nets, [&](std::string_view p) { return nets.contains(p) || latch_enables[u].contains(p); });
+      const auto gates = clock_gates(*u, stmts, nets, [&](std::string_view p) { return nets.contains(p) || latch_enables[u].contains(p); });
       for (const auto& [_, gate] : gates) {
         changed |= nets.insert(gate.clock).second;
         changed |= nets.insert(gate.output).second;
@@ -3741,8 +3701,8 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
     if (!up || !up->is_verilog_origin()) {
       continue;
     }
-    const auto& nets    = plan.nets[std::string(up->get_top_module_name())];
-    const auto  promote = [&](const auto& ports) {
+    const auto& nets = plan.nets[std::string(up->get_top_module_name())];
+    const auto promote = [&](const auto& ports) {
       for (const auto& e : ports) {
         if (e.bits == 1 && e.array_size == 0 && e.sig == Io_sig::none && nets.contains(e.name)) {
           promoted.insert(clock_port_key(up->get_top_module_name(), e.name));
@@ -3756,7 +3716,7 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
     if (!up || (up->is_template() && !up->is_verilog_origin())) {
       continue;
     }
-    Lnast*     u     = up.get();
+    Lnast* u = up.get();
     const auto stmts = u->get_sibling_next(u->get_first_child(u->get_root()));
     if (stmts.is_invalid()) {
       continue;
@@ -3764,9 +3724,9 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
     // Data reads of a Clock input (not a `*_pin` value, not a copy into a clock
     // net, not a call actual), and the call bindings -- the same walk
     // plan_clock_reset_ports makes.
-    const auto                                     live    = clock_live_values(*u, stmts);
-    const auto                                     latches = upass::io_port::latch_names(*u, stmts);
-    auto&                                          nets_of = plan.nets[std::string(u->get_top_module_name())];
+    const auto live = clock_live_values(*u, stmts);
+    const auto latches = upass::io_port::latch_names(*u, stmts);
+    auto& nets_of = plan.nets[std::string(u->get_top_module_name())];
     if (!u->is_verilog_origin()) {
       // The connectivity overlay above covers Verilog-origin units only; a
       // Pyrope-origin unit still needs its own clock nets, here and in
@@ -3774,8 +3734,8 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
       const auto own = upass::io_port::clock_nets(*u, stmts);
       nets_of.insert(own.begin(), own.end());
     }
-    const auto& nets  = nets_of;
-    const auto  gates = clock_gates(*u, stmts, nets, [&](std::string_view p) { return clock_in(u, p); });
+    const auto& nets = nets_of;
+    const auto gates = clock_gates(*u, stmts, nets, [&](std::string_view p) { return clock_in(u, p); });
     absl::flat_hash_map<int64_t, std::string_view> gate_and;  // a gate's `bit_and` -> its clock
     for (const auto& [_, g] : gates) {
       for (const auto& a : g.ands) {
@@ -3814,17 +3774,15 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
       if (Lnast_ntype::is_attr_set(t)) {
         const auto tgt = u->get_child(n);
         const auto key = tgt.is_invalid() ? tgt : u->get_sibling_next(tgt);
-        if (!key.is_invalid()
-            && (u->get_name(key).ends_with("_pin")
-                || (u->get_name(key) == "enable" && latches.contains(std::string(u->get_name(tgt)))))) {
+        if (!key.is_invalid() && (u->get_name(key).ends_with("_pin") || (u->get_name(key) == "enable" && latches.contains(std::string(u->get_name(tgt)))))) {
           return;
         }
       }
       const bool call = Lnast_ntype::is_func_call(t);
       if (call) {
-        const auto dst    = u->get_child(n);
+        const auto dst = u->get_child(n);
         const auto callee = dst.is_invalid() ? dst : u->get_sibling_next(dst);
-        const auto cit    = callee.is_invalid() ? by_name.end() : by_name.find(std::string(u->get_name(callee)));
+        const auto cit = callee.is_invalid() ? by_name.end() : by_name.find(std::string(u->get_name(callee)));
         if (cit != by_name.end()) {
           for (auto a = u->get_sibling_next(callee); !a.is_invalid(); a = u->get_sibling_next(a)) {
             const auto f = Lnast_ntype::is_store(u->get_type(a)) ? u->get_child(a) : Lnast_nid{};
@@ -3860,7 +3818,7 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
   // A port prints `:Clock` iff it is a Clock-class input not demoted here (a
   // Pyrope-origin unit's declared type always stands).
   const auto printable = [&](const Lnast* u, std::string_view port) {
-    const auto it             = plan.nets.find(std::string(u->get_top_module_name()));
+    const auto it = plan.nets.find(std::string(u->get_top_module_name()));
     const bool internal_clock = u->io_meta().find(port) == nullptr && it != plan.nets.end() && it->second.contains(port);
     return (clock_in(u, port) || internal_clock) && !data.contains(clock_port_key(u->get_top_module_name(), port));
   };
@@ -3877,8 +3835,7 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
     for (const auto& b : binds) {
       // Unused formals still have to agree with a connected physical clock.
       // Promote them too; an emitted wrapper with Clock ports is a mod.
-      if (printable(b.caller, b.actual) && b.callee->is_verilog_origin() && !reads[b.callee].contains(b.formal)
-          && promotable(b.callee, b.formal)) {
+      if (printable(b.caller, b.actual) && b.callee->is_verilog_origin() && !reads[b.callee].contains(b.formal) && promotable(b.callee, b.formal)) {
         changed |= promoted.insert(clock_port_key(b.callee->get_top_module_name(), b.formal)).second;
       }
       if (!printable(b.callee, b.formal) || !b.caller->is_verilog_origin()) {
@@ -3886,8 +3843,7 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
       }
       // An actual the caller also reads as data stays data (a Clock is not
       // data), and the formal it drives is demoted below.
-      if (!b.actual.empty() && promotable(b.caller, b.actual)
-          && !data_read.contains(clock_port_key(b.caller->get_top_module_name(), b.actual))) {
+      if (!b.actual.empty() && promotable(b.caller, b.actual) && !data_read.contains(clock_port_key(b.caller->get_top_module_name(), b.actual))) {
         changed |= promoted.insert(clock_port_key(b.caller->get_top_module_name(), b.actual)).second;
       }
     }
@@ -3897,8 +3853,8 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
     for (const auto& b : binds) {
       const bool actual_clock = !b.actual.empty() && printable(b.caller, b.actual);
       const bool formal_clock = printable(b.callee, b.formal);
-      const auto rit          = reads.find(b.callee);
-      const bool formal_read  = rit != reads.end() && rit->second.contains(b.formal);  // an unread input uses nothing
+      const auto rit = reads.find(b.callee);
+      const bool formal_read = rit != reads.end() && rit->second.contains(b.formal);  // an unread input uses nothing
       if (actual_clock && !formal_clock && formal_read && b.caller->is_verilog_origin()) {
         changed |= data.insert(clock_port_key(b.caller->get_top_module_name(), b.actual)).second;
       }
@@ -3932,15 +3888,15 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
   // they carry a non-nil reset value), and every DATA read of a port -- a read
   // that is neither a `*_pin` attr value, a call actual nor a gated clock --
   // with the net whose statement reads it (for the clock-as-data report).
-  absl::flat_hash_map<std::string_view, absl::flat_hash_set<std::string_view>> pins;       // reg -> pin keys
-  std::vector<std::pair<std::string_view, bool>>                               regs;       // (reg, has_init)
-  absl::flat_hash_map<std::string_view, std::string_view>                      data_read;  // port -> reading net
-  absl::flat_hash_set<std::string_view>                                        port_names;
+  absl::flat_hash_map<std::string_view, absl::flat_hash_set<std::string_view>> pins;  // reg -> pin keys
+  std::vector<std::pair<std::string_view, bool>> regs;                                // (reg, has_init)
+  absl::flat_hash_map<std::string_view, std::string_view> data_read;                  // port -> reading net
+  absl::flat_hash_set<std::string_view> port_names;
   for (const auto* e : ports) {
     port_names.insert(e->name);
   }
-  const auto live       = clock_live_values(*lnast, stmts_nid);
-  const auto latches    = upass::io_port::latch_names(*lnast, stmts_nid);
+  const auto live = clock_live_values(*lnast, stmts_nid);
+  const auto latches = upass::io_port::latch_names(*lnast, stmts_nid);
   const auto found_nets = clock_data_ports_ == nullptr ? nullptr : [&]() -> const absl::flat_hash_set<std::string>* {
     const auto it = clock_data_ports_->nets.find(std::string(lnast->get_top_module_name()));
     return it == clock_data_ports_->nets.end() ? nullptr : &it->second;
@@ -3966,9 +3922,9 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
     };
     find_alias(stmts_nid);
   }
-  const bool                                     verilog = lnast->is_verilog_origin();
+  const bool verilog = lnast->is_verilog_origin();
   absl::flat_hash_map<int64_t, std::string_view> gate_and;  // a gate's `bit_and` -> its clock
-  absl::flat_hash_set<std::string_view>          gated;     // Clock inputs a gate uses
+  absl::flat_hash_set<std::string_view> gated;              // Clock inputs a gate uses
   if (verilog) {
     clock_gate_store_ = clock_gates(*lnast, stmts_nid, nets, [&](std::string_view p) {
       const auto* e = lnast->io_meta().find(p);
@@ -4013,35 +3969,31 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
       const auto tgt = lnast->get_child(n);
       const auto key = tgt.is_invalid() ? tgt : lnast->get_sibling_next(tgt);
       if (!key.is_invalid()
-          && (lnast->get_name(key).ends_with("_pin")
-              || (lnast->get_name(key) == "enable" && latches.contains(std::string(lnast->get_name(tgt)))))) {
+          && (lnast->get_name(key).ends_with("_pin") || (lnast->get_name(key) == "enable" && latches.contains(std::string(lnast->get_name(tgt)))))) {
         pins[lnast->get_name(tgt)].insert(lnast->get_name(key));
         return;  // the value is a connection, not a data read
       }
     }
     if (Lnast_ntype::is_declare(t)) {
-      const auto tgt  = lnast->get_child(n);
-      const auto ty   = tgt.is_invalid() ? tgt : lnast->get_sibling_next(tgt);
+      const auto tgt = lnast->get_child(n);
+      const auto ty = tgt.is_invalid() ? tgt : lnast->get_sibling_next(tgt);
       const auto mode = ty.is_invalid() ? ty : lnast->get_sibling_next(ty);
-      if (!mode.is_invalid() && Lnast_ntype::is_const(lnast->get_type(mode))
-          && (lnast->get_name(mode) == "reg" || lnast->get_name(mode).starts_with("reg "))) {
+      if (!mode.is_invalid() && Lnast_ntype::is_const(lnast->get_type(mode)) && (lnast->get_name(mode) == "reg" || lnast->get_name(mode).starts_with("reg "))) {
         // A non-nil initializer: a constant, or a ref (a memory's tuple
         // initializer `= (1, 2, 3, 4)` rides a tmp) -- either needs a reset.
-        const auto init     = lnast->get_sibling_next(mode);
-        const bool has_init = !init.is_invalid()
-                              && (!Lnast_ntype::is_const(lnast->get_type(init))
-                                  || (lnast->get_name(init) != "nil" && lnast->get_name(init) != "0sb?"));
+        const auto init = lnast->get_sibling_next(mode);
+        const bool has_init
+            = !init.is_invalid() && (!Lnast_ntype::is_const(lnast->get_type(init)) || (lnast->get_name(init) != "nil" && lnast->get_name(init) != "0sb?"));
         regs.emplace_back(lnast->get_name(tgt), has_init);
       }
     }
     const bool call = Lnast_ntype::is_func_call(t);
-    if (const auto dst = lnast->get_child(n); !dst.is_invalid() && defines_child0(t) && Lnast_ntype::is_ref(lnast->get_type(dst))
-                                              && !Lnast::is_tmp(lnast->get_name(dst))) {
+    if (const auto dst = lnast->get_child(n);
+        !dst.is_invalid() && defines_child0(t) && Lnast_ntype::is_ref(lnast->get_type(dst)) && !Lnast::is_tmp(lnast->get_name(dst))) {
       in = lnast->get_name(dst);
     }
     for (auto c = lnast->get_child(n); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
-      walk(c,
-           not_data || call || (c == first && defines_child0(t)),
+      walk(c, not_data || call || (c == first && defines_child0(t)),
            in);  // a call actual binds a port (a Clock may drive a child's Clock)
     }
   };
@@ -4058,8 +4010,8 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
         of.push_back(e);
       }
     }
-    const std::string_view        word = sig == Io_sig::clock ? "Clock" : sig == Io_sig::clear ? "Clear" : "Reset";
-    const std::string_view        pin  = sig == Io_sig::clock ? "clock_pin" : sig == Io_sig::clear ? "clear_pin" : "reset_pin";
+    const std::string_view word = sig == Io_sig::clock ? "Clock" : sig == Io_sig::clear ? "Clear" : "Reset";
+    const std::string_view pin = sig == Io_sig::clock ? "clock_pin" : sig == Io_sig::clear ? "clear_pin" : "reset_pin";
     // The registers that name no `pin` of their own (a memory's per-store
     // clock included): the implicit clock/reset binds them.
     std::vector<std::string_view> unpinned;
@@ -4082,7 +4034,7 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
       // (qa.md section 6), so a port that is both has no Pyrope spelling and
       // is reported (clock_as_data_). A gate `clk & en` into a clock pin is
       // the Clock_cell (clock_gate_store_), not a data read.
-      const auto read    = data_read.find(e->name);
+      const auto read = data_read.find(e->name);
       const bool demoted = sig == Io_sig::clock && is_clock_data(e->name);
       if (!verilog || (read == data_read.end() && !demoted)) {
         clock_reset_port_type_.insert_or_assign(e->name, std::string(word));
@@ -4094,38 +4046,33 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
         // so every register that names no pin spells `clock_pin=<input>`.
         // A net that only mirrors a port (`assign clock = clk_i`) is the port
         // itself, not a second Clock variable.
-        const bool local_net = std::any_of(nets.begin(), nets.end(), [&](const auto& n) {
-          return !port_names.contains(n) && !port_alias.contains(n);
-        });
+        const bool local_net = std::any_of(nets.begin(), nets.end(), [&](const auto& n) { return !port_names.contains(n) && !port_alias.contains(n); });
         const bool introduces_clock = sig == Io_sig::clock && of.size() == 1 && (local_net || !clock_gate_store_.empty());
         if (!introduces_clock && (!verilog || sig != Io_sig::clock || of.size() < 2 || !upass::io_port::verilog_clock_name(e->name))) {
           continue;
         }
       } else {
-        const bool clocks
-            = sig == Io_sig::clock && (nets.contains(e->name) || gated.contains(e->name) || (of.size() == 1 && !unpinned.empty()));
+        const bool clocks = sig == Io_sig::clock && (nets.contains(e->name) || gated.contains(e->name) || (of.size() == 1 && !unpinned.empty()));
         if (clocks) {
           const auto port = strip_prefix(e->name);
-          auto       by   = read == data_read.end() ? std::string{} : strip_prefix(read->second);
-          if (const auto w = by.rfind("__w");
-              w != std::string::npos && w + 3 < by.size() && by.find_first_not_of("0123456789", w + 3) == std::string::npos) {
+          auto by = read == data_read.end() ? std::string{} : strip_prefix(read->second);
+          if (const auto w = by.rfind("__w"); w != std::string::npos && w + 3 < by.size() && by.find_first_not_of("0123456789", w + 3) == std::string::npos) {
             by.resize(w);  // an SSA write version (`s__w1`) names its variable
           }
-          clock_as_data_.push_back(
-              read == data_read.end()
-                  ? std::format("input `{}` clocks a register but an instance connection makes it data (a child reads it, or a "
-                                "caller drives it, as data)",
-                                port)
-              : by.empty() ? std::format("input `{}` clocks a register but is also read as data", port)
-                           : std::format("input `{}` clocks a register but is also read as data (by `{}`)", port, by));
+          clock_as_data_.push_back(read == data_read.end()
+                                       ? std::format("input `{}` clocks a register but an instance connection makes it data (a child reads it, or a "
+                                                     "caller drives it, as data)",
+                                                     port)
+                                   : by.empty() ? std::format("input `{}` clocks a register but is also read as data", port)
+                                                : std::format("input `{}` clocks a register but is also read as data (by `{}`)", port, by));
         }
         if (of.size() != 1) {
           continue;  // several: no implicit one, every register already names its pin
         }
       }
       for (const auto& reg : unpinned) {
-        auto& slot  = implicit_pin_inject_[std::string(strip_prefix(reg))];
-        slot       += (slot.empty() ? "" : ", ") + std::format("{}={}", pin, strip_prefix(e->name));
+        auto& slot = implicit_pin_inject_[std::string(strip_prefix(reg))];
+        slot += (slot.empty() ? "" : ", ") + std::format("{}={}", pin, strip_prefix(e->name));
       }
     }
   }
@@ -4180,8 +4127,8 @@ void Lnast_prp_writer::collect_folded_attrs(Lnast_nid stmts_nid) {
     if (key == "type" || key == "comptime") {
       continue;
     }
-    auto        val_nid = lnast->get_sibling_next(key_nid);
-    std::string val     = render_attr_value(val_nid);
+    auto val_nid = lnast->get_sibling_next(key_nid);
+    std::string val = render_attr_value(val_nid);
 
     // A clock/reset PIN attribute binds the flop to a NET (a derived clock such
     // as `gclk = clk_b & gate`); a pin is a reference by nature (docs 04b,
@@ -4226,9 +4173,9 @@ void Lnast_prp_writer::collect_folded_attrs(Lnast_nid stmts_nid) {
       continue;  // the Pyrope default (a reset name carries no polarity)
     }
 
-    auto        var = std::string(strip_prefix(lnast->get_name(var_nid)));
+    auto var = std::string(strip_prefix(lnast->get_name(var_nid)));
     std::string tok = key + "=" + val;
-    auto        it  = folded_attrs_.find(var);
+    auto it = folded_attrs_.find(var);
     if (it == folded_attrs_.end()) {
       folded_attrs_[var] = tok;
     } else {
@@ -4252,7 +4199,7 @@ void Lnast_prp_writer::collect_node_read_ids(Lnast_nid node, absl::flat_hash_set
   // terminates.
   if (Lnast_ntype::is_ref(lnast->get_type(node))) {
     const auto name_id = lnast->get_name_id(node);
-    auto       fit     = fold_info_id_.find(name_id);
+    auto fit = fold_info_id_.find(name_id);
     if (foldable_id_.contains(name_id) && fit != fold_info_id_.end()) {
       auto d0 = lnast->get_child(fit->second->def_node);
       for (auto c = d0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(d0); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
@@ -4270,7 +4217,7 @@ void Lnast_prp_writer::collect_node_read_ids(Lnast_nid node, absl::flat_hash_set
 
 void Lnast_prp_writer::collect_node_reads(Lnast_nid node, absl::flat_hash_set<std::string>& out) const {
   const auto key = node.get_class_index().value;
-  auto       it  = node_read_ids_cache_.find(key);
+  auto it = node_read_ids_cache_.find(key);
   if (it == node_read_ids_cache_.end()) {
     absl::flat_hash_set<int32_t> ids;
     collect_node_read_ids(node, ids);
@@ -4344,8 +4291,8 @@ bool Lnast_prp_writer::try_write_match() {
   for (auto c = lnast->get_child(cur); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
     kids.push_back(c);
   }
-  const bool   has_else = (kids.size() % 2) == 1;
-  const size_t npairs   = kids.size() / 2;
+  const bool has_else = (kids.size() % 2) == 1;
+  const size_t npairs = kids.size() / 2;
   if (npairs == 0) {
     return false;
   }
@@ -4423,8 +4370,8 @@ bool Lnast_prp_writer::try_write_match() {
     labels.assign(npairs, {});
     for (size_t p = 0; p < npairs; ++p) {
       for (const auto& [a, b] : arm_eqs[p]) {
-        auto      sa = render_value(a, /*operand_ctx=*/true);
-        auto      sb = render_value(b, /*operand_ctx=*/true);
+        auto sa = render_value(a, /*operand_ctx=*/true);
+        auto sb = render_value(b, /*operand_ctx=*/true);
         Lnast_nid label_nid;
         if (sa == scr) {
           label_nid = b;
@@ -4441,7 +4388,7 @@ bool Lnast_prp_writer::try_write_match() {
     }
     return true;
   };
-  std::string                           scr;
+  std::string scr;
   std::vector<std::vector<std::string>> labels;
   if (!try_side(true, scr, labels) && !try_side(false, scr, labels)) {
     return false;
@@ -4491,7 +4438,7 @@ bool Lnast_prp_writer::try_write_match() {
 
 Lnast_nid Lnast_prp_writer::flattenable_nested_if(Lnast_nid stmts_nid) const {
   Lnast_nid found{};
-  int       real = 0;
+  int real = 0;
   for (auto c = lnast->get_child(stmts_nid); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
     if (is_folded_node(c) || emits_nothing_stmt(c)) {
       continue;  // an inlined temp def (e.g. the nested if's condition) or a no-op
@@ -4516,8 +4463,8 @@ void Lnast_prp_writer::write_if_chain(bool continuation) {
   // declare / hoist precedes this if); the default store was suppressed.
   if (auto mit = mux_info_.find(cur.get_class_index().value); mit != mux_info_.end()) {
     const Mux_info& mi = mit->second;
-    std::string     lhs(strip_prefix(mi.lhs));
-    std::string     s;
+    std::string lhs(strip_prefix(mi.lhs));
+    std::string s;
     // Declare here (`mut x = if …`) ONLY when nothing has declared `x` yet.
     // `fold_decl` means the poison DECLARE node was folded into this mux — but a
     // poison STORE (`x = 0ub?`) that was NOT adjacent to the mux (e.g. an SSA
@@ -4556,7 +4503,7 @@ void Lnast_prp_writer::write_if_chain(bool continuation) {
   // block and not `if true {…}` — both open a scope, which would hide any
   // declaration the arm makes from the statements that follow it.
   {
-    int       nkids = 0;
+    int nkids = 0;
     Lnast_nid only{};
     for (auto c = lnast->get_child(cur); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
       only = c;
@@ -4720,8 +4667,8 @@ void Lnast_prp_writer::write_declare() {
   }
   // This var's declaration was hoisted to a `mut X = 0` at the function top
   // (it is written across sibling scopes); drop the in-place nested declare.
-  if (auto vc = lnast->get_child(cur); !vc.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(vc))
-                                       && suppress_decl_.count(std::string(strip_prefix(lnast->get_name(vc))))) {
+  if (auto vc = lnast->get_child(cur);
+      !vc.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(vc)) && suppress_decl_.count(std::string(strip_prefix(lnast->get_name(vc))))) {
     return;
   }
   // A declare carrying a trailing `stages` node is the `stage[N] x = v`
@@ -4731,9 +4678,9 @@ void Lnast_prp_writer::write_declare() {
   // the stages node was mis-read as the init value (`reg out = 3`) and the
   // pipeline depth was lost.
   if (auto st = find_stages_child(cur); !st.is_invalid()) {
-    auto        var_nid = lnast->get_child(cur);
-    std::string lhs     = var_nid.is_invalid() ? std::string{} : std::string(strip_prefix(lnast->get_name(var_nid)));
-    stage_decls_[lhs]   = format_stages(st);
+    auto var_nid = lnast->get_child(cur);
+    std::string lhs = var_nid.is_invalid() ? std::string{} : std::string(strip_prefix(lnast->get_name(var_nid)));
+    stage_decls_[lhs] = format_stages(st);
     declared_.insert(lhs);
     return;
   }
@@ -4742,7 +4689,7 @@ void Lnast_prp_writer::write_declare() {
     return;
   }
   const Lnast_nid var_nid = cur;
-  auto            lhs     = strip_prefix(current_text());  // ref(var)
+  auto lhs = strip_prefix(current_text());  // ref(var)
   // The hidden encoding alias of an `enum` (Lnast::enum_encoding_type) is
   // compiler-made: the enum statement declares it again when this is re-read.
   if (Lnast::is_enum_encoding_type(lhs)) {
@@ -4764,10 +4711,10 @@ void Lnast_prp_writer::write_declare() {
   declared_.insert(std::string(lhs));  // an explicit declare; later writes skip the `mut`
 
   std::string type_suffix;
-  int         raw_bits = 0;  // the initializer fills raw element storage (raw_elem_bits)
+  int raw_bits = 0;  // the initializer fills raw element storage (raw_elem_bits)
   if (move_to_sibling()) {
     type_suffix = render_type();  // type_decl — read-only, leaves the cursor put
-    raw_bits    = raw_elem_bits(cur);
+    raw_bits = raw_elem_bits(cur);
   }
 
   std::string kw = "mut";  // storage class; default to the permissive `mut`
@@ -4876,8 +4823,8 @@ void Lnast_prp_writer::write_declare() {
   if ((kw == "mut" || kw.starts_with("const")) && type_suffix.empty() && !is_pub_export(lhs)
       && (!has_value || current_ntype() == Lnast_ntype::Lnast_ntype_const) && nested_def_names_.count(std::string(lhs)) == 0) {
     const std::string nm(lhs);
-    auto              di = def_idx_.find(nm);
-    auto              ri = read_idx_.find(nm);
+    auto di = def_idx_.find(nm);
+    auto ri = read_idx_.find(nm);
     if (di != def_idx_.end() && (ri == read_idx_.end() || di->second < ri->second)) {
       declared_.erase(nm);  // the def mints the keyword instead
       move_to_parent();
@@ -4904,15 +4851,14 @@ void Lnast_prp_writer::write_declare() {
   // A: a valid bit when `.[valid]` is read), which the bare form would turn
   // into a raw one on recompile: keep `= nil` there.
   const bool nil_value = has_value && current_ntype() == Lnast_ntype::Lnast_ntype_const && current_text() == "nil";
-  const bool nil_empty_reg = nil_value && !lnast->is_verilog_origin() && (kw == "reg" || kw.starts_with("reg "))
-                             && kw.find("latch") == std::string::npos;
+  const bool nil_empty_reg = nil_value && !lnast->is_verilog_origin() && (kw == "reg" || kw.starts_with("reg ")) && kw.find("latch") == std::string::npos;
 
   // The Pyrope grammar has no `latch` declaration keyword: spell a latch as
   // `reg x:T:[latch=true]` — prp2lnast converts it back to a mode-"latch"
   // declare (the shape the slang reader emits and tolg lowers to Ntype Latch).
   std::string extra_attr;
   if (kw == "latch") {
-    kw         = "reg";
+    kw = "reg";
     extra_attr = "latch=true";
   }
 
@@ -4948,11 +4894,11 @@ void Lnast_prp_writer::write_declare() {
   // register, and a bare `reg x:T` is now the error reg-needs-init: spell it
   // `reg x:T:[reset_pin=false] = 0sb?`. One that names a reset pin but no
   // value resets to 0 (tolg: a nil initial value is 0), so it is written `= 0`.
-  const bool is_reg_kw   = kw == "reg" || kw.starts_with("reg ");
-  const bool raw_reg     = is_reg_kw && (!has_value || (nil_value && !nil_empty_reg));
-  auto       it          = folded_attrs_.find(std::string(lhs));
-  const bool has_rp      = it != folded_attrs_.end() && it->second.find("reset_pin=") != std::string::npos;
-  const bool rp_named    = has_rp && it->second.find("reset_pin=false") == std::string::npos;
+  const bool is_reg_kw = kw == "reg" || kw.starts_with("reg ");
+  const bool raw_reg = is_reg_kw && (!has_value || (nil_value && !nil_empty_reg));
+  auto it = folded_attrs_.find(std::string(lhs));
+  const bool has_rp = it != folded_attrs_.end() && it->second.find("reset_pin=") != std::string::npos;
+  const bool rp_named = has_rp && it->second.find("reset_pin=false") == std::string::npos;
   // `initial=` beside `reset_pin=false` is a power-on value (tolg): `= nil`
   // keeps it the only value (`= 0sb?` would be a second, contradicting one).
   const bool has_initial = it != folded_attrs_.end() && it->second.find("initial=") != std::string::npos;
@@ -4985,14 +4931,12 @@ void Lnast_prp_writer::write_declare() {
       write_tuple_literal(raw_bits);  // memory init: a bare tuple_add (no LHS child)
     } else if (auto sh = x_poison_shorthand(cur, lhs); !sh.empty()) {
       print(sh);  // the declared width is right here: `mut x:u48 = 0sb?`
-    } else if (type_suffix.empty() && current_ntype() == Lnast_ntype::Lnast_ntype_const && current_text() == "0"
-               && bool_names_.contains(std::string(lhs))) {
+    } else if (type_suffix.empty() && current_ntype() == Lnast_ntype::Lnast_ntype_const && current_text() == "0" && bool_names_.contains(std::string(lhs))) {
       print("false");  // a seed of a boolean-valued name (see bool_names_)
     } else {
       print(render_raw_value(cur, raw_bits));
     }
-  } else if (!has_value && kw != "reg" && kw != "latch" && !kw.starts_with("reg ")
-             && !(kw == "wire" && wire_stored_.count(std::string(lhs)))) {
+  } else if (!has_value && kw != "reg" && kw != "latch" && !kw.starts_with("reg ") && !(kw == "wire" && wire_stored_.count(std::string(lhs)))) {
     // A combinational var declared without an initializer (e.g. a Verilog
     // `BranchProv x;` wire/var) still needs a value in Pyrope — default to 0
     // (the var is unconditionally assigned before any read).  Regs keep their
@@ -5025,8 +4969,8 @@ void Lnast_prp_writer::drop_redundant_zero_seed(Lnast_nid decl_nid, std::string_
   }
   const auto defines = [&](auto&& self, Lnast_nid n) -> bool {
     const auto t = lnast->get_type(n);
-    if (const auto v = lnast->get_child(n); !v.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(v)) && defines_child0(t)
-                                            && !Lnast_ntype::is_declare(t) && strip_prefix(lnast->get_name(v)) == lhs) {
+    if (const auto v = lnast->get_child(n); !v.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(v)) && defines_child0(t) && !Lnast_ntype::is_declare(t)
+                                            && strip_prefix(lnast->get_name(v)) == lhs) {
       return true;
     }
     for (auto c = lnast->get_child(n); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
@@ -5049,10 +4993,9 @@ void Lnast_prp_writer::drop_redundant_zero_seed(Lnast_nid decl_nid, std::string_
     if (!Lnast_ntype::is_store(lnast->get_type(c))) {
       return;
     }
-    const auto v   = lnast->get_child(c);
+    const auto v = lnast->get_child(c);
     const auto val = v.is_invalid() ? v : lnast->get_sibling_next(v);
-    if (val.is_invalid() || !lnast->is_last_child(val) || strip_prefix(lnast->get_name(v)) != lhs
-        || lnast->get_type(val) != Lnast_ntype::Lnast_ntype_const) {
+    if (val.is_invalid() || !lnast->is_last_child(val) || strip_prefix(lnast->get_name(v)) != lhs || lnast->get_type(val) != Lnast_ntype::Lnast_ntype_const) {
       return;
     }
     const auto txt = lnast->get_name(val);
@@ -5091,7 +5034,7 @@ void Lnast_prp_writer::compute_bool_names(Lnast_nid stmts_nid) {
   // writer re-emits the retained source loop -- so its defs do not count.
   auto collect = [&](auto&& self, Lnast_nid n) -> void {
     const bool rolled = N::is_rolled_for(lnast->get_type(n));
-    size_t     index  = 0;
+    size_t index = 0;
     for (auto c = lnast->get_child(n); !c.is_invalid(); c = lnast->get_sibling_next(c), ++index) {
       if (rolled && index == lnast_rolled_for::lowering_payload) {
         continue;
@@ -5150,8 +5093,8 @@ static std::optional<long long> parse_int_const(std::string_view s) {
     return std::nullopt;
   }
   try {
-    size_t    pos = 0;
-    long long v   = std::stoll(std::string(s), &pos, 0);
+    size_t pos = 0;
+    long long v = std::stoll(std::string(s), &pos, 0);
     if (pos != s.size()) {
       return std::nullopt;
     }
@@ -5211,13 +5154,13 @@ std::string Lnast_prp_writer::render_comptime_init(Lnast_nid n) {
     return render_value(n, /*operand_ctx=*/false);
   }
   std::string out("(");
-  bool        first = true;
+  bool first = true;
   for (auto c = lnast->get_child(n); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
     if (!first) {
       out += ", ";
     }
-    out   += render_comptime_init(c);
-    first  = false;
+    out += render_comptime_init(c);
+    first = false;
   }
   out += ")";
   return out;
@@ -5254,8 +5197,7 @@ std::string Lnast_prp_writer::canonical_const_text(std::string_view txt) {
     // `0ub???`): an unsigned literal zero-extends, so the two are the same
     // value (checked by a cassert), and the shorter one is what the width
     // reads as.
-    if (d.is_integer() && d.has_unknowns() && txt.size() > 4 && txt.starts_with("0ub0")
-        && txt.find_first_not_of('?', 4) == std::string_view::npos) {
+    if (d.is_integer() && d.has_unknowns() && txt.size() > 4 && txt.starts_with("0ub0") && txt.find_first_not_of('?', 4) == std::string_view::npos) {
       return std::string("0ub").append(txt.substr(4));
     }
     // Otherwise a boolean / string / nil / x-PATTERN keeps its own spelling:
@@ -5343,9 +5285,8 @@ std::optional<int> Lnast_prp_writer::known_unsigned_bits(Lnast_nid n, int walk_d
       // (dst, base, key...). Exactly one key, or this is a nested / 2-D /
       // named-field read, which is not an element of that array.
       auto base = c0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(c0);
-      auto key  = base.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(base);
-      if (base.is_invalid() || key.is_invalid() || !lnast->get_sibling_next(key).is_invalid()
-          || !N::is_ref(lnast->get_type(base))) {
+      auto key = base.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(base);
+      if (base.is_invalid() || key.is_invalid() || !lnast->get_sibling_next(key).is_invalid() || !N::is_ref(lnast->get_type(base))) {
         return std::nullopt;
       }
       const auto it = array_elem_bits_.find(std::string(strip_prefix(lnast->get_name(base))));
@@ -5356,7 +5297,7 @@ std::optional<int> Lnast_prp_writer::known_unsigned_bits(Lnast_nid n, int walk_d
     }
     case N::Lnast_ntype_get_mask: {
       auto src = lnast->get_sibling_next(c0);
-      auto lo  = lnast->get_sibling_next(src);
+      auto lo = lnast->get_sibling_next(src);
       if (lnast->get_sibling_next(lo).is_invalid()) {
         return 1;
       }
@@ -5376,7 +5317,7 @@ std::optional<int> Lnast_prp_writer::known_unsigned_bits(Lnast_nid n, int walk_d
           return std::nullopt;
         }
         total += d->to_just_i64();
-        v      = lnast->get_sibling_next(w);
+        v = lnast->get_sibling_next(w);
       }
       return total > 0 && total < (1 << 20) ? std::optional<int>(static_cast<int>(total)) : std::nullopt;
     }
@@ -5413,7 +5354,7 @@ std::optional<int> Lnast_prp_writer::known_unsigned_bits(Lnast_nid n, int walk_d
       if (amt.is_invalid() || !lnast->get_sibling_next(amt).is_invalid()) {
         return std::nullopt;
       }
-      auto        w = known_unsigned_bits(src, walk_depth + 1);
+      auto w = known_unsigned_bits(src, walk_depth + 1);
       const auto* k = plain_uint_literal(lnast->get_name(amt));
       if (!w || k == nullptr || !k->is_just_i64()) {
         return std::nullopt;
@@ -5432,7 +5373,7 @@ std::optional<int> Lnast_prp_writer::known_unsigned_bits(Lnast_nid n, int walk_d
     case N::Lnast_ntype_bit_not: {
       // The TYPED `~` (bit_not(x, N), user ruling 26) is an unsigned N-bit
       // value; the plain `-x - 1` can be negative.
-      auto opnd  = c0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(c0);
+      auto opnd = c0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(c0);
       auto width = opnd.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(opnd);
       if (width.is_invalid()) {
         return std::nullopt;
@@ -5479,13 +5420,11 @@ int Lnast_prp_writer::x_poison_width(Lnast_nid val_nid) const {
   return w > 1 ? w : 0;
 }
 
-bool Lnast_prp_writer::is_x_poison_of_width(Lnast_nid val_nid, int bits) const {
-  return bits > 1 && x_poison_width(val_nid) == bits;
-}
+bool Lnast_prp_writer::is_x_poison_of_width(Lnast_nid val_nid, int bits) const { return bits > 1 && x_poison_width(val_nid) == bits; }
 
 std::string Lnast_prp_writer::x_poison_shorthand(Lnast_nid val_nid, std::string_view lhs) const {
   const std::string nm(lhs);
-  auto              it = port_bits_.find(nm);
+  auto it = port_bits_.find(nm);
   if (it == port_bits_.end() || !is_x_poison_of_width(val_nid, it->second)) {
     return {};
   }
@@ -5501,7 +5440,7 @@ std::optional<std::string> Lnast_prp_writer::const_lane_value(Lnast_nid n, int64
     return std::nullopt;
   }
   const std::string txt(lnast->get_name(n));
-  const auto*       d = plain_uint_literal(txt);
+  const auto* d = plain_uint_literal(txt);
   if (d == nullptr) {
     return std::nullopt;  // negative / unknown-bit lane: the window mask is real
   }
@@ -5520,7 +5459,7 @@ void Lnast_prp_writer::note_port_width(std::string_view name, std::string_view t
   // whole-array width is deliberately NOT entered in port_bits_ (see the
   // array_elem_bits_ note in the header).
   if (type_txt.size() > 3 && type_txt.front() == '[') {
-    size_t rank   = 0;
+    size_t rank = 0;
     size_t offset = 0;
     while (offset < type_txt.size() && type_txt[offset] == '[') {
       const auto close = type_txt.find(']', offset);
@@ -5541,10 +5480,10 @@ void Lnast_prp_writer::note_port_width(std::string_view name, std::string_view t
     }
     const auto close = type_txt.find(']');
     if (close != std::string_view::npos && close + 2 < type_txt.size() && type_txt[close + 1] == 'U') {
-      const auto dim    = type_txt.substr(1, close - 1);
-      const auto wtx    = type_txt.substr(close + 2);
+      const auto dim = type_txt.substr(1, close - 1);
+      const auto wtx = type_txt.substr(close + 2);
       const bool ok_dim = !dim.empty() && std::all_of(dim.begin(), dim.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
-      const bool ok_w   = !wtx.empty() && std::all_of(wtx.begin(), wtx.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
+      const bool ok_w = !wtx.empty() && std::all_of(wtx.begin(), wtx.end(), [](unsigned char c) { return c >= '0' && c <= '9'; });
       if (ok_dim && ok_w && wtx.size() <= 6) {
         if (const int w = std::stoi(std::string(wtx)); w > 0) {
           array_elem_bits_.emplace(std::string(name), w);
@@ -5596,16 +5535,15 @@ std::string Lnast_prp_writer::render_type() { return render_type_at(cur); }
 // signed declaration leans on a Verilog-origin exemption the regenerated source
 // does not get, user ruling 2026-09-28 (22)).
 int Lnast_prp_writer::raw_elem_bits(Lnast_nid type_nid) {
-  if (!lnast->is_verilog_origin() || type_nid.is_invalid()
-      || lnast->get_type(type_nid) != Lnast_ntype::Lnast_ntype_comp_type_array) {
+  if (!lnast->is_verilog_origin() || type_nid.is_invalid() || lnast->get_type(type_nid) != Lnast_ntype::Lnast_ntype_comp_type_array) {
     return 0;
   }
   const auto elem = lnast->get_child(type_nid);
   if (elem.is_invalid()) {
     return 0;
   }
-  const auto et   = render_type_at(elem);
-  int        bits = 0;
+  const auto et = render_type_at(elem);
+  int bits = 0;
   if (et.size() < 2 || et[0] != 'S' || std::from_chars(et.data() + 1, et.data() + et.size(), bits).ptr != et.data() + et.size()) {
     return 0;
   }
@@ -5659,9 +5597,9 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
       // A generic bound is an expression in the body prologue. Inline it into
       // the signature: the prologue's temporary is not in scope at the header.
       auto bound = [&](Lnast_nid n) {
-        const bool previous   = rendering_type_bound_;
+        const bool previous = rendering_type_bound_;
         rendering_type_bound_ = true;
-        auto text             = render_value(n, false);
+        auto text = render_value(n, false);
         rendering_type_bound_ = previous;
         return text;
       };
@@ -5674,9 +5612,9 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
       if (elem.is_invalid()) {
         return {};
       }
-      auto        size_n = lnast->get_sibling_next(elem);
-      std::string sz     = size_n.is_invalid() ? std::string{} : std::string(lnast->get_name(size_n));
-      auto        et     = render_type_at(elem);
+      auto size_n = lnast->get_sibling_next(elem);
+      std::string sz = size_n.is_invalid() ? std::string{} : std::string(lnast->get_name(size_n));
+      auto et = render_type_at(elem);
       if (raw_elem_bits(type_nid) > 0) {
         et[0] = 'U';
       }
@@ -5696,8 +5634,8 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
         if (name_nid.is_invalid() || !N::is_ref(lnast->get_type(name_nid))) {
           continue;
         }
-        auto        init_nid   = lnast->get_sibling_next(name_nid);
-        auto        field_type = init_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(init_nid);
+        auto init_nid = lnast->get_sibling_next(name_nid);
+        auto field_type = init_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(init_nid);
         std::string type_text;
         if (!field_type.is_invalid()) {
           type_text = render_type_at(field_type);
@@ -5707,13 +5645,13 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
         // flat stores named `header.id`, `header.kind`. Rebuild the latter into
         // `header:(id:T, kind:U)`; a dotted field spelling inside one tuple is
         // an expression path, not a legal field declaration.
-        Port_group_node* node  = &root;
-        std::string_view path  = lnast->get_name(name_nid);
-        size_t           start = 0;
+        Port_group_node* node = &root;
+        std::string_view path = lnast->get_name(name_nid);
+        size_t start = 0;
         for (;;) {
-          const auto       dot  = path.find('.', start);
-          const bool       last = dot == std::string_view::npos;
-          std::string      comp(path.substr(start, last ? std::string_view::npos : dot - start));
+          const auto dot = path.find('.', start);
+          const bool last = dot == std::string_view::npos;
+          std::string comp(path.substr(start, last ? std::string_view::npos : dot - start));
           Port_group_node* kid = nullptr;
           for (auto& [name, child] : node->kids) {
             if (name == comp) {
@@ -5726,11 +5664,11 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
             kid = node->kids.back().second.get();
           }
           if (last) {
-            kid->is_leaf   = true;
+            kid->is_leaf = true;
             kid->type_text = std::move(type_text);
             break;
           }
-          node  = kid;
+          node = kid;
           start = dot + 1;
         }
       }
@@ -5738,8 +5676,8 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
         if (node.is_leaf) {
           return node.type_text.empty() ? std::string{} : ":" + node.type_text;
         }
-        std::string out   = "(";
-        bool        first = true;
+        std::string out = "(";
+        bool first = true;
         for (const auto& [name, child] : node.kids) {
           if (!first) {
             out += ", ";
@@ -5771,7 +5709,7 @@ void Lnast_prp_writer::index_store_timechecks() {
   // check by interned RHS id, plus the most recent check on each source line,
   // while walking that sequence once in source order.
   std::function<void(Lnast_nid)> scan_parent = [&](Lnast_nid parent) {
-    absl::flat_hash_map<int32_t, Lnast_nid>                                                                  latest;
+    absl::flat_hash_map<int32_t, Lnast_nid> latest;
     absl::flat_hash_map<int32_t, absl::flat_hash_map<std::string, absl::flat_hash_map<uint32_t, Lnast_nid>>> by_line;
 
     for (auto stmt = lnast->get_child(parent); !stmt.is_invalid(); stmt = lnast->get_sibling_next(stmt)) {
@@ -5780,8 +5718,8 @@ void Lnast_prp_writer::index_store_timechecks() {
         auto checked_ref = lnast->get_child(stmt);
         if (!checked_ref.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(checked_ref))) {
           const int32_t name_id = lnast->get_name_id(checked_ref);
-          latest[name_id]       = stmt;
-          const auto span       = lnast->span_of(stmt);
+          latest[name_id] = stmt;
+          const auto span = lnast->span_of(stmt);
           if (span.start_line) {
             by_line[name_id][span.file][*span.start_line] = stmt;
           }
@@ -5796,8 +5734,8 @@ void Lnast_prp_writer::index_store_timechecks() {
         if (!rhs.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(rhs))) {
           const int32_t name_id = lnast->get_name_id(rhs);
           if (auto fallback = latest.find(name_id); fallback != latest.end()) {
-            Lnast_nid  check = fallback->second;
-            const auto span  = lnast->span_of(stmt);
+            Lnast_nid check = fallback->second;
+            const auto span = lnast->span_of(stmt);
             if (span.start_line) {
               if (auto nit = by_line.find(name_id); nit != by_line.end()) {
                 if (auto fit = nit->second.find(span.file); fit != nit->second.end()) {
@@ -5825,8 +5763,8 @@ std::string Lnast_prp_writer::render_timecheck_suffix(Lnast_nid check) const {
     return {};
   }
   auto ref = lnast->get_child(check);
-  auto lo  = ref.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(ref);
-  auto hi  = lo.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(lo);
+  auto lo = ref.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(ref);
+  auto hi = lo.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(lo);
   if (lo.is_invalid()) {
     return {};
   }
@@ -5850,7 +5788,7 @@ void Lnast_prp_writer::write_store() {
   if (!move_to_child()) {
     return;
   }
-  auto      lhs   = std::string(strip_prefix(current_text()));
+  auto lhs = std::string(strip_prefix(current_text()));
   Lnast_nid first = cur;
   // The reader's masked-memory protocol is store(mem, indices..., aligned
   // data, chunk). The trailing chunk is NOT another tuple index or the value.
@@ -5862,23 +5800,20 @@ void Lnast_prp_writer::write_store() {
     }
     const auto lanes = array_write_lanes_.find(lhs);
     if (lanes != array_write_lanes_.end() && args.size() == shape->second.rank + 2) {
-      const auto chunk = Lnast_ntype::is_const(lnast->get_type(args.back())) ? Dlop::from_pyrope(lnast->get_name(args.back()))
-                                                                             : decltype(Dlop::from_pyrope("")){};
-      if (!chunk || !chunk->is_just_i64() || chunk->to_just_i64() < 0 || chunk->to_just_i64() >= lanes->second
-          || shape->second.bits % lanes->second != 0) {
+      const auto chunk
+          = Lnast_ntype::is_const(lnast->get_type(args.back())) ? Dlop::from_pyrope(lnast->get_name(args.back())) : decltype(Dlop::from_pyrope("")){};
+      if (!chunk || !chunk->is_just_i64() || chunk->to_just_i64() < 0 || chunk->to_just_i64() >= lanes->second || shape->second.bits % lanes->second != 0) {
         unimplemented_.push_back(std::format("masked memory write to `{}` has an unsupported chunk or lane width", lhs));
         move_to_parent();
         return;
       }
-      const int   width  = shape->second.bits / lanes->second;
-      const int   lo     = chunk->to_just_i64() * width;
+      const int width = shape->second.bits / lanes->second;
+      const int lo = chunk->to_just_i64() * width;
       std::string target = lhs;
       for (size_t i = 0; i < shape->second.rank; ++i) {
         target += "[" + render_value(args[i], false) + "]";
       }
-      print(std::format("{} = {}",
-                        fmt_bit_range(target, lo, lo + width - 1),
-                        fmt_bit_range(render_value(args[shape->second.rank], true), lo, lo + width - 1)));
+      print(std::format("{} = {}", fmt_bit_range(target, lo, lo + width - 1), fmt_bit_range(render_value(args[shape->second.rank], true), lo, lo + width - 1)));
       move_to_parent();
       return;
     }
@@ -5890,13 +5825,13 @@ void Lnast_prp_writer::write_store() {
   if (const auto git = clock_gate_store_.find(store_nid.get_class_index().value); git != clock_gate_store_.end()) {
     const auto& g = git->second;
     std::string enable;
-    bool        one_bit = true;
+    bool one_bit = true;
     for (const auto& en : g.enables) {
-      enable         += enable.empty() ? "" : " & ";
-      enable         += render_value(en, /*operand_ctx=*/true);
-      const auto* io  = lnast->io_meta().find(lnast->get_name(en));
-      const auto  pb  = port_bits_.find(std::string(strip_prefix(lnast->get_name(en))));
-      one_bit        &= (io != nullptr && io->bits == 1 && io->array_size == 0) || (pb != port_bits_.end() && pb->second == 1);
+      enable += enable.empty() ? "" : " & ";
+      enable += render_value(en, /*operand_ctx=*/true);
+      const auto* io = lnast->io_meta().find(lnast->get_name(en));
+      const auto pb = port_bits_.find(std::string(strip_prefix(lnast->get_name(en))));
+      one_bit &= (io != nullptr && io->bits == 1 && io->array_size == 0) || (pb != port_bits_.end() && pb->second == 1);
     }
     if (enable.empty()) {
       enable = "true";
@@ -5912,8 +5847,7 @@ void Lnast_prp_writer::write_store() {
   // its versioned result back to the base, so the reader's store-back becomes a
   // no-op).  Only the simple two-child shape (no index levels) can be one.
   if (move_to_sibling()) {
-    if (is_last_child() && lnast->get_type(cur) == Lnast_ntype::Lnast_ntype_ref
-        && std::string(strip_prefix(current_text())) == lhs) {
+    if (is_last_child() && lnast->get_type(cur) == Lnast_ntype::Lnast_ntype_ref && std::string(strip_prefix(current_text())) == lhs) {
       move_to_parent();
       return;  // emit nothing — caller's print_indent left a blank line, harmless
     }
@@ -5942,8 +5876,8 @@ void Lnast_prp_writer::write_store() {
   // A scalar store (value is the lone RHS child, no index levels) that makes the
   // first declaration of `lhs` carries any `type_spec`-recorded type onto the
   // declaration: `mut x:T = v`.
-  auto       val_nid = lnast->get_sibling_next(first);
-  const bool scalar  = !val_nid.is_invalid() && lnast->is_last_child(val_nid);
+  auto val_nid = lnast->get_sibling_next(first);
+  const bool scalar = !val_nid.is_invalid() && lnast->is_last_child(val_nid);
   // Second self-store fold, on the RENDERED value.  The raw-name test above only
   // catches `x = x` spelled that way in the LNAST; the common shape is
   // `o = n___ssa_1` where `n___ssa_1 = o` is a single-use temp INLINED right here,
@@ -5975,9 +5909,8 @@ void Lnast_prp_writer::write_store() {
     }
   }
   std::string tuple_field_path;
-  bool        tuple_field_path_ok = true;
-  for (auto level = lnast->get_sibling_next(first); !level.is_invalid() && !lnast->is_last_child(level);
-       level      = lnast->get_sibling_next(level)) {
+  bool tuple_field_path_ok = true;
+  for (auto level = lnast->get_sibling_next(first); !level.is_invalid() && !lnast->is_last_child(level); level = lnast->get_sibling_next(level)) {
     if (lnast->get_type(level) != Lnast_ntype::Lnast_ntype_const) {
       tuple_field_path_ok = false;
       break;
@@ -6064,8 +5997,8 @@ void Lnast_prp_writer::write_cassert() {
   // kind as `cassert` silently retyped an `assert` into an elaboration check
   // on round-trip, and leaked the raw sentinel into the message slot.
   const std::string cond = render_value(cur, /*operand_ctx=*/false);
-  std::string       kw   = "assert";
-  std::string       msg;
+  std::string kw = "assert";
+  std::string msg;
   if (move_to_sibling()) {
     const std::string_view t = current_text();
     if (t == "__fkind__assert_always") {
@@ -6108,7 +6041,7 @@ void Lnast_prp_writer::write_func_call() {
   }
   // LHS (the result/instance variable)
   const std::string raw_lhs(current_text());
-  auto              lhs = std::string(strip_prefix(raw_lhs));
+  auto lhs = std::string(strip_prefix(raw_lhs));
   // function name (next sibling)
   move_to_sibling();
   std::string call_name(unquote_callee(current_text()));
@@ -6137,9 +6070,8 @@ void Lnast_prp_writer::write_func_call() {
   // included: when such a comb is actually inlined the runner consumes the name
   // as the inline hierarchy level (identical to the dst-name fallback), so it is
   // never harmful.
-  const bool name_instance = !is_tmp(lhs)
-                             && ((instantiated_modules_ != nullptr && instantiated_modules_->count(call_tail) != 0u)
-                                 || lnast->has_external_module(call_tail));
+  const bool name_instance
+      = !is_tmp(lhs) && ((instantiated_modules_ != nullptr && instantiated_modules_->count(call_tail) != 0u) || lnast->has_external_module(call_tail));
 
   // A zero-output module is a sink instance (DPI/verification observers are
   // the common RTL shape).  Writing `mut inst = Sink(...)` makes the Pyrope
@@ -6185,7 +6117,7 @@ void Lnast_prp_writer::write_func_call() {
       continue;
     }
     const auto value = lnast->get_sibling_next(key);
-    const auto name  = lnast->get_sibling_next(value);
+    const auto name = lnast->get_sibling_next(value);
     print(first_generic ? "<" : ", ");
     if (!name.is_invalid()) {
       print(strip_prefix(lnast->get_name(name)));
@@ -6244,14 +6176,14 @@ void Lnast_prp_writer::write_func_def() {
     return;
   }
   auto kind_nid = lnast->get_sibling_next(name_nid);
-  auto gen_nid  = kind_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(kind_nid);
-  auto in_nid   = gen_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(gen_nid);
-  auto out_nid  = in_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(in_nid);
+  auto gen_nid = kind_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(kind_nid);
+  auto in_nid = gen_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(gen_nid);
+  auto out_nid = in_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(in_nid);
   auto body_nid = out_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(out_nid);
 
-  std::string kind   = kind_nid.is_invalid() ? std::string("comb") : std::string(lnast->get_name(kind_nid));
-  std::string name   = std::string(strip_prefix(lnast->get_name(name_nid)));
-  const bool  is_mod = (kind == "mod" || kind == "pipe");
+  std::string kind = kind_nid.is_invalid() ? std::string("comb") : std::string(lnast->get_name(kind_nid));
+  std::string name = std::string(strip_prefix(lnast->get_name(name_nid)));
+  const bool is_mod = (kind == "mod" || kind == "pipe");
 
   print(kind);
   print(" ");
@@ -6311,14 +6243,13 @@ void Lnast_prp_writer::write_for() {
 
   // Optional (idx[, key]) position/key bindings of `for (v, idx, key) in t`.
   std::vector<std::string> extra;
-  for (auto e = mode_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(mode_nid); !e.is_invalid();
-       e      = lnast->get_sibling_next(e)) {
+  for (auto e = mode_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(mode_nid); !e.is_invalid(); e = lnast->get_sibling_next(e)) {
     extra.emplace_back(strip_prefix(lnast->get_name(e)));
   }
 
   std::string value = std::string(strip_prefix(lnast->get_name(value_nid)));
-  std::string iter  = iter_nid.is_invalid() ? std::string{} : std::string(strip_prefix(lnast->get_name(iter_nid)));
-  std::string mode  = mode_nid.is_invalid() ? std::string{} : std::string(lnast->get_name(mode_nid));
+  std::string iter = iter_nid.is_invalid() ? std::string{} : std::string(strip_prefix(lnast->get_name(iter_nid)));
+  std::string mode = mode_nid.is_invalid() ? std::string{} : std::string(lnast->get_name(mode_nid));
 
   // Pyrope binds the INDEX first: `for (index, value [, key]) in t` (prp2lnast
   // sets value_ref = bind_refs[1], idx_ref = bind_refs[0]).  The LNAST for-node
@@ -6367,7 +6298,7 @@ void Lnast_prp_writer::write_for() {
 // stays invisible here; re-parsing this loop lets the roller rebuild it from
 // the same source instead of serializing compiler-reserved call actuals.
 void Lnast_prp_writer::write_rolled_for() {
-  const auto             rolled = cur;
+  const auto rolled = cur;
   std::vector<Lnast_nid> kids;
   for (auto c = lnast->get_child(rolled); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
     kids.emplace_back(c);
@@ -6378,12 +6309,12 @@ void Lnast_prp_writer::write_rolled_for() {
     return;
   }
 
-  int64_t  first = 0;
-  int64_t  step  = 0;
+  int64_t first = 0;
+  int64_t step = 0;
   uint64_t count = 0;
   try {
     first = std::stoll(std::string(lnast->get_name(kids[lnast_rolled_for::first])));
-    step  = std::stoll(std::string(lnast->get_name(kids[lnast_rolled_for::step])));
+    step = std::stoll(std::string(lnast->get_name(kids[lnast_rolled_for::step])));
     count = std::stoull(std::string(lnast->get_name(kids[lnast_rolled_for::count])));
   } catch (const std::exception&) {
     emit_unimplemented("malformed rolled_for domain");
@@ -6395,7 +6326,7 @@ void Lnast_prp_writer::write_rolled_for() {
   }
   std::optional<int64_t> last;
   if (count != 0) {
-    using i128     = __int128;
+    using i128 = __int128;
     const i128 end = static_cast<i128>(first) + static_cast<i128>(count - 1) * step;
     if (end < std::numeric_limits<int64_t>::min() || end > std::numeric_limits<int64_t>::max()) {
       emit_unimplemented("overflowing rolled_for domain");
@@ -6407,10 +6338,9 @@ void Lnast_prp_writer::write_rolled_for() {
   // The source index is local to this loop. Expanded sibling loops may have
   // left the same source name in the surrounding scope; choose a fresh emitted
   // binding without changing the hidden lowering payload's index ABI.
-  const std::string                raw_index(lnast->get_name(kids[lnast_rolled_for::index]));
-  const auto                       previous = source_loop_names_.find(raw_index);
-  const std::optional<std::string> saved_name
-      = previous == source_loop_names_.end() ? std::nullopt : std::optional<std::string>(previous->second);
+  const std::string raw_index(lnast->get_name(kids[lnast_rolled_for::index]));
+  const auto previous = source_loop_names_.find(raw_index);
+  const std::optional<std::string> saved_name = previous == source_loop_names_.end() ? std::nullopt : std::optional<std::string>(previous->second);
   std::string emitted_index;
   do {
     emitted_index = "writer_loop_index_" + std::to_string(source_loop_seq_++);
@@ -6473,7 +6403,7 @@ void Lnast_prp_writer::write_tuple_add() {
     // directly so the field name (e.g. the memory config's `bits`) survives;
     // either element kind is a value that may inline a single-use temp.
     if (current_ntype() == Lnast_ntype::Lnast_ntype_store) {
-      const auto name  = lnast->get_child(cur);
+      const auto name = lnast->get_child(cur);
       const auto value = lnast->get_sibling_next(name);
       print("mut ");
       print(strip_prefix(lnast->get_name(name)));
@@ -6607,17 +6537,17 @@ void Lnast_prp_writer::write_delay_assign() {
 // set_mask(dst, base, value, lo, [hi]) renders as a bit-view assignment.
 // Copy the base first when the result has a distinct name.
 void Lnast_prp_writer::write_set_mask() {
-  const auto stmt   = cur;
+  const auto stmt = cur;
   const auto result = lnast->get_child(stmt);
-  const auto base   = lnast->get_sibling_next(result);
-  const auto value  = lnast->get_sibling_next(base);
-  const auto lo     = lnast->get_sibling_next(value);
-  const auto hi     = lnast->get_sibling_next(lo);
+  const auto base = lnast->get_sibling_next(result);
+  const auto value = lnast->get_sibling_next(base);
+  const auto lo = lnast->get_sibling_next(value);
+  const auto hi = lnast->get_sibling_next(lo);
   I(!lo.is_invalid());
   std::string dst(strip_prefix(lnast->get_name(result)));
-  const auto  val       = render_value(base, true);
-  const auto  ins       = render_value(value, false);
-  const auto  selection = [&](const std::string& target) {
+  const auto val = render_value(base, true);
+  const auto ins = render_value(value, false);
+  const auto selection = [&](const std::string& target) {
     return hi.is_invalid() ? std::format("{}#[{}]", target, render_range_bound(lo))
                            : std::format("{}#[{}..<{}]", target, render_range_bound(lo), render_range_bound(hi));
   };
@@ -6630,11 +6560,10 @@ void Lnast_prp_writer::write_set_mask() {
   if (Lnast_ntype::is_ref(lnast->get_type(base)) && !next.is_invalid() && Lnast_ntype::is_store(lnast->get_type(next))) {
     const auto lhs = lnast->get_child(next);
     const auto rhs = lnast->get_sibling_next(lhs);
-    const auto fi  = fold_info_.find(std::string(lnast->get_name(result)));
+    const auto fi = fold_info_.find(std::string(lnast->get_name(result)));
     if (!rhs.is_invalid() && lnast->get_sibling_next(rhs).is_invalid() && Lnast_ntype::is_ref(lnast->get_type(rhs))
-        && lnast->get_name(rhs) == lnast->get_name(result)
-        && strip_prefix(lnast->get_name(lhs)) == strip_prefix(lnast->get_name(base)) && fi != fold_info_.end()
-        && fi->second.use_count == 1) {
+        && lnast->get_name(rhs) == lnast->get_name(result) && strip_prefix(lnast->get_name(lhs)) == strip_prefix(lnast->get_name(base))
+        && fi != fold_info_.end() && fi->second.use_count == 1) {
       dst = val;
       folded_node_.insert(next.get_class_index().value);
     }
@@ -6649,7 +6578,7 @@ void Lnast_prp_writer::write_set_mask() {
     // written next, `mut w2 = u3_value; w2#[3..<6] = ...` failed to recompile
     // (random Pyrope round-trip fuzz, 2026-10-08).
     std::string typed;
-    const auto  raw = lnast->get_name(result);
+    const auto raw = lnast->get_name(result);
     if (const auto at = raw.find("___ssa_"); !kw.empty() && at != std::string_view::npos) {
       if (const auto it = declare_types_.find(strip_prefix(raw.substr(0, at))); it != declare_types_.end()) {
         typed = ":" + it->second;
@@ -6674,18 +6603,16 @@ void Lnast_prp_writer::write_set_mask() {
 // to the same element (the same index operands), and no write of the memory
 // in between.
 Lnast_nid Lnast_prp_writer::mem_partial_write_store(Lnast_nid sm) const {
-  using N           = Lnast_ntype;
+  using N = Lnast_ntype;
   const auto single = [&](std::string_view name) -> const Fold_info* {
     const auto it = fold_info_.find(std::string(name));
-    return it == fold_info_.end() || it->second.def_count - it->second.decl_defs != 1 || it->second.use_count != 1 ? nullptr
-                                                                                                                   : &it->second;
+    return it == fold_info_.end() || it->second.def_count - it->second.decl_defs != 1 || it->second.use_count != 1 ? nullptr : &it->second;
   };
-  auto dst   = lnast->get_child(sm);
-  auto base  = dst.is_invalid() ? dst : lnast->get_sibling_next(dst);
+  auto dst = lnast->get_child(sm);
+  auto base = dst.is_invalid() ? dst : lnast->get_sibling_next(dst);
   auto value = base.is_invalid() ? base : lnast->get_sibling_next(base);
-  auto lo    = value.is_invalid() ? value : lnast->get_sibling_next(value);
-  if (lo.is_invalid() || !N::is_ref(lnast->get_type(dst)) || !N::is_ref(lnast->get_type(base))
-      || !is_foldable(lnast->get_name(base))) {
+  auto lo = value.is_invalid() ? value : lnast->get_sibling_next(value);
+  if (lo.is_invalid() || !N::is_ref(lnast->get_type(dst)) || !N::is_ref(lnast->get_type(base)) || !is_foldable(lnast->get_name(base))) {
     return {};
   }
   const auto* rd = single(lnast->get_name(base));
@@ -6699,14 +6626,14 @@ Lnast_nid Lnast_prp_writer::mem_partial_write_store(Lnast_nid sm) const {
   const std::string mem_name(strip_prefix(lnast->get_name(mem)));
   // The merged word, through the slang reader's full-width get_mask when there
   // is one.
-  std::string       word(lnast->get_name(dst));
+  std::string word(lnast->get_name(dst));
   if (!element_store_by_value_.contains(word)) {
     if (const auto git = const_get_mask_by_source_.find(word); git != const_get_mask_by_source_.end()) {
       const auto elem = array_decl_elem_.find(mem_name);
-      auto       gd   = lnast->get_child(git->second);
-      const auto run  = selection_window(*lnast, lnast->get_sibling_next(lnast->get_sibling_next(gd)));
-      if (!run || run->first != 0 || elem == array_decl_elem_.end() || run->second + 1 < elem->second.bits
-          || !is_foldable(lnast->get_name(gd)) || single(lnast->get_name(gd)) == nullptr) {
+      auto gd = lnast->get_child(git->second);
+      const auto run = selection_window(*lnast, lnast->get_sibling_next(lnast->get_sibling_next(gd)));
+      if (!run || run->first != 0 || elem == array_decl_elem_.end() || run->second + 1 < elem->second.bits || !is_foldable(lnast->get_name(gd))
+          || single(lnast->get_name(gd)) == nullptr) {
         return {};
       }
       word = std::string(lnast->get_name(gd));
@@ -6786,8 +6713,7 @@ bool Lnast_prp_writer::same_operand(Lnast_nid a, Lnast_nid b, int budget) const 
   };
   const auto def = [&](Lnast_nid n) -> Lnast_nid {
     const auto it = fold_info_.find(std::string(lnast->get_name(n)));
-    if (!Lnast::is_tmp(lnast->get_name(n)) || it == fold_info_.end() || it->second.def_count - it->second.decl_defs != 1
-        || !pure(it->second.def_type)) {
+    if (!Lnast::is_tmp(lnast->get_name(n)) || it == fold_info_.end() || it->second.def_count - it->second.decl_defs != 1 || !pure(it->second.def_type)) {
       return {};
     }
     return it->second.def_node;
@@ -6867,10 +6793,10 @@ bool Lnast_prp_writer::operands_stable_deep(Lnast_nid def_node, int d, int u, ui
     if (lnast->get_type(c) != Lnast_ntype::Lnast_ntype_ref) {
       continue;  // const / type leaf — never changes
     }
-    const int32_t name_id   = lnast->get_name_id(c);
-    const size_t  name_slot = static_cast<size_t>(name_id < 0 ? -static_cast<int64_t>(name_id) : name_id);
-    const auto    epoch_tag = walk_epoch << 2;
-    const auto    state     = name_slot < stability_walk_state_.size() ? stability_walk_state_[name_slot] : uint64_t{0};
+    const int32_t name_id = lnast->get_name_id(c);
+    const size_t name_slot = static_cast<size_t>(name_id < 0 ? -static_cast<int64_t>(name_id) : name_id);
+    const auto epoch_tag = walk_epoch << 2;
+    const auto state = name_slot < stability_walk_state_.size() ? stability_walk_state_[name_slot] : uint64_t{0};
     if (may_inline_name_id(name_id) && state != (epoch_tag | 2)) {
       // The on-stack mark catches a genuine CYCLE; the done mark remembers a
       // cone already verified in this same query. Both are needed: a cone that
@@ -6931,9 +6857,9 @@ uint8_t Lnast_prp_writer::summarize_stability_shape(int32_t name_id) {
   }
 
   struct Frame {
-    int32_t   name_id;
-    Lnast_nid next;   // the next operand child of the def still to look at
-    uint8_t   depth;  // max over the operands absorbed so far (1 = a leaf)
+    int32_t name_id;
+    Lnast_nid next;  // the next operand child of the def still to look at
+    uint8_t depth;   // max over the operands absorbed so far (1 = a leaf)
   };
   std::vector<Frame> stack;
   stack.reserve(64);
@@ -6962,7 +6888,7 @@ uint8_t Lnast_prp_writer::summarize_stability_shape(int32_t name_id) {
       Frame& f = stack.back();  // valid until the push below
       while (!f.next.is_invalid()) {
         const auto c = f.next;
-        f.next       = lnast->get_sibling_next(c);
+        f.next = lnast->get_sibling_next(c);
         if (lnast->get_type(c) != Lnast_ntype::Lnast_ntype_ref) {
           continue;
         }
@@ -7063,9 +6989,9 @@ bool Lnast_prp_writer::operands_stable(Lnast_nid def_node, int d, int u) const {
 }
 
 void Lnast_prp_writer::scan_node(Lnast_nid nid, int& index) {
-  const int  my_index = index++;
-  const auto t        = lnast->get_type(nid);
-  const bool def0     = defines_child0(t);
+  const int my_index = index++;
+  const auto t = lnast->get_type(nid);
+  const bool def0 = defines_child0(t);
 
   if (Lnast_ntype::is_rolled_for(t)) {
     // Only the source body is printed. Counting its hidden lowering payload
@@ -7086,7 +7012,7 @@ void Lnast_prp_writer::scan_node(Lnast_nid nid, int& index) {
     if (!var_nid.is_invalid()) {
       auto type_nid = lnast->get_sibling_next(var_nid);
       if (!type_nid.is_invalid()) {
-        auto tt                                                          = render_type_at(type_nid);
+        auto tt = render_type_at(type_nid);
         type_specs_[std::string(strip_prefix(lnast->get_name(var_nid)))] = tt;
         note_port_width(strip_prefix(lnast->get_name(var_nid)), tt);
       }
@@ -7107,8 +7033,7 @@ void Lnast_prp_writer::scan_node(Lnast_nid nid, int& index) {
         }
       }
       auto qualifier_nid = type_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(type_nid);
-      if (!qualifier_nid.is_invalid() && lnast->get_type(qualifier_nid) == Lnast_ntype::Lnast_ntype_const
-          && lnast->get_name(qualifier_nid) == "type") {
+      if (!qualifier_nid.is_invalid() && lnast->get_type(qualifier_nid) == Lnast_ntype::Lnast_ntype_const && lnast->get_name(qualifier_nid) == "type") {
         type_declared_.insert(std::string(lnast->get_name(var_nid)));
       }
     }
@@ -7129,15 +7054,15 @@ void Lnast_prp_writer::scan_node(Lnast_nid nid, int& index) {
   for (auto c = lnast->get_child(nid); !c.is_invalid(); c = lnast->get_sibling_next(c), ++pos) {
     if (lnast->get_type(c) == Lnast_ntype::Lnast_ntype_ref) {
       std::string nm(lnast->get_name(c));
-      auto&       fi       = fold_info_[nm];
-      const auto  name_id  = lnast->get_name_id(c);
-      fi.name_id           = name_id;
+      auto& fi = fold_info_[nm];
+      const auto name_id = lnast->get_name_id(c);
+      fi.name_id = name_id;
       const auto name_slot = static_cast<size_t>(name_id < 0 ? -static_cast<int64_t>(name_id) : name_id);
       if (name_slot >= stability_walk_state_.size()) {
         stability_walk_state_.resize(name_slot + 1);
       }
       fold_info_id_[name_id] = &fi;
-      name_by_id_[name_id]   = lnast->get_name(c);
+      name_by_id_[name_id] = lnast->get_name(c);
       if (def0 && pos == 0) {
         fi.def_count++;
         // A `declare` is not a VALUE def — it introduces the name, the following
@@ -7151,8 +7076,8 @@ void Lnast_prp_writer::scan_node(Lnast_nid nid, int& index) {
             fi.decl_typed = true;
           }
         }
-        fi.def_node  = nid;
-        fi.def_type  = t;
+        fi.def_node = nid;
+        fi.def_type = t;
         fi.def_index = my_index;
         if (t != Lnast_ntype::Lnast_ntype_declare) {
           write_idx_[nm].push_back(my_index);  // pushed in increasing index order
@@ -7172,7 +7097,7 @@ void Lnast_prp_writer::scan_node(Lnast_nid nid, int& index) {
       } else {
         fi.use_count++;
         fi.spec_uses += (t == Lnast_ntype::Lnast_ntype_type_spec && pos == 0) ? 1 : 0;
-        fi.use_index  = my_index;
+        fi.use_index = my_index;
         if (my_index < fi.min_use_index) {
           fi.min_use_index = my_index;
         }
@@ -7190,7 +7115,7 @@ void Lnast_prp_writer::scan_node(Lnast_nid nid, int& index) {
     store_nodes_.emplace_back(nid, my_index);
   }
   if (t == Lnast_ntype::Lnast_ntype_func_call) {
-    auto fc0    = lnast->get_child(nid);                                          // result
+    auto fc0 = lnast->get_child(nid);                                             // result
     auto callee = fc0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(fc0);  // callee name
     // A REF callee is the bare name. A dotted-import mod/pipe callee instead folds to
     // a quoted string CONST (see unquote_callee), which the is_ref test used to reject
@@ -7279,7 +7204,7 @@ void Lnast_prp_writer::compute_dead_signals(Lnast_nid io_nid, Lnast_nid stmts_ni
   }
   // Names that are externally observable / structurally required — never dropped.
   absl::flat_hash_set<std::string> keep;
-  auto                             add_ports = [&](Lnast_nid tup) {
+  auto add_ports = [&](Lnast_nid tup) {
     if (tup.is_invalid()) {
       return;
     }
@@ -7361,8 +7286,7 @@ void Lnast_prp_writer::compute_dead_signals(Lnast_nid io_nid, Lnast_nid stmts_ni
       const auto t = lnast->get_type(c);
       if (defines_child0(t) && t != Lnast_ntype::Lnast_ntype_func_call) {
         auto c0 = lnast->get_child(c);
-        if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0))
-            && dead_signals_.count(std::string(strip_prefix(lnast->get_name(c0))))) {
+        if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0)) && dead_signals_.count(std::string(strip_prefix(lnast->get_name(c0))))) {
           folded_node_.insert(c.get_class_index().value);
         }
       }
@@ -7398,13 +7322,13 @@ Lnast_nid Lnast_prp_writer::arm_value_def(Lnast_nid stmts_node, std::string expe
       return Lnast_nid{};  // a preceding stmt whose result is NOT inlined would be lost
     }
   }
-  auto       c = ss.back();
+  auto c = ss.back();
   const auto t = lnast->get_type(c);
   // Must be a render_def_rhs-able value def (store copy or an infix/unary/select
   // op). Exclude statement-forms / control flow / instances.
-  if (!defines_child0(t) || t == Lnast_ntype::Lnast_ntype_func_call || t == Lnast_ntype::Lnast_ntype_attr_set
-      || t == Lnast_ntype::Lnast_ntype_set_mask || t == Lnast_ntype::Lnast_ntype_range || t == Lnast_ntype::Lnast_ntype_declare
-      || t == Lnast_ntype::Lnast_ntype_delay_assign || Lnast_ntype::is_if_like(t) || t == Lnast_ntype::Lnast_ntype_tuple_add) {
+  if (!defines_child0(t) || t == Lnast_ntype::Lnast_ntype_func_call || t == Lnast_ntype::Lnast_ntype_attr_set || t == Lnast_ntype::Lnast_ntype_set_mask
+      || t == Lnast_ntype::Lnast_ntype_range || t == Lnast_ntype::Lnast_ntype_declare || t == Lnast_ntype::Lnast_ntype_delay_assign
+      || Lnast_ntype::is_if_like(t) || t == Lnast_ntype::Lnast_ntype_tuple_add) {
     return Lnast_nid{};
   }
   auto x0 = lnast->get_child(c);
@@ -7464,8 +7388,7 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
     std::function<void(Lnast_nid)> scan = [&](Lnast_nid n) {
       for (auto ch = lnast->get_child(n); !ch.is_invalid(); ch = lnast->get_sibling_next(ch)) {
         if (Lnast_ntype::is_ref(lnast->get_type(ch))) {
-          if (auto it = decl_refs.find(strip_prefix(lnast->get_name(ch))); it != decl_refs.end()
-              && (it->second.empty() || it->second.back() != n)) {
+          if (auto it = decl_refs.find(strip_prefix(lnast->get_name(ch))); it != decl_refs.end() && (it->second.empty() || it->second.back() != n)) {
             it->second.push_back(n);
           }
         }
@@ -7509,7 +7432,7 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
     return false;
   };
   absl::flat_hash_set<std::string> post_dead;  // signals orphaned by a suppressed default store
-  std::function<void(Lnast_nid)>   rec = [&](Lnast_nid blk) {
+  std::function<void(Lnast_nid)> rec = [&](Lnast_nid blk) {
     std::vector<Lnast_nid> kids;
     for (auto c = lnast->get_child(blk); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
       kids.push_back(c);
@@ -7522,14 +7445,14 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
         for (auto cc = lnast->get_child(c); !cc.is_invalid(); cc = lnast->get_sibling_next(cc)) {
           ic.push_back(cc);
         }
-        const bool   has_else = (ic.size() % 2) == 1;
-        const size_t npairs   = ic.size() / 2;
-        Mux_info     mi;
+        const bool has_else = (ic.size() % 2) == 1;
+        const size_t npairs = ic.size() / 2;
+        Mux_info mi;
         mi.unique = Lnast_ntype::is_unique_if(lnast->get_type(c));
-        bool ok   = npairs >= 1;
+        bool ok = npairs >= 1;
         for (size_t p = 0; ok && p < npairs; ++p) {
           std::string lhs;
-          auto        def = arm_value_def(ic[2 * p + 1], mi.lhs, lhs);
+          auto def = arm_value_def(ic[2 * p + 1], mi.lhs, lhs);
           if (def.is_invalid() || !Lnast_ntype::is_ref(lnast->get_type(ic[2 * p]))) {
             ok = false;
             break;
@@ -7558,7 +7481,7 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
             // READS lhs (it would observe the seed value the fold removes from
             // that position) nor WRITES anything the seed's rhs reads (the
             // else value is evaluated at the if once folded).
-            constexpr size_t                 kSeedScanWindow = 32;
+            constexpr size_t kSeedScanWindow = 32;
             absl::flat_hash_set<std::string> iv_writes;
             for (size_t back = 1; back <= i && back <= kSeedScanWindow; ++back) {
               const auto s = kids[i - back];
@@ -7586,8 +7509,7 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
                   }
                 }
                 if (!indexed_store && t != Lnast_ntype::Lnast_ntype_func_call && t != Lnast_ntype::Lnast_ntype_attr_set
-                    && t != Lnast_ntype::Lnast_ntype_set_mask && t != Lnast_ntype::Lnast_ntype_range
-                    && t != Lnast_ntype::Lnast_ntype_declare) {
+                    && t != Lnast_ntype::Lnast_ntype_set_mask && t != Lnast_ntype::Lnast_ntype_range && t != Lnast_ntype::Lnast_ntype_declare) {
                   absl::flat_hash_set<std::string> seed_reads;
                   collect_driver_reads(s, seed_reads);
                   bool clash = false;
@@ -7639,12 +7561,11 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
             folded_node_.insert(mi.else_def.get_class_index().value);
           } else if (i > 0) {
             // has explicit else: an immediately-preceding redundant store to lhs is dead.
-            auto       prev = kids[i - 1];
-            const auto t    = lnast->get_type(prev);
-            auto       x0   = lnast->get_child(prev);
-            if (defines_child0(t) && !x0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(x0))
-                && std::string(strip_prefix(lnast->get_name(x0))) == mi.lhs && t != Lnast_ntype::Lnast_ntype_func_call
-                && !Lnast_ntype::is_if_like(t)) {
+            auto prev = kids[i - 1];
+            const auto t = lnast->get_type(prev);
+            auto x0 = lnast->get_child(prev);
+            if (defines_child0(t) && !x0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(x0)) && std::string(strip_prefix(lnast->get_name(x0))) == mi.lhs
+                && t != Lnast_ntype::Lnast_ntype_func_call && !Lnast_ntype::is_if_like(t)) {
               folded_node_.insert(prev.get_class_index().value);
               // If that store was a plain copy `lhs = Y` and Y's ONLY read was it
               // (use_count==1), Y is now dead — its sole consumer is gone. Targeted
@@ -7654,9 +7575,8 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
                 if (!yv.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(yv)) && lnast->get_sibling_next(yv).is_invalid()) {
                   std::string yn(lnast->get_name(yv));
                   std::string ys(strip_prefix(yn));
-                  auto        fit = fold_info_.find(yn);
-                  if (fit != fold_info_.end() && fit->second.use_count == 1 && !folded_attrs_.count(ys)
-                      && ys.find('.') == std::string::npos) {
+                  auto fit = fold_info_.find(yn);
+                  if (fit != fold_info_.end() && fit->second.use_count == 1 && !folded_attrs_.count(ys) && ys.find('.') == std::string::npos) {
                     post_dead.insert(ys);
                   }
                 }
@@ -7666,14 +7586,14 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
           // Fold the target's poison declare (`mut x:T = 0`) into the mux assign:
           // x is now assigned unconditionally by the mux, so the placeholder init
           // is dead. Only a plain value-less `mut` declare with no reg/mem attrs.
-          if (auto dit = top_decl_node.find(mi.lhs);
-              dit != top_decl_node.end() && !folded_node_.count(dit->second.get_class_index().value) && !folded_attrs_.count(mi.lhs)
-              && find_stages_child(dit->second).is_invalid() && first_use_inside(mi.lhs, c)) {
-            auto       d         = dit->second;
-            auto       vr        = lnast->get_child(d);                                          // ref
-            auto       ty        = vr.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(vr);  // type
-            auto       kwn       = ty.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(ty);  // const(kw)
-            auto       val       = kwn.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(kwn);
+          if (auto dit = top_decl_node.find(mi.lhs); dit != top_decl_node.end() && !folded_node_.count(dit->second.get_class_index().value)
+                                                     && !folded_attrs_.count(mi.lhs) && find_stages_child(dit->second).is_invalid()
+                                                     && first_use_inside(mi.lhs, c)) {
+            auto d = dit->second;
+            auto vr = lnast->get_child(d);                                           // ref
+            auto ty = vr.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(vr);   // type
+            auto kwn = ty.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(ty);  // const(kw)
+            auto val = kwn.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(kwn);
             const bool plain_mut = !kwn.is_invalid() && lnast->get_name(kwn) == "mut";
             if (plain_mut && val.is_invalid()) {  // value-less `mut x:T` (write_declare would emit `= 0`)
               mi.fold_decl = true;
@@ -7699,8 +7619,7 @@ void Lnast_prp_writer::analyze_muxes(Lnast_nid stmts_nid) {
         const auto t = lnast->get_type(c);
         if (defines_child0(t) && t != Lnast_ntype::Lnast_ntype_func_call) {
           auto c0 = lnast->get_child(c);
-          if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0))
-              && post_dead.count(std::string(strip_prefix(lnast->get_name(c0))))) {
+          if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0)) && post_dead.count(std::string(strip_prefix(lnast->get_name(c0))))) {
             folded_node_.insert(c.get_class_index().value);
           }
         }
@@ -7744,8 +7663,7 @@ void Lnast_prp_writer::analyze_expr_inlines(Lnast_nid io_nid, Lnast_nid stmts_ni
     for (auto c = lnast->get_child(n); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
       if (lnast->get_type(c) == Lnast_ntype::Lnast_ntype_attr_set) {
         auto a0 = lnast->get_child(c);
-        for (auto v = a0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(a0); !v.is_invalid();
-             v      = lnast->get_sibling_next(v)) {
+        for (auto v = a0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(a0); !v.is_invalid(); v = lnast->get_sibling_next(v)) {
           if (Lnast_ntype::is_ref(lnast->get_type(v))) {
             decl_reads.insert(std::string(strip_prefix(lnast->get_name(v))));
           }
@@ -7769,7 +7687,7 @@ void Lnast_prp_writer::analyze_expr_inlines(Lnast_nid io_nid, Lnast_nid stmts_ni
   // immutable; otherwise retain the mux assignment as the snapshot.
   auto immutable_condition = [&](Lnast_nid condition) {
     absl::flat_hash_set<int32_t> seen;
-    std::vector<Lnast_nid>       pending{condition};
+    std::vector<Lnast_nid> pending{condition};
     while (!pending.empty()) {
       const auto node = pending.back();
       pending.pop_back();
@@ -7799,7 +7717,7 @@ void Lnast_prp_writer::analyze_expr_inlines(Lnast_nid io_nid, Lnast_nid stmts_ni
   // scan every store once per mux, making generated RTL quadratic to emit.
   for (const auto& [key, mi] : mux_info_) {
     std::string lhs(strip_prefix(mi.lhs));
-    auto        fit = fold_info_.find(mi.lhs);
+    auto fit = fold_info_.find(mi.lhs);
     if (fit == fold_info_.end() || fit->second.use_count != 1 || decl_reads.count(lhs) != 0u) {
       continue;
     }
@@ -7809,8 +7727,7 @@ void Lnast_prp_writer::analyze_expr_inlines(Lnast_nid io_nid, Lnast_nid stmts_ni
     if (lhs.rfind("_b2i", 0) == 0 && mi.arms.size() == 1) {
       auto is_const_val = [&](Lnast_nid def, std::string_view want) {
         auto v = scalar_store_val(def);
-        return !v.is_invalid() && lnast->get_type(v) == Lnast_ntype::Lnast_ntype_const
-               && std::string_view(lnast->get_name(v)) == want;
+        return !v.is_invalid() && lnast->get_type(v) == Lnast_ntype::Lnast_ntype_const && std::string_view(lnast->get_name(v)) == want;
       };
       if (is_const_val(mi.arms[0].def, "1") && is_const_val(mi.else_def, "0") && immutable_condition(mi.arms[0].cond)) {
         bool_inline_.emplace(lhs, mi.arms[0].cond);
@@ -7828,14 +7745,12 @@ void Lnast_prp_writer::analyze_expr_inlines(Lnast_nid io_nid, Lnast_nid stmts_ni
     if (v.is_invalid()) {
       continue;
     }
-    auto        c0 = lnast->get_child(snode);
+    auto c0 = lnast->get_child(snode);
     std::string raw(lnast->get_name(c0));
     std::string nm(strip_prefix(raw));
-    auto        wp = nm.rfind("__w");
+    auto wp = nm.rfind("__w");
     if (wp == std::string::npos || wp + 3 >= nm.size()
-        || !std::all_of(nm.begin() + static_cast<std::ptrdiff_t>(wp) + 3, nm.end(), [](unsigned char ch) {
-             return std::isdigit(ch);
-           })) {
+        || !std::all_of(nm.begin() + static_cast<std::ptrdiff_t>(wp) + 3, nm.end(), [](unsigned char ch) { return std::isdigit(ch); })) {
       continue;
     }
     auto fit = fold_info_.find(raw);
@@ -7933,14 +7848,13 @@ void Lnast_prp_writer::analyze_folding() {
     // A `:T` annotation (on the declare or a standalone type_spec) and a
     // `stage[N]` depth both render on the DECLARATION, which inlining deletes —
     // and a narrowing type changes the value. Keep those names on their own line.
-    if (fi.decl_typed || type_specs_.count(std::string(strip_prefix(name))) != 0u
-        || stage_decls_.count(std::string(strip_prefix(name))) != 0u) {
+    if (fi.decl_typed || type_specs_.count(std::string(strip_prefix(name))) != 0u || stage_decls_.count(std::string(strip_prefix(name))) != 0u) {
       continue;
     }
     const bool pure_index = (fi.def_type == Lnast_ntype::Lnast_ntype_tuple_get || fi.def_type == Lnast_ntype::Lnast_ntype_get_mask);
-    const bool ssa_ver    = ends_with_ssa_version(name);
-    const auto base       = ssa_base(name);
-    const bool temp_like  = is_tmp(name) || (!base.empty() && base.front() == '_');
+    const bool ssa_ver = ends_with_ssa_version(name);
+    const auto base = ssa_base(name);
+    const bool temp_like = is_tmp(name) || (!base.empty() && base.front() == '_');
 
     int max_uses;
     if (pure_index) {
@@ -8042,7 +7956,7 @@ void Lnast_prp_writer::analyze_instance_inline() {
       return;
     }
     std::string base_name(strip_prefix(lnast->get_name(inst)));
-    auto        bwit = write_idx_.find(std::string(lnast->get_name(inst)));
+    auto bwit = write_idx_.find(std::string(lnast->get_name(inst)));
     if (bwit == write_idx_.end() || bwit->second.size() != 1) {
       return;  // instance reassigned (or odd) — leave alone
     }
@@ -8054,14 +7968,14 @@ void Lnast_prp_writer::analyze_instance_inline() {
     // but is still strictly inside [start, end): comparing against the start
     // alone would misclassify it as "after the declaration" and inline an
     // `inst.port` read of an instance that does not exist yet on that line.
-    auto eit          = func_call_end_idx_.find(std::string(lnast->get_name(inst)));
-    int  inst_def_end = (eit != func_call_end_idx_.end()) ? eit->second : bwit->second.front() + 1;
+    auto eit = func_call_end_idx_.find(std::string(lnast->get_name(inst)));
+    int inst_def_end = (eit != func_call_end_idx_.end()) ? eit->second : bwit->second.front() + 1;
 
     std::string raw_name(lnast->get_name(c0));
     std::string tname(strip_prefix(raw_name));
     // `_t` is written exactly once — by THIS def (its `wire` declare is not a
     // write, so write_idx_ excludes it).
-    auto        twit = write_idx_.find(raw_name);
+    auto twit = write_idx_.find(raw_name);
     if (twit == write_idx_.end() || twit->second.size() != 1 || twit->second.front() != def_index) {
       return;
     }
@@ -8143,9 +8057,7 @@ std::string Lnast_prp_writer::const_text(Lnast_nid node) const {
 // it goes through render_value like every other operand. operand_ctx=true
 // parenthesises a loose expression: `..` and `+` share a precedence tier, so
 // `t4..=t4 + 7` is a `mixed-precedence` error on recompile; `t4..=(t4 + 7)` is not.
-std::string Lnast_prp_writer::render_range_bound(Lnast_nid bound) {
-  return bound.is_invalid() ? std::string("0") : render_value(bound, /*operand_ctx=*/true);
-}
+std::string Lnast_prp_writer::render_range_bound(Lnast_nid bound) { return bound.is_invalid() ? std::string("0") : render_value(bound, /*operand_ctx=*/true); }
 
 std::string Lnast_prp_writer::render_value(Lnast_nid node, bool operand_ctx) {
   auto t = lnast->get_type(node);
@@ -8154,9 +8066,8 @@ std::string Lnast_prp_writer::render_value(Lnast_nid node, bool operand_ctx) {
     std::string sp(strip_prefix(nm));
     if (rendering_type_bound_) {
       const auto it = fold_info_.find(nm);
-      if (it != fold_info_.end() && it->second.def_count - it->second.decl_defs == 1
-          && it->second.def_type != Lnast_ntype::Lnast_ntype_declare && it->second.def_type != Lnast_ntype::Lnast_ntype_func_call
-          && type_bound_active_.insert(nm).second) {
+      if (it != fold_info_.end() && it->second.def_count - it->second.decl_defs == 1 && it->second.def_type != Lnast_ntype::Lnast_ntype_declare
+          && it->second.def_type != Lnast_ntype::Lnast_ntype_func_call && type_bound_active_.insert(nm).second) {
         auto text = render_def_rhs(it->second.def_node, operand_ctx);
         type_bound_active_.erase(nm);
         return text;
@@ -8203,15 +8114,14 @@ std::string Lnast_prp_writer::wrap_operand(std::string s, bool operand_ctx, bool
 // its locals.
 std::string Lnast_prp_writer::render_def_rhs(Lnast_nid def, bool operand_ctx) {
   using N = Lnast_ntype;
-  auto t  = lnast->get_type(def);
+  auto t = lnast->get_type(def);
   auto c0 = lnast->get_child(def);
 
   // A Verilog `x / 0` or `x % 0` is X whatever x is (Icarus: all-x). Pyrope
   // rejects a literal zero divisor, so spell the value itself: the unknown
   // literal (random Pyrope round-trip fuzz, 2026-10-09).
   if (t == N::Lnast_ntype_div || t == N::Lnast_ntype_mod) {
-    for (auto d = c0.is_invalid() ? c0 : lnast->get_sibling_next(lnast->get_sibling_next(c0)); !d.is_invalid();
-         d    = lnast->get_sibling_next(d)) {
+    for (auto d = c0.is_invalid() ? c0 : lnast->get_sibling_next(lnast->get_sibling_next(c0)); !d.is_invalid(); d = lnast->get_sibling_next(d)) {
       if (N::is_const(lnast->get_type(d))) {
         if (const auto v = Dlop::from_pyrope(lnast->get_name(d)); v && v->is_integer() && !v->has_unknowns() && v->is_known_zero()) {
           return "0sb?";
@@ -8226,40 +8136,36 @@ std::string Lnast_prp_writer::render_def_rhs(Lnast_nid def, bool operand_ctx) {
 
   switch (t) {
     case N::Lnast_ntype_log_not: {
-      auto        opnd  = lnast->get_sibling_next(c0);
-      std::string s     = "not ";
-      s                += opnd.is_invalid() ? std::string{} : render_value(opnd, /*operand_ctx=*/true);
+      auto opnd = lnast->get_sibling_next(c0);
+      std::string s = "not ";
+      s += opnd.is_invalid() ? std::string{} : render_value(opnd, /*operand_ctx=*/true);
       return wrap_operand(s, operand_ctx, /*loose=*/true);
     }
     case N::Lnast_ntype_bit_not: return render_bit_not_rhs(c0, operand_ctx);
     case N::Lnast_ntype_sext   : {
-      auto        src = lnast->get_sibling_next(c0);
-      auto        pos = src.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(src);
-      std::string s   = src.is_invalid() ? std::string{} : render_value(src, /*operand_ctx=*/true);
-      std::string p   = pos.is_invalid() ? std::string("0") : std::string(strip_prefix(lnast->get_name(pos)));
+      auto src = lnast->get_sibling_next(c0);
+      auto pos = src.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(src);
+      std::string s = src.is_invalid() ? std::string{} : render_value(src, /*operand_ctx=*/true);
+      std::string p = pos.is_invalid() ? std::string("0") : std::string(strip_prefix(lnast->get_name(pos)));
       return std::format("{}#sext[0..={}]", s, p);  // postfix — binds tight, never wrapped
     }
     case N::Lnast_ntype_red_or  :
     case N::Lnast_ntype_red_and :
     case N::Lnast_ntype_red_xor :
     case N::Lnast_ntype_popcount: {
-      auto       src    = lnast->get_sibling_next(c0);
-      auto       value  = src.is_invalid() ? std::string{} : render_value(src, /*operand_ctx=*/true);
-      const char symbol = t == N::Lnast_ntype_red_or    ? '|'
-                          : t == N::Lnast_ntype_red_and ? '&'
-                          : t == N::Lnast_ntype_red_xor ? '^'
-                                                        : '+';
+      auto src = lnast->get_sibling_next(c0);
+      auto value = src.is_invalid() ? std::string{} : render_value(src, /*operand_ctx=*/true);
+      const char symbol = t == N::Lnast_ntype_red_or ? '|' : t == N::Lnast_ntype_red_and ? '&' : t == N::Lnast_ntype_red_xor ? '^' : '+';
       return std::format("{}#{}[..]", value, symbol);
     }
     case N::Lnast_ntype_get_mask : return render_get_mask_rhs(c0, operand_ctx);
     case N::Lnast_ntype_concat   : return render_concat_rhs(c0, operand_ctx);
     case N::Lnast_ntype_tuple_get: return render_tuple_get_rhs(c0);
     case N::Lnast_ntype_attr_get : {
-      auto        base = lnast->get_sibling_next(c0);
-      std::string s    = base.is_invalid() ? std::string{} : render_value(base, /*operand_ctx=*/true);
+      auto base = lnast->get_sibling_next(c0);
+      std::string s = base.is_invalid() ? std::string{} : render_value(base, /*operand_ctx=*/true);
       // Each remaining sibling is an attr name (a bare const) -> `.[name]`.
-      for (auto a = base.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(base); !a.is_invalid();
-           a      = lnast->get_sibling_next(a)) {
+      for (auto a = base.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(base); !a.is_invalid(); a = lnast->get_sibling_next(a)) {
         s += ".[";
         s += lnast->get_name(a);
         s += "]";
@@ -8271,8 +8177,8 @@ std::string Lnast_prp_writer::render_def_rhs(Lnast_nid def, bool operand_ctx) {
       return val.is_invalid() ? std::string{} : render_value(val, operand_ctx);
     }
     case N::Lnast_ntype_range: {
-      auto        lo  = lnast->get_sibling_next(c0);
-      auto        hi  = lo.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(lo);
+      auto lo = lnast->get_sibling_next(c0);
+      auto hi = lo.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(lo);
       std::string los = render_range_bound(lo);
       std::string his = hi.is_invalid() ? los : render_range_bound(hi);
       return std::format("{}..={}", los, his);
@@ -8284,9 +8190,8 @@ std::string Lnast_prp_writer::render_def_rhs(Lnast_nid def, bool operand_ctx) {
 }
 
 // Infix arithmetic / bitwise / logical / comparison: `a <op> b [<op> c …]`.
-std::string Lnast_prp_writer::render_infix_rhs(Lnast_nid def, Lnast_ntype::Lnast_ntype_int t, std::string_view sym,
-                                               bool operand_ctx) {
-  const bool assoc       = is_associative_optype(t);
+std::string Lnast_prp_writer::render_infix_rhs(Lnast_nid def, Lnast_ntype::Lnast_ntype_int t, std::string_view sym, bool operand_ctx) {
+  const bool assoc = is_associative_optype(t);
   // A same-operator associative operand is inlined WITHOUT its own parens so the
   // chain stays flat: `a op b op c …` instead of `((a op b) op c) …`.  Expand
   // such operands ITERATIVELY via an explicit worklist — a deep associative
@@ -8294,7 +8199,7 @@ std::string Lnast_prp_writer::render_infix_rhs(Lnast_nid def, Lnast_ntype::Lnast
   // overflow the stack if flattened by recursion.  Non-same-op operands render
   // through render_value (whose own recursion is bounded by expression nesting
   // depth, not chain length).
-  auto       operands_of = [&](Lnast_nid d, std::vector<Lnast_nid>& rev_stack) {
+  auto operands_of = [&](Lnast_nid d, std::vector<Lnast_nid>& rev_stack) {
     std::vector<Lnast_nid> ops;
     for (auto c = lnast->get_sibling_next(lnast->get_child(d)); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
       ops.push_back(c);
@@ -8304,7 +8209,7 @@ std::string Lnast_prp_writer::render_infix_rhs(Lnast_nid def, Lnast_ntype::Lnast
     }
   };
   std::vector<std::string> parts;
-  std::vector<Lnast_nid>   work;
+  std::vector<Lnast_nid> work;
   operands_of(def, work);
   while (!work.empty()) {
     auto c = work.back();
@@ -8407,8 +8312,8 @@ int Lnast_prp_writer::renders_as_slice_bits(Lnast_nid n) const {
   if (lnast->get_type(def) != Lnast_ntype::Lnast_ntype_get_mask) {
     return 0;
   }
-  const auto c0   = lnast->get_child(def);
-  const auto src  = c0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(c0);
+  const auto c0 = lnast->get_child(def);
+  const auto src = c0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(c0);
   const auto mask = src.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(src);
   if (mask.is_invalid()) {
     return 0;
@@ -8426,22 +8331,21 @@ int Lnast_prp_writer::renders_as_slice_bits(Lnast_nid n) const {
 
 std::string Lnast_prp_writer::render_get_mask_rhs(Lnast_nid c0, bool operand_ctx) {
   const auto src = lnast->get_sibling_next(c0);
-  const auto lo  = lnast->get_sibling_next(src);
-  const auto hi  = lnast->get_sibling_next(lo);
+  const auto lo = lnast->get_sibling_next(src);
+  const auto hi = lnast->get_sibling_next(lo);
   I(!lo.is_invalid());
   // An EMPTY window (`hi <= lo`, both literal) selects no bit: its value is 0.
   // An unrolled loop produces one from a source slice that is legal at every
   // trip but the last (`x#[(i + 1)..]` on a 4-bit `x` at i == 3), and the
   // spelled `x#[4..<4]` is a parse error ("empty bit range is not allowed").
-  if (!hi.is_invalid() && lnast->get_type(lo) == Lnast_ntype::Lnast_ntype_const
-      && lnast->get_type(hi) == Lnast_ntype::Lnast_ntype_const) {
+  if (!hi.is_invalid() && lnast->get_type(lo) == Lnast_ntype::Lnast_ntype_const && lnast->get_type(hi) == Lnast_ntype::Lnast_ntype_const) {
     const auto l = parse_int_const(lnast->get_name(lo));
     const auto h = parse_int_const(lnast->get_name(hi));
     if (l && h && *h <= *l) {
       return "0";
     }
   }
-  const auto  value = render_value(src, true);
+  const auto value = render_value(src, true);
   std::string expr;
   if (hi.is_invalid()) {
     expr = std::format("{}#[{}]", value, render_range_bound(lo));
@@ -8475,19 +8379,19 @@ std::string Lnast_prp_writer::render_concat_rhs(Lnast_nid c0, bool operand_ctx) 
   // context (a mux arm), where there is nowhere to hoist one to.
   struct W_lane {
     std::string expr;
-    int64_t     width  = 0;
-    int64_t     offset = 0;
-    Lnast_nid   nid;             // the lane's value node (for the width/sign queries below)
-    bool        fits_u = false;  // the window is known to hold the value unsigned already
+    int64_t width = 0;
+    int64_t offset = 0;
+    Lnast_nid nid;        // the lane's value node (for the width/sign queries below)
+    bool fits_u = false;  // the window is known to hold the value unsigned already
   };
   std::vector<W_lane> wl;
-  int64_t             total = 0;
+  int64_t total = 0;
   for (auto v = c0.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(c0); !v.is_invalid();) {
     auto w = lnast->get_sibling_next(v);
     if (w.is_invalid()) {
       break;
     }
-    int64_t    bits = 0;
+    int64_t bits = 0;
     const auto wtxt = std::string(lnast->get_name(w));
     if (!wtxt.empty() && wtxt != "nil") {
       if (auto d = Dlop::from_pyrope(wtxt); d && d->is_integer() && d->is_just_i64()) {
@@ -8508,8 +8412,8 @@ std::string Lnast_prp_writer::render_concat_rhs(Lnast_nid c0, bool operand_ctx) 
     // directions is what would silently reverse an array in the round trip.
     if (bits == 0 && Lnast_ntype::is_ref(lnast->get_type(v))) {
       const std::string nm(strip_prefix(lnast->get_name(v)));
-      auto              sz = array_decl_size_.find(nm);
-      auto              el = array_decl_elem_.find(nm);
+      auto sz = array_decl_size_.find(nm);
+      auto el = array_decl_elem_.find(nm);
       // No entry-count cap: the extent came from a declared `[N]`, so the
       // netlist already carries N entries and N terms is proportional to it.
       // A cap here would put the silent `= 0` back for exactly the arrays that
@@ -8531,8 +8435,8 @@ std::string Lnast_prp_writer::render_concat_rhs(Lnast_nid c0, bool operand_ctx) 
   }
   // MSB-first: a lane sits above every lane after it.
   for (auto it = wl.rbegin(); it != wl.rend(); ++it) {
-    it->offset  = total;
-    total      += it->width;
+    it->offset = total;
+    total += it->width;
   }
   // SystemVerilog replication (`{N{bit}}`) reaches LNAST as N adjacent
   // one-bit lanes that all name the same value. Expanding that shape into
@@ -8549,7 +8453,7 @@ std::string Lnast_prp_writer::render_concat_rhs(Lnast_nid c0, bool operand_ctx) 
   if (wl.size() > 1 && total > 0 && total <= (1 << 20)
       && std::all_of(wl.begin(), wl.end(), [&](const W_lane& l) { return l.width == 1 && l.expr == wl.front().expr; })) {
     const std::string mask = Dlop::get_mask_value(static_cast<int>(total))->to_pyrope();
-    const auto&       sel  = wl.front();
+    const auto& sel = wl.front();
     // A lane already proven to be one unsigned bit IS the selector.
     const std::string test = fits_unsigned_bits(sel.nid, 1) ? sel.expr : std::format("Unsigned(({})#[0])", sel.expr);
     return wrap_operand(std::format("if {} != 0 {{ {} }} else {{ 0 }}", test, mask), operand_ctx, /*loose=*/true);
@@ -8558,7 +8462,7 @@ std::string Lnast_prp_writer::render_concat_rhs(Lnast_nid c0, bool operand_ctx) 
   // shift does; every other spelling is already atomic or self-parenthesised).
   struct Term {
     std::string text;
-    bool        loose = false;
+    bool loose = false;
   };
   std::vector<Term> terms;
   for (const auto& l : wl) {
@@ -8589,7 +8493,7 @@ std::string Lnast_prp_writer::render_concat_rhs(Lnast_nid c0, bool operand_ctx) 
     }
     bool loose = false;
     if (l.offset != 0) {
-      term  = std::format("{} << {}", term, l.offset);
+      term = std::format("{} << {}", term, l.offset);
       loose = true;
     }
     terms.emplace_back(Term{std::move(term), loose});
@@ -8612,7 +8516,7 @@ std::string Lnast_prp_writer::render_concat_rhs(Lnast_nid c0, bool operand_ctx) 
 }
 
 std::string Lnast_prp_writer::render_tuple_get_rhs(Lnast_nid c0) {
-  using N   = Lnast_ntype;
+  using N = Lnast_ntype;
   auto base = lnast->get_sibling_next(c0);
   // A submodule output read `inst["port"]` prints as `inst.port` (dot field
   // access) when `inst` is a module-instance result and `port` is an
@@ -8622,7 +8526,7 @@ std::string Lnast_prp_writer::render_tuple_get_rhs(Lnast_nid c0) {
   // keep the bracket-string form.
   if (!base.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(base))) {
     std::string bn(strip_prefix(lnast->get_name(base)));
-    auto        idx0 = lnast->get_sibling_next(base);
+    auto idx0 = lnast->get_sibling_next(base);
     // A module-instance result OR an imported PACKAGE base with a constant
     // identifier path prints as `base.field` (dot access), not
     // `base["field"]` — including provenance `pkg.PARAM` refs that arrive as
@@ -8656,17 +8560,16 @@ std::string Lnast_prp_writer::render_tuple_get_rhs(Lnast_nid c0) {
     }
   }
   std::string s = base.is_invalid() ? std::string{} : render_value(base, /*operand_ctx=*/true);
-  for (auto idx = base.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(base); !idx.is_invalid();
-       idx      = lnast->get_sibling_next(idx)) {
+  for (auto idx = base.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(base); !idx.is_invalid(); idx = lnast->get_sibling_next(idx)) {
     s += "[" + render_value(idx, /*operand_ctx=*/false) + "]";
   }
   return s;  // postfix
 }
 
 void Lnast_prp_writer::write_value_stmt() {
-  auto        c0     = lnast->get_child(cur);
-  std::string lhs    = c0.is_invalid() ? std::string{} : std::string(strip_prefix(lnast->get_name(c0)));
-  const auto  prefix = decl_prefix(lhs);
+  auto c0 = lnast->get_child(cur);
+  std::string lhs = c0.is_invalid() ? std::string{} : std::string(strip_prefix(lnast->get_name(c0)));
+  const auto prefix = decl_prefix(lhs);
   print(prefix);
   print(lhs);
   // A `uN` type_spec on the declared name (the runner types a slice or a cast
@@ -8689,7 +8592,7 @@ void Lnast_prp_writer::write_value_stmt() {
 }
 
 void Lnast_prp_writer::write_range() {
-  auto        c0  = lnast->get_child(cur);
+  auto c0 = lnast->get_child(cur);
   std::string lhs = c0.is_invalid() ? std::string{} : std::string(strip_prefix(lnast->get_name(c0)));
   print(decl_prefix(lhs));
   print(lhs);
@@ -8719,11 +8622,10 @@ Lnast_nid Lnast_prp_writer::find_stages_child(Lnast_nid nid) const {
 
 bool Lnast_prp_writer::emits_nothing_stmt(Lnast_nid nid) const {
   auto t = lnast->get_type(nid);
-  if (lnast->is_verilog_origin() && lnast->has_generics()
-      && (t == Lnast_ntype::Lnast_ntype_store || t == Lnast_ntype::Lnast_ntype_declare)) {
+  if (lnast->is_verilog_origin() && lnast->has_generics() && (t == Lnast_ntype::Lnast_ntype_store || t == Lnast_ntype::Lnast_ntype_declare)) {
     auto lhs = lnast->get_child(nid);
     if (!lhs.is_invalid()) {
-      const auto  name  = strip_prefix(lnast->get_name(lhs));
+      const auto name = strip_prefix(lnast->get_name(lhs));
       const auto& names = lnast->get_generics();
       if (std::any_of(names.begin(), names.end(), [&](const auto& param) { return strip_prefix(param) == name; })) {
         return true;  // The module header declares this bound parameter.
@@ -8747,13 +8649,12 @@ bool Lnast_prp_writer::emits_nothing_stmt(Lnast_nid nid) const {
   }
   if (t == Lnast_ntype::Lnast_ntype_tuple_add) {
     auto tuple_tmp = lnast->get_child(nid);
-    auto next      = lnast->get_sibling_next(nid);
+    auto next = lnast->get_sibling_next(nid);
     if (!tuple_tmp.is_invalid() && !next.is_invalid() && lnast->get_type(next) == Lnast_ntype::Lnast_ntype_store) {
       auto type_name = lnast->get_child(next);
-      auto stored    = type_name.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(type_name);
+      auto stored = type_name.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(type_name);
       if (!type_name.is_invalid() && !stored.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(stored))
-          && lnast->get_name(stored) == lnast->get_name(tuple_tmp)
-          && type_declared_.count(std::string(lnast->get_name(type_name))) != 0u) {
+          && lnast->get_name(stored) == lnast->get_name(tuple_tmp) && type_declared_.count(std::string(lnast->get_name(type_name))) != 0u) {
         return true;  // structural type constructor, not a runtime tuple value
       }
     }
@@ -8787,7 +8688,7 @@ bool Lnast_prp_writer::emits_nothing_stmt(Lnast_nid nid) const {
 // nor a usable const. Recognise the shape here so write_stmts can drop it and
 // the header re-emits the binding from (alias, path).
 void Lnast_prp_writer::scan_file_imports() {
-  auto      root = lnast->get_root();
+  auto root = lnast->get_root();
   Lnast_nid stmts;
   for (auto c = lnast->get_child(root); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
     if (lnast->get_type(c) == Lnast_ntype::Lnast_ntype_io) {
@@ -8836,13 +8737,12 @@ void Lnast_prp_writer::scan_file_imports() {
     if (lhs.is_invalid() || !Lnast_ntype::is_ref(lnast->get_type(lhs))) {
       continue;
     }
-    auto        rhs = lnast->get_sibling_next(lhs);
+    auto rhs = lnast->get_sibling_next(lhs);
     std::string nm(strip_prefix(lnast->get_name(lhs)));
     if (!rhs.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(rhs))) {
       if (auto it = tmp_path.find(std::string(lnast->get_name(rhs))); it != tmp_path.end()) {
         import_bound_.emplace(nm);
-        if (std::find_if(file_imports_.begin(), file_imports_.end(), [&](const auto& p) { return p.first == nm; })
-            == file_imports_.end()) {
+        if (std::find_if(file_imports_.begin(), file_imports_.end(), [&](const auto& p) { return p.first == nm; }) == file_imports_.end()) {
           file_imports_.emplace_back(nm, it->second);
         }
         continue;
@@ -8888,8 +8788,7 @@ bool Lnast_prp_writer::drops_as_import_residue(Lnast_nid nid) const {
   if (t == Lnast_ntype::Lnast_ntype_store) {
     auto lhs = lnast->get_child(nid);
     auto rhs = lhs.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(lhs);
-    return !rhs.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(rhs))
-           && import_tmps_.contains(std::string(lnast->get_name(rhs)));
+    return !rhs.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(rhs)) && import_tmps_.contains(std::string(lnast->get_name(rhs)));
   }
   if (t != Lnast_ntype::Lnast_ntype_declare) {
     return false;
@@ -8906,7 +8805,7 @@ bool Lnast_prp_writer::drops_as_import_residue(Lnast_nid nid) const {
     return false;  // the rest is file-scope elaboration residue only
   }
   auto type_nid = lnast->get_sibling_next(var);
-  auto qual     = type_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(type_nid);
+  auto qual = type_nid.is_invalid() ? Lnast_nid{} : lnast->get_sibling_next(type_nid);
   if (qual.is_invalid() || lnast->get_name(qual) != "const") {
     return false;  // `mut`/`reg`/`type`/… keep their declaration
   }
@@ -8929,7 +8828,7 @@ std::string Lnast_prp_writer::format_stages(Lnast_nid stages_nid) const {
   if (lo.is_invalid()) {
     return {};
   }
-  auto        hi = lnast->get_sibling_next(lo);
+  auto hi = lnast->get_sibling_next(lo);
   std::string los(lnast->get_name(lo));
   std::string his = hi.is_invalid() ? los : std::string(lnast->get_name(hi));
   // The slang reader stamps a `stages(nil,nil)` on every output port (no

@@ -1,5 +1,4 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for
-// details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #include "color_common.hpp"
 
@@ -47,13 +46,13 @@ Node2Id split_continuous(hhds::Graph* g, const Node2Id& node2id) {
   auto uf = same_color_components(g, node2id);
 
   absl::flat_hash_map<hhds::Node_class, int> root2new;
-  int                                        next = 1;
-  Node2Id                                    out;
+  int next = 1;
+  Node2Id out;
   out.reserve(node2id.size());
   for (const auto& [n, id] : node2id) {
     (void)id;
     auto root = uf.find(n);
-    auto it   = root2new.find(root);
+    auto it = root2new.find(root);
     if (it == root2new.end()) {
       it = root2new.emplace(root, next++).first;
     }
@@ -67,7 +66,7 @@ Node2Id split_continuous(hhds::Graph* g, const Node2Id& node2id) {
 bool has_seeded_coloring(hhds::Graph* g) { return coloring_info::seeded(coloring_info::read(*g)); }
 
 int apply_coloring(hhds::Graph* g, const Node2Id& node2id_in, const Color_opts& opts, Def_color_sizes* sizes) {
-  const Node2Id  local   = opts.continuous ? split_continuous(g, node2id_in) : node2id_in;
+  const Node2Id local = opts.continuous ? split_continuous(g, node2id_in) : node2id_in;
   const Node2Id& node2id = opts.continuous ? local : node2id_in;
 
   // Source-seeded colors (2opt-freq B block attributes, coloring_info
@@ -80,7 +79,7 @@ int apply_coloring(hhds::Graph* g, const Node2Id& node2id_in, const Color_opts& 
   g->attr_clear(livehd::attrs::ctrl_members);
   g->attr_clear(livehd::attrs::ctrl_stats);
   const bool seeded = has_seeded_coloring(g);
-  int        base   = 0;
+  int base = 0;
   if (seeded) {
     for (auto n : g->body().nodes(hhds::Node_order::forward)) {
       if (!is_partitionable(n)) {
@@ -116,11 +115,11 @@ int apply_coloring(hhds::Graph* g, const Node2Id& node2id_in, const Color_opts& 
           for (const auto& dpin : n.out_sorted_pins()) {  // driver side only
             bits = std::max<uint64_t>(bits, livehd::graph_util::bits_of(dpin));
           }
-          sizes->color_max_node_ge[color]   = ge;
+          sizes->color_max_node_ge[color] = ge;
           sizes->color_max_node_bits[color] = bits;
-          sizes->color_max_node_id[color]   = n.get_debug_nid();
-          const auto op                     = livehd::graph_util::type_op_of(n);
-          sizes->color_max_node_op[color]   = std::string{Ntype::get_name(op)};
+          sizes->color_max_node_id[color] = n.get_debug_nid();
+          const auto op = livehd::graph_util::type_op_of(n);
+          sizes->color_max_node_op[color] = std::string{Ntype::get_name(op)};
           if (op == Ntype_op::SHL || op == Ntype_op::SRA) {
             sizes->color_max_node_const_shift[color] = livehd::graph_util::get_driver_of_sink_name(n, "b").is_const();
           }
@@ -178,23 +177,24 @@ std::string preserve_seeded_info(hhds::Graph* g, std::string fresh_json) {
   // Mark the rebuild as still carrying source-seeded regions, and carry the
   // block-attribute ABC options through (pass.abc reads "region_opts").
   nd.AddMember("seeded", true, nd.GetAllocator());
-  if (auto sg=od.FindMember("synth_groups");sg!=od.MemberEnd()) {
-    rapidjson::Value copy(sg->value,nd.GetAllocator());nd.AddMember("synth_groups",copy,nd.GetAllocator());
-    if (!nd.HasMember("packed")) nd.AddMember("packed",true,nd.GetAllocator());
+  if (auto sg = od.FindMember("synth_groups"); sg != od.MemberEnd()) {
+    rapidjson::Value copy(sg->value, nd.GetAllocator());
+    nd.AddMember("synth_groups", copy, nd.GetAllocator());
+    if (!nd.HasMember("packed")) {
+      nd.AddMember("packed", true, nd.GetAllocator());
+    }
   }
   if (auto ro = od.FindMember("region_opts"); ro != od.MemberEnd()) {
     rapidjson::Value copy(ro->value, nd.GetAllocator());
     nd.AddMember("region_opts", copy, nd.GetAllocator());
   }
-  rapidjson::StringBuffer                    sb;
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   nd.Accept(w);
   return std::string{sb.GetString(), sb.GetSize()};
 }
 
-void set_coloring_info(hhds::Graph* g, const std::string& json) {
-  g->get_input_node().attr(livehd::attrs::coloring_info).set(json);
-}
+void set_coloring_info(hhds::Graph* g, const std::string& json) { g->get_input_node().attr(livehd::attrs::coloring_info).set(json); }
 
 void del_coloring_info(hhds::Graph* g) {
   auto a = g->get_input_node().attr(livehd::attrs::coloring_info);
@@ -203,8 +203,7 @@ void del_coloring_info(hhds::Graph* g) {
   }
 }
 
-std::string build_coloring_info_json(hhds::Graph* g, std::string_view top, std::string_view algorithm,
-                                     std::string_view params_json) {
+std::string build_coloring_info_json(hhds::Graph* g, std::string_view top, std::string_view algorithm, std::string_view params_json) {
   // Gather the active flat coloring on g's regular nodes.
   Node2Id node2id;
   for (auto n : g->body().nodes(hhds::Node_order::forward)) {
@@ -228,14 +227,14 @@ std::string build_coloring_info_json(hhds::Graph* g, std::string_view top, std::
     color_roots[id].insert(uf.find(n));
   }
 
-  const auto  escaped_top  = json_util::escape(top);
-  std::string out         = "{";
-  out                    += "\"schema_version\":1,";
-  out                     += std::format("\"top\":\"{}\",", escaped_top);
-  out                     += std::format("\"algorithm\":\"{}\",", json_util::escape(algorithm));
-  out                    += std::format("\"params\":{},", params_json.empty() ? std::string_view{"{}"} : params_json);
-  out                    += "\"colors\":{";
-  bool             first  = true;
+  const auto escaped_top = json_util::escape(top);
+  std::string out = "{";
+  out += "\"schema_version\":1,";
+  out += std::format("\"top\":\"{}\",", escaped_top);
+  out += std::format("\"algorithm\":\"{}\",", json_util::escape(algorithm));
+  out += std::format("\"params\":{},", params_json.empty() ? std::string_view{"{}"} : params_json);
+  out += "\"colors\":{";
+  bool first = true;
   // Deterministic order: sort color ids.
   std::vector<int> ids;
   ids.reserve(color_node_cnt.size());
@@ -248,15 +247,10 @@ std::string build_coloring_info_json(hhds::Graph* g, std::string_view top, std::
     if (!first) {
       out += ",";
     }
-    first       = false;
+    first = false;
     int regions = static_cast<int>(color_roots[id].size());
     int instcnt = color_node_cnt[id];
-    out         += std::format("\"{}\":{{\"name\":\"{}__c{}\",\"region_cnt\":{},\"instance_cnt\":{}}}",
-                               id,
-                               escaped_top,
-                               id,
-                               regions,
-                               instcnt);
+    out += std::format("\"{}\":{{\"name\":\"{}__c{}\",\"region_cnt\":{},\"instance_cnt\":{}}}", id, escaped_top, id, regions, instcnt);
   }
   out += "}";
   if (auto ctrl = g->get_input_node().attr(livehd::attrs::ctrl_stats); ctrl.has()) {

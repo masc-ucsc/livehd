@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // File_output is WRITE-IF-DIFFERENT: when the file already holds exactly the
 // bytes queued, the destructor leaves it — and its mtime — alone. That mtime is
@@ -35,7 +35,7 @@ std::string tmp_path(const char* name) {
 }
 
 std::string slurp(const std::string& p) {
-  std::ifstream     ifs(p, std::ios::binary);
+  std::ifstream ifs(p, std::ios::binary);
   std::stringstream ss;
   ss << ifs.rdbuf();
   return ss.str();
@@ -43,7 +43,7 @@ std::string slurp(const std::string& p) {
 
 // Nanosecond mtime, so "was it rewritten" does not hinge on clock granularity.
 long long mtime_ns(const std::string& p) {
-  struct stat st {};
+  struct stat st{};
   if (::stat(p.c_str(), &st) != 0) {
     return -1;
   }
@@ -135,9 +135,9 @@ TEST(FileOutput, EmptyPiecesAndEmptyFile) {
 TEST(FileOutput, StraddlesTheReadBuffer) {
   const auto path = tmp_path("big");
 
-  std::mt19937                    rng(1234);
+  std::mt19937 rng(1234);
   std::uniform_int_distribution<> byte(32, 126);
-  std::string                     payload;
+  std::string payload;
   payload.reserve(200 * 1024);
   while (payload.size() < 200 * 1024) {
     payload.push_back(static_cast<char>(byte(rng)));
@@ -145,10 +145,8 @@ TEST(FileOutput, StraddlesTheReadBuffer) {
 
   // Split into deliberately awkward pieces: bigger than the buffer, exactly the
   // buffer, and a 1-byte tail.
-  const std::vector<std::string> pieces = {payload.substr(0, 100 * 1024),
-                                           payload.substr(100 * 1024, 64 * 1024),
-                                           payload.substr(164 * 1024, payload.size() - 164 * 1024 - 1),
-                                           payload.substr(payload.size() - 1)};
+  const std::vector<std::string> pieces = {payload.substr(0, 100 * 1024), payload.substr(100 * 1024, 64 * 1024),
+                                           payload.substr(164 * 1024, payload.size() - 164 * 1024 - 1), payload.substr(payload.size() - 1)};
   {
     File_output fo(path);
     for (const auto& p : pieces) {
@@ -158,8 +156,8 @@ TEST(FileOutput, StraddlesTheReadBuffer) {
   EXPECT_EQ(slurp(path), payload);
   EXPECT_TRUE(emit_and_check_untouched(path, pieces));
   // One flipped byte PAST the first buffer-full must still be detected.
-  auto mutated                = payload;
-  mutated[150 * 1024]         = static_cast<char>(mutated[150 * 1024] ^ 0x1);
+  auto mutated = payload;
+  mutated[150 * 1024] = static_cast<char>(mutated[150 * 1024] ^ 0x1);
   EXPECT_FALSE(emit_and_check_untouched(path, {mutated}));
   EXPECT_EQ(slurp(path), mutated);
   std::filesystem::remove(path);

@@ -21,13 +21,13 @@ struct Error : std::runtime_error {
 };
 
 // Tcl `string match`: `*`, `?`, `[a-z]`, backslash.
-bool                     match(std::string_view pattern, std::string_view text, bool nocase = false);
+bool match(std::string_view pattern, std::string_view text, bool nocase = false);
 std::vector<std::string> list_split(std::string_view text);
-std::string              list_quote(std::string_view element);
-std::string              list_join(const std::vector<std::string>& elements);
+std::string list_quote(std::string_view element);
+std::string list_join(const std::vector<std::string>& elements);
 // A number as Tcl prints it: an integer without a point, a real with one.
-std::string              number_text(double value, bool integer);
-bool                     to_number(std::string_view text, double& value, bool* integer = nullptr);
+std::string number_text(double value, bool integer);
+bool to_number(std::string_view text, double& value, bool* integer = nullptr);
 
 class Interp {
 public:
@@ -47,12 +47,12 @@ public:
   // The line (from 1) of the top-level command `run` is executing.
   [[nodiscard]] size_t line() const { return line_; }
 
-  [[nodiscard]] bool               has_variable(std::string_view name) const;
+  [[nodiscard]] bool has_variable(std::string_view name) const;
   [[nodiscard]] const std::string& variable(std::string_view name) const;
-  void                             set_variable(std::string_view name, std::string value);
+  void set_variable(std::string_view name, std::string value);
   // `expr` on a string.
-  std::string                      expression(std::string_view text);
-  [[nodiscard]] bool               truth(std::string_view expression_text);
+  std::string expression(std::string_view text);
+  [[nodiscard]] bool truth(std::string_view expression_text);
 
 private:
   struct Raw {
@@ -61,11 +61,11 @@ private:
   };
   struct Proc {
     std::vector<std::pair<std::string, std::string>> parameters;  // name, default ("\x01" for none)
-    std::string                                      body;
+    std::string body;
   };
   struct Frame {
     std::unordered_map<std::string, std::string> variables;
-    std::unordered_set<std::string>              globals;
+    std::unordered_set<std::string> globals;
   };
   struct Break {};
   struct Continue {};
@@ -84,8 +84,8 @@ private:
   std::string builtin(Words& words, bool& known);
   std::string call(const Proc& proc, Words& words);
   [[nodiscard]] const Frame& frame_of(std::string_view& name) const;
-  [[nodiscard]] Frame&       frame_of(std::string_view& name);
-  [[nodiscard]] std::string  plain(std::string_view text) const { return plain_ ? plain_(text) : std::string(text); }
+  [[nodiscard]] Frame& frame_of(std::string_view& name);
+  [[nodiscard]] std::string plain(std::string_view text) const { return plain_ ? plain_(text) : std::string(text); }
 
   std::string do_if(Words& w);
   std::string do_foreach(Words& w);
@@ -96,12 +96,12 @@ private:
   std::string do_regsub(Words& w);
   std::string do_lsort(Words& w);
 
-  Host                                  host_;
-  Plain                                 plain_;
-  std::vector<Frame>                    frames_;
+  Host host_;
+  Plain plain_;
+  std::vector<Frame> frames_;
   std::unordered_map<std::string, Proc> procs_;
-  unsigned                              depth_ = 0;
-  size_t                                line_  = 0;
+  unsigned depth_ = 0;
+  size_t line_ = 0;
 };
 
 }  // namespace livehd::timing::fast::tcl

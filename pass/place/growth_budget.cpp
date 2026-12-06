@@ -21,11 +21,11 @@ std::set<std::string> constant_masters(const Options& options) {
   return result;
 }
 }  // namespace
-Physical_size physical_size(hhds::Graph& source, const physical::Technology& technology, hhds::Graph* replacement,
-                            const Master_changes& masters, const std::set<std::string>* constants) {
+Physical_size physical_size(hhds::Graph& source, const physical::Technology& technology, hhds::Graph* replacement, const Master_changes& masters,
+                            const std::set<std::string>* constants) {
   std::map<std::string, Physical_size> memo;
-  std::set<std::string>                active;
-  const auto                           visit = [&](auto&& self, hhds::Graph& original) -> Physical_size {
+  std::set<std::string> active;
+  const auto visit = [&](auto&& self, hhds::Graph& original) -> Physical_size {
     const std::string name(original.get_name());
     if (const auto found = memo.find(name); found != memo.end()) {
       return found->second;
@@ -33,7 +33,7 @@ Physical_size physical_size(hhds::Graph& source, const physical::Technology& tec
     if (!active.insert(name).second) {
       throw std::runtime_error("recursive hierarchy in physical growth inventory");
     }
-    auto&         graph = replacement && replacement->get_name() == name ? *replacement : original;
+    auto& graph = replacement && replacement->get_name() == name ? *replacement : original;
     Physical_size result;
     for (auto node : graph.body().nodes()) {
       const auto io = node.get_subnode_io();
@@ -63,13 +63,13 @@ Physical_size physical_size(hhds::Graph& source, const physical::Technology& tec
           }
         }
       } else if (const auto child = io->get_graph(); child && master == io->get_name()) {
-        const auto nested      = self(self, *child);
-        result.cells          += nested.cells;
-        result.area_um2       += nested.area_um2;
-        result.tree_cells     += nested.tree_cells;
-        result.tree_um2       += nested.tree_um2;
+        const auto nested = self(self, *child);
+        result.cells += nested.cells;
+        result.area_um2 += nested.area_um2;
+        result.tree_cells += nested.tree_cells;
+        result.tree_um2 += nested.tree_um2;
         result.constant_cells += nested.constant_cells;
-        result.constant_um2   += nested.constant_um2;
+        result.constant_um2 += nested.constant_um2;
       } else {
         throw std::runtime_error("physical growth inventory has no LEF master: " + master);
       }
@@ -94,17 +94,15 @@ bool Growth_budget::allows(const Physical_size& candidate, double share) const {
          && area <= (baseline.area_um2 - baseline.constant_um2) * (1 + allowance) + 1e-9;
 }
 void initialize_growth_budget(hhds::Graph& source, Options& options) {
-  options.growth_budget            = std::make_shared<Growth_budget>();
+  options.growth_budget = std::make_shared<Growth_budget>();
   options.growth_budget->constants = constant_masters(options);
-  options.growth_budget->baseline
-      = physical_size(source, options.technology().lef, nullptr, {}, &options.growth_budget->constants);
+  options.growth_budget->baseline = physical_size(source, options.technology().lef, nullptr, {}, &options.growth_budget->constants);
 }
 bool growth_admissible(hhds::Graph& source, const Options& options, hhds::Graph* replacement, const Master_changes& masters) {
   if (!options.growth_budget) {
     return true;
   }
-  const bool allowed = options.growth_budget->allows(
-      physical_size(source, options.technology().lef, replacement, masters, &options.growth_budget->constants));
+  const bool allowed = options.growth_budget->allows(physical_size(source, options.technology().lef, replacement, masters, &options.growth_budget->constants));
   options.growth_budget->rejected += !allowed;
   return allowed;
 }
@@ -118,19 +116,10 @@ std::string growth_budget_report(hhds::Graph& source, const Options& options) {
     return "null";
   }
   const auto& budget = *options.growth_budget;
-  const auto  now    = physical_size(source, options.technology().lef, nullptr, {}, &budget.constants);
+  const auto now = physical_size(source, options.technology().lef, nullptr, {}, &budget.constants);
   return std::format(
       R"({{"basis":"synthesized_standard_cells","fraction":{},"baseline_cells":{},"baseline_area_um2":{},"baseline_constant_cells":{},"baseline_constant_area_um2":{},"cells":{},"area_um2":{},"constant_cells":{},"constant_area_um2":{},"within_budget":{},"rejected_proposals":{}}})",
-      budget.fraction,
-      budget.baseline.cells,
-      budget.baseline.area_um2,
-      budget.baseline.constant_cells,
-      budget.baseline.constant_um2,
-      now.cells,
-      now.area_um2,
-      now.constant_cells,
-      now.constant_um2,
-      budget.allows(now),
-      budget.rejected);
+      budget.fraction, budget.baseline.cells, budget.baseline.area_um2, budget.baseline.constant_cells, budget.baseline.constant_um2, now.cells, now.area_um2,
+      now.constant_cells, now.constant_um2, budget.allows(now), budget.rejected);
 }
 }  // namespace livehd::placement

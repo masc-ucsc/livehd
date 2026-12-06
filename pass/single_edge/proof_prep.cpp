@@ -80,9 +80,9 @@ namespace {
 void recover_latch_resets(hhds::Graph* graph) {
   namespace gu = livehd::graph_util;
   struct Value {
-    hhds::Pin_class     pin;
+    hhds::Pin_class pin;
     std::optional<bool> constant;
-    bool                inverted = false;
+    bool inverted = false;
   };
   const auto negate = [](Value value) {
     if (value.constant) {
@@ -93,7 +93,7 @@ void recover_latch_resets(hhds::Graph* graph) {
     return value;
   };
   const livehd::latch_contract::Design_clocks clocks(graph);
-  std::vector<hhds::Pin_class>                resets;
+  std::vector<hhds::Pin_class> resets;
   for (const auto& input : graph->get_io()->get_input_pin_decls()) {
     if (input.bits == 1 && str_tools::is_reset_like_name(input.name)) {
       resets.push_back(graph->get_input_pin(input.name));
@@ -106,12 +106,11 @@ void recover_latch_resets(hhds::Graph* graph) {
     }
   }
   for (auto latch : latches) {
-    if (gu::type_op_of(latch) != Ntype_op::Latch || gu::bits_of(latch.get_driver_pin(0)) != 1
-        || !gu::get_driver_of_sink_name(latch, "reset_pin").is_invalid()
+    if (gu::type_op_of(latch) != Ntype_op::Latch || gu::bits_of(latch.get_driver_pin(0)) != 1 || !gu::get_driver_of_sink_name(latch, "reset_pin").is_invalid()
         || !gu::get_driver_of_sink_name(latch, "initial").is_invalid()) {
       continue;
     }
-    const auto en  = gu::get_driver_of_sink_name(latch, "enable");
+    const auto en = gu::get_driver_of_sink_name(latch, "enable");
     const auto din = gu::get_driver_of_sink_name(latch, "din");
     const auto pos = gu::get_driver_of_sink_name(latch, "posclk");
     if (en.is_invalid() || din.is_invalid() || (!pos.is_invalid() && !pos.is_const())) {
@@ -119,9 +118,9 @@ void recover_latch_resets(hhds::Graph* graph) {
     }
     for (auto reset : resets) {
       for (const bool high : {false, true}) {
-        absl::flat_hash_map<hhds::Class_index, Value>   memo;
-        bool                                            reset_level = high;
-        std::function<Value(hhds::Pin_class, unsigned)> eval        = [&](hhds::Pin_class pin, unsigned depth) -> Value {
+        absl::flat_hash_map<hhds::Class_index, Value> memo;
+        bool reset_level = high;
+        std::function<Value(hhds::Pin_class, unsigned)> eval = [&](hhds::Pin_class pin, unsigned depth) -> Value {
           Value opaque{pin, std::nullopt, false};
           if (pin.is_invalid() || depth > 128) {
             return opaque;
@@ -143,10 +142,10 @@ void recover_latch_resets(hhds::Graph* graph) {
           if (gu::is_graph_input_pin(pin) || gu::bits_of(pin) != 1) {
             return opaque;
           }
-          auto       node = pin.get_master_node();
-          const auto op   = gu::type_op_of(node);
-          if (op != Ntype_op::Not && op != Ntype_op::Get_mask && op != Ntype_op::Sext && op != Ntype_op::Mux && op != Ntype_op::And
-              && op != Ntype_op::Or && op != Ntype_op::EQ) {
+          auto node = pin.get_master_node();
+          const auto op = gu::type_op_of(node);
+          if (op != Ntype_op::Not && op != Ntype_op::Get_mask && op != Ntype_op::Sext && op != Ntype_op::Mux && op != Ntype_op::And && op != Ntype_op::Or
+              && op != Ntype_op::EQ) {
             return opaque;
           }
           std::vector<Value> inputs;
@@ -167,12 +166,12 @@ void recover_latch_resets(hhds::Graph* graph) {
             result = inputs[*inputs[0].constant ? 2 : 1];
           } else if (op == Ntype_op::And || op == Ntype_op::Or) {
             const bool identity = op == Ntype_op::And;
-            result              = {{}, identity, false};
-            unsigned unknown    = 0;
+            result = {{}, identity, false};
+            unsigned unknown = 0;
             for (const auto& input : inputs) {
               if (input.constant) {
                 if (*input.constant != identity) {
-                  result  = {{}, !identity, false};
+                  result = {{}, !identity, false};
                   unknown = 0;
                   break;
                 }
@@ -182,9 +181,8 @@ void recover_latch_resets(hhds::Graph* graph) {
                 result = opaque;
               }
             }
-          } else if (op == Ntype_op::EQ && inputs.size() == 2 && std::ranges::all_of(inputs, [](const auto& input) {
-                       return input.constant.has_value() || gu::bits_of(input.pin) == 1;
-                     })) {
+          } else if (op == Ntype_op::EQ && inputs.size() == 2
+                     && std::ranges::all_of(inputs, [](const auto& input) { return input.constant.has_value() || gu::bits_of(input.pin) == 1; })) {
             if (inputs[0].constant && (!*inputs[0].constant || inputs[1].constant || gu::is_unsign(inputs[1].pin))) {
               result = *inputs[0].constant ? inputs[1] : negate(inputs[1]);
             } else if (inputs[1].constant && (!*inputs[1].constant || inputs[0].constant || gu::is_unsign(inputs[0].pin))) {
@@ -216,12 +214,10 @@ void recover_latch_resets(hhds::Graph* graph) {
         if (!pos.is_invalid()) {
           gu::find_sink_pin(latch, "posclk").del_sink();
         }
-        gu::create_const(*graph, *Dlop::create_integer(inactive.inverted ? 0 : 1))
-            .connect_sink(gu::setup_sink_by_name(latch, "posclk"));
+        gu::create_const(*graph, *Dlop::create_integer(inactive.inverted ? 0 : 1)).connect_sink(gu::setup_sink_by_name(latch, "posclk"));
         reset.connect_sink(gu::setup_sink_by_name(latch, "reset_pin"));
         gu::create_const(*graph, *Dlop::create_integer(high ? 0 : 1)).connect_sink(gu::setup_sink_by_name(latch, "negreset"));
-        gu::create_const(*graph, *Dlop::create_integer(*data.constant ? 1 : 0))
-            .connect_sink(gu::setup_sink_by_name(latch, "initial"));
+        gu::create_const(*graph, *Dlop::create_integer(*data.constant ? 1 : 0)).connect_sink(gu::setup_sink_by_name(latch, "initial"));
         break;
       }
       if (!gu::get_driver_of_sink_name(latch, "reset_pin").is_invalid()) {
@@ -244,10 +240,10 @@ void expose_clock_outputs(hhds::Graph* graph) {
     }
   }
   for (auto cell : cells) {
-    auto                                   q = cell.get_driver_pin(0);
-    std::vector<hhds::Pin_class>           work{q};
+    auto q = cell.get_driver_pin(0);
+    std::vector<hhds::Pin_class> work{q};
     absl::flat_hash_set<hhds::Class_index> seen;
-    bool                                   observable = false;
+    bool observable = false;
     while (!work.empty() && !observable) {
       auto pin = work.back();
       work.pop_back();
@@ -259,8 +255,8 @@ void expose_clock_outputs(hhds::Graph* graph) {
           observable = true;
           break;
         }
-        auto       consumer = out.sink.get_master_node();
-        const auto op       = gu::type_op_of(consumer);
+        auto consumer = out.sink.get_master_node();
+        const auto op = gu::type_op_of(consumer);
         if (gu::is_type_register(consumer) || op == Ntype_op::Memory || op == Ntype_op::Sub) {
           continue;
         }
@@ -275,13 +271,12 @@ void expose_clock_outputs(hhds::Graph* graph) {
     auto clk = gu::get_driver_of_sink_name(cell, "clk_ref");
     auto div = gu::get_driver_of_sink_name(cell, "div");
     auto inv = gu::get_driver_of_sink_name(cell, "invert");
-    if (clk.is_invalid()
-        || (!div.is_invalid() && (!div.is_const() || !gu::const_of(div).is_just_i64() || gu::const_of(div).to_just_i64() != 1))
+    if (clk.is_invalid() || (!div.is_invalid() && (!div.is_const() || !gu::const_of(div).is_just_i64() || gu::const_of(div).to_just_i64() != 1))
         || (!inv.is_invalid() && !inv.is_const())) {
       continue;  // unsupported flavours remain fail-closed in the encoder
     }
     const bool inverted = !inv.is_invalid() && !gu::const_of(inv).is_known_false();
-    auto       en       = gu::get_driver_of_sink_name(cell, "en");
+    auto en = gu::get_driver_of_sink_name(cell, "en");
     if (en.is_invalid()) {
       en = gu::create_const(*graph, *Dlop::create_integer(1));
     }
@@ -305,7 +300,7 @@ void expose_clock_outputs(hhds::Graph* graph) {
     auto output = gate.create_driver_pin(0);
     gu::set_bits(output, 1);
     gu::set_unsign(output);
-    const auto         edges = q.out_edges();
+    const auto edges = q.out_edges();
     const gu::Edge_vec consumers(edges.begin(), edges.end());
     for (const auto& out : consumers) {
       output.connect_sink(out.sink);
@@ -343,16 +338,16 @@ void expose_clock_outputs(hhds::Graph* graph) {
 // by instance name, and a no-reset BMC started them equal and REFUTED an
 // equivalent pair that the model's anonymous latch had let semdiff match.
 struct Lib_splice {
-  hhds::Graph*               body         = nullptr;  // what gets spliced (and classified): own body or --lib model
-  hhds::Graph*               override_def = nullptr;  // the inliner `def` override: the --lib model, only when body-less
-  std::optional<std::string> state_name;              // inliner `state_name`: the model's name for the one state element
+  hhds::Graph* body = nullptr;            // what gets spliced (and classified): own body or --lib model
+  hhds::Graph* override_def = nullptr;    // the inliner `def` override: the --lib model, only when body-less
+  std::optional<std::string> state_name;  // inliner `state_name`: the model's name for the one state element
 };
 
 // The one state element (flop or latch) of a cell body: its op and name.
 // `count` > 1 (or a Memory) means the body has no single state element to name.
 struct Cell_state {
-  int                        count = 0;
-  Ntype_op                   op    = Ntype_op::Invalid;
+  int count = 0;
+  Ntype_op op = Ntype_op::Invalid;
   std::optional<std::string> name;
 };
 
@@ -388,7 +383,7 @@ hhds::Graph* lib_splice_body(const hhds::Node_class& inst, const Cell_models& su
 }
 
 Lib_splice lib_splice_source(const hhds::Node_class& inst, const Cell_models& sub_lib) {
-  auto        it    = sub_lib.find(inst.get_subnode_gid());
+  auto it = sub_lib.find(inst.get_subnode_gid());
   auto* const model = it != sub_lib.end() ? it->second : nullptr;
   if (auto own = inst.get_subnode_graph(); own) {
     Lib_splice src{own.get(), nullptr, std::nullopt};
@@ -418,12 +413,9 @@ Lib_splice lib_splice_source(const hhds::Node_class& inst, const Cell_models& su
 // a netlist with a swapped or inverted gate PROVE against the correct one.
 std::string lib_splice_refusal(const hhds::Node_class& inst, const Lib_splice& src, std::string_view what) {
   const auto sio = inst.get_subnode_io();
-  return std::format("lec: cannot splice the {} --lib cell instance '{}' (cell '{}') from its {}: {}",
-                     what,
-                     livehd::graph_util::default_instance_name(inst),
+  return std::format("lec: cannot splice the {} --lib cell instance '{}' (cell '{}') from its {}: {}", what, livehd::graph_util::default_instance_name(inst),
                      sio != nullptr ? std::string{sio->get_name()} : std::string{src.body->get_name()},
-                     src.override_def != nullptr ? "--lib model" : "own definition",
-                     livehd::graph_util::splice_refusal_reason(inst, src.override_def));
+                     src.override_def != nullptr ? "--lib model" : "own definition", livehd::graph_util::splice_refusal_reason(inst, src.override_def));
 }
 
 }  // namespace
@@ -439,7 +431,7 @@ std::string inline_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds::Gr
   // design's own definition when it has one, else the --lib model. Only a Sub
   // of a --lib cell is a candidate at all.
   absl::flat_hash_map<hhds::Graph*, bool> pure_memo;
-  auto                                    combinational = [&](const hhds::Node_class& sub) {
+  auto combinational = [&](const hhds::Node_class& sub) {
     if (!sub_lib.contains(sub.get_subnode_gid())) {
       return false;
     }
@@ -455,9 +447,8 @@ std::string inline_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds::Gr
   };
   std::vector<hhds::Pin_class> pending;
   std::vector<hhds::Pin_class> latch_enables;
-  const bool                   has_reset_input = std::ranges::any_of(graph->get_io()->get_input_pin_decls(), [](const auto& input) {
-    return input.bits == 1 && str_tools::is_reset_like_name(input.name);
-  });
+  const bool has_reset_input = std::ranges::any_of(graph->get_io()->get_input_pin_decls(),
+                                                   [](const auto& input) { return input.bits == 1 && str_tools::is_reset_like_name(input.name); });
   for (auto node : graph->body().nodes()) {
     const auto op = livehd::graph_util::type_op_of(node);
     if (op == Ntype_op::Memory) {
@@ -477,7 +468,7 @@ std::string inline_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds::Gr
     }
   }
   absl::flat_hash_set<hhds::Class_index> seen;
-  std::vector<hhds::Node_class>          cells;
+  std::vector<hhds::Node_class> cells;
   // A latch's gate IS its `enable` (its `clock_pin` is reserved and never
   // driven), so seeding only `clock_pin` left a mapped `INVx1(clk)` on an
   // active-low latch's enable an opaque Sub: the commit-class walk then saw a
@@ -504,7 +495,7 @@ std::string inline_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds::Gr
         break;
       }
       hhds::Pin_class next;
-      int             n_drivers = 0;
+      int n_drivers = 0;
       for (auto sink : node.inp_sorted_pins()) {
         for (const auto& drv : sink.get_driver_pins()) {
           if (!drv.is_const()) {
@@ -579,7 +570,7 @@ std::string inline_hier_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhd
     return {};
   }
   absl::flat_hash_map<hhds::Graph*, bool> pure_memo;
-  auto                                    combinational = [&](const hhds::Node_class& sub) {
+  auto combinational = [&](const hhds::Node_class& sub) {
     if (!sub_lib.contains(sub.get_subnode_gid())) {
       return false;
     }
@@ -605,7 +596,7 @@ std::string inline_hier_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhd
   // Walked per OCCURRENCE: a definition node reached through a second
   // instance leads, through that instance's ports, to a different parent cone.
   // Only the splice list is per definition node.
-  absl::flat_hash_set<hhds::Occurrence_node>             seen;
+  absl::flat_hash_set<hhds::Occurrence_node> seen;
   absl::flat_hash_set<std::pair<hhds::Graph*, uint64_t>> queued;
   std::vector<std::pair<hhds::Graph*, hhds::Node_class>> cells;
   while (!pending.empty()) {
@@ -614,7 +605,7 @@ std::string inline_hier_clock_lib_cells(const absl::flat_hash_map<hhds::Gid, hhd
     if (pin.is_invalid() || pin.is_const() || livehd::graph_util::is_graph_input_pin(pin)) {
       continue;
     }
-    auto  node  = pin.get_master_node();
+    auto node = pin.get_master_node();
     auto* graph = node.get_graph();
     if (graph == nullptr || !seen.insert(node).second || livehd::graph_util::is_type_register(node)) {
       continue;
@@ -652,7 +643,7 @@ std::string inline_stateful_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds:
   // Classified on the body that would be SPLICED (lib_splice_source): the
   // design's own definition when it has one, else the --lib model.
   absl::flat_hash_map<hhds::Graph*, bool> stateful_memo;
-  auto                                    stateful = [&](const hhds::Node_class& sub) {
+  auto stateful = [&](const hhds::Node_class& sub) {
     if (!sub_lib.contains(sub.get_subnode_gid())) {
       return false;
     }
@@ -672,7 +663,7 @@ std::string inline_stateful_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds:
     }
     return it->second;
   };
-  std::set<std::string>         hit;    // sorted: the message must be deterministic
+  std::set<std::string> hit;            // sorted: the message must be deterministic
   std::vector<hhds::Node_class> insts;  // collect first: never mutate while walking
   for (auto sn : impl_g->body().nodes()) {
     if (livehd::graph_util::type_op_of(sn) != Ntype_op::Sub || !stateful(sn)) {
@@ -735,14 +726,9 @@ std::string inline_stateful_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds:
     for (auto dn : src.body->body().nodes(hhds::Node_order::forward)) {
       model_flops += livehd::graph_util::is_type_flop(dn) || livehd::graph_util::type_op_of(dn) == Ntype_op::Latch ? 1 : 0;
     }
-    if (!livehd::graph_util::inline_sub_instance(impl_g,
-                                                 inst,
-                                                 "pass.lec",
-                                                 src.override_def,
-                                                 model_flops == 1,
+    if (!livehd::graph_util::inline_sub_instance(impl_g, inst, "pass.lec", src.override_def, model_flops == 1,
                                                  /*prefix_instance=*/true,
-                                                 /*inherit_color=*/false,
-                                                 src.state_name)) {
+                                                 /*inherit_color=*/false, src.state_name)) {
       return lib_splice_refusal(inst, src, "stateful");
     }
     ++done;
@@ -779,15 +765,14 @@ std::string inline_stateful_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds:
 // of the cross-module timing question that keeps the GENERAL per-def case (a
 // genuine latch or a negedge flop, P>1) refusing. The dry run enforces exactly
 // that: a def whose plan wants a divider is left untouched for the refusal to
-std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vector<hhds::Graph*>& defs,
-                                                absl::flat_hash_set<hhds::Graph*>*             unfolded,
-                                                const std::function<bool(const hhds::Graph*)>& is_boxed,
-                                                livehd::work_clock::time_point deadline, bool* budget_spent) {
+std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vector<hhds::Graph*>& defs, absl::flat_hash_set<hhds::Graph*>* unfolded,
+                                                const std::function<bool(const hhds::Graph*)>& is_boxed, livehd::work_clock::time_point deadline,
+                                                bool* budget_spent) {
   if (budget_spent != nullptr) {
     *budget_spent = false;
   }
-  int                               cells  = livehd::latch_contract::inline_clock_gate_cells(top, "pass.single_edge", is_boxed);
-  int                               folded = 0;
+  int cells = livehd::latch_contract::inline_clock_gate_cells(top, "pass.single_edge", is_boxed);
+  int folded = 0;
   // Dedupe: the ref and impl def lists share every `--lib` cell model, and a def
   // reached twice is the same Graph*. Inlining is idempotent, but the COUNT
   // would double and read as twice the work.
@@ -835,9 +820,9 @@ std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vec
     // latch deeper still is not this call's business -- the caller's top-level
     // scan walks the whole instance tree and refuses there, as before.
     livehd::single_edge::Options dp;
-    dp.dry_run                        = true;
-    dp.quiet                          = true;  // a def we then decline to fold must not print a refusal
-    const auto                   plan = livehd::single_edge::normalize(d, {}, dp);
+    dp.dry_run = true;
+    dp.quiet = true;  // a def we then decline to fold must not print a refusal
+    const auto plan = livehd::single_edge::normalize(d, {}, dp);
     livehd::single_edge::Options ao;
     ao.quiet = true;
     if (!plan.error && plan.applied && plan.slots == 1) {
@@ -901,10 +886,10 @@ std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vec
 // treated as absorbed design hierarchy. Returns how many instances were
 // spliced on `side`.
 size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::Gid, hhds::Graph*>& sub_lib,
-                                                const std::vector<std::shared_ptr<hhds::Graph>>&    side_graphs,
+                                                const std::vector<std::shared_ptr<hhds::Graph>>& side_graphs,
                                                 const std::vector<std::shared_ptr<hhds::Graph>>& other_graphs, hhds::Graph* side_g,
-                                                absl::flat_hash_set<std::string>* absorbed, livehd::work_clock::time_point deadline,
-                                                bool* budget_spent, bool keep_clock_gates) {
+                                                absl::flat_hash_set<std::string>* absorbed, livehd::work_clock::time_point deadline, bool* budget_spent,
+                                                bool keep_clock_gates) {
   if (budget_spent != nullptr) {
     *budget_spent = false;
   }
@@ -972,12 +957,12 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
 
   // Cell classification depends on the definition, not its instance. Keep the
   // definitions alive while caching so a released graph cannot reuse its key.
-  absl::flat_hash_map<hhds::Graph*, bool>   icg_defs;
+  absl::flat_hash_map<hhds::Graph*, bool> icg_defs;
   std::vector<std::shared_ptr<hhds::Graph>> icg_defs_keepalive;
   // Is `n` an instance of absorbed design hierarchy? A property of the
   // instance's definition alone, so a clone a splice brings in answers the
   // same as it would on any later scan of the host.
-  auto                                      absorbed_instance = [&](const hhds::Node_class& n) {
+  auto absorbed_instance = [&](const hhds::Node_class& n) {
     if (livehd::graph_util::type_op_of(n) != Ntype_op::Sub || sub_lib.find(n.get_subnode_gid()) != sub_lib.end()) {
       return false;  // a Liberty cell is the impl's vocabulary, never an absorbed def
     }
@@ -1020,7 +1005,7 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
     if ((budget_spent != nullptr && *budget_spent) || expired()) {
       break;
     }
-    const size_t                 done_before = done;
+    const size_t done_before = done;
     // ONE WORKLIST PER HOST, in ascending node id: the host's absorbed
     // instances, then every absorbed instance a splice clones in (appended as
     // it appears). That is exactly the order the previous form -- splice the
@@ -1052,7 +1037,7 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
       continue;
     }
     livehd::graph_util::Host_inliner inliner(host, "pass.lec", deadline);
-    std::vector<hhds::Node_class>    cloned;
+    std::vector<hhds::Node_class> cloned;
     while (!work.empty()) {
       const auto inst = work.front();
       work.pop_front();
@@ -1070,9 +1055,7 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
       }
       if (done >= splice_budget) {
         livehd::diag::err("pass.lec", "inline-runaway", "internal")
-            .msg("inlining absorbed defs into '{}' exceeded {} splices; refusing to continue",
-                 std::string{host->get_name()},
-                 splice_budget)
+            .msg("inlining absorbed defs into '{}' exceeded {} splices; refusing to continue", std::string{host->get_name()}, splice_budget)
             .emit();
         break;
       }
@@ -1146,8 +1129,8 @@ namespace {
 // cell (recognized as a Clock_cell already). One splice per collection: a
 // splice invalidates every other handle into `host`. Returns the number of
 // instances spliced. Only run when a P>1 time base cannot be built otherwise.
-size_t inline_instances_for_divider(hhds::Graph* host, const std::function<bool(const hhds::Graph*)>& is_boxed,
-                                    livehd::work_clock::time_point deadline, bool& budget_spent) {
+size_t inline_instances_for_divider(hhds::Graph* host, const std::function<bool(const hhds::Graph*)>& is_boxed, livehd::work_clock::time_point deadline,
+                                    bool& budget_spent) {
   if (host == nullptr) {
     return 0;
   }
@@ -1155,9 +1138,9 @@ size_t inline_instances_for_divider(hhds::Graph* host, const std::function<bool(
   // keeps: the order a re-scan for the first candidate after every splice
   // visits, at O(total spliced size) instead of O(host) per splice.
   // Classification is per definition (a splice edits only `host`).
-  absl::flat_hash_map<hhds::Graph*, bool>   spliceable_defs;
+  absl::flat_hash_map<hhds::Graph*, bool> spliceable_defs;
   std::vector<std::shared_ptr<hhds::Graph>> keepalive;
-  auto                                      wanted = [&](const hhds::Node_class& n) {
+  auto wanted = [&](const hhds::Node_class& n) {
     if (livehd::graph_util::type_op_of(n) != Ntype_op::Sub || n.is_loop_subnode()) {
       return false;
     }
@@ -1179,8 +1162,8 @@ size_t inline_instances_for_divider(hhds::Graph* host, const std::function<bool(
     }
   }
   livehd::graph_util::Host_inliner inliner(host, "pass.lec", deadline);
-  std::vector<hhds::Node_class>    cloned;
-  size_t                           done = 0;
+  std::vector<hhds::Node_class> cloned;
+  size_t done = 0;
   while (!work.empty() && done < 100000) {
     if (past(deadline)) {
       budget_spent = true;
@@ -1210,8 +1193,8 @@ size_t inline_instances_for_divider(hhds::Graph* host, const std::function<bool(
 }  // namespace
 
 Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::vector<hhds::Graph*>& ref_defs, hhds::Graph* impl,
-                            std::vector<hhds::Graph*>& impl_defs, bool quiet_decline,
-                            const std::function<bool(const hhds::Graph*)>& is_boxed, livehd::work_clock::time_point deadline) {
+                            std::vector<hhds::Graph*>& impl_defs, bool quiet_decline, const std::function<bool(const hhds::Graph*)>& is_boxed,
+                            livehd::work_clock::time_point deadline) {
   Time_base tb;
 
   // formal.work_budget bounds the whole run: every step below walks each side's
@@ -1284,7 +1267,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
     if (stop("inline clock-gate recognition")) {
       return 0;
     }
-    int                               n = livehd::latch_contract::materialize_inline_clock_gates(top, "pass.single_edge");
+    int n = livehd::latch_contract::materialize_inline_clock_gates(top, "pass.single_edge");
     absl::flat_hash_set<hhds::Graph*> seen{top};
     for (auto* d : defs) {
       if (d != nullptr && seen.insert(d).second) {
@@ -1298,7 +1281,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   };
   pre_ref_cells += inline_gates(ref, ref_defs);
   pre_impl_cells += inline_gates(impl, impl_defs);
-  auto      lib_error      = inline_lib_cells(ref, ref_defs);
+  auto lib_error = inline_lib_cells(ref, ref_defs);
   if (lib_error.empty()) {
     lib_error = inline_lib_cells(impl, impl_defs);
   }
@@ -1306,7 +1289,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
     return tb;
   }
   if (!lib_error.empty()) {
-    tb.error      = std::move(lib_error);
+    tb.error = std::move(lib_error);
     tb.error_hint = "a --lib model must declare every port of the instance by name and width; nothing was compared";
     return tb;
   }
@@ -1323,10 +1306,9 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   // preserving on its own and idempotent, so it runs on BOTH sides before either
   // is probed -- symmetry matters here as much as anywhere.
   absl::flat_hash_set<hhds::Graph*> unfolded;
-  auto                              note_gates = [&tb](std::string_view which, std::pair<int, int> r) {
+  auto note_gates = [&tb](std::string_view which, std::pair<int, int> r) {
     if (r.first > 0) {
-      tb.recipe_steps.emplace_back(
-          std::format("pass.single_edge inlined {} {} clock-gate cell(s), folded {} def(s)", r.first, which, r.second));
+      tb.recipe_steps.emplace_back(std::format("pass.single_edge inlined {} {} clock-gate cell(s), folded {} def(s)", r.first, which, r.second));
     }
   };
   // M9 recognition runs FIRST and on BOTH sides, since a gate recognized on one
@@ -1343,7 +1325,10 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   if (const int mi = pre_impl_cells + materialize_clock_cells_all(impl, impl_defs); mi > 0) {
     tb.recipe_steps.emplace_back(std::format("pass.single_edge recognized {} impl clock gate(s) as Clock_cell", mi));
   }
-  for (auto [which, top, defs] : {std::tuple{"ref", ref, &ref_defs}, std::tuple{"impl", impl, &impl_defs}}) {
+  for (auto [which, top, defs] : {
+           std::tuple{ "ref",  ref,  &ref_defs},
+           std::tuple{"impl", impl, &impl_defs}
+  }) {
     bool fold_budget_spent = false;
     if (!stop("clock-gate folding")) {
       note_gates(which, inline_clock_gates_and_fold(top, *defs, &unfolded, is_boxed, deadline, &fold_budget_spent));
@@ -1376,9 +1361,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
     }
   }
   if (!unfolded.empty()) {
-    auto drop = [&unfolded](std::vector<hhds::Graph*>& v) {
-      std::erase_if(v, [&unfolded](hhds::Graph* d) { return unfolded.contains(d); });
-    };
+    auto drop = [&unfolded](std::vector<hhds::Graph*>& v) { std::erase_if(v, [&unfolded](hhds::Graph* d) { return unfolded.contains(d); }); };
     drop(ref_defs);
     drop(impl_defs);
   }
@@ -1390,7 +1373,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   auto probe_side = [&](hhds::Graph* side, const std::vector<hhds::Graph*>& defs) {
     Options po;
     po.dry_run = true;
-    po.quiet   = quiet_decline;
+    po.quiet = quiet_decline;
     return normalize(side, defs, po);
   };
   if (stop("edge-normalization probe")) {
@@ -1402,12 +1385,11 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   }
   const auto pi = probe_side(impl, impl_defs);
   if (pr.error || pi.error) {
-    tb.declined       = true;
-    tb.declined_ref   = pr.error;
+    tb.declined = true;
+    tb.declined_ref = pr.error;
     tb.decline_reason = pr.error ? pr.reason : pi.reason;
     if (quiet_decline) {
-      tb.recipe_steps.emplace_back(
-          std::format("pass.lec phase_sched: 4-microstep schedule (edge normalization declined: {})", tb.decline_reason));
+      tb.recipe_steps.emplace_back(std::format("pass.lec phase_sched: 4-microstep schedule (edge normalization declined: {})", tb.decline_reason));
     }
     return tb;
   }
@@ -1420,7 +1402,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   // comparable against a negedge impl instead of the two counting time
   // differently.
   Options ao;
-  ao.force_slots        = std::max(pr.slots, pi.slots);
+  ao.force_slots = std::max(pr.slots, pi.slots);
   // PROBE AGAIN AT THE SHARED P before rewriting anything. Each side was
   // planned at its OWN P above, and a side that needs nothing (P=1) never ran
   // the checks that only bite under a phase divider -- chiefly a STATEFUL
@@ -1438,27 +1420,24 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   // lives in a child clocked by an inverted parent net).
   // What each side's plan says it will do, kept across the forced re-probe
   // below so the route check after it reads the plan that was actually applied.
-  int plan_ref_latches  = pr.latches_retyped;
+  int plan_ref_latches = pr.latches_retyped;
   int plan_impl_latches = pi.latches_retyped;
   if (ao.force_slots > 1) {
     Options fo = ao;
     fo.dry_run = true;
-    fo.quiet   = true;
+    fo.quiet = true;
     auto probe_forced = [&](hhds::Graph* side, std::vector<hhds::Graph*>& defs, const char* which) {
       auto res = normalize(side, defs, fo);
       if (res.error && !stop("flattening for the phase divider")) {
-        bool       flat_budget_spent = false;
-        const auto n                 = inline_instances_for_divider(side, is_boxed, deadline, flat_budget_spent);
+        bool flat_budget_spent = false;
+        const auto n = inline_instances_for_divider(side, is_boxed, deadline, flat_budget_spent);
         if (flat_budget_spent) {
           tb.budget_spent = true;
           tb.budget_stage = "flattening for the phase divider";
           return res;
         }
         if (n > 0 && !stop("flattening for the phase divider")) {
-          tb.recipe_steps.emplace_back(std::format("pass.single_edge flattened {} {} instance(s) for P={}",
-                                                   n,
-                                                   which,
-                                                   ao.force_slots));
+          tb.recipe_steps.emplace_back(std::format("pass.single_edge flattened {} {} instance(s) for P={}", n, which, ao.force_slots));
           res = normalize(side, defs, fo);
         }
       }
@@ -1473,13 +1452,11 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
       return tb;
     }
     if (fr.error || fi.error) {
-      tb.error = std::format("lec: edge normalization cannot put both sides in one P={} time base ({})",
-                             ao.force_slots,
-                             fr.error ? fr.reason : fi.reason);
+      tb.error = std::format("lec: edge normalization cannot put both sides in one P={} time base ({})", ao.force_slots, fr.error ? fr.reason : fi.reason);
       tb.error_hint = "the verdict would need a phase divider threaded through a module boundary; nothing was compared";
       return tb;
     }
-    plan_ref_latches  = fr.latches_retyped;
+    plan_ref_latches = fr.latches_retyped;
     plan_impl_latches = fi.latches_retyped;
   }
   // ROUTE AGREEMENT, the last thing checked before the sides are rewritten.
@@ -1505,23 +1482,21 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   // leaving it to be declined, so judging it here would cost proofs without
   // buying soundness.
   if (ref != impl && (plan_ref_latches == 0) != (plan_impl_latches == 0)) {
-    tb.declined     = true;
+    tb.declined = true;
     tb.declined_ref = plan_ref_latches == 0;
-    tb.decline_reason
-        = std::format("the two sides reach the time base differently: the ref side retypes {} enable latch(es) and the "
-                      "impl side {}, so one folds its gated clocks into flop enables while the other keeps them as state",
-                      plan_ref_latches,
-                      plan_impl_latches);
+    tb.decline_reason = std::format(
+        "the two sides reach the time base differently: the ref side retypes {} enable latch(es) and the "
+        "impl side {}, so one folds its gated clocks into flop enables while the other keeps them as state",
+        plan_ref_latches, plan_impl_latches);
     if (quiet_decline) {
-      tb.recipe_steps.emplace_back(
-          std::format("pass.lec phase_sched: 4-microstep schedule (edge normalization declined: {})", tb.decline_reason));
+      tb.recipe_steps.emplace_back(std::format("pass.lec phase_sched: 4-microstep schedule (edge normalization declined: {})", tb.decline_reason));
     }
     return tb;
   }
   if (stop("edge normalization")) {
     return tb;
   }
-  const auto rn         = normalize(ref, ref_defs, ao);
+  const auto rn = normalize(ref, ref_defs, ao);
   // SAME GRAPH OBJECT on both sides (`--impl X --ref X`, the vacuity-guard
   // idiom): normalizing again would find nothing left to lower and report
   // "skipped" with no slot count and no reference clock, which the agreement
@@ -1530,7 +1505,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   if (!same_graph && stop("edge normalization")) {
     return tb;
   }
-  const auto in         = same_graph ? rn : normalize(impl, impl_defs, ao);
+  const auto in = same_graph ? rn : normalize(impl, impl_defs, ao);
   if (rn.error || in.error) {
     tb.error = std::format("lec: edge normalization failed after planning ({})", rn.error ? rn.reason : in.reason);
     return tb;
@@ -1539,7 +1514,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   // that legitimately had nothing to lower reports slots=1 and no reference
   // clock, and force_slots already put the two in one time base.
   if (rn.applied && in.applied && rn.slots != in.slots) {
-    tb.error      = std::format("lec: edge normalization produced P={} on the ref side and P={} on the impl side", rn.slots, in.slots);
+    tb.error = std::format("lec: edge normalization produced P={} on the ref side and P={} on the impl side", rn.slots, in.slots);
     tb.error_hint = "the two designs mix clock edges differently; compare like against like";
     return tb;
   }
@@ -1549,15 +1524,14 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
     // clock as "commits every step" with no notion of clock IDENTITY, so a latch
     // gated by `clk` and one gated by `clk2` would encode identically and come
     // back falsely PROVEN.
-    tb.error      = std::format("lec: the ref side normalizes against clock '{}' but the impl side against '{}'",
-                           rn.ref_clock.empty() ? "<none>" : rn.ref_clock,
+    tb.error = std::format("lec: the ref side normalizes against clock '{}' but the impl side against '{}'", rn.ref_clock.empty() ? "<none>" : rn.ref_clock,
                            in.ref_clock.empty() ? "<none>" : in.ref_clock);
     tb.error_hint = "the two designs are clocked by different nets, so their slots do not denote the same instants";
     return tb;
   }
-  tb.applied      = true;
-  tb.slots        = rn.slots;
-  tb.ref_latches  = rn.latches_retyped;
+  tb.applied = true;
+  tb.slots = rn.slots;
+  tb.ref_latches = rn.latches_retyped;
   tb.impl_latches = in.latches_retyped;
   return tb;
 }

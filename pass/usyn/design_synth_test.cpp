@@ -23,15 +23,15 @@ namespace gu = graph_util;
 // parameters.
 struct Design_names {
   std::string child = "child", state = "state", input = "a", output = "q";
-  bool        extra = false;  // a top-only edit that grows the design
+  bool extra = false;  // a top-only edit that grows the design
 };
 struct Built_design {
   std::shared_ptr<hhds::Graph> top, child;
-  hhds::Node_class             state;
+  hhds::Node_class state;
 };
 Built_design build_design(hhds::GraphLibrary& library, const Design_names& names = {}) {
   Built_design built;
-  auto         cio = library.create_io(names.child);
+  auto cio = library.create_io(names.child);
   cio->add_input("a", 1);
   cio->add_input("b", 2);
   cio->add_output("y", 3);
@@ -39,8 +39,8 @@ Built_design build_design(hhds::GraphLibrary& library, const Design_names& names
     cio->set_bits(name, 1);
   }
   auto& child = built.child;
-  child       = cio->create_graph();
-  auto x      = gu::create_typed_node(*child, Ntype_op::Xor);
+  child = cio->create_graph();
+  auto x = gu::create_typed_node(*child, Ntype_op::Xor);
   child->get_input_pin("a").connect_sink(x.create_sink_pin(0));
   child->get_input_pin("b").connect_sink(x.create_sink_pin(1));
   auto xp = x.create_driver_pin(0);
@@ -55,15 +55,15 @@ Built_design build_design(hhds::GraphLibrary& library, const Design_names& names
     io->set_bits(name, 1);
   }
   auto& top = built.top;
-  top       = io->create_graph();
-  auto sub  = gu::create_typed_node(*top, Ntype_op::Sub);
+  top = io->create_graph();
+  auto sub = gu::create_typed_node(*top, Ntype_op::Sub);
   sub.set_subnode(cio);
   top->get_input_pin(names.input).connect_sink(sub.create_sink_pin(1));
   top->get_input_pin("b").connect_sink(sub.create_sink_pin(2));
   auto y = sub.create_driver_pin(3);
   gu::set_ubits(y, 1);
   auto& state = built.state;
-  state       = gu::create_typed_node(*top, Ntype_op::Flop);
+  state = gu::create_typed_node(*top, Ntype_op::Flop);
   state.attr(hhds::attrs::name).set(names.state);
   auto din = y;
   if (names.extra) {
@@ -87,9 +87,8 @@ Built_design build_design(hhds::GraphLibrary& library, const Design_names& names
 // And/Xor/Not network of the inputs, the registers and earlier gates (`seed`);
 // `flip` (a register index, or -1) inverts that next state, a one-assign edit.
 // y XORs all registers.
-std::shared_ptr<hhds::GraphIO> build_lane(hhds::GraphLibrary& library, const std::string& name, uint32_t seed, uint32_t registers,
-                                          int32_t flip) {
-  auto                                        io = library.create_io(name);
+std::shared_ptr<hhds::GraphIO> build_lane(hhds::GraphLibrary& library, const std::string& name, uint32_t seed, uint32_t registers, int32_t flip) {
+  auto io = library.create_io(name);
   static constexpr std::array<const char*, 5> ports{"a", "b", "c", "d", "clk"};
   for (size_t i = 0; i < ports.size(); ++i) {
     io->add_input(ports[i], i + 1);
@@ -97,9 +96,9 @@ std::shared_ptr<hhds::GraphIO> build_lane(hhds::GraphLibrary& library, const std
   }
   io->add_output("y", 6);
   io->set_bits("y", 1);
-  auto       graph  = io->create_graph();
-  uint32_t   random = seed;
-  const auto next   = [&](size_t n) {
+  auto graph = io->create_graph();
+  uint32_t random = seed;
+  const auto next = [&](size_t n) {
     random = random * 1664525U + 1013904223U;
     return (random >> 8) % n;
   };
@@ -131,8 +130,8 @@ std::shared_ptr<hhds::GraphIO> build_lane(hhds::GraphLibrary& library, const std
   }
   std::vector<hhds::Node_class> flops;
   for (uint32_t r = 0; r < registers; ++r) {
-    const auto reg  = "r" + std::to_string(r);
-    auto       flop = gu::create_typed_node(*graph, Ntype_op::Flop);
+    const auto reg = "r" + std::to_string(r);
+    auto flop = gu::create_typed_node(*graph, Ntype_op::Flop);
     flop.attr(hhds::attrs::name).set(reg);
     graph->get_input_pin("clk").connect_sink(gu::setup_sink_by_name(flop, "clock_pin"));
     auto q = flop.create_driver_pin(0);
@@ -144,10 +143,10 @@ std::shared_ptr<hhds::GraphIO> build_lane(hhds::GraphLibrary& library, const std
   }
   for (uint32_t r = 0; r < registers; ++r) {
     size_t index = next(pool.size());
-    auto   value = pool[index];
+    auto value = pool[index];
     for (uint32_t k = 0; k < 5; ++k) {
       auto other = (index + 1 + next(pool.size() - 1)) % pool.size();  // never the same operand twice
-      value      = next(2) ? xor2(value, pool[other]) : and2(value, pool[other]);
+      value = next(2) ? xor2(value, pool[other]) : and2(value, pool[other]);
       if (next(3) == 0) {
         value = inv(value);
       }
@@ -170,9 +169,8 @@ std::shared_ptr<hhds::GraphIO> build_lane(hhds::GraphLibrary& library, const std
 // inverts one assign, so they are two heavy definitions (the FTQ-pair shape).
 // `grown` adds a register to lane0 only: an earlier region's size and search
 // change while lane1 and top stay untouched. `only` keeps one lane.
-std::shared_ptr<hhds::Graph> build_lanes(hhds::GraphLibrary& library, uint32_t registers, bool grown = false,
-                                         std::string_view only = {}, uint32_t count = 2) {
-  constexpr uint32_t                          seed = 7;
+std::shared_ptr<hhds::Graph> build_lanes(hhds::GraphLibrary& library, uint32_t registers, bool grown = false, std::string_view only = {}, uint32_t count = 2) {
+  constexpr uint32_t seed = 7;
   std::vector<std::shared_ptr<hhds::GraphIO>> lanes;
   if (only != "lane1") {
     lanes.push_back(build_lane(library, "lane0", seed, registers + grown, -1));
@@ -184,7 +182,7 @@ std::shared_ptr<hhds::Graph> build_lanes(hhds::GraphLibrary& library, uint32_t r
       lanes.push_back(build_lane(library, "lane" + std::to_string(k), seed, registers, static_cast<int32_t>(registers - k)));
     }
   }
-  auto                                        io = library.create_io("top");
+  auto io = library.create_io("top");
   static constexpr std::array<const char*, 5> ports{"a", "b", "c", "d", "clk"};
   for (size_t i = 0; i < ports.size(); ++i) {
     io->add_input(ports[i], i + 1);
@@ -192,7 +190,7 @@ std::shared_ptr<hhds::Graph> build_lanes(hhds::GraphLibrary& library, uint32_t r
   }
   io->add_output("q", 6);
   io->set_bits("q", 1);
-  auto                                           top = io->create_graph();
+  auto top = io->create_graph();
   std::vector<decltype(top->get_input_pin("a"))> ys;
   for (const auto& lane : lanes) {
     auto sub = gu::create_typed_node(*top, Ntype_op::Sub);
@@ -218,10 +216,10 @@ std::shared_ptr<hhds::Graph> build_lanes(hhds::GraphLibrary& library, uint32_t r
 
 class DesignSynth : public ::testing::Test {
 protected:
-  hhds::GraphLibrary           source;
+  hhds::GraphLibrary source;
   std::shared_ptr<hhds::Graph> top, child;
-  hhds::Node_class             state;
-  std::string                  cache_dir;
+  hhds::Node_class state;
+  std::string cache_dir;
 
   void SetUp() override {
     cache_dir = (std::filesystem::temp_directory_path() / "usyn-design-cache-XXXXXX").string();
@@ -230,9 +228,9 @@ protected:
     diag::sink().set_human_stderr(false);
     diag::sink().set_jsonl_path("off");
     auto built = build_design(source);
-    top        = built.top;
-    child      = built.child;
-    state      = built.state;
+    top = built.top;
+    child = built.child;
+    state = built.state;
   }
   // Synthesize with the logical cache in `directory`; region rows by module.
   static Design_result cached_run(const std::shared_ptr<hhds::Graph>& design, const std::string& directory, Budget& work) {
@@ -255,7 +253,7 @@ protected:
   static std::vector<std::string> artifacts(const Logical_design& design) {
     std::vector<std::string> bytes;
     for (const auto& region : design.regions) {
-      Budget     work{100000000};
+      Budget work{100000000};
       const auto encoded = serialize_artifact(region.module_name, synth::State_target::cmos, region.selected, work);
       EXPECT_EQ(encoded.status, Status::feasible) << encoded.reason;
       bytes.push_back(encoded.bytes);
@@ -265,9 +263,8 @@ protected:
   // A warm result must equal a cold one from an empty cache under the same
   // limit: same modules, keys, reports, search credits and credit floors,
   // region structural work, published artifacts and total structural work.
-  void expect_cold_equivalent(const Design_result& warm, const Budget& warm_work, const std::shared_ptr<hhds::Graph>& design,
-                              const std::string& label) {
-    Budget     cold_work{warm_work.consumed + warm_work.remaining};
+  void expect_cold_equivalent(const Design_result& warm, const Budget& warm_work, const std::shared_ptr<hhds::Graph>& design, const std::string& label) {
+    Budget cold_work{warm_work.consumed + warm_work.remaining};
     const auto cold = cached_run(design, cache_dir + "/cold-" + label, cold_work);
     ASSERT_TRUE(cold.design) << cold.reason;
     ASSERT_EQ(cold.design->regions.size(), warm.design->regions.size()) << label;
@@ -296,10 +293,10 @@ protected:
   }
   void check_function(Logical_design& design, bool negedge) {
     hhds::GraphLibrary flat_library;
-    auto               flat = partition::flatten_hierarchy(design.top.get(), &flat_library, "flat");
+    auto flat = partition::flatten_hierarchy(design.top.get(), &flat_library, "flat");
     ASSERT_TRUE(flat);
     partition::Region_body rb;
-    rb.src         = flat.get();
+    rb.src = flat.get();
     rb.module_name = "flat";
     std::vector<hhds::Node_class> nodes;
     for (auto node : flat->body().nodes()) {
@@ -312,7 +309,7 @@ protected:
     rb.outputs.push_back({"q", flat->get_output_pin("q").get_driver_pin(), 1, false});
     synth::Blast_options options;
     options.logical_state = true;
-    auto b                = synth::blast_region(rb, options, {});
+    auto b = synth::blast_region(rb, options, {});
     ASSERT_EQ(b.status, synth::Region_blast::Status::blasted);
     ASSERT_EQ(b.lnet.latches().size(), 1U);
     ASSERT_TRUE(b.source_state);
@@ -320,7 +317,7 @@ protected:
     const auto& row = b.source_state->sources[b.source_state->bits[0].source];
     EXPECT_EQ(row.neg_clock, negedge);
     for (unsigned assignment = 0; assignment < 16; ++assignment) {
-      const auto&       net = b.lnet;
+      const auto& net = b.lnet;
       std::vector<bool> values(net.size());
       for (synth::Lid id = 0; id < net.size(); ++id) {
         if (net.kind(id) == synth::Lnet::Kind::source) {
@@ -353,7 +350,7 @@ protected:
 
 TEST_F(DesignSynth, MapsUnlistedChildAndParentPreservingBehaviorAndSource) {
   Budget work{100000000};
-  auto   result = synthesize_cmos_design(top, {}, work);
+  auto result = synthesize_cmos_design(top, {}, work);
   ASSERT_TRUE(result.design) << result.reason;
   EXPECT_EQ(result.status, Status::feasible);
   EXPECT_NE(result.design->top, top);
@@ -376,7 +373,7 @@ TEST_F(DesignSynth, MapsUnlistedChildAndParentPreservingBehaviorAndSource) {
 TEST_F(DesignSynth, CmosPreservesNegativeEdgeWithoutDominoRestriction) {
   gu::create_const(*top, *Dlop::create_integer(0)).connect_sink(gu::setup_sink_by_name(state, "posclk"));
   Budget work{100000000};
-  auto   result = synthesize_cmos_design(top, {}, work);
+  auto result = synthesize_cmos_design(top, {}, work);
   ASSERT_TRUE(result.design) << result.reason;
   check_function(*result.design, true);
 }
@@ -385,7 +382,7 @@ TEST_F(DesignSynth, CacheReplaysEveryRegionAndSearchBudgetAndRecoversOneDamagedE
   Design_options options;
   options.cache.directory = cache_dir;
   Budget cold_work{100000000};
-  auto   cold = synthesize_cmos_design(top, options, cold_work);
+  auto cold = synthesize_cmos_design(top, options, cold_work);
   ASSERT_TRUE(cold.design) << cold.reason;
   const auto count = cold.design->regions.size();
   ASSERT_GE(count, 2U);
@@ -397,7 +394,7 @@ TEST_F(DesignSynth, CacheReplaysEveryRegionAndSearchBudgetAndRecoversOneDamagedE
       std::ofstream(std::filesystem::path(cache_dir) / (cold.design->regions[0].cache_key + ".usyn-cache")) << "truncated";
     }
     Budget work{100000000};
-    auto   replay = synthesize_cmos_design(top, options, work);
+    auto replay = synthesize_cmos_design(top, options, work);
     ASSERT_TRUE(replay.design) << replay.reason;
     EXPECT_EQ(replay.design->cache.reused, count - iteration);
     EXPECT_EQ(replay.design->cache.invalid, iteration);
@@ -412,7 +409,7 @@ TEST_F(DesignSynth, CacheReplaysEveryRegionAndSearchBudgetAndRecoversOneDamagedE
   }
   options.cache.directory.clear();
   Budget disabled_work{100000000};
-  auto   disabled = synthesize_cmos_design(top, options, disabled_work);
+  auto disabled = synthesize_cmos_design(top, options, disabled_work);
   ASSERT_TRUE(disabled.design) << disabled.reason;
   EXPECT_FALSE(disabled.design->cache.enabled);
   EXPECT_EQ(disabled.design->cache.io_work, 0U);
@@ -425,7 +422,7 @@ TEST_F(DesignSynth, ReconnectsSeparatelyColoredRegions) {
     gu::set_color(node, node == state ? 2 : 1);
   }
   Budget work{100000000};
-  auto   result = synthesize_cmos_design(top, {}, work);
+  auto result = synthesize_cmos_design(top, {}, work);
   ASSERT_TRUE(result.design) << result.reason;
   EXPECT_GE(result.design->regions.size(), 3U);
   check_function(*result.design, false);
@@ -436,12 +433,12 @@ TEST_F(DesignSynth, CacheAdmissionFailureStopsPublicationButLocalWorkLimitAllows
   Design_options options;
   options.cache.directory = cache_dir;
   Budget cold_work{100000000};
-  auto   cold = synthesize_cmos_design(top, options, cold_work);
+  auto cold = synthesize_cmos_design(top, options, cold_work);
   ASSERT_TRUE(cold.design) << cold.reason;
-  Budget   measure{100000000};
-  uint64_t samples           = 0;
+  Budget measure{100000000};
+  uint64_t samples = 0;
   measure.admission_interval = 1;
-  measure.admission          = [&] {
+  measure.admission = [&] {
     ++samples;
     return true;
   };
@@ -450,12 +447,12 @@ TEST_F(DesignSynth, CacheAdmissionFailureStopsPublicationButLocalWorkLimitAllows
   ASSERT_GT(samples, 32U);
   // Probe across the design, including cache decoding and its final checks.
   for (const auto stop : {samples / 4, samples / 2, samples - 1}) {
-    Budget   work{100000000};
-    uint64_t calls          = 0;
+    Budget work{100000000};
+    uint64_t calls = 0;
     work.admission_interval = 1;
     // A single failed sample is sticky even if subsequent samples would pass.
-    work.admission          = [&] { return ++calls != stop; };
-    auto refused            = synthesize_cmos_design(top, options, work);
+    work.admission = [&] { return ++calls != stop; };
+    auto refused = synthesize_cmos_design(top, options, work);
     EXPECT_FALSE(refused.design) << stop;
     EXPECT_EQ(refused.status, Status::search_exhausted);
     EXPECT_TRUE(work.resource_exhausted);
@@ -463,7 +460,7 @@ TEST_F(DesignSynth, CacheAdmissionFailureStopsPublicationButLocalWorkLimitAllows
   }
   options.cache.entry_work = 0;
   Budget work{100000000};
-  auto   rebuilt = synthesize_cmos_design(top, options, work);
+  auto rebuilt = synthesize_cmos_design(top, options, work);
   ASSERT_TRUE(rebuilt.design) << rebuilt.reason;
   EXPECT_EQ(rebuilt.design->cache.reused, 0U);
   EXPECT_EQ(rebuilt.design->cache.refused, rebuilt.design->regions.size());
@@ -483,7 +480,7 @@ TEST_F(DesignSynth, ResolvesOpaqueDefinitionsWithoutPullingInUnreachableGraphs) 
   io->add_output("y", 2);
   io->set_bits("a", 1);
   io->set_bits("y", 1);
-  auto graph    = io->create_graph();
+  auto graph = io->create_graph();
   auto instance = gu::create_typed_node(*graph, Ntype_op::Sub);
   instance.set_subnode(opaque);
   graph->get_input_pin("a").connect_sink(instance.create_sink_pin(1));
@@ -491,7 +488,7 @@ TEST_F(DesignSynth, ResolvesOpaqueDefinitionsWithoutPullingInUnreachableGraphs) 
   gu::set_ubits(y, 1);
   y.connect_sink(graph->get_output_pin("y"));
   Budget work{100000000};
-  auto   result = synthesize_cmos_design(graph, {}, work);
+  auto result = synthesize_cmos_design(graph, {}, work);
   ASSERT_TRUE(result.design) << result.reason;
   EXPECT_FALSE(result.design->library.find_io("top"));
   EXPECT_FALSE(result.design->library.find_io("child"));
@@ -516,9 +513,9 @@ TEST_F(DesignSynth, ProcessAdmissionCancellationDiscardsAllOutput) {
   for (const unsigned stop : {1U, 8U, 32U}) {
     Budget work{100000000};
     work.admission_interval = 1;
-    unsigned samples        = 0;
-    work.admission          = [&] { return ++samples < stop; };
-    auto result             = synthesize_cmos_design(top, {}, work);
+    unsigned samples = 0;
+    work.admission = [&] { return ++samples < stop; };
+    auto result = synthesize_cmos_design(top, {}, work);
     EXPECT_EQ(result.status, Status::search_exhausted) << stop << ": " << result.reason;
     EXPECT_FALSE(result.design);
     EXPECT_TRUE(work.resource_exhausted);
@@ -528,9 +525,9 @@ TEST_F(DesignSynth, ProcessAdmissionCancellationDiscardsAllOutput) {
 }
 
 TEST_F(DesignSynth, FinalPreparationAdmissionRefusalIsExhaustionNotAnInvalidDesign) {
-  const std::array          roots{top};
+  const std::array roots{top};
   synth::Preparation_budget preparation;
-  uint64_t                  samples = 0, final_sample = 0;
+  uint64_t samples = 0, final_sample = 0;
   preparation.admission = [&](std::string_view stage, uint64_t) {
     ++samples;
     if (stage == "complete") {
@@ -544,11 +541,11 @@ TEST_F(DesignSynth, FinalPreparationAdmissionRefusalIsExhaustionNotAnInvalidDesi
   ASSERT_GT(samples, 1U);
   Budget work{100000000};
   work.admission_interval = 1;
-  uint64_t calls          = 0;
+  uint64_t calls = 0;
   // One entry check precedes shared preparation. Every preparation checkpoint
   // is sampled with interval 1, including the zero-work bulk-copy checks.
-  work.admission          = [&] { return ++calls != final_sample + 1; };
-  const auto refused      = synthesize_cmos_design(top, {}, work);
+  work.admission = [&] { return ++calls != final_sample + 1; };
+  const auto refused = synthesize_cmos_design(top, {}, work);
   EXPECT_EQ(refused.status, Status::search_exhausted);
   EXPECT_EQ(refused.reason, "design preparation budget");
   EXPECT_FALSE(refused.design);
@@ -556,7 +553,7 @@ TEST_F(DesignSynth, FinalPreparationAdmissionRefusalIsExhaustionNotAnInvalidDesi
   EXPECT_EQ(calls, final_sample + 1);
   EXPECT_EQ(top->get_output_pin("q").get_driver_pin(), state.get_driver_pin(0));
   Budget retry{100000000};
-  auto   result = synthesize_cmos_design(top, {}, retry);
+  auto result = synthesize_cmos_design(top, {}, retry);
   ASSERT_TRUE(result.design) << result.reason;
   check_function(*result.design, false);
 }
@@ -564,7 +561,7 @@ TEST_F(DesignSynth, FinalPreparationAdmissionRefusalIsExhaustionNotAnInvalidDesi
 TEST_F(DesignSynth, InternalFlattenRefusalIsBudgetExhaustionAndStopsCallbacks) {
   // Measure the shared traversal up to an internal flatten checkpoint. No
   // region builders have run yet, so this prefix is identical in the driver.
-  uint64_t                  samples = 0, spent = 0;
+  uint64_t samples = 0, spent = 0;
   synth::Preparation_budget preparation;
   preparation.admission = [&](std::string_view, uint64_t work) {
     ++samples;
@@ -572,22 +569,12 @@ TEST_F(DesignSynth, InternalFlattenRefusalIsBudgetExhaustionAndStopsCallbacks) {
     return true;
   };
   const std::array roots{top};
-  auto             prepared = synth::prepare_design(roots, false, "pass.usyn", &preparation);
+  auto prepared = synth::prepare_design(roots, false, "pass.usyn", &preparation);
   ASSERT_TRUE(prepared);
   hhds::GraphLibrary scratch;
-  bool               stopped = false;
-  ASSERT_FALSE(Pass_partition::build_decomposition(prepared->resolve_graphs,
-                                                   &scratch,
-                                                   "top",
-                                                   false,
-                                                   {},
-                                                   partition::Flatten_mode::on,
-                                                   false,
-                                                   {},
-                                                   1,
-                                                   prepared->loops.preserved_defs,
-                                                   {},
-                                                   [&](std::string_view stage, uint64_t work) {
+  bool stopped = false;
+  ASSERT_FALSE(Pass_partition::build_decomposition(prepared->resolve_graphs, &scratch, "top", false, {}, partition::Flatten_mode::on, false, {}, 1,
+                                                   prepared->loops.preserved_defs, {}, [&](std::string_view stage, uint64_t work) {
                                                      EXPECT_FALSE(stopped);
                                                      ++samples;
                                                      spent += work;
@@ -602,9 +589,9 @@ TEST_F(DesignSynth, InternalFlattenRefusalIsBudgetExhaustionAndStopsCallbacks) {
   options.flatten = partition::Flatten_mode::on;
   Budget work{100000000};
   work.admission_interval = 1;
-  uint64_t calls          = 0;
-  work.admission          = [&] { return ++calls != samples + 1; };  // driver entry adds one sample
-  auto result             = synthesize_cmos_design(top, options, work);
+  uint64_t calls = 0;
+  work.admission = [&] { return ++calls != samples + 1; };  // driver entry adds one sample
+  auto result = synthesize_cmos_design(top, options, work);
   EXPECT_EQ(result.status, Status::search_exhausted);
   EXPECT_EQ(result.reason, "design partition budget");
   EXPECT_FALSE(result.design);
@@ -632,10 +619,10 @@ TEST_F(DesignSynth, FinalPartitionRefusalDiscardsCompletedRegionsAndAllowsFreshR
   for (const auto flatten : {partition::Flatten_mode::off, partition::Flatten_mode::on}) {
     Design_options options;
     options.flatten = flatten;
-    Budget   measured{100000000};
-    uint64_t samples            = 0;
+    Budget measured{100000000};
+    uint64_t samples = 0;
     measured.admission_interval = 1;
-    measured.admission          = [&] {
+    measured.admission = [&] {
       ++samples;
       return true;
     };
@@ -647,11 +634,11 @@ TEST_F(DesignSynth, FinalPartitionRefusalDiscardsCompletedRegionsAndAllowsFreshR
 
     // The final sample is partition completion, after builders have emitted
     // all bodies. Reject only this sample: no partial design may escape.
-    Budget   work{100000000};
-    uint64_t calls          = 0;
+    Budget work{100000000};
+    uint64_t calls = 0;
     work.admission_interval = 1;
-    work.admission          = [&] { return ++calls != samples; };
-    auto refused            = synthesize_cmos_design(top, options, work);
+    work.admission = [&] { return ++calls != samples; };
+    auto refused = synthesize_cmos_design(top, options, work);
     EXPECT_EQ(refused.status, Status::search_exhausted);
     EXPECT_EQ(refused.reason, "design partition budget");
     EXPECT_FALSE(refused.design);
@@ -660,7 +647,7 @@ TEST_F(DesignSynth, FinalPartitionRefusalDiscardsCompletedRegionsAndAllowsFreshR
     EXPECT_EQ(top->get_output_pin("q").get_driver_pin(), state.get_driver_pin(0));
 
     Budget retry{100000000};
-    auto   result = synthesize_cmos_design(top, options, retry);
+    auto result = synthesize_cmos_design(top, options, retry);
     ASSERT_TRUE(result.design) << result.reason;
     EXPECT_EQ(retry.remaining, measured.remaining);
     check_function(*result.design, false);
@@ -671,10 +658,10 @@ TEST_F(DesignSynth, RefusalDoesNotPublishPartialDesignOrChangeSource) {
   Design_options options;
   options.max_source_nodes = 1;
   Budget work{100000000};
-  auto   result = synthesize_cmos_design(top, options, work);
+  auto result = synthesize_cmos_design(top, options, work);
   EXPECT_EQ(result.status, Status::search_exhausted);
   EXPECT_FALSE(result.design);
-  options.max_source_nodes  = 100;
+  options.max_source_nodes = 100;
   options.logical.max_nodes = 1;
   Budget later{100000000};
   result = synthesize_cmos_design(top, options, later);
@@ -691,15 +678,15 @@ TEST_F(DesignSynth, RefusalDoesNotPublishPartialDesignOrChangeSource) {
 // before the region search, never at emission after a complete search.
 TEST_F(DesignSynth, NodeLimitRefusesBeforeTheSearchNeverAtEmission) {
   hhds::GraphLibrary library;
-  const auto         design  = build_lanes(library, 4, false, "lane0");
-  bool               refused = false, published = false;
+  const auto design = build_lanes(library, 4, false, "lane0");
+  bool refused = false, published = false;
   // lane0's blast admits from ~48 nodes; its emission fits from ~104.
   for (uint32_t limit = 44; limit <= 112; limit += 4) {
     Design_options options;
     options.logical.max_nodes = limit;
-    options.specialize        = false;  // the admission window is measured on the fixture as built
+    options.specialize = false;  // the admission window is measured on the fixture as built
     Budget work{100000000};
-    auto   result = synthesize_cmos_design(design, options, work);
+    auto result = synthesize_cmos_design(design, options, work);
     if (result.design) {
       published = true;
       continue;
@@ -714,7 +701,7 @@ TEST_F(DesignSynth, NodeLimitRefusesBeforeTheSearchNeverAtEmission) {
 
 TEST_F(DesignSynth, EarlierRegionStillHitsAfterALaterSizeEditAndWarmEqualsCold) {
   Budget cold_work{100000000};
-  auto   cold = cached_run(top, cache_dir + "/shared", cold_work);
+  auto cold = cached_run(top, cache_dir + "/shared", cold_work);
   ASSERT_TRUE(cold.design) << cold.reason;
   const auto* child_cold = region_of(*cold.design, "child");
   ASSERT_NE(child_cold, nullptr);
@@ -722,9 +709,9 @@ TEST_F(DesignSynth, EarlierRegionStillHitsAfterALaterSizeEditAndWarmEqualsCold) 
   // charged before and around the child's search. The child's search credits,
   // and hence its key and decisions, must not observe them.
   hhds::GraphLibrary edited_library;
-  const auto         edited = build_design(edited_library, {.extra = true});
-  Budget             work{100000000};
-  auto               warm = cached_run(edited.top, cache_dir + "/shared", work);
+  const auto edited = build_design(edited_library, {.extra = true});
+  Budget work{100000000};
+  auto warm = cached_run(edited.top, cache_dir + "/shared", work);
   ASSERT_TRUE(warm.design) << warm.reason;
   const auto* child_warm = region_of(*warm.design, "child");
   ASSERT_NE(child_warm, nullptr);
@@ -738,12 +725,12 @@ TEST_F(DesignSynth, EarlierRegionStillHitsAfterALaterSizeEditAndWarmEqualsCold) 
 
 TEST_F(DesignSynth, RenamedDefinitionHitsAndPublishesCurrentNames) {
   Budget cold_work{100000000};
-  auto   cold = cached_run(top, cache_dir + "/shared", cold_work);
+  auto cold = cached_run(top, cache_dir + "/shared", cold_work);
   ASSERT_TRUE(cold.design) << cold.reason;
   hhds::GraphLibrary renamed_library;
-  const auto         renamed = build_design(renamed_library, {.child = "lane"});
-  Budget             work{100000000};
-  auto               warm = cached_run(renamed.top, cache_dir + "/shared", work);
+  const auto renamed = build_design(renamed_library, {.child = "lane"});
+  Budget work{100000000};
+  auto warm = cached_run(renamed.top, cache_dir + "/shared", work);
   ASSERT_TRUE(warm.design) << warm.reason;
   // Definition and module names are intermediate: every region is reused, and
   // the output carries the current names, exactly like a cold run.
@@ -761,7 +748,7 @@ TEST_F(DesignSynth, RenamedDefinitionHitsAndPublishesCurrentNames) {
 
 TEST_F(DesignSynth, RenamedRegisterOrTopLevelIoRegeneratesOnlyItsRegion) {
   Budget cold_work{100000000};
-  auto   cold = cached_run(top, cache_dir + "/shared", cold_work);
+  auto cold = cached_run(top, cache_dir + "/shared", cold_work);
   ASSERT_TRUE(cold.design) << cold.reason;
   const auto top_key = region_of(*cold.design, "top")->cache_key;
   for (const auto& [label, names] : {
@@ -770,9 +757,9 @@ TEST_F(DesignSynth, RenamedRegisterOrTopLevelIoRegeneratesOnlyItsRegion) {
            std::pair{  std::string{"output"},   Design_names{.output = "q2"}}
   }) {
     hhds::GraphLibrary library;
-    const auto         renamed = build_design(library, names);
-    Budget             work{100000000};
-    auto               warm = cached_run(renamed.top, cache_dir + "/shared", work);
+    const auto renamed = build_design(library, names);
+    Budget work{100000000};
+    auto warm = cached_run(renamed.top, cache_dir + "/shared", work);
     ASSERT_TRUE(warm.design) << warm.reason;
     // Matched names are identity: the region binding them misses, while the
     // child definition's own ports and body are unchanged and still hit.
@@ -795,9 +782,9 @@ TEST_F(DesignSynth, RenamedRegisterOrTopLevelIoRegeneratesOnlyItsRegion) {
 TEST_F(DesignSynth, HeavyRegionsShareTheSearchRemainderAndDegradeInsteadOfFailing) {
   constexpr uint64_t limit = 60000000;
   hhds::GraphLibrary library;
-  const auto         design = build_lanes(library, 4);
-  Budget             work{limit};
-  auto               cold = cached_run(design, cache_dir + "/lanes", work);
+  const auto design = build_lanes(library, 4);
+  Budget work{limit};
+  auto cold = cached_run(design, cache_dir + "/lanes", work);
   ASSERT_TRUE(cold.design) << cold.reason;
   EXPECT_EQ(cold.status, Status::feasible);
   const auto* lane0 = region_of(*cold.design, "lane0");
@@ -814,8 +801,8 @@ TEST_F(DesignSynth, HeavyRegionsShareTheSearchRemainderAndDegradeInsteadOfFailin
   EXPECT_LT(work.consumed, limit);
   // The same lane1 alone gets the whole limit as its credits.
   hhds::GraphLibrary alone_library;
-  Budget             alone_work{limit};
-  const auto         alone = synthesize_cmos_design(build_lanes(alone_library, 4, false, "lane1"), {}, alone_work);
+  Budget alone_work{limit};
+  const auto alone = synthesize_cmos_design(build_lanes(alone_library, 4, false, "lane1"), {}, alone_work);
   ASSERT_TRUE(alone.design) << alone.reason;
   const auto* lane1_alone = region_of(*alone.design, "lane1");
   ASSERT_NE(lane1_alone, nullptr);
@@ -830,7 +817,7 @@ TEST_F(DesignSynth, HeavyRegionsShareTheSearchRemainderAndDegradeInsteadOfFailin
   EXPECT_FALSE(work.resource_exhausted);
 
   Budget warm_work{limit};
-  auto   warm = cached_run(design, cache_dir + "/lanes", warm_work);
+  auto warm = cached_run(design, cache_dir + "/lanes", warm_work);
   ASSERT_TRUE(warm.design) << warm.reason;
   EXPECT_EQ(warm.design->cache.reused, warm.design->regions.size());
   EXPECT_EQ(warm.design->cache.replayed_search_work, searched);
@@ -844,14 +831,14 @@ TEST_F(DesignSynth, HeavyRegionsShareTheSearchRemainderAndDegradeInsteadOfFailin
 TEST_F(DesignSynth, EarlierRegionSizeAndSearchChangeKeepsLaterUntouchedRegionsReused) {
   constexpr uint64_t limit = 4000000000;
   hhds::GraphLibrary library;
-  Budget             cold_work{limit};
-  auto               cold = cached_run(build_lanes(library, 3), cache_dir + "/shared", cold_work);
+  Budget cold_work{limit};
+  auto cold = cached_run(build_lanes(library, 3), cache_dir + "/shared", cold_work);
   ASSERT_TRUE(cold.design) << cold.reason;
   ASSERT_EQ(cold.design->regions.front().module_name, "lane0");  // children first, in definition order
   hhds::GraphLibrary edited_library;
-  const auto         edited = build_lanes(edited_library, 3, true);
-  Budget             work{limit};
-  auto               warm = cached_run(edited, cache_dir + "/shared", work);
+  const auto edited = build_lanes(edited_library, 3, true);
+  Budget work{limit};
+  auto warm = cached_run(edited, cache_dir + "/shared", work);
   ASSERT_TRUE(warm.design) << warm.reason;
   const auto* lane0 = region_of(*warm.design, "lane0");
   ASSERT_NE(lane0, nullptr);
@@ -859,7 +846,7 @@ TEST_F(DesignSynth, EarlierRegionSizeAndSearchChangeKeepsLaterUntouchedRegionsRe
   EXPECT_NE(lane0->search.work, region_of(*cold.design, "lane0")->search.work);
   for (const auto* module : {"lane1", "top"}) {
     const auto* before = region_of(*cold.design, module);
-    const auto* after  = region_of(*warm.design, module);
+    const auto* after = region_of(*warm.design, module);
     ASSERT_NE(after, nullptr) << module;
     EXPECT_TRUE(after->cache_reused) << module;
     EXPECT_NE(after->search_credits, before->search_credits) << module;
@@ -880,10 +867,10 @@ TEST_F(DesignSynth, EarlierRegionSizeAndSearchChangeKeepsLaterUntouchedRegionsRe
 // the more general record stays, so the original credits hit again.
 TEST_F(DesignSynth, CreditMissesReSearchAndKeepTheMoreGeneralRecord) {
   hhds::GraphLibrary library;
-  const auto         design = build_lanes(library, 3);
-  const auto         kept   = cache_dir + "/kept";
-  Budget             big{4000000000};
-  auto               first = cached_run(design, kept, big);
+  const auto design = build_lanes(library, 3);
+  const auto kept = cache_dir + "/kept";
+  Budget big{4000000000};
+  auto first = cached_run(design, kept, big);
   ASSERT_TRUE(first.design) << first.reason;
   const auto* recorded = region_of(*first.design, "lane0");
   ASSERT_NE(recorded, nullptr);
@@ -893,7 +880,7 @@ TEST_F(DesignSynth, CreditMissesReSearchAndKeepTheMoreGeneralRecord) {
   ASSERT_FALSE(unbound.empty());
   const auto lane0 = [&](const std::string& directory, uint64_t limit) {
     Budget work{limit};
-    auto   run = cached_run(design, directory, work);
+    auto run = cached_run(design, directory, work);
     EXPECT_TRUE(run.design) << limit << ": " << run.reason;
     const auto* region = run.design ? region_of(*run.design, "lane0") : nullptr;
     EXPECT_NE(region, nullptr) << limit;
@@ -904,7 +891,7 @@ TEST_F(DesignSynth, CreditMissesReSearchAndKeepTheMoreGeneralRecord) {
   // Too little: re-searched, bound to exactly these credits, and not stored.
   {
     Budget work{floor - 1};
-    auto   run = cached_run(design, kept, work);
+    auto run = cached_run(design, kept, work);
     ASSERT_TRUE(run.design) << run.reason;
     const auto* region = region_of(*run.design, "lane0");
     EXPECT_FALSE(region->cache_reused);
@@ -943,11 +930,11 @@ TEST_F(DesignSynth, CreditMissesReSearchAndKeepTheMoreGeneralRecord) {
 // its mandatory steps draw on the structural allowance only.
 TEST_F(DesignSynth, StructuralRefusalPublishesNothingButAStarvedLaterRegionDegrades) {
   Budget measured{100000000};
-  auto   reference = synthesize_cmos_design(top, {}, measured);
+  auto reference = synthesize_cmos_design(top, {}, measured);
   ASSERT_TRUE(reference.design) << reference.reason;
   const auto structural = measured.consumed;
-  Budget     exact{structural};
-  auto       degraded = synthesize_cmos_design(top, {}, exact);
+  Budget exact{structural};
+  auto degraded = synthesize_cmos_design(top, {}, exact);
   ASSERT_TRUE(degraded.design) << degraded.reason;
   EXPECT_EQ(exact.consumed, structural);
   EXPECT_EQ(exact.remaining, 0U);
@@ -955,7 +942,7 @@ TEST_F(DesignSynth, StructuralRefusalPublishesNothingButAStarvedLaterRegionDegra
   std::set<std::string> reasons;
   for (uint64_t limit = structural - 1; limit > 0; limit = limit * 7 / 8) {
     Budget work{limit};
-    auto   refused = synthesize_cmos_design(top, {}, work);
+    auto refused = synthesize_cmos_design(top, {}, work);
     ASSERT_FALSE(refused.design) << limit;
     EXPECT_EQ(refused.status, Status::search_exhausted) << limit;
     EXPECT_FALSE(work.resource_exhausted) << limit;
@@ -965,18 +952,17 @@ TEST_F(DesignSynth, StructuralRefusalPublishesNothingButAStarvedLaterRegionDegra
   }
   EXPECT_TRUE(reasons.contains("design preparation budget"));
   EXPECT_TRUE(reasons.contains("design partition budget"));
-  EXPECT_TRUE(
-      std::any_of(reasons.begin(), reasons.end(), [](const auto& r) { return r.find("emission budget") != std::string::npos; }));
+  EXPECT_TRUE(std::any_of(reasons.begin(), reasons.end(), [](const auto& r) { return r.find("emission budget") != std::string::npos; }));
   EXPECT_EQ(top->get_output_pin("q").get_driver_pin(), state.get_driver_pin(0));
 
   // Starve lane1: lane0's search leaves too little for lane1's searches, which
   // used to fail the design (its import and freeze drew on its share too).
   hhds::GraphLibrary library;
-  const auto         lanes    = build_lanes(library, 8);
-  bool               fallback = false;
+  const auto lanes = build_lanes(library, 8);
+  bool fallback = false;
   for (uint64_t limit = 400000; limit > 20000; limit = limit * 4 / 5) {
     Budget work{limit};
-    auto   result = synthesize_cmos_design(lanes, {}, work);
+    auto result = synthesize_cmos_design(lanes, {}, work);
     ASSERT_TRUE(result.design) << limit << ": " << result.reason;
     EXPECT_FALSE(work.exhausted) << limit;
     const auto* lane1 = region_of(*result.design, "lane1");
@@ -1004,21 +990,21 @@ TEST_F(DesignSynth, StructuralRefusalPublishesNothingButAStarvedLaterRegionDegra
 TEST_F(DesignSynth, FourHeavyRegionsPublishTheirMinimalSelectionWhenTheRemainderRunsOut) {
   constexpr uint64_t limit = 1000000;
   hhds::GraphLibrary library;
-  const auto         design = build_lanes(library, 6, false, {}, 4);
-  Budget             work{limit};
-  auto               cold = cached_run(design, cache_dir + "/four", work);
+  const auto design = build_lanes(library, 6, false, {}, 4);
+  Budget work{limit};
+  auto cold = cached_run(design, cache_dir + "/four", work);
   ASSERT_TRUE(cold.design) << cold.reason;
   EXPECT_EQ(cold.status, Status::feasible);
   EXPECT_FALSE(work.exhausted);
   uint64_t searched = 0, structural = 0;
   for (const auto& region : cold.design->regions) {
     EXPECT_EQ(region.search_credits, limit - searched) << region.module_name;
-    searched   += region.search.work;
+    searched += region.search.work;
     structural += region.structural_work;
   }
   EXPECT_LE(searched, limit);
   const auto* first = region_of(*cold.design, "lane0");
-  const auto* last  = region_of(*cold.design, "lane3");
+  const auto* last = region_of(*cold.design, "lane3");
   ASSERT_NE(first, nullptr);
   ASSERT_NE(last, nullptr);
   EXPECT_EQ(first->report.identity_fallbacks, 0U);
@@ -1039,7 +1025,7 @@ TEST_F(DesignSynth, FourHeavyRegionsPublishTheirMinimalSelectionWhenTheRemainder
   EXPECT_EQ(last->report.before, last->report.after);
 
   Budget warm_work{limit};
-  auto   warm = cached_run(design, cache_dir + "/four", warm_work);
+  auto warm = cached_run(design, cache_dir + "/four", warm_work);
   ASSERT_TRUE(warm.design) << warm.reason;
   EXPECT_EQ(warm.design->cache.reused, warm.design->regions.size());
   EXPECT_EQ(warm.design->cache.replayed_search_work, searched);
@@ -1056,11 +1042,11 @@ TEST_F(DesignSynth, FourHeavyRegionsPublishTheirMinimalSelectionWhenTheRemainder
 TEST_F(DesignSynth, WarmRunsRefuseOrPublishLikeColdRunsAtEveryLimit) {
   Design_options options;
   options.logical.optimize_residual = false;
-  options.logical.feedback          = false;
-  options.logical.pair_candidates   = 0;
+  options.logical.feedback = false;
+  options.logical.pair_candidates = 0;
 
   const auto run = [&](const std::string& directory, Budget& work) {
-    auto with            = options;
+    auto with = options;
     with.cache.directory = directory;
     return synthesize_cmos_design(top, with, work);
   };
@@ -1072,7 +1058,7 @@ TEST_F(DesignSynth, WarmRunsRefuseOrPublishLikeColdRunsAtEveryLimit) {
   };
   uint64_t replay_refusals = 0, hits = 0;
   for (uint64_t limit = seed.consumed + 64; limit > 0; limit = limit * 31 / 32) {
-    Budget     cold_work{limit}, warm_work{limit};
+    Budget cold_work{limit}, warm_work{limit};
     const auto cold = run({}, cold_work);
     const auto warm = run(cache_dir + "/replay", warm_work);
     ASSERT_EQ(bool(cold.design), bool(warm.design)) << limit << ": " << cold.reason << " / " << warm.reason;

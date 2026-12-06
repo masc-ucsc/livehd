@@ -115,7 +115,7 @@ protected:
       return std::malloc(size);
     }
     size_t alignment = 256;
-    void*  raw       = std::malloc(size + alignment - 1 + sizeof(void*));
+    void* raw = std::malloc(size + alignment - 1 + sizeof(void*));
     if (!raw) {
       return nullptr;
     }
@@ -170,12 +170,12 @@ private:
   typedef char cache_line_pad_t[64];
 
   cache_line_pad_t _pad0;
-  T*               _buffer;
+  T* _buffer;
 
-  cache_line_pad_t    _pad1;
+  cache_line_pad_t _pad1;
   std::atomic<size_t> _head;
 
-  cache_line_pad_t    _pad2;
+  cache_line_pad_t _pad2;
   std::atomic<size_t> _tail;
 
   spsc256(const spsc256&) {}

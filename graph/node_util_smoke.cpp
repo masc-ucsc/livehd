@@ -9,10 +9,10 @@
 namespace gu = livehd::graph_util;
 
 TEST(NodeUtil, HotmuxWalkPairsAndFallbackInPortOrder) {
-  auto& lib   = livehd::Hhds_graph_library::instance("lgdb_hotmux_pair_walk");
-  auto  io    = lib.create_io("top");
-  auto  graph = io->create_graph();
-  auto  node  = gu::create_typed_node(*graph, Ntype_op::Hotmux);
+  auto& lib = livehd::Hhds_graph_library::instance("lgdb_hotmux_pair_walk");
+  auto io = lib.create_io("top");
+  auto graph = io->create_graph();
+  auto node = gu::create_typed_node(*graph, Ntype_op::Hotmux);
   EXPECT_TRUE(gu::hotmux_inputs(node).arms.empty());
   EXPECT_TRUE(gu::hotmux_inputs(node).fallback.is_invalid());
 
@@ -48,10 +48,10 @@ TEST(NodeUtil, HotmuxWalkPairsAndFallbackInPortOrder) {
 
 TEST(NodeUtil, MaskConstructionChecksBeforeCreatingNodes) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_mask_mint_checks");
-  auto  io  = lib.create_io("top");
+  auto io = lib.create_io("top");
   io->add_input("a", 0);
-  auto       graph       = io->create_graph();
-  auto       value       = graph->get_input_pin("a");
+  auto graph = io->create_graph();
+  auto value = graph->get_input_pin("a");
   const auto count_nodes = [&] {
     size_t count = 0;
     for (auto node : graph->body().nodes()) {

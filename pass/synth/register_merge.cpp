@@ -20,7 +20,7 @@ namespace gu = livehd::graph_util;
 // equivalence, including distinct constant types that print the same way.
 struct Constant_drivers {
   absl::flat_hash_map<hhds::Class_index, hhds::Class_index> by_pin;
-  absl::flat_hash_map<std::string, hhds::Class_index>       by_value;
+  absl::flat_hash_map<std::string, hhds::Class_index> by_value;
 
   hhds::Class_index id(const hhds::Pin_class& driver) {
     const auto pin = driver.get_class_index();
@@ -36,10 +36,10 @@ struct Constant_drivers {
 };
 
 struct Register_key {
-  int32_t                                                             width;
-  bool                                                                unsign;
+  int32_t width;
+  bool unsign;
   absl::InlinedVector<std::pair<hhds::Port_id, hhds::Class_index>, 4> inputs;
-  bool                                                                operator==(const Register_key&) const = default;
+  bool operator==(const Register_key&) const = default;
   template <class H>
   friend H AbslHashValue(H h, const Register_key& key) {
     return H::combine(std::move(h), key.width, key.unsign, key.inputs);
@@ -65,10 +65,9 @@ std::optional<Register_key> register_key(const hhds::Node_class& node, Constant_
 
 }  // namespace
 
-std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::shared_ptr<hhds::Graph>> definitions,
-                                                          Preparation_budget*                           budget) {
+std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::shared_ptr<hhds::Graph>> definitions, Preparation_budget* budget) {
   Register_merge_stats stats;
-  constexpr uint64_t   kMaxRounds = 16;
+  constexpr uint64_t kMaxRounds = 16;
   // New twins appear only where a register just merged (its readers moved), so a definition is rescanned only after it merged.
   std::vector<bool> dirty(definitions.size(), true);
   for (bool again = true; again && stats.rounds < kMaxRounds;) {
@@ -80,8 +79,8 @@ std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::s
         continue;
       }
       dirty[index] = false;
-      Constant_drivers                                           constants;
-      absl::flat_hash_map<Register_key, hhds::Node_class>        survivors;
+      Constant_drivers constants;
+      absl::flat_hash_map<Register_key, hhds::Node_class> survivors;
       std::vector<std::pair<hhds::Node_class, hhds::Node_class>> merges;  // duplicate, survivor
       for (auto node : graph->body().nodes()) {
         if (!admit_preparation(budget, "register-merge-scan")) {
@@ -118,7 +117,7 @@ std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::s
         gu::drop_drivers(duplicate);
         duplicate.del_node();
         dirty[index] = true;
-        again        = true;
+        again = true;
       }
     }
   }

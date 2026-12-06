@@ -1,4 +1,6 @@
 
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+
 #include "file_utils.hpp"
 
 #include <fcntl.h>
@@ -32,7 +34,7 @@ std::string livehd::file_utils::get_exe_file() {
   };
 #ifdef __APPLE__
   pid_t pid = getpid();
-  int   ret = proc_pidpath(pid, exePath, PATH_MAX);
+  int ret = proc_pidpath(pid, exePath, PATH_MAX);
   I(ret > 0);
   int len = strlen(exePath);
 #else
@@ -75,11 +77,11 @@ std::error_code discard_partial_line(int fd) {
     return {errno, std::generic_category()};
   }
   std::array<char, 4096> chunk;
-  off_t                  end = info.st_size;
+  off_t end = info.st_size;
   while (end > 0) {
     const auto begin = std::max<off_t>(0, end - static_cast<off_t>(chunk.size()));
-    const auto size  = static_cast<size_t>(end - begin);
-    const auto n     = ::pread(fd, chunk.data(), size, begin);
+    const auto size = static_cast<size_t>(end - begin);
+    const auto n = ::pread(fd, chunk.data(), size, begin);
     if (n < 0 && errno == EINTR) {
       continue;
     }
@@ -108,7 +110,7 @@ std::error_code discard_partial_line(int fd) {
 
 std::error_code livehd::file_utils::append_file(const std::string& path, std::string_view bytes, bool repair_partial_line, bool sync) {
   const int mode = repair_partial_line ? O_RDWR : O_WRONLY;
-  const int fd   = ::open(path.c_str(), mode | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  const int fd = ::open(path.c_str(), mode | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
   if (fd < 0) {
     return {errno, std::generic_category()};
   }
@@ -137,10 +139,9 @@ void livehd::file_utils::write_staged_file(const std::filesystem::path& path, co
   out.close();
 }
 
-std::error_code livehd::file_utils::write_file_atomic(const std::filesystem::path&               path,
-                                                      const std::function<std::error_code(int)>& produce) {
-  auto      temp = (path.parent_path() / ".lhd-tmp-XXXXXX").string();
-  const int fd   = ::mkstemp(temp.data());
+std::error_code livehd::file_utils::write_file_atomic(const std::filesystem::path& path, const std::function<std::error_code(int)>& produce) {
+  auto temp = (path.parent_path() / ".lhd-tmp-XXXXXX").string();
+  const int fd = ::mkstemp(temp.data());
   if (fd < 0) {
     return {errno, std::generic_category()};
   }
@@ -172,7 +173,7 @@ File_lock::~File_lock() { release(); }
 
 bool File_lock::open(const std::string& path, std::string& why) {
   release();
-  std::error_code             ec;
+  std::error_code ec;
   const std::filesystem::path p(path);
   if (p.has_parent_path()) {
     std::filesystem::create_directories(p.parent_path(), ec);
@@ -224,7 +225,7 @@ void File_lock::release() noexcept {
 
 void replace_dir_atomic(const std::filesystem::path& staged, const std::filesystem::path& destination) {
   namespace fs = std::filesystem;
-  File_lock   lock;
+  File_lock lock;
   std::string why;
   if (!lock.open(destination.string() + ".publish.lock", why) || !lock.exclusive()) {
     throw std::runtime_error(why.empty() ? "cannot lock directory publication: " + destination.string() : why);
@@ -254,7 +255,7 @@ void replace_dir_atomic(const std::filesystem::path& staged, const std::filesyst
   if (::mkdtemp(backup_dir.data()) == nullptr) {
     throw std::system_error(errno, std::generic_category(), "creating backup for " + destination.string());
   }
-  const auto      backup = fs::path(backup_dir) / "previous";
+  const auto backup = fs::path(backup_dir) / "previous";
   std::error_code error;
   fs::rename(destination, backup, error);
   if (error) {

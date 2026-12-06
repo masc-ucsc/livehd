@@ -67,19 +67,13 @@ int defiBlockage_minSpacing(const ::defiBlockage* obj) { return ((LefDefParser::
 
 int defiBlockage_designRuleWidth(const ::defiBlockage* obj) { return ((LefDefParser::defiBlockage*)obj)->designRuleWidth(); }
 
-double defiBlockage_placementMaxDensity(const ::defiBlockage* obj) {
-  return ((LefDefParser::defiBlockage*)obj)->placementMaxDensity();
-}
+double defiBlockage_placementMaxDensity(const ::defiBlockage* obj) { return ((LefDefParser::defiBlockage*)obj)->placementMaxDensity(); }
 
 const char* defiBlockage_layerName(const ::defiBlockage* obj) { return ((const LefDefParser::defiBlockage*)obj)->layerName(); }
 
-const char* defiBlockage_layerComponentName(const ::defiBlockage* obj) {
-  return ((const LefDefParser::defiBlockage*)obj)->layerComponentName();
-}
+const char* defiBlockage_layerComponentName(const ::defiBlockage* obj) { return ((const LefDefParser::defiBlockage*)obj)->layerComponentName(); }
 
-const char* defiBlockage_placementComponentName(const ::defiBlockage* obj) {
-  return ((const LefDefParser::defiBlockage*)obj)->placementComponentName();
-}
+const char* defiBlockage_placementComponentName(const ::defiBlockage* obj) { return ((const LefDefParser::defiBlockage*)obj)->placementComponentName(); }
 
 int defiBlockage_numRectangles(const ::defiBlockage* obj) { return ((LefDefParser::defiBlockage*)obj)->numRectangles(); }
 

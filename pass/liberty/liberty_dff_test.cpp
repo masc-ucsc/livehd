@@ -21,9 +21,9 @@ namespace {
 
 // Writes `text` to a fresh file under TEST_TMPDIR and returns its path.
 std::string write_lib(const std::string& name, const std::string& text) {
-  const char* tmp  = std::getenv("TEST_TMPDIR");
-  auto        dir  = std::filesystem::path(tmp != nullptr ? tmp : std::filesystem::temp_directory_path().string());
-  auto        path = dir / name;
+  const char* tmp = std::getenv("TEST_TMPDIR");
+  auto dir = std::filesystem::path(tmp != nullptr ? tmp : std::filesystem::temp_directory_path().string());
+  auto path = dir / name;
   std::ofstream(path) << text;
   return path.string();
 }
@@ -61,13 +61,11 @@ TEST(LibertyFunctionCells, RequiresACompleteLibraryFile) {
 }
 
 TEST(LibertyDff, BufferedFilesAndCommentsPreserveCellBoundaries) {
-  const auto first = write_lib(
-      "comment-first.lib",
-      std::string(65535, ' ') + "/*" + std::string(65536, 'x') + "*/\n" + lib(q_cell("FIRST", 2)) + "// no final newline");
-  const auto second  = write_lib("comment-second.lib",
-                                "// ignored cell(BAD) {}\n" + lib(q_cell("SECOND", 3)) + "/* unterminated cell(ALSO_BAD) {}");
+  const auto first
+      = write_lib("comment-first.lib", std::string(65535, ' ') + "/*" + std::string(65536, 'x') + "*/\n" + lib(q_cell("FIRST", 2)) + "// no final newline");
+  const auto second = write_lib("comment-second.lib", "// ignored cell(BAD) {}\n" + lib(q_cell("SECOND", 3)) + "/* unterminated cell(ALSO_BAD) {}");
   const auto missing = first + ".missing";
-  const auto cells   = livehd::liberty::scan_dff_cells(first + " " + missing + " " + second);
+  const auto cells = livehd::liberty::scan_dff_cells(first + " " + missing + " " + second);
   ASSERT_EQ(cells.size(), 2U);
   EXPECT_EQ(cells[0].name, "FIRST");
   EXPECT_EQ(cells[1].name, "SECOND");
@@ -82,13 +80,11 @@ TEST(LibertyDff, BufferedFilesAndCommentsPreserveCellBoundaries) {
 
 TEST(LibertyDff, CombinationalInventoryKeepsPinOrderAndExcludesUnsupportedCells) {
   const auto cell = [](const std::string& name, const std::string& extra, const std::string& output) {
-    return "cell(" + name + ") { area: 2; " + extra
-           + " pin(B) {direction:input;} pin(A) {direction:input;} pin(Y) {direction:output; function:\"A*!B\"; " + output + "} }";
+    return "cell(" + name + ") { area: 2; " + extra + " pin(B) {direction:input;} pin(A) {direction:input;} pin(Y) {direction:output; function:\"A*!B\"; "
+           + output + "} }";
   };
-  auto path
-      = write_lib("comb.lib",
-                  lib(cell("ANDN", "", "") + cell("DISABLED", "dont_use:true;", "") + cell("TRISTATE", "", "three_state:\"A\";")
-                      + cell("MULTI", "pin(Z) {direction:output; function:\"B\";}", "") + q_cell("STATE", 0.1)));
+  auto path = write_lib("comb.lib", lib(cell("ANDN", "", "") + cell("DISABLED", "dont_use:true;", "") + cell("TRISTATE", "", "three_state:\"A\";")
+                                        + cell("MULTI", "pin(Z) {direction:output; function:\"B\";}", "") + q_cell("STATE", 0.1)));
   const auto cells = livehd::liberty::scan_comb_cells(path);
   ASSERT_EQ(cells.size(), 2U);
   EXPECT_EQ(cells[0].name, "INVx1");
@@ -101,8 +97,8 @@ TEST(LibertyDff, CombinationalInventoryKeepsPinOrderAndExcludesUnsupportedCells)
 
 TEST(LibertyDff, FunctionCellsKeepEveryOutputAndExcludeWhatHasNoCombinationalModel) {
   const auto cell = [](const std::string& name, const std::string& extra, const std::string& output) {
-    return "cell(" + name + ") { area: 2; " + extra
-           + " pin(B) {direction:input;} pin(A) {direction:input;} pin(Y) {direction:output; function:\"A*!B\"; " + output + "} }";
+    return "cell(" + name + ") { area: 2; " + extra + " pin(B) {direction:input;} pin(A) {direction:input;} pin(Y) {direction:output; function:\"A*!B\"; "
+           + output + "} }";
   };
   const std::string wide
       = "cell(WIDE) { pin(A) {direction:input;} pin(B) {direction:input;} pin(C) {direction:input;}"
@@ -110,8 +106,7 @@ TEST(LibertyDff, FunctionCellsKeepEveryOutputAndExcludeWhatHasNoCombinationalMod
         " pin(Y) {direction:output; function:\"A*B*C*D*E*F*G\";} }";
   const auto cells = livehd::liberty::scan_function_cells_text(
       lib(cell("ANDN", "", "") + cell("DISABLED", "dont_use:true;", "") + cell("TRISTATE", "", "three_state:\"A\";")
-          + cell("HALF", "pin(Z) {direction:output; function:\"A^B\";}", "") + cell("NOFUNC", "pin(Z) {direction:output;}", "")
-          + wide + q_cell("STATE", 0.1)));
+          + cell("HALF", "pin(Z) {direction:output; function:\"A^B\";}", "") + cell("NOFUNC", "pin(Z) {direction:output;}", "") + wide + q_cell("STATE", 0.1)));
   std::vector<std::string> names;
   for (const auto& c : cells) {
     names.push_back(c.name);
@@ -128,15 +123,14 @@ TEST(LibertyDff, FunctionCellsKeepEveryOutputAndExcludeWhatHasNoCombinationalMod
 TEST(LibertyDff, Asap7ShapedQnFamilyIsPickedByArea) {
   // DFFHQx4 (Q, 0.3645) vs DFFHQNx1/x2/x3 (QN, 0.2916/0.30618/0.32076) plus the
   // negedge DFFLQNx1 (cheapest of all, clocked_on "!CLK") and an async-reset cell.
-  const auto path = write_lib("asap7.lib",
-                              lib(q_cell("DFFHQx4", 0.3645) + qn_cell("DFFHQNx3", 0.32076) + qn_cell("DFFHQNx1", 0.2916)
-                                  + qn_cell("DFFHQNx2", 0.30618) + qn_cell("DFFLQNx1", 0.2916, "!D", "!CLK")
-                                  + "  cell(DFFASRHQNx1) { area : 0.2; ff(IQN, IQNN) { next_state : \"!D\"; clocked_on : "
-                                    "\"CLK\"; clear : \"!RESETN\"; preset : \"!SETN\"; }\n    pin(CLK) { direction : input; "
-                                    "}\n    pin(D) { direction : input; }\n    pin(RESETN) { direction : input; }\n    "
-                                    "pin(SETN) { direction : input; }\n    pin(QN) { direction : output; function : "
-                                    "\"IQN\"; }\n  }\n"));
-  auto       sel  = livehd::liberty::resolve_dff_cells(path);
+  const auto path = write_lib("asap7.lib", lib(q_cell("DFFHQx4", 0.3645) + qn_cell("DFFHQNx3", 0.32076) + qn_cell("DFFHQNx1", 0.2916)
+                                               + qn_cell("DFFHQNx2", 0.30618) + qn_cell("DFFLQNx1", 0.2916, "!D", "!CLK")
+                                               + "  cell(DFFASRHQNx1) { area : 0.2; ff(IQN, IQNN) { next_state : \"!D\"; clocked_on : "
+                                                 "\"CLK\"; clear : \"!RESETN\"; preset : \"!SETN\"; }\n    pin(CLK) { direction : input; "
+                                                 "}\n    pin(D) { direction : input; }\n    pin(RESETN) { direction : input; }\n    "
+                                                 "pin(SETN) { direction : input; }\n    pin(QN) { direction : output; function : "
+                                                 "\"IQN\"; }\n  }\n"));
+  auto sel = livehd::liberty::resolve_dff_cells(path);
   ASSERT_TRUE(sel.base.has_value());
   EXPECT_EQ(sel.base->name, "DFFHQNx1");
   EXPECT_EQ(sel.base->d_pin, "D");
@@ -185,7 +179,7 @@ TEST(LibertyDff, Sky130ShapedPrefersQOnlyDfxtp) {
         "\"input\"; }\n    pin (\"D\") { direction : \"input\"; }\n    pin (\"RESET_B\") { direction : \"input\"; }\n    pin "
         "(\"Q\") { direction : \"output\"; function : \"IQ\"; }\n  }\n";
   const auto path = write_lib("sky130.lib", lib(dfxbp + dfxtp2 + dfrtp + dfxtp1));
-  auto       sel  = livehd::liberty::resolve_dff_cells(path);
+  auto sel = livehd::liberty::resolve_dff_cells(path);
   ASSERT_TRUE(sel.base.has_value());
   EXPECT_EQ(sel.base->name, "sky130_fd_sc_hd__dfxtp_1");
   EXPECT_EQ(sel.base->q_pin, "Q");
@@ -200,12 +194,11 @@ TEST(LibertyDff, Sky130ShapedPrefersQOnlyDfxtp) {
 
 TEST(LibertyDff, DfxbpPrefersQOverQn) {
   // A Q/Q_N cell alone: Q wins (no inversion to carry), n_out = 2.
-  const auto path = write_lib("dfxbp.lib",
-                              lib("  cell(dfxbp) { area : 3; ff(IQ, IQ_N) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
-                                  "    pin(CLK) { direction : input; } pin(D) { direction : input; }\n"
-                                  "    pin(Q_N) { direction : output; function : \"IQ_N\"; }\n"
-                                  "    pin(Q) { direction : output; function : \"IQ\"; }\n  }\n"));
-  auto       dff  = livehd::liberty::find_dff_cell(path);
+  const auto path = write_lib("dfxbp.lib", lib("  cell(dfxbp) { area : 3; ff(IQ, IQ_N) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
+                                               "    pin(CLK) { direction : input; } pin(D) { direction : input; }\n"
+                                               "    pin(Q_N) { direction : output; function : \"IQ_N\"; }\n"
+                                               "    pin(Q) { direction : output; function : \"IQ\"; }\n  }\n"));
+  auto dff = livehd::liberty::find_dff_cell(path);
   ASSERT_TRUE(dff.has_value());
   EXPECT_EQ(dff->q_pin, "Q");
   EXPECT_FALSE(dff->q_inverted);
@@ -214,11 +207,10 @@ TEST(LibertyDff, DfxbpPrefersQOverQn) {
 
 TEST(LibertyDff, QnOnlyWithPlainNextStateIsInvertedOnce) {
   // `ff(IQ,IQN){next_state:"D"}` whose only output reads IQN: QN(t+1) = !D(t).
-  const auto path = write_lib("qn_plain.lib",
-                              lib("  cell(dffqn) { area : 3; ff(IQ, IQN) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
-                                  "    pin(CLK) { direction : input; } pin(D) { direction : input; }\n"
-                                  "    pin(QN) { direction : output; function : \"IQN\"; }\n  }\n"));
-  auto       dff  = livehd::liberty::find_dff_cell(path);
+  const auto path = write_lib("qn_plain.lib", lib("  cell(dffqn) { area : 3; ff(IQ, IQN) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
+                                                  "    pin(CLK) { direction : input; } pin(D) { direction : input; }\n"
+                                                  "    pin(QN) { direction : output; function : \"IQN\"; }\n  }\n"));
+  auto dff = livehd::liberty::find_dff_cell(path);
   ASSERT_TRUE(dff.has_value());
   EXPECT_EQ(dff->q_pin, "QN");
   EXPECT_TRUE(dff->q_inverted);
@@ -234,7 +226,7 @@ TEST(LibertyDff, NextStateSpellings) {
            { "(D)'",  true}
   }) {
     const auto path = write_lib("next.lib", lib(qn_cell("X", 1, next)));
-    auto       dff  = livehd::liberty::find_dff_cell(path);
+    auto dff = livehd::liberty::find_dff_cell(path);
     ASSERT_TRUE(dff.has_value()) << next;
     EXPECT_EQ(dff->d_pin, "D") << next;
     // qn_cell's output is the state var IQN (out_inv = false): q_inverted == next_inv.
@@ -248,7 +240,7 @@ TEST(LibertyDff, NextStateSpellings) {
 
 TEST(LibertyDff, NegedgeIsRejectedEvenWhenCheapest) {
   const auto path = write_lib("negedge.lib", lib(qn_cell("DFFNLx1", 4, "!D", "!CLK") + q_cell("DFFx1", 6)));
-  auto       dff  = livehd::liberty::find_dff_cell(path);
+  auto dff = livehd::liberty::find_dff_cell(path);
   ASSERT_TRUE(dff.has_value());
   EXPECT_EQ(dff->name, "DFFx1");
   // And explicitly asking for the negedge cell yields nothing rather than a miscompile.
@@ -260,44 +252,40 @@ TEST(LibertyDff, NegedgeIsRejectedEvenWhenCheapest) {
 
 TEST(LibertyDff, AreaRankingAndTieBreaks) {
   // Same area: fewer outputs first, then a non-inverted Q, then the name.
-  const auto path = write_lib("rank.lib",
-                              lib(qn_cell("Z_qn", 2) + q_cell("B_q", 2) + q_cell("A_q", 2)
-                                  + "  cell(A_bp) { area : 2; ff(IQ, IQN) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
-                                    "    pin(CLK) { direction : input; } pin(D) { direction : input; }\n"
-                                    "    pin(Q) { direction : output; function : \"IQ\"; }\n"
-                                    "    pin(QN) { direction : output; function : \"IQN\"; }\n  }\n"
-                                  + q_cell("Big", 9)));
-  auto       dff  = livehd::liberty::find_dff_cell(path);
+  const auto path = write_lib("rank.lib", lib(qn_cell("Z_qn", 2) + q_cell("B_q", 2) + q_cell("A_q", 2)
+                                              + "  cell(A_bp) { area : 2; ff(IQ, IQN) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
+                                                "    pin(CLK) { direction : input; } pin(D) { direction : input; }\n"
+                                                "    pin(Q) { direction : output; function : \"IQ\"; }\n"
+                                                "    pin(QN) { direction : output; function : \"IQN\"; }\n  }\n"
+                                              + q_cell("Big", 9)));
+  auto dff = livehd::liberty::find_dff_cell(path);
   ASSERT_TRUE(dff.has_value());
   EXPECT_EQ(dff->name, "A_q");
   // Area beats file order: the first cell in the file is not the pick.
   const auto path2 = write_lib("rank2.lib", lib(q_cell("First", 9) + q_cell("Cheap", 1)));
   EXPECT_EQ(livehd::liberty::find_dff_cell(path2)->name, "Cheap");
   // A cell without an area attribute ranks last.
-  const auto path3 = write_lib("rank3.lib",
-                               lib("  cell(NoArea) { ff(IQ, IQN) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
-                                   "    pin(CLK) { direction : input; } pin(D) { direction : input; }\n"
-                                   "    pin(Q) { direction : output; function : \"IQ\"; }\n  }\n"
-                                   + q_cell("Sized", 50)));
+  const auto path3 = write_lib("rank3.lib", lib("  cell(NoArea) { ff(IQ, IQN) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
+                                                "    pin(CLK) { direction : input; } pin(D) { direction : input; }\n"
+                                                "    pin(Q) { direction : output; function : \"IQ\"; }\n  }\n"
+                                                + q_cell("Sized", 50)));
   EXPECT_EQ(livehd::liberty::find_dff_cell(path3)->name, "Sized");
 }
 
 TEST(LibertyDff, AreaReadsTheCellNotAPinGroup) {
   // `area` after the pin groups, with a pin carrying an area-like key: the
   // cell-level value must be the one parsed.
-  const auto path = write_lib("area_late.lib",
-                              lib("  cell(Late) { ff(IQ, IQN) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
-                                  "    pin(CLK) { direction : input; }\n    pin(D) { direction : input; }\n"
-                                  "    pin(Q) { direction : output; function : \"IQ\"; area : 99; }\n"
-                                  "    area : 7.25;\n  }\n"));
-  auto       dff  = livehd::liberty::find_dff_cell(path);
+  const auto path = write_lib("area_late.lib", lib("  cell(Late) { ff(IQ, IQN) { next_state : \"D\"; clocked_on : \"CLK\"; }\n"
+                                                   "    pin(CLK) { direction : input; }\n    pin(D) { direction : input; }\n"
+                                                   "    pin(Q) { direction : output; function : \"IQ\"; area : 99; }\n"
+                                                   "    area : 7.25;\n  }\n"));
+  auto dff = livehd::liberty::find_dff_cell(path);
   ASSERT_TRUE(dff.has_value());
   EXPECT_DOUBLE_EQ(dff->area, 7.25);
 }
 
 TEST(LibertyDff, PreferNamesOneCellAndLadderIsThatCell) {
-  const auto path
-      = write_lib("prefer.lib", lib(qn_cell("DFFHQNx1", 0.2916) + qn_cell("DFFHQNx2", 0.30618) + q_cell("DFFHQx4", 0.3645)));
+  const auto path = write_lib("prefer.lib", lib(qn_cell("DFFHQNx1", 0.2916) + qn_cell("DFFHQNx2", 0.30618) + q_cell("DFFHQx4", 0.3645)));
   auto sel = livehd::liberty::resolve_dff_cells(path, "DFFHQNx2");
   ASSERT_TRUE(sel.base.has_value());
   EXPECT_EQ(sel.base->name, "DFFHQNx2");
@@ -321,9 +309,7 @@ TEST(LibertyDff, TestLibsKeepTheirPicks) {
   // DFFNLx1 (4), with DFFNx2 as the second rung.
   const auto t = write_lib("test.lib", lib(q_cell("DFFx1", 6)));
   EXPECT_EQ(livehd::liberty::find_dff_cell(t)->name, "DFFx1");
-  const auto tq
-      = write_lib("test_qn.lib",
-                  lib(q_cell("DFFx1", 6) + qn_cell("DFFNx1", 5) + qn_cell("DFFNx2", 5.5) + qn_cell("DFFNLx1", 4, "!D", "!CLK")));
+  const auto tq = write_lib("test_qn.lib", lib(q_cell("DFFx1", 6) + qn_cell("DFFNx1", 5) + qn_cell("DFFNx2", 5.5) + qn_cell("DFFNLx1", 4, "!D", "!CLK")));
   auto sel = livehd::liberty::resolve_dff_cells(tq);
   ASSERT_TRUE(sel.base.has_value());
   EXPECT_EQ(sel.base->name, "DFFNx1");
@@ -363,8 +349,7 @@ std::string timed_qn_cell(const std::string& name, double area) {
 
 std::string lib_with_unit(const std::string& unit, const std::string& cells) {
   return "library(t) {\n  time_unit : \"" + unit
-         + "\";\n  cell(INVx1) { area : 1; pin(A) { direction : input; } pin(Y) { direction : output; function : \"A'\"; } }\n"
-         + cells + "}\n";
+         + "\";\n  cell(INVx1) { area : 1; pin(A) { direction : input; } pin(Y) { direction : output; function : \"A'\"; } }\n" + cells + "}\n";
 }
 
 }  // namespace
@@ -375,7 +360,7 @@ TEST(LibertyDff, RegisterOverheadReadsZeroSlewMidLoadAndTableCenter) {
   // skipped by their timing_type; setup = max(rise[mid][mid] = 5,
   // fall[mid][mid] = -0.5) = 5. ASAP7 says "1ps".
   const auto ps = write_lib("timed_ps.lib", lib_with_unit("1ps", timed_qn_cell("DFFHQNx1", 0.2916)));
-  auto       c  = livehd::liberty::find_dff_cell(ps);
+  auto c = livehd::liberty::find_dff_cell(ps);
   ASSERT_TRUE(c.has_value());
   EXPECT_TRUE(c->q_inverted);
   EXPECT_DOUBLE_EQ(c->clk_to_q_ps, 3.5);
@@ -387,7 +372,7 @@ TEST(LibertyDff, RegisterOverheadScalesByTimeUnit) {
   // unit scales by 10, and a library without a time_unit takes the Liberty
   // default (1ns).
   const auto ns = write_lib("timed_ns.lib", lib_with_unit("1ns", timed_qn_cell("dfxtp_1", 20.0192)));
-  auto       c  = livehd::liberty::find_dff_cell(ns);
+  auto c = livehd::liberty::find_dff_cell(ns);
   ASSERT_TRUE(c.has_value());
   EXPECT_DOUBLE_EQ(c->clk_to_q_ps, 3500.0);
   EXPECT_DOUBLE_EQ(c->setup_ps, 5000.0);
@@ -401,7 +386,7 @@ TEST(LibertyDff, RegisterOverheadIsZeroWithoutTimingTables) {
   // The hermetic test Liberties (test.lib, test_qn.lib) carry no timing on
   // their flops: no margin may be invented for them.
   const auto t = write_lib("untimed.lib", lib(q_cell("DFFx1", 6)));
-  auto       c = livehd::liberty::find_dff_cell(t);
+  auto c = livehd::liberty::find_dff_cell(t);
   ASSERT_TRUE(c.has_value());
   EXPECT_DOUBLE_EQ(c->clk_to_q_ps, 0.0);
   EXPECT_DOUBLE_EQ(c->setup_ps, 0.0);
@@ -418,7 +403,7 @@ TEST(LibertyDff, RegisterOverheadFollowsTheChosenOutputPin) {
         "    pin(Q_N) { direction : output; function : \"IQ_N\";\n"
         "      timing() { related_pin : \"CLK\"; timing_type : rising_edge; cell_rise(t) { values(\"60, 70, 80\"); } } }\n  }\n";
   const auto path = write_lib("dfxbp_timed.lib", lib_with_unit("1ps", dfxbp));
-  auto       c    = livehd::liberty::find_dff_cell(path);
+  auto c = livehd::liberty::find_dff_cell(path);
   ASSERT_TRUE(c.has_value());
   EXPECT_EQ(c->q_pin, "Q");
   EXPECT_DOUBLE_EQ(c->clk_to_q_ps, 7.0);
@@ -431,15 +416,13 @@ namespace {
 
 // A flop with the given ff head/attributes and extra input pins, whose one
 // output `out` shows state var `fn`.
-std::string async_cell(const std::string& name, double area, const std::string& head, const std::string& ff_attrs,
-                       const std::vector<std::string>& pins, const std::string& out, const std::string& fn,
-                       const std::string& next = "D", bool dont_use = false, const std::string& clk = "CLK") {
+std::string async_cell(const std::string& name, double area, const std::string& head, const std::string& ff_attrs, const std::vector<std::string>& pins,
+                       const std::string& out, const std::string& fn, const std::string& next = "D", bool dont_use = false, const std::string& clk = "CLK") {
   std::string s = "  cell (" + name + ") {\n    area : " + std::to_string(area) + ";\n";
   if (dont_use) {
     s += "    dont_use : true;\n";
   }
-  s += "    ff (" + head + ") {\n      clocked_on : \"" + clk + "\";\n      next_state : \"" + next + "\";\n" + ff_attrs
-       + "    }\n";
+  s += "    ff (" + head + ") {\n      clocked_on : \"" + clk + "\";\n      next_state : \"" + next + "\";\n" + ff_attrs + "    }\n";
   s += "    pin (CLK) { direction : input; clock : true; }\n    pin (D) { direction : input; }\n";
   for (const auto& p : pins) {
     s += "    pin (" + p + ") { direction : input; }\n";
@@ -451,14 +434,9 @@ std::string async_cell(const std::string& name, double area, const std::string& 
 }  // namespace
 
 TEST(LibertyDff, CanSelectAnAsyncOnlyFlopForMapping) {
-  const auto path = write_lib("async_only.lib",
-                              lib(async_cell("DFFSR",
-                                             0.18144,
-                                             "IQ,IQN",
-                                             "      clear : \"(!RESETN)\";\n      preset : \"(!SETN)\";\n",
-                                             {"RESETN", "SETN"},
-                                             "Q",
-                                             "IQ")));
+  const auto path
+      = write_lib("async_only.lib",
+                  lib(async_cell("DFFSR", 0.18144, "IQ,IQN", "      clear : \"(!RESETN)\";\n      preset : \"(!SETN)\";\n", {"RESETN", "SETN"}, "Q", "IQ")));
 
   const auto automatic = livehd::liberty::resolve_dff_cells(path);
   ASSERT_TRUE(automatic.base);
@@ -480,18 +458,12 @@ TEST(LibertyDff, Asap7AsyncCellIsStatedInQnTerms) {
   // `clear : "!SETN"` drives IQN -- hence QN -- to 0 and `preset : "!RESETN"`
   // to 1. So the register bit resetting to 0 takes SETN, the one resetting to 1
   // RESETN, both active low; clear_preset_var1 L = QN 0 while both assert.
-  const auto path = write_lib("asap7_async.lib",
-                              lib(qn_cell("DFFHQNx1", 0.2916)
-                                  + async_cell("DFFASRHQNx1",
-                                               0.37908,
-                                               "IQN,IQNN",
-                                               "      clear : \"!SETN\";\n      clear_preset_var1 : L;\n      "
-                                               "clear_preset_var2 : L;\n      preset : \"!RESETN\";\n",
-                                               {"RESETN", "SETN"},
-                                               "QN",
-                                               "IQN",
-                                               "!D")));
-  auto       sel  = livehd::liberty::resolve_dff_cells(path);
+  const auto path = write_lib("asap7_async.lib", lib(qn_cell("DFFHQNx1", 0.2916)
+                                                     + async_cell("DFFASRHQNx1", 0.37908, "IQN,IQNN",
+                                                                  "      clear : \"!SETN\";\n      clear_preset_var1 : L;\n      "
+                                                                  "clear_preset_var2 : L;\n      preset : \"!RESETN\";\n",
+                                                                  {"RESETN", "SETN"}, "QN", "IQN", "!D")));
+  auto sel = livehd::liberty::resolve_dff_cells(path);
   ASSERT_TRUE(sel.base.has_value());
   EXPECT_EQ(sel.base->name, "DFFHQNx1");  // the async cell never becomes the plain pick
   EXPECT_FALSE(sel.base->is_async());
@@ -520,25 +492,19 @@ TEST(LibertyDff, Sky130AsyncPicksClearAndPresetCellsByArea) {
   // marked dont_use, a negedge clear cell and a gated clear (`!RESET_B & EN`).
   // dfrbn_1 exposes only Q_N (the complement var), so its CLEAR forces Q_N to
   // 1: it is the cheapest PRESET cell, inverted.
-  const std::string ff_clear  = "      clear : \"!RESET_B\";\n";
+  const std::string ff_clear = "      clear : \"!RESET_B\";\n";
   const std::string ff_preset = "      preset : \"!SET_B\";\n";
-  const std::string head      = "\"IQ\",\"IQ_N\"";
-  const auto        path
-      = write_lib("sky130_async.lib",
-                  lib(q_cell("dfxtp_1", 20.02) + async_cell("dfrtp_1", 25.02, head, ff_clear, {"RESET_B"}, "Q", "IQ")
-                      + async_cell("dfrtp_2", 26.0, head, ff_clear, {"RESET_B"}, "Q", "IQ")
-                      + async_cell("dfstp_1", 26.28, head, ff_preset, {"SET_B"}, "Q", "IQ")
-                      + async_cell("dfbbp_1",
-                                   32.5,
-                                   head,
-                                   ff_clear + ff_preset + "      clear_preset_var1 : \"H\";\n      clear_preset_var2 : \"L\";\n",
-                                   {"RESET_B", "SET_B"},
-                                   "Q",
-                                   "IQ")
-                      + async_cell("dfrtp_cheap", 10.0, head, ff_clear, {"RESET_B"}, "Q", "IQ", "D", /*dont_use=*/true)
-                      + async_cell("dfrtn_1", 9.0, head, ff_clear, {"RESET_B"}, "Q", "IQ", "D", false, "!CLK")
-                      + async_cell("dfgated_1", 8.0, head, "      clear : \"!RESET_B & EN\";\n", {"RESET_B", "EN"}, "Q", "IQ")
-                      + async_cell("dfrbn_1", 25.5, head, ff_clear, {"RESET_B"}, "Q_N", "IQ_N")));
+  const std::string head = "\"IQ\",\"IQ_N\"";
+  const auto path = write_lib(
+      "sky130_async.lib",
+      lib(q_cell("dfxtp_1", 20.02) + async_cell("dfrtp_1", 25.02, head, ff_clear, {"RESET_B"}, "Q", "IQ")
+          + async_cell("dfrtp_2", 26.0, head, ff_clear, {"RESET_B"}, "Q", "IQ") + async_cell("dfstp_1", 26.28, head, ff_preset, {"SET_B"}, "Q", "IQ")
+          + async_cell("dfbbp_1", 32.5, head, ff_clear + ff_preset + "      clear_preset_var1 : \"H\";\n      clear_preset_var2 : \"L\";\n",
+                       {"RESET_B", "SET_B"}, "Q", "IQ")
+          + async_cell("dfrtp_cheap", 10.0, head, ff_clear, {"RESET_B"}, "Q", "IQ", "D", /*dont_use=*/true)
+          + async_cell("dfrtn_1", 9.0, head, ff_clear, {"RESET_B"}, "Q", "IQ", "D", false, "!CLK")
+          + async_cell("dfgated_1", 8.0, head, "      clear : \"!RESET_B & EN\";\n", {"RESET_B", "EN"}, "Q", "IQ")
+          + async_cell("dfrbn_1", 25.5, head, ff_clear, {"RESET_B"}, "Q_N", "IQ_N")));
   auto sel = livehd::liberty::resolve_dff_cells(path);
   ASSERT_TRUE(sel.base.has_value());
   EXPECT_EQ(sel.base->name, "dfxtp_1");
@@ -568,16 +534,11 @@ TEST(LibertyDff, AsyncDualCellServesBothValues) {
   // Only the dual cell: it serves both values; `RN'` is an active-low clear,
   // `S` an active-high preset, and both_value comes from clear_preset_var1
   // (Q shows IQ: H = 1).
-  const auto path = write_lib("dual.lib",
-                              lib(q_cell("DFFx1", 6)
-                                  + async_cell("DFFRSx1",
-                                               9,
-                                               "IQ,IQN",
-                                               "      clear : \"RN'\";\n      preset : \"S\";\n      clear_preset_var1 : H;\n",
-                                               {"RN", "S"},
-                                               "Q",
-                                               "IQ")));
-  auto       sel  = livehd::liberty::resolve_dff_cells(path);
+  const auto path = write_lib(
+      "dual.lib",
+      lib(q_cell("DFFx1", 6)
+          + async_cell("DFFRSx1", 9, "IQ,IQN", "      clear : \"RN'\";\n      preset : \"S\";\n      clear_preset_var1 : H;\n", {"RN", "S"}, "Q", "IQ")));
+  auto sel = livehd::liberty::resolve_dff_cells(path);
   for (int v = 0; v < 2; ++v) {
     ASSERT_EQ(sel.areset_ladder[v].size(), 1U) << v;
     const auto& c = sel.areset_ladder[v].front();
@@ -594,8 +555,8 @@ TEST(LibertyDff, PlainOnlyLibraryHasNoAsyncPick) {
   // test.lib / test_qn.lib carry no clear/preset cell: an async-reset register
   // stays a native flop there (lhd_abc_seq_test's abc_async_reset contract),
   // and the cache descriptor is exactly the plain one.
-  const auto t   = write_lib("plain_only.lib", lib(q_cell("DFFx1", 6) + qn_cell("DFFNx1", 5)));
-  auto       sel = livehd::liberty::resolve_dff_cells(t);
+  const auto t = write_lib("plain_only.lib", lib(q_cell("DFFx1", 6) + qn_cell("DFFNx1", 5)));
+  auto sel = livehd::liberty::resolve_dff_cells(t);
   EXPECT_TRUE(sel.areset_ladder[0].empty());
   EXPECT_TRUE(sel.areset_ladder[1].empty());
   ASSERT_TRUE(sel.base.has_value());
@@ -608,9 +569,8 @@ namespace {
 
 // A clock-gate cell in either PDK's spelling: pins named by the Liberty's
 // clock_gate_*_pin attributes, the gated clock as a state_function.
-std::string icg_cell(const std::string& name, double area, const std::string& kind, const std::string& en,
-                     const std::string& test = "", const std::string& fn = "CLK & IQ", bool dont_use = false,
-                     const std::string& extra_pin = "") {
+std::string icg_cell(const std::string& name, double area, const std::string& kind, const std::string& en, const std::string& test = "",
+                     const std::string& fn = "CLK & IQ", bool dont_use = false, const std::string& extra_pin = "") {
   std::string s = "  cell (" + name + ") {\n    area : " + std::to_string(area) + ";\n";
   if (dont_use) {
     s += "    dont_use : true;\n";
@@ -635,15 +595,15 @@ std::string icg_cell(const std::string& name, double area, const std::string& ki
 TEST(LibertyDff, Asap7IcgLadderByArea) {
   // ASAP7: ICGx1..x5 plus equal-area `*DC` siblings; the ladder stops at the
   // first area tie. The test pin SE is recorded (the mapper ties it 0).
-  std::string  cells;
+  std::string cells;
   const double areas[] = {0.26244, 0.27702, 0.2916, 0.30618, 0.32076};
   for (int i = 0; i < 5; ++i) {
     cells += icg_cell("ICGx" + std::to_string(i + 1) + "_ASAP7_75t_R", areas[i], "latch_posedge_precontrol", "ENA", "SE");
   }
-  cells           += icg_cell("ICGx4DC_ASAP7_75t_R", 0.69984, "latch_posedge_precontrol", "ENA", "SE");
-  cells           += icg_cell("ICGx8DC_ASAP7_75t_R", 0.69984, "latch_posedge_precontrol", "ENA", "SE");
-  const auto path  = write_lib("asap7_icg.lib", lib(qn_cell("DFFHQNx1", 0.2916) + cells));
-  auto       sel   = livehd::liberty::resolve_dff_cells(path);
+  cells += icg_cell("ICGx4DC_ASAP7_75t_R", 0.69984, "latch_posedge_precontrol", "ENA", "SE");
+  cells += icg_cell("ICGx8DC_ASAP7_75t_R", 0.69984, "latch_posedge_precontrol", "ENA", "SE");
+  const auto path = write_lib("asap7_icg.lib", lib(qn_cell("DFFHQNx1", 0.2916) + cells));
+  auto sel = livehd::liberty::resolve_dff_cells(path);
   ASSERT_EQ(sel.icg_ladder.size(), 5U);
   const auto& c = sel.icg_ladder.front();
   EXPECT_EQ(c.name, "ICGx1_ASAP7_75t_R");
@@ -661,15 +621,13 @@ TEST(LibertyDff, Sky130IcgPickSkipsDontUseNegedgeAndOddShapes) {
   // dont_use cell, a latch_negedge cell, an OR-gated output, an `_obs` cell and
   // a cell with an unknown extra input never qualify.
   const auto path = write_lib(
-      "sky130_icg.lib",
-      lib(q_cell("dfxtp_1", 20.02) + icg_cell("sky130_fd_sc_hd__dlclkp_1", 17.5168, "\"latch_posedge\"", "GATE", "", "(CLK*M0)")
-          + icg_cell("sky130_fd_sc_hd__dlclkp_2", 18.768, "\"latch_posedge\"", "GATE", "", "(CLK*M0)")
-          + icg_cell("sky130_fd_sc_hd__sdlclkp_1", 18.768, "\"latch_posedge_precontrol\"", "GATE", "SCE", "(CLK*M0)")
-          + icg_cell("cheap_dont_use", 5, "latch_posedge", "GATE", "", "CLK & IQ", /*dont_use=*/true)
-          + icg_cell("negedge", 4, "latch_negedge", "GATE", "", "CLK | IQ")
-          + icg_cell("or_gated", 3, "latch_posedge", "GATE", "", "CLK + IQ")
-          + icg_cell("observed", 3, "latch_posedge_precontrol_obs", "GATE", "SCE")
-          + icg_cell("extra_input", 2, "latch_posedge", "GATE", "", "CLK & IQ", false, "RN")));
+      "sky130_icg.lib", lib(q_cell("dfxtp_1", 20.02) + icg_cell("sky130_fd_sc_hd__dlclkp_1", 17.5168, "\"latch_posedge\"", "GATE", "", "(CLK*M0)")
+                            + icg_cell("sky130_fd_sc_hd__dlclkp_2", 18.768, "\"latch_posedge\"", "GATE", "", "(CLK*M0)")
+                            + icg_cell("sky130_fd_sc_hd__sdlclkp_1", 18.768, "\"latch_posedge_precontrol\"", "GATE", "SCE", "(CLK*M0)")
+                            + icg_cell("cheap_dont_use", 5, "latch_posedge", "GATE", "", "CLK & IQ", /*dont_use=*/true)
+                            + icg_cell("negedge", 4, "latch_negedge", "GATE", "", "CLK | IQ") + icg_cell("or_gated", 3, "latch_posedge", "GATE", "", "CLK + IQ")
+                            + icg_cell("observed", 3, "latch_posedge_precontrol_obs", "GATE", "SCE")
+                            + icg_cell("extra_input", 2, "latch_posedge", "GATE", "", "CLK & IQ", false, "RN")));
   auto sel = livehd::liberty::resolve_dff_cells(path);
   ASSERT_EQ(sel.icg_ladder.size(), 2U);
   EXPECT_EQ(sel.icg_ladder[0].name, "sky130_fd_sc_hd__dlclkp_1");
@@ -683,7 +641,7 @@ TEST(LibertyDff, Sky130IcgPickSkipsDontUseNegedgeAndOddShapes) {
 
 TEST(LibertyDff, NoIcgCellLeavesTheLadderEmpty) {
   const auto path = write_lib("no_icg.lib", lib(q_cell("DFFx1", 6)));
-  auto       sel  = livehd::liberty::resolve_dff_cells(path);
+  auto sel = livehd::liberty::resolve_dff_cells(path);
   EXPECT_TRUE(sel.icg_ladder.empty());
   ASSERT_TRUE(sel.base.has_value());
   EXPECT_EQ(livehd::liberty::dff_selection_descriptor(sel), livehd::liberty::dff_descriptor(*sel.base));
@@ -695,10 +653,10 @@ namespace {
 // with data_in / enable (and optional clear / preset), outputs by function
 // (`outs` is a comma list of PIN:FUNCTION).
 std::string latch_cell(const std::string& name, double area, const std::string& en, const std::string& extra_group = "",
-                       const std::vector<std::string>& extra_in = {}, const std::string& outs = "Q:IQ",
-                       const std::string& head = "", const std::string& state = "IQ, IQN", const std::string& data_in = "D") {
+                       const std::vector<std::string>& extra_in = {}, const std::string& outs = "Q:IQ", const std::string& head = "",
+                       const std::string& state = "IQ, IQN", const std::string& data_in = "D") {
   const std::string enpin = en.front() == '!' ? en.substr(1) : en;
-  std::string       s     = "  cell (" + name + ") {\n    area : " + std::to_string(area) + ";\n" + head;
+  std::string s = "  cell (" + name + ") {\n    area : " + std::to_string(area) + ";\n" + head;
   s += "    latch (" + state + ") { data_in : \"" + data_in + "\"; enable : \"" + en + "\";" + extra_group + " }\n";
   s += "    pin (" + enpin + ") { direction : input; clock : true; }\n    pin (D) { direction : input; }\n";
   for (const auto& p : extra_in) {
@@ -710,10 +668,10 @@ std::string latch_cell(const std::string& name, double area, const std::string& 
     if (e == std::string::npos) {
       e = outs.size();
     }
-    const std::string o     = outs.substr(b, e - b);
-    const auto        colon = o.find(':');
+    const std::string o = outs.substr(b, e - b);
+    const auto colon = o.find(':');
     s += "    pin (" + o.substr(0, colon) + ") { direction : output; function : \"" + o.substr(colon + 1) + "\"; }\n";
-    b  = e + 1;
+    b = e + 1;
   }
   return s + "  }\n";
 }
@@ -723,7 +681,7 @@ std::string latch_cell(const std::string& name, double area, const std::string& 
 TEST(LibertyDff, Asap7LatchLaddersPerEnablePolarity) {
   // ASAP7: DHLx1..x3 (enable CLK) and DLLx1..x3 (enable !CLK), pins D/CLK/Q,
   // no reset latch. They are never flops, and the flop pick is unchanged.
-  std::string  cells;
+  std::string cells;
   const double hl[] = {0.2187, 0.23328, 0.24786};
   const double ll[] = {0.2187, 0.23328, 0.26244};
   for (int i = 0; i < 3; ++i) {
@@ -731,7 +689,7 @@ TEST(LibertyDff, Asap7LatchLaddersPerEnablePolarity) {
     cells += latch_cell("DLLx" + std::to_string(i + 1) + "_ASAP7_75t_R", ll[i], "!CLK");
   }
   const auto path = write_lib("asap7_latch.lib", lib(qn_cell("DFFHQNx1", 0.2916) + cells));
-  auto       sel  = livehd::liberty::resolve_dff_cells(path);
+  auto sel = livehd::liberty::resolve_dff_cells(path);
   ASSERT_TRUE(sel.base.has_value());
   EXPECT_EQ(sel.base->name, "DFFHQNx1");
   EXPECT_TRUE(sel.has_latch_cells());
@@ -771,16 +729,14 @@ TEST(LibertyDff, Sky130LatchPicksSkipDontUseIsolationScanAndClockGates) {
         "data_in : \"GATE\"; enable : \"!CLK\"; }\n    pin (CLK) { direction : input; clock_gate_clock_pin : true; }\n    pin "
         "(GATE) { direction : input; clock_gate_enable_pin : true; }\n    pin (GCLK) { direction : output; clock_gate_out_pin : "
         "true; function : \"IQ & CLK\"; }\n  }\n";
-  const auto path = write_lib(
-      "sky130_latch.lib",
-      lib(q_cell("dfxtp_1", 20.02) + latch_cell("sky130_fd_sc_hd__dlxbp_1", 18.77, "GATE", "", {}, "Q:IQ,Q_N:IQN")
-          + latch_cell("sky130_fd_sc_hd__dlxtp_1", 15.01, "GATE") + latch_cell("sky130_fd_sc_hd__dlxtn_1", 15.01, "!GATE_N")
-          + latch_cell("sky130_fd_sc_hd__dlrtp_1", 16.27, "GATE", " clear : \"!RESET_B\";", {"RESET_B"})
-          + latch_cell("sky130_fd_sc_hd__dlrtn_1", 16.27, "!GATE_N", " clear : \"!RESET_B\";", {"RESET_B"})
-          + latch_cell("cheap_dont_use", 1, "GATE", "", {}, "Q:IQ", "    dont_use : true;\n")
-          + latch_cell("iso_latch", 1, "GATE", "", {}, "Q:IQ", "    is_isolation_cell : true;\n")
-          + latch_cell("scan_latch", 1, "GATE", "", {"SCE"}) + latch_cell("gated_out", 1, "GATE", "", {}, "Q:IQ & GATE")
-          + icg_latch));
+  const auto path = write_lib("sky130_latch.lib",
+                              lib(q_cell("dfxtp_1", 20.02) + latch_cell("sky130_fd_sc_hd__dlxbp_1", 18.77, "GATE", "", {}, "Q:IQ,Q_N:IQN")
+                                  + latch_cell("sky130_fd_sc_hd__dlxtp_1", 15.01, "GATE") + latch_cell("sky130_fd_sc_hd__dlxtn_1", 15.01, "!GATE_N")
+                                  + latch_cell("sky130_fd_sc_hd__dlrtp_1", 16.27, "GATE", " clear : \"!RESET_B\";", {"RESET_B"})
+                                  + latch_cell("sky130_fd_sc_hd__dlrtn_1", 16.27, "!GATE_N", " clear : \"!RESET_B\";", {"RESET_B"})
+                                  + latch_cell("cheap_dont_use", 1, "GATE", "", {}, "Q:IQ", "    dont_use : true;\n")
+                                  + latch_cell("iso_latch", 1, "GATE", "", {}, "Q:IQ", "    is_isolation_cell : true;\n")
+                                  + latch_cell("scan_latch", 1, "GATE", "", {"SCE"}) + latch_cell("gated_out", 1, "GATE", "", {}, "Q:IQ & GATE") + icg_latch));
   auto sel = livehd::liberty::resolve_dff_cells(path);
   // The two-output dlxbp_1 has the same pins/polarity: the dearer ladder rung.
   ASSERT_EQ(sel.latch_ladder[0][0].size(), 2U);
@@ -810,10 +766,9 @@ TEST(LibertyDff, LatchQnOnlyCellIsInvertedWithResetsInPinTerms) {
   // `latch(IQN, IQNN) { data_in : "!D" }` with only QN = IQN: the pin shows !D
   // while transparent (q_inverted). A clear drives the stored var -- the pin
   // -- to 0 (reset0); a preset on the same shape would be reset1.
-  const auto path = write_lib("qn_latch.lib",
-                              lib(latch_cell("LQN", 3, "!CLK", " clear : \"!RN\";", {"RN"}, "QN:IQN", "", "IQN, IQNN", "!D")
-                                  + latch_cell("LQNP", 3, "CLK", " preset : \"S\";", {"S"}, "QN:IQN", "", "IQN, IQNN", "!D")));
-  auto       sel  = livehd::liberty::resolve_dff_cells(path);
+  const auto path = write_lib("qn_latch.lib", lib(latch_cell("LQN", 3, "!CLK", " clear : \"!RN\";", {"RN"}, "QN:IQN", "", "IQN, IQNN", "!D")
+                                                  + latch_cell("LQNP", 3, "CLK", " preset : \"S\";", {"S"}, "QN:IQN", "", "IQN, IQNN", "!D")));
+  auto sel = livehd::liberty::resolve_dff_cells(path);
   ASSERT_EQ(sel.latch_ladder[1][1].size(), 1U);
   const auto& c = sel.latch_ladder[1][1][0];
   EXPECT_EQ(c.name, "LQN");
@@ -831,9 +786,8 @@ TEST(LibertyDff, LatchQnOnlyCellIsInvertedWithResetsInPinTerms) {
 TEST(LibertyDff, MemoryAreaUsesEitherClockEdgeWithoutChangingRegisterSelection) {
   auto disabled = q_cell("DONT_USE", 0.01);
   disabled.insert(disabled.find('{') + 1, "dont_use:true;");
-  const auto path = write_lib("memory_area.lib",
-                              lib(q_cell("POS", 2) + q_cell("NEG", 1, "D", "!CLK") + disabled
-                                  + "cell(LATCH) { area:0.001; latch(IQ,IQN) { data_in:D; enable:G; } }"));
+  const auto path = write_lib("memory_area.lib", lib(q_cell("POS", 2) + q_cell("NEG", 1, "D", "!CLK") + disabled
+                                                     + "cell(LATCH) { area:0.001; latch(IQ,IQN) { data_in:D; enable:G; } }"));
   const auto area = livehd::liberty::smallest_flop_area(path);
   ASSERT_TRUE(area);
   EXPECT_DOUBLE_EQ(*area, 1);
@@ -842,21 +796,19 @@ TEST(LibertyDff, MemoryAreaUsesEitherClockEdgeWithoutChangingRegisterSelection) 
   EXPECT_EQ(registers.front().name, "POS");
 }
 TEST(LibertyDff, DualOutputTieInventoryPreservesBothConstants) {
-  const auto path = write_lib(
-      "tie_cells.lib",
-      lib("cell(TIE) { area:1; pin(HI) {direction:output; function:\"1\";} pin(LO) {direction:output; function:\"0\";} }"
-          "cell(NOT_A_TIE) {area:1; pin(A) {direction:input;} pin(Y) {direction:output; function:\"1\";} }"));
+  const auto path
+      = write_lib("tie_cells.lib", lib("cell(TIE) { area:1; pin(HI) {direction:output; function:\"1\";} pin(LO) {direction:output; function:\"0\";} }"
+                                       "cell(NOT_A_TIE) {area:1; pin(A) {direction:input;} pin(Y) {direction:output; function:\"1\";} }"));
   const auto cells = livehd::liberty::scan_constant_cells(path);
   ASSERT_EQ(cells.size(), 1);
   EXPECT_EQ(cells.front().name, "TIE");
-  EXPECT_EQ(cells.front().outputs,
-            (std::vector<std::pair<std::string, bool>>{
-                {"HI",  true},
-                {"LO", false}
+  EXPECT_EQ(cells.front().outputs, (std::vector<std::pair<std::string, bool>>{
+                                       {"HI",  true},
+                                       {"LO", false}
   }));
 }
 TEST(LibertyDff, ConstantInventoryExcludesDisabledStateAndThreeStateCells) {
-  const auto path  = write_lib("constant_inventory.lib", lib(R"(
+  const auto path = write_lib("constant_inventory.lib", lib(R"(
     cell(arbitrary_high) { pg_pin(VP) {pg_type:primary_power;}
       pin(unusual) {direction:output; function:"1";} }
     cell(arbitrary_low) { pin(different) {direction:output; function:"0";} }
@@ -872,20 +824,18 @@ TEST(LibertyDff, ConstantInventoryExcludesDisabledStateAndThreeStateCells) {
   EXPECT_EQ(platform.constants.back().name, "disabled");
   ASSERT_EQ(cells.size(), 2);
   EXPECT_EQ(cells[0].name, "arbitrary_high");
-  EXPECT_EQ(cells[0].outputs,
-            (std::vector<std::pair<std::string, bool>>{
-                {"unusual", true}
+  EXPECT_EQ(cells[0].outputs, (std::vector<std::pair<std::string, bool>>{
+                                  {"unusual", true}
   }));
   EXPECT_EQ(cells[1].name, "arbitrary_low");
-  EXPECT_EQ(cells[1].outputs,
-            (std::vector<std::pair<std::string, bool>>{
-                {"different", false}
+  EXPECT_EQ(cells[1].outputs, (std::vector<std::pair<std::string, bool>>{
+                                  {"different", false}
   }));
 }
 
 TEST(LibertyFunction, ExactTruthAndUnsupportedSyntax) {
   livehd::liberty::Comb_cell c;
-  c.inputs   = {"A", "B", "C"};
+  c.inputs = {"A", "B", "C"};
   c.function = "A ^ B * C";
   EXPECT_EQ(livehd::liberty::cell_truth(c), uint64_t{0x6060606060606060});
   c.function = "A B' + !C";
@@ -896,20 +846,20 @@ TEST(LibertyFunction, ExactTruthAndUnsupportedSyntax) {
   EXPECT_FALSE(livehd::liberty::cell_truth(c));
   c.function = "A ? B : C";
   EXPECT_FALSE(livehd::liberty::cell_truth(c));
-  c.inputs   = {"A", "B", "C", "D", "E", "F", "G"};
+  c.inputs = {"A", "B", "C", "D", "E", "F", "G"};
   c.function = "A";
   EXPECT_FALSE(livehd::liberty::cell_truth(c));
 }
 
 TEST(LibertyClockGateForm, WideDeMorganAndMixedPolarity) {
   livehd::liberty::Comb_cell cell;
-  cell.inputs={"A","B","C","D","E","F","G","H"};
-  cell.function="!(A + !B + C + D + E + F + G + H)";
-  const auto form=livehd::liberty::clock_gate_form(cell);
+  cell.inputs = {"A", "B", "C", "D", "E", "F", "G", "H"};
+  cell.function = "!(A + !B + C + D + E + F + G + H)";
+  const auto form = livehd::liberty::clock_gate_form(cell);
   ASSERT_TRUE(form);
   EXPECT_TRUE(form->active_output);
-  EXPECT_EQ(form->levels,(std::vector<bool>{false,true,false,false,false,false,false,false}));
-  cell.function="(A ^ B) & C & D & E & F & G & H";
+  EXPECT_EQ(form->levels, (std::vector<bool>{false, true, false, false, false, false, false, false}));
+  cell.function = "(A ^ B) & C & D & E & F & G & H";
   EXPECT_FALSE(livehd::liberty::clock_gate_form(cell));
 }
 
@@ -957,7 +907,7 @@ TEST(LibertyFunction, RepairElectricalUnitsAndNldmEstimate) {
 }
 
 TEST(LibertyFunction, ExistingSequentialOutputDriveUsesItsOwnTablesAndUnits) {
-  const std::string text   = R"(
+  const std::string text = R"(
     library (ns) { time_unit : "1ns"; capacitive_load_unit (1, "pf"); default_max_transition : 0.5;
       cell (FF) { area : 1; dont_use : true;
         ff(IQ, IQN) { next_state : "D"; clocked_on : "CLK"; }
@@ -977,7 +927,7 @@ TEST(LibertyFunction, ExistingSequentialOutputDriveUsesItsOwnTablesAndUnits) {
         timing() { cell_rise(t) { index_2("1,3"); values("2,6"); } } } }
     }
   )";
-  const auto        drives = livehd::liberty::scan_output_drives_text(text);
+  const auto drives = livehd::liberty::scan_output_drives_text(text);
   ASSERT_EQ(drives.size(), 3);
   EXPECT_EQ(drives[0].name, "FF");
   EXPECT_TRUE(drives[0].sequential);
@@ -1022,7 +972,7 @@ TEST(LibertyFunction, RepairNldmLoadAxisFollowsTemplate) {
 }
 
 TEST(LibertyMemory, OpaqueTypedInterfaceAndScopedBusTypes) {
-  const auto file  = write_lib("memory_interface.lib", R"(
+  const auto file = write_lib("memory_interface.lib", R"(
  library(one) {
    type(DATA) { bit_width: 5; bit_from: 0; bit_to: 4; }
    cell(ram5) {
@@ -1071,8 +1021,8 @@ TEST(LibertyMemory, OpaqueTypedInterfaceAndScopedBusTypes) {
   EXPECT_FALSE(lib.find_io("ram7")->is_loop_break("Q"));
   // A reused lg: dir keeps the body-less declaration of an older .lib: the
   // current Liberty replaces it (same gid) instead of failing every rerun.
-  const auto gid               = lib.find_io("ram5")->get_gid();
-  auto       changed           = cells;
+  const auto gid = lib.find_io("ram5")->get_gid();
+  auto changed = cells;
   changed[0].pins[0].direction = "output";
   EXPECT_NO_THROW(livehd::liberty::declare_memory_cells(lib, changed));
   ASSERT_TRUE(lib.find_io("ram5"));
@@ -1091,7 +1041,7 @@ TEST(LibertyMemory, OpaqueTypedInterfaceAndScopedBusTypes) {
 }
 
 TEST(LibertyMemory, AddressDataAndClockRolesComeFromMetadata) {
-  const auto file  = write_lib("memory_roles.lib", R"(
+  const auto file = write_lib("memory_roles.lib", R"(
  library(one) {
    cell(arbitrary_ram_name) {
      memory() { type: ram; address_width: 1; word_width: 1; }
@@ -1117,7 +1067,7 @@ TEST(LibertyMemory, UnsupportedMemoryCellsAreSkippedNotFatal) {
   // A ROM, an inout-pin RAM, an untyped bus and a malformed standard-cell type
   // group must not fail a design that never instantiates them; a bus typed at
   // cell scope (legal Liberty) resolves, and an internal pin is not a port.
-  const auto                                file = write_lib("memory_tolerant.lib", R"(
+  const auto file = write_lib("memory_tolerant.lib", R"(
  library(mixed) {
    type(BAD) { bit_width: 4; }
    type(DATA) { bit_width: 8; bit_from: 7; bit_to: 0; }
@@ -1158,13 +1108,11 @@ TEST(LibertyMemory, UnsupportedMemoryCellsAreSkippedNotFatal) {
 TEST(LibertyMemory, InvalidAndConflictingInterfacesAreRefused) {
   const std::string cell = R"(cell(ram) { memory() { type: ram; address_width: 3; word_width: 1; }
     pin(D) { direction: input; } pin(Q) { direction: output; } })";
-  const auto        same = write_lib("memory_corners.lib", "library(a){" + cell + "} library(b){" + cell + "}");
+  const auto same = write_lib("memory_corners.lib", "library(a){" + cell + "} library(b){" + cell + "}");
   EXPECT_EQ(livehd::liberty::scan_memory_cells(same).size(), 1U);
   auto bad = cell;
   bad.replace(bad.find("word_width: 1"), std::string("word_width: 1").size(), "word_width: 2");
-  EXPECT_THROW(
-      livehd::liberty::scan_memory_cells(write_lib("memory_conflict.lib", "library(a){" + cell + "} library(b){" + bad + "}")),
-      std::runtime_error);
+  EXPECT_THROW(livehd::liberty::scan_memory_cells(write_lib("memory_conflict.lib", "library(a){" + cell + "} library(b){" + bad + "}")), std::runtime_error);
   const auto invalid = write_lib("memory_bus_bad.lib", R"(library(a){
     type(DATA) { bit_width: 7; bit_from: 0; bit_to: 3; }
     cell(ram) { memory() { type: ram; address_width: 2; word_width: 7; }
@@ -1189,7 +1137,7 @@ TEST(LibertyFunction, ClockedMemoryBusDriveKeepsConstantDelayAndElectricalLimits
       }
     }
   )";
-  const auto                          drives   = livehd::liberty::scan_output_drives_text(contents);
+  const auto drives = livehd::liberty::scan_output_drives_text(contents);
   const livehd::liberty::Cell_library snapshot(write_lib("memory-drive-snapshot.lib", contents));
   ASSERT_EQ(snapshot.memories.size(), 1);
   EXPECT_EQ(snapshot.file_reads, 1);
@@ -1208,9 +1156,9 @@ TEST(LibertyFunction, ClockedMemoryBusDriveKeepsConstantDelayAndElectricalLimits
       EXPECT_FALSE(drive.max_fanout);
     }
   }
-  auto              async_contents = contents;
-  const std::string edge           = "related_pin : \"CLK\"; timing_type : rising_edge;";
-  const auto        at             = async_contents.find(edge);
+  auto async_contents = contents;
+  const std::string edge = "related_pin : \"CLK\"; timing_type : rising_edge;";
+  const auto at = async_contents.find(edge);
   ASSERT_NE(at, std::string::npos);
   async_contents.replace(at, edge.size(), "related_pin : \"A\"; timing_type : combinational;");
   const auto async_drives = livehd::liberty::scan_output_drives_text(async_contents);
@@ -1257,7 +1205,7 @@ TEST(LibertyDff, NestedBodiesDoNotHideFollowingScalarAttributes) {
 }
 
 TEST(LibertyDff, CellLibraryOwnsOneSnapshotAcrossFileReplacement) {
-  const auto                          path = write_lib("snapshot.lib", lib(q_cell("OLD", 2)));
+  const auto path = write_lib("snapshot.lib", lib(q_cell("OLD", 2)));
   const livehd::liberty::Cell_library first(path);
   ASSERT_EQ(first.dffs.size(), 1);
   EXPECT_EQ(first.dffs.front().name, "OLD");
@@ -1295,7 +1243,7 @@ TEST(LibertyFunction, TechProxyPicksSmallestNotFlopAndVoltage) {
     }
   )");
   std::string why;
-  const auto  proxy = livehd::liberty::tech_proxy(path, &why);
+  const auto proxy = livehd::liberty::tech_proxy(path, &why);
   ASSERT_TRUE(proxy) << why;
   EXPECT_EQ(proxy->not_cell, "INVx1");
   EXPECT_DOUBLE_EQ(proxy->not_area, 1);
@@ -1376,8 +1324,8 @@ const char* const bundle_cells = R"(
 }  // namespace
 
 TEST(LibertyBundle, MembersAreTheScalarPortsOfAnInstantiatedCell) {
-  const auto                                  file = write_lib("bundle_interface.lib", bundle_cells);
-  std::vector<livehd::liberty::Memory_skip>   skipped;
+  const auto file = write_lib("bundle_interface.lib", bundle_cells);
+  std::vector<livehd::liberty::Memory_skip> skipped;
   const auto cells = livehd::liberty::scan_logic_cells(file, {"DFF2", "SEVERAL", "EMPTY_BUNDLE", "ABSENT"}, &skipped);
   ASSERT_EQ(cells.size(), 2U);
   const auto& dff = cells[0];
@@ -1419,7 +1367,7 @@ TEST(LibertyBundle, MembersAreTheScalarPortsOfAnInstantiatedCell) {
 
 TEST(LibertyBundle, MemberOutputsDriveWithTheirOwnLimitsAndTables) {
   const auto drives = livehd::liberty::scan_output_drives_text(bundle_cells);
-  const auto drive  = [&](const std::string& cell, const std::string& output) -> const livehd::liberty::Output_drive* {
+  const auto drive = [&](const std::string& cell, const std::string& output) -> const livehd::liberty::Output_drive* {
     const livehd::liberty::Output_drive* found = nullptr;
     for (const auto& d : drives) {
       if (d.name == cell && d.output == output) {
@@ -1462,10 +1410,9 @@ TEST(LibertyBundle, InventoriesReadBundleMembersAndIgnoreTestCellPins) {
   const auto ties = livehd::liberty::scan_constant_cells(file);
   ASSERT_EQ(ties.size(), 1U);
   EXPECT_EQ(ties[0].name, "TIE2B");
-  EXPECT_EQ(ties[0].outputs,
-            (std::vector<std::pair<std::string, bool>>{
-                {"H0", true},
-                {"H1", true}
+  EXPECT_EQ(ties[0].outputs, (std::vector<std::pair<std::string, bool>>{
+                                 {"H0", true},
+                                 {"H1", true}
   }));
   // The two-bit bank is a state cell, never the single-bit register pick; the plain flop's test_cell adds no output.
   EXPECT_TRUE(livehd::liberty::sequential_cell_names(file).contains("DFF2"));

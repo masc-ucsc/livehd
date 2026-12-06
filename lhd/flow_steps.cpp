@@ -24,37 +24,37 @@ namespace {
 // The flow of `lhd synth --set synth.place=true --set synth.route=true`, in order. The names are the existing phase and
 // log names; the ordinal sorts them. A step that does not run (off by option) is recorded as skipped.
 constexpr Step_def kSteps[] = {
-    {                     "compile",  10,                         "lg.save", false, "inou.slang/upass/tolg/aegraph/bitwidth/legalize/formal: <workdir>/synth/lg", true},
-    {                  "pass.color",  20,                      "pass.color", false,                                                 "synthesis regions (colors)", true},
-    {                    "pass.abc",  30,                        "pass.abc", false,                          "technology mapping: <workdir>/synth/net, qor.json", true},
-    {       "pass.place.io_resynth", 110,           "pass.place.io_resynth",  true,                                      "boundary resynthesis before placement"},
-    {   "pass.place.buffer_cleanup", 120,       "pass.place.buffer_cleanup", false,                                                      "mapped buffer cleanup"},
-    {"pass.place.post_synth_timing", 130,    "pass.place.post_synth_timing", false,                                                  "timing seed (net weights)"},
-    {                  "pass.place", 140,                      "pass.place",  true,                                 "floorplan, macro and cell global placement"},
-    {  "pass.place.virtual_buffers", 150,      "pass.place.virtual_buffers",  true,                                              "virtual buffer tree expansion"},
-    {         "pass.place.optimize", 160,                                "",  true,        "initial clock, timing-driven placement, sizing, repair, resynthesis"},
-    {       "pass.pcrs.clock.final", 170,                 "pass.pcrs.clock",  true,                               "final PCRS clock tree: place/pcrs_clock.json"},
-    {   "pass.place.final_legalize", 180,       "pass.place.final_legalize",  true,                        "legroute gate, verdict, legalization: place/out.def"},
-    {            "pass.route.clock", 185,                "pass.route.clock", false,                                   "clock-net routing stage (off by default)"},
-    {    "pass.place.domino_sizing", 186,        "pass.place.domino_sizing", false,                                                   "domino sizing (optional)"},
-    { "pass.place.io_resynth.final", 190, "log:pass.place.io_resynth.final", false,                                       "boundary resynthesis after placement"},
-    {         "pass.place.preroute", 195,             "pass.place.preroute", false,                                                     "pre-routing (optional)"},
-    {                  "pass.route", 200,                      "pass.route",  true,              "global-router stop, verdict, detailed route: route/routed.def"},
-    {           "pass.route.timing", 210,               "pass.route.timing",  true,                                        "post-route RC extraction and timing"},
-    {        "pass.route.post_size", 220,            "pass.route.post_size",  true,                                         "post-route sizing (off by default)"},
-    {      "pass.route.hold_repair", 230,          "pass.route.hold_repair",  true,                                                     "post-route hold repair"},
-    {                 "pass.timing", 240,                     "pass.timing",  true,                                               "final STA: synth/timing.json"},
-    {     "pass.place.stage_timing", 250,         "pass.place.stage_timing", false,                                             "stage timing report (optional)"},
-    {             "pass.place.save", 260,                 "pass.place.save",  true,                                             "reports and the physical cache"},
+    {"compile", 10, "lg.save", false, "inou.slang/upass/tolg/aegraph/bitwidth/legalize/formal: <workdir>/synth/lg", true},
+    {"pass.color", 20, "pass.color", false, "synthesis regions (colors)", true},
+    {"pass.abc", 30, "pass.abc", false, "technology mapping: <workdir>/synth/net, qor.json", true},
+    {"pass.place.io_resynth", 110, "pass.place.io_resynth", true, "boundary resynthesis before placement"},
+    {"pass.place.buffer_cleanup", 120, "pass.place.buffer_cleanup", false, "mapped buffer cleanup"},
+    {"pass.place.post_synth_timing", 130, "pass.place.post_synth_timing", false, "timing seed (net weights)"},
+    {"pass.place", 140, "pass.place", true, "floorplan, macro and cell global placement"},
+    {"pass.place.virtual_buffers", 150, "pass.place.virtual_buffers", true, "virtual buffer tree expansion"},
+    {"pass.place.optimize", 160, "", true, "initial clock, timing-driven placement, sizing, repair, resynthesis"},
+    {"pass.pcrs.clock.final", 170, "pass.pcrs.clock", true, "final PCRS clock tree: place/pcrs_clock.json"},
+    {"pass.place.final_legalize", 180, "pass.place.final_legalize", true, "legroute gate, verdict, legalization: place/out.def"},
+    {"pass.route.clock", 185, "pass.route.clock", false, "clock-net routing stage (off by default)"},
+    {"pass.place.domino_sizing", 186, "pass.place.domino_sizing", false, "domino sizing (optional)"},
+    {"pass.place.io_resynth.final", 190, "log:pass.place.io_resynth.final", false, "boundary resynthesis after placement"},
+    {"pass.place.preroute", 195, "pass.place.preroute", false, "pre-routing (optional)"},
+    {"pass.route", 200, "pass.route", true, "global-router stop, verdict, detailed route: route/routed.def"},
+    {"pass.route.timing", 210, "pass.route.timing", true, "post-route RC extraction and timing"},
+    {"pass.route.post_size", 220, "pass.route.post_size", true, "post-route sizing (off by default)"},
+    {"pass.route.hold_repair", 230, "pass.route.hold_repair", true, "post-route hold repair"},
+    {"pass.timing", 240, "pass.timing", true, "final STA: synth/timing.json"},
+    {"pass.place.stage_timing", 250, "pass.place.stage_timing", false, "stage timing report (optional)"},
+    {"pass.place.save", 260, "pass.place.save", true, "reports and the physical cache"},
 };
 
 // Prefix rules, the first match wins (so a longer prefix goes first). A key that matches no rule is semantic and read
 // by the first step: the safe fallback (a restart then refuses to change it).
 struct Prefix_rule {
   std::string_view prefix;
-  bool             exact;
+  bool exact;
   std::string_view first_reader;
-  Option_class     cls;
+  Option_class cls;
 };
 constexpr Prefix_rule kRules[] = {
     // never change a result: reuse tiers are a speedup, never an oracle; the watchdog never decides
@@ -99,7 +99,7 @@ const Step_def& step_or_throw(std::string_view name) {
 
 rapidjson::Document read_json(const fs::path& path) {
   rapidjson::Document doc;
-  const auto          text = livehd::file_utils::read_file(path.string());
+  const auto text = livehd::file_utils::read_file(path.string());
   if (!text) {
     doc.SetNull();
     return doc;
@@ -124,7 +124,7 @@ std::string dir_name(const Step_def& s) { return std::format("{:03d}-{}", s.ordi
 std::string options_json(const Option_list& list) {
   std::string out = "[";
   for (size_t i = 0; i < list.size(); ++i) {
-    rapidjson::StringBuffer                    sb;
+    rapidjson::StringBuffer sb;
     rapidjson::Writer<rapidjson::StringBuffer> w(sb);
     w.StartArray();
     w.String(list[i].first.c_str());
@@ -158,9 +158,9 @@ Workdir_steps* g_current = nullptr;
 std::span<const Step_def> table() { return kSteps; }
 
 const Step_def* find(std::string_view key) {
-  unsigned ordinal        = 0;
+  unsigned ordinal = 0;
   const auto [end, error] = std::from_chars(key.data(), key.data() + key.size(), ordinal);
-  const bool numeric      = error == std::errc{} && end == key.data() + key.size();
+  const bool numeric = error == std::errc{} && end == key.data() + key.size();
   for (const auto& s : kSteps) {
     if (s.name == key || (numeric && s.ordinal == ordinal)) {
       return &s;
@@ -225,7 +225,7 @@ Option_list options_before(const Option_list& effective, uint16_t ordinal, bool 
       continue;
     }
     const auto* s = find(r.first_reader);
-    const auto  o = s ? s->ordinal : 0;
+    const auto o = s ? s->ordinal : 0;
     if (o < ordinal || (inclusive && o == ordinal)) {
       out.push_back(kv);
     }
@@ -254,13 +254,13 @@ uint64_t hash_file(const fs::path& path, uint64_t* bytes) {
     return 0;
   }
   std::vector<char> buf(size_t{8} << 20);
-  uint64_t          h = 1021, n = 0;
+  uint64_t h = 1021, n = 0;
   for (;;) {
     const auto got = ::read(fd, buf.data(), buf.size());
     if (got <= 0) {
       break;
     }
-    h  = lh::woothash64(buf.data(), static_cast<uint64_t>(got), h);
+    h = lh::woothash64(buf.data(), static_cast<uint64_t>(got), h);
     n += static_cast<uint64_t>(got);
   }
   ::close(fd);
@@ -304,22 +304,16 @@ uint64_t binary_hash() {
 }
 
 Workdir_steps* current() { return g_current; }
-void           set_current(Workdir_steps* s) { g_current = s; }
+void set_current(Workdir_steps* s) { g_current = s; }
 
 Workdir_steps::Workdir_steps(fs::path workdir, Mode mode, Run_plan plan, Option_list effective, std::string salts)
-    : workdir_(std::move(workdir))
-    , mode_(mode)
-    , plan_(std::move(plan))
-    , effective_(std::move(effective))
-    , salts_(std::move(salts)) {
+    : workdir_(std::move(workdir)), mode_(mode), plan_(std::move(plan)), effective_(std::move(effective)), salts_(std::move(salts)) {
   root_ = workdir_ / "steps";
   std::ranges::sort(effective_);
   // Each process that writes manifests opens a new generation: a step written in a later generation than a step after
   // it makes the later one stale (an earlier step ran again).
   const auto index = read_json(root_ / "index.json");
-  generation_
-      = (index.IsObject() && index.HasMember("generation") && index["generation"].IsUint64() ? index["generation"].GetUint64() : 0)
-        + 1;
+  generation_ = (index.IsObject() && index.HasMember("generation") && index["generation"].IsUint64() ? index["generation"].GetUint64() : 0) + 1;
 }
 
 bool Workdir_steps::before_from(std::string_view step) const {
@@ -347,8 +341,7 @@ void Workdir_steps::note_phase(std::string_view phase, double ms) {
       continue;  // a phase that encloses the --from step (pass.route encloses pass.route.timing): the step was restored
     }
     // the first end per attempt; a later normal end replaces a failure the flow caught and recovered from
-    if (const auto it = written_.find(s.name);
-        !s.phase.empty() && s.phase == phase && (it == written_.end() || it->second.status == "failed")) {
+    if (const auto it = written_.find(s.name); !s.phase.empty() && s.phase == phase && (it == written_.end() || it->second.status == "failed")) {
       write_manifest(s, "done", ms, {});
     }
   }
@@ -373,7 +366,7 @@ void Workdir_steps::note_phase_failed(std::string_view phase) {
 }
 
 std::string Workdir_steps::summary_json(std::string_view stopped_after) const {
-  rapidjson::StringBuffer                    sb;
+  rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   w.StartObject();
   w.Key("mode");
@@ -446,28 +439,19 @@ void Workdir_steps::note_step_unwound(std::string_view step) {
   }
 }
 
-void Workdir_steps::write_manifest(const Step_def& s, std::string_view status, double ms,
-                                   const std::map<std::string, double>& counters) {
+void Workdir_steps::write_manifest(const Step_def& s, std::string_view status, double ms, const std::map<std::string, double>& counters) {
   if (mode_ == Mode::off) {
     return;
   }
-  const auto  options = options_before(effective_, s.ordinal, true);
-  std::string text    = std::format(
-      R"({{"schema":1,"step":"{}","ordinal":{},"attempt":{},"generation":{},"status":"{}","binary":{{"exe":"{}","salts":"{}"}},)"
-         R"("options_hash":"{}","options":{},"counters":{{)",
-      s.name,
-      s.ordinal,
-      attempt_,
-      generation_,
-      status,
-      hex(binary_hash()),
-      salts_,
-      hex(hash_options(options)),
-      options_json(options));
+  const auto options = options_before(effective_, s.ordinal, true);
+  std::string text
+      = std::format(R"({{"schema":1,"step":"{}","ordinal":{},"attempt":{},"generation":{},"status":"{}","binary":{{"exe":"{}","salts":"{}"}},)"
+                    R"("options_hash":"{}","options":{},"counters":{{)",
+                    s.name, s.ordinal, attempt_, generation_, status, hex(binary_hash()), salts_, hex(hash_options(options)), options_json(options));
   bool first = true;
   for (const auto& [k, v] : counters) {
-    text  += std::format("{}\"{}\":{}", first ? "" : ",", k, v);
-    first  = false;
+    text += std::format("{}\"{}\":{}", first ? "" : ",", k, v);
+    first = false;
   }
   // statistics only: never hashed, never compared
   text += std::format(R"(}},"stats":{{"seconds":{:.3f}}},"resumable":{}}})", ms / 1000.0, s.entry ? "true" : "false");
@@ -480,22 +464,22 @@ void Workdir_steps::save_entry(std::string_view step, const std::vector<File_ent
   if (mode_ == Mode::off) {
     return;
   }
-  const auto&     s     = step_or_throw(step);
-  const auto      edir  = entry_dir(step);
-  const auto      start = std::chrono::steady_clock::now();
+  const auto& s = step_or_throw(step);
+  const auto edir = entry_dir(step);
+  const auto start = std::chrono::steady_clock::now();
   std::error_code ec;
   fs::create_directories(edir, ec);
   write_json(edir / "state.json", std::string(state_json));
   // the options read before the step (a restart may change only options read by the step or after it)
-  const auto  before = options_before(effective_, s.ordinal, false);
-  std::string list   = "[";
-  uint64_t    total = 0, check = 1021;
-  auto        add = [&](const fs::path& p, bool ref, const std::string& shown) {
-    uint64_t   bytes  = 0;
-    const auto h      = hash_path(p, &bytes);
-    total            += bytes;
-    check             = hash_bytes(shown + hex(h), check);
-    rapidjson::StringBuffer                    sb;
+  const auto before = options_before(effective_, s.ordinal, false);
+  std::string list = "[";
+  uint64_t total = 0, check = 1021;
+  auto add = [&](const fs::path& p, bool ref, const std::string& shown) {
+    uint64_t bytes = 0;
+    const auto h = hash_path(p, &bytes);
+    total += bytes;
+    check = hash_bytes(shown + hex(h), check);
+    rapidjson::StringBuffer sb;
     rapidjson::Writer<rapidjson::StringBuffer> w(sb);
     w.StartObject();
     w.Key("path");
@@ -513,34 +497,24 @@ void Workdir_steps::save_entry(std::string_view step, const std::vector<File_ent
   for (const auto& f : files) {
     add(f.ref ? f.path : edir / f.path, f.ref, f.path.string());
   }
-  list                 += "]";
-  const double seconds  = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  list += "]";
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   write_json(edir / "entry.json",
              std::format(R"({{"schema":1,"step":"{}","generation":{},"attempt":{},"binary":"{}","options_hash":"{}","options":{},)"
                          R"("files":{},"checkpoint_hash":"{}","bytes":{},"stats":{{"hash_seconds":{:.3f}}}}})",
-                         s.name,
-                         generation_,
-                         attempt_,
-                         hex(binary_hash()),
-                         hex(hash_options(before)),
-                         options_json(before),
-                         list,
-                         hex(check),
-                         total,
-                         seconds));
+                         s.name, generation_, attempt_, hex(binary_hash()), hex(hash_options(before)), options_json(before), list, hex(check), total, seconds));
 }
 
 Loaded Workdir_steps::load_entry(std::string_view step) const {
-  const auto& s    = step_or_throw(step);
-  const auto  edir = entry_dir(step);
-  const auto  doc  = read_json(edir / "entry.json");
+  const auto& s = step_or_throw(step);
+  const auto edir = entry_dir(step);
+  const auto doc = read_json(edir / "entry.json");
   if (!doc.IsObject()) {
-    throw Step_error("checkpoint",
-                     std::format("no entry checkpoint for {} in {}", s.name, edir.string()),
+    throw Step_error("checkpoint", std::format("no entry checkpoint for {} in {}", s.name, edir.string()),
                      "run the flow once with --set lhd.steps=light (it writes the checkpoints), then restart");
   }
   // (1) the options read before the step
-  const auto now      = options_before(effective_, s.ordinal, false);
+  const auto now = options_before(effective_, s.ordinal, false);
   const auto recorded = options_from_json(doc["options"]);
   if (hash_options(now) != hash_options(recorded)) {
     std::map<std::string, std::pair<std::string, std::string>> diff;
@@ -552,28 +526,22 @@ Loaded Workdir_steps::load_entry(std::string_view step) const {
     }
     std::string named;
     std::string earliest;
-    uint16_t    earliest_ordinal = UINT16_MAX;
+    uint16_t earliest_ordinal = UINT16_MAX;
     for (const auto& [k, v] : diff) {
       if (v.first == v.second) {
         continue;
       }
-      const auto  reader  = option_reader(k);
-      const auto* rs      = find(reader.first_reader);
-      named              += std::format("{}{}={} (checkpoint: {}) is read by {}",
-                           named.empty() ? "" : "; ",
-                           k,
-                           v.second.empty() ? "<default>" : v.second,
-                           v.first.empty() ? "<default>" : v.first,
-                           reader.first_reader);
+      const auto reader = option_reader(k);
+      const auto* rs = find(reader.first_reader);
+      named += std::format("{}{}={} (checkpoint: {}) is read by {}", named.empty() ? "" : "; ", k, v.second.empty() ? "<default>" : v.second,
+                           v.first.empty() ? "<default>" : v.first, reader.first_reader);
       if (rs && rs->ordinal < earliest_ordinal) {
         earliest_ordinal = rs->ordinal;
-        earliest         = rs->name;
+        earliest = rs->name;
       }
     }
-    throw Step_error("checkpoint",
-                     std::format("the entry checkpoint of {} was written with other options: {}", s.name, named),
-                     std::format("an option read before {} cannot change on a restart; rerun from {} (or the full flow)",
-                                 s.name,
+    throw Step_error("checkpoint", std::format("the entry checkpoint of {} was written with other options: {}", s.name, named),
+                     std::format("an option read before {} cannot change on a restart; rerun from {} (or the full flow)", s.name,
                                  earliest.empty() ? "the start" : earliest));
   }
   // (3) no earlier step ran again after the entry was written
@@ -584,8 +552,7 @@ Loaded Workdir_steps::load_entry(std::string_view step) const {
     }
     const auto g = generation_of(root_ / dir_name(e) / "manifest.json");
     if (g > entry_generation) {
-      throw Step_error("checkpoint",
-                       std::format("the entry checkpoint of {} is stale: {} ran again after it was written", s.name, e.name),
+      throw Step_error("checkpoint", std::format("the entry checkpoint of {} is stale: {} ran again after it was written", s.name, e.name),
                        std::format("restart from {} or an earlier step", e.name));
     }
   }
@@ -593,22 +560,20 @@ Loaded Workdir_steps::load_entry(std::string_view step) const {
   if (doc.HasMember("files") && doc["files"].IsArray()) {
     for (const auto& f : doc["files"].GetArray()) {
       const fs::path shown = f["path"].GetString();
-      const bool     ref   = f["ref"].GetBool();
-      const auto     path  = ref ? shown : edir / shown;
+      const bool ref = f["ref"].GetBool();
+      const auto path = ref ? shown : edir / shown;
       if (hex(hash_path(path)) != f["hash"].GetString()) {
-        throw Step_error("checkpoint",
-                         std::format("the entry checkpoint of {} is stale: {} changed after it was written", s.name, path.string()),
+        throw Step_error("checkpoint", std::format("the entry checkpoint of {} is stale: {} changed after it was written", s.name, path.string()),
                          "a later step or another run overwrote it; rerun the flow (or from an earlier step)");
       }
     }
   }
   // (4) the binary
   Loaded out;
-  out.dir            = edir;
+  out.dir = edir;
   out.binary_differs = std::string_view(doc["binary"].GetString()) != hex(binary_hash());
   if (out.binary_differs && plan_.strict_binary) {
-    throw Step_error("checkpoint",
-                     std::format("the entry checkpoint of {} was written by another binary", s.name),
+    throw Step_error("checkpoint", std::format("the entry checkpoint of {} was written by another binary", s.name),
                      "drop --strict-binary to accept it (results are byte-identical only for the same binary)");
   }
   out.state = livehd::file_utils::read_file((edir / "state.json").string()).value_or("");
@@ -631,35 +596,30 @@ void Workdir_steps::close(bool completed) {
 }
 
 void Workdir_steps::write_index() const {
-  std::string text  = std::format(R"({{"schema":1,"generation":{},"steps":[)", generation_);
-  bool        first = true;
+  std::string text = std::format(R"({{"schema":1,"generation":{},"steps":[)", generation_);
+  bool first = true;
   for (const auto& s : kSteps) {
     const auto doc = read_json(root_ / dir_name(s) / "manifest.json");
     if (!doc.IsObject()) {
       continue;
     }
-    text  += std::format(R"({}{{"ordinal":{},"step":"{}","status":"{}","generation":{}}})",
-                        first ? "" : ",",
-                        s.ordinal,
-                        s.name,
-                        doc["status"].GetString(),
+    text += std::format(R"({}{{"ordinal":{},"step":"{}","status":"{}","generation":{}}})", first ? "" : ",", s.ordinal, s.name, doc["status"].GetString(),
                         doc["generation"].GetUint64());
-    first  = false;
+    first = false;
   }
   write_json(root_ / "index.json", text + "]}");
 }
 
 std::string Workdir_steps::list(const fs::path& workdir) {
-  const auto  root = workdir / "steps";
-  std::string out
-      = std::format("{:<4} {:<30} {:<8} {:>9} {:<9} {:>12}\n", "NNN", "step", "status", "seconds", "restart", "entry_bytes");
+  const auto root = workdir / "steps";
+  std::string out = std::format("{:<4} {:<30} {:<8} {:>9} {:<9} {:>12}\n", "NNN", "step", "status", "seconds", "restart", "entry_bytes");
   uint64_t newest_before = 0;  // the newest generation of the steps listed so far
   for (const auto& s : kSteps) {
-    const auto     doc    = read_json(root / dir_name(s) / "manifest.json");
-    std::string    status = "missing", seconds = "", restart = s.entry ? "entry" : s.rerun ? "rerun" : "", bytes = "";
+    const auto doc = read_json(root / dir_name(s) / "manifest.json");
+    std::string status = "missing", seconds = "", restart = s.entry ? "entry" : s.rerun ? "rerun" : "", bytes = "";
     const uint64_t earlier = newest_before;
     if (doc.IsObject()) {
-      status           = doc["status"].GetString();
+      status = doc["status"].GetString();
       const uint64_t g = doc["generation"].GetUint64();
       if (g < newest_before) {
         status = "stale";

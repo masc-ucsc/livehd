@@ -126,10 +126,9 @@ bool is_comb(const hhds::Node_class& n, bool strict) {
 // nodes adjacent to the cycle: those are excluded from the peel (they are
 // sequential or atomic), but they are exactly what tells a Memory back-edge
 // apart from a plain packed-slice loop, so the classifier needs them.
-void on_cycle_nodes(hhds::Graph* g, bool strict, absl::flat_hash_set<hhds::Node_class>& in_cycle,
-                    absl::flat_hash_set<hhds::Node_class>& boundary) {
-  std::vector<hhds::Node_class>                                        comb_nodes;
-  absl::flat_hash_map<hhds::Node_class, int>                           indeg;
+void on_cycle_nodes(hhds::Graph* g, bool strict, absl::flat_hash_set<hhds::Node_class>& in_cycle, absl::flat_hash_set<hhds::Node_class>& boundary) {
+  std::vector<hhds::Node_class> comb_nodes;
+  absl::flat_hash_map<hhds::Node_class, int> indeg;
   absl::flat_hash_map<hhds::Node_class, std::vector<hhds::Node_class>> succ;
 
   for (auto n : g->body().nodes()) {
@@ -197,7 +196,7 @@ void on_cycle_nodes(hhds::Graph* g, bool strict, absl::flat_hash_set<hhds::Node_
       continue;
     }
     bool feeds = false;
-    bool fed   = false;
+    bool fed = false;
     for (auto sink : n.inp_sorted_pins()) {
       for (const auto& drv : sink.get_driver_pins()) {  // PLURAL: loop carry
         if (!drv.is_invalid() && in_cycle.contains(drv.get_master_node())) {
@@ -219,9 +218,8 @@ void on_cycle_nodes(hhds::Graph* g, bool strict, absl::flat_hash_set<hhds::Node_
   }
 }
 
-Loop_kind classify_loop(const absl::flat_hash_set<hhds::Node_class>& in_cycle,
-                        const absl::flat_hash_set<hhds::Node_class>& boundary, std::vector<Loop_kind>& kinds,
-                        hhds::Node_class& rep) {
+Loop_kind classify_loop(const absl::flat_hash_set<hhds::Node_class>& in_cycle, const absl::flat_hash_set<hhds::Node_class>& boundary,
+                        std::vector<Loop_kind>& kinds, hhds::Node_class& rep) {
   bool has_mem = false;
   bool has_sub = false;
   bool has_set = false;
@@ -279,12 +277,12 @@ Loop_kind classify_loop(const absl::flat_hash_set<hhds::Node_class>& in_cycle,
 // the And spine ourselves. 1 == a single gate.
 int gate_chain_depth(const hhds::Pin_class& p, int budget = 16) {
   auto cur = p;
-  int  d   = 0;
+  int d = 0;
   for (int i = 0; i < budget && !cur.is_invalid(); ++i) {
     if (gu::is_graph_input_pin(cur) || cur.is_const()) {
       break;
     }
-    auto n  = cur.get_master_node();
+    auto n = cur.get_master_node();
     auto op = gu::type_op_of(n);
     if (op == Ntype_op::Clock_cell) {
       ++d;
@@ -295,7 +293,7 @@ int gate_chain_depth(const hhds::Pin_class& p, int budget = 16) {
       // The gate spine: descend into the operand that is itself a gate or the
       // clock. A width-mask And (`x & 1`) is an identity and does not count.
       hhds::Pin_class next;
-      int             n_real = 0;
+      int n_real = 0;
       for (auto sink : n.inp_sorted_pins()) {
         const auto drv = sink.get_driver_pin();
         if (drv.is_const()) {
@@ -394,10 +392,9 @@ hhds::Pin_class clock_driver_of(const hhds::Node_class& n) {
   return gu::get_driver_of_sink_name(n, "clock_pin");
 }
 
-Clock_finding classify_clock(const hhds::Node_class& n, const livehd::latch_contract::Design_clocks& clocks,
-                             std::string_view def_name) {
+Clock_finding classify_clock(const hhds::Node_class& n, const livehd::latch_contract::Design_clocks& clocks, std::string_view def_name) {
   Clock_finding f;
-  f.def     = std::string{def_name};
+  f.def = std::string{def_name};
   f.element = std::string{gu::debug_name(n)};
   switch (gu::type_op_of(n)) {
     case Ntype_op::Flop  : f.op = "Flop"; break;
@@ -424,17 +421,16 @@ Clock_finding classify_clock(const hhds::Node_class& n, const livehd::latch_cont
   }
   if (gu::type_op_of(d.get_master_node()) == Ntype_op::Sub) {
     auto def = d.get_master_node().get_subnode_graph();
-    f.kind   = (def && livehd::latch_contract::match_icg_def(def.get())) ? Clock_kind::gate_cell : Clock_kind::from_sub;
-    f.root   = std::string{gu::debug_name(d.get_master_node())};
+    f.kind = (def && livehd::latch_contract::match_icg_def(def.get())) ? Clock_kind::gate_cell : Clock_kind::from_sub;
+    f.root = std::string{gu::debug_name(d.get_master_node())};
     return f;
   }
 
   if (auto cone = livehd::latch_contract::clock_op_of(d, clocks)) {
-    f.n_guards    = static_cast<int>(cone->enables.size());
+    f.n_guards = static_cast<int>(cone->enables.size());
     f.chain_depth = std::max(1, gate_chain_depth(d));
     if (!cone->clock.is_invalid()) {
-      f.root = gu::is_graph_input_pin(cone->clock) ? std::string{gu::pin_name_of(cone->clock)}
-                                                   : std::string{gu::debug_name(cone->clock.get_master_node())};
+      f.root = gu::is_graph_input_pin(cone->clock) ? std::string{gu::pin_name_of(cone->clock)} : std::string{gu::debug_name(cone->clock.get_master_node())};
     }
     if (cone->div != 1) {
       f.kind = Clock_kind::divided;
@@ -453,8 +449,7 @@ Clock_finding classify_clock(const hhds::Node_class& n, const livehd::latch_cont
   const auto root = livehd::latch_contract::control_root(d);
   if (!root.net.is_invalid() && clocks.is_clock(root.net) && root.net.get_class_index() != d.get_class_index()) {
     f.kind = root.inverted ? Clock_kind::inverted : Clock_kind::plain_internal;
-    f.root = gu::is_graph_input_pin(root.net) ? std::string{gu::pin_name_of(root.net)}
-                                              : std::string{gu::debug_name(root.net.get_master_node())};
+    f.root = gu::is_graph_input_pin(root.net) ? std::string{gu::pin_name_of(root.net)} : std::string{gu::debug_name(root.net.get_master_node())};
     return f;
   }
   f.kind = Clock_kind::unresolved;
@@ -492,9 +487,9 @@ void check_colors(hhds::Graph* g, std::string_view def_name, bool node_graph_cyc
   livehd::color::Color_acyclic alg(copts, 1, /*merge_en=*/false);
   alg.label(g);
 
-  absl::flat_hash_map<int, int>                      part_size;
+  absl::flat_hash_map<int, int> part_size;
   absl::flat_hash_map<int, absl::flat_hash_set<int>> succ;  // colour -> colours
-  int                                                n_nodes = 0;
+  int n_nodes = 0;
 
   for (auto n : g->body().nodes()) {
     if (!livehd::color::is_partitionable(n)) {
@@ -504,7 +499,7 @@ void check_colors(hhds::Graph* g, std::string_view def_name, bool node_graph_cyc
     const int c = gu::node_color_of(n);
     if (c == livehd::color::NO_COLOR) {
       Color_finding f;
-      f.def    = std::string{def_name};
+      f.def = std::string{def_name};
       f.defect = Color_defect::uncolored;
       f.detail = std::string{gu::debug_name(n)};
       rep.colors.push_back(std::move(f));
@@ -582,9 +577,9 @@ void check_colors(hhds::Graph* g, std::string_view def_name, bool node_graph_cyc
       }
     }
     Color_finding f;
-    f.def     = std::string{def_name};
-    f.defect  = Color_defect::cyclic_dag;
-    f.detail  = std::format("{} of {} colour(s) on a cycle: {}", indeg.size() - seen, indeg.size(), on_cycle);
+    f.def = std::string{def_name};
+    f.defect = Color_defect::cyclic_dag;
+    f.detail = std::format("{} of {} colour(s) on a cycle: {}", indeg.size() - seen, indeg.size(), on_cycle);
     f.n_parts = static_cast<int>(part_size.size());
     f.n_nodes = n_nodes;
     rep.colors.push_back(std::move(f));
@@ -612,10 +607,10 @@ void analyze_def(hhds::Graph* g, const Opts& opts, Report& rep) {
       on_cycle_nodes(g, /*strict=*/false, settled_cycle, settled_bound);
 
       Loop_finding f;
-      f.def        = def_name;
+      f.def = def_name;
       f.n_on_cycle = static_cast<int>(strict_cycle.size());
-      f.real       = !settled_cycle.empty();
-      int n_comb   = 0;
+      f.real = !settled_cycle.empty();
+      int n_comb = 0;
       for (auto n : g->body().nodes()) {
         if (is_comb(n, /*strict=*/true)) {
           ++n_comb;
@@ -626,8 +621,7 @@ void analyze_def(hhds::Graph* g, const Opts& opts, Report& rep) {
       // Classify against whichever model still shows the cycle: for a REAL loop
       // the settled set is the honest evidence; for a false one the strict set
       // names the cell that manufactured it.
-      f.kind = f.real ? classify_loop(settled_cycle, settled_bound, f.kinds, rep_node)
-                      : classify_loop(strict_cycle, strict_bound, f.kinds, rep_node);
+      f.kind = f.real ? classify_loop(settled_cycle, settled_bound, f.kinds, rep_node) : classify_loop(strict_cycle, strict_bound, f.kinds, rep_node);
       f.node = rep_node.is_invalid() ? std::string{} : std::string{gu::debug_name(rep_node)};
       rep.loops.push_back(std::move(f));
     }
@@ -673,13 +667,13 @@ void analyze_def(hhds::Graph* g, const Opts& opts, Report& rep) {
           continue;
         }
         Clock_finding f;
-        f.def         = def_name;
-        f.element     = std::string{gu::debug_name(n)};
-        f.op          = "Sub";
-        f.kind        = Clock_kind::gates_child_port;
-        f.n_guards    = n_guards;
+        f.def = def_name;
+        f.element = std::string{gu::debug_name(n)};
+        f.op = "Sub";
+        f.kind = Clock_kind::gates_child_port;
+        f.n_guards = n_guards;
         f.chain_depth = std::max(1, gate_chain_depth(drv));
-        f.root        = std::string{gu::debug_name(drv.get_master_node())};
+        f.root = std::string{gu::debug_name(drv.get_master_node())};
         rep.clocks.push_back(std::move(f));
       }
     }
@@ -739,43 +733,22 @@ std::string report_json(const Report& rep) {
     }
     o += std::format(R"({{"check":"loops","def":{},"kind":{},"kinds":[{}],"node":{},"on_cycle":{},"comb_nodes":{},"real":{}}})"
                      "\n",
-                     jstr(f.def),
-                     jstr(to_string(f.kind)),
-                     kinds,
-                     jstr(f.node),
-                     f.n_on_cycle,
-                     f.n_comb,
-                     f.real ? "true" : "false");
+                     jstr(f.def), jstr(to_string(f.kind)), kinds, jstr(f.node), f.n_on_cycle, f.n_comb, f.real ? "true" : "false");
   }
   for (const auto& f : rep.clocks) {
-    o += std::format(
-        R"({{"check":"clocks","def":{},"element":{},"op":{},"kind":{},"guards":{},"chain_depth":{},"root":{},"sim_ok":{}}})"
-        "\n",
-        jstr(f.def),
-        jstr(f.element),
-        jstr(f.op),
-        jstr(to_string(f.kind)),
-        f.n_guards,
-        f.chain_depth,
-        jstr(f.root),
-        sim_can_lower(f.kind) ? "true" : "false");
+    o += std::format(R"({{"check":"clocks","def":{},"element":{},"op":{},"kind":{},"guards":{},"chain_depth":{},"root":{},"sim_ok":{}}})"
+                     "\n",
+                     jstr(f.def), jstr(f.element), jstr(f.op), jstr(to_string(f.kind)), f.n_guards, f.chain_depth, jstr(f.root),
+                     sim_can_lower(f.kind) ? "true" : "false");
   }
   for (const auto& f : rep.colors) {
     o += std::format(R"({{"check":"colors","def":{},"defect":{},"detail":{},"parts":{},"nodes":{}}})"
                      "\n",
-                     jstr(f.def),
-                     jstr(to_string(f.defect)),
-                     jstr(f.detail),
-                     f.n_parts,
-                     f.n_nodes);
+                     jstr(f.def), jstr(to_string(f.defect)), jstr(f.detail), f.n_parts, f.n_nodes);
   }
   o += std::format(R"({{"check":"summary","defs":{},"state_elements":{},"loop_defs":{},"clock_findings":{},"color_findings":{}}})"
                    "\n",
-                   rep.n_defs,
-                   rep.n_state_elements,
-                   rep.loops.size(),
-                   rep.clocks.size(),
-                   rep.colors.size());
+                   rep.n_defs, rep.n_state_elements, rep.loops.size(), rep.clocks.size(), rep.colors.size());
   return o;
 }
 

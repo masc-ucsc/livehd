@@ -1,4 +1,4 @@
-//  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
 // Ported from the old pass/label path test (2c-color) onto the current hhds::Graph API.
 
@@ -30,7 +30,7 @@ Color_opts flat_opts() {
 // share the flop's color.
 TEST(ColorPath, SingleFlop) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_path_test");
-  auto  gio = lib.create_io("single_flop");
+  auto gio = lib.create_io("single_flop");
   gio->add_input("inp", 1);
   gio->add_output("out", 2);
   auto g = gio->create_graph();
@@ -57,7 +57,7 @@ TEST(ColorPath, SingleFlop) {
 // Back-to-back flops share the same color.
 TEST(ColorPath, BackToBackFlops) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_path_test");
-  auto  gio = lib.create_io("b2b_flops");
+  auto gio = lib.create_io("b2b_flops");
   gio->add_input("inp", 1);
   gio->add_output("out", 2);
   auto g = gio->create_graph();
@@ -80,7 +80,7 @@ TEST(ColorPath, BackToBackFlops) {
 // Two independent flops with no shared logic get different colors.
 TEST(ColorPath, IndependentFlops) {
   auto& lib = livehd::Hhds_graph_library::instance("lgdb_color_path_test");
-  auto  gio = lib.create_io("indep_flops");
+  auto gio = lib.create_io("indep_flops");
   gio->add_input("inp1", 1);
   gio->add_input("inp2", 2);
   gio->add_output("out1", 3);
